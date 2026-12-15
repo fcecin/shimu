@@ -1,0 +1,701 @@
+#!/usr/bin/env shimu
+; examples/apps/life_sim.shimu - Conway's Game of Life simulator and pattern laboratory.
+;
+; A pattern is a sorted list of cell keys. One integer key holds the coordinates (x, y) of
+; one live cell. Thus one generation is a small number of builtin calls on lists, and not a
+; shimu loop over each cell. In the POSIX sh runtime each shimu step is slow, and each value
+; that the program makes slows the next steps. Thus this file is short, and so is its self-test.
+;
+; Each command returns a result map {"code" "out" "err"}, and only `main` prints it.
+; Thus the self-test runs the same code as the command line.
+
+(def PROG "life_sim")
+
+(def USAGE "Usage: life_sim.shimu [run] [options]
+       life_sim.shimu patterns
+       life_sim.shimu show <pattern|file> [--rule R]
+       life_sim.shimu rle <pattern|file>
+       life_sim.shimu analyze <pattern|file> [--max N] [--rule R] [--json]
+       life_sim.shimu --self-test | --help
+
+Conway's Game of Life on an unlimited plane, with Life-like rules (default B3/S23).
+
+Commands:
+  run        Simulate a pattern. On a terminal, show an animation. Else, or with
+             --headless, print the last generation and the history.
+  patterns   List the built-in patterns.
+  show       Draw a pattern with half-block characters and give its size.
+  rle        Print a pattern as canonical RLE (lines of 70 characters or less).
+  analyze    Find a still life, an oscillator and its period, or a spaceship and its speed.
+
+A <pattern|file> is a built-in name or the path of an RLE file (.rle).
+
+Options:
+  --pattern NAME   Built-in pattern for run (default glider)
+  --rle FILE       RLE file for run
+  --rule R         Life-like rule, for example B3/S23, B36/S23 or 23/3. The default is
+                   the rule in the RLE header, else B3/S23. B0 rules are not supported.
+  --steps N        Generations to run (0..100000). The default for --headless is 40.
+                   Without --steps, the animation runs until you stop it.
+  --headless       Do not animate. Print the result.
+  --svg FILE       Write an SVG filmstrip of the run
+  --frames K       Snapshots in the filmstrip (1..12, default 4)
+  --cell PX        Size of one cell in the SVG (2..40 pixels, default 10)
+  --view X,Y,W,H   Part of the plane to show (default: fit the pattern)
+  --delay MS       Time between two generations of the animation (10..5000, default 120)
+  --max N          analyze: generations to examine (1..5000, default 300)
+  --json           run --headless, analyze: print the result as JSON
+  --no-color       No ANSI colors. Colors are also off when stdout is not a terminal.
+  -h, --help       Show this text
+  --self-test      Run the built-in checks
+
+Keys of the animation: space = pause or run, n = one step, + and - = speed,
+arrows = move the view, f = fit the view, r = restart, c = colors, q = quit.
+
+Exit: 0 = success, 1 = error, 2 = incorrect command line")
+
+; ---- Results and the command line -------------------------------------------
+(def USAGE-TAG "usage: ")
+(defn result (code out err) (map "code" code "out" out "err" err))
+(defn usage-error (msg) (error (str USAGE-TAG msg)))
+
+; parse-cli returns {"opts" map "args" list}. FLAGS gives "bool" or "value" for each option.
+(defn parse-cli (argv flags)
+  (let ((opts (map)) (args (list)) (i 0) (n (len argv)))
+    (while (< i n)
+      (let ((a (nth argv i)))
+        (cond
+          ((= a "-h") (set! opts (assoc opts "--help" true)))
+          ((or (not (str/starts-with? a "--")) (= a "--")) (set! args (push args a)))
+          (else
+            (let ((pair (or (str/split-once a "=") (list a nil)))
+                  (name (first pair)) (value (nth pair 1)) (kind (get flags name)))
+              (cond
+                ((nil? kind) (usage-error (str "unknown option " name)))
+                ((= kind "bool")
+                  (unless (nil? value) (usage-error (str name " takes no value")))
+                  (set! opts (assoc opts name true)))
+                ((not (nil? value)) (set! opts (assoc opts name value)))
+                ((< (+ i 1) n) (set! i (+ i 1)) (set! opts (assoc opts name (nth argv i))))
+                (else (usage-error (str name " needs a value"))))))))
+      (set! i (+ i 1)))
+    (map "opts" opts "args" args)))
+
+(defn parse-int (text what lo hi)
+  (let ((n (try (to-int text) (catch e nil))))
+    (when (or (nil? n) (< n lo) (> n hi)) (usage-error (str what " must be an integer in " lo ".." hi)))
+    n))
+
+(defn int-opt (opts name default lo hi)
+  (if (has? opts name) (parse-int (get opts name) name lo hi) default))
+
+; ---- Cell keys --------------------------------------------------------------
+; key(x, y) = (y + OFF) * S + (x + OFF). The keys of one row are consecutive integers, and
+; the sort order of the keys is the row-major order of the cells.
+(def S 2097152)
+(def OFF 1048576)
+(def LIMIT 1000000)
+
+(defn key (x y) (+ (* (+ y OFF) S) x OFF))
+(defn key-x (k) (- (% k S) OFF))
+(defn key-y (k) (- (/ k S) OFF))
+(defn cells-from-xy (pairs) (list/sort (list/map (fn (p) (key (first p) (nth p 1))) pairs)))
+(defn cells-to-xy (cells) (list/map (fn (k) (list (key-x k) (key-y k))) cells))
+
+; bbox gives {"x" "y" "w" "h"}, or nil for no cells. The cells do not have to be sorted.
+(defn bbox (cells)
+  (let ((n (len cells)))
+    (when (> n 0)
+      (let ((xs (list/zip-with % cells (list/repeat n S))) (ys (list/zip-with / cells (list/repeat n S)))
+            (x0 (apply min xs)) (y0 (apply min ys)))
+        (map "x" (- x0 OFF) "y" (- y0 OFF) "w" (+ 1 (- (apply max xs) x0)) "h" (+ 1 (- (apply max ys) y0)))))))
+
+; A move of all cells by (dx, dy) adds one number to each key, and keeps the sort order.
+(defn translate (cells dx dy) (list/zip-with + cells (list/repeat (len cells) (+ (* dy S) dx))))
+
+(defn normalize (cells)
+  (let ((bb (bbox cells))) (if bb (translate cells (- 0 (get bb "x")) (- 0 (get bb "y"))) cells)))
+
+; runs gives the horizontal runs of live cells as (first-key length) pairs, in row-major order.
+(defn runs (cells)
+  (let ((out (list)) (start nil) (prev nil) (n 0))
+    (list/map
+      (fn (k)
+        (if (and prev (= k (+ prev 1)))
+          (set! n (+ n 1))
+          (do (when start (set! out (push out (list start n)))) (set! start k) (set! n 1)))
+        (set! prev k))
+      cells)
+    (if start (push out (list start n)) out)))
+
+; ---- Rules and generations ------------------------------------------------------
+; A rule has "text" (canonical B.../S...) and "codes". The code of a cell is the count of its
+; live neighbours, plus 9 if the cell is alive. A cell with a code in "codes" lives on.
+(defn parse-rule (text)
+  (let ((parts (str/split (str/upper (str/trim text)) "/"))
+        (bad (fn (why) (error (str "invalid rule '" text "' (" why ")"))))
+        (a (first parts)) (b (if (= (len parts) 2) (nth parts 1) (bad "use the form B3/S23")))
+        (bs (cond ((and (str/starts-with? a "B") (str/starts-with? b "S")) (list (str/slice a 1) (str/slice b 1)))
+                  ((and (str/starts-with? a "S") (str/starts-with? b "B")) (list (str/slice b 1) (str/slice a 1)))
+                  ((glob/match? "*[BS]*" (str a b)) (bad "use the form B3/S23"))
+                  (else (list b a))))
+        (digits (fn (s) (when (glob/match? "*[!0-8]*" s) (bad "the digits must be 0..8"))
+                        (list/sort (list/unique (list/map to-int (str/chars s))))))
+        (birth (digits (first bs))) (survive (digits (nth bs 1))))
+    (when (list/contains? birth 0) (bad "B0 rules are not supported"))
+    (map "text" (str "B" (str/join birth "") "/S" (str/join survive ""))
+         "codes" (concat birth (list/map (fn (s) (+ s 9)) survive)))))
+
+(def LIFE (parse-rule "B3/S23"))
+(def NEIGHBOURS (list (- -1 S) (- 0 S) (- 1 S) -1 1 (- S 1) S (+ S 1)))
+
+; list/frequencies counts each key in 8 shifted copies of the cells (the live neighbours) and
+; in 9 copies of the cells. list/group-by then collects the keys of each code.
+; WORKAROUND: set/intersect and set/diff are quadratic and slow in the POSIX sh runtime. The 9
+; copies mark the live cells, thus the step needs no set operation.
+(defn step (cells rule)
+  (let ((n (len cells)))
+    (if (= n 0)
+      cells
+      (let ((shifted (list/map (fn (d) (list/zip-with + cells (list/repeat n d))) NEIGHBOURS))
+            (groups (list/group-by list/last (entries (list/frequencies (apply concat (concat shifted (list/repeat 9 cells))))))))
+        (list/sort (list/map to-int (list/flat-map (fn (c) (list/map first (get groups (str c) (list)))) (get rule "codes"))))))))
+
+; A builder collects many items in linear time. A push copies the list, thus n pushes to one
+; list make n*n/2 copies. The builder moves its short list to a list of chunks at 256 items.
+(defn builder () (list (list) (list)))
+(defn builder-add (b x)
+  (let ((cur (push (nth b 1) x))) (if (< (len cur) 256) (list (first b) cur) (list (push (first b) cur) (list)))))
+(defn builder-items (b) (apply concat (push (first b) (nth b 1))))
+
+; simulate runs n generations. It records the population and the bounding box area of each
+; generation, and a snapshot of each generation in `keep`. It stops when no cell is alive.
+(defn simulate (cells rule n keep)
+  (let ((cur cells) (gen 0) (pops (builder)) (areas (builder)) (frames (list))
+        (record (fn ()
+                  (let ((bb (bbox cur)))
+                    (set! pops (builder-add pops (len cur)))
+                    (set! areas (builder-add areas (if bb (* (get bb "w") (get bb "h")) 0)))
+                    (when (or (list/contains? keep gen) (nil? bb)) (set! frames (push frames (list gen cur))))))))
+    (record)
+    (while (and (< gen n) (> (len cur) 0))
+      (set! cur (step cur rule))
+      (set! gen (+ gen 1))
+      (record))
+    (map "cells" cur "gen" gen "died" (if (= (len cur) 0) gen nil)
+         "pop" (builder-items pops) "area" (builder-items areas) "frames" frames)))
+
+; snapshot-gens gives k generations from 0 to n at equal distances.
+(defn snapshot-gens (n k)
+  (if (= k 1) (list n) (list/unique (list/map (fn (i) (/ (* i n) (- k 1))) (range 0 k)))))
+
+; ---- Patterns and RLE ---------------------------------------------------------
+(def PATTERNS (list
+  (list "glider" "The smallest spaceship. It moves 1 cell diagonally in 4 generations." "bo$2bo$3o!")
+  (list "blinker" "Oscillator of period 2 with 3 cells." "3o!")
+  (list "block" "The most frequent still life." "2o$2o!")
+  (list "beacon" "Oscillator of period 2 made of two blocks." "2o$o$3bo$2b2o!")
+  (list "toad" "Oscillator of period 2." "b3o$3o!")
+  (list "pulsar" "Oscillator of period 3 with 48 cells." "2b3o3b3o2$o4bobo4bo$o4bobo4bo$o4bobo4bo$2b3o3b3o2$2b3o3b3o$o4bobo4bo$o4bobo4bo$o4bobo4bo2$2b3o3b3o!")
+  (list "lwss" "Lightweight spaceship. It moves 2 cells in 4 generations." "bo2bo$o$o3bo$4o!")
+  (list "gosper-gun" "Gosper glider gun. It makes a new glider every 30 generations." "24bo$22bobo$12b2o6b2o12b2o$11bo3bo4b2o12b2o$2o8bo5bo3b2o$2o8bo3bob2o4bobo$10bo5bo7bo$11bo3bo$12b2o!")
+  (list "r-pentomino" "Methuselah. It becomes stable after 1103 generations." "b2o$2o$bo!")
+  (list "diehard" "It disappears after 130 generations." "6bo$2o$bo3b3o!")
+  (list "acorn" "Methuselah. It grows for 5206 generations." "bo$3bo$2o2b3o!")))
+
+; In RLE, "b" and "." are dead cells, "o" and the other letters are live cells, and "$" ends a
+; row. decode-rle reads the body up to "!". It changes the other letters to "o", puts a space
+; after each tag, and reads the tokens (a run count and a tag). This uses builtins, because a
+; shimu loop over each character is slow in the POSIX sh runtime.
+(def OTHER-LETTERS "ABCDEFGHIJKLMNOPQRSTUVWXYZacdefghijklmnpqrstuvwxyz")
+
+(defn decode-rle (data)
+  (let ((raw (str/join (str/split-ws (first (or (str/split-once data "!") (list data)))) ""))
+        (bad (when (glob/match? "*[!0-9A-Za-z$.]*" raw)
+               (error (str "RLE: unexpected character '" (list/find (fn (c) (not (glob/match? "[0-9A-Za-z$.]" c))) (str/chars raw)) "'"))))
+        (body (if (glob/match? "*[!0-9bo$.]*" raw)
+                (list/reduce (fn (acc c) (str/replace acc c "o")) raw (str/chars OTHER-LETTERS))
+                raw))
+        (x 0) (y 0) (found (list)))
+    (list/map
+      (fn (t)
+        (let ((tag (str/slice t -1)) (ct (str/slice t 0 -1)) (k (if (= ct "") 1 (parse-int ct "an RLE run count" 1 LIMIT))))
+          (cond ((str/contains? "0123456789" tag) (error (str "RLE: the run count " t " has no tag")))
+                ((= tag "$") (set! y (+ y k)) (set! x 0))
+                ((= tag "o") (set! found (push found (range (key x y) (+ (key x y) k)))) (set! x (+ x k)))
+                (else (set! x (+ x k))))
+          (when (or (> x LIMIT) (> y LIMIT)) (error "RLE: the pattern is too large"))))
+      (str/split-ws (str/replace (str/replace (str/replace (str/replace body "b" "b ") "o" "o ") "$" "$ ") "." ". ")))
+    (list/sort (apply concat found))))
+
+; parse-rle gives {"name" "comments" "rule" "cells"} for the text of an RLE file. The header
+; line is "x = 3, y = 3, rule = B3/S23" and the rule is optional.
+(defn parse-rle (text)
+  (let ((lines (list/map str/trim (str/lines text)))
+        (meta (list/filter (fn (l) (str/starts-with? l "#")) lines))
+        (body (list/filter (fn (l) (not (or (= l "") (str/starts-with? l "#")))) lines))
+        (head (when (and (> (len body) 0) (str/starts-with? (first body) "x") (str/contains? (first body) "="))
+                (map/from-entries (list/map (fn (part)
+                                              (let ((kv (or (str/split-once part "=") (error (str "RLE: invalid header '" (first body) "'")))))
+                                                (list (str/lower (str/trim (first kv))) (str/trim (nth kv 1)))))
+                                            (str/split (first body) ",")))))
+        (cells (decode-rle (str/join (if head (rest body) body) "\n")))
+        (bb (bbox cells))
+        (name (list/find (fn (l) (str/starts-with? l "#N")) meta)))
+    (when head
+      (unless (and (has? head "x") (has? head "y")) (error (str "RLE: invalid header '" (first body) "'")))
+      (let ((hx (parse-int (get head "x") "RLE header x" 0 LIMIT))
+            (hy (parse-int (get head "y") "RLE header y" 0 LIMIT)))
+        (when (and bb (or (> (+ (get bb "x") (get bb "w")) hx)
+                          (> (+ (get bb "y") (get bb "h")) hy)))
+          (error (str "RLE: the cells do not fit in the header size " (get head "x") "x" (get head "y"))))))
+    (map "name" (if name (str/trim (str/slice name 2)) "")
+         "comments" (list/map (fn (l) (str/trim (str/slice l 2))) (list/filter (fn (l) (str/starts-with? (str/lower l) "#c")) meta))
+         "rule" (when head (get head "rule"))
+         "cells" cells)))
+
+(defn count-tag (n tag) (if (= n 1) tag (str n tag)))
+
+; wrap-tokens joins tokens into lines of `width` characters or less.
+(defn wrap-tokens (tokens width)
+  (let ((lines (list)) (cur ""))
+    (list/map (fn (t) (if (> (+ (str/len cur) (str/len t)) width) (do (set! lines (push lines cur)) (set! cur t)) (set! cur (str cur t))))
+              tokens)
+    (str/join (push lines cur) "\n")))
+
+; encode-rle gives canonical RLE: the header, then the runs of each row without dead cells at
+; the end of the row, then "!".
+(defn encode-rle (cells name rule-text)
+  (let ((norm (normalize cells)) (bb (or (bbox norm) (map "w" 0 "h" 0))) (cy 0) (cx 0)
+        (tokens (list/flat-map
+                  (fn (r)
+                    (let ((x (key-x (first r))) (y (key-y (first r)))
+                          (gap (if (> y cy) x (- x cx)))
+                          (out (concat (if (> y cy) (list (count-tag (- y cy) "$")) (list))
+                                       (if (> gap 0) (list (count-tag gap "b")) (list))
+                                       (list (count-tag (nth r 1) "o")))))
+                      (set! cy y)
+                      (set! cx (+ x (nth r 1)))
+                      out))
+                  (runs norm))))
+    (str (if (= name "") "" (str "#N " name "\n"))
+         "x = " (get bb "w") ", y = " (get bb "h") ", rule = " rule-text "\n" (wrap-tokens (push tokens "!") 70))))
+
+(defn builtin-pattern (name)
+  (let ((p (or (list/find (fn (p) (= (first p) name)) PATTERNS) (usage-error (str "unknown pattern or file " name " (see the patterns command)")))))
+    (map "name" name "comments" (list (nth p 1)) "rule" nil "cells" (decode-rle (nth p 2)))))
+
+; load-pattern reads a built-in name or an RLE file.
+(defn load-pattern (spec)
+  (if (fs/file? spec)
+    (let ((p (parse-rle (fs/read spec)))) (if (= (get p "name") "") (assoc p "name" (path/stem spec)) p))
+    (builtin-pattern spec)))
+
+(defn pattern-from-opts (opts args)
+  (load-pattern (or (get opts "--rle") (get opts "--pattern") (first args) "glider")))
+
+; The --rule option comes first, then the rule of the RLE header, then B3/S23.
+(defn rule-for (opts pat)
+  (let ((r (or (get opts "--rule") (get pat "rule")))) (if r (parse-rule r) LIFE)))
+
+; ---- Terminal drawing ---------------------------------------------------------
+(def ESC (str/from-bytes (list 27)))
+(def GLYPHS (map "1" "▀" "2" "▄" "3" "█"))
+
+; render-lines draws the cells in the view {"x" "y" "w" "h"} as (h+1)/2 lines of w columns.
+; One character shows two rows. A top cell adds 1 to the code of its character, and a bottom
+; cell adds 2. list/frequencies adds the codes.
+(defn render-lines (cells view)
+  (let ((x0 (get view "x")) (y0 (get view "y")) (w (get view "w")) (h (get view "h"))
+        (slots (list/flat-map
+                 (fn (k)
+                   (let ((dx (- (key-x k) x0)) (dy (- (key-y k) y0)) (s (+ (* (/ dy 2) w) dx)))
+                     (cond ((or (< dx 0) (>= dx w) (< dy 0) (>= dy h)) (list))
+                           ((= (% dy 2) 0) (list s))
+                           (else (list s s)))))
+                 cells))
+        (by-line (list/group-by (fn (e) (/ (first e) w))
+                   (list/sort-by first (list/map (fn (e) (list (to-int (first e)) (nth e 1))) (entries (list/frequencies slots)))))))
+    (list/map
+      (fn (line)
+        (let ((col 0)
+              (body (str/join (list/map (fn (e)
+                                          (let ((c (- (first e) (* line w))) (g (str (str/repeat " " (- c col)) (get GLYPHS (str (nth e 1))))))
+                                            (set! col (+ c 1))
+                                            g))
+                                        (get by-line (str line) (list)))
+                              "")))
+          (str body (str/repeat " " (- w col)))))
+      (range 0 (/ (+ h 1) 2)))))
+
+(defn frame-lines (lines w color)
+  (let ((bar (str/repeat "─" w)))
+    (concat (list (str "┌" bar "┐"))
+            (list/map (fn (l) (str "│" (if (and color (not (str/blank? l))) (ansi/style l "bright-green") l) "│")) lines)
+            (list (str "└" bar "┘")))))
+
+(defn fit-view (cells margin)
+  (let ((bb (or (bbox cells) (map "x" 0 "y" 0 "w" 1 "h" 1))))
+    (map "x" (- (get bb "x") margin) "y" (- (get bb "y") margin) "w" (+ (get bb "w") (* 2 margin)) "h" (+ (get bb "h") (* 2 margin)))))
+
+(defn center-view (cells w h)
+  (let ((v (fit-view cells 0)))
+    (map "x" (- (+ (get v "x") (/ (get v "w") 2)) (/ w 2)) "y" (- (+ (get v "y") (/ (get v "h") 2)) (/ h 2)) "w" w "h" h)))
+
+; board-view gives the --view option, or a view that fits the cells and is not larger than
+; 160x120 cells.
+(defn board-view (opts cells)
+  (if (has? opts "--view")
+    (let ((p (str/split (get opts "--view") ",")))
+      (unless (= (len p) 4) (usage-error "--view needs X,Y,W,H"))
+      (map "x" (parse-int (nth p 0) "--view X" (- 0 LIMIT) LIMIT) "y" (parse-int (nth p 1) "--view Y" (- 0 LIMIT) LIMIT)
+           "w" (parse-int (nth p 2) "--view W" 1 400) "h" (parse-int (nth p 3) "--view H" 1 400)))
+    (let ((v (fit-view cells 1))) (assoc (assoc v "w" (min 160 (get v "w"))) "h" (min 120 (get v "h"))))))
+
+; spark gives a sparkline of 60 columns or less. A column shows the largest value of its part.
+(defn spark (values)
+  (let ((n (len values)))
+    (chart/sparkline (if (<= n 60) values (list/map (fn (c) (apply max c)) (list/chunk values (/ (+ n 59) 60)))))))
+
+(defn range-text (values) (str (apply min values) ".." (apply max values)))
+
+(defn bbox-text (cells)
+  (let ((bb (bbox cells))) (if bb (str (get bb "w") "x" (get bb "h") " at (" (get bb "x") "," (get bb "y") ")") "none")))
+
+; ---- SVG ----------------------------------------------------------------------
+; svg-tags gives the tag of each element of a tree from xml/parse, in document order.
+(defn svg-tags (node)
+  (if (list? node) (concat (list (first node)) (list/flat-map svg-tags (list/drop node 2))) (list)))
+
+; validate-svg parses the text with xml/parse, and makes sure that the root is <svg> and that
+; svg/render gives the same text again. It returns the tree.
+(defn validate-svg (text)
+  (let ((tree (try (xml/parse text) (catch e (error (str "the SVG is not valid XML: " e))))))
+    (unless (and (= (first tree) "svg") (= (str (svg/render tree) "\n") text))
+      (error "the SVG does not survive a round trip through xml/parse"))
+    tree))
+
+; svg-filmstrip draws the snapshots side by side (4 in each row) and the population history.
+(defn svg-filmstrip (title frames history cell-opt)
+  (let ((bb (or (bbox (apply concat (list/map (fn (f) (nth f 1)) frames))) (map "x" 0 "y" 0 "w" 1 "h" 1)))
+        (vx (- (get bb "x") 1)) (vy (- (get bb "y") 1)) (vw (+ (get bb "w") 2)) (vh (+ (get bb "h") 2))
+        (cell (max 2 (min cell-opt (/ 480 (max vw vh)))))
+        (pw (* vw cell)) (ph (* vh cell)) (gap 20) (top 44)
+        (cols (min 4 (len frames)))
+        (width (max 360 (+ gap (* cols (+ pw gap)))))
+        (base (+ top (* (/ (+ (len frames) cols -1) cols) (+ ph 44)) 56))
+        (grid (when (and (>= cell 6) (<= (max vw vh) 64))
+                (str/join (concat (list/map (fn (i) (str "M" (* i cell) " 0V" ph)) (range 1 vw))
+                                  (list/map (fn (i) (str "M0 " (* i cell) "H" pw)) (range 1 vh))) "")))
+        (n (len history)) (hmax (max 1 (apply max history))))
+    (str (svg/render
+           (concat
+             (list "svg" (map "xmlns" "http://www.w3.org/2000/svg" "width" width "height" (+ base gap)
+                              "viewBox" (str "0 0 " width " " (+ base gap)) "font-family" "monospace")
+                   (list "rect" (map "width" width "height" (+ base gap) "fill" "#020617"))
+                   (list "text" (map "x" gap "y" 28 "font-size" 17 "font-weight" "bold" "fill" "#e2e8f0") title))
+             (list/map
+               (fn (ie)
+                 (let ((i (first ie)) (gen (first (nth ie 1))) (cells (nth (nth ie 1) 1)))
+                   (list "g" (map "transform" (str "translate(" (+ gap (* (% i cols) (+ pw gap))) "," (+ top (* (/ i cols) (+ ph 44))) ")"))
+                     (list "title" (map) (str "generation " gen ": " (len cells) " cells, bounding box " (bbox-text cells)))
+                     (list "rect" (map "width" pw "height" ph "rx" 3 "fill" "#0f172a"))
+                     (when grid (list "path" (map "d" grid "stroke" "#1e293b" "fill" "none")))
+                     (concat (list "g" (map "fill" "#4ade80" "shape-rendering" "crispEdges"))
+                             (list/map (fn (r) (list "rect" (map "x" (* (- (key-x (first r)) vx) cell) "y" (* (- (key-y (first r)) vy) cell)
+                                                                 "width" (* (nth r 1) cell) "height" cell)))
+                                       (runs cells)))
+                     (list "text" (map "y" (+ ph 17) "font-size" 13 "fill" "#cbd5e1") (str "gen " gen " · " (len cells) " cells")))))
+               (list/enumerate frames))
+             (list (list "g" (map "class" "history")
+                     (list "title" (map) (str "population of generations 0.." (- n 1) ": " (range-text history)))
+                     (list "line" (map "x1" gap "y1" base "x2" (- width gap) "y2" base "stroke" "#475569"))
+                     (list "polyline" (map "fill" "none" "stroke" "#38bdf8" "stroke-width" 2 "points"
+                                           (str/join (list/map (fn (iv) (str (+ gap (if (> n 1) (/ (* (first iv) (- width gap gap)) (- n 1)) 0)) ","
+                                                                             (- base (/ (* (nth iv 1) 36) hmax))))
+                                                               (list/enumerate history)) " ")))
+                     (list "text" (map "x" gap "y" (- base 42) "font-size" 12 "fill" "#94a3b8")
+                       (str "population " (range-text history) " over " n " generations"))))))
+         "\n")))
+
+; ---- Commands -------------------------------------------------------------------
+(defn color? (opts) (and (not (has? opts "--no-color")) (tty/isatty? "stdout")))
+
+; run-headless returns the result map. It also gives the simulation in "sim", and the SVG
+; tree in "tree" when --svg is given.
+(defn run-headless (pat rule opts)
+  (let ((steps (int-opt opts "--steps" 40 0 100000))
+        (sim (simulate (get pat "cells") rule steps (snapshot-gens steps (int-opt opts "--frames" 4 1 12))))
+        (cells (get sim "cells")) (view (board-view opts cells))
+        (svg (when (has? opts "--svg")
+               (svg-filmstrip (str (get pat "name") " · " (get rule "text") " · generations 0.." (get sim "gen"))
+                              (get sim "frames") (get sim "pop") (int-opt opts "--cell" 10 2 40))))
+        (tree (when svg (validate-svg svg))))
+    (when svg (fs/write (get opts "--svg") svg))
+    (map/merge (result 0
+             (if (has? opts "--json")
+               (str (json/encode (map "pattern" (get pat "name") "rule" (get rule "text") "generation" (get sim "gen")
+                                      "population" (len cells) "bbox" (bbox cells) "died" (get sim "died")
+                                      "history" (map "population" (get sim "pop") "area" (get sim "area"))) true) "\n")
+               (str (str/join (concat
+                                (list (str (get pat "name") " | " (get rule "text") " | generation " (get sim "gen") " | "
+                                           (len cells) " cells | bbox " (bbox-text cells)))
+                                (if (get sim "died") (list (str "the pattern died at generation " (get sim "died"))) (list))
+                                (frame-lines (render-lines cells view) (get view "w") (color? opts))
+                                (list (str "population " (spark (get sim "pop")) " " (range-text (get sim "pop")))
+                                      (str "bbox area  " (spark (get sim "area")) " " (range-text (get sim "area"))))
+                                (if svg (list (str "wrote " (get opts "--svg") " (" (len (get sim "frames")) " frames, "
+                                                   (str/len svg) " bytes, valid XML)")) (list)))
+                              "\n") "\n"))
+             "")
+           (map "tree" tree "sim" sim))))
+
+; animate shows the generations on the terminal until the user stops it.
+(defn animate (pat rule opts)
+  (let ((size (tty/size))
+        (w (max 10 (- (get size "cols") 2))) (h (* 2 (max 3 (- (get size "rows") 5))))
+        (initial (get pat "cells")) (cells initial) (gen 0) (quit false) (color (not (has? opts "--no-color")))
+        (limit (when (has? opts "--steps") (int-opt opts "--steps" 0 0 100000)))
+        (running (not (= limit 0)))
+        (delay (int-opt opts "--delay" 120 10 5000))
+        (view (if (has? opts "--view") (board-view opts initial) (center-view initial w h)))
+        (pops (list (len initial)))
+        (advance (fn ()
+                   (set! cells (step cells rule))
+                   (set! gen (+ gen 1))
+                   (set! pops (list/take-last (push pops (len cells)) 40))
+                   (when (and limit (>= gen limit)) (set! running false))))
+        (pan (fn (dx dy) (set! view (assoc (assoc view "x" (+ (get view "x") dx)) "y" (+ (get view "y") dy))))))
+    (tty/with-raw (map "alt_screen" true "hide_cursor" true)
+      (fn ()
+        (while (not quit)
+          (let ((st (str " gen " gen "  cells " (len cells) "  bbox " (bbox-text cells) "  " (chart/sparkline pops)
+                         "  " (if running "running" "paused") " " delay " ms"))
+                (lim (+ (get view "w") 2)))
+            (print (str ESC "[H" (str/join (list/map (fn (l) (str l ESC "[K")) (frame-lines (render-lines cells view) (get view "w") color)) "\n")
+                        "\n" (if (> (utf8/len st) lim) (str (utf8/slice st 0 (max 0 (- lim 3))) "...") st) ESC "[K"
+                        "\n space run/pause  n step  +/- speed  arrows move  f fit  r restart  c color  q quit" ESC "[K")))
+          (let ((ev (tty/read-event (if running delay -1))) (t (get ev "type")) (k (get ev "key")))
+            (cond
+              ((= t "timeout") (when running (advance)))
+              ((= t "eof") (set! quit true))
+              ((not (or (= t "down") (= t "repeat"))) nil)
+              ((and (get ev "ctrl") (= k "c")) (set! quit true))
+              ((or (get ev "ctrl") (get ev "alt")) nil)
+              ((or (= k "q") (= k "escape")) (set! quit true))
+              ((or (= k "space") (= k " ")) (set! running (not running)))
+              ((= k "n") (set! running false) (advance))
+              ((or (= k "+") (= k "=")) (set! delay (max 10 (/ delay 2))))
+              ((= k "-") (set! delay (min 5000 (* delay 2))))
+              ((= k "left") (pan -4 0))
+              ((= k "right") (pan 4 0))
+              ((= k "up") (pan 0 -4))
+              ((= k "down") (pan 0 4))
+              ((= k "f") (set! view (center-view cells (get view "w") (get view "h"))))
+              ((= k "c") (set! color (not color)))
+              ((= k "r") (set! cells initial) (set! gen 0) (set! pops (list (len initial)))))))))
+    (when (has? opts "--svg")
+      (let ((svg (svg-filmstrip (str (get pat "name") " · " (get rule "text") " · generation " gen) (list (list gen cells)) pops
+                                (int-opt opts "--cell" 10 2 40))))
+        (validate-svg svg)
+        (fs/write (get opts "--svg") svg)))
+    (result 0 (str (get pat "name") ": stopped at generation " gen " with " (len cells) " cells\n") "")))
+
+(defn cmd-run (opts args)
+  (let ((pat (pattern-from-opts opts args)) (rule (rule-for opts pat)))
+    (if (or (has? opts "--headless") (not (tty/isatty? "stdout")) (not (tty/isatty? "stdin")))
+      (run-headless pat rule opts)
+      (animate pat rule opts))))
+
+(defn cmd-patterns (opts args)
+  (result 0 (str (str/join (concat (list "NAME          CELLS  SIZE   DESCRIPTION")
+                                   (list/map (fn (p) (let ((c (decode-rle (nth p 2))) (bb (bbox c)))
+                                                       (str (str/pad-right (first p) 13) (str/pad-left (str (len c)) 6) "  "
+                                                            (str/pad-right (str (get bb "w") "x" (get bb "h")) 7) (nth p 1))))
+                                             PATTERNS)) "\n") "\n") ""))
+
+(defn need-pattern (args)
+  (load-pattern (or (first args) (usage-error "give a pattern name or a file"))))
+
+(defn cmd-show (opts args)
+  (let ((pat (need-pattern args)) (cells (get pat "cells")) (view (board-view opts cells)))
+    (result 0 (str (str/join (concat (list (str (get pat "name") ": " (len cells) " cells, bbox " (bbox-text cells)
+                                                ", rule " (get (rule-for opts pat) "text")))
+                                     (get pat "comments")
+                                     (frame-lines (render-lines cells view) (get view "w") (color? opts))) "\n") "\n") "")))
+
+(defn cmd-rle (opts args)
+  (let ((pat (need-pattern args)))
+    (result 0 (str (encode-rle (get pat "cells") (get pat "name") (get (rule-for opts pat) "text")) "\n") "")))
+
+; analyze looks for a generation with the shape of an earlier generation. It gives a map with
+; "kind" ("still life", "oscillator", "spaceship", "dies" or "unknown") and "first" "period"
+; "dx" "dy" "gen".
+(defn analyze (cells rule max-gens)
+  (let ((shapes (list)) (origins (list)) (gen 0) (cur cells) (found nil))
+    (while (nil? found)
+      (let ((bb (bbox cur))
+            (shape (when bb (str/join (translate cur (- 0 (get bb "x")) (- 0 (get bb "y"))) ",")))
+            (seen (if bb (list/index-of shapes shape) -1)))
+        (cond
+          ((nil? bb) (set! found (map "kind" "dies" "gen" gen)))
+          ((>= seen 0)
+            (let ((dx (- (get bb "x") (first (nth origins seen)))) (dy (- (get bb "y") (nth (nth origins seen) 1))) (p (- gen seen)))
+              (set! found (map "kind" (cond ((or (!= dx 0) (!= dy 0)) "spaceship") ((= p 1) "still life") (else "oscillator"))
+                               "first" seen "period" p "dx" dx "dy" dy "gen" gen))))
+          ((>= gen max-gens) (set! found (map "kind" "unknown" "gen" gen)))
+          (else
+            (set! shapes (push shapes shape))
+            (set! origins (push origins (list (get bb "x") (get bb "y"))))
+            (set! cur (step cur rule))
+            (set! gen (+ gen 1))))))
+    found))
+
+(defn speed-text (dx dy p)
+  (let ((m (max (math/abs dx) (math/abs dy))) (g (math/gcd m p)))
+    (str (if (= m g) "" (/ m g)) "c/" (/ p g) " "
+         (cond ((or (= dx 0) (= dy 0)) "orthogonal") ((= (math/abs dx) (math/abs dy)) "diagonal") (else "oblique")))))
+
+(defn analysis-text (a)
+  (let ((kind (get a "kind")) (after (if (> (get a "first" 0) 0) (str " after " (get a "first") " generations") "")))
+    (cond
+      ((= kind "dies") (str "dies: no cells at generation " (get a "gen")))
+      ((= kind "unknown") (str "unknown: no repeat in " (get a "gen") " generations"))
+      ((= kind "still life") (str "still life" after))
+      ((= kind "oscillator") (str "oscillator with period " (get a "period") after))
+      (else (str "spaceship with period " (get a "period") ", it moves (" (get a "dx") "," (get a "dy") ") in "
+                 (get a "period") " generations, speed " (speed-text (get a "dx") (get a "dy") (get a "period")) after)))))
+
+(defn cmd-analyze (opts args)
+  (let ((pat (need-pattern args)) (rule (rule-for opts pat)) (a (analyze (get pat "cells") rule (int-opt opts "--max" 300 1 5000))))
+    (result 0 (if (has? opts "--json")
+                (str (json/encode (assoc (assoc a "pattern" (get pat "name")) "rule" (get rule "text"))) "\n")
+                (str (get pat "name") " (" (get rule "text") "): " (analysis-text a) "\n"))
+            "")))
+
+(def COMMANDS (map "run" cmd-run "patterns" cmd-patterns "show" cmd-show "rle" cmd-rle "analyze" cmd-analyze))
+(def FLAGS (map "--pattern" "value" "--rle" "value" "--rule" "value" "--steps" "value" "--headless" "bool"
+                "--svg" "value" "--frames" "value" "--cell" "value" "--view" "value" "--delay" "value"
+                "--max" "value" "--json" "bool" "--no-color" "bool" "--help" "bool" "--self-test" "bool"))
+
+(defn run (argv)
+  (try
+    (let ((cli (parse-cli argv FLAGS)) (opts (get cli "opts")) (args (get cli "args")))
+      (cond
+        ((has? opts "--help") (result 0 (str USAGE "\n") ""))
+        ((has? opts "--self-test") (self-test))
+        ((= (len args) 0) (cmd-run opts args))
+        ((has? COMMANDS (first args)) ((get COMMANDS (first args)) opts (rest args)))
+        (else (usage-error (str "unknown command " (first args))))))
+    (catch e
+      (if (str/starts-with? e USAGE-TAG)
+        (result 2 "" (str PROG ": " (str/strip-prefix e USAGE-TAG) " (see --help)"))
+        (result 1 "" (str PROG ": " e))))))
+
+; ---- Self-test --------------------------------------------------------------------
+; The checks use small patterns and few generations, because the POSIX sh runtime is slow.
+; Many expected values are repr strings, because a string literal is one value in the parse.
+(def CHECKS 0)
+(def FAILURES "")
+
+(defn check (label got want)
+  (set! CHECKS (+ CHECKS 1))
+  (unless (= got want)
+    (set! FAILURES (str FAILURES "FAIL: " label "\n  got:  " (repr got) "\n  want: " (repr want) "\n"))))
+
+(defn error-of (thunk) (try (do (thunk) nil) (catch e e)))
+
+; with-temp-dir sets the signal handlers first, then makes the directory. It removes the
+; directory after success, after an error and after a signal.
+(def TEMP-DIR nil)
+(defn remove-temp-dir () (when TEMP-DIR (fs/rm TEMP-DIR) (set! TEMP-DIR nil)))
+(defn with-temp-dir (body)
+  (let ((signals (list (list "INT" 130) (list "TERM" 143) (list "HUP" 129))))
+    (list/map (fn (s) (sys/trap (first s) (fn (sig) (remove-temp-dir) (sys/exit (nth s 1))))) signals)
+    (let ((failure (error-of (fn () (set! TEMP-DIR (fs/mktemp (str PROG "-") true)) (body TEMP-DIR)))))
+      (remove-temp-dir)
+      (list/map (fn (s) (sys/trap (first s) "default")) signals)
+      (when failure (error failure)))))
+
+(def TEST-RLE "#N Test shape
+#C Two rows, then three empty rows.
+x = 5, y = 6, rule = b36/s23
+2o2bo$
+b3o2$
+2$4o!")
+
+(defn self-test ()
+  (with-temp-dir
+    (fn (dir)
+      (let ((glider (decode-rle "bo$2bo$3o!"))
+            (pat (parse-rle TEST-RLE))
+            (svg-path (path/join dir "life.svg"))
+            (headless (run (list "--headless" "--steps" "2" "--pattern" "blinker" "--no-color" "--frames" "2" "--svg" svg-path)))
+            (bgens (list/map (fn (f) (nth f 1)) (get (get headless "sim") "frames")))
+            (glide (analyze glider LIFE 9))
+            (tree (get headless "tree"))
+            (svg (fs/read svg-path))
+            (out (fn (& argv)
+                   (let ((r (run argv))) (if (= (get r "code") 0) (get r "out") (list (get r "code") (get r "err")))))))
+        (check "keys" (repr (list (cells-to-xy glider) (cells-to-xy (cells-from-xy (list (list -3 -2) (list 5 -2)))) (bbox (translate glider -9 4))))
+          "(((1 0) (2 1) (0 2) (1 2) (2 2)) ((-3 -2) (5 -2)) {\"x\": -9, \"y\": 4, \"w\": 3, \"h\": 3})")
+        (check "runs" (runs (cells-from-xy (list (list 0 0) (list 1 0) (list 2 0) (list 4 0) (list 0 1))))
+          (list (list (key 0 0) 3) (list (key 4 0) 1) (list (key 0 1) 1)))
+        (check "blinker has period 2" (list (map/from-entries (get (get headless "sim") "frames")) (repr (cells-to-xy (step (first bgens) LIFE))))
+          (list (map "0" (first bgens) "2" (first bgens)) "((1 -1) (1 0) (1 1))"))
+        ; analyze compares the shape of each generation with the earlier shapes. Thus this
+        ; result also tells that generations 1..3 have other shapes.
+        (check "glider moves (1,1) every 4 generations" (select-keys glide (list "kind" "first" "period" "dx" "dy"))
+          (map "kind" "spaceship" "first" 0 "period" 4 "dx" 1 "dy" 1))
+        (check "analysis" (list (analysis-text glide) (analysis-text (analyze (list (key 0 0) (key 1 1)) LIFE 9))
+                                (analysis-text (map "kind" "oscillator" "period" 2 "first" 3)) (speed-text 2 0 4) (speed-text -2 -1 5))
+          (list "spaceship with period 4, it moves (1,1) in 4 generations, speed c/4 diagonal" "dies: no cells at generation 1"
+                "oscillator with period 2 after 3 generations" "c/2 orthogonal" "2c/5 oblique"))
+        (check "rules" (list (get (parse-rule "b36/s23") "text") (get (parse-rule "23/3") "codes") (error-of (fn () (parse-rule "B0/S8")))
+                             (error-of (fn () (parse-rule "B9/S2"))))
+          (list "B36/S23" (list 3 11 12) "invalid rule 'B0/S8' (B0 rules are not supported)" "invalid rule 'B9/S2' (the digits must be 0..8)"))
+        (check "HighLife births with 6 neighbours" (repr (cells-to-xy (step (cells-from-xy (list (list 0 0) (list 1 0) (list 2 0) (list 0 2) (list 1 2) (list 2 2))) (parse-rule "B36/S23"))))
+          "((1 -1) (1 0) (1 1) (1 2) (1 3))")
+        (check "RLE header, comments and rows" (repr (list (get pat "name") (get pat "comments") (get pat "rule") (cells-to-xy (get pat "cells"))))
+          "(\"Test shape\" (\"Two rows, then three empty rows.\") \"b36/s23\" ((0 0) (1 0) (4 0) (1 1) (2 1) (3 1) (0 5) (1 5) (2 5) (3 5)))")
+        (check "RLE with other letters" (repr (cells-to-xy (decode-rle "2A$b\nC!"))) "((0 0) (1 0) (1 1))")
+        (check "RLE errors" (list (error-of (fn () (parse-rle "x = 2, y = 1\n3o!"))) (error-of (fn () (decode-rle "2o?o!")))
+                                  (error-of (fn () (parse-rle "x = 3\nbo!"))) (error-of (fn () (decode-rle "3o5!"))))
+          (list "RLE: the cells do not fit in the header size 2x1" "RLE: unexpected character '?'"
+                "RLE: invalid header 'x = 3'" "RLE: the run count 5 has no tag"))
+        (check "RLE round trip" (decode-rle (str/slice (encode-rle (get pat "cells") "" "B36/S23") 28)) (get pat "cells"))
+        (check "RLE lines of 70 characters" (wrap-tokens (list/repeat 8 "123456789o") 70) (str (str/repeat "123456789o" 7) "\n123456789o"))
+        (check "rle command" (out "rle" "glider") "#N glider\nx = 3, y = 3, rule = B3/S23\nbo$2bo$3o!\n")
+        (check "half blocks" (render-lines glider (map "x" 0 "y" 0 "w" 3 "h" 3)) (list " ▀▄" "▀▀▀"))
+        (check "colors" (let ((c (frame-lines (list " ▀▄" "   ") 3 true))) (list (list/map ansi/strip c) (str/contains? (nth c 1) ESC) (nth c 2)))
+          (list (list "┌───┐" "│ ▀▄│" "│   │" "└───┘") true "│   │"))
+        (check "snapshot generations" (list (snapshot-gens 40 4) (snapshot-gens 3 5)) (list (list 0 13 26 40) (list 0 1 2 3)))
+        (check "headless run" (get headless "out")
+          (str "blinker | B3/S23 | generation 2 | 3 cells | bbox 3x1 at (0,0)\n┌─────┐\n│ ▄▄▄ │\n│     │\n└─────┘\n"
+               "population ▁▁▁ 3..3\nbbox area  ▁▁▁ 3..3\nwrote " svg-path " (2 frames, " (str/len svg) " bytes, valid XML)\n"))
+        ; The tree comes from xml/parse in validate-svg, which also renders it again and compares.
+        (check "SVG is valid XML" (list (first tree) (select-keys (nth tree 1) (list "width" "height" "xmlns")))
+          (list "svg" (map "width" "360" "height" "194" "xmlns" "http://www.w3.org/2000/svg")))
+        (check "SVG elements" (list/frequencies (svg-tags tree)) (map "svg" 1 "rect" 5 "text" 4 "g" 5 "title" 3 "path" 2 "line" 1 "polyline" 1))
+        (check "SVG text" (list/map (fn (t) (str/contains? svg t)) (list "gen 0 · 3 cells" "generation 2: 3 cells, bounding box 3x1 at (0,0)"))
+          (list true true))
+        (check "JSON and a pattern that dies"
+          (out "--headless" "--json" "--rle" (let ((p (path/join dir "pair.rle"))) (fs/write p "x = 2, y = 1\n2o!") p))
+          (str (json/encode (map "pattern" "pair" "rule" "B3/S23" "generation" 1 "population" 0 "bbox" nil "died" 1
+                                 "history" (map "population" (list 2 0) "area" (list 2 0))) true) "\n"))
+        (check "errors" (list (out "--pattern" "nope" "--headless") (out "--headless" "--steps" "-1") (out "fly"))
+          (list (list 2 "life_sim: unknown pattern or file nope (see the patterns command) (see --help)")
+                (list 2 "life_sim: --steps must be an integer in 0..100000 (see --help)")
+                (list 2 "life_sim: unknown command fly (see --help)"))))))
+  (if (= FAILURES "")
+    (result 0 (str "PASS: " PROG " (" CHECKS " checks)\n") "")
+    (result 1 FAILURES "")))
+
+; ---- Main ------------------------------------------------------------------------
+(defn main (argv)
+  (let ((r (run argv)))
+    (print (get r "out"))
+    (unless (= (get r "err") "") (eprintln (get r "err")))
+    (get r "code")))
+
+(sys/exit (main (sys/args)))

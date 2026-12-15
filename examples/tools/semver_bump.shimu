@@ -1,0 +1,438 @@
+#!/usr/bin/env shimu
+; examples/tools/semver_bump.shimu - SemVer 2.0.0 version toolkit
+;
+; Increments, sorts, and compares versions, and tests them against npm-style ranges.
+; The results agree with the "semver" package of npm, which many tools use.
+;
+; Usage:  shimu examples/tools/semver_bump.shimu COMMAND [options] ARGS...
+; Exit:   0 = success or true, 1 = false or no match, 2 = usage error or invalid version
+
+(def TOOL "semver_bump")
+
+(def HELP "semver_bump - SemVer 2.0.0 version toolkit
+
+Usage:
+  semver_bump.shimu bump major|minor|patch|prerelease VERSION [--preid ID]
+  semver_bump.shimu check VERSION RANGE [--include-prerelease]
+  semver_bump.shimu sort [--desc] [--skip-invalid] VERSION... | -
+  semver_bump.shimu max-satisfying RANGE VERSION... | -
+                    [--include-prerelease] [--skip-invalid]
+  semver_bump.shimu compare VERSION1 VERSION2
+  semver_bump.shimu info VERSION
+
+Commands:
+  bump            Show the next version. A pre-release becomes its release first:
+                  '2.0.0-rc.1' with major gives '2.0.0'.
+  check           Tell if a version is in a range. The exit code is 0 or 1.
+  sort            Sort versions by SemVer precedence, one on each line.
+  max-satisfying  Show the highest version that is in a range.
+  compare         Show -1, 0, or 1.
+  info            Show the parts of a version as JSON.
+
+Options:
+  --preid ID            Name for the pre-release, such as 'rc' or 'beta'.
+  --include-prerelease  Let pre-releases be in a range that does not name them.
+  --desc                Sort from the highest to the lowest version.
+  --skip-invalid        Ignore the words that are not versions.
+  -h, --help            Show this help.
+  --self-test           Run the built-in tests.
+
+Ranges: 1.2.3  ^1.2  ~1.2.3  1.x  >=1.2 <2  '1.2 - 1.4'  '^1.2 || ^2.0'  !=1.2.3
+A version can have a 'v' before it. Use - to read the versions from stdin.
+
+Exit codes: 0 = success or true, 1 = false or no match, 2 = usage error or invalid version.
+
+Example:
+  git tag | semver_bump.shimu max-satisfying --skip-invalid '^1.2' -")
+
+; ---- Errors and command line -----------------------------------------------
+(defn usage-error (msg) (error (str msg "\nTry '" TOOL ".shimu --help'.")))
+
+; Split argv into {opts, pos}. spec is a map of "--name" to "flag" or "value".
+(defn parse-args (argv spec)
+  (let ((opts (map)) (pos (list)) (todo argv))
+    (while (> (len todo) 0)
+      (let ((a (first todo)) (kind (get spec a)))
+        (cond
+          ((not (str/starts-with? a "--")) (set! pos (push pos a)))
+          ((nil? kind) (usage-error (str "unknown option '" a "'")))
+          ((= kind "flag") (set! opts (assoc opts a true)))
+          ((< (len todo) 2) (usage-error (str "option '" a "' needs a value")))
+          (else (set! opts (assoc opts a (nth todo 1))) (set! todo (rest todo))))
+        (set! todo (rest todo))))
+    (map "opts" opts "pos" pos)))
+
+(defn need-args (pos n text)
+  (unless (= (len pos) n) (usage-error (str "use: " text))))
+
+; ---- Versions --------------------------------------------------------------
+(defn bare (v) (str/strip-prefix v "v"))
+
+(defn parse-version (v)
+  (try (semver/parse (bare v))
+    (catch e (error (str "'" v "' is not a valid version (" (str/strip-prefix e "semver: ") ")")))))
+
+(defn make-version (major minor patch) (str major "." minor "." patch))
+
+(defn digits? (s) (and (!= s "") (= (str/trim s "0123456789") "")))
+
+; Add 1 to an int or to digits. The sum of a larger number would become negative.
+(defn increment (n)
+  (let ((i (if (str? n) (try (to-int n) (catch e -1)) n)))
+    (if (or (< i 0) (= i 9223372036854775807))
+      (error (str "the number " n " is too large"))
+      (+ i 1))))
+
+; Add 1 to the last numeric part, so "rc.1" becomes "rc.2". If there is no numeric part, add ".0".
+(defn next-pre (pre)
+  (let ((parts (str/split pre "."))
+        (i (- (len parts) 1 (list/find-index digits? (list/reverse parts)))))
+    (if (list/any? digits? parts)
+      (str/join (assoc-in parts (list i) (to-str (increment (nth parts i)))) ".")
+      (str pre ".0"))))
+
+; A new name starts at 0. The same name continues its count.
+(defn named-pre (pre id)
+  (cond
+    ((or (nil? pre) (= pre "")) (str id ".0"))
+    ((str/starts-with? pre (str id "."))
+      (let ((rest-s (str/slice pre (+ (str/len id) 1) (str/len pre)))
+            (rparts (str/split rest-s ".")))
+        (if (and (> (len rparts) 0) (digits? (first rparts)))
+          (str id "." (next-pre rest-s))
+          (str id ".0"))))
+    (else (str id ".0"))))
+
+(defn bump (kind version id)
+  (let ((v (parse-version version))
+        (major (get v "major")) (minor (get v "minor")) (patch (get v "patch")) (pre (get v "pre"))
+        (core (make-version major minor patch)))
+    (str (if (= (bare version) version) "" "v")
+      (case kind
+        ("major" (if (and pre (= minor 0) (= patch 0)) core (make-version (increment major) 0 0)))
+        ("minor" (if (and pre (= patch 0)) core (make-version major (increment minor) 0)))
+        ("patch" (if pre core (make-version major minor (increment patch))))
+        ("prerelease"
+          (str (if pre core (make-version major minor (increment patch))) "-"
+               (cond (id (named-pre pre id)) (pre (next-pre pre)) (else "0"))))
+        (else (usage-error (str "unknown part '" kind "' (use major, minor, patch, or prerelease)")))))))
+
+; ---- Ranges ----------------------------------------------------------------
+; semver/satisfies? accepts only full versions, such as "^1.2.0". This code accepts the
+; short forms also. It changes each range into full comparators, as npm does.
+; A partial version is (parts pre level). level is the number of known parts.
+(defn valid-build? (b)
+  (and (!= b "")
+       (list/all? (fn (seg)
+                    (and (!= seg "")
+                         (= (str/trim seg "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-") "")))
+                  (str/split b "."))))
+
+(defn parse-partial (text word)
+  (let ((plus-cut (str/split-once text "+"))
+        (raw-main (if plus-cut (first plus-cut) text))
+        (build (if plus-cut (nth plus-cut 1) nil))
+        (clean (bare raw-main))
+        (halves (or (str/split-once clean "-") (list clean nil)))
+        (words (str/split (first halves) "."))
+        (known (list/take-while (fn (p) (not (list/contains? (list "x" "X" "*" "") p))) words))
+        (level (len known)))
+    (when (or (and (not (nil? build)) (not (valid-build? build)))
+              (> (len words) 3)
+              (not (list/all? (fn (p) (or (digits? p) (list/contains? (list "x" "X" "*") p))) words))
+              (not (list/all? (fn (p) (list/contains? (list "x" "X" "*") p)) (list/drop words level)))
+              (and (< level 3) (not (nil? (nth halves 1))))
+              (and (= level 3) (not (semver/valid? clean))))
+      (error (str "'" word "' is not a valid range")))
+    (list (list/map to-int (concat known (list/repeat (- 3 level) "0")))
+          (if (= level 3) (nth halves 1) nil)
+          level)))
+
+; The first version after all versions that have the same first i+1 parts.
+(defn after-part (parts i)
+  (make-version (if (= i 0) (increment (first parts)) (first parts))
+                (cond ((< i 1) 0) ((= i 1) (increment (nth parts 1))) (else (nth parts 1)))
+                (if (= i 2) (increment (nth parts 2)) 0)))
+
+; Change one operator and a partial version into a list of full comparators.
+; "-0" is the lowest pre-release. "<2.0.0-0" thus excludes the pre-releases of 2.0.0.
+(defn expand (op partial any-pre)
+  (let ((parts (first partial)) (level (nth partial 2)) (full (= level 3))
+        (pre (if (nth partial 1) (str "-" (nth partial 1)) ""))
+        (base-low (str (apply make-version parts) pre))
+        (low (str base-low (if (and any-pre (not full) (or (= level 0) (!= op "~"))) "-0" "")))
+        (above (fn (i) (str "<" (after-part parts i) "-0"))))
+    (cond
+      ((and (= level 0) (= op "!=")) (error (str "'" op "' needs a full version")))
+      ((= level 0) (if (or (= op "<") (= op ">")) (list "<0.0.0-0") (list (str ">=" low))))
+      ((= op "^")
+        (list (str ">=" low)
+              (above (min (- level 1) (if (> (first parts) 0) 0 (if (> (nth parts 1) 0) 1 2))))))
+      ((= op "~") (list (str ">=" base-low) (above (min (- level 1) 1))))
+      ((= op ">=") (list (str ">=" low)))
+      (full (list (str (if (= op "") "=" op) low)))
+      ((= op "=") (expand "" partial any-pre))
+      ((= op "") (list (str ">=" low) (above (- level 1))))
+      ((= op ">") (list (str ">=" (after-part parts (- level 1)) (if any-pre "-0" ""))))
+      ((= op "<") (list (str "<" (apply make-version parts) "-0")))
+      ((= op "<=") (list (above (- level 1))))
+      (else (error (str "'" op "' needs a full version"))))))
+
+(def OPERATORS (list ">=" "<=" "!=" "~>" "^" "~" ">" "<" "="))
+
+(defn expand-word (word any-pre)
+  (let ((op (list/find (fn (o) (str/starts-with? word o)) OPERATORS "")))
+    (expand (if (= op "~>") "~" op) (parse-partial (str/strip-prefix word op) word) any-pre)))
+
+; Remove the spaces after an operator, so ">= 1.2" becomes ">=1.2".
+(defn join-operators (words)
+  (list/reduce
+    (fn (acc w)
+      (if (and (> (len acc) 0) (list/contains? OPERATORS (list/last acc)))
+        (push (list/init acc) (str (list/last acc) w))
+        (push acc w)))
+    (list) words))
+
+; Change one clause, which is the text between "||", into a list of comparators.
+(defn expand-clause (text any-pre)
+  (let ((words (join-operators (str/split-ws text))))
+    (cond
+      ((= words (list)) (expand-word "*" any-pre))
+      ((and (= (len words) 3) (= (nth words 1) "-"))
+        (let ((lo-p (parse-partial (first words) (first words)))
+              (lo-str (str ">=" (apply make-version (first lo-p))
+                           (cond ((nth lo-p 1) (str "-" (nth lo-p 1)))
+                                 ((and any-pre (< (nth lo-p 2) 3)) "-0")
+                                 (else "")))))
+          (concat (list lo-str)
+                  (expand-word (str "<=" (nth words 2)) any-pre))))
+      (else (list/flat-map (fn (w) (expand-word w any-pre)) words)))))
+
+(defn expand-range (range-text any-pre)
+  (list/map (fn (c) (expand-clause c any-pre)) (str/split range-text "||")))
+
+; WORKAROUND: semver/satisfies? accepts each pre-release that has the correct precedence.
+; npm accepts "1.3.0-rc.1" only if the clause names a pre-release of 1.3.0.
+(defn pre-allowed? (version clause)
+  (let ((v (parse-version version))
+        (core (make-version (get v "major") (get v "minor") (get v "patch"))))
+    (or (nil? (get v "pre"))
+        (list/any? (fn (c) (= (first (str/split (str/trim-left c "<>=!") "-")) core))
+                   (list/filter (fn (c) (str/contains? c "-")) clause)))))
+
+(defn in-range? (version clauses any-pre)
+  (list/any?
+    (fn (clause)
+      (and (semver/satisfies? (bare version) (str/join clause " "))
+           (or any-pre (pre-allowed? version clause))))
+    clauses))
+
+; ---- Sort ------------------------------------------------------------------
+(defn sort-number (text) (str (str/pad-left (to-str (str/len text)) 4 "0") text))
+
+; Build a text key whose byte order is the SemVer precedence. Each number starts with its length.
+; "!" is lower than all identifier characters, and "~" is higher.
+(defn sort-key (version)
+  (let ((v (parse-version version)) (pre (get v "pre")))
+    (str (sort-number (to-str (get v "major"))) (sort-number (to-str (get v "minor")))
+         (sort-number (to-str (get v "patch")))
+         (if (nil? pre) "~"
+           (str/join (list/map (fn (id) (if (digits? id) (str "!0" (sort-number id)) (str "!1" id)))
+                               (str/split pre "."))
+                     "")))))
+
+; WORKAROUND: list/sort-with is an insertion sort that calls the function for each step.
+; 300 versions need more than one minute in dash. list/sort-by calls sort-key one time each.
+(defn sort-versions (versions desc)
+  ; Reverse two times, so versions with equal precedence keep their order.
+  (if desc
+    (list/reverse (list/sort-by sort-key (list/reverse versions)))
+    (list/sort-by sort-key versions)))
+
+(defn highest (versions)
+  (list/reduce
+    (fn (best v) (if (or (nil? best) (> (semver/compare (bare v) (bare best)) 0)) v best))
+    nil versions))
+
+; ---- Commands, argv -> (code out) ------------------------------------------
+(defn read-versions (words opts read-stdin)
+  (let ((all (if (= words (list "-")) (str/split-ws (read-stdin)) words)))
+    (when (= words (list)) (usage-error "one or more versions are necessary"))
+    (if (has? opts "--skip-invalid")
+      (list/filter (fn (v) (semver/valid? (bare v))) all)
+      (do (list/map parse-version all) all))))
+
+(defn cmd-bump (pos opts read-stdin)
+  (let ((id (get opts "--preid")))
+    (need-args pos 2 "bump major|minor|patch|prerelease VERSION")
+    (when id
+      (unless (= (first pos) "prerelease") (usage-error "--preid is only for prerelease"))
+      (unless (semver/valid? (str "0.0.0-" id)) (error (str "'" id "' is not a valid pre-release name"))))
+    (list 0 (str (bump (first pos) (nth pos 1) id) "\n"))))
+
+(defn cmd-check (pos opts read-stdin)
+  (need-args pos 2 "check VERSION RANGE")
+  (let ((any-pre (has? opts "--include-prerelease"))
+        (version (first pos))
+        (ok (do (parse-version version) (in-range? version (expand-range (nth pos 1) any-pre) any-pre))))
+    (list (if ok 0 1)
+          (str version (if ok " satisfies '" " does not satisfy '") (nth pos 1) "'\n"))))
+
+(defn cmd-sort (pos opts read-stdin)
+  (list 0 (str/join (list/map (fn (v) (str v "\n"))
+                      (sort-versions (read-versions pos opts read-stdin) (has? opts "--desc"))) "")))
+
+(defn cmd-max (pos opts read-stdin)
+  (when (= pos (list)) (usage-error "use: max-satisfying RANGE VERSION..."))
+  (let ((any-pre (has? opts "--include-prerelease"))
+        (clauses (expand-range (first pos) any-pre))
+        (versions (read-versions (rest pos) opts read-stdin))
+        (best (highest (list/filter (fn (v) (in-range? v clauses any-pre)) versions))))
+    (if best (list 0 (str best "\n")) (list 1 ""))))
+
+(defn cmd-compare (pos opts read-stdin)
+  (need-args pos 2 "compare VERSION1 VERSION2")
+  (list/map parse-version pos)
+  (list 0 (str (semver/compare (bare (first pos)) (bare (nth pos 1))) "\n")))
+
+(defn cmd-info (pos opts read-stdin)
+  (need-args pos 1 "info VERSION")
+  (list 0 (str (json/encode (map/merge (map "version" (bare (first pos))) (parse-version (first pos))) true) "\n")))
+
+(def COMMANDS
+  (map "bump" (list cmd-bump (map "--preid" "value"))
+       "check" (list cmd-check (map "--include-prerelease" "flag"))
+       "sort" (list cmd-sort (map "--desc" "flag" "--skip-invalid" "flag"))
+       "max-satisfying" (list cmd-max (map "--include-prerelease" "flag" "--skip-invalid" "flag"))
+       "compare" (list cmd-compare (map))
+       "info" (list cmd-info (map))))
+
+; Run one command. Returns (code out err). read-stdin is a function, so the tests can replace it.
+(defn run-command (argv read-stdin)
+  (try
+    (let ((command (get COMMANDS (or (first argv) ""))))
+      (when (nil? command)
+        (usage-error (str (if (first argv) (str "unknown command '" (first argv) "'") "a command is necessary")
+                          " (" (str/join (keys COMMANDS) ", ") ")")))
+      (let ((args (parse-args (rest argv) (nth command 1))))
+        (push ((first command) (get args "pos") (get args "opts") read-stdin) "")))
+    (catch e (list 2 "" (str TOOL ": " e)))))
+
+; ---- Self-test -------------------------------------------------------------
+(def CHECKS 0)
+(def FAILURES (list))
+
+(defn check (name got want)
+  (set! CHECKS (+ CHECKS 1))
+  (unless (= got want)
+    (set! FAILURES (push FAILURES (str name "\n    got:  " (repr got) "\n    want: " (repr want))))))
+
+; Run one command line. Gives "CODE OUTPUT", with the first line of an error message.
+(defn run-line (line stdin)
+  (let ((r (run-command (str/split-ws line) (fn () stdin))))
+    (str/trim (str (first r) " " (first (str/lines (str (nth r 1) (nth r 2) "\n")))))))
+
+; Each line of a table is "INPUT => EXPECTED".
+(defn check-table (name f table)
+  (list/map
+    (fn (line)
+      (let ((pair (str/split line " => ")))
+        (check (str name ": " (first pair)) (f (first pair)) (nth pair 1))))
+    (str/lines table)))
+
+(defn test-bump ()
+  (check-table "bump" (fn (line) (apply bump (str/split-ws (str line))))
+"major 1.2.3 - => 2.0.0
+major 2.0.0-rc.1 - => 2.0.0
+major 1.1.0-rc.1 - => 2.0.0
+minor v1.2.3+b5 - => v1.3.0
+minor 1.2.0-5 - => 1.2.0
+patch 1.2.3 - => 1.2.4
+patch 1.2.3-rc.1 - => 1.2.3
+prerelease 1.2.3 rc => 1.2.4-rc.0
+prerelease 1.2.3-rc.9 rc => 1.2.3-rc.10
+prerelease 1.2.3-alpha.4 beta => 1.2.3-beta.0
+prerelease 1.2.3-rc rc => 1.2.3-rc.0
+prerelease 1.2.3-rc.x rc => 1.2.3-rc.0")
+  (check "bump with no name" (list/map (fn (v) (bump "prerelease" v nil)) (list "1.2.3" "1.2.3-a" "1.2.3-a.1.b"))
+    (list "1.2.4-0" "1.2.3-a.0" "1.2.3-a.2.b")))
+
+(defn test-ranges ()
+  (check-table "range" (fn (text) (str/join (list/map (fn (c) (str/join c " ")) (expand-range text false)) " || "))
+"^1.2.3 => >=1.2.3 <2.0.0-0
+^0.2.3 => >=0.2.3 <0.3.0-0
+^0.0.3 => >=0.0.3 <0.0.4-0
+^0 => >=0.0.0 <1.0.0-0
+~1.2.3 => >=1.2.3 <1.3.0-0
+~1 => >=1.0.0 <2.0.0-0
+1.2.x => >=1.2.0 <1.3.0-0
+> 1.2 <= 3 => >=1.3.0 <4.0.0-0
+<1.2 || * => <1.2.0-0 || >=0.0.0
+1.2 - 2.3.4 => >=1.2.0 <=2.3.4
+>=v1.2.3-rc.1 => >=1.2.3-rc.1")
+  (check-table "satisfies"
+    (fn (text)
+      (let ((parts (str/split text " in ")))
+        (str (in-range? (first parts) (expand-range (nth parts 1) false) false))))
+"1.4.2 in ^1.2 => true
+2.0.0-rc.1 in ^1.2 => false
+1.3.0-rc.1 in ^1.2 => false
+1.2.3-rc.2 in ^1.2.3-rc.1 => true
+1.2.4-rc.2 in ^1.2.3-rc.1 => false
+v2.1.0 in ^1.2 || ~2.1 => true
+1.2.3 in !=1.2.3 => false"))
+
+(defn test-commands ()
+  (let ((ordered (str/split-ws "1.0.0-alpha 1.0.0-alpha.1 1.0.0-alpha.beta 1.0.0-beta 1.0.0-beta.2 1.0.0-beta.11 1.0.0-rc.1 1.0.0 v1.2.0 1.10.0")))
+    (check "sort" (sort-versions (list/rotate ordered 4) false) ordered)
+    (check "sort agrees with semver/compare"
+      (list/unique (list/map (fn (p) (semver/compare (bare (first p)) (bare (nth p 1)))) (list/window ordered 2)))
+      (list -1))
+    (check "sort down keeps equal versions in order" (sort-versions (list "1.0.0+a" "2.0.0" "1.0.0+b") true)
+      (list "2.0.0" "1.0.0+a" "1.0.0+b")))
+  (check-table "command" (fn (line) (run-line line "v1.0.0 nightly v1.4.0\nv2.0.0-rc.1 v1.3.9"))
+"bump minor 1.2.3 => 0 1.3.0
+check 1.2.3 ~1.2 => 0 1.2.3 satisfies '~1.2'
+check 1.3.0 ~1.2 => 1 1.3.0 does not satisfy '~1.2'
+check 1.3.0-rc.1 1.x --include-prerelease => 0 1.3.0-rc.1 satisfies '1.x'
+max-satisfying ^1.0 - --skip-invalid => 0 v1.4.0
+max-satisfying * - --skip-invalid --include-prerelease => 0 v2.0.0-rc.1
+max-satisfying ^3 1.0.0 => 1
+sort --desc 1.0.0 => 0 1.0.0
+compare 1.0.0 v1.0.0-rc.1 => 0 1
+sort - => 2 semver_bump: 'nightly' is not a valid version (expected MAJOR.MINOR.PATCH)
+check 1.2.3 1.2.3.4 => 2 semver_bump: '1.2.3.4' is not a valid range
+check 1.2.3 >=abc => 2 semver_bump: '>=abc' is not a valid range
+bump huge 1.2.3 => 2 semver_bump: unknown part 'huge' (use major, minor, patch, or prerelease)
+bump major 9223372036854775807.0.0 => 2 semver_bump: the number 9223372036854775807 is too large
+bump prerelease 1.0.0-99999999999999999999 => 2 semver_bump: the number 99999999999999999999 is too large
+bump major 1.2 => 2 semver_bump: '1.2' is not a valid version (expected MAJOR.MINOR.PATCH)
+bump major 1.2.3 --preid rc => 2 semver_bump: --preid is only for prerelease
+bump prerelease 1.2.3 --preid => 2 semver_bump: option '--preid' needs a value
+sort --nope 1.0.0 => 2 semver_bump: unknown option '--nope'
+compare 1.0.0 => 2 semver_bump: use: compare VERSION1 VERSION2
+nope => 2 semver_bump: unknown command 'nope' (bump, check, sort, max-satisfying, compare, info)")
+  (check "info" (json/parse (nth (run-command (list "info" "v1.2.3-rc.1+b") nil) 1))
+    (map "version" "1.2.3-rc.1+b" "major" 1 "minor" 2 "patch" 3 "pre" "rc.1" "build" "b")))
+
+(defn self-test ()
+  (let ((crash (try (do (test-bump) (test-ranges) (test-commands) nil) (catch e (str "stopped: " e)))))
+    (when crash (set! FAILURES (push FAILURES crash)))
+    (if (= FAILURES (list))
+      (do (println (str "PASS: " TOOL " (" CHECKS " checks)")) 0)
+      (do (list/map (fn (f) (eprintln (str "FAIL: " f))) FAILURES)
+          (eprintln (str "FAIL: " TOOL " (" (len FAILURES) " of " CHECKS " checks)"))
+          1))))
+
+; ---- Entry point -----------------------------------------------------------
+(defn main (argv)
+  (cond
+    ((or (list/contains? argv "--help") (list/contains? argv "-h")) (println HELP) 0)
+    ((= argv (list "--self-test")) (self-test))
+    (else
+      (let ((r (run-command argv io/read-stdin)))
+        (print (nth r 1))
+        (unless (= (nth r 2) "") (eprintln (nth r 2)))
+        (first r)))))
+
+(sys/exit (main (sys/args)))

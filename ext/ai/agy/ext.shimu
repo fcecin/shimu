@@ -1,0 +1,214 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/ai/agy/ext.shimu — Local Subscription Antigravity CLI Device Extension
+;
+; Implements the shimu AI device contract (`info`, `build-cmd`, `ask`, `reset!`)
+; over local `agy --print` (sandboxed, slash commands disabled, nested-safe).
+; ============================================================================
+
+(def AGY_INFO nil)
+
+(defn agy-first-line (s)
+  (let ((lines (str/split (str/trim s) "\n")))
+    (if (> (len lines) 0) (str/trim (nth lines 0)) "")))
+
+(defn agy-abs-bin (p)
+  (if (or (nil? p) (= p "")) p (path/abs p)))
+
+(defn agy-detect-impl (ctx)
+  (let ((raw-p (sys/which "agy"))
+        (p (if (nil? raw-p) nil (agy-abs-bin raw-p))))
+    (if (nil? p)
+      (map "ready" false "device" "agy" "modes" (list "print")
+           "detail" "agy CLI not found on PATH")
+      (let ((vr (try (proc/run (list p "--version") (map "timeout_ms" 5000 "stdin" ""))
+                     (catch e (map "code" 1 "out" "" "err" (to-str e)))))
+            (out-s (if (> (str/len (get vr "out" "")) 0) (get vr "out") (get vr "err" "")))
+            (ver (agy-first-line out-s)))
+        (if (not (= (get vr "code" 1) 0))
+          (map "ready" false "device" "agy" "path" p "modes" (list "print")
+               "detail" (str p " failed --version: " ver))
+          (map "ready" true
+               "device" "agy"
+               "path" p
+               "version" ver
+               "modes" (list "print")
+               "capabilities" (list "print" "effort" "model" "sandbox")
+               "detail" (str p " (" ver ")")))))))
+
+(defn agy/reset! () (set! AGY_INFO nil) true)
+
+; Align model suffix (-low/-medium/-high/-xhigh) with --effort so agy never rejects conflicts
+(defn agy-align-model-effort (model effort)
+  (let ((eff (if (= effort "max") "xhigh" effort)))
+    (if (or (= model "") (= eff ""))
+      (map "model" model "effort" eff)
+      (let ((sufs (list "-low" "-medium" "-high" "-xhigh")) (i 0) (aligned model))
+        (while (< i (len sufs))
+          (let ((sf (nth sufs i)))
+            (when (str/ends-with? model sf)
+              (set! aligned (str (str/slice model 0 (- (str/len model) (str/len sf))) "-" eff))))
+          (set! i (+ i 1)))
+        (map "model" aligned "effort" eff)))))
+
+(defn agy/info ()
+  (when (nil? AGY_INFO) (set! AGY_INFO (agy-detect-impl (map))))
+  AGY_INFO)
+
+(defn agy-clean-env ()
+  (map "CLAUDECODE" nil
+       "ANTIGRAVITY_AGENT" nil
+       "ANTIGRAVITY_CONVERSATION_ID" nil
+       "ANTIGRAVITY_TRAJECTORY_ID" nil
+       "ANTIGRAVITY_SOURCE_METADATA" nil))
+
+(defn agy/build-cmd (prompt opts)
+  (let ((info (agy/info))
+        (o (if (nil? opts) (map) opts))
+        (bin (get info "path" "agy"))
+        (argv (list bin))
+        (raw-model  (let ((v (get o "model" (env/get "SHIMU_AI_AGY_MODEL" "")))) (if (str? v) v "")))
+        (raw-effort (let ((v (get o "effort" ""))) (if (str? v) v "")))
+        (al (agy-align-model-effort raw-model raw-effort))
+        (model  (get al "model"))
+        (effort (get al "effort"))
+        (system (let ((v (get o "system" ""))) (if (str? v) v "")))
+        (isolated (get o "isolated" true))
+        (wd (let ((v (get o "workdir" ""))) (if (str? v) v "")))
+        (text (if (> (str/len system) 0) (str system "\n\n" prompt) prompt))
+        (text-bytes (str/len text))
+        (max-arg (if (= (sys/os) "windows") 28000 100000))
+        (use-stream (or (> text-bytes max-arg) (get o "stream_json" false))))
+    (when isolated
+      (set! argv (push argv "--disable-slash-commands"))
+      (set! argv (push argv "--sandbox")))
+    (when (> (str/len model) 0)
+      (set! argv (push argv "--model")) (set! argv (push argv model)))
+    (when (> (str/len effort) 0)
+      (set! argv (push argv "--effort")) (set! argv (push argv effort)))
+    (if use-stream
+      (let ((ndjson (str (json/encode (map "event" "user"
+                                           "message" (map "role" "user" "content" text))) "\n")))
+        (set! argv (push argv "--input-format"))  (set! argv (push argv "stream-json"))
+        (set! argv (push argv "--output-format")) (set! argv (push argv "stream-json"))
+        (set! argv (push argv "--print="))
+        (map "device" "agy" "mode" "print" "transport" "stream-json"
+             "argv" argv "stdin" ndjson "cwd" wd "env" (agy-clean-env)))
+      (do
+        (set! argv (push argv "--output-format")) (set! argv (push argv "text"))
+        (set! argv (push argv (str "--print=" text)))
+        (map "device" "agy" "mode" "print" "transport" "argv"
+             "argv" argv "stdin" "" "cwd" wd "env" (agy-clean-env))))))
+
+(def _AGY_NO_RESULT_ERR "agy stream-json output had no result event")
+
+(defn agy-parse-stream-json (raw)
+  (let ((lines (str/split (if (str? raw) raw "") "\n"))
+        (res-text nil)
+        (res-err nil)
+        (deltas ""))
+    (for (ln lines)
+      (let ((t (str/trim ln)))
+        (when (str/starts-with? t "{")
+          (let ((ev (try (json/parse t) (catch _ nil))))
+            (when (map? ev)
+              (let ((kind (get ev "event" "")))
+                (cond
+                  ((= kind "result")
+                   (let ((raw-r (get ev "result" nil))
+                         (r (if (map? raw-r) raw-r (map)))
+                         (st (get r "status" "")))
+                     (if (= st "SUCCESS")
+                       (let ((resp (get r "response" nil)))
+                         (set! res-text (if (str? resp) resp ""))
+                         (set! res-err nil))
+                       (let ((er (get r "error" nil))
+                             (es (if (and (str? er) (> (str/len (str/trim er)) 0))
+                                   er
+                                   (if (= st "FAILED")
+                                     "agy returned FAILED"
+                                     "agy stream-json returned ERROR"))))
+                         (set! res-err es)))))
+                  ((= kind "step_update")
+                   (let ((raw-su (get ev "step_update" nil)))
+                     (when (map? raw-su)
+                       (when (and (= (get raw-su "step_type" "") "agent_response")
+                                  (str? (get raw-su "text_delta" nil)))
+                         (set! deltas (str deltas (get raw-su "text_delta")))))))
+                  (else nil))))))))
+    (cond
+      ((not (nil? res-err)) (map "ok" false "error" res-err))
+      ((and (str? res-text) (> (str/len res-text) 0)) (map "ok" true "text" res-text))
+      ((> (str/len deltas) 0) (map "ok" true "text" deltas))
+      ((not (nil? res-text)) (map "ok" true "text" res-text))
+      (else (map "ok" false "error" _AGY_NO_RESULT_ERR)))))
+
+(defn agy/ask (prompt opts)
+  (when (= (str/trim (to-str (if (nil? prompt) "" prompt))) "")
+    (error "ai/agy: prompt must not be empty"))
+  (let ((o (if (nil? opts) (map) opts))
+        (info (agy/info)))
+    (when (and (not (get o "dry_run" false)) (not (get info "ready" false)))
+      (error (str "ai/agy: " (get info "detail" "agy CLI not ready"))))
+    (let ((plan (agy/build-cmd prompt o)))
+      (if (get o "dry_run" false)
+        (assoc (assoc plan "ok" true) "dry_run" true)
+        (let ((plan-cwd (let ((c (get plan "cwd" ""))) (if (str? c) c "")))
+              (tmp-dir (if (> (str/len plan-cwd) 0) nil (fs/mktemp "shimu_ai_agy_" true)))
+              (cwd (if (nil? tmp-dir) plan-cwd tmp-dir))
+              (ropts (map "stdin" (get plan "stdin" "") "cwd" cwd
+                          "env" (get plan "env" (agy-clean-env))
+                          "timeout_ms" (let ((tm (get o "timeout_ms" 120000))) (if (int? tm) tm 120000)))))
+          (let ((r (try (proc/run (get plan "argv") ropts)
+                        (catch e
+                          (when (not (nil? tmp-dir)) (try (fs/rm tmp-dir) (catch _ nil)))
+                          (error e)))))
+            (when (not (nil? tmp-dir)) (try (fs/rm tmp-dir) (catch _ nil)))
+            (if (= (get plan "transport" "argv") "stream-json")
+              (let ((parsed (agy-parse-stream-json (get r "out" ""))))
+                (if (or (not (= (get r "code") 0)) (not (get parsed "ok" false))
+                        (= (str/trim (get parsed "text" "")) ""))
+                  (let ((err-s (str/trim (get r "err" "")))
+                        (out-s (str/trim (get r "out" "")))
+                        (perr  (get parsed "error" nil))
+                        (msg (cond
+                               ((and (not (= (get r "code") 0)) (= perr _AGY_NO_RESULT_ERR) (> (str/len err-s) 0))
+                                err-s)
+                               ((and (str? perr) (> (str/len perr) 0))
+                                perr)
+                               ((> (str/len err-s) 0) err-s)
+                               (else out-s))))
+                    (error (str "ai/agy failed (code " (get r "code") "): " msg)))
+                  (map "ok" true "device" "agy" "mode" "print" "transport" "stream-json"
+                       "text" (get parsed "text" "") "code" 0 "argv" (get plan "argv"))))
+              (if (or (not (= (get r "code") 0)) (= (str/trim (get r "out" "")) ""))
+                (error (str "ai/agy failed (code " (get r "code") "): "
+                            (str/trim (if (> (str/len (get r "err" "")) 0) (get r "err") (get r "out" "")))))
+                (map "ok" true "device" "agy" "mode" "print" "transport" "argv"
+                     "text" (get r "out" "") "code" 0 "argv" (get plan "argv"))))))))))
+
+(ext/define (map
+  "name"     "agy"
+  "kind"     "ai"
+  "version"  "1.0.0"
+  "summary"  "Local subscription Antigravity CLI device (agy --print)"
+  "license"  "MIT (bridge); Google Terms (upstream CLI)"
+  "upstream" (map "url" "https://antigravity.google/" "ref" "agy")
+  "requires" (list)
+  "needs"    (list "exec" "fs-read" "fs-write" "net")
+  "detect"   agy-detect-impl
+  "api"      (map "info" agy/info "build-cmd" agy/build-cmd "ask" agy/ask "reset!" agy/reset! "parse-stream-json" agy-parse-stream-json)
+  "exports"  (fn (ctx) (set! AGY_INFO (agy-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (if (= (len args) 0)
+                 (do (println (json/encode (agy/info))) 0)
+                 (let ((dry (= (nth args 0) "--dry-run"))
+                       (pargs (if dry (rest args) args)))
+                   (when (= (len pargs) 0)
+                     (eprintln "usage: run ai/agy [--dry-run] <prompt...>")
+                     (sys/exit 2))
+                   (let ((res (agy/ask (str/join pargs " ") (map "dry_run" dry))))
+                     (if dry
+                       (println (json/encode res true))
+                       (print (get res "text" "")))
+                     0))))))

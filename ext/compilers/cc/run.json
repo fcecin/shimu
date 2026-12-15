@@ -1,0 +1,23 @@
+{
+  "handles": [
+    {
+      "use": "ext",
+      "verb": "run",
+      "priority": 45,
+      "exts": [
+        ".c"
+      ],
+      "badge": "C",
+      "label": "ext/compilers/cc",
+      "probe": {
+        "which": [
+          "cc",
+          "gcc",
+          "clang",
+          "cl.exe",
+          "shimu-cc"
+        ]
+      }
+    }
+  ]
+}

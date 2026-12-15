@@ -1,0 +1,269 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lib/tk/test_tk.shimu — Self-test suite for shimu/Tk (live headless UI simulation)
+; ============================================================================
+
+(def _TK_TEST_LIB
+  (let ((dh (try SHIMU_HOME (catch _ (env/get "SHIMU_HOME" ""))))
+        (h  (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (cond
+      ((and (> (str/len dh) 0) (fs/file? (path/join dh "base" "lib" "tk" "tk.shimu")))
+       (path/join dh "base" "lib" "tk" "tk.shimu"))
+      ((fs/file? "base/lib/tk/tk.shimu") "base/lib/tk/tk.shimu")
+      ((fs/file? "tk.shimu") "tk.shimu")
+      ((and (> (str/len h) 0) (fs/file? (path/join h "shimu" "base" "lib" "tk" "tk.shimu")))
+       (path/join h "shimu" "base" "lib" "tk" "tk.shimu"))
+      (else (error "base/lib/tk/tk.shimu not found")))))
+(load _TK_TEST_LIB)
+
+(def PASS 0)
+(def FAIL 0)
+
+(defn check (name ok detail)
+  (if ok
+    (set! PASS (+ PASS 1))
+    (do (set! FAIL (+ FAIL 1)) (eprintln (str "FAIL: " name " :: " detail)))))
+
+; ---- 1. Layout, button click (down+up inside vs outside), checkbutton ------
+(tk/reset)
+(def clicks 0)
+(def checked-val false)
+(tk/title "Test Tk")
+(tk/label ".lbl" (map "text" "Hello"))
+(tk/button ".btn" (map "text" "ClickMe" "command" (fn (_) (set! clicks (+ clicks 1)))))
+(tk/checkbutton ".chk" (map "text" "Flag" "variable" "flag" "command" (fn (ev) (set! checked-val (get ev "checked")))))
+(tk/pack (list ".lbl" ".btn" ".chk") (map "side" "top"))
+
+(def win (tk/open-window (map "backend" "headless")))
+(let ((br (get TK_RECTS ".btn"))
+      (cr (get TK_RECTS ".chk")))
+  (check "layout computed non-zero rects"
+         (and (> (get br "w") 40) (> (get br "h") 16) (> (get cr "y") (get br "y")))
+         (str br " / " cr))
+  ; Click inside button -> fires command once
+  (let ((bx (+ (get br "x") 10)) (by (+ (get br "y") 8)))
+    (gfx/push-event win (map "type" "mouse" "action" "down" "button" 1 "buttons" 1 "x" bx "y" by))
+    (gfx/push-event win (map "type" "mouse" "action" "up"   "button" 1 "buttons" 0 "x" bx "y" by))
+    (tk/step 0)
+    (check "mouse click fires button -command" (= clicks 1) (str "clicks=" clicks)))
+  ; Press inside button, drag outside and release -> must NOT fire command!
+  (let ((bx (+ (get br "x") 10)) (by (+ (get br "y") 8)))
+    (gfx/push-event win (map "type" "mouse" "action" "down" "button" 1 "buttons" 1 "x" bx "y" by))
+    (gfx/push-event win (map "type" "mouse" "action" "up"   "button" 1 "buttons" 0 "x" 0 "y" 0))
+    (tk/step 0)
+    (check "release outside button cancels click" (= clicks 1) (str "clicks=" clicks)))
+  ; Click checkbutton -> toggles true & updates variable
+  (let ((cx (+ (get cr "x") 8)) (cy (+ (get cr "y") 8)))
+    (gfx/push-event win (map "type" "mouse" "action" "down" "button" 1 "buttons" 1 "x" cx "y" cy))
+    (gfx/push-event win (map "type" "mouse" "action" "up"   "button" 1 "buttons" 0 "x" cx "y" cy))
+    (tk/step 0)
+    (check "checkbutton click toggles & syncs variable"
+           (and checked-val (= (tk/get ".chk") 1) (= (tk/get-var "flag") "1"))
+           (str checked-val " / " (tk/get ".chk")))))
+(gfx/close win)
+
+; ---- 2. Entry typing + Backspace + Enter + Scale drag + Grid layout --------
+(tk/reset)
+(def submitted "")
+(def slider-val -1)
+(tk/frame ".g" (map "relief" "flat"))
+(tk/entry ".g.e" (map "value" "hi" "width" 14 "command" (fn (ev) (set! submitted (get ev "value")))))
+(tk/scale ".g.s" (map "from" 0 "to" 100 "value" 10 "length" 120 "command" (fn (ev) (set! slider-val (get ev "value")))))
+(tk/grid ".g.e" (map "row" 0 "col" 0))
+(tk/grid ".g.s" (map "row" 1 "col" 0))
+(tk/pack ".g")
+
+(set! win (tk/open-window (map "backend" "headless")))
+(let ((er (get TK_RECTS ".g.e")) (sr (get TK_RECTS ".g.s")))
+  ; Focus entry by clicking inside it, type '!', 'x', Backspace, '?', Enter
+  (gfx/push-event win (map "type" "mouse" "action" "down" "button" 1 "buttons" 1 "x" (+ (get er "x") 6) "y" (+ (get er "y") 6)))
+  (gfx/push-event win (map "type" "mouse" "action" "up"   "button" 1 "buttons" 0 "x" (+ (get er "x") 6) "y" (+ (get er "y") 6)))
+  (gfx/push-event win (map "type" "key" "action" "down" "key" "!" "text" "!"))
+  (gfx/push-event win (map "type" "key" "action" "down" "key" "x" "text" "x"))
+  (gfx/push-event win (map "type" "key" "action" "down" "key" "backspace"))
+  (gfx/push-event win (map "type" "key" "action" "down" "key" "?" "text" "?"))
+  (gfx/push-event win (map "type" "key" "action" "down" "key" "enter"))
+  (tk/step 0)
+  (check "entry focus/typing/backspace/enter"
+         (and (= (tk/get ".g.e") "hi!?") (= submitted "hi!?"))
+         (str (tk/get ".g.e") " / " submitted))
+  ; Drag scale thumb to right side
+  (let ((sx (+ (get sr "x") (get sr "w") -10)) (sy (+ (get sr "y") 12)))
+    (gfx/push-event win (map "type" "mouse" "action" "down" "button" 1 "buttons" 1 "x" sx "y" sy))
+    (gfx/push-event win (map "type" "mouse" "action" "up"   "button" 1 "buttons" 0 "x" sx "y" sy))
+    (tk/step 0)
+    (check "scale mouse click updates value & fires callback"
+           (and (>= slider-val 90) (= (tk/get ".g.s") (to-str slider-val)))
+           (str "slider=" slider-val))))
+(gfx/close win)
+
+; ---- 3. Canvas vector items, pixel paint via <B1-Motion>, move, BMP, [X] ---
+(tk/reset)
+(tk/title "Canvas Test")
+(tk/canvas ".c" (map "width" 100 "height" 60 "bg" "#ffffff"))
+(def r1 (tk/create-rect ".c" 4 4 20 20 (map "fill" "#ff0000" "outline" "#000000")))
+(tk/canvas-move ".c" r1 10 0)
+(def pfb (tk/canvas-fb ".c"))
+(def drag-pts (list))
+(tk/bind ".c" "<B1-Motion>" (fn (ev)
+  (set! drag-pts (push drag-pts (list (get ev "x") (get ev "y"))))
+  (gfx/pixel pfb (get ev "x") (get ev "y") "#00ff00")
+  (set! TK_DIRTY true)))
+(tk/pack ".c")
+
+(set! win (tk/open-window (map "backend" "headless")))
+(let ((cr (get TK_RECTS ".c")))
+  (let ((gx (+ (get cr "x") 2 45)) (gy (+ (get cr "y") 2 25)))
+    (gfx/push-event win (map "type" "mouse" "action" "down" "button" 1 "buttons" 1 "x" gx "y" gy))
+    (gfx/push-event win (map "type" "mouse" "action" "drag" "button" 0 "buttons" 1 "x" (+ gx 1) "y" gy))
+    (gfx/push-event win (map "type" "mouse" "action" "up"   "button" 1 "buttons" 0 "x" (+ gx 1) "y" gy))
+    (tk/step 0)
+    (check "canvas <B1-Motion> delivers local coords & paints pixel layer"
+           (and (= (len drag-pts) 1)
+                (= (nth (nth drag-pts 0) 0) 46)
+                (= (nth (nth drag-pts 0) 1) 25)
+                (= (gfx/get-pixel TK_GFX_FB (+ gx 1) gy) 16711935))
+           (str drag-pts " px=" (gfx/get-pixel TK_GFX_FB (+ gx 1) gy)))
+    ; Verify moved red rect rendered at x=14..29 inside canvas
+    (check "canvas vector item + move rendered to RGBA fb"
+           (= (gfx/get-pixel TK_GFX_FB (+ (get cr "x") 2 18) (+ (get cr "y") 2 10)) 4278190335)
+           (to-str (gfx/get-pixel TK_GFX_FB (+ (get cr "x") 2 18) (+ (get cr "y") 2 10)))))
+  ; Verify tk/after timer + cancel
+  (def fired 0)
+  (def t-bad (tk/after 0 (fn (_) (set! fired (+ fired 100)))))
+  (tk/after-cancel t-bad)
+  (tk/after 0 (fn (_) (set! fired (+ fired 7))))
+  (tk/step 0)
+  (check "tk/after & tk/after-cancel" (= fired 7) (str "fired=" fired))
+  ; Verify HTML snapshot + BMP export
+  (let ((html (tk/render-html)) (bmp (gfx/to-bmp TK_GFX_FB)))
+    (check "tk/render-html & BMP export"
+           (and (str/contains? html "<svg class='tk-canvas'") (> (len bmp) 1000))
+           (str (len bmp))))
+  ; Verify clicking titlebar [X] close box exits TK_RUNNING
+  (let ((cx (+ (get TK_CLOSE_BOX "x") 6)) (cy (+ (get TK_CLOSE_BOX "y") 6)))
+    (gfx/push-event win (map "type" "mouse" "action" "down" "button" 1 "buttons" 1 "x" cx "y" cy))
+    (tk/step 0)
+    (check "clicking [X] titlebar box stops TK_RUNNING" (not TK_RUNNING) (to-str TK_RUNNING))))
+(gfx/close win)
+
+; ---- 4. Round-1 hardening regressions (callback errors, destroy, toplevel bind, nil key text, reversed scale, HTML escape) ---
+(tk/reset)
+(def boom-runs 0)
+(tk/button ".eb" (map "text" "Boom" "command" (fn (ev) (set! boom-runs (+ boom-runs 1)) (error "real-boom"))))
+(let ((cb-err (try (tk/invoke ".eb") (catch e (to-str e)))))
+  (check "failing callback runs ONCE and preserves real error"
+         (and (= boom-runs 1) (str/contains? cb-err "real-boom"))
+         (str "runs=" boom-runs " err=" cb-err)))
+(def zero-arg-ran false)
+(tk/button ".z0" (map "text" "Zero" "command" (fn () (set! zero-arg-ran true))))
+(tk/invoke ".z0")
+(check "0-arg callback still works" zero-arg-ran (to-str zero-arg-ran))
+
+; Recursive tk/destroy removes descendants, bindings, and pack entries
+(tk/frame ".pf")
+(tk/label ".pf.c" (map "text" "child"))
+(tk/pack ".pf.c")
+(tk/pack ".pf")
+(tk/bind ".pf.c" "<Button-1>" (fn () nil))
+(tk/destroy ".pf")
+(check "tk/destroy recursively removes child widget and binds"
+       (and (not (has? TK_WIDGETS ".pf"))
+            (not (has? TK_WIDGETS ".pf.c"))
+            (not (has? TK_BINDS ".pf.c|<Button-1>")))
+       "cleanup")
+
+; Toplevel '.' bind fires when child entry is focused, and nil 'text' on arrow key does NOT crash!
+(tk/reset)
+(def esc-hit false)
+(tk/entry ".e" (map "value" "abc"))
+(tk/scale ".rs" (map "from" 100 "to" 0 "value" 25))
+(tk/canvas ".ec" (map "width" 80 "height" 40))
+(tk/pack (list ".e" ".rs" ".ec"))
+(tk/bind "." "<Escape>" (fn (_) (set! esc-hit true)))
+(set! win (tk/open-window (map "backend" "headless")))
+(let ((er (get TK_RECTS ".e")))
+  (gfx/push-event win (map "type" "mouse" "action" "down" "button" 1 "buttons" 1 "x" (+ (get er "x") 4) "y" (+ (get er "y") 4)))
+  (gfx/push-event win (map "type" "mouse" "action" "up"   "button" 1 "buttons" 0 "x" (+ (get er "x") 4) "y" (+ (get er "y") 4)))
+  (gfx/push-event win (map "type" "key" "action" "down" "key" "left"))
+  (gfx/push-event win (map "type" "key" "action" "down" "key" "escape"))
+  (tk/step 0)
+  (check "arrow key without text does not crash and '.' <Escape> fires while entry focused"
+         (and esc-hit (= (tk/get ".e") "abc"))
+         (str "esc=" esc-hit " val=" (tk/get ".e"))))
+; Resize empty canvas twice -> vec_fb is saved back cleanly (no stale freed handle)
+(gfx/push-event win (map "type" "resize" "w" 320 "h" 260))
+(tk/step 0)
+(check "empty canvas saves rebuilt vec_fb after resize"
+       (not (nil? (get (get TK_WIDGETS ".ec") "vec_fb" nil)))
+       "vec_fb")
+(gfx/close win)
+
+; ---- 5. TODO-005 Tk Fidelity: pack -anchor/-expand, grid -sticky, canvas PNG data-URI in SVG ----
+(tk/reset)
+(tk/title "Layout & PNG Test")
+(tk/geometry 300 160)
+(tk/button ".nw" (map "text" "NW"))
+(tk/button ".se" (map "text" "SE"))
+(tk/pack ".nw" (map "side" "top" "anchor" "nw" "expand" false))
+(tk/pack ".se" (map "side" "top" "anchor" "se" "expand" true))
+(tk/render-fb)
+(let ((rnw (get TK_RECTS ".nw")) (rse (get TK_RECTS ".se")))
+  (check "tk/pack -anchor nw vs -expand true -anchor se positions widgets at opposite corners"
+         (and (< (get rnw "x") 20)
+              (> (get rse "x") 200)
+              (> (get rse "y") 100))
+         (str "nw=" rnw " se=" rse)))
+
+; Live canvas pixel-layer embeds valid RFC 2083 RGBA PNG inside --html-out SVG
+(tk/reset)
+(tk/canvas ".pc" (map "width" 16 "height" 12 "bg" "#ffffff"))
+(def pfb2 (tk/canvas-fb ".pc"))
+(gfx/rect pfb2 2 2 6 6 "#ff0000ff")
+(tk/pack ".pc")
+(let ((html (tk/render-html))
+      (pfx "href='data:image/png;base64,")
+      (idx (str/index-of html pfx)))
+  (check "tk/render-html embeds data:image/png;base64 <image> for canvas pixel layer"
+         (>= idx 0)
+         (str "idx=" idx))
+  (when (>= idx 0)
+    (let ((rest-s (str/slice html (+ idx (str/len pfx))))
+          (end-q (str/index-of rest-s "'"))
+          (b64 (str/slice rest-s 0 end-q))
+          (png (b64/decode-bytes b64)))
+      (check "embedded PNG has valid RFC 2083 signature & IHDR/IDAT/IEND"
+             (and (> (len png) 40)
+                  (= (list/take png 8) (list 137 80 78 71 13 10 26 10))
+                  (= (bytes/index-of png (str/to-bytes "IHDR")) 12)
+                  (> (bytes/index-of png (str/to-bytes "IDAT")) 20)
+                  (> (bytes/index-of png (str/to-bytes "IEND")) 20))
+             (str "len=" (len png))))))
+
+; ---- 6. Round-1 regression 5.7: mixed-side tk/pack -expand preserves subsequent widget cavity ----
+(tk/reset)
+(tk/geometry 320 160)
+(tk/button ".left" (map "text" "L"))
+(tk/label  ".top"  (map "text" "TopHeaderWide"))
+(tk/pack ".left" (map "side" "left" "expand" true "fill" "both"))
+(tk/pack ".top"  (map "side" "top"  "expand" false "fill" "x"))
+(tk/render-fb)
+(let ((rl (get TK_RECTS ".left")) (rt (get TK_RECTS ".top")))
+  (check "5.7 expanding left widget reserves width for subsequent top widget"
+         (and (> (get rl "w") 40) (>= (get rt "w") 100))
+         (str "left=" rl " top=" rt)))
+
+(tk/reset)
+(tk/geometry 240 220)
+(tk/button ".t1" (map "text" "Top"))
+(tk/canvas ".l1" (map "width" 80 "height" 90))
+(tk/pack ".t1" (map "side" "top"  "expand" true "fill" "both"))
+(tk/pack ".l1" (map "side" "left" "expand" false))
+(tk/render-fb)
+(let ((rt (get TK_RECTS ".t1")) (rl (get TK_RECTS ".l1")))
+  (check "5.7 expanding top widget reserves height for subsequent left widget"
+         (and (> (get rt "h") 30) (>= (get rl "h") 90))
+         (str "top=" rt " left=" rl)))
+
+(println (str "base/lib/tk/ test_tk.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
+(if (> FAIL 0) (sys/exit 1) true)

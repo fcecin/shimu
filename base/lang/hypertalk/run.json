@@ -1,0 +1,15 @@
+{
+  "handles": [
+    {
+      "verb": "run",
+      "priority": 65,
+      "exts": [".ht"],
+      "badge": "HyperTalk",
+      "label": "Apple HyperTalk",
+      "script": "hypertalk.shimu",
+      "rel": "base/lang/hypertalk/hypertalk.shimu",
+      "tty": true,
+      "pause": true
+    }
+  ]
+}

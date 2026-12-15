@@ -1,0 +1,41 @@
+{
+  "handles": [
+    {
+      "use": "ext",
+      "verb": "inspect",
+      "priority": 45,
+      "exts": [
+        ".mp4",
+        ".mkv",
+        ".webm",
+        ".mov",
+        ".avi",
+        ".mp3",
+        ".wav",
+        ".flac",
+        ".ogg"
+      ],
+      "pre_args": [
+        "run",
+        "tools/ffmpeg",
+        "probe"
+      ],
+      "badge": "Media",
+      "label": "ext/tools/ffmpeg (ffprobe)",
+      "probe": {
+        "all": [
+          {
+            "which": [
+              "ffmpeg"
+            ]
+          },
+          {
+            "which": [
+              "ffprobe"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

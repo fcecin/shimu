@@ -1,0 +1,76 @@
+#!/usr/bin/env shimu
+; Showcase: Axis 6A Declarative DSL Policy Parser & RBAC Reasoning Engine
+; Zero-dependency pure-core (works under --allow "" and empty PATH):
+; 1. Uses peg/parse to parse a custom human-readable ACL policy DSL with comments & rules.
+; 2. Uses datalog/query to compute transitive role inheritance, effective permissions,
+;    and privilege-separation violations (users who can both author AND approve deploys).
+
+(def policy-text "
+# Role hierarchy & team memberships
+inherit sre -> ops
+inherit ops -> dev
+inherit dev -> viewer
+member alice -> dev
+member bob -> sre
+member carol -> viewer
+allow viewer -> read
+allow dev -> author
+allow ops -> deploy
+allow sre -> approve
+")
+
+(def policy-grammar (map
+  "ws"      (list "star" (list "class" " \t"))
+  "sp"      (list "plus" (list "class" " \t"))
+  "nl"      (list "plus" (list "class" "\r\n"))
+  "comment" (list "seq" "#" (list "star" (list "not-class" "\r\n")))
+  "ident"   (list "plus" (list "choice" (list "range" "a" "z") (list "range" "0" "9") "_"))
+  "stmt"    (list "cap" "stmt"
+              (list "seq"
+                (list "cap" "kind" (list "choice" "inherit" "member" "allow"))
+                (list "ref" "sp")
+                (list "cap" "lhs" (list "ref" "ident"))
+                (list "ref" "ws") "->" (list "ref" "ws")
+                (list "cap" "rhs" (list "ref" "ident"))))
+  "line"    (list "seq" (list "ref" "ws") (list "opt" (list "choice" (list "ref" "comment") (list "ref" "stmt"))) (list "ref" "ws"))
+  "doc"     (list "seq" (list "ref" "line") (list "star" (list "seq" (list "ref" "nl") (list "ref" "line"))))))
+
+(def parsed (peg/parse policy-grammar "doc" policy-text))
+(assert (get parsed "ok") "policy DSL failed to parse")
+
+; Group flat pre-order captures (stmt, kind, lhs, rhs) into 4-element chunks -> Datalog facts
+(def facts
+  (list/map
+    (fn (chunk)
+      (list (get (nth chunk 1) "text")
+            (get (nth chunk 2) "text")
+            (get (nth chunk 3) "text")))
+    (list/chunk (get parsed "captures") 4)))
+
+(def rules (list
+  ; Direct & transitive role inheritance
+  (map "head" (list "has_role" "?u" "?r")
+       "body" (list (list "member" "?u" "?r")))
+  (map "head" (list "has_role" "?u" "?r2")
+       "body" (list (list "has_role" "?u" "?r1") (list "inherit" "?r1" "?r2")))
+  ; Effective permissions
+  (map "head" (list "can" "?u" "?perm")
+       "body" (list (list "has_role" "?u" "?r") (list "allow" "?r" "?perm")))
+  ; Separation-of-duties conflict: user can both author and approve
+  (map "head" (list "sod_conflict" "?u")
+       "body" (list (list "can" "?u" "author") (list "can" "?u" "approve")))))
+
+(def report
+  (map
+    "parsed_facts" (len facts)
+    "bob_perms" (list/map (fn (t) (nth t 2)) (datalog/query facts rules (list "can" "bob" "?p")))
+    "alice_perms" (list/map (fn (t) (nth t 2)) (datalog/query facts rules (list "can" "alice" "?p")))
+    "who_can_deploy" (list/map (fn (t) (nth t 1)) (datalog/query facts rules (list "can" "?u" "deploy")))
+    "sod_conflicts" (list/map (fn (t) (nth t 1)) (datalog/query facts rules (list "sod_conflict" "?u")))))
+
+(println (str "Parsed " (get report "parsed_facts") " RBAC policy facts"))
+(println (str "  alice perms:    " (str/join (get report "alice_perms") ", ")))
+(println (str "  bob perms:      " (str/join (get report "bob_perms") ", ")))
+(println (str "  who can deploy: " (str/join (get report "who_can_deploy") ", ")))
+(println (str "  SoD conflicts:  " (str/join (get report "sod_conflicts") ", ")))
+report

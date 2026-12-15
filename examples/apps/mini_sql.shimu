@@ -1,0 +1,572 @@
+#!/usr/bin/env shimu
+; examples/apps/mini_sql.shimu - a small SQL database engine in pure shimu core.
+; `statements` cuts SQL text into statements and normalizes each one (uppercase code, no
+; comments). A PEG grammar parses it, `tree` makes a syntax tree from the captures, and the
+; `run-*` functions compile the tree into closures and run them on a database value. The
+; compiler finds each column first, so a bad name fails before a row is read. Names are not
+; case-sensitive. The engine changes them to lowercase, as PostgreSQL does.
+
+(def PROG "mini_sql")
+(def USAGE "Usage: mini_sql.shimu [options] [-e SQL | FILE.sql | -] ...
+Run SQL on an in-memory database, in the order of the command line ('-' reads stdin).
+  -e SQL            Run the SQL text
+  --import T=FILE   Before the SQL, load FILE (.csv or .json) into the new table T
+  --export T=FILE   After the SQL, write the table T to FILE (.csv or .json)
+  --format F        Format of the SELECT results: md (default), csv or json
+  -h, --help        Show this text
+  --self-test       Run the built-in checks
+SQL ('--' starts a comment, ';' separates statements):
+  CREATE TABLE t (col [type], ...)     (a type with INT holds integers, others hold text)
+  INSERT INTO t [(col, ...)] VALUES (v, ...), ...
+  SELECT [DISTINCT] * | item [[AS] name], ... FROM t [a] [[LEFT | INNER] JOIN t2 [b] ON cond]
+    [WHERE cond] [GROUP BY col, ...] [ORDER BY key [ASC | DESC], ...] [LIMIT n [OFFSET m]]
+  UPDATE t SET col = v | col, ... [WHERE cond]
+  DELETE FROM t [WHERE cond]
+  item: col, v, COUNT(*), or COUNT, SUM, AVG (truncated), MIN or MAX of a col
+  key: an item, an output name or an output position (1, 2, ...)
+  cond: AND OR NOT ( ) = != <> < <= > >= [NOT] LIKE (% and _) IS [NOT] NULL
+  v: an integer, 'text' ('' for a quote) or NULL. An imported column is INT if all its
+  values are integers, and an empty CSV field is NULL.
+Exit: 0 = success, 1 = SQL or file error, 2 = incorrect command line")
+
+; ---- Grammar
+; `cap` captures a leaf. `node` marks the start of a node with an empty capture of its tag
+; and the end with an empty capture ")". An aggregate or a column definition is one leaf
+; whose text the compiler reads, so the captures stay few. The sh runtime scans a class
+; from the left, so IDC starts with the most frequent letters.
+(def IDC "ETAOINSRHLDCUMFPGWYBVKXJQZ_0123456789")
+(def _ (list "star" (list "class" " \t\r\n")))
+(def END (list "not" (list "class" IDC)))
+(def CLOSE (list "cap" ")" ""))
+(defn kw (word) (list "seq" word END))
+(defn ref (rule) (list "ref" rule))
+(defn cap (tag p) (list "cap" tag p))
+(defn seq (& ps) (concat (list "seq") ps))
+(defn alt (& ps) (concat (list "choice") ps))
+(defn opt (& ps) (list "opt" (concat (list "seq") ps)))
+(defn star (& ps) (list "star" (concat (list "seq") ps)))
+(defn node (tag & ps) (concat (list "seq" (list "cap" tag "")) ps (list CLOSE)))
+(defn sep-by (p) (seq p (star _ "," _ p)))
+(def GRAMMAR
+  (map
+   "ident"   (seq (list "class" (str/slice IDC 0 27)) (list "star" (list "class" IDC)))
+   "int"     (list "plus" (list "class" "0123456789"))
+   "name"    (cap "name" (ref "ident"))
+   "colname" (seq (ref "ident") (opt "." (ref "ident")))
+   "col"     (cap "col" (seq (list "not" (kw "NULL")) (ref "colname")))
+   "quoted"  (seq "'" (star (alt "''" (list "not-class" "'"))) "'")
+   "value"   (alt (cap "num" (seq (opt "-") (ref "int"))) (cap "str" (ref "quoted")) (cap "null" (kw "NULL")))
+   "operand" (alt (ref "col") (ref "value"))
+   "agg"     (cap "agg" (alt (seq "COUNT" _ "(" _ (alt "*" (ref "colname")) _ ")")
+                             (seq (alt "SUM" "AVG" "MIN" "MAX") _ "(" _ (ref "colname") _ ")")))
+   "term"    (alt (ref "agg") (ref "operand"))
+   "op"      (cap "op" (alt "<=" ">=" "<>" "!=" "=" "<" ">" (kw "LIKE") (seq (kw "NOT") _ (kw "LIKE"))))
+   "cmp"     (alt (node "cmp" (ref "operand") _ (ref "op") _ (ref "operand"))
+                  (node "isnull" (ref "operand") _ (kw "IS") _ (opt (cap "neg" (kw "NOT")) _) (kw "NULL")))
+   "pred"    (alt (node "not" (kw "NOT") _ (ref "pred")) (seq "(" _ (ref "expr") _ ")") (ref "cmp"))
+   "and"     (node "and" (ref "pred") (star _ (kw "AND") _ (ref "pred")))
+   "expr"    (node "or" (ref "and") (star _ (kw "OR") _ (ref "and")))
+   "alias"   (opt _ (opt (kw "AS") _) (list "and" (list "class" (str/slice IDC 0 27)))
+                  (list "not" (alt (kw "FROM") (kw "JOIN") (kw "INNER") (kw "LEFT") (kw "ON") (kw "WHERE") (kw "GROUP")
+                                   (kw "ORDER") (kw "LIMIT")))
+                  (cap "alias" (ref "ident")))
+   "where"   (opt _ (kw "WHERE") _ (node "where" (ref "expr")))
+   "select"  (node "select" (kw "SELECT") _ (opt (cap "distinct" (kw "DISTINCT")) _)
+               (alt (cap "all" "*") (node "items" (sep-by (seq (ref "term") (ref "alias")))))
+               _ (kw "FROM") _ (node "from" (ref "name") (ref "alias"))
+               (opt _ (node "join" (opt (cap "left" (kw "LEFT")) _ (opt (kw "OUTER") _)) (opt (kw "INNER") _)
+                                   (kw "JOIN") _ (ref "name") (ref "alias") _ (kw "ON") _ (ref "expr")))
+               (ref "where")
+               (opt _ (kw "GROUP") _ (kw "BY") _ (node "group" (sep-by (ref "col"))))
+               (opt _ (kw "ORDER") _ (kw "BY") _
+                    (node "order" (sep-by (seq (ref "term") (opt _ (cap "dir" (alt (kw "ASC") (kw "DESC"))))))))
+               (opt _ (kw "LIMIT") _ (cap "limit" (ref "int")) (opt _ (kw "OFFSET") _ (cap "offset" (ref "int")))))
+   "insert"  (node "insert" (kw "INSERT") _ (kw "INTO") _ (ref "name") (opt _ "(" _ (node "cols" (sep-by (ref "name"))) _ ")")
+               _ (kw "VALUES") _ (sep-by (node "row" "(" _ (sep-by (ref "value")) _ ")")))
+   "create"  (node "create" (kw "CREATE") _ (kw "TABLE") _ (ref "name") _ "(" _
+               (sep-by (cap "def" (seq (ref "ident") (opt _ (ref "ident") (opt _ "(" _ (ref "int") _ ")"))))) _ ")")
+   "update"  (node "update" (kw "UPDATE") _ (ref "name") _ (kw "SET") _
+               (sep-by (node "set" (ref "name") _ "=" _ (ref "operand"))) (ref "where"))
+   "delete"  (node "delete" (kw "DELETE") _ (kw "FROM") _ (ref "name") (ref "where"))
+   "stmt"    (seq _ (alt (ref "select") (ref "insert") (ref "create") (ref "update") (ref "delete")) _)
+   "split"   (star (alt (list "plus" (list "not-class" "';-")) (cap "q" (ref "quoted"))
+                        (cap "m" (seq "--" (star (list "not-class" "\n")))) "-" (cap ";" ";")))))
+
+; ---- Statements and syntax trees
+(defn clip (s) (str/truncate (str/trim s) 40))
+; `statements` gives an (original normalized) pair for each statement. The normalized text
+; keeps the string literals, has spaces for comments and has the same length.
+(defn statements (text)
+  (let ((r (peg/parse GRAMMAR "split" text)) (caps (get r "captures")))
+    (unless (get r "ok") (error (str "unterminated string near '" (clip (get r "rest")) "'")))
+    (let ((norm (list/reduce (fn (u c) (let ((s (get c "text")) (tag (get c "tag")))
+                                         (if (= tag ";") u
+                                           (str (str/slice u 0 (get c "start")) (if (= tag "q") s (str/repeat " " (str/len s)))
+                                                (str/slice u (get c "end"))))))
+                             (str/upper text) caps))
+          (cuts (list/map (fn (c) (get c "start")) (list/filter (fn (c) (= (get c "tag") ";")) caps))))
+      (->> (list/window (concat (list -1) cuts (list (str/len text))) 2)
+           (list/map (fn (w) (list (str/slice text (+ (first w) 1) (nth w 1)) (str/slice norm (+ (first w) 1) (nth w 1)))))
+           (list/reject (fn (s) (str/blank? (nth s 1))))))))
+; `tree` writes the captures as S-expressions and reads them with `parse`. A leaf is
+; (tag text) and a node is (tag child ...).
+(defn tree (caps)
+  (let ((cols (list/transpose (list/map vals caps))))
+    (first (parse (str/join (list/zip-with (fn (tag s) (cond ((= tag ")") tag) ((= s "") (str "(\"" tag "\""))
+                                                            (else (str "(\"" tag "\" " (repr s) ")"))))
+                                           (first cols) (nth cols 1))
+                            " ")))))
+(defn kid (n tag) (list/find (fn (k) (= (first k) tag)) (rest n)))
+(defn text (n) (nth n 1))
+(defn ident (n) (str/lower (nth n 1)))
+; `clauses` maps each tag to the children of a statement with that tag.
+(defn clauses (n) (list/group-by first (rest n)))
+(defn clause (c tag) (first (get c tag (list))))
+
+; ---- Values
+; `sort-key` gives a string that sorts in the SQL order. NULL is first, then integers, then text.
+(defn sort-key (v)
+  (cond ((nil? v) "0")
+        ((not (int? v)) (str "3" v))
+        ((< v 0) (str "1" (str/pad-left (to-str (+ v 9223372036854775807 1)) 19 "0")))
+        (else (str "2" (str/pad-left (to-str v) 19 "0")))))
+(defn int-text (s) (let ((n (try (to-int s) (catch e nil)))) (when (and n (= (to-str n) s)) n)))
+(defn coerce (column-type v)
+  (let ((type (nth column-type 1)))
+    (cond ((or (nil? v) (= type "any")) v)
+          ((= type "text") (to-str v))
+          ((int? v) v)
+          (else (or (int-text v) (error (str "column " (first column-type) " needs an integer, not '" v "'")))))))
+; Character-oriented SQL LIKE matcher (% = any sequence of UTF-8 chars, _ = one UTF-8 char)
+(defn like? (s pat)
+  (let ((st (to-str s)) (pt (to-str pat)))
+    (cond
+      ((and (not (str/contains? pt "%")) (not (str/contains? pt "_")))
+       (= st pt))
+      ((not (str/contains? pt "_"))
+       (let ((parts (str/split pt "%"))
+             (first-p (first parts)) (last-p (list/last parts))
+             (mids (list/drop (list/init parts) 1))
+             (pos 0) (end (str/len st)) (ok true))
+         (when (!= first-p "")
+           (if (str/starts-with? st first-p) (set! pos (str/len first-p)) (set! ok false)))
+         (when (and ok (!= last-p ""))
+           (let ((need (- end (str/len last-p))))
+             (if (and (>= need pos) (str/ends-with? st last-p)) (set! end need) (set! ok false))))
+         (let ((mi 0) (mn (len mids)))
+           (while (and ok (< mi mn))
+             (let ((p (nth mids mi)))
+               (when (!= p "")
+                 (let ((idx (str/index-of (str/slice st pos end) p)))
+                   (if (< idx 0) (set! ok false) (set! pos (+ pos idx (str/len p)))))))
+             (set! mi (+ mi 1))))
+         ok))
+      (else
+       (let ((sc (utf8/chars st)) (pc (utf8/chars pt))
+             (sn (len sc)) (pn (len pc))
+             (si 0) (pi 0) (star -1) (match 0))
+         (while (< si sn)
+           (cond
+             ((and (< pi pn) (= (nth pc pi) "%"))
+              (set! star pi) (set! match si) (set! pi (+ pi 1)))
+             ((and (< pi pn) (or (= (nth pc pi) "_") (= (nth pc pi) (nth sc si))))
+              (set! si (+ si 1)) (set! pi (+ pi 1)))
+             ((>= star 0)
+              (set! pi (+ star 1)) (set! match (+ match 1)) (set! si match))
+             (else (set! si (+ sn 1)))))
+         (if (> si sn)
+           false
+           (do
+             (while (and (< pi pn) (= (nth pc pi) "%")) (set! pi (+ pi 1)))
+             (= pi pn))))))))
+; `cmp` orders two values that are not NULL. Integers come before text.
+(defn cmp (a b) (cond ((!= (type a) (type b)) (if (int? a) -1 1)) ((< a b) -1) ((> a b) 1) (else 0)))
+(def COMPARE (map "=" = "!=" != "<>" != "LIKE" like? "NOT LIKE" (fn (a b) (not (like? a b)))
+                  "<" (fn (a b) (< (cmp a b) 0)) "<=" (fn (a b) (<= (cmp a b) 0))
+                  ">" (fn (a b) (> (cmp a b) 0)) ">=" (fn (a b) (>= (cmp a b) 0))))
+; A condition gives true, false or nil (unknown). A NULL operand makes a comparison
+; unknown. `logic` gives the SQL OR (dominant true) or AND (dominant false) of a list.
+(defn logic (dominant vs)
+  (cond ((list/contains? vs dominant) dominant) ((list/contains? vs nil) nil) (else (not dominant))))
+
+; ---- Compiler
+; A context is (qualified-names plain-names) for the values of a row. A join row is the
+; first row, then the second row. `column` finds a name and gives a reader of rows.
+(defn context (alias cols) (list (list/map (fn (c) (str alias "." c)) cols) cols))
+(defn column (ctx name)
+  (let ((names (nth ctx (if (str/contains? name ".") 0 1))) (i (list/index-of names name)))
+    (cond ((< i 0) (error (str "unknown column " name)))
+          ((>= (list/index-of (list/drop names (+ i 1)) name) 0) (error (str "ambiguous column " name)))
+          (else (fn (row) (nth row i))))))
+(defn literal (n)
+  (case (first n) ("num" (to-int (text n))) ("str" (str/replace (str/slice (text n) 1 -1) "''" "'")) (else nil)))
+(defn operand (ctx n)
+  (if (= (first n) "col") (column ctx (ident n)) (let ((v (literal n))) (fn (row) v))))
+(defn predicate (ctx n)
+  (let ((tag (first n)) (ks (rest n))
+        (fs (when (or (= tag "or") (= tag "and")) (list/map (fn (k) (predicate ctx k)) ks))))
+    (cond ((and fs (= (len fs) 1)) (first fs))
+          (fs (fn (row) (logic (= tag "or") (list/map (fn (f) (f row)) fs))))
+          ((= tag "not") (let ((f (predicate ctx (first ks)))) (fn (row) (let ((v (f row))) (if (nil? v) nil (not v))))))
+          ((= tag "isnull") (let ((f (operand ctx (first ks))) (want (nil? (kid n "neg")))) (fn (row) (= (nil? (f row)) want))))
+          (else (let ((a (operand ctx (nth ks 0))) (b (operand ctx (nth ks 2)))
+                      (f (get COMPARE (str/join (str/split-ws (text (nth ks 1))) " "))))
+                  (fn (row) (let ((x (a row)) (y (b row))) (if (or (nil? x) (nil? y)) nil (f x y)))))))))
+; `matcher` gives the WHERE clause of a statement as a test of rows.
+(defn matcher (ctx c)
+  (if-let (w (clause c "where"))
+    (let ((p (predicate ctx (nth w 1)))) (fn (row) (= (p row) true)))
+    (fn (row) true)))
+(def I64-MAX 9223372036854775807)
+(def I64-MIN (- -9223372036854775807 1))
+
+(defn checked-sum (xs)
+  (let ((acc 0) (i 0) (n (len xs)))
+    (while (< i n)
+      (let ((x (nth xs i)))
+        (when (or (and (> x 0) (> acc (- I64-MAX x)))
+                  (and (< x 0) (< acc (- I64-MIN x))))
+          (error "SUM overflow"))
+        (set! acc (+ acc x)))
+      (set! i (+ i 1)))
+    acc))
+
+(defn exact-avg (xs)
+  (let ((n (len xs)) (q 0) (r 0) (i 0))
+    (while (< i n)
+      (let ((x (nth xs i)))
+        (set! q (+ q (/ x n)))
+        (set! r (+ r (% x n)))
+        (when (>= r n) (set! q (+ q 1)) (set! r (- r n)))
+        (when (<= r (- 0 n)) (set! q (- q 1)) (set! r (+ r n))))
+      (set! i (+ i 1)))
+    (cond
+      ((and (< q 0) (> r 0)) (+ q 1))
+      ((and (> q 0) (< r 0)) (- q 1))
+      (else q))))
+
+(defn aggregate (f xs)
+  (cond ((= f "COUNT") (len xs))
+        ((= (len xs) 0) nil)
+        ((= f "MIN") (list/min-by sort-key xs))
+        ((= f "MAX") (list/max-by sort-key xs))
+        ((not (list/all? int? xs)) (error (str f " needs integer values")))
+        ((= f "SUM") (checked-sum xs))
+        (else (exact-avg xs))))
+; `agg-parts` gives (function argument) for an "agg" leaf such as "SUM( E.PAY )".
+(defn agg-parts (n)
+  (let ((p (str/split-once (text n) "(")))
+    (list (str/trim (first p)) (str/lower (str/trim (str/strip-suffix (str/trim (nth p 1)) ")"))))))
+(defn label-of (n)
+  (case (first n)
+    ("agg" (let ((p (agg-parts n))) (str (first p) "(" (nth p 1) ")")))
+    ("col" (list/last (str/split (ident n) ".")))
+    (else (text n))))
+; A term gives one output value for a group of rows. A plain value comes from the first row
+; of the group, and an aggregate ignores NULL values. COUNT(*) is the length of the group.
+(defn term (ctx n)
+  (let ((p (when (= (first n) "agg") (agg-parts n)))
+        (read (cond ((not p) (operand ctx n))
+                    ((!= (nth p 1) "*") (column ctx (nth p 1)))
+                    ((= (first p) "COUNT") nil)
+                    (else (error (str (first p) "(*) is not allowed"))))))
+    (map "label" (if p (str (first p) "(" (nth p 1) ")") (label-of n)) "agg" (if p true false)
+         "eval" (cond ((and (not p) (= (first n) "col")) (fn (g) (when-let (row (first g)) (read row))))
+                      ((not p) (fn (g) (read nil)))
+                      (read (fn (g) (aggregate (first p) (list/reject nil? (list/map read g)))))
+                      (else len)))))
+; An ORDER BY key is an output column (a name or a position) or another term.
+(defn order-key (ctx labels e)
+  (let ((tag (first e))
+        (pos (if (= tag "num") (- (to-int (text e)) 1) (list/index-of labels (if (= tag "col") (ident e) (label-of e)))))
+        (f (when (< pos 0) (get (term ctx e) "eval"))))
+    (when (and (= tag "num") (or (< pos 0) (>= pos (len labels))))
+      (error (str "ORDER BY position " (text e) " is not in the select list")))
+    (map "desc" false "eval" (fn (g row) (if f (f g) (nth row pos))))))
+; `with-last` replaces the last element of xs with (f last). A select item takes the alias
+; leaf after it, and an ORDER BY key takes the direction leaf after it.
+(defn with-last (xs f) (push (list/init xs) (f (list/last xs))))
+; `list/sort-by` is stable, so one sort for each key, from the last key to the first, gives
+; the full order. A descending sort reverses before and after, so equal rows keep their order.
+(defn sort-rows (rows descs)
+  (list/reduce (fn (rs i) (let ((by (fn (r) (sort-key (nth (get r "keys") i)))))
+                            (if (nth descs i) (list/reverse (list/sort-by by (list/reverse rs))) (list/sort-by by rs))))
+               rows (list/reverse (range (len descs)))))
+
+; ---- Statements
+; A table is {"cols" names "schema" ((name type) ...) "rows" (values ...)}. Each `run-*`
+; function takes the database and the clauses of a statement and gives (new-db result).
+(defn table (db name) (or (get db name) (error (str "no table " name))))
+(defn new-table (cols types) (map "cols" cols "schema" (list/zip cols types) "rows" (list)))
+(defn make-row (t vs) (list/zip-with coerce (get t "schema") vs))
+(defn check-cols (t names)
+  (when-let (bad (first (set/diff names (get t "cols")))) (error (str "unknown column " bad)))
+  names)
+(defn alias-of (n) (ident (or (kid n "alias") (kid n "name"))))
+(defn status (s) (map "status" s))
+; `source` gives the context of the FROM and JOIN tables and a function that gives their
+; rows, so `run-select` compiles all of the query before it reads a row.
+(defn source (db c)
+  (let ((from (clause c "from")) (t1 (table db (ident (kid from "name")))) (ctx (context (alias-of from) (get t1 "cols")))
+        (j (clause c "join")))
+    (if (nil? j)
+      (list ctx (fn () (get t1 "rows")))
+      (let ((t2 (table db (ident (kid j "name")))) (c2 (context (alias-of j) (get t2 "cols")))
+            (ctx (list (concat (first ctx) (first c2)) (concat (nth ctx 1) (nth c2 1))))
+            (on (predicate ctx (kid j "or"))) (none (when (kid j "left") (list/repeat (len (get t2 "cols")) nil))))
+        (list ctx (fn () (list/flat-map (fn (r1) (let ((ms (list/filter (fn (r) (= (on r) true))
+                                                                        (list/map (fn (r2) (concat r1 r2)) (get t2 "rows")))))
+                                                   (if (and none (= (len ms) 0)) (list (concat r1 none)) ms)))
+                                        (get t1 "rows"))))))))
+(defn run-select (db c)
+  (let ((src (source db c)) (ctx (first src)) (where (matcher ctx c)) (j (clause c "join"))
+        (terms (if (clause c "all")
+                 (list/zip-with (fn (q p) (assoc (term ctx (list "col" q)) "label" (if j q p))) (first ctx) (nth ctx 1))
+                 (list/reduce (fn (ts k) (if (= (first k) "alias") (with-last ts (fn (t) (assoc t "label" (ident k))))
+                                           (push ts (term ctx k))))
+                              (list) (rest (clause c "items")))))
+        (labels (list/map (fn (t) (get t "label")) terms))
+        (by (when-let (g (clause c "group")) (list/map (fn (col) (column ctx (ident col))) (rest g))))
+        (order (list/reduce (fn (ks k) (if (= (first k) "dir") (with-last ks (fn (x) (assoc x "desc" (= (text k) "DESC"))))
+                                         (push ks (order-key ctx labels k))))
+                            (list) (rest (or (clause c "order") (list "order")))))
+        (rows (list/filter where ((nth src 1))))
+        (groups (cond (by (vals (list/group-by (fn (row) (json/encode (list/map (fn (f) (f row)) by))) rows)))
+                      ((list/any? (fn (t) (get t "agg")) terms) (list rows))
+                      (else (list/map list rows))))
+        (out (list/map (fn (g) (let ((row (list/map (fn (t) ((get t "eval") g)) terms)))
+                                 (map "row" row "keys" (list/map (fn (k) ((get k "eval") g row)) order))))
+                       groups))
+        (out (if (clause c "distinct") (list/distinct-by (fn (r) (get r "row")) out) out))
+        (out (list/drop (sort-rows out (list/map (fn (k) (get k "desc")) order))
+                        (if-let (o (clause c "offset")) (to-int (text o)) 0)))
+        (out (if-let (l (clause c "limit")) (list/take out (to-int (text l))) out)))
+    (list db (map "cols" labels "rows" (list/map (fn (r) (get r "row")) out)))))
+(defn run-insert (db c)
+  (let ((name (ident (clause c "name"))) (t (table db name)) (cols (get t "cols"))
+        (given (check-cols t (if-let (cs (clause c "cols")) (list/map ident (rest cs)) cols)))
+        (rows (list/map (fn (r) (let ((vs (list/map literal (rest r))))
+                                  (unless (= (len vs) (len given))
+                                    (error (str "INSERT gives " (len vs) " values for " (len given) " columns")))
+                                  (make-row t (if (= given cols) vs
+                                                (let ((m (zip-map given vs))) (list/map (fn (col) (get m col)) cols))))))
+                        (get c "row"))))
+    (list (assoc db name (assoc t "rows" (concat (get t "rows") rows))) (status (str "INSERT " (len rows))))))
+(defn run-create (db c)
+  (let ((name (ident (clause c "name"))) (defs (list/map (fn (d) (str/split-ws (text d))) (get c "def")))
+        (cols (list/map (fn (d) (str/lower (first d))) defs)))
+    (when (has? db name) (error (str "table " name " already exists")))
+    (unless (= (len (list/unique cols)) (len cols)) (error (str "table " name " has a duplicate column")))
+    (list (assoc db name (new-table cols (list/map (fn (d) (cond ((< (len d) 2) "any") ((str/contains? (nth d 1) "INT") "int")
+                                                                 (else "text")))
+                                                   defs)))
+          (status (str "CREATE TABLE " name)))))
+(defn run-update (db c)
+  (let ((name (ident (clause c "name"))) (t (table db name)) (ctx (context name (get t "cols"))) (match? (matcher ctx c))
+        (sets (map/from-entries (list/map (fn (s) (list (ident (nth s 1)) (operand ctx (nth s 2)))) (get c "set"))))
+        (hits (list/map match? (get t "rows")))
+        (new (fn (r) (make-row t (list/zip-with (fn (col v) (if-let (f (get sets col)) (f r) v)) (get t "cols") r)))))
+    (check-cols t (keys sets))
+    (list (assoc db name (assoc t "rows" (list/zip-with (fn (r hit) (if hit (new r) r)) (get t "rows") hits)))
+          (status (str "UPDATE " (list/count (fn (h) h) hits))))))
+(defn run-delete (db c)
+  (let ((name (ident (clause c "name"))) (t (table db name))
+        (parts (list/partition (matcher (context name (get t "cols")) c) (get t "rows"))))
+    (list (assoc db name (assoc t "rows" (nth parts 1))) (status (str "DELETE " (len (first parts)))))))
+(def RUNNERS (map "select" run-select "insert" run-insert "create" run-create "update" run-update "delete" run-delete))
+; `execute` runs one (original normalized) statement on db and gives (new-db result).
+(defn execute (db stmt)
+  (let ((r (peg/parse GRAMMAR "stmt" (nth stmt 1))))
+    (unless (get r "ok") (error (str "syntax error near '" (clip (str/slice (first stmt) (get r "end"))) "'")))
+    (let ((n (tree (get r "captures")))) ((get RUNNERS (first n)) db (clauses n)))))
+; `run-sql` runs the statements of text, calls (emit result) after each one and gives the db.
+(defn run-sql (db text emit)
+  (list/reduce (fn (d s) (let ((r (execute d s))) (emit (nth r 1)) (first r))) db (statements text)))
+
+; ---- Formats, import and export
+(defn csv-text (cols rows) (csv/encode (concat (list cols) (list/map (fn (r) (list/map (fn (v) (if (nil? v) "" v)) r)) rows))))
+(defn dedup-json-cols (cols)
+  (let ((reserved (list/reduce (fn (m c) (assoc m c true)) (map) cols))
+        (out (list)) (used (map)) (i 0) (n (len cols)))
+    (while (< i n)
+      (let ((base (nth cols i)) (cand base) (k 2))
+        (when (has? used cand)
+          (set! cand (str base "_" k))
+          (while (or (has? used cand) (has? reserved cand))
+            (set! k (+ k 1))
+            (set! cand (str base "_" k))))
+        (set! used (assoc used cand true))
+        (set! out (push out cand)))
+      (set! i (+ i 1)))
+    out))
+(defn json-text (cols rows)
+  (let ((jcols (dedup-json-cols cols)))
+    (json/encode (list/map (fn (r) (zip-map jcols r)) rows))))
+(defn md-text (cols rows)
+  (str (table/format cols (list/map (fn (r) (list/map (fn (v) (if (nil? v) "NULL" (to-str v))) r)) rows))
+       "\n(" (len rows) (if (= (len rows) 1) " row)\n" " rows)\n")))
+(def FORMATS (map "md" md-text "csv" csv-text "json" json-text))
+(defn render (fmt res)
+  (cond ((not (has? res "status")) (str ((get FORMATS fmt) (get res "cols") (get res "rows")) "\n"))
+        ((= fmt "md") (str (get res "status") "\n"))
+        (else "")))
+; `load-table` makes a table from a header and value lists. A column is "int" if all its
+; values are integers, else "text".
+(defn load-table (header rows)
+  (let ((cols (list/map str/lower header)) (bad (list/find-index (fn (r) (!= (len r) (len cols))) rows))
+        (int-col? (fn (i) (list/all? (fn (r) (let ((v (nth r i))) (or (nil? v) (int? v) (int-text v)))) rows)))
+        (t (new-table cols (list/map (fn (i) (if (int-col? i) "int" "text")) (range (len cols))))))
+    (unless (= (len (list/unique cols)) (len cols)) (error "the file has a duplicate column"))
+    (when (>= bad 0) (error (str "record " (+ bad 1) " has " (len (nth rows bad)) " fields, the header has " (len cols))))
+    (assoc t "rows" (list/map (fn (r) (make-row t r)) rows))))
+(defn csv-records (s)
+  (let ((rows (csv/parse s)))
+    (when (= (len rows) 0) (error "the CSV file has no header"))
+    (list (first rows) (list/map (fn (r) (list/map (fn (v) (if (= v "") nil v)) r)) (rest rows)))))
+(defn json-records (s)
+  (let ((xs (json/parse s)) (cell (fn (v) (cond ((bool? v) (if v 1 0)) ((or (list? v) (map? v)) (json/encode v)) (else v)))))
+    (unless (and (list? xs) (list/all? map? xs)) (error "the JSON file must hold a list of objects"))
+    (let ((header (list/unique (list/flat-map keys xs))))
+      (list header (list/map (fn (m) (list/map (fn (k) (cell (get m k))) header)) xs)))))
+(defn import-table (db spec)
+  (let ((s (fs/read (nth spec 1))) (recs (if (= (nth spec 2) "json") (json-records s) (csv-records s))))
+    (when (has? db (first spec)) (error (str "table " (first spec) " already exists")))
+    (assoc db (first spec) (load-table (first recs) (nth recs 1)))))
+(defn export-table (db spec)
+  (let ((t (table db (first spec)))) (fs/write (nth spec 1) (str ((get FORMATS (nth spec 2)) (get t "cols") (get t "rows")) "\n"))))
+
+; ---- Command line
+(def USAGE-TAG "usage: ")
+(defn usage-error (msg) (error (str USAGE-TAG msg)))
+(defn result (code out err) (map "code" code "out" out "err" err))
+; `table-spec` checks a T=FILE value and gives (table file format).
+(defn table-spec (arg)
+  (let ((p (or (str/split-once arg "=") (list "" ""))) (path (str/lower (nth p 1))))
+    (unless (get (peg/parse GRAMMAR "ident" (str/upper (first p))) "ok") (usage-error (str "expected TABLE=FILE, not '" arg "'")))
+    (list (str/lower (first p)) (nth p 1)
+          (cond ((str/ends-with? path ".csv") "csv") ((str/ends-with? path ".json") "json")
+                (else (usage-error (str "the file " (nth p 1) " must end in .csv or .json")))))))
+(def VALUE-FLAGS (list "-e" "--import" "--export" "--format"))
+(defn parse-cli (argv)
+  (let ((o (map "mode" "run" "format" "md" "imports" (list) "exports" (list) "sources" (list))) (i 0))
+    (while (< i (len argv))
+      (let ((a (nth argv i)) (v (when (< (+ i 1) (len argv)) (nth argv (+ i 1))))
+            (add (fn (k x) (update o k (fn (xs) (push xs x))))))
+        (when (and (list/contains? VALUE-FLAGS a) (nil? v)) (usage-error (str a " needs a value")))
+        (set! o (cond ((or (= a "-h") (= a "--help")) (assoc o "mode" "help"))
+                      ((= a "--self-test") (assoc o "mode" "self-test"))
+                      ((= a "-e") (add "sources" (list "sql" v)))
+                      ((= a "--import") (add "imports" (table-spec v)))
+                      ((= a "--export") (add "exports" (table-spec v)))
+                      ((= a "--format") (if (has? FORMATS v) (assoc o "format" v) (usage-error (str "unknown format " v))))
+                      ((and (str/starts-with? a "-") (!= a "-")) (usage-error (str "unknown option " a)))
+                      (else (add "sources" (list "file" a)))))
+        (set! i (+ i (if (list/contains? VALUE-FLAGS a) 2 1)))))
+    o))
+(defn sql-of (src) (cond ((= (first src) "sql") (nth src 1)) ((= (nth src 1) "-") (io/read-stdin)) (else (fs/read (nth src 1)))))
+; `run` gives {"code" "out" "err"}. Only `main` prints, so the self-test runs the CLI code.
+(defn run (argv)
+  (let ((out ""))
+    (try
+      (let ((o (parse-cli argv)) (emit (fn (res) (set! out (str out (render (get o "format") res))))))
+        (cond ((= (get o "mode") "help") (result 0 (str USAGE "\n") ""))
+              ((= (get o "mode") "self-test") (self-test))
+              ((= (len (get o "sources")) 0) (usage-error "no SQL to run"))
+              (else (let ((db (list/reduce import-table (map) (get o "imports")))
+                          (db (list/reduce (fn (d src) (run-sql d (sql-of src) emit)) db (get o "sources"))))
+                      (list/map (fn (spec) (export-table db spec)) (get o "exports"))
+                      (result 0 out "")))))
+      (catch e
+        (if (str/starts-with? e USAGE-TAG)
+          (result 2 out (str PROG ": " (str/strip-prefix e USAGE-TAG) " (see --help)"))
+          (result 1 out (str PROG ": " e)))))))
+
+; ---- Self-test
+(def CHECKS 0)
+(def FAILURES "")
+(defn check (label got want)
+  (set! CHECKS (+ CHECKS 1))
+  (unless (= got want) (set! FAILURES (str FAILURES "FAIL: " label "\n  got:  " (repr got) "\n  want: " (repr want) "\n"))))
+; `with-temp-dir` sets the signal handlers before it makes the directory, and removes the
+; directory after success, after an error and after a signal.
+(def TEMP-DIR nil)
+(defn remove-temp-dir () (when TEMP-DIR (fs/rm TEMP-DIR) (set! TEMP-DIR nil)))
+(defn with-temp-dir (body)
+  (let ((signals (list (list "INT" 130) (list "TERM" 143) (list "HUP" 129))))
+    (list/map (fn (s) (sys/trap (first s) (fn (sig) (remove-temp-dir) (sys/exit (nth s 1))))) signals)
+    (let ((failure (try (do (set! TEMP-DIR (fs/mktemp (str PROG "-") true)) (body TEMP-DIR) nil) (catch e e))))
+      (remove-temp-dir)
+      (list/map (fn (s) (sys/trap (first s) "default")) signals)
+      (when failure (error failure)))))
+(def DEPT-CSV "ID,Name,Code\n1,\"Ops, Inc\",\n2,Eng,007\n3,Art,12\n4,Lab,12\n")
+(def TEST-SQL "create table Emp (id integer, name varchar(20), dept_id int, pay int); -- it's a comment; ok
+insert into emp (id, name, dept_id, pay) values (1, 'ann', 2, 120), (2, 'bob', 2, '-1'), (3, 'it''s; cy', NULL, 90);
+SELECT d.name, COUNT(e.id) AS n, SUM(pay) total, AVG(e.pay), MIN(e.name), MAX(pay) FROM dept d
+  LEFT JOIN emp e ON e.dept_id = d.id GROUP BY d.name ORDER BY n DESC, 1;
+UPDATE emp SET dept_id = 3, pay = id WHERE name NOT LIKE '_o%' AND (dept_id IS NULL OR pay < 0);
+DELETE FROM emp WHERE NOT pay > 0;
+SELECT DISTINCT code FROM dept WHERE code > '01' OR code IS NULL ORDER BY 1 DESC LIMIT 1 OFFSET 1")
+(def TEST-OUT "CREATE TABLE emp
+INSERT 3
+| name     | n   | total | AVG(e.pay) | MIN(e.name) | MAX(pay) |
+| -------- | --- | ----- | ---------- | ----------- | -------- |
+| Eng      | 2   | 119   | 59         | ann         | 120      |
+| Art      | 0   | NULL  | NULL       | NULL        | NULL     |
+| Lab      | 0   | NULL  | NULL       | NULL        | NULL     |
+| Ops, Inc | 0   | NULL  | NULL       | NULL        | NULL     |
+(4 rows)
+
+UPDATE 1
+DELETE 1
+| code |
+| ---- |
+| NULL |
+(1 row)
+
+")
+
+; The self-test runs TEST-SQL through the command line with a CSV import and two exports,
+; and then loads the JSON export back.
+(defn self-test ()
+  (with-temp-dir
+    (fn (dir)
+      (let ((files (list/map (fn (f) (path/join dir f)) (list "dept.csv" "emp.json" "out.csv")))
+            (out (fn (& argv) (let ((r (run argv))) (if (= (get r "code") 0) (get r "out") (list (get r "code") (get r "err")))))))
+        (fs/write (first files) DEPT-CSV)
+        (check "sql script" (out "--import" (str "dept=" (first files)) "--export" (str "emp=" (nth files 1))
+                                 "--export" (str "dept=" (nth files 2)) "-e" TEST-SQL)
+          TEST-OUT)
+        (check "exports" (list/map fs/read (rest files))
+          (list "[{\"id\":1,\"name\":\"ann\",\"dept_id\":2,\"pay\":120},{\"id\":3,\"name\":\"it's; cy\",\"dept_id\":3,\"pay\":3}]\n"
+                "id,name,code\n1,\"Ops, Inc\",\n2,Eng,007\n3,Art,12\n4,Lab,12\n"))
+        (check "json import" (let ((t (get (import-table (map) (list "e" (nth files 1) "json")) "e")))
+                               (list (get t "schema") (csv-text (get t "cols") (get t "rows"))))
+          (list (list (list "id" "int") (list "name" "text") (list "dept_id" "int") (list "pay" "int"))
+                "id,name,dept_id,pay\n1,ann,2,120\n3,it's; cy,3,3"))
+        (check "output formats" (let ((res (map "cols" (list "a" "b") "rows" (list (list 1 nil) (list "x,y" 2)))))
+                                  (list (render "csv" res) (render "json" res) (render "csv" (map "status" "UPDATE 1"))))
+          (list "a,b\n1,\n\"x,y\",2\n" "[{\"a\":1,\"b\":null},{\"a\":\"x,y\",\"b\":2}]\n" ""))
+        (check "value order" (list/sort-by sort-key (list "b" 3 nil -5 "a" -40)) (list nil -40 -5 3 "a" "b"))
+        (check "name and type errors"
+          (list/map (fn (f) (try (do (f) "no error") (catch e e)))
+                    (list (fn () (column (context "t" (list "a")) "nope"))
+                          (fn () (column (list (list "a.x" "b.x") (list "x" "x")) "x"))
+                          (fn () (make-row (new-table (list "n") (list "int")) (list "7a")))))
+          (list "unknown column nope" "ambiguous column x" "column n needs an integer, not '7a'"))
+        (check "exit codes" (list (out "-e" "SELEC 1") (out "-e" "SELECT 'x") (out "--format" "xml" "-e" "x")
+                                  (out "--import" "bad") (out))
+          (list (list 1 "mini_sql: syntax error near 'SELEC 1'") (list 1 "mini_sql: unterminated string near ''x'")
+                (list 2 "mini_sql: unknown format xml (see --help)") (list 2 "mini_sql: expected TABLE=FILE, not 'bad' (see --help)")
+                (list 2 "mini_sql: no SQL to run (see --help)"))))))
+  (if (= FAILURES "")
+    (result 0 (str "PASS: " PROG " (" CHECKS " checks)\n") "")
+    (result 1 FAILURES "")))
+
+; ---- Main
+(defn main (argv)
+  (let ((r (run argv)))
+    (print (get r "out"))
+    (unless (= (get r "err") "") (eprintln (get r "err")))
+    (get r "code")))
+
+(sys/exit (main (sys/args)))

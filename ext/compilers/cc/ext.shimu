@@ -1,0 +1,73 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/compilers/cc/ext.shimu — C Compiler Extension (delegates in-process to core cc/recon & cc/build)
+;
+; Thin ext/ recipe adapter over shimu's built-in Compiler Expert.
+; Strictly one-way: calls downward into core builtins (never imports base/).
+; ============================================================================
+
+(def CC_INFO nil)
+
+(defn cc-detect-impl (ctx)
+  (let ((rec (try (cc/recon (map "scan_all" true)) (catch _ nil)))
+        (best (if (map? rec) (get rec "best" nil) nil)))
+    (if (map? best)
+      (map "ready" true
+           "path" (get best "path" "")
+           "kind" (get best "kind" "cc")
+           "source" (get best "source" "path")
+           "version" (get best "version" "")
+           "is_msvc" (get best "is_msvc" false)
+           "is_shimu_cc" false
+           "detail" (get best "detail" ""))
+      (map "ready" false
+           "detail" "no C99 compiler found (run: shimu ext/ext.shimu install tcc  or  install zig)"))))
+
+(defn cc/info ()
+  (when (nil? CC_INFO) (set! CC_INFO (cc-detect-impl (map))))
+  CC_INFO)
+
+(defn cc-merge-build-opts (srcs opts extra)
+  (let ((o (if (map? opts) opts (map)))
+        (files (if (list? srcs) srcs (list srcs)))
+        (res (assoc o "srcs" files
+                      "std" (get o "std" "gnu11")
+                      "opt" (get o "opt" "-O2"))))
+    (for (k (keys extra))
+      (set! res (assoc res k (get extra k))))
+    res))
+
+(defn cc/compile (srcs out opts)
+  (cc/build (cc-merge-build-opts srcs opts (map "out" out))))
+
+(defn cc/compile-cached (name srcs opts)
+  (ext-require-home "cc/compile-cached")
+  (cc/build (cc-merge-build-opts srcs opts (map "cache" name "cache_dir" (ext/cache-dir)))))
+
+(defn cc/run (src args opts)
+  (let ((bin (cc/compile-cached (str "ccrun_" (path/stem src)) (list src) opts))
+        (argv (concat (list bin) (if (nil? args) (list) args))))
+    (proc/run argv)))
+
+(ext/define (map
+  "name"     "cc"
+  "kind"     "compiler"
+  "version"  "2.0.0"
+  "summary"  "C99 compiler extension backed by core shimu --cc Compiler Expert"
+  "license"  "MIT"
+  "requires" (list)
+  "needs"    (list "exec" "fs-read" "fs-write")
+  "detect"   cc-detect-impl
+  "api"      (map "info" cc/info "compile" cc/compile "compile-cached" cc/compile-cached "run" cc/run)
+  "exports"  (fn (ctx) (set! CC_INFO (cc-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (cond
+                 ((or (= (len args) 0) (= (nth args 0) "--version") (= (nth args 0) "-v"))
+                  (println (json/encode (cc/info))) 0)
+                 (else
+                  (let ((inc (get ctx "include_dir" ""))
+                        (opts (if (and (str? inc) (> (str/len inc) 0)) (map "include_dirs" (list inc)) (map)))
+                        (r (cc/run (nth args 0) (rest args) opts)))
+                    (when (> (str/len (get r "out" "")) 0) (print (get r "out")))
+                    (when (> (str/len (get r "err" "")) 0) (eprintln (get r "err")))
+                    (get r "code")))))))

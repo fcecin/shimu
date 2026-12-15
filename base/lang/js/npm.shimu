@@ -1,0 +1,311 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lang/js/npm.shimu — Local npm CLI Wrapper for pure-shimu node.shimu
+;
+; Supports:
+;   npm install [pkg...]  — reports built-in packages (no external downloads)
+;   npm run <script>      — parses package.json and executes scripts via node.shimu
+;   npm test / npm start  — runs scripts.test / scripts.start from package.json
+;   npm audit             — reports audit status (no external packages installed)
+;   npm ls                — lists built-in utility packages
+;   npm init [-y]         — prints minimal package.json
+;   npm -v / --version    — prints version
+; ============================================================================
+
+(def JS_LIB_ONLY true)
+
+(def _NPM_SCRIPT_DIR
+  (let ((sp (sys/script-path))
+        (sd (if (and (str? sp) (> (str/len sp) 0))
+              (path/dirname (try (fs/realpath sp) (catch _ sp)))
+              (sys/script-dir))))
+    (if (str? sd) sd "")))
+
+(defn npm-find-node-path ()
+  (let ((dh (try SHIMU_HOME (catch _ (env/get "SHIMU_HOME" ""))))
+        (wb (sys/which "shimu"))
+        (wb-dir (if (nil? wb) "" (path/dirname (try (fs/realpath wb) (catch _ wb)))))
+        (h  (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (cond
+      ((and (> (str/len _NPM_SCRIPT_DIR) 0) (fs/file? (path/join _NPM_SCRIPT_DIR "node.shimu")))
+       (path/join _NPM_SCRIPT_DIR "node.shimu"))
+      ((and (> (str/len dh) 0) (fs/file? (path/join dh "base" "lang" "js" "node.shimu")))
+       (path/join dh "base" "lang" "js" "node.shimu"))
+      ((and (> (str/len wb-dir) 0) (fs/file? (path/join wb-dir "base" "lang" "js" "node.shimu")))
+       (path/join wb-dir "base" "lang" "js" "node.shimu"))
+      ((fs/file? "base/lang/js/node.shimu") "base/lang/js/node.shimu")
+      ((fs/file? "node.shimu") "node.shimu")
+      ((and (> (str/len h) 0) (fs/file? (path/join h "shimu" "base" "lang" "js" "node.shimu")))
+       (path/join h "shimu" "base" "lang" "js" "node.shimu"))
+      (else (error "npm: base/lang/js/node.shimu not found")))))
+
+(def NPM_BUILTINS
+  (map "left-pad"    "1.3.0 (built-in)"
+       "is-odd"      "3.0.1 (built-in)"
+       "is-even"     "1.0.0 (built-in)"
+       "is-number"   "7.0.0 (built-in)"
+       "is-thirteen" "2.0.0 (built-in)"))
+
+(defn npm-find-pkg-json (dir-arg)
+  (let ((cand (if (nil? dir-arg) "package.json" (path/join dir-arg "package.json"))))
+    (if (fs/file? cand) cand nil)))
+
+(defn npm-has-shell-op (cmd)
+  (let ((i 0) (n (str/len cmd)) (q "") (hit false))
+    (while (and (< i n) (not hit))
+      (let ((c (str/slice cmd i (+ i 1))))
+        (cond
+          ((= q "'")
+           (when (= c "'") (set! q "")))
+          ((= q "\"")
+           (cond
+             ((and (= c "\\") (< (+ i 1) n)) (set! i (+ i 1)))
+             ((= c "\"") (set! q ""))
+             ((or (= c "`")
+                  (and (= c "$") (< (+ i 1) n)
+                       (let ((nc (str/slice cmd (+ i 1) (+ i 2))))
+                         (and (!= nc " ") (!= nc "\t") (!= nc "\"")))))
+              (set! hit true))))
+          (else
+           (cond
+             ((and (= c "\\") (< (+ i 1) n)) (set! i (+ i 1)))
+             ((or (= c "'") (= c "\"")) (set! q c))
+             ((or (= c ";") (= c "|") (= c "&") (= c ">") (= c "<") (= c "`") (= c "$")
+                  (= c "#") (= c "(") (= c ")") (= c "~") (= c "\n") (= c "\r"))
+              (set! hit true))))))
+      (set! i (+ i 1)))
+    hit))
+
+(defn npm-eprint (s)
+  (when (> (str/len s) 0)
+    (let ((out (if (str/ends-with? s "\n") (str/slice s 0 (- (str/len s) 1)) s)))
+      (eprintln out))))
+
+(defn npm-sh-quote (s)
+  (str "'" (str/replace s "'" "'\\''") "'"))
+
+(defn npm-split-tokens (cmd)
+  ; Shell-like tokenizer tracking whether each token contains unquoted glob metachars (*, ?, [)
+  (let ((n (str/len cmd)) (i 0) (q "") (cur "") (has-tok false) (has-glob false) (has-qglob false) (out (list)))
+    (while (< i n)
+      (let ((c (str/slice cmd i (+ i 1))))
+        (cond
+          ((= q "'")
+           (if (= c "'")
+             (set! q "")
+             (do (when (or (= c "*") (= c "?") (= c "[")) (set! has-qglob true))
+                 (set! cur (str cur c)))))
+          ((= q "\"")
+           (cond
+             ((and (= c "\\") (< (+ i 1) n))
+              (let ((nc (str/slice cmd (+ i 1) (+ i 2))))
+                (set! i (+ i 1))
+                ; POSIX double quotes: \<LF> is line continuation (dropped); \ escapes $, `, ", \
+                (cond
+                  ((= nc "\n") nil)
+                  ((or (= nc "$") (= nc "`") (= nc "\"") (= nc "\\"))
+                   (set! cur (str cur nc)))
+                  (else
+                   (when (or (= nc "*") (= nc "?") (= nc "[")) (set! has-qglob true))
+                   (set! cur (str cur "\\" nc))))))
+             ((= c "\"") (set! q ""))
+             (else
+              (when (or (= c "*") (= c "?") (= c "[")) (set! has-qglob true))
+              (set! cur (str cur c)))))
+          (else
+           (cond
+             ((or (= c " ") (= c "\t"))
+              (when has-tok
+                (set! out (push out (map "text" cur "glob" has-glob "complex_glob" (and has-glob has-qglob))))
+                (set! cur "") (set! has-tok false) (set! has-glob false) (set! has-qglob false)))
+             ((and (= c "\\") (< (+ i 1) n))
+              (set! i (+ i 1))
+              (let ((nc (str/slice cmd i (+ i 1))))
+                (when (!= nc "\n")
+                  (set! has-tok true)
+                  (when (or (= nc "*") (= nc "?") (= nc "[")) (set! has-qglob true))
+                  (set! cur (str cur nc)))))
+             ((or (= c "'") (= c "\""))
+              (set! has-tok true) (set! q c))
+             ((or (= c "*") (= c "?") (= c "["))
+              (set! has-tok true) (set! has-glob true) (set! cur (str cur c)))
+             (else
+              (set! has-tok true) (set! cur (str cur c)))))))
+      (set! i (+ i 1)))
+    (when has-tok (set! out (push out (map "text" cur "glob" has-glob "complex_glob" (and has-glob has-qglob)))))
+    out))
+
+(defn npm-expand-glob-tok (tok cwd)
+  (let ((pat (get tok "text")))
+    (cond
+      ((get tok "complex_glob" false) nil) ; mixed quoted/unquoted glob -> defer to sh -c
+      ((not (get tok "glob")) (list pat))
+      (else
+        (let ((sl (str/last-index-of pat "/"))
+            (dir-p (if (>= sl 0) (str/slice pat 0 sl) ""))
+            (base-p (if (>= sl 0) (str/slice pat (+ sl 1) (str/len pat)) pat)))
+        (if (or (str/contains? dir-p "*") (str/contains? dir-p "?") (str/contains? dir-p "["))
+          nil ; complex multi-segment glob -> defer to sh -c
+          (let ((sdir (cond ((< sl 0) (if (= cwd "") "." cwd))
+                            ((= dir-p "") "/")
+                            ((str/starts-with? dir-p "/") dir-p)
+                            (else (path/join (if (= cwd "") "." cwd) dir-p))))
+                (pfx (cond ((< sl 0) "") ((= dir-p "") "/") (else (str dir-p "/"))))
+                (entries (try (fs/list sdir) (catch _ (list))))
+                (matches (list)) (j 0) (en (len entries)))
+            (while (< j en)
+              (let ((nm (nth entries j)))
+                (when (and (or (not (str/starts-with? nm ".")) (str/starts-with? base-p "."))
+                           (glob/match? base-p nm))
+                  (set! matches (push matches (str pfx nm)))))
+              (set! j (+ j 1)))
+            (if (> (len matches) 0) (list/sort matches) (list pat)))))))))
+
+(defn npm-expand-parts (cmd cwd)
+  (let ((toks (npm-split-tokens cmd)) (out (list)) (i 0) (n (len toks)) (ok true))
+    (while (and (< i n) ok)
+      (let ((ex (npm-expand-glob-tok (nth toks i) cwd)))
+        (if (nil? ex)
+          (set! ok false)
+          (set! out (concat out ex))))
+      (set! i (+ i 1)))
+    (if ok out nil)))
+
+(defn npm-run-script (pkg-path script-name & extra-opt)
+  (let ((extra-args (if (> (len extra-opt) 0) (nth extra-opt 0) (list))))
+    (if (nil? pkg-path)
+      (do (eprintln "npm ERR! Missing package.json in current directory (pass --prefix <dir>)") (sys/exit 1))
+      (let ((pkg (json/parse (fs/read pkg-path)))
+            (pkg-dir (path/dirname pkg-path))
+            (scripts (if (has? pkg "scripts") (get pkg "scripts") (map))))
+        (if (not (has? scripts script-name))
+          (do (eprintln (str "npm ERR! Missing script: \"" script-name "\" in " pkg-path)) (sys/exit 1))
+          (let ((cmd (get scripts script-name))
+                (cmd-disp (if (> (len extra-args) 0) (str cmd " " (str/join extra-args " ")) cmd)))
+            (println (str "> " (if (has? pkg "name") (get pkg "name") "app")
+                          "@" (if (has? pkg "version") (get pkg "version") "0.0.0")
+                          " " script-name))
+            (println (str "> " cmd-disp))
+            (println "")
+            (let ((has-shell-op (npm-has-shell-op cmd))
+                  (eff-dir (if (= pkg-dir "") "." pkg-dir))
+                  (parts (if has-shell-op nil (npm-expand-parts cmd eff-dir))))
+              (if (and (not has-shell-op) (not (nil? parts)) (>= (len parts) 2) (= (nth parts 0) "node"))
+                ; Run directly inside pure-shimu node.shimu (with pkg-dir cwd if --prefix used!)
+                (let ((node-args (concat (rest parts) extra-args))
+                      (node-path (npm-find-node-path)))
+                  (if (and (not (= pkg-dir ".")) (not (= pkg-dir "")))
+                    (let ((abs-node (try (fs/realpath node-path) (catch _ node-path)))
+                          (root-guess (path/dirname (path/dirname (path/dirname (path/dirname abs-node)))))
+                          (shimu-bin (let ((dh (try SHIMU_HOME (catch _ (env/get "SHIMU_HOME" ""))))
+                                           (u0 (env/get "_" ""))
+                                           (u0-dir (if (> (str/len u0) 0) (path/dirname (try (fs/realpath u0) (catch _ u0))) ""))
+                                           (h (env/get "HOME" (env/get "USERPROFILE" ""))))
+                                       (cond ((and (> (str/len root-guess) 0) (fs/file? (path/join root-guess "shimu"))) (path/join root-guess "shimu"))
+                                             ((and (> (str/len dh) 0) (fs/file? (path/join dh "shimu"))) (path/join dh "shimu"))
+                                             ((and (> (str/len u0-dir) 0) (fs/file? (path/join u0-dir "shimu"))) (path/join u0-dir "shimu"))
+                                             ((fs/file? "./shimu") (try (fs/realpath "./shimu") (catch _ "./shimu")))
+                                             ((not (nil? (sys/which "shimu"))) (sys/which "shimu"))
+                                             ((and (> (str/len h) 0) (fs/file? (path/join h "shimu" "shimu"))) (path/join h "shimu" "shimu"))
+                                             (else "shimu"))))
+                          (r (proc/run (concat (list shimu-bin abs-node) node-args) (map "cwd" pkg-dir)))
+                          (out (get r "out" ""))
+                          (err (get r "err" "")))
+                      (when (> (str/len out) 0)
+                        (if (not (nil? (try JS_STDOUT_CAPTURE (catch _ nil))))
+                          (set! JS_STDOUT_CAPTURE (str JS_STDOUT_CAPTURE out))
+                          (print out)))
+                      (when (> (str/len err) 0)
+                        (if (not (nil? (try JS_STDERR_CAPTURE (catch _ nil))))
+                          (set! JS_STDERR_CAPTURE (str JS_STDERR_CAPTURE err))
+                          (npm-eprint err)))
+                      (when (not (= (get r "code" 0) 0)) (sys/exit (get r "code"))))
+                    (if (try (do node-main true) (catch _ false))
+                      (node-main node-args)
+                      (do
+                        (load node-path)
+                        (node-main node-args)))))
+                ; Fallback to POSIX sh in pkg-dir (forwarding any extra args shell-quoted)
+                (let ((sh-cmd (if (> (len extra-args) 0)
+                                (str cmd " " (str/join (list/map npm-sh-quote extra-args) " "))
+                                cmd))
+                      (r (proc/run (list "sh" "-c" sh-cmd) (map "cwd" eff-dir)))
+                      (out (get r "out" ""))
+                      (err (get r "err" "")))
+                  (when (> (str/len out) 0)
+                    (if (not (nil? (try JS_STDOUT_CAPTURE (catch _ nil))))
+                      (set! JS_STDOUT_CAPTURE (str JS_STDOUT_CAPTURE out))
+                      (print out)))
+                  (when (> (str/len err) 0)
+                    (if (not (nil? (try JS_STDERR_CAPTURE (catch _ nil))))
+                      (set! JS_STDERR_CAPTURE (str JS_STDERR_CAPTURE err))
+                      (npm-eprint err)))
+                  (if (not (= (get r "code" 0) 0)) (sys/exit (get r "code")) true))))))))))
+
+(defn npm-main (args)
+  (let ((prefix nil) (pos (list)) (extra (list)) (after-dd false) (i 0) (n (len args)))
+    (while (< i n)
+      (let ((a (nth args i)))
+        (cond
+          (after-dd
+           (set! extra (push extra a)) (set! i (+ i 1)))
+          ((= a "--")
+           (set! after-dd true) (set! i (+ i 1)))
+          ((= a "--prefix")
+           (when (>= (+ i 1) n) (eprintln "npm ERR! --prefix requires a directory argument") (sys/exit 2))
+           (set! prefix (nth args (+ i 1))) (set! i (+ i 2)))
+          (else (do (set! pos (push pos a)) (set! i (+ i 1))))))
+      nil)
+    (let ((cmd (if (= (len pos) 0) "help" (nth pos 0))))
+      (cond
+        ((or (= cmd "-v") (= cmd "--version"))
+         (println "10.9.0-shimu"))
+        ((or (= cmd "install") (= cmd "i") (= cmd "ci") (= cmd "add"))
+         (let ((j 1) (pn (len pos)))
+           (while (< j pn)
+             (let ((p (nth pos j)))
+               (if (has? NPM_BUILTINS p)
+                 (println (str "built-in: " p "@" (get NPM_BUILTINS p)))
+                 (if (not (str/starts-with? p "-"))
+                   (println (str "skipped: " p " (offline runtime; only built-in modules and local files are supported)"))
+                   nil)))
+             (set! j (+ j 1)))
+           (println "")
+           (println "added 0 packages, audited 0 packages")
+           (println "")
+           (println "found 0 vulnerabilities")))
+        ((= cmd "audit")
+         (do
+           (println "found 0 vulnerabilities")
+           (println "(no external packages installed)")))
+        ((or (= cmd "ls") (= cmd "list"))
+         (do
+           (println "shimu-js-runtime@0.0.0 (built-in modules)")
+           (let ((ks (keys NPM_BUILTINS)) (j 0) (kn (len ks)))
+             (while (< j kn)
+               (let ((k (nth ks j)))
+                 (println (str (if (= j (- kn 1)) "└── " "├── ") k "@" (get NPM_BUILTINS k))))
+               (set! j (+ j 1))))))
+        ((= cmd "init")
+         (println (json/encode (map "name" "shimu-js-app"
+                                    "version" "0.0.0"
+                                    "description" "JavaScript project running on pure-shimu node.shimu"
+                                    "scripts" (map "start" "node index.js" "test" "node test.js")
+                                    "dependencies" (map))
+                               true)))
+        ((= cmd "run")
+         (if (< (len pos) 2)
+           (do (eprintln "npm ERR! Usage: npm run <script>") (sys/exit 1))
+           (let ((run-extra (concat (if (> (len pos) 2) (list/slice pos 2 (len pos)) (list)) extra)))
+             (npm-run-script (npm-find-pkg-json prefix) (nth pos 1) run-extra))))
+        ((or (= cmd "test") (= cmd "start"))
+         (let ((run-extra (concat (if (> (len pos) 1) (list/slice pos 1 (len pos)) (list)) extra)))
+           (npm-run-script (npm-find-pkg-json prefix) cmd run-extra)))
+        (else
+         (do
+           (println "npm.shimu — Local npm CLI Wrapper")
+           (println "Commands: install, run <script>, test, start, audit, ls, init, --version")))))))
+
+(if (not (try NPM_LIB_ONLY (catch _ false)))
+  (npm-main (sys/args))
+  true)

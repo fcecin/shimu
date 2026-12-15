@@ -1,0 +1,3130 @@
+/* ============================================================================
+ * shimu Pure-JS Runtime (Browser + Node.js)
+ * Plain-text, zero dependencies, BigInt exact 64-bit integers, RFC 8032 Ed25519,
+ * FIPS 180-4 SHA-256/SHA-1/SHA-512, HMAC, JSON/CSV/INI/dotenv/Hex/Base64/JWT,
+ * Hiccup XML/SVG, executable Markdown (--md), and capability sandboxing.
+ * ============================================================================ */
+(function (root) {
+  'use strict';
+
+  const I64_MASK = (1n << 64n) - 1n;
+  const I64_SIGN = 1n << 63n;
+  const I64_MIN = -9223372036854775808n;
+  const I64_MAX = 9223372036854775807n;
+  function i64(n) {
+    let x = BigInt(n) & I64_MASK;
+    return x >= I64_SIGN ? x - (1n << 64n) : x;
+  }
+
+  // ---- UTF-8 & Byte Helpers -------------------------------------------------
+  const te = new TextEncoder();
+  const td = new TextDecoder('utf-8', { fatal: false, ignoreBOM: true });
+  const tdStrict = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  const strToBytes = (s) => te.encode(s);
+  const bytesToStr = (u8) => td.decode(u8);
+
+  function mkStrFromBytes(u8) {
+    const raw = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8);
+    try {
+      return { t: 'str', v: tdStrict.decode(raw) };
+    } catch (_) {
+      return { t: 'str', v: td.decode(raw), bytes: new Uint8Array(raw) };
+    }
+  }
+
+  function mkStrNoNul(where, u8, alt) {
+    for (let i = 0; i < u8.length; i++) {
+      if (u8[i] === 0) {
+        throw new ShimuError(where + ': NUL byte not allowed in str' + (alt ? '; use ' + alt : ''));
+      }
+    }
+    return mkStrFromBytes(u8);
+  }
+
+  function valStrBytes(v) {
+    return v.bytes ? v.bytes : strToBytes(v.v);
+  }
+
+  function bytesToRawKey(u8) {
+    let s = '';
+    for (let i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]);
+    return s;
+  }
+
+  function rawKeyToBytes(k) {
+    const out = new Uint8Array(k.length);
+    for (let i = 0; i < k.length; i++) out[i] = k.charCodeAt(i) & 0xff;
+    return out;
+  }
+
+  function strToRawKey(s) {
+    return bytesToRawKey(strToBytes(s));
+  }
+
+  // ---- Tagged Values --------------------------------------------------------
+  const NIL = Object.freeze({ t: 'nil' });
+  const TRUE = Object.freeze({ t: 'bool', v: true });
+  const FALSE = Object.freeze({ t: 'bool', v: false });
+  const mkBool = (b) => (b ? TRUE : FALSE);
+  const mkInt = (n) => ({ t: 'int', v: i64(n) });
+  const mkStr = (s) => ({ t: 'str', v: String(s) });
+  const mkSym = (s) => ({ t: 'sym', v: String(s) });
+  const mkList = (arr) => ({ t: 'list', v: Array.from(arr) });
+  const mkMap = (entries) => {
+    const m = new Map();
+    if (entries instanceof Map) {
+      for (const [k, v] of entries) m.set(k, v);
+    } else if (entries) {
+      for (const [k, v] of entries) m.set(strToRawKey(String(k)), v);
+    }
+    return { t: 'map', v: m };
+  };
+  const isTruthy = (val) => !(val.t === 'nil' || (val.t === 'bool' && !val.v));
+
+  class ShimuError extends Error {
+    constructor(msg, trace) {
+      super(msg);
+      this.name = 'ShimuError';
+      this.trace = trace || [];
+    }
+  }
+
+  function deepEq(a, b) {
+    if (a === b) return true;
+    if (!a || !b || a.t !== b.t) return false;
+    switch (a.t) {
+      case 'nil': return true;
+      case 'bool': case 'int': case 'sym': return a.v === b.v;
+      case 'str': {
+        if (!a.bytes && !b.bytes) return a.v === b.v;
+        const ba = valStrBytes(a), bb = valStrBytes(b);
+        if (ba.length !== bb.length) return false;
+        for (let i = 0; i < ba.length; i++) if (ba[i] !== bb[i]) return false;
+        return true;
+      }
+      case 'list':
+        if (a.v.length !== b.v.length) return false;
+        for (let i = 0; i < a.v.length; i++) if (!deepEq(a.v[i], b.v[i])) return false;
+        return true;
+      case 'map':
+        if (a.v.size !== b.v.size) return false;
+        for (const [k, v] of a.v) if (!b.v.has(k) || !deepEq(v, b.v.get(k))) return false;
+        return true;
+      default: return a === b;
+    }
+  }
+
+  function pushAscii(out, s) {
+    for (let i = 0; i < s.length; i++) out.push(s.charCodeAt(i));
+  }
+
+  function pushU8(out, u8) {
+    for (let i = 0; i < u8.length; i++) out.push(u8[i]);
+  }
+
+  function escapeBytesToArr(u8, out, isJson) {
+    out.push(0x22);
+    for (let i = 0; i < u8.length; i++) {
+      const c = u8[i];
+      if (c === 0x5c) { out.push(0x5c, 0x5c); }
+      else if (c === 0x22) { out.push(0x5c, 0x22); }
+      else if (c === 0x0a) { out.push(0x5c, 0x6e); }
+      else if (c === 0x09) { out.push(0x5c, 0x74); }
+      else if (c === 0x0d) { out.push(0x5c, 0x72); }
+      else if (isJson && c === 0x08) { out.push(0x5c, 0x62); }
+      else if (isJson && c === 0x0c) { out.push(0x5c, 0x66); }
+      else if (c < 0x20) {
+        const hx = c.toString(16).padStart(4, '0');
+        out.push(0x5c, 0x75, hx.charCodeAt(0), hx.charCodeAt(1), hx.charCodeAt(2), hx.charCodeAt(3));
+      } else {
+        out.push(c);
+      }
+    }
+    out.push(0x22);
+  }
+
+  function valToBytesArr(v, repr, out) {
+    switch (v.t) {
+      case 'nil': pushAscii(out, 'nil'); return;
+      case 'bool': pushAscii(out, v.v ? 'true' : 'false'); return;
+      case 'int': pushAscii(out, v.v.toString()); return;
+      case 'str': {
+        const b = valStrBytes(v);
+        if (repr) escapeBytesToArr(b, out, false);
+        else pushU8(out, b);
+        return;
+      }
+      case 'sym': pushU8(out, strToBytes(v.v)); return;
+      case 'list':
+        out.push(0x28);
+        for (let i = 0; i < v.v.length; i++) {
+          if (i > 0) out.push(0x20);
+          valToBytesArr(v.v[i], true, out);
+        }
+        out.push(0x29);
+        return;
+      case 'map': {
+        out.push(0x7b);
+        let first = true;
+        for (const [k, val] of v.v) {
+          if (!first) out.push(0x20);
+          first = false;
+          escapeBytesToArr(rawKeyToBytes(k), out, false);
+          out.push(0x20);
+          valToBytesArr(val, true, out);
+        }
+        out.push(0x7d);
+        return;
+      }
+      case 'fn':
+        pushU8(out, strToBytes((v.name && v.name !== 'anon' && v.name !== '<fn>') ? '<fn:' + v.name + '>' : '<fn>'));
+        return;
+      case 'macro':
+        pushU8(out, strToBytes((v.name && v.name !== 'anon' && v.name !== '<macro>') ? '<macro:' + v.name + '>' : '<macro>'));
+        return;
+      case 'builtin':
+        pushU8(out, strToBytes('<builtin:' + v.name + '>'));
+        return;
+      default:
+        pushAscii(out, '<val>');
+        return;
+    }
+  }
+
+  function valToBytes(v, repr) {
+    if (v.t === 'str' && !repr) return valStrBytes(v);
+    const out = [];
+    valToBytesArr(v, repr, out);
+    return new Uint8Array(out);
+  }
+
+  function valToMapKey(v) {
+    return bytesToRawKey(valToBytes(v, false));
+  }
+
+  function valToStr(v, repr) {
+    if (v.t === 'str' && !repr && !v.bytes) return v.v;
+    return bytesToStr(valToBytes(v, repr));
+  }
+
+  function valToJsonBytesArr(v, out) {
+    switch (v.t) {
+      case 'nil': pushAscii(out, 'null'); return;
+      case 'bool': pushAscii(out, v.v ? 'true' : 'false'); return;
+      case 'int': pushAscii(out, v.v.toString()); return;
+      case 'str': escapeBytesToArr(valStrBytes(v), out, true); return;
+      case 'sym': escapeBytesToArr(strToBytes(v.v), out, true); return;
+      case 'list':
+        out.push(0x5b);
+        for (let i = 0; i < v.v.length; i++) {
+          if (i > 0) out.push(0x2c);
+          valToJsonBytesArr(v.v[i], out);
+        }
+        out.push(0x5d);
+        return;
+      case 'map': {
+        out.push(0x7b);
+        let first = true;
+        for (const [k, val] of v.v) {
+          if (!first) out.push(0x2c);
+          first = false;
+          escapeBytesToArr(rawKeyToBytes(k), out, true);
+          out.push(0x3a);
+          valToJsonBytesArr(val, out);
+        }
+        out.push(0x7d);
+        return;
+      }
+      default:
+        escapeBytesToArr(valToBytes(v, false), out, true);
+        return;
+    }
+  }
+
+  function valToJsonBytes(v) {
+    const out = [];
+    valToJsonBytesArr(v, out);
+    return new Uint8Array(out);
+  }
+
+  function valToJson(v) {
+    return bytesToStr(valToJsonBytes(v));
+  }
+
+  function jsToVal(x) {
+    if (x === null || x === undefined) return NIL;
+    if (typeof x === 'boolean') return mkBool(x);
+    if (typeof x === 'bigint') return mkInt(x);
+    if (typeof x === 'number') {
+      return Number.isInteger(x) && Math.abs(x) <= Number.MAX_SAFE_INTEGER ? mkInt(x) : mkStr(String(x));
+    }
+    if (typeof x === 'string') return mkStr(x);
+    if (Array.isArray(x)) return mkList(x.map(jsToVal));
+    if (typeof x === 'object') {
+      const m = mkMap();
+      for (const k of Object.keys(x)) m.v.set(strToRawKey(k), jsToVal(x[k]));
+      return m;
+    }
+    return mkStr(String(x));
+  }
+
+  function isAsciiWs(b) {
+    return b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d || b === 0x0b || b === 0x0c;
+  }
+
+  function hasLoneSurrogate(s) {
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c >= 0xD800 && c <= 0xDBFF) {
+        if (i + 1 >= s.length) return true;
+        const lo = s.charCodeAt(i + 1);
+        if (lo < 0xDC00 || lo > 0xDFFF) return true;
+        i++;
+      } else if (c >= 0xDC00 && c <= 0xDFFF) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function requireValidUtf8(where, v) {
+    if (v.bytes) {
+      try { return tdStrict.decode(v.bytes); }
+      catch (_) { throw new ShimuError(where + ': invalid UTF-8'); }
+    }
+    if (hasLoneSurrogate(v.v)) throw new ShimuError(where + ': invalid UTF-8');
+    return v.v;
+  }
+
+  function validateJsonStrings(src) {
+    if (hasLoneSurrogate(src)) throw new ShimuError('json/parse: unpaired UTF-16 surrogate');
+    const n = src.length;
+    let i = 0;
+    while (i < n) {
+      if (src[i] !== '"') { i++; continue; }
+      i++;
+      while (i < n) {
+        const ch = src[i++];
+        if (ch === '"') break;
+        if (ch === '\\') {
+          if (i >= n) break;
+          const e = src[i++];
+          if (e === 'u' && i + 4 <= n && /^[0-9a-fA-F]{4}$/.test(src.slice(i, i + 4))) {
+            const cp = parseInt(src.slice(i, i + 4), 16);
+            i += 4;
+            if (cp === 0) throw new ShimuError('json/parse: NUL byte (\\u0000) not allowed in str');
+            if (cp >= 0xD800 && cp <= 0xDBFF) {
+              if (i + 6 <= n && src[i] === '\\' && src[i + 1] === 'u' && /^[0-9a-fA-F]{4}$/.test(src.slice(i + 2, i + 6))) {
+                const lo = parseInt(src.slice(i + 2, i + 6), 16);
+                if (lo >= 0xDC00 && lo <= 0xDFFF) { i += 6; continue; }
+              }
+              throw new ShimuError('json/parse: unpaired UTF-16 surrogate');
+            }
+            if (cp >= 0xDC00 && cp <= 0xDFFF) {
+              throw new ShimuError('json/parse: unpaired UTF-16 surrogate');
+            }
+          }
+        }
+      }
+    }
+  }
+
+  function concatU8(chunks) {
+    let tot = 0;
+    for (const c of chunks) tot += c.length;
+    const out = new Uint8Array(tot);
+    let off = 0;
+    for (const c of chunks) { out.set(c, off); off += c.length; }
+    return out;
+  }
+
+  function cmpStrBytes(a, b) {
+    const ba = valStrBytes(a), bb = valStrBytes(b);
+    const n = Math.min(ba.length, bb.length);
+    for (let i = 0; i < n; i++) {
+      if (ba[i] !== bb[i]) return ba[i] < bb[i] ? -1 : 1;
+    }
+    return ba.length < bb.length ? -1 : ba.length > bb.length ? 1 : 0;
+  }
+
+  function bytesIndexOf(hay, needle, from) {
+    if (needle.length === 0) return from;
+    for (let i = from; i + needle.length <= hay.length; i++) {
+      let ok = true;
+      for (let j = 0; j < needle.length; j++) if (hay[i + j] !== needle[j]) { ok = false; break; }
+      if (ok) return i;
+    }
+    return -1;
+  }
+
+  function valListToU8(name, v) {
+    if (!v || v.t !== 'list') throw new ShimuError(name + ': expected list, got ' + (v ? v.t : 'none'));
+    const out = new Uint8Array(v.v.length);
+    for (let i = 0; i < v.v.length; i++) {
+      const b = v.v[i];
+      if (b.t !== 'int' || b.v < 0n || b.v > 255n) {
+        throw new ShimuError(name + ': byte out of range 0..255');
+      }
+      out[i] = Number(b.v);
+    }
+    return out;
+  }
+
+  function valToU8(name, v) {
+    if (v && v.t === 'str') return valStrBytes(v);
+    return valListToU8(name, v);
+  }
+
+  function u8ToVal(u8) {
+    const arr = new Array(u8.length);
+    for (let i = 0; i < u8.length; i++) arr[i] = mkInt(u8[i]);
+    return mkList(arr);
+  }
+
+  function bytesToHex(u8) {
+    let out = '';
+    for (let i = 0; i < u8.length; i++) out += u8[i].toString(16).padStart(2, '0');
+    return out;
+  }
+
+  function hexToBytes(h) {
+    if (h.length % 2 !== 0) throw new ShimuError('hex/decode: odd hex length');
+    const out = new Uint8Array(h.length / 2);
+    for (let i = 0; i < out.length; i++) {
+      const byte = parseInt(h.slice(i * 2, i * 2 + 2), 16);
+      if (Number.isNaN(byte) || !/^[0-9a-fA-F]{2}$/.test(h.slice(i * 2, i * 2 + 2))) {
+        throw new ShimuError('hex/decode: invalid hex');
+      }
+      out[i] = byte;
+    }
+    return out;
+  }
+
+  // ---- Pure-JS Crypto (SHA-1, SHA-256, SHA-512, HMAC, CRC-32, Ed25519) ------
+  const SHA256_K = new Uint32Array([
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+  ]);
+
+  function sha256Bytes(msg) {
+    const ml = msg.length;
+    const total = ((ml + 9 + 63) >> 6) << 6;
+    const buf = new Uint8Array(total);
+    buf.set(msg);
+    buf[ml] = 0x80;
+    const bitLen = BigInt(ml) * 8n;
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(total - 8, Number((bitLen >> 32n) & 0xffffffffn), false);
+    dv.setUint32(total - 4, Number(bitLen & 0xffffffffn), false);
+    let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+    let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+    const w = new Uint32Array(64);
+    for (let off = 0; off < total; off += 64) {
+      for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4, false);
+      for (let i = 16; i < 64; i++) {
+        const s0 = ((w[i - 15] >>> 7) | (w[i - 15] << 25)) ^ ((w[i - 15] >>> 18) | (w[i - 15] << 14)) ^ (w[i - 15] >>> 3);
+        const s1 = ((w[i - 2] >>> 17) | (w[i - 2] << 15)) ^ ((w[i - 2] >>> 19) | (w[i - 2] << 13)) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+      for (let i = 0; i < 64; i++) {
+        const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        const ch = (e & f) ^ ((~e) & g);
+        const t1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+        const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const t2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0;
+        d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+    }
+    const out = new Uint8Array(32);
+    const odv = new DataView(out.buffer);
+    [h0, h1, h2, h3, h4, h5, h6, h7].forEach((v, i) => odv.setUint32(i * 4, v, false));
+    return out;
+  }
+
+  function sha1Bytes(msg) {
+    const ml = msg.length;
+    const total = ((ml + 9 + 63) >> 6) << 6;
+    const buf = new Uint8Array(total);
+    buf.set(msg);
+    buf[ml] = 0x80;
+    const bitLen = BigInt(ml) * 8n;
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(total - 8, Number((bitLen >> 32n) & 0xffffffffn), false);
+    dv.setUint32(total - 4, Number(bitLen & 0xffffffffn), false);
+    let h0 = 0x67452301, h1 = 0xefcdab89, h2 = 0x98badcfe, h3 = 0x10325476, h4 = 0xc3d2e1f0;
+    const w = new Uint32Array(80);
+    for (let off = 0; off < total; off += 64) {
+      for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4, false);
+      for (let i = 16; i < 80; i++) {
+        const x = w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16];
+        w[i] = ((x << 1) | (x >>> 31)) >>> 0;
+      }
+      let a = h0, b = h1, c = h2, d = h3, e = h4;
+      for (let i = 0; i < 80; i++) {
+        let f, k;
+        if (i < 20) { f = (b & c) | ((~b) & d); k = 0x5a827999; }
+        else if (i < 40) { f = b ^ c ^ d; k = 0x6ed9eba1; }
+        else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8f1bbcdc; }
+        else { f = b ^ c ^ d; k = 0xca62c1d6; }
+        const t = (((a << 5) | (a >>> 27)) + f + e + k + w[i]) >>> 0;
+        e = d; d = c; c = ((b << 30) | (b >>> 2)) >>> 0; b = a; a = t;
+      }
+      h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0; h4 = (h4 + e) >>> 0;
+    }
+    const out = new Uint8Array(20);
+    const odv = new DataView(out.buffer);
+    [h0, h1, h2, h3, h4].forEach((v, i) => odv.setUint32(i * 4, v, false));
+    return out;
+  }
+
+  const SHA512_K = [
+    0x428a2f98d728ae22n,0x7137449123ef65cdn,0xb5c0fbcfec4d3b2fn,0xe9b5dba58189dbbcn,
+    0x3956c25bf348b538n,0x59f111f1b605d019n,0x923f82a4af194f9bn,0xab1c5ed5da6d8118n,
+    0xd807aa98a3030242n,0x12835b0145706fben,0x243185be4ee4b28cn,0x550c7dc3d5ffb4e2n,
+    0x72be5d74f27b896fn,0x80deb1fe3b1696b1n,0x9bdc06a725c71235n,0xc19bf174cf692694n,
+    0xe49b69c19ef14ad2n,0xefbe4786384f25e3n,0x0fc19dc68b8cd5b5n,0x240ca1cc77ac9c65n,
+    0x2de92c6f592b0275n,0x4a7484aa6ea6e483n,0x5cb0a9dcbd41fbd4n,0x76f988da831153b5n,
+    0x983e5152ee66dfabn,0xa831c66d2db43210n,0xb00327c898fb213fn,0xbf597fc7beef0ee4n,
+    0xc6e00bf33da88fc2n,0xd5a79147930aa725n,0x06ca6351e003826fn,0x142929670a0e6e70n,
+    0x27b70a8546d22ffcn,0x2e1b21385c26c926n,0x4d2c6dfc5ac42aedn,0x53380d139d95b3dfn,
+    0x650a73548baf63den,0x766a0abb3c77b2a8n,0x81c2c92e47edaee6n,0x92722c851482353bn,
+    0xa2bfe8a14cf10364n,0xa81a664bbc423001n,0xc24b8b70d0f89791n,0xc76c51a30654be30n,
+    0xd192e819d6ef5218n,0xd69906245565a910n,0xf40e35855771202an,0x106aa07032bbd1b8n,
+    0x19a4c116b8d2d0c8n,0x1e376c085141ab53n,0x2748774cdf8eeb99n,0x34b0bcb5e19b48a8n,
+    0x391c0cb3c5c95a63n,0x4ed8aa4ae3418acbn,0x5b9cca4f7763e373n,0x682e6ff3d6b2b8a3n,
+    0x748f82ee5defb2fcn,0x78a5636f43172f60n,0x84c87814a1f0ab72n,0x8cc702081a6439ecn,
+    0x90befffa23631e28n,0xa4506cebde82bde9n,0xbef9a3f7b2c67915n,0xc67178f2e372532bn,
+    0xca273eceea26619cn,0xd186b8c721c0c207n,0xeada7dd6cde0eb1en,0xf57d4f7fee6ed178n,
+    0x06f067aa72176fban,0x0a637dc5a2c898a6n,0x113f9804bef90daen,0x1b710b35131c471bn,
+    0x28db77f523047d84n,0x32caab7b40c72493n,0x3c9ebe0a15c9bebcn,0x431d67c49c100d4cn,
+    0x4cc5d4becb3e42b6n,0x597f299cfc657e2an,0x5fcb6fab3ad6faecn,0x6c44198c4a475817n
+  ];
+  const ror64 = (x, n) => ((x >> BigInt(n)) | ((x << BigInt(64 - n)) & I64_MASK)) & I64_MASK;
+
+  function sha512Bytes(msg) {
+    const ml = msg.length;
+    const total = ((ml + 17 + 127) >> 7) << 7;
+    const buf = new Uint8Array(total);
+    buf.set(msg);
+    buf[ml] = 0x80;
+    const bitLen = BigInt(ml) * 8n;
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(total - 8, Number((bitLen >> 32n) & 0xffffffffn), false);
+    dv.setUint32(total - 4, Number(bitLen & 0xffffffffn), false);
+    let H = [
+      0x6a09e667f3bcc908n, 0xbb67ae8584caa73bn, 0x3c6ef372fe94f82bn, 0xa54ff53a5f1d36f1n,
+      0x510e527fade682d1n, 0x9b05688c2b3e6c1fn, 0x1f83d9abfb41bd6bn, 0x5be0cd19137e2179n
+    ];
+    const w = new Array(80);
+    for (let off = 0; off < total; off += 128) {
+      for (let i = 0; i < 16; i++) {
+        w[i] = (BigInt(dv.getUint32(off + i * 8, false)) << 32n) | BigInt(dv.getUint32(off + i * 8 + 4, false));
+      }
+      for (let i = 16; i < 80; i++) {
+        const s0 = ror64(w[i - 15], 1) ^ ror64(w[i - 15], 8) ^ (w[i - 15] >> 7n);
+        const s1 = ror64(w[i - 2], 19) ^ ror64(w[i - 2], 61) ^ (w[i - 2] >> 6n);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & I64_MASK;
+      }
+      let [a, b, c, d, e, f, g, h] = H;
+      for (let i = 0; i < 80; i++) {
+        const S1 = ror64(e, 14) ^ ror64(e, 18) ^ ror64(e, 41);
+        const ch = (e & f) ^ ((~e & I64_MASK) & g);
+        const t1 = (h + S1 + ch + SHA512_K[i] + w[i]) & I64_MASK;
+        const S0 = ror64(a, 28) ^ ror64(a, 34) ^ ror64(a, 39);
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const t2 = (S0 + maj) & I64_MASK;
+        h = g; g = f; f = e; e = (d + t1) & I64_MASK;
+        d = c; c = b; b = a; a = (t1 + t2) & I64_MASK;
+      }
+      H = [
+        (H[0] + a) & I64_MASK, (H[1] + b) & I64_MASK, (H[2] + c) & I64_MASK, (H[3] + d) & I64_MASK,
+        (H[4] + e) & I64_MASK, (H[5] + f) & I64_MASK, (H[6] + g) & I64_MASK, (H[7] + h) & I64_MASK
+      ];
+    }
+    const out = new Uint8Array(64);
+    const odv = new DataView(out.buffer);
+    for (let i = 0; i < 8; i++) {
+      odv.setUint32(i * 8, Number((H[i] >> 32n) & 0xffffffffn), false);
+      odv.setUint32(i * 8 + 4, Number(H[i] & 0xffffffffn), false);
+    }
+    return out;
+  }
+
+  function hmacBytes(hashFn, blockSize, key, msg) {
+    let k = key.length > blockSize ? hashFn(key) : key;
+    const ipad = new Uint8Array(blockSize + msg.length);
+    const opad = new Uint8Array(blockSize + hashFn(new Uint8Array(0)).length);
+    for (let i = 0; i < blockSize; i++) {
+      const kb = i < k.length ? k[i] : 0;
+      ipad[i] = kb ^ 0x36;
+      opad[i] = kb ^ 0x5c;
+    }
+    ipad.set(msg, blockSize);
+    opad.set(hashFn(ipad), blockSize);
+    return hashFn(opad);
+  }
+
+  function crc32Bytes(u8) {
+    let c = 0xffffffff;
+    for (let i = 0; i < u8.length; i++) {
+      c ^= u8[i];
+      for (let j = 0; j < 8; j++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+    }
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  // ---- Pure-JS RFC 8032 Ed25519 (BigInt) ------------------------------------
+  const ED_P = (1n << 255n) - 19n;
+  const ED_L = (1n << 252n) + 27742317777372353535851937790883648493n;
+  const edMod = (x, m = ED_P) => ((x % m) + m) % m;
+  function edPow(base, exp, m = ED_P) {
+    let res = 1n, b = edMod(base, m), e = exp;
+    while (e > 0n) {
+      if (e & 1n) res = (res * b) % m;
+      b = (b * b) % m;
+      e >>= 1n;
+    }
+    return res;
+  }
+  const edInv = (x) => edPow(x, ED_P - 2n);
+  const ED_D = edMod(-121665n * edInv(121666n));
+  const ED_I = edPow(2n, (ED_P - 1n) / 4n);
+  const ED_BY = edMod(4n * edInv(5n));
+  function edRecoverX(y, sign) {
+    if (y >= ED_P) return null;
+    const x2 = edMod((y * y - 1n) * edInv(edMod(ED_D * y * y + 1n)));
+    if (x2 === 0n) return sign ? null : 0n;
+    let x = edPow(x2, (ED_P + 3n) / 8n);
+    if (edMod(x * x - x2) !== 0n) x = edMod(x * ED_I);
+    if (edMod(x * x - x2) !== 0n) return null;
+    if ((x & 1n) !== BigInt(sign)) x = ED_P - x;
+    return x;
+  }
+  const ED_B = [edRecoverX(ED_BY, 0), ED_BY, 1n, edMod(edRecoverX(ED_BY, 0) * ED_BY)];
+  function edAdd(P, Q) {
+    const A = edMod((P[1] - P[0]) * (Q[1] - Q[0]));
+    const B = edMod((P[1] + P[0]) * (Q[1] + Q[0]));
+    const C = edMod(2n * P[3] * Q[3] * ED_D);
+    const D = edMod(2n * P[2] * Q[2]);
+    const E = edMod(B - A), F = edMod(D - C), G = edMod(D + C), H = edMod(B + A);
+    return [edMod(E * F), edMod(G * H), edMod(F * G), edMod(E * H)];
+  }
+  function edMul(P, s) {
+    let Q = [0n, 1n, 1n, 0n], R = P, k = s;
+    while (k > 0n) {
+      if (k & 1n) Q = edAdd(Q, R);
+      R = edAdd(R, R);
+      k >>= 1n;
+    }
+    return Q;
+  }
+  function edLeToInt(u8) {
+    let n = 0n;
+    for (let i = u8.length - 1; i >= 0; i--) n = (n << 8n) | BigInt(u8[i]);
+    return n;
+  }
+  function edIntToLe(n, len) {
+    const out = new Uint8Array(len);
+    let x = n;
+    for (let i = 0; i < len; i++) { out[i] = Number(x & 0xffn); x >>= 8n; }
+    return out;
+  }
+  function edEncodePoint(P) {
+    const zi = edInv(P[2]);
+    const x = edMod(P[0] * zi), y = edMod(P[1] * zi);
+    const out = edIntToLe(y, 32);
+    out[31] |= Number((x & 1n) << 7n);
+    return out;
+  }
+  function edDecodePoint(b) {
+    if (b.length !== 32) return null;
+    const sign = (b[31] >> 7) & 1;
+    const copy = new Uint8Array(b);
+    copy[31] &= 0x7f;
+    const y = edLeToInt(copy);
+    const x = edRecoverX(y, sign);
+    if (x === null) return null;
+    return [x, y, 1n, edMod(x * y)];
+  }
+  function edRandomBytes(n) {
+    const out = new Uint8Array(n);
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+      crypto.getRandomValues(out);
+    } else {
+      for (let i = 0; i < n; i++) out[i] = Math.floor(Math.random() * 256);
+    }
+    return out;
+  }
+  function edKeypair(seedOpt) {
+    const seed = seedOpt ? new Uint8Array(seedOpt) : edRandomBytes(32);
+    if (seed.length !== 32) throw new ShimuError('crypto/ed25519-keypair: seed must be 32 bytes');
+    const h = sha512Bytes(seed);
+    h[0] &= 248; h[31] &= 127; h[31] |= 64;
+    const a = edLeToInt(h.subarray(0, 32));
+    const pub = edEncodePoint(edMul(ED_B, a));
+    return { seed, pub };
+  }
+  function edSign(seed, msg) {
+    if (seed.length !== 32) throw new ShimuError('crypto/ed25519-sign: seed must be 32 bytes');
+    const h = sha512Bytes(seed);
+    const prefix = h.subarray(32, 64);
+    const clamped = new Uint8Array(h.subarray(0, 32));
+    clamped[0] &= 248; clamped[31] &= 127; clamped[31] |= 64;
+    const a = edLeToInt(clamped);
+    const pub = edEncodePoint(edMul(ED_B, a));
+    const rIn = new Uint8Array(32 + msg.length);
+    rIn.set(prefix, 0); rIn.set(msg, 32);
+    const r = edMod(edLeToInt(sha512Bytes(rIn)), ED_L);
+    const R = edEncodePoint(edMul(ED_B, r));
+    const kIn = new Uint8Array(64 + msg.length);
+    kIn.set(R, 0); kIn.set(pub, 32); kIn.set(msg, 64);
+    const k = edMod(edLeToInt(sha512Bytes(kIn)), ED_L);
+    const S = edMod(r + k * a, ED_L);
+    const sig = new Uint8Array(64);
+    sig.set(R, 0); sig.set(edIntToLe(S, 32), 32);
+    return sig;
+  }
+  function edVerify(pub, msg, sig) {
+    if (pub.length !== 32) throw new ShimuError('crypto/ed25519-verify?: pubkey must be 32 bytes');
+    if (sig.length !== 64) throw new ShimuError('crypto/ed25519-verify?: sig must be 64 bytes');
+    const A = edDecodePoint(pub);
+    const R = edDecodePoint(sig.subarray(0, 32));
+    if (!A || !R) return false;
+    const S = edLeToInt(sig.subarray(32, 64));
+    if (S >= ED_L) return false;
+    const kIn = new Uint8Array(64 + msg.length);
+    kIn.set(sig.subarray(0, 32), 0); kIn.set(pub, 32); kIn.set(msg, 64);
+    const k = edMod(edLeToInt(sha512Bytes(kIn)), ED_L);
+    const lhs = edEncodePoint(edMul(ED_B, S));
+    const rhs = edEncodePoint(edAdd(R, edMul(A, k)));
+    for (let i = 0; i < 32; i++) if (lhs[i] !== rhs[i]) return false;
+    return true;
+  }
+
+  // ---- Base64 ---------------------------------------------------------------
+  const B64_STD = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  function b64EncodeBytes(u8, urlSafe) {
+    let out = '';
+    for (let i = 0; i < u8.length; i += 3) {
+      const a = u8[i], b = i + 1 < u8.length ? u8[i + 1] : 0, c = i + 2 < u8.length ? u8[i + 2] : 0;
+      const n = (a << 16) | (b << 8) | c;
+      out += B64_STD[(n >> 18) & 63] + B64_STD[(n >> 12) & 63];
+      out += i + 1 < u8.length ? B64_STD[(n >> 6) & 63] : (urlSafe ? '' : '=');
+      out += i + 2 < u8.length ? B64_STD[n & 63] : (urlSafe ? '' : '=');
+    }
+    return urlSafe ? out.replace(/\+/g, '-').replace(/\//g, '_') : out;
+  }
+  function b64DecodeBytes(s) {
+    let clean = s.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+    while (clean.length % 4 !== 0) clean += '=';
+    const out = [];
+    for (let i = 0; i < clean.length; i += 4) {
+      const c0 = B64_STD.indexOf(clean[i]);
+      const c1 = B64_STD.indexOf(clean[i + 1]);
+      const c2 = clean[i + 2] === '=' ? -1 : B64_STD.indexOf(clean[i + 2]);
+      const c3 = clean[i + 3] === '=' ? -1 : B64_STD.indexOf(clean[i + 3]);
+      if (c0 < 0 || c1 < 0 || (clean[i + 2] !== '=' && c2 < 0) || (clean[i + 3] !== '=' && c3 < 0)) {
+        throw new ShimuError('b64/decode: invalid base64');
+      }
+      out.push((c0 << 2) | (c1 >> 4));
+      if (c2 >= 0) out.push(((c1 & 15) << 4) | (c2 >> 2));
+      if (c3 >= 0) out.push(((c2 & 3) << 6) | c3);
+    }
+    return new Uint8Array(out);
+  }
+
+  // ---- Lexer & Parser -------------------------------------------------------
+  function parseProgram(src) {
+    const bytes = src instanceof Uint8Array ? src : strToBytes(String(src));
+    let i = 0, line = 1;
+    const len = bytes.length;
+    if (len >= 2 && bytes[0] === 0x23 && bytes[1] === 0x21) {
+      while (i < len && bytes[i] !== 0x0a) i++;
+    }
+    function hexVal(b) {
+      if (b >= 0x30 && b <= 0x39) return b - 0x30;
+      if (b >= 0x61 && b <= 0x66) return b - 0x61 + 10;
+      if (b >= 0x41 && b <= 0x46) return b - 0x41 + 10;
+      return -1;
+    }
+    function isAtomDelim(b) {
+      return b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d ||
+             b === 0x28 || b === 0x29 || b === 0x3b || b === 0x22 ||
+             b === 0x60 || b === 0x2c || b === 0x27;
+    }
+    function skipWs() {
+      while (i < len) {
+        const b = bytes[i];
+        if (b === 0x20 || b === 0x09 || b === 0x0d) { i++; }
+        else if (b === 0x0a) { i++; line++; }
+        else if (b === 0x3b) { while (i < len && bytes[i] !== 0x0a) i++; }
+        else break;
+      }
+    }
+    function parseForm() {
+      skipWs();
+      if (i >= len) return null;
+      const b = bytes[i];
+      if (b === 0x28) {
+        const startLine = line;
+        i++;
+        const items = [];
+        while (true) {
+          skipWs();
+          if (i >= len) throw new ShimuError('parse error (line ' + startLine + "): unclosed '('");
+          if (bytes[i] === 0x29) { i++; return mkList(items); }
+          items.push(parseForm());
+        }
+      }
+      if (b === 0x29) throw new ShimuError('parse error (line ' + line + "): unexpected ')'");
+      if (b === 0x27) {
+        i++;
+        const f = parseForm();
+        if (!f) throw new ShimuError('parse error (line ' + line + "): unexpected EOF after quote");
+        return mkList([mkSym('quote'), f]);
+      }
+      if (b === 0x60) {
+        i++;
+        const f = parseForm();
+        if (!f) throw new ShimuError('parse error (line ' + line + "): unexpected EOF after quasiquote");
+        return mkList([mkSym('quasiquote'), f]);
+      }
+      if (b === 0x2c) {
+        i++;
+        const splice = i < len && bytes[i] === 0x40;
+        if (splice) i++;
+        const f = parseForm();
+        if (!f) throw new ShimuError('parse error (line ' + line + "): unexpected EOF after unquote");
+        return mkList([mkSym(splice ? 'unquote-splicing' : 'unquote'), f]);
+      }
+      if (b === 0x22) {
+        const startLine = line;
+        i++;
+        const rawBytes = [];
+        while (i < len) {
+          const ch = bytes[i++];
+          if (ch === 0x22) return mkStrFromBytes(new Uint8Array(rawBytes));
+          if (ch === 0x00) throw new ShimuError('parse error (line ' + startLine + '): NUL byte not allowed in string');
+          if (ch === 0x0a) line++;
+          if (ch === 0x5c) {
+            if (i >= len) throw new ShimuError('parse error (line ' + startLine + '): unterminated escape in string');
+            const e = bytes[i++];
+            if (e === 0x6e) rawBytes.push(0x0a);
+            else if (e === 0x74) rawBytes.push(0x09);
+            else if (e === 0x72) rawBytes.push(0x0d);
+            else if (e === 0x22) rawBytes.push(0x22);
+            else if (e === 0x5c) rawBytes.push(0x5c);
+            else if (e === 0x78) {
+              if (i + 2 > len) throw new ShimuError('parse error (line ' + startLine + '): invalid \\x escape in string');
+              const h0 = hexVal(bytes[i]), h1 = hexVal(bytes[i + 1]);
+              if (h0 < 0 || h1 < 0) throw new ShimuError('parse error (line ' + startLine + '): invalid \\x escape in string');
+              const bv = (h0 << 4) | h1;
+              if (bv === 0) throw new ShimuError('parse error (line ' + startLine + '): NUL byte (\\x00) not allowed in string');
+              i += 2;
+              rawBytes.push(bv);
+            } else if (e === 0x75) {
+              if (i + 4 > len) throw new ShimuError('parse error (line ' + startLine + '): invalid \\u escape in string');
+              const h0 = hexVal(bytes[i]), h1 = hexVal(bytes[i + 1]), h2 = hexVal(bytes[i + 2]), h3 = hexVal(bytes[i + 3]);
+              if (h0 < 0 || h1 < 0 || h2 < 0 || h3 < 0) throw new ShimuError('parse error (line ' + startLine + '): invalid \\u escape in string');
+              const cp = (h0 << 12) | (h1 << 8) | (h2 << 4) | h3;
+              if (cp === 0) throw new ShimuError('parse error (line ' + startLine + '): NUL byte (\\u0000) not allowed in string');
+              if (cp >= 0xD800 && cp <= 0xDFFF) throw new ShimuError('parse error (line ' + startLine + '): invalid surrogate \\u escape in string');
+              i += 4;
+              const enc = strToBytes(String.fromCodePoint(cp));
+              for (let k = 0; k < enc.length; k++) rawBytes.push(enc[k]);
+            } else {
+              throw new ShimuError('parse error (line ' + startLine + "): unknown escape '\\" + String.fromCharCode(e) + "' in string");
+            }
+          } else {
+            rawBytes.push(ch);
+          }
+        }
+        throw new ShimuError('parse error (line ' + startLine + '): unterminated string');
+      }
+      const start = i;
+      while (i < len && !isAtomDelim(bytes[i])) {
+        if (bytes[i] === 0) throw new ShimuError('parse error (line ' + line + '): NUL byte not allowed in atom');
+        i++;
+      }
+      const tok = bytesToStr(bytes.subarray(start, i));
+      if (tok === 'nil') return NIL;
+      if (tok === 'true') return TRUE;
+      if (tok === 'false') return FALSE;
+      if (/^-?[0-9]+$/.test(tok)) {
+        const bi = BigInt(tok);
+        if (bi < -9223372036854775808n || bi > 9223372036854775807n)
+          throw new ShimuError('parse error (line ' + line + '): integer literal overflow: ' + tok);
+        return mkInt(bi);
+      }
+      if (/^-?0[xX][0-9a-fA-F]+$/.test(tok)) {
+        const neg = tok.startsWith('-');
+        const bi = neg ? -BigInt(tok.slice(1)) : BigInt(tok);
+        if (bi < -9223372036854775808n || bi > 9223372036854775807n)
+          throw new ShimuError('parse error (line ' + line + '): integer literal overflow: ' + tok);
+        return mkInt(bi);
+      }
+      return mkSym(tok);
+    }
+    const forms = [];
+    while (true) {
+      skipWs();
+      if (i >= len) break;
+      forms.push(parseForm());
+    }
+    return forms;
+  }
+
+  function extractMarkdownBlocks(mdText) {
+    const lines = mdText.split(/\r?\n/);
+    const blocks = [];
+    let inBlock = false, buf = [];
+    for (const ln of lines) {
+      if (!inBlock) {
+        if (/^```shimu(\s|$)/.test(ln.trim())) { inBlock = true; buf = []; }
+      } else {
+        if (/^```\s*$/.test(ln.trim())) { blocks.push(buf.join('\n')); inBlock = false; }
+        else buf.push(ln);
+      }
+    }
+    return blocks;
+  }
+
+  // ---- Levenshtein "did you mean?" ------------------------------------------
+  function levenshtein(a, b) {
+    const m = a.length, n = b.length;
+    const dp = new Int32Array(n + 1);
+    for (let j = 0; j <= n; j++) dp[j] = j;
+    for (let i = 1; i <= m; i++) {
+      let prev = dp[0];
+      dp[0] = i;
+      for (let j = 1; j <= n; j++) {
+        const tmp = dp[j];
+        dp[j] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[j], dp[j - 1]);
+        prev = tmp;
+      }
+    }
+    return dp[n];
+  }
+
+  // ---- VM Instance ----------------------------------------------------------
+  function createVM(opts) {
+    opts = opts || {};
+    const stdout = [];
+    const stderr = [];
+    const htmlOutputs = [];
+    const args = (opts.args || []).map(mkStr);
+    const vfs = opts.vfs || new Map(); // path -> Uint8Array
+    const allowSet = opts.allow ? new Set(opts.allow) : null;
+    const denySet = new Set(opts.deny || []);
+    const trace = [];
+    let gensymCounter = 0;
+
+    function capAllowed(cap) {
+      if (cap === 'core') return true;
+      if (denySet.has(cap)) return false;
+      if (cap === 'crypto-hash' || cap === 'base64') return true;
+      if (allowSet && !allowSet.has(cap)) return false;
+      return true;
+    }
+    function reqCap(cap, fn, target) {
+      if (!capAllowed(cap)) throw new ShimuError('capability denied: ' + cap);
+      trace.push({ fn, cap, target: target || '' });
+    }
+    function emitOut(s) {
+      stdout.push(s);
+      if (opts.onStdout) opts.onStdout(s);
+    }
+
+    function makeEnv(parent) { return { parent, map: new Map() }; }
+    function envGet(env, name) {
+      let cur = env;
+      while (cur) {
+        if (cur.map.has(name)) return cur.map.get(name);
+        cur = cur.parent;
+      }
+      return null;
+    }
+    function envSet(env, name, val) {
+      let cur = env;
+      while (cur) {
+        if (cur.map.has(name)) { cur.map.set(name, val); return true; }
+        cur = cur.parent;
+      }
+      return false;
+    }
+    function suggestSymbol(env, name) {
+      const cands = [];
+      let cur = env;
+      while (cur) {
+        for (const k of cur.map.keys()) cands.push(k);
+        cur = cur.parent;
+      }
+      const scored = [];
+      const low = name.toLowerCase();
+      for (const c of cands) {
+        if (c.endsWith('/' + low) || c.includes(low)) scored.push([0, c]);
+        else {
+          const d = levenshtein(low, c.toLowerCase());
+          if (d <= Math.max(2, Math.floor(name.length / 2))) scored.push([d, c]);
+        }
+      }
+      scored.sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1]));
+      return scored.slice(0, 3).map((x) => x[1]);
+    }
+
+    const rootEnv = makeEnv(null);
+    const sigs = new Map();
+    function defB(name, sig, fn) {
+      sigs.set(name, sig);
+      rootEnv.map.set(name, { t: 'builtin', name, fn });
+    }
+
+    function reqT(where, v, t) {
+      if (!v || v.t !== t) throw new ShimuError(where + ': expected ' + t + ', got ' + (v ? v.t : 'none'));
+      return v;
+    }
+
+    // ---- Core & Math Builtins -----------------------------------------------
+    defB('+', '(+ a ...) -> int', (xs) => mkInt(xs.reduce((a, x) => a + reqT('+', x, 'int').v, 0n)));
+    defB('-', '(- a [b ...]) -> int', (xs) => {
+      if (xs.length === 0) throw new ShimuError('-: expected >= 1 arg');
+      const f = reqT('-', xs[0], 'int').v;
+      if (xs.length === 1) return mkInt(-f);
+      return mkInt(xs.slice(1).reduce((a, x) => a - reqT('-', x, 'int').v, f));
+    });
+    defB('*', '(* a ...) -> int', (xs) => mkInt(xs.reduce((a, x) => a * reqT('*', x, 'int').v, 1n)));
+    defB('/', '(/ a b ...) -> int', (xs) => {
+      if (xs.length < 2) throw new ShimuError('/: expected >= 2 args');
+      let acc = reqT('/', xs[0], 'int').v;
+      for (let i = 1; i < xs.length; i++) {
+        const d = reqT('/', xs[i], 'int').v;
+        if (d === 0n) throw new ShimuError('/: division by zero');
+        acc = i64(acc / d);
+      }
+      return mkInt(acc);
+    });
+    defB('%', '(% a b) -> int', (xs) => {
+      const a = reqT('%', xs[0], 'int').v, b = reqT('%', xs[1], 'int').v;
+      if (b === 0n) throw new ShimuError('%: division by zero');
+      return mkInt(a % b);
+    });
+    defB('=', '(= a b ...) -> bool', (xs) => {
+      if (xs.length < 2) throw new ShimuError('=: expected at least 2 args, got ' + xs.length);
+      for (let i = 1; i < xs.length; i++) if (!deepEq(xs[i - 1], xs[i])) return FALSE;
+      return TRUE;
+    });
+    defB('!=', '(!= a b) -> bool', (xs) => {
+      if (xs.length !== 2) throw new ShimuError('!=: expected 2 args, got ' + xs.length);
+      return mkBool(!deepEq(xs[0], xs[1]));
+    });
+    function cmpOp(name, cmp) {
+      defB(name, '(' + name + ' a b ...) -> bool', (xs) => {
+        if (xs.length < 2) throw new ShimuError(name + ': expected at least 2 args, got ' + xs.length);
+        const t0 = xs[0].t;
+        if (t0 !== 'int' && t0 !== 'str') throw new ShimuError(name + ': expected int or str');
+        for (let i = 1; i < xs.length; i++) if (xs[i].t !== t0) throw new ShimuError(name + ': expected int or str');
+        for (let i = 1; i < xs.length; i++) {
+          const d = t0 === 'str' ? cmpStrBytes(xs[i - 1], xs[i])
+                                 : (xs[i - 1].v < xs[i].v ? -1 : xs[i - 1].v > xs[i].v ? 1 : 0);
+          if (!cmp(d)) return FALSE;
+        }
+        return TRUE;
+      });
+    }
+    cmpOp('<', (d) => d < 0);
+    cmpOp('<=', (d) => d <= 0);
+    cmpOp('>', (d) => d > 0);
+    cmpOp('>=', (d) => d >= 0);
+    defB('not', '(not x) -> bool', (xs) => mkBool(!isTruthy(xs[0])));
+
+    defB('math/abs', '(math/abs n) -> int', (xs) => { const v = reqT('math/abs', xs[0], 'int').v; return mkInt(v < 0n ? -v : v); });
+    defB('math/min', '(math/min a ...) -> int', (xs) => mkInt(xs.reduce((a, x) => { const v = reqT('math/min', x, 'int').v; return v < a ? v : a; }, reqT('math/min', xs[0], 'int').v)));
+    defB('math/max', '(math/max a ...) -> int', (xs) => mkInt(xs.reduce((a, x) => { const v = reqT('math/max', x, 'int').v; return v > a ? v : a; }, reqT('math/max', xs[0], 'int').v)));
+    defB('min', '(min a ...) -> int', (xs) => mkInt(xs.reduce((a, x) => { const v = reqT('min', x, 'int').v; return v < a ? v : a; }, reqT('min', xs[0], 'int').v)));
+    defB('max', '(max a ...) -> int', (xs) => mkInt(xs.reduce((a, x) => { const v = reqT('max', x, 'int').v; return v > a ? v : a; }, reqT('max', xs[0], 'int').v)));
+    defB('math/pow', '(math/pow base exp) -> int', (xs) => {
+      let b = reqT('math/pow', xs[0], 'int').v, e = reqT('math/pow', xs[1], 'int').v;
+      if (e < 0n) throw new ShimuError('math/pow: negative exponent');
+      let r = 1n;
+      while (e > 0n) { if (e & 1n) r = i64(r * b); b = i64(b * b); e >>= 1n; }
+      return mkInt(r);
+    });
+    defB('bit/and', '(bit/and a b) -> int', (xs) => mkInt(reqT('bit/and', xs[0], 'int').v & reqT('bit/and', xs[1], 'int').v));
+    defB('bit/or', '(bit/or a b) -> int', (xs) => mkInt(reqT('bit/or', xs[0], 'int').v | reqT('bit/or', xs[1], 'int').v));
+    defB('bit/xor', '(bit/xor a b) -> int', (xs) => mkInt(reqT('bit/xor', xs[0], 'int').v ^ reqT('bit/xor', xs[1], 'int').v));
+    defB('bit/not', '(bit/not a) -> int', (xs) => mkInt(~reqT('bit/not', xs[0], 'int').v));
+    defB('bit/shl', '(bit/shl a n) -> int', (xs) => mkInt(reqT('bit/shl', xs[0], 'int').v << (reqT('bit/shl', xs[1], 'int').v & 63n)));
+    defB('bit/shr', '(bit/shr a n) -> int', (xs) => mkInt((reqT('bit/shr', xs[0], 'int').v & I64_MASK) >> (reqT('bit/shr', xs[1], 'int').v & 63n)));
+
+    // ---- Types, I/O & Reflection --------------------------------------------
+    defB('type-of', '(type-of x) -> str', (xs) => mkStr(xs[0].t));
+    defB('nil?', '(nil? x) -> bool', (xs) => mkBool(xs[0].t === 'nil'));
+    defB('bool?', '(bool? x) -> bool', (xs) => mkBool(xs[0].t === 'bool'));
+    defB('int?', '(int? x) -> bool', (xs) => mkBool(xs[0].t === 'int'));
+    defB('str?', '(str? x) -> bool', (xs) => mkBool(xs[0].t === 'str'));
+    defB('sym?', '(sym? x) -> bool', (xs) => mkBool(xs[0].t === 'sym'));
+    defB('list?', '(list? x) -> bool', (xs) => mkBool(xs[0].t === 'list'));
+    defB('map?', '(map? x) -> bool', (xs) => mkBool(xs[0].t === 'map'));
+    defB('fn?', '(fn? x) -> bool', (xs) => mkBool(xs[0].t === 'fn' || xs[0].t === 'builtin'));
+    defB('fn/arity', '(fn/arity f) -> {min,max,variadic,builtin}', (xs) => {
+      const f = xs[0];
+      if (f.t === 'fn') {
+        const idx = f.params.indexOf('&');
+        const variadic = idx >= 0;
+        const min = variadic ? idx : f.params.length;
+        return mkMap([['min', mkInt(min)], ['max', variadic ? NIL : mkInt(f.params.length)], ['variadic', mkBool(variadic)], ['builtin', FALSE]]);
+      }
+      if (f.t === 'builtin') {
+        return mkMap([['min', mkInt(0)], ['max', NIL], ['variadic', TRUE], ['builtin', TRUE]]);
+      }
+      throw new ShimuError('fn/arity: type mismatch (expected fn, got ' + f.t + ')');
+    });
+    defB('to-str', '(to-str x) -> str', (xs) => xs[0].t === 'str' ? xs[0] : mkStrFromBytes(valToBytes(xs[0], false)));
+    defB('repr', '(repr x) -> str', (xs) => mkStrFromBytes(valToBytes(xs[0], true)));
+    defB('to-int', '(to-int x [radix]) -> int', (xs) => {
+      if (xs.length < 1 || xs.length > 2) throw new ShimuError('to-int: expected 1..2 args, got ' + xs.length);
+      if (xs.length === 2) {
+        const sVal = reqT('to-int', xs[0], 'str');
+        const radBi = reqT('to-int radix', xs[1], 'int').v;
+        if (radBi < 2n || radBi > 36n) throw new ShimuError('to-int: radix must be between 2 and 36');
+        const rad = Number(radBi);
+        if (sVal.bytes) throw new ShimuError("to-int: cannot parse '" + sVal.v + "' in radix " + rad);
+        let s = sVal.v.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, '');
+        let neg = false;
+        if (s.startsWith('-')) { neg = true; s = s.slice(1); }
+        else if (s.startsWith('+')) { s = s.slice(1); }
+        if (s.length === 0) throw new ShimuError("to-int: cannot parse '" + sVal.v + "' in radix " + rad);
+        let acc = 0n;
+        const base = BigInt(rad);
+        const lim = neg ? (I64_MAX + 1n) : I64_MAX;
+        for (let i = 0; i < s.length; i++) {
+          const code = s.charCodeAt(i);
+          const d = (code >= 48 && code <= 57) ? (code - 48)
+                  : (code >= 97 && code <= 122) ? (code - 97 + 10)
+                  : (code >= 65 && code <= 90) ? (code - 65 + 10) : -1;
+          if (d < 0 || d >= rad) throw new ShimuError("to-int: cannot parse '" + sVal.v + "' in radix " + rad);
+          acc = acc * base + BigInt(d);
+          if (acc > lim) throw new ShimuError('to-int: integer overflow');
+        }
+        return mkInt(neg ? -acc : acc);
+      }
+      const v = xs[0];
+      if (v.t === 'int') return v;
+      if (v.t === 'bool') return mkInt(v.v ? 1n : 0n);
+      if (v.t === 'str') {
+        if (v.bytes) throw new ShimuError("to-int: cannot parse '" + v.v + "' as int");
+        const s = v.v.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, '');
+        if (/^[+-]?[0-9]+$/.test(s)) {
+          const bi = BigInt(s);
+          if (bi < I64_MIN || bi > I64_MAX) throw new ShimuError('to-int: integer overflow');
+          return mkInt(bi);
+        }
+        throw new ShimuError("to-int: cannot parse '" + v.v + "' as int");
+      }
+      throw new ShimuError('to-int: unsupported type');
+    });
+    defB('str', '(str x ...) -> str', (xs) => {
+      if (xs.every((x) => x.t === 'str' && !x.bytes)) return mkStr(xs.map((x) => x.v).join(''));
+      return mkStrFromBytes(concatU8(xs.map((x) => valToBytes(x, false))));
+    });
+    defB('println', '(println x ...) -> nil', (xs) => { emitOut(xs.map((x) => valToStr(x, false)).join(' ') + '\n'); return NIL; });
+    defB('print', '(print x ...) -> nil', (xs) => { emitOut(xs.map((x) => valToStr(x, false)).join(' ')); return NIL; });
+    defB('eprint', '(eprint x ...) -> nil', (xs) => { stderr.push(xs.map((x) => valToStr(x, false)).join(' ')); return NIL; });
+    defB('eprintln', '(eprintln x ...) -> nil', (xs) => { stderr.push(xs.map((x) => valToStr(x, false)).join(' ') + '\n'); return NIL; });
+    defB('io/write-stderr-bytes', '(io/write-stderr-bytes bytes) -> int', (xs) => {
+      if (xs.length !== 1) throw new ShimuError('io/write-stderr-bytes: expected 1 arg, got ' + xs.length);
+      const u8 = valListToU8('io/write-stderr-bytes', xs[0]);
+      stderr.push(bytesToStr(u8));
+      return mkInt(u8.length);
+    });
+    defB('assert', '(assert cond [msg]) -> true', (xs) => {
+      if (!isTruthy(xs[0])) throw new ShimuError(xs[1] ? valToStr(xs[1], false) : 'assertion failed');
+      return TRUE;
+    });
+    defB('error', '(error msg) -> throws', (xs) => { throw new ShimuError(valToStr(xs[0], false)); });
+    defB('gensym', '(gensym [prefix]) -> sym', (xs) => mkSym((xs[0] ? valToStr(xs[0], false) : '__g') + (++gensymCounter)));
+    defB('parse', '(parse s) -> list of forms', (xs) => mkList(parseProgram(valStrBytes(reqT('parse', xs[0], 'str')))));
+    defB('eval', '(eval form) -> val', (xs, env) => evalNode(xs[0], env));
+    defB('apply', '(apply f args) -> val', (xs, env) => callFn(xs[0], reqT('apply', xs[1], 'list').v, env));
+    defB('identity', '(identity x) -> x', (xs) => xs[0]);
+
+    // ---- Strings ------------------------------------------------------------
+    defB('str/len', '(str/len s) -> int (byte len)', (xs) => mkInt(valStrBytes(reqT('str/len', xs[0], 'str')).length));
+    defB('str/slice', '(str/slice s start [end]) -> str', (xs) => {
+      const b = valStrBytes(reqT('str/slice', xs[0], 'str'));
+      let s = Number(reqT('str/slice', xs[1], 'int').v);
+      let e = xs[2] ? Number(reqT('str/slice', xs[2], 'int').v) : b.length;
+      if (s < 0) s = Math.max(0, b.length + s);
+      if (e < 0) e = Math.max(0, b.length + e);
+      return mkStrFromBytes(b.subarray(Math.max(0, s), Math.min(b.length, e)));
+    });
+    defB('str/split', '(str/split s sep) -> list', (xs) => {
+      const sv = reqT('str/split', xs[0], 'str'), sepv = reqT('str/split', xs[1], 'str');
+      const sb = valStrBytes(sv), sepb = valStrBytes(sepv);
+      if (sepb.length === 0) return mkList(Array.from(sb, (b) => mkStrFromBytes(new Uint8Array([b]))));
+      if (!sv.bytes && !sepv.bytes) return mkList(sv.v.split(sepv.v).map(mkStr));
+      const out = [];
+      let pos = 0;
+      while (true) {
+        const hit = bytesIndexOf(sb, sepb, pos);
+        if (hit < 0) { out.push(mkStrFromBytes(sb.subarray(pos))); break; }
+        out.push(mkStrFromBytes(sb.subarray(pos, hit)));
+        pos = hit + sepb.length;
+      }
+      return mkList(out);
+    });
+    defB('str/split-ws', '(str/split-ws s) -> list', (xs) => {
+      const b = valStrBytes(reqT('str/split-ws', xs[0], 'str'));
+      const out = [];
+      let i = 0;
+      const n = b.length;
+      while (i < n) {
+        while (i < n && isAsciiWs(b[i])) i++;
+        if (i >= n) break;
+        const st = i;
+        while (i < n && !isAsciiWs(b[i])) i++;
+        out.push(mkStrFromBytes(b.subarray(st, i)));
+      }
+      return mkList(out);
+    });
+    defB('str/join', '(str/join sep xs) -> str', (xs) => {
+      const sepv = reqT('str/join', xs[0], 'str');
+      const list = reqT('str/join', xs[1], 'list').v;
+      if (!sepv.bytes && list.every((x) => x.t === 'str' && !x.bytes)) {
+        return mkStr(list.map((x) => x.v).join(sepv.v));
+      }
+      const sepb = valStrBytes(sepv);
+      const chunks = [];
+      for (let i = 0; i < list.length; i++) {
+        if (i > 0) chunks.push(sepb);
+        chunks.push(valToBytes(list[i], false));
+      }
+      return mkStrFromBytes(concatU8(chunks));
+    });
+    defB('str/trim', '(str/trim s [chars]) -> str', (xs) => {
+      const b = valStrBytes(reqT('str/trim', xs[0], 'str'));
+      let lo = 0, hi = b.length;
+      if (xs.length >= 2) {
+        const cs = valStrBytes(reqT('str/trim', xs[1], 'str'));
+        if (cs.length > 0) {
+          const set = new Uint8Array(256);
+          for (let i = 0; i < cs.length; i++) set[cs[i]] = 1;
+          while (lo < hi && set[b[lo]]) lo++;
+          while (hi > lo && set[b[hi - 1]]) hi--;
+        }
+      } else {
+        while (lo < hi && isAsciiWs(b[lo])) lo++;
+        while (hi > lo && isAsciiWs(b[hi - 1])) hi--;
+      }
+      return mkStrFromBytes(b.subarray(lo, hi));
+    });
+    defB('str/upper', '(str/upper s) -> str', (xs) => {
+      const b = valStrBytes(reqT('str/upper', xs[0], 'str'));
+      const out = new Uint8Array(b.length);
+      for (let i = 0; i < b.length; i++) {
+        const c = b[i];
+        out[i] = (c >= 0x61 && c <= 0x7a) ? (c - 32) : c;
+      }
+      return mkStrFromBytes(out);
+    });
+    defB('str/lower', '(str/lower s) -> str', (xs) => {
+      const b = valStrBytes(reqT('str/lower', xs[0], 'str'));
+      const out = new Uint8Array(b.length);
+      for (let i = 0; i < b.length; i++) {
+        const c = b[i];
+        out[i] = (c >= 0x41 && c <= 0x5a) ? (c + 32) : c;
+      }
+      return mkStrFromBytes(out);
+    });
+    defB('str/replace', '(str/replace s old new) -> str', (xs) => {
+      const sv = reqT('str/replace', xs[0], 'str'), ov = reqT('str/replace', xs[1], 'str'), nv = reqT('str/replace', xs[2], 'str');
+      if (!sv.bytes && !ov.bytes && !nv.bytes) {
+        return ov.v === '' ? sv : mkStr(sv.v.split(ov.v).join(nv.v));
+      }
+      const sb = valStrBytes(sv), ob = valStrBytes(ov), nb = valStrBytes(nv);
+      if (ob.length === 0) return sv;
+      const chunks = [];
+      let pos = 0;
+      while (true) {
+        const hit = bytesIndexOf(sb, ob, pos);
+        if (hit < 0) { chunks.push(sb.subarray(pos)); break; }
+        chunks.push(sb.subarray(pos, hit), nb);
+        pos = hit + ob.length;
+      }
+      return mkStrFromBytes(concatU8(chunks));
+    });
+    defB('str/contains?', '(str/contains? s sub) -> bool', (xs) => {
+      const sv = reqT('str/contains?', xs[0], 'str'), sub = reqT('str/contains?', xs[1], 'str');
+      if (!sv.bytes && !sub.bytes) return mkBool(sv.v.includes(sub.v));
+      return mkBool(bytesIndexOf(valStrBytes(sv), valStrBytes(sub), 0) >= 0);
+    });
+    defB('str/starts-with?', '(str/starts-with? s pre) -> bool', (xs) => {
+      const sv = reqT('str/starts-with?', xs[0], 'str'), pre = reqT('str/starts-with?', xs[1], 'str');
+      if (!sv.bytes && !pre.bytes) return mkBool(sv.v.startsWith(pre.v));
+      const sb = valStrBytes(sv), pb = valStrBytes(pre);
+      if (pb.length > sb.length) return FALSE;
+      for (let i = 0; i < pb.length; i++) if (sb[i] !== pb[i]) return FALSE;
+      return TRUE;
+    });
+    defB('str/ends-with?', '(str/ends-with? s suf) -> bool', (xs) => {
+      const sv = reqT('str/ends-with?', xs[0], 'str'), suf = reqT('str/ends-with?', xs[1], 'str');
+      if (!sv.bytes && !suf.bytes) return mkBool(sv.v.endsWith(suf.v));
+      const sb = valStrBytes(sv), sf = valStrBytes(suf);
+      if (sf.length > sb.length) return FALSE;
+      const off = sb.length - sf.length;
+      for (let i = 0; i < sf.length; i++) if (sb[off + i] !== sf[i]) return FALSE;
+      return TRUE;
+    });
+    defB('str/index-of', '(str/index-of s sub [start]) -> int', (xs) => {
+      const a = valStrBytes(reqT('str/index-of', xs[0], 'str'));
+      const b = valStrBytes(reqT('str/index-of', xs[1], 'str'));
+      let start = xs.length >= 3 ? Number(reqT('str/index-of', xs[2], 'int').v) : 0;
+      if (start < 0) start = 0;
+      if (start > a.length) return mkInt(-1);
+      return mkInt(bytesIndexOf(a, b, start));
+    });
+    defB('str/repeat', '(str/repeat s n) -> str', (xs) => {
+      const sv = reqT('str/repeat', xs[0], 'str');
+      const n = Math.max(0, Number(reqT('str/repeat', xs[1], 'int').v));
+      if (!sv.bytes) return mkStr(sv.v.repeat(n));
+      const b = valStrBytes(sv);
+      const out = new Uint8Array(b.length * n);
+      for (let i = 0; i < n; i++) out.set(b, i * b.length);
+      return mkStrFromBytes(out);
+    });
+    defB('str/chars', '(str/chars s) -> list of UTF-8 codepoint strs', (xs) => {
+      const s = requireValidUtf8('str/chars', reqT('str/chars', xs[0], 'str'));
+      return mkList(Array.from(s).map(mkStr));
+    });
+    defB('str/to-bytes', '(str/to-bytes s) -> list of byte ints', (xs) => u8ToVal(valStrBytes(reqT('str/to-bytes', xs[0], 'str'))));
+    defB('str/from-bytes', '(str/from-bytes xs) -> str', (xs) => {
+      const arr = reqT('str/from-bytes', xs[0], 'list').v;
+      const out = new Uint8Array(arr.length);
+      for (let i = 0; i < arr.length; i++) {
+        const b = arr[i];
+        if (b.t !== 'int' || b.v < 1n || b.v > 255n) {
+          throw new ShimuError('str/from-bytes: byte value out of range (1..255)');
+        }
+        out[i] = Number(b.v);
+      }
+      return mkStrFromBytes(out);
+    });
+    defB('str/const-eq?', '(str/const-eq? a b) -> bool', (xs) => {
+      const a = valStrBytes(reqT('str/const-eq?', xs[0], 'str'));
+      const b = valStrBytes(reqT('str/const-eq?', xs[1], 'str'));
+      let diff = a.length ^ b.length;
+      const n = Math.min(a.length, b.length);
+      for (let i = 0; i < n; i++) diff |= a[i] ^ b[i];
+      return mkBool(diff === 0);
+    });
+    defB('bytes/const-eq?', '(bytes/const-eq? a b) -> bool', (xs) => {
+      if (xs.length !== 2) throw new ShimuError('bytes/const-eq?: expected 2 args, got ' + xs.length);
+      const a = valListToU8('bytes/const-eq?', xs[0]);
+      const b = valListToU8('bytes/const-eq?', xs[1]);
+      let diff = a.length ^ b.length;
+      const n = Math.min(a.length, b.length);
+      for (let i = 0; i < n; i++) diff |= a[i] ^ b[i];
+      return mkBool(diff === 0);
+    });
+    defB('path/abs?', '(path/abs? p) -> bool', (xs) => {
+      const s = reqT('path/abs?', xs[0], 'str').v;
+      return mkBool(s.startsWith('/') || /^[A-Za-z]:[\/\\]/.test(s));
+    });
+    defB('path/abs', '(path/abs p) -> str', (xs) => {
+      const s = reqT('path/abs', xs[0], 'str').v;
+      if (/^[A-Za-z]:[\/\\]/.test(s)) {
+        const drive = s.slice(0, 2);
+        const parts = s.slice(2).replace(/\\/g, '/').split('/'), out = [];
+        for (const seg of parts) {
+          if (!seg || seg === '.') continue;
+          if (seg === '..') { if (out.length > 0) out.pop(); }
+          else out.push(seg);
+        }
+        return mkStr(drive + '/' + out.join('/'));
+      }
+      const raw = s.startsWith('/') ? s : ('/' + s);
+      const parts = raw.split('/'), out = [];
+      for (const seg of parts) {
+        if (!seg || seg === '.') continue;
+        if (seg === '..') { if (out.length > 0) out.pop(); }
+        else out.push(seg);
+      }
+      return mkStr('/' + out.join('/'));
+    });
+
+    // ---- Lists & Maps -------------------------------------------------------
+    defB('list', '(list x ...) -> list', (xs) => mkList(xs));
+    defB('len', '(len x) -> int', (xs) => {
+      const v = xs[0];
+      if (v.t === 'list') return mkInt(v.v.length);
+      if (v.t === 'map') return mkInt(v.v.size);
+      if (v.t === 'str') return mkInt(valStrBytes(v).length);
+      throw new ShimuError('len: expected list, map, or str');
+    });
+    defB('empty?', '(empty? x) -> bool', (xs) => mkBool(reqT('empty?', xs[0].t === 'list' ? mkInt(xs[0].v.length) : xs[0].t === 'map' ? mkInt(xs[0].v.size) : xs[0].t === 'str' ? mkInt(valStrBytes(xs[0]).length) : NIL, 'int').v === 0n));
+    defB('first', '(first xs) -> val|nil', (xs) => { const a = reqT('first', xs[0], 'list').v; return a.length ? a[0] : NIL; });
+    defB('rest', '(rest xs) -> list', (xs) => mkList(reqT('rest', xs[0], 'list').v.slice(1)));
+    defB('nth', '(nth xs idx [default]) -> val', (xs) => {
+      const a = reqT('nth', xs[0], 'list').v;
+      let idx = Number(reqT('nth', xs[1], 'int').v);
+      if (idx < 0) idx = a.length + idx;
+      if (idx < 0 || idx >= a.length) {
+        if (xs.length >= 3) return xs[2];
+        throw new ShimuError('nth: index out of range');
+      }
+      return a[idx];
+    });
+    defB('push', '(push xs item) -> list', (xs) => mkList([...reqT('push', xs[0], 'list').v, xs[1]]));
+    defB('concat', '(concat xs ...) -> list', (xs) => mkList(xs.flatMap((x) => reqT('concat', x, 'list').v)));
+    defB('range', '(range [start] end [step]) -> list', (xs) => {
+      let s = 0n, e = 0n, step = 1n;
+      if (xs.length === 1) e = reqT('range', xs[0], 'int').v;
+      else { s = reqT('range', xs[0], 'int').v; e = reqT('range', xs[1], 'int').v; if (xs[2]) step = reqT('range', xs[2], 'int').v; }
+      if (step === 0n) throw new ShimuError('range: step must not be 0');
+      const out = [];
+      for (let i = s; step > 0n ? i < e : i > e; i += step) out.push(mkInt(i));
+      return mkList(out);
+    });
+    defB('list/last', '(list/last xs) -> val|nil', (xs) => { const a = reqT('list/last', xs[0], 'list').v; return a.length ? a[a.length - 1] : NIL; });
+    defB('list/set', '(list/set xs idx val) -> list', (xs) => {
+      const a = reqT('list/set', xs[0], 'list').v;
+      let idx = Number(reqT('list/set', xs[1], 'int').v);
+      if (idx < 0) idx += a.length;
+      if (idx < 0 || idx >= a.length) throw new ShimuError('list/set: index out of bounds');
+      const out = a.slice(); out[idx] = xs[2];
+      return mkList(out);
+    });
+    defB('list/reverse', '(list/reverse xs) -> list', (xs) => mkList([...reqT('list/reverse', xs[0], 'list').v].reverse()));
+    defB('list/slice', '(list/slice xs start [end]) -> list', (xs) => {
+      const a = reqT('list/slice', xs[0], 'list').v;
+      let s = Number(reqT('list/slice', xs[1], 'int').v);
+      let e = xs[2] ? Number(reqT('list/slice', xs[2], 'int').v) : a.length;
+      if (s < 0) s = Math.max(0, a.length + s);
+      if (e < 0) e = Math.max(0, a.length + e);
+      return mkList(a.slice(s, e));
+    });
+    defB('list/take', '(list/take xs n) -> list', (xs) => mkList(reqT('list/take', xs[0], 'list').v.slice(0, Math.max(0, Number(reqT('list/take', xs[1], 'int').v)))));
+    defB('list/drop', '(list/drop xs n) -> list', (xs) => mkList(reqT('list/drop', xs[0], 'list').v.slice(Math.max(0, Number(reqT('list/drop', xs[1], 'int').v)))));
+    defB('list/repeat', '(list/repeat n val) -> list', (xs) => {
+      const n = Math.max(0, Number(reqT('list/repeat', xs[0], 'int').v));
+      return mkList(Array.from({ length: n }, () => xs[1]));
+    });
+    defB('list/map', '(list/map f xs) -> list', (xs, env) => mkList(reqT('list/map', xs[1], 'list').v.map((el) => callFn(xs[0], [el], env))));
+    defB('list/filter', '(list/filter pred xs) -> list', (xs, env) => mkList(reqT('list/filter', xs[1], 'list').v.filter((el) => isTruthy(callFn(xs[0], [el], env)))));
+    defB('list/reduce', '(list/reduce f init xs) -> val', (xs, env) => reqT('list/reduce', xs[2], 'list').v.reduce((acc, el) => callFn(xs[0], [acc, el], env), xs[1]));
+    defB('list/flat-map', '(list/flat-map f xs) -> list', (xs, env) => mkList(reqT('list/flat-map', xs[1], 'list').v.flatMap((el) => reqT('list/flat-map', callFn(xs[0], [el], env), 'list').v)));
+    defB('list/flatten', '(list/flatten xs) -> list', (xs) => mkList(reqT('list/flatten', xs[0], 'list').v.flatMap((el) => el.t === 'list' ? el.v : [el])));
+    defB('list/sort', '(list/sort xs) -> list', (xs) => {
+      const a = [...reqT('list/sort', xs[0], 'list').v];
+      a.sort((x, y) => (x.t === 'str' && y.t === 'str') ? cmpStrBytes(x, y) : (x.v < y.v ? -1 : x.v > y.v ? 1 : 0));
+      return mkList(a);
+    });
+    defB('list/sort-by', '(list/sort-by key-fn xs) -> list', (xs, env) => {
+      const pairs = reqT('list/sort-by', xs[1], 'list').v.map((el, i) => [callFn(xs[0], [el], env), i, el]);
+      pairs.sort((a, b) => {
+        const d = (a[0].t === 'str' && b[0].t === 'str') ? cmpStrBytes(a[0], b[0]) : (a[0].v < b[0].v ? -1 : a[0].v > b[0].v ? 1 : 0);
+        return d !== 0 ? d : (a[1] - b[1]);
+      });
+      return mkList(pairs.map((p) => p[2]));
+    });
+    defB('list/contains?', '(list/contains? xs item) -> bool', (xs) => mkBool(reqT('list/contains?', xs[0], 'list').v.some((el) => deepEq(el, xs[1]))));
+    defB('list/unique', '(list/unique xs) -> list', (xs) => {
+      const out = [];
+      for (const el of reqT('list/unique', xs[0], 'list').v) if (!out.some((x) => deepEq(x, el))) out.push(el);
+      return mkList(out);
+    });
+    defB('list/sum', '(list/sum xs) -> int', (xs) => mkInt(reqT('list/sum', xs[0], 'list').v.reduce((a, x) => a + reqT('list/sum', x, 'int').v, 0n)));
+    defB('list/zip', '(list/zip xs ys) -> list', (xs) => {
+      const a = reqT('list/zip', xs[0], 'list').v, b = reqT('list/zip', xs[1], 'list').v;
+      const n = Math.min(a.length, b.length), out = [];
+      for (let i = 0; i < n; i++) out.push(mkList([a[i], b[i]]));
+      return mkList(out);
+    });
+    defB('list/enumerate', '(list/enumerate xs) -> list', (xs) => mkList(reqT('list/enumerate', xs[0], 'list').v.map((el, i) => mkList([mkInt(i), el]))));
+
+    defB('map', '(map k v ...) -> map', (xs) => {
+      if (xs.length % 2 !== 0) throw new ShimuError('map: even number of arguments required');
+      const m = mkMap();
+      for (let i = 0; i < xs.length; i += 2) m.v.set(valToMapKey(xs[i]), xs[i + 1]);
+      return m;
+    });
+    defB('get', '(get m key [default]) -> val', (xs) => {
+      const m = reqT('get', xs[0], 'map').v, k = valToMapKey(xs[1]);
+      return m.has(k) ? m.get(k) : (xs.length >= 3 ? xs[2] : NIL);
+    });
+    defB('has?', '(has? m key) -> bool', (xs) => mkBool(reqT('has?', xs[0], 'map').v.has(valToMapKey(xs[1]))));
+    defB('assoc', '(assoc m k v ...) -> map', (xs) => {
+      if (xs.length < 3 || (xs.length - 1) % 2 !== 0) {
+        throw new ShimuError('assoc: expected (assoc map k v ...)');
+      }
+      const m = mkMap(reqT('assoc', xs[0], 'map').v);
+      for (let i = 1; i < xs.length; i += 2) m.v.set(valToMapKey(xs[i]), xs[i + 1]);
+      return m;
+    });
+    defB('dissoc', '(dissoc m k ...) -> map', (xs) => {
+      const m = mkMap(reqT('dissoc', xs[0], 'map').v);
+      for (let i = 1; i < xs.length; i++) m.v.delete(valToMapKey(xs[i]));
+      return m;
+    });
+    defB('keys', '(keys m) -> list', (xs) => mkList(Array.from(reqT('keys', xs[0], 'map').v.keys()).map((k) => mkStrFromBytes(rawKeyToBytes(k)))));
+    defB('vals', '(vals m) -> list', (xs) => mkList(Array.from(reqT('vals', xs[0], 'map').v.values())));
+    defB('map/merge', '(map/merge m1 m2 ...) -> map', (xs) => {
+      const m = mkMap();
+      for (const arg of xs) for (const [k, v] of reqT('map/merge', arg, 'map').v) m.v.set(k, v);
+      return m;
+    });
+
+    // ---- Codecs, Crypto & Formats -------------------------------------------
+    defB('json/parse', '(json/parse s) -> val', (xs) => {
+      const s = requireValidUtf8('json/parse', reqT('json/parse', xs[0], 'str'));
+      validateJsonStrings(s);
+      try { return jsToVal(JSON.parse(s)); }
+      catch (e) { throw new ShimuError('json/parse: ' + e.message); }
+    });
+    defB('json/encode', '(json/encode v) -> str', (xs) => mkStrFromBytes(valToJsonBytes(xs[0])));
+    defB('hex/encode', '(hex/encode s) -> str', (xs) => mkStr(bytesToHex(valStrBytes(reqT('hex/encode', xs[0], 'str')))));
+    defB('hex/decode', '(hex/decode h) -> str', (xs) => mkStrNoNul('hex/decode', hexToBytes(reqT('hex/decode', xs[0], 'str').v), 'hex/decode-bytes'));
+    defB('hex/encode-bytes', '(hex/encode-bytes bs) -> str', (xs) => mkStr(bytesToHex(valToU8('hex/encode-bytes', xs[0]))));
+    defB('hex/decode-bytes', '(hex/decode-bytes h) -> list', (xs) => u8ToVal(hexToBytes(reqT('hex/decode-bytes', xs[0], 'str').v)));
+    defB('b64/encode', '(b64/encode s) -> str', (xs) => { reqCap('base64', 'b64/encode'); return mkStr(b64EncodeBytes(valStrBytes(reqT('b64/encode', xs[0], 'str')), false)); });
+    defB('b64/decode', '(b64/decode s) -> str', (xs) => { reqCap('base64', 'b64/decode'); return mkStrNoNul('b64/decode', b64DecodeBytes(reqT('b64/decode', xs[0], 'str').v), 'b64/decode-bytes'); });
+    defB('b64/encode-bytes', '(b64/encode-bytes bs) -> str', (xs) => { reqCap('base64', 'b64/encode-bytes'); return mkStr(b64EncodeBytes(valToU8('b64/encode-bytes', xs[0]), false)); });
+    defB('b64/decode-bytes', '(b64/decode-bytes s) -> list', (xs) => { reqCap('base64', 'b64/decode-bytes'); return u8ToVal(b64DecodeBytes(reqT('b64/decode-bytes', xs[0], 'str').v)); });
+    defB('b64/url-encode', '(b64/url-encode s) -> str', (xs) => { reqCap('base64', 'b64/url-encode'); return mkStr(b64EncodeBytes(valStrBytes(reqT('b64/url-encode', xs[0], 'str')), true)); });
+    defB('b64/url-encode-bytes', '(b64/url-encode-bytes bs) -> str', (xs) => { reqCap('base64', 'b64/url-encode-bytes'); return mkStr(b64EncodeBytes(valToU8('b64/url-encode-bytes', xs[0]), true)); });
+    defB('b64/url-decode', '(b64/url-decode s) -> str', (xs) => { reqCap('base64', 'b64/url-decode'); return mkStrNoNul('b64/url-decode', b64DecodeBytes(reqT('b64/url-decode', xs[0], 'str').v), 'b64/url-decode-bytes'); });
+    defB('b64/url-decode-bytes', '(b64/url-decode-bytes s) -> list', (xs) => { reqCap('base64', 'b64/url-decode-bytes'); return u8ToVal(b64DecodeBytes(reqT('b64/url-decode-bytes', xs[0], 'str').v)); });
+    defB('jwt/decode', '(jwt/decode token) -> {header,payload,signature}', (xs) => {
+      if (xs.length !== 1) throw new ShimuError('jwt/decode: expected 1 arg, got ' + xs.length);
+      const tok = reqT('jwt/decode', xs[0], 'str');
+      if (tok.bytes) throw new ShimuError('jwt/decode: invalid base64url segment');
+      const parts = tok.v.split('.');
+      if (parts.length !== 3) throw new ShimuError('jwt/decode: expected 3 dot-separated segments');
+      if (!parts[0] || !parts[1]) throw new ShimuError('jwt/decode: empty header or payload segment');
+      if (!/^[A-Za-z0-9_-]+$/.test(parts[0]) || parts[0].length % 4 === 1) throw new ShimuError('jwt/decode: invalid header base64url');
+      if (!/^[A-Za-z0-9_-]+$/.test(parts[1]) || parts[1].length % 4 === 1) throw new ShimuError('jwt/decode: invalid payload base64url');
+      if (!/^[A-Za-z0-9_-]*$/.test(parts[2])) throw new ShimuError('jwt/decode: invalid signature base64url');
+      let hStr, pStr, hv, pv;
+      try {
+        hStr = tdStrict.decode(b64DecodeBytes(parts[0]));
+        validateJsonStrings(hStr);
+        hv = jsToVal(JSON.parse(hStr));
+      } catch (_) {
+        throw new ShimuError('jwt/decode: invalid header JSON');
+      }
+      if (hv.t !== 'map') throw new ShimuError('jwt/decode: header must be JSON object');
+      try {
+        pStr = tdStrict.decode(b64DecodeBytes(parts[1]));
+        validateJsonStrings(pStr);
+        pv = jsToVal(JSON.parse(pStr));
+      } catch (_) {
+        throw new ShimuError('jwt/decode: invalid payload JSON');
+      }
+      if (pv.t !== 'map') throw new ShimuError('jwt/decode: payload must be JSON object');
+      return mkMap([
+        ['header', hv],
+        ['payload', pv],
+        ['signature', mkStr(parts[2])]
+      ]);
+    });
+
+    defB('hash/sha256', '(hash/sha256 s) -> hex', (xs) => { reqCap('crypto-hash', 'hash/sha256'); return mkStr(bytesToHex(sha256Bytes(valStrBytes(reqT('hash/sha256', xs[0], 'str'))))); });
+    defB('hash/sha256-bytes', '(hash/sha256-bytes bs) -> hex', (xs) => { reqCap('crypto-hash', 'hash/sha256-bytes'); return mkStr(bytesToHex(sha256Bytes(valToU8('hash/sha256-bytes', xs[0])))); });
+    defB('hash/sha1', '(hash/sha1 s) -> hex', (xs) => { reqCap('crypto-hash', 'hash/sha1'); return mkStr(bytesToHex(sha1Bytes(valStrBytes(reqT('hash/sha1', xs[0], 'str'))))); });
+    defB('hash/sha512', '(hash/sha512 s) -> hex', (xs) => { reqCap('crypto-hash', 'hash/sha512'); return mkStr(bytesToHex(sha512Bytes(valStrBytes(reqT('hash/sha512', xs[0], 'str'))))); });
+    defB('hash/hmac-sha256', '(hash/hmac-sha256 key msg) -> hex', (xs) => { reqCap('crypto-hash', 'hash/hmac-sha256'); return mkStr(bytesToHex(hmacBytes(sha256Bytes, 64, valStrBytes(reqT('hash/hmac-sha256', xs[0], 'str')), valStrBytes(reqT('hash/hmac-sha256', xs[1], 'str'))))); });
+    defB('hash/hmac-sha512', '(hash/hmac-sha512 key msg) -> hex', (xs) => {
+      if (xs.length !== 2) throw new ShimuError('hash/hmac-sha512: expected 2 args, got ' + xs.length);
+      reqCap('crypto-hash', 'hash/hmac-sha512');
+      return mkStr(bytesToHex(hmacBytes(sha512Bytes, 128, valStrBytes(reqT('hash/hmac-sha512', xs[0], 'str')), valStrBytes(reqT('hash/hmac-sha512', xs[1], 'str')))));
+    });
+    defB('crypto/pbkdf2-sha256', '(crypto/pbkdf2-sha256 pass salt iters len) -> byte list', (xs) => {
+      if (xs.length !== 4) throw new ShimuError('crypto/pbkdf2-sha256: expected 4 args, got ' + xs.length);
+      reqCap('crypto-hash', 'crypto/pbkdf2-sha256');
+      const iters = Number(reqT('crypto/pbkdf2-sha256', xs[2], 'int').v);
+      const dkLen = Number(reqT('crypto/pbkdf2-sha256', xs[3], 'int').v);
+      if (iters < 1 || iters > 1000000) throw new ShimuError('crypto/pbkdf2-sha256: iterations must be 1..1000000');
+      if (dkLen < 0 || dkLen > 8160) throw new ShimuError('crypto/pbkdf2-sha256: length must be 0..8160');
+      const pass = xs[0].t === 'str' ? valStrBytes(xs[0]) : valListToU8('crypto/pbkdf2-sha256', xs[0]);
+      const salt = xs[1].t === 'str' ? valStrBytes(xs[1]) : valListToU8('crypto/pbkdf2-sha256', xs[1]);
+      if (dkLen === 0) return mkList([]);
+      const dk = new Uint8Array(dkLen);
+      const sb = new Uint8Array(salt.length + 4);
+      sb.set(salt, 0);
+      let written = 0, blk = 1;
+      while (written < dkLen) {
+        sb[salt.length] = (blk >>> 24) & 255;
+        sb[salt.length + 1] = (blk >>> 16) & 255;
+        sb[salt.length + 2] = (blk >>> 8) & 255;
+        sb[salt.length + 3] = blk & 255;
+        let u = hmacBytes(sha256Bytes, 64, pass, sb);
+        const t = new Uint8Array(u);
+        for (let c = 1; c < iters; c++) {
+          u = hmacBytes(sha256Bytes, 64, pass, u);
+          for (let k = 0; k < 32; k++) t[k] ^= u[k];
+        }
+        const take = Math.min(32, dkLen - written);
+        dk.set(t.subarray(0, take), written);
+        written += take;
+        blk++;
+      }
+      return u8ToVal(dk);
+    });
+    defB('hash/crc32', '(hash/crc32 s) -> hex', (xs) => mkStr(crc32Bytes(valStrBytes(reqT('hash/crc32', xs[0], 'str'))).toString(16).padStart(8, '0')));
+    defB('crypto/random-bytes', '(crypto/random-bytes n) -> byte list', (xs) => u8ToVal(edRandomBytes(Math.max(0, Math.min(65536, Number(reqT('crypto/random-bytes', xs[0], 'int').v))))));
+    defB('crypto/ed25519-keypair', '(crypto/ed25519-keypair [seed]) -> {seed,public}', (xs) => {
+      const kp = edKeypair(xs[0] ? valToU8('crypto/ed25519-keypair', xs[0]) : null);
+      return mkMap([['seed', u8ToVal(kp.seed)], ['public', u8ToVal(kp.pub)]]);
+    });
+    defB('crypto/ed25519-sign', '(crypto/ed25519-sign seed msg) -> 64B list', (xs) => u8ToVal(edSign(valToU8('crypto/ed25519-sign', xs[0]), valToU8('crypto/ed25519-sign', xs[1]))));
+    defB('crypto/ed25519-verify?', '(crypto/ed25519-verify? pub msg sig) -> bool', (xs) => mkBool(edVerify(valToU8('crypto/ed25519-verify?', xs[0]), valToU8('crypto/ed25519-verify?', xs[1]), valToU8('crypto/ed25519-verify?', xs[2]))));
+
+    // ---- Hiccup XML / SVG & Browser DOM Output ------------------------------
+    function emitXmlNode(v) {
+      if (v.t === 'str' || v.t === 'int' || v.t === 'bool') {
+        return valToStr(v, false).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      }
+      if (v.t !== 'list' || v.v.length === 0) return '';
+      const tag = valToStr(v.v[0], false);
+      let idx = 1, attrs = '';
+      if (v.v.length > 1 && v.v[1].t === 'map') {
+        for (const [k, av] of v.v[1].v) {
+          attrs += ' ' + bytesToStr(rawKeyToBytes(k)) + '="' + valToStr(av, false).replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '"';
+        }
+        idx = 2;
+      }
+      if (idx >= v.v.length) return '<' + tag + attrs + '/>';
+      let inner = '';
+      for (let i = idx; i < v.v.length; i++) inner += emitXmlNode(v.v[i]);
+      return '<' + tag + attrs + '>' + inner + '</' + tag + '>';
+    }
+    defB('xml/emit', '(xml/emit hiccup) -> xml str', (xs) => mkStr(emitXmlNode(xs[0])));
+    defB('dom/render', '(dom/render html-or-hiccup) -> true (renders in browser canvas)', (xs) => {
+      const s = xs[0].t === 'str' ? xs[0].v : emitXmlNode(xs[0]);
+      htmlOutputs.push(s);
+      if (opts.onHtml) opts.onHtml(s);
+      return TRUE;
+    });
+
+    // ---- Sandboxed Virtual Filesystem (Browser Drag-and-Drop / Node) --------
+    function vfsReadU8(p) {
+      const raw = vfs.get(p);
+      return raw instanceof Uint8Array ? raw : strToBytes(String(raw));
+    }
+    function stripNulU8(u8) {
+      let hasNul = false;
+      for (let i = 0; i < u8.length; i++) if (u8[i] === 0) { hasNul = true; break; }
+      if (!hasNul) return u8;
+      const out = [];
+      for (let i = 0; i < u8.length; i++) if (u8[i] !== 0) out.push(u8[i]);
+      return new Uint8Array(out);
+    }
+    defB('fs/read', '(fs/read path) -> str [cap: fs-read]', (xs) => {
+      const p = reqT('fs/read', xs[0], 'str').v;
+      reqCap('fs-read', 'fs/read', p);
+      if (!vfs.has(p)) throw new ShimuError('fs/read: file not found in sandbox: ' + p);
+      return mkStrFromBytes(stripNulU8(vfsReadU8(p)));
+    });
+    defB('fs/read-bytes', '(fs/read-bytes path [offset [max-len]]) -> byte list [cap: fs-read]', (xs) => {
+      if (xs.length < 1 || xs.length > 3) throw new ShimuError('fs/read-bytes: expected 1..3 args, got ' + xs.length);
+      const p = reqT('fs/read-bytes', xs[0], 'str').v;
+      let off = 0, maxLen = -1;
+      if (xs.length >= 2) {
+        const oi = reqT('fs/read-bytes offset', xs[1], 'int').v;
+        if (oi < 0n) throw new ShimuError('fs/read-bytes: offset must be >= 0');
+        off = oi > BigInt(Number.MAX_SAFE_INTEGER) ? Number.MAX_SAFE_INTEGER : Number(oi);
+      }
+      if (xs.length === 3) {
+        const ml = reqT('fs/read-bytes max-len', xs[2], 'int').v;
+        if (ml < 0n) throw new ShimuError('fs/read-bytes: max-len must be >= 0');
+        maxLen = ml > BigInt(Number.MAX_SAFE_INTEGER) ? Number.MAX_SAFE_INTEGER : Number(ml);
+      }
+      reqCap('fs-read', 'fs/read-bytes', p);
+      if (!vfs.has(p)) throw new ShimuError('fs/read-bytes: file not found in sandbox: ' + p);
+      const raw = vfsReadU8(p);
+      if (maxLen === 0 || off >= raw.length) return mkList([]);
+      const end = maxLen < 0 ? raw.length : Math.min(raw.length, off + maxLen);
+      return u8ToVal(off === 0 && end === raw.length ? raw : raw.subarray(off, end));
+    });
+    defB('fs/write', '(fs/write path content) -> true [cap: fs-write]', (xs) => {
+      const p = reqT('fs/write', xs[0], 'str').v;
+      reqCap('fs-write', 'fs/write', p);
+      vfs.set(p, new Uint8Array(valStrBytes(reqT('fs/write', xs[1], 'str'))));
+      if (opts.onVfsChange) opts.onVfsChange();
+      return TRUE;
+    });
+    defB('fs/write-bytes', '(fs/write-bytes path bytes) -> true [cap: fs-write]', (xs) => {
+      const p = reqT('fs/write-bytes', xs[0], 'str').v;
+      reqCap('fs-write', 'fs/write-bytes', p);
+      vfs.set(p, valToU8('fs/write-bytes', xs[1]));
+      if (opts.onVfsChange) opts.onVfsChange();
+      return TRUE;
+    });
+    function vfsValidateMode(name, modeVal) {
+      if (modeVal.t === 'int') {
+        if (modeVal.v < 0n || modeVal.v > 4095n) throw new ShimuError(name + ': mode out of range (0..4095)');
+      } else if (modeVal.t === 'str') {
+        const ms = modeVal.v;
+        if (ms.length === 0 || ms.length > 5 || !/^[0-7]+$/.test(ms)) throw new ShimuError(name + ": invalid octal mode '" + ms + "'");
+        if (parseInt(ms, 8) > 4095) throw new ShimuError(name + ': mode out of range (0..4095)');
+      } else {
+        throw new ShimuError(name + ': expected int or octal str mode');
+      }
+    }
+    defB('fs/write-atomic', '(fs/write-atomic path content [mode]) -> true [cap: fs-write]', (xs) => {
+      if (xs.length < 2 || xs.length > 3) throw new ShimuError('fs/write-atomic: expected 2..3 args, got ' + xs.length);
+      const p = reqT('fs/write-atomic', xs[0], 'str').v;
+      reqCap('fs-write', 'fs/write-atomic', p);
+      const content = reqT('fs/write-atomic', xs[1], 'str');
+      if (xs.length === 3 && xs[2].t !== 'nil') vfsValidateMode('fs/write-atomic', xs[2]);
+      if (!p) throw new ShimuError("fs/write-atomic: invalid target ''");
+      vfs.set(p, new Uint8Array(valStrBytes(content)));
+      if (opts.onVfsChange) opts.onVfsChange();
+      return TRUE;
+    });
+    defB('fs/write-bytes-atomic', '(fs/write-bytes-atomic path bytes [mode]) -> true [cap: fs-write]', (xs) => {
+      if (xs.length < 2 || xs.length > 3) throw new ShimuError('fs/write-bytes-atomic: expected 2..3 args, got ' + xs.length);
+      const p = reqT('fs/write-bytes-atomic', xs[0], 'str').v;
+      reqCap('fs-write', 'fs/write-bytes-atomic', p);
+      const data = valListToU8('fs/write-bytes-atomic', xs[1]);
+      if (xs.length === 3 && xs[2].t !== 'nil') vfsValidateMode('fs/write-bytes-atomic', xs[2]);
+      if (!p) throw new ShimuError("fs/write-bytes-atomic: invalid target ''");
+      vfs.set(p, data);
+      if (opts.onVfsChange) opts.onVfsChange();
+      return TRUE;
+    });
+    defB('fs/list', '(fs/list [dir]) -> list [cap: fs-read]', (xs) => {
+      reqCap('fs-read', 'fs/list', xs[0] ? valToStr(xs[0], false) : '.');
+      return mkList(Array.from(vfs.keys()).sort().map(mkStr));
+    });
+    defB('fs/exists?', '(fs/exists? path) -> bool [cap: fs-read]', (xs) => {
+      const p = reqT('fs/exists?', xs[0], 'str').v;
+      reqCap('fs-read', 'fs/exists?', p);
+      return mkBool(vfs.has(p));
+    });
+
+    // ---- System Introspection -----------------------------------------------
+    const scriptStack = opts.scriptPath ? [pathNorm(opts.scriptPath)] : [];
+    let loadDepth = 0;
+    const modCache = new Map();
+    const importingSet = new Set();
+    function pathDirname(p) {
+      let s = p;
+      if (/^[A-Za-z]:[\/\\]/.test(s)) {
+        s = s.replace(/\\/g, '/');
+        while (s.length > 3 && s.endsWith('/')) s = s.slice(0, -1);
+        if (s.length <= 3) return s.slice(0, 2) + '/';
+        const idx = s.lastIndexOf('/');
+        return idx <= 2 ? (s.slice(0, 2) + '/') : s.slice(0, idx);
+      }
+      while (s.length > 1 && s.endsWith('/')) s = s.slice(0, -1);
+      if (!s) return '.';
+      if (s === '/') return '/';
+      const idx = s.lastIndexOf('/');
+      if (idx < 0) return '.';
+      return idx === 0 ? '/' : s.slice(0, idx);
+    }
+    function pathNorm(p) {
+      if (/^[A-Za-z]:[\/\\]/.test(p)) {
+        const drive = p.slice(0, 2);
+        const parts = p.slice(2).replace(/\\/g, '/').split('/');
+        const stack = [];
+        for (const seg of parts) {
+          if (!seg || seg === '.') continue;
+          if (seg === '..') { if (stack.length) stack.pop(); }
+          else stack.push(seg);
+        }
+        return drive + '/' + stack.join('/');
+      }
+      const abs = p.startsWith('/');
+      const parts = p.split('/');
+      const stack = [];
+      for (const seg of parts) {
+        if (!seg || seg === '.') continue;
+        if (seg === '..') {
+          if (stack.length && stack[stack.length - 1] !== '..') stack.pop();
+          else if (!abs) stack.push('..');
+        } else {
+          stack.push(seg);
+        }
+      }
+      return (abs ? '/' : '') + stack.join('/') || (abs ? '/' : '.');
+    }
+    const sysHome = opts.home ? pathNorm(opts.home) : '/';
+    defB('sys/runtime', '(sys/runtime) -> "js"', () => mkStr(opts.runtimeName || 'js'));
+    defB('sys/args', '(sys/args) -> list', () => mkList(args));
+    defB('sys/script-path', '(sys/script-path) -> str|nil', () => scriptStack.length ? mkStr(scriptStack[scriptStack.length - 1]) : NIL);
+    defB('sys/script-dir', '(sys/script-dir) -> str|nil', () => scriptStack.length ? mkStr(pathDirname(scriptStack[scriptStack.length - 1])) : NIL);
+    defB('sys/main?', '(sys/main?) -> bool', () => mkBool(loadDepth === 0));
+    defB('sys/home', '(sys/home) -> str', () => mkStr(sysHome));
+    defB('import', '(import path [prefix]) -> map [cap: fs-read]', (xs, env) => {
+      if (xs.length < 1 || xs.length > 2) throw new ShimuError('import: expected 1..2 args, got ' + xs.length);
+      const raw = reqT('import', xs[0], 'str').v;
+      const hasPfx = xs.length === 2;
+      let pfx = hasPfx ? reqT('import prefix', xs[1], 'str').v : '';
+      while (pfx.endsWith('/')) pfx = pfx.slice(0, -1);
+      reqCap('fs-read', 'import', raw);
+      if (!raw) throw new ShimuError("import: cannot read ''");
+      let resolved;
+      const isAbs = raw.startsWith('/') || /^[A-Za-z]:[\/\\]/.test(raw);
+      const isRel = raw === '.' || raw === '..' || raw.startsWith('./') || raw.startsWith('../');
+      if (isAbs) {
+        resolved = raw;
+      } else if (isRel) {
+        if (scriptStack.length > 0) {
+          const d = pathDirname(scriptStack[scriptStack.length - 1]);
+          resolved = d.endsWith('/') ? d + raw : (d === '.' ? raw : d + '/' + raw);
+        } else {
+          resolved = raw;
+        }
+      } else {
+        resolved = sysHome.endsWith('/') ? sysHome + raw : sysHome + '/' + raw;
+      }
+      const norm = pathNorm(resolved);
+      if (!vfs.has(resolved) && vfs.has(norm)) resolved = norm;
+      if (!vfs.has(resolved)) throw new ShimuError("import: cannot read '" + raw + "' (looked in '" + norm + "')");
+      function bindPrefix(mod) {
+        if (!hasPfx) return;
+        for (const [k, v] of mod.v.entries()) {
+          const ks = bytesToStr(rawKeyToBytes(k));
+          const nm = !pfx ? ks : (ks.startsWith(pfx + '/') ? ks : pfx + '/' + ks);
+          env.map.set(nm, v);
+        }
+      }
+      if (modCache.has(resolved)) {
+        const cached = modCache.get(resolved);
+        bindPrefix(cached);
+        return cached;
+      }
+      if (importingSet.has(resolved)) throw new ShimuError("import: circular dependency detected: '" + resolved + "'");
+      importingSet.add(resolved);
+      scriptStack.push(resolved);
+      loadDepth++;
+      const menv = makeEnv(rootEnv);
+      try {
+        const forms = parseProgram(stripNulU8(vfsReadU8(resolved)));
+        for (const f of forms) evalNode(f, menv);
+      } catch (err) {
+        if (err instanceof CtrlSignal) throw strayCtrlErr(err);
+        throw err;
+      } finally {
+        loadDepth--;
+        scriptStack.pop();
+        importingSet.delete(resolved);
+      }
+      const keys = Array.from(menv.map.keys()).filter((k) => !k.startsWith('_')).sort();
+      const mod = mkMap(keys.map((k) => [k, menv.map.get(k)]));
+      modCache.set(resolved, mod);
+      bindPrefix(mod);
+      return mod;
+    });
+    defB('sys/now-ms', '(sys/now-ms) -> int', () => mkInt(Date.now()));
+    defB('sys/caps', '(sys/caps) -> map', () => mkMap([
+      ['core', mkStr('builtin-js')],
+      ['fs-read', mkStr(capAllowed('fs-read') ? 'sandbox-vfs' : 'denied')],
+      ['fs-write', mkStr(capAllowed('fs-write') ? 'sandbox-vfs' : 'denied')],
+      ['crypto-hash', mkStr(capAllowed('crypto-hash') ? 'builtin-js' : 'denied')],
+      ['base64', mkStr(capAllowed('base64') ? 'builtin-js' : 'denied')],
+      ['wasm', mkStr(typeof WebAssembly !== 'undefined' ? 'builtin-wasi' : 'none')],
+      ['dom', mkStr(typeof document !== 'undefined' ? 'browser' : 'none')]
+    ]));
+
+    // ---- Native Browser / JS WASI Preview 1 Executor (runs shimu-cc --target wasm32) ----
+    defB('wasi/run-bytes', '(wasi/run-bytes bytes [stdin-str]) -> {code:int,out:str,err:str}', (xs) => {
+      if (typeof WebAssembly === 'undefined') throw new ShimuError('wasi/run-bytes: WebAssembly unavailable');
+      const raw = valToU8('wasi/run-bytes', xs[0]);
+      const inBytes = xs[1] && xs[1].t === 'str' ? valStrBytes(xs[1]) : new Uint8Array(0);
+      let inOff = 0, exitCode = 0, mem = null;
+      const outChunks = [], errChunks = [];
+      const EXIT_SENTINEL = {};
+      const imports = {
+        wasi_snapshot_preview1: {
+          fd_write: (fd, iovs, iovsLen, nwritten) => {
+            const dv = new DataView(mem.buffer);
+            const u8 = new Uint8Array(mem.buffer);
+            let total = 0;
+            for (let i = 0; i < iovsLen; i++) {
+              const ptr = dv.getUint32(iovs + i * 8, true);
+              const len = dv.getUint32(iovs + i * 8 + 4, true);
+              const slice = u8.slice(ptr, ptr + len);
+              if (fd === 1) outChunks.push(slice);
+              else if (fd === 2) errChunks.push(slice);
+              total += len;
+            }
+            dv.setUint32(nwritten, total, true);
+            return 0;
+          },
+          fd_read: (fd, iovs, iovsLen, nread) => {
+            const dv = new DataView(mem.buffer);
+            const u8 = new Uint8Array(mem.buffer);
+            let total = 0;
+            if (fd === 0) {
+              for (let i = 0; i < iovsLen && inOff < inBytes.length; i++) {
+                const ptr = dv.getUint32(iovs + i * 8, true);
+                const len = dv.getUint32(iovs + i * 8 + 4, true);
+                const take = Math.min(len, inBytes.length - inOff);
+                u8.set(inBytes.subarray(inOff, inOff + take), ptr);
+                inOff += take;
+                total += take;
+              }
+            }
+            dv.setUint32(nread, total, true);
+            return 0;
+          },
+          proc_exit: (code) => { exitCode = code | 0; throw EXIT_SENTINEL; }
+        }
+      };
+      const mod = new WebAssembly.Module(raw);
+      const inst = new WebAssembly.Instance(mod, imports);
+      mem = inst.exports.memory;
+      try { inst.exports._start(); } catch (e) { if (e !== EXIT_SENTINEL) throw e; }
+      const joinU8 = (arr) => {
+        let tot = 0;
+        for (const c of arr) tot += c.length;
+        const res = new Uint8Array(tot);
+        let o = 0;
+        for (const c of arr) { res.set(c, o); o += c.length; }
+        return bytesToStr(res);
+      };
+      return mkMap([['code', mkInt(exitCode)], ['out', mkStr(joinU8(outChunks))], ['err', mkStr(joinU8(errChunks))]]);
+    });
+
+    // ---- Generic Interactive WebAssembly Module Pool (wasm/*) ----
+    const wasmInsts = new Map();
+    let wasmNextId = 1;
+    defB('wasm/load', '(wasm/load bytes) -> {id,exports}', (xs) => {
+      if (typeof WebAssembly === 'undefined') throw new ShimuError('wasm/load: WebAssembly unavailable');
+      const raw = valToU8('wasm/load', xs[0]);
+      let mem = null;
+      const outChunks = [];
+      const imports = {
+        wasi_snapshot_preview1: {
+          fd_write: (fd, iovs, iovsLen, nwritten) => {
+            const dv = new DataView(mem.buffer), u8 = new Uint8Array(mem.buffer);
+            let tot = 0;
+            for (let i = 0; i < iovsLen; i++) {
+              const p = dv.getUint32(iovs + i * 8, true), l = dv.getUint32(iovs + i * 8 + 4, true);
+              if (fd === 1) outChunks.push(u8.slice(p, p + l));
+              tot += l;
+            }
+            dv.setUint32(nwritten, tot, true); return 0;
+          },
+          fd_read: (_fd, _iovs, _len, nread) => { new DataView(mem.buffer).setUint32(nread, 0, true); return 0; },
+          proc_exit: () => {}
+        }
+      };
+      const mod = new WebAssembly.Module(raw);
+      const inst = new WebAssembly.Instance(mod, imports);
+      mem = inst.exports.memory || null;
+      const id = wasmNextId++;
+      wasmInsts.set(id, { inst, mem, outChunks });
+      return mkMap([['id', mkInt(id)], ['exports', mkList(Object.keys(inst.exports).map(mkStr))]]);
+    });
+    defB('wasm/call', '(wasm/call inst fn-name args...) -> int|nil', (xs) => {
+      const idv = reqT('wasm/call', xs[0], 'map').v.get('id');
+      const rec = idv && wasmInsts.get(Number(idv.v));
+      if (!rec) throw new ShimuError('wasm/call: invalid wasm handle');
+      const fnName = reqT('wasm/call', xs[1], 'str').v;
+      const fn = rec.inst.exports[fnName];
+      if (typeof fn !== 'function') throw new ShimuError('wasm/call: missing export: ' + fnName);
+      const callArgs = xs.slice(2).map((a) => (a.t === 'int' ? Number(a.v) : 0));
+      const rv = fn(...callArgs);
+      return rv === undefined ? NIL : mkInt(Math.trunc(rv));
+    });
+    defB('wasm/mem-read', '(wasm/mem-read inst offset len) -> byte-list', (xs) => {
+      const idv = reqT('wasm/mem-read', xs[0], 'map').v.get('id');
+      const rec = idv && wasmInsts.get(Number(idv.v));
+      if (!rec || !rec.mem) throw new ShimuError('wasm/mem-read: invalid wasm handle or no exported memory');
+      const off = gi('wasm/mem-read', xs[1]), n = gi('wasm/mem-read', xs[2]);
+      const u8 = new Uint8Array(rec.mem.buffer, off, n);
+      const out = new Array(n);
+      for (let i = 0; i < n; i++) out[i] = mkInt(u8[i]);
+      return mkList(out);
+    });
+    defB('wasm/mem-write', '(wasm/mem-write inst offset bytes) -> int', (xs) => {
+      const idv = reqT('wasm/mem-write', xs[0], 'map').v.get('id');
+      const rec = idv && wasmInsts.get(Number(idv.v));
+      if (!rec || !rec.mem) throw new ShimuError('wasm/mem-write: invalid wasm handle or no exported memory');
+      const off = gi('wasm/mem-write', xs[1]);
+      const raw = valToU8('wasm/mem-write', xs[2]);
+      new Uint8Array(rec.mem.buffer, off, raw.length).set(raw);
+      return mkInt(raw.length);
+    });
+
+    // ---- Zero-Library Real-Time WebAudio Streaming & Synth (audio/*) ----
+    const audStreams = new Map();
+    let audNextId = 1;
+    const activeRafs = new Set();
+    const AudioCtxCtor = typeof AudioContext !== 'undefined' ? AudioContext : (typeof webkitAudioContext !== 'undefined' ? webkitAudioContext : null);
+
+    defB('audio/backends', '(audio/backends) -> map', () => {
+      const hasWeb = !!AudioCtxCtor;
+      return mkMap([
+        ['pipe', FALSE], ['coreaudio', FALSE], ['winmm', FALSE],
+        ['webaudio', hasWeb ? TRUE : FALSE], ['headless', TRUE],
+        ['default', mkStr(hasWeb ? 'webaudio' : 'headless')]
+      ]);
+    });
+    function audioNoteToMhz(v) {
+      let midi = 69;
+      if (v.t === 'int') { midi = Number(v.v); }
+      else if (v.t === 'str') {
+        const m = /^([A-Ga-g])([#b]?)(-?\d+)$/.exec(v.v.trim());
+        if (!m) throw new ShimuError('audio/note->hz: invalid note: ' + v.v);
+        const base = { C:0, D:2, E:4, F:5, G:7, A:9, B:11 }[m[1].toUpperCase()];
+        const acc = m[2] === '#' ? 1 : (m[2] === 'b' ? -1 : 0);
+        midi = (parseInt(m[3], 10) + 1) * 12 + base + acc;
+      } else throw new ShimuError('audio/note->hz: expected MIDI int or note string');
+      return Math.round(440000 * Math.pow(2, (midi - 69) / 12));
+    }
+    defB('audio/note->hz', '(audio/note->hz note) -> int-mHz', (xs) => mkInt(audioNoteToMhz(xs[0])));
+    defB('sys/os', '(sys/os) -> str', () => mkStr('browser'));
+    defB('sys/arch', '(sys/arch) -> str', () => mkStr('unknown'));
+    defB('sys/mono-ms', '(sys/mono-ms) -> int', () => mkInt(Math.floor(typeof performance !== 'undefined' ? performance.now() : Date.now())));
+    defB('audio/synth', '(audio/synth spec-map) -> sample-list', (xs) => {
+      const m = reqT('audio/synth', xs[0], 'map').v;
+      const wave = m.has('wave') ? m.get('wave').v : 'sine';
+      const sr = m.has('sample_rate') ? Number(m.get('sample_rate').v) : 22050;
+      const dur = m.has('duration_ms') ? Number(m.get('duration_ms').v) : 250;
+      const amp = m.has('amp') ? Number(m.get('amp').v) : 500;
+      let freq = 440;
+      if (m.has('freq_mhz')) freq = Number(m.get('freq_mhz').v) / 1000;
+      else if (m.has('freq_hz')) freq = Number(m.get('freq_hz').v);
+      else if (m.has('note')) freq = audioNoteToMhz(m.get('note')) / 1000;
+      const ns = Math.max(1, Math.min(2646000, Math.floor(sr * dur / 1000)));
+      const out = new Array(ns);
+      let rng = 1;
+      for (let i = 0; i < ns; i++) {
+        const ph = (i * freq / sr) % 1;
+        let v = 0;
+        if (wave === 'square') v = ph < 0.5 ? 1 : -1;
+        else if (wave === 'saw') v = 2 * ph - 1;
+        else if (wave === 'triangle') v = ph < 0.5 ? (4 * ph - 1) : (3 - 4 * ph);
+        else if (wave === 'noise') { rng = (Math.imul(rng, 1664525) + 1013904223) | 0; v = ((rng >>> 16) / 32768) - 1; }
+        else v = Math.sin(2 * Math.PI * ph);
+        const env = (i < 64 ? i / 64 : (i > ns - 64 ? (ns - i) / 64 : 1));
+        out[i] = mkInt(Math.max(-32768, Math.min(32767, Math.round(v * env * (amp / 1000) * 32767))));
+      }
+      return mkList(out);
+    });
+    defB('audio/mix', '(audio/mix tracks [gain-permille]) -> sample-list', (xs) => {
+      const tracks = reqT('audio/mix', xs[0], 'list').v;
+      const gain = xs.length >= 2 ? gi('audio/mix', xs[1]) : 1000;
+      let maxN = 0;
+      for (const tr of tracks) { reqT('audio/mix', tr, 'list'); if (tr.v.length > maxN) maxN = tr.v.length; }
+      const out = new Array(maxN);
+      for (let i = 0; i < maxN; i++) {
+        let sum = 0;
+        for (const tr of tracks) if (i < tr.v.length) sum += Number(tr.v[i].v);
+        const v = Math.trunc((sum * gain) / 1000);
+        out[i] = mkInt(Math.max(-32768, Math.min(32767, v)));
+      }
+      return mkList(out);
+    });
+    defB('audio/wav-encode', '(audio/wav-encode samples [rate]) -> wav-bytes', (xs) => {
+      const ls = reqT('audio/wav-encode', xs[0], 'list').v;
+      const sr = xs.length >= 2 ? gi('audio/wav-encode', xs[1]) : 22050;
+      const dsz = ls.length * 2, buf = new Uint8Array(44 + dsz), dv = new DataView(buf.buffer);
+      buf.set([82,73,70,70], 0); dv.setUint32(4, 36 + dsz, true);
+      buf.set([87,65,86,69,102,109,116,32], 8); dv.setUint32(16, 16, true);
+      dv.setUint16(20, 1, true); dv.setUint16(22, 1, true); dv.setUint32(24, sr, true);
+      dv.setUint32(28, sr * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+      buf.set([100,97,116,97], 36); dv.setUint32(40, dsz, true);
+      for (let i = 0; i < ls.length; i++) dv.setInt16(44 + i * 2, Number(ls[i].v) | 0, true);
+      const res = new Array(buf.length);
+      for (let i = 0; i < buf.length; i++) res[i] = mkInt(buf[i]);
+      return mkList(res);
+    });
+    defB('audio/open', '(audio/open [opts]) -> stream', (xs) => {
+      const o = xs.length >= 1 && xs[0].t === 'map' ? xs[0].v : new Map();
+      const rate = o.has('rate') ? gi('audio/open', o.get('rate')) : 22050;
+      const ch = o.has('channels') ? gi('audio/open', o.get('channels')) : 1;
+      const req = o.has('backend') ? reqT('audio/open', o.get('backend'), 'str').v : 'auto';
+      if (rate < 8000 || rate > 48000) throw new ShimuError('audio/open: rate must be int 8000..48000');
+      if (ch !== 1 && ch !== 2) throw new ShimuError('audio/open: channels must be 1 or 2');
+      let bk = 'headless', ctx = null;
+      if (req === 'auto' || req === 'webaudio') {
+        if (AudioCtxCtor) {
+          try { ctx = new AudioCtxCtor({ sampleRate: rate }); if (ctx.state === 'suspended' && ctx.resume) ctx.resume().catch(() => {}); bk = 'webaudio'; }
+          catch (_) { if (req === 'webaudio') throw new ShimuError('audio/open: backend unavailable: webaudio'); }
+        } else if (req === 'webaudio') {
+          throw new ShimuError('audio/open: backend unavailable: webaudio');
+        }
+      } else if (req !== 'headless') {
+        throw new ShimuError('audio/open: backend unavailable: ' + req);
+      }
+      const id = audNextId++;
+      audStreams.set(id, { id, rate, ch, bk, ctx, nextTime: 0, samples: 0, peak: 0 });
+      return mkMap([['id', mkInt(id)], ['rate', mkInt(rate)], ['channels', mkInt(ch)], ['backend', mkStr(bk)]]);
+    });
+    function audScheduleInt16(st, s16) {
+      const ns = s16.length;
+      for (let i = 0; i < ns; i++) { const av = Math.abs(s16[i]); if (av > st.peak) st.peak = av; }
+      st.samples += ns;
+      if (st.bk !== 'webaudio' || !st.ctx || ns === 0) return;
+      if (st.ctx.state === 'suspended' && st.ctx.resume) st.ctx.resume().catch(() => {});
+      const frames = Math.floor(ns / st.ch);
+      if (frames <= 0) return;
+      const ab = st.ctx.createBuffer(st.ch, frames, st.rate);
+      for (let c = 0; c < st.ch; c++) {
+        const dst = ab.getChannelData(c);
+        for (let i = 0; i < frames; i++) dst[i] = s16[i * st.ch + c] / 32768;
+      }
+      const src = st.ctx.createBufferSource();
+      src.buffer = ab;
+      src.connect(st.ctx.destination);
+      const now = st.ctx.currentTime;
+      if (st.nextTime < now + 0.015) st.nextTime = now + 0.025;
+      src.start(st.nextTime);
+      st.nextTime += frames / st.rate;
+    }
+    defB('audio/write', '(audio/write stream samples) -> int', (xs) => {
+      const idv = reqT('audio/write', xs[0], 'map').v.get('id');
+      const st = idv && audStreams.get(Number(idv.v));
+      if (!st) throw new ShimuError('audio/write: audio stream is closed or unknown');
+      const ls = reqT('audio/write', xs[1], 'list').v;
+      const s16 = new Int16Array(ls.length);
+      for (let i = 0; i < ls.length; i++) {
+        const sv = gi('audio/write', ls[i]);
+        if (sv < -32768 || sv > 32767) throw new ShimuError('audio/write: sample must be int -32768..32767');
+        s16[i] = sv;
+      }
+      audScheduleInt16(st, s16);
+      return mkInt(ls.length);
+    });
+    defB('audio/write-pcm', '(audio/write-pcm stream bytes) -> int', (xs) => {
+      const idv = reqT('audio/write-pcm', xs[0], 'map').v.get('id');
+      const st = idv && audStreams.get(Number(idv.v));
+      if (!st) throw new ShimuError('audio/write-pcm: audio stream is closed or unknown');
+      const raw = valToU8('audio/write-pcm', xs[1]);
+      if ((raw.length & 1) !== 0) throw new ShimuError('audio/write-pcm: s16le byte list must have even length');
+      const ns = raw.length >>> 1;
+      const s16 = new Int16Array(ns);
+      const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+      for (let i = 0; i < ns; i++) s16[i] = dv.getInt16(i * 2, true);
+      audScheduleInt16(st, s16);
+      return mkInt(ns);
+    });
+    defB('audio/close', '(audio/close stream) -> map', (xs) => {
+      const idv = reqT('audio/close', xs[0], 'map').v.get('id');
+      const st = idv && audStreams.get(Number(idv.v));
+      if (!st) throw new ShimuError('audio/close: audio stream is closed or unknown');
+      if (st.ctx && st.ctx.close) { try { st.ctx.close(); } catch (_) {} }
+      audStreams.delete(st.id);
+      return mkMap([['samples', mkInt(st.samples)], ['peak', mkInt(st.peak)], ['backend', mkStr(st.bk)]]);
+    });
+
+    // ---- 2D Pixel Framebuffer, Font & Browser HTML5 <canvas> Windowing (gfx/*) ----
+    const GFX_FONT = [
+      [0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],[0x18,0x3C,0x3C,0x18,0x18,0x00,0x18,0x00],[0x66,0x66,0x24,0x00,0x00,0x00,0x00,0x00],[0x36,0x36,0x7F,0x36,0x7F,0x36,0x36,0x00],
+      [0x0C,0x3E,0x03,0x1E,0x30,0x1F,0x0C,0x00],[0x00,0x63,0x33,0x18,0x0C,0x66,0x63,0x00],[0x1C,0x36,0x1C,0x6E,0x3B,0x33,0x6E,0x00],[0x18,0x18,0x0C,0x00,0x00,0x00,0x00,0x00],
+      [0x18,0x0C,0x06,0x06,0x06,0x0C,0x18,0x00],[0x06,0x0C,0x18,0x18,0x18,0x0C,0x06,0x00],[0x00,0x66,0x3C,0xFF,0x3C,0x66,0x00,0x00],[0x00,0x18,0x18,0x7E,0x18,0x18,0x00,0x00],
+      [0x00,0x00,0x00,0x00,0x00,0x18,0x18,0x0C],[0x00,0x00,0x00,0x7E,0x00,0x00,0x00,0x00],[0x00,0x00,0x00,0x00,0x00,0x18,0x18,0x00],[0x60,0x30,0x18,0x0C,0x06,0x03,0x01,0x00],
+      [0x3E,0x63,0x73,0x7B,0x6F,0x67,0x3E,0x00],[0x0C,0x0E,0x0C,0x0C,0x0C,0x0C,0x3F,0x00],[0x1E,0x33,0x30,0x1C,0x06,0x33,0x3F,0x00],[0x1E,0x33,0x30,0x1C,0x30,0x33,0x1E,0x00],
+      [0x38,0x3C,0x36,0x33,0x7F,0x30,0x78,0x00],[0x3F,0x03,0x1F,0x30,0x30,0x33,0x1E,0x00],[0x1C,0x06,0x03,0x1F,0x33,0x33,0x1E,0x00],[0x3F,0x33,0x30,0x18,0x0C,0x0C,0x0C,0x00],
+      [0x1E,0x33,0x33,0x1E,0x33,0x33,0x1E,0x00],[0x1E,0x33,0x33,0x3E,0x30,0x18,0x0E,0x00],[0x00,0x18,0x18,0x00,0x00,0x18,0x18,0x00],[0x00,0x18,0x18,0x00,0x00,0x18,0x18,0x0C],
+      [0x18,0x0C,0x06,0x03,0x06,0x0C,0x18,0x00],[0x00,0x00,0x7E,0x00,0x00,0x7E,0x00,0x00],[0x06,0x0C,0x18,0x30,0x18,0x0C,0x06,0x00],[0x1E,0x33,0x30,0x18,0x0C,0x00,0x0C,0x00],
+      [0x3E,0x63,0x7B,0x7B,0x7B,0x03,0x1E,0x00],[0x0C,0x1E,0x33,0x33,0x3F,0x33,0x33,0x00],[0x3F,0x66,0x66,0x3E,0x66,0x66,0x3F,0x00],[0x3C,0x66,0x03,0x03,0x03,0x66,0x3C,0x00],
+      [0x1F,0x36,0x66,0x66,0x66,0x36,0x1F,0x00],[0x7F,0x46,0x16,0x1E,0x16,0x46,0x7F,0x00],[0x7F,0x46,0x16,0x1E,0x16,0x06,0x0F,0x00],[0x3C,0x66,0x03,0x03,0x73,0x66,0x7C,0x00],
+      [0x33,0x33,0x33,0x3F,0x33,0x33,0x33,0x00],[0x1E,0x0C,0x0C,0x0C,0x0C,0x0C,0x1E,0x00],[0x78,0x30,0x30,0x30,0x33,0x33,0x1E,0x00],[0x67,0x66,0x36,0x1E,0x36,0x66,0x67,0x00],
+      [0x0F,0x06,0x06,0x06,0x46,0x66,0x7F,0x00],[0x63,0x77,0x7F,0x7F,0x6B,0x63,0x63,0x00],[0x63,0x67,0x6F,0x7B,0x73,0x63,0x63,0x00],[0x1C,0x36,0x63,0x63,0x63,0x36,0x1C,0x00],
+      [0x3F,0x66,0x66,0x3E,0x06,0x06,0x0F,0x00],[0x1E,0x33,0x33,0x33,0x3B,0x1E,0x38,0x00],[0x3F,0x66,0x66,0x3E,0x36,0x66,0x67,0x00],[0x1E,0x33,0x07,0x0E,0x38,0x33,0x1E,0x00],
+      [0x3F,0x2D,0x0C,0x0C,0x0C,0x0C,0x1E,0x00],[0x33,0x33,0x33,0x33,0x33,0x33,0x3F,0x00],[0x33,0x33,0x33,0x33,0x33,0x1E,0x0C,0x00],[0x63,0x63,0x63,0x6B,0x7F,0x77,0x63,0x00],
+      [0x63,0x63,0x36,0x1C,0x1C,0x36,0x63,0x00],[0x33,0x33,0x33,0x1E,0x0C,0x0C,0x1E,0x00],[0x7F,0x63,0x31,0x18,0x4C,0x66,0x7F,0x00],[0x1E,0x06,0x06,0x06,0x06,0x06,0x1E,0x00],
+      [0x03,0x06,0x0C,0x18,0x30,0x60,0x40,0x00],[0x1E,0x18,0x18,0x18,0x18,0x18,0x1E,0x00],[0x08,0x1C,0x36,0x63,0x00,0x00,0x00,0x00],[0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xFF],
+      [0x0C,0x0C,0x18,0x00,0x00,0x00,0x00,0x00],[0x00,0x00,0x1E,0x30,0x3E,0x33,0x6E,0x00],[0x07,0x06,0x06,0x3E,0x66,0x66,0x3B,0x00],[0x00,0x00,0x1E,0x33,0x03,0x33,0x1E,0x00],
+      [0x38,0x30,0x30,0x3E,0x33,0x33,0x6E,0x00],[0x00,0x00,0x1E,0x33,0x3F,0x03,0x1E,0x00],[0x1C,0x36,0x06,0x0F,0x06,0x06,0x0F,0x00],[0x00,0x00,0x6E,0x33,0x33,0x3E,0x30,0x1F],
+      [0x07,0x06,0x36,0x6E,0x66,0x66,0x67,0x00],[0x0C,0x00,0x0E,0x0C,0x0C,0x0C,0x1E,0x00],[0x30,0x00,0x30,0x30,0x30,0x33,0x33,0x1E],[0x07,0x06,0x66,0x36,0x1E,0x36,0x67,0x00],
+      [0x0E,0x0C,0x0C,0x0C,0x0C,0x0C,0x1E,0x00],[0x00,0x00,0x33,0x7F,0x7F,0x6B,0x63,0x00],[0x00,0x00,0x1F,0x33,0x33,0x33,0x33,0x00],[0x00,0x00,0x1E,0x33,0x33,0x33,0x1E,0x00],
+      [0x00,0x00,0x3B,0x66,0x66,0x3E,0x06,0x0F],[0x00,0x00,0x6E,0x33,0x33,0x3E,0x30,0x78],[0x00,0x00,0x3B,0x6E,0x66,0x06,0x0F,0x00],[0x00,0x00,0x3E,0x03,0x1E,0x30,0x1F,0x00],
+      [0x08,0x0C,0x3E,0x0C,0x0C,0x2C,0x18,0x00],[0x00,0x00,0x33,0x33,0x33,0x33,0x6E,0x00],[0x00,0x00,0x33,0x33,0x33,0x1E,0x0C,0x00],[0x00,0x00,0x63,0x6B,0x7F,0x7F,0x36,0x00],
+      [0x00,0x00,0x63,0x36,0x1C,0x36,0x63,0x00],[0x00,0x00,0x33,0x33,0x33,0x3E,0x30,0x1F],[0x00,0x00,0x3F,0x19,0x0C,0x26,0x3F,0x00],[0x38,0x0C,0x0C,0x07,0x0C,0x0C,0x38,0x00],
+      [0x18,0x18,0x18,0x00,0x18,0x18,0x18,0x00],[0x07,0x0C,0x0C,0x38,0x0C,0x0C,0x07,0x00],[0x6E,0x3B,0x00,0x00,0x00,0x00,0x00,0x00]
+    ];
+    const GFX_FONT5 = [
+      [0,0,0,0,0,0,0,0],[4,4,4,4,4,0,4,0],[10,10,0,0,0,0,0,0],[10,31,10,10,31,10,0,0],
+      [4,30,5,14,20,15,4,0],[19,11,4,2,25,24,0,0],[6,9,6,21,9,9,14,0],[4,4,2,0,0,0,0,0],
+      [8,4,2,2,2,4,8,0],[2,4,8,8,8,4,2,0],[0,10,14,31,14,10,0,0],[0,4,4,31,4,4,0,0],
+      [0,0,0,0,0,4,4,2],[0,0,0,15,0,0,0,0],[0,0,0,0,0,4,4,0],[16,8,8,4,2,2,1,0],
+      [14,25,21,21,19,17,14,0],[4,6,4,4,4,4,14,0],[14,17,16,12,2,1,31,0],[14,17,16,12,16,17,14,0],
+      [8,12,10,9,31,8,8,0],[31,1,15,16,16,17,14,0],[14,1,15,17,17,17,14,0],[31,16,8,4,2,2,2,0],
+      [14,17,17,14,17,17,14,0],[14,17,17,30,16,8,14,0],[0,4,4,0,4,4,0,0],[0,4,4,0,4,4,2,0],
+      [8,4,2,1,2,4,8,0],[0,0,31,0,31,0,0,0],[2,4,8,16,8,4,2,0],[14,17,16,12,4,0,4,0],
+      [14,17,29,21,29,1,14,0],[14,17,17,31,17,17,17,0],[15,17,17,15,17,17,15,0],[14,17,1,1,1,17,14,0],
+      [7,9,17,17,17,9,7,0],[31,1,1,15,1,1,31,0],[31,1,1,15,1,1,1,0],[14,17,1,29,17,17,14,0],
+      [17,17,17,31,17,17,17,0],[14,4,4,4,4,4,14,0],[28,8,8,8,9,9,6,0],[17,9,5,3,5,9,17,0],
+      [1,1,1,1,1,1,31,0],[17,27,21,21,17,17,17,0],[17,19,21,25,17,17,17,0],[14,17,17,17,17,17,14,0],
+      [15,17,17,15,1,1,1,0],[14,17,17,17,21,9,14,16],[15,17,17,15,5,9,17,0],[14,17,1,14,16,17,14,0],
+      [31,4,4,4,4,4,4,0],[17,17,17,17,17,17,14,0],[17,17,17,17,17,10,4,0],[17,17,17,21,21,27,17,0],
+      [17,17,10,4,10,17,17,0],[17,17,10,4,4,4,4,0],[31,16,8,4,2,1,31,0],[14,2,2,2,2,2,14,0],
+      [1,2,2,4,8,8,16,0],[14,8,8,8,8,8,14,0],[4,10,17,0,0,0,0,0],[0,0,0,0,0,0,31,0],
+      [2,4,0,0,0,0,0,0],[0,0,14,16,30,17,30,0],[1,1,15,17,17,17,15,0],[0,0,14,1,1,17,14,0],
+      [16,16,30,17,17,17,30,0],[0,0,14,17,31,1,14,0],[12,2,15,2,2,2,2,0],[0,0,30,17,17,30,16,14],
+      [1,1,15,17,17,17,17,0],[4,0,4,4,4,4,4,0],[8,0,8,8,8,9,9,6],[1,1,9,5,3,5,9,0],
+      [4,4,4,4,4,4,12,0],[0,0,11,21,21,21,17,0],[0,0,15,17,17,17,17,0],[0,0,14,17,17,17,14,0],
+      [0,0,15,17,17,15,1,1],[0,0,30,17,17,30,16,16],[0,0,13,19,1,1,1,0],[0,0,30,1,14,16,15,0],
+      [2,2,15,2,2,18,12,0],[0,0,17,17,17,17,30,0],[0,0,17,17,17,10,4,0],[0,0,17,21,21,21,10,0],
+      [0,0,17,10,4,10,17,0],[0,0,17,17,17,30,16,14],[0,0,31,8,4,2,31,0],[12,2,2,1,2,2,12,0],
+      [4,4,4,4,4,4,4,0],[6,8,8,16,8,8,6,0],[2,21,8,0,0,0,0,0],
+    ];
+    const GFX_NAMED = {
+      transparent: 0, none: 0, black: 0x000000FF, white: 0xFFFFFFFF, red: 0xFF0000FF,
+      green: 0x008000FF, lime: 0x00FF00FF, blue: 0x0000FFFF, yellow: 0xFFFF00FF,
+      cyan: 0x00FFFFFF, magenta: 0xFF00FFFF, gray: 0x808080FF, grey: 0x808080FF,
+      silver: 0xC0C0C0FF, tkgray: 0xD9D9D9FF, 'tk-gray': 0xD9D9D9FF,
+      navy: 0x000080FF, orange: 0xFFA500FF, purple: 0x800080FF
+    };
+    const gfxFbs = new Map();
+    const gfxWins = new Map();
+    let gfxNextFb = 1, gfxNextWin = 1;
+    const gi = (fn, v) => Number(reqT(fn, v, 'int').v);
+    function gfxParseColor(v) {
+      if (!v) return 0x000000FF;
+      if (v.t === 'int') {
+        const iv = Number(v.v);
+        return iv <= 0xFFFFFF && iv >= 0 ? (((iv << 8) | 0xFF) >>> 0) : (iv >>> 0);
+      }
+      if (v.t === 'str') {
+        const s = v.v;
+        if (s.startsWith('#')) {
+          const h = s.slice(1);
+          if ((h.length === 3 || h.length === 4) && /^[0-9a-fA-F]+$/.test(h)) {
+            const r = parseInt(h[0], 16) * 17, g = parseInt(h[1], 16) * 17, b = parseInt(h[2], 16) * 17;
+            const a = h.length === 4 ? parseInt(h[3], 16) * 17 : 255;
+            return (((r << 24) | (g << 16) | (b << 8) | a) >>> 0);
+          }
+          if ((h.length === 6 || h.length === 8) && /^[0-9a-fA-F]+$/.test(h)) {
+            const n = parseInt(h, 16) >>> 0;
+            return h.length === 6 ? (((n << 8) | 0xFF) >>> 0) : n;
+          }
+          throw new ShimuError('gfx: invalid hex color ' + s);
+        }
+        const lo = s.toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(GFX_NAMED, lo)) return GFX_NAMED[lo] >>> 0;
+      }
+      throw new ShimuError('gfx: invalid color');
+    }
+    function gfxGetFb(fn, v) {
+      const m = reqT(fn, v, 'map');
+      const idv = m.v.get('id');
+      if (!idv || idv.t !== 'int' || !gfxFbs.has(Number(idv.v))) throw new ShimuError(fn + ': invalid framebuffer');
+      return gfxFbs.get(Number(idv.v));
+    }
+    function gfxBlend(dst, src) {
+      const sa = src & 0xFF;
+      if (sa === 255) return src >>> 0;
+      if (sa === 0) return dst >>> 0;
+      const ia = 255 - sa;
+      const rr = (((src >>> 24) * sa + (dst >>> 24) * ia) / 255) | 0;
+      const rg = ((((src >>> 16) & 255) * sa + ((dst >>> 16) & 255) * ia) / 255) | 0;
+      const rb = ((((src >>> 8) & 255) * sa + ((dst >>> 8) & 255) * ia) / 255) | 0;
+      const ra = Math.min(255, sa + (((dst & 255) * ia) / 255 | 0));
+      return (((rr << 24) | (rg << 16) | (rb << 8) | ra) >>> 0);
+    }
+    function gfxPut(fb, x, y, c) {
+      if (x < 0 || y < 0 || x >= fb.w || y >= fb.h) return;
+      const idx = y * fb.w + x;
+      fb.px[idx] = gfxBlend(fb.px[idx], c);
+    }
+    function gfxFillRect(fb, x, y, w, h, c) {
+      if (w <= 0 || h <= 0) return;
+      const x0 = Math.max(0, x), y0 = Math.max(0, y), x1 = Math.min(fb.w, x + w), y1 = Math.min(fb.h, y + h);
+      for (let ry = y0; ry < y1; ry++) {
+        const base = ry * fb.w;
+        if ((c & 255) === 255) for (let rx = x0; rx < x1; rx++) fb.px[base + rx] = c >>> 0;
+        else for (let rx = x0; rx < x1; rx++) fb.px[base + rx] = gfxBlend(fb.px[base + rx], c);
+      }
+    }
+    function gfxLine(fb, x0, y0, x1, y1, c, th) {
+      th = Math.max(1, th | 0);
+      const dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
+      const sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+      let err = dx - dy; const half = (th / 2) | 0;
+      for (;;) {
+        if (th === 1) gfxPut(fb, x0, y0, c); else gfxFillRect(fb, x0 - half, y0 - half, th, th, c);
+        if (x0 === x1 && y0 === y1) break;
+        const e2 = err * 2;
+        if (e2 > -dy) { err -= dy; x0 += sx; }
+        if (e2 < dx)  { err += dx; y0 += sy; }
+      }
+    }
+    defB('gfx/backends', '(gfx/backends) -> map', () => {
+      const hasDom = typeof document !== 'undefined';
+      return mkMap([
+        ['wayland', FALSE], ['x11', FALSE], ['cocoa', FALSE], ['win32', FALSE],
+        ['web', FALSE], ['tty', FALSE], ['browser', hasDom ? TRUE : FALSE],
+        ['headless', TRUE], ['default', mkStr(hasDom ? 'browser' : 'headless')]
+      ]);
+    });
+    defB('gfx/fb', '(gfx/fb w h [color]) -> fb', (xs) => {
+      const w = gi('gfx/fb', xs[0]), h = gi('gfx/fb', xs[1]);
+      if (w < 1 || h < 1 || w > 4096 || h > 4096) throw new ShimuError('gfx/fb: invalid dimensions');
+      const c = xs.length >= 3 ? gfxParseColor(xs[2]) : 0x000000FF;
+      const id = gfxNextFb++;
+      const px = new Uint32Array(w * h); px.fill(c >>> 0);
+      gfxFbs.set(id, { id, w, h, px });
+      return mkMap([['id', mkInt(id)], ['w', mkInt(w)], ['h', mkInt(h)]]);
+    });
+    defB('gfx/fb-free', '(gfx/fb-free fb) -> true', (xs) => {
+      const idv = reqT('gfx/fb-free', xs[0], 'map').v.get('id');
+      if (idv && idv.t === 'int') gfxFbs.delete(Number(idv.v));
+      return TRUE;
+    });
+    defB('gfx/clear', '(gfx/clear fb col) -> fb', (xs) => {
+      const fb = gfxGetFb('gfx/clear', xs[0]); fb.px.fill(gfxParseColor(xs[1]) >>> 0); return xs[0];
+    });
+    defB('gfx/pixel', '(gfx/pixel fb x y col) -> fb', (xs) => {
+      gfxPut(gfxGetFb('gfx/pixel', xs[0]), gi('gfx/pixel', xs[1]), gi('gfx/pixel', xs[2]), gfxParseColor(xs[3]));
+      return xs[0];
+    });
+    defB('gfx/get-pixel', '(gfx/get-pixel fb x y) -> int', (xs) => {
+      const fb = gfxGetFb('gfx/get-pixel', xs[0]);
+      const x = gi('gfx/get-pixel', xs[1]), y = gi('gfx/get-pixel', xs[2]);
+      return mkInt(x < 0 || y < 0 || x >= fb.w || y >= fb.h ? 0 : (fb.px[y * fb.w + x] >>> 0));
+    });
+    defB('gfx/rect', '(gfx/rect fb x y w h col [fill?]) -> fb', (xs) => {
+      const fb = gfxGetFb('gfx/rect', xs[0]);
+      const x = gi('gfx/rect', xs[1]), y = gi('gfx/rect', xs[2]);
+      const w = gi('gfx/rect', xs[3]), h = gi('gfx/rect', xs[4]);
+      const c = gfxParseColor(xs[5]); const fill = xs.length >= 7 ? isTruthy(xs[6]) : true;
+      if (fill) gfxFillRect(fb, x, y, w, h, c);
+      else if (w > 0 && h > 0) {
+        gfxFillRect(fb, x, y, w, 1, c);
+        if (h > 1) gfxFillRect(fb, x, y + h - 1, w, 1, c);
+        if (h > 2) { gfxFillRect(fb, x, y + 1, 1, h - 2, c); if (w > 1) gfxFillRect(fb, x + w - 1, y + 1, 1, h - 2, c); }
+      }
+      return xs[0];
+    });
+    defB('gfx/line', '(gfx/line fb x0 y0 x1 y1 col [thick]) -> fb', (xs) => {
+      const fb = gfxGetFb('gfx/line', xs[0]);
+      gfxLine(fb, gi('gfx/line', xs[1]), gi('gfx/line', xs[2]),
+              gi('gfx/line', xs[3]), gi('gfx/line', xs[4]),
+              gfxParseColor(xs[5]), xs.length >= 7 ? gi('gfx/line', xs[6]) : 1);
+      return xs[0];
+    });
+    defB('gfx/circle', '(gfx/circle fb cx cy r col [fill?]) -> fb', (xs) => {
+      const fb = gfxGetFb('gfx/circle', xs[0]);
+      const cx = gi('gfx/circle', xs[1]), cy = gi('gfx/circle', xs[2]), r = gi('gfx/circle', xs[3]);
+      const c = gfxParseColor(xs[4]); const fill = xs.length >= 6 ? isTruthy(xs[5]) : true;
+      if (r === 0) gfxPut(fb, cx, cy, c);
+      else if (r > 0) {
+        if (fill) {
+          const r2 = r * r;
+          for (let dy = -r; dy <= r; dy++) {
+            let dx = 0; while ((dx + 1) * (dx + 1) + dy * dy <= r2) dx++;
+            gfxFillRect(fb, cx - dx, cy + dy, dx * 2 + 1, 1, c);
+          }
+        } else {
+          let x = r, y = 0, d = 1 - r;
+          while (x >= y) {
+            gfxPut(fb, cx + x, cy + y, c); gfxPut(fb, cx + y, cy + x, c);
+            gfxPut(fb, cx - y, cy + x, c); gfxPut(fb, cx - x, cy + y, c);
+            gfxPut(fb, cx - x, cy - y, c); gfxPut(fb, cx - y, cy - x, c);
+            gfxPut(fb, cx + y, cy - x, c); gfxPut(fb, cx + x, cy - y, c);
+            y++; if (d < 0) d += 2 * y + 1; else { x--; d += 2 * (y - x) + 1; }
+          }
+        }
+      }
+      return xs[0];
+    });
+    defB('gfx/ellipse', '(gfx/ellipse fb cx cy rx ry col [fill?]) -> fb', (xs) => {
+      const fb = gfxGetFb('gfx/ellipse', xs[0]);
+      const cx = gi('gfx/ellipse', xs[1]), cy = gi('gfx/ellipse', xs[2]);
+      const rx = gi('gfx/ellipse', xs[3]), ry = gi('gfx/ellipse', xs[4]);
+      const c = gfxParseColor(xs[5]); const fill = xs.length >= 7 ? isTruthy(xs[6]) : true;
+      if (rx === 0 && ry === 0) gfxPut(fb, cx, cy, c);
+      else if (rx === 0 && ry > 0) gfxFillRect(fb, cx, cy - ry, 1, ry * 2 + 1, c);
+      else if (ry === 0 && rx > 0) gfxFillRect(fb, cx - rx, cy, rx * 2 + 1, 1, c);
+      else if (rx > 0 && ry > 0) {
+        const rx2 = rx * rx, ry2 = ry * ry, lim = rx2 * ry2;
+        let pdx = -1;
+        for (let dy = -ry; dy <= ry; dy++) {
+          const ty = dy * dy * rx2; let dx = 0;
+          while ((dx + 1) * (dx + 1) * ry2 + ty <= lim) dx++;
+          if (fill || dy === -ry || dy === ry) gfxFillRect(fb, cx - dx, cy + dy, dx * 2 + 1, 1, c);
+          else {
+            const lo = Math.min(dx, pdx >= 0 ? pdx : dx), hi = Math.max(dx, pdx >= 0 ? pdx : dx);
+            gfxFillRect(fb, cx - hi, cy + dy, hi - lo + 1, 1, c);
+            gfxFillRect(fb, cx + lo, cy + dy, hi - lo + 1, 1, c);
+          }
+          pdx = dx;
+        }
+      }
+      return xs[0];
+    });
+    defB('gfx/poly', '(gfx/poly fb pts col [fill?]) -> fb', (xs) => {
+      const fb = gfxGetFb('gfx/poly', xs[0]);
+      const pts = reqT('gfx/poly', xs[1], 'list').v.map((p) => {
+        const pl = reqT('gfx/poly', p, 'list').v;
+        return [gi('gfx/poly', pl[0]), gi('gfx/poly', pl[1])];
+      });
+      const c = gfxParseColor(xs[2]); const fill = xs.length >= 4 ? isTruthy(xs[3]) : true;
+      const n = pts.length;
+      if (n < 2) return xs[0];
+      if (!fill || n < 3) {
+        for (let i = 0; i < n; i++) gfxLine(fb, pts[i][0], pts[i][1], pts[(i + 1) % n][0], pts[(i + 1) % n][1], c, 1);
+      } else {
+        let minY = pts[0][1], maxY = pts[0][1];
+        for (const p of pts) { if (p[1] < minY) minY = p[1]; if (p[1] > maxY) maxY = p[1]; }
+        minY = Math.max(0, minY); maxY = Math.min(fb.h - 1, maxY);
+        for (let y = minY; y <= maxY; y++) {
+          const nodes = [];
+          for (let i = 0, j = n - 1; i < n; j = i++) {
+            const yi = pts[i][1], yj = pts[j][1];
+            if ((yi < y && yj >= y) || (yj < y && yi >= y))
+              nodes.push(pts[i][0] + Math.trunc(((y - yi) * (pts[j][0] - pts[i][0])) / (yj - yi)));
+          }
+          nodes.sort((a, b) => a - b);
+          for (let i = 0; i + 1 < nodes.length; i += 2)
+            if (nodes[i + 1] >= nodes[i]) gfxFillRect(fb, nodes[i], y, nodes[i + 1] - nodes[i] + 1, 1, c);
+        }
+      }
+      return xs[0];
+    });
+    function gfxParseFont(fn, who) {
+      if (!fn || fn === '8x8') return 0;
+      if (fn === '5x7') return 1;
+      if (fn === 'sans') return 2;
+      if (fn === '8x16') return 3;
+      throw new ShimuError(`${who}: unknown font '${fn}' (expected 8x8, 5x7, sans, or 8x16)`);
+    }
+    function gfxF5Bounds(gi) {
+      let lo = 5, hi = -1; const g = GFX_FONT5[gi];
+      for (let r = 0; r < 8; r++) { const b = g[r]; if (!b) continue; for (let ci = 0; ci < 5; ci++) if ((b >> ci) & 1) { if (ci < lo) lo = ci; if (ci > hi) hi = ci; } }
+      return [lo, hi];
+    }
+    defB('gfx/text', '(gfx/text fb x y text col [scale [font]]) -> fb', (xs) => {
+      const fb = gfxGetFb('gfx/text', xs[0]);
+      const x = gi('gfx/text', xs[1]), y = gi('gfx/text', xs[2]);
+      const s = reqT('gfx/text', xs[3], 'str').v, c = gfxParseColor(xs[4]);
+      const sc = Math.max(1, Math.min(16, (xs.length >= 6 && xs[5].t !== 'nil') ? gi('gfx/text', xs[5]) : 1));
+      const fid = (xs.length >= 7 && xs[6].t !== 'nil') ? gfxParseFont(reqT('gfx/text', xs[6], 'str').v, 'gfx/text') : 0;
+      let cx = x, cy = y;
+      const lh = (fid === 3 ? 16 : (fid === 2 ? 9 : 8)) * sc;
+      const tabw = (fid === 1 ? 24 : (fid === 2 ? 16 : 32)) * sc;
+      for (let i = 0; i < s.length; i++) {
+        const ch = s.charCodeAt(i);
+        if (ch === 10) { cx = x; cy += lh; continue; }
+        if (ch === 13) continue;
+        if (ch === 9) { cx += tabw; continue; }
+        const gi2 = (ch >= 32 && ch <= 126 ? ch : 63) - 32;
+        if (fid === 0) {
+          const g = GFX_FONT[gi2];
+          for (let r = 0; r < 8; r++) {
+            const bits = g[r]; if (!bits) continue;
+            for (let ci = 0; ci < 8; ci++) if ((bits >> ci) & 1) { if (sc === 1) gfxPut(fb, cx + ci, cy + r, c); else gfxFillRect(fb, cx + ci * sc, cy + r * sc, sc, sc, c); }
+          }
+          cx += 8 * sc;
+        } else if (fid === 1) {
+          const g = GFX_FONT5[gi2];
+          for (let r = 0; r < 8; r++) {
+            const bits = g[r]; if (!bits) continue;
+            for (let ci = 0; ci < 5; ci++) if ((bits >> ci) & 1) { if (sc === 1) gfxPut(fb, cx + ci, cy + r, c); else gfxFillRect(fb, cx + ci * sc, cy + r * sc, sc, sc, c); }
+          }
+          cx += 6 * sc;
+        } else if (fid === 2) {
+          if (ch === 32) { cx += 3 * sc; continue; }
+          const [lo, hi] = gfxF5Bounds(gi2);
+          if (hi < lo) { cx += 3 * sc; continue; }
+          const g = GFX_FONT5[gi2];
+          for (let r = 0; r < 8; r++) {
+            const bits = g[r]; if (!bits) continue;
+            for (let ci = lo; ci <= hi; ci++) if ((bits >> ci) & 1) { const dx = ci - lo; if (sc === 1) gfxPut(fb, cx + dx, cy + r, c); else gfxFillRect(fb, cx + dx * sc, cy + r * sc, sc, sc, c); }
+          }
+          cx += (hi - lo + 2) * sc;
+        } else {
+          const g = GFX_FONT[gi2];
+          for (let r = 0; r < 8; r++) {
+            const bits = g[r]; if (!bits) continue;
+            const bn = r < 7 ? g[r + 1] : 0;
+            const py0 = cy + (1 + r * 2) * sc;
+            for (let ci = 0; ci < 8; ci++) if ((bits >> ci) & 1) {
+              const px0 = cx + ci * sc;
+              if (sc === 1) gfxPut(fb, px0, py0, c); else gfxFillRect(fb, px0, py0, sc, sc, c);
+              const lf = ci > 0 ? ((bits >> (ci - 1)) & 1) : 0, rt = ci < 7 ? ((bits >> (ci + 1)) & 1) : 0, bl = (bn >> ci) & 1;
+              if (bl || !(lf && rt)) { if (sc === 1) gfxPut(fb, px0, py0 + 1, c); else gfxFillRect(fb, px0, py0 + sc, sc, sc, c); }
+            }
+          }
+          cx += 8 * sc;
+        }
+      }
+      return xs[0];
+    });
+    defB('gfx/text-size', '(gfx/text-size text [scale [font]]) -> {w,h}', (xs) => {
+      const s = reqT('gfx/text-size', xs[0], 'str').v;
+      const sc = Math.max(1, Math.min(16, (xs.length >= 2 && xs[1].t !== 'nil') ? gi('gfx/text-size', xs[1]) : 1));
+      const fid = (xs.length >= 3 && xs[2].t !== 'nil') ? gfxParseFont(reqT('gfx/text-size', xs[2], 'str').v, 'gfx/text-size') : 0;
+      const lh = (fid === 3 ? 16 : (fid === 2 ? 9 : 8)) * sc;
+      const tabw = (fid === 1 ? 24 : (fid === 2 ? 16 : 32)) * sc;
+      let cx = 0, mx = 0, lines = 1;
+      for (let i = 0; i < s.length; i++) {
+        const ch = s.charCodeAt(i);
+        if (ch === 10) { if (cx > mx) mx = cx; cx = 0; lines++; continue; }
+        if (ch === 13) continue;
+        if (ch === 9) { cx += tabw; continue; }
+        const gi2 = (ch >= 32 && ch <= 126 ? ch : 63) - 32;
+        if (fid === 0 || fid === 3) cx += 8 * sc;
+        else if (fid === 1) cx += 6 * sc;
+        else if (ch === 32) cx += 3 * sc;
+        else { const [lo, hi] = gfxF5Bounds(gi2); cx += (hi < lo ? 3 : (hi - lo + 2)) * sc; }
+      }
+      if (cx > mx) mx = cx;
+      return mkMap([['w', mkInt(mx)], ['h', mkInt(lines * lh)]]);
+    });
+    defB('gfx/blit', '(gfx/blit dst src dx dy [opts]) -> dst', (xs) => {
+      const dst = gfxGetFb('gfx/blit', xs[0]), src = gfxGetFb('gfx/blit', xs[1]);
+      let dx = gi('gfx/blit', xs[2]), dy = gi('gfx/blit', xs[3]);
+      let sx = 0, sy = 0, sw = src.w, sh = src.h, sc = 1;
+      if (xs.length >= 5 && xs[4].t === 'map') {
+        const o = xs[4].v;
+        if (o.has('sx')) sx = Number(o.get('sx').v); if (o.has('sy')) sy = Number(o.get('sy').v);
+        if (o.has('sw')) sw = Number(o.get('sw').v); if (o.has('sh')) sh = Number(o.get('sh').v);
+        if (o.has('scale')) sc = Math.max(1, Math.min(32, Number(o.get('scale').v)));
+      }
+      if (sx < 0) { sw += sx; dx -= sx * sc; sx = 0; }
+      if (sy < 0) { sh += sy; dy -= sy * sc; sy = 0; }
+      sw = Math.min(sw, src.w - sx); sh = Math.min(sh, src.h - sy);
+      for (let y = 0; y < sh; y++) {
+        for (let x = 0; x < sw; x++) {
+          const c = src.px[(sy + y) * src.w + sx + x];
+          if ((c & 255) === 0) continue;
+          if (sc === 1) gfxPut(dst, dx + x, dy + y, c);
+          else gfxFillRect(dst, dx + x * sc, dy + y * sc, sc, sc, c);
+        }
+      }
+      return xs[0];
+    });
+    defB('gfx/blit-indexed', '(gfx/blit-indexed fb pixels-or-path [palette]) -> fb', (xs) => {
+      if (xs.length < 2 || xs.length > 3) throw new ShimuError('gfx/blit-indexed: expected 2..3 args, got ' + xs.length);
+      const fb = gfxGetFb('gfx/blit-indexed', xs[0]);
+      const npix = fb.w * fb.h;
+      const inlinePal = xs.length < 3 || xs[2].t === 'nil';
+      let pixBytes = null, pixl = null, plen = 0;
+      if (xs[1].t === 'str') {
+        const p = xs[1].v;
+        reqCap('fs-read', 'gfx/blit-indexed', p);
+        const raw = p ? (vfs.has(p) ? vfs.get(p) : vfs.get(pathNorm(p))) : undefined;
+        if (raw === undefined) throw new ShimuError(`gfx/blit-indexed: cannot read '${p}'`);
+        pixBytes = raw instanceof Uint8Array ? raw : strToBytes(String(raw));
+        plen = pixBytes.length;
+      } else if (xs[1].t === 'list') {
+        pixl = xs[1].v;
+        plen = pixl.length;
+      } else {
+        throw new ShimuError('gfx/blit-indexed: expected byte list or file path str');
+      }
+      const pal = new Uint32Array(256);
+      if (inlinePal) {
+        if (plen < npix + 768) throw new ShimuError('gfx/blit-indexed: expected pixels+768-byte RGB palette when palette is nil');
+        if (pixBytes) {
+          for (let i = 0; i < 256; i++) {
+            const r = pixBytes[npix + i * 3], g = pixBytes[npix + i * 3 + 1], b = pixBytes[npix + i * 3 + 2];
+            pal[i] = (((r << 24) | (g << 16) | (b << 8) | 255) >>> 0);
+          }
+        } else {
+          for (let i = 0; i < 256; i++) {
+            const vr = pixl[npix + i * 3], vg = pixl[npix + i * 3 + 1], vb = pixl[npix + i * 3 + 2];
+            const r = vr.t === 'int' ? (Number(vr.v) & 255) : 0;
+            const g = vg.t === 'int' ? (Number(vg.v) & 255) : 0;
+            const b = vb.t === 'int' ? (Number(vb.v) & 255) : 0;
+            pal[i] = (((r << 24) | (g << 16) | (b << 8) | 255) >>> 0);
+          }
+        }
+      } else {
+        const pl = reqT('gfx/blit-indexed', xs[2], 'list').v;
+        if (pl.length === 768) {
+          for (let i = 0; i < 256; i++) {
+            const vr = pl[i * 3], vg = pl[i * 3 + 1], vb = pl[i * 3 + 2];
+            const r = vr.t === 'int' ? (Number(vr.v) & 255) : 0;
+            const g = vg.t === 'int' ? (Number(vg.v) & 255) : 0;
+            const b = vb.t === 'int' ? (Number(vb.v) & 255) : 0;
+            pal[i] = (((r << 24) | (g << 16) | (b << 8) | 255) >>> 0);
+          }
+        } else {
+          const lim = Math.min(256, pl.length);
+          for (let i = 0; i < lim; i++) pal[i] = gfxParseColor(pl[i]);
+        }
+      }
+      const lim = Math.min(npix, plen);
+      if (pixBytes) {
+        for (let i = 0; i < lim; i++) fb.px[i] = pal[pixBytes[i]];
+      } else {
+        for (let i = 0; i < lim; i++) fb.px[i] = pal[pixl[i].t === 'int' ? (Number(pixl[i].v) & 255) : 0];
+      }
+      return xs[0];
+    });
+    defB('gfx/blit-rgb', '(gfx/blit-rgb fb bytes-or-path) -> fb', (xs) => {
+      if (xs.length !== 2) throw new ShimuError('gfx/blit-rgb: expected 2 args, got ' + xs.length);
+      const fb = gfxGetFb('gfx/blit-rgb', xs[0]);
+      const npix = fb.w * fb.h;
+      if (xs[1].t === 'list') {
+        const bl = xs[1].v, lim = Math.min(npix, (bl.length / 3) | 0);
+        for (let i = 0; i < lim; i++) {
+          const r = gi('gfx/blit-rgb', bl[i * 3]) & 255, g = gi('gfx/blit-rgb', bl[i * 3 + 1]) & 255, b = gi('gfx/blit-rgb', bl[i * 3 + 2]) & 255;
+          fb.px[i] = (((r << 24) | (g << 16) | (b << 8) | 255) >>> 0);
+        }
+        return xs[0];
+      }
+      if (xs[1].t === 'str') {
+        const p = xs[1].v;
+        reqCap('fs-read', 'gfx/blit-rgb', p);
+        const raw = p ? (vfs.has(p) ? vfs.get(p) : vfs.get(pathNorm(p))) : undefined;
+        if (raw === undefined) throw new ShimuError(`gfx/blit-rgb: cannot read '${p}'`);
+        const bytes = raw instanceof Uint8Array ? raw : strToBytes(String(raw));
+        const lim = Math.min(npix, (bytes.length / 3) | 0);
+        for (let i = 0; i < lim; i++) {
+          fb.px[i] = (((bytes[i * 3] << 24) | (bytes[i * 3 + 1] << 16) | (bytes[i * 3 + 2] << 8) | 255) >>> 0);
+        }
+        return xs[0];
+      }
+      throw new ShimuError('gfx/blit-rgb: expected RGB byte-list or file path string');
+    });
+    defB('gfx/to-bmp', '(gfx/to-bmp fb) -> bytes', (xs) => {
+      const fb = gfxGetFb('gfx/to-bmp', xs[0]);
+      const rb = fb.w * 3, pad = (4 - (rb & 3)) & 3, st = rb + pad, isz = st * fb.h, tot = 54 + isz;
+      const b = new Uint8Array(tot);
+      const dv = new DataView(b.buffer);
+      b[0] = 66; b[1] = 77; dv.setUint32(2, tot, true); dv.setUint32(10, 54, true);
+      dv.setUint32(14, 40, true); dv.setUint32(18, fb.w, true); dv.setUint32(22, fb.h, true);
+      dv.setUint16(26, 1, true); dv.setUint16(28, 24, true); dv.setUint32(34, isz, true);
+      for (let y = 0; y < fb.h; y++) {
+        const srcOff = (fb.h - 1 - y) * fb.w, dstOff = 54 + y * st;
+        for (let x = 0; x < fb.w; x++) {
+          const c = fb.px[srcOff + x];
+          b[dstOff + x * 3] = (c >>> 8) & 255; b[dstOff + x * 3 + 1] = (c >>> 16) & 255; b[dstOff + x * 3 + 2] = (c >>> 24) & 255;
+        }
+      }
+      return mkList(Array.from(b, (v) => mkInt(v)));
+    });
+    defB('gfx/to-ppm', '(gfx/to-ppm fb) -> bytes', (xs) => {
+      const fb = gfxGetFb('gfx/to-ppm', xs[0]);
+      const hdr = strToBytes('P6\n' + fb.w + ' ' + fb.h + '\n255\n');
+      const out = [];
+      for (let i = 0; i < hdr.length; i++) out.push(mkInt(hdr[i]));
+      for (let i = 0; i < fb.px.length; i++) {
+        const c = fb.px[i];
+        out.push(mkInt((c >>> 24) & 255), mkInt((c >>> 16) & 255), mkInt((c >>> 8) & 255));
+      }
+      return mkList(out);
+    });
+    defB('gfx/to-ansi', '(gfx/to-ansi fb [opts]) -> str', (xs) => {
+      const fb = gfxGetFb('gfx/to-ansi', xs[0]);
+      let mw = 0, mh = 0;
+      if (xs.length >= 2 && xs[1].t === 'map') {
+        if (xs[1].v.has('max_w')) mw = Number(xs[1].v.get('max_w').v);
+        if (xs[1].v.has('max_h')) mh = Number(xs[1].v.get('max_h').v);
+      }
+      let tw = mw > 0 ? Math.min(fb.w, mw) : fb.w, th = mh > 0 ? Math.min(fb.h, mh * 2) : fb.h;
+      tw = Math.max(1, tw); th = Math.max(1, th);
+      let out = '';
+      for (let y = 0; y < th; y += 2) {
+        const sy0 = Math.min(fb.h - 1, Math.trunc((y * fb.h) / th));
+        const sy1 = y + 1 < th ? Math.min(fb.h - 1, Math.trunc(((y + 1) * fb.h) / th)) : -1;
+        let lt = -1, lb = -1;
+        for (let x = 0; x < tw; x++) {
+          const sx = Math.min(fb.w - 1, Math.trunc((x * fb.w) / tw));
+          const ct = (fb.px[sy0 * fb.w + sx] >>> 8) >>> 0;
+          const cb = sy1 >= 0 ? ((fb.px[sy1 * fb.w + sx] >>> 8) >>> 0) : -2;
+          if (ct !== lt || cb !== lb) {
+            out += sy1 >= 0
+              ? `\x1b[38;2;${(ct >>> 16) & 255};${(ct >>> 8) & 255};${ct & 255};48;2;${(cb >>> 16) & 255};${(cb >>> 8) & 255};${cb & 255}m`
+              : `\x1b[38;2;${(ct >>> 16) & 255};${(ct >>> 8) & 255};${ct & 255};49m`;
+            lt = ct; lb = cb;
+          }
+          out += '\u2580';
+        }
+        out += '\x1b[0m';
+        if (y + 2 < th) out += '\n';
+      }
+      return mkStr(out);
+    });
+    defB('gfx/open', '(gfx/open w h [opts]) -> win', (xs) => {
+      const w = gi('gfx/open', xs[0]), h = gi('gfx/open', xs[1]);
+      const o = xs.length >= 3 && xs[2].t === 'map' ? xs[2].v : new Map();
+      const title = o.has('title') ? o.get('title').v : 'shimu';
+      const sc = o.has('scale') ? Math.max(1, Math.min(8, gi('gfx/open', o.get('scale')))) : 1;
+      const hasDom = typeof document !== 'undefined' && opts.canvasContainer;
+      const reqBk = o.has('backend') ? o.get('backend').v : 'auto';
+      const bk = reqBk === 'auto' ? (hasDom ? 'browser' : 'headless') : reqBk;
+      const id = gfxNextWin++;
+      const win = { id, bk, w, h, scale: sc, title, evq: [], canvas: null, ctx: null, btns: 0, open: true };
+      if (bk === 'browser' && hasDom) {
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h; c.tabIndex = 0;
+        c.style.cssText = 'image-rendering:pixelated;border:2px outset #fff;background:#111;display:block;max-width:100%;width:' + (w * sc) + 'px;height:' + (h * sc) + 'px';
+        const pos = (e) => { const r = c.getBoundingClientRect(); return [Math.floor((e.clientX - r.left) * c.width / r.width), Math.floor((e.clientY - r.top) * c.height / r.height)]; };
+        c.addEventListener('mousedown', (e) => { c.focus(); const [px, py] = pos(e); const b = e.button === 0 ? 1 : e.button === 1 ? 2 : 3; win.btns |= (1 << (b - 1)); win.evq.push(mkMap([['type', mkStr('mouse')], ['action', mkStr('down')], ['button', mkInt(b)], ['buttons', mkInt(win.btns)], ['x', mkInt(px)], ['y', mkInt(py)], ['ctrl', e.ctrlKey ? TRUE : FALSE], ['alt', e.altKey ? TRUE : FALSE], ['shift', e.shiftKey ? TRUE : FALSE]])); });
+        c.addEventListener('mouseup', (e) => { const [px, py] = pos(e); const b = e.button === 0 ? 1 : e.button === 1 ? 2 : 3; win.btns &= ~(1 << (b - 1)); win.evq.push(mkMap([['type', mkStr('mouse')], ['action', mkStr('up')], ['button', mkInt(b)], ['buttons', mkInt(win.btns)], ['x', mkInt(px)], ['y', mkInt(py)], ['ctrl', e.ctrlKey ? TRUE : FALSE], ['alt', e.altKey ? TRUE : FALSE], ['shift', e.shiftKey ? TRUE : FALSE]])); });
+        c.addEventListener('mousemove', (e) => { const [px, py] = pos(e); win.evq.push(mkMap([['type', mkStr('mouse')], ['action', mkStr(win.btns ? 'drag' : 'move')], ['button', mkInt(0)], ['buttons', mkInt(win.btns)], ['x', mkInt(px)], ['y', mkInt(py)], ['ctrl', e.ctrlKey ? TRUE : FALSE], ['alt', e.altKey ? TRUE : FALSE], ['shift', e.shiftKey ? TRUE : FALSE]])); });
+        const pushKey = (act, e) => {
+          const k = e.key === ' ' ? 'space' : e.key === 'Escape' ? 'esc' : e.key === 'ArrowLeft' ? 'left' : e.key === 'ArrowRight' ? 'right' : e.key === 'ArrowUp' ? 'up' : e.key === 'ArrowDown' ? 'down' : e.key;
+          win.evq.push(mkMap([['type', mkStr('key')], ['action', mkStr(act)], ['key', mkStr(k)], ['code', mkInt(k.length === 1 ? k.charCodeAt(0) : 0)], ['ctrl', e.ctrlKey ? TRUE : FALSE], ['alt', e.altKey ? TRUE : FALSE], ['shift', e.shiftKey ? TRUE : FALSE]]));
+        };
+        c.addEventListener('keydown', (e) => { pushKey('down', e); });
+        c.addEventListener('keyup', (e) => { pushKey('up', e); });
+        opts.canvasContainer.appendChild(c);
+        win.canvas = c; win.ctx = c.getContext('2d');
+        if (opts.onCanvasPresent) opts.onCanvasPresent();
+      }
+      gfxWins.set(id, win);
+      return mkMap([['id', mkInt(id)], ['backend', mkStr(bk)], ['w', mkInt(w)], ['h', mkInt(h)], ['scale', mkInt(sc)], ['title', mkStr(title)]]);
+    });
+    defB('gfx/present', '(gfx/present win fb) -> true', (xs) => {
+      const idv = reqT('gfx/present', xs[0], 'map').v.get('id');
+      const win = idv && gfxWins.get(Number(idv.v));
+      if (!win) throw new ShimuError('gfx/present: invalid window');
+      const fb = gfxGetFb('gfx/present', xs[1]);
+      if (win.ctx) {
+        if (win.canvas.width !== fb.w) win.canvas.width = fb.w;
+        if (win.canvas.height !== fb.h) win.canvas.height = fb.h;
+        const img = win.ctx.createImageData(fb.w, fb.h);
+        const d = img.data;
+        for (let i = 0; i < fb.px.length; i++) {
+          const c = fb.px[i];
+          d[i * 4] = (c >>> 24) & 255; d[i * 4 + 1] = (c >>> 16) & 255; d[i * 4 + 2] = (c >>> 8) & 255; d[i * 4 + 3] = 255;
+        }
+        win.ctx.putImageData(img, 0, 0);
+        if (opts.onCanvasPresent) opts.onCanvasPresent();
+      }
+      return TRUE;
+    });
+    defB('gfx/push-event', '(gfx/push-event win ev) -> true', (xs) => {
+      const idv = reqT('gfx/push-event', xs[0], 'map').v.get('id');
+      const win = idv && gfxWins.get(Number(idv.v));
+      if (!win) throw new ShimuError('gfx/push-event: invalid window');
+      win.evq.push(reqT('gfx/push-event', xs[1], 'map'));
+      return TRUE;
+    });
+    defB('gfx/poll-event', '(gfx/poll-event win [ms]) -> ev|nil', (xs) => {
+      const idv = reqT('gfx/poll-event', xs[0], 'map').v.get('id');
+      const win = idv && gfxWins.get(Number(idv.v));
+      if (!win) throw new ShimuError('gfx/poll-event: invalid window');
+      return win.evq.length ? win.evq.shift() : NIL;
+    });
+    defB('gfx/set-title', '(gfx/set-title win title) -> true', (xs) => {
+      const idv = reqT('gfx/set-title', xs[0], 'map').v.get('id');
+      const win = idv && gfxWins.get(Number(idv.v));
+      if (!win) throw new ShimuError('gfx/set-title: invalid window');
+      win.title = reqT('gfx/set-title', xs[1], 'str').v;
+      return TRUE;
+    });
+    defB('gfx/close', '(gfx/close win) -> true', (xs) => {
+      const idv = reqT('gfx/close', xs[0], 'map').v.get('id');
+      if (idv && gfxWins.has(Number(idv.v))) { gfxWins.get(Number(idv.v)).open = false; gfxWins.delete(Number(idv.v)); }
+      return TRUE;
+    });
+    defB('gfx/loop', '(gfx/loop win fps step-fn) -> int', (xs, env) => {
+      const idv = reqT('gfx/loop', xs[0], 'map').v.get('id');
+      const win = idv && gfxWins.get(Number(idv.v));
+      if (!win) throw new ShimuError('gfx/loop: invalid window');
+      const fps = gi('gfx/loop', xs[1]);
+      if (fps < 1 || fps > 240) throw new ShimuError('gfx/loop: fps must be 1..240');
+      const fn = xs[2];
+      if (fn.t !== 'fn' && fn.t !== 'builtin') throw new ShimuError('gfx/loop: expected callable step function');
+      if (win.bk === 'browser' && typeof requestAnimationFrame === 'function') {
+        const minDt = 1000 / fps;
+        let frame = 0, lastT = 0;
+        const state = { cancelled: false, rafId: 0 };
+        activeRafs.add(state);
+        const tick = (now) => {
+          if (state.cancelled || !win.open) { activeRafs.delete(state); return; }
+          if (!lastT || now - lastT >= minDt - 1) {
+            lastT = now;
+            try {
+              const rv = callFn(fn, [mkInt(frame++)], env);
+              if (rv.t === 'nil' || (rv.t === 'bool' && !rv.v) || !win.open) { activeRafs.delete(state); return; }
+            } catch (err) { activeRafs.delete(state); if (opts.onAsyncError) opts.onAsyncError(err); return; }
+          }
+          state.rafId = requestAnimationFrame(tick);
+        };
+        state.rafId = requestAnimationFrame(tick);
+        return mkInt(0);
+      }
+      let frame = 0;
+      while (win.open) {
+        const rv = callFn(fn, [mkInt(frame++)], env);
+        if (rv.t === 'nil' || (rv.t === 'bool' && !rv.v) || !win.open) break;
+      }
+      return mkInt(frame);
+    });
+
+    // ---- Evaluator ----------------------------------------------------------
+    class CtrlSignal {
+      constructor(kind, val) { this.kind = kind; this.val = val; }
+    }
+    function strayCtrlErr(sig) {
+      if (sig.kind === 'break') return new ShimuError('break: not inside loop');
+      if (sig.kind === 'continue') return new ShimuError('continue: not inside loop');
+      if (sig.kind === 'return') return new ShimuError('return: not inside function');
+      return new ShimuError('recur: not inside loop');
+    }
+    function callFn(fn, evalArgs, env) {
+      if (fn.t === 'builtin') return fn.fn(evalArgs, env);
+      if (fn.t === 'fn') {
+        const frame = makeEnv(fn.env);
+        let pi = 0, ai = 0;
+        while (pi < fn.params.length) {
+          const pname = fn.params[pi++];
+          if (pname === '&') {
+            if (pi >= fn.params.length) throw new ShimuError('fn: missing rest param after &');
+            frame.map.set(fn.params[pi++], mkList(evalArgs.slice(ai)));
+            ai = evalArgs.length;
+            break;
+          }
+          frame.map.set(pname, ai < evalArgs.length ? evalArgs[ai++] : NIL);
+        }
+        let res = NIL;
+        try {
+          for (const form of fn.body) res = evalNode(form, frame);
+        } catch (err) {
+          if (err instanceof CtrlSignal) {
+            if (err.kind === 'return') return err.val;
+            throw strayCtrlErr(err);
+          }
+          throw err;
+        }
+        return res;
+      }
+      throw new ShimuError('not callable: ' + valToStr(fn, true));
+    }
+
+    function evalQuasiquote(node, env) {
+      if (node.t !== 'list') return node;
+      if (node.v.length === 2 && node.v[0].t === 'sym' && node.v[0].v === 'unquote') {
+        return evalNode(node.v[1], env);
+      }
+      const out = [];
+      for (const el of node.v) {
+        if (el.t === 'list' && el.v.length === 2 && el.v[0].t === 'sym' && el.v[0].v === 'unquote-splicing') {
+          const spliced = reqT('unquote-splicing', evalNode(el.v[1], env), 'list').v;
+          out.push(...spliced);
+        } else {
+          out.push(evalQuasiquote(el, env));
+        }
+      }
+      return mkList(out);
+    }
+
+    let evalDepth = 0;
+    function evalNode(node, env) {
+      if (++evalDepth > 1024) { evalDepth--; throw new ShimuError('recursion limit exceeded'); }
+      try {
+        if (node.t === 'sym') {
+          const v = envGet(env, node.v);
+          if (v === null) {
+            const hints = suggestSymbol(env, node.v);
+            throw new ShimuError('unbound symbol: ' + node.v + (hints.length ? ' (did you mean: ' + hints.join(', ') + '?)' : ''));
+          }
+          return v;
+        }
+        if (node.t !== 'list' || node.v.length === 0) return node;
+        const head = node.v[0];
+        const rest = node.v.slice(1);
+        if (head.t === 'sym') {
+          switch (head.v) {
+            case 'quote': return rest[0] || NIL;
+            case 'quasiquote': return evalQuasiquote(rest[0] || NIL, env);
+            case 'def': {
+              const name = reqT('def', rest[0], 'sym').v;
+              const val = evalNode(rest[1] || NIL, env);
+              env.map.set(name, val);
+              return val;
+            }
+            case 'set!': {
+              const name = reqT('set!', rest[0], 'sym').v;
+              const val = evalNode(rest[1] || NIL, env);
+              if (!envSet(env, name, val)) throw new ShimuError('set!: unbound symbol: ' + name);
+              return val;
+            }
+            case 'fn': {
+              const params = reqT('fn', rest[0], 'list').v.map((p) => reqT('fn param', p, 'sym').v);
+              return { t: 'fn', name: 'anon', params, body: rest.slice(1), env };
+            }
+            case 'defn': {
+              const name = reqT('defn', rest[0], 'sym').v;
+              const params = reqT('defn', rest[1], 'list').v.map((p) => reqT('defn param', p, 'sym').v);
+              const fn = { t: 'fn', name, params, body: rest.slice(2), env };
+              env.map.set(name, fn);
+              return fn;
+            }
+            case 'defmacro': {
+              const name = reqT('defmacro', rest[0], 'sym').v;
+              const params = reqT('defmacro', rest[1], 'list').v.map((p) => reqT('defmacro param', p, 'sym').v);
+              const m = { t: 'macro', name, params, body: rest.slice(2), env };
+              env.map.set(name, m);
+              return m;
+            }
+            case 'let': {
+              const binds = reqT('let', rest[0], 'list').v;
+              const frame = makeEnv(env);
+              for (const pair of binds) {
+                const pv = reqT('let binding', pair, 'list').v;
+                frame.map.set(reqT('let var', pv[0], 'sym').v, evalNode(pv[1] || NIL, frame));
+              }
+              let res = NIL;
+              for (let k = 1; k < rest.length; k++) res = evalNode(rest[k], frame);
+              return res;
+            }
+            case 'if':
+              return isTruthy(evalNode(rest[0], env)) ? evalNode(rest[1] || NIL, env) : (rest[2] ? evalNode(rest[2], env) : NIL);
+            case 'when': {
+              if (!isTruthy(evalNode(rest[0], env))) return NIL;
+              let res = NIL;
+              for (let k = 1; k < rest.length; k++) res = evalNode(rest[k], env);
+              return res;
+            }
+            case 'unless': {
+              if (isTruthy(evalNode(rest[0], env))) return NIL;
+              let res = NIL;
+              for (let k = 1; k < rest.length; k++) res = evalNode(rest[k], env);
+              return res;
+            }
+            case 'cond': {
+              for (const clause of rest) {
+                const cv = reqT('cond clause', clause, 'list').v;
+                if ((cv[0].t === 'sym' && cv[0].v === 'else') || isTruthy(evalNode(cv[0], env))) {
+                  let res = NIL;
+                  for (let k = 1; k < cv.length; k++) res = evalNode(cv[k], env);
+                  return res;
+                }
+              }
+              return NIL;
+            }
+            case 'do': {
+              let res = NIL;
+              for (const f of rest) res = evalNode(f, env);
+              return res;
+            }
+            case 'and': {
+              let res = TRUE;
+              for (const f of rest) { res = evalNode(f, env); if (!isTruthy(res)) return res; }
+              return res;
+            }
+            case 'or': {
+              let res = FALSE;
+              for (const f of rest) { res = evalNode(f, env); if (isTruthy(res)) return res; }
+              return res;
+            }
+            case 'defined?': {
+              if (rest.length !== 1 || rest[0].t !== 'sym') throw new ShimuError('defined?: expected (defined? sym)');
+              return mkBool(envGet(env, rest[0].v) !== null);
+            }
+            case 'break': {
+              if (rest.length > 1) throw new ShimuError('break: expected (break [val])');
+              throw new CtrlSignal('break', rest.length === 1 ? evalNode(rest[0], env) : NIL);
+            }
+            case 'continue': {
+              if (rest.length !== 0) throw new ShimuError('continue: expected (continue)');
+              throw new CtrlSignal('continue', NIL);
+            }
+            case 'return': {
+              if (rest.length > 1) throw new ShimuError('return: expected (return [val])');
+              throw new CtrlSignal('return', rest.length === 1 ? evalNode(rest[0], env) : NIL);
+            }
+            case 'recur': {
+              const vals = rest.map((a) => evalNode(a, env));
+              throw new CtrlSignal('recur', vals);
+            }
+            case 'while': {
+              let res = NIL;
+              while (true) {
+                let cond;
+                try {
+                  cond = evalNode(rest[0], env);
+                } catch (err) {
+                  if (err instanceof CtrlSignal) {
+                    if (err.kind === 'break') return err.val;
+                    if (err.kind === 'continue') continue;
+                  }
+                  throw err;
+                }
+                if (!isTruthy(cond)) break;
+                let cont = false;
+                try {
+                  for (let k = 1; k < rest.length; k++) res = evalNode(rest[k], env);
+                } catch (err) {
+                  if (err instanceof CtrlSignal) {
+                    if (err.kind === 'break') return err.val;
+                    if (err.kind === 'continue') { cont = true; }
+                    else throw err;
+                  } else throw err;
+                }
+                if (cont) continue;
+              }
+              return res;
+            }
+            case 'for': {
+              if (rest.length < 1 || rest[0].t !== 'list' || rest[0].v.length !== 2 || rest[0].v[0].t !== 'sym')
+                throw new ShimuError('for: expected (for (sym seq) body...)');
+              const sym = rest[0].v[0].v;
+              const seq = reqT('for', evalNode(rest[0].v[1], env), 'list').v;
+              let res = NIL;
+              for (const el of seq) {
+                const frame = makeEnv(env);
+                frame.map.set(sym, el);
+                try {
+                  for (let k = 1; k < rest.length; k++) res = evalNode(rest[k], frame);
+                } catch (err) {
+                  if (err instanceof CtrlSignal) {
+                    if (err.kind === 'break') return err.val;
+                    if (err.kind === 'continue') continue;
+                  }
+                  throw err;
+                }
+              }
+              return res;
+            }
+            case 'loop': {
+              if (rest.length < 1 || rest[0].t !== 'list') throw new ShimuError('loop: expected (loop ((k v) ...) body...)');
+              const binds = rest[0].v;
+              const names = [];
+              let frame = makeEnv(env);
+              for (const pair of binds) {
+                const pv = reqT('loop', pair, 'list').v;
+                if (pv.length !== 2 || pv[0].t !== 'sym') throw new ShimuError('loop: binding must be (sym expr)');
+                names.push(pv[0].v);
+                frame.map.set(pv[0].v, evalNode(pv[1], frame));
+              }
+              while (true) {
+                let res = NIL;
+                let didRecur = false;
+                try {
+                  for (let k = 1; k < rest.length; k++) res = evalNode(rest[k], frame);
+                } catch (err) {
+                  if (err instanceof CtrlSignal) {
+                    if (err.kind === 'recur') {
+                      if (err.val.length !== names.length)
+                        throw new ShimuError('recur: arity mismatch (expected ' + names.length + ' args, got ' + err.val.length + ')');
+                      const nframe = makeEnv(env);
+                      for (let i = 0; i < names.length; i++) nframe.map.set(names[i], err.val[i]);
+                      frame = nframe;
+                      didRecur = true;
+                    } else if (err.kind === 'break') {
+                      return err.val;
+                    } else {
+                      throw err;
+                    }
+                  } else throw err;
+                }
+                if (!didRecur) return res;
+              }
+            }
+            case 'try': {
+              let cform = null, fform = null;
+              if (rest.length === 2 && rest[1].t === 'list' && rest[1].v.length >= 1 && rest[1].v[0].t === 'sym') {
+                if (rest[1].v[0].v === 'catch') cform = rest[1];
+                else if (rest[1].v[0].v === 'finally') fform = rest[1];
+              } else if (rest.length === 3 && rest[1].t === 'list' && rest[1].v.length >= 1 && rest[1].v[0].t === 'sym' &&
+                         rest[2].t === 'list' && rest[2].v.length >= 1 && rest[2].v[0].t === 'sym' &&
+                         rest[1].v[0].v === 'catch' && rest[2].v[0].v === 'finally') {
+                cform = rest[1]; fform = rest[2];
+              }
+              if ((!cform && !fform) || (cform && (cform.v.length < 3 || cform.v[1].t !== 'sym')) || (fform && fform.v.length < 2)) {
+                throw new ShimuError('try: expected (try expr [(catch sym handler...)] [(finally cleanup...)])');
+              }
+              try {
+                try {
+                  return evalNode(rest[0], env);
+                } catch (err) {
+                  if (err instanceof CtrlSignal || !cform) throw err;
+                  const cframe = makeEnv(env);
+                  cframe.map.set(cform.v[1].v, mkStr(err.message || String(err)));
+                  let res = NIL;
+                  for (let k = 2; k < cform.v.length; k++) res = evalNode(cform.v[k], cframe);
+                  return res;
+                }
+              } finally {
+                if (fform) {
+                  for (let k = 1; k < fform.v.length; k++) evalNode(fform.v[k], env);
+                }
+              }
+            }
+            case '->': {
+              let acc = evalNode(rest[0], env);
+              for (let k = 1; k < rest.length; k++) {
+                const step = rest[k];
+                const form = step.t === 'list' ? mkList([step.v[0], mkList([mkSym('quote'), acc]), ...step.v.slice(1)])
+                                               : mkList([step, mkList([mkSym('quote'), acc])]);
+                acc = evalNode(form, env);
+              }
+              return acc;
+            }
+            case '->>': {
+              let acc = evalNode(rest[0], env);
+              for (let k = 1; k < rest.length; k++) {
+                const step = rest[k];
+                const form = step.t === 'list' ? mkList([...step.v, mkList([mkSym('quote'), acc])])
+                                               : mkList([step, mkList([mkSym('quote'), acc])]);
+                acc = evalNode(form, env);
+              }
+              return acc;
+            }
+          }
+        }
+        const callee = evalNode(head, env);
+        if (callee.t === 'macro') {
+          const expanded = callFn({ t: 'fn', name: callee.name, params: callee.params, body: callee.body, env: callee.env }, rest, env);
+          return evalNode(expanded, env);
+        }
+        const evalArgs = rest.map((a) => evalNode(a, env));
+        return callFn(callee, evalArgs, env);
+      } finally {
+        evalDepth--;
+      }
+    }
+
+    const userEnv = makeEnv(rootEnv);
+
+    function run(code, isMd) {
+      const blocks = isMd ? extractMarkdownBlocks(code) : [code];
+      let last = NIL;
+      for (const blk of blocks) {
+        const forms = parseProgram(blk);
+        try {
+          for (const f of forms) last = evalNode(f, userEnv);
+        } catch (err) {
+          if (err instanceof CtrlSignal) throw strayCtrlErr(err);
+          throw err;
+        }
+      }
+      return last;
+    }
+
+    function stop() {
+      for (const st of activeRafs) { st.cancelled = true; if (typeof cancelAnimationFrame === 'function' && st.rafId) cancelAnimationFrame(st.rafId); }
+      activeRafs.clear();
+      for (const w of gfxWins.values()) w.open = false;
+      for (const st of audStreams.values()) { if (st.ctx && st.ctx.close) { try { st.ctx.close(); } catch (_) {} } }
+      audStreams.clear();
+    }
+
+    return {
+      run,
+      stop,
+      evalNode: (n) => evalNode(n, userEnv),
+      parse: parseProgram,
+      valToStr,
+      valToJson,
+      stdout,
+      stderr,
+      htmlOutputs,
+      vfs,
+      trace,
+      sigs
+    };
+  }
+
+  root.Shimu = { createVM, parseProgram, extractMarkdownBlocks, valToStr, valToJson, strToBytes, bytesToStr };
+  if (typeof module !== 'undefined' && module.exports) module.exports = root.Shimu;
+})(typeof globalThis !== 'undefined' ? globalThis : window);

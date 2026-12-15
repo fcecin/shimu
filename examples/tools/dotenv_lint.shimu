@@ -1,0 +1,581 @@
+#!/usr/bin/env shimu
+; examples/tools/dotenv_lint.shimu - .env file linter, formatter, and diff tool
+;
+; Finds syntax errors, duplicate keys, invalid names, unquoted spaces, and secrets.
+; Writes a canonical sorted .env file, and compares the keys of two .env files.
+; The tool does not show a value, unless you use --show-values.
+;
+; Usage:  shimu examples/tools/dotenv_lint.shimu lint|fmt|diff [options] FILE...
+; Exit:   0 = clean or equal, 1 = problems or differences, 2 = usage or file error
+
+(def TOOL "dotenv_lint")
+
+(def HELP "dotenv_lint - .env file linter, formatter, and diff tool
+
+Usage:
+  dotenv_lint.shimu lint [--json] [--strict] [--no-secrets] FILE...
+  dotenv_lint.shimu fmt  [--write | --check] FILE
+  dotenv_lint.shimu diff [--json] [--show-values] FILE1 FILE2
+
+Commands:
+  lint            Report problems as FILE:LINE: LEVEL: MESSAGE [RULE].
+                    --json        Write one JSON object.
+                    --strict      Fail on warnings also.
+                    --no-secrets  Do not look for secrets.
+  fmt             Write the canonical form: sorted keys and minimum quotes.
+                  Comments stay with the key below them.
+                    --write       Replace the file. The file mode does not change.
+                    --check       Only test if the file is canonical.
+  diff            Compare the keys and values of two files.
+                    --json        Write one JSON object.
+                    --show-values Show the values. They can be secrets.
+
+Options:
+  -h, --help      Show this help.
+  --self-test     Run the built-in tests.
+
+Rules (errors):   bad-key, bom, duplicate-key, no-equals, open-quote, text-after-quote
+Rules (warnings): crlf, lowercase-key, multi-line, no-final-newline, secret,
+                  shell-expansion, space-around-equals, unquoted-space
+
+Exit codes: 0 = clean or equal, 1 = problems or differences, 2 = usage or file error.")
+
+; ---- Errors and command line -----------------------------------------------
+(defn usage-error (msg) (error (str msg "\nTry '" TOOL ".shimu --help'.")))
+
+; Split argv into flags and files. Each flag must be in the allowed list.
+(defn parse-flags (argv allowed)
+  (let ((parts (list/partition (fn (a) (str/starts-with? a "--")) argv))
+        (bad (list/find (fn (f) (not (list/contains? allowed f))) (first parts))))
+    (when bad (usage-error (str "unknown option '" bad "'")))
+    (map "flags" (first parts) "files" (nth parts 1))))
+
+(defn flag? (args name) (list/contains? (get args "flags") name))
+
+; ---- Parser ----------------------------------------------------------------
+; Each line becomes an item with the fields "line" and "kind" (blank, comment, or entry).
+; An entry has {key value src note export gap}, or {key error why} if the line is not valid.
+; src is the value text as written. note is the comment after the value.
+; gap tells if there are spaces around '='.
+(def BOM (str/from-bytes (list 239 187 191)))
+
+(defn quoted? (src) (or (str/starts-with? src "\"") (str/starts-with? src "'")))
+
+; Find the offset of the quote that closes src, or -1.
+; The replacements hide the escaped characters and keep each offset.
+(defn closing-quote (src)
+  (let ((q (str/slice src 0 1))
+        (masked (if (= q "'") src (str/replace (str/replace src "\\\\" "..") "\\\"" "..")))
+        (i (str/index-of (str/slice masked 1) q)))
+    (if (< i 0) -1 (+ i 1))))
+
+; Decode a quoted or unquoted value using the same escape rules as dotenv/parse
+; (\n, \r, \t, \\, \"; other backslashes stay literal, including backslash before newline).
+(defn decode-dq (inner)
+  (let ((n (str/len inner)) (i 0) (out (list)))
+    (while (< i n)
+      (let ((c (str/slice inner i (+ i 1))))
+        (if (and (= c "\\") (< (+ i 1) n))
+          (let ((nc (str/slice inner (+ i 1) (+ i 2))))
+            (set! out (push out (cond
+                                  ((= nc "n") "\n")
+                                  ((= nc "r") "\r")
+                                  ((= nc "t") "\t")
+                                  ((= nc "\\") "\\")
+                                  ((= nc "\"") "\"")
+                                  (else (str "\\" nc)))))
+            (set! i (+ i 2)))
+          (do (set! out (push out c)) (set! i (+ i 1))))))
+    (str/join out "")))
+
+(defn decode-value (src)
+  (cond
+    ((str/starts-with? src "'") (str/slice src 1 -1))
+    ((str/starts-with? src "\"") (decode-dq (str/slice src 1 -1)))
+    (else src)))
+
+(defn valid-key? (key)
+  (and (!= key "")
+       (= (str/trim key "ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789abcdefghijklmnopqrstuvwxyz") "")
+       (not (str/contains? "0123456789" (str/slice key 0 1)))))
+
+; Split the text after '=' into {"ok" true "src" ... "note" ...} or {"ok" false "error" ... "why" ...}.
+(defn split-value (text)
+  (if (quoted? text)
+    (let ((end (closing-quote text))
+          (tail (if (< end 0) "" (str/trim (str/slice text (+ end 1))))))
+      (cond
+        ((< end 0) (map "ok" false "error" "open-quote" "why" "the quote is not closed"))
+        ((or (= tail "") (str/starts-with? tail "#")) (map "ok" true "src" (str/slice text 0 (+ end 1)) "note" tail))
+        (else (map "ok" false "error" "text-after-quote" "why" "there is text after the closing quote"))))
+    ; In an unquoted value, a space and then '#' start a comment.
+    (let ((cut (if (str/contains? text "#")
+                 (str/index-of (str/replace (str " " text) "\t" " ") " #")
+                 -1)))
+      (if (< cut 0)
+        (map "ok" true "src" text "note" "")
+        (map "ok" true "src" (str/trim (str/slice text 0 cut)) "note" (str/slice text cut))))))
+
+(defn bad-entry (n key rule why) (map "line" n "kind" "entry" "key" key "error" rule "why" why))
+
+(defn parse-entry (n text)
+  (let ((export (or (str/starts-with? text "export ") (str/starts-with? text "export\t")))
+        (body (if export (str/trim-left (str/slice text 6)) text))
+        (eq (str/split-once body "="))
+        (key (if eq (str/trim-right (first eq)) "")))
+    (cond
+      ((nil? eq) (bad-entry n "" "no-equals" "the line is not KEY=VALUE"))
+      ((not (valid-key? key))
+        (bad-entry n key "bad-key" (str "'" key "' is not a valid name (use letters, digits, and _)")))
+      (else
+        (let ((text (str/trim-left (nth eq 1)))
+              (val (split-value text)))
+          (if (not (get val "ok"))
+            (bad-entry n key (get val "error") (get val "why"))
+            (let ((src (get val "src")))
+              (map "line" n "kind" "entry" "key" key "value" (decode-value src) "src" src
+                   "note" (get val "note") "export" export
+                   "gap" (or (!= key (first eq)) (and (!= src "") (!= text (nth eq 1))))))))))))
+
+(defn parse-line (n raw)
+  (let ((text (str/trim raw " \t")))
+    (cond
+      ((= text "") (map "line" n "kind" "blank"))
+      ((str/starts-with? text "#") (map "line" n "kind" "comment" "text" text))
+      (else (parse-entry n text)))))
+
+; Put together the lines of a quoted value that has line breaks. Returns nil if the value does not
+; close correctly, because then the quote on the first line is the error.
+(defn join-lines (lines i)
+  (let ((text (nth lines i))
+        (q (str/slice (str/trim (nth (str/split-once text "=") 1)) 0 1))
+        (j (+ i 1))
+        (state "open-quote"))
+    (while (and (= state "open-quote") (< j (len lines)))
+      (set! text (str text "\n" (nth lines j)))
+      (when (str/contains? (nth lines j) q)
+        (set! state (get (parse-line 0 text) "error")))
+      (set! j (+ j 1)))
+    (if state nil text)))
+
+(defn parse-env (text)
+  (let ((lines (str/lines (str/strip-prefix text BOM))) (i 0) (items (list)))
+    (while (< i (len lines))
+      (let ((item (parse-line (+ i 1) (nth lines i)))
+            (joined (if (= (get item "error") "open-quote") (join-lines lines i) nil)))
+        (set! items (push items (if joined (parse-line (+ i 1) joined) item)))
+        (set! i (+ i (if joined (+ (str/count joined "\n") 1) 1)))))
+    items))
+
+(defn entries-of (items) (list/filter (fn (it) (= (get it "kind") "entry")) items))
+
+; A shell or another program can replace these characters with other text.
+(defn expands? (src) (or (str/contains? src "$") (str/contains? src "`")))
+
+; ---- Secret detection ------------------------------------------------------
+(def SECRET-PATTERNS
+  (list
+    (list "an AWS access key" "(AKIA|ASIA)[0-9A-Z]{16}")
+    (list "a GitHub token" "gh[opsur]_[0-9A-Za-z]{36}")
+    (list "a Slack token" "xox[abprs]-[0-9A-Za-z-]{10}")
+    (list "a Stripe live key" "[rs]k_live_[0-9A-Za-z]{16}")
+    (list "a Google API key" "AIza[0-9A-Za-z_-]{35}")
+    (list "a private key" "-----BEGIN [A-Z ]*PRIVATE KEY-----")
+    (list "a JSON web token" "eyJ[0-9A-Za-z_-]{8,}[.]eyJ[0-9A-Za-z_-]{8,}[.]")
+    (list "a URL with a password" "[a-z][a-z0-9+.-]*://[^/:@ ]*:[^/@ ]+@")))
+
+(def ANY-SECRET
+  (str "(" (str/join (list/map (fn (p) (nth p 1)) SECRET-PATTERNS) ")|(") ")"))
+
+(def SECRET-WORDS (list "SECRET" "TOKEN" "PASSWORD" "PASSWD" "PRIVATE_KEY" "API_KEY" "APIKEY" "CREDENTIAL"))
+
+(def PLACEHOLDER "^(<.*>|[$].*|[*xX.]+|.*(change|replace|your|example|dummy|placeholder|todo).*)$")
+
+; Name the secret in one value, or return nil. The patterns are more accurate than the key names.
+(defn secret-kind (key value patterns)
+  (let ((hit (and patterns
+                  (re/match? ANY-SECRET value)
+                  (list/find (fn (p) (re/match? (nth p 1) value)) SECRET-PATTERNS))))
+    (cond
+      (hit (first hit))
+      ((and (>= (str/len value) 8)
+            (list/any? (fn (w) (str/contains? (str/upper key) w)) SECRET-WORDS)
+            (not (re/match? PLACEHOLDER (str/lower value))))
+        (str "a secret, because of the name '" key "'"))
+      (else nil))))
+
+; ---- Command lint ---------------------------------------------------------
+(defn finding (line level rule msg) (map "line" line "level" level "rule" rule "message" msg))
+
+(defn file-findings (text)
+  (list/compact
+    (list
+      (when (str/starts-with? text BOM)
+        (finding 1 "error" "bom" "the file starts with a BOM, which becomes part of the first key"))
+      (when (str/contains? text "\r\n") (finding 1 "warning" "crlf" "the file has CRLF line ends"))
+      (unless (or (= text "") (str/ends-with? text "\n"))
+        (finding (len (str/lines text)) "warning" "no-final-newline" "the last line has no line end")))))
+
+; patterns tells if the file has one or more of the SECRET-PATTERNS. nil stops the search for secrets.
+(defn entry-findings (it patterns)
+  (let ((line (get it "line")) (key (get it "key")) (src (get it "src"))
+        (warn (fn (rule msg) (finding line "warning" rule msg))))
+    (if (has? it "error")
+      (list (finding line "error" (get it "error") (get it "why")))
+      (list/compact
+        (list
+          (when (!= key (str/upper key)) (warn "lowercase-key" (str "'" key "' is not in upper case")))
+          (when (get it "gap") (warn "space-around-equals" "a shell does not accept spaces around '='"))
+          (when (and (not (quoted? src)) (or (str/contains? src " ") (str/contains? src "\t")))
+            (warn "unquoted-space" "the value has spaces and needs quotes"))
+          (when (and (expands? src) (not (str/starts-with? src "'")))
+            (warn "shell-expansion" "a program can expand '$' or '`' here (use single quotes for plain text)"))
+          (when (str/contains? src "\n") (warn "multi-line" "some programs read only one line of this value"))
+          (unless (nil? patterns)
+            (let ((kind (secret-kind key (get it "value") patterns)))
+              (when kind (warn "secret" (str "the value looks like " kind))))))))))
+
+(defn duplicate-findings (entries)
+  (list/flat-map
+    (fn (group)
+      (let ((lines (list/map (fn (it) (get it "line")) group)) (key (get (first group) "key")))
+        (list/map
+          (fn (line) (finding line "error" "duplicate-key"
+                       (str "'" key "' is already on line " (first lines) " (the last value is used)")))
+          (rest lines))))
+    (vals (list/group-by (fn (it) (get it "key")) (list/filter (fn (it) (!= (get it "key") "")) entries)))))
+
+; Return all findings for one file, in line order.
+(defn lint-text (text secrets)
+  (let ((entries (entries-of (parse-env text)))
+        ; One search of the full text is fast. Most files have no known token.
+        (patterns (if secrets (re/match? ANY-SECRET text) nil)))
+    (list/sort-by (fn (f) (get f "line"))
+      (concat (file-findings text)
+              (list/flat-map (fn (it) (entry-findings it patterns)) entries)
+              (duplicate-findings entries)))))
+
+(defn plural (n word) (str n " " word (if (= n 1) "" "s")))
+
+(defn cmd-lint (argv)
+  (let ((args (parse-flags argv (list "--json" "--strict" "--no-secrets")))
+        (files (get args "files")))
+    (when (= files (list)) (usage-error "lint needs a file"))
+    (let ((found (list/flat-map
+                   (fn (path)
+                     (list/map (fn (f) (map/merge (map "file" path) f))
+                               (lint-text (fs/read path) (not (flag? args "--no-secrets")))))
+                   files))
+          (errors (list/count (fn (f) (= (get f "level") "error")) found))
+          (warnings (- (len found) errors))
+          (bad (or (> errors 0) (and (flag? args "--strict") (> warnings 0)))))
+      (list (if bad 1 0)
+        (if (flag? args "--json")
+          (str (json/encode (map "ok" (not bad) "errors" errors "warnings" warnings "findings" found) true) "\n")
+          (str
+            (str/join
+              (list/map
+                (fn (f) (str (get f "file") ":" (get f "line") ": " (get f "level") ": "
+                             (get f "message") " [" (get f "rule") "]\n"))
+                found)
+              "")
+            (plural errors "error") ", " (plural warnings "warning") " in "
+            (plural (len files) "file") "\n"))))))
+
+; ---- Command fmt ----------------------------------------------------------
+(def PLAIN-CHARS "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./:@%+,=-")
+
+; Write one value with the minimum quotes. A value that a program can expand stays as written,
+; because different quotes can change its meaning.
+(defn format-value (item)
+  (let ((src (get item "src")) (value (get item "value")))
+    (cond
+      ((expands? src) src)
+      ((= (str/trim value PLAIN-CHARS) "") value)
+      ((list/any? (fn (c) (str/contains? value c)) (list "'" "\n" "\r" "\t"))
+        (str "\""
+             (list/reduce (fn (s p) (str/replace s (first p) (nth p 1))) value
+               (list (list "\\" "\\\\") (list "\"" "\\\"") (list "\n" "\\n") (list "\r" "\\r") (list "\t" "\\t")))
+             "\""))
+      (else (str "'" value "'")))))
+
+(defn format-entry (item)
+  (str (if (get item "export") "export " "") (get item "key") "=" (format-value item)
+       (if (= (get item "note") "") "" (str " " (get item "note"))) "\n"))
+
+; True if an entry's shell expansion can depend on a variable defined in the same file.
+(defn depends-on-file? (items)
+  (let ((es (entries-of items))
+        (ks (list/unique (list/map (fn (it) (get it "key")) es))))
+    (list/any?
+      (fn (it)
+        (let ((src (get it "src")))
+          (and (expands? src)
+               (not (str/starts-with? src "'"))
+               (or (str/contains? src "`")
+                   (str/contains? src "$(")
+                   (list/any? (fn (k)
+                                (or (str/contains? src (str "$" k))
+                                    (str/contains? src (str "${" k))))
+                              ks)))))
+      es)))
+
+; Comments directly above an entry go with it. All other comments go to the top.
+; If any entry expands a variable defined in this file, preserve declaration order and
+; earlier assignments so sourcing the formatted file keeps identical variable values.
+(defn format-env (items)
+  (let ((header "") (block "") (groups (list))
+        (keep-order (depends-on-file? items)))
+    (list/map
+      (fn (it)
+        (case (get it "kind")
+          ("comment" (set! block (str block (get it "text") "\n")))
+          ("entry"
+            (set! groups (push groups (list (get it "key") (str block (format-entry it)))))
+            (set! block ""))
+          (else (unless (= block "") (set! header (str header block "\n")) (set! block "")))))
+      items)
+    (unless (= block "") (set! header (str header block "\n")))
+    (let ((ordered (if keep-order
+                     groups
+                     (list/sort-by first (entries (map/from-entries groups)))))
+          (body (str/join (list/map (fn (e) (nth e 1)) ordered) "")))
+      (if (= body "") (str/strip-suffix header "\n") (str header body)))))
+
+; WORKAROUND: fs/write-atomic does not keep the mode of the file that it replaces. A 0600 file becomes readable by all.
+; This code sets the mode on an empty new file, then writes the text, then renames the file.
+(defn replace-file (path text)
+  (let ((real (fs/realpath path))
+        (tmp (str real ".tmp" (sys/pid)))
+        (mode (get (fs/stat real) "mode")))
+    (try
+      (do (fs/write tmp "") (fs/chmod tmp mode) (fs/write tmp text) (fs/mv tmp real))
+      (catch e (do (fs/rm tmp) (error e))))))
+
+; Read the entries of a file that must have no syntax errors.
+(defn read-valid (path)
+  (let ((items (parse-env (fs/read path)))
+        (bad (list/find (fn (it) (has? it "error")) items)))
+    (when bad (error (str path ":" (get bad "line") ": correct this error first: " (get bad "why"))))
+    items))
+
+(defn cmd-fmt (argv)
+  (let ((args (parse-flags argv (list "--write" "--check")))
+        (files (get args "files")))
+    (unless (= (len files) 1) (usage-error "fmt needs one file"))
+    (when (and (flag? args "--write") (flag? args "--check")) (usage-error "use --write or --check, not both"))
+    (let ((path (first files))
+          (new (format-env (read-valid path)))
+          (same (= new (fs/read path))))
+      (cond
+        ((flag? args "--check")
+          (if same (list 0 "") (list 1 (str path ": not canonical (use fmt --write)\n"))))
+        ((flag? args "--write")
+          (unless same (replace-file path new))
+          (list 0 (str path (if same ": no change\n" ": formatted\n"))))
+        (else (list 0 new))))))
+
+; ---- Command diff ---------------------------------------------------------
+(defn env-map (path)
+  (map/from-entries
+    (list/map (fn (it) (list (get it "key") (get it "value"))) (entries-of (read-valid path)))))
+
+(defn cmd-diff (argv)
+  (let ((args (parse-flags argv (list "--json" "--show-values")))
+        (files (get args "files"))
+        (show (flag? args "--show-values")))
+    (unless (= (len files) 2) (usage-error "diff needs two files"))
+    (let ((old (env-map (first files)))
+          (new (env-map (nth files 1)))
+          (d (map/diff old new))
+          (added (list/sort (keys (get d "added"))))
+          (removed (list/sort (get d "removed")))
+          (changed (list/sort (keys (get d "changed"))))
+          (code (if (= old new) 0 1)))
+      (list code
+        (if (flag? args "--json")
+          (str (json/encode
+                 (if show
+                   (map "equal" (= code 0) "added" (select-keys new added)
+                        "removed" (select-keys old removed) "changed" (select-keys (get d "changed") changed))
+                   (map "equal" (= code 0) "added" added "removed" removed "changed" changed))
+                 true) "\n")
+          (str/join
+            (concat
+              (list/map (fn (k) (str "- " k (if show (str "=" (json/encode (get old k))) "") "\n")) removed)
+              (list/map (fn (k) (str "+ " k (if show (str "=" (json/encode (get new k))) "") "\n")) added)
+              (list/map
+                (fn (k) (str "~ " k
+                             (if show (str ": " (json/encode (get old k)) " -> " (json/encode (get new k))) "")
+                             "\n"))
+                changed))
+            ""))))))
+
+; ---- Command dispatch, argv -> (code out err) ------------------------------
+(defn run-command (argv)
+  (try
+    (let ((r (case (or (first argv) "")
+               ("lint" (cmd-lint (rest argv)))
+               ("fmt" (cmd-fmt (rest argv)))
+               ("diff" (cmd-diff (rest argv)))
+               ("" (usage-error "a command is necessary: lint, fmt, or diff"))
+               (else (usage-error (str "unknown command '" (first argv) "'"))))))
+      (push r ""))
+    (catch e (list 2 "" (str TOOL ": " e)))))
+
+; ---- Self-test -------------------------------------------------------------
+(def CHECKS 0)
+(def FAILURES (list))
+
+(defn check (name got want)
+  (set! CHECKS (+ CHECKS 1))
+  (unless (= got want)
+    (set! FAILURES (push FAILURES (str name "\n    got:  " (repr got) "\n    want: " (repr want))))))
+
+; Call f with a new temporary directory. Remove the directory after success, error, or a signal.
+; The traps come before the directory, so a signal cannot come between the two steps.
+(defn with-temp-dir (f)
+  (let ((dir nil)
+        (trap-all (fn (handler) (list/map (fn (s) (sys/trap s handler)) (list "INT" "TERM" "HUP")))))
+    (trap-all (fn (sig) (when dir (fs/rm dir)) (sys/exit (case sig ("INT" 130) ("TERM" 143) (else 129)))))
+    (set! dir (fs/mktemp (str TOOL "-") true))
+    (let ((failure (try (do (f dir) nil) (catch e (str "stopped: " e)))))
+      (fs/rm dir)
+      (trap-all "default")
+      (when failure (error failure))
+      (not (fs/exists? dir)))))
+
+; Give the results as short text, with one "LINE RULE" on each line.
+(defn rules-of (text secrets)
+  (str/join (list/map (fn (f) (str (get f "line") " " (get f "rule"))) (lint-text text secrets)) "\n"))
+
+(def GOOD "# Service
+
+MSG = \"two words\"
+# Address of the database
+export DB_HOST='db.local'   # primary
+QUOTE=\"it's \\\"ok\\\"\\n\"
+URL=\"http://${APP}/a b\"
+COST='$5'
+HASH=a#b
+
+# end
+")
+
+(defn test-parser ()
+  (let ((entries (entries-of (parse-env GOOD))))
+    (check "same values as dotenv/parse"
+      (map/from-entries (list/map (fn (it) (list (get it "key") (get it "value"))) entries))
+      (dotenv/parse GOOD))
+    (check "comment after a value" (get (nth entries 1) "note") "# primary"))
+  (check "syntax rules"
+    (rules-of "NOEQ\nA=\"x\nB=\"x\" y\n1D=1\n=1\nA=2\n" false)
+    "1 no-equals\n2 open-quote\n3 text-after-quote\n4 bad-key\n5 bad-key\n6 duplicate-key")
+  (check "style rules"
+    (rules-of "A=x y\nB = 1\nc=1\nD=$HOME\nE='$5'\nF=1" false)
+    "1 unquoted-space\n2 space-around-equals\n3 lowercase-key\n4 shell-expansion\n6 no-final-newline")
+  (check "file rules" (rules-of (str BOM "A=1\r\nB=2\r\n") false) "1 bom\n1 crlf")
+  (check "multi-line value" (rules-of "K=\"a\n b\" # n\nL='x\n" false) "1 multi-line\n3 open-quote")
+  (check "multi-line text" (get (first (parse-env "K=\"a\n  \\\"b\\\"\nc\"\n")) "value") "a\n  \"b\"\nc"))
+
+(defn test-secrets ()
+  (check "secrets"
+    (str/join
+      (list/map (fn (f) (str/strip-prefix (get f "message") "the value looks like "))
+        (lint-text
+          (str "A=AKIA" (str/repeat "Q" 16) "\nC=redis://u:pw@h/0\nD=https://h/x\n"
+               "DB_PASSWORD=hunter2hunter2\nAPI_KEY='<your-key>'\nTOKEN_TTL=3600\n"
+               "K=\"-----BEGIN RSA PRIVATE KEY-----\\nMII\"\n")
+          true))
+      "\n")
+    "an AWS access key
+a URL with a password
+a secret, because of the name 'DB_PASSWORD'
+a private key"))
+
+(defn test-format ()
+  (let ((fmt (fn (text) (format-env (parse-env text))))
+        (once (fmt GOOD)))
+    (check "canonical form" once "# Service
+
+# end
+
+COST='$5'
+# Address of the database
+export DB_HOST=db.local # primary
+HASH='a#b'
+MSG='two words'
+QUOTE=\"it's \\\"ok\\\"\\n\"
+URL=\"http://${APP}/a b\"
+")
+    (check "a second format has no effect" (fmt "A='x y'\n# b\nB=\"\\t\"\n") "A='x y'\n# b\nB=\"\\t\"\n")
+    (check "values do not change" (= (dotenv/parse once) (dotenv/parse GOOD)) true)
+    (check "last duplicate, one line, and tab" (fmt "A=1\nK=\"a\nb\"\nA=\"x\\ty\"\n") "A=\"x\\ty\"\nK=\"a\\nb\"\n")
+    (check "only comments" (fmt "# a\n") "# a\n")))
+
+(defn test-files (dir)
+  (let ((a (path/join dir "a.env"))
+        (b (path/join dir "b.env"))
+        (run (fn (& argv)
+               (let ((r (run-command argv)))
+                 (str (first r) " " (str/replace (str (nth r 1) (nth r 2)) (str dir "/") ""))))))
+    (fs/write a "X=1\nOLD='o'\n")
+    (fs/write b "X=2\nNEW=n\n")
+    (check "diff" (run "diff" a b) "1 - OLD\n+ NEW\n~ X\n")
+    (fs/write a "OLD=o\n")
+    (fs/write b "NEW=n\n")
+    (check "diff with values" (run "diff" "--show-values" a b) "1 - OLD=\"o\"\n+ NEW=\"n\"\n")
+    (check "diff as json" (json/parse (str/slice (run "diff" "--json" a b) 2))
+      (map "equal" false "added" (list "NEW") "removed" (list "OLD") "changed" (list)))
+    (fs/write a "X=1\nOLD='o'\n")
+    (check "fmt check" (run "fmt" "--check" a) "1 a.env: not canonical (use fmt --write)\n")
+    (fs/chmod a 384)
+    (check "fmt write" (run "fmt" "--write" a) "0 a.env: formatted\n")
+    (check "fmt text" (fs/read a) "OLD=o\nX=1\n")
+    (check "fmt keeps the file mode" (get (fs/stat a) "mode") 384)
+    (check "fmt leaves no other file" (fs/list dir) (list "a.env" "b.env"))
+    (fs/write a "X=2\n")
+    (fs/write b "X=\"2\"\n")
+    (check "fmt check of a canonical file" (run "fmt" "--check" a) "0 ")
+    (check "diff of equal values" (run "diff" a b) "0 ")
+    (check "lint json" (run "lint" "--json" a)
+      "0 {\n  \"ok\": true,\n  \"errors\": 0,\n  \"warnings\": 0,\n  \"findings\": []\n}\n")
+    (fs/write b "A=x y\n")
+    (check "lint strict" (run "lint" "--strict" "--no-secrets" b)
+      "1 b.env:1: warning: the value has spaces and needs quotes [unquoted-space]
+0 errors, 1 warning in 1 file
+")
+    (check "lint two files" (first (run-command (list "lint" "--no-secrets" a b))) 0)
+    (fs/write b "A=\"x\n")
+    (check "fmt of an invalid file" (run "fmt" b) "2 dotenv_lint: b.env:1: correct this error first: the quote is not closed")
+    (check "missing file" (run "lint" (str a "x")) "2 dotenv_lint: fs/read: cannot read 'a.envx'")
+    (check "usage errors"
+      (list/map (fn (argv) (first (run-command argv)))
+        (list (list) (list "nope") (list "lint") (list "lint" "--bad" a) (list "diff" a) (list "fmt" "--write" "--check" a)))
+      (list 2 2 2 2 2 2))))
+
+(defn self-test ()
+  (let ((crash (try
+                 (do (test-parser) (test-secrets) (test-format)
+                     (check "temporary directory is deleted" (with-temp-dir test-files) true)
+                     nil)
+                 (catch e e))))
+    (when crash (set! FAILURES (push FAILURES crash)))
+    (if (= FAILURES (list))
+      (do (println (str "PASS: " TOOL " (" CHECKS " checks)")) 0)
+      (do (list/map (fn (f) (eprintln (str "FAIL: " f))) FAILURES)
+          (eprintln (str "FAIL: " TOOL " (" (len FAILURES) " of " CHECKS " checks)"))
+          1))))
+
+; ---- Entry point -----------------------------------------------------------
+(defn main (argv)
+  (cond
+    ((or (list/contains? argv "--help") (list/contains? argv "-h")) (println HELP) 0)
+    ((= argv (list "--self-test")) (self-test))
+    (else
+      (let ((r (run-command argv)))
+        (print (nth r 1))
+        (unless (= (nth r 2) "") (eprintln (nth r 2)))
+        (first r)))))
+
+(sys/exit (main (sys/args)))

@@ -1,0 +1,109 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/lang/node/ext.shimu — Node.js / Bun Extension with Warm NDJSON IPC Worker
+; ============================================================================
+
+(def NODE_INFO nil)
+(def NODE_DIR  "")
+(def NODE_WARM nil)
+
+(defn node-resolve-dir (ctx)
+  (let ((d (get ctx "dir" NODE_DIR)))
+    (if (> (str/len d) 0)
+      d
+      (let ((bd (ext/builtin-dir)))
+        (if (and (not (nil? bd)) (fs/file? (path/join bd "lang" "node" "worker.mjs")))
+          (path/join bd "lang" "node")
+          "")))))
+
+(defn node-detect-impl (ctx)
+  (let ((cands (list "node" "bun")) (found nil) (i 0))
+    (while (and (< i (len cands)) (nil? found))
+      (let ((p (sys/which (nth cands i))))
+        (when (not (nil? p)) (set! found p)))
+      (set! i (+ i 1)))
+    (if (nil? found)
+      (map "ready" false "detail" "node/bun not found on PATH")
+      (let ((vr (try (proc/run (list found "--version") (map "timeout_ms" 5000 "stdin" ""))
+                     (catch _ (map "code" 1 "out" ""))))
+            (ver (str/trim (get vr "out" ""))))
+        (if (not (= (get vr "code" 1) 0))
+          (map "ready" false "detail" (str found " failed --version"))
+          (map "ready" true
+               "path" found
+               "worker" (path/join (node-resolve-dir ctx) "worker.mjs")
+               "version" ver
+               "detail" (str found " (" ver ")")))))))
+
+(defn node/info ()
+  (when (nil? NODE_INFO) (set! NODE_INFO (node-detect-impl (map "dir" NODE_DIR))))
+  NODE_INFO)
+
+(defn node/spawn ()
+  (let ((info (node/info)))
+    (when (not (get info "ready" false)) (error "node/spawn: node not found"))
+    (ext/spawn (list (get info "path") (get info "worker")) nil)))
+
+(defn node-warm-worker ()
+  (when (nil? NODE_WARM) (set! NODE_WARM (node/spawn)))
+  NODE_WARM)
+
+(defn node/close-warm! ()
+  (when (not (nil? NODE_WARM))
+    (try (ext/close NODE_WARM) (catch _ nil))
+    (set! NODE_WARM nil))
+  true)
+
+(defn node/eval (expr vars)
+  (let ((w (node-warm-worker)))
+    (try
+      (ext/call w "eval" (if (nil? vars) (map "expr" expr) (map "expr" expr "vars" vars)))
+      (catch e
+        (when (str/contains? (to-str e) "(helper terminated")
+          (set! NODE_WARM nil))
+        (error e)))))
+
+(defn node/exec (code)
+  (let ((w (node-warm-worker)))
+    (try
+      (ext/call w "exec" (map "code" code))
+      (catch e
+        (when (str/contains? (to-str e) "(helper terminated")
+          (set! NODE_WARM nil))
+        (error e)))))
+
+(defn node/run (script args)
+  (let ((info (node/info))
+        (sp (if (and (str? script) (str/starts-with? script "-") (not (= script "-"))) (str "./" script) script))
+        (argv (list (get info "path") sp)) (i 0))
+    (when (not (get info "ready" false)) (error "node/run: node not found"))
+    (while (< i (len args)) (set! argv (push argv (nth args i))) (set! i (+ i 1)))
+    (proc/run argv)))
+
+(ext/define (map
+  "name"     "node"
+  "kind"     "language"
+  "version"  "1.0.0"
+  "summary"  "Node.js / Bun extension with persistent warm VM JSON-line IPC worker"
+  "license"  "MIT (bridge); MIT (upstream Node.js)"
+  "upstream" (map "url" "https://nodejs.org/" "ref" "node")
+  "requires" (list)
+  "needs"    (list "exec" "fs-read")
+  "detect"   node-detect-impl
+  "api"      (map "info" node/info "spawn" node/spawn "eval" node/eval "exec" node/exec "run" node/run "close-warm!" node/close-warm!)
+  "exports"  (fn (ctx) (set! NODE_DIR (get ctx "dir" "")) (set! NODE_INFO (node-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (set! NODE_DIR (get ctx "dir" ""))
+               (set! NODE_INFO (node-detect-impl ctx))
+               (cond
+                 ((= (len args) 0) (println (json/encode (node/info))) 0)
+                 ((= (nth args 0) "-e")
+                  (when (< (len args) 2) (eprintln "usage: run node -e <expr>") (sys/exit 2))
+                  (let ((v (node/eval (nth args 1) nil)))
+                    (node/close-warm!)
+                    (println (json/encode v)) 0))
+                 (else
+                  (let ((r (node/run (nth args 0) (rest args))))
+                    (when (> (str/len (get r "out" "")) 0) (print (get r "out")))
+                    (when (> (str/len (get r "err" "")) 0) (eprintln (get r "err")))
+                    (get r "code")))))))

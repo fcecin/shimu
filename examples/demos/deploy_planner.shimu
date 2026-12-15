@@ -1,0 +1,47 @@
+#!/usr/bin/env shimu
+; Showcase: Zero-Dependency Pure-Core Release & Deployment Planner (350-Builtin Milestone)
+; Exercises cron/match?, time/make-utc, time/parts, map/diff, path/rel, set/subset?,
+; net/cidr-subnets, semver/valid?, uuid/valid?, math/divmod under --allow "" / empty PATH.
+
+(def window-cron "*/15 2-4 * * 2,4")
+(def slot-epochs (list
+  (time/make-utc 2026 12 10 2 0 0)   ; Thu 02:00 UTC -> match
+  (time/make-utc 2026 12 10 2 15 0)  ; Thu 02:15 UTC -> match
+  (time/make-utc 2026 12 10 5 0 0)   ; Thu 05:00 UTC -> outside window
+  (time/make-utc 2026 12 11 2 0 0))) ; Fri 02:00 UTC -> wrong weekday
+
+(def valid-slots
+  (list/map time/format-iso
+    (list/filter (fn (ep) (cron/match? window-cron ep)) slot-epochs)))
+
+(def prev-cfg (map "replicas" 3 "image" "app:1.4.0" "legacy_flag" true))
+(def next-cfg (map "replicas" 5 "image" "app:1.5.0" "canary" true))
+(def cfg-diff (map/diff prev-cfg next-cfg))
+
+(def raw-candidates "  1.5.0\t v1.6.0  bad..ver\n1.5.1-rc.1  01.0.0  ")
+(def valid-versions (list/filter semver/valid? (str/split-ws raw-candidates)))
+(def cfg-ready (set/subset? (list "replicas" "image") (keys next-cfg)))
+
+(def subnets (net/cidr-subnets "10.80.12.99/24" 26))
+(def slot-split (math/divmod 11 (len subnets)))
+
+(def artifact-links (list
+  (path/rel "/srv/releases/2026" "/srv/releases/2026/bin/app")
+  (path/rel "/srv/releases/2026/bin" "/srv/shared/config.env")))
+
+(println (str "Deploy window (" window-cron "): " (str/join valid-slots ", ")))
+(println (str "Valid SemVer candidates: " (str/join valid-versions ", ")))
+(println (str "Config diff: " (json/encode cfg-diff)))
+(println (str "Subnets (/26): " (str/join subnets ", ")))
+(println (str "Artifact links: " (str/join artifact-links ", ")))
+
+(map
+  "valid_slots" valid-slots
+  "first_wday" (get (time/parts (first slot-epochs)) "wday")
+  "cfg_diff" cfg-diff
+  "valid_versions" valid-versions
+  "subnets" subnets
+  "workers_per_subnet" slot-split
+  "artifact_links" artifact-links
+  "cfg_ready" cfg-ready
+  "uuid_ok" (uuid/valid? "550e8400-e29b-41d4-a716-446655440000"))

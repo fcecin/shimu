@@ -1,0 +1,448 @@
+#!/usr/bin/env shimu
+; examples/tools/cidr_planner.shimu - IPv4 CIDR calculator and VPC planner
+;
+; Shows the parts of a CIDR block, splits it, and allocates subnets of different sizes.
+; Finds blocks that overlap, and draws a chart of the space that they use.
+;
+; Usage:  shimu examples/tools/cidr_planner.shimu info|split|allocate|overlap|chart [options] ARGS...
+; Exit:   0 = success, 1 = overlap or not enough space, 2 = usage error or invalid CIDR
+
+(def TOOL "cidr_planner")
+
+(def HELP "cidr_planner - IPv4 CIDR calculator and VPC planner
+
+Usage:
+  cidr_planner.shimu info [--json] CIDR...
+  cidr_planner.shimu split [--json] CIDR NEW-PREFIX
+  cidr_planner.shimu allocate [--reserve N] [--json] VPC-CIDR SIZES
+  cidr_planner.shimu overlap [--json] CIDR CIDR...
+  cidr_planner.shimu chart [--in CIDR] [--width N] CIDR...
+
+Commands:
+  info       Show the network, masks, host range, host count, and type of a block.
+  split      Divide a block into equal subnets, 4096 or fewer.
+  allocate   Put subnets of different sizes (VLSM) into a block, the largest first.
+             SIZES is a list such as 'web:500,db:50,/28,10'. Each item is a number
+             of hosts or a /PREFIX, and can have a name.
+  overlap    Find the blocks that share addresses. The exit code is 1 if there are any.
+  chart      Show how much of a network each block uses.
+
+Options:
+  --json        Write JSON.
+  --reserve N   Addresses in each subnet that are not for hosts. Default: 2.
+                Use 5 for AWS and Azure.
+  --in CIDR     Network for the chart. Default: the smallest network with all blocks.
+  --width N     Maximum length of a bar, from 1 to 200. Default: 40.
+  -h, --help    Show this help.
+  --self-test   Run the built-in tests.
+
+An address without a prefix is a /32 block. Host bits are ignored.
+
+Exit codes: 0 = success, 1 = overlap or not enough space, 2 = usage error or invalid CIDR.
+
+Examples:
+  cidr_planner.shimu info 10.1.2.3/20
+  cidr_planner.shimu allocate --reserve 5 10.0.0.0/16 web:500,app:500,db:60,/28")
+
+; ---- Errors and command line -----------------------------------------------
+; The entry point gives exit code 1 to an error with this prefix, and 2 to all others.
+(defn no-space (msg) (error (str "no space: " msg)))
+
+(defn usage-error (msg) (error (str msg "\nTry '" TOOL ".shimu --help'.")))
+
+; Split argv into {opts, pos}. spec is a map of "--name" to "flag" or "value".
+(defn parse-args (argv spec)
+  (let ((opts (map)) (pos (list)) (todo argv))
+    (while (> (len todo) 0)
+      (let ((a (first todo)) (kind (get spec a)))
+        (cond
+          ((not (str/starts-with? a "-")) (set! pos (push pos a)))
+          ((nil? kind) (usage-error (str "unknown option '" a "'")))
+          ((= kind "flag") (set! opts (assoc opts a true)))
+          ((< (len todo) 2) (usage-error (str "option '" a "' needs a value")))
+          (else (set! opts (assoc opts a (nth todo 1))) (set! todo (rest todo))))
+        (set! todo (rest todo))))
+    (map "opts" opts "pos" pos)))
+
+; Read a decimal number in a range. what names the number in an error message.
+(defn parse-number (text low high what)
+  (let ((n (if (and (!= text "") (= (str/trim text "0123456789") "") (< (str/len text) 11)) (to-int text) -1)))
+    (if (and (>= n low) (<= n high)) n
+      (usage-error (str what " must be a number from " low " to " high ", not '" text "'")))))
+
+; ---- Blocks ----------------------------------------------------------------
+; A block is {base prefix size}. base is the first address as an integer.
+(def ALL-ONES 4294967295)
+
+(defn block-size (prefix) (bit/shl 1 (- 32 prefix)))
+
+(defn mask-of (prefix) (bit/and (bit/shl ALL-ONES (- 32 prefix)) ALL-ONES))
+
+(defn make-block (address prefix)
+  (map "base" (bit/and address (mask-of prefix)) "prefix" prefix "size" (block-size prefix)))
+
+(defn parse-cidr (text)
+  (let ((parts (or (str/split-once text "/") (list text "32"))))
+    (unless (net/ip-valid? (first parts)) (usage-error (str "'" text "' is not a valid IPv4 block")))
+    (make-block (net/ip-to-int (first parts))
+                (parse-number (nth parts 1) 0 32 (str "the prefix of '" text "'")))))
+
+(defn last-of (b) (+ (get b "base") (get b "size") -1))
+
+(defn cidr (b) (str (net/int-to-ip (get b "base")) "/" (get b "prefix")))
+
+; Two blocks share addresses if each one starts before the other one stops.
+(defn overlap? (a b) (and (<= (get a "base") (last-of b)) (<= (get b "base") (last-of a))))
+
+; Give the host range as (first last count). A /31 has two hosts (RFC 3021), and a /32 has one.
+(defn hosts-of (b)
+  (if (> (get b "prefix") 30)
+    (list (get b "base") (last-of b) (get b "size"))
+    (list (+ (get b "base") 1) (- (last-of b) 1) (- (get b "size") 2))))
+
+; Write a part of a total as a percent with one decimal, such as "12.5%".
+(defn percent (part total)
+  (let ((n (/ (* part 1000) total))) (str (/ n 10) "." (% n 10) "%")))
+
+; ---- Address types ---------------------------------------------------------
+(def SPECIAL-BLOCKS "0.0.0.0/8 this network (RFC 791)
+10.0.0.0/8 private (RFC 1918)
+100.64.0.0/10 shared address space for carriers (RFC 6598)
+127.0.0.0/8 loopback (RFC 1122)
+169.254.0.0/16 link-local (RFC 3927)
+172.16.0.0/12 private (RFC 1918)
+192.0.0.0/24 IETF protocols (RFC 6890)
+192.0.2.0/24 documentation (RFC 5737)
+192.168.0.0/16 private (RFC 1918)
+198.18.0.0/15 performance tests (RFC 2544)
+198.51.100.0/24 documentation (RFC 5737)
+203.0.113.0/24 documentation (RFC 5737)
+224.0.0.0/4 multicast (RFC 5771)
+240.0.0.0/4 reserved (RFC 1112)")
+
+; The special block that shares addresses with b gives the type.
+; If b is larger than that block, b has more than one type.
+(defn type-of (b)
+  (let ((text (cidr b))
+        (hit (list/find (fn (s) (net/cidr-overlap? (first s) text))
+                        (list/map (fn (line) (str/split-once line " ")) (str/lines SPECIAL-BLOCKS)))))
+    (cond
+      ((nil? hit) "public")
+      ((<= (to-int (nth (str/split (first hit) "/") 1)) (get b "prefix")) (nth hit 1))
+      (else (str "mixed (contains " (first hit) ", " (nth hit 1) ")")))))
+
+; ---- Commands, (pos opts) -> (code out) ------------------------------------
+(defn to-json (value) (str (json/encode value true) "\n"))
+
+(defn block-info (b)
+  (let ((hosts (hosts-of b)) (mask (mask-of (get b "prefix"))))
+    (map "network" (cidr b)
+         "netmask" (net/int-to-ip mask)
+         "wildcard" (net/int-to-ip (bit/xor mask ALL-ONES))
+         "broadcast" (net/int-to-ip (last-of b))
+         "first_host" (net/int-to-ip (first hosts))
+         "last_host" (net/int-to-ip (nth hosts 1))
+         "hosts" (nth hosts 2)
+         "addresses" (get b "size")
+         "type" (type-of b))))
+
+(defn cmd-info (pos opts)
+  (when (= pos (list)) (usage-error "info needs a CIDR"))
+  (let ((infos (list/map (fn (text) (block-info (parse-cidr text))) pos)))
+    (list 0
+      (if (has? opts "--json")
+        (to-json infos)
+        (str/join
+          (list/map
+            (fn (info)
+              (str/join (list/map (fn (e) (str (str/pad-right (first e) 12) (nth e 1) "\n")) (entries info)) ""))
+            infos)
+          "\n")))))
+
+; One row of a subnet table.
+(defn subnet-row (b)
+  (let ((hosts (hosts-of b)))
+    (list (cidr b) (net/int-to-ip (first hosts)) (net/int-to-ip (nth hosts 1)) (nth hosts 2))))
+
+; net/cidr-subnets stops at 1024 subnets, so this code calculates the blocks.
+(defn split-block (b prefix)
+  (let ((size (block-size prefix)) (base (get b "base")))
+    (list/map (fn (i) (map "base" (+ base (* i size)) "prefix" prefix "size" size))
+              (range (/ (get b "size") size)))))
+
+(defn cmd-split (pos opts)
+  (unless (= (len pos) 2) (usage-error "use: split CIDR NEW-PREFIX"))
+  (let ((b (parse-cidr (first pos)))
+        (prefix (parse-number (str/strip-prefix (nth pos 1) "/") (get b "prefix") 32 "the new prefix")))
+    (when (> (- prefix (get b "prefix")) 12)
+      (usage-error (str "this split gives " (/ (get b "size") (block-size prefix)) " subnets, and the limit is 4096")))
+    (let ((blocks (split-block b prefix)))
+      (list 0
+        (if (has? opts "--json")
+          (to-json (list/map cidr blocks))
+          (str (table/format (list "Subnet" "First host" "Last host" "Hosts") (list/map subnet-row blocks)) "\n"))))))
+
+; Read "name:size" or "size" into {name need prefix}. A size is a number of hosts or a /PREFIX.
+(defn parse-request (text reserve)
+  (let ((parts (or (str/split-once text ":") (list "" text)))
+        (size (nth parts 1))
+        (what (str "the size in '" text "'")))
+    (if (str/starts-with? size "/")
+      (let ((prefix (parse-number (str/slice size 1) 0 32 what)))
+        (map "name" (first parts) "prefix" prefix "need" (max 0 (- (block-size prefix) reserve))))
+      (let ((need (parse-number size 1 (+ ALL-ONES 1) what)))
+        ; The number of bits that count from 0 to need+reserve-1 is the number of host bits.
+        (let ((total (+ need reserve)))
+          (when (> total (+ ALL-ONES 1))
+            (no-space (str "the request '" text "' needs " total " addresses, more than all of IPv4")))
+          (map "name" (first parts)
+               "prefix" (if (<= total 1) 32 (- 32 (- 64 (bit/clz (- total 1)))))
+               "need" need))))))
+
+; Cover the addresses from start to stop with the largest blocks that have a correct start.
+(defn cover (start stop)
+  (let ((at start) (blocks (list)))
+    (while (< at stop)
+      (let ((bits (min (if (= at 0) 32 (bit/ctz at)) (math/log2 (- stop at)))))
+        (set! blocks (push blocks (make-block at (- 32 bits))))
+        (set! at (+ at (bit/shl 1 bits)))))
+    blocks))
+
+; Put the largest subnets first. Each start is then a multiple of the size, so there are no gaps.
+(defn allocate (vpc requests)
+  (let ((sorted (list/sort-by (fn (r) (get r "prefix")) requests))
+        (sizes (list/map (fn (r) (block-size (get r "prefix"))) sorted))
+        (used (list/sum sizes)))
+    (when (> used (get vpc "size"))
+      (no-space (str "the subnets need " used " addresses, but " (cidr vpc) " has " (get vpc "size"))))
+    (map "subnets" (list/zip-with
+                     (fn (r offset) (assoc r "block" (make-block (+ (get vpc "base") offset) (get r "prefix"))))
+                     sorted (list/scan + 0 sizes))
+         "used" used
+         "free" (cover (+ (get vpc "base") used) (+ (get vpc "base") (get vpc "size"))))))
+
+(defn cmd-allocate (pos opts)
+  (unless (= (len pos) 2) (usage-error "use: allocate VPC-CIDR SIZES"))
+  (let ((vpc (parse-cidr (first pos)))
+        (reserve (parse-number (get opts "--reserve" "2") 0 1024 "--reserve"))
+        (plan (allocate vpc (list/map (fn (t) (parse-request (str/trim t) reserve)) (str/split (nth pos 1) ","))))
+        (subnets (get plan "subnets"))
+        (free (list/map cidr (get plan "free"))))
+    (list 0
+      (if (has? opts "--json")
+        (to-json
+          (map "vpc" (cidr vpc) "used" (get plan "used") "addresses" (get vpc "size")
+               "subnets" (list/map
+                           (fn (s) (map "name" (get s "name") "subnet" (cidr (get s "block")) "hosts_needed" (get s "need")
+                                        "hosts" (max 0 (- (get-in s (list "block" "size")) reserve))))
+                           subnets)
+               "free" free))
+        (str
+          (table/format
+            (list "Name" "Subnet" "First" "Last" "Needed" "Hosts")
+            (list/map
+              (fn (s)
+                (let ((b (get s "block")))
+                  (list (get s "name") (cidr b) (net/int-to-ip (get b "base")) (net/int-to-ip (last-of b))
+                        (get s "need") (max 0 (- (get b "size") reserve)))))
+              subnets))
+          "\n\nUsed: " (get plan "used") " of " (get vpc "size") " addresses ("
+          (percent (get plan "used") (get vpc "size")) ")\n"
+          "Free: " (if (= free (list)) "nothing" (str/join free " ")) "\n")))))
+
+; Compare each pair of blocks. Two CIDR blocks are equal, separate, or one is in the other.
+(defn find-overlaps (texts blocks)
+  (let ((items (list/zip texts blocks)))
+    (list/flat-map
+      (fn (i)
+        (let ((a (nth items i)) (size-a (get (nth a 1) "size")))
+          (list/compact
+            (list/map
+              (fn (b)
+                (let ((size-b (get (nth b 1) "size")))
+                  (when (overlap? (nth a 1) (nth b 1))
+                    (if (= size-a size-b)
+                      (map "block" (first a) "relation" "is equal to" "other" (first b))
+                      (if (> size-a size-b)
+                        (map "block" (first a) "relation" "contains" "other" (first b))
+                        (map "block" (first b) "relation" "contains" "other" (first a)))))))
+              (list/drop items (+ i 1))))))
+      (range (len items)))))
+
+(defn cmd-overlap (pos opts)
+  (when (< (len pos) 2) (usage-error "overlap needs two or more CIDR blocks"))
+  (let ((found (find-overlaps pos (list/map parse-cidr pos))))
+    (list (if (= found (list)) 0 1)
+      (cond
+        ((has? opts "--json") (to-json found))
+        ((= found (list)) (str "no overlaps in " (len pos) " blocks\n"))
+        (else (str/join (list/map (fn (f) (str (str/join (vals f) " ") "\n")) found) ""))))))
+
+; Find the smallest network that has all the blocks. The common high bits give its prefix.
+(defn supernet (blocks)
+  (let ((low (apply min (list/map (fn (b) (get b "base")) blocks)))
+        (high (apply max (list/map last-of blocks))))
+    (make-block low (- (bit/clz (bit/xor low high)) 32))))
+
+; Count the different addresses. The sort puts a block before the blocks that it contains.
+(defn count-used (blocks)
+  (let ((end -1) (used 0))
+    (list/map
+      (fn (b)
+        (when (> (get b "base") end)
+          (set! used (+ used (get b "size")))
+          (set! end (last-of b))))
+      (list/sort-by (fn (b) (+ (* (get b "base") 64) (get b "prefix"))) blocks))
+    used))
+
+(defn cmd-chart (pos opts)
+  (when (= pos (list)) (usage-error "chart needs a CIDR"))
+  (let ((blocks (list/map parse-cidr pos))
+        (net (if (has? opts "--in") (parse-cidr (get opts "--in")) (supernet blocks)))
+        (width (parse-number (get opts "--width" "40") 1 200 "--width"))
+        (total (get net "size"))
+        (outside (list/find (fn (b) (or (< (get b "base") (get net "base")) (> (last-of b) (last-of net)))) blocks)))
+    (when outside (usage-error (str (cidr outside) " is not in " (cidr net))))
+    (let ((used (count-used blocks))
+          (row (fn (label size) (list (str (str/pad-right label 18) " " (str/pad-left (percent size total) 6)) size))))
+      (list 0
+        (str (cidr net) ": " total (if (= total 1) " address, " " addresses, ") (percent used total) " used\n"
+             (chart/bar
+               (push (list/map (fn (b) (row (cidr b) (get b "size"))) blocks) (row "free" (- total used)))
+               width)
+             "\n")))))
+
+(def COMMANDS
+  (map "info" (list cmd-info (map "--json" "flag"))
+       "split" (list cmd-split (map "--json" "flag"))
+       "allocate" (list cmd-allocate (map "--json" "flag" "--reserve" "value"))
+       "overlap" (list cmd-overlap (map "--json" "flag"))
+       "chart" (list cmd-chart (map "--in" "value" "--width" "value"))))
+
+; Run one command. Returns (code out err).
+(defn run-command (argv)
+  (try
+    (let ((command (get COMMANDS (or (first argv) ""))))
+      (when (nil? command) (usage-error (str "the command must be one of: " (str/join (keys COMMANDS) ", "))))
+      (let ((args (parse-args (rest argv) (nth command 1))))
+        (push ((first command) (get args "pos") (get args "opts")) "")))
+    (catch e
+      (if (str/starts-with? e "no space: ")
+        (list 1 "" (str TOOL ": " (str/strip-prefix e "no space: ")))
+        (list 2 "" (str TOOL ": " e))))))
+
+; ---- Self-test -------------------------------------------------------------
+(def CHECKS 0)
+(def FAILURES (list))
+
+(defn check (name got want)
+  (set! CHECKS (+ CHECKS 1))
+  (unless (= got want)
+    (set! FAILURES (push FAILURES (str name "\n    got:  " (repr got) "\n    want: " (repr want))))))
+
+; Run one command line. Gives "CODE" and the text of stdout and stderr.
+(defn run-line (line)
+  (let ((r (run-command (str/split-ws line)))) (str (first r) "\n" (nth r 1) (nth r 2))))
+
+(defn test-blocks ()
+  (check "info" (run-line "info 10.1.2.3/20") "0
+network     10.1.0.0/20
+netmask     255.255.240.0
+wildcard    0.0.15.255
+broadcast   10.1.15.255
+first_host  10.1.0.1
+last_host   10.1.15.254
+hosts       4094
+addresses   4096
+type        private (RFC 1918)
+")
+  (check "hosts of small blocks" (list/map (fn (t) (nth (hosts-of (parse-cidr t)) 2)) (list "1.1.1.0/30" "1.1.1.0/31" "1.1.1.1"))
+    (list 2 2 1))
+  (check "types" (list/map (fn (t) (type-of (parse-cidr t)))
+                           (list "127.0.0.1" "169.254.7.0/24" "172.32.0.0/16" "192.0.0.0/8"))
+    (list "loopback (RFC 1122)" "link-local (RFC 3927)" "public" "mixed (contains 192.0.0.0/24, IETF protocols (RFC 6890))"))
+  ; net/cidr-info is a second opinion for the smallest and the largest prefix also.
+  (check "agrees with net/cidr-info"
+    (list/map (fn (t) (let ((b (parse-cidr t))) (list (net/int-to-ip (get b "base")) (net/int-to-ip (last-of b)) (net/int-to-ip (mask-of (get b "prefix"))) (get b "size"))))
+              (list "200.1.2.3/0" "10.255.7.9/13" "1.2.3.4/32"))
+    (list/map (fn (t) (let ((i (net/cidr-info t))) (list (get i "network") (get i "broadcast") (get i "mask") (get i "count"))))
+              (list "200.1.2.3/0" "10.255.7.9/13" "1.2.3.4/32")))
+  (check "agrees with net/cidr-subnets" (list/map cidr (split-block (parse-cidr "10.9.8.0/22") 25))
+    (net/cidr-subnets "10.9.8.0/22" 25))
+  (check "split" (run-line "split 192.168.0.0/24 25") "0
+| Subnet           | First host    | Last host     | Hosts |
+| ---------------- | ------------- | ------------- | ----- |
+| 192.168.0.0/25   | 192.168.0.1   | 192.168.0.126 | 126   |
+| 192.168.0.128/25 | 192.168.0.129 | 192.168.0.254 | 126   |
+"))
+
+(defn test-plans ()
+  (check "allocate" (run-line "allocate 10.0.0.0/23 db:50,web:200,/28,2") "0
+| Name | Subnet       | First     | Last       | Needed | Hosts |
+| ---- | ------------ | --------- | ---------- | ------ | ----- |
+| web  | 10.0.0.0/24  | 10.0.0.0  | 10.0.0.255 | 200    | 254   |
+| db   | 10.0.1.0/26  | 10.0.1.0  | 10.0.1.63  | 50     | 62    |
+|      | 10.0.1.64/28 | 10.0.1.64 | 10.0.1.79  | 14     | 14    |
+|      | 10.0.1.80/30 | 10.0.1.80 | 10.0.1.83  | 2      | 2     |
+
+Used: 340 of 512 addresses (66.4%)
+Free: 10.0.1.84/30 10.0.1.88/29 10.0.1.96/27 10.0.1.128/25
+")
+  (check "reserve changes the size"
+    (list/map (fn (n) (get (parse-request "a:254" n) "prefix")) (list 0 2 3)) (list 24 24 23))
+  (check "allocate json" (json/parse (str/slice (run-line "allocate --json --reserve 5 10.0.0.0/27 a:11,b:11") 2))
+    (map "vpc" "10.0.0.0/27" "used" 32 "addresses" 32
+         "subnets" (list (map "name" "a" "subnet" "10.0.0.0/28" "hosts_needed" 11 "hosts" 11)
+                         (map "name" "b" "subnet" "10.0.0.16/28" "hosts_needed" 11 "hosts" 11))
+         "free" (list)))
+  (check "no space" (run-line "allocate 10.0.0.0/24 200,10") "1
+cidr_planner: the subnets need 272 addresses, but 10.0.0.0/24 has 256")
+  (check "overlap" (run-line "overlap 10.0.0.0/16 10.0.5.0/24 10.1.0.0/16 10.0.5.9/24") "1
+10.0.0.0/16 contains 10.0.5.0/24
+10.0.0.0/16 contains 10.0.5.9/24
+10.0.5.0/24 is equal to 10.0.5.9/24
+")
+  (check "no overlap" (run-line "overlap 10.0.0.0/25 10.0.0.128/25") "0\nno overlaps in 2 blocks\n")
+  (check "chart" (run-line "chart --width 8 10.0.0.0/24 10.0.0.0/25 10.0.2.0/23") "0
+10.0.0.0/22: 1024 addresses, 75.0% used
+10.0.0.0/24         25.0% | ████ 256
+10.0.0.0/25         12.5% | ██ 128
+10.0.2.0/23         50.0% | ████████ 512
+free                25.0% | ████ 256
+"))
+
+(defn test-errors ()
+  (list/map
+    (fn (line)
+      (let ((pair (str/split line " => ")))
+        (check (first pair) (str/join (list/take (str/lines (run-line (first pair))) 2) " ") (nth pair 1))))
+    (str/lines "info 10.0.0.256/24 => 2 cidr_planner: '10.0.0.256/24' is not a valid IPv4 block
+info 10.0.0.0/33 => 2 cidr_planner: the prefix of '10.0.0.0/33' must be a number from 0 to 32, not '33'
+split 10.0.0.0/24 23 => 2 cidr_planner: the new prefix must be a number from 24 to 32, not '23'
+split 10.0.0.0/8 24 => 2 cidr_planner: this split gives 65536 subnets, and the limit is 4096
+allocate 10.0.0.0/24 a:0 => 2 cidr_planner: the size in 'a:0' must be a number from 1 to 4294967296, not '0'
+chart --in 10.0.0.0/24 10.1.0.0/24 => 2 cidr_planner: 10.1.0.0/24 is not in 10.0.0.0/24
+overlap --nope => 2 cidr_planner: unknown option '--nope'
+draw => 2 cidr_planner: the command must be one of: info, split, allocate, overlap, chart")))
+
+(defn self-test ()
+  (let ((crash (try (do (test-blocks) (test-plans) (test-errors) nil) (catch e (str "stopped: " e)))))
+    (when crash (set! FAILURES (push FAILURES crash)))
+    (if (= FAILURES (list))
+      (do (println (str "PASS: " TOOL " (" CHECKS " checks)")) 0)
+      (do (list/map (fn (f) (eprintln (str "FAIL: " f))) FAILURES)
+          (eprintln (str "FAIL: " TOOL " (" (len FAILURES) " of " CHECKS " checks)"))
+          1))))
+
+; ---- Entry point -----------------------------------------------------------
+(defn main (argv)
+  (cond
+    ((or (list/contains? argv "--help") (list/contains? argv "-h")) (println HELP) 0)
+    ((= argv (list "--self-test")) (self-test))
+    (else
+      (let ((r (run-command argv)))
+        (print (nth r 1))
+        (unless (= (nth r 2) "") (eprintln (nth r 2)))
+        (first r)))))
+
+(sys/exit (main (sys/args)))

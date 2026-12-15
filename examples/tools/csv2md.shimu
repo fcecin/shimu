@@ -1,0 +1,555 @@
+#!/usr/bin/env shimu
+; examples/tools/csv2md.shimu - CSV and TSV converter and inspector
+;
+; Reads CSV or TSV text, then filters, sorts, selects, or summarizes the columns.
+; Writes an aligned Markdown table, JSON, JSONL, or CSV.
+;
+; Usage:  shimu examples/tools/csv2md.shimu [options] [FILE | -]
+; Exit:   0 = success, 1 = data or file error, 2 = usage error
+
+(def TOOL "csv2md")
+
+(def HELP "csv2md - CSV and TSV converter and inspector
+
+Usage: csv2md.shimu [options] [FILE | -]
+
+  FILE                 Input file. Use - (or a pipe) to read stdin.
+
+Options:
+  --delim CHAR         Input delimiter: one character, or 'tab'.
+                       Default: tab for .tsv and .tab files, else a comma.
+  --format FMT         md (default), json, jsonl, or csv.
+  --where EXPR         Keep the rows that match. Repeat it to combine with AND.
+                         COL=VAL   equal          COL!=VAL  not equal
+                         COL~RE    matches ERE    COL!~RE   does not match
+  --sort COL           Sort by a column: by number if all its values are numbers.
+                       Empty values are always last.
+  --desc               Sort in descending order.
+  --select C1,C2       Keep only these columns, in this order.
+  --stats C1[,C2]      Show count, sum, min, max, mean, and median of columns.
+  -h, --help           Show this help.
+  --self-test          Run the built-in tests.
+
+Numeric columns are right-aligned in Markdown, and are numbers in JSON.
+Decimal values keep their exact digits.
+
+Examples:
+  csv2md.shimu data.csv
+  csv2md.shimu --where 'city=Oslo' --sort age --desc --select name,age data.csv
+  csv2md.shimu --stats price,qty --format json data.tsv")
+
+; ---- Errors and command line -----------------------------------------------
+; A usage error has this prefix. The entry point gives it exit code 2.
+(defn usage-error (msg) (error (str "usage: " msg)))
+
+; Parse argv against spec, a map of "--name" to "flag", "value", or "list".
+; Returns {opts, pos}. Accepts `--name=value`, and `--` to stop the options.
+(defn parse-args (argv spec)
+  (let ((opts (map)) (pos (list)) (i 0) (n (len argv)) (raw false))
+    (while (< i n)
+      (let ((a (nth argv i)))
+        (if (or raw (= a "-") (not (str/starts-with? a "-")))
+          (set! pos (push pos a))
+          (if (= a "--")
+            (set! raw true)
+            (let ((eq (if (str/starts-with? a "--") (str/split-once a "=") nil))
+                  (name (if eq (first eq) a))
+                  (kind (get spec name)))
+              (cond
+                ((nil? kind) (usage-error (str "unknown option '" name "'")))
+                ((= kind "flag")
+                  (when eq (usage-error (str "option '" name "' does not take a value")))
+                  (set! opts (assoc opts name true)))
+                (else
+                  (unless eq
+                    (set! i (+ i 1))
+                    (when (>= i n) (usage-error (str "option '" name "' needs a value"))))
+                  (let ((v (if eq (nth eq 1) (nth argv i))))
+                    (set! opts
+                      (assoc opts name
+                        (if (= kind "list") (push (get opts name (list)) v) v))))))))))
+      (set! i (+ i 1)))
+    (map "opts" opts "pos" pos)))
+
+(def OPTION-SPEC
+  (map "--delim" "value" "--format" "value" "--where" "list" "--sort" "value"
+       "--desc" "flag" "--select" "value" "--stats" "value"))
+
+; ---- Decimal numbers with all digits -------------------------------------------------
+; shimu has integers only. A decimal value becomes an integer with a fixed scale.
+(defn digits? (s) (and (!= s "") (= (str/trim s "0123456789") "")))
+
+; "12" and "-0.50" are numbers. "1.", ".5", "+1", and "1e3" are text.
+(defn number? (s)
+  (or (digits? s)
+      (let ((parts (str/split (str/strip-prefix s "-") ".")))
+        (and (<= (len parts) 2) (list/all? digits? parts)))))
+
+(defn frac-len (s) (let ((p (str/split-once s "."))) (if p (str/len (nth p 1)) 0)))
+
+; "1.5" at scale 3 becomes 1500. An integer overflow is an error.
+(defn scale-number (s scale)
+  (let ((p (or (str/split-once s ".") (list s ""))))
+    (try (to-int (str (first p) (str/pad-right (nth p 1) scale "0")))
+      (catch e (error (str "number '" s "' is too large"))))))
+
+; 1500 at scale 3 becomes "1.5".
+(defn unscale-number (n scale)
+  (let ((digits (str/pad-left (to-str (math/abs n)) (+ scale 1) "0"))
+        (cut (- (str/len digits) scale))
+        (frac (str/trim-right (str/slice digits cut) "0")))
+    (str (if (< n 0) "-" "") (str/slice digits 0 cut) (if (= frac "") "" ".") frac)))
+
+; A column is numeric if it has a number, and each value is a number or empty.
+; The first test is fast. It finds a text column with one call.
+(defn numeric? (cells)
+  (and (= (str/trim (str/join cells " ") "0123456789.- ") "")
+       (list/any? (fn (c) (!= c "")) cells)
+       (list/all? (fn (c) (or (= c "") (number? c))) cells)))
+
+; ---- Table model {"header" (str...) "rows" ((str...)...) "warn" (str...)} -----
+(defn make-table (header rows warn) (map "header" header "rows" rows "warn" warn))
+
+(def BOM (str/from-bytes (list 239 187 191)))
+
+; Give each duplicate header name a suffix, so "x", "x" becomes "x", "x_2".
+(defn unique-names (names)
+  (let ((seen (list)))
+    (while (< (len seen) (len names))
+      (let ((name (nth names (len seen))) (k 2) (cand name))
+        (while (list/contains? seen cand)
+          (set! cand (str name "_" k))
+          (set! k (+ k 1)))
+        (set! seen (push seen cand))))
+    seen))
+
+; Give the warnings for the repeated names in a header.
+(defn rename-warnings (header names)
+  (list/map (fn (p) (str "duplicate column '" (first p) "' is now '" (nth p 1) "'"))
+    (list/filter (fn (p) (!= (first p) (nth p 1))) (list/zip header names))))
+
+; Make each row as long as the header. A long row is an error, because a cut removes data.
+(defn fit-row (row width)
+  (let ((missing (- width (len row))))
+    (if (< missing 0)
+      (error (str "a record has " (len row) " fields, but the header has " width ": " (str/join row ",")))
+      (concat row (list/repeat missing "")))))
+
+(defn read-table (text delim)
+  (let ((records (csv/parse (str/strip-prefix text BOM) delim)))
+    (when (= records (list)) (error "the input has no header record"))
+    (let ((header (first records))
+          (width (len header))
+          (unique (= (len (list/unique header)) width))
+          (names (if unique header (unique-names header)))
+          ; A blank line is an empty value only when the table has one column.
+          (rows (if (= width 1) (rest records)
+                  (list/reject (fn (r) (= r (list ""))) (rest records))))
+          (bad (list/count (fn (r) (!= (len r) width)) rows)))
+      (make-table
+        names
+        (if (= bad 0) rows (list/map (fn (r) (fit-row r width)) rows))
+        (concat
+          (if unique (list) (rename-warnings header names))
+          (if (= bad 0) (list) (list (str "records with empty values added: " bad))))))))
+
+; Spaces around a name are not important, because many files have "a, b" headers.
+(defn column-index (table name)
+  (let ((names (list/map str/trim (get table "header")))
+        (i (list/index-of names (str/trim name))))
+    (when (< i 0)
+      (error (str "unknown column '" name "' (columns: " (str/join names ", ") ")")))
+    i))
+
+(defn column-cells (table idx) (list/map (fn (r) (nth r idx)) (get table "rows")))
+
+; ---- Row filters -----------------------------------------------------------
+; Find "COL<op>VALUE". The longest name that fits wins, so a name can contain '='.
+(defn parse-where (expr header)
+  (let ((ops (list "=" "~" "!=" "!~"))
+        (fits? (fn (name)
+                 (and (str/starts-with? expr name)
+                      (list/any? (fn (op) (str/starts-with? expr (str name op))) ops))))
+        (name (list/max-by str/len (list/filter fits? (list/map str/trim header)))))
+    (when (nil? name)
+      (error (str "--where '" expr "' must be COL=VAL, COL!=VAL, COL~RE, or COL!~RE"
+                  " (columns: " (str/join header ", ") ")")))
+    (let ((tail (str/slice expr (str/len name)))
+          (body (str/strip-prefix tail "!")))
+      (map "col" name "negate" (!= tail body)
+           "regex" (str/starts-with? body "~") "val" (str/slice body 1)))))
+
+(defn apply-where (table expr)
+  (let ((w (parse-where expr (get table "header")))
+        (idx (column-index table (get w "col")))
+        (val (get w "val"))
+        (negate (get w "negate"))
+        (hit? (if (get w "regex") (fn (cell) (re/match? val cell)) (fn (cell) (= cell val)))))
+    ; Test the regex one time first, so an invalid regex gives an error on an empty table also.
+    ; WORKAROUND: the text of a regex error is different in the two runtimes.
+    (try (hit? "")
+      (catch e (error (if (str/contains? e "invalid regex") (str "--where '" expr "' has an invalid regex") e))))
+    (assoc table "rows"
+      (list/filter (fn (r) (!= (hit? (nth r idx)) negate)) (get table "rows")))))
+
+; Compare two validated decimal strings without scaling to int64 (avoids overflow).
+(defn parse-dec-parts (s)
+  (let ((neg (str/starts-with? s "-"))
+        (body (if neg (str/slice s 1) s))
+        (p (or (str/split-once body ".") (list body "")))
+        (ip0 (str/trim-left (first p) "0"))
+        (ip (if (= ip0 "") "0" ip0))
+        (fp (str/trim-right (nth p 1) "0")))
+    (list (and neg (not (and (= ip "0") (= fp "")))) ip fp)))
+
+(defn cmp-dec-str (a b)
+  (let ((pa (parse-dec-parts a)) (pb (parse-dec-parts b))
+        (na (first pa)) (nb (first pb)))
+    (cond
+      ((!= na nb) (if na -1 1))
+      (else
+        (let ((ia (nth pa 1)) (ib (nth pb 1))
+              (mag (cond
+                     ((< (str/len ia) (str/len ib)) -1)
+                     ((> (str/len ia) (str/len ib)) 1)
+                     ((!= ia ib) (str/compare ia ib))
+                     (else (str/compare (nth pa 2) (nth pb 2))))))
+          (if na (- 0 mag) mag))))))
+
+; ---- Sort and select -------------------------------------------------------
+(defn sort-table (table name desc)
+  (let ((idx (column-index table name))
+        (parts (list/partition (fn (r) (!= (nth r idx) "")) (get table "rows")))
+        (full (first parts))
+        (cells (list/map (fn (r) (nth r idx)) full))
+        (num? (numeric? cells))
+        (cmp (if num?
+               (fn (a b) (cmp-dec-str (nth a idx) (nth b idx)))
+               (fn (a b) (str/compare (nth a idx) (nth b idx))))))
+    ; Reverse before and after a descending sort, so equal rows keep their order.
+    (assoc table "rows"
+      (concat
+        (if desc
+          (list/reverse (list/sort-with cmp (list/reverse full)))
+          (list/sort-with cmp full))
+        (nth parts 1)))))
+
+(defn select-columns (table names)
+  (let ((idxs (list/map (fn (n) (column-index table n)) names))
+        (pick (fn (row) (list/map (fn (i) (nth row i)) idxs))))
+    (make-table (pick (get table "header")) (list/map pick (get table "rows")) (get table "warn"))))
+
+; ---- Statistics ------------------------------------------------------------
+; The scale has two more digits than the data, so the mean keeps two more decimals.
+(defn column-stats (table name)
+  (let ((cells (column-cells table (column-index table name)))
+        (full (list/filter (fn (c) (!= c "")) cells))
+        (bad (list/find (fn (c) (not (number? c))) full)))
+    (when bad (error (str "column '" name "' is not numeric: it contains '" bad "'")))
+    (when (= full (list)) (error (str "column '" name "' has no values")))
+    (let ((scale (+ 2 (apply max (list/map frac-len full))))
+          (nums (list/map (fn (c) (scale-number c scale)) full))
+          (st (try (math/stats nums)
+                (catch e
+                  (if (str/contains? e "overflow")
+                    (error (str "the values in column '" name "' are too large for exact statistics"))
+                    (error e))))))
+      (concat
+        (list name (to-str (get st "count")) (to-str (- (len cells) (len full))))
+        (list/map (fn (k) (unscale-number (get st k) scale))
+                  (list "sum" "min" "max" "mean" "median"))))))
+
+(defn stats-table (table names)
+  (make-table
+    (list "column" "count" "empty" "sum" "min" "max" "mean" "median")
+    (list/map (fn (n) (column-stats table n)) names)
+    (get table "warn")))
+
+; ---- Output formats --------------------------------------------------------
+; Each renderer works on columns first, then transposes them into lines.
+(defn columns (table) (list/transpose (concat (list (get table "header")) (get table "rows"))))
+
+; Escape the pipes in one cell, and write its line breaks as <br>.
+; A backslash before a pipe must be doubled. If not, it cancels the pipe escape.
+(defn md-cell (cell)
+  (let ((parts (str/split cell "|"))
+        (slashes (fn (p) (str/slice p (str/len (str/trim-right p "\\")))))
+        (safe (str/join
+                (push (list/map (fn (p) (str p (slashes p))) (list/init parts)) (list/last parts))
+                "\\|")))
+    (str/replace (str/replace (str/replace safe "\r\n" "<br>") "\n" "<br>") "\r" "<br>")))
+
+; Most columns have no special characters. One test of the joined text finds them.
+(defn md-cells (cells)
+  (let ((text (str/join cells " ")))
+    (if (list/any? (fn (c) (str/contains? text c)) (list "|" "\n" "\r"))
+      (list/map md-cell cells)
+      cells)))
+
+; Pad the cells of one column, and add the rule below the header cell.
+; WORKAROUND: table/format pads by bytes and cannot align to the right.
+; This code pads by display width, so text such as "東京" stays aligned.
+(defn md-column (cells right)
+  (let ((sizes (list/map ansi/width cells))
+        (width (apply max (push sizes 3)))
+        (pad (if right str/pad-left str/pad-right))
+        ; The pad builtins count bytes, so add the bytes that have no display width.
+        (padded (list/zip-with (fn (c size) (pad c (+ width (- (str/len c) size)))) cells sizes))
+        (rule (if right (str (str/repeat "-" (- width 1)) ":") (str/repeat "-" width))))
+    (concat (list (first padded) rule) (rest padded))))
+
+(defn render-md (table)
+  (str/join
+    (list/map
+      (fn (cells) (str "| " (str/join cells " | ") " |\n"))
+      (list/transpose
+        (list/map (fn (c) (md-column (md-cells c) (numeric? (rest c)))) (columns table))))
+    ""))
+
+; A JSON number is safe if it is canonical and has 15 characters or fewer.
+; A value such as "007" or a long identifier stays a string.
+(defn json-number? (s)
+  (let ((whole (first (str/split (str/strip-prefix s "-") "."))))
+    (and (or (= whole "0") (not (str/starts-with? whole "0")))
+         (!= s "-0")
+         (<= (str/len s) 15))))
+
+(defn json-column (cells)
+  (let ((key (str (json/encode (first cells)) ":"))
+        (vals (rest cells))
+        (typed (and (numeric? vals) (list/all? (fn (c) (or (= c "") (json-number? c))) vals))))
+    (list/map
+      (fn (c) (str key (cond ((not typed) (json/encode c)) ((= c "") "null") (else c))))
+      vals)))
+
+(defn json-rows (table)
+  (list/map (fn (cells) (str "{" (str/join cells ",") "}"))
+            (list/transpose (list/map json-column (columns table)))))
+
+(defn render-json (table)
+  (let ((rows (json-rows table)))
+    (if (= rows (list)) "[]\n" (str "[\n  " (str/join rows ",\n  ") "\n]\n"))))
+
+(defn render-jsonl (table) (str/join (list/map (fn (r) (str r "\n")) (json-rows table)) ""))
+
+; WORKAROUND: csv/encode writes a lone empty field as an empty line.
+; csv/parse then removes the last row of a one-column table. An explicit "" keeps it.
+(defn render-csv (table delim)
+  (str/join
+    (list/map
+      (fn (r) (if (= r (list "")) "\"\"\n" (str (csv/encode (list r) delim) "\n")))
+      (concat (list (get table "header")) (get table "rows")))
+    ""))
+
+(defn render (table fmt delim)
+  (case fmt
+    ("md" (render-md table))
+    ("json" (render-json table))
+    ("jsonl" (render-jsonl table))
+    (else (render-csv table delim))))
+
+; ---- Command, argv -> {code out err} ---------------------------------------
+(defn pick-delim (opt path)
+  (cond
+    ((nil? opt) (if (list/contains? (list ".tsv" ".tab") (str/lower (path/ext path))) "\t" ","))
+    ((or (= opt "tab") (= opt "\\t")) "\t")
+    ((or (!= (str/len opt) 1) (list/contains? (list "\"" "\n" "\r") opt))
+      (usage-error "--delim must be one character, or 'tab'"))
+    (else opt)))
+
+; A column list is one CSV record, so a name can contain a comma if it has quotes.
+(defn name-list (text opt)
+  (let ((rows (csv/parse text)))
+    (when (or (= (len rows) 0) (= (len (first rows)) 0))
+      (usage-error (str opt " needs at least one column name")))
+    (first rows)))
+
+; read-input is a function from a path to its text. The tests supply their own.
+(defn convert (argv read-input)
+  (let ((args (parse-args argv OPTION-SPEC))
+        (opts (get args "opts"))
+        (pos (get args "pos"))
+        (fmt (get opts "--format" "md"))
+        (path (if (> (len pos) 0) (first pos) nil))
+        (delim (pick-delim (get opts "--delim") (or path "-"))))
+    (when (> (len pos) 1) (usage-error "use only one input file"))
+    (when (and (has? opts "--desc") (not (has? opts "--sort"))) (usage-error "--desc needs --sort"))
+    (unless (list/contains? (list "md" "json" "jsonl" "csv") fmt)
+      (usage-error (str "unknown format '" fmt "' (use md, json, jsonl, or csv)")))
+    (let ((kept (list/reduce apply-where (read-table (read-input path) delim)
+                             (get opts "--where" (list))))
+          (sorted (if (has? opts "--sort")
+                    (sort-table kept (get opts "--sort") (has? opts "--desc"))
+                    kept))
+          (shown (cond
+                   ((has? opts "--stats") (stats-table sorted (name-list (get opts "--stats") "--stats")))
+                   ((has? opts "--select") (select-columns sorted (name-list (get opts "--select") "--select")))
+                   (else sorted))))
+      (map "code" 0
+           "out" (render shown fmt delim)
+           "err" (str/join (list/map (fn (w) (str TOOL ": warning: " w "\n")) (get shown "warn")) "")))))
+
+; Run the command. An error becomes an exit code and a message.
+(defn run-command (argv read-input)
+  (try (convert argv read-input)
+    (catch e
+      (if (str/starts-with? e "usage: ")
+        (map "code" 2 "out" ""
+             "err" (str TOOL ": " (str/strip-prefix e "usage: ") "\nTry '" TOOL ".shimu --help'.\n"))
+        (map "code" 1 "out" "" "err" (str TOOL ": " e "\n"))))))
+
+(defn read-path (path)
+  (cond
+    ((nil? path)
+      (when (tty/isatty? "stdin") (usage-error "no input file (use - to read the terminal)"))
+      (io/read-stdin))
+    ((= path "-") (io/read-stdin))
+    (else (fs/read path))))
+
+; ---- Self-test -------------------------------------------------------------
+(def CHECKS 0)
+(def FAILURES (list))
+
+(defn check (name got want)
+  (set! CHECKS (+ CHECKS 1))
+  (unless (= got want)
+    (set! FAILURES (push FAILURES (str name "\n    got:  " (repr got) "\n    want: " (repr want))))))
+
+; Call f with a new temporary directory. Remove the directory after success, error, or a signal.
+; The traps come before the directory, so a signal cannot come between the two steps.
+(defn with-temp-dir (f)
+  (let ((dir nil)
+        (trap-all (fn (handler) (list/map (fn (s) (sys/trap s handler)) (list "INT" "TERM" "HUP")))))
+    (trap-all (fn (sig) (when dir (fs/rm dir)) (sys/exit (case sig ("INT" 130) ("TERM" 143) (else 129)))))
+    (set! dir (fs/mktemp (str TOOL "-") true))
+    (let ((failure (try (do (f dir) nil) (catch e (str "stopped: " e)))))
+      (fs/rm dir)
+      (trap-all "default")
+      (when failure (error failure))
+      (not (fs/exists? dir)))))
+
+(def SAMPLE "name,city,qty,price,code
+Ana,Oslo,3,9.50,007
+Bo,\"Rio | \"\"RJ\"\"\",12,10,042
+Cy,東京,,-0.25,100
+Di,Oslo,3,100.125,9
+")
+
+; Run one command line on the text of a file. An error gives "exit CODE: MESSAGE".
+(defn run-line (line text)
+  (let ((r (run-command (str/split-ws line) (fn (path) text))))
+    (if (= (get r "code") 0)
+      (str (get r "out") (get r "err"))
+      (str "exit " (get r "code") ": " (first (str/lines (get r "err")))))))
+
+(defn test-output ()
+  (check "md table" (run-line "" SAMPLE)
+"| name | city        | qty |   price | code |
+| ---- | ----------- | --: | ------: | ---: |
+| Ana  | Oslo        |   3 |    9.50 |  007 |
+| Bo   | Rio \\| \"RJ\" |  12 |      10 |  042 |
+| Cy   | 東京        |     |   -0.25 |  100 |
+| Di   | Oslo        |   3 | 100.125 |    9 |
+")
+  (check "md header only" (run-line "" "a,bb\n") "| a   | bb  |\n| --- | --- |\n")
+  (check "md newline in a cell" (md-cell "x\r\ny|z\nw") "x<br>y\\|z<br>w")
+  (check "md backslash before a pipe" (md-cell "a\\|b|C:\\d") "a\\\\\\|b\\|C:\\d")
+  (let ((js (run-line "--format json" SAMPLE)))
+    (check "json is valid" (json/valid? js) true)
+    (check "json" js "[
+  {\"name\":\"Ana\",\"city\":\"Oslo\",\"qty\":3,\"price\":9.50,\"code\":\"007\"},
+  {\"name\":\"Bo\",\"city\":\"Rio | \\\"RJ\\\"\",\"qty\":12,\"price\":10,\"code\":\"042\"},
+  {\"name\":\"Cy\",\"city\":\"東京\",\"qty\":null,\"price\":-0.25,\"code\":\"100\"},
+  {\"name\":\"Di\",\"city\":\"Oslo\",\"qty\":3,\"price\":100.125,\"code\":\"9\"}
+]
+"))
+  (check "json with no rows" (run-line "--format json" "a,b\n") "[]\n")
+  (check "jsonl keeps long numbers as text" (run-line "--format jsonl" "id,n\n1234567890123456,0\n")
+    "{\"id\":\"1234567890123456\",\"n\":0}\n")
+  (check "stats" (run-line "--stats v,n --format csv" "v,n\n3,9.50\n12,10\n,-0.25\n")
+    "column,count,empty,sum,min,max,mean,median
+v,2,1,15,3,12,7.5,7.5
+n,3,0,19.25,-0.25,10,6.4166,9.5
+"))
+
+(def ROWS "k,v\na,3\nb,12\nc,\nd,3\n")
+
+(defn test-rows ()
+  (check "where equal" (run-line "--where v=3 --format csv" ROWS) "k,v\na,3\nd,3\n")
+  (check "where not equal" (run-line "--where=v!=3 --format csv" ROWS) "k,v\nb,12\nc,\n")
+  (check "where regex" (run-line "--where k~^(a|b) --format csv" ROWS) "k,v\na,3\nb,12\n")
+  (check "where twice" (run-line "--where k!~^a --where v=3 --format csv" ROWS) "k,v\nd,3\n")
+  (check "where longest name" (get (parse-where "a=b=c" (list "a" "a=b")) "val") "c")
+  (check "sort numbers" (run-line "--sort v --select k,v --format csv" ROWS) "k,v\na,3\nd,3\nb,12\nc,\n")
+  (check "sort numbers down" (run-line "--sort v --desc --format csv" ROWS) "k,v\nb,12\na,3\nd,3\nc,\n")
+  (check "sort decimals" (run-line "--sort n --format csv" "n\n10\n9.50\n-0.25\n") "n\n-0.25\n9.50\n10\n")
+  (check "sort text" (run-line "--sort v --format csv" "v\nb10\nb9\na\n") "v\na\nb10\nb9\n"))
+
+(defn test-input ()
+  (check "tab" (run-line "--delim tab --format csv" "a\tb\n1\t2\n") "a\tb\n1\t2\n")
+  (check "semicolon" (run-line "--delim=; --format jsonl" "a;b\n1;x,y\n") "{\"a\":1,\"b\":\"x,y\"}\n")
+  (check "bom, crlf, and blank lines"
+    (run-line "--format jsonl" (str BOM "a,b\r\n\r\n1,2\r\n\r\n")) "{\"a\":1,\"b\":2}\n")
+  (check "name with spaces and a comma"
+    (run-line "--select \"c,d\",b --format csv" "a, b,\"c,d\"\n1,2,3\n") "\"c,d\", b\n3,2\n")
+  (check "short record" (run-line "--format csv" "a,b\n1\n")
+    "a,b\n1,\ncsv2md: warning: records with empty values added: 1\n")
+  (check "duplicate names" (run-line "--format csv" "x,x,x_2\n1,2,3\n")
+    "x,x_2,x_2_2\n1,2,3
+csv2md: warning: duplicate column 'x' is now 'x_2'
+csv2md: warning: duplicate column 'x_2' is now 'x_2_2'
+")
+  (check "one column keeps an empty last value" (run-line "--format csv" "a\nx\n\"\"\n") "a\nx\n\"\"\n"))
+
+(defn test-errors ()
+  (check "long record" (run-line "" "a,b\n1,2,3\n")
+    "exit 1: csv2md: a record has 3 fields, but the header has 2: 1,2,3")
+  (check "empty input" (run-line "" "") "exit 1: csv2md: the input has no header record")
+  (check "open quote" (run-line "" "a\n\"x\n") "exit 1: csv2md: csv/parse: unterminated quoted field")
+  (check "stats of text" (run-line "--stats k" ROWS)
+    "exit 1: csv2md: column 'k' is not numeric: it contains 'a'")
+  (check "stats overflow" (run-line "--stats n" "n\n90000000000000000\n90000000000000000\n")
+    "exit 1: csv2md: the values in column 'n' are too large for exact statistics")
+  (check "unknown column" (run-line "--sort zip" "a,b\n") "exit 1: csv2md: unknown column 'zip' (columns: a, b)")
+  (check "invalid regex" (run-line "--where a~( --format csv" "a\n") "exit 1: csv2md: --where 'a~(' has an invalid regex")
+  (check "invalid filter" (str/starts-with? (run-line "--where zip=1" "a\n") "exit 1: csv2md: --where 'zip=1' must be") true)
+  (check "unknown option" (run-line "--nope" "a\n") "exit 2: csv2md: unknown option '--nope'")
+  (check "missing value" (run-line "--sort" "a\n") "exit 2: csv2md: option '--sort' needs a value")
+  (check "unknown format" (run-line "--format yaml" "a\n")
+    "exit 2: csv2md: unknown format 'yaml' (use md, json, jsonl, or csv)")
+  (check "desc without sort" (run-line "--desc" "a\n") "exit 2: csv2md: --desc needs --sort")
+  (check "long delimiter" (run-line "--delim ab" "a\n")
+    "exit 2: csv2md: --delim must be one character, or 'tab'"))
+
+(defn test-files (dir)
+  (let ((file (path/join dir "t.TSV"))
+        (run (fn (path) (run-command (list "--format" "jsonl" path) read-path))))
+    (fs/write file "a\tb\n1\tx\n")
+    (check "tsv file" (get (run file) "out") "{\"a\":1,\"b\":\"x\"}\n")
+    (check "missing file" (get (run (str file "x")) "code") 1)))
+
+(defn self-test ()
+  (let ((crash (try
+                 (do (test-output) (test-rows) (test-input) (test-errors)
+                     (check "temporary directory is deleted" (with-temp-dir test-files) true)
+                     nil)
+                 (catch e e))))
+    (when crash (set! FAILURES (push FAILURES crash)))
+    (if (= FAILURES (list))
+      (do (println (str "PASS: " TOOL " (" CHECKS " checks)")) 0)
+      (do (list/map (fn (f) (eprintln (str "FAIL: " f))) FAILURES)
+          (eprintln (str "FAIL: " TOOL " (" (len FAILURES) " of " CHECKS " checks)"))
+          1))))
+
+; ---- Entry point -----------------------------------------------------------
+(defn main (argv)
+  (cond
+    ((or (list/contains? argv "--help") (list/contains? argv "-h")) (println HELP) 0)
+    ((= argv (list "--self-test")) (self-test))
+    (else
+      (let ((r (run-command argv read-path)))
+        (print (get r "out"))
+        (unless (= (get r "err") "") (eprintln (str/strip-suffix (get r "err") "\n")))
+        (get r "code")))))
+
+(sys/exit (main (sys/args)))

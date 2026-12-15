@@ -1,0 +1,1234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>shimu vm/dos — Real-Mode MS-DOS .COM Machine (Offline Browser + WebAudio)</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center;
+    background: #0b0e17; color: #dbe7ff; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    padding: 16px; gap: 12px;
+  }
+  .bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    background: #141a29; border: 1px solid #2b3857; border-radius: 6px; padding: 8px 12px;
+    max-width: 980px; width: 100%;
+  }
+  .brand { font-weight: 700; color: #7ee787; letter-spacing: 0.04em; margin-right: 4px; }
+  button, select {
+    background: #1d263b; color: #e8f0ff; border: 1px solid #394b73; border-radius: 4px;
+    padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer;
+  }
+  button:hover, select:hover { background: #273452; border-color: #5b78b8; }
+  button.active { background: #24573b; border-color: #56c271; }
+  .hud { margin-left: auto; font-size: 12px; color: #8da4cf; }
+  .stage {
+    position: relative; background: #000; border: 2px solid #35476e; border-radius: 4px;
+    box-shadow: 0 18px 50px rgba(0,0,0,0.65); line-height: 0;
+  }
+  canvas {
+    display: block; width: 960px; height: 600px; max-width: calc(100vw - 36px); height: auto;
+    aspect-ratio: 320 / 200; image-rendering: pixelated; outline: none; cursor: crosshair;
+  }
+  .hint {
+    max-width: 980px; width: 100%; font-size: 12px; color: #889bbd;
+    display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+  }
+  .stage.drag { border-color: #7ee787; }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <span class="brand">shimu vm/dos</span>
+    <select id="preset" aria-label="Bundled .COM binary">
+      <option value="solstice">solstice.com — SOLSTICE (3802 B)</option>
+      <option value="crt_test">crt_test.com — Mouse &amp; Multi-Key CRT Test (2809 B)</option>
+      <option value="fire256">fire256.com — 253-Byte Fire + Mouse Sparks</option>
+      <option value="greetz80">greetz80.com — 80x25 DOS Text NFO (462 B)</option>
+    </select>
+    <button id="btn-run">Restart</button>
+    <button id="btn-audio">Audio: Off (click to unmute)</button>
+    <button id="btn-load">Load .COM...</button>
+    <input id="file-in" type="file" accept=".com,.COM" style="display:none">
+    <span class="hud" id="hud">60 FPS | 13h</span>
+  </div>
+  <div class="stage" id="stage">
+    <canvas id="crt" width="320" height="200" tabindex="0"></canvas>
+  </div>
+  <div class="hint">
+    <span>Controls: <b>Space</b>/Arrows switch parts &bull; <b>Mouse</b> steers / clicks / drags &bull; <b>Esc</b> exits &bull; Drop any real MS-DOS <code>.COM</code> onto the screen</span>
+    <span id="status">100% offline &bull; zero libraries &bull; 8086/186 + VGA 13h + INT 33h + 4-ch AdLib WebAudio</span>
+  </div>
+
+<script>
+(function () {
+  'use strict';
+
+  // Exact bit-for-bit bundled MS-DOS .COM binaries (verified by base/vm/dos/test_dos.shimu)
+  const PRESETS_B64 = {
+    solstice: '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',
+    fire256: 'uBMAzRC4AKCOwDHAusgD7kIxyYjIgPg/dgKwP+6IyIDoQHMCMMCA+D92ArA/7ojIgOiAcwIwwNDogPg/dgKwP+7+wXXOvTxautoD7PbACHX67PbACHT6v4D3uYACiehpwFVigcAZNonFiOCAyJAmiAVH4um4AwDNM9HpgfrDAHM7gfoEAHY1idBpwEABAciJx7D6JogFJohFASaIhUABJoiFQQH3wwEAdBImiEX/JohFAiaIhcD+JoiFgAIx/7mA9zHAJoqFPwEx2yaKnUABAdgmip1BAQHYJoqdgAIB2MHoAgjAdAL+yCaIBUfi0+RggPgBD4VR/7gDAM0Qww==',
+    crt_test: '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AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==',
+    greetz80: 'tAm6MQHNIbgAuI7AvwEAuVAAJsYFH4HHAgDi9r+hALlQACbGBQuBxwIA4va4AEzNISAgPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PSAgDQogIFMgTyBMIFMgVCBJIEMgRSAgIC8vICAgRCBPIEMgUyBIICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIA0KDQogIGNvZGUgJiBtdXNpYyA6IGRvY3NoICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIA0KICByZXF1aXJlbWVudHMgOiA4MDE4NissIHZnYSBtb2RlIDEzaCwgYWRsaWIgZm0gICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICANCiAgcnVuICAgICAgICAgIDogZG9zLmRvY3NoIHNvbHN0aWNlLmNvbSAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgDQok'
+  };
+
+  function b64ToBytes(b64) {
+    const bin = atob(b64);
+    const u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return u8;
+  }
+
+  // Standard 8x8 IBM VGA ROM BIOS Font (ASCII 0x20..0x7E)
+  const ROM_FONT_8X8 = [
+    [0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00],[0x18,0x3C,0x3C,0x18,0x18,0x00,0x18,0x00],
+    [0x36,0x36,0x14,0x00,0x00,0x00,0x00,0x00],[0x36,0x36,0x7F,0x36,0x7F,0x36,0x36,0x00],
+    [0x0C,0x3E,0x03,0x1E,0x30,0x1F,0x0C,0x00],[0x00,0x63,0x33,0x18,0x0C,0x66,0x63,0x00],
+    [0x1C,0x36,0x1C,0x6E,0x3B,0x33,0x6E,0x00],[0x06,0x06,0x03,0x00,0x00,0x00,0x00,0x00],
+    [0x18,0x0C,0x06,0x06,0x06,0x0C,0x18,0x00],[0x06,0x0C,0x18,0x18,0x18,0x0C,0x06,0x00],
+    [0x00,0x66,0x3C,0xFF,0x3C,0x66,0x00,0x00],[0x00,0x0C,0x0C,0x3F,0x0C,0x0C,0x00,0x00],
+    [0x00,0x00,0x00,0x00,0x00,0x0C,0x0C,0x06],[0x00,0x00,0x00,0x3F,0x00,0x00,0x00,0x00],
+    [0x00,0x00,0x00,0x00,0x00,0x0C,0x0C,0x00],[0x60,0x30,0x18,0x0C,0x06,0x03,0x01,0x00],
+    [0x3E,0x63,0x73,0x7B,0x6F,0x67,0x3E,0x00],[0x0C,0x0E,0x0C,0x0C,0x0C,0x0C,0x3F,0x00],
+    [0x1E,0x33,0x30,0x1C,0x06,0x33,0x3F,0x00],[0x1E,0x33,0x30,0x1C,0x30,0x33,0x1E,0x00],
+    [0x38,0x3C,0x36,0x33,0x7F,0x30,0x78,0x00],[0x3F,0x03,0x1F,0x30,0x30,0x33,0x1E,0x00],
+    [0x1C,0x06,0x03,0x1F,0x33,0x33,0x1E,0x00],[0x3F,0x33,0x30,0x18,0x0C,0x0C,0x0C,0x00],
+    [0x1E,0x33,0x33,0x1E,0x33,0x33,0x1E,0x00],[0x1E,0x33,0x33,0x3E,0x30,0x18,0x0E,0x00],
+    [0x00,0x0C,0x0C,0x00,0x00,0x0C,0x0C,0x00],[0x00,0x0C,0x0C,0x00,0x00,0x0C,0x0C,0x06],
+    [0x18,0x0C,0x06,0x03,0x06,0x0C,0x18,0x00],[0x00,0x00,0x3F,0x00,0x00,0x3F,0x00,0x00],
+    [0x06,0x0C,0x18,0x30,0x18,0x0C,0x06,0x00],[0x1E,0x33,0x30,0x18,0x0C,0x00,0x0C,0x00],
+    [0x3E,0x63,0x7B,0x7B,0x7B,0x03,0x1E,0x00],[0x0C,0x1E,0x33,0x33,0x3F,0x33,0x33,0x00],
+    [0x3F,0x66,0x66,0x3E,0x66,0x66,0x3F,0x00],[0x3C,0x66,0x03,0x03,0x03,0x66,0x3C,0x00],
+    [0x1F,0x36,0x66,0x66,0x66,0x36,0x1F,0x00],[0x7F,0x46,0x16,0x1E,0x16,0x46,0x7F,0x00],
+    [0x7F,0x46,0x16,0x1E,0x16,0x06,0x0F,0x00],[0x3C,0x66,0x03,0x03,0x73,0x66,0x7C,0x00],
+    [0x33,0x33,0x33,0x3F,0x33,0x33,0x33,0x00],[0x1E,0x0C,0x0C,0x0C,0x0C,0x0C,0x1E,0x00],
+    [0x78,0x30,0x30,0x30,0x33,0x33,0x1E,0x00],[0x67,0x66,0x36,0x1E,0x36,0x66,0x67,0x00],
+    [0x0F,0x06,0x06,0x06,0x46,0x66,0x7F,0x00],[0x63,0x77,0x7F,0x7F,0x6B,0x63,0x63,0x00],
+    [0x63,0x67,0x6F,0x7B,0x73,0x63,0x63,0x00],[0x1C,0x36,0x63,0x63,0x63,0x36,0x1C,0x00],
+    [0x3F,0x66,0x66,0x3E,0x06,0x06,0x0F,0x00],[0x1E,0x33,0x33,0x33,0x3B,0x1E,0x38,0x00],
+    [0x3F,0x66,0x66,0x3E,0x36,0x66,0x67,0x00],[0x1E,0x33,0x07,0x0E,0x38,0x33,0x1E,0x00],
+    [0x3F,0x2D,0x0C,0x0C,0x0C,0x0C,0x1E,0x00],[0x33,0x33,0x33,0x33,0x33,0x33,0x3F,0x00],
+    [0x33,0x33,0x33,0x33,0x33,0x1E,0x0C,0x00],[0x63,0x63,0x63,0x6B,0x7F,0x77,0x63,0x00],
+    [0x63,0x63,0x36,0x1C,0x1C,0x36,0x63,0x00],[0x33,0x33,0x33,0x1E,0x0C,0x0C,0x1E,0x00],
+    [0x7F,0x63,0x31,0x18,0x4C,0x66,0x7F,0x00],[0x1E,0x06,0x06,0x06,0x06,0x06,0x1E,0x00],
+    [0x03,0x06,0x0C,0x18,0x30,0x60,0x40,0x00],[0x1E,0x18,0x18,0x18,0x18,0x18,0x1E,0x00],
+    [0x08,0x1C,0x36,0x63,0x00,0x00,0x00,0x00],[0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xFF],
+    [0x0C,0x0C,0x18,0x00,0x00,0x00,0x00,0x00],[0x00,0x00,0x1E,0x30,0x3E,0x33,0x6E,0x00],
+    [0x07,0x06,0x06,0x3E,0x66,0x66,0x3B,0x00],[0x00,0x00,0x1E,0x33,0x03,0x33,0x1E,0x00],
+    [0x38,0x30,0x30,0x3E,0x33,0x33,0x6E,0x00],[0x00,0x00,0x1E,0x33,0x3F,0x03,0x1E,0x00],
+    [0x1C,0x36,0x06,0x0F,0x06,0x06,0x0F,0x00],[0x00,0x00,0x6E,0x33,0x33,0x3E,0x30,0x1F],
+    [0x07,0x06,0x36,0x6E,0x66,0x66,0x67,0x00],[0x0C,0x00,0x0E,0x0C,0x0C,0x0C,0x1E,0x00],
+    [0x30,0x00,0x30,0x30,0x30,0x33,0x33,0x1E],[0x07,0x06,0x66,0x36,0x1E,0x36,0x67,0x00],
+    [0x0E,0x0C,0x0C,0x0C,0x0C,0x0C,0x1E,0x00],[0x00,0x00,0x33,0x7F,0x7F,0x6B,0x63,0x00],
+    [0x00,0x00,0x1F,0x33,0x33,0x33,0x33,0x00],[0x00,0x00,0x1E,0x33,0x33,0x33,0x1E,0x00],
+    [0x00,0x00,0x3B,0x66,0x66,0x3E,0x06,0x0F],[0x00,0x00,0x6E,0x33,0x33,0x3E,0x30,0x78],
+    [0x00,0x00,0x3B,0x6E,0x66,0x06,0x0F,0x00],[0x00,0x00,0x3E,0x03,0x1E,0x30,0x1F,0x00],
+    [0x08,0x0C,0x3E,0x0C,0x0C,0x2C,0x18,0x00],[0x00,0x00,0x33,0x33,0x33,0x33,0x6E,0x00],
+    [0x00,0x00,0x33,0x33,0x33,0x1E,0x0C,0x00],[0x00,0x00,0x63,0x6B,0x7F,0x7F,0x36,0x00],
+    [0x00,0x00,0x63,0x36,0x1C,0x36,0x63,0x00],[0x00,0x00,0x33,0x33,0x33,0x3E,0x30,0x1F],
+    [0x00,0x00,0x3F,0x19,0x0C,0x26,0x3F,0x00],[0x38,0x0C,0x0C,0x07,0x0C,0x0C,0x38,0x00],
+    [0x18,0x18,0x18,0x00,0x18,0x18,0x18,0x00],[0x07,0x0C,0x0C,0x38,0x0C,0x0C,0x07,0x00],
+    [0x6E,0x3B,0x00,0x00,0x00,0x00,0x00,0x00],[0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00]
+  ];
+
+  function bitrev8(b) {
+    let r = 0;
+    for (let i = 0; i < 8; i++) if (b & (1 << i)) r |= (1 << (7 - i));
+    return r;
+  }
+
+  const PARITY_TBL = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = 0, x = i;
+    while (x) { c ^= (x & 1); x >>= 1; }
+    PARITY_TBL[i] = c ^ 1;
+  }
+
+  const FL_CF = 0x0001, FL_PF = 0x0004, FL_AF = 0x0010, FL_ZF = 0x0040, FL_SF = 0x0080, FL_IF = 0x0200, FL_DF = 0x0400, FL_OF = 0x0800;
+  const R_AX = 0, R_CX = 1, R_DX = 2, R_BX = 3, R_SP = 4, R_BP = 5, R_SI = 6, R_DI = 7;
+  const S_ES = 0, S_CS = 1, S_SS = 2, S_DS = 3;
+
+  function s8(v) { return (v << 24) >> 24; }
+  function s16(v) { return (v << 16) >> 16; }
+
+  function createDosVM() {
+    const mem = new Uint8Array(1048576);
+    const pal = new Uint8Array(768);
+    const r = new Uint16Array(8);
+    const s = new Uint16Array(4);
+    const scFifo = new Uint8Array(64);
+    const keyq = new Uint16Array(32);
+    const keyDown = new Uint8Array(128);
+    let ip = 0x0100, curStartIp = 0x0100, flags = FL_IF | 0x0002, halted = 0, exitCode = 0, vsyncHit = 0, vsyncPhase = 0, frameNum = 0, stepCnt = 0;
+    let videoMode = 3, curX = 0, curY = 0, dacWIdx = 0, dacWComp = 0, dacRIdx = 0, dacRComp = 0;
+    let port60 = 0, sch = 0, sct = 0, kh = 0, kt = 0, extPending = 0;
+    let mouseX = 160, mouseY = 100, mouseBtns = 0, mouseDx = 0, mouseDy = 0;
+    let pit2Div = 0, pit2Latch = 0, pit2Access = 3, port61 = 0, spkPhase = 0, oplReg = 0, oplStatus = 0, noiseLfsr = 0x5A3C;
+    let conOut = '';
+    const ch = [0,1,2,3].map(() => ({ phase: 0, freq: 0, env: 0, fnum: 0, block: 0, on: 0, atten: 0, wave: 0, perc: 0 }));
+    let audioSamples = 0, audioNonzero = 0, audioPeak = 0;
+
+    function vgaInitPalette() {
+      const ega16 = [
+        [0,0,0],[0,0,170],[0,170,0],[0,170,170],[170,0,0],[170,0,170],[170,85,0],[170,170,170],
+        [85,85,85],[85,85,255],[85,255,85],[85,255,255],[255,85,85],[255,85,255],[255,255,85],[255,255,255]
+      ];
+      pal.fill(0);
+      for (let i = 0; i < 16; i++) { pal[i*3] = ega16[i][0]; pal[i*3+1] = ega16[i][1]; pal[i*3+2] = ega16[i][2]; }
+      for (let i = 0; i < 16; i++) { const g = Math.floor((i * 255) / 15); pal[(16+i)*3] = g; pal[(16+i)*3+1] = g; pal[(16+i)*3+2] = g; }
+      for (let i = 32; i < 256; i++) { const k = i - 32; pal[i*3] = (k * 5) & 255; pal[i*3+1] = (k * 3 + 80) & 255; pal[i*3+2] = (k * 7 + 160) & 255; }
+    }
+    function initRomFont() {
+      const base = 0xFFA6E;
+      mem.fill(0, base, base + 1024);
+      for (let c = 32; c < 127; c++) {
+        for (let row = 0; row < 8; row++) mem[base + c * 8 + row] = bitrev8(ROM_FONT_8X8[c - 32][row]);
+      }
+    }
+
+    function segOff(seg, off) { return (((seg << 4) + off) & 0xFFFFF); }
+    function rd8(a) { return mem[a & 0xFFFFF]; }
+    function rd16(a) { return mem[a & 0xFFFFF] | (mem[(a + 1) & 0xFFFFF] << 8); }
+    function wr8(a, v) { mem[a & 0xFFFFF] = v & 0xFF; }
+    function wr16(a, v) { mem[a & 0xFFFFF] = v & 0xFF; mem[(a + 1) & 0xFFFFF] = (v >> 8) & 0xFF; }
+    function getR8(i) { return i < 4 ? (r[i] & 0xFF) : (r[i - 4] >> 8); }
+    function setR8(i, v) { v &= 0xFF; if (i < 4) r[i] = (r[i] & 0xFF00) | v; else r[i - 4] = (r[i - 4] & 0x00FF) | (v << 8); }
+    function fetch8() { const v = mem[((s[S_CS] << 4) + ip) & 0xFFFFF]; ip = (ip + 1) & 0xFFFF; return v; }
+    function fetch16() { const lo = fetch8(), hi = fetch8(); return lo | (hi << 8); }
+    function push16(v) { r[R_SP] = (r[R_SP] - 2) & 0xFFFF; wr16(segOff(s[S_SS], r[R_SP]), v); }
+    function pop16() { const v = rd16(segOff(s[S_SS], r[R_SP])); r[R_SP] = (r[R_SP] + 2) & 0xFFFF; return v; }
+
+    function setSzp8(v) { v &= 0xFF; flags = (flags & ~(FL_SF | FL_ZF | FL_PF)) | ((v & 0x80) ? FL_SF : 0) | (v === 0 ? FL_ZF : 0) | (PARITY_TBL[v] ? FL_PF : 0); }
+    function setSzp16(v) { v &= 0xFFFF; flags = (flags & ~(FL_SF | FL_ZF | FL_PF)) | ((v & 0x8000) ? FL_SF : 0) | (v === 0 ? FL_ZF : 0) | (PARITY_TBL[v & 0xFF] ? FL_PF : 0); }
+
+    function alu8(op, a, b) {
+      let res32 = 0; const c = (flags & FL_CF) ? 1 : 0;
+      if (op === 0) res32 = a + b;
+      else if (op === 1) { res32 = a | b; flags &= ~(FL_CF | FL_OF | FL_AF); setSzp8(res32); return res32 & 0xFF; }
+      else if (op === 2) res32 = a + b + c;
+      else if (op === 3) res32 = a - b - c;
+      else if (op === 4) { res32 = a & b; flags &= ~(FL_CF | FL_OF | FL_AF); setSzp8(res32); return res32 & 0xFF; }
+      else if (op === 5 || op === 7) res32 = a - b;
+      else if (op === 6) { res32 = a ^ b; flags &= ~(FL_CF | FL_OF | FL_AF); setSzp8(res32); return res32 & 0xFF; }
+      const res = res32 & 0xFF;
+      const isSub = (op === 3 || op === 5 || op === 7);
+      const cf = ((res32 >>> 0) > 0xFF) ? FL_CF : 0;
+      const of = isSub ? ((((a ^ b) & (a ^ res)) & 0x80) ? FL_OF : 0) : (((~(a ^ b) & (a ^ res)) & 0x80) ? FL_OF : 0);
+      const af = ((a ^ b ^ res) & 0x10) ? FL_AF : 0;
+      flags = (flags & ~(FL_CF | FL_OF | FL_AF)) | cf | of | af;
+      setSzp8(res);
+      return op === 7 ? a : res;
+    }
+
+    function alu16(op, a, b) {
+      let res32 = 0; const c = (flags & FL_CF) ? 1 : 0;
+      if (op === 0) res32 = a + b;
+      else if (op === 1) { res32 = a | b; flags &= ~(FL_CF | FL_OF | FL_AF); setSzp16(res32); return res32 & 0xFFFF; }
+      else if (op === 2) res32 = a + b + c;
+      else if (op === 3) res32 = a - b - c;
+      else if (op === 4) { res32 = a & b; flags &= ~(FL_CF | FL_OF | FL_AF); setSzp16(res32); return res32 & 0xFFFF; }
+      else if (op === 5 || op === 7) res32 = a - b;
+      else if (op === 6) { res32 = a ^ b; flags &= ~(FL_CF | FL_OF | FL_AF); setSzp16(res32); return res32 & 0xFFFF; }
+      const res = res32 & 0xFFFF;
+      const isSub = (op === 3 || op === 5 || op === 7);
+      const cf = ((res32 >>> 0) > 0xFFFF) ? FL_CF : 0;
+      const of = isSub ? ((((a ^ b) & (a ^ res)) & 0x8000) ? FL_OF : 0) : (((~(a ^ b) & (a ^ res)) & 0x8000) ? FL_OF : 0);
+      const af = ((a ^ b ^ res) & 0x10) ? FL_AF : 0;
+      flags = (flags & ~(FL_CF | FL_OF | FL_AF)) | cf | of | af;
+      setSzp16(res);
+      return op === 7 ? a : res;
+    }
+
+    function shift8(op, v, cnt) {
+      cnt &= 31; if (cnt === 0) return v;
+      const orig = v;
+      let cf = (flags & FL_CF) ? 1 : 0;
+      for (let i = 0; i < cnt; i++) {
+        if (op === 0) { cf = (v >> 7) & 1; v = ((v << 1) | cf) & 0xFF; }
+        else if (op === 1) { cf = v & 1; v = ((v >> 1) | (cf << 7)) & 0xFF; }
+        else if (op === 2) { const nc = (v >> 7) & 1; v = ((v << 1) | cf) & 0xFF; cf = nc; }
+        else if (op === 3) { const nc = v & 1; v = ((v >> 1) | (cf << 7)) & 0xFF; cf = nc; }
+        else if (op === 4 || op === 6) { cf = (v >> 7) & 1; v = (v << 1) & 0xFF; }
+        else if (op === 5) { cf = v & 1; v = (v >> 1) & 0xFF; }
+        else { cf = v & 1; v = (s8(v) >> 1) & 0xFF; }
+      }
+      flags = (flags & ~FL_CF) | (cf ? FL_CF : 0);
+      if (cnt === 1) {
+        let of = 0;
+        if (op === 0 || op === 2 || op === 4 || op === 6) of = ((v >> 7) & 1) ^ cf;
+        else if (op === 1 || op === 3) of = ((v >> 7) & 1) ^ ((v >> 6) & 1);
+        else if (op === 5) of = (orig >> 7) & 1;
+        flags = (flags & ~FL_OF) | (of ? FL_OF : 0);
+      }
+      if (op >= 4) setSzp8(v);
+      return v;
+    }
+
+    function shift16(op, v, cnt) {
+      cnt &= 31; if (cnt === 0) return v;
+      const orig = v;
+      let cf = (flags & FL_CF) ? 1 : 0;
+      for (let i = 0; i < cnt; i++) {
+        if (op === 0) { cf = (v >> 15) & 1; v = ((v << 1) | cf) & 0xFFFF; }
+        else if (op === 1) { cf = v & 1; v = ((v >> 1) | (cf << 15)) & 0xFFFF; }
+        else if (op === 2) { const nc = (v >> 15) & 1; v = ((v << 1) | cf) & 0xFFFF; cf = nc; }
+        else if (op === 3) { const nc = v & 1; v = ((v >> 1) | (cf << 15)) & 0xFFFF; cf = nc; }
+        else if (op === 4 || op === 6) { cf = (v >> 15) & 1; v = (v << 1) & 0xFFFF; }
+        else if (op === 5) { cf = v & 1; v = (v >> 1) & 0xFFFF; }
+        else { cf = v & 1; v = (s16(v) >> 1) & 0xFFFF; }
+      }
+      flags = (flags & ~FL_CF) | (cf ? FL_CF : 0);
+      if (cnt === 1) {
+        let of = 0;
+        if (op === 0 || op === 2 || op === 4 || op === 6) of = ((v >> 15) & 1) ^ cf;
+        else if (op === 1 || op === 3) of = ((v >> 15) & 1) ^ ((v >> 14) & 1);
+        else if (op === 5) of = (orig >> 15) & 1;
+        flags = (flags & ~FL_OF) | (of ? FL_OF : 0);
+      }
+      if (op >= 4) setSzp16(v);
+      return v;
+    }
+
+    function condMet(cc) {
+      const cf = (flags & FL_CF) !== 0, pf = (flags & FL_PF) !== 0, zf = (flags & FL_ZF) !== 0, sf = (flags & FL_SF) !== 0, of = (flags & FL_OF) !== 0;
+      switch (cc & 15) {
+        case 0: return of; case 1: return !of; case 2: return cf; case 3: return !cf;
+        case 4: return zf; case 5: return !zf; case 6: return cf || zf; case 7: return !cf && !zf;
+        case 8: return sf; case 9: return !sf; case 10: return pf; case 11: return !pf;
+        case 12: return sf !== of; case 13: return sf === of;
+        case 14: return zf || (sf !== of); case 15: return !zf && (sf === of);
+      }
+      return false;
+    }
+
+    let mIsMem = 0, mAddr = 0, mReg = 0, mRm = 0;
+    function decodeModrm(segOvr) {
+      const b = fetch8();
+      const mod = (b >> 6) & 3;
+      mReg = (b >> 3) & 7;
+      mRm = b & 7;
+      if (mod === 3) { mIsMem = 0; mAddr = 0; return; }
+      mIsMem = 1;
+      let off = 0, defSeg = S_DS;
+      if (mod === 0 && mRm === 6) { off = fetch16(); }
+      else {
+        switch (mRm) {
+          case 0: off = (r[R_BX] + r[R_SI]) & 0xFFFF; break;
+          case 1: off = (r[R_BX] + r[R_DI]) & 0xFFFF; break;
+          case 2: off = (r[R_BP] + r[R_SI]) & 0xFFFF; defSeg = S_SS; break;
+          case 3: off = (r[R_BP] + r[R_DI]) & 0xFFFF; defSeg = S_SS; break;
+          case 4: off = r[R_SI]; break; case 5: off = r[R_DI]; break;
+          case 6: off = r[R_BP]; defSeg = S_SS; break; case 7: off = r[R_BX]; break;
+        }
+        if (mod === 1) off = (off + s8(fetch8())) & 0xFFFF;
+        else if (mod === 2) off = (off + fetch16()) & 0xFFFF;
+      }
+      mAddr = segOff(s[segOvr >= 0 ? segOvr : defSeg], off);
+    }
+    function rmRd8() { return mIsMem ? rd8(mAddr) : getR8(mRm); }
+    function rmRd16() { return mIsMem ? rd16(mAddr) : r[mRm]; }
+    function rmWr8(v) { if (mIsMem) wr8(mAddr, v); else setR8(mRm, v); }
+    function rmWr16(v) { if (mIsMem) wr16(mAddr, v); else r[mRm] = v & 0xFFFF; }
+
+    function conNewline() {
+      curX = 0; curY++;
+      if (curY >= 25) {
+        mem.copyWithin(0xB8000, 0xB8000 + 160, 0xB8000 + 25 * 160);
+        for (let x = 0; x < 80; x++) { mem[0xB8000 + 24 * 160 + x * 2] = 32; mem[0xB8000 + 24 * 160 + x * 2 + 1] = 0x07; }
+        curY = 24;
+      }
+    }
+
+    function conPutc(c) {
+      if (c === 13) { curX = 0; return; }
+      if (c === 10) {
+        if (conOut.length < 4096) conOut += '\n';
+        conNewline(); return;
+      }
+      if (c === 8) { if (curX > 0) curX--; return; }
+      if (c === 9) {
+        const spaces = 8 - (curX & 7);
+        for (let s = 0; s < spaces; s++) conPutc(32);
+        return;
+      }
+      if (c === 7) return;
+      if (conOut.length < 4096) conOut += String.fromCharCode(c);
+      const pos = 0xB8000 + (curY * 80 + curX) * 2;
+      mem[pos] = c; mem[pos + 1] = 0x07;
+      curX++; if (curX >= 80) conNewline();
+    }
+
+    function oplUpdateFreq(idx) {
+      const c = ch[idx];
+      const denom = (1 << (20 - (c.block & 7)));
+      c.freq = Math.max(20, Math.min(10000, (c.fnum * 49716.0) / denom));
+    }
+
+    function portIn8(port) {
+      if (port === 0x3DA) {
+        if (vsyncPhase) { vsyncPhase = 0; return 0x00; }
+        vsyncPhase = 1; vsyncHit = 1; return 0x09;
+      }
+      if (port === 0x3C9) {
+        const v = pal[dacRIdx * 3 + dacRComp] >> 2;
+        if (++dacRComp >= 3) { dacRComp = 0; dacRIdx = (dacRIdx + 1) & 255; }
+        return v;
+      }
+      if (port === 0x60) {
+        if (sch !== sct) { port60 = scFifo[sch]; sch = (sch + 1) & 63; }
+        return port60;
+      }
+      if (port === 0x61) {
+        port61 ^= 0x10;
+        if (port61 & 0x01) {
+          const div = pit2Div === 0 ? 65536 : pit2Div;
+          const half = div > 1 ? (div >>> 1) : 1;
+          if ((stepCnt % div) < half) port61 |= 0x20;
+          else port61 &= ~0x20;
+        } else {
+          port61 &= ~0x20;
+        }
+        return port61 & 0x3F;
+      }
+      if (port === 0x64) return sch !== sct ? 1 : 0;
+      if (port === 0x40) return ((frameNum * 17) + (stepCnt >>> 3)) & 0xFF;
+      if (port === 0x388) return oplStatus;
+      return 0xFF;
+    }
+
+    function portOut8(port, val) {
+      val &= 0xFF;
+      if (port === 0x3C8) { dacWIdx = val; dacWComp = 0; return; }
+      if (port === 0x3C7) { dacRIdx = val; dacRComp = 0; return; }
+      if (port === 0x3C9) {
+        const c6 = val & 63;
+        pal[dacWIdx * 3 + dacWComp] = (c6 << 2) | (c6 >> 4);
+        if (++dacWComp >= 3) { dacWComp = 0; dacWIdx = (dacWIdx + 1) & 255; }
+        return;
+      }
+      if (port === 0x43) {
+        if ((val & 0xC0) === 0x80) {
+          const acc = (val >> 4) & 3;
+          if (acc !== 0) { pit2Access = acc; pit2Latch = 0; }
+        }
+        return;
+      }
+      if (port === 0x42) {
+        if (pit2Access === 1) { pit2Div = val; }
+        else if (pit2Access === 2) { pit2Div = (val << 8) & 0xFFFF; }
+        else if (pit2Latch === 0) { pit2Div = (pit2Div & 0xFF00) | val; pit2Latch = 1; }
+        else { pit2Div = (pit2Div & 0x00FF) | (val << 8); pit2Latch = 0; }
+        return;
+      }
+      if (port === 0x61) { port61 = (port61 & 0xF0) | (val & 0x0F); return; }
+      if (port === 0x388) { oplReg = val; return; }
+      if (port === 0x389) {
+        const reg = oplReg;
+        if (reg === 0x04) {
+          if (val & 0x80) { oplStatus = 0; }
+          else {
+            if ((val & 0x01) && !(val & 0x40)) oplStatus |= 0xC0;
+            if ((val & 0x02) && !(val & 0x20)) oplStatus |= 0xA0;
+          }
+          return;
+        }
+        if (reg >= 0xA0 && reg <= 0xA3) {
+          const i = reg - 0xA0; ch[i].fnum = (ch[i].fnum & 0x0300) | val; oplUpdateFreq(i);
+        } else if (reg >= 0xB0 && reg <= 0xB3) {
+          const i = reg - 0xB0;
+          const wasOn = ch[i].on;
+          ch[i].fnum = (ch[i].fnum & 0x00FF) | ((val & 3) << 8);
+          ch[i].block = (val >> 2) & 7;
+          ch[i].on = (val & 0x20) ? 1 : 0;
+          oplUpdateFreq(i);
+          if (ch[i].on && (!wasOn || ch[i].perc)) ch[i].env = 1.0;
+        } else if (reg >= 0x40 && reg <= 0x43) {
+          const i = reg - 0x40; ch[i].atten = val & 63; ch[i].perc = (val & 0x80) ? 1 : 0;
+        } else if (reg >= 0xE0 && reg <= 0xE3) {
+          ch[reg - 0xE0].wave = val & 3;
+        }
+      }
+    }
+
+    function handleInt(num) {
+      const ah = r[R_AX] >> 8, al = r[R_AX] & 0xFF;
+      if (num === 0x10) {
+        if (ah === 0x00) {
+          const preserve = (al & 0x80) !== 0;
+          videoMode = al & 0x7F; mem[0x0449] = videoMode;
+          vgaInitPalette();
+          if (videoMode === 0x13) { if (!preserve) mem.fill(0, 0xA0000, 0xA0000 + 64000); }
+          else if (!preserve) { for (let i = 0; i < 2000; i++) { mem[0xB8000 + i*2] = 32; mem[0xB8000 + i*2 + 1] = 0x07; } curX = 0; curY = 0; }
+        } else if (ah === 0x02) { curY = Math.min(24, r[R_DX] >> 8); curX = Math.min(79, r[R_DX] & 0xFF); }
+        else if (ah === 0x03) { r[R_DX] = ((curY & 0xFF) << 8) | (curX & 0xFF); r[R_CX] = 0x0607; }
+        else if (ah === 0x06 || ah === 0x07) {
+          const lines = al, attr = r[R_BX] >> 8;
+          const r1 = Math.max(0, r[R_CX] >> 8), c1 = Math.max(0, r[R_CX] & 0xFF);
+          const r2 = Math.min(24, r[R_DX] >> 8), c2 = Math.min(79, r[R_DX] & 0xFF);
+          if (r1 <= r2 && c1 <= c2) {
+            if (lines === 0 || lines >= (r2 - r1 + 1)) {
+              for (let rr = r1; rr <= r2; rr++) for (let cc = c1; cc <= c2; cc++) { const a = 0xB8000 + (rr*80+cc)*2; mem[a] = 32; mem[a+1] = attr; }
+            } else if (ah === 0x06) {
+              for (let rr = r1; rr <= r2 - lines; rr++) for (let cc = c1; cc <= c2; cc++) { const dst = 0xB8000 + (rr*80+cc)*2, src = 0xB8000 + ((rr+lines)*80+cc)*2; mem[dst] = mem[src]; mem[dst+1] = mem[src+1]; }
+              for (let rr = r2 - lines + 1; rr <= r2; rr++) for (let cc = c1; cc <= c2; cc++) { const a = 0xB8000 + (rr*80+cc)*2; mem[a] = 32; mem[a+1] = attr; }
+            } else {
+              for (let rr = r2; rr >= r1 + lines; rr--) for (let cc = c1; cc <= c2; cc++) { const dst = 0xB8000 + (rr*80+cc)*2, src = 0xB8000 + ((rr-lines)*80+cc)*2; mem[dst] = mem[src]; mem[dst+1] = mem[src+1]; }
+              for (let rr = r1; rr < r1 + lines; rr++) for (let cc = c1; cc <= c2; cc++) { const a = 0xB8000 + (rr*80+cc)*2; mem[a] = 32; mem[a+1] = attr; }
+            }
+          }
+        } else if (ah === 0x09 || ah === 0x0A) {
+          const cnt = r[R_CX], attr = r[R_BX] & 0xFF, pos = curY * 80 + curX;
+          for (let i = 0; i < cnt && pos + i < 2000; i++) { const a = 0xB8000 + (pos + i) * 2; mem[a] = al; if (ah === 0x09) mem[a+1] = attr; }
+        } else if (ah === 0x0C) {
+          const x = r[R_CX], y = r[R_DX];
+          if (videoMode === 0x13 && x < 320 && y < 200) mem[0xA0000 + y * 320 + x] = al;
+        } else if (ah === 0x0E) { conPutc(al); }
+        else if (ah === 0x0F) { const cols = videoMode === 0x13 ? 40 : 80; r[R_AX] = (cols << 8) | videoMode; setR8(7, 0); }
+        else if (r[R_AX] === 0x1A00) { r[R_AX] = 0x1A1A; r[R_BX] = 0x0008; }
+        else if (r[R_AX] === 0x1130) { s[S_ES] = 0xF000; r[R_BP] = 0xFA6E; r[R_CX] = 8; r[R_DX] = (r[R_DX] & 0xFF00) | 24; }
+        else if (r[R_AX] === 0x1010) {
+          const idx = r[R_BX] & 255;
+          const r6 = (r[R_DX] >> 8) & 63, g6 = (r[R_CX] >> 8) & 63, b6 = r[R_CX] & 63;
+          pal[idx*3] = (r6 << 2) | (r6 >> 4); pal[idx*3+1] = (g6 << 2) | (g6 >> 4); pal[idx*3+2] = (b6 << 2) | (b6 >> 4);
+        } else if (r[R_AX] === 0x1012) {
+          const st = r[R_BX] & 255, cnt = r[R_CX], addr = segOff(s[S_ES], r[R_DX]);
+          for (let i = 0; i < cnt && st + i < 256; i++) {
+            const r6 = rd8(addr + i*3) & 63, g6 = rd8(addr + i*3 + 1) & 63, b6 = rd8(addr + i*3 + 2) & 63;
+            pal[(st+i)*3] = (r6 << 2) | (r6 >> 4); pal[(st+i)*3+1] = (g6 << 2) | (g6 >> 4); pal[(st+i)*3+2] = (b6 << 2) | (b6 >> 4);
+          }
+        }
+        return;
+      }
+      if (num === 0x16) {
+        if (ah === 0x00 || ah === 0x10) {
+          if (kh !== kt) { r[R_AX] = keyq[kh]; kh = (kh + 1) & 31; }
+          else { ip = curStartIp; vsyncHit = 1; }
+        } else if (ah === 0x01 || ah === 0x11) {
+          if (kh !== kt) { r[R_AX] = keyq[kh]; flags &= ~FL_ZF; } else flags |= FL_ZF;
+        } else if (ah === 0x02) setR8(0, mem[0x0417]);
+        return;
+      }
+      if (num === 0x1A) {
+        if (ah === 0x00) { r[R_DX] = rd16(0x046C); r[R_CX] = rd16(0x046E); setR8(0, 0); }
+        return;
+      }
+      if (num === 0x20) { halted = 1; exitCode = 0; return; }
+      if (num === 0x21) {
+        if (ah === 0x00 || ah === 0x4C) { halted = 1; exitCode = ah === 0x4C ? al : 0; }
+        else if (ah === 0x02) { conPutc(r[R_DX] & 0xFF); setR8(0, r[R_DX] & 0xFF); }
+        else if (ah === 0x06) {
+          const dl = r[R_DX] & 0xFF;
+          if (dl === 0xFF) {
+            if (extPending !== 0) { setR8(0, extPending); extPending = 0; flags &= ~FL_ZF; }
+            else if (kh !== kt) {
+              const kw = keyq[kh]; kh = (kh + 1) & 31;
+              const c = kw & 0xFF;
+              if (c === 0 && (kw >> 8) !== 0) extPending = (kw >> 8) & 0xFF;
+              setR8(0, c); flags &= ~FL_ZF;
+            } else { setR8(0, 0); flags |= FL_ZF; }
+          } else conPutc(dl);
+        } else if (ah === 0x01 || ah === 0x07 || ah === 0x08) {
+          if (extPending !== 0) {
+            const c = extPending; extPending = 0;
+            setR8(0, c); if (ah === 0x01) conPutc(c);
+          } else if (kh !== kt) {
+            const kw = keyq[kh]; kh = (kh + 1) & 31;
+            const c = kw & 0xFF;
+            if (c === 0 && (kw >> 8) !== 0) extPending = (kw >> 8) & 0xFF;
+            setR8(0, c); if (ah === 0x01 && c !== 0) conPutc(c);
+          } else { ip = curStartIp; vsyncHit = 1; }
+        } else if (ah === 0x0C) {
+          kh = kt; extPending = 0;
+          if (al === 0x01 || al === 0x06 || al === 0x07 || al === 0x08) {
+            r[R_AX] = (al << 8) | al;
+            handleInt(0x21);
+          }
+        } else if (ah === 0x09) {
+          let off = r[R_DX];
+          for (let g = 0; g < 4096; g++) {
+            const c = rd8(segOff(s[S_DS], off)); if (c === 36) break;
+            conPutc(c); off = (off + 1) & 0xFFFF;
+          }
+        } else if (ah === 0x0B) setR8(0, (extPending !== 0 || kh !== kt) ? 0xFF : 0);
+        else if (ah === 0x2C) {
+          const cs = Math.floor((frameNum * 100) / 60);
+          r[R_CX] = (19 << 8) | (Math.floor(cs / 6000) % 60);
+          r[R_DX] = ((Math.floor(cs / 100) % 60) << 8) | (cs % 100);
+        } else if (ah === 0x30) r[R_AX] = 0x0005;
+        else if (ah === 0x40) {
+          const h = r[R_BX], cnt = r[R_CX];
+          if (h === 1 || h === 2) {
+            const off = r[R_DX];
+            for (let i = 0; i < cnt; i++) conPutc(rd8(segOff(s[S_DS], (off + i) & 0xFFFF)));
+            r[R_AX] = cnt; flags &= ~FL_CF;
+          } else { r[R_AX] = 6; flags |= FL_CF; }
+        } else if (ah === 0x4A) { flags &= ~FL_CF; }
+        return;
+      }
+      if (num === 0x33) {
+        const fn = r[R_AX];
+        if (fn === 0) { r[R_AX] = 0xFFFF; r[R_BX] = 3; }
+        else if (fn === 3) {
+          const mx = Math.max(0, Math.min(319, mouseX)), my = Math.max(0, Math.min(199, mouseY));
+          r[R_BX] = mouseBtns; r[R_CX] = mx * 2; r[R_DX] = my;
+        } else if (fn === 4) { mouseX = r[R_CX] >> 1; mouseY = r[R_DX]; }
+        else if (fn === 11) { r[R_CX] = mouseDx & 0xFFFF; r[R_DX] = mouseDy & 0xFFFF; mouseDx = 0; mouseDy = 0; }
+      }
+    }
+
+    function cpuStep(ran, budget) {
+      const startIp = ip;
+      curStartIp = startIp;
+      let segOvr = -1, rep = 0, op = 0;
+      for (let p = 0; p < 8; p++) {
+        op = fetch8();
+        if (op === 0x26) segOvr = S_ES; else if (op === 0x2E) segOvr = S_CS;
+        else if (op === 0x36) segOvr = S_SS; else if (op === 0x3E) segOvr = S_DS;
+        else if (op === 0xF2) rep = 1; else if (op === 0xF3) rep = 2;
+        else if (op === 0xF0 || op === 0x64 || op === 0x65 || op === 0x66 || op === 0x67) {}
+        else break;
+      }
+
+      if (op < 0x40) {
+        const col = op & 7, alu = (op >> 3) & 7;
+        if (col === 0) { decodeModrm(segOvr); rmWr8(alu8(alu, rmRd8(), getR8(mReg))); return ran; }
+        if (col === 1) { decodeModrm(segOvr); rmWr16(alu16(alu, rmRd16(), r[mReg])); return ran; }
+        if (col === 2) { decodeModrm(segOvr); setR8(mReg, alu8(alu, getR8(mReg), rmRd8())); return ran; }
+        if (col === 3) { decodeModrm(segOvr); r[mReg] = alu16(alu, r[mReg], rmRd16()); return ran; }
+        if (col === 4) { setR8(0, alu8(alu, getR8(0), fetch8())); return ran; }
+        if (col === 5) { r[R_AX] = alu16(alu, r[R_AX], fetch16()); return ran; }
+        if (op === 0x06) { push16(s[S_ES]); return ran; }
+        if (op === 0x07) { s[S_ES] = pop16(); return ran; }
+        if (op === 0x0E) { push16(s[S_CS]); return ran; }
+        if (op === 0x16) { push16(s[S_SS]); return ran; }
+        if (op === 0x17) { s[S_SS] = pop16(); return ran; }
+        if (op === 0x1E) { push16(s[S_DS]); return ran; }
+        if (op === 0x1F) { s[S_DS] = pop16(); return ran; }
+        if (op === 0x27 || op === 0x2F) {
+          let al = getR8(0); const oldAl = al;
+          const oldCf = (flags & FL_CF) !== 0, oldAf = (flags & FL_AF) !== 0;
+          flags &= ~(FL_CF | FL_AF);
+          if (((al & 0x0F) > 9) || oldAf) {
+            const tmp = op === 0x27 ? (al + 6) : (al - 6);
+            al = tmp & 0xFF;
+            if (oldCf || tmp < 0 || tmp > 0xFF) flags |= FL_CF;
+            flags |= FL_AF;
+          }
+          if (oldAl > 0x99 || oldCf) {
+            al = (op === 0x27 ? (al + 0x60) : (al - 0x60)) & 0xFF;
+            flags |= FL_CF;
+          }
+          setR8(0, al); setSzp8(al);
+          return ran;
+        }
+        if (op === 0x37 || op === 0x3F) {
+          let al = getR8(0), ah = getR8(4);
+          if (((al & 0x0F) > 9) || (flags & FL_AF)) {
+            al = (op === 0x37 ? (al + 6) : (al - 6)) & 0xFF;
+            ah = (op === 0x37 ? (ah + 1) : (ah - 1)) & 0xFF;
+            flags |= (FL_CF | FL_AF);
+          } else { flags &= ~(FL_CF | FL_AF); }
+          setR8(0, al & 0x0F); setR8(4, ah);
+          return ran;
+        }
+        if (op === 0x0F) {
+          const op2 = fetch8();
+          if (op2 >= 0x80 && op2 <= 0x8F) { const rel = s16(fetch16()); if (condMet(op2 & 15)) ip = (ip + rel) & 0xFFFF; return ran; }
+          if (op2 === 0xAF) {
+            decodeModrm(segOvr);
+            const res = s16(r[mReg]) * s16(rmRd16());
+            r[mReg] = res & 0xFFFF;
+            const ov = (res < -32768 || res > 32767);
+            flags = (flags & ~(FL_CF | FL_OF)) | (ov ? (FL_CF | FL_OF) : 0);
+            return ran;
+          }
+          if (op2 === 0xB6) { decodeModrm(segOvr); r[mReg] = rmRd8(); return ran; }
+          if (op2 === 0xB7) { decodeModrm(segOvr); r[mReg] = rmRd16(); return ran; }
+          if (op2 === 0xBE) { decodeModrm(segOvr); r[mReg] = s8(rmRd8()) & 0xFFFF; return ran; }
+          if (op2 === 0xBF) { decodeModrm(segOvr); r[mReg] = rmRd16(); return ran; }
+          if (op2 >= 0x90 && op2 <= 0x9F) { decodeModrm(segOvr); rmWr8(condMet(op2 & 15) ? 1 : 0); return ran; }
+        }
+        return ran;
+      }
+
+      if (op >= 0x40 && op <= 0x47) { const cf = flags & FL_CF; r[op & 7] = alu16(0, r[op & 7], 1); flags = (flags & ~FL_CF) | cf; return ran; }
+      if (op >= 0x48 && op <= 0x4F) { const cf = flags & FL_CF; r[op & 7] = alu16(5, r[op & 7], 1); flags = (flags & ~FL_CF) | cf; return ran; }
+      if (op >= 0x50 && op <= 0x57) { push16(r[op & 7]); return ran; }
+      if (op >= 0x58 && op <= 0x5F) { r[op & 7] = pop16(); return ran; }
+
+      if (op === 0x60) { const sp0 = r[R_SP]; push16(r[R_AX]); push16(r[R_CX]); push16(r[R_DX]); push16(r[R_BX]); push16(sp0); push16(r[R_BP]); push16(r[R_SI]); push16(r[R_DI]); return ran; }
+      if (op === 0x61) { r[R_DI] = pop16(); r[R_SI] = pop16(); r[R_BP] = pop16(); pop16(); r[R_BX] = pop16(); r[R_DX] = pop16(); r[R_CX] = pop16(); r[R_AX] = pop16(); return ran; }
+      if (op === 0x68) { push16(fetch16()); return ran; }
+      if (op === 0x6A) { push16(s8(fetch8()) & 0xFFFF); return ran; }
+      if (op === 0x69 || op === 0x6B) {
+        decodeModrm(segOvr);
+        const imm = op === 0x69 ? s16(fetch16()) : s8(fetch8());
+        const res = s16(rmRd16()) * imm;
+        r[mReg] = res & 0xFFFF;
+        const ov = (res < -32768 || res > 32767);
+        flags = (flags & ~(FL_CF | FL_OF)) | (ov ? (FL_CF | FL_OF) : 0);
+        return ran;
+      }
+      if (op >= 0x6C && op <= 0x6F) {
+        const step = (flags & FL_DF) ? -1 : 1;
+        const sseg = segOvr >= 0 ? segOvr : S_DS;
+        const delta = (op & 1) ? step * 2 : step;
+        const port = r[R_DX];
+        let count = rep ? r[R_CX] : 1;
+        while (count > 0) {
+          if (op === 0x6C) { wr8(segOff(s[S_ES], r[R_DI]), portIn8(port)); r[R_DI] = (r[R_DI] + delta) & 0xFFFF; }
+          else if (op === 0x6D) { wr16(segOff(s[S_ES], r[R_DI]), portIn8(port) | (portIn8((port + 1) & 0xFFFF) << 8)); r[R_DI] = (r[R_DI] + delta) & 0xFFFF; }
+          else if (op === 0x6E) { portOut8(port, rd8(segOff(s[sseg], r[R_SI]))); r[R_SI] = (r[R_SI] + delta) & 0xFFFF; }
+          else { const v = rd16(segOff(s[sseg], r[R_SI])); portOut8(port, v & 0xFF); portOut8((port + 1) & 0xFFFF, v >> 8); r[R_SI] = (r[R_SI] + delta) & 0xFFFF; }
+          count--;
+          if (rep) r[R_CX] = count & 0xFFFF;
+          if (rep && count > 0) {
+            ran++; stepCnt = (stepCnt + 1) >>> 0;
+            if (ran >= budget) { ip = startIp; return ran; }
+          }
+        }
+        return ran;
+      }
+
+      if (op >= 0x70 && op <= 0x7F) { const rel = s8(fetch8()); if (condMet(op & 15)) ip = (ip + rel) & 0xFFFF; return ran; }
+
+      if (op === 0x80 || op === 0x82) { decodeModrm(segOvr); rmWr8(alu8(mReg, rmRd8(), fetch8())); return ran; }
+      if (op === 0x81) { decodeModrm(segOvr); rmWr16(alu16(mReg, rmRd16(), fetch16())); return ran; }
+      if (op === 0x83) { decodeModrm(segOvr); rmWr16(alu16(mReg, rmRd16(), s8(fetch8()) & 0xFFFF)); return ran; }
+      if (op === 0x84) { decodeModrm(segOvr); alu8(4, rmRd8(), getR8(mReg)); return ran; }
+      if (op === 0x85) { decodeModrm(segOvr); alu16(4, rmRd16(), r[mReg]); return ran; }
+      if (op === 0x86) { decodeModrm(segOvr); const t = rmRd8(); rmWr8(getR8(mReg)); setR8(mReg, t); return ran; }
+      if (op === 0x87) { decodeModrm(segOvr); const t = rmRd16(); rmWr16(r[mReg]); r[mReg] = t; return ran; }
+      if (op === 0x88) { decodeModrm(segOvr); rmWr8(getR8(mReg)); return ran; }
+      if (op === 0x89) { decodeModrm(segOvr); rmWr16(r[mReg]); return ran; }
+      if (op === 0x8A) { decodeModrm(segOvr); setR8(mReg, rmRd8()); return ran; }
+      if (op === 0x8B) { decodeModrm(segOvr); r[mReg] = rmRd16(); return ran; }
+      if (op === 0x8C) { decodeModrm(segOvr); rmWr16(s[mReg & 3]); return ran; }
+      if (op === 0x8D) {
+        const b = fetch8(), mod = (b >> 6) & 3, reg = (b >> 3) & 7, rm = b & 7;
+        let off = 0;
+        if (mod === 0 && rm === 6) off = fetch16();
+        else {
+          switch (rm) {
+            case 0: off = (r[R_BX] + r[R_SI]) & 0xFFFF; break; case 1: off = (r[R_BX] + r[R_DI]) & 0xFFFF; break;
+            case 2: off = (r[R_BP] + r[R_SI]) & 0xFFFF; break; case 3: off = (r[R_BP] + r[R_DI]) & 0xFFFF; break;
+            case 4: off = r[R_SI]; break; case 5: off = r[R_DI]; break; case 6: off = r[R_BP]; break; case 7: off = r[R_BX]; break;
+          }
+          if (mod === 1) off = (off + s8(fetch8())) & 0xFFFF;
+          else if (mod === 2) off = (off + fetch16()) & 0xFFFF;
+        }
+        r[reg] = off; return ran;
+      }
+      if (op === 0x8E) { decodeModrm(segOvr); s[mReg & 3] = rmRd16(); return ran; }
+      if (op === 0x8F) { decodeModrm(segOvr); rmWr16(pop16()); return ran; }
+
+      if (op >= 0x90 && op <= 0x97) { const t = r[R_AX]; r[R_AX] = r[op & 7]; r[op & 7] = t; return ran; }
+      if (op === 0x98) { r[R_AX] = s8(r[R_AX] & 0xFF) & 0xFFFF; return ran; }
+      if (op === 0x99) { r[R_DX] = (r[R_AX] & 0x8000) ? 0xFFFF : 0; return ran; }
+      if (op === 0x9A) { const nip = fetch16(), ncs = fetch16(); push16(s[S_CS]); push16(ip); s[S_CS] = ncs; ip = nip; return ran; }
+      if (op === 0x9C) { push16(flags | 0x0002); return ran; }
+      if (op === 0x9D) { flags = pop16() | 0x0002; return ran; }
+      if (op === 0x9E) { flags = (flags & 0xFF00) | ((r[R_AX] >> 8) & 0xD5) | 0x02; return ran; }
+      if (op === 0x9F) { setR8(4, (flags & 0xD5) | 0x02); return ran; }
+
+      if (op >= 0xA0 && op <= 0xA3) {
+        const a = segOff(s[segOvr >= 0 ? segOvr : S_DS], fetch16());
+        if (op === 0xA0) setR8(0, rd8(a)); else if (op === 0xA1) r[R_AX] = rd16(a);
+        else if (op === 0xA2) wr8(a, getR8(0)); else wr16(a, r[R_AX]);
+        return ran;
+      }
+      if (op === 0xA8) { alu8(4, getR8(0), fetch8()); return ran; }
+      if (op === 0xA9) { alu16(4, r[R_AX], fetch16()); return ran; }
+      if (op === 0xA4 || op === 0xA5 || op === 0xA6 || op === 0xA7 ||
+          op === 0xAA || op === 0xAB || op === 0xAC || op === 0xAD || op === 0xAE || op === 0xAF) {
+        const step = (flags & FL_DF) ? -1 : 1;
+        const sseg = segOvr >= 0 ? segOvr : S_DS;
+        const delta = (op & 1) ? step * 2 : step;
+        let count = rep ? r[R_CX] : 1;
+        while (count > 0) {
+          if (op === 0xA4) { wr8(segOff(s[S_ES], r[R_DI]), rd8(segOff(s[sseg], r[R_SI]))); r[R_SI] = (r[R_SI] + delta) & 0xFFFF; r[R_DI] = (r[R_DI] + delta) & 0xFFFF; }
+          else if (op === 0xA5) { wr16(segOff(s[S_ES], r[R_DI]), rd16(segOff(s[sseg], r[R_SI]))); r[R_SI] = (r[R_SI] + delta) & 0xFFFF; r[R_DI] = (r[R_DI] + delta) & 0xFFFF; }
+          else if (op === 0xAA) { wr8(segOff(s[S_ES], r[R_DI]), getR8(0)); r[R_DI] = (r[R_DI] + delta) & 0xFFFF; }
+          else if (op === 0xAB) { wr16(segOff(s[S_ES], r[R_DI]), r[R_AX]); r[R_DI] = (r[R_DI] + delta) & 0xFFFF; }
+          else if (op === 0xAC) { setR8(0, rd8(segOff(s[sseg], r[R_SI]))); r[R_SI] = (r[R_SI] + delta) & 0xFFFF; }
+          else if (op === 0xAD) { r[R_AX] = rd16(segOff(s[sseg], r[R_SI])); r[R_SI] = (r[R_SI] + delta) & 0xFFFF; }
+          else if (op === 0xA6) { alu8(7, rd8(segOff(s[sseg], r[R_SI])), rd8(segOff(s[S_ES], r[R_DI]))); r[R_SI] = (r[R_SI] + delta) & 0xFFFF; r[R_DI] = (r[R_DI] + delta) & 0xFFFF; }
+          else if (op === 0xA7) { alu16(7, rd16(segOff(s[sseg], r[R_SI])), rd16(segOff(s[S_ES], r[R_DI]))); r[R_SI] = (r[R_SI] + delta) & 0xFFFF; r[R_DI] = (r[R_DI] + delta) & 0xFFFF; }
+          else if (op === 0xAE) { alu8(7, getR8(0), rd8(segOff(s[S_ES], r[R_DI]))); r[R_DI] = (r[R_DI] + delta) & 0xFFFF; }
+          else if (op === 0xAF) { alu16(7, r[R_AX], rd16(segOff(s[S_ES], r[R_DI]))); r[R_DI] = (r[R_DI] + delta) & 0xFFFF; }
+          count--;
+          if (rep) r[R_CX] = count & 0xFFFF;
+          if (rep && (op === 0xA6 || op === 0xA7 || op === 0xAE || op === 0xAF)) {
+            const zf = (flags & FL_ZF) !== 0;
+            if ((rep === 2 && !zf) || (rep === 1 && zf)) break;
+          }
+          if (rep && count > 0) {
+            ran++; stepCnt = (stepCnt + 1) >>> 0;
+            if (ran >= budget) { ip = startIp; return ran; }
+          }
+        }
+        return ran;
+      }
+
+      if (op >= 0xB0 && op <= 0xB7) { setR8(op & 7, fetch8()); return ran; }
+      if (op >= 0xB8 && op <= 0xBF) { r[op & 7] = fetch16(); return ran; }
+
+      if (op === 0xC0) { decodeModrm(segOvr); rmWr8(shift8(mReg, rmRd8(), fetch8())); return ran; }
+      if (op === 0xC1) { decodeModrm(segOvr); rmWr16(shift16(mReg, rmRd16(), fetch8())); return ran; }
+      if (op === 0xC2) { const n = fetch16(); ip = pop16(); r[R_SP] = (r[R_SP] + n) & 0xFFFF; return ran; }
+      if (op === 0xC3) { ip = pop16(); return ran; }
+      if (op === 0xC4 || op === 0xC5) { decodeModrm(segOvr); r[mReg] = rd16(mAddr); s[op === 0xC4 ? S_ES : S_DS] = rd16(mAddr + 2); return ran; }
+      if (op === 0xC6) { decodeModrm(segOvr); rmWr8(fetch8()); return ran; }
+      if (op === 0xC7) { decodeModrm(segOvr); rmWr16(fetch16()); return ran; }
+      if (op === 0xC8) { const sz = fetch16(); fetch8(); push16(r[R_BP]); r[R_BP] = r[R_SP]; r[R_SP] = (r[R_SP] - sz) & 0xFFFF; return ran; }
+      if (op === 0xC9) { r[R_SP] = r[R_BP]; r[R_BP] = pop16(); return ran; }
+      if (op === 0xCA) { const n = fetch16(); ip = pop16(); s[S_CS] = pop16(); r[R_SP] = (r[R_SP] + n) & 0xFFFF; return ran; }
+      if (op === 0xCB) { ip = pop16(); s[S_CS] = pop16(); return ran; }
+      if (op === 0xCC) { handleInt(3); return ran; }
+      if (op === 0xCD) { handleInt(fetch8()); return ran; }
+      if (op === 0xCF) { ip = pop16(); s[S_CS] = pop16(); flags = pop16() | 0x0002; return ran; }
+
+      function divFault() {
+        const ip0 = rd16(0), cs0 = rd16(2);
+        if ((ip0 | cs0) !== 0) { push16(flags | 0x0002); push16(s[S_CS]); push16(ip); flags &= ~FL_IF; s[S_CS] = cs0; ip = ip0; }
+        else { const msg = 'Divide overflow\r\n'; for (let k = 0; k < msg.length; k++) conPutc(msg.charCodeAt(k)); halted = 1; exitCode = 1; }
+      }
+
+      if (op === 0xD0) { decodeModrm(segOvr); rmWr8(shift8(mReg, rmRd8(), 1)); return ran; }
+      if (op === 0xD1) { decodeModrm(segOvr); rmWr16(shift16(mReg, rmRd16(), 1)); return ran; }
+      if (op === 0xD2) { decodeModrm(segOvr); rmWr8(shift8(mReg, rmRd8(), getR8(1))); return ran; }
+      if (op === 0xD3) { decodeModrm(segOvr); rmWr16(shift16(mReg, rmRd16(), getR8(1))); return ran; }
+      if (op === 0xD4) {
+        const base = fetch8();
+        if (base === 0) { divFault(); return ran; }
+        const al = getR8(0);
+        setR8(4, Math.floor(al / base) & 0xFF);
+        setR8(0, (al % base) & 0xFF);
+        setSzp8(getR8(0));
+        return ran;
+      }
+      if (op === 0xD5) { const base = fetch8(); const res = (getR8(4) * base + getR8(0)) & 0xFF; setR8(0, res); setR8(4, 0); setSzp8(res); return ran; }
+      if (op === 0xD6) { setR8(0, (flags & FL_CF) ? 0xFF : 0); return ran; }
+      if (op === 0xD7) { setR8(0, rd8(segOff(s[segOvr >= 0 ? segOvr : S_DS], (r[R_BX] + getR8(0)) & 0xFFFF))); return ran; }
+      if (op >= 0xD8 && op <= 0xDF) { decodeModrm(segOvr); return ran; }
+
+      if (op >= 0xE0 && op <= 0xE2) {
+        const rel = s8(fetch8()); r[R_CX] = (r[R_CX] - 1) & 0xFFFF;
+        const zf = (flags & FL_ZF) !== 0;
+        if (r[R_CX] !== 0 && (op === 0xE2 || (op === 0xE1 && zf) || (op === 0xE0 && !zf))) ip = (ip + rel) & 0xFFFF;
+        return ran;
+      }
+      if (op === 0xE3) { const rel = s8(fetch8()); if (r[R_CX] === 0) ip = (ip + rel) & 0xFFFF; return ran; }
+      if (op === 0xE4) { setR8(0, portIn8(fetch8())); return ran; }
+      if (op === 0xE5) { const p = fetch8(); r[R_AX] = portIn8(p) | (portIn8((p + 1) & 0xFFFF) << 8); return ran; }
+      if (op === 0xE6) { portOut8(fetch8(), getR8(0)); return ran; }
+      if (op === 0xE7) { const p = fetch8(); portOut8(p, getR8(0)); portOut8((p + 1) & 0xFFFF, getR8(4)); return ran; }
+      if (op === 0xE8) { const rel = s16(fetch16()); push16(ip); ip = (ip + rel) & 0xFFFF; return ran; }
+      if (op === 0xE9) { const rel = s16(fetch16()); ip = (ip + rel) & 0xFFFF; return ran; }
+      if (op === 0xEA) { const nip = fetch16(), ncs = fetch16(); ip = nip; s[S_CS] = ncs; return ran; }
+      if (op === 0xEB) { const rel = s8(fetch8()); ip = (ip + rel) & 0xFFFF; return ran; }
+      if (op === 0xEC) { setR8(0, portIn8(r[R_DX])); return ran; }
+      if (op === 0xED) { const p = r[R_DX]; r[R_AX] = portIn8(p) | (portIn8((p + 1) & 0xFFFF) << 8); return ran; }
+      if (op === 0xEE) { portOut8(r[R_DX], getR8(0)); return ran; }
+      if (op === 0xEF) { const p = r[R_DX]; portOut8(p, getR8(0)); portOut8((p + 1) & 0xFFFF, getR8(4)); return ran; }
+
+      if (op === 0xF4) { vsyncHit = 1; return ran; }
+      if (op === 0xF5) { flags ^= FL_CF; return ran; }
+      if (op === 0xF8) { flags &= ~FL_CF; return ran; }
+      if (op === 0xF9) { flags |= FL_CF; return ran; }
+      if (op === 0xFA) { flags &= ~FL_IF; return ran; }
+      if (op === 0xFB) { flags |= FL_IF; return ran; }
+      if (op === 0xFC) { flags &= ~FL_DF; return ran; }
+      if (op === 0xFD) { flags |= FL_DF; return ran; }
+
+      if (op === 0xF6) {
+        decodeModrm(segOvr); const v = rmRd8();
+        if (mReg === 0 || mReg === 1) alu8(4, v, fetch8());
+        else if (mReg === 2) rmWr8(~v & 0xFF);
+        else if (mReg === 3) rmWr8(alu8(5, 0, v));
+        else if (mReg === 4) { const res = getR8(0) * v; r[R_AX] = res & 0xFFFF; flags = (flags & ~(FL_CF | FL_OF)) | ((res >> 8) ? (FL_CF | FL_OF) : 0); }
+        else if (mReg === 5) { const res = s8(getR8(0)) * s8(v); r[R_AX] = res & 0xFFFF; const ov = (res !== s8(res)); flags = (flags & ~(FL_CF | FL_OF)) | (ov ? (FL_CF | FL_OF) : 0); }
+        else if (mReg === 6) {
+          if (v === 0) divFault();
+          else { const ax = r[R_AX], q = Math.floor(ax / v), rem = ax % v; if (q > 0xFF) divFault(); else { setR8(0, q & 0xFF); setR8(4, rem & 0xFF); } }
+        } else if (mReg === 7) {
+          if (v === 0) divFault();
+          else { const ax = s16(r[R_AX]), sv = s8(v), q = Math.trunc(ax / sv), rem = ax % sv; if (q < -128 || q > 127) divFault(); else { setR8(0, q & 0xFF); setR8(4, rem & 0xFF); } }
+        }
+        return ran;
+      }
+      if (op === 0xF7) {
+        decodeModrm(segOvr); const v = rmRd16();
+        if (mReg === 0 || mReg === 1) alu16(4, v, fetch16());
+        else if (mReg === 2) rmWr16(~v & 0xFFFF);
+        else if (mReg === 3) rmWr16(alu16(5, 0, v));
+        else if (mReg === 4) { const res = r[R_AX] * v; r[R_AX] = res & 0xFFFF; r[R_DX] = (res >>> 16) & 0xFFFF; flags = (flags & ~(FL_CF | FL_OF)) | (r[R_DX] ? (FL_CF | FL_OF) : 0); }
+        else if (mReg === 5) { const res = s16(r[R_AX]) * s16(v); r[R_AX] = res & 0xFFFF; r[R_DX] = (res >>> 16) & 0xFFFF; const ov = (res !== s16(res)); flags = (flags & ~(FL_CF | FL_OF)) | (ov ? (FL_CF | FL_OF) : 0); }
+        else if (mReg === 6) {
+          if (v === 0) divFault();
+          else { const num = ((r[R_DX] << 16) | r[R_AX]) >>> 0, q = Math.floor(num / v), rem = num % v; if (q > 0xFFFF) divFault(); else { r[R_AX] = q & 0xFFFF; r[R_DX] = rem & 0xFFFF; } }
+        } else if (mReg === 7) {
+          if (v === 0) divFault();
+          else { const num = ((r[R_DX] << 16) | r[R_AX]) | 0, sv = s16(v), q = Math.trunc(num / sv), rem = num % sv; if (q < -32768 || q > 32767) divFault(); else { r[R_AX] = q & 0xFFFF; r[R_DX] = rem & 0xFFFF; } }
+        }
+        return ran;
+      }
+      if (op === 0xFE) {
+        decodeModrm(segOvr); const cf = flags & FL_CF;
+        if (mReg === 0) rmWr8(alu8(0, rmRd8(), 1)); else if (mReg === 1) rmWr8(alu8(5, rmRd8(), 1));
+        flags = (flags & ~FL_CF) | cf; return ran;
+      }
+      if (op === 0xFF) {
+        decodeModrm(segOvr);
+        if (mReg === 0 || mReg === 1) { const cf = flags & FL_CF; rmWr16(alu16(mReg === 0 ? 0 : 5, rmRd16(), 1)); flags = (flags & ~FL_CF) | cf; }
+        else if (mReg === 2) { const tgt = rmRd16(); push16(ip); ip = tgt; }
+        else if (mReg === 3 && mIsMem) { const nip = rd16(mAddr), ncs = rd16(mAddr + 2); push16(s[S_CS]); push16(ip); s[S_CS] = ncs; ip = nip; }
+        else if (mReg === 4) { ip = rmRd16(); }
+        else if (mReg === 5 && mIsMem) { ip = rd16(mAddr); s[S_CS] = rd16(mAddr + 2); }
+        else if (mReg === 6) { push16(rmRd16()); }
+      }
+      return ran;
+    }
+
+    function fastSinUnit(p) {
+      p -= Math.trunc(p); if (p < 0) p += 1;
+      const x = p < 0.5 ? (p * 4 - 1) : (3 - p * 4);
+      const v = 1 - x * x;
+      return p < 0.5 ? v : -v;
+    }
+
+    function synthFrame(outF32) {
+      const SAMPLES = outF32.length, sr = 22050.0;
+      const effDiv = pit2Div === 0 ? 65536 : pit2Div;
+      const spkOn = ((port61 & 3) === 3 && effDiv > 18);
+      const spkInc = spkOn ? (1193182.0 / effDiv) / sr : 0;
+      for (let i = 0; i < SAMPLES; i++) {
+        let mix = 0;
+        if (spkOn) {
+          spkPhase += spkInc; if (spkPhase >= 1) spkPhase -= Math.trunc(spkPhase);
+          mix += spkPhase < 0.5 ? 0.16 : -0.16;
+        }
+        for (let ci = 0; ci < 4; ci++) {
+          const c = ch[ci];
+          if (!c.on && c.env <= 0.002) continue;
+          const amp = Math.max(0, (1 - c.atten / 63) * 0.24 * c.env);
+          c.phase += c.freq / sr; if (c.phase >= 1) c.phase -= Math.trunc(c.phase);
+          let v = 0;
+          if (c.wave === 0) v = fastSinUnit(c.phase + 0.14 * fastSinUnit(c.phase * 2));
+          else if (c.wave === 1) v = c.phase < 0.25 ? 0.85 : -0.85;
+          else if (c.wave === 2) v = 1.6 * c.phase - 0.8;
+          else {
+            if ((i & 3) === 0) { const bit = ((noiseLfsr ^ (noiseLfsr >> 1)) & 1); noiseLfsr = (noiseLfsr >> 1) | (bit << 14); }
+            v = (noiseLfsr & 1) ? 0.8 : -0.8;
+          }
+          mix += v * amp;
+          if (c.perc || !c.on) c.env *= (c.wave === 3 ? 0.9985 : 0.9994);
+        }
+        if (mix > 0.95) mix = 0.95; if (mix < -0.95) mix = -0.95;
+        const s16v = Math.trunc(mix * 28000);
+        const av = Math.abs(s16v);
+        if (av > audioPeak) audioPeak = av;
+        if (av > 0) audioNonzero++;
+        outF32[i] = s16v / 32768.0;
+      }
+      audioSamples += SAMPLES;
+    }
+
+    function loadCom(bytes) {
+      mem.fill(0); r.fill(0); s.fill(0); keyDown.fill(0);
+      ip = 0x0100; curStartIp = 0x0100; flags = FL_IF | 0x0002; halted = 0; exitCode = 0; frameNum = 0; stepCnt = 0;
+      videoMode = 3; mem[0x0449] = 3; curX = 0; curY = 0;
+      dacWIdx = dacWComp = dacRIdx = dacRComp = 0; conOut = '';
+      sch = sct = kh = kt = port60 = extPending = 0;
+      mouseX = 160; mouseY = 100; mouseBtns = mouseDx = mouseDy = 0;
+      pit2Div = pit2Latch = port61 = spkPhase = oplReg = oplStatus = 0; pit2Access = 3; noiseLfsr = 0x5A3C;
+      audioSamples = audioNonzero = audioPeak = 0;
+      for (const c of ch) { c.phase = c.freq = c.env = c.fnum = c.block = c.on = c.atten = c.wave = c.perc = 0; }
+      vgaInitPalette(); initRomFont();
+      for (let i = 0; i < 2000; i++) { mem[0xB8000 + i*2] = 32; mem[0xB8000 + i*2 + 1] = 0x07; }
+      mem.set(bytes.subarray(0, Math.min(bytes.length, 65280)), 0x10100);
+      s[S_CS] = s[S_DS] = s[S_ES] = s[S_SS] = 0x1000;
+      r[R_CX] = 0x00FF;
+      r[R_DX] = 0x1000;
+      r[R_SP] = 0xFFFE;
+      r[R_BP] = 0x091C;
+      r[R_SI] = 0x0100;
+      r[R_DI] = 0xFFFE;
+      mem[0x10000] = 0xCD; mem[0x10001] = 0x20;
+      mem[0x10002] = 0xFF; mem[0x10003] = 0x9F;
+      mem[0x10080] = 0x00; mem[0x10081] = 0x0D;
+      wr16(segOff(0x1000, 0xFFFE), 0x0000);
+    }
+
+    function stepFrame(budget) {
+      vsyncHit = 0; vsyncPhase = 1; frameNum++;
+      if ((frameNum % 3) === 0) {
+        const ticks = ((rd16(0x046C) | (rd16(0x046E) << 16)) + 1) >>> 0;
+        wr16(0x046C, ticks & 0xFFFF); wr16(0x046E, ticks >>> 16);
+      }
+      let ran = 0;
+      while (ran < budget && !halted && !vsyncHit) { ran = cpuStep(ran, budget); ran++; stepCnt = (stepCnt + 1) >>> 0; }
+      return ran;
+    }
+
+    function renderRGBA(dstU8) {
+      if (videoMode === 0x13) {
+        for (let i = 0; i < 64000; i++) {
+          const idx = mem[0xA0000 + i] * 3;
+          const o = i * 4;
+          dstU8[o] = pal[idx]; dstU8[o + 1] = pal[idx + 1]; dstU8[o + 2] = pal[idx + 2]; dstU8[o + 3] = 255;
+        }
+      } else {
+        dstU8.fill(0);
+        for (let i = 3; i < dstU8.length; i += 4) dstU8[i] = 255;
+        for (let row = 0; row < 25; row++) {
+          for (let col = 0; col < 80; col++) {
+            const c = mem[0xB8000 + (row * 80 + col) * 2];
+            const at = mem[0xB8000 + (row * 80 + col) * 2 + 1];
+            const fg = (at & 0x0F) * 3, bg = ((at >> 4) & 0x0F) * 3;
+            const g = (c >= 32 && c < 127) ? ROM_FONT_8X8[c - 32] : ROM_FONT_8X8[0];
+            for (let gy = 0; gy < 8; gy++) {
+              const bits = g[gy], py = row * 8 + gy;
+              for (let gx = 0; gx < 4; gx++) {
+                const on = ((bits >> (gx * 2)) & 3) !== 0;
+                const ci = on ? fg : bg;
+                const o = (py * 320 + col * 4 + gx) * 4;
+                dstU8[o] = pal[ci]; dstU8[o + 1] = pal[ci + 1]; dstU8[o + 2] = pal[ci + 2]; dstU8[o + 3] = 255;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    return {
+      loadCom, stepFrame, synthFrame, renderRGBA,
+      sendKey(sc, asc, dn) {
+        if (sc <= 0 || sc >= 128) return;
+        const code = dn ? sc : (sc | 0x80);
+        keyDown[sc] = dn ? 1 : 0;
+        let bda = 0;
+        if (keyDown[54]) bda |= 0x01;
+        if (keyDown[42]) bda |= 0x02;
+        if (keyDown[29]) bda |= 0x04;
+        if (keyDown[56]) bda |= 0x08;
+        mem[0x0417] = bda;
+        port60 = code;
+        const snxt = (sct + 1) & 63; if (snxt !== sch) { scFifo[sct] = code; sct = snxt; }
+        const isMod = (sc === 29 || sc === 42 || sc === 54 || sc === 56);
+        if (dn && !isMod) {
+          if ((bda & 0x03) && asc >= 97 && asc <= 122) asc = asc - 32;
+          const nxt = (kt + 1) & 31; if (nxt !== kh) { keyq[kt] = ((sc & 0xFF) << 8) | (asc & 0xFF); kt = nxt; }
+        }
+      },
+      setMouse(x, y, btns) { mouseDx += x - mouseX; mouseDy += y - mouseY; mouseX = x; mouseY = y; mouseBtns = btns; },
+      getStats() {
+        const aon = ((port61 & 3) === 3) || ch[0].on || ch[1].on || ch[2].on || ch[3].on ? 1 : 0;
+        return { frameNum, videoMode, halted, exitCode, aon, audioSamples, audioNonzero, audioPeak, conOut };
+      }
+    };
+  }
+
+  // ---- DOM + WebAudio Harness ----
+  const canvas = document.getElementById('crt');
+  const ctx = canvas.getContext('2d');
+  const imgData = ctx.createImageData(320, 200);
+  const hudEl = document.getElementById('hud');
+  const statusEl = document.getElementById('status');
+  const presetEl = document.getElementById('preset');
+  const btnAudio = document.getElementById('btn-audio');
+  const stageEl = document.getElementById('stage');
+
+  const vm = createDosVM();
+  const pcmBuf = new Float32Array(368);
+  const AudioCtxCtor = window.AudioContext || window.webkitAudioContext || null;
+  let audioCtx = null, audioOn = false, nextAudioTime = 0, currentBytes = null, currentName = 'solstice.com';
+
+  function enableAudio() {
+    if (!AudioCtxCtor) return;
+    if (!audioCtx) audioCtx = new AudioCtxCtor({ sampleRate: 22050 });
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    audioOn = true;
+    nextAudioTime = audioCtx.currentTime + 0.03;
+    btnAudio.textContent = 'Audio: On (WebAudio FM)';
+    btnAudio.classList.add('active');
+  }
+  function toggleAudio() {
+    if (!audioOn) { enableAudio(); return; }
+    audioOn = false;
+    btnAudio.textContent = 'Audio: Off (click to unmute)';
+    btnAudio.classList.remove('active');
+  }
+  btnAudio.onclick = toggleAudio;
+
+  function pushAudioFrame() {
+    vm.synthFrame(pcmBuf);
+    if (!audioOn || !audioCtx) return;
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    const ab = audioCtx.createBuffer(1, pcmBuf.length, 22050);
+    ab.getChannelData(0).set(pcmBuf);
+    const src = audioCtx.createBufferSource();
+    src.buffer = ab;
+    src.connect(audioCtx.destination);
+    const now = audioCtx.currentTime;
+    if (nextAudioTime < now + 0.01) nextAudioTime = now + 0.025;
+    src.start(nextAudioTime);
+    nextAudioTime += pcmBuf.length / 22050.0;
+  }
+
+  function loadBytes(name, bytes) {
+    currentName = name;
+    currentBytes = bytes;
+    vm.loadCom(bytes);
+    vm.stepFrame(2000000);
+    vm.renderRGBA(imgData.data);
+    ctx.putImageData(imgData, 0, 0);
+    statusEl.textContent = 'Running ' + name + ' (' + bytes.length + ' B) — 100% offline 8086 + VGA + WebAudio';
+  }
+  function loadPreset(key) {
+    if (!PRESETS_B64[key]) return;
+    presetEl.value = key;
+    loadBytes(key + '.com', b64ToBytes(PRESETS_B64[key]));
+  }
+
+  presetEl.onchange = () => loadPreset(presetEl.value);
+  document.getElementById('btn-run').onclick = () => { if (currentBytes) loadBytes(currentName, currentBytes); };
+  document.getElementById('btn-load').onclick = () => document.getElementById('file-in').click();
+  document.getElementById('file-in').onchange = (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    f.arrayBuffer().then((ab) => loadBytes(f.name, new Uint8Array(ab)));
+  };
+  stageEl.addEventListener('dragover', (e) => { e.preventDefault(); stageEl.classList.add('drag'); });
+  stageEl.addEventListener('dragleave', () => stageEl.classList.remove('drag'));
+  stageEl.addEventListener('drop', (e) => {
+    e.preventDefault(); stageEl.classList.remove('drag');
+    const f = e.dataTransfer.files[0]; if (!f) return;
+    f.arrayBuffer().then((ab) => loadBytes(f.name, new Uint8Array(ab)));
+  });
+
+  // Full IBM PC XT Scancode map (matches XT_KEYS in base/vm/dos/dos.shimu)
+  const KEY_MAP = {
+    Escape: [1, 27],
+    Digit1: [2, 49], Digit2: [3, 50], Digit3: [4, 51], Digit4: [5, 52], Digit5: [6, 53],
+    Digit6: [7, 54], Digit7: [8, 55], Digit8: [9, 56], Digit9: [10, 57], Digit0: [11, 48],
+    Minus: [12, 45], Equal: [13, 61], Backspace: [14, 8], Tab: [15, 9],
+    KeyQ: [16, 113], KeyW: [17, 119], KeyE: [18, 101], KeyR: [19, 114], KeyT: [20, 116],
+    KeyY: [21, 121], KeyU: [22, 117], KeyI: [23, 105], KeyO: [24, 111], KeyP: [25, 112],
+    BracketLeft: [26, 91], BracketRight: [27, 93], Enter: [28, 13],
+    ControlLeft: [29, 0], ControlRight: [29, 0],
+    KeyA: [30, 97], KeyS: [31, 115], KeyD: [32, 100], KeyF: [33, 102], KeyG: [34, 103],
+    KeyH: [35, 104], KeyJ: [36, 106], KeyK: [37, 107], KeyL: [38, 108],
+    Semicolon: [39, 59], Quote: [40, 39], Backquote: [41, 96],
+    ShiftLeft: [42, 0], Backslash: [43, 92],
+    KeyZ: [44, 122], KeyX: [45, 120], KeyC: [46, 99], KeyV: [47, 118],
+    KeyB: [48, 98], KeyN: [49, 110], KeyM: [50, 109],
+    Comma: [51, 44], Period: [52, 46], Slash: [53, 47], ShiftRight: [54, 0],
+    AltLeft: [56, 0], AltRight: [56, 0], Space: [57, 32],
+    F1: [59, 0], F2: [60, 0], F3: [61, 0], F4: [62, 0], F5: [63, 0],
+    F6: [64, 0], F7: [65, 0], F8: [66, 0], F9: [67, 0], F10: [68, 0],
+    Home: [71, 0], ArrowUp: [72, 0], PageUp: [73, 0],
+    ArrowLeft: [75, 0], ArrowRight: [77, 0], End: [79, 0],
+    ArrowDown: [80, 0], PageDown: [81, 0], Insert: [82, 0], Delete: [83, 0]
+  };
+  function keyTargetIsUi(e) {
+    const t = e && e.target && e.target.tagName;
+    return t === 'SELECT' || t === 'BUTTON' || t === 'INPUT' || t === 'TEXTAREA';
+  }
+  function keyAscii(e, m) {
+    let asc = m[1];
+    if (asc !== 0 && e.key && e.key.length === 1) {
+      const cc = e.key.charCodeAt(0);
+      if (cc >= 32 && cc <= 126) asc = cc;
+    }
+    return asc;
+  }
+  window.addEventListener('keydown', (e) => {
+    if (keyTargetIsUi(e)) return;
+    const m = KEY_MAP[e.code];
+    if (m) { e.preventDefault(); vm.sendKey(m[0], keyAscii(e, m), 1); }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (keyTargetIsUi(e)) return;
+    const m = KEY_MAP[e.code];
+    if (m) { e.preventDefault(); vm.sendKey(m[0], keyAscii(e, m), 0); }
+  });
+
+  let mBtns = 0;
+  function updateMouse(e) {
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.max(0, Math.min(319, Math.floor((e.clientX - rect.left) * 320 / rect.width)));
+    const y = Math.max(0, Math.min(199, Math.floor((e.clientY - rect.top) * 200 / rect.height)));
+    vm.setMouse(x, y, mBtns);
+  }
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('mousedown', (e) => {
+    canvas.focus();
+    if (!audioOn) enableAudio();
+    if (e.button === 0) mBtns |= 1; else if (e.button === 2) mBtns |= 2; else if (e.button === 1) mBtns |= 4;
+    updateMouse(e);
+  });
+  window.addEventListener('mouseup', (e) => {
+    if (e.button === 0) mBtns &= ~1; else if (e.button === 2) mBtns &= ~2; else if (e.button === 1) mBtns &= ~4;
+    updateMouse(e);
+  });
+  canvas.addEventListener('mousemove', updateMouse);
+
+  let lastFrameT = 0, fpsCnt = 0, fpsT0 = performance.now(), fpsVal = 60;
+  function tick(now) {
+    if (!lastFrameT || now - lastFrameT >= 15.5) {
+      lastFrameT = now;
+      const st = vm.getStats();
+      if (!st.halted) {
+        vm.stepFrame(2000000);
+        vm.renderRGBA(imgData.data);
+        ctx.putImageData(imgData, 0, 0);
+        pushAudioFrame();
+      }
+      fpsCnt++;
+      if (now - fpsT0 >= 500) {
+        fpsVal = Math.round(fpsCnt * 1000 / (now - fpsT0));
+        fpsCnt = 0; fpsT0 = now;
+        const s2 = vm.getStats();
+        hudEl.textContent = fpsVal + ' FPS | ' + (s2.videoMode === 0x13 ? '13h' : '80x25') + (s2.aon ? ' FM' : '') + (s2.halted ? ' [HALTED]' : '');
+      }
+    }
+    requestAnimationFrame(tick);
+  }
+
+  // Deterministic testing API for multi-browser Playwright verification (Chrome / Firefox / WebKit)
+  window.SHIMU_DOS = {
+    PRESETS_B64,
+    loadPreset,
+    stepFrames(n) {
+      for (let i = 0; i < n; i++) {
+        vm.stepFrame(2000000);
+        vm.synthFrame(pcmBuf);
+      }
+      vm.renderRGBA(imgData.data);
+      ctx.putImageData(imgData, 0, 0);
+      return vm.getStats();
+    },
+    sendKey(sc, asc, dn) { vm.sendKey(sc, asc, dn); },
+    setMouse(x, y, b) { vm.setMouse(x, y, b); },
+    getStats() { return vm.getStats(); },
+    getCanvasHash() {
+      let h = 2166136261 >>> 0;
+      const d = imgData.data;
+      for (let i = 0; i < d.length; i += 4) {
+        h ^= d[i]; h = Math.imul(h, 16777619) >>> 0;
+        h ^= d[i + 1]; h = Math.imul(h, 16777619) >>> 0;
+        h ^= d[i + 2]; h = Math.imul(h, 16777619) >>> 0;
+      }
+      return h.toString(16).padStart(8, '0');
+    }
+  };
+
+  loadPreset('solstice');
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

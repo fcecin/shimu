@@ -1,0 +1,1214 @@
+/* ============================================================================
+ * stage1_vm.c0 - Zero-GCC Self-Bootstrapped Native x86_64 ELF64 Lisp-1 VM
+ *
+ * Compiled directly by shimu's built-in Stage-0 compiler (cc/compile) with ZERO
+ * host gcc, clang, tcc, as, ld, or libc. Emits a static W^X Linux x86_64 ELF64
+ * binary executing shimu Lisp-1 at native machine speed (~1000x faster than sh).
+ * ============================================================================ */
+
+#define T_NIL     0
+#define T_BOOL    1
+#define T_INT     2
+#define T_STR     3
+#define T_SYM     4
+#define T_LIST    5
+#define T_MAP     6
+#define T_FN      7
+#define T_BUILTIN 8
+
+#define MAX_VALS    1048576
+#define MAX_ITEMS   1048576
+#define MAX_ENVS    524288
+#define MAX_BIND    1048576
+#define MAX_STRBUF  4194304
+
+typedef struct Val {
+  long type;
+  long iv;
+  long s_off;
+  long s_len;
+  long l_off;
+  long l_len;
+  long l_cap;
+  long env_id;
+  long params_id;
+  long body_id;
+} Val;
+
+typedef struct Env {
+  long parent;
+  long head;
+} Env;
+
+typedef struct Bind {
+  long sym_off;
+  long sym_len;
+  long val_id;
+  long next;
+} Bind;
+
+Val  *G_VALS;
+long  G_NVALS;
+long *G_ITEMS;
+long  G_NITEMS;
+Env  *G_ENVS;
+long  G_NENVS;
+Bind *G_BINDS;
+long  G_NBINDS;
+char *G_SBUF;
+long  G_SLEN;
+
+long G_ERR;
+char G_EMSG[512];
+long G_DEPTH;
+long G_JSON;
+char *G_OUTBUF;
+long  G_OUTLEN;
+long  G_OUTCAP;
+
+long G_ALLOW_SET;
+long G_ALLOW_FS_READ;
+long G_ALLOW_FS_WRITE;
+long G_DENY_FS_READ;
+long G_DENY_FS_WRITE;
+
+long G_ARGS_ID;
+long V_NIL;
+long V_TRUE;
+long V_FALSE;
+
+/* ---- Low-level Output & Error Helpers ------------------------------------ */
+
+void s1_write_all(int fd, char *p, long n) {
+  long off = 0;
+  while (off < n) {
+    long w = write(fd, p + off, n - off);
+    if (w <= 0) break;
+    off = off + w;
+  }
+}
+
+void s1_out_bytes(char *p, long n) {
+  if (G_JSON) {
+    if (G_OUTLEN + n >= G_OUTCAP) return;
+    memcpy(G_OUTBUF + G_OUTLEN, p, n);
+    G_OUTLEN = G_OUTLEN + n;
+    G_OUTBUF[G_OUTLEN] = 0;
+  } else {
+    s1_write_all(1, p, n);
+  }
+}
+
+void s1_out_cstr(char *s) { s1_out_bytes(s, strlen(s)); }
+
+void s1_err(char *msg) {
+  if (G_ERR) return;
+  G_ERR = 1;
+  long n = strlen(msg);
+  if (n > 500) n = 500;
+  memcpy(G_EMSG, msg, n);
+  G_EMSG[n] = 0;
+}
+
+void s1_err2(char *a, char *b) {
+  if (G_ERR) return;
+  G_ERR = 1;
+  long na = strlen(a);
+  long nb = strlen(b);
+  if (na > 240) na = 240;
+  if (nb > 240) nb = 240;
+  memcpy(G_EMSG, a, na);
+  memcpy(G_EMSG + na, b, nb);
+  G_EMSG[na + nb] = 0;
+}
+
+/* ---- Arena Allocators ---------------------------------------------------- */
+
+void s1_init_arenas(void) {
+  G_VALS   = (Val  *)mmap(0, MAX_VALS   * (long)sizeof(Val),  3, 34, -1, 0);
+  G_ITEMS  = (long *)mmap(0, MAX_ITEMS  * 8,                  3, 34, -1, 0);
+  G_ENVS   = (Env  *)mmap(0, MAX_ENVS   * (long)sizeof(Env),  3, 34, -1, 0);
+  G_BINDS  = (Bind *)mmap(0, MAX_BIND   * (long)sizeof(Bind), 3, 34, -1, 0);
+  G_SBUF   = (char *)mmap(0, MAX_STRBUF,                      3, 34, -1, 0);
+  G_OUTCAP = 262144;
+  G_OUTBUF = (char *)mmap(0, G_OUTCAP,                        3, 34, -1, 0);
+  G_NVALS = 0; G_NITEMS = 0; G_NENVS = 0; G_NBINDS = 0; G_SLEN = 0; G_OUTLEN = 0;
+}
+
+long s1_str_intern(char *p, long n) {
+  if (G_SLEN + n + 2 >= MAX_STRBUF) { s1_err("out of string memory"); return 0; }
+  long off = G_SLEN;
+  if (n > 0) memcpy(G_SBUF + off, p, n);
+  G_SBUF[off + n] = 0;
+  G_SLEN = off + n + 1;
+  return off;
+}
+
+long v_new(long t) {
+  if (G_NVALS >= MAX_VALS) { s1_err("out of heap values"); return 0; }
+  long id = G_NVALS;
+  G_NVALS = G_NVALS + 1;
+  G_VALS[id].type = t;
+  G_VALS[id].iv = 0;
+  G_VALS[id].s_off = 0; G_VALS[id].s_len = 0;
+  G_VALS[id].l_off = 0; G_VALS[id].l_len = 0; G_VALS[id].l_cap = 0;
+  G_VALS[id].env_id = 0; G_VALS[id].params_id = 0; G_VALS[id].body_id = 0;
+  return id;
+}
+
+long v_int(long n) { long id = v_new(T_INT); G_VALS[id].iv = n; return id; }
+long v_bool(long b) { return b ? V_TRUE : V_FALSE; }
+long v_str_n(char *p, long n) {
+  long id = v_new(T_STR);
+  G_VALS[id].s_off = s1_str_intern(p, n);
+  G_VALS[id].s_len = n;
+  return id;
+}
+long v_str(char *s) { return v_str_n(s, strlen(s)); }
+long v_sym_n(char *p, long n) {
+  long id = v_new(T_SYM);
+  G_VALS[id].s_off = s1_str_intern(p, n);
+  G_VALS[id].s_len = n;
+  return id;
+}
+
+long v_list_cap(long cap) {
+  long id = v_new(T_LIST);
+  if (cap < 4) cap = 4;
+  if (G_NITEMS + cap >= MAX_ITEMS) { s1_err("out of list items"); return V_NIL; }
+  G_VALS[id].l_off = G_NITEMS;
+  G_VALS[id].l_len = 0;
+  G_VALS[id].l_cap = cap;
+  G_NITEMS = G_NITEMS + cap;
+  return id;
+}
+
+void v_list_push(long lid, long item) {
+  long len = G_VALS[lid].l_len;
+  long cap = G_VALS[lid].l_cap;
+  if (len >= cap) {
+    long ncap = cap * 2;
+    if (ncap < 8) ncap = 8;
+    if (G_NITEMS + ncap >= MAX_ITEMS) { s1_err("out of list items"); return; }
+    long noff = G_NITEMS;
+    G_NITEMS = G_NITEMS + ncap;
+    long i = 0;
+    while (i < len) {
+      G_ITEMS[noff + i] = G_ITEMS[G_VALS[lid].l_off + i];
+      i = i + 1;
+    }
+    G_VALS[lid].l_off = noff;
+    G_VALS[lid].l_cap = ncap;
+  }
+  G_ITEMS[G_VALS[lid].l_off + len] = item;
+  G_VALS[lid].l_len = len + 1;
+}
+
+long v_map_new(void) {
+  long id = v_list_cap(8);
+  G_VALS[id].type = T_MAP;
+  return id;
+}
+
+long s1_streq(char *a, long al, char *b, long bl) {
+  if (al != bl) return 0;
+  return memcmp(a, b, al) == 0;
+}
+
+long v_map_find(long mid, char *k, long kl) {
+  long n = G_VALS[mid].l_len;
+  long off = G_VALS[mid].l_off;
+  long i = 0;
+  while (i + 1 < n) {
+    long kv = G_ITEMS[off + i];
+    if (s1_streq(G_SBUF + G_VALS[kv].s_off, G_VALS[kv].s_len, k, kl)) return i;
+    i = i + 2;
+  }
+  return -1;
+}
+
+void v_map_put(long mid, long kvid, long vid) {
+  long idx = v_map_find(mid, G_SBUF + G_VALS[kvid].s_off, G_VALS[kvid].s_len);
+  if (idx >= 0) {
+    G_ITEMS[G_VALS[mid].l_off + idx + 1] = vid;
+  } else {
+    v_list_push(mid, kvid);
+    v_list_push(mid, vid);
+  }
+}
+
+long v_truthy(long id) {
+  long t = G_VALS[id].type;
+  if (t == T_NIL) return 0;
+  if (t == T_BOOL && G_VALS[id].iv == 0) return 0;
+  return 1;
+}
+
+/* ---- Environments -------------------------------------------------------- */
+
+long env_new(long parent) {
+  if (G_NENVS >= MAX_ENVS) { s1_err("out of env frames"); return 0; }
+  long id = G_NENVS;
+  G_NENVS = G_NENVS + 1;
+  G_ENVS[id].parent = parent;
+  G_ENVS[id].head = -1;
+  return id;
+}
+
+void env_def_n(long eid, char *name, long nlen, long vid) {
+  long b = G_ENVS[eid].head;
+  while (b >= 0) {
+    if (s1_streq(G_SBUF + G_BINDS[b].sym_off, G_BINDS[b].sym_len, name, nlen)) {
+      G_BINDS[b].val_id = vid;
+      return;
+    }
+    b = G_BINDS[b].next;
+  }
+  if (G_NBINDS >= MAX_BIND) { s1_err("out of bindings"); return; }
+  long nb = G_NBINDS;
+  G_NBINDS = G_NBINDS + 1;
+  G_BINDS[nb].sym_off = s1_str_intern(name, nlen);
+  G_BINDS[nb].sym_len = nlen;
+  G_BINDS[nb].val_id = vid;
+  G_BINDS[nb].next = G_ENVS[eid].head;
+  G_ENVS[eid].head = nb;
+}
+
+long env_get(long eid, char *name, long nlen) {
+  long cur = eid;
+  while (cur >= 0) {
+    long b = G_ENVS[cur].head;
+    while (b >= 0) {
+      if (s1_streq(G_SBUF + G_BINDS[b].sym_off, G_BINDS[b].sym_len, name, nlen)) {
+        return G_BINDS[b].val_id;
+      }
+      b = G_BINDS[b].next;
+    }
+    cur = G_ENVS[cur].parent;
+  }
+  return -1;
+}
+
+long env_set(long eid, char *name, long nlen, long vid) {
+  long cur = eid;
+  while (cur >= 0) {
+    long b = G_ENVS[cur].head;
+    while (b >= 0) {
+      if (s1_streq(G_SBUF + G_BINDS[b].sym_off, G_BINDS[b].sym_len, name, nlen)) {
+        G_BINDS[b].val_id = vid;
+        return 1;
+      }
+      b = G_BINDS[b].next;
+    }
+    cur = G_ENVS[cur].parent;
+  }
+  return 0;
+}
+
+/* ---- Value Equality & Formatting ----------------------------------------- */
+
+long v_eq(long a, long b) {
+  if (a == b) return 1;
+  long ta = G_VALS[a].type;
+  if (ta != G_VALS[b].type) return 0;
+  if (ta == T_NIL) return 1;
+  if (ta == T_BOOL || ta == T_INT) return G_VALS[a].iv == G_VALS[b].iv;
+  if (ta == T_STR || ta == T_SYM) {
+    return s1_streq(G_SBUF + G_VALS[a].s_off, G_VALS[a].s_len, G_SBUF + G_VALS[b].s_off, G_VALS[b].s_len);
+  }
+  if (ta == T_LIST) {
+    long n = G_VALS[a].l_len;
+    if (n != G_VALS[b].l_len) return 0;
+    long i = 0;
+    while (i < n) {
+      if (!v_eq(G_ITEMS[G_VALS[a].l_off + i], G_ITEMS[G_VALS[b].l_off + i])) return 0;
+      i = i + 1;
+    }
+    return 1;
+  }
+  if (ta == T_MAP) {
+    long n = G_VALS[a].l_len;
+    if (n != G_VALS[b].l_len) return 0;
+    long i = 0;
+    while (i + 1 < n) {
+      long ka = G_ITEMS[G_VALS[a].l_off + i];
+      long va = G_ITEMS[G_VALS[a].l_off + i + 1];
+      long j = v_map_find(b, G_SBUF + G_VALS[ka].s_off, G_VALS[ka].s_len);
+      if (j < 0) return 0;
+      if (!v_eq(va, G_ITEMS[G_VALS[b].l_off + j + 1])) return 0;
+      i = i + 2;
+    }
+    return 1;
+  }
+  return 0;
+}
+
+void sb_put(char *buf, long *len, long cap, char ch) {
+  if (*len + 1 < cap) { buf[*len] = ch; *len = *len + 1; buf[*len] = 0; }
+}
+void sb_puts(char *buf, long *len, long cap, char *s, long sl) {
+  long i = 0;
+  while (i < sl) { sb_put(buf, len, cap, s[i]); i = i + 1; }
+}
+void sb_put_cstr(char *buf, long *len, long cap, char *s) { sb_puts(buf, len, cap, s, strlen(s)); }
+
+void sb_put_i64(char *buf, long *len, long cap, long n) {
+  char tmp[32];
+  long neg = 0;
+  unsigned long u = (unsigned long)n;
+  if (n < 0) { neg = 1; u = (unsigned long)(0 - u); }
+  long i = 0;
+  if (u == 0) { tmp[i] = '0'; i = 1; }
+  while (u > 0) { tmp[i] = (char)('0' + (u % 10)); u = u / 10; i = i + 1; }
+  if (neg) sb_put(buf, len, cap, '-');
+  while (i > 0) { i = i - 1; sb_put(buf, len, cap, tmp[i]); }
+}
+
+void sb_put_esc(char *buf, long *len, long cap, char *s, long sl) {
+  sb_put(buf, len, cap, '"');
+  long i = 0;
+  while (i < sl) {
+    unsigned char ch = (unsigned char)s[i];
+    if (ch == '\\') sb_put_cstr(buf, len, cap, "\\\\");
+    else if (ch == '"') sb_put_cstr(buf, len, cap, "\\\"");
+    else if (ch == 10) sb_put_cstr(buf, len, cap, "\\n");
+    else if (ch == 9)  sb_put_cstr(buf, len, cap, "\\t");
+    else if (ch == 13) sb_put_cstr(buf, len, cap, "\\r");
+    else sb_put(buf, len, cap, (char)ch);
+    i = i + 1;
+  }
+  sb_put(buf, len, cap, '"');
+}
+
+void fmt_val(long id, long repr, long as_json, char *buf, long *len, long cap) {
+  long t = G_VALS[id].type;
+  if (t == T_NIL) { sb_put_cstr(buf, len, cap, as_json ? "null" : "nil"); return; }
+  if (t == T_BOOL) { sb_put_cstr(buf, len, cap, G_VALS[id].iv ? "true" : "false"); return; }
+  if (t == T_INT) { sb_put_i64(buf, len, cap, G_VALS[id].iv); return; }
+  if (t == T_STR) {
+    if (repr || as_json) sb_put_esc(buf, len, cap, G_SBUF + G_VALS[id].s_off, G_VALS[id].s_len);
+    else sb_puts(buf, len, cap, G_SBUF + G_VALS[id].s_off, G_VALS[id].s_len);
+    return;
+  }
+  if (t == T_SYM) {
+    if (as_json) sb_put_esc(buf, len, cap, G_SBUF + G_VALS[id].s_off, G_VALS[id].s_len);
+    else sb_puts(buf, len, cap, G_SBUF + G_VALS[id].s_off, G_VALS[id].s_len);
+    return;
+  }
+  if (t == T_LIST) {
+    sb_put(buf, len, cap, as_json ? '[' : '(');
+    long n = G_VALS[id].l_len;
+    long i = 0;
+    while (i < n) {
+      if (i > 0) sb_put(buf, len, cap, as_json ? ',' : ' ');
+      fmt_val(G_ITEMS[G_VALS[id].l_off + i], 1, as_json, buf, len, cap);
+      i = i + 1;
+    }
+    sb_put(buf, len, cap, as_json ? ']' : ')');
+    return;
+  }
+  if (t == T_MAP) {
+    sb_put(buf, len, cap, '{');
+    long n = G_VALS[id].l_len;
+    long i = 0;
+    while (i + 1 < n) {
+      if (i > 0) sb_put(buf, len, cap, as_json ? ',' : ' ');
+      long k = G_ITEMS[G_VALS[id].l_off + i];
+      long v = G_ITEMS[G_VALS[id].l_off + i + 1];
+      sb_put_esc(buf, len, cap, G_SBUF + G_VALS[k].s_off, G_VALS[k].s_len);
+      sb_put(buf, len, cap, as_json ? ':' : ' ');
+      fmt_val(v, 1, as_json, buf, len, cap);
+      i = i + 2;
+    }
+    sb_put(buf, len, cap, '}');
+    return;
+  }
+  sb_put_cstr(buf, len, cap, as_json ? "\"<fn>\"" : "<fn>");
+}
+
+/* ---- Native x86_64 SHA-256 (compiled by Stage-0, zero gcc!) -------------- */
+
+unsigned int rotr32(unsigned int x, unsigned int n) {
+  return (x >> n) | (x << (32 - n));
+}
+
+void s1_sha256(unsigned char *msg, long ml, unsigned char *out) {
+  unsigned int K[64];
+  K[0]=0x428a2f98; K[1]=0x71374491; K[2]=0xb5c0fbcf; K[3]=0xe9b5dba5;
+  K[4]=0x3956c25b; K[5]=0x59f111f1; K[6]=0x923f82a4; K[7]=0xab1c5ed5;
+  K[8]=0xd807aa98; K[9]=0x12835b01; K[10]=0x243185be; K[11]=0x550c7dc3;
+  K[12]=0x72be5d74; K[13]=0x80deb1fe; K[14]=0x9bdc06a7; K[15]=0xc19bf174;
+  K[16]=0xe49b69c1; K[17]=0xefbe4786; K[18]=0x0fc19dc6; K[19]=0x240ca1cc;
+  K[20]=0x2de92c6f; K[21]=0x4a7484aa; K[22]=0x5cb0a9dc; K[23]=0x76f988da;
+  K[24]=0x983e5152; K[25]=0xa831c66d; K[26]=0xb00327c8; K[27]=0xbf597fc7;
+  K[28]=0xc6e00bf3; K[29]=0xd5a79147; K[30]=0x06ca6351; K[31]=0x14292967;
+  K[32]=0x27b70a85; K[33]=0x2e1b2138; K[34]=0x4d2c6dfc; K[35]=0x53380d13;
+  K[36]=0x650a7354; K[37]=0x766a0abb; K[38]=0x81c2c92e; K[39]=0x92722c85;
+  K[40]=0xa2bfe8a1; K[41]=0xa81a664b; K[42]=0xc24b8b70; K[43]=0xc76c51a3;
+  K[44]=0xd192e819; K[45]=0xd6990624; K[46]=0xf40e3585; K[47]=0x106aa070;
+  K[48]=0x19a4c116; K[49]=0x1e376c08; K[50]=0x2748774c; K[51]=0x34b0bcb5;
+  K[52]=0x391c0cb3; K[53]=0x4ed8aa4a; K[54]=0x5b9cca4f; K[55]=0x682e6ff3;
+  K[56]=0x748f82ee; K[57]=0x78a5636f; K[58]=0x84c87814; K[59]=0x8cc70208;
+  K[60]=0x90befffa; K[61]=0xa4506ceb; K[62]=0xbef9a3f7; K[63]=0xc67178f2;
+
+  long total = ((ml + 9 + 63) / 64) * 64;
+  unsigned char *buf = (unsigned char *)malloc(total);
+  memset(buf, 0, total);
+  if (ml > 0) memcpy(buf, msg, ml);
+  buf[ml] = 0x80;
+  unsigned long bits = (unsigned long)ml * 8;
+  long bi = 0;
+  while (bi < 8) {
+    buf[total - 1 - bi] = (unsigned char)((bits >> (bi * 8)) & 255);
+    bi = bi + 1;
+  }
+
+  unsigned int H[8];
+  H[0]=0x6a09e667; H[1]=0xbb67ae85; H[2]=0x3c6ef372; H[3]=0xa54ff53a;
+  H[4]=0x510e527f; H[5]=0x9b05688c; H[6]=0x1f83d9ab; H[7]=0x5be0cd19;
+
+  unsigned int w[64];
+  long off = 0;
+  while (off < total) {
+    long i = 0;
+    while (i < 16) {
+      w[i] = ((unsigned int)buf[off + i*4] << 24) | ((unsigned int)buf[off + i*4 + 1] << 16)
+           | ((unsigned int)buf[off + i*4 + 2] << 8) | (unsigned int)buf[off + i*4 + 3];
+      i = i + 1;
+    }
+    while (i < 64) {
+      unsigned int s0 = rotr32(w[i-15], 7) ^ rotr32(w[i-15], 18) ^ (w[i-15] >> 3);
+      unsigned int s1 = rotr32(w[i-2], 17) ^ rotr32(w[i-2], 19) ^ (w[i-2] >> 10);
+      w[i] = w[i-16] + s0 + w[i-7] + s1;
+      i = i + 1;
+    }
+    unsigned int a=H[0]; unsigned int b=H[1]; unsigned int c=H[2]; unsigned int d=H[3];
+    unsigned int e=H[4]; unsigned int f=H[5]; unsigned int g=H[6]; unsigned int h=H[7];
+    i = 0;
+    while (i < 64) {
+      unsigned int S1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
+      unsigned int ch = (e & f) ^ ((~e) & g);
+      unsigned int t1 = h + S1 + ch + K[i] + w[i];
+      unsigned int S0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
+      unsigned int maj = (a & b) ^ (a & c) ^ (b & c);
+      unsigned int t2 = S0 + maj;
+      h = g; g = f; f = e; e = d + t1;
+      d = c; c = b; b = a; a = t1 + t2;
+      i = i + 1;
+    }
+    H[0]=H[0]+a; H[1]=H[1]+b; H[2]=H[2]+c; H[3]=H[3]+d;
+    H[4]=H[4]+e; H[5]=H[5]+f; H[6]=H[6]+g; H[7]=H[7]+h;
+    off = off + 64;
+  }
+  long oi = 0;
+  while (oi < 8) {
+    out[oi*4]     = (unsigned char)((H[oi] >> 24) & 255);
+    out[oi*4 + 1] = (unsigned char)((H[oi] >> 16) & 255);
+    out[oi*4 + 2] = (unsigned char)((H[oi] >> 8)  & 255);
+    out[oi*4 + 3] = (unsigned char)(H[oi] & 255);
+    oi = oi + 1;
+  }
+}
+
+/* ---- S-Expression Parser ------------------------------------------------- */
+
+typedef struct Par {
+  char *s;
+  long len;
+  long pos;
+  long line;
+} Par;
+
+void par_skip(Par *p) {
+  while (p->pos < p->len) {
+    char c = p->s[p->pos];
+    if (c == ' ' || c == '\t' || c == '\r') p->pos = p->pos + 1;
+    else if (c == '\n') { p->pos = p->pos + 1; p->line = p->line + 1; }
+    else if (c == ';') { while (p->pos < p->len && p->s[p->pos] != '\n') p->pos = p->pos + 1; }
+    else break;
+  }
+}
+
+long is_delim(char c) {
+  return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '(' || c == ')' || c == '"' || c == ';' || c == '\'';
+}
+
+long parse_form(Par *p) {
+  par_skip(p);
+  if (p->pos >= p->len) return -1;
+  char c = p->s[p->pos];
+  if (c == '(') {
+    p->pos = p->pos + 1;
+    long lid = v_list_cap(4);
+    while (1) {
+      par_skip(p);
+      if (p->pos >= p->len) { s1_err("parse error: unclosed '('"); return V_NIL; }
+      if (p->s[p->pos] == ')') { p->pos = p->pos + 1; return lid; }
+      long item = parse_form(p);
+      if (G_ERR) return V_NIL;
+      v_list_push(lid, item);
+    }
+  }
+  if (c == ')') { s1_err("parse error: unexpected ')'"); return V_NIL; }
+  if (c == '\'') {
+    p->pos = p->pos + 1;
+    long inner = parse_form(p);
+    if (inner < 0 || G_ERR) { s1_err("parse error: unexpected EOF after quote"); return V_NIL; }
+    long q = v_list_cap(2);
+    v_list_push(q, v_sym_n("quote", 5));
+    v_list_push(q, inner);
+    return q;
+  }
+  if (c == '"') {
+    p->pos = p->pos + 1;
+    char *tmp = (char *)malloc(65536);
+    long tl = 0;
+    while (p->pos < p->len) {
+      char ch = p->s[p->pos];
+      p->pos = p->pos + 1;
+      if (ch == '"') return v_str_n(tmp, tl);
+      if (ch == '\n') p->line = p->line + 1;
+      if (ch == '\\') {
+        if (p->pos >= p->len) { s1_err("parse error: unterminated escape"); return V_NIL; }
+        char e = p->s[p->pos];
+        p->pos = p->pos + 1;
+        if (e == 'n') ch = 10;
+        else if (e == 't') ch = 9;
+        else if (e == 'r') ch = 13;
+        else ch = e;
+      }
+      if (tl < 65535) { tmp[tl] = ch; tl = tl + 1; }
+    }
+    s1_err("parse error: unterminated string");
+    return V_NIL;
+  }
+  long st = p->pos;
+  while (p->pos < p->len && !is_delim(p->s[p->pos])) p->pos = p->pos + 1;
+  long tl = p->pos - st;
+  char *ts = p->s + st;
+  if (s1_streq(ts, tl, "nil", 3)) return V_NIL;
+  if (s1_streq(ts, tl, "true", 4)) return V_TRUE;
+  if (s1_streq(ts, tl, "false", 5)) return V_FALSE;
+  /* Try integer */
+  long idx = 0;
+  long neg = 0;
+  if (ts[0] == '-' && tl > 1) { neg = 1; idx = 1; }
+  long is_num = 1;
+  unsigned long acc = 0;
+  while (idx < tl) {
+    if (ts[idx] < '0' || ts[idx] > '9') { is_num = 0; break; }
+    acc = acc * 10 + (unsigned long)(ts[idx] - '0');
+    idx = idx + 1;
+  }
+  if (is_num) return v_int(neg ? (long)(0 - acc) : (long)acc);
+  return v_sym_n(ts, tl);
+}
+
+long parse_prog(char *src, long slen) {
+  Par p;
+  p.s = src; p.len = slen; p.pos = 0; p.line = 1;
+  if (slen >= 2 && src[0] == '#' && src[1] == '!') {
+    while (p.pos < p.len && p.s[p.pos] != '\n') p.pos = p.pos + 1;
+  }
+  long forms = v_list_cap(16);
+  while (1) {
+    par_skip(&p);
+    if (p.pos >= p.len) break;
+    long f = parse_form(&p);
+    if (G_ERR) return V_NIL;
+    if (f < 0) break;
+    v_list_push(forms, f);
+  }
+  return forms;
+}
+
+/* ---- Builtins & Evaluator ------------------------------------------------ */
+
+long eval_node(long node, long eid);
+long call_val(long fn, long *argv, long argc, long eid);
+
+long cap_ok_fs_read(void) {
+  if (G_DENY_FS_READ) return 0;
+  if (G_ALLOW_SET && !G_ALLOW_FS_READ) return 0;
+  return 1;
+}
+long cap_ok_fs_write(void) {
+  if (G_DENY_FS_WRITE) return 0;
+  if (G_ALLOW_SET && !G_ALLOW_FS_WRITE) return 0;
+  return 1;
+}
+
+long run_builtin(long bid, long *av, long ac, long eid) {
+  if (bid == 1) { long a = 0; long i = 0; while (i < ac) { a = a + G_VALS[av[i]].iv; i = i + 1; } return v_int(a); }
+  if (bid == 2) {
+    if (ac == 1) return v_int(-G_VALS[av[0]].iv);
+    long a = G_VALS[av[0]].iv; long i = 1;
+    while (i < ac) { a = a - G_VALS[av[i]].iv; i = i + 1; }
+    return v_int(a);
+  }
+  if (bid == 3) { long a = 1; long i = 0; while (i < ac) { a = a * G_VALS[av[i]].iv; i = i + 1; } return v_int(a); }
+  if (bid == 4) {
+    long a = G_VALS[av[0]].iv; long i = 1;
+    while (i < ac) { long d = G_VALS[av[i]].iv; if (d == 0) { s1_err("/: division by zero"); return V_NIL; } a = a / d; i = i + 1; }
+    return v_int(a);
+  }
+  if (bid == 5) { long d = G_VALS[av[1]].iv; if (d == 0) { s1_err("%: division by zero"); return V_NIL; } return v_int(G_VALS[av[0]].iv % d); }
+  if (bid == 6) { long i = 1; while (i < ac) { if (!v_eq(av[0], av[i])) return V_FALSE; i = i + 1; } return V_TRUE; }
+  if (bid == 7) { return v_bool(!v_eq(av[0], av[1])); }
+  if (bid == 8) { return v_bool(G_VALS[av[0]].iv <  G_VALS[av[1]].iv); }
+  if (bid == 9) { return v_bool(G_VALS[av[0]].iv <= G_VALS[av[1]].iv); }
+  if (bid == 10) { return v_bool(G_VALS[av[0]].iv >  G_VALS[av[1]].iv); }
+  if (bid == 11) { return v_bool(G_VALS[av[0]].iv >= G_VALS[av[1]].iv); }
+  if (bid == 12) { return v_bool(!v_truthy(av[0])); }
+  if (bid == 13) {
+    /* str */
+    char *b = (char *)malloc(65536); long bl = 0;
+    long i = 0;
+    while (i < ac) { fmt_val(av[i], 0, 0, b, &bl, 65536); i = i + 1; }
+    return v_str_n(b, bl);
+  }
+  if (bid == 14 || bid == 15) {
+    /* println / print */
+    char *b = (char *)malloc(65536); long bl = 0;
+    long i = 0;
+    while (i < ac) {
+      if (i > 0) sb_put(b, &bl, 65536, ' ');
+      fmt_val(av[i], 0, 0, b, &bl, 65536);
+      i = i + 1;
+    }
+    if (bid == 14) sb_put(b, &bl, 65536, 10);
+    s1_out_bytes(b, bl);
+    return V_NIL;
+  }
+  if (bid == 16) {
+    /* list */
+    long lid = v_list_cap(ac > 4 ? ac : 4);
+    long i = 0;
+    while (i < ac) { v_list_push(lid, av[i]); i = i + 1; }
+    return lid;
+  }
+  if (bid == 17) {
+    /* len */
+    long t = G_VALS[av[0]].type;
+    if (t == T_LIST) return v_int(G_VALS[av[0]].l_len);
+    if (t == T_MAP) return v_int(G_VALS[av[0]].l_len / 2);
+    if (t == T_STR) return v_int(G_VALS[av[0]].s_len);
+    s1_err("len: expected list, map, or str"); return V_NIL;
+  }
+  if (bid == 18) {
+    /* nth */
+    long n = G_VALS[av[0]].l_len;
+    long idx = G_VALS[av[1]].iv;
+    if (idx < 0) idx = n + idx;
+    if (idx < 0 || idx >= n) { if (ac >= 3) return av[2]; s1_err("nth: index out of range"); return V_NIL; }
+    return G_ITEMS[G_VALS[av[0]].l_off + idx];
+  }
+  if (bid == 19) { return G_VALS[av[0]].l_len > 0 ? G_ITEMS[G_VALS[av[0]].l_off] : V_NIL; }
+  if (bid == 20) {
+    long n = G_VALS[av[0]].l_len;
+    long out = v_list_cap(n > 1 ? n - 1 : 4);
+    long i = 1;
+    while (i < n) { v_list_push(out, G_ITEMS[G_VALS[av[0]].l_off + i]); i = i + 1; }
+    return out;
+  }
+  if (bid == 21) {
+    /* push */
+    long n = G_VALS[av[0]].l_len;
+    long out = v_list_cap(n + 2);
+    long i = 0;
+    while (i < n) { v_list_push(out, G_ITEMS[G_VALS[av[0]].l_off + i]); i = i + 1; }
+    v_list_push(out, av[1]);
+    return out;
+  }
+  if (bid == 22) {
+    /* range */
+    long s = 0; long e = 0; long st = 1;
+    if (ac == 1) e = G_VALS[av[0]].iv;
+    else { s = G_VALS[av[0]].iv; e = G_VALS[av[1]].iv; if (ac >= 3) st = G_VALS[av[2]].iv; }
+    long out = v_list_cap(16);
+    long i = s;
+    while ((st > 0 && i < e) || (st < 0 && i > e)) { v_list_push(out, v_int(i)); i = i + st; }
+    return out;
+  }
+  if (bid == 23) {
+    /* list/map */
+    long n = G_VALS[av[1]].l_len;
+    long out = v_list_cap(n > 4 ? n : 4);
+    long i = 0;
+    while (i < n) {
+      long a1[1]; a1[0] = G_ITEMS[G_VALS[av[1]].l_off + i];
+      long r = call_val(av[0], a1, 1, eid);
+      if (G_ERR) return V_NIL;
+      v_list_push(out, r);
+      i = i + 1;
+    }
+    return out;
+  }
+  if (bid == 24) {
+    /* list/filter */
+    long n = G_VALS[av[1]].l_len;
+    long out = v_list_cap(4);
+    long i = 0;
+    while (i < n) {
+      long a1[1]; a1[0] = G_ITEMS[G_VALS[av[1]].l_off + i];
+      long r = call_val(av[0], a1, 1, eid);
+      if (G_ERR) return V_NIL;
+      if (v_truthy(r)) v_list_push(out, a1[0]);
+      i = i + 1;
+    }
+    return out;
+  }
+  if (bid == 25) {
+    /* list/reduce */
+    long acc = av[1];
+    long n = G_VALS[av[2]].l_len;
+    long i = 0;
+    while (i < n) {
+      long a2[2]; a2[0] = acc; a2[1] = G_ITEMS[G_VALS[av[2]].l_off + i];
+      acc = call_val(av[0], a2, 2, eid);
+      if (G_ERR) return V_NIL;
+      i = i + 1;
+    }
+    return acc;
+  }
+  if (bid == 26) {
+    /* list/sum */
+    long sum = 0; long n = G_VALS[av[0]].l_len; long i = 0;
+    while (i < n) { sum = sum + G_VALS[G_ITEMS[G_VALS[av[0]].l_off + i]].iv; i = i + 1; }
+    return v_int(sum);
+  }
+  if (bid == 27) {
+    /* map */
+    long m = v_map_new();
+    long i = 0;
+    while (i + 1 < ac) { v_map_put(m, av[i], av[i + 1]); i = i + 2; }
+    return m;
+  }
+  if (bid == 28) {
+    /* get */
+    long j = v_map_find(av[0], G_SBUF + G_VALS[av[1]].s_off, G_VALS[av[1]].s_len);
+    if (j >= 0) return G_ITEMS[G_VALS[av[0]].l_off + j + 1];
+    return ac >= 3 ? av[2] : V_NIL;
+  }
+  if (bid == 29) {
+    /* assoc */
+    long m = v_map_new();
+    long n = G_VALS[av[0]].l_len; long i = 0;
+    while (i + 1 < n) { v_map_put(m, G_ITEMS[G_VALS[av[0]].l_off + i], G_ITEMS[G_VALS[av[0]].l_off + i + 1]); i = i + 2; }
+    i = 1;
+    while (i + 1 < ac) { v_map_put(m, av[i], av[i + 1]); i = i + 2; }
+    return m;
+  }
+  if (bid == 30) {
+    /* json/encode */
+    char *b = (char *)malloc(65536); long bl = 0;
+    fmt_val(av[0], 1, 1, b, &bl, 65536);
+    return v_str_n(b, bl);
+  }
+  if (bid == 31) {
+    /* hash/sha256 */
+    unsigned char d[32];
+    s1_sha256((unsigned char *)(G_SBUF + G_VALS[av[0]].s_off), G_VALS[av[0]].s_len, d);
+    char hx[65];
+    char *hd = "0123456789abcdef";
+    long i = 0;
+    while (i < 32) { hx[i*2] = hd[(d[i] >> 4) & 15]; hx[i*2 + 1] = hd[d[i] & 15]; i = i + 1; }
+    hx[64] = 0;
+    return v_str_n(hx, 64);
+  }
+  if (bid == 32) {
+    /* hex/encode */
+    long sl = G_VALS[av[0]].s_len;
+    unsigned char *sp = (unsigned char *)(G_SBUF + G_VALS[av[0]].s_off);
+    char *hx = (char *)malloc(sl * 2 + 1);
+    char *hd = "0123456789abcdef";
+    long i = 0;
+    while (i < sl) { hx[i*2] = hd[(sp[i] >> 4) & 15]; hx[i*2 + 1] = hd[sp[i] & 15]; i = i + 1; }
+    hx[sl * 2] = 0;
+    return v_str_n(hx, sl * 2);
+  }
+  if (bid == 33) {
+    /* fs/read */
+    if (!cap_ok_fs_read()) { s1_err("capability denied: fs-read"); return V_NIL; }
+    int fd = open(G_SBUF + G_VALS[av[0]].s_off, 0, 0);
+    if (fd < 0) { s1_err2("fs/read: cannot open ", G_SBUF + G_VALS[av[0]].s_off); return V_NIL; }
+    char *buf = (char *)malloc(262144);
+    long tot = 0;
+    while (tot < 262140) {
+      long r = read(fd, buf + tot, 262140 - tot);
+      if (r <= 0) break;
+      tot = tot + r;
+    }
+    close(fd);
+    return v_str_n(buf, tot);
+  }
+  if (bid == 34) {
+    /* fs/write */
+    if (!cap_ok_fs_write()) { s1_err("capability denied: fs-write"); return V_NIL; }
+    int fd = open(G_SBUF + G_VALS[av[0]].s_off, 577, 420);
+    if (fd < 0) { s1_err2("fs/write: cannot open ", G_SBUF + G_VALS[av[0]].s_off); return V_NIL; }
+    s1_write_all(fd, G_SBUF + G_VALS[av[1]].s_off, G_VALS[av[1]].s_len);
+    close(fd);
+    return V_TRUE;
+  }
+  if (bid == 35) { return v_str("stage1-elf64"); }
+  if (bid == 36) { return G_ARGS_ID; }
+  if (bid == 37) {
+    if (!v_truthy(av[0])) {
+      if (ac >= 2) s1_err(G_SBUF + G_VALS[av[1]].s_off);
+      else s1_err("assertion failed");
+      return V_NIL;
+    }
+    return V_TRUE;
+  }
+  if (bid == 38) { s1_err(G_SBUF + G_VALS[av[0]].s_off); return V_NIL; }
+  if (bid == 39) { return v_int(G_VALS[av[0]].s_len); }
+  if (bid == 40) {
+    /* str/join */
+    char *sep = G_SBUF + G_VALS[av[0]].s_off; long sepl = G_VALS[av[0]].s_len;
+    long n = G_VALS[av[1]].l_len;
+    char *b = (char *)malloc(65536); long bl = 0;
+    long i = 0;
+    while (i < n) {
+      if (i > 0) sb_puts(b, &bl, 65536, sep, sepl);
+      fmt_val(G_ITEMS[G_VALS[av[1]].l_off + i], 0, 0, b, &bl, 65536);
+      i = i + 1;
+    }
+    return v_str_n(b, bl);
+  }
+  if (bid == 41) { return v_int(G_VALS[av[0]].iv & G_VALS[av[1]].iv); }
+  if (bid == 42) { return v_int(G_VALS[av[0]].iv | G_VALS[av[1]].iv); }
+  if (bid == 43) { return v_int(G_VALS[av[0]].iv ^ G_VALS[av[1]].iv); }
+  if (bid == 44) { return v_int(G_VALS[av[0]].iv << (G_VALS[av[1]].iv & 63)); }
+  if (bid == 45) { return v_int((long)((unsigned long)G_VALS[av[0]].iv >> (G_VALS[av[1]].iv & 63))); }
+  if (bid == 46) { exit(ac > 0 ? (int)G_VALS[av[0]].iv : 0); return V_NIL; }
+  return V_NIL;
+}
+
+long call_val(long fn, long *argv, long argc, long eid) {
+  if (G_VALS[fn].type == T_BUILTIN) return run_builtin(G_VALS[fn].iv, argv, argc, eid);
+  if (G_VALS[fn].type == T_FN) {
+    long f = env_new(G_VALS[fn].env_id);
+    long ps = G_VALS[fn].params_id;
+    long pn = G_VALS[ps].l_len;
+    long i = 0;
+    while (i < pn) {
+      long pv = G_ITEMS[G_VALS[ps].l_off + i];
+      env_def_n(f, G_SBUF + G_VALS[pv].s_off, G_VALS[pv].s_len, i < argc ? argv[i] : V_NIL);
+      i = i + 1;
+    }
+    long bd = G_VALS[fn].body_id;
+    long bn = G_VALS[bd].l_len;
+    long res = V_NIL;
+    i = 0;
+    while (i < bn) {
+      res = eval_node(G_ITEMS[G_VALS[bd].l_off + i], f);
+      if (G_ERR) return V_NIL;
+      i = i + 1;
+    }
+    return res;
+  }
+  s1_err("not callable");
+  return V_NIL;
+}
+
+long eval_node(long node, long eid) {
+  if (G_ERR) return V_NIL;
+  G_DEPTH = G_DEPTH + 1;
+  if (G_DEPTH > 1024) { G_DEPTH = G_DEPTH - 1; s1_err("recursion limit exceeded"); return V_NIL; }
+  long t = G_VALS[node].type;
+  if (t == T_SYM) {
+    long v = env_get(eid, G_SBUF + G_VALS[node].s_off, G_VALS[node].s_len);
+    G_DEPTH = G_DEPTH - 1;
+    if (v < 0) { s1_err2("unbound symbol: ", G_SBUF + G_VALS[node].s_off); return V_NIL; }
+    return v;
+  }
+  if (t != T_LIST || G_VALS[node].l_len == 0) { G_DEPTH = G_DEPTH - 1; return node; }
+
+  long n = G_VALS[node].l_len;
+  long off = G_VALS[node].l_off;
+  long head = G_ITEMS[off];
+  if (G_VALS[head].type == T_SYM) {
+    char *hs = G_SBUF + G_VALS[head].s_off;
+    long hl = G_VALS[head].s_len;
+    if (s1_streq(hs, hl, "quote", 5)) { G_DEPTH = G_DEPTH - 1; return n > 1 ? G_ITEMS[off + 1] : V_NIL; }
+    if (s1_streq(hs, hl, "def", 3)) {
+      long sym = G_ITEMS[off + 1];
+      long val = eval_node(G_ITEMS[off + 2], eid);
+      if (!G_ERR) env_def_n(eid, G_SBUF + G_VALS[sym].s_off, G_VALS[sym].s_len, val);
+      G_DEPTH = G_DEPTH - 1; return val;
+    }
+    if (s1_streq(hs, hl, "set!", 4)) {
+      long sym = G_ITEMS[off + 1];
+      long val = eval_node(G_ITEMS[off + 2], eid);
+      if (!G_ERR && !env_set(eid, G_SBUF + G_VALS[sym].s_off, G_VALS[sym].s_len, val))
+        s1_err2("set!: unbound symbol ", G_SBUF + G_VALS[sym].s_off);
+      G_DEPTH = G_DEPTH - 1; return val;
+    }
+    if (s1_streq(hs, hl, "fn", 2)) {
+      long fn = v_new(T_FN);
+      G_VALS[fn].params_id = G_ITEMS[off + 1];
+      long bd = v_list_cap(n > 2 ? n - 2 : 2);
+      long i = 2;
+      while (i < n) { v_list_push(bd, G_ITEMS[off + i]); i = i + 1; }
+      G_VALS[fn].body_id = bd;
+      G_VALS[fn].env_id = eid;
+      G_DEPTH = G_DEPTH - 1; return fn;
+    }
+    if (s1_streq(hs, hl, "defn", 4)) {
+      long sym = G_ITEMS[off + 1];
+      long fn = v_new(T_FN);
+      G_VALS[fn].params_id = G_ITEMS[off + 2];
+      long bd = v_list_cap(n > 3 ? n - 3 : 2);
+      long i = 3;
+      while (i < n) { v_list_push(bd, G_ITEMS[off + i]); i = i + 1; }
+      G_VALS[fn].body_id = bd;
+      G_VALS[fn].env_id = eid;
+      env_def_n(eid, G_SBUF + G_VALS[sym].s_off, G_VALS[sym].s_len, fn);
+      G_DEPTH = G_DEPTH - 1; return fn;
+    }
+    if (s1_streq(hs, hl, "let", 3)) {
+      long f = env_new(eid);
+      long bs = G_ITEMS[off + 1];
+      long bn = G_VALS[bs].l_len;
+      long i = 0;
+      while (i < bn) {
+        long pair = G_ITEMS[G_VALS[bs].l_off + i];
+        long sym = G_ITEMS[G_VALS[pair].l_off];
+        long val = eval_node(G_ITEMS[G_VALS[pair].l_off + 1], f);
+        if (G_ERR) { G_DEPTH = G_DEPTH - 1; return V_NIL; }
+        env_def_n(f, G_SBUF + G_VALS[sym].s_off, G_VALS[sym].s_len, val);
+        i = i + 1;
+      }
+      long res = V_NIL;
+      i = 2;
+      while (i < n) { res = eval_node(G_ITEMS[off + i], f); if (G_ERR) break; i = i + 1; }
+      G_DEPTH = G_DEPTH - 1; return res;
+    }
+    if (s1_streq(hs, hl, "if", 2)) {
+      long c = eval_node(G_ITEMS[off + 1], eid);
+      long res = V_NIL;
+      if (!G_ERR) {
+        if (v_truthy(c)) res = eval_node(G_ITEMS[off + 2], eid);
+        else if (n > 3) res = eval_node(G_ITEMS[off + 3], eid);
+      }
+      G_DEPTH = G_DEPTH - 1; return res;
+    }
+    if (s1_streq(hs, hl, "when", 4)) {
+      long c = eval_node(G_ITEMS[off + 1], eid);
+      long res = V_NIL;
+      if (!G_ERR && v_truthy(c)) {
+        long i = 2; while (i < n) { res = eval_node(G_ITEMS[off + i], eid); if (G_ERR) break; i = i + 1; }
+      }
+      G_DEPTH = G_DEPTH - 1; return res;
+    }
+    if (s1_streq(hs, hl, "do", 2)) {
+      long res = V_NIL; long i = 1;
+      while (i < n) { res = eval_node(G_ITEMS[off + i], eid); if (G_ERR) break; i = i + 1; }
+      G_DEPTH = G_DEPTH - 1; return res;
+    }
+    if (s1_streq(hs, hl, "and", 3)) {
+      long res = V_TRUE; long i = 1;
+      while (i < n) { res = eval_node(G_ITEMS[off + i], eid); if (G_ERR || !v_truthy(res)) break; i = i + 1; }
+      G_DEPTH = G_DEPTH - 1; return res;
+    }
+    if (s1_streq(hs, hl, "or", 2)) {
+      long res = V_FALSE; long i = 1;
+      while (i < n) { res = eval_node(G_ITEMS[off + i], eid); if (G_ERR || v_truthy(res)) break; i = i + 1; }
+      G_DEPTH = G_DEPTH - 1; return res;
+    }
+    if (s1_streq(hs, hl, "while", 5)) {
+      long res = V_NIL;
+      while (!G_ERR && v_truthy(eval_node(G_ITEMS[off + 1], eid))) {
+        long i = 2; while (i < n) { res = eval_node(G_ITEMS[off + i], eid); if (G_ERR) break; i = i + 1; }
+      }
+      G_DEPTH = G_DEPTH - 1; return res;
+    }
+    if (s1_streq(hs, hl, "try", 3)) {
+      long last = G_ITEMS[off + n - 1];
+      long has_c = 0;
+      if (G_VALS[last].type == T_LIST && G_VALS[last].l_len >= 2) {
+        long ch = G_ITEMS[G_VALS[last].l_off];
+        if (G_VALS[ch].type == T_SYM && s1_streq(G_SBUF + G_VALS[ch].s_off, G_VALS[ch].s_len, "catch", 5)) has_c = 1;
+      }
+      long end = has_c ? n - 1 : n;
+      long res = V_NIL; long i = 1;
+      while (i < end) { res = eval_node(G_ITEMS[off + i], eid); if (G_ERR) break; i = i + 1; }
+      if (G_ERR && has_c) {
+        long em = v_str(G_EMSG);
+        G_ERR = 0; G_EMSG[0] = 0;
+        long cf = env_new(eid);
+        long cv = G_ITEMS[G_VALS[last].l_off + 1];
+        env_def_n(cf, G_SBUF + G_VALS[cv].s_off, G_VALS[cv].s_len, em);
+        long ci = 2; res = V_NIL;
+        while (ci < G_VALS[last].l_len) { res = eval_node(G_ITEMS[G_VALS[last].l_off + ci], cf); if (G_ERR) break; ci = ci + 1; }
+      }
+      G_DEPTH = G_DEPTH - 1; return res;
+    }
+  }
+
+  long callee = eval_node(head, eid);
+  if (G_ERR) { G_DEPTH = G_DEPTH - 1; return V_NIL; }
+  long argv[64];
+  long argc = n - 1;
+  if (argc > 64) { s1_err("too many arguments"); G_DEPTH = G_DEPTH - 1; return V_NIL; }
+  long i = 0;
+  while (i < argc) {
+    argv[i] = eval_node(G_ITEMS[off + 1 + i], eid);
+    if (G_ERR) { G_DEPTH = G_DEPTH - 1; return V_NIL; }
+    i = i + 1;
+  }
+  long res = call_val(callee, argv, argc, eid);
+  G_DEPTH = G_DEPTH - 1;
+  return res;
+}
+
+void reg_b(long eid, char *name, long bid) {
+  long v = v_new(T_BUILTIN);
+  G_VALS[v].iv = bid;
+  env_def_n(eid, name, strlen(name), v);
+}
+
+void parse_cap_csv(char *s, long is_allow) {
+  if (is_allow) {
+    G_ALLOW_SET = 1;
+    G_ALLOW_FS_READ = 0; G_ALLOW_FS_WRITE = 0;
+  }
+  long i = 0; long n = strlen(s);
+  while (i < n) {
+    long st = i;
+    while (i < n && s[i] != ',') i = i + 1;
+    long tl = i - st;
+    if (s1_streq(s + st, tl, "fs-read", 7)) { if (is_allow) G_ALLOW_FS_READ = 1; else G_DENY_FS_READ = 1; }
+    if (s1_streq(s + st, tl, "fs-write", 8)) { if (is_allow) G_ALLOW_FS_WRITE = 1; else G_DENY_FS_WRITE = 1; }
+    if (i < n && s[i] == ',') i = i + 1;
+  }
+}
+
+int main(int argc, char **argv) {
+  s1_init_arenas();
+  V_NIL   = v_new(T_NIL);
+  V_TRUE  = v_new(T_BOOL); G_VALS[V_TRUE].iv = 1;
+  V_FALSE = v_new(T_BOOL); G_VALS[V_FALSE].iv = 0;
+  G_ARGS_ID = v_list_cap(8);
+
+  long mode = 0; /* 0=stdin, 1=eval, 2=file */
+  long print_res = 0;
+  long check_only = 0;
+  char *code = 0;
+  char *fpath = 0;
+
+  long i = 1;
+  while (i < argc) {
+    char *a = argv[i];
+    if (strcmp(a, "--json") == 0) { G_JSON = 1; i = i + 1; }
+    else if (strcmp(a, "--check") == 0) { check_only = 1; i = i + 1; }
+    else if (strcmp(a, "--version") == 0) { s1_out_cstr("shimu 0.1.0 (runtime: stage1-elf64)\n"); return 0; }
+    else if (strcmp(a, "-e") == 0 && i + 1 < argc) { mode = 1; code = argv[i + 1]; i = i + 2; }
+    else if (strcmp(a, "-p") == 0 && i + 1 < argc) { mode = 1; print_res = 1; code = argv[i + 1]; i = i + 2; }
+    else if (strcmp(a, "--allow") == 0 && i + 1 < argc) { parse_cap_csv(argv[i + 1], 1); i = i + 2; }
+    else if (strcmp(a, "--deny") == 0 && i + 1 < argc) { parse_cap_csv(argv[i + 1], 0); i = i + 2; }
+    else if (strcmp(a, "--") == 0) {
+      i = i + 1;
+      if (mode == 0 && i < argc) { mode = 2; fpath = argv[i]; i = i + 1; }
+      while (i < argc) { v_list_push(G_ARGS_ID, v_str(argv[i])); i = i + 1; }
+      break;
+    } else if (mode == 0 && a[0] != '-') {
+      mode = 2; fpath = a; i = i + 1;
+      while (i < argc) { v_list_push(G_ARGS_ID, v_str(argv[i])); i = i + 1; }
+      break;
+    } else {
+      while (i < argc) { v_list_push(G_ARGS_ID, v_str(argv[i])); i = i + 1; }
+      break;
+    }
+  }
+
+  long root = env_new(-1);
+  reg_b(root, "+", 1); reg_b(root, "-", 2); reg_b(root, "*", 3); reg_b(root, "/", 4); reg_b(root, "%", 5);
+  reg_b(root, "=", 6); reg_b(root, "!=", 7); reg_b(root, "<", 8); reg_b(root, "<=", 9); reg_b(root, ">", 10); reg_b(root, ">=", 11); reg_b(root, "not", 12);
+  reg_b(root, "str", 13); reg_b(root, "println", 14); reg_b(root, "print", 15);
+  reg_b(root, "list", 16); reg_b(root, "len", 17); reg_b(root, "nth", 18); reg_b(root, "first", 19); reg_b(root, "rest", 20);
+  reg_b(root, "push", 21); reg_b(root, "range", 22); reg_b(root, "list/map", 23); reg_b(root, "list/filter", 24); reg_b(root, "list/reduce", 25); reg_b(root, "list/sum", 26);
+  reg_b(root, "map", 27); reg_b(root, "get", 28); reg_b(root, "assoc", 29);
+  reg_b(root, "json/encode", 30); reg_b(root, "hash/sha256", 31); reg_b(root, "hex/encode", 32);
+  reg_b(root, "fs/read", 33); reg_b(root, "fs/write", 34);
+  reg_b(root, "sys/runtime", 35); reg_b(root, "sys/args", 36);
+  reg_b(root, "assert", 37); reg_b(root, "error", 38);
+  reg_b(root, "str/len", 39); reg_b(root, "str/join", 40);
+  reg_b(root, "bit/and", 41); reg_b(root, "bit/or", 42); reg_b(root, "bit/xor", 43); reg_b(root, "bit/shl", 44); reg_b(root, "bit/shr", 45);
+  reg_b(root, "sys/exit", 46);
+
+  char *src = 0;
+  long slen = 0;
+  if (mode == 1) { src = code; slen = strlen(code); }
+  else if (mode == 2) {
+    int fd = open(fpath, 0, 0);
+    if (fd < 0) { s1_err2("cannot open script: ", fpath); }
+    else {
+      src = (char *)malloc(262144);
+      while (slen < 262140) { long r = read(fd, src + slen, 262140 - slen); if (r <= 0) break; slen = slen + r; }
+      close(fd);
+    }
+  } else {
+    src = (char *)malloc(262144);
+    while (slen < 262140) { long r = read(0, src + slen, 262140 - slen); if (r <= 0) break; slen = slen + r; }
+  }
+
+  long forms = G_ERR ? V_NIL : parse_prog(src, slen);
+  long res = V_NIL;
+  if (!G_ERR && !check_only) {
+    long uenv = env_new(root);
+    long fn = G_VALS[forms].l_len;
+    long fi = 0;
+    while (fi < fn) {
+      res = eval_node(G_ITEMS[G_VALS[forms].l_off + fi], uenv);
+      if (G_ERR) break;
+      fi = fi + 1;
+    }
+  }
+
+  char *ob = (char *)malloc(131072);
+  long ol = 0;
+  if (G_ERR) {
+    if (G_JSON) {
+      sb_put_cstr(ob, &ol, 131072, "{\"ok\":false,\"runtime\":\"stage1-elf64\",\"error\":");
+      sb_put_esc(ob, &ol, 131072, G_EMSG, strlen(G_EMSG));
+      sb_put_cstr(ob, &ol, 131072, "}\n");
+      s1_write_all(1, ob, ol);
+    } else {
+      sb_put_cstr(ob, &ol, 131072, "shimu error: ");
+      sb_put_cstr(ob, &ol, 131072, G_EMSG);
+      sb_put(ob, &ol, 131072, 10);
+      s1_write_all(2, ob, ol);
+    }
+    return 1;
+  }
+  if (check_only) {
+    if (G_JSON) {
+      sb_put_cstr(ob, &ol, 131072, "{\"ok\":true,\"runtime\":\"stage1-elf64\",\"value\":{\"ok\":true,\"forms\":");
+      sb_put_i64(ob, &ol, 131072, G_VALS[forms].l_len);
+      sb_put_cstr(ob, &ol, 131072, "}}\n");
+    } else {
+      sb_put_cstr(ob, &ol, 131072, "shimu check OK (");
+      sb_put_i64(ob, &ol, 131072, G_VALS[forms].l_len);
+      sb_put_cstr(ob, &ol, 131072, " forms)\n");
+    }
+    s1_write_all(1, ob, ol);
+    return 0;
+  }
+  if (G_JSON) {
+    sb_put_cstr(ob, &ol, 131072, "{\"ok\":true,\"runtime\":\"stage1-elf64\",\"value\":");
+    fmt_val(res, 1, 1, ob, &ol, 131072);
+    if (G_OUTLEN > 0) {
+      sb_put_cstr(ob, &ol, 131072, ",\"stdout\":");
+      sb_put_esc(ob, &ol, 131072, G_OUTBUF, G_OUTLEN);
+    }
+    sb_put_cstr(ob, &ol, 131072, "}\n");
+    s1_write_all(1, ob, ol);
+  } else if (print_res) {
+    fmt_val(res, 1, 0, ob, &ol, 131072);
+    sb_put(ob, &ol, 131072, 10);
+    s1_write_all(1, ob, ol);
+  }
+  return 0;
+}

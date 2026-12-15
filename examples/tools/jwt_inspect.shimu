@@ -1,0 +1,547 @@
+#!/usr/bin/env shimu
+; examples/tools/jwt_inspect.shimu - JWT (RFC 7519) decoder, signer and verifier for HMAC tokens
+;
+; Commands: decode, sign, verify. The --help option shows the syntax.
+;
+; A command returns a result map {"code" "out" "err"}. Only `main` prints the result.
+; Thus the self-test runs the same code as the command line.
+
+(def PROG "jwt_inspect")
+
+(def USAGE (str/join (list
+  "Usage: shimu examples/tools/jwt_inspect.shimu <command> [options] [args]"
+  ""
+  "Commands:"
+  "  decode <token>               Print the header, the claims and the times. This command"
+  "                               does not check the signature"
+  "  sign --payload <json>        Make a token. A secret option is necessary"
+  "  verify <token>               Check the signature, the algorithm and the times. A"
+  "                               secret option is necessary"
+  ""
+  "Options:"
+  "  --alg HS256|HS1              sign: the algorithm (default HS256)"
+  "                               verify: accept only this algorithm"
+  "  --secret TEXT                The secret. Other users can see it in the process list"
+  "  --secret-file FILE           Read the secret from a file. Each byte is part of it"
+  "  --secret-b64 TEXT            The secret in Base64 or Base64url (the JWK member \"k\")"
+  "  --payload JSON               sign: the claims, a JSON object (- is the standard input)"
+  "  --exp-in SECONDS             sign: add the claims iat and exp"
+  "  --now SECONDS                Use this Unix time, not the clock"
+  "  --leeway SECONDS             verify: permit this clock difference (default 0)"
+  "  -h, --help                   Show this text"
+  "  --self-test                  Run the built-in checks"
+  ""
+  "Token:  - is the standard input. The prefix \"Bearer \" is permitted"
+  "Exit:   0 = success, 1 = failure or token not valid, 2 = incorrect command line") "\n"))
+
+; ---- Results and command line ----------------------------------------------
+(def USAGE-TAG "usage: ")
+
+(defn result (code out err) (map "code" code "out" out "err" err))
+(defn usage-error (msg) (error (str USAGE-TAG msg)))
+
+; parse-cli returns {"opts" map "args" list}. FLAGS maps each option to "bool" or "value".
+(defn parse-cli (argv flags)
+  (let ((opts (map)) (args (list)) (i 0) (n (len argv)) (open true))
+    (while (< i n)
+      (let ((a (if (and open (= (nth argv i) "-h")) "--help" (nth argv i))))
+        (cond
+          ((or (not open) (not (str/starts-with? a "--"))) (set! args (push args a)))
+          ((= a "--") (set! open false))
+          (else
+            (let ((pair (or (str/split-once a "=") (list a nil)))
+                  (name (first pair))
+                  (value (nth pair 1))
+                  (kind (get flags name)))
+              (cond
+                ((nil? kind) (usage-error (str "unknown option " name)))
+                ((= kind "bool")
+                  (unless (nil? value) (usage-error (str name " takes no value")))
+                  (set! opts (assoc opts name true)))
+                ((not (nil? value)) (set! opts (assoc opts name value)))
+                ((< (+ i 1) n)
+                  (set! i (+ i 1))
+                  (set! opts (assoc opts name (nth argv i))))
+                (else (usage-error (str name " needs a value"))))))))
+      (set! i (+ i 1)))
+    (map "opts" opts "args" args)))
+
+(defn need-args (cmd args count)
+  (when (!= (len args) count) (usage-error (str cmd ": incorrect number of arguments"))))
+
+(defn int-option (opts name default)
+  (try (to-int (get opts name default)) (catch e (usage-error (str name " must be a number")))))
+
+(defn now-of (opts) (if (has? opts "--now") (int-option opts "--now" "0") (sys/time)))
+
+; ---- Algorithms and secrets ------------------------------------------------
+(def ALGS (map "HS256" hash/hmac-sha256-bytes "HS1" hash/hmac-sha1-bytes))
+(def HASH-BYTES (map "HS256" 32 "HS1" 20))
+
+(defn check-alg (name)
+  (if (has? ALGS name) name (usage-error (str "unknown algorithm " name " (use HS256 or HS1)"))))
+
+(defn signature (alg secret text)
+  (b64/url-encode-bytes (hex/decode-bytes ((get ALGS alg) secret (str/to-bytes text)))))
+
+; secret-of returns the secret as a byte list, because a secret can contain NUL bytes.
+(defn secret-of (opts)
+  (let ((names (list/filter (fn (name) (has? opts name)) (list "--secret" "--secret-file" "--secret-b64"))))
+    (when (!= (len names) 1) (usage-error "one of --secret, --secret-file and --secret-b64 is necessary"))
+    (let ((value (get opts (first names)))
+          (secret (case (first names)
+            ("--secret" (str/to-bytes value))
+            ("--secret-file" (fs/read-bytes value))
+            (else (b64/url-decode-bytes (str/replace (str/replace value "+" "-") "/" "_"))))))
+      (when (= (len secret) 0) (error "the secret is empty"))
+      secret)))
+
+; ---- JSON ------------------------------------------------------------------
+; parse-object returns the JSON object in TEXT as a map. WHAT is a name for the messages.
+(defn parse-object (what text)
+  ; WORKAROUND: json/parse accepts bytes that are not UTF-8.
+  (unless (utf8/valid? text) (error (str "the " what " is not UTF-8")))
+  (let ((value (try (json/parse text) (catch e (error (str "the " what " is not JSON (" e ")"))))))
+    (if (map? value) value (error (str "the " what " is not a JSON object")))))
+
+; WORKAROUND: json/parse changes a number with a fraction, and a large number, to a string.
+; Then json/encode shows 1.5 as "1.5". pretty-json does not parse the values. It copies
+; each token of the correct JSON text, and adds only the line feeds and the indents.
+(defn pretty-json (text)
+  (let ((out "") (depth 0) (previous "")
+        (opening? (fn (token) (or (= token "{") (= token "["))))
+        (new-line (fn () (set! out (str out "\n" (str/repeat "  " depth))))))
+    (list/map
+      (fn (token)
+        (let ((closing (or (= token "}") (= token "]"))))
+          (when closing (set! depth (- depth 1)))
+          (when (and (or (opening? previous) (= previous ",") closing) (not (and closing (opening? previous))))
+            (new-line))
+          (set! out (str out token (if (= token ":") " " "")))
+          (when (opening? token) (set! depth (+ depth 1)))
+          (set! previous token)))
+      (re/find-all "\"([^\"\\]|\\\\.)*\"|[][{}:,]|[^][{}:,\" \t\r\n]+" text))
+    out))
+
+; ---- Tokens ----------------------------------------------------------------
+(def B64URL "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+
+(defn read-token (arg)
+  (str/strip-prefix (str/trim (if (= arg "-") (io/read-stdin) arg)) "Bearer "))
+
+; open-token divides a token into its parts. It does not check the signature.
+; Scan a top-level JSON object text and return a map of key -> true iff the key's
+; raw JSON value token starts with a double quote (last key wins, matching json/parse).
+(defn json-skip-ws (s i n)
+  (while (and (< i n) (let ((c (str/slice s i (+ i 1))))
+                        (or (= c " ") (= c "\t") (= c "\r") (= c "\n"))))
+    (set! i (+ i 1)))
+  i)
+
+(defn json-scan-str (s i n)
+  (set! i (+ i 1))
+  (while (< i n)
+    (let ((c (str/slice s i (+ i 1))))
+      (cond
+        ((= c "\\") (set! i (+ i 2)))
+        ((= c "\"") (set! i (+ i 1)) (set! n i))
+        (else (set! i (+ i 1))))))
+  i)
+
+(defn json-skip-val (s i n)
+  (let ((c (if (< i n) (str/slice s i (+ i 1)) "")))
+    (cond
+      ((= c "\"") (json-scan-str s i n))
+      ((or (= c "{") (= c "["))
+        (let ((depth 1))
+          (set! i (+ i 1))
+          (while (and (< i n) (> depth 0))
+            (let ((ch (str/slice s i (+ i 1))))
+              (cond
+                ((= ch "\"") (set! i (json-scan-str s i n)))
+                ((or (= ch "{") (= ch "[")) (set! depth (+ depth 1)) (set! i (+ i 1)))
+                ((or (= ch "}") (= ch "]")) (set! depth (- depth 1)) (set! i (+ i 1)))
+                (else (set! i (+ i 1))))))
+          i))
+      (else
+        (while (and (< i n) (let ((ch (str/slice s i (+ i 1))))
+                              (and (!= ch ",") (!= ch "}") (!= ch " ") (!= ch "\t") (!= ch "\r") (!= ch "\n"))))
+          (set! i (+ i 1)))
+        i))))
+
+(defn json-top-string-keys (text)
+  (let ((n (str/len text)) (i (json-skip-ws text 0 (str/len text))) (out (map)))
+    (when (and (< i n) (= (str/slice text i (+ i 1)) "{"))
+      (set! i (json-skip-ws text (+ i 1) n))
+      (while (and (< i n) (!= (str/slice text i (+ i 1)) "}"))
+        (if (!= (str/slice text i (+ i 1)) "\"")
+          (set! i n)
+          (let ((kstart i) (kend (json-scan-str text i n)))
+            (let ((key (try (json/parse (str/slice text kstart kend)) (catch _ nil))))
+              (set! i (json-skip-ws text kend n))
+              (if (and (< i n) (= (str/slice text i (+ i 1)) ":"))
+                (do
+                  (set! i (json-skip-ws text (+ i 1) n))
+                  (let ((vch (if (< i n) (str/slice text i (+ i 1)) "")))
+                    (when (str? key) (set! out (assoc out key (= vch "\""))))
+                    (set! i (json-skip-ws text (json-skip-val text i n) n))
+                    (when (and (< i n) (= (str/slice text i (+ i 1)) ","))
+                      (set! i (json-skip-ws text (+ i 1) n)))))
+                (set! i n)))))))
+    out))
+
+(def I64-MAX 9223372036854775807)
+(def I64-MIN (- -9223372036854775807 1))
+
+(defn safe-diff (a b)
+  (if (or (and (< b 0) (> a (+ I64-MAX b)))
+          (and (> b 0) (< a (+ I64-MIN b))))
+    nil
+    (- a b)))
+
+(defn open-token (token)
+  (let ((parts (str/split token ".")))
+    (when (!= (len parts) 3) (error (str "a token has 3 parts, not " (len parts))))
+    ; WORKAROUND: jwt/decode and b64/url-decode accept white space and the padding "=".
+    ; RFC 7515 does not permit these characters.
+    (unless (list/all? (fn (part) (= (str/trim part B64URL) "")) parts)
+      (error "the token contains a character that is not Base64url"))
+    (let ((text-of (fn (what part)
+            (try (b64/url-decode part) (catch e (error (str "the " what " is not Base64url"))))))
+          (header-text (text-of "header" (first parts)))
+          (payload-text (text-of "payload" (nth parts 1))))
+      (map
+        "signed" (str (first parts) "." (nth parts 1))
+        "signature" (nth parts 2)
+        "header-text" header-text
+        "header" (parse-object "header" header-text)
+        "payload-text" payload-text
+        "claims" (parse-object "payload" payload-text)
+        "quoted-claims" (json-top-string-keys payload-text)))))
+
+; ---- Times -----------------------------------------------------------------
+(defn iso (seconds) (try (time/format-iso seconds) (catch e (str "time " seconds))))
+
+(defn digits? (s) (and (!= s "") (= (str/trim s "0123456789") "")))
+
+; Parse a JSON numeric string (optional sign, optional decimal fraction, optional exponent)
+; into {"sec" floor-int "frac" bool-has-positive-remainder}, or nil if invalid.
+(defn parse-numeric-date (s)
+  (let ((neg (str/starts-with? s "-"))
+        (body (if neg (str/slice s 1) s))
+        (ep (or (str/split-once body "e") (str/split-once body "E")))
+        (mant (if ep (first ep) body))
+        (exp-str (if ep (nth ep 1) nil))
+        (mp (or (str/split-once mant ".") (list mant "")))
+        (ip (first mp)) (fp (nth mp 1)))
+    (if (or (and (nil? ep) (not (str/contains? mant ".")))
+            (not (digits? ip))
+            (and (!= fp "") (not (digits? fp)))
+            (and (str/contains? mant ".") (= fp "")))
+      nil
+      (let ((ok true) (exp-neg false) (en 0) (has-exp (not (nil? exp-str))))
+        (when has-exp
+          (set! exp-neg (str/starts-with? exp-str "-"))
+          (let ((es (cond ((str/starts-with? exp-str "+") (str/slice exp-str 1))
+                          (exp-neg (str/slice exp-str 1))
+                          (else exp-str))))
+            (if (not (digits? es))
+              (set! ok false)
+              (let ((ez (str/trim-left es "0")))
+                (set! en (if (= ez "") 0 (try (to-int ez) (catch _ nil))))))))
+        (if (not ok)
+          nil
+          (let ((digs0 (str ip fp))
+                (sig (str/trim-left digs0 "0")))
+            (if (= sig "")
+              (map "sec" 0 "frac" false)
+              (let ((lead (- (str/len digs0) (str/len sig)))
+                    (base-top (- (str/len ip) lead)))
+                (cond
+                  ((and has-exp exp-neg (or (nil? en) (>= en base-top)))
+                    (map "sec" (if neg -1 0) "frac" true))
+                  ((and has-exp (not exp-neg) (or (nil? en) (> en (- 19 base-top))))
+                    nil)
+                  (else
+                    (let ((top (if (not has-exp) base-top (if exp-neg (- base-top en) (+ base-top en)))))
+                      (cond
+                        ((<= top 0) (map "sec" (if neg -1 0) "frac" true))
+                        ((> top 19) nil)
+                        (else
+                          (let ((whole-str (if (<= top (str/len sig))
+                                             (str/slice sig 0 top)
+                                             (str sig (str/repeat "0" (- top (str/len sig))))))
+                                (rem-str (if (< top (str/len sig)) (str/slice sig top) ""))
+                                (has-rem (!= (str/trim rem-str "0") "")))
+                            (if neg
+                              (let ((wn (try (to-int (str "-" whole-str)) (catch _ nil))))
+                                (cond
+                                  ((nil? wn) nil)
+                                  ((and has-rem (= wn I64-MIN)) nil)
+                                  (has-rem (map "sec" (- wn 1) "frac" true))
+                                  (else (map "sec" wn "frac" false))))
+                              (let ((w (try (to-int whole-str) (catch _ nil))))
+                                (if (nil? w) nil (map "sec" w "frac" has-rem))))))))))))))))))
+
+; claim-time-exact returns {"sec" int "frac" bool}, or nil if claim absent.
+(defn claim-time-exact (claims name & opt-quoted)
+  (let ((quoted (if (> (len opt-quoted) 0) (first opt-quoted) nil))
+        (v (get claims name)))
+    (cond
+      ((and (map? quoted) (get quoted name false)) (error (str "the claim " name " is not a number")))
+      ((int? v) (map "sec" v "frac" false))
+      ((str? v)
+        (let ((nd (parse-numeric-date v)))
+          (if nd nd (error (str "the claim " name " is not a number")))))
+      ((has? claims name) (error (str "the claim " name " is not a number")))
+      (else nil))))
+
+; claim-time returns a time claim in whole seconds, or nil if the token does not have the claim.
+(defn claim-time (claims name & opt-quoted)
+  (let ((t (if (> (len opt-quoted) 0)
+             (claim-time-exact claims name (first opt-quoted))
+             (claim-time-exact claims name))))
+    (if t (get t "sec") nil)))
+
+; time-problems returns a text for each time claim that does not permit the use at NOW.
+(defn time-problems (claims now leeway & opt-quoted)
+  (let ((quoted (if (> (len opt-quoted) 0) (first opt-quoted) nil))
+        (lw (max 0 leeway))
+        (exp (claim-time-exact claims "exp" quoted))
+        (nbf (claim-time-exact claims "nbf" quoted)))
+    (list/compact (list
+      (when exp
+        (let ((es (get exp "sec")) (ef (get exp "frac"))
+              (expired? (if (> es (- I64-MAX lw))
+                          false
+                          (let ((lim (+ es lw)))
+                            (if ef (> now lim) (>= now lim))))))
+          (when expired?
+            (let ((ago (safe-diff now es)))
+              (str "the token expired at " (iso es) (if (nil? ago) "" (str " (" ago " s ago)")))))))
+      (when nbf
+        (let ((ns (get nbf "sec")) (nf (get nbf "frac"))
+              (early? (if (< ns (+ I64-MIN lw))
+                        false
+                        (let ((lim (- ns lw)))
+                          (if nf (<= now lim) (< now lim))))))
+          (when early?
+            (let ((wait (safe-diff ns now)))
+              (str "the token is not valid before " (iso ns) (if (nil? wait) "" (str " (in " wait " s)")))))))))))
+
+; ---- Commands --------------------------------------------------------------
+(defn cmd-decode (opts args)
+  (need-args "decode" args 1)
+  (let ((token (open-token (read-token (first args))))
+        (claims (get token "claims"))
+        (quoted (get token "quoted-claims"))
+        (now (now-of opts))
+        (problems (time-problems claims now 0 quoted))
+        (line (fn (name)
+          (let ((seconds (claim-time claims name quoted)))
+            (if (nil? seconds) "" (str (str/pad-right name 11) (iso seconds) "\n")))))
+        (exp (claim-time claims "exp" quoted)))
+    (result 0
+      (str
+        "header\n" (pretty-json (get token "header-text")) "\n"
+        "payload\n" (pretty-json (get token "payload-text")) "\n"
+        "signature  " (if (= (get token "signature") "") "none" "present, not verified") "\n"
+        (line "iat") (line "nbf") (line "exp")
+        "status     "
+        (cond
+          ((> (len problems) 0) (str/join problems ", "))
+          ((nil? exp) "the token does not expire")
+          (else (let ((rem (safe-diff exp now)))
+                  (if (nil? rem) (str "the token expires at " (iso exp)) (str "the token expires in " rem " s")))))
+        "\n")
+      "")))
+
+; add-times puts iat and exp at the end of the JSON text. The other claims do not change.
+(defn add-times (text claims now seconds)
+  (when (has? claims "exp") (error "the payload already has the claim exp"))
+  (when (or (and (> seconds 0) (> now (- I64-MAX seconds)))
+            (and (< seconds 0) (< now (- I64-MIN seconds))))
+    (error "exp time overflows 64-bit integer"))
+  (let ((body (str/strip-suffix text "}"))
+        (iat (if (has? claims "iat") "" (str "\"iat\":" now ","))))
+    (str body (if (= (len claims) 0) "" ",") iat "\"exp\":" (+ now seconds) "}")))
+
+(defn cmd-sign (opts args)
+  (need-args "sign" args 0)
+  (unless (has? opts "--payload") (usage-error "sign needs --payload"))
+  (let ((alg (check-alg (get opts "--alg" "HS256")))
+        (secret (secret-of opts))
+        (arg (get opts "--payload"))
+        (text (str/trim (if (= arg "-") (io/read-stdin) arg)))
+        (claims (parse-object "payload" text))
+        (payload (if (has? opts "--exp-in")
+          (add-times text claims (now-of opts) (int-option opts "--exp-in" "0"))
+          text))
+        (signed (str (b64/url-encode (json/encode (map "alg" alg "typ" "JWT"))) "." (b64/url-encode payload))))
+    (result 0 (str signed "." (signature alg secret signed) "\n")
+      (if (< (len secret) (get HASH-BYTES alg))
+        (str PROG ": warning: RFC 7518 requires a secret of " (get HASH-BYTES alg) " bytes or more for " alg)
+        ""))))
+
+; check-token raises an error if the token is not valid. It returns the algorithm.
+(defn check-token (token secret only-alg now leeway)
+  (let ((header (get token "header")) (alg (get header "alg")))
+    (cond
+      ((not (str? alg)) (error "the header has no algorithm"))
+      ((= (str/lower alg) "none") (error "the token has no signature (alg none)"))
+      ((not (has? ALGS alg)) (error (str "the algorithm " alg " is not supported")))
+      ((and (not (nil? only-alg)) (!= alg only-alg)) (error (str "the algorithm is " alg ", not " only-alg)))
+      ((has? header "crit") (error "the header has a critical extension that this tool does not know"))
+      ; The comparison time must not tell how many characters are correct.
+      ((not (str/const-eq? (signature alg secret (get token "signed")) (get token "signature")))
+        (error "the signature is not correct")))
+    (let ((problems (time-problems (get token "claims") now leeway (get token "quoted-claims"))))
+      (when (> (len problems) 0) (error (str/join problems ", "))))
+    alg))
+
+(defn cmd-verify (opts args)
+  (need-args "verify" args 1)
+  (let ((only-alg (if (has? opts "--alg") (check-alg (get opts "--alg")) nil))
+        (leeway (int-option opts "--leeway" "0"))
+        (now (now-of opts))
+        (secret (secret-of opts))
+        (text (read-token (first args))))
+    (when (< leeway 0) (usage-error "--leeway must not be negative"))
+    (try
+      (let ((token (open-token text))
+            (alg (check-token token secret only-alg now leeway))
+            (exp (claim-time (get token "claims") "exp" (get token "quoted-claims"))))
+        (result 0 (str "ok    the " alg " signature is correct, "
+          (if (nil? exp) "the token does not expire" (str "the token expires at " (iso exp))) "\n") ""))
+      (catch e (result 1 (str "FAIL  " e "\n") "")))))
+
+(def COMMANDS (map "decode" cmd-decode "sign" cmd-sign "verify" cmd-verify))
+(def FLAGS (map "--alg" "value" "--secret" "value" "--secret-file" "value" "--secret-b64" "value"
+                "--payload" "value" "--exp-in" "value" "--now" "value" "--leeway" "value"
+                "--help" "bool" "--self-test" "bool"))
+
+(defn run (argv)
+  (try
+    (let ((cli (parse-cli argv FLAGS)) (opts (get cli "opts")) (args (get cli "args")))
+      (cond
+        ((has? opts "--help") (result 0 (str USAGE "\n") ""))
+        ((has? opts "--self-test") (self-test))
+        ((= (len args) 0) (result 2 "" USAGE))
+        ((has? COMMANDS (first args)) ((get COMMANDS (first args)) opts (rest args)))
+        (else (usage-error (str "unknown command " (first args))))))
+    (catch e
+      (if (str/starts-with? e USAGE-TAG)
+        (result 2 "" (str PROG ": " (str/strip-prefix e USAGE-TAG) " (see --help)"))
+        (result 1 "" (str PROG ": " e))))))
+
+; ---- Self-test -------------------------------------------------------------
+(def CHECKS 0)
+(def FAILURES "")
+
+(defn check (label got want)
+  (set! CHECKS (+ CHECKS 1))
+  (unless (= got want)
+    (set! FAILURES (str FAILURES "FAIL: " label "\n  got:  " (repr got) "\n  want: " (repr want) "\n"))))
+
+(defn error-of (thunk) (try (do (thunk) nil) (catch e e)))
+
+; with-temp-dir removes the directory after success, after an error and after a signal.
+(defn with-temp-dir (body)
+  (let ((dir (fs/mktemp (str "shimu_" PROG "_") true)) (signals (list "INT" "TERM" "HUP")))
+    (list/map (fn (s) (sys/trap s (fn (sig) (fs/rm dir) (sys/exit 130)))) signals)
+    (let ((failure (error-of (fn () (body dir)))))
+      (fs/rm dir)
+      (list/map (fn (s) (sys/trap s "default")) signals)
+      (unless (nil? failure) (error failure)))))
+
+; The example of RFC 7515, Appendix A.1. Its JSON texts contain line breaks.
+(def RFC-KEY "AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow")
+(def RFC-TOKEN (str
+  "eyJ0eXAiOiJKV1QiLA0KICJhbGciOiJIUzI1NiJ9"
+  ".eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ"
+  ".dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"))
+
+; The example of jwt.io.
+(def IO-SECRET "your-256-bit-secret")
+(def IO-PAYLOAD "{\"sub\":\"1234567890\",\"name\":\"John Doe\",\"iat\":1516239022}")
+(def IO-TOKEN (str
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ"
+  ".SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"))
+
+; token-with makes a token with a correct signature from a header text and a payload text.
+(defn token-with (alg header payload)
+  (let ((signed (str (b64/url-encode header) "." (b64/url-encode payload))))
+    (str signed "." (signature alg (str/to-bytes "k") signed))))
+
+(defn self-test ()
+  (with-temp-dir
+    (fn (dir)
+      (let ((out (fn (& argv) (let ((r (run argv))) (list (get r "code") (str (get r "out") (get r "err"))))))
+            (verify-k (fn (token & more) (apply out (concat (list "verify" "--secret=k" "--now=1000" token) more))))
+            (hs256 "{\"alg\":\"HS256\"}"))
+        ; The secret of the RFC example, with --now before and after the expiration.
+        (check "RFC 7515 example" (out "verify" "--secret-b64" RFC-KEY "--now" "1300819379" RFC-TOKEN)
+          (list 0 "ok    the HS256 signature is correct, the token expires at 2011-03-22T18:43:00Z\n"))
+        (check "expired" (out "verify" "--secret-b64" RFC-KEY "--now" "1300819380" RFC-TOKEN)
+          (list 1 "FAIL  the token expired at 2011-03-22T18:43:00Z (0 s ago)\n"))
+        (check "expired, with leeway" (first (out "verify" "--secret-b64" RFC-KEY "--now" "1300819380" "--leeway=1" RFC-TOKEN)) 0)
+        (check "sign" (out "sign" "--secret" IO-SECRET "--payload" IO-PAYLOAD)
+          (list 0 (str IO-TOKEN "\njwt_inspect: warning: RFC 7518 requires a secret of 32 bytes or more for HS256")))
+        (fs/write (path/join dir "secret") IO-SECRET)
+        (check "verify" (out "verify" "--secret-file" (path/join dir "secret") (str " Bearer " IO-TOKEN "\n"))
+          (list 0 "ok    the HS256 signature is correct, the token does not expire\n"))
+        (check "incorrect secret" (out "verify" "--secret" "other" IO-TOKEN) (list 1 "FAIL  the signature is not correct\n"))
+        (check "changed payload" (out "verify" "--secret" IO-SECRET (str/replace IO-TOKEN "kpvaG4g" "kpvaG5g"))
+          (list 1 "FAIL  the signature is not correct\n"))
+        (check "HS1" (out "sign" "--alg=HS1" "--secret" "12345678901234567890" "--payload" "{}")
+          (list 0 "eyJhbGciOiJIUzEiLCJ0eXAiOiJKV1QifQ.e30.-CSkMzcgCj5ZtZaL3YLDGKxCfVs\n"))
+        ; sign keeps the text of each number, and adds the times at the end
+        (let ((token (str/trim (first (str/lines (nth (out "sign" "--secret=k" "--now=1000" "--exp-in=60" "--payload" "{\"x\": 1.50, \"n\": 12345678901234567890}") 1))))))
+          (check "sign keeps numbers" (get (open-token token) "payload-text")
+            "{\"x\": 1.50, \"n\": 12345678901234567890,\"iat\":1000,\"exp\":1060}")
+          (check "decode" (out "decode" "--now=1010" token) (list 0 (str/join (list
+            "header" "{" "  \"alg\": \"HS256\"," "  \"typ\": \"JWT\"" "}"
+            "payload" "{" "  \"x\": 1.50," "  \"n\": 12345678901234567890," "  \"iat\": 1000," "  \"exp\": 1060" "}"
+            "signature  present, not verified" "iat        1970-01-01T00:16:40Z" "exp        1970-01-01T00:17:40Z"
+            "status     the token expires in 50 s" "") "\n"))))
+        (check "pretty-json" (pretty-json "{\"a\":[ ],\"b\":{}, \"c\":[1,{\"d\":\"x,\\\"}\"}]}")
+          "{\n  \"a\": [],\n  \"b\": {},\n  \"c\": [\n    1,\n    {\n      \"d\": \"x,\\\"}\"\n    }\n  ]\n}")
+        ; tokens that verify must refuse, with a correct signature where this is possible
+        (check "alg none" (verify-k (str (b64/url-encode "{\"alg\":\"None\"}") "." (b64/url-encode "{}") "."))
+          (list 1 "FAIL  the token has no signature (alg none)\n"))
+        (check "unsupported algorithm" (verify-k (token-with "HS256" "{\"alg\":\"RS256\"}" "{}"))
+          (list 1 "FAIL  the algorithm RS256 is not supported\n"))
+        (check "other algorithm" (verify-k (token-with "HS1" "{\"alg\":\"HS1\"}" "{}") "--alg=HS256")
+          (list 1 "FAIL  the algorithm is HS1, not HS256\n"))
+        (check "critical extension" (verify-k (token-with "HS256" "{\"alg\":\"HS256\",\"crit\":[\"x\"]}" "{}"))
+          (list 1 "FAIL  the header has a critical extension that this tool does not know\n"))
+        (check "not before" (verify-k (token-with "HS256" hs256 "{\"nbf\":1001}"))
+          (list 1 "FAIL  the token is not valid before 1970-01-01T00:16:41Z (in 1 s)\n"))
+        (check "time with a fraction" (verify-k (token-with "HS256" hs256 "{\"exp\":1001.5}"))
+          (list 0 "ok    the HS256 signature is correct, the token expires at 1970-01-01T00:16:41Z\n"))
+        (check "time as a string" (verify-k (token-with "HS256" hs256 "{\"exp\":\"2000\"}"))
+          (list 1 "FAIL  the claim exp is not a number\n"))
+        (check "payload is not an object" (verify-k (token-with "HS256" hs256 "[]"))
+          (list 1 "FAIL  the payload is not a JSON object\n"))
+        (check "padding" (verify-k (str (token-with "HS256" hs256 "{}") "="))
+          (list 1 "FAIL  the token contains a character that is not Base64url\n"))
+        (check "two parts" (out "decode" "a.b") (list 1 "jwt_inspect: a token has 3 parts, not 2"))
+        ; command line
+        (check "exp two times" (out "sign" "--secret=k" "--exp-in=1" "--payload={\"exp\":1}")
+          (list 1 "jwt_inspect: the payload already has the claim exp"))
+        (check "no secret" (out "verify" IO-TOKEN)
+          (list 2 "jwt_inspect: one of --secret, --secret-file and --secret-b64 is necessary (see --help)"))
+        (check "unknown algorithm" (out "sign" "--alg=HS512" "--secret=k" "--payload={}")
+          (list 2 "jwt_inspect: unknown algorithm HS512 (use HS256 or HS1) (see --help)")))))
+  (if (= FAILURES "")
+    (result 0 (str "PASS: " PROG " (" CHECKS " checks)\n") "")
+    (result 1 FAILURES "")))
+
+; ---- Main ------------------------------------------------------------------
+(defn main (argv)
+  (let ((r (run argv)))
+    (print (get r "out"))
+    (unless (= (get r "err") "") (eprintln (get r "err")))
+    (get r "code")))
+
+(sys/exit (main (sys/args)))

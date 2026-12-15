@@ -1,0 +1,69 @@
+#!/usr/bin/env shimu
+; base/vm/chip8/test_chip8.shimu — Self-test for 1977 CHIP-8 35-opcode VM
+
+(def C8_LIB_ONLY true)
+(defn _find-base (rel)
+  (let ((dh (try SHIMU_HOME (catch _ (env/get "SHIMU_HOME" ""))))
+        (h  (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (cond
+      ((and (> (str/len dh) 0) (fs/file? (path/join dh rel))) (path/join dh rel))
+      ((fs/file? rel) rel)
+      ((fs/file? (path/basename rel)) (path/basename rel))
+      ((and (> (str/len h) 0) (fs/file? (path/join h "shimu" rel))) (path/join h "shimu" rel))
+      (else rel))))
+(load (_find-base "base/vm/chip8/chip8.shimu"))
+
+(def PASS 0) (def FAIL 0)
+(defn chk (lbl got want)
+  (if (= got want) (set! PASS (+ PASS 1))
+    (do (set! FAIL (+ FAIL 1)) (eprintln (str "FAIL [" lbl "]: got=[" got "] want=[" want "]")))))
+
+; 1. ALU, carry/borrow VF, CALL/RET, BCD (FX33), reg dump/load (FX55/FX65)
+(let ((rom (c8-assemble-hex "
+  6020 ; V0 = 32 (0x200)
+  610A ; V1 = 10 (0x202)
+  2214 ; CALL 0x214 (adds V1 into V0 -> 42)
+  A300 ; I = 0x300 (0x206)
+  F033 ; BCD(42) -> RAM[0x300..0x302] = 0, 4, 2 (0x208)
+  F265 ; load V0..V2 from RAM[0x300..0x302] (0x20A)
+  63FE ; V3 = 254 (0x20C)
+  6405 ; V4 = 5 (0x20E)
+  8344 ; V3 += V4 -> 3, VF=1 (carry!) (0x210)
+  1212 ; halt (0x212)
+  8014 ; (0x214) V0 += V1
+  00EE ; RET (0x216)
+")))
+  (c8-load-bytes rom)
+  (c8-run 20)
+  (chk "BCD V1=4" (c8-vget 1) 4)
+  (chk "BCD V2=2" (c8-vget 2) 2)
+  (chk "ADD wrap V3=3" (c8-vget 3) 3)
+  (chk "ADD carry VF=1" (c8-vget 15) 1))
+
+; 2. Sprite draw DXYN + XOR collision detection + SVG render
+(let ((src (fs/read (_find-base "base/vm/chip8/examples/c8_1977.ch8asm")))
+      (rom (c8-assemble-hex src)))
+  (c8-load-bytes rom)
+  (c8-run 40)
+  (chk "C8-1977 drew pixels (>50)" (> (len C8_FB) 50) true)
+  (chk "SVG contains phosphor rects" (str/contains? (c8-render-svg) "fill='#4dff88'") true)
+  ; Re-drawing same sprite XOR-clears & sets VF=1 collision!
+  (c8-load-bytes (c8-assemble-hex "00E0 6000 6100 F029 D015 D015 120C"))
+  (c8-run 10)
+  (chk "XOR collision clears FB" (len C8_FB) 0)
+  (chk "XOR collision sets VF=1" (c8-vget 15) 1))
+
+; 3. Regressions: `; ... # ...` comment stripping, RET underflow guard, oversized ROM guard
+(let ((rom (c8-assemble-hex "6007 ; comment # hash\n1202")))
+  (c8-load-bytes rom)
+  (c8-run 5)
+  (chk "comment ; # stripped" (c8-vget 0) 7))
+(let ((rom (c8-assemble-hex "00EE")))
+  (c8-load-bytes rom)
+  (chk "RET underflow rejected cleanly" (try (do (c8-run 5) false) (catch e (str/contains? (to-str e) "underflow"))) true))
+(let ((too-big (list)) (k 0))
+  (while (< k 3585) (set! too-big (push too-big 0)) (set! k (+ k 1)))
+  (chk "ROM > 3584 bytes rejected" (try (do (c8-load-bytes too-big) false) (catch _ true)) true))
+
+(println (str "lang/chip8 test_chip8.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
+(if (> FAIL 0) (sys/exit 1) (sys/exit 0))

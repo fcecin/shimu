@@ -1,0 +1,465 @@
+#!/usr/bin/env shimu
+; examples/tools/zip_audit.shimu - PKZIP creator, inspector, extractor, verifier and archive diff
+;
+; Commands: pack, list, verify, extract, diff. The --help option shows the syntax.
+;
+; A command returns a result map {"code" "out" "err"}. Only `main` prints the result.
+; Thus the self-test runs the same code as the command line.
+
+(def PROG "zip_audit")
+
+(def USAGE (str/join (list
+  "Usage: shimu examples/tools/zip_audit.shimu <command> [options] <args>"
+  ""
+  "Commands:"
+  "  pack <out.zip> <path>...       Make an archive from files and directories"
+  "  list <archive.zip>             Print the size, CRC-32 and name of each entry"
+  "  verify <archive.zip>           Read each entry and find damage and unsafe names"
+  "  extract <archive.zip> <dir>    Verify the archive, then write its files to <dir>"
+  "  diff <a.zip> <b.zip>           Compare the contents of two archives by SHA-256"
+  ""
+  "Options:"
+  "  --store                        pack: do not compress"
+  "  --force                        extract: replace files that exist"
+  "  --json                         list, diff: print the result as JSON"
+  "  -h, --help                     Show this text"
+  "  --self-test                    Run the built-in checks"
+  ""
+  "Names:  An entry keeps the relative path from the command line. An absolute path, or a"
+  "        path that starts with .., keeps only its last component."
+  "Links:  pack does not store the symbolic links that it finds in a directory"
+  "Limits: 16 MiB of data and 1024 entries. ZIP entries here have no file mode and no time"
+  "Exit:   0 = success, 1 = failure or difference, 2 = incorrect command line") "\n"))
+
+; ---- Results and command line ----------------------------------------------
+(def USAGE-TAG "usage: ")
+
+(defn result (code out err) (map "code" code "out" out "err" err))
+(defn usage-error (msg) (error (str USAGE-TAG msg)))
+
+; parse-cli returns {"opts" map "args" list}. FLAGS maps each option to "bool" or "value".
+(defn parse-cli (argv flags)
+  (let ((opts (map)) (args (list)) (i 0) (n (len argv)) (open true))
+    (while (< i n)
+      (let ((a (if (and open (= (nth argv i) "-h")) "--help" (nth argv i))))
+        (cond
+          ((or (not open) (not (str/starts-with? a "--"))) (set! args (push args a)))
+          ((= a "--") (set! open false))
+          (else
+            (let ((pair (or (str/split-once a "=") (list a nil)))
+                  (name (first pair))
+                  (value (nth pair 1))
+                  (kind (get flags name)))
+              (cond
+                ((nil? kind) (usage-error (str "unknown option " name)))
+                ((= kind "bool")
+                  (unless (nil? value) (usage-error (str name " takes no value")))
+                  (set! opts (assoc opts name true)))
+                ((not (nil? value)) (set! opts (assoc opts name value)))
+                ((< (+ i 1) n)
+                  (set! i (+ i 1))
+                  (set! opts (assoc opts name (nth argv i))))
+                (else (usage-error (str name " needs a value"))))))))
+      (set! i (+ i 1)))
+    (map "opts" opts "args" args)))
+
+(defn need-args (cmd args lo hi)
+  (when (or (< (len args) lo) (and (not (nil? hi)) (> (len args) hi)))
+    (usage-error (str cmd ": incorrect number of arguments"))))
+
+; ---- Names -----------------------------------------------------------------
+; An entry name can contain a line feed, an escape sequence for the terminal, or bytes that
+; are not UTF-8. show-name gives a text that is safe to print.
+(defn show-byte (b)
+  (if (and (> b 31) (< b 127)) (str/from-bytes (list b)) (str "\\x" (str/pad-left (int/format b 16) 2 "0"))))
+
+(defn has-c1? (s) (list/any? (fn (cp) (and (>= cp 128) (<= cp 159))) (utf8/codepoints s)))
+
+(defn show-name (name)
+  (if (and (utf8/valid? name) (not (str/contains? (json/encode name) "\\"))
+           (not (str/contains? name (str/from-bytes (list 127)))) (not (has-c1? name)))
+    name
+    (str "\"" (str/join (list/map show-byte (str/to-bytes name)) "") "\"")))
+
+(defn dir-entry? (entry) (str/ends-with? (get entry "name") "/"))
+(defn plural (n one many) (str n " " (if (= n 1) one many)))
+
+; ---- pack ------------------------------------------------------------------
+; base-name gives the name of a command line path in the archive. "" is the top level.
+(defn base-name (path)
+  (let ((name (path/norm path)))
+    (cond
+      ((or (= name ".") (= name "/")) "")
+      ((or (str/starts-with? name "/") (= name "..") (str/starts-with? name "../"))
+        (let ((rp (try (fs/realpath path) (catch _ name)))
+              (bn (path/basename rp)))
+          (if (or (= bn "/") (= bn ".") (= bn "..")) "" bn)))
+      (else name))))
+
+(defn file-kind (path)
+  (cond
+    ((fs/symlink? path) "link")
+    ((fs/dir? path) "dir")
+    ((fs/file? path) "file")
+    (else "other")))
+
+(defn file-entry (path name compress)
+  (map "name" name "data" (fs/read-bytes path) "compress" compress))
+
+; scan returns the entries for one command line path. SKIP gets each path with no entry.
+; A directory gets an entry only if it is empty, because a file name shows its directory.
+(defn scan (root compress out skip)
+  (let ((base (base-name root))
+        (name-of (fn (path) (path/join base (path/rel root path)))))
+    (cond
+      ((fs/file? root) (list (file-entry root base compress)))
+      ((not (fs/dir? root)) (error (str "cannot read " root)))
+      (else
+        (let ((walked (fs/walk root)))
+          (if (and (= (len walked) 0) (!= base ""))
+            (list (map "name" (str base "/")))
+            (list/compact
+              (list/map
+                (fn (path)
+                  (case (file-kind path)
+                    ("file" (if (= (fs/realpath path) out) nil (file-entry path (name-of path) compress)))
+                    ("dir" (if (= (len (fs/list path)) 0) (map "name" (str (name-of path) "/")) nil))
+                    ("link" (skip (str path " (symbolic link)")))
+                    (else (skip (str path " (not a regular file)")))))
+                walked))))))))
+
+; write-file replaces PATH in one step, so an error does not leave a part of an archive.
+(defn write-file (path bytes)
+  (when (fs/dir? path) (error (str path " is a directory")))
+  (let ((temp (str path ".tmp" (sys/pid))))
+    (try (do (fs/write-bytes temp bytes) (fs/mv temp path))
+      (catch e (do (try (fs/rm temp) (catch _ nil)) (error (str "cannot write " path)))))))
+
+(defn cmd-pack (opts args)
+  (need-args "pack" args 2 nil)
+  (let ((out (first args))
+        ; An old archive can be in a directory that goes into the new archive.
+        (out-real (if (fs/exists? out) (fs/realpath out) ""))
+        (notes (list))
+        (skip (fn (text) (set! notes (push notes (str PROG ": skipped " text))) nil))
+        (compress (not (has? opts "--store")))
+        (entries (list/sort-by (fn (e) (get e "name"))
+          (list/flat-map (fn (root) (scan root compress out-real skip)) (rest args))))
+        (files (list/reject dir-entry? entries)))
+    (write-file out (zip/create entries))
+    (result 0
+      (str "packed " (plural (len files) "file" "files") ", "
+           (list/sum (list/map (fn (e) (len (get e "data"))) files)) " bytes: " out "\n")
+      (str/join notes "\n"))))
+
+; ---- Archive structure -----------------------------------------------------
+(defn le (bytes pos width) (bytes/unpack-le (list/slice bytes pos (+ pos width))))
+
+; end-record gives the position of the end record. It is the last one whose comment ends
+; at the end of the file.
+(defn end-record (bytes)
+  (let ((n (len bytes)) (found -1) (pos (bytes/index-of bytes (list 80 75 5 6) (- n 65557))))
+    (while (and (>= pos 0) (<= (+ pos 22) n))
+      (when (= (+ pos 22 (le bytes (+ pos 20) 2)) n) (set! found pos))
+      (set! pos (bytes/index-of bytes (list 80 75 5 6) (+ pos 1))))
+    (when (< found 0) (error "no end record"))
+    found))
+
+; single-entry makes an archive with only the entry of the central directory record RECORD.
+(defn single-entry (bytes record)
+  (let ((start (le record 42 4))
+        (names (+ (le bytes (+ start 26) 2) (le bytes (+ start 28) 2)))
+        (local (list/slice bytes start (+ start 30 names (le record 20 4)))))
+    (concat local
+      (list/slice record 0 42) (bytes/pack-le 0 4) (list/drop record 46)
+      (list 80 75 5 6 0 0 0 0 1 0 1 0)
+      (bytes/pack-le (len record) 4) (bytes/pack-le (len local) 4) (list 0 0))))
+
+; WORKAROUND: zip/extract stops at the first bad entry and does not give its name. This
+; function extracts each entry alone, and returns one problem for each bad entry.
+(defn bad-entries (bytes listing)
+  (let ((end (end-record bytes)) (pos (le bytes (+ end 16) 4)))
+    (list/compact
+      (list/map
+        (fn (entry)
+          (let ((size (+ 46 (le bytes (+ pos 28) 2) (le bytes (+ pos 30) 2) (le bytes (+ pos 32) 2)))
+                (record (list/slice bytes pos (+ pos size))))
+            (set! pos (+ pos size))
+            (try (do (zip/extract (single-entry bytes record)) nil)
+              (catch e (str (show-name (get entry "name")) ": " (str/strip-prefix e "zip/extract: "))))))
+        listing))))
+
+; name-problems finds the entries that write the same path, or a path below a file.
+(defn name-problems (listing)
+  (let ((path-of (fn (entry) (path/norm (get entry "name"))))
+        (files (zip-map (list/map path-of (list/reject dir-entry? listing)) (list/repeat (len listing) true)))
+        (counts (list/frequencies (list/map path-of listing)))
+        (parent-file (fn (path)
+          (let ((dir (path/dirname path)))
+            (while (not (or (= dir ".") (= dir "/") (has? files dir))) (set! dir (path/dirname dir)))
+            (has? files dir)))))
+    (concat
+      (list/map (fn (path) (str (show-name path) ": " (get counts path) " entries write this path"))
+        (list/filter (fn (path) (> (get counts path) 1)) (keys counts)))
+      (list/map (fn (path) (str (show-name path) ": a file entry has the name of its directory"))
+        (list/filter parent-file (keys counts))))))
+
+(defn crc-hex (n) (str/pad-left (int/format n 16) 8 "0"))
+
+; audit returns {"entries" extracted entries} or {"problems" texts}.
+(defn audit (bytes)
+  (let ((listing (zip/list bytes))
+        (entries (try (zip/extract bytes) (catch e e)))
+        (problems (if (str? entries)
+          (let ((bad (bad-entries bytes listing)))
+            (if (= (len bad) 0) (list entries) bad))
+          ; zip/extract compares the CRC-32. This is an independent check of its result.
+          (list/compact
+            (list/zip-with
+              (fn (entry item)
+                (if (= (hash/crc32-bytes (get item "bytes")) (crc-hex (get entry "crc32")))
+                  nil
+                  (str (show-name (get entry "name")) ": incorrect CRC-32")))
+              listing entries)))))
+    (map "entries" entries "problems" (concat problems (name-problems listing)))))
+
+(defn open-archive (path read)
+  (let ((bytes (fs/read-bytes path)))
+    (try (read bytes) (catch e (error (str path ": " e))))))
+
+; ---- Commands --------------------------------------------------------------
+(defn cmd-list (opts args)
+  (need-args "list" args 1 1)
+  (let ((rows (open-archive (first args) zip/list))
+        (line (fn (size packed method crc name)
+          (str (str/pad-left (str size) 10) (str/pad-left (str packed) 10) "  "
+               (str/pad-right method 8) (str/pad-right crc 10) name "\n")))
+        (sum (fn (key) (list/sum (list/map (fn (r) (get r key)) rows)))))
+    (result 0
+      (if (has? opts "--json")
+        (str (json/encode (list/map (fn (r) (update r "crc32" crc-hex)) rows) true) "\n")
+        (str
+          (line "SIZE" "PACKED" "METHOD" "CRC-32" "NAME")
+          (str/join
+            (list/map
+              (fn (r)
+                (line (get r "size") (get r "compressed_size") (get r "method") (crc-hex (get r "crc32"))
+                      (show-name (get r "name"))))
+              rows)
+            "")
+          (line (sum "size") (sum "compressed_size") "" "" (plural (len rows) "entry" "entries"))))
+      "")))
+
+(defn problem-report (path problems)
+  (str "FAIL  " path ": " (plural (len problems) "problem" "problems") "\n"
+       (str/join (list/map (fn (p) (str "  " p "\n")) problems) "")))
+
+(defn cmd-verify (opts args)
+  (need-args "verify" args 1 1)
+  (let ((report (open-archive (first args) audit)) (problems (get report "problems")))
+    (if (> (len problems) 0)
+      (result 1 (problem-report (first args) problems) "")
+      (result 0
+        (str "ok    " (first args) ": " (plural (len (get report "entries")) "entry" "entries") ", "
+             (list/sum (list/map (fn (e) (get e "size")) (get report "entries"))) " bytes\n")
+        ""))))
+
+; check-target raises an error if a write to DIR/NAME can go out of DIR or destroy data.
+; A link in the place of a directory is always an error. A file or a link with the name of
+; the entry is an error if FORCE is false.
+(defn check-target (dir name is-dir force)
+  (let ((target dir) (parts (str/split (path/norm name) "/")) (more (len parts)))
+    (list/map
+      (fn (part)
+        (when (and (fs/exists? target) (not (fs/dir? target))) (error (str target " is not a directory")))
+        (set! target (path/join target part))
+        (set! more (- more 1))
+        (when (and (or is-dir (> more 0)) (fs/symlink? target)) (error (str target " is a symbolic link"))))
+      parts)
+    (unless is-dir
+      (cond
+        ((fs/symlink? target) (unless force (error (str target " exists (use --force)"))))
+        ((fs/dir? target) (error (str target " is a directory")))
+        ((and (fs/exists? target) (not force)) (error (str target " exists (use --force)")))
+        (else nil)))))
+
+(defn cmd-extract (opts args)
+  (need-args "extract" args 2 2)
+  (let ((dir (nth args 1))
+        (force (has? opts "--force"))
+        (report (open-archive (first args) audit))
+        (entries (get report "entries"))
+        (files (if (list? entries) (list/reject dir-entry? entries) (list))))
+    (if (> (len (get report "problems")) 0)
+      (result 1 (problem-report (first args) (get report "problems")) (str PROG ": wrote no files"))
+      (do
+        (list/map (fn (e) (check-target dir (get e "name") (dir-entry? e) force)) entries)
+        (fs/mkdir dir)
+        (list/map (fn (e) (fs/mkdir (path/join dir (get e "name")))) (list/filter dir-entry? entries))
+        (list/map
+          (fn (e)
+            (let ((target (path/join dir (get e "name"))))
+              (fs/mkdir (path/dirname target))
+              ; fs/write-bytes follows a link, thus an old link must go first.
+              (when force (fs/rm target))
+              (fs/write-bytes target (get e "bytes"))))
+          files)
+        (result 0 (str "extracted " (plural (len files) "file" "files") " to " dir "\n") "")))))
+
+; digests maps each entry name to the SHA-256 of its data. It ignores a directory entry
+; that has a file below it. Some programs write these entries, and some programs do not.
+(defn digests (path)
+  (let ((entries (list/sort-by (fn (e) (get e "name")) (open-archive path zip/extract)))
+        (names (list/map (fn (e) (get e "name")) entries))
+        (used (list/map
+          (fn (pair) (and (str/ends-with? (first pair) "/") (str/starts-with? (nth pair 1) (first pair))))
+          (list/zip names (push (list/drop names 1) "")))))
+    (map/from-entries
+      (list/compact
+        (list/zip-with
+          (fn (entry used) (if used nil (list (get entry "name") (hash/sha256-bytes (get entry "bytes")))))
+          entries used)))))
+
+(defn cmd-diff (opts args)
+  (need-args "diff" args 2 2)
+  (let ((change (map/diff (digests (first args)) (digests (nth args 1))))
+        (short (fn (hex) (str/slice hex 0 12)))
+        (rows (concat
+          (list/map (fn (name) (list name "D" "")) (get change "removed"))
+          (list/map (fn (name) (list name "A" "")) (keys (get change "added")))
+          (list/map
+            (fn (kv) (list (first kv) "M"
+              (str "  " (short (get (nth kv 1) "old")) " -> " (short (get (nth kv 1) "new")))))
+            (entries (get change "changed"))))))
+    (result (if (= (len rows) 0) 0 1)
+      (if (has? opts "--json")
+        (str (json/encode change true) "\n")
+        (str/join
+          (list/map (fn (r) (str (nth r 1) "  " (show-name (first r)) (nth r 2) "\n")) (list/sort-by first rows))
+          ""))
+      "")))
+
+(def COMMANDS (map "pack" cmd-pack "list" cmd-list "verify" cmd-verify "extract" cmd-extract "diff" cmd-diff))
+(def FLAGS (map "--store" "bool" "--force" "bool" "--json" "bool" "--help" "bool" "--self-test" "bool"))
+
+(defn run (argv)
+  (try
+    (let ((cli (parse-cli argv FLAGS)) (opts (get cli "opts")) (args (get cli "args")))
+      (cond
+        ((has? opts "--help") (result 0 (str USAGE "\n") ""))
+        ((has? opts "--self-test") (self-test))
+        ((= (len args) 0) (result 2 "" USAGE))
+        ((has? COMMANDS (first args)) ((get COMMANDS (first args)) opts (rest args)))
+        (else (usage-error (str "unknown command " (first args))))))
+    (catch e
+      (if (str/starts-with? e USAGE-TAG)
+        (result 2 "" (str PROG ": " (str/strip-prefix e USAGE-TAG) " (see --help)"))
+        (result 1 "" (str PROG ": " e))))))
+
+; ---- Self-test -------------------------------------------------------------
+(def CHECKS 0)
+(def FAILURES "")
+
+(defn check (label got want)
+  (set! CHECKS (+ CHECKS 1))
+  (unless (= got want)
+    (set! FAILURES (str FAILURES "FAIL: " label "\n  got:  " (repr got) "\n  want: " (repr want) "\n"))))
+
+(defn error-of (thunk) (try (do (thunk) nil) (catch e e)))
+
+; with-temp-dir removes the directory after success, after an error and after a signal.
+(defn with-temp-dir (body)
+  (let ((dir (fs/mktemp (str "shimu_" PROG "_") true)) (signals (list "INT" "TERM" "HUP")))
+    (list/map (fn (s) (sys/trap s (fn (sig) (fs/rm dir) (sys/exit 130)))) signals)
+    (let ((failure (error-of (fn () (body dir)))))
+      (fs/rm dir)
+      (list/map (fn (s) (sys/trap s "default")) signals)
+      (unless (nil? failure) (error failure)))))
+
+; replace-bytes changes each copy of OLD in BYTES. The two lists have the same length.
+(defn replace-bytes (bytes old new)
+  (let ((pos (bytes/index-of bytes old)))
+    (while (>= pos 0)
+      (set! bytes (concat (list/take bytes pos) new (list/drop bytes (+ pos (len old)))))
+      (set! pos (bytes/index-of bytes old (+ pos 1))))
+    bytes))
+
+(defn self-test ()
+  (with-temp-dir
+    (fn (dir)
+      (let ((at (fn (name) (path/join dir name)))
+            ; `out` gives the exit code and the full output of a command.
+            (out (fn (& argv)
+              (let ((r (run argv)))
+                (list (get r "code") (str/replace (str (get r "out") (get r "err")) (str dir "/") "")))))
+            (tree (at "t"))
+            (a-zip (at "a.zip")))
+        (fs/mkdir (at "t/empty"))
+        (fs/mkdir (at "t/sub"))
+        (fs/write (at "t/hi.txt") "hello")
+        (fs/write-bytes (at "t/sub/b.bin") (list 0 255 10 80 75))
+        (fs/symlink "/etc/passwd" (at "t/link"))
+        (check "pack" (out "pack" "--store" a-zip tree)
+          (list 0 "packed 2 files, 10 bytes: a.zip\nzip_audit: skipped t/link (symbolic link)"))
+        (check "list" (out "list" a-zip) (list 0 (str/join (list
+          "      SIZE    PACKED  METHOD  CRC-32    NAME"
+          "         0         0  store   00000000  t/empty/"
+          "         5         5  store   3610a686  t/hi.txt"
+          "         5         5  store   4e05b176  t/sub/b.bin"
+          "        10        10                    3 entries" "") "\n")))
+        (check "verify" (out "verify" a-zip) (list 0 "ok    a.zip: 3 entries, 10 bytes\n"))
+        (check "extract" (out "extract" a-zip (at "x")) (list 0 "extracted 2 files to x\n"))
+        (check "extract: paths" (list/map (fn (p) (path/rel (at "x") p)) (fs/walk (at "x")))
+          (list "t" "t/empty" "t/hi.txt" "t/sub" "t/sub/b.bin"))
+        (check "extract: data" (fs/read-bytes (at "x/t/sub/b.bin")) (list 0 255 10 80 75))
+        (check "extract --force" (out "extract" "--force" a-zip (at "x")) (list 0 "extracted 2 files to x\n"))
+        ; A link in the destination must not send a file to a different directory.
+        (fs/symlink tree (at "x/link"))
+        (check "extract keeps old files, and does not follow a link"
+          (list/map (fn (args) (str/replace (error-of (fn () (apply check-target args))) (str dir "/") ""))
+            (list (list (at "x") "t/hi.txt" false false) (list (at "x") "link/hi.txt" false true)
+                  (list (at "x") "link/" true true) (list (at "x") "t" false true)))
+          (list "x/t/hi.txt exists (use --force)" "x/link is a symbolic link" "x/link is a symbolic link" "x/t is a directory"))
+        ; diff, with compressed data
+        (fs/write (at "t/hi.txt") (str/repeat "hello " 20))
+        (fs/rm (at "t/empty"))
+        (fs/write (at "t/new") "")
+        (check "pack with compression" (first (out "pack" (at "b.zip") tree)) 0)
+        (check "compressed entry"
+          (let ((row (first (zip/list (fs/read-bytes (at "b.zip"))))))
+            (list (get row "method") (get row "size") (< (get row "compressed_size") 40)))
+          (list "deflate" 120 true))
+        (check "diff" (out "diff" a-zip (at "b.zip"))
+          (list 1 "D  t/empty/\nM  t/hi.txt  2cf24dba5fb0 -> 79ac00bf5602\nA  t/new\n"))
+
+        ; damage: the data of one entry, then the name of one entry
+        (let ((bytes (fs/read-bytes a-zip)))
+          (fs/write-bytes (at "bad.zip") (replace-bytes bytes (str/to-bytes "hello") (str/to-bytes "jello")))
+          (check "verify finds damage" (out "verify" (at "bad.zip"))
+            (list 1 "FAIL  bad.zip: 1 problem\n  t/hi.txt: CRC-32 or size mismatch\n"))
+          (fs/write-bytes (at "evil.zip") (replace-bytes bytes (str/to-bytes "t/hi.txt") (str/to-bytes "../i.txt")))
+          (check "extract refuses path traversal" (out "extract" (at "evil.zip") (at "z"))
+            (list 1 "FAIL  evil.zip: 1 problem\n  ../i.txt: unsafe path traversal in ZIP entry\nzip_audit: wrote no files"))
+          (check "extract wrote no files" (list (fs/exists? (at "i.txt")) (fs/exists? (at "z"))) (list false false)))
+        (check "name conflicts"
+          (name-problems (list/map (fn (name) (map "name" name)) (list "a" "./a" "a/b" "d/" "d/e")))
+          (list "a: 2 entries write this path" "a/b: a file entry has the name of its directory"))
+        (check "names that are not safe to print" (list/map show-name (list "c\nd" (str/from-bytes (list 255)) "é"))
+          (list "\"c\\x0ad\"" "\"\\xff\"" "é"))
+        (fs/write (at "no.zip") "not an archive, only text")
+        (check "not an archive" (out "verify" (at "no.zip"))
+          (list 1 "zip_audit: no.zip: zip/list: invalid ZIP (missing EOCD)"))
+        (check "incorrect command line" (out "pack" a-zip)
+          (list 2 "zip_audit: pack: incorrect number of arguments (see --help)")))))
+  (if (= FAILURES "")
+    (result 0 (str "PASS: " PROG " (" CHECKS " checks)\n") "")
+    (result 1 FAILURES "")))
+
+; ---- Main ------------------------------------------------------------------
+(defn main (argv)
+  (let ((r (run argv)))
+    (print (get r "out"))
+    (unless (= (get r "err") "") (eprintln (get r "err")))
+    (get r "code")))
+
+(sys/exit (main (sys/args)))

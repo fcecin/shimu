@@ -1,0 +1,31 @@
+#!/usr/bin/env shimu
+; base/lang/tcl/wish.shimu — Live shimu/Tcl/Tk Windowing Shell
+;
+; Runs authentic 1995 Tcl/Tk scripts live on Wayland, X11, macOS Cocoa,
+; Windows Win32/.NET, Localhost Web, 24-bit ANSI SSH TTY, or Headless CI
+; (and still supports --html-out for static HTML5/SVG export!).
+(def TCL_LIB_ONLY true)
+(def _TCLSH_PATH
+  (let ((sp (sys/script-path))
+        (sdir (if (and (str? sp) (> (str/len sp) 0))
+                (path/dirname (try (fs/realpath sp) (catch _ sp)))
+                (let ((d (sys/script-dir))) (if (str? d) d ""))))
+        (dh (try SHIMU_HOME (catch _ (env/get "SHIMU_HOME" ""))))
+        (wb (sys/which "shimu"))
+        (wb-dir (if (nil? wb) "" (path/dirname (try (fs/realpath wb) (catch _ wb)))))
+        (h  (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (cond
+      ((and (> (str/len sdir) 0) (fs/file? (path/join sdir "tclsh.shimu")))
+       (path/join sdir "tclsh.shimu"))
+      ((and (> (str/len dh) 0) (fs/file? (path/join dh "base" "lang" "tcl" "tclsh.shimu")))
+       (path/join dh "base" "lang" "tcl" "tclsh.shimu"))
+      ((and (> (str/len wb-dir) 0) (fs/file? (path/join wb-dir "base" "lang" "tcl" "tclsh.shimu")))
+       (path/join wb-dir "base" "lang" "tcl" "tclsh.shimu"))
+      ((fs/file? "base/lang/tcl/tclsh.shimu") "base/lang/tcl/tclsh.shimu")
+      ((fs/file? "tclsh.shimu") "tclsh.shimu")
+      ((and (> (str/len h) 0) (fs/file? (path/join h "shimu" "base" "lang" "tcl" "tclsh.shimu")))
+       (path/join h "shimu" "base" "lang" "tcl" "tclsh.shimu"))
+      (else (error "wish: base/lang/tcl/tclsh.shimu not found")))))
+(load _TCLSH_PATH)
+(let ((a (sys/args)))
+  (tcl-main (concat (list "--tk" "--live") a)))

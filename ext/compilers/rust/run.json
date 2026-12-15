@@ -1,0 +1,19 @@
+{
+  "handles": [
+    {
+      "use": "ext",
+      "verb": "run",
+      "priority": 45,
+      "exts": [
+        ".rs"
+      ],
+      "badge": "Rust",
+      "label": "ext/compilers/rust",
+      "probe": {
+        "which": [
+          "rustc"
+        ]
+      }
+    }
+  ]
+}

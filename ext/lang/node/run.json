@@ -1,0 +1,36 @@
+{
+  "handles": [
+    {
+      "use": "ext",
+      "verb": "run",
+      "priority": 40,
+      "exts": [
+        ".js",
+        ".mjs",
+        ".cjs"
+      ],
+      "badge": "Host Node",
+      "label": "ext/lang/node",
+      "probe": {
+        "which": [
+          "node",
+          "bun"
+        ]
+      }
+    },
+    {
+      "use": "ext",
+      "verb": "run",
+      "priority": 40,
+      "shebang": "node",
+      "badge": "Host Node",
+      "label": "ext/lang/node",
+      "probe": {
+        "which": [
+          "node",
+          "bun"
+        ]
+      }
+    }
+  ]
+}

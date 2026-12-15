@@ -1,0 +1,569 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/vm/zmachine/zmachine.shimu — 1979 Infocom Z-Machine v3 (.z3) in pure shimu
+;
+; Implements Joel Berez & Marc Blank's Z-Machine Version 3 virtual machine:
+; 64 KiB memory, 5-bit ZSCII + abbreviations, v3 Object Tree (255 objects,
+; 32 attributes, properties), Dictionary & sread tokenizer, call frames, and
+; all standard v3 0OP/1OP/2OP/VAR opcodes — in one zero-dependency shimu file.
+;
+; Usage:
+;   shimu base/vm/zmachine/zmachine.shimu <story.z3>
+; ============================================================================
+
+(def ZM_ROM (list))      ; original .z3 byte list (immutable)
+(def ZM_DYN (map))       ; dirty RAM overlay: str(addr) -> byte (0..255)
+(def ZM_PC 0)
+(def ZM_DICT 0)
+(def ZM_OBJT 0)
+(def ZM_GLOB 0)
+(def ZM_ABBR 0)
+(def ZM_FRAMES (list))   ; stack of {ret_pc, store_var, locals: list, eval_sp: int}
+(def ZM_STACK (list))    ; global evaluation stack of u16 ints
+(def ZM_RUNNING true)
+(def ZM_OUT_CAP nil)
+(def ZM_IN_QUEUE nil)
+(def ZM_SEED 7777)
+(def ZM_STREAM1 true)
+(def ZM_STREAM3 (list))  ; stack of {addr: u16, pos: int} for output_stream 3 (max depth 16)
+
+(def ZM_A0 "abcdefghijklmnopqrstuvwxyz")
+(def ZM_A1 "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+(def ZM_A2 " \n0123456789.,!?_#'\"/\\-:()")
+; Default Z-Machine Standard ZSCII extra characters 155..223 (69 entries)
+(def ZM_ZSCII_EXTRA (list
+  "ä" "ö" "ü" "Ä" "Ö" "Ü" "ß" "»" "«" "ë" "ï" "ÿ" "Ë" "Ï"
+  "á" "é" "í" "ó" "ú" "ý" "Á" "É" "Í" "Ó" "Ú" "Ý"
+  "à" "è" "ì" "ò" "ù" "À" "È" "Ì" "Ò" "Ù"
+  "â" "ê" "î" "ô" "û" "Â" "Ê" "Î" "Ô" "Û"
+  "å" "Å" "ø" "Ø" "ã" "ñ" "õ" "Ã" "Ñ" "Õ" "æ" "Æ" "ç" "Ç"
+  "þ" "ð" "Þ" "Ð" "£" "œ" "Œ" "¡" "¿"))
+
+; ---- 16-bit Signed / Unsigned & Memory Access ------------------------------
+(defn zm-u16 (v) (bit/and v 65535))
+(defn zm-s16 (v) (let ((u (bit/and v 65535))) (if (>= u 32768) (- u 65536) u)))
+
+(defn zm-rb (a)
+  (let ((k (to-str a)))
+    (if (has? ZM_DYN k) (get ZM_DYN k) (if (< a (len ZM_ROM)) (nth ZM_ROM a) 0))))
+(defn zm-wb (a v) (set! ZM_DYN (assoc ZM_DYN (to-str a) (bit/and v 255))))
+(defn zm-rw (a) (bit/or (bit/shl (zm-rb a) 8) (zm-rb (+ a 1))))
+(defn zm-ww (a v) (zm-wb a (bit/shr v 8)) (zm-wb (+ a 1) v))
+
+(defn zm-fetch-b () (let ((v (zm-rb ZM_PC))) (set! ZM_PC (+ ZM_PC 1)) v))
+(defn zm-fetch-w () (let ((v (zm-rw ZM_PC))) (set! ZM_PC (+ ZM_PC 2)) v))
+
+(defn zm-zscii-to-str (code)
+  (cond
+    ((= code 13) "\n")
+    ((and (>= code 32) (<= code 126)) (str/from-bytes (list code)))
+    ((and (>= code 155) (<= code 223)) (nth ZM_ZSCII_EXTRA (- code 155)))
+    (else "")))
+
+(defn zm-stream3-write-byte (b)
+  (let ((n (len ZM_STREAM3)))
+    (when (> n 0)
+      (let ((top (nth ZM_STREAM3 (- n 1)))
+            (addr (get top "addr"))
+            (pos (get top "pos")))
+        (zm-wb (+ addr 2 pos) b)
+        (let ((npos (+ pos 1)))
+          (zm-ww addr npos)
+          (set! ZM_STREAM3 (push (list/slice ZM_STREAM3 0 (- n 1)) (assoc top "pos" npos))))))))
+
+(defn zm-emit (s)
+  (if (> (len ZM_STREAM3) 0)
+    (let ((i 0) (n (utf8/len s)))
+      (while (< i n)
+        (let ((ch (utf8/slice s i (+ i 1))))
+          (cond
+            ((= ch "\n") (zm-stream3-write-byte 13))
+            ((and (= (str/len ch) 1) (>= (str/byte-at ch 0) 32) (<= (str/byte-at ch 0) 126))
+             (zm-stream3-write-byte (str/byte-at ch 0)))
+            (else
+             (let ((ei 0) (found -1))
+               (while (and (< ei (len ZM_ZSCII_EXTRA)) (< found 0))
+                 (when (= (nth ZM_ZSCII_EXTRA ei) ch) (set! found (+ 155 ei)))
+                 (set! ei (+ ei 1)))
+               (when (>= found 0) (zm-stream3-write-byte found))))))
+        (set! i (+ i 1))))
+    (when ZM_STREAM1
+      (if (not (nil? ZM_OUT_CAP))
+        (set! ZM_OUT_CAP (str ZM_OUT_CAP s))
+        (print s)))))
+
+(defn zm-emit-zscii (code)
+  (if (> (len ZM_STREAM3) 0)
+    (when (or (= code 13) (and (>= code 32) (<= code 126)) (and (>= code 155) (<= code 223)))
+      (zm-stream3-write-byte code))
+    (let ((s (zm-zscii-to-str code)))
+      (when (> (str/len s) 0) (zm-emit s)))))
+
+(defn zm-read-line ()
+  (if (not (nil? ZM_IN_QUEUE))
+    (if (> (len ZM_IN_QUEUE) 0)
+      (let ((v (first ZM_IN_QUEUE))) (set! ZM_IN_QUEUE (rest ZM_IN_QUEUE)) v)
+      nil)
+    (tty/prompt "")))
+
+; ---- Variable & Stack Access (0=stack, 1..15=locals, 16..255=globals) ------
+(defn zm-push (v) (set! ZM_STACK (push ZM_STACK (zm-u16 v))))
+(defn zm-pop ()
+  (let ((n (len ZM_STACK)))
+    (if (= n 0) 0
+      (let ((v (nth ZM_STACK (- n 1))))
+        (set! ZM_STACK (list/slice ZM_STACK 0 (- n 1)))
+        v))))
+
+(defn zm-top-frame () (nth ZM_FRAMES (- (len ZM_FRAMES) 1)))
+(defn zm-set-top-frame (fr)
+  (let ((n (len ZM_FRAMES)) (out (list)) (i 0))
+    (while (< i n) (set! out (push out (if (= i (- n 1)) fr (nth ZM_FRAMES i)))) (set! i (+ i 1)))
+    (set! ZM_FRAMES out)))
+
+(defn zm-get-var (vn indirect)
+  (cond
+    ((= vn 0)
+      (if indirect
+        (let ((n (len ZM_STACK))) (if (= n 0) 0 (nth ZM_STACK (- n 1))))
+        (zm-pop)))
+    ((< vn 16)
+      (let ((ls (get (zm-top-frame) "locals")))
+        (if (<= vn (len ls)) (nth ls (- vn 1)) 0)))
+    (else (zm-rw (+ ZM_GLOB (* (- vn 16) 2))))))
+
+(defn zm-set-var (vn val indirect)
+  (let ((u (zm-u16 val)))
+    (cond
+      ((= vn 0)
+        (if indirect
+          (let ((n (len ZM_STACK)))
+            (if (> n 0) (set! ZM_STACK (push (list/slice ZM_STACK 0 (- n 1)) u)) (zm-push u)))
+          (zm-push u)))
+      ((< vn 16)
+        (let ((fr (zm-top-frame)) (ls (get fr "locals")) (nl (list)) (i 0))
+          (while (< i (len ls)) (set! nl (push nl (if (= i (- vn 1)) u (nth ls i)))) (set! i (+ i 1)))
+          (zm-set-top-frame (assoc fr "locals" nl))))
+      (else (zm-ww (+ ZM_GLOB (* (- vn 16) 2)) u)))))
+
+(defn zm-store (val) (let ((dst (zm-fetch-b))) (zm-set-var dst val false)))
+
+(defn zm-branch (cond-ok)
+  (let ((b1 (zm-fetch-b))
+        (sense (!= (bit/and b1 128) 0))
+        (short (!= (bit/and b1 64) 0))
+        (off (if short (bit/and b1 63)
+               (let ((b2 (zm-fetch-b)) (v (bit/or (bit/shl (bit/and b1 63) 8) b2)))
+                 (if (>= v 8192) (- v 16384) v)))))
+    (if (= cond-ok sense)
+      (cond
+        ((= off 0) (zm-do-return 0))
+        ((= off 1) (zm-do-return 1))
+        (else (set! ZM_PC (+ ZM_PC (- off 2)))))
+      nil)))
+
+(def zm-do-return nil)
+(set! zm-do-return (fn (val)
+  (let ((fr (zm-top-frame))
+        (n (len ZM_FRAMES)))
+    (set! ZM_FRAMES (list/slice ZM_FRAMES 0 (- n 1)))
+    (set! ZM_STACK (list/slice ZM_STACK 0 (get fr "eval_sp")))
+    (set! ZM_PC (get fr "ret_pc"))
+    (let ((sv (get fr "store_var")))
+      (if (>= sv 0) (zm-set-var sv val false) nil)))))
+
+; ---- 5-bit ZSCII Z-String Decoder (with A0/A1/A2, Abbreviations & 10-bit) --
+(def zm-decode-zstr nil)
+(set! zm-decode-zstr (fn (addr allow-abbr)
+  ; Returns {str: str, next: int}
+  (let ((p addr) (zchars (list)) (done false) (rom-len (len ZM_ROM)))
+    (while (and (not done) (< p rom-len))
+      (let ((w (zm-rw p)))
+        (set! p (+ p 2))
+        (set! zchars (push (push (push zchars
+          (bit/and (bit/shr w 10) 31))
+          (bit/and (bit/shr w 5) 31))
+          (bit/and w 31)))
+        (if (!= (bit/and w 32768) 0) (set! done true) nil)))
+    (let ((out "") (alpha 0) (i 0) (nz (len zchars)))
+      (while (< i nz)
+        (let ((z (nth zchars i)))
+          (set! i (+ i 1))
+          (cond
+            ((= z 0) (set! out (str out " ")) (set! alpha 0))
+            ((and (or (= z 1) (= z 2) (= z 3)) allow-abbr (< i nz))
+              (let ((idx (+ (* (- z 1) 32) (nth zchars i)))
+                    (aaddr (* (zm-rw (+ ZM_ABBR (* idx 2))) 2))
+                    (ar (zm-decode-zstr aaddr false)))
+                (set! i (+ i 1))
+                (set! out (str out (get ar "str")))
+                (set! alpha 0)))
+            ((= z 4) (set! alpha 1))
+            ((= z 5) (set! alpha 2))
+            ((and (= alpha 2) (= z 6))
+              (if (< (+ i 1) nz)
+                (let ((hi (nth zchars i)) (lo (nth zchars (+ i 1)))
+                      (code (bit/or (bit/shl hi 5) lo)))
+                  (set! i (+ i 2))
+                  (set! out (str out (zm-zscii-to-str code)))
+                  (set! alpha 0))
+                (do (set! i nz) (set! alpha 0))))
+            ((and (= alpha 2) (= z 7)) (set! out (str out "\n")) (set! alpha 0))
+            (else
+              (let ((tbl (cond ((= alpha 1) ZM_A1) ((= alpha 2) ZM_A2) (else ZM_A0)))
+                    (ci (- z 6)))
+                (if (and (>= ci 0) (< ci (str/len tbl)))
+                  (set! out (str out (str/slice tbl ci (+ ci 1))))
+                  nil))
+              (set! alpha 0)))))
+      (map "str" out "next" p)))))
+
+; ---- Version 3 Object Tree (255 objects, 9 bytes each after 62B defaults) --
+(defn zm-obj-addr (obj) (+ ZM_OBJT 62 (* (- obj 1) 9)))
+(defn zm-obj-parent (obj)  (if (= obj 0) 0 (zm-rb (+ (zm-obj-addr obj) 4))))
+(defn zm-obj-sibling (obj) (if (= obj 0) 0 (zm-rb (+ (zm-obj-addr obj) 5))))
+(defn zm-obj-child (obj)   (if (= obj 0) 0 (zm-rb (+ (zm-obj-addr obj) 6))))
+(defn zm-obj-props (obj)   (if (= obj 0) 0 (zm-rw (+ (zm-obj-addr obj) 7))))
+
+(defn zm-obj-remove (obj)
+  (let ((par (zm-obj-parent obj)))
+    (if (= par 0) nil
+      (let ((fc (zm-obj-child par)))
+        (if (= fc obj)
+          (zm-wb (+ (zm-obj-addr par) 6) (zm-obj-sibling obj))
+          (let ((cur fc) (hops 0))
+            (while (and (!= cur 0) (!= (zm-obj-sibling cur) obj) (< hops 256))
+              (set! cur (zm-obj-sibling cur))
+              (set! hops (+ hops 1)))
+            (if (and (!= cur 0) (= (zm-obj-sibling cur) obj)) (zm-wb (+ (zm-obj-addr cur) 5) (zm-obj-sibling obj)) nil)))
+        (zm-wb (+ (zm-obj-addr obj) 4) 0)
+        (zm-wb (+ (zm-obj-addr obj) 5) 0)))))
+
+(defn zm-obj-insert (obj dest)
+  (when (and (!= obj 0) (!= dest 0))
+    (zm-obj-remove obj)
+    (let ((old-c (zm-obj-child dest)))
+      (zm-wb (+ (zm-obj-addr obj) 4) dest)
+      (zm-wb (+ (zm-obj-addr obj) 5) old-c)
+      (zm-wb (+ (zm-obj-addr dest) 6) obj))))
+
+(defn zm-prop-find (obj prop)
+  ; Returns {addr: data_addr_or_0, len: prop_len}
+  (let ((pt (zm-obj-props obj)))
+    (if (or (= obj 0) (= pt 0))
+      (map "addr" 0 "len" 0)
+      (let ((nlen (zm-rb pt))
+            (p (+ pt 1 (* nlen 2)))
+            (found 0) (flen 0))
+        (while (and (= found 0) (!= (zm-rb p) 0))
+          (let ((szb (zm-rb p))
+                (pnum (bit/and szb 31))
+                (plen (+ (bit/shr szb 5) 1)))
+            (if (= pnum prop)
+              (do (set! found (+ p 1)) (set! flen plen))
+              (set! p (+ p 1 plen)))))
+        (map "addr" found "len" flen)))))
+
+; ---- Dictionary Encoding (v3: 6 Z-chars -> 4 bytes) & sread Tokenizer ------
+(defn zm-encode-word-v3 (w)
+  (let ((lo (str/lower w)) (zs (list)) (i 0) (n (str/len lo)))
+    (while (and (< i n) (< (len zs) 6))
+      (let ((ch (str/slice lo i (+ i 1)))
+            (p0 (str/index-of ZM_A0 ch))
+            (p2 (str/index-of ZM_A2 ch)))
+        (cond
+          ((>= p0 0) (set! zs (push zs (+ p0 6))))
+          ((>= p2 0) (set! zs (push (push zs 5) (+ p2 6))))
+          (else
+            (let ((b (str/byte-at lo i)))
+              (set! zs (push (push (push (push zs 5) 6) (bit/shr b 5)) (bit/and b 31)))))))
+      (set! i (+ i 1)))
+    (while (< (len zs) 6) (set! zs (push zs 5)))
+    (let ((w0 (bit/or (bit/shl (nth zs 0) 10) (bit/or (bit/shl (nth zs 1) 5) (nth zs 2))))
+          (w1 (bit/or 32768 (bit/or (bit/shl (nth zs 3) 10) (bit/or (bit/shl (nth zs 4) 5) (nth zs 5))))))
+      (list (bit/and (bit/shr w0 8) 255) (bit/and w0 255)
+            (bit/and (bit/shr w1 8) 255) (bit/and w1 255)))))
+
+(defn zm-dict-lookup (word)
+  (let ((enc (zm-encode-word-v3 word))
+        (nsep (zm-rb ZM_DICT))
+        (elen (zm-rb (+ ZM_DICT 1 nsep)))
+        (nents (zm-s16 (zm-rw (+ ZM_DICT 2 nsep))))
+        (base (+ ZM_DICT 4 nsep))
+        (cnt (if (< nents 0) (- 0 nents) nents))
+        (i 0) (hit 0))
+    (while (and (< i cnt) (= hit 0))
+      (let ((ea (+ base (* i elen))))
+        (if (and (= (zm-rb ea) (nth enc 0)) (= (zm-rb (+ ea 1)) (nth enc 1))
+                 (= (zm-rb (+ ea 2)) (nth enc 2)) (= (zm-rb (+ ea 3)) (nth enc 3)))
+          (set! hit ea) nil))
+      (set! i (+ i 1)))
+    hit))
+
+(defn zm-do-sread (tbuf pbuf)
+  (let ((line-in (zm-read-line)))
+    (if (nil? line-in)
+      (set! ZM_RUNNING false)
+      (let ((raw (str/lower line-in))
+            (max-buf (zm-rb tbuf))
+            (maxc (if (> max-buf 0) (- max-buf 1) 0))
+            (s (if (> (str/len raw) maxc) (str/slice raw 0 maxc) raw))
+            (n (str/len s)) (i 0))
+        (while (< i n) (zm-wb (+ tbuf 1 i) (str/byte-at s i)) (set! i (+ i 1)))
+        (zm-wb (+ tbuf 1 n) 0)
+        ; Tokenize into parse buffer
+        (if (> pbuf 0)
+          (let ((maxt (zm-rb pbuf))
+                (nsep (zm-rb ZM_DICT))
+                (seps "") (k 0))
+            (while (< k nsep) (set! seps (str seps (str/from-bytes (list (zm-rb (+ ZM_DICT 1 k)))))) (set! k (+ k 1)))
+            (let ((toks (list)) (p 0))
+              (while (< p n)
+                (while (and (< p n) (= (str/byte-at s p) 32)) (set! p (+ p 1)))
+                (if (< p n)
+                  (let ((ch (str/slice s p (+ p 1))))
+                    (if (str/contains? seps ch)
+                      (do (set! toks (push toks (map "w" ch "pos" (+ p 1) "len" 1))) (set! p (+ p 1)))
+                      (let ((st p))
+                        (while (and (< p n) (!= (str/byte-at s p) 32) (not (str/contains? seps (str/slice s p (+ p 1)))))
+                          (set! p (+ p 1)))
+                        (set! toks (push toks (map "w" (str/slice s st p) "pos" (+ st 1) "len" (- p st)))))))
+                  nil))
+              (let ((cnt (min maxt (len toks))) (ti 0))
+                (zm-wb (+ pbuf 1) cnt)
+                (while (< ti cnt)
+                  (let ((tk (nth toks ti)) (da (zm-dict-lookup (get tk "w"))) (off (+ pbuf 2 (* ti 4))))
+                    (zm-ww off da)
+                    (zm-wb (+ off 2) (get tk "len"))
+                    (zm-wb (+ off 3) (get tk "pos")))
+                  (set! ti (+ ti 1))))))
+          nil)))))
+
+; ---- Instruction Decoder & Opcode Executor ---------------------------------
+(defn zm-read-operand (otype)
+  (cond
+    ((= otype 0) (zm-fetch-w))            ; large constant
+    ((= otype 1) (zm-fetch-b))            ; small constant
+    ((= otype 2) (zm-get-var (zm-fetch-b) false)) ; variable
+    (else nil)))
+
+(defn zm-exec-2op (op a b ops)
+  (cond
+    ((= op 1) ; je (variable arity in VAR form!)
+      (let ((hit false) (i 1))
+        (while (< i (len ops)) (if (= a (nth ops i)) (set! hit true) nil) (set! i (+ i 1)))
+        (zm-branch hit)))
+    ((= op 2) (zm-branch (< (zm-s16 a) (zm-s16 b))))
+    ((= op 3) (zm-branch (> (zm-s16 a) (zm-s16 b))))
+    ((= op 4) ; dec_chk
+      (let ((nv (zm-u16 (- (zm-get-var a true) 1))))
+        (zm-set-var a nv true) (zm-branch (< (zm-s16 nv) (zm-s16 b)))))
+    ((= op 5) ; inc_chk
+      (let ((nv (zm-u16 (+ (zm-get-var a true) 1))))
+        (zm-set-var a nv true) (zm-branch (> (zm-s16 nv) (zm-s16 b)))))
+    ((= op 6) (zm-branch (= (zm-obj-parent a) b))) ; jin
+    ((= op 7) (zm-branch (= (bit/and a b) b)))     ; test
+    ((= op 8) (zm-store (bit/or a b)))
+    ((= op 9) (zm-store (bit/and a b)))
+    ((= op 10) ; test_attr
+      (if (= a 0)
+        (zm-branch false)
+        (let ((oa (+ (zm-obj-addr a) (/ b 8))) (mask (bit/shl 1 (- 7 (% b 8)))))
+          (zm-branch (!= (bit/and (zm-rb oa) mask) 0)))))
+    ((= op 11) ; set_attr
+      (when (!= a 0)
+        (let ((oa (+ (zm-obj-addr a) (/ b 8))) (mask (bit/shl 1 (- 7 (% b 8)))))
+          (zm-wb oa (bit/or (zm-rb oa) mask)))))
+    ((= op 12) ; clear_attr
+      (when (!= a 0)
+        (let ((oa (+ (zm-obj-addr a) (/ b 8))) (mask (bit/shl 1 (- 7 (% b 8)))))
+          (zm-wb oa (bit/and (zm-rb oa) (bit/xor 255 mask))))))
+    ((= op 13) (zm-set-var a b true)) ; store
+    ((= op 14) (zm-obj-insert a b))   ; insert_obj
+    ((= op 15) (zm-store (zm-rw (zm-u16 (+ a (* b 2)))))) ; loadw
+    ((= op 16) (zm-store (zm-rb (zm-u16 (+ a b)))))       ; loadb
+    ((= op 17) ; get_prop
+      (let ((pf (zm-prop-find a b)) (pa (get pf "addr")) (pl (get pf "len")))
+        (if (= pa 0) (zm-store (zm-rw (+ ZM_OBJT (* (- b 1) 2))))
+          (zm-store (if (= pl 1) (zm-rb pa) (zm-rw pa))))))
+    ((= op 18) (zm-store (get (zm-prop-find a b) "addr"))) ; get_prop_addr
+    ((= op 19) ; get_next_prop
+      (let ((pt (zm-obj-props a)))
+        (if (or (= a 0) (= pt 0))
+          (zm-store 0)
+          (let ((p (+ pt 1 (* (zm-rb pt) 2))))
+            (if (= b 0) (zm-store (bit/and (zm-rb p) 31))
+              (do
+                (while (and (!= (zm-rb p) 0) (!= (bit/and (zm-rb p) 31) b))
+                  (set! p (+ p 1 (+ (bit/shr (zm-rb p) 5) 1))))
+                (if (= (zm-rb p) 0) (zm-store 0)
+                  (let ((np (+ p 1 (+ (bit/shr (zm-rb p) 5) 1))))
+                    (zm-store (bit/and (zm-rb np) 31))))))))))
+    ((= op 20) (zm-store (+ (zm-s16 a) (zm-s16 b))))
+    ((= op 21) (zm-store (- (zm-s16 a) (zm-s16 b))))
+    ((= op 22) (zm-store (* (zm-s16 a) (zm-s16 b))))
+    ((= op 23) (zm-store (/ (zm-s16 a) (zm-s16 b))))
+    ((= op 24) (zm-store (% (zm-s16 a) (zm-s16 b))))
+    (else (error (str "zmachine: unsupported 2OP " op)))))
+
+(defn zm-exec-1op (op a)
+  (cond
+    ((= op 0) (zm-branch (= a 0))) ; jz
+    ((= op 1) (let ((s (zm-obj-sibling a))) (zm-store s) (zm-branch (!= s 0))))
+    ((= op 2) (let ((c (zm-obj-child a)))   (zm-store c) (zm-branch (!= c 0))))
+    ((= op 3) (zm-store (zm-obj-parent a)))
+    ((= op 4) (zm-store (if (= a 0) 0 (+ (bit/shr (zm-rb (- a 1)) 5) 1)))) ; get_prop_len
+    ((= op 5) (zm-set-var a (+ (zm-get-var a true) 1) true)) ; inc
+    ((= op 6) (zm-set-var a (- (zm-get-var a true) 1) true)) ; dec
+    ((= op 7) (zm-emit (get (zm-decode-zstr a true) "str"))) ; print_addr
+    ((= op 9) (zm-obj-remove a)) ; remove_obj
+    ((= op 10) ; print_obj
+      (let ((pt (zm-obj-props a)))
+        (if (and (!= a 0) (!= pt 0) (> (zm-rb pt) 0)) (zm-emit (get (zm-decode-zstr (+ pt 1) true) "str")) nil)))
+    ((= op 11) (zm-do-return a)) ; ret
+    ((= op 12) (set! ZM_PC (+ ZM_PC (- (zm-s16 a) 2)))) ; jump
+    ((= op 13) (zm-emit (get (zm-decode-zstr (* a 2) true) "str"))) ; print_paddr
+    ((= op 14) (zm-store (zm-get-var a true))) ; load
+    ((= op 15) (zm-store (bit/xor 65535 a)))   ; not
+    (else (error (str "zmachine: unsupported 1OP " op)))))
+
+(defn zm-exec-0op (op)
+  (cond
+    ((= op 0) (zm-do-return 1)) ; rtrue
+    ((= op 1) (zm-do-return 0)) ; rfalse
+    ((= op 2) (let ((r (zm-decode-zstr ZM_PC true))) (set! ZM_PC (get r "next")) (zm-emit (get r "str")))) ; print
+    ((= op 3) (let ((r (zm-decode-zstr ZM_PC true))) (set! ZM_PC (get r "next")) (zm-emit (str (get r "str") "\n")) (zm-do-return 1))) ; print_ret
+    ((= op 4) nil) ; nop
+    ((= op 5) (zm-branch false)) ; save (not supported -> branch false gracefully)
+    ((= op 6) (zm-branch false)) ; restore (not supported -> branch false gracefully)
+    ((= op 7) ; restart
+      (set! ZM_DYN (map))
+      (set! ZM_PC (zm-rw 6))
+      (set! ZM_FRAMES (list (map "ret_pc" 0 "store_var" -1 "locals" (list) "eval_sp" 0)))
+      (set! ZM_STACK (list))
+      (set! ZM_STREAM1 true)
+      (set! ZM_STREAM3 (list)))
+    ((= op 8) (zm-do-return (zm-pop))) ; ret_popped
+    ((= op 9) (zm-pop))                ; pop
+    ((= op 10) (set! ZM_RUNNING false)) ; quit
+    ((= op 11) (zm-emit "\n"))          ; new_line
+    ((= op 12) nil)                     ; show_status
+    ((= op 13) ; verify: checksum of immutable story bytes 0x40..flen mod 65536 == header[0x1C..0x1D]
+      (let ((flen (* (zm-rw 26) 2))
+            (want (zm-rw 28))
+            (rlen (len ZM_ROM)))
+        (cond
+          ((= flen 0) (zm-branch true))
+          ((or (< flen 64) (> flen rlen)) (zm-branch false))
+          (else
+            (let ((sum 0) (k 64))
+              (while (< k flen)
+                (set! sum (bit/and (+ sum (nth ZM_ROM k)) 65535))
+                (set! k (+ k 1)))
+              (zm-branch (= sum want)))))))
+    (else (error (str "zmachine: unsupported 0OP " op)))))
+
+(defn zm-exec-var (op ops)
+  (cond
+    ((= op 0) ; call
+      (let ((dst (zm-fetch-b)) (paddr (nth ops 0)))
+        (if (= paddr 0)
+          (zm-set-var dst 0 false)
+          (let ((raddr (* paddr 2))
+                (nloc (zm-rb raddr))
+                (locals (list)) (k 0))
+            (while (< k nloc)
+              (let ((initv (zm-rw (+ raddr 1 (* k 2)))))
+                (set! locals (push locals (if (< (+ k 1) (len ops)) (nth ops (+ k 1)) initv))))
+              (set! k (+ k 1)))
+            (set! ZM_FRAMES (push ZM_FRAMES (map "ret_pc" ZM_PC "store_var" dst "locals" locals "eval_sp" (len ZM_STACK))))
+            (set! ZM_PC (+ raddr 1 (* nloc 2)))))))
+    ((= op 1) (zm-ww (zm-u16 (+ (nth ops 0) (* (nth ops 1) 2))) (nth ops 2))) ; storew
+    ((= op 2) (zm-wb (zm-u16 (+ (nth ops 0) (nth ops 1))) (nth ops 2)))       ; storeb
+    ((= op 3) ; put_prop
+      (let ((pf (zm-prop-find (nth ops 0) (nth ops 1))) (pa (get pf "addr")) (pl (get pf "len")))
+        (when (= pa 0) (error (str "zmachine: put_prop on missing property " (nth ops 1) " of object " (nth ops 0))))
+        (if (= pl 1) (zm-wb pa (nth ops 2)) (zm-ww pa (nth ops 2)))))
+    ((= op 4) (zm-do-sread (nth ops 0) (if (>= (len ops) 2) (nth ops 1) 0))) ; sread
+    ((= op 5) ; print_char
+      (zm-emit-zscii (nth ops 0)))
+    ((= op 6) (zm-emit (to-str (zm-s16 (nth ops 0))))) ; print_num
+    ((= op 7) ; random
+      (let ((r (zm-s16 (nth ops 0))))
+        (if (<= r 0) (do (set! ZM_SEED (if (= r 0) 7777 (- 0 r))) (zm-store 0))
+          (do (set! ZM_SEED (% (+ (* ZM_SEED 1103515245) 12345) 2147483647))
+              (if (< ZM_SEED 0) (set! ZM_SEED (- 0 ZM_SEED)) nil)
+              (zm-store (+ (% ZM_SEED r) 1))))))
+    ((= op 8) (zm-push (nth ops 0))) ; push
+    ((= op 9) (zm-set-var (nth ops 0) (zm-pop) true)) ; pull
+    ((= op 19) ; output_stream
+      (let ((sn (zm-s16 (nth ops 0))))
+        (cond
+          ((= sn 1)  (set! ZM_STREAM1 true))
+          ((= sn -1) (set! ZM_STREAM1 false))
+          ((and (= sn 3) (>= (len ops) 2) (< (len ZM_STREAM3) 16))
+           (let ((tbl (nth ops 1)))
+             (zm-ww tbl 0)
+             (set! ZM_STREAM3 (push ZM_STREAM3 (map "addr" tbl "pos" 0)))))
+          ((and (= sn -3) (> (len ZM_STREAM3) 0))
+           (set! ZM_STREAM3 (list/slice ZM_STREAM3 0 (- (len ZM_STREAM3) 1))))
+          (else nil))))
+    ((or (= op 10) (= op 11) (= op 20) (= op 21)) nil) ; split_window / set_window / input_stream / sound_effect
+    (else (error (str "zmachine: unsupported VAR op " op)))))
+
+(defn zm-step ()
+  (let ((b (zm-fetch-b)))
+    (cond
+      ((>= b 192) ; Variable form (11xxxxxx)
+        (let ((is-var (!= (bit/and b 32) 0))
+              (op (bit/and b 31))
+              (tb (zm-fetch-b))
+              (ops (list)) (sh 6))
+          (while (>= sh 0)
+            (let ((ot (bit/and (bit/shr tb sh) 3)))
+              (if (= ot 3) (set! sh -1)
+                (do (set! ops (push ops (zm-read-operand ot))) (set! sh (- sh 2))))))
+          (if is-var (zm-exec-var op ops)
+            (zm-exec-2op op (nth ops 0) (if (>= (len ops) 2) (nth ops 1) 0) ops))))
+      ((>= b 128) ; Short form (10xxxxxx)
+        (let ((ot (bit/and (bit/shr b 4) 3)) (op (bit/and b 15)))
+          (if (= ot 3) (zm-exec-0op op) (zm-exec-1op op (zm-read-operand ot)))))
+      (else ; Long form 2OP (0xxxxxxx)
+        (let ((op (bit/and b 31))
+              (t1 (if (!= (bit/and b 64) 0) 2 1))
+              (t2 (if (!= (bit/and b 32) 0) 2 1))
+              (a (zm-read-operand t1))
+              (c (zm-read-operand t2)))
+          (zm-exec-2op op a c (list a c)))))))
+
+(defn zm-run-bytes (bytes)
+  (set! ZM_ROM bytes)
+  (set! ZM_DYN (map))
+  (let ((ver (zm-rb 0)))
+    (if (!= ver 3) (error (str "zmachine: expected Z-machine v3 (.z3), got version " ver)) nil))
+  (set! ZM_PC   (zm-rw 6))
+  (set! ZM_DICT (zm-rw 8))
+  (set! ZM_OBJT (zm-rw 10))
+  (set! ZM_GLOB (zm-rw 12))
+  (set! ZM_ABBR (zm-rw 24))
+  (set! ZM_FRAMES (list (map "ret_pc" 0 "store_var" -1 "locals" (list) "eval_sp" 0)))
+  (set! ZM_STACK (list))
+  (set! ZM_STREAM1 true)
+  (set! ZM_STREAM3 (list))
+  (set! ZM_RUNNING true)
+  (let ((steps 0) (limit (if (nil? ZM_IN_QUEUE) 0 500000)))
+    (while (and ZM_RUNNING (or (= limit 0) (< steps limit)))
+      (zm-step)
+      (set! steps (+ steps 1))))
+  true)
+
+(defn zm-main (argv)
+  (if (or (= (len argv) 0) (= (nth argv 0) "-h") (= (nth argv 0) "--help"))
+    (do (println "zmachine.shimu — 1979 Infocom Z-Machine v3 (.z3) interpreter in pure shimu")
+        (println "Usage: shimu base/vm/zmachine/zmachine.shimu <story.z3>")
+        (sys/exit 0))
+    (zm-run-bytes (fs/read-bytes (nth argv 0)))))
+
+(if (not (try ZM_LIB_ONLY (catch _ false)))
+  (zm-main (sys/args))
+  true)

@@ -1,0 +1,16 @@
+{
+  "handles": [
+    {
+      "verb": "run",
+      "priority": 75,
+      "exts": [".com"],
+      "text_first_char": "$",
+      "badge": "VAX/VMS DCL",
+      "label": "VAX/VMS DCL (.COM)",
+      "script": "dcl.shimu",
+      "rel": "base/lang/dcl/dcl.shimu",
+      "tty": true,
+      "pause": true
+    }
+  ]
+}

@@ -1,0 +1,408 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>shimu — Offline Browser Studio</title>
+<style>
+  html, body { margin: 0; padding: 0; font-size: 0; line-height: 0; height: 100%; background: #0e1116; color: #e6edf3; }
+  #shimu-studio {
+    font-size: 14px; line-height: 1.5; height: 100vh; display: flex; flex-direction: column;
+    font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--fg);
+    --bg: #0e1116; --panel: #161b22; --border: #2b313a; --fg: #e6edf3; --muted: #8b949e;
+    --accent: #58a6ff; --ok: #3fb950; --err: #f85149; --code-bg: #0b0e13;
+  }
+  #shimu-studio.light {
+    --bg: #ffffff; --panel: #f6f8fa; --border: #d0d7de; --fg: #1f2328; --muted: #57606a;
+    --accent: #0969da; --ok: #1a7f37; --err: #cf222e; --code-bg: #ffffff;
+  }
+  #shimu-studio * { box-sizing: border-box; }
+  .ds-bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--border);
+  }
+  .ds-brand { font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 15px; margin-right: 6px; }
+  .ds-tag { font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; }
+  .ds-bar button, .ds-bar select {
+    background: var(--bg); color: var(--fg); border: 1px solid var(--border);
+    border-radius: 5px; padding: 5px 10px; font-size: 13px; cursor: pointer;
+  }
+  .ds-bar button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  .ds-bar button:hover { filter: brightness(1.08); }
+  .ds-caps { display: flex; align-items: center; gap: 10px; margin-left: auto; font-size: 12px; color: var(--muted); }
+  .ds-caps label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+  .ds-main { flex: 1; display: grid; grid-template-columns: 1fr 1fr; min-height: 0; }
+  @media (max-width: 820px) { .ds-main { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } }
+  .ds-col { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
+  .ds-col:last-child { border-right: none; }
+  .ds-subbar {
+    display: flex; align-items: center; gap: 8px; padding: 6px 12px;
+    font-size: 12px; color: var(--muted); background: var(--panel); border-bottom: 1px solid var(--border);
+  }
+  .ds-tabs button {
+    background: transparent; color: var(--muted); border: none; border-bottom: 2px solid transparent;
+    padding: 4px 8px; font-size: 12px; cursor: pointer;
+  }
+  .ds-tabs button.active { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
+  #ds-code {
+    flex: 1; width: 100%; resize: none; border: none; outline: none; padding: 14px;
+    background: var(--code-bg); color: var(--fg);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13.5px; line-height: 1.55;
+    tab-size: 2;
+  }
+  .ds-vfs {
+    padding: 8px 12px; background: var(--panel); border-top: 1px solid var(--border);
+    font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  }
+  .ds-vfs.drag { outline: 2px dashed var(--accent); outline-offset: -4px; }
+  .ds-file-chip {
+    display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 4px; color: var(--fg);
+    font-family: ui-monospace, monospace; font-size: 11.5px;
+  }
+  .ds-file-chip a { color: var(--accent); text-decoration: none; cursor: pointer; }
+  .ds-out {
+    flex: 1; overflow: auto; padding: 14px; background: var(--code-bg);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; white-space: pre-wrap; word-break: break-word;
+  }
+  .ds-canvas { flex: 1; overflow: auto; padding: 18px; background: var(--bg); display: none; }
+  .ds-status {
+    padding: 5px 14px; font-size: 12px; color: var(--muted); background: var(--panel);
+    border-top: 1px solid var(--border); display: flex; justify-content: space-between;
+  }
+  .ds-ok { color: var(--ok); }
+  .ds-err { color: var(--err); }
+</style>
+<div id="shimu-studio">
+  <div class="ds-bar">
+    <span class="ds-brand">shimu</span>
+    <span class="ds-tag">polymorphic offline studio</span>
+    <button id="ds-run" class="primary" title="Ctrl+Enter">Run</button>
+    <button id="ds-stop">Stop</button>
+    <button id="ds-check">Check</button>
+    <select id="ds-examples" aria-label="Examples">
+      <option value="ed25519">Example: Ed25519 File Signer</option>
+      <option value="gfx">Example: Live Pixel Framebuffer (gfx/*)</option>
+      <option value="live_av">Example: Live 60 FPS Animation + WebAudio</option>
+      <option value="svg">Example: Live SVG Chart</option>
+      <option value="md">Example: Executable Markdown (--md)</option>
+      <option value="jwt">Example: JWT + HMAC Audit</option>
+    </select>
+    <label style="font-size:12px;display:flex;align-items:center;gap:4px;color:var(--muted);cursor:pointer;">
+      <input type="checkbox" id="ds-md-mode"> --md
+    </label>
+    <div class="ds-caps">
+      <span>--allow:</span>
+      <label><input type="checkbox" id="cap-read" checked> fs-read</label>
+      <label><input type="checkbox" id="cap-write" checked> fs-write</label>
+      <button id="ds-theme" title="Toggle theme">Theme</button>
+    </div>
+  </div>
+  <div class="ds-main">
+    <div class="ds-col">
+      <div class="ds-subbar">
+        <span>Script / Runbook (Ctrl+Enter to run)</span>
+        <span style="margin-left:auto">Exact same file runs as <code>sh shimu.cmd</code>, Windows <code>shimu.cmd</code>, and <code>shimu.html</code></span>
+      </div>
+      <textarea id="ds-code" spellcheck="false"></textarea>
+      <div class="ds-vfs" id="ds-vfs">
+        <span>Sandbox files (drop files here):</span>
+        <input type="file" id="ds-file-in" multiple style="display:none">
+        <button id="ds-add-file" style="padding:2px 8px;font-size:11.5px;background:var(--bg);color:var(--fg);border:1px solid var(--border);border-radius:4px;cursor:pointer;">+ Add file</button>
+        <span id="ds-vfs-list"></span>
+      </div>
+    </div>
+    <div class="ds-col">
+      <div class="ds-subbar ds-tabs">
+        <button data-tab="out" class="active">Output</button>
+        <button data-tab="canvas">Canvas (SVG/HTML)</button>
+        <button data-tab="trace">Effect Trace</button>
+      </div>
+      <div id="ds-out" class="ds-out"></div>
+      <div id="ds-canvas" class="ds-canvas"></div>
+      <div id="ds-trace" class="ds-out" style="display:none"></div>
+    </div>
+  </div>
+  <div class="ds-status">
+    <span id="ds-stat-left">Ready — zero network, zero install, pure-JS shimu VM</span>
+    <span id="ds-stat-right">runtime: browser-js</span>
+  </div>
+</div>
+<script>
+(function () {
+  for (let n = document.body.firstChild; n && n.id !== 'shimu-studio'; ) {
+    const next = n.nextSibling;
+    if (n.nodeType === 3) n.remove();
+    n = next;
+  }
+})();
+</script>
+<script>
+@@SHIMU_WEB_ENGINE_JS@@
+</script>
+<script>
+(function () {
+  const EXAMPLES = {
+    ed25519: {
+      md: false,
+      code:
+`; Sign a sandboxed file with RFC 8032 Ed25519 — zero install, 100% offline!
+(def data (fs/read-bytes "notes.txt"))
+(def key  (crypto/ed25519-keypair))
+(def sig  (crypto/ed25519-sign (get key "seed") data))
+(println "runtime:   " (sys/runtime))
+(println "sha256:    " (hash/sha256-bytes data))
+(println "public key:" (hex/encode-bytes (get key "public")))
+(println "signature: " (hex/encode-bytes sig))
+(println "valid:     " (crypto/ed25519-verify? (get key "public") data sig))
+(fs/write "notes.sig.json"
+  (json/encode (map "public" (hex/encode-bytes (get key "public"))
+                    "signature" (hex/encode-bytes sig))))
+"signed notes.txt -> notes.sig.json"`
+    },
+    gfx: {
+      md: false,
+      code:
+`; Pure-core 2D pixel framebuffer rendered live to HTML5 <canvas> (same code runs on Wayland/X11/Cocoa/Win32/TTY!)
+(def fb  (gfx/fb 320 200 "#18202c"))
+(def win (gfx/open 320 200 (map "title" "shimu gfx/fb")))
+(gfx/rect fb 0 0 320 24 "#1a4d8f")
+(gfx/text fb 8 8 "shimu gfx/* — ZERO DEPS" "#ffffff" 1)
+(gfx/rect fb 16 40 288 144 "#d9d9d9")
+(gfx/rect fb 16 40 288 144 "#ffffff" false)
+(gfx/circle fb 90 112 36 "#e05252")
+(gfx/ellipse fb 175 112 40 26 "#3a7bc8")
+(gfx/poly fb (list (list 235 140) (list 265 78) (list 295 140)) "#2ea043")
+(gfx/text fb 32 162 "Wayland | X11 | Cocoa | Win32 | Web" "#111111" 1)
+(gfx/present win fb)
+(println "Presented 320x200 framebuffer on backend:" (get win "backend"))
+(gfx/backends)`
+    },
+    live_av: {
+      md: false,
+      code:
+`; Real-time 60 FPS Canvas animation (gfx/loop) + live WebAudio PCM streaming (audio/open)
+(def win (gfx/open 160 100 (map "title" "shimu live A/V" "scale" 3)))
+(def fb  (gfx/fb 160 100 "#090d1a"))
+(def aud (audio/open (map "rate" 22050 "channels" 1)))
+(def notes (list 60 64 67 71 72 71 67 64))
+(println "Video:" (get win "backend") "| Audio:" (get aud "backend"))
+(gfx/loop win 30 (fn (f)
+  (gfx/clear fb "#0b1020")
+  (let ((i 0))
+    (while (< i 12)
+      (let ((y (+ 12 (* i 7)))
+            (cx (+ 80 (/ (* 55 (% (+ (* f 5) (* i 23)) 100)) 100))))
+        (gfx/rect fb 0 y 160 5 (if (= (% i 3) 0) "#225588" (if (= (% i 3) 1) "#553388" "#883355")))
+        (gfx/circle fb cx (+ y 2) 4 "#e8f4ff"))
+      (set! i (+ i 1))))
+  (gfx/text fb 8 8 (str "FRAME " f "  " (get aud "backend")) "#ffffff" 1)
+  (gfx/present win fb)
+  (when (= (% f 8) 0)
+    (let ((n (nth notes (% (/ f 8) (len notes)))))
+      (audio/write aud (audio/synth (map "wave" "triangle" "note" n "duration_ms" 180 "sample_rate" 22050 "amp" 220)))))
+  (< f 120)))`
+    },
+    svg: {
+      md: false,
+      code:
+`; Render live Hiccup SVG directly into the Canvas tab!
+(def bars (list (list "C99 twin" 6 "#3fb950")
+                (list "Browser JS" 12 "#58a6ff")
+                (list "sh + py3" 100 "#d29922")
+                (list "pure sh" 260 "#f85149")))
+(def rects
+  (list/map
+    (fn (pair)
+      (let ((i (nth pair 0)) (b (nth pair 1)) (y (+ 28 (* i 44))))
+        (list "g" (map)
+          (list "text" (map "x" 12 "y" (+ y 18) "fill" "#8b949e" "font-size" 13 "font-family" "monospace") (nth b 0))
+          (list "rect" (map "x" 120 "y" y "width" (+ 12 (nth b 1)) "height" 24 "rx" 4 "fill" (nth b 2)))
+          (list "text" (map "x" (+ 140 (nth b 1)) "y" (+ y 17) "fill" "#e6edf3" "font-size" 12 "font-family" "monospace") (str (nth b 1) " ms")))))
+    (list/enumerate bars)))
+(def chart
+  (concat (list "svg" (map "xmlns" "http://www.w3.org/2000/svg" "viewBox" "0 0 460 220" "style" "max-width:520px;width:100%;background:#161b22;border-radius:8px;padding:8px"))
+          rects))
+(dom/render chart)
+(println "Rendered SVG chart to Canvas tab!")
+"ok"`
+    },
+    md: {
+      md: true,
+      code:
+`# Executable Markdown Runbook
+
+Run fenced \`\`\`shimu blocks sequentially in one shared VM session:
+
+\`\`\`shimu
+(def items (list (map "name" "shimu.cmd" "kb" 1850)
+                 (map "name" "floppy-gz" "kb" 460)
+                 (map "name" "venv-bloat" "kb" 92000)))
+(def sorted (list/sort-by (fn (x) (get x "kb")) items))
+(println "Smallest first:" (str/join ", " (list/map (fn (x) (get x "name")) sorted)))
+\`\`\`
+
+Second block shares bindings from the first:
+
+\`\`\`shimu
+(println "Total items:" (len sorted))
+(json/encode (first sorted))
+\`\`\``
+    },
+    jwt: {
+      md: false,
+      code:
+`; Pure-core HS256 JWT mint & constant-time verify
+(defn sign-jwt (payload secret)
+  (let ((h (b64/url-encode (json/encode (map "alg" "HS256" "typ" "JWT"))))
+        (p (b64/url-encode (json/encode payload)))
+        (s (b64/url-encode-bytes (hex/decode-bytes (hash/hmac-sha256 secret (str h "." p))))))
+    (str h "." p "." s)))
+
+(def tok (sign-jwt (map "sub" "folk-user" "role" "sovereign") "my-secret"))
+(println "JWT:" tok)
+(def dec (jwt/decode tok))
+(println "Payload:" (json/encode (get dec "payload")))
+dec`
+    }
+  };
+
+  const vfs = new Map([['notes.txt', Shimu.strToBytes('release 1.0\n')]]);
+  const codeEl = document.getElementById('ds-code');
+  const outEl = document.getElementById('ds-out');
+  const canvasEl = document.getElementById('ds-canvas');
+  const traceEl = document.getElementById('ds-trace');
+  const statLeft = document.getElementById('ds-stat-left');
+  const vfsList = document.getElementById('ds-vfs-list');
+  const vfsBox = document.getElementById('ds-vfs');
+  const mdCheck = document.getElementById('ds-md-mode');
+  const capRead = document.getElementById('cap-read');
+  const capWrite = document.getElementById('cap-write');
+  const exSel = document.getElementById('ds-examples');
+  const studio = document.getElementById('shimu-studio');
+
+  function renderVfs() {
+    vfsList.innerHTML = '';
+    for (const [name, bytes] of vfs.entries()) {
+      const chip = document.createElement('span');
+      chip.className = 'ds-file-chip';
+      const label = document.createElement('span');
+      label.textContent = name + ' (' + bytes.length + ' B)';
+      const dl = document.createElement('a');
+      dl.textContent = 'save';
+      dl.onclick = () => {
+        const blob = new Blob([bytes], { type: 'application/octet-stream' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      };
+      chip.appendChild(label);
+      chip.appendChild(dl);
+      vfsList.appendChild(chip);
+    }
+  }
+
+  function showTab(name) {
+    document.querySelectorAll('.ds-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+    outEl.style.display = name === 'out' ? 'block' : 'none';
+    canvasEl.style.display = name === 'canvas' ? 'block' : 'none';
+    traceEl.style.display = name === 'trace' ? 'block' : 'none';
+  }
+  document.querySelectorAll('.ds-tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+
+  let activeVm = null;
+  function stopActive() { if (activeVm && activeVm.stop) { activeVm.stop(); activeVm = null; } }
+
+  function runScript(checkOnly) {
+    stopActive();
+    const t0 = performance.now();
+    outEl.textContent = '';
+    canvasEl.innerHTML = '';
+    traceEl.textContent = '';
+    const allow = ['gui', 'audio'];
+    if (capRead.checked) allow.push('fs-read');
+    if (capWrite.checked) allow.push('fs-write');
+    try {
+      const src = codeEl.value;
+      const isMd = mdCheck.checked;
+      if (checkOnly) {
+        const blocks = isMd ? Shimu.extractMarkdownBlocks(src) : [src];
+        let count = 0;
+        for (const b of blocks) count += Shimu.parseProgram(b).length;
+        outEl.innerHTML = '<span class="ds-ok">shimu check OK (' + count + ' forms)</span>';
+        statLeft.textContent = 'Syntax OK (' + count + ' forms)';
+        showTab('out');
+        return;
+      }
+      let hasGfxCanvas = false;
+      const vm = Shimu.createVM({
+        runtimeName: 'browser-js',
+        vfs,
+        allow,
+        onVfsChange: renderVfs,
+        canvasContainer: canvasEl,
+        onCanvasPresent: () => { hasGfxCanvas = true; },
+        onAsyncError: (err) => { statLeft.innerHTML = '<span class="ds-err">' + (err.message || String(err)) + '</span>'; }
+      });
+      activeVm = vm;
+      const val = vm.run(src, isMd);
+      const dt = (performance.now() - t0).toFixed(1);
+      let txt = vm.stdout.join('');
+      if (txt && !txt.endsWith('\n')) txt += '\n';
+      txt += '=> ' + Shimu.valToStr(val, true);
+      outEl.textContent = txt;
+      if (vm.htmlOutputs.length) {
+        canvasEl.innerHTML = vm.htmlOutputs.join('\n');
+        showTab('canvas');
+      } else if (hasGfxCanvas) {
+        showTab('canvas');
+      } else {
+        showTab('out');
+      }
+      traceEl.textContent = vm.trace.length
+        ? vm.trace.map((e) => JSON.stringify(e)).join('\n')
+        : '(no host side effects)';
+      statLeft.innerHTML = '<span class="ds-ok">OK</span> in ' + dt + ' ms';
+      renderVfs();
+    } catch (e) {
+      outEl.innerHTML = '<span class="ds-err">shimu error: ' + (e.message || String(e)).replace(/</g, '&lt;') + '</span>';
+      statLeft.innerHTML = '<span class="ds-err">Error</span>';
+      showTab('out');
+    }
+  }
+
+  function loadExample(k) {
+    const ex = EXAMPLES[k] || EXAMPLES.ed25519;
+    codeEl.value = ex.code;
+    mdCheck.checked = !!ex.md;
+    runScript(false);
+  }
+
+  document.getElementById('ds-run').onclick = () => runScript(false);
+  document.getElementById('ds-stop').onclick = () => { stopActive(); statLeft.textContent = 'Stopped'; };
+  document.getElementById('ds-check').onclick = () => runScript(true);
+  document.getElementById('ds-theme').onclick = () => studio.classList.toggle('light');
+  exSel.onchange = () => loadExample(exSel.value);
+  codeEl.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runScript(false); }
+  });
+
+  function ingestFiles(fileList) {
+    for (const f of fileList) {
+      const r = new FileReader();
+      r.onload = () => { vfs.set(f.name, new Uint8Array(r.result)); renderVfs(); };
+      r.readAsArrayBuffer(f);
+    }
+  }
+  const fileIn = document.getElementById('ds-file-in');
+  document.getElementById('ds-add-file').onclick = () => fileIn.click();
+  fileIn.onchange = () => { ingestFiles(fileIn.files); fileIn.value = ''; };
+  vfsBox.addEventListener('dragover', (e) => { e.preventDefault(); vfsBox.classList.add('drag'); });
+  vfsBox.addEventListener('dragleave', () => vfsBox.classList.remove('drag'));
+  vfsBox.addEventListener('drop', (e) => { e.preventDefault(); vfsBox.classList.remove('drag'); ingestFiles(e.dataTransfer.files); });
+
+  renderVfs();
+  loadExample('ed25519');
+})();
+</script>
+<!--

@@ -1,0 +1,718 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lib/wui/wui.shimu — Event-Driven Local-Browser Desktop GUI Toolkit
+;
+; The shimu reincarnation and evolution of mene (Public Domain / Unlicense):
+;   - One .shimu file owns 100% of host logic (files, SQLite, git, proc/run,
+;     gfx/*, audio/*, AI CLIs) while the user's browser is the live screen.
+;   - Zero npm, zero build step, zero innerHTML, zero frontend/backend split.
+;   - Strictly event-driven (zero polling) over a tiny C99 RFC 6455 WebSocket
+;     bridge (wui_srv.c) compiled & cached on demand (0 bytes added to shimu).
+;   - 37 declarative widgets: full mene operator/monitoring suite (focus-safe
+;     DOM reconciler, live Canvas timeseries, pan/zoom SVG netgraph, sortable/
+;     paged tables) + desktop evolutions (split, modal, tree, image, sandbox,
+;     keyboard shortcuts, light/dark OKLCH themes, in-memory /asset/* routes).
+;
+; Usage:
+;   (import "base/lib/wui/wui.shimu" "wui")
+;   (wui/app (map
+;     "title"  "Counter"
+;     "init"   (fn () (map "n" 0))
+;     "view"   (fn (m) (wui/card (map "title" "Counter")
+;                        (wui/stat (map "label" "Clicks" "value" (get m "n")))
+;                        (wui/button (map "on" "inc" "kind" "primary") "+1")))
+;     "update" (fn (ev m)
+;                (if (= (get ev "on") "inc")
+;                  (assoc m "n" (+ (get m "n") 1))
+;                  m))))
+; ============================================================================
+
+; ---- Canonical Closed Widget Vocabulary ------------------------------------
+
+(def types
+  (list
+    ; Layout / containers
+    "card" "row" "stack" "grid" "split" "tabs" "tab" "section" "divider" "spacer" "modal"
+    ; Display
+    "text" "heading" "badge" "stat" "kv" "table" "chart" "progress"
+    "breakdown" "log" "code" "alert" "tree" "image" "sandbox" "markdown" "link"
+    ; Monitoring tier
+    "gauge" "metric" "timeseries" "netgraph"
+    ; Controls
+    "button" "form" "field" "select" "checkbox" "submit" "file_drop"))
+
+(def _wui-type-set
+  (let ((s (map)) (i 0))
+    (while (< i (len types))
+      (set! s (assoc s (nth types i) true))
+      (set! i (+ i 1)))
+    s))
+
+(defn known-type? (t)
+  (and (str? t) (has? _wui-type-set t)))
+
+(defn _wui-is-node? (v)
+  (and (list? v) (> (len v) 0) (str? (nth v 0))))
+
+; Append a child (or splice a list of child nodes / scalars, skipping nils).
+(defn _wui-append-child (out c)
+  (cond
+    ((nil? c) out)
+    ((_wui-is-node? c) (push out c))
+    ((list? c)
+     (let ((acc out) (i 0) (n (len c)))
+       (while (< i n)
+         (set! acc (_wui-append-child acc (nth c i)))
+         (set! i (+ i 1)))
+       acc))
+    (else (push out c))))
+
+; Generic wire-node constructor: (wui/h "card" [attrs-map] child...)
+; Returns plain JSON-encodable list: ["type", {attrs?}, child*].
+(defn h (typ & rest)
+  (when (not (str? typ))
+    (error (str "wui/h: widget type must be a string, got " (type typ))))
+  (let ((out (list typ))
+        (i 0)
+        (n (len rest)))
+    (when (and (> n 0) (map? (nth rest 0)))
+      (set! out (push out (nth rest 0)))
+      (set! i 1))
+    (while (< i n)
+      (set! out (_wui-append-child out (nth rest i)))
+      (set! i (+ i 1)))
+    out))
+
+(defn _wui-make (typ)
+  (fn (& args) (apply h (concat (list typ) args))))
+
+; ---- Named Widget Constructors ---------------------------------------------
+
+; Layout / containers
+(def card    (_wui-make "card"))
+(def row     (_wui-make "row"))
+(def stack   (_wui-make "stack"))
+(def grid    (_wui-make "grid"))
+(def split   (_wui-make "split"))
+(def tabs    (_wui-make "tabs"))
+(def tab     (_wui-make "tab"))
+(def section (_wui-make "section"))
+(def spacer  (_wui-make "spacer"))
+(def modal   (_wui-make "modal"))
+(defn divider () (list "divider"))
+
+; Display
+(def text      (_wui-make "text"))
+(def heading   (_wui-make "heading"))
+(def badge     (_wui-make "badge"))
+(def stat      (_wui-make "stat"))
+(def kv        (_wui-make "kv"))
+(def table     (_wui-make "table"))
+(def chart     (_wui-make "chart"))
+(def progress  (_wui-make "progress"))
+(def breakdown (_wui-make "breakdown"))
+(def log       (_wui-make "log"))
+(def code      (_wui-make "code"))
+(def alert     (_wui-make "alert"))
+(def tree      (_wui-make "tree"))
+(def image     (_wui-make "image"))
+(def sandbox   (_wui-make "sandbox"))
+(def markdown  (_wui-make "markdown"))
+(def link      (_wui-make "link"))
+
+; Convenience download button for an /asset/... route:
+; (wui/download "/asset/report.csv" "report.csv" "Export CSV")
+(defn download (href filename & label)
+  (let ((a (map "href" href "download" (if (or (nil? filename) (= filename "")) true filename) "kind" "primary"))
+        (txt (if (> (len label) 0) label (list "Download"))))
+    (apply h (concat (list "link" a) txt))))
+
+; Monitoring tier
+(def gauge      (_wui-make "gauge"))
+(def metric     (_wui-make "metric"))
+(def timeseries (_wui-make "timeseries"))
+(def netgraph   (_wui-make "netgraph"))
+
+; Controls
+(def button   (_wui-make "button"))
+(def form     (_wui-make "form"))
+(def field    (_wui-make "field"))
+(def select   (_wui-make "select"))
+(def checkbox  (_wui-make "checkbox"))
+(def submit    (_wui-make "submit"))
+(def file-drop (_wui-make "file_drop"))
+
+; ---- Host File Tree Helper -------------------------------------------------
+
+(defn _wui-human-size (n)
+  (cond
+    ((not (int? n)) "")
+    ((< n 1024) (str n "B"))
+    ((< n 1048576) (str (/ n 1024) "K"))
+    ((< n 1073741824) (str (/ n 1048576) "M"))
+    (else (str (/ n 1073741824) "G"))))
+
+(defn fs-tree-nodes (dir & opt-arg)
+  (let ((opts (if (and (> (len opt-arg) 0) (map? (nth opt-arg 0))) (nth opt-arg 0) (map)))
+        (max-depth (get opts "max_depth" 3))
+        (max-entries (get opts "max_entries" 200))
+        (show-hidden (get opts "show_hidden" false))
+        (expand-depth (get opts "expand_depth" 1))
+        (dir-icon (get opts "dir_icon" "▸"))
+        (file-icon (get opts "file_icon" ""))
+        (counter (map "n" 0)))
+    (defn walk (cur depth)
+      (let ((raw (try (fs/list cur) (catch _ (list))))
+            (ents (list/sort raw))
+            (dirs (list))
+            (files (list))
+            (out (list)))
+        (for (nm ents)
+          (when (or show-hidden (not (str/starts-with? nm ".")))
+            (let ((fp (path/join cur nm)))
+              (if (try (fs/dir? fp) (catch _ false))
+                (set! dirs (push dirs (list nm fp)))
+                (set! files (push files (list nm fp)))))))
+        (for (pair dirs)
+          (when (< (get counter "n") max-entries)
+            (set! counter (assoc counter "n" (+ (get counter "n") 1)))
+            (let ((nm (nth pair 0))
+                  (fp (nth pair 1))
+                  (kids (if (< depth max-depth) (walk fp (+ depth 1)) (list)))
+                  (nd (map "id" fp "label" (str nm "/") "branch" true
+                           "expanded" (< depth expand-depth) "children" kids)))
+              (when (> (str/len dir-icon) 0) (set! nd (assoc nd "icon" dir-icon)))
+              (set! out (push out nd)))))
+        (for (pair files)
+          (when (< (get counter "n") max-entries)
+            (set! counter (assoc counter "n" (+ (get counter "n") 1)))
+            (let ((nm (nth pair 0))
+                  (fp (nth pair 1))
+                  (sz (try (get (fs/stat fp) "size" nil) (catch _ nil)))
+                  (nd (map "id" fp "label" nm)))
+              (when (> (str/len file-icon) 0) (set! nd (assoc nd "icon" file-icon)))
+              (when (int? sz) (set! nd (assoc nd "badge" (_wui-human-size sz))))
+              (set! out (push out nd)))))
+        out))
+    (walk dir 0)))
+
+(defn fs-tree (dir & opt-arg)
+  (let ((opts (if (and (> (len opt-arg) 0) (map? (nth opt-arg 0))) (nth opt-arg 0) (map)))
+        (nodes (fs-tree-nodes dir opts))
+        (a (map "nodes" nodes)))
+    (when (has? opts "selected") (set! a (assoc a "selected" (get opts "selected"))))
+    (when (has? opts "on") (set! a (assoc a "on" (get opts "on"))))
+    (when (has? opts "height") (set! a (assoc a "height" (get opts "height"))))
+    (tree a)))
+
+; ---- Active Runtime Context (Shared by wui/app & wui/driver) ---------------
+
+(def _wui-ctx nil)
+
+(defn push! (& arg)
+  (when (nil? _wui-ctx) (error "wui/push!: no active wui session"))
+  (let ((fn-push (get _wui-ctx "push" nil)))
+    (when (fn? fn-push)
+      (fn-push (if (> (len arg) 0) (nth arg 0) nil))))
+  true)
+
+(defn toast! (msg & lvl-arg)
+  (when (nil? _wui-ctx) (error "wui/toast!: no active wui session"))
+  (let ((lvl (if (> (len lvl-arg) 0) (nth lvl-arg 0) "info"))
+        (fn-toast (get _wui-ctx "toast" nil)))
+    (when (fn? fn-toast) (fn-toast (to-str msg) (to-str lvl))))
+  true)
+
+(defn theme! (mode)
+  (when (nil? _wui-ctx) (error "wui/theme!: no active wui session"))
+  (let ((fn-theme (get _wui-ctx "theme" nil)))
+    (when (fn? fn-theme) (fn-theme (if (= mode "light") "light" "dark"))))
+  true)
+
+(defn meta! (opts)
+  (when (nil? _wui-ctx) (error "wui/meta!: no active wui session"))
+  (let ((fn-meta (get _wui-ctx "meta" nil)))
+    (when (fn? fn-meta) (fn-meta opts)))
+  true)
+
+(defn asset! (url-path mime data)
+  (when (nil? _wui-ctx) (error "wui/asset!: no active wui session"))
+  (when (or (not (str? url-path)) (not (str/starts-with? url-path "/asset/"))
+            (<= (str/len url-path) 7)
+            (str/contains? url-path " ") (str/contains? url-path "\t")
+            (str/contains? url-path "\r") (str/contains? url-path "\n")
+            (str/contains? url-path "..") (str/contains? url-path "\\"))
+    (error "wui/asset!: invalid /asset/ url-path"))
+  (let ((b64 (cond
+               ((nil? data) "")
+               ((list? data) (b64/encode-bytes data))
+               ((str? data) (b64/encode data))
+               (else (error "wui/asset!: data must be a byte list, string, or nil"))))
+        (safe-mime (if (nil? mime) "-"
+                     (str/replace (str/replace (str/replace (str/replace (str/trim (to-str mime)) "\r" "") "\n" "") " " "") "\t" "")))
+        (fn-asset (get _wui-ctx "asset" nil)))
+    (when (and (not (= safe-mime "-")) (= (str/len safe-mime) 0))
+      (error "wui/asset!: mime cannot be empty"))
+    (when (fn? fn-asset) (fn-asset url-path safe-mime b64)))
+  url-path)
+
+(defn data-uri (mime data)
+  (let ((b64 (cond
+               ((list? data) (b64/encode-bytes data))
+               ((str? data) (b64/encode data))
+               (else (error "wui/data-uri: data must be a byte list or string")))))
+    (str "data:" mime ";base64," b64)))
+
+(defn sandbox-send! (id payload)
+  (when (nil? _wui-ctx) (error "wui/sandbox-send!: no active wui session"))
+  (let ((fn-sb (get _wui-ctx "sandbox_send" nil)))
+    (when (fn? fn-sb) (fn-sb (to-str id) payload)))
+  true)
+
+(defn shutdown! (& msg-arg)
+  (when (nil? _wui-ctx) (error "wui/shutdown!: no active wui session"))
+  (let ((msg (if (> (len msg-arg) 0) (to-str (nth msg-arg 0)) "Application closed — you may close this window."))
+        (fn-shut (get _wui-ctx "shutdown" nil)))
+    (when (fn? fn-shut) (fn-shut msg)))
+  true)
+
+; ---- Headless MVU Test Driver (Zero Browser, Zero Sockets) -----------------
+
+(defn driver (spec)
+  (let ((init-fn   (get spec "init" nil))
+        (view-fn   (get spec "view" nil))
+        (update-fn (get spec "update" nil))
+        (tick-fn   (get spec "tick" nil))
+        (st (map "model" nil "tree" nil "toasts" (list) "pushes" (list)
+                 "assets" (map) "theme" (get spec "theme" "dark") "closed" false)))
+    (when (not (fn? view-fn)) (error "wui/driver: spec requires a 'view' function"))
+
+    (defn make-ctx ()
+      (map
+        "push" (fn (arg)
+                 (let ((tr (if (_wui-is-node? arg) arg
+                             (view-fn (if (nil? arg) (get st "model") arg)))))
+                   (set! st (assoc st "tree" tr))
+                   (set! st (assoc st "pushes" (push (get st "pushes") (map "type" "render" "tree" tr))))))
+        "toast" (fn (msg lvl)
+                  (set! st (assoc st "toasts" (push (get st "toasts") (map "type" "toast" "level" lvl "text" msg)))))
+        "theme" (fn (t) (set! st (assoc st "theme" t)))
+        "meta"  (fn (_) nil)
+        "asset" (fn (p m b64)
+                  (if (= m "-")
+                    (set! st (assoc st "assets" (dissoc (get st "assets") p)))
+                    (set! st (assoc st "assets" (assoc (get st "assets") p (map "mime" m "b64" b64))))))
+        "sandbox_send" (fn (id payload)
+                         (set! st (assoc st "sandbox_msgs"
+                           (push (get st "sandbox_msgs" (list)) (map "type" "sandbox_msg" "id" id "payload" payload)))))
+        "shutdown" (fn (_) (set! st (assoc st "closed" true)))))
+
+    (defn with-ctx (thunk)
+      (let ((prev _wui-ctx))
+        (set! _wui-ctx (make-ctx))
+        (try (thunk) (finally (set! _wui-ctx prev)))))
+
+    (defn safe-render ()
+      (with-ctx (fn ()
+        (try
+          (let ((tr (view-fn (get st "model"))))
+            (set! st (assoc st "tree" tr))
+            (map "type" "render" "tree" tr))
+          (catch e
+            (let ((tf (map "type" "toast" "level" "error" "text" (str "view error: " e))))
+              (set! st (assoc st "toasts" (push (get st "toasts") tf)))
+              tf))))))
+
+    (when (fn? init-fn)
+      (with-ctx (fn () (let ((m0 (init-fn))) (set! st (assoc st "model" m0))))))
+
+    (map
+      "render"   (fn () (safe-render))
+      "dispatch" (fn (ev)
+                   (let ((res-frame nil))
+                     (with-ctx (fn ()
+                       (if (fn? update-fn)
+                         (try
+                           (let ((nm (update-fn ev (get st "model"))))
+                             (when (not (nil? nm)) (set! st (assoc st "model" nm)))
+                             (let ((tr (view-fn (get st "model"))))
+                               (set! st (assoc st "tree" tr))
+                               (set! res-frame (map "type" "render" "tree" tr))))
+                           (catch e
+                             (let ((tf (map "type" "toast" "level" "error" "text" (str "update error: " e))))
+                               (set! st (assoc st "toasts" (push (get st "toasts") tf)))
+                               (set! res-frame tf))))
+                         (set! res-frame (safe-render)))))
+                     (map "frame" res-frame "model" (get st "model") "tree" (get st "tree")
+                          "toasts" (get st "toasts") "pushes" (get st "pushes")
+                          "closed" (get st "closed"))))
+      "tick"     (fn ()
+                   (let ((pushed false))
+                     (with-ctx (fn ()
+                       (when (fn? tick-fn)
+                         (let ((before-p (len (get st "pushes")))
+                               (before-m (get st "model")))
+                           (try
+                             (let ((nm (tick-fn before-m)))
+                               (when (and (not (nil? nm)) (not (= nm before-m)))
+                                 (set! st (assoc st "model" nm))
+                                 (set! pushed true))
+                               (when (> (len (get st "pushes")) before-p)
+                                 (set! pushed true)))
+                             (catch e
+                               (set! st (assoc st "toasts" (push (get st "toasts")
+                                 (map "type" "toast" "level" "error" "text" (str "tick error: " e)))))))))))
+                     (if pushed (safe-render) nil)))
+      "model"    (fn () (get st "model"))
+      "tree"     (fn () (get st "tree"))
+      "toasts"   (fn () (get st "toasts"))
+      "assets"       (fn () (get st "assets"))
+      "sandbox_msgs" (fn () (get st "sandbox_msgs" (list)))
+      "theme"        (fn () (get st "theme"))
+      "closed?"  (fn () (get st "closed")))))
+
+; ---- Companion Server Discovery, Compilation & Caching ---------------------
+
+(def _wui-self-dir
+  (let ((sd (sys/script-dir)))
+    (if (and (str? sd) (> (str/len sd) 0)) sd "")))
+
+(defn _wui-base-dir ()
+  (let ((home (try (sys/home) (catch _ ""))))
+    (cond
+      ((and (> (str/len _wui-self-dir) 0) (fs/file? (path/join _wui-self-dir "wui_srv.c")))
+       _wui-self-dir)
+      ((and (str? home) (> (str/len home) 0)
+            (fs/file? (path/join home "base" "lib" "wui" "wui_srv.c")))
+       (path/join home "base" "lib" "wui"))
+      ((fs/file? "base/lib/wui/wui_srv.c") (path/abs "base/lib/wui"))
+      (else (error "wui: base/lib/wui/wui_srv.c not found")))))
+
+(defn _wui-in-shared-tmp? (p)
+  (let ((s (str/replace (path/norm p) "\\" "/")))
+    (or (= s "/tmp") (str/starts-with? s "/tmp/")
+        (= s "/var/tmp") (str/starts-with? s "/var/tmp/")
+        (= s "/private/tmp") (str/starts-with? s "/private/tmp/")
+        (= s "/dev/shm") (str/starts-with? s "/dev/shm/"))))
+
+(defn _wui-cache-dir ()
+  (let ((xdg (env/get "XDG_CACHE_HOME" ""))
+        (h   (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (let ((dir (cond
+                 ((and (path/abs? xdg) (not (_wui-in-shared-tmp? xdg)))
+                  (path/join xdg "shimu" "wui"))
+                 ((and (path/abs? h) (not (_wui-in-shared-tmp? h)))
+                  (path/join h ".cache" "shimu" "wui"))
+                 (else (fs/mktemp "shimu_wui_cache_" true)))))
+      (fs/mkdir dir)
+      dir)))
+
+(defn ensure-server ()
+  (let ((bdir (_wui-base-dir))
+        (src-path (path/join bdir "wui_srv.c"))
+        (os-tag (sys/os))
+        (cdir (_wui-cache-dir)))
+    (cc/build (map
+      "src"       src-path
+      "cache"     "wui_srv"
+      "cache_dir" cdir
+      "opt"       "-O2"
+      "std"       "c99"
+      "libs"      (if (= os-tag "windows") (list "ws2_32") (list))
+      "defines"   (if (= os-tag "windows") (list) (list "_POSIX_C_SOURCE=200809L"))))))
+
+; ---- Frameless Browser Desktop Window Launcher -----------------------------
+
+(defn _wui-find-chromium ()
+  (let ((os-tag (sys/os)))
+    (cond
+      ((= os-tag "macos")
+       (let ((cands (list
+               "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+               "/Applications/Chromium.app/Contents/MacOS/Chromium"
+               "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+               "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"))
+             (found nil))
+         (for (p cands) (when (and (nil? found) (fs/file? p)) (set! found p)))
+         found))
+      ((= os-tag "windows")
+       (let ((cands (list "msedge" "chrome" "brave" "chromium")) (found nil))
+         (for (b cands)
+           (when (nil? found)
+             (let ((w (sys/which b))) (when (str? w) (set! found w)))))
+         found))
+      (else
+       (let ((cands (list "chromium" "chromium-browser" "google-chrome" "google-chrome-stable"
+                          "brave-browser" "microsoft-edge" "microsoft-edge-stable"))
+             (found nil))
+         (for (b cands)
+           (when (nil? found)
+             (let ((w (sys/which b))) (when (str? w) (set! found w)))))
+         found)))))
+
+(defn _wui-open-window (url width height app-mode profile-dir)
+  (let ((cr (if app-mode (_wui-find-chromium) nil)))
+    (if (str? cr)
+      (let ((args (list (str "--app=" url)
+                        (str "--window-size=" width "," height)
+                        "--no-first-run"
+                        "--no-default-browser-check"
+                        "--new-window")))
+        (when (and (str? profile-dir) (> (str/len profile-dir) 0))
+          (set! args (push args (str "--user-data-dir=" profile-dir))))
+        (if (= (sys/os) "windows")
+          (try (proc/run (concat (list "cmd" "/c" "start" "" cr) args) (map "timeout_ms" 4000))
+               (catch _ (try (ui/open url) (catch _ nil))))
+          (try (proc/run (concat (list "sh" "-c" "\"$@\" >/dev/null 2>&1 &" "_" cr) args) (map "timeout_ms" 4000))
+               (catch _ (try (ui/open url) (catch _ nil))))))
+      (try (ui/open url) (catch _ nil)))))
+
+; ---- Event-Driven WebSocket Application Host (Zero Polling) ----------------
+
+(defn _wui-write-srv (srv line)
+  (try (proc/write srv (str line "\n") 5000) (catch _ false)))
+
+(defn app (spec)
+  (let ((title      (get spec "title" "shimu wui"))
+        (subtitle   (get spec "subtitle" ""))
+        (theme      (get spec "theme" "dark"))
+        (shortcuts  (get spec "shortcuts" (map)))
+        (show-chr   (get spec "show_chrome" true))
+        (host       (get spec "host" "127.0.0.1"))
+        (req-port   (get spec "port" 0))
+        (width      (get spec "width" 1120))
+        (height     (get spec "height" 760))
+        (want-open  (get spec "open" true))
+        (app-mode   (get spec "app_window" true))
+        (grace-ms   (get spec "grace_ms" 2000))
+        (keep-alive (get spec "keep_alive" false))
+        (tick-ms    (get spec "tick_ms" 0))
+        (max-up-mb  (get spec "max_upload_mb" 64))
+        (user-updir (get spec "upload_dir" nil))
+        (init-fn    (get spec "init" nil))
+        (view-fn    (get spec "view" nil))
+        (update-fn  (get spec "update" nil))
+        (tick-fn    (get spec "tick" nil))
+        (on-ready   (get spec "on_ready" nil))
+        (on-close   (get spec "on_close" nil))
+        (token      (get spec "token" (hex/encode-bytes (crypto/random-bytes 16))))
+        (bdir       (_wui-base-dir))
+        (web-dir    (path/join bdir "web")))
+    (when (not (fn? view-fn)) (error "wui/app: spec requires a 'view' function"))
+    (let ((srv-bin    (ensure-server))
+          (auto-updir (if (and (str? user-updir) (> (str/len user-updir) 0))
+                        nil
+                        (fs/mktemp "shimu_wui_up_" true)))
+          (upload-dir (if (nil? auto-updir) user-updir auto-updir))
+          (prof-dir   (if (and want-open app-mode) (fs/mktemp "shimu_wui_prof_" true) nil))
+          (srv        nil))
+      (try
+        (do
+          (when (str? upload-dir) (fs/mkdir upload-dir))
+          (let ((argv (list srv-bin
+                            "--root" web-dir
+                            "--upload-dir" upload-dir
+                            "--max-upload-mb" (to-str max-up-mb)
+                            "--token" token
+                            "--host" host
+                            "--port" (to-str req-port)
+                            "--grace-ms" (to-str grace-ms))))
+            (when keep-alive (set! argv (push argv "--keep-alive")))
+            (set! srv (proc/spawn argv (map "stderr" "null"))))
+          (let ((st (map "model" nil "running" true "clients" 0
+                         "title" title "subtitle" subtitle "theme" theme "shortcuts" shortcuts
+                         "pushed" false))
+                (actual-port 0))
+
+        (defn send-json (cid obj)
+          (_wui-write-srv srv (str "SEND " cid " " (json/encode obj))))
+
+        (defn push-json (obj)
+          (_wui-write-srv srv (str "PUSH " (json/encode obj))))
+
+        (defn meta-frame ()
+          (map "type" "meta"
+               "title" (get st "title")
+               "subtitle" (get st "subtitle")
+               "theme" (get st "theme")
+               "shortcuts" (get st "shortcuts")
+               "show_chrome" show-chr))
+
+        (defn make-ctx ()
+          (map
+            "push" (fn (arg)
+                     (set! st (assoc st "pushed" true))
+                     (let ((tr (if (_wui-is-node? arg) arg
+                                 (view-fn (if (nil? arg) (get st "model") arg)))))
+                       (push-json (map "type" "render" "tree" tr))))
+            "toast" (fn (msg lvl)
+                      (push-json (map "type" "toast" "level" lvl "text" msg)))
+            "theme" (fn (t)
+                      (set! st (assoc st "theme" t))
+                      (push-json (map "type" "theme" "theme" t)))
+            "meta"  (fn (opts)
+                      (when (has? opts "title") (set! st (assoc st "title" (get opts "title"))))
+                      (when (has? opts "subtitle") (set! st (assoc st "subtitle" (get opts "subtitle"))))
+                      (when (has? opts "theme") (set! st (assoc st "theme" (get opts "theme"))))
+                      (when (has? opts "shortcuts") (set! st (assoc st "shortcuts" (get opts "shortcuts"))))
+                      (push-json (meta-frame)))
+            "asset" (fn (p m b64)
+                      (if (= m "-")
+                        (_wui-write-srv srv (str "ASSET " p " -"))
+                        (_wui-write-srv srv (str "ASSET " p " " m " " b64))))
+            "sandbox_send" (fn (id payload)
+                             (push-json (map "type" "sandbox_msg" "id" id "payload" payload)))
+            "shutdown" (fn (msg)
+                         (push-json (map "type" "shutdown" "text" msg))
+                         (set! st (assoc st "running" false)))))
+
+        (defn with-ctx (thunk)
+          (let ((prev _wui-ctx))
+            (set! _wui-ctx (make-ctx))
+            (try (thunk) (finally (set! _wui-ctx prev)))))
+
+        (defn render-frame ()
+          (try
+            (map "type" "render" "tree" (view-fn (get st "model")))
+            (catch e
+              (map "type" "toast" "level" "error" "text" (str "view error: " e)))))
+
+        (defn stop-app ()
+          (set! st (assoc st "running" false))
+          (_wui-write-srv srv "QUIT"))
+
+            ; Wait for READY <port>
+            (let ((rline (proc/read-line srv 10000)))
+              (when (or (nil? rline) (not (str/starts-with? rline "READY ")))
+                (error (str "wui/app: wui_srv failed to start: " (to-str rline))))
+              (set! actual-port (to-int (str/trim (str/slice rline 6)))))
+
+            ; Run init() with live context so initial wui/asset! calls register before first client
+            (when (fn? init-fn)
+              (with-ctx (fn () (let ((m0 (init-fn))) (set! st (assoc st "model" m0))))))
+
+            (let ((auth-url (str "http://" host ":" actual-port "/auth?t=" token))
+                  (base-url (str "http://" host ":" actual-port "/"))
+                  (ws-url   (str "ws://" host ":" actual-port "/ws?t=" token)))
+              (if want-open
+                (do
+                  (eprintln (str "wui: " title " -> " base-url))
+                  (_wui-open-window auth-url width height app-mode prof-dir))
+                (eprintln (str "wui: listening at " auth-url)))
+
+              (when (fn? on-ready)
+                (with-ctx (fn ()
+                  (on-ready (map "host" host "port" actual-port "token" token
+                                 "url" auth-url "base_url" base-url "ws_url" ws-url
+                                 "upload_dir" upload-dir "stop" stop-app)))))
+
+              ; Clean shutdown on SIGINT / SIGTERM
+              (try (sys/trap "INT"  (fn (_) (stop-app))) (catch _ nil))
+              (try (sys/trap "TERM" (fn (_) (stop-app))) (catch _ nil))
+
+              ; Main event-driven loop: blocks inside proc/read-line with zero CPU polling
+              (let ((last-tick (sys/mono-ms)))
+                (while (get st "running")
+                  (let ((read-ms
+                          (if (and (fn? tick-fn) (> tick-ms 0))
+                            (let ((rem (- tick-ms (- (sys/mono-ms) last-tick))))
+                              (cond ((< rem 1) 1) ((> rem 1000) 1000) (else rem)))
+                            1000))
+                        (line
+                          (try (proc/read-line srv read-ms)
+                               (catch e
+                                 (if (= (to-str e) "proc/read-line: timeout")
+                                   "__TIMEOUT__"
+                                   (error e))))))
+                    (cond
+                      ((nil? line)
+                       (set! st (assoc st "running" false)))
+
+                      ((= line "__TIMEOUT__")
+                       nil)
+
+                      ((str/starts-with? line "OPEN ")
+                       (let ((cid (str/trim (str/slice line 5))))
+                         (set! st (assoc st "clients" (+ (get st "clients") 1)))
+                         (send-json cid (meta-frame))))
+
+                      ((str/starts-with? line "CLOSE ")
+                       (let ((parts (str/split (str/trim (str/slice line 6)) " ")))
+                         (when (>= (len parts) 2)
+                           (set! st (assoc st "clients" (try (to-int (nth parts 1)) (catch _ 0)))))))
+
+                      ((= line "IDLE")
+                       (when (not keep-alive)
+                         (set! st (assoc st "running" false))))
+
+                      ((str/starts-with? line "MSG ")
+                       (let ((rest (str/slice line 4))
+                             (sp (str/index-of rest " ")))
+                         (when (> sp 0)
+                           (let ((cid (str/slice rest 0 sp))
+                                 (raw (str/slice rest (+ sp 1)))
+                                 (msg (try (json/parse raw) (catch _ nil))))
+                             (if (not (map? msg))
+                               (send-json cid (map "type" "toast" "level" "error" "text" "invalid JSON frame"))
+                               (let ((mtype (get msg "type" "")))
+                                 (cond
+                                   ((= mtype "hello")
+                                    (send-json cid (meta-frame))
+                                    (with-ctx (fn () (send-json cid (render-frame)))))
+                                   ((= mtype "event")
+                                    (let ((ev (get msg "event" nil)))
+                                      (if (not (map? ev))
+                                        (send-json cid (map "type" "toast" "level" "error" "text" "event frame missing event"))
+                                        (with-ctx (fn ()
+                                          (if (fn? update-fn)
+                                            (try
+                                              (let ((nm (update-fn ev (get st "model"))))
+                                                (when (not (nil? nm)) (set! st (assoc st "model" nm)))
+                                                (when (get st "running")
+                                                  (push-json (render-frame))))
+                                              (catch e
+                                                (send-json cid (map "type" "toast" "level" "error"
+                                                                    "text" (str "update error: " e)))))
+                                            (send-json cid (render-frame))))))))
+                                   ((or (= mtype "bye") (= mtype "ping"))
+                                    nil)
+                                   (else
+                                    (send-json cid (map "type" "toast" "level" "error"
+                                                        "text" (str "unknown frame type: " mtype))))))))))))
+
+                    ; Scheduled tick push (only when spec provides tick + tick_ms > 0)
+                    (when (and (get st "running") (fn? tick-fn) (> tick-ms 0))
+                      (let ((now (sys/mono-ms)))
+                        (when (>= (- now last-tick) tick-ms)
+                          (set! last-tick now)
+                          (set! st (assoc st "pushed" false))
+                          (with-ctx (fn ()
+                            (try
+                              (let ((before (get st "model"))
+                                    (nm (tick-fn before)))
+                                (when (and (not (nil? nm)) (not (= nm before)))
+                                  (set! st (assoc st "model" nm))
+                                  (when (and (not (get st "pushed")) (get st "running") (> (get st "clients") 0))
+                                    (push-json (render-frame)))))
+                              (catch e
+                                (when (> (get st "clients") 0)
+                                  (push-json (map "type" "toast" "level" "error"
+                                                  "text" (str "tick error: " e)))))))))))))))
+
+            (when (fn? on-close)
+              (try (on-close (get st "model")) (catch _ nil)))
+            (get st "model")))
+        (finally
+          (try (sys/trap "INT" "default") (catch _ nil))
+          (try (sys/trap "TERM" "default") (catch _ nil))
+          (when (not (nil? srv))
+            (_wui-write-srv srv "QUIT")
+            (try (proc/close-stdin srv) (catch _ nil))
+            (let ((wr (try (proc/wait srv 1500) (catch _ (map "timed_out" true)))))
+              (when (get wr "timed_out" false)
+                (try (proc/kill srv "KILL") (catch _ nil))
+                (try (proc/wait srv 1000) (catch _ nil)))))
+          (when (and (str? auto-updir) (fs/dir? auto-updir))
+            (try (fs/rm auto-updir) (catch _ nil)))
+          (when (and (str? prof-dir) (fs/dir? prof-dir))
+            (try (fs/rm prof-dir) (catch _ nil))))))))

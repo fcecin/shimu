@@ -1,0 +1,649 @@
+#!/usr/bin/env shimu
+; task_runner.shimu - Run the tasks of a TOML file in the sequence of their dependencies.
+;
+; The tool puts the tasks in waves. A task goes in the first wave that comes after all
+; its dependencies. No task of a wave uses the result of a different task of that wave,
+; so they run at the same time.
+
+(def tool-name "task_runner")
+
+(def usage-text
+"Usage:
+  task_runner plan <tasks.toml> [target] [--json]
+  task_runner run <tasks.toml> [target] [--dry-run] [--jobs N] [--keep-going] [--force]
+  task_runner --help | --self-test
+
+Commands:
+  plan  Show the waves of tasks. The command finds a cycle of dependencies.
+  run   Run the waves. Show the output and the time of each task.
+
+Without a target, the tool uses all tasks. With a target, it uses the target and the
+tasks that the target needs.
+
+Options:
+  --dry-run     Show the tasks that would run, but do not run them.
+  --jobs N      Run a maximum of N tasks at the same time (1 to 64). The default is
+                the number of processors.
+  --keep-going  After a failure, run each task that does not need the failed task.
+  --force       Run a task although it is up to date.
+  --json        Print the plan as JSON.
+
+Task file:
+  [tasks.build]
+  cmd = \"cc -o app main.c\"       # shell text, or a list of arguments without a shell
+  deps = [\"gen\"]                 # tasks that must run before this task
+  inputs = [\"src/*.c\", \"gen.h\"]  # files that the task reads
+  outputs = [\"app\"]              # files that the task writes
+  cwd = \".\"                      # working directory
+  env = { MODE = \"release\" }     # environment variables
+  timeout_ms = 60000             # limit of the run time (1 to 300000)
+  skip_if = \"test -e /opt/app\"   # skip the task if this shell text succeeds
+  desc = \"Compile the program\"   # text for the plan
+
+Only cmd is mandatory. A task with deps and no cmd is a group. Relative paths start at
+the directory of the task file. In a pattern, a * also matches the character /.
+
+A task is up to date if all its outputs exist, no input is newer than an output, and no
+dependency ran before it. A task without outputs always runs. The times have a resolution
+of one second.
+
+On SIGINT or SIGTERM, the tool waits for the tasks that run and then stops.
+
+Exit codes:
+  0    Success.
+  1    A task failed.
+  2    A usage error, or an error in the task file.
+  130  Stopped by SIGINT.
+  143  Stopped by SIGTERM.
+")
+
+; ---- Errors -----------------------------------------------------------------
+
+(defn usage-error (msg) (error (str "usage|" msg)))
+
+(defn task-error (name msg) (error (str "task '" name "': " msg)))
+
+(defn error-text (e)
+  (if (str/starts-with? e "usage|")
+    (str tool-name ": " (str/strip-prefix e "usage|") "\nTry '" tool-name " --help'.")
+    (str tool-name ": " e)))
+
+; ---- Command line -----------------------------------------------------------
+
+; Divide `argv` into options and positional arguments. `flags` lists the options
+; without a value. `valued` lists the options with a value.
+(defn parse-args (argv flags valued)
+  (let ((todo argv) (pos (list)) (opts (map)) (options-end false))
+    (while (> (len todo) 0)
+      (let ((a (first todo)) (kv (str/split-once a "=")))
+        (set! todo (rest todo))
+        (cond
+          (options-end (set! pos (push pos a)))
+          ((= a "--") (set! options-end true))
+          ((list/contains? flags a) (set! opts (assoc opts a true)))
+          ((list/contains? valued a)
+            (when (= (len todo) 0) (usage-error (str a " needs a value")))
+            (set! opts (assoc opts a (first todo)))
+            (set! todo (rest todo)))
+          ((and kv (list/contains? valued (first kv)))
+            (set! opts (assoc opts (first kv) (nth kv 1))))
+          ((and (str/starts-with? a "-") (!= a "-"))
+            (usage-error (str "unknown option " a)))
+          (else (set! pos (push pos a))))))
+    (map "pos" pos "opts" opts)))
+
+(defn job-limit (opts)
+  (let ((text (get opts "--jobs" nil))
+        (n (if text (try (to-int text) (catch e 0)) (math/clamp (sys/cpu-count) 1 64))))
+    (when (or (< n 1) (> n 64)) (usage-error "--jobs needs a number from 1 to 64"))
+    n))
+
+; ---- Task file --------------------------------------------------------------
+
+(defn str-list? (v) (and (list? v) (list/all? str? v)))
+
+; For each key of a task, this table has a test of the value and the text of the rule.
+(def task-fields
+  (map "cmd" (list (fn (v) (and (or (str? v) (str-list? v)) (> (len v) 0))) "text or a list of strings")
+       "deps" (list str-list? "a list of strings")
+       "inputs" (list str-list? "a list of strings")
+       "outputs" (list str-list? "a list of strings")
+       "cwd" (list str? "a string")
+       "env" (list map? "a table")
+       "timeout_ms" (list (fn (v) (and (int? v) (>= v 1) (<= v 300000))) "a number from 1 to 300000")
+       "skip_if" (list str? "a string")
+       "desc" (list str? "a string")))
+
+(def task-defaults
+  (map "argv" nil "deps" (list) "inputs" (list) "outputs" (list) "cwd" "." "env" (map)
+       "timeout_ms" nil "skip_if" nil "desc" ""))
+
+; Check one task and fill in the default values. The field `argv` is the command, or
+; nil for a group.
+(defn read-task (name task)
+  (when (not (map? task)) (task-error name "the definition must be a table"))
+  (list/map
+    (fn (kv)
+      (let ((rule (get task-fields (first kv) nil)))
+        (cond ((nil? rule) (task-error name (str "unknown key '" (first kv) "'")))
+              (((first rule) (nth kv 1)) nil)
+              (else (task-error name (str "'" (first kv) "' must be " (nth rule 1)))))))
+    (entries task))
+  (let ((cmd (get task "cmd" nil)) (t (map/merge task-defaults task)))
+    (when (and (nil? cmd) (= (get t "deps") (list))) (task-error name "'cmd' is missing"))
+    (assoc t "argv" (if (str? cmd) (list "sh" "-c" cmd) cmd))))
+
+; Read the task file. Return a map of the task name to the task.
+(defn load-tasks (path)
+  (let ((text (try (fs/read path) (catch e (error (str "cannot read '" path "'")))))
+        (doc (try (toml/parse text) (catch e (error (str "'" path "': " e)))))
+        (raw (get doc "tasks" nil)))
+    (when (or (not (map? raw)) (= (len raw) 0))
+      (error (str "'" path "' has no [tasks.<name>] table")))
+    (map/from-entries
+      (list/map
+        (fn (kv)
+          (let ((name (first kv)) (task (read-task name (nth kv 1)))
+                (unknown (set/diff (get task "deps") (keys raw))))
+            (when (!= unknown (list))
+              (task-error name (str "unknown dependency '" (first unknown) "'")))
+            (list name task)))
+        (entries raw)))))
+
+; Keep only `target` and the tasks that are necessary for it. A nil target keeps all tasks.
+(defn select-target (tasks target)
+  (if (nil? target) tasks
+    (let ((found (list)) (todo (list target)))
+      (when (not (has? tasks target)) (error (str "the file has no task '" target "'")))
+      (while (> (len todo) 0)
+        (set! found (set/union found todo))
+        (set! todo (set/diff (list/flat-map (fn (n) (get (get tasks n) "deps")) todo) found)))
+      (select-keys tasks found))))
+
+; ---- Waves ------------------------------------------------------------------
+
+; Return a cycle as a list of names, or nil. The first name is also the last name.
+(defn find-cycle (tasks)
+  (let ((open (keys tasks)) (size -1)
+        (open-dep (fn (n) (list/find (fn (d) (list/contains? open d)) (get (get tasks n) "deps")))))
+    ; Remove each task without an open dependency, until the list does not change.
+    (while (!= (len open) size)
+      (set! size (len open))
+      (set! open (list/filter open-dep open)))
+    (if (= size 0) nil
+      (let ((trail (list (first (list/sort open)))))
+        (while (not (list/contains? (list/init trail) (list/last trail)))
+          (set! trail (push trail (open-dep (list/last trail)))))
+        (list/drop trail (list/index-of trail (list/last trail)))))))
+
+; Return the task names with each dependency before the tasks that use it.
+(defn task-order (tasks)
+  (try (list/reverse (graph/topo-sort (map/map-vals (fn (t) (get t "deps")) tasks)))
+    (catch e
+      (let ((cycle (find-cycle tasks)))
+        (error (if cycle (str "dependency cycle: " (str/join cycle " -> ")) e))))))
+
+; Return the waves as a list of sorted lists of names. The wave of a task is one more
+; than the last wave of its dependencies.
+(defn make-waves (tasks)
+  (let ((wave-of (map))
+        (wave (fn (n)
+                (let ((before (list/map (fn (d) (get wave-of d)) (get (get tasks n) "deps")))
+                      (w (+ 1 (apply max (push before 0)))))
+                  (set! wave-of (assoc wave-of n w))
+                  w))))
+    (list/map list/sort (vals (list/group-by wave (task-order tasks))))))
+
+; ---- Up-to-date check -------------------------------------------------------
+
+(defn resolve (path base)
+  (path/norm (if (str/starts-with? path "/") path (str base "/" path))))
+
+(defn pattern-start (text)
+  (let ((hits (list/filter (fn (i) (>= i 0))
+                           (list/map (fn (c) (str/index-of text c)) (list "*" "?" "[")))))
+    (if (= (len hits) 0) -1 (apply min hits))))
+
+; Return the paths of a file name or a pattern. The tool examines only the
+; last directory before the pattern and its subdirectories, not the full tree.
+(defn expand (pattern base)
+  (let ((start (pattern-start pattern)))
+    (if (< start 0)
+      (list (resolve pattern base))
+      (let ((slash (str/last-index-of (str/slice pattern 0 start) "/"))
+            (dir (resolve (cond ((< slash 0) ".") ((= slash 0) "/") (else (str/slice pattern 0 slash)))
+                          base)))
+        (if (fs/dir? dir) (fs/glob (str/slice pattern (+ slash 1)) dir) (list))))))
+
+; Return the modification times, or nil if a file is missing or a pattern finds nothing.
+(defn file-times (patterns base)
+  (let ((times (list/map
+                 (fn (p) (list/map (fn (f) (get (fs/stat f) "mtime")) (expand p base)))
+                 patterns)))
+    (if (or (list/contains? times (list)) (list/contains? (list/flatten times) nil))
+      nil
+      (list/flatten times))))
+
+(defn fresh-files? (task base)
+  (let ((outs (file-times (get task "outputs") base))
+        (ins (file-times (get task "inputs") base)))
+    (and outs ins (> (len outs) 0)
+         (<= (apply max (concat ins (list 0))) (apply min outs)))))
+
+(defn skip-command-ok? (task base)
+  (let ((cwd (resolve (get task "cwd") base)))
+    (and (get task "skip_if")
+         (fs/dir? cwd)
+         (= 0 (get (proc/run (list "sh" "-c" (get task "skip_if"))
+                             (map "cwd" cwd "env" (get task "env")))
+                   "code")))))
+
+; ---- Run --------------------------------------------------------------------
+
+; `proc/parallel` does not give the time of each task. This shell text runs the command
+; and then writes the start time and the end time as the last line of stderr.
+(def time-mark "\n@@task_runner-time ")
+(def job-script
+"now() { read -r up idle 2>/dev/null < /proc/uptime && echo \"$up\" || date +%s; }
+start=$(now)
+\"$@\"
+code=$?
+printf '\\n@@task_runner-time %s %s\\n' \"$start\" \"$(now)\" >&2
+exit $code")
+
+; Change seconds with an optional decimal part to milliseconds.
+(defn clock-ms (text)
+  (let ((parts (str/split text ".")))
+    (+ (* 1000 (to-int (first parts)))
+       (if (> (len parts) 1) (to-int (str/slice (str/pad-right (nth parts 1) 3 "0") 0 3)) 0))))
+
+(defn make-job (task base)
+  (map/compact
+    (map "argv" (concat (list "sh" "-c" job-script tool-name) (get task "argv"))
+         "cwd" (resolve (get task "cwd") base)
+         "env" (get task "env")
+         "timeout_ms" (get task "timeout_ms"))))
+
+; Make the report of one task. A task that used all of its time has no time line, and
+; then the time of the full call is the best value.
+(defn read-job (job wall-ms)
+  (let ((raw-err (get job "err"))
+        (cut (if (get job "timed_out") nil (str/rsplit-once raw-err time-mark)))
+        (clock (if cut (str/split-ws (nth cut 1)) nil))
+        (parsed-ms (if (and cut (= (len clock) 2))
+                     (try (- (clock-ms (nth clock 1)) (clock-ms (first clock))) (catch _ nil))
+                     nil)))
+    (map "state" (cond ((get job "timed_out") "timeout") ((= (get job "code") 0) "ok") (else "failed"))
+         "code" (get job "code")
+         "ms" (if (nil? parsed-ms) wall-ms parsed-ms)
+         "out" (get job "out")
+         "err" (if (nil? parsed-ms) raw-err (first cut)))))
+
+; Run the named tasks at the same time. Return the reports in the same sequence.
+(defn run-jobs (tasks names base jobs)
+  (list/flat-map
+    (fn (part)
+      (let ((t0 (sys/mono-ms))
+            (done (proc/parallel (list/map (fn (n) (make-job (get tasks n) base)) part)
+                                 (map "max_jobs" jobs)))
+            (wall (- (sys/mono-ms) t0)))
+        (list/map (fn (job) (read-job job wall)) done)))
+    (list/chunk names 256)))
+
+(defn report-job (name r emit)
+  (emit (str "  " (str/pad-right (get r "state") 9) name " (" (get r "ms") " ms"
+             (if (= (get r "state") "failed") (str ", exit code " (get r "code")) "") ")"))
+  (list/map (fn (l) (emit (str "    " name " | " l))) (str/lines (get r "out")))
+  (list/map (fn (l) (emit (str "    " name " ! " l))) (str/lines (get r "err"))))
+
+; Return the state of a task before its wave starts. The state `run` starts the task.
+(defn state-before (task states base force & opt-dry)
+  (let ((dry (and (> (len opt-dry) 0) (nth opt-dry 0)))
+        (before (list/map (fn (d) (get states d)) (get task "deps")))
+        (changed (not (set/disjoint? before (list "ok" "run")))))
+    (cond
+      ((not (set/disjoint? before (list "failed" "timeout" "blocked"))) "blocked")
+      ((nil? (get task "argv")) (if changed "ok" "skipped"))
+      (force "run")
+      ((and (not changed) (fresh-files? task base)) "skipped")
+      ((and (not dry) (skip-command-ok? task base)) "skipped")
+      (else "run"))))
+
+(def stop-signal nil)
+
+(defn trap-all (handler)
+  (list/map (fn (s) (sys/trap s handler)) (list "INT" "TERM" "HUP")))
+
+; Start the tasks `names` of one wave. `save` records the state of a task.
+(defn run-wave (tasks names base jobs save emit)
+  (let ((parts (list/partition (fn (n) (fs/dir? (resolve (get (get tasks n) "cwd") base))) names))
+        (ready (first parts)))
+    (list/map (fn (n) (save n "failed")
+                      (emit (str "  failed   " n " (the directory '" (get (get tasks n) "cwd")
+                                 "' does not exist)")))
+              (nth parts 1))
+    (list/zip-with (fn (n r) (save n (get r "state")) (report-job n r emit))
+                   ready (run-jobs tasks ready base jobs))))
+
+(defn summary-text (states total dry ms)
+  (let ((counts (list/frequencies (vals states)))
+        (n (fn (state) (get counts state 0))))
+    (str (if dry (str (n "run") " would run") (str (n "ok") " ok")) ", "
+         (n "skipped") " skipped, "
+         (+ (n "failed") (n "timeout")) " failed, "
+         (+ (n "blocked") (- total (len states))) " not run, "
+         (if (or dry (= (n "run") 0)) "" (str (n "run") " without a result, ")) ms " ms")))
+
+; Run all waves. `emit` prints one line. Return the exit code.
+(defn run-waves (tasks base opts emit)
+  (let ((waves (make-waves tasks)) (total (len waves))
+        (jobs (job-limit opts))
+        (dry (get opts "--dry-run" false))
+        (keep (get opts "--keep-going" false))
+        (force (get opts "--force" false))
+        (t0 (sys/mono-ms)) (i 0) (bad false) (states (map))
+        (save (fn (name state)
+          (set! states (assoc states name state))
+          (when (or (= state "failed") (= state "timeout")) (set! bad true)))))
+    (set! stop-signal nil)
+    (trap-all (fn (sig) (set! stop-signal sig)))
+    (let ((failure
+            (try
+              (do
+                (while (and (< i total) (not stop-signal) (or keep (not bad)))
+                  (let ((names (nth waves i)) (todo (list)))
+                    (set! i (+ i 1))
+                    (emit (str "wave " i " of " total))
+                    (list/map
+                      (fn (n)
+                        (let ((s (state-before (get tasks n) states base force dry)))
+                          (save n s)
+                          (cond
+                            ((!= s "run") (emit (str "  " (str/pad-right s 9) n)))
+                            (dry (emit (str "  would run " n)))
+                            (else (set! todo (push todo n))))))
+                      names)
+                    (when (> (len todo) 0) (run-wave tasks todo base jobs save emit))))
+                nil)
+              (catch e e))))
+      (trap-all "default")
+      ; WORKAROUND: With --pure-sh, Ctrl-C also stops the helper process of `proc/parallel`.
+      ; Then `proc/parallel` gives an error and not the results, and the tasks continue
+      ; without control. With the C runtime, the results come as usual.
+      (when failure
+        (if stop-signal
+          (emit "  stopped  the tasks of this wave can continue in the background")
+          (error failure))))
+    (emit (summary-text states (len tasks) dry (- (sys/mono-ms) t0)))
+    (cond
+      ((= stop-signal "INT") 130)
+      ((= stop-signal "TERM") 143)
+      ((= stop-signal "HUP") 129)
+      (bad 1)
+      (else 0))))
+
+; ---- Commands ---------------------------------------------------------------
+
+(defn plan-text (tasks waves)
+  (str/join
+    (concat
+      (list/map (fn (iw) (str "wave " (+ 1 (first iw)) "  " (str/join (nth iw 1) ", ")))
+                (list/enumerate waves))
+      (list/map (fn (n) (str "  " n ": " (get (get tasks n) "desc")))
+                (list/reject (fn (n) (= (get (get tasks n) "desc") "")) (list/flatten waves)))
+      (list (str (len tasks) " tasks, " (len waves) " waves")))
+    "\n"))
+
+(defn run-command (argv emit)
+  (let ((cmd (first argv)))
+    (cond
+      ((or (= cmd "--help") (= cmd "-h") (= cmd "help")) (emit (str/trim-right usage-text)) 0)
+      ((not (or (= cmd "plan") (= cmd "run"))) (usage-error (str "unknown command '" cmd "'")))
+      (else
+        (let ((p (if (= cmd "plan")
+                   (parse-args (rest argv) (list "--json") (list))
+                   (parse-args (rest argv) (list "--dry-run" "--keep-going" "--force") (list "--jobs"))))
+              (pos (get p "pos")) (opts (get p "opts")))
+          (when (or (< (len pos) 1) (> (len pos) 2)) (usage-error "expected <tasks.toml> [target]"))
+          (let ((file (first pos))
+                (tasks (select-target (load-tasks file) (if (= (len pos) 2) (nth pos 1) nil))))
+            (if (= cmd "plan")
+              (let ((waves (make-waves tasks)))
+                (emit (if (get opts "--json" false)
+                        (json/encode (map "waves" waves))
+                        (plan-text tasks waves)))
+                0)
+              (run-waves tasks (path/dirname (fs/realpath file)) opts emit))))))))
+
+; Run one command line. Return {code, err} and do not cause an error.
+(defn cli (argv emit)
+  (if (= (len argv) 0)
+    (map "code" 2 "err" (str/trim-right usage-text))
+    (try (map "code" (run-command argv emit) "err" "")
+      (catch e (map "code" 2 "err" (error-text e))))))
+
+; ---- Self test --------------------------------------------------------------
+
+(def check-count 0)
+
+(defn check (label got want)
+  (set! check-count (+ check-count 1))
+  (when (!= got want)
+    (error (str "check '" label "' got " (repr got) " and expected " (repr want)))))
+
+; Run a command line. Check its exit code and a part of its text. Return the text.
+(defn check-cli (label argv code part)
+  (let ((lines (list))
+        (r (cli argv (fn (l) (set! lines (push lines l)))))
+        (text (str (str/join lines "\n") (get r "err"))))
+    (check (str label ", exit code of " (json/encode text)) (get r "code") code)
+    (check (str label ", text") (if (str/contains? text part) part text) part)
+    text))
+
+; Call `body` with a new directory. Remove the directory after a success, an error
+; and a signal.
+(defn stop-error (sig) (error (str "stopped by SIG" sig)))
+
+(defn with-temp-dir (body)
+  (let ((dir nil)
+        (failure (try (do (trap-all stop-error)
+                          (set! dir (fs/mktemp "shimu_task_runner_" true))
+                          (body dir)
+                          nil)
+                   (catch e e))))
+    (when dir (fs/rm dir))
+    (trap-all "default")
+    (when failure (error failure))))
+
+; The log shows the sequence of the tasks. Task b gives an error.
+(def graph-toml
+"[tasks.d]
+cmd = \"printf d >> log\"
+deps = [\"b\", \"c\"]
+[tasks.b]
+cmd = \"printf b >> log; sleep 0.12; printf B >> log; exit 3\"
+[tasks.c]
+cmd = [\"sh\", \"-c\", \"printf c >> log\"]
+desc = \"third\"
+[tasks.e]
+cmd = \"printf e >> log\"
+deps = [\"c\"]
+")
+
+(defn test-plan (file)
+  (fs/write file graph-toml)
+  (check-cli "plan" (list "plan" file) 0
+    "wave 1  b, c\nwave 2  d, e\n  c: third\n4 tasks, 2 waves")
+  (check "plan of a target" (check-cli "plan --json" (list "plan" "--json" file "e") 0 "waves")
+    "{\"waves\":[[\"c\"],[\"e\"]]}")
+  (fs/write file "[tasks.a]\ncmd=\"1\"\ndeps=[\"c\"]\n[tasks.b]\ncmd=\"1\"\ndeps=[\"a\"]\n[tasks.c]\ncmd=\"1\"\ndeps=[\"b\"]\n")
+  (check-cli "cycle" (list "run" file) 2 "dependency cycle: a -> c -> b -> a")
+  (let ((graph (map "x" (map "deps" (list "y")) "y" (map "deps" (list "y")))))
+    (check "cycle of one task that a different task needs" (find-cycle graph) (list "y" "y")))
+  (let ((dep (fn (xs) (map "deps" xs))))
+    (check "a task comes after all its dependencies"
+      (make-waves (map "z" (dep (list "y" "x")) "y" (dep (list "x")) "x" (dep (list)) "w" (dep (list "z"))))
+      (list (list "x") (list "y") (list "z") (list "w")))))
+
+; Each of these task files has one error.
+(defn test-bad-files (file)
+  (list/map
+    (fn (c)
+      (fs/write file (first c))
+      (let ((e (try (do (load-tasks file) "no error") (catch e e))) (part (nth c 1)))
+        (check part (if (str/contains? e part) part e) part)))
+    (list (list "[tasks.a]\ncmd=\"1\"\ndeps=[\"b\"]\n" "unknown dependency 'b'")
+          (list "[tasks.a]\ncmd=\"1\"\ndep=[\"b\"]\n" "unknown key 'dep'")
+          (list "[tasks.a]\ndesc=\"no command\"\n" "'cmd' is missing")
+          (list "[tasks.a]\ncmd=\"1\"\ntimeout_ms=0\n" "'timeout_ms' must be a number")
+          (list "[tasks.a\n" "toml/parse")
+          (list "x=1\n" "no [tasks.<name>] table"))))
+
+; Return the command line that started this tool, without the arguments.
+; Uses /proc/<pid>/cmdline on Linux to preserve exact interpreter flags (e.g. --pure-sh),
+; and falls back portably to (sys/script-path) on macOS/BSD/Windows.
+(defn self-command ()
+  (let ((cmdp (str "/proc/" (sys/pid) "/cmdline"))
+        (words (if (fs/file? cmdp)
+                 (try
+                   (let ((bs (fs/read-bytes cmdp)) (out (list)) (cur (list)))
+                     (for (b bs)
+                       (if (= b 0)
+                         (do (set! out (push out (if (= (len cur) 0) "" (str/from-bytes cur))))
+                             (set! cur (list)))
+                         (set! cur (push cur b))))
+                     (when (> (len cur) 0) (set! out (push out (str/from-bytes cur))))
+                     out)
+                   (catch _ (list)))
+                 (list))))
+    (if (> (len words) (len (sys/args)))
+      (list/drop-last words (len (sys/args)))
+      (let ((sp (sys/script-path))
+            (nb (try (env/get "SHIMU_NATIVE_BIN" "") (catch _ "")))
+            (dh (try (env/get "SHIMU_HOME" "") (catch _ "")))
+            (wb (try (sys/which "shimu") (catch _ nil)))
+            (bin (cond
+                   ((and (= (sys/runtime) "c") (> (str/len nb) 0) (fs/file? nb)) nb)
+                   ((and (> (str/len dh) 0) (fs/file? (path/join dh "shimu"))) (path/join dh "shimu"))
+                   ((and (str? wb) (> (str/len wb) 0)) wb)
+                   (else "shimu")))
+            (base (if (= (sys/runtime) "sh") (list bin "--pure-sh") (list bin))))
+        (when (or (nil? sp) (= sp "")) (error "self-test: cannot determine script path"))
+        (push base sp)))))
+
+(defn check-run (label r code part)
+  (let ((text (str (get r "out") (get r "err"))))
+    (check (str label ", exit code of " (json/encode text)) (get r "code") code)
+    (check (str label ", text") (if (str/contains? text part) part text) part)
+    text))
+
+; All tasks are in one wave. Task m1 waits for the file of m2, and m2 waits for the
+; file of m1. Thus the two tasks can only succeed if they run at the same time.
+(defn one-wave-toml ()
+  (let ((meet (fn (own other)
+          (str "touch " own "; i=0; while [ ! -e " other " ] && [ $i -lt 150 ]; do sleep 0.02; "
+               "i=$((i+1)); done; test -e " other))))
+    (str "[tasks.arg]\ncmd=[\"printf\", \"%s\", \"$HOME *\"]\n"
+         "[tasks.env]\ncmd=\"cat 1.in; printf ' %s' $V; echo E >&2\"\ncwd=\"src\"\nenv={V=7}\n"
+         "[tasks.slow]\ncmd=\"sleep 9\"\ntimeout_ms=300\n[tasks.no]\ncmd=\"true\"\ncwd=\"none\"\n"
+         "[tasks.m1]\ncmd=\"" (meet "fa" "fb") "\"\n[tasks.m2]\ncmd=\"" (meet "fb" "fa") "\"\n")))
+
+; With --pure-sh, the values of each run stay in memory and make all subsequent work
+; slow. Thus three new shimu processes do the three longest runs at the same time.
+(defn test-processes (dir)
+  (let ((place (fn (name toml)
+          (let ((d (str dir "/" name)))
+            (fs/mkdir (str d "/src"))
+            (fs/write (str d "/src/1.in") "one")
+            (fs/write (str d "/tasks.toml") toml)
+            d)))
+        (one (place "one" graph-toml)) (keep (place "keep" graph-toml)) (wave (place "wave" (one-wave-toml)))
+        (tool (self-command))
+        (runs (proc/parallel
+                (list (concat tool (list "run" (str one "/tasks.toml") "--jobs=1"))
+                      (concat tool (list "run" (str keep "/tasks.toml") "--keep-going"))
+                      (concat tool (list "run" (str wave "/tasks.toml") "--jobs" "6")))
+                (map "max_jobs" 3 "timeout_ms" 120000))))
+    (check-run "a failure stops the run" (first runs) 1 "1 ok, 0 skipped, 1 failed, 2 not run")
+    (check "with one job, c starts after the end of b, and no task of wave 2 starts"
+      (fs/read (str one "/log")) "bBc")
+    (let ((text (check-run "--keep-going" (nth runs 1) 1 "\n2 ok, 0 skipped, 1 failed, 1 not run")))
+      (check "only d is blocked" (str/contains? text "wave 2 of 2\n  blocked  d\n  ok       e") true)
+      (check "the exit code of b" (str/contains? text ", exit code 3)") true)
+      (check "the time of task b is 100 ms or more"
+        (>= (to-int (first (str/split (nth (str/split text "b (") 1) " "))) 100) true))
+    (let ((lines (str/lines (check-run "six tasks" (nth runs 2) 1 "4 ok, 0 skipped, 2 failed")))
+          (has (fn (part) (list/any? (fn (l) (str/contains? l part)) lines))))
+      (check "a list of arguments has no shell" (has "    arg | $HOME *") true)
+      (check "cwd and env" (has "    env | one 7") true)
+      (check "stderr does not show the time line"
+        (list/filter (fn (l) (str/contains? l " ! ")) lines) (list "    env ! E"))
+      (check "two jobs run at the same time" (and (has "  ok       m1") (has "  ok       m2")) true)
+      (check "time limit" (has "  timeout  slow") true)
+      (check "missing directory" (has "no (the directory 'none' does not exist)") true))))
+
+(defn test-fresh (dir file)
+  (fs/write file "[tasks.o]\ncmd=\"cat src/*.in > out\"\ninputs=[\"src/*.in\"]\noutputs=[\"out\"]\n[tasks.p]\ncmd=\"cp out p\"\ndeps=[\"o\"]\ninputs=[\"out\"]\noutputs=[\"p\"]\n")
+  (fs/mkdir (str dir "/src"))
+  (fs/write (str dir "/src/1.in") "one")
+  (check-cli "dry run" (list "run" "--dry-run" file) 0 "2 would run")
+  (check "a dry run starts no task" (fs/exists? (str dir "/out")) false)
+  (check-cli "the first run" (list "run" file) 0 "2 ok, 0 skipped")
+  (fs/touch (str dir "/src/1.in") 1000000000)
+  (check-cli "nothing changed" (list "run" file) 0 "0 ok, 2 skipped")
+  (check "the output is complete" (fs/read (str dir "/p")) "one")
+  (let ((fresh (fn (ins outs) (to-str (fresh-files? (map "inputs" ins "outputs" outs) dir)))))
+    (fs/touch (str dir "/out") 1000000000)
+    (check "equal times are up to date" (fresh (list "src/1.in") (list "out")) "true")
+    (fs/touch (str dir "/src/2.in") 1000000001)
+    (check "a newer input" (fresh (list "src/*.in") (list "out")) "false")
+    (check "a missing output" (fresh (list) (list "out" "none")) "nil")
+    (check "a pattern without a file" (fresh (list "src/*.zz") (list "out")) "nil")
+    (check "no outputs" (fresh (list) (list)) "false")))
+
+(defn test-states (dir)
+  (let ((files (map "outputs" (list "out")))
+        (state (fn (extra before force)
+          (state-before (map/merge task-defaults (map "argv" (list "x") "deps" (keys before)) extra)
+                        before dir force))))
+    (check "a task with an output" (state files (map) false) "skipped")
+    (check "--force" (state files (map) true) "run")
+    (check "a dependency ran" (state files (map "o" "ok") false) "run")
+    (check "a dependency failed" (state files (map "o" "timeout") false) "blocked")
+    (check "skip_if succeeds" (state (map "skip_if" "test -e out") (map) false) "skipped")
+    (check "skip_if fails" (state (map "skip_if" "test -e none") (map) false) "run")
+    (check "a group after a task that ran" (state (map "argv" nil) (map "o" "ok") false) "ok")
+    (check "a group without a change" (state (map "argv" nil) (map "o" "skipped") false) "skipped")))
+
+(defn test-signal (dir file)
+  (fs/write file (str "[tasks.a]\ncmd=\"kill -TERM " (sys/pid) "\"\n[tasks.b]\ncmd=\"touch b\"\ndeps=[\"a\"]\n"))
+  (check-cli "SIGTERM" (list "run" file) 143 "1 ok, 0 skipped, 0 failed, 1 not run")
+  (trap-all stop-error)
+  (check "no task starts after the signal" (fs/exists? (str dir "/b")) false))
+
+(defn self-test ()
+  (with-temp-dir
+    (fn (dir)
+      (let ((file (str dir "/tasks.toml")))
+        (test-plan file)
+        (test-bad-files file)
+        (test-processes dir)
+        (test-fresh dir file)
+        (test-states dir)
+        (test-signal dir file)
+        (check-cli "help" (list "--help") 0 "Exit codes:")
+        (check-cli "no file" (list "run" (str dir "/none")) 2 "cannot read")
+        (check "bad number of jobs" (try (job-limit (map "--jobs" "0")) (catch e e))
+          "usage|--jobs needs a number from 1 to 64")
+        (check-cli "unknown target" (list "plan" file "zz") 2 "no task 'zz'")
+        (check-cli "unknown option" (list "plan" file "--jobs" "2") 2 "unknown option --jobs"))))
+  (println (str "PASS: " tool-name " (" check-count " checks)")))
+
+; ---- Main -------------------------------------------------------------------
+
+(if (= (sys/args) (list "--self-test"))
+  (try (self-test)
+    (catch e (do (eprintln (str "FAIL: " tool-name ": " e)) (sys/exit 1))))
+  (let ((r (cli (sys/args) println)))
+    (when (!= (get r "err") "") (eprintln (get r "err")))
+    (sys/exit (get r "code"))))

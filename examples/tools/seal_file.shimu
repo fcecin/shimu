@@ -1,0 +1,512 @@
+#!/usr/bin/env shimu
+; seal_file.shimu - Encrypt, sign, open and examine files.
+;
+; `seal` encrypts a file with ChaCha20-Poly1305. HKDF-SHA256 makes the key from a
+; passphrase and a random salt. The result is one JSON document with three fields.
+;
+;   header      Public metadata. The JSON text of the header is the AAD of the
+;               cipher. A change of one header byte causes an error in `open`.
+;   ciphertext  Base64 of the encrypted bytes and of the 16-byte tag.
+;   signature   Base64 of an Ed25519 signature, or null. The signature includes the
+;               header and the ciphertext.
+;
+; The header contains the public key of the signer. Thus a person who does not know
+; the passphrase cannot remove or replace a signature without detection.
+
+(def tool-name "seal_file")
+(def format-id "shimu-seal")
+(def key-format-id "shimu-seal-key")
+(def cipher-id "chacha20-poly1305")
+(def kdf-id "hkdf-sha256")
+(def kdf-info "shimu-seal/v1 key")
+(def sig-domain (str/to-bytes "shimu-seal/v1 signature\n"))
+
+(def usage-text
+"Usage:
+  seal_file keygen [--force] <out-prefix>
+  seal_file seal (--pass P | --pass-env VAR) [--sign KEY.sec] [--note TEXT]
+                 [--force] <in-file> <out-file>
+  seal_file open (--pass P | --pass-env VAR) [--verify KEY.pub]
+                 [--force] <in-file> <out-file>
+  seal_file inspect [--json] <sealed-file>
+  seal_file --help | --self-test
+
+Commands:
+  keygen    Write an Ed25519 key pair to <out-prefix>.pub and <out-prefix>.sec.
+            The .sec file gets mode 0600.
+  seal      Encrypt <in-file>. With --sign, also sign the result.
+  open      Check and decrypt <in-file>. With --verify, accept only a file that
+            the given key signed.
+  inspect   Show the metadata of a sealed file. This command does not decrypt.
+
+Options:
+  --pass P        Use the passphrase P. Other users can see P in the process list.
+  --pass-env VAR  Read the passphrase from the environment variable VAR.
+  --sign FILE     Sign with the secret key in FILE.
+  --verify FILE   Accept only a signature of the public key in FILE.
+  --note TEXT     Put a public note in the header. The note is authenticated, but
+                  it is not encrypted.
+  --force         Replace an output file that exists.
+  --json          Print the metadata as JSON.
+
+Use - as <in-file> for stdin and - as <out-file> for stdout.
+HKDF is fast, so it does not protect a short passphrase. Use a long random one.
+
+Exit codes:
+  0  Success.
+  1  A file or a format error.
+  2  A usage error.
+  3  An authentication failure. The passphrase is wrong, the file changed, or the
+     signature is not acceptable.
+")
+
+; ---- Errors and results -----------------------------------------------------
+; An error in shimu is only a string. The class of the error is a prefix of it.
+
+(defn usage-error (msg) (error (str "usage|" msg)))
+(defn auth-error (msg) (error (str "auth|" msg)))
+
+(defn result (code out err) (map "code" code "out" out "err" err))
+
+(defn error-result (e)
+  (cond
+    ((str/starts-with? e "usage|")
+      (result 2 "" (str tool-name ": " (str/strip-prefix e "usage|")
+                        "\nTry '" tool-name " --help'.\n")))
+    ((str/starts-with? e "auth|")
+      (result 3 "" (str tool-name ": authentication failed: "
+                        (str/strip-prefix e "auth|") "\n")))
+    (else (result 1 "" (str tool-name ": " e "\n")))))
+
+; ---- Command line -----------------------------------------------------------
+
+; Divide `argv` into options and positional arguments. `flags` lists the options
+; without a value. `valued` lists the options with a value.
+(defn parse-args (argv flags valued)
+  (let ((todo argv) (pos (list)) (opts (map)) (options-end false))
+    (while (> (len todo) 0)
+      (let ((a (first todo)) (kv (str/split-once a "=")))
+        (set! todo (rest todo))
+        (cond
+          (options-end (set! pos (push pos a)))
+          ((= a "--") (set! options-end true))
+          ((list/contains? flags a) (set! opts (assoc opts a true)))
+          ((list/contains? valued a)
+            (when (= (len todo) 0) (usage-error (str a " needs a value")))
+            (set! opts (assoc opts a (first todo)))
+            (set! todo (rest todo)))
+          ((and kv (list/contains? valued (first kv)))
+            (set! opts (assoc opts (first kv) (nth kv 1))))
+          ((and (str/starts-with? a "-") (!= a "-"))
+            (usage-error (str "unknown option " a)))
+          (else (set! pos (push pos a))))))
+    (map "pos" pos "opts" opts)))
+
+(defn need-args (parsed count names)
+  (when (!= (len (get parsed "pos")) count)
+    (usage-error (str "expected " names)))
+  (get parsed "pos"))
+
+(defn passphrase (opts)
+  (let ((pass
+          (cond
+            ((has? opts "--pass") (get opts "--pass"))
+            ((has? opts "--pass-env") (env/get (get opts "--pass-env") ""))
+            (else (usage-error "give --pass or --pass-env")))))
+    (when (= pass "") (usage-error "the passphrase is empty or not set"))
+    pass))
+
+; ---- Files ------------------------------------------------------------------
+
+(defn read-input (path)
+  (if (= path "-") (io/read-stdin-bytes) (fs/read-bytes path)))
+
+(defn check-output (path force)
+  (when (and (!= path "-") (fs/dir? path))
+    (error (str "the output '" path "' is a directory")))
+  (when (and (!= path "-") (not force) (or (fs/exists? path) (fs/symlink? path)))
+    (error (str "the output '" path "' exists, use --force to replace it"))))
+
+; Write secret bytes. The file has mode 0600 before it has content, and the last
+; rename is atomic. Thus no other user can read the data and no reader sees a part.
+(defn write-private (path bytes)
+  (when (fs/dir? path) (error (str "the output '" path "' is a directory")))
+  (let ((tmp (str path ".tmp-" (hex/encode-bytes (crypto/random-bytes 6)))))
+    (try
+      (do (fs/write tmp "")
+          (fs/chmod tmp 384)
+          (fs/write-bytes tmp bytes)
+          (fs/mv tmp path))
+      (catch e (do (try (fs/rm tmp) (catch _ nil)) (error e))))))
+
+; ---- Keys -------------------------------------------------------------------
+
+(defn fingerprint (public)
+  (str "SHA256:" (str/slice (hash/sha256-bytes public) 0 32)))
+
+(defn key-text (kind fields)
+  (str (json/encode (map/merge (map "format" key-format-id "version" 1 "type" kind) fields))
+       "\n"))
+
+; Read a key file and return the 32 bytes of `field`.
+(defn load-key (path kind field)
+  (let ((m (try (json/parse (fs/read path))
+             (catch e (error (str "cannot read the key file '" path "'")))))
+        (b (if (and (map? m)
+                    (= (get m "format" nil) key-format-id)
+                    (= (get m "type" nil) kind)
+                    (str? (get m field nil)))
+             (try (b64/decode-bytes (get m field)) (catch e (list)))
+             (list))))
+    (if (= (len b) 32) b (error (str "'" path "' is not an " kind " key file")))))
+
+(defn cmd-keygen (argv)
+  (let ((p (parse-args argv (list "--force") (list)))
+        (prefix (first (need-args p 1 "<out-prefix>")))
+        (force (get (get p "opts") "--force" false))
+        (pub-path (str prefix ".pub"))
+        (sec-path (str prefix ".sec")))
+    (check-output pub-path force)
+    (check-output sec-path force)
+    (let ((kp (crypto/ed25519-keypair))
+          (pub64 (b64/encode-bytes (get kp "public")))
+          (seed64 (b64/encode-bytes (get kp "seed"))))
+      (write-private sec-path
+        (str/to-bytes (key-text "ed25519-secret" (map "seed" seed64 "public" pub64))))
+      (fs/write-atomic pub-path (key-text "ed25519-public" (map "public" pub64)))
+      (result 0 (str "public key  " pub-path "\n"
+                     "secret key  " sec-path "\n"
+                     "fingerprint " (fingerprint (get kp "public")) "\n") ""))))
+
+; ---- Envelope ---------------------------------------------------------------
+
+; HKDF gives 40 bytes. The first 32 are the cipher key. The last 8 are a check
+; value in the header, which tells an incorrect passphrase from a changed file.
+(defn derive (pass salt)
+  (let ((okm (crypto/hkdf-sha256 (str/to-bytes pass) salt (str/to-bytes kdf-info) 40)))
+    (map "key" (list/take okm 32) "check" (b64/encode-bytes (list/drop okm 32)))))
+
+; The JSON text of the header is the AAD. The signature includes a constant text, the AAD, a
+; newline and the ciphertext.
+(defn header-aad (header) (str/to-bytes (json/encode header)))
+(defn signed-message (aad ct) (concat sig-domain aad (list 10) ct))
+
+; Encrypt `plain`. `seed` is the secret key of the signer, or nil.
+(defn seal-bytes (plain pass seed note created)
+  (let ((salt (crypto/random-bytes 16))
+        (nonce (crypto/random-bytes 12))
+        (dk (derive pass salt))
+        (signer (if seed (b64/encode-bytes (get (crypto/ed25519-keypair seed) "public")) nil))
+        (header (map "format" format-id "version" 1
+                     "cipher" cipher-id "kdf" kdf-id
+                     "salt" (b64/encode-bytes salt) "nonce" (b64/encode-bytes nonce)
+                     "check" (get dk "check") "created" created
+                     "size" (len plain) "note" note "signer" signer))
+        (aad (header-aad header))
+        (ct (crypto/aead-encrypt (get dk "key") nonce plain aad)))
+    (map "header" header
+         "ciphertext" (b64/encode-bytes ct)
+         "signature" (if seed
+                       (b64/encode-bytes (crypto/ed25519-sign seed (signed-message aad ct)))
+                       nil))))
+
+(defn bad-file (why) (error (str "not a valid sealed file: " why)))
+
+(defn field-bytes (m key size)
+  (let ((v (get m key nil))
+        (b (if (str? v) (try (b64/decode-bytes v) (catch e (list))) (list))))
+    (if (if size (= (len b) size) (>= (len b) 16))
+      b
+      (bad-file (str "the field '" key "' is missing or damaged")))))
+
+; Parse the JSON text and check the type and the length of each field.
+(defn parse-envelope (text)
+  (let ((doc (try (json/parse text) (catch e (bad-file "it is not JSON"))))
+        (header (if (map? doc) (get doc "header" nil) nil)))
+    (when (or (not (map? header)) (!= (get header "format" nil) format-id))
+      (bad-file "the header is missing"))
+    (when (or (!= (get header "version" nil) 1)
+              (!= (get header "cipher" nil) cipher-id)
+              (!= (get header "kdf" nil) kdf-id))
+      (bad-file "the version or the algorithm is not supported"))
+    (let ((signer (if (nil? (get header "signer" nil)) nil (field-bytes header "signer" 32)))
+          (signature (if (nil? (get doc "signature" nil)) nil (field-bytes doc "signature" 64))))
+      (map "header" header
+           "aad" (header-aad header)
+           "salt" (field-bytes header "salt" 16)
+           "nonce" (field-bytes header "nonce" 12)
+           "check" (b64/encode-bytes (field-bytes header "check" 8))
+           "ct" (field-bytes doc "ciphertext" nil)
+           "signer" signer
+           "signature" signature))))
+
+; Return "none", "valid", "invalid" or "missing".
+(defn signature-state (e)
+  (let ((signer (get e "signer")) (sig (get e "signature")))
+    (cond
+      ((and (nil? signer) (nil? sig)) "none")
+      ((nil? sig) "missing")
+      ((nil? signer) "invalid")
+      ((crypto/ed25519-verify? signer (signed-message (get e "aad") (get e "ct")) sig) "valid")
+      (else "invalid"))))
+
+; Check the signature, then the passphrase, then the AEAD tag. `trusted` is the
+; public key that must be the signer, or nil. Return the plaintext bytes.
+(defn open-envelope (e pass trusted)
+  (let ((state (signature-state e)))
+    (when (= state "missing") (auth-error "a person removed the signature"))
+    (when (= state "invalid") (auth-error "the signature is not valid"))
+    (when trusted
+      (when (= state "none") (auth-error "the file has no signature"))
+      (when (not (str/const-eq? (hex/encode-bytes trusted) (hex/encode-bytes (get e "signer"))))
+        (auth-error (str "the signer " (fingerprint (get e "signer")) " is not the key of --verify")))))
+  (let ((dk (derive pass (get e "salt"))))
+    (when (not (str/const-eq? (get dk "check") (get e "check")))
+      (auth-error "wrong passphrase"))
+    (try
+      (crypto/aead-decrypt (get dk "key") (get e "nonce") (get e "ct") (get e "aad"))
+      (catch err (auth-error "the header or the ciphertext changed")))))
+
+; ---- Commands ---------------------------------------------------------------
+
+(defn cmd-seal (argv)
+  (let ((p (parse-args argv (list "--force") (list "--pass" "--pass-env" "--sign" "--note")))
+        (files (need-args p 2 "<in-file> <out-file>"))
+        (opts (get p "opts"))
+        (out (nth files 1))
+        (pass (passphrase opts))
+        (note (get opts "--note" nil)))
+    (check-output out (get opts "--force" false))
+    (when (and note (not (utf8/valid? note))) (usage-error "--note is not valid UTF-8"))
+    (let ((seed (if (has? opts "--sign") (load-key (get opts "--sign") "ed25519-secret" "seed") nil))
+          (plain (read-input (first files)))
+          (doc (seal-bytes plain pass seed note (time/now-iso)))
+          (text (str (json/encode doc true) "\n")))
+      (if (= out "-") (print text) (fs/write-atomic out text))
+      (result 0 "" (str "sealed " (len plain) " bytes, "
+                        (if seed "signed" "not signed") "\n")))))
+
+(defn cmd-open (argv)
+  (let ((p (parse-args argv (list "--force") (list "--pass" "--pass-env" "--verify")))
+        (files (need-args p 2 "<in-file> <out-file>"))
+        (opts (get p "opts"))
+        (out (nth files 1))
+        (pass (passphrase opts)))
+    (check-output out (get opts "--force" false))
+    (let ((trusted (if (has? opts "--verify")
+                     (load-key (get opts "--verify") "ed25519-public" "public")
+                     nil))
+          (in (first files))
+          (e (parse-envelope (if (= in "-") (io/read-stdin) (fs/read in))))
+          (plain (open-envelope e pass trusted)))
+      (if (= out "-") (io/write-stdout-bytes plain) (write-private out plain))
+      (result 0 "" (str "opened " (len plain) " bytes, "
+                        (cond
+                          (trusted (str "signed by the trusted key " (fingerprint trusted)))
+                          ((get e "signer")
+                            (str "signed by " (fingerprint (get e "signer"))
+                                 ", use --verify to check who this is"))
+                          (else "not signed"))
+                        "\n")))))
+
+(defn envelope-info (e)
+  (let ((h (get e "header")))
+    (map "format" format-id "version" 1
+         "cipher" cipher-id "kdf" kdf-id
+         "created" (get h "created" nil)
+         "salt" (hex/encode-bytes (get e "salt"))
+         "nonce" (hex/encode-bytes (get e "nonce"))
+         "plaintext_bytes" (- (len (get e "ct")) 16)
+         "ciphertext_bytes" (len (get e "ct"))
+         "note" (get h "note" nil)
+         "signer" (if (get e "signer") (fingerprint (get e "signer")) nil)
+         "signature" (signature-state e))))
+
+(defn cmd-inspect (argv)
+  (let ((p (parse-args argv (list "--json") (list)))
+        (path (first (need-args p 1 "<sealed-file>")))
+        (info (envelope-info (parse-envelope (if (= path "-") (io/read-stdin) (fs/read path)))))
+        (code (if (list/contains? (list "none" "valid") (get info "signature")) 0 3)))
+    (result code
+      (if (get (get p "opts") "--json" false)
+        (str (json/encode info true) "\n")
+        (str/join
+          (list/map
+            (fn (kv) (str (str/pad-right (first kv) 18)
+                          (if (nil? (nth kv 1)) "-" (to-str (nth kv 1))) "\n"))
+            (entries info))
+          ""))
+      (if (= code 0) "" (str tool-name ": the signature is " (get info "signature") "\n")))))
+
+(defn run-command (argv)
+  (let ((cmd (first argv)) (args (rest argv)))
+    (cond
+      ((nil? cmd) (result 2 "" usage-text))
+      ((or (= cmd "--help") (= cmd "-h") (= cmd "help")) (result 0 usage-text ""))
+      ((= cmd "keygen") (cmd-keygen args))
+      ((= cmd "seal") (cmd-seal args))
+      ((= cmd "open") (cmd-open args))
+      ((= cmd "inspect") (cmd-inspect args))
+      (else (usage-error (str "unknown command '" cmd "'"))))))
+
+; Run one command line. Return {code, out, err} and do not cause an error.
+(defn cli (argv) (try (run-command argv) (catch e (error-result e))))
+
+; ---- Self test --------------------------------------------------------------
+
+(def check-count 0)
+
+(defn check (label got want)
+  (set! check-count (+ check-count 1))
+  (when (!= got want)
+    (error (str "check '" label "' got " (repr got) " and expected " (repr want)))))
+
+; Check the exit code of a command line and a part of its output text.
+(defn check-cli (label argv code part)
+  (let ((r (cli argv)) (text (str (get r "out") (get r "err"))))
+    (check (str label ", exit code of " (json/encode text)) (get r "code") code)
+    (check (str label ", text") (if (str/contains? text part) part text) part)
+    r))
+
+; Call `body` with a new directory. Remove the directory after a success, an error
+; and a signal. The directory comes after the signal handlers and in the `try`, so no
+; failure can leave it.
+(defn with-temp-dir (body)
+  (let ((dir nil)
+        (signals (list "INT" "TERM" "HUP"))
+        (failure (try (do (list/map (fn (s) (sys/trap s (fn (sig) (error (str "stopped by SIG" sig)))))
+                                    signals)
+                          (set! dir (fs/mktemp "shimu_seal_file_" true))
+                          (body dir)
+                          nil)
+                   (catch e e))))
+    (when dir (fs/rm dir))
+    (try (list/map (fn (s) (sys/trap s "default")) signals) (catch e nil))
+    (when failure (error failure))))
+
+; Return the error of `thunk` without its class.
+(defn failure (thunk)
+  (try (do (thunk) "no error") (catch e (str/strip-prefix e "auth|"))))
+
+(defn flip-last (bytes) (push (list/init bytes) (bit/xor (list/last bytes) 1)))
+
+; Known answers from RFC 5869 (test 1), RFC 8439 (section 2.8.2) and RFC 8032 (test 2).
+(defn test-vectors ()
+  (check "HKDF-SHA256 of RFC 5869"
+    (hex/encode-bytes (crypto/hkdf-sha256 (list/repeat 22 11) (range 0 13) (range 240 250) 42))
+    "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865")
+  (check "AEAD tag of RFC 8439"
+    (hex/encode-bytes
+      (list/take-last
+        (crypto/aead-encrypt (range 128 160)
+          (hex/decode-bytes "070000004041424344454647")
+          (str/to-bytes (str "Ladies and Gentlemen of the class of '99: If I could offer you "
+                             "only one tip for the future, sunscreen would be it."))
+          (hex/decode-bytes "50515253c0c1c2c3c4c5c6c7"))
+        16))
+    "1ae10b594f09e26a7e902ecbd0600691")
+  (let ((seed (hex/decode-bytes "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb")))
+    (check "Ed25519 public key of RFC 8032"
+      (hex/encode-bytes (get (crypto/ed25519-keypair seed) "public"))
+      "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")
+    (check "Ed25519 signature of RFC 8032"
+      (hex/encode-bytes (crypto/ed25519-sign seed (list 114)))
+      (str "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da"
+           "085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"))))
+
+; A different program made this sealed file from the description of the format, with the
+; secret key of RFC 8032 (test 2). Thus a change of the format causes a failure here.
+(def golden-text
+  (str "{\"header\":{\"format\":\"shimu-seal\",\"version\":1,\"cipher\":\"chacha20-poly1305\",\"k"
+       "df\":\"hkdf-sha256\",\"salt\":\"AAECAwQFBgcICQoLDA0ODw==\",\"nonce\":\"ZGVmZ2hpamtsbW5"
+       "v\",\"check\":\"o37OVBxMHFI=\",\"created\":\"2026-12-11T00:00:00Z\",\"size\":11,\"note\":"
+       "null,\"signer\":\"PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw=\"},\"ciphertext\":\""
+       "9aWWoHELPh4MSXvXtMBuNBGI0dbP74yKhBMu\",\"signature\":\"MzCHXGWYumU77fKxf6WXWn58x"
+       "VRwDMqeQuyVk4RG3D6KSMaRH3mTBWifNyvVvB7ghWDT4mbB+vWVEIIzPS9kBQ==\"}"))
+
+(defn test-golden (dir)
+  (let ((sealed (str dir "/golden.seal")) (out (str dir "/golden")))
+    (fs/write sealed golden-text)
+    (check-cli "file of a different program" (list "open" "--pass" "golden pass" sealed out) 0
+      "opened 11 bytes, signed by SHA256:")
+    (check "content of the file" (hex/encode-bytes (fs/read-bytes out)) "696e7465726f702000ff0a")))
+
+(defn test-keys (dir)
+  (check-cli "keygen" (list "keygen" (str dir "/alice")) 0 "SHA256:")
+  (check "the secret key has mode 0600" (get (fs/stat (str dir "/alice.sec")) "mode") 384)
+  (check-cli "keygen does not replace a key" (list "keygen" (str dir "/alice")) 1 "use --force")
+  (fs/write (str dir "/bob.pub") "old")
+  (check-cli "keygen does not replace a public key" (list "keygen" (str dir "/bob")) 1 "bob.pub' exists")
+  (check "keygen writes both files or none" (fs/exists? (str dir "/bob.sec")) false))
+
+(defn test-plain-envelope (dir in plain)
+  (let ((sealed (str dir "/plain.seal")) (out (str dir "/out")) (no (str dir "/no")))
+    (check-cli "seal" (list "seal" "--pass" "correct horse" "--note" "café" in sealed)
+      0 "not signed")
+    (check-cli "open" (list "open" "--pass=correct horse" sealed out) 0 "opened 14 bytes")
+    (check "the round trip keeps each byte" (fs/read-bytes out) plain)
+    (check "the plaintext has mode 0600" (get (fs/stat out) "mode") 384)
+    (check-cli "open does not replace a file" (list "open" "--pass" "correct horse" sealed out)
+      1 "use --force")
+    (check-cli "wrong passphrase" (list "open" "--pass" "wrong horse" sealed no) 3 "wrong passphrase")
+    (let ((text (fs/read sealed)) (e (parse-envelope text)))
+      (check "changed ciphertext"
+        (failure (fn () (open-envelope (assoc e "ct" (flip-last (get e "ct"))) "correct horse" nil)))
+        "the header or the ciphertext changed")
+      (check "--verify needs a signature"
+        (failure (fn () (open-envelope e "correct horse" (range 0 32)))) "the file has no signature")
+      (fs/write sealed (str/replace text "café" "cafe")))
+    (check-cli "changed note in the header, which is the AAD"
+      (list "open" "--pass" "correct horse" sealed no) 3 "header or the ciphertext changed")
+    (check "a failed open writes no file" (fs/exists? no) false)
+    (fs/write sealed "{\"header\":{}}")
+    (check-cli "damaged file" (list "inspect" sealed) 1 "not a valid sealed file")))
+
+(defn test-signed-envelope (dir in plain)
+  (let ((sealed (str dir "/signed.seal")) (out (str dir "/out2")))
+    (check-cli "seal and sign" (list "seal" "--pass" "pw" "--sign" (str dir "/alice.sec") in sealed)
+      0 "signed")
+    (check-cli "open with the key of the signer"
+      (list "open" "--pass" "pw" "--verify" (str dir "/alice.pub") sealed out) 0 "trusted key")
+    (check "the signed round trip keeps each byte" (fs/read-bytes out) plain)
+    (let ((info (json/parse (get (check-cli "inspect" (list "inspect" "--json" sealed) 0 "valid") "out"))))
+      (check "inspect shows the size" (get info "plaintext_bytes") (len plain))
+      (check "inspect shows the signer" (str/starts-with? (get info "signer") "SHA256:") true))
+    (let ((text (fs/read sealed)) (e (parse-envelope text))
+          (forged (assoc e "signature" (flip-last (get e "signature")))))
+      (check "open with a different key"
+        (str/ends-with? (failure (fn () (open-envelope e "pw" (range 0 32)))) "is not the key of --verify") true)
+      (check "forged signature" (failure (fn () (open-envelope forged "pw" nil))) "the signature is not valid")
+      (check "the signature covers the ciphertext"
+        (signature-state (assoc e "ct" (flip-last (get e "ct")))) "invalid")
+      (check "removed signature"
+        (failure (fn () (open-envelope (assoc e "signature" nil) "pw" nil))) "a person removed the signature")
+      (fs/write sealed (json/encode (assoc (json/parse text) "signature" nil))))
+    (check-cli "inspect without the signature" (list "inspect" sealed) 3 "missing")))
+
+(defn self-test ()
+  (with-temp-dir
+    (fn (dir)
+      (let ((plain (list 0 1 2 10 13 127 128 192 255 0 34 92 39 10)) (in (str dir "/in")))
+        (fs/write-bytes in plain)
+        (test-vectors)
+        (test-golden dir)
+        (test-keys dir)
+        (test-plain-envelope dir in plain)
+        (test-signed-envelope dir in plain)
+        (check-cli "help" (list "--help") 0 "Exit codes:")
+        (check-cli "no passphrase" (list "seal" "a" "b") 2 "--pass")
+        (check-cli "unknown option" (list "seal" "--bad" "a" "b") 2 "unknown option --bad")
+        (check-cli "unknown command" (list "melt") 2 "unknown command")
+        (check-cli "no input file" (list "open" "--pass" "x" (str dir "/none") (str dir "/no")) 1 "cannot read"))))
+  (println (str "PASS: " tool-name " (" check-count " checks)")))
+
+; ---- Main -------------------------------------------------------------------
+
+(if (= (sys/args) (list "--self-test"))
+  (try (self-test)
+    (catch e (do (eprintln (str "FAIL: " tool-name ": " e)) (sys/exit 1))))
+  (let ((r (cli (sys/args))))
+    (when (!= (get r "out") "") (print (get r "out")))
+    (when (!= (get r "err") "") (eprintln (str/strip-suffix (get r "err") "\n")))
+    (sys/exit (get r "code"))))

@@ -1,0 +1,37 @@
+#!/usr/bin/env shimu
+; Showcase: Axis 2 Parallel Job Fan-Out & Interactive Streaming Worker
+; Demonstrates:
+; 1. proc/parallel: run N shell tasks concurrently with bounded max_jobs & per-job env/stdin
+; 2. proc/spawn + proc/write + proc/read-line + proc/close-stdin + proc/wait:
+;    drive an interactive line-oriented child process (stdin -> stdout streaming)
+
+(def jobs
+  (list
+    (map "argv" (list "sh" "-c" "echo job1:$TAG") "env" (map "TAG" "alpha"))
+    (map "argv" (list "sh" "-c" "cat") "stdin" "piped-beta\n")
+    (map "argv" (list "sh" "-c" "echo err3 >&2; echo ok3"))
+    (map "argv" (list "sh" "-c" "exit 7"))))
+
+(def batch (proc/parallel jobs (map "max_jobs" 4)))
+
+; Interactive streaming worker: transforms each input line on the fly
+(def h (proc/spawn (list "sh" "-c" "while IFS= read -r l; do printf 'GOT:%s\\n' \"$l\"; done")))
+(proc/write h "first\nsecond\n")
+(def l1 (proc/read-line h 3000))
+(def l2 (proc/read-line h 3000))
+(proc/close-stdin h)
+(def l3 (proc/read-line h 3000))
+(def w (proc/wait h 3000))
+
+(def summary
+  (map
+    "batch_codes" (list/map (fn (r) (get r "code")) batch)
+    "batch_outs"  (list/map (fn (r) (str/trim (get r "out"))) batch)
+    "batch_err2"  (str/trim (get (nth batch 2) "err"))
+    "stream_lines" (list l1 l2 l3)
+    "stream_exit" (get w "code")))
+
+(println (str "Parallel batch codes: " (json/encode (get summary "batch_codes"))))
+(println (str "Parallel batch outs:  " (json/encode (get summary "batch_outs"))))
+(println (str "Streaming worker:     " (json/encode (get summary "stream_lines")) " (exit " (get summary "stream_exit") ")"))
+summary

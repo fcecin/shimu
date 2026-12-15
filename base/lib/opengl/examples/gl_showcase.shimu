@@ -1,0 +1,503 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lib/opengl/examples/gl_showcase.shimu — Silicon Graphics OpenGL 1.1 Showcase
+;
+; Interactive 3-scene SGI Red Book demonstration running on base/lib/opengl with
+; automatic zero-header Vulkan 1.0 hardware GPU acceleration (Intel Arc / AMD /
+; NVIDIA / MoltenVK) + instant live C99 CPU software fallback!
+;
+;   Scene 1: Gleaming Lit Utah Teapot + orbiting Torus & Sphere over a
+;            perspective-correct checkered floor with Blinn-Phong + linear fog
+;   Scene 2: Textured Cube + Lit Geometry Lab (Ruby Torus + Porcelain Teapot)
+;   Scene 3: glOrtho 2D Rotated/Scaled/Tinted Alpha-Cutout Sprite Showcase
+;
+; Controls:
+;   Drag mouse      Orbit camera (Scenes 1-2) / steer starfighter (Scene 3)
+;   1 / 2 / 3 / Spc Switch scene
+;   G               Toggle live Hardware Vulkan GPU <-> C99 Software CPU!
+;   W / L / F / P   Toggle Wireframe / Lighting / Fog / Pause
+;   Esc / Q / [X]   Quit
+;
+; Usage:
+;   ./shimu base/lib/opengl/examples/gl_showcase.shimu [--scene 0|1|2] [--wireframe]
+;           [--width 640] [--height 480] [--scale 1..4] [--gpu auto|vk|sw|<name>]
+;           [--backend auto|wayland|x11|cocoa|win32|web|tty|headless]
+;           [--frames N] [--dump-bmp out.bmp]
+; ============================================================================
+
+(def _SC_GL_PATH
+  (let ((sp (sys/script-path))
+        (sd (if (and (str? sp) (> (str/len sp) 0))
+              (path/dirname (try (fs/realpath sp) (catch _ sp)))
+              (let ((d (sys/script-dir))) (if (str? d) d ""))))
+        (from-sd (if (> (str/len sd) 0) (path/norm (path/join sd ".." "gl.shimu")) ""))
+        (dh (try SHIMU_HOME (catch _ (env/get "SHIMU_HOME" ""))))
+        (h  (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (cond
+      ((and (> (str/len from-sd) 0) (fs/file? from-sd)) from-sd)
+      ((and (> (str/len dh) 0) (fs/file? (path/join dh "base" "lib" "opengl" "gl.shimu")))
+       (path/join dh "base" "lib" "opengl" "gl.shimu"))
+      ((fs/file? "base/lib/opengl/gl.shimu") "base/lib/opengl/gl.shimu")
+      ((fs/file? "../gl.shimu") "../gl.shimu")
+      ((fs/file? "gl.shimu") "gl.shimu")
+      ((and (> (str/len h) 0) (fs/file? (path/join h "shimu" "base" "lib" "opengl" "gl.shimu")))
+       (path/join h "shimu" "base" "lib" "opengl" "gl.shimu"))
+      (else (error "gl_showcase: base/lib/opengl/gl.shimu not found")))))
+(load _SC_GL_PATH)
+
+; ---- Pixel-Art RGBA Sprite Compiler (ASCII rows + palette -> RGBA hex) ----
+(defn sgi-compile-sprite (rows pal)
+  (let ((out (list)) (ri 0) (rn (len rows)))
+    (while (< ri rn)
+      (let ((r (nth rows ri)) (i 0) (n (str/len (nth rows ri))))
+        (while (< i n)
+          (let ((ch (str/slice r i (+ i 1))))
+            (set! out (push out (if (has? pal ch) (get pal ch) "00000000"))))
+          (set! i (+ i 1))))
+      (set! ri (+ ri 1)))
+    (str/join out "")))
+
+; 16x16 Geometric SGI Tile Texture (for textured 3D cube)
+(def TEX_CUBE_HEX
+  (sgi-compile-sprite
+    (list
+      "BBBBBBBBBBBBBBBB"
+      "BWWWWWWWWWWWWWWB"
+      "BWCCCCCCCCCCCCWB"
+      "BWC..........CWB"
+      "BWC..GGGGGG..CWB"
+      "BWC..G....G..CWB"
+      "BWC..G.YY.G..CWB"
+      "BWC..G.YY.G..CWB"
+      "BWC..G.YY.G..CWB"
+      "BWC..G.YY.G..CWB"
+      "BWC..G....G..CWB"
+      "BWC..GGGGGG..CWB"
+      "BWC..........CWB"
+      "BWCCCCCCCCCCCCWB"
+      "BWWWWWWWWWWWWWWB"
+      "BBBBBBBBBBBBBBBB")
+    (map "B" "142038ff" "W" "e8f4ffff" "C" "32b8e8ff"
+         "." "1d3557ff" "G" "f4a261ff" "Y" "ffea70ff")))
+
+; 16x16 Starfighter Alpha-Cutout Sprite (transparent background!)
+(def SPR_SHIP_HEX
+  (sgi-compile-sprite
+    (list
+      ".......WW......."
+      "......WWWW......"
+      "......WCCW......"
+      ".....WWCCWW....."
+      ".....WBBBBW....."
+      "....WWBBBBWW...."
+      "...WWBBBBBBWW..."
+      "..WWRBWWWWBRWW.."
+      ".WWRRBWCCWBRRWW."
+      "WWRRBBWCCWBBRRWW"
+      "WWRRBBBBBBBBRRWW"
+      "WW..WBBBBBBW..WW"
+      "....WW.OO.WW...."
+      ".....W.YY.W....."
+      ".......YY......."
+      ".......OO.......")
+    (map "." "00000000" "W" "f0f6ffff" "C" "58e8ffff"
+         "B" "3a78c8ff" "R" "e84855ff" "O" "ff8c28ff" "Y" "fff066ff")))
+
+; 16x16 Faceted Crystal Gem Alpha-Cutout Sprite
+(def SPR_GEM_HEX
+  (sgi-compile-sprite
+    (list
+      ".......WW......."
+      "......WCCW......"
+      ".....WCCCCW....."
+      "....WCCWWCCW...."
+      "...WCCWWWWCCW..."
+      "..WCCWWCCWWCCW.."
+      ".WCCWWCCCCWWCCW."
+      "WCCWWCCCCCCWWCCW"
+      "WBBWWCCCCCCWWBBW"
+      ".WBBWWCCCCWWBBW."
+      "..WBBWWCCWWBBW.."
+      "...WBBWWWWBBW..."
+      "....WBBWWBBW...."
+      ".....WBBBBW....."
+      "......WBBW......"
+      ".......WW.......")
+    (map "." "00000000" "W" "ffffffff" "C" "70ffd8ff" "B" "1c9e88ff")))
+
+; 16x16 Ringed Target / Beacon Sprite
+(def SPR_ORB_HEX
+  (sgi-compile-sprite
+    (list
+      ".....OOOOOO....."
+      "...OOYYYYYYOO..."
+      "..OYY......YYO.."
+      ".OY...WWWW...YO."
+      ".OY..WYYYYW..YO."
+      "OY..WYYWWYYW..YO"
+      "OY..WYWWWWYW..YO"
+      "OY..WYWWWWYW..YO"
+      "OY..WYYWWYYW..YO"
+      ".OY..WYYYYW..YO."
+      ".OY...WWWW...YO."
+      "..OYY......YYO.."
+      "...OOYYYYYYOO..."
+      ".....OOOOOO....."
+      "................"
+      "................")
+    (map "." "00000000" "O" "ff5e3aff" "Y" "ffd046ff" "W" "ffffffff")))
+
+; ---- Parse CLI Options ----
+(def SC_SCENE     0)
+(def SC_WIRE      false)
+(def SC_LIGHT     true)
+(def SC_FOG       true)
+(def SC_PAUSED    false)
+(def SC_BACKEND   "auto")
+(def SC_GPU       "auto")
+(def SC_W         640)
+(def SC_H         480)
+(def SC_SCALE     1)
+(def SC_FRAMES    0)
+(def SC_DUMP_BMP  nil)
+(def SC_CHROME    nil)
+
+(def SC_BMP_WRITTEN false)
+
+(defn sc-need-val (argv i flag)
+  (when (>= (+ i 1) (len argv))
+    (error (str "gl_showcase: missing value for " flag)))
+  (nth argv (+ i 1)))
+
+(let ((argv (sys/args)) (i 0))
+  (while (< i (len argv))
+    (let ((a (nth argv i)))
+      (cond
+        ((= a "--scene")
+         (let ((sv (try (to-int (sc-need-val argv i a)) (catch _ nil))))
+           (when (or (nil? sv) (< sv 0) (> sv 2))
+             (eprintln (str "gl_showcase: --scene must be 0, 1, or 2 (got " (nth argv (+ i 1)) ")"))
+             (sys/exit 2))
+           (set! SC_SCENE sv))
+         (set! i (+ i 2)))
+        ((= a "--wireframe") (set! SC_WIRE true) (set! i (+ i 1)))
+        ((= a "--backend")   (set! SC_BACKEND (sc-need-val argv i a)) (set! i (+ i 2)))
+        ((= a "--gpu")       (set! SC_GPU (sc-need-val argv i a)) (set! i (+ i 2)))
+        ((= a "--width")     (set! SC_W (min 1280 (max 16 (to-int (sc-need-val argv i a))))) (set! i (+ i 2)))
+        ((= a "--height")    (set! SC_H (min 960 (max 16 (to-int (sc-need-val argv i a))))) (set! i (+ i 2)))
+        ((= a "--scale")     (set! SC_SCALE (min 8 (max 1 (to-int (sc-need-val argv i a))))) (set! i (+ i 2)))
+        ((= a "--frames")    (set! SC_FRAMES (to-int (sc-need-val argv i a))) (set! i (+ i 2)))
+        ((= a "--chrome")    (set! SC_CHROME true) (set! i (+ i 1)))
+        ((= a "--no-chrome") (set! SC_CHROME false) (set! i (+ i 1)))
+        ((= a "--dump-bmp")  (set! SC_DUMP_BMP (sc-need-val argv i a)) (set! i (+ i 2)))
+        (else (set! i (+ i 1)))))))
+
+(if (= SC_BACKEND "tty") (do (set! SC_W 160) (set! SC_H 100) (set! SC_SCALE 1)) nil)
+
+; ---- Interactive Camera & Animation State ----
+(def SC_ANGLE   -14)
+(def SC_YAW2    24)    ; user camera yaw in half-degrees (zero truncation on 1px drags!)
+(def SC_PITCH2  40)    ; user camera pitch in half-degrees (10..156 -> 5..78 deg)
+(def SC_DRAG    false)
+(def SC_LX      0)
+(def SC_LY      0)
+(def SC_SHIP_X  160)
+(def SC_SHIP_Y  120)
+
+; ---- Floor Helper (Perspective-Correct Textured Checkerboard Plane) ----
+(defn draw-checker-floor (y-str tex-id)
+  (gl/enable GL_TEXTURE_2D)
+  (gl/bind-texture tex-id)
+  (gl/disable GL_CULL_FACE)
+  (gl/color3f "0.92" "0.94" "0.98")
+  (gl/normal3f 0 1 0)
+  (gl/begin GL_QUADS)
+  (gl/texcoord2f 0 0) (gl/vertex3f -6 y-str -6)
+  (gl/texcoord2f 0 6) (gl/vertex3f -6 y-str  6)
+  (gl/texcoord2f 6 6) (gl/vertex3f  6 y-str  6)
+  (gl/texcoord2f 6 0) (gl/vertex3f  6 y-str -6)
+  (gl/end)
+  (gl/disable GL_TEXTURE_2D)
+  (gl/enable GL_CULL_FACE))
+
+; ---- Scene 0: Classic Silicon Graphics Utah Teapot ----
+(defn render-scene-teapot ()
+  (gl/clear-color "0.06" "0.09" "0.16")
+  (gl/clear (+ GL_COLOR_BUFFER_BIT GL_DEPTH_BUFFER_BIT))
+  (gl/enable GL_DEPTH_TEST)
+  (gl/enable GL_CULL_FACE)
+  (if SC_LIGHT (gl/enable GL_LIGHTING) (gl/disable GL_LIGHTING))
+  (if SC_FOG   (gl/enable GL_FOG)      (gl/disable GL_FOG))
+  (if SC_WIRE  (gl/enable GL_WIREFRAME) (gl/disable GL_WIREFRAME))
+  (gl/disable GL_BLEND)
+
+  (gl/fog "0.06" "0.09" "0.16" "4.5" "13.0")
+  (gl/light0 "0.55" "0.78" "0.52" "0.24" "0.76" "0.62")
+
+  (gl/matrix-mode GL_PROJECTION)
+  (gl/load-identity)
+  (glu/perspective 46 (gl/f1000 (/ (* SC_W 1000) SC_H)) "0.2" "30.0")
+
+  (gl/matrix-mode GL_MODELVIEW)
+  (gl/load-identity)
+  (let ((cp (gl/cos-m (/ SC_PITCH2 2)))
+        (sp (gl/sin-m (/ SC_PITCH2 2)))
+        (cy (gl/cos-m (/ SC_YAW2 2)))
+        (sy (gl/sin-m (/ SC_YAW2 2))))
+    (let ((ex (/ (* 4100 (/ (* cp sy) 1000)) 1000))
+          (ey (+ 200 (/ (* 4100 sp) 1000)))
+          (ez (/ (* 4100 (/ (* cp cy) 1000)) 1000)))
+      (glu/look-at (gl/f1000 ex) (gl/f1000 ey) (gl/f1000 ez)
+                   0 "0.12" 0  0 1 0)))
+
+  (draw-checker-floor "-0.62" 0)
+
+  ; Hero Silicon Graphics / Martin Newell Utah Teapot
+  (gl/push-matrix)
+  (gl/rotatef SC_ANGLE 0 1 0)
+  (gl/color3f "0.92" "0.58" "0.24")
+  (glut/solid-teapot "1.12")
+  (gl/pop-matrix)
+
+  ; Orbiting Cobalt-Cyan Torus
+  (gl/push-matrix)
+  (gl/rotatef (* SC_ANGLE 2) 0 1 0)
+  (gl/translatef "1.95" "0.22" 0)
+  (gl/rotatef (* SC_ANGLE 3) 1 0 1)
+  (gl/color3f "0.24" "0.78" "0.96")
+  (glut/solid-torus "0.13" "0.34" 14 24)
+  (gl/pop-matrix)
+
+  ; Counter-orbiting Emerald Sphere
+  (gl/push-matrix)
+  (gl/rotatef (- 180 (* SC_ANGLE 2)) 0 1 0)
+  (gl/translatef "1.82" "0.48" 0)
+  (gl/color3f "0.32" "0.90" "0.54")
+  (glut/solid-sphere "0.27" 20 14)
+  (gl/pop-matrix))
+
+; ---- Scene 1: Perspective-Correct Textured Cube + Geometry Lab ----
+(defn render-scene-lab ()
+  (gl/clear-color "0.08" "0.07" "0.14")
+  (gl/clear (+ GL_COLOR_BUFFER_BIT GL_DEPTH_BUFFER_BIT))
+  (gl/enable GL_DEPTH_TEST)
+  (gl/enable GL_CULL_FACE)
+  (if SC_LIGHT (gl/enable GL_LIGHTING) (gl/disable GL_LIGHTING))
+  (if SC_FOG   (gl/enable GL_FOG)      (gl/disable GL_FOG))
+  (if SC_WIRE  (gl/enable GL_WIREFRAME) (gl/disable GL_WIREFRAME))
+  (gl/disable GL_BLEND)
+
+  (gl/fog "0.08" "0.07" "0.14" "5.0" "14.0")
+  (gl/light0 "0.50" "0.75" "0.60" "0.28" "0.72" "0.55")
+
+  (gl/matrix-mode GL_PROJECTION)
+  (gl/load-identity)
+  (glu/perspective 48 (gl/f1000 (/ (* SC_W 1000) SC_H)) "0.2" "30.0")
+
+  (gl/matrix-mode GL_MODELVIEW)
+  (gl/load-identity)
+  (let ((cp (gl/cos-m (/ SC_PITCH2 2)))
+        (sp (gl/sin-m (/ SC_PITCH2 2)))
+        (cy (gl/cos-m (/ SC_YAW2 2)))
+        (sy (gl/sin-m (/ SC_YAW2 2))))
+    (let ((ex (/ (* 4500 (/ (* cp sy) 1000)) 1000))
+          (ey (+ 300 (/ (* 4500 sp) 1000)))
+          (ez (/ (* 4500 (/ (* cp cy) 1000)) 1000)))
+      (glu/look-at (gl/f1000 ex) (gl/f1000 ey) (gl/f1000 ez)
+                   0 "0.10" 0  0 1 0)))
+
+  (draw-checker-floor "-0.90" 4)
+
+  ; Central Perspective-Correct Textured Cube
+  (gl/enable GL_TEXTURE_2D)
+  (gl/bind-texture 1)
+  (gl/push-matrix)
+  (gl/translatef 0 "0.28" 0)
+  (gl/rotatef SC_ANGLE 0 1 0)
+  (gl/rotatef (/ (* SC_ANGLE 2) 3) 1 0 0)
+  (gl/color3f 1 1 1)
+  (glut/solid-cube "1.28")
+  (gl/pop-matrix)
+  (gl/disable GL_TEXTURE_2D)
+
+  ; Left: Ruby Torus
+  (gl/push-matrix)
+  (gl/translatef "-1.75" "0.22" "0.25")
+  (gl/rotatef (* SC_ANGLE 2) 1 1 0)
+  (gl/color3f "0.94" "0.28" "0.42")
+  (glut/solid-torus "0.17" "0.45" 14 24)
+  (gl/pop-matrix)
+
+  ; Right: Porcelain Mini Teapot
+  (gl/push-matrix)
+  (gl/translatef "1.75" "0.05" "0.25")
+  (gl/rotatef (- 0 SC_ANGLE) 0 1 0)
+  (gl/color3f "0.78" "0.86" "0.98")
+  (glut/solid-teapot "0.68")
+  (gl/pop-matrix))
+
+; ---- Scene 2: glOrtho 2D Rotated/Scaled/Tinted Alpha-Cutout Sprites ----
+(defn render-scene-sprites ()
+  (gl/clear-color "0.03" "0.04" "0.09")
+  (gl/clear (+ GL_COLOR_BUFFER_BIT GL_DEPTH_BUFFER_BIT))
+  (gl/disable GL_DEPTH_TEST)
+  (gl/disable GL_CULL_FACE)
+  (gl/disable GL_LIGHTING)
+  (gl/disable GL_FOG)
+  (if SC_WIRE (gl/enable GL_WIREFRAME) (gl/disable GL_WIREFRAME))
+  (gl/enable GL_BLEND)
+
+  (gl/matrix-mode GL_PROJECTION)
+  (gl/load-identity)
+  ; Logical 320x240 2D coordinate system scaled crisply to any framebuffer size!
+  (glu/ortho-2d 0 320 240 0)
+
+  (gl/matrix-mode GL_MODELVIEW)
+  (gl/load-identity)
+
+  (gl/disable GL_TEXTURE_2D)
+  (gl/begin GL_POINTS)
+  (let ((i 0))
+    (while (< i 56)
+      (let ((sx (% (+ (* i 73) (* SC_ANGLE (if (= (% i 2) 0) 2 1))) 320))
+            (sy (% (* i 47) 216)))
+        (if (= (% i 2) 0)
+          (gl/color3f "0.90" "0.95" "1.00")
+          (gl/color3f "0.42" "0.52" "0.75"))
+        (gl/vertex2f sx (+ sy 12)))
+      (set! i (+ i 1))))
+  (gl/end)
+
+  (gl/color3f "0.18" "0.46" "0.72")
+  (gl/begin GL_LINE_LOOP)
+  (gl/vertex2f 10 10) (gl/vertex2f 310 10)
+  (gl/vertex2f 310 220) (gl/vertex2f 10 220)
+  (gl/end)
+
+  (gl/enable GL_TEXTURE_2D)
+  (let ((k 0))
+    (while (< k 6)
+      (let ((a (+ (* k 60) (* SC_ANGLE 2))))
+        (let ((gx (+ 160 (/ (* 82 (gl/cos-m a)) 1000)))
+              (gy (+ 114 (/ (* 58 (gl/sin-m a)) 1000)))
+              (sz (+ 20 (/ (* 6 (gl/sin-m (+ (* SC_ANGLE 4) (* k 60)))) 1000))))
+          (gl/draw-sprite 3 gx gy sz sz (* SC_ANGLE 3)
+                          (if (= (% k 3) 0) "1.0" "0.55")
+                          (if (= (% k 3) 1) "1.0" "0.88")
+                          (if (= (% k 3) 2) "1.0" "0.95"))))
+      (set! k (+ k 1))))
+
+  (let ((bx1 (+ 64 (/ (* 18 (gl/sin-m (* SC_ANGLE 3))) 1000)))
+        (bx2 (- 256 (/ (* 18 (gl/sin-m (* SC_ANGLE 3))) 1000))))
+    (gl/draw-sprite 5 bx1 52 24 24 (- 0 (* SC_ANGLE 2)) 1 1 1)
+    (gl/draw-sprite 5 bx2 178 24 24 (* SC_ANGLE 2) 1 "0.85" "0.95"))
+
+  (gl/draw-sprite 2 SC_SHIP_X SC_SHIP_Y 38 38 SC_ANGLE 1 1 1)
+  (gl/disable GL_TEXTURE_2D))
+
+; ---- Initialize GLUT Window & Upload Textures ----
+(let ((opts (map "title"   "Silicon Graphics OpenGL 1.1"
+                 "backend" SC_BACKEND
+                 "gpu"     SC_GPU
+                 "scale"   SC_SCALE
+                 "frames"  SC_FRAMES
+                 "fps"     60)))
+  (if (not (nil? SC_CHROME)) (set! opts (assoc opts "chrome" SC_CHROME)) nil)
+  (glut/init SC_W SC_H opts))
+
+(gl/tex-checker 0 64  208 218 232   48 64 96)
+(gl/tex-rgba    1 16 16 TEX_CUBE_HEX)
+(gl/tex-rgba    2 16 16 SPR_SHIP_HEX)
+(gl/tex-rgba    3 16 16 SPR_GEM_HEX)
+(gl/tex-checker 4 64  182 152 128   56 44 62)
+(gl/tex-rgba    5 16 16 SPR_ORB_HEX)
+
+; ---- Callbacks ----
+(glut/idle-func
+  (fn (dt)
+    (if (not SC_PAUSED)
+      (set! SC_ANGLE (% (+ SC_ANGLE 2) 360))
+      nil)))
+
+(glut/display-func
+  (fn ()
+    (cond
+      ((= SC_SCENE 0) (render-scene-teapot))
+      ((= SC_SCENE 1) (render-scene-lab))
+      (else           (render-scene-sprites)))
+    (glut/swap-buffers)
+    (when (and (not (nil? SC_DUMP_BMP))
+               (not SC_BMP_WRITTEN)
+               (or (and (= SC_FRAMES 0) (= (glut/frames) 1)) (= (glut/frames) SC_FRAMES)))
+      (fs/write-bytes SC_DUMP_BMP (gfx/to-bmp (glut/win-fb)))
+      (set! SC_BMP_WRITTEN true))))
+
+; Crisp 1:1 native-resolution bottom workstation status bar (zero overlap!)
+(glut/hud-func
+  (fn (wfb win-w win-h bar-h)
+    (let ((hh 16) (hy (- win-h 16)) (gi (gl/gpu-info)))
+      (let ((sname (cond
+                     ((= SC_SCENE 0) "1: Utah Teapot")
+                     ((= SC_SCENE 1) "2: Textured Lab")
+                     (else           "3: glOrtho 2D")))
+            (flags (str "[" (if SC_WIRE "W" "-") (if SC_LIGHT "L" "-") (if SC_FOG "F" "-")
+                        " " (if (get gi "vk_active") "VK" "SW") "]"))
+            (help  (if (get gi "vk_avail")
+                     "Space: Scene   G: Vulkan/CPU   W/L/F: Modes   Drag: Orbit"
+                     "Space: Scene   W/L/F: Modes   Drag: Orbit")))
+        (gfx/rect wfb 0 hy win-w hh "#0a111f" true)
+        (gfx/line wfb 0 hy (- win-w 1) hy "#2c4c78" 1)
+        (let ((left-str (str sname "  " flags)))
+          (gfx/text wfb 8 (+ hy 4) left-str "#70d6ff" 1 "sans")
+          (let ((lw (get (gfx/text-size left-str 1 "sans") "w"))
+                (hw (get (gfx/text-size help 1 "sans") "w")))
+            (let ((avail (- win-w lw 24)))
+              (when (> avail 24)
+                (let ((hfit (gl-fit-text help avail "sans")))
+                  (let ((hfw (get (gfx/text-size hfit 1 "sans") "w")))
+                    (gfx/text wfb (- win-w hfw 8) (+ hy 4) hfit "#b8cce4" 1 "sans")))))))))))
+
+(glut/keyboard-func
+  (fn (k down?)
+    (when down?
+      (cond
+        ((or (= k "escape") (= k "q")) (glut/quit))
+        ((= k "1")     (set! SC_SCENE 0))
+        ((= k "2")     (set! SC_SCENE 1))
+        ((= k "3")     (set! SC_SCENE 2))
+        ((= k "space") (set! SC_SCENE (% (+ SC_SCENE 1) 3)))
+        ((= k "g")     (let ((gi (gl/gpu-info))) (gl/set-gpu (not (get gi "vk_active")))))
+        ((= k "w")     (set! SC_WIRE (not SC_WIRE)))
+        ((= k "l")     (set! SC_LIGHT (not SC_LIGHT)))
+        ((= k "f")     (set! SC_FOG (not SC_FOG)))
+        ((= k "p")     (set! SC_PAUSED (not SC_PAUSED)))
+        (else nil)))))
+
+(glut/mouse-func
+  (fn (btn down? x y)
+    (when (= btn 1)
+      (set! SC_DRAG down?)
+      (set! SC_LX x)
+      (set! SC_LY y)
+      (when (and down? (= SC_SCENE 2))
+        (let ((lx (/ (* x 320) SC_W)) (ly (/ (* y 240) SC_H)))
+          (set! SC_SHIP_X (min 300 (max 20 lx)))
+          (set! SC_SHIP_Y (min 210 (max 20 ly))))))))
+
+(glut/motion-func
+  (fn (x y btns)
+    (when (and SC_DRAG (not (= (bit/and btns 1) 0)))
+      (if (= SC_SCENE 2)
+        (let ((lx (/ (* x 320) SC_W)) (ly (/ (* y 240) SC_H)))
+          (set! SC_SHIP_X (min 300 (max 20 lx)))
+          (set! SC_SHIP_Y (min 210 (max 20 ly)))
+          (set! SC_LX x)
+          (set! SC_LY y))
+        (do
+          (set! SC_YAW2 (% (- SC_YAW2 (- x SC_LX)) 720))
+          (let ((np (+ SC_PITCH2 (- y SC_LY))))
+            (set! SC_PITCH2 (if (< np 10) 10 (if (> np 156) 156 np))))
+          (set! SC_LX x)
+          (set! SC_LY y))))))
+
+(glut/main-loop)

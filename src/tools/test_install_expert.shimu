@@ -1,0 +1,369 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; src/tools/test_install_expert.shimu — Unit tests for the Install Expert System
+;
+; Exercises 12 realistic & damaged host topologies (Linux, macOS, Windows,
+; live-vs-boot PATH drift, multi-install shadowing, unwritable root shadowers,
+; tool-dir avoidance, symlink & relative-PATH detection, pre-existing flat
+; layout preservation, zero-disk-write dry-run, and real pass-by-value distro
+; copying + relocatable shimu-run shim).
+; ============================================================================
+
+(import "./install_expert.shimu" "")
+
+(let ((pass 0) (fail 0))
+  (defn chk (label got want)
+    (if (= got want)
+      (set! pass (+ pass 1))
+      (do (set! fail (+ fail 1))
+          (eprintln (str "FAIL [" label "]: got=" (repr got) " want=" (repr want))))))
+
+  (defn mk-host (m)
+    (let ((dirs  (get m "dirs" (list)))
+          (files (get m "files" (map)))
+          (syms  (get m "syms" (list)))
+          (wrs   (get m "writable" (list)))
+          (rps   (get m "realpath" (map))))
+      (map "os" (get m "os" "linux")
+           "arch" (get m "arch" "x86_64")
+           "home" (get m "home" "/home/u")
+           "local_app_data" (get m "lad" "")
+           "path_env" (get m "path" "")
+           "shell" (get m "shell" "/bin/bash")
+           "is_tty" false
+           "carrier_dir" "/src/shimu"
+           "has_distro" (get m "has_distro" true)
+           "explicit_dir" (get m "explicit" "")
+           "fs_dir?"  (fn (p) (list/contains? dirs (inst-norm p)))
+           "fs_file?" (fn (p) (has? files (inst-norm p)))
+           "fs_symlink?" (fn (p) (list/contains? syms (inst-norm p)))
+           "fs_realpath" (fn (p) (get rps (inst-norm p) (inst-norm p)))
+           "fs_read"  (fn (p) (get files (inst-norm p) ""))
+           "dir_writable?" (fn (p) (list/contains? wrs (inst-norm p)))
+           "read_build_id" (fn (p) "test-bid"))))
+
+  ; 1. Clean Linux box with ~/.local/bin on PATH -> FHS ~/.local/bin + ~/.local/share/shimu
+  (let ((h (mk-host (map "dirs" (list "/home/u/.local/bin" "/usr/bin")
+                         "writable" (list "/home/u/.local/bin" "/home/u/bin")
+                         "path" "/home/u/.local/bin:/usr/local/bin:/usr/bin")))
+        (r (inst/recon h))
+        (p (inst/plan r h)))
+    (chk "S1 clean linux bin_dir" (get (get p "best") "bin_dir") "/home/u/.local/bin")
+    (chk "S1 clean linux distro_dir" (get (get p "best") "distro_dir") "/home/u/.local/share/shimu")
+    (chk "S1 clean linux layout" (get (get p "best") "layout") "fhs")
+    (chk "S1 zero anomalies" (len (get r "anomalies")) 0))
+
+  ; 2. Live-vs-boot PATH drift (~/.local/bin only in ~/.bashrc, not live PATH yet)
+  (let ((h (mk-host (map "dirs" (list "/usr/bin")
+                         "files" (map "/home/u/.bashrc" "export PATH=\"$HOME/.local/bin:$PATH\"\n")
+                         "writable" (list "/home/u/.local/bin" "/home/u/bin")
+                         "path" "/usr/local/bin:/usr/bin")))
+        (r (inst/recon h))
+        (p (inst/plan r h)))
+    (chk "S2 boot-rc selects ~/.local/bin" (get (get p "best") "bin_dir") "/home/u/.local/bin")
+    (chk "S2 detects live-vs-boot-drift"
+         (list/any? (fn (a) (= (get a "code") "live-vs-boot-drift")) (get r "anomalies")) true))
+
+  ; 3. macOS Apple Silicon (sys/os returns "macos") with writable /opt/homebrew/bin on PATH
+  (let ((h (mk-host (map "os" "macos" "arch" "arm64" "home" "/Users/m" "shell" "/bin/zsh"
+                         "dirs" (list "/opt/homebrew/bin" "/opt/homebrew/share" "/usr/bin")
+                         "writable" (list "/opt/homebrew/bin" "/Users/m/.local/bin")
+                         "path" "/opt/homebrew/bin:/usr/local/bin:/usr/bin")))
+        (r (inst/recon h))
+        (p (inst/plan r h)))
+    (chk "S3 macOS picks writable /opt/homebrew/bin on PATH" (get (get p "best") "bin_dir") "/opt/homebrew/bin")
+    (chk "S3 macOS distro in /opt/homebrew/share/shimu" (get (get p "best") "distro_dir") "/opt/homebrew/share/shimu"))
+
+  ; 4. Windows flat install in %LOCALAPPDATA%/Programs/shimu
+  (let ((h (mk-host (map "os" "windows" "home" "C:/Users/m" "lad" "C:/Users/m/AppData/Local"
+                         "dirs" (list "C:/Windows/System32")
+                         "writable" (list "C:/Users/m/AppData/Local/Programs/shimu" "C:/Users/m/.local/bin")
+                         "path" "C:/Windows/System32")))
+        (r (inst/recon h))
+        (p (inst/plan r h)))
+    (chk "S4 Windows bin_dir" (get (get p "best") "bin_dir") "C:/Users/m/AppData/Local/Programs/shimu")
+    (chk "S4 Windows flat layout" (get (get p "best") "layout") "flat")
+    (chk "S4 Windows distro == bin_dir" (get (get p "best") "distro_dir") "C:/Users/m/AppData/Local/Programs/shimu"))
+
+  ; 5. Multi-install damage: writable ~/bin/shimu (PATH #0) shadows ~/.local/bin/shimu (PATH #2)
+  (let ((h (mk-host (map "dirs" (list "/home/u/bin" "/usr/bin" "/home/u/.local/bin")
+                         "files" (map "/home/u/bin/shimu" "#!/bin/sh\n" "/home/u/.local/bin/shimu" "#!/bin/sh\n")
+                         "writable" (list "/home/u/bin" "/home/u/.local/bin")
+                         "path" "/home/u/bin:/usr/bin:/home/u/.local/bin")))
+        (r (inst/recon h))
+        (p (inst/plan r h)))
+    (chk "S5 picks first-in-PATH ~/bin" (get (get p "best") "bin_dir") "/home/u/bin")
+    (chk "S5 flags multi-install"
+         (list/any? (fn (a) (= (get a "code") "multi-install")) (get r "anomalies")) true)
+    (chk "S5 offers 1 stale copy for cleanup" (len (get p "stale_writable")) 1))
+
+  ; 6. Subverted PATH + unwritable root shimu shadowing user ~/.local/bin
+  (let ((h (mk-host (map "dirs" (list "/usr/local/bin" "/usr/bin" "/home/u/.local/bin")
+                         "files" (map "/usr/local/bin/shimu" "#!/bin/sh\n" "/home/u/.local/bin/shimu" "#!/bin/sh\n")
+                         "writable" (list "/home/u/.local/bin")
+                         "path" "/usr/local/bin:/usr/bin:/home/u/.local/bin")))
+        (r (inst/recon h))
+        (p (inst/plan r h)))
+    (chk "S6 flags shadowed-unwritable"
+         (list/any? (fn (a) (= (get a "code") "shadowed-unwritable")) (get r "anomalies")) true)
+    (chk "S6 flags subverted-path"
+         (list/any? (fn (a) (= (get a "code") "subverted-path")) (get r "anomalies")) true)
+    (chk "S6 reports shadower" (len (get p "shadowers")) 1))
+
+  ; 7. Tool-specific PATH dirs (~/.cargo/bin) are NOT hijacked; falls back cleanly to ~/.local/bin
+  (let ((h (mk-host (map "dirs" (list "/home/u/.cargo/bin" "/usr/bin")
+                         "writable" (list "/home/u/.cargo/bin" "/home/u/.local/bin")
+                         "path" "/home/u/.cargo/bin:/usr/bin")))
+        (r (inst/recon h))
+        (p (inst/plan r h)))
+    (chk "S7 avoids ~/.cargo/bin, chooses ~/.local/bin" (get (get p "best") "bin_dir") "/home/u/.local/bin"))
+
+  ; 8. Symlink install detection & relative '.' in PATH detection
+  (let ((h (mk-host (map "dirs" (list "/home/u/.local/bin" "/usr/bin")
+                         "files" (map "/home/u/.local/bin/shimu" "#!/bin/sh\n")
+                         "syms" (list "/home/u/.local/bin/shimu")
+                         "writable" (list "/home/u/.local/bin")
+                         "path" ".:/home/u/.local/bin:/usr/bin")))
+        (r (inst/recon h)))
+    (chk "S8 flags symlink-install"
+         (list/any? (fn (a) (= (get a "code") "symlink-install")) (get r "anomalies")) true)
+    (chk "S8 flags relative-path-entry"
+         (list/any? (fn (a) (= (get a "code") "relative-path-entry")) (get r "anomalies")) true))
+
+  ; 9. Explicit dir overrides ranking & preserves flat layout for non-bin dir
+  (let ((h (mk-host (map "explicit" "/tmp/custom_inst"
+                         "dirs" (list "/usr/bin")
+                         "writable" (list "/tmp/custom_inst")
+                         "path" "/usr/bin")))
+        (r (inst/recon h))
+        (p (inst/plan r h)))
+    (chk "S9 explicit dir chosen" (get (get p "best") "bin_dir") "/tmp/custom_inst")
+    (chk "S9 explicit non-bin dir uses flat layout" (get (get p "best") "layout") "flat"))
+
+  ; 10. Pre-existing flat base/ inside a .../bin dir stays flat to match (sys/home)
+  (let ((dl (inst/distro-layout "/home/u/.local/bin" "linux" "/home/u"
+                                (fn (p) (= (inst-norm p) "/home/u/.local/bin/base")))))
+    (chk "S10 existing bin/base stays flat" (get dl "layout") "flat")
+    (chk "S10 existing bin/base distro_dir" (get dl "distro_dir") "/home/u/.local/bin"))
+
+  ; 11. macOS /etc/paths sniffing only treats bare leading '/' as PATH lines in /etc/paths
+  (let ((d-etc (inst-sniff-rc-dirs "/opt/homebrew/bin\n/usr/local/bin\n" "/Users/m" "macos" "/etc/paths"))
+        (d-sh  (inst-sniff-rc-dirs "/opt/homebrew/bin/some-commented-cmd\n" "/Users/m" "macos" "/Users/m/.zshrc")))
+    (chk "S11 /etc/paths finds /opt/homebrew/bin" (list/contains? d-etc "/opt/homebrew/bin") true)
+    (chk "S11 .zshrc ignores non-PATH leading slash line" (len d-sh) 0))
+
+  ; 12. Real temp-dir pass-by-value distro copy + relocatable shimu-run shim + idempotent self-copy
+  (let ((td (fs/mktemp "shimu_inst_exp_" true)))
+    (try
+      (do
+        (fs/mkdir (path/join td "src" "base" "lib"))
+        (fs/mkdir (path/join td "src" "ext"))
+        (fs/mkdir (path/join td "src" "base" ".git"))
+        (fs/write (path/join td "src" "base" "lib" "ok.shimu") "(def x 42)\n")
+        (fs/write (path/join td "src" "base" ".git" "skip") "nope\n")
+        (fs/write (path/join td "src" "ext" "lib.shimu") "(def e 1)\n")
+        (fs/write (path/join td "src" "run.shimu") "#!/usr/bin/env shimu\n")
+        (let ((c1 (inst/copy-distro (path/join td "src") (path/join td "dst")))
+              (c2 (inst/copy-distro (path/join td "dst") (path/join td "dst")))
+              (sh (inst/write-run-shim (path/join td "dst") (path/join td "dst"))))
+          (chk "S12 copied 3 files (skipped .git)" (get c1 "files") 3)
+          (chk "S12 ok.shimu exists in dst" (fs/file? (path/join td "dst" "base" "lib" "ok.shimu")) true)
+          (chk "S12 .git skipped" (fs/exists? (path/join td "dst" "base" ".git")) false)
+          (chk "S12 self-copy is idempotent no-op" (get c2 "same_dir") true)
+          (chk "S12 shimu-run shim created" (and (str? sh) (fs/file? sh)) true)
+          (chk "S12 shimu-run shim is relocatable (no hardcoded tmp path)"
+               (str/contains? (fs/read sh) td) false)))
+      (catch e (fs/rm td) (error e)))
+    (fs/rm td))
+
+  ; 13. Round-1 regressions: symlink-aliased dirs (1.1), copy-distro symlinks (1.2) & nested dest (1.3),
+  ;     inst/plan writable reuse (1.5), rc comment/boundary sniffing (1.6), Windows quoted PATH & path-hint (1.7)
+  ; 1.1: ~/bin -> ~/.local/bin and usrmerge /bin -> /usr/bin never trigger false multi-install or stale self-delete
+  (let ((h (mk-host (map "dirs" (list "/home/u/bin" "/home/u/.local/bin" "/bin" "/usr/bin")
+                         "files" (map "/home/u/bin/shimu" "#!/bin/sh\n" "/home/u/.local/bin/shimu" "#!/bin/sh\n")
+                         "writable" (list "/home/u/bin" "/home/u/.local/bin")
+                         "realpath" (map "/home/u/bin" "/home/u/.local/bin" "/bin" "/usr/bin")
+                         "explicit" "/home/u/.local/bin"
+                         "path" "/home/u/bin:/bin:/usr/bin:/home/u/.local/bin")))
+        (r (inst/recon h))
+        (p (inst/plan r)))
+    (chk "S13.1 symlink-aliased ~/bin -> ~/.local/bin counts as 1 install" (len (get r "existing")) 1)
+    (chk "S13.1 no false multi-install anomaly"
+         (list/any? (fn (a) (= (get a "code") "multi-install")) (get r "anomalies")) false)
+    (chk "S13.1 stale_writable never deletes symlink-aliased target" (len (get p "stale_writable")) 0)
+    (chk "S13.1 shadowers empty for symlink-aliased target" (len (get p "shadowers")) 0))
+
+  (let ((h (mk-host (map "dirs" (list "/bin" "/usr/bin")
+                         "files" (map "/bin/shimu" "#!/bin/sh\n" "/usr/bin/shimu" "#!/bin/sh\n")
+                         "realpath" (map "/bin" "/usr/bin")
+                         "path" "/bin:/usr/bin")))
+        (r (inst/recon h)))
+    (chk "S13.1 usrmerge /bin -> /usr/bin counts as 1 install" (len (get r "existing")) 1))
+
+  ; 1.5: inst/plan without dir_writable? override preserves recon's probed writable results (e.g. group-writable /usr/local/bin)
+  (let ((h (mk-host (map "dirs" (list "/usr/local/bin" "/usr/bin")
+                         "writable" (list "/usr/local/bin")
+                         "path" "/usr/local/bin:/usr/bin")))
+        (r (inst/recon h))
+        (p (inst/plan r)))
+    (chk "S13.5 inst/plan reuses recon writable probe for /usr/local/bin"
+         (get (get p "best") "bin_dir") "/usr/local/bin")
+    (chk "S13.5 best candidate marked writable" (get (get p "best") "writable") true))
+
+  ; 1.6: inst-sniff-rc-dirs strips comments and matches exact path boundaries
+  (let ((rc (str "# export PATH=\"$HOME/.local/bin:$PATH\"\n"
+                 "export PATH=\"/usr/bin:$PATH\" # ~/.local/bin\n"
+                 "export PATH=\"$HOME/bin/tools:$HOME/bin2:$PATH\"\n"
+                 "export PATH=\"$HOME/bin/tools:$HOME/bin/:$PATH\" # ok\n"
+                 "fish_add_path '/opt/homebrew/bin' # mac\n"))
+        (d-lin (inst-sniff-rc-dirs rc "/home/u" "linux" "/home/u/.bashrc"))
+        (d-mac (inst-sniff-rc-dirs rc "/Users/m" "macos" "/Users/m/.config/fish/config.fish")))
+    (chk "S13.6 ignores commented ~/.local/bin" (list/contains? d-lin "/home/u/.local/bin") false)
+    (chk "S13.6 matches boundary-delimited ~/bin/ after ~/bin/tools" (list/contains? d-lin "/home/u/bin") true)
+    (chk "S13.6 ignores ~/bin/tools alone"
+         (len (inst-sniff-rc-dirs "export PATH=\"$HOME/bin/tools:$PATH\"\n" "/home/u" "linux" "/home/u/.bashrc")) 0)
+    (chk "S13.6 matches single-quoted fish_add_path before comment" (list/contains? d-mac "/opt/homebrew/bin") true))
+
+  ; 1.7: Windows quoted PATH entries + safe PowerShell GetEnvironmentVariable & quoted fish_add_path
+  (let ((h (mk-host (map "os" "windows" "home" "C:/Users/Alice Smith" "lad" "C:/Users/Alice Smith/AppData/Local"
+                         "dirs" (list "C:/Users/Alice Smith/AppData/Local/Programs/shimu" "C:/Windows/System32")
+                         "writable" (list "C:/Users/Alice Smith/AppData/Local/Programs/shimu")
+                         "path" "\"C:\\Users\\Alice Smith\\AppData\\Local\\Programs\\shimu\";\"C:\\Windows\\System32\"")))
+        (r (inst/recon h))
+        (p (inst/plan r h)))
+    (chk "S13.7 Windows quoted PATH has no false relative-path-entry"
+         (list/any? (fn (a) (= (get a "code") "relative-path-entry")) (get r "anomalies")) false)
+    (chk "S13.7 Windows quoted PATH dir recognized as on_path" (get (get p "best") "on_path") true))
+  (let ((wh (inst/path-hint "C:/Users/O'Brien/AppData/Local/Programs/shimu" "windows" "powershell"))
+        (fh (inst/path-hint "/home/u/my tools/o'b/bin" "linux" "/usr/bin/fish")))
+    (chk "S13.7 Windows hint uses User GetEnvironmentVariable, not $env:Path"
+         (and (str/contains? wh "GetEnvironmentVariable('Path', 'User')")
+              (not (str/contains? wh "$env:Path"))
+              (str/contains? wh "O''Brien")) true)
+    (chk "S13.7 fish hint single-quotes and escapes bin-dir"
+         (str/contains? fh "fish_add_path '/home/u/my tools/o\\'b/bin'") true))
+
+  ; 1.2 & 1.3: copy-distro unlinks dest symlinks before srp==drp/copy, skips symlink srun, rejects nested dest-distro
+  (when (not (= (sys/os) "windows"))
+    (let ((td (fs/mktemp "shimu_inst_sym_" true)))
+      (try
+        (do
+          (fs/mkdir (path/join td "src" "base" "lib"))
+          (fs/mkdir (path/join td "src" "ext"))
+          (fs/mkdir (path/join td "victim_dir"))
+          (fs/write (path/join td "src" "base" "lib" "a.shimu") "(def a 1)\n")
+          (fs/write (path/join td "src" "ext" "e.shimu") "(def e 2)\n")
+          (fs/write (path/join td "real_run.shimu") "#!/usr/bin/env shimu\n")
+          (fs/symlink (path/join td "real_run.shimu") (path/join td "src" "run.shimu"))
+          (fs/write (path/join td "victim.txt") "KEEP_VICTIM")
+          ; 1.2a: dest-distro is a symlink pointing to src -> must unlink before srp==drp and produce real copy
+          (let ((dst-sym (path/join td "dst_sym")))
+            (fs/symlink (path/join td "src") dst-sym)
+            (let ((cr (inst/copy-distro (path/join td "src") dst-sym)))
+              (chk "S13.2 symlink dest-distro -> src replaced with real copy (not same_dir)" (get cr "same_dir") false)
+              (chk "S13.2 dest-distro is no longer a symlink" (fs/symlink? dst-sym) false)
+              (chk "S13.2 symlinked source run.shimu is NOT copied" (fs/exists? (path/join dst-sym "run.shimu")) false)
+              (chk "S13.2 real files copied cleanly" (fs/file? (path/join dst-sym "base" "lib" "a.shimu")) true)))
+          ; 1.2b: pre-existing symlinks on dest/base, dest/base/lib/a.shimu, dest/run.shimu must be unlinked, never followed
+          (let ((dst2 (path/join td "dst2")))
+            (fs/rm (path/join td "src" "run.shimu"))
+            (fs/write (path/join td "src" "run.shimu") "#!/usr/bin/env shimu\n; real\n")
+            (fs/mkdir dst2)
+            (fs/symlink (path/join td "victim_dir") (path/join dst2 "base"))
+            (fs/symlink (path/join td "victim.txt") (path/join dst2 "run.shimu"))
+            (inst/copy-distro (path/join td "src") dst2)
+            (chk "S13.2 dest/base symlink unlinked, victim_dir untouched"
+                 (and (not (fs/symlink? (path/join dst2 "base")))
+                      (not (fs/exists? (path/join td "victim_dir" "lib")))) true)
+            (chk "S13.2 dest/run.shimu symlink unlinked, victim.txt untouched"
+                 (and (not (fs/symlink? (path/join dst2 "run.shimu")))
+                      (= (fs/read (path/join td "victim.txt")) "KEEP_VICTIM")) true))
+          ; 1.3: nested dest-distro inside src/base or src/ext rejected cleanly
+          (let ((e1 (try (do (inst/copy-distro (path/join td "src") (path/join td "src" "base" "nested")) "") (catch e (to-str e))))
+                (e2 (try (do (inst/copy-distro (path/join td "src") (path/join td "src" "ext")) "") (catch e (to-str e)))))
+            (chk "S13.3 rejects dest-distro inside src/base" (str/contains? e1 "cannot be inside") true)
+            (chk "S13.3 rejects dest-distro equal to src/ext" (str/contains? e2 "cannot be inside") true)))
+        (catch e (fs/rm td) (error e)))
+      (fs/rm td)))
+
+  ; 14. Round-2 regressions (R2.7..R2.11)
+  ; R2.8: Windows drive roots preserved by inst-norm and inst-realpath-deep (no C: strip or cwd corruption)
+  (chk "S14.8 inst-norm preserves Windows drive roots"
+       (list (inst-norm "C:/") (inst-norm "D:\\") (inst-norm "C:/a/.."))
+       (list "C:/" "D:/" "C:/"))
+  (chk "S14.8 inst-realpath-deep preserves non-existent Windows drive paths"
+       (list (inst-realpath-deep "Z:/nonexistent/shimu/dir") (inst-realpath-deep "D:/"))
+       (list "Z:/nonexistent/shimu/dir" "D:/"))
+
+  ; R2.9: inst-inside-dir? handles "/" root, drive roots, and Windows case-insensitivity
+  (chk "S14.9 inst-inside-dir? handles root '/' and drive root"
+       (list (inst-inside-dir? "/usr/bin" "/" "linux")
+             (inst-inside-dir? "/" "/" "linux")
+             (inst-inside-dir? "C:/Users/m" "C:/" "windows"))
+       (list true true true))
+  (chk "S14.9 inst-inside-dir? is case-insensitive on Windows and case-sensitive on Linux"
+       (list (inst-inside-dir? "c:/Shimu/Base/sub" "C:/shimu/base" "windows")
+             (inst-inside-dir? "c:/Shimu/Base2" "C:/shimu/base" "windows")
+             (inst-inside-dir? "/tmp/Base/sub" "/tmp/base" "linux"))
+       (list true false false))
+
+  ; R2.10: inst/recon & inst/plan use min canonical rank when earlier alias precedes explicit dir in PATH
+  (let ((h (mk-host (map "dirs" (list "/home/u/bin" "/usr/bin" "/home/u/.local/bin")
+                         "files" (map "/usr/bin/shimu" "#!/bin/sh\n")
+                         "writable" (list "/home/u/bin" "/home/u/.local/bin")
+                         "realpath" (map "/home/u/bin" "/home/u/.local/bin")
+                         "explicit" "/home/u/.local/bin"
+                         "path" "/home/u/bin:/usr/bin:/home/u/.local/bin")))
+        (r (inst/recon h))
+        (p (inst/plan r h)))
+    (chk "S14.10 inst/plan takes min canonical rank 0 over later literal rank 2"
+         (get (get p "best") "path_rank") 0)
+    (chk "S14.10 /usr/bin at rank 1 does not falsely shadow canonical rank 0 target"
+         (len (get p "shadowers")) 0)
+    (chk "S14.10 inst-min-rank picks earlier canonical rank"
+         (inst-min-rank (map "/a" 5) (map "/canon" 1) "/a" "/canon") 1))
+
+  ; R2.11: inst-contains-dir-token? matches standard POSIX parameter-expansion PATH guards
+  (let ((rc (str "export PATH=\"$HOME/.local/bin${PATH:+:$PATH}\"\n"
+                 "export PATH=\"${PATH:+$PATH:}$HOME/bin\"\n"))
+        (ds (inst-sniff-rc-dirs rc "/home/u" "linux" "/home/u/.profile")))
+    (chk "S14.11 matches $HOME/.local/bin${PATH:+:$PATH}" (list/contains? ds "/home/u/.local/bin") true)
+    (chk "S14.11 matches ${PATH:+$PATH:}$HOME/bin" (list/contains? ds "/home/u/bin") true))
+
+  ; R2.7: copy-distro when src-home IS the dest-distro symlink (or resolves through it) copies from canonical srp
+  (when (not (= (sys/os) "windows"))
+    (let ((td (fs/mktemp "shimu_inst_r27_" true)))
+      (try
+        (do
+          (fs/mkdir (path/join td "real_src" "base" "lib"))
+          (fs/mkdir (path/join td "real_src" "ext"))
+          (fs/write (path/join td "real_src" "base" "lib" "x.shimu") "(def x 1)\n")
+          (fs/write (path/join td "real_src" "ext" "y.shimu") "(def y 2)\n")
+          (fs/write (path/join td "real_src" "run.shimu") "#!/usr/bin/env shimu\n")
+          (let ((link-same (path/join td "link_same")))
+            (fs/symlink (path/join td "real_src") link-same)
+            (let ((cr (inst/copy-distro link-same link-same)))
+              (chk "S14.7 src==dest symlink turns into real copy from srp"
+                   (and (not (get cr "same_dir")) (= (get cr "files") 3)
+                        (not (fs/symlink? link-same))
+                        (fs/file? (path/join link-same "base" "lib" "x.shimu"))
+                        (fs/file? (path/join link-same "run.shimu"))
+                        (fs/file? (path/join td "real_src" "base" "lib" "x.shimu"))) true)))
+          (fs/mkdir (path/join td "real_parent" "sub" "base"))
+          (fs/write (path/join td "real_parent" "sub" "base" "a.shimu") "(def a 1)\n")
+          (let ((link-thru (path/join td "link_thru")))
+            (fs/symlink (path/join td "real_parent") link-thru)
+            (let ((cr (inst/copy-distro (path/join link-thru "sub") link-thru)))
+              (chk "S14.7 src resolving through dest symlink copies cleanly from srp"
+                   (and (= (get cr "files") 1) (not (fs/symlink? link-thru))
+                        (fs/file? (path/join link-thru "base" "a.shimu"))) true)))
+          (let ((dangling (path/join td "dangling")))
+            (fs/symlink (path/join td "does_not_exist") dangling)
+            (let ((ed (try (do (inst/copy-distro dangling dangling) "") (catch e (to-str e)))))
+              (chk "S14.7 dangling src==dest symlink rejected without unlinking"
+                   (and (str/contains? ed "cannot resolve through symlink") (fs/symlink? dangling)) true))))
+        (catch e (fs/rm td) (error e)))
+      (fs/rm td)))
+
+  (println (str "src/tools/test_install_expert.shimu: PASSED=" pass " FAILED=" fail " (runtime=" (sys/runtime) ")"))
+  (when (> fail 0) (sys/exit 1)))

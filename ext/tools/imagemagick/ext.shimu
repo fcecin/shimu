@@ -1,0 +1,88 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/tools/imagemagick/ext.shimu — ImageMagick Extension (magick / convert)
+; ============================================================================
+
+(def IM_INFO nil)
+
+(defn im-first-line (s)
+  (let ((lines (str/split (str/trim s) "\n")))
+    (if (> (len lines) 0) (str/trim (nth lines 0)) "")))
+
+(defn im-detect-impl (ctx)
+  (let ((mg (sys/which "magick"))
+        (cv (sys/which "convert"))
+        (id (sys/which "identify")))
+    (cond
+      ((not (nil? mg))
+       (let ((vr (try (proc/run (list mg "-version") (map "timeout_ms" 5000 "stdin" ""))
+                      (catch _ (map "code" 1 "out" ""))))
+             (out (get vr "out" ""))
+             (ver (im-first-line out)))
+         (if (and (= (get vr "code" 1) 0) (str/contains? out "ImageMagick"))
+           (map "ready" true "path" mg "is_v7" true "version" ver "detail" (str mg " (" ver ")"))
+           (map "ready" false "detail" "magick binary did not report ImageMagick"))))
+      ((not (nil? cv))
+       ; Verify version string contains "ImageMagick" so Windows System32\convert.exe is never mistaken for IM!
+       (let ((vr (try (proc/run (list cv "-version") (map "timeout_ms" 5000 "stdin" ""))
+                      (catch _ (map "code" 1 "out" ""))))
+             (out (get vr "out" ""))
+             (ver (im-first-line out)))
+         (if (and (= (get vr "code" 1) 0) (str/contains? out "ImageMagick"))
+           (map "ready" true "path" cv "identify" id "is_v7" false "version" ver "detail" (str cv " (" ver ")"))
+           (map "ready" false "detail" "ImageMagick (magick/convert) not found on PATH"))))
+      (else
+       (map "ready" false "detail" "ImageMagick (magick/convert) not found on PATH")))))
+
+(defn im/info ()
+  (when (nil? IM_INFO) (set! IM_INFO (im-detect-impl (map))))
+  IM_INFO)
+
+(defn im/convert (src dst extra-args)
+  (let ((info (im/info)))
+    (when (not (get info "ready" false)) (error "imagemagick/convert: not found"))
+    (let ((argv (list (get info "path") src)) (i 0))
+      (when (list? extra-args)
+        (while (< i (len extra-args)) (set! argv (push argv (nth extra-args i))) (set! i (+ i 1))))
+      (set! argv (push argv dst))
+      (let ((r (proc/run argv)))
+        (when (not (= (get r "code") 0)) (error (str "imagemagick failed: " (get r "err" ""))))
+        dst))))
+
+(defn im/identify (src)
+  (let ((info (im/info)))
+    (when (not (get info "ready" false)) (error "imagemagick/identify: not found"))
+    ; Use [0] so animated GIF/WebP reports frame 0 cleanly instead of concatenating frames
+    (let ((target (str src "[0]"))
+          (id-bin (get info "identify" nil))
+          (argv (if (get info "is_v7" false)
+                  (list (get info "path") "identify" "-format" "%w %h %m" target)
+                  (do
+                    (when (nil? id-bin) (error "imagemagick/identify: identify binary not found on PATH"))
+                    (list id-bin "-format" "%w %h %m" target))))
+          (r (proc/run argv)))
+      (when (not (= (get r "code") 0)) (error (str "identify failed: " (get r "err" ""))))
+      (let ((p (str/split-ws (get r "out" ""))))
+        (when (< (len p) 3) (error (str "identify returned unexpected output: " (get r "out" ""))))
+        (map "w" (to-int (nth p 0)) "h" (to-int (nth p 1)) "format" (nth p 2))))))
+
+(defn im/to-rgb (src out-rgb w h)
+  (im/convert (str src "[0]") (str "rgb:" out-rgb) (list "-resize" (str w "x" h "!") "-depth" "8"))
+  out-rgb)
+
+(ext/define (map
+  "name"     "imagemagick"
+  "kind"     "tool"
+  "version"  "1.0.0"
+  "summary"  "ImageMagick image pipeline (identify, convert, resize, raw RGB24 for gfx/blit-rgb)"
+  "license"  "Apache-2.0 (upstream ImageMagick)"
+  "upstream" (map "url" "https://imagemagick.org/" "ref" "magick")
+  "requires" (list)
+  "needs"    (list "exec" "fs-read" "fs-write")
+  "detect"   im-detect-impl
+  "api"      (map "info" im/info "identify" im/identify "convert" im/convert "to-rgb" im/to-rgb)
+  "exports"  (fn (ctx) (set! IM_INFO (im-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (if (= (len args) 0)
+                 (do (println (json/encode (im/info))) 0)
+                 (do (println (json/encode (im/identify (nth args 0)))) 0)))))

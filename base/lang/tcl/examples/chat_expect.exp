@@ -1,0 +1,41 @@
+# Don Libes' Expect (1990) — Real Interactive Process Automation in pure shimu
+package require Expect
+log_user 0
+set timeout 5
+
+# Spawn a real interactive POSIX shell dialogue
+spawn /bin/sh -c {
+    echo "LOGIN:"
+    read user
+    echo "HELLO $user"
+    read cmd
+    echo "RESULT: $(($cmd))"
+    echo "BYE"
+}
+
+expect "LOGIN:" {
+    send "ousterhout\n"
+}
+
+expect -re "HELLO (.*)" {
+    set greeting $expect_out(buffer)
+    send "40 + 2\n"
+}
+
+set answer ""
+expect {
+    "RESULT:*" {
+        set answer [string trim $expect_out(buffer)]
+        exp_continue
+    }
+    "BYE" {
+        puts "Expect session complete! Captured: $answer"
+    }
+    eof {
+        puts "Unexpected EOF"
+    }
+}
+
+close
+set status [wait]
+puts "Reaped child exit code: [lindex $status 3]"

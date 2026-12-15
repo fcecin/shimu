@@ -1,0 +1,51 @@
+#!/usr/bin/env shimu
+; Zero-dependency SemVer dependency constraint resolver & identifier normalizer.
+; Runs purely in core (even under: env -i PATH="" ./shimu --allow "" examples/demos/pkg_resolver.shimu)
+
+(def registry
+  (map "http_core"   (list "0.9.5" "1.0.0" "1.4.2" "1.9.0" "2.0.0-alpha.1" "2.0.0")
+       "json_codec"  (list "0.2.0" "0.2.8" "0.3.0" "1.0.0")
+       "crypto_hash" (list "0.0.3" "0.0.4" "1.2.1" "1.2.9" "1.3.0")))
+
+(def manifest
+  (list (map "raw_name" "HTTPCore"    "range" "^1.2.0 || ^2.1.0")
+        (map "raw_name" "json-codec"  "range" "^0.2.3")
+        (map "raw_name" "CryptoHash"  "range" "~1.2.0 !=1.2.9")))
+
+(defn pick-highest (versions rng)
+  (let ((ok (list/filter (fn (v) (semver/satisfies? v rng)) versions)))
+    (if (= (len ok) 0)
+      nil
+      (list/last (list/sort-with semver/compare ok)))))
+
+(def resolved
+  (list/map (fn (dep)
+              (let ((snake (str/snake-case (get dep "raw_name")))
+                    (kebab (str/kebab-case (get dep "raw_name")))
+                    (camel (str/camel-case (get dep "raw_name")))
+                    (rng   (get dep "range")))
+                (let ((ver (pick-highest (get registry snake (list)) rng)))
+                  (map "package" kebab "module" snake "symbol" camel "range" rng "version" ver))))
+            manifest))
+
+; Bit-level slab size alignment helper using bit/clz & bit/ctz
+(defn next-pow2 (n)
+  (when (> n 4611686018427387904) (error (str "next-pow2: overflow for " n)))
+  (if (<= n 1) 1 (bit/shl 1 (- 64 (bit/clz (- n 1))))))
+
+(def slab-bytes (next-pow2 300))
+(def align-bits (bit/ctz slab-bytes))
+(assert-eq slab-bytes 512 "next-pow2 300 == 512")
+(assert-eq align-bits 9 "ctz(512) == 9")
+
+(def rows
+  (list/map (fn (r) (list (get r "package") (get r "module") (get r "symbol") (get r "range") (get r "version")))
+            resolved))
+(println (table/format (list "Package" "Module" "Symbol" "Constraint" "Resolved") rows))
+
+(def out
+  (map "resolved" resolved
+       "slab_bytes" slab-bytes
+       "align_bits" align-bits))
+(println (json/encode out))
+out

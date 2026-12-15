@@ -1,0 +1,54 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/tools/graphviz/ext.shimu — Graphviz (dot) Diagram Rendering Extension
+; ============================================================================
+
+(def DOT_INFO nil)
+
+(defn dot-detect-impl (ctx)
+  (let ((dp (sys/which "dot")))
+    (if (nil? dp)
+      (map "ready" false "detail" "graphviz (dot) not found on PATH")
+      (let ((vr (try (proc/run (list dp "-V") (map "timeout_ms" 5000 "stdin" ""))
+                     (catch _ (map "code" 1 "out" "" "err" ""))))
+            (ver (str/trim (if (> (str/len (get vr "err" "")) 0) (get vr "err") (get vr "out" "")))))
+        (if (not (= (get vr "code" 1) 0))
+          (map "ready" false "detail" (str dp " failed -V"))
+          (map "ready" true "path" dp "version" ver "detail" (str dp " (" ver ")")))))))
+
+(defn dot/info ()
+  (when (nil? DOT_INFO) (set! DOT_INFO (dot-detect-impl (map))))
+  DOT_INFO)
+
+(defn dot/render (dot-src fmt out-path)
+  (let ((info (dot/info))
+        (f (if (or (nil? fmt) (= fmt "")) "svg" fmt)))
+    (when (not (get info "ready" false)) (error "graphviz/render: dot not found"))
+    (let ((argv (if (or (nil? out-path) (= out-path ""))
+                  (list (get info "path") (str "-T" f))
+                  (list (get info "path") (str "-T" f) "-o" out-path)))
+          (r (proc/run argv (map "stdin" dot-src))))
+      (when (not (= (get r "code") 0)) (error (str "dot failed: " (get r "err" ""))))
+      (if (or (nil? out-path) (= out-path "")) (get r "out" "") out-path))))
+
+(ext/define (map
+  "name"     "graphviz"
+  "kind"     "tool"
+  "version"  "1.0.0"
+  "summary"  "Graphviz dot diagram renderer (DOT source -> SVG/PNG)"
+  "license"  "EPL-1.0 (upstream Graphviz)"
+  "upstream" (map "url" "https://graphviz.org/" "ref" "dot")
+  "requires" (list)
+  "needs"    (list "exec" "fs-read" "fs-write")
+  "detect"   dot-detect-impl
+  "api"      (map "info" dot/info "render" dot/render)
+  "exports"  (fn (ctx) (set! DOT_INFO (dot-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (if (= (len args) 0)
+                 (do (println (json/encode (dot/info))) 0)
+                 (let ((src (fs/read (nth args 0)))
+                       (fmt (if (> (len args) 1) (nth args 1) "svg"))
+                       (out (if (> (len args) 2) (nth args 2) "")))
+                   (if (> (str/len out) 0)
+                     (do (dot/render src fmt out) (println (str "Rendered -> " out)) 0)
+                     (do (print (dot/render src fmt "")) 0)))))))

@@ -1,0 +1,72 @@
+{
+  "title": "shimu External Extensions",
+  "templates": {
+    "ext": {
+      "script": "$SHIMU_HOME/ext/ext.shimu",
+      "pre_args": ["run", "{{rel_dir}}"],
+      "target_first": true,
+      "tty": true,
+      "pause": true
+    },
+    "ext-live": {
+      "script": "$SHIMU_HOME/ext/ext.shimu",
+      "pre_args": ["run", "{{rel_dir}}"],
+      "target_first": true,
+      "tty": true,
+      "pause": false
+    }
+  },
+  "handles": [
+    {
+      "verb": "run",
+      "scope": "subtree",
+      "priority": 85,
+      "names": ["ext.shimu"],
+      "badge": "Extension",
+      "label": "ext open (run / install / info)",
+      "script": "ext.shimu",
+      "pre_args": ["open"],
+      "target_first": true,
+      "tty": true,
+      "pause": true
+    },
+    {
+      "verb": "exec",
+      "scope": "subtree",
+      "priority": 75,
+      "names": ["ext.shimu"],
+      "badge": "Ext Run",
+      "label": "ext run",
+      "script": "ext.shimu",
+      "pre_args": ["run-file"],
+      "target_first": true,
+      "tty": true,
+      "pause": false
+    },
+    {
+      "verb": "info",
+      "scope": "subtree",
+      "priority": 70,
+      "names": ["ext.shimu"],
+      "badge": "Ext Info",
+      "label": "ext info",
+      "script": "ext.shimu",
+      "pre_args": ["info-file"],
+      "target_first": true,
+      "pause": true
+    },
+    {
+      "verb": "install",
+      "scope": "subtree",
+      "priority": 65,
+      "names": ["ext.shimu"],
+      "badge": "Ext Install",
+      "label": "ext install",
+      "script": "ext.shimu",
+      "pre_args": ["install-file"],
+      "target_first": true,
+      "tty": true,
+      "pause": true
+    }
+  ]
+}

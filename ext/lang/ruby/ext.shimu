@@ -1,0 +1,71 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/lang/ruby/ext.shimu — Ruby Language Extension for shimu
+; ============================================================================
+
+(def RUBY_INFO nil)
+
+(defn ruby-detect-impl (ctx)
+  (let ((rp (sys/which "ruby")))
+    (if (nil? rp)
+      (map "ready" false "detail" "ruby not found on PATH")
+      (let ((vr (try (proc/run (list rp "--version") (map "timeout_ms" 5000 "stdin" ""))
+                     (catch _ (map "code" 1 "out" ""))))
+            (ver (str/trim (get vr "out" ""))))
+        (if (not (= (get vr "code" 1) 0))
+          (map "ready" false "detail" (str rp " failed --version"))
+          (map "ready" true "path" rp "version" ver "detail" (str rp " (" ver ")")))))))
+
+(defn ruby/info ()
+  (when (nil? RUBY_INFO) (set! RUBY_INFO (ruby-detect-impl (map))))
+  RUBY_INFO)
+
+(defn ruby-eval-raw (expr)
+  (let ((info (ruby/info)))
+    (when (not (get info "ready" false)) (error "ruby/eval: ruby not found"))
+    ; Redirect user puts/print to $stderr so stdout stays pure JSON; newline guards trailing # comments
+    (let ((code (str "$__shimu_out = $stdout; $stdout = $stderr; $__shimu_res = (begin;\n"
+                     expr "\nend); $__shimu_out.puts(JSON.generate($__shimu_res))")))
+      (proc/run (list (get info "path") "-rjson" "-e" code)))))
+
+(defn ruby/eval (expr)
+  (let ((r (ruby-eval-raw expr)))
+    (when (not (= (get r "code") 0))
+      (error (str "ruby/eval failed: " (get r "err" ""))))
+    (json/parse (str/trim (get r "out" "null")))))
+
+(defn ruby/run (script args)
+  (let ((info (ruby/info))
+        (sp (if (and (str? script) (str/starts-with? script "-") (not (= script "-"))) (str "./" script) script))
+        (argv (list (get info "path") sp)) (i 0))
+    (when (not (get info "ready" false)) (error "ruby/run: ruby not found"))
+    (while (< i (len args)) (set! argv (push argv (nth args i))) (set! i (+ i 1)))
+    (proc/run argv)))
+
+(ext/define (map
+  "name"     "ruby"
+  "kind"     "language"
+  "version"  "1.0.0"
+  "summary"  "Ruby runtime extension (JSON-bridged eval & script runner)"
+  "license"  "BSD-2-Clause / Ruby License (upstream Ruby)"
+  "upstream" (map "url" "https://www.ruby-lang.org/" "ref" "ruby")
+  "requires" (list)
+  "needs"    (list "exec" "fs-read")
+  "detect"   ruby-detect-impl
+  "api"      (map "info" ruby/info "eval" ruby/eval "run" ruby/run)
+  "exports"  (fn (ctx) (set! RUBY_INFO (ruby-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (cond
+                 ((= (len args) 0) (println (json/encode (ruby/info))) 0)
+                 ((= (nth args 0) "-e")
+                  (when (< (len args) 2) (eprintln "usage: run ruby -e <expr>") (sys/exit 2))
+                  (let ((r (ruby-eval-raw (nth args 1))))
+                    (when (> (str/len (get r "err" "")) 0) (eprintln (get r "err")))
+                    (if (= (get r "code") 0)
+                      (do (println (json/encode (json/parse (str/trim (get r "out" "null"))))) 0)
+                      (get r "code"))))
+                 (else
+                  (let ((r (ruby/run (nth args 0) (rest args))))
+                    (when (> (str/len (get r "out" "")) 0) (print (get r "out")))
+                    (when (> (str/len (get r "err" "")) 0) (eprintln (get r "err")))
+                    (get r "code")))))))

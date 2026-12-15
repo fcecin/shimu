@@ -1,0 +1,127 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/lang/lua/ext.shimu — Lua / LuaJIT Extension (Zero-Sudo Source Build via cc!)
+; ============================================================================
+
+(def LUA_INFO nil)
+
+(defn lua-local-bin (data-dir) (path/join data-dir (str "lua" (ext/exe-ext))))
+
+(defn lua-detect-impl (ctx)
+  (let ((data-dir (get ctx "data_dir" (ext/data-dir "lua")))
+        (lb (lua-local-bin data-dir))
+        ; Prefer standard Lua 5.4+ before LuaJIT so 5.4 syntax works consistently
+        (cands (list "lua5.4" "lua" "lua5.3" "luajit" "lua5.1"))
+        (found (if (fs/file? lb) lb nil)) (i 0))
+    (while (and (< i (len cands)) (nil? found))
+      (let ((p (sys/which (nth cands i))))
+        (when (not (nil? p)) (set! found p)))
+      (set! i (+ i 1)))
+    (if (nil? found)
+      (map "ready" false "detail" "lua/luajit not found (run: ./shimu ext/ext.shimu install lua)")
+      (let ((vr (try (proc/run (list found "-v") (map "timeout_ms" 5000 "stdin" ""))
+                     (catch _ (map "code" 1 "out" "" "err" ""))))
+            (ver (str/trim (if (> (str/len (get vr "out" "")) 0) (get vr "out") (get vr "err" "")))))
+        (if (not (= (get vr "code" 1) 0))
+          (map "ready" false "detail" (str found " failed -v"))
+          (map "ready" true "path" found "version" ver "detail" (str found " (" ver ")")))))))
+
+(defn lua-install-impl (ctx)
+  (let ((det (lua-detect-impl ctx)))
+    (if (get det "ready" false)
+      (map "ok" true "msg" (str "already available: " (get det "detail")))
+      (let ((curl (sys/which "curl"))
+            (tar  (sys/which "tar"))
+            (data-dir (get ctx "data_dir" (ext/data-dir "lua"))))
+        (if (or (nil? curl) (nil? tar))
+          (map "ok" false "err" "curl and tar required to build Lua 5.4.7 from source")
+          (let ((lver "5.4.7")
+                (url  (str "https://www.lua.org/ftp/lua-" lver ".tar.gz"))
+                (tgz  (path/join data-dir (str "lua-" lver ".tar.gz")))
+                (sdir (path/join data-dir (str "lua-" lver) "src"))
+                (out  (lua-local-bin data-dir)))
+            (fs/mkdir data-dir)
+            (println (str "Fetching official Lua " lver " source (" url ")..."))
+            (let ((r1 (proc/run (list curl "-fSL" url "-o" tgz))))
+              (if (not (= (get r1 "code") 0))
+                (do
+                  (when (fs/exists? tgz) (try (fs/rm tgz) (catch _ nil)))
+                  (map "ok" false "err" (str "curl failed: " (get r1 "err"))))
+                (let ((r2 (proc/run (list tar "-xzf" (path/basename tgz)) (map "cwd" data-dir))))
+                  (try (fs/rm tgz) (catch _ nil))
+                  (if (not (= (get r2 "code") 0))
+                    (map "ok" false "err" (str "tar failed: " (get r2 "err")))
+                    (let ((entries (fs/list sdir)) (srcs (list)) (i 0))
+                      (while (< i (len entries))
+                        (let ((f (nth entries i)))
+                          (when (and (str/ends-with? f ".c") (not (= f "luac.c")))
+                            (set! srcs (push srcs (path/join sdir f)))))
+                        (set! i (+ i 1)))
+                      (println (str "Compiling Lua " lver " via ext/compilers/cc..."))
+                      (ext/use "cc")
+                      (let ((os (sys/os))
+                            (defs (cond ((= os "windows") (list))
+                                        ((= os "macos")   (list "LUA_USE_MACOSX"))
+                                        (else             (list "LUA_USE_POSIX" "LUA_USE_DLOPEN"))))
+                            (libs (cond ((= os "windows") (list))
+                                        ((= os "macos")   (list "m"))
+                                        (else             (list "m" "dl")))))
+                        (ext/invoke "cc" "compile" srcs out
+                                    (map "include_dirs" (list sdir) "defines" defs "libs" libs "std" "c99"))
+                        (set! LUA_INFO (lua-detect-impl ctx))
+                        (map "ok" (fs/file? out) "msg" (str "built Lua " lver " -> " out))))))))))))))
+
+(defn lua/info ()
+  (when (nil? LUA_INFO) (set! LUA_INFO (lua-detect-impl (map))))
+  LUA_INFO)
+
+(defn lua-eval-raw (expr)
+  (let ((info (lua/info)))
+    (when (not (get info "ready" false)) (error "lua/eval: lua not installed"))
+    ; Route user print() to stderr so stdout carries only the evaluated expression; newline guards -- comments
+    (let ((code (str "local __p = print; print = function(...) for i=1,select('#',...) do if i>1 then io.stderr:write('\\t') end io.stderr:write(tostring(select(i,...))) end io.stderr:write('\\n') end\n"
+                     "local __v = (\n" expr "\n)\nio.write(tostring(__v))")))
+      (proc/run (list (get info "path") "-e" code)))))
+
+(defn lua/eval (expr)
+  (let ((r (lua-eval-raw expr)))
+    (when (not (= (get r "code") 0))
+      (error (str "lua/eval failed: " (get r "err" ""))))
+    (get r "out" "")))
+
+(defn lua/run (script args)
+  (let ((info (lua/info))
+        (sp (if (and (str? script) (str/starts-with? script "-") (not (= script "-"))) (str "./" script) script))
+        (argv (list (get info "path") sp)) (i 0))
+    (when (not (get info "ready" false)) (error "lua/run: lua not installed"))
+    (while (< i (len args)) (set! argv (push argv (nth args i))) (set! i (+ i 1)))
+    (proc/run argv)))
+
+(ext/define (map
+  "name"     "lua"
+  "kind"     "language"
+  "version"  "5.4.7"
+  "summary"  "Lua / LuaJIT runtime extension (auto-builds Lua 5.4.7 from source via cc!)"
+  "license"  "MIT (upstream Lua)"
+  "upstream" (map "url" "https://www.lua.org/ftp/" "ref" "5.4.7")
+  "requires" (list)
+  "needs"    (list "exec" "fs-read" "fs-write" "net")
+  "detect"   lua-detect-impl
+  "install"  lua-install-impl
+  "api"      (map "info" lua/info "eval" lua/eval "run" lua/run)
+  "exports"  (fn (ctx) (set! LUA_INFO (lua-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (cond
+                 ((= (len args) 0) (println (json/encode (lua/info))) 0)
+                 ((= (nth args 0) "-e")
+                  (when (< (len args) 2) (eprintln "usage: run lua -e <expr>") (sys/exit 2))
+                  (let ((r (lua-eval-raw (nth args 1))))
+                    (when (> (str/len (get r "err" "")) 0) (eprintln (get r "err")))
+                    (if (= (get r "code") 0)
+                      (do (println (get r "out" "")) 0)
+                      (get r "code"))))
+                 (else
+                  (let ((r (lua/run (nth args 0) (rest args))))
+                    (when (> (str/len (get r "out" "")) 0) (print (get r "out")))
+                    (when (> (str/len (get r "err" "")) 0) (eprintln (get r "err")))
+                    (get r "code")))))))

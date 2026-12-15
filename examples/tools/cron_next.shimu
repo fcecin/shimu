@@ -1,0 +1,480 @@
+#!/usr/bin/env shimu
+; examples/tools/cron_next.shimu - Cron expression parser, explainer, and calculator
+;
+; Reads a 5-field cron expression in UTC. Explains it, finds its errors, and calculates
+; its next times. The rules are the rules of Vixie cron (Debian, Ubuntu, BSD, and macOS).
+;
+; Usage:  shimu examples/tools/cron_next.shimu explain|validate|next [options] EXPRESSION
+; Exit:   0 = success, 1 = invalid expression or no next time, 2 = usage error
+
+(def TOOL "cron_next")
+
+(def HELP "cron_next - Cron expression parser, explainer, and calculator (UTC)
+
+Usage:
+  cron_next.shimu explain EXPRESSION
+  cron_next.shimu validate EXPRESSION
+  cron_next.shimu next [--from TIME] [-n COUNT] [--json] EXPRESSION
+
+Commands:
+  explain     Write the schedule as a sentence.
+  validate    Find the errors in an expression, and expressions that never run.
+  next        Show the next times, with the day of the week.
+
+Options:
+  --from TIME   Start after this time: ISO 8601 or epoch seconds. Default: now.
+  -n COUNT      Number of times to show, from 1 to 1000. Default: 5.
+  --json        Write the times as JSON.
+  -h, --help    Show this help.
+  --self-test   Run the built-in tests.
+
+Fields:  minute 0-59, hour 0-23, day of month 1-31, month 1-12 or JAN-DEC,
+         day of week 0-7 or SUN-SAT (0 and 7 are Sunday)
+Values:  *   */5   10   1-5   1-30/2   1,15,20-25
+Macros:  @hourly @daily @midnight @weekly @monthly @yearly @annually
+
+If the two day fields have limits, the job runs when one or the other matches.
+If one of them starts with '*' (also '*/2'), the job runs only when both match.
+
+Exit codes: 0 = success, 1 = invalid expression or no next time, 2 = usage error.
+
+Examples:
+  cron_next.shimu explain '*/15 9-17 * * MON-FRI'
+  cron_next.shimu next --from 2026-01-01T00:00:00Z -n 3 '0 0 29 2 *'")
+
+; ---- Errors and command line -----------------------------------------------
+; A usage error has this prefix. The entry point gives it exit code 2.
+(defn usage-error (msg) (error (str "usage: " msg)))
+
+(defn parse-args (argv)
+  (let ((opts (map)) (pos (list)) (todo argv))
+    (while (> (len todo) 0)
+      (let ((a (first todo)))
+        (cond
+          ((not (str/starts-with? a "-")) (set! pos (push pos a)))
+          ((= a "--json") (set! opts (assoc opts a true)))
+          ((not (list/contains? (list "--from" "-n") a)) (usage-error (str "unknown option '" a "'")))
+          ((< (len todo) 2) (usage-error (str "option '" a "' needs a value")))
+          (else (set! opts (assoc opts a (nth todo 1))) (set! todo (rest todo))))
+        (set! todo (rest todo))))
+    (map "opts" opts "pos" pos)))
+
+(defn digits? (s) (and (!= s "") (= (str/trim s "0123456789") "")))
+
+; ---- Field parser ----------------------------------------------------------
+(def MONTHS (str/split-ws "January February March April May June July August September October November December"))
+(def WEEKDAYS (str/split-ws "Sunday Monday Tuesday Wednesday Thursday Friday Saturday"))
+
+; names has the short names. The first name is for the lowest value.
+(def FIELDS
+  (list
+    (map "name" "minute" "low" 0 "high" 59 "names" (list))
+    (map "name" "hour" "low" 0 "high" 23 "names" (list))
+    (map "name" "day of month" "low" 1 "high" 31 "names" (list))
+    (map "name" "month" "low" 1 "high" 12 "names" (str/split-ws "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC"))
+    (map "name" "day of week" "low" 0 "high" 7 "names" (str/split-ws "SUN MON TUE WED THU FRI SAT"))))
+
+(defn field-error (field msg) (error (str (get field "name") ": " msg)))
+
+(defn parse-value (field text)
+  (if (digits? text)
+    (let ((value (if (> (str/len text) 4) -1 (to-int text))))
+      (unless (and (>= value (get field "low")) (<= value (get field "high")))
+        (field-error field (str "'" text "' is not in the range " (get field "low") "-" (get field "high"))))
+      value)
+    (let ((i (list/index-of (get field "names") (str/upper text))))
+      (when (< i 0) (field-error field (str "'" text "' is not a valid value")))
+      (+ i (get field "low")))))
+
+; cron accepts a range that goes backward, but then cron does not run the job. Show the correct text.
+(defn backward-error (field text low high)
+  (let ((top (if (= (get field "high") 7) 6 (get field "high")))
+        (bottom (get field "low")))
+    (field-error field
+      (str "the range '" text "' goes backward, so the job never runs (use '"
+           low (if (= low top) "" (str "-" top)) "," bottom (if (= high bottom) "" (str "-" high)) "')"))))
+
+; Parse one item of a list into (low high step whole). whole is true for '*'.
+(defn parse-item (field text)
+  (let ((parts (str/split text "/"))
+        (base (first parts))
+        (ends (str/split base "-"))
+        (whole (= base "*")))
+    (when (or (> (len parts) 2) (> (len ends) 2) (list/contains? ends "") (= (list/last parts) ""))
+      (field-error field (str "'" text "' is not valid")))
+    (let ((step (if (= (len parts) 1) 1
+                  (let ((raw (nth parts 1)))
+                    (if (digits? raw)
+                      (let ((nz (str/trim-left raw "0")))
+                        (if (= nz "") 0 (try (to-int nz) (catch _ 1000))))
+                      0))))
+          (low (if whole (get field "low") (parse-value field (first ends))))
+          (high (if whole (get field "high") (parse-value field (list/last ends)))))
+      (when (< step 1) (field-error field (str "the step in '" text "' must be a number above 0")))
+      (when (and (= (len parts) 2) (not whole) (= (len ends) 1))
+        (field-error field (str "a step needs a range or '*' (use '" base "-" (get field "high") "/" (nth parts 1) "')")))
+      (when (> low high) (backward-error field text low high))
+      (list low high step whole))))
+
+; Set one bit for each value. Bit 5 is the value 5.
+(defn item-mask (item)
+  (let ((low (first item)) (step (nth item 2))
+        (count (+ (/ (- (nth item 1) low) step) 1)))
+    (if (= step 1)
+      (bit/shl (- (bit/shl 1 count) 1) low)
+      (list/reduce (fn (mask k) (bit/or mask (bit/shl 1 (+ low (* k step))))) 0 (range count)))))
+
+; A field becomes {items mask star all}. star is true if the text starts with '*', as in Vixie cron.
+(defn parse-field (field text)
+  (let ((all (= text "*"))
+        (items (cond
+                 ; These two cases are only a faster way for the most frequent fields.
+                 (all (list (list (get field "low") (get field "high") 1 true)))
+                 ((digits? text) (let ((v (parse-value field text))) (list (list v v 1 false))))
+                 (else (list/map (fn (t) (parse-item field t)) (str/split text ",")))))
+        (mask (list/reduce (fn (acc it) (bit/or acc (item-mask it))) 0 items)))
+    (map "items" items
+         ; Day 7 is also Sunday, so move bit 7 to bit 0.
+         "mask" (if (= (get field "high") 7) (bit/and (bit/or mask (bit/shr mask 7)) 127) mask)
+         "star" (or all (str/starts-with? text "*"))
+         "all" all)))
+
+(def MACROS
+  (map "@yearly" "0 0 1 1 *" "@annually" "0 0 1 1 *" "@monthly" "0 0 1 * *"
+       "@weekly" "0 0 * * 0" "@daily" "0 0 * * *" "@midnight" "0 0 * * *" "@hourly" "0 * * * *"))
+
+; Parse an expression into a schedule. {minute hour dom month dow} have the bits of each field,
+; both is true if the two day fields must match, and fields has the parsed fields.
+(defn parse-cron (expr)
+  (let ((text (str/trim expr))
+        (words (str/split-ws (get MACROS text text))))
+    (when (= text "@reboot") (error "@reboot runs at system start and has no next time"))
+    (when (and (str/starts-with? text "@") (not (has? MACROS text))) (error (str "unknown macro '" text "'")))
+    (unless (= (len words) 5) (error (str "expected 5 fields, got " (len words))))
+    (let ((fields (list/zip-with parse-field FIELDS words)))
+      (map/merge
+        (zip-map (list "minute" "hour" "dom" "month" "dow") (list/map (fn (f) (get f "mask")) fields))
+        (map
+        "fields" fields
+        ; Vixie cron requires both day fields to match if either starts with '*'.
+        "both" (or (get (nth fields 2) "star") (get (nth fields 4) "star")))))))
+
+; ---- Calendar --------------------------------------------------------------
+; Find the lowest bit at position i or above. Returns -1 if there is none.
+(defn next-bit (mask i)
+  (let ((above (bit/and mask (bit/shl -1 i))))
+    (if (= above 0) -1 (bit/ctz above))))
+
+(defn floor-mod (a n) (% (+ (% a n) n) n))
+
+(defn last-day (year month)
+  (case month
+    (2 (if (and (= (% year 4) 0) (or (!= (% year 100) 0) (= (% year 400) 0))) 29 28))
+    (4 30) (6 30) (9 30) (11 30)
+    (else 31)))
+
+; The bits 1, 8, 15, 22, and 29. A product with this number copies 7 bits to 5 weeks.
+(def WEEKS 541098242)
+
+; Set one bit for each day of a month when the job runs.
+(defn day-mask (sched year month)
+  (let ((dow (get sched "dow"))
+        (wday (get (time/parts (time/make-utc year month 1)) "wday"))
+        ; Rotate the week, so bit 0 is the weekday of day 1.
+        (week (bit/and (bit/or (bit/shr dow wday) (bit/shl dow (- 7 wday))) 127))
+        (join (if (get sched "both") bit/and bit/or)))
+    (bit/and (join (get sched "dom") (* week WEEKS))
+             (- (bit/shl 2 (last-day year month)) 2))))
+
+; Tell if no date matches, such as "0 0 30 2 *". Each weekday can be a February 29,
+; so only the length of the months is important.
+(defn never? (sched)
+  (let ((first-day (bit/ctz (get sched "dom"))))
+    (and (get sched "both")
+         (> first-day 29)
+         (list/all?
+           (fn (m) (or (= (bit/and (get sched "month") (bit/shl 1 m)) 0) (> first-day (last-day 2000 m))))
+           (range 1 13)))))
+
+(def MIN-EPOCH (time/make-utc 1 1 1))
+(def MAX-DAY (time/make-utc 9999 12 31))
+(def MAX-EPOCH (+ MAX-DAY 86399))
+
+; Find the first day that matches, at midnight or after it.
+; Returns nil if there is none before the year 10000.
+(defn next-day (sched midnight)
+  (if (> midnight MAX-DAY)
+    nil
+    (let ((p (time/parts midnight))
+          (year (get p "year")) (month (get p "month")) (day (get p "day"))
+          (months (get sched "month"))
+          (found nil))
+      (while (and (nil? found) (<= year 9999))
+        (let ((m (next-bit months month))
+              (d (if (< m 0) -1 (next-bit (day-mask sched year m) (if (= m month) day 1)))))
+          (cond
+            ((> d 0) (set! found (time/make-utc year m d)))
+            ((< m 0) (set! year (+ year 1)) (set! month 1) (set! day 1))
+            (else (set! month (+ m 1)) (set! day 1)))))
+      found)))
+
+; Find the first time of day at or after a minute of the day (0 to 1439), or nil.
+(defn next-time (sched from)
+  (let ((hours (get sched "hour"))
+        (minutes (get sched "minute"))
+        (hour (/ from 60))
+        (minute (next-bit minutes (% from 60))))
+    (if (and (= (next-bit hours hour) hour) (>= minute 0))
+      (+ (* hour 60) minute)
+      (let ((later (next-bit hours (+ hour 1))))
+        (if (< later 0) nil (+ (* later 60) (next-bit minutes 0)))))))
+
+; Find the first run after an epoch time. Returns nil if there is none.
+(defn next-run (sched after)
+  (cond
+    ((or (< after MIN-EPOCH) (>= after (+ MAX-DAY 86340))) nil)
+    (else
+      (let ((start (+ (- after (floor-mod after 60)) 60))
+            (midnight (- start (floor-mod start 86400)))
+            (day (next-day sched midnight))
+            (time (if (= day midnight) (next-time sched (/ (- start midnight) 60)) nil)))
+        (if time
+          (+ day (* time 60))
+          (let ((other (if (= day midnight) (next-day sched (+ midnight 86400)) day)))
+            (if other (+ other (* (next-time sched 0) 60)) nil)))))))
+
+(defn next-runs (sched after count)
+  (let ((runs (list)) (t after))
+    (while (and t (< (len runs) count))
+      (set! t (next-run sched t))
+      (when t (set! runs (push runs t))))
+    runs))
+
+; ---- Explainer -------------------------------------------------------------
+(defn and-list (xs)
+  (case (len xs)
+    (1 (first xs))
+    (2 (str/join xs " and "))
+    (else (str (str/join (list/init xs) ", ") ", and " (list/last xs)))))
+
+(defn ordinal (n)
+  (str n (if (= (% (/ n 10) 10) 1) "th"
+           (case (% n 10) (1 "st") (2 "nd") (3 "rd") (else "th")))))
+
+; Write one item of a field, such as "5", "9 through 17", or "every 2nd hour from 8 through 18".
+; show changes a value into text.
+(defn item-text (item noun show)
+  (let ((low (first item)) (high (nth item 1)) (step (nth item 2))
+        (every (str "every " (if (= step 1) "" (str (ordinal step) " ")) noun))
+        (span (str (show low) " through " (show high))))
+    (cond
+      ((nth item 3) every)
+      ((= low high) (show low))
+      ((= step 1) span)
+      (else (str every " from " span)))))
+
+; Write all items of a field, such as "in hours 9 and 17". A label is necessary only before numbers.
+(defn describe (field prefix label noun show)
+  (let ((items (get field "items"))
+        (it (first items))
+        (number (and (not (nth it 3)) (= (nth it 2) 1)))
+        (many (or (> (len items) 1) (< (first it) (nth it 1)))))
+    (str prefix " "
+         (if (and number (!= label "")) (str label (if many "s " " ")) "")
+         (and-list (list/map (fn (i) (item-text i noun show)) items)))))
+
+(defn two-digits (n) (str/pad-left (to-str n) 2 "0"))
+
+; "0 9,17" becomes "at 09:00 and 17:00". Returns nil if there are ranges or more than 4 times.
+(defn clock-times (minutes hours)
+  (let ((single? (fn (it) (= (first it) (nth it 1)))))
+    (if (and (list/all? single? (concat minutes hours)) (<= (* (len minutes) (len hours)) 4))
+      (str "at "
+        (and-list
+          (list/flat-map
+            (fn (h) (list/map (fn (m) (str (two-digits (first h)) ":" (two-digits (first m)))) minutes))
+            hours)))
+      nil)))
+
+(defn explain-days (dom dow both)
+  (let ((dom-text (if (get dom "all") "" (str ", " (describe dom "on" "day" "day" to-str) " of the month")))
+        (dow-text (if (get dow "all") ""
+                    (describe dow "on" "" "day of the week" (fn (d) (nth WEEKDAYS (% d 7)))))))
+    (str dom-text
+         (cond ((= dow-text "") "") ((= dom-text "") ", ") (both ", but only ") (else " or "))
+         dow-text)))
+
+(defn explain-time (minute hour)
+  (let ((every-hour (get hour "all")))
+    (cond
+      ((get minute "all")
+        (str "every minute" (if every-hour "" (str ", " (describe hour "in" "hour" "hour" to-str)))))
+      (else
+        (str (describe minute "at" "minute" "minute" to-str)
+             (if every-hour " of every hour" (str ", " (describe hour "in" "hour" "hour" to-str))))))))
+
+(defn explain (sched)
+  (let ((fields (get sched "fields"))
+        (minute (first fields)) (hour (nth fields 1)) (month (nth fields 3))
+        (clock (clock-times (get minute "items") (get hour "items")))
+        (time (or clock (explain-time minute hour)))
+        (days (explain-days (nth fields 2) (nth fields 4) (get sched "both")))
+        (months (if (get month "all") ""
+                  (str ", " (describe month "in" "" "month" (fn (m) (nth MONTHS (- m 1)))))))
+        (dates (str days months)))
+    (str (str/upper (str/slice time 0 1)) (str/slice time 1)
+         (if (and clock (= dates "")) ", every day" dates) " (UTC).")))
+
+; ---- Commands, argv -> (code out) ------------------------------------------
+; Read ISO 8601 text or epoch seconds.
+; WORKAROUND: time/parse-iso rejects a fraction of a second, such as "12:00:00.123Z".
+(defn parse-time (text)
+  (if (or (digits? text) (and (str/starts-with? text "-") (digits? (str/slice text 1))))
+    (let ((v (try (to-int text)
+               (catch e (usage-error (str "--from '" text "' is out of range"))))))
+      (when (or (< v MIN-EPOCH) (> v MAX-EPOCH))
+        (usage-error (str "--from '" text "' is out of ISO-8601 range (0001..9999)")))
+      v)
+    (let ((p (str/split-once text "."))
+          (has-frac (and p (= (str/len (first p)) 19)
+                         (str/contains? "Tt " (str/slice (first p) 10 11))
+                         (= (str/slice (first p) 13 14) ":")
+                         (= (str/slice (first p) 16 17) ":"))))
+      (when (and has-frac (= (str/len (str/trim-left (nth p 1) "0123456789")) (str/len (nth p 1))))
+        (usage-error (str "--from '" text "' is not a valid time (empty fractional seconds)")))
+      (try (time/parse-iso (if has-frac (str (first p) (str/trim-left (nth p 1) "0123456789")) text))
+        (catch e (usage-error (str "--from '" text "' is not a valid time (" (str/strip-prefix e "time/parse-iso: ") ")")))))))
+
+(defn parse-valid (expr)
+  (let ((sched (parse-cron expr)))
+    (when (never? sched) (error "the job never runs, because no date matches"))
+    sched))
+
+(defn weekday (t) (str/slice (nth WEEKDAYS (get (time/parts t) "wday")) 0 3))
+
+(defn cmd-next (opts expr now)
+  (let ((count (get opts "-n" "5"))
+        (n (if (and (digits? count) (< (str/len count) 5)) (to-int count) 0))
+        (from (if (has? opts "--from") (parse-time (get opts "--from")) now)))
+    (unless (and (>= n 1) (<= n 1000)) (usage-error "-n must be a number from 1 to 1000"))
+    (let ((runs (next-runs (parse-valid expr) from n)))
+      (when (= runs (list)) (error "there is no next time before the year 10000"))
+      (list 0
+        (if (has? opts "--json")
+          (str (json/encode
+                 (map "expression" expr "from" (time/format-iso from)
+                      "next" (list/map (fn (t) (map "time" (time/format-iso t) "epoch" t "weekday" (weekday t))) runs))
+                 true) "\n")
+          (str/join (list/map (fn (t) (str (time/format-iso t) " " (weekday t) "\n")) runs) ""))))))
+
+(defn cmd-validate (opts expr now) (parse-valid expr) (list 0 "valid\n"))
+
+(defn cmd-explain (opts expr now) (list 0 (str (explain (parse-cron expr)) "\n")))
+
+; Run one command. Returns (code out err).
+(defn run-command (argv now)
+  (try
+    (let ((command (get (map "next" cmd-next "validate" cmd-validate "explain" cmd-explain) (or (first argv) ""))))
+      (when (nil? command) (usage-error "the command must be explain, validate, or next"))
+      (let ((args (parse-args (rest argv))) (opts (get args "opts")))
+        (unless (or (= (first argv) "next") (= opts (map))) (usage-error "this command has no options"))
+        (when (= (get args "pos") (list)) (usage-error "an expression is necessary"))
+        ; Accept the fields as one argument or as five.
+        (push (command opts (str/join (get args "pos") " ") now) "")))
+    (catch e
+      (if (str/starts-with? e "usage: ")
+        (list 2 "" (str TOOL ": " (str/strip-prefix e "usage: ") "\nTry '" TOOL ".shimu --help'."))
+        (list 1 "" (str TOOL ": " e))))))
+
+; ---- Self-test -------------------------------------------------------------
+(def CHECKS 0)
+(def FAILURES (list))
+
+(defn check (name got want)
+  (set! CHECKS (+ CHECKS 1))
+  (unless (= got want)
+    (set! FAILURES (push FAILURES (str name "\n    got:  " (repr got) "\n    want: " (repr want))))))
+
+; Each line of a table is "INPUT => EXPECTED".
+(defn check-table (name f table)
+  (list/map
+    (fn (line)
+      (let ((pair (str/split line " => ")))
+        (check (str name ": " (first pair)) (f (first pair)) (nth pair 1))))
+    (str/lines table)))
+
+; The input is "FROM | EXPRESSION". The result has the next time and the explanation.
+(defn describe-case (text)
+  (let ((parts (str/split text " | "))
+        (sched (parse-cron (nth parts 1)))
+        (t (next-run sched (time/parse-iso (first parts)))))
+    (str (if t (time/format-iso t) "none") " | " (explain sched))))
+
+(defn test-schedules ()
+  (check-table "schedule" describe-case
+"2026-12-31T23:59:59Z | * * * * * => 2027-01-01T00:00:00Z | Every minute (UTC).
+2026-12-11T17:45:00Z | */15 9-17 * * MON-FRI => 2026-12-14T09:00:00Z | At every 15th minute, in hours 9 through 17, on Monday through Friday (UTC).
+2099-03-01 | 0 0 29 2 * => 2104-02-29T00:00:00Z | At 00:00, on day 29 of the month, in February (UTC).
+2026-12-11T04:30:00Z | 30 4 13 * 5 => 2026-12-13T04:30:00Z | At 04:30, on day 13 of the month or on Friday (UTC).
+2026-12-01 | 0 0 */2 * 1 => 2026-12-07T00:00:00Z | At 00:00, on every 2nd day of the month, but only on Monday (UTC).
+2026-12-11T12:50:00Z | 5-7,50 8-20/4 * jan,dec fri-7 => 2026-12-11T16:05:00Z | At minutes 5 through 7 and 50, in every 4th hour from 8 through 20, on Friday through Sunday, in January and December (UTC).
+1969-12-31T23:58:59Z | 59 * * * * => 1969-12-31T23:59:00Z | At minute 59 of every hour (UTC).
+9999-12-31T23:58:00Z | 0 9,17 * * * => none | At 09:00 and 17:00, every day (UTC)."))
+
+; cron/match? is a second opinion. Test each hour of one day with the two methods.
+(defn test-agreement ()
+  (let ((start (time/make-utc 2026 12 13 12 0 0))
+        (expr "0 6-18/3 13 * 1-5")
+        (by-match (list/filter (fn (t) (cron/match? expr t)) (list/map (fn (k) (+ start (* k 3600))) (range 1 25)))))
+    (check "number of matches" (len by-match) 5)
+    (check "agrees with cron/match?" (next-runs (parse-cron expr) start 3) (list/take by-match 3))))
+
+(defn test-commands ()
+  (check-table "command"
+    (fn (line)
+      (let ((r (run-command (str/split line " ; ") 1796999100)))
+        (str (first r) " " (str/join (str/lines (str (nth r 1) (nth r 2))) " / "))))
+"validate ; 0 0 31 4,6 1 => 0 valid
+next ; --from ; 2026-12-11T10:00:00.250Z ; -n ; 1 ; 0 ; 12 ; * ; * ; * => 0 2026-12-11T12:00:00Z Fri
+validate ; 60 * * * * => 1 cron_next: minute: '60' is not in the range 0-59
+validate ; 0 0 * janu * => 1 cron_next: month: 'janu' is not a valid value
+validate ; 5/10 * * * * => 1 cron_next: minute: a step needs a range or '*' (use '5-59/10')
+validate ; */0 * * * * => 1 cron_next: minute: the step in '*/0' must be a number above 0
+validate ; 1,,2 * * * * => 1 cron_next: minute: '' is not valid
+validate ; 0 0 * * SAT-SUN => 1 cron_next: day of week: the range 'SAT-SUN' goes backward, so the job never runs (use '6,0')
+validate ; 0 22-2 * * * => 1 cron_next: hour: the range '22-2' goes backward, so the job never runs (use '22-23,0-2')
+validate ; * * * * => 1 cron_next: expected 5 fields, got 4
+validate ; 0 0 30 2 * => 1 cron_next: the job never runs, because no date matches
+validate ; @reboot => 1 cron_next: @reboot runs at system start and has no next time
+validate ; @often => 1 cron_next: unknown macro '@often'
+next ; -n ; 0 ; @daily => 2 cron_next: -n must be a number from 1 to 1000 / Try 'cron_next.shimu --help'.
+next ; --from ; noon ; @daily => 2 cron_next: --from 'noon' is not a valid time (invalid ISO-8601 string) / Try 'cron_next.shimu --help'.
+validate ; --json ; @daily => 2 cron_next: this command has no options / Try 'cron_next.shimu --help'.
+run => 2 cron_next: the command must be explain, validate, or next / Try 'cron_next.shimu --help'.
+next => 2 cron_next: an expression is necessary / Try 'cron_next.shimu --help'.")
+  (check "next as json" (json/parse (nth (run-command (list "next" "--json" "-n" "1" "@weekly") 0) 1))
+    (map "expression" "@weekly" "from" "1970-01-01T00:00:00Z"
+         "next" (list (map "time" "1970-01-04T00:00:00Z" "epoch" 259200 "weekday" "Sun")))))
+
+(defn self-test ()
+  (let ((crash (try (do (test-schedules) (test-agreement) (test-commands) nil)
+                 (catch e (str "stopped: " e)))))
+    (when crash (set! FAILURES (push FAILURES crash)))
+    (if (= FAILURES (list))
+      (do (println (str "PASS: " TOOL " (" CHECKS " checks)")) 0)
+      (do (list/map (fn (f) (eprintln (str "FAIL: " f))) FAILURES)
+          (eprintln (str "FAIL: " TOOL " (" (len FAILURES) " of " CHECKS " checks)"))
+          1))))
+
+; ---- Entry point -----------------------------------------------------------
+(defn main (argv)
+  (cond
+    ((or (list/contains? argv "--help") (list/contains? argv "-h")) (println HELP) 0)
+    ((= argv (list "--self-test")) (self-test))
+    (else
+      (let ((r (run-command argv (sys/time))))
+        (print (nth r 1))
+        (unless (= (nth r 2) "") (eprintln (nth r 2)))
+        (first r)))))
+
+(sys/exit (main (sys/args)))

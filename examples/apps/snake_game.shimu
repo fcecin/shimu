@@ -1,0 +1,855 @@
+#!/usr/bin/env shimu
+; examples/apps/snake_game.shimu - Real-time terminal snake game
+;
+; The parts of the game:
+;   - A pure game core. A game is a map. `step` and `dispatch` give a new map.
+;   - An input decoder. It changes the maps of `tty/read-event` into game actions.
+;   - A double-buffered renderer. A frame is a list of code strings with one byte for each cell.
+;     The renderer compares the new frame with the frame on the screen. It writes only the changed cells.
+;   - An autopilot for --demo, and replay files that record the moves of a game.
+;   - A high-score table in a JSON file, and sound effects that the `audio/*` builtins make.
+; The self-test calls the same functions as the game. It does not need a terminal.
+;
+; WORKAROUND: the POSIX sh runtime gets slower when the program and its heap get larger.
+; Thus the code is compact, a game update makes one new map with `map/merge`, and the self-test uses
+; small boards and compares lists of results in one check (check-all).
+
+(def PROG "snake_game")
+
+(def USAGE "Usage: snake_game.shimu [play] [options]         Play the game in the terminal
+       snake_game.shimu --demo [options]         Let the autopilot play
+       snake_game.shimu replay FILE [options]    Play a replay file again and verify it
+       snake_game.shimu scores                   Show the high-score table
+       snake_game.shimu sfx DIR [NAME...]        Write sound effects as WAV files to DIR
+       snake_game.shimu keys                     Show the decoded key events (input test)
+
+Options:
+  --wrap            The snake goes through the edges (default: the edges are walls)
+  --size WxH        Board size in cells, 6x4 to 60x40 (default: fit the terminal, max 30x18)
+  --speed MS        Time of one tick at level 1, 40..1000 ms (default 150)
+  --seed N          Seed of the food generator (default: the clock)
+  --no-sfx          Disable sound effects (aliases: --nosfx; sound is on by default when
+                    a host audio player is found; WAV cache in $XDG_CACHE_HOME/shimu-snake)
+  --ascii           Use ASCII characters, not Unicode blocks
+  --name NAME       Name in the high-score table (default: $USER)
+  --scores FILE     High-score file (default: $SNAKE_SCORES, else
+                    $XDG_STATE_HOME/shimu-snake/scores.json or ~/.local/state/shimu-snake/scores.json)
+  --no-save         Do not write the high-score file
+  --record FILE     Write the moves of the last game to FILE (JSON replay)
+  --ticks N         Demo and replay: stop after N ticks (default 2000)
+  --fast            Demo and replay: no delay between the frames
+  --plain           Demo and replay: no animation, show the last frame as text
+                    (automatic when the input or the output is not a terminal)
+  --rate HZ         sfx: sample rate, 8000..48000 (default 22050)
+  --scale PCT       sfx: time scale of the effects, 1..400 percent (default 100)
+  -h, --help        Show this text
+  --self-test       Run the built-in checks (no terminal necessary)
+
+Keys: arrows, WASD or hjkl turn the snake. Hold the key of the current direction to go faster.
+      p or space: pause.  r or enter: new game after a game over.  m: sound on/off.
+      q, Esc, Ctrl-C: quit.
+Effects: start, eat, level, die.
+Exit: 0 = success, 1 = failure, 2 = incorrect command line")
+
+; WORKAROUND: a string literal cannot contain ESC ("\e" and "\u001b" are not escapes), so the program makes the byte.
+(def ESC (str/from-bytes (list 27)))
+(def CSI (str ESC "["))
+(def USAGE-TAG "usage: ")
+(defn usage-error (msg) (error (str USAGE-TAG msg)))
+(defn result (code out err) (map "code" code "out" out "err" err))
+; error-of runs thunk. It gives the error message, or nil if there is no error.
+(defn error-of (thunk) (try (do (thunk) nil) (catch e e)))
+
+; ---- Rules -----------------------------------------------------------------
+(def DIRS (map "up" (list 0 -1) "down" (list 0 1) "left" (list -1 0) "right" (list 1 0)))
+(def OPPOSITE (map "up" "down" "down" "up" "left" "right" "right" "left"))
+(def DIR-ORDER (list "up" "right" "down" "left"))
+(def GROW-PER-FOOD 2)
+(def FOODS-PER-LEVEL 5)
+(def MAX-QUEUE 3)
+
+; new-game seeds the generator, puts a snake of 3 cells in the center and adds the first food.
+(defn new-game (w h mode speed seed)
+  (when (or (< w 6) (< h 4)) (error "the board must have at least 6x4 cells"))
+  (rand/seed seed)
+  (let ((c (+ (* (/ h 2) w) (/ w 2)))
+        (g (map "w" w "h" h "mode" mode "speed" speed "seed" seed "snake" (list c (- c 1) (- c 2))
+                "dir" "right" "queue" (list) "grow" 0 "food" -1 "score" 0 "eaten" 0 "level" 1 "ticks" 0
+                "state" "ready" "cause" "" "boost" false "events" (list) "moves" (list) "quit" false)))
+    (assoc g "food" (spawn-food g))))
+
+; spawn-food gives a random free cell, or -1 when the snake fills the board.
+; It tries 8 random cells first. Then it selects one cell from the list of free cells.
+(defn spawn-food (g)
+  (let ((n (* (get g "w") (get g "h"))) (snake (get g "snake")) (found -1) (tries 0))
+    (while (and (< found 0) (< tries 8))
+      (let ((i (rand/int n))) (unless (list/contains? snake i) (set! found i)))
+      (set! tries (+ tries 1)))
+    (if (>= found 0)
+      found
+      (let ((free (list/reject (fn (i) (list/contains? snake i)) (range n))))
+        (if (= (len free) 0) -1 (nth free (rand/int (len free))))))))
+
+; next-cell gives the cell after `i` in direction `dir`, or -1 for a wall.
+(defn next-cell (g i dir)
+  (let ((w (get g "w")) (h (get g "h")) (d (get DIRS dir))
+        (x (+ (% i w) (first d))) (y (+ (/ i w) (nth d 1))))
+    (cond
+      ((= (get g "mode") "wrap") (+ (* (% (+ y h) h) w) (% (+ x w) w)))
+      ((or (< x 0) (>= x w) (< y 0) (>= y h)) -1)
+      (else (+ (* y w) x)))))
+
+(defn game-over (g cause)
+  (map/merge g (map "state" "over" "cause" cause "boost" false
+                    "events" (push (get g "events") (if (= cause "win") "win" "die")))))
+
+(defn eat (g)
+  (let ((eaten (+ (get g "eaten") 1))
+        (up (= (% eaten FOODS-PER-LEVEL) 0))
+        (g1 (map/merge g (map "eaten" eaten "score" (+ (get g "score") (* 10 (get g "level")))
+                              "level" (if up (+ (get g "level") 1) (get g "level"))
+                              "events" (if up (list "eat" "level") (list "eat")))))
+        (food (spawn-food g1)))
+    (if (< food 0) (game-over (assoc g1 "food" -1) "win") (assoc g1 "food" food))))
+
+; step moves the snake one cell. A move into the tail cell is permitted when the tail moves away.
+; The first queued direction applies to this tick. A change of direction goes into "moves".
+(defn step (g)
+  (if (!= (get g "state") "playing")
+    g
+    (let ((queue (get g "queue"))
+          (dir (if (= (len queue) 0) (get g "dir") (first queue)))
+          (tick (+ (get g "ticks") 1))
+          (snake (get g "snake"))
+          (head (next-cell g (first snake) dir))
+          (ate (= head (get g "food")))
+          (grow (+ (get g "grow") (if ate GROW-PER-FOOD 0)))
+          (body (if (> grow 0) snake (list/drop-last snake 1)))
+          (base (map "dir" dir "queue" (if (= (len queue) 0) queue (rest queue)) "ticks" tick "events" (list)
+                     "moves" (if (= dir (get g "dir")) (get g "moves") (push (get g "moves") (list tick dir))))))
+      (cond
+        ((< head 0) (game-over (map/merge g base) "wall"))
+        ((list/contains? body head) (game-over (map/merge g base) "self"))
+        (else (let ((g2 (map/merge g base (map "snake" (concat (list head) body) "grow" (max 0 (- grow 1))))))
+                (if ate (eat g2) g2)))))))
+
+; tick-ms gives the time of one tick. Each level takes 10 ms off, down to 50 ms (or the start speed,
+; if it is faster). A held key halves the time.
+(defn tick-ms (g)
+  (let ((base (max (min 50 (get g "speed")) (- (get g "speed") (* 10 (- (get g "level") 1))))))
+    (if (get g "boost") (max 25 (/ base 2)) base)))
+
+(defn planned-dir (g) (let ((q (get g "queue"))) (if (= (len q) 0) (get g "dir") (list/last q))))
+
+; turn puts a direction in the queue. It ignores a reverse, a repeat and a full queue.
+; In the "ready" state, the first turn starts the game.
+(defn turn (g dir)
+  (let ((st (get g "state")) (last (planned-dir g)) (q (get g "queue")))
+    (cond
+      ((or (= st "over") (= st "paused")) g)
+      ((or (= dir last) (= dir (get OPPOSITE last)) (>= (len q) MAX-QUEUE))
+        (map/merge g (map "state" "playing" "boost" false)))
+      (else (map/merge g (map "state" "playing" "boost" false "queue" (push q dir)))))))
+
+(defn restart (g)
+  (map/merge (new-game (get g "w") (get g "h") (get g "mode") (get g "speed") (rand/int 1 1000000000))
+             (map "mute" (get g "mute" false) "games" (+ (get g "games" 1) 1))))
+
+; ---- Input decoder ---------------------------------------------------------
+(def KEY-DIRS (map "up" "up" "down" "down" "left" "left" "right" "right" "w" "up" "a" "left" "s" "down"
+                   "d" "right" "W" "up" "A" "left" "S" "down" "D" "right" "k" "up" "h" "left" "j" "down" "l" "right"))
+(def KEY-COMMANDS (map "p" "pause" "P" "pause" "space" "pause" "q" "quit" "Q" "quit" "escape" "quit"
+                       "r" "restart" "R" "restart" "enter" "restart" "m" "mute" "M" "mute"))
+(def KIND-ACTS (map "down" "turn" "repeat" "hold" "up" "release"))
+(def TICK-EVENT (map "type" "timeout" "key" "" "code" 0 "ctrl" false "alt" false "shift" false "protocol" "none"))
+
+(defn action (name dir) (map "act" name "dir" dir))
+
+; decode-event changes a `tty/read-event` map into an action. In raw mode Ctrl-C is a key, not a signal.
+; A key-down of a direction turns the snake. A repeat holds it (faster). A key-up releases it.
+; Other keys act only on key-down. Thus a held "p" does not toggle the pause again and again.
+(defn decode-event (ev)
+  (let ((kind (get ev "type")) (key (get ev "key" "")))
+    (cond
+      ((= kind "timeout") (action "tick" nil))
+      ((= kind "eof") (action "quit" nil))
+      ((get ev "ctrl" false) (action (if (and (= kind "down") (or (= key "c") (= key "d"))) "quit" "none") nil))
+      ((get ev "alt" false) (action "none" nil))
+      ((and (has? KEY-DIRS key) (has? KIND-ACTS kind)) (action (get KIND-ACTS kind) (get KEY-DIRS key)))
+      ((and (= kind "down") (has? KEY-COMMANDS key)) (action (get KEY-COMMANDS key) nil))
+      (else (action "none" nil)))))
+
+; dispatch applies one action to the game.
+(defn dispatch (g a)
+  (let ((act (get a "act")) (st (get g "state")))
+    (cond
+      ((= act "tick") (step g))
+      ((= act "turn") (turn g (get a "dir")))
+      ((= act "hold")
+        (if (and (= st "playing") (= (get a "dir") (planned-dir g))) (assoc g "boost" true) (turn g (get a "dir"))))
+      ((= act "release") (assoc g "boost" false))
+      ((= act "pause")
+        (case st
+          ("playing" (map/merge g (map "state" "paused" "boost" false)))
+          ("paused" (assoc g "state" "playing"))
+          ("ready" (assoc g "state" "playing"))
+          (else g)))
+      ((= act "restart") (if (= st "over") (restart g) g))
+      ((= act "quit") (assoc g "quit" true))
+      ((= act "mute") (assoc g "mute" (not (get g "mute" false))))
+      (else g))))
+
+; ---- Renderer --------------------------------------------------------------
+; A frame row has one code byte for each cell. Each cell is 2 columns wide on the screen.
+; Codes: "." empty, "B" body, "H" head, "F" food, "X" crash. No glyph contains a code byte.
+(def THEMES (map
+  "unicode" (list (list "." "  ") (list "B" (ansi/style "▓▓" "green")) (list "H" (ansi/style "██" (list "bold" "bright-green")))
+                  (list "F" (ansi/style "◆ " (list "bold" "bright-red"))) (list "X" (ansi/style "✖ " (list "bold" "bright-yellow" "bg-red"))))
+  "ascii" (list (list "." "  ") (list "B" "oo") (list "H" "@@") (list "F" "<>") (list "X" "##"))))
+(def CODES (list "." "B" "H" "F" "X"))
+(def BOXES (map "unicode" (list "┌" "─" "┐" "│" "└" "┘") "ascii" (list "+" "-" "+" "|" "+" "+")))
+(def TOP 3)
+
+(defn paint (s i code) (str (str/slice s 0 i) code (str/slice s (+ i 1))))
+
+; frame-rows gives the frame of a game: one code string for each board row.
+(defn frame-rows (g)
+  (let ((w (get g "w")) (snake (get g "snake")) (food (get g "food"))
+        (body (list/reduce (fn (b i) (paint b i "B")) (str/repeat "." (* w (get g "h"))) (rest snake)))
+        (board (paint (if (>= food 0) (paint body food "F") body) (first snake)
+                      (if (and (= (get g "state") "over") (!= (get g "cause") "win")) "X" "H"))))
+    (list/map (fn (y) (str/slice board (* y w) (* (+ y 1) w))) (range (get g "h")))))
+
+; diff-spans compares two frames. For each changed row it gives (row first-cell end-cell).
+; The span starts after the common prefix and stops before the common suffix of the two rows.
+(defn diff-spans (front back)
+  (list/compact
+    (list/map (fn (y)
+                (let ((a (nth front y)) (b (nth back y)))
+                  (unless (= a b)
+                    (list y (str/len (str/common-prefix (list a b))) (- (str/len b) (str/len (str/common-suffix (list a b))))))))
+              (range (len back)))))
+
+(defn goto (row col) (str CSI row ";" col "H"))
+
+(defn glyphs (theme codes)
+  (list/reduce (fn (s pair) (str/replace s (first pair) (nth pair 1))) codes (get THEMES theme)))
+
+(defn emit-spans (theme back spans)
+  (str/join (list/map (fn (sp) (str (goto (+ TOP (first sp)) (+ 2 (* 2 (nth sp 1))))
+                                    (glyphs theme (str/slice (nth back (first sp)) (nth sp 1) (nth sp 2)))))
+                      spans) ""))
+
+(defn cause-text (cause)
+  (case cause ("wall" "hit a wall") ("self" "hit itself") ("win" "the board is full, you win") (else "stopped")))
+
+(defn hud-text (g best)
+  (str " SNAKE  score " (get g "score") "  length " (len (get g "snake")) "  level " (get g "level")
+       "  best " (max best (get g "score")) "  " (get g "mode") (if (get g "boost") "  >>" "")
+       (if (get g "mute" false) "  (muted)" "")))
+
+(defn status-text (g)
+  (case (get g "state")
+    ("ready" " Push an arrow key, WASD or hjkl to start.  p: pause  q: quit")
+    ("paused" " PAUSED - push p to continue, q to quit")
+    ("over" (str " GAME OVER: " (cause-text (get g "cause")) (if (get g "rank") (str " - high score #" (get g "rank")) "")
+                 ".  r: new game  q: quit"))
+    (else (get g "label" " Hold a key to go faster.  p: pause  m: sound  q: quit"))))
+
+; border gives the lines of the box around the board, with `fill` as the content of each row.
+(defn border (g theme fill)
+  (let ((b (get BOXES theme)) (bar (str/repeat (nth b 1) (* 2 (get g "w")))))
+    (concat (list (str (nth b 0) bar (nth b 2))) (list/map (fn (r) (str (nth b 3) r (nth b 3))) fill)
+            (list (str (nth b 4) bar (nth b 5))))))
+
+; chrome clears the screen and draws the border. The front buffer after it is `blank-front`.
+(defn chrome (g theme)
+  (str CSI "0m" CSI "2J"
+       (str/join (list/map (fn (p) (str (goto (+ TOP -1 (first p)) 1) (nth p 1)))
+                           (list/enumerate (border g theme (list/repeat (get g "h") (str/repeat " " (* 2 (get g "w")))))))
+                 "")))
+
+(defn blank-front (g) (map "rows" (list/repeat (get g "h") (str/repeat "." (get g "w"))) "hud" "" "status" ""))
+
+; render compares the game with the front buffer. It gives (list screen-text new-front).
+(defn render (g front theme best)
+  (let ((rows (frame-rows g)) (hud (ansi/style (hud-text g best) (list "bold" "bright-cyan"))) (status (status-text g)))
+    (list (str (emit-spans theme rows (diff-spans (get front "rows") rows))
+               (if (= hud (get front "hud")) "" (str (goto 1 1) hud CSI "K"))
+               (if (= status (get front "status")) "" (str (goto (+ TOP (get g "h") 1) 1) status CSI "K")))
+          (map "rows" rows "hud" hud "status" status))))
+
+; plain-board gives the board as plain text, for output that is not a terminal.
+(defn plain-board (g theme)
+  (str/join (border g theme (list/map (fn (r) (ansi/strip (glyphs theme r))) (frame-rows g))) "\n"))
+
+; ---- Autopilot -------------------------------------------------------------
+(defn dist (g i j)
+  (let ((w (get g "w")) (h (get g "h")) (wrap (= (get g "mode") "wrap"))
+        (dx (math/abs (- (% i w) (% j w)))) (dy (math/abs (- (/ i w) (/ j w)))))
+    (if wrap (+ (min dx (- w dx)) (min dy (- h dy))) (+ dx dy))))
+
+; ai-choose gives the direction for the next tick. It looks at the safe moves only.
+; A move to a cell with no free neighbor gets a large penalty. Then the distance to the food counts.
+; A turn costs 1 point, so the snake keeps its direction when two moves are equal.
+(defn ai-choose (g)
+  (let ((dir (get g "dir")) (snake (get g "snake")) (head (first snake))
+        (blocked (if (> (get g "grow") 0) snake (list/drop-last snake 1)))
+        (after (concat (list head) blocked))
+        (ranked (list/sort-by (fn (c) (nth c 1))
+                  (list/compact
+                    (list/map (fn (d)
+                                (let ((n (next-cell g head d)))
+                                  (when (and (!= d (get OPPOSITE dir)) (>= n 0) (not (list/contains? blocked n)))
+                                    (list d (+ (* 2 (dist g n (get g "food"))) (if (= d dir) 0 1)) n))))
+                              DIR-ORDER))))
+        (open? (fn (c) (list/any? (fn (e) (let ((m (next-cell g (nth c 2) e))) (and (>= m 0) (not (list/contains? after m)))))
+                                  DIR-ORDER))))
+    (if (= (len ranked) 0) dir (first (or (list/find open? ranked) (first ranked))))))
+
+; run-game plays until the game stops or `max-ticks`. `choose` gives the direction for the tick,
+; or nil to keep the queue. on-frame, if not nil, gets each new state and gives the state to continue with.
+(defn run-game (g0 max-ticks choose on-frame)
+  (let ((g (assoc g0 "state" "playing")))
+    (while (and (= (get g "state") "playing") (< (get g "ticks") max-ticks) (not (get g "quit")))
+      (let ((d (choose g)))
+        (set! g (step (if (or (nil? d) (= d (get g "dir"))) g (assoc g "queue" (list d)))))
+        (when on-frame (set! g (on-frame g)))))
+    g))
+
+; ---- Replays ---------------------------------------------------------------
+(def REPLAY-FORMAT "shimu-snake-replay")
+
+(defn result-of (g)
+  (map "score" (get g "score") "length" (len (get g "snake")) "ticks" (get g "ticks") "cause" (get g "cause")))
+
+(defn replay-of (g)
+  (map/merge (map "format" REPLAY-FORMAT "version" 1) (select-keys g (list "seed" "w" "h" "mode" "speed" "moves"))
+             (map "result" (result-of g))))
+
+(defn load-replay (path)
+  (let ((rp (json/parse (fs/read path)))
+        (why (cond
+               ((not (and (map? rp) (= (get rp "format") REPLAY-FORMAT))) "not a snake replay file")
+               ((not (list/all? (fn (k) (int? (get rp k))) (list "seed" "w" "h" "speed"))) "seed, w, h and speed must be integers")
+               ((<= (get rp "speed") 0) "speed must be above 0")
+               ((not (list/contains? (list "walls" "wrap") (get rp "mode"))) "mode must be walls or wrap")
+               ((not (and (list? (get rp "moves")) (list/all? (fn (m) (and (list? m) (= (len m) 2) (int? (first m)) (has? DIRS (nth m 1))))
+                                                              (get rp "moves"))))
+                 "moves must be a list of [tick, direction] pairs")
+               ((not (map? (get rp "result"))) "result must be an object")
+               ((not (and (int? (get-in rp (list "result" "ticks"))) (>= (get-in rp (list "result" "ticks")) 0)))
+                 "result.ticks must be a non-negative integer")
+               (else nil))))
+    (when why (error (str path ": " why)))
+    rp))
+
+(defn save-replay (path g) (fs/write-atomic path (str (json/encode (replay-of g)) "\n")))
+
+; replay-chooser gives the recorded direction at the tick of each move. The same seed gives the same food.
+(defn replay-chooser (rp)
+  (let ((moves (map/from-entries (list/map (fn (m) (list (to-str (first m)) (nth m 1))) (get rp "moves")))))
+    (fn (g) (get moves (to-str (+ (get g "ticks") 1))))))
+
+(defn replay-game (rp) (new-game (get rp "w") (get rp "h") (get rp "mode") (get rp "speed") (get rp "seed")))
+
+; ---- High scores -----------------------------------------------------------
+(def MAX-SCORES 10)
+(def SCORES-FORMAT "shimu-snake-scores")
+
+(defn default-scores-path ()
+  (let ((env-path (env/get "SNAKE_SCORES" "")) (state (env/get "XDG_STATE_HOME" "")) (home (env/get "HOME" "")))
+    (cond
+      ((!= env-path "") env-path)
+      ((!= state "") (path/join state "shimu-snake" "scores.json"))
+      ((!= home "") (path/join home ".local" "state" "shimu-snake" "scores.json"))
+      (else "snake_scores.json"))))
+
+; score-cmp puts the higher score first. Then the smaller number of ticks, then the earlier date.
+(defn score-cmp (a b)
+  (cond
+    ((!= (get a "score") (get b "score")) (- (get b "score") (get a "score")))
+    ((!= (get a "ticks") (get b "ticks")) (- (get a "ticks") (get b "ticks")))
+    (else (str/compare (get a "date") (get b "date")))))
+
+; insert-score gives (list new-table rank). The rank is nil when the entry is not in the top 10.
+(defn insert-score (table entry)
+  (let ((i (list/find-index (fn (e) (< (score-cmp entry e) 0)) table))
+        (pos (if (< i 0) (len table) i)))
+    (if (>= pos MAX-SCORES)
+      (list table nil)
+      (list (list/take (concat (list/take table pos) (list entry) (list/drop table pos)) MAX-SCORES) (+ pos 1)))))
+
+(defn load-scores (path)
+  (if (not (fs/exists? path))
+    (list)
+    (let ((text (fs/read path)) (v (if (json/valid? text) (json/parse text) nil)))
+      (unless v (error (str path ": the high-score file is not valid JSON")))
+      (unless (and (map? v) (= (get v "format") SCORES-FORMAT) (list? (get v "scores")))
+        (error (str path ": not a snake high-score file")))
+      (list/take (list/sort-with score-cmp
+                                 (list/filter (fn (e) (and (map? e) (str? (get e "name")) (int? (get e "score"))
+                                                           (int? (get e "ticks")) (str? (get e "date"))))
+                                              (get v "scores")))
+                 MAX-SCORES))))
+
+(defn save-scores (path table)
+  (let ((dir (path/dirname path)))
+    (unless (list/contains? (list "" ".") dir) (fs/mkdir dir))
+    (fs/write-atomic path (str (json/encode (map "format" SCORES-FORMAT "version" 1 "scores" table) true) "\n"))))
+
+(defn best-score (table) (if (= (len table) 0) 0 (get (first table) "score")))
+
+(defn score-entry (g name date)
+  (map/merge (map "name" name "length" (len (get g "snake")) "size" (str (get g "w") "x" (get g "h")) "date" date)
+             (select-keys g (list "score" "level" "mode" "ticks"))))
+
+(def SCORE-COLS (list "score" "length" "level" "mode" "size" "ticks" "date"))
+
+(defn scores-text (table)
+  (if (= (len table) 0)
+    "No high scores yet.\n"
+    (str (table/format (list "#" "Name" "Score" "Length" "Level" "Mode" "Size" "Ticks" "Date")
+                       (list/map (fn (p) (concat (list (+ (first p) 1) (get (nth p 1) "name"))
+                                                 (list/map (fn (k) (get (nth p 1) k "")) SCORE-COLS)))
+                                 (list/enumerate table)))
+         "\n")))
+
+; ---- Sound effects ---------------------------------------------------------
+; Each effect is a list of voices: (wave amp notes). Each note is (name ms). "R" is a rest.
+(def SFX-NAMES (list "start" "eat" "level" "die"))
+(def SFX (map
+  "start" (list (list "square" 300 (list (list "C5" 70) (list "E5" 70) (list "G5" 70) (list "C6" 140)))
+                (list "triangle" 450 (list (list "C3" 140) (list "G3" 210))))
+  "eat"   (list (list "square" 280 (list (list "A5" 30) (list "E6" 45))))
+  "level" (list (list "triangle" 420 (list (list "C6" 60) (list "E6" 60) (list "G6" 60) (list "C7" 120))))
+  "die"   (list (list "saw" 300 (list (list "G4" 90) (list "D4" 90) (list "A3" 90) (list "D3" 220)))
+                (list "noise" 150 (list (list "C4" 120) (list "R" 370))))))
+
+; sfx-mml gives the MML text of a voice. `scale` changes the time of each note, in percent.
+(defn sfx-mml (notes scale)
+  (str/join (list/map (fn (n) (str (first n) ":" (max 1 (/ (* (nth n 1) scale) 100)))) notes) " "))
+
+(defn sfx-pcm (name rate scale)
+  (let ((pcms (list/map (fn (v) (audio/seq (sfx-mml (nth v 2) scale)
+                                           (map "wave" (first v) "amp" (nth v 1) "sample_rate" rate "attack_ms" 2
+                                                "decay_ms" 10 "sustain" 800 "release_ms" 12 "seed" 7)))
+                        (get SFX name))))
+    (if (= (len pcms) 1) (first pcms) (audio/mix pcms 900))))
+
+(defn sfx-wav (name rate scale) (audio/wav-encode (sfx-pcm name rate scale) rate))
+
+; WORKAROUND: audio/play waits until the host player stops (0.2 to 0.5 s for a short clip with pw-play).
+; Thus the game starts the player itself with proc/spawn on WAV files. The argv of each host player:
+(def PLAYERS (map "pw-play" (list "pw-play" "--") "paplay" (list "paplay" "--") "aplay" (list "aplay" "-q" "--")
+                  "afplay" (list "afplay" "--") "ffplay" (list "ffplay" "-nodisp" "-autoexit" "-loglevel" "quiet" "--")))
+
+; sound-cache gives the directory for the effect files, or nil when the program cannot make it.
+(defn sound-cache ()
+  (let ((x (env/get "XDG_CACHE_HOME" "")) (h (env/get "HOME" ""))
+        (d (cond ((!= x "") (path/join x "shimu-snake")) ((!= h "") (path/join h ".cache" "shimu-snake")) (else nil))))
+    (when d (try (do (fs/mkdir d) d) (catch e nil)))))
+
+; sound-open prepares the effects. Mode "spawn" starts the host player as a child process on WAV files
+; in the cache directory, so the game does not wait. The program makes each file only once. Its name has a
+; hash of the effect table and the rate. A new file first gets a ".part" name, so a stopped run leaves no
+; incomplete file with the final name. Mode "play" keeps the WAV bytes in memory and uses `audio/play`,
+; which waits. stop? is called before each effect, so a signal can stop a slow preparation.
+(defn sound-open (enabled rate stop?)
+  (let ((argv (if enabled (get PLAYERS (get (sys/caps) "audio")) nil)) (dir (if (and argv (sys/cap? "exec")) (sound-cache) nil))
+        (tag (str/slice (hash/fnv1a (str (repr SFX) rate)) 0 8)))
+    (cond
+      ((not enabled) (map "mode" "off" "note" ""))
+      ((not (sys/cap? "audio")) (map "mode" "off" "note" "no audio player was found (capability audio)"))
+      (dir
+        (let ((files (map/from-entries (list/map (fn (n) (list n (path/join dir (str n "-" tag ".wav")))) SFX-NAMES))))
+          (list/map (fn (n) (let ((f (get files n)))
+                              (unless (or (stop?) (fs/exists? f))
+                                (fs/write-bytes (str f ".part") (sfx-wav n rate 100))
+                                (fs/mv (str f ".part") f))))
+                    SFX-NAMES)
+          (map "mode" "spawn" "files" files "argv" argv "procs" (list) "note" "")))
+      (else (map "mode" "play" "note" ""
+                 "wavs" (map/from-entries (list/compact (list/map (fn (n) (unless (stop?) (list n (sfx-wav n rate 100)))) SFX-NAMES))))))))
+
+(defn sound-play (snd name)
+  (case (get snd "mode")
+    ("spawn"
+      (let ((live (list/filter (fn (h) (try (get (proc/wait h 1) "timed_out") (catch e false))) (get snd "procs")))
+            (h (if (< (len live) 6)
+                 (try (proc/spawn (push (get snd "argv") (get (get snd "files") name))) (catch e nil))
+                 nil)))
+        (assoc snd "procs" (if h (push live h) live))))
+    ("play" (try (audio/play (get (get snd "wavs") name)) (catch e nil)) snd)
+    (else snd)))
+
+; sound-close waits a short time for the players and stops the rest.
+(defn sound-close (snd)
+  (list/map (fn (h) (when (try (get (proc/wait h 1500) "timed_out") (catch e false))
+                      (try (do (proc/kill h "KILL") (proc/wait h 1000)) (catch e nil))))
+            (get snd "procs" (list)))
+  nil)
+
+; ---- Command line ----------------------------------------------------------
+(def FLAGS (map "--help" "bool" "--self-test" "bool" "--demo" "bool" "--wrap" "bool" "--size" "value"
+                "--speed" "value" "--seed" "value" "--sfx" "bool" "--no-sfx" "bool" "--nosfx" "bool"
+                "--ascii" "bool" "--name" "value"
+                "--scores" "value" "--no-save" "bool" "--record" "value" "--ticks" "value" "--fast" "bool"
+                "--plain" "bool" "--rate" "value" "--scale" "value"))
+
+; parse-cli gives {"opts" map "args" list}.
+(defn parse-cli (argv)
+  (let ((opts (map)) (args (list)) (i 0) (n (len argv)) (open true))
+    (while (< i n)
+      (let ((a (if (and open (= (nth argv i) "-h")) "--help" (nth argv i))))
+        (cond
+          ((or (not open) (not (str/starts-with? a "--"))) (set! args (push args a)))
+          ((= a "--") (set! open false))
+          (else
+            (let ((pair (or (str/split-once a "=") (list a nil))) (name (first pair)) (kind (get FLAGS name)))
+              (cond
+                ((nil? kind) (usage-error (str "unknown option " name)))
+                ((= kind "bool")
+                  (unless (nil? (nth pair 1)) (usage-error (str name " takes no value")))
+                  (set! opts (assoc opts name true)))
+                ((not (nil? (nth pair 1))) (set! opts (assoc opts name (nth pair 1))))
+                ((< (+ i 1) n) (set! i (+ i 1)) (set! opts (assoc opts name (nth argv i))))
+                (else (usage-error (str name " needs a value"))))))))
+      (set! i (+ i 1)))
+    (map "opts" opts "args" args)))
+
+(defn int-opt (opts name default lo hi)
+  (if (not (has? opts name))
+    default
+    (let ((v (try (to-int (get opts name)) (catch e nil))))
+      (when (or (nil? v) (< v lo) (> v hi)) (usage-error (str name " must be an integer from " lo " to " hi)))
+      v)))
+
+; config collects the settings of a session. The board size comes from --size, else from the terminal.
+(defn config (opts)
+  (let ((t (tty/size))
+        (nums (if (has? opts "--size")
+                (list/map (fn (p) (try (to-int p) (catch e 0))) (str/split (str/lower (get opts "--size")) "x"))
+                (list (min 30 (/ (- (get t "cols") 2) 2)) (min 18 (- (get t "rows") 5))))))
+    (when (or (!= (len nums) 2) (< (first nums) 6) (> (first nums) 60) (< (nth nums 1) 4) (> (nth nums 1) 40))
+      (usage-error (if (has? opts "--size") "--size must be WxH with W from 6 to 60 and H from 4 to 40"
+                     "the terminal is too small (use --size)")))
+    (map "w" (first nums) "h" (nth nums 1) "mode" (if (get opts "--wrap") "wrap" "walls")
+         "speed" (int-opt opts "--speed" 150 40 1000)
+         "seed" (int-opt opts "--seed" (+ 1 (% (sys/time-ms) 999999937)) 0 9223372036854775807)
+         "theme" (if (get opts "--ascii") "ascii" "unicode")
+         "sfx" (not (or (get opts "--no-sfx" false) (get opts "--nosfx" false)))
+         "name" (get opts "--name" (env/get "USER" "player")) "scores" (get opts "--scores" (default-scores-path))
+         "save" (not (get opts "--no-save" false)) "record" (get opts "--record")
+         "ticks" (int-opt opts "--ticks" 2000 1 1000000) "fast" (get opts "--fast" false)
+         "plain" (or (get opts "--plain" false) (not (tty/isatty? "stdout")) (not (tty/isatty? "stdin"))))))
+
+; with-signals runs body. INT, TERM and HUP call on-signal, which must make the body stop.
+(defn with-signals (on-signal body)
+  (let ((signals (list "INT" "TERM" "HUP")) (value nil))
+    (list/map (fn (s) (sys/trap s (fn (sig) (on-signal)))) signals)
+    (let ((failure (error-of (fn () (set! value (body))))))
+      (list/map (fn (s) (sys/trap s "default")) signals)
+      (when failure (error failure))
+      value)))
+
+(defn check-fit (g)
+  (let ((t (tty/size)) (cols (+ 2 (* 2 (get g "w")))) (rows (+ 4 (get g "h"))))
+    (when (and (get t "tty") (or (< (get t "cols") cols) (< (get t "rows") rows)))
+      (error (str "the terminal is too small for a " (get g "w") "x" (get g "h") " board (it needs "
+                  cols " columns and " rows " rows)")))))
+
+; WORKAROUND: tty/read-event gives a false key-up for a held key when the program is busy for longer than
+; release_ms, also if repeat bytes wait in the input. A longer release_ms makes this less frequent.
+(def RAW-OPTS (map "alt_screen" true "hide_cursor" true "release_ms" 250))
+
+; ---- Interactive game ------------------------------------------------------
+; play-session runs the real-time game loop in raw mode. It gives the summary text.
+(defn play-session (cfg)
+  (let ((theme (get cfg "theme")) (g (new-game (get cfg "w") (get cfg "h") (get cfg "mode") (get cfg "speed") (get cfg "seed")))
+        (table (try (load-scores (get cfg "scores")) (catch e (do (eprintln (str PROG ": " e)) (list)))))
+        (front nil) (due 0) (size nil) (size-at 0) (snd (map "mode" "off" "note" "")) (stop false) (games (list)) (last nil)
+        ; finish puts a game in the summary. A game with a score also goes into the high-score table.
+        ; It gives the rank, or nil.
+        (finish (fn (gm)
+                  (set! games (push games (result-of gm)))
+                  (when (> (get gm "score") 0)
+                    (let ((ins (insert-score table (score-entry gm (get cfg "name") (time/now-iso)))))
+                      (set! table (first ins))
+                      (when (and (get cfg "save") (nth ins 1))
+                        (let ((e (error-of (fn () (save-scores (get cfg "scores") table)))))
+                          (when e (set! snd (assoc snd "note" (str (get snd "note") " " e))))))
+                      (nth ins 1))))))
+    (check-fit g)
+    (with-signals (fn () (set! stop true))
+      (fn ()
+        (let ((failure (error-of (fn ()
+                ; The effects use 11025 Hz. The POSIX sh runtime needs some minutes to make them the first time.
+                (when (get cfg "sfx") (eprintln (str PROG ": preparing the sound effects...")))
+                (set! snd (sound-open (get cfg "sfx") 11025 (fn () stop)))
+                (tty/with-raw RAW-OPTS
+                  (fn ()
+                    (print (chrome g theme))
+                    (set! front (blank-front g))
+                    (while (not (or stop (get g "quit")))
+                      (let ((now (sys/mono-ms)) (was (get g "state"))
+                            (a (decode-event (cond ((!= was "playing") (tty/read-event 500))
+                                                   ((>= now due) TICK-EVENT)
+                                                   (else (tty/read-event (- due now))))))
+                            (g2 (dispatch g a)))
+                        (if (and (= was "playing") (= (get a "act") "tick"))
+                          (set! due (+ (max due (- now (tick-ms g2))) (tick-ms g2)))
+                          (when (and (!= was "playing") (= (get g2 "state") "playing")) (set! due (+ now (tick-ms g2)))))
+                        (when (and (= was "ready") (= (get g2 "state") "playing") (not (get g2 "mute" false)))
+                          (set! snd (sound-play snd "start")))
+                        (when (and (= was "playing") (= (get g2 "state") "over"))
+                          (set! last g2)
+                          (set! g2 (assoc g2 "rank" (finish g2))))
+                        (when (and (= (get a "act") "tick") (not (get g2 "mute" false)))
+                          (list/map (fn (e) (when (has? SFX e) (set! snd (sound-play snd e))))
+                                    (list/map (fn (e) (if (= e "win") "level" e)) (get g2 "events"))))
+                        (when (> (- now size-at) 1000)
+                          (set! size-at now)
+                          (let ((t (tty/size)))
+                            (unless (= t size) (set! size t) (print (chrome g2 theme)) (set! front (blank-front g2)))))
+                        (set! g g2)
+                        (let ((r (render g front theme (best-score table)))) (print (first r)) (set! front (nth r 1)))))))))))
+          (sound-close snd)
+          (when failure (error failure))
+          ; A game that the player stops before the end also counts.
+          (when (and (> (get g "ticks") 0) (!= (get g "state") "over")) (finish (assoc g "cause" "quit")))
+          (when (and (get cfg "record") (or last (> (get g "ticks") 0)))
+            (save-replay (get cfg "record") (if (> (get g "ticks") 0) g last)))
+          (str (str/join (list/map (fn (r) (str "game: score " (get r "score") ", length " (get r "length") ", "
+                                                (get r "ticks") " ticks, " (cause-text (get r "cause")) "\n"))
+                                   games) "")
+               "best score: " (best-score table) "\n"
+               (if (= (get snd "note") "") "" (str "note: " (str/trim (get snd "note")) "\n"))))))))
+
+; ---- Demo and replay sessions ----------------------------------------------
+(defn summary-line (g)
+  (str "score " (get g "score") ", length " (len (get g "snake")) ", level " (get g "level") ", " (get g "ticks") " ticks, "
+       (cond ((= (get g "state") "over") (cause-text (get g "cause"))) ((get g "quit") "stopped by the user")
+             (else "stopped at the tick limit"))))
+
+; show-game plays a game with `choose`. It animates the game in raw mode, or with --plain it gives
+; the last frame as text. In the animation, q, Esc or Ctrl-C stops the game.
+(defn show-game (cfg g0 choose)
+  (if (get cfg "plain")
+    (let ((final (run-game g0 (get cfg "ticks") choose nil)))
+      (list final (str (plain-board final (get cfg "theme")) "\n")))
+    (let ((theme (get cfg "theme")) (front (blank-front g0)) (stop false))
+      (check-fit g0)
+      (with-signals (fn () (set! stop true))
+        (fn ()
+          (tty/with-raw RAW-OPTS
+            (fn ()
+              (print (chrome g0 theme))
+              (let ((final (run-game g0 (get cfg "ticks") choose
+                             (fn (g)
+                               (let ((r (render g front theme 0))) (print (first r)) (set! front (nth r 1)))
+                               (let ((a (decode-event (tty/read-event (if (get cfg "fast") 0 (tick-ms g))))))
+                                 (if (or stop (= (get a "act") "quit")) (assoc g "quit" true) g))))))
+                (print (first (render final front theme 0)))
+                (unless (get final "quit") (tty/read-event 1500))
+                (list final "")))))))))
+
+(defn demo-session (cfg)
+  (let ((shown (show-game cfg (assoc (new-game (get cfg "w") (get cfg "h") (get cfg "mode") (get cfg "speed") (get cfg "seed"))
+                                     "label" " DEMO: the autopilot plays.  q: quit") ai-choose))
+        (final (first shown)))
+    (when (get cfg "record") (save-replay (get cfg "record") final))
+    (str (nth shown 1) "demo (seed " (get cfg "seed") "): " (summary-line final) "\n"
+         (if (get cfg "record") (str "replay: " (get cfg "record") "\n") ""))))
+
+(defn replay-session (cfg path & opt-explicit-ticks)
+  (let ((rp (load-replay path))
+        (rec-ticks (get-in rp (list "result" "ticks") 1000000))
+        (explicit-ticks (and (> (len opt-explicit-ticks) 0) (nth opt-explicit-ticks 0)))
+        (limit (if explicit-ticks (min (get cfg "ticks") rec-ticks) rec-ticks))
+        (shown (show-game (assoc cfg "ticks" limit)
+                          (assoc (replay-game rp) "label" " REPLAY of a recorded game.  q: quit") (replay-chooser rp)))
+        (got (result-of (first shown)))
+        (want (select-keys (get rp "result") (keys got))))
+    (list (= got want)
+          (str (nth shown 1) "replay: " (summary-line (first shown)) "\n"
+               (if (= got want)
+                 "replay verified: the result is the same as the recorded result\n"
+                 (str "replay MISMATCH: recorded " (json/encode want) ", got " (json/encode got) "\n"))))))
+
+; ---- Key test --------------------------------------------------------------
+(defn event-line (ev a)
+  (str (str/pad-right (get ev "type") 7) " key=" (str/pad-right (repr (get ev "key" "")) 10)
+       (str/join (list/map (fn (m) (if (get ev m false) (str " " m) "")) (list "ctrl" "alt" "shift")) "")
+       " protocol=" (get ev "protocol" "") "  ->  " (get a "act") (if (get a "dir") (str " " (get a "dir")) "")))
+
+(defn keys-session ()
+  (eprintln "Push keys to see the decoded events and the game actions. Push q or Ctrl-C to stop.")
+  (tty/with-raw (map "release_ms" 250)
+    (fn ()
+      (let ((go true) (n 0))
+        (while go
+          (let ((ev (tty/read-event 30000)) (a (decode-event ev)))
+            (unless (= (get ev "type") "timeout") (println (event-line ev a)) (set! n (+ n 1)))
+            (when (= (get a "act") "quit") (set! go false))))
+        n))))
+
+; ---- Commands --------------------------------------------------------------
+(defn need-args (cmd args lo hi)
+  (when (or (< (len args) lo) (> (len args) hi)) (usage-error (str cmd ": incorrect number of arguments"))))
+
+(defn cmd-sfx (opts args)
+  (need-args "sfx" args 1 5)
+  (let ((rate (int-opt opts "--rate" 22050 8000 48000)) (scale (int-opt opts "--scale" 100 1 400))
+        (names (if (= (len args) 1) SFX-NAMES (rest args))))
+    (list/map (fn (n) (unless (has? SFX n) (usage-error (str "unknown effect " n)))) names)
+    (fs/mkdir (first args))
+    (result 0 (str/join (list/map (fn (n) (let ((wav (sfx-wav n rate scale)) (path (path/join (first args) (str n ".wav"))))
+                                            (fs/write-bytes path wav)
+                                            (str "wrote " path " (" (len wav) " bytes, " (/ (+ (* (- (len wav) 44) 500) (/ rate 2)) rate) " ms)\n")))
+                                  names) "") "")))
+
+(defn run (argv)
+  (try
+    (let ((cli (parse-cli argv)) (opts (get cli "opts")) (args (get cli "args"))
+          (cmd (cond ((get opts "--demo") "demo") ((= (len args) 0) "play") (else (first args))))
+          (more (if (or (get opts "--demo") (= (len args) 0)) args (rest args))))
+      (cond
+        ((get opts "--help") (result 0 (str USAGE "\n") ""))
+        ((get opts "--self-test") (self-test))
+        ((= cmd "play")
+          (need-args "play" more 0 0)
+          (unless (and (tty/isatty? "stdin") (tty/isatty? "stdout")) (error "play needs a terminal (use --demo for text output)"))
+          (result 0 (play-session (config opts)) ""))
+        ((= cmd "demo") (need-args "demo" more 0 0) (result 0 (demo-session (config opts)) ""))
+        ((= cmd "replay")
+          (need-args "replay" more 1 1)
+          (let ((r (replay-session (config (assoc opts "--size" (get opts "--size" "6x4"))) (first more) (has? opts "--ticks"))))
+            (result (if (first r) 0 1) (nth r 1) "")))
+        ((= cmd "scores") (need-args "scores" more 0 0) (result 0 (scores-text (load-scores (get opts "--scores" (default-scores-path)))) ""))
+        ((= cmd "sfx") (cmd-sfx opts more))
+        ((= cmd "keys") (need-args "keys" more 0 0) (result 0 (str (keys-session) " events\n") ""))
+        (else (usage-error (str "unknown command " cmd)))))
+    (catch e
+      (if (str/starts-with? e USAGE-TAG)
+        (result 2 "" (str PROG ": " (str/strip-prefix e USAGE-TAG) " (see --help)"))
+        (result 1 "" (str PROG ": " e))))))
+
+; ---- Self-test -------------------------------------------------------------
+(def CHECKS 0)
+(def FAILURES (list))
+
+(defn check (label got want)
+  (set! CHECKS (+ CHECKS 1))
+  (unless (= got want) (set! FAILURES (push FAILURES (str "FAIL: " label "\n  got:  " (repr got) "\n  want: " (repr want))))))
+
+; check-all compares two lists item by item, and each item counts as one check.
+; It examines the items one by one only when the lists are not equal.
+(defn check-all (label got want)
+  (cond
+    ((= got want) (set! CHECKS (+ CHECKS (len want))))
+    ((!= (len got) (len want)) (check label got want))
+    (else (list/map (fn (p) (check (str label " #" (+ (first p) 1)) (nth got (first p)) (nth p 1))) (list/enumerate want)))))
+
+; with-temp-dir removes the directory after success, after an error and after a signal.
+(defn with-temp-dir (body)
+  (let ((dir (fs/mktemp "snake-selftest-" true)) (signals (list "INT" "TERM" "HUP")))
+    (list/map (fn (s) (sys/trap s (fn (sig) (fs/rm dir) (sys/exit 130)))) signals)
+    (let ((failure (error-of (fn () (body dir)))))
+      (fs/rm dir)
+      (list/map (fn (s) (sys/trap s "default")) signals)
+      (when failure (error failure)))))
+
+; visible shows each ESC byte as "~", so a check can compare escape sequences.
+(defn visible (s) (str/replace s ESC "~"))
+(defn field (g ks) (list/map (fn (k) (get g k)) ks))
+
+(defn self-test ()
+  ; base is a playing game on a 6x4 board. Cells are numbered y*6+x. A snake list starts with its head.
+  (let ((base (map/merge (new-game 6 4 "walls" 100 1) (map "state" "playing")))
+        (at (fn (snake food dir) (map/merge base (map "snake" snake "food" food "dir" dir))))
+        (s1 (step (at (list 10 9 8) -1 "right"))) (s2 (step s1)) (fed (step (at (list 7 6) 8 "right"))))
+    ; -- Rules: seeded food, move, wall, wrap, eat, growth, level, tick time, tail cell, self collision, full board
+    (check-all "rules" (list (get base "food") (get s1 "snake") (field s2 (list "state" "cause" "events")) (= (step s2) s2)
+                         (get (step (assoc s1 "mode" "wrap")) "snake") (field fed (list "snake" "grow" "score" "events"))
+                         (list/contains? (get fed "snake") (get fed "food")) (get (step fed) "snake")
+                         (field (step (assoc (at (list 7 6) 8 "right") "eaten" 4)) (list "level" "events"))
+                         (list/map tick-ms (list base (assoc base "level" 4) (assoc base "boost" true)))
+                         (get (step (at (list 7 13 14 8) -1 "right")) "state") (get (step (map/merge base (map "snake" (list 7 13 14 8) "grow" 1))) "cause")
+                         (field (step (at (range 1 24) 0 "left")) (list "cause" "food" "events")))
+           (list 9 (list 11 10 9) (list "over" "wall" (list "die")) true (list 6 11 10) (list (list 8 7 6) 1 10 (list "eat")) false (list 9 8 7 6)
+                 (list 2 (list "eat" "level")) (list 100 70 50) "playing" "self" (list "win" -1 (list "eat" "win"))))
+    ; -- Input decoder: "type:key" or "type:key:ctrl". decode-event reads only type, key and ctrl.
+    (check "decode" (str/join (list/map (fn (e) (let ((p (str/split e ":")) (a (decode-event (map "type" (first p) "key" (nth p 1) "ctrl" (= (len p) 3)))))
+                                                   (str (get a "act") (or (get a "dir") ""))))
+                                        (str/split "down:up down:A repeat:d up:left down:p repeat:p down:escape down:r down:m down:z eof: timeout: down:c:ctrl" " "))
+                              " ")
+           "turnup turnleft holdright releaseleft pause none quit restart mute none quit tick quit")
+    ; -- State machine
+    (let ((g1 (dispatch (assoc base "state" "ready") (action "turn" "up"))) (s (step g1)) (p (dispatch g1 (action "pause" nil))))
+      (check-all "state machine" (list (field g1 (list "state" "queue"))
+                                   (get (list/reduce dispatch g1 (list/map (fn (d) (action "turn" d)) (list "down" "left" "down" "right"))) "queue")
+                                   (field s (list "dir" "moves")) (field (dispatch s (action "hold" "up")) (list "boost" "queue"))
+                                   (get (dispatch (assoc s "boost" true) (action "release" "up")) "boost") (get (dispatch s (action "hold" "left")) "queue")
+                                   (get p "state") (= (step p) p) (get (dispatch p (action "pause" nil)) "state") (= (dispatch g1 (action "restart" nil)) g1)
+                                   (field (dispatch (assoc g1 "state" "over") (action "restart" nil)) (list "state" "ticks" "games"))
+                                   (get (dispatch g1 (action "quit" nil)) "quit"))
+             (list (list "playing" (list "up")) (list "up" "left" "down") (list "up" (list (list 1 "up"))) (list true (list)) false (list "left")
+                   "paused" true "playing" true (list "ready" 0 2) true)))
+    ; -- Renderer: the front buffer of a render holds the frame rows. The second render writes only the changed cells.
+    (let ((g (at (list 8 7 13) 22 "right")) (s (step g)) (r1 (render g (blank-front g) "ascii" 50)) (r2 (render s (nth r1 1) "ascii" 50)))
+      (check-all "renderer" (list (get (nth r1 1) "rows") (get (nth r2 1) "rows") (visible (first r1)) (visible (first r2)) (first (render s (nth r2 1) "ascii" 50))
+                              (visible (glyphs "unicode" "H.F")) (visible (chrome g "unicode")) (plain-board s "ascii")
+                              (status-text (map/merge g (map "state" "over" "cause" "self" "rank" 2))))
+             (list (list "......" ".BH..." ".B...." "....F.") (list "......" ".BBH.." "......" "....F.")
+                   "~[4;4Hoo@@~[5;4Hoo~[6;10H<>~[1;1H~[1;96m SNAKE  score 0  length 3  level 1  best 50  walls~[0m~[K~[8;1H Hold a key to go faster.  p: pause  m: sound  q: quit~[K"
+                   "~[4;6Hoo@@~[5;4H  " "" "~[1;92m██~[0m  ~[1;91m◆ ~[0m"
+                   "~[0m~[2J~[2;1H┌────────────┐~[3;1H│            │~[4;1H│            │~[5;1H│            │~[6;1H│            │~[7;1H└────────────┘"
+                   "+------------+\n|            |\n|  oooo@@    |\n|            |\n|        <>  |\n+------------+"
+                   " GAME OVER: hit itself - high score #2.  r: new game  q: quit")))
+    (check "autopilot" (ai-choose (at (list 10 9 3 4 5 11 17 16) 0 "right")) "down")
+    (with-temp-dir
+      (fn (dir)
+        ; -- Autopilot demo, replay file and replay. The same seed gives the same food cells.
+        (let ((file (path/join dir "game.json")) (demo (run-game (new-game 6 4 "walls" 100 3) 1 ai-choose nil)))
+          (save-replay file demo)
+          (let ((rp (load-replay file)) (back (run-game (replay-game rp) 1 (replay-chooser rp) nil)))
+            (check-all "demo and replay" (list (result-of demo) (get demo "moves") (field back (list "snake" "food" "moves")) (field rp (list "seed" "w" "h" "mode")))
+                   (list (map "score" 10 "length" 4 "ticks" 1 "cause" "") (list (list 1 "down")) (field demo (list "snake" "food" "moves")) (list 3 6 4 "walls"))))
+          (fs/write file "{\"format\":\"shimu-snake-replay\",\"seed\":1,\"w\":8,\"h\":6,\"speed\":100,\"mode\":\"x\"}")
+          (check "bad replay" (error-of (fn () (load-replay file))) (str file ": mode must be walls or wrap")))
+        ; -- High scores: the table keeps the 10 best, and the file survives a reload.
+        (let ((path (path/join dir "state" "scores.json"))
+              (e (fn (i score) (map "name" (str "p" i) "score" score "ticks" i "date" "2026-12-11T10:00:00Z")))
+              (ten (list/map (fn (i) (e i (- 100 (* 10 i)))) (range 10)))
+              (three (first (list/reduce (fn (t x) (insert-score (first t) x)) (list (list) nil) (list (e 1 20) (e 2 30) (e 3 20))))))
+          (save-scores path three)
+          (check-all "scores" (list (list/map (fn (x) (get x "name")) three) (nth (insert-score ten (e 11 45)) 1) (nth (insert-score ten (e 12 10)) 1)
+                                (= (load-scores path) three) (fs/list (path/dirname path)))
+                 (list (list "p2" "p1" "p3") 7 nil true (list "scores.json")))
+          (fs/write path "[1,2")
+          (check "corrupt scores" (error-of (fn () (load-scores path))) (str path ": the high-score file is not valid JSON")))
+        ; -- Sound effects at a small rate and time scale: two voices mixed, and a WAV file
+        (let ((die (math/stats (sfx-pcm "die" 8000 1))) (out (run (list "sfx" dir "eat" "--rate" "8000" "--scale" "1")))
+              (wav (fs/read-bytes (path/join dir "eat.wav"))))
+          ; The WAV header: "RIFF", channels at byte 22, sample rate at 24, bits at 34 and the data size at 40.
+          (check-all "sfx" (list (sfx-mml (nth (first (get SFX "die")) 2) 1) (get die "count") (> (max (get die "max") (- 0 (get die "min"))) 300)
+                             (get out "out") (str/from-bytes (list/take wav 4))
+                             (list/map (fn (at) (bytes/unpack-le (list/slice wav (first at) (nth at 1)))) (list (list 22 24) (list 24 28) (list 34 36) (list 40 44)))
+                             (hash/crc32-bytes wav))
+                 (list "G4:1 D4:1 A3:1 D3:2" 40 true (str "wrote " (path/join dir "eat.wav") " (76 bytes, 2 ms)\n") "RIFF" (list 1 8000 16 32) "c4d10514")))
+        ; -- Command line
+        (check-all "command line" (list (get (run (list "--help")) "code") (run (list "--nope")))
+               (list 0 (result 2 "" "snake_game: unknown option --nope (see --help)"))))))
+  (if (= (len FAILURES) 0)
+    (result 0 (str "PASS: " PROG " (" CHECKS " checks)\n") "")
+    (result 1 (str (str/join FAILURES "\n") "\nFAIL: " PROG " (" (len FAILURES) " of " CHECKS " checks failed)\n") "")))
+
+; ---- Main ------------------------------------------------------------------
+(defn main (argv)
+  (let ((r (run argv)))
+    (print (get r "out"))
+    (unless (= (get r "err") "") (eprintln (get r "err")))
+    (get r "code")))
+
+(sys/exit (main (sys/args)))

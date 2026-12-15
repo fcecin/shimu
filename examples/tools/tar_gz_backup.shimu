@@ -1,0 +1,477 @@
+#!/usr/bin/env shimu
+; examples/tools/tar_gz_backup.shimu - deterministic .tar.gz directory backup with a SHA-256 manifest
+;
+; Commands: create, list, verify, restore. The --help option shows the syntax.
+;
+; A command returns a result map {"code" "out" "err"}. Only `main` prints the result.
+; Thus the self-test runs the same code as the command line.
+
+(def PROG "tar_gz_backup")
+(def MANIFEST "MANIFEST.sha256")
+
+(def USAGE (str/join (list
+  "Usage: shimu examples/tools/tar_gz_backup.shimu <command> [options] <args>"
+  ""
+  "Commands:"
+  "  create <src-dir> <out.tar.gz>     Make an archive of a directory, with a manifest"
+  "  list <archive.tar.gz>             Print the mode, size, time and name of each entry"
+  "  verify <archive.tar.gz>           Compare each file with its SHA-256 in the manifest"
+  "  restore <archive.tar.gz> <dir>    Verify the archive, then write its entries to <dir>"
+  ""
+  "Options:"
+  "  --sidecar             create: write the manifest to <out.tar.gz>.sha256"
+  "  --mtime SECONDS       create: the time of each entry (default 0)"
+  "  --keep-mtime          create: keep the time of each file"
+  "  --manifest FILE       verify, restore: use this manifest"
+  "  --force               restore: replace files that exist"
+  "  --json                list: print the entries as JSON"
+  "  -h, --help            Show this text"
+  "  --self-test           Run the built-in checks"
+  ""
+  "Manifest:  The format is that of sha256sum, so `sha256sum -c` can read it. The archive"
+  "           contains it as MANIFEST.sha256. restore does not write it to <dir>."
+  "Content:   create and verify print the SHA-256 of the tar data. Equal directories give"
+  "           equal tar data. The .gz bytes can be different if a different shimu runtime"
+  "           made the archive."
+  "Limits:    16 MiB of tar data. A time of 0 means no time, and restore ignores it."
+  "Exit:      0 = success, 1 = failure, 2 = incorrect command line") "\n"))
+
+; ---- Results and command line ----------------------------------------------
+(def USAGE-TAG "usage: ")
+
+(defn result (code out err) (map "code" code "out" out "err" err))
+(defn usage-error (msg) (error (str USAGE-TAG msg)))
+
+; parse-cli returns {"opts" map "args" list}. FLAGS maps each option to "bool" or "value".
+(defn parse-cli (argv flags)
+  (let ((opts (map)) (args (list)) (i 0) (n (len argv)) (open true))
+    (while (< i n)
+      (let ((a (if (and open (= (nth argv i) "-h")) "--help" (nth argv i))))
+        (cond
+          ((or (not open) (not (str/starts-with? a "--"))) (set! args (push args a)))
+          ((= a "--") (set! open false))
+          (else
+            (let ((pair (or (str/split-once a "=") (list a nil)))
+                  (name (first pair))
+                  (value (nth pair 1))
+                  (kind (get flags name)))
+              (cond
+                ((nil? kind) (usage-error (str "unknown option " name)))
+                ((= kind "bool")
+                  (unless (nil? value) (usage-error (str name " takes no value")))
+                  (set! opts (assoc opts name true)))
+                ((not (nil? value)) (set! opts (assoc opts name value)))
+                ((< (+ i 1) n)
+                  (set! i (+ i 1))
+                  (set! opts (assoc opts name (nth argv i))))
+                (else (usage-error (str name " needs a value"))))))))
+      (set! i (+ i 1)))
+    (map "opts" opts "args" args)))
+
+(defn need-args (cmd args count)
+  (when (!= (len args) count) (usage-error (str cmd ": incorrect number of arguments"))))
+
+; ---- Names -----------------------------------------------------------------
+; An entry name can contain a line feed, an escape sequence for the terminal, or bytes that
+; are not UTF-8. show-name gives a text that is safe to print.
+(defn show-byte (b)
+  (if (and (> b 31) (< b 127)) (str/from-bytes (list b)) (str "\\x" (str/pad-left (int/format b 16) 2 "0"))))
+
+(defn has-c1? (s) (list/any? (fn (cp) (and (>= cp 128) (<= cp 159))) (utf8/codepoints s)))
+
+(defn show-name (name)
+  (if (and (utf8/valid? name) (not (str/contains? (json/encode name) "\\"))
+           (not (str/contains? name (str/from-bytes (list 127)))) (not (has-c1? name)))
+    name
+    (str "\"" (str/join (list/map show-byte (str/to-bytes name)) "") "\"")))
+
+(defn plural (n one many) (str n " " (if (= n 1) one many)))
+(defn of-type (type entries) (list/filter (fn (e) (= (get e "type") type)) entries))
+
+(defn summary (entries)
+  (let ((files (list/reject (fn (e) (= (get e "name") MANIFEST)) (of-type "file" entries))))
+    (str (plural (len files) "file" "files") ", "
+         (plural (len (of-type "dir" entries)) "directory" "directories") ", "
+         (plural (len (of-type "symlink" entries)) "link" "links") ", "
+         (list/sum (list/map (fn (e) (len (get e "bytes"))) files)) " bytes")))
+
+; ---- Manifest --------------------------------------------------------------
+; The format is that of sha256sum: the digest, two spaces and the name. If the name contains
+; a backslash or a line feed, a backslash starts the line and the name has escape sequences.
+(defn manifest-line (name digest)
+  (let ((escaped (str/replace (str/replace (str/replace name "\\" "\\\\") "\n" "\\n") "\r" "\\r")))
+    (str (if (= escaped name) "" "\\") digest "  " escaped "\n")))
+
+(defn unescape-name (text)
+  (str/join (list/map (fn (part) (str/replace (str/replace part "\\n" "\n") "\\r" "\r")) (str/split text "\\\\")) "\\"))
+
+; A name from `tar -C dir .` or from `sha256sum ./file` starts with "./".
+(defn clean-name (name) (str/strip-prefix name "./"))
+
+(defn manifest-of (entries)
+  (str/join
+    (list/map (fn (e) (manifest-line (get e "name") (hash/sha256-bytes (get e "bytes")))) (of-type "file" entries))
+    ""))
+
+; parse-manifest returns a map from name to digest. `*` is the mark for a binary file.
+(defn parse-manifest (text)
+  (map/from-entries
+    (list/map
+      (fn (line)
+        (let ((escaped (str/starts-with? line "\\"))
+              (body (str/strip-prefix line "\\"))
+              (digest (str/lower (str/slice body 0 64)))
+              (name (str/slice body 66)))
+          (unless (and (= (str/len digest) 64) (= (str/trim digest "0123456789abcdef") "")
+                       (list/contains? (list "  " " *") (str/slice body 64 66)) (!= name ""))
+            (error (str "incorrect manifest line: " (show-name line))))
+          (list (clean-name (if escaped (unescape-name name) name)) digest)))
+      (list/reject (fn (line) (or (= line "") (str/starts-with? line "#"))) (str/lines text)))))
+
+; ---- create ----------------------------------------------------------------
+; read-tree returns the entries of the directory SRC. SKIP gets each path with no entry.
+; (mtime-of stat) gives the time of an entry. The stat is nil for a link, because fs/stat
+; reads the target of the link.
+(defn read-tree (src excluded mtime-of skip)
+  (list/compact
+    (list/map
+      (fn (path)
+        (let ((name (path/rel src path)) (st (if (fs/symlink? path) nil (fs/stat path))) (type (if (nil? st) "link" (get st "type"))))
+          (cond
+            ((list/contains? excluded (path/norm path)) nil)
+            ((= type "link")
+              (map "name" name "type" "symlink" "linkname" (fs/readlink path) "mtime" (mtime-of nil) "bytes" (list)))
+            ((= type "dir")
+              (try (fs/list path) (catch e (error (str "cannot read directory " path))))
+              (map "name" (str name "/") "type" "dir" "mode" (get st "mode") "mtime" (mtime-of st) "bytes" (list)))
+            ((= type "file")
+              (map "name" name "type" "file" "mode" (get st "mode") "mtime" (mtime-of st) "bytes" (fs/read-bytes path)))
+            (else (skip path)))))
+      (fs/walk src))))
+
+; WORKAROUND: tar/pack does not tell which entry has the error (for example a long name).
+(defn pack-entries (entries)
+  (try (tar/pack entries)
+    (catch e
+      (let ((bad (list/find
+              (fn (entry) (str? (try (tar/pack (list (assoc entry "bytes" (list)))) (catch e2 e2))))
+              entries)))
+        (error (if (nil? bad) e (str (show-name (get bad "name")) ": " e)))))))
+
+(defn mtime-option (opts)
+  (if (has? opts "--keep-mtime")
+    (fn (st) (if (nil? st) 0 (get st "mtime")))
+    (let ((mtime (try (to-int (get opts "--mtime" "0")) (catch e -1))))
+      (when (< mtime 0) (usage-error "--mtime must be a number of seconds"))
+      (fn (st) mtime))))
+
+; write-file replaces PATH in one step, so an error does not leave a part of an archive.
+(defn write-file (path bytes)
+  (when (fs/dir? path) (error (str path " is a directory")))
+  (let ((temp (str path ".tmp" (sys/pid))))
+    (try (do (fs/write-bytes temp bytes) (fs/mv temp path))
+      (catch e (do (try (fs/rm temp) (catch _ nil)) (error (str "cannot write " path)))))))
+
+(defn cmd-create (opts args)
+  (need-args "create" args 2)
+  (let ((src (first args)) (out (nth args 1)) (sidecar (str out ".sha256"))
+        (embed (not (has? opts "--sidecar")))
+        (mtime-of (mtime-option opts)))
+    (unless (fs/dir? src) (error (str src " is not a directory")))
+    (when (and embed (fs/exists? (path/join src MANIFEST)))
+      (error (str src " contains " MANIFEST " (use --sidecar)")))
+    ; The archive itself can be in the directory. Its path there starts with the path of SRC.
+    (let ((inside (path/rel (fs/realpath src) (path/join (fs/realpath (path/dirname out)) (path/basename out))))
+          (excluded (if embed
+                      (list (path/norm (path/join src inside)))
+                      (list (path/norm (path/join src inside)) (path/norm (path/join src (str inside ".sha256"))))))
+          (notes "")
+          (skip (fn (path) (set! notes (str notes "\n" PROG ": skipped " path " (not a regular file)")) nil))
+          (entries (read-tree src excluded mtime-of skip))
+          (manifest (manifest-of entries)))
+      (let ((tar (pack-entries (if embed
+              (concat (list (map "name" MANIFEST "mtime" (mtime-of nil) "bytes" (str/to-bytes manifest))) entries)
+              entries))))
+        (write-file out (gzip/compress-bytes tar))
+        (if embed nil (fs/write-atomic sidecar manifest))
+        (result 0
+          (str "created " out ": " (summary entries) "\ncontent " (hash/sha256-bytes tar) "\n")
+          (str/strip-prefix notes "\n"))))))
+
+; ---- Archive checks --------------------------------------------------------
+(defn open-archive (path)
+  (try
+    (let ((tar (gzip/decompress-bytes (fs/read-bytes path))))
+      (map "path" path "tar" tar "entries" (tar/unpack tar)))
+    (catch e (error (str path ": " e)))))
+
+; find-manifest gives the manifest text from --manifest, sidecar, or embedded MANIFEST.sha256.
+; When both an embedded entry and a sidecar exist, prefer the sidecar only if it parses and
+; explicitly tracks MANIFEST.sha256 as a user payload file (--sidecar backup of a dir containing it).
+(defn find-manifest (opts archive)
+  (let ((inner (list/find (fn (e) (and (= (get e "type") "file") (= (get e "name") MANIFEST))) (get archive "entries")))
+        (sidecar (str (get archive "path") ".sha256")))
+    (cond
+      ((has? opts "--manifest") (fs/read (get opts "--manifest")))
+      ((and (not (nil? inner)) (fs/file? sidecar))
+        (let ((stext (fs/read sidecar))
+              (smap (try (parse-manifest stext) (catch _ nil))))
+          (if (and (map? smap) (has? smap MANIFEST))
+            stext
+            (str/from-bytes (get inner "bytes")))))
+      ((not (nil? inner)) (str/from-bytes (get inner "bytes")))
+      ((fs/file? sidecar) (fs/read sidecar))
+      (else (error (str (get archive "path") ": no manifest (use --manifest)"))))))
+
+(defn unsafe-name? (name)
+  (or (= name "") (str/starts-with? name "/") (list/contains? (str/split name "/") "..")))
+
+; name-problems finds the entries that can write to an incorrect place.
+(defn name-problems (entries)
+  (let ((leaves (list/map (fn (e) (path/norm (get e "name"))) (list/reject (fn (e) (= (get e "type") "dir")) entries)))
+        (seen (map))
+        (below-leaf (fn (path)
+          (let ((dir (path/dirname path)))
+            (while (not (or (= dir ".") (= dir "/") (list/contains? leaves dir))) (set! dir (path/dirname dir)))
+            (list/contains? leaves dir)))))
+    (list/compact
+      (list/map
+        (fn (e)
+          (let ((name (get e "name")) (path (path/norm name)) (text (show-name name)))
+            (cond
+              ((unsafe-name? name) (str text ": the name goes out of the directory"))
+              ((= (get e "type") "other") (str text ": the entry type is not supported"))
+              ((has? seen path) (str text ": a second entry has this name"))
+              ((below-leaf path) (str text ": a file or a link has the name of its directory"))
+              (else (set! seen (assoc seen path true)) nil))))
+        entries))))
+
+; digest-problems compares the files with the manifest (a map from name to digest).
+; Exclude embedded MANIFEST.sha256 unless the manifest itself lists it as a user file.
+(defn digest-problems (entries manifest)
+  (let ((files (if (has? manifest MANIFEST)
+                 (of-type "file" entries)
+                 (list/reject (fn (e) (= (get e "name") MANIFEST)) (of-type "file" entries))))
+        (digests (zip-map
+          (list/map (fn (e) (clean-name (get e "name"))) files)
+          (list/map (fn (e) (hash/sha256-bytes (get e "bytes"))) files)))
+        (change (map/diff manifest digests)))
+    (concat
+      (list/map (fn (name) (str (show-name name) ": the file is not in the archive")) (get change "removed"))
+      (list/map (fn (name) (str (show-name name) ": the file is not in the manifest")) (keys (get change "added")))
+      (list/map (fn (name) (str (show-name name) ": the SHA-256 is different")) (keys (get change "changed"))))))
+
+(defn problems-of (opts archive)
+  (concat
+    (name-problems (get archive "entries"))
+    (digest-problems (get archive "entries") (parse-manifest (find-manifest opts archive)))))
+
+(defn problem-report (archive problems)
+  (str "FAIL  " (get archive "path") ": " (plural (len problems) "problem" "problems") "\n"
+       (str/join (list/map (fn (p) (str "  " p "\n")) problems) "")))
+
+(defn cmd-verify (opts args)
+  (need-args "verify" args 1)
+  (let ((archive (open-archive (first args))) (problems (problems-of opts archive)))
+    (if (= (len problems) 0)
+      (result 0
+        (str "ok    " (first args) ": " (summary (get archive "entries"))
+             "\ncontent " (hash/sha256-bytes (get archive "tar")) "\n")
+        "")
+      (result 1 (problem-report archive problems) ""))))
+
+; ---- list ------------------------------------------------------------------
+(defn entry-line (e)
+  (str (str/pad-right (get e "type") 8) (str/pad-left (int/format (get e "mode") 8) 4 "0")
+       (str/pad-left (to-str (get e "size")) 10) "  " (time/format-iso (get e "mtime")) "  " (show-name (get e "name"))
+       (if (= (get e "type") "symlink") (str " -> " (show-name (or (get e "linkname") ""))) "") "\n"))
+
+(defn cmd-list (opts args)
+  (need-args "list" args 1)
+  (let ((entries (get (open-archive (first args)) "entries")))
+    (result 0
+      (if (has? opts "--json")
+        (str (json/encode (list/map (fn (e) (dissoc e "bytes")) entries) true) "\n")
+        (str/join (list/map entry-line entries) ""))
+      "")))
+
+; ---- restore ---------------------------------------------------------------
+; check-target raises an error if a write to DIR/NAME can go out of DIR or destroy data.
+; A link in the place of a directory is always an error. A file or a link with the name of
+; the entry is an error if FORCE is false.
+(defn check-target (dir name is-dir force)
+  (let ((target dir) (parts (str/split (path/norm name) "/")) (more (len parts)))
+    (list/map
+      (fn (part)
+        (when (and (fs/exists? target) (not (fs/dir? target))) (error (str target " is not a directory")))
+        (set! target (path/join target part))
+        (set! more (- more 1))
+        (when (and (or is-dir (> more 0)) (fs/symlink? target)) (error (str target " is a symbolic link"))))
+      parts)
+    (unless is-dir
+      (cond
+        ((fs/symlink? target) (unless force (error (str target " exists (use --force)"))))
+        ((fs/dir? target) (error (str target " is a directory")))
+        ((and (fs/exists? target) (not force)) (error (str target " exists (use --force)")))
+        (else nil)))))
+
+; The mask removes the set-user-ID bit and the other special bits.
+(defn set-metadata (target entry)
+  (fs/chmod target (bit/and (get entry "mode") 511))
+  (when (> (get entry "mtime") 0) (fs/touch target (get entry "mtime"))))
+
+(defn cmd-restore (opts args)
+  (need-args "restore" args 2)
+  (let ((archive (open-archive (first args)))
+        (dir (nth args 1))
+        (manifest (parse-manifest (find-manifest opts archive)))
+        (problems (concat (name-problems (get archive "entries"))
+                          (digest-problems (get archive "entries") manifest)))
+        (entries (if (has? manifest MANIFEST)
+                   (get archive "entries")
+                   (list/reject (fn (e) (and (= (get e "type") "file") (= (get e "name") MANIFEST))) (get archive "entries"))))
+        (force (has? opts "--force"))
+        (target-of (fn (e) (path/join dir (path/norm (get e "name")))))
+        ; make-room prepares the place of a file or a link. It must not follow an old link.
+        (make-room (fn (target) (fs/mkdir (path/dirname target)) (when force (fs/rm target)) target)))
+    (if (> (len problems) 0)
+      (result 1 (problem-report archive problems) (str PROG ": wrote no files"))
+      (do
+        (list/map (fn (e) (check-target dir (get e "name") (= (get e "type") "dir") force)) entries)
+        (fs/mkdir dir)
+        (list/map (fn (e) (fs/mkdir (target-of e))) (of-type "dir" entries))
+        (list/map
+          (fn (e) (fs/write-bytes (make-room (target-of e)) (get e "bytes")) (set-metadata (target-of e) e))
+          (of-type "file" entries))
+        (list/map
+          (fn (e) (fs/symlink (get e "linkname") (make-room (target-of e))))
+          (of-type "symlink" entries))
+        ; The mode of a directory can prevent a write, and a write changes its time. Thus the
+        ; directories are last, and a directory comes after its subdirectories.
+        (list/map (fn (e) (set-metadata (target-of e) e)) (list/reverse (of-type "dir" entries)))
+        (result 0 (str "restored " (summary entries) " to " dir "\n") "")))))
+
+(def COMMANDS (map "create" cmd-create "list" cmd-list "verify" cmd-verify "restore" cmd-restore))
+(def FLAGS (map "--sidecar" "bool" "--mtime" "value" "--keep-mtime" "bool" "--manifest" "value"
+                "--force" "bool" "--json" "bool" "--help" "bool" "--self-test" "bool"))
+
+(defn run (argv)
+  (try
+    (let ((cli (parse-cli argv FLAGS)) (opts (get cli "opts")) (args (get cli "args")))
+      (cond
+        ((has? opts "--help") (result 0 (str USAGE "\n") ""))
+        ((has? opts "--self-test") (self-test))
+        ((= (len args) 0) (result 2 "" USAGE))
+        ((has? COMMANDS (first args)) ((get COMMANDS (first args)) opts (rest args)))
+        (else (usage-error (str "unknown command " (first args))))))
+    (catch e
+      (if (str/starts-with? e USAGE-TAG)
+        (result 2 "" (str PROG ": " (str/strip-prefix e USAGE-TAG) " (see --help)"))
+        (result 1 "" (str PROG ": " e))))))
+
+; ---- Self-test -------------------------------------------------------------
+(def CHECKS 0)
+(def FAILURES "")
+
+(defn check (label got want)
+  (set! CHECKS (+ CHECKS 1))
+  (unless (= got want)
+    (set! FAILURES (str FAILURES "FAIL: " label "\n  got:  " (repr got) "\n  want: " (repr want) "\n"))))
+
+(defn error-of (thunk) (try (do (thunk) nil) (catch e e)))
+
+; with-temp-dir removes the directory after success, after an error and after a signal.
+(defn with-temp-dir (body)
+  (let ((dir (fs/mktemp (str "shimu_" PROG "_") true)) (signals (list "INT" "TERM" "HUP")))
+    (list/map (fn (s) (sys/trap s (fn (sig) (fs/rm dir) (sys/exit 130)))) signals)
+    (let ((failure (error-of (fn () (body dir)))))
+      (fs/rm dir)
+      (list/map (fn (s) (sys/trap s "default")) signals)
+      (unless (nil? failure) (error failure)))))
+
+; The output of `tar --format=ustar -b 1 -c f | gzip -9n` for an empty file.
+(def GNU-ARCHIVE (str
+  "H4sIAAAAAAACA0tjoD0wAAIzEwMwDQToNIJtZGpgam4OZJubmxgyKBjQwW0MpcUliUVAK4vy80vwqSMkPwpGwSgYBUMMAAD++OucAAYA"
+  "AA=="))
+
+(defn self-test ()
+  (with-temp-dir
+    (fn (dir)
+      (let ((at (fn (name) (path/join dir name)))
+            ; `out` gives the exit code and the full output of a command.
+            (out (fn (& argv)
+              (let ((r (run argv)))
+                (list (get r "code") (str/replace (str (get r "out") (get r "err")) (str dir "/") "")))))
+            (entry (fn (name type) (map "name" name "type" type "mode" 420 "mtime" 0 "bytes" (list)))))
+        (fs/mkdir (at "src/d"))
+        (fs/write-bytes (at "src/d/run") (list 35 33 0 255 10))
+        (fs/chmod (at "src/d/run") "0750")
+        (fs/chmod (at "src/d") "0555")
+        (fs/symlink "d/run" (at "src/link"))
+        ; The tar data must be the same for each shimu runtime.
+        (check "create" (out "create" "--mtime" "1700000000" (at "src") (at "src/a.tgz"))
+          (list 0 (str "created src/a.tgz: 1 file, 1 directory, 1 link, 5 bytes\ncontent ba2f8af7e11281947255787466006c4d2a32f73004a5fb44c391b862a3cb9794\n")))
+        (check "restore" (out "restore" (at "src/a.tgz") (at "x"))
+          (list 0 "restored 1 file, 1 directory, 1 link, 5 bytes to x\n"))
+        (check "restore: names" (list/map (fn (p) (path/rel (at "x") p)) (fs/walk (at "x"))) (list "d" "d/run" "link"))
+        (check "restore: data" (fs/read-bytes (at "x/d/run")) (list 35 33 0 255 10))
+        (check "restore: link" (fs/readlink (at "x/link")) "d/run")
+        (check "restore: modes and times"
+          (list/map (fn (p) (let ((st (fs/stat (at p)))) (list (get st "mode") (get st "mtime")))) (list "x/d" "x/d/run"))
+          (list (list 365 1700000000) (list 488 1700000000)))
+        (fs/chmod (at "src/d") "0755")
+        (fs/chmod (at "x/d") "0755")
+        ; An archive of GNU tar and gzip with one empty file. It has no manifest.
+        (fs/write-bytes (at "b.tgz") (b64/decode-bytes GNU-ARCHIVE))
+        (fs/write (at "b.tgz.sha256") (str "# comment\n" (hash/sha256 "old") " *./f\n" (hash/sha256 "") "  gone\n"))
+        (check "verify finds damage" (out "verify" (at "b.tgz"))
+          (list 1 "FAIL  b.tgz: 2 problems\n  gone: the file is not in the archive\n  f: the SHA-256 is different\n"))
+        ; The other checks use no archive, because tar data is slow in the POSIX sh runtime.
+        (check "lines of list"
+          (list/map entry-line (list
+            (map "name" "f" "type" "file" "mode" 416 "size" 0 "mtime" 86399 "linkname" nil)
+            (map "name" "l" "type" "symlink" "mode" 511 "size" 0 "mtime" 0 "linkname" "a\nb")
+            (map "name" "run" "type" "file" "mode" 2541 "size" 12 "mtime" 1 "linkname" nil)))
+          (list "file    0640         0  1970-01-01T23:59:59Z  f\n"
+                "symlink 0777         0  1970-01-01T00:00:00Z  l -> \"a\\x0ab\"\n"
+                "file    4755        12  1970-01-01T00:00:01Z  run\n"))
+        (check "unsafe names"
+          (name-problems (list
+            (entry "ok/" "dir") (entry "ok/f" "file") (entry "../up" "file") (entry "/etc/x" "file") (entry "p" "other")
+            (entry "l" "symlink") (entry "l/in" "file") (entry "./ok/f" "file")))
+          (list "../up: the name goes out of the directory" "/etc/x: the name goes out of the directory"
+                "p: the entry type is not supported" "l/in: a file or a link has the name of its directory"
+                "./ok/f: a second entry has this name"))
+        (fs/symlink "/etc" (at "x/evil"))
+        (check "restore does not follow a link, and --force has no effect"
+          (list/map (fn (name) (str/replace (error-of (fn () (check-target (at "x") name false true))) (str dir "/") ""))
+            (list "evil/passwd" "d" "link/x"))
+          (list "x/evil is a symbolic link" "x/d is a directory" "x/link is a symbolic link"))
+        (check "restore keeps old files"
+          (list/map (fn (name) (str/replace (error-of (fn () (check-target (at "x") name false false))) (str dir "/") ""))
+            (list "d/run" "link"))
+          (list "x/d/run exists (use --force)" "x/link exists (use --force)"))
+        (let ((names (list "a b" "back\\slash\\n" "line\nfeed" "é")))
+          (check "manifest names"
+            (keys (parse-manifest (str/join (list/map (fn (name) (manifest-line name (hash/sha256 name))) names) ""))) names))
+        (check "incorrect manifest" (error-of (fn () (parse-manifest "abc  f\n"))) "incorrect manifest line: abc  f")
+
+        (fs/write (at "src/MANIFEST.sha256") "")
+        (check "reserved name" (out "create" (at "src") (at "c.tgz"))
+          (list 1 "tar_gz_backup: src contains MANIFEST.sha256 (use --sidecar)"))
+        (check "no such archive" (out "verify" (at "none.tgz"))
+          (list 1 "tar_gz_backup: none.tgz: fs/read-bytes: cannot read 'none.tgz'"))
+        (check "incorrect command line" (out "create" "--mtime=x" (at "src") (at "c.tgz"))
+          (list 2 "tar_gz_backup: --mtime must be a number of seconds (see --help)")))))
+  (if (= FAILURES "")
+    (result 0 (str "PASS: " PROG " (" CHECKS " checks)\n") "")
+    (result 1 FAILURES "")))
+
+; ---- Main ------------------------------------------------------------------
+(defn main (argv)
+  (let ((r (run argv)))
+    (print (get r "out"))
+    (unless (= (get r "err") "") (eprintln (get r "err")))
+    (get r "code")))
+
+(sys/exit (main (sys/args)))

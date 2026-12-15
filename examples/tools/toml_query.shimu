@@ -1,0 +1,467 @@
+#!/usr/bin/env shimu
+; examples/tools/toml_query.shimu - TOML 1.0 query, deep merge, format converter and validator
+;
+; Commands: get, merge, convert, validate. The --help option shows the syntax.
+;
+; A command returns a result map {"code" "out" "err"}. Only `main` prints the result.
+; Thus the self-test runs the same code as the command line.
+
+(def PROG "toml_query")
+
+(def USAGE (str/join (list
+  "Usage: shimu examples/tools/toml_query.shimu <command> [options] <args>"
+  ""
+  "Commands:"
+  "  get <file> <path>           Print the value at <path>"
+  "  merge <base> <overlay>...   Merge tables recursively. The last file wins"
+  "  convert --to FMT <file>     Convert a file to a different format"
+  "  validate <file>...          Check the syntax of each file"
+  ""
+  "Options:"
+  "  --from toml|json|ini        Input format (default: file extension, then toml)"
+  "  --to toml|json|ini          Output format (merge default: toml)"
+  "  --json                      get: print the value as JSON"
+  "  --default VALUE             get: print VALUE if <path> does not exist"
+  "  -h, --help                  Show this text"
+  "  --self-test                 Run the built-in checks"
+  ""
+  "Paths:  servers.alpha.ports[0]   servers.alpha.ports.-1   \"a.b\".c   . (all)"
+  "Files:  - is the standard input"
+  "INI:    A nested table becomes the section [parent.child]. An array becomes JSON text"
+  "Exit:   0 = success, 1 = failure or no such path, 2 = incorrect command line") "\n"))
+
+; ---- Results and command line ----------------------------------------------
+(def USAGE-TAG "usage: ")
+
+(defn result (code out err) (map "code" code "out" out "err" err))
+(defn usage-error (msg) (error (str USAGE-TAG msg)))
+
+; parse-cli returns {"opts" map "args" list}. FLAGS maps each option to "bool" or "value".
+(defn parse-cli (argv flags)
+  (let ((opts (map)) (args (list)) (i 0) (n (len argv)) (open true))
+    (while (< i n)
+      (let ((a (if (and open (= (nth argv i) "-h")) "--help" (nth argv i))))
+        (cond
+          ((or (not open) (not (str/starts-with? a "--"))) (set! args (push args a)))
+          ((= a "--") (set! open false))
+          (else
+            (let ((pair (or (str/split-once a "=") (list a nil)))
+                  (name (first pair))
+                  (value (nth pair 1))
+                  (kind (get flags name)))
+              (cond
+                ((nil? kind) (usage-error (str "unknown option " name)))
+                ((= kind "bool")
+                  (unless (nil? value) (usage-error (str name " takes no value")))
+                  (set! opts (assoc opts name true)))
+                ((not (nil? value)) (set! opts (assoc opts name value)))
+                ((< (+ i 1) n)
+                  (set! i (+ i 1))
+                  (set! opts (assoc opts name (nth argv i))))
+                (else (usage-error (str name " needs a value"))))))))
+      (set! i (+ i 1)))
+    (map "opts" opts "args" args)))
+
+(defn need-args (cmd args lo hi)
+  (when (or (< (len args) lo) (and (not (nil? hi)) (> (len args) hi)))
+    (usage-error (str cmd ": incorrect number of arguments"))))
+
+; ---- Sources and formats ---------------------------------------------------
+(def EXT-FORMAT (map ".toml" "toml" ".json" "json" ".ini" "ini" ".cfg" "ini" ".conf" "ini"))
+
+(defn check-format (name)
+  (if (list/contains? (list "toml" "json" "ini") name)
+    name
+    (usage-error (str "unknown format " name))))
+
+(defn read-source (path)
+  (if (= path "-")
+    (io/read-stdin)
+    (let ((text (fs/read path)) (st (fs/stat path)))
+      ; WORKAROUND: fs/read removes NUL bytes and gives no error. The file size shows the loss.
+      (when (and (= (get st "type") "file") (!= (get st "size") (str/len text)))
+        (error (str path ": the file contains NUL bytes")))
+      text)))
+
+(defn open-source (opts path)
+  (map "path" path
+       "fmt" (check-format (get opts "--from" (get EXT-FORMAT (str/lower (path/ext path)) "toml")))
+       "text" (read-source path)))
+
+; The keys before the first INI section go into the section "". Here they are the top level.
+(defn ini-to-tables (sections)
+  (let ((top (get sections "" (map)))
+        (tables (dissoc sections ""))
+        (clash (list/find (fn (k) (has? tables k)) (keys top))))
+    (unless (nil? clash) (error (str "INI key '" clash "' has the name of a section")))
+    (map/merge top tables)))
+
+; An INI value is text, so it keeps no marks (see pick-mark).
+(defn ini-value (v mark)
+  (cond
+    ((nil? v) "")
+    ((list? v) (if (or (nil? mark) (= mark "")) (json/encode v) (unmark (json/encode v) mark)))
+    ((or (nil? mark) (= mark "")) (to-str v))
+    (else (str/replace (to-str v) (str/from-bytes (list (to-int (str/slice mark 2) 16))) ""))))
+
+(defn ini-walk (name table mark)
+  (let ((parts (list/partition (fn (kv) (map? (nth kv 1))) (entries table)))
+        (scalars (list/map (fn (kv) (list (first kv) (ini-value (nth kv 1) mark))) (nth parts 1)))
+        (children (list/flat-map
+          (fn (kv) (ini-walk (if (= name "") (first kv) (str name "." (first kv))) (nth kv 1) mark))
+          (first parts))))
+    (if (and (= (len scalars) 0) (> (len children) 0))
+      children
+      (concat (list (list name (map/from-entries scalars))) children))))
+
+(defn tables-to-ini (doc mark)
+  (let ((sections (ini-walk "" doc mark)) (names (list/map first sections)))
+    (when (!= (len names) (len (list/unique names)))
+      (error "two tables have the same INI section name"))
+    (map/from-entries sections)))
+
+(defn parse-text (fmt text)
+  (case fmt
+    ("toml" (toml/parse text))
+    ("json" (json/parse text))
+    ("ini" (ini-to-tables (ini/parse text)))))
+
+(defn parse-source (source)
+  (try (parse-text (get source "fmt") (get source "text"))
+    (catch e (error (str (get source "path") ": " e)))))
+
+; ---- Numbers that shimu cannot hold ----------------------------------------
+; WORKAROUND: shimu parses a TOML float, a TOML date and a JSON fraction to a string.
+; An encoder then adds quotes, and the type of the value changes (1.5 becomes "1.5").
+; This code puts each such number between two marks before the parse. After the encode,
+; it removes the marks together with the quotes. The mark is a control character that
+; the input does not contain, not even as an escape sequence.
+(defn hex2 (n) (str/pad-left (int/format n 16) 2 "0"))
+
+(defn pick-mark (texts)
+  (let ((joined (str/join texts "\n"))
+        (low (str/lower joined))
+        (code (list/find (fn (c)
+                           (let ((h (hex2 c)))
+                             (and (not (str/contains? joined (str/from-bytes (list c))))
+                                  (not (str/contains? low (str "\\u00" h)))
+                                  (not (str/contains? low (str "\\u000000" h))))))
+                         (range 14 32))))
+    (when (nil? code) (error "the input uses all the control characters"))
+    (str "\\u00" (hex2 code))))
+
+(defn unmark (text mark)
+  (str/replace (str/replace text (str "\"" mark) "") (str mark "\"") ""))
+
+(defn only-chars? (s chars) (= (str/trim s chars) ""))
+(defn fraction? (s) (or (str/contains? s ".") (str/contains? (str/lower s) "e")))
+
+; These two functions return the number as text for the target format. They return nil
+; if the target format has no such number, or if shimu can hold the value.
+(defn toml-number (word to)
+  (cond
+    ((only-chars? (str/slice word 1) "0123456789_") nil)
+    ((or (= word "true") (= word "false")) nil)
+    ((list/contains? (list "0x" "0o" "0b") (str/slice word 0 2)) nil)
+    ((= to "toml") word)
+    ((and (only-chars? word "0123456789_.eE+-") (fraction? word))
+      (str/replace (str/strip-prefix word "+") "_" ""))
+    (else nil)))
+
+(defn json-number (word to)
+  (cond
+    ((list/contains? (list "true" "false" "null") word) nil)
+    ((int? (json/parse word)) nil)
+    ((and (= to "toml") (not (fraction? word))) nil)
+    (else word)))
+
+; The token expressions divide the full input into tokens. The first TOML alternative is
+; a full line with a string, an integer or a boolean value. It makes the number of tokens
+; small, because most lines have this form. If two alternatives can start at the same
+; character, the longer one is first. The regex engines of shimu then give the same tokens.
+(def TOML-TOKENS (str
+  "[A-Za-z0-9_.-]+ *= *(\"([^\"\\]|\\\\.)*\"|[0-9]+|true|false) *\n"
+  "|\"\"\"((\"{1,2})?([^\"\\]|\\\\.))*\"{3,5}|'''(('{1,2})?[^'])*'{3,5}"
+  "|\"([^\"\\]|\\\\.)*\"|'[^']*'|#[^\n]*"
+  "|[^][{}=,\"'# \t\r\n]+( [0-9][0-9]:[^][{}=,\"'# \t\r\n]*)?"
+  "|[][{}=, \t\r\n]+"))
+(def JSON-TOKENS "\"([^\"\\]|\\\\.)*\"|[^][{}:,\" \t\r\n]+|[][{}:, \t\r\n]+")
+
+(defn starts-in? (token chars) (str/contains? chars (str/slice token 0 1)))
+
+; toml-marker returns a function from token to text. It follows the structure of the
+; document, because only a bare word in the position of a value can be a number.
+(defn toml-marker (to quote-number)
+  (let ((open "") (value false)
+        (step (fn (c)
+          (case c
+            ("=" (set! value true))
+            ("\n" (when (= open "") (set! value false)))
+            ("," (set! value (str/ends-with? open "[")))
+            ("[" (when value (set! open (str open "["))))
+            ("{" (set! open (str open "{")) (set! value false))
+            (else (when (and (!= open "") (or (= c "]") (= c "}")))
+              (set! open (str/slice open 0 -1))))))))
+    (fn (token)
+      (cond
+        ((starts-in? token "\"'#") token)
+        ((starts-in? token "[]{}=, \t\r\n")
+          (list/map step (str/chars (str/replace token " " "")))
+          token)
+        ((or (not value) (str/ends-with? token "\n")) token)
+        (else (quote-number token (toml-number token to)))))))
+
+(defn json-marker (to quote-number)
+  (fn (token)
+    (if (starts-in? token "\"[]{}:, \t\r\n")
+      token
+      (quote-number token (json-number token to)))))
+
+(defn mark-numbers (fmt text to mark)
+  (let ((quote-number (fn (token number) (if (nil? number) token (str "\"" mark number mark "\""))))
+        (marker ((if (= fmt "toml") toml-marker json-marker) to quote-number))
+        (tokens (re/find-all (if (= fmt "toml") TOML-TOKENS JSON-TOKENS) text)))
+    (when (!= (str/join tokens "") text) (error "internal error: the tokens do not give the input"))
+    (str/join (list/map marker tokens) "")))
+
+(defn parse-marked (source to mark)
+  (let ((doc (parse-source source)) (fmt (get source "fmt")) (text (get source "text")))
+    (if (= fmt "ini")
+      doc
+      (let ((marked (mark-numbers fmt text to mark)))
+        (if (= marked text) doc (parse-text fmt marked))))))
+
+; ---- Encoders --------------------------------------------------------------
+(defn null-paths (v path)
+  (cond
+    ((nil? v) (list path))
+    ((map? v) (list/flat-map (fn (kv) (null-paths (nth kv 1) (str path "." (first kv)))) (entries v)))
+    ((list? v) (list/flat-map (fn (iv) (null-paths (nth iv 1) (str path "[" (first iv) "]"))) (list/enumerate v)))
+    (else (list))))
+
+(defn encode-toml (doc)
+  (unless (map? doc) (error "the top level of a TOML document must be a table"))
+  (try (toml/encode doc)
+    (catch e
+      (let ((nulls (null-paths doc "")))
+        (error (if (= (len nulls) 0)
+          e
+          (str "TOML has no null value (at " (str/strip-prefix (first nulls) ".") ")")))))))
+
+; transform parses the sources, gives the list of documents to F, and encodes the result.
+(defn transform (sources to f)
+  (let ((needs-mark (list/any? (fn (s) (!= (get s "fmt") "ini")) sources))
+        (mark (if needs-mark (pick-mark (list/map (fn (s) (get s "text")) sources)) nil))
+        (doc (f (list/map (fn (s) (parse-marked s to mark)) sources))))
+    (case to
+      ("toml" (if mark (unmark (encode-toml doc) mark) (encode-toml doc)))
+      ("json" (str (if mark (unmark (json/encode doc true) mark) (json/encode doc true)) "\n"))
+      ("ini" (str (ini/encode (tables-to-ini doc (or mark ""))) "\n")))))
+
+; ---- Paths -----------------------------------------------------------------
+(def PATH-KEY "(\"[^\"]*\"|'[^']*'|[^]\"'.[]+)")
+(def PATH-INDEX "(\\[-?[0-9]+\\])")
+
+(defn parse-path (path)
+  (cond
+    ((= path ".") (list))
+    ((not (re/match? (str "^" PATH-KEY "(" PATH-INDEX "|[.]" PATH-KEY ")*$") path))
+      (usage-error (str "incorrect path " path)))
+    (else
+      (list/map
+        (fn (s)
+          (cond
+            ((starts-in? s "\"'") (str/slice s 1 -1))
+            ((starts-in? s "[") (try (to-int (str/slice s 1 -1)) (catch e nil)))
+            (else s)))
+        (re/find-all (str PATH-KEY "|" PATH-INDEX) path)))))
+
+(defn list-index (xs segment)
+  (let ((i (try (to-int segment) (catch e nil))))
+    (if (or (nil? i) (>= i (len xs)) (< i (- 0 (len xs)))) nil i)))
+
+; lookup returns a list of one value, or nil if the path does not exist.
+(defn lookup (doc segments)
+  (list/reduce
+    (fn (hit segment)
+      (let ((v (if (nil? hit) nil (first hit))))
+        (cond
+          ((map? v) (if (and (str? segment) (has? v segment)) (list (get v segment)) nil))
+          ((list? v) (let ((i (list-index v segment))) (if (nil? i) nil (list (nth v i)))))
+          (else nil))))
+    (list doc) segments))
+
+; ---- Commands --------------------------------------------------------------
+(defn cmd-get (opts args)
+  (need-args "get" args 2 2)
+  (let ((segments (parse-path (nth args 1)))
+        (source (open-source opts (first args)))
+        (hit (lookup (parse-source source) segments))
+        (v (if (nil? hit) nil (first hit))))
+    (cond
+      ((and (nil? hit) (has? opts "--default")) (result 0 (str (get opts "--default") "\n") ""))
+      ((nil? hit) (result 1 "" (str PROG ": no such path: " (nth args 1))))
+      ((or (has? opts "--json") (nil? v) (map? v) (list? v))
+        (result 0 (transform (list source) "json" (fn (docs) (first (lookup (first docs) segments)))) ""))
+      (else (result 0 (str v "\n") "")))))
+
+(defn cmd-merge (opts args)
+  (need-args "merge" args 2 nil)
+  (let ((to (check-format (get opts "--to" "toml")))
+        (sources (list/map (fn (path) (open-source opts path)) args)))
+    (result 0 (transform sources to (fn (docs) (apply map/deep-merge docs))) "")))
+
+(defn cmd-convert (opts args)
+  (need-args "convert" args 1 1)
+  (unless (has? opts "--to") (usage-error "convert needs --to"))
+  (let ((to (check-format (get opts "--to"))))
+    (result 0 (transform (list (open-source opts (first args))) to first) "")))
+
+(defn error-of (thunk) (try (do (thunk) nil) (catch e e)))
+
+; toml/parse gives no line number. But the parser stops at the first error. Thus the
+; shortest text that gives the same message ends at the line of the error.
+(defn toml-error-line (text message)
+  (let ((lines (str/split text "\n")) (lo 1) (hi (len lines)))
+    (while (< lo hi)
+      (let ((mid (/ (+ lo hi) 2))
+            (part (str/join (list/take lines mid) "\n")))
+        (if (= (error-of (fn () (toml/parse part))) message)
+          (set! hi mid)
+          (set! lo (+ mid 1)))))
+    lo))
+
+(defn validate-one (opts path)
+  (try
+    (let ((source (open-source opts path)) (fmt (get source "fmt")) (text (get source "text"))
+          (message (error-of (fn () (parse-text fmt text)))))
+      (if (nil? message)
+        (list true (str "ok    " path " (" fmt ")"))
+        (error (if (= fmt "toml") (str "near line " (toml-error-line text message) ": " message) message))))
+    (catch e
+      (if (str/starts-with? e USAGE-TAG)
+        (error e)
+        (list false (str "FAIL  " path ": " (str/strip-prefix e (str path ": "))))))))
+
+(defn cmd-validate (opts args)
+  (need-args "validate" args 1 nil)
+  (let ((rows (list/map (fn (path) (validate-one opts path)) args)))
+    (result (if (list/all? first rows) 0 1)
+      (str (str/join (list/map (fn (r) (nth r 1)) rows) "\n") "\n") "")))
+
+(def COMMANDS (map "get" cmd-get "merge" cmd-merge "convert" cmd-convert "validate" cmd-validate))
+(def FLAGS (map "--from" "value" "--to" "value" "--json" "bool" "--default" "value"
+                "--help" "bool" "--self-test" "bool"))
+
+(defn run (argv)
+  (try
+    (let ((cli (parse-cli argv FLAGS)) (opts (get cli "opts")) (args (get cli "args")))
+      (cond
+        ((has? opts "--help") (result 0 (str USAGE "\n") ""))
+        ((has? opts "--self-test") (self-test))
+        ((= (len args) 0) (result 2 "" USAGE))
+        ((has? COMMANDS (first args)) ((get COMMANDS (first args)) opts (rest args)))
+        (else (usage-error (str "unknown command " (first args))))))
+    (catch e
+      (if (str/starts-with? e USAGE-TAG)
+        (result 2 "" (str PROG ": " (str/strip-prefix e USAGE-TAG) " (see --help)"))
+        (result 1 "" (str PROG ": " e))))))
+
+; ---- Self-test -------------------------------------------------------------
+(def CHECKS 0)
+(def FAILURES "")
+
+(defn check (label got want)
+  (set! CHECKS (+ CHECKS 1))
+  (unless (= got want)
+    (set! FAILURES (str FAILURES "FAIL: " label "\n  got:  " (repr got) "\n  want: " (repr want) "\n"))))
+
+; with-temp-dir removes the directory after success, after an error and after a signal.
+(defn with-temp-dir (body)
+  (let ((dir (fs/mktemp (str "shimu_" PROG "_") true)) (signals (list "INT" "TERM" "HUP")))
+    (list/map (fn (s) (sys/trap s (fn (sig) (fs/rm dir) (sys/exit 130)))) signals)
+    (let ((failure (error-of (fn () (body dir)))))
+      (fs/rm dir)
+      (list/map (fn (s) (sys/trap s "default")) signals)
+      (unless (nil? failure) (error failure)))))
+
+(def BASE (str/join (list
+  "title = \"demo # no comment\"  # 9.9 in a comment"
+  "ratio = 1_000.50"
+  "when = 1979-05-27 07:32:00Z"
+  "\"a.b\" = 'its'"
+  "[servers.alpha]"
+  "ports = [8000, 8001, 1e3, { w = -0.5 }]"
+  "enabled = true"
+  "[servers.beta]"
+  "text = \"\"\""
+  "x = 2.5 \"quoted\"\"\"\""
+  "[[users]]"
+  "name = \"ann\""
+  "[[users]]"
+  "name = \"bob\"") "\n"))
+
+(defn self-test ()
+  (with-temp-dir
+    (fn (dir)
+      (let ((file (fn (name text) (let ((p (path/join dir name))) (fs/write p text) p)))
+            ; `out` gives the output of a command, or a list of the exit code and the message.
+            (out (fn (& argv)
+              (let ((r (run argv)))
+                (if (= (get r "code") 0)
+                  (get r "out")
+                  (list (get r "code") (str/replace (str (get r "out") (get r "err")) dir "DIR"))))))
+            (base (file "base.toml" BASE))
+            (over (file "over.toml" "title = \"new\"\n[servers.alpha]\nports = [1]\nload = 0.25\n"))
+            (js (file "in.json" "{\"n\":1.5e3,\"i\":7,\"big\":12345678901234567890,\"s\":\"1.5\",\"l\":[true,-2.0]}"))
+            (ini (file "in.ini" "name = top\n[db]\nhost = h1\nport = 5432\n")))
+        (check "get string" (out "get" base "title") "demo # no comment\n")
+        (check "get index" (out "get" base "servers.alpha.ports[1]") "8001\n")
+        (check "get negative index" (out "get" base "users.-1.name") "bob\n")
+        (check "get quoted key" (out "get" base "\"a.b\"") "its\n")
+        (check "get date" (out "get" base "when") "1979-05-27 07:32:00Z\n")
+        (check "get array" (str/replace (out "get" (file "arr.toml" "a = [1e3, { w = -0.5 }]") "a") " " "")
+          "[\n1e3,\n{\n\"w\":-0.5\n}\n]\n")
+        (check "get as json" (out "get" "--json" over "title") "\"new\"\n")
+        (check "get missing" (out "get" over "servers.gamma") (list 1 "toml_query: no such path: servers.gamma"))
+        (check "get index out of range" (out "get" over "servers.alpha.ports[1]")
+          (list 1 "toml_query: no such path: servers.alpha.ports[1]"))
+        (check "get default" (out "get" "--default=none" over "servers.gamma.ip") "none\n")
+        (check "get incorrect path" (out "get" over "a..b") (list 2 "toml_query: incorrect path a..b (see --help)"))
+        (check "merge to toml" (out "merge" base over) (str/join (list
+          "\"a.b\" = \"its\"" "ratio = 1_000.50" "title = \"new\"" "when = 1979-05-27 07:32:00Z"
+          "" "[servers]" "" "[servers.alpha]" "enabled = true" "load = 0.25" "ports = [1]"
+          "" "[servers.beta]" "text = \"x = 2.5 \\\"quoted\\\"\""
+          "" "[[users]]" "name = \"ann\"" "" "[[users]]" "name = \"bob\"" "") "\n"))
+        (check "merge json and ini" (out "merge" "--to" "ini" js ini)
+          "n = 1.5e3\ni = 7\nbig = 12345678901234567890\ns = 1.5\nl = [true,-2.0]\nname = top\n\n[db]\nhost = h1\nport = 5432\n")
+        (check "json to toml" (out "convert" "--to" "toml" js)
+          "big = \"12345678901234567890\"\ni = 7\nl = [true, -2.0]\nn = 1.5e3\ns = \"1.5\"\n")
+        (check "json to json keeps numbers" (str/replace (str/replace (out "convert" "--to=json" js) "\n" "") " " "")
+          (fs/read js))
+        (check "ini to toml" (out "convert" "--to" "toml" ini)
+          "name = \"top\"\n\n[db]\nhost = \"h1\"\nport = \"5432\"\n")
+
+        (check "null in toml" (out "convert" "--to" "toml" (file "null.json" "{\"a\":{\"b\":[1,null]}}"))
+          (list 1 "toml_query: TOML has no null value (at a.b[1])"))
+        (check "validate" (out "validate" over ini) (str "ok    " over " (toml)\nok    " ini " (ini)\n"))
+        (check "validate shows the line" (out "validate" (file "bad.toml" "a = 1\nb = [\n 2,\n 3 ]\nc = tru\nd = 4\n"))
+          (list 1 "FAIL  DIR/bad.toml: near line 5: toml/parse: invalid value 'tru'\n"))
+        (check "validate finds NUL bytes"
+          (let ((p (path/join dir "nul.toml"))) (fs/write-bytes p (list 97 61 0 49)) (out "validate" p))
+          (list 1 "FAIL  DIR/nul.toml: the file contains NUL bytes\n"))
+        (check "unknown option" (out "get" "--nope" base "a") (list 2 "toml_query: unknown option --nope (see --help)"))
+        (check "missing file" (out "get" (path/join dir "none.toml") "a")
+          (list 1 "toml_query: fs/read: cannot read 'DIR/none.toml'")))))
+  (if (= FAILURES "")
+    (result 0 (str "PASS: " PROG " (" CHECKS " checks)\n") "")
+    (result 1 FAILURES "")))
+
+; ---- Main ------------------------------------------------------------------
+(defn main (argv)
+  (let ((r (run argv)))
+    (print (get r "out"))
+    (unless (= (get r "err") "") (eprintln (get r "err")))
+    (get r "code")))
+
+(sys/exit (main (sys/args)))

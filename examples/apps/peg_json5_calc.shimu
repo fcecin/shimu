@@ -1,0 +1,1209 @@
+#!/usr/bin/env shimu
+; peg_json5_calc.shimu
+;
+; This app has two languages. Both use one PEG engine (`peg/match`).
+;
+; 1. JSON5. The parser reads comments, trailing commas, single-quoted strings,
+;    unquoted keys, hex numbers and a leading `+`. It writes strict JSON.
+; 2. Calc. This is a small integer language with `let`, assignment, blocks,
+;    `if`/`else`, `while`, top-level functions and 64-bit integer and bit
+;    operators. The tool can interpret a program in shimu. It can also compile
+;    the program to Stage-0 C0 and run it as a static x86_64 ELF64 file with
+;    `cc/exec`. The two backends give the same transcript, byte for byte.
+;
+; Pipeline. Source text -> `peg/match` -> flat capture list -> capture tree
+; -> AST -> name resolution -> interpreter or C0 code generator.
+;
+; The capture list of the PEG engine is in pre-order. Each capture has a
+; start and an end. A capture is a child of the last open capture that
+; contains its start. Thus `caps->tree` builds the tree in one pass.
+;
+; The grammars use "commit" captures to report errors. After a construct has
+; started, a failed part matches the empty pattern with a capture whose tag
+; starts with `!`. The tag holds the error message. The first such capture
+; gives the position and the text of the syntax error.
+
+; ===================================================================== PEG kit
+
+(defn pseq (& ps) (concat (list "seq") ps))
+(defn palt (& ps) (concat (list "choice") ps))
+(defn pstar (p) (list "star" p))
+(defn pplus (p) (list "plus" p))
+(defn popt (p) (list "opt" p))
+(defn pnot (p) (list "not" p))
+(defn pand (p) (list "and" p))
+(defn pcap (tag p) (list "cap" tag p))
+(defn pref (r) (list "ref" r))
+(defn pclass (cs) (list "class" cs))
+(defn pnclass (cs) (list "not-class" cs))
+(defn prange (lo hi) (list "range" lo hi))
+(def pany (list "any"))
+(def peof (pnot pany))
+; A failed part after a commit point. It matches empty text and records the error.
+(defn pfail (msg) (pcap (str "!" msg) ""))
+(defn pmust (p msg) (palt p (pfail msg)))
+
+; Whitespace and comments. Both grammars use these rules.
+(def LS (utf8/from-codepoints (list 8232)))
+(def PS (utf8/from-codepoints (list 8233)))
+(def ws-bytes (str " \t\r\n" (str/from-bytes (list 11 12))))
+(def common-rules
+  (map
+    "ws" (pstar (palt (pplus (pclass ws-bytes))
+                      (utf8/from-codepoints (list 160))
+                      (utf8/from-codepoints (list 65279))
+                      LS
+                      PS
+                      (pseq "//" (pstar (pseq (pnot (palt "\n" "\r" LS PS)) pany)))
+                      (pseq "/*" (pstar (pseq (pnot "*/") pany))
+                            (pmust "*/" "unterminated block comment"))))
+    "digit" (prange "0" "9")
+    "hexd" (pclass "0123456789abcdefABCDEF")))
+
+; ============================================================ text positions
+
+(defn line-col (src pos)
+  (let ((lines (str/split (str/slice src 0 pos) "\n")))
+    (str (len lines) ":" (+ 1 (str/len (list/last lines))))))
+
+(defn near (src pos)
+  (let ((s (first (str/split (str/slice src pos (+ pos 20)) "\n"))))
+    (if (= s "") " (at end of line or input)" (str " near '" s "'"))))
+
+; ============================================================ capture tree
+
+; Build a tree of nodes {tag,text,start,kids} from the pre-order capture list.
+(defn caps->tree (caps)
+  (let ((n (len caps)) (i 0) (build nil) (roots (list)))
+    (set! build
+      (fn ()
+        (let ((c (nth caps i)) (end (get c "end")) (kids (list)))
+          (set! i (+ i 1))
+          (while (and (< i n) (< (get (nth caps i) "start") end))
+            (set! kids (push kids (build))))
+          (map "tag" (get c "tag") "text" (get c "text")
+               "start" (get c "start") "kids" kids))))
+    (while (< i n) (set! roots (push roots (build))))
+    roots))
+
+; Run a grammar on all of `src`. Return the list of root nodes, or raise
+; "<what> syntax error at L:C: <message>".
+(defn peg-run (grammar start src what)
+  (let ((r (try (peg/match grammar start src)
+                (catch e (error (str what " error: input is too large or too deeply nested for the PEG engine (" e ")")))))
+        (caps (get r "captures"))
+        (bad (list/find (fn (c) (str/starts-with? (get c "tag") "!")) caps)))
+    (cond
+      (bad (error (str what " syntax error at " (line-col src (get bad "start")) ": "
+                       (str/slice (get bad "tag") 1) (near src (get bad "start")))))
+      ((or (not (get r "ok")) (< (get r "end") (str/len src)))
+        (let ((p (if (get r "ok") (get r "end") 0)))
+          (error (str what " syntax error at " (line-col src p) ": unexpected input" (near src p)))))
+      (else (caps->tree caps)))))
+
+; ================================================================== JSON5
+
+(def json5-grammar
+  (map/merge common-rules
+    (map
+      "idstart" (palt (prange "a" "z") (prange "A" "Z") (pclass "_$"))
+      "idc" (palt (pref "idstart") (pref "digit"))
+      "doc" (pseq (pref "ws") (pmust (pref "value") "expected a value") (pref "ws"))
+      "value" (palt (pref "obj") (pref "arr") (pref "str") (pref "num")
+                    (pcap "lit" (pseq (palt "true" "false" "null") (pnot (pref "idc")))))
+      "obj" (pcap "obj"
+              (pseq "{" (pref "ws")
+                    (pstar (pseq (pref "mem")
+                                 (palt (pseq "," (pref "ws")) (pand "}")
+                                       (pfail "expected ',' or '}'"))))
+                    (pmust "}" "expected a key or '}'")))
+      "mem" (pcap "mem"
+              (pseq (palt (pref "str") (pcap "key" (pseq (pref "idstart") (pstar (pref "idc")))))
+                    (pref "ws") (pmust ":" "expected ':'") (pref "ws")
+                    (pmust (pref "value") "expected a value") (pref "ws")))
+      "arr" (pcap "arr"
+              (pseq "[" (pref "ws")
+                    (pstar (pseq (pref "value") (pref "ws")
+                                 (palt (pseq "," (pref "ws")) (pand "]")
+                                       (pfail "expected ',' or ']'"))))
+                    (pmust "]" "expected a value or ']'")))
+      "esc" (pcap "esc"
+              (pseq "\\" (palt (pseq "x" (pref "hexd") (pref "hexd"))
+                               (pseq "u" (pref "hexd") (pref "hexd") (pref "hexd") (pref "hexd"))
+                               "\r\n" LS PS
+                               (pseq (pnot (pclass "xu")) pany)
+                               (pfail "invalid escape sequence"))))
+      "str" (palt (pcap "dq" (pseq "\"" (pstar (palt (pref "esc") (pcap "raw" (pplus (pnclass "\"\\\n\r")))))
+                                   (pmust "\"" "unterminated string")))
+                  (pcap "sq" (pseq "'" (pstar (palt (pref "esc") (pcap "raw" (pplus (pnclass "'\\\n\r")))))
+                                   (pmust "'" "unterminated string"))))
+      "int" (palt "0" (pseq (prange "1" "9") (pstar (pref "digit"))))
+      "num" (pcap "num"
+              (pseq (popt (pclass "+-"))
+                    (palt (pseq "0" (pclass "xX") (pplus (pref "hexd")))
+                          "Infinity" "NaN"
+                          (pseq (palt (pseq (pref "int") (popt (pseq "." (pstar (pref "digit")))))
+                                      (pseq "." (pplus (pref "digit"))))
+                                (popt (pseq (pclass "eE") (popt (pclass "+-")) (pplus (pref "digit"))))))
+                    (pnot (pref "idc")))))))
+
+(defn j5-fail (node msg) (error (str "json5 error at offset " (get node "start") ": " msg)))
+
+; Number text -> strict JSON number text.
+(defn j5-number (node)
+  (let ((text (get node "text"))
+        (neg (str/starts-with? text "-"))
+        (body (if (or neg (str/starts-with? text "+")) (str/slice text 1) text)))
+    (cond
+      ((or (= body "Infinity") (= body "NaN"))
+        (j5-fail node (str text " has no strict JSON form")))
+      ((or (str/starts-with? body "0x") (str/starts-with? body "0X"))
+        (let ((hex-digits (str/lower (str/trim-left (str/slice body 2) "0"))))
+          (if (and neg (= hex-digits "8000000000000000"))
+            "-9223372036854775808"
+            (let ((v (try (to-int (str/slice body 2) 16)
+                          (catch e (j5-fail node (str "hex number " text " is outside the signed 64-bit range"))))))
+              (to-str (if neg (- 0 v) v))))))
+      (else
+        (let ((ei (max (str/index-of body "e") (str/index-of body "E")))
+              (mant (if (>= ei 0) (str/slice body 0 ei) body))
+              (expo (if (>= ei 0) (str/slice body ei) ""))
+              (m1 (if (str/starts-with? mant ".") (str "0" mant) mant))
+              (m2 (if (str/ends-with? m1 ".") (str m1 "0") m1)))
+          (str (if neg "-" "") m2 expo))))))
+
+; One escape capture -> codepoint int, or a literal str ("" for a line continuation).
+(defn j5-escape (node)
+  (let ((t (get node "text")) (body (str/slice t 1)) (c (str/slice t 1 2)))
+    (if (or (= body LS) (= body PS))
+      ""
+      (case c
+        ("n" 10) ("t" 9) ("r" 13) ("b" 8) ("f" 12) ("v" 11)
+        ("x" (to-int (str/slice t 2) 16))
+        ("u" (to-int (str/slice t 2) 16))
+        ("0" (j5-fail node "\\0 (NUL) cannot be stored in a shimu string"))
+        ("\r" "")
+        ("\n" "")
+        (else
+          (if (str/contains? "123456789" c)
+            (j5-fail node (str "invalid escape \\" c))
+            body))))))
+
+(defn j5-string (node)
+  (let ((parts (list)) (hi nil) (kids (get node "kids")) (i 0))
+    (while (< i (len kids))
+      (let ((k (nth kids i)))
+        (if (= (get k "tag") "raw")
+          (do (when hi (j5-fail k "unpaired high surrogate"))
+              (set! parts (push parts (get k "text"))))
+          (let ((v (j5-escape k)))
+            (cond
+              ((str? v)
+                (when hi (j5-fail k "unpaired high surrogate"))
+                (set! parts (push parts v)))
+              ((and (>= v 55296) (<= v 56319))
+                (when hi (j5-fail k "unpaired high surrogate"))
+                (set! hi v))
+              ((and (>= v 56320) (<= v 57343))
+                (unless hi (j5-fail k "unpaired low surrogate"))
+                (set! parts (push parts (utf8/from-codepoints
+                                          (list (+ 65536 (* (- hi 55296) 1024) (- v 56320))))))
+                (set! hi nil))
+              (else
+                (when hi (j5-fail k "unpaired high surrogate"))
+                (when (= v 0) (j5-fail k "\\u0000 (NUL) cannot be stored in a shimu string"))
+                (set! parts (push parts (utf8/from-codepoints (list v)))))))))
+      (set! i (+ i 1)))
+    (when hi (j5-fail node "unpaired high surrogate"))
+    (str/join parts "")))
+
+(defn j5-key (node)
+  (if (= (get node "tag") "key") (get node "text") (j5-string node)))
+
+(defn j5-wrap (open close items pretty depth)
+  (cond
+    ((= (len items) 0) (str open close))
+    (pretty
+      (let ((pad (str/repeat "  " (+ depth 1))))
+        (str open "\n" (str/join (list/map (fn (x) (str pad x)) items) ",\n")
+             "\n" (str/repeat "  " depth) close)))
+    (else (str open (str/join items ",") close))))
+
+; Capture node -> strict JSON text. Duplicate keys keep the first position and the last value.
+(defn j5-emit (node pretty depth)
+  (case (get node "tag")
+    ("lit" (get node "text"))
+    ("num" (j5-number node))
+    ("dq" (json/encode (j5-string node)))
+    ("sq" (json/encode (j5-string node)))
+    ("arr" (j5-wrap "[" "]" (list/map (fn (k) (j5-emit k pretty (+ depth 1))) (get node "kids"))
+                    pretty depth))
+    ("obj"
+      (let ((m (list/reduce
+                 (fn (acc mem)
+                   (let ((ks (get mem "kids")))
+                     (assoc acc (j5-key (first ks)) (j5-emit (nth ks 1) pretty (+ depth 1)))))
+                 (map) (get node "kids"))))
+        (j5-wrap "{" "}"
+                 (list/map (fn (e) (str (json/encode (first e)) (if pretty ": " ":") (nth e 1)))
+                           (entries m))
+                 pretty depth)))
+    (else (j5-fail node (str "internal: unknown capture " (get node "tag"))))))
+
+(defn json5->json (src pretty)
+  (unless (utf8/valid? src) (error "json5 error: input is not valid UTF-8"))
+  (j5-emit (first (peg-run json5-grammar "doc" src "json5")) pretty 0))
+
+; JSON5 -> shimu value. Non-integer numbers become strings, as in `json/parse`.
+(defn json5->value (src) (json/parse (json5->json src false)))
+
+; =================================================================== Calc
+;
+; Program    = { fn-decl | statement }
+; fn-decl    = "fn" name "(" [name {"," name}] ")" block      (top level only)
+; statement  = "let" name "=" expr ";" | name "=" expr ";" | "while" expr block
+;            | if-expr | block | expr [";"] | ";"
+; if-expr    = "if" expr block ["else" (if-expr | block)]
+; expr       = unary {binop unary}       (precedence is applied after the parse)
+; unary      = ("-" | "!" | "~") unary | number | if-expr | block | call | name | "(" expr ")"
+;
+; Values are signed 64-bit integers. + - * << wrap (two's complement).
+; x / 0 and x % 0 are runtime errors. MIN / -1 wraps to MIN, and MIN % -1 is 0.
+; Shift counts use the low 6 bits. >> is arithmetic, and >>> is logical.
+; Comparisons, ! && || give 0 or 1. && and || short-circuit.
+; A block gives the value of its last statement (0 if empty). let, assignment
+; and print give the value that they store or print. while gives 0.
+; Functions see only their parameters and their own locals.
+; Builtins are print(x), abs(x), min(a, b) and max(a, b).
+
+(def calc-keywords (list "fn" "let" "if" "else" "while"))
+
+(def calc-grammar
+  (map/merge common-rules
+    (map
+      "idstart" (palt (prange "a" "z") (prange "A" "Z") (pclass "_"))
+      "idc" (palt (pref "idstart") (pref "digit"))
+      "kw" (pseq (palt "fn" "let" "if" "else" "while") (pnot (pref "idc")))
+      "ident" (pseq (pnot (pref "kw")) (pcap "id" (pseq (pref "idstart") (pstar (pref "idc")))))
+      "prog" (pseq (pref "ws") (pcap "prog" (pstar (pseq (palt (pref "fndecl") (pref "stmt")) (pref "ws")))))
+      "fndecl" (pcap "fn"
+                 (pseq "fn" (pnot (pref "idc")) (pref "ws")
+                       (pmust (pref "ident") "expected a function name") (pref "ws")
+                       (pmust (pref "params") "expected '('") (pref "ws")
+                       (pmust (pref "block") "expected '{'")))
+      "params" (pcap "params"
+                 (pseq "(" (pref "ws")
+                       (popt (pseq (pref "ident") (pref "ws")
+                                   (pstar (pseq "," (pref "ws") (pmust (pref "ident") "expected a parameter name")
+                                                (pref "ws")))))
+                       (pmust ")" "expected ')'")))
+      "block" (pcap "block"
+                (pseq "{" (pref "ws") (pstar (pseq (pref "stmt") (pref "ws")))
+                      (pmust "}" "expected '}'")))
+      "stmt" (palt ";" (pref "letst") (pref "whilest")
+                   (pseq (pref "ifx") (pnot (pseq (pref "ws") (pref "binop"))))
+                   (pseq (pref "block") (pnot (pseq (pref "ws") (pref "binop"))))
+                   (pref "setst") (pref "exprst"))
+      "letst" (pcap "let"
+                (pseq "let" (pnot (pref "idc")) (pref "ws")
+                      (pmust (pref "ident") "expected a variable name") (pref "ws")
+                      (pmust "=" "expected '='") (pref "ws")
+                      (pmust (pref "expr") "expected an expression") (pref "semi")))
+      "setst" (pcap "set"
+                (pseq (pref "ident") (pref "ws") "=" (pnot "=") (pref "ws")
+                      (pmust (pref "expr") "expected an expression") (pref "semi")))
+      "semi" (palt (pseq (pref "ws") ";") (pfail "expected ';'"))
+      "whilest" (pcap "while"
+                  (pseq "while" (pnot (pref "idc")) (pref "ws")
+                        (pmust (pref "expr") "expected a condition") (pref "ws")
+                        (pmust (pref "block") "expected '{'")))
+      "ifx" (pcap "if"
+              (pseq "if" (pnot (pref "idc")) (pref "ws")
+                    (pmust (pref "expr") "expected a condition") (pref "ws")
+                    (pmust (pref "block") "expected '{'")
+                    (popt (pseq (pref "ws") "else" (pnot (pref "idc")) (pref "ws")
+                                (pmust (palt (pref "ifx") (pref "block")) "expected '{' or 'if'")))))
+      "exprst" (pseq (pref "expr")
+                     (palt (pseq (pref "ws") (palt ";" (pand "}") peof)) (pfail "expected ';'")))
+      "binop" (pcap "op" (palt ">>>" "<<" ">>" "<=" ">=" "==" "!=" "&&" "||"
+                               "<" ">" "&" "|" "^" "+" "-" "*" "/" "%"))
+      "expr" (pcap "bin"
+               (pseq (pref "unary")
+                     (pstar (pseq (pref "ws") (pref "binop") (pref "ws")
+                                  (pmust (pref "unary") "expected an operand")))))
+      "unary" (palt (pcap "un" (pseq (pcap "op" (pclass "-!~")) (pref "ws")
+                                     (pmust (pref "unary") "expected an operand")))
+                    (pref "primary"))
+      "primary" (palt (pref "number") (pref "ifx") (pref "block") (pref "call") (pref "ident")
+                      (pseq "(" (pref "ws") (pmust (pref "expr") "expected an expression") (pref "ws")
+                            (pmust ")" "expected ')'")))
+      "number" (pseq (palt (pcap "hex" (pseq "0" (pclass "xX") (pplus (pref "hexd"))))
+                           (pcap "num" (pplus (pref "digit"))))
+                     (pnot (pref "idc")))
+      "call" (pcap "call"
+               (pseq (pref "ident") (pref "ws") "(" (pref "ws")
+                     (popt (pseq (pref "expr") (pref "ws")
+                                 (pstar (pseq "," (pref "ws") (pmust (pref "expr") "expected an argument")
+                                              (pref "ws")))))
+                     (pmust ")" "expected ')' or ','"))))))
+
+(def calc-prec
+  (map "||" 1 "&&" 2 "|" 3 "^" 4 "&" 5 "==" 6 "!=" 6 "<" 7 "<=" 7 ">" 7 ">=" 7
+       "<<" 8 ">>" 8 ">>>" 8 "+" 9 "-" 9 "*" 10 "/" 10 "%" 10))
+
+(def int-min (- -9223372036854775807 1))
+(def calc-builtins (map "print" 1 "abs" 1 "min" 2 "max" 2))
+(def calc-max-depth 32)
+(def calc-max-fuel 1000000)
+
+; Static errors carry a byte offset. `calc-front` turns it into line:col.
+(defn calc-fail (pos msg) (error (str "calc-static|" pos "|" msg)))
+
+(defn calc-int (text radix pos)
+  (try (to-int text radix)
+       (catch e (calc-fail pos "integer literal is outside the signed 64-bit range"))))
+
+; ---------------------------------------------------------- tree -> AST
+; AST nodes (lists):
+;   ("num" n) ("var" name pos) ("un" op e) ("bin" op l r) ("call" name args pos)
+;   ("if" cond then-block else-node|nil) ("while" cond block) ("block" stmts)
+;   ("let" name e pos) ("set" name e pos) ("fn" name params block pos) ("prog" items)
+
+(defn calc-climb (kids)
+  (if (= (len kids) 1)
+    (calc-node (first kids))
+    (let ((operands (list)) (ops (list)) (j 0) (i 0) (climb nil))
+      (while (< j (len kids))
+        (if (= (% j 2) 0)
+          (set! operands (push operands (calc-node (nth kids j))))
+          (set! ops (push ops (get (nth kids j) "text"))))
+        (set! j (+ j 1)))
+      ; Precedence climbing over the flat operand/operator list. All operators are left-associative.
+      (set! climb
+        (fn (minp)
+          (let ((lhs (nth operands i)))
+            (while (and (< i (len ops)) (>= (get calc-prec (nth ops i)) minp))
+              (let ((op (nth ops i)))
+                (set! i (+ i 1))
+                (set! lhs (list "bin" op lhs (climb (+ (get calc-prec op) 1))))))
+            lhs)))
+      (climb 1))))
+
+(defn calc-node (n)
+  (let ((kids (get n "kids")) (pos (get n "start")) (text (get n "text")))
+    (case (get n "tag")
+      ("num" (list "num" (calc-int text 10 pos)))
+      ("hex" (list "num" (calc-int (str/slice text 2) 16 pos)))
+      ("id" (list "var" text pos))
+      ("un" (list "un" (get (first kids) "text") (calc-node (nth kids 1))))
+      ("bin" (calc-climb kids))
+      ("call" (list "call" (get (first kids) "text") (list/map calc-node (rest kids)) pos))
+      ("if" (list "if" (calc-node (nth kids 0)) (calc-node (nth kids 1))
+                  (if (> (len kids) 2) (calc-node (nth kids 2)) nil)))
+      ("while" (list "while" (calc-node (nth kids 0)) (calc-node (nth kids 1))))
+      ("block" (list "block" (list/map calc-node kids)))
+      ("let" (list "let" (get (first kids) "text") (calc-node (nth kids 1)) pos))
+      ("set" (list "set" (get (first kids) "text") (calc-node (nth kids 1)) pos))
+      ("fn" (list "fn" (get (first kids) "text")
+                  (list/map (fn (p) (get p "text")) (get (nth kids 1) "kids"))
+                  (calc-node (nth kids 2)) pos))
+      ("prog" (list "prog" (list/map calc-node kids)))
+      (else (error (str "internal: unknown capture tag " (get n "tag")))))))
+
+(defn calc-parse (src)
+  (unless (utf8/valid? src) (error "calc error: input is not valid UTF-8"))
+  (let ((roots (peg-run calc-grammar "prog" src "calc")))
+    (if (= (len roots) 0) (list "prog" (list)) (calc-node (first roots)))))
+
+; ------------------------------------------------------- name resolution
+; Each `let` and each parameter gets a unique slot name "<name>_<k>" in its
+; function. Both backends use these slots. Thus shadowing and block scope
+; are the same in the interpreter and in the C0 output.
+
+(def *rs-count* 0)
+(def *rs-arity* (map))
+
+(defn rs-fresh (name)
+  (set! *rs-count* (+ *rs-count* 1))
+  (str name "_" *rs-count*))
+
+(defn rs-lookup (scopes name)
+  (let ((s (list/find (fn (sc) (has? sc name)) scopes)))
+    (if s (get s name) nil)))
+
+(defn rs-bind (scopes name slot)
+  (concat (list (assoc (first scopes) name slot)) (rest scopes)))
+
+(defn rs-expr (n scopes)
+  (case (first n)
+    ("num" n)
+    ("var" (let ((slot (rs-lookup scopes (nth n 1))))
+             (if slot (list "var" slot)
+                 (calc-fail (nth n 2) (str "undefined variable '" (nth n 1) "'")))))
+    ("un" (list "un" (nth n 1) (rs-expr (nth n 2) scopes)))
+    ("bin" (list "bin" (nth n 1) (rs-expr (nth n 2) scopes) (rs-expr (nth n 3) scopes)))
+    ("call"
+      (let ((name (nth n 1)) (args (nth n 2))
+            (want (get calc-builtins name (get *rs-arity* name))))
+        (unless want (calc-fail (nth n 3) (str "unknown function '" name "'")))
+        (unless (= want (len args))
+          (calc-fail (nth n 3) (str "function '" name "' takes " want " argument(s), got " (len args))))
+        (list "call" name (list/map (fn (a) (rs-expr a scopes)) args))))
+    ("if" (list "if" (rs-expr (nth n 1) scopes) (rs-expr (nth n 2) scopes)
+                (if (nth n 3) (rs-expr (nth n 3) scopes) nil)))
+    ("block" (list "block" (rs-stmts (nth n 1) (concat (list (map)) scopes))))
+    (else (error (str "internal: cannot resolve " (first n))))))
+
+(defn rs-stmts (stmts scopes)
+  (let ((out (list)) (sc scopes) (i 0))
+    (while (< i (len stmts))
+      (let ((s (nth stmts i)))
+        (case (first s)
+          ("let"
+            (let ((e (rs-expr (nth s 2) sc)) (slot (rs-fresh (nth s 1))))
+              (set! sc (rs-bind sc (nth s 1) slot))
+              (set! out (push out (list "let" slot e)))))
+          ("set"
+            (let ((slot (rs-lookup sc (nth s 1))))
+              (unless slot (calc-fail (nth s 3) (str "assignment to undeclared variable '" (nth s 1) "'")))
+              (set! out (push out (list "set" slot (rs-expr (nth s 2) sc))))))
+          ("while" (set! out (push out (list "while" (rs-expr (nth s 1) sc) (rs-expr (nth s 2) sc)))))
+          (else (set! out (push out (rs-expr s sc))))))
+      (set! i (+ i 1)))
+    out))
+
+; prog AST + preset variables ((name int) ...) -> {"fns": [{name,params,body}], "main": stmts}
+(defn calc-resolve (ast presets)
+  (let ((items (nth ast 1))
+        (fns (list/filter (fn (s) (= (first s) "fn")) items))
+        (main (concat (list/map (fn (p) (list "let" (first p) (list "num" (nth p 1)) 0)) presets)
+                      (list/filter (fn (s) (!= (first s) "fn")) items))))
+    (set! *rs-arity* (map))
+    (list/map
+      (fn (f)
+        (when (has? calc-builtins (nth f 1))
+          (calc-fail (nth f 4) (str "'" (nth f 1) "' is a builtin function name")))
+        (when (has? *rs-arity* (nth f 1))
+          (calc-fail (nth f 4) (str "duplicate function '" (nth f 1) "'")))
+        (set! *rs-arity* (assoc *rs-arity* (nth f 1) (len (nth f 2)))))
+      fns)
+    (let ((rfns
+            (list/map
+              (fn (f)
+                (set! *rs-count* 0)
+                (let ((sc (list (map))) (slots (list)))
+                  (list/map
+                    (fn (p)
+                      (when (has? (first sc) p)
+                        (calc-fail (nth f 4) (str "duplicate parameter '" p "' in '" (nth f 1) "'")))
+                      (let ((slot (rs-fresh p)))
+                        (set! sc (rs-bind sc p slot))
+                        (set! slots (push slots slot))))
+                    (nth f 2))
+                  (map "name" (nth f 1) "params" slots "body" (rs-expr (nth f 3) sc))))
+              fns)))
+      (set! *rs-count* 0)
+      (map "fns" rfns "main" (rs-stmts main (list (map)))))))
+
+; Source + presets -> resolved program. Static errors get a line:col position.
+(defn calc-front (src presets)
+  (try
+    (calc-resolve (calc-parse src) presets)
+    (catch e
+      (if (str/starts-with? e "calc-static|")
+        (let ((parts (str/split-once (str/slice e 12) "|")))
+          (error (str "calc error at " (line-col src (to-int (first parts))) ": " (nth parts 1))))
+        (error e)))))
+
+; Validate the `--with` JSON5 object. Return ((name int) ...).
+(defn calc-presets (json5-src)
+  (let ((v (json5->value json5-src)))
+    (unless (map? v) (error "--with: the JSON5 value must be an object"))
+    (list/map
+      (fn (e)
+        (unless (get (peg/parse calc-grammar "ident" (first e)) "ok")
+          (error (str "--with: '" (first e) "' is not a calc identifier")))
+        (unless (int? (nth e 1))
+          (error (str "--with: '" (first e) "' must be an integer")))
+        (list (first e) (nth e 1)))
+      (entries v))))
+
+; ------------------------------------------------------------ interpreter
+; The interpreter compiles the resolved AST to stack bytecode and runs it in a
+; flat loop. A calc call does not use shimu recursion. Thus the shimu eval
+; nesting limit (650) does not depend on the calc call depth, and the calc
+; limits (`calc-max-depth`, `calc-max-fuel`) are the only limits. The C0
+; runtime has the same limits.
+;
+; Instructions (lists):
+;   ("const" n) ("load" slot) ("store" slot) ("pop") ("bin" op) ("un" op)
+;   ("truth") ("jz" pc) ("jnz" pc) ("jmp" pc) ("tick") ("prim" name argc)
+;   ("call" name argc) ("ret")
+; "store" keeps the value on the stack, because let and assignment have a value.
+
+(defn iv-die (msg) (error (str "calc-runtime|" msg)))
+(defn b2i (b) (if b 1 0))
+
+(defn iv-binop (op a b)
+  (case op
+    ("+" (+ a b)) ("-" (- a b)) ("*" (* a b))
+    ("/" (cond ((= b 0) (iv-die "division by zero")) ((= b -1) (- 0 a)) (else (/ a b))))
+    ("%" (cond ((= b 0) (iv-die "division by zero")) ((= b -1) 0) (else (% a b))))
+    ("<<" (bit/shl a (bit/and b 63)))
+    (">>" (bit/shr a (bit/and b 63)))
+    (">>>" (bit/ushr a (bit/and b 63)))
+    ("&" (bit/and a b)) ("|" (bit/or a b)) ("^" (bit/xor a b))
+    ("==" (b2i (= a b))) ("!=" (b2i (!= a b)))
+    ("<" (b2i (< a b))) ("<=" (b2i (<= a b))) (">" (b2i (> a b))) (">=" (b2i (>= a b)))
+    (else (error (str "internal: unknown operator " op)))))
+
+; --- bytecode compiler. It emits ("label" k) markers, then `bc-assemble`
+; --- removes them and changes jump targets to instruction indexes.
+
+(def *bc-code* (list))
+(def *bc-label* 0)
+
+(defn bc-emit (& ins) (set! *bc-code* (push *bc-code* ins)))
+(defn bc-new-label () (set! *bc-label* (+ *bc-label* 1)) *bc-label*)
+
+(defn bc-block (stmts)
+  (if (= (len stmts) 0)
+    (bc-emit "const" 0)
+    (let ((i 0))
+      (while (< i (len stmts))
+        (when (> i 0) (bc-emit "pop"))
+        (bc-node (nth stmts i))
+        (set! i (+ i 1))))))
+
+(defn bc-node (n)
+  (case (first n)
+    ("num" (bc-emit "const" (nth n 1)))
+    ("var" (bc-emit "load" (nth n 1)))
+    ("un" (bc-node (nth n 2)) (bc-emit "un" (nth n 1)))
+    ("bin"
+      (let ((op (nth n 1)))
+        (if (or (= op "&&") (= op "||"))
+          (let ((short (bc-new-label)) (done (bc-new-label)))
+            (bc-node (nth n 2))
+            (bc-emit (if (= op "&&") "jz" "jnz") short)
+            (bc-node (nth n 3))
+            (bc-emit "truth")
+            (bc-emit "jmp" done)
+            (bc-emit "label" short)
+            (bc-emit "const" (if (= op "&&") 0 1))
+            (bc-emit "label" done))
+          (do (bc-node (nth n 2)) (bc-node (nth n 3)) (bc-emit "bin" op)))))
+    ("call"
+      (list/map bc-node (nth n 2))
+      (bc-emit (if (has? calc-builtins (nth n 1)) "prim" "call") (nth n 1) (len (nth n 2))))
+    ("if"
+      (let ((other (bc-new-label)) (done (bc-new-label)))
+        (bc-node (nth n 1))
+        (bc-emit "jz" other)
+        (bc-node (nth n 2))
+        (bc-emit "jmp" done)
+        (bc-emit "label" other)
+        (if (nth n 3) (bc-node (nth n 3)) (bc-emit "const" 0))
+        (bc-emit "label" done)))
+    ("block" (bc-block (nth n 1)))
+    ("let" (bc-node (nth n 2)) (bc-emit "store" (nth n 1)))
+    ("set" (bc-node (nth n 2)) (bc-emit "store" (nth n 1)))
+    ("while"
+      (let ((top (bc-new-label)) (done (bc-new-label)))
+        (bc-emit "label" top)
+        (bc-node (nth n 1))
+        (bc-emit "jz" done)
+        (bc-emit "tick")
+        (bc-node (nth n 2))
+        (bc-emit "pop")
+        (bc-emit "jmp" top)
+        (bc-emit "label" done)
+        (bc-emit "const" 0)))
+    (else (error (str "internal: cannot compile " (first n))))))
+
+(defn bc-assemble (code)
+  (let ((addr (map)) (out (list)) (i 0))
+    (while (< i (len code))
+      (let ((ins (nth code i)))
+        (if (= (first ins) "label")
+          (set! addr (assoc addr (to-str (nth ins 1)) (len out)))
+          (set! out (push out ins))))
+      (set! i (+ i 1)))
+    (list/map
+      (fn (ins)
+        (if (list/contains? (list "jz" "jnz" "jmp") (first ins))
+          (list (first ins) (get addr (to-str (nth ins 1))))
+          ins))
+      out)))
+
+; Statements -> assembled code that ends with "ret".
+(defn bc-compile (stmts)
+  (set! *bc-code* (list))
+  (bc-block stmts)
+  (bc-emit "ret")
+  (bc-assemble *bc-code*))
+
+; Resolved program -> {"fns": name -> {params, code}, "main": code}
+(defn calc-bytecode (prog)
+  (map "fns" (map/from-entries
+               (list/map (fn (f) (list (get f "name")
+                                       (map "params" (get f "params")
+                                            "code" (bc-compile (nth (get f "body") 1)))))
+                         (get prog "fns")))
+       "main" (bc-compile (get prog "main"))))
+
+; --- the VM. It returns (value-or-nil error-or-nil printed-lines).
+
+(defn vm-run (bc)
+  (let ((fns (get bc "fns")) (code (get bc "main")) (pc 0) (locals (map))
+        (stack (list)) (frames (list)) (out (list)) (fuel 0) (result nil) (fault nil))
+    (try
+      (while (nil? result)
+        (let ((ins (nth code pc)) (op (first ins)))
+          (set! pc (+ pc 1))
+          (case op
+            ("const" (set! stack (push stack (nth ins 1))))
+            ("load" (set! stack (push stack (get locals (nth ins 1)))))
+            ("store" (set! locals (assoc locals (nth ins 1) (list/last stack))))
+            ("pop" (set! stack (list/slice stack 0 -1)))
+            ("bin" (set! stack (push (list/slice stack 0 -2)
+                                     (iv-binop (nth ins 1) (nth stack -2) (list/last stack)))))
+            ("un" (let ((v (list/last stack)))
+                    (set! stack (push (list/slice stack 0 -1)
+                                      (case (nth ins 1) ("-" (- 0 v)) ("!" (b2i (= v 0))) (else (bit/not v)))))))
+            ("truth" (set! stack (push (list/slice stack 0 -1) (b2i (!= (list/last stack) 0)))))
+            ("jz" (let ((v (list/last stack)))
+                    (set! stack (list/slice stack 0 -1))
+                    (when (= v 0) (set! pc (nth ins 1)))))
+            ("jnz" (let ((v (list/last stack)))
+                     (set! stack (list/slice stack 0 -1))
+                     (when (!= v 0) (set! pc (nth ins 1)))))
+            ("jmp" (set! pc (nth ins 1)))
+            ("tick" (set! fuel (+ fuel 1))
+                    (when (> fuel calc-max-fuel) (iv-die "fuel exhausted")))
+            ("prim"
+              (let ((argc (nth ins 2)) (args (list/slice stack (- (len stack) argc)))
+                    (a (first args))
+                    (v (case (nth ins 1)
+                         ("print" (set! out (push out (to-str a))) a)
+                         ("abs" (if (< a 0) (- 0 a) a))
+                         ("min" (min a (nth args 1)))
+                         (else (max a (nth args 1))))))
+                (set! stack (push (list/slice stack 0 (- (len stack) argc)) v))))
+            ("call"
+              (let ((f (get fns (nth ins 1))) (argc (nth ins 2))
+                    (args (list/slice stack (- (len stack) argc))))
+                (when (>= (len frames) calc-max-depth) (iv-die "call depth exceeded"))
+                (set! fuel (+ fuel 1))
+                (when (> fuel calc-max-fuel) (iv-die "fuel exhausted"))
+                (set! stack (list/slice stack 0 (- (len stack) argc)))
+                (set! frames (push frames (list code pc locals)))
+                (set! code (get f "code"))
+                (set! pc 0)
+                (set! locals (map/from-entries (list/zip (get f "params") args)))))
+            ("ret"
+              (if (= (len frames) 0)
+                (set! result (list/last stack))
+                (let ((fr (list/last frames)))
+                  (set! frames (list/slice frames 0 -1))
+                  (set! code (nth fr 0))
+                  (set! pc (nth fr 1))
+                  (set! locals (nth fr 2)))))
+            (else (error (str "internal: unknown instruction " op))))))
+      (catch e
+        (if (str/starts-with? e "calc-runtime|")
+          (set! fault (str/slice e 13))
+          (error e))))
+    (list result fault out)))
+
+; Resolved program -> transcript: one line per print, then "=> value" or "error: msg".
+(defn calc-interpret (prog)
+  (let ((r (vm-run (calc-bytecode prog))))
+    (str (str/join (list/map (fn (l) (str l "\n")) (nth r 2)) "")
+         (if (nth r 1) (str "error: " (nth r 1)) (str "=> " (first r)))
+         "\n")))
+
+; ------------------------------------------------------ C0 code generator
+; `cg-expr` returns (stmts expr stable?). `stmts` are C lines that must run
+; first. `expr` is a C expression with no side effects. Calls, print, / and %
+; go into fresh temporaries in source order. Thus prints and runtime errors
+; occur in the same order as in the interpreter. An unstable operand (one that
+; reads a variable) is copied to a temporary when a later operand has
+; statements. Thus a later assignment cannot change an earlier read.
+
+(def *cg-tmp* 0)
+
+(defn cg-temp ()
+  (set! *cg-tmp* (+ *cg-tmp* 1))
+  (str "t" *cg-tmp*))
+
+(defn cg-indent (lines) (list/map (fn (l) (str "  " l)) lines))
+
+(defn cg-num (v)
+  (cond ((= v int-min) "(-9223372036854775807 - 1)")
+        ((< v 0) (str "(" v ")"))
+        (else (to-str v))))
+
+(defn cg-seq (nodes pfx)
+  (let ((cs (list/map (fn (x) (cg-expr x pfx)) nodes))
+        (stmts (list)) (exprs (list)) (i 0))
+    (while (< i (len cs))
+      (let ((c (nth cs i))
+            (later (list/any? (fn (d) (> (len (first d)) 0)) (list/slice cs (+ i 1)))))
+        (set! stmts (concat stmts (first c)))
+        (if (and later (not (nth c 2)))
+          (let ((t (cg-temp)))
+            (set! stmts (push stmts (str "long " t " = " (nth c 1) ";")))
+            (set! exprs (push exprs t)))
+          (set! exprs (push exprs (nth c 1)))))
+      (set! i (+ i 1)))
+    (list stmts exprs)))
+
+(defn cg-hoist (stmts e)
+  (let ((t (cg-temp)))
+    (list (push stmts (str "long " t " = " e ";")) t true)))
+
+(def cg-helper
+  (map "+" "c0_add" "-" "c0_sub" "*" "c0_mul" "/" "c0_div" "%" "c0_mod"
+       "<<" "c0_shl" ">>" "c0_shr" ">>>" "c0_ushr"))
+
+(defn cg-bin (n pfx)
+  (let ((op (nth n 1)))
+    (if (or (= op "&&") (= op "||"))
+      (let ((a (cg-expr (nth n 2) pfx)) (b (cg-expr (nth n 3) pfx)))
+        (if (= (len (first b)) 0)
+          (list (first a) (str "((" (nth a 1) " != 0) " op " (" (nth b 1) " != 0))") false)
+          (let ((t (cg-temp)))
+            (list (concat (first a)
+                          (list (str "long " t " = (" (nth a 1) " != 0);")
+                                (str "if (" (if (= op "&&") t (str "!" t)) ") {"))
+                          (cg-indent (first b))
+                          (list (str "  " t " = (" (nth b 1) " != 0);") "}"))
+                  t true))))
+      (let ((s (cg-seq (list (nth n 2) (nth n 3)) pfx))
+            (a (nth (nth s 1) 0)) (b (nth (nth s 1) 1))
+            (h (get cg-helper op)))
+        (cond
+          ((or (= op "/") (= op "%")) (cg-hoist (first s) (str h "(" a ", " b ")")))
+          (h (list (first s) (str h "(" a ", " b ")") false))
+          (else (list (first s) (str "(" a " " op " " b ")") false)))))))
+
+(defn cg-call (n pfx)
+  (let ((name (nth n 1)) (s (cg-seq (nth n 2) pfx)) (args (str/join (nth s 1) ", ")))
+    (case name
+      ("print" (cg-hoist (first s) (str "c0_print(" args ")")))
+      ("abs" (list (first s) (str "c0_abs(" args ")") false))
+      ("min" (list (first s) (str "c0_min(" args ")") false))
+      ("max" (list (first s) (str "c0_max(" args ")") false))
+      (else (cg-hoist (first s) (str pfx "f_" name "(" args ")"))))))
+
+(defn cg-if (n pfx)
+  (let ((c (cg-expr (nth n 1) pfx)) (t (cg-temp)) (els (nth n 3)))
+    (list (concat (first c)
+                  (list (str "long " t ";") (str "if (" (nth c 1) " != 0) {"))
+                  (cg-indent (cg-block-into (nth (nth n 2) 1) t pfx))
+                  (list "} else {")
+                  (cg-indent
+                    (cond
+                      ((nil? els) (list (str t " = 0;")))
+                      ((= (first els) "block") (cg-block-into (nth els 1) t pfx))
+                      (else (let ((e (cg-if els pfx))) (push (first e) (str t " = " (nth e 1) ";"))))))
+                  (list "}"))
+          t true)))
+
+(defn cg-expr (n pfx)
+  (case (first n)
+    ("num" (list (list) (cg-num (nth n 1)) (>= (nth n 1) 0)))
+    ("var" (list (list) (str "v_" (nth n 1)) false))
+    ("un"
+      (let ((c (cg-expr (nth n 2) pfx)) (e (nth c 1)))
+        (list (first c)
+              (case (nth n 1) ("-" (str "c0_neg(" e ")")) ("!" (str "(" e " == 0)")) (else (str "(~" e ")")))
+              false)))
+    ("bin" (cg-bin n pfx))
+    ("call" (cg-call n pfx))
+    ("if" (cg-if n pfx))
+    ("block"
+      (let ((t (cg-temp)))
+        (list (concat (list (str "long " t ";") "{") (cg-indent (cg-block-into (nth n 1) t pfx)) (list "}"))
+              t true)))
+    (else (error (str "internal: cannot compile " (first n))))))
+
+; One statement -> (lines value-expr).
+(defn cg-stmt (s pfx)
+  (case (first s)
+    ("let" (let ((c (cg-expr (nth s 2) pfx)))
+             (list (push (first c) (str "long v_" (nth s 1) " = " (nth c 1) ";")) (str "v_" (nth s 1)))))
+    ("set" (let ((c (cg-expr (nth s 2) pfx)))
+             (list (push (first c) (str "v_" (nth s 1) " = " (nth c 1) ";")) (str "v_" (nth s 1)))))
+    ("while"
+      (let ((c (cg-expr (nth s 1) pfx)) (body (first (cg-block-body (nth (nth s 2) 1) pfx))))
+        (list (concat (list "while (1) {")
+                      (cg-indent (first c))
+                      (cg-indent (list (str "if (" (nth c 1) " == 0) break;") "c0_tick();" "{"))
+                      (cg-indent (cg-indent body))
+                      (list "  }" "}"))
+              "0")))
+    (else (let ((c (cg-expr s pfx))) (list (first c) (nth c 1))))))
+
+(defn cg-block-body (stmts pfx)
+  (let ((lines (list)) (val "0") (i 0))
+    (while (< i (len stmts))
+      (let ((r (cg-stmt (nth stmts i) pfx)))
+        (set! lines (concat lines (first r)))
+        (set! val (nth r 1)))
+      (set! i (+ i 1)))
+    (list lines val)))
+
+(defn cg-block-into (stmts target pfx)
+  (let ((b (cg-block-body stmts pfx)))
+    (push (first b) (str target " = " (nth b 1) ";"))))
+
+(defn cg-fn-sig (f pfx)
+  (str "long " pfx "f_" (get f "name") "("
+       (if (= (len (get f "params")) 0) "void"
+           (str/join (list/map (fn (p) (str "long v_" p)) (get f "params")) ", "))
+       ")"))
+
+(defn cg-fn (f pfx)
+  (set! *cg-tmp* 0)
+  (let ((b (cg-block-body (nth (get f "body") 1) pfx)))
+    (concat (list (str (cg-fn-sig f pfx) " {") "  c0_enter();")
+            (cg-indent (first b))
+            (list "  c0_depth = c0_depth - 1;" (str "  return " (nth b 1) ";") "}" ""))))
+
+(defn cg-unit (prog pfx)
+  (set! *cg-tmp* 0)
+  (let ((fns (get prog "fns")) (b (cg-block-body (get prog "main") pfx)))
+    (concat (list (str "/* ---- unit " pfx " ---- */"))
+            (list/map (fn (f) (str (cg-fn-sig f pfx) ";")) fns)
+            (list "")
+            (concat (list) (apply concat (list/map (fn (f) (cg-fn f pfx)) fns)))
+            (list (str "long " pfx "run(void) {"))
+            (cg-indent (first b))
+            (list (str "  return " (nth b 1) ";") "}" ""))))
+
+(def cg-runtime
+  (list
+    "/* Runtime of the calc language. Arithmetic wraps through unsigned long. */"
+    (str "long c0_max_depth = " calc-max-depth ";")
+    (str "long c0_max_fuel = " calc-max-fuel ";")
+    "long c0_depth = 0;"
+    "long c0_fuel = 0;"
+    "long c0_unit = 0;"
+    "long c0_failed = 0;"
+    "void c0_run_units(long k);"
+    "/* An error ends the unit. The next unit runs on top of the stack, and the stack is not unwound. */"
+    "void c0_die(char *msg) {"
+    "  printf(\"error: %s\\n\", msg);"
+    "  c0_failed = 1;"
+    "  c0_run_units(c0_unit + 1);"
+    "}"
+    "void c0_tick(void) {"
+    "  c0_fuel = c0_fuel + 1;"
+    "  if (c0_fuel > c0_max_fuel) c0_die(\"fuel exhausted\");"
+    "}"
+    "void c0_enter(void) {"
+    "  c0_depth = c0_depth + 1;"
+    "  if (c0_depth > c0_max_depth) c0_die(\"call depth exceeded\");"
+    "  c0_tick();"
+    "}"
+    "long c0_add(long a, long b) { return (long)((unsigned long)a + (unsigned long)b); }"
+    "long c0_sub(long a, long b) { return (long)((unsigned long)a - (unsigned long)b); }"
+    "long c0_mul(long a, long b) { return (long)((unsigned long)a * (unsigned long)b); }"
+    "long c0_neg(long a) { return (long)((unsigned long)0 - (unsigned long)a); }"
+    "long c0_div(long a, long b) {"
+    "  if (b == 0) c0_die(\"division by zero\");"
+    "  if (b == -1) return c0_neg(a);"
+    "  return a / b;"
+    "}"
+    "long c0_mod(long a, long b) {"
+    "  if (b == 0) c0_die(\"division by zero\");"
+    "  if (b == -1) return 0;"
+    "  return a % b;"
+    "}"
+    "long c0_shl(long a, long n) { return (long)((unsigned long)a << (n & 63)); }"
+    "long c0_shr(long a, long n) { return a >> (n & 63); }"
+    "long c0_ushr(long a, long n) { return (long)((unsigned long)a >> (n & 63)); }"
+    "long c0_abs(long a) { if (a < 0) return c0_neg(a); return a; }"
+    "long c0_min(long a, long b) { if (a < b) return a; return b; }"
+    "long c0_max(long a, long b) { if (a > b) return a; return b; }"
+    "long c0_print(long v) { printf(\"%ld\\n\", v); return v; }"
+    ""))
+
+; Resolved programs -> one C0 translation unit. Each program is a unit with
+; the prefix "p<i>_". The output has "#P<i>" before each transcript.
+(defn calc->c0 (progs)
+  (let ((n (len progs)) (idx (range n)))
+    (str/join
+      (concat
+        (list "/* Generated by peg_json5_calc.shimu for the shimu Stage-0 C0 compiler. */" "")
+        cg-runtime
+        (apply concat (list/map (fn (i) (cg-unit (nth progs i) (str "p" i "_"))) idx))
+        (list "long c0_call_unit(long k) {")
+        (list/map (fn (i) (str "  if (k == " i ") return p" i "_run();")) idx)
+        (list "  return 0;" "}" ""
+              "void c0_run_units(long k) {"
+              (str "  while (k < " n ") {")
+              "    c0_unit = k;"
+              "    c0_depth = 0;"
+              "    c0_fuel = 0;"
+              "    printf(\"#P%ld\\n\", k);"
+              "    printf(\"=> %ld\\n\", c0_call_unit(k));"
+              "    k = k + 1;"
+              "  }"
+              "  exit(c0_failed);"
+              "}"
+              ""
+              "int main() {"
+              "  c0_run_units(0);"
+              "  return 0;"
+              "}"
+              ""))
+      "\n")))
+
+; Compile and run the programs natively. Return {code, source, elf_bytes, transcripts}.
+(defn calc-run-native (progs timeout-ms)
+  (let ((src (calc->c0 progs))
+        (r (cc/exec src (map "timeout_ms" timeout-ms)))
+        (pieces (rest (str/split (get r "out") "#P"))))
+    (unless (= (len pieces) (len progs))
+      (error (str "native run gave " (len pieces) " transcript(s) for " (len progs)
+                  " program(s), exit code " (get r "code") ": " (get r "err"))))
+    (map "code" (get r "code")
+         "source" src
+         "elf_bytes" (get r "elf_bytes")
+         "transcripts" (list/map (fn (p) (nth (str/split-once p "\n") 1)) pieces))))
+
+; ==================================================================== CLI
+
+(def usage
+  "peg_json5_calc.shimu - PEG parsers for JSON5 and a small integer language, with a Stage-0 C0 backend
+
+Usage:
+  peg_json5_calc.shimu json5 [--pretty] <file|text|->     JSON5 -> strict JSON
+  peg_json5_calc.shimu ast <file|text|->                  calc program -> AST as JSON
+  peg_json5_calc.shimu eval [--with J5] <file|text|->     interpret a calc program
+  peg_json5_calc.shimu compile-c0 [--with J5] [--elf OUT] <file|text|->
+                                                          print the C0 source (and write the ELF64 file)
+  peg_json5_calc.shimu run-native [--with J5] <file|text|->
+                                                          compile to C0 and run it with cc/exec
+  peg_json5_calc.shimu --self-test | --help
+
+An argument that names an existing file is read as a file. '-' reads stdin.
+Other text is the source itself. --with takes a JSON5 object of integers
+(file or text) and binds each key as a variable before the program starts.
+
+Calc language:
+  fn gcd(a, b) { while b != 0 { let t = b; b = a % b; a = t; } a }
+  let x = 0x30; x = x + 1;
+  print(if x > 40 { gcd(x, 12) } else { -1 });
+  Operators (low to high): || && | ^ & == != < <= > >= << >> >>> + - * / %
+  Unary: - ! ~. Builtins: print(x) abs(x) min(a,b) max(a,b). Comments: // and /* */.
+  64-bit wrapping integers. Shift counts use the low 6 bits. x/0 is an error.
+  Call depth limit 32. Fuel limit 1000000 loop iterations and calls.
+
+Output of eval and run-native (byte-identical):
+  one line per print(), then '=> <value>' or 'error: <message>'.
+  An ELF file from compile-c0 --elf writes the line '#P0' before this output.
+
+Exit codes: 0 ok, 1 runtime error in the calc program, 2 usage or syntax error.
+")
+
+(defn read-input (a)
+  (cond
+    ((= a "-") (io/read-stdin))
+    ((and (sys/cap? "fs-read") (fs/exists? a)) (fs/read a))
+    (else a)))
+
+; Parse "--flag value" options. Return (opts-map positional-list).
+(defn parse-opts (args with-value flags)
+  (let ((opts (map)) (pos (list)) (i 0))
+    (while (< i (len args))
+      (let ((a (nth args i)))
+        (cond
+          ((list/contains? with-value a)
+            (when (>= (+ i 1) (len args)) (error (str a " needs a value")))
+            (set! opts (assoc opts a (nth args (+ i 1))))
+            (set! i (+ i 1)))
+          ((list/contains? flags a) (set! opts (assoc opts a true)))
+          ((and (str/starts-with? a "--") (> (str/len a) 2)) (error (str "unknown option " a)))
+          (else (set! pos (push pos a)))))
+      (set! i (+ i 1)))
+    (unless (= (len pos) 1) (error "expected exactly one input argument (see --help)"))
+    (list opts pos)))
+
+(defn front-from-opts (opts src)
+  (calc-front src (if (has? opts "--with") (calc-presets (read-input (get opts "--with"))) (list))))
+
+(defn transcript-code (t) (if (str/contains? t "\nerror: ") 1 (if (str/starts-with? t "error: ") 1 0)))
+
+(defn cli (args)
+  (let ((cmd (if (> (len args) 0) (first args) "--help")) (more (rest args)))
+    (case cmd
+      ("--help" (print usage) 0)
+      ("-h" (print usage) 0)
+      ("--self-test" (self-test))
+      ("json5"
+        (let ((p (parse-opts more (list) (list "--pretty"))))
+          (println (json5->json (read-input (first (nth p 1))) (has? (first p) "--pretty")))
+          0))
+      ("ast"
+        (let ((p (parse-opts more (list) (list))) (src (read-input (first (nth p 1)))))
+          (calc-front src (list))
+          (println (json/encode (calc-parse src)))
+          0))
+      ("eval"
+        (let ((p (parse-opts more (list "--with") (list)))
+              (t (calc-interpret (front-from-opts (first p) (read-input (first (nth p 1)))))))
+          (print t)
+          (transcript-code t)))
+      ("compile-c0"
+        (let ((p (parse-opts more (list "--with" "--elf") (list)))
+              (c (calc->c0 (list (front-from-opts (first p) (read-input (first (nth p 1))))))))
+          (print c)
+          (when (has? (first p) "--elf")
+            (let ((elf (cc/compile c)) (out (get (first p) "--elf")))
+              (fs/write-bytes out elf)
+              (fs/chmod out "755")
+              (eprintln (str "wrote " out " (" (len elf) " bytes, static x86_64 ELF64)"))))
+          0))
+      ("run-native"
+        (let ((p (parse-opts more (list "--with") (list)))
+              (r (calc-run-native (list (front-from-opts (first p) (read-input (first (nth p 1))))) 30000)))
+          (print (first (get r "transcripts")))
+          (get r "code")))
+      (else (error (str "unknown command '" cmd "' (see --help)"))))))
+
+; ============================================================== self-test
+
+(def *checks* 0)
+(def *t0* 0)
+
+; Progress on stderr. On the sh runtime the self-test takes minutes.
+(defn stage (what) (eprintln (str "self-test: " what " (" (- (sys/mono-ms) *t0*) " ms)")))
+
+(defn check (name got want)
+  (unless (= got want)
+    (error (str "FAIL " name "\n  got:  " (repr got) "\n  want: " (repr want))))
+  (set! *checks* (+ *checks* 1)))
+
+(defn check-error (name thunk want-sub)
+  (let ((e (try (do (thunk) nil) (catch e e))))
+    (check (str name " raises") (str? e) true)
+    (unless (str/contains? e want-sub)
+      (error (str "FAIL " name "\n  error: " (repr e) "\n  want substring: " (repr want-sub))))
+    (set! *checks* (+ *checks* 1))))
+
+(def json5-cases
+  (list
+    (list "tricky document"
+          "// c\n{unquoted: 'it\\'s \"q\"', \"dq\": \"t\\tn\\n\", $k_2: 0xFF, neg: -0x10, plus: +7,\n f: [.5, 5., 1.5e3,], /* b */ n: {a: [], b: {}, c: [null, true, false,],},\n e: '\\x41\\u00e9\\uD83D\\uDE00\\\n!', big: 123456789012345678901234567890, a: 1, a: 2,}"
+          "{\"unquoted\":\"it's \\\"q\\\"\",\"dq\":\"t\\tn\\n\",\"$k_2\":255,\"neg\":-16,\"plus\":7,\"f\":[0.5,5.0,1.5e3],\"n\":{\"a\":[],\"b\":{},\"c\":[null,true,false]},\"e\":\"Aé😀!\",\"big\":123456789012345678901234567890,\"a\":2}")
+    (list "scalar" " 'str' // tail" "\"str\"")))
+
+(def json5-errors
+  (list
+    (list "missing comma" "{a: 1\n b: 2}" "json5 syntax error at 2:2: expected ',' or '}'")
+    (list "unterminated string" "['abc" "json5 syntax error at 1:6: unterminated string")
+    (list "bad escape" "'\\x4g'" "json5 syntax error at 1:3: invalid escape sequence")
+    (list "trailing input" "{} x" "json5 syntax error at 1:4: unexpected input")
+    (list "Infinity" "[Infinity]" "Infinity has no strict JSON form")
+    (list "lone surrogate" "'\\uD800x'" "unpaired high surrogate")))
+
+; Each case: name, source, expected transcript. The native run must give the same text.
+; The programs are short, because the shimu sh runtime is slow on dash (see the report).
+(def calc-cases
+  (list
+    (list "operators and wrapping"
+          "let max = 0x7fffffffffffffff; let min = -max - 1;\nprint(1 + 2 * 3 - 4 / 2 % 3 + (1 + 2) * 3); print((0xF0 | 0x0F) ^ 0x3C & ~0);\nprint(-16 >> 2); print(-1 >>> 60); print(1 << 63); print(5 << 65);\nprint(max + 1); print(min - 1); print(max * 3); print(min / -1); print(min % -1); print(abs(min)); print(-7 / 2);\n!0 + !5 + -(3) + (3 < 4) + (4 <= 4) + (5 == 5) + (5 != 5) + (2 > 3) + (3 >= 3) + ~-1 + -7 % 2"
+          "14\n195\n-4\n15\n-9223372036854775808\n10\n-9223372036854775808\n9223372036854775807\n9223372036854775805\n-9223372036854775808\n0\n-9223372036854775808\n-3\n=> 1\n")
+    (list "scopes, blocks, if, short-circuit, evaluation order"
+          "fn f(a, b) { a * 10 + b }\nlet x = 1; let x = x + 1;\nlet y = { let x = 10; x * 2 };\nprint(if x > 5 { 1 } else if x == 2 { y } else { 3 });\nprint(print(1) && print(0) && print(5));\nprint(0 || print(7));\nprint(f(print(3), print(4)));\nx + { x = 5; x } + { x = 100; 0 } + x"
+          "20\n1\n0\n0\n7\n1\n3\n4\n34\n=> 107\n")
+    (list "functions and loops"
+          "fn fact(n) { if n <= 1 { 1 } else { n * fact(n - 1) } }\nfn is_even(n) { if n == 0 { 1 } else { is_odd(n - 1) } }\nfn is_odd(n) { if n == 0 { 0 } else { is_even(n - 1) } }\nfn gcd(a, b) { while b != 0 { let t = b; b = a % b; a = t; } a }\nprint(fact(5)); print(is_odd(3)); print(min(gcd(84, 36), max(-1, 5)));\nif 0 { 7 }"
+          "120\n1\n5\n=> 0\n")
+    (list "call depth limit"
+          "fn r(n) { r(n + 1) }\nprint(7);\nr(0)"
+          "7\nerror: call depth exceeded\n")
+    (list "runtime error after output"
+          "fn f(x) { print(x); 100 / x }\nprint(f(4));\nlet z = f(0);\nprint(999)"
+          "4\n25\n0\nerror: division by zero\n")))
+
+(def calc-static-errors
+  (list
+    (list "missing semicolon" "let a = 1\nlet b = 2;" "calc syntax error at 1:10: expected ';'")
+    (list "missing operand" "let a = 1 +;" "calc syntax error at 1:12: expected an operand")
+    (list "keyword as name" "let if = 3;" "calc syntax error at 1:5: expected a variable name")
+    (list "functions do not see globals" "let g = 1;\nfn f() { g }\nf()" "calc error at 2:10: undefined variable 'g'")
+    (list "arity" "fn f(a, b) { a }\nf(1)" "calc error at 2:1: function 'f' takes 2 argument(s), got 1")
+    (list "builtin redefinition" "fn print(x) { x }" "calc error at 1:1: 'print' is a builtin function name")))
+
+; The expensive steps come first: on dash, each shimu step gets slower as
+; the number of values in the sh runtime grows.
+(defn self-test ()
+  (set! *checks* 0)
+  (set! *t0* (sys/mono-ms))
+  (let ((progs (list/map (fn (c) (stage (str "parse " (first c))) (calc-front (nth c 1) (list))) calc-cases))
+        (with-prog (calc-front "w * h + 1" (calc-presets "{w: 6, h: 7, /* c */}")))
+        (all (push progs with-prog))
+        ; One native build runs every program. The error cases are units too:
+        ; an error ends its unit, and the next unit continues.
+        (native (do (stage "native build and run") (calc-run-native all 600000)))
+        (nat (get native "transcripts"))
+        (csrc (get native "source")))
+    (check "native exit code (some units fail)" (get native "code") 1)
+    (check "native ELF size" (> (get native "elf_bytes") 0) true)
+    (check "c0 has fn" (str/contains? csrc "long p2_f_fact(long v_n_1) {") true)
+    (check "c0 has depth guard" (str/contains? csrc "c0_enter();") true)
+    (check "c0 hoists calls" (str/contains? csrc "= p2_f_fact(") true)
+    (check "native --with" (list/last nat) "=> 43\n")
+    ; Interpreter. Each transcript must match the expected text and the native text.
+    (list/map
+      (fn (i)
+        (stage (str "interpret " (first (nth calc-cases i))))
+        (let ((name (first (nth calc-cases i))) (got (calc-interpret (nth progs i))))
+          (check (str "interp " name) got (nth (nth calc-cases i) 2))
+          (check (str "native == interp: " name) (nth nat i) got)))
+      (range (len calc-cases)))
+    (check "interp --with" (calc-interpret with-prog) "=> 43\n")
+    ; Calc front end.
+    (stage "calc front-end checks")
+    (check "calc ast"
+           (calc-parse "fn f(a) { a }\nlet x = 1 + 2 * -f(3) << 1;")
+           (list "prog" (list (list "fn" "f" (list "a") (list "block" (list (list "var" "a" 10))) 0)
+                              (list "let" "x" (list "bin" "<<"
+                                                    (list "bin" "+" (list "num" 1)
+                                                          (list "bin" "*" (list "num" 2)
+                                                                (list "un" "-" (list "call" "f" (list (list "num" 3)) 31))))
+                                                    (list "num" 1))
+                                    14))))
+    (list/map (fn (c) (check-error (str "calc " (first c)) (fn () (calc-front (nth c 1) (list))) (nth c 2)))
+              calc-static-errors)
+    (check-error "presets non-int" (fn () (calc-presets "{w: 'x'}")) "'w' must be an integer")
+    ; JSON5 -> strict JSON.
+    (stage "json5 checks")
+    (list/map
+      (fn (c)
+        (let ((out (json5->json (nth c 1) false)))
+          (check (str "json5 " (first c)) out (nth c 2))
+          (check (str "json5 " (first c) " is valid JSON") (json/valid? out) true)))
+      json5-cases)
+    (check "json5 pretty" (json5->json "{a:[1,{b:'x'}],c:{}}" true)
+           "{\n  \"a\": [\n    1,\n    {\n      \"b\": \"x\"\n    }\n  ],\n  \"c\": {}\n}")
+    (check "json5 value" (json5->value "{n: 0x10, f: 1.5}") (map "n" 16 "f" "1.5"))
+    (list/map (fn (c) (check-error (str "json5 " (first c)) (fn () (json5->json (nth c 1) false)) (nth c 2)))
+              json5-errors)
+    (println (str "PASS: peg_json5_calc (" *checks* " checks, " (- (sys/mono-ms) *t0*) " ms, runtime "
+                  (sys/runtime) ")"))
+    0))
+
+; ================================================================== main
+
+(sys/exit
+  (try
+    (cli (sys/args))
+    (catch e
+      (eprintln (str "peg_json5_calc: " e))
+      (if (str/starts-with? e "FAIL ") 1 2))))

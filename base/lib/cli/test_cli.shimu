@@ -1,0 +1,309 @@
+#!/usr/bin/env shimu
+; Self-test for base/lib/cli/cli.shimu (works under --allow "" too!)
+
+(import "./cli.shimu" "cli")
+
+(def PASS 0)
+(def FAIL 0)
+(defn check (label cond)
+  (if cond
+    (set! PASS (+ PASS 1))
+    (do (set! FAIL (+ FAIL 1)) (eprintln (str "FAIL: " label)))))
+
+(def SPEC
+  (map "name" "mytool"
+       "summary" "Demo tool for CLI parser tests."
+       "options"
+       (list
+         (map "name" "verbose" "short" "-v" "type" "bool" "negatable" true "help" "Verbose logs")
+         (map "name" "color"   "short" "-c" "type" "bool" "default" true "negatable" true "help" "Color output")
+         (map "name" "port"    "short" "-p" "type" "int"  "default" 8080 "min" 1 "max" 65535 "help" "TCP port")
+         (map "name" "format"  "short" "-f" "type" "str"  "default" "text" "choices" (list "text" "json" "yaml") "help" "Output format")
+         (map "name" "tag"     "short" "-t" "type" "list" "help" "Repeatable tag"))
+       "positionals"
+       (list
+         (map "name" "target" "required" true "help" "Target file")
+         (map "name" "extra"  "variadic" true "help" "Additional files"))))
+
+; 1. Defaults + positional
+(let ((r (cli/parse SPEC (list "app.shimu"))))
+  (check "defaults ok" (get r "ok"))
+  (check "defaults help false" (not (get r "help")))
+  (check "defaults verbose false" (not (get (get r "opts") "verbose")))
+  (check "defaults color true" (get (get r "opts") "color"))
+  (check "defaults port 8080" (= (get (get r "opts") "port") 8080))
+  (check "defaults format text" (= (get (get r "opts") "format") "text"))
+  (check "defaults tag empty" (= (get (get r "opts") "tag") (list)))
+  (check "pos target" (= (get (get r "pos") "target") "app.shimu"))
+  (check "pos extra empty" (= (get (get r "pos") "extra") (list))))
+
+; 2. Long flags, --flag=val, --no-color, repeated list, variadic positionals
+(let ((r (cli/parse SPEC (list "--verbose" "--no-color" "--port=9000" "-f" "json" "-t" "a" "--tag=b" "main.c" "x.c" "y.c"))))
+  (check "full ok" (get r "ok"))
+  (check "verbose true" (get (get r "opts") "verbose"))
+  (check "no-color false" (not (get (get r "opts") "color")))
+  (check "port 9000" (= (get (get r "opts") "port") 9000))
+  (check "format json" (= (get (get r "opts") "format") "json"))
+  (check "tags list" (= (get (get r "opts") "tag") (list "a" "b")))
+  (check "target main.c" (= (get (get r "pos") "target") "main.c"))
+  (check "extra xy" (= (get (get r "pos") "extra") (list "x.c" "y.c"))))
+
+; 3. Short flag clustering (-vp3000) & -- separator
+(let ((r (cli/parse SPEC (list "-vp3000" "--" "--not-a-flag"))))
+  (check "cluster ok" (get r "ok"))
+  (check "cluster verbose" (get (get r "opts") "verbose"))
+  (check "cluster port 3000" (= (get (get r "opts") "port") 3000))
+  (check "double-dash target" (= (get (get r "pos") "target") "--not-a-flag")))
+
+; 4. Validation errors (int parse, bounds, choices, missing value, unknown, missing required)
+(check "bad int fails" (not (get (cli/parse SPEC (list "-p" "abc" "x")) "ok")))
+(check "port below min fails" (not (get (cli/parse SPEC (list "-p" "0" "x")) "ok")))
+(check "port above max fails" (not (get (cli/parse SPEC (list "-p" "70000" "x")) "ok")))
+(check "bad choice fails" (not (get (cli/parse SPEC (list "-f" "xml" "x")) "ok")))
+(check "missing opt val fails" (not (get (cli/parse SPEC (list "-p")) "ok")))
+(check "unknown flag fails" (not (get (cli/parse SPEC (list "--bogus" "x")) "ok")))
+(check "missing req pos fails" (not (get (cli/parse SPEC (list)) "ok")))
+(check "bool=val fails" (not (get (cli/parse SPEC (list "--verbose=1" "x")) "ok")))
+
+; 5. Required option & allow_unknown
+(let ((req-spec (map "name" "r" "options" (list (map "name" "token" "required" true)))))
+  (check "missing req opt fails" (not (get (cli/parse req-spec (list)) "ok")))
+  (check "present req opt ok" (get (cli/parse req-spec (list "--token" "xyz")) "ok")))
+(let ((unk-spec (map "name" "u" "allow_unknown" true "options" (list (map "name" "a" "type" "bool")))))
+  (let ((r (cli/parse unk-spec (list "--a" "--extra=1" "pos1"))))
+    (check "allow_unknown ok" (get r "ok"))
+    (check "unknown collected" (= (get r "unknown") (list "--extra=1")))
+    (check "args collected" (= (get r "args") (list "pos1")))))
+
+; 6. --help & cli/help formatting
+(let ((r (cli/parse SPEC (list "--help"))))
+  (check "help ok" (get r "ok"))
+  (check "help flag true" (get r "help"))
+  (check "help includes usage" (str/contains? (get r "usage") "Usage: mytool [options] <TARGET> [EXTRA...]"))
+  (check "help includes negatable" (str/contains? (get r "usage") "--[no-]color"))
+  (check "help includes choices" (str/contains? (get r "usage") "text|json|yaml")))
+
+; 7. cli/parse! raises on error
+(check "parse! throws" (str? (try (cli/parse! SPEC (list "--bogus")) (catch e e))))
+
+; 8. Subcommand routing
+(def SUBSPEC
+  (map "name" "vault"
+       "summary" "Encrypted vault CLI."
+       "global_options" (list (map "name" "file" "short" "-f" "type" "str" "default" "vault.json" "help" "Vault file"))
+       "commands"
+       (map "init" (map "summary" "Create a new vault"
+                        "options" (list (map "name" "iter" "type" "int" "default" 50000 "min" 1)))
+            "get"  (map "summary" "Fetch an entry"
+                        "positionals" (list (map "name" "key" "required" true))))))
+
+(let ((r (cli/subcommand SUBSPEC (list "-f" "my.v" "init" "--iter" "1000"))))
+  (check "subcmd init ok" (get r "ok"))
+  (check "subcmd name" (= (get r "command") "init"))
+  (check "subcmd global" (= (get (get r "global") "file") "my.v"))
+  (check "subcmd iter" (= (get (get r "opts") "iter") 1000)))
+
+(let ((r (cli/subcommand SUBSPEC (list "get" "github"))))
+  (check "subcmd get ok" (get r "ok"))
+  (check "subcmd get pos" (= (get (get r "pos") "key") "github")))
+
+(let ((r (cli/subcommand SUBSPEC (list "--help"))))
+  (check "subcmd top help ok" (get r "ok"))
+  (check "subcmd top help flag" (get r "help"))
+  (check "subcmd lists cmds" (and (str/contains? (get r "usage") "init") (str/contains? (get r "usage") "get"))))
+
+(let ((r (cli/subcommand SUBSPEC (list "init" "--help"))))
+  (check "subcmd sub help ok" (get r "ok"))
+  (check "subcmd sub help flag" (get r "help"))
+  (check "subcmd sub usage" (str/contains? (get r "usage") "Usage: vault init")))
+
+(check "subcmd unknown fails" (not (get (cli/subcommand SUBSPEC (list "nope")) "ok")))
+(check "subcmd missing fails" (not (get (cli/subcommand SUBSPEC (list)) "ok")))
+
+; 9. Round-1 regressions (2.1..2.7)
+; 2.1: list option with "default" nil appends cleanly without crashing
+(let ((nil-list-spec (map "name" "nl" "options" (list (map "name" "tag" "short" "-t" "type" "list" "default" nil)))))
+  (let ((r0 (cli/parse nil-list-spec (list)))
+        (r1 (cli/parse nil-list-spec (list "-t" "x" "-t" "y"))))
+    (check "2.1 list default nil preserved when unset" (nil? (get (get r0 "opts") "tag")))
+    (check "2.1 list default nil appends cleanly" (and (get r1 "ok") (= (get (get r1 "opts") "tag") (list "x" "y"))))))
+
+; 2.2: env fallback deferred after argv parsing (using always-set non-int $PATH)
+(let ((env-spec (map "name" "ev" "options"
+                     (list (map "name" "port" "short" "-p" "type" "int" "env" "PATH")
+                           (map "name" "tag"  "short" "-t" "type" "list" "env" "PATH")))))
+  (let ((rh (cli/parse env-spec (list "--help")))
+        (ro (cli/parse env-spec (list "-p" "8080" "-t" "cli1")))
+        (rf (cli/parse env-spec (list))))
+    (check "2.2 --help succeeds despite non-int env var" (and (get rh "ok") (get rh "help")))
+    (check "2.2 CLI flag overrides bad env & list does not prepend env"
+           (and (get ro "ok") (= (get (get ro "opts") "port") 8080) (= (get (get ro "opts") "tag") (list "cli1"))))
+    (check "2.2 bad env fails only when option omitted on CLI"
+           (or (not (sys/cap? "env")) (nil? (try (env/get "PATH" nil) (catch _ nil))) (not (get rf "ok"))))))
+
+; 2.3 & 2.4: cli/subcommand clustered short globals, help_flag:false, custom -h, --, -vh propagation
+(let ((sub2 (map "name" "vault"
+                 "global_options" (list (map "name" "verbose" "short" "-v" "type" "bool")
+                                        (map "name" "file" "short" "-f" "type" "str" "default" "vault.json"))
+                 "commands" (map "init" (map "summary" "Init" "options" (list (map "name" "iter" "type" "int" "default" 10))))))
+      (sub-nohelp (map "name" "nh" "help_flag" false
+                       "global_options" (list (map "name" "verbose" "short" "-v" "type" "bool"))
+                       "commands" (map "go" (map "summary" "Go"))))
+      (sub-custh (map "name" "ch"
+                      "global_options" (list (map "name" "host" "short" "-h" "type" "str"))
+                      "commands" (map "ping" (map "summary" "Ping")))))
+  (let ((r1 (cli/subcommand sub2 (list "-vf" "my.v" "init" "--iter" "99")))
+        (r2 (cli/subcommand sub2 (list "-vh")))
+        (r3 (cli/subcommand sub2 (list "-vh" "init")))
+        (r4 (cli/subcommand sub2 (list "--" "init")))
+        (r5 (cli/subcommand sub2 (list "--" "-h")))
+        (r6 (cli/subcommand sub-nohelp (list "-h" "go")))
+        (r7 (cli/subcommand sub-custh (list "-h" "srv.local" "ping"))))
+    (check "2.3 clustered short global -vf my.v init"
+           (and (get r1 "ok") (= (get r1 "command") "init")
+                (get (get r1 "global") "verbose") (= (get (get r1 "global") "file") "my.v")
+                (= (get (get r1 "opts") "iter") 99)))
+    (check "2.4 -vh returns top-level help" (and (get r2 "ok") (get r2 "help")))
+    (check "2.4 -vh init returns top-level help" (and (get r3 "ok") (get r3 "help")))
+    (check "2.4 -- stops global flag scan before subcmd" (and (get r4 "ok") (= (get r4 "command") "init")))
+    (check "2.4 -- -h treated as unknown command, not help" (and (not (get r5 "ok")) (not (get r5 "help"))))
+    (check "2.4 help_flag:false rejects -h" (and (not (get r6 "ok")) (not (get r6 "help"))))
+    (check "2.4 custom -h global option works"
+           (and (get r7 "ok") (not (get r7 "help")) (= (get (get r7 "global") "host") "srv.local")))))
+
+; 2.5: clustered short options with = (-vp=8080, -vf=json)
+(let ((r (cli/parse SPEC (list "-vp=9090" "-vf=yaml" "doc.txt"))))
+  (check "2.5 clustered -vp=9090 -vf=yaml strips leading ="
+         (and (get r "ok") (get (get r "opts") "verbose")
+              (= (get (get r "opts") "port") 9090) (= (get (get r "opts") "format") "yaml"))))
+
+; 2.6: negative numeric tokens treated as positionals when no matching short flag exists
+(let ((num-spec (map "name" "calc" "options" (list (map "name" "verbose" "short" "-v" "type" "bool"))))
+      (flag5-spec (map "name" "f5" "options" (list (map "name" "five" "short" "-5" "type" "bool")))))
+  (let ((r1 (cli/parse num-spec (list "-v" "-5" "-3.14" "-.5")))
+        (r2 (cli/parse flag5-spec (list "-5"))))
+    (check "2.6 negative numbers parsed as positionals"
+           (and (get r1 "ok") (get (get r1 "opts") "verbose") (= (get r1 "args") (list "-5" "-3.14" "-.5"))))
+    (check "2.6 explicit -5 short flag still takes precedence"
+           (and (get r2 "ok") (get (get r2 "opts") "five") (= (get r2 "args") (list))))))
+
+; 2.7: allow_unknown with short cluster stays atomic (no partial opts mutation)
+(let ((u2-spec (map "name" "u2" "allow_unknown" true
+                    "options" (list (map "name" "a" "short" "-a" "type" "bool")
+                                    (map "name" "b" "short" "-b" "type" "bool")))))
+  (let ((r1 (cli/parse u2-spec (list "-axb" "pos")))
+        (r2 (cli/parse u2-spec (list "-ab" "pos"))))
+    (check "2.7 allow_unknown unknown cluster does not partially mutate opts"
+           (and (get r1 "ok") (not (get (get r1 "opts") "a")) (not (get (get r1 "opts") "b"))
+                (= (get r1 "unknown") (list "-axb")) (= (get r1 "args") (list "pos"))))
+    (check "2.7 allow_unknown all-known cluster applies all flags"
+           (and (get r2 "ok") (get (get r2 "opts") "a") (get (get r2 "opts") "b") (= (get r2 "unknown") (list))))))
+
+; 10. Round-2 regressions (negative numbers in subcommand, allow_unknown -h* clusters, list default override)
+; R2.1: cli/subcommand treats negative numeric tokens as subcommand (not swallowed into global args)
+(let ((sub5 (map "name" "s5"
+                 "global_options" (list (map "name" "five" "short" "-5" "type" "bool"))
+                 "commands" (map "go" (map "summary" "Go")))))
+  (let ((r1 (cli/subcommand SUBSPEC (list "-5" "init")))
+        (r2 (cli/subcommand SUBSPEC (list "-5")))
+        (r3 (cli/subcommand SUBSPEC (list "-f" "-5" "init")))
+        (r4 (cli/subcommand sub5 (list "-5" "go"))))
+    (check "R2.1 subcommand rejects -5 before subcmd as unknown command"
+           (and (not (get r1 "ok")) (= (get r1 "command") "-5") (str/contains? (get r1 "error") "unknown command: -5")))
+    (check "R2.1 subcommand rejects lone -5 as unknown command"
+           (and (not (get r2 "ok")) (= (get r2 "command") "-5") (str/contains? (get r2 "error") "unknown command: -5")))
+    (check "R2.1 subcommand still allows -5 as value for global value flag"
+           (and (get r3 "ok") (= (get r3 "command") "init") (= (get (get r3 "global") "file") "-5")))
+    (check "R2.1 subcommand honors explicit -5 global short flag"
+           (and (get r4 "ok") (= (get r4 "command") "go") (get (get r4 "global") "five")))))
+
+; R2.2: allow_unknown does not hijack unknown -h* clusters as --help or partially mutate opts
+(let ((uh-spec (map "name" "uh" "allow_unknown" true
+                    "options" (list (map "name" "a" "short" "-a" "type" "bool")
+                                    (map "name" "out" "short" "-o" "type" "str")))))
+  (let ((r1 (cli/parse uh-spec (list "-host" "-html" "-hx" "-ahx" "pos")))
+        (r2 (cli/parse uh-spec (list "-ah")))
+        (r3 (cli/parse uh-spec (list "-ha"))))
+    (check "R2.2 allow_unknown collects -host/-html/-hx/-ahx without help or mutating -a"
+           (and (get r1 "ok") (not (get r1 "help"))
+                (not (get (get r1 "opts") "a")) (nil? (get (get r1 "opts") "out"))
+                (= (get r1 "unknown") (list "-host" "-html" "-hx" "-ahx"))
+                (= (get r1 "args") (list "pos"))))
+    (check "R2.2 allow_unknown still honors all-known -ah and -ha as help"
+           (and (get r2 "ok") (get r2 "help") (get r3 "ok") (get r3 "help")))))
+
+; R2.3: list option with non-empty default is overridden (not appended to) by CLI or env
+(let ((ld-spec (map "name" "ld" "options"
+                    (list (map "name" "tag" "short" "-t" "type" "list" "default" (list "d1" "d2")))))
+      (lde-spec (map "name" "lde" "options"
+                     (list (map "name" "tag" "short" "-t" "type" "list" "default" (list "d1" "d2") "env" "PATH")))))
+  (let ((r0 (cli/parse ld-spec (list)))
+        (r1 (cli/parse ld-spec (list "-t" "a")))
+        (r2 (cli/parse ld-spec (list "-t" "a" "--tag=b")))
+        (re (cli/parse lde-spec (list))))
+    (check "R2.3 list default preserved when unset" (= (get (get r0 "opts") "tag") (list "d1" "d2")))
+    (check "R2.3 first CLI list value overrides non-empty default" (and (get r1 "ok") (= (get (get r1 "opts") "tag") (list "a"))))
+    (check "R2.3 repeated CLI list values override default then append" (and (get r2 "ok") (= (get (get r2 "opts") "tag") (list "a" "b"))))
+    (check "R2.3 env list fallback overrides non-empty default"
+           (or (not (sys/cap? "env")) (nil? (try (env/get "PATH" nil) (catch _ nil)))
+               (and (get re "ok") (= (len (get (get re "opts") "tag")) 1)
+                    (not (= (nth (get (get re "opts") "tag") 0) "d1")))))))
+
+; 11. Round-3 regressions (strict & allow_unknown -h cluster validation)
+(let ((st-spec (map "name" "st"
+                    "options" (list (map "name" "a" "short" "-a" "type" "bool")
+                                    (map "name" "out" "short" "-o" "type" "str"))))
+      (au-spec (map "name" "au" "allow_unknown" true
+                    "options" (list (map "name" "a" "short" "-a" "type" "bool")
+                                    (map "name" "out" "short" "-o" "type" "str"))))
+      (sc-spec (map "name" "sc"
+                    "global_options" (list (map "name" "a" "short" "-a" "type" "bool")
+                                           (map "name" "out" "short" "-o" "type" "str"))
+                    "commands" (map "go" (map "summary" "Go")))))
+  (let ((s1 (cli/parse st-spec (list "-host")))
+        (s2 (cli/parse st-spec (list "-hx")))
+        (s3 (cli/parse st-spec (list "-h=1")))
+        (s4 (cli/parse st-spec (list "-ahx")))
+        (s5 (cli/parse st-spec (list "-ho")))
+        (s6 (cli/parse st-spec (list "-hoa")))
+        (s7 (cli/parse st-spec (list "-ah")))
+        (s8 (cli/parse st-spec (list "-ha")))
+        (u1 (cli/parse au-spec (list "-ho" "-hoa" "pos")))
+        (c1 (cli/subcommand sc-spec (list "-host" "go")))
+        (c2 (cli/subcommand sc-spec (list "-ahx" "go")))
+        (c3 (cli/subcommand sc-spec (list "-h=1" "go"))))
+    (check "R3.1 strict mode rejects -host/-hx/-h=1/-ahx/-ho/-hoa (never returns help:true)"
+           (and (not (get s1 "ok")) (not (get s1 "help"))
+                (not (get s2 "ok")) (not (get s2 "help"))
+                (not (get s3 "ok")) (not (get s3 "help"))
+                (not (get s4 "ok")) (not (get s4 "help")) (not (get (get s4 "opts") "a"))
+                (not (get s5 "ok")) (not (get s5 "help"))
+                (not (get s6 "ok")) (not (get s6 "help"))))
+    (check "R3.2 strict mode still honors all-known -ah and -ha as help"
+           (and (get s7 "ok") (get s7 "help") (get s8 "ok") (get s8 "help")))
+    (check "R3.3 allow_unknown treats -ho/-hoa as unknown without triggering help"
+           (and (get u1 "ok") (not (get u1 "help"))
+                (= (get u1 "unknown") (list "-ho" "-hoa"))
+                (= (get u1 "args") (list "pos"))))
+    (check "R3.4 cli/subcommand rejects -host/-ahx/-h=1 instead of returning help"
+           (and (not (get c1 "ok")) (not (get c1 "help"))
+                (not (get c2 "ok")) (not (get c2 "help"))
+                (not (get c3 "ok")) (not (get c3 "help")))))
+  ; R4.1: --help=val and clustered bool=val (-ah=1, -ha=1, -aa=1) return boolean flag value error in both strict & allow_unknown
+  (let ((h1 (cli/parse st-spec (list "--help=1")))
+        (h2 (cli/parse au-spec (list "--help=1")))
+        (b1 (cli/parse st-spec (list "-ah=1")))
+        (b2 (cli/parse au-spec (list "-ah=1")))
+        (b3 (cli/parse st-spec (list "-ha=1")))
+        (b4 (cli/parse au-spec (list "-aa=1"))))
+    (check "R4.1 --help=1 returns boolean-flag value error in strict and allow_unknown"
+           (and (not (get h1 "ok")) (str/contains? (get h1 "error") "boolean flag does not take a value")
+                (not (get h2 "ok")) (str/contains? (get h2 "error") "boolean flag does not take a value")))
+    (check "R4.2 clustered bool/-h with =val returns boolean-flag value error in strict and allow_unknown"
+           (and (not (get b1 "ok")) (str/contains? (get b1 "error") "boolean flag does not take a value")
+                (not (get b2 "ok")) (str/contains? (get b2 "error") "boolean flag does not take a value")
+                (not (get b3 "ok")) (str/contains? (get b3 "error") "boolean flag does not take a value")
+                (not (get b4 "ok")) (str/contains? (get b4 "error") "boolean flag does not take a value")))))
+
+(println (str "test_cli: " PASS " passed, " FAIL " failed"))
+(when (> FAIL 0) (sys/exit 1))

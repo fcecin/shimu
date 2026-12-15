@@ -1,0 +1,235 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; src/tools/test_cc_expert.shimu — Unit & Live Integration Tests for cc_expert
+; ============================================================================
+
+(def CC_EXPERT_LIB_ONLY true)
+(load (path/join (sys/script-dir) "cc_expert.shimu"))
+
+(def PASS 0)
+(def FAIL 0)
+(defn chk (name got want)
+  (if (= got want)
+    (set! PASS (+ PASS 1))
+    (do
+      (set! FAIL (+ FAIL 1))
+      (eprintln (str "FAIL [" name "]: got=" (repr got) " want=" (repr want))))))
+
+; Helper to build clean injectable mocks for cross-OS compiler recon
+(defn mk-recon (opts)
+  (let ((which-map (get opts "which" (map)))
+        (files     (get opts "files" (map)))
+        (dirs      (get opts "dirs"  (map)))
+        (list-map  (get opts "lists" (map)))
+        (runs      (get opts "runs"  (map)))
+        (envs      (get opts "envs"  (map))))
+    (ccx/recon (map
+      "os"          (get opts "os" "linux")
+      "arch"        (get opts "arch" "x86_64")
+      "home"        (get opts "home" "/home/u")
+      "ext_home"    (get opts "ext_home" "/home/u/.shimu/ext")
+      "scan_all"    (get opts "scan_all" true)
+      "compiler"    (get opts "compiler" "")
+      "env_get"     (fn (k d) (get envs k d))
+      "path_which"  (fn (c) (get which-map c nil))
+      "fs_file?"    (fn (p) (has? files p))
+      "fs_dir?"     (fn (p) (has? dirs p))
+      "fs_list"     (fn (p) (get list-map p (list)))
+      "proc_run"    (fn (argv ro)
+                      (let ((k (str/join argv " ")))
+                        (get runs k (map "code" 1 "out" "" "err" ""))))))))
+
+; 1. Linux standard host gcc on PATH
+(let ((r (mk-recon (map
+           "os" "linux"
+           "which" (map "cc" "/usr/bin/cc" "gcc" "/usr/bin/gcc")
+           "runs"  (map "/usr/bin/cc --version"  (map "code" 0 "out" "cc (Ubuntu 13.3.0) 13.3.0\n" "err" "")
+                        "/usr/bin/gcc --version" (map "code" 0 "out" "gcc (Ubuntu 13.3.0) 13.3.0\n" "err" ""))))))
+  (chk "1.1 linux ready" (get r "ready") true)
+  (chk "1.2 linux best path" (get (get r "best") "path") "/usr/bin/cc")
+  (chk "1.3 linux best source" (get (get r "best") "source") "path")
+  (chk "1.4 linux zero anomalies" (len (get r "anomalies")) 0))
+
+; 2. macOS Apple CLT trap stub (/usr/bin/cc exists, xcode-select -p fails) -> rejected!
+(let ((r (mk-recon (map
+           "os" "macos" "arch" "arm64" "home" "/Users/a" "ext_home" "/Users/a/.shimu/ext"
+           "which" (map "cc" "/usr/bin/cc" "clang" "/usr/bin/clang")
+           "files" (map "/opt/homebrew/opt/llvm/bin/clang" true)
+           "runs"  (map "xcode-select -p" (map "code" 2 "out" "" "err" "xcode-select: error: unable to get active developer directory")
+                        "/opt/homebrew/opt/llvm/bin/clang --version" (map "code" 0 "out" "Homebrew clang version 19.1.0\n" "err" ""))))))
+  (chk "2.1 macos rejects CLT stub and picks Homebrew clang" (get (get r "best") "path") "/opt/homebrew/opt/llvm/bin/clang")
+  (chk "2.2 macos records macos-clt-stub anomaly"
+       (list/any? (fn (a) (= (get a "code") "macos-clt-stub")) (get r "anomalies")) true))
+
+; 3. macOS with NO Xcode CLT and NO Homebrew -> not ready, hints present, stage0 still ready
+(let ((r (mk-recon (map
+           "os" "macos" "arch" "arm64" "home" "/Users/a" "ext_home" "/Users/a/.shimu/ext"
+           "which" (map "cc" "/usr/bin/cc")
+           "runs"  (map "xcode-select -p" (map "code" 2 "out" "" "err" ""))))))
+  (chk "3.1 bare macos not ready for C99" (get r "ready") false)
+  (chk "3.2 bare macos stage0 still ready" (get (get r "stage0") "ready") true)
+  (chk "3.3 bare macos has hints" (> (len (get r "hints")) 0) true))
+
+; 4. Windows: cl.exe via vswhere without INCLUDE/LIB + MSYS2 gcc present -> MSYS2 gcc wins!
+(let ((r (mk-recon (map
+           "os" "windows" "arch" "x86_64" "home" "C:/Users/dev" "ext_home" "C:/Users/dev/.shimu/ext"
+           "files" (map "C:/msys64/ucrt64/bin/gcc.exe" true
+                        "C:/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" true
+                        "C:/VS/VC/Tools/MSVC/14.40.33807/bin/Hostx64/x64/cl.exe" true)
+           "dirs"  (map "C:/VS/VC/Tools/MSVC" true)
+           "lists" (map "C:/VS/VC/Tools/MSVC" (list "14.39.0" "14.40.33807"))
+           "runs"  (map "C:/msys64/ucrt64/bin/gcc.exe --version" (map "code" 0 "out" "gcc.exe (Rev2, Built by MSYS2 project) 14.1.0\n" "err" "")
+                        "C:/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath"
+                          (map "code" 0 "out" "C:\\VS\n" "err" "")
+                        "C:/VS/VC/Tools/MSVC/14.40.33807/bin/Hostx64/x64/cl.exe"
+                          (map "code" 2 "out" "usage: cl [ option... ] filename...\n"
+                               "err" "Microsoft (R) C/C++ Optimizing Compiler Version 19.40\n"))))))
+  (chk "4.1 windows picks MSYS2 gcc over uninitialized MSVC" (get (get r "best") "path") "C:/msys64/ucrt64/bin/gcc.exe")
+  (chk "4.2 windows records msvc-missing-env anomaly"
+       (list/any? (fn (a) (= (get a "code") "msvc-missing-env")) (get r "anomalies")) true))
+
+; 5. Windows: cl.exe WITH INCLUDE & LIB configured works cleanly (even when stdout has usage & rc!=0)
+(let ((r (mk-recon (map
+           "os" "windows" "arch" "x86_64" "home" "C:/Users/dev" "ext_home" "C:/Users/dev/.shimu/ext"
+           "envs"  (map "INCLUDE" "C:\\SDK\\inc" "LIB" "C:\\SDK\\lib")
+           "which" (map "cl" "C:/VS/cl.exe")
+           "runs"  (map "C:/VS/cl.exe" (map "code" 2 "out" "usage: cl [ option... ] filename...\n"
+                                            "err" "Microsoft (R) C/C++ Optimizing Compiler Version 19.40\n"))))))
+  (chk "5.1 windows MSVC ready when INCLUDE+LIB set" (get r "ready") true)
+  (chk "5.2 windows MSVC kind is msvc" (get (get r "best") "kind") "msvc")
+  (chk "5.2b windows MSVC version prefers stderr banner over stdout usage"
+       (str/contains? (get (get r "best") "version") "Microsoft (R)") true)
+  (chk "5.3 windows MSVC flag translation"
+       (let ((av (ccx-build-argv (get r "best") (list "a.c") "a.exe"
+                                 (map "include_dirs" (list "inc") "defines" (list "X=1") "libs" (list "ws2_32") "lib_dirs" (list "ldir"))
+                                 "C:/tmp/obj")))
+         (and (list/contains? av "/nologo") (list/contains? av "/Iinc") (list/contains? av "/DX=1")
+              (list/contains? av "/Fe:a.exe") (list/contains? av "ws2_32.lib") (list/contains? av "/link")
+              (list/contains? av "/LIBPATH:ldir")))
+       true))
+
+; 6. Priority order when no host compiler: source-bootstrapped ext-tcc (with host sysroot) beats ext-zig!
+(let ((r (mk-recon (map
+           "os" "linux" "home" "/home/u" "ext_home" "/home/u/.shimu/ext"
+           "files" (map "/usr/include/stdio.h" true
+                        "/usr/lib/x86_64-linux-gnu/crt1.o" true
+                        "/home/u/.shimu/ext/_data/tcc/bin/tcc" true
+                        "/home/u/.shimu/ext/_data/zig/zig/zig" true)
+           "runs"  (map "/home/u/.shimu/ext/_data/tcc/bin/tcc -v" (map "code" 0 "out" "tcc version 0.9.28rc (x86_64 Linux)\n" "err" "")
+                        "/home/u/.shimu/ext/_data/zig/zig/zig version" (map "code" 0 "out" "0.13.0\n" "err" ""))))))
+  (chk "6.1 ext-tcc beats ext-zig when sysroot present" (get (get r "best") "source") "ext-tcc")
+  (chk "6.2 ext-tcc kind is tcc" (get (get r "best") "kind") "tcc")
+  (chk "6.3 both ext candidates discovered" (len (get r "candidates")) 2))
+
+; 6b. Headerless Linux container (no /usr/include/stdio.h): ext-tcc marked NOT READY so ext-zig wins!
+(let ((r (mk-recon (map
+           "os" "linux" "home" "/home/u" "ext_home" "/home/u/.shimu/ext"
+           "files" (map "/home/u/.shimu/ext/_data/tcc/bin/tcc" true
+                        "/home/u/.shimu/ext/_data/zig/zig/zig" true)
+           "runs"  (map "/home/u/.shimu/ext/_data/tcc/bin/tcc -v" (map "code" 0 "out" "tcc version 0.9.28rc (x86_64 Linux)\n" "err" "")
+                        "/home/u/.shimu/ext/_data/zig/zig/zig version" (map "code" 0 "out" "0.13.0\n" "err" ""))))))
+  (chk "6.4 headerless container skips broken ext-tcc and picks ext-zig" (get (get r "best") "source") "ext-zig")
+  (chk "6.5 headerless container records tcc-missing-sysroot anomaly"
+       (list/any? (fn (a) (= (get a "code") "tcc-missing-sysroot")) (get r "anomalies")) true))
+
+; 6c. scan_all=false short-circuits on first ready PATH compiler without probing remaining compilers!
+(let ((probed 0))
+  (let ((r (ccx/recon (map
+             "os" "linux" "arch" "x86_64" "home" "/home/u" "ext_home" "/home/u/.shimu/ext"
+             "scan_all" false
+             "env_get" (fn (k d) d)
+             "path_which" (fn (c) (if (or (= c "cc") (= c "gcc") (= c "clang")) (str "/usr/bin/" c) nil))
+             "fs_file?" (fn (p) (= p "/home/u/.shimu/ext/_data/zig/zig/zig"))
+             "fs_dir?" (fn (p) false)
+             "fs_list" (fn (p) (list))
+             "proc_run" (fn (argv ro)
+                          (set! probed (+ probed 1))
+                          (map "code" 0 "out" "cc (Ubuntu 13.3.0) 13.3.0\n" "err" ""))))))
+    (chk "6.6 scan_all=false short-circuits to 1 probe" probed 1)
+    (chk "6.7 scan_all=false returns ready cc" (get (get r "best") "path") "/usr/bin/cc")))
+
+; 6d. MSVC translates/filters GCC flags and POSIX libs; TCC normalizes gnu* standards
+(let ((msvc-av (ccx-build-argv (map "path" "cl.exe" "argv" (list "cl.exe") "is_msvc" true "is_tcc" false)
+                               (list "a.c") "a.exe"
+                               (map "flags" (list "-Wall" "-Wextra" "-Wpedantic" "-Werror" "-pthread" "-fPIC")
+                                    "libs" (list "m" "dl" "pthread" "ws2_32"))
+                               "C:/tmp/obj"))
+      (tcc-av  (ccx-build-argv (map "path" "tcc" "argv" (list "tcc") "is_msvc" false "is_tcc" true)
+                               (list "a.c") "a.so" (map "std" "gnu11" "shared" true "_os" "linux" "defines" (map "B" "2" "A" "1")) nil)))
+  (chk "6.8 MSVC translates -Wall/-Werror -> /W3 /WX and drops -fPIC/-pthread"
+       (and (list/contains? msvc-av "/W3") (list/contains? msvc-av "/WX")
+            (not (list/contains? msvc-av "-Wall")) (not (list/contains? msvc-av "-fPIC"))
+            (not (list/contains? msvc-av "m.lib")) (not (list/contains? msvc-av "dl.lib"))
+            (list/contains? msvc-av "ws2_32.lib")) true)
+  (chk "6.9 TCC normalizes -std=gnu11 -> -std=c11" (list/contains? tcc-av "-std=c11") true)
+  (chk "6.10 shared auto-adds -fPIC on Unix" (list/contains? tcc-av "-fPIC") true)
+  (chk "6.11 defines map normalized to -DA=1 -DB=2"
+       (and (list/contains? tcc-av "-DA=1") (list/contains? tcc-av "-DB=2")) true))
+
+; 6e. Self-recursion fork-bomb guard (shimu-cc copied to cc or explicit --compiler shimu-cc)
+(let ((r1 (mk-recon (map "os" "linux"
+                         "which" (map "cc" "/home/u/.local/bin/cc")
+                         "runs"  (map "/home/u/.local/bin/cc --version"
+                                      (map "code" 0 "out" "shimu-cc 0.1.0 (runtime: c; host: linux-x86_64)\n" "err" "")))))
+      (r2 (mk-recon (map "os" "linux"
+                         "compiler" "shimu-cc"
+                         "which" (map "shimu-cc" "/home/u/.local/bin/shimu-cc")
+                         "runs"  (map "/home/u/.local/bin/shimu-cc --version"
+                                      (map "code" 0 "out" "shimu-cc 0.1.0 (runtime: c)\n" "err" ""))))))
+  (chk "6.12 cc copied from shimu-cc rejected (no fork bomb)" (get r1 "ready") false)
+  (chk "6.13 shimu-cc-self-wrapper anomaly logged"
+       (list/any? (fn (a) (= (get a "code") "shimu-cc-self-wrapper")) (get r1 "anomalies")) true)
+  (chk "6.14 explicit --compiler shimu-cc rejected" (get r2 "ready") false))
+
+; 6f. Cache-dir safety rejects shared /tmp + /private/var/tmp, drive-root normalization, and NUL-safe hashing
+(chk "6.15 shared /tmp rejected as cache root" (ccx-safe-cache-root? "/tmp") false)
+(chk "6.16 /tmp/sub rejected as cache root" (ccx-safe-cache-root? "/tmp/sub") false)
+(chk "6.16b /private/var/tmp/sub rejected as cache root" (ccx-safe-cache-root? "/private/var/tmp/sub") false)
+(chk "6.16c ccx-norm-dir normalizes Windows drive root C:" (ccx-norm-dir "C:") "C:/")
+(chk "6.17 relative path rejected as cache root" (ccx-safe-cache-root? "rel/cache") false)
+(let ((td (fs/mktemp "shimu_ccx_nul_" true)))
+  (try
+    (let ((f1 (path/join td "a.o"))
+          (f2 (path/join td "b.o")))
+      (fs/write-bytes f1 (list 127 69 76 70 2 1 1 0 11 22))
+      (fs/write-bytes f2 (list 127 69 76 70 2 1 1 0 33 44))
+      (chk "6.18 ccx-hash-file distinguishes binary files differing after NUL"
+           (not (= (ccx-hash-file f1) (ccx-hash-file f2))) true))
+    (finally (try (fs/rm td) (catch _ nil)))))
+
+; 7. Bare box with only ext-zig cached uses zig cc
+(let ((r (mk-recon (map
+           "os" "linux" "home" "/home/u" "ext_home" "/home/u/.shimu/ext"
+           "files" (map "/home/u/.shimu/ext/_data/zig/zig/zig" true)
+           "runs"  (map "/home/u/.shimu/ext/_data/zig/zig/zig version" (map "code" 0 "out" "0.13.0\n" "err" ""))))))
+  (chk "7.1 ext-zig ready" (get r "ready") true)
+  (chk "7.2 ext-zig argv uses zig cc" (get (get r "best") "argv") (list "/home/u/.shimu/ext/_data/zig/zig/zig" "cc")))
+
+; 8. Live compile + recursive header cache invalidation (when host has a C99 compiler)
+(let ((live (ccx/recon)))
+  (when (get live "ready" false)
+    (let ((td (fs/mktemp "shimu_ccx_test_" true))
+          (cdir (fs/mktemp "shimu_ccx_cache_" true)))
+      (try
+        (let ((hf (path/join td "val.h"))
+              (cf (path/join td "main.c")))
+          (fs/write hf "#define CCX_VAL 41\n")
+          (fs/write cf "#include <stdio.h>\n#include \"val.h\"\nint main(void){ printf(\"%d\", CCX_VAL + 1); return 0; }\n")
+          (let ((b1 (ccx/compile-cached "ccx_t" (list cf) (map "cache_dir" cdir)))
+                (b2 (ccx/compile-cached "ccx_t" (list cf) (map "cache_dir" cdir))))
+            (chk "8.1 cache hit returns identical binary path" b1 b2)
+            (chk "8.2 compiled binary prints 42" (get (proc/run (list b1)) "out") "42")
+            (fs/write hf "#define CCX_VAL 99\n")
+            (let ((b3 (ccx/compile-cached "ccx_t" (list cf) (map "cache_dir" cdir))))
+              (chk "8.3 header edit invalidates cache" (not (= b1 b3)) true)
+              (chk "8.4 rebuilt binary prints 100" (get (proc/run (list b3)) "out") "100"))
+            (let ((miss-err (try (do (ccx/compile-cached "ccx_t" (list cf (path/join td "missing.c")) (map "cache_dir" cdir)) "unexpected-hit")
+                                 (catch e (to-str e)))))
+              (chk "8.5 compile-cached fails closed when missing file added to srcs"
+                   (str/contains? miss-err "input file not found") true))))
+        (finally
+          (try (fs/rm td) (catch _ nil))
+          (try (fs/rm cdir) (catch _ nil)))))))
+
+(println (str "src/tools/test_cc_expert.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
+(if (> FAIL 0) (sys/exit 1) (sys/exit 0))

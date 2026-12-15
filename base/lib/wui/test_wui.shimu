@@ -1,0 +1,489 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lib/wui/test_wui.shimu — Full Self-Test for base/lib/wui/
+;
+; Covers:
+;   1. Closed 36-widget vocabulary, wui/h attrs disambiguation, nil-skipping,
+;      list-of-nodes splicing, and wire-JSON encoding.
+;   2. Host filesystem tree builder (wui/fs-tree, wui/fs-tree-nodes).
+;   3. Headless MVU wui/driver (init, render, dispatch, tick, push!, toast!,
+;      theme!, asset!, shutdown!, and error-to-toast isolation).
+;   4. Companion C99 server compilation & SHA-256 caching (wui/ensure-server).
+;   5. Live end-to-end RFC 6455 WebSocket + HTTP security integration test
+;      (unauth 403, evil Host 403, /auth cookie + 302, static traversal 403,
+;       in-memory binary /asset/*.bmp, evil Origin WS 403, valid WS handshake,
+;       meta + hello->render + event->render + spontaneous zero-polling tick
+;       push + handler error->toast + reload-safe IDLE auto-exit).
+;   6. Browser core.js + renderer.js verification (DOM reconciliation, focus
+;      preservation, split/modal/tree/image/sandbox, URL allowlists, XSS escape).
+; ============================================================================
+
+(import "./wui.shimu" "wui")
+
+(def PASS 0)
+(def FAIL 0)
+(defn check (label cond)
+  (if cond
+    (set! PASS (+ PASS 1))
+    (do (set! FAIL (+ FAIL 1)) (eprintln (str "FAIL: " label)))))
+
+; ---- 1. Widget Constructors & Wire JSON ------------------------------------
+
+(check "39 closed widget types" (= (len wui/types) 39))
+(check "known-type? accepts mene + wui desktop widgets"
+       (and (wui/known-type? "card")
+            (wui/known-type? "timeseries")
+            (wui/known-type? "netgraph")
+            (wui/known-type? "split")
+            (wui/known-type? "modal")
+            (wui/known-type? "tree")
+            (wui/known-type? "image")
+            (wui/known-type? "sandbox")
+            (wui/known-type? "markdown")
+            (wui/known-type? "link")
+            (wui/known-type? "file_drop")))
+(check "known-type? rejects unknown types" (not (wui/known-type? "script")))
+
+(let ((n1 (wui/card (map "title" "A") (wui/text "hi") nil (wui/badge (map "tone" "ok") "1")))
+      (n2 (wui/stack (list (wui/text "x") nil (wui/text "y"))))
+      (n3 (wui/divider))
+      (n4 (wui/split (map "dir" "row" "ratio" 30) (wui/text "L") (wui/text "R")))
+      (n5 (wui/markdown "# Hi\n**bold**"))
+      (n6 (wui/download "/asset/a.csv" "a.csv" "Save CSV"))
+      (n7 (wui/file-drop (map "on" "up" "multiple" true))))
+  (check "card wire JSON exact"
+         (= (json/encode n1) "[\"card\",{\"title\":\"A\"},[\"text\",\"hi\"],[\"badge\",{\"tone\":\"ok\"},\"1\"]]"))
+  (check "list-of-nodes splices cleanly & skips nil"
+         (= (json/encode n2) "[\"stack\",[\"text\",\"x\"],[\"text\",\"y\"]]"))
+  (check "divider wire JSON" (= (json/encode n3) "[\"divider\"]"))
+  (check "split wire JSON"
+         (= (json/encode n4) "[\"split\",{\"dir\":\"row\",\"ratio\":30},[\"text\",\"L\"],[\"text\",\"R\"]]"))
+  (check "markdown wire JSON" (= (json/encode n5) "[\"markdown\",\"# Hi\\n**bold**\"]"))
+  (check "download helper builds link wire JSON"
+         (and (= (nth n6 0) "link") (= (get (nth n6 1) "download") "a.csv") (= (nth n6 2) "Save CSV")))
+  (check "file-drop wire JSON"
+         (and (= (nth n7 0) "file_drop") (= (get (nth n7 1) "on") "up"))))
+
+(check "wui/h rejects non-string type"
+       (str/contains? (try (wui/h 123) (catch e (to-str e))) "string"))
+
+(let ((du (wui/data-uri "image/png" (list 137 80 78 71))))
+  (check "data-uri encodes base64 bytes" (= du "data:image/png;base64,iVBORw==")))
+
+; ---- 2. Host Filesystem Tree Helper ----------------------------------------
+
+(def TMP_TREE (fs/mktemp "shimu_wui_tree_" true))
+(try
+  (do
+    (fs/mkdir (path/join TMP_TREE "sub"))
+    (fs/write (path/join TMP_TREE "alpha.txt") "hello")
+    (fs/write (path/join TMP_TREE ".secret") "hidden")
+    (fs/write (path/join TMP_TREE "sub" "beta.shimu") "(+ 1 2)")
+    (let ((nodes (wui/fs-tree-nodes TMP_TREE (map "max_depth" 2 "show_hidden" false)))
+          (t-wid (wui/fs-tree TMP_TREE (map "on" "pick" "selected" (path/join TMP_TREE "alpha.txt")))))
+      (check "fs-tree-nodes lists dirs before files & skips hidden"
+             (and (= (len nodes) 2)
+                  (= (get (nth nodes 0) "label") "sub/")
+                  (= (get (nth nodes 1) "label") "alpha.txt")
+                  (= (get (nth nodes 1) "badge") "5B")))
+      (check "fs-tree-nodes recurses into subdir"
+             (and (= (len (get (nth nodes 0) "children")) 1)
+                  (= (get (nth (get (nth nodes 0) "children") 0) "label") "beta.shimu")))
+      (check "fs-tree returns valid tree widget"
+             (and (= (nth t-wid 0) "tree")
+                  (= (get (nth t-wid 1) "on") "pick")))))
+  (finally
+    (try (fs/rm TMP_TREE) (catch _ nil))))
+
+; ---- 3. Headless MVU Driver ------------------------------------------------
+
+(let ((drv (wui/driver (map
+        "init"   (fn ()
+                   (wui/asset! "/asset/hello.txt" "text/plain" "hi-asset")
+                   (map "n" 0 "bad" false))
+        "view"   (fn (m)
+                   (when (get m "bad") (error "boom-view"))
+                   (wui/card (map "title" "Test")
+                     (wui/stat (map "label" "N" "value" (get m "n")))))
+        "update" (fn (ev m)
+                   (cond
+                     ((= (get ev "on") "inc")
+                      (wui/toast! "bumped" "ok")
+                      (assoc m "n" (+ (get m "n") 1)))
+                     ((= (get ev "on") "light")
+                      (wui/theme! "light")
+                      m)
+                     ((= (get ev "on") "err")
+                      (error "boom-update"))
+                     ((= (get ev "on") "badview")
+                      (assoc m "bad" true))
+                     ((= (get ev "on") "ping_sb")
+                      (wui/sandbox-send! "stage" (map "cmd" "step" "v" 7))
+                      m)
+                     ((= (get ev "on") "quit")
+                      (wui/shutdown! "bye")
+                      m)
+                     (else m)))
+        "tick"   (fn (m) (assoc m "n" (+ (get m "n") 10)))))))
+  (let ((f0 ((get drv "render"))))
+    (check "driver initial render frame" (= (get f0 "type") "render"))
+    (check "driver captured init asset" (has? ((get drv "assets")) "/asset/hello.txt")))
+  (let ((d1 ((get drv "dispatch") (map "on" "inc" "value" nil))))
+    (check "driver dispatch updates model" (= (get (get d1 "model") "n") 1))
+    (check "driver dispatch records toast" (= (len (get d1 "toasts")) 1)))
+  (let ((d2 ((get drv "dispatch") (map "on" "light" "value" nil))))
+    (check "driver theme! updates theme" (= ((get drv "theme")) "light")))
+  (let ((d3 ((get drv "dispatch") (map "on" "err" "value" nil))))
+    (check "driver turns update error into error toast"
+           (and (= (get (get d3 "frame") "type") "toast")
+                (str/contains? (get (get d3 "frame") "text") "boom-update"))))
+  (let ((t1 ((get drv "tick"))))
+    (check "driver tick advances model and renders"
+           (and (= (get t1 "type") "render") (= (get ((get drv "model")) "n") 11))))
+  (let ((ds ((get drv "dispatch") (map "on" "ping_sb" "value" nil))))
+    (let ((smsgs ((get drv "sandbox_msgs"))))
+      (check "driver sandbox-send! records sandbox_msg"
+             (and (= (len smsgs) 1)
+                  (= (get (nth smsgs 0) "id") "stage")
+                  (= (get (get (nth smsgs 0) "payload") "v") 7)))))
+  (let ((d4 ((get drv "dispatch") (map "on" "quit" "value" nil))))
+    (check "driver shutdown! marks closed" ((get drv "closed?")))))
+
+; ---- 4 & 5. Live Companion C99 Server + End-to-End RFC 6455 WS Test --------
+
+(def HAS_CC (or (not (nil? (sys/which "cc")))
+                (not (nil? (sys/which "gcc")))
+                (not (nil? (sys/which "clang")))
+                (not (nil? (sys/which "cl")))))
+
+(when HAS_CC
+  (let ((bin1 (wui/ensure-server))
+        (bin2 (wui/ensure-server)))
+    (check "ensure-server compiles wui_srv binary" (fs/file? bin1))
+    (check "ensure-server reuses cached binary" (= bin1 bin2)))
+
+  ; Real end-to-end HTTP security + RFC 6455 WebSocket + zero-polling tick + IDLE auto-exit
+  (let ((py (cond ((not (nil? (sys/which "python3"))) (sys/which "python3"))
+                  ((not (nil? (sys/which "python")))  (sys/which "python"))
+                  (else nil))))
+    (when (str? py)
+      (let ((tmp-dir (fs/mktemp "shimu_wui_e2e_" true))
+            (res-file nil)
+            (py-script nil)
+            (client-proc nil))
+        (try
+          (do
+            (set! res-file (path/join tmp-dir "result.json"))
+            (set! py-script (path/join tmp-dir "ws_client.py"))
+            (fs/write py-script
+              (str
+                "import base64, hashlib, json, os, socket, struct, sys\n"
+                "port = int(sys.argv[1])\n"
+                "tok = sys.argv[2]\n"
+                "out_path = sys.argv[3]\n"
+                "def http_req(raw):\n"
+                "    s = socket.create_connection(('127.0.0.1', port), timeout=5)\n"
+                "    s.sendall(raw.encode('utf-8'))\n"
+                "    s.shutdown(socket.SHUT_WR)\n"
+                "    chunks = []\n"
+                "    while True:\n"
+                "        b = s.recv(65536)\n"
+                "        if not b: break\n"
+                "        chunks.append(b)\n"
+                "    s.close()\n"
+                "    data = b''.join(chunks)\n"
+                "    head, _, body = data.partition(b'\\r\\n\\r\\n')\n"
+                "    lines = head.decode('latin1').split('\\r\\n')\n"
+                "    code = int(lines[0].split()[1])\n"
+                "    hdrs = {}\n"
+                "    for ln in lines[1:]:\n"
+                "        if ':' in ln:\n"
+                "            k, v = ln.split(':', 1)\n"
+                "            hdrs[k.strip().lower()] = v.strip()\n"
+                "    return code, hdrs, body\n"
+                "res = {}\n"
+                "# 1. Unauthenticated -> 403\n"
+                "c, _, _ = http_req(f'GET / HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\n\\r\\n')\n"
+                "res['unauth_403'] = (c == 403)\n"
+                "# 2. Evil Host -> 403\n"
+                "c, _, _ = http_req(f'GET /?t={tok} HTTP/1.1\\r\\nHost: evil.example:{port}\\r\\n\\r\\n')\n"
+                "res['evil_host_403'] = (c == 403)\n"
+                "# 3. Bad /auth token -> 403\n"
+                "c, _, _ = http_req(f'GET /auth?t=wrong HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\n\\r\\n')\n"
+                "res['bad_auth_403'] = (c == 403)\n"
+                "# 4. Good /auth -> 302 + HttpOnly SameSite=Strict cookie\n"
+                "c, h, _ = http_req(f'GET /auth?t={tok} HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\n\\r\\n')\n"
+                "sc = h.get('set-cookie', '')\n"
+                "res['auth_302_cookie'] = (c == 302 and f'wui_tok={tok}' in sc and 'HttpOnly' in sc and 'SameSite=Strict' in sc)\n"
+                "cookie = f'wui_tok={tok}'\n"
+                "# 5. Authenticated GET / -> 200 + index.html + X-Frame-Options: DENY\n"
+                "c, h, b = http_req(f'GET / HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\nCookie: {cookie}\\r\\n\\r\\n')\n"
+                "res['index_200'] = (c == 200 and h.get('x-frame-options') == 'DENY' and b'Wui.mountPanel' in b)\n"
+                "# 6. Path traversal -> 403\n"
+                "c, _, _ = http_req(f'GET /../wui.shimu HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\nCookie: {cookie}\\r\\n\\r\\n')\n"
+                "res['traversal_403'] = (c == 403)\n"
+                "# 7. Dynamic in-memory binary /asset/pixel.bmp -> 200 + BM magic\n"
+                "c, h, b = http_req(f'GET /asset/pixel.bmp?v=1 HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\nCookie: {cookie}\\r\\n\\r\\n')\n"
+                "res['asset_bmp_200'] = (c == 200 and h.get('content-type') == 'image/bmp' and h.get('x-frame-options') == 'SAMEORIGIN' and b[:2] == b'BM')\n"
+                "# 7b. Download attachment header + filename sanitization\n"
+                "c, h, b = http_req(f'GET /asset/pixel.bmp?download=../../my%20pic.bmp HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\nCookie: {cookie}\\r\\n\\r\\n')\n"
+                "res['asset_download_hdr'] = (c == 200 and h.get('content-disposition') == 'attachment; filename=\"my_pic.bmp\"' and b[:2] == b'BM')\n"
+                "# 7c. Streaming binary POST /upload security + disk write\n"
+                "def http_post(raw_hdr, body_bytes):\n"
+                "    s = socket.create_connection(('127.0.0.1', port), timeout=5)\n"
+                "    s.sendall(raw_hdr.encode('utf-8') + body_bytes)\n"
+                "    s.shutdown(socket.SHUT_WR)\n"
+                "    chunks = []\n"
+                "    while True:\n"
+                "        ch = s.recv(65536)\n"
+                "        if not ch: break\n"
+                "        chunks.append(ch)\n"
+                "    s.close()\n"
+                "    head, _, body = b''.join(chunks).partition(b'\\r\\n\\r\\n')\n"
+                "    lines = head.decode('latin1').split('\\r\\n')\n"
+                "    return int(lines[0].split()[1]), body\n"
+                "c_up_unauth, _ = http_post(f'POST /upload?name=a.bin HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\nContent-Length: 3\\r\\n\\r\\n', b'abc')\n"
+                "res['upload_unauth_403'] = (c_up_unauth == 403)\n"
+                "c_up_orig, _ = http_post(f'POST /upload?name=a.bin HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\nCookie: {cookie}\\r\\nOrigin: https://evil.example\\r\\nContent-Length: 3\\r\\n\\r\\n', b'abc')\n"
+                "res['upload_evil_origin_403'] = (c_up_orig == 403)\n"
+                "up_payload = bytes(range(256)) * 200\n"
+                "c_up_ok, b_up = http_post(f'POST /upload?name=../../drop%20test.bin HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\nCookie: {cookie}\\r\\nOrigin: http://127.0.0.1:{port}\\r\\nContent-Type: application/octet-stream\\r\\nContent-Length: {len(up_payload)}\\r\\n\\r\\n', up_payload)\n"
+                "up_meta = json.loads(b_up.decode('utf-8')) if c_up_ok == 200 else {}\n"
+                "up_file_ok = False\n"
+                "if up_meta.get('ok') and up_meta.get('path') and os.path.isfile(up_meta['path']):\n"
+                "    with open(up_meta['path'], 'rb') as ufh:\n"
+                "        up_file_ok = (ufh.read() == up_payload)\n"
+                "res['upload_stream_ok'] = (c_up_ok == 200 and up_meta.get('name') == 'drop_test.bin' and up_meta.get('size') == len(up_payload) and up_file_ok)\n"
+                "c_up_big, _ = http_post(f'POST /upload?name=big.bin HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\nCookie: {cookie}\\r\\nOrigin: http://127.0.0.1:{port}\\r\\nContent-Length: 999999999\\r\\n\\r\\n', b'')\n"
+                "res['upload_too_large_413'] = (c_up_big == 413)\n"
+                "# 8. Cross-origin WS upgrade -> 403\n"
+                "key = base64.b64encode(os.urandom(16)).decode()\n"
+                "c, _, _ = http_req(f'GET /ws HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\nCookie: {cookie}\\r\\nOrigin: https://evil.example\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Key: {key}\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n')\n"
+                "res['evil_origin_403'] = (c == 403)\n"
+                "# 9. Valid RFC 6455 WebSocket session\n"
+                "ws = socket.create_connection(('127.0.0.1', port), timeout=5)\n"
+                "ws.settimeout(5.0)\n"
+                "ws.sendall((f'GET /ws HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\nCookie: {cookie}\\r\\nOrigin: http://127.0.0.1:{port}\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Key: {key}\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n').encode())\n"
+                "buf = bytearray()\n"
+                "while b'\\r\\n\\r\\n' not in buf:\n"
+                "    buf += ws.recv(4096)\n"
+                "sep = buf.index(b'\\r\\n\\r\\n')\n"
+                "hstr = buf[:sep].decode('latin1')\n"
+                "buf = buf[sep+4:]\n"
+                "exp_acc = base64.b64encode(hashlib.sha1((key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()\n"
+                "res['ws_101_accept'] = ('101 Switching Protocols' in hstr and exp_acc in hstr)\n"
+                "def ws_send(obj):\n"
+                "    data = json.dumps(obj).encode('utf-8')\n"
+                "    mask = b'\\x12\\x34\\x56\\x78'\n"
+                "    hdr = bytearray([0x81])\n"
+                "    n = len(data)\n"
+                "    if n < 126: hdr.append(0x80 | n)\n"
+                "    elif n <= 65535: hdr.append(0x80 | 126); hdr += struct.pack('!H', n)\n"
+                "    else: hdr.append(0x80 | 127); hdr += struct.pack('!Q', n)\n"
+                "    hdr += mask\n"
+                "    masked = bytes(data[i] ^ mask[i & 3] for i in range(n))\n"
+                "    ws.sendall(bytes(hdr) + masked)\n"
+                "def ws_recv():\n"
+                "    def need(k):\n"
+                "        while len(buf) < k:\n"
+                "            ch = ws.recv(65536)\n"
+                "            if not ch: raise EOFError('ws closed')\n"
+                "            buf.extend(ch)\n"
+                "    need(2)\n"
+                "    op = buf[0] & 0x0F\n"
+                "    ln = buf[1] & 0x7F\n"
+                "    off = 2\n"
+                "    if ln == 126:\n"
+                "        need(4); ln = struct.unpack('!H', buf[2:4])[0]; off = 4\n"
+                "    elif ln == 127:\n"
+                "        need(10); ln = struct.unpack('!Q', buf[2:10])[0]; off = 10\n"
+                "    need(off + ln)\n"
+                "    pl = bytes(buf[off:off+ln])\n"
+                "    del buf[:off+ln]\n"
+                "    return op, json.loads(pl.decode('utf-8'))\n"
+                "_, f_meta = ws_recv()\n"
+                "res['ws_meta'] = (f_meta.get('type') == 'meta' and f_meta.get('title') == 'E2E App')\n"
+                "ws_send({'type': 'hello'})\n"
+                "_, f_m0 = ws_recv()\n"
+                "if f_m0.get('type') == 'meta': _, f_r0 = ws_recv()\n"
+                "else: f_r0 = f_m0\n"
+                "res['ws_hello_render'] = (f_r0.get('type') == 'render' and 'count=0' in json.dumps(f_r0.get('tree')))\n"
+                "ws_send({'type': 'event', 'event': {'on': 'inc', 'value': None}})\n"
+                "f_inc = None\n"
+                "for _ in range(5):\n"
+                "    _, fr = ws_recv()\n"
+                "    if fr.get('type') == 'render' and 'count=1' in json.dumps(fr.get('tree')):\n"
+                "        f_inc = fr; break\n"
+                "res['ws_event_inc'] = (f_inc is not None)\n"
+                "# Spontaneous server tick push (ZERO client polling!)\n"
+                "f_tick = None\n"
+                "for _ in range(5):\n"
+                "    _, fr = ws_recv()\n"
+                "    if fr.get('type') == 'render' and 'ticks=' in json.dumps(fr.get('tree')) and 'ticks=0' not in json.dumps(fr.get('tree')):\n"
+                "        f_tick = fr; break\n"
+                "res['ws_spontaneous_tick'] = (f_tick is not None)\n"
+                "# Sandbox Cartridge Bus push frame\n"
+                "ws_send({'type': 'event', 'event': {'on': 'sb_ping', 'value': {'ok': True}}})\n"
+                "f_sb = None\n"
+                "for _ in range(6):\n"
+                "    _, fr = ws_recv()\n"
+                "    if fr.get('type') == 'sandbox_msg' and fr.get('id') == 'stage' and fr.get('payload', {}).get('k') == 42:\n"
+                "        f_sb = fr; break\n"
+                "res['ws_sandbox_msg'] = (f_sb is not None)\n"
+                "# Handler error -> toast frame (app stays alive)\n"
+                "ws_send({'type': 'event', 'event': {'on': 'boom', 'value': None}})\n"
+                "f_toast = None\n"
+                "for _ in range(5):\n"
+                "    _, fr = ws_recv()\n"
+                "    if fr.get('type') == 'toast' and 'kaboom' in fr.get('text', ''):\n"
+                "        f_toast = fr; break\n"
+                "res['ws_error_toast'] = (f_toast is not None)\n"
+                "ws.close()\n"
+                "with open(out_path, 'w') as fh: json.dump(res, fh)\n"))
+
+            (let ((final-model
+                    (wui/app (map
+                      "title"    "E2E App"
+                      "open"     false
+                      "grace_ms" 150
+                      "tick_ms"  120
+                      "init"     (fn ()
+                                   (let ((fb (gfx/fb 4 4 "#ff0000")))
+                                     (wui/asset! "/asset/pixel.bmp" "image/bmp" (gfx/to-bmp fb)))
+                                   (map "count" 0 "ticks" 0))
+                      "on_ready" (fn (info)
+                                   (set! client-proc
+                                     (proc/spawn (list py py-script (to-str (get info "port"))
+                                                       (get info "token") res-file)
+                                                 (map "stderr" "merge"))))
+                      "tick"     (fn (m) (assoc m "ticks" (+ (get m "ticks") 1)))
+                      "update"   (fn (ev m)
+                                   (cond
+                                     ((= (get ev "on") "inc") (assoc m "count" (+ (get m "count") 1)))
+                                     ((= (get ev "on") "sb_ping")
+                                      (wui/sandbox-send! "stage" (map "k" 42))
+                                      m)
+                                     ((= (get ev "on") "boom") (error "kaboom"))
+                                     (else m)))
+                      "view"     (fn (m)
+                                   (wui/card (map "title" "E2E")
+                                     (wui/text (str "count=" (get m "count") " ticks=" (get m "ticks")))))))))
+              (when (not (nil? client-proc))
+                (proc/wait client-proc 5000))
+              (let ((e2e (if (fs/file? res-file) (json/parse (fs/read res-file)) (map))))
+                (check "e2e: unauthenticated GET / -> 403"        (get e2e "unauth_403" false))
+                (check "e2e: evil Host header -> 403"             (get e2e "evil_host_403" false))
+                (check "e2e: bad /auth token -> 403"              (get e2e "bad_auth_403" false))
+                (check "e2e: /auth sets HttpOnly SameSite cookie" (get e2e "auth_302_cookie" false))
+                (check "e2e: GET / serves index.html + DENY"      (get e2e "index_200" false))
+                (check "e2e: static path traversal -> 403"        (get e2e "traversal_403" false))
+                (check "e2e: in-memory /asset/pixel.bmp -> 200"   (get e2e "asset_bmp_200" false))
+                (check "e2e: ?download= sets sanitized Content-Disposition" (get e2e "asset_download_hdr" false))
+                (check "e2e: unauth POST /upload -> 403"          (get e2e "upload_unauth_403" false))
+                (check "e2e: cross-origin POST /upload -> 403"    (get e2e "upload_evil_origin_403" false))
+                (check "e2e: streaming POST /upload writes exact 51 KiB binary" (get e2e "upload_stream_ok" false))
+                (check "e2e: oversized POST /upload -> 413"       (get e2e "upload_too_large_413" false))
+                (check "e2e: cross-origin WS upgrade -> 403"      (get e2e "evil_origin_403" false))
+                (check "e2e: RFC 6455 WS 101 + Sec-Accept"        (get e2e "ws_101_accept" false))
+                (check "e2e: WS receives meta on OPEN"            (get e2e "ws_meta" false))
+                (check "e2e: WS hello -> initial render"          (get e2e "ws_hello_render" false))
+                (check "e2e: WS event -> updated render"          (get e2e "ws_event_inc" false))
+                (check "e2e: spontaneous WS tick push (no poll)"  (get e2e "ws_spontaneous_tick" false))
+                (check "e2e: WS sandbox_msg Cartridge Bus push"   (get e2e "ws_sandbox_msg" false))
+                (check "e2e: handler error -> toast frame"        (get e2e "ws_error_toast" false))
+                (check "e2e: IDLE auto-exit returned final model"
+                       (and (map? final-model) (= (get final-model "count") 1) (>= (get final-model "ticks") 1))))))
+          (finally
+            (when (not (nil? client-proc))
+              (try (proc/kill client-proc "KILL") (catch _ nil))
+              (try (proc/wait client-proc 1000) (catch _ nil)))
+            (try (fs/rm tmp-dir) (catch _ nil))))))))
+
+; ---- 6. Node.js Verification of web/core.js + web/renderer.js --------------
+
+(let ((node-bin (sys/which "node")))
+  (when (str? node-bin)
+    (let ((web-dir (path/join (sys/script-dir) "web"))
+          (js (str
+            "const fs=require('fs'), vm=require('vm'), path=require('path');\n"
+            "const wd = process.argv[1];\n"
+            "const core = require(path.join(wd, 'core.js'));\n"
+            "function ok(c,m){ if(!c){ console.error('FAIL:',m); process.exit(1); } }\n"
+            "ok(core.WIDGET_TYPES.length === 39, '39 types');\n"
+            "ok(!core.isSafeImageSrc('javascript:alert(1)'), 'block js img');\n"
+            "ok(!core.isSafeImageSrc('http://evil/x.png'), 'block remote img');\n"
+            "ok(core.isSafeImageSrc('/asset/a.bmp?v=2'), 'allow asset img');\n"
+            "ok(core.isSafeImageSrc('data:image/png;base64,AA=='), 'allow data png');\n"
+            "ok(!core.isSafeSandboxSrc('data:text/html,hi'), 'block data sandbox');\n"
+            "ok(core.isSafeSandboxSrc('/asset/island.html'), 'allow asset sandbox');\n"
+            "ok(core.isSafeLinkHref('https://example.com') && core.isSafeLinkHref('/asset/a.csv'), 'allow safe links');\n"
+            "ok(!core.isSafeLinkHref('javascript:alert(1)') && !core.isSafeLinkHref('data:text/html,x'), 'block unsafe links');\n"
+            "const mdb = core.parseMarkdownBlocks('# Title\\n\\n----\\n\\n> quote\\n\\n*****\\n\\n- **a** `c` [bad](javascript:alert(1)) [ok](https://x.y)\\n\\n| A | B |\\n|---|---|\\n| 1 | 2 |\\n\\n```lisp\\n(+ 1 2)\\n```');\n"
+            "ok(mdb.length === 7 && mdb[0].type === 'heading' && mdb[1].type === 'hr' && mdb[3].type === 'hr' && mdb[5].type === 'table' && mdb[6].type === 'code', 'markdown blocks + 4/5-char hr');\n"
+            "const mdi = core.parseMarkdownInlines('**bold** *em* `code` [xss](javascript:1) [ok](/asset/x.csv)');\n"
+            "ok(mdi.some(t => t.type === 'text' && t.text === 'xss') && !mdi.some(t => t.type === 'link' && /^javascript:/i.test(t.href)), 'markdown neutralizes js links');\n"
+            "ok(mdi.some(t => t.type === 'link' && t.href === '/asset/x.csv'), 'markdown allows asset links');\n"
+            "// Verify zero innerHTML usage in renderer.js\n"
+            "const rsrc = fs.readFileSync(path.join(wd, 'renderer.js'), 'utf8');\n"
+            "ok(!/\\.innerHTML\\s*=/.test(rsrc), 'zero innerHTML assignments');\n"
+            "ok(rsrc.includes('data-wui-input-on') && rsrc.includes('data-wui-drop-on') && rsrc.includes('data-wui-sandbox-id'), 'on_input, file_drop & sandbox bus wired');\n"
+            "ok(rsrc.includes('function attrMap('), 'NamedNodeMap-safe attribute reconciler');\n"
+            "// Behavioral NamedNodeMap reconciler test: re-render must NOT throw or touch unchanged iframe src\n"
+            "function mkEl(tag){\n"
+            "  const attrs = []; const map = Object.create(null);\n"
+            "  const nm = { get length(){ return attrs.length; }, item(i){ return attrs[i]; } };\n"
+            "  const sync = () => { for (const k of Object.keys(nm)) if (/^\\d+$/.test(k)) delete nm[k]; attrs.forEach((a,i)=>{ nm[i]=a; }); };\n"
+            "  const el = { nodeType: 1, tagName: tag.toUpperCase(), namespaceURI: 'http://www.w3.org/1999/xhtml',\n"
+            "    className: '', style: {}, childNodes: [], attributes: nm, srcSetCount: 0,\n"
+            "    get firstChild(){ return this.childNodes[0] || null; },\n"
+            "    get nextSibling(){ const p=this.parentNode; if(!p) return null; const i=p.childNodes.indexOf(this); return p.childNodes[i+1]||null; },\n"
+            "    classList: { add(c){ if(!el.className.split(/\\s+/).includes(c)) el.className=(el.className?el.className+' ':'')+c; }, remove(c){ el.className=el.className.split(/\\s+/).filter(x=>x&&x!==c).join(' '); }, toggle(c,f){ if(f) this.add(c); else this.remove(c); }, contains(c){return el.className.split(/\\s+/).includes(c);} },\n"
+            "    setAttribute(k,v){ if (k==='src') el.srcSetCount++; v=String(v); const ex=map[k]; if(ex){ex.value=v;} else {const o={name:k,value:v}; map[k]=o; attrs.push(o); sync();} },\n"
+            "    getAttribute(k){ return map[k] ? map[k].value : null; },\n"
+            "    removeAttribute(k){ const ex=map[k]; if(!ex) return; delete map[k]; const i=attrs.indexOf(ex); if(i>=0) attrs.splice(i,1); sync(); },\n"
+            "    appendChild(c){ if(c.parentNode){ const pi=c.parentNode.childNodes.indexOf(c); if(pi>=0) c.parentNode.childNodes.splice(pi,1); } c.parentNode=el; el.childNodes.push(c); return c; },\n"
+            "    insertBefore(c,ref){ c.parentNode=el; const i=ref?el.childNodes.indexOf(ref):-1; if(i<0) el.childNodes.push(c); else el.childNodes.splice(i,0,c); return c; },\n"
+            "    removeChild(c){ const i=el.childNodes.indexOf(c); if(i>=0) el.childNodes.splice(i,1); c.parentNode=null; return c; },\n"
+            "    replaceChild(n,o){ const i=el.childNodes.indexOf(o); if(i>=0){n.parentNode=el; el.childNodes[i]=n; o.parentNode=null;} return o; },\n"
+            "    addEventListener(){}, removeEventListener(){},\n"
+            "    querySelectorAll(sel){\n"
+            "      const out=[];\n"
+            "      (function walk(n){\n"
+            "        for (const c of n.childNodes){\n"
+            "          if (c.nodeType===1){\n"
+            "            if (sel==='table.wui-table' && c.tagName==='TABLE' && c.classList.contains('wui-table')) out.push(c);\n"
+            "            walk(c);\n"
+            "          }\n"
+            "        }\n"
+            "      })(el);\n"
+            "      return out;\n"
+            "    }\n"
+            "  };\n"
+            "  return el;\n"
+            "}\n"
+            "const doc = { createElement: mkEl, createElementNS: (ns,t)=>{ const e=mkEl(t); e.namespaceURI=ns; return e; },\n"
+            "  createTextNode: (t)=>({ nodeType: 3, nodeValue: String(t), textContent: String(t), parentNode: null, get nextSibling(){ const p=this.parentNode; if(!p) return null; const i=p.childNodes.indexOf(this); return p.childNodes[i+1]||null; } }) };\n"
+            "const ctx = { window: {}, document: doc, WuiCore: core, console }; ctx.global = ctx; ctx.window = ctx;\n"
+            "vm.runInNewContext(rsrc, ctx);\n"
+            "const root = mkEl('div');\n"
+            "ctx.Wui.mountPanel(root, ['stack', {}, ['sandbox', {src:'/asset/c.html', id:'st', on:'ev', height:200}], ['text', {}, 'v1']], ()=>{});\n"
+            "const ifr = root.childNodes[0].childNodes[0].childNodes[0];\n"
+            "ok(ifr.tagName === 'IFRAME' && ifr.srcSetCount === 1, 'sandbox mounted once');\n"
+            "ctx.Wui.mountPanel(root, ['stack', {}, ['sandbox', {src:'/asset/c.html', id:'st', on:'ev', height:200}], ['text', {}, 'v2']], ()=>{});\n"
+            "ok(root.childNodes[0].childNodes[0].childNodes[0] === ifr && ifr.srcSetCount === 1, 're-render preserves live sandbox iframe without reloading src');\n"
+            "// Round 3: non-paged table transitioning sortable true -> false clears stale __wuiView\n"
+            "const troot = mkEl('div');\n"
+            "const tspec = (s) => ['table', {sortable: s, cols: ['K'], rows: [['b'], ['a']]}];\n"
+            "ctx.Wui.mountPanel(troot, tspec(true), ()=>{});\n"
+            "const tbl = troot.querySelectorAll('table.wui-table')[0];\n"
+            "ok(!!tbl, 'table mounted');\n"
+            "tbl.__wuiView = { col: 0, dir: 1, page: 0 };\n"
+            "ctx.Wui.mountPanel(troot, tspec(false), ()=>{});\n"
+            "ok(!tbl.__wuiView, 'sortable true -> false clears __wuiView on non-paged table');\n"
+            "console.log('NODE_WUI_OK');\n"))
+          (r (proc/run (list node-bin "-e" js web-dir) (map "timeout_ms" 5000))))
+      (check "web/core.js + renderer.js security & no-innerHTML check"
+             (and (= (get r "code") 0) (str/contains? (get r "out") "NODE_WUI_OK"))))))
+
+(println (str "base/lib/wui test_wui.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
+(if (> FAIL 0) (sys/exit 1) (sys/exit 0))

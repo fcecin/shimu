@@ -1,0 +1,142 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/compilers/zig/ext.shimu — Zig Compiler & SHA-256-Pinned Portable C/C++ Toolchain
+; ============================================================================
+
+(def ZIG_INFO nil)
+(def ZIG_VER "0.13.0")
+
+; Official SHA-256 checksums from https://ziglang.org/download/index.json (0.13.0)
+(def ZIG_SHA256
+  (map
+    "linux-x86_64"    "d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea"
+    "linux-aarch64"   "041ac42323837eb5624068acd8b00cd5777dac4cf91179e8dad7a7e90dd0c556"
+    "macos-aarch64"   "46fae219656545dfaf4dce12fb4e8685cec5b51d721beee9389ab4194d43394c"
+    "macos-x86_64"    "8b06ed1091b2269b700b3b07f8e3be3b833000841bae5aa6a09b1a8b4773effd"
+    "windows-x86_64"  "d859994725ef9402381e557c60bb57497215682e355204d754ee3df75ee3c158"
+    "windows-aarch64" "95ff88427af7ba2b4f312f45d2377ce7a033e5e3c620c8caaa396a9aba20efda"))
+
+(defn zig-local-bin (data-dir) (path/join data-dir "zig" (str "zig" (ext/exe-ext))))
+
+(defn zig-detect-impl (ctx)
+  (let ((data-dir (get ctx "data_dir" (ext/data-dir "zig")))
+        (lb (zig-local-bin data-dir))
+        (p  (if (fs/file? lb) lb (sys/which "zig"))))
+    (if (nil? p)
+      (map "ready" false "detail" "zig not found (run: ./shimu ext/ext.shimu install zig)")
+      (let ((vr (try (proc/run (list p "version") (map "timeout_ms" 5000 "stdin" ""))
+                     (catch _ (map "code" 1 "out" ""))))
+            (ver (str/trim (get vr "out" ""))))
+        (if (not (= (get vr "code" 1) 0))
+          (map "ready" false "detail" (str p " failed version check"))
+          (map "ready" true "path" p "version" ver "detail" (str p " (zig " ver ")")))))))
+
+(defn zig-install-impl (ctx)
+  (let ((det (zig-detect-impl ctx)))
+    (if (get det "ready" false)
+      (map "ok" true "msg" (str "already available: " (get det "detail")))
+      (let ((os   (sys/os))
+            (plat (cond ((= os "macos") "macos") ((= os "linux") "linux") ((= os "windows") "windows") (else "")))
+            (sa   (sys/arch))
+            (arch (cond
+                    ((or (= sa "arm64") (= sa "aarch64")) "aarch64")
+                    ((or (= sa "x86_64") (= sa "amd64")) "x86_64")
+                    (else "")))
+            (key  (str plat "-" arch))
+            (want-sha (get ZIG_SHA256 key ""))
+            (curl (sys/which "curl"))
+            (tar  (sys/which "tar"))
+            (data-dir (get ctx "data_dir" (ext/data-dir "zig"))))
+        (cond
+          ((or (= plat "") (= arch "") (= want-sha ""))
+           (map "ok" false "err" (str "unsupported OS/arch for pinned portable zig: " os "/" sa)))
+          ((nil? curl)
+           (map "ok" false "err" "curl required to fetch portable zig"))
+          ((and (not (= plat "windows")) (nil? tar))
+           (map "ok" false "err" "tar required to extract portable zig"))
+          (else
+           (let ((ext  (if (= plat "windows") ".zip" ".tar.xz"))
+                 (stem (str "zig-" plat "-" arch "-" ZIG_VER))
+                 (url  (str "https://ziglang.org/download/" ZIG_VER "/" stem ext))
+                 (arc  (path/join data-dir (str stem ext)))
+                 (dst  (path/join data-dir "zig")))
+             (fs/mkdir data-dir)
+             (println (str "Downloading portable Zig " ZIG_VER " (" url ")..."))
+             (let ((r1 (proc/run (list curl "-fSL" url "-o" arc))))
+               (if (not (= (get r1 "code") 0))
+                 (do
+                   (when (fs/exists? arc) (try (fs/rm arc) (catch _ nil)))
+                   (map "ok" false "err" (str "curl failed: " (get r1 "err"))))
+                 (let ((got-sha (ext/sha256-file arc)))
+                   (if (not (= got-sha want-sha))
+                     (do
+                       (try (fs/rm arc) (catch _ nil))
+                       (map "ok" false "err" (str "SHA-256 mismatch for " stem ext ": got " got-sha " expected " want-sha)))
+                     (let ((abase (path/basename (str/replace arc "\\" "/")))
+                           (r2 (if (= plat "windows")
+                                 (let ((uz (sys/which "unzip")))
+                                   (if (not (nil? uz))
+                                     (proc/run (list uz "-qo" abase) (map "cwd" data-dir))
+                                     (let ((rt (if (not (nil? tar))
+                                                 (proc/run (list tar "-xf" abase) (map "cwd" data-dir))
+                                                 (map "code" 1 "err" "no tar"))))
+                                       (if (= (get rt "code") 0)
+                                         rt
+                                         (proc/run (list "powershell" "-NoProfile" "-Command"
+                                                         (str "Expand-Archive -Force -LiteralPath '" (str/replace abase "'" "''") "' -DestinationPath '.'"))
+                                                   (map "cwd" data-dir))))))
+                                 (proc/run (list tar "-xf" abase) (map "cwd" data-dir)))))
+                       (try (fs/rm arc) (catch _ nil))
+                       (if (not (= (get r2 "code") 0))
+                         (map "ok" false "err" (str "extract failed: " (get r2 "err")))
+                         (do
+                           (when (fs/exists? dst) (fs/rm dst))
+                           (fs/mv (path/join data-dir stem) dst)
+                           (set! ZIG_INFO (zig-detect-impl ctx))
+                           (map "ok" true "msg" (str "installed SHA-256 verified zig " ZIG_VER " into " dst))))))))))))))))
+
+(defn zig/info ()
+  (when (nil? ZIG_INFO) (set! ZIG_INFO (zig-detect-impl (map))))
+  ZIG_INFO)
+
+(defn zig/compile (src out opts)
+  (let ((info (zig/info))
+        (o (if (nil? opts) (map) opts)))
+    (when (not (get info "ready" false)) (error "zig/compile: zig not installed"))
+    (let ((argv (list (get info "path") "build-exe" src (str "-femit-bin=" out)
+                      "-O" (get o "optimize" "ReleaseFast"))))
+      (when (has? o "target") (set! argv (push argv "-target")) (set! argv (push argv (get o "target"))))
+      (let ((r (proc/run argv)))
+        (when (not (= (get r "code") 0))
+          (error (str "zig/compile failed:\n" (get r "err" "") (get r "out" ""))))
+        out))))
+
+(defn zig/run (src args opts)
+  (let ((o (if (nil? opts) (map) opts))
+        (info (zig/info))
+        (key (str (get info "version" "") "|" (json/encode o)))
+        (bin (ext/compile-cache (str "zig_" (path/stem src)) (list src) key
+                                (fn (tmp) (zig/compile src tmp o))))
+        (argv (concat (list bin) args)))
+    (proc/run argv)))
+
+(ext/define (map
+  "name"     "zig"
+  "kind"     "compiler"
+  "version"  ZIG_VER
+  "summary"  "Zig compiler & SHA-256-pinned zero-sudo C/C++ cross-compiler (zig cc)"
+  "license"  "MIT (upstream Zig)"
+  "upstream" (map "url" "https://ziglang.org/download/" "ref" ZIG_VER)
+  "requires" (list)
+  "needs"    (list "exec" "fs-read" "fs-write")
+  "detect"   zig-detect-impl
+  "install"  zig-install-impl
+  "api"      (map "info" zig/info "compile" zig/compile "run" zig/run)
+  "exports"  (fn (ctx) (set! ZIG_INFO (zig-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (if (or (= (len args) 0) (= (nth args 0) "--version") (= (nth args 0) "version"))
+                 (do (println (json/encode (zig/info))) 0)
+                 (let ((r (zig/run (nth args 0) (rest args) (map))))
+                   (when (> (str/len (get r "out" "")) 0) (print (get r "out")))
+                   (when (> (str/len (get r "err" "")) 0) (eprintln (get r "err")))
+                   (get r "code"))))))

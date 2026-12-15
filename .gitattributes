@@ -1,0 +1,2 @@
+# Preserve exact mixed CRLF (Windows batch header) + LF (POSIX sh/C99/HTML body) bytes
+shimu.cmd -text

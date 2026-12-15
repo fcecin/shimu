@@ -1,0 +1,54 @@
+{
+  "handles": [
+    {
+      "use": "ext",
+      "verb": "run",
+      "priority": 45,
+      "exts": [
+        ".lua"
+      ],
+      "badge": "Lua",
+      "label": "ext/lang/lua",
+      "probe": {
+        "any": [
+          {
+            "file": "$EXT_DATA/lua/lua$EXE"
+          },
+          {
+            "which": [
+              "lua5.4",
+              "lua",
+              "lua5.3",
+              "luajit",
+              "lua5.1"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "use": "ext",
+      "verb": "run",
+      "priority": 44,
+      "shebang": "lua",
+      "badge": "Lua",
+      "label": "ext/lang/lua",
+      "probe": {
+        "any": [
+          {
+            "file": "$EXT_DATA/lua/lua$EXE"
+          },
+          {
+            "which": [
+              "lua5.4",
+              "lua",
+              "lua5.3",
+              "luajit",
+              "lua5.1"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,1081 @@
+#!/usr/bin/env shimu
+; examples/apps/markdown_site_gen.shimu - Static site and executable-documentation generator
+;
+; The parts of the generator:
+;   - A Markdown parser. It changes the text of a page into Hiccup nodes.
+;     `svg/render` writes the nodes, thus all text gets HTML escapes and the pages are well-formed.
+;   - TOML frontmatter between two `+++` lines (title, date, tags, draft, summary, exec).
+;   - Pages, a home page, a tag index, an RSS 2.0 feed and an SVG badge.
+;     `xml/parse` reads the feed and the badge again before the build writes them.
+;   - Executable documents. The `shimu` code fences of a page with `exec = true` run in one
+;     scope for each page, and the page shows the value of each fence.
+;     The `check` command runs all `shimu` fences as document tests.
+;   - A deterministic `SHA256SUMS` file, and optional `.zip` and `.tar.gz` bundles.
+;     The `verify` command compares a site and its bundles with `SHA256SUMS`.
+; All output is deterministic. The build uses no clock. The tar entries use the date of the newest page.
+
+(def PROG "markdown_site_gen")
+
+(def USAGE (str/join (list
+  "Usage: markdown_site_gen.shimu build SRC OUT [options]   Build the site of SRC into OUT"
+  "       markdown_site_gen.shimu check SRC                 Run the shimu code fences of all pages"
+  "       markdown_site_gen.shimu verify OUT [options]      Compare OUT and bundles with OUT/SHA256SUMS"
+  "       markdown_site_gen.shimu --self-test               Run the built-in tests"
+  "       markdown_site_gen.shimu --help                    Show this text"
+  ""
+  "Build options:"
+  "  --drafts          Include the pages with draft = true"
+  "  --no-exec         Do not run the shimu fences of pages with exec = true"
+  "  --validate        Parse each HTML page again with xml/parse (slow on the sh runtime)"
+  "  --base-url URL    Absolute URL of the site for the feed (default: base_url in site.toml)"
+  "  --zip FILE        Also write a .zip bundle of the site"
+  "  --tgz FILE        Also write a .tar.gz bundle of the site"
+  ""
+  "Verify options:"
+  "  --zip FILE        Also compare the files in this .zip bundle"
+  "  --tgz FILE        Also compare the files in this .tar.gz bundle"
+  ""
+  "Source layout:"
+  "  SRC/site.toml     Optional. Keys title, description, base_url, lang, author (strings)."
+  "  SRC/index.md      Optional. Its body is the top of the home page."
+  "  SRC/**/*.md       Pages. 'guide/Getting Started.md' becomes 'guide/getting-started.html'."
+  "                    Relative links to .md files become links to the .html pages."
+  ""
+  "Frontmatter (TOML between two +++ lines at the top of a page):"
+  "  title = \"...\"     Default is the first '# ' heading, else the file name"
+  "  date = 2026-01-02 A TOML date or an RFC 3339 string. Pages with a date go into the feed."
+  "  tags = [\"a\"]      Tags for the tag index"
+  "  draft = true      Do not publish the page (see --drafts)"
+  "  summary = \"...\"   Text for the feed. Default is the first paragraph."
+  "  exec = true       Run the shimu fences and show the value of each fence"
+  ""
+  "Output: index.html, tags.html, feed.xml, badge.svg, style.css, one .html file for each page,"
+  "and SHA256SUMS. A new build into OUT removes the files of the old SHA256SUMS that it does not write.") "\n"))
+
+(def RESERVED (list "tags.html" "feed.xml" "badge.svg" "style.css" "SHA256SUMS"))
+(def DAYS (list "Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"))
+(def MONTHS (list "Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"))
+(def DEFAULT-SITE (map "title" "Untitled site" "description" "" "base_url" "https://example.invalid/"
+                       "lang" "en" "author" ""))
+(def FEED-MAX 20)
+(def SUMMARY-MAX 200)
+
+(def CSS (str (str/join (list
+  "body{font:16px/1.6 system-ui,sans-serif;max-width:46rem;margin:0 auto;padding:0 1rem;color:#222}"
+  "header nav a{margin-right:1rem}"
+  "pre{background:#f4f4f4;padding:.75rem;overflow:auto}"
+  ".result{background:#eef7ee;border-left:3px solid #4c1;padding:.25rem .75rem}"
+  ".result.error{background:#fbeaea;border-color:#c33}"
+  ".meta,.pager,footer{color:#666;font-size:.9rem}"
+  "table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.25rem .5rem}"
+  "blockquote{border-left:3px solid #ccc;margin-left:0;padding-left:1rem;color:#555}") "\n") "\n"))
+
+; ---- Small helpers ---------------------------------------------------------
+; A usage error gives exit code 2. All other errors give exit code 1.
+(defn usage-error (msg) (error (str "usage: " msg)))
+
+(defn result (code out err) (map "code" code "out" out "err" err))
+
+(defn digits? (s) (and (!= s "") (= (str/trim s "0123456789") "")))
+
+(defn pad2 (n) (str/pad-left (to-str n) 2 "0"))
+
+; An element with an optional attribute map. An element with no children gets an empty
+; text child, because `svg/render` writes `<tag/>` for an element with no children.
+(defn el (tag attrs kids)
+  (concat (if attrs (list tag attrs) (list tag)) (if (= (len kids) 0) (list "") kids)))
+
+(defn unique-id (base used)
+  (if (not (has? used base))
+    base
+    (let ((k 2))
+      (while (has? used (str base "-" k)) (set! k (+ k 1)))
+      (str base "-" k))))
+
+(defn plural (n word) (str n " " word (if (= n 1) "" "s")))
+
+(defn safe-rel? (p)
+  (and (!= p "") (not (str/starts-with? p "/"))
+       (not (list/any? (fn (s) (or (= s "..") (= s "."))) (str/split p "/")))))
+
+(defn clean-dir (d)
+  (let ((t (str/trim-right d "/")))
+    (if (= t "") (if (str/starts-with? d "/") "/" "") t)))
+
+; ---- Dates -----------------------------------------------------------------
+(defn rfc822 (epoch)
+  (let ((p (time/parts epoch)))
+    (str (nth DAYS (get p "wday")) ", " (pad2 (get p "day")) " " (nth MONTHS (- (get p "month") 1)) " "
+         (get p "year") " " (pad2 (get p "hour")) ":" (pad2 (get p "min")) ":" (pad2 (get p "sec")) " +0000")))
+
+(defn day-of (epoch) (str/slice (time/format-iso epoch) 0 10))
+
+; ---- Paths and links -------------------------------------------------------
+(defn slug-seg (s)
+  (let ((x (str/slugify s)))
+    (if (= x "") (error (str "the path segment '" s "' has no ASCII letters or digits")) x)))
+
+; "guide/Getting Started.md" -> "guide/getting-started.html"
+(defn out-path (rel)
+  (str (str/join (list/map slug-seg (str/split (str/strip-suffix rel ".md") "/")) "/") ".html"))
+
+(defn root-prefix (out) (str/repeat "../" (- (len (str/split out "/")) 1)))
+
+; A relative link to a .md file becomes a link to its .html page. Other links stay the same.
+(defn rewrite-href (url)
+  (if (or (str/contains? url "://") (str/starts-with? url "/") (str/starts-with? url "#")
+          (str/starts-with? url "mailto:"))
+    url
+    (let ((fparts (or (str/split-once url "#") (list url nil)))
+          (qparts (or (str/split-once (first fparts) "?") (list (first fparts) nil)))
+          (p (first qparts))
+          (query (nth qparts 1))
+          (frag (nth fparts 1)))
+      (if (str/ends-with? p ".md")
+        (str (str/join (list/map (fn (s) (if (or (= s "") (= s ".") (= s "..")) s (str/slugify s)))
+                                 (str/split (str/strip-suffix p ".md") "/")) "/")
+             ".html" (if query (str "?" query) "") (if frag (str "#" frag) ""))
+        url))))
+
+; ---- Inline Markdown -------------------------------------------------------
+; Code spans first, then links and images, then **strong** and *em*.
+; An unbalanced delimiter stays as literal text.
+(defn tight? (t) (and (!= t "") (= t (str/trim t))))
+
+(defn split-wrap (s delim tag)
+  (let ((ps (if (str/contains? s delim) (list/enumerate (str/split s delim)) (list))))
+    (if (and (>= (len ps) 3) (= (% (len ps) 2) 1)
+             (list/all? (fn (e) (or (= (% (first e) 2) 0) (tight? (nth e 1)))) ps))
+      (list/filter (fn (x) (!= x ""))
+                   (list/map (fn (e) (if (= (% (first e) 2) 1) (list tag (nth e 1)) (nth e 1))) ps))
+      (list s))))
+
+(defn wrap-delim (nodes delim tag)
+  (list/flat-map (fn (nd) (if (str? nd) (split-wrap nd delim tag) (list nd))) nodes))
+
+(defn emphasis (nodes) (wrap-delim (wrap-delim nodes "**" "strong") "*" "em"))
+
+; Join adjacent text pieces and remove empty ones.
+(defn merge-strings (nodes)
+  (list/reduce (fn (acc nd)
+                 (cond ((= nd "") acc)
+                       ((and (str? nd) (str? (list/last acc))) (push (list/init acc) (str (list/last acc) nd)))
+                       (else (push acc nd))))
+               (list) nodes))
+
+(defn links (s)
+  (let ((out (list)) (r s) (done (not (str/contains? s "["))))
+    (when done (set! out (list s)))
+    (while (not done)
+      (let ((i (str/index-of r "[")))
+        (if (< i 0)
+          (do (set! out (push out r)) (set! done true))
+          (let ((tail (str/slice r (+ i 1)))
+                (k (str/index-of tail "]("))
+                (m (if (< k 0) -1 (str/index-of (str/slice tail (+ k 2)) ")"))))
+            (if (or (< k 0) (< m 0) (str/contains? (str/slice tail 0 k) "["))
+              (do (set! out (push out (str/slice r 0 (+ i 1)))) (set! r tail))
+              (let ((label (str/slice tail 0 k))
+                    (url (str/trim (str/slice tail (+ k 2) (+ k 2 m))))
+                    (img (and (> i 0) (= (str/slice r (- i 1) i) "!")))
+                    (before (str/slice r 0 (if img (- i 1) i))))
+                (set! out (push out before
+                                (if img
+                                  (list "img" (map "src" url "alt" label))
+                                  (el "a" (map "href" (rewrite-href url)) (emphasis (list label))))))
+                (set! r (str/slice tail (+ k 3 m)))))))))
+    (merge-strings out)))
+
+; Text with no markup characters is the common case. It skips all passes.
+(defn inline (s)
+  (let ((parts (if (str/contains? s "`") (list/enumerate (str/split s "`")) (list))))
+    (cond
+      ((= s "") (list))
+      ((not (or (str/contains? s "`") (str/contains? s "[") (str/contains? s "*"))) (list s))
+      ((and (>= (len parts) 3) (= (% (len parts) 2) 1))
+      (list/flat-map (fn (e) (if (= (% (first e) 2) 1) (list (list "code" (nth e 1))) (emphasis (links (nth e 1)))))
+                     parts))
+      (else (emphasis (links s))))))
+
+; ---- Block Markdown --------------------------------------------------------
+(defn heading-level (line)
+  (let ((n (- (str/len line) (str/len (str/trim-left line "#")))))
+    (if (and (>= n 1) (<= n 6) (or (= n (str/len line)) (= (str/slice line n (+ n 1)) " "))) n 0)))
+
+(defn heading-text (line level)
+  (let ((t (str/trim (str/slice line level)))
+        (s (str/trim-right t "#")))
+    (if (or (= s "") (str/ends-with? s " ")) (str/trim s) t)))
+
+(defn hr? (line)
+  (let ((t (str/replace (str/trim line) " " "")))
+    (and (>= (str/len t) 3) (or (= (str/trim t "-") "") (= (str/trim t "*") "") (= (str/trim t "_") "")))))
+
+(defn ul-text (line)
+  (when (or (str/starts-with? line "- ") (str/starts-with? line "* ") (str/starts-with? line "+ "))
+    (str/slice line 2)))
+
+(defn ol-parts (line)
+  (let ((p (str/split-once line ". ")))
+    (when (and p (digits? (first p)) (<= (str/len (first p)) 9)) (list (to-int (first p)) (nth p 1)))))
+
+(defn continuation? (line)
+  (and (not (str/blank? line)) (or (str/starts-with? line "  ") (str/starts-with? line "\t"))))
+
+(defn table-cells (line)
+  (let ((t (str/trim line)))
+    (list/map str/trim (str/split (str/strip-suffix (str/strip-prefix t "|") "|") "|"))))
+
+(defn table-sep? (line)
+  (and (str/starts-with? (str/trim line) "|")
+       (list/all? (fn (c) (and (str/contains? c "-") (= (str/trim c ":-") ""))) (table-cells line))))
+
+(defn table-start? (lines i)
+  (and (str/starts-with? (str/trim (nth lines i)) "|") (< (+ i 1) (len lines)) (table-sep? (nth lines (+ i 1)))))
+
+(defn align-of (c)
+  (cond ((and (str/starts-with? c ":") (str/ends-with? c ":")) "center")
+        ((str/ends-with? c ":") "right")
+        ((str/starts-with? c ":") "left")
+        (else nil)))
+
+(defn table-row (tag cells aligns width)
+  (el "tr" nil (list/map (fn (k)
+                           (el tag (when-let (a (if (< k (len aligns)) (nth aligns k) nil)) (map "style" (str "text-align:" a)))
+                               (inline (if (< k (len cells)) (nth cells k) ""))))
+                         (range width))))
+
+; The kind of line i. The first character selects the tests, because the sh runtime is slow.
+(defn line-kind (lines i)
+  (let ((line (nth lines i)) (c (str/slice line 0 1)))
+    (cond ((str/blank? line) "blank")
+          ((= c "`") (if (str/starts-with? line "```") "fence" "text"))
+          ((= c "#") (if (> (heading-level line) 0) "heading" "text"))
+          ((= c ">") "quote")
+          ((= c "|") (if (table-start? lines i) "table" "text"))
+          ((str/contains? "-*_+" c) (cond ((hr? line) "hr") ((ul-text line) "ul") (else "text")))
+          ((str/contains? "0123456789" c) (if (ol-parts line) "ol" "text"))
+          (else "text"))))
+
+; Parse the lines of a body into block nodes. `base` is the file line number of the first line.
+; At the top level a shimu fence becomes a marker map {"fence" index "node" pre}, so that the
+; value of the fence can go after it later. The result is {"nodes" "headings" "fences"}.
+(defn parse-blocks (lines base top)
+  (let ((n (len lines)) (i 0) (nodes (list)) (heads (list)) (fences (list)) (ids (map)))
+    (while (< i n)
+      (let ((line (nth lines i)) (kind (line-kind lines i)))
+        (case kind
+          ("blank" (set! i (+ i 1)))
+          ("fence"
+           (let ((fl (let ((j 0) (ln (str/len line)))
+                       (while (and (< j ln) (= (str/slice line j (+ j 1)) "`")) (set! j (+ j 1)))
+                       j))
+                 (close-fence? (fn (s)
+                                 (let ((j 0) (ln (str/len s)))
+                                   (while (and (< j ln) (= (str/slice s j (+ j 1)) "`")) (set! j (+ j 1)))
+                                   (and (>= j fl) (str/blank? (str/slice s j))))))
+                 (lang (or (first (str/split-ws (str/slice line fl))) "")) (start i) (body (list)))
+             (set! i (+ i 1))
+             (while (and (< i n) (not (close-fence? (nth lines i))))
+               (set! body (push body (nth lines i)))
+               (set! i (+ i 1)))
+             (when (>= i n) (error (str "line " (+ base start) ": the code fence is not closed")))
+             (set! i (+ i 1))
+             (let ((code (str/join (list/map (fn (l) (str l "\n")) body) ""))
+                   (pre (list "pre" (el "code" (if (= lang "") nil (map "class" (str "language-" lang)))
+                                        (if (= code "") (list) (list code))))))
+               (if (and top (= lang "shimu"))
+                 (do (set! nodes (push nodes (map "fence" (len fences) "node" pre)))
+                     (set! fences (push fences code)))
+                 (set! nodes (push nodes pre))))))
+          ("heading"
+           (let ((hl (heading-level line))
+                 (text (heading-text line hl))
+                 (id (when top (unique-id (let ((s (str/slugify text))) (if (= s "") "section" s)) ids))))
+             (when id (set! ids (assoc ids id true)))
+             (set! nodes (push nodes (el (str "h" hl) (when id (map "id" id)) (inline text))))
+             (when top (set! heads (push heads (map "level" hl "id" id "text" text))))
+             (set! i (+ i 1))))
+          ("hr" (set! nodes (push nodes (list "hr"))) (set! i (+ i 1)))
+          ("quote"
+           (let ((start i) (inner (list)))
+             (while (and (< i n) (str/starts-with? (nth lines i) ">"))
+               (let ((l (str/slice (nth lines i) 1)))
+                 (set! inner (push inner (if (str/starts-with? l " ") (str/slice l 1) l))))
+               (set! i (+ i 1)))
+             (set! nodes (push nodes (el "blockquote" nil (get (parse-blocks inner (+ base start) false) "nodes"))))))
+          ("table"
+           (let ((head (table-cells line)) (aligns (list/map align-of (table-cells (nth lines (+ i 1))))) (rows (list)))
+             (set! i (+ i 2))
+             (while (and (< i n) (str/starts-with? (str/trim (nth lines i)) "|"))
+               (set! rows (push rows (table-cells (nth lines i))))
+               (set! i (+ i 1)))
+             (set! nodes (push nodes (list "table"
+                                           (list "thead" (table-row "th" head aligns (len head)))
+                                           (el "tbody" nil (list/map (fn (r) (table-row "td" r aligns (len head))) rows)))))))
+          ("text"
+           (let ((buf (list)))
+             (while (and (< i n) (or (= (len buf) 0) (= (line-kind lines i) "text")))
+               (set! buf (push buf (str/trim (nth lines i))))
+               (set! i (+ i 1)))
+             (set! nodes (push nodes (el "p" nil (inline (str/join buf "\n")))))))
+          (else
+           ; "ul" or "ol". A line that starts with two spaces or a tab continues the item.
+           (let ((ordered (= kind "ol")) (start (if (= kind "ol") (first (ol-parts line)) 1)) (items (list)))
+             (while (and (< i n) (or (= (line-kind lines i) kind) (continuation? (nth lines i))))
+               (let ((l (nth lines i)))
+                 (if (continuation? l)
+                   (set! items (push (list/init items) (str (list/last items) "\n" (str/trim l))))
+                   (set! items (push items (if ordered (nth (ol-parts l) 1) (ul-text l))))))
+               (set! i (+ i 1)))
+             (set! nodes (push nodes (el (if ordered "ol" "ul") (if (and ordered (!= start 1)) (map "start" start) nil)
+                                         (list/map (fn (t) (el "li" nil (inline t))) items)))))))))
+    (map "nodes" nodes "headings" heads "fences" fences)))
+
+(defn parse-markdown (body base) (parse-blocks (str/split body "\n") base true))
+
+; The text of a node. Children of list, quote and table containers join with a space.
+(def BLOCK-CONTAINERS (list "ul" "ol" "blockquote" "table" "thead" "tbody" "tr"))
+(defn text-of (nd)
+  (cond ((str? nd) nd)
+        ((map? nd) (text-of (get nd "node")))
+        ((list? nd) (str/join (list/map text-of (list/reject map? (rest nd)))
+                              (if (list/contains? BLOCK-CONTAINERS (first nd)) " " "")))
+        (else (to-str nd))))
+
+(defn squash (s) (str/join (str/split-ws s) " "))
+
+(defn shorten (s max)
+  (if (<= (utf8/len s) max) s (str (str/trim-right (utf8/slice s 0 (- max 3))) "...")))
+
+; ---- Executable fences -----------------------------------------------------
+; All fences of one page run in one new lexical scope, thus a `def` in one fence is
+; visible in the next fences of the page and not outside of it.
+; The result is one ("ok" value) or ("error" message) list for each fence.
+(defn run-blocks (codes)
+  (let ((forms (list/map (fn (code)
+                           (try (let ((fs (parse code)))
+                                  `(try (list "ok" (do nil ,@fs)) (catch err (list "error" err))))
+                                (catch e `(list "error" ,(str "parse: " e)))))
+                         codes)))
+    (eval `(let () (list ,@forms)))))
+
+(defn result-node (r)
+  (if (= (first r) "ok")
+    (list "div" (map "class" "result") (list "code" (str "=> " (repr (nth r 1)))))
+    (list "div" (map "class" "result error") (list "code" (str "error: " (nth r 1))))))
+
+(defn attach-results (nodes results)
+  (list/flat-map (fn (nd)
+                   (if (map? nd)
+                     (if results (list (get nd "node") (result-node (nth results (get nd "fence")))) (list (get nd "node")))
+                     (list nd)))
+                 nodes))
+
+; ---- Frontmatter and pages -------------------------------------------------
+; Returns {"toml" str-or-nil "body" str "offset" n}. The body starts at file line offset+1.
+(defn split-frontmatter (text)
+  (let ((lines (str/split text "\n")))
+    (if (!= (str/trim-right (or (first lines) "")) "+++")
+      (map "toml" nil "body" text "offset" 1)
+      (let ((end (list/find-index (fn (l) (= (str/trim-right l) "+++")) (rest lines))))
+        (when (< end 0) (error "the +++ frontmatter is not closed"))
+        (map "toml" (str/join (list/slice lines 1 (+ end 1)) "\n")
+             "body" (str/join (list/drop lines (+ end 2)) "\n")
+             "offset" (+ end 3))))))
+
+(defn fm-get (fm key pred what default)
+  (if (has? fm key)
+    (let ((v (get fm key)))
+      (if (pred v) v (error (str "frontmatter key '" key "' must be " what))))
+    default))
+
+(defn first-h1 (nodes)
+  (let ((nd (first nodes))) (when (and (list? nd) (= (first nd) "h1")) nd)))
+
+; Make a page from its relative source path and text. This function does not read files.
+(defn make-page (rel text)
+  (let ((text (str/replace text "\r\n" "\n")))
+    (unless (utf8/valid? text) (error "the file is not valid UTF-8"))
+    (let ((fmx (split-frontmatter text))
+          (fm (if (get fmx "toml") (try (toml/parse (get fmx "toml")) (catch e (error (str "frontmatter: " e)))) (map)))
+          (date (fm-get fm "date" str? "a TOML date or an RFC 3339 string" nil))
+          (epoch (when date (try (time/parse-iso date) (catch e (error (str "frontmatter key 'date' is not a valid date: " date))))))
+          (tags (fm-get fm "tags" (fn (v) (and (list? v) (list/all? str? v))) "a list of strings" (list)))
+          (draft (fm-get fm "draft" bool? "true or false" false))
+          (exec (fm-get fm "exec" bool? "true or false" false))
+          (summary (fm-get fm "summary" str? "a string" nil))
+          (doc (parse-markdown (get fmx "body") (get fmx "offset")))
+          (nodes (get doc "nodes"))
+          (h1 (first-h1 nodes))
+          (title (or (fm-get fm "title" str? "a string" nil)
+                     (when h1 (squash (text-of h1)))
+                     (path/basename (str/strip-suffix rel ".md"))))
+          (first-p (list/find (fn (nd) (and (list? nd) (= (first nd) "p"))) nodes))
+          (fences (get doc "fences"))
+          (blocks (md/blocks (get fmx "body")))
+          (out (out-path rel)))
+      (unless (= blocks fences)
+        (error (str "the shimu fences are ambiguous (md/blocks finds " (len blocks) ", the page parser finds " (len fences) ")")))
+      (map "src" rel "out" out "root" (root-prefix out) "title" title
+           "date" (when epoch (day-of epoch)) "epoch" epoch
+           "tags" (list/unique (list/reject str/blank? (list/map str/trim tags)))
+           "draft" draft "exec" exec
+           "summary" (shorten (squash (or summary (if first-p (text-of first-p) ""))) SUMMARY-MAX)
+           "words" (len (str/split-ws (str/join (list/map text-of nodes) " ")))
+           "nodes" nodes "headings" (get doc "headings") "fences" fences "has_h1" (if h1 true false)))))
+
+(defn load-page (src rel)
+  (try (make-page rel (fs/read (path/join src rel)))
+       (catch e (error (str (path/join src rel) ": " e)))))
+
+(defn load-config (src)
+  (let ((path (path/join src "site.toml"))
+        (cfg (if (fs/file? path) (try (toml/parse (fs/read path)) (catch e (error (str path ": " e)))) (map))))
+    (list/reduce (fn (acc k)
+                   (if (has? cfg k)
+                     (if (str? (get cfg k)) (assoc acc k (get cfg k)) (error (str path ": key '" k "' must be a string")))
+                     acc))
+                 DEFAULT-SITE (keys DEFAULT-SITE))))
+
+(defn normalize-base (url)
+  (if (or (str/starts-with? url "http://") (str/starts-with? url "https://"))
+    (str/ensure-suffix url "/")
+    (error (str "the base URL must start with http:// or https:// (got '" url "')"))))
+
+(defn source-files (src)
+  (unless (fs/dir? src) (error (str src ": the source directory does not exist")))
+  (let ((pfx (str src "/")))
+    (->> (fs/walk src (map "files_only" true "glob" "*.md"))
+         (list/map (fn (p) (str/strip-prefix p pfx)))
+         (list/reject (fn (rel) (list/any? (fn (s) (str/starts-with? s ".")) (str/split rel "/")))))))
+
+(defn check-collisions (pages)
+  (list/reduce (fn (seen p)
+                 (let ((o (get p "out")))
+                   (when (list/contains? RESERVED o) (error (str (get p "src") ": the output name " o " is reserved")))
+                   (when (has? seen o) (error (str (get p "src") " and " (get seen o) " both give " o)))
+                   (assoc seen o (get p "src"))))
+               (map) pages))
+
+; Dated pages first (newest first), then undated pages by output path.
+(defn page-cmp (a b)
+  (let ((ea (get a "epoch")) (eb (get b "epoch")))
+    (cond ((and ea eb (!= ea eb)) (if (> ea eb) -1 1))
+          ((and ea (not eb)) -1)
+          ((and eb (not ea)) 1)
+          (else (let ((c (if ea (str/compare (get a "title") (get b "title")) 0)))
+                  (if (= c 0) (str/compare (get a "out") (get b "out")) c))))))
+
+; ---- Rendering -------------------------------------------------------------
+(defn layout (site root title main)
+  (str "<!DOCTYPE html>\n"
+       (svg/render
+        (list "html" (map "lang" (get site "lang"))
+              (list "head"
+                    (list "meta" (map "charset" "utf-8"))
+                    (list "meta" (map "name" "viewport" "content" "width=device-width, initial-scale=1"))
+                    (el "title" nil (list title))
+                    (list "link" (map "rel" "stylesheet" "href" (str root "style.css")))
+                    (list "link" (map "rel" "alternate" "type" "application/rss+xml"
+                                      "title" (get site "title") "href" (str root "feed.xml"))))
+              (list "body"
+                    (list "header" (list "nav"
+                                         (list "a" (map "href" (str root "index.html")) (get site "title"))
+                                         (list "a" (map "href" (str root "tags.html")) "Tags")
+                                         (list "a" (map "href" (str root "feed.xml")) "Feed")))
+                    (el "main" nil main)
+                    (list "footer"
+                          (list "img" (map "src" (str root "badge.svg") "alt" (get site "badge_text")
+                                           "width" (get site "badge_width") "height" 20))
+                          (str " Built with " PROG ".shimu"
+                               (if (= (get site "author") "") "" (str " by " (get site "author"))))))))
+       "\n"))
+
+(defn tag-href (root tag-ids tag) (str root "tags.html#" (get tag-ids tag)))
+
+(defn meta-line (page root tag-ids)
+  (let ((parts (concat (if (get page "date") (list (list "time" (map "datetime" (get page "date")) (get page "date"))) (list))
+                       (list/map (fn (t) (list "a" (map "class" "tag" "href" (tag-href root tag-ids t)) (str "#" t)))
+                                 (get page "tags")))))
+    (when (> (len parts) 0) (el "p" (map "class" "meta") (list/interpose " " parts)))))
+
+(defn toc (page)
+  (let ((h2 (list/filter (fn (h) (= (get h "level") 2)) (get page "headings"))))
+    (when (>= (len h2) 2)
+      (list "nav" (map "class" "toc") (list "strong" "On this page")
+            (el "ul" nil (list/map (fn (h) (list "li" (el "a" (map "href" (str "#" (get h "id"))) (inline (get h "text"))))) h2))))))
+
+(defn render-page (site page prev next tag-ids)
+  (let ((root (get page "root"))
+        (pager (list/compact (list (when prev (list "a" (map "rel" "prev" "href" (str root (get prev "out"))) (str "← " (get prev "title"))))
+                                   (when next (list "a" (map "rel" "next" "href" (str root (get next "out"))) (str (get next "title") " →")))))))
+    (layout site root (str (get page "title") " | " (get site "title"))
+            (list (el "article" nil
+                      (list/compact (concat (list (unless (get page "has_h1") (list "h1" (get page "title")))
+                                                  (meta-line page root tag-ids)
+                                                  (toc page))
+                                            (get page "body")
+                                            (list (when (> (len pager) 0) (el "nav" (map "class" "pager") (list/interpose " " pager)))))))))))
+
+(defn page-item (page tag-ids)
+  (el "li" nil (list/compact (concat (list (list "a" (map "href" (get page "out")) (get page "title")))
+                                     (if (get page "date") (list " " (list "time" (map "datetime" (get page "date")) (get page "date"))) (list))))))
+
+(defn render-home (site home pages tag-ids)
+  (layout site "" (get site "title")
+          (concat (list (list "h1" (get site "title")))
+                  (if (= (get site "description") "") (list) (list (list "p" (map "class" "meta") (get site "description"))))
+                  (if home (get home "body") (list))
+                  (list (list "h2" "Pages")
+                        (if (= (len pages) 0)
+                          (list "p" "No pages yet.")
+                          (el "ul" (map "class" "pages") (list/map (fn (p) (page-item p tag-ids)) pages)))))))
+
+; Map each tag to its pages (in page order) and to a unique anchor id.
+(defn tag-index (pages)
+  (let ((by-tag (list/reduce (fn (m p) (list/reduce (fn (m2 t) (assoc m2 t (push (get m2 t (list)) p))) m (get p "tags")))
+                             (map) pages))
+        (tags (list/sort (keys by-tag)))
+        (ids (list/reduce (fn (acc t) (let ((s (str/slugify t)))
+                                        (assoc acc t (unique-id (str "tag-" (if (= s "") "x" s)) (map/invert acc)))))
+                          (map) tags)))
+    (map "tags" tags "pages" by-tag "ids" ids)))
+
+(defn render-tags (site ti)
+  (layout site "" (str "Tags | " (get site "title"))
+          (concat (list (list "h1" "Tags"))
+                  (if (= (len (get ti "tags")) 0)
+                    (list (list "p" "No tags yet."))
+                    (list/map (fn (t)
+                                (let ((ps (get (get ti "pages") t)))
+                                  (list "section"
+                                        (list "h2" (map "id" (get (get ti "ids") t)) (str "#" t " (" (len ps) ")"))
+                                        (el "ul" nil (list/map (fn (p) (page-item p (get ti "ids"))) ps)))))
+                              (get ti "tags"))))))
+
+(defn feed-pages (pages) (list/take (list/filter (fn (p) (get p "epoch")) pages) FEED-MAX))
+
+(defn render-feed (site pages)
+  (let ((base (get site "base_url")) (items (feed-pages pages)))
+    (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+         (svg/render
+          (list "rss" (map "version" "2.0" "xmlns:atom" "http://www.w3.org/2005/Atom")
+                (concat (list "channel"
+                              (el "title" nil (list (get site "title")))
+                              (list "link" (str base "index.html"))
+                              (el "description" nil (list (get site "description")))
+                              (list "atom:link" (map "href" (str base "feed.xml") "rel" "self" "type" "application/rss+xml"))
+                              (list "generator" (str PROG ".shimu")))
+                        (if (> (len items) 0)
+                          (list (list "lastBuildDate" (rfc822 (apply max (list/map (fn (p) (get p "epoch")) items)))))
+                          (list))
+                        (list/map (fn (p)
+                                    (concat (list "item"
+                                                  (list "title" (get p "title"))
+                                                  (list "link" (str base (get p "out")))
+                                                  (list "guid" (map "isPermaLink" "true") (str base (get p "out")))
+                                                  (list "pubDate" (rfc822 (get p "epoch")))
+                                                  (el "description" nil (list (get p "summary"))))
+                                            (list/map (fn (t) (list "category" t)) (get p "tags"))))
+                                  items))))
+         "\n")))
+
+(defn badge-text (pages)
+  (str "site: " (plural (len pages) "page") ", " (plural (list/sum (list/map (fn (p) (get p "words")) pages)) "word")))
+
+(defn badge-widths (pages)
+  (let ((value (nth (str/split-once (badge-text pages) ": ") 1)))
+    (list 40 (+ 12 (* 7 (utf8/len value))))))
+
+(defn render-badge (pages)
+  (let ((value (nth (str/split-once (badge-text pages) ": ") 1))
+        (w (badge-widths pages)) (lw (first w)) (vw (nth w 1)))
+    (str (svg/render
+          (list "svg" (map "xmlns" "http://www.w3.org/2000/svg" "width" (+ lw vw) "height" 20
+                           "role" "img" "aria-label" (badge-text pages))
+                (list "title" (badge-text pages))
+                (list "rect" (map "width" lw "height" 20 "fill" "#555"))
+                (list "rect" (map "x" lw "width" vw "height" 20 "fill" "#4c1"))
+                (list "g" (map "fill" "#fff" "font-family" "Verdana,DejaVu Sans,sans-serif" "font-size" 11 "text-anchor" "middle")
+                      (list "text" (map "x" (/ lw 2) "y" 14) "site")
+                      (list "text" (map "x" (+ lw (/ vw 2)) "y" 14) value))))
+         "\n")))
+
+; ---- XML checks ------------------------------------------------------------
+(defn xml-children (nd) (list/filter list? (list/drop nd 2)))
+(defn xml-find (nd tag) (list/find (fn (c) (= (first c) tag)) (xml-children nd)))
+(defn xml-all (nd tag) (list/filter (fn (c) (= (first c) tag)) (xml-children nd)))
+(defn xml-text (nd) (str/join (list/map (fn (c) (if (str? c) c (xml-text c))) (list/drop nd 2)) ""))
+
+(defn check-feed (text pages)
+  (let ((doc (try (xml/parse text) (catch e (error (str "feed.xml is not well-formed XML: " e)))))
+        (channel (and (= (first doc) "rss") (xml-find doc "channel"))))
+    (unless channel (error "feed.xml has no rss/channel element"))
+    (unless (= (list/map (fn (it) (xml-text (xml-find it "title"))) (xml-all channel "item"))
+               (list/map (fn (p) (get p "title")) (feed-pages pages)))
+      (error "feed.xml check failed: the item titles are not the titles of the pages"))
+    doc))
+
+(defn check-badge (text pages)
+  (let ((doc (try (xml/parse text) (catch e (error (str "badge.svg is not well-formed XML: " e))))))
+    (unless (and (= (first doc) "svg") (= (xml-text (xml-find doc "title")) (badge-text pages)))
+      (error "badge.svg check failed"))
+    doc))
+
+(defn check-html (path text)
+  (let ((doc (try (xml/parse text) (catch e (error (str path " is not well-formed: " e))))))
+    (unless (and (= (first doc) "html") (xml-find doc "head") (xml-find doc "body"))
+      (error (str path " has no html/head/body structure")))
+    doc))
+
+; ---- Site build ------------------------------------------------------------
+(defn sums-text (files)
+  (str/join (list/map (fn (f) (str (hash/sha256 (nth f 1)) "  " (first f) "\n")) files) ""))
+
+(defn finish-page (p exec?)
+  (let ((results (when (and exec? (get p "exec") (> (len (get p "fences")) 0)) (run-blocks (get p "fences")))))
+    (map/merge p (map "body" (attach-results (get p "nodes") results)
+                      "errors" (if results (list/count (fn (r) (= (first r) "error")) results) 0)
+                      "ran" (if results (len results) 0)))))
+
+; Build the site of `src` in memory. The result is {"files" "pages" "stats" "epoch"}.
+; "files" is a sorted list of (path content), and SHA256SUMS is one of them.
+(defn build-site (src opts)
+  (let ((site0 (load-config src))
+        (site1 (assoc site0 "base_url" (normalize-base (get opts "--base-url" (get site0 "base_url")))))
+        (all (let ((ps (list/map (fn (rel) (load-page src rel)) (source-files src)))) (check-collisions ps) ps))
+        (home-src (list/find (fn (p) (= (get p "out") "index.html")) all))
+        (others (list/reject (fn (p) (= (get p "out") "index.html")) all))
+        (exec? (not (get opts "--no-exec" false)))
+        (drafts? (get opts "--drafts" false))
+        (listed (list/sort-with page-cmp (if drafts? others (list/reject (fn (p) (get p "draft")) others))))
+        (pages (list/map (fn (p) (finish-page p exec?)) listed))
+        (home-skip? (and home-src (not drafts?) (get home-src "draft")))
+        (home (when (and home-src (not home-skip?)) (finish-page home-src exec?)))
+        (w (badge-widths pages))
+        (site (map/merge site1 (map "badge_text" (badge-text pages) "badge_width" (+ (first w) (nth w 1)))))
+        (ti (tag-index pages))
+        (n (len pages))
+        (page-files (list/map (fn (k)
+                                (let ((p (nth pages k)))
+                                  (list (get p "out")
+                                        (render-page site p (when (> k 0) (nth pages (- k 1)))
+                                                     (when (< (+ k 1) n) (nth pages (+ k 1))) (get ti "ids")))))
+                              (range n)))
+        (feed (render-feed site pages))
+        (badge (render-badge pages))
+        (files (list/sort-by first (concat (list (list "index.html" (render-home site home pages (get ti "ids")))
+                                                 (list "tags.html" (render-tags site ti))
+                                                 (list "feed.xml" feed)
+                                                 (list "badge.svg" badge)
+                                                 (list "style.css" CSS))
+                                           page-files)))
+        (ran (list/sum (list/map (fn (p) (get p "ran")) (list/compact (push pages home)))))
+        (errs (list/sum (list/map (fn (p) (get p "errors")) (list/compact (push pages home))))))
+    (check-feed feed pages)
+    (check-badge badge pages)
+    (when (get opts "--validate" false)
+      (list/map (fn (f) (when (str/ends-with? (first f) ".html") (check-html (first f) (nth f 1)))) files))
+    (map "files" (list/sort-by first (push files (list "SHA256SUMS" (sums-text files))))
+         "pages" pages
+         "epoch" (list/reduce max 0 (list/map (fn (p) (or (get p "epoch") 0)) pages))
+         "stats" (map "pages" n "skipped" (+ (- (len others) n) (if home-skip? 1 0)) "tags" (len (get ti "tags"))
+                      "words" (list/sum (list/map (fn (p) (get p "words")) pages)) "ran" ran "errors" errs))))
+
+(defn parse-sums (text)
+  (list/map (fn (l)
+              (let ((p (str/split-once l "  ")))
+                (unless (and p (= (str/len (first p)) 64) (safe-rel? (nth p 1)))
+                  (error (str "SHA256SUMS has a bad line: " l)))
+                p))
+            (list/reject str/blank? (str/lines text))))
+
+; Remove the files of an old build that the new build does not write, and then their empty folders.
+(defn remove-stale (out keep)
+  (let ((old (path/join out "SHA256SUMS")))
+    (when (fs/file? old)
+      (list/map (fn (s)
+                  (let ((rel (nth s 1)))
+                    (unless (list/contains? keep rel)
+                      (fs/rm (path/join out rel))
+                      (let ((d (path/dirname rel)))
+                        (while (and (!= d ".") (!= d "") (fs/dir? (path/join out d)) (= (len (fs/list (path/join out d))) 0))
+                          (fs/rm (path/join out d))
+                          (set! d (path/dirname d)))))))
+                (parse-sums (fs/read old))))))
+
+(defn write-site (out files)
+  (fs/mkdir out)
+  (remove-stale out (list/map first files))
+  (list/map (fn (f)
+              (let ((p (path/join out (first f))))
+                (fs/mkdir (path/dirname p))
+                (fs/write-atomic p (nth f 1))))
+            (list/reject (fn (f) (= (first f) "SHA256SUMS")) files))
+  ; SHA256SUMS comes last. Thus a build that stops early leaves the old SHA256SUMS.
+  (fs/write-atomic (path/join out "SHA256SUMS") (nth (list/find (fn (f) (= (first f) "SHA256SUMS")) files) 1)))
+
+; ---- Bundles and verification ----------------------------------------------
+(defn zip-bytes (files)
+  (zip/create (list/map (fn (f) (map "name" (first f) "data" (nth f 1))) files)))
+
+(defn parent-dirs (path)
+  (let ((d (path/dirname path)) (acc (list)))
+    (while (and (!= d ".") (!= d ""))
+      (set! acc (push acc d))
+      (set! d (path/dirname d)))
+    acc))
+
+; Folder entries come first, then the files. All entries have the same mtime, thus the bundle is deterministic.
+(defn tar-entries (files mtime)
+  (let ((dirs (list/sort (list/unique (list/flat-map (fn (f) (parent-dirs (first f))) files)))))
+    (concat (list/map (fn (d) (map "name" d "type" "dir" "mode" 493 "mtime" mtime)) dirs)
+            (list/map (fn (f) (map "name" (first f) "data" (nth f 1) "type" "file" "mode" 420 "mtime" mtime)) files))))
+
+(defn tgz-bytes (files mtime) (gzip/compress-bytes (tar/pack (tar-entries files mtime))))
+
+(defn zip-entries (bytes) (list/map (fn (e) (list (get e "name") (get e "bytes"))) (zip/extract bytes)))
+
+(defn tgz-entries (bytes)
+  (->> (tar/unpack (gzip/decompress-bytes bytes))
+       (list/filter (fn (e) (= (get e "type") "file")))
+       (list/map (fn (e) (list (get e "name") (get e "bytes"))))))
+
+; Problems of a list of (name bytes) entries. The entries must be the files of SHA256SUMS
+; and SHA256SUMS itself, with the same checksums.
+(defn verify-entries (label sums entries)
+  (let ((want (list/sort (push (list/map (fn (s) (nth s 1)) sums) "SHA256SUMS")))
+        (got (list/sort (list/map first entries)))
+        (by-name (map/from-entries entries)))
+    (concat (if (= want got) (list) (list (str label ": the file list is not the list of SHA256SUMS")))
+            (list/flat-map (fn (s)
+                             (let ((b (get by-name (nth s 1))))
+                               (if (and b (!= (hash/sha256-bytes b) (first s))) (list (str label ": " (nth s 1) ": checksum mismatch")) (list))))
+                           sums))))
+
+; `fs/read` removes NUL bytes. If the text is shorter than the file, the file has NUL bytes,
+; and the hash uses the byte list. The byte path is correct for all files but it is much
+; slower on the sh runtime.
+(defn file-sha256 (p)
+  (let ((text (fs/read p)))
+    (if (= (str/len text) (get (fs/stat p) "size"))
+      (hash/sha256 text)
+      (hash/sha256-bytes (fs/read-bytes p)))))
+
+(defn verify-dir (out sums)
+  (list/flat-map (fn (s)
+                   (let ((p (path/join out (nth s 1))))
+                     (cond ((not (fs/file? p)) (list (str (nth s 1) ": missing")))
+                           ((!= (file-sha256 p) (first s)) (list (str (nth s 1) ": checksum mismatch")))
+                           (else (list)))))
+                 sums))
+
+; ---- Document tests --------------------------------------------------------
+(defn check-site (src)
+  (let ((pages (list/map (fn (rel) (load-page src rel)) (source-files src)))
+        (lines (list)) (total 0) (failed 0) (with-code 0))
+    (list/map (fn (p)
+                (when (> (len (get p "fences")) 0)
+                  (set! with-code (+ with-code 1))
+                  (list/map (fn (e)
+                              (let ((r (nth e 1)) (where (str (get p "src") " fence " (+ (first e) 1))))
+                                (set! total (+ total 1))
+                                (if (= (first r) "ok")
+                                  (set! lines (push lines (str "ok    " where)))
+                                  (do (set! failed (+ failed 1))
+                                      (set! lines (push lines (str "FAIL  " where ": " (nth r 1))))))))
+                            (list/enumerate (run-blocks (get p "fences"))))))
+              pages)
+    (map "failed" failed
+         "out" (str (str/join (push lines (str "check: " (plural total "fence") " in " (plural with-code "page") ", "
+                                               failed " failed")) "\n") "\n"))))
+
+; ---- Commands --------------------------------------------------------------
+(defn parse-args (argv flags valued)
+  (let ((pos (list)) (opts (map)) (i 0) (n (len argv)))
+    (while (< i n)
+      (let ((a (nth argv i)))
+        (cond ((list/contains? flags a) (set! opts (assoc opts a true)))
+              ((list/contains? valued a)
+               (when (>= (+ i 1) n) (usage-error (str a " needs a value")))
+               (set! opts (assoc opts a (nth argv (+ i 1))))
+               (set! i (+ i 1)))
+              ((and (str/starts-with? a "-") (!= a "-")) (usage-error (str "unknown option " a)))
+              (else (set! pos (push pos a)))))
+      (set! i (+ i 1)))
+    (map "pos" pos "opts" opts)))
+
+(defn cmd-build (args)
+  (let ((a (parse-args args (list "--drafts" "--no-exec" "--validate") (list "--base-url" "--zip" "--tgz")))
+        (pos (get a "pos")) (opts (get a "opts")))
+    (unless (= (len pos) 2) (usage-error "build needs SRC and OUT"))
+    (let ((src (clean-dir (first pos))) (out (clean-dir (nth pos 1))))
+      (when (= src out) (usage-error "OUT must not be SRC"))
+      (let ((r (build-site src opts)) (files (get r "files")) (st (get r "stats")) (lines (list)))
+        (write-site out files)
+        (set! lines (push lines (str "built " out ": " (plural (get st "pages") "page") ", " (plural (get st "tags") "tag") ", "
+                                     (plural (get st "words") "word") ", " (plural (len files) "file")
+                                     (if (> (get st "skipped") 0) (str ", " (plural (get st "skipped") "draft") " skipped") "")
+                                     (if (> (get st "ran") 0) (str ", " (plural (get st "ran") "fence") " run, " (get st "errors") " with errors") ""))))
+        (when-let (z (get opts "--zip"))
+          (let ((b (zip-bytes files)))
+            (fs/write-bytes z b)
+            (set! lines (push lines (str "wrote " z " (" (len b) " bytes)")))))
+        (when-let (t (get opts "--tgz"))
+          (let ((b (tgz-bytes files (get r "epoch"))))
+            (fs/write-bytes t b)
+            (set! lines (push lines (str "wrote " t " (" (len b) " bytes)")))))
+        (result 0 (str (str/join lines "\n") "\n") "")))))
+
+(defn cmd-check (args)
+  (let ((a (parse-args args (list) (list))) (pos (get a "pos")))
+    (unless (= (len pos) 1) (usage-error "check needs SRC"))
+    (let ((r (check-site (clean-dir (first pos)))))
+      (if (= (get r "failed") 0)
+        (result 0 (get r "out") "")
+        (result 1 (get r "out") (str PROG ": " (plural (get r "failed") "fence") " failed"))))))
+
+(defn cmd-verify (args)
+  (let ((a (parse-args args (list) (list "--zip" "--tgz"))) (pos (get a "pos")) (opts (get a "opts")))
+    (unless (= (len pos) 1) (usage-error "verify needs OUT"))
+    (let ((out (clean-dir (first pos))) (sums-path (path/join out "SHA256SUMS")))
+      (unless (fs/file? sums-path) (error (str sums-path ": no such file")))
+      (let ((sums (parse-sums (fs/read sums-path)))
+            (problems (concat (verify-dir out sums)
+                              (if-let (z (get opts "--zip")) (verify-entries z sums (zip-entries (fs/read-bytes z))) (list))
+                              (if-let (t (get opts "--tgz")) (verify-entries t sums (tgz-entries (fs/read-bytes t))) (list)))))
+        (if (= (len problems) 0)
+          (result 0 (str "verified " out ": " (plural (len sums) "file") " match SHA256SUMS"
+                         (if (get opts "--zip") ", zip bundle OK" "") (if (get opts "--tgz") ", tgz bundle OK" "") "\n") "")
+          (result 1 (str (str/join problems "\n") "\n") (str PROG ": " (plural (len problems) "problem") " in " out)))))))
+
+(defn run (argv)
+  (try
+    (let ((cmd (first argv)) (args (rest argv)))
+      (cond ((or (= cmd "--help") (= cmd "-h") (= cmd "help")) (result 0 (str USAGE "\n") ""))
+            ((= cmd "--self-test") (self-test))
+            ((= cmd "build") (cmd-build args))
+            ((= cmd "check") (cmd-check args))
+            ((= cmd "verify") (cmd-verify args))
+            ((nil? cmd) (usage-error "no command"))
+            (else (usage-error (str "unknown command " cmd)))))
+    (catch e
+      (if (str/starts-with? e "usage: ")
+        (result 2 "" (str PROG ": " (str/strip-prefix e "usage: ") " (see --help)"))
+        (result 1 "" (str PROG ": " e))))))
+
+; ---- Self-test -------------------------------------------------------------
+(def CHECKS 0)
+(def FAILURES (list))
+(defn check (name got want)
+  (set! CHECKS (+ CHECKS 1))
+  (unless (= got want)
+    (set! FAILURES (push FAILURES (str "  FAIL " name "\n    got:  " (repr got) "\n    want: " (repr want))))))
+
+(def SAMPLE (list
+  (list "site.toml" "title = \"Shimu Notes\"\ndescription = \"Notes & tests of <shimu>.\"\nbase_url = \"https://notes.example.org/blog\"\n")
+  (list "index.md" "Welcome to the **notes**. Start with [the guide](guide/Getting Started.md).\n")
+  (list "posts/hello-world.md" (str/join (list
+    "+++" "title = \"Hello, World\"" "date = 2026-01-02" "tags = [\"intro\", \"shimu\"]" "exec = true" "+++"
+    "# Hello, World" ""
+    "A post with `a < b`, *em* and a [link](https://shimu.example/?a=1&b=2)." ""
+    "## Running code" "" "```shimu" "(def answer (* 6 7))" "answer" "```" ""
+    "## Errors" "" "```shimu" "(error \"boom\")" "```" ""
+    "> A quote with **strong** text." "") "\n"))
+  (list "posts/second.md" (str/join (list
+    "+++" "title = \"Second\"" "date = \"2026-02-10T08:30:00Z\"" "tags = [\"intro\"]" "+++"
+    "A short post. ![logo](logo.png)" "") "\n"))
+  (list "guide/Getting Started.md" (str/join (list
+    "+++" "tags = [\"shimu\", \"guide\"]" "+++"
+    "# Getting started" "" "1. Download" "2. Run `./shimu`" ""
+    "| Command | Effect |" "| :-- | --: |" "| `build` | writes |" ""
+    "Back to [hello](../posts/hello-world.md#running-code)." "") "\n"))
+  (list "notes.md" "+++\ntitle = \"Notes\"\ndraft = true\ndate = 2026-03-01\n+++\nNot ready.\n")))
+
+(def TINY (list
+  (list "site.toml" "title = \"Tiny\"\nbase_url = \"https://t.example/\"\n")
+  (list "docs/a.md" "+++\ndate = 2026-03-04\ntags = [\"t\"]\nexec = true\n+++\n# A\n\n```shimu\n(* 6 7)\n```\n")
+  (list "draft.md" "+++\ndraft = true\nexec = true\n+++\n```shimu\n(+ 1 1)\n```\n")))
+
+(defn write-tree (dir entries)
+  (list/map (fn (e)
+              (let ((p (path/join dir (first e))))
+                (fs/mkdir (path/dirname p))
+                (fs/write p (nth e 1))))
+            entries))
+
+(defn self-test-units ()
+  ; Inline Markdown
+  (check "inline code and em" (inline "a `x*y*` and *b* c") (list "a " (list "code" "x*y*") " and " (list "em" "b") " c"))
+  (check "inline strong and link" (inline "**s** [t *u*](doc/My Page.md#x)")
+         (list (list "strong" "s") " " (list "a" (map "href" "doc/my-page.html#x") "t " (list "em" "u"))))
+  (check "inline image" (inline "![alt](i.png)!") (list (list "img" (map "src" "i.png" "alt" "alt")) "!"))
+  (check "inline unbalanced" (inline "2 * 3 * 4 and [x] (y) `z") (list "2 * 3 * 4 and [x] (y) `z"))
+  (check "href rewrite" (list/map rewrite-href (list "../a/B c.md" "https://x/y.md" "#top" "img.png" "./x.md#h"))
+         (list "../a/b-c.html" "https://x/y.md" "#top" "img.png" "./x.html#h"))
+  ; Blocks
+  (let ((doc (parse-markdown (str/join (list "# T" "para" "two" "- a" "- b" "  more" "3. x" "4. y" "---"
+                                             "> q" "> # inner" "```sh" "ls" "```" "## T" "```shimu" "(+ 1 2)" "```") "\n") 1)))
+    (check "blocks" (list/map (fn (nd) (if (map? nd) (get nd "node") nd)) (get doc "nodes"))
+           (list (list "h1" (map "id" "t") "T") (list "p" "para\ntwo")
+                 (list "ul" (list "li" "a") (list "li" "b\nmore"))
+                 (list "ol" (map "start" 3) (list "li" "x") (list "li" "y")) (list "hr")
+                 (list "blockquote" (list "p" "q") (list "h1" "inner"))
+                 (list "pre" (list "code" (map "class" "language-sh") "ls\n"))
+                 (list "h2" (map "id" "t-2") "T")
+                 (list "pre" (list "code" (map "class" "language-shimu") "(+ 1 2)\n"))))
+    (check "fences" (get doc "fences") (list "(+ 1 2)\n"))
+    (check "headings" (list/map (fn (h) (get h "id")) (get doc "headings")) (list "t" "t-2")))
+  (check "table" (get (parse-markdown "| a | b |\n|:-:|--|\n| 1 |" 1) "nodes")
+         (list (list "table" (list "thead" (list "tr" (list "th" (map "style" "text-align:center") "a") (list "th" "b")))
+                     (list "tbody" (list "tr" (list "td" (map "style" "text-align:center") "1") (list "td" ""))))))
+  (check "unclosed fence" (try (parse-markdown "x\n```shimu\n(+ 1 2)" 5) (catch e e)) "line 6: the code fence is not closed")
+  ; Frontmatter and pages
+  (check "frontmatter" (split-frontmatter "+++\na = 1\n+++\nbody\n") (map "toml" "a = 1" "body" "body\n" "offset" 4))
+  (check "no frontmatter" (get (split-frontmatter "# x") "toml") nil)
+  (let ((p (make-page "a/My Post.md" "+++\ndate = 2026-01-02T10:00:00+02:00\ntags = [\" x \", \"x\"]\n+++\n## Sub\nFirst *para* here.\n")))
+    (check "page fields" (list (get p "out") (get p "root") (get p "title") (get p "date") (get p "tags") (get p "summary") (get p "words"))
+           (list "a/my-post.html" "../" "My Post" "2026-01-02" (list "x") "First para here." 4)))
+  (check "page errors" (list/map (fn (t) (try (make-page "p.md" t) (catch e e)))
+                                 (list "+++\ntitle = 1\n+++\n" "+++\ndate = \"soon\"\n+++\n" "+++\ntags = \"a\"\n+++\n" "+++\nx = 1\n"))
+         (list "frontmatter key 'title' must be a string" "frontmatter key 'date' is not a valid date: soon"
+               "frontmatter key 'tags' must be a list of strings" "the +++ frontmatter is not closed"))
+  (check "rfc822" (list (rfc822 0) (rfc822 1770712200)) (list "Thu, 01 Jan 1970 00:00:00 +0000" "Tue, 10 Feb 2026 08:30:00 +0000"))
+  ; Executable fences share one scope for each page and do not leak
+  (check "run blocks" (run-blocks (list "(def q 5)\nq" "(+ q 1)" "(error \"no\")" "(+ 1" ""))
+         (list (list "ok" 5) (list "ok" 6) (list "error" "no") (list "error" "parse: parse error (line 1): unclosed '('") (list "ok" nil)))
+  (check "run blocks scope" (try q (catch e "unbound")) "unbound")
+  (check "args" (parse-args (list "a" "--x" "--v" "1" "b") (list "--x") (list "--v"))
+         (map "pos" (list "a" "b") "opts" (map "--x" true "--v" "1"))))
+
+; The release checks use a tiny site. The sh runtime has no garbage collector, and each step
+; gets slower when the heap grows. The bundle codecs make the most values, thus they run last.
+(defn self-test-release (dir)
+  (let ((src (path/join dir "tiny")) (out (path/join dir "tiny-out")) (out2 (path/join dir "tiny-out2"))
+        (zip (path/join dir "site.zip")) (tgz (path/join dir "site.tgz")))
+    (write-tree src TINY)
+    (check "tiny build" (run (list "build" src out))
+           (result 0 (str "built " out ": 1 page, 1 tag, 4 words, 7 files, 1 draft skipped, 1 fence run, 0 with errors\n") ""))
+    (check "sums list" (list/map (fn (x) (nth x 1)) (parse-sums (fs/read (path/join out "SHA256SUMS"))))
+           (list "badge.svg" "docs/a.html" "feed.xml" "index.html" "style.css" "tags.html"))
+    (check "exec value" (str/contains? (fs/read (path/join out "docs/a.html")) (svg/render (result-node (list "ok" 42)))) true)
+    (check "tar entries" (list/map (fn (e) (list (get e "name") (get e "type") (get e "mtime")))
+                                   (tar-entries (list (list "d/e/f.txt" "x") (list "g.txt" "y")) 99))
+           (list (list "d" "dir" 99) (list "d/e" "dir" 99) (list "d/e/f.txt" "file" 99) (list "g.txt" "file" 99)))
+    ; Document tests
+    (check "check passes" (run (list "check" src))
+           (result 0 "ok    docs/a.md fence 1\nok    draft.md fence 1\ncheck: 2 fences in 2 pages, 0 failed\n" ""))
+    (fs/write (path/join src "fail.md") "```shimu\n(def v 1)\n```\n\n```shimu\n(error (str \"boom \" v))\n```\n")
+    (check "check fails" (run (list "check" src))
+           (result 1 "ok    docs/a.md fence 1\nok    draft.md fence 1\nok    fail.md fence 1\nFAIL  fail.md fence 2: boom 1\ncheck: 4 fences in 3 pages, 1 failed\n"
+                   (str PROG ": 1 fence failed")))
+    (fs/rm (path/join src "fail.md"))
+    ; A second build gives the same files. A new build removes the stale files and folders.
+    (run (list "build" src out2))
+    (check "deterministic" (fs/read (path/join out2 "SHA256SUMS")) (fs/read (path/join out "SHA256SUMS")))
+    (fs/rm (path/join src "docs"))
+    (check "rebuild" (run (list "build" src out2 "--drafts" "--no-exec"))
+           (result 0 (str "built " out2 ": 1 page, 0 tags, 3 words, 7 files\n") ""))
+    (check "stale removed" (fs/list out2)
+           (list "SHA256SUMS" "badge.svg" "draft.html" "feed.xml" "index.html" "style.css" "tags.html"))
+    (check "no exec" (str/contains? (fs/read (path/join out2 "draft.html")) "class=\"result") false)
+    (check "verify" (run (list "verify" out2)) (result 0 (str "verified " out2 ": 6 files match SHA256SUMS\n") ""))
+    (fs/write (path/join out2 "style.css") "body{}\n")
+    (fs/write-bytes (path/join out2 "tags.html") (concat (str/to-bytes (fs/read (path/join out2 "tags.html"))) (list 0)))
+    (check "verify tamper" (run (list "verify" out2))
+           (result 1 "style.css: checksum mismatch\ntags.html: checksum mismatch\n" (str PROG ": 2 problems in " out2)))
+    ; Errors
+    (fs/write (path/join src "tags.md") "x\n")
+    (check "reserved name" (get (run (list "build" src out2)) "err") (str PROG ": tags.md: the output name tags.html is reserved"))
+    (fs/write (path/join src "tags.md") "+++\ntitle = \"x\"\n")
+    (check "bad page" (get (run (list "build" src out2)) "err")
+           (str PROG ": " (path/join src "tags.md") ": the +++ frontmatter is not closed"))
+    (fs/rm (path/join src "tags.md"))
+    (check "bad base url" (get (run (list "build" src out2 "--base-url" "ftp://x")) "err")
+           (str PROG ": the base URL must start with http:// or https:// (got 'ftp://x')"))
+    (check "missing src" (get (run (list "build" (path/join dir "none") out2)) "err")
+           (str PROG ": " (path/join dir "none") ": the source directory does not exist"))
+    ; Bundles. The bundles hold the 7 files of the draft site, and verify extracts them again.
+    (check "bundle build" (run (list "build" src out "--drafts" "--zip" zip "--tgz" tgz))
+           (result 0 (str "built " out ": 1 page, 0 tags, 3 words, 7 files, 1 fence run, 0 with errors\n"
+                          "wrote " zip " (" (get (fs/stat zip) "size") " bytes)\n"
+                          "wrote " tgz " (" (get (fs/stat tgz) "size") " bytes)\n") ""))
+    (check "verify bundles" (run (list "verify" out "--zip" zip "--tgz" tgz))
+           (result 0 (str "verified " out ": 6 files match SHA256SUMS, zip bundle OK, tgz bundle OK\n") ""))))
+
+(defn self-test-site (dir)
+  (let ((src (path/join dir "src")) (out (path/join dir "out")))
+    (write-tree src SAMPLE)
+    (check "build" (run (list "build" src out))
+           (result 0 (str "built " out ": 3 pages, 3 tags, 43 words, 9 files, 1 draft skipped, 2 fences run, 1 with errors\n") ""))
+    (let ((hello (fs/read (path/join out "posts/hello-world.html")))
+          (guide (fs/read (path/join out "guide/getting-started.html")))
+          (home (fs/read (path/join out "index.html")))
+          (feed (xml/parse (fs/read (path/join out "feed.xml"))))
+          (channel (xml-find feed "channel"))
+          (items (xml-all channel "item"))
+          (badge (xml/parse (fs/read (path/join out "badge.svg")))))
+      (check "out dir" (list/sort (concat (fs/list out) (fs/list (path/join out "posts"))))
+             (list "SHA256SUMS" "badge.svg" "feed.xml" "guide" "hello-world.html" "index.html" "posts" "second.html" "style.css" "tags.html"))
+      ; Pages
+      (check "page is well-formed" (first (nth (check-html "hello" hello) 3)) "body")
+      (check "exec error" (str/contains? hello "<div class=\"result error\"><code>error: boom</code></div>") true)
+      (check "escaping" (str/contains? hello "<code>a &lt; b</code>") true)
+      (check "link escaping" (str/contains? hello "href=\"https://shimu.example/?a=1&amp;b=2\"") true)
+      (check "toc" (str/contains? hello "<a href=\"#running-code\">Running code</a>") true)
+      (check "pager" (list (str/contains? hello "<a href=\"../posts/second.html\" rel=\"prev\">← Second</a>")
+                           (str/contains? hello "<a href=\"../guide/getting-started.html\" rel=\"next\">Getting started →</a>"))
+             (list true true))
+      (check "tag links" (str/contains? hello "href=\"../tags.html#tag-shimu\"") true)
+      (check "md link rewrite" (str/contains? guide "href=\"../posts/hello-world.html#running-code\"") true)
+      (check "table align" (str/contains? guide "<td style=\"text-align:right\">writes</td>") true)
+      (check "home intro" (str/contains? home "<a href=\"guide/getting-started.html\">the guide</a>") true)
+      (let ((listing (nth (str/split-once home "<h2>Pages</h2>") 1))
+            (where (list/map (fn (x) (str/index-of listing x)) (list "posts/second.html" "posts/hello-world.html" "guide/getting-started.html"))))
+        (check "home order" where (list/sort where)))
+      (check "draft hidden" (list (str/contains? home "notes.html") (fs/exists? (path/join out "notes.html"))) (list false false))
+      (check "tags page" (str/contains? (fs/read (path/join out "tags.html")) "<h2 id=\"tag-intro\">#intro (2)</h2>") true)
+      ; Feed and badge
+      (check "feed items" (list/map (fn (it) (list (xml-text (xml-find it "title")) (xml-text (xml-find it "link"))
+                                                   (xml-text (xml-find it "pubDate")) (list/map xml-text (xml-all it "category"))))
+                                    items)
+             (list (list "Second" "https://notes.example.org/blog/posts/second.html" "Tue, 10 Feb 2026 08:30:00 +0000" (list "intro"))
+                   (list "Hello, World" "https://notes.example.org/blog/posts/hello-world.html" "Fri, 02 Jan 2026 00:00:00 +0000" (list "intro" "shimu"))))
+      (check "feed channel" (list (xml-text (xml-find channel "title")) (xml-text (xml-find channel "description"))
+                                  (xml-text (xml-find channel "lastBuildDate")))
+             (list "Shimu Notes" "Notes & tests of <shimu>." "Tue, 10 Feb 2026 08:30:00 +0000"))
+      (check "feed summary" (xml-text (xml-find (nth items 1) "description")) "A post with a < b, em and a link.")
+      (check "badge" (list (xml-text (xml-find badge "title")) (get (nth badge 1) "width")) (list "site: 3 pages, 43 words" "171")))
+    ; Usage errors
+    (check "usage" (list/map (fn (argv) (let ((r (run argv))) (list (get r "code") (get r "err"))))
+                             (list (list) (list "build" "x") (list "build" "a" "b" "--zip") (list "verify" "o" "--drafts") (list "frob")))
+           (list (list 2 (str PROG ": no command (see --help)"))
+                 (list 2 (str PROG ": build needs SRC and OUT (see --help)"))
+                 (list 2 (str PROG ": --zip needs a value (see --help)"))
+                 (list 2 (str PROG ": unknown option --drafts (see --help)"))
+                 (list 2 (str PROG ": unknown command frob (see --help)"))))
+    (check "help" (get (run (list "--help")) "code") 0)))
+
+(defn self-test ()
+  (let ((dir (fs/mktemp "msg-selftest-" true))
+        (cleanup (fn (sig) (fs/rm dir) (sys/exit 130))))
+    (sys/trap "INT" cleanup)
+    (sys/trap "TERM" cleanup)
+    (let ((err (try (do (self-test-units) (self-test-site dir) (self-test-release dir) nil) (catch e e))))
+      (fs/rm dir)
+      (sys/trap "INT" "default")
+      (sys/trap "TERM" "default")
+      (when err (set! FAILURES (push FAILURES (str "  ERROR " err))))
+      (if (= (len FAILURES) 0)
+        (result 0 (str "PASS: " PROG " (" CHECKS " checks)\n") "")
+        (result 1 (str (str/join FAILURES "\n") "\nFAIL: " PROG " (" (len FAILURES) " of " CHECKS " checks failed)\n") "")))))
+
+; ---- Main ------------------------------------------------------------------
+(defn main (argv)
+  (let ((r (run argv)))
+    (print (get r "out"))
+    (unless (= (get r "err") "") (eprintln (get r "err")))
+    (get r "code")))
+
+(sys/exit (main (sys/args)))

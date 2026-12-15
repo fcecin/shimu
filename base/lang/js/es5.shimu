@@ -1,0 +1,26 @@
+#!/usr/bin/env shimu
+; base/lang/js/es5.shimu — Preserved ECMAScript 5.1 (2009) launcher
+(def JS_LIB_ONLY true)
+(def _NODE_PATH
+  (let ((sp (sys/script-path))
+        (sdir (if (and (str? sp) (> (str/len sp) 0))
+                (path/dirname (try (fs/realpath sp) (catch _ sp)))
+                (let ((d (sys/script-dir))) (if (str? d) d ""))))
+        (dh (try SHIMU_HOME (catch _ (env/get "SHIMU_HOME" ""))))
+        (wb (sys/which "shimu"))
+        (wb-dir (if (nil? wb) "" (path/dirname (try (fs/realpath wb) (catch _ wb)))))
+        (h  (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (cond
+      ((and (> (str/len sdir) 0) (fs/file? (path/join sdir "node.shimu")))
+       (path/join sdir "node.shimu"))
+      ((and (> (str/len dh) 0) (fs/file? (path/join dh "base" "lang" "js" "node.shimu")))
+       (path/join dh "base" "lang" "js" "node.shimu"))
+      ((and (> (str/len wb-dir) 0) (fs/file? (path/join wb-dir "base" "lang" "js" "node.shimu")))
+       (path/join wb-dir "base" "lang" "js" "node.shimu"))
+      ((fs/file? "base/lang/js/node.shimu") "base/lang/js/node.shimu")
+      ((fs/file? "node.shimu") "node.shimu")
+      ((and (> (str/len h) 0) (fs/file? (path/join h "shimu" "base" "lang" "js" "node.shimu")))
+       (path/join h "shimu" "base" "lang" "js" "node.shimu"))
+      (else (error "es5: base/lang/js/node.shimu not found")))))
+(load _NODE_PATH)
+(node-main (concat (list "--compat" "es5") (sys/args)))

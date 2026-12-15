@@ -1,0 +1,42 @@
+{
+  "handles": [
+    {
+      "use": "ext",
+      "verb": "inspect",
+      "priority": 45,
+      "exts": [
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".bmp",
+        ".webp"
+      ],
+      "badge": "Image",
+      "label": "ext/tools/imagemagick (identify)",
+      "probe": {
+        "any": [
+          {
+            "which": [
+              "magick"
+            ]
+          },
+          {
+            "all": [
+              {
+                "which": [
+                  "convert"
+                ]
+              },
+              {
+                "which": [
+                  "identify"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

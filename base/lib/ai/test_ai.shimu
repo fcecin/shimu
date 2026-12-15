@@ -1,0 +1,195 @@
+#!/usr/bin/env shimu
+; base/lib/ai/test_ai.shimu — Offline Zero-Token Self-Test for AI Device Multiplexer
+
+(def AI_LIB_ONLY true)
+(def _TEST_AI_PATH
+  (let ((sd (let ((sp (sys/script-path)))
+              (if (and (str? sp) (> (str/len sp) 0))
+                (path/dirname (try (fs/realpath sp) (catch _ sp)))
+                (let ((d (sys/script-dir))) (if (str? d) d "")))))
+        (dh (try SHIMU_HOME (catch _ (env/get "SHIMU_HOME" ""))))
+        (wb (sys/which "shimu"))
+        (h  (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (cond
+      ((and (> (str/len sd) 0) (fs/file? (path/join sd "ai.shimu")))
+       (path/join sd "ai.shimu"))
+      ((and (> (str/len dh) 0) (fs/file? (path/join dh "base" "lib" "ai" "ai.shimu")))
+       (path/join dh "base" "lib" "ai" "ai.shimu"))
+      ((fs/file? "base/lib/ai/ai.shimu") "base/lib/ai/ai.shimu")
+      ((fs/file? "ai.shimu") "ai.shimu")
+      ((and (not (nil? wb)) (fs/file? (path/join (path/dirname (try (fs/realpath wb) (catch _ wb))) "base" "lib" "ai" "ai.shimu")))
+       (path/join (path/dirname (try (fs/realpath wb) (catch _ wb))) "base" "lib" "ai" "ai.shimu"))
+      ((and (> (str/len h) 0) (fs/file? (path/join h "shimu" "base" "lib" "ai" "ai.shimu")))
+       (path/join h "shimu" "base" "lib" "ai" "ai.shimu"))
+      (else "base/lib/ai/ai.shimu"))))
+(load _TEST_AI_PATH)
+
+(def PASS 0)
+(def FAIL 0)
+(defn check (label got want)
+  (if (= got want)
+    (set! PASS (+ PASS 1))
+    (do (set! FAIL (+ FAIL 1)) (eprintln (str "FAIL [" label "]: got=[" got "] want=[" want "]")))))
+
+; Baseline opts that isolate tests from user shell env vars (SHIMU_AI_MAX_EFFORT / MAX_CALLS / CACHE)
+(defn iso-opts (extra)
+  (let ((base (map "max_effort" "" "max_calls" "" "cache_dir" ""))
+        (ks (keys extra)) (i 0))
+    (while (< i (len ks))
+      (set! base (assoc base (nth ks i) (get extra (nth ks i))))
+      (set! i (+ i 1)))
+    base))
+
+(def TMP_CACHE (fs/mktemp "shimu_ai_cache_" true))
+
+(try
+  (do
+    ; 1. Probe discovers all 3 local subscription AI extensions (claude, codex, agy)
+    (let ((ps (ai/probe)) (names (list)) (i 0))
+      (while (< i (len ps))
+        (set! names (push names (get (nth ps i) "device")))
+        (set! i (+ i 1)))
+      (check "ai/probe discovers claude" (list/contains? names "claude") true)
+      (check "ai/probe discovers codex"  (list/contains? names "codex") true)
+      (check "ai/probe discovers agy"    (list/contains? names "agy") true))
+
+    ; 2. Dry-run argv generation for all 3 devices (zero tokens, works even when CLIs aren't installed!)
+    (let ((rc (ai/ask "hello world" (iso-opts (map "device" "claude" "system" "Be brief" "effort" "medium" "model" "demo-m" "dry_run" true)))))
+      (let ((av (get rc "argv")))
+        (check "claude dry_run ok" (get rc "ok") true)
+        (check "claude argv contains -p" (list/contains? av "-p") true)
+        (check "claude argv contains --no-session-persistence" (list/contains? av "--no-session-persistence") true)
+        (check "claude argv contains --disable-slash-commands" (list/contains? av "--disable-slash-commands") true)
+        (check "claude argv contains --system-prompt" (list/contains? av "--system-prompt") true)
+        (check "claude argv passes stdin prompt" (get rc "stdin") "hello world")))
+
+    (let ((rx (ai/ask "hello world" (iso-opts (map "device" "codex" "system" "Sys" "effort" "high" "dry_run" true)))))
+      (let ((av (get rx "argv")))
+        (check "codex dry_run ok" (get rx "ok") true)
+        (check "codex argv uses exec" (list/contains? av "exec") true)
+        (check "codex argv uses --ephemeral" (list/contains? av "--ephemeral") true)
+        (check "codex argv sets reasoning effort" (list/contains? av "model_reasoning_effort=\"high\"") true)
+        (check "codex combines system+prompt on stdin" (get rx "stdin") "Sys\n\nhello world")))
+
+    ; Regression: codex maps max -> xhigh, absolutizes relative workdir, and keeps --skip-git-repo-check when workdir empty
+    (let ((rx2 (ai/ask "hello" (iso-opts (map "device" "codex" "effort" "max" "workdir" "." "dry_run" true))))
+          (rx3 (ai/ask "hello" (iso-opts (map "device" "codex" "isolated" false "dry_run" true)))))
+      (check "codex maps max -> xhigh" (list/contains? (get rx2 "argv") "model_reasoning_effort=\"xhigh\"") true)
+      (check "codex resolves relative workdir to absolute" (str/starts-with? (get rx2 "cwd" "") "/") true)
+      (check "codex adds --skip-git-repo-check when isolated=false and no workdir"
+             (list/contains? (get rx3 "argv") "--skip-git-repo-check") true))
+
+    (let ((ra (ai/ask "hello world" (iso-opts (map "device" "agy" "model" "my-model-high" "effort" "max" "dry_run" true)))))
+      (let ((av (get ra "argv")))
+        (check "agy dry_run ok" (get ra "ok") true)
+        (check "agy argv uses --sandbox" (list/contains? av "--sandbox") true)
+        (check "agy aligns max effort -> xhigh suffix on model" (list/contains? av "my-model-xhigh") true)
+        (check "agy aligns max effort -> xhigh flag" (list/contains? av "xhigh") true)
+        (check "agy sets empty stdin" (get ra "stdin") "")
+        (check "agy passes --print=hello world" (list/contains? av "--print=hello world") true)))
+
+    ; 3. Effort capping & validation
+    (let ((rcap (ai/ask "hi" (iso-opts (map "device" "claude" "effort" "max" "max_effort" "medium" "dry_run" true))))
+          (rcap0 (ai/ask "hi" (iso-opts (map "device" "claude" "max_effort" "low" "dry_run" true))))
+          (bad-e (try (ai/ask "hi" (iso-opts (map "device" "claude" "effort" "bogus" "dry_run" true))) (catch e (to-str e))))
+          (emp-e (try (ai/ask "   " (iso-opts (map "device" "claude" "dry_run" true))) (catch e (to-str e))))
+          (big-cjk (str/repeat "あ" 35000)) ; 35k chars = 105,000 UTF-8 bytes > 100k limit
+          (big-r (ai/ask big-cjk (iso-opts (map "device" "agy" "dry_run" true))))
+          (big-nd (try (json/parse (str/trim (get big-r "stdin" ""))) (catch _ (map))))
+          (agy-psj (get (get _AI_EXT_APIS "ai/agy" (map)) "parse-stream-json"))
+          (sp-ok (agy-psj "{\"event\":\"init\"}\n{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"HI\\n\"}}\n"))
+          (sp-err (agy-psj "{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"boom\"}}\n")))
+      (check "max_effort caps max down to medium" (list/contains? (get rcap "argv") "medium") true)
+      (check "max_effort removes uncapped max" (list/contains? (get rcap "argv") "max") false)
+      (check "max_effort enforces cap even when effort omitted" (list/contains? (get rcap0 "argv") "low") true)
+      (check "invalid effort rejected even without max_effort" (str/contains? bad-e "invalid effort") true)
+      (check "empty prompt rejected" (str/contains? emp-e "empty") true)
+      (check "agy >100k UTF-8 prompt switches to stream-json transport" (get big-r "transport") "stream-json")
+      (check "agy stream-json passes --input-format stream-json" (list/contains? (get big-r "argv") "stream-json") true)
+      (check "agy stream-json puts prompt in stdin NDJSON message" (= (get (get big-nd "message" (map)) "content" "") big-cjk) true)
+      (check "agy-parse-stream-json extracts SUCCESS response" (get sp-ok "text") "HI\n")
+      (check "agy-parse-stream-json reports ERROR status" (and (= (get sp-err "ok") false) (= (get sp-err "error") "boom")) true))
+
+    ; 4. Routing policies ("auto", "other", explicit, fallback) using deterministic mock devices
+    (def MOCK_CALLS 0)
+    (ai/register-device! "mock-a" (map
+      "info" (fn () (map "ready" true "modes" (list "print") "version" "1.0" "detail" "mock A"))
+      "ask"  (fn (p o)
+               (set! MOCK_CALLS (+ MOCK_CALLS 1))
+               (map "ok" true "device" "mock-a" "mode" "print"
+                    "text" (str "A:" p " [" (get o "effort" "") "|" (get o "workdir" "") "|" (if (get o "isolated" true) "iso" "open") "]")))))
+    (ai/register-device! "mock-b" (map
+      "info" (fn () (map "ready" true "modes" (list "print" "api") "version" "1.0" "detail" "mock B"))
+      "ask"  (fn (p o)
+               (map "ok" true "device" "mock-b" "mode" "print" "text" (str "B:" p)))))
+    (ai/register-device! "mock-down" (map
+      "info" (fn () (map "ready" false "modes" (list "print") "detail" "offline"))
+      "ask"  (fn (p o) (error "should not run"))))
+
+    (check "route auto prefers host_override when ready"
+           (get (ai/route (map "device" "auto" "host_override" "mock-a")) "device") "mock-a")
+    (check "route other avoids host_override"
+           (not (= (get (ai/route (map "device" "other" "host_override" "mock-a")) "device") "mock-a")) true)
+    (check "route mode=api picks device advertising api capability"
+           (get (ai/route (map "device" "auto" "mode" "api")) "device") "mock-b")
+    (check "route fallback recovers when explicit device is offline"
+           (get (ai/route (map "device" "mock-down" "fallback" true)) "ready") true)
+    (check "route fallback recovers when explicit device lacks mode"
+           (get (ai/route (map "device" "mock-a" "mode" "api" "fallback" true)) "device") "mock-b")
+    ; Dry-run must NOT invoke custom device ask-fn by default
+    (let ((before MOCK_CALLS)
+          (dr (ai/ask "secret" (iso-opts (map "device" "mock-a" "dry_run" true)))))
+      (check "custom device dry_run skips real ask-fn" MOCK_CALLS before)
+      (check "custom device dry_run returns ok" (get dr "dry_run") true))
+
+    ; 5. SHA-256 deterministic response cache (incl. workdir/isolated keys + corrupt cache recovery) + max_calls budget
+    (ai/reset-call-count!)
+    (let ((r1 (ai/ask "ping" (iso-opts (map "device" "mock-a" "effort" "low" "cache_dir" TMP_CACHE "max_calls" 2))))
+          (r2 (ai/ask "ping" (iso-opts (map "device" "mock-a" "effort" "low" "cache_dir" TMP_CACHE "max_calls" 2))))
+          (r3 (ai/ask "ping" (iso-opts (map "device" "mock-a" "effort" "low" "isolated" false "cache_dir" TMP_CACHE "max_calls" 2)))))
+      (check "first mock-a call returns expected text" (get r1 "text") "A:ping [low||iso]")
+      (check "second identical call hits cache without spending budget" (get r2 "cached" false) true)
+      (check "different isolated flag misses cache (no collision)" (get r3 "cached" false) false)
+      (check "underlying mock called twice for distinct keys" MOCK_CALLS 2)
+      (let ((budget-err (try (ai/ask "different" (iso-opts (map "device" "mock-a" "cache_dir" TMP_CACHE "max_calls" 2)))
+                             (catch e (to-str e))))
+            (zero-err   (try (ai/ask "z" (iso-opts (map "device" "mock-a" "max_calls" 0)))
+                             (catch e (to-str e)))))
+        (check "max_calls budget blocks 3rd uncached call" (str/contains? budget-err "max_calls") true)
+        (check "max_calls=0 blocks all uncached calls"     (str/contains? zero-err "max_calls") true)))
+
+    ; 6. Multi-device fanout
+    (ai/reset-call-count!)
+    (let ((fo (ai/fanout "hi" (list "mock-a" "mock-b") (iso-opts (map)))))
+      (check "fanout returned mock-a response" (get (get fo "mock-a") "text") "A:hi [||iso]")
+      (check "fanout returned mock-b response" (get (get fo "mock-b") "text") "B:hi"))
+
+    ; 7. Regression: explicit nil options in claude/agy/codex/ai/ask + /proc self-discovery from /tmp
+    (let ((c-plan (ai/ask "hi" (map "device" "claude" "workdir" nil "effort" nil "max_effort" nil "dry_run" true)))
+          (a-plan (ai/ask "hi" (map "device" "agy"    "workdir" nil "effort" nil "dry_run" true)))
+          (x-plan (ai/ask "hi" (map "device" "codex"  "model" nil "effort" nil "system" nil "workdir" nil "out_file" nil "isolated" false "dry_run" true)))
+          (m-res  (ai/ask "hi" (iso-opts (map "device" "mock-a" "cache_dir" nil "effort" nil "max_effort" nil)))))
+      (check "claude build-cmd normalizes explicit nil workdir to empty string" (get c-plan "cwd") "")
+      (check "agy build-cmd normalizes explicit nil workdir to empty string"    (get a-plan "cwd") "")
+      (check "codex build-cmd handles explicit nil opts and sets skip-git"
+             (and (= (get x-plan "cwd") "") (list/contains? (get x-plan "argv") "--skip-git-repo-check")) true)
+      (check "ai/ask handles explicit nil cache_dir/effort/max_effort" (get m-res "ok") true))
+    (when (and (> (str/len _AI_ROOT) 0) (fs/file? (path/join _AI_ROOT "shimu")))
+      (let ((nb (env/get "SHIMU_NATIVE_BIN" (path/join (env/get "HOME" "") ".local" "bin" "shimu-native")))
+            (e-min (map "PATH" "/usr/bin:/bin" "HOME" "/nonexistent")))
+        (when (fs/file? nb) (set! e-min (assoc e-min "SHIMU_NATIVE_BIN" nb)))
+        (let ((rp (proc/run (list (path/join _AI_ROOT "shimu") (path/join _AI_ROOT "base/lib/ai/ai.shimu") "probe")
+                            (map "cwd" "/tmp" "env" e-min))))
+          (check "ai.shimu probe discovers repo via /proc from /tmp with empty env"
+                 (and (= (get rp "code") 0) (str/contains? (get rp "out" "") "claude")) true)))))
+  (catch e
+    (set! FAIL (+ FAIL 1))
+    (eprintln (str "UNCAUGHT ERROR in test_ai.shimu: " e))))
+
+(try (fs/rm TMP_CACHE) (catch _ nil))
+(try (ai/unregister-device! "mock-a") (catch _ nil))
+(try (ai/unregister-device! "mock-b") (catch _ nil))
+(try (ai/unregister-device! "mock-down") (catch _ nil))
+
+(println (str "base/lib/ai test_ai.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
+(if (> FAIL 0) (sys/exit 1) (sys/exit 0))

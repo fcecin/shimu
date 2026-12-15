@@ -1,0 +1,12 @@
+{
+  "name": "shimu-js-demo",
+  "version": "1.0.0",
+  "description": "Demonstrates npm.shimu running package.json scripts through pure-shimu node.shimu",
+  "scripts": {
+    "demo": "node node_demo.js",
+    "coercion": "node coercion_museum.js",
+    "esm": "node esm_demo.mjs",
+    "test": "node -e \"const assert=require('assert'), lp=require('left-pad'); assert.strictEqual(lp('7',3,'0'),'007'); console.log('npm test PASS');\""
+  },
+  "dependencies": {}
+}

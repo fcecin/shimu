@@ -1,0 +1,398 @@
+#!/usr/bin/env shimu
+; port_probe.shimu - Examine TCP ports, HTTP servers and host names.
+;
+; The result is for a person or, with --json, for a program. The exit code is 0 only if
+; each examined server is in a good condition, so a script can wait for a server.
+
+(def tool-name "port_probe")
+
+(def usage-text
+"Usage:
+  port_probe check <host:port>... [--timeout-ms N] [--json]
+  port_probe http-ping <host> <port> <path> [--expect CODE] [--timeout-ms N] [--json]
+  port_probe dns <hostname> [--json]
+  port_probe --help | --self-test
+
+Commands:
+  check      Open a TCP connection to each target and show the time.
+  http-ping  Send an HTTP/1.1 GET request and show the status and the time.
+  dns        Show the IP addresses of a host name.
+
+Options:
+  --timeout-ms N  Time limit for each target (1 to 300000). The default is 2000.
+  --expect CODE   Accept only this HTTP status. The default accepts 200 to 399.
+  --json          Print the result as JSON.
+
+Write an IPv6 address in brackets, for example [::1]:80.
+
+States of a port:
+  open        The connection succeeded.
+  closed      The host refused the connection, or no route exists.
+  timeout     No answer came in the time limit.
+  unresolved  The host name has no address.
+
+The time includes the work of shimu. With --pure-sh that is the start of a helper
+program, approximately 50 ms.
+
+Exit codes:
+  0  All ports are open, the HTTP status is good, or the name has an address.
+  1  A port is not open, the HTTP status is not good, or the name has no address.
+  2  A usage error.
+")
+
+; ---- Command line -----------------------------------------------------------
+
+(defn usage-error (msg) (error (str "usage|" msg)))
+
+; Divide `argv` into options and positional arguments. `valued` lists the options with a
+; value. The only option without a value is --json.
+(defn parse-args (argv valued)
+  (let ((todo argv) (pos (list)) (opts (map)))
+    (while (> (len todo) 0)
+      (let ((a (first todo)) (kv (str/split-once a "=")))
+        (set! todo (rest todo))
+        (cond
+          ((= a "--json") (set! opts (assoc opts a true)))
+          ((list/contains? valued a)
+            (when (= (len todo) 0) (usage-error (str a " needs a value")))
+            (set! opts (assoc opts a (first todo)))
+            (set! todo (rest todo)))
+          ((and kv (list/contains? valued (first kv)))
+            (set! opts (assoc opts (first kv) (nth kv 1))))
+          ((str/starts-with? a "-") (usage-error (str "unknown option " a)))
+          (else (set! pos (push pos a))))))
+    (map "pos" pos "opts" opts)))
+
+; Change text to a number from `low` to `high`, or report `what`.
+(defn number (text low high what)
+  (let ((n (try (to-int text) (catch e -1))))
+    (when (or (< n low) (> n high)) (usage-error (str what " must be a number from " low " to " high)))
+    n))
+
+(defn time-limit (opts) (number (get opts "--timeout-ms" "2000") 1 300000 "--timeout-ms"))
+
+; Parse `host:port` or `[address]:port`.
+(defn parse-target (text)
+  (let ((cut (str/rsplit-once text ":"))
+        (raw (if cut (first cut) ""))
+        (bracketed (and (str/starts-with? raw "[") (str/ends-with? raw "]")))
+        (host (if bracketed (str/slice raw 1 -1) raw)))
+    (when (or (= host "") (and (str/contains? host ":") (not bracketed)))
+      (usage-error (str "'" text "' is not <host:port>")))
+    (map "host" host "port" (number (nth cut 1) 1 65535 (str "the port of '" text "'")))))
+
+(defn show-host (host) (if (str/contains? host ":") (str "[" host "]") host))
+
+; ---- Probes -----------------------------------------------------------------
+
+; `net/port-open?` gives only `true` or `false`. The result is a timeout only if all of the
+; time is used. But the work of shimu also uses time, so a second request must agree.
+(defn closed-state (host port ms limit)
+  (cond
+    ((nil? (try (net/dns host) (catch e nil))) "unresolved")
+    ((< ms limit) "closed")
+    ((str/ends-with? (try (net/tcp-req host port "" (min limit 1000)) (catch e e)) "timeout") "timeout")
+    (else "closed")))
+
+(defn probe-port (target limit)
+  (let ((host (get target "host")) (port (get target "port"))
+        (t0 (sys/mono-ms))
+        (open (net/port-open? host port limit))
+        (ms (- (sys/mono-ms) t0)))
+    (map "host" host "port" port "state" (if open "open" (closed-state host port ms limit)) "ms" ms)))
+
+; Decode an HTTP/1.1 chunked body and return its payload byte count, or nil if malformed/truncated.
+(defn chunked-body-bytes (body)
+  (let ((pos 0) (n (str/len body)) (total 0) (done false) (ok true))
+    (while (and (not done) ok)
+      (let ((crlf (str/index-of (str/slice body pos) "\r\n")))
+        (if (< crlf 0)
+          (set! ok false)
+          (let ((line (str/slice body pos (+ pos crlf)))
+                (semi (str/index-of line ";"))
+                (hstr (str/trim (if (>= semi 0) (str/slice line 0 semi) line)))
+                (sz (if (= hstr "") -1 (try (to-int hstr 16) (catch _ -1)))))
+            (cond
+              ((< sz 0) (set! ok false))
+              ((= sz 0)
+               (let ((after (+ pos crlf 2)))
+                 (if (or (str/starts-with? (str/slice body after) "\r\n")
+                         (>= (str/index-of (str/slice body after) "\r\n\r\n") 0))
+                   (set! done true)
+                   (set! ok false))))
+              (else
+               (let ((data-start (+ pos crlf 2)))
+                 (if (and (<= sz (- n data-start 2))
+                          (let ((data-end (+ data-start sz)))
+                            (= (str/slice body data-end (+ data-end 2)) "\r\n")))
+                   (do (set! total (+ total sz)) (set! pos (+ data-start sz 2)))
+                   (set! ok false)))))))))
+    (if (and ok done) total nil)))
+
+; Parse the text of an HTTP response (skipping 1xx interim responses, validating Content-Length,
+; and decoding Transfer-Encoding: chunked). Return nil if malformed or truncated.
+(defn parse-response (text)
+  (let ((cur text) (res nil) (done false))
+    (while (not done)
+      (let ((parts (str/split-once cur "\r\n\r\n")))
+        (if (nil? parts)
+          (set! done true)
+          (let ((head (first parts)) (body (nth parts 1))
+                (lines (str/split head "\r\n"))
+                (words (str/split (first lines) " "))
+                (status (if (and (> (len words) 1) (str/starts-with? (first words) "HTTP/"))
+                          (try (to-int (nth words 1)) (catch e 0)) 0)))
+            (cond
+              ((or (< status 100) (> status 599)) (set! done true))
+              ((and (>= status 100) (<= status 199) (not (= status 101)))
+               (if (str/starts-with? body "HTTP/")
+                 (set! cur body)
+                 (do (set! res (map "status" status "reason" (str/join (list/drop words 2) " ")
+                                    "content_type" nil "body_bytes" 0))
+                     (set! done true))))
+              (else
+               (let ((hdr-val (fn (want)
+                                (let ((ln (list/find (fn (l) (str/starts-with? (str/lower l) (str want ":"))) (rest lines))))
+                                  (if ln (str/trim (nth (str/split-once ln ":") 1)) nil))))
+                     (ctype (hdr-val "content-type"))
+                     (te (hdr-val "transfer-encoding"))
+                     (cl-raw (hdr-val "content-length"))
+                     (bbytes
+                       (cond
+                         ((or (= status 204) (= status 304)) 0)
+                         ((and te (str/contains? (str/lower te) "chunked"))
+                          (chunked-body-bytes body))
+                         (cl-raw
+                          (let ((cl (try (to-int cl-raw) (catch _ -1))))
+                            (if (or (< cl 0) (< (str/len body) cl)) nil cl)))
+                         (else (str/len body)))))
+                 (when (not (nil? bbytes))
+                   (set! res (map "status" status
+                                  "reason" (str/join (list/drop words 2) " ")
+                                  "content_type" ctype
+                                  "body_bytes" bbytes)))
+                 (set! done true))))))))
+    res))
+
+; WORKAROUND: The error text of `net/tcp-req` is not the same in the two runtimes. Thus
+; this function uses only the word `timeout`, which is the same in the two runtimes.
+(defn request-error (e)
+  (cond
+    ((str/ends-with? e "timeout") "no complete answer in the time limit")
+    ((str/contains? e "NUL byte") "the answer contains a NUL byte, which shimu cannot read")
+    ((str/contains? e "4 MiB") "the answer is larger than 4 MiB")
+    (else "the connection failed")))
+
+; Send one GET request. The result always has `ok`, `ms` and `error`.
+(defn http-ping (host port path limit expect)
+  (let ((name (str (show-host host) (if (= port 80) "" (str ":" port))))
+        (request (str "GET " path " HTTP/1.1\r\nHost: " name
+                      "\r\nUser-Agent: shimu-port-probe\r\nAccept: */*\r\nConnection: close\r\n\r\n"))
+        (t0 (sys/mono-ms))
+        (answer (try (list (net/tcp-req host port request limit)) (catch e (request-error e))))
+        (ms (- (sys/mono-ms) t0))
+        (r (if (list? answer) (parse-response (first answer)) nil))
+        (status (if r (get r "status") 0))
+        (good (if expect (= status expect) (and (>= status 200) (<= status 399)))))
+    (map/merge
+      (map "url" (str "http://" name path) "ok" good "ms" ms
+           "error" (cond (r nil) ((str? answer) answer) (else "the answer is not HTTP")))
+      (if r r (map)))))
+
+; ---- Commands ---------------------------------------------------------------
+
+(defn result (code out) (map "code" code "out" out "err" ""))
+
+(defn cmd-check (argv)
+  (let ((p (parse-args argv (list "--timeout-ms"))) (limit (time-limit (get p "opts")))
+        (targets (list/map parse-target (get p "pos"))))
+    (when (= (len targets) 0) (usage-error "expected <host:port>"))
+    (let ((found (list/map (fn (t) (probe-port t limit)) targets))
+          (good (list/all? (fn (r) (= (get r "state") "open")) found)))
+      (result (if good 0 1)
+        (if (get (get p "opts") "--json" false)
+          (str (json/encode (map "ok" good "targets" found)) "\n")
+          (str/join
+            (list/map
+              (fn (r) (str (str/pad-right (get r "state") 11) (show-host (get r "host")) ":"
+                           (get r "port") "  " (get r "ms") " ms\n"))
+              found)
+            ""))))))
+
+(defn cmd-http-ping (argv)
+  (let ((p (parse-args argv (list "--timeout-ms" "--expect")))
+        (pos (get p "pos")) (opts (get p "opts")) (limit (time-limit opts)))
+    (when (!= (len pos) 3) (usage-error "expected <host> <port> <path>"))
+    (let ((port (number (nth pos 1) 1 65535 "<port>")) (path (nth pos 2))
+          (expect (if (has? opts "--expect") (number (get opts "--expect") 100 599 "--expect") nil)))
+      ; A space or a control character in the path could change the request.
+      (when (or (not (str/starts-with? path "/"))
+                (list/any? (fn (b) (or (<= b 32) (= b 127))) (str/to-bytes path)))
+        (usage-error "<path> must start with / and have no spaces"))
+      (let ((r (http-ping (first pos) port path limit expect)))
+        (result (if (get r "ok") 0 1)
+          (cond
+            ((get opts "--json" false) (str (json/encode r) "\n"))
+            ((get r "error") (str "failed     " (get r "url") "  " (get r "ms") " ms  " (get r "error") "\n"))
+            (else (str (str/pad-right (str (get r "status") " " (get r "reason")) 10) " " (get r "url")
+                       "  " (get r "ms") " ms  " (get r "body_bytes") " bytes  "
+                       (or (get r "content_type") "no content type") "\n"))))))))
+
+(defn cmd-dns (argv)
+  (let ((p (parse-args argv (list))) (pos (get p "pos")))
+    (when (!= (len pos) 1) (usage-error "expected <hostname>"))
+    (let ((ips (try (net/dns (first pos)) (catch e (list)))) (good (> (len ips) 0)))
+      (result (if good 0 1)
+        (cond
+          ((get (get p "opts") "--json" false)
+            (str (json/encode (map "ok" good "host" (first pos) "addresses" ips)) "\n"))
+          (good (str (str/join ips "\n") "\n"))
+          (else (str "unresolved " (first pos) "\n")))))))
+
+; Run one command line. Return {code, out, err} and do not cause an error.
+(defn cli (argv)
+  (try
+    (case (or (first argv) "")
+      ("" (map "code" 2 "out" "" "err" usage-text))
+      ("--help" (result 0 usage-text))
+      ("-h" (result 0 usage-text))
+      ("check" (cmd-check (rest argv)))
+      ("http-ping" (cmd-http-ping (rest argv)))
+      ("dns" (cmd-dns (rest argv)))
+      (else (usage-error (str "unknown command '" (first argv) "'"))))
+    (catch e
+      (map "code" 2 "out" "" "err"
+           (str tool-name ": " (str/strip-prefix e "usage|")
+                (if (str/starts-with? e "usage|") (str "\nTry '" tool-name " --help'.\n") "\n"))))))
+
+; ---- Self test --------------------------------------------------------------
+
+(def check-count 0)
+
+(defn check (label got want)
+  (set! check-count (+ check-count 1))
+  (when (!= got want)
+    (error (str "check '" label "' got " (repr got) " and expected " (repr want)))))
+
+; Check the exit code of a command line and a part of its output text.
+(defn check-cli (label argv code part)
+  (let ((r (cli argv)) (text (str (get r "out") (get r "err"))))
+    (check (str label ", exit code of " (json/encode text)) (get r "code") code)
+    (check (str label ", text") (if (str/contains? text part) part text) part)
+    (get r "out")))
+
+; This server runs in a second shimu process. It prints its port, and it stops after the
+; request /stop or after 60 seconds without a request.
+(def server-form
+  '(http/serve (map "timeout_ms" 60000 "on_listen" (fn (at) (println (get at "port"))))
+     (fn (req)
+       (case (get req "path")
+         ("/missing" (map "status" 404 "body" "no"))
+         ("/slow" (do (sys/sleep 600) "late"))
+         ("/stop" (map "status" 200 "body" "bye" "stop" true))
+         (else (str (get req "method") " " (get req "target") " "
+                    (get (get req "headers") "host")))))))
+
+; Return the command line of this interpreter without the script and its arguments.
+; Uses /proc/<pid>/cmdline on Linux to preserve exact flags (e.g. --pure-sh),
+; and falls back portably to shimu (+ --pure-sh when running under sh) on macOS/BSD/Windows.
+(defn interpreter ()
+  (let ((cmdp (str "/proc/" (sys/pid) "/cmdline"))
+        (words (if (fs/file? cmdp)
+                 (try
+                   (let ((bs (fs/read-bytes cmdp)) (out (list)) (cur (list)))
+                     (for (b bs)
+                       (if (= b 0)
+                         (do (set! out (push out (if (= (len cur) 0) "" (str/from-bytes cur))))
+                             (set! cur (list)))
+                         (set! cur (push cur b))))
+                     (when (> (len cur) 0) (set! out (push out (str/from-bytes cur))))
+                     out)
+                   (catch _ (list)))
+                 (list)))
+        (own (+ 1 (len (sys/args)))))
+    (if (> (len words) own)
+      (list/drop-last words own)
+      (let ((nb (try (env/get "SHIMU_NATIVE_BIN" "") (catch _ "")))
+            (dh (try (env/get "SHIMU_HOME" "") (catch _ "")))
+            (wb (try (sys/which "shimu") (catch _ nil)))
+            (bin (cond
+                   ((and (= (sys/runtime) "c") (> (str/len nb) 0) (fs/file? nb)) nb)
+                   ((and (> (str/len dh) 0) (fs/file? (path/join dh "shimu"))) (path/join dh "shimu"))
+                   ((and (str? wb) (> (str/len wb) 0)) wb)
+                   (else "shimu"))))
+        (if (= (sys/runtime) "sh") (list bin "--pure-sh") (list bin))))))
+
+; Start the server and call `body` with its port. Stop the server after a success, an
+; error and a signal.
+(defn with-server (body)
+  (let ((stop (fn (sig) (error (str "stopped by SIG" sig)))) (handle nil))
+    (list/map (fn (s) (sys/trap s stop)) (list "INT" "TERM" "HUP"))
+    (let ((failure
+            (try
+              (do (set! handle (proc/spawn (concat (interpreter) (list "-e" (repr server-form)))))
+                  (body (to-int (proc/read-line handle 30000)))
+                  (check "the server stops after /stop" (proc/wait handle 10000)
+                    (map "code" 0 "timed_out" false))
+                  nil)
+              (catch e e))))
+      (when (and failure handle)
+        (try (do (proc/kill handle "KILL") (proc/wait handle 5000)) (catch e nil)))
+      (list/map (fn (s) (sys/trap s "default")) (list "INT" "TERM" "HUP"))
+      (when failure (error failure)))))
+
+(defn test-parsers ()
+  (check "host and port" (parse-target "a.b:80") (map "host" "a.b" "port" 80))
+  (check "IPv6 address" (parse-target "[::1]:443") (map "host" "::1" "port" 443))
+  (check "HTTP response" (parse-response "HTTP/1.1 404 Not Found\r\ncontent-TYPE:  a/b \r\n\r\nx\r\n\r\ny")
+    (map "status" 404 "reason" "Not Found" "content_type" "a/b" "body_bytes" 6))
+  (check "HTTP response without a body" (get (parse-response "HTTP/1.0 204 No Content\r\n\r\n") "body_bytes") 0)
+  (check "answer that is not HTTP" (parse-response "SSH-2.0-x 200\r\n") nil)
+  (list/map (fn (c) (check-cli (str "usage of " (json/encode c)) (first c) 2 (nth c 1)))
+    (list (list (list "check") "expected <host:port>")
+          (list (list "check" "::1:80") "is not <host:port>")
+          (list (list "check" "h:70000") "from 1 to 65535")
+          (list (list "check" "h:1" "--timeout-ms" "0") "from 1 to 300000")
+          (list (list "http-ping" "h" "1" "/a b") "have no spaces")
+          (list (list "scan") "unknown command 'scan'"))))
+
+(defn test-server (port)
+  (let ((at (str "127.0.0.1:" port)) (num (to-str port))
+        (ping (fn (path) (list "http-ping" "127.0.0.1" num path))))
+    (check-cli "open port" (list "check" at "--timeout-ms=20000") 0 (str "open       " at))
+    (let ((r (json/parse (check-cli "http-ping --json" (push (ping "/a?b=1") "--json") 0 "\"ok\":true"))))
+      (check "status" (list (get r "status") (get r "reason") (get r "error")) (list 200 "OK" nil))
+      (check "the server got the correct request" (get r "body_bytes") (str/len (str "GET /a?b=1 " at)))
+      (check "content type" (get r "content_type") "text/plain; charset=utf-8"))
+    (check-cli "status 404" (ping "/missing") 1 "404 Not Found")
+    (check-cli "--expect" (concat (ping "/missing") (list "--expect" "404")) 0 "404 Not Found")
+    (check-cli "slow server" (concat (ping "/slow") (list "--timeout-ms" "250")) 1 "in the time limit")
+    (check-cli "stop the server" (concat (ping "/stop") (list "--timeout-ms" "20000")) 0 "3 bytes")))
+
+; The port of the server is free again after the server stops.
+(defn test-closed (port)
+  (let ((at (str "127.0.0.1:" port))
+        (r (json/parse (check-cli "closed ports" (list "check" "--json" at "bad..name:80") 1 "\"ok\":false"))))
+    (check "states" (list/map (fn (t) (get t "state")) (get r "targets")) (list "closed" "unresolved"))
+    (check-cli "http-ping without a server" (list "http-ping" "127.0.0.1" (to-str port) "/") 1 "the connection failed")))
+
+(defn self-test ()
+  (let ((used nil))
+    (test-parsers)
+    (with-server (fn (port) (set! used port) (test-server port)))
+    (test-closed used))
+  (check-cli "dns" (list "dns" "localhost") 0 "1")
+  (check-cli "dns --json" (list "dns" "127.0.0.1" "--json") 0 "[\"127.0.0.1\"]")
+  (check-cli "dns without an address" (list "dns" "bad..name") 1 "unresolved bad..name")
+  (check-cli "help" (list "--help") 0 "Exit codes:")
+  (println (str "PASS: " tool-name " (" check-count " checks)")))
+
+; ---- Main -------------------------------------------------------------------
+
+(if (= (sys/args) (list "--self-test"))
+  (try (self-test)
+    (catch e (do (eprintln (str "FAIL: " tool-name ": " e)) (sys/exit 1))))
+  (let ((r (cli (sys/args))))
+    (when (!= (get r "out") "") (print (get r "out")))
+    (when (!= (get r "err") "") (eprintln (str/strip-suffix (get r "err") "\n")))
+    (sys/exit (get r "code"))))

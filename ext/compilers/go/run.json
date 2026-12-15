@@ -1,0 +1,19 @@
+{
+  "handles": [
+    {
+      "use": "ext",
+      "verb": "run",
+      "priority": 45,
+      "exts": [
+        ".go"
+      ],
+      "badge": "Go",
+      "label": "ext/compilers/go",
+      "probe": {
+        "which": [
+          "go"
+        ]
+      }
+    }
+  ]
+}

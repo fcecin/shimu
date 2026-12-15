@@ -1,0 +1,355 @@
+name: shimu Multi-OS Polyglot & Zero-GCC CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-x86_64:
+    name: Linux x86_64 (Full Suite + Zero-GCC Stage-1 + shimu-cc + Browser JS)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build freshness, integrity, strict C99 & gendocs checks
+        run: |
+          ./build.sh --check
+          ./shimu --verify
+          ./shimu.cmd --verify
+          ./build.sh --emit-c /tmp/shimu_ci.c
+          cc -Wall -Wextra -Wpedantic -Werror -O2 -std=c99 -D_POSIX_C_SOURCE=200809L -fsyntax-only /tmp/shimu_ci.c
+          mkdir -p /tmp/shimu_ci_inc
+          printf 'static const unsigned char SHIMU_SELF_C[] = { 0 };\n' > /tmp/shimu_ci_inc/shimu_embedded_src.h
+          cc -Wall -Wextra -Wpedantic -Werror -O2 -std=c99 -D_POSIX_C_SOURCE=200809L -DSHIMU_HAS_EMBEDDED_SRC -I/tmp/shimu_ci_inc -fsyntax-only /tmp/shimu_ci.c
+          ./shimu --install "$HOME/.local/bin"
+          export PATH="$HOME/.local/bin:$PATH"
+          shimu src/tools/gendocs.shimu --check
+
+      - name: Test shimu-cc homogeneous zero-GCC C compiler CLI
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          shimu-cc --version
+          cat > /tmp/hello_ci.c <<'EOF'
+          int fib(int n) { if (n <= 1) return n; return fib(n - 1) + fib(n - 2); }
+          int main(void) {
+            printf("x86_64 fib(10)=%d ANS=%d\n", fib(10), ANS);
+            return 0;
+          }
+          EOF
+          shimu-cc -DANS=42 -O2 -Wall /tmp/hello_ci.c -o /tmp/hello_ci
+          out=$(/tmp/hello_ci)
+          echo "Native output: $out"
+          [ "$out" = "x86_64 fib(10)=55 ANS=42" ]
+          run_out=$(shimu-cc --run -DANS=99 /tmp/hello_ci.c)
+          [ "$run_out" = "x86_64 fib(10)=55 ANS=99" ]
+
+      - name: Compile & LIVE-EXECUTE zero-Emscripten wasm32 WASI binary + base/ (Tk, DOS, BGI, OpenGL, Tcl/JS/VMs)
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          shimu-cc --target wasm32 /tmp/hello_ci.c -DANS=42 -o /tmp/hello_ci.wasm
+          node -e '
+            const fs = require("fs");
+            const Shimu = require("./src/web/01_engine.js");
+            const vm = Shimu.createVM({ vfs: new Map([["hello.wasm", new Uint8Array(fs.readFileSync("/tmp/hello_ci.wasm"))]]) });
+            const out = Shimu.valToJson(vm.run("(wasi/run-bytes (fs/read-bytes \"hello.wasm\"))"));
+            console.log("WASI Browser-Engine result:", out);
+            if (out !== "{\"code\":0,\"out\":\"x86_64 fib(10)=55 ANS=42\\n\",\"err\":\"\"}") process.exit(1);
+          '
+          shimu base/lib/tk/test_tk.shimu
+          shimu base/lib/tk/examples/paint.shimu --backend headless --frames 2
+          shimu base/lib/tk/examples/counter_form.shimu --backend headless --frames 2
+          shimu base/vm/dos/test_dos.shimu
+          cc -std=c99 -Wall -Wextra -Wpedantic -Werror -O2 base/lib/opengl/gl_sw.c -o /tmp/gl_sw_ci && rm -f /tmp/gl_sw_ci
+          cc -std=c99 -Wall -Wextra -Wpedantic -Werror -O2 base/lib/wui/wui_srv.c -o /tmp/wui_srv_ci && rm -f /tmp/wui_srv_ci
+          shimu base/lib/wui/examples/wui_workbench.shimu --check
+          shimu base/lib/bgi/test_bgi.shimu
+          shimu base/lib/opengl/test_gl.shimu
+          shimu base/lang/tcl/test_tcl.shimu
+          shimu base/lang/tcl/wish.shimu --backend headless --frames 2 base/lang/tcl/examples/paint_tk.tcl
+          shimu base/lang/tcl/tcl85.shimu base/lang/tcl/examples/versions.tcl
+          shimu base/lang/tcl/tcl90.shimu base/lang/tcl/examples/versions.tcl
+          shimu base/lang/tcl/expect.shimu base/lang/tcl/examples/chat_expect.exp
+          for t in base/*/*/test_*.shimu; do shimu "$t"; done
+          shimu src/tools/test_run.shimu
+          node base/lang/js/examples/coercion_museum.js > /tmp/v8_coercion.txt
+          shimu base/lang/js/node.shimu base/lang/js/examples/coercion_museum.js > /tmp/shimu_coercion.txt
+          diff -u /tmp/v8_coercion.txt /tmp/shimu_coercion.txt
+          shimu base/lang/js/npm.shimu --prefix base/lang/js/examples test
+          shimu base/vm/chip8/chip8.shimu --cycles 40 base/vm/chip8/examples/c8_1977.ch8asm
+          node -e '
+            const fs = require("fs");
+            const Shimu = require("./src/web/01_engine.js");
+            const vm = Shimu.createVM({ allow: [] });
+            const out = Shimu.valToStr(vm.run(`(let ((fb (gfx/fb 32 16 "#102030")) (sp (gfx/fb 4 4 "#00000000"))) (gfx/rect sp 0 0 4 4 "#ff000080") (gfx/pixel sp 1 1 "#00ff00ff") (gfx/rect fb 1 1 30 14 "#d9d9d9" false) (gfx/line fb 2 2 29 13 "#ffcc00" 1) (gfx/circle fb 10 8 4 "#e05252") (gfx/ellipse fb 22 8 5 3 "#3a7bc8" false) (gfx/poly fb (list (list 14 3) (list 18 12) (list 11 12)) "#2ea043") (gfx/text fb 2 4 "Tk!" "#ffffff" 1) (gfx/blit fb sp 24 2 (map "scale" 2)) (hash/sha256-bytes (gfx/to-bmp fb)))`), true);
+            console.log("Browser-JS gfx BMP SHA-256:", out);
+            if (out !== "\"e67f587f912bb4ca2709c76357575a4e0dcb518d2d25154506831d41e56eb378\"") process.exit(1);
+            vm.run(fs.readFileSync("./base/lib/tk/tk.shimu", "utf8").replace(/^#!.*\n/, ""));
+            const tkOut = Shimu.valToStr(vm.run(`(tk/title "Browser Tk") (tk/label ".l" (map "text" "Hi")) (tk/button ".b" (map "text" "Click")) (tk/canvas ".c" (map "width" 120 "height" 60)) (tk/create-oval ".c" 10 10 80 50 (map "fill" "#ffcc00")) (tk/pack (list ".l" ".b" ".c")) (hash/sha256-bytes (gfx/to-bmp (tk/render-fb)))`), true);
+            console.log("Browser-JS shimu/Tk Motif window BMP SHA-256:", tkOut);
+            if (tkOut !== "\"825db61a8bd56c866f244a5eb736f3ede9b8730f24dcdc5d0d9636e33a8587c1\"") process.exit(1);
+            const avOut = Shimu.valToJson(vm.run(`(let ((s (audio/open (map "rate" 8000 "backend" "headless"))) (w (gfx/open 16 8 (map "backend" "headless")))) (let ((n1 (audio/write s (list 0 12000 -24000 500))) (n2 (audio/write-pcm s (list 0 0 255 127))) (nf (gfx/loop w 60 (fn (f) (< f 4))))) (gfx/close w) (list n1 n2 nf (audio/close s) (b64/decode-bytes (b64/encode-bytes (list 0 1 255))) (audio/note->hz "A4") (len (audio/mix (list (list 100 200) (list 50 -50 10)) 1000)))))`));
+            console.log("Browser-JS audio/open + gfx/loop + b64-bytes:", avOut);
+            if (avOut !== "[4,2,5,{\"samples\":6,\"peak\":32767,\"backend\":\"headless\"},[0,1,255],440000,3]") process.exit(1);
+            const fntOut = Shimu.valToStr(vm.run(`(let ((fb (gfx/fb 120 48 "#101828"))) (gfx/text fb 2 2 "Hi 8x8!" "#ffffff" 1 "8x8") (gfx/text fb 2 12 "Hi 5x7! gjpqy" "#80e0ff" 1 "5x7") (gfx/text fb 2 22 "Sans: Silicon OpenGL" "#ffe080" 1 "sans") (gfx/text fb 2 31 "VGA16" "#90ff90" 1 "8x16") (let ((fb2 (gfx/fb 2 2))) (gfx/blit-rgb fb2 (list 255 0 0 0 255 0 0 0 255 10 20 30)) (list (hash/sha256-bytes (gfx/to-bmp fb)) (get (gfx/text-size "Silicon\nOpenGL" 1 "sans") "w") (get (gfx/text-size "Hi" 2 "5x7") "w") (get (gfx/text-size "AB" 1 "8x16") "h") (gfx/get-pixel fb2 1 1))))`), true);
+            console.log("Browser-JS 4-font pack + text-size + blit-rgb:", fntOut);
+            if (fntOut !== "(\"f2576c887e35c64d156773077a92d432614d09c05e30df5e68ae92d797daec48\" 36 24 16 169090815)") process.exit(1);
+            // Verify offline Browser MS-DOS base/vm/dos/dos_web.html CPU runs solstice.com across all 4 parts + FM audio!
+            const dosHtml = fs.readFileSync("./base/vm/dos/dos_web.html", "utf8");
+            const dosJs = dosHtml.match(/<script>([\s\S]*?)<\/script>/)[1];
+            const dosCore = dosJs.slice(dosJs.indexOf("const PRESETS_B64"), dosJs.indexOf("// ---- DOM + WebAudio Harness ----"))
+              .replace(/atob\(/g, "((s)=>Buffer.from(s,\"base64\").toString(\"binary\"))(");
+            const { createDosVM, PRESETS_B64, b64ToBytes } = (new Function(dosCore + "\nreturn { createDosVM, PRESETS_B64, b64ToBytes };"))();
+            const dvm = createDosVM(), rgba = new Uint8Array(320 * 200 * 4), pcm = new Float32Array(368);
+            const hashRgba = () => { let h = 2166136261 >>> 0; for (let i = 0; i < rgba.length; i += 4) { h ^= rgba[i]; h = Math.imul(h, 16777619) >>> 0; h ^= rgba[i+1]; h = Math.imul(h, 16777619) >>> 0; h ^= rgba[i+2]; h = Math.imul(h, 16777619) >>> 0; } return h.toString(16).padStart(8, "0"); };
+            dvm.loadCom(b64ToBytes(PRESETS_B64.solstice));
+            const parts = [];
+            for (const n of [14, 12, 12, 16]) {
+              for (let i = 0; i < n; i++) { dvm.stepFrame(2000000); dvm.synthFrame(pcm); }
+              dvm.renderRGBA(rgba); parts.push(hashRgba());
+              dvm.sendKey(57, 32, 1);
+            }
+            const dst = dvm.getStats();
+            console.log("Browser DOS solstice.com 4-part hashes:", parts.join(","), "FM peak:", dst.audioPeak, "samples:", dst.audioSamples);
+            if (new Set(parts).size !== 4 || dst.audioSamples < 14000 || dst.audioPeak <= 2000) process.exit(1);
+          '
+
+      - name: Full shimu test suite (multi-shell, sandbox, parity, polyglot, ARM64, Plane 8)
+        run: ./test_shimu.sh
+
+  linux-arm64:
+    name: Linux ARM64 (Real AArch64 Hardware — Zero-GCC shimu-cc ELF64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Verify carrier & install pure-sh + shimu-cc (ZERO host gcc)
+        run: |
+          uname -a
+          ./shimu --verify
+          ./shimu --pure-sh --install "$HOME/.local/bin"
+          export PATH="$HOME/.local/bin:$PATH"
+          shimu --pure-sh --spec --brief
+
+      - name: Compile & LIVE-EXECUTE Stage-0 ARM64 ELF64 binary on real AArch64 silicon (zero gcc!)
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          cat > /tmp/hello_arm64.c <<'EOF'
+          long g = 7;
+          int fib(int n) { if (n <= 1) return n; return fib(n - 1) + fib(n - 2); }
+          int main(void) {
+            int s = 0;
+            for (int i = 0; i < 5; i += 1) s += i;
+            puts("HELLO FROM REAL ARM64 SILICON");
+            return fib(8) + (int)g + s;
+          }
+          EOF
+          # Pure POSIX sh + --deny c-compiler: ZERO host gcc!
+          ./shimu.cmd --pure-sh --deny c-compiler --cc /tmp/hello_arm64.c -o /tmp/hello_arm64
+          readelf -h -l /tmp/hello_arm64
+          set +e
+          out=$(/tmp/hello_arm64)
+          rc=$?
+          set -e
+          echo "ARM64 stdout: $out (exit=$rc)"
+          [ "$out" = "HELLO FROM REAL ARM64 SILICON" ]
+          [ "$rc" -eq 38 ]
+
+      - name: Also verify native C99 accelerator + shimu-cc --run on ARM64
+        run: |
+          ./shimu --install "$HOME/.local/bin"
+          export PATH="$HOME/.local/bin:$PATH"
+          shimu-cc --version
+          shimu examples/demos/gfx_demo.shimu --backend headless --frames 2
+          shimu base/lib/tk/test_tk.shimu
+          cc -std=c99 -Wall -Wextra -Wpedantic -Werror -O2 -D_POSIX_C_SOURCE=200809L base/vm/dos/dos_cpu.c -o /tmp/dos_cpu_arm64 && rm -f /tmp/dos_cpu_arm64
+          shimu base/vm/dos/test_dos.shimu
+          cc -std=c99 -Wall -Wextra -Wpedantic -Werror -O2 base/lib/opengl/gl_sw.c -o /tmp/gl_sw_arm64 && rm -f /tmp/gl_sw_arm64
+          shimu base/lib/bgi/test_bgi.shimu
+          shimu base/lib/opengl/test_gl.shimu
+          shimu base/lang/tcl/wish.shimu --backend headless --frames 2 base/lang/tcl/examples/paint_tk.tcl
+          out=$(shimu-cc --run - <<'EOF'
+          int main(void) { puts("ARM64 C-ACCEL OK"); return 0; }
+          EOF
+          )
+          [ "$out" = "ARM64 C-ACCEL OK" ]
+
+  macos-arm64:
+    name: macOS Apple Silicon (Zero-Xcode SHA-256 Signed Mach-O)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Verify carrier on stock macOS /bin/sh
+        run: |
+          uname -a
+          /bin/sh ./shimu.cmd --pure-sh --verify
+          /bin/sh ./shimu.cmd --pure-sh --spec --brief
+
+      - name: Compile & execute zero-Xcode SHA-256 ad-hoc signed Mach-O on Apple Silicon
+        run: |
+          cat > /tmp/hello_mac.c <<'EOF'
+          long g = 7;
+          int fib(int n) { if (n <= 1) return n; return fib(n - 1) + fib(n - 2); }
+          int main(void) {
+            int s = 0;
+            for (int i = 0; i < 5; i += 1) s += i;
+            puts("HELLO FROM APPLE SILICON");
+            return fib(8) + (int)g + s;
+          }
+          EOF
+          # Pure POSIX /bin/sh + --deny c-compiler: ZERO Xcode, ZERO clang, ZERO codesign!
+          /bin/sh ./shimu.cmd --pure-sh --deny c-compiler --cc /tmp/hello_mac.c -o /tmp/hello_mac
+          file /tmp/hello_mac
+          otool -hv /tmp/hello_mac
+          codesign -dvvv /tmp/hello_mac 2>&1 || true
+          set +e
+          out=$(/tmp/hello_mac)
+          rc=$?
+          set -e
+          echo "macOS ARM64 stdout: $out (exit=$rc)"
+          [ "$out" = "HELLO FROM APPLE SILICON" ]
+          [ "$rc" -eq 38 ]
+
+      - name: Install shimu + shimu-cc and verify native C accelerator + --run + --md --update
+        run: |
+          ./shimu --install "$HOME/.local/bin"
+          export PATH="$HOME/.local/bin:$PATH"
+          shimu-cc --version
+          shimu examples/demos/gfx_demo.shimu --backend headless --frames 2
+          shimu base/lib/tk/test_tk.shimu
+          cc -std=c99 -Wall -Wextra -Wpedantic -Werror -O2 -D_POSIX_C_SOURCE=200809L base/vm/dos/dos_cpu.c -o /tmp/dos_cpu_mac && rm -f /tmp/dos_cpu_mac
+          mac_syms=$(shimu -p '(list (get (gfx/backends) "cocoa") (get (audio/backends) "coreaudio"))')
+          echo "macOS Apple Silicon dlopen symbol check (AppKit/Cocoa + AudioToolbox/CoreAudio): $mac_syms"
+          [ "$mac_syms" = "(true true)" ]
+          shimu base/vm/dos/test_dos.shimu
+          cc -std=c99 -Wall -Wextra -Wpedantic -Werror -O2 base/lib/opengl/gl_sw.c -o /tmp/gl_sw_mac && rm -f /tmp/gl_sw_mac
+          shimu base/lib/bgi/test_bgi.shimu
+          shimu base/lib/opengl/test_gl.shimu
+          shimu base/lang/tcl/wish.shimu --backend headless --frames 2 base/lang/tcl/examples/paint_tk.tcl
+          out=$(shimu-cc --run - <<'EOF'
+          int main(void) { puts("MACOS SHIMU-CC RUN OK"); return 0; }
+          EOF
+          )
+          [ "$out" = "MACOS SHIMU-CC RUN OK" ]
+          shimu --md README.md
+
+  windows-x86_64:
+    name: Windows x86_64 (Real cmd.exe + Stock .NET C# JIT + Zero-MSVC Native PE32+ .exe!)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Run shimu.cmd directly in stock cmd.exe via built-in .NET C# runtime (--win-native)
+        shell: cmd
+        run: |
+          shimu.cmd --win-native -p "(+ 40 2)" > win_math.txt
+          type win_math.txt
+          findstr /x "42" win_math.txt
+
+          shimu.cmd --win-native -p "(hash/sha256 \"hello\")" > win_sha.txt
+          type win_sha.txt
+          findstr /c:"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824" win_sha.txt
+
+          shimu.cmd --win-native --json -e "(println \"hello windows\") (list 1 2 3)" > win_json.txt
+          type win_json.txt
+          findstr /c:"windows-dotnet" win_json.txt
+          findstr /c:"\"ok\":true" win_json.txt
+
+          shimu.cmd --win-native --md README.md > win_md.txt
+          type win_md.txt
+          findstr /c:"\"total\":6" win_md.txt
+
+          shimu.cmd --win-native -p "(let ((fb (gfx/fb 16 8 \"#102030\")) (w (gfx/open 16 8 (map \"backend\" \"headless\"))) (s (audio/open (map \"rate\" 8000 \"backend\" \"headless\")))) (gfx/rect fb 2 2 4 4 \"#ff0000\") (gfx/text fb 1 0 \"W\" \"#ffffff\" 1 \"sans\") (gfx/present w fb) (gfx/push-event w (map \"type\" \"close\")) (audio/write s (list 0 12000 -24000 500)) (let ((ev (gfx/poll-event w)) (nf (gfx/loop w 60 (fn (f) (< f 3)))) (ac (audio/close s)) (ab (audio/backends)) (ts (gfx/text-size \"Silicon\" 1 \"sans\")) (f2 (gfx/fb 2 1))) (gfx/blit-rgb f2 (list 10 20 30 40 50 60)) (gfx/close w) (list (get w \"backend\") (gfx/get-pixel fb 3 3) (len (gfx/to-bmp fb)) (get ev \"type\") nf (get ac \"peak\") (get ab \"winmm\") (get ts \"w\") (gfx/get-pixel f2 0 0))))" > win_gfx.txt
+          type win_gfx.txt
+          findstr /c:"4278190335" win_gfx.txt
+          findstr /c:"438" win_gfx.txt
+          findstr /c:"close" win_gfx.txt
+          findstr /c:"24000" win_gfx.txt
+          findstr /c:"true" win_gfx.txt
+          findstr /c:"169090815" win_gfx.txt
+          shimu.cmd --win-native -p "(let ((p (proc/spawn (list \"cmd.exe\" \"/c\" \"echo WIN_PROC_OK\"))) (b (b64/decode-bytes (b64/encode-bytes (list 0 1 255))))) (let ((ln (proc/read-line p)) (w (proc/wait p))) (list (sys/os) ln (get w \"code\") b)))" > win_proc.txt
+          type win_proc.txt
+          findstr /c:"windows" win_proc.txt
+          findstr /c:"WIN_PROC_OK" win_proc.txt
+          findstr /c:"(0 1 255)" win_proc.txt
+
+      - name: Compile standalone Windows PE32+ .exe without Visual Studio / MinGW / GCC
+        shell: bash
+        run: |
+          uname -a
+          cat > hello_win.c <<'EOF'
+          int g = 40;
+          int fib(int n) { return n <= 1 ? n : fib(n - 1) + fib(n - 2); }
+          int main(void) {
+            char *buf = (char *)malloc(64);
+            if (!buf) return 99;
+          #ifdef _WIN32
+            int win = 1;
+          #else
+            int win = 0;
+          #endif
+            strcpy(buf, "HELLO FROM WINDOWS PE32+");
+            printf("%s fib(10)=%d g=%d win=%d\n", buf, fib(10), g + 2, win);
+            return 42;
+          }
+          EOF
+          # Pure POSIX sh + --deny c-compiler: no MSVC, MinGW, GCC, or .NET required
+          sh ./shimu.cmd --pure-sh --deny c-compiler --cc hello_win.c -o hello_win.exe
+          ls -la hello_win.exe
+          file hello_win.exe
+
+      - name: Execute zero-MSVC PE32+ hello_win.exe natively in stock cmd.exe
+        shell: cmd
+        run: |
+          hello_win.exe > pe_out.txt
+          set RC=%ERRORLEVEL%
+          type pe_out.txt
+          echo Exit code: %RC%
+          if not "%RC%"=="42" exit /b 1
+          powershell -NoProfile -Command "if ((Get-Content -Raw pe_out.txt).Trim() -ne 'HELLO FROM WINDOWS PE32+ fib(10)=55 g=42 win=1') { exit 1 }"
+
+      - name: Compile & LIVE-TEST native Windows base/vm/dos/dos_cpu.exe (zero -lwinmm + winmm.dll probe + solstice.com FM!)
+        shell: bash
+        run: |
+          CC=$(command -v gcc || command -v clang)
+          echo "Windows host C compiler: $CC"
+          "$CC" -std=c99 -Wall -Wextra -Wpedantic -Werror -O2 base/vm/dos/dos_cpu.c -o dos_cpu_win.exe
+          probe=$(./dos_cpu_win.exe --probe-audio | tr -d '\r')
+          echo "Windows winmm.dll probe: $probe"
+          [ "$probe" = "AUDIO_PROBE winmm 1" ]
+          # Run solstice.com across all 4 parts + query synthesized AdLib FM PCM telemetry + Esc clean exit!
+          out=$(printf 'S 2000000\nS 2000000\nS 2000000\nS 2000000\nS 2000000\nS 2000000\nS 2000000\nS 2000000\nS 2000000\nS 2000000\nS 2000000\nS 2000000\nK 57 32 1\nS 2000000\nS 2000000\nS 2000000\nS 2000000\nK 57 32 1\nS 2000000\nS 2000000\nS 2000000\nS 2000000\nK 57 32 1\nS 2000000\nS 2000000\nS 2000000\nS 2000000\nA\nK 1 27 1\nS 2000000\nQ\n' | ./dos_cpu_win.exe base/vm/dos/demos/solstice.com win_fb.bin | tr -d '\r')
+          echo "$out" | tail -n 5
+          aline=$(echo "$out" | grep '^A ' | tail -n 1)
+          echo "Windows solstice.com FM telemetry: $aline"
+          samples=$(echo "$aline" | awk '{print $2}')
+          peak=$(echo "$aline" | awk '{print $3}')
+          nz=$(echo "$aline" | awk '{print $4}')
+          [ "$samples" -ge 8000 ] && [ "$peak" -gt 2000 ] && [ "$nz" -gt 3000 ]
+          echo "$out" | grep -q '^F 3 1 0 '
+          [ "$(wc -c < win_fb.bin)" -eq 64768 ]
+          echo "WINDOWS_DOS_CPU_NATIVE_OK=1"
+          # Compile & live-render Utah Teapot on native Windows base/lib/opengl/gl_sw.c (strict C99, zero -lm, zero -lvulkan, zero libGL!)
+          "$CC" -std=c99 -Wall -Wextra -Wpedantic -Werror -O2 base/lib/opengl/gl_sw.c -o gl_sw_win.exe
+          ./gl_sw_win.exe --probe-gpu | tr -d '\r'
+          glout=$(printf 'CLRC 0.06 0.09 0.16\nCLR 3\nEN 1 1\nEN 2 1\nEN 3 1\nMMODE 1\nID\nPERSP 46 1.333 0.2 30\nMMODE 0\nID\nLOOK 0 0.8 3.6 0 0.1 0 0 1 0\nC 0.92 0.58 0.24 1\nTEAPOT 1.1\nSWAP\nQ\n' | ./gl_sw_win.exe 320 240 win_gl_fb.bin | tr -d '\r')
+          echo "Windows SGI gl_sw.exe response: $glout"
+          case "$glout" in
+            "OK"|"OK 0"|"OK 1") ;;
+            *) echo "unexpected gl_sw SWAP response: $glout"; exit 1 ;;
+          esac
+          [ "$(wc -c < win_gl_fb.bin)" -eq 77568 ]
+          echo "WINDOWS_SGI_OPENGL_NATIVE_OK=1"
+          # Compile & smoke-test native Windows base/lib/wui/wui_srv.c (strict C99 + Winsock2 WSAPoll)
+          "$CC" -std=c99 -Wall -Wextra -Wpedantic -Werror -O2 base/lib/wui/wui_srv.c -o wui_srv_win.exe -lws2_32
+          wuiout=$(printf 'QUIT\n' | ./wui_srv_win.exe --root base/lib/wui/web --token deadbeef01234567 | tr -d '\r')
+          echo "Windows wui_srv.exe response: $wuiout"
+          echo "$wuiout" | grep -q '^READY [0-9][0-9]*$'
+          echo "WINDOWS_WUI_SRV_NATIVE_OK=1"

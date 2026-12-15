@@ -1,0 +1,66 @@
+#!/usr/bin/env shimu
+; packet_firewall.shimu — Pure-core binary PNG CRC-32 chunk validator,
+; RFC 6455 WebSocket payload unmasker, HTML entity decoder & IPv4 CIDR ACL filter.
+; Runs with ZERO external dependencies (even under `env -i PATH="" --allow ""`).
+
+; 1. Build and verify a 1x1 RGB PNG IHDR chunk (25 bytes total)
+(defn make-png-chunk (tag payload)
+  (let ((body (concat (str/to-bytes tag) payload))
+        (crc  (hex/decode-bytes (hash/crc32-bytes body))))
+    (concat (bytes/pack-be (len payload) 4) body crc)))
+
+(defn verify-png-chunk (chunk)
+  (let ((p1      (list/split-at chunk 4))
+        (plen    (bytes/unpack-be (first p1)))
+        (p2      (list/split-at (nth p1 1) (+ 4 plen)))
+        (body    (first p2))
+        (got-crc (hex/encode-bytes (nth p2 1)))
+        (exp-crc (hash/crc32-bytes body)))
+    (assert-eq got-crc exp-crc "PNG chunk CRC-32 mismatch")
+    (map "type" (str/from-bytes (list/take body 4))
+         "length" plen
+         "crc32" got-crc)))
+
+(def ihdr-payload
+  (concat (bytes/pack-be 1 4) (bytes/pack-be 1 4) (list 8 2 0 0 0)))
+(def ihdr-chunk (make-png-chunk "IHDR" ihdr-payload))
+(def ihdr-info  (verify-png-chunk ihdr-chunk))
+
+; 2. Mask -> Unmask an RFC 6455 WebSocket JSON frame, filter RFC 1918 IPs,
+;    decode HTML entities, compute integer Euclidean distance & index by ID.
+(def ws-key (list 55 250 33 61))
+(def raw-events
+  (list
+    (map "id" "evt-1" "ip" "10.24.0.5"    "msg" "&lt;internal&gt; ping" "x" 3 "y" 4)
+    (map "id" "evt-2" "ip" "192.168.1.42" "msg" "lan &amp; ok"          "x" 5 "y" 12)
+    (map "id" "evt-3" "ip" "203.0.113.7"  "msg" "hello &quot;world&quot; &#x2605;" "x" 8 "y" 15)
+    (map "id" "evt-4" "ip" "198.51.100.9" "msg" "score &#65;&#43;"      "x" 20 "y" 21)))
+
+(def masked-frame (bytes/xor (str/to-bytes (json/encode raw-events)) ws-key))
+(def unmasked-json (str/from-bytes (bytes/xor masked-frame ws-key)))
+
+(def deny-cidrs (list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16"))
+(defn private-ip? (ip)
+  (list/any? (fn (cidr) (net/cidr-contains? cidr ip)) deny-cidrs))
+
+(def allowed-events
+  (->> (json/parse unmasked-json)
+       (list/reject (fn (e) (private-ip? (get e "ip"))))
+       (list/map (fn (e)
+                   (let ((x (get e "x")) (y (get e "y")))
+                     (-> e
+                         (assoc "msg" (str/html-unescape (get e "msg")))
+                         (assoc "dist" (math/isqrt (+ (* x x) (* y y))))))))
+       (list/index-by (fn (e) (get e "id")))))
+
+(def result
+  (map "ihdr" ihdr-info
+       "ihdr_hex" (hex/encode-bytes ihdr-chunk)
+       "allowed_count" (len allowed-events)
+       "events" allowed-events))
+
+(println (table/format
+           (list "ID" "IP" "Dist" "Message")
+           (list/map (fn (e) (list (get e "id") (get e "ip") (get e "dist") (get e "msg")))
+                     (vals allowed-events))))
+result

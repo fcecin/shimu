@@ -1,0 +1,48 @@
+#!/usr/bin/env shimu
+; Pure-core RFC 6238 TOTP / RFC 4226 HOTP 2FA Authenticator (zero external tools!)
+; Runs under: env -i PATH="" /bin/sh ./shimu --pure-sh --allow core examples/demos/totp_2fa.shimu
+; Demonstrates b32/decode-bytes, bytes/pack-be, bytes/unpack-be,
+; hash/hmac-sha1-bytes, hash/hmac-sha256-bytes, hex/decode-bytes,
+; str/const-eq?, str/pad-left, and 64-bit bit/* operations.
+
+(defn totp (secret-bytes unix-sec step digits algo)
+  (let ((counter (bytes/pack-be (/ unix-sec step) 8))
+        (mac-hex (if (= algo "sha256")
+                     (hash/hmac-sha256-bytes secret-bytes counter)
+                     (hash/hmac-sha1-bytes secret-bytes counter)))
+        (mac (hex/decode-bytes mac-hex))
+        (off (bit/and (nth mac (- (len mac) 1)) 15))
+        (bin (bit/and (bytes/unpack-be (list/slice mac off (+ off 4))) 2147483647))
+        (mod (math/pow 10 digits)))
+    (str/pad-left (to-str (% bin mod)) digits "0")))
+
+; Official RFC 6238 Appendix B test secrets:
+; SHA-1  secret = "12345678901234567890"             (Base32: GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ)
+; SHA-256 secret = "12345678901234567890123456789012" (Base32: GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA)
+(def sec-sha1   (b32/decode-bytes "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"))
+(def sec-sha256 (b32/decode-bytes "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA"))
+
+(def vectors
+  (list
+    (list 59          "sha1"   "94287082")
+    (list 1111111109  "sha1"   "07081804")
+    (list 1234567890  "sha1"   "89005924")
+    (list 2000000000  "sha1"   "69279037")
+    (list 59          "sha256" "46119246")
+    (list 1111111109  "sha256" "68084774")
+    (list 1234567890  "sha256" "91819424")
+    (list 2000000000  "sha256" "90698825")))
+
+(def rows
+  (list/map
+    (fn (v)
+      (let ((t (nth v 0)) (alg (nth v 1)) (want (nth v 2))
+            (sec (if (= alg "sha256") sec-sha256 sec-sha1))
+            (got (totp sec t 30 8 alg))
+            (ok  (str/const-eq? got want)))
+        (assert ok (str "RFC 6238 mismatch at t=" t " " alg ": got " got " want " want))
+        (list (time/format-iso t) alg got want (if ok "PASS" "FAIL"))))
+    vectors))
+
+(println (table/format (list "UTC Time" "Algo" "TOTP" "RFC 6238" "Check") rows))
+(map "vectors_verified" (len rows) "all_passed" true)

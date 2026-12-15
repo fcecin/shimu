@@ -1,0 +1,82 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/lang/perl/ext.shimu — Perl Language Extension for shimu
+; ============================================================================
+
+(def PERL_INFO nil)
+
+(defn perl-detect-impl (ctx)
+  (let ((pp (sys/which "perl")))
+    (if (nil? pp)
+      (map "ready" false "detail" "perl not found on PATH")
+      (let ((vr (try (proc/run (list pp "-e" "print $^V") (map "timeout_ms" 5000 "stdin" ""))
+                     (catch _ (map "code" 1 "out" ""))))
+            (ver (str/trim (get vr "out" ""))))
+        (if (not (= (get vr "code" 1) 0))
+          (map "ready" false "detail" (str pp " failed version probe"))
+          (map "ready" true "path" pp "version" ver "detail" (str pp " (Perl " ver ")")))))))
+
+(defn perl/info ()
+  (when (nil? PERL_INFO) (set! PERL_INFO (perl-detect-impl (map))))
+  PERL_INFO)
+
+(defn perl-eval-raw (code)
+  (let ((info (perl/info)))
+    (when (not (get info "ready" false)) (error "perl/eval: perl not found"))
+    ; Route user print to STDERR so stdout returns only the evaluated value; newline guards # comments
+    (let ((wrapped (str "open(my $__orig, '>&', STDOUT); open(STDOUT, '>&', STDERR); my $__v = scalar(do {\n"
+                        code "\n}); print $__orig (defined $__v ? $__v : '');")))
+      (proc/run (list (get info "path") "-e" wrapped)))))
+
+(defn perl/eval (code)
+  (let ((r (perl-eval-raw code)))
+    (when (not (= (get r "code") 0))
+      (error (str "perl/eval failed: " (get r "err" ""))))
+    (get r "out" "")))
+
+(defn perl/subst (text pattern repl)
+  (let ((info (perl/info)))
+    (when (not (get info "ready" false)) (error "perl/subst: perl not found"))
+    ; Safe backreference expansion ($1..$99 and \1..\99) without eval code injection
+    (let ((script "BEGIN { $P = shift @ARGV; $R = shift @ARGV; } s/$P/ my @ms=@-; my @me=@+; my $src=$_; my $out = $R; $out =~ s{(?:\\$|\\\\)([1-9]\\d*)}{ defined $ms[$1] ? substr($src, $ms[$1], $me[$1] - $ms[$1]) : '' }ge; $out /ge;")
+          (r (proc/run (list (get info "path") "-0777" "-pe" script "--" pattern repl)
+                       (map "stdin" text))))
+      (when (not (= (get r "code") 0))
+        (error (str "perl/subst failed: " (get r "err" ""))))
+      (get r "out" ""))))
+
+(defn perl/run (script args)
+  (let ((info (perl/info))
+        (sp (if (and (str? script) (str/starts-with? script "-") (not (= script "-"))) (str "./" script) script))
+        (argv (list (get info "path") sp)) (i 0))
+    (when (not (get info "ready" false)) (error "perl/run: perl not found"))
+    (while (< i (len args)) (set! argv (push argv (nth args i))) (set! i (+ i 1)))
+    (proc/run argv)))
+
+(ext/define (map
+  "name"     "perl"
+  "kind"     "language"
+  "version"  "1.0.0"
+  "summary"  "Perl runtime extension (eval, full Perl regex subst, and script runner)"
+  "license"  "Artistic / GPL (upstream Perl)"
+  "upstream" (map "url" "https://www.perl.org/" "ref" "perl")
+  "requires" (list)
+  "needs"    (list "exec" "fs-read")
+  "detect"   perl-detect-impl
+  "api"      (map "info" perl/info "eval" perl/eval "subst" perl/subst "run" perl/run)
+  "exports"  (fn (ctx) (set! PERL_INFO (perl-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (cond
+                 ((= (len args) 0) (println (json/encode (perl/info))) 0)
+                 ((= (nth args 0) "-e")
+                  (when (< (len args) 2) (eprintln "usage: run perl -e <code>") (sys/exit 2))
+                  (let ((r (perl-eval-raw (nth args 1))))
+                    (when (> (str/len (get r "err" "")) 0) (eprintln (get r "err")))
+                    (if (= (get r "code") 0)
+                      (do (println (get r "out" "")) 0)
+                      (get r "code"))))
+                 (else
+                  (let ((r (perl/run (nth args 0) (rest args))))
+                    (when (> (str/len (get r "out" "")) 0) (print (get r "out")))
+                    (when (> (str/len (get r "err" "")) 0) (eprintln (get r "err")))
+                    (get r "code")))))))

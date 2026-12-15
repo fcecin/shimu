@@ -1,0 +1,80 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/tools/git/ext.shimu — Git Repository Query & Automation Extension
+; ============================================================================
+
+(def GIT_INFO nil)
+
+(defn git-detect-impl (ctx)
+  (let ((gp (sys/which "git")))
+    (if (nil? gp)
+      (map "ready" false "detail" "git not found on PATH")
+      (let ((vr (try (proc/run (list gp "--version") (map "timeout_ms" 5000 "stdin" ""))
+                     (catch _ (map "code" 1 "out" ""))))
+            (ver (str/trim (get vr "out" ""))))
+        (if (not (= (get vr "code" 1) 0))
+          (map "ready" false "detail" (str gp " failed --version"))
+          (map "ready" true "path" gp "version" ver "detail" (str gp " (" ver ")")))))))
+
+(defn ext-git-info ()
+  (when (nil? GIT_INFO) (set! GIT_INFO (git-detect-impl (map))))
+  GIT_INFO)
+
+(defn ext-git-exec (repo-dir args)
+  (let ((info (ext-git-info))
+        (argv (list (get info "path"))))
+    (when (not (get info "ready" false)) (error "git/exec: git not found"))
+    (when (and (not (nil? repo-dir)) (> (str/len repo-dir) 0))
+      (set! argv (push argv "-C")) (set! argv (push argv repo-dir)))
+    (for (a args) (set! argv (push argv a)))
+    (let ((r (proc/run argv)))
+      (when (not (= (get r "code") 0))
+        (error (str "git failed: " (get r "err" ""))))
+      (get r "out" ""))))
+
+(defn ext-git-branch (repo-dir) (str/trim (ext-git-exec repo-dir (list "rev-parse" "--abbrev-ref" "HEAD"))))
+(defn ext-git-rev    (repo-dir) (str/trim (ext-git-exec repo-dir (list "rev-parse" "--short" "HEAD"))))
+
+(defn ext-git-log (repo-dir limit)
+  (let ((n (if (or (nil? limit) (<= limit 0)) 10 limit))
+        (raw (ext-git-exec repo-dir (list "log" (str "-n" n) "--pretty=format:%h\t%an\t%cd\t%s" "--date=short")))
+        (lines (str/split (str/trim raw) "\n"))
+        (out (list)))
+    (for (ln lines)
+      (when (> (str/len ln) 0)
+        (let ((p (str/split ln "\t")))
+          (when (>= (len p) 4)
+            (let ((subj (str/join (rest (rest (rest p))) "\t")))
+              (set! out (push out (map "hash" (nth p 0) "author" (nth p 1) "date" (nth p 2) "subject" subj))))))))
+    out))
+
+(defn ext-git-status (repo-dir)
+  (let ((raw (ext-git-exec repo-dir (list "status" "--porcelain")))
+        (lines (str/split raw "\n")) (out (list)))
+    (for (ln lines)
+      (when (> (str/len ln) 0) (set! out (push out ln))))
+    out))
+
+(ext/define (map
+  "name"     "git"
+  "kind"     "tool"
+  "version"  "1.0.0"
+  "summary"  "Git repository query & automation extension (branch, rev, structured log, status)"
+  "license"  "GPL-2.0 (upstream Git)"
+  "upstream" (map "url" "https://git-scm.com/" "ref" "git")
+  "requires" (list)
+  "needs"    (list "exec" "fs-read")
+  "detect"   git-detect-impl
+  "api"      (map "info" ext-git-info "exec" ext-git-exec "branch" ext-git-branch "rev" ext-git-rev "log" ext-git-log "status" ext-git-status)
+  "exports"  (fn (ctx) (set! GIT_INFO (git-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (if (= (len args) 0)
+                 (let ((summary (try (map "branch" (ext-git-branch ".") "rev" (ext-git-rev ".") "log" (ext-git-log "." 5))
+                                     (catch _ (ext-git-info)))))
+                   (println (json/encode summary true)) 0)
+                 (let ((info (ext-git-info)))
+                   (when (not (get info "ready" false)) (error "git: git not found"))
+                   (let ((r (proc/run (concat (list (get info "path")) args))))
+                     (when (> (str/len (get r "out" "")) 0) (print (get r "out")))
+                     (when (> (str/len (get r "err" "")) 0) (eprintln (get r "err")))
+                     (get r "code")))))))

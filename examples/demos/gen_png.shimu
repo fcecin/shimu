@@ -1,0 +1,53 @@
+#!/usr/bin/env shimu
+; gen_png.shimu — Pure-core zero-dependency valid 2x2 RGB PNG image encoder.
+; Uses hash/adler32-bytes (RFC 1950 zlib), hash/crc32-bytes (IEEE CRC-32),
+; bytes/pack-be|le, bytes/index-of, and b64/encode-bytes.
+; Runs even under `env -i PATH="" --allow ""`.
+
+(defn png-chunk (tag payload)
+  (let ((body (concat (str/to-bytes tag) payload)))
+    (concat (bytes/pack-be (len payload) 4)
+            body
+            (hex/decode-bytes (hash/crc32-bytes body)))))
+
+(defn zlib-store (raw)
+  (let ((n (len raw)))
+    (assert (<= n 65535) "single stored deflate block max 65535 bytes")
+    (concat (list 120 1 1)
+            (bytes/pack-le n 2)
+            (bytes/pack-le (bit/xor n 65535) 2)
+            raw
+            (hex/decode-bytes (hash/adler32-bytes raw)))))
+
+(defn encode-rgb-png (w h rows)
+  (assert (and (> w 0) (> h 0)) "PNG width and height must be positive")
+  (assert (= (len rows) h) (str "expected " h " rows, got " (len rows)))
+  (list/map (fn (row)
+              (assert (= (len row) (* w 3))
+                      (str "expected row of " (* w 3) " RGB bytes, got " (len row))))
+            rows)
+  (let ((ihdr (concat (bytes/pack-be w 4) (bytes/pack-be h 4) (list 8 2 0 0 0)))
+        (raw  (list/reduce (fn (acc row) (concat acc (list 0) row)) (list) rows)))
+    (concat (list 137 80 78 71 13 10 26 10)
+            (png-chunk "IHDR" ihdr)
+            (png-chunk "IDAT" (zlib-store raw))
+            (png-chunk "IEND" (list)))))
+
+; 2x2 RGB checkerboard: [Red, Green] on row 0, [Blue, White] on row 1
+(def png-bytes
+  (encode-rgb-png 2 2
+    (list (list 255 0 0   0 255 0)
+          (list 0 0 255   255 255 255))))
+
+(def summary
+  (map "width"   2
+       "height"  2
+       "bytes"   (len png-bytes)
+       "ihdr_at" (bytes/index-of png-bytes (str/to-bytes "IHDR"))
+       "idat_at" (bytes/index-of png-bytes (str/to-bytes "IDAT"))
+       "iend_at" (bytes/index-of png-bytes (str/to-bytes "IEND"))
+       "sha256"  (hash/sha256-bytes png-bytes)
+       "png_b64" (b64/encode-bytes png-bytes)))
+
+(println (json/encode summary true))
+summary

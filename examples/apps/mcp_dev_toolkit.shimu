@@ -1,0 +1,396 @@
+#!/usr/bin/env shimu
+; mcp_dev_toolkit is a live MCP server (JSON-RPC 2.0 on stdio) with six developer tools.
+;
+;   mcp_dev_toolkit.shimu              Serve MCP. Each line of stdin is one request.
+;   mcp_dev_toolkit.shimu --help       Show the help.
+;   mcp_dev_toolkit.shimu --self-test  Start the server as a child process and test it over stdio.
+;
+; `mcp/serve` does the protocol work (initialize, tools/list, tools/call and the errors).
+; This file gives the tools. The run_c0 tool and the self-test need a Linux x86_64 host.
+
+(def server-info (map "name" "mcp-dev-toolkit" "version" "1.0.0"))
+
+;; Arguments. `mcp/serve` does not compare the arguments with the schema. Thus each tool does.
+
+(def json-type (map "str" "string" "int" "integer" "bool" "boolean" "list" "array" "map" "object"))
+
+; Return the argument `name`, or `default` when the client did not give it.
+(defn opt-arg (args name kind default)
+  (let ((v (get args name)))
+    (cond ((nil? v) default)
+          ((= (type v) kind) v)
+          (else (error (str "argument '" name "' must be a JSON " (get json-type kind)))))))
+
+(defn arg (args name kind)
+  (when (nil? (get args name)) (error (str "missing argument '" name "'")))
+  (opt-arg args name kind nil))
+
+;; eval_expr. A PEG grammar parses the text, and the evaluator does checked 64-bit arithmetic.
+
+; `peg/parse` gives the captures in pre-order. A capture contains each subsequent capture
+; that does not end after it. A "sum" or a "prod" contains its operands with an "op" between them.
+(def expr-grammar
+  (map "expr"  '("seq" ("ref" "ws") ("ref" "sum") ("ref" "ws"))
+       "sum"   '("cap" "sum" ("seq" ("ref" "prod")
+                                    ("star" ("seq" ("ref" "ws") ("cap" "op" ("class" "+-")) ("ref" "ws") ("ref" "prod")))))
+       "prod"  '("cap" "prod" ("seq" ("ref" "unary")
+                                     ("star" ("seq" ("ref" "ws") ("cap" "op" ("class" "*/%")) ("ref" "ws") ("ref" "unary")))))
+       "unary" '("choice" ("cap" "neg" ("seq" "-" ("ref" "ws") ("ref" "unary"))) ("ref" "atom"))
+       "atom"  '("choice" ("cap" "num" ("plus" ("range" "0" "9")))
+                          ("seq" "(" ("ref" "ws") ("ref" "sum") ("ref" "ws") ")"))
+       "ws"    '("star" ("class" " \t\r\n"))))
+
+(def int-min (- -9223372036854775807 1))
+
+; When the result of + - * is not in the 64-bit range, shimu gives a wrapped result and no
+; error. This function finds this condition and stops with an error. / and % give their own errors.
+(defn arith (op a b)
+  (let ((r (case op ("+" (+ a b)) ("-" (- a b)) ("*" (* a b)) ("/" (/ a b)) ("%" (% a b)))))
+    (when (case op
+            ("+" (and (= (< a 0) (< b 0)) (not (= (< r 0) (< a 0)))))
+            ("-" (and (not (= (< a 0) (< b 0))) (not (= (< r 0) (< a 0)))))
+            ("*" (and (not (= a 0)) (or (and (= a -1) (= b int-min)) (not (= (/ r a) b)))))
+            (else false))
+      (error (str "integer overflow: " a " " op " " b)))
+    r))
+
+; Evaluate the capture at index `i`. Return the value and the index of the next capture.
+(defn eval-capture (caps i)
+  (let ((c (nth caps i)))
+    (case (get c "tag")
+      ("num" (list (try (to-int (get c "text"))
+                     (catch e (error (str "number out of 64-bit range: " (get c "text")))))
+                   (+ i 1)))
+      ("neg" (if (and (< (+ i 1) (len caps))
+                      (= (get (nth caps (+ i 1)) "tag") "num")
+                      (= (get (nth caps (+ i 1)) "text") "9223372036854775808"))
+               (list int-min (+ i 2))
+               (let ((r (eval-capture caps (+ i 1))))
+                 (list (arith "-" 0 (first r)) (nth r 1)))))
+      (else
+        (let ((r (eval-capture caps (+ i 1))) (acc (first r)) (j (nth r 1)))
+          (while (and (< j (len caps)) (<= (get (nth caps j) "end") (get c "end")))
+            (let ((rhs (eval-capture caps (+ j 1))))
+              (set! acc (arith (get (nth caps j) "text") acc (first rhs)))
+              (set! j (nth rhs 1))))
+          (list acc j))))))
+
+(defn eval-expr (args)
+  (let ((m (peg/parse expr-grammar "expr" (arg args "expression" "str"))))
+    ; `peg/parse` tells only where the longest valid prefix ends, thus "near".
+    (unless (get m "ok")
+      (error (str "syntax error near byte " (get m "end") ": " (json/encode (get m "rest")))))
+    (map "value" (first (eval-capture (get m "captures") 0)))))
+
+;; The other tools.
+
+; `mcp/serve` sends a string result as it is. Thus this tool encodes its result, so that each
+; result is JSON.
+(defn parse-toml (args)
+  (let ((pointer (opt-arg args "pointer" "str" ""))
+        (value (json/ptr (toml/parse (arg args "text" "str")) pointer)))
+    (when (nil? value) (error (str "no value at JSON pointer " (json/encode pointer))))
+    (json/encode value)))
+
+(defn inspect-zip (args)
+  (let ((entries (zip/list (b64/decode-bytes (arg args "zip_base64" "str")))))
+    (map "count" (len entries)
+         "total_size" (list/sum (list/map (fn (e) (get e "size")) entries))
+         "entries" entries)))
+
+; The program runs in a new empty directory. This function removes the directory after
+; the run, also after an error.
+(defn run-c0 (args)
+  (let ((source (arg args "source" "str"))
+        (argv (opt-arg args "args" "list" (list)))
+        (stdin (opt-arg args "stdin" "str" ""))
+        (preamble (opt-arg args "preamble" "bool" true))
+        (timeout (opt-arg args "timeout_ms" "int" 5000)))
+    (unless (list/all? str? argv) (error "argument 'args' must be an array of strings"))
+    (unless (and (>= timeout 1) (<= timeout 60000)) (error "argument 'timeout_ms' must be 1..60000"))
+    (let ((dir (fs/mktemp "run_c0_" true))
+          (r (try (cc/exec source (map "args" argv "stdin" stdin "preamble" preamble
+                                              "timeout_ms" timeout "cwd" dir))
+                  (catch e (do (fs/rm dir) (error e))))))
+      (fs/rm dir)
+      r)))
+
+(defn query-datalog (args)
+  (let ((rows (datalog/query (arg args "facts" "list") (opt-arg args "rules" "list" (list))
+                             (arg args "goal" "list"))))
+    (map "count" (len rows) "rows" rows)))
+
+; Chart layout in SVG units. The value limit keeps (* value plot-h) in 64 bits.
+(def bar-w 40) (def bar-gap 16) (def plot-h 120) (def plot-top 32) (def max-value 1000000000000000)
+
+(defn bar-node (i bar peak)
+  (let ((x (+ bar-gap (* i (+ bar-w bar-gap))))
+        (h (/ (* (get bar "value") plot-h) peak))
+        (base (+ plot-top plot-h))
+        (mid (+ x (/ bar-w 2))))
+    (list "g"
+      (list "rect" (map "x" x "y" (- base h) "width" bar-w "height" h "fill" "#4c78a8"))
+      (list "text" (map "x" mid "y" (- base h 4) "text-anchor" "middle") (get bar "value"))
+      (list "text" (map "x" mid "y" (+ base 16) "text-anchor" "middle") (get bar "label")))))
+
+(defn render-svg-bar (args)
+  (let ((title (opt-arg args "title" "str" "")) (bars (arg args "bars" "list")))
+    (unless (and (>= (len bars) 1) (<= (len bars) 64)) (error "argument 'bars' must hold 1 to 64 bars"))
+    (unless (list/all? (fn (b) (and (map? b) (str? (get b "label")) (int? (get b "value"))
+                                    (>= (get b "value") 0) (<= (get b "value") max-value)))
+                       bars)
+      (error (str "each bar must be {\"label\": string, \"value\": integer 0.." max-value "}")))
+    (svg/render
+      (concat
+        (list "svg" (map "xmlns" "http://www.w3.org/2000/svg" "font-family" "sans-serif" "font-size" 12
+                         "width" (+ bar-gap (* (len bars) (+ bar-w bar-gap))) "height" (+ plot-top plot-h 24))
+              (if (= title "") nil (list "text" (map "x" bar-gap "y" 20 "font-size" 14) title)))
+        (let ((peak (max 1 (apply max (list/map (fn (b) (get b "value")) bars)))))
+          (list/map (fn (ib) (bar-node (first ib) (nth ib 1) peak)) (list/enumerate bars)))))))
+
+;; The registry that `mcp/serve` publishes.
+
+(defn prop (kind description) (map "type" kind "description" description))
+
+(defn tool (description properties required handler)
+  (map "description" description
+       "schema" (map "type" "object" "properties" properties "required" required)
+       "handler" handler))
+
+(def tools
+  (map
+    "eval_expr"
+    (tool "Evaluate integer arithmetic: 64-bit integers, + - * / % with C precedence, unary minus, and parentheses to a depth of 10. Division truncates toward zero. An overflow is an error. Result: {\"value\": int}."
+          (map "expression" (prop "string" "The expression, for example \"2 + 3 * (7 - 4)\""))
+          (list "expression") eval-expr)
+    "parse_toml"
+    (tool "Parse a TOML 1.0 document and return it as JSON. Floats and date-times become JSON strings."
+          (map "text" (prop "string" "The TOML document")
+               "pointer" (prop "string" "Optional RFC 6901 JSON pointer to one value, for example \"/package/name\""))
+          (list "text") parse-toml)
+    "inspect_zip"
+    (tool "List the entries of a ZIP archive. Result: {\"count\", \"total_size\", \"entries\": [{name, size, compressed_size, method, crc32}]}."
+          (map "zip_base64" (prop "string" "The ZIP archive in standard base64"))
+          (list "zip_base64") inspect-zip)
+    "run_c0"
+    (tool "Compile a C0 program (a C subset with puts, printf and malloc) with the shimu Stage-0 compiler and run it natively on Linux x86_64. Result: {\"code\", \"out\", \"err\", \"elf_bytes\"}."
+          (map "source" (prop "string" "C0 source with int main(int argc, char **argv)")
+               "args" (map "type" "array" "items" (map "type" "string") "description" "Command-line arguments")
+               "stdin" (prop "string" "Standard input of the program (default empty)")
+               "preamble" (prop "boolean" "Add the libc preamble (default true). Without it, the program has no puts, printf or syscalls")
+               "timeout_ms" (map "type" "integer" "minimum" 1 "maximum" 60000 "description" "Time limit (default 5000)"))
+          (list "source") run-c0)
+    "query_datalog"
+    (tool "Run a Datalog query. An atom is an array such as [\"edge\", \"a\", \"b\"]. A rule is {\"head\": atom, \"body\": [atom, ...]}. A string that starts with ? is a variable. Result: {\"count\", \"rows\"}."
+          (map "facts" (map "type" "array" "description" "Ground atoms")
+               "rules" (map "type" "array" "description" "Rules (default none)")
+               "goal" (map "type" "array" "description" "The goal atom, for example [\"reach\", \"a\", \"?to\"]"))
+          (list "facts" "goal") query-datalog)
+    "render_svg_bar"
+    (tool "Render an SVG bar chart. Result: the SVG text."
+          (map "title" (prop "string" "Optional chart title")
+               "bars" (map "type" "array" "description" "1 to 64 bars"
+                           "items" (map "type" "object" "required" (list "label" "value")
+                                        "properties" (map "label" (map "type" "string")
+                                                          "value" (map "type" "integer" "minimum" 0 "maximum" max-value)))))
+          (list "bars") render-svg-bar)))
+
+(defn usage ()
+  (str "Usage: mcp_dev_toolkit.shimu [--help | --self-test]\n\n"
+       "With no argument, the script serves MCP on stdin and stdout, one JSON-RPC 2.0 message on\n"
+       "each line. MCP client configuration: {\"command\": \"/path/to/mcp_dev_toolkit.shimu\"}\n"
+       "--self-test starts the server as a child process and tests each tool over stdio.\n\n"
+       "Tools: " (str/join (list/sort (keys tools)) ", ") "\n\n"
+       "WARNING: run_c0 runs the program of the client with the rights of this server.\n"
+       "Connect only clients that you trust."))
+
+;; Self-test. It starts the server as a child process and sends MCP requests to it over stdio.
+
+(def checks 0)
+
+(defn check (label got want)
+  (unless (= got want)
+    (error (str label ": got " (json/encode got) ", want " (json/encode want))))
+  (set! checks (+ checks 1))
+  (println "ok" label))
+
+; Return the command that started this process without user arguments.
+; Uses /proc/<pid>/cmdline on Linux to preserve exact interpreter flags (e.g. --pure-sh),
+; and falls back portably to (sys/script-path) on macOS/BSD/Windows.
+(defn self-command ()
+  (let ((cmdp (str "/proc/" (sys/pid) "/cmdline"))
+        (words (if (fs/file? cmdp)
+                 (try
+                   (let ((bs (fs/read-bytes cmdp)) (out (list)) (cur (list)))
+                     (for (b bs)
+                       (if (= b 0)
+                         (do (set! out (push out (if (= (len cur) 0) "" (str/from-bytes cur))))
+                             (set! cur (list)))
+                         (set! cur (push cur b))))
+                     (when (> (len cur) 0) (set! out (push out (str/from-bytes cur))))
+                     out)
+                   (catch _ (list)))
+                 (list))))
+    (if (> (len words) (len (sys/args)))
+      (list/drop-last words (len (sys/args)))
+      (let ((sp (sys/script-path))
+            (nb (try (env/get "SHIMU_NATIVE_BIN" "") (catch _ "")))
+            (dh (try (env/get "SHIMU_HOME" "") (catch _ "")))
+            (wb (try (sys/which "shimu") (catch _ nil)))
+            (bin (cond
+                   ((and (= (sys/runtime) "c") (> (str/len nb) 0) (fs/file? nb)) nb)
+                   ((and (> (str/len dh) 0) (fs/file? (path/join dh "shimu"))) (path/join dh "shimu"))
+                   ((and (str? wb) (> (str/len wb) 0)) wb)
+                   (else "shimu")))
+            (base (if (= (sys/runtime) "sh") (list bin "--pure-sh") (list bin))))
+        (when (or (nil? sp) (= sp "")) (error "self-test: cannot determine script path"))
+        (push base sp)))))
+
+(defn send (h id method params)
+  (let ((msg (map "jsonrpc" "2.0" "id" id "method" method "params" params)))
+    (proc/write h (str (json/encode (if (nil? id) (dissoc msg "id") msg)) "\n"))))
+
+; Read the response to request `id`. A notification gets no response, thus the next line
+; must be the response to the next request.
+(defn recv (h id)
+  (let ((line (proc/read-line h 60000)))
+    (when (nil? line) (error (str "the server closed stdout before response " id)))
+    (let ((msg (try (json/parse line) (catch e (error (str "response is not JSON: " line))))))
+      (unless (= (get msg "id") id) (error (str "want response " id ", got: " line)))
+      msg)))
+
+(defn rpc (h id method params) (send h id method params) (recv h id))
+
+; Return (isError text) of the tool result.
+(defn call-tool (h id tool arguments)
+  (let ((r (get (rpc h id "tools/call" (map "name" tool "arguments" arguments)) "result")))
+    (list (get r "isError") (get (first (get r "content")) "text"))))
+
+; Return the parsed JSON of a tool result that must not be an error.
+(defn call-json (h id tool arguments)
+  (let ((r (call-tool h id tool arguments)))
+    (when (first r) (error (str tool " failed: " (nth r 1))))
+    (json/parse (nth r 1))))
+
+(def init-params (map "protocolVersion" "2024-11-05" "capabilities" (map)
+                      "clientInfo" (map "name" "self-test" "version" "1.0.0")))
+(def init-want (map "protocolVersion" "2024-11-05" "capabilities" (map "tools" (map)) "serverInfo" server-info))
+(def tool-names (list "eval_expr" "inspect_zip" "parse_toml" "query_datalog" "render_svg_bar" "run_c0"))
+
+; On the sh runtime, the compilation of the preamble takes 8 to 30 s. Thus the test program
+; has no preamble, and it gives its result in the exit code.
+(def c0-args
+  (map "args" (list "20" "22") "preamble" false
+       "source" (str/join (list
+                  "int num(char *s) { int n = 0; while (*s) { n = n * 10 + (*s - 48); s++; } return n; }"
+                  "int main(int argc, char **argv) {"
+                  "  int sum = 0;"
+                  "  for (int i = 1; i < argc; i++) sum += num(argv[i]);"
+                  "  return sum;"
+                  "}") "\n")))
+
+(def toml-doc (str/join (list "[package]" "name = \"demo\"" "version = \"1.2.0\"" "keywords = [\"mcp\", \"shimu\"]"
+                              "" "[dependencies]" "peg = { version = \"0.3\", optional = true }" "") "\n"))
+
+(def svg-want (str "<svg font-family=\"sans-serif\" font-size=\"12\" height=\"176\" width=\"128\" xmlns=\"http://www.w3.org/2000/svg\">"
+                   "<text font-size=\"14\" x=\"16\" y=\"20\">Build &lt;ms&gt;</text>"
+                   "<g><rect fill=\"#4c78a8\" height=\"30\" width=\"40\" x=\"16\" y=\"122\"/>"
+                   "<text text-anchor=\"middle\" x=\"36\" y=\"118\">40</text><text text-anchor=\"middle\" x=\"36\" y=\"168\">c</text></g>"
+                   "<g><rect fill=\"#4c78a8\" height=\"120\" width=\"40\" x=\"72\" y=\"32\"/>"
+                   "<text text-anchor=\"middle\" x=\"92\" y=\"28\">160</text><text text-anchor=\"middle\" x=\"92\" y=\"168\">pure-sh</text></g></svg>"))
+
+; The server `m` puts its temporary files in `dir`. On the sh runtime, each request makes
+; all subsequent work slower. Thus run_c0, the slowest tool, comes first.
+(defn run-session (m dir)
+  (check "initialize" (get (rpc m 1 "initialize" init-params) "result") init-want)
+  (send m nil "notifications/initialized" (map))
+  (let ((listed (get-in (rpc m 2 "tools/list" (map)) (list "result" "tools"))))
+    (check "tools/list: names" (list/map (fn (t) (get t "name")) listed) tool-names)
+    (check "tools/list: input schemas" (list/map (fn (t) (get t "inputSchema")) listed)
+           (list/map (fn (n) (get-in tools (list n "schema"))) tool-names)))
+  (let ((r (call-json m 3 "run_c0" c0-args)))
+    (check "run_c0: exit code from the arguments" (list (get r "code") (get r "out") (get r "err")) (list 42 "" "")))
+  (check "eval_expr: 2 + 3 * (7 - 4) % 5 - -6"
+         (call-json m 4 "eval_expr" (map "expression" "2 + 3 * (7 - 4) % 5 - -6")) (map "value" 12))
+  (check "eval_expr: division by zero is a tool error"
+         (call-tool m 5 "eval_expr" (map "expression" "1 / (2 - 2)")) (list true "/: division by zero"))
+  (check "eval_expr: 64-bit overflow is a tool error"
+         (call-tool m 6 "eval_expr" (map "expression" "9223372036854775807 + 1"))
+         (list true "integer overflow: 9223372036854775807 + 1"))
+  (check "parse_toml: document"
+         (call-json m 7 "parse_toml" (map "text" toml-doc))
+         (map "package" (map "name" "demo" "version" "1.2.0" "keywords" (list "mcp" "shimu"))
+              "dependencies" (map "peg" (map "version" "0.3" "optional" true))))
+  (check "parse_toml: JSON pointer"
+         (call-json m 8 "parse_toml" (map "text" toml-doc "pointer" "/package/keywords/1")) "shimu")
+  ; Expected CRC-32 values come from Python zlib. The compressed size depends on the runtime.
+  (let ((zip (zip/create (list (map "name" "README.md" "data" "# demo\n" "compress" false)
+                               (map "name" "src/notes.txt" "data" (str/repeat "shimu mcp " 12)))))
+        (r (call-json m 9 "inspect_zip" (map "zip_base64" (b64/encode-bytes zip)))))
+    (check "inspect_zip: entries"
+           (list/map (fn (e) (list (get e "name") (get e "size") (get e "method") (get e "crc32")
+                                   (<= (get e "compressed_size") (get e "size"))))
+                     (get r "entries"))
+           (list (list "README.md" 7 "store" 1180756464 true)
+                 (list "src/notes.txt" 120 "deflate" 3024153961 true)))
+    (check "inspect_zip: totals" (list (get r "count") (get r "total_size")) (list 2 127)))
+  (check "query_datalog: transitive reach"
+         (call-json m 10 "query_datalog"
+                    (map "facts" '(("edge" "a" "b") ("edge" "b" "c") ("edge" "c" "d") ("edge" "x" "y"))
+                         "rules" (list (map "head" '("reach" "?x" "?y") "body" '(("edge" "?x" "?y")))
+                                       (map "head" '("reach" "?x" "?z") "body" '(("reach" "?x" "?y") ("edge" "?y" "?z"))))
+                         "goal" '("reach" "a" "?to")))
+         (map "count" 3 "rows" '(("reach" "a" "b") ("reach" "a" "c") ("reach" "a" "d"))))
+  (check "render_svg_bar: SVG text"
+         (call-tool m 11 "render_svg_bar"
+                    (map "title" "Build <ms>"
+                         "bars" (list (map "label" "c" "value" 40) (map "label" "pure-sh" "value" 160))))
+         (list false svg-want))
+  (check "unknown tool: error -32602" (get (rpc m 12 "tools/call" (map "name" "no_such_tool")) "error")
+         (map "code" -32602 "message" "unknown tool: no_such_tool"))
+  (check "unknown method: error -32601" (get (rpc m 13 "tools/destroy" (map)) "error")
+         (map "code" -32601 "message" "method not found: tools/destroy"))
+  (proc/close-stdin m)
+  (check "server exits with code 0 at end of input" (get (proc/wait m 30000) "code") 0)
+  (check "server leaves no temporary files" (fs/list dir) (list)))
+
+; Stop the server if it is still alive. Close its input and wait first, because SIGKILL to
+; a shimu process does not stop the program that its `cc/exec` started.
+(defn stop-server (h)
+  (try (do (proc/close-stdin h)
+           (when (get (proc/wait h 15000) "timed_out")
+             (proc/kill h "KILL")
+             (proc/wait h 5000)))
+       (catch e nil)))
+
+(def signals (list "INT" "TERM" "HUP"))
+
+; This function removes the temporary directory and stops the server after a pass, a failure
+; or a signal.
+(defn self-test ()
+  (let ((dir (fs/mktemp "mcp_dev_toolkit_" true)) (server nil) (failure nil))
+    (list/map (fn (s) (sys/trap s (fn (sig) (error (str "stopped by SIG" sig))))) signals)
+    (set! failure
+      (try (do (set! server (proc/spawn (self-command) (map "env" (map "TMPDIR" dir) "stderr" "merge")))
+               (run-session server dir)
+               nil)
+           (catch e e)))
+    (when server (stop-server server))
+    (fs/rm dir)
+    (list/map (fn (s) (sys/trap s "default")) signals)
+    (when failure
+      (eprintln "FAIL" failure)
+      (sys/exit 1))
+    (println "PASS" checks "checks")))
+
+;; Entry point.
+
+(let ((argv (sys/args)))
+  (cond ((= argv (list))
+         ; Exit after the session. Then `shimu --mcp` (which serves the value of the script)
+         ; also works, because this script serves the session itself.
+         (mcp/serve tools server-info)
+         (sys/exit 0))
+        ((or (= argv (list "--help")) (= argv (list "-h"))) (println (usage)))
+        ((= argv (list "--self-test")) (self-test))
+        (else (eprintln (usage)) (sys/exit 2))))

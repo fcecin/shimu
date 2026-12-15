@@ -1,0 +1,64 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/compilers/nasm/ext.shimu — Netwide Assembler Extension (nasm)
+; ============================================================================
+
+(def NASM_INFO nil)
+
+(defn nasm-detect-impl (ctx)
+  (let ((np (sys/which "nasm")))
+    (if (nil? np)
+      (map "ready" false "detail" "nasm not found on PATH (apt install nasm / brew install nasm)")
+      (let ((vr (try (proc/run (list np "-v") (map "timeout_ms" 5000 "stdin" ""))
+                     (catch _ (map "code" 1 "out" ""))))
+            (ver (str/trim (get vr "out" ""))))
+        (if (not (= (get vr "code" 1) 0))
+          (map "ready" false "detail" (str np " failed -v"))
+          (map "ready" true "path" np "version" ver "detail" (str np " (" ver ")")))))))
+
+(defn nasm/info ()
+  (when (nil? NASM_INFO) (set! NASM_INFO (nasm-detect-impl (map))))
+  NASM_INFO)
+
+(defn nasm/assemble (src out opts)
+  (let ((info (nasm/info))
+        (o (if (nil? opts) (map) opts)))
+    (when (not (get info "ready" false)) (error "nasm/assemble: nasm not found"))
+    (let ((fmt  (get o "format" "bin"))
+          (argv (list (get info "path") "-f" fmt "-o" out))
+          (inc  (get o "include_dirs" (list))) (i 0))
+      (while (< i (len inc))
+        (let ((d (nth inc i)))
+          (set! argv (push argv "-I"))
+          (set! argv (push argv (if (or (str/ends-with? d "/") (str/ends-with? d "\\")) d (str d "/")))))
+        (set! i (+ i 1)))
+      (set! argv (push argv src))
+      (let ((r (proc/run argv)))
+        (when (not (= (get r "code") 0))
+          (error (str "nasm/assemble failed:\n" (get r "err" "") (get r "out" ""))))
+        out))))
+
+(ext/define (map
+  "name"     "nasm"
+  "kind"     "compiler"
+  "version"  "1.0.0"
+  "summary"  "Netwide Assembler extension (16-bit DOS .COM, elf64, macho64, win64)"
+  "license"  "BSD-2-Clause (upstream NASM)"
+  "upstream" (map "url" "https://www.nasm.us/" "ref" "nasm")
+  "requires" (list)
+  "needs"    (list "exec" "fs-read" "fs-write")
+  "detect"   nasm-detect-impl
+  "api"      (map "info" nasm/info "assemble" nasm/assemble)
+  "exports"  (fn (ctx) (set! NASM_INFO (nasm-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (cond
+                 ((or (= (len args) 0) (= (nth args 0) "--version") (= (nth args 0) "-v"))
+                  (println (json/encode (nasm/info))) 0)
+                 ((< (len args) 2)
+                  (eprintln "usage: run compilers/nasm <src.asm> <out> [format]")
+                  2)
+                 (else
+                  (nasm/assemble (nth args 0) (nth args 1)
+                                 (if (> (len args) 2) (map "format" (nth args 2)) (map)))
+                  (println (str "Assembled -> " (nth args 1)))
+                  0)))))

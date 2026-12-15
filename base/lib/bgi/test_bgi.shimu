@@ -1,0 +1,82 @@
+#!/usr/bin/env shimu
+; base/lib/bgi/test_bgi.shimu — Self-Test Suite for Borland BGI (graphics.h)
+
+(def _BGI_DIR
+  (let ((dh (try SHIMU_HOME (catch _ (env/get "SHIMU_HOME" ""))))
+        (h  (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (cond
+      ((and (> (str/len dh) 0) (fs/file? (path/join dh "base" "lib" "bgi" "bgi.shimu")))
+       (path/join dh "base" "lib" "bgi"))
+      ((fs/file? "base/lib/bgi/bgi.shimu") "base/lib/bgi")
+      ((fs/file? "bgi.shimu") ".")
+      ((and (> (str/len h) 0) (fs/file? (path/join h "shimu" "base" "lib" "bgi" "bgi.shimu")))
+       (path/join h "shimu" "base" "lib" "bgi"))
+      (else (error "base/lib/bgi/bgi.shimu not found")))))
+(load (path/join _BGI_DIR "bgi.shimu"))
+
+(def PASS 0)
+(def FAIL 0)
+(defn check (label got want)
+  (if (= got want)
+    (set! PASS (+ PASS 1))
+    (do (set! FAIL (+ FAIL 1)) (eprintln (str "FAIL [" label "]: got=[" got "] want=[" want "]")))))
+
+; ---- Borland BGI (graphics.h): DETECT->VGAHI, 0..15 getpixel, border floodfill, bar3d, poly, putimage ----
+(bgi/initgraph BGI_DETECT 0 (map "backend" "headless"))
+(check "BGI DETECT defaults to VGAHI getmaxx" (bgi/getmaxx) 639)
+(check "BGI DETECT defaults to VGAHI getmaxy" (bgi/getmaxy) 479)
+
+(bgi/cleardevice)
+(bgi/setcolor BGI_YELLOW)
+(bgi/rectangle 120 120 40 40) ; swapped corners must normalize cleanly!
+; Draw an interior cyan line inside the yellow box — true BGI border-fill must cross it until YELLOW!
+(bgi/setcolor BGI_CYAN)
+(bgi/line 80 45 80 115)
+(bgi/setfillstyle BGI_SOLID_FILL BGI_MAGENTA)
+(bgi/floodfill 60 80 BGI_YELLOW)
+(check "BGI floodfill painted interior magenta (index BGI_MAGENTA)" (bgi/getpixel 60 80) BGI_MAGENTA)
+(check "BGI floodfill crosses non-border interior color (border rule)" (bgi/getpixel 100 80) BGI_MAGENTA)
+(check "BGI floodfill did not leak past yellow border" (bgi/getpixel 35 80) BGI_BLACK)
+; Roundtrip putpixel(x, y, getpixel(x, y)) preserves color index 0..15!
+(bgi/putpixel 10 10 BGI_RED)
+(check "BGI getpixel returns BGI_RED index" (bgi/getpixel 10 10) BGI_RED)
+(bgi/putpixel 11 10 (bgi/getpixel 10 10))
+(check "BGI putpixel(getpixel) roundtrip stays BGI_RED" (bgi/getpixel 11 10) BGI_RED)
+
+; Hatched bar3d
+(bgi/setfillstyle BGI_HATCH_FILL BGI_LIGHTCYAN)
+(bgi/setcolor BGI_WHITE)
+(bgi/bar3d 200 100 260 220 16 true)
+(check "BGI bar3d drew white front outline" (bgi/getpixel 200 100) BGI_WHITE)
+
+; Filled ellipse & polygon (fillpoly closes final outline edge!)
+(bgi/setfillstyle BGI_SOLID_FILL BGI_LIGHTGREEN)
+(bgi/setcolor BGI_WHITE)
+(bgi/fillellipse 420 160 40 24)
+(check "BGI fillellipse painted center light green" (bgi/getpixel 420 160) BGI_LIGHTGREEN)
+
+(bgi/setfillstyle BGI_SOLID_FILL BGI_LIGHTRED)
+(bgi/setcolor BGI_WHITE)
+(bgi/fillpoly (list (list 380 280) (list 460 280) (list 420 340)))
+(check "BGI fillpoly painted triangle interior light red" (bgi/getpixel 420 300) BGI_LIGHTRED)
+(check "BGI fillpoly closes final edge from last vertex to first" (bgi/getpixel 400 310) BGI_WHITE)
+
+; OutTextXY + getimage / putimage COPY_PUT & XOR_PUT
+(bgi/setcolor BGI_YELLOW)
+(bgi/outtextxy 40 240 "BORLAND BGI" 2)
+(let ((img (bgi/getimage 40 40 55 55)))
+  (let ((before (bgi/getpixel 300 300)))
+    (bgi/putimage 300 300 img BGI_XOR_PUT)
+    (let ((mid (bgi/getpixel 300 300)))
+      (bgi/putimage 300 300 img BGI_XOR_PUT)
+      (let ((after (bgi/getpixel 300 300)))
+        (check "BGI putimage XOR_PUT draws sprite" (not (= before mid)) true)
+        (check "BGI double XOR_PUT restores background cleanly" (= before after) true))))
+  (bgi/putimage 500 300 img BGI_COPY_PUT)
+  (check "BGI putimage COPY_PUT copies interior magenta pixel" (bgi/getpixel 508 308) BGI_MAGENTA))
+
+(bgi/closegraph)
+(check "BGI kbhit after closegraph is safe" (bgi/kbhit) true)
+
+(println (str "base/lib/bgi test_bgi.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
+(if (> FAIL 0) (sys/exit 1) (sys/exit 0))

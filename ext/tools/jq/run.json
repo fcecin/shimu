@@ -1,0 +1,19 @@
+{
+  "handles": [
+    {
+      "use": "ext",
+      "verb": "inspect",
+      "priority": 45,
+      "exts": [
+        ".json"
+      ],
+      "badge": "JSON",
+      "label": "ext/tools/jq (pretty-print)",
+      "probe": {
+        "which": [
+          "jq"
+        ]
+      }
+    }
+  ]
+}

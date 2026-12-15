@@ -1,0 +1,92 @@
+#!/usr/bin/env shimu
+; Showcase: Zero-dependency AI Agent MCP Stdio Tool Server (Axis 1)
+; Run as an MCP server under strict core-only sandbox:
+;   ./shimu --allow "" --mcp examples/demos/mcp_agent_server.shimu
+; Or pass --list to inspect the exported tool registry as JSON:
+;   ./shimu examples/demos/mcp_agent_server.shimu --list
+
+(defn badge-svg (label value color)
+  (let ((lw (+ 12 (* 7 (str/len label))))
+        (vw (+ 12 (* 7 (str/len value)))))
+    (svg/render
+      (list "svg" (map "xmlns" "http://www.w3.org/2000/svg"
+                       "width" (+ lw vw) "height" 20)
+        (list "rect" (map "width" lw "height" 20 "fill" "#555"))
+        (list "rect" (map "x" lw "width" vw "height" 20 "fill" color))
+        (list "text" (map "x" 6 "y" 14 "fill" "#fff" "font-size" 11) label)
+        (list "text" (map "x" (+ lw 6) "y" 14 "fill" "#fff" "font-size" 11) value)))))
+
+(def registry
+  (map
+    "name" "shimu-agent-toolkit"
+    "version" "1.0.0"
+    "tools"
+    (map
+      "stats"
+      (map
+        "description" "Compute count, sum, min, max, and sparkline for integer samples"
+        "schema" (map "type" "object"
+                      "properties" (map "values" (map "type" "array"
+                                                      "items" (map "type" "integer")))
+                      "required" (list "values"))
+        "handler" (fn (args)
+                    (let ((xs (get args "values")))
+                      (if (or (not (list? xs)) (= (len xs) 0))
+                        (error "values must be a non-empty list of integers")
+                        (let ((imax 9223372036854775807)
+                              (imin (- -9223372036854775807 1))
+                              (sum 0) (i 0))
+                          (while (< i (len xs))
+                            (let ((v (nth xs i)))
+                              (when (not (int? v)) (error "values must be a non-empty list of integers"))
+                              (when (or (and (> v 0) (> sum (- imax v)))
+                                        (and (< v 0) (< sum (- imin v))))
+                                (error "values sum overflows 64-bit signed integer"))
+                              (set! sum (+ sum v)))
+                            (set! i (+ i 1)))
+                          (map "count" (len xs)
+                               "sum" sum
+                               "min" (apply min xs)
+                               "max" (apply max xs)
+                               "sparkline" (chart/sparkline xs)))))))
+      "badge"
+      (map
+        "description" "Render a clean SVG status badge from label, value, and color"
+        "schema" (map "type" "object"
+                      "properties" (map "label" (map "type" "string")
+                                        "value" (map "type" "string")
+                                        "color" (map "type" "string"))
+                      "required" (list "label" "value"))
+        "handler" (fn (args)
+                    (badge-svg (get args "label")
+                               (get args "value")
+                               (get args "color" "#4c1"))))
+      "reach"
+      (map
+        "description" "Run Datalog transitive reachability over directed edges"
+        "schema" (map "type" "object"
+                      "properties" (map "edges" (map "type" "array")
+                                        "start" (map "type" "string"))
+                      "required" (list "edges" "start"))
+        "handler" (fn (args)
+                    ; Bind start as a ground fact so '?'-prefixed client input cannot inject Datalog variables.
+                    (let ((edges (get args "edges"))
+                          (start (get args "start")))
+                      (when (not (list? edges)) (error "edges must be a list of [from, to] pairs"))
+                      (let ((facts (push (list/map (fn (e) (list "edge" (nth e 0) (nth e 1))) edges)
+                                         (list "start" start)))
+                            (rules (list (map "head" (list "reach" "?x" "?y")
+                                              "body" (list (list "edge" "?x" "?y")))
+                                         (map "head" (list "reach" "?x" "?z")
+                                              "body" (list (list "reach" "?x" "?y") (list "edge" "?y" "?z")))
+                                         (map "head" (list "ans" "?dst")
+                                              "body" (list (list "start" "?s") (list "reach" "?s" "?dst"))))))
+                        (list/map (fn (row) (nth row 1))
+                                  (datalog/query facts rules (list "ans" "?dst"))))))))))
+
+(when (list/contains? (sys/args) "--list")
+  (println (json/encode (map "name" (get registry "name")
+                             "version" (get registry "version")
+                             "tools" (keys (get registry "tools"))))))
+
+registry

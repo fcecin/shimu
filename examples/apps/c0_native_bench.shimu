@@ -1,0 +1,542 @@
+#!/usr/bin/env shimu
+; examples/apps/c0_native_bench.shimu - Benchmark four C0 programs against the same algorithms in shimu.
+;
+; `cc/exec` compiles each C0 program to a static x86-64 Linux ELF64 file (no gcc, as, ld or
+; libc) and runs it. shimu code calculates the same result from the same input, and the app
+; compares the two results byte for byte. Each command returns {"code" "out" "err"}, and only
+; the last expression of the file prints it. Thus the self-test runs the same code as the
+; command line.
+
+(def PROG "c0_native_bench")
+
+(def USAGE "Usage: c0_native_bench.shimu [--only NAMES] [--size S] [--seed N] [--json]
+                                [--svg FILE] [--zip FILE]
+       c0_native_bench.shimu --self-test | --help
+
+Compile four C0 programs to static x86-64 Linux ELF64 files with the built-in Stage-0
+compiler (no gcc, no libc), run them and the same algorithms in shimu, and compare the
+results byte for byte.
+
+Benchmarks:
+  quicksort  Sort n LCG numbers (the first element is the pivot). Give min, max, hash.
+  sieve      Find the primes up to n. Give their count, their sum and the last prime.
+  crc32_fnv  Hash n LCG bytes with bitwise CRC-32 and with FNV-1a (32-bit).
+  expr_vm    Run the stack-machine code of an expression for x = 0 .. n-1.
+
+Options:
+  --only NAMES  Run only these benchmarks (names with commas between them).
+  --size S      tiny, small or large (default small). Use tiny with --pure-sh.
+  --seed N      The LCG seed, 0 .. 2147483647 (default 2026).
+  --json        Print the report as one line of JSON.
+  --svg FILE    Write an SVG chart of the times (log2 scale).
+  --zip FILE    Write a ZIP file with the reports, the C0 sources and the ELF64 files.
+  -h, --help    Show this text.
+  --self-test   Run the built-in checks. The output is the same on each runtime.
+
+The program clock gives the native time. sys/mono-ms gives the shimu time.
+Needs the capabilities exec and fs-write (cc/exec) on an x86-64 Linux host.
+Exit: 0 = all results are equal, 1 = error or a different result, 2 = bad command line")
+
+; ---- C0 programs -------------------------------------------------------------
+; Without the preamble, each ELF64 file has one page of 4096 bytes, and the POSIX sh runtime
+; compiles and writes it faster. argv gives n, the seed and other numbers (only digits).
+; Each program writes its numbers to stdout and its time in nanoseconds to stderr.
+
+(def C-LIB "long sys(long n, long a, long b, long c) { return _shimu_syscall(n, a, b, c, 0, 0, 0); }
+void out_u(int fd, unsigned long v, int end) {
+  char b[24]; int i = 23; b[i] = end;
+  do { i--; b[i] = '0' + v % 10; v = v / 10; } while (v);
+  sys(1, fd, (long)&b[i], 24 - i);
+}
+long to_long(char *s) { long v = 0; while (*s) { v = v * 10 + *s - '0'; s++; } return v; }
+char *alloc(long n) { /* mmap gives zero pages. Exit code 3 if there is no memory. */
+  long p = _shimu_syscall(9, 0, n + 8, 3, 34, -1, 0);
+  if (p < 0) sys(60, 3, 0, 0);
+  return (char *)p;
+}
+long now_ns() { long t[2]; sys(228, 1, (long)t, 0); return t[0] * 1000000000 + t[1]; }
+long lcg(long x) { return (x * 1103515245 + 12345) & 2147483647; }
+void bench(long n, long seed, char **more);
+int main(int argc, char **argv) {
+  long t0 = now_ns();
+  bench(to_long(argv[1]), to_long(argv[2]), argv + 3);
+  out_u(2, now_ns() - t0, 10);
+  return 0;
+}
+")
+
+(def C-QUICKSORT "void sort_range(long *a, long lo, long hi) {
+  while (lo < hi) {
+    long p = a[lo]; long m = lo; long t;
+    for (long i = lo + 1; i <= hi; i++) if (a[i] < p) { m++; t = a[m]; a[m] = a[i]; a[i] = t; }
+    a[lo] = a[m]; a[m] = p;
+    sort_range(a, lo, m - 1);
+    lo = m + 1;
+  }
+}
+void bench(long n, long x, char **more) {
+  long *a = (long *)alloc(n * 8); unsigned long h = 0;
+  for (long i = 0; i < n; i++) { x = lcg(x); a[i] = x; }
+  sort_range(a, 0, n - 1);
+  for (long i = 0; i < n; i++) h = (h * 31 + a[i]) & 4294967295;
+  out_u(1, n, 32); out_u(1, a[0], 32); out_u(1, a[n - 1], 32); out_u(1, h, 10);
+}
+")
+
+(def C-SIEVE "void bench(long n, long seed, char **more) {
+  char *composite = alloc(n + 1); long count = 0; unsigned long sum = 0; long last = 0;
+  for (long i = 2; i <= n; i++) {
+    if (composite[i]) continue;
+    count++; sum = sum + i; last = i;
+    for (long j = i * i; j <= n; j = j + i) composite[j] = 1;
+  }
+  out_u(1, n, 32); out_u(1, count, 32); out_u(1, sum, 32); out_u(1, last, 10);
+}
+")
+
+(def C-CRC32-FNV "void bench(long n, long x, char **more) {
+  unsigned int crc = 4294967295; unsigned int fnv = 2166136261;
+  for (long i = 0; i < n; i++) {
+    x = lcg(x);
+    unsigned int b = (x >> 16) & 255;
+    crc = crc ^ b;
+    for (int k = 0; k < 8; k++) crc = (crc & 1) ? (crc >> 1) ^ 3988292384 : crc >> 1;
+    fnv = (fnv ^ b) * 16777619;
+  }
+  out_u(1, n, 32); out_u(1, crc ^ 4294967295, 32); out_u(1, fnv, 10);
+}
+")
+
+; argv gives the code as (op arg) pairs after n and the seed. shimu gives 512 numbers or less.
+(def C-EXPR-VM "void bench(long n, long seed, char **more) {
+  long code[512]; long st[64]; long len = 0; unsigned long acc = seed;
+  while (more[len]) { code[len] = to_long(more[len]); len++; }
+  for (long x = 0; x < n; x++) {
+    long sp = 0;
+    for (long pc = 0; pc < len; pc = pc + 2) {
+      long op = code[pc];
+      if (op < 2) { st[sp] = op ? x : code[pc + 1]; sp++; continue; }
+      sp--; long b = st[sp]; long a = st[sp - 1]; long v = 0;
+      switch (op) {
+        case 2: v = a + b; break;
+        case 3: v = a - b; break;
+        case 4: v = a * b; break;
+        case 5: v = b ? a % b : 0; break;
+        case 6: v = a ^ b; break;
+        case 7: v = a & b; break;
+        case 8: v = a >> (b & 63); break;
+      }
+      st[sp - 1] = v;
+    }
+    acc = (acc * 31 + st[0]) & 4294967295;
+  }
+  out_u(1, n, 32); out_u(1, len / 2, 32); out_u(1, acc, 10);
+}
+")
+
+; ---- shimu twins -------------------------------------------------------------
+; Each twin returns the numbers that its C0 program writes, in the same sequence.
+
+(def MASK32 4294967295)
+(defn lcg (x) (bit/and (+ (* x 1103515245) 12345) 2147483647))
+(defn lcg-seq (n seed) (rest (list/scan (fn (x _) (lcg x)) seed (range n))))
+
+; The pivot is the first element, as in the C0 program.
+(defn quicksort (xs)
+  (if (< (len xs) 2)
+    xs
+    (let ((p (first xs)) (parts (list/partition (fn (x) (< x p)) (rest xs))))
+      (concat (quicksort (first parts)) (list p) (quicksort (nth parts 1))))))
+
+(defn twin-quicksort (n seed)
+  (let ((sorted (quicksort (lcg-seq n seed))))
+    (list n (first sorted) (list/last sorted)
+          (list/reduce (fn (h v) (bit/and (+ (* h 31) v) MASK32)) 0 sorted))))
+
+; An immutable list has no fast update. Thus this sieve removes the multiples of each
+; prime number p (p * p <= n) with one list/filter call. It gets the same primes.
+(defn twin-sieve (n seed)
+  (let ((todo (range 2 (+ n 1))) (found (list)))
+    (while (and (> (len todo) 0) (<= (* (first todo) (first todo)) n))
+      (let ((p (first todo)))
+        (set! found (push found p))
+        (set! todo (list/filter (fn (k) (!= (% k p) 0)) (rest todo)))))
+    (let ((primes (concat found todo)))
+      (list n (len primes) (list/sum primes) (or (list/last primes) 0)))))
+
+(def EIGHT (range 8))
+(defn crc-bit (c _) (if (= (bit/and c 1) 1) (bit/xor (bit/shr c 1) 3988292384) (bit/shr c 1)))
+
+(defn twin-crc32-fnv (n seed)
+  (let ((bytes (list/map (fn (x) (bit/and (bit/shr x 16) 255)) (lcg-seq n seed)))
+        (crc (bit/xor MASK32 (list/reduce (fn (c b) (list/reduce crc-bit (bit/xor c b) EIGHT)) MASK32 bytes))))
+    ; The builtin CRC-32 is a third result from different code.
+    (when (!= crc (to-int (hash/crc32-bytes bytes) 16))
+      (error "crc32_fnv: the shimu CRC-32 is not equal to hash/crc32-bytes"))
+    (list n crc (list/reduce (fn (h b) (bit/and (* (bit/xor h b) 16777619) MASK32)) 2166136261 bytes))))
+
+; vm-compile changes an expression to (op arg) pairs for a stack machine. An operator with
+; more than two arguments folds from the left. The C0 machine has a stack of 64 values.
+(def VM-OPS (map "+" 2 "-" 3 "*" 4 "%" 5 "xor" 6 "and" 7 ">>" 8))
+(def VM-EXPR '(% (+ (* x x) (* 31 x) (xor x (>> x 3)) (and (* x 7) 255) 7) 1000003))
+
+(defn vm-compile (e)
+  (cond
+    ((and (int? e) (>= e 0)) (list (list 0 e)))
+    ((= e 'x) (list (list 1 0)))
+    ((and (list? e) (> (len e) 2) (has? VM-OPS (to-str (first e))))
+      (let ((op (list (get VM-OPS (to-str (first e))) 0)) (args (list/map vm-compile (rest e))))
+        (concat (first args) (list/flat-map (fn (a) (push a op)) (rest args)))))
+    (else (error (str "expr_vm: cannot compile " (repr e))))))
+
+(def VM-PROG (vm-compile VM-EXPR))
+(when (or (> (len VM-PROG) 256)
+          (> (apply max (list/scan (fn (d ins) (+ d (if (< (first ins) 2) 1 -1))) 0 VM-PROG)) 64))
+  (error "expr_vm: the expression is too large for the C0 machine"))
+
+(defn vm-op (op a b)
+  (case op
+    (2 (+ a b)) (3 (- a b)) (4 (* a b)) (5 (if (= b 0) 0 (% a b)))
+    (6 (bit/xor a b)) (7 (bit/and a b)) (8 (bit/shr a (bit/and b 63)))))
+
+(defn vm-run (x)
+  (list/last
+    (list/reduce
+      (fn (st ins)
+        (case (first ins)
+          (0 (push st (nth ins 1)))
+          (1 (push st x))
+          (else (push (list/drop-last st 2) (vm-op (first ins) (nth st -2) (nth st -1))))))
+      (list) VM-PROG)))
+
+(defn twin-expr-vm (n seed)
+  (list n (len VM-PROG) (list/reduce (fn (acc x) (bit/and (+ (* acc 31) (vm-run x)) MASK32)) seed (range n))))
+
+; ---- Benchmarks and runs -----------------------------------------------------
+
+(def SIZES (list "tiny" "small" "large"))
+
+(defn bench (name c twin fields sizes more)
+  (map "name" name "c" c "twin" twin "fields" fields "more" more
+       "sizes" (map/from-entries (list/zip SIZES sizes))))
+
+(def BENCHES
+  (list (bench "quicksort" C-QUICKSORT twin-quicksort (list "n" "min" "max" "hash") (list 40 12000 60000) (list))
+        (bench "sieve" C-SIEVE twin-sieve (list "n" "primes" "sum" "last") (list 200 30000 150000) (list))
+        (bench "crc32_fnv" C-CRC32-FNV twin-crc32-fnv (list "n" "crc32" "fnv1a") (list 32 12000 60000) (list))
+        (bench "expr_vm" C-EXPR-VM twin-expr-vm (list "n" "ops" "acc") (list 8 3000 15000)
+               (list/map to-str (list/flatten VM-PROG)))))
+
+(defn run-twin (b n seed)
+  (let ((t0 (sys/mono-ms)) (values ((get b "twin") n seed)))
+    (map "shimu" (str/join (list/map to-str values) " ") "shimu_ms" (- (sys/mono-ms) t0))))
+
+; cc/exec compiles the source and runs the program. It gives the size of the ELF64 file.
+(defn run-native (b n seed)
+  (let ((source (str C-LIB (get b "c")))
+        (t0 (sys/mono-ms))
+        (r (cc/exec source (map "preamble" false "timeout_ms" 300000
+                                "args" (concat (list (to-str n) (to-str seed)) (get b "more"))))))
+    (when (!= (get r "code") 0)
+      (error (str (get b "name") ": the ELF64 program stopped with exit code " (get r "code"))))
+    (map "native" (str/trim (get r "out")) "native_ns" (to-int (str/trim (get r "err")))
+         "exec_ms" (- (sys/mono-ms) t0) "elf_bytes" (get r "elf_bytes") "source" source)))
+
+; Run all the shimu twins first. In the POSIX sh runtime each value stays in memory, and
+; the values of the compiler make all subsequent work slower.
+(defn run-suite (benches size seed)
+  (let ((base (list/map (fn (b) (map "name" (get b "name") "n" (get-in b (list "sizes" size))
+                                     "fields" (get b "fields") "bench" b)) benches))
+        (twins (list/map (fn (r) (run-twin (get r "bench") (get r "n") seed)) base))
+        (natives (list/map (fn (r) (run-native (get r "bench") (get r "n") seed)) base)))
+    (list/map (fn (r) (assoc (dissoc r "bench") "equal" (= (get r "native") (get r "shimu"))))
+              (list/zip-with map/merge (list/zip-with map/merge base twins) natives))))
+
+; ---- Reports -----------------------------------------------------------------
+
+(defn native-us (r) (max 1 (/ (get r "native_ns") 1000)))
+(defn shimu-us (r) (* 1000 (get r "shimu_ms")))
+(defn slowdown (r) (/ (shimu-us r) (native-us r)))
+(defn all-equal? (rows) (list/all? (fn (r) (get r "equal")) rows))
+
+(defn time-text (us)
+  (cond ((< us 1000) (str us " us"))
+        ((< us 1000000) (str (/ us 1000) "." (% (/ us 100) 10) " ms"))
+        (else (str (/ us 1000000) "." (% (/ us 100000) 10) " s"))))
+
+; sys/mono-ms counts milliseconds. Thus 0 ms is a time of less than 1 ms.
+(defn shimu-text (r) (if (= (get r "shimu_ms") 0) "<1 ms" (time-text (shimu-us r))))
+(defn slowdown-text (r) (if (= (get r "shimu_ms") 0) "-" (slowdown r)))
+
+(defn result-text (r)
+  (if (get r "equal")
+    (str/join (list/zip-with (fn (k v) (str k "=" v)) (get r "fields") (str/split (get r "native") " ")) " ")
+    (str "native " (get r "native") " | shimu " (get r "shimu"))))
+
+(defn report-text (meta rows)
+  (str PROG ": " (len rows) " benchmarks, size " (get meta "size") ", seed " (get meta "seed")
+       ", runtime " (get meta "runtime") "\n\n"
+       (table/format (list "bench" "n" "native" "shimu" "x slower" "ELF64" "equal")
+         (list/map (fn (r) (list (get r "name") (get r "n") (time-text (native-us r)) (shimu-text r)
+                                 (slowdown-text r) (str (get r "elf_bytes") " B") (if (get r "equal") "yes" "NO")))
+                   rows))
+       "\n\n" (str/join (list/map (fn (r) (str (str/pad-right (get r "name") 11) (result-text r) "\n")) rows) "")
+       "\nTimes slower in shimu than in the native ELF64 program:\n"
+       (chart/bar (list/map (fn (r) (list (get r "name") (slowdown r))) rows) 40) "\n\n"
+       (if (all-equal? rows) "PASS: the native and shimu results are equal\n"
+         "FAIL: a native result is not equal to the shimu result\n")))
+
+(defn report-json (meta rows)
+  (json/encode (map/merge meta (map "all_equal" (all-equal? rows)
+                                    "benches" (list/map (fn (r) (omit-keys r (list "source" "elf"))) rows)))))
+
+; The bars use a log2 scale. Each doubling of the time in microseconds adds 14 px.
+(defn svg-bar (y us color label)
+  (let ((w (* 14 (+ 1 (math/log2 (max us 1))))))
+    (list "g" (list "rect" (map "x" 130 "y" y "width" w "height" 16 "fill" color))
+              (list "text" (map "x" (+ 136 w) "y" (+ y 13)) label))))
+
+(defn report-svg (meta rows)
+  (let ((h (+ 64 (* 58 (len rows)))))
+    (svg/render
+      (concat
+        (list "svg" (map "xmlns" "http://www.w3.org/2000/svg" "width" 820 "height" h
+                         "font-family" "monospace" "font-size" 12)
+              (list "rect" (map "width" 820 "height" h "fill" "#ffffff"))
+              (list "text" (map "x" 12 "y" 22 "font-size" 15)
+                    (str PROG ": C0 ELF64 vs shimu, " (get meta "runtime") " runtime, size " (get meta "size")))
+              (list "text" (map "x" 12 "y" 42 "fill" "#555555") "log2 time scale: blue = native ELF64, orange = shimu"))
+        (list/map (fn (i) (let ((r (nth rows i)) (y (+ 58 (* 58 i))) (ok (get r "equal")))
+                            (list "g" (list "text" (map "x" 12 "y" (+ y 13)) (get r "name"))
+                                      (list "text" (map "x" 12 "y" (+ y 33) "fill" (if ok "#2e7d32" "#c62828"))
+                                            (if ok "equal" "DIFFERENT"))
+                                      (svg-bar y (native-us r) "#3b6fd6" (time-text (native-us r)))
+                                      (svg-bar (+ y 20) (shimu-us r) "#e8892b" (shimu-text r)))))
+                  (range (len rows)))))))
+
+(defn artifact-files (meta rows)
+  (concat
+    (list (map "name" "report.txt" "data" (report-text meta rows))
+          (map "name" "report.json" "data" (report-json meta rows))
+          (map "name" "report.svg" "data" (report-svg meta rows)))
+    (list/flat-map (fn (r) (concat (list (map "name" (str "src/" (get r "name") ".c") "data" (get r "source")))
+                                   (if (has? r "elf") (list (map "name" (str "bin/" (get r "name") ".elf") "data" (get r "elf")))
+                                     (list))))
+                   rows)))
+
+; cc/exec does not give the bytes of the ELF64 file. Thus the ZIP export compiles again.
+(defn with-elf (r) (assoc r "elf" (cc/compile (get r "source") (map "preamble" false))))
+
+(defn write-artifacts (opts files)
+  (when (get opts "svg")
+    (fs/write (get opts "svg") (get (list/find (fn (f) (= (get f "name") "report.svg")) files) "data")))
+  (when (get opts "zip") (fs/write-bytes (get opts "zip") (zip/create files))))
+
+; ---- Command line ------------------------------------------------------------
+
+(defn result (code out err) (map "code" code "out" out "err" err))
+(defn usage-error (msg) (error (str "usage|" msg)))
+
+(defn error-result (e)
+  (if (str/starts-with? e "usage|")
+    (result 2 "" (str PROG ": " (str/strip-prefix e "usage|") "\nTry '" PROG " --help'.\n"))
+    (result 1 "" (str PROG ": " e "\n"))))
+
+(defn parse-seed (text)
+  (let ((digits (and (!= text "") (= (str/trim text "0123456789") "") (<= (str/len text) 10))))
+    (if (and digits (<= (to-int text) 2147483647))
+      (to-int text)
+      (usage-error "--seed needs a number from 0 to 2147483647"))))
+
+(defn select-benches (names)
+  (list/map (fn (name) (or (list/find (fn (b) (= (get b "name") name)) BENCHES)
+                           (usage-error (str "unknown benchmark '" name "'"))))
+            (list/unique (str/split names ","))))
+
+(defn parse-args (argv)
+  (let ((opts (map "benches" BENCHES "size" "small" "seed" 2026 "json" false)) (todo argv))
+    (while (> (len todo) 0)
+      (let ((a (first todo))
+            (value (fn () (when (< (len todo) 2) (usage-error (str a " needs a value")))
+                          (set! todo (rest todo))
+                          (first todo))))
+        (case a
+          ("--only" (set! opts (assoc opts "benches" (select-benches (value)))))
+          ("--size" (set! opts (assoc opts "size" (value))))
+          ("--seed" (set! opts (assoc opts "seed" (parse-seed (value)))))
+          ("--svg" (set! opts (assoc opts "svg" (value))))
+          ("--zip" (set! opts (assoc opts "zip" (value))))
+          ("--json" (set! opts (assoc opts "json" true)))
+          (else (usage-error (str "unknown option '" a "'"))))
+        (set! todo (rest todo))))
+    (when (not (list/contains? SIZES (get opts "size")))
+      (usage-error (str "--size must be one of " (str/join SIZES ", "))))
+    opts))
+
+(defn cmd-bench (opts)
+  (let ((meta (map "tool" PROG "runtime" (sys/runtime) "size" (get opts "size") "seed" (get opts "seed")))
+        (rows (run-suite (get opts "benches") (get opts "size") (get opts "seed")))
+        (ok (all-equal? rows)))
+    (when (or (get opts "svg") (get opts "zip"))
+      (write-artifacts opts (artifact-files meta (if (get opts "zip") (list/map with-elf rows) rows))))
+    (result (if ok 0 1)
+            (if (get opts "json") (str (report-json meta rows) "\n") (report-text meta rows))
+            (if ok "" (str PROG ": a native result is not equal to the shimu result\n")))))
+
+(defn cli (argv)
+  (try
+    (if (or (list/contains? argv "--help") (list/contains? argv "-h"))
+      (result 0 USAGE "")
+      (cmd-bench (parse-args argv)))
+    (catch e (error-result e))))
+
+; ---- Self-test ---------------------------------------------------------------
+; The output has only values that are the same in each run and on each runtime.
+
+(def check-count 0)
+
+(defn check (label got want)
+  (set! check-count (+ check-count 1))
+  (when (!= got want)
+    (error (str "check '" label "' got " (repr got) " and expected " (repr want)))))
+
+; Results that a Python model of the four algorithms calculates (sizes tiny, seed 2026).
+(def GOLDEN
+  (map "quicksort" "40 12528543 2120289472 3435711110" "sieve" "200 46 4227 199"
+       "crc32_fnv" "32 508713371 1554121879" "expr_vm" "8 23 2458514338"))
+
+(defn test-cli ()
+  (list/map (fn (c) (let ((r (cli (first c))) (text (str (get r "out") (get r "err"))))
+                      (check (str "exit code of " (repr (first c))) (get r "code") (nth c 1))
+                      (check (str "text of " (repr (first c))) (str/contains? text (nth c 2)) true)))
+            (list (list (list "--help") 0 "Exit: 0 = all results")
+                  (list (list "--size" "huge") 2 "--size must be one of tiny, small, large")
+                  (list (list "--seed" "-5") 2 "--seed needs a number")
+                  (list (list "--seed" "2147483648") 2 "--seed needs a number")
+                  (list (list "--zip") 2 "--zip needs a value")
+                  (list (list "--only" "sieve,bogo") 2 "unknown benchmark 'bogo'")
+                  (list (list "--fast") 2 "unknown option '--fast'"))))
+
+; Rows with known values for the report checks. The second row has a different result.
+(defn fixture-row (name n fields shimu native shimu-ms native-ns elf)
+  (map "name" name "n" n "fields" fields "shimu" shimu "native" native "equal" (= shimu native)
+       "shimu_ms" shimu-ms "native_ns" native-ns "exec_ms" 9 "elf_bytes" (len elf)
+       "source" (str "int main() { return " n "; }") "elf" elf))
+
+(def FIXTURE-META (map "tool" PROG "runtime" "fixture" "size" "tiny" "seed" 7))
+(def FIXTURE-ROWS
+  (list (fixture-row "one" 3 (list "n" "v") "3 9" "3 9" 15 2500000 (list 127 69 76 70))
+        (fixture-row "two" 4 (list "n" "v") "4 7" "4 8" 0 999 (list 0))))
+
+; Remove the directory after a success, an error and a signal.
+(defn with-temp-dir (body)
+  (let ((dir nil) (signals (list "INT" "TERM" "HUP"))
+        (failure (try (do (list/map (fn (s) (sys/trap s (fn (sig) (error (str "stopped by SIG" sig))))) signals)
+                          (set! dir (fs/mktemp "c0_native_bench_" true))
+                          (body dir)
+                          nil)
+                   (catch e e))))
+    (when dir (fs/rm dir))
+    (list/map (fn (s) (sys/trap s "default")) signals)
+    (when failure (error failure))))
+
+(defn test-reports (dir)
+  (let ((files (artifact-files FIXTURE-META FIXTURE-ROWS))
+        (data (fn (i) (get (nth files i) "data")))
+        (svg (str dir "/r.svg")) (zip (str dir "/r.zip")))
+    (check "text shows an equal result" (str/contains? (data 0) "one        n=3 v=9\n") true)
+    (check "text shows a different result" (str/contains? (data 0) "two        native 4 8 | shimu 4 7\n") true)
+    (check "text shows the slowdowns" (list (str/contains? (data 0) "| 6        |") (str/contains? (data 0) "| <1 ms   | -        |"))
+           (list true true))
+    (check "text verdict" (str/ends-with? (data 0) "FAIL: a native result is not equal to the shimu result\n") true)
+    (check "JSON round trip" (get-in (json/parse (data 1)) (list "benches" 1 "native")) "4 8")
+    (write-artifacts (map "svg" svg "zip" zip) files)
+    (check "SVG file" (fs/read svg) (data 2))
+    ; DEFLATE output changes with the runtime and the host, and `zip/extract` and CRC-32 are
+    ; slow with --pure-sh. Thus compare names and sizes, and print the CRC-32 values.
+    (let ((entries (zip/list (fs/read-bytes zip))))
+      (check "ZIP names and sizes" (list/map (fn (e) (list (get e "name") (get e "size"))) entries)
+             (list/map (fn (f) (let ((d (get f "data"))) (list (get f "name") (if (str? d) (str/len d) (len d))))) files))
+      (println (str "reports   crc32 "
+                    (str/join (list/map (fn (e) (str (get e "name") " " (hex/encode-bytes (bytes/pack-be (get e "crc32") 4))))
+                                        (list/take entries 3)) ", "))))))
+
+; Return the command that started this process without user arguments.
+; Uses /proc/<pid>/cmdline on Linux to preserve exact interpreter flags (e.g. --pure-sh),
+; and falls back portably to (sys/script-path) on macOS/BSD/Windows.
+(defn self-command ()
+  (let ((cmdp (str "/proc/" (sys/pid) "/cmdline"))
+        (words (if (fs/file? cmdp)
+                 (try
+                   (let ((bs (fs/read-bytes cmdp)) (out (list)) (cur (list)))
+                     (for (b bs)
+                       (if (= b 0)
+                         (do (set! out (push out (if (= (len cur) 0) "" (str/from-bytes cur))))
+                             (set! cur (list)))
+                         (set! cur (push cur b))))
+                     (when (> (len cur) 0) (set! out (push out (str/from-bytes cur))))
+                     out)
+                   (catch _ (list)))
+                 (list))))
+    (if (> (len words) (len (sys/args)))
+      (list/drop-last words (len (sys/args)))
+      (let ((sp (sys/script-path))
+            (nb (try (env/get "SHIMU_NATIVE_BIN" "") (catch _ "")))
+            (dh (try (env/get "SHIMU_HOME" "") (catch _ "")))
+            (wb (try (sys/which "shimu") (catch _ nil)))
+            (bin (cond
+                   ((and (= (sys/runtime) "c") (> (str/len nb) 0) (fs/file? nb)) nb)
+                   ((and (> (str/len dh) 0) (fs/file? (path/join dh "shimu"))) (path/join dh "shimu"))
+                   ((and (str? wb) (> (str/len wb) 0)) wb)
+                   (else "shimu")))
+            (base (if (= (sys/runtime) "sh") (list bin "--pure-sh") (list bin))))
+        (when (or (nil? sp) (= sp "")) (error "self-test: cannot determine script path"))
+        (push base sp)))))
+
+; With --pure-sh, each value stays in memory, and the compiler makes many values. Thus a
+; new shimu process with the same runtime and options runs each benchmark, while this
+; process does the other checks.
+(defn start-benches ()
+  (let ((command (self-command)))
+    (list/map (fn (b) (proc/spawn (concat command (list "--only" (get b "name") "--size" "tiny" "--json"))
+                                  (map "stderr" "merge")))
+              BENCHES)))
+
+; Read all the output of a benchmark process (one line of JSON). Then wait for its end.
+(defn finish-bench (h)
+  (let ((lines (list)) (line (proc/read-line h 300000)))
+    (while line (set! lines (push lines line)) (set! line (proc/read-line h 300000)))
+    (map "code" (get (proc/wait h 300000) "code") "out" (str/join lines "\n"))))
+
+(defn check-bench (run)
+  (check (str "exit code of a benchmark process with the output " (repr (get run "out"))) (get run "code") 0)
+  (let ((report (json/parse (get run "out"))) (b (first (get report "benches"))) (name (get b "name")))
+    (check (str name " runtime") (get report "runtime") (sys/runtime))
+    (check (str name " native result") (get b "native") (get GOLDEN name))
+    (check (str name " shimu result") (get b "shimu") (get GOLDEN name))
+    (println (str (str/pad-right name 10) (result-text b) "  ELF64 " (get b "elf_bytes") " B"))))
+
+; The ZIP export gets the ELF64 bytes from cc/compile. A small program has one page.
+(defn test-compile ()
+  (let ((elf (get (with-elf (map "source" "int main() { return 7; }")) "elf")))
+    (check "ELF64 file from cc/compile" (list (list/take elf 4) (len elf)) (list (list 127 69 76 70) 4096))))
+
+; Always wait for the benchmark processes, also after a failure. They end by themselves.
+(defn self-test ()
+  (println (str PROG " self-test: size tiny, seed 2026"))
+  (let ((handles (start-benches))
+        (failure (try (do (test-cli) (with-temp-dir test-reports) (test-compile) nil) (catch e e)))
+        (runs (list/map finish-bench handles)))
+    (when failure (error failure))
+    (list/map check-bench runs))
+  (println (str "PASS: " PROG " (" check-count " checks)")))
+
+; ---- Main --------------------------------------------------------------------
+
+(if (= (sys/args) (list "--self-test"))
+  (try (self-test)
+    (catch e (do (eprintln (str "FAIL: " PROG ": " e)) (sys/exit 1))))
+  (let ((r (cli (sys/args))))
+    (when (!= (get r "out") "") (print (get r "out")))
+    (when (!= (get r "err") "") (eprintln (str/strip-suffix (get r "err") "\n")))
+    (sys/exit (get r "code"))))

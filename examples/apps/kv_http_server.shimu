@@ -1,0 +1,490 @@
+#!/usr/bin/env shimu
+; kv_http_server.shimu - A persistent key-value store with an HTTP/1.1 REST API.
+;
+; The server keeps the data in memory. It appends each change to a write-ahead log (WAL)
+; in JSON Lines format before it sends the response. POST /compact writes a snapshot and
+; empties the WAL. At start, the server loads the snapshot and replays the WAL.
+;
+; Values. The server keeps the body text of each PUT and does not parse it again, because
+; a JSON round trip in shimu changes the number 1.5 to the string "1.5".
+;
+; Signals. shimu runs a `sys/trap` handler at the next evaluation step, also in a request
+; handler, and `http/serve` changes a handler error to a 500 response. Thus the trap stops
+; the server only while the server waits. During a request, the trap sets `stopping`, the
+; request completes, and its response stops the server.
+;
+; Speed on the sh runtime. Each value is a shell variable, so all operations get slower as
+; the program and its data grow. With this file loaded, one HMAC can cost 0.2 s. Thus the
+; self-test sends few signed requests, and the key check does not use `re/match?`, which
+; starts python3 on the sh runtime.
+
+(def tool "kv_http_server")
+
+(def usage
+"Usage:
+  kv_http_server serve --dir DIR [--host H] [--port N] [--token SECRET] [--idle-ms N]
+                       [--max-requests N]
+  kv_http_server req METHOD TARGET [BODY|-] --port N [--host H] [--token SECRET]
+                     [--if-match ETAG] [--if-none-match ETAG]
+  kv_http_server --self-test | --help
+
+Endpoints:
+  GET /health          Status and counters. This endpoint needs no token.
+  GET /kv[?prefix=P]   The sorted keys, or only the keys that start with P.
+  GET /kv/KEY          The stored text and its ETag. If-None-Match gives 304.
+  PUT /kv/KEY          Store the body, which must be one JSON value. 201 for a new key,
+                       200 for a changed key. GET gives the same text back.
+  DELETE /kv/KEY       Remove the key (204).
+  GET /metrics         An SVG bar chart of the request counters.
+  POST /compact        Write a snapshot and empty the WAL.
+  With If-Match, a KEY request gives 412 if the ETag is not the current ETag.
+  A KEY has 1 to 200 characters from A-Z a-z 0-9 . _ ~ : @ - and starts with A-Z a-z 0-9.
+
+Authentication (--token SECRET, or KV_TOKEN in the environment):
+  Each request except GET /health must have 'X-KV-Date: UNIX-SECONDS' (in 300 s of the
+  server clock) and 'Authorization: KV-HMAC-SHA256 HEX', where HEX is
+  HMAC-SHA256(SECRET, METHOD LF TARGET LF UNIX-SECONDS LF SHA256-HEX(BODY)).
+  A copy of a request is accepted again in this 300 s window. The req command makes
+  these headers. A BODY of - reads stdin.
+
+Files in DIR (use one server for each DIR):
+  snapshot.json  The data at the last compaction, written atomically.
+  wal.jsonl      One JSON record for each change after the snapshot.
+  At start, the server replays the WAL records that are newer than the snapshot and
+  removes a torn last line. It does not start if the WAL has a bad record.
+
+Exit codes: 0 success (SIGTERM, SIGINT, SIGHUP, --idle-ms and --max-requests stop the
+server), 1 an error or a req status that is not 2xx or 304, 2 a usage error.
+")
+
+(defn usage-error (msg) (error (str "usage|" msg)))
+
+; ---- Storage ----------------------------------------------------------------
+
+(def snapshot-name "snapshot.json")
+(def wal-name "wal.jsonl")
+
+(defn apply-record (data rec)
+  (case (get rec "op")
+    ("put" (assoc data (get rec "key") (get rec "value")))
+    ("del" (dissoc data (get rec "key")))
+    (else (error (str "bad WAL record " (json/encode rec))))))
+
+; A record is complete only when its newline is in the file. Remove a torn last line,
+; because the next record must start on a new line.
+(defn read-wal (path)
+  (let ((text (if (fs/exists? path) (fs/read path) "")) (keep (+ 1 (str/last-index-of text "\n"))))
+    (when (< keep (str/len text)) (fs/write-atomic path (str/slice text 0 keep)))
+    (map "records" (jsonl/parse (str/slice text 0 keep)) "torn" (- (str/len text) keep))))
+
+(defn open-store (dir)
+  (unless (fs/dir? dir) (fs/mkdir dir) (fs/chmod dir "0700"))
+  (let ((snap-path (path/join dir snapshot-name))
+        (snap (if (fs/exists? snap-path) (json/parse (fs/read snap-path)) (map "seq" 0 "data" (map))))
+        (wal (read-wal (path/join dir wal-name)))
+        (fresh (list/filter (fn (r) (> (get r "seq") (get snap "seq"))) (get wal "records"))))
+    (map "dir" dir "data" (list/reduce apply-record (get snap "data") fresh)
+         "seq" (if (= (len fresh) 0) (get snap "seq") (get (list/last fresh) "seq"))
+         "wal" (len (get wal "records")) "torn" (get wal "torn"))))
+
+; Append the record to the WAL first. Then change the data in memory.
+(defn commit (store op key value)
+  (let ((seq (+ 1 (get store "seq")))
+        (rec (if (= op "put") (map "seq" seq "op" op "key" key "value" value) (map "seq" seq "op" op "key" key))))
+    (fs/append (path/join (get store "dir") wal-name) (str (jsonl/encode (list rec)) "\n"))
+    (map/merge store (map "data" (apply-record (get store "data") rec) "seq" seq "wal" (+ 1 (get store "wal"))))))
+
+; Write the snapshot before the WAL reset. If the process stops between the two writes,
+; the next start skips the old records, because their seq is not newer than the snapshot.
+(defn compact (store)
+  (fs/write-atomic (path/join (get store "dir") snapshot-name)
+    (json/encode (map "seq" (get store "seq") "data" (get store "data"))))
+  (fs/write-atomic (path/join (get store "dir") wal-name) "")
+  (assoc store "wal" 0))
+
+; ---- HTTP -------------------------------------------------------------------
+
+(def auth-scheme "KV-HMAC-SHA256")
+(def routes (map "/health" "health" "/kv" "list" "/metrics" "metrics" "/compact" "compact"))
+(def route-methods (map "health" "GET" "list" "GET" "item" "GET, PUT, DELETE" "metrics" "GET" "compact" "POST"))
+(def key-chars "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~:@-")
+
+(defn sign (secret method target date body)
+  (hash/hmac-sha256 secret (str method "\n" target "\n" date "\n" (hash/sha256 body))))
+
+; Return nil if the signature is correct. Else return the reason.
+(defn auth-error (secret req now)
+  (let ((h (get req "headers")) (date (get h "x-kv-date" "")) (t (try (to-int date) (catch e nil))))
+    (cond
+      ((nil? t) "missing or bad X-KV-Date header")
+      ((or (and (>= now -9223372036854775508) (< t (- now 300)))
+           (and (<= now 9223372036854775507) (> t (+ now 300)))) "X-KV-Date is not in 300 s of the server clock")
+      ((str/const-eq? (get h "authorization" "")
+                      (str auth-scheme " " (sign secret (get req "method") (get req "target") date (get req "body")))) nil)
+      (else "bad signature"))))
+
+(defn etag (text) (str "\"" (hash/sha256 text) "\""))
+
+; True if an If-Match or If-None-Match header lists the tag or "*".
+; Strong comparison (If-Match, RFC 9110 §13.1.1) rejects weak tags prefixed with W/.
+(defn tag-listed? (header tag & opts)
+  (let ((strong? (and (> (len opts) 0) (nth opts 0))))
+    (list/any? (fn (raw)
+                 (let ((t (str/trim raw)))
+                   (cond
+                     ((= t "*") true)
+                     ((str/starts-with? t "W/") (and (not strong?) (= (str/strip-prefix t "W/") tag)))
+                     (else (= t tag)))))
+               (str/split header ","))))
+
+; All characters are in `key-chars`, and the first is a letter or a digit. Thus "." and
+; ".." are not keys.
+(defn valid-key? (key)
+  (and (> (str/len key) 0) (<= (str/len key) 200) (= (str/trim key key-chars) "")
+       (not (str/contains? "._~:@-" (str/slice key 0 1)))))
+
+(defn respond (status headers body) (map "status" status "headers" headers "body" body))
+
+(defn send-json (status value & extra)
+  (respond status (map/merge (map "Content-Type" "application/json") (or (first extra) (map)))
+           (str (json/encode value) "\n")))
+
+(defn fail (status msg & extra) (send-json status (map "error" msg) (or (first extra) (map))))
+
+; An endpoint stops with (reject status msg). `handle` changes the error to a response.
+(defn reject (status msg) (error (str "reject " status " " msg)))
+
+; ---- Endpoints: each returns (store response) ------------------------------
+
+(defn do-health (srv req)
+  (let ((s (get srv "store")))
+    (list s (send-json 200 (map "status" "ok" "keys" (len (get s "data")) "seq" (get s "seq")
+                                "wal" (get s "wal") "auth" (not (nil? (get srv "token"))))))))
+
+(defn do-list (srv req)
+  (let ((query (try (url/query-parse (get req "query")) (catch e (reject 400 "bad query string"))))
+        (found (list/sort (list/filter (fn (k) (str/starts-with? k (get query "prefix" "")))
+                                       (keys (get-in srv (list "store" "data")))))))
+    (list (get srv "store") (send-json 200 (map "keys" found "count" (len found))))))
+
+(defn do-item (srv req)
+  (let ((store (get srv "store")) (data (get store "data")) (h (get req "headers")) (method (get req "method"))
+        (key (try (url/decode (str/slice (get req "path") 4)) (catch e "")))
+        (exists (has? data key))
+        ; Hash the current value only if the request needs its ETag.
+        (tag (if (and exists (or (= method "GET") (has? h "if-match") (has? h "if-none-match"))) (etag (get data key)) nil)))
+    (unless (valid-key? key) (reject 400 "invalid key"))
+    (when (and (has? h "if-match") (not (and exists (tag-listed? (get h "if-match") tag true))))
+      (reject 412 "If-Match does not match the current ETag"))
+    (case method
+      ("GET"
+        (cond
+          ((not exists) (reject 404 "no such key"))
+          ; http/serve adds "Content-Type: text/plain" if the response has no type. Thus the
+          ; 304 response sends the type of the 200 response.
+          ((and (has? h "if-none-match") (tag-listed? (get h "if-none-match") tag false))
+            (list store (respond 304 (map "ETag" tag "Content-Type" "application/json") "")))
+          (else (list store (respond 200 (map "Content-Type" "application/json" "ETag" tag) (get data key))))))
+      ("PUT"
+        (when (and (has? h "if-none-match") exists (tag-listed? (get h "if-none-match") tag false))
+          (reject 412 "If-None-Match matched the current resource"))
+        (unless (json/valid? (get req "body")) (reject 400 "the body is not one JSON value"))
+        (let ((next (commit store "put" key (get req "body"))))
+          (list next (send-json (if exists 200 201) (map "key" key "seq" (get next "seq")) (map "ETag" (etag (get req "body")))))))
+      (else
+        (when (and (has? h "if-none-match") exists (tag-listed? (get h "if-none-match") tag false))
+          (reject 412 "If-None-Match matched the current resource"))
+        (unless exists (reject 404 "no such key"))
+        (list (commit store "del" key nil) (respond 204 (map) ""))))))
+
+; One text line and one bar for each "METHOD route STATUS" counter.
+(defn do-metrics (srv req)
+  (let ((s (get srv "store")) (stats (get srv "stats")) (top (apply max (push (vals stats) 1)))
+        (rows (list/enumerate (list/sort-by first (entries stats)))))
+    (list s (respond 200 (map "Content-Type" "image/svg+xml")
+      (svg/render
+        (concat
+          (list "svg" (map "xmlns" "http://www.w3.org/2000/svg" "width" 480 "height" (+ 30 (* 18 (len rows)))
+                           "font-family" "monospace" "font-size" 12)
+                (list "text" (map "x" 8 "y" 16) (str (len (get s "data")) " keys, seq " (get s "seq") ", WAL "
+                                                     (get s "wal") ", " (list/sum (vals stats)) " requests")))
+          (list/flat-map
+            (fn (row)
+              (let ((y (+ 40 (* 18 (first row)))) (n (nth (nth row 1) 1)))
+                (list (list "text" (map "x" 8 "y" y) (str (first (nth row 1)) ": " n))
+                      (list "rect" (map "x" 200 "y" (- y 12) "width" (max 1 (/ (* 260 n) top)) "height" 14 "fill" "#4a7")))))
+            rows)))))))
+
+(defn do-compact (srv req)
+  (let ((s (get srv "store")) (c (compact s)))
+    (list c (send-json 200 (map "compacted" (get s "wal") "seq" (get c "seq") "keys" (len (get c "data")))))))
+
+(def endpoints (map "health" do-health "list" do-list "item" do-item "metrics" do-metrics "compact" do-compact))
+
+; Answer one request. Return the new server state and the response.
+(defn handle (srv req now)
+  (let ((route (if (str/starts-with? (get req "path") "/kv/") "item" (get routes (get req "path"))))
+        (allowed (if route (get route-methods route) ""))
+        (secret (get srv "token"))
+        (out (try
+               (cond
+                 ((nil? route) (reject 404 "no such endpoint"))
+                 ((not (list/contains? (str/split allowed ", ") (get req "method")))
+                   (list (get srv "store") (fail 405 "method not allowed" (map "Allow" allowed))))
+                 (else
+                   (let ((why (and secret (!= route "health") (auth-error secret req now))))
+                     (if why
+                       (list (get srv "store") (fail 401 why (map "WWW-Authenticate" auth-scheme)))
+                       ((get endpoints route) srv req)))))
+               (catch e (list (get srv "store") (if (str/starts-with? e "reject ")
+                                                  (fail (to-int (str/slice e 7 10)) (str/slice e 11))
+                                                  (fail 500 (str "internal error: " e)))))))
+        (label (str (get req "method") " " (or route "other") " " (get (nth out 1) "status"))))
+    (list (map/merge srv (map "store" (first out) "stats" (assoc (get srv "stats") label (+ 1 (get-in srv (list "stats" label) 0)))))
+          (nth out 1))))
+
+; ---- Commands ---------------------------------------------------------------
+
+(def signals (list "INT" "TERM" "HUP"))
+
+(defn number (opts name default low high)
+  (let ((text (get opts name)) (n (if text (try (to-int text) (catch e nil)) default)))
+    (when (and (nil? text) (nil? default)) (usage-error (str name " is necessary")))
+    (when (or (nil? n) (< n low) (> n high)) (usage-error (str name " must be a number from " low " to " high)))
+    n))
+
+(defn serve-main (opts)
+  (let ((config (map "host" (get opts "--host" "127.0.0.1") "port" (number opts "--port" 0 0 65535)
+                     "timeout_ms" (number opts "--idle-ms" 0 0 3600000)
+                     "max_requests" (number opts "--max-requests" 0 0 1000000)))
+        (srv (map "store" (open-store (or (get opts "--dir") (usage-error "serve needs --dir DIR")))
+                  "token" (or (get opts "--token") (env/get "KV_TOKEN")) "stats" (map)))
+        (busy false) (stopping false))
+    (when (> (get-in srv (list "store" "torn")) 0) (eprintln (str tool ": removed a torn last WAL line")))
+    (list/map (fn (sig) (sys/trap sig (fn (s) (set! stopping true) (unless busy (error (str "stopped by SIG" s))))))
+              signals)
+    (try
+      (http/serve
+        (assoc config "on_listen" (fn (at) (println (str "listening on http://" (get at "host") ":" (get at "port") "/"))))
+        (fn (req)
+          (set! busy true)
+          (let ((out (handle srv req (sys/time))))
+            (set! srv (first out))
+            (eprintln (str (get req "method") " " (get req "target") " " (get (nth out 1) "status")))
+            (set! busy false)
+            (assoc (nth out 1) "stop" stopping))))
+      (catch e (unless stopping (error e))))
+    (eprintln (str tool ": stopped at seq " (get-in srv (list "store" "seq"))))
+    0))
+
+(defn parse-response (text)
+  (let ((parts (or (str/split-once text "\r\n\r\n") (error "the HTTP response has no end of headers")))
+        (lines (str/split (first parts) "\r\n")))
+    (map "status" (to-int (nth (str/split (first lines) " ") 1))
+         "headers" (map/from-entries (list/map (fn (l) (let ((kv (or (str/split-once l ":") (list l ""))))
+                                                         (list (str/lower (first kv)) (str/trim (nth kv 1)))))
+                                               (rest lines)))
+         "body" (nth parts 1))))
+
+; Send one request. `opts` can have "body", "token", "date" and "headers".
+(defn http-request (host port method target opts)
+  (let ((body (get opts "body" "")) (date (get opts "date" (sys/time))) (secret (get opts "token")))
+    (parse-response
+      (net/tcp-req host port
+        (str method " " target " HTTP/1.1\r\nHost: " host ":" port "\r\nContent-Length: " (str/len body)
+             "\r\nConnection: close\r\n"
+             (if secret (str "X-KV-Date: " date "\r\nAuthorization: " auth-scheme " "
+                             (sign secret method target date body) "\r\n") "")
+             (str/join (list/map (fn (e) (str (first e) ": " (nth e 1) "\r\n")) (entries (get opts "headers" (map)))) "")
+             "\r\n" body)
+        10000))))
+
+(defn req-main (opts pos)
+  (when (or (< (len pos) 2) (> (len pos) 3)) (usage-error "req needs METHOD TARGET [BODY]"))
+  (let ((body (if (= (len pos) 3) (nth pos 2) ""))
+        (r (http-request (get opts "--host" "127.0.0.1") (number opts "--port" nil 1 65535) (str/upper (first pos)) (nth pos 1)
+                         (map "body" (if (= body "-") (io/read-stdin) body) "token" (or (get opts "--token") (env/get "KV_TOKEN"))
+                              "headers" (map/compact (map "If-Match" (get opts "--if-match")
+                                                          "If-None-Match" (get opts "--if-none-match"))))))
+        (status (get r "status")) (tag (get-in r (list "headers" "etag"))))
+    (eprintln (str "HTTP " status (if tag (str " ETag " tag) "")))
+    (print (get r "body"))
+    (if (or (= status 304) (and (>= status 200) (< status 300))) 0 1)))
+
+(def valued (list "--dir" "--host" "--port" "--token" "--idle-ms" "--max-requests" "--if-match" "--if-none-match"))
+
+; Return (opts positional). Each option has a value. A word like -5 or - is positional.
+(defn parse-args (argv)
+  (let ((todo argv) (pos (list)) (opts (map)))
+    (while (> (len todo) 0)
+      (let ((a (first todo)))
+        (set! todo (rest todo))
+        (cond
+          ((list/contains? valued a)
+            (when (= (len todo) 0) (usage-error (str a " needs a value")))
+            (set! opts (assoc opts a (first todo)))
+            (set! todo (rest todo)))
+          ((str/starts-with? a "--") (usage-error (str "unknown option " a)))
+          (else (set! pos (push pos a))))))
+    (list opts pos)))
+
+; ---- Self-test --------------------------------------------------------------
+
+(def checks 0)
+(def server nil)
+
+(defn check (label got want)
+  (set! checks (+ checks 1))
+  (unless (= got want) (error (str "check '" label "' got " (repr got) " and expected " (repr want)))))
+
+; Run this script as `serve` in a child process.
+; Uses /proc/<pid>/cmdline on Linux to preserve exact interpreter flags (e.g. --pure-sh),
+; and falls back portably to (sys/script-path) on macOS/BSD/Windows.
+(defn start-server (dir secret)
+  (let ((cmdp (str "/proc/" (sys/pid) "/cmdline"))
+        (words (if (fs/file? cmdp)
+                 (try
+                   (let ((bs (fs/read-bytes cmdp)) (out (list)) (cur (list)))
+                     (for (b bs)
+                       (if (= b 0)
+                         (do (set! out (push out (if (= (len cur) 0) "" (str/from-bytes cur))))
+                             (set! cur (list)))
+                         (set! cur (push cur b))))
+                     (when (> (len cur) 0) (set! out (push out (str/from-bytes cur))))
+                     out)
+                   (catch _ (list)))
+                 (list)))
+        (self (if (> (len words) (len (sys/args)))
+                (list/drop-last words (len (sys/args)))
+                (let ((sp (sys/script-path))
+                      (nb (try (env/get "SHIMU_NATIVE_BIN" "") (catch _ "")))
+                      (dh (try (env/get "SHIMU_HOME" "") (catch _ "")))
+                      (wb (try (sys/which "shimu") (catch _ nil)))
+                      (bin (cond
+                             ((and (= (sys/runtime) "c") (> (str/len nb) 0) (fs/file? nb)) nb)
+                             ((and (> (str/len dh) 0) (fs/file? (path/join dh "shimu"))) (path/join dh "shimu"))
+                             ((and (str? wb) (> (str/len wb) 0)) wb)
+                             (else "shimu")))
+                      (base (if (= (sys/runtime) "sh") (list bin "--pure-sh") (list bin))))
+                  (when (or (nil? sp) (= sp "")) (error "self-test: cannot determine script path"))
+                  (push base sp)))))
+    ; --idle-ms stops the server if this process stops before its cleanup.
+    (set! server (proc/spawn (concat self (list "serve" "--dir" dir "--token" secret "--idle-ms" "30000"))))))
+
+; Wait for the line that shows the address of the server, and return the port.
+(defn server-port ()
+  (let ((line (or (proc/read-line server 30000) "")))
+    (unless (str/starts-with? line "listening on http://") (error (str "the server did not start: " line)))
+    (to-int (str/strip-suffix (nth (str/rsplit-once line ":") 1) "/"))))
+
+; Send SIGTERM and wait. Send SIGKILL only if the server does not stop in 10 s.
+(defn stop-server ()
+  (try (let ((w (do (proc/kill server "TERM") (proc/wait server 10000))))
+         (when (get w "timed_out") (proc/kill server "KILL") (proc/wait server 5000))
+         w)
+       (catch e nil)))
+
+(defn test-storage (dir)
+  (let ((wal (path/join dir wal-name)) (s (open-store dir)))
+    (check "new store" (list (get s "data") (get s "seq") (get (fs/stat dir) "mode")) (list (map) 0 448))
+    (set! s (-> s (commit "put" "a" "1") (commit "put" "b" "[1.5,\"x\"]") (commit "del" "a" nil) (commit "put" "n" "null")))
+    (check "four changes" (list (get s "data") (get s "seq") (get s "wal")) (list (map "b" "[1.5,\"x\"]" "n" "null") 4 4))
+    (fs/append wal "{\"seq\":5,\"op\":\"put\"")
+    (check "reload replays the WAL and removes a torn line" (list (open-store dir) (str/ends-with? (fs/read wal) "}\n"))
+      (list (assoc s "torn" 19) true))
+    ; Put the old records back after the compaction, as after a stop before the WAL reset.
+    (let ((old (fs/read wal)))
+      (check "compaction" (get (compact s) "wal") 0)
+      (fs/write wal (str old "{\"seq\":5,\"op\":\"del\",\"key\":\"b\"}\n"))
+      (check "the snapshot and the newer records" (select-keys (open-store dir) (list "data" "seq" "wal"))
+        (map "data" (map "n" "null") "seq" 5 "wal" 5)))
+    (fs/write wal "{\"seq\":9,\"op\":\"put\",\"key\":\"z\"}\n{bad}\n")
+    (check "a bad record stops the start" (try (open-store dir) (catch e "refused")) "refused")))
+
+; Each signed request costs two HMACs, so most cases go directly to `handle` in `test-handler`.
+(defn test-http (dir secret port)
+  (let ((call (fn (method target & more)
+                (let ((r (http-request "127.0.0.1" port method target (map/merge (map "token" secret) (or (first more) (map))))))
+                  (list (get r "status") (get r "body") (get-in r (list "headers" "etag"))))))
+        (tag "\"cd6a4130956fbc4207020f70846f4bf64826144d956bc876c2ecd90b210a30f0\""))
+    (check "health needs no token" (call "GET" "/health" (map "token" nil))
+      (list 200 "{\"status\":\"ok\",\"keys\":0,\"seq\":0,\"wal\":0,\"auth\":true}\n" nil))
+    (check "no signature" (call "GET" "/kv" (map "token" nil)) (list 401 "{\"error\":\"missing or bad X-KV-Date header\"}\n" nil))
+    (check "create, ETag = SHA-256 of the body" (call "PUT" "/kv/a" (map "body" "{ \"n\" : 2 }"))
+      (list 201 "{\"key\":\"a\",\"seq\":1}\n" tag))
+    (check "If-None-Match" (call "GET" "/kv/a" (map "headers" (map "If-None-Match" tag))) (list 304 "" tag))
+    (check "compact" (call "POST" "/compact") (list 200 "{\"compacted\":1,\"seq\":1,\"keys\":1}\n" nil))
+    (check "SIGTERM stops the server" (stop-server) (map "code" 0 "timed_out" false))
+    (check "reload of the server files" (select-keys (open-store dir) (list "data" "seq" "wal"))
+      (map "data" (map "a" "{ \"n\" : 2 }") "seq" 1 "wal" 0))))
+
+(defn test-handler (tmp)
+  (let ((srv (map "store" (open-store (path/join tmp "handler")) "token" nil "stats" (map)))
+        (run (fn (method target body & more)
+               (let ((parts (or (str/split-once target "?") (list target "")))
+                     (out (handle srv (map "method" method "path" (first parts) "query" (nth parts 1) "target" target
+                                           "headers" (or (first more) (map)) "body" body) 0)))
+                 (set! srv (first out))
+                 (nth out 1))))
+        (look (fn (r) (list (get r "status") (get r "body") (get-in r (list "headers" "ETag")))))
+        (tag "\"fc57cf329976271c4b04063d66a9e68a97aefa0af1206d97174b0c42f2f2937c\""))
+    (check "client errors" (list/map (fn (r) (get r "status")) (list (run "PUT" "/kv/a" "x") (run "PUT" "/kv/b%2Fc" "1")
+                                                                     (run "GET" "/kv/a" "") (run "GET" "/x" "") (run "POST" "/kv/a" "")))
+      (list 400 400 404 404 405))
+    (check "write" (look (run "PUT" "/kv/a" "[1.5, true, null]")) (list 201 "{\"key\":\"a\",\"seq\":1}\n" tag))
+    (check "read gives the same text" (look (run "GET" "/kv/a" "")) (list 200 "[1.5, true, null]" tag))
+    (check "If-Match" (look (run "DELETE" "/kv/a" "" (map "if-match" "\"old\"")))
+      (list 412 "{\"error\":\"If-Match does not match the current ETag\"}\n" nil))
+    (check "list" (look (run "GET" "/kv?prefix=a" "")) (list 200 "{\"keys\":[\"a\"],\"count\":1}\n" nil))
+    (let ((m (run "GET" "/metrics" "")) (svg (xml/parse (get m "body"))))
+      (check "metrics" (list (get-in m (list "headers" "Content-Type"))
+                             (list/map (fn (n) (nth n 2)) (list/filter (fn (n) (= (first n) "text")) (list/drop svg 2))))
+        (list "image/svg+xml" (list "1 keys, seq 1, WAL 1, 9 requests" "DELETE item 412: 1" "GET item 200: 1" "GET item 404: 1"
+                                    "GET list 200: 1" "GET other 404: 1" "POST item 405: 1" "PUT item 201: 1" "PUT item 400: 2"))))
+    (check "delete" (get (run "DELETE" "/kv/a" "" (map "if-match" tag)) "status") 204))
+  ; Python hmac gives this signature for the secret "s3cret".
+  (let ((req (map "method" "PUT" "target" "/kv/a" "body" "{\"n\":1}"
+                  "headers" (map "x-kv-date" "1700000000" "authorization"
+                                 (str auth-scheme " 2426819c27d1f25634e85b4221563d1a8cb2e28cc568d2fc2f61e1682466e0b3")))))
+    (check "signatures" (list (auth-error "s3cret" req 1700000100) (auth-error "wrong" req 1700000100)
+                              (auth-error "s3cret" req 1700000301) (auth-error "s3cret" (assoc req "headers" (map)) 0))
+      (list nil "bad signature" "X-KV-Date is not in 300 s of the server clock" "missing or bad X-KV-Date header")))
+  (check "keys" (list/map valid-key? (list "user:42" "A.b_c~d@e-1" "" "-a" ".." "a b" "a/b" (str/repeat "k" 201)))
+    (list true true false false false false false false))
+  (check "ETag lists" (list (tag-listed? "\"x\", W/\"y\"" "\"y\"") (tag-listed? "*" "\"z\"") (tag-listed? "\"x\"" "\"y\""))
+    (list true true false)))
+
+(defn self-test ()
+  (let ((tmp (fs/mktemp "kv_http_server" true)) (db (path/join tmp "db")) (secret "test-secret"))
+    (list/map (fn (s) (sys/trap s (fn (sig) (error (str "stopped by SIG" sig))))) signals)
+    ; The storage test runs while the server starts. The network test runs next, while the
+    ; heap is small, because the sh runtime gets slower as values accumulate.
+    (let ((failure (try (do (start-server db secret) (test-storage (path/join tmp "unit"))
+                            (test-http db secret (server-port)) (test-handler tmp) nil)
+                        (catch e e))))
+      ; Clean up after a pass, a failure or a signal. A new signal must not stop the cleanup.
+      (list/map (fn (s) (sys/trap s "ignore")) signals)
+      (when server (stop-server))
+      (fs/rm tmp)
+      (list/map (fn (s) (sys/trap s "default")) signals)
+      (when failure (error (str "FAIL: " failure)))
+      (println (str "PASS: " tool " (" checks " checks)"))
+      0)))
+
+; ---- Main -------------------------------------------------------------------
+
+(defn main (argv)
+  (try
+    (let ((cmd (or (first argv) "")) (p (parse-args (rest argv))) (pos (nth p 1)))
+      (cond
+        ((= cmd "serve") (if (= (len pos) 0) (serve-main (first p)) (usage-error (str "unexpected argument '" (first pos) "'"))))
+        ((= cmd "req") (req-main (first p) pos))
+        ((list/contains? (list "--help" "-h") cmd) (do (print usage) 0))
+        ((= cmd "--self-test") (self-test))
+        (else (usage-error (if (= cmd "") "no command" (str "unknown command '" cmd "'"))))))
+    (catch e
+      (if (str/starts-with? e "usage|")
+        (do (eprintln (str tool ": " (str/slice e 6) "\nTry '" tool " --help'.")) 2)
+        (do (eprintln (str tool ": " e)) 1)))))
+
+(sys/exit (main (sys/args)))

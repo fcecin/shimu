@@ -1,0 +1,9 @@
+# Local working notes, ADRs, todos, bugs, and ideas (private workspace)
+/local/
+/tmp/
+
+# Locally compiled native binaries & build-id sidecars
+shimu-native
+shimu-native.exe
+shimu-native.id
+*.tmp

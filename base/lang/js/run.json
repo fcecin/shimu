@@ -1,0 +1,15 @@
+{
+  "handles": [
+    {
+      "verb": "run",
+      "priority": 65,
+      "exts": [".js", ".mjs", ".cjs"],
+      "badge": "JS/Node",
+      "label": "base/lang/js (Node/ECMAScript)",
+      "script": "node.shimu",
+      "rel": "base/lang/js/node.shimu",
+      "tty": true,
+      "pause": true
+    }
+  ]
+}

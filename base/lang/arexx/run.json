@@ -1,0 +1,15 @@
+{
+  "handles": [
+    {
+      "verb": "run",
+      "priority": 65,
+      "exts": [".rexx", ".rex"],
+      "badge": "ARexx",
+      "label": "Amiga ARexx / REXX",
+      "script": "rexx.shimu",
+      "rel": "base/lang/arexx/rexx.shimu",
+      "tty": true,
+      "pause": true
+    }
+  ]
+}

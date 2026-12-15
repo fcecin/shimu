@@ -1,0 +1,38 @@
+; Public-domain CHIP-8 demo cartridge (assembles to exact binary .ch8 opcodes!)
+; Renders "C 8 - 1 9 7 7" using built-in 4x5 font + custom heart/diamond sprites!
+00E0 ; CLS
+6008 ; V0 = x = 8
+610A ; V1 = y = 10
+620C ; V2 = 'C'
+F229 ; I = font('C')
+D015 ; draw 'C' at (8,10)
+7006 ; x += 6
+6208 ; V2 = '8'
+F229 ; I = font('8')
+D015 ; draw '8'
+700A ; x += 10
+6201 ; '1'
+F229
+D015
+7006
+6209 ; '9'
+F229
+D015
+7006
+6207 ; '7'
+F229
+D015
+7006
+6207 ; '7'
+F229
+D015
+; Draw custom 8x5 shield sprite at (28, 19) stored at 0x240!
+A240 ; I = 0x240
+601C ; V0 = 28
+6113 ; V1 = 19
+D015 ; draw custom sprite
+123C ; halt loop (jump to self at 0x23C)
+; Padding to 0x240 (0x23E..0x23F)
+0000
+; Custom 5-row sprite at 0x240: checkerboard shield
+FF 81 BD A5 FF

@@ -1,0 +1,14 @@
+#!/usr/bin/env shimu
+; Quoting-free subprocess execution with separate stdout/stderr, stdin, cwd, and env.
+;
+; Run: ./shimu examples/demos/safe_proc.shimu
+
+(let ((res (proc/run
+             (list "sh" "-c"
+                   "printf 'arg=<%s> env=<%s> stdin=<%s>\n' \"$1\" \"$DEMO_VAR\" \"$(cat)\"; printf 'diagnostic on stderr\n' >&2"
+                   "_"
+                   "literal $HOME 'single' \"double\" *glob*")
+             (map "stdin" "hello from shimu"
+                  "cwd" (sys/cwd)
+                  "env" (map "DEMO_VAR" "safe-env-value")))))
+  (println (json/encode res)))

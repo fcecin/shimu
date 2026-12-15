@@ -1,0 +1,15 @@
+{
+  "handles": [
+    {
+      "verb": "run",
+      "priority": 65,
+      "exts": [".ch8", ".ch8asm"],
+      "badge": "CHIP-8 VM",
+      "label": "CHIP-8 VM",
+      "script": "chip8.shimu",
+      "rel": "base/vm/chip8/chip8.shimu",
+      "tty": true,
+      "pause": false
+    }
+  ]
+}

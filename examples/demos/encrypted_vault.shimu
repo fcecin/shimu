@@ -1,0 +1,37 @@
+#!/usr/bin/env shimu
+; encrypted_vault.shimu — Authenticated & signed secret envelope using pure-core
+; RFC 5869 HKDF-SHA256, RFC 8439 ChaCha20-Poly1305 AEAD, and RFC 8032 Ed25519.
+; Works identically under C and --pure-sh (zero external crypto libraries).
+
+(def t0 (sys/mono-ms))
+
+; 1. Derive a 32-byte encryption key from a passphrase + random 16-byte salt via HKDF-SHA256
+(def salt (crypto/random-bytes 16))
+(def nonce (crypto/random-bytes 12))
+(def enc-key (crypto/hkdf-sha256 (str/to-bytes "correct-horse-battery-staple") salt (str/to-bytes "shimu-vault-v1") 32))
+
+; 2. Encrypt a secret JSON payload with associated metadata (AAD)
+(def aad (str/to-bytes "vault:v1:prod"))
+(def secret (json/encode (map "token" "sk_live_demo_12345" "issued_ms" (sys/time-ms))))
+(def sealed (crypto/aead-encrypt enc-key nonce (str/to-bytes secret) aad))
+
+; 3. Generate an Ed25519 signing keypair and sign (salt || nonce || aad || sealed)
+(def kp (crypto/ed25519-keypair))
+(def bundle-bytes (concat salt nonce aad sealed))
+(def sig (crypto/ed25519-sign (get kp "seed") bundle-bytes))
+
+; 4. Verify Ed25519 signature, decrypt AEAD envelope, and check tamper resistance
+(assert (crypto/ed25519-verify? (get kp "public") bundle-bytes sig) "Ed25519 signature valid")
+(def opened (str/from-bytes (crypto/aead-decrypt enc-key nonce sealed aad)))
+(assert (= opened secret) "AEAD roundtrip exact")
+
+(def tampered (try (crypto/aead-decrypt enc-key nonce sealed (str/to-bytes "vault:v1:staging")) (catch e e)))
+(assert (str/contains? tampered "authentication failed") "AAD tamper rejected")
+
+(def elapsed (- (sys/mono-ms) t0))
+(println (json/encode (map
+  "runtime" (sys/runtime)
+  "verified" true
+  "tamper_rejected" true
+  "sealed_bytes" (len sealed)
+  "elapsed_ms" elapsed)))

@@ -1,0 +1,579 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/games/freedoom/ext.shimu — Freedoom (Phase 1 & 2) on the doomgeneric engine
+;
+; Thin extension recipe (zero vendored upstream code or WADs):
+;   - Game   : Freedoom: Phase 1 & 2 v0.13.0 (BSD-3-Clause open-source IWADs)
+;              — also runs any user-supplied Doom-compatible .wad (IWAD or PWAD)
+;   - Engine : ozkl/doomgeneric (GPL-2.0), compiled from C via ext/compilers/cc
+;              with ZERO SDL / SDL_mixer / X11 / Wayland / Cocoa / Win32 dev packages
+;   - I/O    : shimu native gfx/* + zero-header OS audio (DMX SFX + MIDI/MUS synth)
+; ============================================================================
+
+(def DOOM_REV      "e257a09527062bfb986b6e5e0780839b6cbd5b71")
+(def DOOM_URL      (str "https://github.com/ozkl/doomgeneric/archive/" DOOM_REV ".tar.gz"))
+(def FREEDOOM_VER  "0.13.0")
+(def FREEDOOM_URL  (str "https://github.com/freedoom/freedoom/releases/download/v" FREEDOOM_VER "/freedoom-" FREEDOOM_VER ".zip"))
+
+(def FREEDOOM_DIR  "")
+(def FREEDOOM_DATA_DIR "")
+(def FREEDOOM_INFO nil)
+
+; All core doomgeneric C units + mus2mid.c (ZERO X11, ZERO SDL — replaced by doomgeneric_shimu.c)
+(def DOOM_SRCS
+  (list "dummy.c" "am_map.c" "doomdef.c" "doomstat.c" "dstrings.c" "d_event.c"
+        "d_items.c" "d_iwad.c" "d_loop.c" "d_main.c" "d_mode.c" "d_net.c"
+        "f_finale.c" "f_wipe.c" "g_game.c" "hu_lib.c" "hu_stuff.c" "info.c"
+        "i_cdmus.c" "i_endoom.c" "i_joystick.c" "i_scale.c" "i_sound.c"
+        "i_system.c" "i_timer.c" "memio.c" "mus2mid.c" "m_argv.c" "m_bbox.c"
+        "m_cheat.c" "m_config.c" "m_controls.c" "m_fixed.c" "m_menu.c" "m_misc.c"
+        "m_random.c" "p_ceilng.c" "p_doors.c" "p_enemy.c" "p_floor.c"
+        "p_inter.c" "p_lights.c" "p_map.c" "p_maputl.c" "p_mobj.c" "p_plats.c"
+        "p_pspr.c" "p_saveg.c" "p_setup.c" "p_sight.c" "p_spec.c" "p_switch.c"
+        "p_telept.c" "p_tick.c" "p_user.c" "r_bsp.c" "r_data.c" "r_draw.c"
+        "r_main.c" "r_plane.c" "r_segs.c" "r_sky.c" "r_things.c" "sha1.c"
+        "sounds.c" "statdump.c" "st_lib.c" "st_stuff.c" "s_sound.c" "tables.c"
+        "v_video.c" "wi_stuff.c" "w_checksum.c" "w_file.c" "w_main.c" "w_wad.c"
+        "z_zone.c" "w_file_stdc.c" "i_input.c" "i_video.c" "doomgeneric.c"))
+
+(defn freedoom-data-dir (& ctx-opt)
+  (let ((c (if (and (> (len ctx-opt) 0) (map? (nth ctx-opt 0))) (nth ctx-opt 0) nil))
+        (cd (if (nil? c) "" (get c "data_dir" ""))))
+    (cond
+      ((> (str/len cd) 0) cd)
+      ((> (str/len FREEDOOM_DATA_DIR) 0) FREEDOOM_DATA_DIR)
+      (else (ext/data-dir "freedoom")))))
+
+(defn freedoom-bin-path (& ctx-opt)
+  (let ((dd (if (> (len ctx-opt) 0) (freedoom-data-dir (nth ctx-opt 0)) (freedoom-data-dir))))
+    (path/join dd (str "doomgeneric_shimu" (ext/exe-ext)))))
+
+(defn freedoom-default-wad (& ctx-opt)
+  (let ((dd (if (> (len ctx-opt) 0) (freedoom-data-dir (nth ctx-opt 0)) (freedoom-data-dir)))
+        (cands (list (path/join dd "freedoom1.wad")
+                     (path/join dd "freedoom2.wad")))
+        (i 0) (found nil))
+    (while (and (< i (len cands)) (nil? found))
+      (when (fs/file? (nth cands i)) (set! found (nth cands i)))
+      (set! i (+ i 1)))
+    found))
+
+(defn freedoom-abs-path (p)
+  (if (or (nil? p) (= p "")) ""
+    (try (fs/realpath p)
+      (catch _
+        (if (or (str/starts-with? p "/")
+                (and (>= (str/len p) 2) (= (str/slice p 1 2) ":")))
+          (path/norm p)
+          (path/norm (path/join (sys/cwd) p)))))))
+
+(defn freedoom-detect-impl (ctx)
+  (let ((bin (freedoom-bin-path ctx))
+        (wad (freedoom-default-wad ctx)))
+    (if (fs/file? bin)
+      (map "ready" true
+           "installed" (not (nil? wad))
+           "bin" bin
+           "wad" (if (nil? wad) "" wad)
+           "detail" (str bin (if (nil? wad) " (no default IWAD; pass a .wad)" (str " + " (path/basename wad)))))
+      (map "ready" false
+           "bin" bin
+           "wad" (if (nil? wad) "" wad)
+           "detail" "not built yet — run: ./shimu ext/ext.shimu install games/freedoom"))))
+
+(defn freedoom/info ()
+  (when (nil? FREEDOOM_INFO) (set! FREEDOOM_INFO (freedoom-detect-impl (map))))
+  FREEDOOM_INFO)
+
+(defn freedoom-download (url dst)
+  (let ((curl (sys/which "curl"))
+        (wget (sys/which "wget")))
+    (try
+      (cond
+        ((not (nil? curl))
+         (let ((r (proc/run (list curl "-fsSL" "-o" dst url) (map "timeout_ms" 300000))))
+           (when (not (= (get r "code") 0)) (error (str "freedoom download failed (" url "): " (get r "err" ""))))))
+        ((not (nil? wget))
+         (let ((r (proc/run (list wget "-q" "-O" dst url) (map "timeout_ms" 300000))))
+           (when (not (= (get r "code") 0)) (error (str "freedoom download failed (" url "): " (get r "err" ""))))))
+        (else (error "freedoom install requires curl or wget")))
+      (catch e
+        (when (fs/exists? dst) (try (fs/rm dst) (catch _ nil)))
+        (error e)))))
+
+(defn freedoom-extract-zip (zpath zdir)
+  (let ((unzip-bin (sys/which "unzip"))
+        (tar-bin   (sys/which "tar"))
+        (py3       (or (sys/which "python3") (sys/which "python"))))
+    (cond
+      ((not (nil? unzip-bin))
+       (let ((ur (proc/run (list unzip-bin "-o" "-q" zpath "-d" zdir) (map "timeout_ms" 120000))))
+         (when (not (= (get ur "code") 0)) (error (str "freedoom unzip failed: " (get ur "err" ""))))))
+      ((not (nil? py3))
+       (let ((ur (proc/run (list py3 "-m" "zipfile" "-e" zpath zdir) (map "timeout_ms" 120000))))
+         (when (not (= (get ur "code") 0)) (error (str "freedoom zipfile extract failed: " (get ur "err" ""))))))
+      ((not (nil? tar-bin))
+       ; bsdtar on stock Windows 10/11 & macOS extracts .zip archives natively
+       (let ((ur (proc/run (list tar-bin "-xf" (path/basename zpath) "-C" zdir)
+                           (map "cwd" (path/dirname zpath) "timeout_ms" 120000))))
+         (when (not (= (get ur "code") 0)) (error (str "freedoom tar zip extract failed: " (get ur "err" ""))))))
+      (else (error "freedoom install needs unzip, python3/python, or bsdtar")))))
+
+(defn freedoom-install-impl (ctx)
+  (let ((dd (freedoom-data-dir ctx))
+        (ext-dir (get ctx "dir" FREEDOOM_DIR))
+        (bridge-c (path/join ext-dir "doomgeneric_shimu.c"))
+        (bin (freedoom-bin-path ctx))
+        (cc-info (ext/invoke "compilers/cc" "info"))
+        (cc-bin (get cc-info "path" "")))
+    (when (not (get cc-info "ready" false))
+      (error "freedoom install requires ext/compilers/cc (gcc/clang/cc)"))
+    (when (not (fs/file? bridge-c))
+      (error (str "freedoom install: missing bridge source " bridge-c)))
+    (fs/mkdir dd)
+    ; 1. Fetch & compile upstream ozkl/doomgeneric with -DFEATURE_SOUND & ZERO SDL/X11
+    (let ((dg-root (path/join dd (str "doomgeneric-" DOOM_REV)))
+          (dg-dir  (path/join dd (str "doomgeneric-" DOOM_REV) "doomgeneric"))
+          (tgz     (path/join dd "doomgeneric.tar.gz"))
+          (inc-dir (path/join dd "stub_inc")))
+      (when (not (fs/file? (path/join dg-dir "doomgeneric.c")))
+        (when (fs/exists? dg-root) (fs/rm dg-root))
+        (freedoom-download DOOM_URL tgz)
+        (try
+          (let ((tr (proc/run (list "tar" "-xzf" (path/basename tgz)) (map "cwd" dd "timeout_ms" 120000))))
+            (when (not (= (get tr "code") 0))
+              (error (str "freedoom install: tar extract failed: " (get tr "err" ""))))
+            (when (not (fs/file? (path/join dg-dir "doomgeneric.c")))
+              (error "freedoom install: extracted archive missing doomgeneric.c")))
+          (catch e
+            (when (fs/exists? tgz) (try (fs/rm tgz) (catch _ nil)))
+            (when (fs/exists? dg-root) (try (fs/rm dg-root) (catch _ nil)))
+            (error e)))
+        (try (fs/rm tgz) (catch _ nil)))
+      ; Empty stub SDL_mixer.h satisfies upstream i_sound.c's unused #include <SDL_mixer.h>
+      (fs/mkdir inc-dir)
+      (fs/write (path/join inc-dir "SDL_mixer.h") "/* zero-SDL stub for shimu native DMX+MIDI audio */\n")
+      (let ((os-name (sys/os))
+            (cflags (list "-O2" "-w" "-DCMAP256" "-DFEATURE_SOUND"
+                          "-DDOOMGENERIC_RESX=320" "-DDOOMGENERIC_RESY=200"
+                          (str "-I" inc-dir) (str "-I" dg-dir)))
+            (jobs (list))
+            (objs (list)))
+        (when (not (= os-name "windows")) (set! cflags (push cflags "-DNORMALUNIX")))
+        (when (= os-name "linux")
+          (set! cflags (push cflags "-DLINUX"))
+          (set! cflags (push cflags "-D_DEFAULT_SOURCE")))
+        (let ((okey (str/slice (hash/sha256 (str DOOM_REV "|" cc-bin "|" (get cc-info "version" "") "|" (str/join cflags " "))) 0 12))
+              (obj-dir (path/join dd (str "obj_" okey))))
+          (fs/mkdir obj-dir)
+          (let ((i 0))
+            (while (< i (len DOOM_SRCS))
+              (let ((sf (nth DOOM_SRCS i))
+                    (src (path/join dg-dir sf))
+                    (obj (path/join obj-dir (str (path/stem sf) ".o"))))
+                (set! objs (push objs obj))
+                (when (not (fs/file? obj))
+                  (set! jobs (push jobs (map "argv" (concat (list cc-bin) (concat cflags (list "-c" src "-o" obj))))))))
+              (set! i (+ i 1))))
+          (let ((bobj (path/join obj-dir "doomgeneric_shimu.o")))
+            (set! objs (push objs bobj))
+            (set! jobs (push jobs (map "argv" (concat (list cc-bin) (concat cflags (list "-c" bridge-c "-o" bobj)))))))
+          (when (> (len jobs) 0)
+            (let ((res (proc/parallel jobs (map "max_jobs" 16 "timeout_ms" 120000)))
+                  (i 0))
+              (while (< i (len res))
+                (let ((r (nth res i)))
+                  (when (or (get r "timed_out" false) (not (= (get r "code" 0) 0)))
+                    (try (fs/rm obj-dir) (catch _ nil))
+                    (error (str "freedoom compile failed:\n" (get r "err" "") (get r "out" "")))))
+                (set! i (+ i 1)))))
+          (let ((link-argv (concat (list cc-bin "-o" bin) objs)))
+            (when (not (= os-name "windows")) (set! link-argv (push link-argv "-lm")))
+            (let ((lr (proc/run link-argv (map "timeout_ms" 60000))))
+              (when (not (= (get lr "code") 0))
+                (error (str "freedoom link failed:\n" (get lr "err" "") (get lr "out" "")))))))))
+    ; 2. Fetch Freedoom v0.13.0 (BSD-3-Clause open-source IWADs)
+    (when (nil? (freedoom-default-wad ctx))
+      (let ((zpath (path/join dd (str "freedoom-" FREEDOOM_VER ".zip")))
+            (zdir  (path/join dd "freedoom_tmp")))
+        (freedoom-download FREEDOOM_URL zpath)
+        (when (fs/exists? zdir) (fs/rm zdir))
+        (fs/mkdir zdir)
+        (try
+          (do
+            (freedoom-extract-zip zpath zdir)
+            (let ((w1 (path/join zdir (str "freedoom-" FREEDOOM_VER) "freedoom1.wad"))
+                  (w2 (path/join zdir (str "freedoom-" FREEDOOM_VER) "freedoom2.wad"))
+                  (copied 0))
+              (when (fs/file? w1) (fs/copy w1 (path/join dd "freedoom1.wad")) (set! copied (+ copied 1)))
+              (when (fs/file? w2) (fs/copy w2 (path/join dd "freedoom2.wad")) (set! copied (+ copied 1)))
+              (when (= copied 0)
+                (error "freedoom install: zip extracted but contained neither freedoom1.wad nor freedoom2.wad"))))
+          (catch e
+            (when (fs/exists? zdir) (try (fs/rm zdir) (catch _ nil)))
+            (when (fs/exists? zpath) (try (fs/rm zpath) (catch _ nil)))
+            (error e)))
+        (try (fs/rm zdir) (catch _ nil))
+        (try (fs/rm zpath) (catch _ nil))))
+    (set! FREEDOOM_INFO (freedoom-detect-impl ctx))
+    (map "ok" true "bin" bin "wad" (get FREEDOOM_INFO "wad" "")
+         "msg" (str "Built doomgeneric (video+audio) + Freedoom -> " bin))))
+
+; ---- Key Mapping (shimu gfx/poll-event -> doomkeys.h) ----
+(def FD_KEYS_WASD
+  (map "up" 173 "down" 175 "left" 172 "right" 174
+       "w" 173 "s" 175 "a" 160 "d" 161
+       "space" 162 "e" 162
+       "f" 163 "ctrl" 163 "lctrl" 163 "rctrl" 163 "control_l" 163 "control_r" 163
+       "shift" 182 "lshift" 182 "rshift" 182 "shift_l" 182 "shift_r" 182
+       "alt" 184 "lalt" 184 "ralt" 184 "alt_l" 184 "alt_r" 184
+       "escape" 27 "esc" 27 "return" 13 "enter" 13 "tab" 9 "backspace" 127
+       "minus" 45 "-" 45 "equal" 61 "=" 61 "plus" 61
+       "comma" 160 "," 160 "period" 161 "." 161
+       "f1" 187 "f2" 188 "f3" 189 "f4" 190 "f5" 191 "f6" 192
+       "f7" 193 "f8" 194 "f9" 195 "f10" 196 "f11" 215 "f12" 216
+       "y" 121 "n" 110 "0" 48 "1" 49 "2" 50 "3" 51 "4" 52 "5" 53 "6" 54 "7" 55 "8" 56 "9" 57))
+
+(def FD_KEYS_CLASSIC
+  (map "up" 173 "down" 175 "left" 172 "right" 174
+       "space" 162
+       "ctrl" 163 "lctrl" 163 "rctrl" 163 "control_l" 163 "control_r" 163
+       "shift" 182 "lshift" 182 "rshift" 182 "shift_l" 182 "shift_r" 182
+       "alt" 184 "lalt" 184 "ralt" 184 "alt_l" 184 "alt_r" 184
+       "escape" 27 "esc" 27 "return" 13 "enter" 13 "tab" 9 "backspace" 127
+       "minus" 45 "-" 45 "equal" 61 "=" 61 "plus" 61
+       "comma" 160 "," 160 "period" 161 "." 161
+       "f1" 187 "f2" 188 "f3" 189 "f4" 190 "f5" 191 "f6" 192
+       "f7" 193 "f8" 194 "f9" 195 "f10" 196 "f11" 215 "f12" 216))
+
+(defn freedoom-map-key (k classic)
+  (let ((kl (str/lower k))
+        (tbl (if classic FD_KEYS_CLASSIC FD_KEYS_WASD)))
+    (if (has? tbl kl)
+      (get tbl kl)
+      (let ((bs (str/to-bytes kl)))
+        ; Strictly single 7-bit printable ASCII byte (so multi-byte UTF-8 never maps to F8/F9!)
+        (if (and (= (len bs) 1) (>= (nth bs 0) 32) (<= (nth bs 0) 126))
+          (nth bs 0)
+          nil)))))
+
+(defn freedoom-fit-text (text max-px font)
+  (if (<= (get (gfx/text-size text 1 font) "w") max-px)
+    text
+    (let ((n (str/len text)) (lo 0) (hi n) (best ""))
+      (while (<= lo hi)
+        (let ((mid (/ (+ lo hi) 2))
+              (cand (str (str/slice text 0 mid) "...")))
+          (if (<= (get (gfx/text-size cand 1 font) "w") max-px)
+            (do (set! best cand) (set! lo (+ mid 1)))
+            (set! hi (- mid 1)))))
+      best)))
+
+(defn freedoom-draw-chrome (wfb win-w bar-h title fps aon & classic-opt)
+  (let ((cx (- win-w 16))
+        (classic (and (> (len classic-opt) 0) (nth classic-opt 0))))
+    (gfx/rect wfb 0 0 win-w bar-h "#1c0e10" true)
+    (gfx/line wfb 0 0 (- win-w 1) 0 "#5c2026" 1)
+    (gfx/line wfb 0 (- bar-h 1) (- win-w 1) (- bar-h 1) "#822b33" 1)
+    (gfx/rect wfb cx 3 12 12 "#8f2430" true)
+    (gfx/rect wfb cx 3 12 12 "#e87884" false)
+    (gfx/line wfb (+ cx 3) 6 (+ cx 8) 11 "#ffffff" 1)
+    (gfx/line wfb (+ cx 8) 6 (+ cx 3) 11 "#ffffff" 1)
+    (let ((hud (str fps " FPS  320x200" (if (= aon 1) "  SFX+MIDI" "") (if classic "  KEYS" "  WASD")))
+          (hw (get (gfx/text-size hud 1 "sans") "w"))
+          (hx (- cx hw 8))
+          (avail (- hx 18)))
+      (gfx/text wfb hx 5 hud "#ffb86c" 1 "sans")
+      (when (> avail 12)
+        (gfx/text wfb 8 5 (freedoom-fit-text title avail "sans") "#ffe6e6" 1 "sans")))))
+
+(defn freedoom-need-val (args i flag)
+  (when (>= (+ i 1) (len args))
+    (error (str "freedoom/play: missing value for " flag)))
+  (nth args (+ i 1)))
+
+(defn freedoom-has-wad-magic? (p)
+  (if (not (fs/file? p))
+    false
+    (let ((bs (try (fs/read-bytes p 0 4) (catch _ (list)))))
+      (and (>= (len bs) 4)
+           (or (and (= (nth bs 0) 73) (= (nth bs 1) 87) (= (nth bs 2) 65) (= (nth bs 3) 68))
+               (and (= (nth bs 0) 80) (= (nth bs 1) 87) (= (nth bs 2) 65) (= (nth bs 3) 68)))))))
+
+(defn freedoom-looks-like-wad? (p)
+  (let ((ext (str/lower (path/ext p))))
+    (or (= ext ".wad") (= ext ".iwad") (= ext ".pwad") (freedoom-has-wad-magic? p))))
+
+; Number of value arguments consumed by upstream Doom flags (0 = boolean toggle, -1 = multi-file list)
+(defn freedoom-doom-flag-arity (flag)
+  (let ((fl (str/lower flag)))
+    (cond
+      ((list/contains? (list "-file" "-merge" "-af" "-as" "-aa" "-deh" "-bex") fl) -1)
+      ((= fl "-warp") 2)
+      ((list/contains? (list "-skill" "-episode" "-turbo" "-timer" "-loadgame" "-config" "-save"
+                             "-savedir" "-playdemo" "-record" "-timedemo" "-complevel" "-nodes"
+                             "-dup" "-port" "-connect" "-mb" "-maxdemo" "-statdump") fl) 1)
+      (else 0))))
+
+(defn freedoom/play (args)
+  (let ((info (freedoom/info)))
+    (when (not (get info "ready" false))
+      (error "ext/games/freedoom is not installed yet — run: ./shimu ext/ext.shimu install games/freedoom"))
+    (let ((iwad nil) (pos-wads (list)) (file-wads (list)) (bk "auto") (scale 3) (max-frames 0) (chrome true)
+          (use-audio true) (classic false) (warp nil) (dump-bmp nil) (fast false)
+          (print-audio false) (extra (list)) (extra-need 0) (in-warp false) (in-file-flag false) (in-pwad-file false) (in-out-path false)
+          (i 0) (n (len args)))
+      (while (< i n)
+        (let ((a (nth args i)) (al (str/lower (nth args i))))
+          (cond
+            ((= a "--backend")      (set! bk (freedoom-need-val args i a)) (set! extra-need 0) (set! in-warp false) (set! in-file-flag false) (set! in-pwad-file false) (set! in-out-path false) (set! i (+ i 2)))
+            ((= a "--scale")        (set! scale (to-int (freedoom-need-val args i a))) (set! extra-need 0) (set! in-warp false) (set! in-file-flag false) (set! in-pwad-file false) (set! in-out-path false) (set! i (+ i 2)))
+            ((= a "--frames")       (set! max-frames (to-int (freedoom-need-val args i a))) (set! extra-need 0) (set! in-warp false) (set! in-file-flag false) (set! in-pwad-file false) (set! in-out-path false) (set! i (+ i 2)))
+            ((= a "--dump-bmp")     (set! dump-bmp (freedoom-need-val args i a)) (set! extra-need 0) (set! in-warp false) (set! in-file-flag false) (set! in-pwad-file false) (set! in-out-path false) (set! i (+ i 2)))
+            ((= a "--warp")         (set! warp (freedoom-need-val args i a)) (set! extra-need 0) (set! in-warp false) (set! in-file-flag false) (set! in-pwad-file false) (set! in-out-path false) (set! i (+ i 2)))
+            ((= a "--no-chrome")    (set! chrome false) (set! extra-need 0) (set! in-warp false) (set! in-file-flag false) (set! in-pwad-file false) (set! in-out-path false) (set! i (+ i 1)))
+            ((= a "--no-audio")     (set! use-audio false) (set! extra-need 0) (set! in-warp false) (set! in-file-flag false) (set! in-pwad-file false) (set! in-out-path false) (set! i (+ i 1)))
+            ((= a "--audio-stats")  (set! print-audio true) (set! extra-need 0) (set! in-warp false) (set! in-file-flag false) (set! in-pwad-file false) (set! in-out-path false) (set! i (+ i 1)))
+            ((= a "--classic-keys") (set! classic true) (set! extra-need 0) (set! in-warp false) (set! in-file-flag false) (set! in-pwad-file false) (set! in-out-path false) (set! i (+ i 1)))
+            ((= a "--fast")         (set! fast true) (set! extra-need 0) (set! in-warp false) (set! in-file-flag false) (set! in-pwad-file false) (set! in-out-path false) (set! i (+ i 1)))
+            ((or (= al "-iwad") (= al "--iwad"))
+             (set! iwad (freedoom-need-val args i a))
+             (set! extra-need 0) (set! in-warp false) (set! in-file-flag false) (set! in-pwad-file false) (set! in-out-path false) (set! i (+ i 2)))
+            ((= al "-file")
+             (set! in-pwad-file true)
+             (set! extra-need -1) (set! in-warp false) (set! in-file-flag false) (set! in-out-path false) (set! i (+ i 1)))
+            ((str/starts-with? a "-")
+             (set! extra (push extra a))
+             (set! extra-need (freedoom-doom-flag-arity a))
+             (set! in-warp (= al "-warp"))
+             (set! in-pwad-file false)
+             (set! in-file-flag (list/contains? (list "-merge" "-af" "-as" "-aa" "-deh" "-bex" "-playdemo" "-record" "-timedemo" "-config" "-save" "-savedir" "-statdump") al))
+             (set! in-out-path  (list/contains? (list "-record" "-config" "-save" "-savedir" "-statdump") al))
+             (set! i (+ i 1)))
+            (else
+             ; Doom II -warp takes 1 numeric arg (MAP), Doom I takes 2 (E M); stop consuming when arg is non-integer
+             (when (and in-warp (> extra-need 0) (not (try (do (to-int a) true) (catch _ false))))
+               (set! extra-need 0) (set! in-warp false))
+             (cond
+               (in-pwad-file
+                (set! file-wads (push file-wads (if (or (fs/file? a) (fs/dir? a)) (freedoom-abs-path a) a))))
+               ((and (= extra-need 0) (not in-file-flag) (freedoom-looks-like-wad? a))
+                (set! pos-wads (push pos-wads a))
+                (set! extra-need 0))
+               ((or (< extra-need 0) (> extra-need 0))
+                (set! extra (push extra (if (and in-file-flag (or in-out-path (fs/file? a) (fs/dir? a))) (freedoom-abs-path a) a)))
+                (when (> extra-need 0)
+                  (set! extra-need (- extra-need 1))
+                  (when (= extra-need 0) (set! in-warp false) (set! in-file-flag false) (set! in-out-path false))))
+               (else
+                (set! extra (push extra a))))
+             (set! i (+ i 1))))))
+      (let ((dd (freedoom-abs-path (freedoom-data-dir)))
+            (def-wad (let ((w0 (get info "wad" ""))) (if (> (str/len w0) 0) (freedoom-abs-path w0) "")))
+            (def-wad1 (path/join dd "freedoom1.wad"))
+            (def-wad2 (path/join dd "freedoom2.wad"))
+            (iwad-abs (if (nil? iwad) "" (freedoom-abs-path iwad)))
+            (pos-abs (list/map freedoom-abs-path pos-wads))
+            (pi 0))
+        (when (and (> (str/len iwad-abs) 0) (not (fs/file? iwad-abs)))
+          (error (str "freedoom/play: WAD file not found: " iwad)))
+        (while (< pi (len pos-abs))
+          (when (not (fs/file? (nth pos-abs pi)))
+            (error (str "freedoom/play: WAD file not found: " (nth pos-wads pi))))
+          (set! pi (+ pi 1)))
+        (when (and (= iwad-abs "") (= (len pos-abs) 0) (or (= def-wad "") (not (fs/file? def-wad))))
+          (error "freedoom/play: no IWAD found — pass a .wad path or run: ./shimu ext/ext.shimu install games/freedoom"))
+        (when (= bk "tty") (set! scale 1) (set! chrome false))
+        (when (= bk "headless") (set! fast true) (set! use-audio false))
+        (let ((bin (freedoom-abs-path (get info "bin")))
+              (save-dir (path/join dd "saves"))
+              (tmpd (fs/mktemp "shimu_freedoom_" true))
+              (fb-path (path/join tmpd "fb.bin"))
+              (cmd (list bin "--fb" fb-path)))
+          (fs/mkdir save-dir)
+          (if (> (str/len iwad-abs) 0)
+            (let ((all-pwads (concat pos-abs file-wads)))
+              (set! cmd (push cmd "-iwad"))
+              (set! cmd (push cmd iwad-abs))
+              (when (> (len all-pwads) 0)
+                (set! cmd (push cmd "-file"))
+                (let ((fi 0))
+                  (while (< fi (len all-pwads))
+                    (set! cmd (push cmd (nth all-pwads fi)))
+                    (set! fi (+ fi 1))))))
+            (let ((all-pwads (if (> (len pos-abs) 1) (concat (rest pos-abs) file-wads) file-wads)))
+              (when (> (len pos-abs) 0)
+                (set! cmd (push cmd "--wad"))
+                (set! cmd (push cmd (nth pos-abs 0))))
+              (when (> (len all-pwads) 0)
+                (set! cmd (push cmd "-file"))
+                (let ((fi 0))
+                  (while (< fi (len all-pwads))
+                    (set! cmd (push cmd (nth all-pwads fi)))
+                    (set! fi (+ fi 1)))))
+              (when (fs/file? def-wad1) (set! cmd (push cmd "--default-iwad1")) (set! cmd (push cmd def-wad1)))
+              (when (fs/file? def-wad2) (set! cmd (push cmd "--default-iwad2")) (set! cmd (push cmd def-wad2)))
+              (when (and (> (str/len def-wad) 0) (fs/file? def-wad) (not (fs/file? def-wad1)) (not (fs/file? def-wad2)))
+                (set! cmd (push cmd "--default-iwad")) (set! cmd (push cmd def-wad)))))
+          (when use-audio (set! cmd (push cmd "--audio")))
+          (when fast (set! cmd (push cmd "--fast")))
+          (when (not (nil? warp))
+            (let ((ws (str/split-ws warp)) (wi 0))
+              (when (> (len ws) 0)
+                (set! cmd (push cmd "-warp"))
+                (while (< wi (len ws)) (set! cmd (push cmd (nth ws wi))) (set! wi (+ wi 1))))))
+          (let ((ei 0)) (while (< ei (len extra)) (set! cmd (push cmd (nth extra ei))) (set! ei (+ ei 1))))
+          (let ((sc (min 8 (max 1 scale)))
+                (bar-h (if chrome 18 0))
+                (win-w (* 320 sc))
+                (win-h (+ (* 200 sc) bar-h))
+                (proc nil) (game-fb nil) (win-fb nil) (win nil)
+                (title-wad (cond ((> (len pos-abs) 0) (nth pos-abs 0)) ((> (str/len iwad-abs) 0) iwad-abs) (else def-wad)))
+                (title (str "Freedoom: " (path/basename title-wad)))
+                (running true) (frames 0) (drawn-frames 0) (aon 0)
+                (fps 35) (fps-t0 (sys/mono-ms)) (fps-cnt 0)
+                (aud-stats "") (engine-err nil) (frame-hash ""))
+            (try
+              (do
+                (set! proc (proc/spawn cmd (map "cwd" save-dir)))
+                (let ((ready-ln (proc/read-line proc 10000)))
+                  (when (or (nil? ready-ln) (not (str/starts-with? ready-ln "READY")))
+                    (error (str "freedoom/play: engine failed to start (got: " ready-ln ")")))
+                  (let ((t (str/trim (str/slice ready-ln 5 (str/len ready-ln)))))
+                    (when (> (str/len t) 0) (set! title t))))
+                (set! game-fb (gfx/fb 320 200 "#000000"))
+                (set! win-fb (if (or chrome (> sc 1)) (gfx/fb win-w win-h "#000000") game-fb))
+                (set! win (gfx/open win-w win-h (map "title" title "backend" bk "scale" 1
+                                                     "titlebar_h" bar-h "close_right_w" 20)))
+                (while running
+                  (let ((t-start (sys/mono-ms)))
+                    ; 1. Pump all window keyboard & mouse events
+                    (let ((ev (gfx/poll-event win 0)) (ec 0))
+                      (while (and (not (nil? ev)) (< ec 32))
+                        (let ((et (get ev "type")))
+                          (cond
+                            ((= et "close") (set! running false))
+                            ((= et "mouse")
+                             (let ((mx (get ev "x")) (my (get ev "y"))
+                                   (act (get ev "action")) (btn (get ev "button")))
+                               (cond
+                                 ((and chrome (= act "down") (= btn 1) (< my bar-h) (>= mx (- win-w 20)))
+                                  (set! running false))
+                                 ((and (= btn 1) (or (= act "down") (= act "up")))
+                                  (proc/write proc (str "K " (if (= act "down") 1 0) " 163\n")))
+                                 ((and (= btn 3) (or (= act "down") (= act "up")))
+                                  (proc/write proc (str "K " (if (= act "down") 1 0) " 162\n")))
+                                 (else nil))))
+                            ((= et "key")
+                             (let ((k (get ev "key" ""))
+                                   (act (get ev "action" "")))
+                               (cond
+                                 ((and (= act "down") (= (str/lower k) "f12"))
+                                  (set! classic (not classic))
+                                  ; Release remapped WASD/action keys so none stick across mode toggle
+                                  (for (rk (list 173 175 160 161 162 163))
+                                    (proc/write proc (str "K 0 " rk "\n"))))
+                                 ((and (= act "up") (= (str/lower k) "f12")) nil)
+                                 ((or (= act "down") (= act "up"))
+                                  (let ((dk (freedoom-map-key k classic)))
+                                    (when (not (nil? dk))
+                                      (proc/write proc (str "K " (if (= act "down") 1 0) " " dk "\n"))))))))
+                            (else nil)))
+                        (set! ec (+ ec 1))
+                        (set! ev (if (and running (< ec 32)) (gfx/poll-event win 0) nil))))
+                    ; 2. Step engine & blit 320x200 indexed framebuffer when drawn
+                    (when running
+                      (proc/write proc "S\n")
+                      (let ((ln (proc/read-line proc 5000)))
+                        (if (or (nil? ln) (not (str/starts-with? ln "F ")))
+                          (do
+                            ; Distinguish clean in-game Menu -> Quit (I_Quit exits 0) from engine crash/I_Error
+                            (let ((wr (if (nil? ln) (try (proc/wait proc 1000) (catch _ (map "timed_out" true))) (map "timed_out" true))))
+                              (if (and (nil? ln) (not (get wr "timed_out" false)) (= (get wr "code" 1) 0) (> drawn-frames 0))
+                                (set! proc nil) ; cleanly exited via I_Quit
+                                (set! engine-err (if (nil? ln)
+                                                   (str "engine exited unexpectedly (code " (get wr "code" "?") ")")
+                                                   (str "unexpected engine reply: " ln)))))
+                            (set! running false))
+                          (let ((parts (str/split (str/trim ln) " "))
+                                (did-draw (= (to-int (nth parts 1)) 1)))
+                            (when (>= (len parts) 4) (set! aon (to-int (nth parts 3))))
+                            (when (and did-draw (>= (get (fs/stat fb-path) "size" 0) 64768))
+                              (gfx/blit-indexed game-fb fb-path nil)
+                              (when (or chrome (> sc 1))
+                                (when chrome (freedoom-draw-chrome win-fb win-w bar-h title fps aon classic))
+                                (gfx/blit win-fb game-fb 0 bar-h (map "scale" sc)))
+                              (gfx/present win win-fb)
+                              (set! drawn-frames (+ drawn-frames 1))
+                              (set! fps-cnt (+ fps-cnt 1)))
+                            (set! frames (+ frames 1))
+                            (let ((now (sys/mono-ms)))
+                              (when (>= (- now fps-t0) 500)
+                                (set! fps (/ (* fps-cnt 1000) (- now fps-t0)))
+                                (set! fps-cnt 0)
+                                (set! fps-t0 now)))
+                            (when (and (> max-frames 0) (>= drawn-frames max-frames))
+                              (set! running false))
+                            (when (and running (not fast) (not (= bk "headless")))
+                              (let ((rem (- 16 (- (sys/mono-ms) t-start))))
+                                (when (> rem 0) (sys/sleep rem))))))))))
+                (when (not (nil? proc))
+                  (try
+                    (do (proc/write proc "A\n")
+                        (let ((al (proc/read-line proc 500)))
+                          (when (and (not (nil? al)) (str/starts-with? al "A "))
+                            (set! aud-stats al))))
+                    (catch _ nil)))
+                (when (and (not (nil? game-fb)) (not (nil? dump-bmp)) (> (str/len dump-bmp) 0))
+                  (fs/write-bytes dump-bmp (gfx/to-bmp game-fb)))
+                (when (not (nil? game-fb))
+                  (set! frame-hash (hash/sha256-bytes (gfx/to-bmp game-fb)))))
+              (catch e
+                (set! engine-err (to-str e))
+                (eprintln (str "ext/games/freedoom error: " e))))
+            ; Guaranteed cleanup of engine process, window, framebuffers, and temp dir
+            (when (not (nil? proc))
+              (try (proc/write proc "Q\n") (catch _ nil))
+              (let ((wr (try (proc/wait proc 1000) (catch _ (map "timed_out" true)))))
+                (when (get wr "timed_out" false)
+                  (try (proc/kill proc "TERM") (catch _ nil))
+                  (let ((wr2 (try (proc/wait proc 500) (catch _ (map "timed_out" true)))))
+                    (when (get wr2 "timed_out" false)
+                      (try (proc/kill proc "KILL") (catch _ nil))
+                      (try (proc/wait proc 1000) (catch _ nil)))))))
+            (when (not (nil? win)) (try (gfx/close win) (catch _ nil)))
+            (when (not (nil? game-fb)) (try (gfx/fb-free game-fb) (catch _ nil)))
+            (when (and (not (nil? win-fb)) (or chrome (> sc 1))) (try (gfx/fb-free win-fb) (catch _ nil)))
+            (try (fs/rm tmpd) (catch _ nil))
+            (when print-audio (println aud-stats))
+            (let ((ok (and (nil? engine-err)
+                           (or (= max-frames 0) (>= drawn-frames max-frames)))))
+              (map "ok" ok "err" (if (nil? engine-err) "" engine-err)
+                   "title" title "frames" drawn-frames "hash" frame-hash "audio" aud-stats))))))))
+
+(ext/define (map
+  "name"     "freedoom"
+  "kind"     "game"
+  "version"  "0.13.0"
+  "summary"  "Freedoom: Phase 1 & 2 on the doomgeneric engine (shimu gfx/* & audio, zero SDL/X11; also runs any .wad)"
+  "license"  "MIT (bridge); GPL-2.0 (doomgeneric); BSD-3-Clause (Freedoom IWAD)"
+  "upstream" (map "url" "https://freedoom.github.io/" "ref" (str "freedoom-" FREEDOOM_VER " + doomgeneric@" DOOM_REV))
+  "requires" (list "cc")
+  "needs"    (list "exec" "fs-read" "fs-write" "net")
+  "detect"   freedoom-detect-impl
+  "install"  freedoom-install-impl
+  "api"      (map "info" freedoom/info "play" freedoom/play)
+  "exports"  (fn (ctx)
+               (set! FREEDOOM_DIR (get ctx "dir" ""))
+               (set! FREEDOOM_DATA_DIR (get ctx "data_dir" ""))
+               (set! FREEDOOM_INFO (freedoom-detect-impl ctx))
+               nil)
+  "run"      (fn (ctx args)
+               (set! FREEDOOM_DIR (get ctx "dir" ""))
+               (set! FREEDOOM_DATA_DIR (get ctx "data_dir" ""))
+               (set! FREEDOOM_INFO (freedoom-detect-impl ctx))
+               (if (and (= (len args) 1) (= (nth args 0) "--info"))
+                 (do (println (json/encode (freedoom/info) true)) 0)
+                 (let ((r (freedoom/play args)))
+                   (when (not (get r "ok" false)) (sys/exit 1))
+                   0)))))

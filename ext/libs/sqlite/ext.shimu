@@ -1,0 +1,130 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/libs/sqlite/ext.shimu — Real Upstream SQLite3 Library & NDJSON Worker
+;
+; Fetches the official public-domain SQLite3 amalgamation (zero host
+; libsqlite3-dev required!), compiles sqlite3.c + sqlite_bridge.c via
+; ext/compilers/cc, and exposes warm persistent SQLite handles to shimu.
+; ============================================================================
+
+(def SQLITE_INFO nil)
+(def SQLITE_DIR  "")
+
+(defn sqlite-bridge-bin (data-dir) (path/join data-dir (str "shimu_sqlite" (ext/exe-ext))))
+
+(defn sqlite-detect-impl (ctx)
+  (let ((data-dir (get ctx "data_dir" (ext/data-dir "sqlite")))
+        (bin      (sqlite-bridge-bin data-dir))
+        (cli      (sys/which "sqlite3")))
+    (if (fs/file? bin)
+      (map "ready" true "path" bin "mode" "bridge" "cli" cli
+           "detail" (str "SQLite3 NDJSON bridge built at " bin))
+      (map "ready" false "path" "" "mode" "none" "cli" cli
+           "detail" (str "SQLite3 C bridge not built yet"
+                         (if (nil? cli) "" (str " (host sqlite3 at " cli ")"))
+                         " — run: ./shimu ext/ext.shimu install sqlite")))))
+
+(defn sqlite-install-impl (ctx)
+  (let ((data-dir (get ctx "data_dir" (ext/data-dir "sqlite")))
+        (bin      (sqlite-bridge-bin data-dir))
+        (curl     (sys/which "curl")))
+    (if (fs/file? bin)
+      (map "ok" true "msg" (str "already built at " bin))
+      (if (nil? curl)
+        (map "ok" false "err" "curl required to fetch SQLite amalgamation")
+        (let ((stem "sqlite-amalgamation-3470200")
+              (url  (str "https://www.sqlite.org/2024/" stem ".zip"))
+              (zpath (path/join data-dir (str stem ".zip")))
+              (sdir  (path/join data-dir stem)))
+          (fs/mkdir data-dir)
+          (try
+            (do
+              (when (not (fs/file? (path/join sdir "sqlite3.c")))
+                (println (str "Downloading official public-domain SQLite3 amalgamation (" url ")..."))
+                (let ((r1 (proc/run (list curl "-fSL" url "-o" zpath))))
+                  (when (not (= (get r1 "code") 0))
+                    (when (fs/exists? zpath) (try (fs/rm zpath) (catch _ nil)))
+                    (error (str "curl failed: " (get r1 "err")))))
+                (try
+                  (let ((ents (zip/extract (fs/read-bytes zpath))))
+                    (for (ent ents)
+                      (let ((nm (str/replace (get ent "name" "") "\\" "/")))
+                        (when (and (> (str/len nm) 0)
+                                   (not (str/starts-with? nm "/"))
+                                   (not (str/ends-with? nm "/"))
+                                   (not (str/contains? nm "..")))
+                          (let ((outp (path/join data-dir nm)))
+                            (fs/mkdir (path/dirname outp))
+                            (fs/write-bytes outp (get ent "bytes" (list))))))))
+                  (catch e
+                    (try (fs/rm zpath) (catch _ nil))
+                    (error (str "extract failed: " (to-str e)))))
+                (try (fs/rm zpath) (catch _ nil)))
+              (println "Compiling SQLite3 amalgamation + shimu_ext.h bridge via ext/compilers/cc...")
+              (let ((bridge-c (path/join (get ctx "dir" SQLITE_DIR) "sqlite_bridge.c"))
+                    (libs (if (= (sys/os) "windows") (list) (list "pthread" "dl" "m"))))
+                (ext/invoke "cc" "compile"
+                            (list bridge-c (path/join sdir "sqlite3.c"))
+                            bin
+                            (map "include_dirs" (list (get ctx "include_dir") sdir)
+                                 "libs" libs
+                                 "std" "c99"))
+                (set! SQLITE_INFO (sqlite-detect-impl ctx))
+                (map "ok" (fs/file? bin) "msg" (str "built SQLite3 bridge -> " bin))))
+            (catch e
+              (when (fs/exists? zpath) (try (fs/rm zpath) (catch _ nil)))
+              (map "ok" false "err" (to-str e)))))))))
+
+(defn sqlite/info ()
+  (when (nil? SQLITE_INFO) (set! SQLITE_INFO (sqlite-detect-impl (map "dir" SQLITE_DIR "data_dir" (ext/data-dir "sqlite")))))
+  SQLITE_INFO)
+
+(defn sqlite/open (db-path & opts)
+  (let ((info (sqlite/info))
+        (o (if (> (len opts) 0) (nth opts 0) (map)))
+        (p (if (or (nil? db-path) (= db-path "")) ":memory:" db-path)))
+    (when (not (= (get info "mode" "") "bridge"))
+      (error "sqlite/open: run ./shimu ext/ext.shimu install sqlite to build the warm C bridge"))
+    (let ((argv (if (get o "readonly" false)
+                  (list (get info "path") "--readonly" "--" p)
+                  (list (get info "path") "--" p))))
+      (ext/spawn argv nil))))
+
+(defn sqlite/query (db-path sql & opts)
+  (let ((o (if (> (len opts) 0) (nth opts 0) (map)))
+        (db (sqlite/open db-path o)))
+    (let ((rows (try (ext/call db "query" (map "sql" sql))
+                     (catch e (ext/close db) (error e)))))
+      (ext/close db)
+      rows)))
+
+(defn sqlite/exec (db-path sql)
+  (let ((db (sqlite/open db-path)))
+    (let ((n (try (ext/call db "exec" (map "sql" sql))
+                  (catch e (ext/close db) (error e)))))
+      (ext/close db)
+      n)))
+
+(ext/define (map
+  "name"     "sqlite"
+  "kind"     "library"
+  "version"  "3.47.2"
+  "summary"  "Real upstream SQLite3 amalgamation + persistent NDJSON SQL bridge (via cc)"
+  "license"  "Public Domain (upstream SQLite)"
+  "upstream" (map "url" "https://www.sqlite.org/download.html" "ref" "3.47.2")
+  "requires" (list "cc")
+  "needs"    (list "exec" "fs-read" "fs-write" "net")
+  "detect"   sqlite-detect-impl
+  "install"  sqlite-install-impl
+  "api"      (map "info" sqlite/info "open" sqlite/open "query" sqlite/query "exec" sqlite/exec)
+  "exports"  (fn (ctx) (set! SQLITE_DIR (get ctx "dir" "")) (set! SQLITE_INFO (sqlite-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (set! SQLITE_DIR (get ctx "dir" ""))
+               (set! SQLITE_INFO (sqlite-detect-impl ctx))
+               (cond
+                 ((= (len args) 0) (println (json/encode (sqlite/info))) 0)
+                 ((= (len args) 1)
+                  (println (json/encode (sqlite/query (nth args 0)
+                                                      "SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL"
+                                                      (map "readonly" true)) true)) 0)
+                 (else (println (json/encode (sqlite/query (nth args 0) (nth args 1)))) 0)))))

@@ -1,0 +1,32 @@
+{
+  "handles": [
+    {
+      "use": "ext",
+      "verb": "run",
+      "priority": 45,
+      "exts": [
+        ".rb"
+      ],
+      "badge": "Ruby",
+      "label": "ext/lang/ruby",
+      "probe": {
+        "which": [
+          "ruby"
+        ]
+      }
+    },
+    {
+      "use": "ext",
+      "verb": "run",
+      "priority": 44,
+      "shebang": "ruby",
+      "badge": "Ruby",
+      "label": "ext/lang/ruby",
+      "probe": {
+        "which": [
+          "ruby"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "handles": [
+    {
+      "use": "ext",
+      "verb": "run",
+      "priority": 45,
+      "exts": [
+        ".cpp",
+        ".cc",
+        ".cxx"
+      ],
+      "badge": "C++",
+      "label": "ext/compilers/cxx",
+      "probe": {
+        "any": [
+          {
+            "which": [
+              "g++",
+              "clang++",
+              "c++",
+              "cl.exe",
+              "zig"
+            ]
+          },
+          {
+            "file": "$EXT_DATA/cxx/zig/zig$EXE"
+          }
+        ]
+      }
+    }
+  ]
+}

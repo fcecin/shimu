@@ -1,0 +1,26 @@
+{
+  "handles": [
+    {
+      "use": "ext",
+      "verb": "run",
+      "priority": 45,
+      "exts": [
+        ".zig"
+      ],
+      "badge": "Zig",
+      "label": "ext/compilers/zig",
+      "probe": {
+        "any": [
+          {
+            "which": [
+              "zig"
+            ]
+          },
+          {
+            "file": "$EXT_DATA/zig/zig/zig$EXE"
+          }
+        ]
+      }
+    }
+  ]
+}

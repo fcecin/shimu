@@ -1,0 +1,54 @@
+{
+  "handles": [
+    {
+      "use": "ext",
+      "verb": "run",
+      "priority": 45,
+      "exts": [
+        ".py"
+      ],
+      "badge": "Python",
+      "label": "ext/lang/python",
+      "probe": {
+        "any": [
+          {
+            "file": "$EXT_DATA/python/venv/bin/python3"
+          },
+          {
+            "file": "$EXT_DATA/python/venv/Scripts/python.exe"
+          },
+          {
+            "which": [
+              "python3",
+              "python"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "use": "ext",
+      "verb": "run",
+      "priority": 44,
+      "shebang": "python",
+      "badge": "Python",
+      "label": "ext/lang/python",
+      "probe": {
+        "any": [
+          {
+            "file": "$EXT_DATA/python/venv/bin/python3"
+          },
+          {
+            "file": "$EXT_DATA/python/venv/Scripts/python.exe"
+          },
+          {
+            "which": [
+              "python3",
+              "python"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

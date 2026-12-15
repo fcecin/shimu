@@ -1,0 +1,38 @@
+#!/usr/bin/env shimu
+; Showcase: Axis 5 Pure-Core Terminal Status Dashboard & SVG Badge Generator
+; Works identically under --allow "" and empty PATH across dash, bash, busybox, C & ASan.
+; Exercises ansi/style, ansi/strip, ansi/width, chart/sparkline, chart/bar, svg/render, tty/size.
+
+(def latencies (list 12 18 14 25 42 31 19 15 11 16))
+(def services (list
+  (list (ansi/style "api-gw" (list "bold" "cyan")) 94)
+  (list (ansi/style "worker" (list "bold" "green")) 62)
+  (list (ansi/style "cache"  (list "bold" "yellow")) 28)))
+
+(def title (ansi/style " SHIMU FLEET STATUS " (list "bold" "white" "bg-blue")))
+(def spark (chart/sparkline latencies))
+(def bars  (chart/bar services 20))
+
+(def badge-svg
+  (svg/render
+    (list "svg" (map "xmlns" "http://www.w3.org/2000/svg" "width" 180 "height" 24)
+      (list "rect" (map "width" 100 "height" 24 "fill" "#333"))
+      (list "rect" (map "x" 100 "width" 80 "height" 24 "fill" "#2ea44f"))
+      (list "text" (map "x" 10 "y" 16 "fill" "#fff") "shimu status")
+      (list "text" (map "x" 112 "y" 16 "fill" "#fff") "healthy <OK>"))))
+
+(println title)
+(println (str "Latency:  " spark "  (ms: " (str/join (list/map to-str latencies) ", ") ")"))
+(println "")
+(println bars)
+(println "")
+(println (str "SVG badge (" (str/len badge-svg) " bytes): " badge-svg))
+
+(map
+  "title_plain" (ansi/strip title)
+  "title_width" (ansi/width title)
+  "sparkline" spark
+  "bar_lines" (len (str/split bars "\n"))
+  "bar_plain_first" (ansi/strip (first (str/split bars "\n")))
+  "svg_badge" badge-svg
+  "tty_cols_gt_0" (> (get (tty/size) "cols") 0))

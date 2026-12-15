@@ -1,0 +1,14 @@
+{
+  "handles": [
+    {
+      "verb": "run",
+      "scope": "subtree",
+      "priority": 80,
+      "exts": [".md"],
+      "contains": "```shimu",
+      "kind": "md-run",
+      "badge": "Markdown/shimu",
+      "label": "shimu --md (literate demo)"
+    }
+  ]
+}

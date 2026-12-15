@@ -1,0 +1,123 @@
+#!/usr/bin/env shimu
+; base/lang/hypertalk/test_hypertalk.shimu — Self-test for 1987 Apple HyperCard HyperTalk
+
+(def HT_LIB_ONLY true)
+(defn _find-base (rel)
+  (let ((dh (try SHIMU_HOME (catch _ (env/get "SHIMU_HOME" ""))))
+        (h  (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (cond
+      ((and (> (str/len dh) 0) (fs/file? (path/join dh rel))) (path/join dh rel))
+      ((fs/file? rel) rel)
+      ((fs/file? (path/basename rel)) (path/basename rel))
+      ((and (> (str/len h) 0) (fs/file? (path/join h "shimu" rel))) (path/join h "shimu" rel))
+      (else rel))))
+(load (_find-base "base/lang/hypertalk/hypertalk.shimu"))
+
+(def PASS 0) (def FAIL 0)
+(defn chk (lbl got want)
+  (if (= got want) (set! PASS (+ PASS 1))
+    (do (set! FAIL (+ FAIL 1)) (eprintln (str "FAIL [" lbl "]: got=[" got "] want=[" want "]")))))
+
+(defn run-ht (code)
+  (set! HT_OUT_CAP "")
+  (ht-run code)
+  (let ((out HT_OUT_CAP)) (set! HT_OUT_CAP nil) out))
+
+; 1. English statements, chunks, functions, repeat, conditionals, globals
+(let ((out (run-ht "
+function fact n
+  if n <= 1 then return 1
+  return n * fact(n - 1)
+end fact
+
+on mouseUp
+  put \"apple, banana, cherry\" into fruit
+  put \"Mac\" into s
+  put \"intosh\" after s
+  put 10 into x
+  add 32 to x
+  put s && x && item 2 of fruit && the number of items in fruit && fact(5)
+end mouseUp
+")))
+  (chk "HyperTalk English + chunks + recursion" out "Macintosh 42 banana 3 120\n"))
+
+; 2. Run packed mac_stack.ht & verify 1-bit Mac HyperCard HTML export
+(let ((src (fs/read (_find-base "base/lang/hypertalk/examples/mac_stack.ht")))
+      (out (run-ht src))
+      (html (ht-render-html)))
+  (chk "mac_stack.ht sum=55 & 2 cards" (and (str/contains? out "Sum of squares 1..5 = 55") (str/contains? out "(2 cards)")) true)
+  (chk "HyperCard 1-bit HTML export" (and (str/contains? html "Floppy Vault") (str/contains? html "Card 2 of 2")) true))
+
+; 3. Regressions: left-assoc arithmetic, 10-3 no spaces, else <stmt>/else if/single-line else, repeat forms
+(let ((out (run-ht "
+put 10 - 3 - 2 && 3 * 5 / 2 && 10-3
+if 1 = 1 then
+  put \"t1\"
+else put \"f1\"
+end if
+if 1 = 2 then
+  put \"no\"
+else if 2 = 2 then
+  put \"ei\"
+else
+  put \"no2\"
+end if
+if 1 = 2 then put \"x\" else put \"sl-else\"
+put 0 into n
+repeat
+  add 1 to n
+  if n > 2 then exit repeat
+end repeat
+put 0 into m
+repeat for 4 times
+  add 1 to m
+end repeat
+put n && m
+")))
+  (chk "HyperTalk left-assoc, else/else-if/single-line, repeat/repeat-for" out "5 7 7\nt1\nei\nsl-else\n3 4\n"))
+
+; 4. Regressions: repeat with INT64_MAX/INT64_MIN, INT64_MIN div/divide/abs overflow, unclosed block error
+(let ((o1 (run-ht "repeat with i = 9223372036854775806 to 9223372036854775807\nput i\nend repeat"))
+      (o2 (run-ht "repeat with i = -9223372036854775807 down to -9223372036854775808\nput i\nend repeat"))
+      (e1 (try (do (run-ht "put (-9223372036854775808) / -1") "") (catch e (to-str e))))
+      (e2 (try (do (run-ht "put abs(-9223372036854775808)") "") (catch e (to-str e))))
+      (e3 (try (do (run-ht "put -9223372036854775808 into x\ndivide x by -1") "") (catch e (to-str e))))
+      (e4 (try (do (run-ht "repeat 2 times\n  put \"unclosed\"") "") (catch e (to-str e)))))
+  (chk "repeat with terminates cleanly at INT64_MAX" o1 "9223372036854775806\n9223372036854775807\n")
+  (chk "repeat with down to terminates cleanly at INT64_MIN" o2 "-9223372036854775807\n-9223372036854775808\n")
+  (chk "INT64_MIN div/abs/divide overflow & unclosed repeat error"
+       (and (str/contains? e1 "overflow") (str/contains? e2 "overflow")
+            (str/contains? e3 "overflow") (str/contains? e4 "missing end repeat")) true))
+; 5. Round 10 regressions: unary - after of/in, *then identifier in single-line if, var named line + of expr
+(let ((o1 (run-ht "put the length of -123 && char 1 of -5 && the number of chars in -123"))
+      (o2 (run-ht "put \"ok\" into strengthen\nif 1 = 1 then\n  if 2 = 2 then put strengthen\nend if"))
+      (o3 (run-ht "put 10 into line\nput line + the length of \"abc\"")))
+  (chk "unary minus after of/in is not split as binary subtraction" o1 "4 - 4\n")
+  (chk "single-line if ending in *then identifier does not open block if" o2 "ok\n")
+  (chk "variable named line + length-of expr is not misparsed as chunk" o3 "13\n"))
+; 6. Round 11 regressions: nested single-line if/else, chunk index with `the length of`, tab `then`, `line -2`, nested chunk `put`, `not(true)`
+(let ((o1 (run-ht "if 1 = 0 then if 2 = 2 then put \"a\" else put \"b\"\nif 1 = 1 then if 2 = 0 then put \"a\" else put \"ok\""))
+      (o2 (run-ht "put \"[\" & (char the length of \"ab\" of \"wxyz\") & \"]\" && (char the length of \"ab\" + 1 of \"wxyz\")"))
+      (o3 (run-ht "if 1 = 1\tthen\n  put \"tab-ok\"\nend if"))
+      (o4 (run-ht "put 10 into line\nput line -2 + the length of \"abc\""))
+      (o5 (run-ht "put \"hello world\" into s\nput \"W\" into char 1 of word 2 of s\nput s && not(true)"))
+      )
+  (chk "nested single-line if/else binds else to inner if" o1 "ok\n")
+  (chk "chunk index containing 'the length of' resolves outer 'of' cleanly" o2 "[x] y\n")
+  (chk "tab-delimited if...then works" o3 "tab-ok\n")
+  (chk "spaceless subtraction line -2 + length-of is not misparsed as chunk" o4 "11\n")
+  (chk "nested chunk put updates outer container and not(true) works" o5 "hello World false\n"))
+; 7. Round 12 regressions: not(...) precedence, variable `line` as chunk index, spaceless `1+the length of`
+(let ((o1 (run-ht "put not(true) & \"!\" && (not(false) && \"ok\") && (not(1 = 1) contains \"e\")"))
+      (o2 (run-ht "put 2 into line\nput char line of \"abcd\" && (char line of \"1234\" + 10)\nput \"abcd\" into s\nput \"X\" into char line of s\nput s"))
+      (o3 (run-ht "put char 1+the length of \"a\" of \"wxyz\"")))
+  (chk "not(...) has unary precedence tighter than &, &&, and contains" o1 "false! true ok true\n")
+  (chk "variable named line works as chunk index for read and put" o2 "b 12\naXcd\n")
+  (chk "spaceless arithmetic before 'the length of' inside chunk index works" o3 "x\n"))
+
+(let ((out (run-ht "put 2 <= 3 = false\nput \"a\" is not in \"cat\" is false\nput false = 1 = 2\nput \"a\" is\tnot\tin \"dog\"\nput (\"is not in\" = \"is not in\") <> false\nput -2 < 0 < \"z\"")))
+  (chk "comparison precedence, left associativity, and multiword operators"
+       out "false\ntrue\nfalse\ntrue\ntrue\ntrue\n"))
+
+(println (str "lang/hypertalk test_hypertalk.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
+(if (> FAIL 0) (sys/exit 1) (sys/exit 0))

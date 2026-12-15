@@ -1,0 +1,191 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/lang/python/ext.shimu — Python Extension for shimu
+;
+; Treats CPython 3.6+ as a plain shimu extension:
+;   - Detects host python3/python (verifying Python >= 3.6) or isolated venv
+;   - Creates a verified isolated venv without modifying system Python
+;   - Persistent warm NDJSON IPC worker (worker.py) speaking ext/shimu_ext.h
+; ============================================================================
+
+(def PY_INFO nil)
+(def PY_DIR  "")
+(def PY_WARM nil)
+
+(defn py-first-line (s)
+  (let ((lines (str/split (str/trim s) "\n")))
+    (if (> (len lines) 0) (str/trim (nth lines 0)) "")))
+
+(defn py-venv-bin (data-dir)
+  (if (= (sys/os) "windows")
+    (path/join data-dir "venv" "Scripts" "python.exe")
+    (path/join data-dir "venv" "bin" "python3")))
+
+(defn py-is-py36+? (bin)
+  (let ((r (try (proc/run (list bin "-c" "import sys; sys.exit(0 if sys.version_info >= (3,6) else 1)")
+                          (map "timeout_ms" 5000 "stdin" ""))
+                (catch _ (map "code" 1)))))
+    (= (get r "code" 1) 0)))
+
+(defn py-venv-healthy? (vbin)
+  (and (fs/file? vbin)
+       (let ((r (try (proc/run (list vbin "-m" "pip" "--version")
+                               (map "timeout_ms" 5000 "stdin" ""))
+                     (catch _ (map "code" 1)))))
+         (= (get r "code" 1) 0))))
+
+(defn py-find-host ()
+  (let ((cands (if (= (sys/os) "windows") (list "python" "python3" "py") (list "python3" "python")))
+        (found nil) (i 0))
+    (while (and (< i (len cands)) (nil? found))
+      (let ((p (sys/which (nth cands i))))
+        (when (and (not (nil? p)) (py-is-py36+? p))
+          (set! found p)))
+      (set! i (+ i 1)))
+    found))
+
+(defn py-resolve-dir (ctx)
+  (let ((d (get ctx "dir" PY_DIR)))
+    (if (> (str/len d) 0)
+      d
+      (let ((bd (ext/builtin-dir)))
+        (if (and (not (nil? bd)) (fs/file? (path/join bd "lang" "python" "worker.py")))
+          (path/join bd "lang" "python")
+          "")))))
+
+(defn py-detect-impl (ctx)
+  (let ((data-dir (get ctx "data_dir" (ext/data-dir "python")))
+        (vbin     (py-venv-bin data-dir))
+        (has-venv (and (fs/file? vbin) (py-venv-healthy? vbin)))
+        (bin      (if has-venv vbin (py-find-host))))
+    (if (nil? bin)
+      (map "ready" false "detail" "no Python 3.6+ found on PATH")
+      (let ((vr (proc/run (list bin "--version") (map "timeout_ms" 5000 "stdin" "")))
+            (ver (py-first-line (if (> (str/len (get vr "out" "")) 0) (get vr "out") (get vr "err" "")))))
+        (map "ready" true
+             "installed" has-venv
+             "path" bin
+             "venv" has-venv
+             "venv_dir" (path/join data-dir "venv")
+             "worker" (path/join (py-resolve-dir ctx) "worker.py")
+             "version" ver
+             "detail" (str bin " (" ver (if has-venv ", isolated ext venv" ", host python") ")"))))))
+
+(defn py-ensure-venv! (ctx)
+  (let ((data-dir (get ctx "data_dir" (ext/data-dir "python")))
+        (vdir (path/join data-dir "venv"))
+        (vbin (py-venv-bin data-dir)))
+    (if (py-venv-healthy? vbin)
+      (map "ok" true "path" vbin "msg" (str "venv ready at " vdir))
+      (let ((host (py-find-host)))
+        (if (nil? host)
+          (map "ok" false "err" "python3 (3.6+) not found on PATH")
+          (do
+            (fs/mkdir data-dir)
+            (when (fs/exists? vdir) (fs/rm vdir))
+            (println (str "Creating isolated Python venv at " vdir "..."))
+            (let ((r (proc/run (list host "-m" "venv" vdir))))
+              (if (or (not (= (get r "code") 0)) (not (py-venv-healthy? vbin)))
+                (do
+                  (when (fs/exists? vdir) (try (fs/rm vdir) (catch _ nil)))
+                  (map "ok" false "err" (str "venv creation failed (install python3-venv if on Debian/Ubuntu): "
+                                             (get r "err") (get r "out"))))
+                (do
+                  (when (not (nil? PY_WARM))
+                    (try (ext/close PY_WARM) (catch _ nil))
+                    (set! PY_WARM nil))
+                  (set! PY_INFO (py-detect-impl ctx))
+                  (map "ok" true "path" vbin "msg" (str "created isolated venv at " vdir)))))))))))
+
+(defn py/info ()
+  (when (nil? PY_INFO) (set! PY_INFO (py-detect-impl (map "dir" PY_DIR "data_dir" (ext/data-dir "python")))))
+  PY_INFO)
+
+(defn py/spawn ()
+  (let ((info (py/info)))
+    (when (not (get info "ready" false)) (error "python/spawn: python 3.6+ not available"))
+    (ext/spawn (list (get info "path") "-X" "utf8" "-u" (get info "worker")) nil)))
+
+(defn py-warm-worker ()
+  (when (nil? PY_WARM) (set! PY_WARM (py/spawn)))
+  PY_WARM)
+
+(defn py/close-warm! ()
+  (when (not (nil? PY_WARM))
+    (try (ext/close PY_WARM) (catch _ nil))
+    (set! PY_WARM nil))
+  true)
+
+(defn py/eval (expr vars)
+  (let ((w (py-warm-worker)))
+    (try
+      (ext/call w "eval" (if (nil? vars) (map "expr" expr) (map "expr" expr "vars" vars)))
+      (catch e
+        ; If worker died/timed out, clear handle so next call respawns cleanly
+        (when (str/contains? (to-str e) "(helper terminated")
+          (set! PY_WARM nil))
+        (error e)))))
+
+(defn py/exec (code)
+  (let ((w (py-warm-worker)))
+    (try
+      (ext/call w "exec" (map "code" code))
+      (catch e
+        (when (str/contains? (to-str e) "(helper terminated")
+          (set! PY_WARM nil))
+        (error e)))))
+
+(defn py/run (script args)
+  (let ((info (py/info))
+        (sp (if (and (str? script) (str/starts-with? script "-") (not (= script "-"))) (str "./" script) script))
+        (argv (list (get info "path") sp))
+        (i 0))
+    (when (not (get info "ready" false)) (error "python/run: python 3.6+ not available"))
+    (while (< i (len args)) (set! argv (push argv (nth args i))) (set! i (+ i 1)))
+    (proc/run argv)))
+
+(defn py/pip (pkgs)
+  (let ((ctx (map "dir" PY_DIR "data_dir" (ext/data-dir "python")))
+        (vr  (py-ensure-venv! ctx)))
+    (when (not (get vr "ok" false)) (error (get vr "err" "venv failed")))
+    (let ((plist (if (list? pkgs) pkgs (list pkgs)))
+          (argv (list (get vr "path") "-m" "pip" "install" "--disable-pip-version-check"))
+          (i 0))
+      (while (< i (len plist)) (set! argv (push argv (nth plist i))) (set! i (+ i 1)))
+      (let ((r (proc/run argv)))
+        (when (not (= (get r "code") 0))
+          (error (str "python/pip failed:\n" (get r "err" "") (get r "out" ""))))
+        (get r "out" "")))))
+
+(ext/define (map
+  "name"     "python"
+  "kind"     "language"
+  "version"  "1.0.0"
+  "summary"  "Python extension (isolated venv + persistent JSON-line IPC worker)"
+  "license"  "MIT (bridge); PSF License (upstream CPython)"
+  "upstream" (map "url" "https://www.python.org/" "ref" "python3")
+  "requires" (list)
+  "needs"    (list "exec" "fs-read" "fs-write" "net")
+  "detect"   py-detect-impl
+  "install"  py-ensure-venv!
+  "api"      (map "info" py/info "spawn" py/spawn "eval" py/eval "exec" py/exec "run" py/run "pip" py/pip "close-warm!" py/close-warm!)
+  "exports"  (fn (ctx) (set! PY_DIR (get ctx "dir" "")) (set! PY_INFO (py-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (set! PY_DIR (get ctx "dir" ""))
+               (set! PY_INFO (py-detect-impl ctx))
+               (cond
+                 ((= (len args) 0)
+                  (println (json/encode (py/info))) 0)
+                 ((= (nth args 0) "-e")
+                  (when (< (len args) 2) (eprintln "usage: run python -e <expr>") (sys/exit 2))
+                  (let ((v (py/eval (nth args 1) nil)))
+                    (py/close-warm!)
+                    (println (json/encode v)) 0))
+                 ((= (nth args 0) "--pip")
+                  (when (< (len args) 2) (eprintln "usage: run python --pip <pkg...>") (sys/exit 2))
+                  (print (py/pip (rest args))) 0)
+                 (else
+                  (let ((r (py/run (nth args 0) (rest args))))
+                    (when (> (str/len (get r "out" "")) 0) (print (get r "out")))
+                    (when (> (str/len (get r "err" "")) 0) (eprintln (get r "err")))
+                    (get r "code")))))))

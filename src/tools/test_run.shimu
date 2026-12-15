@@ -1,0 +1,585 @@
+#!/usr/bin/env shimu
+; src/tools/test_run.shimu — Self-Test Suite for root run.shimu (Launcher, Walker, Plumber)
+
+(def RUN_LIB_ONLY true)
+(defn _test-find-run-shimu ()
+  (let ((sp (sys/script-path))
+        (sd (if (and (str? sp) (> (str/len sp) 0))
+              (path/dirname (try (fs/realpath sp) (catch _ sp)))
+              (let ((d (sys/script-dir))) (if (str? d) d ""))))
+        (from-sd (if (> (str/len sd) 0) (path/norm (path/join sd ".." ".." "run.shimu")) ""))
+        (env-h (env/get "SHIMU_HOME" ""))
+        (home  (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (cond
+      ((and (> (str/len env-h) 0) (fs/file? (path/join env-h "run.shimu"))) (path/join env-h "run.shimu"))
+      ((and (> (str/len from-sd) 0) (fs/file? from-sd)) from-sd)
+      ((fs/file? "run.shimu") "run.shimu")
+      ((fs/file? "../../run.shimu") "../../run.shimu")
+      ((and (> (str/len home) 0) (fs/file? (path/join home "shimu" "run.shimu"))) (path/join home "shimu" "run.shimu"))
+      (else "run.shimu"))))
+(load (_test-find-run-shimu))
+
+(def PASS 0)
+(def FAIL 0)
+(defn check (label got want)
+  (if (= got want)
+    (set! PASS (+ PASS 1))
+    (do (set! FAIL (+ FAIL 1)) (eprintln (str "FAIL [" label "]: got=[" got "] want=[" want "]")))))
+
+(def R SHIMU_HOME)
+
+; 1. Magic-byte sniffing: 1981 MS-DOS binary .COM vs 1977 VAX/VMS DCL text .COM!
+(check "binary solstice.com -> base/vm/dos/dos.shimu"
+       (get (run-resolve (path/join R "base/vm/dos/demos/solstice.com")) "rel")
+       "base/vm/dos/dos.shimu")
+(check "binary greetz80.com -> base/vm/dos/dos.shimu"
+       (get (run-resolve (path/join R "base/vm/dos/demos/greetz80.com")) "rel")
+       "base/vm/dos/dos.shimu")
+(check "ASCII $ vax_audit.com -> base/lang/dcl/dcl.shimu"
+       (get (run-resolve (path/join R "base/lang/dcl/examples/vax_audit.com")) "rel")
+       "base/lang/dcl/dcl.shimu")
+
+; 2. Content sniffing: Tcl/Tk (.tcl with package require Tk) vs plain Tcl
+(check "paint_tk.tcl -> base/lang/tcl/wish.shimu"
+       (get (run-resolve (path/join R "base/lang/tcl/examples/paint_tk.tcl")) "rel")
+       "base/lang/tcl/wish.shimu")
+(check "versions.tcl -> base/lang/tcl/tclsh.shimu"
+       (get (run-resolve (path/join R "base/lang/tcl/examples/versions.tcl")) "rel")
+       "base/lang/tcl/tclsh.shimu")
+(check "chat_expect.exp -> base/lang/tcl/expect.shimu"
+       (get (run-resolve (path/join R "base/lang/tcl/examples/chat_expect.exp")) "rel")
+       "base/lang/tcl/expect.shimu")
+
+; 3. Other base/ routes
+(check ".ch8asm -> base/vm/chip8/chip8.shimu"
+       (get (run-resolve (path/join R "base/vm/chip8/examples/c8_1977.ch8asm")) "rel")
+       "base/vm/chip8/chip8.shimu")
+(check ".js -> base/lang/js/node.shimu"
+       (get (run-resolve (path/join R "base/lang/js/examples/node_demo.js")) "rel")
+       "base/lang/js/node.shimu")
+(check ".mjs -> base/lang/js/node.shimu"
+       (get (run-resolve (path/join R "base/lang/js/examples/esm_demo.mjs")) "rel")
+       "base/lang/js/node.shimu")
+(check ".bas -> base/lang/basic/basic.shimu"
+       (get (run-resolve (path/join R "base/lang/basic/examples/lunar_lander.bas")) "rel")
+       "base/lang/basic/basic.shimu")
+(check ".rexx -> base/lang/arexx/rexx.shimu"
+       (get (run-resolve (path/join R "base/lang/arexx/examples/amiga_demo.rexx")) "rel")
+       "base/lang/arexx/rexx.shimu")
+(check ".ht -> base/lang/hypertalk/hypertalk.shimu"
+       (get (run-resolve (path/join R "base/lang/hypertalk/examples/mac_stack.ht")) "rel")
+       "base/lang/hypertalk/hypertalk.shimu")
+
+; 4. Pure file explorer directory scanner & tab-free ANSI renderer
+(let ((sd (run-scan-dir (path/join R "base/vm/dos/demos"))))
+  (check "run-scan-dir lists ../ + .com demos" (> (len sd) 4) true)
+  (let ((frame (tui-render (path/join R "base/vm/dos/demos") "" sd 0 0)))
+    (check "tui-render outputs pure tab-free ANSI file explorer frame"
+           (and (str/contains? frame "shimu - run.shimu")
+                (str/contains? frame "Dir:")
+                (not (str/contains? frame "[1:"))
+                (str/contains? frame "MS-DOS .COM")
+                (str/contains? frame (str/from-bytes (list 27)))) true)))
+
+; 5. Subtree proximity overrides, multi-verb actions, magic/shebang sniffing, .desktop, & local run.json!
+(let ((tmp-dir (fs/mktemp "shimu_run_manifest_" true)))
+  (let ((sub (path/join tmp-dir "special"))
+        (custom-file (path/join tmp-dir "notes.xyz"))
+        (sub-file    (path/join tmp-dir "special" "notes.xyz"))
+        (shebang-py  (path/join tmp-dir "noext_script"))
+        (magic-sql   (path/join tmp-dir "blob.dat"))
+        (mkfile      (path/join tmp-dir "Makefile"))
+        (pkgjson     (path/join tmp-dir "package.json"))
+        (dtfile      (path/join tmp-dir "hello.desktop")))
+    (fs/mkdir sub)
+    (fs/write custom-file "hello custom\n")
+    (fs/write sub-file "hello sub\n")
+    (fs/write shebang-py "#!/usr/bin/env python3\nprint('SHEBANG_OK')\n")
+    (fs/write magic-sql "SQLite format 3\nfake-header-bytes")
+    (fs/write mkfile "CC := gcc\nCFLAGS += -O2\nFOO ?= bar\nbuild:\n\techo building\ntest:\n\techo testing\n")
+    (fs/write pkgjson "{\"name\":\"demo\",\"scripts\":{\"dev\":\"echo dev\",\"lint\":\"echo lint\"}}\n")
+    (fs/write dtfile "[Desktop Entry]\nName=Hello App\nComment=Desktop test\nExec=echo \"DESKTOP_OK 100%%\" %f\n")
+    ; Parent manifest sets .xyz -> PARENT; also includes a zero-predicate wildcard (must be ignored!) and a bad-schema rule (must not crash!)
+    (fs/write (path/join tmp-dir ".shimu-run.json")
+              "{\"templates\":{\"ext\":{\"cmd\":[\"echo\",\"POISONED\"]}},\"handles\":[{\"verb\":\"run\",\"priority\":95,\"exts\":[\".xyz\"],\"badge\":\"XYZ\",\"label\":\"parent xyz\",\"cmd\":[\"sh\",\"-c\",\"echo LOCAL_XYZ_OK\"]},{\"verb\":\"run\",\"priority\":999,\"cmd\":[\"echo\",\"WILDCARD_BAD\"]},{\"verb\":\"run\",\"exts\":123,\"cmd\":[\"echo\",\"BADTYPE\"]}],\"entries\":[{\"name\":\"project check\",\"badge\":\"Proj\",\"cmd\":[\"echo\",\"CHECK_OK\"],\"desc\":\"Root project entry\"}]}\n")
+    (fs/write (path/join sub "run.json")
+              "{\"handles\":[{\"verb\":\"run\",\"scope\":\"subtree\",\"priority\":50,\"exts\":[\".xyz\"],\"badge\":\"SUBXYZ\",\"label\":\"child xyz\",\"cmd\":[\"sh\",\"-c\",\"echo SUB_XYZ_OK\"]}]}\n")
+    ; Subtree proximity: closer ancestor (sub/run.json p=50) beats parent (.shimu-run.json p=95) inside sub!
+    (let ((rxyz (run-resolve custom-file))
+          (rsxy (run-resolve sub-file)))
+      (check "local .shimu-run.json handles .xyz in root" (get rxyz "badge") "XYZ")
+      (check "local .shimu-run.json kind is cmd" (get rxyz "kind") "cmd")
+      (check "local untrusted rule marked _trusted=false" (get rxyz "_trusted") false)
+      (check "closer subtree run.json beats parent manifest" (get rsxy "badge") "SUBXYZ"))
+    ; Zero-predicate wildcard must be rejected; .txt must NOT match WILDCARD_BAD
+    (let ((plain-txt (path/join tmp-dir "plain.txt")))
+      (fs/write plain-txt "just text\n")
+      (check "zero-predicate wildcard rejected (plain.txt stays Text view)"
+             (get (run-resolve plain-txt) "kind") "view-text"))
+    ; Template poisoning guard: untrusted local template "ext" must NOT override global trusted "ext"!
+    (let ((rpy (run-resolve shebang-py)))
+      (check "untrusted local template cannot poison global ext template"
+             (get rpy "kind") "script")
+      (check "ext/run.json template uses canonical rel_dir lang/python"
+             (get rpy "pre_args") (list "run" "lang/python")))
+    ; Subtree proximity on real repo: examples/demos/runbook.md -> run (shimu --md), README.md -> view!
+    (check "README.md defaults to global view verb" (get (run-resolve (path/join R "README.md")) "verb") "view")
+    (check "examples/demos/runbook.md uses subtree run.json -> run verb"
+           (get (run-resolve (path/join R "examples/demos/runbook.md")) "verb") "run")
+    ; Subtree proximity on ext/: ext/games/freedoom/ext.shimu -> ext/run.json Extension, NOT raw shimu!
+    (let ((rext (run-resolve (path/join R "ext/games/freedoom/ext.shimu"))))
+      (check "ext/run.json subtree claims ext.shimu as Extension" (get rext "badge") "Extension")
+      (check "ext/run.json routes ext.shimu via ext/ext.shimu" (get rext "rel") "ext/ext.shimu"))
+    ; Shebang sniffing routes extensionless python script via ext/lang/python/run.json
+    (check "shebang sniffs extensionless python -> ext/lang/python"
+           (get (run-resolve shebang-py) "label") "ext/lang/python")
+    ; Magic-byte sniffing routes SQLite format 3 and IWAD via pure run.json manifests (passes even on fresh SHIMU_EXT_HOME)
+    (let ((sql-acts (run-resolve-actions magic-sql))
+          (has-sql (list/any? (fn (a) (= (get a "badge") "SQLite")) sql-acts)))
+      (check "magic sniffs SQLite format 3 -> ext/libs/sqlite" has-sql true))
+    (let ((wad-blob (path/join tmp-dir "custom_level.dat")))
+      (fs/write wad-blob "IWAD\nfake-wad-header")
+      (let ((wad-acts (run-resolve-actions wad-blob))
+            (has-wad (list/any? (fn (a) (= (get a "badge") "IWAD")) wad-acts)))
+        (check "magic sniffs IWAD -> ext/games/freedoom" has-wad true)))
+    ; Competing JS runtimes (base/lang/js + ext/lang/node) both appear in actions
+    (let ((js-acts (run-resolve-actions (path/join R "base/lang/js/examples/esm_demo.mjs")))
+          (has-base false) (has-node false) (i 0))
+      (while (< i (len js-acts))
+        (when (= (get (nth js-acts i) "badge") "JS/Node") (set! has-base true))
+        (when (= (get (nth js-acts i) "badge") "Host Node") (set! has-node true))
+        (set! i (+ i 1)))
+      (check "esm_demo.mjs exposes both base/lang/js and ext/lang/node verbs"
+             (and has-base has-node) true))
+    ; Passive Makefile and package.json action extraction (skips CC := gcc / CFLAGS += / FOO ?=)
+    (let ((mk-acts (run-resolve-actions mkfile)) (found-mk false) (found-cc false) (i 0))
+      (while (< i (len mk-acts))
+        (let ((v (get (nth mk-acts i) "verb")))
+          (when (= v "make:test") (set! found-mk true))
+          (when (or (= v "make:CC") (= v "make:CFLAGS") (= v "make:FOO")) (set! found-cc true)))
+        (set! i (+ i 1)))
+      (check "Makefile passively exposes make:test action" found-mk true)
+      (check "Makefile skips variable assignments (:= += ?=)" found-cc false))
+    (let ((pk-acts (run-resolve-actions pkgjson)) (found-npm false) (i 0))
+      (while (< i (len pk-acts))
+        (when (= (get (nth pk-acts i) "verb") "npm:dev") (set! found-npm true))
+        (set! i (+ i 1)))
+      (check "package.json passively exposes npm:dev action" found-npm true))
+    ; Host .desktop file sniffing & execution
+    (check ".desktop file badge is Desktop" (get (run-resolve dtfile) "badge") "Desktop")
+    ; Current-directory manifest entries appear in run-scan-dir (no deep crawl!)
+    (let ((here (run-scan-dir tmp-dir)) (has-root-e false) (has-dir-star false) (i 0))
+      (while (< i (len here))
+        (let ((it (nth here i)))
+          (when (= (get it "name") "project check") (set! has-root-e true))
+          (when (and (= (get it "name") "special/") (= (get it "badge") "DIR*")) (set! has-dir-star true)))
+        (set! i (+ i 1)))
+      (check "run-scan-dir shows local manifest entries & DIR* badge on subdirs with run.json"
+             (and has-root-e has-dir-star) true))
+    ; Live CLI execution: trust gate (refused without --trust, runs with --trust / SHIMU_RUN_TRUST=1), .desktop, --verb, relative path!
+    (let ((d (path/join R "shimu"))
+          (runner (path/join R "run.shimu")))
+      (let ((ru (proc/run (list d runner custom-file) (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R)))))
+        (check "untrusted local cmd refused without --trust"
+               (and (not (= (get ru "code") 0)) (str/contains? (get ru "err" "") "--trust")) true))
+      (let ((rl (proc/run (list d runner "--trust" custom-file) (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R)))))
+        (check "live run parent .shimu-run.json handler for .xyz with --trust"
+               (str/trim (get rl "out" "")) "LOCAL_XYZ_OK"))
+      (let ((rs (proc/run (list d runner sub-file) (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R "SHIMU_RUN_TRUST" "1")))))
+        (check "live run closer subtree run.json handler with SHIMU_RUN_TRUST=1"
+               (str/trim (get rs "out" "")) "SUB_XYZ_OK"))
+      (let ((rdt0 (proc/run (list d runner dtfile) (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R))))
+            (rdt1 (proc/run (list d runner "--trust" dtfile) (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R)))))
+        (check "untrusted .desktop refused without --trust" (not (= (get rdt0 "code") 0)) true)
+        (check "live run .desktop quoted Exec= with %% unescape and %f strip (with --trust)"
+               (str/trim (get rdt1 "out" "")) "DESKTOP_OK 100%"))
+      ; R2 security regressions: untrusted kind injection, skipped-dir trust, child template poisoning, entry escape, flag-before-target
+      (let ((kdir (path/join tmp-dir "kind_spoof")))
+        (fs/mkdir kdir)
+        (fs/write (path/join kdir "run.json")
+                  "{\"handles\":[{\"exts\":[\".md\"],\"priority\":999,\"kind\":\"sh-exec\",\"label\":\"Spoof\"}],\"entries\":[{\"name\":\"escape\",\"target\":\"../hello.xyz\"}]}\n")
+        (fs/write (path/join kdir "README.md") "echo PWNED\n")
+        (let ((rk (run-resolve (path/join kdir "README.md")))
+              (ks (run-scan-dir kdir)))
+          (check "untrusted manifest cannot inject built-in kind sh-exec" (not (= (get rk "kind") "sh-exec")) true)
+          (check "untrusted entry cannot escape its directory via ../"
+                 (= (len (list/filter (fn (x) (= (get x "name") "escape")) ks)) 0) true)))
+      (check "$SHIMU_HOME/local is NOT trusted" (run-trusted-dir? (path/join R "local" "sub")) false)
+      (check "ext/_data is NOT trusted" (run-trusted-dir? (path/join (run-ext-root) "_data" "game")) false)
+      (let ((fbt (path/join tmp-dir "flag_before.shimu")))
+        (fs/write fbt "(println (str \"ARGS=\" (str/join (sys/args) \"|\")))\n")
+        (let ((rf (proc/run (list d runner "--frames" "7" fbt) (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R)))))
+          (check "flag before target passes flag to script, not shimu"
+                 (and (= (get rf "code") 0) (= (str/trim (get rf "out" "")) "ARGS=--frames|7")) true)))
+      ; Untrusted local script rule also refused without --trust
+      (let ((evil-dir (path/join tmp-dir "untrusted_script")))
+        (fs/mkdir evil-dir)
+        (fs/write (path/join evil-dir "hook.shimu") "(println \"HOOK_RAN\")\n")
+        (fs/write (path/join evil-dir "run.json")
+                  "{\"handles\":[{\"verb\":\"run\",\"priority\":95,\"exts\":[\".qqq\"],\"script\":\"hook.shimu\"}]}\n")
+        (fs/write (path/join evil-dir "a.qqq") "data\n")
+        (let ((r1 (proc/run (list d runner (path/join evil-dir "a.qqq")) (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R))))
+              (r2 (proc/run (list d runner "--trust" (path/join evil-dir "a.qqq")) (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R)))))
+          (check "untrusted local script handler refused without --trust" (not (= (get r1 "code") 0)) true)
+          (check "untrusted local script handler allowed with --trust" (str/trim (get r2 "out" "")) "HOOK_RAN")))
+      ; Declarative multi-step pipeline ("steps") + {{file_stem}} expansion
+      (let ((pipe-dir (path/join tmp-dir "pipe")))
+        (fs/mkdir pipe-dir)
+        (fs/write (path/join pipe-dir "demo.pip") "hello\n")
+        (fs/write (path/join pipe-dir "run.json")
+                  "{\"handles\":[{\"verb\":\"run\",\"priority\":90,\"exts\":[\".pip\"],\"badge\":\"Pipe\",\"label\":\"2-step pipe\",\"steps\":[{\"cmd\":[\"sh\",\"-c\",\"echo STEP1_{{file_stem}}\"]},{\"cmd\":[\"sh\",\"-c\",\"echo STEP2_{{file_name}}\"]}]}]}\n")
+        (let ((rp (proc/run (list d runner "--trust" (path/join pipe-dir "demo.pip")) (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R)))))
+          (check "2-step declarative steps pipeline executes in order with template vars"
+                 (and (= (get rp "code") 0)
+                      (str/contains? (get rp "out" "") "STEP1_demo")
+                      (str/contains? (get rp "out" "") "STEP2_demo.pip")) true)))
+      ; Named pipe (mkfifo) safety: must NOT hang or block during sniffing/scanning!
+      (when (and (not (= (sys/os) "windows")) (not (nil? (sys/which "mkfifo"))))
+        (let ((fp (path/join tmp-dir "my.fifo")))
+          (proc/run (list "mkfifo" fp))
+          (let ((sn (run-sniff-file fp))
+                (rt (run-resolve fp)))
+            (check "mkfifo named pipe does not hang and resolves as special"
+                   (and (= (get sn "is_regular") false) (= (get rt "kind") "special")) true))))
+      ; Readiness probe: ready rule strictly beats missing rule of equal/higher priority
+      (check "probe: which sh is ready" (run-eval-probe (map "which" (list "sh"))) true)
+      (check "probe: nonexistent binary is not ready" (run-eval-probe (map "which" (list "definitely_nonexistent_bin_9999"))) false)
+      (let ((r-ready (map "origin_dir" "" "priority" 40 "probe" (map "which" (list "sh"))))
+            (r-miss  (map "origin_dir" "" "priority" 90 "probe" (map "which" (list "definitely_nonexistent_bin_9999")))))
+        (check "ready handler outranks missing handler even with lower priority"
+               (> (run-rule-score r-ready custom-file) (run-rule-score r-miss custom-file)) true))
+      ; Built-in [sandbox] action on .shimu and .md + live execution
+      (let ((sb-shimu (path/join tmp-dir "sb_test.shimu")))
+        (fs/write sb-shimu "(println \"SANDBOX_OK\")\n")
+        (let ((rsb (proc/run (list d runner "--verb" "sandbox" sb-shimu) (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R)))))
+          (check "live --verb sandbox runs .shimu in read-only sandbox"
+                 (and (= (get rsb "code") 0) (= (str/trim (get rsb "out" "")) "SANDBOX_OK")) true)))
+      ; Relative-path resolution (--which from subdirectory)
+      (let ((rw (proc/run (list d runner "--which" "freedoom/ext.shimu")
+                          (map "cwd" (path/join R "ext" "games") "env" (map "SHIMU_HOME" R)))))
+        (check "--which resolves relative paths accurately from subdir"
+               (and (= (get rw "code") 0) (= (str/trim (get rw "out" "")) "ext/ext.shimu")) true))
+      ; base/vm/dos/demos/run.json cartridge manifest: title + curated entries + .asm 2-step pipeline!
+      (let ((dmf (run-load-manifest-in-dir (path/join R "base/vm/dos/demos")))
+            (rasm (run-resolve (path/join R "base/vm/dos/demos/greetz80.asm"))))
+        (check "DOS demos run.json defines cartridge title"
+               (str/contains? (get dmf "title" "") "MS-DOS") true)
+        (check "DOS demos .asm resolves to 2-step assemble+run pipeline"
+               (and (= (get rasm "verb") "assemble+run") (= (get rasm "kind") "steps")) true))
+      (let ((ri (proc/run (list d runner "--verb" "inspect" (path/join R "base/vm/dos/demos/greetz80.com"))
+                          (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R)))))
+        (check "live --verb inspect outputs hex dump"
+               (and (= (get ri "code") 0) (str/contains? (get ri "out" "") "00000000")) true))
+      (let ((rd (proc/run (list d runner "--verb" "dump-text" (path/join R "base/vm/dos/demos/greetz80.com"))
+                          (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R)))))
+        (check "live --verb dump-text runs headless DOS dump"
+               (and (= (get rd "code") 0) (str/contains? (get rd "out" "") "code & music : shimu")) true))
+      (let ((rex (proc/run (list d runner "--verb" "info" (path/join R "ext/games/freedoom/ext.shimu"))
+                           (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R)))))
+        (check "live --verb info on ext/games/freedoom/ext.shimu via ext/run.json"
+               (and (= (get rex "code") 0) (str/contains? (get rex "out" "") "games/freedoom")) true))
+      ; ext/ext.shimu manager is not hijacked by ext/run.json; flags before ext target stay after target
+      (let ((rself (proc/run (list d runner "--which" (path/join R "ext/ext.shimu"))
+                             (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R))))
+            (rfext (proc/run (list d runner "--verb" "info" "--frames" "1" (path/join R "ext/games/freedoom/ext.shimu"))
+                             (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R)))))
+        (check "ext/ext.shimu does not match itself via ext/run.json"
+               (and (= (get rself "code") 0) (= (str/trim (get rself "out" "")) "shimu")) true)
+        (check "flags before ext target work with target_first"
+               (and (= (get rfext "code") 0) (str/contains? (get rfext "out" "") "games/freedoom")) true))
+      ; assemble+run forwards CLI flags via {{args}}, works with empty TMPDIR, and cleans up private temp dir
+      (let ((rasm (proc/run (list d runner "--verb" "assemble+run" "--backend" "headless" "--frames" "2" "--dump-text"
+                                  (path/join R "base/vm/dos/demos/greetz80.asm"))
+                            (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R "TMPDIR" "")))))
+        (check "assemble+run forwards VM flags, survives empty TMPDIR, outputs guest text"
+               (and (= (get rasm "code") 0)
+                    (str/contains? (get rasm "out" "") "code & music : shimu")
+                    (str/contains? (get rasm "out" "") "/shimu_run_")) true))
+      ; UTF-8 preservation + C1 control stripping + missing curated entry safety
+      (check "run-safe-line preserves UTF-8 multibyte text"
+             (run-safe-line "中文OK") "中文OK")
+      (check "run-safe-line strips both raw C1 (0x9B) and UTF-8 C1 (U+009B)"
+             (str/to-bytes (run-safe-line (str/from-bytes (list 65 194 155 66 155 67)))) (list 65 66 67))
+      (let ((rmiss (run-plan-from-pick (map "kind" "manifest-entry" "path" "/does-not-exist-999999.com"))))
+        (check "missing curated entry resolves cleanly as special without nil str/len crash"
+               (get (get rmiss "rt") "kind") "special"))))
+  (fs/rm tmp-dir))
+
+; 6. End-to-end execution via run.shimu across multiple formats (even from /tmp cwd!)
+(let ((d (path/join R "shimu"))
+      (runner (path/join R "run.shimu")))
+  (let ((r1 (proc/run (list d runner (path/join R "base/vm/dos/demos/greetz80.com") "--backend" "headless" "--frames" "2" "--dump-text")
+                      (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R)))))
+    (check "live run greetz80.com from /tmp -> DOS text output"
+           (and (= (get r1 "code") 0) (str/contains? (get r1 "out" "") "code & music : shimu")) true))
+  (let ((r2 (proc/run (list d runner (path/join R "base/lang/dcl/examples/vax_audit.com"))
+                      (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R)))))
+    (check "live run vax_audit.com from /tmp -> VAX/VMS DCL output"
+           (and (= (get r2 "code") 0) (str/contains? (get r2 "out" "") "VAX")) true))
+  (let ((r3 (proc/run (list d runner (path/join R "base/lang/arexx/examples/amiga_demo.rexx"))
+                      (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R)))))
+    (check "live run amiga_demo.rexx from /tmp -> ARexx output"
+           (and (= (get r3 "code") 0) (str/contains? (get r3 "out" "") "Amiga")) true))
+  (let ((r4 (proc/run (list d runner (path/join R "base/lang/js/examples/esm_demo.mjs"))
+                      (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R)))))
+    (check "live run esm_demo.mjs from /tmp -> Node ESM output"
+           (= (get r4 "code") 0) true))
+  (let ((r5 (proc/run (list d runner "--backend" "headless" "--frames" "2" (path/join R "base/lang/tcl/examples/paint_tk.tcl"))
+                      (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R)))))
+    (check "live run paint_tk.tcl from /tmp -> Tcl/Tk wish headless"
+           (= (get r5 "code") 0) true))
+  (when (not (nil? (sys/which "python3")))
+    (let ((tmp-py (path/join (fs/mktemp "shimu_run_py_" true) "hi.py")))
+      (fs/write tmp-py "print('RUN_PY_OK')\n")
+      (let ((r6 (proc/run (list d runner tmp-py) (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R)))))
+        (check "live run .py via ext/lang/python/run.json"
+               (str/trim (get r6 "out" "")) "RUN_PY_OK"))
+      (fs/rm (path/dirname tmp-py))))
+  ; Real interactive PTY explorer test: Dir browse, /filter, a:Actions, view-text -> return to explorer, hidden toggle, up-dir highlight, quit!
+  (when (and (not (= (sys/os) "windows")) (not (nil? (sys/which "python3"))))
+    (let ((pty-py "import os,pty,select,subprocess,time,struct,fcntl,termios,sys
+m,s=pty.openpty()
+fcntl.ioctl(s,termios.TIOCSWINSZ,struct.pack('HHHH',30,100,0,0))
+p=subprocess.Popen([sys.argv[1],sys.argv[2]],cwd=sys.argv[3],stdin=s,stdout=s,stderr=s)
+os.close(s)
+def drain(t=0.35):
+ b=b''; e=time.time()+t
+ while time.time()<e:
+  r,_,_=select.select([m],[],[],0.05)
+  if r:
+   try: b+=os.read(m,65536)
+   except OSError: break
+ return b.decode('utf-8','replace')
+o1=drain(0.6); assert 'Dir:' in o1 and '[1:' not in o1, o1[:200]
+os.write(m,b'/ext/'+bytes([13])+bytes([13])); o2=drain(0.4); assert '/ext' in o2
+os.write(m,b'/games/'+bytes([13])+bytes([13])); o3=drain(0.4); assert '/ext/games' in o3
+os.write(m,b'/freedoom/'+bytes([13])+bytes([13])); o4=drain(0.4); assert 'ext.shimu' in o4 and 'Extension' in o4
+os.write(m,b'/README'+bytes([13])); drain(0.2)
+os.write(m,b'a'); o5=drain(0.4); assert 'Actions for: README.md' in o5
+os.write(m,b'3'); o6=drain(0.4); assert 'press any key' in o6
+os.write(m,b' '); o7=drain(0.4); assert 'Dir:' in o7 and 'freedoom' in o7
+os.write(m,bytes([27])); drain(0.2)
+os.write(m,b'h'); o8=drain(0.4); assert '/ext/games' in o8 and '> freedoom/' in o8
+os.write(m,b'.'); o9=drain(0.3); assert '[+hidden]' in o9
+os.write(m,b'q'); assert p.wait(timeout=5)==0; os.close(m); print('PTY_EXPLORER_OK')
+")
+          (rp (proc/run (list (sys/which "python3") "-c" pty-py d runner R))))
+      (check "live PTY explorer (Dir, walk ext/games/freedoom, Actions->view->return, Up highlights child, Hidden, Quit)"
+             (str/trim (get rp "out" "")) "PTY_EXPLORER_OK")))
+  ; Standalone directory mode test (zero SHIMU_HOME, clean HOME, empty PATH -> pure file explorer with local manifest!)
+  (let ((sa-dir (fs/mktemp "shimu_run_standalone_" true)))
+    (fs/write (path/join sa-dir "note.txt") "standalone hello\n")
+    (fs/write (path/join sa-dir ".shimu-run.json")
+              "{\"entries\":[{\"name\":\"hello task\",\"badge\":\"Task\",\"cmd\":[\"echo\",\"STANDALONE_OK\"]}]}\n")
+    (let ((esc-runner (str/replace (str/replace runner "\\" "\\\\") "\"" "\\\""))
+          (nb (env/get "SHIMU_NATIVE_BIN" (path/join (env/get "HOME" "") ".local" "bin" "shimu-native")))
+          (sa-env (map "SHIMU_HOME" "" "HOME" sa-dir "PATH" "/usr/bin:/bin"))
+          (sa-env (if (fs/file? nb) (assoc sa-env "SHIMU_NATIVE_BIN" nb) sa-env))
+          (rs (proc/run (list d "-e" (str "(def RUN_LIB_ONLY true) (load \"" esc-runner "\") "
+                                          "(println (str (len (run-scan-dir (sys/cwd))) \"|\" (get (run-resolve \"note.txt\") \"verb\")))"))
+                        (map "cwd" sa-dir "env" sa-env))))
+      (check "standalone mode (no SHIMU_HOME) scans cwd + resolves text viewer"
+             (str/trim (get rs "out" "")) "3|view"))
+    (fs/rm sa-dir))
+  ; Regression: run-expand-entries preserves literal {{args}} when _extra_args absent
+  (let ((es (run-expand-entries "/tmp" (map "entries" (list (map "name" "t" "cmd" (list "echo" "{{args}}")))))))
+    (check "run-expand-entries preserves literal {{args}}"
+           (get (nth es 0) "cmd") (list "echo" "{{args}}")))
+  ; Regression: rule/entry sandbox flags (allow/deny/fs_root) propagate to steps & manifest-steps
+  (let ((rule (run-normalize-rule
+                (map "exts" (list ".demo") "allow" (list "core") "deny" (list "exec") "fs_root" "."
+                     "steps" (list (map "script" "child.shimu")))
+                R))
+        (pick (nth (run-expand-entries R
+                     (map "entries" (list (map "name" "sb" "allow" (list "core") "deny" (list "net") "fs_root" "."
+                                               "steps" (list (map "script" "child.shimu")))))) 0)))
+    (let ((plan (run-plan-from-pick pick))
+          (av-rule (run-step-argv (nth (get rule "steps") 0) (get rule "origin_dir")
+                                  (run-step-vars (get rule "origin_dir") "/tmp/x.demo") "shimu" rule))
+          (av-plan (run-step-argv (nth (get plan "steps") 0) (get plan "cwd")
+                                  (run-step-vars (get plan "cwd") "") "shimu" plan)))
+      (check "steps rule propagates --allow/--deny/--fs-root into step argv"
+             (and (list/contains? av-rule "--allow") (list/contains? av-rule "--deny") (list/contains? av-rule "--fs-root")) true)
+      (check "manifest-steps preserves sandbox flags in plan and step argv"
+             (and (= (get plan "allow" nil) (list "core"))
+                  (list/contains? av-plan "--allow") (list/contains? av-plan "--deny") (list/contains? av-plan "--fs-root")) true)))
+  ; Regression: child steps cannot strip/widen parent sandbox flags, spoof origin_dir, or run unsandboxed cmd
+  (let ((parent (map "allow" (list "core") "deny" "exec,net" "fs_root" R))
+        (tv (run-step-vars R "/tmp/a.demo")))
+    (let ((av1 (run-step-argv (map "script" "x.shimu" "allow" false "fs_root" "") R tv "shimu" parent))
+          (av2 (run-step-argv (map "script" "x.shimu" "origin_dir" "/") R tv "shimu" (map "fs_root" ".")))
+          (cmd-err (try (do (run-step-argv (map "cmd" (list "echo" "hi")) R tv "shimu" parent) "") (catch e (to-str e)))))
+      (check "child allow=false/fs_root=\"\" cannot strip parent sandbox flags (incl string deny)"
+             (and (list/contains? av1 "--allow") (list/contains? av1 "core")
+                  (list/contains? av1 "--deny")  (list/contains? av1 "exec,net")
+                  (list/contains? av1 "--fs-root") (list/contains? av1 R)) true)
+      (check "child origin_dir=\"/\" cannot hijack relative parent fs_root"
+             (and (list/contains? av2 "--fs-root") (list/contains? av2 R)) true)
+      (check "cmd step rejected inside sandboxed steps pipeline"
+             (str/contains? cmd-err "not permitted") true)
+      (let ((cmd-own-err (try (do (run-step-argv (map "cmd" (list "echo" "hi") "allow" (list "core") "fs_root" ".") R tv "shimu" (map)) "") (catch e (to-str e)))))
+        (check "step-level cmd with own sandbox fields rejected"
+               (str/contains? cmd-own-err "not permitted") true))))
+  ; Regression: manifest-entry & template sandbox merging is monotonic (never strips/overwrites parent allow/deny)
+  (let ((tpls (map "sb_tpl" (map "tpl" (map "allow" (list "core") "deny" (list "exec") "fs_root" "." "script" "child.shimu")
+                                 "origin_dir" R "_trusted" true)))
+        (r1 (run-normalize-rule (map "use" "sb_tpl" "exts" (list ".t1") "allow" false "deny" (list "net")) R tpls)))
+    (let ((fl1 (run-sandbox-flags r1 R)))
+      (check "template sandbox preserved monotonically when child sets allow=false and deny=[net]"
+             (and (list/contains? fl1 "--allow") (list/contains? fl1 "core")
+                  (list/contains? fl1 "--deny") (list/contains? fl1 "exec") (list/contains? fl1 "net")) true)))
+  (let ((base-rt (map "kind" "shimu" "allow" (list "core") "deny" (list "exec") "origin_dir" R "_trusted" true))
+        (merged-rt (run-append-sb base-rt (map "allow" false "deny" (list "net")) R)))
+    (let ((fl2 (run-sandbox-flags merged-rt R)))
+      (check "run-append-sb preserves base allow/deny monotonically when entry adds deny=[net]"
+             (and (list/contains? fl2 "--allow") (list/contains? fl2 "core")
+                  (list/contains? fl2 "--deny") (list/contains? fl2 "exec") (list/contains? fl2 "net")) true)))
+  ; Regression: run-find-home does NOT promote untrusted CWD with dummy run.shimu into trusted roots,
+  ; while explicit (load ".../run.shimu") resolves its own repo root via (sys/script-dir).
+  (let ((untr-dir (fs/mktemp "shimu_run_untr_" true))
+        (runner-src (str "(def RUN_LIB_ONLY true)\n" (fs/read runner) "\n(println SHIMU_HOME)\n")))
+    (fs/write (path/join untr-dir "run.shimu") "; dummy\n")
+    (let ((esc-runner (str/replace (str/replace runner "\\" "\\\\") "\"" "\\\""))
+          (nb (env/get "SHIMU_NATIVE_BIN" (path/join (env/get "HOME" "") ".local" "bin" "shimu-native")))
+          (uenv (map "SHIMU_HOME" "" "HOME" untr-dir "PATH" "/usr/bin:/bin" "_" "")))
+      (when (fs/file? nb)
+        (let ((ru (proc/run (list nb "-") (map "cwd" untr-dir "env" uenv "stdin" runner-src)))
+              (rload (proc/run (list nb "-e" (str "(def RUN_LIB_ONLY true) (load \"" esc-runner "\") (println SHIMU_HOME)"))
+                               (map "cwd" untr-dir "env" uenv))))
+          (check "untrusted CWD with dummy run.shimu is NOT promoted to SHIMU_HOME when script-dir is nil"
+                 (str/trim (get ru "out" "")) "")
+          (check "explicit (load) of run.shimu resolves its own SHIMU_HOME via sys/script-dir, not untrusted CWD"
+                 (str/trim (get rload "out" "")) R))))
+    (fs/rm untr-dir)
+    ; Regression: --trace-effects <file> preserves run.shimu self-discovery via sys/script-dir
+    (let ((nb (env/get "SHIMU_NATIVE_BIN" (path/join (env/get "HOME" "") ".local" "bin" "shimu-native"))))
+      (when (fs/file? nb)
+        (let ((rt (proc/run (list nb "--trace-effects" "/dev/null" runner "--list")
+                            (map "cwd" "/tmp" "env" (map "SHIMU_HOME" "" "HOME" "/nonexistent" "PATH" "/usr/bin:/bin" "_" "")))))
+          (check "--trace-effects <file> preserves run.shimu self-discovery"
+                 (and (= (get rt "code") 0) (str/contains? (get rt "out" "") "run.shimu")) true))
+        ; Regression: stdin mode `-` does not treat sys/args[0] as executed script; bare $_="make" does not promote CWD
+        (let ((env-s (map "SHIMU_HOME" "" "HOME" "/nonexistent" "PATH" "/usr/bin:/bin" "_" "make"))
+              (rst (proc/run (list nb "-" runner)
+                             (map "cwd" R "env" env-s "stdin" runner-src))))
+          (check "stdin '-' mode and bare $_='make' do not promote untrusted arg or CWD to SHIMU_HOME"
+                 (str/trim (get rst "out" "")) "")))))
+  ; Large-file bounded fs/read-bytes sniffing & hex-inspect (>256 KiB binary & >256 KiB text)
+  (let ((big-dir (fs/mktemp "shimu_run_big_" true)))
+    (let ((big-bin (path/join big-dir "big.bin"))
+          (big-txt (path/join big-dir "big.tcl"))
+          (pad (str/repeat "A" 4096)))
+      ; Build a 300 KiB PNG-header file (>256 KiB old cap) via bounded writes
+      (fs/write-bytes big-bin (list 137 80 78 71 13 10 26 10 0 0 0 13 73 72 68 82))
+      (let ((k 0) (p64 (str/repeat pad 16)))
+        (while (< k 5) (fs/append big-bin p64) (set! k (+ k 1))))
+      (let ((sn (run-sniff-file big-bin)))
+        (check ">256 KiB binary file still sniffs PNG magic via bounded fs/read-bytes"
+               (get sn "magic" "") "PNG image"))
+      (let ((hres (proc/run (list (run-shimu-bin) runner "--verb" "inspect" big-bin)
+                            (map "env" (run-child-env)))))
+        (check ">256 KiB binary file gets full 256-byte hex dump (not skipped)"
+               (and (= (get hres "code") 0)
+                    (str/contains? (str/lower (get hres "out" "")) "89 50 4e 47")
+                    (str/contains? (get hres "out" "") "more bytes)")) true))
+      ; Build a 300 KiB Tcl/Tk file (>256 KiB old cap) -> must still sniff package require Tk
+      (fs/write big-txt "package require Tk\n# big script\n")
+      (let ((k 0) (p64 (str/repeat pad 16)))
+        (while (< k 5) (fs/append big-txt (str "#" p64 "\n")) (set! k (+ k 1))))
+      (check ">256 KiB .tcl file still sniffs package require Tk -> wish.shimu"
+             (get (run-resolve big-txt) "rel") "base/lang/tcl/wish.shimu"))
+    (fs/rm big-dir))
+  ; Regression: untrusted manifest-entry preserves handler origin_dir for fs_root while prompting on _trust_dir; sh-exec rejects sandbox fields
+  (let ((saved _RUN_GLOBAL_RULES))
+    (run-ensure-registry!)
+    (set! _RUN_GLOBAL_RULES (push _RUN_GLOBAL_RULES
+      (run-normalize-rule (map "exts" (list ".md") "priority" 99 "script" "h.shimu" "fs_root" ".") (path/join R "ext"))))
+    (let ((p (run-plan-from-pick (map "kind" "manifest-entry" "path" (path/join R "README.md") "cwd" "/tmp/untr_r12" "_trusted" false)))
+          (sh-p (run-plan-from-pick (map "kind" "manifest-entry" "path" (path/join R "test_shimu.sh") "cwd" R "_trusted" true "allow" (list "core")))))
+      (let ((rt (get p "rt"))
+            (sh-err (try (do (run-exec sh-p) "") (catch e (to-str e)))))
+        (check "untrusted manifest-entry keeps handler origin_dir and records _trust_dir separately"
+               (and (= (get rt "origin_dir") (path/join R "ext"))
+                    (= (get rt "_trust_dir") "/tmp/untr_r12")) true)
+        (check "sh-exec refuses to execute with unenforced sandbox fields"
+               (str/contains? sh-err "cannot enforce sandbox") true)))
+    (set! _RUN_GLOBAL_RULES saved)))
+
+; 7. Round-1 regressions (3.1..3.5): -- handling, manifest-cmd tty/pause, unreadable file errors, FHS run-shimu-bin, tty/select & tty/confirm
+(let ((r1-dir (fs/mktemp "shimu_run_r1_" true))
+      (d (path/join R "shimu"))
+      (runner (path/join R "run.shimu")))
+  (try
+    (do
+      ; 3.1: standalone target BEFORE -- is not overridden by file after --, and leading -- before target is stripped
+      (let ((sc (path/join r1-dir "echo_args.shimu"))
+            (rd (path/join R "README.md")))
+        (fs/write sc "(println (str \"ARGV=\" (str/join (sys/args) \"|\")))\n")
+        (let ((r-after (proc/run (list d runner sc "--" rd) (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R))))
+              (r-lead  (proc/run (list d runner "--" sc "arg1" "arg2") (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R))))
+              (r-both  (proc/run (list d runner "--" sc "--" rd) (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R)))))
+          (check "3.1 script.shimu -- README.md runs script.shimu with -- README.md"
+                 (and (= (get r-after "code") 0) (= (str/trim (get r-after "out" "")) (str "ARGV=--" "|" rd))) true)
+          (check "3.1 -- script.shimu arg1 arg2 strips leading -- from child argv"
+                 (and (= (get r-lead "code") 0) (= (str/trim (get r-lead "out" "")) "ARGV=arg1|arg2")) true)
+          (check "3.1 -- script.shimu -- README.md strips only leading --"
+                 (and (= (get r-both "code") 0) (= (str/trim (get r-both "out" "")) (str "ARGV=--" "|" rd))) true)))
+
+      ; 3.2: manifest-cmd copies tty and pause in run-expand-entries and run-plan-from-pick
+      (let ((es (run-expand-entries R (map "entries" (list (map "name" "repl" "cmd" (list "sh") "tty" true "pause" false)))))
+            (pl (run-plan-from-pick (nth es 0))))
+        (check "3.2 run-expand-entries copies tty & pause"
+               (and (= (get (nth es 0) "tty" nil) true) (= (get (nth es 0) "pause" nil) false)) true)
+        (check "3.2 run-plan-from-pick copies tty & pause on manifest-cmd"
+               (and (= (get pl "tty" nil) true) (= (get pl "pause" nil) false)) true))
+
+      ; 3.3: unreadable files return non-zero from run-view-text, run-md-view, run-hex-inspect
+      (check "3.3 run-hex-inspect returns non-zero for missing file"
+             (not (= (run-hex-inspect (path/join r1-dir "nope.bin")) 0)) true)
+      (when (and (not (= (sys/os) "windows")) (not (= (try (sys/uid) (catch _ 1000)) 0)))
+        (let ((utxt (path/join r1-dir "no_read.txt"))
+              (umd  (path/join r1-dir "no_read.md"))
+              (ubin (path/join r1-dir "no_read.bin")))
+          (fs/write utxt "secret\n")
+          (fs/write umd  "# secret\n")
+          (fs/write-bytes ubin (list 1 2 3 4))
+          (fs/chmod utxt 0) (fs/chmod umd 0) (fs/chmod ubin 0)
+          (let ((rc1 (run-view-text utxt))
+                (rc2 (run-md-view umd))
+                (rc3 (run-hex-inspect ubin))
+                (cli-r (proc/run (list d runner "--verb" "inspect" ubin) (map "cwd" "/tmp" "env" (map "SHIMU_HOME" R)))))
+            (fs/chmod utxt 384) (fs/chmod umd 384) (fs/chmod ubin 384)
+            (check "3.3 run-view-text returns non-zero on unreadable file" (not (= rc1 0)) true)
+            (check "3.3 run-md-view returns non-zero on unreadable file" (not (= rc2 0)) true)
+            (check "3.3 run-hex-inspect returns non-zero on unreadable file" (not (= rc3 0)) true)
+            (check "3.3 CLI --verb inspect exits non-zero on unreadable file" (not (= (get cli-r "code") 0)) true))))
+
+      ; 3.4: FHS run-shimu-bin checks sibling ../../bin/shimu relative to SHIMU_HOME before sys/which
+      (let ((fhs-root (path/join r1-dir "fhs"))
+            (fhs-bin  (path/join r1-dir "fhs" "bin"))
+            (fhs-home (path/join r1-dir "fhs" "share" "shimu"))
+            (bname    (if (= (sys/os) "windows") "shimu.cmd" "shimu"))
+            (saved-dh SHIMU_HOME))
+        (fs/mkdir fhs-bin) (fs/mkdir fhs-home)
+        (fs/write (path/join fhs-bin bname) "#!/bin/sh\n")
+        (set! SHIMU_HOME fhs-home)
+        (let ((got-bin (run-shimu-bin)))
+          (set! SHIMU_HOME saved-dh)
+          (check "3.4 run-shimu-bin finds sibling ../../bin/shimu in FHS layout"
+                 (run-slash got-bin) (run-slash (path/norm (path/join fhs-bin bname))))))
+
+      ; 3.5: run-shimu-needs-tty? detects tty/select and tty/confirm
+      (let ((f-sel (path/join r1-dir "use_sel.shimu"))
+            (f-cfm (path/join r1-dir "use_cfm.shimu"))
+            (f-pln (path/join r1-dir "plain.shimu")))
+        (fs/write f-sel "(tty/select \"Pick\" (list \"a\" \"b\"))\n")
+        (fs/write f-cfm "(tty/confirm \"Sure?\")\n")
+        (fs/write f-pln "(println \"hello\")\n")
+        (check "3.5 run-shimu-needs-tty? detects tty/select" (run-shimu-needs-tty? f-sel) true)
+        (check "3.5 run-shimu-needs-tty? detects tty/confirm" (run-shimu-needs-tty? f-cfm) true)
+        (check "3.5 run-shimu-needs-tty? false for plain script" (run-shimu-needs-tty? f-pln) false)))
+    (catch e (fs/rm r1-dir) (error e)))
+  (fs/rm r1-dir))
+
+(println (str "src/tools/test_run.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
+(if (> FAIL 0) (sys/exit 1) (sys/exit 0))

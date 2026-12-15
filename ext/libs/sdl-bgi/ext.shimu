@@ -1,0 +1,83 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/libs/sdl-bgi/ext.shimu — Real Upstream SDL_bgi C <graphics.h> Extension
+; ============================================================================
+
+(def SDLBGI_INFO nil)
+(def SDLBGI_VER  "3.0.4")
+(def SDLBGI_URL  (str "https://sourceforge.net/projects/sdl-bgi/files/SDL2_bgi-" SDLBGI_VER ".tar.gz/download"))
+
+(defn sdlbgi-detect-impl (ctx)
+  (let ((data-dir (get ctx "data_dir" (ext/data-dir "sdl-bgi")))
+        (sdir (path/join data-dir (str "SDL2_bgi-" SDLBGI_VER) "src"))
+        (hdr (path/join sdir "graphics.h"))
+        (obj (path/join data-dir (if (= (sys/os) "windows") "SDL_bgi.obj" "SDL_bgi.o"))))
+    (if (and (fs/file? hdr) (fs/file? obj))
+      (map "ready" true "path" obj "include_dir" sdir
+           "detail" (str "SDL_bgi " SDLBGI_VER " compiled at " obj))
+      (map "ready" false "detail" "not built yet (run: ./shimu ext/ext.shimu install sdl-bgi)"))))
+
+(defn sdlbgi-install-impl (ctx)
+  (let ((curl (sys/which "curl"))
+        (tar  (sys/which "tar"))
+        (sdl  (sys/which "sdl2-config"))
+        (cc-info (ext/invoke "cc" "info"))
+        (data-dir (get ctx "data_dir" (ext/data-dir "sdl-bgi")))
+        (tgz  (path/join data-dir (str "SDL2_bgi-" SDLBGI_VER ".tar.gz")))
+        (sdir (path/join data-dir (str "SDL2_bgi-" SDLBGI_VER) "src"))
+        (obj  (path/join data-dir (if (= (sys/os) "windows") "SDL_bgi.obj" "SDL_bgi.o"))))
+    (cond
+      ((or (nil? curl) (nil? tar)) (map "ok" false "err" "curl and tar required to fetch SDL_bgi"))
+      ((nil? sdl) (map "ok" false "err" "sdl2-config not found (install libsdl2-dev / sdl2)"))
+      ((not (get cc-info "ready" false)) (map "ok" false "err" "cc extension not ready"))
+      ((get cc-info "is_shimu_cc" false) (map "ok" false "err" "SDL_bgi requires a full C compiler (gcc/clang/cl)"))
+      (else
+       (fs/mkdir data-dir)
+       (when (not (fs/file? (path/join sdir "SDL_bgi.c")))
+         (println (str "Downloading official SDL2_bgi " SDLBGI_VER " from SourceForge..."))
+         (let ((r1 (proc/run (list curl "-fsSL" SDLBGI_URL "-o" tgz) (map "timeout_ms" 120000))))
+           (when (not (= (get r1 "code") 0))
+             (when (fs/exists? tgz) (try (fs/rm tgz) (catch _ nil)))
+             (error (str "SDL_bgi download failed: " (get r1 "err")))))
+         (let ((r2 (proc/run (list tar "-xzf" (path/basename tgz)) (map "cwd" data-dir))))
+           (try (fs/rm tgz) (catch _ nil))
+           (when (not (= (get r2 "code") 0))
+             (error (str "SDL_bgi tar extract failed: " (get r2 "err"))))))
+       (let ((cr (proc/run (list sdl "--cflags"))))
+         (if (not (= (get cr "code") 0))
+           (map "ok" false "err" (str "sdl2-config --cflags failed (code " (get cr "code") "): "
+                                      (str/trim (if (> (str/len (get cr "err" "")) 0) (get cr "err") (get cr "out" "")))))
+           (let ((cflags (str/shell-split (get cr "out" "")))
+                 (src-c  (path/join sdir "SDL_bgi.c"))
+                 (argv   (if (get cc-info "is_msvc" false)
+                           (list (get cc-info "path") "/nologo" "/O2" "/c" src-c (str "/Fo:" obj))
+                           (list (get cc-info "path") "-O2" "-c" src-c "-o" obj)))
+                 (i 0))
+             (while (< i (len cflags))
+               (set! argv (push argv (nth cflags i)))
+               (set! i (+ i 1)))
+             (let ((r3 (proc/run argv)))
+               (if (not (= (get r3 "code") 0))
+                 (map "ok" false "err" (str "SDL_bgi compile failed: " (get r3 "err") (get r3 "out")))
+                 (do
+                   (set! SDLBGI_INFO (sdlbgi-detect-impl ctx))
+                   (map "ok" true "msg" (str "compiled SDL_bgi -> " obj))))))))))))
+
+(defn sdlbgi/info ()
+  (when (nil? SDLBGI_INFO) (set! SDLBGI_INFO (sdlbgi-detect-impl (map "data_dir" (ext/data-dir "sdl-bgi")))))
+  SDLBGI_INFO)
+
+(ext/define (map
+  "name"     "sdl-bgi"
+  "kind"     "library"
+  "version"  SDLBGI_VER
+  "summary"  "Real upstream SDL_bgi C <graphics.h> implementation on SDL2"
+  "license"  "zlib/libpng (upstream SDL_bgi)"
+  "upstream" (map "url" "https://sdl-bgi.sourceforge.io/" "ref" (str "SDL2_bgi-" SDLBGI_VER))
+  "requires" (list "cc")
+  "needs"    (list "exec" "fs-read" "fs-write" "net")
+  "detect"   sdlbgi-detect-impl
+  "install"  sdlbgi-install-impl
+  "api"      (map "info" sdlbgi/info)
+  "exports"  (fn (ctx) (set! SDLBGI_INFO (sdlbgi-detect-impl ctx)) nil)
+  "run"      (fn (ctx args) (println (json/encode (sdlbgi/info))) 0)))

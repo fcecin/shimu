@@ -1,0 +1,188 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/vm/zmachine/examples/mk_floppy_vault.shimu
+;
+; Builds a 100% original, public-domain, spec-compliant Infocom Z-Machine v3
+; binary story file (.z3) — "THE FLOPPY DISK VAULT" — using pure shimu (zero
+; binary blobs!). Playable in base/vm/zmachine/zmachine.shimu OR Frotz/Gargoyle!
+; ============================================================================
+
+(def ZF_A0 "abcdefghijklmnopqrstuvwxyz")
+(def ZF_A1 "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+(def ZF_A2 " \n0123456789.,!?_#'\"/\\-:()")
+
+(defn zf-encode-zstr (s)
+  (let ((zs (list)) (i 0) (n (str/len s)))
+    (while (< i n)
+      (let ((ch (str/slice s i (+ i 1)))
+            (p0 (str/index-of ZF_A0 ch))
+            (p1 (str/index-of ZF_A1 ch))
+            (p2 (str/index-of ZF_A2 ch)))
+        (cond
+          ((= ch " ")  (set! zs (push zs 0)))
+          ((= ch "\n") (set! zs (push (push zs 5) 7)))
+          ((>= p0 0)   (set! zs (push zs (+ p0 6))))
+          ((>= p1 0)   (set! zs (push (push zs 4) (+ p1 6))))
+          ((>= p2 0)   (set! zs (push (push zs 5) (+ p2 6))))
+          (else
+            (let ((b (str/byte-at s i)))
+              (set! zs (push (push (push (push zs 5) 6) (bit/shr b 5)) (bit/and b 31)))))))
+      (set! i (+ i 1)))
+    (while (or (= (len zs) 0) (!= (% (len zs) 3) 0)) (set! zs (push zs 5)))
+    (let ((bytes (list)) (k 0) (nz (len zs)))
+      (while (< k nz)
+        (let ((last (= (+ k 3) nz))
+              (w (bit/or (if last 32768 0)
+                         (bit/or (bit/shl (nth zs k) 10)
+                                 (bit/or (bit/shl (nth zs (+ k 1)) 5) (nth zs (+ k 2)))))))
+          (set! bytes (push (push bytes (bit/and (bit/shr w 8) 255)) (bit/and w 255))))
+        (set! k (+ k 3)))
+      bytes)))
+
+(defn zf-encode-dict (w)
+  (let ((lo (str/lower w)) (zs (list)) (i 0) (n (str/len lo)))
+    (while (and (< i n) (< (len zs) 6))
+      (let ((p0 (str/index-of ZF_A0 (str/slice lo i (+ i 1)))))
+        (set! zs (push zs (if (>= p0 0) (+ p0 6) 5))))
+      (set! i (+ i 1)))
+    (while (< (len zs) 6) (set! zs (push zs 5)))
+    (let ((w0 (bit/or (bit/shl (nth zs 0) 10) (bit/or (bit/shl (nth zs 1) 5) (nth zs 2))))
+          (w1 (bit/or 32768 (bit/or (bit/shl (nth zs 3) 10) (bit/or (bit/shl (nth zs 4) 5) (nth zs 5))))))
+      (list (bit/and (bit/shr w0 8) 255) (bit/and w0 255) (bit/and (bit/shr w1 8) 255) (bit/and w1 255)))))
+
+(defn build-floppy-vault-z3 ()
+  ; Fixed clean v3 memory map:
+  ;   0x0000..0x003F (64B) : Header
+  ;   0x0040..0x00FF       : Abbreviations (unused) + Object Table (0x0080)
+  ;   0x0180..0x01FF       : Object property tables (names)
+  ;   0x0200..0x03DF       : Globals (480B)
+  ;   0x0400..0x04BF       : Text buffer (0x0400, 64B) + Parse buffer (0x0480, 64B)
+  ;   0x0500..0x05FF       : Static memory + Dictionary (sorted v3 entries: inv, look, quit, take)
+  ;   0x0600..             : High memory (Z-Machine v3 bytecode starting at 0x0600!)
+  (let ((mem (map)))
+    (defn wb (a v) (set! mem (assoc mem (to-str a) (bit/and v 255))))
+    (defn ww (a v) (wb a (bit/shr v 8)) (wb (+ a 1) v))
+    (defn wbs (a bs) (let ((i 0)) (while (< i (len bs)) (wb (+ a i) (nth bs i)) (set! i (+ i 1))) (+ a (len bs))))
+
+    ; Header
+    (wb 0 3)       ; Version 3
+    (ww 4 1536)    ; High memory base = 0x0600
+    (ww 6 1536)    ; Initial PC       = 0x0600
+    (ww 8 1280)    ; Dictionary       = 0x0500
+    (ww 10 128)    ; Object table     = 0x0080
+    (ww 12 512)    ; Globals          = 0x0200
+    (ww 14 1280)   ; Static memory    = 0x0500
+    (ww 24 64)     ; Abbreviations    = 0x0040
+
+    ; Object Table at 0x0080 (62B defaults -> entries at 0x00BE = 190)
+    ; Obj 1: "The Floppy Vault" (parent=0, sibling=0, child=2 -> contains Obj 2!)
+    ; Obj 2: "3.5-inch floppy disk" (parent=1, sibling=0, child=0)
+    ; Obj 3: "Player" (parent=0, sibling=0, child=0)
+    (let ((p1 384) (n1 (zf-encode-zstr "The Floppy Vault")))
+      (wb p1 (/ (len n1) 2)) (let ((e (wbs (+ p1 1) n1))) (wb e 0))
+      (wb (+ 190 6) 2) (ww (+ 190 7) p1)) ; Obj 1 child=2
+    (let ((p2 416) (n2 (zf-encode-zstr "3.5-inch floppy disk")))
+      (wb p2 (/ (len n2) 2)) (let ((e (wbs (+ p2 1) n2))) (wb e 0))
+      (wb (+ 199 4) 1) (ww (+ 199 7) p2)) ; Obj 2 parent=1
+    (let ((p3 448) (n3 (zf-encode-zstr "Adventurer")))
+      (wb p3 (/ (len n3) 2)) (let ((e (wbs (+ p3 1) n3))) (wb e 0))
+      (ww (+ 208 7) p3))
+
+    ; Dictionary at 0x0500 (1280): 0 separators, entry_len=4, 4 entries: inv, look, quit, take
+    ; Dict addresses: inv=1284, look=1288, quit=1292, take=1296
+    (wb 1280 0) (wb 1281 4) (ww 1282 4)
+    (wbs 1284 (zf-encode-dict "inv"))
+    (wbs 1288 (zf-encode-dict "look"))
+    (wbs 1292 (zf-encode-dict "quit"))
+    (wbs 1296 (zf-encode-dict "take"))
+
+    ; Buffers: text_buf=0x0400 (max 60), parse_buf=0x0480 (max 8)
+    (wb 1024 60) (wb 1152 8)
+
+    ; Bytecode at 0x0600 (1536)
+    (let ((pc 1536))
+      (defn emit (b) (wb pc b) (set! pc (+ pc 1)))
+      (defn emitw (w) (ww pc w) (set! pc (+ pc 2)))
+      (defn emit-print (txt) (emit 178) (set! pc (wbs pc (zf-encode-zstr txt))))
+      (defn emit-jump (target) (emit 140) (emitw (bit/and (- (+ target 2) (+ pc 2)) 65535)))
+
+      ; Intro banner
+      (emit-print "THE FLOPPY DISK VAULT (Infocom Z-Machine v3 via shimu)\n")
+      (emit-print "Commands: look, take, inv, quit.\n\n")
+
+      ; Main loop label!
+      (let ((loop-pc pc))
+        ; Clear parse_buf+2 (first word dict addr) before sread so blank input never replays prior verb
+        ; VAR 225 = storew, types 00 01 01 11 = 0x17 = 23: storew 0x0480 1 0
+        (emit 225) (emit 23) (emitw 1152) (emit 1) (emit 0)
+        ; sread 0x0400 0x0480 (VAR op 4 = 228, types 00 00 11 11 = 0x0F = 15)
+        (emit 228) (emit 15) (emitw 1024) (emitw 1152)
+        ; loadw 0x0480 1 -> G00 (var 16) : first word dict addr at parse_buf+2!
+        ; VAR 2OP loadw = 192+15 = 207, types 00 01 11 11 = 0x1F = 31
+        (emit 207) (emit 31) (emitw 1152) (emit 1) (emit 16)
+
+        ; Compare G00 == 1288 ("look"): VAR je = 193, types 10 00 11 11 = 0x8F = 143
+        (emit 193) (emit 143) (emit 16) (emitw 1288)
+        (let ((b-look pc)) (emit 0) (emit 0) ; branch-if-FALSE (sense=0) placeholder
+          ; Print room name (print_obj 1 = short 1OP 10, small const = 128+16+10 = 154)
+          (emit 154) (emit 1) (emit 187) ; new_line
+          (emit-print "You stand in a quiet vault lit by CRT glow.\n")
+          ; Check if Obj 2 is in Obj 1 (jin 2 1 = long 2OP 6, small/small = 6)
+          (emit 6) (emit 2) (emit 1)
+          (let ((b-inroom pc)) (emit 0) (emit 0)
+            (emit-print "On the desk lies a ") (emit 154) (emit 2) (emit-print ".\n")
+            (let ((off (- (+ pc 2) (+ b-inroom 2))))
+              (wb b-inroom (bit/and (bit/shr off 8) 63)) (wb (+ b-inroom 1) (bit/and off 255))))
+          (emit-jump loop-pc)
+          (let ((off (- (+ pc 2) (+ b-look 2))))
+            (wb b-look (bit/and (bit/shr off 8) 63)) (wb (+ b-look 1) (bit/and off 255))))
+
+        ; Compare G00 == 1296 ("take")
+        (emit 193) (emit 143) (emit 16) (emitw 1296)
+        (let ((b-take pc)) (emit 0) (emit 0)
+          ; insert_obj 2 3 (move floppy into player! long 2OP 14 = 14)
+          (emit 14) (emit 2) (emit 3)
+          (emit-print "Taken: ") (emit 154) (emit 2) (emit-print ".\n")
+          (emit-jump loop-pc)
+          (let ((off (- (+ pc 2) (+ b-take 2))))
+            (wb b-take (bit/and (bit/shr off 8) 63)) (wb (+ b-take 1) (bit/and off 255))))
+
+        ; Compare G00 == 1284 ("inv")
+        (emit 193) (emit 143) (emit 16) (emitw 1284)
+        (let ((b-inv pc)) (emit 0) (emit 0)
+          (emit-print "Inventory: ")
+          ; get_child 3 -> G01 (var 17), branch if non-zero! (1OP 2 small = 146)
+          (emit 146) (emit 3) (emit 17)
+          (let ((b-has pc)) (emit 0) (emit 0)
+            ; print_obj G01 (1OP 10 var = 128+32+10 = 170)
+            (emit 170) (emit 17) (emit 187)
+            (emit-jump loop-pc)
+            (let ((off (- (+ pc 2) (+ b-has 2))))
+              (wb b-has (bit/and (bit/shr off 8) 63)) (wb (+ b-has 1) (bit/and off 255))))
+          (emit-print "(empty)\n")
+          (emit-jump loop-pc)
+          (let ((off (- (+ pc 2) (+ b-inv 2))))
+            (wb b-inv (bit/and (bit/shr off 8) 63)) (wb (+ b-inv 1) (bit/and off 255))))
+
+        ; Compare G00 == 1292 ("quit")
+        (emit 193) (emit 143) (emit 16) (emitw 1292)
+        (let ((b-quit pc)) (emit 0) (emit 0)
+          (emit-print "Farewell, adventurer!\n")
+          (emit 186) ; quit!
+          (let ((off (- (+ pc 2) (+ b-quit 2))))
+            (wb b-quit (bit/and (bit/shr off 8) 63)) (wb (+ b-quit 1) (bit/and off 255))))
+
+        (emit-print "I do not understand that verb.\n")
+        (emit-jump loop-pc))
+
+      ; Finalize byte list (pad to even length)
+      (let ((tot (if (= (% pc 2) 1) (+ pc 1) pc)) (out (list)) (i 0))
+        (while (< i tot) (set! out (push out (get mem (to-str i) 0))) (set! i (+ i 1)))
+        out))))
+
+(if (not (try ZF_LIB_ONLY (catch _ false)))
+  (let ((out-path (if (> (len (sys/args)) 0) (nth (sys/args) 0) "floppy_vault.z3"))
+        (bs (build-floppy-vault-z3)))
+    (fs/write-bytes out-path bs)
+    (println (str "Built spec-compliant Z-Machine v3 story: " out-path " (" (len bs) " bytes)")))
+  true)

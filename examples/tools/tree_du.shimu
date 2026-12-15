@@ -1,0 +1,403 @@
+#!/usr/bin/env shimu
+; examples/tools/tree_du.shimu - Directory tree and disk usage analyzer
+;
+; Shows a directory as a tree with the size of each entry, the largest entry first.
+; Draws a bar chart of the largest files. Can write all the data as JSON.
+;
+; Usage:  shimu examples/tools/tree_du.shimu [options] [PATH]
+; Exit:   0 = success, 1 = a path could not be read, 2 = usage error
+
+(def TOOL "tree_du")
+
+(def HELP "tree_du - Directory tree and disk usage analyzer
+
+Usage: tree_du.shimu [options] [PATH]
+
+  PATH              Directory or file. Default: the current directory.
+
+Options:
+  --max-depth N     Show N levels or fewer. The sizes include all levels.
+  --ignore GLOB     Do not count the entries that match. Repeat it for more globs.
+                    GLOB is compared with the name and with the path below PATH.
+  --only GLOB       Count only the files that match GLOB, such as '*.log'.
+                    GLOB is compared with the path below PATH. '*' also matches '/'.
+  --top N           Show a chart of the N largest files. Default: 5. Use 0 for no chart.
+  --json            Write the tree as JSON.
+  --no-color        Do not use colors. The NO_COLOR variable has the same effect.
+  -h, --help        Show this help.
+  --self-test       Run the built-in tests.
+
+A size is the number of bytes in a file, not the number of disk blocks.
+Symbolic links are not followed. A file with two hard links is counted two times.
+
+Exit codes: 0 = success, 1 = a path could not be read, 2 = usage error.
+
+Examples:
+  tree_du.shimu --max-depth 2 --ignore .git --ignore node_modules .
+  tree_du.shimu --top 20 /var/log")
+
+; ---- Errors and command line -----------------------------------------------
+(defn usage-error (msg) (error (str msg "\nTry '" TOOL ".shimu --help'.")))
+
+; Split argv into {opts, pos}. spec is a map of "--name" to "flag", "value", or "list".
+(defn parse-args (argv spec)
+  (let ((opts (map)) (pos (list)) (todo argv))
+    (while (> (len todo) 0)
+      (let ((a (first todo)) (kind (get spec a)))
+        (cond
+          ((not (str/starts-with? a "-")) (set! pos (push pos a)))
+          ((nil? kind) (usage-error (str "unknown option '" a "'")))
+          ((= kind "flag") (set! opts (assoc opts a true)))
+          ((< (len todo) 2) (usage-error (str "option '" a "' needs a value")))
+          (else
+            (let ((v (nth todo 1)))
+              (set! opts (assoc opts a (if (= kind "list") (push (get opts a (list)) v) v)))
+              (set! todo (rest todo)))))
+        (set! todo (rest todo))))
+    (map "opts" opts "pos" pos)))
+
+(defn parse-count (opts name default)
+  (let ((text (get opts name default)))
+    (if (and (!= text "") (= (str/trim text "0123456789") "") (< (str/len text) 10))
+      (to-int text)
+      (usage-error (str name " must be a number, not '" text "'")))))
+
+; ---- Scan ------------------------------------------------------------------
+; An entry is {path name parent depth type size}. A link has a target also.
+; parent is the path of the directory that contains the entry.
+(defn scan-entry (path prefix)
+  (let ((rel (str/strip-prefix path prefix))
+        (halves (or (str/rsplit-once rel "/") (list "" rel)))
+        (link (fs/symlink? path))
+        (target (if link (fs/readlink path) nil))
+        (st (if link nil (fs/stat path))))
+    (map "path" rel "name" (nth halves 1) "parent" (first halves) "depth" (str/count rel "/")
+         "type" (if link "link" (or (get st "type") "other"))
+         ; The size of a link is the length of its target. fs/stat reads the target file.
+         "size" (if link (str/len target) (get st "size"))
+         "target" target)))
+
+(defn matches-glob? (globs name rel)
+  (list/any? (fn (g) (or (glob/match? g name) (glob/match? g rel))) globs))
+
+; Remove the entries that match a glob, and all that is below them.
+; fs/walk gives the content of a directory directly after the directory.
+(defn remove-ignored (paths prefix globs)
+  (let ((skip nil))
+    (list/filter
+      (fn (path)
+        (cond
+          ((and skip (str/starts-with? path skip)) false)
+          ((matches-glob? globs (path/basename path) (str/strip-prefix path prefix))
+            (set! skip (str path "/"))
+            false)
+          (else true)))
+      paths)))
+
+; WORKAROUND: fs/walk gives no sign when it cannot read a subdirectory.
+; fs/list gives an error for such a directory, so test each directory that has no entries.
+(defn unreadable-dirs (entries prefix)
+  (let ((parents (list/index-by (fn (e) (get e "parent")) entries)))
+    (list/filter
+      (fn (path) (try (do (fs/list path) false) (catch e true)))
+      (list/map (fn (e) (str prefix (get e "path")))
+        (list/filter (fn (e) (and (= (get e "type") "dir") (not (has? parents (get e "path"))))) entries)))))
+
+; Keep the directories, and the files that fs/glob finds for the pattern.
+(defn only-matches (entries pattern path prefix)
+  (let ((found (list/index-by (fn (p) (str/strip-prefix p prefix)) (fs/glob pattern path))))
+    (list/filter (fn (e) (or (= (get e "type") "dir") (has? found (get e "path")))) entries)))
+
+; ---- Tree ------------------------------------------------------------------
+; A node is {name type size files dirs children}. The size of a directory is the sum of its children.
+(defn sum-of (nodes key) (list/sum (list/map (fn (n) (get n key)) nodes)))
+
+; With --only, a directory that has no file that matches is not shown.
+(defn make-node (entry all-kids only)
+  (let ((kids (if only (list/reject (fn (k) (and (= (get k "type") "dir") (= (get k "files") 0))) all-kids) all-kids)))
+    (make-node-of entry kids)))
+
+(defn make-node-of (entry kids)
+  (if (= (get entry "type") "dir")
+    (map "name" (get entry "name") "type" "dir"
+         "size" (sum-of kids "size")
+         "files" (sum-of kids "files")
+         "dirs" (+ (sum-of kids "dirs") (list/count (fn (k) (= (get k "type") "dir")) kids))
+         ; The sort is stable, so entries with the same size stay in name order.
+         "children" (list/sort-by (fn (k) (- 0 (get k "size"))) kids))
+    (map "name" (get entry "name") "type" (get entry "type") "size" (get entry "size")
+         "files" 1 "dirs" 0 "target" (get entry "target"))))
+
+; Build the nodes from the lowest level to the top. A recursive function stops with an error in a
+; deep tree, because shimu stops at 150 nested calls.
+(defn build-tree (root entries only)
+  (let ((levels (list/group-by (fn (e) (get e "depth")) entries))
+        (kids (map))
+        (depth (- (len levels) 1)))
+    (while (>= depth 0)
+      ; kids has the nodes of one level, with the path of the parent as the key.
+      (set! kids
+        (map/map-vals (fn (pairs) (list/map (fn (p) (nth p 1)) pairs))
+          (list/group-by first
+            (list/map (fn (e) (list (get e "parent") (make-node e (get kids (get e "path") (list)) only)))
+                      (get levels depth)))))
+      (set! depth (- depth 1)))
+    (make-node root (get kids "" (list)) only)))
+
+; The entry point gives exit code 1 to an error with this prefix, and 2 to all others.
+(def READ-ERROR "cannot read ")
+
+; Read a path into {tree files problems}. only is a glob or nil.
+(defn analyze (path globs only)
+  (let ((prefix (if (= path ".") "" (str/ensure-suffix path "/")))
+        (type (if (fs/symlink? path) "link" (get (fs/stat path) "type"))))
+    (cond
+      ((nil? type) (error (str READ-ERROR "'" path "'")))
+      ((!= type "dir")
+        (let ((entry (assoc (scan-entry path "") "name" path)))
+          (map "tree" (make-node entry (list) nil) "files" (list entry) "problems" (list))))
+      (else
+        (let ((all (try (fs/walk path) (catch e (error (str READ-ERROR "directory '" path "'")))))
+              (paths (if (= globs (list)) all (remove-ignored all prefix globs)))
+              (scanned (list/map (fn (p) (scan-entry p prefix)) paths))
+              (entries (if only (only-matches scanned only path prefix) scanned)))
+          (map "tree" (build-tree (map "name" path "type" "dir") entries only)
+               "files" (list/filter (fn (e) (= (get e "type") "file")) entries)
+               "problems" (unreadable-dirs scanned prefix)))))))
+
+; ---- Text output -----------------------------------------------------------
+(def UNITS (list "B" "KiB" "MiB" "GiB" "TiB" "PiB" "EiB"))
+
+; 1536 becomes "1.5 KiB". The extra digits are cut, not rounded.
+(defn human (n)
+  (if (< n 1024)
+    (str n " B")
+    (let ((i (/ (math/log2 n) 10)) (s (* i 10))
+          (whole (bit/shr n s))
+          (rem (bit/and n (- (bit/shl 1 s) 1))))
+      (str whole "." (bit/shr (* rem 5) (- s 1)) " " (nth UNITS i)))))
+
+(defn percent (part total)
+  (let ((n (cond ((= total 0) 0)
+                 ((> part 9223372036854775) (/ part (max 1 (/ total 1000))))
+                 (else (/ (* part 1000) total)))))
+    (str (/ n 10) "." (% n 10) "%")))
+
+; A file name can have control characters. They must not reach the terminal.
+(defn safe-name (name)
+  (list/reduce (fn (s c) (if (str/contains? s c) (str/replace s c "?") s))
+               (ansi/strip name) (list "\n" "\r" "\t")))
+
+(defn paint (color text styles) (if color (ansi/style text styles) text))
+
+(defn label (node color)
+  (let ((name (safe-name (get node "name"))))
+    (case (get node "type")
+      ("dir" (paint color (str/ensure-suffix name "/") (list "bold" "blue")))
+      ("link" (str (paint color name "cyan") " -> " (safe-name (get node "target"))))
+      (else name))))
+
+(defn size-cell (node total)
+  (str (str/pad-left (human (get node "size")) 10) (str/pad-left (percent (get node "size") total) 8) "  "))
+
+; Give the lines below a node. A tree with more than 60 levels is cut,
+; because shimu stops at 150 nested calls.
+(defn tree-lines (node indent depth total color)
+  (let ((kids (if (> depth 0) (get node "children" (list)) (list))) (last (- (len kids) 1)))
+    (list/flat-map
+      (fn (p)
+        (let ((kid (nth p 1)) (end (= (first p) last)))
+          (concat
+            (list (str (paint color (size-cell kid total) "dim") indent (if end "└── " "├── ") (label kid color)))
+            (tree-lines kid (str indent (if end "    " "│   ")) (- depth 1) total color))))
+      (list/enumerate kids))))
+
+(defn plural (n word) (str n " " word (if (= n 1) "" "s")))
+
+; WORKAROUND: chart/bar writes each value as an integer. Replace it with a size that is easy to read.
+(defn chart-lines (files top)
+  (let ((largest (list/take (list/sort-by (fn (f) (- 0 (get f "size"))) files) top)))
+    (list/zip-with
+      (fn (line f) (str (first (str/rsplit-once line " ")) " " (human (get f "size"))))
+      (str/lines (chart/bar (list/map (fn (f) (list (safe-name (get f "path")) (get f "size"))) largest) 30))
+      largest)))
+
+(defn render-text (result depth top color)
+  (let ((tree (get result "tree")) (size (get tree "size"))
+        (chart (if (= top 0) (list) (chart-lines (get result "files") top))))
+    (str/join
+      (concat
+        (list (str (size-cell tree size) (label tree color)
+                   (if (= (get tree "type") "dir")
+                     (str "  (" (plural (get tree "files") "file") ", " (get tree "dirs")
+                          (if (= (get tree "dirs") 1) " directory)" " directories)"))
+                     "")))
+        (tree-lines tree "" depth size color)
+        (if (= chart (list)) (list) (concat (list "" "Largest files:") chart))
+        (list ""))
+      "\n")))
+
+; ---- JSON output -----------------------------------------------------------
+; Remove the children below a depth. A link keeps its target.
+(defn cut-tree (node depth)
+  (cond
+    ((not (has? node "children")) (map/compact node))
+    ((= depth 0) (dissoc node "children"))
+    (else (assoc node "children" (list/map (fn (k) (cut-tree k (- depth 1))) (get node "children"))))))
+
+(defn render-json (result depth top)
+  (let ((largest (list/take (list/sort-by (fn (f) (- 0 (get f "size"))) (get result "files")) top)))
+    (str (json/encode
+           (map "tree" (cut-tree (get result "tree") depth)
+                "largest" (list/map (fn (f) (select-keys f (list "path" "size"))) largest)
+                "unreadable" (get result "problems"))
+           true)
+         "\n")))
+
+; ---- Command, argv -> (code out err) ---------------------------------------
+(def OPTION-SPEC
+  (map "--max-depth" "value" "--ignore" "list" "--only" "value" "--top" "value" "--json" "flag" "--no-color" "flag"))
+
+(defn run-command (argv color)
+  (try
+    (let ((args (parse-args argv OPTION-SPEC))
+          (opts (get args "opts"))
+          (depth (min 60 (parse-count opts "--max-depth" "60")))
+          (top (parse-count opts "--top" "5")))
+      (when (> (len (get args "pos")) 1) (usage-error "use only one path"))
+      (when (= (get args "pos") (list "")) (usage-error "the path is empty"))
+      (let ((result (analyze (path/norm (or (first (get args "pos")) ".")) (get opts "--ignore" (list)) (get opts "--only")))
+            (problems (get result "problems")))
+        (list (if (= problems (list)) 0 1)
+              (if (has? opts "--json")
+                (render-json result depth top)
+                (render-text result depth top (and color (not (has? opts "--no-color")))))
+              (str/join (list/map (fn (p) (str TOOL ": cannot read directory '" (safe-name p) "'")) problems) "\n"))))
+    (catch e (list (if (str/starts-with? e READ-ERROR) 1 2) "" (str TOOL ": " e)))))
+
+; ---- Self-test -------------------------------------------------------------
+(def CHECKS 0)
+(def FAILURES (list))
+
+(defn check (name got want)
+  (set! CHECKS (+ CHECKS 1))
+  (unless (= got want)
+    (set! FAILURES (push FAILURES (str name "\n    got:  " (repr got) "\n    want: " (repr want))))))
+
+; Call f with a new temporary directory. Remove the directory after success, error, or a signal.
+; The traps come before the directory, so a signal cannot come between the two steps.
+(defn with-temp-dir (f)
+  (let ((dir nil)
+        (trap-all (fn (handler) (list/map (fn (s) (sys/trap s handler)) (list "INT" "TERM" "HUP")))))
+    (trap-all (fn (sig) (when dir (fs/rm dir)) (sys/exit (case sig ("INT" 130) ("TERM" 143) (else 129)))))
+    (set! dir (fs/mktemp (str TOOL "-") true))
+    (let ((failure (try (do (f dir) nil) (catch e (str "stopped: " e)))))
+      (fs/rm dir)
+      (trap-all "default")
+      (when failure (error failure))
+      (not (fs/exists? dir)))))
+
+(defn test-text ()
+  (check "human sizes" (list/map human (list 0 1023 1024 1536 1048575 1048576 5368709120))
+    (list "0 B" "1023 B" "1.0 KiB" "1.5 KiB" "1023.9 KiB" "1.0 MiB" "5.0 GiB"))
+  (check "percent" (list/map (fn (n) (percent n 3)) (list 0 1 3)) (list "0.0%" "33.3%" "100.0%"))
+  (check "percent of nothing" (percent 0 0) "0.0%")
+  (check "safe name" (safe-name (str "a\nb" (str/from-bytes (list 27)) "[31mc")) "a?bc"))
+
+; Make this tree with a/one.txt (1536), a/deep/two.log (400), a/link, b/x.o (90), empty/, and top.md (10).
+(defn make-files (dir)
+  (fs/mkdir (path/join dir "a/deep"))
+  (fs/mkdir (path/join dir "b"))
+  (fs/mkdir (path/join dir "empty"))
+  (fs/write (path/join dir "a/one.txt") (str/repeat "x" 1536))
+  (fs/write (path/join dir "a/deep/two.log") (str/repeat "y" 400))
+  (fs/write (path/join dir "b/x.o") (str/repeat "z" 90))
+  (fs/write (path/join dir "top.md") (str/repeat "t" 10))
+  (fs/symlink "one.txt" (path/join dir "a/link")))
+
+(defn test-files (dir)
+  (let ((run (fn (line) (let ((r (run-command (push (str/split-ws line) dir) false)))
+                          (str (first r) "\n" (str/replace (str (nth r 1) (nth r 2)) dir "T"))))))
+    (make-files dir)
+    (check "tree and chart" (run "--top 2") "0
+   1.9 KiB  100.0%  T/  (5 files, 4 directories)
+   1.8 KiB   95.1%  ├── a/
+   1.5 KiB   75.1%  │   ├── one.txt
+     400 B   19.5%  │   ├── deep/
+     400 B   19.5%  │   │   └── two.log
+       7 B    0.3%  │   └── link -> one.txt
+      90 B    4.4%  ├── b/
+      90 B    4.4%  │   └── x.o
+      10 B    0.4%  ├── top.md
+       0 B    0.0%  └── empty/
+
+Largest files:
+a/one.txt      | ██████████████████████████████ 1.5 KiB
+a/deep/two.log | ███████ 400 B
+")
+    (check "depth and globs" (run "--max-depth 1 --top 0 --ignore *.o --ignore a/deep --ignore empty") "0
+   1.5 KiB  100.0%  T/  (3 files, 2 directories)
+   1.5 KiB   99.3%  ├── a/
+      10 B    0.6%  ├── top.md
+       0 B    0.0%  └── b/
+")
+    (check "only some files" (run "--only *.log --top 0") "0
+     400 B  100.0%  T/  (1 file, 2 directories)
+     400 B  100.0%  └── a/
+     400 B  100.0%      └── deep/
+     400 B  100.0%          └── two.log
+")
+    (check "fs/glob agrees with glob/match?"
+      (list/map (fn (p) (str/strip-prefix p (str dir "/"))) (fs/glob "*/*.*" dir))
+      (list/filter (fn (r) (glob/match? "*/*.*" r)) (list "a/deep/two.log" "a/one.txt" "b/x.o" "top.md")))
+    (check "json" (json/parse (str/slice (run "--json --max-depth 1 --top 1 --ignore a") 2))
+      (map "tree" (map "name" "T" "type" "dir" "size" 100 "files" 2 "dirs" 2
+                       "children" (list (map "name" "b" "type" "dir" "size" 90 "files" 1 "dirs" 0)
+                                        (map "name" "top.md" "type" "file" "size" 10 "files" 1 "dirs" 0)
+                                        (map "name" "empty" "type" "dir" "size" 0 "files" 0 "dirs" 0)))
+           "largest" (list (map "path" "b/x.o" "size" 90))
+           "unreadable" (list)))
+    (let ((argv (list "--top" "0" (path/join dir "a"))) (colored (nth (run-command argv true) 1)))
+      (check "colors" (str/contains? colored (ansi/style "deep/" (list "bold" "blue"))) true)
+      (check "colors change only the style" (= (ansi/strip colored) (nth (run-command argv false) 1)) true))
+    (check "one file" (nth (run-command (list "--top" "0" (path/join dir "top.md")) false) 1)
+      (str "      10 B  100.0%  " dir "/top.md\n"))
+    (fs/symlink "none" (path/join dir "broken"))
+    (check "broken link" (nth (run-command (list "--top" "0" (path/join dir "broken")) false) 1)
+      (str "       4 B  100.0%  " dir "/broken -> none\n"))
+    (check "missing path" (run-command (list (path/join dir "none")) false)
+      (list 1 "" (str "tree_du: cannot read '" dir "/none'")))))
+
+(defn test-usage ()
+  (check "usage errors"
+    (list/map (fn (line) (first (run-command (str/split-ws line) false)))
+      (list "--nope" "--max-depth" "--max-depth x" "--top -1" "a b"))
+    (list 2 2 2 2 2))
+  (check "empty path" (run-command (list "") false) (list 2 "" "tree_du: the path is empty\nTry 'tree_du.shimu --help'.")))
+
+(defn self-test ()
+  (let ((crash (try
+                 (do (test-text) (test-usage)
+                     (check "temporary directory is deleted" (with-temp-dir test-files) true)
+                     nil)
+                 (catch e e))))
+    (when crash (set! FAILURES (push FAILURES crash)))
+    (if (= FAILURES (list))
+      (do (println (str "PASS: " TOOL " (" CHECKS " checks)")) 0)
+      (do (list/map (fn (f) (eprintln (str "FAIL: " f))) FAILURES)
+          (eprintln (str "FAIL: " TOOL " (" (len FAILURES) " of " CHECKS " checks)"))
+          1))))
+
+; ---- Entry point -----------------------------------------------------------
+(defn main (argv)
+  (cond
+    ((or (list/contains? argv "--help") (list/contains? argv "-h")) (println HELP) 0)
+    ((= argv (list "--self-test")) (self-test))
+    (else
+      (let ((color (and (tty/isatty? "stdout") (= (env/get "NO_COLOR" "") "")))
+            (r (run-command argv color)))
+        (print (nth r 1))
+        (unless (= (nth r 2) "") (eprintln (nth r 2)))
+        (first r)))))
+
+(sys/exit (main (sys/args)))

@@ -1,0 +1,1248 @@
+#!/usr/bin/env shimu
+; examples/apps/lisp_in_shimu.shimu - a metacircular Scheme interpreter and macro expander in shimu.
+;
+; The interpreter has four stages.
+;   1. The reader uses the shimu `parse` builtin, because shimu syntax is a Scheme syntax.
+;      `read-datum` then changes #t, #f and dotted lists (a b . c) into Lisp values.
+;   2. The expander changes each derived form (let*, letrec, cond, case, and, or, when,
+;      unless, do, named let, quasiquote) and each user macro into core forms.
+;   3. The analyzer compiles each core form one time into a shimu closure (a "node").
+;      A node takes an environment and returns a value.
+;   4. The trampoline `call-proc` runs procedures. A call in tail position does not call.
+;      It returns a bounce record (BOUNCE proc args), and the nearest `call-proc` loop runs it.
+;      Thus a tail loop uses a fixed number of shimu frames. shimu has a limit of 150 frames.
+;
+; The program uses shimu `defmacro` and `gensym` for its own tables (`defentry`, `defprim`),
+; for output capture (`capturing`) and for the self-test assertions (`check`).
+;
+; Lisp values in shimu
+;   number -> int, string -> str, symbol -> sym, #t and #f -> true and false,
+;   proper list -> list, improper list -> map {"lisp/t" "dotted" "items" list "tail" x},
+;   closure -> map {"lisp/t" "closure" ...}, macro transformer -> closure,
+;   primitive -> shimu fn, unspecified value -> nil (written as #<void>).
+; Only #f and the unspecified value are false. 0, "" and () are true, as in Scheme.
+
+(def PROG "lisp_in_shimu")
+
+(def USAGE "Usage: lisp_in_shimu.shimu [--repl]
+       lisp_in_shimu.shimu -e <code>
+       lisp_in_shimu.shimu --expand <code>
+       lisp_in_shimu.shimu <file.scm | -> [args...]
+       lisp_in_shimu.shimu --self-test | --help
+
+A small Scheme, written in shimu. It has a macro expander and proper tail calls.
+
+Modes:
+  (no arguments), --repl  Read-eval-print loop. On a terminal, it reads one form at a
+                          time and asks for more lines until the parentheses balance.
+                          Commands are :help, :reset and :quit. From a pipe, it
+                          evaluates all of stdin and writes each value as \"=> value\".
+  -e <code>               Evaluate the forms and write the value of the last form.
+  --expand <code>         Write the full macro expansion of each form.
+  <file.scm>              Run a program file. \"-\" reads the program from stdin.
+                          (command-line) gives the file name and the args.
+  --self-test             Run the built-in checks.
+  -h, --help              Show this text.
+
+Language:
+  Core forms   quote lambda define set! if begin let try defmacro
+  Derived      let* letrec letrec* named-let cond (with =>) case and or when unless do
+               quasiquote (with unquote, unquote-splicing and nested levels)
+  Lambda       (lambda (a b) ...)  (lambda (a . rest) ...)  (lambda args ...)
+               (define (f a . rest) ...)
+  Macros       (defmacro name (params...) body...) or (defmacro (name . params) body...)
+               (gensym [prefix]) makes a fresh symbol. (macroexpand form) expands a form.
+  Errors       (error msg irritant...) raises an error.
+               (try expr (catch e handler...)) binds the message string to e.
+  Primitives   + - * / quotient remainder modulo abs min max expt = < > <= >=
+               zero? positive? negative? even? odd? number? integer?
+               cons car cdr caar cadr cdar cddr caddr list length append reverse
+               list-ref list-tail null? pair? list? memq memv member assq assv assoc
+               iota apply map for-each filter fold fold-left fold-right reduce
+               eq? eqv? equal? not boolean? symbol? string? procedure?
+               string-append string-length substring string=? string<?
+               string->symbol symbol->string number->string string->number
+               display write newline error gensym eval macroexpand command-line
+  Values       Integers are exact 64-bit. Lists are immutable, so there is no set-car!.
+               Only #f (and the unspecified value) is false.
+
+Tail calls in tail position use a trampoline. A loop of any length runs in a fixed
+number of shimu frames. A deep non-tail recursion stops at the shimu limit of 150
+frames with the error \"recursion depth exceeded\".
+
+Exit: 0 = success, 1 = error, 2 = incorrect command line")
+
+; ---- Output sinks -------------------------------------------------------------
+; OUT-BUF and ERR-BUF are nil when the output goes to the terminal. The `capturing`
+; macro sets them to lists, so that the self-test can examine the output of a command.
+
+(def OUT-BUF nil)
+(def ERR-BUF nil)
+
+(defn emit (s)
+  (if (nil? OUT-BUF) (print s) (set! OUT-BUF (push OUT-BUF s))))
+
+(defn emit-line (s) (emit (str s "\n")))
+
+(defn emit-err-line (s)
+  (if (nil? ERR-BUF) (eprintln s) (set! ERR-BUF (push ERR-BUF (str s "\n")))))
+
+; (capturing body...) runs body with captured output. It returns {"value" "out" "err"}.
+; It restores the sinks also when body raises an error.
+(defmacro capturing (& body)
+  (let ((old-out (gensym "old-out"))
+        (old-err (gensym "old-err"))
+        (res (gensym "res"))
+        (msg (gensym "msg"))
+        (cap (gensym "cap")))
+    `(let ((,old-out OUT-BUF)
+           (,old-err ERR-BUF))
+       (set! OUT-BUF (list))
+       (set! ERR-BUF (list))
+       (let ((,res (try (do ,@body)
+                     (catch ,msg
+                       (set! OUT-BUF ,old-out)
+                       (set! ERR-BUF ,old-err)
+                       (error ,msg))))
+             (,cap (map "value" ,res
+                        "out" (str/join OUT-BUF "")
+                        "err" (str/join ERR-BUF ""))))
+         (set! OUT-BUF ,old-out)
+         (set! ERR-BUF ,old-err)
+         ,cap))))
+
+; ---- Table definitions --------------------------------------------------------
+; (defentry TABLE name (params...) body...) adds a shimu fn to the map TABLE under the
+; string key "name". The expander, the analyzer and the derived forms use it.
+(defmacro defentry (table name params & body)
+  `(set! ,table (assoc ,table ,(to-str name) (fn ,params ,@body))))
+
+; ---- Values -------------------------------------------------------------------
+
+(def TAG "lisp/t")
+
+(defn tagged? (x t) (and (map? x) (= (get x TAG) t)))
+(defn rsym? (x) (tagged? x "sym"))
+(defn lsym? (x) (or (sym? x) (rsym? x)))
+(defn make-rsym (s) (map TAG "sym" "name" s))
+(defn sym-name (x) (if (rsym? x) (get x "name") (to-str x)))
+(defn closure? (x) (tagged? x "closure"))
+(defn dotted? (x) (tagged? x "dotted"))
+(defn procedure? (x) (or (fn? x) (closure? x) (tagged? x "apply")))
+
+; make-dotted gives the value of (a b ... . tail). The result is a proper list when the
+; tail is a list. The tail of a dotted value is never a list or a dotted value.
+(defn make-dotted (items tail)
+  (cond
+    ((list? tail) (concat items tail))
+    ((dotted? tail) (make-dotted (concat items (get tail "items")) (get tail "tail")))
+    ((= (len items) 0) tail)
+    (else (map TAG "dotted" "items" items "tail" tail))))
+
+; ---- Writer -------------------------------------------------------------------
+
+(def QUOTE-PREFIX (map "quote" "'" "quasiquote" "`" "unquote" "," "unquote-splicing" ",@"))
+
+(defn quote-prefix (xs)
+  (and (= (len xs) 2) (sym? (first xs)) (get QUOTE-PREFIX (to-str (first xs)))))
+
+; write-str gives the external form of x. When display? is true, strings have no quotes.
+(defn write-str (x display?)
+  (cond
+    ((nil? x) "#<void>")
+    ((bool? x) (if x "#t" "#f"))
+    ((str? x) (if display? x (repr x)))
+    ((list? x)
+      (let ((pfx (quote-prefix x)))
+        (if pfx
+          (str pfx (write-str (nth x 1) display?))
+          (str "(" (str/join (list/map (fn (e) (write-str e display?)) x) " ") ")"))))
+    ((dotted? x)
+      (str "(" (str/join (list/map (fn (e) (write-str e display?)) (get x "items")) " ")
+           " . " (write-str (get x "tail") display?) ")"))
+    ((closure? x) (str "#<procedure " (get x "name") ">"))
+    ((tagged? x "apply") "#<primitive apply>")
+    ((tagged? x "qq-prim") (get x "name"))
+    ((rsym? x) (get x "name"))
+    ((fn? x) "#<primitive>")
+    (else (to-str x))))
+
+(defn lisp-error (msg & irritants)
+  (error (str/join (concat (list msg) (list/map (fn (x) (write-str x false)) irritants)) " ")))
+
+; ---- Reader -------------------------------------------------------------------
+
+(def DOT '.)
+
+(defn read-datum (x)
+  (cond
+    ((nil? x) (make-rsym "nil"))
+    ((bool? x) (make-rsym (if x "true" "false")))
+    ((sym? x)
+      (let ((s (to-str x)))
+        (cond
+          ((or (= s "#t") (= s "#true")) true)
+          ((or (= s "#f") (= s "#false")) false)
+          (else x))))
+    ((list? x) (read-list x))
+    (else x)))
+
+(defn read-list (xs)
+  (let ((items (list/map read-datum xs))
+        (n (len xs))
+        (i (list/index-of xs DOT)))
+    (cond
+      ((= i -1) items)
+      ((and (>= i 1) (= i (- n 2))) (make-dotted (list/take items i) (nth items -1)))
+      (else (lisp-error "read: bad dotted list" items)))))
+
+(defn read-all (src) (list/map read-datum (parse src)))
+
+; string->symbol has no shimu builtin, so it reads the name with `parse`.
+(defn string->symbol (s)
+  (cond
+    ((or (= s "nil") (= s "true") (= s "false")) (make-rsym s))
+    (else
+      (let ((forms (try (parse s) (catch e nil))))
+        (if (and forms (= (len forms) 1) (sym? (first forms)) (= (to-str (first forms)) s))
+          (first forms)
+          (lisp-error "string->symbol: not a valid symbol name:" s))))))
+
+; ---- Environments -------------------------------------------------------------
+; An environment is a shimu closure over a mutable map `vars` and a parent environment.
+; (env 0 k nil) looks up the string k. (env 1 k v) defines k in this frame.
+; (env 2 k v) assigns k in the nearest frame that has it. The hot paths use the
+; literal op codes, because each shimu global lookup is slow in the sh runtime.
+
+(defn make-env (parent vars)
+  (fn (op k v)
+    (cond
+      ((= op 0)
+        (if (has? vars k)
+          (get vars k)
+          (if parent (parent 0 k nil) (error (str "unbound variable: " k)))))
+      ((= op 1) (set! vars (assoc vars k v)) v)
+      ((has? vars k) (set! vars (assoc vars k v)) v)
+      (parent (parent 2 k v))
+      (else (error (str "set!: unbound variable: " k))))))
+
+; ---- Session state ------------------------------------------------------------
+; PRIMS holds the primitives. Each session copies PRIMS into a new global frame.
+
+(def PRIMS (map))
+(def MACROS (map))
+(def GLOBAL-ENV nil)
+(def SCRIPT-ARGS (list))
+
+(defn reset-session! ()
+  (set! MACROS (map))
+  (set! GLOBAL-ENV (make-env nil PRIMS))
+  true)
+
+; ---- Trampoline ---------------------------------------------------------------
+; A procedure is a primitive (a shimu fn), a closure, or APPLY-PROC.
+; A call in tail position to a closure or to APPLY-PROC returns (BOUNCE proc args).
+; Only `call-proc` runs closure bodies, and its loop runs each bounce. A primitive never
+; returns a bounce, so a call node can call a primitive directly. Lisp code cannot get
+; the BOUNCE symbol, so no Lisp value is a bounce.
+
+(def BOUNCE (gensym "bounce"))
+
+; APPLY-PROC is the value of the Lisp name `apply`. call-proc spreads its arguments and
+; continues in the same loop, so (apply f args) in tail position is a tail call.
+(def APPLY-PROC (map TAG "apply"))
+
+(defn arity-error (name n variadic? args)
+  (error (str name ": expects " (if variadic? "at least " "") n
+              (if (= n 1) " argument" " arguments") ", got " (len args))))
+
+; bind-args makes the call frame of closure f for the argument list args.
+(defn bind-args (f args)
+  (let ((params (get f "params"))
+        (rest-name (get f "rest"))
+        (np (len params))
+        (na (len args)))
+    (when (if rest-name (< na np) (!= na np))
+      (arity-error (get f "name") np rest-name args))
+    (make-env (get f "env")
+      (if rest-name
+        (assoc (zip-map params args) rest-name (list/drop args np))
+        (zip-map params args)))))
+
+; spread-args gives the arguments of (apply f a ... lst) as (f (a ... elements of lst)).
+(defn spread-args (args)
+  (when (< (len args) 2) (arity-error "apply" 2 true args))
+  (let ((tail (list/last args)))
+    (unless (list? tail) (lisp-error "apply: not a proper list:" tail))
+    (list (first args) (concat (list/init (rest args)) tail))))
+
+(defn call-proc (f args)
+  (let ((r nil) (more true))
+    (while more
+      (cond
+        ((fn? f) (set! r (apply f args)) (set! more false))
+        ((closure? f)
+          (set! r ((get f "body") (bind-args f args)))
+          (if (and (list? r) (= (first r) BOUNCE))
+            (do (set! f (nth r 1)) (set! args (nth r 2)))
+            (set! more false)))
+        ((tagged? f "apply")
+          (let ((spread (spread-args args)))
+            (set! f (first spread))
+            (set! args (nth spread 1))))
+        (else (lisp-error "not a procedure:" f))))
+    r))
+
+; ---- Expander -----------------------------------------------------------------
+; expand returns a form that has only core forms and applications. User macros come
+; first, then derived forms, then the core forms with code in their parts.
+
+(def DERIVED (map))
+(def CORE-EXPANDERS (map))
+
+(defn form? (x name) (and (list? x) (> (len x) 0) (= (first x) name)))
+
+(defn expand (x)
+  (if (and (list? x) (> (len x) 0))
+    (let ((head (first x)))
+      (if (lsym? head)
+        (let ((name (sym-name head)))
+          (cond
+            ((has? MACROS name) (expand (call-proc (get MACROS name) (rest x))))
+            ((has? DERIVED name) (expand ((get DERIVED name) x)))
+            ((has? CORE-EXPANDERS name) ((get CORE-EXPANDERS name) x))
+            (else (list/map expand x))))
+        (list/map expand x)))
+    x))
+
+(defn expand-all (xs) (list/map expand xs))
+
+(defn need-args (x lo hi)
+  (let ((n (- (len x) 1)))
+    (when (or (< n lo) (and hi (> n hi)))
+      (lisp-error (str (first x) ": bad syntax in") x))))
+
+(defentry CORE-EXPANDERS quote (x) (need-args x 1 1) x)
+
+(defentry CORE-EXPANDERS quasiquote (x) (need-args x 1 1) (expand (qq (nth x 1) 1)))
+
+(defentry CORE-EXPANDERS lambda (x)
+  (need-args x 2 nil)
+  (concat (list 'lambda (nth x 1)) (expand-all (list/drop x 2))))
+
+(defentry CORE-EXPANDERS define (x)
+  (need-args x 1 nil)
+  (let ((target (nth x 1)))
+    (cond
+      ((lsym? target)
+        (need-args x 1 2)
+        (if (= (len x) 3) (list 'define target (expand (nth x 2))) (list 'define target)))
+      ((and (list? target) (> (len target) 0))
+        (list 'define (first target)
+          (expand (concat (list 'lambda (rest target)) (list/drop x 2)))))
+      ((dotted? target)
+        (let ((items (get target "items")))
+          (list 'define (first items)
+            (expand (concat (list 'lambda (make-dotted (rest items) (get target "tail")))
+                            (list/drop x 2))))))
+      (else (lisp-error "define: bad syntax in" x)))))
+
+(defentry CORE-EXPANDERS set! (x)
+  (need-args x 2 2)
+  (list 'set! (nth x 1) (expand (nth x 2))))
+
+(defentry CORE-EXPANDERS if (x) (need-args x 2 3) (list/map expand x))
+(defentry CORE-EXPANDERS begin (x) (list/map expand x))
+
+(defentry CORE-EXPANDERS let (x)
+  (need-args x 1 nil)
+  (if (lsym? (nth x 1))
+    (expand (named-let x))
+    (do
+      (unless (list? (nth x 1)) (lisp-error "let: bindings must be a list" (nth x 1)))
+      (concat
+        (list 'let
+              (list/map (fn (b)
+                          (unless (and (list? b) (= (len b) 2) (lsym? (first b)))
+                            (lisp-error "let: bad binding" b))
+                          (list (first b) (expand (nth b 1))))
+                        (nth x 1)))
+        (expand-all (list/drop x 2))))))
+
+; (let name ((v e) ...) body...) => ((letrec ((name (lambda (v ...) body...))) name) e ...)
+(defn named-let (x)
+  (need-args x 3 nil)
+  (let ((name (nth x 1)) (bindings (nth x 2)))
+    (unless (list? bindings) (lisp-error "let: bindings must be a list" bindings))
+    (list/map (fn (b)
+                (unless (and (list? b) (= (len b) 2) (lsym? (first b)))
+                  (lisp-error "let: bad binding" b)))
+              bindings)
+    (concat
+      (list (list 'letrec
+                  (list (list name (concat (list 'lambda (list/map first bindings))
+                                           (list/drop x 3))))
+                  name))
+      (list/map (fn (b) (nth b 1)) bindings))))
+
+(defentry CORE-EXPANDERS try (x)
+  (let ((handler (nth x -1)))
+    (unless (and (= (len x) 3) (form? handler 'catch) (>= (len handler) 3) (lsym? (nth handler 1)))
+      (lisp-error "try: expected (try expr (catch e handler...)) in" x))
+    (list 'try (expand (nth x 1))
+          (concat (list 'catch (nth handler 1)) (expand-all (list/drop handler 2))))))
+
+; defmacro makes the transformer at expansion time and records it in MACROS.
+; The form becomes 'name, so evaluation of the form gives the macro name.
+(defentry CORE-EXPANDERS defmacro (x)
+  (need-args x 2 nil)
+  (let ((head (nth x 1))
+        (named? (lsym? head))
+        (name (cond (named? head)
+                    ((list? head) (first head))
+                    ((dotted? head) (first (get head "items")))
+                    (else nil)))
+        (params (cond (named? (nth x 2))
+                      ((list? head) (rest head))
+                      ((dotted? head) (make-dotted (rest (get head "items")) (get head "tail")))
+                      (else nil)))
+        (body (list/drop x (if named? 3 2))))
+    (unless (lsym? name) (lisp-error "defmacro: bad syntax in" x))
+    (let ((transformer (eval-core (expand (concat (list 'lambda params) body)))))
+      (set! MACROS (assoc MACROS (sym-name name) (assoc transformer "name" (sym-name name))))
+      (list 'quote name))))
+
+; ---- Quasiquote ---------------------------------------------------------------
+; qq turns a template at nesting level depth into code with hygienic primitive refs and quote.
+(def QQ-LIST (map TAG "qq-prim" "name" "list"))
+(def QQ-APPEND (map TAG "qq-prim" "name" "append"))
+
+(defn qq (t depth)
+  (cond
+    ((form? t 'unquote)
+      (when (!= (len t) 2) (lisp-error "unquote: expects 1 argument in" t))
+      (if (= depth 1)
+        (nth t 1)
+        (list QQ-LIST (list 'quote 'unquote) (qq (nth t 1) (- depth 1)))))
+    ((form? t 'unquote-splicing)
+      (when (!= (len t) 2) (lisp-error "unquote-splicing: expects 1 argument in" t))
+      (if (= depth 1)
+        (lisp-error "unquote-splicing: not inside a list in" t)
+        (list QQ-LIST (list 'quote 'unquote-splicing) (qq (nth t 1) (- depth 1)))))
+    ((form? t 'quasiquote)
+      (when (!= (len t) 2) (lisp-error "quasiquote: expects 1 argument in" t))
+      (list QQ-LIST (list 'quote 'quasiquote) (qq (nth t 1) (+ depth 1))))
+    ; `(a . ,b) reads as (a unquote b), as in every Scheme reader. The last two items
+    ; are then the dotted tail (unquote b).
+    ((and (list? t) (>= (len t) 3) (= (nth t -2) 'unquote))
+      (qq-items (list/drop-last t 2) (list/take-last t 2) depth))
+    ((and (list? t) (> (len t) 0)) (qq-items t nil depth))
+    ((dotted? t) (qq-items (get t "items") (get t "tail") depth))
+    ((or (lsym? t) (list? t)) (list 'quote t))
+    (else t)))
+
+; qq-items gives (QQ-APPEND seg ...). Adjacent (QQ-LIST ...) segments join into one segment.
+(defn qq-items (items tail depth)
+  (let ((segs (list)))
+    (list/map
+      (fn (e)
+        (let ((seg (if (and (= depth 1) (form? e 'unquote-splicing))
+                     (if (!= (len e) 2)
+                       (lisp-error "unquote-splicing: expects 1 argument in" e)
+                       (nth e 1))
+                     (list QQ-LIST (qq e depth))))
+              (prev (list/last segs)))
+          (if (and (form? seg QQ-LIST) (form? prev QQ-LIST) (> (len segs) 0))
+            (set! segs (push (list/init segs) (concat prev (rest seg))))
+            (set! segs (push segs seg)))))
+      items)
+    (unless (nil? tail) (set! segs (push segs (qq tail depth))))
+    (if (and (= (len segs) 1) (form? (first segs) QQ-LIST))
+      (first segs)
+      (concat (list QQ-APPEND) segs))))
+
+; ---- Derived forms ------------------------------------------------------------
+
+(defentry DERIVED let* (x)
+  (need-args x 2 nil)
+  (let ((bindings (nth x 1)) (body (list/drop x 2)))
+    (unless (list? bindings) (lisp-error "let*: bindings must be a list" bindings))
+    (list/map (fn (b)
+                (unless (and (list? b) (= (len b) 2) (lsym? (first b)))
+                  (lisp-error "let*: bad binding" b)))
+              bindings)
+    (if (<= (len bindings) 1)
+      (concat (list 'let bindings) body)
+      (list 'let (list (first bindings)) (concat (list 'let* (rest bindings)) body)))))
+
+; letrec binds each name to #f, then assigns the values in order. This is letrec*.
+(defentry DERIVED letrec (x)
+  (need-args x 2 nil)
+  (let ((bindings (nth x 1)))
+    (unless (list? bindings) (lisp-error "letrec: bindings must be a list" bindings))
+    (list/map (fn (b)
+                (unless (and (list? b) (= (len b) 2) (lsym? (first b)))
+                  (lisp-error "letrec: bad binding" b)))
+              bindings)
+    (concat
+      (list 'let (list/map (fn (b) (list (first b) false)) bindings))
+      (list/map (fn (b) (list 'set! (first b) (nth b 1))) bindings)
+      (list/drop x 2))))
+
+(defentry DERIVED letrec* (x) (concat (list 'letrec) (rest x)))
+
+(defn cond-clauses (clauses)
+  (if (= (len clauses) 0)
+    (list 'begin)
+    (let ((c (first clauses)) (more (rest clauses)))
+      (unless (and (list? c) (> (len c) 0)) (lisp-error "cond: bad clause" c))
+      (cond
+        ((= (first c) 'else) (concat (list 'begin) (rest c)))
+        ((= (len c) 1) (list 'or (first c) (cond-clauses more)))
+        ((= (nth c 1) '=>)
+          (unless (= (len c) 3) (lisp-error "cond: bad clause" c))
+          (let ((g (gensym "cond")))
+            (list 'let (list (list g (first c)))
+                  (list 'if g (list (nth c 2) g) (cond-clauses more)))))
+        (else (list 'if (first c) (concat (list 'begin) (rest c)) (cond-clauses more)))))))
+
+(defentry DERIVED cond (x) (cond-clauses (rest x)))
+
+(defentry DERIVED case (x)
+  (need-args x 1 nil)
+  (let ((g (gensym "key")))
+    (list 'let (list (list g (nth x 1)))
+          (concat (list 'cond)
+                  (list/map (fn (c)
+                              (unless (and (list? c) (>= (len c) 2))
+                                (lisp-error "case: bad clause" c))
+                              (if (= (first c) 'else)
+                                c
+                                (do
+                                  (unless (list? (first c)) (lisp-error "case: bad datum list" (first c)))
+                                  (concat (list (list 'memv g (list 'quote (first c)))) (rest c)))))
+                            (list/drop x 2))))))
+
+(defentry DERIVED and (x)
+  (cond
+    ((= (len x) 1) true)
+    ((= (len x) 2) (nth x 1))
+    (else (list 'if (nth x 1) (concat (list 'and) (list/drop x 2)) false))))
+
+(defentry DERIVED or (x)
+  (cond
+    ((= (len x) 1) false)
+    ((= (len x) 2) (nth x 1))
+    (else
+      (let ((g (gensym "or")))
+        (list 'let (list (list g (nth x 1)))
+              (list 'if g g (concat (list 'or) (list/drop x 2))))))))
+
+(defentry DERIVED when (x)
+  (need-args x 1 nil)
+  (list 'if (nth x 1) (concat (list 'begin) (list/drop x 2))))
+
+(defentry DERIVED unless (x)
+  (need-args x 1 nil)
+  (list 'if (nth x 1) (list 'begin) (concat (list 'begin) (list/drop x 2))))
+
+; (do ((var init step)...) (test result...) body...) becomes a named let.
+(defentry DERIVED do (x)
+  (need-args x 2 nil)
+  (let ((loop (gensym "do"))
+        (specs (nth x 1))
+        (exit-clause (nth x 2)))
+    (unless (list? specs) (lisp-error "do: specs must be a list" specs))
+    (list/map (fn (s)
+                (unless (and (list? s) (or (= (len s) 2) (= (len s) 3)) (lsym? (first s)))
+                  (lisp-error "do: bad var spec" s)))
+              specs)
+    (unless (and (list? exit-clause) (>= (len exit-clause) 1))
+      (lisp-error "do: bad exit clause" exit-clause))
+    (list 'let loop
+          (list/map (fn (s) (list (first s) (nth s 1))) specs)
+          (list 'if (first exit-clause)
+                (concat (list 'begin) (rest exit-clause))
+                (concat (list 'begin)
+                        (list/drop x 3)
+                        (list (concat (list loop)
+                                      (list/map (fn (s) (if (= (len s) 3) (nth s 2) (first s)))
+                                                specs))))))))
+
+; ---- Analyzer -----------------------------------------------------------------
+; analyze compiles an expanded form into a node (fn (env) ...). When tail? is true, a
+; call to a closure in the form returns a bounce and does not call.
+;
+; sc is the lexical scope, the list of the local names around the form. The analyzer
+; resolves each other name to the global frame, so a global lookup does not walk the
+; frames of the calls. The local names of a body include its internal defines.
+
+(def ANALYZERS (map))
+
+(defn constant (v) (fn (env) v))
+
+(defn analyze-var (s sc)
+  (let ((k (sym-name s)))
+    (if (list/contains? sc k)
+      (fn (env) (env 0 k nil))
+      (fn (env) (GLOBAL-ENV 0 k nil)))))
+
+(defn analyze (x tail? sc)
+  (cond
+    ((lsym? x) (analyze-var x sc))
+    ((tagged? x "qq-prim") (constant (get PRIMS (get x "name"))))
+    ((and (list? x) (> (len x) 0))
+      (let ((head (first x)))
+        (if (and (lsym? head) (has? ANALYZERS (sym-name head)))
+          ((get ANALYZERS (sym-name head)) x tail? sc)
+          (analyze-call x tail? sc))))
+    ((dotted? x) (lisp-error "cannot evaluate a dotted list:" x))
+    (else (constant x))))
+
+; body-defines gives the names that the forms define in their own frame. It looks
+; into begin, if and the body of try, because these forms do not make a frame.
+(defn body-defines (forms)
+  (list/reduce (fn (acc f)
+                 (cond
+                   ((form? f 'define) (push acc (param-name (nth f 1))))
+                   ((or (form? f 'begin) (form? f 'if)) (concat acc (body-defines (rest f))))
+                   ((form? f 'try) (concat acc (body-defines (list (nth f 1)))))
+                   (else acc)))
+               (list) forms))
+
+; body-scope gives the scope of a body that binds names in a new frame.
+(defn body-scope (sc names body) (concat names (body-defines body) sc))
+
+(defn analyze-seq (forms tail? sc)
+  (let ((n (len forms)))
+    (cond
+      ((= n 0) (constant nil))
+      ((= n 1) (analyze (first forms) tail? sc))
+      ((= n 2)
+        (let ((a (analyze (first forms) false sc)) (b (analyze (nth forms 1) tail? sc)))
+          (fn (env) (a env) (b env))))
+      (else
+        (let ((init (list/map (fn (f) (analyze f false sc)) (list/init forms)))
+              (last (analyze (list/last forms) tail? sc)))
+          (fn (env)
+            (list/map (fn (node) (node env)) init)
+            (last env)))))))
+
+; arg-thunk gives a node that evaluates the argument nodes into a list.
+(defn arg-thunk (nodes)
+  (let ((n (len nodes)))
+    (cond
+      ((= n 0) (fn (env) (list)))
+      ((= n 1) (let ((a (first nodes))) (fn (env) (list (a env)))))
+      ((= n 2) (let ((a (first nodes)) (b (nth nodes 1))) (fn (env) (list (a env) (b env)))))
+      (else (fn (env) (list/map (fn (node) (node env)) nodes))))))
+
+; A call node calls a primitive directly, because a primitive never bounces.
+(defn analyze-call (x tail? sc)
+  (let ((f (analyze (first x) false sc))
+        (args (arg-thunk (list/map (fn (a) (analyze a false sc)) (rest x)))))
+    (if tail?
+      (fn (env)
+        (let ((fv (f env)) (av (args env)))
+          (if (fn? fv) (apply fv av) (list BOUNCE fv av))))
+      (fn (env)
+        (let ((fv (f env)) (av (args env)))
+          (if (fn? fv) (apply fv av) (call-proc fv av)))))))
+
+(defentry ANALYZERS quote (x tail? sc) (constant (nth x 1)))
+
+(defentry ANALYZERS if (x tail? sc)
+  (let ((test (analyze (nth x 1) false sc))
+        (then (analyze (nth x 2) tail? sc))
+        (else-node (if (= (len x) 4) (analyze (nth x 3) tail? sc) (constant nil))))
+    (fn (env) (if (test env) (then env) (else-node env)))))
+
+(defentry ANALYZERS begin (x tail? sc) (analyze-seq (rest x) tail? sc))
+
+(defn param-name (p)
+  (if (lsym? p) (sym-name p) (lisp-error "lambda: bad parameter" p)))
+
+(defn analyze-lambda (x name sc)
+  (let ((ps (nth x 1))
+        (fixed (cond ((lsym? ps) (list))
+                     ((list? ps) (list/map param-name ps))
+                     ((dotted? ps) (list/map param-name (get ps "items")))
+                     (else (lisp-error "lambda: bad parameter list" ps))))
+        (rest-name (cond ((lsym? ps) (sym-name ps))
+                         ((dotted? ps) (param-name (get ps "tail")))
+                         (else nil)))
+        (forms (list/drop x 2))
+        (body (analyze-seq forms true
+                (body-scope sc (if rest-name (push fixed rest-name) fixed) forms))))
+    (fn (env)
+      (map TAG "closure" "name" name "params" fixed "rest" rest-name "body" body "env" env))))
+
+(defentry ANALYZERS lambda (x tail? sc) (analyze-lambda x "lambda" sc))
+
+; define always binds in the frame of the form. At top level, that frame is global.
+(defentry ANALYZERS define (x tail? sc)
+  (let ((k (param-name (nth x 1)))
+        (v (cond ((= (len x) 2) (constant nil))
+                 ((form? (nth x 2) 'lambda) (analyze-lambda (nth x 2) k sc))
+                 (else (analyze (nth x 2) false sc)))))
+    (fn (env) (env 1 k (v env)) nil)))
+
+(defentry ANALYZERS set! (x tail? sc)
+  (let ((k (param-name (nth x 1))) (v (analyze (nth x 2) false sc)))
+    (if (list/contains? sc k)
+      (fn (env) (env 2 k (v env)) nil)
+      (fn (env) (GLOBAL-ENV 2 k (v env)) nil))))
+
+(defentry ANALYZERS let (x tail? sc)
+  (let ((names (list/map (fn (b) (param-name (first b))) (nth x 1)))
+        (inits (arg-thunk (list/map (fn (b) (analyze (nth b 1) false sc)) (nth x 1))))
+        (forms (list/drop x 2))
+        (body (analyze-seq forms tail? (body-scope sc names forms))))
+    (fn (env) (body (make-env env (zip-map names (inits env)))))))
+
+; The body is not in tail position, so all of its calls run inside the shimu try.
+; The handler runs in the catch clause. It keeps the tail position of the try form,
+; because a bounce from the handler goes back to the caller's trampoline.
+(defentry ANALYZERS try (x tail? sc)
+  (let ((body (analyze (nth x 1) false sc))
+        (handler (nth x 2))
+        (var (param-name (nth handler 1)))
+        (forms (list/drop handler 2))
+        (handler-node (analyze-seq forms tail? (body-scope sc (list var) forms))))
+    (fn (env)
+      (try (body env)
+        (catch e (handler-node (make-env env (map var e))))))))
+
+(defn eval-core (expanded) ((analyze expanded false (list)) GLOBAL-ENV))
+
+(defn eval-datum (x) (eval-core (expand x)))
+
+; ---- Primitives ---------------------------------------------------------------
+; (defprim name (params... [& rest]) body...) adds a primitive with an arity check.
+; The gensym name of the argument list cannot capture a parameter name.
+
+(defmacro defprim (name params & body)
+  (let ((args (gensym "args"))
+        (pname (to-str name))
+        (fixed (list/take-while (fn (p) (!= p '&)) params))
+        (rest-param (if (list/contains? params '&) (list/last params) nil))
+        (n (len fixed)))
+    `(set! PRIMS
+       (assoc PRIMS ,pname
+         (fn (& ,args)
+           ,(if rest-param
+              `(when (< (len ,args) ,n) (arity-error ,pname ,n true ,args))
+              `(when (!= (len ,args) ,n) (arity-error ,pname ,n false ,args)))
+           (let (,@(list/map (fn (i) (list (nth fixed i) (list 'nth args i))) (range n))
+                 ,@(if rest-param (list (list rest-param (list 'list/drop args n))) (list)))
+             ,@body))))))
+
+; Builtins with the same meaning in shimu and Scheme.
+(set! PRIMS (map/merge PRIMS (map "+" + "-" - "*" * "min" min "max" max "list" list "not" not)))
+
+(defn need-int (who x)
+  (if (int? x) x (lisp-error (str who ": not an integer:") x)))
+
+(defn need-str (who x)
+  (if (str? x) x (lisp-error (str who ": not a string:") x)))
+
+(defn chain-int? (who op xs)
+  (let ((ok true) (i 0) (n (len xs)))
+    (while (< i n) (need-int who (nth xs i)) (set! i (+ i 1)))
+    (set! i 1)
+    (while (and ok (< i n))
+      (set! ok (op (nth xs (- i 1)) (nth xs i)))
+      (set! i (+ i 1)))
+    ok))
+
+(defprim = (a b & more) (if (= (len more) 0) (= (need-int "=" a) (need-int "=" b)) (chain-int? "=" = (concat (list a b) more))))
+(defprim < (a b & more) (if (= (len more) 0) (< (need-int "<" a) (need-int "<" b)) (chain-int? "<" < (concat (list a b) more))))
+(defprim > (a b & more) (if (= (len more) 0) (> (need-int ">" a) (need-int ">" b)) (chain-int? ">" > (concat (list a b) more))))
+(defprim <= (a b & more) (if (= (len more) 0) (<= (need-int "<=" a) (need-int "<=" b)) (chain-int? "<=" <= (concat (list a b) more))))
+(defprim >= (a b & more) (if (= (len more) 0) (>= (need-int ">=" a) (need-int ">=" b)) (chain-int? ">=" >= (concat (list a b) more))))
+(defprim / (a b) (/ (need-int "/" a) (need-int "/" b)))
+(defprim quotient (a b) (/ (need-int "quotient" a) (need-int "quotient" b)))
+(defprim remainder (a b) (% (need-int "remainder" a) (need-int "remainder" b)))
+(defprim modulo (a b)
+  (let ((ia (need-int "modulo" a)) (ib (need-int "modulo" b)) (m (% ia ib)))
+    (if (and (!= m 0) (!= (< m 0) (< ib 0))) (+ m ib) m)))
+(defprim abs (a) (math/abs (need-int "abs" a)))
+(defprim expt (base e)
+  (let ((ib (need-int "expt" base)) (ie (need-int "expt" e)))
+    (when (< ie 0) (lisp-error "expt: negative exponent:" ie))
+    (math/pow ib ie)))
+(defprim zero? (a) (= (need-int "zero?" a) 0))
+(defprim positive? (a) (> (need-int "positive?" a) 0))
+(defprim negative? (a) (< (need-int "negative?" a) 0))
+(defprim even? (a) (= (% (need-int "even?" a) 2) 0))
+(defprim odd? (a) (!= (% (need-int "odd?" a) 2) 0))
+(defprim number? (x) (int? x))
+(defprim integer? (x) (int? x))
+
+(defn lisp-car (who x)
+  (cond
+    ((and (list? x) (> (len x) 0)) (first x))
+    ((dotted? x) (first (get x "items")))
+    (else (lisp-error (str who ": not a pair:") x))))
+
+(defn lisp-cdr (who x)
+  (cond
+    ((and (list? x) (> (len x) 0)) (rest x))
+    ((dotted? x) (make-dotted (rest (get x "items")) (get x "tail")))
+    (else (lisp-error (str who ": not a pair:") x))))
+
+(defn proper-list (who x)
+  (if (list? x) x (lisp-error (str who ": not a proper list:") x)))
+
+(defprim cons (a d) (make-dotted (list a) d))
+(defprim car (x) (lisp-car "car" x))
+(defprim cdr (x) (lisp-cdr "cdr" x))
+(defprim caar (x) (lisp-car "caar" (lisp-car "caar" x)))
+(defprim cadr (x) (lisp-car "cadr" (lisp-cdr "cadr" x)))
+(defprim cdar (x) (lisp-cdr "cdar" (lisp-car "cdar" x)))
+(defprim cddr (x) (lisp-cdr "cddr" (lisp-cdr "cddr" x)))
+(defprim caddr (x) (lisp-car "caddr" (lisp-cdr "caddr" (lisp-cdr "caddr" x))))
+(defprim length (x) (len (proper-list "length" x)))
+(defprim append (& xs)
+  (if (= (len xs) 0)
+    (list)
+    (make-dotted (list/reduce concat (list) (list/map (fn (x) (proper-list "append" x))
+                                                      (list/init xs)))
+                 (list/last xs))))
+(defprim reverse (x) (list/reverse (proper-list "reverse" x)))
+(defprim list-ref (xs i)
+  (let ((l (proper-list "list-ref" xs)) (k (need-int "list-ref" i)))
+    (when (or (< k 0) (>= k (len l))) (lisp-error "list-ref: index out of range:" k))
+    (nth l k)))
+(defprim list-tail (xs i)
+  (let ((l (proper-list "list-tail" xs)) (k (need-int "list-tail" i)))
+    (when (or (< k 0) (> k (len l))) (lisp-error "list-tail: index out of range:" k))
+    (list/drop l k)))
+(defprim null? (x) (and (list? x) (= (len x) 0)))
+(defprim pair? (x) (or (and (list? x) (> (len x) 0)) (dotted? x)))
+(defprim list? (x) (list? x))
+
+(defn member-tail (x xs)
+  (let ((i (list/index-of (proper-list "member" xs) x)))
+    (if (= i -1) false (list/drop xs i))))
+
+(defn assoc-find (k alist)
+  (list/find (fn (p) (= (lisp-car "assoc" p) k)) (proper-list "assoc" alist) false))
+
+(defprim memq (x xs) (member-tail x xs))
+(defprim memv (x xs) (member-tail x xs))
+(defprim member (x xs) (member-tail x xs))
+(defprim assq (k alist) (assoc-find k alist))
+(defprim assv (k alist) (assoc-find k alist))
+(defprim assoc (k alist) (assoc-find k alist))
+(defprim iota (n & more)
+  (let ((cnt (need-int "iota" n)))
+    (when (> (len more) 2) (lisp-error "iota: expects 1 to 3 arguments, got" (+ 1 (len more))))
+    (when (< cnt 0) (lisp-error "iota: negative count:" cnt))
+    (let ((start (if (>= (len more) 1) (need-int "iota" (first more)) 0))
+          (step  (if (= (len more) 2) (need-int "iota" (nth more 1)) 1))
+          (imax 9223372036854775807)
+          (imin (- -9223372036854775807 1)))
+      (when (and (> cnt 1)
+                 (or (and (> step 0) (>= start 0) (> (- cnt 1) (/ (- imax start) step)))
+                     (and (> step 1) (< start 0)
+                          (> (- cnt 1) (+ (/ imax step) (/ (- 0 (+ start 1)) step)
+                                          (/ (+ (% imax step) (% (- 0 (+ start 1)) step) 1) step))))
+                     (and (= step imin) (or (< start 0) (> cnt 2)))
+                     (and (< step 0) (> step imin) (< start 0) (> (- cnt 1) (/ (- start imin) (- 0 step))))
+                     (and (< step -1) (> step imin) (>= start 0)
+                          (let ((s (- 0 step)))
+                            (> (- cnt 1) (+ (/ imax s) (/ start s) (/ (+ (% imax s) (% start s) 1) s)))))))
+        (lisp-error "iota: integer overflow" (list cnt start step)))
+      (if (= step 1)
+        (if (= cnt 0) (list) (push (range start (+ start (- cnt 1))) (+ start (- cnt 1))))
+        (let ((out (list)) (cur start) (i 0))
+          (while (< i cnt)
+            (set! out (push out cur))
+            (when (< (+ i 1) cnt) (set! cur (+ cur step)))
+            (set! i (+ i 1)))
+          out)))))
+
+(set! PRIMS (assoc PRIMS "apply" APPLY-PROC))
+
+(defprim map (f xs & more)
+  (if (= (len more) 0)
+    (list/map (fn (x) (call-proc f (list x))) (proper-list "map" xs))
+    (list/map (fn (row) (call-proc f row))
+              (list/transpose (concat (list (proper-list "map" xs))
+                                      (list/map (fn (l) (proper-list "map" l)) more))))))
+(defprim for-each (f xs)
+  (list/map (fn (x) (call-proc f (list x))) (proper-list "for-each" xs))
+  nil)
+(defprim filter (pred xs)
+  (list/filter (fn (x) (call-proc pred (list x))) (proper-list "filter" xs)))
+; fold is SRFI-1 fold: (kons elem acc). fold-left calls (f acc elem). fold-right calls
+; (f elem acc) from the right. reduce is SRFI-1 reduce.
+(defprim fold (kons knil xs)
+  (list/reduce (fn (acc x) (call-proc kons (list x acc))) knil (proper-list "fold" xs)))
+(defprim fold-left (f init xs)
+  (list/reduce (fn (acc x) (call-proc f (list acc x))) init (proper-list "fold-left" xs)))
+(defprim fold-right (f init xs)
+  (list/reduce (fn (acc x) (call-proc f (list x acc))) init
+               (list/reverse (proper-list "fold-right" xs))))
+(defprim reduce (f ridentity xs)
+  (if (= (len (proper-list "reduce" xs)) 0)
+    ridentity
+    (list/reduce (fn (acc x) (call-proc f (list x acc))) (first xs) (rest xs))))
+
+(defprim eq? (a b) (= a b))
+(defprim eqv? (a b) (= a b))
+(defprim equal? (a b) (= a b))
+(defprim boolean? (x) (bool? x))
+(defprim symbol? (x) (lsym? x))
+(defprim string? (x) (str? x))
+(defprim procedure? (x) (procedure? x))
+
+(defprim string-append (& xs) (str/join (list/map (fn (s) (if (str? s) s (lisp-error "string-append: not a string:" s))) xs) ""))
+(defprim string-length (s) (utf8/len s))
+(defprim substring (s start & end)
+  (let ((str-v (need-str "substring" s)) (a (need-int "substring" start)) (n (utf8/len str-v)))
+    (when (> (len end) 1) (lisp-error "substring: expects 2 or 3 arguments, got" (+ 2 (len end))))
+    (let ((b (if (= (len end) 0) n (need-int "substring" (first end)))))
+      (when (or (< a 0) (< b a) (> b n)) (lisp-error "substring: index out of range:" (list a b)))
+      (utf8/slice str-v a b))))
+(defprim string=? (a b) (= (need-str "string=?" a) (need-str "string=?" b)))
+(defprim string<? (a b) (< (need-str "string<?" a) (need-str "string<?" b)))
+(defprim string->symbol (s) (string->symbol s))
+(defprim symbol->string (s) (if (lsym? s) (sym-name s) (lisp-error "symbol->string: not a symbol:" s)))
+(defprim number->string (n) (to-str (need-int "number->string" n)))
+(defprim string->number (s)
+  (if (not (str? s))
+    (lisp-error "string->number: not a string:" s)
+    (try (to-int s) (catch e false))))
+
+(defprim display (x) (emit (write-str x true)) nil)
+(defprim write (x) (emit (write-str x false)) nil)
+(defprim newline () (emit "\n") nil)
+(defprim error (msg & irritants)
+  (error (str/join (concat (list (write-str msg true))
+                           (list/map (fn (x) (write-str x false)) irritants))
+                   " ")))
+(defprim gensym (& prefix) (if (= (len prefix) 0) (gensym "g") (gensym (write-str (first prefix) true))))
+(defprim eval (x) (eval-datum x))
+(defprim macroexpand (x) (expand x))
+(defprim command-line () SCRIPT-ARGS)
+
+; ---- Runner -------------------------------------------------------------------
+
+; run-source evaluates each form in order. on-value gets each value. It returns the
+; last value. One form expands only after the forms before it run, so that a macro
+; can be used in the forms after its definition.
+(defn run-source (src on-value)
+  (let ((v nil))
+    (list/map (fn (form)
+                (set! v (eval-datum form))
+                (when on-value (on-value v)))
+              (read-all src))
+    v))
+
+(defn emit-value (v) (unless (nil? v) (emit-line (str "=> " (write-str v false)))))
+
+; incomplete? is true when src only needs more lines to parse.
+(defn incomplete? (src)
+  (try (do (parse src) false)
+    (catch e (or (str/contains? e "unclosed") (str/contains? e "unterminated")))))
+
+; repl-text evaluates the forms of one complete REPL input. An error stops the input
+; but not the session. It returns true when no error occurred.
+(defn repl-text (src)
+  (try (do (run-source src emit-value) true)
+    (catch e (emit-err-line (str "error: " e)) false)))
+
+(def REPL-HELP "Enter Scheme forms. A form can use more than one line.
+:help   show this text
+:reset  start a new session (forget all definitions and macros)
+:quit   leave the REPL (also :q or Ctrl-C)")
+
+; read-tty-line reads one canonical line from a TTY, distinguishing blank Enter ("") from EOF (nil).
+(defn read-tty-line (prompt)
+  (print prompt)
+  (let ((chars (list)) (done false) (eof false))
+    (while (not done)
+      (let ((ev (tty/read-event)) (ty (get ev "type")) (k (get ev "key" "")))
+        (cond
+          ((= ty "eof") (set! eof true) (set! done true))
+          ((or (= ty "down") (= ty "repeat"))
+            (cond
+              ((= k "enter") (set! done true))
+              ((= k "space") (set! chars (push chars " ")))
+              ((= k "tab") (set! chars (push chars "\t")))
+              ((and (not (get ev "ctrl" false)) (not (get ev "alt" false))
+                    (>= (get ev "code" 0) 32) (!= k "backspace") (!= k "escape")
+                    (not (str/starts-with? k "byte-")))
+                (set! chars (push chars k)))
+              (else nil)))
+          (else nil))))
+    (if (and eof (= (len chars) 0)) nil (str/join chars ""))))
+
+(defn repl-interactive ()
+  (emit-line (str "lisp_in_shimu REPL on shimu/" (sys/runtime) ". Type :help for help."))
+  (let ((buf "") (going true))
+    (while going
+      (let ((line (read-tty-line (if (= buf "") "lisp: " "  ..: "))))
+        (if (nil? line)
+          (do
+            (emit-line "")
+            (when (!= (str/trim buf) "") (repl-text buf))
+            (set! going false))
+          (let ((cmd (str/trim line)))
+            (cond
+              ((and (= buf "") (= cmd "")) nil)
+              ((and (= buf "") (or (= cmd ":quit") (= cmd ":q"))) (set! going false))
+              ((and (= buf "") (= cmd ":help")) (emit-line REPL-HELP))
+              ((and (= buf "") (= cmd ":reset")) (reset-session!) (emit-line "session reset"))
+              (else
+                (let ((src (str buf line "\n")))
+                  (if (incomplete? src)
+                    (set! buf src)
+                    (do (set! buf "") (repl-text src))))))))))
+    0))
+
+(defn cmd-repl ()
+  (if (tty/isatty? "stdin")
+    (repl-interactive)
+    (if (repl-text (io/read-stdin)) 0 1)))
+
+(defn cmd-eval (src)
+  (emit-value (run-source src nil))
+  0)
+
+(defn cmd-expand (src)
+  (list/map (fn (form) (emit-line (write-str (expand form) false))) (read-all src))
+  0)
+
+(defn cmd-file (path args)
+  (set! SCRIPT-ARGS (concat (list path) args))
+  (run-source (if (= path "-") (io/read-stdin) (fs/read path)) nil)
+  0)
+
+(def USAGE-TAG "usage: ")
+(defn usage-error (msg) (error (str USAGE-TAG msg)))
+
+(defn need-code (argv flag)
+  (when (!= (len argv) 2) (usage-error (str flag " takes exactly one <code> argument")))
+  (nth argv 1))
+
+; cli runs one command line in the current session and returns the exit code.
+(defn cli (argv)
+  (try
+    (let ((a (first argv)))
+      (cond
+        ((or (nil? a) (= a "--repl"))
+          (when (> (len argv) 1) (usage-error "--repl takes no arguments"))
+          (cmd-repl))
+        ((or (= a "-h") (= a "--help")) (emit-line USAGE) 0)
+        ((= a "--self-test") (self-test))
+        ((= a "-e") (cmd-eval (need-code argv "-e")))
+        ((= a "--expand") (cmd-expand (need-code argv "--expand")))
+        ((and (str/starts-with? a "-") (!= a "-")) (usage-error (str "unknown option " a)))
+        (else (cmd-file a (rest argv)))))
+    (catch e
+      (if (str/starts-with? e USAGE-TAG)
+        (do (emit-err-line (str PROG ": " (str/strip-prefix e USAGE-TAG)))
+            (emit-err-line (str "Try '" PROG ".shimu --help'."))
+            2)
+        (do (emit-err-line (str PROG ": error: " e)) 1)))))
+
+; ---- Self-test ----------------------------------------------------------------
+
+(def CHECKS 0)
+(def FAILURES (list))
+
+; (check label actual expected) compares two values. An error in actual is a failure
+; with the error message. The temporaries are gensyms, so they cannot capture names
+; in the checked expressions.
+(defmacro check (label actual expected)
+  (let ((got (gensym "got")) (want (gensym "want")) (msg (gensym "msg")))
+    `(let ((,got (try ,actual (catch ,msg (str "<error: " ,msg ">"))))
+           (,want ,expected))
+       (set! CHECKS (+ CHECKS 1))
+       (unless (= ,got ,want)
+         (set! FAILURES (push FAILURES (str ,label ": got " (repr ,got) ", want " (repr ,want))))))))
+
+; lisp evaluates Scheme source in the current session and gives the written value.
+(defn lisp (src) (write-str (run-source src nil) false))
+
+; lisp-fails gives the error message of src, or "<no error>".
+(defn lisp-fails (src) (try (do (run-source src nil) "<no error>") (catch e e)))
+
+(defn with-temp-dir (f)
+  (let ((dir (fs/mktemp "lisp-in-shimu-" true))
+        (cleanup (fn () (fs/rm dir) (sys/trap "INT" "default") (sys/trap "TERM" "default"))))
+    (sys/trap "INT" (fn (sig) (fs/rm dir) (sys/exit 130)))
+    (sys/trap "TERM" (fn (sig) (fs/rm dir) (sys/exit 143)))
+    (let ((r (try (f dir) (catch e (cleanup) (error e)))))
+      (cleanup)
+      r)))
+
+(defn self-test ()
+  (set! CHECKS 0)
+  (set! FAILURES (list))
+  (reset-session!)
+
+  ; Proper tail calls. These run first, while the sh runtime has few values.
+  ; 250 tail steps need a fixed number of shimu frames. The same recursion without
+  ; tail calls stops at the shimu limit of 150 frames, because each level of a non-tail
+  ; call uses 4 shimu frames (about 37 levels). Each other tail check uses 60 or more
+  ; steps, so it also fails without proper tail calls.
+  (lisp "(define (count-up n acc) (if (= n 0) acc (count-up (- n 1) (+ acc 1))))")
+  (check "tail loop 250" (lisp "(count-up 250 0)") "250")
+  (check "non-tail recursion hits the shimu frame limit"
+         (str/contains? (lisp-fails "(define (sum-to n) (if (= n 0) 0 (+ n (sum-to (- n 1))))) (sum-to 250)")
+                        "recursion depth exceeded")
+         true)
+  (check "non-tail recursion is fine when shallow" (lisp "(sum-to 20)") "210")
+  (check "mutual tail recursion 61"
+         (lisp "(define (ev? n) (if (= n 0) #t (od? (- n 1))))
+                (define (od? n) (if (= n 0) #f (ev? (- n 1))))
+                (list (ev? 61) (od? 61))")
+         "(#f #t)")
+  (check "tail calls through cond, and, or, when, let, begin"
+         (lisp "(define (walk n)
+                  (cond ((= n 0) 'done)
+                        ((odd? n) (and #t (let ((m (- n 1))) (begin (walk m)))))
+                        (else (or #f (when #t (walk (- n 1)))))))
+                (walk 60)")
+         "done")
+  (check "tail call through apply" (lisp "(define (ap n) (if (= n 0) 'ok (apply ap (list (- n 1))))) (ap 60)") "ok")
+  (check "named let loop 60" (lisp "(let loop ((i 0) (acc '())) (if (= i 60) (length acc) (loop (+ i 1) (cons i acc))))") "60")
+  (check "do loop" (lisp "(do ((i 0 (+ i 1)) (s 0 (+ s i))) ((= i 5) s))") "10")
+
+  ; Recursion, the Y combinator and closures.
+  (check "factorial 20"
+         (lisp "(define (fact n) (if (= n 0) 1 (* n (fact (- n 1))))) (fact 20)")
+         "2432902008176640000")
+  (check "fibonacci 8" (lisp "(define (fib n) (if (< n 2) n (+ (fib (- n 1)) (fib (- n 2))))) (fib 8)") "21")
+  (check "Y combinator"
+         (lisp "(define Y (lambda (f) ((lambda (x) (f (lambda (v) ((x x) v))))
+                                       (lambda (x) (f (lambda (v) ((x x) v)))))))
+                ((Y (lambda (self) (lambda (n) (if (= n 0) 1 (* n (self (- n 1))))))) 6)")
+         "720")
+  (check "counters are independent closures"
+         (lisp "(define (make-counter) (let ((n 0)) (lambda () (set! n (+ n 1)) n)))
+                (define c1 (make-counter)) (define c2 (make-counter))
+                (c1) (c1) (c2)
+                (list (c1) (c2))")
+         "(3 2)")
+  (check "lexical scope" (lisp "(define x 'global) (define (get-x) x) (let ((x 'local)) (get-x))") "global")
+  (check "internal define" (lisp "(define (f) (define a 2) (define (g) (* a 3)) (g)) (f)") "6")
+
+  ; Lambda shapes and binding forms.
+  (check "variadic lambda"
+         (lisp "(list ((lambda (a . rest) rest) 1 2 3) ((lambda args args)) ((lambda (a b) (+ a b)) 1 2))")
+         "((2 3) () 3)")
+  (check "variadic define" (lisp "(define (f a . more) (cons a more)) (f 1 2 3)") "(1 2 3)")
+  (check "let* is sequential" (lisp "(let* ((a 1) (b (+ a 1)) (c (* b 10))) (list a b c))") "(1 2 20)")
+  (check "let is parallel" (lisp "(let ((a 1)) (let ((a 2) (b a)) b))") "1")
+  (check "letrec"
+         (lisp "(letrec ((e? (lambda (n) (if (= n 0) #t (o? (- n 1)))))
+                         (o? (lambda (n) (if (= n 0) #f (e? (- n 1))))))
+                  (e? 10))")
+         "#t")
+  (check "cond with =>" (lisp "(cond ((assv 2 '((1 one) (2 two))) => cadr) (else 'none))") "two")
+  (check "case" (lisp "(map (lambda (x) (case x ((1 2) 'low) ((3) 'mid) (else 'high))) '(1 3 9))") "(low mid high)")
+  (check "and/or values" (lisp "(list (and 1 2 3) (and) (or #f 2) (or) (if '() 'yes 'no) (if 0 'yes 'no))") "(3 #t 2 #f yes yes)")
+  (check "set!" (lisp "(define v 1) (set! v (+ v 41)) v") "42")
+
+  ; Quasiquote.
+  (check "quasiquote splicing" (lisp "(let ((b 2) (c '(3 4))) `(1 ,b ,@c 5))") "(1 2 3 4 5)")
+  (check "nested quasiquote" (lisp "`(a `(b ,(c ,(+ 1 2))))") "(a `(b ,(c 3)))")
+  (check "quasiquote dotted" (lisp "(let ((x 1) (y 2)) `(,x . ,y))") "(1 . 2)")
+
+  ; Higher-order primitives, pairs and strings.
+  (check "map, filter, fold"
+         (lisp "(list (map + '(1 2 3) '(10 20 30))
+                      (filter odd? '(1 2 3 4 5))
+                      (fold + 0 '(1 2 3 4))
+                      (fold cons '() '(1 2 3))
+                      (fold-right cons '() '(1 2 3))
+                      (fold-left - 100 '(1 2 3))
+                      (reduce max 0 '(3 9 2)))")
+         "((11 22 33) (1 3 5) 10 (3 2 1) (1 2 3) 94 9)")
+  (check "apply with spread" (lisp "(apply + 1 2 '(3 4))") "10")
+  (check "map with a closure" (lisp "(let ((k 10)) (map (lambda (x) (* x k)) '(1 2 3)))") "(10 20 30)")
+  (check "pairs"
+         (lisp "(list (cons 1 2) (cons 1 '(2)) (cdr '(1 2 . 3)) (car '((a . b))) (pair? '()) (null? '()) (append '(1) '(2) 3))")
+         "((1 . 2) (1 2) (2 . 3) (a . b) #f #t (1 2 . 3))")
+  (check "strings and symbols"
+         (lisp "(list (string-append \"ab\" \"cd\") (string->symbol \"xy\") (symbol->string 'q) (string->number \"42\") (substring \"hello\" 1 3))")
+         "(\"abcd\" xy \"q\" 42 \"el\")")
+  (check "eval" (lisp "(eval (list '+ 1 2))") "3")
+
+  ; User macros with gensym.
+  (lisp "(defmacro my-unless (c . body) `(if ,c #f (begin ,@body)))
+         (defmacro (swap! a b) (let ((tmp (gensym \"tmp\"))) `(let ((,tmp ,a)) (set! ,a ,b) (set! ,b ,tmp))))
+         (defmacro bad-swap! (a b) `(let ((tmp ,a)) (set! ,a ,b) (set! ,b tmp)))")
+  (check "macro unless" (lisp "(list (my-unless #f 1 2) (my-unless #t 1))") "(2 #f)")
+  (check "gensym swap! avoids capture" (lisp "(let ((tmp 1) (other 2)) (swap! tmp other) (list tmp other))") "(2 1)")
+  (check "unhygienic swap! captures tmp" (lisp "(let ((tmp 1) (other 2)) (bad-swap! tmp other) (list tmp other))") "(1 2)")
+  (check "macroexpand gives a fresh name"
+         (lisp "(let ((e (macroexpand '(swap! x y)))) (list (car e) (eq? (car (car (cadr e))) 'tmp) (symbol? (car (car (cadr e))))))")
+         "(let #f #t)")
+  (check "macro that defines a function" (lisp "(defmacro def-const (name v) `(define (,name) ,v)) (def-const answer 42) (answer)") "42")
+
+  ; Errors.
+  (check "try catches error" (lisp "(try (error \"boom\" 'x 42) (catch e e))") "\"boom x 42\"")
+  (check "try passes the value" (lisp "(try (+ 1 2) (catch e 'bad))") "3")
+  (check "unbound variable" (lisp-fails "no-such-var") "unbound variable: no-such-var")
+  (check "set! of unbound variable" (lisp-fails "(set! nope 1)") "set!: unbound variable: nope")
+  (check "closure arity" (lisp-fails "((lambda (a b) a) 1)") "lambda: expects 2 arguments, got 1")
+  (check "primitive arity" (lisp-fails "(car '(1) '(2))") "car: expects 1 argument, got 2")
+  (check "not a procedure" (lisp-fails "(5 1)") "not a procedure: 5")
+  (check "car of empty list" (lisp-fails "(car '())") "car: not a pair: ()")
+  (check "bad syntax" (lisp-fails "(if)") "if: bad syntax in (if)")
+  (check "malformed do empty exit" (str/starts-with? (lisp-fails "(do () ())") "do: bad exit clause") true)
+  (check "malformed do 4-elem spec" (str/starts-with? (lisp-fails "(do ((i 0 1 2)) (#t 1))") "do: bad var spec") true)
+  (check "malformed let*/letrec/case"
+         (list (str/starts-with? (lisp-fails "(let* 1 2)") "let*: bindings")
+               (str/starts-with? (lisp-fails "(letrec ((a)) a)") "letrec: bad binding")
+               (str/starts-with? (lisp-fails "(case 1 (1 'a))") "case: bad datum list"))
+         (list true true true))
+
+  ; The command line, with the same functions as main.
+  (let ((r (capturing (cli (list "-e" "(define (sq x) (* x x)) (map sq '(1 2 3))")))))
+    (check "cli -e" (list (get r "value") (get r "out")) (list 0 "=> (1 4 9)\n")))
+  (let ((r (capturing (cli (list "--expand" "(let* ((a 1) (b a)) (and a b)) `(x ,y ,@z)")))))
+    (check "cli --expand"
+           (get r "out")
+           "(let ((a 1)) (let ((b a)) (if a b #f)))\n(append (list 'x y) z)\n"))
+  (check "quasiquote hygienic against local list/append"
+         (lisp "(let ((list (lambda xs 99)) (append (lambda xs 88))) `(a ,(+ 1 1) ,@'(3)))")
+         "(a 2 3)")
+  (check "user %qq-list not shadowed by quasiquote"
+         (lisp "(let ((%qq-list (lambda (x) (+ x 1)))) (%qq-list 4))")
+         "5")
+  (let ((r (capturing (cli (list "-e" "(car 5)")))))
+    (check "cli error" (list (get r "value") (get r "err")) (list 1 "lisp_in_shimu: error: car: not a pair: 5\n")))
+  (let ((r (capturing (cli (list "--bogus")))))
+    (check "cli usage error" (get r "value") 2))
+  (let ((r (capturing (cli (list "--help")))))
+    (check "cli help" (list (get r "value") (str/starts-with? (get r "out") "Usage:")) (list 0 true)))
+  (let ((r (capturing (repl-text "(define x 5)\n(+ x 1)\n(display \"hi\")(newline)\n'(a . b)"))))
+    (check "repl input" (list (get r "value") (get r "out")) (list true "=> 6\nhi\n=> (a . b)\n")))
+  (let ((r (capturing (repl-text "(+ 1 2) (car '()) (+ 3 4)"))))
+    (check "repl error" (list (get r "value") (get r "out") (get r "err"))
+           (list false "=> 3\n" "error: car: not a pair: ()\n")))
+  (check "repl continuation" (list (incomplete? "(define (f)\n") (incomplete? "(f))")) (list true false))
+  (with-temp-dir
+    (fn (dir)
+      (let ((path (path/join dir "prog.scm")))
+        (fs/write path "(define (greet who) (string-append \"hello, \" who))\n(display (greet (cadr (command-line))))\n(newline)\n")
+        (let ((r (capturing (cli (list path "world")))))
+          (check "cli file" (list (get r "value") (get r "out")) (list 0 "hello, world\n"))))))
+
+  (if (= (len FAILURES) 0)
+    (do (emit-line (str "PASS: " PROG " (" CHECKS " checks, runtime " (sys/runtime) ")")) 0)
+    (do (list/map (fn (f) (emit-err-line (str "FAIL: " f))) FAILURES)
+        (emit-err-line (str "FAILED: " PROG " (" (len FAILURES) " of " CHECKS " checks)"))
+        1)))
+
+; ---- Main ---------------------------------------------------------------------
+
+(reset-session!)
+(sys/exit (cli (sys/args)))

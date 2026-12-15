@@ -1,0 +1,15 @@
+{
+  "handles": [
+    {
+      "verb": "run",
+      "priority": 65,
+      "exts": [".bas"],
+      "badge": "BASIC",
+      "label": "Classic BASIC",
+      "script": "basic.shimu",
+      "rel": "base/lang/basic/basic.shimu",
+      "tty": true,
+      "pause": true
+    }
+  ]
+}

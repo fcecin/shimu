@@ -1,0 +1,69 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/tools/jq/ext.shimu — jq JSON Processor Extension for shimu
+; ============================================================================
+
+(def JQ_INFO nil)
+
+(defn jq-detect-impl (ctx)
+  (let ((jp (sys/which "jq")))
+    (if (nil? jp)
+      (map "ready" false "detail" "jq not found on PATH")
+      (let ((vr (try (proc/run (list jp "--version") (map "timeout_ms" 5000 "stdin" ""))
+                     (catch _ (map "code" 1 "out" ""))))
+            (ver (str/trim (get vr "out" ""))))
+        (if (not (= (get vr "code" 1) 0))
+          (map "ready" false "detail" (str jp " failed --version"))
+          (map "ready" true "path" jp "version" ver "detail" (str jp " (" ver ")")))))))
+
+(defn jq/info ()
+  (when (nil? JQ_INFO) (set! JQ_INFO (jq-detect-impl (map))))
+  JQ_INFO)
+
+(defn jq/query (val filter)
+  (let ((info (jq/info))
+        (inp (if (str? val) val (json/encode val))))
+    (when (not (get info "ready" false)) (error "jq/query: jq not found"))
+    (let ((r (proc/run (list (get info "path") "-c" "--" filter) (map "stdin" inp))))
+      (when (not (= (get r "code") 0)) (error (str "jq/query failed: " (get r "err" ""))))
+      (let ((raw (str/trim (get r "out" ""))))
+        (if (= raw "")
+          nil
+          (let ((lines (str/split raw "\n")) (vals (list)) (i 0))
+            (while (< i (len lines))
+              (let ((ln (str/trim (nth lines i))))
+                (when (> (str/len ln) 0) (set! vals (push vals (json/parse ln)))))
+              (set! i (+ i 1)))
+            (cond
+              ((= (len vals) 0) nil)
+              ((= (len vals) 1) (nth vals 0))
+              (else vals))))))))
+
+(ext/define (map
+  "name"     "jq"
+  "kind"     "tool"
+  "version"  "1.0.0"
+  "summary"  "jq JSON filter extension (pipes shimu values through real jq filters)"
+  "license"  "MIT (upstream jq)"
+  "upstream" (map "url" "https://jqlang.org/" "ref" "jq")
+  "requires" (list)
+  "needs"    (list "exec" "fs-read")
+  "detect"   jq-detect-impl
+  "api"      (map "info" jq/info "query" jq/query)
+  "exports"  (fn (ctx) (set! JQ_INFO (jq-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (cond
+                 ((or (= (len args) 0) (= (nth args 0) "--version"))
+                  (println (json/encode (jq/info))) 0)
+                 ((and (= (len args) 1) (fs/file? (nth args 0)))
+                  (println (json/encode (jq/query (fs/read (nth args 0)) ".") true)) 0)
+                 ((< (len args) 2)
+                  (eprintln "usage: run tools/jq <file.json>  OR  run tools/jq <filter> <file-or-json>") 2)
+                 (else
+                  (let ((a0 (nth args 0))
+                        (a1 (nth args 1))
+                        (swapped (and (fs/file? a0) (not (fs/file? a1))))
+                        (flt (if swapped a1 a0))
+                        (src (if swapped a0 a1))
+                        (inp (if (fs/file? src) (fs/read src) src)))
+                    (println (json/encode (jq/query inp flt))) 0))))))

@@ -1,0 +1,19 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lang/js/nvm.shimu — Compatibility Mode Helper for node.shimu
+; ============================================================================
+(let ((args (sys/args))
+      (cmd (if (= (len args) 0) "ls" (nth args 0))))
+  (cond
+    ((or (= cmd "ls") (= cmd "list"))
+     (do
+       (println "->  v22.0.0-shimu        (./shimu base/lang/js/node.shimu)")
+       (println "    es6                  (./shimu base/lang/js/es6.shimu)")
+       (println "    es5                  (./shimu base/lang/js/es5.shimu)")
+       (println "    es3                  (./shimu base/lang/js/es3.shimu)")))
+    ((or (= cmd "use") (= cmd "install"))
+     (let ((ver (if (>= (len args) 2) (nth args 1) "lts/*")))
+       (println (str "Requested Node " ver "."))
+       (println "Select a compatibility mode with: base/lang/js/node.shimu --compat es3|es5|es6 --cjs|--esm")))
+    (else
+     (println "nvm.shimu — Compatibility Mode Helper (pass --compat es3|es5|es6 to node.shimu)"))))

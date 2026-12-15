@@ -1,0 +1,317 @@
+#!/usr/bin/env shimu
+; base/vm/dos/test_dos.shimu — Self-Test Suite for Real-Mode MS-DOS .COM Machine + asm86 + Demos
+
+(def DOS_LIB_ONLY true)
+(def ASM86_LIB_ONLY true)
+(def _DOS_DIR
+  (let ((dh (try SHIMU_HOME (catch _ (env/get "SHIMU_HOME" ""))))
+        (h  (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (cond
+      ((and (> (str/len dh) 0) (fs/file? (path/join dh "base" "vm" "dos" "dos.shimu")))
+       (path/join dh "base" "vm" "dos"))
+      ((fs/file? "base/vm/dos/dos.shimu") "base/vm/dos")
+      ((fs/file? "dos.shimu") ".")
+      ((and (> (str/len h) 0) (fs/file? (path/join h "shimu" "base" "vm" "dos" "dos.shimu")))
+       (path/join h "shimu" "base" "vm" "dos"))
+      (else "base/vm/dos"))))
+(load (path/join _DOS_DIR "dos.shimu"))
+(load (path/join _DOS_DIR "asm86.shimu"))
+
+(def PASS 0)
+(def FAIL 0)
+
+(defn check (label got want)
+  (if (= got want)
+    (set! PASS (+ PASS 1))
+    (do
+      (set! FAIL (+ FAIL 1))
+      (eprintln (str "FAIL [" label "]: got=[" got "] want=[" want "]")))))
+
+(def DEMO_DIR (path/join _DOS_DIR "demos"))
+
+; 1. Verify asm86.shimu deterministically reproduces bundled real .COM binaries!
+(let ((f256-asm (asm86/assemble (fs/read (str DEMO_DIR "/fire256.asm"))))
+      (f256-bin (fs/read-bytes (str DEMO_DIR "/fire256.com"))))
+  (check "fire256.com is <= 256 bytes (real sizecoding)" (<= (len f256-bin) 256) true)
+  (check "asm86 reproduces fire256.com bit-for-bit" (= f256-asm f256-bin) true))
+
+(let ((sol-asm (asm86/assemble (fs/read (str DEMO_DIR "/solstice.asm"))))
+      (sol-bin (fs/read-bytes (str DEMO_DIR "/solstice.com"))))
+  (check "asm86 reproduces solstice.com bit-for-bit" (= sol-asm sol-bin) true)
+  (check "solstice.com fits in classic 4K intro size (<= 4096 bytes)" (<= (len sol-bin) 4096) true))
+
+(let ((web-html (fs/read (path/join _DOS_DIR "dos_web.html"))))
+  (check "dos_web.html embeds exact solstice.com base64"
+         (str/contains? web-html (b64/encode-bytes (fs/read-bytes (str DEMO_DIR "/solstice.com")))) true)
+  (check "dos_web.html embeds exact fire256.com base64"
+         (str/contains? web-html (b64/encode-bytes (fs/read-bytes (str DEMO_DIR "/fire256.com")))) true))
+
+; 2. Run 80x25 DOS Text Mode greetz80.com (INT 21h AH=09h + AH=4Ch exit)
+(let ((r (dos-run (list "--backend" "headless" "--no-audio" "--dump-text" (str DEMO_DIR "/greetz80.com")))))
+  (check "greetz80.com clean DOS exit code 0" (get r "exit_code") 0)
+  (check "greetz80.com printed SOLSTICE // SHIMU banner via INT 21h"
+         (str/contains? (get r "text") "S O L S T I C E   //   S H I M U")
+         true))
+
+; 3. Run fire256.com Mode 13h headless + verify non-blank blazing VGA pixels
+(let ((cpu (dos-ensure-cpu))
+      (tmpd (fs/mktemp "test_dos_fb_" true))
+      (fbp (path/join tmpd "fb.bin"))
+      (fb (gfx/fb 320 200 "#000000")))
+  (check "dos_cpu cached outside world-writable /tmp"
+         (not (str/starts-with? cpu "/tmp/shimu_dos_cpu_")) true)
+  (let ((pr (proc/run (list cpu "--probe-audio"))))
+    (check "dos_cpu --probe-audio resolves OS audio symbols cleanly"
+           (and (= (get pr "code") 0) (str/starts-with? (str/trim (get pr "out")) "AUDIO_PROBE "))
+           true))
+  (let ((p (proc/spawn (list cpu (str DEMO_DIR "/fire256.com") fbp))))
+    (let ((i 0))
+      (while (< i 12)
+        (proc/write p "S 2000000\n")
+        (proc/read-line p 2000)
+        (set! i (+ i 1))))
+    (let ((raw (fs/read-bytes fbp)))
+      (check "fire256.com outputs 64768-byte Mode 13h + VGA DAC frame" (len raw) 64768)
+      (gfx/blit-indexed fb raw nil)
+      (let ((px (gfx/get-pixel fb 160 198)))
+        (check "fire256.com bottom ember pixel is glowing red/gold (R > 150)"
+               (> (bit/and (bit/shr px 24) 255) 150)
+               true)))
+    ; Send Esc (scancode 1) -> clean return to DOS!
+    (proc/write p "K 1 27 1\nS 2000000\n")
+    (let ((ln (proc/read-line p 2000)))
+      (check "fire256.com exits cleanly on XT Esc scancode 0x01"
+             (str/starts-with? ln "F 3 1 0 ")
+             true))
+    (proc/write p "Q\n")
+    (proc/wait p 1000))
+
+  ; 4. Run solstice.com across all 4 parts + verify AdLib FM music active + Mode 13h
+  (let ((p (proc/spawn (list cpu (str DEMO_DIR "/solstice.com") fbp)))
+        (aon-seen false)
+        (hashes (list)))
+    (defn run-part-check (steps)
+      (let ((i 0) (last-ln ""))
+        (while (< i steps)
+          (proc/write p "S 2000000\n")
+          (set! last-ln (proc/read-line p 2000))
+          (if (str/ends-with? (str/trim last-ln) " 1") (set! aon-seen true) nil)
+          (set! i (+ i 1)))
+        (gfx/blit-indexed fb (fs/read-bytes fbp) nil)
+        (set! hashes (push hashes (hash/sha256-bytes (gfx/to-bmp fb))))))
+    (run-part-check 12) ; Part 0: Midnight Sky + Aurora Ribbons + Starfield + 2x Sine Scroller
+    (proc/write p "K 57 32 1\n")
+    (run-part-check 8)  ; Part 1: Twilight Velvet Plasma + DAC cycling
+    (proc/write p "K 57 32 1\n")
+    (run-part-check 8)  ; Part 2: Glacier Tunnel
+    (proc/write p "K 57 32 1\n")
+    (run-part-check 12) ; Part 3: Midnight Embers + Sign-Off
+    (check "solstice.com drives AdLib OPL2 synth music (ports 0x388/0x389)" aon-seen true)
+    (check "solstice.com renders 4 distinct Mode 13h demo parts"
+           (len (list/unique hashes))
+           4)
+    (proc/write p "A\n")
+    (let ((al (proc/read-line p 2000)))
+      (let ((ap (str/split (str/trim al) " ")))
+        (check "solstice.com synthesizes >=14000 real 22050Hz AdLib FM samples"
+               (>= (to-int (nth ap 1)) 14000) true)
+        (check "solstice.com FM waveform has real audible peak amplitude (>2000)"
+               (> (to-int (nth ap 2)) 2000) true)
+        (check "solstice.com FM waveform has >5000 non-silent samples"
+               (> (to-int (nth ap 3)) 5000) true)))
+    (proc/write p "K 1 27 1\nS 2000000\n")
+    (let ((ln (proc/read-line p 2000)))
+      (check "solstice.com exits cleanly on Esc" (str/starts-with? ln "F 3 1 0 ") true))
+    (proc/write p "Q\n")
+    (proc/wait p 1000))
+
+  ; 5. Run crt_test.com & verify INT 33h Mouse Left-Click + 8042 multi-key input!
+  (let ((p (proc/spawn (list cpu (str DEMO_DIR "/crt_test.com") fbp))))
+    (proc/write p "S 2000000\n")
+    (proc/read-line p 2000)
+    ; Target starts near (162, 73); left-click on it + hold Up/Right + Space!
+    (proc/write p "M 164 74 1\nK 72 0 1\nK 77 0 1\nK 57 32 1\nS 2000000\n")
+    (let ((ln (proc/read-line p 2000)))
+      (check "crt_test.com responds to INT 33h click + Space with AdLib SFX"
+             (str/starts-with? ln "F 19 0 0 ")
+             true))
+    (proc/write p "K 1 27 1\nS 2000000\n")
+    (let ((ln (proc/read-line p 2000)))
+      (check "crt_test.com exits cleanly on Esc" (str/starts-with? ln "F 3 1 0 ") true))
+    (proc/write p "Q\n")
+    (proc/wait p 1000))
+
+  ; 6. Round-1 hardening regressions: IDIV INT32_MIN/-1, REP budget, port 61h toggle, INT 21h/40h + backslash escape, Shift keys!
+  (let ((idiv-com (path/join tmpd "idiv.com"))
+        (rep-com  (path/join tmpd "rep.com"))
+        (p61-com  (path/join tmpd "p61.com"))
+        (bs-com   (path/join tmpd "bs.com")))
+    ; mov dx,8000h; xor ax,ax; mov bx,-1; idiv bx; mov ax,4C00h; int 21h -> triggers INT 0 Divide overflow (exit 1, no host SIGFPE!)
+    (fs/write-bytes idiv-com (list 186 0 128 49 192 187 255 255 247 251 184 0 76 205 33))
+    (let ((r (dos-run (list "--backend" "headless" "--no-audio" "--dump-text" idiv-com))))
+      (check "IDIV INT32_MIN/-1 triggers INT 0 Divide overflow without host SIGFPE"
+             (and (get r "ok") (= (get r "exit_code") 1) (str/contains? (get r "text" "") "Divide overflow")) true))
+    ; Infinite REP STOSB loop must finish 1 frame within budget (never hang!)
+    (fs/write-bytes rep-com (list 184 0 160 142 192 191 0 0 185 255 255 243 170 235 246))
+    (let ((r (dos-run (list "--backend" "headless" "--no-audio" "--frames" "2" rep-com))))
+      (check "infinite REP STOSB respects frame step budget" (and (get r "ok") (= (get r "frames") 2)) true))
+    ; Port 61h refresh toggle wait loop must exit immediately (not spin forever!)
+    (fs/write-bytes p61-com (list 228 97 36 16 136 196 228 97 36 16 56 224 116 248 205 32))
+    (let ((r (dos-run (list "--backend" "headless" "--no-audio" p61-com))))
+      (check "port 61h bit 4 refresh toggle exits wait loop" (and (get r "ok") (= (get r "exit_code") 0)) true))
+    ; INT 21h AH=40h stdout write of "C:\new" (must NOT corrupt \n into newline!)
+    ; mov ah,40h; mov bx,1; mov cx,6; mov dx,0110h; int 21h; int 20h; db "C:\new"
+    (fs/write-bytes bs-com (list 180 64 187 1 0 185 6 0 186 16 1 205 33 205 32 144 67 58 92 110 101 119))
+    (let ((r (dos-run (list "--backend" "headless" "--no-audio" "--dump-text" bs-com))))
+      (check "INT 21h/40h writes stdout and preserves literal C:\\new" (get r "text") "C:\\new"))
+    ; Unknown flag rejected cleanly
+    (let ((ue (try (dos-run (list "--bogus-flag" idiv-com)) (catch e (to-str e)))))
+      (check "dos-run rejects unknown flag" (str/contains? ue "unknown option") true))
+
+    ; ---- 6. TODO-005 Retro Fidelity: 386 66h REP STOSD, Authentic VGA Palette 32..255, Mode 13h Teletype, INT 21h/0Ah & 18.2Hz Tick ----
+    ; 386 66h: mov ax,13h; int 10h; mov ax,0a000h; mov es,ax; xor di,di; mov cx,4;
+    ;          db 66h; mov eax,0x04200201 (bytes 01,02,20h=32,04); rep db 66h; stosd; int 20h
+    (let ((p386 (path/join tmpd "p386.com"))
+          (fb386 (path/join tmpd "fb386.bin"))
+          (bin (dos-ensure-cpu)))
+      (fs/write-bytes p386 (list 184 19 0 205 16
+                                 184 0 160 142 192 49 255 185 4 0
+                                 102 184 1 2 32 4
+                                 243 102 171 205 32))
+      (let ((pr (proc/run (list bin p386 fb386) (map "stdin" "S 10000\nQ\n"))))
+        (let ((raw (fs/read-bytes fb386)))
+          (check "386 66h MOV EAX,imm32 + REP STOSD writes 4 dwords (16 bytes) to VRAM"
+                 (and (= (get pr "code") 0) (= (len raw) 64768)
+                      (= (nth raw 0) 1) (= (nth raw 1) 2) (= (nth raw 2) 32) (= (nth raw 3) 4)
+                      (= (nth raw 12) 1) (= (nth raw 15) 4)) true)
+          ; Authentic IBM VGA default palette: entry 32 = bright blue (0,0,255), entry 40 = bright red (255,0,0), entry 248 = black (0,0,0)
+          (let ((p32r (nth raw (+ 64000 (* 32 3))) ) (p32g (nth raw (+ 64000 (* 32 3) 1))) (p32b (nth raw (+ 64000 (* 32 3) 2)))
+                (p40r (nth raw (+ 64000 (* 40 3))) ) (p40g (nth raw (+ 64000 (* 40 3) 1))) (p40b (nth raw (+ 64000 (* 40 3) 2)))
+                (p248r (nth raw (+ 64000 (* 248 3)))) (p248g (nth raw (+ 64000 (* 248 3) 1))) (p248b (nth raw (+ 64000 (* 248 3) 2))))
+            (check "Authentic IBM VGA palette entries 32..255 (idx32=blue, idx40=red, idx248=black)"
+                   (and (= p32r 0) (= p32g 0) (= p32b 255)
+                        (= p40r 255) (= p40g 0) (= p40b 0)
+                        (= p248r 0) (= p248g 0) (= p248b 0)) true)))))
+    ; Mode 13h BIOS teletype (INT 10h AH=0Eh BL=15): renders 8x8 ROM font directly to 0xA0000
+    (let ((m13t (path/join tmpd "m13tty.com"))
+          (fb13 (path/join tmpd "fb13.bin"))
+          (bin (dos-ensure-cpu)))
+      (fs/write-bytes m13t (list 184 19 0 205 16 184 65 14 187 15 0 205 16 205 32))
+      (let ((pr (proc/run (list bin m13t fb13) (map "stdin" "S 10000\nQ\n"))))
+        (let ((raw (fs/read-bytes fb13)) (lit 0) (gy 0))
+          (while (< gy 8)
+            (let ((gx 0))
+              (while (< gx 8)
+                (when (= (nth raw (+ (* gy 320) gx)) 15) (set! lit (+ lit 1)))
+                (set! gx (+ gx 1))))
+            (set! gy (+ gy 1)))
+          (check "Mode 13h BIOS teletype draws 8x8 ROM glyph 'A' onto 0xA0000"
+                 (and (= (get pr "code") 0) (>= lit 20)) true))))
+    ; INT 21h AH=0Ah buffered line input (backspace editing + CR termination) + 18.2 Hz BIOS tick pacing
+    ; Code at 0100h: mov ah,0Ah; mov dx,0120h; int 21h;
+    ;                mov bl,[0121h]; mov bh,0; mov byte [bx+0122h],'$';
+    ;                mov ah,09h; mov dx,0122h; int 21h; int 20h
+    ; Buffer at 0120h (offset 32): db 10, 0, ...
+    (let ((lin-com (path/join tmpd "linein.com"))
+          (lin-fb  (path/join tmpd "linein.bin"))
+          (bin (dos-ensure-cpu)))
+      (let ((code (list 180 10 186 32 1 205 33           ; mov ah,0Ah; mov dx,0120h; int 21h (7B)
+                        138 30 33 1 183 0                ; mov bl,[0121h]; mov bh,0 (6B)
+                        198 135 34 1 36                  ; mov byte [bx+0122h], '$' (5B)
+                        180 9 186 34 1 205 33 205 32)))  ; mov ah,09h; mov dx,0122h; int 21h; int 20h (9B) -> 27B
+        (while (< (len code) 32) (set! code (push code 144)))
+        (set! code (concat code (list 10 0 0 0 0 0 0 0 0 0 0 0)))
+        (fs/write-bytes lin-com code))
+      ; Feed 'A', 'X', Backspace, 'B', Enter across frames -> expect "AB" printed!
+      (let ((in-cmds "K 30 65 1\nK 45 88 1\nK 14 8 1\nS 5000\nK 48 66 1\nK 28 13 1\nS 5000\nT\nQ\n"))
+        (let ((pr (proc/run (list bin lin-com lin-fb) (map "stdin" in-cmds))))
+          (check "INT 21h AH=0Ah buffered line input handles backspace and returns AB"
+                 (and (= (get pr "code") 0) (str/contains? (get pr "out") "AB")) true))))
+    ; Exact 18.2065 Hz BIOS tick pacing: run 60 frames in tight loop reading 0040:006C -> 18 ticks (not 20!)
+    (let ((tk-com (path/join tmpd "tick.com"))
+          (tk-fb  (path/join tmpd "tick.bin"))
+          (bin (dos-ensure-cpu)))
+      ; Loop 60 frames waiting for vsync (port 3DAh bit 3), then read BDA 0040:006C -> exit code!
+      ; mov cx,60; L1: mov dx,3DAh; W1: in al,dx; test al,8; jnz W1; W2: in al,dx; test al,8; jz W2; loop L1;
+      ; xor ax,ax; mov es,ax; mov al,[es:046Ch]; mov ah,4Ch; int 21h
+      (fs/write-bytes tk-com (list 185 60 0
+                                   186 218 3
+                                   236 168 8 117 251
+                                   236 168 8 116 251
+                                   226 241
+                                   49 192 142 192
+                                   38 160 108 4
+                                   180 76 205 33))
+      (let ((cmds (str (str/repeat "S 20000\n" 62) "Q\n")))
+        (let ((pr (proc/run (list bin tk-com tk-fb) (map "stdin" cmds))))
+          ; Look for halted=1 with exit_code=18 (60 frames * 18.2065 / 60 = 18 ticks!)
+          (check "BIOS tick 0040:006C paces at exact 18.2 Hz (18 ticks per 60 frames)"
+                 (str/contains? (get pr "out") "F 3 1 18 ") true))))
+
+    ; ---- 7. Round-1 regressions (5.1..5.3): 386 op32 suite, Mode 13h cursor reset on AH=00h, glyph bg clear ----
+    ; 5.1: 386 66h IMUL imm8/imm32, PUSHAD/POPAD, PUSHFD/POPFD, FF /0 /1 /6 dword, LEA zero-ext, near Jcc/CALL/RET/JMP + SP balance
+    (let ((op32-com (path/join tmpd "op32.com")))
+      (fs/write-bytes op32-com
+        (list 102 184 0 0 1 0                    ; mov eax, 0x00010000
+              102 107 192 3                      ; imul eax, eax, 3 -> 0x00030000
+              102 105 216 0 1 0 0                ; imul ebx, eax, 0x00000100 -> 0x03000000
+              102 96                             ; pushad
+              102 49 192 102 49 219              ; xor eax,eax; xor ebx,ebx
+              102 97                             ; popad -> restores eax, ebx, SP
+              248 102 156 249 102 157            ; clc; pushfd; stc; popfd -> CF=0
+              102 131 208 0                      ; adc eax, 0 -> stays 0x00030000 iff CF=0
+              102 199 6 0 2 255 255 0 0          ; mov dword [0200h], 0x0000FFFF
+              102 255 6 0 2                      ; inc dword [0200h] -> 0x00010000
+              102 255 54 0 2                     ; push dword [0200h]
+              102 90                             ; pop edx -> 0x00010000
+              102 255 14 0 2                     ; dec dword [0200h] -> 0x0000FFFF
+              102 185 255 255 255 255            ; mov ecx, 0xFFFFFFFF
+              102 141 14 52 18                   ; lea ecx, [1234h] -> 0x00001234 (rh[CX]=0)
+              57 192                             ; cmp ax, ax (ZF=1)
+              102 15 132 2 0 0 0                 ; jz +2 (rel32)
+              102 64                             ; inc eax (skipped)
+              102 232 6 0 0 0                    ; call +6 (rel32, pushes 32-bit IP)
+              102 233 4 0 0 0                    ; jmp +4 (rel32)
+              102 64 102 195                     ; subr: inc eax (-> 0x00030001); ret (op32)
+              49 246                             ; xor si, si
+              102 61 1 0 3 0 116 1 70            ; cmp eax, 0x00030001; jz +1; inc si
+              102 129 251 0 0 0 3 116 1 70       ; cmp ebx, 0x03000000; jz +1; inc si
+              102 129 250 0 0 1 0 116 1 70       ; cmp edx, 0x00010000; jz +1; inc si
+              102 129 249 52 18 0 0 116 1 70     ; cmp ecx, 0x00001234; jz +1; inc si
+              102 129 62 0 2 255 255 0 0 116 1 70 ; cmp dword [0200h], 0x0000FFFF; jz +1; inc si
+              129 252 254 255 116 1 70           ; cmp sp, 0xFFFE; jz +1; inc si
+              137 240 180 76 205 33))            ; mov ax, si; mov ah, 4Ch; int 21h
+      (let ((r (dos-run (list "--backend" "headless" "--no-audio" op32-com))))
+        (check "5.1 386 op32 IMUL/PUSHAD/POPAD/PUSHFD/POPFD/FF/LEA/Jcc/CALL/RET/JMP all pass with SP balanced"
+               (and (get r "ok") (= (get r "exit_code") 0)) true)))
+
+    ; 5.2 & 5.3: Mode 13h AH=00h resets cursor to (0,0) AND Mode 13h glyph draw clears background pixels to 0
+    (let ((m13c (path/join tmpd "m13clr.com"))
+          (fb13c (path/join tmpd "fb13clr.bin"))
+          (bin (dos-ensure-cpu)))
+      ; Move cursor to (10,5), switch to Mode 13h (must reset cursor to 0,0), write '#' col 15, then '\b', ' ', 'A', exit
+      (fs/write-bytes m13c
+        (list 180 2 183 0 186 10 5 205 16        ; mov ah,2; mov bh,0; mov dx,050Ah; int 10h
+              184 19 0 205 16                    ; mov ax,0013h; int 10h -> cur=(0,0)
+              184 35 14 187 15 0 205 16          ; mov ax,0E23h ('#'); mov bx,000Fh; int 10h
+              184 8 14 205 16                    ; mov ax,0E08h ('\b'); int 10h
+              184 32 14 205 16                   ; mov ax,0E20h (' '); int 10h -> clears cell (0,0) to 0
+              184 65 14 205 16                   ; mov ax,0E41h ('A'); int 10h -> draws at cell (1,0)
+              205 32))                           ; int 20h
+      (let ((pr (proc/run (list bin m13c fb13c) (map "stdin" "S 10000\nQ\n"))))
+        (let ((raw (fs/read-bytes fb13c)) (lit0 0) (lit1 0) (gy 0))
+          (while (< gy 8)
+            (let ((gx 0))
+              (while (< gx 8)
+                (when (not (= (nth raw (+ (* gy 320) gx)) 0)) (set! lit0 (+ lit0 1)))
+                (when (= (nth raw (+ (* gy 320) (+ 8 gx))) 15) (set! lit1 (+ lit1 1)))
+                (set! gx (+ gx 1))))
+            (set! gy (+ gy 1)))
+          (check "5.2 & 5.3 Mode 13h AH=00h resets cursor to (0,0) and space erases '#' background cleanly"
+                 (and (= (get pr "code") 0) (= lit0 0) (>= lit1 20)) true)))))
+
+  (gfx/fb-free fb)
+  (fs/rm tmpd))
+
+(println (str "vm/dos test_dos.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
+(if (> FAIL 0) (sys/exit 1) (sys/exit 0))

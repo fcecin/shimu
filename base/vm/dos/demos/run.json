@@ -1,0 +1,47 @@
+{
+  "title": "MS-DOS 8086 .COM Demos (VGA Mode 13h + AdLib FM)",
+  "entries": [
+    {
+      "name": "Solstice (VGA Mode 13h + AdLib FM)",
+      "target": "solstice.com",
+      "args": ["--scale", "3"],
+      "badge": "Cart",
+      "desc": "16-bit x86 real-mode VGA 320x200x256 plasma & synth intro"
+    },
+    {
+      "name": "Fire256 (253-byte VGA fire demo)",
+      "target": "fire256.com",
+      "args": ["--scale", "3"],
+      "badge": "Cart",
+      "desc": "253-byte MS-DOS Mode 13h fire effect"
+    },
+    {
+      "name": "CRT Test Pattern",
+      "target": "crt_test.com",
+      "args": ["--scale", "3"],
+      "badge": "Cart",
+      "desc": "VGA DAC palette, text mode & mouse test pattern"
+    },
+    {
+      "name": "Greetz80 (80x25 CP437 text mode)",
+      "target": "greetz80.com",
+      "args": ["--scale", "2"],
+      "badge": "Cart",
+      "desc": "Classic 80x25 DOS text-mode greeting demo"
+    }
+  ],
+  "handles": [
+    {
+      "verb": "assemble+run",
+      "scope": "subtree",
+      "priority": 75,
+      "exts": [".asm"],
+      "badge": "8086 Build",
+      "label": "assemble .asm -> boot in MS-DOS VM",
+      "steps": [
+        { "script": "$SHIMU_HOME/base/vm/dos/asm86.shimu", "args": ["{{file}}", "-o", "{{tmp_dir}}/shimu_dos_{{file_stem}}.com"] },
+        { "script": "$SHIMU_HOME/base/vm/dos/dos.shimu", "args": ["{{tmp_dir}}/shimu_dos_{{file_stem}}.com", "{{args}}"] }
+      ]
+    }
+  ]
+}

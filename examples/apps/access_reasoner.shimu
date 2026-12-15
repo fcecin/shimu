@@ -1,0 +1,511 @@
+#!/usr/bin/env shimu
+; examples/apps/access_reasoner.shimu - RBAC/ABAC policy and software supply chain reasoner
+;
+; A policy file (TOML) gives roles, users, attribute rules (ABAC) and separation of duty
+; (SoD) constraints. A deps file (TOML) gives the resolved dependencies of a project and the
+; security advisories. Small datalog programs find the transitive roles, the effective
+; permissions, the SoD violations, the dependency closure and the exposure to advisories.
+; `bundle` writes a ZIP archive with the report, the graph (SVG) and the two inputs. `verify`
+; calculates the archive again from its inputs. A command returns {"code" "out" "err"} and
+; only `main` prints, thus the self-test runs the same code as the command line.
+
+(def PROG "access_reasoner")
+
+(def USAGE (str/join (list
+  "Usage: shimu examples/apps/access_reasoner.shimu <command> [--json] <args>"
+  ""
+  "Commands:"
+  "  access <policy.toml>                        Roles and permissions of each user, SoD violations"
+  "  check <policy.toml> <user> <permission>     Decide one request (exit 0 = allow, 1 = deny)"
+  "  supply <deps.toml>                          Advisories, version drift, cycles and build order"
+  "  graph <deps.toml> <out.svg>                 Write the dependency graph as SVG"
+  "  bundle <policy.toml> <deps.toml> <out.zip>  Write the audit bundle"
+  "  verify <bundle.zip>                         Calculate the bundle again from its inputs, compare"
+  "Options: --json (access, supply: print JSON), -h or --help, --self-test"
+  ""
+  "Policy: [roles.R] inherits = [roles], permissions = [names]"
+  "        [users.U] roles = [roles]; the other keys are attributes (string, integer, boolean)"
+  "        [[abac]] name, role, grant = permission, when = { attribute = value, ... }"
+  "        [[sod]] name, roles = [...] or permissions = [...]; a user can hold only one of them"
+  "Deps:   [project] and [packages.P] version, dependencies = { P = \"SemVer range\" }"
+  "        [[advisories]] id, package, vulnerable = \"SemVer range\", severity"
+  "Exit:   0 = success, 1 = failure, deny or difference, 2 = incorrect command line") "\n"))
+
+; ---- Results and errors ----------------------------------------------------
+(def USAGE-TAG "usage: ")
+(defn result (code out err) (map "code" code "out" out "err" err))
+(defn usage-error (msg) (error (str USAGE-TAG msg)))
+(defn empty? (xs) (= (len xs) 0))
+(defn scalar? (v) (or (str? v) (int? v) (bool? v)))
+(defn lines (xs f) (str/join (list/map (fn (x) (str (f x) "\n")) xs) ""))
+
+(defn need (m key where)
+  (let ((v (get m key))) (if (nil? v) (error (str where ": missing \"" key "\"")) v)))
+
+(defn require-known (kind used known)
+  (let ((unknown (set/diff used known)))
+    (unless (empty? unknown) (error (str "unknown " kind " " (str/join (list/map repr unknown) ", "))))))
+
+; ---- Datalog ---------------------------------------------------------------
+; datalog/query scans all facts for each atom of each rule in each round. Thus an analysis
+; is a chain of small programs, and each program gets only the facts that its rules read.
+; A lambda call is slow in the sh runtime, thus the helpers for each fact use builtins.
+(defn rule (head & body) (map "head" head "body" body))
+(defn tag (pred rows) (list/zip-with concat (list/repeat (len rows) (list pred)) rows))
+(defn pairs-of (x ys) (list/zip (list/repeat (len ys) x) ys))
+(defn solve (facts rules goal) (list/map rest (datalog/query facts rules goal)))
+
+; group maps the first column of ROWS to the list of (f row) for its rows, in order.
+(defn group (rows f) (map/map-vals (fn (rs) (list/map f rs)) (list/group-by first rows)))
+
+(def CLOSURE (list (rule '("reach" "?a" "?b") '("edge" "?a" "?b"))
+                   (rule '("reach" "?a" "?c") '("edge" "?a" "?b") '("reach" "?b" "?c"))))
+
+; closure gives each pair (a b) such that a path of EDGES goes from a to b.
+(defn closure (edges) (solve (tag "edge" edges) CLOSURE '("reach" "?a" "?b")))
+(defn on-cycle (names reach) (list/filter (fn (n) (list/contains? reach (list n n))) names))
+
+; ---- Policy ----------------------------------------------------------------
+(def ROLE-RULES (list (rule '("has_role" "?u" "?r") '("assigned" "?u" "?r"))
+                      (rule '("has_role" "?u" "?s") '("assigned" "?u" "?r") '("senior" "?r" "?s"))))
+
+(def GRANT-RULE (rule '("grant" "?u" "?p" "?r") '("role_perm" "?r" "?p") '("has_role" "?u" "?r")))
+
+(def SOD-RULES (list
+  (rule '("violation" "?c" "?u" "?a" "?b")
+        '("sod_perm" "?c" "?a" "?b") '("grant" "?u" "?a" "?s") '("grant" "?u" "?b" "?t"))
+  (rule '("violation" "?c" "?u" "?a" "?b")
+        '("sod_role" "?c" "?a" "?b") '("has_role" "?u" "?a") '("has_role" "?u" "?b"))))
+
+; abac-compile compiles [[abac]] entries into parameterized Datalog facts + rules so
+; policy values (including '?'-prefixed strings) are always bound as ground constants,
+; never interpreted as Datalog wildcards or unbound variables.
+(defn abac-compile (abac)
+  (let ((facts (list)) (rules (list)) (idx 0))
+    (while (< idx (len abac))
+      (let ((a (nth abac idx))
+            (where (str "abac " (repr (get a "name"))))
+            (nm (need a "name" where))
+            (role (need a "role" where))
+            (grant (need a "grant" where))
+            (id (str "abac:" nm))
+            (rkey (str "r:" idx))
+            (ws (entries (get a "when" (map))))
+            (body (list (list "abac_head" rkey "?r" "?p")
+                        (list "has_role" "?u" "?r")))
+            (j 0))
+        (set! facts (push facts (list "abac_head" rkey role grant)))
+        (while (< j (len ws))
+          (let ((kv (nth ws j))
+                (kv-var (str "?k" j))
+                (vv-var (str "?v" j)))
+            (set! facts (push facts (list "abac_w" rkey j (first kv) (nth kv 1))))
+            (set! body (push body (list "abac_w" rkey j kv-var vv-var)))
+            (set! body (push body (list "attr" "?u" kv-var vv-var))))
+          (set! j (+ j 1)))
+        (set! rules (push rules (apply rule (concat (list (list "grant" "?u" "?p" id)) body)))))
+      (set! idx (+ idx 1)))
+    (map "facts" facts "rules" rules)))
+
+; items gives a pair (name x) for each x in the list FIELD of each entry of TABLE.
+(defn items (table field)
+  (list/flat-map (fn (kv) (pairs-of (first kv) (get (nth kv 1) field (list)))) (entries table)))
+
+; pairs gives each pair of two elements of XS. (a b c) gives (a b) (a c) (b c).
+(defn pairs (xs) (list/flat-map (fn (i) (pairs-of (nth xs i) (list/drop xs (+ i 1)))) (range (len xs))))
+
+(defn sod-facts (sod field pred)
+  (list/flat-map (fn (c) (tag pred (tag (need c "name" "sod") (pairs (get c field (list)))))) sod))
+
+; attributes gives a triple (user key value) for each scalar attribute of each user.
+(defn attributes (users)
+  (list/flat-map
+    (fn (kv) (tag (first kv) (list/filter (fn (a) (scalar? (list/last a))) (entries (dissoc (nth kv 1) "roles")))))
+    (entries users)))
+
+; role-closure gives each pair (a b) such that role a inherits from role b. A role must not
+; inherit from itself.
+(defn role-closure (names inherits)
+  (let ((senior (closure inherits)) (cycle (on-cycle names senior)))
+    (unless (empty? cycle) (error (str "roles inherit from themselves: " (str/join cycle ", "))))
+    senior))
+
+(defn analyze-policy (policy)
+  (let ((roles (get policy "roles" (map)))
+        (users (get policy "users" (map)))
+        (abac (get policy "abac" (list)))
+        (sod (get policy "sod" (list)))
+        (abac-c (abac-compile abac))
+        (grant-rules (concat (list GRANT-RULE) (get abac-c "rules")))
+        (inherits (items roles "inherits"))
+        (assigned (items users "roles")))
+    (require-known "role" (concat (list/map list/last inherits) (list/map list/last assigned)
+                                  (list/map (fn (a) (get a "role")) abac)
+                                  (list/flat-map (fn (c) (get c "roles" (list))) sod))
+                   (keys roles))
+    (let ((senior (role-closure (keys roles) inherits))
+          (has-role (datalog/query (concat (tag "assigned" assigned) (tag "senior" senior))
+                                   ROLE-RULES '("has_role" "?u" "?r")))
+          (grants (datalog/query (concat has-role (tag "role_perm" (items roles "permissions"))
+                                         (tag "attr" (attributes users))
+                                         (get abac-c "facts"))
+                                 grant-rules '("grant" "?u" "?p" "?s")))
+          (violations (solve (concat has-role grants (sod-facts sod "permissions" "sod_perm")
+                                     (sod-facts sod "roles" "sod_role"))
+                             SOD-RULES '("violation" "?c" "?u" "?a" "?b")))
+          (roles-of (group (list/map rest has-role) list/last))
+          (grants-of (group (list/map rest grants) rest)))
+      (map "users" (map/from-entries
+                     (list/map (fn (u) (list u (map "roles" (get roles-of u (list))
+                                                    "permissions" (group (get grants-of u (list)) list/last))))
+                               (keys users)))
+           "violations" (list/map (fn (v) (map "constraint" (first v) "user" (nth v 1) "holds" (list/drop v 2)))
+                                  violations)))))
+
+; decide gives the answer to one request. A role or an ABAC rule must grant the permission.
+(defn decide (access user perm)
+  (let ((granted (get-in access (list "users" user "permissions"))))
+    (cond ((nil? granted) (error (str "unknown user " (repr user))))
+          ((has? granted perm)
+            (result 0 (str "ALLOW " user " " perm " (" (str/join (get granted perm) ", ") ")\n") ""))
+          (else (result 1 (str "DENY " user " " perm " (no role or rule grants it)\n") "")))))
+
+(defn format-access (access)
+  (str (table/format (list "USER" "ROLES" "PERMISSIONS")
+         (list/map (fn (kv) (list (first kv) (str/join (get (nth kv 1) "roles") " ")
+                                  (str/join (keys (get (nth kv 1) "permissions")) " ")))
+                   (entries (get access "users"))))
+       "\n"
+       (lines (get access "violations")
+         (fn (v) (str "SoD violation " (get v "constraint") ": " (get v "user") " holds "
+                      (str/join (get v "holds") " and "))))))
+
+; ---- Supply chain ----------------------------------------------------------
+(def EXPOSURE-RULES (list (rule '("exposed" "?b" "?v" "?b") '("vulnerable" "?b" "?v"))
+                          (rule '("exposed" "?a" "?v" "?b") '("vulnerable" "?b" "?v") '("reach" "?a" "?b"))))
+
+(defn satisfies? (version range where)
+  (try (semver/satisfies? version range) (catch e (error (str where ": " e)))))
+
+; sources maps each b of the (a b) PAIRS to the list of its a.
+(defn sources (pairs) (group (list/map list/reverse pairs) list/last))
+
+(defn analyze-deps (deps)
+  (let ((project (need deps "project" "deps"))
+        (root (need project "name" "deps: [project]"))
+        (pkgs (assoc (get deps "packages" (map)) root project))
+        (names (list/sort (keys pkgs)))
+        (version (fn (p) (get-in pkgs (list p "version"))))
+        (ranges (map/map-vals (fn (p) (get p "dependencies" (map))) pkgs))
+        (edges (list/flat-map (fn (p) (pairs-of p (keys (get ranges p)))) names)))
+    (list/map (fn (p) (unless (and (str? (version p)) (semver/valid? (version p)))
+                        (error (str "package " p ": invalid version " (repr (version p))))))
+              names)
+    (require-known "package" (list/map list/last edges) names)
+    (let ((drift (list/reject (fn (e) (satisfies? (version (list/last e)) (get-in ranges e) (str/join e " -> ")))
+                              edges))
+          (advisories (list/filter
+                        (fn (a) (let ((where (str "advisory " (need a "id" "advisory")))
+                                      (p (need a "package" where)))
+                                  (and (has? pkgs p) (satisfies? (version p) (need a "vulnerable" where) where))))
+                        (get deps "advisories" (list))))
+          (vulnerable (list/map (fn (a) (list (get a "package") (get a "id"))) advisories))
+          (reach (closure edges))
+          (exposed (solve (concat (tag "reach" reach) (tag "vulnerable" vulnerable))
+                          EXPOSURE-RULES '("exposed" "?a" "?v" "?b")))
+          (cycles (on-cycle names reach))
+          (reached-from (sources reach))
+          ; A package that reaches a cycle cannot be built. A package on a cycle reaches it.
+          (blocked (list/sort (list/unique (list/flat-map (fn (c) (get reached-from c)) cycles))))
+          (ok (set/diff names blocked))
+          (users (sources edges))
+          (status (fn (p) (cond ((list/contains? (list/map first vulnerable) p) "vulnerable")
+                                ((list/contains? cycles p) "cycle")
+                                ((list/contains? (list/map first exposed) p) "exposed")
+                                ((list/contains? blocked p) "blocked")
+                                (else "ok")))))
+      (map "project" (str root "@" (version root))
+           ; via gives the direct dependencies of the project that reach the vulnerable package.
+           "advisories" (list/map (fn (a) (let ((p (get a "package")) (id (get a "id")))
+                                            (map "id" id "severity" (get a "severity" "unknown")
+                                                 "package" (str p "@" (version p))
+                                                 "via" (list/filter (fn (d) (list/contains? exposed (list d id p)))
+                                                                    (keys (get ranges root))))))
+                                  advisories)
+           "drift" (list/map (fn (e) (map "from" (first e) "to" (list/last e) "range" (get-in ranges e)
+                                          "version" (version (list/last e))))
+                             drift)
+           "cycles" cycles
+           "blocked" (set/diff blocked cycles)
+           "build_order" (graph/topo-sort (map/from-entries
+                           (list/zip ok (list/map (fn (p) (set/intersect (get users p (list)) ok)) ok))))
+           "packages" (map/from-entries
+                        (list/map (fn (p) (list p (map "version" (version p) "status" (status p)
+                                                       "deps" (keys (get ranges p)))))
+                                  names))))))
+
+(defn format-supply (supply)
+  (str (get supply "project") ": " (len (get supply "packages")) " packages, "
+       (len (get supply "advisories")) " vulnerable\n"
+       (lines (get supply "advisories")
+         (fn (a) (str "  " (str/pad-right (get a "id") 14) (str/pad-right (get a "severity") 10)
+                      (str/pad-right (get a "package") 16)
+                      (cond
+                        ((= (get a "package") (get supply "project")) "affects the project directly")
+                        ((empty? (get a "via")) "not used by the project")
+                        (else (str "via " (str/join (get a "via") " ")))))))
+       (lines (get supply "drift")
+         (fn (d) (str "drift: " (get d "from") " needs " (get d "to") " " (get d "range")
+                      ", has " (get d "version"))))
+       (if (empty? (get supply "cycles")) ""
+         (str "cycle: " (str/join (get supply "cycles") " ")
+              "\nblocked: " (str/join (get supply "blocked") " ") "\n"))
+       "build order: " (str/join (get supply "build_order") " ") "\n"))
+
+; ---- SVG graph -------------------------------------------------------------
+(def COLORS (map "vulnerable" "#f4a6a6" "exposed" "#fde2a7" "cycle" "#d9c8f0" "blocked" "#dddddd" "ok" "#cfe8cf"))
+
+; render-graph draws an arc diagram. The packages are in build order from the top, and the
+; packages that cannot be built are at the bottom. An arc joins a package to each of its
+; dependencies. A long arc goes farther to the right, thus no arc crosses a box. The
+; status of a package sets the class and the color of its box, and shows in its label.
+(defn render-graph (supply)
+  (let ((pkgs (get supply "packages"))
+        (names (concat (get supply "build_order") (set/diff (keys pkgs) (get supply "build_order"))))
+        (row (map/from-entries (list/zip names (range (len names)))))
+        (mid (fn (p) (+ 24 (* 40 (get row p)))))
+        (arc (fn (p d) (let ((x (+ 250 (* 14 (math/abs (- (get row p) (get row d)))))))
+                         (list "path" (map "fill" "none" "stroke" "#777"
+                                           "d" (str "M230 " (mid p) " C" x " " (mid p) " " x " " (mid d)
+                                                    " 230 " (mid d))))))))
+    (svg/render (concat
+      (list "svg" (map "xmlns" "http://www.w3.org/2000/svg" "font-family" "monospace" "font-size" 12
+                       "width" (+ 260 (* 14 (len names))) "height" (+ 20 (* 40 (len names))))
+            (list "title" (str "Dependencies of " (get supply "project"))))
+      (list/flat-map (fn (p) (list/map (fn (d) (arc p d)) (get-in pkgs (list p "deps")))) names)
+      (list/flat-map (fn (p) (let ((status (get-in pkgs (list p "status"))))
+                               (list (list "rect" (map "class" status "fill" (get COLORS status) "stroke" "#333"
+                                                       "x" 10 "y" (- (mid p) 14) "width" 220 "height" 28))
+                                     (list "text" (map "x" 18 "y" (+ (mid p) 4))
+                                           (str p "@" (get-in pkgs (list p "version")) " " status)))))
+                     names)))))
+
+; ---- Audit bundle ----------------------------------------------------------
+(defn parse-toml (name text) (try (toml/parse text) (catch e (error (str name ": " e)))))
+
+; audit-files gives the entries of the bundle. They depend only on the two inputs, thus
+; verify can calculate them again.
+(defn audit-files (policy-text deps-text)
+  (let ((access (analyze-policy (parse-toml "policy" policy-text)))
+        (supply (analyze-deps (parse-toml "deps" deps-text))))
+    (map "report.json" (str (json/encode (map "inputs" (map "policy.toml" (hash/sha256 policy-text)
+                                                            "deps.toml" (hash/sha256 deps-text))
+                                              "access" access "supply" supply)) "\n")
+         "graph.svg" (str (render-graph supply) "\n")
+         "inputs/policy.toml" policy-text
+         "inputs/deps.toml" deps-text)))
+
+; STORE entries make the same archive bytes in the C runtime and in the sh runtime.
+(defn write-bundle (path files)
+  (fs/write-bytes path (zip/create (list/map (fn (kv) (map "name" (first kv) "data" (nth kv 1) "compress" false))
+                                             (entries files)))))
+
+; read-bundle maps the name of each entry to its bytes.
+(defn read-bundle (path)
+  (map/from-entries (list/map (fn (e) (list (get e "name") (get e "bytes"))) (zip/extract (fs/read-bytes path)))))
+
+; bundle-diff gives the names of the entries that are missing, extra or different.
+(defn bundle-diff (want got)
+  (list/filter (fn (k) (not (= (get want k) (get got k)))) (list/sort (set/union (keys want) (keys got)))))
+
+; ---- Commands --------------------------------------------------------------
+(defn load (path) (parse-toml path (fs/read path)))
+(defn emit (json? value text) (result 0 (if json? (str (json/encode value true) "\n") text) ""))
+
+; verify compares bytes. In the sh runtime str/from-bytes is slow, thus only the two inputs
+; become text.
+(defn cmd-verify (args json?)
+  (let ((path (first args))
+        (got (read-bundle path))
+        (input (fn (name) (str/from-bytes (need got name path))))
+        (want (audit-files (input "inputs/policy.toml") (input "inputs/deps.toml")))
+        (bad (bundle-diff (map/map-vals str/to-bytes want) got)))
+    (if (empty? bad)
+      (result 0 (str "ok " path ": " (len got) " entries match the inputs\n") "")
+      (result 1 (str "FAIL " path ": " (str/join bad ", ") " do not match the inputs\n") ""))))
+
+; Each command is (number of arguments, function of the arguments and of --json).
+(def COMMANDS (map
+  "access" (list 1 (fn (args json?)
+                     (let ((a (analyze-policy (load (first args))))) (emit json? a (format-access a)))))
+  "check" (list 3 (fn (args json?) (decide (analyze-policy (load (first args))) (nth args 1) (nth args 2))))
+  "supply" (list 1 (fn (args json?)
+                     (let ((s (analyze-deps (load (first args))))) (emit json? s (format-supply s)))))
+  "graph" (list 2 (fn (args json?)
+                    (fs/write (nth args 1) (str (render-graph (analyze-deps (load (first args)))) "\n"))
+                    (result 0 (str "wrote " (nth args 1) "\n") "")))
+  "bundle" (list 3 (fn (args json?)
+                     (write-bundle (nth args 2) (audit-files (fs/read (first args)) (fs/read (nth args 1))))
+                     (result 0 (str "wrote " (nth args 2) "\n") "")))
+  "verify" (list 1 cmd-verify)))
+
+(def FLAGS (list "--json" "--help" "-h" "--self-test"))
+
+(defn run (argv)
+  (try
+    (let ((flags (list)) (args (list)) (after-dd false) (i 0) (n (len argv)))
+      (while (< i n)
+        (let ((a (nth argv i)))
+          (cond
+            (after-dd (set! args (push args a)))
+            ((= a "--") (set! after-dd true))
+            ((str/starts-with? a "-") (set! flags (push flags a)))
+            (else (set! args (push args a)))))
+        (set! i (+ i 1)))
+      (let ((unknown (set/diff flags FLAGS))
+            (cmd (get COMMANDS (or (first args) ""))))
+        (cond
+          ((not (empty? unknown)) (usage-error (str "unknown option " (first unknown))))
+          ((or (list/contains? flags "--help") (list/contains? flags "-h")) (result 0 (str USAGE "\n") ""))
+          ((list/contains? flags "--self-test") (self-test))
+          ((empty? args) (result 2 "" USAGE))
+          ((nil? cmd) (usage-error (str "unknown command " (first args))))
+          ((not (= (len (rest args)) (first cmd)))
+            (usage-error (str (first args) ": needs " (first cmd) " arguments")))
+          (else ((nth cmd 1) (rest args) (list/contains? flags "--json"))))))
+    (catch e
+      (if (str/starts-with? e USAGE-TAG)
+        (result 2 "" (str PROG ": " (str/strip-prefix e USAGE-TAG) " (see --help)"))
+        (result 1 "" (str PROG ": " e))))))
+
+; ---- Self-test -------------------------------------------------------------
+; The samples are small because the sh runtime is slow. They still have a role chain, an
+; ABAC grant and an ABAC denial, both kinds of SoD, drift, a transitive advisory, an
+; advisory for a package that the project does not use, and a cycle that blocks a package.
+(def SAMPLE-POLICY (str/join (list
+  "abac = [ { name = 'oncall-deploy', role = 'dev', grant = 'deploy', when = { oncall = true } } ]"
+  "sod = [ { name = 'author-approver', permissions = ['write', 'approve'] },"
+  "        { name = 'dev-auditor', roles = ['dev', 'auditor'] } ]"
+  "[roles]"
+  "viewer = { permissions = ['read'] }"
+  "dev = { inherits = ['viewer'], permissions = ['write'] }"
+  "lead = { inherits = ['dev'], permissions = ['approve'] }"
+  "auditor = { inherits = ['viewer'], permissions = ['audit'] }"
+  "[users]"
+  "ann = { roles = ['dev', 'auditor'], oncall = true }"
+  "bob = { roles = ['lead'], oncall = false }" "") "\n"))
+
+(def SAMPLE-DEPS (str/join (list
+  "advisories = [ { id = 'ADV-1', package = 'tls', vulnerable = '>=1.0.0 <1.2.5', severity = 'high' },"
+  "               { id = 'ADV-2', package = 'log', vulnerable = '<1.0.0 || >=2.0.0', severity = 'low' },"
+  "               { id = 'ADV-3', package = 'yaml', vulnerable = '^5.0.0', severity = 'medium' } ]"
+  "[project]"
+  "name = 'app'"
+  "version = '1.0.0'"
+  "dependencies = { http = '^2.0.0', log = '~1.4.0' }"
+  "[packages]"
+  "http = { version = '2.3.1', dependencies = { tls = '^1.0.0', log = '>=1.5.0' } }"
+  "tls = { version = '1.2.0' }"
+  "log = { version = '1.4.7' }"
+  "yaml = { version = '5.0.1' }"
+  "a = { version = '1.0.0', dependencies = { b = '^1.0.0' } }"
+  "b = { version = '1.0.0', dependencies = { a = '^1.0.0' } }"
+  "c = { version = '1.0.0', dependencies = { a = '^1.0.0' } }" "") "\n"))
+
+(def CHECKS 0)
+(def FAILURES "")
+
+(defn check (label got want)
+  (set! CHECKS (+ CHECKS 1))
+  (unless (= got want)
+    (set! FAILURES (str FAILURES "FAIL: " label "\n  got:  " (repr got) "\n  want: " (repr want) "\n"))))
+
+(defn error-of (thunk) (try (do (thunk) nil) (catch e e)))
+(defn count-of (text sub) (- (len (str/split text sub)) 1))
+(defn statuses (supply) (map/map-vals (fn (p) (get p "status")) (get supply "packages")))
+
+; with-temp-dir removes the directory after success, after an error and after a signal.
+(defn with-temp-dir (body)
+  (let ((dir (fs/mktemp (str "shimu_" PROG "_") true)) (signals (list "INT" "TERM" "HUP")))
+    (list/map (fn (s) (sys/trap s (fn (sig) (fs/rm dir) (sys/exit 130)))) signals)
+    (let ((failure (error-of (fn () (body dir)))))
+      (fs/rm dir)
+      (list/map (fn (s) (sys/trap s "default")) signals)
+      (unless (nil? failure) (error failure)))))
+
+; The sh runtime gets slower as it keeps more values. Thus the archive checks go first, with
+; small files, and the checks of the sample use one analysis.
+(defn self-test ()
+  (with-temp-dir
+    (fn (dir)
+      (let ((at (fn (name) (path/join dir name)))
+            (out (fn (& argv)
+                   (let ((r (run argv)))
+                     (list (get r "code") (str/replace (str (get r "out") (get r "err")) (str dir "/") ""))))))
+        (fs/write (at "p.toml") "[roles]\nops = { permissions = ['deploy'] }\n[users]\nzoe = { roles = ['ops'] }")
+        (fs/write (at "d.toml") "[project]\nname = 'app'\nversion = '1.0.0'\n")
+        (check "bundle, then verify"
+          (list (out "bundle" (at "p.toml") (at "d.toml") (at "a.zip")) (out "verify" (at "a.zip")))
+          (list (list 0 "wrote a.zip\n") (list 0 "ok a.zip: 4 entries match the inputs\n")))
+        (check "command line errors"
+          (list (out "check" (at "p.toml")) (out "access" (at "none.toml")) (out "supply" "--yaml" "x"))
+          (list (list 2 "access_reasoner: check: needs 3 arguments (see --help)")
+                (list 1 "access_reasoner: fs/read: cannot read 'none.toml'")
+                (list 2 "access_reasoner: unknown option --yaml (see --help)"))))))
+  (let ((files (audit-files SAMPLE-POLICY SAMPLE-DEPS))
+        (report (json/parse (get files "report.json")))
+        (access (get report "access"))
+        (supply (get report "supply"))
+        (svg (get files "graph.svg")))
+    (check "verify finds a changed report and a missing graph"
+      (bundle-diff files (-> files (dissoc "graph.svg")
+                                   (update "report.json" (fn (r) (str/replace r "bob" "eve")))))
+      (list "graph.svg" "report.json"))
+    (check "access" (str/lines (format-access access))
+      (list "| USER | ROLES              | PERMISSIONS             |"
+            "| ---- | ------------------ | ----------------------- |"
+            "| ann  | auditor dev viewer | audit deploy read write |"
+            "| bob  | dev lead viewer    | approve read write      |"
+            "SoD violation author-approver: bob holds write and approve"
+            "SoD violation dev-auditor: ann holds dev and auditor"))
+    (check "decisions" (list/map (fn (q) (get (decide access (first q) (nth q 1)) "out"))
+                                 (list (list "ann" "deploy") (list "bob" "deploy") (list "bob" "read")))
+      (list "ALLOW ann deploy (abac:oncall-deploy)\n" "DENY bob deploy (no role or rule grants it)\n"
+            "ALLOW bob read (viewer)\n"))
+    (check "supply" (str/lines (format-supply supply))
+      (list "app@1.0.0: 8 packages, 2 vulnerable"
+            "  ADV-1         high      tls@1.2.0       via http"
+            "  ADV-3         medium    yaml@5.0.1      not used by the project"
+            "drift: http needs log >=1.5.0, has 1.4.7"
+            "cycle: a b"
+            "blocked: c"
+            "build order: log tls http app yaml"))
+    (check "statuses" (statuses supply)
+      (map "a" "cycle" "app" "exposed" "b" "cycle" "c" "blocked" "http" "exposed" "log" "ok" "tls" "vulnerable"
+           "yaml" "vulnerable"))
+    (check "report binds its inputs" (get-in report (list "inputs" "deps.toml")) (hash/sha256 SAMPLE-DEPS))
+    (check "graph: 8 boxes, 7 arcs"
+      (list (str/starts-with? svg "<svg ") (count-of svg "<rect ") (count-of svg "<path ")) (list true 8 7)))
+  (check "deps errors"
+    (list/map (fn (text) (error-of (fn () (analyze-deps (toml/parse (str "[project]\nname = 'p'\n" text))))))
+      (list "version = '1.0'\n" "version = '1.0.0'\ndependencies = { q = '^1.0.0' }\n"
+            "version = '1.0.0'\ndependencies = { p = '~1' }\n"))
+    (list "package p: invalid version \"1.0\"" "unknown package \"q\""
+          "p -> p: semver: expected MAJOR.MINOR.PATCH"))
+  (check "policy errors"
+    (list/map (fn (text) (error-of (fn () (analyze-policy (toml/parse text)))))
+      (list "[users]\nx = { roles = ['ghost'] }\n" "[roles]\na = { inherits = ['b'] }\nb = { inherits = ['a'] }\n"
+            "[roles]\nr = {}\n[[abac]]\nname = 'n'\nrole = 'r'\n"))
+    (list "unknown role \"ghost\"" "roles inherit from themselves: a, b" "abac \"n\": missing \"grant\""))
+  (if (= FAILURES "")
+    (result 0 (str "PASS: " PROG " (" CHECKS " checks)\n") "")
+    (result 1 FAILURES "")))
+
+; ---- Main ------------------------------------------------------------------
+(defn main (argv)
+  (let ((r (run argv)))
+    (print (get r "out"))
+    (unless (= (get r "err") "") (eprintln (get r "err")))
+    (get r "code")))
+
+(sys/exit (main (sys/args)))

@@ -1,0 +1,825 @@
+/* Wui theme: the widget vocabulary + the monitoring tier (gauge / metric / timeseries /
+   netgraph). The renderer emits only `wui-*` classes; all visual styling lives here (enum
+   tones/kinds/aligns map to `wui-*-<enum>` classes, never raw CSS from the tree).
+   Harness-only chrome (`.harness`, `.side`, ...) is at the bottom.
+
+   Ships as an embeddable string alongside renderer.js: no @import, no external font, no
+   build step. Every color has a hex fallback line before the oklch() line (old engines
+   stop at the hex; modern engines override with the wide-gamut value). */
+
+/* ============================ design tokens ============================== */
+/* Cool-neutral near-black surfaces (hue 265, tiny chroma), semantic status colors, an
+   8-color constant-lightness OKLCH series ramp, tabular-nums, base-8 spacing, Material-3
+   motion. */
+:root {
+  /* surfaces */
+  --bg-app:#0b0d10;   --bg-app:oklch(.16 .006 265);
+  --bg-panel:#14171c; --bg-panel:oklch(.19 .008 265);
+  --bg-panel-2:#1c2028;--bg-panel-2:oklch(.23 .010 265);
+  --bg-inset:#090b0e;  --bg-inset:oklch(.14 .006 265);
+  --border:rgba(255,255,255,.08);        --border:oklch(1 0 0 / .08);
+  --border-strong:rgba(255,255,255,.14); --border-strong:oklch(1 0 0 / .14);
+  /* text */
+  --text-hi:#f2f4f7;  --text-hi:oklch(.97 .005 265);
+  --text:#c3c8d1;     --text:oklch(.86 .006 265);
+  --text-mut:#8a919e; --text-mut:oklch(.66 .008 265);
+  --text-dim:#626975; --text-dim:oklch(.50 .008 265);
+  --grid:rgba(255,255,255,.05);   --grid:oklch(1 0 0 / .05);
+  --grid-axis:rgba(255,255,255,.10);--grid-axis:oklch(1 0 0 / .10);
+  /* status (semantic) */
+  --ok:#3fd68c;   --ok:oklch(.78 .15 155);
+  --warn:#f2c94c; --warn:oklch(.80 .15 85);
+  --crit:#f2544d; --crit:oklch(.66 .20 27);
+  --info:#4aa8ff; --info:oklch(.72 .14 240);
+  --accent:var(--info);
+  --ok-soft:color-mix(in oklch,var(--ok) 18%,transparent);
+  --warn-soft:color-mix(in oklch,var(--warn) 18%,transparent);
+  --crit-soft:color-mix(in oklch,var(--crit) 22%,transparent);
+  /* series ramp (assign by index; cap 4-5 per chart) */
+  --s1:#4aa5f0; --s1:oklch(.74 .14 240);
+  --s2:#35d29a; --s2:oklch(.76 .15 155);
+  --s3:#c07ff0; --s3:oklch(.74 .15 300);
+  --s4:#f0c651; --s4:oklch(.80 .14 85);
+  --s5:#29c7d6; --s5:oklch(.72 .14 190);
+  --s6:#f57e6e; --s6:oklch(.70 .17 20);
+  --s7:#8fd44f; --s7:oklch(.76 .13 130);
+  --s8:#f072b8; --s8:oklch(.72 .14 340);
+  /* type */
+  --font-ui:"Inter","Inter var",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif;
+  --font-mono:"JetBrains Mono","SFMono-Regular",ui-monospace,Menlo,Consolas,monospace;
+  /* spacing / radius */
+  --sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:20px;--sp-6:24px;--sp-8:32px;
+  --r-sm:6px;--r-md:10px;--r-lg:14px;--r-full:999px;
+  /* motion (Material 3) */
+  --dur-1:120ms;--dur-2:180ms;--dur-3:260ms;--dur-4:400ms;
+  --ease-standard:cubic-bezier(.2,0,0,1);
+  --ease-out:cubic-bezier(0,0,0,1);
+  --ease-in:cubic-bezier(.3,0,1,1);
+  --ease-emph:cubic-bezier(.05,.7,.1,1);
+
+  /* ---- backward-compat aliases ------------------------------------------
+     web/index.html and web/harness/* reference these custom-prop names; alias them to
+     the tokens above so those pages keep their theming. */
+  --bg: var(--bg-app);
+  --panel: var(--bg-panel);
+  --panel-2: var(--bg-panel-2);
+  --sunken: var(--bg-inset);
+  --ink: var(--text);
+  --ink-strong: var(--text-hi);
+  --muted: var(--text-mut);
+  --faint: var(--text-dim);
+  --line: var(--border);
+  --line-2: var(--border-strong);
+  --err: var(--crit);                 /* `err` aliases `crit` */
+  --accent-ink: #06121f;
+  --radius: var(--r-md);
+  --radius-sm: var(--r-sm);
+  --mono: var(--font-mono);
+  --sans: var(--font-ui);
+  /* --accent, --ok, --warn, --info carry through from the token block above. */
+}
+
+/* Light theme (toggleable via header button or server {"type":"theme","theme":"light"}). */
+:root[data-theme="light"] {
+  --bg-app:#f4f6f9;   --bg-app:oklch(.965 .004 265);
+  --bg-panel:#ffffff; --bg-panel:oklch(.995 .002 265);
+  --bg-panel-2:#eef1f6;--bg-panel-2:oklch(.945 .006 265);
+  --bg-inset:#e8ecf2; --bg-inset:oklch(.925 .008 265);
+  --border:rgba(15,23,42,.10);        --border:oklch(.25 .02 265 / .11);
+  --border-strong:rgba(15,23,42,.18); --border-strong:oklch(.25 .02 265 / .20);
+  --text-hi:#0f172a;  --text-hi:oklch(.20 .02 265);
+  --text:#293345;     --text:oklch(.32 .018 265);
+  --text-mut:#5b6577; --text-mut:oklch(.48 .015 265);
+  --text-dim:#7e8797; --text-dim:oklch(.58 .012 265);
+  --grid:rgba(15,23,42,.06);          --grid:oklch(.25 .02 265 / .06);
+  --grid-axis:rgba(15,23,42,.14);     --grid-axis:oklch(.25 .02 265 / .14);
+  --ok:#15803d;   --ok:oklch(.52 .15 152);
+  --warn:#b45309; --warn:oklch(.58 .15 70);
+  --crit:#dc2626; --crit:oklch(.54 .21 27);
+  --info:#1d4ed8; --info:oklch(.52 .18 255);
+  --accent:var(--info);
+  --accent-ink:#ffffff;
+}
+
+/* Tabular numerics on every live number. */
+.wui-stat-val,.wui-metric-value,.wui-axis-label,.wui-kv-v,.wui-table td,
+.wui-gauge-value,.wui-legend-val,.wui-delta,.wui-metric-delta,.wui-progress-pct,
+.wui-stat-delta,.wui-ts-legend-val,.wui-ts-pill,.wui-gauge-end,.wui-metric-unit {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* Motion off-switch. */
+@media (prefers-reduced-motion:reduce){
+  *{animation:none!important;transition:none!important;}
+}
+
+/* @property-typed animatable custom props (snap-degrade where unsupported). */
+@property --wui-val {
+  syntax: "<number>"; inherits: false; initial-value: 0;
+}
+@property --wui-gauge-frac {
+  syntax: "<number>"; inherits: false; initial-value: 0;
+}
+
+/* ============================ layout / containers ======================== */
+
+.wui-card {
+  background:
+    linear-gradient(180deg, rgba(255,255,255,.018), transparent 120px),
+    var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  margin: 0 0 var(--sp-4);
+  overflow: hidden;
+  /* container queries: inner widgets reflow by the card's own width. */
+  container-type: inline-size;
+  container-name: wui-card;
+  box-shadow: 0 1px 0 0 rgba(255,255,255,.03) inset, 0 6px 20px -12px rgba(0,0,0,.7);
+  /* no transition: the card is rebuilt every push, so a border/shadow transition would
+     flicker rather than animate. */
+}
+.wui-card:last-child { margin-bottom: 0; }
+.wui-card:hover { border-color: var(--border-strong); }
+.wui-card-head {
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, rgba(255, 255, 255, .02), transparent);
+  display: flex; flex-direction: column; gap: 2px;
+}
+.wui-card-title {
+  font-weight: 650; letter-spacing: -.01em; color: var(--text-hi); font-size: 14px;
+}
+.wui-card-subtitle { color: var(--text-mut); font-size: 12px; }
+.wui-card-body { padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-4); }
+/* card tones: a tinted top accent + a matching soft glow. */
+.wui-card-ok   { border-top: 2px solid var(--ok);   box-shadow: 0 -1px 0 0 var(--ok-soft) inset, 0 6px 20px -12px rgba(0,0,0,.7); }
+.wui-card-warn { border-top: 2px solid var(--warn); box-shadow: 0 -1px 0 0 var(--warn-soft) inset, 0 6px 20px -12px rgba(0,0,0,.7); }
+.wui-card-err  { border-top: 2px solid var(--crit); box-shadow: 0 -1px 0 0 var(--crit-soft) inset, 0 6px 20px -12px rgba(0,0,0,.7); }
+
+.wui-row {
+  display: flex; flex-direction: row; gap: var(--sp-3);
+  align-items: center; flex-wrap: nowrap;
+}
+.wui-row.wui-wrap { flex-wrap: wrap; }
+.wui-align-start   { justify-content: flex-start; }
+.wui-align-center  { justify-content: center; }
+.wui-align-end     { justify-content: flex-end; }
+.wui-align-between { justify-content: space-between; }
+
+.wui-stack { display: flex; flex-direction: column; gap: var(--sp-3); }
+
+.wui-grid { display: grid; gap: var(--sp-3); }
+
+/* tabs */
+.wui-tabs { display: flex; flex-direction: column; }
+.wui-tab-strip {
+  display: flex; gap: 2px; flex-wrap: wrap;
+  border-bottom: 1px solid var(--border); margin-bottom: var(--sp-4);
+}
+.wui-tab-btn {
+  appearance: none; background: transparent; color: var(--text-mut);
+  border: none; border-bottom: 2px solid transparent;
+  padding: var(--sp-2) var(--sp-4); margin-bottom: -1px;
+  cursor: pointer; font: inherit; font-size: 13px; font-weight: 500;
+  /* no transition (rebuilt each push; hover/active still apply instantly). */
+}
+.wui-tab-btn:hover { color: var(--text-hi); }
+.wui-tab-btn.is-active { color: var(--text-hi); border-bottom-color: var(--accent); }
+.wui-tab-panel { display: flex; flex-direction: column; gap: var(--sp-4); }
+
+.wui-section { display: flex; flex-direction: column; gap: var(--sp-3); }
+.wui-section-title {
+  font-size: 11px; text-transform: uppercase; letter-spacing: .08em;
+  color: var(--text-mut); border-bottom: 1px solid var(--border); padding-bottom: var(--sp-1);
+  font-weight: 600;
+}
+.wui-section-body { display: flex; flex-direction: column; gap: var(--sp-3); }
+
+.wui-divider { border: none; border-top: 1px solid var(--border); margin: var(--sp-1) 0; height: 0; }
+
+.wui-spacer { flex: none; display: block; }
+
+/* ================================ display =============================== */
+
+.wui-text { color: var(--text); }
+.wui-text-muted  { color: var(--text-mut); }
+.wui-text-strong { color: var(--text-hi); font-weight: 600; }
+.wui-text-code   { font-family: var(--font-mono); font-size: .92em;
+  background: var(--bg-inset); padding: 1px 5px; border-radius: 4px; color: var(--text-hi); }
+.wui-text-ok   { color: var(--ok); }
+.wui-text-warn { color: var(--warn); }
+.wui-text-err  { color: var(--crit); }
+.wui-text-info { color: var(--info); }
+
+.wui-heading { color: var(--text-hi); margin: 0; line-height: 1.2; font-weight: 650; letter-spacing: -.01em; }
+.wui-heading-1 { font-size: 22px; }
+.wui-heading-2 { font-size: 18px; }
+.wui-heading-3 { font-size: 15px; }
+.wui-heading-4 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-mut); }
+
+.wui-badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 9px; border-radius: var(--r-full);
+  font-size: 11px; font-weight: 600; line-height: 1.5;
+  background: var(--bg-panel-2); color: var(--text-mut); border: 1px solid var(--border-strong);
+}
+/* status dot on tone badges. */
+.wui-badge-ok::before, .wui-badge-warn::before,
+.wui-badge-err::before, .wui-badge-info::before {
+  content: ""; width: 6px; height: 6px; border-radius: var(--r-full);
+  background: currentColor; box-shadow: 0 0 6px currentColor; flex: none;
+}
+.wui-badge-ok   { background: var(--ok-soft);   color: var(--ok);   border-color: color-mix(in oklch, var(--ok) 35%, transparent); }
+.wui-badge-warn { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in oklch, var(--warn) 35%, transparent); }
+.wui-badge-err  { background: var(--crit-soft); color: var(--crit); border-color: color-mix(in oklch, var(--crit) 35%, transparent); }
+.wui-badge-info { background: color-mix(in oklch, var(--info) 16%, transparent); color: var(--info); border-color: color-mix(in oklch, var(--info) 35%, transparent); }
+
+.wui-stat {
+  display: inline-flex; flex-direction: column; gap: 3px;
+  background: linear-gradient(180deg, rgba(255,255,255,.02), transparent), var(--bg-panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); min-width: 96px; max-width: 260px;
+  position: relative; overflow: hidden;
+}
+.wui-stat-val { font: 650 24px/1 var(--font-mono); color: var(--text-hi); overflow-wrap: anywhere; letter-spacing: -.02em; }
+.wui-stat-delta { font-size: 11px; color: var(--text-mut); font-family: var(--font-mono); }
+.wui-stat-label {
+  color: var(--text-mut); font-size: 11px; text-transform: uppercase;
+  letter-spacing: .06em; margin-top: 2px; font-weight: 500;
+}
+.wui-stat-ok   { border-left: 2px solid var(--ok); }
+.wui-stat-warn { border-left: 2px solid var(--warn); }
+.wui-stat-err  { border-left: 2px solid var(--crit); }
+
+.wui-kv { border-collapse: collapse; }
+.wui-kv td { padding: 3px 14px 3px 0; vertical-align: top; }
+.wui-kv-k { color: var(--text-mut); white-space: nowrap; }
+.wui-kv-v { font-family: var(--font-mono); color: var(--text); overflow-wrap: anywhere; }
+
+/* table — zebra rows, sticky header, right-aligned numeric columns. */
+.wui-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.wui-table th, .wui-table td {
+  text-align: left; padding: 7px 12px; border-bottom: 1px solid var(--border);
+}
+.wui-table th {
+  color: var(--text-mut); font-weight: 600; font-size: 11px;
+  text-transform: uppercase; letter-spacing: .05em;
+  position: sticky; top: 0; z-index: 1;
+  background: var(--bg-panel-2);
+  border-bottom: 1px solid var(--border-strong);
+}
+.wui-table td { font-family: var(--font-mono); color: var(--text); overflow-wrap: anywhere; }
+.wui-table tbody tr:nth-child(even) td { background: rgba(255,255,255,.018); }
+/* numeric columns (the renderer tags them .wui-num) right-align. */
+.wui-table th.wui-num, .wui-table td.wui-num { text-align: right; }
+.wui-table tbody tr { transition: background var(--dur-1) var(--ease-standard); }
+.wui-table tbody tr.is-clickable { cursor: pointer; }
+.wui-table tbody tr.is-clickable:hover td { background: color-mix(in oklch, var(--accent) 12%, transparent); color: var(--text-hi); }
+/* scrollable table (widget `height` set): cap height + scroll body, sticky header.
+   The wrapper persists across renders so scroll position is preserved. */
+.wui-table-scroll { overflow: auto; border: 1px solid var(--border); border-radius: var(--r-sm); }
+.wui-table-scroll .wui-table thead th {
+  position: sticky; top: 0; z-index: 1; background: var(--bg-panel);
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+/* sortable headers (widget `sortable`): clickable, arrow indicator on the active
+   column. The is-sorted classes and aria-sort are view state re-applied post-mount. */
+.wui-table th.wui-th-sort { cursor: pointer; user-select: none; }
+.wui-table th.wui-th-sort:hover { color: var(--text-hi); }
+.wui-table th.wui-th-sort::after { content: ""; display: inline-block; width: 1.1em; }
+.wui-table th.is-sorted-asc::after  { content: " \2191"; color: var(--accent); }
+.wui-table th.is-sorted-desc::after { content: " \2193"; color: var(--accent); }
+.wui-table th.wui-th-sort:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: -2px;
+}
+/* pagination (widget `page_size`): rows outside the current page hide; the nav
+   footer shows the window. Both are view state re-applied post-mount. */
+.wui-table tbody tr.is-page-hidden { display: none; }
+.wui-table-box { display: flex; flex-direction: column; gap: var(--sp-2); }
+.wui-table-nav { display: flex; align-items: center; gap: var(--sp-3); justify-content: flex-end; }
+.wui-table-pageinfo { font: 11px/1 var(--font-mono); color: var(--text-mut); }
+.wui-table-pagebtn {
+  font: 11px/1 var(--font-sans); color: var(--text-mut);
+  background: var(--bg-panel-2); border: 1px solid var(--border); border-radius: var(--r-sm);
+  padding: 4px 10px; cursor: pointer;
+}
+.wui-table-pagebtn:hover:not(:disabled) { color: var(--text-hi); border-color: var(--border-strong); }
+.wui-table-pagebtn:disabled { opacity: .45; cursor: default; }
+
+/* chart (inline SVG mini-chart) */
+.wui-chart { display: block; overflow: visible; }
+.wui-chart-line { stroke: var(--accent); stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; }
+.wui-chart-area { stroke: none; }
+.wui-chart-dot  { fill: var(--accent); stroke: var(--bg-panel); stroke-width: 1.5; }
+.wui-chart-grid { stroke: var(--grid); stroke-width: 1; shape-rendering: crispEdges; }
+.wui-chart-axis { stroke: var(--grid-axis); stroke-width: 1; shape-rendering: crispEdges; }
+.wui-chart-axis-label { fill: var(--text-dim); font: 10px/1 var(--font-mono); font-variant-numeric: tabular-nums; }
+.wui-bar { fill: var(--accent); }
+.wui-chart-bar .wui-bar { fill: color-mix(in oklch, var(--accent) 80%, transparent); }
+
+/* progress: gradient fill + eased width. */
+.wui-progress { display: flex; flex-direction: column; gap: 5px; }
+.wui-progress-head { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-mut); }
+.wui-progress-pct { font-family: var(--font-mono); color: var(--text); }
+.wui-progress-track {
+  height: 8px; background: var(--bg-inset); border-radius: var(--r-full);
+  overflow: hidden; border: 1px solid var(--border);
+}
+.wui-progress-fill {
+  height: 100%; border-radius: var(--r-full);
+  background: linear-gradient(90deg,
+    color-mix(in oklch, var(--accent) 70%, var(--bg-panel)), var(--accent));
+  box-shadow: 0 0 8px -1px color-mix(in oklch, var(--accent) 60%, transparent);
+  transition: width var(--dur-4) var(--ease-emph);
+}
+.wui-progress-ok   .wui-progress-fill { background: linear-gradient(90deg, color-mix(in oklch,var(--ok) 65%,var(--bg-panel)), var(--ok));   box-shadow: 0 0 8px -1px color-mix(in oklch,var(--ok) 60%,transparent); }
+.wui-progress-warn .wui-progress-fill { background: linear-gradient(90deg, color-mix(in oklch,var(--warn) 65%,var(--bg-panel)), var(--warn)); box-shadow: 0 0 8px -1px color-mix(in oklch,var(--warn) 60%,transparent); }
+.wui-progress-err  .wui-progress-fill { background: linear-gradient(90deg, color-mix(in oklch,var(--crit) 65%,var(--bg-panel)), var(--crit)); box-shadow: 0 0 8px -1px color-mix(in oklch,var(--crit) 60%,transparent); }
+
+.wui-log {
+  background: var(--bg-inset); border: 1px solid var(--border); border-radius: var(--r-sm);
+  padding: var(--sp-2) var(--sp-3); font: 11px/1.55 var(--font-mono); color: var(--text-mut); margin: 0;
+  max-height: 180px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+}
+
+.wui-code {
+  background: var(--bg-inset); border: 1px solid var(--border); border-radius: var(--r-sm);
+  padding: var(--sp-3); margin: 0; overflow: auto;
+}
+.wui-code code { font: 12px/1.55 var(--font-mono); color: var(--text); white-space: pre; }
+
+/* copy-to-clipboard button (text/code `copy` attr). Presentation-only. */
+.wui-copy-wrap { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.wui-copy-btn {
+  font: 10px/1 var(--font-sans); text-transform: uppercase; letter-spacing: .04em;
+  color: var(--text-mut); background: var(--bg-panel-2);
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  padding: 2px 7px; cursor: pointer;
+}
+.wui-copy-btn:hover { color: var(--text-hi); border-color: var(--border-strong); }
+.wui-copy-btn.is-copied { color: var(--ok); border-color: var(--ok); }
+/* inside a code block: float top-right over the scrollable content. */
+.wui-code.has-copy { position: relative; }
+.wui-code.has-copy .wui-copy-btn { position: absolute; top: 6px; right: 6px; }
+
+/* breakdown: one stacked composition bar + legend. Segment/dot colors come from
+   the part tone or the series palette (inline style set by the renderer). */
+.wui-breakdown { display: flex; flex-direction: column; gap: var(--sp-2); }
+.wui-breakdown-label { font-size: 12px; color: var(--text-mut); }
+.wui-breakdown-bar {
+  display: flex; height: 10px; border-radius: var(--r-full); overflow: hidden;
+  background: var(--bg-inset); border: 1px solid var(--border);
+}
+.wui-breakdown-bar.is-empty { opacity: .6; }
+.wui-breakdown-seg { height: 100%; min-width: 1px; }
+.wui-breakdown-seg + .wui-breakdown-seg { border-left: 1px solid var(--bg-panel); }
+.wui-breakdown-legend {
+  display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4);
+  font-size: 12px; color: var(--text);
+}
+.wui-breakdown-item { display: inline-flex; align-items: center; gap: 6px; }
+.wui-breakdown-dot { width: 8px; height: 8px; border-radius: var(--r-full); flex: none; }
+.wui-breakdown-val { font-family: var(--font-mono); color: var(--text-mut); }
+
+.wui-alert {
+  display: flex; gap: var(--sp-3); align-items: flex-start;
+  border: 1px solid var(--border); border-left-width: 3px;
+  border-radius: var(--r-sm); padding: var(--sp-3); background: var(--bg-panel-2);
+}
+.wui-alert-icon { font-size: 14px; line-height: 1.5; flex: none; }
+.wui-alert-title { font-weight: 600; color: var(--text-hi); margin-bottom: 2px; }
+.wui-alert-msg { color: var(--text); font-size: 13px; }
+.wui-alert-info { border-left-color: var(--info); background: color-mix(in oklch, var(--info) 8%, var(--bg-panel-2)); } .wui-alert-info .wui-alert-icon { color: var(--info); }
+.wui-alert-ok   { border-left-color: var(--ok);   background: color-mix(in oklch, var(--ok)   8%, var(--bg-panel-2)); } .wui-alert-ok   .wui-alert-icon { color: var(--ok); }
+.wui-alert-warn { border-left-color: var(--warn); background: color-mix(in oklch, var(--warn) 8%, var(--bg-panel-2)); } .wui-alert-warn .wui-alert-icon { color: var(--warn); }
+.wui-alert-err  { border-left-color: var(--crit); background: color-mix(in oklch, var(--crit) 8%, var(--bg-panel-2)); } .wui-alert-err  .wui-alert-icon { color: var(--crit); }
+
+/* ============================ monitoring tier =========================== */
+
+/* ---- gauge — 270° radial arc (SVG stroke-dasharray) -------------------- */
+.wui-gauge {
+  display: inline-flex; flex-direction: column; align-items: center;
+  position: relative; color: var(--accent);
+}
+.wui-gauge-svg { display: block; overflow: visible; }
+.wui-gauge-track { fill: none; stroke: var(--bg-inset); stroke-linecap: round; }
+.wui-gauge-arc {
+  fill: none; stroke: currentColor; stroke-linecap: round;
+  filter: drop-shadow(0 0 4px color-mix(in oklch, currentColor 55%, transparent));
+  /* no sweep transition: the tile is rebuilt every push, so a grow would flicker
+     mid-sweep. The arc renders statically at its value. */
+}
+.wui-gauge-tone-ok   { color: var(--ok); }
+.wui-gauge-tone-warn { color: var(--warn); }
+.wui-gauge-tone-err  { color: var(--crit); }
+.wui-gauge-tone-crit { color: var(--crit); }
+.wui-gauge-tone-info { color: var(--info); }
+.wui-gauge-center {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; text-align: center; pointer-events: none;
+}
+.wui-gauge-value { font: 650 clamp(20px, 9cqi, 30px)/1 var(--font-mono); color: var(--text-hi); letter-spacing: -.02em; }
+.wui-gauge-unit { font-size: .5em; color: var(--text-mut); margin-left: 1px; font-weight: 500; }
+.wui-gauge-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-mut); margin-top: 3px; font-weight: 500; }
+.wui-gauge-ends { display: flex; justify-content: space-between; width: 100%; margin-top: 2px; }
+.wui-gauge-end { font: 10px/1 var(--font-mono); color: var(--text-dim); }
+
+/* ---- metric — stat panel (big number + delta chip + sparkline) --------- */
+.wui-metric {
+  display: flex; flex-direction: column; gap: var(--sp-2);
+  background: linear-gradient(180deg, rgba(255,255,255,.02), transparent), var(--bg-panel-2);
+  border: 1px solid var(--border); border-radius: var(--r-md);
+  padding: var(--sp-4); min-width: 0; position: relative; overflow: hidden;
+  container-type: inline-size;
+}
+.wui-metric-ok   { border-left: 2px solid var(--ok); }
+.wui-metric-warn { border-left: 2px solid var(--warn); }
+.wui-metric-err  { border-left: 2px solid var(--crit); }
+.wui-metric-info { border-left: 2px solid var(--info); }
+.wui-metric-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); }
+.wui-metric-label {
+  font-size: 11px; text-transform: uppercase; letter-spacing: .07em;
+  color: var(--text-mut); font-weight: 600; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.wui-metric-delta {
+  display: inline-flex; align-items: center; gap: 3px;
+  font: 600 11px/1 var(--font-mono); padding: 2px 6px; border-radius: var(--r-full);
+  background: var(--bg-inset); color: var(--text-mut); white-space: nowrap; flex: none;
+}
+.wui-metric-delta-up   { color: var(--ok);   background: var(--ok-soft); }
+.wui-metric-delta-down { color: var(--crit); background: var(--crit-soft); }
+.wui-metric-delta-flat { color: var(--text-mut); }
+.wui-metric-arrow { font-size: 9px; line-height: 1; }
+.wui-metric-value {
+  font: 650 clamp(26px, 11cqi, 38px)/1 var(--font-mono);
+  color: var(--text-hi); letter-spacing: -.03em; overflow-wrap: anywhere;
+}
+.wui-metric-unit { font-size: .5em; color: var(--text-mut); margin-left: .12em; font-weight: 500; letter-spacing: 0; }
+.wui-metric-spark { display: block; width: 100%; height: 34px; overflow: visible; margin-top: 2px; }
+.wui-metric-spark-line { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; }
+.wui-metric-spark-dot  { fill: currentColor; stroke: var(--bg-panel-2); stroke-width: 1.5; }
+.wui-metric { color: var(--accent); }
+.wui-metric-ok   { color: var(--ok); }   /* sparkline currentColor follows tone */
+.wui-metric-warn { color: var(--warn); }
+.wui-metric-err  { color: var(--crit); }
+.wui-metric-info { color: var(--info); }
+/* keep label/value text readable (not tinted) even though the box is tone-colored. */
+.wui-metric .wui-metric-value { color: var(--text-hi); }
+.wui-metric .wui-metric-label { color: var(--text-mut); }
+/* no entrance animation on the metric value: the tile is rebuilt every push, so a mount
+   animation would replay every tick. The number updates in place. */
+
+/* container-query reflow: on a narrow tile, shrink the value and hide the sparkline. */
+@container (max-width: 150px) {
+  .wui-metric-value { font-size: clamp(20px, 16cqi, 30px); }
+  .wui-metric-spark { height: 24px; }
+}
+
+/* ---- timeseries — streaming Canvas + SVG/DOM overlay ------------------- */
+.wui-live { display: block; }
+.wui-ts {
+  position: relative; width: 100%;
+  background: var(--bg-inset); border: 1px solid var(--border); border-radius: var(--r-md);
+  overflow: hidden;
+}
+.wui-ts-canvas { display: block; width: 100%; height: 100%; }
+.wui-ts-overlay { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.wui-ts-grid { stroke: var(--grid); stroke-width: 1; shape-rendering: crispEdges; }
+.wui-ts-axis-label { fill: var(--text-dim); font: 10px/1 var(--font-mono); font-variant-numeric: tabular-nums; }
+.wui-ts-xtick { fill: var(--text-dim); font: 10px/1 var(--font-mono); font-variant-numeric: tabular-nums; }
+.wui-ts-crosshair { stroke: var(--border-strong); stroke-width: 1; stroke-dasharray: 3 3; }
+.wui-ts-legend {
+  position: absolute; top: 8px; left: 12px; display: flex; gap: var(--sp-3); flex-wrap: wrap;
+  font: 11px/1 var(--font-mono); pointer-events: none;
+}
+.wui-ts-legend-item { display: inline-flex; align-items: center; gap: 5px; color: var(--text-mut); }
+.wui-ts-legend-sw { width: 9px; height: 9px; border-radius: 2px; flex: none; box-shadow: 0 0 6px -1px currentColor; }
+.wui-ts-legend-name { color: var(--text); }
+.wui-ts-legend-val { color: var(--text-hi); font-variant-numeric: tabular-nums; }
+.wui-ts-pill {
+  position: absolute; right: 8px; padding: 1px 6px; border-radius: var(--r-sm);
+  font: 600 11px/1.4 var(--font-mono); color: var(--bg-app);
+  transform: translateY(-50%); pointer-events: none; white-space: nowrap;
+  box-shadow: 0 2px 8px -2px rgba(0,0,0,.6);
+}
+.wui-ts-tooltip {
+  position: absolute; padding: 6px 8px; border-radius: var(--r-sm);
+  background: color-mix(in oklch, var(--bg-panel-2) 92%, transparent);
+  border: 1px solid var(--border-strong); backdrop-filter: blur(4px);
+  font: 11px/1.4 var(--font-mono); color: var(--text); pointer-events: none;
+  transform: translate(-50%, calc(-100% - 10px)); white-space: nowrap;
+  box-shadow: 0 4px 16px -4px rgba(0,0,0,.7); z-index: 2;
+}
+.wui-ts-tooltip-row { display: flex; align-items: center; gap: 6px; }
+.wui-ts-tooltip-sw { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.wui-ts-tooltip-val { color: var(--text-hi); margin-left: auto; font-variant-numeric: tabular-nums; }
+.wui-ts-empty { display: flex; align-items: center; justify-content: center; height: 100%; color: var(--text-dim); font: 12px var(--font-mono); }
+
+/* ---- netgraph — pannable / zoomable SVG topology ---------------------- */
+.wui-netgraph {
+  position: relative; width: 100%;
+  background:
+    radial-gradient(120% 120% at 50% 0%, rgba(255,255,255,.02), transparent 60%),
+    var(--bg-inset);
+  border: 1px solid var(--border); border-radius: var(--r-md); overflow: hidden;
+  touch-action: none;
+}
+.wui-netgraph-svg { display: block; width: 100%; height: 100%; cursor: grab; }
+.wui-netgraph-svg.is-panning { cursor: grabbing; }
+.wui-net-edge { stroke: var(--border-strong); stroke-linecap: round; transition: stroke var(--dur-1) var(--ease-standard); }
+.wui-net-edge.is-hot { stroke: var(--accent); }
+.wui-net-node { cursor: pointer; }
+.wui-net-node-circle {
+  stroke: var(--bg-inset); stroke-width: 2; fill: var(--text-mut);
+  transition: filter var(--dur-1) var(--ease-standard);
+}
+.wui-net-node.is-hot .wui-net-node-circle { filter: drop-shadow(0 0 6px currentColor); }
+.wui-net-node-tone-ok   { fill: var(--ok);   color: var(--ok); }
+.wui-net-node-tone-warn { fill: var(--warn); color: var(--warn); }
+.wui-net-node-tone-err  { fill: var(--crit); color: var(--crit); }
+.wui-net-node-tone-crit { fill: var(--crit); color: var(--crit); }
+.wui-net-node-tone-info { fill: var(--info); color: var(--info); }
+.wui-net-label {
+  fill: var(--text-hi); font: 11px/1 var(--font-ui); font-weight: 500;
+  text-anchor: middle; paint-order: stroke;
+  stroke: var(--bg-inset); stroke-width: 3px; stroke-linejoin: round;
+}
+.wui-netgraph-hint {
+  position: absolute; bottom: 6px; right: 8px; font: 10px/1 var(--font-mono);
+  color: var(--text-dim); pointer-events: none; user-select: none;
+}
+
+/* ================================ controls ============================== */
+
+/* Keyboard-focus ring across every focusable widget: mouse focus stays quiet
+   (:focus-visible), keyboard focus gets an accent outline. */
+.wui-button:focus-visible,
+.wui-tab-btn:focus-visible,
+.wui-checkbox:focus-visible,
+.wui-input:focus-visible,
+.wui-net-node:focus-visible,
+.wui-table tbody tr.is-clickable:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.wui-button {
+  appearance: none; background: var(--bg-panel-2); color: var(--text);
+  border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+  padding: 6px 14px; cursor: pointer; font: inherit; font-size: 13px; line-height: 1.4; font-weight: 500;
+  transition: border-color var(--dur-2) var(--ease-standard),
+              color var(--dur-2) var(--ease-standard),
+              background var(--dur-2) var(--ease-standard),
+              transform var(--dur-1) var(--ease-standard);
+}
+.wui-button:hover:not(:disabled) { border-color: var(--accent); color: var(--text-hi); }
+.wui-button:active:not(:disabled) { transform: translateY(1px); }
+.wui-button:disabled { opacity: .45; cursor: default; }
+.wui-button-primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+.wui-button-primary:hover:not(:disabled) { filter: brightness(1.08); color: var(--accent-ink); }
+.wui-button-danger { background: var(--crit-soft); color: var(--crit); border-color: color-mix(in oklch, var(--crit) 40%, transparent); }
+.wui-button-danger:hover:not(:disabled) { background: var(--crit); color: #fff; border-color: var(--crit); }
+.wui-button-ghost { background: transparent; border-color: transparent; color: var(--text-mut); }
+.wui-button-ghost:hover:not(:disabled) { color: var(--text); border-color: var(--border-strong); }
+.wui-submit { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+.wui-submit:hover:not(:disabled) { filter: brightness(1.08); }
+
+.wui-form { display: flex; gap: var(--sp-3); align-items: flex-end; flex-wrap: wrap; }
+
+.wui-field { display: flex; flex-direction: column; gap: 4px; }
+.wui-field-label { font-size: 11px; color: var(--text-mut); text-transform: uppercase; letter-spacing: .04em; font-weight: 500; }
+.wui-input {
+  background: var(--bg-inset); color: var(--text);
+  border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+  padding: 6px 9px; font: 13px var(--font-mono); min-width: 160px;
+  transition: border-color var(--dur-2) var(--ease-standard), box-shadow var(--dur-2) var(--ease-standard);
+}
+.wui-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 25%, transparent); }
+.wui-textarea { min-height: 72px; resize: vertical; font: 12px/1.5 var(--font-mono); }
+.wui-select { font-family: var(--font-ui); cursor: pointer; }
+
+.wui-checkbox { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
+.wui-checkbox input { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+.wui-checkbox-label { font-size: 13px; color: var(--text); }
+
+/* ================================ error ================================= */
+
+.wui-error {
+  color: var(--crit); background: var(--crit-soft);
+  border: 1px dashed var(--crit); border-radius: var(--r-sm);
+  padding: 6px 10px; font: 12px var(--font-mono);
+}
+
+/* ============================ desktop widgets ============================ */
+
+/* split: resizable 2-pane master/detail splitter */
+.wui-split {
+  display: flex; min-height: 240px; min-width: 0;
+  border: 1px solid var(--border); border-radius: var(--r-md);
+  background: var(--bg-panel); overflow: hidden;
+}
+.wui-split-row { flex-direction: row; }
+.wui-split-col { flex-direction: column; }
+.wui-split-pane { overflow: auto; padding: var(--sp-3); min-width: 0; min-height: 0; }
+.wui-split-a { flex: 0 0 30%; }
+.wui-split-b { flex: 1 1 0; }
+.wui-split-handle {
+  flex: 0 0 5px; background: var(--border); position: relative;
+  transition: background var(--dur-1) var(--ease-standard);
+}
+.wui-split-row > .wui-split-handle { cursor: col-resize; }
+.wui-split-col > .wui-split-handle { cursor: row-resize; }
+.wui-split-handle:hover, .wui-split-handle.is-dragging { background: var(--accent); }
+
+/* modal: accessible overlay dialog */
+.wui-modal-closed { display: none; }
+.wui-modal-backdrop {
+  position: fixed; inset: 0; z-index: 900;
+  background: rgba(0, 0, 0, .58); backdrop-filter: blur(3px);
+  display: flex; align-items: center; justify-content: center; padding: var(--sp-4);
+}
+.wui-modal-box {
+  background: var(--bg-panel); border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg); width: 100%; max-width: 560px; max-height: 85vh;
+  display: flex; flex-direction: column; overflow: hidden;
+  box-shadow: 0 20px 50px -12px rgba(0, 0, 0, .65);
+}
+.wui-modal-head {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border);
+}
+.wui-modal-title { font-weight: 650; font-size: 15px; color: var(--text-hi); }
+.wui-modal-x {
+  appearance: none; background: transparent; border: 1px solid transparent;
+  color: var(--text-mut); font-size: 18px; line-height: 1; cursor: pointer;
+  padding: 2px 7px; border-radius: var(--r-sm);
+}
+.wui-modal-x:hover { color: var(--text-hi); background: var(--bg-panel-2); }
+.wui-modal-body { padding: var(--sp-4); overflow: auto; display: flex; flex-direction: column; gap: var(--sp-3); }
+
+/* tree: collapsible file/hierarchy browser */
+.wui-tree {
+  overflow: auto; font-size: 13px; user-select: none;
+  background: var(--bg-inset); border: 1px solid var(--border); border-radius: var(--r-sm);
+  padding: var(--sp-1) 0;
+}
+.wui-tree-row {
+  display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 8px;
+  cursor: pointer; color: var(--text); border-radius: 4px; margin: 0 4px;
+}
+.wui-tree-row:hover { background: var(--bg-panel-2); color: var(--text-hi); }
+.wui-tree-row.is-selected {
+  background: color-mix(in oklch, var(--accent) 18%, transparent);
+  color: var(--text-hi); font-weight: 600;
+}
+.wui-tree-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.wui-tree-toggle {
+  appearance: none; background: transparent; border: none; color: var(--text-mut);
+  cursor: pointer; padding: 0; width: 16px; text-align: center; font-size: 11px; flex: none;
+}
+.wui-tree-toggle:hover { color: var(--text-hi); }
+.wui-tree-leaf-pad { width: 16px; text-align: center; color: var(--text-dim); flex: none; font-size: 11px; }
+.wui-tree-icon { flex: none; font-size: 12px; }
+.wui-tree-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; font-family: var(--font-mono); font-size: 12px; }
+.wui-tree-badge {
+  flex: none; font: 10px/1.3 var(--font-mono); color: var(--text-mut);
+  background: var(--bg-panel-2); border: 1px solid var(--border);
+  border-radius: var(--r-full); padding: 1px 6px;
+}
+
+/* image & sandbox */
+.wui-image { margin: 0; display: inline-flex; flex-direction: column; gap: 6px; max-width: 100%; }
+.wui-image-el {
+  display: block; max-width: 100%; height: auto;
+  border-radius: var(--r-sm); border: 1px solid var(--border);
+  background: var(--bg-inset); image-rendering: pixelated;
+}
+.wui-image-caption { font-size: 11px; color: var(--text-mut); font-family: var(--font-mono); }
+.wui-sandbox-wrap {
+  border: 1px solid var(--border); border-radius: var(--r-md); overflow: hidden;
+  background: var(--bg-inset);
+}
+.wui-sandbox-fill { border-radius: var(--r-sm); }
+.wui-main:has(.wui-sandbox-fill) { padding: 6px; overflow: hidden; }
+.wui-no-chrome .wui-main:has(.wui-sandbox-fill) { padding: 0; }
+.wui-no-chrome .wui-sandbox-fill { border: none; border-radius: 0; }
+.wui-no-chrome .wui-sandbox-fill .wui-sandbox { height: 100vh !important; }
+.wui-sandbox { display: block; width: 100%; border: none; background: transparent; }
+
+/* markdown: zero-innerHTML GFM prose */
+.wui-md { display: flex; flex-direction: column; gap: var(--sp-3); color: var(--text); font-size: 13.5px; line-height: 1.65; }
+.wui-md-p { margin: 0; }
+.wui-md-icode {
+  font-family: var(--font-mono); font-size: .88em; color: var(--text-hi);
+  background: var(--bg-inset); border: 1px solid var(--border);
+  padding: 1px 5px; border-radius: 4px;
+}
+.wui-md-quote {
+  margin: 0; padding: var(--sp-2) var(--sp-3);
+  border-left: 3px solid var(--accent); background: var(--bg-panel-2);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0; color: var(--text-mut);
+}
+.wui-md-quote p { margin: 0; }
+.wui-md-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.wui-md-link, .wui-link { color: var(--accent); text-decoration: none; }
+.wui-md-link:hover, .wui-link:hover { text-decoration: underline; }
+.wui-link-btn { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+
+/* file_drop: drag-and-drop + click-to-browse streaming upload */
+.wui-filedrop {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 5px; padding: var(--sp-5) var(--sp-4); text-align: center; cursor: pointer;
+  background: var(--bg-inset); border: 2px dashed var(--border-strong); border-radius: var(--r-md);
+  transition: border-color var(--dur-1) var(--ease-standard), background var(--dur-1) var(--ease-standard);
+}
+.wui-filedrop:hover, .wui-filedrop.is-dragover {
+  border-color: var(--accent);
+  background: color-mix(in oklch, var(--accent) 8%, var(--bg-inset));
+}
+.wui-filedrop:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wui-filedrop-input { display: none; }
+.wui-filedrop-label { font-weight: 600; font-size: 13px; color: var(--text-hi); }
+.wui-filedrop-hint { font-size: 11px; color: var(--text-mut); font-family: var(--font-mono); }
+.wui-filedrop-status { font-size: 11px; color: var(--ok); font-family: var(--font-mono); min-height: 14px; }
+
+/* ============================ wui desktop shell ========================== */
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; background: var(--bg-app); color: var(--text); font: 14px/1.5 var(--font-ui); }
+
+.wui-shell { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+.wui-topbar {
+  flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+  padding: 6px var(--sp-4); background: var(--bg-panel); border-bottom: 1px solid var(--border);
+  min-height: 40px;
+}
+.wui-topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.wui-app-title { font: 650 14px/1.2 var(--font-ui); color: var(--text-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wui-app-sub { font-size: 12px; color: var(--text-mut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wui-topbar-right { display: flex; align-items: center; gap: 8px; flex: none; }
+.wui-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  font: 600 10px/1 var(--font-mono); text-transform: uppercase; letter-spacing: .06em;
+  padding: 4px 9px; border-radius: var(--r-full);
+  border: 1px solid var(--border-strong); color: var(--text-mut); background: var(--bg-panel-2);
+}
+.wui-pill::before { content: ""; width: 6px; height: 6px; border-radius: var(--r-full); background: currentColor; }
+.wui-pill.live { color: var(--ok); background: var(--ok-soft); border-color: color-mix(in oklch, var(--ok) 35%, transparent); }
+.wui-pill.connecting { color: var(--warn); background: var(--warn-soft); }
+.wui-pill.closed { color: var(--crit); background: var(--crit-soft); }
+.wui-toolbtn {
+  appearance: none; background: var(--bg-panel-2); color: var(--text-mut);
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  padding: 4px 9px; font: 500 11px/1.2 var(--font-mono); cursor: pointer;
+}
+.wui-toolbtn:hover { color: var(--text-hi); border-color: var(--border-strong); }
+.wui-toolbtn.is-on { color: var(--accent); border-color: var(--accent); }
+
+.wui-body { flex: 1 1 0; min-height: 0; display: flex; overflow: hidden; }
+.wui-main { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; padding: var(--sp-4) var(--sp-5); }
+.wui-drawer {
+  width: 320px; flex: 0 0 320px; border-left: 1px solid var(--border); background: var(--bg-panel);
+  padding: var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-3); overflow: hidden;
+}
+.wui-drawer[hidden] { display: none; }
+.wui-drawer h2 {
+  font: 600 10px/1 var(--font-ui); text-transform: uppercase; letter-spacing: .08em;
+  color: var(--text-mut); margin: 0 0 4px;
+}
+.wui-drawer-stats { display: flex; gap: 14px; font: 11px var(--font-mono); color: var(--text-mut); }
+.wui-drawer-stats b { color: var(--text-hi); }
+#wui-frames {
+  flex: 1 1 0; min-height: 0; margin: 0; padding: 8px; overflow: auto;
+  background: var(--bg-inset); border: 1px solid var(--border); border-radius: var(--r-sm);
+  font: 11px/1.45 var(--font-mono); color: var(--text-mut); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+#wui-frames .render { color: var(--accent); }
+#wui-frames .event  { color: var(--ok); }
+#wui-frames .toast  { color: var(--crit); }
+
+#wui-toast {
+  position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 1000;
+  padding: 8px 16px; border-radius: var(--r-sm); font: 500 13px var(--font-ui);
+  background: var(--bg-panel-2); color: var(--text-hi); border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 30px -8px rgba(0,0,0,.6); opacity: 0; transition: opacity .18s; pointer-events: none;
+}
+#wui-toast.show { opacity: 1; }
+#wui-toast.toast-error { background: var(--crit); color: #fff; border-color: var(--crit); }
+#wui-toast.toast-ok    { background: var(--ok); color: #06121f; border-color: var(--ok); }
+#wui-toast.toast-warn  { background: var(--warn); color: #06121f; border-color: var(--warn); }
+
+.wui-closed-banner {
+  margin: 40px auto; max-width: 440px; text-align: center;
+  padding: var(--sp-5); border-radius: var(--r-lg);
+  background: var(--bg-panel); border: 1px solid var(--border);
+  color: var(--text-mut); font-size: 13px;
+}
+
+@media (max-width: 720px) {
+  .wui-body { flex-direction: column; }
+  .wui-drawer { width: auto; flex: 0 0 220px; border-left: none; border-top: 1px solid var(--border); }
+  .wui-split-row { flex-direction: column; }
+  .wui-split-a { flex-basis: auto !important; }
+}

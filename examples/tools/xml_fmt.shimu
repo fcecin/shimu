@@ -1,0 +1,537 @@
+#!/usr/bin/env shimu
+; examples/tools/xml_fmt.shimu - XML/SVG formatter, query tool and Hiccup converter
+;
+; Commands: fmt, query, to-json, from-json, stats. The --help option shows the syntax.
+;
+; xml/parse gives an element as a list (tag attributes child...). This form is "Hiccup".
+; A command returns a result map {"code" "out" "err"}. Only `main` prints the result.
+; Thus the self-test runs the same code as the command line.
+
+(def PROG "xml_fmt")
+
+(def USAGE (str/join (list
+  "Usage: shimu examples/tools/xml_fmt.shimu <command> [options] <args>"
+  ""
+  "Commands:"
+  "  fmt <file>               Print canonical XML with indents and sorted attributes"
+  "  query <file> <path>      Print the text of each element or attribute at <path>"
+  "  to-json <file>           Print the Hiccup form [tag, {attributes}, child...] as JSON"
+  "  from-json <file>         Convert the output of to-json back to XML"
+  "  stats <file>             Count the tags and the attributes, and measure the depth"
+  ""
+  "Options:"
+  "  --indent N               fmt, from-json: spaces for each level (0..8, default 2)"
+  "  --compact                fmt, to-json, from-json: one line, no added white space"
+  "  --check                  fmt: exit with 1 if the file is not in canonical form"
+  "  --xml                    query: print the elements as XML, not as text"
+  "  --json                   stats: print the result as JSON"
+  "  -h, --help               Show this text"
+  "  --self-test              Run the built-in checks"
+  ""
+  "Paths:  catalog/book/title   catalog/book[2]   catalog/book[@id=b1]/@lang"
+  "        * is one element with any tag, ** is any number of levels: svg/**/rect"
+  "Files:  - is the standard input. The input encoding must be UTF-8."
+  "Lost:   fmt cannot keep comments, processing instructions and the DOCTYPE"
+  "Exit:   0 = success, 1 = failure or no match, 2 = incorrect command line") "\n"))
+
+; ---- Results and command line ----------------------------------------------
+(def USAGE-TAG "usage: ")
+
+(defn result (code out err) (map "code" code "out" out "err" err))
+(defn usage-error (msg) (error (str USAGE-TAG msg)))
+
+; parse-cli returns {"opts" map "args" list}. FLAGS maps each option to "bool" or "value".
+(defn parse-cli (argv flags)
+  (let ((opts (map)) (args (list)) (i 0) (n (len argv)) (open true))
+    (while (< i n)
+      (let ((a (if (and open (= (nth argv i) "-h")) "--help" (nth argv i))))
+        (cond
+          ((or (not open) (not (str/starts-with? a "--"))) (set! args (push args a)))
+          ((= a "--") (set! open false))
+          (else
+            (let ((pair (or (str/split-once a "=") (list a nil)))
+                  (name (first pair))
+                  (value (nth pair 1))
+                  (kind (get flags name)))
+              (cond
+                ((nil? kind) (usage-error (str "unknown option " name)))
+                ((= kind "bool")
+                  (unless (nil? value) (usage-error (str name " takes no value")))
+                  (set! opts (assoc opts name true)))
+                ((not (nil? value)) (set! opts (assoc opts name value)))
+                ((< (+ i 1) n)
+                  (set! i (+ i 1))
+                  (set! opts (assoc opts name (nth argv i))))
+                (else (usage-error (str name " needs a value"))))))))
+      (set! i (+ i 1)))
+    (map "opts" opts "args" args)))
+
+(defn need-args (cmd args count)
+  (when (!= (len args) count) (usage-error (str cmd ": incorrect number of arguments"))))
+
+; ---- Input -----------------------------------------------------------------
+; json/encode writes a control character as \b, \f or \u00XX. (It writes LF, CR and TAB
+; as \n, \r and \t, and XML permits these.)
+(defn control-char? (text)
+  (let ((escaped (json/encode (str/replace text "\\" ""))))
+    (list/any? (fn (code) (str/contains? escaped code)) (list "\\u00" "\\b" "\\f"))))
+
+(defn read-source (path)
+  (if (= path "-")
+    (io/read-stdin)
+    (let ((text (fs/read path)) (st (fs/stat path)))
+      ; WORKAROUND: fs/read removes NUL bytes and gives no error. The file size shows the loss.
+      (when (and (= (get st "type") "file") (!= (get st "size") (str/len text)))
+        (error (str path ": the file contains NUL bytes")))
+      text)))
+
+(defn parse-source (path text)
+  ; WORKAROUND: xml/parse accepts raw control characters, but XML 1.0 does not permit them.
+  (when (control-char? text)
+    (error (str path ": the file contains a control character that XML does not permit")))
+  (try (xml/parse text) (catch e (error (str path ": " e)))))
+
+; ---- Element tree ----------------------------------------------------------
+; An element is the list (tag attributes child...). A child is a text or an element.
+(defn attrs-of (node) (nth node 1))
+(defn children-of (node) (list/drop node 2))
+
+; walk goes through the tree in document order. It calls (enter node depth) for each
+; element and each text, and it goes into an element only if the result is true. Thus the
+; result for a text must be false. It calls (leave node depth) after the last child.
+;
+; shimu has a limit of 150 calls, and XML can have 128 levels. Thus this is a loop with a
+; stack, and all the code that goes through a tree uses it. The stack is a chain of lists,
+; because `push` copies the full list each time.
+(defn walk (root enter leave)
+  (let ((node root) (i 2) (depth 1) (stack nil) (open (enter root 1)))
+    (while open
+      (if (< i (len node))
+        (let ((kid (nth node i)))
+          (set! i (+ i 1))
+          (when (enter kid (+ depth 1))
+            (set! stack (list node i stack))
+            (set! node kid)
+            (set! i 2)
+            (set! depth (+ depth 1))))
+        (do
+          (leave node depth)
+          (if (nil? stack)
+            (set! open false)
+            (do
+              (set! depth (- depth 1))
+              (set! node (first stack))
+              (set! i (nth stack 1))
+              (set! stack (nth stack 2)))))))))
+
+(defn no-leave (node depth) nil)
+
+; elements gives ROOT and all the elements below it, in document order.
+(defn elements (root)
+  (let ((chain nil) (count 0))
+    (walk root
+      (fn (node depth)
+        (when (list? node) (set! chain (list node chain)) (set! count (+ count 1)) true))
+      no-leave)
+    (list/reverse
+      (list/map (fn (i) (let ((node (first chain))) (set! chain (nth chain 1)) node)) (range 0 count)))))
+
+(defn text-of (root)
+  (let ((text ""))
+    (walk root (fn (node depth) (or (list? node) (do (set! text (str text node)) false))) no-leave)
+    text))
+
+; ---- Serializer ------------------------------------------------------------
+(defn esc-text (s)
+  (-> s (str/replace "&" "&amp;") (str/replace "<" "&lt;") (str/replace ">" "&gt;") (str/replace "\r" "&#13;")))
+
+(defn esc-attr (s)
+  (-> (str/html-escape s) (str/replace "\n" "&#10;") (str/replace "\t" "&#9;") (str/replace "\r" "&#13;")))
+
+; WORKAROUND: svg/render does not escape LF, TAB and CR in an attribute, and CR in a text.
+; xml/parse changes these raw characters, so the data does not survive. svg/render also
+; refuses a name that is not ASCII (an accent in a tag). This function gives the same
+; result as svg/render, but it writes character references and accepts all names.
+(defn render-exact (root)
+  (let ((out ""))
+    (walk root
+      (fn (node depth)
+        (if (str? node)
+          (do (set! out (str out (esc-text node))) false)
+          (let ((attrs (attrs-of node)) (empty (= (len node) 2)))
+            (set! out (str out "<" (first node)
+              (str/join
+                (list/map (fn (k) (str " " k "=\"" (esc-attr (get attrs k)) "\"")) (list/sort (keys attrs)))
+                "")
+              (if empty "/>" ">")))
+            (not empty))))
+      (fn (node depth) (set! out (str out "</" (first node) ">"))))
+    out))
+
+; inline-renderer returns the function that writes an element on one line. PLAIN is true
+; if the input has no character reference, and thus no character that svg/render loses.
+(defn inline-renderer (plain)
+  (if plain
+    (fn (node) (try (svg/render node) (catch e (render-exact node))))
+    render-exact))
+
+; The children of a block go on separate lines. Leading/trailing whitespace or whitespace with
+; a newline between elements is indentation, whereas single-line spaces between sibling elements
+; (such as `<p><i>a</i> <i>b</i></p>`) are significant inline text.
+(defn block? (node kids)
+  (let ((n (len kids))
+        (inline-sep? (fn (i)
+                       (let ((k (nth kids i)))
+                         (and (str? k) (> (str/len k) 0) (not (str/contains? k "\n"))
+                              (> i 0) (< (+ i 1) n)
+                              (list? (nth kids (- i 1))) (list? (nth kids (+ i 1))))))))
+    (and (list/any? list? kids)
+         (str/blank? (str/join (list/filter str? kids) ""))
+         (not (list/any? inline-sep? (range n)))
+         (!= (get (attrs-of node) "xml:space") "preserve"))))
+
+; render-block writes each block of the tree with indents. STEP is the number of spaces for
+; each level. INLINE writes the elements that contain text and the elements with no children.
+(defn render-block (root step inline)
+  (let ((out "")
+        (line (fn (depth) (str "\n" (str/repeat " " (* step (- depth 1)))))))
+    (walk root
+      (fn (node depth)
+        (when (list? node)
+          (let ((kids (children-of node)))
+            (unless (= depth 1) (set! out (str out (line depth))))
+            (if (not (block? node kids))
+              (do (set! out (str out (inline node))) false)
+              (let ((close (str "</" (first node) ">")) (elems (list/filter list? kids)))
+                (set! out (str out (str/strip-suffix (inline (list (first node) (attrs-of node) "")) close)))
+                ; This flat list has an element only if an element of ELEMS has a child element.
+                (if (list/any? list? (list/flatten elems))
+                  true
+                  (let ((indent (line (+ depth 1))))
+                    (set! out (str out indent (str/join (list/map inline elems) indent) (line depth) close))
+                    false)))))))
+      (fn (node depth) (set! out (str out (line depth) "</" (first node) ">"))))
+    out))
+
+; The option --compact gives the step nil.
+(defn indent-of (opts)
+  (if (has? opts "--compact")
+    nil
+    (let ((n (try (to-int (get opts "--indent" "2")) (catch e -1))))
+      (if (or (< n 0) (> n 8)) (usage-error "--indent must be 0..8") n))))
+
+(defn render (root step plain)
+  (let ((inline (inline-renderer plain)))
+    (if (nil? step) (inline root) (render-block root step inline))))
+
+; ---- Paths -----------------------------------------------------------------
+; A step is a tag, "*" or "**". One predicate can follow it: [N], [@name] or [@name=value].
+(defn parse-step (text)
+  (let ((open (str/index-of text "[")))
+    (cond
+      ((= text "") (usage-error "incorrect path"))
+      ((< open 0) (map "tag" text "test" nil))
+      ((or (= open 0) (not (str/ends-with? text "]"))) (usage-error (str "incorrect step " text)))
+      (else (map "tag" (str/slice text 0 open) "test" (str/slice text (+ open 1) -1))))))
+
+(defn select-test (nodes test)
+  (cond
+    ((nil? test) nodes)
+    ((str/starts-with? test "@")
+      (let ((pair (str/split-once test "="))
+            (name (str/slice (if (nil? pair) test (first pair)) 1))
+            (raw (if (nil? pair) nil (nth pair 1)))
+            (want (cond
+                    ((nil? raw) nil)
+                    ((and (>= (str/len raw) 2)
+                          (or (and (str/starts-with? raw "\"") (str/ends-with? raw "\""))
+                              (and (str/starts-with? raw "'") (str/ends-with? raw "'"))))
+                      (str/slice raw 1 -1))
+                    (else raw))))
+        (list/filter
+          (fn (node)
+            (let ((attrs (attrs-of node)))
+              (and (has? attrs name) (or (nil? want) (= (get attrs name) want)))))
+          nodes)))
+    (else
+      (let ((n (try (to-int test) (catch e 0))))
+        (when (< n 1) (usage-error (str "incorrect predicate [" test "]")))
+        (if (> n (len nodes)) (list) (list (nth nodes (- n 1))))))))
+
+; query-step goes from a list of elements to the children that agree with the step.
+; The predicate [N] counts the elements of one parent, as in XPath.
+(defn query-step (nodes step)
+  (let ((tag (get step "tag")) (test (get step "test")))
+    (list/flat-map
+      (if (= tag "**")
+        (fn (node) (select-test (if (and (= (first node) "") (not (nil? test))) (rest (elements node)) (elements node)) test))
+        (fn (node)
+          (let ((kids (list/filter list? (children-of node))))
+            (select-test
+              (if (= tag "*") kids (list/filter (fn (kid) (= (first kid) tag)) kids))
+              test))))
+      nodes)))
+
+; Split path on '/' outside [...] predicates and quoted attribute values.
+(defn split-query-path (path)
+  (let ((s (str/strip-prefix path "/")) (n (str/len s)) (i 0) (depth 0) (q "") (cur "") (out (list)))
+    (while (< i n)
+      (let ((c (str/slice s i (+ i 1))))
+        (cond
+          ((!= q "")
+            (set! cur (str cur c))
+            (when (= c q) (set! q "")))
+          ((or (= c "\"") (= c "'"))
+            (set! q c) (set! cur (str cur c)))
+          ((= c "[") (set! depth (+ depth 1)) (set! cur (str cur c)))
+          ((= c "]") (when (> depth 0) (set! depth (- depth 1))) (set! cur (str cur c)))
+          ((and (= c "/") (= depth 0))
+            (set! out (push out cur)) (set! cur ""))
+          (else (set! cur (str cur c)))))
+      (set! i (+ i 1)))
+    (push out cur)))
+
+; query returns {"nodes" elements} or {"values" texts of an attribute}.
+(defn query (root path)
+  (let ((parts (split-query-path path))
+        (last-part (list/last parts))
+        (attr (if (str/starts-with? last-part "@") (str/slice last-part 1) nil))
+        (steps (list/map parse-step (if (nil? attr) parts (list/init parts)))))
+    ; A second ** finds an element two times if its parents agree with the steps before it.
+    (when (> (list/count (fn (s) (= (get s "tag") "**")) steps) 1) (usage-error "only one ** is possible"))
+    (when (= attr "") (usage-error "incorrect path"))
+    ; The document is the parent of the root, thus the first step can select the root.
+    (let ((nodes (list/reject (fn (n) (= (first n) ""))
+            (list/reduce query-step (list (list "" (map) root)) steps))))
+      (if (nil? attr)
+        (map "nodes" nodes)
+        (map "values"
+          (list/map (fn (n) (get (attrs-of n) attr))
+            (list/filter (fn (n) (has? (attrs-of n) attr)) nodes)))))))
+
+; ---- Commands --------------------------------------------------------------
+(defn plain-xml? (text) (not (str/contains? text "&#")))
+
+(defn cmd-fmt (opts args)
+  (need-args "fmt" args 1)
+  (let ((step (indent-of opts))
+        (text (read-source (first args)))
+        (body (str/strip-prefix text (str/from-bytes (list 239 187 191))))
+        (decl? (str/starts-with? body "<?xml "))
+        (decl (if decl? (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" (if (nil? step) "" "\n")) ""))
+        (out (str decl (render (parse-source (first args) text) step (plain-xml? text)) "\n"))
+        (lost (list/filter (fn (s) (str/contains? (str/strip-prefix body "<?xml ") s)) (list "<!--" "<!DOCTYPE" "<?"))))
+    (cond
+      ((not (has? opts "--check"))
+        (result 0 out
+          (if (= (len lost) 0) "" (str PROG ": warning: the output does not contain " (str/join lost " and ")))))
+      ((= out text) (result 0 "" ""))
+      (else (result 1 "" (str PROG ": " (first args) " is not in canonical form"))))))
+
+(defn cmd-query (opts args)
+  (need-args "query" args 2)
+  (let ((text (read-source (first args)))
+        (hits (query (parse-source (first args) text) (nth args 1)))
+        (lines (if (has? hits "values")
+          (get hits "values")
+          (list/map
+            (if (has? opts "--xml") (inline-renderer (plain-xml? text)) (fn (n) (str/trim (text-of n))))
+            (get hits "nodes")))))
+    (if (= (len lines) 0)
+      (result 1 "" (str PROG ": no match for " (nth args 1)))
+      (result 0 (str (str/join lines "\n") "\n") ""))))
+
+(defn cmd-to-json (opts args)
+  (need-args "to-json" args 1)
+  (let ((root (parse-source (first args) (read-source (first args)))))
+    (result 0 (str (json/encode root (not (has? opts "--compact"))) "\n") "")))
+
+(defn valid-name? (name)
+  (and (str? name) (try (= (xml/parse (str "<" name "/>")) (list name (map))) (catch e false))))
+
+(defn valid-xml-text? (s)
+  (list/all? (fn (b) (or (>= b 32) (= b 9) (= b 10) (= b 13))) (str/to-bytes s)))
+
+; check-element raises an error if NODE from a JSON file is not a correct element.
+(defn check-element (node)
+  (let ((tag (if (and (list? node) (> (len node) 0)) (first node) nil)))
+    (cond
+      ((not (list? node)) (error (str "a child must be a string or an element, not " (json/encode node))))
+      ((not (valid-name? tag)) (error (str "incorrect tag name " (json/encode tag))))
+      ((or (= (len node) 1) (not (map? (nth node 1)))) (error (str "<" tag "> has no attribute object")))
+      ((not (list/all? str? (vals (nth node 1)))) (error (str "an attribute of <" tag "> is not a string")))
+      ((not (list/all? valid-xml-text? (vals (nth node 1)))) (error (str "an attribute of <" tag "> contains an invalid XML control character")))
+      ((not (list/all? valid-name? (keys (nth node 1)))) (error (str "an attribute of <" tag "> has an incorrect name")))
+      (else true))))
+
+(defn cmd-from-json (opts args)
+  (need-args "from-json" args 1)
+  (let ((step (indent-of opts))
+        (text (read-source (first args)))
+        (root (json/parse text)))
+    (unless (list? root) (error "the top level must be an element [tag, {attributes}, child...]"))
+    (walk root
+      (fn (node depth)
+        (if (str? node)
+          (do (unless (valid-xml-text? node) (error "text contains an invalid XML 1.0 control character")) false)
+          (check-element node)))
+      no-leave)
+    ; A JSON string can hold a control character only as an escape sequence.
+    (result 0 (str (render root step (not (str/contains? text "\\"))) "\n") "")))
+
+; tree-stats examines all the elements of one level at a time.
+(defn tree-stats (root)
+  (let ((level (list root)) (depth 0) (tags "") (attributes 0) (text-bytes 0))
+    (while (> (len level) 0)
+      (let ((items (list/flat-map children-of level)))
+        (set! depth (+ depth 1))
+        (set! tags (str tags (str/join (list/map first level) "\n") "\n"))
+        (set! attributes (+ attributes (list/sum (list/map len (list/map attrs-of level)))))
+        (set! text-bytes (+ text-bytes (str/len (str/join (list/reject str/blank? (list/filter str? items)) ""))))
+        (set! level (list/filter list? items))))
+    (map
+      "elements" (len (str/lines tags))
+      "attributes" attributes
+      "max_depth" depth
+      "text_bytes" text-bytes
+      ; The most frequent tag is first. Tags with the same count are in alphabetical order.
+      "tags" (map/from-entries
+        (list/sort-with (fn (a b) (- (nth b 1) (nth a 1)))
+          (list/sort-by first (entries (list/frequencies (str/lines tags)))))))))
+
+(defn cmd-stats (opts args)
+  (need-args "stats" args 1)
+  (let ((stats (tree-stats (parse-source (first args) (read-source (first args))))))
+    (result 0
+      (if (has? opts "--json")
+        (str (json/encode stats true) "\n")
+        (str
+          "elements    " (get stats "elements") "\n"
+          "attributes  " (get stats "attributes") "\n"
+          "max depth   " (get stats "max_depth") "\n"
+          "text bytes  " (get stats "text_bytes") "\n\n"
+          (chart/bar (entries (get stats "tags"))) "\n"))
+      "")))
+
+(def COMMANDS (map "fmt" cmd-fmt "query" cmd-query "to-json" cmd-to-json "from-json" cmd-from-json "stats" cmd-stats))
+(def FLAGS (map "--indent" "value" "--compact" "bool" "--check" "bool" "--xml" "bool" "--json" "bool"
+                "--help" "bool" "--self-test" "bool"))
+
+(defn run (argv)
+  (try
+    (let ((cli (parse-cli argv FLAGS)) (opts (get cli "opts")) (args (get cli "args")))
+      (cond
+        ((has? opts "--help") (result 0 (str USAGE "\n") ""))
+        ((has? opts "--self-test") (self-test))
+        ((= (len args) 0) (result 2 "" USAGE))
+        ((has? COMMANDS (first args)) ((get COMMANDS (first args)) opts (rest args)))
+        (else (usage-error (str "unknown command " (first args))))))
+    (catch e
+      (if (str/starts-with? e USAGE-TAG)
+        (result 2 "" (str PROG ": " (str/strip-prefix e USAGE-TAG) " (see --help)"))
+        (result 1 "" (str PROG ": " e))))))
+
+; ---- Self-test -------------------------------------------------------------
+(def CHECKS 0)
+(def FAILURES "")
+
+(defn check (label got want)
+  (set! CHECKS (+ CHECKS 1))
+  (unless (= got want)
+    (set! FAILURES (str FAILURES "FAIL: " label "\n  got:  " (repr got) "\n  want: " (repr want) "\n"))))
+
+(defn error-of (thunk) (try (do (thunk) nil) (catch e e)))
+
+; with-temp-dir removes the directory after success, after an error and after a signal.
+(defn with-temp-dir (body)
+  (let ((dir (fs/mktemp (str "shimu_" PROG "_") true)) (signals (list "INT" "TERM" "HUP")))
+    (list/map (fn (s) (sys/trap s (fn (sig) (fs/rm dir) (sys/exit 130)))) signals)
+    (let ((failure (error-of (fn () (body dir)))))
+      (fs/rm dir)
+      (list/map (fn (s) (sys/trap s "default")) signals)
+      (unless (nil? failure) (error failure)))))
+
+(def CATALOG (str/join (list
+  "<?xml version='1.0'?><!DOCTYPE catalog>"
+  "<catalog><!-- two books -->"
+  "<book lang='en' id='b1'><title>A &amp; B</title><note>one <b>bold</b> word</note></book>"
+  "<book id='b2'><title><![CDATA[<C>]]></title><empty></empty></book>"
+  "</catalog>") "\n"))
+
+(def CATALOG-FMT (str/join (list
+  "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+  "<catalog>"
+  "  <book id=\"b1\" lang=\"en\">"
+  "    <title>A &amp; B</title>"
+  "    <note>one <b>bold</b> word</note>"
+  "  </book>"
+  "  <book id=\"b2\">"
+  "    <title>&lt;C&gt;</title>"
+  "    <empty/>"
+  "  </book>"
+  "</catalog>" "") "\n"))
+
+(defn self-test ()
+  (with-temp-dir
+    (fn (dir)
+      (let ((file (fn (name text) (let ((p (path/join dir name))) (fs/write p text) p)))
+            ; `out` gives the output of a command, or a list of the exit code and the message.
+            (out (fn (& argv)
+              (let ((r (run argv)))
+                (if (= (get r "code") 0)
+                  (get r "out")
+                  (list (get r "code") (str/replace (get r "err") dir "DIR"))))))
+            (cat (file "cat.xml" CATALOG))
+            (canon (file "canon.xml" CATALOG-FMT))
+            ; An accent, a line feed in an attribute and a CR: svg/render loses these.
+            (odd (file "odd.xml" "<café t=\"x&#10;y&#9;z\">1&#13;2</café>")))
+        ; The limit of xml/parse is 128 levels. A recursive function stops at 75 levels, because
+        ; shimu has a limit of 150 calls, and a function in list/map uses two calls for each level.
+        (check "80 levels" (out "query" (file "deep.xml" (str (str/repeat "<d>" 79) "<e>x</e>" (str/repeat "</d>" 79))) "d")
+          "x\n")
+        (check "fmt, with a warning" (run (list "fmt" cat))
+          (result 0 CATALOG-FMT "xml_fmt: warning: the output does not contain <!-- and <!DOCTYPE"))
+        (check "fmt --check accepts its output" (out "fmt" "--check" canon) "")
+        (check "fmt --check refuses" (out "fmt" "--check" (file "nc.xml" "<a ></a>"))
+          (list 1 "xml_fmt: DIR/nc.xml is not in canonical form"))
+        (check "fmt keeps special characters" (out "fmt" odd) "<café t=\"x&#10;y&#9;z\">1&#13;2</café>\n")
+        (check "fmt keeps the data" (xml/parse (out "fmt" odd)) (xml/parse (fs/read odd)))
+        (check "fmt --compact agrees with svg/render"
+          (out "fmt" "--compact" (file "s.svg" "<svg  height='9' width='8'><g><rect x='1'/>&lt;&quot; </g></svg>"))
+          (str (svg/render (xml/parse "<svg height='9' width='8'><g><rect x='1'/>&lt;&quot; </g></svg>")) "\n"))
+        (check "fmt obeys xml:space" (out "fmt" "--indent=1" (file "sp.xml" "<a><b> <c/></b><d xml:space='preserve'> <c/></d></a>"))
+          "<a>\n <b>\n  <c/>\n </b>\n <d xml:space=\"preserve\"> <c/></d>\n</a>\n")
+        (check "query text" (out "query" cat "catalog/book/title") "A & B\n<C>\n")
+        (check "query index and attribute" (out "query" cat "catalog/book[2]/@id") "b2\n")
+        (check "query predicate" (out "query" cat "/catalog/*[@lang=en]/note") "one bold word\n")
+        (check "query any level" (out "query" "--xml" cat "**/b") "<b>bold</b>\n")
+        (check "query no match" (out "query" cat "catalog/cd") (list 1 "xml_fmt: no match for catalog/cd"))
+        (check "query incorrect path" (out "query" cat "catalog//title") (list 2 "xml_fmt: incorrect path (see --help)"))
+        (check "to-json" (out "to-json" "--compact" odd) "[\"café\",{\"t\":\"x\\ny\\tz\"},\"1\\r2\"]\n")
+        (check "from-json" (out "from-json" (file "odd.json" (out "to-json" odd))) (str (fs/read odd) "\n"))
+        (check "from-json refuses a bad tree" (out "from-json" (file "bad.json" "[\"a\",{},[\"b\"]]"))
+          (list 1 "xml_fmt: <b> has no attribute object"))
+        (check "from-json refuses a bad name" (out "from-json" (file "bad2.json" "[\"a><b/></a><a\"]"))
+          (list 1 "xml_fmt: incorrect tag name \"a><b/></a><a\""))
+        (check "stats" (out "stats" cat) (str/join (list
+          "elements    8" "attributes  3" "max depth   4" "text bytes  21" ""
+          "book    | ██████████████████████████████ 2" "title   | ██████████████████████████████ 2"
+          "b       | ███████████████ 1" "catalog | ███████████████ 1"
+          "empty   | ███████████████ 1" "note    | ███████████████ 1" "") "\n"))
+        (check "control character" (out "fmt" (file "ctl.xml" (str "<a>\\u00" (str/from-bytes (list 1)) "</a>")))
+          (list 1 "xml_fmt: DIR/ctl.xml: the file contains a control character that XML does not permit"))
+        (check "syntax error" (out "fmt" (file "bad.xml" "<a><b></a>"))
+          (list 1 "xml_fmt: DIR/bad.xml: xml/parse: mismatched closing tag </a> (expected </b>)"))
+        (check "unknown command" (out "nope") (list 2 "xml_fmt: unknown command nope (see --help)")))))
+  (if (= FAILURES "")
+    (result 0 (str "PASS: " PROG " (" CHECKS " checks)\n") "")
+    (result 1 FAILURES "")))
+
+; ---- Main ------------------------------------------------------------------
+(defn main (argv)
+  (let ((r (run argv)))
+    (print (get r "out"))
+    (unless (= (get r "err") "") (eprintln (get r "err")))
+    (get r "code")))
+
+(sys/exit (main (sys/args)))

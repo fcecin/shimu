@@ -1,0 +1,85 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/tools/ffmpeg/ext.shimu — FFmpeg / ffprobe Media & Frame Extension
+; ============================================================================
+
+(def FF_INFO nil)
+
+(defn ff-first-line (s)
+  (let ((lines (str/split (str/trim s) "\n")))
+    (if (> (len lines) 0) (str/trim (nth lines 0)) "")))
+
+(defn ff-detect-impl (ctx)
+  (let ((ff (sys/which "ffmpeg"))
+        (fp (sys/which "ffprobe")))
+    (if (nil? ff)
+      (map "ready" false "detail" "ffmpeg not found on PATH")
+      (let ((vr (try (proc/run (list ff "-version") (map "timeout_ms" 5000 "stdin" ""))
+                     (catch _ (map "code" 1 "out" ""))))
+            (ver (ff-first-line (get vr "out" ""))))
+        (if (not (= (get vr "code" 1) 0))
+          (map "ready" false "detail" (str ff " failed -version"))
+          (map "ready" true "path" ff "ffprobe" fp "version" ver "detail" (str ff " (" ver ")")))))))
+
+(defn ff/info ()
+  (when (nil? FF_INFO) (set! FF_INFO (ff-detect-impl (map))))
+  FF_INFO)
+
+(defn ff/probe (media-path)
+  (let ((info (ff/info))
+        (fp (get info "ffprobe" nil)))
+    (when (nil? fp) (error "ffmpeg/probe: ffprobe not found"))
+    (let ((r (proc/run (list fp "-v" "error" "-print_format" "json" "-show_format" "-show_streams" "--" media-path))))
+      (when (not (= (get r "code") 0)) (error (str "ffprobe failed: " (get r "err" ""))))
+      (json/parse (get r "out" "{}")))))
+
+(defn ff/extract-rgb (media-path out-rgb w h ts)
+  (let ((info (ff/info))
+        (expect-bytes (* w h 3)))
+    (when (not (get info "ready" false)) (error "ffmpeg/extract-rgb: ffmpeg not found"))
+    (let ((argv (list (get info "path") "-y" "-v" "error")))
+      (when (and (not (nil? ts)) (> (str/len (to-str ts)) 0))
+        (set! argv (push argv "-ss")) (set! argv (push argv (to-str ts))))
+      (set! argv (push argv "-i")) (set! argv (push argv media-path))
+      (set! argv (push argv "-vframes")) (set! argv (push argv "1"))
+      (set! argv (push argv "-vf")) (set! argv (push argv (str "scale=" w ":" h)))
+      (set! argv (push argv "-f")) (set! argv (push argv "rawvideo"))
+      (set! argv (push argv "-pix_fmt")) (set! argv (push argv "rgb24"))
+      (set! argv (push argv out-rgb))
+      (let ((r (proc/run argv)))
+        (when (not (= (get r "code") 0)) (error (str "ffmpeg failed: " (get r "err" ""))))
+        (let ((st (try (fs/stat out-rgb) (catch _ (map "exists" false "size" 0)))))
+          (when (or (not (get st "exists" false)) (< (get st "size" 0) expect-bytes))
+            (error (str "ffmpeg/extract-rgb: no frame written (got " (get st "size" 0) " bytes, expected " expect-bytes ")"))))
+        out-rgb))))
+
+(defn ff/run (args)
+  (let ((info (ff/info))
+        (argv (list (get info "path"))) (i 0))
+    (when (not (get info "ready" false)) (error "ffmpeg/run: ffmpeg not found"))
+    (while (< i (len args)) (set! argv (push argv (nth args i))) (set! i (+ i 1)))
+    (proc/run argv)))
+
+(ext/define (map
+  "name"     "ffmpeg"
+  "kind"     "tool"
+  "version"  "1.0.0"
+  "summary"  "FFmpeg / ffprobe media probing, transcoding, and raw RGB24 frame extraction"
+  "license"  "LGPL / GPL (upstream FFmpeg)"
+  "upstream" (map "url" "https://ffmpeg.org/" "ref" "ffmpeg")
+  "requires" (list)
+  "needs"    (list "exec" "fs-read" "fs-write")
+  "detect"   ff-detect-impl
+  "api"      (map "info" ff/info "probe" ff/probe "extract-rgb" ff/extract-rgb "run" ff/run)
+  "exports"  (fn (ctx) (set! FF_INFO (ff-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (cond
+                 ((= (len args) 0) (println (json/encode (ff/info))) 0)
+                 ((= (nth args 0) "probe")
+                  (when (< (len args) 2) (eprintln "usage: run tools/ffmpeg probe <media-file>") (sys/exit 2))
+                  (println (json/encode (ff/probe (nth args 1)) true)) 0)
+                 (else
+                  (let ((r (ff/run args)))
+                    (when (> (str/len (get r "out" "")) 0) (print (get r "out")))
+                    (when (> (str/len (get r "err" "")) 0) (eprintln (get r "err")))
+                    (get r "code")))))))

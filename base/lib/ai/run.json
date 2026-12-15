@@ -1,0 +1,11 @@
+{
+  "entries": [
+    {
+      "name": "base/lib/ai/ai.shimu probe",
+      "target": "ai.shimu",
+      "args": ["probe"],
+      "badge": "AI Mux",
+      "desc": "Probe local subscription AI CLI devices (claude, codex, agy)"
+    }
+  ]
+}

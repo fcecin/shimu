@@ -1,0 +1,93 @@
+#!/usr/bin/env shimu
+; Zero-Dependency Self-Bootstrapping Stage-0 C Compiler Showcase
+; Proves shimu compiles plain C0 -> static W^X Linux x86_64 ELF64 executables
+; with ZERO host gcc/clang/as/ld/libc and ZERO binary blobs!
+;
+; Usage:
+;   ./examples/bootstrap_compiler.shimu               ; compile + execute native ELF64
+;   ./shimu --allow "" ./examples/bootstrap_compiler.shimu --compile-only
+
+(def args (sys/args))
+(def compile-only (list/contains? args "--compile-only"))
+
+; 1. Pure-core bare-metal program (preamble: false -> tiny static W^X ELF64)
+(def bare-src "int main() { return 42; }")
+(def bare-elf (cc/compile bare-src (map "preamble" false)))
+(assert (= (list/slice bare-elf 0 4) (list 127 69 76 70)) "ELF magic")
+
+; 2. Real Stage-1 native C0 tool compiled by Stage-0 (recursive-descent expr evaluator + prime sieve)
+(def stage1-src "
+#define SIEVE_MAX 100
+typedef struct Parser { char *s; long pos; } Parser;
+void skip_ws(Parser *p) { while (p->s[p->pos] == 32 || p->s[p->pos] == 9) p->pos++; }
+long parse_expr(Parser *p);
+long parse_atom(Parser *p) {
+  skip_ws(p);
+  if (p->s[p->pos] == 40) { p->pos++; long v = parse_expr(p); skip_ws(p); if (p->s[p->pos] == 41) p->pos++; return v; }
+  if (p->s[p->pos] == 45) { p->pos++; return -parse_atom(p); }
+  long v = 0;
+  while (p->s[p->pos] >= 48 && p->s[p->pos] <= 57) { v = v * 10 + (p->s[p->pos] - 48); p->pos++; }
+  return v;
+}
+long parse_mul(Parser *p) {
+  long v = parse_atom(p);
+  for (;;) {
+    skip_ws(p);
+    char op = p->s[p->pos];
+    if (op == 42) { p->pos++; v = v * parse_atom(p); }
+    else if (op == 47) { p->pos++; long r = parse_atom(p); v = r ? v / r : 0; }
+    else break;
+  }
+  return v;
+}
+long parse_expr(Parser *p) {
+  long v = parse_mul(p);
+  for (;;) {
+    skip_ws(p);
+    char op = p->s[p->pos];
+    if (op == 43) { p->pos++; v = v + parse_mul(p); }
+    else if (op == 45) { p->pos++; v = v - parse_mul(p); }
+    else break;
+  }
+  return v;
+}
+int count_primes(int n) {
+  char *is_comp = (char *)calloc(n + 1, 1);
+  int cnt = 0;
+  for (int i = 2; i <= n; i++) {
+    if (!is_comp[i]) {
+      cnt++;
+      for (int j = i * i; j <= n; j += i) is_comp[j] = 1;
+    }
+  }
+  return cnt;
+}
+int main(int argc, char **argv) {
+  char buf[256];
+  long n = read(0, buf, 255);
+  if (n < 0) n = 0;
+  buf[n] = 0;
+  Parser p; p.s = buf; p.pos = 0;
+  long ans = parse_expr(&p);
+  printf(\"stage1_eval=%ld primes_100=%d arg1=%s\\n\", ans, count_primes(SIEVE_MAX), argc > 1 ? argv[1] : \"none\");
+  return 0;
+}
+")
+
+(println (str "Stage-0 bare-metal ELF64: " (len bare-elf) " bytes (magic=7f454c46)"))
+
+(if (or compile-only (not (and (sys/cap? "exec") (sys/cap? "fs-write"))))
+  (do
+    (def stage1-elf (cc/compile stage1-src))
+    (assert (= (list/slice stage1-elf 0 4) (list 127 69 76 70)) "stage1 ELF magic")
+    (println (str "Stage-1 native tool ELF64: " (len stage1-elf) " bytes"))
+    (println "bootstrap_compiler demo OK (compile-only, zero host tools)"))
+  (let ((r1 (cc/exec bare-src (map "preamble" false)))
+        (r2 (cc/exec stage1-src (map "args" (list "zero-gcc") "stdin" "(6 * 7) + (100 / 4) - 25"))))
+    (assert-eq (get r1 "code") 42 "bare-metal exit code")
+    (assert-eq (get r2 "code") 0 "stage1 exit code")
+    (assert-eq (get r2 "out") "stage1_eval=42 primes_100=25 arg1=zero-gcc\n" "stage1 native output")
+    (println (str "Stage-1 native tool ELF64: " (get r2 "elf_bytes") " bytes"))
+    (println (str "Stage-1 native run: " (str/trim (get r2 "out"))))
+    (println "Stage-2 bootstrap recipe: download pinned tcc-0.9.27.tar.bz2 -> verify SHA-256 -> compile native C99 toolchain")
+    (println "bootstrap_compiler demo OK")))

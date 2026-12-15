@@ -1,0 +1,48 @@
+#!/usr/bin/env shimu
+; base/vm/zmachine/test_zmachine.shimu — Self-test for 1979 Infocom Z-Machine v3 (.z3)
+
+(def ZM_LIB_ONLY true)
+(def ZF_LIB_ONLY true)
+(defn _find-base (rel)
+  (let ((dh (try SHIMU_HOME (catch _ (env/get "SHIMU_HOME" ""))))
+        (h  (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (cond
+      ((and (> (str/len dh) 0) (fs/file? (path/join dh rel))) (path/join dh rel))
+      ((fs/file? rel) rel)
+      ((fs/file? (path/basename rel)) (path/basename rel))
+      ((and (> (str/len h) 0) (fs/file? (path/join h "shimu" rel))) (path/join h "shimu" rel))
+      (else rel))))
+(load (_find-base "base/vm/zmachine/zmachine.shimu"))
+(load (_find-base "base/vm/zmachine/examples/mk_floppy_vault.shimu"))
+
+(def PASS 0) (def FAIL 0)
+(defn chk (lbl got want)
+  (if (= got want) (set! PASS (+ PASS 1))
+    (do (set! FAIL (+ FAIL 1)) (eprintln (str "FAIL [" lbl "]: got=[" got "] want=[" want "]")))))
+
+; Build the real binary .z3 story and play a full session through zmachine.shimu!
+(let ((story (build-floppy-vault-z3)))
+  (chk ".z3 header version == 3" (nth story 0) 3)
+  (set! ZM_OUT_CAP "")
+  (set! ZM_IN_QUEUE (list "look" "inv" "take" "inv" "look" "quit"))
+  (zm-run-bytes story)
+  (let ((out ZM_OUT_CAP))
+    (set! ZM_OUT_CAP nil)
+    (set! ZM_IN_QUEUE nil)
+    (chk "Z-Machine v3 intro banner" (str/contains? out "THE FLOPPY DISK VAULT") true)
+    (chk "Z-Machine v3 look sees floppy" (str/contains? out "On the desk lies a 3.5-inch floppy disk.") true)
+    (chk "Z-Machine v3 empty inv before take" (str/contains? out "Inventory: (empty)") true)
+    (chk "Z-Machine v3 take moves object" (str/contains? out "Taken: 3.5-inch floppy disk.") true)
+    (chk "Z-Machine v3 inv after take shows floppy" (str/contains? out "Inventory: 3.5-inch floppy disk") true)
+    (chk "Z-Machine v3 quit exits cleanly" (str/contains? out "Farewell, adventurer!") true))
+  ; Regression: empty input queue terminates cleanly on EOF without crash
+  (set! ZM_OUT_CAP "")
+  (set! ZM_IN_QUEUE (list))
+  (zm-run-bytes story)
+  (let ((eof-out ZM_OUT_CAP))
+    (set! ZM_OUT_CAP nil)
+    (set! ZM_IN_QUEUE nil)
+    (chk "Z-Machine v3 empty input EOF exits cleanly" (str/contains? eof-out "THE FLOPPY DISK VAULT") true)))
+
+(println (str "lang/zmachine test_zmachine.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
+(if (> FAIL 0) (sys/exit 1) (sys/exit 0))

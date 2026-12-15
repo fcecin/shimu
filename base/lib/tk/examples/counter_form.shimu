@@ -1,0 +1,97 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lib/tk/examples/counter_form.shimu — Live Interactive shimu/Tk Widget Showcase
+;
+; Demonstrates label, button, entry, checkbutton, scale, canvas, pack, grid,
+; live keyboard typing, live mouse dragging, and tk/after timers on any OS.
+; ============================================================================
+
+(def _TK_CF_LIB
+  (let ((sp (sys/script-path))
+        (sd (if (and (str? sp) (> (str/len sp) 0))
+              (path/dirname (try (fs/realpath sp) (catch _ sp)))
+              (let ((d (sys/script-dir))) (if (str? d) d ""))))
+        (from-sd (if (> (str/len sd) 0) (path/norm (path/join sd ".." "tk.shimu")) ""))
+        (dh (try SHIMU_HOME (catch _ (env/get "SHIMU_HOME" ""))))
+        (wb (sys/which "shimu"))
+        (h  (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (let ((from-wb (if (nil? wb) "" (path/dirname (try (fs/realpath wb) (catch _ wb))))))
+      (cond
+        ((and (> (str/len from-sd) 0) (fs/file? from-sd)) from-sd)
+        ((and (> (str/len dh) 0) (fs/file? (path/join dh "base" "lib" "tk" "tk.shimu")))
+         (path/join dh "base" "lib" "tk" "tk.shimu"))
+        ((and (> (str/len from-wb) 0) (fs/file? (path/join from-wb "base" "lib" "tk" "tk.shimu")))
+         (path/join from-wb "base" "lib" "tk" "tk.shimu"))
+        ((and (> (str/len h) 0) (fs/file? (path/join h "shimu" "base" "lib" "tk" "tk.shimu")))
+         (path/join h "shimu" "base" "lib" "tk" "tk.shimu"))
+        ((fs/file? "base/lib/tk/tk.shimu") "base/lib/tk/tk.shimu")
+        (else (error "counter_form: base/lib/tk/tk.shimu not found"))))))
+(load _TK_CF_LIB)
+
+(def BK "auto")
+(def MAX_FRAMES 0)
+(let ((args (sys/args)) (i 0) (n (len args)))
+  (while (< i n)
+    (let ((a (nth args i)))
+      (cond
+        ((and (= a "--backend") (< (+ i 1) n)) (do (set! BK (nth args (+ i 1))) (set! i (+ i 2))))
+        ((= a "--frames")
+         (when (>= (+ i 1) n) (eprintln "counter_form: --frames requires an integer >= 0") (sys/exit 2))
+         (let ((fv (try (to-int (nth args (+ i 1))) (catch _ nil))))
+           (when (or (nil? fv) (< fv 0))
+             (eprintln (str "counter_form: invalid --frames value: " (nth args (+ i 1))))
+             (sys/exit 2))
+           (set! MAX_FRAMES fv))
+         (set! i (+ i 2)))
+        (else (set! i (+ i 1)))))))
+
+(def COUNT 3)
+(def LEVEL 40)
+(def TURBO false)
+
+(tk/title "shimu/Tk Widget Showcase")
+(tk/set-var "banner" "Count: 3  |  Level: 40%  |  Hello, Hacker!")
+
+(defn redraw-meter ()
+  (let ((who (let ((v (tk/get ".f2.name"))) (if (= v "") "Hacker" v))))
+    (tk/set-var "banner" (str "Count: " COUNT "  |  Level: " LEVEL "%  |  Hello, " who "!"))
+    (tk/canvas-delete ".meter" "all")
+    (tk/create-rect ".meter" 8 10 312 34 (map "fill" "#e8e8e8" "outline" "#555555"))
+    (let ((bw (/ (* LEVEL 300) 100)))
+      (tk/create-rect ".meter" 10 12 (+ 10 bw) 32
+                      (map "fill" (if TURBO "#d9383a" "#1a4d8f") "outline" "none")))
+    (tk/create-text ".meter" 16 18 (map "text" (str "Meter: " LEVEL "% (count=" COUNT ")") "fill" "#ffffff"))
+    (let ((i 0))
+      (while (and (< i COUNT) (< i 12))
+        (tk/create-oval ".meter" (+ 12 (* i 24)) 46 (+ 30 (* i 24)) 64
+                        (map "fill" (if (= (% i 2) 0) "#2ea043" "#f39c12") "outline" "#111111"))
+        (set! i (+ i 1))))))
+
+(tk/label ".lbl" (map "textvariable" "banner" "fg" "#1a4d8f"))
+
+(tk/frame ".btns" (map "relief" "groove"))
+(tk/button ".btns.dec" (map "text" " -1 " "command" (fn (_) (if (> COUNT 0) (set! COUNT (- COUNT 1)) nil) (redraw-meter))))
+(tk/button ".btns.inc" (map "text" " +1 " "command" (fn (_) (set! COUNT (+ COUNT 1)) (redraw-meter))))
+(tk/button ".btns.rst" (map "text" "Reset" "command" (fn (_) (set! COUNT 0) (set! LEVEL 25) (tk/set ".slider" 25) (redraw-meter))))
+(tk/button ".btns.q"   (map "text" "Quit"  "command" (fn (_) (tk/destroy "."))))
+(tk/pack (list ".btns.dec" ".btns.inc" ".btns.rst" ".btns.q") (map "side" "left" "padx" 4 "pady" 2))
+
+(tk/frame ".f2" (map "relief" "flat"))
+(tk/label ".f2.nl" (map "text" "Name:"))
+(tk/entry ".f2.name" (map "value" "Hacker" "width" 16 "command" (fn (_) (redraw-meter))))
+(tk/checkbutton ".f2.turbo" (map "text" "Turbo Red" "command" (fn (ev) (set! TURBO (get ev "checked")) (redraw-meter))))
+(tk/grid ".f2.nl"    (map "row" 0 "col" 0 "padx" 4 "pady" 2))
+(tk/grid ".f2.name"  (map "row" 0 "col" 1 "padx" 4 "pady" 2))
+(tk/grid ".f2.turbo" (map "row" 0 "col" 2 "padx" 6 "pady" 2))
+
+(tk/scale ".slider" (map "label" "Power Level" "from" 0 "to" 100 "value" LEVEL "length" 280
+                         "command" (fn (ev) (set! LEVEL (get ev "value")) (redraw-meter))))
+
+(tk/canvas ".meter" (map "width" 320 "height" 74 "bg" "#ffffff"))
+(tk/bind "all" "<Escape>" (fn (_) (tk/destroy ".")))
+
+(tk/pack (list ".lbl" ".btns" ".f2" ".slider" ".meter") (map "side" "top" "padx" 6 "pady" 4))
+(redraw-meter)
+
+(let ((frames (tk/mainloop (map "backend" BK "max_frames" MAX_FRAMES))))
+  (println "shimu/Tk CounterForm exited cleanly after" frames "frames"))

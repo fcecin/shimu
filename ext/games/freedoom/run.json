@@ -1,0 +1,39 @@
+{
+  "handles": [
+    {
+      "use": "ext-live",
+      "verb": "run",
+      "priority": 60,
+      "exts": [
+        ".wad"
+      ],
+      "badge": "WAD",
+      "label": "ext/games/freedoom (doomgeneric)",
+      "probe": {
+        "file": "$EXT_DATA/freedoom/doomgeneric_shimu$EXE"
+      }
+    },
+    {
+      "use": "ext-live",
+      "verb": "run",
+      "priority": 62,
+      "magic_ascii": "IWAD",
+      "badge": "IWAD",
+      "label": "ext/games/freedoom (doomgeneric IWAD)",
+      "probe": {
+        "file": "$EXT_DATA/freedoom/doomgeneric_shimu$EXE"
+      }
+    },
+    {
+      "use": "ext-live",
+      "verb": "run",
+      "priority": 62,
+      "magic_ascii": "PWAD",
+      "badge": "PWAD",
+      "label": "ext/games/freedoom (doomgeneric PWAD)",
+      "probe": {
+        "file": "$EXT_DATA/freedoom/doomgeneric_shimu$EXE"
+      }
+    }
+  ]
+}

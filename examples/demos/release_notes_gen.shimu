@@ -1,0 +1,69 @@
+#!/usr/bin/env shimu
+; Pure-core release plan & notes generator (runs even under `env -i PATH=""`).
+; Showcases macros, quasiquote, threading, case, when-let, semver, graph/topo-sort,
+; RFC 7396 json/merge-patch, ISO-8601 time, math/stats, SHA-256, and table/format.
+
+(defmacro with-section (title & body)
+  `(do
+     (println (str "## " ,title))
+     ,@body
+     (println "")))
+
+(def base-cfg
+  (map "channel" "stable"
+       "retries" 3
+       "features" (map "sandbox" true "legacy" true)))
+
+(def cfg-patch
+  (map "retries" 5
+       "features" (map "legacy" nil "bundle" true)))
+
+(def active-cfg (json/merge-patch base-cfg cfg-patch))
+
+(def build-graph
+  (map "core" (list "codecs" "power")
+       "codecs" (list "cli")
+       "power" (list "cli")
+       "cli" (list "bundle")))
+
+(def build-order (graph/topo-sort build-graph))
+
+(def tags (list "1.0.0" "1.0.0-alpha.2" "1.0.0-alpha.10" "1.0.0-rc.1" "0.9.5"))
+(def latest
+  (list/reduce
+    (fn (best cur) (if (> (semver/compare cur best) 0) cur best))
+    (first tags)
+    (rest tags)))
+
+(def latencies-ms (list 12 18 9 42 15 21))
+(def stats (math/stats latencies-ms))
+
+(def release-date (time/format-iso 1765353600))
+
+(def rows
+  (list/map
+    (fn (pair)
+      (let ((idx (nth pair 0))
+            (mod (nth pair 1)))
+        (def tier (case mod
+                    ("core" "foundation")
+                    ("cli" "entrypoint")
+                    ("bundle" "artifact")
+                    (else "stdlib")))
+        (list (str (+ idx 1)) mod (str/capitalize tier) (str/slice (hash/sha256 mod) 0 12))))
+    (list/enumerate build-order)))
+
+(with-section (str "Release " latest " (" release-date ")")
+  (when-let (ch (get active-cfg "channel"))
+    (println (str "Channel: " ch " | Retries: " (get active-cfg "retries")
+                  " | Bundle enabled: " (get-in active-cfg (list "features" "bundle")))))
+  (println (str "Build stages: " (str/join build-order " -> ")))
+  (println (str "Bench median/max (ms): " (get stats "median") "/" (get stats "max"))))
+
+(with-section "Module Manifest"
+  (println (table/format (list "#" "Module" "Tier" "SHA-256 (12)") rows)))
+
+(map "latest" latest
+     "order" build-order
+     "median_ms" (get stats "median")
+     "legacy_removed" (not (has? (get active-cfg "features") "legacy")))

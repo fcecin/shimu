@@ -1,0 +1,40 @@
+{
+  "handles": [
+    {
+      "verb": "run",
+      "priority": 72,
+      "exts": [".tcl"],
+      "contains": ["package require Tk", "package require tk"],
+      "badge": "Tcl/Tk GUI",
+      "label": "shimu/Tcl/Tk (wish)",
+      "script": "tclsh.shimu",
+      "rel": "base/lang/tcl/wish.shimu",
+      "pre_args": ["--tk", "--live"],
+      "tty": true,
+      "pause": false
+    },
+    {
+      "verb": "run",
+      "priority": 65,
+      "exts": [".tcl"],
+      "badge": "Tcl",
+      "label": "shimu/Tcl (tclsh)",
+      "script": "tclsh.shimu",
+      "rel": "base/lang/tcl/tclsh.shimu",
+      "tty": true,
+      "pause": true
+    },
+    {
+      "verb": "run",
+      "priority": 65,
+      "exts": [".exp"],
+      "badge": "Expect",
+      "label": "shimu/Expect",
+      "script": "tclsh.shimu",
+      "rel": "base/lang/tcl/expect.shimu",
+      "pre_args": ["--expect"],
+      "tty": true,
+      "pause": true
+    }
+  ]
+}

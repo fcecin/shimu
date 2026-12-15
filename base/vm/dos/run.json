@@ -1,0 +1,37 @@
+{
+  "handles": [
+    {
+      "verb": "run",
+      "priority": 70,
+      "exts": [".com"],
+      "not_text_first_char": "$",
+      "badge": "MS-DOS .COM",
+      "label": "MS-DOS 8086 (.COM)",
+      "script": "dos.shimu",
+      "rel": "base/vm/dos/dos.shimu",
+      "tty": true,
+      "pause": false
+    },
+    {
+      "verb": "dump-text",
+      "priority": 45,
+      "exts": [".com"],
+      "not_text_first_char": "$",
+      "badge": "MS-DOS text",
+      "label": "MS-DOS headless console dump",
+      "script": "dos.shimu",
+      "rel": "base/vm/dos/dos.shimu",
+      "pre_args": ["--backend", "headless", "--frames", "2", "--dump-text"],
+      "pause": true
+    },
+    {
+      "verb": "assemble",
+      "priority": 45,
+      "exts": [".asm"],
+      "badge": "8086 ASM",
+      "label": "shimu 8086 assembler (asm86.shimu)",
+      "script": "asm86.shimu",
+      "rel": "base/vm/dos/asm86.shimu"
+    }
+  ]
+}

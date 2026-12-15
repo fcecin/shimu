@@ -1,0 +1,528 @@
+#!/usr/bin/env shimu
+; hash_tree.shimu - Make a manifest of a directory, find changes, and prove membership.
+;
+; A manifest has one entry for each file and the root of a Merkle tree. The same files
+; always give the same bytes of the manifest. It contains no date, owner, mode or
+; absolute path.
+;
+; The tree has the shape and the hash rules of RFC 6962.
+;
+;   leaf hash   SHA-256 of the byte 0 and the leaf input
+;   node hash   SHA-256 of the byte 1, the left hash and the right hash
+;   leaf input  SHA-256 digest of the JSON text of the entry
+;
+; The first byte keeps the two types of hash apart. Thus no one can show an inner node
+; as a file. A change of a field of an entry changes the root.
+
+(def tool-name "hash_tree")
+(def format-id "shimu-hash-tree")
+(def proof-format-id "shimu-hash-tree-proof")
+(def tree-id "sha256-rfc6962")
+(def leaf-fields
+  (list "type" "path" "target" "size" "sha256" "sha512" "sha1" "crc32" "adler32"))
+
+(def usage-text
+"Usage:
+  hash_tree build <dir> [--out manifest.json]
+  hash_tree verify <dir> <manifest.json> [--root HEX] [--json]
+  hash_tree proof <manifest.json> <rel-path> [--out proof.json]
+  hash_tree verify-proof <proof.json> [--root HEX] [--file FILE] [--json]
+  hash_tree --help | --self-test
+
+Commands:
+  build         Hash each file of <dir> and write the manifest. Each entry has the
+                size, SHA-256, SHA-512, SHA-1, CRC-32 and Adler-32 of the file.
+  verify        Compare <dir> with a manifest. Show each added, removed and modified
+                file, and compare the Merkle roots.
+  proof         Write a small proof that one file is part of the manifest.
+  verify-proof  Check a proof. The check does not need the manifest.
+
+Options:
+  --out FILE    Write the result to FILE. The default is stdout.
+  --root HEX    The Merkle root that you trust. Get it from a safe source, because a
+                person who can change the files can also change the manifest.
+  --file FILE   Also compare the size and the hashes of FILE with the proof.
+  --json        Print the report as JSON.
+
+A symbolic link is recorded by its target, and the tool does not follow it. An empty
+directory is not recorded. If the manifest is in <dir>, the tool ignores it there.
+
+Exit codes:
+  0  Success. The files agree with the manifest, or the proof is valid.
+  1  A difference. A file, the manifest or the proof changed.
+  2  A usage error, or a file that the tool cannot read.
+")
+
+; ---- Errors and results -----------------------------------------------------
+
+(defn usage-error (msg) (error (str "usage|" msg)))
+
+(defn result (code out err) (map "code" code "out" out "err" err))
+
+(defn error-result (e)
+  (if (str/starts-with? e "usage|")
+    (result 2 "" (str tool-name ": " (str/strip-prefix e "usage|")
+                      "\nTry '" tool-name " --help'.\n"))
+    (result 2 "" (str tool-name ": " e "\n"))))
+
+; ---- Command line -----------------------------------------------------------
+
+; Divide `argv` into options and positional arguments. `flags` lists the options
+; without a value. `valued` lists the options with a value.
+(defn parse-args (argv flags valued)
+  (let ((todo argv) (pos (list)) (opts (map)) (options-end false))
+    (while (> (len todo) 0)
+      (let ((a (first todo)) (kv (str/split-once a "=")))
+        (set! todo (rest todo))
+        (cond
+          (options-end (set! pos (push pos a)))
+          ((= a "--") (set! options-end true))
+          ((list/contains? flags a) (set! opts (assoc opts a true)))
+          ((list/contains? valued a)
+            (when (= (len todo) 0) (usage-error (str a " needs a value")))
+            (set! opts (assoc opts a (first todo)))
+            (set! todo (rest todo)))
+          ((and kv (list/contains? valued (first kv)))
+            (set! opts (assoc opts (first kv) (nth kv 1))))
+          ((and (str/starts-with? a "-") (!= a "-"))
+            (usage-error (str "unknown option " a)))
+          (else (set! pos (push pos a))))))
+    (map "pos" pos "opts" opts)))
+
+(defn need-args (parsed count names)
+  (when (!= (len (get parsed "pos")) count)
+    (usage-error (str "expected " names)))
+  (get parsed "pos"))
+
+(defn trusted-root (opts)
+  (let ((r (get opts "--root" nil)))
+    (when (and r (not (hash-hex? r)))
+      (usage-error "--root needs 64 hexadecimal digits"))
+    (if r (str/lower r) nil)))
+
+(defn hash-hex? (v)
+  (and (str? v) (= (str/len v) 64)
+       (try (do (hex/decode-bytes v) true) (catch e false))))
+
+; ---- Merkle tree ------------------------------------------------------------
+
+; The inputs and the results are hexadecimal text.
+(defn hash-hex (text) (hash/sha256-bytes (hex/decode-bytes text)))
+(defn leaf-hash (input) (hash-hex (str "00" input)))
+(defn node-hash (left right) (hash-hex (str "01" left right)))
+
+; Make the next level of the tree. A last hash without a partner moves up unchanged.
+(defn next-level (hashes)
+  (list/map (fn (pair) (if (= (len pair) 2) (node-hash (first pair) (nth pair 1)) (first pair)))
+            (list/chunk hashes 2)))
+
+; Return each level of the tree as a list of hashes. The leaves come first.
+(defn merkle-levels (leaves)
+  (let ((level leaves) (levels (list leaves)))
+    (while (> (len level) 1)
+      (set! level (next-level level))
+      (set! levels (push levels level)))
+    levels))
+
+; The root of a tree without leaves is the hash of no bytes.
+(defn merkle-root (leaves)
+  (if (= (len leaves) 0)
+    (hash/sha256-bytes (list))
+    (first (list/last (merkle-levels leaves)))))
+
+; Return the partner hashes from the leaf `index` to the root.
+(defn merkle-path (levels index)
+  (let ((i index))
+    (list/flat-map
+      (fn (level)
+        (let ((partner (if (= (% i 2) 1) (- i 1) (+ i 1))))
+          (set! i (/ i 2))
+          (if (< partner (len level)) (list (nth level partner)) (list))))
+      levels)))
+
+; Calculate the root from one leaf hash and its path. Return nil if the length of the
+; path does not agree with `index` and `count`.
+(defn root-from-path (leaf index count path)
+  (let ((h leaf) (i index) (n count) (todo path) (ok true))
+    (while (and ok (> n 1))
+      (when (or (= (% i 2) 1) (< i (- n 1)))
+        (if (= (len todo) 0)
+          (set! ok false)
+          (do (set! h (if (= (% i 2) 1) (node-hash (first todo) h) (node-hash h (first todo))))
+              (set! todo (rest todo)))))
+      (set! i (/ i 2))
+      (set! n (+ (/ n 2) (% n 2))))
+    (if (and ok (= (len todo) 0)) h nil)))
+
+; ---- Entries ----------------------------------------------------------------
+
+(defn file-fields (bytes)
+  (map "size" (len bytes)
+       "sha256" (hash/sha256-bytes bytes)
+       "sha512" (hash/sha512-bytes bytes)
+       "sha1" (hash/sha1-bytes bytes)
+       "crc32" (hash/crc32-bytes bytes)
+       "adler32" (hash/adler32-bytes bytes)))
+
+; A device, a socket or a pipe gets the type `other`. A read of a pipe can stop and wait.
+(defn make-entry (path rel)
+  (cond
+    ((fs/symlink? path) (map "path" rel "type" "symlink" "target" (fs/readlink path)))
+    ((fs/file? path) (map/merge (map "path" rel "type" "file") (file-fields (fs/read-bytes path))))
+    (else (map "path" rel "type" "other"))))
+
+; `select-keys` gives the fields a constant sequence. Thus the sequence of the keys in the
+; manifest has no effect on the hash.
+(defn entry-leaf (entry)
+  (leaf-hash (hash/sha256 (json/encode (select-keys entry leaf-fields)))))
+
+; Return the sorted entries of `dir`. `skip` is the path of a file to ignore, or nil.
+(defn scan-dir (dir skip)
+  (when (not (fs/dir? dir)) (error (str "'" dir "' is not a directory")))
+  (let ((root (fs/realpath dir))
+        (prefix (str/ensure-suffix root "/"))
+        (skip-paths
+          (if (or (nil? skip) (= skip "-"))
+            (list)
+            (let ((sdir (path/dirname skip))
+                  (base (path/basename skip))
+                  (p1 (if (fs/dir? sdir) (path/join (fs/realpath sdir) base) (path/norm skip)))
+                  (p2 (if (fs/exists? skip) (fs/realpath skip) nil)))
+              (if (and p2 (!= p2 p1)) (list p1 p2) (list p1)))))
+        (all (fs/walk root))
+        (files (list)))
+    (list/map
+      (fn (p)
+        (if (and (not (fs/symlink? p)) (fs/dir? p))
+          (try (fs/list p) (catch e (error (str "cannot read directory '" p "'"))))
+          (unless (list/contains? skip-paths p)
+            (set! files (push files p)))))
+      all)
+    (list/map (fn (p) (make-entry p (str/strip-prefix p prefix))) files)))
+
+(defn make-manifest (entries-list)
+  (map "format" format-id "version" 1 "tree" tree-id
+       "count" (len entries-list)
+       "bytes" (list/sum (list/map (fn (e) (get e "size" 0)) entries-list))
+       "root" (merkle-root (list/map entry-leaf entries-list))
+       "entries" entries-list))
+
+; ---- Read JSON files --------------------------------------------------------
+
+(defn read-json (path want-format)
+  (let ((m (try (json/parse (if (= path "-") (io/read-stdin) (fs/read path)))
+             (catch e (error (str "cannot read '" path "' as JSON"))))))
+    (when (or (not (map? m)) (!= (get m "format" nil) want-format)
+              (!= (get m "version" nil) 1) (not (hash-hex? (get m "root" nil))))
+      (error (str "'" path "' is not a " want-format " file")))
+    m))
+
+(defn read-manifest (path)
+  (let ((m (read-json path format-id)) (es (get m "entries" nil)))
+    (when (not (and (list? es)
+                    (list/all? (fn (e) (and (map? e) (str? (get e "path" nil)))) es)))
+      (error (str "'" path "' has no valid list of entries")))
+    m))
+
+; ---- Compare ----------------------------------------------------------------
+
+(defn changed-fields (old new)
+  (list/filter (fn (k) (!= (get old k nil) (get new k nil))) leaf-fields))
+
+; Compare the entries of a manifest with the entries of a directory.
+(defn compare-entries (old-entries new-entries)
+  (let ((entry-path (fn (e) (get e "path")))
+        (old (list/index-by entry-path old-entries))
+        (new (list/index-by entry-path new-entries))
+        (changed (list/filter (fn (p) (and (has? new p) (!= (get old p) (get new p)))) (keys old))))
+    (map "added" (set/diff (keys new) (keys old))
+         "removed" (set/diff (keys old) (keys new))
+         "modified" (list/map (fn (p) (map "path" p "fields" (changed-fields (get old p) (get new p))))
+                              changed))))
+
+(defn verify-dir (dir manifest-path trusted)
+  (let ((m (read-manifest manifest-path))
+        (found (scan-dir dir manifest-path))
+        (actual (merkle-root (list/map entry-leaf found)))
+        (recalculated (if (= found (get m "entries")) actual
+                        (merkle-root (list/map entry-leaf (get m "entries")))))
+        (diff (compare-entries (get m "entries") found))
+        (consistent (and (= recalculated (get m "root"))
+                         (= (get m "count" nil) (len (get m "entries")))))
+        (expected (if trusted trusted (get m "root"))))
+    (map/merge
+      (map "ok" (and consistent (= actual expected) (= (get m "root") expected)
+                     (= (+ (len (get diff "added")) (len (get diff "removed"))
+                           (len (get diff "modified"))) 0))
+           "manifest_consistent" consistent
+           "root_trusted" (if trusted (= (get m "root") trusted) nil)
+           "root_expected" expected
+           "root_actual" actual
+           "files" (len found))
+      diff)))
+
+(defn report-text (r)
+  (str/join
+    (concat
+      (list/map (fn (p) (str "added     " p)) (get r "added"))
+      (list/map (fn (p) (str "removed   " p)) (get r "removed"))
+      (list/map (fn (m) (str "modified  " (get m "path") " (" (str/join (get m "fields") ", ") ")"))
+                (get r "modified"))
+      (if (get r "manifest_consistent") (list)
+        (list "manifest  the entries do not agree with the root of the manifest"))
+      (if (= (get r "root_trusted") false)
+        (list "manifest  its root is not the trusted root") (list))
+      (if (= (get r "root_actual") (get r "root_expected"))
+        (list (str "root      " (get r "root_actual")))
+        (list (str "root      expected " (get r "root_expected"))
+              (str "          actual   " (get r "root_actual"))))
+      (list (if (get r "ok")
+              (str "OK        " (get r "files") " files agree with the manifest")
+              (str "CHANGED   " (len (get r "added")) " added, "
+                   (len (get r "removed")) " removed, "
+                   (len (get r "modified")) " modified"))
+            ""))
+    "\n"))
+
+; ---- Proofs -----------------------------------------------------------------
+
+(defn make-proof (manifest rel)
+  (let ((es (get manifest "entries"))
+        (index (list/find-index (fn (e) (= (get e "path") rel)) es)))
+    (when (< index 0) (error (str "the manifest has no file '" rel "'")))
+    (let ((levels (merkle-levels (list/map entry-leaf es))))
+      (when (!= (first (list/last levels)) (get manifest "root"))
+        (error "the manifest is damaged, its entries do not agree with its root"))
+      (map "format" proof-format-id "version" 1 "tree" tree-id
+           "root" (get manifest "root")
+           "index" index "count" (len es)
+           "entry" (nth es index)
+           "path" (merkle-path levels index)))))
+
+; Return nil for a correct proof, or the cause of the failure.
+(defn proof-failure (proof trusted file)
+  (let ((entry (get proof "entry" nil)) (index (get proof "index" nil))
+        (count (get proof "count" nil)) (path (get proof "path" nil)))
+    (cond
+      ((not (and (map? entry) (int? index) (int? count) (list? path)
+                 (>= index 0) (< index count) (list/all? hash-hex? path)))
+        "the proof is damaged")
+      ((!= (root-from-path (entry-leaf entry) index count path) (get proof "root"))
+        "the entry and the path do not give the root")
+      ((and trusted (!= trusted (get proof "root"))) "the root is not the trusted root")
+      ((and file (> (len (changed-fields (select-keys entry (rest (rest (rest leaf-fields))))
+                                         (file-fields (fs/read-bytes file)))) 0))
+        (str "the content of '" file "' is not the content in the proof"))
+      (else nil))))
+
+; ---- Commands ---------------------------------------------------------------
+
+(defn emit (opts text note)
+  (let ((out (get opts "--out" nil)))
+    (if (nil? out)
+      (result 0 text "")
+      (do (fs/write-atomic out text) (result 0 note "")))))
+
+(defn cmd-build (argv)
+  (let ((p (parse-args argv (list) (list "--out")))
+        (dir (first (need-args p 1 "<dir>")))
+        (opts (get p "opts"))
+        (m (make-manifest (scan-dir dir (get opts "--out" nil)))))
+    (emit opts (str (json/encode m true) "\n")
+          (str "files " (get m "count") ", bytes " (get m "bytes") "\nroot  " (get m "root") "\n"))))
+
+(defn cmd-verify (argv)
+  (let ((p (parse-args argv (list "--json") (list "--root")))
+        (pos (need-args p 2 "<dir> <manifest.json>"))
+        (opts (get p "opts"))
+        (r (verify-dir (first pos) (nth pos 1) (trusted-root opts))))
+    (result (if (get r "ok") 0 1)
+            (if (get opts "--json" false) (str (json/encode r true) "\n") (report-text r)) "")))
+
+(defn cmd-proof (argv)
+  (let ((p (parse-args argv (list) (list "--out")))
+        (pos (need-args p 2 "<manifest.json> <rel-path>"))
+        (proof (make-proof (read-manifest (first pos)) (nth pos 1))))
+    (emit (get p "opts") (str (json/encode proof true) "\n")
+          (str "proof of " (nth pos 1) ", " (len (get proof "path")) " hashes\n"))))
+
+(defn cmd-verify-proof (argv)
+  (let ((p (parse-args argv (list "--json") (list "--root" "--file")))
+        (proof (read-json (first (need-args p 1 "<proof.json>")) proof-format-id))
+        (opts (get p "opts"))
+        (trusted (trusted-root opts))
+        (why (proof-failure proof trusted (get opts "--file" nil)))
+        (entry (get proof "entry" nil))
+        (name (if (map? entry) (to-str (get entry "path" "?")) "?")))
+    (result (if why 1 0)
+      (if (get opts "--json" false)
+        (str (json/encode (map "ok" (nil? why) "path" name "root" (get proof "root")
+                               "root_trusted" (if trusted (= trusted (get proof "root")) nil)
+                               "reason" why) true) "\n")
+        (if why
+          (str "INVALID   " name ", " why "\n")
+          (str "OK        " name " is in the tree\nroot      " (get proof "root")
+               (if trusted " (trusted)" " (compare it with a root that you trust)") "\n")))
+      "")))
+
+(defn run-command (argv)
+  (let ((cmd (first argv)) (args (rest argv)))
+    (cond
+      ((nil? cmd) (result 2 "" usage-text))
+      ((or (= cmd "--help") (= cmd "-h") (= cmd "help")) (result 0 usage-text ""))
+      ((= cmd "build") (cmd-build args))
+      ((= cmd "verify") (cmd-verify args))
+      ((= cmd "proof") (cmd-proof args))
+      ((= cmd "verify-proof") (cmd-verify-proof args))
+      (else (usage-error (str "unknown command '" cmd "'"))))))
+
+; Run one command line. Return {code, out, err} and do not cause an error.
+(defn cli (argv) (try (run-command argv) (catch e (error-result e))))
+
+; ---- Self test --------------------------------------------------------------
+
+(def check-count 0)
+
+(defn check (label got want)
+  (set! check-count (+ check-count 1))
+  (when (!= got want)
+    (error (str "check '" label "' got " (repr got) " and expected " (repr want)))))
+
+; Check the exit code of a command line and a part of its output text.
+(defn check-cli (label argv code part)
+  (let ((r (cli argv)) (text (str (get r "out") (get r "err"))))
+    (check (str label ", exit code of " (json/encode text)) (get r "code") code)
+    (check (str label ", text") (if (str/contains? text part) part text) part)
+    (get r "out")))
+
+; Call `body` with a new directory. Remove the directory after a success, an error
+; and a signal. The directory comes after the signal handlers and in the `try`, so no
+; failure can leave it.
+(defn with-temp-dir (body)
+  (let ((dir nil)
+        (signals (list "INT" "TERM" "HUP"))
+        (failure (try (do (list/map (fn (s) (sys/trap s (fn (sig) (error (str "stopped by SIG" sig)))))
+                                    signals)
+                          (set! dir (fs/mktemp "shimu_hash_tree_" true))
+                          (body dir)
+                          nil)
+                   (catch e e))))
+    (when dir (fs/rm dir))
+    (try (list/map (fn (s) (sys/trap s "default")) signals) (catch e nil))
+    (when failure (error failure))))
+
+; The leaf inputs and the roots are the public test vectors of Certificate Transparency.
+; In a tree with 5 leaves, the last leaf moves up two levels without a partner.
+(def ct-inputs (list "" "00" "10" "2021" "3031"))
+(def ct-roots
+  (map "0" "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+       "1" "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
+       "3" "aeb6bcfe274b70a14fb067a5e5578264db0fa9b51af5e0ba159158f329e06e77"
+       "5" "4e3bbb1f7b478dcfe71fb631631519a3bca12c9aefca1612bfce4c13a86264d4"))
+
+(defn test-merkle ()
+  (let ((leaves (list/map leaf-hash ct-inputs))
+        (levels (merkle-levels leaves)))
+    (list/map (fn (n) (check (str "root of " n " leaves")
+                             (merkle-root (list/take leaves n)) (get ct-roots (to-str n))))
+              (list 0 1 3))
+    (check "root of 5 leaves" (first (list/last levels)) (get ct-roots "5"))
+    (list/map
+      (fn (i) (check (str "path of leaf " i " of 5")
+                     (root-from-path (nth leaves i) i 5 (merkle-path levels i)) (get ct-roots "5")))
+      (list 1 2 4))
+    (check "a path that is too long" (root-from-path (first leaves) 0 1 (list (first leaves))) nil)
+    (check "a path that is too short" (root-from-path (first leaves) 0 2 (list)) nil)))
+
+(defn test-hashes ()
+  (let ((f (file-fields (str/to-bytes "123456789"))))
+    (check "CRC-32" (get f "crc32") "cbf43926")
+    (check "Adler-32" (get f "adler32") "091e01de")
+    (check "SHA-1" (get f "sha1") "f7c3bc1d808e04732adf679965ccc34ca7ae3441")
+    (check "SHA-256" (get f "sha256") "15e2b0d3c33891ebb0f1ef609ec419420c20e320ce94c65fbc8c3312448eb225")
+    (check "SHA-512, first 8 bytes" (str/slice (get f "sha512") 0 16) "d9e6762dd1c8eaf6")))
+
+; Make 4 entries. They are a text file, an empty file, a link and a file with NUL bytes.
+(defn make-sample-dir (dir)
+  (fs/mkdir (str dir "/sub"))
+  (fs/write (str dir "/a.txt") "alpha\n")
+  (fs/write (str dir "/empty") "")
+  (fs/symlink "../a.txt" (str dir "/sub/link"))
+  (fs/write-bytes (str dir "/sub/two words") (list 0 255 10 0)))
+
+(defn test-build (dir d m)
+  (check-cli "build" (list "build" d "--out" m) 0 "files 4, bytes 10")
+  (make-sample-dir (str dir "/copy"))
+  (check "a copy of the files gives the same manifest"
+    (check-cli "build to stdout" (list "build" (str dir "/copy/")) 0 format-id) (fs/read m))
+  (check "the sequence of the entries"
+    (list/map (fn (e) (list (get e "path") (get e "type"))) (get (json/parse (fs/read m)) "entries"))
+    (list (list "a.txt" "file") (list "empty" "file") (list "sub/link" "symlink")
+          (list "sub/two words" "file"))))
+
+(defn test-proofs (dir d m)
+  (let ((pf (str dir "/proof.json")) (file (str d "/sub/two words"))
+        (root (get (json/parse (fs/read m)) "root")))
+    (check-cli "proof" (list "proof" m "sub/two words" "--out" pf) 0 "proof of sub/two words")
+    (check-cli "proof of an unknown file" (list "proof" m "none") 2 "no file 'none'")
+    (check-cli "verify-proof" (list "verify-proof" pf "--root" root "--file" file) 0 "(trusted)")
+    (check-cli "verify-proof with a different root"
+      (list "verify-proof" pf "--json" "--root" (str/repeat "0" 64)) 1 "\"root_trusted\": false")
+    (let ((proof (json/parse (fs/read pf)))
+          (fail (fn (path value file) (proof-failure (assoc-in proof path value) nil file)))
+          (no-root "the entry and the path do not give the root"))
+      (check "proof with a different name" (fail (list "entry" "path") "evil" nil) no-root)
+      (check "proof with a different index" (fail (list "index") 2 nil) no-root)
+      (check "proof with an index out of range" (fail (list "index") 9 nil) "the proof is damaged")
+      (check "proof of a different file"
+        (str/contains? (to-str (fail (list "version") 1 (str d "/a.txt"))) "is not the content") true))))
+
+(defn test-changes (dir d m)
+  (let ((root (get (json/parse (fs/read m)) "root")) (one (str dir "/one"))
+        (inside (str dir "/one/manifest.json")))
+    (check-cli "verify without a change" (list "verify" d m "--root" root) 0 "4 files agree")
+    (fs/mkdir one)
+    (fs/write (str one "/f") "1")
+    (check-cli "build in the directory" (list "build" one "--out" inside) 0 "files 1")
+    (fs/write inside (str/replace-first (fs/read inside) "\"adler32\": \"" "\"adler32\": \"f"))
+    (check "verify with a changed manifest in the directory"
+      (list/drop-last (str/lines (get (cli (list "verify" one inside "--root" root)) "out")) 3)
+      (list "modified  f (adler32)"
+            "manifest  the entries do not agree with the root of the manifest"
+            "manifest  its root is not the trusted root"))
+    (fs/write (str d "/a.txt") "Alpha\n")
+    (fs/rm (str d "/empty"))
+    (fs/write (str d "/sub/new") "n")
+    (let ((r (json/parse (check-cli "verify with changes" (list "verify" d m "--json") 1 "added"))))
+      (check "added files" (get r "added") (list "sub/new"))
+      (check "removed files" (get r "removed") (list "empty"))
+      (check "modified files" (get r "modified")
+        (list (map "path" "a.txt" "fields" (list "sha256" "sha512" "sha1" "crc32" "adler32"))))
+      (check "the roots are different" (= (get r "root_actual") (get r "root_expected")) false))))
+
+(defn self-test ()
+  (with-temp-dir
+    (fn (dir)
+      (let ((d (str dir "/tree")) (m (str dir "/manifest.json")))
+        (test-hashes)
+        (test-merkle)
+        (make-sample-dir d)
+        (test-build dir d m)
+        (test-proofs dir d m)
+        (test-changes dir d m)
+        (check-cli "help" (list "--help") 0 "Exit codes:")
+        (check-cli "directory not found" (list "build" (str dir "/none")) 2 "is not a directory")
+        (check-cli "file that is not a manifest" (list "verify" d (str d "/a.txt")) 2 "as JSON")
+        (check-cli "bad root" (list "verify" d m "--root" "12") 2 "64 hexadecimal digits")
+        (check-cli "unknown command" (list "plant") 2 "unknown command"))))
+  (println (str "PASS: " tool-name " (" check-count " checks)")))
+
+; ---- Main -------------------------------------------------------------------
+
+(if (= (sys/args) (list "--self-test"))
+  (try (self-test)
+    (catch e (do (eprintln (str "FAIL: " tool-name ": " e)) (sys/exit 1))))
+  (let ((r (cli (sys/args))))
+    (when (!= (get r "out") "") (print (get r "out")))
+    (when (!= (get r "err") "") (eprintln (str/strip-suffix (get r "err") "\n")))
+    (sys/exit (get r "code"))))

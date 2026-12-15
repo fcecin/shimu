@@ -1,0 +1,421 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lib/wui/examples/wui_workbench.shimu — shimu/wui Desktop Workbench
+;
+; Showcases the anti-Electron wui architecture:
+;   - Single .shimu script driving a live local-browser desktop window over
+;     event-driven WebSockets (zero polling, zero npm, zero build step).
+;   - Host workspace file explorer (wui/split + wui/fs-tree + safe file preview)
+;   - Live host telemetry pushed over WS (wui/metric, wui/gauge, wui/timeseries,
+;     interactive pan/zoom wui/netgraph)
+;   - Live host-rendered gfx/* bitmap via /asset/gfx.bmp + sandboxed iframe island
+;   - Declarative keyboard shortcuts (Ctrl+R rescan, Ctrl+T theme, Ctrl+K modal)
+;
+; Usage:
+;   shimu base/lib/wui/examples/wui_workbench.shimu [--dir PATH] [--port N]
+;         [--no-open] [--keep-alive] [--theme dark|light] [--check]
+; ============================================================================
+
+(import "base/lib/cli/cli.shimu" "cli")
+(import "base/lib/wui/wui.shimu" "wui")
+
+(def CLI_SPEC
+  (map "name" "wui_workbench"
+       "summary" "shimu/wui desktop workbench (file explorer, live telemetry, gfx/* studio)."
+       "options"
+       (list
+         (map "name" "dir"        "short" "-d" "type" "str"  "default" "."    "help" "Root directory to browse")
+         (map "name" "port"       "short" "-p" "type" "int"  "default" 0      "min" 0 "max" 65535 "help" "TCP port (0 = ephemeral)")
+         (map "name" "theme"      "short" "-t" "type" "str"  "default" "dark" "choices" (list "dark" "light") "help" "Initial theme")
+         (map "name" "no-open"    "type" "bool" "default" false "help" "Do not launch browser window (print URL)")
+         (map "name" "keep-alive" "type" "bool" "default" false "help" "Keep running after last browser window closes")
+         (map "name" "check"      "type" "bool" "default" false "help" "Run headless driver self-check and exit"))))
+
+; ---- Procedural gfx/* Plasma Pattern -> BMP Bytes --------------------------
+
+(defn wb-render-gfx (seed palette)
+  (let ((w 220) (h 132)
+        (fb (gfx/fb w h "#0b0d10"))
+        (y 0))
+    (while (< y h)
+      (let ((x 0))
+        (while (< x w)
+          (let ((v (+ (* (+ x (* seed 7)) 3)
+                      (* (+ y (* seed 5)) 5)
+                      (* (bit/xor (+ x seed) (+ y (* seed 2))) 2)))
+                (c (bit/and v 255)))
+            (let ((rgb (cond
+                         ((= palette "amber")
+                          (bit/or (bit/shl (min 255 (+ 40 c)) 16)
+                                  (bit/or (bit/shl (/ (* c 170) 255) 8)
+                                          (/ c 4))))
+                         ((= palette "emerald")
+                          (bit/or (bit/shl (/ c 5) 16)
+                                  (bit/or (bit/shl (min 255 (+ 30 c)) 8)
+                                          (/ (* c 190) 255))))
+                         (else
+                          (bit/or (bit/shl (/ (* c 90) 255) 16)
+                                  (bit/or (bit/shl (/ (* c 180) 255) 8)
+                                          (min 255 (+ 55 c))))))))
+              (gfx/pixel fb x y rgb)))
+          (set! x (+ x 1))))
+      (set! y (+ y 1)))
+    (gfx/rect fb 4 4 (- w 8) (- h 8) "#ffffff")
+    (gfx/text fb 12 10 (str "SHIMU GFX #" seed " (" palette ")") "#ffffff" 1 "5x7")
+    (gfx/to-bmp fb)))
+
+; Minimal origin-isolated HTML5 Canvas island served under /asset/island.html
+(def ISLAND_HTML
+  (str "<!doctype html><html><head><meta charset=utf-8>"
+       "<style>html,body{margin:0;height:100%;background:#090b0e;color:#c3c8d1;font:12px monospace;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;overflow:hidden;}"
+       "canvas{border:1px solid rgba(255,255,255,.12);border-radius:6px;}</style></head><body>"
+       "<canvas id=c width=420 height=140></canvas>"
+       "<div>Isolated <code>&lt;iframe sandbox=&quot;allow-scripts&quot;&gt;</code> — zero parent DOM/cookie access</div>"
+       "<script>"
+       "var c=document.getElementById('c'),x=c.getContext('2d'),t=0;"
+       "function f(){t+=0.04;x.fillStyle='#090b0e';x.fillRect(0,0,420,140);"
+       "x.strokeStyle='#4aa8ff';x.lineWidth=2;x.beginPath();"
+       "for(var i=0;i<=420;i+=4){var y=70+Math.sin(i*0.03+t)*38*Math.cos(i*0.01-t*0.5);if(i===0)x.moveTo(i,y);else x.lineTo(i,y);}"
+       "x.stroke();requestAnimationFrame(f);}f();"
+       "</script></body></html>"))
+
+(defn wb-read-preview (p)
+  (cond
+    ((or (nil? p) (= p "")) (map "kind" "none" "text" "Select a file from the tree on the left."))
+    ((try (fs/dir? p) (catch _ false))
+     (let ((ents (try (fs/list p) (catch _ (list)))))
+       (map "kind" "dir" "count" (len ents) "text" (str "Directory with " (len ents) " entries."))))
+    (else
+     (let ((sz (try (get (fs/stat p) "size" 0) (catch _ 0)))
+           (bs (try (fs/read-bytes p 0 8192) (catch _ (list))))
+           (has-nul (list/contains? bs 0)))
+       (if has-nul
+         (map "kind" "binary" "size" sz
+              "text" (str "Binary file (" sz " bytes). First 32 bytes hex:\n"
+                          (hex/encode-bytes (list/take bs 32))))
+         (let ((txt (try (str/from-bytes bs) (catch _ "(unreadable)")))
+               (is-md (or (str/ends-with? (str/lower p) ".md")
+                          (str/ends-with? (str/lower p) ".markdown"))))
+           (map "kind" (if is-md "markdown" "text") "size" sz
+                "text" (if (> sz 8192) (str txt "\n\n... [truncated at 8 KiB]") txt))))))))
+
+(defn wb-filter-nodes (nodes query)
+  (let ((q (str/lower (str/trim (if (str? query) query "")))))
+    (if (= q "")
+      nodes
+      (let ((out (list)))
+        (for (nd nodes)
+          (let ((lbl (str/lower (get nd "label" "")))
+                (kids (get nd "children" nil)))
+            (if (list? kids)
+              (let ((fk (wb-filter-nodes kids q)))
+                (when (or (str/contains? lbl q) (> (len fk) 0))
+                  (set! out (push out (assoc nd "children" fk "expanded" true)))))
+              (when (str/contains? lbl q)
+                (set! out (push out nd))))))
+        out))))
+
+(defn wb-notes-csv (notes)
+  (let ((lines (list "id,feature,mechanism")))
+    (for (r notes)
+      (set! lines (push lines (str/join (list/map (fn (c) (str "\"" (str/replace (to-str c) "\"" "\"\"") "\"")) r) ","))))
+    (str (str/join lines "\n") "\n")))
+
+(defn wb-sample-telemetry (prev)
+  (let ((mem (try (sys/mem) (catch _ (map "total" 1 "avail" 1))))
+        (dsk (try (sys/disk ".") (catch _ (map "total" 1 "avail" 1))))
+        (mt (max 1 (get mem "total" 1)))
+        (ma (get mem "avail" 0))
+        (mpct (/ (* (- mt ma) 100) mt))
+        (dt (max 1 (get dsk "total" 1)))
+        (da (get dsk "avail" 0))
+        (dpct (/ (* (- dt da) 100) dt))
+        (tk (+ (get prev "ticks" 0) 1))
+        (mhist (push (get prev "mem_hist" (list)) mpct))
+        (dhist (push (get prev "disk_hist" (list)) dpct)))
+    (when (> (len mhist) 40) (set! mhist (list/drop mhist (- (len mhist) 40))))
+    (when (> (len dhist) 40) (set! dhist (list/drop dhist (- (len dhist) 40))))
+    (assoc prev
+      "ticks" tk
+      "mem_pct" mpct
+      "mem_used_mb" (/ (- mt ma) 1048576)
+      "mem_total_mb" (/ mt 1048576)
+      "disk_pct" dpct
+      "disk_free_gb" (/ da 1073741824)
+      "mem_hist" mhist
+      "disk_hist" dhist)))
+
+(defn make-workbench-spec (root-dir opts)
+  (let ((abs-root (path/abs root-dir))
+        (init-theme (get opts "theme" "dark")))
+    (map
+      "title"      "shimu wui workbench"
+      "subtitle"   (str abs-root " · event-driven WebSocket")
+      "theme"      init-theme
+      "port"       (get opts "port" 0)
+      "open"       (not (get opts "no-open" false))
+      "keep_alive" (get opts "keep-alive" false)
+      "tick_ms"    1000
+      "shortcuts"  (map "ctrl+r" "rescan" "ctrl+t" "toggle_theme" "ctrl+k" "open_modal")
+
+      "init"
+      (fn ()
+        (let ((seed 1)
+              (pal "cobalt")
+              (nodes (wui/fs-tree-nodes abs-root (map "max_depth" 3 "max_entries" 200))))
+          (wui/asset! "/asset/gfx.bmp" "image/bmp" (wb-render-gfx seed pal))
+          (wui/asset! "/asset/island.html" "text/html; charset=utf-8" ISLAND_HTML)
+          (let ((init-notes (list
+                  (list "01" "Zero polling" "C99 poll() WebSocket push")
+                  (list "02" "Zero innerHTML" "Escaped DOM reconciler")
+                  (list "03" "Local authority" "Host fs/*, gfx/*, sys/*"))))
+            (wui/asset! "/asset/notes.csv" "text/csv; charset=utf-8" (wb-notes-csv init-notes))
+            (wb-sample-telemetry
+              (map "root" abs-root
+                   "tab" "files"
+                   "theme" init-theme
+                   "tree_nodes" nodes
+                   "filter" ""
+                   "selected" nil
+                   "preview" (map "kind" "markdown"
+                                  "text" (str "# Welcome to shimu wui\n\n"
+                                              "Click any file on the left — `.md` files render natively with **zero `innerHTML`**.\n\n"
+                                              "- Type in the **live filter** box to narrow files without losing cursor focus.\n"
+                                              "- Switch to **GFX & Studio** to download assets or drag-and-drop files directly to the host.\n\n"
+                                              "| Shortcut | Action |\n|---|---|\n| `Ctrl+R` | Rescan workspace |\n| `Ctrl+T` | Toggle theme |\n| `Ctrl+K` | Shortcuts modal |"))
+                   "cpus" (try (sys/cpu-count) (catch _ 1))
+                   "host" (try (sys/hostname) (catch _ "localhost"))
+                   "ticks" 0
+                   "mem_hist" (list)
+                   "disk_hist" (list)
+                   "gfx_seed" seed
+                   "gfx_pal" pal
+                   "selected_node" "wui_srv"
+                   "modal_open" false
+                   "uploads" (list)
+                   "notes" init-notes
+                   "logs" (list (str (time/now-iso) "  workbench started in " abs-root)))))))
+
+      "tick"
+      (fn (m) (wb-sample-telemetry m))
+
+      "update"
+      (fn (ev m)
+        (let ((on (get ev "on" ""))
+              (val (get ev "value" nil)))
+          (cond
+            ((= on "switch_tab")
+             (assoc m "tab" (get val "tab" "files")))
+
+            ((= on "pick_file")
+             (let ((fp (get val "id" "")))
+               (assoc m
+                 "selected" fp
+                 "preview" (wb-read-preview fp)
+                 "logs" (push (get m "logs") (str (time/now-iso) "  inspect " fp)))))
+
+            ((= on "filter_files")
+             (assoc m "filter" (if (str? val) val "")))
+
+            ((= on "upload_files")
+             (let ((fs-list (if (map? val) (get val "files" (list)) (list)))
+                   (ups (get m "uploads" (list)))
+                   (lgs (get m "logs" (list))))
+               (for (f fs-list)
+                 (let ((fp (get f "path" ""))
+                       (nm (get f "name" "upload.bin"))
+                       (sz (get f "size" 0))
+                       (sh (if (and (> (str/len fp) 0) (fs/file? fp))
+                             (str/slice (hash/sha256-bytes (fs/read-bytes fp)) 0 12)
+                             "-")))
+                   (set! ups (push ups (list nm sz (get f "type" "") sh fp)))
+                   (set! lgs (push lgs (str (time/now-iso) "  uploaded " nm " (" sz "B, sha256:" sh ")")))))
+               (wui/toast! (str "Received " (len fs-list) " file(s) on host") "ok")
+               (assoc m "uploads" ups "logs" lgs)))
+
+            ((= on "rescan")
+             (wui/toast! "Workspace rescanned" "ok")
+             (assoc m
+               "tree_nodes" (wui/fs-tree-nodes (get m "root") (map "max_depth" 3 "max_entries" 200))
+               "logs" (push (get m "logs") (str (time/now-iso) "  rescanned workspace"))))
+
+            ((= on "toggle_theme")
+             (let ((nt (if (= (get m "theme") "dark") "light" "dark")))
+               (wui/theme! nt)
+               (assoc m "theme" nt)))
+
+            ((= on "next_gfx")
+             (let ((ns (+ (get m "gfx_seed") 1))
+                   (pal (get m "gfx_pal")))
+               (wui/asset! "/asset/gfx.bmp" "image/bmp" (wb-render-gfx ns pal))
+               (assoc m "gfx_seed" ns)))
+
+            ((= on "gfx_form")
+             (let ((pal (get val "palette" "cobalt"))
+                   (ns (+ (get m "gfx_seed") 1))
+                   (note (str/trim (get val "note" ""))))
+               (wui/asset! "/asset/gfx.bmp" "image/bmp" (wb-render-gfx ns pal))
+               (let ((notes (if (> (str/len note) 0)
+                              (push (get m "notes") (list (str "0" (+ (len (get m "notes")) 1)) pal note))
+                              (get m "notes"))))
+                 (wui/asset! "/asset/notes.csv" "text/csv; charset=utf-8" (wb-notes-csv notes))
+                 (wui/toast! (str "Rendered " pal " seed #" ns) "ok")
+                 (assoc m "gfx_seed" ns "gfx_pal" pal "notes" notes))))
+
+            ((= on "pick_node")
+             (assoc m "selected_node" (get val "node" "shimu")))
+
+            ((= on "open_modal")  (assoc m "modal_open" true))
+            ((= on "close_modal") (assoc m "modal_open" false))
+
+            ((= on "quit_app")
+             (wui/shutdown! "Workbench closed cleanly.")
+             m)
+
+            (else m))))
+
+      "view"
+      (fn (m)
+        (let ((prev (get m "preview"))
+              (sel  (get m "selected"))
+              (mem-tone (cond ((>= (get m "mem_pct" 0) 85) "err")
+                              ((>= (get m "mem_pct" 0) 70) "warn")
+                              (else "ok"))))
+          (wui/stack (map "gap" 12)
+            (wui/row (map "align" "between" "wrap" true)
+              (wui/row (map "gap" 8 "wrap" true)
+                (wui/badge (map "tone" "ok") "WEBSOCKET PUSH")
+                (wui/badge (map "tone" "info") (str (sys/os) "/" (sys/arch)))
+                (wui/badge (map "tone" "muted") (str "host: " (get m "host"))))
+              (wui/row (map "gap" 8)
+                (wui/button (map "on" "rescan") "Rescan (Ctrl+R)")
+                (wui/button (map "on" "open_modal") "Shortcuts (Ctrl+K)")
+                (wui/button (map "on" "quit_app" "kind" "danger" "confirm" "Close workbench?") "Quit")))
+
+            (wui/tabs (map "active" (get m "tab") "on" "switch_tab")
+              ; ---- Tab 1: Workspace Explorer ----
+              (wui/tab (map "id" "files" "label" "Workspace Explorer")
+                (wui/split (map "dir" "row" "ratio" 30 "height" 520)
+                  (wui/stack (map "gap" 8)
+                    (wui/heading (map "level" 4) "Host Filesystem")
+                    (wui/field (map "name" "q" "placeholder" "Live filter files..."
+                                    "value" (get m "filter" "")
+                                    "on_input" "filter_files" "debounce_ms" 100))
+                    (wui/tree (map "nodes" (wb-filter-nodes (get m "tree_nodes") (get m "filter" ""))
+                                   "selected" sel
+                                   "on" "pick_file"
+                                   "height" 420)))
+                  (wui/stack (map "gap" 10)
+                    (wui/heading (map "level" 4) "File Inspector")
+                    (wui/kv (map "rows" (list
+                      (list "Selected" (if (str? sel) sel "(welcome)"))
+                      (list "Kind"     (get prev "kind" "none"))
+                      (list "Size"     (if (has? prev "size") (str (get prev "size") " bytes") "-")))))
+                    (if (= (get prev "kind" "") "markdown")
+                      (wui/card (map "title" "Rendered Markdown (zero innerHTML)")
+                        (wui/markdown (get prev "text" "")))
+                      (wui/code (map "copy" true) (get prev "text" ""))))))
+
+              ; ---- Tab 2: Live Host Telemetry ----
+              (wui/tab (map "id" "telemetry" "label" "Live Telemetry")
+                (wui/stack (map "gap" 14)
+                  (wui/grid (map "cols" 4 "gap" 12)
+                    (wui/metric (map "label" "Memory Used" "value" (get m "mem_pct" 0) "unit" "%"
+                                     "tone" mem-tone "spark" (get m "mem_hist")))
+                    (wui/metric (map "label" "Disk Used" "value" (get m "disk_pct" 0) "unit" "%"
+                                     "tone" "info" "spark" (get m "disk_hist")))
+                    (wui/stat (map "label" "CPU Cores" "value" (get m "cpus") "tone" "ok"))
+                    (wui/stat (map "label" "WS Pushes" "value" (get m "ticks") "delta" "1Hz push")))
+                  (wui/grid (map "cols" 2 "gap" 12)
+                    (wui/card (map "title" "Streaming Utilization" "subtitle" "Live Canvas ring buffer (zero polling)")
+                      (wui/timeseries (map "id" "sys-ts" "height" 190 "window" 40 "min" 0 "max" 100
+                                           "grid" true "xunit" "s" "xstep" 1
+                                           "series" (list
+                                             (map "name" "Memory %" "tone" mem-tone "area" true "data" (get m "mem_hist"))
+                                             (map "name" "Disk %"   "tone" "info"   "area" false "data" (get m "disk_hist"))))))
+                    (wui/card (map "title" "Memory Pressure" "subtitle" (str (get m "mem_used_mb" 0) " / " (get m "mem_total_mb" 0) " MiB"))
+                      (wui/row (map "align" "center")
+                        (wui/gauge (map "label" "RAM" "value" (get m "mem_pct" 0) "min" 0 "max" 100
+                                        "unit" "%" "size" 168
+                                        "thresholds" (list (list 0 "ok") (list 70 "warn") (list 85 "err")))))))
+                  (wui/card (map "title" "Runtime Architecture" "subtitle" (str "Click any node — selected: " (get m "selected_node")))
+                    (wui/netgraph (map "id" "arch-ng" "height" 220 "layout" "radial" "on" "pick_node"
+                                       "nodes" (list
+                                         (map "id" "shimu"   "label" "shimu app"     "tone" "ok"   "size" 22)
+                                         (map "id" "wui_srv" "label" "wui_srv (C99)" "tone" "info" "size" 18)
+                                         (map "id" "browser" "label" "Browser DOM"   "tone" "ok"   "size" 18)
+                                         (map "id" "fs"      "label" "Host fs/*"     "tone" "warn" "size" 14)
+                                         (map "id" "gfx"     "label" "Host gfx/*"    "tone" "info" "size" 14)
+                                         (map "id" "island"  "label" "Sandboxed Island" "tone" "muted" "size" 14))
+                                       "edges" (list
+                                         (list "shimu" "wui_srv" 3)
+                                         (list "wui_srv" "browser" 3)
+                                         (list "shimu" "fs" 2)
+                                         (list "shimu" "gfx" 2)
+                                         (list "browser" "island" 1)))))))
+
+              ; ---- Tab 3: Graphics + Sandbox + Uploads + Downloads ----
+              (wui/tab (map "id" "studio" "label" "GFX & Studio")
+                (wui/grid (map "cols" 2 "gap" 12)
+                  (wui/stack (map "gap" 12)
+                    (wui/card (map "title" "Host gfx/* Render -> /asset/gfx.bmp" "subtitle" "Pure shimu framebuffer served from memory")
+                      (wui/image (map "src" (str "/asset/gfx.bmp?v=" (get m "gfx_seed"))
+                                      "alt" "Procedural gfx framebuffer"
+                                      "width" 440
+                                      "caption" (str "Seed #" (get m "gfx_seed") " · palette: " (get m "gfx_pal"))))
+                      (wui/row (map "gap" 8 "wrap" true)
+                        (wui/download "/asset/gfx.bmp" (str "shimu-gfx-" (get m "gfx_seed") ".bmp") "Download BMP")
+                        (wui/download "/asset/notes.csv" "workbench-notes.csv" "Export CSV"))
+                      (wui/form (map "on" "gfx_form")
+                        (wui/select (map "name" "palette" "label" "Palette" "value" (get m "gfx_pal")
+                                         "options" (list (list "cobalt" "Cobalt") (list "emerald" "Emerald") (list "amber" "Amber"))))
+                        (wui/field (map "name" "note" "label" "Log Note" "placeholder" "Optional note..."))
+                        (wui/submit (map "kind" "primary") "Render")))
+                    (wui/card (map "title" "Drag-and-Drop Host Upload" "subtitle" "Streams binary directly to host disk (works over ssh -L)")
+                      (wui/file-drop (map "on" "upload_files" "multiple" true "max_mb" 64
+                                          "label" "Drop files here or click to upload to host"))
+                      (if (> (len (get m "uploads" (list))) 0)
+                        (wui/table (map "cols" (list "Name" "Bytes" "MIME" "SHA-256" "Host Path")
+                                        "rows" (get m "uploads")))
+                        (wui/text (map "tone" "muted") "No uploaded files yet."))))
+                  (wui/stack (map "gap" 12)
+                    (wui/card (map "title" "Origin-Isolated Sandbox Island" "subtitle" "Opt-in iframe sandbox=\"allow-scripts\" slot")
+                      (wui/sandbox (map "src" "/asset/island.html" "height" 200 "title" "Wave Canvas Island")))
+                    (wui/card (map "title" "Architecture Notes" "subtitle" "Client-owned sort & pagination")
+                      (wui/table (map "cols" (list "#" "Feature" "Mechanism")
+                                      "rows" (get m "notes")
+                                      "sortable" true
+                                      "page_size" 5))))))
+
+              ; ---- Tab 4: Activity Log ----
+              (wui/tab (map "id" "logs" "label" "Activity Log")
+                (wui/card (map "title" "Session Events" "subtitle" "Sticky-bottom log")
+                  (wui/log (map "lines" (get m "logs") "follow" true)))))
+
+            ; ---- Keyboard Shortcuts Modal ----
+            (wui/modal (map "open" (get m "modal_open") "title" "Keyboard Shortcuts" "on_close" "close_modal" "width" 440)
+              (wui/kv (map "rows" (list
+                (list "Ctrl+R" "Rescan workspace directory")
+                (list "Ctrl+T" "Toggle light / dark OKLCH theme")
+                (list "Ctrl+K" "Open this shortcuts dialog")
+                (list "Escape" "Close open modal"))))
+              (wui/row (map "align" "end")
+                (wui/button (map "on" "close_modal" "kind" "primary") "Done")))))))))
+
+(when (sys/main?)
+  (let ((parsed (cli/parse! CLI_SPEC (sys/args)))
+        (opts (get parsed "opts"))
+        (spec (make-workbench-spec (get opts "dir") opts)))
+    (if (get opts "check")
+      (let ((drv (wui/driver spec))
+            (f0 ((get drv "render")))
+            (d1 ((get drv "dispatch") (map "on" "next_gfx" "value" nil)))
+            (d2 ((get drv "dispatch") (map "on" "open_modal" "value" nil)))
+            (t1 ((get drv "tick"))))
+        (when (not (= (get f0 "type") "render")) (error "workbench check: initial render failed"))
+        (when (not (= (get (get d1 "model") "gfx_seed") 2)) (error "workbench check: next_gfx failed"))
+        (when (not (get (get d2 "model") "modal_open")) (error "workbench check: modal failed"))
+        (when (nil? t1) (error "workbench check: tick failed"))
+        (when (not (has? ((get drv "assets")) "/asset/gfx.bmp")) (error "workbench check: gfx asset missing"))
+        (println "wui_workbench --check OK"))
+      (wui/app spec))))

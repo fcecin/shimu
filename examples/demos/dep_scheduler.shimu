@@ -1,0 +1,62 @@
+#!/usr/bin/env shimu
+; Pure-core dependency scheduler & release-wave planner (runs under --allow core!)
+; Demonstrates hygienic gensym macros, graph/topo-sort, semver/compare,
+; list/sort-with, list/window, math/stats, and table/format.
+
+; Hygienic macro: evaluate expr once without capturing caller's `tmp` variable
+(defmacro with-step (label expr)
+  (let ((g (gensym "step")))
+    `(let ((,g ,expr))
+       (assoc ,g "stage" ,label))))
+
+; Package manifest: name -> {version, duration_s, deps}
+(def packages
+  (map
+    "core-crypto" (map "ver" "1.4.0"        "sec" 12 "deps" (list))
+    "codec-wire"  (map "ver" "1.2.0-rc.2"   "sec" 18 "deps" (list "core-crypto"))
+    "auth-jwt"    (map "ver" "1.2.0"        "sec" 25 "deps" (list "core-crypto" "codec-wire"))
+    "http-client" (map "ver" "2.0.0-beta.1" "sec" 30 "deps" (list "codec-wire"))
+    "cli-app"     (map "ver" "2.0.0"        "sec" 15 "deps" (list "auth-jwt" "http-client"))))
+
+; Build dependency adjacency map (pkg -> deps) and reverse topo-sort so deps build first
+(def dep-graph (map/map-vals (fn (v) (get v "deps")) packages))
+(def build-order (list/reverse (graph/topo-sort dep-graph)))
+
+; Also rank packages by SemVer 2.0.0 descending using list/sort-with
+(def by-semver
+  (list/sort-with
+    (fn (a b)
+      (let ((c (semver/compare (get (get packages b) "ver")
+                               (get (get packages a) "ver"))))
+        (if (= c 0) (str/compare a b) c)))
+    (keys packages)))
+
+; Compute timing statistics across build stages
+(def durations (list/map (fn (name) (get (get packages name) "sec")) build-order))
+(def stats (math/stats durations))
+
+; Demonstrate hygienic macro does not collide with local `step` binding
+(def step "caller-local-preserved")
+(def summary
+  (with-step "verified"
+    (map "order" build-order
+         "highest_semver" (first by-semver)
+         "pairs" (list/window build-order 2)
+         "total_sec" (get stats "sum")
+         "mean_sec" (get stats "mean")
+         "caller_step" step)))
+
+; Format human-readable build plan table
+(def rows
+  (list/map
+    (fn (pair)
+      (let ((idx (+ (nth pair 0) 1))
+            (name (nth pair 1))
+            (info (get packages name)))
+        (list idx name (get info "ver") (str (get info "sec") "s")
+              (if (= (len (get info "deps")) 0) "-" (str/join (get info "deps") ", ")))))
+    (list/enumerate build-order)))
+
+(println (table/format (list "#" "Package" "Version" "Build" "Depends On") rows))
+(println (str "\nTotal build time: " (get stats "sum") "s | Highest SemVer: " (first by-semver)))
+summary

@@ -1,0 +1,381 @@
+#!/usr/bin/env shimu
+; proc_watch.shimu - Run a command each time a file changes, and show its output live.
+;
+; The command runs in the callback of `fs/watch`. During that time, `fs/watch` keeps
+; its last view of the directory. Thus the next poll finds the changes that occur while
+; the command runs, and the tool finds each change.
+;
+; A signal handler only sets `stop-signal` while a command runs. The read loop sees the
+; value, sends SIGTERM to the command and shows its last output. Then the tool releases
+; the lock. The handler causes an error only while the tool waits for a change, because
+; no command or lock is open at that time.
+
+(def tool-name "proc_watch")
+(def timeout-error "proc/read-line: timeout")
+(def lock-timeout-error "fs/with-lock: timeout")
+
+(def usage-text
+"Usage:
+  proc_watch [options] <path> -- <command> [args...]
+  proc_watch --help | --self-test
+
+The tool looks at the files of the directory <path>, or at one file. When a file is
+created, modified or deleted, it runs the command and prints each output line with the
+time (UTC). Changes that one poll finds together cause one run.
+
+Options:
+  --recursive        Include the subdirectories.
+  --glob PATTERN     React only to paths that agree with PATTERN, for example '*.c'.
+  --interval-ms N    Time between two polls (20 to 60000). The default is 500.
+  --initial          Also run the command at the start.
+  --max-runs N       Stop after N runs. The default 0 has no limit.
+  --timeout-ms N     Stop after N ms (0 to 3600000). The default 0 has no limit.
+  --lock PATH        Use this lock. The default is a name in the temporary directory that
+                     comes from <path>.
+  --lock-wait-ms N   Maximum time to wait for the lock. The default is 60000.
+  --quiet            Print only the output of the command.
+
+The command gets WATCH_KIND (created, modified, deleted or initial) and WATCH_PATH in its
+environment. Two watchers with the same lock never run their commands at the same time.
+
+If the command writes files in <path>, use --glob to ignore them. If not, each run causes
+the next run. shimu does not release memory, so a long watch of many files uses more and
+more of it. Use --timeout-ms and start the tool again in a shell loop.
+
+Exit codes:
+  0    The watch ended, and the last run succeeded.
+  1    The watch ended, and the last run failed.
+  2    A usage error, or a path that the tool cannot watch.
+  129  Stopped by SIGHUP.
+  130  Stopped by SIGINT.
+  143  Stopped by SIGTERM.
+")
+
+; ---- Command line -----------------------------------------------------------
+
+(defn usage-error (msg) (error (str "usage|" msg)))
+
+(def flag-options (list "--recursive" "--initial" "--quiet"))
+(def value-options
+  (list "--glob" "--interval-ms" "--max-runs" "--timeout-ms" "--lock" "--lock-wait-ms"))
+
+; Divide `argv` at the first `--`. Return {path, argv, opts}.
+(defn parse-args (argv)
+  (let ((cut (list/index-of argv "--"))
+        (todo (if (< cut 0) argv (list/take argv cut)))
+        (pos (list)) (opts (map)))
+    (while (> (len todo) 0)
+      (let ((a (first todo)))
+        (set! todo (rest todo))
+        (cond
+          ((list/contains? flag-options a) (set! opts (assoc opts a true)))
+          ((list/contains? value-options a)
+            (when (= (len todo) 0) (usage-error (str a " needs a value")))
+            (set! opts (assoc opts a (first todo)))
+            (set! todo (rest todo)))
+          ((str/starts-with? a "-") (usage-error (str "unknown option " a)))
+          (else (set! pos (push pos a))))))
+    (when (!= (len pos) 1) (usage-error "expected one <path>"))
+    (when (or (< cut 0) (= cut (- (len argv) 1))) (usage-error "expected -- <command>"))
+    (map "path" (first pos) "argv" (list/drop argv (+ cut 1)) "opts" opts)))
+
+(defn number-option (opts name default low high)
+  (let ((n (if (has? opts name) (try (to-int (get opts name)) (catch e -1)) default)))
+    (when (or (< n low) (> n high)) (usage-error (str name " needs a number from " low " to " high)))
+    n))
+
+(defn default-lock (path)
+  (path/join (env/get "TMPDIR" "/tmp")
+             (str "shimu_proc_watch_" (str/slice (hash/sha256 (fs/realpath path)) 0 16) ".lock")))
+
+; ---- Signals ----------------------------------------------------------------
+
+(def stop-signal nil)
+(def waiting false)
+(def signal-codes (map "HUP" 129 "INT" 130 "TERM" 143))
+
+(defn on-signal (sig)
+  (set! stop-signal sig)
+  (when waiting (error "stopped")))
+
+(defn trap-all (handler) (list/map (fn (s) (sys/trap s handler)) (keys signal-codes)))
+
+; ---- Run one command --------------------------------------------------------
+
+(defn stamp ()
+  (let ((ms (sys/time-ms)))
+    (str (str/slice (time/format-iso (/ ms 1000)) 11 19) "."
+         (str/pad-left (to-str (% ms 1000)) 3 "0"))))
+
+; Kill a command and free its handle. After Ctrl-C, the handle can be closed.
+(defn kill-child (handle)
+  (try (do (proc/kill handle "KILL") (proc/wait handle 2000)) (catch e nil)))
+
+; Read the next line. Return nil at the end of the output. Return `false` if no line came
+; in the time limit. The limit is short because the signals wait until `proc/read-line` returns.
+(defn next-line (handle)
+  (try (proc/read-line handle 400)
+    (catch e (if (= e timeout-error) false (error e)))))
+
+; Send each output line of the command to `show`. Return the exit code, or nil if a
+; signal stopped the command. After a signal the command has 2 seconds to end.
+(defn stream-command (argv env show)
+  (let ((handle (proc/spawn argv (map "stderr" "merge" "env" env)))
+        (code nil) (open true) (kill-time nil))
+    (try
+      (do
+        (proc/close-stdin handle)
+        (while (nil? code)
+          (when stop-signal
+            (cond
+              ((nil? kill-time) (proc/kill handle "TERM") (set! kill-time (+ (sys/mono-ms) 2000)))
+              ((> (sys/mono-ms) kill-time) (proc/kill handle "KILL"))
+              (else nil)))
+          (let ((line (if open (next-line handle) false)))
+            (cond
+              ((str? line) (show line))
+              ((nil? line) (set! open false))
+              (else
+                ; A program in the background can keep the output open after the command
+                ; ends. Thus a silent command gets a check of its exit here.
+                (let ((w (proc/wait handle (if open 1 400))))
+                  (when (not (get w "timed_out")) (set! code (get w "code")))))))))
+      (catch e (do (kill-child handle) (when (not stop-signal) (error e)))))
+    (if stop-signal nil code)))
+
+; Call `body` with the lock. Return its value, or "busy" if the lock did not become free
+; in `limit` ms. Each wait is short because the signals wait until `fs/with-lock` returns.
+(defn with-run-lock (path limit body)
+  (let ((end (+ (sys/mono-ms) limit)) (result nil) (done false))
+    (while (and (not done) (not stop-signal))
+      (try (do (set! result (fs/with-lock path body (min limit 250))) (set! done true))
+        (catch e
+          (cond
+            ((not (str/starts-with? e lock-timeout-error)) (error e))
+            ((>= (sys/mono-ms) end) (set! result "busy") (set! done true))
+            (else nil)))))
+    result))
+
+; ---- Watch ------------------------------------------------------------------
+
+; A run that started after a poll includes all changes of that poll. `fs/watch` does not
+; identify the poll, but it gives the events of one poll in sorted path sequence, and it
+; waits `interval` ms between two polls. Thus an event is in the same poll only if its
+; path comes after the last path and less time went by. An incorrect result can only
+; cause one more run, and never a lost run.
+;
+; `state` is {path, time, ran} for the last event. Return the state for this event. Its
+; field `run` is true if this event must start a run.
+(defn next-event-state (state path matched now interval)
+  (let ((last (get state "path"))
+        (same (and last (> path last) (< (- now (get state "time")) interval)))
+        (ran (and same (get state "ran")))
+        (start (and matched (not ran))))
+    (map "path" path "time" now "ran" (or ran start) "run" start)))
+
+; Watch `path` and run `argv` after each change. `emit` prints one line. Return the
+; exit code of the tool.
+(defn watch-path (path argv opts emit)
+  (let ((interval (number-option opts "--interval-ms" 500 20 60000))
+        (max-runs (number-option opts "--max-runs" 0 0 1000000))
+        (limit (number-option opts "--timeout-ms" 0 0 3600000))
+        (lock-wait (number-option opts "--lock-wait-ms" 60000 0 3600000))
+        (lock (get opts "--lock" (default-lock path)))
+        (pattern (get opts "--glob" nil))
+        (runs 0) (attempts 0) (failed false) (poll-state (map "path" nil "time" 0 "ran" false))
+        (show (fn (line) (emit (str (stamp) " | " line))))
+        (note (fn (text) (when (not (get opts "--quiet" false)) (emit (str (stamp) " * " text)))))
+        (run (fn (kind file)
+          (let ((t0 (sys/mono-ms))
+                (code (try
+                        (with-run-lock lock lock-wait
+                          (fn () (stream-command argv (map "WATCH_KIND" kind "WATCH_PATH" file) show)))
+                        (catch e (do (note e) 127)))))
+            (set! attempts (+ attempts 1))
+            (when (!= code "busy") (set! runs (+ runs 1)))
+            (set! failed (!= code 0))
+            (cond
+              ((nil? code) (note "the command was stopped"))
+              ((= code "busy") (note (str "no run, because the lock is busy. If no other watcher uses it, "
+                                          "remove " lock)))
+              (else (note (str "exit code " code " after " (- (sys/mono-ms) t0) " ms")))))))
+        (more (fn ()
+          (set! waiting true)
+          (and (not stop-signal) (or (= max-runs 0) (< attempts max-runs)))))
+        (on-event (fn (ev)
+          (set! waiting false)
+          (let ((path (get ev "path"))
+                (matched (or (nil? pattern) (glob/match? pattern path)))
+                (s (next-event-state poll-state path matched (sys/mono-ms) interval)))
+            (when matched (note (str (get ev "kind") " " path)))
+            (when (get s "run") (run (get ev "kind") path))
+            ; The time of a run does not count as time between events.
+            (set! poll-state (assoc s "time" (sys/mono-ms))))
+          (more)))
+        (on-ready (fn ()
+          (set! waiting false)
+          (note (str "watching " path))
+          (when (get opts "--initial" false) (run "initial" path))
+          (when (not (more)) (error "stopped")))))
+    (set! stop-signal nil)
+    (trap-all on-signal)
+    (let ((e (try (do (set! waiting true)
+                      (fs/watch path
+                        (map "interval_ms" interval "timeout_ms" limit "on_ready" on-ready
+                             "recursive" (get opts "--recursive" false))
+                        on-event)
+                      nil)
+               (catch e e))))
+      (set! waiting false)
+      (trap-all "default")
+      (when (and e (!= e "stopped")) (error e))
+      (note (str runs " runs" (if stop-signal (str ", stopped by SIG" stop-signal) "")))
+      (cond (stop-signal (get signal-codes stop-signal)) (failed 1) (else 0)))))
+
+; Run one command line. Return {code, err} and do not cause an error.
+(defn cli (argv emit)
+  (cond
+    ((= (len argv) 0) (map "code" 2 "err" (str/trim-right usage-text)))
+    ((list/contains? (list "--help" "-h") (first argv))
+      (emit (str/trim-right usage-text)) (map "code" 0 "err" ""))
+    (else
+      (try
+        (let ((p (parse-args argv)))
+          (map "code" (watch-path (get p "path") (get p "argv") (get p "opts") emit) "err" ""))
+        (catch e
+          (map "code" 2 "err" (str tool-name ": " (str/strip-prefix e "usage|")
+                (if (str/starts-with? e "usage|") (str "\nTry '" tool-name " --help'.") ""))))))))
+
+; ---- Self test --------------------------------------------------------------
+
+(def check-count 0)
+
+(defn check (label got want)
+  (set! check-count (+ check-count 1))
+  (when (!= got want)
+    (error (str "check '" label "' got " (repr got) " and expected " (repr want)))))
+
+; Run a command line and return {code, lines, notes}. The time is not in the lines.
+(defn run-cli (argv)
+  (let ((all (list)) (r (cli argv (fn (l) (set! all (push all l)))))
+        (part (fn (mark)
+          (list/map (fn (l) (str/slice l 15)) (list/filter (fn (l) (= (str/slice l 13 14) mark)) all)))))
+    (map "code" (get r "code") "err" (get r "err") "lines" (part "|") "notes" (part "*"))))
+
+; Call `body` with a new directory. Remove the directory after a success, an error
+; and a signal.
+(defn stop-error (sig) (error (str "stopped by SIG" sig)))
+
+(defn with-temp-dir (body)
+  (let ((dir nil)
+        (failure (try (do (trap-all stop-error)
+                          (set! dir (fs/mktemp "shimu_proc_watch_" true))
+                          (body dir)
+                          nil)
+                   (catch e e))))
+    (when dir (fs/rm dir))
+    (trap-all "default")
+    (when failure (error failure))))
+
+(defn alive? (pid) (= 0 (get (proc/run (list "sh" "-c" "kill -0 \"$1\" 2>/dev/null" "sh" pid)) "code")))
+
+; A process in the background makes the first change, and then the callback makes the
+; next change. The time limit is only for a failure.
+(defn test-watch (dir)
+  (let ((seen (list)) (file (str dir "/w/a")) (producer nil)
+        (next (map "created" (fn () (fs/write file "longer"))
+                   "modified" (fn () (fs/rm file))
+                   "deleted" (fn () nil))))
+    (let ((r (fs/watch (str dir "/w")
+               (map "interval_ms" 20 "timeout_ms" 20000 "on_ready"
+                 (fn () (set! producer
+                          (proc/spawn (list "sh" "-c" "sleep 0.1; echo x > \"$1\"" "sh" file)))))
+               (fn (ev)
+                 (set! seen (push seen (str (get ev "kind") " " (get ev "path"))))
+                 ((get next (get ev "kind")))
+                 (!= (get ev "kind") "deleted")))))
+      (check "exit code of the producer" (get (proc/wait producer 5000) "code") 0)
+      (check "events of fs/watch" seen (list "created a" "modified a" "deleted a"))
+      (check "number of events" (get r "events") 3))))
+
+; The tool runs the command at the start. The command changes two files, so the next poll
+; finds two changes. The pattern ignores the first one, and the second one causes a run.
+(defn test-tool (dir lock)
+  (let ((script "echo \"$WATCH_KIND $WATCH_PATH\"; test -d \"$1\" && echo locked >&2; echo x | tee -a a.txt b.c > /dev/null; exit 4")
+        (r (run-cli (list "--initial" "--glob" "*.c" "--interval-ms" "60" "--max-runs" "2"
+                          "--timeout-ms" "20000" "--lock" lock (str dir "/w") "--"
+                          "sh" "-c" (str "cd '" dir "/w'; " script) "sh" lock))))
+    (check "output of the runs" (get r "lines")
+      (list (str "initial " dir "/w") "locked" "created b.c" "locked"))
+    (check "exit code after a failed run" (get r "code") 1)
+    (check "the notes show the event and the exit code"
+      (list/map (fn (n) (first (str/split n " after "))) (get r "notes"))
+      (list (str "watching " dir "/w") "exit code 4" "created b.c" "exit code 4" "2 runs"))
+    (check "the lock is free after a run" (fs/exists? lock) false)))
+
+; One poll gives the events a.txt, b.c and c.c, and the pattern ignores a.txt. A new poll
+; starts after the interval, or with a path that does not come after the last path.
+(defn test-event-groups ()
+  (let ((s (map "path" nil "time" 0 "ran" false)) (runs (list))
+        (event (fn (path matched now)
+          (set! s (next-event-state s path matched now 250))
+          (set! runs (push runs (get s "run"))))))
+    (event "a.txt" false 1000) (event "b.c" true 1010) (event "c.c" true 1020)
+    (event "a.txt" false 1400) (event "b.c" true 1410)
+    (event "d.c" true 1700)
+    (event "e.c" true 1710)
+    (event "a.c" true 1720)
+    (check "runs for the events of four polls" runs (list false true false false true true false true))))
+
+(defn test-lock (dir lock)
+  (check "the result of a free lock" (with-run-lock lock 0 (fn () 7)) 7)
+  (let ((r (fs/with-lock lock
+             (fn () (run-cli (list "--initial" "--max-runs" "1" "--lock" lock "--lock-wait-ms" "30"
+                                   (str dir "/w") "--" "touch" (str dir "/ran")))))))
+    (check "a busy lock prevents the run" (fs/exists? (str dir "/ran")) false)
+    (check "a busy lock gives a note" (str/starts-with? (nth (get r "notes") 1) "no run, because the lock is busy") true)
+    (check "the exit code for a busy lock" (get r "code") 1)))
+
+; The command sends SIGTERM to this process and continues to run. The tool must send
+; SIGTERM to the command, show its last output, release the lock and return 143.
+(defn test-signal (dir lock)
+  (let ((script "trap 'echo bye; exit 0' TERM; echo $$; kill -TERM \"$1\"; i=0; while [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done")
+        (r (run-cli (list "--initial" "--lock" lock (str dir "/w") "--"
+                          "sh" "-c" script "sh" (to-str (sys/pid))))))
+    (trap-all stop-error)
+    (check "the exit code after SIGTERM" (get r "code") 143)
+    (check "the command can end correctly" (list/drop (get r "lines") 1) (list "bye"))
+    (check "the command does not run after SIGTERM" (alive? (first (get r "lines"))) false)
+    (check "the lock is free after SIGTERM" (fs/exists? lock) false)
+    (check "the last note" (list/last (get r "notes")) "1 runs, stopped by SIGTERM")))
+
+(defn test-usage (dir)
+  (list/map
+    (fn (c) (let ((r (run-cli (first c))))
+              (check (nth c 1) (list (get r "code") (str/contains? (get r "err") (nth c 1))) (list 2 true))))
+    (list (list (list dir) "expected -- <command>")
+          (list (list "--bad" dir "--" "true") "unknown option --bad")
+          (list (list "--interval-ms" "5" dir "--" "true") "from 20 to 60000")
+          (list (list (str dir "/none") "--" "true") "/none"))))
+
+(defn self-test ()
+  (with-temp-dir
+    (fn (dir)
+      (let ((lock (str dir "/run.lock")))
+        (fs/mkdir (str dir "/w"))
+        (test-watch dir)
+        (test-event-groups)
+        (test-tool dir lock)
+        (test-lock dir lock)
+        (test-signal dir lock)
+        (test-usage dir))))
+  (println (str "PASS: " tool-name " (" check-count " checks)")))
+
+; ---- Main -------------------------------------------------------------------
+
+(if (= (sys/args) (list "--self-test"))
+  (try (self-test)
+    (catch e (do (eprintln (str "FAIL: " tool-name ": " e)) (sys/exit 1))))
+  (let ((r (cli (sys/args) println)))
+    (when (!= (get r "err") "") (eprintln (get r "err")))
+    (sys/exit (get r "code"))))

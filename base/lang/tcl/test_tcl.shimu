@@ -1,0 +1,539 @@
+#!/usr/bin/env shimu
+; base/lang/tcl/test_tcl.shimu — Comprehensive Test Suite for Tcl 8.5/8.6/9.0 + Tk + Expect
+
+(def TCL_LIB_ONLY true)
+(defn _find-base (rel)
+  (let ((dh (try SHIMU_HOME (catch _ (env/get "SHIMU_HOME" ""))))
+        (h  (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (cond
+      ((and (> (str/len dh) 0) (fs/file? (path/join dh rel))) (path/join dh rel))
+      ((fs/file? rel) rel)
+      ((fs/file? (path/basename rel)) (path/basename rel))
+      ((and (> (str/len h) 0) (fs/file? (path/join h "shimu" rel))) (path/join h "shimu" rel))
+      (else rel))))
+(load (_find-base "base/lang/tcl/tclsh.shimu"))
+
+(def PASS 0)
+(def FAIL 0)
+
+(defn check (label got want)
+  (if (= got want)
+    (set! PASS (+ PASS 1))
+    (do
+      (set! FAIL (+ FAIL 1))
+      (eprintln (str "FAIL [" label "]: got=[" got "] want=[" want "]")))))
+
+(defn run-tcl (compat code)
+  (tcl-reset compat)
+  (set! TCL_STDOUT_CAPTURE "")
+  (let ((r (tcl-eval-script code))
+        (out TCL_STDOUT_CAPTURE))
+    (set! TCL_STDOUT_CAPTURE nil)
+    (map "code" (get r "code") "val" (get r "val") "out" out)))
+
+; 1. Dodekalogue: quoting, braces, command sub, var sub, escapes, {*} expansion, comments
+(let ((r (run-tcl "8.6" "
+# Leading comment
+set a 10; set b 32
+set msg \"sum=[expr {$a + $b}]\\n\"
+set lit {$a + [exit 1]}
+proc add3 {x y z} { expr {$x + $y + $z} }
+set nums {10 20 12}
+list $msg $lit [add3 {*}$nums]
+")))
+  (check "dodekalogue return code" (get r "code") 0)
+  (check "dodekalogue subst + braces + {*}" (get r "val") "{sum=42\n} {$a + [exit 1]} 42"))
+
+; 2. Expressions: precedence, floor div, pow, bitwise, strings, math funcs, ternary
+(let ((r (run-tcl "8.6" "
+list [expr {2 + 3 * 4}] [expr {2 ** 10}] [expr {-7 / 2}] [expr {-7 % 2}] \\
+     [expr {(1 << 8) | 5}] [expr {abs(-42)}] [expr {max(3, 9, 5)}] \\
+     [expr {\"abc\" eq \"abc\" ? \"yes\" : \"no\"}] [expr {\"b\" in {a b c}}]
+")))
+  (check "expr full precedence & ops" (get r "val") "14 1024 -4 1 261 42 9 yes 1"))
+
+; 3. Procs, default args, varargs, recursion, upvar, uplevel, arrays, dicts
+(let ((r (run-tcl "8.6" "
+proc fib {n} {
+    if {$n <= 1} { return $n }
+    set a [fib [expr {$n - 1}]]
+    set b [fib [expr {$n - 2}]]
+    expr {$a + $b}
+}
+proc bump {varName {by 1}} {
+    upvar 1 $varName v
+    incr v $by
+}
+proc repeat_n {n body} {
+    for {set i 0} {$i < $n} {incr i} {
+        uplevel 1 $body
+    }
+}
+set counter 10
+bump counter 5
+repeat_n 3 { bump counter }
+set arr(foo) bar
+set arr(baz) qux
+set d [dict create x 1 y 2]
+dict set d z 3
+list [fib 7] $counter [array size arr] $arr(foo) [dict get $d z] [dict size $d]
+")))
+  (check "proc/upvar/uplevel/array/dict" (get r "val") "13 18 2 bar 3 3"))
+
+; 4. Lists, strings, switch, format, apply, catch
+(let ((r (run-tcl "8.6" "
+set xs {banana apple cherry apple}
+set s1 [lsort -unique $xs]
+set s2 [lsort -integer -decreasing {10 2 100 5}]
+set sw [switch -glob \"hello.tcl\" { *.py {set _ py} *.tcl {set _ tcl} default {set _ other} }]
+set fmt [format \"%04d:%-5s:%X\" 7 \"hi\" 255]
+set lam [apply {{a b} {expr {$a * $b}}} 6 7]
+set c [catch {error \"boom\"} emsg]
+list $s1 $s2 $sw $fmt $lam $c $emsg
+")))
+  (check "lists/switch/format/apply/catch" (get r "val") "{apple banana cherry} {100 10 5 2} tcl {0007:hi   :FF} 42 1 boom"))
+
+; 5. Version compatibility: Tcl 8.5 vs 8.6 vs 9.0
+(let ((r85 (run-tcl "8.5" "list [info tclversion] [expr {010}] [catch {lmap x {1 2} {expr {$x+1}}}] [catch {try {set x 1}}]"))
+      (r86 (run-tcl "8.6" "list [info tclversion] [expr {010}] [lmap x {1 2 3} {expr {$x * 2}}] [try {error oops} on error {m} {string cat \"caught:\" $m}] [catch {lseq 3}]"))
+      (r90 (run-tcl "9.0" "list [info tclversion] [expr {010}] [expr {0o10}] [lseq 1 4] [file normalize \"~/doc\"]")))
+  (check "Tcl 8.5 compat (octal=8, no lmap/try)" (get r85 "val") "8.5 8 1 1")
+  (check "Tcl 8.6 compat (octal=8, lmap/try/cat, no lseq)" (get r86 "val") "8.6 8 {2 4 6} caught:oops 1")
+  (check "Tcl 9.0 compat (TIP 114 010=10, 0o10=8, lseq, no ~)" (get r90 "val") "9.0 10 8 {1 2 3 4} ~/doc"))
+
+; 6. Tk widgets (package require Tk + widgets + live invoke + HTML/SVG output)
+(let ((r (run-tcl "8.6" "
+package require Tk
+wm title . \"Unit Test Window\"
+set n 0
+label .l -text \"n=0\"
+button .b -text \"+1\" -command { incr n; .l configure -text \"n=$n\" }
+canvas .c -width 200 -height 100
+.c create rectangle 10 10 90 60 -fill blue
+.c create oval 100 20 180 80 -fill gold
+pack .l .b .c
+.b invoke
+.b invoke
+.b invoke
+list [.l cget -text] [winfo class .b] [winfo exists .c] [string match \"*Unit Test Window*n=3*<svg*<rect*<ellipse*\" [tk_html]]
+")))
+  (check "Tk widgets, .b invoke & HTML/SVG" (get r "val") "n=3 Button 1 1"))
+
+; 6b. Live shimu/Tcl/Tk Interactive Event Loop (real clicks, drags, %x %y, -textvariable, -variable, scale, after, destroy)
+(tcl-reset "8.6")
+(let ((r (tcl-eval-script "
+package require Tk
+wm title . \"Live Tcl/Tk Test\"
+set clicks 0
+set status \"ready\"
+set flag 0
+set slid 10
+set drag_log \"\"
+set timer_hit 0
+proc on_slide {v} { global slid; set slid \"cb:$v\" }
+label .st -textvariable status
+button .go -text \"Click Me\" -command { incr clicks; set status \"clicked:$clicks\" }
+checkbutton .cb -text \"Enable\" -variable flag
+scale .sc -from 0 -to 100 -variable sval -command on_slide
+canvas .cv -width 160 -height 80 -bg \"#ffffff\"
+bind .cv <Button-1> { lappend drag_log \"D:%x,%y,%b,%W\"; .cv create oval [expr {%x-3}] [expr {%y-3}] [expr {%x+3}] [expr {%y+3}] -fill \"#ff0000\" }
+bind .cv <B1-Motion> { lappend drag_log \"M:%x,%y\" }
+pack .st .go .cb .sc .cv
+after 5 { set timer_hit 1 }
+")))
+  (check "live Tcl/Tk setup OK" (get r "code") 0)
+  (tk/open-window (map "backend" "headless"))
+  (tk/step 0)
+  ; Click the Tcl button via real framebuffer coordinates!
+  (let ((br (get TK_RECTS ".go"))
+        (bx (+ (get br "x") (/ (get br "w") 2)))
+        (by (+ (get br "y") (/ (get br "h") 2))))
+    (gfx/push-event TK_GFX_WIN (map "type" "mouse" "action" "down" "button" 1 "buttons" 1 "x" bx "y" by))
+    (gfx/push-event TK_GFX_WIN (map "type" "mouse" "action" "up"   "button" 1 "buttons" 0 "x" bx "y" by))
+    (tk/step 0)
+    (check "live button click updates Tcl var & -textvariable"
+           (get (tcl-eval-script "list $clicks [.st cget -text]") "val")
+           "1 clicked:1"))
+  ; Click checkbutton -> two-way sync to Tcl global $flag, then Tcl set flag 0 syncs back!
+  (let ((cr (get TK_RECTS ".cb"))
+        (cx (+ (get cr "x") 8))
+        (cy (+ (get cr "y") (/ (get cr "h") 2))))
+    (gfx/push-event TK_GFX_WIN (map "type" "mouse" "action" "down" "button" 1 "buttons" 1 "x" cx "y" cy))
+    (gfx/push-event TK_GFX_WIN (map "type" "mouse" "action" "up"   "button" 1 "buttons" 0 "x" cx "y" cy))
+    (tk/step 0)
+    (check "live checkbutton click syncs to Tcl $flag"
+           (get (tcl-eval-script "list $flag [.cb get]") "val")
+           "1 1")
+    (tcl-eval-script "set flag 0")
+    (check "Tcl set flag 0 syncs back to Tk checkbutton"
+           (get (tcl-eval-script ".cb get") "val")
+           "0"))
+  ; Drag scale -> invokes Tcl proc on_slide with numeric value!
+  (let ((sr (get TK_RECTS ".sc"))
+        (sx (+ (get sr "x") (/ (get sr "w") 2)))
+        (sy (+ (get sr "y") (/ (get sr "h") 2))))
+    (gfx/push-event TK_GFX_WIN (map "type" "mouse" "action" "down" "button" 1 "buttons" 1 "x" sx "y" sy))
+    (gfx/push-event TK_GFX_WIN (map "type" "mouse" "action" "up"   "button" 1 "buttons" 0 "x" sx "y" sy))
+    (tk/step 0)
+    (check "live scale click invokes Tcl -command proc"
+           (str/starts-with? (get (tcl-eval-script "set slid") "val") "cb:")
+           true))
+  ; Press & drag on Tcl canvas -> fires bind <Button-1> & <B1-Motion> with %x %y %b %W + creates red oval!
+  (let ((cvr (get TK_RECTS ".cv"))
+        (x0 (+ (get cvr "x") 22)) (y0 (+ (get cvr "y") 17))
+        (x1 (+ (get cvr "x") 42)) (y1 (+ (get cvr "y") 27)))
+    (gfx/push-event TK_GFX_WIN (map "type" "mouse" "action" "down" "button" 1 "buttons" 1 "x" x0 "y" y0))
+    (gfx/push-event TK_GFX_WIN (map "type" "mouse" "action" "drag" "button" 1 "buttons" 1 "x" x1 "y" y1))
+    (gfx/push-event TK_GFX_WIN (map "type" "mouse" "action" "up"   "button" 1 "buttons" 0 "x" x1 "y" y1))
+    (tk/step 0) (tk/step 0) (tk/step 0)
+    (check "live canvas bind %x %y %b %W & item creation"
+           (get (tcl-eval-script "set drag_log") "val")
+           "D:20,15,1,.cv M:40,25")
+    (let ((px (gfx/get-pixel TK_GFX_FB x0 y0))
+          (pr (bit/and (bit/shr px 24) 255))
+          (pg (bit/and (bit/shr px 16) 255))
+          (pb (bit/and (bit/shr px 8) 255)))
+      (check "live canvas oval rendered red pixel to framebuffer"
+             (and (> pr 200) (< pg 40) (< pb 40))
+             true)))
+  ; Wait for `after 5` timer to fire!
+  (sys/sleep 15)
+  (tk/step 0)
+  (check "live `after` timer fired Tcl script"
+         (get (tcl-eval-script "set timer_hit") "val")
+         "1")
+  ; `destroy .` stops live loop cleanly
+  (tcl-eval-script "destroy .")
+  (check "Tcl `destroy .` stops TK_RUNNING" TK_RUNNING false)
+  (gfx/close TK_GFX_WIN)
+  (set! TK_GFX_WIN nil))
+
+; 7. Don Libes' Expect (real live OS subprocess automation!)
+(if (and (sys/cap? "exec") (!= (sys/os) "windows"))
+  (let ((r (run-tcl "8.6" "
+package require Expect
+log_user 0
+set timeout 5
+spawn /bin/sh -c {echo READY; read name; echo HI:$name; echo DONE}
+expect \"READY\" { send \"don_libes\\n\" }
+set got \"\"
+expect {
+    \"HI:*\" { set got [string trim $expect_out(buffer)]; exp_continue }
+    \"DONE\" { }
+}
+close
+set st [wait]
+list $got [lindex $st 3]
+")))
+    (check "Expect live spawn/expect/send/exp_continue/wait" (get r "val") "HI:don_libes 0"))
+  nil)
+
+; 8. Regression checks: {*} error frame restore, uplevel bounds, switch --, foreach {}, lseq step=0, flush/fconfigure/eof
+(let ((r (run-tcl "9.0" "
+proc f {} {
+  catch { list {*}\"bad }
+  set x ok
+  return $x
+}
+set v -v
+set sw [switch -- $v {-v {set r hit} default {set r miss}}]
+set fe [catch {foreach {} {1 2} {puts x}}]
+set ls [catch {lseq 5 1 0}]
+set ul [catch {uplevel 99 {set z 1}}]
+flush stdout
+fconfigure stdout -buffering none
+list [f] $sw $fe $ls $ul
+")))
+  (check "R1 regressions ({*}/switch--/foreach/lseq0/uplevel/flush)" (get r "val") "ok hit 1 1 1"))
+
+; 9. Channel I/O (append/read/gets/eof), expr short-circuit, list strictness, scalar/array guard, Expect tail
+(let ((td (fs/mktemp "shimu_tcl_io_" true))
+      (fp nil))
+  (set! fp (path/join td "f.txt"))
+  (fs/write fp "old\n")
+  (let ((r (run-tcl "8.6" (str "
+set f [open {" fp "} a]
+puts $f new
+close $f
+set f2 [open {" fp "} r]
+set l1 [gets $f2]
+set rem1 [read $f2]
+set rem2 [read $f2]
+set g3 [gets $f2 ln]
+set e [eof $f2]
+close $f2
+set sc1 [expr {0 && (1 / 0)}]
+set sc2 [expr {1 ? 42 : (1 / 0)}]
+set sc3 [expr {1 || $never_defined_var}]
+set bl [catch {llength {{a}b}}]
+set x 1
+set ba [catch {set x(a) 2}]
+set ae [array exists x]
+list $l1 [string trim $rem1] $rem2 $g3 $e $sc1 $sc2 $sc3 $bl $ba $ae
+"))))
+    (check "channel append/read/eof + expr short-circuit + strict list + array guard"
+           (get r "val") "old new {} -1 1 0 42 1 1 1 0"))
+  (fs/rm td))
+(when (and (sys/cap? "exec") (!= (sys/os) "windows"))
+  (let ((r (run-tcl "8.6" "
+package require Expect
+log_user 0
+spawn printf {%s\n} {first second}
+set out {}
+expect -ex first { lappend out first }
+expect -ex second { lappend out second } eof { lappend out eof }
+wait
+set out
+")))
+    (check "Expect preserves unmatched suffix after match" (get r "val") "first second"))
+  (let ((r (run-tcl "8.6" "
+package require Expect
+log_user 0
+spawn printf {%s\n} {zab ab}
+set out {}
+expect -re {\\bab} { lappend out first }
+expect -re {\\bab} { lappend out dup } eof { lappend out eof }
+wait
+spawn printf {%s\n} {a+b}
+expect {a\\+b} { lappend out esc } eof { lappend out miss }
+wait
+set out
+")))
+    (check "Expect -re boundary offset & escaped glob" (get r "val") "first eof esc")))
+
+; 10. Regressions: untouched r+ close, expr $::ns, quote inside array index
+(let ((td (fs/mktemp "shimu_tcl_rplus_" true))
+      (fp nil))
+  (set! fp (path/join td "f.txt"))
+  (fs/write fp "old")
+  (let ((r (run-tcl "8.6" (str "
+set r [open {" fp "} r+]
+set w [open {" fp "} w]
+puts -nonewline $w new
+close $w
+close $r
+set ::nsv 3
+set {arr(x\"y)} 7
+list [expr {$::nsv + 1}] [expr {\"$arr(x\"y)\" eq \"7\"}]
+"))))
+    (check "r+ untouched close preserves newer file" (fs/read fp) "new")
+    (check "expr namespace var & quote inside array index" (get r "val") "4 1"))
+  (fs/rm td))
+
+; 11. Regressions: \v/\f ws, subst flags, Tk bind quoting, expr {*}, proc break, i64 overflow, -nocase, dict glob, Expect glob
+(let ((r1 (run-tcl "8.6" (str "list a" (str/from-bytes (list 12)) "b" (str/from-bytes (list 11)) "c")))
+      (r2 (run-tcl "8.6" "set x 9; list [subst -nocommands {[error boom] $x}] [subst -novariables {$x [expr {2+3}]}] [subst -nobackslashes {a\\nb}]"))
+      (r3 (run-tcl "8.6" "list [expr {({*})}] [expr {{*}eq \"*\"}]"))
+      (r4 (run-tcl "8.6" "proc f {} { break }; set c [catch { while {1} { f; break } } err]; list $c [string match *outside* $err]"))
+      (r5 (run-tcl "8.6" "list [catch {expr {1 << 64}}] [catch {expr {abs(-9223372036854775808)}}] [catch {expr {9223372036854775807 + 1}}] [catch {set z 9223372036854775807; incr z}]"))
+      (r6 (run-tcl "8.6" "list [regexp -nocase {abc} {fooABCbar} m] $m [regsub -nocase {abc} {fooABCbar} {X}] [catch {regexp -bogus a a}]"))
+      (r7 (run-tcl "8.6" "list [dict keys {foo 1 bar 2 baz 3} b*] [dict values {a 10 b 20 c 15} 1*]")))
+  (check "form-feed and vertical-tab word whitespace" (get r1 "val") "a b c")
+  (check "subst honors -nocommands -novariables -nobackslashes" (get r2 "val") "{[error boom] 9} {$x 5} {a\\nb}")
+  (check "expr parses {*} braced literal without expansion" (get r3 "val") "* 1")
+  (check "uncaught break in proc raises outside-of-loop error" (get r4 "val") "1 1")
+  (check "expr shift/abs/add and incr reject 64-bit overflow" (get r5 "val") "1 1 1 1")
+  (check "regexp/regsub support -nocase and reject unknown switches" (get r6 "val") "1 ABC fooXbar 1")
+  (check "dict keys/values filter by optional glob pattern" (get r7 "val") "{bar baz} {10 15}"))
+(let ((r-b1 (run-tcl "8.6" (str "set pwned 0; proc exec {args} { global pwned; set pwned 1 }; "
+                                (tcl-tk-subst-bind "set log %A" (map "text" "[exec id]"))
+                                "; list $pwned $log")))
+      (r-b2 (run-tcl "8.6" (str "set pwned 0; proc exec {args} { global pwned; set pwned 1 }; "
+                                (tcl-tk-subst-bind "set log \"k=%A\"" (map "text" "[exec id]"))
+                                "; list $pwned $log")))
+      (r-b (run-tcl "8.6" (str (tcl-tk-subst-bind "set log %A; set log" (map "text" " "))))))
+  (check "Tk bind quotes bare %A to prevent command injection" (get r-b1 "val") "0 {[exec id]}")
+  (check "Tk bind backslash-escapes %A inside quotes" (get r-b2 "val") "0 {k=[exec id]}")
+  (check "Tk bind Space %A evaluates cleanly" (get r-b "val") " "))
+(when (not (= (sys/os) "windows"))
+  (let ((rexp (run-tcl "8.6" "
+package require Expect
+log_user 0
+spawn sh -c {printf \"hello hello\\n\"}
+set out {}
+expect {hel?o} { lappend out $expect_out(0,string) }
+expect {hel?o} { lappend out second:$expect_out(0,string) } eof { lappend out EOF }
+wait
+set out
+")))
+    (check "Expect glob matches leftmost occurrence and sets expect_out(0,string)"
+           (get rexp "val") "hello second:hello")))
+
+; 12. Round 10 regressions: lseq boundary, Tk bind quote desync, Expect ; pattern, regexp -nocase escapes, << overflow, string/lsort/lsearch switches, multi-list foreach/lmap, expr [return]
+(let ((r1 (run-tcl "9.0" "list [lseq 9223372036854775807 9223372036854775807] [lseq -9223372036854775808 -9223372036854775808 -1]"))
+      (r2 (run-tcl "8.6" "set pwned 0; proc evil {} { global pwned; set pwned 1 }; eval [list]"))
+      (r3 (run-tcl "8.6" "list [regexp -nocase {[]a]} A] [regexp -nocase {[]a]} {]}] [regexp -nocase {[\\]abc} {\\ABC}] [regexp -nocase {[^^]a} xA] [regexp -nocase {[[:lower:]]} A]"))
+      (r4 (run-tcl "8.6" "list [catch {expr {1 << 63}}] [catch {expr {4 << 62}}] [catch {expr {-3 << 62}}] [expr {-1 << 63}]"))
+      (r5 (run-tcl "8.6" "list [string equal -nocase ABC abc] [string compare -nocase a A] [string is integer -strict 123] [string is integer -strict {}] [string match -- -foo -foo]"))
+      (r6 (run-tcl "8.6" "set out {}; foreach a {1 2} b {3 4} { lappend out \"$a:$b\" }; list $out [lmap x {1 2} y {10 20} { expr {$x + $y} }]"))
+      (r7 (run-tcl "8.6" "proc f {} { if {[return 42]} {} }; list [f] [lsearch -all {a b a} a] [lsearch -nocase {A B} a] [lsort -nocase {b A c}] [catch {lsearch -bogus {a} a}]")))
+  (check "Tcl 9.0 lseq handles INT64_MAX/INT64_MIN without infinite wrap" (get r1 "val") "9223372036854775807 -9223372036854775808")
+  (check "regexp -nocase handles bracket literals, escapes, and POSIX classes" (get r3 "val") "1 1 1 1 1")
+  (check "expr << detects 64-bit signed overflow while allowing -1<<63" (get r4 "val") "1 1 1 -9223372036854775808")
+  (check "string equal/compare/is/match parse switches properly" (get r5 "val") "1 0 1 0 1")
+  (check "foreach and lmap support multi-list iteration" (get r6 "val") "{1:3 2:4} {11 22}")
+  (check "expr propagates [return] & lsearch/lsort support switches and reject bogus ones" (get r7 "val") "42 {0 2} 0 {A b c} 1"))
+(let ((r-bind (run-tcl "8.6" (str "set pwned 0; proc evil {} { global pwned; set pwned 1 }; "
+                                  (tcl-tk-subst-bind "set q {\"}; list %A" (map "text" "; evil"))
+                                  "; set pwned"))))
+  (check "Tk bind ignores quote inside braces (no command injection)" (get r-bind "val") "0"))
+; 13. Round 11 regressions: Tk bind 4 bypasses, string -hyphen args, UTF-8 split, lsort/lsearch --, for next break, floor-mod INT64 boundaries
+(let ((b-br (run-tcl "8.6" (str "set pwned 0; proc evil {} { global pwned; set pwned 1 }; "
+                                (tcl-tk-subst-bind "if {1} { set k %A }" (map "text" "[evil]"))
+                                "; list $pwned $k")))
+      (b-mw (run-tcl "8.6" (str "set pwned 0; proc evil {} { global pwned; set pwned 1 }; "
+                                (tcl-tk-subst-bind "set k prefix%A" (map "text" "; evil ;#"))
+                                "; list $pwned $k")))
+      (b-nq (run-tcl "8.6" (str "set pwned 0; proc evil {} { global pwned; set pwned 1 }; "
+                                (tcl-tk-subst-bind "set x \"[list \"a\"] %A\"" (map "text" "\"; evil ;#"))
+                                "; list $pwned $x")))
+      (b-cm (run-tcl "8.6" (str "set pwned 0; proc evil {} { global pwned; set pwned 1 }\n"
+                                (tcl-tk-subst-bind "# c \\\n\"\nset k [list %A]" (map "text" "; evil"))
+                                "\nlist $pwned $k")))
+      (r-hyp (run-tcl "8.6" "list [string equal -1 -1] [string compare -5 3] [string match -* -foo]"))
+      (r-utf (run-tcl "8.6" "list [llength [split \"café\" \"é\"]] [split \"café\" \"é\"] [split \"à\" \"é\"]"))
+      (r-end (run-tcl "8.6" "list [catch {lsort -- -bogus {b a}}] [catch {lsearch -- -bogus {a b} a}]"))
+      (r-for (run-tcl "8.6" "proc g {} { for {set i 0} {$i < 5} {break} {}; return ok }; g"))
+      (r-mod (run-tcl "8.6" "list [expr {-9223372036854775808 % 3}] [expr {9223372036854775807 % -3}]")))
+  (check "Tk bind blocks injection across braced body, mid-word, nested quotes, and comment continuation"
+         (list (get b-br "val") (get b-mw "val") (get b-nq "val") (get b-cm "val"))
+         (list "0 {[evil]}" "0 {prefix; evil ;#}" "0 {a \"; evil ;#}" "0 {{; evil}}"))
+  (check "string equal/compare/match accept leading-hyphen operands" (get r-hyp "val") "1 -1 1")
+  (check "split handles multi-byte UTF-8 separators without byte corruption" (get r-utf "val") "2 {caf {}} à")
+  (check "lsort -- and lsearch -- reject extra arguments" (get r-end "val") "1 1")
+  (check "for loop stops cleanly on break inside next script" (get r-for "val") "ok")
+  (check "floor-mod computes INT64_MIN/INT64_MAX cleanly without overflow" (get r-mod "val") "1 -2"))
+; 14. Round 12 regressions: Tk bind {#} & {"} braced literals, regexp -nocase mixed ranges
+(let ((b-h (tcl-tk-subst-bind "set a {#}; set b %A" (map "text" "hello")))
+      (b-q1 (tcl-tk-subst-bind "set a {\"}; set b %A" (map "text" "")))
+      (b-q2 (tcl-tk-subst-bind "set a {\"}; set b \" %A \"" (map "text" "")))
+      (r-mr (run-tcl "8.6" "list [regexp -nocase {[]-a]} A] [regexp -nocase {[Z-a]} z]")))
+  (check "Tk bind keeps braced {#} and {\"} literals from corrupting following %A substitution"
+         (list b-h b-q1 b-q2)
+         (list "set a {#}; set b hello" "set a {\"}; set b {}" "set a {\"}; set b \"  \""))
+  (check "regexp -nocase folds mixed ASCII ranges like []-a] and [Z-a]" (get r-mr "val") "1 1"))
+(when (not (= (sys/os) "windows"))
+  (let ((rexp2 (run-tcl "8.6" "
+package require Expect
+log_user 0
+set pwned 0
+proc evil {} { global pwned; set pwned 1 }
+spawn printf \"ok; evil\\n\"
+expect \"ok; evil\"
+wait
+set pwned
+")))
+    (check "Expect single-arg pattern with semicolon does not execute as Tcl" (get rexp2 "val") "0")))
+
+(let ((r (run-tcl "8.6" "
+set xs {{a b} {c d}}
+list [lindex $xs {1 0}] [lindex $xs {}] [lindex $xs 1 end] [lindex $xs {9 0}] [catch {lindex $xs {1 0} 0}] [catch {lindex}]
+")))
+  (check "lindex accepts a sole list of indices, including an empty list"
+         (get r "val") "c {{a b} {c d}} d {} 1 1"))
+
+(let ((r (run-tcl "8.6" "
+list [catch {lsort -integer {bogus}}] [lsort -integer {8}] [lsort -integer -unique {01 1 0x1}] [lsort -nocase -unique {B b A a}]
+")))
+  (check "lsort -integer validates a singleton and -unique keeps the last equal element"
+         (get r "val") "1 8 0x1 {a b}"))
+
+(let ((r (run-tcl "8.6" "
+list [string is boolean TRu] [string is boolean of] [string is boolean o] [string is boolean { 1 }] [string is boolean 2] [string is boolean {}] [string is boolean -strict {}] [catch {string is unknown {}}]
+")))
+  (check "string is boolean accepts only Tcl boolean spellings and validates the class"
+         (get r "val") "1 1 0 0 0 1 0 1"))
+
+(let ((r (run-tcl "8.6" "
+list [catch {join {a b} :: extra}] [catch {split ab {} extra}] [catch {lrange {a b} 0 end extra}] [catch {llength {a b} extra}] [catch {lreverse}] [catch {linsert {a b}}] [catch {lreplace {a b} 0}] [join {a b} ::]
+")))
+  (check "Tcl list commands reject wrong arity before accessing arguments"
+         (get r "val") "1 1 1 1 1 1 1 a::b"))
+
+(let ((r (run-tcl "8.6" "
+list [catch {switch -glob -exact a {a {set z match}}}] [catch {switch -glob -glob a {a {set z match}}}] [switch -glob abc {a* {set z glob}}] [switch -regexp abc {^a {set z regexp}}]
+")))
+  (check "switch accepts one matching mode and rejects duplicate mode options"
+         (get r "val") "1 1 glob regexp"))
+
+(let ((r (run-tcl "8.6" "
+list [format {%2$s %% %1$s %2$s} first second] [catch {format {%2$s %s} first second}] [catch {format {%0$s} x}] [format {%#05x %#.3o %#b %.0d} 5 5 0 0] [format {%#X %u %o} -1 -1 -9223372036854775808]
+")))
+  (check "format positional parameters, unsigned integer fields, and precision"
+         (get r "val") "{second % first second} 1 1 {0x005 005 0b0 0} {0XFFFFFFFFFFFFFFFF 18446744073709551615 1000000000000000000000}"))
+
+(let ((r (run-tcl "8.6" "
+set yes TRu
+set no OF
+if {$yes && !$no} {set result pass} else {set result fail}
+list $result [expr {!of}] [expr {n || y}] [catch {if {o} {set result wrong}}]
+")))
+  (check "Tcl expressions accept unambiguous boolean prefixes and reject ambiguous ones"
+         (get r "val") "pass 1 1 1"))
+
+(let ((td (fs/mktemp "shimu_tcl_io_" true))
+      (fp (path/join td "test.txt")))
+  (fs/write fp "KEEP")
+  (let ((r (run-tcl "8.6" (str "
+set path {" fp "}
+set a [catch {open $path wrong}]
+set b [catch {open $path w++}]
+set c [catch {open $path w bogus}]
+set d [catch {open $path w 0600 extra}]
+set f [open $path rb]
+set before [read $f]
+close $f
+set f [open $path wb+]
+set after [read $f]
+close $f
+list $a $b $c $d $before $after
+"))))
+    (check "open validates the entire mode and arguments before truncating" (get r "val") "1 1 1 1 KEEP {}"))
+  (fs/rm td))
+
+(let ((td (fs/mktemp "shimu_tcl_io_" true))
+      (fp (path/join td "test.txt")))
+  (fs/write fp "abcdef")
+  (let ((r (run-tcl "8.6" (str "
+set path {" fp "}
+set f [open $path r+]
+set first [read $f 2]
+puts -nonewline $f XY
+flush $f
+set tail [read $f]
+close $f
+set f [open $path]
+set changed [read $f]
+close $f
+set f [open $path w+]
+puts -nonewline $f Q
+set empty [read $f]
+close $f
+set f [open $path a+]
+puts -nonewline $f Z
+close $f
+set f [open $path]
+set appended [read $f]
+close $f
+list $first $tail $changed $empty $appended
+"))))
+    (check "update writes at the cursor and append writes at the end" (get r "val") "ab ef abXYef {} QZ"))
+  (fs/rm td))
+
+(let ((td (fs/mktemp "shimu_tcl_io_" true))
+      (fp (path/join td "test.txt")))
+  (fs/write fp "one\nlast")
+  (let ((r (run-tcl "8.6" (str "
+set path {" fp "}
+set f [open $path]
+set first [list [gets $f line] $line [eof $f]]
+set second [list [gets $f line] $line [eof $f]]
+set result [concat $first $second [gets $f line] [eof $f]]
+close $f
+set result
+"))))
+    (check "gets distinguishes a final newline from an unterminated line" (get r "val") "3 one 0 4 last 1 -1 1"))
+  (fs/rm td))
+
+(println (str "lang/tcl test_tcl.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
+(if (> FAIL 0) (sys/exit 1) (sys/exit 0))

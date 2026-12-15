@@ -1,0 +1,138 @@
+#!/usr/bin/env shimu
+; base/lang/basic/test_basic.shimu — Self-test for 1975-1982 Classic BASIC / C64 BASIC V2
+
+(def BAS_LIB_ONLY true)
+(defn _find-base (rel)
+  (let ((dh (try SHIMU_HOME (catch _ (env/get "SHIMU_HOME" ""))))
+        (h  (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (cond
+      ((and (> (str/len dh) 0) (fs/file? (path/join dh rel))) (path/join dh rel))
+      ((fs/file? rel) rel)
+      ((fs/file? (path/basename rel)) (path/basename rel))
+      ((and (> (str/len h) 0) (fs/file? (path/join h "shimu" rel))) (path/join h "shimu" rel))
+      (else rel))))
+(load (_find-base "base/lang/basic/basic.shimu"))
+
+(def PASS 0) (def FAIL 0)
+(defn chk (lbl got want)
+  (if (= got want) (set! PASS (+ PASS 1))
+    (do (set! FAIL (+ FAIL 1)) (eprintln (str "FAIL [" lbl "]: got=[" got "] want=[" want "]")))))
+
+(defn run-bas (code inputs)
+  (set! BAS_OUT_CAP "")
+  (set! BAS_IN_QUEUE inputs)
+  (bas-run code)
+  (let ((out BAS_OUT_CAP))
+    (set! BAS_OUT_CAP nil)
+    (set! BAS_IN_QUEUE nil)
+    out))
+
+; 1. FOR/NEXT, GOSUB/RETURN, DEF FN, DIM arrays, DATA/READ, strings
+(let ((out (run-bas "
+10 DIM A(5)
+20 DEF FNSQ(X) = X * X
+30 FOR I = 1 TO 4 : READ A(I) : NEXT I
+40 LET S = 0
+50 FOR I = 1 TO 4 : LET S = S + FNSQ(A(I)) : NEXT I
+60 GOSUB 200
+70 PRINT LEFT$(\"COMMODORE64\", 3); \"-\"; MID$(\"BASIC\", 2, 3); \"-\"; S; \"-\"; R
+80 END
+200 LET R = SQR(144) + ABS(-30) : RETURN
+300 DATA 1, 2, 3, 4
+" (list))))
+  (chk "FOR/DATA/DIM/DEF FN/GOSUB/strings" out "COM-ASI- 30 - 42 \n"))
+
+; 2. Play the packed public-domain Lunar Lander game to a safe landing!
+(let ((src (fs/read (_find-base "base/lang/basic/examples/lunar_lander.bas")))
+      (out (run-bas src (list "0" "0" "0" "0" "10" "20" "30" "30" "40" "40" "20" "10"))))
+  (chk "Lunar Lander runs & finishes" (or (str/contains? out "EAGLE HAS LANDED") (str/contains? out "CRATER FORMED")) true))
+
+; 3. Regressions: THEN RETURN/PRINT, NEXT J,I, NOT A=B, C64 spaceless PRINT"/REM***/THEN, 2D READ A(1,1)
+(let ((out (run-bas "
+10 REM*** C64 COMMENT : PRINT \"BAD\"
+20 DIM M(2,2):READ M(1,1),M(1,2)
+30 PRINT\"HI\";M(1,1);M(1,2)
+40 A=1:B=2:IF NOT A=B THEN PRINT\"NE\"
+50 GOSUB 200
+60 FOR I=1 TO 2:FOR J=1 TO 2:PRINT I;J;:NEXT J,I:PRINT
+70 A$=\"Y\":IF A$=\"Y\"THEN 90
+80 PRINT\"BAD\"
+90 PRINT\"OK\"
+100 END
+200 IF 1 THEN RETURN
+300 DATA 7,9
+" (list))))
+  (chk "BASIC THEN RETURN, NEXT J,I, NOT A=B, spaceless C64, 2D READ"
+       out "HI 7  9 \nNE\n 1  1  1  2  2  1  2  2 \nOK\n"))
+
+; 4. Regressions: INT64_MAX FOR/NEXT, O(log e) ^, INT64_MIN div/ABS, spaceless IF(1=1)THEN
+(let ((out1 (run-bas "10 FOR I = 9223372036854775806 TO 9223372036854775807 : PRINT I : NEXT I" (list)))
+      (out2 (run-bas "10 PRINT 1 ^ 1000000000; (-1) ^ 1000000001\n20 IF(1=1)THEN PRINT\"OK\"" (list)))
+      (e1 (try (do (run-bas "10 PRINT (-9223372036854775808) / -1" (list)) "") (catch e (to-str e))))
+      (e2 (try (do (run-bas "10 PRINT ABS(-9223372036854775808)" (list)) "") (catch e (to-str e)))))
+  (chk "FOR/NEXT terminates cleanly at INT64_MAX" out1 " 9223372036854775806 \n 9223372036854775807 \n")
+  (chk "O(log e) ^ and spaceless IF(1=1)THEN" out2 " 1 -1 \nOK\n")
+  (chk "INT64_MIN div/ABS report OVERFLOW ERROR"
+       (and (str/contains? e1 "OVERFLOW") (str/contains? e2 "OVERFLOW")) true))
+(chk "SQR(2) returns 1 (floor integer square root)"
+     (run-bas "10 PRINT SQR(0); SQR(1); SQR(2); SQR(3); SQR(4); SQR(9)" (list))
+     " 0  1  1  1  2  3 \n")
+(let ((eb (try (do (run-bas "10 FOOBAR 1 = 2 : PRINT \"NOERR\"" (list)) "") (catch e (to-str e)))))
+  (chk "invalid multi-word statement containing '=' raises BASIC SYNTAX ERROR"
+       (str/contains? eb "SYNTAX ERROR") true))
+
+; 5. TODO-005 Fixed-Point Decimal Mode (--decimal / --fixed, 1/10000th scale)
+(set! BAS_FIXED true)
+(chk "Fixed-point fractions, SQR(2), floor INT, negative exponent"
+     (run-bas "10 PRINT 1/2; 1/4; 3.5 * 2; SQR(2); INT(3.7); INT(-3.2); 2^-1" (list))
+     " 0.5  0.25  7  1.4142  3 -4  0.5 \n")
+(chk "Fixed-point FOR STEP 0.25 and VAL/STR$/LEN"
+     (run-bas "10 FOR I = 0 TO 1 STEP 0.25 : PRINT I; : NEXT I : PRINT\n20 PRINT VAL(\"3.14xyz\"); STR$(1.5); LEN(\"ABC\")=3" (list))
+     " 0  0.25  0.5  0.75  1 \n 3.14  1.5-1 \n")
+(let ((dice-out (run-bas "
+10 DIM C(6)
+20 FOR I = 1 TO 40
+30 D = INT(RND(1) * 6) + 1
+40 IF D < 1 OR D > 6 THEN PRINT \"BAD\" : END
+50 C(D) = C(D) + 1
+60 NEXT I
+70 U = 0 : FOR K = 1 TO 6 : IF C(K) > 0 THEN U = U + 1
+80 NEXT K
+90 IF U >= 4 THEN PRINT \"DICE_OK\"
+" (list))))
+  (chk "David Ahl INT(RND(1)*6)+1 dice rolls work unmodified in fixed-point mode" dice-out "DICE_OK\n"))
+; 6. Round-1 regressions (5.4..5.6): negative-pow underflow, str+num formatting, commutative mul & large div overflow
+(chk "5.4 fixed-point 0.1^-5, (-0.2)^-3, and 10^-5 (no div-by-zero or overflow)"
+     (run-bas "10 PRINT 0.1 ^ -5; (-0.2) ^ -3; 10 ^ -4; 10 ^ -5" (list))
+     " 100000 -125  0.0001  0 \n")
+(chk "5.5 fixed-point string+number + formats numbers via bas-fmt-num"
+     (run-bas "10 PRINT \"X=\" + 1.5; \"|\"; 2.25 + \"px\"" (list))
+     "X=1.5|2.25px\n")
+(chk "5.6 fixed-point mul/div avoid int64 overflow on large operands"
+     (run-bas "10 PRINT 0.5 * 200000000000; 200000000000 * 0.5; 100000000000 / 200000000000; (-100000000000) / 200000000000; 100000000000 / 300000000000" (list))
+     " 100000000000  100000000000  0.5 -0.5  0.3333 \n")
+; 7. Round-2 regressions: large fixed SQR, INT64_MIN fmt/pow/div, integer-mode negative pow edge cases
+(chk "R2.5 fixed-point SQR avoids i64 overflow on large values"
+     (run-bas "10 PRINT SQR(100000000000)" (list))
+     " 316227.766 \n")
+(chk "R2.5 bas-sqr-fixed exact at INT64_MAX" (bas-sqr-fixed BAS_I64_MAX) 303700049997)
+(chk "R2.6 fixed-point INT64_MIN fmt, pow underflow, and exact odd-r div"
+     (list (bas-fmt-num BAS_I64_MIN)
+           (bas-pow BAS_I64_MIN -10000)
+           (bas-pow BAS_I64_MIN -20000)
+           (bas-div-num 2767011611056433 BAS_I64_MIN)
+           (bas-div-num 2767011611056432 BAS_I64_MIN)
+           (bas-div-num BAS_I64_MAX BAS_I64_MIN))
+     (list "-922337203685477.5808" 0 0 -3 -2 -9999))
+(chk "R3.1 fixed-point RND with INT64_MIN does not overflow"
+     (let ((r (bas-call-fn "RND" (list BAS_I64_MIN)))) (and (int? r) (>= r 0) (< r 10000)))
+     true)
+(set! BAS_FIXED false)
+(let ((ez (try (do (run-bas "10 PRINT 0 ^ -1" (list)) "") (catch e (to-str e)))))
+  (chk "R2.4 integer-mode negative pow handles 1, -1, 2, and 0^-1 div-by-zero"
+       (list (run-bas "10 PRINT 1 ^ -5; (-1) ^ -2; (-1) ^ -3; 2 ^ -1" (list))
+             (str/contains? ez "DIVISION BY ZERO"))
+       (list " 1  1 -1  0 \n" true)))
+
+(println (str "lang/basic test_basic.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
+(if (> FAIL 0) (sys/exit 1) (sys/exit 0))

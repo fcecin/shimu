@@ -1,0 +1,154 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/ai/codex/ext.shimu — Local Subscription Codex CLI Device Extension
+;
+; Implements the shimu AI device contract (`info`, `build-cmd`, `ask`, `reset!`)
+; over local `codex exec` (subscription login, read-only sandbox, ephemeral).
+; ============================================================================
+
+(def CODEX_INFO nil)
+
+(defn codex-first-line (s)
+  (let ((lines (str/split (str/trim s) "\n")))
+    (if (> (len lines) 0) (str/trim (nth lines 0)) "")))
+
+(defn codex-abs-bin (p)
+  (if (or (nil? p) (= p "")) p (path/abs p)))
+
+(defn codex-detect-impl (ctx)
+  (let ((raw-p (sys/which "codex"))
+        (p (if (nil? raw-p) nil (codex-abs-bin raw-p))))
+    (if (nil? p)
+      (map "ready" false "device" "codex" "modes" (list "print")
+           "detail" "codex CLI not found on PATH")
+      (let ((vr (try (proc/run (list p "--version") (map "timeout_ms" 5000 "stdin" ""))
+                     (catch e (map "code" 1 "out" "" "err" (to-str e)))))
+            (out-s (if (> (str/len (get vr "out" "")) 0) (get vr "out") (get vr "err" "")))
+            (ver (codex-first-line out-s)))
+        (if (not (= (get vr "code" 1) 0))
+          (map "ready" false "device" "codex" "path" p "modes" (list "print")
+               "detail" (str p " failed --version: " ver))
+          (map "ready" true
+               "device" "codex"
+               "path" p
+               "version" ver
+               "modes" (list "print")
+               "capabilities" (list "print" "effort" "model" "sandbox")
+               "detail" (str p " (" ver ")")))))))
+
+(defn codex/reset! () (set! CODEX_INFO nil) true)
+
+(defn codex/info ()
+  (when (nil? CODEX_INFO) (set! CODEX_INFO (codex-detect-impl (map))))
+  CODEX_INFO)
+
+(defn codex-clean-env ()
+  (map "CLAUDECODE" nil
+       "ANTIGRAVITY_AGENT" nil
+       "ANTIGRAVITY_CONVERSATION_ID" nil
+       "ANTIGRAVITY_TRAJECTORY_ID" nil
+       "ANTIGRAVITY_SOURCE_METADATA" nil))
+
+(defn codex-abs-dir (d)
+  (if (or (nil? d) (= d ""))
+    ""
+    (try (fs/realpath d) (catch _ (path/abs d)))))
+
+(defn codex-norm-effort (e)
+  (let ((eff (if (= e "max") "xhigh" e)))
+    (if (= eff "") ""
+      (if (list/contains? (list "low" "medium" "high" "xhigh") eff)
+        eff
+        (error (str "ai/codex: invalid reasoning effort '" e "' (expected low|medium|high|xhigh|max)"))))))
+
+(defn codex/build-cmd (prompt opts)
+  (let ((info (codex/info))
+        (o (if (nil? opts) (map) opts))
+        (bin (get info "path" "codex"))
+        (argv (list bin "exec"))
+        (model  (let ((v (get o "model" (env/get "SHIMU_AI_CODEX_MODEL" "")))) (if (str? v) v "")))
+        (effort (codex-norm-effort (let ((v (get o "effort" ""))) (if (str? v) v ""))))
+        (system (let ((v (get o "system" ""))) (if (str? v) v "")))
+        (isolated (get o "isolated" true))
+        (raw-wd (let ((v (get o "workdir" ""))) (if (str? v) v "")))
+        (wd (codex-abs-dir raw-wd))
+        (skip-git (or isolated (get o "_tmp_cwd" false) (= wd "")))
+        (out-file (let ((v (get o "out_file" ""))) (if (str? v) v "")))
+        (text (if (> (str/len system) 0) (str system "\n\n" prompt) prompt)))
+    (when isolated
+      (set! argv (push argv "--ephemeral"))
+      (set! argv (push argv "--ignore-user-config"))
+      (set! argv (push argv "--ignore-rules"))
+      (set! argv (push argv "--sandbox")) (set! argv (push argv "read-only")))
+    (when skip-git
+      (set! argv (push argv "--skip-git-repo-check")))
+    (when (> (str/len wd) 0)
+      (set! argv (push argv "--cd")) (set! argv (push argv wd)))
+    (when (> (str/len model) 0)
+      (set! argv (push argv "--model")) (set! argv (push argv model)))
+    (when (> (str/len effort) 0)
+      (set! argv (push argv "-c")) (set! argv (push argv (str "model_reasoning_effort=\"" effort "\""))))
+    (when (> (str/len out-file) 0)
+      (set! argv (push argv "--output-last-message")) (set! argv (push argv out-file)))
+    (map "device" "codex" "mode" "print" "argv" argv "stdin" text
+         "cwd" wd "out_file" out-file "env" (codex-clean-env))))
+
+(defn codex/ask (prompt opts)
+  (when (= (str/trim (to-str (if (nil? prompt) "" prompt))) "")
+    (error "ai/codex: prompt must not be empty"))
+  (let ((o (if (nil? opts) (map) opts))
+        (info (codex/info)))
+    (when (and (not (get o "dry_run" false)) (not (get info "ready" false)))
+      (error (str "ai/codex: " (get info "detail" "codex CLI not ready"))))
+    (let ((raw-wd (get o "workdir" "")))
+      (when (and (not (nil? raw-wd)) (not (str? raw-wd)))
+        (error "ai/codex: workdir must be a string"))
+      (if (get o "dry_run" false)
+        (let ((plan (codex/build-cmd prompt (assoc o "out_file" "<tmp-last-message.md>"))))
+          (assoc (assoc plan "ok" true) "dry_run" true))
+        (let ((has-wd (and (str? raw-wd) (> (str/len raw-wd) 0)))
+              (tmp-dir (codex-abs-dir (fs/mktemp "shimu_ai_codex_" true)))
+              (cwd (if has-wd (codex-abs-dir raw-wd) tmp-dir))
+              (out-file (path/join tmp-dir "last_message.md")))
+          (try
+            (let ((plan (codex/build-cmd prompt (assoc (assoc (assoc o "workdir" cwd) "out_file" out-file) "_tmp_cwd" (not has-wd))))
+                  (r (proc/run (get plan "argv")
+                               (map "stdin" (get plan "stdin") "cwd" cwd
+                                    "env" (get plan "env" (codex-clean-env))
+                                    "timeout_ms" (let ((tm (get o "timeout_ms" 120000))) (if (int? tm) tm 120000)))))
+                  (ans (if (fs/file? out-file) (fs/read out-file) (get r "out" ""))))
+              (try (fs/rm tmp-dir) (catch _ nil))
+              (if (or (not (= (get r "code") 0)) (= (str/trim ans) ""))
+                (error (str "ai/codex failed (code " (get r "code") "): "
+                            (str/trim (if (> (str/len (get r "err" "")) 0) (get r "err") ans))))
+                (map "ok" true "device" "codex" "mode" "print"
+                     "text" ans "code" 0 "argv" (get plan "argv"))))
+            (catch e
+              (try (fs/rm tmp-dir) (catch _ nil))
+              (error e))))))))
+
+(ext/define (map
+  "name"     "codex"
+  "kind"     "ai"
+  "version"  "1.0.0"
+  "summary"  "Local subscription Codex CLI device (codex exec)"
+  "license"  "MIT (bridge); OpenAI Terms (upstream CLI)"
+  "upstream" (map "url" "https://developers.openai.com/codex/cli/reference" "ref" "codex")
+  "requires" (list)
+  "needs"    (list "exec" "fs-read" "fs-write" "net")
+  "detect"   codex-detect-impl
+  "api"      (map "info" codex/info "build-cmd" codex/build-cmd "ask" codex/ask "reset!" codex/reset!)
+  "exports"  (fn (ctx) (set! CODEX_INFO (codex-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (if (= (len args) 0)
+                 (do (println (json/encode (codex/info))) 0)
+                 (let ((dry (= (nth args 0) "--dry-run"))
+                       (pargs (if dry (rest args) args)))
+                   (when (= (len pargs) 0)
+                     (eprintln "usage: run ai/codex [--dry-run] <prompt...>")
+                     (sys/exit 2))
+                   (let ((res (codex/ask (str/join pargs " ") (map "dry_run" dry))))
+                     (if dry
+                       (println (json/encode res true))
+                       (print (get res "text" "")))
+                     0))))))

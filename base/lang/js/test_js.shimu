@@ -1,0 +1,484 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lang/js/test_js.shimu — Self-test suite for base/lang/js/ (Node.js & ECMAScript)
+; ============================================================================
+
+(def JS_LIB_ONLY true)
+(defn _find-base (rel)
+  (let ((dh (try SHIMU_HOME (catch _ (env/get "SHIMU_HOME" ""))))
+        (h  (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (cond
+      ((and (> (str/len dh) 0) (fs/exists? (path/join dh rel))) (path/join dh rel))
+      ((fs/exists? rel) rel)
+      ((and (> (str/len h) 0) (fs/exists? (path/join h "shimu" rel))) (path/join h "shimu" rel))
+      (else (path/basename rel)))))
+(load (_find-base "base/lang/js/node.shimu"))
+
+(def PASS 0)
+(def FAIL 0)
+
+(defn check (name ok detail)
+  (if ok
+    (set! PASS (+ PASS 1))
+    (do
+      (set! FAIL (+ FAIL 1))
+      (eprintln (str "FAIL: " name " :: " detail)))))
+
+(defn run-js-cap (src compat mode fpath)
+  (set! JS_STDOUT_CAPTURE "")
+  (set! JS_STDERR_CAPTURE "")
+  (let ((r (js-run src compat mode fpath (list "node" (if (nil? fpath) "<eval>" fpath))))
+        (out JS_STDOUT_CAPTURE)
+        (err JS_STDERR_CAPTURE)
+        (msg (js-format-val (get r "v") 0)))
+    (set! JS_STDOUT_CAPTURE nil)
+    (set! JS_STDERR_CAPTURE nil)
+    (map "res" r "out" out "err" err "msg" msg)))
+
+; ---- 1. Type coercion (ECMA-262 semantics) ---------------------------------
+(let ((r (run-js-cap
+           (str "console.log(typeof null, typeof NaN, NaN === NaN, null == undefined, null === undefined);\n"
+                "console.log('5' + 1, '5' - 1, true + true, [] + [] === '', [] + {});\n"
+                "console.log('' == 0, '0' == false, [] == ![], [10, 2, 1].sort().join(','));\n")
+           "es6" "cjs" "<eval>")))
+  (check "type coercion"
+         (and (= (get (get r "res") "sig") "ok")
+              (= (get r "out")
+                 "object number false true false\n51 4 2 true [object Object]\ntrue true true 1,10,2\n"))
+         (get r "out")))
+
+; ---- 2. Closures, const TypeError, destructuring, spread, ?., ?? -----------
+(let ((r (run-js-cap
+           (str "function counter(n = 5) { let c = n; return (d = 1) => { c += d; return c; }; }\n"
+                "const inc = counter();\n"
+                "const [a, b, ...rest] = [10, 20, 30, 40];\n"
+                "const { x, y = 99 } = { x: 7 };\n"
+                "const merged = { ...{ k: 1 }, ...{ m: 2 } };\n"
+                "const nested = null;\n"
+                "let constErr = '';\n"
+                "try { const z = 1; z = 2; } catch (e) { constErr = e.name; }\n"
+                "console.log(inc(), inc(3), a, b, rest.join('+'), x, y, merged.k + merged.m, nested?.a?.b ?? 'fallback', constErr);\n")
+           "es6" "cjs" "<eval>")))
+  (check "closures/destructuring/spread/const/optional-chaining"
+         (and (= (get (get r "res") "sig") "ok")
+              (= (get r "out") "6 9 10 20 30+40 7 99 3 fallback TypeError\n"))
+         (str (get r "out") " / " (js-format-val (get (get r "res") "v") 0))))
+
+; ---- 3. Classes, inheritance, super(), instanceof, call/apply/bind ---------
+(let ((r (run-js-cap
+           (str "class Base {\n"
+                "  constructor(v) { this.v = v; }\n"
+                "  get() { return this.v; }\n"
+                "  static tag() { return 'BASE'; }\n"
+                "}\n"
+                "class Sub extends Base {\n"
+                "  constructor(v, k) { super(v); this.k = k; }\n"
+                "  get() { return this.v * this.k; }\n"
+                "}\n"
+                "const s = new Sub(6, 7);\n"
+                "function addThis(a, b) { return this.base + a + b; }\n"
+                "const bound = addThis.bind({ base: 100 }, 20);\n"
+                "console.log(s.get(), s instanceof Sub, s instanceof Base, Base.tag(), addThis.call({ base: 1 }, 2, 3), addThis.apply({ base: 10 }, [5, 6]), bound(3));\n")
+           "es6" "cjs" "<eval>")))
+  (check "classes/super/instanceof/call-apply-bind"
+         (and (= (get (get r "res") "sig") "ok")
+              (= (get r "out") "42 true true BASE 6 21 123\n"))
+         (get r "out")))
+
+; ---- 4. Control flow: switch fallthrough, loops, try/catch/finally ---------
+(let ((r (run-js-cap
+           (str "let out = [];\n"
+                "for (let i = 0; i < 3; i++) {\n"
+                "  switch (i) {\n"
+                "    case 0: out.push('z');\n"
+                "    case 1: out.push('o'); break;\n"
+                "    default: out.push('d');\n"
+                "  }\n"
+                "}\n"
+                "let fin = 0;\n"
+                "try { throw new RangeError('boom'); } catch (e) { out.push(e.name + ':' + e.message); } finally { fin = 1; }\n"
+                "let ks = []; for (const k in { a: 1, b: 2 }) ks.push(k);\n"
+                "let sum = 0; for (const v of [2, 4, 6]) sum += v;\n"
+                "console.log(out.join('|'), fin, ks.join(','), sum);\n")
+           "es6" "cjs" "<eval>")))
+  (check "control flow (switch/loops/try-finally)"
+         (and (= (get (get r "res") "sig") "ok")
+              (= (get r "out") "z|o|o|d|RangeError:boom 1 a,b 12\n"))
+         (get r "out")))
+
+; ---- 5. ES3 vs ES5 vs ES6 compatibility gating -----------------------------
+(let ((es3-const (run-js-cap "const x = 1;" "es3" "cjs" "<eval>"))
+      (es3-json  (run-js-cap "JSON.stringify({a:1});" "es3" "cjs" "<eval>"))
+      (es3-map   (run-js-cap "[1,2].map(function(x){return x;});" "es3" "cjs" "<eval>"))
+      (es5-ok    (run-js-cap "console.log(JSON.stringify([1,2,3].map(function(x){return x*2;})));" "es5" "cjs" "<eval>"))
+      (es5-arrow (run-js-cap "var f = x => x + 1;" "es5" "cjs" "<eval>"))
+      (es5-inc   (run-js-cap "[1,2].includes(1);" "es5" "cjs" "<eval>"))
+      (es6-ok    (run-js-cap "const f = x => `${x}!`; console.log(f([1,2].includes(2)));" "es6" "cjs" "<eval>")))
+  (check "ES3 rejects const"
+         (and (= (get (get es3-const "res") "sig") "throw")
+              (str/contains? (get es3-const "msg") "es3"))
+         (get es3-const "msg"))
+  (check "ES3 rejects JSON & Array.map"
+         (and (= (get (get es3-json "res") "sig") "throw")
+              (= (get (get es3-map "res") "sig") "throw"))
+         "expected ES3 throw")
+  (check "ES5 allows JSON/map but rejects arrow/includes"
+         (and (= (get (get es5-ok "res") "sig") "ok")
+              (= (get es5-ok "out") "[2,4,6]\n")
+              (= (get (get es5-arrow "res") "sig") "throw")
+              (= (get (get es5-inc "res") "sig") "throw"))
+         (get es5-ok "out"))
+  (check "ES6 allows const/arrow/template/includes"
+         (and (= (get (get es6-ok "res") "sig") "ok")
+              (= (get es6-ok "out") "true!\n"))
+         (get es6-ok "out")))
+
+; ---- 6. CommonJS vs ESM module modes + .mjs file execution -----------------
+(let ((cjs-imp (run-js-cap "import fs from 'fs';" "es6" "cjs" "<eval>"))
+      (esm-req (run-js-cap "require('fs');" "es6" "esm" "<eval>"))
+      (esm-file (_find-base "base/lang/js/examples/esm_demo.mjs")))
+  (let ((esm-run (run-js-cap (fs/read esm-file) "es6" "esm" esm-file)))
+    (check "CJS rejects import & ESM rejects require"
+           (and (= (get (get cjs-imp "res") "sig") "throw")
+                (str/contains? (get cjs-imp "msg") "outside a module")
+                (= (get (get esm-req "res") "sig") "throw")
+                (str/contains? (get esm-req "msg") "require is not defined in ES module scope"))
+           (str (get cjs-imp "msg") " | " (get esm-req "msg")))
+    (check "ESM demo file imports local .mjs + node:path + left-pad"
+           (and (= (get (get esm-run "res") "sig") "ok")
+                (str/contains? (get esm-run "out") "default export double(21) = 42")
+                (str/contains? (get esm-run "out") "....ESM")
+                (str/contains? (get esm-run "out") "ReferenceError: require is not defined"))
+           (get esm-run "out"))))
+
+; ---- 7. Node core modules (crypto, path, fs, Buffer, assert, setTimeout) ---
+(let ((tmp (fs/mktemp "shimu_js_test_")))
+  (let ((r (run-js-cap
+             (str "const fs = require('fs');\n"
+                  "const path = require('node:path');\n"
+                  "const crypto = require('crypto');\n"
+                  "const assert = require('assert');\n"
+                  "const f = " (json/encode tmp) ";\n"
+                  "fs.writeFileSync(f, 'hello-shimu');\n"
+                  "assert.strictEqual(fs.existsSync(f), true);\n"
+                  "assert.strictEqual(fs.readFileSync(f, 'utf8'), 'hello-shimu');\n"
+                  "fs.rmSync(f);\n"
+                  "const h = crypto.createHash('sha256').update('shimu-js-demo').digest('hex');\n"
+                  "const hm = crypto.createHmac('sha256', 'k').update('msg').digest('hex');\n"
+                  "const b = Buffer.concat([Buffer.from('ab'), Buffer.from('cd')]);\n"
+                  "assert.strictEqual(b.toString('hex'), '61626364');\n"
+                  "assert.strictEqual(b.slice(1, 3).toString('utf8'), 'bc');\n"
+                  "assert.strictEqual(path.join('a', 'b', 'c.js'), 'a/b/c.js');\n"
+                  "setTimeout(() => console.log('TICK_OK'), 0);\n"
+                  "console.log(h.slice(0, 12), hm.length);\n")
+             "es6" "cjs" "<eval>")))
+    (if (fs/exists? tmp) (fs/rm tmp) nil)
+    (check "Node core modules (fs/path/crypto/Buffer/assert/setTimeout)"
+           (and (= (get (get r "res") "sig") "ok")
+                (= (get r "out") "32f7d80a8475 64\nTICK_OK\n"))
+           (str (get r "out") " / " (js-format-val (get (get r "res") "v") 0)))))
+
+; ---- 8. Built-in utility modules + local relative require ------------------
+(let ((demo-file (_find-base "base/lang/js/examples/node_demo.js")))
+  (let ((r (run-js-cap (fs/read demo-file) "es6" "cjs" demo-file)))
+    (check "node_demo.js + left-pad/is-odd/is-even/is-thirteen + local require"
+           (and (= (get (get r "res") "sig") "ok")
+                (str/contains? (get r "out") "000042")
+                (str/contains? (get r "out") "is-odd(7)    : true | is-even(8): true")
+                (str/contains? (get r "out") "13=true XIII=true 12~=true")
+                (str/contains? (get r "out") "fib(10)=55 6!=720")
+                (str/contains? (get r "out") "setTimeout callback drained"))
+           (get r "out"))))
+
+; ---- 9. Array.splice, Number.toString(radix), parseInt, Math ---------------
+(let ((r (run-js-cap
+           (str "const arr = [1, 2, 3, 4, 5];\n"
+                "const rem = arr.splice(1, 2, 20, 30, 40);\n"
+                "console.log(arr.join(','), rem.join(','), (255).toString(16), (10).toString(2), parseInt('0xff'), Math.pow(2, 10), Math.sqrt(81));\n")
+           "es6" "cjs" "<eval>")))
+  (check "splice/radix/parseInt/Math"
+         (and (= (get (get r "res") "sig") "ok")
+              (= (get r "out") "1,20,30,40,4,5 2,3 ff 1010 255 1024 9\n"))
+         (get r "out")))
+
+; ---- 10. npm.shimu + nvm.shimu CLI wrappers --------------------------------
+(let ((npm-path (_find-base "base/lang/js/npm.shimu"))
+      (ex-dir   (_find-base "base/lang/js/examples")))
+  (def NPM_LIB_ONLY true)
+  (load npm-path)
+  (set! JS_STDOUT_CAPTURE "")
+  (npm-run-script (path/join ex-dir "package.json") "test")
+  (let ((captured JS_STDOUT_CAPTURE))
+    (set! JS_STDOUT_CAPTURE nil)
+    (check "npm.shimu runs package.json scripts via pure-shimu node.shimu"
+           (str/contains? captured "npm test PASS")
+           captured)))
+
+; ---- 11. Regressions: overflow, fn props, class new/extends, live array, syntax ----
+(let ((r-ov (run-js-cap
+              (str "const MAX = 9223372036854775807, MIN = -9223372036854775807 - 1;\n"
+                   "let x = MAX, y = MIN;\n"
+                   "console.log(MAX + 1, MIN - 1, MAX * 2, MIN * -1, 0 - MIN, ++x, --y);\n")
+              "es6" "cjs" "<eval>"))
+      (r-fn (run-js-cap
+              (str "function f() {} f.a = 1; f.b = 2;\n"
+                   "Object.assign(f, { c: 3 });\n"
+                   "let ks = []; for (const k in f) ks.push(k);\n"
+                   "console.log(Object.keys(f).join(','), Object.values(f).join(','), JSON.stringify({ ...f }), ks.join(','));\n")
+              "es6" "cjs" "<eval>"))
+      (r-cl (run-js-cap
+              (str "class Base { constructor(x) { this.x = x; } greet() { return 'hi:' + this.x; } }\n"
+                   "const BoundBase = Base.bind(null, 42);\n"
+                   "class Sub extends BoundBase { hi() { return super.greet(); } }\n"
+                   "let err = ''; try { Base(); } catch (e) { err = e.name; }\n"
+                   "const s = new Sub();\n"
+                   "console.log(err, s instanceof Base, s.hi());\n")
+              "es6" "cjs" "<eval>"))
+      (r-ar (run-js-cap
+              "const a = [1, 2, 3], out = []; a.forEach((v, i) => { if (i === 0) a[1] = 99; out.push(v); }); console.log(JSON.stringify(out));"
+              "es6" "cjs" "<eval>"))
+      (r-nw (run-js-cap "function A(){ return { b(){ return 1; } }; } new A?.b();" "es6" "cjs" "<eval>"))
+      (r-dp (run-js-cap "const k = 1; const k = 2;" "es6" "cjs" "<eval>")))
+  (check "64-bit arithmetic overflow saturates to Infinity/-Infinity"
+         (and (= (get (get r-ov "res") "sig") "ok")
+              (= (get r-ov "out") "Infinity -Infinity Infinity Infinity Infinity Infinity -Infinity\n"))
+         (get r-ov "out"))
+  (check "Object.keys/values/assign, spread, and for..in see function own properties"
+         (and (= (get (get r-fn "res") "sig") "ok")
+              (= (get r-fn "out") "a,b,c 1,2,3 {\"a\":1,\"b\":2,\"c\":3} a,b,c\n"))
+         (get r-fn "out"))
+  (check "class constructor requires new & extends BoundBase preserves instanceof/super"
+         (and (= (get (get r-cl "res") "sig") "ok")
+              (= (get r-cl "out") "TypeError true hi:42\n"))
+         (get r-cl "out"))
+  (check "array iteration reads live elements mutated by callback"
+         (and (= (get (get r-ar "res") "sig") "ok")
+              (= (get r-ar "out") "[1,99,3]\n"))
+         (get r-ar "out"))
+  (check "new A?.b() and duplicate const throw SyntaxError"
+         (and (= (get (get r-nw "res") "sig") "throw")
+              (str/contains? (get r-nw "msg") "SyntaxError")
+              (= (get (get r-dp "res") "sig") "throw")
+              (str/contains? (get r-dp "msg") "SyntaxError"))
+         (str (get r-nw "msg") " | " (get r-dp "msg"))))
+
+; ---- 12. Round 10 regressions: circular Error, live for..of, dup lex in switch/for/params, extends BoundArrow, nested new, fn props ----
+(let ((r-err (run-js-cap "const e = new Error('x'); e.message = e; console.log(String(e));" "es6" "cjs" "<eval>"))
+      (r-fof (run-js-cap "const a = [1, 2]; const out = []; for (const x of a) { out.push(x); if (x === 1) { a[1] = 20; a.push(3); } } console.log(out.join(','));" "es6" "cjs" "<eval>"))
+      (r-sw  (run-js-cap "switch (1) { case 1: let x = 1; case 2: let x = 2; }" "es6" "cjs" "<eval>"))
+      (r-for (run-js-cap "for (let x = 0, x = 1; x < 1; x++) {}" "es6" "cjs" "<eval>"))
+      (r-prm (run-js-cap "function f(a) { let a = 1; } f(2);" "es6" "cjs" "<eval>"))
+      (r-lv  (run-js-cap "let a = 1; var a = 2;" "es6" "cjs" "<eval>"))
+      (r-ba  (run-js-cap "const A = () => {}; const B = A.bind(null); class C extends B {}" "es6" "cjs" "<eval>"))
+      (r-nn  (run-js-cap "function Foo() { return function() { this.v = 7; }; } console.log(new new Foo()().v);" "es6" "cjs" "<eval>"))
+      (r-hp  (run-js-cap "function f(){} class A{} class B extends A{} console.log(f.hasOwnProperty('name'), B.hasOwnProperty('__super_ctor'));" "es6" "cjs" "<eval>")))
+  (check "circular Error stringification does not crash host VM"
+         (and (= (get (get r-err "res") "sig") "ok") (= (get r-err "out") "Error: [object Object]\n"))
+         (get r-err "out"))
+  (check "for..of iterates live array mutations and appends"
+         (and (= (get (get r-fof "res") "sig") "ok") (= (get r-fof "out") "1,20,3\n"))
+         (get r-fof "out"))
+  (check "duplicate lexical declarations caught in switch, for, params, and let/var"
+         (and (= (get (get r-sw "res") "sig") "throw")  (str/contains? (get r-sw "msg") "SyntaxError")
+              (= (get (get r-for "res") "sig") "throw") (str/contains? (get r-for "msg") "SyntaxError")
+              (= (get (get r-prm "res") "sig") "throw") (str/contains? (get r-prm "msg") "SyntaxError")
+              (= (get (get r-lv "res") "sig") "throw")  (str/contains? (get r-lv "msg") "SyntaxError"))
+         "expected SyntaxError on duplicate lexical decls")
+  (check "extends BoundArrow throws TypeError, nested new works, fn own props clean"
+         (and (= (get (get r-ba "res") "sig") "throw") (str/contains? (get r-ba "msg") "TypeError")
+              (= (get (get r-nn "res") "sig") "ok") (= (get r-nn "out") "7\n")
+              (= (get (get r-hp "res") "sig") "ok") (= (get r-hp "out") "true false\n"))
+         (str (get r-ba "msg") " | " (get r-nn "out") " | " (get r-hp "out"))))
+
+; ---- 13. Round 11 regressions: fndecl/for/for..of/catch lex dups, Array.from mapFn/null, scientific Number(), native name/delete, Object.assign throw, new non-ctor ----
+(let ((r-fnl (run-js-cap "let x = 1; function x() { return 2; }" "es6" "cjs" "<eval>"))
+      (r-flv (run-js-cap "for (let x = 0; x < 1; x++) { var x = 2; }" "es6" "cjs" "<eval>"))
+      (r-fof (run-js-cap "for (let x of [1]) { var x = 2; }" "es6" "cjs" "<eval>"))
+      (r-fdu (run-js-cap "for (const [a, a] of [[1, 2]]) {}" "es6" "cjs" "<eval>"))
+      (r-cat (run-js-cap "try { throw 1; } catch (e) { let e = 2; }" "es6" "cjs" "<eval>"))
+      (r-af  (run-js-cap "console.log(JSON.stringify(Array.from([1, 2, 3], (x, i) => x * 2 + i))); let err = ''; try { Array.from(null); } catch (e) { err = e.name; } console.log(err);" "es6" "cjs" "<eval>"))
+      (r-sci (run-js-cap "console.log(Number('1e3'), +'1e3', Number('1.5e2'), Number('1e'), Number('-9223372036854775808'));" "es6" "cjs" "<eval>"))
+      (r-nm  (run-js-cap "function f(){} delete f.name; console.log(parseInt.hasOwnProperty('name'), f.name === '', f.hasOwnProperty('name'));" "es6" "cjs" "<eval>"))
+      (r-oa  (run-js-cap "Object.assign([1, 2], { length: -1 });" "es6" "cjs" "<eval>"))
+      (r-nc  (run-js-cap "new (Math.abs)(-5);" "es6" "cjs" "<eval>")))
+  (check "lex dup checks catch function/let, for/for..of var conflicts, duplicate loop pat, and catch param"
+         (and (= (get (get r-fnl "res") "sig") "throw") (str/contains? (get r-fnl "msg") "SyntaxError")
+              (= (get (get r-flv "res") "sig") "throw") (str/contains? (get r-flv "msg") "SyntaxError")
+              (= (get (get r-fof "res") "sig") "throw") (str/contains? (get r-fof "msg") "SyntaxError")
+              (= (get (get r-fdu "res") "sig") "throw") (str/contains? (get r-fdu "msg") "SyntaxError")
+              (= (get (get r-cat "res") "sig") "throw") (str/contains? (get r-cat "msg") "SyntaxError"))
+         "expected SyntaxError on all 5 lex dup cases")
+  (check "Array.from honors mapFn and throws TypeError on null/undefined"
+         (and (= (get (get r-af "res") "sig") "ok") (= (get r-af "out") "[2,5,8]\nTypeError\n"))
+         (get r-af "out"))
+  (check "Number() and unary + parse scientific notation strings"
+         (and (= (get (get r-sci "res") "sig") "ok") (= (get r-sci "out") "1000 1000 150 NaN -9223372036854775808\n"))
+         (get r-sci "out"))
+  (check "native fn has own name, delete f.name yields empty string, Object.assign propagates RangeError, new non-ctor throws TypeError"
+         (and (= (get (get r-nm "res") "sig") "ok") (= (get r-nm "out") "true true false\n")
+              (= (get (get r-oa "res") "sig") "throw") (str/contains? (get r-oa "msg") "RangeError")
+              (= (get (get r-nc "res") "sig") "throw") (str/contains? (get r-nc "msg") "TypeError"))
+         (str (get r-nm "out") " | " (get r-oa "msg") " | " (get r-nc "msg"))))
+
+; ---- 14. Round 12 regressions: decimal literals, unbounded Array.from/slice RangeError, catch var/fn, UTF-8 string iter, extends non-ctor, leading zeros, (-2)**63, arrow dup params ----
+(let ((r-dec (run-js-cap "console.log(1.0, 1.5e2, .5e2, 0.5, 1.0 === 1, Number('0.0000000000001e13'), parseFloat('0.0000000000001e13'), (-2) ** 63);" "es6" "cjs" "<eval>"))
+      (r-af1 (run-js-cap "Array.from({ length: 4294967296 });" "es6" "cjs" "<eval>"))
+      (r-af2 (run-js-cap "Array.from({ length: Infinity });" "es6" "cjs" "<eval>"))
+      (r-sl1 (run-js-cap "Array.prototype.slice.call({ length: 4294967296 });" "es6" "cjs" "<eval>"))
+      (r-cv  (run-js-cap "try { throw 1; } catch (e) { var e = 2; console.log('in:', e); } console.log('out:', e);" "es6" "cjs" "<eval>"))
+      (r-cf  (run-js-cap "try { throw 1; } catch (e) { function e() {} }" "es6" "cjs" "<eval>"))
+      (r-u8  (run-js-cap "const [a, b, c] = 'a😀b'; console.log([...'a😀b'].length, 'café'.split('').length, a, b, c, Object.keys('café').length);" "es6" "cjs" "<eval>"))
+      (r-ex  (run-js-cap "class A extends Math.max {}" "es6" "cjs" "<eval>"))
+      (r-ad  (run-js-cap "const f = (a, a) => a;" "es6" "cjs" "<eval>")))
+  (check "decimal literals, leading fractional zeros, and (-2)**63 evaluate accurately"
+         (and (= (get (get r-dec "res") "sig") "ok")
+              (= (get r-dec "out") "1 150 50 0 true 1 1 -9223372036854775808\n"))
+         (get r-dec "out"))
+  (check "Array.from and Array.prototype.slice reject >2^32-1 and Infinity array-like lengths with RangeError"
+         (and (= (get (get r-af1 "res") "sig") "throw") (str/contains? (get r-af1 "msg") "RangeError")
+              (= (get (get r-af2 "res") "sig") "throw") (str/contains? (get r-af2 "msg") "RangeError")
+              (= (get (get r-sl1 "res") "sig") "throw") (str/contains? (get r-sl1 "msg") "RangeError"))
+         (str (get r-af1 "msg") " | " (get r-af2 "msg") " | " (get r-sl1 "msg")))
+  (check "catch (e) binds var e to catch scope (leaving outer undefined) and rejects function e()"
+         (and (= (get (get r-cv "res") "sig") "ok") (= (get r-cv "out") "in: 2\nout: undefined\n")
+              (= (get (get r-cf "res") "sig") "throw") (str/contains? (get r-cf "msg") "SyntaxError"))
+         (str (get r-cv "out") " | " (get r-cf "msg")))
+  (check "UTF-8 string spread/split/destructuring/Object.keys preserve codepoints; extends non-ctor & dup arrow params throw"
+         (and (= (get (get r-u8 "res") "sig") "ok") (= (get r-u8 "out") "3 4 a 😀 b 4\n")
+              (= (get (get r-ex "res") "sig") "throw") (str/contains? (get r-ex "msg") "TypeError")
+              (= (get (get r-ad "res") "sig") "throw") (str/contains? (get r-ad "msg") "SyntaxError"))
+         (str (get r-u8 "out") " | " (get r-ex "msg") " | " (get r-ad "msg"))))
+
+(let ((r (run-js-cap
+           (str "const a = [1, 2];\n"
+                "console.log(JSON.stringify(Array.from(a, (x, i) => { if (i === 0) a.push(3); return x; })));\n"
+                "const o = {0: 'a', 1: 'b', length: 2};\n"
+                "console.log(JSON.stringify(Array.from(o, (x, i) => { if (i === 0) { o[1] = 'c'; o.length = 1; } return x; })));\n"
+                "let calls = 0;\n"
+                "try { Array.from(o, () => { calls++; throw 'stop'; }); } catch (e) { console.log(e, calls); }\n")
+           "es6" "cjs" "<eval>")))
+  (check "Array.from reads each element before mapping and uses live array length"
+         (and (= (get (get r "res") "sig") "ok")
+              (= (get r "out") "[1,2,3]\n[\"a\",\"c\"]\nstop 1\n"))
+         (str (get r "out") " / " (get r "msg"))))
+
+(let ((r (run-js-cap
+           (str "console.log('a b a'.replace('a', '$&!'), 'abc'.replace('b', '$`-$\\x27'));\n"
+                "console.log('abab'.replaceAll('ab', (word, i, original) => word + i + original.length));\n"
+                "console.log('ab'.replaceAll('', (word, i) => i), 'a'.replace('a', '$$-$1-$&'));\n"
+                "let calls = 0; try { 'aaa'.replaceAll('a', () => { calls++; throw 'stop'; }); }"
+                "catch (e) { console.log(e, calls); }\n")
+           "es6" "cjs" "<eval>")))
+  (check "replace and replaceAll expand templates, call functions, and propagate errors"
+         (and (= (get (get r "res") "sig") "ok")
+              (= (get r "out") "a! b a aa-cc\nab04ab24\n0a1b2 $-$1-a\nstop 1\n"))
+         (str (get r "out") " / " (get r "msg"))))
+
+(let ((r (run-js-cap
+           (str "const b = Buffer.from('abcd'), s = b.slice(1, -1), t = s.slice(-1);\n"
+                "const copy = Buffer.from(s);\n"
+                "s[0] = 88;\n"
+                "t[0] = 89;\n"
+                "console.log(b.toString(), s.toString(), t.toString(), copy.toString());\n"
+                "b[2] = 90;\n"
+                "s[2] = 65;\n"
+                "console.log(b.toString(), Buffer.concat([s, t]).toString(), t[0], s.slice(2, 1).length);\n")
+           "es6" "cjs" "<eval>")))
+  (check "Buffer slices share bytes across nested views and Buffer.from copies"
+         (and (= (get (get r "res") "sig") "ok")
+              (= (get r "out") "aXYd XY Y bc\naXZd XZZ 90 0\n"))
+         (str (get r "out") " / " (get r "msg"))))
+
+(let ((r (run-js-cap
+           (str "function sum(a,b) { return this.n + a + b; }\n"
+                "console.log(sum.apply({n: 2}, {0: 3, 1: 4, length: '2'}));\n"
+                "function count() { return arguments.length; }\n"
+                "console.log(count.apply(null, null), count.apply(null), count.apply(null, {length:-1}));\n"
+                "console.log(count.apply(null, {length:3, 2:1}), sum.apply({n: 1}, Buffer.from([2,3])));\n"
+                "try { count.apply(null, 42); } catch(e) { console.log(e.name); }\n"
+                "try { count.apply(null, {length:Infinity}); } catch(e) { console.log(e.name); }\n")
+           "es6" "cjs" "<eval>")))
+  (check "apply reads array-like values and rejects primitives before calling"
+         (and (= (get (get r "res") "sig") "ok")
+              (= (get r "out") "9\n0 0 0\n3 6\nTypeError\nRangeError\n"))
+         (str (get r "out") " / " (get r "msg"))))
+
+(let ((r (run-js-cap
+           (str "let x = 5, rest = [9];\n"
+                "function later(a=x, x=1) { return a; }\n"
+                "function self(x=x) { return x; }\n"
+                "function spread(a=rest, ...rest) { return a; }\n"
+                "for (const fn of [later, self, spread]) {\n"
+                "  try { console.log(fn()); } catch (e) { console.log(e.name); }\n"
+                "}\n"
+                "const earlier = (x=1, y=x) => y;\n"
+                "console.log(earlier(), earlier(3), later(7));\n")
+           "es6" "cjs" "<eval>")))
+  (check "Parameter defaults see earlier bindings and reject uninitialized names"
+         (and (= (get (get r "res") "sig") "ok")
+              (= (get r "out") "ReferenceError\nReferenceError\nReferenceError\n1 3 7\n"))
+         (str (get r "out") " / " (get r "msg"))))
+
+(let ((r (run-js-cap
+           (str "const a = [1,,3];\n"
+                "a.tag='ok'; a['01']=4; a.push(5);\n"
+                "const seen = []; for (const k in a) seen.push(k);\n"
+                "console.log(a.tag, a.hasOwnProperty('tag'), 'tag' in a, a.length, seen.join(','));\n"
+                "console.log(Object.keys(a).join(','), Object.values(a).join(','), JSON.stringify(Object.entries(a)));\n"
+                "console.log(({...a}).tag, Object.assign({}, a)['01'], JSON.stringify(a));\n"
+                "a.length=0; a.map=7; console.log(a.tag, a.map);\n"
+                "delete a.tag; delete a.map; console.log('tag' in a, typeof a.map, Object.keys(a).join(','));\n")
+           "es6" "cjs" "<eval>")))
+  (check "Array named properties survive mutation and participate in enumeration"
+         (and (= (get (get r "res") "sig") "ok")
+              (= (get r "out") "ok true true 4 0,2,3,tag,01\n0,2,3,tag,01 1,3,5,ok,4 [[\"0\",1],[\"2\",3],[\"3\",5],[\"tag\",\"ok\"],[\"01\",4]]\nok 4 [1,null,3,5]\nok 7\nfalse function 01\n"))
+         (str (get r "out") " / " (get r "msg"))))
+
+(let ((r (run-js-cap
+           (str "const o = {a:'A', 10:'T', 2:'B', 1:'C', '01':'D', '4294967295':'E', '4294967294':'F'};\n"
+                "const seen = []; for (const key in o) seen.push(key);\n"
+                "console.log(Object.keys(o).join(','), Object.values(o).join(''));\n"
+                "console.log(seen.join(','), Object.entries(o)[1].join(':'));\n"
+                "console.log(JSON.stringify(o));\n"
+                "function f() {} f.z = 1; f[7] = 2; f[3] = 3; console.log(Object.keys(f).join(','));\n")
+           "es6" "cjs" "<eval>")))
+  (check "Object enumeration sorts canonical array indexes before other keys"
+         (and (= (get (get r "res") "sig") "ok")
+              (= (get r "out") "1,2,10,4294967294,a,01,4294967295 CBTFADE\n1,2,10,4294967294,a,01,4294967295 2:B\n{\"1\":\"C\",\"2\":\"B\",\"10\":\"T\",\"4294967294\":\"F\",\"a\":\"A\",\"01\":\"D\",\"4294967295\":\"E\"}\n3,7,z\n"))
+         (str (get r "out") " / " (get r "msg"))))
+
+(let ((r (run-js-cap
+           (str "function f(a,b=2,c) { return a+b+c; }\n"
+                "const g=(a=1,b)=>b, h=(a,b,...args)=>args.length;\n"
+                "console.log(f.length, g.length, h.length, f(1,undefined,3), h(1,2,3));\n")
+           "es6" "cjs" "<eval>")))
+  (check "Function length stops at the first default and excludes rest"
+         (and (= (get (get r "res") "sig") "ok")
+              (= (get r "out") "1 0 2 6 1\n"))
+         (str (get r "out") " / " (get r "msg"))))
+
+(let ((r (run-js-cap
+           (str "const start = Date.now();\n"
+                "setTimeout(() => console.log('late', Date.now()-start >= 90), 100);\n"
+                "setTimeout(x => { console.log(x); setTimeout(() => console.log('nested'), 0); }, 0, 'early');\n"
+                "setTimeout(() => console.log('second'), 0);\n")
+           "es6" "cjs" "<eval>")))
+  (check "Timers honor deadlines, registration order and newly scheduled callbacks"
+         (and (= (get (get r "res") "sig") "ok")
+              (= (get r "out") "early\nsecond\nnested\nlate true\n"))
+         (str (get r "out") " / " (get r "msg"))))
+
+(let ((r (run-js-cap
+           (str "function f(a,b) {return this.n+a+b;}\n"
+                "const g=f.bind({n: 1},2), h=g.bind(null,3);\n"
+                "console.log(f.length, g.length, h.length, g(3), h());\n"
+                "const k=(x,y=2,z)=>x+y+z;\n"
+                "console.log(k.bind(null).length, k.bind(null,1,2).length, Object.keys(g).length);\n")
+           "es6" "cjs" "<eval>")))
+  (check "Bound functions report remaining arity without counting the receiver"
+         (and (= (get (get r "res") "sig") "ok")
+              (= (get r "out") "2 1 0 6 6\n1 0 0\n"))
+         (str (get r "out") " / " (get r "msg"))))
+
+(println (str "lang/js test_js.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
+(if (> FAIL 0) (sys/exit 1) true)

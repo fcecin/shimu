@@ -1,0 +1,63 @@
+#!/usr/bin/env shimu
+; wav_inspect.shimu — Pure-core binary RIFF/WAVE PCM header builder & parser.
+; Runs with ZERO external dependencies (even under `env -i PATH="" --allow ""`).
+
+(defn make-wav-header (channels sample-rate bits-per-sample num-samples)
+  (let ((block-align (/ (* channels bits-per-sample) 8))
+        (byte-rate   (* sample-rate (/ (* channels bits-per-sample) 8)))
+        (data-size   (* num-samples (/ (* channels bits-per-sample) 8)))
+        (chunk-size  (+ 36 data-size (bit/and data-size 1))))
+    (concat
+      (str/to-bytes "RIFF")
+      (bytes/pack-le chunk-size 4)
+      (str/to-bytes "WAVE")
+      (str/to-bytes "fmt ")
+      (bytes/pack-le 16 4)
+      (bytes/pack-le 1 2)
+      (bytes/pack-le channels 2)
+      (bytes/pack-le sample-rate 4)
+      (bytes/pack-le byte-rate 4)
+      (bytes/pack-le block-align 2)
+      (bytes/pack-le bits-per-sample 2)
+      (str/to-bytes "data")
+      (bytes/pack-le data-size 4))))
+
+(defn parse-wav-header (bs)
+  (assert (= (len bs) 44) "expected 44-byte PCM WAV header")
+  (let ((take-n (fn (cur n) (list/split-at cur n))))
+    (let ((p1 (take-n bs 4))          (riff (str/from-bytes (first p1)))
+          (p2 (take-n (nth p1 1) 4))  (chunk-sz (bytes/unpack-le (first p2)))
+          (p3 (take-n (nth p2 1) 4))  (wave (str/from-bytes (first p3)))
+          (p4 (take-n (nth p3 1) 4))  (fmt  (str/from-bytes (first p4)))
+          (p5 (take-n (nth p4 1) 4))  (sub1 (bytes/unpack-le (first p5)))
+          (p6 (take-n (nth p5 1) 2))  (afmt (bytes/unpack-le (first p6)))
+          (p7 (take-n (nth p6 1) 2))  (ch   (bytes/unpack-le (first p7)))
+          (p8 (take-n (nth p7 1) 4))  (sr   (bytes/unpack-le (first p8)))
+          (p9 (take-n (nth p8 1) 4))  (br   (bytes/unpack-le (first p9)))
+          (pa (take-n (nth p9 1) 2))  (ba   (bytes/unpack-le (first pa)))
+          (pb (take-n (nth pa 1) 2))  (bps  (bytes/unpack-le (first pb)))
+          (pc (take-n (nth pb 1) 4))  (dtag (str/from-bytes (first pc)))
+          (pd (take-n (nth pc 1) 4))  (dsz  (bytes/unpack-le (first pd))))
+      (assert-eq riff "RIFF")
+      (assert-eq wave "WAVE")
+      (assert-eq fmt  "fmt ")
+      (assert-eq dtag "data")
+      (map "format"          (if (= afmt 1) "PCM" (to-str afmt))
+           "channels"        ch
+           "sample_rate"     sr
+           "byte_rate"       br
+           "block_align"     ba
+           "bits_per_sample" bps
+           "subchunk1_size"  sub1
+           "chunk_size"      chunk-sz
+           "data_size"       dsz
+           "sha256"          (hash/sha256-bytes bs)))))
+
+(def hdr  (make-wav-header 1 44100 16 100))
+(def info (parse-wav-header hdr))
+(assert-eq (hex/encode-bytes hdr)
+           "52494646ec00000057415645666d7420100000000100010044ac0000885801000200100064617461c8000000")
+(println (table/format
+           (list "Field" "Value")
+           (list/map (fn (kv) (list (first kv) (nth kv 1))) (entries info))))
+info

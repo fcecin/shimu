@@ -1,0 +1,72 @@
+#!/usr/bin/env shimu
+; Showcase: Axis 3 Self-Contained Release Artifact Packager & Host Inspector
+; Exercises fs/stat (enriched metadata), fs/chmod, fs/symlink, fs/readlink,
+; fs/touch, fs/with-lock, sys/hostname, sys/user, sys/uid, sys/cpu-count,
+; sys/mem, sys/disk, tar/pack, tar/unpack, gzip/compress-bytes, gzip/decompress-bytes.
+
+(def tmp (fs/mktemp "shimu_pkg_showcase_" true))
+
+(def result
+  (try
+    (do
+      (def lock-path (path/join tmp "build.lock"))
+      (def stage-dir (path/join tmp "stage"))
+      (fs/mkdir stage-dir)
+
+      (def locked-val
+        (fs/with-lock lock-path (fn ()
+          (def bin-path (path/join stage-dir "tool.sh"))
+          (fs/write bin-path "#!/bin/sh\necho hello-from-shimu\n")
+          (fs/chmod bin-path "0755")
+          (fs/touch bin-path 1700000000)
+
+          (def link-path (path/join stage-dir "current"))
+          (fs/symlink "tool.sh" link-path)
+
+          (def st (fs/stat bin-path))
+          (def lnk (fs/readlink link-path))
+          (def payload (fs/read-bytes bin-path))
+
+          (def manifest
+            (json/encode (map
+              "host" (sys/hostname)
+              "user" (sys/user)
+              "uid" (sys/uid)
+              "cpus" (sys/cpu-count)
+              "mem_total_gt_0" (> (get (sys/mem) "total") 0)
+              "disk_total_gt_0" (> (get (sys/disk tmp) "total") 0))))
+
+          (def tar-bytes
+            (tar/pack (list
+              (map "name" "pkg/" "type" "dir" "mode" 493 "mtime" 1700000000)
+              (map "name" "pkg/tool.sh" "bytes" payload "mode" (get st "mode") "mtime" (get st "mtime"))
+              (map "name" "pkg/current" "type" "symlink" "linkname" lnk "mtime" 1700000000)
+              (map "name" "pkg/manifest.json" "data" manifest "mode" 420 "mtime" 1700000000))))
+
+          (def tgz-bytes (gzip/compress-bytes tar-bytes))
+          (def restored-tar (gzip/decompress-bytes tgz-bytes))
+          (def entries (tar/unpack restored-tar))
+
+          (map
+            "lock_ok" true
+            "stat_mode" (get st "mode")
+            "stat_mtime" (get st "mtime")
+            "symlink_target" lnk
+            "tar_bytes" (len tar-bytes)
+            "tgz_smaller" (< (len tgz-bytes) (len tar-bytes))
+            "tar_roundtrip_exact" (= (hash/sha256-bytes tar-bytes) (hash/sha256-bytes restored-tar))
+            "entry_count" (len entries)
+            "entry_names" (list/map (fn (e) (get e "name")) entries)
+            "host" (sys/hostname)
+            "uid" (sys/uid)
+            "cpus_ok" (>= (sys/cpu-count) 1)))))
+      locked-val)
+    (catch err
+      (do (fs/rm tmp) (error err)))))
+
+(fs/rm tmp)
+(println (str "Packaged " (get result "entry_count") " entries on " (get result "host")
+              " (" (get result "tar_bytes") "B tar, gzip smaller=" (get result "tgz_smaller")
+              ", sha256 exact=" (get result "tar_roundtrip_exact") ")"))
+(println (str "Entries: " (str/join (get result "entry_names") ", ")))
+result

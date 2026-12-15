@@ -1,0 +1,45 @@
+#!/usr/bin/env shimu
+; Zero-dependency .env config auditor, CIDR conflict checker & shell command tokenizer.
+; Runs purely in core (even under: env -i PATH="" ./shimu --allow "" examples/demos/env_launcher.shimu)
+
+(def raw-dotenv
+  (str "# Production service configuration\n"
+       "APP_NAME=shimu-worker\n"
+       "export BIND_CIDR=10.20.0.0/16 # primary VPC subnet\n"
+       "PEER_CIDR=10.20.42.0/24\n"
+       "ISOLATED_CIDR=10.99.0.0/16\n"
+       "START_CMD=\"/usr/bin/worker --mode='fast path' --tag \\\"v1\\\" --workers 4\"\n"
+       "BANNER='line1\\nliteral # kept'\n"))
+
+(def cfg (dotenv/parse raw-dotenv))
+(def argv (str/shell-split (get cfg "START_CMD")))
+(def safe-cmd (str/join (list/map str/shell-quote argv) " "))
+
+(def bind-cidr (get cfg "BIND_CIDR"))
+(def peer-conflict (net/cidr-overlap? bind-cidr (get cfg "PEER_CIDR")))
+(def iso-conflict (net/cidr-overlap? bind-cidr (get cfg "ISOLATED_CIDR")))
+
+; Verify PNG magic header & IEND trailer bytes
+(def sample-frame (list 137 80 78 71 13 10 26 10 0 0 0 0 73 69 78 68 174 66 96 130))
+(def is-png-hdr (bytes/starts-with? sample-frame (list 137 80 78 71 13 10 26 10)))
+(def is-png-end (bytes/ends-with? sample-frame (list 73 69 78 68 174 66 96 130)))
+
+; Re-encode sanitized .env and verify lossless round-trip
+(def encoded (dotenv/encode cfg))
+(assert-eq (dotenv/parse encoded) cfg "dotenv roundtrip must match")
+(assert-eq (str/shell-split safe-cmd) argv "shell-quote/shell-split roundtrip must match")
+(assert peer-conflict "peer subnet overlaps bind VPC")
+(assert (not iso-conflict) "isolated subnet must not overlap bind VPC")
+(assert (and is-png-hdr is-png-end) "PNG framing markers must match")
+
+(def summary
+  (map "app" (get cfg "APP_NAME")
+       "argc" (len argv)
+       "argv" argv
+       "peer_overlap" peer-conflict
+       "isolated_overlap" iso-conflict
+       "png_framed" (and is-png-hdr is-png-end)
+       "env_keys" (len (keys cfg))))
+
+(println (json/encode summary))
+summary

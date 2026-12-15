@@ -1,0 +1,94 @@
+#!/usr/bin/env shimu
+; base/lang/dcl/test_dcl.shimu — Self-test for 1977 DEC VAX/VMS DCL
+
+(def DCL_LIB_ONLY true)
+(defn _find-base (rel)
+  (let ((dh (try SHIMU_HOME (catch _ (env/get "SHIMU_HOME" ""))))
+        (h  (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (cond
+      ((and (> (str/len dh) 0) (fs/file? (path/join dh rel))) (path/join dh rel))
+      ((fs/file? rel) rel)
+      ((fs/file? (path/basename rel)) (path/basename rel))
+      ((and (> (str/len h) 0) (fs/file? (path/join h "shimu" rel))) (path/join h "shimu" rel))
+      (else rel))))
+(load (_find-base "base/lang/dcl/dcl.shimu"))
+
+(def PASS 0) (def FAIL 0)
+(defn chk (lbl got want)
+  (if (= got want) (set! PASS (+ PASS 1))
+    (do (set! FAIL (+ FAIL 1)) (eprintln (str "FAIL [" lbl "]: got=[" got "] want=[" want "]")))))
+
+(defn run-dcl (code argv)
+  (set! DCL_OUT_CAP "")
+  (let ((st (dcl-run code argv)) (out DCL_OUT_CAP))
+    (set! DCL_OUT_CAP nil)
+    (map "status" st "out" out)))
+
+; 1. Symbols, 'SYM' subst, IF/ELSE/ENDIF, GOTO, GOSUB, F$* lexicals, P1..P8
+(let ((r (run-dcl "
+$ X = 20
+$ GOSUB DOUBLE
+$ IF X .EQ. 40 .AND. P1 .EQS. \"VAX\" THEN
+$   WRITE SYS$OUTPUT F$FAO(\"!AS=!SL\", F$EDIT(P1, \"LOWERCASE\"), X + 2)
+$ ELSE
+$   WRITE SYS$OUTPUT \"FAIL\"
+$ ENDIF
+$ WRITE SYS$OUTPUT F$ELEMENT(1, \",\", \"A,B,C\"), \"-\", F$EXTRACT(1, 3, \"VMS780\"), \"-\", F$LENGTH(\"DEC\")
+$ EXIT 1
+$ DOUBLE:
+$   X = X * 2
+$   RETURN
+" (list "VAX"))))
+  (chk "DCL IF/GOSUB/F$FAO/F$ELEMENT/F$EXTRACT" (get r "out") "vax=42\nB-MS7-3\n")
+  (chk "DCL SS$_NORMAL status=1" (get r "status") 1))
+
+; 2. Run the packed public-domain vax_audit.com procedure
+(let ((src (fs/read (_find-base "base/lang/dcl/examples/vax_audit.com")))
+      (r (run-dcl src (list))))
+  (chk "vax_audit.com sum of squares=55 (hex 37)" (str/contains? (get r "out") "Sum of squares 1..5 = 55 (hex 37)") true))
+
+; 3. Regressions: ''SYM' in quotes, apostrophes in strings, multi-line IF/$ THEN, X:=5, IF..THEN GOSUB, .GES./.LES.
+(let ((r (run-dcl "
+$ NAME = \"VAX\"
+$ WRITE SYS$OUTPUT \"Hi ''NAME'! Don't stop\"
+$ X:=hello
+$ IF \"B\" .GES. \"A\"
+$ THEN
+$   WRITE SYS$OUTPUT X
+$ ENDIF
+$ IF 1 THEN GOSUB SUB1
+$ EXIT 1
+$ SUB1:
+$   WRITE SYS$OUTPUT \"sub-ok\"
+$   RETURN
+" (list))))
+  (chk "DCL ''SYM', apostrophe, $ THEN, X:=val, THEN GOSUB, .GES." (get r "out") "Hi VAX! Don't stop\nhello\nsub-ok\n"))
+
+; 4. Regressions: DEFINE unquoted VMS path, global label SUB::, INT64_MIN / -1 overflow
+(let ((r (run-dcl "
+$ DEFINE MYLOG DUA0:[USER]TEST.DAT
+$ DEFINE MYLOG2 HELLO
+$ SUB::
+$ WRITE SYS$OUTPUT F$TRNLNM(\"MYLOG\"), \"|\", F$TRNLNM(\"MYLOG2\")
+$ EXIT 1
+" (list)))
+      (e1 (try (do (run-dcl "$ WRITE SYS$OUTPUT (-9223372036854775808) / -1" (list)) "") (catch e (to-str e)))))
+  (chk "DEFINE unquoted VMS path & global label SUB::" (get r "out") "DUA0:[USER]TEST.DAT|HELLO\n")
+  (chk "INT64_MIN / -1 reports DCL overflow error" (str/contains? e1 "INTOVF") true))
+; 5. Round 10 regressions: DEFINE = 5 assigns symbol (not logical), unclosed IF errors
+(let ((r (run-dcl "$ DEFINE = 5\n$ WRITE SYS$OUTPUT DEFINE, \"|\", F$TRNLNM(\"=\")\n$ EXIT 1\n" (list)))
+      (e (try (do (run-dcl "$ IF 0 THEN\n$ WRITE SYS$OUTPUT \"nope\"\n" (list)) "") (catch err (to-str err)))))
+  (chk "DEFINE = 5 assigns symbol DEFINE instead of logical =" (get r "out") "5|\n")
+  (chk "unclosed block IF reports NOENDIF error" (str/contains? e "NOENDIF") true))
+; 6. Round 11 regressions: unclosed true IF NOENDIF, skipped `$ IF := THEN`, invalid multi-word `=` IVVERB
+(let ((e-true (try (do (run-dcl "$ IF 1 THEN\n$ WRITE SYS$OUTPUT \"no endif\"\n" (list)) "") (catch err (to-str err))))
+      (r-skip (run-dcl "$ IF 0 THEN\n$   IF := THEN\n$ ENDIF\n$ WRITE SYS$OUTPUT \"after\"\n$ EXIT 1\n" (list)))
+      (e-verb (try (do (run-dcl "$ BOGUS CMD = 5\n$ EXIT 1\n" (list)) "") (catch err (to-str err)))))
+  (chk "unclosed true block IF reports NOENDIF error" (str/contains? e-true "NOENDIF") true)
+  (chk "skipped IF := THEN assignment does not confuse nested block IF depth" (get r-skip "out") "after\n")
+  (chk "invalid multi-word verb containing '=' reports IVVERB error" (str/contains? e-verb "IVVERB") true))
+(let ((e-else (try (do (run-dcl "$ IF 0 THEN\n$ WRITE SYS$OUTPUT \"a\"\n$ ELSE\n$ WRITE SYS$OUTPUT \"b\"\n" (list)) "") (catch err (to-str err)))))
+  (chk "unclosed false block IF...ELSE reports NOENDIF error" (str/contains? e-else "NOENDIF") true))
+
+(println (str "lang/dcl test_dcl.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
+(if (> FAIL 0) (sys/exit 1) (sys/exit 0))

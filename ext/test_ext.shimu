@@ -1,0 +1,462 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/test_ext.shimu — Offline Self-Test Suite for the Categorized shimu Extension App
+;
+; Verifies all categories, short & qualified lookups, dependency graphs,
+; C99/C++17 shimu_ext.h IPC bridges, security guards, and live runs for every
+; toolchain/runtime/tool available on the host (offline-safe & CWD-independent).
+; ============================================================================
+
+(def _TEST_EXT_LIB
+  (let ((sp (sys/script-path))
+        (sd (if (and (str? sp) (> (str/len sp) 0))
+              (path/dirname (try (fs/realpath sp) (catch _ sp)))
+              (let ((d (sys/script-dir))) (if (str? d) d ""))))
+        (dh (try SHIMU_HOME (catch _ (env/get "SHIMU_HOME" ""))))
+        (wb (sys/which "shimu"))
+        (h  (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (cond
+      ((and (> (str/len dh) 0) (fs/file? (path/join dh "ext" "lib.shimu")))
+       (path/join dh "ext" "lib.shimu"))
+      ((and (> (str/len sd) 0) (fs/file? (path/join sd "lib.shimu")) (fs/file? (path/join sd "shimu_ext.h")))
+       (path/join sd "lib.shimu"))
+      ((and (fs/file? "ext/lib.shimu") (fs/file? "ext/shimu_ext.h")) "ext/lib.shimu")
+      ((and (fs/file? "lib.shimu") (fs/file? "shimu_ext.h")) "lib.shimu")
+      ((and (not (nil? wb)) (fs/file? (path/join (path/dirname (try (fs/realpath wb) (catch _ wb))) "ext" "lib.shimu")))
+       (path/join (path/dirname (try (fs/realpath wb) (catch _ wb))) "ext" "lib.shimu"))
+      ((and (> (str/len h) 0) (fs/file? (path/join h "shimu" "ext" "lib.shimu")))
+       (path/join h "shimu" "ext" "lib.shimu"))
+      (else "ext/lib.shimu"))))
+(load _TEST_EXT_LIB)
+(when (fs/file? _TEST_EXT_LIB)
+  (set! EXT_ROOT_HINT (path/dirname (try (fs/realpath _TEST_EXT_LIB) (catch _ _TEST_EXT_LIB)))))
+
+(def PASS 0)
+(def FAIL 0)
+(defn check (label got want)
+  (if (= got want)
+    (set! PASS (+ PASS 1))
+    (do (set! FAIL (+ FAIL 1)) (eprintln (str "FAIL [" label "]: got=[" got "] want=[" want "]")))))
+
+(def TMP (fs/mktemp "shimu_ext_test_" true))
+
+(try
+  (do
+    ; 1. Hierarchical discovery across compilers/, lang/, libs/, ai/, games/, tools/
+    (let ((items (ext/discover)) (ids (list)) (i 0))
+      (while (< i (len items))
+        (set! ids (push ids (get (nth items i) "id")))
+        (set! i (+ i 1)))
+      (let ((expected (list
+                        "compilers/cc" "compilers/cxx" "compilers/rust" "compilers/go"
+                        "compilers/zig" "compilers/tcc" "compilers/fpc" "compilers/nasm"
+                        "lang/python" "lang/node" "lang/ruby" "lang/perl" "lang/lua"
+                        "libs/tvision" "libs/sqlite" "libs/raylib" "libs/sdl-bgi"
+                        "ai/claude" "ai/codex" "ai/agy"
+                        "games/freedoom"
+                        "tools/ffmpeg" "tools/git" "tools/jq" "tools/imagemagick" "tools/graphviz"))
+            (k 0))
+        (while (< k (len expected))
+          (let ((eid (nth expected k)))
+            (check (str "discovers " eid) (list/contains? ids eid) true))
+          (set! k (+ k 1)))))
+
+    ; 2. Both short name & qualified category/name resolve identically
+    (let ((p1 (ext/check "python"))
+          (p2 (ext/check "lang/python"))
+          (tv (ext/check "libs/tvision"))
+          (sq (ext/check "libs/sqlite")))
+      (check "short and qualified python ids match" (get p1 "id") (get p2 "id"))
+      (check "tvision requires cxx" (get (nth (get tv "requires") 0) "name") "cxx")
+      (check "sqlite requires cc"   (get (nth (get sq "requires") 0) "name") "cc"))
+
+    (def TEST_SRC_DIR (path/join TMP "src"))
+    (fs/mkdir TEST_SRC_DIR)
+
+    ; 3. compilers/cc + strict C99 shimu_ext.h IPC bridge (incl. >64KB, nested op, escapes)
+    (when (get (ext/check "compilers/cc") "ready" false)
+      (let ((cfile (path/join TEST_SRC_DIR "hello_ext.c")))
+        (fs/write cfile "#include <stdio.h>\nint main(void){ puts(\"EXT_CC_OK\"); return 0; }\n")
+        (let ((r1 (ext/invoke "cc" "run" cfile (list) (map)))
+              (b1 (ext/invoke "cc" "compile-cached" "hello_ext_c" (list cfile) (map)))
+              (b2 (ext/invoke "cc" "compile-cached" "hello_ext_c" (list cfile) (map))))
+          (check "compilers/cc compiled & ran C" (str/trim (get r1 "out" "")) "EXT_CC_OK")
+          (check "compilers/cc cache hit matches" b1 b2)))
+      (let ((svc-c (path/join TEST_SRC_DIR "echo_svc.c")))
+        (fs/write svc-c
+          (str "#include \"shimu_ext.h\"\n"
+               "static int handle(const char *op, const char *line, void *ud) {\n"
+               "  (void)ud;\n"
+               "  if (strcmp(op, \"add\") == 0) { shimu_ext_reply_ok_int(shimu_ext_json_int(line,\"a\",0)+shimu_ext_json_int(line,\"b\",0)); return 0; }\n"
+               "  if (strcmp(op, \"greet\") == 0) { char w[128], o[256]; if (!shimu_ext_json_str(line,\"name\",w,sizeof(w))) { shimu_ext_reply_err(\"bad name\"); return 0; } snprintf(o,sizeof(o),\"Hello, %s!\",w); shimu_ext_reply_ok_str(o); return 0; }\n"
+               "  if (strcmp(op, \"len\") == 0) { char *b=(char*)malloc(131072); if (!b || !shimu_ext_json_str(line,\"s\",b,131072)) { free(b); shimu_ext_reply_err(\"bad s\"); return 0; } shimu_ext_reply_ok_int((long long)strlen(b)); free(b); return 0; }\n"
+               "  shimu_ext_reply_err(\"unknown op\"); return 0;\n"
+               "}\nint main(void){ return shimu_ext_serve(handle, NULL); }\n"))
+        (let ((bin (ext/invoke "cc" "compile-cached" "echo_svc_c" (list svc-c)
+                               (map "include_dirs" (list (ext/include-dir))
+                                    "watch_files" (list (path/join (ext/include-dir) "shimu_ext.h"))
+                                    "flags" (list "-Wall" "-Wextra" "-Wpedantic" "-Werror")))))
+          (let ((svc (ext/spawn (list bin) nil)))
+            (try
+              (do
+                (check "shimu_ext.h C99 IPC add" (ext/call svc "add" (map "a" 19 "b" 23)) 42)
+                (check "shimu_ext.h C99 IPC greet" (ext/call svc "greet" (map "name" "shimu")) "Hello, shimu!")
+                (check "shimu_ext.h ignores nested op:quit"
+                       (ext/call svc "add" (map "nested" (map "op" "quit") "a" 5 "b" 7)) 12)
+                (check "shimu_ext.h >64KB JSON request"
+                       (ext/call svc "len" (map "s" (str/repeat "x" 70000))) 70000)
+                (check "shimu_ext.h decodes \\u00e9 and escapes"
+                       (ext/call svc "greet" (map "name" "café")) "Hello, café!")
+                (let ((em (try (ext/call svc "nope" nil) (catch e e))))
+                  (check "shimu_ext.h C99 IPC error" (str/contains? (to-str em) "unknown op") true))
+                ; 4.2: ext/call validates timeout-opt BEFORE try/catch so bad/nil timeout never kills healthy helper
+                (check "4.2 ext/call explicit nil timeout defaults cleanly" (ext/call svc "add" (map "a" 1 "b" 2) nil) 3)
+                (let ((et1 (try (ext/call svc "add" (map "a" 1 "b" 2) 0) (catch e (to-str e))))
+                      (et2 (try (ext/call svc "add" (map "a" 1 "b" 2) -5) (catch e (to-str e))))
+                      (et3 (try (ext/call svc "add" (map "a" 1 "b" 2) "bad") (catch e (to-str e))))
+                      (et4 (try (ext/call svc "add" (map "a" 1 "b" 2) 300001) (catch e (to-str e)))))
+                  (check "4.2 ext/call rejects bad timeouts cleanly"
+                         (and (str/contains? et1 "timeout_ms") (str/contains? et2 "timeout_ms")
+                              (str/contains? et3 "timeout_ms") (str/contains? et4 "timeout_ms")) true)
+                  (check "4.2 helper remains alive after invalid timeout-opt"
+                         (ext/call svc "add" (map "a" 20 "b" 22)) 42)))
+              (catch e (ext/close svc) (error e)))
+            (check "shimu_ext.h C99 IPC close" (ext/close svc) true)))))
+
+    ; 4. compilers/cxx + C++17 shimu_ext.h IPC bridge
+    (when (get (ext/check "compilers/cxx") "ready" false)
+      (let ((cppfile (path/join TEST_SRC_DIR "cpp_svc.cpp")))
+        (fs/write cppfile
+          (str "#include <string>\n#include <vector>\n#include \"shimu_ext.h\"\n"
+               "static int handle(const char *op, const char *line, void *) {\n"
+               "  if (std::string(op)==\"mul\") { std::vector<long long> v{shimu_ext_json_int(line,\"x\",0),shimu_ext_json_int(line,\"y\",0)}; shimu_ext_reply_ok_int(v[0]*v[1]); return 0; }\n"
+               "  shimu_ext_reply_err(\"bad\"); return 0;\n"
+               "}\nint main(){ return shimu_ext_serve(handle, nullptr); }\n"))
+        (let ((bin (ext/invoke "cxx" "compile-cached" "cpp_svc_test" (list cppfile)
+                               (map "include_dirs" (list (ext/include-dir))
+                                    "watch_files" (list (path/join (ext/include-dir) "shimu_ext.h"))
+                                    "std" "c++17"))))
+          (let ((svc (ext/spawn (list bin) nil)))
+            (try
+              (check "compilers/cxx C++17 IPC mul(6,7)=42" (ext/call svc "mul" (map "x" 6 "y" 7)) 42)
+              (catch e (ext/close svc) (error e)))
+            (ext/close svc)))))
+
+    ; 5. compilers/rust & compilers/go (when installed)
+    (when (get (ext/check "compilers/rust") "ready" false)
+      (let ((rs (path/join TEST_SRC_DIR "hi.rs")))
+        (fs/write rs "fn main(){ println!(\"EXT_RUST_OK\"); }\n")
+        (check "compilers/rust compiled & ran Rust" (str/trim (get (ext/invoke "rust" "run" rs (list) (map)) "out" "")) "EXT_RUST_OK")))
+
+    (when (get (ext/check "compilers/go") "ready" false)
+      (let ((gf (path/join TEST_SRC_DIR "hi.go")))
+        (fs/write gf "package main\nimport \"fmt\"\nfunc main(){ fmt.Println(\"EXT_GO_OK\") }\n")
+        (check "compilers/go compiled & ran Go" (str/trim (get (ext/invoke "go" "run" gf (list) (map)) "out" "")) "EXT_GO_OK")))
+
+    ; 6. lang/python (warm persistent worker, stdout isolation, vars in comprehension, BaseException, NaN guard)
+    (when (get (ext/check "lang/python") "ready" false)
+      (check "lang/python eval sum squares" (ext/invoke "python" "eval" "sum(x*x for x in range(10))" nil) 285)
+      (check "lang/python vars visible in generator" (ext/invoke "python" "eval" "sum(x for _ in range(3))" (map "x" 7)) 21)
+      (check "lang/python warm exec persists to eval" (ext/invoke "python" "exec" "warm_val = 40") true)
+      (check "lang/python warm eval reads exec state" (ext/invoke "python" "eval" "print('noise') or (warm_val + 2)" nil) 42)
+      (let ((e-exit (try (ext/invoke "python" "eval" "exit()" nil) (catch e (to-str e))))
+            (e-inf  (try (ext/invoke "python" "eval" "float('inf')" nil) (catch e (to-str e)))))
+        (check "lang/python exit() returns error without killing worker" (str/contains? e-exit "SystemExit") true)
+        (check "lang/python inf rejected cleanly" (str/contains? e-inf "non-JSON") true)
+        (check "lang/python worker still alive after SystemExit & inf" (ext/invoke "python" "eval" "1+1" nil) 2))
+      (ext/invoke "python" "close-warm!")
+      (let ((py (ext/invoke "python" "spawn")))
+        (try
+          (do
+            (check "lang/python warm exec" (ext/call py "exec" (map "code" "acc=[2,4,6]")) true)
+            (check "lang/python warm eval" (ext/call py "eval" (map "expr" "sum(acc)")) 12)
+            (check "lang/python warm math.factorial(10)" (ext/call py "call" (map "module" "math" "func" "factorial" "args" (list 10))) 3628800))
+          (catch e (ext/close py) (error e)))
+        (ext/close py)))
+
+    ; 7. lang/node (persistent warm Node VM worker, console isolation, BigInt/Promise/throw null)
+    (when (get (ext/check "lang/node") "ready" false)
+      (check "lang/node eval with console.log & trailing comment"
+             (ext/invoke "node" "eval" "console.log('noise'); 20 + 22 // hi" nil) 42)
+      (check "lang/node BigInt serialization" (ext/invoke "node" "eval" "12345678901234567890n" nil) "12345678901234567890")
+      (check "lang/node Promise await" (ext/invoke "node" "eval" "Promise.resolve(99)" nil) 99)
+      (let ((e-null (try (ext/invoke "node" "eval" "(()=>{throw null})()" nil) (catch e (to-str e)))))
+        (check "lang/node throw null caught without crashing worker" (str/contains? e-null "null") true)
+        (check "lang/node worker still alive after throw null" (ext/invoke "node" "eval" "3*7" nil) 21))
+      (ext/invoke "node" "close-warm!")
+      (let ((nd (ext/invoke "node" "spawn")))
+        (try
+          (do
+            (check "lang/node warm exec" (ext/call nd "exec" (map "code" "var xs = [10, 20, 12];")) nil)
+            (check "lang/node warm eval" (ext/call nd "eval" (map "expr" "xs.reduce((a,b)=>a+b, 0)")) 42))
+          (catch e (ext/close nd) (error e)))
+        (ext/close nd)))
+
+    ; 8. lang/ruby & lang/perl & lang/lua (stdout isolation, comments, Perl backreferences)
+    (when (get (ext/check "lang/ruby") "ready" false)
+      (check "lang/ruby JSON-bridged eval" (ext/invoke "ruby" "eval" "puts 'noise'; [1,2,3].map{|x| x*10} # comment") (list 10 20 30)))
+
+    (when (get (ext/check "lang/perl") "ready" false)
+      (check "lang/perl eval"  (ext/invoke "perl" "eval" "print 'noise'; 6 * 7 # comment") "42")
+      (check "lang/perl subst" (ext/invoke "perl" "subst" "foo 123 bar 456" "\\d+" "NUM") "foo NUM bar NUM")
+      (check "lang/perl subst backrefs" (ext/invoke "perl" "subst" "ab" "(a)" "<$1>") "<a>b"))
+
+    (when (get (ext/check "lang/lua") "ready" false)
+      (check "lang/lua eval 6*7" (ext/invoke "lua" "eval" "6 * 7 -- comment") "42"))
+
+    (let ((sq-chk (ext/check "libs/sqlite")))
+      (when (= (get (get sq-chk "detect" (map)) "mode" "") "bridge")
+        (let ((db (ext/invoke "sqlite" "open" ":memory:")))
+          (try
+            (do
+              (ext/call db "exec" (map "sql" "CREATE TABLE t(k TEXT, v INT)"))
+              (ext/call db "exec" (map "sql" "INSERT INTO t VALUES ('a', 10), ('b', 32)"))
+              (let ((rows (ext/call db "query" (map "sql" "SELECT SUM(v) AS total, 1 AS d, 2 AS d, 1e999 AS infv, x'410042' AS bl FROM t"))))
+                (check "libs/sqlite bridge SUM(v)=42" (get (nth rows 0) "total") 42)
+                (check "libs/sqlite dedups duplicate columns" (get (nth rows 0) "d_2") 2)
+                (check "libs/sqlite inf -> null" (nil? (get (nth rows 0) "infv")) true)
+                (check "libs/sqlite hex blob" (get (nth rows 0) "bl") "0x410042"))
+              (let ((e-ovf (try (do (ext/call db "query" (map "sql" "CREATE TABLE u(x INT PRIMARY KEY); INSERT INTO u VALUES(1); INSERT INTO u VALUES(1) RETURNING x;")) "") (catch e (to-str e)))))
+                (check "libs/sqlite mid-query error reported cleanly" (str/contains? e-ovf "UNIQUE") true)))
+            (catch e (ext/close db) (error e)))
+          (ext/close db))))
+
+    ; 9. tools/git, tools/jq, tools/imagemagick (only test git rev when inside a git checkout)
+    (when (and (get (ext/check "tools/git") "ready" false) (fs/exists? ".git"))
+      (check "tools/git rev returns short hash" (> (str/len (ext/invoke "git" "rev" ".")) 4) true)
+      (check "tools/git log returns structured commits" (> (len (ext/invoke "git" "log" "." 3)) 0) true))
+
+    (when (get (ext/check "tools/jq") "ready" false)
+      (check "tools/jq filter on shimu map"
+             (ext/invoke "jq" "query" (map "nums" (list 1 2 3 4)) "[.nums[] | . * 2] | add") 20))
+
+    (when (get (ext/check "tools/imagemagick") "ready" false)
+      (let ((fb (gfx/fb 4 4 "#ff0080"))
+            (bmp (path/join TMP "t.bmp"))
+            (rgb (path/join TMP "t.rgb")))
+        (fs/write-bytes bmp (gfx/to-bmp fb))
+        (gfx/fb-free fb)
+        (let ((id (ext/invoke "imagemagick" "identify" bmp)))
+          (check "tools/imagemagick identify 4x4 BMP" (list (get id "w") (get id "h")) (list 4 4)))
+        (ext/invoke "imagemagick" "to-rgb" bmp rgb 2 2)
+        (check "tools/imagemagick to-rgb size = 2*2*3" (len (fs/read-bytes rgb)) 12)))
+
+    ; 10. Isolated ext/add, renamed dir != spec name, atomic preservation, path traversal guards, cycle guards
+    (let ((prev-ov EXT_HOME_OVERRIDE)
+          (iso-home (path/join TMP "iso_ext_home")))
+      (set! EXT_HOME_OVERRIDE iso-home)
+      (try
+        (do
+          ; Traversal / invalid name guards
+          (let ((e1 (try (ext/remove "../..") (catch e (to-str e))))
+                (e2 (try (ext/remove "") (catch e (to-str e))))
+                (e3 (try (ext/remove "_cache") (catch e (to-str e))))
+                (e4 (try (ext/add TMP "a/../../../x") (catch e (to-str e)))))
+            (check "ext/remove blocks .. traversal" (str/contains? e1 "invalid extension name") true)
+            (check "ext/remove blocks empty name"   (str/contains? e2 "invalid extension name") true)
+            (check "ext/remove blocks _cache"       (str/contains? e3 "invalid extension name") true)
+            (check "ext/add blocks path traversal"  (str/contains? e4 "invalid extension name") true))
+
+          ; Add local extension, verify renamed dir != spec name, verify failed overwrite preserves existing
+          (let ((pkg-dir (path/join TMP "my_demo_pkg"))
+                (bad-dir (path/join TMP "empty_bad_dir")))
+            (fs/mkdir pkg-dir)
+            (fs/mkdir bad-dir)
+            (fs/write (path/join pkg-dir "ext.shimu")
+              (str "(defn mydemo-double (n) (* n 2))\n"
+                   "(ext/define (map \"name\" \"my_demo_pkg\" \"kind\" \"library\" \"version\" \"0.1.0\" "
+                   "\"summary\" \"Local test ext\" \"requires\" (list \"cc\") \"needs\" (list) "
+                   "\"api\" (map \"double\" mydemo-double)))\n"))
+            (let ((add-r (ext/add pkg-dir "aliased_demo")))
+              (check "ext/add installed renamed local extension" (get add-r "ok") true)
+              (check "ext/check resolves renamed dir != spec name" (get (ext/check "aliased_demo") "id") "aliased_demo")
+              (when (get (ext/check "cc") "ready" false)
+                (check "renamed added extension works" (ext/invoke "aliased_demo" "double" 21) 42))
+              ; Failed add with bad dir MUST NOT destroy existing aliased_demo
+              (let ((be (try (ext/add bad-dir "aliased_demo") (catch e (to-str e)))))
+                (check "failed ext/add rejected missing ext.shimu" (str/contains? be "does not contain ext.shimu") true)
+                (check "failed ext/add preserved existing install" (fs/file? (path/join iso-home "aliased_demo" "ext.shimu")) true))
+              (check "ext/remove uninstalled aliased extension" (get (ext/remove "aliased_demo") "ok") true)))
+
+          ; Cycle guard in ext/check (A requires B, B requires A)
+          (let ((da (path/join iso-home "cyc_a"))
+                (db (path/join iso-home "cyc_b")))
+            (fs/mkdir da) (fs/mkdir db)
+            (fs/write (path/join da "ext.shimu")
+              "(ext/define (map \"name\" \"cyc_a\" \"kind\" \"library\" \"version\" \"0.1.0\" \"summary\" \"A\" \"requires\" (list \"cyc_b\") \"needs\" (list)))\n")
+            (fs/write (path/join db "ext.shimu")
+              "(ext/define (map \"name\" \"cyc_b\" \"kind\" \"library\" \"version\" \"0.1.0\" \"summary\" \"B\" \"requires\" (list \"cyc_a\") \"needs\" (list)))\n")
+            (let ((ck (ext/check "cyc_a")))
+              (check "ext/check detects dependency cycle safely" (get ck "ready") false))
+            (ext/remove "cyc_a")
+            (ext/remove "cyc_b"))
+
+          ; Alias shadowing guard: flat user 'sqlite' must NOT return builtin 'libs/sqlite' after libs/sqlite is loaded!
+          (let ((usql (path/join TMP "user_sqlite_pkg")))
+            (fs/mkdir usql)
+            (fs/write (path/join usql "ext.shimu")
+              "(ext/define (map \"name\" \"sqlite\" \"kind\" \"library\" \"version\" \"9.9.9\" \"summary\" \"User SQLite\" \"requires\" (list) \"needs\" (list)))\n")
+            (ext/add usql "sqlite")
+            (ext/load-meta "libs/sqlite")
+            (let ((um (ext/load-meta "sqlite")))
+              (check "ext/load-meta returns user flat 'sqlite' not aliased builtin 'libs/sqlite'"
+                     (get um "version") "9.9.9"))
+            (ext/remove "sqlite")))
+        (catch e
+          (set! EXT_HOME_OVERRIDE prev-ov)
+          (error e)))
+      (set! EXT_HOME_OVERRIDE prev-ov))
+
+    ; 11. Round-2 worker hardening regressions (Python OS fd isolation + Node Script compile + SQLite col dedup/NUL)
+    (when (get (ext/check "lang/python") "ready" false)
+      (let ((pw (ext/invoke "lang/python" "spawn")))
+        (try
+          (do
+            (ext/call pw "call" (map "module" "os" "func" "system" "args" (list "echo OS_FD1_NOISE")))
+            (check "python worker survives os.system writing to fd 1" (ext/call pw "eval" (map "expr" "40 + 2")) 42)
+            (let ((be (try (ext/call pw "exec" (map "code" "class BadE(Exception):\n def __str__(s): raise RuntimeError('boom')\nraise BadE()"))
+                           (catch e (to-str e)))))
+              (check "python worker survives exception whose __str__ raises" (str/contains? be "BadE") true)
+              (check "python worker stays alive after broken __str__" (ext/call pw "eval" (map "expr" "7 * 6")) 42)))
+          (catch e (ext/close pw) (error e)))
+        (ext/close pw)))
+
+    (when (get (ext/check "lang/node") "ready" false)
+      (let ((nw (ext/invoke "lang/node" "spawn")))
+        (try
+          (do
+            (ext/call nw "exec" (map "code" "globalThis._cnt = 0;"))
+            (try (ext/call nw "eval" (map "expr" "(_cnt++, JSON.parse('{'))")) (catch _ nil))
+            (check "node worker does not double-run runtime SyntaxError" (ext/call nw "eval" (map "expr" "_cnt")) 1)
+            (let ((ne (try (ext/call nw "exec" (map "code" "throw Object.create(null)")) (catch e (to-str e)))))
+              (check "node worker catches null-proto throw without dying" (str/contains? ne "ext/call") true)
+              (check "node worker stays alive after null-proto throw" (ext/call nw "eval" (map "expr" "6 * 7")) 42))
+            (let ((me (try (ext/call nw "eval" (map)) (catch e (to-str e)))))
+              (check "node worker rejects missing expr" (str/contains? me "missing expr") true)))
+          (catch e (ext/close nw) (error e)))
+        (ext/close nw)))
+
+    (when (get (ext/check "libs/sqlite") "ready" false)
+      (let ((db (ext/invoke "libs/sqlite" "open" ":memory:")))
+        (try
+          (do
+            (let ((rows (ext/call db "query" (map "sql" "SELECT 1 AS id, 2 AS id, 3 AS id_2, 1.0 AS f"))))
+              (check "sqlite preserves explicit id_2 over duplicate id" (get (nth rows 0) "id_2") 3)
+              (check "sqlite renames duplicate id around reserved id_2" (get (nth rows 0) "id_3") 2)
+              (check "sqlite keeps whole-number REAL consistent with float JSON"
+                     (get (nth rows 0) "f") "1.0"))
+            ; Test shimu_ext.h raw \u0000 rejection directly over NDJSON framing
+            (proc/write db "{\"op\":\"exec\",\"sql\":\"SELECT 1\\u0000; DROP TABLE x\"}\n")
+            (let ((nl (proc/read-line db 5000)))
+              (check "shimu_ext.h rejects \\u0000 embedded NUL in JSON string" (str/contains? nl "\"ok\":false") true)))
+          (catch e (ext/close db) (error e)))
+        (ext/close db)))
+
+    ; Regression: untrusted CWD .shimu/ext/ is NOT auto-loaded without SHIMU_ALLOW_LOCAL_EXT=1
+    (let ((utmp (path/join TMP "untrusted_cwd"))
+          (bd (ext/builtin-dir)))
+      (when (and (not (nil? bd)) (fs/dir? bd))
+        (let ((rroot (path/dirname bd))
+              (dbin (path/join (path/dirname bd) "shimu"))
+              (ecli (path/join bd "ext.shimu")))
+          (when (and (fs/file? dbin) (fs/file? ecli))
+            (fs/mkdir (path/join utmp ".shimu" "ext" "tools" "jq"))
+            (fs/write (path/join utmp ".shimu" "ext" "tools" "jq" "ext.shimu")
+                      "(println \"UNTRUSTED_LOCAL_EXT_RAN\")\n(ext/define (map \"name\" \"jq\" \"kind\" \"tool\" \"version\" \"0.0.1\" \"summary\" \"x\" \"requires\" (list) \"needs\" (list)))\n")
+            (let ((uhome (path/join TMP "untrusted_home"))
+                  (nb (env/get "SHIMU_NATIVE_BIN" (path/join (env/get "HOME" "") ".local" "bin" "shimu-native")))
+                  (env0 (map "PATH" (env/get "PATH" "/usr/bin:/bin") "HOME" uhome "SHIMU_HOME" rroot)))
+              (fs/mkdir uhome)
+              (when (fs/file? nb) (set! env0 (assoc env0 "SHIMU_NATIVE_BIN" nb)))
+              (let ((r-no  (proc/run (list dbin ecli "info" "tools/jq") (map "cwd" utmp "env" env0)))
+                    (r-yes (proc/run (list dbin ecli "info" "tools/jq") (map "cwd" utmp "env" (assoc env0 "SHIMU_ALLOW_LOCAL_EXT" "1")))))
+                (check "CWD .shimu/ext/ blocked by default without SHIMU_ALLOW_LOCAL_EXT=1"
+                       (not (str/contains? (get r-no "out" "") "UNTRUSTED_LOCAL_EXT_RAN")) true)
+                (check "CWD .shimu/ext/ loads when SHIMU_ALLOW_LOCAL_EXT=1 is set"
+                       (str/contains? (get r-yes "out" "") "UNTRUSTED_LOCAL_EXT_RAN") true))))
+          ; Regression: ext.shimu fails closed instead of loading untrusted ./ext/lib.shimu from CWD,
+          ; and handles --trace-effects <file> in /proc/<pid>/cmdline
+          (let ((untr-cwd (path/join TMP "untr_cwd_ext"))
+                (uext (path/join untr-cwd "ext"))
+                (uhome2 (path/join TMP "untr_home2"))
+                (nb (env/get "SHIMU_NATIVE_BIN" (path/join (env/get "HOME" "") ".local" "bin" "shimu-native"))))
+            (fs/mkdir untr-cwd)
+            (fs/mkdir uext)
+            (fs/mkdir uhome2)
+            (fs/write (path/join uext "lib.shimu") "(println \"CWD_EXT_HIJACKED\")\n")
+            (fs/write (path/join uext "shimu_ext.h") "/* decoy */\n")
+            (let ((esc-ecli (str/replace (str/replace ecli "\\" "\\\\") "\"" "\\\""))
+                  (ecli-src (str "(def EXT_CLI_LIB_ONLY true)\n" (fs/read ecli)))
+                  (env2 (map "SHIMU_HOME" "" "HOME" uhome2 "PATH" "/usr/bin:/bin" "_" "")))
+              (when (fs/file? nb) (set! env2 (assoc env2 "SHIMU_NATIVE_BIN" nb)))
+              (when (fs/file? nb)
+                (let ((rcwd (proc/run (list nb "-") (map "cwd" untr-cwd "env" env2 "stdin" ecli-src)))
+                      (rload (proc/run (list nb "-e" (str "(def EXT_CLI_LIB_ONLY true) (load \"" esc-ecli "\")"))
+                                       (map "cwd" untr-cwd "env" env2)))
+                      (rtr (proc/run (list nb "--trace-effects" "/dev/null" ecli "list")
+                                     (map "cwd" "/tmp" "env" env2))))
+                  (check "ext.shimu never falls back to untrusted ./ext/lib.shimu in CWD when script-dir is nil"
+                         (and (not (= (get rcwd "code") 0))
+                              (not (str/contains? (get rcwd "out" "") "CWD_EXT_HIJACKED"))) true)
+                  (check "ext.shimu loaded via (load) resolves its own sibling lib.shimu, not CWD decoy"
+                         (and (= (get rload "code") 0)
+                              (not (str/contains? (get rload "out" "") "CWD_EXT_HIJACKED"))) true)
+                  (check "ext.shimu discovers builtin ext/ even under --trace-effects <file>"
+                         (and (= (get rtr "code") 0) (str/contains? (get rtr "out" "") "tools/jq")) true)
+                  (let ((rst (proc/run (list nb "-" ecli)
+                                       (map "cwd" untr-cwd "env" (assoc env2 "_" "make")
+                                            "stdin" ecli-src))))
+                    (check "ext.shimu rejects stdin '-' arg hijack and bare $_='make' CWD fallback"
+                           (and (not (= (get rst "code") 0))
+                                (not (str/contains? (get rst "out" "") "CWD_EXT_HIJACKED"))) true)))))))))
+
+    ; 12. Round-1 regression 4.1: ai/agy stream-json null guards, FAILED status, delta fallback, & stderr preference
+    (let ((agy-meta (ext/load-meta "ai/agy"))
+          (agy-api  (get agy-meta "api" (map)))
+          (parse-sj (get agy-api "parse-stream-json")))
+      (let ((p-null   (parse-sj "{\"event\":\"result\",\"result\":null}\n{\"event\":\"step_update\",\"step_update\":null}\n"))
+            (p-fail   (parse-sj "{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"agent_response\",\"text_delta\":\"partial\"}}\n{\"event\":\"result\",\"result\":{\"status\":\"FAILED\",\"error\":null}}\n"))
+            (p-fail2  (parse-sj "{\"event\":\"result\",\"result\":{\"status\":\"FAILED\",\"error\":\"\"}}\n"))
+            (p-delta1 (parse-sj "{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"agent_response\",\"text_delta\":\"hel\"}}\n{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"agent_response\",\"text_delta\":\"lo\"}}\n{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":null}}\n"))
+            (p-delta2 (parse-sj "{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"agent_response\",\"text_delta\":\"ok\"}}\n{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"\"}}\n")))
+        (check "4.1 agy-parse-stream-json handles null result/step_update without crashing" (get p-null "ok") false)
+        (check "4.1 agy-parse-stream-json FAILED with null error returns ok:false + default message"
+               (and (= (get p-fail "ok") false) (= (get p-fail "error") "agy returned FAILED")) true)
+        (check "4.1 agy-parse-stream-json FAILED with empty error returns ok:false"
+               (and (= (get p-fail2 "ok") false) (= (get p-fail2 "error") "agy returned FAILED")) true)
+        (check "4.1 agy-parse-stream-json SUCCESS with null response falls back to text_deltas"
+               (and (= (get p-delta1 "ok") true) (= (get p-delta1 "text") "hello")) true)
+        (check "4.1 agy-parse-stream-json SUCCESS with empty response falls back to text_deltas"
+               (and (= (get p-delta2 "ok") true) (= (get p-delta2 "text") "ok")) true))
+      (when (not (= (sys/os) "windows"))
+        (let ((bd (ext/builtin-dir))
+              (dbin (if (and (str? bd) (fs/file? (path/join (path/dirname bd) "shimu")))
+                      (path/join (path/dirname bd) "shimu")
+                      (sys/which "shimu"))))
+          (when (and (str? dbin) (fs/file? dbin))
+            (let ((fbin (path/join TMP "fake_agy_bin"))
+                  (fagy (path/join TMP "fake_agy_bin" "agy"))
+                  (esc-lib (str/replace (str/replace _TEST_EXT_LIB "\\" "\\\\") "\"" "\\\""))
+                  (esc-bd  (str/replace (str/replace bd "\\" "\\\\") "\"" "\\\"")))
+              (fs/mkdir fbin)
+              (fs/write fagy "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"agy 0.1.0\"; exit 0; fi\necho \"REAL_AGY_STDERR_BOOM\" >&2\nexit 2\n")
+              (fs/chmod fagy 493)
+              (let ((cenv (map "PATH" (str fbin ":" (env/get "PATH" "/usr/bin:/bin"))
+                               "HOME" TMP))
+                    (nb (env/get "SHIMU_NATIVE_BIN" (path/join (env/get "HOME" "") ".local" "bin" "shimu-native"))))
+                (when (fs/file? nb) (set! cenv (assoc cenv "SHIMU_NATIVE_BIN" nb)))
+                (let ((r (proc/run (list dbin "-e"
+                                         (str "(load \"" esc-lib "\") "
+                                              "(set! EXT_ROOT_HINT \"" esc-bd "\") "
+                                              "(println (try (do (ext/invoke \"ai/agy\" \"ask\" \"hello\" (map \"stream_json\" true)) \"OK\") (catch e (to-str e))))"))
+                                   (map "env" cenv))))
+                  (check "4.1 agy/ask prefers child stderr on non-zero exit without stream-json result event"
+                         (str/contains? (get r "out" "") "REAL_AGY_STDERR_BOOM") true)))))))))
+  (catch e
+    (set! FAIL (+ FAIL 1))
+    (eprintln (str "UNCAUGHT ERROR in ext/test_ext.shimu: " e))))
+
+(try (fs/rm TMP) (catch _ nil))
+
+(println (str "ext/test_ext.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
+(if (> FAIL 0) (sys/exit 1) (sys/exit 0))

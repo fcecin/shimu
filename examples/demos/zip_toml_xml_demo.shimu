@@ -1,0 +1,50 @@
+#!/usr/bin/env shimu
+; Pure-Core ZIP, UTF-8, TOML 1.0 & XML Showcase (Batch C)
+; Runs 100% under --allow "" and env -i PATH="" with zero external dependencies!
+
+; 1. Build & round-trip a TOML 1.0 manifest with UTF-8 Unicode metadata
+(def manifest (map
+  "title" "shimu café 🚀"
+  "version" 1
+  "enabled" true
+  "tags" (list "portable" "posix" "c99")
+  "author" (map "name" "Antigravity" "year" 2026)
+  "modules" (list
+    (map "name" "zip"  "pure" true)
+    (map "name" "toml" "pure" true)
+    (map "name" "xml"  "pure" true))))
+
+(def toml-txt (toml/encode manifest))
+(def parsed-toml (toml/parse toml-txt))
+
+; 2. Build an SVG badge via Hiccup -> svg/render -> xml/parse -> svg/render round-trip
+(def badge-hiccup
+  (list "svg" (map "xmlns" "http://www.w3.org/2000/svg" "width" "120" "height" "24")
+    (list "rect" (map "width" "120" "height" "24" "fill" "#1e293b"))
+    (list "text" (map "x" "10" "y" "16" "fill" "#38bdf8") "shimu & café")))
+(def badge-xml (svg/render badge-hiccup))
+(def badge-reparsed (xml/parse badge-xml))
+(def badge-roundtrip (= (svg/render badge-reparsed) badge-xml))
+
+; 3. Package TOML + SVG + raw binary payload into a standard PKZIP archive & extract it
+(def archive
+  (zip/create (list
+    (map "name" "manifest.toml" "data" toml-txt)
+    (map "name" "badge.svg"     "data" badge-xml)
+    (map "name" "raw.bin"       "data" (list 0 1 2 255 128 65) "compress" false))))
+(def listing (zip/list archive))
+(def extracted (zip/extract archive))
+
+(def title (get parsed-toml "title"))
+(println (json/encode (map
+  "toml_roundtrip" (= parsed-toml manifest)
+  "xml_roundtrip" badge-roundtrip
+  "utf8_valid" (utf8/valid? title)
+  "utf8_len" (utf8/len title)
+  "utf8_byte_len" (str/len title)
+  "utf8_slice" (utf8/slice title 6 12)
+  "utf8_cp_roundtrip" (= (utf8/from-codepoints (utf8/codepoints title)) title)
+  "zip_bytes" (len archive)
+  "zip_entries" (len listing)
+  "zip_manifest_ok" (= (str/from-bytes (get (nth extracted 0) "bytes")) toml-txt)
+  "zip_raw_ok" (= (get (nth extracted 2) "bytes") (list 0 1 2 255 128 65)))))

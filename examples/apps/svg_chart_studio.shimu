@@ -1,0 +1,687 @@
+#!/usr/bin/env shimu
+; examples/apps/svg_chart_studio.shimu - SVG charts from CSV or JSON data, with a terminal preview.
+;
+; shimu has integers only. A decimal number becomes a scaled integer: "12.5" with 1 decimal
+; digit is 125. All the series of one chart use one scale, and the labels show the decimal
+; digits again. Every SVG goes through xml/parse before the tool writes it.
+;
+; Each command returns a result map {"code" "out" "err"}, and only `main` prints it. Thus the
+; self-test runs the same code as the command line. The file and the charts are compact on
+; purpose. In the POSIX sh runtime each value of the program slows each later step.
+
+(def PROG "svg_chart_studio")
+
+(def USAGE "Usage: svg_chart_studio.shimu <chart> <data> [options]
+       svg_chart_studio.shimu stats <data> [--json]
+       svg_chart_studio.shimu demo <dir>
+       svg_chart_studio.shimu wizard <data>
+       svg_chart_studio.shimu --self-test | --help
+
+Charts:
+  bar        Grouped bars of the --y columns for each value of the --x column
+  line       Lines of the --y columns along the --x column, with markers
+  scatter    Points of two numeric columns (the first two --y columns) with a trend line.
+             The --x column gives the names of the points.
+  heatmap    Colored cells for each --x value (rows) and each --y column
+  dashboard  Bar, line and scatter panels and a table of statistics on one page
+
+Other commands:
+  stats      Count, sum, min, max, mean and median of each numeric column (math/stats)
+  demo       Write the five charts of a sample data set to <dir>
+  wizard     Select the chart, the columns and the title with questions on the terminal
+
+<data> is a CSV file (.csv), a TSV file (.tsv) or a JSON file (.json): an array of objects,
+or an array of arrays with the column names first. \"-\" reads CSV from stdin.
+
+Options:
+  --x COL          Category column (default: the first column)
+  --y COLS         Numeric columns, with commas between them (default: all numeric columns)
+  --group COL      scatter: color the points by the values of this column
+  --title TEXT     Chart title
+  --out FILE       Write the SVG to FILE and print a terminal preview. Without --out, the
+                   SVG goes to stdout.
+  --preview        Print only the terminal preview
+  --width N        SVG width in pixels (320..2400, default 720, dashboard 960)
+  --height N       SVG height in pixels (240..1800, default 420, dashboard 640)
+  --delim C        CSV field separator (default comma, tab for .tsv)
+  --json           stats: print JSON
+  -h, --help       Show this text
+  --self-test      Run the built-in checks
+
+Numbers: decimal text such as -12.5 or 3, with 12 digits or less and 6 decimals or less.
+Exit: 0 = success, 1 = error, 2 = incorrect command line")
+
+; ---- Results and the command line -------------------------------------------
+(def USAGE-TAG "usage: ")
+(defn result (code out err) (map "code" code "out" out "err" err))
+(defn usage-error (msg) (error (str USAGE-TAG msg)))
+
+; parse-cli returns {"opts" map "args" list}. FLAGS gives "bool" or "value" for each option.
+(defn parse-cli (argv flags)
+  (let ((opts (map)) (args (list)) (i 0) (n (len argv)))
+    (while (< i n)
+      (let ((a (nth argv i)))
+        (cond
+          ((= a "-h") (set! opts (assoc opts "--help" true)))
+          ((or (not (str/starts-with? a "--")) (= a "--")) (set! args (push args a)))
+          (else
+            (let ((pair (or (str/split-once a "=") (list a nil)))
+                  (name (first pair)) (value (nth pair 1)) (kind (get flags name)))
+              (cond
+                ((nil? kind) (usage-error (str "unknown option " name)))
+                ((= kind "bool")
+                  (unless (nil? value) (usage-error (str name " takes no value")))
+                  (set! opts (assoc opts name true)))
+                ((not (nil? value)) (set! opts (assoc opts name value)))
+                ((< (+ i 1) n) (set! i (+ i 1)) (set! opts (assoc opts name (nth argv i))))
+                (else (usage-error (str name " needs a value"))))))))
+      (set! i (+ i 1)))
+    (map "opts" opts "args" args)))
+
+(defn int-opt (opts name default lo hi)
+  (if (has? opts name)
+    (let ((n (try (to-int (get opts name)) (catch e nil))))
+      (when (or (nil? n) (< n lo) (> n hi)) (usage-error (str name " must be an integer in " lo ".." hi)))
+      n)
+    default))
+
+; ---- Tables -----------------------------------------------------------------
+; A table is {"columns" names "rows" rows}. Each cell is a string.
+(defn cell-text (v) (cond ((nil? v) "") ((str? v) v) (else (to-str v))))
+
+(defn make-table (rows)
+  (let ((rows (list/filter (fn (r) (not (= r (list "")))) rows)))
+    (when (< (len rows) 2) (error "the data needs a header row and at least one data row"))
+    (let ((cols (list/map cell-text (first rows))) (n (len cols)))
+      (list/map (fn (ir) (unless (= (len (nth ir 1)) n)
+                           (error (str "data row " (+ (first ir) 1) " has " (len (nth ir 1)) " fields, not " n))))
+                (list/enumerate (rest rows)))
+      (map "columns" cols "rows" (list/map (fn (r) (list/map cell-text r)) (rest rows))))))
+
+(defn json-rows (text)
+  (let ((v (json/parse text)))
+    (cond
+      ((and (list? v) (> (len v) 0) (list/all? map? v))
+        (let ((cols (keys (first v)))) (concat (list cols) (list/map (fn (o) (list/map (fn (c) (get o c)) cols)) v))))
+      ((and (list? v) (list/all? list? v)) v)
+      (else (error "JSON data must be an array of objects, or an array of arrays")))))
+
+(defn load-table (path opts)
+  (let ((text (if (= path "-") (io/read-stdin) (if (fs/file? path) (fs/read path) (error (str "cannot read " path)))))
+        (ext (str/lower (path/ext path))))
+    (make-table (if (= ext ".json")
+                  (json-rows text)
+                  (csv/parse text (or (get opts "--delim") (if (= ext ".tsv") "\t" ",")))))))
+
+(defn col-index (table name)
+  (let ((i (list/index-of (get table "columns") name)))
+    (when (< i 0) (usage-error (str "no column " name " (the columns are " (str/join (get table "columns") ", ") ")")))
+    i))
+
+(defn column (table name) (let ((i (col-index table name))) (list/map (fn (r) (nth r i)) (get table "rows"))))
+
+; ---- Decimal numbers --------------------------------------------------------
+; parse-decimal gives (scaled-int decimals) for text such as "-12.50", or nil.
+(defn parse-decimal (text)
+  (let ((t (str/trim text))
+        (neg (str/starts-with? t "-"))
+        (parts (str/split (if (or neg (str/starts-with? t "+")) (str/slice t 1) t) "."))
+        (ip (first parts)) (fp (if (= (len parts) 2) (nth parts 1) "")))
+    (when (and (<= (len parts) 2) (!= (str ip fp) "") (not (glob/match? "*[!0-9]*" (str ip fp)))
+               (<= (str/len fp) 6) (<= (+ (str/len ip) (str/len fp)) 12))
+      (let ((v (to-int (str "0" ip fp)))) (list (if neg (- 0 v) v) (str/len fp))))))
+
+(defn pow10 (n) (math/pow 10 n))
+
+; fmt-num writes a scaled integer with d decimals, without zeros at the end of the decimals.
+(defn fmt-num (v d)
+  (let ((a (math/abs v)) (p (pow10 d))
+        (frac (if (= d 0) "" (str/trim-right (str/pad-left (str (% a p)) d "0") "0"))))
+    (str (if (< v 0) "-" "") (/ a p) (if (= frac "") "" (str "." frac)))))
+
+; numeric gives {"name" "dec" "values"} for a column, or nil if a cell is not a number.
+(defn numeric (table name)
+  (let ((ps (list/map parse-decimal (column table name))))
+    (unless (list/contains? ps nil)
+      (let ((d (apply max (list/map list/last ps))))
+        (map "name" name "dec" d "values" (list/map (fn (p) (* (first p) (pow10 (- d (nth p 1))))) ps))))))
+
+; chart-data gives {"x" "cats" "series"}. All the series have the same number of decimals.
+(defn chart-data (table opts)
+  (let ((x (or (get opts "--x") (first (get table "columns"))))
+        (cats (column table x))
+        (series (if (has? opts "--y")
+                  (list/map (fn (c) (or (numeric table (str/trim c)) (error (str "column " (str/trim c) " is not numeric"))))
+                            (str/split (get opts "--y") ","))
+                  (list/compact (list/map (fn (c) (when (!= c x) (numeric table c))) (get table "columns")))))
+        (d (if (> (len series) 0) (apply max (list/map (fn (s) (get s "dec")) series)) (error "no numeric column to plot (use --y)"))))
+    (map "x" x "cats" cats
+         "series" (list/map (fn (s) (map "name" (get s "name") "dec" d
+                                         "values" (list/map (fn (v) (* v (pow10 (- d (get s "dec"))))) (get s "values"))))
+                            series))))
+
+; tick-count gives one tick for each 50 pixels of the axis, 2..8 ticks.
+(defn tick-count (pixels) (math/clamp (/ pixels 50) 2 8))
+
+(defn all-values (data) (list/flat-map (fn (s) (get s "values")) (get data "series")))
+(defn names (data) (list/map (fn (s) (get s "name")) (get data "series")))
+
+; ---- Scales and axes --------------------------------------------------------
+(defn floor-div (a b) (let ((q (/ a b))) (if (and (< a 0) (!= (* q b) a)) (- q 1) q)))
+
+; nice-ticks gives about n ticks with a step of 1, 2 or 5 times a power of 10 that cover lo..hi.
+(defn nice-ticks (lo hi n)
+  (let ((hi (max hi (+ lo 1))) (raw (max 1 (/ (+ (- hi lo) n -1) n))) (mag 1))
+    (while (<= (* mag 10) raw) (set! mag (* mag 10)))
+    (let ((step (list/find (fn (s) (>= s raw)) (list mag (* 2 mag) (* 5 mag) (* 10 mag))))
+          (t0 (* (floor-div lo step) step))
+          (t1 (- 0 (* (floor-div (- 0 hi) step) step))))
+      (list/map (fn (i) (+ t0 (* i step))) (range 0 (+ 1 (/ (- t1 t0) step)))))))
+
+; scaler gives a function that maps lo..hi to p0..p1. It divides a large span first, so that
+; no product overflows.
+(defn scaler (lo hi p0 p1)
+  (let ((k (max 1 (/ (- hi lo) 1000000000))) (span (max 1 (/ (- hi lo) k))) (dp (- p1 p0)))
+    (fn (v) (+ p0 (/ (* (/ (- v lo) k) dp) span)))))
+
+(def PALETTE (list "#2563eb" "#f97316" "#16a34a" "#dc2626" "#9333ea" "#0891b2" "#ca8a04" "#db2777"))
+(defn color (i) (nth PALETTE (% i 8)))
+(defn text-el (x y s attrs)
+  (if (= s "")
+    (list "text" (map/merge (map "x" x "y" y) attrs))
+    (list "text" (map/merge (map "x" x "y" y) attrs) s)))
+(defn tip (label name v d) (list "title" (map) (str label " · " name ": " (fmt-num v d))))
+
+; y-axis draws one path for all the grid lines, a dark line at zero and a label for each tick.
+(defn y-axis (ticks d l r sy)
+  (concat (list "g" (map "font-size" 11 "fill" "#475569" "text-anchor" "end")
+                (list "path" (map "stroke" "#e2e8f0" "d" (str/join (list/map (fn (t) (str "M" l " " (sy t) "H" r)) ticks) ""))))
+          (if (list/contains? ticks 0) (list (list "line" (map "x1" l "x2" r "y1" (sy 0) "y2" (sy 0) "stroke" "#64748b"))) (list))
+          (list/map (fn (t) (text-el (- l 6) (+ (sy t) 4) (fmt-num t d) (map))) ticks)))
+
+(defn x-labels (cats l band b)
+  (concat (list "g" (map "font-size" 11 "fill" "#475569" "text-anchor" "middle"))
+    (list/map (fn (ic) (text-el (+ l (* (first ic) band) (/ band 2)) (+ b 16) (nth ic 1) (map))) (list/enumerate cats))))
+
+(defn legend (labels x y)
+  (when (> (len labels) 1)
+    (concat (list "g" (map "class" "legend" "font-size" 11 "fill" "#334155"))
+      (list/flat-map (fn (in) (list (list "rect" (map "x" x "y" (+ y -9 (* (first in) 18)) "width" 10 "height" 10 "fill" (color (first in))))
+                                    (text-el (+ x 14) (+ y (* (first in) 18)) (nth in 1) (map))))
+                     (list/enumerate labels)))))
+
+(defn panel (x0 y0 title kind body)
+  (concat (list "g" (map "class" kind) (text-el (+ x0 12) (+ y0 24) title (map "font-size" 15 "font-weight" "bold" "fill" "#0f172a"))) body))
+
+; ---- Panels -------------------------------------------------------------------
+; A panel fills the box x0, y0, w, h. The plot area is l..r and t..b in pixels.
+(defn plot-x (x0 w has-legend)
+  (let ((lm (min 56 (/ w 3)))
+        (rm (if has-legend (min 112 (/ w 3)) 16))
+        (l (+ x0 lm))
+        (r (max (+ l 16) (- (+ x0 w) rm))))
+    (list l (min r (- (+ x0 w) 8)))))
+
+(defn bar-panel (data x0 y0 w h title)
+  (let ((series (get data "series")) (cats (get data "cats")) (d (get (first series) "dec")) (vals (all-values data))
+        (px (plot-x x0 w (> (len series) 1))) (l (first px)) (r (nth px 1)) (t (+ y0 40)) (b (- (+ y0 h) 34))
+        (ticks (nice-ticks (min 0 (apply min vals)) (max 0 (apply max vals)) (tick-count (- b t))))
+        (sy (scaler (first ticks) (list/last ticks) b t)) (zero (sy 0))
+        (band (max 1 (/ (- r l) (len cats)))) (bw (max 1 (/ (* band 8) (* 10 (len series))))))
+    (panel x0 y0 title "bar"
+      (list (y-axis ticks d l r sy) (x-labels cats l band b)
+            (concat (list "g" (map "class" "bars"))
+              (list/flat-map
+                (fn (js) (list/map (fn (iv) (let ((y (sy (nth iv 1))))
+                                              (list "rect" (map "x" (+ l (* (first iv) band) (/ band 10) (* (first js) bw)) "y" (min y zero)
+                                                                "width" bw "height" (max 1 (math/abs (- zero y))) "fill" (color (first js)))
+                                                (tip (nth cats (first iv)) (get (nth js 1) "name") (nth iv 1) d))))
+                                   (list/enumerate (get (nth js 1) "values"))))
+                (list/enumerate series)))
+            (legend (names data) (+ r 12) t)))))
+
+(defn line-panel (data x0 y0 w h title)
+  (let ((series (get data "series")) (cats (get data "cats")) (d (get (first series) "dec")) (vals (all-values data))
+        (px (plot-x x0 w (> (len series) 1))) (l (first px)) (r (nth px 1)) (t (+ y0 40)) (b (- (+ y0 h) 34))
+        (ticks (nice-ticks (apply min vals) (apply max vals) (tick-count (- b t))))
+        (sy (scaler (first ticks) (list/last ticks) b t))
+        (band (max 1 (/ (- r l) (len cats)))))
+    (panel x0 y0 title "line"
+      (concat
+        (list (y-axis ticks d l r sy) (x-labels cats l band b))
+        (list/map
+          (fn (js)
+            (let ((pts (list/map (fn (iv) (list (+ l (* (first iv) band) (/ band 2)) (sy (nth iv 1)) (nth iv 1) (nth cats (first iv))))
+                                 (list/enumerate (get (nth js 1) "values")))))
+              (concat (list "g" (map "class" "series" "fill" (color (first js)))
+                            (list "polyline" (map "fill" "none" "stroke" (color (first js)) "stroke-width" 2
+                                                  "points" (str/join (list/map (fn (p) (str (first p) "," (nth p 1))) pts) " "))))
+                      (list/map (fn (p) (list "circle" (map "cx" (first p) "cy" (nth p 1) "r" 3) (tip (nth p 3) (get (nth js 1) "name") (nth p 2) d)))
+                                pts))))
+          (list/enumerate series))
+        (list (legend (names data) (+ r 12) t))))))
+
+; fit gives the least squares line of points in pixels, as {"x1" "y1" "x2" "y2" "r"}. It uses the
+; means, so that no product overflows. r is the correlation times 1000. y grows downwards in
+; SVG, thus the sign changes. The sums go down by the factor k before the product, so that
+; sxx*syy stays below 2^63. fit gives nil for fewer than 2 points or one x value.
+(defn fit (xs ys)
+  (let ((n (len xs)) (mx (/ (list/sum xs) n)) (my (/ (list/sum ys) n))
+        (dx (list/zip-with - xs (list/repeat n mx))) (dy (list/zip-with - ys (list/repeat n my)))
+        (sxx (list/sum (list/zip-with * dx dx))) (syy (list/sum (list/zip-with * dy dy))) (sxy (list/sum (list/zip-with * dx dy)))
+        (x1 (apply min xs)) (x2 (apply max xs)) (k (max 1 (/ (max sxx syy) 3000000000))))
+    (when (and (> n 1) (> sxx 0))
+      (map "x1" x1 "y1" (+ my (/ (* sxy (- x1 mx)) sxx)) "x2" x2 "y2" (+ my (/ (* sxy (- x2 mx)) sxx))
+           "r" (if (= syy 0) 0 (math/clamp (- 0 (/ (* sxy 1000) (* k (math/isqrt (* (max 1 (/ sxx k)) (max 1 (/ syy k))))))) -1000 1000))))))
+
+(defn scatter-panel (data groups x0 y0 w h title)
+  (let ((series (get data "series")) (d (get (first series) "dec"))
+        (sx (first series)) (sy (if (> (len series) 1) (nth series 1) (error "scatter needs two numeric columns (use --y A,B)")))
+        (gnames (if groups (list/unique groups) (list)))
+        (px (plot-x x0 w (> (len gnames) 1))) (l (first px)) (r (nth px 1)) (t (+ y0 40)) (b (- (+ y0 h) 34))
+        (xt (nice-ticks (apply min (get sx "values")) (apply max (get sx "values")) (tick-count (- r l))))
+        (yt (nice-ticks (apply min (get sy "values")) (apply max (get sy "values")) (tick-count (- b t))))
+        (fx (scaler (first xt) (list/last xt) l r)) (fy (scaler (first yt) (list/last yt) b t))
+        (xs (list/map fx (get sx "values"))) (ys (list/map fy (get sy "values")))
+        (line (fit xs ys)))
+    (panel x0 y0 (str title (if line (str " (r = " (fmt-num (get line "r") 3) ")") "")) "scatter"
+      (list (y-axis yt d l r fy)
+            (concat (list "g" (map "font-size" 11 "fill" "#475569" "text-anchor" "middle"))
+              (list/map (fn (v) (text-el (fx v) (+ b 16) (fmt-num v d) (map))) xt)
+              (list (text-el r (+ b 30) (str (get sx "name") " →") (map "text-anchor" "end"))
+                    (text-el (+ l 6) (- t 6) (str "↑ " (get sy "name")) (map "text-anchor" "start"))))
+            (when line (list "line" (map "x1" (get line "x1") "y1" (get line "y1") "x2" (get line "x2") "y2" (get line "y2")
+                                         "stroke" "#94a3b8" "stroke-dasharray" "4 3")))
+            (concat (list "g" (map "class" "points" "fill-opacity" "0.8"))
+              (list/map (fn (i) (list "circle" (map "cx" (nth xs i) "cy" (nth ys i) "r" 4
+                                                    "fill" (color (if groups (list/index-of gnames (nth groups i)) 0)))
+                                  (list "title" (map) (str (nth (get data "cats") i) ": " (get sx "name") " " (fmt-num (nth (get sx "values") i) d)
+                                                           ", " (get sy "name") " " (fmt-num (nth (get sy "values") i) d)))))
+                        (range 0 (len xs))))
+            (legend gnames (+ r 12) t)))))
+
+; heat-color mixes the low color and the high color. t is 0..1000.
+(defn heat-color (t)
+  (str "#" (str/join (list/map (fn (ab) (str/pad-left (int/format (+ (first ab) (/ (* (- (nth ab 1) (first ab)) t) 1000)) 16) 2 "0"))
+                               (list (list 239 30) (list 246 58) (list 255 138))) "")))
+
+(defn heatmap-panel (data x0 y0 w h title)
+  (let ((series (get data "series")) (cats (get data "cats")) (d (get (first series) "dec")) (vals (all-values data))
+        (lo (apply min vals)) (hi (max (+ lo 1) (apply max vals)))
+        (sc (scaler lo hi 0 1000))
+        (l (+ x0 (min 96 (/ w 3)))) (r (max (+ l (len series)) (- (+ x0 w) (min 90 (/ w 4)))))
+        (t (+ y0 (min 64 (/ h 4)))) (b (max (+ t (len cats)) (- (+ y0 h) 16)))
+        (cw (max 1 (/ (- r l) (len series)))) (ch (max 1 (/ (- b t) (len cats))))
+        (rw (max 1 (- cw (if (> cw 3) 2 0)))) (rh (max 1 (- ch (if (> ch 3) 2 0)))))
+    (panel x0 y0 title "heatmap"
+      (list (concat (list "g" (map "font-size" 11 "fill" "#475569" "text-anchor" "middle"))
+              (list/map (fn (in) (text-el (+ l (* (first in) cw) (/ cw 2)) (- t 8) (nth in 1) (map))) (list/enumerate (names data)))
+              (list/map (fn (ic) (text-el (- l 8) (+ t (* (first ic) ch) (/ ch 2) 4) (nth ic 1) (map "text-anchor" "end"))) (list/enumerate cats)))
+            (concat (list "g" (map "class" "cells" "font-size" 11 "text-anchor" "middle"))
+              (list/flat-map
+                (fn (js)
+                  (list/flat-map
+                    (fn (iv) (let ((c (math/clamp (sc (nth iv 1)) 0 1000)) (x (+ l (* (first js) cw))) (y (+ t (* (first iv) ch))))
+                               (list (list "rect" (map "x" x "y" y "width" rw "height" rh "fill" (heat-color c))
+                                       (tip (nth cats (first iv)) (get (nth js 1) "name") (nth iv 1) d))
+                                     (text-el (+ x (/ cw 2)) (+ y (/ ch 2) 4) (fmt-num (nth iv 1) d) (map "fill" (if (> c 550) "#ffffff" "#0f172a"))))))
+                    (list/enumerate (get (nth js 1) "values"))))
+                (list/enumerate series)))
+            (list "defs" (map) (list "linearGradient" (map "id" "heat" "x1" 0 "x2" 0 "y1" 1 "y2" 0)
+                                 (list "stop" (map "offset" 0 "stop-color" (heat-color 0)))
+                                 (list "stop" (map "offset" 1 "stop-color" (heat-color 1000)))))
+            (list "rect" (map "x" (+ r 24) "y" t "width" 14 "height" (max 1 (- b t)) "fill" "url(#heat)"))
+            (text-el (+ r 44) (+ t 10) (fmt-num hi d) (map "font-size" 11))
+            (text-el (+ r 44) b (fmt-num lo d) (map "font-size" 11))))))
+
+(def STATS-HEAD (list "column" "count" "sum" "min" "max" "mean" "median"))
+
+; stats-rows gives one row of text for each series. math/stats gives the count, the sum, the
+; min and the max. ; WORKAROUND: math/stats gives the mean and the median of an even count as
+; integers, with the decimals cut off. For scaled decimals this loses digits: the median of 1 and
+; 2.5 becomes 1.7. Thus the mean and the median here have 2 more decimals, with rounding.
+(defn round-div (a b) (let ((q (/ (+ (* 2 (math/abs a)) b) (* 2 b)))) (if (< a 0) (- 0 q) q)))
+
+; Format non-negative scaled integer aq (at scale d) plus 2 rounded extra decimal digits (0..99).
+(defn fmt-scaled-extra (neg aq extra d)
+  (let ((p (pow10 d))
+        (ip (/ aq p))
+        (fp-main (if (= d 0) "" (str/pad-left (str (% aq p)) d "0")))
+        (fp-all (str/trim-right (str fp-main (str/pad-left (str extra) 2 "0")) "0")))
+    (str (if (and neg (or (> aq 0) (> extra 0))) "-" "") ip (if (= fp-all "") "" (str "." fp-all)))))
+
+(defn fmt-mean-2 (sum n d)
+  (let ((neg (< sum 0))
+        (an (math/abs sum))
+        (q (/ an n))
+        (r (% an n))
+        (ex (round-div (* 100 r) n)))
+    (when (= ex 100) (set! q (+ q 1)) (set! ex 0))
+    (fmt-scaled-extra neg q ex d)))
+
+(defn fmt-mid-2 (a b d)
+  (let ((q (+ (/ a 2) (/ b 2)))
+        (rem (+ (% a 2) (% b 2))))
+    (cond
+      ((= rem 2)  (set! q (+ q 1)) (set! rem 0))
+      ((= rem -2) (set! q (- q 1)) (set! rem 0))
+      ((and (< q 0) (> rem 0)) (set! q (+ q 1)) (set! rem (- rem 2)))
+      ((and (> q 0) (< rem 0)) (set! q (- q 1)) (set! rem (+ rem 2)))
+      (else nil))
+    (fmt-scaled-extra (or (< q 0) (< rem 0)) (math/abs q) (if (= rem 0) 0 50) d)))
+
+(defn sum-and-mean (vs d)
+  (let ((p (pow10 d)) (n (len vs)) (sq 0) (sr 0) (i 0))
+    (while (< i n)
+      (let ((x (nth vs i)))
+        (set! sq (+ sq (/ x p)))
+        (set! sr (+ sr (% x p)))
+        (when (or (>= sr p) (<= sr (- 0 p)))
+          (set! sq (+ sq (/ sr p)))
+          (set! sr (% sr p))))
+      (set! i (+ i 1)))
+    (cond
+      ((and (> sq 0) (< sr 0)) (set! sq (- sq 1)) (set! sr (+ sr p)))
+      ((and (< sq 0) (> sr 0)) (set! sq (+ sq 1)) (set! sr (- sr p)))
+      (else nil))
+    (let ((neg (or (< sq 0) (< sr 0)))
+          (aq (math/abs sq)) (ar (math/abs sr))
+          (sum-frac (if (= d 0) "" (str/trim-right (str/pad-left (str ar) d "0") "0")))
+          (sum-str (str (if neg "-" "") aq (if (= sum-frac "") "" (str "." sum-frac))))
+          (q-int (/ aq n)) (r-int (% aq n))
+          (rem1 (+ (* r-int p) ar))
+          (q-frac (/ rem1 n)) (r-frac (% rem1 n))
+          (ex (round-div (* 100 r-frac) n)))
+      (when (= ex 100) (set! q-frac (+ q-frac 1)) (set! ex 0))
+      (when (= q-frac p) (set! q-int (+ q-int 1)) (set! q-frac 0))
+      (let ((fp-main (if (= d 0) "" (str/pad-left (str q-frac) d "0")))
+            (fp-all (str/trim-right (str fp-main (str/pad-left (str ex) 2 "0")) "0")))
+        (list sum-str (str (if (and neg (or (> q-int 0) (> q-frac 0) (> ex 0))) "-" "")
+                           q-int (if (= fp-all "") "" (str "." fp-all))))))))
+
+(defn stats-rows (data)
+  (list/map (fn (s) (let ((d (get s "dec")) (v (list/sort (get s "values"))) (n (len v)) (h (/ n 2))
+                          (sm (sum-and-mean v d)))
+                      (list (get s "name") (str n) (first sm) (fmt-num (first v) d) (fmt-num (list/last v) d)
+                            (nth sm 1)
+                            (if (= (% n 2) 1) (fmt-num (nth v h) d) (fmt-mid-2 (nth v (- h 1)) (nth v h) d)))))
+            (get data "series")))
+
+; The statistics panel has one line of text for each row, with spaces between the columns.
+; xml:space must be on each <text>, because browsers do not take it from the parent <g>.
+(defn stats-panel (data x0 y0 w h title)
+  (let ((rows (concat (list STATS-HEAD) (stats-rows data)))
+        (widths (list/map (fn (c) (+ 2 (apply max (list/map str/len c)))) (list/transpose rows))))
+    (panel x0 y0 title "stats"
+      (list (concat (list "g" (map "font-size" 12 "fill" "#0f172a" "font-family" "monospace"))
+              (list/map (fn (ir) (text-el (+ x0 12) (+ y0 56 (* (first ir) 20))
+                                          (str/trim-right (str/join (list/map (fn (cw) (str/pad-right (first cw) (nth cw 1))) (list/zip (nth ir 1) widths)) ""))
+                                          (map "xml:space" "preserve" "font-weight" (if (= (first ir) 0) "bold" nil))))
+                        (list/enumerate rows)))))))
+
+; ---- Documents and previews ------------------------------------------------------
+(defn svg-doc (w h children)
+  (str (svg/render (concat (list "svg" (map "xmlns" "http://www.w3.org/2000/svg" "width" w "height" h
+                                            "viewBox" (str "0 0 " w " " h) "font-family" "sans-serif")
+                                 (list "rect" (map "width" w "height" h "fill" "#ffffff")))
+                           children))
+       "\n"))
+
+; validate-svg parses the text with xml/parse, and makes sure that the root is <svg> and that
+; svg/render gives the same text again. It returns the tree.
+(defn validate-svg (text)
+  (let ((tree (try (xml/parse text) (catch e (error (str "the SVG is not valid XML: " e))))))
+    (unless (and (= (first tree) "svg") (= (str (svg/render tree) "\n") text))
+      (error "the SVG does not survive a round trip through xml/parse"))
+    tree))
+
+; Each element of the SVG has one "<" in its start tag, and a "</" in its end tag if it is not
+; empty. Text is escaped, thus it has no "<".
+(defn hiccup-tags (node) (if (list? node) (concat (list (first node)) (list/flat-map hiccup-tags (list/drop node 2))) (list)))
+(defn count-elements (svg) (- (str/count svg "<") (str/count svg "</")))
+(defn count-tag (svg tag) (+ (str/count svg (str "<" tag " ")) (str/count svg (str "<" tag ">")) (str/count svg (str "<" tag "/>"))))
+
+(defn chart-svg (kind table data opts w h title)
+  (let ((groups (when (has? opts "--group") (column table (get opts "--group")))))
+    (svg-doc w h
+      (cond
+        ((= kind "bar") (list (bar-panel data 0 0 w h title)))
+        ((= kind "line") (list (line-panel data 0 0 w h title)))
+        ((= kind "scatter") (list (scatter-panel data groups 0 0 w h title)))
+        ((= kind "heatmap") (list (heatmap-panel data 0 0 w h title)))
+        (else
+          (let ((pw (/ w 2)) (ph (/ (- h 40) 2)) (first-only (assoc data "series" (list (first (get data "series"))))))
+            (list (text-el 16 28 title (map "font-size" 20 "font-weight" "bold" "fill" "#0f172a"))
+                  (bar-panel first-only 0 40 pw ph (str (first (names data)) " by " (get data "x")))
+                  (line-panel data pw 40 pw ph "All series")
+                  (if (> (len (get data "series")) 1)
+                    (scatter-panel data groups 0 (+ 40 ph) pw ph "First two series")
+                    (heatmap-panel data 0 (+ 40 ph) pw ph "Heatmap"))
+                  (stats-panel data pw (+ 40 ph) pw ph "Statistics"))))))))
+
+; bar-preview puts the decimal value in place of the integer at the end of each line of
+; chart/bar. ; WORKAROUND: chart/bar accepts only integers >= 0, and it prints the integer.
+(defn bar-preview (data)
+  (let ((d (get (first (get data "series")) "dec"))
+        (cats (list/map (fn (c) (str/replace (str/replace (str/replace c "\r\n" " ") "\n" " ") "\r" " "))
+                        (get data "cats"))))
+    (str/join
+      (list/map (fn (s) (str (get s "name") "\n"
+                             (str/join (list/zip-with (fn (line v) (str (first (str/rsplit-once line " ")) " " (fmt-num v d)))
+                                                      (str/lines (chart/bar (list/zip cats (list/map (fn (v) (max 0 v)) (get s "values"))) 30))
+                                                      (get s "values"))
+                                       "\n")))
+                (get data "series"))
+      "\n")))
+
+(defn spark-preview (data)
+  (let ((d (get (first (get data "series")) "dec")) (wide (apply max (list/map str/len (names data)))))
+    (str/join (list/map (fn (s) (str (str/pad-right (get s "name") wide) " " (chart/sparkline (get s "values")) " "
+                                     (fmt-num (apply min (get s "values")) d) ".." (fmt-num (apply max (get s "values")) d)))
+                        (get data "series"))
+              "\n")))
+
+(def SHADES (list "░" "▒" "▓" "█"))
+(defn heat-preview (data)
+  (let ((lo (apply min (all-values data))) (span (max 1 (- (apply max (all-values data)) lo)))
+        (sc (scaler lo (+ lo span) 0 4))
+        (wide (apply max (list/map str/len (get data "cats")))))
+    (str/join (list/map (fn (ic) (str (str/pad-right (nth ic 1) wide) " "
+                                      (str/join (list/map (fn (s) (str/repeat (nth SHADES (math/clamp (sc (nth (get s "values") (first ic))) 0 3)) 2))
+                                                          (get data "series")) "")))
+                        (list/enumerate (get data "cats")))
+              "\n")))
+
+(defn preview (kind data)
+  (str (cond ((= kind "bar") (bar-preview data))
+             ((= kind "heatmap") (heat-preview data))
+             ((= kind "dashboard") (str (table/format STATS-HEAD (stats-rows data)) "\n" (spark-preview data)))
+             (else (spark-preview data)))
+       "\n"))
+
+; ---- Commands -------------------------------------------------------------------
+(def CHARTS (list "bar" "line" "scatter" "heatmap" "dashboard"))
+
+; make-chart returns the result map. With an SVG, it also gives the checked tree in "tree".
+(defn make-chart (kind table opts name)
+  (let ((data (chart-data table opts)) (dash (= kind "dashboard")))
+    (if (has? opts "--preview")
+      (result 0 (preview kind data) "")
+      (let ((svg (chart-svg kind table data opts (int-opt opts "--width" (if dash 960 720) 320 2400) (int-opt opts "--height" (if dash 640 420) 240 1800)
+                            (or (get opts "--title") (str (str/capitalize kind) " of " name))))
+            (tree (validate-svg svg)) (path (get opts "--out")))
+        (when path (fs/write path svg))
+        (map/merge (result 0 (if path (str (preview kind data) "wrote " path " (" (str/len svg) " bytes, " (count-elements svg) " elements, valid XML)\n") svg) "")
+                   (map "tree" tree "svg" svg))))))
+
+(defn need-table (args opts)
+  (let ((path (or (first args) (usage-error "give a data file")))) (list (load-table path opts) (path/stem path))))
+
+(defn stats-data (table opts)
+  (let ((cols (get table "columns"))
+        (x (get opts "--x")))
+    (when (has? opts "--x") (col-index table x))
+    (let ((series (if (has? opts "--y")
+                    (list/map (fn (c) (or (numeric table (str/trim c)) (error (str "column " (str/trim c) " is not numeric"))))
+                              (str/split (get opts "--y") ","))
+                    (list/compact (list/map (fn (c) (when (or (nil? x) (!= c x)) (numeric table c))) cols)))))
+      (when (= (len series) 0) (error "no numeric column to analyze (use --y)"))
+      (map "series" series))))
+
+(defn cmd-stats (opts args)
+  (let ((rows (stats-rows (stats-data (first (need-table args opts)) opts))))
+    (result 0 (if (has? opts "--json")
+                ; json/encode has no decimal number type, thus the decimals stay strings.
+                (str (json/encode (list/map (fn (r) (assoc (zip-map STATS-HEAD r) "count" (to-int (nth r 1)))) rows) true) "\n")
+                (str (table/format STATS-HEAD rows) "\n"))
+            "")))
+
+(def DEMO-CSV "city,temp,rain,sun
+Lisbon,17.4,72.5,8.1
+Oslo,6.2,63.1,4.6
+Cairo,22.4,2.1,9.6
+Tokyo,15.8,125.4,5.5
+Lima,19.2,1.3,4.8
+")
+
+(defn cmd-demo (opts args)
+  (let ((dir (or (first args) (usage-error "give an output directory"))) (table (make-table (csv/parse DEMO-CSV))))
+    (fs/mkdir dir)
+    (result 0 (str (str/join (list/map (fn (k) (let ((path (path/join dir (str k ".svg")))
+                                                     (o (assoc (if (= k "scatter") (assoc opts "--y" "temp,sun") opts) "--out" path)))
+                                                 (list/last (str/lines (get (make-chart k table o "climate") "out")))))
+                                       CHARTS) "\n") "\n") "")))
+
+(defn cmd-wizard (opts args)
+  (let ((t (need-table args opts)) (table (first t))
+        (kind (tty/select "Chart type" CHARTS))
+        (x (tty/select "Category column (--x)" (get table "columns")))
+        (y (tty/prompt "Numeric columns (--y), empty for all numeric columns" ""))
+        (title (tty/prompt "Title" (str (str/capitalize kind) " of " (nth t 1))))
+        (out (tty/prompt "Output file" (str kind ".svg"))))
+    (make-chart kind table (map/merge opts (map "--x" x "--title" title "--out" out) (if (= y "") (map) (map "--y" y))) (nth t 1))))
+
+(def FLAGS (map "--x" "value" "--y" "value" "--group" "value" "--title" "value" "--out" "value" "--preview" "bool"
+                "--width" "value" "--height" "value" "--delim" "value" "--json" "bool" "--help" "bool" "--self-test" "bool"))
+
+(defn run (argv)
+  (try
+    (let ((cli (parse-cli argv FLAGS)) (opts (get cli "opts")) (args (get cli "args")) (cmd (first args)))
+      (cond
+        ((has? opts "--help") (result 0 (str USAGE "\n") ""))
+        ((has? opts "--self-test") (self-test))
+        ((nil? cmd) (result 2 "" USAGE))
+        ((list/contains? CHARTS cmd) (let ((t (need-table (rest args) opts))) (make-chart cmd (first t) opts (nth t 1))))
+        ((= cmd "stats") (cmd-stats opts (rest args)))
+        ((= cmd "demo") (cmd-demo opts (rest args)))
+        ((= cmd "wizard") (cmd-wizard opts (rest args)))
+        (else (usage-error (str "unknown command " cmd)))))
+    (catch e
+      (if (str/starts-with? e USAGE-TAG)
+        (result 2 "" (str PROG ": " (str/strip-prefix e USAGE-TAG) " (see --help)"))
+        (result 1 "" (str PROG ": " e))))))
+
+; ---- Self-test --------------------------------------------------------------------
+; The two checks that make an SVG come first. In the POSIX sh runtime each value that the
+; earlier checks make slows each later step, and xml/parse leaves one variable for each byte.
+(def CHECKS 0)
+(def FAILURES "")
+
+(defn check (label got want)
+  (set! CHECKS (+ CHECKS 1))
+  (unless (= got want)
+    (set! FAILURES (str FAILURES "FAIL: " label "\n  got:  " (repr got) "\n  want: " (repr want) "\n"))))
+
+(defn error-of (thunk) (try (do (thunk) nil) (catch e e)))
+
+; with-temp-dir sets the signal handlers first, then makes the directory. It removes the
+; directory after success, after an error and after a signal.
+(def TEMP-DIR nil)
+(defn remove-temp-dir () (when TEMP-DIR (fs/rm TEMP-DIR) (set! TEMP-DIR nil)))
+(defn with-temp-dir (body)
+  (let ((signals (list (list "INT" 130) (list "TERM" 143) (list "HUP" 129))))
+    (list/map (fn (s) (sys/trap (first s) (fn (sig) (remove-temp-dir) (sys/exit (nth s 1))))) signals)
+    (let ((failure (error-of (fn () (set! TEMP-DIR (fs/mktemp (str PROG "-") true)) (body TEMP-DIR)))))
+      (remove-temp-dir)
+      (list/map (fn (s) (sys/trap (first s) "default")) signals)
+      (when failure (error failure)))))
+
+(def TEST-CSV "month,sales,costs,team
+Jan,12.5,8,red
+Feb,20,11.25,blue
+Mar,7.5,-2,red
+")
+(def DASH-CSV "name,x,y,kind
+p,1,4,a
+q,3,1.5,b
+")
+(def TEST-JSON "[{\"month\":\"Jan\",\"sales\":12.5,\"costs\":8,\"team\":\"red\"},
+ {\"month\":\"Feb\",\"sales\":20,\"costs\":11.25,\"team\":\"blue\"},
+ {\"month\":\"Mar\",\"sales\":7.5,\"costs\":-2,\"team\":\"red\"}]")
+
+(defn self-test ()
+  (with-temp-dir
+    (fn (dir)
+      (let ((csv-path (path/join dir "sales.csv")) (json-path (path/join dir "sales.json")) (out-path (path/join dir "out.svg"))
+            (dash-path (path/join dir "dash.csv"))
+            (written (list (fs/write csv-path TEST-CSV) (fs/write json-path TEST-JSON) (fs/write dash-path DASH-CSV)))
+            (table (load-table csv-path (map)))
+            (data (chart-data table (map)))
+            (out (fn (& argv) (let ((r (run argv))) (if (= (get r "code") 0) (get r "out") (list (get r "code") (get r "err"))))))
+            (tags (fn (r names) (list/map (fn (t) (count-tag (get r "svg") t)) names))))
+        ; The dashboard of one series has the bar, line, heatmap and statistics panels. It is the
+        ; only SVG that the self-test renders and parses. The scatter panel is checked as a Hiccup
+        ; tree. ; WORKAROUND: in the POSIX sh runtime xml/parse takes about 0.5 ms for each byte,
+        ; and it leaves one shell variable for each byte, which slows all later steps.
+        (let ((dash (run (list "dashboard" dash-path "--y" "y" "--out" out-path "--width" "640" "--height" "400"))))
+          (check "dashboard" (get dash "out")
+            (str "| column | count | sum | min | max | mean | median |\n| ------ | ----- | --- | --- | --- | ---- | ------ |\n"
+                 "| y      | 2     | 5.5 | 1.5 | 4   | 2.75 | 2.75   |\ny █▁ 1.5..4\nwrote " out-path " (" (str/len (fs/read out-path)) " bytes, 61 elements, valid XML)\n"))
+          (check "dashboard SVG" (list (first (get dash "tree")) (tags dash (list "rect" "text" "circle" "polyline" "title" "path" "stop"))
+                                       (list/map (fn (s) (str/contains? (get dash "svg") s))
+                                                 (list "<g class=\"heatmap\">" "<title>q · y: 1.5</title>" "y by name" "Statistics")))
+            (list "svg" (list 6 24 2 1 6 2 2) (list true true true true))))
+        (let ((sc (scatter-panel (chart-data (load-table dash-path (map)) (map)) (list "a" "b") 0 0 400 300 "S"))
+              (sc-narrow (scatter-panel (chart-data (load-table dash-path (map)) (map)) (list "a" "b") 0 0 160 100 "N")))
+          (check "scatter panel" (list (list/frequencies (hiccup-tags sc)) (nth (nth sc 2) 2)
+                                       (str/contains? (repr sc) "q: x 3, y 1.5"))
+            (list (map "g" 5 "text" 14 "path" 1 "line" 1 "circle" 2 "title" 2 "rect" 2) "S (r = -1)" true))
+          (check "narrow dashboard scatter keeps positive plot width and r sign"
+                 (nth (nth sc-narrow 2) 2) "N (r = -1)"))
+        (check "decimals" (list (parse-decimal "12.5") (parse-decimal " -0.25") (parse-decimal "+7") (parse-decimal "1e3")
+                                (parse-decimal "1.2.3") (parse-decimal "-") (parse-decimal "1234567.890123"))
+          (list (list 125 1) (list -25 2) (list 7 0) nil nil nil nil))
+        (check "format" (list (fmt-num 125 1) (fmt-num -25 2) (fmt-num 1200 2) (fmt-num -5 3) (fmt-num 0 2)) (list "12.5" "-0.25" "12" "-0.005" "0"))
+        (check "nice ticks" (list (nice-ticks -200 2000 5) (nice-ticks 75 200 5) (nice-ticks 3 3 5) (nice-ticks -7 -2 3) (tick-count 166))
+          (list (list -500 0 500 1000 1500 2000) (list 50 100 150 200) (list 3 4) (list -8 -6 -4 -2) 3))
+        (check "fit" (list (fit (list 0 10 20) (list 30 20 10)) (get (fit (list 0 1000 2000 3000) (list 900 0 2400 1800)) "r") (fit (list 5 5) (list 1 2)))
+          (list (map "x1" 0 "y1" 30 "x2" 20 "y2" 10 "r" 1000) -627 nil))
+        (check "heat colors" (list (heat-color 0) (heat-color 1000) (heat-color 500)) (list "#eff6ff" "#1e3a8a" "#8798c5"))
+        (check "CSV and JSON give the same table" (load-table json-path (map)) table)
+        (check "chart data" data
+          (map "x" "month" "cats" (list "Jan" "Feb" "Mar")
+               "series" (list (map "name" "sales" "dec" 2 "values" (list 1250 2000 750)) (map "name" "costs" "dec" 2 "values" (list 800 1125 -200)))))
+        (check "statistics" (str (table/format STATS-HEAD (stats-rows data)) "\n")
+          (str "| column | count | sum   | min | max   | mean    | median |\n| ------ | ----- | ----- | --- | ----- | ------- | ------ |\n"
+               "| sales  | 3     | 40    | 7.5 | 20    | 13.3333 | 12.5   |\n| costs  | 3     | 17.25 | -2  | 11.25 | 5.75    | 8      |\n"))
+        (check "previews" (list (preview "line" data) (preview "heatmap" data))
+          (list "sales ▃█▁ 7.5..20\ncosts ▆█▁ -2..11.25\n" "Jan ▓▓▒▒\nFeb ██▓▓\nMar ▒▒░░\n"))
+        (check "errors" (list (out "bar" csv-path "--y" "team") (out "line" csv-path "--x" "nope") (out "pie"))
+          (list (list 1 "svg_chart_studio: column team is not numeric")
+                (list 2 "svg_chart_studio: no column nope (the columns are month, sales, costs, team) (see --help)")
+                (list 2 "svg_chart_studio: unknown command pie (see --help)")))
+        (check "bar preview" (preview "bar" data)
+          (str "sales\nJan | ██████████████████ 12.5\nFeb | ██████████████████████████████ 20\nMar | ███████████ 7.5\n"
+               "costs\nJan | █████████████████████ 8\nFeb | ██████████████████████████████ 11.25\nMar | -2\n")))))
+  (if (= FAILURES "")
+    (result 0 (str "PASS: " PROG " (" CHECKS " checks)\n") "")
+    (result 1 FAILURES "")))
+
+; ---- Main ------------------------------------------------------------------------
+(defn main (argv)
+  (let ((r (run argv)))
+    (print (get r "out"))
+    (unless (= (get r "err") "") (eprintln (get r "err")))
+    (get r "code")))
+
+(sys/exit (main (sys/args)))

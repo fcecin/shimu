@@ -1,0 +1,261 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/cc/stage1/test_stage1.shimu — Zero-GCC Stage-0 -> Stage-1 C89 Test Suite
+;
+; Compiles base/cc/stage1/stage1.c0 with shimu's built-in Stage-0 compiler
+; (--deny c-compiler --cc --stage0, zero host gcc/clang/as/ld) and verifies
+; every C89 feature, preprocessor rule, SSE2 float op, setjmp/longjmp,
+; va_arg, multi-TU static isolation, and s1_libc.c runtime behavior.
+; ============================================================================
+
+(def PASS 0)
+(def FAIL 0)
+
+(defn check (label got want)
+  (if (= got want)
+    (set! PASS (+ PASS 1))
+    (do
+      (set! FAIL (+ FAIL 1))
+      (eprintln (str "FAIL [" label "]: got=[" got "] want=[" want "]")))))
+
+(def SELF_DIR
+  (let ((sd (sys/script-dir)))
+    (if (and (str? sd) (> (str/len sd) 0) (fs/file? (path/join sd "stage1.c0")))
+      sd
+      (let ((dh (try SHIMU_HOME (catch _ (env/get "SHIMU_HOME" "")))))
+        (if (and (> (str/len dh) 0) (fs/file? (path/join dh "base" "cc" "stage1" "stage1.c0")))
+          (path/join dh "base" "cc" "stage1")
+          "base/cc/stage1")))))
+
+(if (not (and (= (sys/os) "linux") (or (= (sys/arch) "x86_64") (= (sys/arch) "amd64"))))
+  (do
+    (println (str "test_stage1: PASSED=0 FAILED=0 (skipped on " (sys/os) "/" (sys/arch) ")"))
+    (sys/exit 0))
+  nil)
+
+(def TMP (fs/mktemp "shimu_stage1_test_" true))
+(def S1_BIN (path/join TMP "stage1"))
+(def S1_SRC (path/join SELF_DIR "stage1.c0"))
+(def S1_LIBC (path/join SELF_DIR "s1_libc.c"))
+(def S1_SYSROOT (path/join SELF_DIR "sysroot"))
+
+(try
+  (do
+    ; 1. Build Stage-1 from stage1.c0 in-process via built-in Stage-0 (zero host GCC)
+    (let ((built (cc/build (map "stage0" true "src" S1_SRC "out" S1_BIN "target" "linux-x86_64"))))
+      (check "Stage-0 compiles stage1.c0 in-process" built S1_BIN)
+      (check "Stage-1 binary produced" (fs/file? S1_BIN) true))
+
+    ; 2. Multi-TU C89 feature torture test + s1_libc.c runtime test
+    (def INC_DIR (path/join TMP "inc"))
+    (fs/mkdir INC_DIR)
+    (fs/write (path/join INC_DIR "defs.h")
+      (str "#ifndef _DEFS_H\n#define _DEFS_H\n"
+           "#define CAT(a, b) a ## b\n"
+           "#define STR(x) #x\n"
+           "#define WRAP_FN(tag) FN_ ## tag\n"
+           "#define FN_ADD(a, b) ((a) + (b))\n"
+           "#define INDIRECT_ADD WRAP_FN\n"
+           "#define READ_FIELD(x) ((x) + 1)\n"
+           "int tu2_helper(int x);\n"
+           "#endif\n"))
+
+    (def TU2_C (path/join TMP "tu2.c"))
+    (fs/write TU2_C
+      (str "#include <defs.h>\n"
+           "static int secret(int x) { return x * 3 + 1; }\n"
+           "static int g_cnt = 5;\n"
+           "int tu2_helper(int x) { g_cnt += 2; return secret(x) + g_cnt; }\n"))
+
+    (def MAIN_C (path/join TMP "main.c"))
+    (fs/write MAIN_C
+      (str "#include <stdio.h>\n"
+           "#include <stdlib.h>\n"
+           "#include <string.h>\n"
+           "#include <stdarg.h>\n"
+           "#include <setjmp.h>\n"
+           "#include <stddef.h>\n"
+           "#include <math.h>\n"
+           "#include <defs.h>\n"
+           "\n"
+           "typedef struct {\n"
+           "  const char *name;\n"
+           "  unsigned short id;\n"
+           "  unsigned short flags;\n"
+           "} Opt;\n"
+           "\n"
+           "/* Unsized global struct array with embedded string literals (tests .rodata isolation) */\n"
+           "static const Opt opts[] = {\n"
+           "  { \"alpha\", 1, 0 },\n"
+           "  { \"beta\",  2, 3 },\n"
+           "  { \"gamma\", 3, 7 },\n"
+           "  { 0, 0, 0 }\n"
+           "};\n"
+           "\n"
+           "typedef struct Node {\n"
+           "  int tag;\n"
+           "  union {\n"
+           "    int iv;\n"
+           "    double dv;\n"
+           "    struct { short hi; short lo; };\n"
+           "  };\n"
+           "  int my_field;\n"
+           "} Node;\n"
+           "\n"
+           "static const char months[3][4] = { \"Jan\", \"Feb\", \"Mar\" };\n"
+           "static const int desig_arr[5] = { [2] = 20, [4] = 40 };\n"
+           "static int secret(int x) { return x + 100; }\n"
+           "\n"
+           "static int apply_op(int (*fn)(int, int), int a, int b) { return fn(a, b) + (*fn)(b, a); }\n"
+           "static int mul_fn(int a, int b) { return a * b; }\n"
+           "\n"
+           "static int va_sum(int n, ...) {\n"
+           "  va_list ap;\n"
+           "  va_start(ap, n);\n"
+           "  int s = 0;\n"
+           "  for (int i = 0; i < n; i++) s += va_arg(ap, int);\n"
+           "  va_end(ap);\n"
+           "  return s;\n"
+           "}\n"
+           "\n"
+           "static int cmp_int(const void *a, const void *b) {\n"
+           "  return *(const int *)a - *(const int *)b;\n"
+           "}\n"
+           "\n"
+           "static jmp_buf g_jb;\n"
+           "static void jump_back(int v) { longjmp(g_jb, v); }\n"
+           "\n"
+           "static int next_id(void) { static int seq = 10; return ++seq; }\n"
+           "\n"
+           "int main(int argc, char **argv) {\n"
+           "  (void)argc; (void)argv;\n"
+           "  /* Preprocessor chains, pasting, stringification, Blue Paint */\n"
+           "  int pp1 = INDIRECT_ADD(ADD)(19, 23);\n"
+           "  if (pp1 != 42) return 10;\n"
+           "  if (strcmp(STR(hello_s1), \"hello_s1\") != 0) return 11;\n"
+           "  Node n; n.tag = 2; n.hi = 11; n.lo = 22; n.my_field = 99;\n"
+           "  Node *obj = &n;\n"
+           "#define my_field obj->my_field\n"
+           "  if (READ_FIELD(my_field) != 100) return 12;\n"
+           "#undef my_field\n"
+           "\n"
+           "  /* Struct copy, offsetof, anonymous nested union/struct, designated array */\n"
+           "  Node n2 = n;\n"
+           "  if (n2.hi != 11 || n2.lo != 22 || n2.my_field != 99) return 13;\n"
+           "  if (offsetof(Node, my_field) < sizeof(int) * 2) return 14;\n"
+           "  if (desig_arr[0] != 0 || desig_arr[2] != 20 || desig_arr[4] != 40) return 15;\n"
+           "  if (strcmp(months[1], \"Feb\") != 0) return 16;\n"
+           "\n"
+           "  /* Unsized global struct array with embedded strings */\n"
+           "  if (strcmp(opts[0].name, \"alpha\") != 0 || strcmp(opts[2].name, \"gamma\") != 0 || opts[2].flags != 7) return 17;\n"
+           "\n"
+           "  /* Multi-TU static isolation */\n"
+           "  if (secret(5) != 105 || tu2_helper(4) != 20) return 18;\n"
+           "\n"
+           "  /* Switch fallthrough + nested loop continue + goto */\n"
+           "  int acc = 0;\n"
+           "  for (int i = 0; i < 4; i++) {\n"
+           "    switch (i) {\n"
+           "      case 0: acc += 1; break;\n"
+           "      case 1: continue;\n"
+           "      case 2: acc += 10;\n"
+           "      case 3: acc += 5; break;\n"
+           "    }\n"
+           "  }\n"
+           "  if (acc != 21) return 19;\n"
+           "  goto skip_bad;\n"
+           "  return 99;\n"
+           "skip_bad:\n"
+           "\n"
+           "  /* Function pointers, va_arg, static locals */\n"
+           "  if (apply_op(mul_fn, 3, 4) != 24) return 20;\n"
+           "  if (va_sum(5, 1, 2, 3, 4, 5) != 15) return 21;\n"
+           "  if (next_id() != 11 || next_id() != 12) return 22;\n"
+           "\n"
+           "  /* setjmp/longjmp in ALL three forms: init, assign, if-expr */\n"
+           "  int r1 = setjmp(g_jb);\n"
+           "  if (r1 == 0) jump_back(55);\n"
+           "  if (r1 != 55) return 23;\n"
+           "  int r2 = 0;\n"
+           "  r2 = setjmp(g_jb);\n"
+           "  if (r2 == 0) jump_back(66);\n"
+           "  if (r2 != 66) return 24;\n"
+           "  if (setjmp(g_jb) == 0) { jump_back(77); return 25; }\n"
+           "\n"
+           "  /* SSE2 float/double ops, NaN, unsigned 64-bit conversions */\n"
+           "  double a = 3.5, b = 1.25;\n"
+           "  double c = (a + b) * 2.0 - 0.5; /* 9.0 */\n"
+           "  float f = (float)c;\n"
+           "  if ((int)f != 9 || !(a > b) || (a < b)) return 26;\n"
+           "  unsigned long big = 0x9000000000000000UL;\n"
+           "  double dbig = (double)big;\n"
+           "  unsigned long big2 = (unsigned long)dbig;\n"
+           "  if (big2 != big) return 27;\n"
+           "  double z = 0.0; double nanv = z / z;\n"
+           "  if (nanv == nanv || !(nanv != nanv) || nanv < 0.0 || nanv > 0.0) return 28;\n"
+           "  /* Audit regressions: ternary true-branch cast, strtol(\"0\", 0), %.80d precision */\n"
+           "  int tcond = 1;\n"
+           "  double td = tcond ? 1 : 2.5;\n"
+           "  if (td < 0.9 || td > 1.1) return 33;\n"
+           "  char *ep = 0;\n"
+           "  long z0 = strtol(\"0\", &ep, 0);\n"
+           "  if (z0 != 0 || !ep || *ep != 0) return 34;\n"
+           "  char pbuf[128];\n"
+           "  snprintf(pbuf, sizeof(pbuf), \"%.80d\", 7);\n"
+           "  if (strlen(pbuf) != 80 || pbuf[79] != '7') return 35;\n"
+           "\n"
+           "  /* s1_libc.c runtime: qsort, snprintf, strtod, FILE I/O, getenv */\n"
+           "  int arr[5] = { 5, 1, 4, 2, 3 };\n"
+           "  qsort(arr, 5, sizeof(int), cmp_int);\n"
+           "  if (arr[0] != 1 || arr[4] != 5) return 29;\n"
+           "  char buf[64];\n"
+           "  snprintf(buf, sizeof(buf), \"%s:%d:%.1f\", \"ok\", 42, 7.5);\n"
+           "  if (strcmp(buf, \"ok:42:7.5\") != 0) return 30;\n"
+           "  double pv = strtod(\"12.5\", 0);\n"
+           "  if ((int)(pv * 10.0) != 125) return 31;\n"
+           "  /* Clamped extreme exponents & NaN/Inf/large-double vsnprintf safety */\n"
+           "  double huge = strtod(\"1e999999\", 0);\n"
+           "  double tiny = strtod(\"1e-999999\", 0);\n"
+           "  double hp = strtod(\"0x1p999999\", 0);\n"
+           "  if (!isinf(huge) || tiny != 0.0 || !isinf(hp)) return 36;\n"
+           "  char fbuf[64];\n"
+           "  snprintf(fbuf, sizeof(fbuf), \"%f %f %.1f\", nanv, huge, 1e25);\n"
+           "  if (strstr(fbuf, \"nan\") == 0 || strstr(fbuf, \"inf\") == 0 || strstr(fbuf, \"e+25\") == 0) return 37;\n"
+           "  const char *ev = getenv(\"S1_TEST_ENV\");\n"
+           "  if (!ev || strcmp(ev, \"magic_val\") != 0) return 32;\n"
+           "  printf(\"STAGE1_ALL_OK %s\\n\", buf);\n"
+           "  return 0;\n"
+           "}\n"))
+
+    (def OUT_BIN (path/join TMP "s1_test_prog"))
+    (let ((cr (proc/run (list S1_BIN "-I" S1_SYSROOT "-I" INC_DIR S1_LIBC TU2_C MAIN_C "-o" OUT_BIN))))
+      (check "Stage-1 compiles multi-TU C89 + s1_libc.c" (get cr "code") 0)
+      (when (not (= (get cr "code") 0))
+        (eprintln (str "Stage-1 stderr: " (get cr "err" ""))))
+      (when (= (get cr "code") 0)
+        (let ((rr (proc/run (list OUT_BIN) (map "env" (map "S1_TEST_ENV" "magic_val")))))
+          (check "Stage-1 output binary exits 0" (get rr "code") 0)
+          (check "Stage-1 output binary stdout" (str/trim (get rr "out" "")) "STAGE1_ALL_OK ok:42:7.5"))))
+
+    ; 3. Fail-closed regressions (inline asm, struct-by-value call/return, #if nesting overflow)
+    (let ((asm-c (path/join TMP "bad_asm.c"))
+          (sbv-c (path/join TMP "bad_sbv.c"))
+          (sret-c (path/join TMP "bad_sret.c"))
+          (bad-out (path/join TMP "bad.out")))
+      (fs/write asm-c "int main(void){ __asm__(\"nop\"); return 0; }\n")
+      (fs/write sbv-c "struct P { int x; int y; }; int f(struct P p){ return p.x; } int main(void){ struct P a; a.x=1; return f(a); }\n")
+      (fs/write sret-c "struct P { int x; int y; }; struct P f(void){ struct P a; a.x=1; return a; } int main(void){ return 0; }\n")
+      (let ((ra (proc/run (list S1_BIN asm-c "-o" bad-out)))
+            (rb (proc/run (list S1_BIN sbv-c "-o" bad-out)))
+            (rc (proc/run (list S1_BIN sret-c "-o" bad-out))))
+        (check "Stage-1 rejects inline asm fail-closed" (not (= (get ra "code") 0)) true)
+        (check "Stage-1 rejects struct pass-by-value fail-closed" (not (= (get rb "code") 0)) true)
+        (check "Stage-1 rejects struct return-by-value fail-closed" (not (= (get rc "code") 0)) true)))
+
+    (println (str "test_stage1: PASSED=" PASS " FAILED=" FAIL)))
+  (catch e
+    (set! FAIL (+ FAIL 1))
+    (eprintln (str "UNCAUGHT ERROR: " e))))
+
+(try (fs/rm TMP) (catch _ nil))
+(when (> FAIL 0) (sys/exit 1))

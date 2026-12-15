@@ -1,0 +1,71 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/compilers/fpc/ext.shimu — Free Pascal Compiler Extension (fpc)
+; ============================================================================
+
+(def FPC_INFO nil)
+
+(defn fpc-detect-impl (ctx)
+  (let ((fp (sys/which "fpc")))
+    (if (nil? fp)
+      (map "ready" false "detail" "fpc not found on PATH (apt install fpc / brew install fpc)")
+      (let ((vr (try (proc/run (list fp "-iV") (map "timeout_ms" 5000 "stdin" ""))
+                     (catch _ (map "code" 1 "out" ""))))
+            (ver (str/trim (get vr "out" ""))))
+        (if (not (= (get vr "code" 1) 0))
+          (map "ready" false "detail" (str fp " failed version check"))
+          (map "ready" true "path" fp "version" ver "detail" (str fp " (Free Pascal " ver ")")))))))
+
+(defn fpc/info ()
+  (when (nil? FPC_INFO) (set! FPC_INFO (fpc-detect-impl (map))))
+  FPC_INFO)
+
+(defn fpc/compile (src out opts)
+  (let ((info (fpc/info))
+        (o (if (nil? opts) (map) opts)))
+    (when (not (get info "ready" false)) (error "fpc/compile: fpc not found"))
+    (let ((mode (get o "mode" "objfpc"))
+          (flgs (get o "flags" (list)))
+          (extra (list)) (i 0))
+      (when (not (list? flgs)) (error "fpc/compile: flags must be a list"))
+      (while (< i (len flgs)) (set! extra (push extra (nth flgs i))) (set! i (+ i 1)))
+      (let ((unit-dir (fs/mktemp "shimu_fpc_obj_" true)))
+        (let ((r (try
+                   (let ((argv (concat (list (get info "path") (str "-M" mode) (str "-FU" unit-dir) (str "-o" out))
+                                       (push extra src))))
+                     (proc/run argv))
+                   (catch e (try (fs/rm unit-dir) (catch _ nil)) (error e)))))
+          (try (fs/rm unit-dir) (catch _ nil))
+          (when (not (= (get r "code") 0))
+            (error (str "fpc/compile failed:\n" (get r "out" "") (get r "err" ""))))
+          out)))))
+
+(defn fpc/run (src args opts)
+  (let ((o (if (nil? opts) (map) opts))
+        (info (fpc/info))
+        (key (str (get info "version" "") "|" (json/encode o)))
+        (bin (ext/compile-cache (str "fpc_" (path/stem src)) (list src) key
+                                (fn (tmp) (fpc/compile src tmp o))))
+        (argv (list bin)) (i 0))
+    (while (< i (len args)) (set! argv (push argv (nth args i))) (set! i (+ i 1)))
+    (proc/run argv)))
+
+(ext/define (map
+  "name"     "fpc"
+  "kind"     "compiler"
+  "version"  "1.0.0"
+  "summary"  "Free Pascal compiler extension (Turbo Pascal / Object Pascal / Free Vision)"
+  "license"  "GPL/LGPL (upstream Free Pascal)"
+  "upstream" (map "url" "https://www.freepascal.org/" "ref" "fpc")
+  "requires" (list)
+  "needs"    (list "exec" "fs-read" "fs-write")
+  "detect"   fpc-detect-impl
+  "api"      (map "info" fpc/info "compile" fpc/compile "run" fpc/run)
+  "exports"  (fn (ctx) (set! FPC_INFO (fpc-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (if (or (= (len args) 0) (= (nth args 0) "--version") (= (nth args 0) "-iV"))
+                 (do (println (json/encode (fpc/info))) 0)
+                 (let ((r (fpc/run (nth args 0) (rest args) (map))))
+                   (when (> (str/len (get r "out" "")) 0) (print (get r "out")))
+                   (when (> (str/len (get r "err" "")) 0) (eprintln (get r "err")))
+                   (get r "code"))))))

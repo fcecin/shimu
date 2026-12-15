@@ -1,0 +1,30 @@
+{
+  "handles": [
+    {
+      "use": "ext",
+      "verb": "inspect",
+      "priority": 50,
+      "exts": [
+        ".sqlite",
+        ".sqlite3",
+        ".db"
+      ],
+      "badge": "SQLite",
+      "label": "ext/libs/sqlite (schema)",
+      "probe": {
+        "file": "$EXT_DATA/sqlite/shimu_sqlite$EXE"
+      }
+    },
+    {
+      "use": "ext",
+      "verb": "inspect",
+      "priority": 52,
+      "magic_ascii": "SQLite format 3",
+      "badge": "SQLite",
+      "label": "ext/libs/sqlite (schema)",
+      "probe": {
+        "file": "$EXT_DATA/sqlite/shimu_sqlite$EXE"
+      }
+    }
+  ]
+}

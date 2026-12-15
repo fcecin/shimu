@@ -1,0 +1,108 @@
+#!/usr/bin/env shimu
+; base/lang/arexx/test_arexx.shimu — Self-test for Commodore Amiga ARexx & IBM VM/CMS REXX
+
+(def RX_LIB_ONLY true)
+(defn _find-base (rel)
+  (let ((dh (try SHIMU_HOME (catch _ (env/get "SHIMU_HOME" ""))))
+        (h  (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (cond
+      ((and (> (str/len dh) 0) (fs/file? (path/join dh rel))) (path/join dh rel))
+      ((fs/file? rel) rel)
+      ((fs/file? (path/basename rel)) (path/basename rel))
+      ((and (> (str/len h) 0) (fs/file? (path/join h "shimu" rel))) (path/join h "shimu" rel))
+      (else rel))))
+(load (_find-base "base/lang/arexx/rexx.shimu"))
+
+(def PASS 0) (def FAIL 0)
+(defn chk (lbl got want)
+  (if (= got want) (set! PASS (+ PASS 1))
+    (do (set! FAIL (+ FAIL 1)) (eprintln (str "FAIL [" lbl "]: got=[" got "] want=[" want "]")))))
+
+(defn run-rx (dialect code args)
+  (set! RX_OUT_CAP "")
+  (let ((r (rx-run code dialect args)) (out RX_OUT_CAP))
+    (set! RX_OUT_CAP nil)
+    (map "out" out "val" (get r "val"))))
+
+; 1. Compound stems + default stem value + unassigned var rule
+(let ((r (run-rx "amiga" "/* test */\na. = 0\na.1 = 10\na.2 = 32\nsum = a.1 + a.2 + a.99\nSAY sum UNASSIGNED" (list))))
+  (chk "stems & unassigned name" (get r "out") "42 UNASSIGNED\n"))
+
+; 2. PARSE ARG, PARSE VALUE, PARSE VERSION (Amiga vs CMS)
+(let ((ra (run-rx "amiga" "/* a */\nPARSE VERSION l v . .\nPARSE VALUE 'Jay Miner 1985' WITH f rest\nPARSE ARG x y\nSAY l v f rest x y" (list "hello world")))
+      (rc (run-rx "cms"   "/* c */\nPARSE VERSION l v .\nSAY l v" (list))))
+  (chk "PARSE Amiga" (get ra "out") "ARexx 1.15 Jay Miner 1985 hello world\n")
+  (chk "PARSE CMS"   (get rc "out") "REXX370 3.46\n"))
+
+; 3. DO loops, LEAVE, ITERATE, SELECT/WHEN/OTHERWISE, PROCEDURE EXPOSE, recursion
+(let ((r (run-rx "amiga" "/* loops */\ntotal = 0\nDO i = 1 TO 10 BY 1\n  IF i = 5 THEN ITERATE\n  IF i = 8 THEN LEAVE\n  total = total + i\nEND\nCALL BUMP 7\nSAY total RESULT FACT(6) D2X(255) REVERSE('AGIMA')\nEXIT 0\nBUMP: PROCEDURE EXPOSE total\n  PARSE ARG d\n  total = total + d\n  RETURN total\nFACT: PROCEDURE\n  PARSE ARG n\n  IF n <= 1 THEN RETURN 1\n  RETURN n * FACT(n - 1)" (list))))
+  (chk "DO/LEAVE/ITERATE/PROCEDURE EXPOSE/BIFs" (get r "out") "30 30 720 FF AMIGA\n"))
+
+; 4. Regressions: IF..THEN DO inside DO, SELECT/WHEN..THEN DO/OTHERWISE, WHEN next-line, CALL nested comma, EXIT from CALL, \==, DATATYPE(x,'W')
+(let ((r1 (run-rx "amiga" "/* c1 */\nDO i = 1 TO 3\n  IF i = 2 THEN DO\n    SAY 'two'\n  END\n  SAY i\nEND" (list)))
+      (r2 (run-rx "amiga" "/* c1b */\nSELECT\n  WHEN 1=1 THEN DO\n    SAY 'a'\n  END\n  OTHERWISE SAY 'b'\nEND" (list)))
+      (r3 (run-rx "amiga" "/* m10 */\nSELECT\n  WHEN 1=1 THEN\n    SAY 'nl'\n  OTHERWISE SAY 'no'\nEND" (list)))
+      (r4 (run-rx "amiga" "/* m9 */\nCALL SHOW MAX(1,2), 'a,b'\nEXIT\nSHOW: PARSE ARG x, y\n  SAY x '|' y\n  RETURN" (list)))
+      (r5 (run-rx "amiga" "/* m8 */\nCALL QUITME\nSAY 'unreachable'\nEXIT\nQUITME: EXIT 3" (list)))
+      (r6 (run-rx "amiga" "/* l6 */\nSAY ('a' \\== 'b') ('a' \\== 'a') DATATYPE('42','W') DATATYPE('hi','W')" (list))))
+  (chk "nested IF..THEN DO inside DO loop" (get r1 "out") "1\ntwo\n2\n3\n")
+  (chk "SELECT WHEN..THEN DO + OTHERWISE" (get r2 "out") "a\n")
+  (chk "SELECT WHEN..THEN next-line stmt" (get r3 "out") "nl\n")
+  (chk "CALL comma inside parens/quotes" (get r4 "out") "2 | a,b\n")
+  (chk "EXIT inside CALL terminates program" (and (= (get r5 "out") "") (= (get r5 "val") "3")) true)
+  (chk "strict \\== and DATATYPE(x,'W')" (get r6 "out") "1 0 1 0\n"))
+
+; 5. Regressions: end=/do= assignment, INT64_MAX DO loop, O(log e) **, INT64_MIN div/ABS, EXPOSE compound, unclosed DO, multi-label, IF(1=1)THEN, single-var PARSE
+(let ((r1 (run-rx "amiga" "DO i = 1 TO 3; end = i * 10; SAY end; END" (list)))
+      (r2 (run-rx "amiga" "do = 5; SAY do" (list)))
+      (r3 (run-rx "amiga" "DO i = 9223372036854775806 TO 9223372036854775807; SAY i; END" (list)))
+      (r4 (run-rx "amiga" "SAY (1 ** 1000000000) ((-1) ** 1000000001)" (list)))
+      (r5 (run-rx "amiga" "i = 1; a.1 = 'hello'; CALL sub; EXIT; sub: PROCEDURE EXPOSE i a.i; SAY a.i; RETURN" (list)))
+      (r6 (run-rx "amiga" "L1: L2: IF (1=1)THEN SAY 'ok'; PARSE VALUE '  hi  ' WITH x; SAY '[' || x || ']'" (list)))
+      (e1 (try (do (run-rx "amiga" "SAY (-9223372036854775808) / -1" (list)) "") (catch e (to-str e))))
+      (e2 (try (do (run-rx "amiga" "SAY ABS(-9223372036854775808)" (list)) "") (catch e (to-str e))))
+      (e3 (try (do (run-rx "amiga" "DO; SAY 'unclosed'" (list)) "") (catch e (to-str e)))))
+  (chk "end = assignment inside DO loop" (get r1 "out") "10\n20\n30\n")
+  (chk "do = assignment at top level" (get r2 "out") "5\n")
+  (chk "counted DO loop terminates cleanly at INT64_MAX" (get r3 "out") "9223372036854775806\n9223372036854775807\n")
+  (chk "O(log e) exponentiation with huge exponent" (get r4 "out") "1 -1\n")
+  (chk "PROCEDURE EXPOSE expands compound variable names" (get r5 "out") "hello\n")
+  (chk "multi-label, IF(1=1)THEN, single-var PARSE verbatim" (get r6 "out") "ok\n[  hi  ]\n")
+  (chk "INT64_MIN div/ABS overflow & unclosed DO error"
+       (and (str/contains? e1 "overflow") (str/contains? e2 "overflow") (str/contains? e3 "missing END")) true))
+
+; 6. Round 10 regressions: keyword-named assignments (address=/leave=/procedure=), SELECT WHEN(...), DO (1=1)
+(let ((r1 (run-rx "amiga" "address = 'echo NO_EXEC'; leave = 5; drop = 9; say = 42; SAY address '|' leave '|' drop '|' say" (list)))
+      (r2 (run-rx "amiga" "SAY sub()\nEXIT\nsub:\n  procedure = 7\n  RETURN procedure" (list)))
+      (r3 (run-rx "amiga" "x = 1; SELECT; WHEN(x = 1) THEN SAY 'HIT'; OTHERWISE SAY 'MISS'; END" (list)))
+      (r4 (run-rx "amiga" "DO (1 = 1); SAY 'OK'; END" (list))))
+  (chk "keyword-named assignments (address/leave/drop/say) do not dispatch statements"
+       (get r1 "out") "echo NO_EXEC | 5 | 9 | 42\n")
+  (chk "procedure = 7 assignment inside sub is not swallowed as PROCEDURE directive"
+       (get r2 "out") "7\n")
+  (chk "SELECT matches spaceless WHEN(cond)" (get r3 "out") "HIT\n")
+  (chk "DO (1 = 1) runs as counted loop, not DO var = start TO stop" (get r4 "out") "OK\n"))
+
+; 7. Round 11 regressions: ADDRESS VALUE no-exec, else= assign after IF, DO\tWHILE / DO while= / DO WHILE(...), DO 1=1, rx-split-kw parens
+(let ((r1 (run-rx "amiga" "ADDRESS VALUE 'echo PWNED'; ADDRESS 'MY HOST'; SAY 'SAFE'" (list)))
+      (r2 (run-rx "amiga" "IF 1 = 1 THEN SAY 'yes'; else = 42; SAY else; IF 1 = 0 THEN SAY 'no'; else = 99; SAY else" (list)))
+      (r3 (run-rx "amiga" "x = 0\nDO\tWHILE\tx < 2\n  x = x + 1\nEND\nDO while = 1 TO 2\n  SAY while\nEND\ny = 0; DO WHILE(y < 3); y = y + 1; END; SAY x y" (list)))
+      (r4 (run-rx "amiga" "DO 1 = 1; SAY 'one'; END; then = 1; IF (then = 1) THEN SAY 't'; to = 1; DO i = (to) TO 2; SAY i; END; with = 'a b'; PARSE VALUE (with) WITH p q; SAY p q" (list))))
+  (chk "ADDRESS VALUE and quoted host name do not execute shell commands" (get r1 "out") "SAFE\n")
+  (chk "else = assignment after IF is not hijacked as ELSE branch" (get r2 "out") "yes\n42\n99\n")
+  (chk "DO tab-WHILE, DO while = 1 TO N, and DO WHILE(cond) work properly" (get r3 "out") "1\n2\n2 3\n")
+  (chk "DO 1 = 1 and parenthesized keyword variables in IF/DO/PARSE work" (get r4 "out") "one\nt\n1\n2\na b\n"))
+
+; 8. Round 12 regressions: spaceless ADDRESS VALUE(...) / VALUE'...' / VALUE+1 and doubled-quote host names do not exec
+(let ((r1 (run-rx "amiga" "ADDRESS VALUE('host') 'echo PWNED1'; ADDRESS VALUE'a' 'echo PWNED2'; ADDRESS VALUE+1 'echo PWNED3'; ADDRESS 'A''echo PWNED4 #'''; ADDRESS \"A\"\"echo PWNED5 #\"\"\"; SAY 'SAFE2'" (list))))
+  (chk "spaceless ADDRESS VALUE and doubled-quote host names do not execute shell commands" (get r1 "out") "SAFE2\n"))
+
+(let ((parsed (run-rx "amiga" "x = 'hello world'\nPARSE VAR x\ta b\nSAY a b" (list)))
+      (called (run-rx "cms" "CALL sub\t42\nSAY RESULT\nEXIT\nsub: RETURN ARG(1)" (list)))
+      (commented (run-rx "amiga" "SAY 20 /* outer\n/* nested */ done */ + 22\nSAY 7" (list))))
+  (chk "PARSE VAR accepts a tab before the template" (get parsed "out") "hello world\n")
+  (chk "CALL accepts a tab before the arguments" (get called "out") "42\n")
+  (chk "newlines inside nested comments stay inside the clause" (get commented "out") "42\n7\n"))
+
+(println (str "lang/arexx test_arexx.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
+(if (> FAIL 0) (sys/exit 1) (sys/exit 0))

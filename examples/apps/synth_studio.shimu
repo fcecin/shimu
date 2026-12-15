@@ -1,0 +1,638 @@
+#!/usr/bin/env shimu
+; examples/apps/synth_studio.shimu - chiptune synthesizer and MML (Music Macro Language) composer.
+;
+; The tool reads a song in MML, makes the samples of each track with audio/seq, mixes the
+; tracks with audio/mix, and writes a 16-bit PCM WAV file with audio/wav-encode. It reads the
+; file again and checks its header with bytes/unpack-le. It shows the RMS and peak envelope
+; with chart/sparkline, and it draws a piano roll and the waveform as SVG.
+;
+; Each command returns a result map {"code" "out" "err"}, and only `main` prints it. Thus the
+; self-test runs the same code as the command line. The file is short on purpose, because in
+; the POSIX sh runtime each value of the program slows each later step.
+
+(def PROG "synth_studio")
+
+(def USAGE "Usage: synth_studio.shimu render <song> [--out FILE.wav] [--svg FILE.svg] [options]
+       synth_studio.shimu play <song> [--rate HZ]
+       synth_studio.shimu notes <song>
+       synth_studio.shimu info <file.wav>
+       synth_studio.shimu presets
+       synth_studio.shimu repl
+       synth_studio.shimu --self-test | --help
+
+<song> is a preset name, an .mml file, or MML text in the --mml option.
+
+Commands:
+  render   Make the samples of the song. Print the RMS and peak envelope and a SHA-256
+           fingerprint of the samples. --out writes a WAV file, then the tool reads it
+           again and checks its header. --svg writes a piano roll and the waveform.
+  play     Make the samples and play them on the speakers (audio/play)
+  notes    Print the notes of each track
+  info     Check the header of a WAV file and show its envelope and its SHA-256
+  presets  List the built-in songs
+  repl     Type MML lines. Also :play, :save FILE, :svg FILE, :preset NAME, :quit
+
+MML (letters can be upper or lower case, spaces are optional):
+  C D E F G A B   A note. Then # or + for sharp or - for flat, a length, and dots: C#8.
+  R               A rest, with a length and dots as for a note (P is the same)
+  ^N              Make the last note or rest longer by length N: C4^16
+  ON  < >         Octave 0..8 (O4 has middle C). < is one octave down, > is one octave up.
+  LN              Default length: 1 whole, 2 half, 4 quarter, 8 eighth ... 96
+  TN              Tempo in quarter notes for each minute (20..900, default 120)
+  VN              Volume 0..15 (default 10)
+  WN              Waveform: W0 sine, W1 square, W2 triangle, W3 saw, W4 noise, or Wsine,
+                  Wsquare, Wtri, Wsaw, Wnoise (default square)
+  @A,D,S,R        Envelope: attack ms, decay ms, sustain 0..1000, release ms
+                  (default @5,30,700,40)
+  ;               Starts the next track. All the tracks play at the same time.
+  In an .mml file, a line that starts with % is a comment.
+
+Options:
+  --mml TEXT       MML text in place of <song>
+  --out FILE       render: write a WAV file
+  --svg FILE       render: write the piano roll and the waveform as SVG
+  --rate HZ        Sample rate 8000..48000 (default 22050)
+  --gain G         Mix gain in 1/1000 (0..4000). The default is 1000 divided by the number
+                   of tracks, so that the mix cannot clip.
+  --windows N      Windows of the envelope (8..1000, default 120)
+  --width N        SVG width in pixels (400..3000, default 900)
+  -h, --help       Show this text
+  --self-test      Run the built-in checks
+
+Exit: 0 = success, 1 = error, 2 = incorrect command line")
+
+; ---- Results and the command line -------------------------------------------
+(def USAGE-TAG "usage: ")
+(defn result (code out err) (map "code" code "out" out "err" err))
+(defn usage-error (msg) (error (str USAGE-TAG msg)))
+
+; parse-cli returns {"opts" map "args" list}. FLAGS gives "bool" or "value" for each option.
+(defn parse-cli (argv flags)
+  (let ((opts (map)) (args (list)) (i 0) (n (len argv)))
+    (while (< i n)
+      (let ((a (nth argv i)))
+        (cond
+          ((= a "-h") (set! opts (assoc opts "--help" true)))
+          ((or (not (str/starts-with? a "--")) (= a "--")) (set! args (push args a)))
+          (else
+            (let ((pair (or (str/split-once a "=") (list a nil)))
+                  (name (first pair)) (value (nth pair 1)) (kind (get flags name)))
+              (cond
+                ((nil? kind) (usage-error (str "unknown option " name)))
+                ((= kind "bool")
+                  (unless (nil? value) (usage-error (str name " takes no value")))
+                  (set! opts (assoc opts name true)))
+                ((not (nil? value)) (set! opts (assoc opts name value)))
+                ((< (+ i 1) n) (set! i (+ i 1)) (set! opts (assoc opts name (nth argv i))))
+                (else (usage-error (str name " needs a value"))))))))
+      (set! i (+ i 1)))
+    (map "opts" opts "args" args)))
+
+(defn int-opt (opts name default lo hi)
+  (if (has? opts name)
+    (let ((n (try (to-int (get opts name)) (catch e nil))))
+      (when (or (nil? n) (< n lo) (> n hi)) (usage-error (str name " must be an integer in " lo ".." hi)))
+      n)
+    default))
+
+; ---- MML --------------------------------------------------------------------
+(def NOTE-NAMES (list "C" "C#" "D" "D#" "E" "F" "F#" "G" "G#" "A" "A#" "B"))
+(def SEMITONES (map "C" 0 "D" 2 "E" 4 "F" 5 "G" 7 "A" 9 "B" 11))
+(def WAVES (list "sine" "square" "triangle" "saw" "noise"))
+(def WAVE-ALIASES (list (list "WTRIANGLE" "W2") (list "WSINE" "W0") (list "WSQUARE" "W1") (list "WTRI" "W2")
+                        (list "WSAW" "W3") (list "WNOISE" "W4")))
+
+(defn note-name (m) (str (nth NOTE-NAMES (% m 12)) (- (/ m 12) 1)))
+(defn mml-error (tok) (error (str "MML: invalid token " tok)))
+
+; mml-tokens changes the waveform names to numbers, puts a space before each command and
+; splits the text. Builtins do this work, because a shimu loop over each character is slow in
+; the POSIX sh runtime.
+(defn mml-tokens (text)
+  (let ((u (str/upper text))
+        (w (if (glob/match? "*W[A-Z]*" u) (list/reduce (fn (acc p) (str/replace acc (first p) (nth p 1))) u WAVE-ALIASES) u)))
+    (str/split-ws
+      (-> w (str/replace "A" " A") (str/replace "B" " B") (str/replace "C" " C") (str/replace "D" " D") (str/replace "E" " E")
+            (str/replace "F" " F") (str/replace "G" " G") (str/replace "R" " R") (str/replace "P" " P") (str/replace "O" " O")
+            (str/replace "T" " T") (str/replace "L" " L") (str/replace "V" " V") (str/replace "W" " W") (str/replace "@" " @")
+            (str/replace "<" " <") (str/replace ">" " >") (str/replace "^" " ^")))))
+
+(defn arg-int (text tok lo hi)
+  (let ((n (if (or (= text "") (glob/match? "*[!0-9]*" text) (> (str/len text) 6)) nil (to-int text))))
+    (if (and n (>= n lo) (<= n hi)) n (mml-error tok))))
+
+; parse-length reads "8.." as (8 2), a length and its dots. Text without digits keeps the
+; default length.
+(defn parse-length (text default tok)
+  (let ((digits (str/trim-right text ".")) (dots (- (str/len text) (str/len digits))))
+    (when (> dots 3) (mml-error tok))
+    (if (= digits "")
+      (if default (list (first default) (+ (nth default 1) dots)) (mml-error tok))
+      (list (arg-int digits tok 1 96) dots))))
+
+; length-us gives the time of a length at a tempo in microseconds. A whole note has 4 beats,
+; and each dot adds half of the time before it.
+(defn length-us (tempo len)
+  (let ((p (math/pow 2 (nth len 1))))
+    (/ (* (/ 240000000 tempo) (- (* 2 p) 1)) (* (first len) p))))
+
+; parse-track gives the events of one track. An event is {"start" "dur" "midi"} in
+; microseconds. A note also has "wave" "vol" "env". A rest has midi nil.
+(defn parse-track (text)
+  (let ((octave 4) (deflen (list 4 0)) (tempo 120) (vol 10) (wave 1) (env (list 5 30 700 40)) (t 0) (events (list))
+        (add (fn (e) (set! events (push events e)) (set! t (+ t (get e "dur"))))))
+    (list/map
+      (fn (tok)
+        (let ((c (str/slice tok 0 1)) (arg (str/slice tok 1)))
+          (cond
+            ((has? SEMITONES c)
+              (let ((acc (cond ((or (str/starts-with? arg "#") (str/starts-with? arg "+")) 1) ((str/starts-with? arg "-") -1) (else 0)))
+                    (m (+ (* 12 (+ octave 1)) (get SEMITONES c) acc)))
+                (when (or (< m 0) (> m 127)) (mml-error tok))
+                (add (map "start" t "dur" (length-us tempo (parse-length (if (= acc 0) arg (str/slice arg 1)) deflen tok))
+                          "midi" m "wave" wave "vol" vol "env" env))))
+            ((or (= c "R") (= c "P")) (add (map "start" t "dur" (length-us tempo (parse-length arg deflen tok)) "midi" nil)))
+            ((= c "^")
+              (let ((d (length-us tempo (parse-length arg deflen tok))) (e (or (list/last events) (mml-error tok))))
+                (set! events (push (list/init events) (assoc e "dur" (+ (get e "dur") d))))
+                (set! t (+ t d))))
+            ((= c "O") (set! octave (arg-int arg tok 0 8)))
+            ((or (= c "<") (= c ">"))
+              (set! octave (+ octave (if (= c "<") -1 1)))
+              (when (or (!= arg "") (< octave 0) (> octave 8)) (mml-error tok)))
+            ((= c "L") (set! deflen (parse-length arg nil tok)))
+            ((= c "T") (set! tempo (arg-int arg tok 20 900)))
+            ((= c "V") (set! vol (arg-int arg tok 0 15)))
+            ((= c "W") (set! wave (arg-int arg tok 0 4)))
+            ((= c "@")
+              (let ((p (str/split arg ",")))
+                (unless (= (len p) 4) (mml-error tok))
+                (set! env (list/map (fn (iv) (arg-int (nth iv 1) tok 0 (if (= (first iv) 2) 1000 60000))) (list/enumerate p)))))
+            (else (mml-error tok)))))
+      (mml-tokens text))
+    events))
+
+; parse-song removes the comment lines and gives the events of each track.
+(defn parse-song (text)
+  (let ((tracks (list/filter (fn (t) (not (str/blank? t)))
+                  (str/split (str/join (list/filter (fn (l) (not (str/starts-with? (str/trim l) "%"))) (str/lines text)) "\n") ";"))))
+    (when (= (len tracks) 0) (error "MML: the song has no tracks"))
+    (list/map parse-track tracks)))
+
+(defn track-us (events) (if (= (len events) 0) 0 (let ((e (list/last events))) (+ (get e "start") (get e "dur")))))
+(defn song-us (tracks) (apply max (list/map track-us tracks)))
+(defn notes-of (events) (list/filter (fn (e) (get e "midi")) events))
+
+; ---- Synthesis ------------------------------------------------------------------
+(defn voice-of (e) (list (get e "wave") (get e "vol") (get e "env")))
+
+; segments cuts a track into parts with one voice. A rest stays in the part before it.
+(defn segments (events)
+  (let ((segs (list)) (cur (list)) (voice nil))
+    (list/map (fn (e)
+                (when (and (get e "midi") voice (!= (voice-of e) voice))
+                  (set! segs (push segs (list voice cur)))
+                  (set! cur (list)))
+                (when (get e "midi") (set! voice (voice-of e)))
+                (set! cur (push cur e)))
+              events)
+    (if (= (len cur) 0) segs (push segs (list voice cur)))))
+
+; render-track gives the samples of one track. Consecutive rests are merged and each event's
+; sample end is anchored to the cumulative millisecond timeline so short rests/notes never drift.
+(defn render-track (events rate)
+  (apply concat
+    (list/map
+      (fn (seg)
+        (let ((evs (nth seg 1)) (voice (or (first seg) (list 1 10 (list 5 30 700 40))))
+              (env (nth voice 2))
+              (start-ms (/ (get (first evs) "start") 1000))
+              (base-samp (/ (* start-ms rate) 1000))
+              (seq-opts (map "wave" (nth WAVES (first voice)) "sample_rate" rate "amp" (/ (* (nth voice 1) 1000) 15)
+                             "attack_ms" (nth env 0) "decay_ms" (nth env 1) "sustain" (nth env 2) "release_ms" (nth env 3)))
+              (chunks (list)) (cur-len 0) (i 0) (n (len evs)))
+          (while (< i n)
+            (let ((e (nth evs i)))
+              (if (nil? (get e "midi"))
+                (let ((j (+ i 1)) (end-us (+ (get e "start") (get e "dur"))))
+                  (while (and (< j n) (nil? (get (nth evs j) "midi")))
+                    (set! end-us (+ (get (nth evs j) "start") (get (nth evs j) "dur")))
+                    (set! j (+ j 1)))
+                  (let ((want-end (- (/ (* (/ end-us 1000) rate) 1000) base-samp))
+                        (pad (- want-end cur-len)))
+                    (when (> pad 0)
+                      (set! chunks (push chunks (list/repeat pad 0)))
+                      (set! cur-len (+ cur-len pad))))
+                  (set! i j))
+                (let ((ev-s (/ (get e "start") 1000))
+                      (ev-e (/ (+ (get e "start") (get e "dur")) 1000))
+                      (ms (- ev-e ev-s))
+                      (want-end (- (/ (* ev-e rate) 1000) base-samp))
+                      (npcm (if (> ms 0) (audio/seq (str (note-name (get e "midi")) ":" ms) seq-opts) (list)))
+                      (pad (- want-end (+ cur-len (len npcm)))))
+                  (when (> (len npcm) 0)
+                    (set! chunks (push chunks npcm))
+                    (set! cur-len (+ cur-len (len npcm))))
+                  (when (> pad 0)
+                    (set! chunks (push chunks (list/repeat pad 0)))
+                    (set! cur-len (+ cur-len pad)))
+                  (set! i (+ i 1))))))
+          (if (= (len chunks) 0) (list) (apply concat chunks))))
+      (segments events))))
+
+; The default gain is 1000/N for N tracks, so that the sum of full tracks cannot clip.
+(defn default-gain (tracks) (/ 1000 (len tracks)))
+
+(defn render-song (tracks rate gain)
+  (when (> (/ (* (/ (song-us tracks) 1000) rate) 1000) 2646000) (error "the song is too long (the limit is 2646000 samples)"))
+  (audio/mix (list/map (fn (t) (render-track t rate)) tracks) gain))
+
+; ---- Analysis -------------------------------------------------------------------
+; envelope cuts the samples into n windows, and gives (min max rms) for each window.
+(defn envelope (pcm n)
+  (list/map (fn (w) (list (apply min w) (apply max w) (math/isqrt (/ (list/sum (list/zip-with * w w)) (len w)))))
+            (list/chunk pcm (max 1 (/ (+ (len pcm) n -1) n)))))
+
+(defn peaks (env) (list/map (fn (w) (max (math/abs (first w)) (math/abs (nth w 1)))) env))
+; spark draws levels from 0. ; WORKAROUND: chart/sparkline scales from the smallest to the
+; largest value, so a constant loud signal shows as the lowest bar. A first value 0 fixes the
+; scale, and str/slice removes its bar (3 bytes of UTF-8).
+(defn spark (values) (if (= (len values) 0) "" (str/slice (chart/sparkline (concat (list 0) values)) 3)))
+(defn fmt-ms (ms) (str (/ ms 1000) "." (str/pad-left (str (% ms 1000)) 3 "0") " s"))
+(defn percent (v full) (let ((p (/ (* v 1000) full))) (str (/ p 10) "." (% p 10) "%")))
+
+(defn envelope-lines (env)
+  (let ((pk (peaks env)) (rms (list/map list/last env)))
+    (list (str "peak     " (spark pk) " max " (apply max (concat pk (list 0))) " (" (percent (apply max (concat pk (list 0))) 32768) " of full scale)")
+          (str "rms      " (spark rms) " max " (apply max (concat rms (list 0)))))))
+
+; fingerprint gives the SHA-256 of the samples as decimal text with commas. It is the same
+; for each runtime and each sample rate of the same samples.
+(defn fingerprint (pcm) (hash/sha256 (str/join pcm ",")))
+
+; ---- WAV files ------------------------------------------------------------------
+(defn u16 (b i) (bytes/unpack-le (list/slice b i (+ i 2))))
+(defn u32 (b i) (bytes/unpack-le (list/slice b i (+ i 4))))
+(defn fourcc (b i) (str/from-bytes (list/map (fn (x) (if (and (>= x 32) (<= x 126)) x 63)) (list/slice b i (+ i 4)))))
+
+; wav-header walks the chunks of a RIFF/WAVE file with bytes/unpack-le and gives the fields.
+(defn wav-header (b)
+  (let ((n (len b)) (pos 12) (chunks (list)) (fmt nil) (data nil))
+    (unless (and (>= n 44) (= (fourcc b 0) "RIFF") (= (fourcc b 8) "WAVE")) (error "the file is not RIFF/WAVE"))
+    (while (<= (+ pos 8) n)
+      (let ((id (fourcc b pos)) (size (u32 b (+ pos 4))))
+        (when (> (+ pos 8 size) n) (error (str "the chunk '" id "' is longer than the file")))
+        (set! chunks (push chunks (str (str/trim id) " (" size ")")))
+        (when (and (= id "fmt ") (nil? fmt) (>= size 16)) (set! fmt pos))
+        (when (and (= id "data") (nil? data)) (set! data pos))
+        (set! pos (+ pos 8 size (% size 2)))))
+    (unless (and fmt data) (error "the file has no fmt chunk or no data chunk"))
+    (map "riff_size" (u32 b 4) "format" (u16 b (+ fmt 8)) "channels" (u16 b (+ fmt 10)) "rate" (u32 b (+ fmt 12))
+         "byte_rate" (u32 b (+ fmt 16)) "block_align" (u16 b (+ fmt 20)) "bits" (u16 b (+ fmt 22))
+         "data_size" (u32 b (+ data 4)) "chunks" chunks)))
+
+; wav-problems compares the fields of a header with the rules of 16-bit PCM.
+(defn wav-problems (h file-size)
+  (list/compact
+    (list (when (!= (get h "riff_size") (- file-size 8)) "the RIFF size is not the file size minus 8")
+          (when (!= (get h "format") 1) "the format is not PCM (1)")
+          (when (!= (get h "bits") 16) "the samples are not 16-bit")
+          (when (= (get h "channels") 0) "the channel count is 0")
+          (when (!= (get h "block_align") (* 2 (get h "channels"))) "the block align is not 2 bytes for each channel")
+          (when (!= (get h "byte_rate") (* (get h "rate") (get h "block_align"))) "the byte rate is not the rate times the block align")
+          (if (= (get h "block_align") 0)
+            "the block align is 0"
+            (when (!= (% (get h "data_size") (get h "block_align")) 0) "the data size is not a number of blocks")))))
+
+; ---- SVG ------------------------------------------------------------------------
+(def COLORS (list "#38bdf8" "#f472b6" "#a3e635" "#fbbf24" "#c084fc" "#fb923c"))
+
+(defn validate-svg (text)
+  (let ((tree (try (xml/parse text) (catch e (error (str "the SVG is not valid XML: " e))))))
+    (unless (and (= (first tree) "svg") (= (str (svg/render tree) "\n") text))
+      (error "the SVG does not survive a round trip through xml/parse"))
+    tree))
+
+; song-svg draws the piano roll (one row for each semitone) and the waveform (the min/max band
+; and the RMS line of each window of the envelope).
+(defn song-svg (title tracks env width)
+  (let ((l 56) (r (- width 16)) (top 48) (rb 290) (wt 318) (wb 410)
+        (total (max 1 (song-us tracks)))
+        (notes (list/flat-map (fn (it) (list/map (fn (e) (assoc e "track" (first it))) (notes-of (nth it 1)))) (list/enumerate tracks)))
+        (midis (if (> (len notes) 0) (list/map (fn (e) (get e "midi")) notes) (list 60)))
+        (lo (- (apply min midis) 1)) (rows (+ 3 (- (apply max midis) (apply min midis)))) (rh (max 2 (/ (- rb top) rows)))
+        (fx (fn (us) (+ l (/ (* us (- r l)) total))))
+        (fy (fn (m) (- rb (* (+ 1 (- m lo)) rh))))
+        (step (list/find (fn (s) (<= (/ total s) 10)) (list 100000 250000 500000 1000000 2000000 5000000 10000000 30000000 60000000)))
+        (ticks (range 0 (+ 1 (/ total step))))
+        (n (len env)) (mid (/ (+ wt wb) 2)) (amp (/ (- wb wt) 2))
+        (wx (fn (i) (+ l (/ (* i (- r l)) (max 1 (- n 1))))))
+        (wy (fn (v) (- mid (/ (* v amp) 32768)))))
+    (str (svg/render
+           (list "svg" (map "xmlns" "http://www.w3.org/2000/svg" "width" width "height" 440 "viewBox" (str "0 0 " width " 440")
+                            "font-family" "monospace" "font-size" 11)
+             (list "rect" (map "width" width "height" 440 "fill" "#0b1020"))
+             (list "text" (map "x" l "y" 28 "font-size" 16 "fill" "#e2e8f0") title)
+             (list "rect" (map "x" l "y" top "width" (- r l) "height" (- rb top) "fill" "#111827"))
+             (concat (list "g" (map "fill" "#94a3b8"))
+               (list (list "path" (map "stroke" "#1f2937" "d" (str/join (list/map (fn (s) (str "M" (fx (* s step)) " " top "V" wb)) ticks) ""))))
+               (list/map (fn (s) (list "text" (map "x" (fx (* s step)) "y" 436 "text-anchor" "middle") (fmt-ms (/ (* s step) 1000)))) ticks)
+               (list/map (fn (o) (list "text" (map "x" (- l 6) "y" (fy (* 12 o)) "text-anchor" "end") (note-name (* 12 o))))
+                         (range (/ (+ lo 12) 12) (+ 1 (/ (+ lo rows -1) 12)))))
+             (concat (list "g" (map "class" "notes"))
+               (list/map (fn (e) (list "rect" (map "x" (fx (get e "start")) "y" (fy (get e "midi")) "width" (max 1 (- (fx (+ (get e "start") (get e "dur"))) (fx (get e "start")) 1))
+                                                   "height" (- rh 1) "rx" 1 "fill" (nth COLORS (% (get e "track") 6)))
+                                   (list "title" (map) (str "track " (+ 1 (get e "track")) " · " (note-name (get e "midi")) " · "
+                                                            (fmt-ms (/ (get e "start") 1000)) " + " (fmt-ms (/ (get e "dur") 1000))))))
+                         notes))
+             (list "polygon" (map "fill" "#1e3a5f" "points"
+                                  (str/join (list/map (fn (iw) (str (wx (first iw)) "," (wy (nth (nth iw 1) 1))))
+                                                      (concat (list/enumerate env) (list/reverse (list/map (fn (iw) (list (first iw) (list 0 (first (nth iw 1))))) (list/enumerate env)))))
+                                            " ")))
+             (list "polyline" (map "fill" "none" "stroke" "#38bdf8" "points"
+                                   (str/join (list/map (fn (iw) (str (wx (first iw)) "," (wy (nth (nth iw 1) 2)))) (list/enumerate env)) " ")))
+             (concat (list "g" (map "fill" "#cbd5e1"))
+               (list/map (fn (it) (list "text" (map "x" (- r (* 130 (- (len tracks) (first it)))) "y" 28 "fill" (nth COLORS (% (first it) 6)))
+                                        (let ((ns (notes-of (nth it 1))))
+                                          (str "■ " (+ 1 (first it)) " " (if (> (len ns) 0) (nth WAVES (get (first ns) "wave")) "rest") " (" (len ns) ")"))))
+                         (list/enumerate tracks)))))
+         "\n")))
+
+; ---- Songs ------------------------------------------------------------------------
+(def PRESETS (list
+  (list "arpeggio" "Square wave arpeggios over C, Am, F and G, with a triangle bass"
+        "T140 L16 V11 @2,30,500,40 O4 CEG>C<GE CEG>C<GE O3 A>CEAEC O3 A>CEAEC O3 FA>CFC<A O3 FA>CFC<A O3 GB>DGD<B O3 GB>DGD<B;
+T140 O2 W2 V13 @5,60,800,80 L2. C <A F G")
+  (list "chiptune" "Lead, bass and noise drums in three tracks"
+        "T160 L8 O5 W1 V10 @2,40,600,60 E G A G E D C D E4 G4 A2 G A G E D C <A >C D2. R4;
+T160 L2 O3 W2 V14 @3,60,800,60 C G <A >E F C G <G;
+T160 L8 W4 V7 @1,25,0,10 C R C C C R C C C R C C C R C C C R C C C R C C C R C C C R C C")
+  (list "scale" "C major scale with a sine wave" "T120 L8 O4 W0 V12 CDEFGAB>C")))
+
+; load-song gives (name text) for --mml, a preset name or an .mml file.
+(defn load-song (opts args)
+  (let ((spec (first args)) (p (when spec (list/find (fn (p) (= (first p) spec)) PRESETS))))
+    (cond
+      ((has? opts "--mml") (list "mml" (get opts "--mml")))
+      ((nil? spec) (usage-error "give a preset name, an .mml file or --mml TEXT"))
+      (p (list spec (nth p 2)))
+      ((fs/file? spec) (list (path/stem spec) (fs/read spec)))
+      (else (usage-error (str "unknown preset or file " spec " (see the presets command)"))))))
+
+(defn track-line (i events)
+  (let ((notes (notes-of events)) (w (if (> (len notes) 0) (nth WAVES (get (first notes) "wave")) "-")))
+    (str "track " (+ i 1) "  " (str/pad-right w 8) " " (str/pad-left (str (len notes)) 4) " notes  " (fmt-ms (/ (track-us events) 1000)))))
+
+; render returns the result map, with the samples in "pcm", the WAV header in "header" and the
+; SVG tree in "tree".
+(defn cmd-render (opts args)
+  (let ((rate (int-opt opts "--rate" 22050 8000 48000)) (windows (int-opt opts "--windows" 120 8 1000))
+        (width (int-opt opts "--width" 900 400 3000)) (gain (when (has? opts "--gain") (int-opt opts "--gain" 0 0 4000)))
+        (song (load-song opts args)) (tracks (parse-song (nth song 1)))
+        (pcm (render-song tracks rate (or gain (default-gain tracks))))
+        (env (envelope pcm windows))
+        (wav-path (get opts "--out")) (svg-path (get opts "--svg"))
+        (header (when wav-path
+                  (fs/write-bytes wav-path (audio/wav-encode pcm rate))
+                  (let ((b (fs/read-bytes wav-path)) (h (wav-header b)) (bad (wav-problems h (len b))))
+                    (unless (and (= bad (list)) (= (get h "rate") rate) (= (get h "data_size") (* 2 (len pcm))))
+                      (error (str "the WAV header is not correct: " (str/join bad ", "))))
+                    h)))
+        (svg (when svg-path (song-svg (str (first song) " · " (len tracks) " tracks · " (fmt-ms (/ (song-us tracks) 1000))) tracks env width)))
+        (tree (when svg (validate-svg svg))))
+    (when svg (fs/write svg-path svg))
+    (map/merge
+      (result 0 (str (str/join (concat
+                                 (list (str "song     " (first song) ": " (len tracks) " tracks, " (len (list/flat-map notes-of tracks)) " notes, "
+                                            (fmt-ms (/ (song-us tracks) 1000)) ", " (len pcm) " samples at " rate " Hz"))
+                                 (list/map (fn (it) (str "         " (track-line (first it) (nth it 1)))) (list/enumerate tracks))
+                                 (envelope-lines (if (<= windows 60) env (envelope pcm 60)))
+                                 (list (str "pcm      sha256 " (fingerprint pcm)))
+                                 (if header (list (str "wav      wrote " wav-path " (" (+ 8 (get header "riff_size")) " bytes), header checked: PCM 16-bit, "
+                                                       (get header "channels") " channel, " (get header "rate") " Hz")) (list))
+                                 (if svg (list (str "svg      wrote " svg-path " (" (str/len svg) " bytes, valid XML)")) (list)))
+                               "\n") "\n") "")
+      (map "pcm" pcm "header" header "tree" tree))))
+
+(defn cmd-info (opts args)
+  (let ((path (or (first args) (usage-error "give a WAV file")))
+        (b (if (fs/file? path) (fs/read-bytes path) (error (str "cannot read " path))))
+        (h (wav-header b)) (bad0 (wav-problems h (len b)))
+        (dec (try (list (audio/wav-decode b) nil) (catch e (list nil e))))
+        (w (first dec)) (w-err (nth dec 1))
+        (bad (if (and (= bad0 (list)) w-err) (list w-err) bad0))
+        (pcm (when w (get w "samples")))
+        (frames (if pcm
+                  (/ (len pcm) (max 1 (get h "channels")))
+                  (if (> (get h "block_align") 0) (/ (get h "data_size") (get h "block_align")) 0))))
+    (result (if (= bad (list)) 0 1)
+      (str (str/join (concat
+                       (list (str "file     " path ": " (len b) " bytes, sha256 " (hash/sha256-bytes b))
+                             (str "format   " (if (= (get h "format") 1) "PCM" (str "format " (get h "format"))) " " (get h "bits") "-bit, "
+                                  (get h "channels") " channel, " (get h "rate") " Hz, " (get h "byte_rate") " bytes/s")
+                             (str "chunks   " (str/join (get h "chunks") ", "))
+                             (str "length   " frames " samples, " (fmt-ms (/ (* frames 1000) (max 1 (get h "rate"))))))
+                       (if pcm (envelope-lines (envelope pcm (int-opt opts "--windows" 60 8 1000))) (list))
+                       (list (str "header   " (if (= bad (list)) "ok" (str/join bad "; ")))))
+                     "\n") "\n")
+      "")))
+
+(defn cmd-notes (opts args)
+  (let ((tracks (parse-song (nth (load-song opts args) 1))))
+    (result 0 (str (str/join (list/flat-map (fn (it) (concat (list (track-line (first it) (nth it 1)))
+                                                             (list/map (fn (e) (str "  " (str/pad-left (fmt-ms (/ (get e "start") 1000)) 10) "  "
+                                                                                     (str/pad-right (if (get e "midi") (note-name (get e "midi")) "rest") 5)
+                                                                                     (fmt-ms (/ (get e "dur") 1000))))
+                                                                       (nth it 1))))
+                                            (list/enumerate tracks)) "\n") "\n") "")))
+
+(defn cmd-presets (opts args)
+  (result 0 (str (str/join (list/map (fn (p) (str (str/pad-right (first p) 10) (nth p 1))) PRESETS) "\n") "\n") ""))
+
+(defn cmd-play (opts args)
+  (let ((rate (int-opt opts "--rate" 22050 8000 48000)) (tracks (parse-song (nth (load-song opts args) 1))))
+    (audio/play (audio/wav-encode (render-song tracks rate (int-opt opts "--gain" (default-gain tracks) 0 4000)) rate))
+    (result 0 (str "played " (fmt-ms (/ (song-us tracks) 1000)) "\n") "")))
+
+; read-tty-line reads one canonical line from a TTY, distinguishing blank Enter ("") from EOF (nil).
+(defn read-tty-line (prompt)
+  (print prompt)
+  (let ((chars (list)) (done false) (eof false))
+    (while (not done)
+      (let ((ev (tty/read-event)) (ty (get ev "type")) (k (get ev "key" "")))
+        (cond
+          ((= ty "eof") (set! eof true) (set! done true))
+          ((or (= ty "down") (= ty "repeat"))
+            (cond
+              ((= k "enter") (set! done true))
+              ((= k "space") (set! chars (push chars " ")))
+              ((= k "tab") (set! chars (push chars "\t")))
+              ((and (not (get ev "ctrl" false)) (not (get ev "alt" false))
+                    (>= (get ev "code" 0) 32) (!= k "backspace") (!= k "escape")
+                    (not (str/starts-with? k "byte-")))
+                (set! chars (push chars k)))
+              (else nil)))
+          (else nil))))
+    (if (and eof (= (len chars) 0)) nil (str/join chars ""))))
+
+; repl reads lines from the terminal (or from stdin) until :quit or the end of the input.
+(defn cmd-repl (opts args)
+  (let ((rate (int-opt opts "--rate" 22050 8000 48000)) (text nil) (quit false)
+        (is-tty (tty/isatty? "stdin"))
+        (pipe-lines (if is-tty nil (str/lines (io/read-stdin))))
+        (pipe-idx 0)
+        (next-line (fn ()
+                     (if is-tty
+                       (read-tty-line "mml: ")
+                       (if (< pipe-idx (len pipe-lines))
+                         (let ((ln (nth pipe-lines pipe-idx))) (set! pipe-idx (+ pipe-idx 1)) ln)
+                         nil))))
+        (pcm-of (fn () (let ((tracks (parse-song text))) (list tracks (render-song tracks rate (default-gain tracks)))))))
+    (println "synth_studio repl: type MML, :play, :save FILE, :svg FILE, :preset NAME or :quit")
+    (while (not quit)
+      (let ((raw (next-line)))
+        (if (nil? raw)
+          (do (when is-tty (println "")) (set! quit true))
+          (let ((line (str/trim raw)) (words (str/split-ws line)) (cmd (first words))
+                (arg (if cmd (str/trim (str/slice line (str/len cmd))) "")))
+            (try
+              (cond
+                ((= line "") nil)
+                ((= cmd ":quit") (set! quit true))
+                ((= cmd ":preset") (set! text (nth (load-song (map) (rest words)) 1)) (println (str/replace text "\n" " ")))
+                ((nil? text)
+                  (if (str/starts-with? line ":")
+                    (println "type MML first")
+                    (let ((out (get (cmd-render (map "--mml" line "--rate" (str rate)) (list)) "out")))
+                      (set! text line)
+                      (println (str/join (list/drop (str/lines out) 1) "\n")))))
+                ((= cmd ":play") (audio/play (audio/wav-encode (nth (pcm-of) 1) rate)) (println "played"))
+                ((= cmd ":save")
+                  (if (= arg "")
+                    (println "usage: :save FILE")
+                    (println (list/last (str/lines (get (cmd-render (map "--mml" text "--rate" (str rate) "--out" arg) (list)) "out"))))))
+                ((= cmd ":svg")
+                  (if (= arg "")
+                    (println "usage: :svg FILE")
+                    (println (list/last (str/lines (get (cmd-render (map "--mml" text "--rate" (str rate) "--svg" arg) (list)) "out"))))))
+                ((str/starts-with? line ":") (println "unknown command"))
+                (else
+                  (let ((out (get (cmd-render (map "--mml" line "--rate" (str rate)) (list)) "out")))
+                    (set! text line)
+                    (println (str/join (list/drop (str/lines out) 1) "\n")))))
+              (catch e (println (str "error: " e))))))))
+    (result 0 "" "")))
+
+(def COMMANDS (map "render" cmd-render "play" cmd-play "notes" cmd-notes "info" cmd-info "presets" cmd-presets "repl" cmd-repl))
+(def FLAGS (map "--mml" "value" "--out" "value" "--svg" "value" "--rate" "value" "--gain" "value" "--windows" "value"
+                "--width" "value" "--help" "bool" "--self-test" "bool"))
+
+(defn run (argv)
+  (try
+    (let ((cli (parse-cli argv FLAGS)) (opts (get cli "opts")) (args (get cli "args")))
+      (cond
+        ((has? opts "--help") (result 0 (str USAGE "\n") ""))
+        ((has? opts "--self-test") (self-test))
+        ((= (len args) 0) (result 2 "" USAGE))
+        ((has? COMMANDS (first args)) ((get COMMANDS (first args)) opts (rest args)))
+        (else (usage-error (str "unknown command " (first args))))))
+    (catch e
+      (if (str/starts-with? e USAGE-TAG)
+        (result 2 "" (str PROG ": " (str/strip-prefix e USAGE-TAG) " (see --help)"))
+        (result 1 "" (str PROG ": " e))))))
+
+; ---- Self-test --------------------------------------------------------------------
+; The song of the self-test is short and uses 8000 Hz, because each sample is a value in the
+; POSIX sh runtime.
+(def CHECKS 0)
+(def FAILURES "")
+
+(defn check (label got want)
+  (set! CHECKS (+ CHECKS 1))
+  (unless (= got want)
+    (set! FAILURES (str FAILURES "FAIL: " label "\n  got:  " (repr got) "\n  want: " (repr want) "\n"))))
+
+(defn error-of (thunk) (try (do (thunk) nil) (catch e e)))
+
+; with-temp-dir sets the signal handlers first, then makes the directory. It removes the
+; directory after success, after an error and after a signal.
+(def TEMP-DIR nil)
+(defn remove-temp-dir () (when TEMP-DIR (fs/rm TEMP-DIR) (set! TEMP-DIR nil)))
+(defn with-temp-dir (body)
+  (let ((signals (list (list "INT" 130) (list "TERM" 143) (list "HUP" 129))))
+    (list/map (fn (s) (sys/trap (first s) (fn (sig) (remove-temp-dir) (sys/exit (nth s 1))))) signals)
+    (let ((failure (error-of (fn () (set! TEMP-DIR (fs/mktemp (str PROG "-") true)) (body TEMP-DIR)))))
+      (remove-temp-dir)
+      (list/map (fn (s) (sys/trap (first s) "default")) signals)
+      (when failure (error failure)))))
+
+(def TEST-SONG "% two tracks of 100 ms
+T600 L16 V12 W1 @0,0,1000,0 CEG>C;
+T600 L4 O3 Wtri @0,10,500,20 C")
+
+(defn self-test ()
+  (with-temp-dir
+    (fn (dir)
+      (let ((wav-path (path/join dir "t.wav")) (svg-path (path/join dir "t.svg"))
+            (song-path (path/join dir "t.mml"))
+            (written (fs/write song-path TEST-SONG))
+            (r (run (list "render" song-path "--rate" "8000" "--windows" "8" "--out" wav-path "--svg" svg-path "--width" "400")))
+            (pcm (get r "pcm"))
+            (out (fn (& argv) (let ((x (run argv))) (if (= (get x "code") 0) (get x "out") (list (get x "code") (get x "err")))))))
+        (check "render" (get r "out")
+          (str "song     t: 2 tracks, 5 notes, 0.100 s, 800 samples at 8000 Hz\n"
+               "         track 1  square      4 notes  0.100 s\n         track 2  triangle    1 notes  0.100 s\n"
+               "peak     █▆▆▆▆▆▆▅ max 21668 (66.1% of full scale)\nrms      ▇▇█▇▇▇▇▇ max 13730\n"
+               "pcm      sha256 64081e6b41eec341e59ffc4b2f43b75b860258dfeb2a10e53f89b4c8107c1908\n"
+               "wav      wrote " wav-path " (1644 bytes), header checked: PCM 16-bit, 1 channel, 8000 Hz\n"
+               "svg      wrote " svg-path " (" (str/len (fs/read svg-path)) " bytes, valid XML)\n"))
+        (check "samples" (list (len pcm) (list/take pcm 4) (apply max pcm) (apply min pcm)) (list 800 (list 2195 2970 3736 4494) 21668 -19792))
+        (check "WAV header" (get r "header")
+          (map "riff_size" 1636 "format" 1 "channels" 1 "rate" 8000 "byte_rate" 16000 "block_align" 2 "bits" 16 "data_size" 1600
+               "chunks" (list "fmt (16)" "data (1600)")))
+        (check "WAV problems" (wav-problems (map "riff_size" 99 "format" 3 "channels" 2 "rate" 8000 "byte_rate" 16000 "block_align" 2 "bits" 8 "data_size" 3) 100)
+          (list "the RIFF size is not the file size minus 8" "the format is not PCM (1)" "the samples are not 16-bit"
+                "the block align is not 2 bytes for each channel" "the data size is not a number of blocks"))
+        (let ((svg (fs/read svg-path)) (notes (list/find (fn (n) (and (list? n) (= (get (nth n 1) "class") "notes"))) (get r "tree"))))
+          (check "SVG" (list (first (get r "tree")) (len (list/drop notes 2)) (str/count svg "<text")
+                             (str/contains? svg "<title>track 1 · E4 · 0.025 s + 0.025 s</title>") (str/contains? svg "<polygon"))
+            (list "svg" 5 8 true true)))
+        ; info reads a short WAV file, because each byte is a value in the POSIX sh runtime.
+        ; WORKAROUND: hash/sha256-bytes and audio/wav-decode are slow there for each byte.
+        (let ((small (path/join dir "small.wav")))
+          (fs/write-bytes small (audio/wav-encode (list/take pcm 40) 8000))
+          (check "info" (out "info" small "--windows" "8")
+            (str "file     " small ": 124 bytes, sha256 c10f858eeeac23da60f85fea61f0dc5d39bb8d7b942bec6f92bb0be18d3c1e7d\n"
+                 "format   PCM 16-bit, 1 channel, 8000 Hz, 16000 bytes/s\nchunks   fmt (16), data (80)\nlength   40 samples, 0.005 s\n"
+                 "peak     ▂▃▄▅▄▃█▇ max 21668 (66.1% of full scale)\nrms      ▂▃▅▅▄▃█▇ max 18652\nheader   ok\n")))
+        (check "tokens" (mml-tokens "t120 l8 o4 c#4. d- r ^16 >c <b wsaw @5,40,600,80")
+          (list "T120" "L8" "O4" "C#4." "D-" "R" "^16" ">" "C" "<" "B" "W3" "@5,40,600,80"))
+        (check "lengths" (list (length-us 120 (list 4 0)) (length-us 120 (list 4 1)) (length-us 120 (list 8 2)) (length-us 900 (list 96 0)))
+          (list 500000 750000 437500 2777))
+        (check "note names" (list (note-name 60) (note-name 61) (note-name 0) (note-name 127)) (list "C4" "C#4" "C-1" "G9"))
+        (check "events" (repr (list/map (fn (e) (list (get e "midi") (get e "start") (get e "dur"))) (parse-track "T120 L4 O4 C D#8 R16 E-^8 <B")))
+          "((60 0 500000) (63 500000 250000) (nil 750000 125000) (63 875000 750000) (59 1625000 500000))")
+        (check "MML errors" (list/map (fn (t) (error-of (fn () (parse-track t)))) (list "C4X" "O9" "@1,2" "^4" "O8>"))
+          (list "MML: invalid token C4X" "MML: invalid token O9" "MML: invalid token @1,2" "MML: invalid token ^4" "MML: invalid token >"))
+        (check "segments" (list/map (fn (s) (list (first s) (len (nth s 1)))) (segments (parse-track "V9 C R D W2 E R V3 F")))
+          (list (list (list 1 9 (list 5 30 700 40)) 3) (list (list 2 9 (list 5 30 700 40)) 2) (list (list 2 3 (list 5 30 700 40)) 1)))
+        (check "presets" (out "presets")
+          (str "arpeggio  Square wave arpeggios over C, Am, F and G, with a triangle bass\n"
+               "chiptune  Lead, bass and noise drums in three tracks\nscale     C major scale with a sine wave\n"))
+        (check "errors" (list (out "render" "nope") (out "render" "scale" "--rate" "7000") (out "info" (path/join dir "none.wav")) (out "mix"))
+          (list (list 2 "synth_studio: unknown preset or file nope (see the presets command) (see --help)")
+                (list 2 "synth_studio: --rate must be an integer in 8000..48000 (see --help)")
+                (list 1 (str "synth_studio: cannot read " (path/join dir "none.wav")))
+                (list 2 "synth_studio: unknown command mix (see --help)"))))))
+  (if (= FAILURES "")
+    (result 0 (str "PASS: " PROG " (" CHECKS " checks)\n") "")
+    (result 1 FAILURES "")))
+
+; ---- Main ------------------------------------------------------------------------
+(defn main (argv)
+  (let ((r (run argv)))
+    (print (get r "out"))
+    (unless (= (get r "err") "") (eprintln (get r "err")))
+    (get r "code")))
+
+(sys/exit (main (sys/args)))

@@ -1,0 +1,133 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/ai/claude/ext.shimu — Local Subscription Claude Code CLI Device Extension
+;
+; Implements the shimu AI device contract (`info`, `build-cmd`, `ask`, `reset!`)
+; over local `claude -p` (subscription login, zero API key required).
+; ============================================================================
+
+(def CLAUDE_INFO nil)
+
+(defn claude-first-line (s)
+  (let ((lines (str/split (str/trim s) "\n")))
+    (if (> (len lines) 0) (str/trim (nth lines 0)) "")))
+
+(defn claude-abs-bin (p)
+  (if (or (nil? p) (= p "")) p (path/abs p)))
+
+(defn claude-detect-impl (ctx)
+  (let ((raw-p (sys/which "claude"))
+        (p (if (nil? raw-p) nil (claude-abs-bin raw-p))))
+    (if (nil? p)
+      (map "ready" false "device" "claude" "modes" (list "print")
+           "detail" "claude CLI not found on PATH")
+      (let ((vr (try (proc/run (list p "--version") (map "timeout_ms" 5000 "stdin" ""))
+                     (catch e (map "code" 1 "out" "" "err" (to-str e)))))
+            (out-s (if (> (str/len (get vr "out" "")) 0) (get vr "out") (get vr "err" "")))
+            (ver (claude-first-line out-s)))
+        (if (not (= (get vr "code" 1) 0))
+          (map "ready" false "device" "claude" "path" p "modes" (list "print")
+               "detail" (str p " failed --version: " ver))
+          (map "ready" true
+               "device" "claude"
+               "path" p
+               "version" ver
+               "modes" (list "print")
+               "capabilities" (list "print" "system" "effort" "model" "no-tools")
+               "detail" (str p " (" ver ")")))))))
+
+(defn claude/reset! () (set! CLAUDE_INFO nil) true)
+
+(defn claude/info ()
+  (when (nil? CLAUDE_INFO) (set! CLAUDE_INFO (claude-detect-impl (map))))
+  CLAUDE_INFO)
+
+(defn claude-clean-env ()
+  (map "CLAUDECODE" nil
+       "ANTIGRAVITY_AGENT" nil
+       "ANTIGRAVITY_CONVERSATION_ID" nil
+       "ANTIGRAVITY_TRAJECTORY_ID" nil
+       "ANTIGRAVITY_SOURCE_METADATA" nil))
+
+(defn claude/build-cmd (prompt opts)
+  (let ((info (claude/info))
+        (o (if (nil? opts) (map) opts))
+        (bin (get info "path" "claude"))
+        (argv (list bin))
+        (raw-model  (get o "model" (env/get "SHIMU_AI_CLAUDE_MODEL" "")))
+        (model  (if (str? raw-model) raw-model ""))
+        (raw-effort (get o "effort" ""))
+        (effort (if (str? raw-effort) raw-effort ""))
+        (raw-system (get o "system" ""))
+        (system (if (str? raw-system) raw-system ""))
+        (isolated (get o "isolated" true))
+        (raw-wd (get o "workdir" ""))
+        (wd (if (str? raw-wd) raw-wd "")))
+    (set! argv (push argv "-p"))
+    (when isolated
+      (set! argv (push argv "--tools")) (set! argv (push argv ""))
+      (set! argv (push argv "--setting-sources")) (set! argv (push argv ""))
+      (set! argv (push argv "--strict-mcp-config"))
+      (set! argv (push argv "--disable-slash-commands"))
+      (set! argv (push argv "--no-session-persistence")))
+    (when (> (str/len model) 0)
+      (set! argv (push argv "--model")) (set! argv (push argv model)))
+    (when (> (str/len effort) 0)
+      (set! argv (push argv "--effort")) (set! argv (push argv effort)))
+    (when (> (str/len system) 0)
+      (set! argv (push argv "--system-prompt")) (set! argv (push argv system)))
+    (map "device" "claude" "mode" "print" "argv" argv "stdin" prompt
+         "cwd" wd "env" (claude-clean-env))))
+
+(defn claude/ask (prompt opts)
+  (when (= (str/trim (to-str (if (nil? prompt) "" prompt))) "")
+    (error "ai/claude: prompt must not be empty"))
+  (let ((o (if (nil? opts) (map) opts))
+        (info (claude/info)))
+    (when (and (not (get o "dry_run" false)) (not (get info "ready" false)))
+      (error (str "ai/claude: " (get info "detail" "claude CLI not ready"))))
+    (let ((plan (claude/build-cmd prompt o)))
+      (if (get o "dry_run" false)
+        (assoc (assoc plan "ok" true) "dry_run" true)
+        (let ((plan-cwd (let ((c (get plan "cwd" ""))) (if (str? c) c "")))
+              (tmp-dir (if (> (str/len plan-cwd) 0) nil (fs/mktemp "shimu_ai_claude_" true)))
+              (cwd (if (nil? tmp-dir) plan-cwd tmp-dir))
+              (ropts (map "stdin" (get plan "stdin") "cwd" cwd
+                          "env" (get plan "env" (claude-clean-env))
+                          "timeout_ms" (let ((tm (get o "timeout_ms" 120000))) (if (int? tm) tm 120000)))))
+          (let ((r (try (proc/run (get plan "argv") ropts)
+                        (catch e
+                          (when (not (nil? tmp-dir)) (try (fs/rm tmp-dir) (catch _ nil)))
+                          (error e)))))
+            (when (not (nil? tmp-dir)) (try (fs/rm tmp-dir) (catch _ nil)))
+            (if (or (not (= (get r "code") 0)) (= (str/trim (get r "out" "")) ""))
+              (error (str "ai/claude failed (code " (get r "code") "): "
+                          (str/trim (if (> (str/len (get r "err" "")) 0) (get r "err") (get r "out" "")))))
+              (map "ok" true "device" "claude" "mode" "print"
+                   "text" (get r "out" "") "code" 0 "argv" (get plan "argv")))))))))
+
+(ext/define (map
+  "name"     "claude"
+  "kind"     "ai"
+  "version"  "1.0.0"
+  "summary"  "Local subscription Claude Code CLI device (claude -p)"
+  "license"  "MIT (bridge); Anthropic Terms (upstream CLI)"
+  "upstream" (map "url" "https://code.claude.com/docs/en/cli-reference" "ref" "claude")
+  "requires" (list)
+  "needs"    (list "exec" "fs-read" "fs-write" "net")
+  "detect"   claude-detect-impl
+  "api"      (map "info" claude/info "build-cmd" claude/build-cmd "ask" claude/ask "reset!" claude/reset!)
+  "exports"  (fn (ctx) (set! CLAUDE_INFO (claude-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (if (= (len args) 0)
+                 (do (println (json/encode (claude/info))) 0)
+                 (let ((dry (= (nth args 0) "--dry-run"))
+                       (pargs (if dry (rest args) args)))
+                   (when (= (len pargs) 0)
+                     (eprintln "usage: run ai/claude [--dry-run] <prompt...>")
+                     (sys/exit 2))
+                   (let ((res (claude/ask (str/join pargs " ") (map "dry_run" dry))))
+                     (if dry
+                       (println (json/encode res true))
+                       (print (get res "text" "")))
+                     0))))))

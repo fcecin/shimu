@@ -1,0 +1,735 @@
+#!/usr/bin/env shimu
+; src/tools/gendocs.shimu - Self-hosted Doxygen-style documentation generator for shimu
+;
+; Scans @doc-* magic comments in src/sh/*.sh and src/c/*.c alongside canonical
+; definitions in src/sh/30_caps.sh, verifies 100% coverage, example syntax, and
+; live (sys/spec) parity, and deterministically generates DOCS.md.
+;
+; Usage:
+;   ./shimu src/tools/gendocs.shimu              Generate/update DOCS.md
+;   ./shimu src/tools/gendocs.shimu --check      Verify coverage, syntax & DOCS.md freshness
+;   ./shimu src/tools/gendocs.shimu --stdout     Print generated Markdown to stdout
+;   ./shimu src/tools/gendocs.shimu --root DIR   Specify repository root (default: ".")
+
+; ---- Argument parsing ------------------------------------------------------
+(defn parse-cli-args (argv)
+  (let ((mode "write")
+        (root ".")
+        (i 0)
+        (n (len argv)))
+    (while (< i n)
+      (let ((a (nth argv i)))
+        (cond
+          ((= a "--check")  (set! mode "check")  (set! i (+ i 1)))
+          ((= a "--stdout") (set! mode "stdout") (set! i (+ i 1)))
+          ((= a "--root")
+            (if (>= (+ i 1) n)
+              (error "gendocs: --root requires a directory argument")
+              (do (set! root (nth argv (+ i 1)))
+                  (set! i (+ i 2)))))
+          ((or (= a "-h") (= a "--help"))
+            (println "Usage: shimu src/tools/gendocs.shimu [--check | --stdout] [--root DIR]")
+            (sys/exit 0))
+          (else (error (str "gendocs: unknown argument: " a))))))
+    (map "mode" mode "root" root)))
+
+; ---- String helpers --------------------------------------------------------
+(defn unescape-sh-dq (s)
+  (if (not (str/contains? s "\\"))
+    s
+    (let ((segs (str/split s "\\"))
+          (m (len segs))
+          (j 1)
+          (res (first segs))
+          (pending false))
+      ; Rebuild with exact POSIX sh double-quote unescaping: \\ \" \$ \`
+      (while (< j m)
+        (let ((seg (nth segs j)))
+          (if pending
+            (do
+              (set! res (str res seg))
+              (set! pending false))
+            (if (= (str/len seg) 0)
+              (do
+                (set! res (str res "\\"))
+                (set! pending true))
+              (if (or (str/starts-with? seg "\"")
+                      (str/starts-with? seg "$")
+                      (str/starts-with? seg "`"))
+                (set! res (str res seg))
+                (set! res (str res "\\" seg))))))
+        (set! j (+ j 1)))
+      (if pending (str res "\\") res))))
+
+(defn md-escape-cell (s)
+  (let ((r (if (str/contains? s "\\") (str/replace s "\\" "\\\\") s)))
+    (let ((r2 (if (str/contains? r "|") (str/replace r "|" "\\|") r)))
+      (if (str/contains? r2 "\n") (str/replace r2 "\n" " ") r2))))
+
+(defn md-code-cell (s)
+  ; Use double backticks when text contains a backtick
+  (let ((esc (if (str/contains? s "|") (str/replace s "|" "\\|") s)))
+    (if (str/contains? esc "`")
+      (str "`` " esc " ``")
+      (str "`" esc "`"))))
+
+(defn md-anchor (title)
+  ; GitHub-flavored Markdown heading anchor slug (zero byte-loop, fast on pure-sh & C)
+  (-> (str/lower title)
+      (str/replace "&" "")
+      (str/replace "," "")
+      (str/replace "/" "")
+      (str/replace "(" "")
+      (str/replace ")" "")
+      (str/replace "." "")
+      (str/replace ":" "")
+      (str/replace "+" "")
+      (str/replace "'" "")
+      (str/replace " " "-")))
+
+; Parse chunk starting right after '<cmd> "' -> (name arg2)
+(defn parse-dq-chunk (chunk)
+  (let ((ln (let ((sp (str/split-once chunk "\n"))) (if (nil? sp) chunk (first sp))))
+        (p2 (str/split-once ln "\" \"")))
+    (if (nil? p2)
+      nil
+      (let ((tail (str/trim-right (nth p2 1))))
+        (if (not (str/ends-with? tail "\""))
+          nil
+          (list (first p2) (unescape-sh-dq (str/strip-suffix tail "\""))))))))
+
+; Extract trimmed lines beginning with `prefix`, returning the remainder of each line.
+(defn extract-prefixed-lines (block prefix)
+  (let ((plen (str/len prefix)))
+    (list/compact
+      (list/map (fn (ln)
+                  (let ((t (str/trim ln)))
+                    (if (str/starts-with? t prefix)
+                      (str/slice t plen)
+                      nil)))
+                (str/split block "\n")))))
+
+; Extract actual CLI flags handled in src/sh/90_cli.sh main() option case block.
+(defn parse-sh-cli-flags (root)
+  (let ((src (fs/read (path/join root "src" "sh" "90_cli.sh")))
+        (m1  (str/split-once src "\nmain() {")))
+    (when (nil? m1) (error "gendocs: failed to locate main() in src/sh/90_cli.sh"))
+    (let ((m2 (str/split-once (nth m1 1) "\n  vm_init")))
+      (when (nil? m2) (error "gendocs: failed to locate vm_init in src/sh/90_cli.sh"))
+      (let ((m3 (str/split-once (first m2) "\n    case $1 in")))
+        (when (nil? m3) (error "gendocs: failed to locate option case in src/sh/90_cli.sh"))
+        (list/flat-map
+          (fn (ln)
+            (if (and (str/starts-with? ln "    -")
+                     (str/ends-with? ln ")"))
+              (let ((pat (str/strip-suffix (str/slice ln 4) ")")))
+                (if (or (= pat "-") (= pat "--") (= pat "-*"))
+                  (list)
+                  (str/split pat "|")))
+              (list)))
+          (str/split (nth m3 1) "\n"))))))
+
+; Extract leading CLI flag tokens from a @doc-cli flag spec (e.g. "-h, --help" or "--spec [...]").
+(defn doc-cli-flag-tokens (spec)
+  (let ((parts (str/split-ws spec))
+        (out (list)) (i 0) (n (len parts)) (done false))
+    (while (and (< i n) (not done))
+      (let ((tok (str/strip-suffix (nth parts i) ",")))
+        (if (and (str/starts-with? tok "-") (not (= tok "-")) (not (= tok "--")))
+          (set! out (push out tok))
+          (set! done true)))
+      (set! i (+ i 1)))
+    out))
+
+; ---- Step A: Extract canonical truth from src/sh/30_caps.sh ----------------
+(defn parse-canonical-caps-file (caps-src)
+  ; 1. Extract ALL_CAPS="..."
+  (let ((ac-split (str/split-once caps-src "\nALL_CAPS=\"")))
+    (when (nil? ac-split)
+      (error "gendocs: failed to locate ALL_CAPS in src/sh/30_caps.sh"))
+    (let ((ac-end (str/split-once (nth ac-split 1) "\"")))
+      (when (nil? ac-end)
+        (error "gendocs: unterminated ALL_CAPS in src/sh/30_caps.sh"))
+      (let ((all-caps (str/split-ws (first ac-end)))
+            (em-split (str/split-once caps-src "emit_core_specs() {")))
+        (when (nil? em-split)
+          (error "gendocs: failed to locate emit_core_specs() in src/sh/30_caps.sh"))
+        (let ((bs-split (str/split-once (nth em-split 1) "build_spec_map() {")))
+          (when (nil? bs-split)
+            (error "gendocs: failed to locate build_spec_map() in src/sh/30_caps.sh"))
+          (let ((core-part (first bs-split))
+                (spec-part (nth bs-split 1))
+                ; Core builtins: indentation-independent scan for 'sfn "'
+                (core-fns
+                  (list/map
+                    (fn (ch)
+                      (let ((pair (parse-dq-chunk ch)))
+                        (when (nil? pair) (error (str "gendocs: malformed sfn entry: " ch)))
+                        (let ((nm (first pair)))
+                          (list nm (str "(" nm (nth pair 1)) "core" "core"))))
+                    (extract-prefixed-lines core-part "sfn \"")))
+                ; Special forms: indentation-independent scan for 'sfs "'
+                (sf-pairs
+                  (list/map
+                    (fn (ch)
+                      (let ((pair (parse-dq-chunk ch)))
+                        (when (nil? pair) (error (str "gendocs: malformed sfs entry: " ch)))
+                        (let ((nm (first pair)))
+                          (list nm (str "(" nm (nth pair 1))))))
+                    (extract-prefixed-lines spec-part "sfs \"")))
+                ; Capability-gated builtins: split on '_sc="' (only ~20 blocks!)
+                (sc-parts (str/split spec-part "_sc=\""))
+                (sc-n (len sc-parts))
+                (sc-i 1)
+                (cap-fn-lists (list)))
+            (while (< sc-i sc-n)
+              (let ((prev (nth sc-parts (- sc-i 1)))
+                    (blk  (nth sc-parts sc-i))
+                    (cq   (str/split-once blk "\"")))
+                (when (not (nil? cq))
+                  (let ((cur-cap (first cq))
+                        (in-rich (str/ends-with? (str/trim-right prev) "if cap_effective \"fs-rich\"; then"))
+                        (all-c   (if in-rich (str cur-cap ",fs-rich") cur-cap))
+                        (sfnc-chunks (extract-prefixed-lines (nth cq 1) "sfnc \"")))
+                    (set! cap-fn-lists
+                      (push cap-fn-lists
+                        (list/map
+                          (fn (ch)
+                            (let ((pair (parse-dq-chunk ch)))
+                              (when (nil? pair) (error (str "gendocs: malformed sfnc entry: " ch)))
+                              (let ((nm (first pair)))
+                                (list nm (str "(" nm (nth pair 1) " [cap: " cur-cap "]") cur-cap all-c))))
+                          sfnc-chunks))))))
+              (set! sc-i (+ sc-i 1)))
+            (let ((all-fns (concat core-fns (list/flatten cap-fn-lists))))
+              (map
+                "all_caps"    all-caps
+                "fn_order"    (list/map first all-fns)
+                "fn_sigs"     (map/from-entries (list/map (fn (r) (list (first r) (nth r 1))) all-fns))
+                "fn_caps"     (map/from-entries (list/map (fn (r) (list (first r) (nth r 2))) all-fns))
+                "fn_all_caps" (list/flat-map (fn (r) (str/split (nth r 3) ",")) all-fns)
+                "sf_order"    (list/map first sf-pairs)
+                "sf_sigs"     (map/from-entries sf-pairs)))))))))
+
+; ---- Step B: Parse all src/c/*.c files -------------------------------------
+(defn parse-c-modules (root)
+  (let ((c-dir (path/join root "src" "c"))
+        (files (list/filter (fn (f) (str/ends-with? f ".c")) (fs/list c-dir))))
+    (list/map
+      (fn (fname)
+        (let ((rel (str "src/c/" fname))
+              (src (fs/read (path/join c-dir fname)))
+              (sp (str/split-once src "/* @doc-c-module ")))
+          (if (nil? sp)
+            (error (str "gendocs: missing /* @doc-c-module <Title> | <Summary> */ in " rel))
+            (let ((end (str/split-once (nth sp 1) "*/")))
+              (if (nil? end)
+                (error (str "gendocs: unterminated @doc-c-module comment in " rel))
+                (let ((body (str/trim (first end)))
+                      (parts (str/split-once body " | ")))
+                  (if (nil? parts)
+                    (error (str "gendocs: @doc-c-module in " rel " must use '<Title> | <Summary>'"))
+                    (let ((title (str/trim (first parts)))
+                          (summary (str/trim (nth parts 1))))
+                      (when (or (str/blank? title) (str/blank? summary))
+                        (error (str "gendocs: empty title or summary in @doc-c-module in " rel)))
+                      (map "path" rel "title" title "summary" summary)))))))))
+      files)))
+
+; ---- Step C: Parse all src/sh/*.sh files -----------------------------------
+(defn extract-doc-tags (src)
+  (let ((chunks (rest (str/split (str "\n" src) "\n# @doc-"))))
+    (list/map (fn (ch)
+                (let ((sp (str/split-once ch "\n")))
+                  (if (nil? sp) ch (first sp))))
+              chunks)))
+
+(defn parse-sh-module (root fname)
+  (let ((rel (str "src/sh/" fname))
+        (src (fs/read (path/join root "src" "sh" fname)))
+        (tags (extract-doc-tags src))
+        (title nil)
+        (desc nil)
+        (c-peer nil)
+        (caps (list))
+        (clis (list))
+        (groups (list))
+        (cur-grp nil)
+        (i 0)
+        (n (len tags)))
+    (defn flush-group ()
+      (when (not (nil? cur-grp))
+        (when (str/blank? (get cur-grp "note"))
+          (error (str "gendocs: @doc-group '" (get cur-grp "title") "' in " rel " is missing @doc-note")))
+        (when (= (len (get cur-grp "fns")) 0)
+          (error (str "gendocs: @doc-group '" (get cur-grp "title") "' in " rel " is missing @doc-fns")))
+        (set! groups (push groups cur-grp))
+        (set! cur-grp nil)))
+    (while (< i n)
+      (let ((raw (nth tags i))
+            (sp (str/split-once raw " ")))
+        (when (nil? sp)
+          (error (str "gendocs: malformed @doc- directive in " rel ": # @doc-" raw)))
+        (let ((tag (first sp))
+              (val (str/trim (nth sp 1))))
+          (cond
+            ((= tag "module")
+              (when (not (nil? title))
+                (error (str "gendocs: duplicate @doc-module in " rel)))
+              (set! title val))
+            ((= tag "desc")
+              (set! desc (if (nil? desc) val (str desc " " val))))
+            ((= tag "c-peer")
+              (set! c-peer val))
+            ((= tag "cap")
+              (let ((p1 (str/split-once val " | ")))
+                (when (nil? p1)
+                  (error (str "gendocs: malformed @doc-cap in " rel ": " val)))
+                (let ((cname (str/trim (first p1)))
+                      (p2 (str/split-once (nth p1 1) " | ")))
+                  (when (nil? p2)
+                    (error (str "gendocs: @doc-cap in " rel " needs 'name | policy | desc': " val)))
+                  (set! caps (push caps (map "name" cname
+                                             "policy" (str/trim (first p2))
+                                             "desc" (str/trim (nth p2 1))))))))
+            ((= tag "cli")
+              (let ((p1 (str/split-once val " | ")))
+                (when (nil? p1)
+                  (error (str "gendocs: malformed @doc-cli in " rel ": " val)))
+                (set! clis (push clis (map "flag" (str/trim (first p1))
+                                           "desc" (str/trim (nth p1 1)))))))
+            ((= tag "group")
+              (flush-group)
+              (set! cur-grp (map "title" val
+                                 "anchor" (md-anchor val)
+                                 "note" ""
+                                 "fns" (list)
+                                 "examples" (list)
+                                 "sh_path" rel
+                                 "c_peer" c-peer)))
+            ((= tag "note")
+              (when (nil? cur-grp)
+                (error (str "gendocs: @doc-note outside @doc-group in " rel)))
+              (let ((prev (get cur-grp "note")))
+                (set! cur-grp (assoc cur-grp "note" (if (= prev "") val (str prev " " val))))))
+            ((= tag "fns")
+              (when (nil? cur-grp)
+                (error (str "gendocs: @doc-fns outside @doc-group in " rel)))
+              (set! cur-grp (assoc cur-grp "fns" (concat (get cur-grp "fns") (str/split-ws val)))))
+            ((= tag "example")
+              (when (nil? cur-grp)
+                (error (str "gendocs: @doc-example outside @doc-group in " rel)))
+              ; Verify every @doc-example is syntactically valid shimu!
+              (try
+                (let ((forms (parse val)))
+                  (when (= (len forms) 0)
+                    (error "empty example expression")))
+                (catch err
+                  (error (str "gendocs: invalid @doc-example in " rel " (" (get cur-grp "title") "): " err " -> " val))))
+              (set! cur-grp (assoc cur-grp "examples" (push (get cur-grp "examples") val))))
+            (else
+              (error (str "gendocs: unknown directive @doc-" tag " in " rel))))))
+      (set! i (+ i 1)))
+    (flush-group)
+    (when (or (nil? title) (str/blank? title))
+      (error (str "gendocs: missing # @doc-module in " rel)))
+    (when (or (nil? desc) (str/blank? desc))
+      (error (str "gendocs: missing # @doc-desc in " rel)))
+    ; Ensure every group has the final c_peer even if @doc-c-peer appeared later
+    (let ((final-groups (list/map (fn (g) (assoc g "c_peer" c-peer)) groups)))
+      (map "path" rel
+           "title" title
+           "desc" desc
+           "c_peer" c-peer
+           "caps" caps
+           "clis" clis
+           "groups" final-groups))))
+
+(defn parse-all-sh-modules (root)
+  (let ((sh-dir (path/join root "src" "sh"))
+        (files (list/filter (fn (f) (str/ends-with? f ".sh")) (fs/list sh-dir))))
+    (list/map (fn (f) (parse-sh-module root f)) files)))
+
+; ---- Step D: Cross-validation (100% coverage + live sys/spec parity) -------
+(defn validate-all (root canon c-mods sh-mods)
+  (let ((c-map (map/from-entries (list/map (fn (m) (list (get m "path") m)) c-mods)))
+        (all-caps (get canon "all_caps"))
+        (fn-order (get canon "fn_order"))
+        (fn-sigs  (get canon "fn_sigs"))
+        (sf-sigs  (get canon "sf_sigs"))
+        (cap-docs (list/flat-map (fn (m) (get m "caps")) sh-mods))
+        (cli-docs (list/flat-map (fn (m) (get m "clis")) sh-mods))
+        (raw-groups (list/flat-map (fn (m) (get m "groups")) sh-mods))
+        (groups (let ((seen (map)) (out (list)) (gi 0) (gn (len raw-groups)))
+                  (while (< gi gn)
+                    (let ((g (nth raw-groups gi))
+                          (base (get g "anchor"))
+                          (cand base)
+                          (n 1))
+                      (while (has? seen cand)
+                        (set! cand (str base "-" n))
+                        (set! n (+ n 1)))
+                      (set! seen (assoc seen cand true))
+                      (set! out (push out (assoc g "anchor" cand))))
+                    (set! gi (+ gi 1)))
+                  out)))
+
+    ; 1. Every @doc-c-peer must reference an existing documented src/c/*.c file
+    (list/map (fn (m)
+                (let ((cp (get m "c_peer")))
+                  (when (and (not (nil? cp)) (not (has? c-map cp)))
+                    (error (str "gendocs: @doc-c-peer '" cp "' in " (get m "path") " does not exist")))))
+              sh-mods)
+
+    ; 2. Exact 1-to-1 capability coverage
+    (let ((doc-cap-names (list/map (fn (c) (get c "name")) cap-docs))
+          (doc-cap-freqs (list/frequencies doc-cap-names))
+          (dup-caps (list/filter (fn (k) (> (get doc-cap-freqs k) 1)) (keys doc-cap-freqs))))
+      (when (> (len dup-caps) 0)
+        (error (str "gendocs: duplicate @doc-cap entries: " (str/join dup-caps ", "))))
+      (let ((missing-caps (set/diff all-caps doc-cap-names))
+            (extra-caps   (set/diff doc-cap-names all-caps)))
+        (when (> (len missing-caps) 0)
+          (error (str "gendocs: undocumented capabilities in 30_caps.sh: " (str/join missing-caps ", "))))
+        (when (> (len extra-caps) 0)
+          (error (str "gendocs: unknown @doc-cap entries: " (str/join extra-caps ", "))))))
+
+    ; 3. Exact 1-to-1 CLI flag coverage against src/sh/90_cli.sh
+    (when (= (len cli-docs) 0)
+      (error "gendocs: no @doc-cli annotations found in src/sh/"))
+    (let ((live-cli (parse-sh-cli-flags root))
+          (doc-cli  (list/flat-map (fn (c) (doc-cli-flag-tokens (get c "flag"))) cli-docs))
+          (cli-freqs (list/frequencies doc-cli))
+          (dup-cli (list/filter (fn (k) (> (get cli-freqs k) 1)) (keys cli-freqs))))
+      (when (> (len dup-cli) 0)
+        (error (str "gendocs: duplicate @doc-cli flags: " (str/join dup-cli ", "))))
+      (let ((missing-cli (set/diff live-cli doc-cli))
+            (unknown-cli (set/diff doc-cli live-cli)))
+        (when (> (len missing-cli) 0)
+          (error (str "gendocs: undocumented CLI flags in 90_cli.sh: " (str/join missing-cli ", "))))
+        (when (> (len unknown-cli) 0)
+          (error (str "gendocs: unknown @doc-cli flags not in 90_cli.sh: " (str/join unknown-cli ", "))))))
+
+    ; 4. Exact 1-to-1 builtin coverage across all @doc-group blocks (412/412!)
+    (let ((doc-fns (list/flat-map (fn (g) (get g "fns")) groups))
+          (fn-freqs (list/frequencies doc-fns))
+          (dup-fns (list/filter (fn (k) (> (get fn-freqs k) 1)) (keys fn-freqs))))
+      (when (> (len dup-fns) 0)
+        (error (str "gendocs: duplicate @doc-fns entries: " (str/join (list/sort dup-fns) ", "))))
+      (let ((doc-fn-map (map/from-entries (list/map (fn (f) (list f true)) doc-fns)))
+            (missing-fns (list/filter (fn (f) (not (has? doc-fn-map f))) fn-order))
+            (unknown-fns (list/filter (fn (f) (not (has? fn-sigs f))) doc-fns)))
+        (when (> (len missing-fns) 0)
+          (error (str "gendocs: undocumented builtins (" (len missing-fns) "): " (str/join missing-fns ", "))))
+        (when (> (len unknown-fns) 0)
+          (error (str "gendocs: unknown builtins in @doc-fns (" (len unknown-fns) "): " (str/join unknown-fns ", "))))))
+
+    ; 5. Cross-verify against live (sys/spec)
+    (let ((live (sys/spec))
+          (live-sfs (get live "special_forms"))
+          (live-fns (get live "functions"))
+          (live-caps (keys (get live "caps")))
+          (all-cap-map (map/from-entries (list/map (fn (c) (list c true)) all-caps))))
+      (list/map (fn (c)
+                  (when (not (has? all-cap-map c))
+                    (error (str "gendocs: live (sys/spec) cap '" c "' missing from ALL_CAPS"))))
+                live-caps)
+      (list/map (fn (k)
+                  (when (not (has? sf-sigs k))
+                    (error (str "gendocs: live special form '" k "' missing from parsed 30_caps.sh")))
+                  (let ((got (get sf-sigs k))
+                        (want (get live-sfs k)))
+                    (when (!= got want)
+                      (error (str "gendocs: special form '" k "' mismatch:\n  parsed: " got "\n  live:   " want)))))
+                (keys live-sfs))
+      (list/map (fn (k)
+                  (when (not (has? live-sfs k))
+                    (error (str "gendocs: parsed special form '" k "' missing from live (sys/spec)"))))
+                (keys sf-sigs))
+      (list/map (fn (k)
+                  (when (not (has? fn-sigs k))
+                    (error (str "gendocs: live builtin '" k "' missing from parsed 30_caps.sh")))
+                  (let ((got (get fn-sigs k))
+                        (want (get live-fns k)))
+                    (when (!= got want)
+                      (error (str "gendocs: builtin '" k "' signature mismatch:\n  parsed: " got "\n  live:   " want)))))
+                (keys live-fns)))
+
+    (map "cap_docs" cap-docs
+         "cli_docs" cli-docs
+         "groups" groups)))
+
+; ---- Step E: Render deterministic Markdown (DOCS.md) -----------------------
+(defn render-docs (canon c-mods sh-mods validated)
+  (let ((all-caps    (get canon "all_caps"))
+        (fn-order    (get canon "fn_order"))
+        (fn-sigs     (get canon "fn_sigs"))
+        (fn-caps     (get canon "fn_caps"))
+        (fn-all-caps (get canon "fn_all_caps"))
+        (sf-order    (get canon "sf_order"))
+        (sf-sigs     (get canon "sf_sigs"))
+        (cap-docs    (get validated "cap_docs"))
+        (cli-docs    (get validated "cli_docs"))
+        (groups      (get validated "groups"))
+        (live        (sys/spec))
+        (ver         (get live "version"))
+        (syntax      (get live "syntax"))
+        (cap-doc-map (map/from-entries (list/map (fn (c) (list (get c "name") c)) cap-docs)))
+        (cap-counts  (list/frequencies fn-all-caps)))
+
+    ; Precompute builtin -> group title, anchor & source file (O(N), cached anchors!)
+    (let ((fn-meta
+            (map/from-entries
+              (list/flat-map
+                (fn (g)
+                  (let ((gt (get g "title"))
+                        (ga (get g "anchor"))
+                        (sp (get g "sh_path")))
+                    (list/map (fn (f) (list f (map "group" gt "anchor" ga "sh_path" sp))) (get g "fns"))))
+                groups))))
+
+      ; Section 1: Header & Overview
+      (let ((sec-header
+              (str/join
+                (list
+                  "<!-- AUTO-GENERATED by ./shimu src/tools/gendocs.shimu — DO NOT EDIT MANUALLY. -->"
+                  "<!-- Update @doc-* comments in src/sh/*.sh and src/c/*.c, then run: ./shimu src/tools/gendocs.shimu -->"
+                  ""
+                  "# shimu Reference Manual"
+                  ""
+                  (str "**Version:** `" ver "` · **Builtins:** `" (len fn-order) "` · **Special Forms:** `" (len sf-order) "` · **Capabilities:** `" (len all-caps) "` · **Feature Groups:** `" (len groups) "` · **Source Modules:** `" (len sh-mods) "` POSIX `sh` / `" (len c-mods) "` C99")
+                  ""
+                  "This reference manual is generated directly from `@doc-*` annotations in [`src/sh/`](../src/sh/) and [`src/c/`](../src/c/) plus the canonical self-specification in [`src/sh/30_caps.sh`](../src/sh/30_caps.sh) by [`src/tools/gendocs.shimu`](../src/tools/gendocs.shimu) (written in `shimu` itself). Every builtin, capability, special form, CLI flag, and code example is verified on every build.")
+                "\n"))
+
+            ; Section 2: Table of Contents
+            (sec-toc
+              (str/join
+                (concat
+                  (list
+                    "## Table of Contents"
+                    ""
+                    "- [CLI Reference](#cli-reference)"
+                    "- [Language Syntax & Special Forms](#language-syntax--special-forms)"
+                    "- [Capabilities & Sandbox Model](#capabilities--sandbox-model)"
+                    "- [Builtin Reference by Feature Group](#builtin-reference-by-feature-group)")
+                  (list/map (fn (g)
+                              (str "  - [" (get g "title") "](#" (get g "anchor") ")"))
+                            groups)
+                  (list
+                    "- [Source Architecture](#source-architecture)"
+                    "- [Alphabetical Builtin Index](#alphabetical-builtin-index)"
+                    "- [Regenerating Documentation](#regenerating-documentation)"))
+                "\n"))
+
+            ; Section 3: CLI Reference
+            (sec-cli
+              (str/join
+                (concat
+                  (list
+                    "## CLI Reference"
+                    ""
+                    "```text"
+                    "shimu [options] [--] [file.shimu | -] [args...]"
+                    "shimu [options] -e|-p <code> [--] [args...]"
+                    "```"
+                    ""
+                    "| Flag | Description |"
+                    "| --- | --- |")
+                  (list/map (fn (c)
+                              (str "| " (md-code-cell (get c "flag")) " | " (md-escape-cell (get c "desc")) " |"))
+                            cli-docs))
+                "\n"))
+
+            ; Section 4: Language Syntax & Special Forms
+            (sec-syntax
+              (str/join
+                (concat
+                  (list
+                    "## Language Syntax & Special Forms"
+                    ""
+                    syntax
+                    ""
+                    (str "### Special Forms (" (len sf-order) ")")
+                    ""
+                    "| Form | Signature |"
+                    "| --- | --- |")
+                  (list/map (fn (nm)
+                              (str "| " (md-code-cell nm) " | " (md-code-cell (get sf-sigs nm)) " |"))
+                            sf-order))
+                "\n"))
+
+            ; Section 5: Capabilities & Sandbox Model
+            (sec-caps
+              (str/join
+                (concat
+                  (list
+                    "## Capabilities & Sandbox Model"
+                    ""
+                    "At startup, `shimu` scans `PATH` with zero forks and progressively unlocks host capabilities. Policies are monotonic: repeated `--allow` flags intersect, `--deny` always wins over `--allow`, `core` can never be denied, and `--fs-root <dir>` jails all host path operations."
+                    ""
+                    "| Capability | Policy | Builtins | Description |"
+                    "| --- | --- | ---: | --- |")
+                  (list/map (fn (cname)
+                              (let ((cd (get cap-doc-map cname))
+                                    (cnt (get cap-counts cname 0)))
+                                (str "| " (md-code-cell cname)
+                                     " | `" (get cd "policy") "`"
+                                     " | " cnt
+                                     " | " (md-escape-cell (get cd "desc")) " |")))
+                            all-caps))
+                "\n"))
+
+            ; Section 6: Builtin Reference by Feature Group
+            (sec-groups
+              (str/join
+                (concat
+                  (list "## Builtin Reference by Feature Group")
+                  (list/map
+                    (fn (g)
+                      (let ((title (get g "title"))
+                            (note  (get g "note"))
+                            (fns   (get g "fns"))
+                            (exs   (get g "examples"))
+                            (sh-p  (get g "sh_path"))
+                            (c-p   (get g "c_peer"))
+                            (src-line
+                              (if (nil? c-p)
+                                (str "_Source: [`" sh-p "`](../" sh-p ")_")
+                                (str "_Source: [`" sh-p "`](../" sh-p ") · C99 peer: [`" c-p "`](../" c-p ")_")))
+                            (ex-lines
+                              (if (= (len exs) 0)
+                                (list)
+                                (concat (list "" "```shimu") exs (list "```"))))
+                            (rows
+                              (list/map
+                                (fn (f)
+                                  (str "| " (md-code-cell f)
+                                       " | `" (get fn-caps f) "`"
+                                       " | " (md-code-cell (get fn-sigs f)) " |"))
+                                fns)))
+                        (str/join
+                          (concat
+                            (list "" (str "### " title) "" src-line "" note)
+                            ex-lines
+                            (list "" "| Builtin | Capability | Signature |" "| --- | --- | --- |")
+                            rows)
+                          "\n")))
+                    groups))
+                "\n"))
+
+            ; Section 7: Source Architecture
+            (sec-arch
+              (str/join
+                (concat
+                  (list
+                    "## Source Architecture"
+                    ""
+                    "`shimu` is developed in modular POSIX `sh` and C99 source parts and amalgamated into the single standalone `./shimu` script by `./build.sh`."
+                    ""
+                    (str "### POSIX `sh` Runtime Modules (" (len sh-mods) ")")
+                    ""
+                    "| File | Module | C99 Peer | Description |"
+                    "| --- | --- | --- | --- |")
+                  (list/map
+                    (fn (m)
+                      (let ((p (get m "path"))
+                            (cp (get m "c_peer"))
+                            (cp-cell (if (nil? cp) "—" (str "[`" cp "`](../" cp ")"))))
+                        (str "| [`" p "`](../" p ") | " (md-escape-cell (get m "title")) " | " cp-cell " | " (md-escape-cell (get m "desc")) " |")))
+                    sh-mods)
+                  (list
+                    ""
+                    (str "### Embedded C99 Self-Compiled Runtime Modules (" (len c-mods) ")")
+                    ""
+                    "| File | Module | Summary |"
+                    "| --- | --- | --- |")
+                  (list/map
+                    (fn (m)
+                      (let ((p (get m "path")))
+                        (str "| [`" p "`](../" p ") | " (md-escape-cell (get m "title")) " | " (md-escape-cell (get m "summary")) " |")))
+                    c-mods))
+                "\n"))
+
+            ; Section 8: Alphabetical Builtin Index
+            (sec-index
+              (let ((sorted-fns (list/sort fn-order)))
+                (str/join
+                  (concat
+                    (list
+                      "## Alphabetical Builtin Index"
+                      ""
+                      "| Builtin | Capability | Feature Group | Source |"
+                      "| --- | --- | --- | --- |")
+                    (list/map
+                      (fn (f)
+                        (let ((meta (get fn-meta f))
+                              (gt (get meta "group"))
+                              (ga (get meta "anchor"))
+                              (sp (get meta "sh_path")))
+                          (str "| " (md-code-cell f)
+                               " | `" (get fn-caps f) "`"
+                               " | [" gt "](#" ga ")"
+                               " | [`" sp "`](../" sp ") |")))
+                      sorted-fns))
+                  "\n")))
+
+            ; Section 9: Regenerating Documentation
+            (sec-regen
+              (str/join
+                (list
+                  "## Regenerating Documentation"
+                  ""
+                  "Documentation lives next to the code using Doxygen-style magic comments:"
+                  ""
+                  "- `src/sh/*.sh`: `# @doc-module`, `# @doc-desc`, `# @doc-c-peer`, `# @doc-cap`, `# @doc-cli`, `# @doc-group`, `# @doc-note`, `# @doc-fns`, `# @doc-example`"
+                  "- `src/c/*.c`: `/* @doc-c-module <Title> | <Summary> */`"
+                  ""
+                  "```sh"
+                  "./shimu src/tools/gendocs.shimu          # regenerate docs/DOCS.md"
+                  "./shimu src/tools/gendocs.shimu --check  # fail if any builtin/cap/module is undocumented or docs/DOCS.md is stale"
+                  "```")
+                "\n")))
+
+        (str (str/join
+               (list sec-header sec-toc sec-cli sec-syntax sec-caps sec-groups sec-arch sec-index sec-regen)
+               "\n\n")
+             "\n")))))
+
+; ---- Main ------------------------------------------------------------------
+(let ((opts (parse-cli-args (sys/args)))
+      (mode (get opts "mode"))
+      (root (get opts "root"))
+      (caps-src (fs/read (path/join root "src" "sh" "30_caps.sh")))
+      (canon (parse-canonical-caps-file caps-src))
+      (c-mods (parse-c-modules root))
+      (sh-mods (parse-all-sh-modules root))
+      (validated (validate-all root canon c-mods sh-mods))
+      (rendered (render-docs canon c-mods sh-mods validated))
+      (out-path (path/join root "docs" "DOCS.md")))
+  (cond
+    ((= mode "stdout")
+      (print rendered))
+    ((= mode "check")
+      (when (not (fs/file? out-path))
+        (eprintln (str "gendocs --check FAILED: " out-path " does not exist (run ./shimu src/tools/gendocs.shimu)"))
+        (sys/exit 1))
+      (let ((existing (fs/read out-path)))
+        (if (= existing rendered)
+          (println (str "gendocs check OK ("
+                        (len (get canon "fn_order")) " builtins, "
+                        (len (get canon "sf_order")) " special forms, "
+                        (len (get canon "all_caps")) " caps, "
+                        (len (get validated "groups")) " groups, "
+                        (len sh-mods) " sh / " (len c-mods) " c modules)"))
+          (do
+            (eprintln (str "gendocs --check FAILED: " out-path " is out of date (run ./shimu src/tools/gendocs.shimu)"))
+            (sys/exit 1)))))
+    (else
+      (fs/mkdir (path/dirname out-path))
+      (fs/write-atomic out-path rendered)
+      (println (str "Generated " out-path " ("
+                    (str/len rendered) " bytes, "
+                    (len (get canon "fn_order")) " builtins, "
+                    (len (get validated "groups")) " groups, "
+                    (len sh-mods) " sh / " (len c-mods) " c modules)")))))

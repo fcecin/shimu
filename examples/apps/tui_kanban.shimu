@@ -1,0 +1,658 @@
+#!/usr/bin/env shimu
+; examples/apps/tui_kanban.shimu - Kanban board in a TOML file, with a command line and a terminal UI
+;
+; The parts of the program:
+;   - A board is the map that `toml/parse` gives: a [board] table, [[cards]] and [[history]].
+;     Each history entry is a snapshot of the cards before one change, so `undo` can restore it.
+;   - `exec-cmd` applies one command to a board in memory. The command line and the terminal UI use it.
+;   - The command line loads the file, applies a change under a lock and writes the file
+;     with `fs/write-atomic`, so a crash cannot leave a half-written board.
+;   - `board-lines` draws the three columns with box characters. The same function draws the
+;     `render` output and the screen of the terminal UI.
+; The self-test uses a fixed clock and a temporary directory. It does not need a terminal.
+; WORKAROUND: the POSIX sh runtime gets slower when the program and its heap get larger. Thus the code is
+; compact, and the self-test does most changes in memory and only some through the file.
+
+(def PROG "tui_kanban")
+
+(def TUI-KEYS "TUI keys: arrows or hjkl select.  < > (or H L) move the card.  a add.
+          e edit the title.  t tags.  + - priority.  d delete.  u undo.
+          / filter.  ? help.  q quit.  The TUI writes the file after each
+          change. The last writer wins.")
+
+(def USAGE (str "Usage: tui_kanban.shimu [--file FILE] COMMAND [options]
+
+Commands:
+  init [--title T] [--wip N] [--history N] [--force]   Make a new board
+  add TITLE... [--prio P] [--tags a,b] [--col C]       Add a card (default column: todo)
+  move ID COLUMN|next|prev                             Move a card to a different column
+  edit ID [--title T] [--prio P] [--tags a,b] [--add-tag T] [--rm-tag T]
+  delete ID                                            Delete a card
+  list [--col C] [--tag T] [--prio P] [--grep TEXT] [--json]
+  stats                                                Column, priority and tag metrics
+  undo [N]                                             Restore the board before the last N changes
+  history                                              Show the changes that undo can restore
+  render [--width N] [--plain] [--ascii]               Draw the board (colors only on a terminal)
+  tui                                                  Interactive terminal UI
+
+Options:
+  --file FILE   Board file (default: $KANBAN_FILE, else ./kanban.toml)
+  -h, --help    Show this text
+  --self-test   Run the built-in checks (no terminal necessary)
+
+Columns: todo, doing, done.  Priorities: low, normal, high, urgent (or 1-4).
+" TUI-KEYS "
+Exit: 0 = success, 1 = failure, 2 = incorrect command line"))
+
+; WORKAROUND: a string literal cannot contain ESC ("\e" and "\u001b" are not escapes), so the program makes the bytes.
+(def ESC (str/from-bytes (list 27)))
+(def DEL (str/from-bytes (list 127)))
+(def CSI (str ESC "["))
+(def COLS (list "todo" "doing" "done"))
+(def PRIOS (list "low" "normal" "high" "urgent"))
+; The mark and the styles of each priority, from low to urgent.
+(def MARKS (list (list "-" (list "dim")) (list "" (list)) (list "!" (list "bold" "yellow")) (list "!!" (list "bold" "red"))))
+; Box characters: corners, bars and the joints of the three columns.
+(def BOXES (map "unicode" (list "┌" "─" "┬" "┐" "│" "├" "┼" "┤" "└" "┴" "┘")
+                "ascii"   (list "+" "-" "+" "+" "|" "+" "+" "+" "+" "+" "+")))
+(def HEADER "# shimu kanban board. tui_kanban.shimu writes this file. Keep the structure if you edit it.\n")
+
+(def USAGE-TAG "usage: ")
+(defn usage-error (msg) (error (str USAGE-TAG msg)))
+(defn result (code out err) (map "code" code "out" out "err" err))
+(defn error-of (thunk) (try (do (thunk) nil) (catch e e)))
+(defn iso (t) (time/format-iso t))
+
+; ---- Values ----------------------------------------------------------------
+; clean-text refuses control characters, so a title cannot send escape sequences to the terminal.
+(defn clean-text (s what)
+  (when (or (not (utf8/valid? s)) (str/contains? s DEL) (and (!= s "") (< (get (math/stats (str/to-bytes s)) "min") 32)))
+    (error (str what " must be UTF-8 text without control characters")))
+  (str/trim s))
+
+(defn check-title (s)
+  (let ((t (clean-text s "the title")))
+    (when (= t "") (error "the title is empty"))
+    (when (> (str/len t) 200) (error "the title is longer than 200 bytes"))
+    t))
+
+(defn parse-prio (s)
+  (let ((i (list/index-of PRIOS (str/lower s))))
+    (cond
+      ((>= i 0) (+ i 1))
+      ((list/contains? (list "1" "2" "3" "4") s) (to-int s))
+      (else (error (str "unknown priority " s " (use low, normal, high, urgent or 1-4)"))))))
+
+(defn parse-tags (s)
+  (list/unique (list/reject (fn (t) (= t "")) (list/map (fn (t) (str/replace (str/lower (str/trim t)) " " "-"))
+                                                       (str/split (clean-text s "a tag") ",")))))
+
+(defn check-col (s) (if (list/contains? COLS s) s (error (str "unknown column " s " (use todo, doing or done)"))))
+
+(defn age-text (secs)
+  (cond ((< secs 60) "now") ((< secs 3600) (str (/ secs 60) "m")) ((< secs 86400) (str (/ secs 3600) "h"))
+        ((< secs 1209600) (str (/ secs 86400) "d")) (else (str (/ secs 604800) "w"))))
+
+; fit gives `s` in exactly n columns of the terminal: it adds spaces, or it cuts the text and adds "…".
+; WORKAROUND: str/truncate counts bytes, not columns. Thus fit cuts with utf8/slice and measures with ansi/width.
+(defn fit (s n)
+  (let ((w (ansi/width s)))
+    (if (<= w n)
+      (str s (str/repeat " " (- n w)))
+      (let ((k (- n 1)) (cut (utf8/slice s 0 (- n 1))))
+        (while (> (ansi/width cut) (- n 1)) (set! k (- k 1)) (set! cut (utf8/slice s 0 k)))
+        (str cut "…" (str/repeat " " (- n 1 (ansi/width cut))))))))
+
+(defn sty (text styles color) (if (and color (> (len styles) 0)) (ansi/style text styles) text))
+
+; ---- Board -----------------------------------------------------------------
+(def CARD-FIELDS (list (list "id" int?) (list "title" str?) (list "col" str?) (list "prio" int?) (list "tags" list?)
+                       (list "created" str?) (list "moved" str?)))
+
+(defn new-board (title wip limit now)
+  (map "board" (map "title" title "version" 1 "next_id" 1 "wip" wip "history_limit" limit "created" (iso now))
+       "cards" (list) "history" (list)))
+
+; check-board makes sure that a parsed file has the structure of a board. It gives the board.
+(defn check-board (b where)
+  (let ((meta (get b "board")) (cards (get b "cards" (list))) (hist (get b "history" (list)))
+        (bad (fn (why) (error (str where ": " why)))))
+    (unless (and (map? meta) (str? (get meta "title")) (int? (get meta "next_id")) (int? (get meta "wip"))
+                 (int? (get meta "history_limit")))
+      (bad "the [board] table must have title, next_id, wip and history_limit"))
+    (unless (and (list? cards) (list? hist)) (bad "cards and history must be arrays of tables"))
+    (list/map (fn (c)
+                (let ((f (list/find (fn (f) (not ((nth f 1) (get c (first f))))) CARD-FIELDS)))
+                  (when f (bad (str "card #" (get c "id" "?") ": field " (first f) " is missing or has the wrong type")))
+                  (unless (and (list/contains? COLS (get c "col")) (>= (get c "prio") 1) (<= (get c "prio") 4))
+                    (bad (str "card #" (get c "id") ": incorrect column or priority")))))
+              cards)
+    (map/merge b (map "cards" cards "history" hist))))
+
+(defn load-board (path)
+  (unless (fs/exists? path) (error (str "no board at " path " (use the init command)")))
+  (check-board (try (toml/parse (fs/read path)) (catch e (error (str path ": " e)))) path))
+
+(defn save-board (path b) (fs/write-atomic path (str HEADER (toml/encode b))))
+
+(defn find-card (b arg)
+  (let ((id (try (to-int (str/strip-prefix arg "#")) (catch e -1))))
+    (or (list/find (fn (c) (= (get c "id") id)) (get b "cards")) (error (str "no card #" (str/strip-prefix arg "#"))))))
+
+(defn col-cards (b col) (list/filter (fn (c) (= (get c "col") col)) (get b "cards")))
+
+; commit gives `new` with a snapshot of `old` at the end of the history. The history keeps history_limit entries.
+(defn commit (old new op now)
+  (let ((snap (map "op" op "at" (iso now) "next_id" (get-in old (list "board" "next_id")) "cards" (get old "cards"))))
+    (assoc new "history" (list/take-last (push (get old "history") snap) (get-in old (list "board" "history_limit"))))))
+
+(defn replace-card (b card) (assoc b "cards" (list/map (fn (c) (if (= (get c "id") (get card "id")) card c)) (get b "cards"))))
+
+(defn wip-note (b)
+  (let ((n (len (col-cards b "doing"))) (limit (get-in b (list "board" "wip"))))
+    (if (> n limit) (str "warning: doing has " n " cards, the WIP limit is " limit "\n") "")))
+
+; matches? is true when the card agrees with each filter in opts: --col, --tag, --prio and --grep.
+(defn matches? (c opts)
+  (and (or (not (has? opts "--col")) (= (get c "col") (get opts "--col")))
+       (or (not (has? opts "--tag")) (list/contains? (get c "tags") (str/lower (get opts "--tag"))))
+       (or (not (has? opts "--prio")) (= (get c "prio") (parse-prio (get opts "--prio"))))
+       (or (not (has? opts "--grep"))
+           (str/contains? (str/lower (str (get c "title") " " (str/join (get c "tags") " "))) (str/lower (get opts "--grep"))))))
+
+(defn card-line (c now)
+  (str "#" (str/pad-right (to-str (get c "id")) 4) (str/pad-right (get c "col") 6) (str/pad-right (nth PRIOS (- (get c "prio") 1)) 7)
+       (get c "title") (if (= (len (get c "tags")) 0) "" (str "  [" (str/join (get c "tags") ",") "]"))
+       "  " (age-text (- now (time/parse-iso (get c "created"))))))
+
+; ---- Commands on a board ---------------------------------------------------
+(def COMMANDS (list "add" "move" "edit" "delete" "rm" "undo" "list" "history" "stats" "render"))
+(def READ-ONLY (list "list" "history" "stats" "render"))
+
+; exec-cmd applies one command. It gives (list new-board text). new-board is nil when nothing changes.
+(defn exec-cmd (b cmd args opts now)
+  (let ((need (fn (lo hi) (when (or (< (len args) lo) (> (len args) hi)) (usage-error (str cmd ": incorrect number of arguments")))))
+        (gone (fn (c) (list/reject (fn (x) (= (get x "id") (get c "id"))) (get b "cards")))))
+    (cond
+      ((= cmd "add")
+        (need 1 100)
+        (let ((meta (get b "board")) (id (get meta "next_id")) (col (check-col (get opts "--col" "todo")))
+              (card (map "id" id "title" (check-title (str/join args " ")) "col" col
+                         "prio" (parse-prio (get opts "--prio" "normal")) "tags" (parse-tags (get opts "--tags" ""))
+                         "created" (iso now) "moved" (iso now)))
+              (b2 (map/merge b (map "cards" (push (get b "cards") card) "board" (assoc meta "next_id" (+ id 1))))))
+          (list (commit b b2 (str "add #" id) now) (str "added #" id " to " col ": " (get card "title") "\n" (wip-note b2)))))
+      ((= cmd "move")
+        (need 2 2)
+        (let ((c (find-card b (first args))) (from (get c "col")) (i (list/index-of COLS from))
+              (to (case (nth args 1)
+                    ("next" (if (< i 2) (nth COLS (+ i 1)) (error (str "card #" (get c "id") " is in the last column"))))
+                    ("prev" (if (> i 0) (nth COLS (- i 1)) (error (str "card #" (get c "id") " is in the first column"))))
+                    (else (check-col (nth args 1)))))
+              (b2 (assoc b "cards" (push (gone c) (map/merge c (map "col" to "moved" (iso now)))))))
+          (when (= to from) (error (str "card #" (get c "id") " is already in " to)))
+          (list (commit b b2 (str "move #" (get c "id") " " from " -> " to) now)
+                (str "moved #" (get c "id") " from " from " to " to "\n" (wip-note b2)))))
+      ((= cmd "edit")
+        (need 1 1)
+        (let ((c (find-card b (first args)))
+              (tags (list/reject (fn (t) (= t (str/lower (get opts "--rm-tag" ""))))
+                                 (list/unique (concat (if (has? opts "--tags") (parse-tags (get opts "--tags")) (get c "tags"))
+                                                      (parse-tags (get opts "--add-tag" ""))))))
+              (c2 (map/merge c (map "title" (if (has? opts "--title") (check-title (get opts "--title")) (get c "title"))
+                                    "prio" (if (has? opts "--prio") (parse-prio (get opts "--prio")) (get c "prio"))
+                                    "tags" tags))))
+          (when (= c2 c) (usage-error "edit: give --title, --prio, --tags, --add-tag or --rm-tag with a change"))
+          (list (commit b (replace-card b c2) (str "edit #" (get c "id")) now) (str "edited #" (get c "id") ": " (get c2 "title") "\n"))))
+      ((or (= cmd "delete") (= cmd "rm"))
+        (need 1 1)
+        (let ((c (find-card b (first args))))
+          (list (commit b (assoc b "cards" (gone c)) (str "delete #" (get c "id")) now) (str "deleted #" (get c "id") ": " (get c "title") "\n"))))
+      ((= cmd "undo")
+        (need 0 1)
+        (let ((n (if (= (len args) 0) 1 (try (to-int (first args)) (catch e 0)))) (hist (get b "history")))
+          (when (< n 1) (usage-error "undo: N must be a positive integer"))
+          (when (> n (len hist)) (error (str "cannot undo " n " changes, the history has " (len hist))))
+          (let ((snap (nth hist (- (len hist) n))))
+            (list (map/merge b (map "cards" (get snap "cards") "history" (list/drop-last hist n)
+                                    "board" (assoc (get b "board") "next_id" (get snap "next_id"))))
+                  (str/join (list/map (fn (h) (str "undid: " (get h "op") "\n")) (list/reverse (list/take-last hist n))) "")))))
+      ((= cmd "list")
+        (need 0 0)
+        (when (has? opts "--col") (check-col (get opts "--col")))
+        (when (has? opts "--prio") (parse-prio (get opts "--prio")))
+        (let ((cards (list/filter (fn (c) (matches? c opts)) (get b "cards"))))
+          (list nil (if (get opts "--json") (str (json/encode cards) "\n") (str/join (list/map (fn (c) (str (card-line c now) "\n")) cards) "")))))
+      ((= cmd "history")
+        (need 0 0)
+        (list nil (if (= (len (get b "history")) 0) "The history is empty.\n"
+                    (str/join (list/map (fn (p) (str (+ (first p) 1) ". " (get (nth p 1) "at") "  " (get (nth p 1) "op") "\n"))
+                                        (list/reverse (list/enumerate (get b "history")))) ""))))
+      ((= cmd "stats") (need 0 0) (list nil (stats-text b now)))
+      ((= cmd "render")
+        (need 0 0)
+        (list nil (str (str/join (concat (board-lines b (map "width" (int-opt opts "--width" 80 40 300) "color" (and (not (get opts "--plain" false)) (tty/isatty? "stdout"))
+                                                             "ascii" (get opts "--ascii" false)) now)
+                                         (metrics-lines b))
+                                 "\n") "\n")))
+      (else (usage-error (str "unknown command " cmd))))))
+
+(defn stats-text (b now)
+  (let ((cards (get b "cards")) (n (len cards)) (done (len (col-cards b "done")))
+        (open (list/filter (fn (c) (!= (get c "col") "done")) cards))
+        (ages (list/map (fn (c) (- now (time/parse-iso (get c "created")))) open))
+        (oldest (if (= (len ages) 0) 0 (apply max ages)))
+        (tags (list/sort-by (fn (p) (- 0 (nth p 1))) (entries (list/frequencies (list/flat-map (fn (c) (get c "tags")) cards)))))
+        (week (list/count (fn (c) (and (= (get c "col") "done") (< (- now (time/parse-iso (get c "moved"))) 604800))) cards)))
+    (str "Board: " (get-in b (list "board" "title")) " (" n " cards, " done " done = " (if (= n 0) 0 (/ (* 100 done) n)) "%)\n"
+         "Columns:\n" (str/join (metrics-lines b) "\n") "\n"
+         "Priorities:\n" (chart/bar (list/map (fn (p) (list (nth PRIOS (- p 1)) (list/count (fn (c) (= (get c "prio") p)) cards)))
+                                              (list 4 3 2 1)) 24) "\n"
+         "Tags: " (if (= (len tags) 0) "none" (str/join (list/map (fn (p) (str (first p) " " (nth p 1))) (list/take tags 5)) ", ")) "\n"
+         "Open cards: " (len open)
+         (if (= (len open) 0) ""
+           (str ", average age " (age-text (/ (list/sum ages) (len ages))) ", oldest #"
+                (get (nth open (list/index-of ages oldest)) "id") " (" (age-text oldest) ")")) "\n"
+         "Done in the last 7 days: " week "\n")))
+
+(defn metrics-lines (b)
+  (concat (str/lines (chart/bar (list/map (fn (col) (list col (len (col-cards b col)))) COLS) 24))
+          (list (str "WIP: doing " (len (col-cards b "doing")) " of " (get-in b (list "board" "wip"))))))
+
+; ---- Drawing ---------------------------------------------------------------
+; card-cells gives the 2 lines of a card in a column of cw columns.
+(defn card-cells (c cw color selected now)
+  (let ((m (nth MARKS (- (get c "prio") 1))) (inv (if selected (list "inverse") (list))))
+    (list (str (sty (fit (str " #" (get c "id") " " (get c "title")) (- cw 4)) (concat (list "bold") inv) color)
+               (sty (str " " (str/pad-left (first m) 2) " ") (concat (nth m 1) inv) color))
+          (sty (fit (str "    " (str/join (list/map (fn (t) (str "#" t)) (get c "tags")) " ")
+                         (if (= (len (get c "tags")) 0) "" "  ") (age-text (- now (time/parse-iso (get c "created")))))
+                    cw)
+               (concat (list "dim") inv) color))))
+
+; column-cells gives the cell lines of one column for its list of cards. opts can have "selected"
+; (a card id), "rows" (the number of cards that fit) and "starts" (the first card to show in each column).
+(defn column-cells (cards col cw opts now)
+  (let ((color (get opts "color")) (start (get (get opts "starts" (map)) col 0))
+        (shown (list/take (list/drop cards start) (get opts "rows" 1000)))
+        (more (- (len cards) start (len shown)))
+        (cells (list/flat-map (fn (c) (concat (card-cells c cw color (= (get c "id") (get opts "selected")) now) (list (str/repeat " " cw))))
+                              shown)))
+    (concat (if (> start 0) (list (sty (fit (str "    ^ " start " more") cw) (list "dim") color)) (list))
+            (if (= (len cards) 0) (list (sty (fit "  (empty)" cw) (list "dim") color)) (list/drop-last cells 1))
+            (if (> more 0) (list (sty (fit (str "    v " more " more") cw) (list "dim") color)) (list)))))
+
+; board-lines draws the board with (width-4)/3 terminal columns for each board column.
+; opts: "width", "color", "ascii", "filter" (text) and the keys of column-cells.
+(defn board-lines (b opts now)
+  (let ((cw (/ (- (get opts "width") 4) 3)) (color (get opts "color")) (x (get BOXES (if (get opts "ascii") "ascii" "unicode")))
+        (bar (str/repeat (nth x 1) cw)) (wip (get-in b (list "board" "wip"))) (filter (get opts "filter" ""))
+        (by-col (list/map (fn (col) (let ((cs (col-cards b col))) (if (= filter "") cs (list/filter (fn (c) (matches? c (map "--grep" filter))) cs))))
+                          COLS))
+        (cols (list/map (fn (p) (column-cells (nth p 1) (nth COLS (first p)) cw opts now)) (list/enumerate by-col)))
+        (row (fn (cells) (str (nth x 4) (str/join cells (nth x 4)) (nth x 4))))
+        (n (len (get b "cards")))
+        (doing (len (nth by-col 1))))
+    (concat
+      (list (sty (fit (str " " (get-in b (list "board" "title")) "  -  " n (if (= n 1) " card" " cards")
+                           (if (= filter "") "" (str "  -  filter: " filter)))
+                      (+ 4 (* 3 cw)))
+                 (list "bold" "bright-cyan") color)
+            (str (nth x 0) bar (nth x 2) bar (nth x 2) bar (nth x 3))
+            (row (list (sty (fit (str " TODO " (len (first by-col))) cw) (list "bold") color)
+                       (sty (fit (str " DOING " doing "/" wip) cw) (if (> doing wip) (list "bold" "red") (list "bold")) color)
+                       (sty (fit (str " DONE " (len (nth by-col 2))) cw) (list "bold") color)))
+            (str (nth x 5) bar (nth x 6) bar (nth x 6) bar (nth x 7)))
+      (list/map (fn (i) (row (list/map (fn (cells) (if (< i (len cells)) (nth cells i) (str/repeat " " cw))) cols)))
+                (range (list/reduce max 0 (list/map len cols))))
+      (list (str (nth x 8) bar (nth x 9) bar (nth x 9) bar (nth x 10))))))
+
+; ---- Terminal UI -----------------------------------------------------------
+; The UI state: board, selected column and row, mode (normal, input, confirm, help), input text,
+; filter and message. tui-key is pure: the loop writes the file when the board changes.
+(defn tui-init (b) (map "board" b "col" 0 "row" 0 "mode" "normal" "purpose" "" "buf" "" "filter" "" "msg" "" "quit" false))
+
+(defn tui-cards (st col)
+  (let ((cs (col-cards (get st "board") (nth COLS col))))
+    (if (= (get st "filter") "") cs (list/filter (fn (c) (matches? c (map "--grep" (get st "filter")))) cs))))
+
+(defn tui-selected (st) (let ((cs (tui-cards st (get st "col")))) (if (= (len cs) 0) nil (nth cs (math/clamp (get st "row") 0 (- (len cs) 1))))))
+
+(def TUI-LOCK-PATH nil)
+
+; tui-apply runs a board command. When TUI-LOCK-PATH is set, it locks, reloads from disk,
+; applies the change, and saves atomically so concurrent CLI edits are never overwritten.
+(defn tui-apply (st cmd args opts now follow)
+  (let ((run-on (fn (b)
+                  (let ((f-id (if (= follow "new") (get-in b (list "board" "next_id")) follow))
+                        (r (exec-cmd b cmd args opts now)))
+                    (list r f-id))))
+        (res (try
+               (if TUI-LOCK-PATH
+                 (fs/with-lock (str TUI-LOCK-PATH ".lock")
+                   (fn ()
+                     (let ((fresh (load-board TUI-LOCK-PATH))
+                           (rf (run-on fresh))
+                           (r (first rf)))
+                       (when (first r) (save-board TUI-LOCK-PATH (first r)))
+                       rf)))
+                 (run-on (get st "board")))
+               (catch e e))))
+    (if (str? res)
+      (map/merge st (map "msg" (str/strip-prefix res USAGE-TAG) "mode" "normal"))
+      (let ((r (first res))
+            (f-id (nth res 1))
+            (st2 (map/merge st (map "board" (or (first r) (get st "board")) "msg" (first (str/lines (nth r 1))) "mode" "normal")))
+            (c (if (nil? f-id) nil (list/find (fn (c) (= (get c "id") f-id)) (get (get st2 "board") "cards"))))
+            (col (if (nil? c) 0 (list/index-of COLS (get c "col"))))
+            (idx (if (nil? c) -1 (list/index-of (tui-cards st2 col) c))))
+        (if (>= idx 0)
+          (map/merge st2 (map "col" col "row" idx))
+          (let ((cur-cs (tui-cards st2 (get st2 "col"))))
+            (assoc st2 "row" (if (= (len cur-cs) 0) 0 (math/clamp (get st2 "row") 0 (- (len cur-cs) 1))))))))))
+
+(defn tui-input (st purpose prompt buf) (map/merge st (map "mode" "input" "purpose" purpose "msg" prompt "buf" buf)))
+
+; tui-submit uses the text of the input line for its purpose.
+(defn tui-submit (st now)
+  (let ((buf (get st "buf")) (c (tui-selected st)) (back (assoc st "mode" "normal")))
+    (case (get st "purpose")
+      ("add" (if (str/blank? buf) (assoc back "msg" "")
+               (tui-apply st "add" (list buf) (map "--col" (nth COLS (get st "col"))) now "new")))
+      ("title" (tui-apply st "edit" (list (to-str (get c "id"))) (map "--title" buf) now (get c "id")))
+      ("tags" (tui-apply st "edit" (list (to-str (get c "id"))) (map "--tags" buf) now (get c "id")))
+      ("filter" (map/merge back (map "filter" (str/trim buf) "row" 0 "msg" (if (str/blank? buf) "filter off" (str "filter: " (str/trim buf))))))
+      (else back))))
+
+(def TUI-HELP " Arrows/hjkl select | < > move | a add | e title | t tags | + - priority | d delete | u undo | / filter | ? help | q quit")
+(def NAV (map "left" (list -1 0) "h" (list -1 0) "right" (list 1 0) "l" (list 1 0) "up" (list 0 -1) "k" (list 0 -1) "down" (list 0 1) "j" (list 0 1)))
+
+; tui-key applies one key event. The selected card is found only for the keys that need it.
+(defn tui-key (st ev now)
+  (let ((kind (get ev "type")) (key (get ev "key" "")) (mode (get st "mode")))
+    (cond
+      ((and (!= kind "down") (!= kind "repeat")) (if (= kind "eof") (assoc st "quit" true) st))
+      ((and (get ev "ctrl" false) (= key "c")) (assoc st "quit" true))
+      ((= mode "input")
+        (cond
+          ((= key "enter") (tui-submit st now))
+          ((= key "escape") (map/merge st (map "mode" "normal" "msg" "")))
+          ((= key "backspace") (assoc st "buf" (utf8/slice (get st "buf") 0 (max 0 (- (utf8/len (get st "buf")) 1)))))
+          ((= key "space") (assoc st "buf" (str (get st "buf") " ")))
+          ((and (= (utf8/len key) 1) (>= (get ev "code" 0) 32) (not (get ev "ctrl" false)) (not (get ev "alt" false))) (assoc st "buf" (str (get st "buf") key)))
+          (else st)))
+      ((= mode "confirm")
+        (let ((c (tui-selected st)))
+          (if (and c (not (get ev "ctrl" false)) (not (get ev "alt" false)) (list/contains? (list "y" "Y") key))
+            (tui-apply (assoc st "row" (max 0 (- (get st "row") 1))) "delete" (list (to-str (get c "id"))) (map) now nil)
+            (map/merge st (map "mode" "normal" "msg" "not deleted")))))
+      ((= mode "help") (assoc st "mode" "normal"))
+      ((or (get ev "ctrl" false) (get ev "alt" false)) st)
+      ((list/contains? (list "q" "escape") key) (assoc st "quit" true))
+      ((has? NAV key)
+        (let ((d (get NAV key)) (col (math/clamp (+ (get st "col") (first d)) 0 2)))
+          (map/merge st (map "col" col "row" (math/clamp (+ (get st "row") (nth d 1)) 0 (max 0 (- (len (tui-cards st col)) 1))) "msg" ""))))
+      ((= key "?") (assoc st "mode" "help"))
+      ((= key "a") (tui-input st "add" (str "new card in " (nth COLS (get st "col")) ": ") ""))
+      ((= key "/") (tui-input st "filter" "filter: " (get st "filter")))
+      ((= key "u") (tui-apply st "undo" (list) (map) now nil))
+      (else
+        (let ((c (tui-selected st)) (id (if c (to-str (get c "id")) nil)))
+          (cond
+            ((nil? c) (assoc st "msg" "no card is selected"))
+            ((list/contains? (list ">" "L") key) (tui-apply st "move" (list id "next") (map) now (get c "id")))
+            ((list/contains? (list "<" "H") key) (tui-apply st "move" (list id "prev") (map) now (get c "id")))
+            ((= key "e") (tui-input st "title" (str "title of #" id ": ") (get c "title")))
+            ((= key "t") (tui-input st "tags" (str "tags of #" id " (a,b): ") (str/join (get c "tags") ",")))
+            ((list/contains? (list "+" "=" "-") key)
+              (tui-apply st "edit" (list id) (map "--prio" (to-str (math/clamp (+ (get c "prio") (if (= key "-") -1 1)) 1 4))) now (get c "id")))
+            ((list/contains? (list "d" "delete") key) (map/merge st (map "mode" "confirm" "msg" (str "delete #" id "? (y/n)"))))
+            (else st)))))))
+
+; tui-screen draws the whole screen. Each line clears the rest of its row.
+(defn tui-screen (st cols rows now)
+  (let ((c (tui-selected st)) (fit-rows (max 1 (/ (- rows 8) 3))) (w (max 40 (min 300 cols)))
+        (lines (board-lines (get st "board")
+                            (map "width" w "color" true "selected" (if c (get c "id") nil) "filter" (get st "filter") "rows" fit-rows
+                                 "starts" (map (nth COLS (get st "col")) (max 0 (- (get st "row") fit-rows -1))))
+                            now))
+        (status (case (get st "mode")
+                  ("input" (str (get st "msg") (get st "buf") "_"))
+                  ("help" " Push a key to close the help.")
+                  (else (str " " (get st "msg"))))))
+    (str CSI "H" (str/join (list/map (fn (l) (str l CSI "K")) lines) "\n") "\n"
+         (if (= (get st "mode") "help") (str/join (list/map (fn (l) (str (fit (str " " l) w) CSI "K\n")) (str/lines TUI-KEYS)) "") "")
+         (ansi/style (fit status w) (list "bold")) CSI "K\n" (ansi/style (fit TUI-HELP w) (list "dim")) CSI "K" CSI "J")))
+
+(defn tui-session (path)
+  (let ((st (tui-init (load-board path))) (stop false) (signals (list "INT" "TERM" "HUP")))
+    (set! TUI-LOCK-PATH path)
+    (list/map (fn (s) (sys/trap s (fn (sig) (set! stop true)))) signals)
+    (let ((failure (error-of (fn ()
+            (tty/with-raw (map "alt_screen" true "hide_cursor" true)
+              (fn ()
+                (let ((size nil) (draw true))
+                  (while (not (or stop (get st "quit")))
+                    (let ((t (tty/size)))
+                      (when (or draw (!= t size)) (print (tui-screen st (get t "cols") (get t "rows") (sys/time))) (set! size t)))
+                    (let ((ev (tty/read-event 1000)))
+                      (set! draw (!= (get ev "type") "timeout"))
+                      (when draw
+                        (set! st (tui-key st ev (sys/time)))))))))))))
+      (set! TUI-LOCK-PATH nil)
+      (list/map (fn (s) (sys/trap s "default")) signals)
+      (when failure (error failure))
+      (str "board saved in " path " (" (len (get-in st (list "board" "cards"))) " cards)\n"))))
+
+; ---- Command line ----------------------------------------------------------
+(def FLAGS (map "--file" "value" "--help" "bool" "--self-test" "bool" "--title" "value" "--wip" "value" "--history" "value"
+                "--force" "bool" "--prio" "value" "--tags" "value" "--col" "value" "--add-tag" "value" "--rm-tag" "value"
+                "--tag" "value" "--grep" "value" "--json" "bool" "--width" "value" "--plain" "bool" "--ascii" "bool"))
+
+(defn parse-cli (argv)
+  (let ((opts (map)) (args (list)) (i 0) (n (len argv)) (open true))
+    (while (< i n)
+      (let ((a (if (and open (= (nth argv i) "-h")) "--help" (nth argv i))))
+        (cond
+          ((or (not open) (not (str/starts-with? a "--"))) (set! args (push args a)))
+          ((= a "--") (set! open false))
+          (else
+            (let ((pair (or (str/split-once a "=") (list a nil))) (name (first pair)) (kind (get FLAGS name)))
+              (cond
+                ((nil? kind) (usage-error (str "unknown option " name)))
+                ((= kind "bool")
+                  (unless (nil? (nth pair 1)) (usage-error (str name " takes no value")))
+                  (set! opts (assoc opts name true)))
+                ((not (nil? (nth pair 1))) (set! opts (assoc opts name (nth pair 1))))
+                ((< (+ i 1) n) (set! i (+ i 1)) (set! opts (assoc opts name (nth argv i))))
+                (else (usage-error (str name " needs a value"))))))))
+      (set! i (+ i 1)))
+    (map "opts" opts "args" args)))
+
+(defn int-opt (opts name default lo hi)
+  (if (not (has? opts name))
+    default
+    (let ((v (try (to-int (get opts name)) (catch e nil))))
+      (when (or (nil? v) (< v lo) (> v hi)) (usage-error (str name " must be an integer from " lo " to " hi)))
+      v)))
+
+; run executes the command line with the clock value `now`. It gives {code out err}.
+(defn run (argv now)
+  (try
+    (let ((cli (parse-cli argv)) (opts (get cli "opts")) (args (get cli "args")) (cmd (first args))
+          (path (get opts "--file" (env/get "KANBAN_FILE" "kanban.toml"))))
+      (cond
+        ((get opts "--help") (result 0 (str USAGE "\n") ""))
+        ((get opts "--self-test") (self-test))
+        ((nil? cmd) (result 2 "" USAGE))
+        ((= cmd "init")
+          (unless (= (len args) 1) (usage-error "init: incorrect number of arguments"))
+          (when (and (fs/exists? path) (not (get opts "--force"))) (error (str path " exists (use --force to replace it)")))
+          (save-board path (new-board (check-title (get opts "--title" "Kanban")) (int-opt opts "--wip" 3 1 99)
+                                      (int-opt opts "--history" 20 1 500) now))
+          (result 0 (str "created " path "\n") ""))
+        ((= cmd "tui")
+          (unless (and (tty/isatty? "stdin") (tty/isatty? "stdout")) (error "tui needs a terminal (use render for text output)"))
+          (result 0 (tui-session path) ""))
+        ((not (list/contains? COMMANDS cmd)) (usage-error (str "unknown command " cmd)))
+        ((list/contains? READ-ONLY cmd) (result 0 (nth (exec-cmd (load-board path) cmd (rest args) opts now) 1) ""))
+        (else
+          ; A change runs under a lock, so two commands cannot lose each other's change.
+          (result 0 (fs/with-lock (str path ".lock")
+                      (fn () (let ((r (exec-cmd (load-board path) cmd (rest args) opts now)))
+                               (when (first r) (save-board path (first r)))
+                               (nth r 1))))
+                  ""))))
+    (catch e
+      (if (str/starts-with? e USAGE-TAG)
+        (result 2 "" (str PROG ": " (str/strip-prefix e USAGE-TAG) " (see --help)"))
+        (result 1 "" (str PROG ": " e))))))
+
+; ---- Self-test -------------------------------------------------------------
+(def CHECKS 0)
+(def FAILURES (list))
+
+(defn check (label got want)
+  (set! CHECKS (+ CHECKS 1))
+  (unless (= got want) (set! FAILURES (push FAILURES (str "FAIL: " label "\n  got:  " (repr got) "\n  want: " (repr want))))))
+
+; check-all compares two lists item by item, and each item counts as one check.
+; It examines the items one by one only when the lists are not equal.
+(defn check-all (label got want)
+  (cond
+    ((= got want) (set! CHECKS (+ CHECKS (len want))))
+    ((!= (len got) (len want)) (check label got want))
+    (else (list/map (fn (p) (check (str label " #" (+ (first p) 1)) (nth got (first p)) (nth p 1))) (list/enumerate want)))))
+
+(defn with-temp-dir (body)
+  (let ((dir (fs/mktemp "kanban-selftest-" true)) (signals (list "INT" "TERM" "HUP")))
+    (list/map (fn (s) (sys/trap s (fn (sig) (fs/rm dir) (sys/exit 130)))) signals)
+    (let ((failure (error-of (fn () (body dir)))))
+      (fs/rm dir)
+      (list/map (fn (s) (sys/trap s "default")) signals)
+      (when failure (error failure)))))
+
+(defn field (m ks) (list/map (fn (k) (get m k)) ks))
+; keys-of sends key-down events. A key of one character is a printable key.
+(defn keys-of (st ks now)
+  (list/reduce (fn (s k) (tui-key s (map "type" "down" "key" k "code" (if (= (str/len k) 1) (str/byte-at k 0) 0)) now)) st ks))
+
+(defn self-test ()
+  (with-temp-dir
+    (fn (dir)
+      (let ((file (path/join dir "board.toml")) (t0 (time/make-utc 2026 12 11 12 0 0)) (later (+ t0 (* 3 86400)))
+            (k (fn (& argv) (run (concat (list "--file" file) argv) t0))))
+        ; -- The file: init and one change under the lock
+        (check-all "init and add" (list (k "init" "--title" "Test Board" "--wip" "1" "--history" "3") (get (k "init") "err")
+                                    (k "add" "Write" "the docs" "--tags" "Docs, v1") (fs/list dir))
+               (list (result 0 (str "created " file "\n") "") (str "tui_kanban: " file " exists (use --force to replace it)")
+                     (result 0 "added #1 to todo: Write the docs\n" "") (list "board.toml")))
+        ; -- The lifecycle in memory. Each step is (command args options).
+        (let ((run1 (list/reduce (fn (acc s) (let ((r (exec-cmd (first acc) (first s) (nth s 1) (nth s 2) t0)))
+                                                (list (or (first r) (first acc)) (str (nth acc 1) (nth r 1)))))
+                                 (list (load-board file) "")
+                                 (list (list "add" (list "Fix login bug") (map "--prio" "urgent" "--tags" "bug"))
+                                       (list "add" (list "東京 trip planning") (map "--prio" "low"))
+                                       (list "move" (list "1" "doing") (map)) (list "move" (list "#2" "next") (map))
+                                       (list "edit" (list "3") (map "--title" "Plan the trip" "--add-tag" "Travel"))
+                                       (list "delete" (list "2") (map)) (list "history" (list) (map)) (list "undo" (list "2") (map)))))
+              (bd (first run1)))
+          (check "lifecycle" (nth run1 1)
+                 "added #2 to todo: Fix login bug
+added #3 to todo: 東京 trip planning
+moved #1 from todo to doing
+moved #2 from todo to doing
+warning: doing has 2 cards, the WIP limit is 1
+edited #3: Plan the trip
+deleted #2: Fix login bug
+3. 2026-12-11T12:00:00Z  delete #2
+2. 2026-12-11T12:00:00Z  edit #3
+1. 2026-12-11T12:00:00Z  move #2 todo -> doing
+undid: delete #2
+undid: edit #3
+")
+          (check-all "undo restores" (list (list/map (fn (c) (str (get c "id") " " (get c "col") " " (get c "prio") " " (get c "title"))) (get bd "cards"))
+                                       (len (get bd "history")) (get-in bd (list "board" "next_id"))
+                                       (error-of (fn () (exec-cmd bd "undo" (list "2") (map) t0))))
+                 (list (list "3 todo 1 東京 trip planning" "1 doing 2 Write the docs" "2 doing 4 Fix login bug") 1 4
+                       "cannot undo 2 changes, the history has 1"))
+          ; -- Atomic persistence and reload integrity
+          (save-board file bd)
+          (check-all "reload" (list (= (load-board file) bd) (str/count (fs/read file) "[[history.cards]]") (fs/list dir)) (list true 3 (list "board.toml")))
+          ; -- Filters, list and stats
+          (check "filters" (list/map (fn (f) (list/map (fn (c) (get c "id")) (list/filter (fn (c) (matches? c f)) (get bd "cards"))))
+                                     (list (map "--col" "doing") (map "--tag" "BUG") (map "--grep" "TRIP") (map "--prio" "low" "--col" "todo")))
+                 (list (list 1 2) (list 2) (list 3) (list 3)))
+          (check "list" (nth (exec-cmd bd "list" (list) (map "--col" "doing") (+ t0 7200)) 1)
+                 "#1   doing normal Write the docs  [docs,v1]  2h\n#2   doing urgent Fix login bug  [bug]  2h\n")
+          (check "stats" (stats-text bd later)
+                 "Board: Test Board (3 cards, 0 done = 0%)
+Columns:
+todo  | ████████████ 1
+doing | ████████████████████████ 2
+done  | 0
+WIP: doing 2 of 1
+Priorities:
+urgent | ████████████████████████ 1
+high   | 0
+normal | ████████████████████████ 1
+low    | ████████████████████████ 1
+Tags: docs 1, v1 1, bug 1
+Open cards: 3, average age 3d, oldest #3 (3d)
+Done in the last 7 days: 0
+")
+          ; -- Drawing: the styles do not change the layout, so the stripped lines are the plain lines.
+          (let ((colored (board-lines bd (map "width" 46 "color" true "selected" 2) later)))
+            (check "render" (str/join (list/map ansi/strip colored) "\n")
+                   " Test Board  -  3 cards                       
+┌──────────────┬──────────────┬──────────────┐
+│ TODO 1       │ DOING 2/1    │ DONE 0       │
+├──────────────┼──────────────┼──────────────┤
+│ #3 東京 …  - │ #1 Write…    │  (empty)     │
+│    3d        │    #docs #v1…│              │
+│              │              │              │
+│              │ #2 Fix l… !! │              │
+│              │    #bug  3d  │              │
+└──────────────┴──────────────┴──────────────┘")
+            (check-all "styles" (list (str/contains? (nth colored 7) (str ESC "[1;7m #2 Fix l…")) (str/contains? (nth colored 2) (str ESC "[1;31m DOING 2/1"))
+                                  (fit "東京東京" 7) (fit "ab" 4))
+                   (list true true "東京東…" "ab  ")))
+          (check "window" (column-cells (col-cards bd "doing") "doing" 14 (map "rows" 1 "starts" (map "doing" 1)) t0)
+                 (list "    ^ 1 more  " " #2 Fix l… !! " "    #bug  now "))
+          ; -- Terminal UI: the keys of a person, without a terminal
+          (let ((st (tui-init bd)) (t1 (+ t0 60)) (doing (keys-of st (list "l") t1)) (moved (keys-of doing (list "j" ">") t1))
+                (asked (keys-of doing (list "d") t1)) (f (keys-of st (list "/" "b" "u" "g" "enter") t1)))
+            (check-all "tui move and undo" (list (field moved (list "col" "row" "msg")) (get (find-card (get (keys-of moved (list "u") t1) "board") "2") "col"))
+                   (list (list 2 0 "moved #2 from doing to done") "doing"))
+            (check-all "tui add and cancel" (list (field (keys-of st (list "a" "N" "x" "backspace" "enter") t1) (list "msg" "col" "row" "mode"))
+                                              (= (get (keys-of st (list "a" "escape") t1) "board") bd))
+                   (list (list "added #4 to todo: N" 0 1 "normal") true))
+            (check-all "tui delete and priority" (list (get asked "msg") (list/map (fn (c) (get c "id")) (get-in (keys-of asked (list "y") t1) (list "board" "cards")))
+                                                   (get (find-card (get (keys-of doing (list "+") t1) "board") "1") "prio") (get (keys-of st (list "q") t1) "quit"))
+                   (list "delete #1? (y/n)" (list 3 2) 3 true))
+            (check-all "tui filter" (list (field f (list "filter" "msg")) (list/map (fn (c) (get c "id")) (tui-cards f 1))
+                                      (str/count (tui-screen (map/merge f (map "mode" "help" "filter" "zzz")) 40 12 t1) (str CSI "K")))
+                   (list (list "bug" "filter: bug") (list 2) 12)))
+          ; -- Errors
+          (check "errors" (list/map (fn (a) (str/strip-prefix (error-of (fn () (exec-cmd bd (first a) (rest a) (map) t0))) USAGE-TAG))
+                                    (list (list "move" "9" "done") (list "move" "1" "doing") (list "move" "1" "nowhere") (list "add" (str "bad" ESC "[2J"))))
+                 (list "no card #9" "card #1 is already in doing" "unknown column nowhere (use todo, doing or done)"
+                       "the title must be UTF-8 text without control characters")))
+        (fs/write file "[board\n")
+        (check "cli errors" (list/map (fn (a) (get (apply k a) "err")) (list (list "frob") (list "list" "--nope") (list "list")))
+               (list "tui_kanban: unknown command frob (see --help)" "tui_kanban: unknown option --nope (see --help)"
+                     (str "tui_kanban: " file ": toml/parse: expected ']' after table header")))
+        (check "no board" (get (run (list "--file" (path/join dir "none.toml") "list") t0) "err")
+               (str "tui_kanban: no board at " (path/join dir "none.toml") " (use the init command)")))))
+  (if (= (len FAILURES) 0)
+    (result 0 (str "PASS: " PROG " (" CHECKS " checks)\n") "")
+    (result 1 (str (str/join FAILURES "\n") "\nFAIL: " PROG " (" (len FAILURES) " of " CHECKS " checks failed)\n") "")))
+
+; ---- Main ------------------------------------------------------------------
+(defn main (argv)
+  (let ((r (run argv (sys/time))))
+    (print (get r "out"))
+    (unless (= (get r "err") "") (eprintln (get r "err")))
+    (get r "code")))
+
+(sys/exit (main (sys/args)))

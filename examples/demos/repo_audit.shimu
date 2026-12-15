@@ -1,0 +1,82 @@
+#!/usr/bin/env shimu
+; Repo audit example: recursively inspects a directory (default: ./src if present, else .),
+; computes line counts, byte sizes, and SHA-256 hashes (NUL-safe on the native runtime), and prints a JSON report.
+;
+; Run: ./shimu examples/demos/repo_audit.shimu [dir]
+
+(def audit-errors (list))
+
+(defn record-error (path msg)
+  (let ((entry (str path ": " msg)))
+    (set! audit-errors (push audit-errors entry))
+    (eprintln (str "repo_audit: cannot read " entry))))
+
+(defn walk (dir)
+  (let ((names (try (fs/list dir)
+                 (catch e (do (record-error dir e) nil)))))
+    (if (nil? names)
+      '()
+      (list/reduce
+        (fn (acc name)
+          (let ((full (path/join dir name)))
+            (if (fs/symlink? full)
+              acc
+              (let ((st (try (fs/stat full) (catch e (do (record-error full e) nil)))))
+                (cond
+                  ((or (nil? st) (not (get st "exists" false))) acc)
+                  ((= (get st "type") "dir") (concat acc (walk full)))
+                  ((= (get st "type") "file") (push acc full))
+                  (else acc))))))
+        '()
+        names))))
+
+(defn count-lines-bytes (bs)
+  (let ((n (len bs)))
+    (if (= n 0)
+      0
+      (let ((nl 0) (i 0))
+        (while (< i n)
+          (when (= (nth bs i) 10) (set! nl (+ nl 1)))
+          (set! i (+ i 1)))
+        (if (= (nth bs (- n 1)) 10) nl (+ nl 1))))))
+
+(defn count-lines-str (body)
+  (len (str/lines body)))
+
+(defn audit-file (p)
+  (try
+    (if (= (sys/runtime) "sh")
+      ; Pure POSIX sh byte-list hashing is quadratic; use the fast external string hash there.
+      (let ((body (fs/read p))
+            (st (fs/stat p)))
+        (map "path" p
+             "lines" (count-lines-str body)
+             "bytes" (get st "size" (str/len body))
+             "sha256" (if (sys/cap? "crypto-hash") (hash/sha256 body) nil)))
+      (let ((bs (fs/read-bytes p))
+            (st (fs/stat p)))
+        (map "path" p
+             "lines" (count-lines-bytes bs)
+             "bytes" (get st "size" (len bs))
+             "sha256" (if (sys/cap? "crypto-hash") (hash/sha256-bytes bs) nil))))
+    (catch e (do (record-error p e) nil))))
+
+(let ((root (cond
+              ((> (len (sys/args)) 0) (nth (sys/args) 0))
+              ((fs/dir? "src") "src")
+              (else "."))))
+  (when (not (fs/dir? root))
+    (eprintln (str "repo_audit: directory not found: " root))
+    (sys/exit 1))
+  (let ((files (list/compact (list/map audit-file (walk root))))
+        (sorted (list/reverse (list/sort-by (fn (f) (get f "lines")) files)))
+        (total-lines (list/reduce (fn (a f) (+ a (get f "lines"))) 0 sorted))
+        (total-bytes (list/reduce (fn (a f) (+ a (get f "bytes"))) 0 sorted))
+        (base (map "root" root
+                   "runtime" (sys/runtime)
+                   "total_files" (len sorted)
+                   "total_lines" total-lines
+                   "total_bytes" total-bytes
+                   "top_3" (list/take sorted 3))))
+    (println (json/encode (if (> (len audit-errors) 0) (assoc base "errors" audit-errors) base)))
+    (when (> (len audit-errors) 0) (sys/exit 1))))

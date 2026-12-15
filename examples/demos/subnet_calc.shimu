@@ -1,0 +1,35 @@
+#!/usr/bin/env shimu
+; subnet_calc.shimu — Pure-core zero-dependency IPv4 CIDR subnet & host-range planner.
+; Runs even under `env -i PATH="" --allow ""`.
+
+(defn plan-subnet (cidr)
+  (let ((info   (net/cidr-info cidr))
+        (net-i  (net/ip-to-int (get info "network")))
+        (bc-i   (net/ip-to-int (get info "broadcast")))
+        (cnt    (get info "count"))
+        (usable (if (> cnt 2) (- cnt 2) cnt))
+        (first-h (if (> cnt 2) (net/int-to-ip (+ net-i 1)) (get info "network")))
+        (last-h  (if (> cnt 2) (net/int-to-ip (- bc-i 1))  (get info "broadcast"))))
+    (map "cidr"      (str (get info "network") "/" (get info "prefix"))
+         "mask"      (get info "mask")
+         "first"     first-h
+         "last"      last-h
+         "broadcast" (get info "broadcast")
+         "usable"    usable
+         "host_bits" (- 32 (get info "prefix")))))
+
+(def cidrs (if (> (len (sys/args)) 0)
+               (sys/args)
+               (list "10.10.5.77/24" "172.16.4.19/22" "192.0.2.5/30" "203.0.113.9/32")))
+
+(def plans (list/map plan-subnet cidrs))
+(def sample-ips (list "10.10.5.1" "010.0.0.1" "256.1.1.1" "203.0.113.9"))
+(def valid-ips (list/filter net/ip-valid? sample-ips))
+
+(println (table/format
+           (list "CIDR" "Mask" "First Host" "Last Host" "Usable")
+           (list/map (fn (p) (list (get p "cidr") (get p "mask") (get p "first") (get p "last") (get p "usable"))) plans)))
+
+(map "plans" plans
+     "valid_sample_ips" valid-ips
+     "total_usable" (list/sum (list/map (fn (p) (get p "usable")) plans)))

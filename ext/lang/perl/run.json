@@ -1,0 +1,33 @@
+{
+  "handles": [
+    {
+      "use": "ext",
+      "verb": "run",
+      "priority": 45,
+      "exts": [
+        ".pl",
+        ".pm"
+      ],
+      "badge": "Perl",
+      "label": "ext/lang/perl",
+      "probe": {
+        "which": [
+          "perl"
+        ]
+      }
+    },
+    {
+      "use": "ext",
+      "verb": "run",
+      "priority": 44,
+      "shebang": "perl",
+      "badge": "Perl",
+      "label": "ext/lang/perl",
+      "probe": {
+        "which": [
+          "perl"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,1020 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; src/tools/install_expert.shimu — Platform & PATH Install Expert System
+;
+; Single source of truth for shimu installation recon, diagnosis, interactive
+; expert dialogue, pass-by-value distro copying (base/ + ext/ + run.shimu),
+; and stale/shadowed multi-install repair.
+;
+; Amalgamated by ./build.sh into shimu.cmd (and C99 native binary) so
+; `shimu --install` shares one maintainable, unit-tested knowledge base across
+; every platform. Zero symlinks, zero user env-var magic.
+;
+; Modes (invoked directly or via `shimu --install`):
+;   --dry-run              Run full recon + diagnosis, print plan, touch nothing
+;   --yes / -y             Accept expert recommendation non-interactively
+;   --simple [dir]         Skip interactive dialogue; install to dir or default
+;   --kernel-only          Install only shimu/shimu.cmd/shimu-native/shimu-cc
+;   --plan-json            Emit machine-readable plan/choice JSON (dialogue on stderr)
+;   --copy-distro s d b    Pass-by-value copy of base/ + ext/ + run.shimu + shimu-run
+; ============================================================================
+
+; ---- Platform Knowledge Base (concentrated here for easy maintenance) ------
+
+(def INST_SYSTEM_DIRS
+  (list "/usr/bin" "/bin" "/sbin" "/usr/sbin" "/usr/games" "/usr/local/sbin"
+        "/snap/bin" "/System/Cryptexes/App/usr/bin"
+        "C:/Windows" "C:/Windows/System32"))
+
+(def INST_SYSTEM_DIRS_LOWER
+  (list "/usr/bin" "/bin" "/sbin" "/usr/sbin" "/usr/games" "/usr/local/sbin"
+        "/snap/bin" "/system/cryptexes/app/usr/bin"
+        "c:/windows" "c:/windows/system32"))
+
+(def INST_TOOL_DIR_MARKERS
+  (list "/.cargo/" "/.rustup/" "/.nvm/" "/.pyenv/" "/.rbenv/" "/.sdkman/"
+        "/.volta/" "/.bun/" "/.deno/" "/.npm" "/.yarn/" "/.pnpm/"
+        "/.conda/" "/miniconda" "/anaconda" "/venv/" "/.venv/"
+        "/node_modules/" "/.asdf/" "/.mise/" "/.nix-profile/" "/go/bin"))
+
+(def INST_SKIP_NAMES
+  (list ".git" ".svn" ".hg" "local" "__pycache__" ".DS_Store" ".pytest_cache" "node_modules"))
+
+(defn inst-slash (p)
+  (if (or (not (str? p)) (= p "")) "" (str/replace p "\\" "/")))
+
+(defn inst-alpha? (b)
+  (or (and (>= b 65) (<= b 90)) (and (>= b 97) (<= b 122))))
+
+(defn inst-drive-root? (s)
+  (and (= (str/len s) 3)
+       (= (str/slice s 1 3) ":/")
+       (inst-alpha? (str/byte-at s 0))))
+
+(defn inst-has-drive-prefix? (s)
+  (and (not (str/starts-with? s "/"))
+       (>= (str/len s) 3)
+       (= (str/slice s 1 3) ":/")
+       (inst-alpha? (str/byte-at s 0))))
+
+(defn inst-norm (p)
+  (let ((s (inst-slash p)))
+    (if (= s "") ""
+      (if (inst-has-drive-prefix? s)
+        (let ((drv (str/slice s 0 2))
+              (sub (path/norm (str/slice s 2))))
+          (str drv (if (and (> (str/len sub) 1) (str/ends-with? sub "/"))
+                     (str/slice sub 0 (- (str/len sub) 1))
+                     sub)))
+        (let ((n (path/norm s)))
+          (if (and (> (str/len n) 1) (str/ends-with? n "/"))
+            (str/slice n 0 (- (str/len n) 1))
+            n))))))
+
+(defn inst-dirname (p)
+  (let ((dn (inst-norm p)))
+    (cond
+      ((or (= dn "") (= dn "/") (inst-drive-root? dn)) dn)
+      ((inst-has-drive-prefix? dn)
+       (str (str/slice dn 0 2) (inst-norm (path/dirname (str/slice dn 2)))))
+      (else (inst-norm (path/dirname dn))))))
+
+(defn inst-abs? (p)
+  (let ((s (inst-slash p)))
+    (or (str/starts-with? s "/")
+        (inst-has-drive-prefix? s))))
+
+(defn inst-in-home? (d home)
+  (let ((dn (inst-norm d)) (hn (inst-norm home)))
+    (and (> (str/len hn) 0)
+         (or (= dn hn) (str/starts-with? dn (str hn "/"))))))
+
+(defn inst-system-dir? (d)
+  (list/contains? INST_SYSTEM_DIRS_LOWER (str/lower (inst-norm d))))
+
+(defn inst-tool-dir? (d)
+  (let ((dn (str (inst-norm d) "/")) (hit false))
+    (for (mk INST_TOOL_DIR_MARKERS)
+      (when (str/contains? dn mk)
+        (set! hit true) (break)))
+    hit))
+
+(defn inst-std-user-candidates (os home local-app-data)
+  (let ((hn (inst-norm home))
+        (lad (inst-norm local-app-data)))
+    (cond
+      ((= os "windows")
+       (let ((out (list)))
+         (when (> (str/len lad) 0) (set! out (push out (str lad "/Programs/shimu"))))
+         (when (> (str/len hn) 0)
+           (set! out (push out (str hn "/.local/bin")))
+           (set! out (push out (str hn "/bin"))))
+         out))
+      ((or (= os "macos") (= os "darwin"))
+       (let ((out (list)))
+         (when (> (str/len hn) 0)
+           (set! out (push out (str hn "/.local/bin")))
+           (set! out (push out (str hn "/bin"))))
+         (set! out (push out "/opt/homebrew/bin"))
+         (set! out (push out "/usr/local/bin"))
+         (set! out (push out "/opt/local/bin"))
+         out))
+      (else
+       (let ((out (list)))
+         (when (> (str/len hn) 0)
+           (set! out (push out (str hn "/.local/bin")))
+           (set! out (push out (str hn "/bin"))))
+         (set! out (push out "/usr/local/bin"))
+         out)))))
+
+(defn inst-rc-files (os home shell)
+  (let ((hn (inst-norm home)) (out (list)))
+    (when (and (not (= os "windows")) (> (str/len hn) 0))
+      (let ((sh-base (str/lower (path/basename (if (str? shell) shell "")))))
+        (cond
+          ((= sh-base "zsh")
+           (set! out (list (str hn "/.zshenv") (str hn "/.zprofile") (str hn "/.zshrc") (str hn "/.profile"))))
+          ((= sh-base "fish")
+           (set! out (list (str hn "/.config/fish/config.fish") (str hn "/.profile"))))
+          ((= sh-base "bash")
+           (set! out (list (str hn "/.bash_profile") (str hn "/.bash_login") (str hn "/.profile") (str hn "/.bashrc"))))
+          (else
+           (set! out (list (str hn "/.profile") (str hn "/.bashrc") (str hn "/.zshrc")
+                           (str hn "/.config/fish/config.fish")))))))
+    (when (or (= os "macos") (= os "darwin"))
+      (set! out (push out "/etc/paths")))
+    out))
+
+; Determine distro layout (matches (sys/home) resolution 1-to-1, zero symlinks!)
+(defn inst/distro-layout (bin-dir os home dir-exists-fn)
+  (let ((bn (inst-norm bin-dir))
+        (hn (inst-norm home)))
+    (if (or (= os "windows")
+            (not (= (path/basename bn) "bin"))
+            (dir-exists-fn (str bn "/base"))
+            (dir-exists-fn (str bn "/ext")))
+      (map "layout" "flat" "distro_dir" bn)
+      (let ((par (inst-norm (path/dirname bn)))
+            (sh-dir (if (= par "/") "/share" (str par "/share")))
+            (is-fhs (or (= par "/usr/local") (= par "/opt/homebrew") (= par "/opt/local")
+                        (and (> (str/len hn) 0) (= par (str hn "/.local")))
+                        (dir-exists-fn sh-dir))))
+        (if is-fhs
+          (map "layout" "fhs" "distro_dir" (str sh-dir "/shimu"))
+          (map "layout" "flat" "distro_dir" bn))))))
+
+(def _INST_UID_CACHED false)
+(def _INST_UID_VAL nil)
+(defn inst-my-uid ()
+  (when (not _INST_UID_CACHED)
+    (set! _INST_UID_VAL (try (sys/uid) (catch _ nil)))
+    (set! _INST_UID_CACHED true))
+  _INST_UID_VAL)
+
+; Real filesystem writability check (stat-first zero-disk-write; optional probe only if allow-probe?)
+(defn inst-real-dir-writable? (d & opts-opt)
+  (let ((allow-probe (if (> (len opts-opt) 0) (nth opts-opt 0) false))
+        (cur (inst-norm d)) (steps 0) (found nil))
+    (while (and (nil? found) (< steps 20) (> (str/len cur) 0))
+      (if (fs/dir? cur)
+        (set! found cur)
+        (let ((par (inst-dirname cur)))
+          (if (or (= par cur) (= par "")) (set! steps 20) (set! cur par))))
+      (set! steps (+ steps 1)))
+    (if (nil? found)
+      false
+      (let ((st (try (fs/stat found) (catch _ nil)))
+            (uid (inst-my-uid))
+            (mode (if (map? st) (get st "mode" nil) nil))
+            (st-uid (if (map? st) (get st "uid" nil) nil)))
+        (cond
+          ((and (int? uid) (= uid 0)) true)
+          ((and (int? uid) (int? st-uid) (int? mode) (= uid st-uid))
+           (not (= (bit/and mode 128) 0)))
+          ((and (int? mode) (not (= (bit/and mode 2) 0))) true)
+          ((and (int? mode) (= (bit/and mode 16) 0) (int? uid) (int? st-uid)) false)
+          (allow-probe
+           (let ((probe (path/join found (str ".shimu_wprobe_" (sys/pid)))))
+             (try (do (fs/write probe "") (fs/rm probe) true) (catch _ false))))
+          (else false))))))
+
+(defn inst-read-head-text (filepath max-bytes)
+  (try
+    (let ((bs (fs/read-bytes filepath 0 max-bytes)))
+      (if (and (list? bs) (> (len bs) 0) (not (list/contains? bs 0)))
+        (str/from-bytes bs)
+        ""))
+    (catch _ "")))
+
+(defn inst-read-build-id (filepath read-fn)
+  (let ((txt (try (read-fn filepath) (catch _ nil))))
+    (if (not (str? txt)) ""
+      (let ((lines (str/split txt "\n")) (lim (min (len lines) 40)) (i 0) (bid ""))
+        (while (and (< i lim) (= bid ""))
+          (let ((ln (nth lines i)))
+            (cond
+              ((str/contains? ln "SHIMU_BUILD_ID=")
+               (set! bid (str/trim (str/replace (str/replace (nth (str/split ln "SHIMU_BUILD_ID=") 1) "\"" "") "'" ""))))
+              ((str/starts-with? ln "# SHIMU_SHA256=")
+               (set! bid (str/slice ln 15 (min (str/len ln) 27))))))
+          (set! i (+ i 1)))
+        bid))))
+
+(defn inst-canon (p f-rp)
+  (let ((dn (inst-norm p)))
+    (if (= dn "") ""
+      (let ((rp (try (f-rp dn) (catch _ dn))))
+        (if (and (str? rp) (> (str/len rp) 0)) (inst-norm rp) dn)))))
+
+(defn inst-realpath-deep (p)
+  (let ((dn (inst-norm p)))
+    (if (= dn "") ""
+      (let ((direct (try (fs/realpath dn) (catch _ nil))))
+        (if (and (str? direct) (> (str/len direct) 0))
+          (inst-norm direct)
+          (let ((cur dn) (tail (list)) (steps 0) (base nil))
+            (while (and (nil? base) (< steps 64) (> (str/len cur) 0))
+              (let ((rp (try (fs/realpath cur) (catch _ nil))))
+                (if (and (str? rp) (> (str/len rp) 0))
+                  (set! base (inst-norm rp))
+                  (if (or (= cur "/")
+                          (inst-drive-root? cur)
+                          (and (= (str/len cur) 2) (inst-alpha? (str/byte-at cur 0)) (= (str/slice cur 1 2) ":")))
+                    (set! steps 64)
+                    (let ((par (inst-dirname cur))
+                          (bn (path/basename cur)))
+                      (if (or (= par cur) (= par ""))
+                        (set! steps 64)
+                        (do (set! tail (concat (list bn) tail))
+                            (set! cur par)))))))
+              (set! steps (+ steps 1)))
+            (if (nil? base)
+              dn
+              (let ((res base))
+                (for (seg tail)
+                  (set! res (inst-norm (path/join res seg))))
+                res))))))))
+
+(defn inst-strip-rc-comment (ln)
+  (let ((tr (str/trim ln)))
+    (cond
+      ((= tr "") "")
+      ((str/starts-with? tr "#") "")
+      ((not (str/contains? tr "#")) tr)
+      (else
+       (let ((n (str/len tr)) (i 0) (in-sq false) (in-dq false) (esc false) (cut n))
+         (while (and (< i n) (= cut n))
+           (let ((ch (str/slice tr i (+ i 1))))
+             (cond
+               (esc (set! esc false))
+               ((and (not in-sq) (= ch "\\")) (set! esc true))
+               ((and (not in-dq) (= ch "'")) (set! in-sq (not in-sq)))
+               ((and (not in-sq) (= ch "\"")) (set! in-dq (not in-dq)))
+               ((and (not in-sq) (not in-dq) (= ch "#")
+                     (or (= i 0)
+                         (let ((pv (str/slice tr (- i 1) i)))
+                           (or (= pv " ") (= pv "\t") (= pv ";")))))
+                (set! cut i))
+               (else nil)))
+           (set! i (+ i 1)))
+         (str/trim (str/slice tr 0 cut)))))))
+
+(defn inst-rc-start-delim? (ch)
+  (or (= ch " ") (= ch "\t") (= ch ":") (= ch ";") (= ch "=") (= ch "\"") (= ch "'") (= ch "(") (= ch ",") (= ch "}")))
+
+(defn inst-rc-end-delim? (ch)
+  (or (= ch " ") (= ch "\t") (= ch "\r") (= ch ":") (= ch ";") (= ch "\"") (= ch "'") (= ch ")") (= ch ",") (= ch "$")))
+
+(defn inst-contains-dir-token? (exp cd)
+  (let ((elen (str/len exp)) (clen (str/len cd)) (pos 0) (hit false))
+    (when (> clen 0)
+      (while (and (<= (+ pos clen) elen) (not hit))
+        (let ((sub (str/slice exp pos elen))
+              (rel (str/index-of sub cd)))
+          (if (< rel 0)
+            (set! pos elen)
+            (let ((idx (+ pos rel))
+                  (end (+ idx clen))
+                  (ok-start (or (= idx 0) (inst-rc-start-delim? (str/slice exp (- idx 1) idx))))
+                  (ok-end (or (= end elen)
+                              (inst-rc-end-delim? (str/slice exp end (+ end 1)))
+                              (and (= (str/slice exp end (+ end 1)) "/")
+                                   (or (= (+ end 1) elen)
+                                       (inst-rc-end-delim? (str/slice exp (+ end 1) (+ end 2))))))))
+              (if (and ok-start ok-end)
+                (set! hit true)
+                (set! pos (+ idx 1))))))))
+    hit))
+
+; Expand common home/PATH tokens found in shell rc files (~, $HOME, ${HOME})
+(defn inst-sniff-rc-dirs (rc-text home os & rc-path-opt)
+  (let ((hn (inst-norm home))
+        (rcp (if (> (len rc-path-opt) 0) (nth rc-path-opt 0) ""))
+        (etc-paths (= rcp "/etc/paths"))
+        (found (list))
+        (seen (map))
+        (cands (inst-std-user-candidates os home "")))
+    (when (and (str? rc-text) (> (str/len rc-text) 0))
+      (let ((lines (str/split rc-text "\n")))
+        (for (raw-ln lines)
+          (when (or etc-paths (str/contains? raw-ln "PATH") (str/contains? raw-ln "fish_add_path"))
+            (let ((tr (str/trim raw-ln)))
+              (when (and (> (str/len tr) 0)
+                         (not (str/starts-with? tr "#"))
+                         (or (str/contains? tr "PATH")
+                             (str/contains? tr "fish_add_path")
+                             (and etc-paths (str/starts-with? tr "/"))))
+                (let ((ln (inst-strip-rc-comment tr)))
+                  (when (> (str/len ln) 0)
+                    (let ((is-path-ln (or (str/contains? ln "PATH")
+                                          (str/contains? ln "fish_add_path")
+                                          (and etc-paths (str/starts-with? ln "/")))))
+                      (when is-path-ln
+                        (let ((exp (if (> (str/len hn) 0)
+                                     (str/replace (str/replace (str/replace ln "${HOME}" hn) "$HOME" hn) "~/" (str hn "/"))
+                                     ln)))
+                          (for (cd cands)
+                            (when (and (not (has? seen cd)) (inst-contains-dir-token? exp cd))
+                              (set! seen (assoc seen cd true))
+                              (set! found (push found cd)))))))))))))))
+    found))
+
+(defn inst-min-rank (pr-map pr-canon-map dn cd)
+  (let ((r1 (get pr-map dn -1))
+        (r2 (get pr-canon-map cd -1)))
+    (cond
+      ((and (>= r1 0) (>= r2 0)) (min r1 r2))
+      ((>= r1 0) r1)
+      ((>= r2 0) r2)
+      (else -1))))
+
+; ---- Core Recon Engine (pure-data, injectable probes for unit tests) -------
+
+(defn inst/recon (& opts-opt)
+  (let ((o (if (and (> (len opts-opt) 0) (map? (nth opts-opt 0))) (nth opts-opt 0) (map)))
+        (os   (get o "os" (sys/os)))
+        (arch (get o "arch" (sys/arch)))
+        (dry-run (get o "dry_run" false))
+        (home (inst-norm (get o "home" (env/get "HOME" (env/get "USERPROFILE" "")))))
+        (lad  (inst-norm (get o "local_app_data" (env/get "LOCALAPPDATA" ""))))
+        (path-sep (if (= os "windows") ";" ":"))
+        (path-env (get o "path_env" (env/get "PATH" "")))
+        (shell    (get o "shell" (env/get "SHELL" (if (= os "windows") "powershell" "/bin/sh"))))
+        (is-tty   (get o "is_tty" (and (tty/isatty? "stdin")
+                                       (if (get o "stderr_ui" false)
+                                         (tty/isatty? "stderr")
+                                         (tty/isatty? "stdout")))))
+        (carrier-dir (inst-norm (get o "carrier_dir" (sys/home))))
+        (explicit-dir (inst-norm (get o "explicit_dir" "")))
+        (f-dir?  (get o "fs_dir?" (fn (p) (fs/dir? p))))
+        (f-file? (get o "fs_file?" (fn (p) (fs/file? p))))
+        (f-sym?  (get o "fs_symlink?" (fn (p) (try (fs/symlink? p) (catch _ false)))))
+        (f-rp    (get o "fs_realpath" (fn (p) (try (fs/realpath p) (catch _ p)))))
+        (f-read  (get o "fs_read" (fn (p)
+                                    (let ((st (try (fs/stat p) (catch _ (map)))))
+                                      (if (and (= (get st "type" "") "file") (<= (get st "size" 0) 131072))
+                                        (fs/read p) "")))))
+        (f-wr?   (get o "dir_writable?" (fn (p) (inst-real-dir-writable? p (not dry-run)))))
+        (f-bid   (get o "read_build_id" (fn (p) (inst-read-build-id p (fn (fp) (inst-read-head-text fp 1024))))))
+        (has-distro (get o "has_distro"
+                         (or (f-dir? (str carrier-dir "/base"))
+                             (f-dir? (str carrier-dir "/ext"))
+                             (f-file? (str carrier-dir "/run.shimu"))))))
+
+    ; 1. Analyze live $PATH entries in exact precedence order
+    (let ((raw-parts (if (> (str/len path-env) 0) (str/split path-env path-sep) (list)))
+          (path-entries (list))
+          (path-rank-map (map))
+          (path-canon-rank-map (map))
+          (canon-map (map))
+          (writable-map (map))
+          (has-rel-path false)
+          (idx 0))
+      (for (rp raw-parts)
+        (let ((t0 (str/trim rp))
+              (trimmed (if (and (= os "windows") (>= (str/len t0) 2)
+                                (str/starts-with? t0 "\"") (str/ends-with? t0 "\""))
+                         (str/trim (str/slice t0 1 (- (str/len t0) 1)))
+                         t0))
+              (is-rel (or (= trimmed "") (= trimmed ".") (not (inst-abs? trimmed))))
+              (dn (if is-rel trimmed (inst-norm trimmed))))
+          (when is-rel (set! has-rel-path true))
+          (when (and (not is-rel) (not (has? path-rank-map dn)))
+            (let ((cd (inst-canon dn f-rp))
+                  (wr (if (has? writable-map dn) (get writable-map dn) (f-wr? dn))))
+              (set! path-rank-map (assoc path-rank-map dn idx))
+              (set! canon-map (assoc canon-map dn cd))
+              (when (not (has? path-canon-rank-map cd))
+                (set! path-canon-rank-map (assoc path-canon-rank-map cd idx)))
+              (set! writable-map (assoc writable-map dn wr))
+              (set! path-entries (push path-entries
+                (map "idx" idx "raw" rp "dir" dn "canon_dir" cd
+                     "exists" (f-dir? dn)
+                     "writable" wr
+                     "in_home" (inst-in-home? dn home)
+                     "is_system" (inst-system-dir? dn)
+                     "is_tool" (inst-tool-dir? dn)))))))
+        (set! idx (+ idx 1)))
+
+      ; 2. Sniff boot/login shell RC files for configured PATH directories
+      (let ((rc-files (get o "rc_files" (inst-rc-files os home shell)))
+            (rc-hits (list))
+            (boot-dir-map (map)))
+        (for (rf rc-files)
+          (when (f-file? rf)
+            (let ((txt (try (f-read rf) (catch _ "")))
+                  (ds (inst-sniff-rc-dirs txt home os rf)))
+              (when (> (len ds) 0)
+                (set! rc-hits (push rc-hits (map "file" rf "dirs" ds)))
+                (for (d ds)
+                  (when (not (has? boot-dir-map d))
+                    (set! boot-dir-map (assoc boot-dir-map d rf))))))))
+
+        ; 3. Scan EVERY PATH dir + well-known dirs for existing shimu installations
+        ;    Deduplicate by canonical realpath so symlinked dirs (~/bin -> ~/.local/bin, /bin -> /usr/bin) count once!
+        (let ((scan-dirs (list))
+              (scan-seen (map))
+              (existing (list)))
+          (for (pe path-entries)
+            (let ((d (get pe "dir"))
+                  (cd (get pe "canon_dir" (inst-canon d f-rp))))
+              (when (not (has? scan-seen cd))
+                (set! scan-seen (assoc scan-seen cd true))
+                (set! scan-dirs (push scan-dirs d)))))
+          (for (sd (inst-std-user-candidates os home lad))
+            (let ((dn (inst-norm sd)))
+              (when (> (str/len dn) 0)
+                (when (not (has? writable-map dn))
+                  (set! writable-map (assoc writable-map dn (f-wr? dn))))
+                (let ((cd (inst-canon dn f-rp)))
+                  (set! canon-map (assoc canon-map dn cd))
+                  (when (not (has? scan-seen cd))
+                    (set! scan-seen (assoc scan-seen cd true))
+                    (set! scan-dirs (push scan-dirs dn)))))))
+          (when (> (str/len explicit-dir) 0)
+            (when (not (has? writable-map explicit-dir))
+              (set! writable-map (assoc writable-map explicit-dir (f-wr? explicit-dir))))
+            (let ((cd (inst-canon explicit-dir f-rp)))
+              (set! canon-map (assoc canon-map explicit-dir cd))
+              (when (not (has? scan-seen cd))
+                (set! scan-seen (assoc scan-seen cd true))
+                (set! scan-dirs (push scan-dirs explicit-dir)))))
+
+          (for (d scan-dirs)
+            (let ((b-sh  (str d "/shimu"))
+                  (b-cmd (str d "/shimu.cmd"))
+                  (has-sh  (f-file? b-sh))
+                  (has-cmd (f-file? b-cmd)))
+              (when (or has-sh has-cmd)
+                (let ((main-bin (if has-sh b-sh b-cmd))
+                      (bid-src  (if has-cmd b-cmd b-sh))
+                      (dl (inst/distro-layout d os home f-dir?))
+                      (dd (get dl "distro_dir"))
+                      (cd (inst-canon d f-rp))
+                      (rank (inst-min-rank path-rank-map path-canon-rank-map d cd))
+                      (wr (if (has? writable-map d) (get writable-map d) (f-wr? d))))
+                  (set! writable-map (assoc writable-map d wr))
+                  (set! existing (push existing
+                    (map "dir" d
+                         "canon_dir" cd
+                         "bin" main-bin
+                         "path_rank" rank
+                         "on_path" (>= rank 0)
+                         "writable" wr
+                         "is_symlink" (or (f-sym? b-sh) (f-sym? b-cmd))
+                         "has_native" (or (f-file? (str d "/shimu-native")) (f-file? (str d "/shimu-native.exe")))
+                         "has_cc" (f-file? (str d "/shimu-cc"))
+                         "has_run" (f-file? (str d "/shimu-run"))
+                         "distro_dir" dd
+                         "has_distro" (or (f-dir? (str dd "/base")) (f-dir? (str dd "/ext")))
+                         "build_id" (f-bid bid-src))))))))
+
+          ; 4. Diagnose anomalies / damage
+          (let ((anomalies (list))
+                (on-path-ex (list/filter (fn (x) (get x "on_path")) existing))
+                (first-ex (if (> (len on-path-ex) 0) (nth on-path-ex 0) nil))
+                (std-local (if (and (not (= os "windows")) (> (str/len home) 0)) (str home "/.local/bin") ""))
+                (std-hbin  (if (and (not (= os "windows")) (> (str/len home) 0)) (str home "/bin") ""))
+                (writable-user-on-path (list/filter (fn (pe) (and (get pe "writable") (not (get pe "is_system")) (not (get pe "is_tool")))) path-entries)))
+
+            (when (>= (len existing) 2)
+              (set! anomalies (push anomalies
+                (map "code" "multi-install" "severity" "warn"
+                     "summary" (str "Found " (len existing) " shimu installations across your system ("
+                                    (str/join (list/map (fn (e) (get e "dir")) existing) ", ")
+                                    ") — earlier PATH entries shadow later ones.")))))
+
+            (when (and (not (nil? first-ex)) (not (get first-ex "writable")))
+              (set! anomalies (push anomalies
+                (map "code" "shadowed-unwritable" "severity" "error"
+                     "summary" (str "Existing read-only shimu at " (get first-ex "bin")
+                                    " (PATH #" (get first-ex "path_rank")
+                                    ") will shadow any user-level install placed later in PATH.")))))
+
+            ; Detect subverted PATH ordering (system dir /usr/local/bin or /usr/bin ahead of ~/.local/bin)
+            (when (and (> (str/len std-local) 0) (has? path-rank-map std-local))
+              (let ((lr (min (get path-rank-map std-local)
+                             (get path-canon-rank-map (inst-canon std-local f-rp) 999999)))
+                    (ulr (get path-rank-map "/usr/local/bin" 999999))
+                    (ubr (get path-rank-map "/usr/bin" 999999)))
+                (when (or (< ulr lr) (< ubr lr))
+                  (set! anomalies (push anomalies
+                    (map "code" "subverted-path" "severity" "warn"
+                         "summary" (str "Your PATH puts system bins ahead of " std-local
+                                        " (PATH #" lr ") — system binaries can shadow user installs.")))))))
+
+            ; Detect live-PATH vs boot-RC drift
+            (for (cd (list std-local std-hbin))
+              (when (and (> (str/len cd) 0)
+                         (has? boot-dir-map cd)
+                         (not (has? path-rank-map cd))
+                         (not (has? path-canon-rank-map (inst-canon cd f-rp))))
+                (set! anomalies (push anomalies
+                  (map "code" "live-vs-boot-drift" "severity" "info"
+                       "summary" (str cd " is configured in " (get boot-dir-map cd)
+                                      " for new login shells, though not in this shell's live PATH yet."))))))
+
+            ; Detect symlinked installs
+            (for (ex existing)
+              (when (get ex "is_symlink")
+                (set! anomalies (push anomalies
+                  (map "code" "symlink-install" "severity" "info"
+                       "summary" (str "Existing install at " (get ex "bin")
+                                      " uses symlinks (can be replaced with a clean pass-by-value copy)."))))))
+
+            ; Detect relative '.' entry in PATH
+            (when has-rel-path
+              (set! anomalies (push anomalies
+                (map "code" "relative-path-entry" "severity" "warn"
+                     "summary" "Your PATH contains a relative or empty entry (e.g. '.')."))))
+
+            ; Detect zero writable general user bin dirs on live PATH
+            (when (= (len writable-user-on-path) 0)
+              (set! anomalies (push anomalies
+                (map "code" "no-user-path-dir" "severity" "info"
+                     "summary" "No general writable user bin directory is currently on your live PATH."))))
+
+            (map "os" os "arch" arch "home" home "local_app_data" lad
+                 "dry_run" dry-run
+                 "shell" shell "is_tty" is-tty
+                 "carrier_dir" carrier-dir "has_distro" has-distro
+                 "explicit_dir" explicit-dir
+                 "path_entries" path-entries "path_rank_map" path-rank-map
+                 "path_canon_rank_map" path-canon-rank-map
+                 "canon_map" canon-map
+                 "writable_map" writable-map
+                 "rc_hits" rc-hits "boot_dir_map" boot-dir-map
+                 "existing" existing "anomalies" anomalies)))))))
+
+; ---- Candidate Ranking & Recommendation Engine -----------------------------
+
+(defn inst/plan (recon & opts-opt)
+  (let ((o (if (and (> (len opts-opt) 0) (map? (nth opts-opt 0))) (nth opts-opt 0) (map)))
+        (os   (get recon "os"))
+        (home (get recon "home"))
+        (lad  (get recon "local_app_data"))
+        (explicit (get recon "explicit_dir" ""))
+        (dry-run (get o "dry_run" (get recon "dry_run" false)))
+        (kernel-only (get o "kernel_only" false))
+        (f-dir? (get o "fs_dir?" (fn (p) (fs/dir? p))))
+        (c-map  (get recon "canon_map" (map)))
+        (f-rp   (get o "fs_realpath"
+                     (fn (p)
+                       (let ((pn (inst-norm p)))
+                         (if (has? c-map pn) (get c-map pn) (try (fs/realpath pn) (catch _ pn)))))))
+        (wr-map (let ((m (get recon "writable_map" (map))))
+                  (for (pe (get recon "path_entries" (list)))
+                    (let ((d (get pe "dir" "")))
+                      (when (and (> (str/len d) 0) (not (has? m d)) (has? pe "writable"))
+                        (set! m (assoc m d (get pe "writable"))))))
+                  (for (ex (get recon "existing" (list)))
+                    (let ((d (get ex "dir" "")))
+                      (when (and (> (str/len d) 0) (not (has? m d)) (has? ex "writable"))
+                        (set! m (assoc m d (get ex "writable"))))))
+                  m))
+        (f-wr?  (get o "dir_writable?"
+                     (fn (p)
+                       (let ((pn (inst-norm p)))
+                         (if (has? wr-map pn)
+                           (get wr-map pn)
+                           (inst-real-dir-writable? pn (not dry-run)))))))
+        (pr-map (get recon "path_rank_map"))
+        (pr-canon-map (get recon "path_canon_rank_map" (map)))
+        (bt-map (get recon "boot_dir_map"))
+        (existing (get recon "existing"))
+        (on-path-ex (list/filter (fn (x) (get x "on_path")) existing))
+        (first-ex (if (> (len on-path-ex) 0) (nth on-path-ex 0) nil))
+        (cands (list))
+        (seen (map)))
+
+    (defn add-cand (dir score reason)
+      (let ((dn (inst-norm dir)))
+        (when (> (str/len dn) 0)
+          (let ((cd (inst-canon dn f-rp)))
+            (when (and (not (has? seen dn)) (not (has? seen cd)))
+              (set! seen (assoc seen dn true))
+              (set! seen (assoc seen cd true))
+              (let ((dl (inst/distro-layout dn os home f-dir?))
+                    (rank (inst-min-rank pr-map pr-canon-map dn cd)))
+                (set! cands (push cands
+                  (map "bin_dir" dn
+                       "canon_dir" cd
+                       "distro_dir" (get dl "distro_dir")
+                       "layout" (get dl "layout")
+                       "score" score
+                       "on_path" (>= rank 0)
+                       "path_rank" rank
+                       "in_boot_rc" (has? bt-map dn)
+                       "boot_rc_file" (get bt-map dn "")
+                       "writable" (f-wr? dn)
+                       "reason" reason)))))))))
+
+    (if (> (str/len explicit) 0)
+      (add-cand explicit 1000 "Explicit target directory requested")
+      (do
+        ; 1. Existing writable first-in-PATH install wins (overwrite first in PATH!)
+        (when (and (not (nil? first-ex)) (get first-ex "writable"))
+          (add-cand (get first-ex "dir") 120
+                    (str "Upgrade existing first-in-PATH shimu (PATH #" (get first-ex "path_rank") ")")))
+        ; 2. Other writable existing installs
+        (for (ex existing)
+          (when (get ex "writable")
+            (add-cand (get ex "dir") (if (get ex "on_path") 95 75)
+                      (str "Overwrite existing shimu install at " (get ex "dir")))))
+        ; 3. Standard platform directories ranked by live PATH -> boot RC -> default
+        (let ((std-dirs (inst-std-user-candidates os home lad))
+              (std-local (if (and (not (= os "windows")) (> (str/len home) 0)) (str home "/.local/bin") ""))
+              (std-hbin  (if (and (not (= os "windows")) (> (str/len home) 0)) (str home "/bin") "")))
+          (for (sd std-dirs)
+            (let ((dn (inst-norm sd))
+                  (cd (inst-canon dn f-rp))
+                  (on-p (or (has? pr-map dn) (has? pr-canon-map cd)))
+                  (in-b (has? bt-map dn))
+                  (wr   (f-wr? dn)))
+              (when wr
+                (cond
+                  ((and (= dn std-local) on-p)
+                   (add-cand dn 100 "XDG standard (~/.local/bin), already on live PATH"))
+                  ((and (= dn std-hbin) on-p)
+                   (add-cand dn 88 "Classic user bin (~/bin), already on live PATH"))
+                  ((and (= os "windows") (= dn (str lad "/Programs/shimu")))
+                   (add-cand dn (if on-p 100 60) "Standard Windows per-user program dir"))
+                  ((and (= dn "/opt/homebrew/bin") on-p)
+                   (add-cand dn 85 "Homebrew bin, writable and on live PATH"))
+                  ((and (= dn "/usr/local/bin") on-p)
+                   (add-cand dn 80 "/usr/local/bin is writable without sudo and on live PATH"))
+                  ((and (= dn std-local) in-b)
+                   (add-cand dn 74 (str "XDG standard (~/.local/bin), configured in " (get bt-map dn))))
+                  ((and (= dn std-hbin) in-b)
+                   (add-cand dn 68 (str "Classic user bin (~/bin), configured in " (get bt-map dn))))
+                  ((= dn std-local)
+                   (add-cand dn 50 "XDG standard (~/.local/bin); tucks cleanly into ~/.local/"))
+                  ((= dn std-hbin)
+                   (add-cand dn 42 "Classic user bin (~/bin)"))
+                  (else nil))))))
+        ; 4. Any other clean writable user dir in $HOME on live PATH (excluding tool-specific dirs)
+        (for (pe (get recon "path_entries"))
+          (when (and (get pe "writable") (get pe "in_home") (not (get pe "is_tool")) (not (get pe "is_system")))
+            (add-cand (get pe "dir") 62 (str "Writable user dir already on live PATH (PATH #" (get pe "idx") ")"))))
+        ; 5. Guaranteed fallback even if writability probes fail
+        (when (= (len cands) 0)
+          (let ((fb (if (= os "windows")
+                      (if (> (str/len lad) 0) (str lad "/Programs/shimu") (str home "/shimu"))
+                      (if (> (str/len home) 0) (str home "/.local/bin") "/usr/local/bin"))))
+            (add-cand fb 10 "Platform default directory")))))
+
+    ; Sort descending by score (stable via list/sort-by)
+    (let ((ranked (list/sort-by (fn (c) (- 0 (get c "score"))) cands))
+          (best (nth ranked 0))
+          (best-dir (get best "bin_dir"))
+          (best-canon (get best "canon_dir" (inst-canon best-dir f-rp)))
+          (best-rank (get best "path_rank"))
+          ; Any writable OTHER existing installs that could be cleaned up (canonicalized so symlink aliases never self-delete!)
+          (stale-writable (list/filter (fn (ex)
+                                         (let ((ex-cd (get ex "canon_dir" (inst-canon (get ex "dir") f-rp))))
+                                           (and (get ex "writable")
+                                                (not (= (get ex "dir") best-dir))
+                                                (not (= ex-cd best-canon)))))
+                                       existing))
+          ; Any existing install earlier on PATH than our chosen target (will shadow!)
+          (shadowers (list/filter (fn (ex)
+                                    (let ((ex-cd (get ex "canon_dir" (inst-canon (get ex "dir") f-rp))))
+                                      (and (get ex "on_path")
+                                           (not (= (get ex "dir") best-dir))
+                                           (not (= ex-cd best-canon))
+                                           (or (< best-rank 0) (< (get ex "path_rank") best-rank)))))
+                                  existing)))
+      (map "best" best
+           "candidates" ranked
+           "install_distro" (and (not kernel-only) (get recon "has_distro"))
+           "stale_writable" stale-writable
+           "shadowers" shadowers
+           "needs_dialogue" (or (> (len (get recon "anomalies")) 0)
+                                (> (len shadowers) 0)
+                                (not (get best "on_path")))))))
+
+; ---- Shell PATH Hint Helper ------------------------------------------------
+
+(defn inst/path-hint (bin-dir os shell)
+  (let ((sh-base (str/lower (path/basename (if (str? shell) shell "")))))
+    (cond
+      ((= os "windows")
+       (let ((pq (str/replace bin-dir "'" "''")))
+         (str "Add to your User PATH (PowerShell):\n  $u = [Environment]::GetEnvironmentVariable('Path', 'User'); [Environment]::SetEnvironmentVariable('Path', ((@($u, '" pq "') | Where-Object { $_ }) -join ';'), 'User')")))
+      ((= sh-base "fish")
+       (let ((fq (str/replace (str/replace bin-dir "\\" "\\\\") "'" "\\'")))
+         (str "Add to your fish PATH:\n  fish_add_path '" fq "'")))
+      ((= sh-base "zsh")
+       (str "Add to ~/.zshrc:\n  export PATH=\"" bin-dir ":$PATH\""))
+      ((= sh-base "bash")
+       (str "Add to ~/.bashrc (or ~/.profile):\n  export PATH=\"" bin-dir ":$PATH\""))
+      (else
+       (str "Add to ~/.profile:\n  export PATH=\"" bin-dir ":$PATH\"")))))
+
+; ---- Report Printer & Interactive Expert Dialogue --------------------------
+
+(defn inst/print-report (recon plan & err-opt)
+  (let ((to-err (and (> (len err-opt) 0) (nth err-opt 0)))
+        (say (fn (s) (if to-err (eprintln s) (println s))))
+        (best (get plan "best"))
+        (ex (get recon "existing"))
+        (anoms (get recon "anomalies"))
+        (shads (get plan "shadowers"))
+        (arch (get recon "arch" ""))
+        (plat (if (> (str/len arch) 0) (str (get recon "os") "/" arch) (get recon "os"))))
+    (say (str "shimu install expert — " plat
+              " (shell: " (path/basename (get recon "shell")) ")"))
+    (say (str "  Source carrier : " (get recon "carrier_dir")
+              (if (get recon "has_distro") " (full distro: kernel + base/ + ext/ + run.shimu)" " (standalone kernel only)")))
+    (when (> (len ex) 0)
+      (say (str "  Existing copies: " (len ex)))
+      (for (e ex)
+        (say (str "    - " (get e "bin")
+                  (if (get e "on_path") (str " [PATH #" (get e "path_rank") "]") " [off-PATH]")
+                  (if (get e "writable") " writable" " READ-ONLY")
+                  (if (get e "has_distro") (str " +distro(" (get e "distro_dir") ")") "")
+                  (if (get e "is_symlink") " [symlink]" "")))))
+    (when (> (len anoms) 0)
+      (say "  Findings:")
+      (for (a anoms)
+        (say (str "    [" (str/upper (get a "severity")) "] " (get a "summary")))))
+    (say (str "  Recommended    : " (get best "bin_dir")
+              (if (get plan "install_distro")
+                (str "  +  distro -> " (get best "distro_dir") " (" (get best "layout") ", copy-only)")
+                "  (kernel only)")))
+    (say (str "  Why            : " (get best "reason")))
+    (when (> (len shads) 0)
+      (for (s shads)
+        (say (str "  WARNING        : " (get s "bin") " (PATH #" (get s "path_rank")
+                  ") precedes " (get best "bin_dir") " and will shadow it unless removed or reordered."))))))
+
+(defn inst/choose-interactive (recon plan & err-opt)
+  (let ((to-err (and (> (len err-opt) 0) (nth err-opt 0))))
+    (inst/print-report recon plan to-err)
+    (let ((best (get plan "best"))
+          (cands (get plan "candidates"))
+          (stale (get plan "stale_writable"))
+          (opts (list))
+          (acts (list)))
+      ; Option 1: Recommended (fast path / "just do the thing")
+      (set! opts (push opts (str "Just do the recommended install -> " (get best "bin_dir")
+                                 (if (get plan "install_distro")
+                                   (str " (+ distro -> " (get best "distro_dir") ")") ""))))
+      (set! acts (push acts (map "action" "install" "bin_dir" (get best "bin_dir")
+                                 "distro_dir" (get best "distro_dir")
+                                 "install_distro" (get plan "install_distro")
+                                 "clean_stale" false)))
+      ; Option 2: Recommended + clean stale shadowed writable copies
+      (when (> (len stale) 0)
+        (set! opts (push opts (str "Install recommended AND remove " (len stale)
+                                   " stale copy/copies ("
+                                   (str/join (list/map (fn (e) (get e "dir")) stale) ", ") ")")))
+        (set! acts (push acts (map "action" "install" "bin_dir" (get best "bin_dir")
+                                   "distro_dir" (get best "distro_dir")
+                                   "install_distro" (get plan "install_distro")
+                                   "clean_stale" true))))
+      ; Option 3: Second-ranked candidate if distinct
+      (when (>= (len cands) 2)
+        (let ((alt (nth cands 1)))
+          (set! opts (push opts (str "Install to alternative -> " (get alt "bin_dir")
+                                     " (" (get alt "reason") ")")))
+          (set! acts (push acts (map "action" "install" "bin_dir" (get alt "bin_dir")
+                                     "distro_dir" (get alt "distro_dir")
+                                     "install_distro" (get plan "install_distro")
+                                     "clean_stale" false)))))
+      ; Option 4: Kernel only (when distro is present)
+      (when (get plan "install_distro")
+        (set! opts (push opts (str "Kernel only (skip copying base/ and ext/) -> " (get best "bin_dir"))))
+        (set! acts (push acts (map "action" "install" "bin_dir" (get best "bin_dir")
+                                   "distro_dir" (get best "distro_dir")
+                                   "install_distro" false
+                                   "clean_stale" false))))
+      ; Option 5: Custom directory
+      (set! opts (push opts "Choose a custom directory..."))
+      (set! acts (push acts (map "action" "custom")))
+      ; Option 6: Cancel
+      (set! opts (push opts "Cancel (make no changes)"))
+      (set! acts (push acts (map "action" "cancel")))
+
+      (if to-err (eprintln "") (println ""))
+      (let ((pick-label (try (tty/select "How should I install shimu?" opts) (catch _ nil)))
+            (chosen nil)
+            (i 0))
+        (while (and (< i (len opts)) (nil? chosen))
+          (when (= (nth opts i) pick-label) (set! chosen (nth acts i)))
+          (set! i (+ i 1)))
+        (when (nil? chosen) (set! chosen (map "action" "cancel")))
+        (if (= (get chosen "action") "custom")
+          (let ((raw-d (try (tty/prompt "Target bin directory" nil) (catch _ nil))))
+            (if (or (nil? raw-d) (= (str/trim raw-d) ""))
+              (map "action" "cancel")
+              (let ((cd (inst-norm (str/replace (str/trim raw-d) "~/" (str (get recon "home") "/"))))
+                    (dl (inst/distro-layout cd (get recon "os") (get recon "home") (fn (p) (fs/dir? p)))))
+                (map "action" "install" "bin_dir" cd
+                     "distro_dir" (get dl "distro_dir")
+                     "install_distro" (get plan "install_distro")
+                     "clean_stale" false))))
+          chosen)))))
+
+; ---- Pass-By-Value Distro Copy Engine (Zero Symlinks!) ---------------------
+
+(defn inst-skip-name? (nm)
+  (or (list/contains? INST_SKIP_NAMES nm)
+      (str/ends-with? nm ".o")
+      (str/ends-with? nm ".tmp")
+      (str/starts-with? nm ".shimu_")))
+
+(defn inst-copy-tree (src dest)
+  (let ((sn (inst-norm src)) (dn (inst-norm dest)) (nfiles 0))
+    (when (fs/symlink? dn) (fs/rm dn))
+    (when (not (fs/dir? dn)) (fs/mkdir dn))
+    (let ((ents (list/sort (fs/list sn))))
+      (for (nm ents)
+        (when (not (inst-skip-name? nm))
+          (let ((sp (path/join sn nm))
+                (dp (path/join dn nm)))
+            (cond
+              ((fs/symlink? sp) nil) ; pass-by-value policy: never propagate symlinks
+              ((fs/dir? sp)
+               (when (fs/symlink? dp) (fs/rm dp))
+               (set! nfiles (+ nfiles (inst-copy-tree sp dp))))
+              ((fs/file? sp)
+               (when (fs/symlink? dp) (fs/rm dp))
+               (fs/copy sp dp)
+               (when (or (str/ends-with? nm ".shimu") (str/ends-with? nm ".sh"))
+                 (try (fs/chmod dp 493) (catch _ nil)))
+               (set! nfiles (+ nfiles 1)))
+              (else nil))))))
+    nfiles))
+
+(defn inst-path-key (p & os-opt)
+  (let ((pn (inst-norm p))
+        (os (if (> (len os-opt) 0) (nth os-opt 0) (sys/os))))
+    (if (= os "windows") (str/lower pn) pn)))
+
+(defn inst-inside-dir? (child parent & os-opt)
+  (let ((os (if (> (len os-opt) 0) (nth os-opt 0) (sys/os)))
+        (c (inst-path-key child os))
+        (p (inst-path-key parent os)))
+    (cond
+      ((= (str/len p) 0) false)
+      ((= c p) true)
+      ((= p "/") (str/starts-with? c "/"))
+      ((inst-drive-root? p) (str/starts-with? c p))
+      (else (str/starts-with? c (str p "/"))))))
+
+(defn inst/copy-distro (src-home dest-distro)
+  (let ((dn (inst-norm dest-distro))
+        (srp (inst-realpath-deep src-home))
+        (sbase (inst-realpath-deep (path/join srp "base")))
+        (sext  (inst-realpath-deep (path/join srp "ext")))
+        (dest-is-sym (fs/symlink? dn))
+        (dest-loc (if dest-is-sym
+                    (inst-norm (path/join (inst-realpath-deep (inst-dirname dn)) (path/basename dn)))
+                    (inst-realpath-deep dn))))
+    (when (or (inst-inside-dir? dest-loc sbase) (inst-inside-dir? dest-loc sext))
+      (error (str "inst/copy-distro: destination '" dest-distro "' cannot be inside source base/ or ext/")))
+    (when (and dest-is-sym (inst-inside-dir? srp dest-loc))
+      (error (str "inst/copy-distro: source '" src-home "' cannot resolve through symlink destination '" dest-distro "'")))
+    (when dest-is-sym (fs/rm dn))
+    (let ((drp (inst-realpath-deep dn)))
+      (when (or (inst-inside-dir? drp sbase) (inst-inside-dir? drp sext))
+        (error (str "inst/copy-distro: destination '" dest-distro "' cannot be inside source base/ or ext/")))
+      (if (= (inst-path-key srp) (inst-path-key drp))
+        (map "ok" true "distro_dir" drp "files" 0 "same_dir" true)
+        (let ((copied 0))
+          (when (not (fs/dir? dn)) (fs/mkdir dn))
+          (for (sub (list "base" "ext"))
+            (let ((sdir (path/join srp sub))
+                  (ddir (path/join dn sub)))
+              (when (and (fs/dir? sdir) (not (fs/symlink? sdir)))
+                (when (fs/symlink? ddir) (fs/rm ddir))
+                (set! copied (+ copied (inst-copy-tree sdir ddir))))))
+          (let ((srun (path/join srp "run.shimu")))
+            (when (and (fs/file? srun) (not (fs/symlink? srun)))
+              (let ((drun (path/join dn "run.shimu")))
+                (when (fs/symlink? drun) (fs/rm drun))
+                (fs/copy srun drun)
+                (try (fs/chmod drun 493) (catch _ nil))
+                (set! copied (+ copied 1)))))
+          (map "ok" true "distro_dir" dn "files" copied "same_dir" false))))))
+
+(defn inst/write-run-shim (bin-dir distro-dir)
+  (let ((rpath (path/join distro-dir "run.shimu")))
+    (if (not (fs/file? rpath))
+      nil
+      (let ((shim (path/join bin-dir "shimu-run"))
+            (body (str "#!/bin/sh\n"
+                       "# shimu-run — Universal file explorer & runner (relocatable pass-by-value install)\n"
+                       "_d=${0%/*}; [ \"$_d\" = \"$0\" ] && _d=.\n"
+                       "_d=$(cd -- \"$_d\" 2>/dev/null && pwd || printf '%s' \"$_d\")\n"
+                       "_h=$_d\n"
+                       "if [ ! -f \"$_h/run.shimu\" ]; then\n"
+                       "  case $_h in */bin) _p=${_h%/bin}; [ -z \"$_p\" ] && _p=/; [ \"$_p\" = \"/\" ] && _h=/share/shimu || _h=\"$_p/share/shimu\" ;; esac\n"
+                       "fi\n"
+                       "exec /bin/sh \"$_d/shimu.cmd\" \"$_h/run.shimu\" \"$@\"\n")))
+        (fs/write-atomic shim body)
+        (try (fs/chmod shim 493) (catch _ nil))
+        shim))))
+
+(defn inst/remove-stale-copy (entry)
+  (let ((d (get entry "dir")) (removed (list)))
+    (for (nm (list "shimu" "shimu.cmd" "shimu-native" "shimu-native.id" "shimu-native.exe" "shimu-cc" "shimu-run"))
+      (let ((fp (path/join d nm)))
+        (when (or (fs/file? fp) (fs/symlink? fp))
+          (try (do (fs/rm fp) (set! removed (push removed fp))) (catch _ nil)))))
+    removed))
+
+; ---- CLI Entrypoint (standalone OR embedded via `shimu --install`) ---------
+
+(defn inst/main (argv)
+  (let ((dry-run false) (yes false) (simple false) (kernel-only false)
+        (json-out false) (explicit "")
+        (mode "plan") (copy-src "") (copy-dst "") (bin-dst "")
+        (i 0) (n (len argv)))
+    (while (< i n)
+      (let ((a (nth argv i)))
+        (cond
+          ((= a "--dry-run") (set! dry-run true) (set! i (+ i 1)))
+          ((or (= a "--yes") (= a "-y")) (set! yes true) (set! i (+ i 1)))
+          ((= a "--simple") (set! simple true) (set! i (+ i 1)))
+          ((= a "--kernel-only") (set! kernel-only true) (set! i (+ i 1)))
+          ((= a "--json") (set! json-out true) (set! i (+ i 1)))
+          ((and (= a "--copy-distro") (< (+ i 3) n))
+           (set! mode "copy-distro")
+           (set! copy-src (nth argv (+ i 1)))
+           (set! copy-dst (nth argv (+ i 2)))
+           (set! bin-dst  (nth argv (+ i 3)))
+           (set! i (+ i 4)))
+          ((= a "--plan-json") (set! mode "plan-json") (set! i (+ i 1)))
+          ((= a "--")
+           (when (and (< (+ i 1) n) (= explicit "")) (set! explicit (nth argv (+ i 1))))
+           (set! i n))
+          ((not (str/starts-with? a "-"))
+           (when (= explicit "") (set! explicit a))
+           (set! i (+ i 1)))
+          (else (set! i (+ i 1))))))
+    (cond
+      ((= mode "copy-distro")
+       (let ((cr (inst/copy-distro copy-src copy-dst))
+             (rs (inst/write-run-shim bin-dst copy-dst)))
+         (println (json/encode (assoc cr "run_shim" rs)))
+         0))
+      (else
+       (let ((recon (inst/recon (map "explicit_dir" explicit "dry_run" dry-run
+                                     "stderr_ui" (or (= mode "plan-json") json-out))))
+             (plan  (inst/plan recon (map "kernel_only" kernel-only "dry_run" dry-run))))
+         (cond
+           ((or (= mode "plan-json") json-out)
+            (let ((choice (if (and (not yes) (not simple) (not dry-run) (= explicit "")
+                                   (not json-out) (get recon "is_tty"))
+                            (inst/choose-interactive recon plan true)
+                            (let ((b (get plan "best")))
+                              (when (and (not json-out) (not simple))
+                                (inst/print-report recon plan true))
+                              (map "action" (if dry-run "dry-run" "install")
+                                   "bin_dir" (get b "bin_dir")
+                                   "distro_dir" (get b "distro_dir")
+                                   "install_distro" (get plan "install_distro")
+                                   "clean_stale" false)))))
+              (when (and (= (get choice "action") "install") (get choice "clean_stale" false))
+                (set! choice (assoc choice "clean_dirs"
+                                    (list/map (fn (e) (get e "dir")) (get plan "stale_writable")))))
+              (println (json/encode (map "choice" choice
+                                         "best" (get plan "best")
+                                         "anomalies" (get recon "anomalies")
+                                         "shadowers" (get plan "shadowers")
+                                         "path_hint" (inst/path-hint (get choice "bin_dir" (get (get plan "best") "bin_dir"))
+                                                                     (get recon "os") (get recon "shell")))))
+              0))
+           (else
+            (inst/print-report recon plan false)
+            (when (not (get (get plan "best") "on_path"))
+              (println "")
+              (println (inst/path-hint (get (get plan "best") "bin_dir")
+                                       (get recon "os") (get recon "shell"))))
+            0)))))))
+
+(when (and (sys/main?) (not (defined? INST_EXPERT_LIB_ONLY)))
+  (let ((rc (inst/main (sys/args))))
+    (when (not (= rc 0)) (sys/exit rc))))

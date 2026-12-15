@@ -1,0 +1,337 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/compilers/tcc/ext.shimu — SHA-256-Pinned Upstream TinyCC Source Bootstrap
+;
+; On Linux x86_64 (with host C headers/CRT): compiles upstream TinyCC 0.9.28rc
+; (pinned commit 6b8bc7fc) from source with ZERO host gcc, clang, as, ld, or ar:
+;   cc/build (stage0:true) -> base/cc/stage1/stage1.c0 -> tcc-boot -> libtcc1.a -> Stage-2 tcc
+; Installs directly at <ext_home>/_data/tcc/bin/tcc with compiled-in CONFIG_TCCDIR
+; (zero symlinks, zero wrapper scripts) which core CAP_CC and `shimu --cc` auto-discover.
+;
+; Strictly one-way layering: ext/ -> base/ -> core.
+; ============================================================================
+
+(def TCC_INFO nil)
+(def TCC_VER "0.9.28rc")
+(def TCC_COMMIT "6b8bc7fc03fc49d4bbf85bf675b17a3eba4ff634")
+(def TCC_URL (str "https://github.com/TinyCC/tinycc/archive/" TCC_COMMIT ".tar.gz"))
+(def TCC_SHA256 "0ab627ecd62b8e9a036f8d7b5d48a61c5bec305e99576beed08897290357a122")
+
+(defn tcc-c-escape (s)
+  (when (or (str/contains? s "\n") (str/contains? s "\r"))
+    (error "tcc: install path must not contain newline"))
+  (str/replace (str/replace s "\\" "\\\\") "\"" "\\\""))
+
+(defn tcc-host-crt-dir ()
+  (cond
+    ((fs/file? "/usr/lib/x86_64-linux-gnu/crt1.o") "/usr/lib/x86_64-linux-gnu")
+    ((fs/file? "/usr/lib64/crt1.o") "/usr/lib64")
+    ((fs/file? "/usr/lib/crt1.o") "/usr/lib")
+    ((fs/file? "/lib/crt1.o") "/lib")
+    (else "")))
+
+(defn tcc-host-has-sysroot? ()
+  (and (or (fs/file? "/usr/include/stdio.h") (fs/file? "/usr/local/include/stdio.h"))
+       (> (str/len (tcc-host-crt-dir)) 0)))
+
+(defn tcc-find-stage1-dir ()
+  (let ((dh (try (sys/home) (catch _ "")))
+        (er (try (ext/builtin-dir) (catch _ "")))
+        (eh (env/get "SHIMU_HOME" "")))
+    (cond
+      ((and (str? dh) (> (str/len dh) 0) (fs/file? (path/join dh "base" "cc" "stage1" "stage1.c0")))
+       (path/join dh "base" "cc" "stage1"))
+      ((and (str? er) (> (str/len er) 0) (fs/file? (path/join (path/dirname er) "base" "cc" "stage1" "stage1.c0")))
+       (path/join (path/dirname er) "base" "cc" "stage1"))
+      ((and (> (str/len eh) 0) (fs/file? (path/join eh "base" "cc" "stage1" "stage1.c0")))
+       (path/join eh "base" "cc" "stage1"))
+      ((fs/file? "base/cc/stage1/stage1.c0") "base/cc/stage1")
+      (else ""))))
+
+(defn tcc-local-bin (data-dir)
+  (path/join data-dir "bin" (str "tcc" (ext/exe-ext))))
+
+(defn tcc-detect-impl (ctx)
+  (let ((data-dir (get ctx "data_dir" (ext/data-dir "tcc")))
+        (lbin (tcc-local-bin data-dir))
+        (is-local (fs/file? lbin))
+        (p (if is-local lbin (sys/which "tcc"))))
+    (cond
+      ((nil? p)
+       (map "ready" false "detail" "tcc not found (run: shimu ext/ext.shimu install tcc)"))
+      ((and is-local (= (sys/os) "linux") (not (tcc-host-has-sysroot?)))
+       (map "ready" false "detail" (str p " found, but host lacks /usr/include/stdio.h or crt1.o (install libc6-dev/musl-dev or use ext/compilers/zig)")))
+      (else
+       (let ((vr (try (proc/run (list p "-v") (map "timeout_ms" 5000 "stdin" ""))
+                      (catch _ (map "code" 1 "out" "" "err" ""))))
+             (raw (if (> (str/len (str/trim (get vr "out" ""))) 0) (get vr "out" "") (get vr "err" "")))
+             (lines (str/split (str/trim raw) "\n"))
+             (vtxt (if (> (len lines) 0) (str/trim (nth lines 0)) "")))
+         (if (or (= (get vr "code" 1) 0) (str/contains? vtxt "tcc version"))
+           (map "ready" true "path" p "version" vtxt "detail" (str p " (" vtxt ")"))
+           (map "ready" false "detail" (str p " failed version check"))))))))
+
+(defn tcc-copy-dir-files (src-dir dst-dir)
+  (fs/mkdir dst-dir)
+  (let ((entries (fs/list src-dir)) (i 0))
+    (while (< i (len entries))
+      (let ((nm (nth entries i))
+            (sp (path/join src-dir nm))
+            (dp (path/join dst-dir nm)))
+        (if (fs/dir? sp)
+          (tcc-copy-dir-files sp dp)
+          (fs/copy sp dp)))
+      (set! i (+ i 1)))))
+
+(defn tcc-fetch-tarball (data-dir)
+  (let ((arc (path/join data-dir (str "tinycc-" TCC_COMMIT ".tar.gz")))
+        (override (env/get "SHIMU_TCC_TARBALL" "")))
+    (cond
+      ((> (str/len override) 0)
+       (if (not (fs/file? override))
+         (map "ok" false "err" (str "SHIMU_TCC_TARBALL not found: " override))
+         (let ((got (ext/sha256-file override)))
+           (if (= got TCC_SHA256)
+             (map "ok" true "path" override "keep" true)
+             (map "ok" false "err" (str "SHA-256 mismatch for SHIMU_TCC_TARBALL: got " got " expected " TCC_SHA256))))))
+      ((and (fs/file? arc) (= (ext/sha256-file arc) TCC_SHA256))
+       (map "ok" true "path" arc "keep" false))
+      (else
+       (let ((curl (sys/which "curl"))
+             (wget (sys/which "wget")))
+         (cond
+           ((and (nil? curl) (nil? wget))
+            (map "ok" false "err" "curl or wget required to download TinyCC source tarball (or set SHIMU_TCC_TARBALL)"))
+           (else
+            (println (str "Downloading TinyCC " TCC_VER " source (" TCC_URL ")..."))
+            (let ((r (if (not (nil? curl))
+                       (proc/run (list curl "-fSL" TCC_URL "-o" arc))
+                       (proc/run (list wget "-qO" arc TCC_URL)))))
+              (if (not (= (get r "code") 0))
+                (do
+                  (when (fs/exists? arc) (try (fs/rm arc) (catch _ nil)))
+                  (map "ok" false "err" (str "download failed: " (get r "err" ""))))
+                (let ((got (ext/sha256-file arc)))
+                  (if (= got TCC_SHA256)
+                    (map "ok" true "path" arc)
+                    (do
+                      (try (fs/rm arc) (catch _ nil))
+                      (map "ok" false "err" (str "SHA-256 mismatch for TinyCC tarball: got " got " expected " TCC_SHA256))))))))))))))
+
+(defn tcc-bootstrap-linux-x64 (ctx data-dir s1-dir tar)
+  (when (not (tcc-host-has-sysroot?))
+    (error "TinyCC requires host C headers and CRT (/usr/include/stdio.h and crt1.o) to compile C99 programs; install libc6-dev/musl-dev or run: shimu ext/ext.shimu install zig"))
+  (fs/mkdir data-dir)
+  (fs/mkdir (path/join data-dir "bin"))
+  (fs/mkdir (path/join data-dir "include"))
+  (let ((tf (tcc-fetch-tarball data-dir)))
+    (when (not (get tf "ok" false)) (error (get tf "err" "tarball fetch failed")))
+    (let ((arc (get tf "path"))
+          (stage-tmp (path/join data-dir "_build"))
+          (src-dir (path/join stage-tmp (str "tinycc-" TCC_COMMIT)))
+          (s1-bin (path/join stage-tmp "stage1"))
+          (tcc-boot (path/join data-dir "bin" "tcc-boot"))
+          (tcc-final (tcc-local-bin data-dir)))
+      (when (fs/exists? stage-tmp) (try (fs/rm stage-tmp) (catch _ nil)))
+      (fs/mkdir stage-tmp)
+      (try
+        (do
+          (let ((r-ex (proc/run (list tar "-xzf" arc "-C" stage-tmp))))
+            (when (not (= (get r-ex "code") 0))
+              (error (str "tar extract failed: " (get r-ex "err" "")))))
+          ; Step 1: Compile Stage-1 C89 compiler in-process via built-in Stage-0 (zero host GCC)
+          (println "Step 1/4: Compiling base/cc/stage1/stage1.c0 via zero-GCC Stage-0...")
+          (cc/build (map "stage0" true
+                         "src" (path/join s1-dir "stage1.c0")
+                         "out" s1-bin
+                         "target" "linux-x86_64"))
+          ; Generate portable config.h probing host CRT/dynamic-linker paths (Debian/Ubuntu/Fedora/Arch/Alpine)
+          (let ((crt-dir (tcc-host-crt-dir))
+                (elf-interp (cond
+                              ((fs/file? "/lib64/ld-linux-x86-64.so.2") "/lib64/ld-linux-x86-64.so.2")
+                              ((fs/file? "/lib/ld-musl-x86_64.so.1") "/lib/ld-musl-x86_64.so.1")
+                              ((fs/file? "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2") "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2")
+                              (else "/lib64/ld-linux-x86-64.so.2"))))
+            (fs/write (path/join src-dir "config.h")
+              (str "#ifndef TCC_VERSION\n#define TCC_VERSION \"" TCC_VER "\"\n#endif\n"
+                   "#define CONFIG_TCCDIR \"" (tcc-c-escape data-dir) "\"\n"
+                   "#define CONFIG_TCC_CRTPREFIX \"" (tcc-c-escape crt-dir) "\"\n"
+                   "#define CONFIG_TCC_ELFINTERP \"" (tcc-c-escape elf-interp) "\"\n"
+                   "#define CONFIG_TCC_SYSINCLUDEPATHS \"{B}/include:/usr/local/include:/usr/include/x86_64-linux-gnu:/usr/include\"\n"
+                   "#define CONFIG_TCC_LIBPATHS \"{B}:/usr/lib/x86_64-linux-gnu:/lib/x86_64-linux-gnu:/usr/lib64:/lib64:/usr/lib:/lib\"\n"
+                   "#define CONFIG_TCC_STATIC 1\n"
+                   "#define CONFIG_TCC_BACKTRACE 0\n"
+                   "#define CONFIG_TCC_BCHECK 0\n"
+                   "#define CONFIG_TCC_SEMLOCK 0\n"
+                   "#define CONFIG_TCC_PREDEFS 0\n"
+                   "#define TCC_TARGET_X86_64 1\n")))
+          ; Step 2: Compile upstream TinyCC via Stage-1 + s1_libc.c (zero host GCC or /usr/include)
+          (println (str "Step 2/4: Compiling upstream TinyCC " TCC_VER " via Stage-1 (zero host GCC)..."))
+          (let ((r-tb (proc/run (list s1-bin
+                                      "-I" (path/join s1-dir "sysroot")
+                                      "-I" src-dir
+                                      "-DONE_SOURCE=1"
+                                      "-DTCC_TARGET_X86_64"
+                                      "-D__SHIMU_STAGE1__"
+                                      (path/join s1-dir "s1_libc.c")
+                                      (path/join src-dir "tcc.c")
+                                      "-o" tcc-boot))))
+            (when (not (= (get r-tb "code") 0))
+              (error (str "Stage-1 build of TinyCC failed: " (get r-tb "err" "")))))
+          ; Copy TinyCC bundled headers (tccdefs.h, stdarg.h, etc.)
+          (tcc-copy-dir-files (path/join src-dir "include") (path/join data-dir "include"))
+          ; Step 3: Build libtcc1.a via tcc-boot + built-in `tcc -ar rcs` (zero host ar)
+          (println "Step 3/4: Building libtcc1.a via tcc-boot -ar rcs...")
+          (let ((lib-srcs (list "libtcc1.c" "va_list.c" "alloca.S" "builtin.c" "stdatomic.c" "atomic.S" "dsohandle.c"))
+                (obj-dir (path/join stage-tmp "libobjs"))
+                (objs (list))
+                (i 0))
+            (fs/mkdir obj-dir)
+            (while (< i (len lib-srcs))
+              (let ((sf (path/join src-dir "lib" (nth lib-srcs i))))
+                (when (fs/file? sf)
+                  (let ((of (path/join obj-dir (str (nth lib-srcs i) ".o")))
+                        (rc (proc/run (list tcc-boot (str "-B" data-dir)
+                                            (str "-I" (path/join data-dir "include"))
+                                            "-c" sf "-o" of))))
+                    (when (not (= (get rc "code") 0))
+                      (error (str "compiling " sf " failed: " (get rc "err" ""))))
+                    (set! objs (push objs of)))))
+              (set! i (+ i 1)))
+            (let ((r-ar (proc/run (concat (list tcc-boot "-ar" "rcs" (path/join data-dir "libtcc1.a")) objs))))
+              (when (not (= (get r-ar "code") 0))
+                (error (str "tcc-boot -ar rcs failed: " (get r-ar "err" ""))))))
+          ; Step 4: Self-host Stage-2 TinyCC into staging binary, smoke-test compiled-in CONFIG_TCCDIR, then atomically publish
+          (println "Step 4/4: Self-hosting Stage-2 TinyCC via tcc-boot...")
+          (let ((tcc-stage2 (path/join stage-tmp "tcc-stage2")))
+            (let ((r-s2 (proc/run (list tcc-boot
+                                        (str "-B" data-dir)
+                                        (str "-I" (path/join data-dir "include"))
+                                        (str "-I" src-dir)
+                                        "-DONE_SOURCE=1"
+                                        "-DTCC_TARGET_X86_64"
+                                        (path/join src-dir "tcc.c")
+                                        "-o" tcc-stage2
+                                        "-lm" "-ldl"))))
+              (when (not (= (get r-s2 "code") 0))
+                (error (str "Stage-2 TinyCC self-host failed: " (get r-s2 "err" "") (get r-s2 "out" "")))))
+            (fs/chmod tcc-stage2 "0755")
+            ; Smoke-compile & execute a real C99 stdio program using tcc-stage2 directly (no -B/-I flags)
+            (let ((smoke-c (path/join stage-tmp "smoke.c"))
+                  (smoke-bin (path/join stage-tmp "smoke")))
+              (fs/write smoke-c "#include <stdio.h>\nint main(void){ puts(\"TCC_SMOKE_OK\"); return 0; }\n")
+              (let ((r-sc (proc/run (list tcc-stage2 "-std=c99" smoke-c "-o" smoke-bin))))
+                (when (not (= (get r-sc "code") 0))
+                  (error (str "Stage-2 TinyCC smoke compile failed: " (get r-sc "err" "") (get r-sc "out" "")))))
+              (let ((r-sr (proc/run (list smoke-bin))))
+                (when (or (not (= (get r-sr "code") 0))
+                          (not (str/contains? (get r-sr "out" "") "TCC_SMOKE_OK")))
+                  (error (str "Stage-2 TinyCC smoke run failed (code=" (get r-sr "code") "): " (get r-sr "err" ""))))))
+            (fs/mv tcc-stage2 tcc-final))
+          (try (fs/rm stage-tmp) (catch _ nil))
+          (when (not (get tf "keep" false))
+            (try (fs/rm arc) (catch _ nil)))
+          (try (fs/rm tcc-boot) (catch _ nil))
+          (set! TCC_INFO (tcc-detect-impl ctx))
+          (map "ok" true "msg"
+               (str "bootstrapped & verified TinyCC " TCC_VER " from source with zero host GCC into " tcc-final)))
+        (catch e
+          (try (fs/rm stage-tmp) (catch _ nil))
+          (try (fs/rm tcc-boot) (catch _ nil))
+          (map "ok" false "err" (to-str e)))))))
+
+(defn tcc-install-impl (ctx)
+  (let ((det (tcc-detect-impl ctx)))
+    (if (get det "ready" false)
+      (map "ok" true "msg" (str "already available: " (get det "detail")))
+      (let ((os (sys/os))
+            (arch (sys/arch))
+            (is-linux-x64 (and (= os "linux") (or (= arch "x86_64") (= arch "amd64"))))
+            (tar (sys/which "tar"))
+            (data-dir (get ctx "data_dir" (ext/data-dir "tcc"))))
+        (cond
+          ((not is-linux-x64)
+           (map "ok" false "err"
+                (str "zero-GCC Stage-1 TinyCC bootstrap currently targets linux/x86_64 (host=" os "/" arch "); use `shimu ext/ext.shimu install zig` on this platform")))
+          ((not (tcc-host-has-sysroot?))
+           (map "ok" false "err"
+                "TinyCC requires host C headers and CRT (/usr/include/stdio.h and crt1.o) to compile C99 programs; install libc6-dev/musl-dev or run: shimu ext/ext.shimu install zig"))
+          ((nil? tar)
+           (map "ok" false "err" "tar required to extract TinyCC source tarball"))
+          (else
+           (let ((s1-dir (tcc-find-stage1-dir)))
+             (if (= s1-dir "")
+               (map "ok" false "err" "base/cc/stage1/stage1.c0 not found (ensure shimu base/ is installed)")
+               (try
+                 (tcc-bootstrap-linux-x64 ctx data-dir s1-dir tar)
+                 (catch e (map "ok" false "err" (to-str e))))))))))))
+
+(defn tcc/info ()
+  (when (nil? TCC_INFO) (set! TCC_INFO (tcc-detect-impl (map))))
+  TCC_INFO)
+
+(defn tcc/compile (srcs out opts)
+  (let ((info (tcc/info))
+        (o (if (nil? opts) (map) opts))
+        (slist (if (list? srcs) srcs (list srcs))))
+    (when (not (get info "ready" false)) (error "tcc/compile: tcc not installed"))
+    (let ((argv (list (get info "path")))
+          (incs (get o "include_dirs" (list)))
+          (libs (get o "libs" (list)))
+          (flags (get o "flags" (list)))
+          (i 0))
+      (while (< i (len incs))
+        (set! argv (push argv (str "-I" (nth incs i))))
+        (set! i (+ i 1)))
+      (set! i 0)
+      (while (< i (len flags))
+        (set! argv (push argv (nth flags i)))
+        (set! i (+ i 1)))
+      (set! i 0)
+      (while (< i (len slist))
+        (set! argv (push argv (nth slist i)))
+        (set! i (+ i 1)))
+      (set! argv (push argv "-o"))
+      (set! argv (push argv out))
+      (set! i 0)
+      (while (< i (len libs))
+        (set! argv (push argv (str "-l" (nth libs i))))
+        (set! i (+ i 1)))
+      (let ((r (proc/run argv)))
+        (when (not (= (get r "code") 0))
+          (error (str "tcc/compile failed:\n" (get r "err" "") (get r "out" ""))))
+        out))))
+
+(defn tcc/run (src args opts)
+  (let ((tmp (fs/mktemp "shimu_tcc_run_" true))
+        (bin (path/join tmp (str "prog" (ext/exe-ext)))))
+    (try
+      (do
+        (tcc/compile (list src) bin opts)
+        (let ((r (proc/run (concat (list bin) (if (nil? args) (list) args)))))
+          (try (fs/rm tmp) (catch _ nil))
+          r))
+      (catch e
+        (try (fs/rm tmp) (catch _ nil))
+        (error e)))))
+
+(ext/define (map
+  "name"     "tcc"
+  "kind"     "compiler"
+  "version"  TCC_VER
+  "summary"  "TinyCC C99 compiler bootstrapped from SHA-256-pinned source via Stage-0 -> Stage-1 (zero host GCC)"
+  "license"  "LGPL-2.1 (upstream TinyCC)"
+  "upstream" (map "url" TCC_URL "ref" TCC_COMMIT "sha256" TCC_SHA256)
+  "requires" (list)
+  "needs"    (list "exec" "fs-read" "fs-write")
+  "detect"   tcc-detect-impl
+  "install"  tcc-install-impl
+  "api"      (map "info" tcc/info "compile" tcc/compile "run" tcc/run)
+  "exports"  (fn (ctx) (set! TCC_INFO (tcc-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (if (or (= (len args) 0) (= (nth args 0) "--version") (= (nth args 0) "version"))
+                 (do (println (json/encode (tcc/info))) 0)
+                 (let ((r (tcc/run (nth args 0) (rest args) (map))))
+                   (when (> (str/len (get r "out" "")) 0) (print (get r "out")))
+                   (when (> (str/len (get r "err" "")) 0) (eprintln (get r "err")))
+                   (get r "code"))))))

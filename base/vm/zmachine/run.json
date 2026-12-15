@@ -1,0 +1,15 @@
+{
+  "handles": [
+    {
+      "verb": "run",
+      "priority": 65,
+      "exts": [".z3"],
+      "badge": "Z-Machine",
+      "label": "Infocom Z-Machine v3",
+      "script": "zmachine.shimu",
+      "rel": "base/vm/zmachine/zmachine.shimu",
+      "tty": true,
+      "pause": false
+    }
+  ]
+}

@@ -1,0 +1,519 @@
+#!/usr/bin/env shimu
+; examples/tools/utf8_inspect.shimu - UTF-8 and text diagnostics: dump, validate, case, fuzzy
+;
+; The --help option shows the syntax.
+;
+; A command returns a result map {"code" "out" "err"}. Only `main` prints the result.
+; Thus the self-test runs the same code as the command line.
+
+(def PROG "utf8_inspect")
+
+(def USAGE (str/join (list
+  "Usage: shimu examples/tools/utf8_inspect.shimu <command> [options] <args>"
+  ""
+  "Commands:"
+  "  dump <text-or-file>          Print each code point: UTF-8 bytes, width and class"
+  "  validate <file>...           Find the invalid UTF-8 sequences in each file"
+  "  case upper|lower|title|slug <text>...   Change the case of a text"
+  "  fuzzy <query> <candidate>... Sort the candidates by edit distance to the query"
+  ""
+  "Options:"
+  "  --text                       dump: the argument is a text, not a file name"
+  "  --max N                      fuzzy: print only the N best candidates"
+  "  --color, --no-color          fuzzy: show the common characters in color"
+  "                               (default: only if the output is a terminal)"
+  "  -h, --help                   Show this text"
+  "  --self-test                  Run the built-in checks"
+  ""
+  "Input:  - is the standard input. For fuzzy, it gives one candidate on each line."
+  "Case:   Latin, Greek, Cyrillic and Armenian letters. slug keeps only Latin letters"
+  "        (without accents) and digits."
+  "Fuzzy:  The distance counts code points and ignores the case."
+  "Exit:   0 = success, 1 = failure or invalid UTF-8, 2 = incorrect command line") "\n"))
+
+; ---- Results and command line ----------------------------------------------
+(def USAGE-TAG "usage: ")
+
+(defn result (code out err) (map "code" code "out" out "err" err))
+(defn usage-error (msg) (error (str USAGE-TAG msg)))
+
+; parse-cli returns {"opts" map "args" list}. FLAGS maps each option to "bool" or "value".
+(defn parse-cli (argv flags)
+  (let ((opts (map)) (args (list)) (i 0) (n (len argv)) (open true))
+    (while (< i n)
+      (let ((a (if (and open (= (nth argv i) "-h")) "--help" (nth argv i))))
+        (cond
+          ((or (not open) (not (str/starts-with? a "--"))) (set! args (push args a)))
+          ((= a "--") (set! open false))
+          (else
+            (let ((pair (or (str/split-once a "=") (list a nil)))
+                  (name (first pair))
+                  (value (nth pair 1))
+                  (kind (get flags name)))
+              (cond
+                ((nil? kind) (usage-error (str "unknown option " name)))
+                ((= kind "bool")
+                  (unless (nil? value) (usage-error (str name " takes no value")))
+                  (set! opts (assoc opts name true)))
+                ((not (nil? value)) (set! opts (assoc opts name value)))
+                ((< (+ i 1) n)
+                  (set! i (+ i 1))
+                  (set! opts (assoc opts name (nth argv i))))
+                (else (usage-error (str name " needs a value"))))))))
+      (set! i (+ i 1)))
+    (map "opts" opts "args" args)))
+
+(defn need-args (cmd args lo hi)
+  (when (or (< (len args) lo) (and (not (nil? hi)) (> (len args) hi)))
+    (usage-error (str cmd ": incorrect number of arguments"))))
+
+; ---- Character classes -----------------------------------------------------
+; Each pair is the last code point of a range and its class. The ranges have no gaps.
+; CLASSES has groups of nine pairs, because a search in two steps is faster.
+(def CLASSES
+  (list/chunk
+    (list/map (fn (pair) (list (to-int (first pair) 16) (nth pair 1))) (list/chunk
+      (str/split-ws (str
+        "1F control 7E ascii 9F control A0 space AC latin AD format 2AF latin 2FF symbol 36F combining "
+        "3FF greek 52F cyrillic 58F armenian 5FF hebrew 6FF arabic 74F other 77F arabic 8FF other DFF indic "
+        "E7F thai 10FF other 115F hangul 11FF combining 1AAF other 1AFF combining 1DBF other 1DFF combining 1EFF latin "
+        "1FFF greek 200A space 200F format 2027 symbol 202E format 202F space 205E symbol 205F space "
+        "206F format 20CF symbol 20FF combining 2BFF symbol 2DFF other 2E7F symbol 2FFF cjk 3000 space "
+        "303F cjk 30FF kana 312F cjk 318F hangul 31EF cjk 31FF kana 4DBF cjk 4DFF symbol 9FFF cjk "
+        "ABFF other D7FF hangul F8FF private FAFF cjk FB4F other FDFF arabic FE0F format FE1F symbol "
+        "FE2F combining FE6F symbol FEFE arabic FEFF format FF60 cjk FF9F kana FFDF hangul FFFF symbol "
+        "1EFFF other 1F1E5 symbol 1F1FF emoji 1F2FF cjk 1F64F emoji 1F67F symbol 1F6FF emoji 1F7DF symbol "
+        "1F7F0 emoji 1F8FF symbol 1FAFF emoji 1FFFF symbol 3FFFF cjk DFFFF other E0FFF format "
+        "10FFFF private"))
+      2))
+    9))
+
+; The emoji that are not in the emoji blocks of CLASSES. All of these are two columns wide.
+(def WIDE-EMOJI (str
+  "⌚⌛⏩⏪⏫⏬⏰⏳◽◾☔☕♈♉♊♋♌♍♎♏♐♑♒♓♿⚓⚡⚪⚫⚽⚾⛄⛅⛎⛔⛪⛲⛳⛵⛺⛽"
+  "✅✊✋✨❌❎❓❔❕❗➕➖➗➰➿⬛⬜⭐⭕🀄🃏🆎🆑🆒🆓🆔🆕🆖🆗🆘🆙🆚"))
+
+; The combining marks of the scripts that also have letters in their block.
+(def MARK-RANGES (str
+  "483-489 591-5BD 5BF-5BF 5C1-5C2 5C4-5C5 5C7-5C7 610-61A 64B-65F 670-670 6D6-6DC 6DF-6E4 6E7-6E8 "
+  "6EA-6ED 900-902 93A-93A 93C-93C 941-948 94D-94D 951-957 962-963 E31-E31 E34-E3A E47-E4E 3099-309A"))
+
+; marks gives all the characters of MARK-RANGES as one string. It makes the string one time.
+(def MARKS nil)
+(defn marks ()
+  (when (nil? MARKS)
+    (set! MARKS
+      (utf8/from-codepoints
+        (list/flat-map
+          (fn (text) (let ((ends (str/split text "-"))) (range (to-int (first ends) 16) (+ 1 (to-int (nth ends 1) 16)))))
+          (str/split-ws MARK-RANGES)))))
+  MARKS)
+
+(defn class-of (cp)
+  (let ((group (list/find (fn (g) (<= cp (first (list/last g)))) CLASSES))
+        (class (nth (list/find (fn (pair) (<= cp (first pair))) group) 1)))
+    (cond
+      ((= class "symbol") (if (str/contains? WIDE-EMOJI (utf8/from-codepoints (list cp))) "emoji" class))
+      ((list/contains? (list "cyrillic" "hebrew" "arabic" "indic" "thai" "kana") class)
+        (if (str/contains? (marks) (utf8/from-codepoints (list cp))) "combining" class))
+      (else class))))
+
+; WORKAROUND: ansi/width gives 1 for the emoji in WIDE-EMOJI and for the marks in MARK-RANGES,
+; and it gives 2 for the narrow symbols after U+1F650. The correct widths are 2, 0 and 1.
+(defn width-of (cp class ch)
+  (cond
+    ((or (= class "combining") (= class "format")) 0)
+    ((and (= class "emoji") (< cp 127456)) 2)
+    ((and (= class "cjk") (> cp 65535)) 2)
+    ((and (= class "symbol") (> cp 65535)) 1)
+    (else (ansi/width ch))))
+
+; ---- Decoder ---------------------------------------------------------------
+; utf8/valid? gives only true or false. decode-at also tells what is incorrect. It returns
+; (length code-point reason). The code point or the reason is nil.
+(defn decode-at (bytes i)
+  (let ((b (nth bytes i))
+        (size (cond ((< b 128) 1) ((< b 192) 0) ((< b 224) 2) ((< b 240) 3) ((< b 248) 4) (else 0)))
+        (tail (list/take-while (fn (t) (= (bit/and t 192) 128)) (list/slice bytes (+ i 1) (+ i (max 1 size)))))
+        (cp (list/reduce (fn (acc t) (+ (* acc 64) (bit/and t 63))) (bit/and b (- (bit/shr 128 size) 1)) tail)))
+    (cond
+      ((= size 1) (list 1 b nil))
+      ((< b 192) (list 1 nil "a continuation byte without a start byte"))
+      ((= size 0) (list 1 nil "a byte that UTF-8 does not use"))
+      ((< (len tail) (- size 1)) (list (+ 1 (len tail)) nil "an incomplete sequence"))
+      ((< cp (nth (list 0 0 128 2048 65536) size)) (list size nil "an overlong form"))
+      ((and (>= cp 55296) (<= cp 57343)) (list size nil "a surrogate code point"))
+      ((> cp 1114111) (list size nil "a code point after U+10FFFF"))
+      (else (list size cp nil)))))
+
+; scan calls (visit offset bytes code-point reason) for each sequence.
+(defn scan (bytes visit)
+  (let ((i 0) (n (len bytes)))
+    (while (< i n)
+      (let ((item (decode-at bytes i)))
+        (visit i (list/slice bytes i (+ i (first item))) (nth item 1) (nth item 2))
+        (set! i (+ i (first item)))))))
+
+(defn hex (bytes) (str/join (list/map (fn (b) (str/pad-left (int/format b 16) 2 "0")) bytes) " "))
+(defn plural (n word) (str n " " word (if (= n 1) "" "s")))
+
+; ---- dump ------------------------------------------------------------------
+(defn read-bytes (path) (if (= path "-") (io/read-stdin-bytes) (fs/read-bytes path)))
+
+; show-char gives a form of the character that is safe to print.
+(defn show-char (cp class ch)
+  (case class
+    ("control" (cond ((= cp 127) "\\x7f")
+                     ((>= cp 128) (str "\\u" (str/pad-left (int/format cp 16) 4 "0")))
+                     (else (str/strip-suffix (str/strip-prefix (json/encode ch) "\"") "\""))))
+    ("combining" (str "◌" ch))
+    ("format" "")
+    (else ch)))
+
+(defn dump-row (index offset code bytes width class text)
+  (str (str/pad-left (to-str index) 5) (str/pad-left (to-str offset) 8) "  "
+       (str/pad-right code 10) (str/pad-right bytes 13) (str/pad-left (to-str width) 5) "  "
+       (if (= text "") class (str (str/pad-right class 11) text)) "\n"))
+
+(defn cmd-dump (opts args)
+  (need-args "dump" args 1 1)
+  (let ((arg (first args))
+        (bytes (if (and (not (has? opts "--text")) (or (= arg "-") (fs/file? arg))) (read-bytes arg) (str/to-bytes arg)))
+        (out (dump-row "INDEX" "OFFSET" "CODE" "UTF-8" "WIDTH" "CLASS" "CHARACTER"))
+        (count 0) (columns 0) (invalid 0))
+    (scan bytes
+      (fn (offset seq cp reason)
+        (if (nil? cp)
+          (do
+            (set! invalid (+ invalid 1))
+            (set! out (str out (dump-row "-" offset "-" (hex seq) "-" "invalid" reason))))
+          (let ((class (class-of cp))
+                ; A shimu string cannot hold U+0000.
+                (ch (if (= cp 0) "" (str/from-bytes seq)))
+                (width (width-of cp class ch))
+                (code (str "U+" (str/pad-left (str/upper (int/format cp 16)) 4 "0"))))
+            (set! out (str out (dump-row count offset code (hex seq) width class (if (= cp 0) "\\x00" (show-char cp class ch)))))
+            (set! count (+ count 1))
+            (set! columns (+ columns width))))))
+    (result 0
+      (str out (plural count "code point") ", " (plural (len bytes) "byte") ", " (plural columns "column")
+           (if (= invalid 0) "" (str ", " (plural invalid "invalid sequence"))) "\n")
+      "")))
+
+; ---- validate --------------------------------------------------------------
+(def MAX-ERRORS 10)
+
+(defn count-code-points (bytes)
+  (if (list/contains? bytes 0)
+    (list/count (fn (b) (!= (bit/and b 192) 128)) bytes)
+    (utf8/len (str/from-bytes bytes))))
+
+; validate-one returns (valid? text).
+(defn validate-one (path)
+  (let ((bytes (try (read-bytes path) (catch e e))))
+    (cond
+      ((str? bytes) (list false (str "FAIL  " path ": " bytes "\n")))
+      ; The builtin is fast. The scan is slow, but it finds the position of each error.
+      ((utf8/valid? bytes)
+        (list true
+          (str "ok    " path ": " (plural (count-code-points bytes) "code point") ", " (plural (len bytes) "byte")
+               (if (bytes/starts-with? bytes (list 239 187 191)) ", with a BOM" "")
+               (if (list/contains? bytes 0) ", with NUL bytes" "") "\n")))
+      (else
+        (let ((errors 0) (lines ""))
+          (scan bytes
+            (fn (offset seq cp reason)
+              (unless (nil? reason)
+                (set! errors (+ errors 1))
+                (when (<= errors MAX-ERRORS)
+                  (set! lines (str lines "  offset " offset ": " (hex seq) ": " reason "\n"))))))
+          (list false
+            (str "FAIL  " path ": " (plural errors "invalid sequence") " in " (plural (len bytes) "byte") "\n" lines
+                 (if (> errors MAX-ERRORS) (str "  and " (- errors MAX-ERRORS) " more\n") ""))))))))
+
+(defn cmd-validate (opts args)
+  (need-args "validate" args 1 nil)
+  (let ((rows (list/map validate-one args)))
+    (result (if (list/all? first rows) 0 1) (str/join (list/map (fn (r) (nth r 1)) rows) "") "")))
+
+; ---- Letter case -----------------------------------------------------------
+; WORKAROUND: str/upper, str/lower and str/title change only ASCII letters. These two texts
+; add the other letters that have a case. A letter and its other form are at the same byte
+; offset. This is possible because the UTF-8 form of the two letters has the same length.
+(def LOWER-LETTERS (str
+  "àáâãäåæçèéêëìíîïðñòóôõöøùúûüýþÿāăąćĉċčďđēĕėęěĝğġģĥħĩīĭįĳĵķĺļľŀłńņňŋōŏőœŕŗřśŝşšţťŧũūŭůűųŵŷźżžάέήί"
+  "αβγδεζηθικλμνξοπρστυφχψωϊϋόύώϙϛϝϟϡϣϥϧϩϫϭϯабвгдежзийклмнопрстуфхцчшщъыьэюяѐёђѓєѕіїјљњћќѝўџѡѣѥѧѩѫѭ"
+  "ѯѱѳѵѷѹѻѽѿҁҋҍҏґғҕҗҙқҝҟҡңҥҧҩҫҭүұҳҵҷҹһҽҿӂӄӆӈӊӌӎӏӑӓӕӗәӛӝӟӡӣӥӧөӫӭӯӱӳӵӷӹӻӽӿԁԃԅԇԉԋԍԏԑԓԕԗԙԛԝԟԡԣԥԧԩԫԭԯաբգ"
+  "դեզէըթժիլխծկհձղճմյնշոչպջռսվտրցւփքօֆḁḃḅḇḉḋḍḏḑḓḕḗḙḛḝḟḡḣḥḧḩḫḭḯḱḳḵḷḹḻḽḿṁṃṅṇṉṋṍṏṑṓṕṗṙṛṝṟṡṣṥṧṩṫṭṯṱṳṵṷṹ"
+  "ṻṽṿẁẃẅẇẉẋẍẏẑẓẕạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹỻỽỿ"))
+(def UPPER-LETTERS (str
+  "ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞŸĀĂĄĆĈĊČĎĐĒĔĖĘĚĜĞĠĢĤĦĨĪĬĮĲĴĶĹĻĽĿŁŃŅŇŊŌŎŐŒŔŖŘŚŜŞŠŢŤŦŨŪŬŮŰŲŴŶŹŻŽΆΈΉΊ"
+  "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩΪΫΌΎΏϘϚϜϞϠϢϤϦϨϪϬϮАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯЀЁЂЃЄЅІЇЈЉЊЋЌЍЎЏѠѢѤѦѨѪѬ"
+  "ѮѰѲѴѶѸѺѼѾҀҊҌҎҐҒҔҖҘҚҜҞҠҢҤҦҨҪҬҮҰҲҴҶҸҺҼҾӁӃӅӇӉӋӍӀӐӒӔӖӘӚӜӞӠӢӤӦӨӪӬӮӰӲӴӶӸӺӼӾԀԂԄԆԈԊԌԎԐԒԔԖԘԚԜԞԠԢԤԦԨԪԬԮԱԲԳ"
+  "ԴԵԶԷԸԹԺԻԼԽԾԿՀՁՂՃՄՅՆՇՈՉՊՋՌՍՎՏՐՑՒՓՔՕՖḀḂḄḆḈḊḌḎḐḒḔḖḘḚḜḞḠḢḤḦḨḪḬḮḰḲḴḶḸḺḼḾṀṂṄṆṈṊṌṎṐṒṔṖṘṚṜṞṠṢṤṦṨṪṬṮṰṲṴṶṸ"
+  "ṺṼṾẀẂẄẆẈẊẌẎẐẒẔẠẢẤẦẨẪẬẮẰẲẴẶẸẺẼẾỀỂỄỆỈỊỌỎỐỒỔỖỘỚỜỞỠỢỤỦỨỪỬỮỰỲỴỶỸỺỼỾ"))
+
+; These letters are not in the two texts, because the change has only one direction.
+(def UPPER-ONLY (map "ß" "SS" "ς" "Σ" "ı" "I" "ſ" "S" "µ" "Μ"))
+(def LOWER-ONLY (map "İ" "i̇" "ẞ" "ß"))
+
+(defn ascii? (text) (= (utf8/len text) (str/len text)))
+
+; swap-letter finds CH in the text FROM and gives the letter at the same offset in TO.
+(defn swap-letter (ch from to)
+  (let ((i (str/index-of from ch)))
+    (if (< i 0) ch (str/slice to i (+ i (str/len ch))))))
+
+(defn upper-char (ch)
+  (if (= (str/len ch) 1)
+    (str/upper ch)
+    (or (get UPPER-ONLY ch) (swap-letter ch LOWER-LETTERS UPPER-LETTERS))))
+
+(defn lower-char (ch)
+  (if (= (str/len ch) 1)
+    (str/lower ch)
+    (or (get LOWER-ONLY ch) (swap-letter ch UPPER-LETTERS LOWER-LETTERS))))
+
+(defn upper-text (text)
+  (if (ascii? text) (str/upper text) (str/join (list/map upper-char (utf8/chars text)) "")))
+
+(defn combining? (ch) (and (> (str/len ch) 1) (= (class-of (first (utf8/codepoints ch))) "combining")))
+
+; The Greek letter uppercase sigma (Σ) lowercases to final sigma (ς) at the end of a word,
+; skipping case-ignorable combining marks and leaving already-lowercase σ unchanged.
+(defn fix-sigma (orig chars)
+  (let ((n (len chars))
+        (cased? (fn (ch) (!= (upper-char ch) (lower-char ch))))
+        (has-cased-dir? (fn (start step)
+                          (let ((j (+ start step)) (res false) (done false))
+                            (while (and (>= j 0) (< j n) (not done))
+                              (let ((c (nth orig j)))
+                                (cond
+                                  ((combining? c) (set! j (+ j step)))
+                                  ((cased? c) (set! res true) (set! done true))
+                                  (else (set! done true)))))
+                            res))))
+    (list/map
+      (fn (i)
+        (if (and (= (nth orig i) "Σ") (has-cased-dir? i -1) (not (has-cased-dir? i 1)))
+          "ς"
+          (nth chars i)))
+      (range n))))
+
+(defn lower-text (text)
+  (if (ascii? text)
+    (str/lower text)
+    (let ((orig (utf8/chars text))
+          (chars (list/map lower-char orig)))
+      (str/join (if (list/contains? orig "Σ") (fix-sigma orig chars) chars) ""))))
+
+; word-char? is true for a mark and for a letter that has no case here, for example "ǆ".
+(defn word-char? (ch)
+  (and (> (str/len ch) 1)
+       (list/contains? (list "combining" "latin" "greek" "cyrillic" "armenian") (class-of (first (utf8/codepoints ch))))))
+
+; A word starts after a character that is not a letter, a digit, an apostrophe or a mark.
+; Thus "it's" and "3rd" do not change.
+(defn title-text (text)
+  (let ((in-word false))
+    (str/join
+      (list/map
+        (fn (ch)
+          (let ((up (upper-char ch)) (was in-word))
+            (set! in-word
+              (or (!= up ch) (str/contains? "0123456789'’" ch) (word-char? ch)))
+            (cond (was ch) ((= up "SS") "Ss") (else up))))
+        (utf8/chars (lower-text text)))
+      "")))
+
+; The text before each colon is the ASCII form of the letters after the colon.
+(def ACCENTS (str
+  "a:àáâãäåāăąǎǟǡǻȁȃȧḁạảấầẩẫậắằẳẵặ b:ḃḅḇ c:çćĉċčḉ d:ďḋḍḏḑḓđð e:èéêëēĕėęěȅȇȩḕḗḙḛḝẹẻẽếềểễệ f:ḟ "
+  "g:ĝğġģǧǵḡ h:ĥȟḣḥḧḩḫẖħ i:ìíîïĩīĭįǐȉȋḭḯỉịı j:ĵǰ k:ķǩḱḳḵĸ l:ĺļľḷḹḻḽŀł m:ḿṁṃ n:ñńņňǹṅṇṉṋŉ "
+  "o:òóôõöōŏőơǒǫǭȍȏȫȭȯȱṍṏṑṓọỏốồổỗộớờởỡợø p:ṕṗ r:ŕŗřȑȓṙṛṝṟ s:śŝşšșṡṣṥṧṩſ t:ţťțṫṭṯṱẗŧ "
+  "u:ùúûüũūŭůűųưǔǖǘǚǜȕȗṳṵṷṹṻụủứừửữự v:ṽṿ w:ŵẁẃẅẇẉẘ x:ẋẍ y:ýÿŷȳẏẙỳỵỷỹ z:źżžẑẓẕ "
+  "ss:ß ae:æ oe:œ ij:ĳ th:þ ng:ŋ"))
+
+(defn plain-char (ch)
+  (let ((i (if (= (str/len ch) 1) -1 (str/index-of ACCENTS ch))))
+    (cond
+      ((= (str/len ch) 1) ch)
+      ((>= i 0) (list/last (str/split-ws (first (str/rsplit-once (str/slice ACCENTS 0 i) ":")))))
+      ((combining? ch) "")
+      (else " "))))
+
+(defn slug-text (text)
+  (let ((low (lower-text text))
+        (slug (str/slugify (if (ascii? low) low (str/join (list/map plain-char (utf8/chars low)) "")))))
+    (if (= slug "") (error "the text has no Latin letters and no digits") slug)))
+
+(def CASES (map "upper" upper-text "lower" lower-text "title" title-text "slug" slug-text))
+
+(defn cmd-case (opts args)
+  (need-args "case" args 2 nil)
+  (unless (has? CASES (first args)) (usage-error (str "unknown case " (first args))))
+  (let ((text (if (= (rest args) (list "-")) (str/strip-suffix (io/read-stdin) "\n") (str/join (rest args) " "))))
+    (result 0 (str ((get CASES (first args)) text) "\n") "")))
+
+; ---- fuzzy -----------------------------------------------------------------
+; WORKAROUND: str/distance counts bytes, so "é" and "e" have the distance 2. This function
+; gives each character of the two texts its own byte, and then the bytes are characters.
+(defn distance (a b)
+  (if (and (ascii? a) (ascii? b))
+    (str/distance a b)
+    (let ((a-chars (utf8/chars a)) (b-chars (utf8/chars b))
+          (alphabet (list/unique (concat a-chars b-chars)))
+          (pack (fn (chars) (str/from-bytes (list/map (fn (ch) (+ 1 (list/index-of alphabet ch))) chars)))))
+      (when (> (len alphabet) 255) (error "the texts have more than 255 different characters"))
+      (str/distance (pack a-chars) (pack b-chars)))))
+
+; highlight shows the characters of TEXT that are also in QUERY, in the same order. FOLDED
+; is the lowercase form of TEXT. diff/lines finds the longest common part. Each character
+; is a line for it. A lowercase form can have a different length, and then there is no color.
+(defn highlight (query folded text)
+  (let ((chars (utf8/chars text)) (as-lines (fn (s) (str/join (utf8/chars s) "\n")))
+        (ops (list/reject (fn (d) (= (get d "op") "del")) (diff/lines (as-lines query) (as-lines folded)))))
+    (if (!= (len ops) (len chars))
+      text
+      (str/join
+        (list/zip-with (fn (d ch) (if (= (get d "op") "eq") (ansi/style ch (list "bold" "green")) ch)) ops chars)
+        ""))))
+
+(defn cmd-fuzzy (opts args)
+  (need-args "fuzzy" args 2 nil)
+  (when (and (has? opts "--color") (has? opts "--no-color")) (usage-error "--color and --no-color"))
+  (let ((limit (try (to-int (get opts "--max" "1000000")) (catch e -1)))
+        (color (or (has? opts "--color") (and (not (has? opts "--no-color")) (tty/isatty? "stdout"))))
+        (query (lower-text (first args)))
+        (candidates (if (= (rest args) (list "-")) (str/lines (io/read-stdin)) (rest args)))
+        (rows (list/map
+          (fn (text)
+            (let ((folded (lower-text text))
+                  (d (distance query folded))
+                  (longest (max 1 (utf8/len query) (utf8/len folded))))
+              (map "text" text "folded" folded "distance" d "score" (/ (* 100 (- longest d)) longest))))
+          candidates)))
+    (when (< limit 1) (usage-error "--max must be a positive number"))
+    (result 0
+      (str/join
+        (list/map
+          (fn (row)
+            (str (str/pad-left (to-str (get row "distance")) 4) (str/pad-left (to-str (get row "score")) 5) "%  "
+                 (if color (highlight query (get row "folded") (get row "text")) (get row "text")) "\n"))
+          (list/take
+            (list/sort-with
+              (fn (a b)
+                (let ((by-distance (- (get a "distance") (get b "distance"))))
+                  (if (= by-distance 0) (- (get b "score") (get a "score")) by-distance)))
+              rows)
+            limit))
+        "")
+      "")))
+
+(def COMMANDS (map "dump" cmd-dump "validate" cmd-validate "case" cmd-case "fuzzy" cmd-fuzzy))
+(def FLAGS (map "--text" "bool" "--max" "value" "--color" "bool" "--no-color" "bool"
+                "--help" "bool" "--self-test" "bool"))
+
+(defn run (argv)
+  (try
+    (let ((cli (parse-cli argv FLAGS)) (opts (get cli "opts")) (args (get cli "args")))
+      (cond
+        ((has? opts "--help") (result 0 (str USAGE "\n") ""))
+        ((has? opts "--self-test") (self-test))
+        ((= (len args) 0) (result 2 "" USAGE))
+        ((has? COMMANDS (first args)) ((get COMMANDS (first args)) opts (rest args)))
+        (else (usage-error (str "unknown command " (first args))))))
+    (catch e
+      (if (str/starts-with? e USAGE-TAG)
+        (result 2 "" (str PROG ": " (str/strip-prefix e USAGE-TAG) " (see --help)"))
+        (result 1 "" (str PROG ": " e))))))
+
+; ---- Self-test -------------------------------------------------------------
+(def CHECKS 0)
+(def FAILURES "")
+
+(defn check (label got want)
+  (set! CHECKS (+ CHECKS 1))
+  (unless (= got want)
+    (set! FAILURES (str FAILURES "FAIL: " label "\n  got:  " (repr got) "\n  want: " (repr want) "\n"))))
+
+(defn error-of (thunk) (try (do (thunk) nil) (catch e e)))
+
+; with-temp-dir removes the directory after success, after an error and after a signal.
+(defn with-temp-dir (body)
+  (let ((dir (fs/mktemp (str "shimu_" PROG "_") true)) (signals (list "INT" "TERM" "HUP")))
+    (list/map (fn (s) (sys/trap s (fn (sig) (fs/rm dir) (sys/exit 130)))) signals)
+    (let ((failure (error-of (fn () (body dir)))))
+      (fs/rm dir)
+      (list/map (fn (s) (sys/trap s "default")) signals)
+      (unless (nil? failure) (error failure)))))
+
+; A correct and an incorrect example of each rule of RFC 3629, in hexadecimal.
+(def SEQUENCES (list
+  (list "61" nil) (list "c2a9" nil) (list "e0a080" nil) (list "ed9fbf" nil) (list "f0908080" nil) (list "f48fbfbf" nil)
+  (list "80" "a continuation byte without a start byte") (list "ff" "a byte that UTF-8 does not use")
+  (list "e282" "an incomplete sequence") (list "c0af" "an overlong form") (list "f0808080" "an overlong form")
+  (list "eda080" "a surrogate code point") (list "f4908080" "a code point after U+10FFFF")))
+
+(defn self-test ()
+  (with-temp-dir
+    (fn (dir)
+      (let ((at (fn (name) (path/join dir name)))
+            ; `out` gives the exit code and the full output of a command.
+            (out (fn (& argv)
+              (let ((r (run argv)))
+                (list (get r "code") (str/replace (str (get r "out") (get r "err")) (str dir "/") "")))))
+            (bold (fn (text) (str (str/from-bytes (list 27)) "[1;32m" text (str/from-bytes (list 27)) "[0m"))))
+        (check "dump" (out "dump" "aé\n日✅") (list 0 (str/join (list
+          "INDEX  OFFSET  CODE      UTF-8        WIDTH  CLASS      CHARACTER"
+          "    0       0  U+0061    61               1  ascii      a"
+          "    1       1  U+00E9    c3 a9            1  latin      é"
+          "    2       3  U+000A    0a               0  control    \\n"
+          "    3       4  U+65E5    e6 97 a5         2  cjk        日"
+          "    4       7  U+2705    e2 9c 85         2  emoji      ✅"
+          "5 code points, 10 bytes, 6 columns" "") "\n")))
+        (fs/write-bytes (at "f") (list 101 204 129 0 255 226 128 141))
+        (check "dump of a file" (out "dump" (at "f")) (list 0 (str/join (list
+          "INDEX  OFFSET  CODE      UTF-8        WIDTH  CLASS      CHARACTER"
+          "    0       0  U+0065    65               1  ascii      e"
+          "    1       1  U+0301    cc 81            0  combining  ◌́"
+          "    2       3  U+0000    00               0  control    \\x00"
+          "    -       4  -         ff               -  invalid    a byte that UTF-8 does not use"
+          "    3       5  U+200D    e2 80 8d         0  format"
+          "4 code points, 8 bytes, 1 column, 1 invalid sequence" "") "\n")))
+        (check "dump --text" (str/ends-with? (nth (out "dump" "--text" "-") 1) "ascii      -\n1 code point, 1 byte, 1 column\n") true)
+        (check "classes" (list/map class-of (list 1074 1425 2367 12354 44032 128512 129792 917505))
+          (list "cyrillic" "combining" "indic" "kana" "hangul" "emoji" "symbol" "format"))
+        (check "decoder: reasons" (list/map (fn (s) (nth (decode-at (hex/decode-bytes (first s)) 0) 2)) SEQUENCES)
+          (list/map (fn (s) (nth s 1)) SEQUENCES))
+        (check "decoder agrees with utf8/valid?" (list/map (fn (s) (utf8/valid? (hex/decode-bytes (first s)))) SEQUENCES)
+          (list/map (fn (s) (nil? (nth s 1))) SEQUENCES))
+        (check "validate" (out "validate" (at "f") (at "none")) (list 1 (str
+          "FAIL  f: 1 invalid sequence in 8 bytes\n  offset 4: ff: a byte that UTF-8 does not use\n"
+          "FAIL  none: fs/read-bytes: cannot read 'none'\n")))
+        (fs/write-bytes (at "ok") (list 239 187 191 195 169 0))
+        (check "validate with BOM and NUL" (out "validate" (at "ok"))
+          (list 0 "ok    ok: 3 code points, 6 bytes, with a BOM, with NUL bytes\n"))
+        (check "case upper" (out "case" "upper" "straße" "ñandú" "σοφός" "ђи" "ÿ") (list 0 "STRASSE ÑANDÚ ΣΟΦΌΣ ЂИ Ÿ\n"))
+        (check "case lower" (out "case" "lower" "ÀÉŁ ΟΔΟΣ ЖЋ Ÿ İ") (list 0 "àéł οδος жћ ÿ i̇\n"))
+        (check "case title" (out "case" "title" "it's ÉCOLE 3rd o’neil-ñu") (list 0 "It's École 3rd O’neil-Ñu\n"))
+        (check "case slug" (out "case" "slug" "Çà et là: Œuvre №5 — Đặng ß!") (list 0 "ca-et-la-oeuvre-5-dang-ss\n"))
+        (check "case round trip" (lower-text (upper-text "äőžщљώ")) "äőžщљώ")
+        (check "distance" (list (distance "kitten" "sitting") (distance "é" "e")) (list 3 1))
+        (check "fuzzy" (out "fuzzy" "--no-color" "café" "cat" "CAFÉ" "cafeteria" "safe")
+          (list 0 "   0  100%  CAFÉ\n   2   50%  cat\n   2   50%  safe\n   6   33%  cafeteria\n"))
+        (check "fuzzy with color" (out "fuzzy" "--color" "--max=1" "kitn" "Kitten" "mitten")
+          (list 0 (str "   2   66%  " (bold "K") (bold "i") (bold "t") "te" (bold "n") "\n")))
+        (check "incorrect command line" (out "case" "camel" "x") (list 2 "utf8_inspect: unknown case camel (see --help)")))))
+  (if (= FAILURES "")
+    (result 0 (str "PASS: " PROG " (" CHECKS " checks)\n") "")
+    (result 1 FAILURES "")))
+
+; ---- Main ------------------------------------------------------------------
+(defn main (argv)
+  (let ((r (run argv)))
+    (print (get r "out"))
+    (unless (= (get r "err") "") (eprintln (get r "err")))
+    (get r "code")))
+
+(sys/exit (main (sys/args)))

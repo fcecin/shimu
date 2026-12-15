@@ -1,0 +1,9 @@
+#!/bin/sh
+# shimu launcher — delegates to the polymorphic shimu.cmd carrier (enables #!/usr/bin/env shimu)
+_p=$0
+if [ -L "$_p" ] && command -v readlink >/dev/null 2>&1; then
+  _t=$(readlink "$_p" 2>/dev/null || true)
+  case $_t in /*) _p=$_t ;; ?*) _p="${_p%/*}/$_t" ;; esac
+fi
+_d=${_p%/*}; [ "$_d" = "$_p" ] && _d=.
+exec /bin/sh "$_d/shimu.cmd" "$@"

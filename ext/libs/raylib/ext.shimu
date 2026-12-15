@@ -1,0 +1,110 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/libs/raylib/ext.shimu — Real Upstream raylib C Game Library Extension
+; ============================================================================
+
+(def RAYLIB_INFO nil)
+
+(defn raylib-find-lib (bdir)
+  (let ((cands (list (path/join bdir "raylib" "libraylib.a")
+                     (path/join bdir "raylib" "Release" "libraylib.a")
+                     (path/join bdir "libraylib.a")
+                     (path/join bdir "raylib" "Release" "raylib.lib")
+                     (path/join bdir "raylib" "raylib.lib")
+                     (path/join bdir "Release" "raylib.lib")
+                     (path/join bdir "raylib.lib")))
+        (i 0) (found nil))
+    (while (and (< i (len cands)) (nil? found))
+      (when (fs/file? (nth cands i)) (set! found (nth cands i)))
+      (set! i (+ i 1)))
+    found))
+
+(defn raylib-detect-impl (ctx)
+  (let ((data-dir (get ctx "data_dir" (ext/data-dir "raylib")))
+        (sdir (path/join data-dir "src" "src"))
+        (bdir (path/join data-dir "build"))
+        (lib  (raylib-find-lib bdir)))
+    (if (and (not (nil? lib)) (fs/file? (path/join sdir "raylib.h")))
+      (map "ready" true "path" lib "lib" lib "include_dir" sdir
+           "detail" (str "raylib built at " lib))
+      (map "ready" false "detail" "not built yet (run: ./shimu ext/ext.shimu install raylib)"))))
+
+(defn raylib-install-impl (ctx)
+  (let ((git   (sys/which "git"))
+        (cmake (sys/which "cmake"))
+        (ninja (sys/which "ninja"))
+        (cc-info (ext/invoke "cc" "info"))
+        (data-dir (get ctx "data_dir" (ext/data-dir "raylib")))
+        (sdir (path/join data-dir "src"))
+        (bdir (path/join data-dir "build")))
+    (cond
+      ((nil? git)   (map "ok" false "err" "git not found on PATH"))
+      ((nil? cmake) (map "ok" false "err" "cmake not found on PATH"))
+      ((not (get cc-info "ready" false)) (map "ok" false "err" "cc extension not ready"))
+      (else
+       (fs/mkdir data-dir)
+       (when (not (fs/dir? (path/join sdir ".git")))
+         (when (fs/exists? sdir) (fs/rm sdir))
+         (println "Cloning upstream raysan5/raylib...")
+         (let ((r (proc/run (list git "clone" "--depth" "1" "--branch" "5.5"
+                                  "https://github.com/raysan5/raylib.git" sdir))))
+           (when (not (= (get r "code") 0)) (error (str "git clone failed: " (get r "err"))))))
+       (let ((cfg (list cmake "-S" sdir "-B" bdir "-DCMAKE_BUILD_TYPE=Release" "-DBUILD_EXAMPLES=OFF")))
+         (when (not (nil? ninja)) (set! cfg (push cfg "-G")) (set! cfg (push cfg "Ninja")))
+         (when (and (not (get cc-info "is_shimu_cc" false)) (> (str/len (get cc-info "path" "")) 0))
+           (set! cfg (push cfg (str "-DCMAKE_C_COMPILER=" (get cc-info "path")))))
+         (let ((r1 (proc/run cfg)))
+           (if (not (= (get r1 "code") 0))
+             (map "ok" false "err" (str "cmake configure failed:\n" (get r1 "err") (get r1 "out")))
+             (let ((r2 (proc/run (list cmake "--build" bdir "--config" "Release" "-j" (to-str (sys/cpu-count))))))
+               (if (not (= (get r2 "code") 0))
+                 (map "ok" false "err" (str "cmake build failed:\n" (get r2 "err") (get r2 "out")))
+                 (do
+                   (set! RAYLIB_INFO (raylib-detect-impl ctx))
+                   (map "ok" true "msg" (str "built raylib in " bdir))))))))))))
+
+(defn raylib/info ()
+  (when (nil? RAYLIB_INFO) (set! RAYLIB_INFO (raylib-detect-impl (map "data_dir" (ext/data-dir "raylib")))))
+  RAYLIB_INFO)
+
+(defn raylib/compile (srcs out opts)
+  (let ((info (raylib/info))
+        (o (if (nil? opts) (map) opts))
+        (files (if (list? srcs) srcs (list srcs))))
+    (when (not (get info "ready" false)) (error "raylib/compile: run ./shimu ext/ext.shimu install raylib"))
+    (let ((os (sys/os))
+          (base-libs (cond
+                       ((= os "linux")   (list "GL" "m" "pthread" "dl" "rt" "X11"))
+                       ((= os "windows") (list "opengl32" "gdi32" "winmm" "user32" "shell32"))
+                       (else             (list "m"))))
+          (base-flags (if (= os "macos")
+                        (list "-framework" "Cocoa" "-framework" "IOKit" "-framework" "CoreVideo"
+                              "-framework" "OpenGL" "-framework" "CoreAudio")
+                        (list)))
+          (incs  (concat (list (get info "include_dir")) (get o "include_dirs" (list))))
+          (libs  (concat base-libs (get o "libs" (list))))
+          (flags (concat base-flags (get o "flags" (list))))
+          (all-srcs (push files (get info "lib"))))
+      (ext/invoke "cc" "compile" all-srcs out
+                  (assoc (assoc (assoc o "include_dirs" incs) "libs" libs) "flags" flags)))))
+
+(ext/define (map
+  "name"     "raylib"
+  "kind"     "library"
+  "version"  "5.5.0"
+  "summary"  "Real upstream raylib C game programming library (raysan5/raylib)"
+  "license"  "zlib/libpng (upstream raylib)"
+  "upstream" (map "url" "https://github.com/raysan5/raylib" "ref" "5.5")
+  "requires" (list "cc")
+  "needs"    (list "exec" "fs-read" "fs-write" "net")
+  "detect"   raylib-detect-impl
+  "install"  raylib-install-impl
+  "api"      (map "info" raylib/info "compile" raylib/compile)
+  "exports"  (fn (ctx) (set! RAYLIB_INFO (raylib-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (if (= (len args) 0)
+                 (do (println (json/encode (raylib/info))) 0)
+                 (let ((out (if (> (len args) 1) (nth args 1) (str (path/stem (nth args 0)) (ext/exe-ext)))))
+                   (raylib/compile (nth args 0) out (map))
+                   (println (str "Compiled raylib app -> " out))
+                   0)))))

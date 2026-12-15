@@ -1,0 +1,59 @@
+# `ext/` - External Extensions & Toolchains
+
+External tools (compilers, language runtimes, native libraries, and CLI tools) connect through [`ext/ext.shimu`](ext.shimu) via `ext.shimu` recipes.
+
+## Categories
+
+Extensions live under `ext/<category>/<name>/ext.shimu` (and flat user installs in `~/.shimu/ext/<name>/ext.shimu`), addressable by either short name (`"python"`, `"cxx"`) or qualified ID (`"lang/python"`, `"compilers/cxx"`):
+
+- **`ext/compilers/`**: Native & cross compiler toolchains (C, C++, Rust, Go, Zig, Pascal, assemblers, ...).
+- **`ext/lang/`**: External language runtimes & persistent IPC bridges (e.g. [`lang/python/`](lang/python/README.md), Node.js, Ruby, Perl, Lua, ...).
+- **`ext/libs/`**: Thin build recipes & bridges for upstream native libraries.
+- **`ext/ai/`**: Local subscription AI CLI device drivers (`claude`, `codex`, `agy`, ... - multiplexed by [`base/lib/ai/`](../base/lib/ai/README.md)).
+- **`ext/games/`**: Native C game engines bridged directly onto `shimu` `gfx/*` & audio (e.g. [`games/freedoom/`](games/freedoom/README.md)).
+- **`ext/tools/`**: Homogeneous wrappers for external CLI tools.
+
+Run `./shimu ext/ext.shimu list` for the live inventory and host readiness of every discovered extension.
+
+## Quickstart
+
+```sh
+# Live inventory (filter by category or search)
+./shimu ext/ext.shimu list
+./shimu ext/ext.shimu list compilers
+./shimu ext/ext.shimu search sql
+
+# Inspect upstream URL, license, dependencies, and required capabilities
+./shimu ext/ext.shimu info compilers/cxx
+./shimu ext/ext.shimu info lang/python
+
+# Run any compiler, language, or tool directly
+./shimu ext/ext.shimu run cxx path/to/hello.cpp
+./shimu ext/ext.shimu run python -e "sum(x*x for x in range(100))"
+
+# Install & build real upstream libraries from source (zero host dev packages)
+./shimu ext/ext.shimu install libs/sqlite
+./shimu ext/ext.shimu install libs/tvision
+
+# Add any third-party extension from a local directory or Git URL (no central registry)
+./shimu ext/ext.shimu add ./my-ext
+./shimu ext/ext.shimu add https://github.com/someone/shimu-ext-foo.git foo
+
+# Run the offline self-test suite
+./shimu ext/test_ext.shimu
+```
+
+## Core Primitives
+
+- **[`ext/ext.shimu`](ext.shimu)**: CLI app (`list`, `search`, `info`, `check`, `install`, `add`, `remove`, `run`).
+- **[`ext/lib.shimu`](lib.shimu)**: Library for `.shimu` scripts: `(ext/use ...)`, `(ext/invoke ...)`, `(ext/compile-cache ...)`, `(ext/spawn ...)`, `(ext/call ...)`, `(ext/close ...)`.
+- **[`ext/shimu_ext.h`](shimu_ext.h)**: Zero-dependency single-header C99 / C++17 NDJSON IPC SDK (`shimu_ext_serve`), letting any native library run as a crash-isolated `shimu` service across C99, Windows `.NET`, and pure POSIX `sh`.
+- **Self-registering file handlers (`"handles"`)**: Any `ext.shimu` recipe can declare a `"handles"` list (extensions, magic bytes, shebangs, verbs, priority) to register automatically with [`run.shimu`](../run.shimu).
+
+## Search Path Precedence
+
+First match wins across both categorized (`<root>/<cat>/<name>/ext.shimu`) and flat (`<root>/<name>/ext.shimu`) layouts:
+1. `./.shimu/ext/` (project-local override; opt-in via `SHIMU_ALLOW_LOCAL_EXT=1`, disabled in world-writable temp dirs)
+2. `$SHIMU_EXT_PATH` (`:`-separated on Unix, `;`-separated on Windows)
+3. `$SHIMU_EXT_HOME` (default `~/.shimu/ext/`)
+4. Repo built-in `ext/`

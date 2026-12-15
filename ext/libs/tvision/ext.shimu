@@ -1,0 +1,173 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/libs/tvision/ext.shimu — Real Upstream Borland C++ Turbo Vision 2.0 Extension
+; ============================================================================
+
+(def TVISION_INFO nil)
+
+(defn tv-find-lib (build-dir)
+  (let ((cands (list
+                 (path/join build-dir "libtvision.a")
+                 (path/join build-dir "Release" "libtvision.a")
+                 (path/join build-dir "Release" "tvision.lib")
+                 (path/join build-dir "tvision.lib"))))
+    (let ((i 0) (found nil))
+      (while (and (< i (len cands)) (nil? found))
+        (when (fs/file? (nth cands i)) (set! found (nth cands i)))
+        (set! i (+ i 1)))
+      found)))
+
+(defn tv-find-bin (build-dir name)
+  (let ((ext (ext/exe-ext))
+        (cands (list
+                 (path/join build-dir (str name ext))
+                 (path/join build-dir "examples" name (str name ext))
+                 (path/join build-dir "Release" (str name ext)))))
+    (let ((i 0) (found nil))
+      (while (and (< i (len cands)) (nil? found))
+        (when (fs/file? (nth cands i)) (set! found (nth cands i)))
+        (set! i (+ i 1)))
+      found)))
+
+(defn tv-detect-impl (ctx)
+  (let ((data-dir  (get ctx "data_dir" (ext/data-dir "tvision")))
+        (src-dir   (path/join data-dir "src"))
+        (build-dir (path/join data-dir "build"))
+        (lib       (tv-find-lib build-dir))
+        (inc       (path/join src-dir "include"))
+        (demo      (tv-find-bin build-dir "tvdemo"))
+        (edit      (tv-find-bin build-dir "tvedit")))
+    (if (and (not (nil? lib)) (fs/dir? inc))
+      (map "ready" true
+           "path" lib
+           "lib" lib
+           "include_dir" inc
+           "src_dir" src-dir
+           "build_dir" build-dir
+           "tvdemo" demo
+           "tvedit" edit
+           "detail" (str "libtvision built at " lib
+                         (if (not (nil? demo)) (str " (tvdemo: " demo ")") "")))
+      (map "ready" false
+           "detail" "not built yet (run: ./shimu ext/ext.shimu install tvision)"))))
+
+(defn tv-install-impl (ctx)
+  (let ((git   (sys/which "git"))
+        (cmake (sys/which "cmake"))
+        (ninja (sys/which "ninja"))
+        (cinfo (ext/invoke "cxx" "info"))
+        (data-dir  (get ctx "data_dir" (ext/data-dir "tvision")))
+        (src-dir   (path/join data-dir "src"))
+        (build-dir (path/join data-dir "build")))
+    (cond
+      ((nil? git)   (map "ok" false "err" "git not found on PATH"))
+      ((nil? cmake) (map "ok" false "err" "cmake not found on PATH"))
+      ((not (get cinfo "ready" false)) (map "ok" false "err" "cxx extension not ready"))
+      (else
+       (fs/mkdir data-dir)
+       (when (not (fs/dir? (path/join src-dir ".git")))
+         (when (fs/exists? src-dir) (fs/rm src-dir))
+         (println "Cloning upstream magiblot/tvision (public-domain Borland C++ Turbo Vision 2.0)...")
+         (let ((r (proc/run (list git "clone" "--depth" "1" "https://github.com/magiblot/tvision.git" src-dir))))
+           (when (not (= (get r "code") 0))
+             (error (str "tvision git clone failed: " (get r "err"))))))
+       (when (fs/exists? build-dir) (fs/rm build-dir))
+       (let ((cfg (list cmake "-S" src-dir "-B" build-dir
+                        "-DCMAKE_BUILD_TYPE=Release"
+                        "-DTV_BUILD_EXAMPLES=ON"
+                        "-DTV_BUILD_USING_GPM=OFF"
+                        "-DTV_BUILD_TESTS=OFF")))
+         (when (not (nil? ninja)) (set! cfg (push cfg "-G")) (set! cfg (push cfg "Ninja")))
+         (let ((cargv (get cinfo "argv" (list))))
+           (cond
+             ((= (len cargv) 1)
+              (set! cfg (push cfg (str "-DCMAKE_CXX_COMPILER=" (nth cargv 0)))))
+             ((>= (len cargv) 2)
+              ; Support multi-word compilers like [zig, "c++"]
+              (set! cfg (push cfg (str "-DCMAKE_CXX_COMPILER=" (nth cargv 0))))
+              (set! cfg (push cfg (str "-DCMAKE_CXX_COMPILER_ARG1=" (nth cargv 1)))))
+             (else nil)))
+         (println "Configuring magiblot/tvision with CMake...")
+         (let ((r1 (proc/run cfg)))
+           (if (not (= (get r1 "code") 0))
+             (map "ok" false "err" (str "cmake configure failed:\n" (get r1 "err") (get r1 "out")))
+             (let ((jobs (to-str (sys/cpu-count))))
+               (println (str "Building libtvision + tvdemo + tvedit (-j" jobs ")..."))
+               ; --config Release is required by multi-config Visual Studio generators on Windows
+               (let ((r2 (proc/run (list cmake "--build" build-dir "--config" "Release" "-j" jobs))))
+                 (if (not (= (get r2 "code") 0))
+                   (map "ok" false "err" (str "cmake build failed:\n" (get r2 "err") (get r2 "out")))
+                   (do
+                     (set! TVISION_INFO (tv-detect-impl ctx))
+                     (map "ok" true "msg" (str "built magiblot/tvision in " build-dir)))))))))))))
+
+(defn tvision/info ()
+  (when (nil? TVISION_INFO)
+    (set! TVISION_INFO (tv-detect-impl (map "data_dir" (ext/data-dir "tvision")))))
+  TVISION_INFO)
+
+(defn tvision/demo-path () (get (tvision/info) "tvdemo" nil))
+
+(defn tvision/compile (srcs out opts)
+  (let ((info (tvision/info))
+        (o (if (nil? opts) (map) opts))
+        (files (if (list? srcs) srcs (list srcs))))
+    (when (not (get info "ready" false))
+      (error "tvision/compile: tvision not installed (run: ./shimu ext/ext.shimu install tvision)"))
+    (let ((inc (get info "include_dir"))
+          (compat-borland (path/join inc "tvision" "compat" "borland"))
+          (compat-unix    (path/join inc "tvision" "compat" "unix"))
+          (incs (list inc)))
+      (let ((uinc (get o "include_dirs" (list))) (i 0))
+        (while (< i (len uinc)) (set! incs (push incs (nth uinc i))) (set! i (+ i 1))))
+      (when (fs/dir? compat-borland) (set! incs (push incs compat-borland)))
+      (when (and (not (= (sys/os) "windows")) (fs/dir? compat-unix)) (set! incs (push incs compat-unix)))
+      (let ((all-srcs (push files (get info "lib")))
+            (os (sys/os))
+            (libs (cond
+                    ((= os "windows") (list))
+                    ((= os "macos")   (list "ncurses" "pthread"))
+                    (else             (list "ncursesw" "tinfo" "pthread"))))
+            (ulibs (get o "libs" (list))) (j 0))
+        (while (< j (len ulibs)) (set! libs (push libs (nth ulibs j))) (set! j (+ j 1)))
+        (ext/invoke "cxx" "compile" all-srcs out
+                    (assoc (assoc (assoc o "include_dirs" incs) "libs" libs)
+                           "std" (get o "std" "c++17")))))))
+
+(ext/define (map
+  "name"     "tvision"
+  "kind"     "library"
+  "version"  "2.0.0"
+  "summary"  "Real upstream public-domain Borland C++ Turbo Vision 2.0 (magiblot/tvision)"
+  "license"  "MIT / Public Domain (Borland 1997 C++ release + magiblot port)"
+  "upstream" (map "url" "https://github.com/magiblot/tvision" "ref" "master")
+  "requires" (list "cxx")
+  "needs"    (list "exec" "fs-read" "fs-write" "net")
+  "detect"   tv-detect-impl
+  "install"  tv-install-impl
+  "api"      (map "info" tvision/info "demo-path" tvision/demo-path "compile" tvision/compile)
+  "exports"  (fn (ctx) (set! TVISION_INFO (tv-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (let ((info (tvision/info)))
+                 (if (= (len args) 0)
+                   (if (not (get info "ready" false))
+                     (do (println (json/encode info true)) 1)
+                     (do
+                       (println "Real upstream Borland C++ Turbo Vision 2.0 (magiblot/tvision) is built and ready:")
+                       (println (str "  libtvision: " (get info "lib")))
+                       (when (not (nil? (get info "tvdemo")))
+                         (println (str "  tvdemo:     " (get info "tvdemo"))))
+                       (when (not (nil? (get info "tvedit")))
+                         (println (str "  tvedit:     " (get info "tvedit"))))
+                       (println "")
+                       (when (not (nil? (get info "tvdemo")))
+                         (println "Launch the real interactive Turbo Vision desktop directly in your terminal:")
+                         (println (str "  " (get info "tvdemo"))))
+                       (println "Or compile your own C++ Turbo Vision program via this extension:")
+                       (println "  ./shimu ext/ext.shimu run tvision my_app.cpp my_app")
+                       0))
+                   (let ((src (nth args 0))
+                         (out (if (> (len args) 1) (nth args 1) (str (path/stem src) (ext/exe-ext)))))
+                     (tvision/compile src out (map))
+                     (println (str "Compiled Turbo Vision C++ app -> " out))
+                     0))))))

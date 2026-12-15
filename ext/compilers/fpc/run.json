@@ -1,0 +1,20 @@
+{
+  "handles": [
+    {
+      "use": "ext",
+      "verb": "run",
+      "priority": 45,
+      "exts": [
+        ".pas",
+        ".pp"
+      ],
+      "badge": "Pascal",
+      "label": "ext/compilers/fpc",
+      "probe": {
+        "which": [
+          "fpc"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,124 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; examples/demos/gfx_demo.shimu — Live Interactive Cross-Platform Pixel & Mouse Demo
+;
+; Runs on Wayland (zero libwayland), X11 (zero libX11), macOS Cocoa (zero
+; Objective-C), Windows Win32/.NET, localhost Web canvas, or 24-bit ANSI TTY
+; with SGR mouse over SSH!
+;
+; Usage:
+;   ./shimu examples/demos/gfx_demo.shimu [--backend auto|wayland|x11|cocoa|win32|web|tty|headless]
+;                                   [--frames N]
+;
+; Controls:
+;   Left-drag  : draw bright cyan paint strokes
+;   Right-drag : draw warm orange paint strokes
+;   Wheel      : change brush size (1..8)
+;   'c'        : clear canvas
+;   'q' / Esc  : quit
+; ============================================================================
+
+(def BK "auto")
+(def MAX_FRAMES 0) ; 0 = run until window close / Esc / 'q'
+(let ((args (sys/args)) (i 0) (n (len args)))
+  (while (< i n)
+    (let ((a (nth args i)))
+      (cond
+        ((or (= a "-h") (= a "--help"))
+         (println "Usage: shimu examples/demos/gfx_demo.shimu [--backend auto|wayland|x11|cocoa|win32|web|tty|headless] [--frames N]")
+         (sys/exit 0))
+        ((= a "--backend")
+         (when (>= (+ i 1) n) (eprintln "gfx_demo: --backend requires a value") (sys/exit 2))
+         (set! BK (nth args (+ i 1))) (set! i (+ i 2)))
+        ((= a "--frames")
+         (when (>= (+ i 1) n) (eprintln "gfx_demo: --frames requires an integer") (sys/exit 2))
+         (let ((v (try (to-int (nth args (+ i 1))) (catch _ nil))))
+           (when (or (nil? v) (< v 0)) (eprintln "gfx_demo: --frames must be a non-negative integer") (sys/exit 2))
+           (set! MAX_FRAMES v))
+         (set! i (+ i 2)))
+        (else
+         (eprintln (str "gfx_demo: unknown argument: " a " (try --help)"))
+         (sys/exit 2))))))
+
+(def W 480)
+(def H 320)
+(def win (gfx/open W H (map "title" "shimu gfx/* — Live Interactive Canvas" "backend" BK)))
+(def fb (gfx/fb W H "#141923"))
+(def paint (gfx/fb W H "#00000000"))
+
+(def mx 240)
+(def my 160)
+(def brush 3)
+(def last-ev "Move/drag mouse, wheel=size, C=clear, Esc/Q=quit")
+(def running true)
+(def frame 0)
+
+(defn render-scene ()
+  (gfx/clear fb "#141923")
+  ; Classic 1995 beveled header bar
+  (gfx/rect fb 0 0 W 24 "#1a4d8f")
+  (gfx/line fb 0 24 W 24 "#3a7bc8" 1)
+  (gfx/text fb 8 8 (str "shimu gfx/* [" (get win "backend") "]  brush=" brush "  (" mx "," my ")") "#ffffff" 1)
+  ; Framed canvas area
+  (gfx/rect fb 12 34 (- W 24) (- H 62) "#1c2432")
+  (gfx/rect fb 12 34 (- W 24) (- H 62) "#4a627c" false)
+  ; Reference primitives
+  (gfx/circle fb 72 92 26 "#e05252")
+  (gfx/ellipse fb 156 92 34 20 "#3a7bc8" false)
+  (gfx/poly fb (list (list 214 114) (list 242 66) (list 270 114)) "#2ea043")
+  (gfx/text fb 292 78 "ZERO DEPS!" "#ffd166" 2)
+  ; Composite user paint layer
+  (gfx/blit fb paint 0 0)
+  ; Live crosshair cursor
+  (gfx/line fb (- mx 6) my (+ mx 6) my "#ffffff" 1)
+  (gfx/line fb mx (- my 6) mx (+ my 6) "#ffffff" 1)
+  (gfx/circle fb mx my (+ brush 2) "#58a6ff" false)
+  ; Status bar
+  (gfx/rect fb 0 (- H 20) W 20 "#0d1117")
+  (gfx/text fb 8 (- H 14) last-ev "#9da7b3" 1)
+  (gfx/present win fb))
+
+(render-scene)
+
+(while running
+  (let ((ev (gfx/poll-event win 16))
+        (dirty false))
+    (while (and running (not (nil? ev)))
+      (let ((et (get ev "type")))
+        (cond
+          ((= et "close") (set! running false))
+          ((= et "mouse")
+           (let ((act (get ev "action")) (x (get ev "x")) (y (get ev "y")) (btns (get ev "buttons")))
+             (set! mx x) (set! my y) (set! dirty true)
+             (cond
+               ((= act "wheel-up")   (if (< brush 8) (set! brush (+ brush 1)) nil))
+               ((= act "wheel-down") (if (> brush 1) (set! brush (- brush 1)) nil))
+               ((or (= act "down") (= act "drag"))
+                (cond
+                  ((not (= (bit/and btns 1) 0)) (gfx/circle paint x y brush "#58d5ff"))
+                  ((not (= (bit/and btns 4) 0)) (gfx/circle paint x y brush "#ff9f43"))
+                  (else nil)))
+               (else nil))
+             (set! last-ev (str "mouse " act " btn=" (get ev "button") " @(" x "," y ")"))))
+          ((= et "key")
+           (let ((act (get ev "action")) (k (get ev "key")))
+             (set! dirty true)
+             (set! last-ev (str "key " act " '" k "'"))
+             (if (= act "down")
+               (cond
+                 ((or (= k "escape") (= k "q") (= k "Q")) (set! running false))
+                 ((or (= k "c") (= k "C")) (gfx/clear paint "#00000000"))
+                 (else nil))
+               nil)))
+          (else nil)))
+      (set! ev (if running (gfx/poll-event win 0) nil)))
+    (if dirty (render-scene) nil)
+    (set! frame (+ frame 1))
+    (if (and (> MAX_FRAMES 0) (>= frame MAX_FRAMES))
+      (set! running false)
+      nil)))
+
+(gfx/close win)
+(gfx/fb-free paint)
+(gfx/fb-free fb)
+(println "gfx_demo finished cleanly on backend:" (get win "backend") "frames:" frame)

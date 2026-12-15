@@ -1,0 +1,23 @@
+-- Apple HyperCard 1.0 (1987) Public-Domain Stack Demo in pure shimu
+on openStack
+  put "Bill Atkinson's HyperCard (1987)" into card field "Title"
+  put "One card, one script, zero build step." into card field "Notes"
+  create card "Floppy Vault"
+  put "Saved on a 400K Sony 3.5-inch disk." into card field "Notes"
+  go to card "Home"
+end openStack
+
+function square n
+  return n * n
+end square
+
+on mouseUp
+  put "HyperCard runs on Macintosh System 6" into slogan
+  put "Card:" && the name of this card && "(" & the number of cards && "cards)"
+  put "Word 4:" && word 4 of slogan && "| Words:" && the number of words in slogan
+  put 0 into total
+  repeat with i = 1 to 5
+    add square(i) to total
+  end repeat
+  put "Sum of squares 1..5 =" && total
+end mouseUp
