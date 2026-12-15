@@ -948,13 +948,13 @@ call_builtin() {
     mkl; _rl=$RET; _i=0
     while [ "$_i" -lt "$_ln" ]; do
       if [ "$_i" -eq "$_idx" ]; then
-        lpush "$_rl" "$_v3"
+        eval "VL_${_rl}_${_i}=\$_v3"
       else
-        lget _el "$_v1" "$_i"
-        lpush "$_rl" "$_el"
+        eval "VL_${_rl}_${_i}=\$VL_${_v1}_${_i}"
       fi
       _i=$((_i + 1))
     done
+    eval "VL_${_rl}=\$_ln"
     RET=$_rl; return 0
     ;;
   push)
@@ -964,16 +964,15 @@ call_builtin() {
     llen _ln "$_v1"
     mkl; _rl=$RET; _i=0
     while [ "$_i" -lt "$_ln" ]; do
-      lget _el "$_v1" "$_i"
-      lpush "$_rl" "$_el"
+      eval "VL_${_rl}_${_i}=\$VL_${_v1}_${_i}"
       _i=$((_i + 1))
     done
-    _i=1
-    while [ "$_i" -lt "$_ac" ]; do
-      lget _el "$_al" "$_i"
-      lpush "$_rl" "$_el"
-      _i=$((_i + 1))
+    _j=1
+    while [ "$_j" -lt "$_ac" ]; do
+      eval "VL_${_rl}_${_i}=\$VL_${_al}_${_j}"
+      _i=$((_i + 1)); _j=$((_j + 1))
     done
+    eval "VL_${_rl}=\$_i"
     RET=$_rl; return 0
     ;;
   concat)
@@ -1311,12 +1310,23 @@ call_builtin() {
     eval "_v1=\$VL_${_al}_0"
     rt "$_v1" M || return 1
     mkm; _rm=$RET
-    eval "_an=\$VM_$_v1"; _ai=0
-    while [ "$_ai" -lt "$_an" ]; do
-      eval "_amk=\$VMK_${_v1}_${_ai}; _amv=\$VMV_${_v1}_${_ai}"
-      mput "$_rm" "$_amk" "$_amv"
-      _ai=$((_ai + 1))
-    done
+    eval "_an=\$VM_$_v1; _amx=\${VMX_${_v1}:-0}"
+    if [ "$_amx" -eq 1 ]; then
+      eval "VM_${_rm}=\$_an; VMX_${_rm}=1"
+      _ai=0
+      while [ "$_ai" -lt "$_an" ]; do
+        eval "_akid=\$VMKID_${_v1}_${_ai}; VMK_${_rm}_${_ai}=\$VMK_${_v1}_${_ai}; VMV_${_rm}_${_ai}=\$VMV_${_v1}_${_ai}; VMKID_${_rm}_${_ai}=\$_akid"
+        eval "VMI_${_rm}_${_akid}=\$_ai"
+        _ai=$((_ai + 1))
+      done
+    else
+      eval "VM_${_rm}=\$_an"
+      _ai=0
+      while [ "$_ai" -lt "$_an" ]; do
+        eval "VMK_${_rm}_${_ai}=\$VMK_${_v1}_${_ai}; VMV_${_rm}_${_ai}=\$VMV_${_v1}_${_ai}"
+        _ai=$((_ai + 1))
+      done
+    fi
     _ai=1
     while [ "$_ai" -lt "$_ac" ]; do
       lget _akv "$_al" "$_ai"

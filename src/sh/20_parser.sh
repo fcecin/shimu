@@ -4,10 +4,61 @@
 # ---- Lexer & Recursive-Descent S-Expression Parser (pure POSIX sh) ---------
 LEX_SRC=""
 LEX_LINE=1
+LEX_CI=0
+LEX_CN=0
+LEX_P512=""
+LEX_HAS_SUBSTR=-1
 PARSE_DEPTH=0
 TOK_KIND=""
 TOK_VAL=""
 TOK_LINE=1
+
+lex_init_chunker() {
+  if [ "$LEX_HAS_SUBSTR" -lt 0 ]; then
+    if (eval '_t="abcd"; [ "${_t:1:2}" = "bc" ]') 2>/dev/null; then
+      LEX_HAS_SUBSTR=1
+    else
+      LEX_HAS_SUBSTR=0
+      LEX_P512="?"
+      for _lp_i in 1 2 3 4 5 6 7 8 9; do LEX_P512="${LEX_P512}${LEX_P512}"; done
+    fi
+  fi
+}
+
+lex_refill() {
+  while [ "$LEX_CI" -lt "$LEX_CN" ] && [ "${#LEX_SRC}" -lt 256 ]; do
+    eval "_lc=\$LEX_C_${LEX_CI}; unset LEX_C_${LEX_CI}"
+    LEX_SRC="${LEX_SRC}${_lc}"
+    LEX_CI=$((LEX_CI + 1))
+  done
+}
+
+lex_chunk_line() {
+  # Append line $1 (which is > 512 chars) into LEX_C_* in 512-char pieces
+  _lcl=$1
+  if [ "$LEX_HAS_SUBSTR" -eq 1 ]; then
+    _lcl_off=0; _lcl_tot=${#_lcl}
+    while [ "$_lcl_off" -lt "$_lcl_tot" ]; do
+      eval "LEX_C_${LEX_CN}=\${_lcl:${_lcl_off}:512}"
+      LEX_CN=$((LEX_CN + 1))
+      _lcl_off=$((_lcl_off + 512))
+    done
+  else
+    while [ -n "$_lcl" ]; do
+      _lcl_r=${_lcl#$LEX_P512}
+      if [ "${#_lcl_r}" -eq "${#_lcl}" ]; then
+        eval "LEX_C_${LEX_CN}=\$_lcl"
+        LEX_CN=$((LEX_CN + 1))
+        _lcl=""
+      else
+        _lcl_c=${_lcl%"$_lcl_r"}
+        eval "LEX_C_${LEX_CN}=\$_lcl_c"
+        LEX_CN=$((LEX_CN + 1))
+        _lcl=$_lcl_r
+      fi
+    done
+  fi
+}
 
 lex_hex_val() {
   case $1 in
@@ -67,26 +118,40 @@ lex_count_nl() {
 }
 
 lex_next() {
-  while [ -n "$LEX_SRC" ]; do
+  while :; do
+    [ "$LEX_CI" -lt "$LEX_CN" ] && [ "${#LEX_SRC}" -lt 256 ] && lex_refill
+    [ -z "$LEX_SRC" ] && break
     _lws=${LEX_SRC%%[!"$WS"]*}
     if [ -n "$_lws" ]; then
       lex_count_nl "$_lws"
       LEX_SRC=${LEX_SRC#"$_lws"}
+      [ -z "$LEX_SRC" ] && continue
     fi
     case $LEX_SRC in
     ';'*)
-      case $LEX_SRC in
-      *"$NL"*)
-        LEX_SRC=${LEX_SRC#*"$NL"}
-        LEX_LINE=$((LEX_LINE + 1))
-        ;;
-      *) LEX_SRC="" ;;
-      esac
+      while :; do
+        case $LEX_SRC in
+        *"$NL"*)
+          LEX_SRC=${LEX_SRC#*"$NL"}
+          LEX_LINE=$((LEX_LINE + 1))
+          break
+          ;;
+        *)
+          LEX_SRC=""
+          if [ "$LEX_CI" -lt "$LEX_CN" ]; then
+            lex_refill
+          else
+            break
+          fi
+          ;;
+        esac
+      done
       ;;
     *) break ;;
     esac
   done
 
+  [ "$LEX_CI" -lt "$LEX_CN" ] && [ "${#LEX_SRC}" -lt 256 ] && lex_refill
   TOK_LINE=$LEX_LINE
   if [ -z "$LEX_SRC" ]; then
     TOK_KIND="EOF"
@@ -136,6 +201,7 @@ lex_next() {
     LEX_SRC=${LEX_SRC#?}
     _lstr=""
     while :; do
+      [ "$LEX_CI" -lt "$LEX_CN" ] && [ "${#LEX_SRC}" -lt 16 ] && lex_refill
       if [ -z "$LEX_SRC" ]; then
         rerr "parse error (line $_lstart): unterminated string literal"
         TOK_KIND="ERR"
@@ -147,6 +213,7 @@ lex_next() {
         _lstr="${_lstr}${_lchunk}"
         LEX_SRC=${LEX_SRC#"$_lchunk"}
       fi
+      [ "$LEX_CI" -lt "$LEX_CN" ] && [ "${#LEX_SRC}" -lt 16 ] && lex_refill
       if [ -z "$LEX_SRC" ]; then
         rerr "parse error (line $_lstart): unterminated string literal"
         TOK_KIND="ERR"
@@ -240,8 +307,17 @@ lex_next() {
     done
     ;;
   *)
-    _ltok=${LEX_SRC%%["$WS()\"';,$BKT"]*}
-    LEX_SRC=${LEX_SRC#"$_ltok"}
+    _ltok=""
+    while :; do
+      _lp=${LEX_SRC%%["$WS()\"';,$BKT"]*}
+      _ltok="${_ltok}${_lp}"
+      LEX_SRC=${LEX_SRC#"$_lp"}
+      if [ -z "$LEX_SRC" ] && [ "$LEX_CI" -lt "$LEX_CN" ]; then
+        lex_refill
+      else
+        break
+      fi
+    done
     TOK_KIND="ATOM"
     TOK_VAL=$_ltok
     return 0
@@ -272,29 +348,33 @@ parse_expr() {
     true)  RET=$V_TRUE; return 0 ;;
     false) RET=$V_FALSE; return 0 ;;
     *)
-      if is_int "$TOK_VAL"; then
-        mki "$TOK_VAL"
-        eval "VLN_$RET=\$TOK_LINE"
-      else
-        parse_hex_lit_sh "$TOK_VAL"
-        _ph_rc=$?
-        if [ "$_ph_rc" -eq 0 ]; then
-          mki "$RET"
+      case $TOK_VAL in
+      [0-9]*|-[0-9]*)
+        if is_int "$TOK_VAL"; then
+          mki "$TOK_VAL"
           eval "VLN_$RET=\$TOK_LINE"
-        elif [ "$_ph_rc" -eq 2 ]; then
-          rerr "parse error (line $TOK_LINE): integer literal overflow: $TOK_VAL"; return 1
         else
-          case $TOK_VAL in
-          -[0-9]*|[0-9]*)
+          parse_hex_lit_sh "$TOK_VAL"
+          _ph_rc=$?
+          if [ "$_ph_rc" -eq 0 ]; then
+            mki "$RET"
+            eval "VLN_$RET=\$TOK_LINE"
+          elif [ "$_ph_rc" -eq 2 ]; then
+            rerr "parse error (line $TOK_LINE): integer literal overflow: $TOK_VAL"; return 1
+          else
             _id=${TOK_VAL#-}
             case $_id in
             *[!0-9]*) mk_sym "$TOK_VAL"; eval "VLN_$RET=\$TOK_LINE" ;;
             *) rerr "parse error (line $TOK_LINE): integer literal overflow: $TOK_VAL"; return 1 ;;
-            esac ;;
-          *) mk_sym "$TOK_VAL"; eval "VLN_$RET=\$TOK_LINE" ;;
-          esac
+            esac
+          fi
         fi
-      fi
+        ;;
+      *)
+        mk_sym "$TOK_VAL"
+        eval "VLN_$RET=\$TOK_LINE"
+        ;;
+      esac
       return 0
       ;;
     esac
@@ -368,31 +448,75 @@ parse_expr() {
 
 parse_program() {
   # parse_program <source_str> -> RET = list of AST forms
-  LEX_SRC=$1
   LEX_LINE=1
+  LEX_CI=0
+  LEX_CN=0
   PARSE_DEPTH=0
+  _pp_len=${#1}
+  if [ "$_pp_len" -le 512 ]; then
+    LEX_SRC=$1
+  else
+    lex_init_chunker
+    _pp_buf=""; _pp_first=1
+    while IFS= read -r _pp_line; do
+      if [ "$_pp_first" -eq 1 ]; then
+        _pp_first=0
+        _pp_seg=$_pp_line
+      else
+        _pp_seg="${NL}${_pp_line}"
+      fi
+      if [ "${#_pp_seg}" -gt 512 ]; then
+        if [ -n "$_pp_buf" ]; then
+          eval "LEX_C_${LEX_CN}=\$_pp_buf"
+          LEX_CN=$((LEX_CN + 1)); _pp_buf=""
+        fi
+        lex_chunk_line "$_pp_seg"
+      else
+        _pp_buf="${_pp_buf}${_pp_seg}"
+        if [ "${#_pp_buf}" -ge 512 ]; then
+          eval "LEX_C_${LEX_CN}=\$_pp_buf"
+          LEX_CN=$((LEX_CN + 1)); _pp_buf=""
+        fi
+      fi
+    done <<__SHIMU_LEX_CHUNK_EOF__
+$1
+__SHIMU_LEX_CHUNK_EOF__
+    if [ -n "$_pp_buf" ]; then
+      eval "LEX_C_${LEX_CN}=\$_pp_buf"
+      LEX_CN=$((LEX_CN + 1)); _pp_buf=""
+    fi
+    LEX_SRC=""
+    lex_refill
+  fi
   # Skip leading shebang line (#!...) so executable shimu scripts work natively
   case $LEX_SRC in
   '#!'*)
-    case $LEX_SRC in
-    *"$NL"*)
-      LEX_SRC=${LEX_SRC#*"$NL"}
-      LEX_LINE=2
-      ;;
-    *) LEX_SRC="" ;;
-    esac
+    while :; do
+      case $LEX_SRC in
+      *"$NL"*)
+        LEX_SRC=${LEX_SRC#*"$NL"}
+        LEX_LINE=2
+        break
+        ;;
+      *)
+        LEX_SRC=""
+        if [ "$LEX_CI" -lt "$LEX_CN" ]; then lex_refill; else break; fi
+        ;;
+      esac
+    done
     ;;
   esac
   push_sp
   mkl
   eval "F${SP}_prog=\$RET"
   while :; do
-    lex_next || { pop_sp; return 1; }
+    lex_next || { LEX_CI=0; LEX_CN=0; pop_sp; return 1; }
     [ "$TOK_KIND" = "EOF" ] && break
-    parse_expr || { pop_sp; return 1; }
+    parse_expr || { LEX_CI=0; LEX_CN=0; pop_sp; return 1; }
     eval "_pl=\$F${SP}_prog"
     lpush "$_pl" "$RET"
   done
+  LEX_CI=0; LEX_CN=0
   eval "RET=\$F${SP}_prog"
   pop_sp
   return 0

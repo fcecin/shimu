@@ -10,8 +10,8 @@ exit /b %ERRORLEVEL%
 <!-- '
 # __SHIMU_SH_START__
 # NOTE: Amalgamated by ./build.sh from src/{sh,c,c0,win,web}/ — edit src/ instead.
-# SHIMU_CKSUM=2264613032-3170812
-# SHIMU_SHA256=37fd6702aff276e6dfa76ac5fce792f19626bd28ab130fc1803435251548d939
+# SHIMU_CKSUM=3037495734-3267971
+# SHIMU_SHA256=3b5116d844aa356c1b5730e90d0f7355d6812f8170699d09560edf2d86bd937e
 # ============================================================================
 # shimu - Portable AI-Native Scripting Language Interpreter
 #
@@ -85,7 +85,7 @@ if [ "$_shimu_f" -eq 0 ]; then
     _shimu_ok=1
     if [ -r "${_shimu_nb}.id" ]; then
       IFS= read -r _shimu_id < "${_shimu_nb}.id" || _shimu_id=""
-      if [ "$_shimu_id" != "1287027810-3001405" ]; then
+      if [ "$_shimu_id" != "1004011152-3098564" ]; then
         _shimu_ok=0
       fi
     fi
@@ -106,6 +106,65 @@ if [ "$_shimu_f" -eq 0 ]; then
       esac
       _shimu_cdir=$(unset CDPATH; cd -P -- "$_shimu_cd0" 2>/dev/null && pwd || printf '%s' "$_shimu_cd0")
       _SHIMU_CARRIER_DIR="$_shimu_cdir" exec "$_shimu_nb" "$@"
+    else
+      if [ -t 0 ] && [ -t 2 ]; then
+        printf 'shimu: stale native binary (build-id mismatch)\n' >&2
+        printf '  binary: %s (id: %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" >&2
+        printf '  script: %s (id: %s)\n\n' "$0" "1004011152-3098564" >&2
+        printf '  [1] Recompile native binary now (recommended)\n' >&2
+        printf '  [2] Remove stale binary & run POSIX sh\n' >&2
+        printf '  [3] Run POSIX sh once (keep stale binary)\n' >&2
+        printf '  [?] Explain more\n' >&2
+        printf '  [q] Abort\n' >&2
+        while :; do
+          printf '\nChoice [1/2/3/?/q]: ' >&2
+          if ! IFS= read -r _shimu_ans; then
+            printf '\nshimu: aborted.\n' >&2
+            exit 1
+          fi
+          case $_shimu_ans in
+          ""|1)
+            printf 'shimu: recompiling %s ...\n' "$_shimu_nb" >&2
+            _shimu_self=$0
+            [ -r "$_shimu_self" ] || _shimu_self=$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")
+            if /bin/sh "$_shimu_self" --pure-sh -e '(let ((r (self/install (nth (sys/args) 0)))) (if (and (get r "ok") (get r "verified")) (sys/exit 0) (sys/exit 1)))' -- "$_shimu_nb" >/dev/null; then
+              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "1004011152-3098564" >&2
+              exit 0
+            else
+              printf 'shimu: recompile failed. Check C compiler/permissions, or re-run with --pure-sh.\n' >&2
+              exit 1
+            fi
+            ;;
+          2)
+            rm -f -- "$_shimu_nb" "${_shimu_nb}.id"
+            printf 'shimu: removed stale %s; continuing in POSIX sh.\n' "$_shimu_nb" >&2
+            break
+            ;;
+          3)
+            break
+            ;;
+          "?"|help|explain)
+            printf '\nWhy this happened:\n' >&2
+            printf '  shimu.cmd delegates to the compiled C99 binary (shimu-native) only when\n' >&2
+            printf '  both share the same build-id. After ./build.sh or upgrading shimu.cmd,\n' >&2
+            printf '  the old binary no longer matches -- running it would execute stale code,\n' >&2
+            printf '  while silently falling back to POSIX sh is ~100x slower.\n' >&2
+            printf '  Choose [1] to rebuild shimu-native to match this shimu.cmd.\n' >&2
+            ;;
+          q|Q)
+            printf 'shimu: aborted.\n' >&2
+            exit 1
+            ;;
+          *)
+            printf 'Invalid choice. Enter 1, 2, 3, ?, or q.\n' >&2
+            ;;
+          esac
+        done
+      else
+        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "1004011152-3098564" >&2
+        printf 'shimu: refusing silent POSIX sh fallback. Recompile with: shimu --install --yes (or pass --pure-sh / remove stale binary).\n' >&2
+        exit 2
+      fi
     fi
   fi
 fi
@@ -247,8 +306,8 @@ unset _shimu_f _shimu_sk _shimu_a _shimu_nb _shimu_d _shimu_w _shimu_ok _shimu_i
       _shimu_exp _shimu_m _shimu_names _shimu_snap _shimu_unsets _shimu_rest \
       _shimu_nl _shimu_el _shimu_en _shimu_ev _shimu_set _shimu_rhs _shimu_q _shimu_r
 
-SHIMU_VERSION="0.1.0"
-SHIMU_BUILD_ID="1287027810-3001405"
+SHIMU_VERSION="0.1.1"
+SHIMU_BUILD_ID="1004011152-3098564"
 SHIMU_SCRIPT_PATH=$0
 case $0 in
 */*) _shimu_cd0=${0%/*}; [ -z "$_shimu_cd0" ] && _shimu_cd0="/" ;;
@@ -355,7 +414,7 @@ rerr_stray_ctrl_sh() {
   1) rerr "break: not inside loop" ;;
   2) rerr "continue: not inside loop" ;;
   3) rerr "return: not inside function" ;;
-  4) rerr "recur: not inside loop" ;;
+  4) rerr "recur: not inside loop or fn" ;;
   esac
   return 1
 }
@@ -601,9 +660,7 @@ mkl() {
 lpush() {
   # lpush <list_id> <val_id>
   eval "_lidx=\$VL_$1"
-  eval "VL_${1}_${_lidx}=\$2"
-  _lidx=$((_lidx + 1))
-  eval "VL_$1=\$_lidx"
+  eval "VL_${1}_${_lidx}=\$2; VL_$1=$((_lidx + 1))"
 }
 
 mkm() {
@@ -625,9 +682,7 @@ mput() {
       return 0
     fi
     _mk=$2
-    eval "VMK_${1}_${_mn}=\$_mk; VMV_${1}_${_mn}=\$3; VMI_${1}_${_mp_kid}=\$_mn"
-    _mn=$((_mn + 1))
-    eval "VM_$1=\$_mn"
+    eval "VMK_${1}_${_mn}=\$_mk; VMV_${1}_${_mn}=\$3; VMKID_${1}_${_mn}=\$_mp_kid; VMI_${1}_${_mp_kid}=\$_mn; VM_$1=$((_mn + 1))"
     return 0
   fi
   _mi=0
@@ -650,7 +705,7 @@ mput() {
     while [ "$_mi" -lt "$_mn" ]; do
       eval "_mk=\$VMK_${1}_${_mi}"
       intern_sym "$_mk"
-      eval "VMI_${1}_${RET}=\$_mi"
+      eval "VMKID_${1}_${_mi}=\$RET; VMI_${1}_${RET}=\$_mi"
       _mi=$((_mi + 1))
     done
     RET=$_mp_sret
@@ -1344,10 +1399,61 @@ veq() {
 # ---- Lexer & Recursive-Descent S-Expression Parser (pure POSIX sh) ---------
 LEX_SRC=""
 LEX_LINE=1
+LEX_CI=0
+LEX_CN=0
+LEX_P512=""
+LEX_HAS_SUBSTR=-1
 PARSE_DEPTH=0
 TOK_KIND=""
 TOK_VAL=""
 TOK_LINE=1
+
+lex_init_chunker() {
+  if [ "$LEX_HAS_SUBSTR" -lt 0 ]; then
+    if (eval '_t="abcd"; [ "${_t:1:2}" = "bc" ]') 2>/dev/null; then
+      LEX_HAS_SUBSTR=1
+    else
+      LEX_HAS_SUBSTR=0
+      LEX_P512="?"
+      for _lp_i in 1 2 3 4 5 6 7 8 9; do LEX_P512="${LEX_P512}${LEX_P512}"; done
+    fi
+  fi
+}
+
+lex_refill() {
+  while [ "$LEX_CI" -lt "$LEX_CN" ] && [ "${#LEX_SRC}" -lt 256 ]; do
+    eval "_lc=\$LEX_C_${LEX_CI}; unset LEX_C_${LEX_CI}"
+    LEX_SRC="${LEX_SRC}${_lc}"
+    LEX_CI=$((LEX_CI + 1))
+  done
+}
+
+lex_chunk_line() {
+  # Append line $1 (which is > 512 chars) into LEX_C_* in 512-char pieces
+  _lcl=$1
+  if [ "$LEX_HAS_SUBSTR" -eq 1 ]; then
+    _lcl_off=0; _lcl_tot=${#_lcl}
+    while [ "$_lcl_off" -lt "$_lcl_tot" ]; do
+      eval "LEX_C_${LEX_CN}=\${_lcl:${_lcl_off}:512}"
+      LEX_CN=$((LEX_CN + 1))
+      _lcl_off=$((_lcl_off + 512))
+    done
+  else
+    while [ -n "$_lcl" ]; do
+      _lcl_r=${_lcl#$LEX_P512}
+      if [ "${#_lcl_r}" -eq "${#_lcl}" ]; then
+        eval "LEX_C_${LEX_CN}=\$_lcl"
+        LEX_CN=$((LEX_CN + 1))
+        _lcl=""
+      else
+        _lcl_c=${_lcl%"$_lcl_r"}
+        eval "LEX_C_${LEX_CN}=\$_lcl_c"
+        LEX_CN=$((LEX_CN + 1))
+        _lcl=$_lcl_r
+      fi
+    done
+  fi
+}
 
 lex_hex_val() {
   case $1 in
@@ -1407,26 +1513,40 @@ lex_count_nl() {
 }
 
 lex_next() {
-  while [ -n "$LEX_SRC" ]; do
+  while :; do
+    [ "$LEX_CI" -lt "$LEX_CN" ] && [ "${#LEX_SRC}" -lt 256 ] && lex_refill
+    [ -z "$LEX_SRC" ] && break
     _lws=${LEX_SRC%%[!"$WS"]*}
     if [ -n "$_lws" ]; then
       lex_count_nl "$_lws"
       LEX_SRC=${LEX_SRC#"$_lws"}
+      [ -z "$LEX_SRC" ] && continue
     fi
     case $LEX_SRC in
     ';'*)
-      case $LEX_SRC in
-      *"$NL"*)
-        LEX_SRC=${LEX_SRC#*"$NL"}
-        LEX_LINE=$((LEX_LINE + 1))
-        ;;
-      *) LEX_SRC="" ;;
-      esac
+      while :; do
+        case $LEX_SRC in
+        *"$NL"*)
+          LEX_SRC=${LEX_SRC#*"$NL"}
+          LEX_LINE=$((LEX_LINE + 1))
+          break
+          ;;
+        *)
+          LEX_SRC=""
+          if [ "$LEX_CI" -lt "$LEX_CN" ]; then
+            lex_refill
+          else
+            break
+          fi
+          ;;
+        esac
+      done
       ;;
     *) break ;;
     esac
   done
 
+  [ "$LEX_CI" -lt "$LEX_CN" ] && [ "${#LEX_SRC}" -lt 256 ] && lex_refill
   TOK_LINE=$LEX_LINE
   if [ -z "$LEX_SRC" ]; then
     TOK_KIND="EOF"
@@ -1476,6 +1596,7 @@ lex_next() {
     LEX_SRC=${LEX_SRC#?}
     _lstr=""
     while :; do
+      [ "$LEX_CI" -lt "$LEX_CN" ] && [ "${#LEX_SRC}" -lt 16 ] && lex_refill
       if [ -z "$LEX_SRC" ]; then
         rerr "parse error (line $_lstart): unterminated string literal"
         TOK_KIND="ERR"
@@ -1487,6 +1608,7 @@ lex_next() {
         _lstr="${_lstr}${_lchunk}"
         LEX_SRC=${LEX_SRC#"$_lchunk"}
       fi
+      [ "$LEX_CI" -lt "$LEX_CN" ] && [ "${#LEX_SRC}" -lt 16 ] && lex_refill
       if [ -z "$LEX_SRC" ]; then
         rerr "parse error (line $_lstart): unterminated string literal"
         TOK_KIND="ERR"
@@ -1580,8 +1702,17 @@ lex_next() {
     done
     ;;
   *)
-    _ltok=${LEX_SRC%%["$WS()\"';,$BKT"]*}
-    LEX_SRC=${LEX_SRC#"$_ltok"}
+    _ltok=""
+    while :; do
+      _lp=${LEX_SRC%%["$WS()\"';,$BKT"]*}
+      _ltok="${_ltok}${_lp}"
+      LEX_SRC=${LEX_SRC#"$_lp"}
+      if [ -z "$LEX_SRC" ] && [ "$LEX_CI" -lt "$LEX_CN" ]; then
+        lex_refill
+      else
+        break
+      fi
+    done
     TOK_KIND="ATOM"
     TOK_VAL=$_ltok
     return 0
@@ -1612,29 +1743,33 @@ parse_expr() {
     true)  RET=$V_TRUE; return 0 ;;
     false) RET=$V_FALSE; return 0 ;;
     *)
-      if is_int "$TOK_VAL"; then
-        mki "$TOK_VAL"
-        eval "VLN_$RET=\$TOK_LINE"
-      else
-        parse_hex_lit_sh "$TOK_VAL"
-        _ph_rc=$?
-        if [ "$_ph_rc" -eq 0 ]; then
-          mki "$RET"
+      case $TOK_VAL in
+      [0-9]*|-[0-9]*)
+        if is_int "$TOK_VAL"; then
+          mki "$TOK_VAL"
           eval "VLN_$RET=\$TOK_LINE"
-        elif [ "$_ph_rc" -eq 2 ]; then
-          rerr "parse error (line $TOK_LINE): integer literal overflow: $TOK_VAL"; return 1
         else
-          case $TOK_VAL in
-          -[0-9]*|[0-9]*)
+          parse_hex_lit_sh "$TOK_VAL"
+          _ph_rc=$?
+          if [ "$_ph_rc" -eq 0 ]; then
+            mki "$RET"
+            eval "VLN_$RET=\$TOK_LINE"
+          elif [ "$_ph_rc" -eq 2 ]; then
+            rerr "parse error (line $TOK_LINE): integer literal overflow: $TOK_VAL"; return 1
+          else
             _id=${TOK_VAL#-}
             case $_id in
             *[!0-9]*) mk_sym "$TOK_VAL"; eval "VLN_$RET=\$TOK_LINE" ;;
             *) rerr "parse error (line $TOK_LINE): integer literal overflow: $TOK_VAL"; return 1 ;;
-            esac ;;
-          *) mk_sym "$TOK_VAL"; eval "VLN_$RET=\$TOK_LINE" ;;
-          esac
+            esac
+          fi
         fi
-      fi
+        ;;
+      *)
+        mk_sym "$TOK_VAL"
+        eval "VLN_$RET=\$TOK_LINE"
+        ;;
+      esac
       return 0
       ;;
     esac
@@ -1708,31 +1843,75 @@ parse_expr() {
 
 parse_program() {
   # parse_program <source_str> -> RET = list of AST forms
-  LEX_SRC=$1
   LEX_LINE=1
+  LEX_CI=0
+  LEX_CN=0
   PARSE_DEPTH=0
+  _pp_len=${#1}
+  if [ "$_pp_len" -le 512 ]; then
+    LEX_SRC=$1
+  else
+    lex_init_chunker
+    _pp_buf=""; _pp_first=1
+    while IFS= read -r _pp_line; do
+      if [ "$_pp_first" -eq 1 ]; then
+        _pp_first=0
+        _pp_seg=$_pp_line
+      else
+        _pp_seg="${NL}${_pp_line}"
+      fi
+      if [ "${#_pp_seg}" -gt 512 ]; then
+        if [ -n "$_pp_buf" ]; then
+          eval "LEX_C_${LEX_CN}=\$_pp_buf"
+          LEX_CN=$((LEX_CN + 1)); _pp_buf=""
+        fi
+        lex_chunk_line "$_pp_seg"
+      else
+        _pp_buf="${_pp_buf}${_pp_seg}"
+        if [ "${#_pp_buf}" -ge 512 ]; then
+          eval "LEX_C_${LEX_CN}=\$_pp_buf"
+          LEX_CN=$((LEX_CN + 1)); _pp_buf=""
+        fi
+      fi
+    done <<__SHIMU_LEX_CHUNK_EOF__
+$1
+__SHIMU_LEX_CHUNK_EOF__
+    if [ -n "$_pp_buf" ]; then
+      eval "LEX_C_${LEX_CN}=\$_pp_buf"
+      LEX_CN=$((LEX_CN + 1)); _pp_buf=""
+    fi
+    LEX_SRC=""
+    lex_refill
+  fi
   # Skip leading shebang line (#!...) so executable shimu scripts work natively
   case $LEX_SRC in
   '#!'*)
-    case $LEX_SRC in
-    *"$NL"*)
-      LEX_SRC=${LEX_SRC#*"$NL"}
-      LEX_LINE=2
-      ;;
-    *) LEX_SRC="" ;;
-    esac
+    while :; do
+      case $LEX_SRC in
+      *"$NL"*)
+        LEX_SRC=${LEX_SRC#*"$NL"}
+        LEX_LINE=2
+        break
+        ;;
+      *)
+        LEX_SRC=""
+        if [ "$LEX_CI" -lt "$LEX_CN" ]; then lex_refill; else break; fi
+        ;;
+      esac
+    done
     ;;
   esac
   push_sp
   mkl
   eval "F${SP}_prog=\$RET"
   while :; do
-    lex_next || { pop_sp; return 1; }
+    lex_next || { LEX_CI=0; LEX_CN=0; pop_sp; return 1; }
     [ "$TOK_KIND" = "EOF" ] && break
-    parse_expr || { pop_sp; return 1; }
+    parse_expr || { LEX_CI=0; LEX_CN=0; pop_sp; return 1; }
     eval "_pl=\$F${SP}_prog"
     lpush "$_pl" "$RET"
   done
+  LEX_CI=0; LEX_CN=0
   eval "RET=\$F${SP}_prog"
   pop_sp
   return 0
@@ -3680,7 +3859,7 @@ build_spec_map() {
   sfs "while" " cond body...) -> loop while cond is truthy"
   sfs "for" " (sym seq) body...) -> iterate list with fresh binding per iteration"
   sfs "loop" " ((k v) ...) body...) -> constant-stack tail-recursive loop with (recur ...)"
-  sfs "recur" " next...) -> rebind enclosing loop vars and jump to start"
+  sfs "recur" " next...) -> rebind enclosing loop or fn/defn params and jump to start"
   sfs "break" " [val]) -> exit enclosing while/for/loop with val (default nil)"
   sfs "continue" ") -> skip to next iteration of enclosing while/for"
   sfs "return" " [val]) -> return val (default nil) from enclosing fn/defn"
@@ -3891,7 +4070,7 @@ build_spec_map() {
   fi
   if cap_effective "gui"; then
     _sc="gui"
-    sfnc "gfx/open" " width height [{\"title\" str \"backend\" \"auto\"|\"wayland\"|\"x11\"|\"cocoa\"|\"win32\"|\"web\"|\"tty\"|\"browser\"|\"headless\" \"scale\" 1..8 \"launch\" bool}]) -> {id,backend,w,h,scale,title,[url,port]}"
+    sfnc "gfx/open" " width height [{\"title\" str \"backend\" \"auto\"|\"wayland\"|\"x11\"|\"cocoa\"|\"win32\"|\"web\"|\"tty\"|\"browser\"|\"headless\" \"scale\" 1..8 \"launch\" bool \"titlebar_h\" int>=0 \"close_right_w\" int>=0}]) -> {id,backend,w,h,scale,title,[url,port]}"
     sfnc "gfx/present" " win fb) -> true (uploads RGBA framebuffer to live window/display)"
     sfnc "gfx/poll-event" " win [timeout-ms]) -> event-map|nil (mouse/key/resize/close; default 0ms non-blocking, -1 block)"
     sfnc "gfx/push-event" " win event-map) -> true (injects normalized event into window queue)"
@@ -4972,13 +5151,13 @@ call_builtin() {
     mkl; _rl=$RET; _i=0
     while [ "$_i" -lt "$_ln" ]; do
       if [ "$_i" -eq "$_idx" ]; then
-        lpush "$_rl" "$_v3"
+        eval "VL_${_rl}_${_i}=\$_v3"
       else
-        lget _el "$_v1" "$_i"
-        lpush "$_rl" "$_el"
+        eval "VL_${_rl}_${_i}=\$VL_${_v1}_${_i}"
       fi
       _i=$((_i + 1))
     done
+    eval "VL_${_rl}=\$_ln"
     RET=$_rl; return 0
     ;;
   push)
@@ -4988,16 +5167,15 @@ call_builtin() {
     llen _ln "$_v1"
     mkl; _rl=$RET; _i=0
     while [ "$_i" -lt "$_ln" ]; do
-      lget _el "$_v1" "$_i"
-      lpush "$_rl" "$_el"
+      eval "VL_${_rl}_${_i}=\$VL_${_v1}_${_i}"
       _i=$((_i + 1))
     done
-    _i=1
-    while [ "$_i" -lt "$_ac" ]; do
-      lget _el "$_al" "$_i"
-      lpush "$_rl" "$_el"
-      _i=$((_i + 1))
+    _j=1
+    while [ "$_j" -lt "$_ac" ]; do
+      eval "VL_${_rl}_${_i}=\$VL_${_al}_${_j}"
+      _i=$((_i + 1)); _j=$((_j + 1))
     done
+    eval "VL_${_rl}=\$_i"
     RET=$_rl; return 0
     ;;
   concat)
@@ -5335,12 +5513,23 @@ call_builtin() {
     eval "_v1=\$VL_${_al}_0"
     rt "$_v1" M || return 1
     mkm; _rm=$RET
-    eval "_an=\$VM_$_v1"; _ai=0
-    while [ "$_ai" -lt "$_an" ]; do
-      eval "_amk=\$VMK_${_v1}_${_ai}; _amv=\$VMV_${_v1}_${_ai}"
-      mput "$_rm" "$_amk" "$_amv"
-      _ai=$((_ai + 1))
-    done
+    eval "_an=\$VM_$_v1; _amx=\${VMX_${_v1}:-0}"
+    if [ "$_amx" -eq 1 ]; then
+      eval "VM_${_rm}=\$_an; VMX_${_rm}=1"
+      _ai=0
+      while [ "$_ai" -lt "$_an" ]; do
+        eval "_akid=\$VMKID_${_v1}_${_ai}; VMK_${_rm}_${_ai}=\$VMK_${_v1}_${_ai}; VMV_${_rm}_${_ai}=\$VMV_${_v1}_${_ai}; VMKID_${_rm}_${_ai}=\$_akid"
+        eval "VMI_${_rm}_${_akid}=\$_ai"
+        _ai=$((_ai + 1))
+      done
+    else
+      eval "VM_${_rm}=\$_an"
+      _ai=0
+      while [ "$_ai" -lt "$_an" ]; do
+        eval "VMK_${_rm}_${_ai}=\$VMK_${_v1}_${_ai}; VMV_${_rm}_${_ai}=\$VMV_${_v1}_${_ai}"
+        _ai=$((_ai + 1))
+      done
+    fi
     _ai=1
     while [ "$_ai" -lt "$_ac" ]; do
       lget _akv "$_al" "$_ai"
@@ -34022,6 +34211,59 @@ ${GFX_FW} ${GFX_FH}
 # @doc-module Tree-Walking Evaluator, Closures & Macros
 # @doc-desc Evaluates S-expression ASTs with lexical scoping, variadic closures, AST macros, quasiquote/unquote-splicing, try/catch error propagation, stack traces, bounded recursion (150 closure call / 650 eval depth limits), and shared-session Markdown execution.
 # @doc-c-peer src/c/30_eval_cli.c
+bind_fn_params_sh() {
+  # bind_fn_params_sh <cenv> <params_lid> <args_lid> <who>
+  _bf_ce=$1; _bf_p=$2; _bf_a=$3; _bf_who=$4
+  eval "_pn=\$VL_$_bf_p; _an=\$VL_$_bf_a"
+  _pi=0; _ai=0
+  while [ "$_pi" -lt "$_pn" ]; do
+    lget _psym "$_bf_p" "$_pi"
+    eval "_pname=\$VV_$_psym; _psid=\$VS_$_psym"
+    if [ "$_pname" = "&" ]; then
+      _pi=$((_pi + 1))
+      if [ "$_pi" -ge "$_pn" ]; then
+        rerr "fn: missing rest parameter name after &"
+        return 1
+      fi
+      lget _rsym "$_bf_p" "$_pi"
+      eval "_rsid=\$VS_$_rsym"
+      mkl; _rlist=$RET
+      while [ "$_ai" -lt "$_an" ]; do
+        lget _av "$_bf_a" "$_ai"
+        lpush "$_rlist" "$_av"
+        _ai=$((_ai + 1))
+      done
+      env_def "$_bf_ce" "$_rsid" "$_rlist"
+      _pi=$((_pi + 1))
+      break
+    fi
+    if [ "$_ai" -ge "$_an" ]; then
+      _req=$_pn; _isv=0; _pk=$_pi
+      while [ "$_pk" -lt "$_pn" ]; do
+        lget _pks "$_bf_p" "$_pk"
+        eval "_pkn=\$VV_$_pks"
+        if [ "$_pkn" = "&" ]; then _req=$_pk; _isv=1; break; fi
+        _pk=$((_pk + 1))
+      done
+      if [ "$_isv" -eq 1 ]; then
+        rerr "${_bf_who}: arity mismatch (expected at least $_req args, got $_an)"
+      else
+        rerr "${_bf_who}: arity mismatch (expected $_pn args, got $_an)"
+      fi
+      return 1
+    fi
+    lget _av "$_bf_a" "$_ai"
+    env_def "$_bf_ce" "$_psid" "$_av"
+    _pi=$((_pi + 1))
+    _ai=$((_ai + 1))
+  done
+  if [ "$_ai" -lt "$_an" ]; then
+    rerr "${_bf_who}: too many arguments (got $_an)"
+    return 1
+  fi
+  return 0
+}
+
 call_closure_body() {
   # call_closure_body <fn_or_macro_vid> <args_lid> -> RET
   if [ "$CALL_DEPTH" -ge 150 ]; then
@@ -34032,54 +34274,8 @@ call_closure_body() {
   eval "_params=\$VFP_$1; _body=\$VFB_$1; _fenv=\$VFE_$1"
   env_new "$_fenv"
   _cenv=$RET
-  eval "_pn=\$VL_$_params; _an=\$VL_$2"
-  _pi=0; _ai=0
-  while [ "$_pi" -lt "$_pn" ]; do
-    lget _psym "$_params" "$_pi"
-    eval "_pname=\$VV_$_psym; _psid=\$VS_$_psym"
-    if [ "$_pname" = "&" ]; then
-      _pi=$((_pi + 1))
-      if [ "$_pi" -ge "$_pn" ]; then
-        rerr "fn: missing rest parameter name after &"
-        pop_sp; return 1
-      fi
-      lget _rsym "$_params" "$_pi"
-      eval "_rsid=\$VS_$_rsym"
-      mkl; _rlist=$RET
-      while [ "$_ai" -lt "$_an" ]; do
-        lget _av "$2" "$_ai"
-        lpush "$_rlist" "$_av"
-        _ai=$((_ai + 1))
-      done
-      env_def "$_cenv" "$_rsid" "$_rlist"
-      _pi=$((_pi + 1))
-      break
-    fi
-    if [ "$_ai" -ge "$_an" ]; then
-      _req=$_pn; _isv=0; _pk=$_pi
-      while [ "$_pk" -lt "$_pn" ]; do
-        lget _pks "$_params" "$_pk"
-        eval "_pkn=\$VV_$_pks"
-        if [ "$_pkn" = "&" ]; then _req=$_pk; _isv=1; break; fi
-        _pk=$((_pk + 1))
-      done
-      if [ "$_isv" -eq 1 ]; then
-        rerr "fn: arity mismatch (expected at least $_req args, got $_an)"
-      else
-        rerr "fn: arity mismatch (expected $_pn args, got $_an)"
-      fi
-      pop_sp; return 1
-    fi
-    lget _av "$2" "$_ai"
-    env_def "$_cenv" "$_psid" "$_av"
-    _pi=$((_pi + 1))
-    _ai=$((_ai + 1))
-  done
-  if [ "$_ai" -lt "$_an" ]; then
-    rerr "fn: too many arguments (got $_an)"
-    pop_sp; return 1
-  fi
-  eval "F${SP}_body=\$_body; F${SP}_env=\$_cenv; F${SP}_n=\$VL_$_body; F${SP}_i=0"
+  bind_fn_params_sh "$_cenv" "$_params" "$2" "fn" || { pop_sp; return 1; }
+  eval "F${SP}_params=\$_params; F${SP}_fenv=\$_fenv; F${SP}_body=\$_body; F${SP}_env=\$_cenv; F${SP}_n=\$VL_$_body; F${SP}_i=0"
   eval "_fn_label=\${VFN_$1:-<fn>}"
   CALL_DEPTH=$((CALL_DEPTH + 1))
   eval "CALL_NAME_${CALL_DEPTH}=\$_fn_label"
@@ -34087,8 +34283,7 @@ call_closure_body() {
   while :; do
     eval "_bi=\$F${SP}_i; _bn=\$F${SP}_n"
     [ "$_bi" -ge "$_bn" ] && break
-    eval "_cb=\$F${SP}_body"
-    eval "_ce=\$F${SP}_env"
+    eval "_cb=\$F${SP}_body; _ce=\$F${SP}_env"
     lget _expr "$_cb" "$_bi"
     eval_node "$_expr" "$_ce"
     if [ "$ERR" -ne 0 ]; then
@@ -34100,6 +34295,20 @@ call_closure_body() {
       if [ "$CTRL" -eq 3 ]; then
         RET=$CTRL_VAL; CTRL=0; CTRL_VAL=$V_NIL; CTRL_LINE=0
         break
+      fi
+      if [ "$CTRL" -eq 4 ]; then
+        _rvals=$CTRL_VAL; CTRL=0; CTRL_VAL=$V_NIL; CTRL_LINE=0
+        eval "_rfenv=\$F${SP}_fenv; _rparams=\$F${SP}_params"
+        env_new "$_rfenv"
+        _ncenv=$RET
+        if ! bind_fn_params_sh "$_ncenv" "$_rparams" "$_rvals" "recur"; then
+          CALL_DEPTH=$((CALL_DEPTH - 1))
+          pop_sp
+          return 1
+        fi
+        eval "F${SP}_env=\$_ncenv; F${SP}_i=0"
+        RET=$V_NIL
+        continue
       fi
       rerr_stray_ctrl_sh
       CALL_DEPTH=$((CALL_DEPTH - 1))
@@ -34409,38 +34618,36 @@ eval_node() {
   if [ "${SIG_ANY:-0}" -ne 0 ]; then
     dispatch_pending_signals_sh "$2" || return 1
   fi
-  eval "_en_nl=\${VLN_$1:-0}"
-  _en_pl=$CUR_LINE
-  [ "$_en_nl" -gt 0 ] && CUR_LINE=$_en_nl
-  vtype _nt "$1"
+  eval "_nt=\$VT_$1"
   case $_nt in
   N|B|I|S|M|F|P|X)
     RET=$1
-    CUR_LINE=$_en_pl
     return 0
     ;;
   Y)
     eval "_sid=\$VS_$1"
     if env_get "$2" "$_sid"; then
-      CUR_LINE=$_en_pl
       return 0
     fi
-    vget _sname "$1"
+    eval "_en_nl=\${VLN_$1:-0}; _sname=\$VV_$1"
+    _en_pl=$CUR_LINE
+    [ "$_en_nl" -gt 0 ] && CUR_LINE=$_en_nl
     rerr_unbound_sh "$2" "$_sname"
     CUR_LINE=$_en_pl
     return 1
     ;;
   L)
-    llen _ln "$1"
+    eval "_en_nl=\${VLN_$1:-0}; _ln=\$VL_$1"
     if [ "$_ln" -eq 0 ]; then
       RET=$1
-      CUR_LINE=$_en_pl
       return 0
     fi
+    _en_pl=$CUR_LINE
+    [ "$_en_nl" -gt 0 ] && CUR_LINE=$_en_nl
     eval "_head=\$VL_${1}_0"
-    vtype _ht "$_head"
+    eval "_ht=\$VT_$_head"
     if [ "$_ht" = "Y" ]; then
-      vget _hname "$_head"
+      eval "_hname=\$VV_$_head"
       case $_hname in
       quote)
         if [ "$_ln" -ne 2 ]; then rerr "quote: expected 1 arg"; CUR_LINE=$_en_pl; return 1; fi
@@ -34906,6 +35113,84 @@ eval_node() {
         if [ "$_fr_st" != "Y" ]; then rerr "for: expected (for (sym seq) body...)"; CUR_LINE=$_en_pl; return 1; fi
         push_en_sp
         eval "F${SP}_node=\$1; F${SP}_env=\$2; F${SP}_ln=\$_ln; F${SP}_sid=\$VS_$_fr_sym; F${SP}_last=\$V_NIL"
+        # Zero-allocation fast path for (for (sym (range ...)) body...) when range is not shadowed
+        _fr_fast=0
+        vtype _fr_ext "$_fr_ex"
+        if [ "$_fr_ext" = "L" ] && [ -z "$SHIMU_TRACE_PATH" ]; then
+          llen _fr_exn "$_fr_ex"
+          if [ "$_fr_exn" -eq 2 ] || [ "$_fr_exn" -eq 3 ]; then
+            eval "_fr_rh=\$VL_${_fr_ex}_0"
+            vtype _fr_rht "$_fr_rh"
+            if [ "$_fr_rht" = "Y" ]; then
+              eval "_fr_rsid=\$VS_$_fr_rh"
+              if env_get "$2" "$_fr_rsid"; then
+                _fr_rv=$RET
+                vtype _fr_rvt "$_fr_rv"
+                if [ "$_fr_rvt" = "P" ]; then
+                  vget _fr_rvn "$_fr_rv"
+                  [ "$_fr_rvn" = "range" ] && _fr_fast=1
+                fi
+              fi
+            fi
+          fi
+        fi
+        if [ "$_fr_fast" -eq 1 ]; then
+          eval "F${SP}_rex=\$_fr_ex; F${SP}_rexn=\$_fr_exn"
+          eval "_fr_a0e=\$VL_${_fr_ex}_1"
+          eval_node "$_fr_a0e" "$2"
+          pop_en_stop && return $((ERR != 0))
+          _fr_a0=$RET
+          req_t "range" "$_fr_a0" "I" || { pop_en_sp; return 1; }
+          vget _fr_st "$_fr_a0"
+          eval "_fr_rex=\${F${SP}_rex}; _fr_rexn=\${F${SP}_rexn}; _fr_ce=\${F${SP}_env}"
+          if [ "$_fr_rexn" -eq 2 ]; then
+            _fr_en=$_fr_st; _fr_st=0
+          else
+            eval "F${SP}_rst=\$_fr_st; _fr_a1e=\$VL_${_fr_rex}_2"
+            eval_node "$_fr_a1e" "$_fr_ce"
+            pop_en_stop && return $((ERR != 0))
+            _fr_a1=$RET
+            req_t "range" "$_fr_a1" "I" || { pop_en_sp; return 1; }
+            vget _fr_en "$_fr_a1"
+            eval "_fr_st=\$F${SP}_rst"
+          fi
+          if [ "$_fr_en" -gt "$_fr_st" ]; then
+            if [ "$_fr_st" -lt 0 ] && [ "$_fr_en" -ge 0 ]; then
+              if [ "$_fr_en" -gt 1000000 ] || [ "$_fr_st" -lt -1000000 ] || [ $((_fr_en - _fr_st)) -gt 1000000 ]; then
+                rerr "range: length exceeds limit (1000000)"; pop_en_sp; return 1
+              fi
+            elif [ $((_fr_en - _fr_st)) -gt 1000000 ]; then
+              rerr "range: length exceeds limit (1000000)"; pop_en_sp; return 1
+            fi
+          fi
+          eval "F${SP}_k=\$_fr_st; F${SP}_sn=\$_fr_en"
+          while :; do
+            eval "_fk=\$F${SP}_k; _fsn=\$F${SP}_sn"
+            [ "$_fk" -ge "$_fsn" ] && break
+            eval "_ce=\$F${SP}_env; _fsid=\$F${SP}_sid"
+            mki "$_fk"; _fel=$RET
+            env_new "$_ce"; _fenv=$RET
+            env_def "$_fenv" "$_fsid" "$_fel"
+            eval "F${SP}_fenv=\$_fenv; F${SP}_i=2"
+            while :; do
+              eval "_ci=\$F${SP}_i; _cln=\$F${SP}_ln"
+              [ "$_ci" -ge "$_cln" ] && break
+              eval "_cn=\$F${SP}_node; _fe=\$F${SP}_fenv"
+              lget _ex "$_cn" "$_ci"
+              eval_node "$_ex" "$_fe"
+              pop_en_err && return 1
+              if [ "$CTRL" -ne 0 ]; then
+                if [ "$CTRL" -eq 1 ]; then RET=$CTRL_VAL; CTRL=0; CTRL_VAL=$V_NIL; CTRL_LINE=0; pop_en_sp; return 0; fi
+                if [ "$CTRL" -eq 2 ]; then CTRL=0; CTRL_VAL=$V_NIL; CTRL_LINE=0; break; fi
+                RET=$V_NIL; pop_en_sp; return 0
+              fi
+              eval "F${SP}_last=\$RET; F${SP}_i=\$((F${SP}_i + 1))"
+            done
+            eval "F${SP}_k=\$((F${SP}_k + 1))"
+          done
+          eval "RET=\$F${SP}_last"
+          pop_en_sp; return 0
+        fi
         eval_node "$_fr_ex" "$2"
         pop_en_stop && return $((ERR != 0))
         _fr_seq=$RET
@@ -35396,8 +35681,8 @@ extern char **environ;
 #include "shimu_bundled_script.h"
 #endif
 
-#define SHIMU_VERSION  "0.1.0"
-#define SHIMU_BUILD_ID "1287027810-3001405"
+#define SHIMU_VERSION  "0.1.1"
+#define SHIMU_BUILD_ID "1004011152-3098564"
 
 /* ---- String Builder ------------------------------------------------------ */
 typedef unsigned char u8;
@@ -35519,7 +35804,7 @@ enum {
   PRIM_TO_STR, PRIM_TO_INT,
   PRIM_STR, PRIM_STR_LEN, PRIM_STR_SLICE, PRIM_STR_JOIN,
   PRIM_LIST, PRIM_LEN, PRIM_NTH, PRIM_FIRST, PRIM_LIST_LAST,
-  PRIM_REST, PRIM_LIST_INIT, PRIM_PUSH, PRIM_CONCAT,
+  PRIM_REST, PRIM_LIST_INIT, PRIM_PUSH, PRIM_CONCAT, PRIM_LIST_SET, PRIM_RANGE,
   PRIM_MAP, PRIM_GET, PRIM_ASSOC, PRIM_DISSOC, PRIM_HAS_P,
   PRIM_BIT_AND, PRIM_BIT_OR, PRIM_BIT_XOR, PRIM_BIT_NOT,
   PRIM_BIT_SHL, PRIM_BIT_SHR, PRIM_BIT_USHR
@@ -35537,7 +35822,7 @@ struct Val {
   union {
     int b;
     i64 i;
-    struct { char *s; uz len, cap; } str;
+    struct { char *s; uz len, cap; u64 hash; } str;
     struct { Val **items; u8 *raw_bytes; uz len, cap; Val *lowered; } list;
     struct { char **keys; Val **vals; uz len, cap; uz *ht; uz hcap; } map;
     struct { Val *params; Val *body; Env *env; char *name; } fn;
@@ -35597,9 +35882,13 @@ struct Env {
   u8 gc_mark;
   char **keys;
   Val **vals;
+  u64 *khashes;
   uz len, cap;
   uz *ht;
   uz hcap;
+  char *ikeys[4];
+  Val *ivals[4];
+  u64 ikhashes[4];
 };
 
 static Val g_nil_v       = { T_NIL,  VF_IMMORTAL, 0, 0, 0, 0, 0, NULL, { .b = 0 } };
@@ -35631,6 +35920,58 @@ static Val *g_sig_handlers[5] = {NULL, NULL, NULL, NULL, NULL};
 static Val *g_overwritable_last = NULL;
 static Val *g_gc_vals = NULL;
 static Env *g_gc_envs = NULL;
+static Val *g_val_free = NULL;
+static uz g_val_free_n = 0;
+static Env *g_env_free = NULL;
+static uz g_env_free_n = 0;
+
+/* Global symbol interning table: canonical immortal cstr pointers + precomputed FNV-1a hashes */
+typedef struct { char *s; uz len; u64 hash; } SymInternEntry;
+static SymInternEntry *g_sym_tab = NULL;
+static uz g_sym_len = 0, g_sym_cap = 0;
+
+static inline u64 hash_bytes_fnv_c(cstr s, uz n) {
+  u64 h = UINT64_C(14695981039346656037);
+  FOR(i, n) { h ^= (u8)s[i]; h *= UINT64_C(1099511628211); }
+  return h;
+}
+
+static char *intern_sym_c(cstr s, uz n, u64 *out_hash) {
+  u64 h = hash_bytes_fnv_c(s, n);
+  if (out_hash) *out_hash = h;
+  if (g_sym_cap == 0) {
+    g_sym_cap = 1024;
+    g_sym_tab = (SymInternEntry *)xcalloc(g_sym_cap, sizeof(SymInternEntry));
+  } else if (g_sym_len * 2 >= g_sym_cap) {
+    uz nc = g_sym_cap * 2;
+    SymInternEntry *nt = (SymInternEntry *)xcalloc(nc, sizeof(SymInternEntry));
+    uz nmask = nc - 1;
+    FOR(i, g_sym_cap) {
+      if (g_sym_tab[i].s) {
+        uz sl = (uz)g_sym_tab[i].hash & nmask;
+        while (nt[sl].s) sl = (sl + 1) & nmask;
+        nt[sl] = g_sym_tab[i];
+      }
+    }
+    free(g_sym_tab);
+    g_sym_tab = nt;
+    g_sym_cap = nc;
+  }
+  uz mask = g_sym_cap - 1;
+  uz slot = (uz)h & mask;
+  while (g_sym_tab[slot].s) {
+    if (g_sym_tab[slot].hash == h && g_sym_tab[slot].len == n && memcmp(g_sym_tab[slot].s, s, n) == 0) {
+      return g_sym_tab[slot].s;
+    }
+    slot = (slot + 1) & mask;
+  }
+  char *copy = xstrdup_n(s, n);
+  g_sym_tab[slot].s = copy;
+  g_sym_tab[slot].len = n;
+  g_sym_tab[slot].hash = h;
+  g_sym_len++;
+  return copy;
+}
 static uz g_gc_bytes = 0;
 static uz g_gc_threshold = 4u * 1024u * 1024u;
 static int g_gc_inhibit = 0;
@@ -35777,15 +36118,24 @@ static void gc_collect_c(void) {
     Env *e = *ep;
     if (e->gc_mark) {
       e->gc_mark = 0;
-      live += sizeof(Env) + e->cap * (sizeof(char *) + sizeof(Val *)) + e->hcap * sizeof(uz);
+      uz ext_b = (e->keys != e->ikeys) ? (e->cap * (sizeof(char *) + sizeof(Val *) + sizeof(u64))) : 0;
+      live += sizeof(Env) + ext_b + e->hcap * sizeof(uz);
       ep = &e->gc_next;
     } else {
       *ep = e->gc_next;
-      FOR(i, e->len) free(e->keys[i]);
-      free(e->keys);
-      free(e->vals);
+      if (e->keys != e->ikeys) {
+        free(e->keys);
+        free(e->vals);
+        free(e->khashes);
+      }
       free(e->ht);
-      free(e);
+      if (g_env_free_n < 8192) {
+        e->gc_next = g_env_free;
+        g_env_free = e;
+        g_env_free_n++;
+      } else {
+        free(e);
+      }
     }
   }
   Val **vp = &g_gc_vals;
@@ -35794,7 +36144,7 @@ static void gc_collect_c(void) {
     if (v->flags & VF_MARK) {
       v->flags &= (u8)~VF_MARK;
       live += sizeof(Val);
-      if (v->type == T_STR || v->type == T_SYM || v->type == T_PRIM) live += v->u.str.cap ? v->u.str.cap : (v->u.str.len + 1);
+      if (v->type == T_STR || v->type == T_PRIM) live += v->u.str.cap ? v->u.str.cap : (v->u.str.len + 1);
       else if (v->type == T_LIST) live += v->u.list.raw_bytes ? v->u.list.cap : (v->u.list.cap * sizeof(Val *));
       else if (v->type == T_MAP) live += v->u.map.cap * (sizeof(char *) + sizeof(Val *)) + v->u.map.hcap * sizeof(uz);
       vp = &v->gc_next;
@@ -35802,9 +36152,11 @@ static void gc_collect_c(void) {
       *vp = v->gc_next;
       switch (v->type) {
         case T_STR:
-        case T_SYM:
         case T_PRIM:
           free(v->u.str.s);
+          break;
+        case T_SYM:
+          /* Symbol strings are interned in g_sym_tab */
           break;
         case T_LIST:
           free(v->u.list.items);
@@ -35823,7 +36175,13 @@ static void gc_collect_c(void) {
         default:
           break;
       }
-      free(v);
+      if (g_val_free_n < 65536) {
+        v->gc_next = g_val_free;
+        g_val_free = v;
+        g_val_free_n++;
+      } else {
+        free(v);
+      }
     }
   }
   g_gc_bytes = live;
@@ -35937,7 +36295,7 @@ static Val *rerr_stray_ctrl_c(void) {
   if (c == CTRL_BREAK)    return rerr("break: not inside loop");
   if (c == CTRL_CONTINUE) return rerr("continue: not inside loop");
   if (c == CTRL_RETURN)   return rerr("return: not inside function");
-  if (c == CTRL_RECUR)    return rerr("recur: not inside loop");
+  if (c == CTRL_RECUR)    return rerr("recur: not inside loop or fn");
   return V_NIL;
 }
 
@@ -36053,7 +36411,15 @@ static int cmp_cstr_qsort_c(const void *a, const void *b) {
 }
 
 static Val *val_new(ValType t) {
-  Val *v = (Val *)xcalloc(1, sizeof(Val));
+  Val *v;
+  if (g_val_free) {
+    v = g_val_free;
+    g_val_free = v->gc_next;
+    g_val_free_n--;
+    memset(v, 0, sizeof(Val));
+  } else {
+    v = (Val *)xcalloc(1, sizeof(Val));
+  }
   v->type = t;
   v->gc_next = g_gc_vals;
   g_gc_vals = v;
@@ -36207,6 +36573,7 @@ static u8 prim_id_for_c(cstr s) {
       if (STREQ(s, "list?")) return PRIM_LIST_P;
       if (STREQ(s, "list/last")) return PRIM_LIST_LAST;
       if (STREQ(s, "list/init")) return PRIM_LIST_INIT;
+      if (STREQ(s, "list/set")) return PRIM_LIST_SET;
       return PRIM_NONE;
     case 'm':
       if (STREQ(s, "map")) return PRIM_MAP;
@@ -36220,7 +36587,10 @@ static u8 prim_id_for_c(cstr s) {
       if (STREQ(s, "nil?")) return PRIM_NIL_P;
       return PRIM_NONE;
     case 'p': if (STREQ(s, "push")) return PRIM_PUSH; return PRIM_NONE;
-    case 'r': if (STREQ(s, "rest")) return PRIM_REST; return PRIM_NONE;
+    case 'r':
+      if (STREQ(s, "rest")) return PRIM_REST;
+      if (STREQ(s, "range")) return PRIM_RANGE;
+      return PRIM_NONE;
     case 's':
       if (STREQ(s, "str")) return PRIM_STR;
       if (STREQ(s, "str?")) return PRIM_STR_P;
@@ -36240,7 +36610,7 @@ static u8 prim_id_for_c(cstr s) {
 
 static Val *mk_sym_n(cstr s, uz n) {
   Val *v = val_new(T_SYM);
-  v->u.str.s = xstrdup_n(s, n);
+  v->u.str.s = intern_sym_c(s, n, &v->u.str.hash);
   v->u.str.len = n;
   v->kw_id = sym_kw_id_c(s, n);
   return v;
@@ -36497,12 +36867,52 @@ static int is_truthy(Val *v) {
 }
 
 static Env *env_new(Env *parent) {
-  Env *e = (Env *)xcalloc(1, sizeof(Env));
+  Env *e;
+  if (g_env_free) {
+    e = g_env_free;
+    g_env_free = e->gc_next;
+    g_env_free_n--;
+  } else {
+    e = (Env *)malloc(sizeof(Env));
+    if (!e) abort();
+  }
   e->parent = parent;
+  e->gc_mark = 0;
+  e->keys = e->ikeys;
+  e->vals = e->ivals;
+  e->khashes = e->ikhashes;
+  e->len = 0;
+  e->cap = 4;
+  e->ht = NULL;
+  e->hcap = 0;
   e->gc_next = g_gc_envs;
   g_gc_envs = e;
   gc_note_alloc(sizeof(Env));
   return e;
+}
+
+static void env_grow_c(Env *e) {
+  uz oc = e->cap;
+  uz nc = oc ? oc * 2 : 8;
+  if (e->keys == e->ikeys) {
+    char **nk = (char **)malloc(nc * sizeof(char *));
+    Val **nv = (Val **)malloc(nc * sizeof(Val *));
+    u64 *nh = (u64 *)malloc(nc * sizeof(u64));
+    if (!nk || !nv || !nh) abort();
+    if (e->len) {
+      memcpy(nk, e->ikeys, e->len * sizeof(char *));
+      memcpy(nv, e->ivals, e->len * sizeof(Val *));
+      memcpy(nh, e->ikhashes, e->len * sizeof(u64));
+    }
+    e->keys = nk; e->vals = nv; e->khashes = nh; e->cap = nc;
+    gc_note_alloc(nc * (sizeof(char *) + sizeof(Val *) + sizeof(u64)));
+  } else {
+    e->keys = (char **)xrealloc(e->keys, nc * sizeof(char *));
+    e->vals = (Val **)xrealloc(e->vals, nc * sizeof(Val *));
+    e->khashes = (u64 *)xrealloc(e->khashes, nc * sizeof(u64));
+    e->cap = nc;
+    gc_note_alloc((nc - oc) * (sizeof(char *) + sizeof(Val *) + sizeof(u64)));
+  }
 }
 
 static void eht_rebuild(Env *e, uz min_cap) {
@@ -36511,7 +36921,7 @@ static void eht_rebuild(Env *e, uz min_cap) {
   uz *ht = (uz *)xcalloc(hc, sizeof(uz));
   uz mask = hc - 1;
   FOR(i, e->len) {
-    uz slot = (uz)mhash_c(e->keys[i]) & mask;
+    uz slot = (uz)e->khashes[i] & mask;
     while (ht[slot]) slot = (slot + 1) & mask;
     ht[slot] = i + 1;
   }
@@ -36521,13 +36931,13 @@ static void eht_rebuild(Env *e, uz min_cap) {
   e->hcap = hc;
 }
 
-static void env_def(Env *e, cstr key, Val *val) {
+static void env_def_interned(Env *e, char *ikey, u64 h, Val *val) {
   if (e->ht) {
     uz mask = e->hcap - 1;
-    uz slot = (uz)mhash_c(key) & mask;
+    uz slot = (uz)h & mask;
     while (e->ht[slot]) {
       uz idx = e->ht[slot] - 1;
-      if (strcmp(e->keys[idx], key) == 0) {
+      if (e->keys[idx] == ikey) {
         val_retain(val);
         val_release(e->vals[idx]);
         e->vals[idx] = val;
@@ -36535,15 +36945,10 @@ static void env_def(Env *e, cstr key, Val *val) {
       }
       slot = (slot + 1) & mask;
     }
-    if (e->len == e->cap) {
-      uz oc = e->cap;
-      e->cap = oc ? oc * 2 : 16;
-      e->keys = (char **)xrealloc(e->keys, e->cap * sizeof(char *));
-      e->vals = (Val **)xrealloc(e->vals, e->cap * sizeof(Val *));
-      gc_note_alloc((e->cap - oc) * (sizeof(char *) + sizeof(Val *)));
-    }
+    if (e->len == e->cap) env_grow_c(e);
     uz ni = e->len++;
-    e->keys[ni] = xstrdup(key);
+    e->keys[ni] = ikey;
+    e->khashes[ni] = h;
     val_retain(val);
     e->vals[ni] = val;
     if (e->len * 2 >= e->hcap) {
@@ -36554,38 +36959,40 @@ static void env_def(Env *e, cstr key, Val *val) {
     return;
   }
   FOR(i, e->len) {
-    if (strcmp(e->keys[i], key) == 0) {
+    if (e->keys[i] == ikey) {
       val_retain(val);
       val_release(e->vals[i]);
       e->vals[i] = val;
       return;
     }
   }
-  if (e->len == e->cap) {
-    uz oc = e->cap;
-    e->cap = oc ? oc * 2 : 8;
-    e->keys = (char **)xrealloc(e->keys, e->cap * sizeof(char *));
-    e->vals = (Val **)xrealloc(e->vals, e->cap * sizeof(Val *));
-    gc_note_alloc((e->cap - oc) * (sizeof(char *) + sizeof(Val *)));
-  }
-  e->keys[e->len] = xstrdup(key);
+  if (e->len == e->cap) env_grow_c(e);
+  e->keys[e->len] = ikey;
+  e->khashes[e->len] = h;
   val_retain(val);
   e->vals[e->len] = val;
   e->len++;
   if (e->len >= 16) eht_rebuild(e, e->len * 2);
 }
 
-static int env_find_slot(Env *e, cstr key, Env **out_env, uz *out_idx) {
-  int hashed = 0;
+static void env_def(Env *e, cstr key, Val *val) {
   u64 h = 0;
+  char *ikey = intern_sym_c(key, strlen(key), &h);
+  env_def_interned(e, ikey, h, val);
+}
+
+static inline void env_def_sym_c(Env *e, Val *sym, Val *val) {
+  env_def_interned(e, sym->u.str.s, sym->u.str.hash, val);
+}
+
+static inline int env_find_slot_interned(Env *e, cstr ikey, u64 h, Env **out_env, uz *out_idx) {
   while (e) {
     if (e->ht) {
-      if (!hashed) { h = mhash_c(key); hashed = 1; }
       uz mask = e->hcap - 1;
       uz slot = (uz)h & mask;
       while (e->ht[slot]) {
         uz idx = e->ht[slot] - 1;
-        if (strcmp(e->keys[idx], key) == 0) {
+        if (e->keys[idx] == ikey) {
           *out_env = e;
           *out_idx = idx;
           return 1;
@@ -36593,8 +37000,10 @@ static int env_find_slot(Env *e, cstr key, Env **out_env, uz *out_idx) {
         slot = (slot + 1) & mask;
       }
     } else {
-      FOR(i, e->len) {
-        if (strcmp(e->keys[i], key) == 0) {
+      char **ks = e->keys;
+      uz n = e->len;
+      for (uz i = 0; i < n; i++) {
+        if (ks[i] == ikey) {
           *out_env = e;
           *out_idx = i;
           return 1;
@@ -36606,6 +37015,22 @@ static int env_find_slot(Env *e, cstr key, Env **out_env, uz *out_idx) {
   return 0;
 }
 
+static int env_find_slot(Env *e, cstr key, Env **out_env, uz *out_idx) {
+  u64 h = 0;
+  char *ikey = intern_sym_c(key, strlen(key), &h);
+  return env_find_slot_interned(e, ikey, h, out_env, out_idx);
+}
+
+static inline Val *env_get_sym_c(Env *e, Val *sym, int *found) {
+  Env *oe = NULL; uz idx = 0;
+  if (env_find_slot_interned(e, sym->u.str.s, sym->u.str.hash, &oe, &idx)) {
+    if (found) *found = 1;
+    return oe->vals[idx];
+  }
+  if (found) *found = 0;
+  return V_NIL;
+}
+
 static Val *env_get(Env *e, cstr key, int *found) {
   Env *oe = NULL; uz idx = 0;
   if (env_find_slot(e, key, &oe, &idx)) {
@@ -36614,6 +37039,17 @@ static Val *env_get(Env *e, cstr key, int *found) {
   }
   if (found) *found = 0;
   return V_NIL;
+}
+
+static inline int env_set_sym_c(Env *e, Val *sym, Val *val) {
+  Env *oe = NULL; uz idx = 0;
+  if (env_find_slot_interned(e, sym->u.str.s, sym->u.str.hash, &oe, &idx)) {
+    val_retain(val);
+    val_release(oe->vals[idx]);
+    oe->vals[idx] = val;
+    return 1;
+  }
+  return 0;
 }
 
 static int env_set(Env *e, cstr key, Val *val) {
@@ -38791,7 +39227,7 @@ static Val *build_spec_map(void) {
   SF("while", " cond body...) -> loop while cond is truthy");
   SF("for", " (sym seq) body...) -> iterate list with fresh binding per iteration");
   SF("loop", " ((k v) ...) body...) -> constant-stack tail-recursive loop with (recur ...)");
-  SF("recur", " next...) -> rebind enclosing loop vars and jump to start");
+  SF("recur", " next...) -> rebind enclosing loop or fn/defn params and jump to start");
   SF("break", " [val]) -> exit enclosing while/for/loop with val (default nil)");
   SF("continue", ") -> skip to next iteration of enclosing while/for");
   SF("return", " [val]) -> return val (default nil) from enclosing fn/defn");
@@ -38988,7 +39424,7 @@ static Val *build_spec_map(void) {
   }
   if (get_cap_provider("gui")) {
     c = "gui";
-    SFNC("gfx/open", " width height [{\"title\" str \"backend\" \"auto\"|\"wayland\"|\"x11\"|\"cocoa\"|\"win32\"|\"web\"|\"tty\"|\"browser\"|\"headless\" \"scale\" 1..8 \"launch\" bool}]) -> {id,backend,w,h,scale,title,[url,port]}");
+    SFNC("gfx/open", " width height [{\"title\" str \"backend\" \"auto\"|\"wayland\"|\"x11\"|\"cocoa\"|\"win32\"|\"web\"|\"tty\"|\"browser\"|\"headless\" \"scale\" 1..8 \"launch\" bool \"titlebar_h\" int>=0 \"close_right_w\" int>=0}]) -> {id,backend,w,h,scale,title,[url,port]}");
     SFNC("gfx/present", " win fb) -> true (uploads RGBA framebuffer to live window/display)");
     SFNC("gfx/poll-event", " win [timeout-ms]) -> event-map|nil (mouse/key/resize/close; default 0ms non-blocking, -1 block)");
     SFNC("gfx/push-event", " win event-map) -> true (injects normalized event into window queue)");
@@ -41006,6 +41442,36 @@ static Val *call_builtin_fast(u8 pid, cstr name, Val **args, uz argc, Env *env) 
       if (A0I >= 0 || sh == 0) return mki((i64)(ua >> sh));
       return mki((i64)(~((~ua) >> sh)));
     }
+    case PRIM_LIST_SET: {
+      CHK_AC(3, 3);
+      EXP_T(0, T_LIST); EXP_T(1, T_INT);
+      uz n = LL(args[0]);
+      i64 idx = A1I;
+      if (idx < 0) idx += (i64)n;
+      if (idx < 0 || (uz)idx >= n) RERR("list/set: index out of bounds");
+      Val *v = args[2];
+      if (args[0]->u.list.raw_bytes && v->type == T_INT && v->u.i >= 0 && v->u.i <= 255) {
+        Val *out = mkl_bytes_c(args[0]->u.list.raw_bytes, n);
+        out->u.list.raw_bytes[(uz)idx] = (u8)v->u.i;
+        return out;
+      }
+      Val *out = mkl();
+      FOR(i, n) lpush(out, (i == (uz)idx) ? v : LI(args[0], i));
+      return out;
+    }
+    case PRIM_RANGE: {
+      if (!check_argc("range", argc, 1, 2) || !expect_t("range", args[0], T_INT)) return V_NIL;
+      i64 st = 0, en = A0I;
+      if (argc == 2) {
+        if (!expect_t("range", args[1], T_INT)) return V_NIL;
+        st = A0I; en = A1I;
+      }
+      if (en > st && ((u64)en - (u64)st) > 1000000ULL)
+        RERR("range: length exceeds limit (1000000)");
+      Val *l = mkl();
+      for (i64 i = st; i < en; i++) lpush(l, mki(i));
+      return l;
+    }
     default:
       return V_UNHANDLED;
   }
@@ -41240,19 +41706,6 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
   }
 
   /* Lists */
-  FN("range") {
-    if (!check_argc("range", argc, 1, 2) || !expect_t("range", args[0], T_INT)) return V_NIL;
-    i64 st = 0, en = A0I;
-    if (argc == 2) {
-      if (!expect_t("range", args[1], T_INT)) return V_NIL;
-      st = A0I; en = A1I;
-    }
-    if (en > st && ((u64)en - (u64)st) > 1000000ULL)
-      RERR("range: length exceeds limit (1000000)");
-    Val *l = mkl();
-    for (i64 i = st; i < en; i++) lpush(l, mki(i));
-    return l;
-  }
   FN("list/repeat") {
     CHK_AC(2, 2); EXP_T(0, T_INT);
     i64 n = A0I;
@@ -41861,23 +42314,6 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
   /* Introspection */
   FN("sys/runtime") { CHK_AC(0, 0); return mks("c"); }
   FN("sys/shell")   { CHK_AC(0, 0); return mks("native-c"); }
-  FN("list/set") {
-    CHK_AC(3, 3);
-    EXP_T(0, T_LIST); EXP_T(1, T_INT);
-    uz n = LL(args[0]);
-    i64 idx = A1I;
-    if (idx < 0) idx += (i64)n;
-    if (idx < 0 || (uz)idx >= n) RERR("list/set: index out of bounds");
-    Val *v = args[2];
-    if (args[0]->u.list.raw_bytes && v->type == T_INT && v->u.i >= 0 && v->u.i <= 255) {
-      Val *out = mkl_bytes_c(args[0]->u.list.raw_bytes, n);
-      out->u.list.raw_bytes[(uz)idx] = (u8)v->u.i;
-      return out;
-    }
-    Val *out = mkl();
-    FOR(i, n) lpush(out, (i == (uz)idx) ? v : LI(args[0], i));
-    return out;
-  }
   FN("sys/os")      { CHK_AC(0, 0); return mks(CAP_OS); }
   FN("sys/arch")    { CHK_AC(0, 0); return mks(CAP_ARCH); }
   FN("sys/cwd") {
@@ -42764,7 +43200,33 @@ static Val *call_builtin_ext(cstr name, Val **args, uz argc, Env *env) {
   FN("list/unique") {
     REQ1(T_LIST);
     Val *out = mkl();
-    FOR(i, A0L.len) {
+    uz n = A0L.len;
+    int scalar_only = (n >= 16);
+    if (scalar_only) {
+      FOR(i, n) {
+        ValType t = A0L.items[i]->type;
+        if (t != T_STR && t != T_INT && t != T_BOOL && t != T_NIL && t != T_SYM) { scalar_only = 0; break; }
+      }
+    }
+    if (scalar_only) {
+      Val *seen = mkm();
+      char kbuf[48];
+      FOR(i, n) {
+        Val *el = A0L.items[i];
+        cstr sk; char *dyn = NULL;
+        if (el->type == T_STR) { dyn = (char *)malloc(el->u.str.len + 3); dyn[0] = 'S'; dyn[1] = ':'; memcpy(dyn + 2, el->u.str.s, el->u.str.len + 1); sk = dyn; }
+        else if (el->type == T_INT) { snprintf(kbuf, sizeof(kbuf), "I:%lld", (long long)el->u.i); sk = kbuf; }
+        else if (el->type == T_BOOL) { sk = el->u.b ? "B:1" : "B:0"; }
+        else if (el->type == T_NIL) { sk = "N:"; }
+        else { dyn = (char *)malloc(el->u.str.len + 3); dyn[0] = 'Y'; dyn[1] = ':'; memcpy(dyn + 2, el->u.str.s, el->u.str.len + 1); sk = dyn; }
+        int f = 0;
+        mget(seen, sk, &f);
+        if (!f) { mput(seen, sk, V_TRUE); lpush(out, el); }
+        free(dyn);
+      }
+      return out;
+    }
+    FOR(i, n) {
       Val *el = A0L.items[i];
       int dup = 0;
       FOR(j, LL(out)) {
@@ -42802,17 +43264,32 @@ static Val *call_builtin_ext(cstr name, Val **args, uz argc, Env *env) {
   }
   FN("list/distinct-by") {
     REQ_FL();
-    Val *out = mkl(), *seen = mkl();
+    Val *out = mkl(), *seen = mkl(), *seen_s = mkm();
+    char kbuf[48];
     FOR(i, A1L.len) {
       Val *el = A1L.items[i];
       Val *kv = callv(args[0], &el, 1, env);
       CHK_STOP();
-      int dup = 0;
-      FOR(j, LL(seen)) {
-        if (veq(kv, LI(seen, j))) { dup = 1; break; }
-        CHK_ERR();
+      ValType t = kv->type;
+      if (t == T_STR || t == T_INT || t == T_BOOL || t == T_NIL || t == T_SYM) {
+        cstr sk; char *dyn = NULL;
+        if (t == T_STR) { dyn = (char *)malloc(kv->u.str.len + 3); dyn[0] = 'S'; dyn[1] = ':'; memcpy(dyn + 2, kv->u.str.s, kv->u.str.len + 1); sk = dyn; }
+        else if (t == T_INT) { snprintf(kbuf, sizeof(kbuf), "I:%lld", (long long)kv->u.i); sk = kbuf; }
+        else if (t == T_BOOL) { sk = kv->u.b ? "B:1" : "B:0"; }
+        else if (t == T_NIL) { sk = "N:"; }
+        else { dyn = (char *)malloc(kv->u.str.len + 3); dyn[0] = 'Y'; dyn[1] = ':'; memcpy(dyn + 2, kv->u.str.s, kv->u.str.len + 1); sk = dyn; }
+        int f = 0;
+        mget(seen_s, sk, &f);
+        if (!f) { mput(seen_s, sk, V_TRUE); lpush(out, el); }
+        free(dyn);
+      } else {
+        int dup = 0;
+        FOR(j, LL(seen)) {
+          if (veq(kv, LI(seen, j))) { dup = 1; break; }
+          CHK_ERR();
+        }
+        if (!dup) { lpush(seen, kv); lpush(out, el); }
       }
-      if (!dup) { lpush(seen, kv); lpush(out, el); }
     }
     return out;
   }
@@ -57332,7 +57809,7 @@ static const char *const SHIMU_STAGE1_C0_LINES[] = {
   "    char *a = argv[i];\n",
   "    if (strcmp(a, \"--json\") == 0) { G_JSON = 1; i = i + 1; }\n",
   "    else if (strcmp(a, \"--check\") == 0) { check_only = 1; i = i + 1; }\n",
-  "    else if (strcmp(a, \"--version\") == 0) { s1_out_cstr(\"shimu 0.1.0 (runtime: stage1-elf64)\\n\"); return 0; }\n",
+  "    else if (strcmp(a, \"--version\") == 0) { s1_out_cstr(\"shimu 0.1.1 (runtime: stage1-elf64)\\n\"); return 0; }\n",
   "    else if (strcmp(a, \"-e\") == 0 && i + 1 < argc) { mode = 1; code = argv[i + 1]; i = i + 2; }\n",
   "    else if (strcmp(a, \"-p\") == 0 && i + 1 < argc) { mode = 1; print_res = 1; code = argv[i + 1]; i = i + 2; }\n",
   "    else if (strcmp(a, \"--allow\") == 0 && i + 1 < argc) { parse_cap_csv(argv[i + 1], 1); i = i + 2; }\n",
@@ -68547,21 +69024,17 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
 /* @doc-c-module C99 Evaluator, Macros & CLI | Tree-walking S-expression evaluator, lexical closures, AST macros, quasiquote, Markdown runner, and CLI flag/REPL entrypoint. */
 /* ---- Evaluator ----------------------------------------------------------- */
 
-static Val *call_closure_body(Val *callee, Val **args, uz argc) {
-  if (g_call_depth >= 150) RERR("recursion depth exceeded (limit: 150)");
-  Val *params = callee->u.fn.params;
-  Val *body = callee->u.fn.body;
-  Env *cenv = env_new(callee->u.fn.env);
+static int bind_fn_params_c(Env *cenv, Val *params, Val **args, uz argc, cstr who) {
   uz pi = 0, ai = 0, pn = LL(params);
   while (pi < pn) {
     Val *psym = LI(params, pi);
-    if (STREQ(SS(psym), "&")) {
+    if (psym->u.str.len == 1 && psym->u.str.s[0] == '&') {
       pi++;
-      if (pi >= pn) RERR("fn: missing rest parameter name after &");
+      if (pi >= pn) { rerr("fn: missing rest parameter name after &"); return 0; }
       Val *rsym = LI(params, pi);
       Val *rlist = mkl();
       while (ai < argc) lpush(rlist, args[ai++]);
-      env_def(cenv, SS(rsym), rlist);
+      env_def_sym_c(cenv, rsym, rlist);
       pi++;
       break;
     }
@@ -68570,13 +69043,23 @@ static Val *call_closure_body(Val *callee, Val **args, uz argc) {
       for (uz k = pi; k < pn; k++) {
         if (STREQ(SS(LI(params, k)), "&")) { req = k; is_var = 1; break; }
       }
-      if (is_var) RERR("fn: arity mismatch (expected at least %zu args, got %zu)", req, argc);
-      RERR("fn: arity mismatch (expected %zu args, got %zu)", pn, argc);
+      if (is_var) { rerr("%s: arity mismatch (expected at least %zu args, got %zu)", who, req, argc); return 0; }
+      rerr("%s: arity mismatch (expected %zu args, got %zu)", who, pn, argc);
+      return 0;
     }
-    env_def(cenv, SS(psym), args[ai++]);
+    env_def_sym_c(cenv, psym, args[ai++]);
     pi++;
   }
-  if (ai < argc) RERR("fn: too many arguments (got %zu)", argc);
+  if (ai < argc) { rerr("%s: too many arguments (got %zu)", who, argc); return 0; }
+  return 1;
+}
+
+static Val *call_closure_body(Val *callee, Val **args, uz argc) {
+  if (g_call_depth >= 150) RERR("recursion depth exceeded (limit: 150)");
+  Val *params = callee->u.fn.params;
+  Val *body = callee->u.fn.body;
+  Env *cenv = env_new(callee->u.fn.env);
+  if (!bind_fn_params_c(cenv, params, args, argc, "fn")) return V_NIL;
   int pushed = 0;
   if (g_call_depth < 1024) {
     g_call_stack[g_call_depth++] = callee->u.fn.name ? callee->u.fn.name : "<fn>";
@@ -68587,18 +69070,45 @@ static Val *call_closure_body(Val *callee, Val **args, uz argc) {
   gc_eroot_push(cenv);
   Val *res = V_NIL;
   g_eval_depth++;
-  FOR(i, LL(body)) {
-    res = eval_node(LI(body, i), cenv);
-    if (g_err) { g_eval_depth--; if (pushed) g_call_depth--; g_val_roots_len = vm_fn; g_env_roots_len = em_fn; return V_NIL; }
-    if (g_ctrl) {
-      if (g_ctrl == CTRL_RETURN) {
-        res = g_ctrl_val ? g_ctrl_val : V_NIL;
-        g_ctrl = CTRL_NONE; set_ctrl_val_c(V_NIL);
-        break;
+  for (;;) {
+    g_env_roots[em_fn] = cenv;
+    int did_recur = 0;
+    res = V_NIL;
+    FOR(i, LL(body)) {
+      res = eval_node(LI(body, i), cenv);
+      if (g_err) { g_eval_depth--; if (pushed) g_call_depth--; g_val_roots_len = vm_fn; g_env_roots_len = em_fn; return V_NIL; }
+      if (g_ctrl) {
+        if (g_ctrl == CTRL_RETURN) {
+          res = g_ctrl_val ? g_ctrl_val : V_NIL;
+          g_ctrl = CTRL_NONE; set_ctrl_val_c(V_NIL);
+          break;
+        }
+        if (g_ctrl == CTRL_RECUR) {
+          Val *rvals = g_ctrl_val;
+          g_ctrl = CTRL_NONE; g_ctrl_line = 0;
+          uz vm_rec = g_val_roots_len;
+          gc_vroot_push(rvals);
+          set_ctrl_val_c(V_NIL);
+          Env *nenv = env_new(callee->u.fn.env);
+          uz rargc = (rvals && rvals->type == T_LIST) ? LL(rvals) : (uz)0;
+          Val **rargv = (rvals && rvals->type == T_LIST && rargc > 0) ? list_ensure_items_c(rvals)->u.list.items : NULL;
+          int bok = bind_fn_params_c(nenv, params, rargv, rargc, "recur");
+          g_val_roots_len = vm_rec;
+          if (!bok) {
+            g_eval_depth--; if (pushed) g_call_depth--; g_val_roots_len = vm_fn; g_env_roots_len = em_fn;
+            return V_NIL;
+          }
+          cenv = nenv;
+          g_env_roots[em_fn] = cenv;
+          gc_maybe_collect_c();
+          did_recur = 1;
+          break;
+        }
+        rerr_stray_ctrl_c();
+        g_eval_depth--; if (pushed) g_call_depth--; g_val_roots_len = vm_fn; g_env_roots_len = em_fn; return V_NIL;
       }
-      rerr_stray_ctrl_c();
-      g_eval_depth--; if (pushed) g_call_depth--; g_val_roots_len = vm_fn; g_env_roots_len = em_fn; return V_NIL;
     }
+    if (!did_recur) break;
   }
   g_eval_depth--;
   if (pushed) g_call_depth--;
@@ -68791,6 +69301,21 @@ static Val *eval_node_inner(Val *node, Env *env);
 
 static Val *eval_node(Val *node, Env *env) {
   CHK_STOP();
+  if (!g_sig_any) {
+    ValType nt = node->type;
+    if (nt != T_LIST && nt != T_SYM) {
+      g_overwritable_last = NULL;
+      return node;
+    }
+    if (nt == T_SYM) {
+      int found = 0;
+      Val *v = env_get_sym_c(env, node, &found);
+      if (found) {
+        g_overwritable_last = NULL;
+        return v;
+      }
+    }
+  }
   if (g_eval_depth >= 650 || g_eval_depth + g_sh_ex >= 940) RERR("eval nesting depth exceeded (limit: 650)");
   uz vm = g_val_roots_len, em = g_env_roots_len;
   gc_vroot_push(node);
@@ -68891,7 +69416,7 @@ static Val *eval_node_inner(Val *node, Env *env) {
       return node;
     case T_SYM: {
       int found = 0;
-      Val *v = env_get(env, SS(node), &found);
+      Val *v = env_get_sym_c(env, node, &found);
       if (!found) { rerr_unbound_c(env, SS(node)); return V_NIL; }
       return v;
     }
@@ -69073,7 +69598,7 @@ static Val *eval_node_inner(Val *node, Env *env) {
             if (n != 3 || items[1]->type != T_SYM) RERR("def: expected (def sym expr)");
             Val *v = eval_node(items[2], env);
             CHK_STOP();
-            env_def(env, SS(items[1]), v);
+            env_def_sym_c(env, items[1], v);
             return v;
           }
           case KW_SET: {
@@ -69083,125 +69608,158 @@ static Val *eval_node_inner(Val *node, Env *env) {
             if (rhs->type == T_LIST && LL(rhs) >= 3) {
               Val **ritems = list_ensure_items_c(rhs)->u.list.items;
               uz rn = LL(rhs);
-              if (ritems[0]->type == T_SYM && ritems[0]->kw_id == KW_NONE && ritems[1]->type == T_SYM && STREQ(SS(ritems[1]), xname)) {
-                int opf = 0;
-                Val *opv = env_get(env, SS(ritems[0]), &opf);
-                u8 pid = (opf && opv->type == T_PRIM) ? opv->prim_id : PRIM_NONE;
-                int cow_op = (pid == PRIM_PUSH) ||
-                             (pid == PRIM_ASSOC && rn >= 4 && (rn % 2 == 0)) ||
-                             (pid == PRIM_DISSOC && rn == 3) ||
-                             (pid == PRIM_STR);
-                Env *slot_env = NULL; uz slot_idx = 0;
-                if (cow_op && env_find_slot(env, xname, &slot_env, &slot_idx)) {
-                  Val *old = slot_env->vals[slot_idx];
-                  int type_ok = (pid == PRIM_PUSH && old->type == T_LIST) ||
-                                ((pid == PRIM_ASSOC || pid == PRIM_DISSOC) && old->type == T_MAP) ||
-                                (pid == PRIM_STR && old->type == T_STR);
-                  if (type_ok && !(old->flags & (VF_IMMORTAL | VF_AST))) {
-                    uz vm_sw = g_val_roots_len;
-                    val_retain(old);
-                    gc_vroot_push(old);
-                    gc_vroot_push(opv);
-                    uz ac = rn - 2;
-                    Val *sargs[16];
-                    Val **cargs = (ac <= 16) ? sargs : (Val **)malloc(ac * sizeof(Val *));
-                    if (!cargs) abort();
-                    uz evaled = 0;
-                    for (; evaled < ac; evaled++) {
-                      cargs[evaled] = eval_node(ritems[evaled + 2], env);
-                      if (g_err || g_ctrl) break;
-                      val_retain(cargs[evaled]);
-                      gc_vroot_push(cargs[evaled]);
-                    }
-                    if (g_err || g_ctrl) {
-                      FOR(j, evaled) val_release(cargs[j]);
-                      if (cargs != sargs) free(cargs);
-                      val_release(old);
-                      g_val_roots_len = vm_sw;
-                      return V_NIL;
-                    }
-                    int self_alias = 0;
-                    FOR(j, ac) if (cargs[j] == old) { self_alias = 1; break; }
-                    u32 want_rc = (ow_last && old == ow_last) ? 3u : 2u;
-                    Env *cur_se = NULL; uz cur_si = 0;
-                    int same_slot = (env_find_slot(env, xname, &cur_se, &cur_si) &&
-                                     cur_se == slot_env && cur_si == slot_idx &&
-                                     slot_env->vals[slot_idx] == old);
-                    u32 prev_l = g_cur_line;
-                    if (rhs->line > 0) g_cur_line = rhs->line;
-                    if (same_slot && old->rc == want_rc && !self_alias) {
-                      if (pid == PRIM_PUSH) {
-                        old->u.list.lowered = NULL;
-                        FOR(j, ac) lpush(old, cargs[j]);
-                      } else if (pid == PRIM_ASSOC) {
-                        uz npairs = ac / 2;
-                        cstr sk[8]; char *sown[8];
-                        cstr *ks = (npairs <= 8) ? sk : (cstr *)malloc(npairs * sizeof(cstr));
-                        char **owns = (npairs <= 8) ? sown : (char **)malloc(npairs * sizeof(char *));
-                        if (!ks || !owns) abort();
-                        uz kdone = 0;
-                        for (; kdone < npairs; kdone++) {
-                          owns[kdone] = NULL;
-                          ks[kdone] = val_as_key_c(cargs[kdone * 2], &owns[kdone]);
-                          if (g_err) { free(owns[kdone]); break; }
-                        }
-                        if (!g_err) {
-                          FOR(ki, npairs) mput(old, ks[ki], cargs[ki * 2 + 1]);
-                        }
-                        FOR(ki, kdone) free(owns[ki]);
-                        if (ks != sk) free(ks);
-                        if (owns != sown) free(owns);
-                      } else if (pid == PRIM_DISSOC) {
-                        char *owned = NULL;
-                        cstr k = val_as_key_c(cargs[0], &owned);
-                        if (!g_err) mdel_inplace_c(old, k);
-                        free(owned);
-                      } else {
-                        int all_s = 1;
-                        FOR(j, ac) if (cargs[j]->type != T_STR) { all_s = 0; break; }
-                        if (all_s) {
-                          FOR(j, ac) str_append_inplace_c(old, SS(cargs[j]), SL(cargs[j]));
-                        } else {
-                          SB(tsb);
-                          int ok = 1;
-                          FOR(j, ac) {
-                            if (!val_to_sb(cargs[j], 0, &tsb)) { ok = 0; break; }
-                          }
-                          if (ok) str_append_inplace_c(old, tsb.data, tsb.len);
-                          free(tsb.data);
-                        }
+              if (ritems[0]->type == T_SYM && ritems[0]->kw_id == KW_NONE && ritems[1]->type == T_SYM && ritems[1]->u.str.s == xname) {
+                cstr r0 = SS(ritems[0]);
+                char c0 = r0[0];
+                if (c0 == 'p' || c0 == 'a' || c0 == 'd' || c0 == 's' || c0 == 'l') {
+                  int opf = 0;
+                  Val *opv = env_get_sym_c(env, ritems[0], &opf);
+                  u8 pid = (opf && opv->type == T_PRIM) ? opv->prim_id : PRIM_NONE;
+                  int cow_op = (pid == PRIM_PUSH) ||
+                               (pid == PRIM_LIST_SET && rn == 4) ||
+                               (pid == PRIM_ASSOC && rn >= 4 && (rn % 2 == 0)) ||
+                               (pid == PRIM_DISSOC && rn == 3) ||
+                               (pid == PRIM_STR);
+                  Env *slot_env = NULL; uz slot_idx = 0;
+                  if (cow_op && env_find_slot_interned(env, xname, items[1]->u.str.hash, &slot_env, &slot_idx)) {
+                    Val *old = slot_env->vals[slot_idx];
+                    int type_ok = ((pid == PRIM_PUSH || pid == PRIM_LIST_SET) && old->type == T_LIST) ||
+                                  ((pid == PRIM_ASSOC || pid == PRIM_DISSOC) && old->type == T_MAP) ||
+                                  (pid == PRIM_STR && old->type == T_STR);
+                    if (type_ok && !(old->flags & (VF_IMMORTAL | VF_AST))) {
+                      uz vm_sw = g_val_roots_len;
+                      val_retain(old);
+                      gc_vroot_push(old);
+                      gc_vroot_push(opv);
+                      uz ac = rn - 2;
+                      Val *sargs[16];
+                      Val **cargs = (ac <= 16) ? sargs : (Val **)malloc(ac * sizeof(Val *));
+                      if (!cargs) abort();
+                      uz evaled = 0;
+                      for (; evaled < ac; evaled++) {
+                        cargs[evaled] = eval_node(ritems[evaled + 2], env);
+                        if (g_err || g_ctrl) break;
+                        val_retain(cargs[evaled]);
+                        gc_vroot_push(cargs[evaled]);
                       }
+                      if (g_err || g_ctrl) {
+                        FOR(j, evaled) val_release(cargs[j]);
+                        if (cargs != sargs) free(cargs);
+                        val_release(old);
+                        g_val_roots_len = vm_sw;
+                        return V_NIL;
+                      }
+                      int self_alias = 0;
+                      FOR(j, ac) if (cargs[j] == old) { self_alias = 1; break; }
+                      u32 want_rc = (ow_last && old == ow_last) ? 3u : 2u;
+                      Env *cur_se = NULL; uz cur_si = 0;
+                      int same_slot = (env_find_slot_interned(env, xname, items[1]->u.str.hash, &cur_se, &cur_si) &&
+                                       cur_se == slot_env && cur_si == slot_idx &&
+                                       slot_env->vals[slot_idx] == old);
+                      u32 prev_l = g_cur_line;
+                      if (rhs->line > 0) g_cur_line = rhs->line;
+                      if (same_slot && old->rc == want_rc && !self_alias) {
+                        if (pid == PRIM_PUSH) {
+                          old->u.list.lowered = NULL;
+                          FOR(j, ac) lpush(old, cargs[j]);
+                        } else if (pid == PRIM_LIST_SET) {
+                          if (!expect_t("list/set", cargs[0], T_INT)) {
+                            /* g_err set */
+                          } else {
+                            uz ln = LL(old);
+                            i64 idx = cargs[0]->u.i;
+                            if (idx < 0) idx += (i64)ln;
+                            if (idx < 0 || (uz)idx >= ln) {
+                              rerr("list/set: index out of bounds");
+                            } else {
+                              old->u.list.lowered = NULL;
+                              Val *nv = cargs[1];
+                              if (old->u.list.raw_bytes) {
+                                if (nv->type == T_INT && nv->u.i >= 0 && nv->u.i <= 255) {
+                                  old->u.list.raw_bytes[(uz)idx] = (u8)nv->u.i;
+                                } else {
+                                  list_ensure_items_c(old);
+                                  val_retain(nv);
+                                  val_release(old->u.list.items[(uz)idx]);
+                                  old->u.list.items[(uz)idx] = nv;
+                                }
+                              } else {
+                                val_retain(nv);
+                                val_release(old->u.list.items[(uz)idx]);
+                                old->u.list.items[(uz)idx] = nv;
+                              }
+                            }
+                          }
+                        } else if (pid == PRIM_ASSOC) {
+                          uz npairs = ac / 2;
+                          cstr sk[8]; char *sown[8];
+                          cstr *ks = (npairs <= 8) ? sk : (cstr *)malloc(npairs * sizeof(cstr));
+                          char **owns = (npairs <= 8) ? sown : (char **)malloc(npairs * sizeof(char *));
+                          if (!ks || !owns) abort();
+                          uz kdone = 0;
+                          for (; kdone < npairs; kdone++) {
+                            owns[kdone] = NULL;
+                            ks[kdone] = val_as_key_c(cargs[kdone * 2], &owns[kdone]);
+                            if (g_err) { free(owns[kdone]); break; }
+                          }
+                          if (!g_err) {
+                            FOR(ki, npairs) mput(old, ks[ki], cargs[ki * 2 + 1]);
+                          }
+                          FOR(ki, kdone) free(owns[ki]);
+                          if (ks != sk) free(ks);
+                          if (owns != sown) free(owns);
+                        } else if (pid == PRIM_DISSOC) {
+                          char *owned = NULL;
+                          cstr k = val_as_key_c(cargs[0], &owned);
+                          if (!g_err) mdel_inplace_c(old, k);
+                          free(owned);
+                        } else {
+                          int all_s = 1;
+                          FOR(j, ac) if (cargs[j]->type != T_STR) { all_s = 0; break; }
+                          if (all_s) {
+                            FOR(j, ac) str_append_inplace_c(old, SS(cargs[j]), SL(cargs[j]));
+                          } else {
+                            SB(tsb);
+                            int ok = 1;
+                            FOR(j, ac) {
+                              if (!val_to_sb(cargs[j], 0, &tsb)) { ok = 0; break; }
+                            }
+                            if (ok) str_append_inplace_c(old, tsb.data, tsb.len);
+                            free(tsb.data);
+                          }
+                        }
+                        g_cur_line = prev_l;
+                        FOR(j, ac) val_release(cargs[j]);
+                        if (cargs != sargs) free(cargs);
+                        val_release(old);
+                        g_val_roots_len = vm_sw;
+                        if (g_err) return V_NIL;
+                        return old;
+                      }
+                      /* Fallback preserving exact left-to-right semantics when aliased or rebound */
+                      Val *sfull[17];
+                      Val **full = (ac + 1 <= 17) ? sfull : (Val **)malloc((ac + 1) * sizeof(Val *));
+                      if (!full) abort();
+                      full[0] = old;
+                      FOR(j, ac) full[j + 1] = cargs[j];
+                      Val *res = call_builtin_fast(pid, SS(opv), full, ac + 1, env);
                       g_cur_line = prev_l;
+                      if (full != sfull) free(full);
                       FOR(j, ac) val_release(cargs[j]);
                       if (cargs != sargs) free(cargs);
                       val_release(old);
                       g_val_roots_len = vm_sw;
-                      if (g_err) return V_NIL;
-                      return old;
+                      CHK_STOP();
+                      if (!env_set_sym_c(env, items[1], res)) RERR("set!: unbound symbol '%s'", xname);
+                      return res;
                     }
-                    /* Fallback preserving exact left-to-right semantics when aliased or rebound */
-                    Val *sfull[17];
-                    Val **full = (ac + 1 <= 17) ? sfull : (Val **)malloc((ac + 1) * sizeof(Val *));
-                    if (!full) abort();
-                    full[0] = old;
-                    FOR(j, ac) full[j + 1] = cargs[j];
-                    Val *res = call_builtin_fast(pid, SS(opv), full, ac + 1, env);
-                    g_cur_line = prev_l;
-                    if (full != sfull) free(full);
-                    FOR(j, ac) val_release(cargs[j]);
-                    if (cargs != sargs) free(cargs);
-                    val_release(old);
-                    g_val_roots_len = vm_sw;
-                    CHK_STOP();
-                    if (!env_set(env, xname, res)) RERR("set!: unbound symbol '%s'", xname);
-                    return res;
                   }
                 }
               }
             }
             Val *v = eval_node(items[2], env);
             CHK_STOP();
-            if (!env_set(env, xname, v))
+            if (!env_set_sym_c(env, items[1], v))
               RERR("set!: unbound symbol '%s'", xname);
             return v;
           }
@@ -69315,8 +69873,67 @@ static Val *eval_node_inner(Val *node, Env *env) {
           case KW_FOR: {
             if (n < 2 || items[1]->type != T_LIST || LL(items[1]) != 2 || LI(items[1], 0)->type != T_SYM)
               RERR("for: expected (for (sym seq) body...)");
-            cstr var = SS(LI(items[1], 0));
-            Val *seq = eval_node(LI(items[1], 1), env);
+            Val *var_sym = LI(items[1], 0);
+            Val *seq_expr = LI(items[1], 1);
+            /* Zero-allocation fast path for (for (sym (range ...)) body...) when range is not shadowed */
+            if (seq_expr->type == T_LIST && (LL(seq_expr) == 2 || LL(seq_expr) == 3) &&
+                LI(seq_expr, 0)->type == T_SYM && LI(seq_expr, 0)->kw_id == KW_NONE && !g_trace_path) {
+              int rf = 0;
+              Val *rfn = env_get_sym_c(env, LI(seq_expr, 0), &rf);
+              if (rf && rfn->type == T_PRIM && rfn->prim_id == PRIM_RANGE) {
+                uz rlen = LL(seq_expr);
+                Val *ra0 = eval_node(LI(seq_expr, 1), env);
+                CHK_STOP();
+                if (!expect_t("range", ra0, T_INT)) return V_NIL;
+                i64 st = 0, en = ra0->u.i;
+                if (rlen == 3) {
+                  uz vm_ra = g_val_roots_len;
+                  gc_vroot_push(ra0);
+                  Val *ra1 = eval_node(LI(seq_expr, 2), env);
+                  g_val_roots_len = vm_ra;
+                  CHK_STOP();
+                  if (!expect_t("range", ra1, T_INT)) return V_NIL;
+                  st = ra0->u.i; en = ra1->u.i;
+                }
+                if (en > st && ((u64)en - (u64)st) > 1000000ULL)
+                  RERR("range: length exceeds limit (1000000)");
+                uz vm_fr = g_val_roots_len, em_fr = g_env_roots_len;
+                uz lslot = g_val_roots_len;
+                gc_vroot_push(V_NIL);
+                gc_eroot_push(NULL);
+                Val *last = V_NIL;
+                for (i64 ri = st; ri < en; ri++) {
+                  g_env_roots[em_fr] = NULL;
+                  gc_maybe_collect_c();
+                  Env *fenv = env_new(env);
+                  env_def_sym_c(fenv, var_sym, mki(ri));
+                  g_env_roots[em_fr] = fenv;
+                  for (uz i = 2; i < n; i++) {
+                    Val *stmt = items[i];
+                    if (stmt->type == T_LIST && LL(stmt) == 3 && LI(stmt, 0)->type == T_SYM && LI(stmt, 0)->kw_id == KW_SET)
+                      g_overwritable_last = last;
+                    Val *v = eval_node(stmt, fenv);
+                    g_overwritable_last = NULL;
+                    if (g_err) { val_release(last); g_val_roots_len = vm_fr; g_env_roots_len = em_fr; return V_NIL; }
+                    if (g_ctrl) {
+                      if (g_ctrl == CTRL_BREAK) {
+                        Val *bv = g_ctrl_val ? g_ctrl_val : V_NIL;
+                        g_ctrl = CTRL_NONE; set_ctrl_val_c(V_NIL);
+                        val_release(last); g_val_roots_len = vm_fr; g_env_roots_len = em_fr; return bv;
+                      }
+                      if (g_ctrl == CTRL_CONTINUE) { g_ctrl = CTRL_NONE; set_ctrl_val_c(V_NIL); break; }
+                      val_release(last); g_val_roots_len = vm_fr; g_env_roots_len = em_fr; return V_NIL;
+                    }
+                    val_retain(v); val_release(last);
+                    last = v; g_val_roots[lslot] = last;
+                  }
+                }
+                val_release(last);
+                g_val_roots_len = vm_fr; g_env_roots_len = em_fr;
+                return last;
+              }
+            }
+            Val *seq = eval_node(seq_expr, env);
             CHK_STOP();
             if (!expect_t("for", seq, T_LIST)) return V_NIL;
             val_retain(seq);
@@ -69330,7 +69947,7 @@ static Val *eval_node_inner(Val *node, Env *env) {
               g_env_roots[em_fr] = NULL;
               gc_maybe_collect_c();
               Env *fenv = env_new(env);
-              env_def(fenv, var, LI(seq, k));
+              env_def_sym_c(fenv, var_sym, LI(seq, k));
               g_env_roots[em_fr] = fenv;
               for (uz i = 2; i < n; i++) {
                 Val *stmt = items[i];
@@ -69555,6 +70172,46 @@ static Val *eval_node_inner(Val *node, Env *env) {
       }
       Val *callee = eval_node(items[0], env);
       CHK_STOP();
+      /* Inline fast path for 2-arg integer primitives (+ - * < <= > >= = !=) */
+      if (n == 3 && callee->type == T_PRIM && !g_trace_path) {
+        u8 pid = callee->prim_id;
+        if (pid >= PRIM_ADD && pid <= PRIM_GE && pid != PRIM_DIV && pid != PRIM_MOD && pid != PRIM_MIN && pid != PRIM_MAX) {
+          Val *a0 = eval_node(items[1], env);
+          CHK_STOP();
+          Val *a1;
+          if (items[2]->type != T_LIST) {
+            a1 = eval_node(items[2], env);
+            CHK_STOP();
+          } else {
+            uz vm_p = g_val_roots_len;
+            gc_vroot_push(a0);
+            a1 = eval_node(items[2], env);
+            g_val_roots_len = vm_p;
+            CHK_STOP();
+          }
+          if (a0->type == T_INT && a1->type == T_INT) {
+            i64 x = a0->u.i, y = a1->u.i;
+            switch (pid) {
+              case PRIM_ADD: return mki((i64)((u64)x + (u64)y));
+              case PRIM_SUB: return mki((i64)((u64)x - (u64)y));
+              case PRIM_MUL: return mki((i64)((u64)x * (u64)y));
+              case PRIM_EQ:  return mk_bool(x == y);
+              case PRIM_NEQ: return mk_bool(x != y);
+              case PRIM_LT:  return mk_bool(x < y);
+              case PRIM_LE:  return mk_bool(x <= y);
+              case PRIM_GT:  return mk_bool(x > y);
+              case PRIM_GE:  return mk_bool(x >= y);
+              default: break;
+            }
+          }
+          Val *pargs[2] = { a0, a1 };
+          uz vm_p2 = g_val_roots_len;
+          gc_vroot_push(callee); gc_vroot_push(a0); gc_vroot_push(a1);
+          Val *pr = callv_direct(callee, pargs, 2, env);
+          g_val_roots_len = vm_p2;
+          return pr;
+        }
+      }
       uz vm_cl = g_val_roots_len;
       gc_vroot_push(callee);
       if (callee->type == T_MACRO) {
@@ -72121,7 +72778,7 @@ int main(int argc, char **argv) {
     char *a = argv[i];
     if (strcmp(a, "--json") == 0) { G_JSON = 1; i = i + 1; }
     else if (strcmp(a, "--check") == 0) { check_only = 1; i = i + 1; }
-    else if (strcmp(a, "--version") == 0) { s1_out_cstr("shimu 0.1.0 (runtime: stage1-elf64)\n"); return 0; }
+    else if (strcmp(a, "--version") == 0) { s1_out_cstr("shimu 0.1.1 (runtime: stage1-elf64)\n"); return 0; }
     else if (strcmp(a, "-e") == 0 && i + 1 < argc) { mode = 1; code = argv[i + 1]; i = i + 2; }
     else if (strcmp(a, "-p") == 0 && i + 1 < argc) { mode = 1; print_res = 1; code = argv[i + 1]; i = i + 2; }
     else if (strcmp(a, "--allow") == 0 && i + 1 < argc) { parse_cap_csv(argv[i + 1], 1); i = i + 2; }
@@ -74994,6 +75651,9 @@ main() {
     fi
     read_file_exact "$_file"
     _file_src=$RET
+    if [ "${#_file_src}" -ge 32768 ] && [ -t 2 ]; then
+      printf 'shimu: warning: running %s (%d KB) in pure POSIX sh interpreter (slow); install native C binary with: shimu --install --yes\n' "$_file" $((${#_file_src} / 1024)) >&2
+    fi
     script_path_push_sh "$_file"
     cli_run_source "$_file_src" "$_is_check" "$_is_md" 0
     ;;
@@ -75251,7 +75911,7 @@ if (-not $CliArgs) { $CliArgs = @() }
 $SelfPath = $env:SHIMU_SELF
 if (-not $SelfPath) { $SelfPath = Join-Path (Get-Location) "shimu.cmd" }
 $SelfDir = Split-Path -Parent $SelfPath
-$BuildId = "1287027810-3001405"
+$BuildId = "1004011152-3098564"
 
 $ForceWin = $false
 $ForceWeb = $false
@@ -75755,10 +76415,10 @@ public static class ShimuWinRt {
       if (a == "--json") jsonOut = true;
       else if (a == "--check") checkOnly = true;
       else if (a == "--md") isMd = true;
-      else if (a == "--version") { Console.WriteLine("shimu 0.1.0 (runtime: windows-dotnet)"); return 0; }
+      else if (a == "--version") { Console.WriteLine("shimu 0.1.1 (runtime: windows-dotnet)"); return 0; }
       else if (a == "--build-id") { Console.WriteLine(buildId); return 0; }
       else if (a == "-h" || a == "--help") {
-        Console.WriteLine("shimu 0.1.0 (runtime: windows-dotnet — stock Windows, zero Git Bash)");
+        Console.WriteLine("shimu 0.1.1 (runtime: windows-dotnet — stock Windows, zero Git Bash)");
         Console.WriteLine("Usage: shimu.cmd [options] [file.shimu | -] [args...]");
         Console.WriteLine("       shimu.cmd [options] -e|-p <code> [args...]");
         Console.WriteLine("       shimu.cmd --web   (launch offline Browser Studio)");
@@ -76627,6 +77287,7 @@ SHIMU_WIN_PS1_END
 (function (root) {
   'use strict';
 
+  const SHIMU_VERSION = '0.1.1';
   const I64_MASK = (1n << 64n) - 1n;
   const I64_SIGN = 1n << 63n;
   const I64_MIN = -9223372036854775808n;
@@ -76686,10 +77347,67 @@ SHIMU_WIN_PS1_END
   const TRUE = Object.freeze({ t: 'bool', v: true });
   const FALSE = Object.freeze({ t: 'bool', v: false });
   const mkBool = (b) => (b ? TRUE : FALSE);
-  const mkInt = (n) => ({ t: 'int', v: i64(n) });
+  const SMALL_INT_MIN = -128;
+  const SMALL_INT_MAX = 383;
+  const SMALL_INTS = new Array(SMALL_INT_MAX - SMALL_INT_MIN + 1);
+  for (let i = SMALL_INT_MIN; i <= SMALL_INT_MAX; i++) {
+    SMALL_INTS[i - SMALL_INT_MIN] = Object.freeze({ t: 'int', v: BigInt(i) });
+  }
+  function mkInt(n) {
+    if (typeof n === 'number') {
+      if (n >= SMALL_INT_MIN && n <= SMALL_INT_MAX && Number.isInteger(n)) return SMALL_INTS[n - SMALL_INT_MIN];
+      return { t: 'int', v: i64(n) };
+    }
+    if (typeof n === 'bigint') {
+      if (n >= -128n && n <= 383n) return SMALL_INTS[Number(n) - SMALL_INT_MIN];
+      if (n >= I64_MIN && n <= I64_MAX) return { t: 'int', v: n };
+    }
+    return { t: 'int', v: i64(n) };
+  }
   const mkStr = (s) => ({ t: 'str', v: String(s) });
   const mkSym = (s) => ({ t: 'sym', v: String(s) });
-  const mkList = (arr) => ({ t: 'list', v: Array.from(arr) });
+
+  class ListVal {
+    constructor(arr) { this.t = 'list'; this._a = arr; this._d = null; }
+    get v() {
+      if (this._a !== null) return this._a;
+      const chain = [];
+      let cur = this;
+      while (cur._a === null) { chain.push(cur._d); cur = cur._d.next; }
+      const clone = cur._a.slice();
+      for (let i = chain.length - 1; i >= 0; i--) {
+        const d = chain[i];
+        if (d.kind === 0) clone.length = d.oldLen;
+        else clone[d.idx] = d.oldVal;
+      }
+      this._a = clone;
+      this._d = null;
+      return clone;
+    }
+  }
+  const mkList = (arr) => new ListVal(Array.isArray(arr) ? arr.slice() : Array.from(arr));
+  const mkListOwn = (arr) => new ListVal(arr);
+
+  class MapVal {
+    constructor(m) { this.t = 'map'; this._m = m; this._d = null; }
+    get v() {
+      if (this._m !== null) return this._m;
+      const chain = [];
+      let cur = this;
+      while (cur._m === null) { chain.push(cur._d); cur = cur._d.next; }
+      const clone = new Map(cur._m);
+      for (let ci = chain.length - 1; ci >= 0; ci--) {
+        const undo = chain[ci].undo;
+        for (let ui = undo.length - 1; ui >= 0; ui--) {
+          const [k, had, ov] = undo[ui];
+          if (had) clone.set(k, ov); else clone.delete(k);
+        }
+      }
+      this._m = clone;
+      this._d = null;
+      return clone;
+    }
+  }
   const mkMap = (entries) => {
     const m = new Map();
     if (entries instanceof Map) {
@@ -76697,8 +77415,18 @@ SHIMU_WIN_PS1_END
     } else if (entries) {
       for (const [k, v] of entries) m.set(strToRawKey(String(k)), v);
     }
-    return { t: 'map', v: m };
+    return new MapVal(m);
   };
+  function valScalarKey(v) {
+    switch (v.t) {
+      case 'int':  return 'I:' + v.v;
+      case 'str':  return 'S:' + (v.bytes ? bytesToRawKey(v.bytes) : v.v);
+      case 'bool': return v.v ? 'B:1' : 'B:0';
+      case 'nil':  return 'N';
+      case 'sym':  return 'Y:' + v.v;
+      default:     return null;
+    }
+  }
   const isTruthy = (val) => !(val.t === 'nil' || (val.t === 'bool' && !val.v));
 
   class ShimuError extends Error {
@@ -76997,8 +77725,8 @@ SHIMU_WIN_PS1_END
 
   function u8ToVal(u8) {
     const arr = new Array(u8.length);
-    for (let i = 0; i < u8.length; i++) arr[i] = mkInt(u8[i]);
-    return mkList(arr);
+    for (let i = 0; i < u8.length; i++) arr[i] = SMALL_INTS[u8[i] - SMALL_INT_MIN];
+    return mkListOwn(arr);
   }
 
   function bytesToHex(u8) {
@@ -78005,25 +78733,42 @@ SHIMU_WIN_PS1_END
       }
       return a[idx];
     });
-    defB('push', '(push xs item) -> list', (xs) => mkList([...reqT('push', xs[0], 'list').v, xs[1]]));
+    defB('push', '(push xs item ...) -> list', (xs) => {
+      if (xs.length < 2) throw new ShimuError('push: expected at least 2 args');
+      const lv = reqT('push', xs[0], 'list');
+      const arr = lv.v;
+      const oldLen = arr.length;
+      for (let i = 1; i < xs.length; i++) arr.push(xs[i]);
+      const nl = mkListOwn(arr);
+      lv._a = null;
+      lv._d = { kind: 0, next: nl, oldLen };
+      return nl;
+    });
     defB('concat', '(concat xs ...) -> list', (xs) => mkList(xs.flatMap((x) => reqT('concat', x, 'list').v)));
     defB('range', '(range [start] end [step]) -> list', (xs) => {
       let s = 0n, e = 0n, step = 1n;
       if (xs.length === 1) e = reqT('range', xs[0], 'int').v;
       else { s = reqT('range', xs[0], 'int').v; e = reqT('range', xs[1], 'int').v; if (xs[2]) step = reqT('range', xs[2], 'int').v; }
       if (step === 0n) throw new ShimuError('range: step must not be 0');
+      if (step > 0n && e > s && ((e - s + step - 1n) / step) > 1000000n) throw new ShimuError('range: length exceeds limit (1000000)');
+      if (step < 0n && s > e && ((s - e - step - 1n) / (-step)) > 1000000n) throw new ShimuError('range: length exceeds limit (1000000)');
       const out = [];
       for (let i = s; step > 0n ? i < e : i > e; i += step) out.push(mkInt(i));
-      return mkList(out);
+      return mkListOwn(out);
     });
     defB('list/last', '(list/last xs) -> val|nil', (xs) => { const a = reqT('list/last', xs[0], 'list').v; return a.length ? a[a.length - 1] : NIL; });
     defB('list/set', '(list/set xs idx val) -> list', (xs) => {
-      const a = reqT('list/set', xs[0], 'list').v;
+      const lv = reqT('list/set', xs[0], 'list');
+      const a = lv.v;
       let idx = Number(reqT('list/set', xs[1], 'int').v);
       if (idx < 0) idx += a.length;
       if (idx < 0 || idx >= a.length) throw new ShimuError('list/set: index out of bounds');
-      const out = a.slice(); out[idx] = xs[2];
-      return mkList(out);
+      const oldVal = a[idx];
+      a[idx] = xs[2];
+      const nl = mkListOwn(a);
+      lv._a = null;
+      lv._d = { kind: 1, next: nl, idx, oldVal };
+      return nl;
     });
     defB('list/reverse', '(list/reverse xs) -> list', (xs) => mkList([...reqT('list/reverse', xs[0], 'list').v].reverse()));
     defB('list/slice', '(list/slice xs start [end]) -> list', (xs) => {
@@ -78060,9 +78805,16 @@ SHIMU_WIN_PS1_END
     });
     defB('list/contains?', '(list/contains? xs item) -> bool', (xs) => mkBool(reqT('list/contains?', xs[0], 'list').v.some((el) => deepEq(el, xs[1]))));
     defB('list/unique', '(list/unique xs) -> list', (xs) => {
-      const out = [];
-      for (const el of reqT('list/unique', xs[0], 'list').v) if (!out.some((x) => deepEq(x, el))) out.push(el);
-      return mkList(out);
+      const seenS = new Set(), seenC = [], out = [];
+      for (const el of reqT('list/unique', xs[0], 'list').v) {
+        const sk = valScalarKey(el);
+        if (sk !== null) {
+          if (!seenS.has(sk)) { seenS.add(sk); out.push(el); }
+        } else if (!seenC.some((x) => deepEq(x, el))) {
+          seenC.push(el); out.push(el);
+        }
+      }
+      return mkListOwn(out);
     });
     defB('list/sum', '(list/sum xs) -> int', (xs) => mkInt(reqT('list/sum', xs[0], 'list').v.reduce((a, x) => a + reqT('list/sum', x, 'int').v, 0n)));
     defB('list/zip', '(list/zip xs ys) -> list', (xs) => {
@@ -78088,9 +78840,18 @@ SHIMU_WIN_PS1_END
       if (xs.length < 3 || (xs.length - 1) % 2 !== 0) {
         throw new ShimuError('assoc: expected (assoc map k v ...)');
       }
-      const m = mkMap(reqT('assoc', xs[0], 'map').v);
-      for (let i = 1; i < xs.length; i += 2) m.v.set(valToMapKey(xs[i]), xs[i + 1]);
-      return m;
+      const mv = reqT('assoc', xs[0], 'map');
+      const base = mv.v;
+      const undo = [];
+      for (let i = 1; i < xs.length; i += 2) {
+        const k = valToMapKey(xs[i]);
+        undo.push([k, base.has(k), base.get(k)]);
+        base.set(k, xs[i + 1]);
+      }
+      const nm = new MapVal(base);
+      mv._m = null;
+      mv._d = { next: nm, undo };
+      return nm;
     });
     defB('dissoc', '(dissoc m k ...) -> map', (xs) => {
       const m = mkMap(reqT('dissoc', xs[0], 'map').v);
@@ -78634,9 +79395,10 @@ SHIMU_WIN_PS1_END
         else if (wave === 'noise') { rng = (Math.imul(rng, 1664525) + 1013904223) | 0; v = ((rng >>> 16) / 32768) - 1; }
         else v = Math.sin(2 * Math.PI * ph);
         const env = (i < 64 ? i / 64 : (i > ns - 64 ? (ns - i) / 64 : 1));
-        out[i] = mkInt(Math.max(-32768, Math.min(32767, Math.round(v * env * (amp / 1000) * 32767))));
+        const sv = Math.max(-32768, Math.min(32767, Math.round(v * env * (amp / 1000) * 32767)));
+        out[i] = (sv >= SMALL_INT_MIN && sv <= SMALL_INT_MAX) ? SMALL_INTS[sv - SMALL_INT_MIN] : { t: 'int', v: BigInt(sv) };
       }
-      return mkList(out);
+      return mkListOwn(out);
     });
     defB('audio/mix', '(audio/mix tracks [gain-permille]) -> sample-list', (xs) => {
       const tracks = reqT('audio/mix', xs[0], 'list').v;
@@ -78662,9 +79424,7 @@ SHIMU_WIN_PS1_END
       dv.setUint32(28, sr * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
       buf.set([100,97,116,97], 36); dv.setUint32(40, dsz, true);
       for (let i = 0; i < ls.length; i++) dv.setInt16(44 + i * 2, Number(ls[i].v) | 0, true);
-      const res = new Array(buf.length);
-      for (let i = 0; i < buf.length; i++) res[i] = mkInt(buf[i]);
-      return mkList(res);
+      return u8ToVal(buf);
     });
     defB('audio/open', '(audio/open [opts]) -> stream', (xs) => {
       const o = xs.length >= 1 && xs[0].t === 'map' ? xs[0].v : new Map();
@@ -78860,10 +79620,18 @@ SHIMU_WIN_PS1_END
     function gfxFillRect(fb, x, y, w, h, c) {
       if (w <= 0 || h <= 0) return;
       const x0 = Math.max(0, x), y0 = Math.max(0, y), x1 = Math.min(fb.w, x + w), y1 = Math.min(fb.h, y + h);
-      for (let ry = y0; ry < y1; ry++) {
-        const base = ry * fb.w;
-        if ((c & 255) === 255) for (let rx = x0; rx < x1; rx++) fb.px[base + rx] = c >>> 0;
-        else for (let rx = x0; rx < x1; rx++) fb.px[base + rx] = gfxBlend(fb.px[base + rx], c);
+      if (x0 >= x1 || y0 >= y1) return;
+      const cu = c >>> 0;
+      if ((cu & 255) === 255) {
+        for (let ry = y0; ry < y1; ry++) {
+          const base = ry * fb.w;
+          fb.px.fill(cu, base + x0, base + x1);
+        }
+      } else {
+        for (let ry = y0; ry < y1; ry++) {
+          const base = ry * fb.w;
+          for (let rx = x0; rx < x1; rx++) fb.px[base + rx] = gfxBlend(fb.px[base + rx], cu);
+        }
       }
     }
     function gfxLine(fb, x0, y0, x1, y1, c, th) {
@@ -79379,6 +80147,1364 @@ SHIMU_WIN_PS1_END
       return mkInt(frame);
     });
 
+    // ---- Tier-1 Parity Builtins (Core, Random, Audio, List, Str, Map, Set, Math, Bit, Path, Glob, JSON, UTF-8, Bytes, Sys) ----
+    // Core
+    defB('type', '(type x) -> str', (xs) => {
+      if (xs.length !== 1) throw new ShimuError('type: expected 1 arg, got ' + xs.length);
+      const t = xs[0].t;
+      return mkStr(t === 'builtin' ? 'fn' : t);
+    });
+    defB('macro?', '(macro? x) -> bool', (xs) => mkBool(xs[0] && xs[0].t === 'macro'));
+    defB('entries', '(entries m) -> list', (xs) => {
+      const m = reqT('entries', xs[0], 'map').v;
+      const out = [];
+      for (const [k, v] of m) out.push(mkList([mkStrFromBytes(rawKeyToBytes(k)), v]));
+      return mkList(out);
+    });
+    defB('get-in', '(get-in m path [default]) -> val', (xs) => {
+      const path = reqT('get-in', xs[1], 'list').v;
+      const defv = xs.length >= 3 ? xs[2] : NIL;
+      let cur = xs[0];
+      for (const seg of path) {
+        if (cur.t === 'map') {
+          const k = valToMapKey(seg);
+          if (!cur.v.has(k)) return defv;
+          cur = cur.v.get(k);
+        } else if (cur.t === 'list') {
+          if (seg.t !== 'int') return defv;
+          const idx = Number(seg.v);
+          if (idx < 0 || idx >= cur.v.length) return defv;
+          cur = cur.v[idx];
+        } else {
+          return defv;
+        }
+      }
+      return cur;
+    });
+    function assocInRec(cur, path, idx, val) {
+      const key = path[idx];
+      const base = (cur && cur.t === 'map') ? mkMap(cur.v) : mkMap();
+      const k = valToMapKey(key);
+      if (idx === path.length - 1) {
+        base.v.set(k, val);
+      } else {
+        base.v.set(k, assocInRec(base.v.has(k) ? base.v.get(k) : NIL, path, idx + 1, val));
+      }
+      return base;
+    }
+    defB('assoc-in', '(assoc-in m path val) -> map', (xs) => {
+      const path = reqT('assoc-in', xs[1], 'list').v;
+      if (path.length === 0) return xs[2];
+      return assocInRec(xs[0], path, 0, xs[2]);
+    });
+    defB('update', '(update data k f) -> new data with (f old)', (xs, env) => {
+      if (xs.length !== 3) throw new ShimuError('update: expected 3 args, got ' + xs.length);
+      const fn = xs[2];
+      if (!fn || (fn.t !== 'fn' && fn.t !== 'builtin')) throw new ShimuError('update: expected callable');
+      if (xs[0].t === 'list') {
+        const idx = gi('update', xs[1]);
+        const arr = xs[0].v.slice();
+        if (idx < 0 || idx >= arr.length) throw new ShimuError('update: list index out of range');
+        arr[idx] = callFn(fn, [arr[idx]], env);
+        return mkList(arr);
+      }
+      const m = xs[0].t === 'nil' ? mkMap() : mkMap(reqT('update', xs[0], 'map').v);
+      const k = valToMapKey(xs[1]);
+      const cur = m.v.has(k) ? m.v.get(k) : NIL;
+      m.v.set(k, callFn(fn, [cur], env));
+      return m;
+    });
+    defB('update-in', '(update-in data path f) -> new data with (f old)', (xs, env) => {
+      if (xs.length !== 3) throw new ShimuError('update-in: expected 3 args, got ' + xs.length);
+      const path = reqT('update-in', xs[1], 'list').v;
+      const fn = xs[2];
+      if (!fn || (fn.t !== 'fn' && fn.t !== 'builtin')) throw new ShimuError('update-in: expected callable');
+      if (path.length === 0) throw new ShimuError('update-in: path must be non-empty');
+      let cur = xs[0];
+      for (const seg of path) {
+        if (cur && cur.t === 'map') { const k = valToMapKey(seg); cur = cur.v.has(k) ? cur.v.get(k) : NIL; }
+        else { cur = NIL; break; }
+      }
+      const nv = callFn(fn, [cur], env);
+      return assocInRec(xs[0], path, 0, nv);
+    });
+    defB('select-keys', '(select-keys m ks) -> map', (xs) => {
+      const m = reqT('select-keys', xs[0], 'map').v;
+      const ks = reqT('select-keys', xs[1], 'list').v;
+      const out = mkMap();
+      for (const kv of ks) { const k = valToMapKey(kv); if (m.has(k)) out.v.set(k, m.get(k)); }
+      return out;
+    });
+    defB('omit-keys', '(omit-keys m ks) -> map', (xs) => {
+      const m = mkMap(reqT('omit-keys', xs[0], 'map').v);
+      const ks = reqT('omit-keys', xs[1], 'list').v;
+      for (const kv of ks) m.v.delete(valToMapKey(kv));
+      return m;
+    });
+    defB('zip-map', '(zip-map ks vs) -> map', (xs) => {
+      const ks = reqT('zip-map', xs[0], 'list').v, vs = reqT('zip-map', xs[1], 'list').v;
+      const n = Math.min(ks.length, vs.length), m = mkMap();
+      for (let i = 0; i < n; i++) m.v.set(valToMapKey(ks[i]), vs[i]);
+      return m;
+    });
+    defB('dbg', '(dbg label val) -> val', (xs) => {
+      if (xs.length === 1) { stderr.push('[dbg] ' + valToStr(xs[0], true) + '\n'); return xs[0]; }
+      stderr.push('[dbg ' + valToStr(xs[0], false) + '] ' + valToStr(xs[1], true) + '\n');
+      return xs[1];
+    });
+    defB('assert-eq', '(assert-eq actual expected [msg]) -> true', (xs) => {
+      if (!deepEq(xs[0], xs[1])) {
+        const prefix = xs[2] ? valToStr(xs[2], false) + ': ' : '';
+        throw new ShimuError(prefix + 'expected ' + valToStr(xs[1], true) + ', got ' + valToStr(xs[0], true));
+      }
+      return TRUE;
+    });
+
+    // Deterministic SplitMix64 PRNG & UUID
+    let randState = 0n, randSeeded = false;
+    function randNextU64() {
+      if (!randSeeded) {
+        randSeeded = true;
+        randState = (BigInt(Math.floor(Date.now() / 1000)) * 6364136223846793005n + 1442695040888963407n) & I64_MASK;
+      }
+      randState = (randState + 0x9e3779b97f4a7c15n) & I64_MASK;
+      let z = randState;
+      z = ((z ^ (z >> 30n)) * 0xbf58476d1ce4e5b9n) & I64_MASK;
+      z = ((z ^ (z >> 27n)) * 0x94d049bb133111ebn) & I64_MASK;
+      return (z ^ (z >> 31n)) & I64_MASK;
+    }
+    defB('rand/seed', '(rand/seed n) -> nil', (xs) => {
+      if (xs.length !== 1) throw new ShimuError('rand/seed: expected 1 arg');
+      randState = BigInt.asUintN(64, reqT('rand/seed', xs[0], 'int').v);
+      randSeeded = true;
+      return NIL;
+    });
+    defB('rand/int', '(rand/int [lo] hi) -> int', (xs) => {
+      let lo = 0n, hi = 0n;
+      if (xs.length === 1) { hi = reqT('rand/int', xs[0], 'int').v; }
+      else if (xs.length === 2) { lo = reqT('rand/int', xs[0], 'int').v; hi = reqT('rand/int', xs[1], 'int').v; }
+      else throw new ShimuError('rand/int: expected 1 or 2 args');
+      if (hi <= lo) throw new ShimuError('rand/int: hi must be > lo');
+      const uspan = hi - lo;
+      if (uspan > I64_MAX) throw new ShimuError('rand/int: range overflow');
+      const u63 = randNextU64() & 0x7fffffffffffffffn;
+      return mkInt(lo + (u63 % uspan));
+    });
+    defB('uuid/v4', '(uuid/v4) -> str', () => {
+      const b = new Uint8Array(16);
+      if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+        crypto.getRandomValues(b);
+      } else {
+        const r1 = randNextU64(), r2 = randNextU64();
+        for (let i = 0; i < 8; i++) { b[i] = Number((r1 >> BigInt(i * 8)) & 0xffn); b[i + 8] = Number((r2 >> BigInt(i * 8)) & 0xffn); }
+      }
+      b[6] = (b[6] & 0x0f) | 0x40;
+      b[8] = (b[8] & 0x3f) | 0x80;
+      const h = bytesToHex(b);
+      return mkStr(h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20));
+    });
+    defB('uuid/valid?', '(uuid/valid? s) -> bool', (xs) => {
+      const s = reqT('uuid/valid?', xs[0], 'str').v;
+      return mkBool(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(s));
+    });
+
+    // Audio parity: audio/seq & audio/wav-decode
+    function audioSynthOne(wave, sr, dur, amp, freqHz, seedVal, outArr) {
+      const ns = Math.floor(sr * dur / 1000);
+      if (ns <= 0) return;
+      let rng = (seedVal | 0) || 1;
+      for (let i = 0; i < ns; i++) {
+        const ph = (i * freqHz / sr) % 1;
+        let v = 0;
+        if (wave === 'square') v = ph < 0.5 ? 1 : -1;
+        else if (wave === 'saw') v = 2 * ph - 1;
+        else if (wave === 'triangle') v = ph < 0.5 ? (4 * ph - 1) : (3 - 4 * ph);
+        else if (wave === 'noise') { rng = (Math.imul(rng, 1664525) + 1013904223) | 0; v = ((rng >>> 16) / 32768) - 1; }
+        else v = Math.sin(2 * Math.PI * ph);
+        const env = (i < 64 ? i / 64 : (i > ns - 64 ? (ns - i) / 64 : 1));
+        outArr.push(mkInt(Math.max(-32768, Math.min(32767, Math.round(v * env * (amp / 1000) * 32767)))));
+      }
+    }
+    defB('audio/seq', '(audio/seq mml [opts]) -> sample-list', (xs) => {
+      if (xs.length < 1 || xs.length > 2) throw new ShimuError('audio/seq: expected 1 or 2 args');
+      const mml = reqT('audio/seq', xs[0], 'str').v;
+      const m = xs.length === 2 ? reqT('audio/seq', xs[1], 'map').v : new Map();
+      const wave = m.has('wave') ? reqT('audio/seq', m.get('wave'), 'str').v : 'sine';
+      const sr = m.has('sample_rate') ? gi('audio/seq', m.get('sample_rate')) : 22050;
+      if (sr < 8000 || sr > 48000) throw new ShimuError('audio/seq: sample_rate must be 8000..48000');
+      const amp = m.has('amp') ? gi('audio/seq', m.get('amp')) : 500;
+      const seedVal = m.has('seed') ? gi('audio/seq', m.get('seed')) : 1;
+      let baseDur = 150;
+      if (m.has('tempo')) {
+        const tempo = gi('audio/seq', m.get('tempo'));
+        if (tempo < 20 || tempo > 600) throw new ShimuError('audio/seq: tempo must be 20..600');
+        baseDur = Math.floor(60000 / tempo);
+      }
+      if (m.has('duration_ms')) {
+        baseDur = gi('audio/seq', m.get('duration_ms'));
+        if (baseDur < 1 || baseDur > 60000) throw new ShimuError('audio/seq: duration_ms must be 1..60000');
+      }
+      const tokens = mml.split(/[ \t\r\n]+/).filter((t) => t.length > 0);
+      const out = [];
+      let total = 0;
+      for (const tok of tokens) {
+        const ci = tok.indexOf(':');
+        const notePart = ci >= 0 ? tok.slice(0, ci) : tok;
+        let dur = baseDur;
+        if (ci >= 0) {
+          const ds = tok.slice(ci + 1);
+          if (!/^[0-9]+$/.test(ds)) throw new ShimuError("audio/seq: invalid step duration in '" + tok + "'");
+          dur = Number(ds);
+          if (dur < 1 || dur > 60000) throw new ShimuError("audio/seq: invalid step duration in '" + tok + "'");
+        }
+        const ns = Math.floor(sr * dur / 1000);
+        if (total + ns > 2646000) throw new ShimuError('audio/seq: output exceeds 2646000 sample limit');
+        total += ns;
+        if (notePart === 'R' || notePart === 'r' || notePart === '-') {
+          for (let k = 0; k < ns; k++) out.push(mkInt(0));
+        } else {
+          const freqHz = audioNoteToMhz(mkStr(notePart)) / 1000;
+          audioSynthOne(wave, sr, dur, amp, freqHz, seedVal, out);
+        }
+      }
+      return mkList(out);
+    });
+    defB('audio/wav-decode', '(audio/wav-decode wav-bytes) -> {sample_rate,channels,bits,samples}', (xs) => {
+      const buf = valToU8('audio/wav-decode', xs[0]);
+      if (buf.length < 44 || buf.length > 16777216) throw new ShimuError('audio/wav-decode: invalid WAV size');
+      if (buf[0] !== 82 || buf[1] !== 73 || buf[2] !== 70 || buf[3] !== 70 ||
+          buf[8] !== 87 || buf[9] !== 65 || buf[10] !== 86 || buf[11] !== 69) {
+        throw new ShimuError('audio/wav-decode: missing RIFF/WAVE header');
+      }
+      const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      let pos = 12, fmtFound = false, dataOff = -1, dataLen = 0;
+      let audioFmt = 0, ch = 0, sr = 0, bits = 0;
+      while (pos + 8 <= buf.length) {
+        const id = String.fromCharCode(buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]);
+        const csz = dv.getUint32(pos + 4, true);
+        pos += 8;
+        if (pos + csz > buf.length) throw new ShimuError('audio/wav-decode: truncated chunk');
+        if (id === 'fmt ') {
+          if (csz < 16) throw new ShimuError('audio/wav-decode: truncated fmt chunk');
+          audioFmt = dv.getUint16(pos, true);
+          ch = dv.getUint16(pos + 2, true);
+          sr = dv.getUint32(pos + 4, true);
+          bits = dv.getUint16(pos + 14, true);
+          fmtFound = true;
+        } else if (id === 'data') {
+          dataOff = pos; dataLen = csz;
+        }
+        pos += csz + (csz & 1);
+      }
+      if (!fmtFound || dataOff < 0) throw new ShimuError('audio/wav-decode: missing fmt or data chunk');
+      if (audioFmt !== 1 || bits !== 16 || (ch !== 1 && ch !== 2)) throw new ShimuError('audio/wav-decode: only 16-bit PCM mono/stereo supported');
+      const ns = Math.floor(dataLen / 2);
+      if (ns > 2646000) throw new ShimuError('audio/wav-decode: exceeds 2646000 sample limit');
+      const samples = new Array(ns);
+      for (let i = 0; i < ns; i++) samples[i] = mkInt(dv.getInt16(dataOff + i * 2, true));
+      return mkMap([['sample_rate', mkInt(sr)], ['channels', mkInt(ch)], ['bits', mkInt(bits)], ['samples', mkList(samples)]]);
+    });
+
+    // Complete List Parity (54/54)
+    defB('list/take-last', '(list/take-last xs n) -> list', (xs) => {
+      const a = reqT('list/take-last', xs[0], 'list').v;
+      const n = Math.max(0, Number(reqT('list/take-last', xs[1], 'int').v));
+      return mkList(n === 0 ? [] : a.slice(Math.max(0, a.length - n)));
+    });
+    defB('list/drop-last', '(list/drop-last xs n) -> list', (xs) => {
+      const a = reqT('list/drop-last', xs[0], 'list').v;
+      const n = Math.max(0, Number(reqT('list/drop-last', xs[1], 'int').v));
+      return mkList(a.slice(0, Math.max(0, a.length - n)));
+    });
+    defB('list/split-at', '(list/split-at xs n) -> (take drop)', (xs) => {
+      const a = reqT('list/split-at', xs[0], 'list').v;
+      const n = Math.max(0, Number(reqT('list/split-at', xs[1], 'int').v));
+      return mkList([mkList(a.slice(0, n)), mkList(a.slice(n))]);
+    });
+    defB('list/all?', '(list/all? pred xs) -> bool', (xs, env) => mkBool(reqT('list/all?', xs[1], 'list').v.every((el) => isTruthy(callFn(xs[0], [el], env)))));
+    defB('list/any?', '(list/any? pred xs) -> bool', (xs, env) => mkBool(reqT('list/any?', xs[1], 'list').v.some((el) => isTruthy(callFn(xs[0], [el], env)))));
+    defB('list/find', '(list/find pred xs) -> val', (xs, env) => {
+      for (const el of reqT('list/find', xs[1], 'list').v) if (isTruthy(callFn(xs[0], [el], env))) return el;
+      return NIL;
+    });
+    defB('list/find-index', '(list/find-index pred xs) -> int', (xs, env) => {
+      const a = reqT('list/find-index', xs[1], 'list').v;
+      for (let i = 0; i < a.length; i++) if (isTruthy(callFn(xs[0], [a[i]], env))) return mkInt(i);
+      return mkInt(-1);
+    });
+    defB('list/index-of', '(list/index-of xs item) -> int', (xs) => {
+      const a = reqT('list/index-of', xs[0], 'list').v;
+      for (let i = 0; i < a.length; i++) if (deepEq(a[i], xs[1])) return mkInt(i);
+      return mkInt(-1);
+    });
+    defB('list/count', '(list/count pred xs) -> int', (xs, env) => {
+      let c = 0;
+      for (const el of reqT('list/count', xs[1], 'list').v) if (isTruthy(callFn(xs[0], [el], env))) c++;
+      return mkInt(c);
+    });
+    defB('list/compact', '(list/compact xs) -> list', (xs) => mkList(reqT('list/compact', xs[0], 'list').v.filter((el) => isTruthy(el))));
+    defB('list/dedupe', '(list/dedupe xs) -> list', (xs) => {
+      const a = reqT('list/dedupe', xs[0], 'list').v, out = [];
+      for (const el of a) if (out.length === 0 || !deepEq(out[out.length - 1], el)) out.push(el);
+      return mkList(out);
+    });
+    defB('list/reject', '(list/reject pred xs) -> list', (xs, env) => mkList(reqT('list/reject', xs[1], 'list').v.filter((el) => !isTruthy(callFn(xs[0], [el], env)))));
+    defB('list/chunk', '(list/chunk xs n) -> list', (xs) => {
+      const a = reqT('list/chunk', xs[0], 'list').v, n = gi('list/chunk', xs[1]);
+      if (n <= 0) throw new ShimuError('list/chunk: size must be > 0');
+      const out = [];
+      for (let i = 0; i < a.length; i += n) out.push(mkList(a.slice(i, i + n)));
+      return mkList(out);
+    });
+    defB('list/window', '(list/window xs n) -> list', (xs) => {
+      const a = reqT('list/window', xs[0], 'list').v, n = gi('list/window', xs[1]);
+      if (n <= 0) throw new ShimuError('list/window: size must be > 0');
+      const out = [];
+      for (let i = 0; i + n <= a.length; i++) out.push(mkList(a.slice(i, i + n)));
+      return mkList(out);
+    });
+    defB('list/flatten-deep', '(list/flatten-deep xs) -> list', (xs) => {
+      const out = [];
+      function rec(arr) { for (const el of arr) { if (el.t === 'list') rec(el.v); else out.push(el); } }
+      rec(reqT('list/flatten-deep', xs[0], 'list').v);
+      return mkList(out);
+    });
+    defB('list/group-by', '(list/group-by key-fn xs) -> map', (xs, env) => {
+      const m = mkMap();
+      for (const el of reqT('list/group-by', xs[1], 'list').v) {
+        const k = valToMapKey(callFn(xs[0], [el], env));
+        if (!m.v.has(k)) m.v.set(k, mkList([]));
+        m.v.get(k).v.push(el);
+      }
+      return m;
+    });
+    defB('list/frequencies', '(list/frequencies xs) -> map', (xs) => {
+      const m = mkMap();
+      for (const el of reqT('list/frequencies', xs[0], 'list').v) {
+        const k = valToMapKey(el);
+        m.v.set(k, mkInt((m.v.has(k) ? m.v.get(k).v : 0n) + 1n));
+      }
+      return m;
+    });
+    defB('list/frequencies-by', '(list/frequencies-by key-fn xs) -> map', (xs, env) => {
+      const m = mkMap();
+      for (const el of reqT('list/frequencies-by', xs[1], 'list').v) {
+        const k = valToMapKey(callFn(xs[0], [el], env));
+        m.v.set(k, mkInt((m.v.has(k) ? m.v.get(k).v : 0n) + 1n));
+      }
+      return m;
+    });
+    defB('list/partition', '(list/partition pred xs) -> (matched unmatched)', (xs, env) => {
+      const yes = [], no = [];
+      for (const el of reqT('list/partition', xs[1], 'list').v) {
+        if (isTruthy(callFn(xs[0], [el], env))) yes.push(el); else no.push(el);
+      }
+      return mkList([mkList(yes), mkList(no)]);
+    });
+    defB('list/zip-with', '(list/zip-with f xs ys) -> list', (xs, env) => {
+      const a = reqT('list/zip-with', xs[1], 'list').v, b = reqT('list/zip-with', xs[2], 'list').v;
+      const n = Math.min(a.length, b.length), out = [];
+      for (let i = 0; i < n; i++) out.push(callFn(xs[0], [a[i], b[i]], env));
+      return mkList(out);
+    });
+    defB('list/interleave', '(list/interleave xs ys) -> list', (xs) => {
+      const a = reqT('list/interleave', xs[0], 'list').v, b = reqT('list/interleave', xs[1], 'list').v;
+      const n = Math.min(a.length, b.length), out = [];
+      for (let i = 0; i < n; i++) { out.push(a[i]); out.push(b[i]); }
+      return mkList(out);
+    });
+    defB('list/interpose', '(list/interpose sep xs) -> list', (xs) => {
+      const a = reqT('list/interpose', xs[1], 'list').v, out = [];
+      for (let i = 0; i < a.length; i++) { if (i > 0) out.push(xs[0]); out.push(a[i]); }
+      return mkList(out);
+    });
+    defB('list/init', '(list/init xs) -> list', (xs) => {
+      const a = reqT('list/init', xs[0], 'list').v;
+      return mkList(a.length <= 1 ? [] : a.slice(0, -1));
+    });
+    defB('list/rotate', '(list/rotate xs n) -> list', (xs) => {
+      const a = reqT('list/rotate', xs[0], 'list').v;
+      if (a.length === 0) return mkList([]);
+      const n = Number(reqT('list/rotate', xs[1], 'int').v % BigInt(a.length));
+      const k = ((n % a.length) + a.length) % a.length;
+      return mkList([...a.slice(k), ...a.slice(0, k)]);
+    });
+    defB('list/scan', '(list/scan f init xs) -> list', (xs, env) => {
+      const a = reqT('list/scan', xs[2], 'list').v;
+      let acc = xs[1];
+      const out = [acc];
+      for (const el of a) { acc = callFn(xs[0], [acc, el], env); out.push(acc); }
+      return mkList(out);
+    });
+    defB('list/take-while', '(list/take-while pred xs) -> list', (xs, env) => {
+      const out = [];
+      for (const el of reqT('list/take-while', xs[1], 'list').v) {
+        if (!isTruthy(callFn(xs[0], [el], env))) break;
+        out.push(el);
+      }
+      return mkList(out);
+    });
+    defB('list/drop-while', '(list/drop-while pred xs) -> list', (xs, env) => {
+      const a = reqT('list/drop-while', xs[1], 'list').v;
+      let i = 0;
+      while (i < a.length && isTruthy(callFn(xs[0], [a[i]], env))) i++;
+      return mkList(a.slice(i));
+    });
+    defB('list/span', '(list/span pred xs) -> (take-while drop-while)', (xs, env) => {
+      const a = reqT('list/span', xs[1], 'list').v;
+      let i = 0;
+      while (i < a.length && isTruthy(callFn(xs[0], [a[i]], env))) i++;
+      return mkList([mkList(a.slice(0, i)), mkList(a.slice(i))]);
+    });
+    defB('list/transpose', '(list/transpose rows) -> list', (xs) => {
+      const rows = reqT('list/transpose', xs[0], 'list').v;
+      if (rows.length === 0) return mkList([]);
+      let minLen = Infinity;
+      for (const r of rows) { const rv = reqT('list/transpose', r, 'list').v; if (rv.length < minLen) minLen = rv.length; }
+      const out = [];
+      for (let c = 0; c < minLen; c++) out.push(mkList(rows.map((r) => r.v[c])));
+      return mkList(out);
+    });
+    defB('list/product', '(list/product xs) -> int', (xs) => {
+      if (xs.length !== 1) throw new ShimuError('list/product: expected 1 arg, got ' + xs.length);
+      let p = 1n;
+      for (const el of reqT('list/product', xs[0], 'list').v) p = i64(p * reqT('list/product', el, 'int').v);
+      return mkInt(p);
+    });
+    defB('list/sort-with', '(list/sort-with cmp xs) -> list', (xs, env) => {
+      const pairs = reqT('list/sort-with', xs[1], 'list').v.map((el, i) => [el, i]);
+      pairs.sort((a, b) => {
+        const r = callFn(xs[0], [a[0], b[0]], env);
+        const d = r.t === 'int' ? (r.v < 0n ? -1 : r.v > 0n ? 1 : 0) : (isTruthy(r) ? -1 : 1);
+        return d !== 0 ? d : (a[1] - b[1]);
+      });
+      return mkList(pairs.map((p) => p[0]));
+    });
+    defB('list/min-by', '(list/min-by key-fn xs) -> val', (xs, env) => {
+      const a = reqT('list/min-by', xs[1], 'list').v;
+      if (a.length === 0) return NIL;
+      let best = a[0], bestK = callFn(xs[0], [a[0]], env);
+      for (let i = 1; i < a.length; i++) {
+        const k = callFn(xs[0], [a[i]], env);
+        const d = (k.t === 'str' && bestK.t === 'str') ? cmpStrBytes(k, bestK) : (k.v < bestK.v ? -1 : k.v > bestK.v ? 1 : 0);
+        if (d < 0) { best = a[i]; bestK = k; }
+      }
+      return best;
+    });
+    defB('list/max-by', '(list/max-by key-fn xs) -> val', (xs, env) => {
+      const a = reqT('list/max-by', xs[1], 'list').v;
+      if (a.length === 0) return NIL;
+      let best = a[0], bestK = callFn(xs[0], [a[0]], env);
+      for (let i = 1; i < a.length; i++) {
+        const k = callFn(xs[0], [a[i]], env);
+        const d = (k.t === 'str' && bestK.t === 'str') ? cmpStrBytes(k, bestK) : (k.v < bestK.v ? -1 : k.v > bestK.v ? 1 : 0);
+        if (d > 0) { best = a[i]; bestK = k; }
+      }
+      return best;
+    });
+    defB('list/distinct-by', '(list/distinct-by key-fn xs) -> list', (xs, env) => {
+      const seenS = new Set(), seenC = [], out = [];
+      for (const el of reqT('list/distinct-by', xs[1], 'list').v) {
+        const k = callFn(xs[0], [el], env);
+        const sk = valScalarKey(k);
+        if (sk !== null) {
+          if (!seenS.has(sk)) { seenS.add(sk); out.push(el); }
+        } else if (!seenC.some((s) => deepEq(s, k))) {
+          seenC.push(k); out.push(el);
+        }
+      }
+      return mkListOwn(out);
+    });
+    defB('list/index-by', '(list/index-by key-fn xs) -> map', (xs, env) => {
+      const m = mkMap();
+      for (const el of reqT('list/index-by', xs[1], 'list').v) m.v.set(valToMapKey(callFn(xs[0], [el], env)), el);
+      return m;
+    });
+
+    // Complete String Parity (57/57)
+    const STR_PAD_MAX = 16777216;
+    function strPadHelper(fn, xs) {
+      const sb = valStrBytes(reqT(fn, xs[0], 'str'));
+      const w = reqT(fn, xs[1], 'int').v;
+      if (w > BigInt(STR_PAD_MAX)) throw new ShimuError(fn + ': width exceeds limit');
+      const width = Number(w);
+      const chb = xs.length >= 3 ? valStrBytes(reqT(fn, xs[2], 'str')) : strToBytes(' ');
+      if (chb.length === 0) throw new ShimuError(fn + ': pad string must be non-empty');
+      if (width <= sb.length) return xs[0];
+      const need = width - sb.length;
+      const fillBytes = (n) => {
+        const out = new Uint8Array(n);
+        for (let i = 0; i < n; i++) out[i] = chb[i % chb.length];
+        return out;
+      };
+      const out = new Uint8Array(width);
+      if (fn === 'str/pad-left') {
+        out.set(fillBytes(need), 0);
+        out.set(sb, need);
+      } else if (fn === 'str/pad-right') {
+        out.set(sb, 0);
+        out.set(fillBytes(need), sb.length);
+      } else {
+        const left = Math.floor(need / 2), right = need - left;
+        out.set(fillBytes(left), 0);
+        out.set(sb, left);
+        out.set(fillBytes(right), left + sb.length);
+      }
+      return mkStrFromBytes(out);
+    }
+    defB('str/pad-left', '(str/pad-left s width [ch]) -> str', (xs) => strPadHelper('str/pad-left', xs));
+    defB('str/pad-right', '(str/pad-right s width [ch]) -> str', (xs) => strPadHelper('str/pad-right', xs));
+    defB('str/pad-center', '(str/pad-center s width [ch]) -> str', (xs) => strPadHelper('str/pad-center', xs));
+    defB('str/reverse', '(str/reverse s) -> str', (xs) => {
+      const b = valStrBytes(reqT('str/reverse', xs[0], 'str'));
+      const out = new Uint8Array(b.length);
+      for (let i = 0; i < b.length; i++) out[i] = b[b.length - 1 - i];
+      return mkStrFromBytes(out);
+    });
+    defB('str/truncate', '(str/truncate s max-len [ellipsis]) -> str', (xs) => {
+      const sb = valStrBytes(reqT('str/truncate', xs[0], 'str'));
+      const maxLen = Math.max(0, Number(reqT('str/truncate', xs[1], 'int').v));
+      const ell = xs.length >= 3 ? valStrBytes(reqT('str/truncate', xs[2], 'str')) : strToBytes('...');
+      if (sb.length <= maxLen) return xs[0];
+      if (maxLen <= ell.length) return mkStrFromBytes(ell.subarray(0, maxLen));
+      const out = new Uint8Array(maxLen);
+      out.set(sb.subarray(0, maxLen - ell.length), 0);
+      out.set(ell, maxLen - ell.length);
+      return mkStrFromBytes(out);
+    });
+    defB('str/blank?', '(str/blank? s) -> bool', (xs) => {
+      const b = valStrBytes(reqT('str/blank?', xs[0], 'str'));
+      for (let i = 0; i < b.length; i++) if (!isAsciiWs(b[i])) return FALSE;
+      return TRUE;
+    });
+    defB('str/trim-left', '(str/trim-left s) -> str', (xs) => {
+      const b = valStrBytes(reqT('str/trim-left', xs[0], 'str'));
+      let i = 0; while (i < b.length && isAsciiWs(b[i])) i++;
+      return mkStrFromBytes(b.subarray(i));
+    });
+    defB('str/trim-right', '(str/trim-right s) -> str', (xs) => {
+      const b = valStrBytes(reqT('str/trim-right', xs[0], 'str'));
+      let e = b.length; while (e > 0 && isAsciiWs(b[e - 1])) e--;
+      return mkStrFromBytes(b.subarray(0, e));
+    });
+    defB('str/capitalize', '(str/capitalize s) -> str', (xs) => {
+      const s = reqT('str/capitalize', xs[0], 'str').v;
+      return mkStr(s.length === 0 ? '' : s[0].toUpperCase() + s.slice(1).toLowerCase());
+    });
+    defB('str/title', '(str/title s) -> str', (xs) => {
+      const s = reqT('str/title', xs[0], 'str').v;
+      let out = '', inW = false;
+      for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (/[A-Za-z0-9]/.test(c)) { out += inW ? c.toLowerCase() : c.toUpperCase(); inW = true; }
+        else { out += c; inW = false; }
+      }
+      return mkStr(out);
+    });
+    defB('str/lines', '(str/lines s) -> list', (xs) => {
+      const s = reqT('str/lines', xs[0], 'str').v;
+      if (s.length === 0) return mkList([]);
+      const lines = s.replace(/\r\n/g, '\n').split('\n');
+      if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+      return mkList(lines.map(mkStr));
+    });
+    defB('str/count', '(str/count s sub) -> int', (xs) => {
+      const a = valStrBytes(reqT('str/count', xs[0], 'str')), b = valStrBytes(reqT('str/count', xs[1], 'str'));
+      if (b.length === 0) return mkInt(0);
+      let c = 0, pos = 0;
+      while (true) { const hit = bytesIndexOf(a, b, pos); if (hit < 0) break; c++; pos = hit + b.length; }
+      return mkInt(c);
+    });
+    defB('str/compare', '(str/compare a b) -> int', (xs) => {
+      const d = cmpStrBytes(reqT('str/compare', xs[0], 'str'), reqT('str/compare', xs[1], 'str'));
+      return mkInt(d < 0 ? -1 : d > 0 ? 1 : 0);
+    });
+    defB('str/byte-at', '(str/byte-at s idx) -> int', (xs) => {
+      const b = valStrBytes(reqT('str/byte-at', xs[0], 'str'));
+      let idx = Number(reqT('str/byte-at', xs[1], 'int').v);
+      if (idx < 0) idx += b.length;
+      if (idx < 0 || idx >= b.length) throw new ShimuError('str/byte-at: index out of range');
+      return mkInt(b[idx]);
+    });
+    defB('str/last-index-of', '(str/last-index-of s sub) -> int', (xs) => {
+      const a = valStrBytes(reqT('str/last-index-of', xs[0], 'str')), b = valStrBytes(reqT('str/last-index-of', xs[1], 'str'));
+      if (b.length === 0) return mkInt(a.length);
+      if (b.length > a.length) return mkInt(-1);
+      for (let i = a.length - b.length; i >= 0; i--) {
+        let ok = true;
+        for (let j = 0; j < b.length; j++) if (a[i + j] !== b[j]) { ok = false; break; }
+        if (ok) return mkInt(i);
+      }
+      return mkInt(-1);
+    });
+    defB('str/replace-first', '(str/replace-first s old new) -> str', (xs) => {
+      const a = valStrBytes(reqT('str/replace-first', xs[0], 'str'));
+      const o = valStrBytes(reqT('str/replace-first', xs[1], 'str'));
+      const n = valStrBytes(reqT('str/replace-first', xs[2], 'str'));
+      if (o.length === 0) return xs[0];
+      const hit = bytesIndexOf(a, o, 0);
+      if (hit < 0) return xs[0];
+      const out = new Uint8Array(a.length - o.length + n.length);
+      out.set(a.subarray(0, hit), 0);
+      out.set(n, hit);
+      out.set(a.subarray(hit + o.length), hit + n.length);
+      return mkStrFromBytes(out);
+    });
+    defB('str/split-once', '(str/split-once s sep) -> (before after) | nil', (xs) => {
+      const a = valStrBytes(reqT('str/split-once', xs[0], 'str')), b = valStrBytes(reqT('str/split-once', xs[1], 'str'));
+      if (b.length === 0) return mkList([mkStr(''), xs[0]]);
+      const hit = bytesIndexOf(a, b, 0);
+      if (hit < 0) return NIL;
+      return mkList([mkStrFromBytes(a.subarray(0, hit)), mkStrFromBytes(a.subarray(hit + b.length))]);
+    });
+    defB('str/rsplit-once', '(str/rsplit-once s sep) -> (before after) | nil', (xs) => {
+      const a = valStrBytes(reqT('str/rsplit-once', xs[0], 'str')), b = valStrBytes(reqT('str/rsplit-once', xs[1], 'str'));
+      if (b.length === 0) return mkList([xs[0], mkStr('')]);
+      if (b.length > a.length) return NIL;
+      for (let i = a.length - b.length; i >= 0; i--) {
+        let ok = true;
+        for (let j = 0; j < b.length; j++) if (a[i + j] !== b[j]) { ok = false; break; }
+        if (ok) return mkList([mkStrFromBytes(a.subarray(0, i)), mkStrFromBytes(a.subarray(i + b.length))]);
+      }
+      return NIL;
+    });
+    defB('str/strip-prefix', '(str/strip-prefix s pfx) -> str', (xs) => {
+      const a = valStrBytes(reqT('str/strip-prefix', xs[0], 'str')), b = valStrBytes(reqT('str/strip-prefix', xs[1], 'str'));
+      if (b.length <= a.length) {
+        let ok = true;
+        for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) { ok = false; break; }
+        if (ok) return mkStrFromBytes(a.subarray(b.length));
+      }
+      return xs[0];
+    });
+    defB('str/strip-suffix', '(str/strip-suffix s suf) -> str', (xs) => {
+      const a = valStrBytes(reqT('str/strip-suffix', xs[0], 'str')), b = valStrBytes(reqT('str/strip-suffix', xs[1], 'str'));
+      if (b.length <= a.length) {
+        let ok = true;
+        for (let i = 0; i < b.length; i++) if (a[a.length - b.length + i] !== b[i]) { ok = false; break; }
+        if (ok) return mkStrFromBytes(a.subarray(0, a.length - b.length));
+      }
+      return xs[0];
+    });
+    defB('str/ensure-prefix', '(str/ensure-prefix s pfx) -> str', (xs) => {
+      const a = valStrBytes(reqT('str/ensure-prefix', xs[0], 'str')), b = valStrBytes(reqT('str/ensure-prefix', xs[1], 'str'));
+      let ok = b.length <= a.length;
+      if (ok) for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) { ok = false; break; }
+      if (ok) return xs[0];
+      const out = new Uint8Array(b.length + a.length); out.set(b, 0); out.set(a, b.length);
+      return mkStrFromBytes(out);
+    });
+    defB('str/ensure-suffix', '(str/ensure-suffix s suf) -> str', (xs) => {
+      const a = valStrBytes(reqT('str/ensure-suffix', xs[0], 'str')), b = valStrBytes(reqT('str/ensure-suffix', xs[1], 'str'));
+      let ok = b.length <= a.length;
+      if (ok) for (let i = 0; i < b.length; i++) if (a[a.length - b.length + i] !== b[i]) { ok = false; break; }
+      if (ok) return xs[0];
+      const out = new Uint8Array(a.length + b.length); out.set(a, 0); out.set(b, a.length);
+      return mkStrFromBytes(out);
+    });
+    defB('str/common-prefix', '(str/common-prefix xs) -> str', (xs) => {
+      const arr = reqT('str/common-prefix', xs[0], 'list').v;
+      if (arr.length === 0) return mkStr('');
+      const bs = arr.map((x) => valStrBytes(reqT('str/common-prefix', x, 'str')));
+      let n = bs[0].length;
+      for (let i = 1; i < bs.length; i++) {
+        let j = 0;
+        const lim = Math.min(n, bs[i].length);
+        while (j < lim && bs[0][j] === bs[i][j]) j++;
+        n = j;
+      }
+      return mkStrFromBytes(bs[0].subarray(0, n));
+    });
+    defB('str/common-suffix', '(str/common-suffix xs) -> str', (xs) => {
+      const arr = reqT('str/common-suffix', xs[0], 'list').v;
+      if (arr.length === 0) return mkStr('');
+      const bs = arr.map((x) => valStrBytes(reqT('str/common-suffix', x, 'str')));
+      let n = bs[0].length;
+      for (let i = 1; i < bs.length; i++) {
+        let j = 0;
+        const lim = Math.min(n, bs[i].length);
+        while (j < lim && bs[0][bs[0].length - 1 - j] === bs[i][bs[i].length - 1 - j]) j++;
+        n = j;
+      }
+      return mkStrFromBytes(bs[0].subarray(bs[0].length - n));
+    });
+    function splitCaseWords(s) {
+      const words = [];
+      let cur = '';
+      for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (!/[A-Za-z0-9]/.test(c)) {
+          if (cur) { words.push(cur); cur = ''; }
+        } else {
+          const isU = c >= 'A' && c <= 'Z';
+          const prev = cur.length > 0 ? cur[cur.length - 1] : '';
+          const prevL = prev >= 'a' && prev <= 'z';
+          const prevU = prev >= 'A' && prev <= 'Z';
+          const prevD = prev >= '0' && prev <= '9';
+          const next = i + 1 < s.length ? s[i + 1] : '';
+          const nextL = next >= 'a' && next <= 'z';
+          if (cur && ((isU && (prevL || prevD)) || (isU && prevU && nextL))) {
+            words.push(cur); cur = c;
+          } else {
+            cur += c;
+          }
+        }
+      }
+      if (cur) words.push(cur);
+      return words;
+    }
+    defB('str/camel-case', '(str/camel-case s) -> str', (xs) => {
+      const ws = splitCaseWords(reqT('str/camel-case', xs[0], 'str').v);
+      return mkStr(ws.map((w, i) => i === 0 ? w.toLowerCase() : (w[0].toUpperCase() + w.slice(1).toLowerCase())).join(''));
+    });
+    defB('str/pascal-case', '(str/pascal-case s) -> str', (xs) => {
+      const ws = splitCaseWords(reqT('str/pascal-case', xs[0], 'str').v);
+      return mkStr(ws.map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(''));
+    });
+    defB('str/snake-case', '(str/snake-case s) -> str', (xs) => {
+      const ws = splitCaseWords(reqT('str/snake-case', xs[0], 'str').v);
+      return mkStr(ws.map((w) => w.toLowerCase()).join('_'));
+    });
+    defB('str/kebab-case', '(str/kebab-case s) -> str', (xs) => {
+      const ws = splitCaseWords(reqT('str/kebab-case', xs[0], 'str').v);
+      return mkStr(ws.map((w) => w.toLowerCase()).join('-'));
+    });
+    defB('str/slugify', '(str/slugify s) -> str', (xs) => {
+      const s = reqT('str/slugify', xs[0], 'str').v.toLowerCase();
+      return mkStr(s.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''));
+    });
+    defB('str/indent', '(str/indent s prefix) -> str', (xs) => {
+      const s = reqT('str/indent', xs[0], 'str').v, pfx = reqT('str/indent', xs[1], 'str').v;
+      if (s.length === 0) return mkStr('');
+      return mkStr(s.split('\n').map((l) => pfx + l).join('\n'));
+    });
+    defB('str/dedent', '(str/dedent s) -> str', (xs) => {
+      const s = reqT('str/dedent', xs[0], 'str').v;
+      const lines = s.split('\n');
+      let minInd = Infinity;
+      for (const l of lines) {
+        if (l.trim().length === 0) continue;
+        let n = 0; while (n < l.length && (l[n] === ' ' || l[n] === '\t')) n++;
+        if (n < minInd) minInd = n;
+      }
+      if (!isFinite(minInd) || minInd === 0) return mkStr(s);
+      return mkStr(lines.map((l) => l.length >= minInd ? l.slice(minInd) : l.trimStart()).join('\n'));
+    });
+    defB('str/wrap', '(str/wrap s width) -> str', (xs) => {
+      const s = reqT('str/wrap', xs[0], 'str').v, w = gi('str/wrap', xs[1]);
+      if (w <= 0) throw new ShimuError('str/wrap: width must be > 0');
+      const paras = s.split('\n');
+      const out = [];
+      for (const p of paras) {
+        const words = p.split(/[ \t]+/).filter((x) => x.length > 0);
+        if (words.length === 0) { out.push(''); continue; }
+        let line = words[0];
+        for (let i = 1; i < words.length; i++) {
+          if (line.length + 1 + words[i].length <= w) line += ' ' + words[i];
+          else { out.push(line); line = words[i]; }
+        }
+        out.push(line);
+      }
+      return mkStr(out.join('\n'));
+    });
+    defB('str/template', '(str/template tpl map) -> str', (xs) => {
+      const tpl = reqT('str/template', xs[0], 'str').v, m = reqT('str/template', xs[1], 'map').v;
+      return mkStr(tpl.replace(/\{\{([^{}]+)\}\}/g, (all, k) => {
+        const rk = strToRawKey(k.trim());
+        return m.has(rk) ? valToStr(m.get(rk), false) : all;
+      }));
+    });
+    defB('str/html-escape', '(str/html-escape s) -> str', (xs) => {
+      const s = reqT('str/html-escape', xs[0], 'str').v;
+      return mkStr(s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'));
+    });
+    defB('str/html-unescape', '(str/html-unescape s) -> str', (xs) => {
+      const s = reqT('str/html-unescape', xs[0], 'str').v;
+      return mkStr(s.replace(/&(amp|lt|gt|quot|apos|#x[0-9a-fA-F]+|#[0-9]+);/g, (all, ent) => {
+        if (ent === 'amp') return '&';
+        if (ent === 'lt') return '<';
+        if (ent === 'gt') return '>';
+        if (ent === 'quot') return '"';
+        if (ent === 'apos') return "'";
+        const cp = ent[1] === 'x' ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
+        if (!Number.isInteger(cp) || cp <= 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return all;
+        return String.fromCodePoint(cp);
+      }));
+    });
+    defB('str/escape-regex', '(str/escape-regex s) -> str', (xs) => {
+      const s = reqT('str/escape-regex', xs[0], 'str').v;
+      return mkStr(s.replace(/[.^$*+?()[\]{}|\\]/g, '\\$&'));
+    });
+    defB('str/distance', '(str/distance a b) -> int', (xs) => {
+      const a = valStrBytes(reqT('str/distance', xs[0], 'str')), b = valStrBytes(reqT('str/distance', xs[1], 'str'));
+      const m = a.length, n = b.length;
+      let prev = new Int32Array(n + 1), cur = new Int32Array(n + 1);
+      for (let j = 0; j <= n; j++) prev[j] = j;
+      for (let i = 1; i <= m; i++) {
+        cur[0] = i;
+        for (let j = 1; j <= n; j++) {
+          const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+          cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+        }
+        const tmp = prev; prev = cur; cur = tmp;
+      }
+      return mkInt(prev[n]);
+    });
+    defB('str/shell-quote', '(str/shell-quote s) -> str', (xs) => {
+      const s = reqT('str/shell-quote', xs[0], 'str').v;
+      return mkStr("'" + s.replace(/'/g, "'\\''") + "'");
+    });
+    defB('str/shell-split', '(str/shell-split s) -> list', (xs) => {
+      const s = reqT('str/shell-split', xs[0], 'str').v;
+      const out = [];
+      let cur = '', hasTok = false, i = 0;
+      while (i < s.length) {
+        const c = s[i];
+        if (c === ' ' || c === '\t' || c === '\r' || c === '\n') {
+          if (hasTok) { out.push(mkStr(cur)); cur = ''; hasTok = false; }
+          i++;
+        } else if (c === "'") {
+          hasTok = true; i++;
+          while (i < s.length && s[i] !== "'") cur += s[i++];
+          if (i >= s.length) throw new ShimuError('str/shell-split: unclosed single quote');
+          i++;
+        } else if (c === '"') {
+          hasTok = true; i++;
+          while (i < s.length && s[i] !== '"') {
+            if (s[i] === '\\' && i + 1 < s.length && '"\\$`\n'.includes(s[i + 1])) { cur += s[i + 1]; i += 2; }
+            else cur += s[i++];
+          }
+          if (i >= s.length) throw new ShimuError('str/shell-split: unclosed double quote');
+          i++;
+        } else if (c === '\\') {
+          hasTok = true; i++;
+          if (i >= s.length) throw new ShimuError('str/shell-split: trailing backslash');
+          cur += s[i++];
+        } else {
+          hasTok = true; cur += c; i++;
+        }
+      }
+      if (hasTok) out.push(mkStr(cur));
+      return mkList(out);
+    });
+
+    // Complete Map Parity (10/10)
+    defB('map/compact', '(map/compact m) -> map', (xs) => {
+      const out = mkMap();
+      for (const [k, v] of reqT('map/compact', xs[0], 'map').v) if (v.t !== 'nil') out.v.set(k, v);
+      return out;
+    });
+    function deepMergeMaps(a, b) {
+      const out = mkMap(a.v);
+      for (const [k, v] of b.v) {
+        if (v.t === 'map' && out.v.has(k) && out.v.get(k).t === 'map') out.v.set(k, deepMergeMaps(out.v.get(k), v));
+        else out.v.set(k, v);
+      }
+      return out;
+    }
+    defB('map/deep-merge', '(map/deep-merge m1 m2 ...) -> map', (xs) => {
+      let acc = mkMap();
+      for (const arg of xs) acc = deepMergeMaps(acc, reqT('map/deep-merge', arg, 'map'));
+      return acc;
+    });
+    defB('map/diff', '(map/diff a b) -> {added,removed,changed}', (xs) => {
+      const a = reqT('map/diff', xs[0], 'map').v, b = reqT('map/diff', xs[1], 'map').v;
+      const added = mkMap(), removed = [], changed = mkMap();
+      for (const [k, v] of a) {
+        if (!b.has(k)) removed.push(mkStrFromBytes(rawKeyToBytes(k)));
+        else if (!deepEq(v, b.get(k))) changed.v.set(k, mkMap([['old', v], ['new', b.get(k)]]));
+      }
+      for (const [k, v] of b) if (!a.has(k)) added.v.set(k, v);
+      return mkMap([['added', added], ['removed', mkList(removed)], ['changed', changed]]);
+    });
+    defB('map/filter', '(map/filter pred m) -> map', (xs, env) => {
+      const out = mkMap();
+      for (const [k, v] of reqT('map/filter', xs[1], 'map').v) {
+        const kv = mkStrFromBytes(rawKeyToBytes(k));
+        if (isTruthy(callFn(xs[0], [kv, v], env))) out.v.set(k, v);
+      }
+      return out;
+    });
+    defB('map/from-entries', '(map/from-entries pairs) -> map', (xs) => {
+      const out = mkMap();
+      for (const p of reqT('map/from-entries', xs[0], 'list').v) {
+        const pv = reqT('map/from-entries', p, 'list').v;
+        if (pv.length < 2) throw new ShimuError('map/from-entries: expected (k v) pair');
+        out.v.set(valToMapKey(pv[0]), pv[1]);
+      }
+      return out;
+    });
+    defB('map/invert', '(map/invert m) -> map', (xs) => {
+      const out = mkMap();
+      for (const [k, v] of reqT('map/invert', xs[0], 'map').v) out.v.set(valToMapKey(v), mkStrFromBytes(rawKeyToBytes(k)));
+      return out;
+    });
+    defB('map/map-keys', '(map/map-keys f m) -> map', (xs, env) => {
+      const out = mkMap();
+      for (const [k, v] of reqT('map/map-keys', xs[1], 'map').v) {
+        const nk = valToMapKey(callFn(xs[0], [mkStrFromBytes(rawKeyToBytes(k))], env));
+        out.v.set(nk, v);
+      }
+      return out;
+    });
+    defB('map/map-vals', '(map/map-vals f m) -> map', (xs, env) => {
+      const out = mkMap();
+      for (const [k, v] of reqT('map/map-vals', xs[1], 'map').v) out.v.set(k, callFn(xs[0], [v], env));
+      return out;
+    });
+    defB('map/rename-keys', '(map/rename-keys m kmap) -> map', (xs) => {
+      const m = reqT('map/rename-keys', xs[0], 'map').v, km = reqT('map/rename-keys', xs[1], 'map').v;
+      const out = mkMap();
+      for (const [k, v] of m) out.v.set(km.has(k) ? valToMapKey(km.get(k)) : k, v);
+      return out;
+    });
+
+    // Complete Set Parity (6/6, O(N+M) hash fast path for scalars)
+    function makeSetIndex(arr) {
+      const s = new Set(), c = [];
+      for (const el of arr) {
+        const sk = valScalarKey(el);
+        if (sk !== null) s.add(sk); else c.push(el);
+      }
+      return { s, c };
+    }
+    function setIndexHas(idx, el) {
+      const sk = valScalarKey(el);
+      if (sk !== null) return idx.s.has(sk);
+      return idx.c.some((x) => deepEq(x, el));
+    }
+    defB('set/union', '(set/union a b) -> list', (xs) => {
+      const seenS = new Set(), seenC = [], out = [];
+      for (const arr of [reqT('set/union', xs[0], 'list').v, reqT('set/union', xs[1], 'list').v]) {
+        for (const el of arr) {
+          const sk = valScalarKey(el);
+          if (sk !== null) { if (!seenS.has(sk)) { seenS.add(sk); out.push(el); } }
+          else if (!seenC.some((x) => deepEq(x, el))) { seenC.push(el); out.push(el); }
+        }
+      }
+      return mkListOwn(out);
+    });
+    defB('set/intersect', '(set/intersect a b) -> list', (xs) => {
+      const bIdx = makeSetIndex(reqT('set/intersect', xs[1], 'list').v);
+      const seenS = new Set(), seenC = [], out = [];
+      for (const el of reqT('set/intersect', xs[0], 'list').v) {
+        if (!setIndexHas(bIdx, el)) continue;
+        const sk = valScalarKey(el);
+        if (sk !== null) { if (!seenS.has(sk)) { seenS.add(sk); out.push(el); } }
+        else if (!seenC.some((x) => deepEq(x, el))) { seenC.push(el); out.push(el); }
+      }
+      return mkListOwn(out);
+    });
+    defB('set/diff', '(set/diff a b) -> list', (xs) => {
+      const bIdx = makeSetIndex(reqT('set/diff', xs[1], 'list').v);
+      const seenS = new Set(), seenC = [], out = [];
+      for (const el of reqT('set/diff', xs[0], 'list').v) {
+        if (setIndexHas(bIdx, el)) continue;
+        const sk = valScalarKey(el);
+        if (sk !== null) { if (!seenS.has(sk)) { seenS.add(sk); out.push(el); } }
+        else if (!seenC.some((x) => deepEq(x, el))) { seenC.push(el); out.push(el); }
+      }
+      return mkListOwn(out);
+    });
+    defB('set/sym-diff', '(set/sym-diff a b) -> list', (xs) => {
+      const a = reqT('set/sym-diff', xs[0], 'list').v, b = reqT('set/sym-diff', xs[1], 'list').v;
+      const aIdx = makeSetIndex(a), bIdx = makeSetIndex(b);
+      const seenS = new Set(), seenC = [], out = [];
+      for (const el of a) {
+        if (setIndexHas(bIdx, el)) continue;
+        const sk = valScalarKey(el);
+        if (sk !== null) { if (!seenS.has(sk)) { seenS.add(sk); out.push(el); } }
+        else if (!seenC.some((x) => deepEq(x, el))) { seenC.push(el); out.push(el); }
+      }
+      for (const el of b) {
+        if (setIndexHas(aIdx, el)) continue;
+        const sk = valScalarKey(el);
+        if (sk !== null) { if (!seenS.has(sk)) { seenS.add(sk); out.push(el); } }
+        else if (!seenC.some((x) => deepEq(x, el))) { seenC.push(el); out.push(el); }
+      }
+      return mkListOwn(out);
+    });
+    defB('set/subset?', '(set/subset? a b) -> bool', (xs) => {
+      const bIdx = makeSetIndex(reqT('set/subset?', xs[1], 'list').v);
+      return mkBool(reqT('set/subset?', xs[0], 'list').v.every((el) => setIndexHas(bIdx, el)));
+    });
+    defB('set/disjoint?', '(set/disjoint? a b) -> bool', (xs) => {
+      const bIdx = makeSetIndex(reqT('set/disjoint?', xs[1], 'list').v);
+      return mkBool(!reqT('set/disjoint?', xs[0], 'list').v.some((el) => setIndexHas(bIdx, el)));
+    });
+
+    // Math, Int & Bit Parity
+    defB('math/clamp', '(math/clamp x lo hi) -> int', (xs) => {
+      const x = reqT('math/clamp', xs[0], 'int').v, lo = reqT('math/clamp', xs[1], 'int').v, hi = reqT('math/clamp', xs[2], 'int').v;
+      if (lo > hi) throw new ShimuError('math/clamp: lo must be <= hi');
+      return mkInt(x < lo ? lo : x > hi ? hi : x);
+    });
+    defB('math/sign', '(math/sign x) -> int', (xs) => {
+      const x = reqT('math/sign', xs[0], 'int').v;
+      return mkInt(x < 0n ? -1n : x > 0n ? 1n : 0n);
+    });
+    defB('math/gcd', '(math/gcd a b) -> int', (xs) => {
+      let a = reqT('math/gcd', xs[0], 'int').v, b = reqT('math/gcd', xs[1], 'int').v;
+      if (a < 0n) a = -a;
+      if (b < 0n) b = -b;
+      while (b !== 0n) { const t = a % b; a = b; b = t; }
+      return mkInt(a);
+    });
+    defB('math/lcm', '(math/lcm a b) -> int', (xs) => {
+      let a = reqT('math/lcm', xs[0], 'int').v, b = reqT('math/lcm', xs[1], 'int').v;
+      if (a === 0n || b === 0n) return mkInt(0n);
+      if (a < 0n) a = -a;
+      if (b < 0n) b = -b;
+      let ga = a, gb = b;
+      while (gb !== 0n) { const t = ga % gb; ga = gb; gb = t; }
+      return mkInt((a / ga) * b);
+    });
+    defB('math/isqrt', '(math/isqrt n) -> int', (xs) => {
+      const n = reqT('math/isqrt', xs[0], 'int').v;
+      if (n < 0n) throw new ShimuError('math/isqrt: negative input');
+      if (n < 2n) return mkInt(n);
+      let x = n, y = (x + 1n) >> 1n;
+      while (y < x) { x = y; y = (x + n / x) >> 1n; }
+      return mkInt(x);
+    });
+    defB('math/log2', '(math/log2 n) -> int', (xs) => {
+      let n = reqT('math/log2', xs[0], 'int').v;
+      if (n <= 0n) throw new ShimuError('math/log2: expected positive int');
+      let r = 0n;
+      while (n > 1n) { n >>= 1n; r++; }
+      return mkInt(r);
+    });
+    defB('math/divmod', '(math/divmod a b) -> (quot rem)', (xs) => {
+      const a = reqT('math/divmod', xs[0], 'int').v, b = reqT('math/divmod', xs[1], 'int').v;
+      if (b === 0n) throw new ShimuError('math/divmod: division by zero');
+      if (a === I64_MIN && b === -1n) throw new ShimuError('math/divmod: overflow');
+      return mkList([mkInt(a / b), mkInt(a % b)]);
+    });
+    defB('math/factorial', '(math/factorial n) -> int', (xs) => {
+      const n = reqT('math/factorial', xs[0], 'int').v;
+      if (n < 0n || n > 20n) throw new ShimuError('math/factorial: n must be 0..20');
+      let r = 1n;
+      for (let i = 2n; i <= n; i++) r *= i;
+      return mkInt(r);
+    });
+    defB('math/comb', '(math/comb n k) -> int', (xs) => {
+      const n = reqT('math/comb', xs[0], 'int').v, k0 = reqT('math/comb', xs[1], 'int').v;
+      if (n < 0n || k0 < 0n) throw new ShimuError('math/comb: negative argument');
+      if (k0 > n) return mkInt(0n);
+      const k = k0 > n - k0 ? n - k0 : k0;
+      let r = 1n;
+      for (let i = 1n; i <= k; i++) r = (r * (n - k + i)) / i;
+      return mkInt(r);
+    });
+    defB('math/perm', '(math/perm n k) -> int', (xs) => {
+      const n = reqT('math/perm', xs[0], 'int').v, k = reqT('math/perm', xs[1], 'int').v;
+      if (n < 0n || k < 0n) throw new ShimuError('math/perm: negative argument');
+      if (k > n) return mkInt(0n);
+      let r = 1n;
+      for (let i = 0n; i < k; i++) r *= (n - i);
+      return mkInt(r);
+    });
+    defB('math/stats', '(math/stats xs) -> {count,sum,min,max,mean,median}', (xs) => {
+      const a = reqT('math/stats', xs[0], 'list').v;
+      if (a.length === 0) throw new ShimuError('math/stats: empty list');
+      const nums = a.map((x) => reqT('math/stats', x, 'int').v);
+      let sum = 0n, mn = nums[0], mx = nums[0];
+      for (const v of nums) { sum += v; if (v < mn) mn = v; if (v > mx) mx = v; }
+      const sorted = [...nums].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
+      const mid = sorted.length >> 1;
+      const median = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2n;
+      return mkMap([
+        ['count', mkInt(nums.length)], ['sum', mkInt(sum)],
+        ['min', mkInt(mn)], ['max', mkInt(mx)],
+        ['mean', mkInt(sum / BigInt(nums.length))], ['median', mkInt(median)]
+      ]);
+    });
+    defB('int/format', '(int/format n radix) -> str', (xs) => {
+      const n = reqT('int/format', xs[0], 'int').v, r = gi('int/format', xs[1]);
+      if (r < 2 || r > 36) throw new ShimuError('int/format: radix must be 2..36');
+      return mkStr(n.toString(r));
+    });
+    defB('bit/ushr', '(bit/ushr a n) -> int', (xs) => {
+      const a = BigInt.asUintN(64, reqT('bit/ushr', xs[0], 'int').v);
+      const n = reqT('bit/ushr', xs[1], 'int').v;
+      if (n < 0n || n > 63n) throw new ShimuError('bit/ushr: shift out of range 0..63');
+      return mkInt(a >> n);
+    });
+    defB('bit/popcount', '(bit/popcount n) -> int', (xs) => {
+      let u = BigInt.asUintN(64, reqT('bit/popcount', xs[0], 'int').v), c = 0n;
+      while (u !== 0n) { u &= (u - 1n); c++; }
+      return mkInt(c);
+    });
+    defB('bit/clz', '(bit/clz n) -> int', (xs) => {
+      let u = BigInt.asUintN(64, reqT('bit/clz', xs[0], 'int').v);
+      if (u === 0n) return mkInt(64);
+      let c = 0;
+      for (let bit = 63n; bit >= 0n; bit--) { if ((u >> bit) & 1n) break; c++; }
+      return mkInt(c);
+    });
+    defB('bit/ctz', '(bit/ctz n) -> int', (xs) => {
+      let u = BigInt.asUintN(64, reqT('bit/ctz', xs[0], 'int').v);
+      if (u === 0n) return mkInt(64);
+      let c = 0;
+      while ((u & 1n) === 0n) { u >>= 1n; c++; }
+      return mkInt(c);
+    });
+
+    // Path, Glob, JSON, UTF-8 & Bytes Parity
+    function pathNormStr(p) {
+      if (!p) return '.';
+      const abs = p.startsWith('/');
+      const parts = p.split('/');
+      const stk = [];
+      for (const seg of parts) {
+        if (!seg || seg === '.') continue;
+        if (seg === '..') {
+          if (stk.length > 0 && stk[stk.length - 1] !== '..') stk.pop();
+          else if (!abs) stk.push('..');
+        } else {
+          stk.push(seg);
+        }
+      }
+      const res = (abs ? '/' : '') + stk.join('/');
+      return res || (abs ? '/' : '.');
+    }
+    defB('path/norm', '(path/norm p) -> str', (xs) => mkStr(pathNormStr(reqT('path/norm', xs[0], 'str').v)));
+    defB('path/join', '(path/join parts...) -> str', (xs) => {
+      let res = '';
+      for (const x of xs) {
+        const s = reqT('path/join', x, 'str').v;
+        if (!s) continue;
+        if (s.startsWith('/')) res = s;
+        else res = res ? (res.endsWith('/') ? res + s : res + '/' + s) : s;
+      }
+      return mkStr(res);
+    });
+    defB('path/dirname', '(path/dirname p) -> str', (xs) => {
+      let p = reqT('path/dirname', xs[0], 'str').v.replace(/\/+$/, '');
+      if (!p) return mkStr(reqT('path/dirname', xs[0], 'str').v.startsWith('/') ? '/' : '.');
+      const i = p.lastIndexOf('/');
+      if (i < 0) return mkStr('.');
+      return mkStr(i === 0 ? '/' : p.slice(0, i));
+    });
+    defB('path/basename', '(path/basename p) -> str', (xs) => {
+      let p = reqT('path/basename', xs[0], 'str').v.replace(/\/+$/, '');
+      if (!p) return mkStr(reqT('path/basename', xs[0], 'str').v.startsWith('/') ? '/' : '');
+      const i = p.lastIndexOf('/');
+      return mkStr(i < 0 ? p : p.slice(i + 1));
+    });
+    defB('path/ext', '(path/ext p) -> str', (xs) => {
+      let b = reqT('path/ext', xs[0], 'str').v.replace(/\/+$/, '');
+      const si = b.lastIndexOf('/'); if (si >= 0) b = b.slice(si + 1);
+      const di = b.lastIndexOf('.');
+      return mkStr(di <= 0 ? '' : b.slice(di));
+    });
+    defB('path/stem', '(path/stem p) -> str', (xs) => {
+      let b = reqT('path/stem', xs[0], 'str').v.replace(/\/+$/, '');
+      const si = b.lastIndexOf('/'); if (si >= 0) b = b.slice(si + 1);
+      const di = b.lastIndexOf('.');
+      return mkStr(di <= 0 ? b : b.slice(0, di));
+    });
+    defB('path/rel', '(path/rel base target) -> str', (xs) => {
+      const b = pathNormStr(reqT('path/rel', xs[0], 'str').v);
+      const t = pathNormStr(reqT('path/rel', xs[1], 'str').v);
+      if (b.startsWith('/') !== t.startsWith('/')) throw new ShimuError('path/rel: cannot mix absolute and relative paths');
+      const bs = b === '/' || b === '.' ? [] : b.replace(/^\//, '').split('/');
+      const ts = t === '/' || t === '.' ? [] : t.replace(/^\//, '').split('/');
+      let i = 0;
+      while (i < bs.length && i < ts.length && bs[i] === ts[i]) i++;
+      for (let j = i; j < bs.length; j++) if (bs[j] === '..') throw new ShimuError("path/rel: cannot ascend past '..'");
+      const out = [];
+      for (let j = i; j < bs.length; j++) out.push('..');
+      for (let j = i; j < ts.length; j++) out.push(ts[j]);
+      return mkStr(out.length === 0 ? '.' : out.join('/'));
+    });
+    function globMatchStr(pat, txt) {
+      let pi = 0, ti = 0, starP = -1, starT = 0;
+      while (ti < txt.length) {
+        if (pi < pat.length && pat[pi] === '\\' && pi + 1 < pat.length) {
+          if (txt[ti] === pat[pi + 1]) { pi += 2; ti++; continue; }
+        } else if (pi < pat.length && pat[pi] === '?') {
+          pi++; ti++; continue;
+        } else if (pi < pat.length && pat[pi] === '*') {
+          starP = pi++; starT = ti; continue;
+        } else if (pi < pat.length && pat[pi] === '[') {
+          let j = pi + 1, neg = false, matched = false;
+          if (j < pat.length && (pat[j] === '!' || pat[j] === '^')) { neg = true; j++; }
+          const ch = txt[ti];
+          while (j < pat.length && pat[j] !== ']') {
+            if (j + 2 < pat.length && pat[j + 1] === '-' && pat[j + 2] !== ']') {
+              if (ch >= pat[j] && ch <= pat[j + 2]) matched = true;
+              j += 3;
+            } else {
+              if (ch === pat[j]) matched = true;
+              j++;
+            }
+          }
+          if (j < pat.length && pat[j] === ']') {
+            if (neg ? !matched : matched) { pi = j + 1; ti++; continue; }
+          } else if (txt[ti] === '[') { pi++; ti++; continue; }
+        } else if (pi < pat.length && pat[pi] === txt[ti]) {
+          pi++; ti++; continue;
+        }
+        if (starP >= 0) { pi = starP + 1; ti = ++starT; continue; }
+        return false;
+      }
+      while (pi < pat.length && pat[pi] === '*') pi++;
+      return pi === pat.length;
+    }
+    defB('glob/match?', '(glob/match? pat text) -> bool', (xs) => mkBool(globMatchStr(reqT('glob/match?', xs[0], 'str').v, reqT('glob/match?', xs[1], 'str').v)));
+    defB('glob/filter', '(glob/filter pat xs) -> list', (xs) => {
+      const pat = reqT('glob/filter', xs[0], 'str').v;
+      return mkList(reqT('glob/filter', xs[1], 'list').v.filter((x) => globMatchStr(pat, reqT('glob/filter', x, 'str').v)));
+    });
+    defB('json/valid?', '(json/valid? s) -> bool', (xs) => {
+      try {
+        const s = requireValidUtf8('json/valid?', reqT('json/valid?', xs[0], 'str'));
+        validateJsonStrings(s);
+        JSON.parse(s);
+        return TRUE;
+      } catch (_) { return FALSE; }
+    });
+    defB('json/ptr', '(json/ptr val ptr [default]) -> val', (xs) => {
+      const ptr = reqT('json/ptr', xs[1], 'str').v;
+      const defv = xs.length >= 3 ? xs[2] : NIL;
+      if (ptr === '') return xs[0];
+      if (!ptr.startsWith('/')) throw new ShimuError('json/ptr: pointer must start with /');
+      const segs = ptr.slice(1).split('/').map((s) => s.replace(/~1/g, '/').replace(/~0/g, '~'));
+      let cur = xs[0];
+      for (const seg of segs) {
+        if (cur.t === 'map') {
+          const k = strToRawKey(seg);
+          if (!cur.v.has(k)) return defv;
+          cur = cur.v.get(k);
+        } else if (cur.t === 'list') {
+          if (!/^(0|[1-9][0-9]*)$/.test(seg)) return defv;
+          const idx = Number(seg);
+          if (idx < 0 || idx >= cur.v.length) return defv;
+          cur = cur.v[idx];
+        } else {
+          return defv;
+        }
+      }
+      return cur;
+    });
+    function jsonMergePatch(target, patch) {
+      if (patch.t !== 'map') return patch;
+      const out = target.t === 'map' ? mkMap(target.v) : mkMap();
+      for (const [k, v] of patch.v) {
+        if (v.t === 'nil') out.v.delete(k);
+        else out.v.set(k, jsonMergePatch(out.v.has(k) ? out.v.get(k) : mkMap(), v));
+      }
+      return out;
+    }
+    defB('json/merge-patch', '(json/merge-patch target patch) -> val', (xs) => jsonMergePatch(xs[0], xs[1]));
+    defB('utf8/valid?', '(utf8/valid? s) -> bool', (xs) => {
+      const sv = reqT('utf8/valid?', xs[0], 'str');
+      if (!sv.bytes) return TRUE;
+      try { tdStrict.decode(sv.bytes); return TRUE; } catch (_) { return FALSE; }
+    });
+    defB('utf8/len', '(utf8/len s) -> int', (xs) => mkInt(Array.from(requireValidUtf8('utf8/len', reqT('utf8/len', xs[0], 'str'))).length));
+    defB('utf8/chars', '(utf8/chars s) -> list', (xs) => mkList(Array.from(requireValidUtf8('utf8/chars', reqT('utf8/chars', xs[0], 'str'))).map(mkStr)));
+    defB('utf8/codepoints', '(utf8/codepoints s) -> list', (xs) => mkList(Array.from(requireValidUtf8('utf8/codepoints', reqT('utf8/codepoints', xs[0], 'str'))).map((c) => mkInt(c.codePointAt(0)))));
+    defB('utf8/from-codepoints', '(utf8/from-codepoints xs) -> str', (xs) => {
+      const arr = reqT('utf8/from-codepoints', xs[0], 'list').v;
+      let s = '';
+      for (const item of arr) {
+        const cp = Number(reqT('utf8/from-codepoints', item, 'int').v);
+        if (!Number.isInteger(cp) || cp < 1 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+          throw new ShimuError('utf8/from-codepoints: invalid scalar value ' + cp);
+        }
+        s += String.fromCodePoint(cp);
+      }
+      return mkStr(s);
+    });
+    defB('utf8/slice', '(utf8/slice s start [end]) -> str', (xs) => {
+      const cs = Array.from(requireValidUtf8('utf8/slice', reqT('utf8/slice', xs[0], 'str')));
+      let s = Number(reqT('utf8/slice', xs[1], 'int').v);
+      let e = xs.length >= 3 ? Number(reqT('utf8/slice', xs[2], 'int').v) : cs.length;
+      if (s < 0) s = Math.max(0, cs.length + s);
+      if (e < 0) e = Math.max(0, cs.length + e);
+      return mkStr(cs.slice(Math.max(0, s), Math.min(cs.length, e)).join(''));
+    });
+    defB('bytes/xor', '(bytes/xor data key) -> bytes', (xs) => {
+      const d = valToU8('bytes/xor', xs[0]), k = valToU8('bytes/xor', xs[1]);
+      if (k.length === 0) throw new ShimuError('bytes/xor: key must be non-empty');
+      const out = new Uint8Array(d.length);
+      for (let i = 0; i < d.length; i++) out[i] = d[i] ^ k[i % k.length];
+      return u8ToVal(out);
+    });
+    defB('bytes/index-of', '(bytes/index-of data needle [start]) -> int', (xs) => {
+      const a = valToU8('bytes/index-of', xs[0]), b = valToU8('bytes/index-of', xs[1]);
+      let start = xs.length >= 3 ? Number(reqT('bytes/index-of', xs[2], 'int').v) : 0;
+      if (start < 0) start = 0;
+      if (start > a.length) return mkInt(-1);
+      return mkInt(bytesIndexOf(a, b, start));
+    });
+    defB('bytes/starts-with?', '(bytes/starts-with? data pfx) -> bool', (xs) => {
+      const a = valToU8('bytes/starts-with?', xs[0]), b = valToU8('bytes/starts-with?', xs[1]);
+      if (b.length > a.length) return FALSE;
+      for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) return FALSE;
+      return TRUE;
+    });
+    defB('bytes/ends-with?', '(bytes/ends-with? data suf) -> bool', (xs) => {
+      const a = valToU8('bytes/ends-with?', xs[0]), b = valToU8('bytes/ends-with?', xs[1]);
+      if (b.length > a.length) return FALSE;
+      const off = a.length - b.length;
+      for (let i = 0; i < b.length; i++) if (a[off + i] !== b[i]) return FALSE;
+      return TRUE;
+    });
+    defB('bytes/pack-be', '(bytes/pack-be n width) -> bytes', (xs) => {
+      const n = BigInt.asUintN(64, reqT('bytes/pack-be', xs[0], 'int').v);
+      const w = gi('bytes/pack-be', xs[1]);
+      if (w < 1 || w > 8) throw new ShimuError('bytes/pack-be: width must be 1..8');
+      const out = new Uint8Array(w);
+      for (let i = 0; i < w; i++) out[w - 1 - i] = Number((n >> BigInt(i * 8)) & 0xffn);
+      return u8ToVal(out);
+    });
+    defB('bytes/pack-le', '(bytes/pack-le n width) -> bytes', (xs) => {
+      const n = BigInt.asUintN(64, reqT('bytes/pack-le', xs[0], 'int').v);
+      const w = gi('bytes/pack-le', xs[1]);
+      if (w < 1 || w > 8) throw new ShimuError('bytes/pack-le: width must be 1..8');
+      const out = new Uint8Array(w);
+      for (let i = 0; i < w; i++) out[i] = Number((n >> BigInt(i * 8)) & 0xffn);
+      return u8ToVal(out);
+    });
+    defB('bytes/unpack-be', '(bytes/unpack-be bytes) -> int', (xs) => {
+      const b = valToU8('bytes/unpack-be', xs[0]);
+      if (b.length < 1 || b.length > 8) throw new ShimuError('bytes/unpack-be: expected 1..8 bytes');
+      let v = 0n;
+      for (let i = 0; i < b.length; i++) v = (v << 8n) | BigInt(b[i]);
+      return mkInt(v);
+    });
+    defB('bytes/unpack-le', '(bytes/unpack-le bytes) -> int', (xs) => {
+      const b = valToU8('bytes/unpack-le', xs[0]);
+      if (b.length < 1 || b.length > 8) throw new ShimuError('bytes/unpack-le: expected 1..8 bytes');
+      let v = 0n;
+      for (let i = b.length - 1; i >= 0; i--) v = (v << 8n) | BigInt(b[i]);
+      return mkInt(v);
+    });
+
+    // Sys Core Introspection Parity
+    defB('sys/version', '(sys/version) -> str', () => mkStr(SHIMU_VERSION));
+    defB('sys/time', '(sys/time) -> int', () => mkInt(Math.floor(Date.now() / 1000)));
+    defB('sys/time-ms', '(sys/time-ms) -> int', () => mkInt(Date.now()));
+    defB('sys/cwd', '(sys/cwd) -> str', () => mkStr('/'));
+    defB('sys/cap?', '(sys/cap? name) -> bool', (xs) => mkBool(hasCap(reqT('sys/cap?', xs[0], 'str').v)));
+    defB('sys/api', '(sys/api) -> map', () => {
+      const fns = mkMap();
+      for (const [k, v] of sigs) fns.v.set(strToRawKey(k), mkStr(v));
+      return mkMap([['version', mkStr(SHIMU_VERSION)], ['runtime', mkStr('js')], ['functions', fns]]);
+    });
+    defB('sys/spec', '(sys/spec) -> map', () => {
+      const fns = mkMap();
+      for (const [k, v] of sigs) fns.v.set(strToRawKey(k), mkStr(v));
+      return mkMap([
+        ['name', mkStr('shimu')], ['version', mkStr(SHIMU_VERSION)],
+        ['runtime', mkStr('js')], ['os', mkStr('browser')], ['functions', fns]
+      ]);
+    });
+
+    const rangeBuiltin = rootEnv.map.get('range');
     // ---- Evaluator ----------------------------------------------------------
     class CtrlSignal {
       constructor(kind, val) { this.kind = kind; this.val = val; }
@@ -79387,34 +81513,48 @@ SHIMU_WIN_PS1_END
       if (sig.kind === 'break') return new ShimuError('break: not inside loop');
       if (sig.kind === 'continue') return new ShimuError('continue: not inside loop');
       if (sig.kind === 'return') return new ShimuError('return: not inside function');
-      return new ShimuError('recur: not inside loop');
+      return new ShimuError('recur: not inside loop or fn');
+    }
+    function bindFnParams(frame, params, argList, who, strictArity) {
+      let pi = 0, ai = 0;
+      while (pi < params.length) {
+        const pname = params[pi++];
+        if (pname === '&') {
+          if (pi >= params.length) throw new ShimuError('fn: missing rest param after &');
+          frame.map.set(params[pi++], mkList(argList.slice(ai)));
+          ai = argList.length;
+          break;
+        }
+        if (strictArity && ai >= argList.length) {
+          const restIdx = params.indexOf('&', pi - 1);
+          if (restIdx >= 0) throw new ShimuError(`${who}: arity mismatch (expected at least ${restIdx} args, got ${argList.length})`);
+          throw new ShimuError(`${who}: arity mismatch (expected ${params.length} args, got ${argList.length})`);
+        }
+        frame.map.set(pname, ai < argList.length ? argList[ai++] : NIL);
+      }
+      if (strictArity && ai < argList.length) throw new ShimuError(`${who}: too many arguments (got ${argList.length})`);
     }
     function callFn(fn, evalArgs, env) {
       if (fn.t === 'builtin') return fn.fn(evalArgs, env);
       if (fn.t === 'fn') {
-        const frame = makeEnv(fn.env);
-        let pi = 0, ai = 0;
-        while (pi < fn.params.length) {
-          const pname = fn.params[pi++];
-          if (pname === '&') {
-            if (pi >= fn.params.length) throw new ShimuError('fn: missing rest param after &');
-            frame.map.set(fn.params[pi++], mkList(evalArgs.slice(ai)));
-            ai = evalArgs.length;
-            break;
+        let curArgs = evalArgs;
+        let who = 'fn', strict = false;
+        while (true) {
+          const frame = makeEnv(fn.env);
+          bindFnParams(frame, fn.params, curArgs, who, strict);
+          let res = NIL;
+          try {
+            for (const form of fn.body) res = evalNode(form, frame);
+            return res;
+          } catch (err) {
+            if (err instanceof CtrlSignal) {
+              if (err.kind === 'return') return err.val;
+              if (err.kind === 'recur') { curArgs = err.val; who = 'recur'; strict = true; continue; }
+              throw strayCtrlErr(err);
+            }
+            throw err;
           }
-          frame.map.set(pname, ai < evalArgs.length ? evalArgs[ai++] : NIL);
         }
-        let res = NIL;
-        try {
-          for (const form of fn.body) res = evalNode(form, frame);
-        } catch (err) {
-          if (err instanceof CtrlSignal) {
-            if (err.kind === 'return') return err.val;
-            throw strayCtrlErr(err);
-          }
-          throw err;
-        }
-        return res;
       }
       throw new ShimuError('not callable: ' + valToStr(fn, true));
     }
@@ -79438,17 +81578,17 @@ SHIMU_WIN_PS1_END
 
     let evalDepth = 0;
     function evalNode(node, env) {
+      const nt = node.t;
+      if (nt !== 'list' && nt !== 'sym') return node;
+      if (nt === 'sym') {
+        const v = envGet(env, node.v);
+        if (v !== null) return v;
+        const hints = suggestSymbol(env, node.v);
+        throw new ShimuError('unbound symbol: ' + node.v + (hints.length ? ' (did you mean: ' + hints.join(', ') + '?)' : ''));
+      }
       if (++evalDepth > 1024) { evalDepth--; throw new ShimuError('recursion limit exceeded'); }
       try {
-        if (node.t === 'sym') {
-          const v = envGet(env, node.v);
-          if (v === null) {
-            const hints = suggestSymbol(env, node.v);
-            throw new ShimuError('unbound symbol: ' + node.v + (hints.length ? ' (did you mean: ' + hints.join(', ') + '?)' : ''));
-          }
-          return v;
-        }
-        if (node.t !== 'list' || node.v.length === 0) return node;
+        if (node.v.length === 0) return node;
         const head = node.v[0];
         const rest = node.v.slice(1);
         if (head.t === 'sym') {
@@ -79588,7 +81728,34 @@ SHIMU_WIN_PS1_END
               if (rest.length < 1 || rest[0].t !== 'list' || rest[0].v.length !== 2 || rest[0].v[0].t !== 'sym')
                 throw new ShimuError('for: expected (for (sym seq) body...)');
               const sym = rest[0].v[0].v;
-              const seq = reqT('for', evalNode(rest[0].v[1], env), 'list').v;
+              const seqExpr = rest[0].v[1];
+              // Zero-allocation fast path for (for (sym (range ...)) body...) when range is not shadowed
+              if (seqExpr.t === 'list' && (seqExpr.v.length === 2 || seqExpr.v.length === 3) &&
+                  seqExpr.v[0].t === 'sym' && envGet(env, seqExpr.v[0].v) === rangeBuiltin) {
+                const a0 = reqT('range', evalNode(seqExpr.v[1], env), 'int').v;
+                let st = 0n, en = a0;
+                if (seqExpr.v.length === 3) {
+                  st = a0;
+                  en = reqT('range', evalNode(seqExpr.v[2], env), 'int').v;
+                }
+                if (en > st && (en - st) > 1000000n) throw new ShimuError('range: length exceeds limit (1000000)');
+                let res = NIL;
+                for (let ri = st; ri < en; ri++) {
+                  const frame = makeEnv(env);
+                  frame.map.set(sym, mkInt(ri));
+                  try {
+                    for (let k = 1; k < rest.length; k++) res = evalNode(rest[k], frame);
+                  } catch (err) {
+                    if (err instanceof CtrlSignal) {
+                      if (err.kind === 'break') return err.val;
+                      if (err.kind === 'continue') continue;
+                    }
+                    throw err;
+                  }
+                }
+                return res;
+              }
+              const seq = reqT('for', evalNode(seqExpr, env), 'list').v;
               let res = NIL;
               for (const el of seq) {
                 const frame = makeEnv(env);

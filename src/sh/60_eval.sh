@@ -1,6 +1,59 @@
 # @doc-module Tree-Walking Evaluator, Closures & Macros
 # @doc-desc Evaluates S-expression ASTs with lexical scoping, variadic closures, AST macros, quasiquote/unquote-splicing, try/catch error propagation, stack traces, bounded recursion (150 closure call / 650 eval depth limits), and shared-session Markdown execution.
 # @doc-c-peer src/c/30_eval_cli.c
+bind_fn_params_sh() {
+  # bind_fn_params_sh <cenv> <params_lid> <args_lid> <who>
+  _bf_ce=$1; _bf_p=$2; _bf_a=$3; _bf_who=$4
+  eval "_pn=\$VL_$_bf_p; _an=\$VL_$_bf_a"
+  _pi=0; _ai=0
+  while [ "$_pi" -lt "$_pn" ]; do
+    lget _psym "$_bf_p" "$_pi"
+    eval "_pname=\$VV_$_psym; _psid=\$VS_$_psym"
+    if [ "$_pname" = "&" ]; then
+      _pi=$((_pi + 1))
+      if [ "$_pi" -ge "$_pn" ]; then
+        rerr "fn: missing rest parameter name after &"
+        return 1
+      fi
+      lget _rsym "$_bf_p" "$_pi"
+      eval "_rsid=\$VS_$_rsym"
+      mkl; _rlist=$RET
+      while [ "$_ai" -lt "$_an" ]; do
+        lget _av "$_bf_a" "$_ai"
+        lpush "$_rlist" "$_av"
+        _ai=$((_ai + 1))
+      done
+      env_def "$_bf_ce" "$_rsid" "$_rlist"
+      _pi=$((_pi + 1))
+      break
+    fi
+    if [ "$_ai" -ge "$_an" ]; then
+      _req=$_pn; _isv=0; _pk=$_pi
+      while [ "$_pk" -lt "$_pn" ]; do
+        lget _pks "$_bf_p" "$_pk"
+        eval "_pkn=\$VV_$_pks"
+        if [ "$_pkn" = "&" ]; then _req=$_pk; _isv=1; break; fi
+        _pk=$((_pk + 1))
+      done
+      if [ "$_isv" -eq 1 ]; then
+        rerr "${_bf_who}: arity mismatch (expected at least $_req args, got $_an)"
+      else
+        rerr "${_bf_who}: arity mismatch (expected $_pn args, got $_an)"
+      fi
+      return 1
+    fi
+    lget _av "$_bf_a" "$_ai"
+    env_def "$_bf_ce" "$_psid" "$_av"
+    _pi=$((_pi + 1))
+    _ai=$((_ai + 1))
+  done
+  if [ "$_ai" -lt "$_an" ]; then
+    rerr "${_bf_who}: too many arguments (got $_an)"
+    return 1
+  fi
+  return 0
+}
+
 call_closure_body() {
   # call_closure_body <fn_or_macro_vid> <args_lid> -> RET
   if [ "$CALL_DEPTH" -ge 150 ]; then
@@ -11,54 +64,8 @@ call_closure_body() {
   eval "_params=\$VFP_$1; _body=\$VFB_$1; _fenv=\$VFE_$1"
   env_new "$_fenv"
   _cenv=$RET
-  eval "_pn=\$VL_$_params; _an=\$VL_$2"
-  _pi=0; _ai=0
-  while [ "$_pi" -lt "$_pn" ]; do
-    lget _psym "$_params" "$_pi"
-    eval "_pname=\$VV_$_psym; _psid=\$VS_$_psym"
-    if [ "$_pname" = "&" ]; then
-      _pi=$((_pi + 1))
-      if [ "$_pi" -ge "$_pn" ]; then
-        rerr "fn: missing rest parameter name after &"
-        pop_sp; return 1
-      fi
-      lget _rsym "$_params" "$_pi"
-      eval "_rsid=\$VS_$_rsym"
-      mkl; _rlist=$RET
-      while [ "$_ai" -lt "$_an" ]; do
-        lget _av "$2" "$_ai"
-        lpush "$_rlist" "$_av"
-        _ai=$((_ai + 1))
-      done
-      env_def "$_cenv" "$_rsid" "$_rlist"
-      _pi=$((_pi + 1))
-      break
-    fi
-    if [ "$_ai" -ge "$_an" ]; then
-      _req=$_pn; _isv=0; _pk=$_pi
-      while [ "$_pk" -lt "$_pn" ]; do
-        lget _pks "$_params" "$_pk"
-        eval "_pkn=\$VV_$_pks"
-        if [ "$_pkn" = "&" ]; then _req=$_pk; _isv=1; break; fi
-        _pk=$((_pk + 1))
-      done
-      if [ "$_isv" -eq 1 ]; then
-        rerr "fn: arity mismatch (expected at least $_req args, got $_an)"
-      else
-        rerr "fn: arity mismatch (expected $_pn args, got $_an)"
-      fi
-      pop_sp; return 1
-    fi
-    lget _av "$2" "$_ai"
-    env_def "$_cenv" "$_psid" "$_av"
-    _pi=$((_pi + 1))
-    _ai=$((_ai + 1))
-  done
-  if [ "$_ai" -lt "$_an" ]; then
-    rerr "fn: too many arguments (got $_an)"
-    pop_sp; return 1
-  fi
-  eval "F${SP}_body=\$_body; F${SP}_env=\$_cenv; F${SP}_n=\$VL_$_body; F${SP}_i=0"
+  bind_fn_params_sh "$_cenv" "$_params" "$2" "fn" || { pop_sp; return 1; }
+  eval "F${SP}_params=\$_params; F${SP}_fenv=\$_fenv; F${SP}_body=\$_body; F${SP}_env=\$_cenv; F${SP}_n=\$VL_$_body; F${SP}_i=0"
   eval "_fn_label=\${VFN_$1:-<fn>}"
   CALL_DEPTH=$((CALL_DEPTH + 1))
   eval "CALL_NAME_${CALL_DEPTH}=\$_fn_label"
@@ -66,8 +73,7 @@ call_closure_body() {
   while :; do
     eval "_bi=\$F${SP}_i; _bn=\$F${SP}_n"
     [ "$_bi" -ge "$_bn" ] && break
-    eval "_cb=\$F${SP}_body"
-    eval "_ce=\$F${SP}_env"
+    eval "_cb=\$F${SP}_body; _ce=\$F${SP}_env"
     lget _expr "$_cb" "$_bi"
     eval_node "$_expr" "$_ce"
     if [ "$ERR" -ne 0 ]; then
@@ -79,6 +85,20 @@ call_closure_body() {
       if [ "$CTRL" -eq 3 ]; then
         RET=$CTRL_VAL; CTRL=0; CTRL_VAL=$V_NIL; CTRL_LINE=0
         break
+      fi
+      if [ "$CTRL" -eq 4 ]; then
+        _rvals=$CTRL_VAL; CTRL=0; CTRL_VAL=$V_NIL; CTRL_LINE=0
+        eval "_rfenv=\$F${SP}_fenv; _rparams=\$F${SP}_params"
+        env_new "$_rfenv"
+        _ncenv=$RET
+        if ! bind_fn_params_sh "$_ncenv" "$_rparams" "$_rvals" "recur"; then
+          CALL_DEPTH=$((CALL_DEPTH - 1))
+          pop_sp
+          return 1
+        fi
+        eval "F${SP}_env=\$_ncenv; F${SP}_i=0"
+        RET=$V_NIL
+        continue
       fi
       rerr_stray_ctrl_sh
       CALL_DEPTH=$((CALL_DEPTH - 1))
@@ -388,38 +408,36 @@ eval_node() {
   if [ "${SIG_ANY:-0}" -ne 0 ]; then
     dispatch_pending_signals_sh "$2" || return 1
   fi
-  eval "_en_nl=\${VLN_$1:-0}"
-  _en_pl=$CUR_LINE
-  [ "$_en_nl" -gt 0 ] && CUR_LINE=$_en_nl
-  vtype _nt "$1"
+  eval "_nt=\$VT_$1"
   case $_nt in
   N|B|I|S|M|F|P|X)
     RET=$1
-    CUR_LINE=$_en_pl
     return 0
     ;;
   Y)
     eval "_sid=\$VS_$1"
     if env_get "$2" "$_sid"; then
-      CUR_LINE=$_en_pl
       return 0
     fi
-    vget _sname "$1"
+    eval "_en_nl=\${VLN_$1:-0}; _sname=\$VV_$1"
+    _en_pl=$CUR_LINE
+    [ "$_en_nl" -gt 0 ] && CUR_LINE=$_en_nl
     rerr_unbound_sh "$2" "$_sname"
     CUR_LINE=$_en_pl
     return 1
     ;;
   L)
-    llen _ln "$1"
+    eval "_en_nl=\${VLN_$1:-0}; _ln=\$VL_$1"
     if [ "$_ln" -eq 0 ]; then
       RET=$1
-      CUR_LINE=$_en_pl
       return 0
     fi
+    _en_pl=$CUR_LINE
+    [ "$_en_nl" -gt 0 ] && CUR_LINE=$_en_nl
     eval "_head=\$VL_${1}_0"
-    vtype _ht "$_head"
+    eval "_ht=\$VT_$_head"
     if [ "$_ht" = "Y" ]; then
-      vget _hname "$_head"
+      eval "_hname=\$VV_$_head"
       case $_hname in
       quote)
         if [ "$_ln" -ne 2 ]; then rerr "quote: expected 1 arg"; CUR_LINE=$_en_pl; return 1; fi
@@ -885,6 +903,84 @@ eval_node() {
         if [ "$_fr_st" != "Y" ]; then rerr "for: expected (for (sym seq) body...)"; CUR_LINE=$_en_pl; return 1; fi
         push_en_sp
         eval "F${SP}_node=\$1; F${SP}_env=\$2; F${SP}_ln=\$_ln; F${SP}_sid=\$VS_$_fr_sym; F${SP}_last=\$V_NIL"
+        # Zero-allocation fast path for (for (sym (range ...)) body...) when range is not shadowed
+        _fr_fast=0
+        vtype _fr_ext "$_fr_ex"
+        if [ "$_fr_ext" = "L" ] && [ -z "$SHIMU_TRACE_PATH" ]; then
+          llen _fr_exn "$_fr_ex"
+          if [ "$_fr_exn" -eq 2 ] || [ "$_fr_exn" -eq 3 ]; then
+            eval "_fr_rh=\$VL_${_fr_ex}_0"
+            vtype _fr_rht "$_fr_rh"
+            if [ "$_fr_rht" = "Y" ]; then
+              eval "_fr_rsid=\$VS_$_fr_rh"
+              if env_get "$2" "$_fr_rsid"; then
+                _fr_rv=$RET
+                vtype _fr_rvt "$_fr_rv"
+                if [ "$_fr_rvt" = "P" ]; then
+                  vget _fr_rvn "$_fr_rv"
+                  [ "$_fr_rvn" = "range" ] && _fr_fast=1
+                fi
+              fi
+            fi
+          fi
+        fi
+        if [ "$_fr_fast" -eq 1 ]; then
+          eval "F${SP}_rex=\$_fr_ex; F${SP}_rexn=\$_fr_exn"
+          eval "_fr_a0e=\$VL_${_fr_ex}_1"
+          eval_node "$_fr_a0e" "$2"
+          pop_en_stop && return $((ERR != 0))
+          _fr_a0=$RET
+          req_t "range" "$_fr_a0" "I" || { pop_en_sp; return 1; }
+          vget _fr_st "$_fr_a0"
+          eval "_fr_rex=\${F${SP}_rex}; _fr_rexn=\${F${SP}_rexn}; _fr_ce=\${F${SP}_env}"
+          if [ "$_fr_rexn" -eq 2 ]; then
+            _fr_en=$_fr_st; _fr_st=0
+          else
+            eval "F${SP}_rst=\$_fr_st; _fr_a1e=\$VL_${_fr_rex}_2"
+            eval_node "$_fr_a1e" "$_fr_ce"
+            pop_en_stop && return $((ERR != 0))
+            _fr_a1=$RET
+            req_t "range" "$_fr_a1" "I" || { pop_en_sp; return 1; }
+            vget _fr_en "$_fr_a1"
+            eval "_fr_st=\$F${SP}_rst"
+          fi
+          if [ "$_fr_en" -gt "$_fr_st" ]; then
+            if [ "$_fr_st" -lt 0 ] && [ "$_fr_en" -ge 0 ]; then
+              if [ "$_fr_en" -gt 1000000 ] || [ "$_fr_st" -lt -1000000 ] || [ $((_fr_en - _fr_st)) -gt 1000000 ]; then
+                rerr "range: length exceeds limit (1000000)"; pop_en_sp; return 1
+              fi
+            elif [ $((_fr_en - _fr_st)) -gt 1000000 ]; then
+              rerr "range: length exceeds limit (1000000)"; pop_en_sp; return 1
+            fi
+          fi
+          eval "F${SP}_k=\$_fr_st; F${SP}_sn=\$_fr_en"
+          while :; do
+            eval "_fk=\$F${SP}_k; _fsn=\$F${SP}_sn"
+            [ "$_fk" -ge "$_fsn" ] && break
+            eval "_ce=\$F${SP}_env; _fsid=\$F${SP}_sid"
+            mki "$_fk"; _fel=$RET
+            env_new "$_ce"; _fenv=$RET
+            env_def "$_fenv" "$_fsid" "$_fel"
+            eval "F${SP}_fenv=\$_fenv; F${SP}_i=2"
+            while :; do
+              eval "_ci=\$F${SP}_i; _cln=\$F${SP}_ln"
+              [ "$_ci" -ge "$_cln" ] && break
+              eval "_cn=\$F${SP}_node; _fe=\$F${SP}_fenv"
+              lget _ex "$_cn" "$_ci"
+              eval_node "$_ex" "$_fe"
+              pop_en_err && return 1
+              if [ "$CTRL" -ne 0 ]; then
+                if [ "$CTRL" -eq 1 ]; then RET=$CTRL_VAL; CTRL=0; CTRL_VAL=$V_NIL; CTRL_LINE=0; pop_en_sp; return 0; fi
+                if [ "$CTRL" -eq 2 ]; then CTRL=0; CTRL_VAL=$V_NIL; CTRL_LINE=0; break; fi
+                RET=$V_NIL; pop_en_sp; return 0
+              fi
+              eval "F${SP}_last=\$RET; F${SP}_i=\$((F${SP}_i + 1))"
+            done
+            eval "F${SP}_k=\$((F${SP}_k + 1))"
+          done
+          eval "RET=\$F${SP}_last"
+          pop_en_sp; return 0
+        fi
         eval_node "$_fr_ex" "$2"
         pop_en_stop && return $((ERR != 0))
         _fr_seq=$RET

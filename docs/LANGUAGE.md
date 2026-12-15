@@ -119,7 +119,7 @@ All control-flow constructs are **expressions** that return a value:
 - **`(do e1 e2 ...)`**: evaluate expressions in sequence, return the last.
 - **`(while test body...)`**: imperative loop while `test` is truthy.
 - **`(for (sym seq) body...)`**: iterate over a list with a fresh lexical binding per iteration.
-- **`(loop ((k v) ...) body...)`** + **`(recur next...)`** - constant-stack tail-recursive loop with a fresh lexical environment per iteration (works in both C and pure POSIX `sh` without hitting recursion limits).
+- **`(loop ((k v) ...) body...)`** + **`(recur next...)`** - constant-stack tail-recursive loop with a fresh lexical environment per iteration (works in C, POSIX `sh`, and Browser JS without hitting recursion limits). `(recur next...)` also works directly inside `fn`/`defn` to rebind the function's parameters cleanly.
 - **`(break [val])`** / **`(continue)`** / **`(return [val])`** - structured early exit from enclosing loops (`while`/`for`/`loop`) or functions (`fn`/`defn`); bypasses `try`/`catch` cleanly.
 - **N-ary comparisons:** `=`, `<`, `<=`, `>`, `>=` accept 2 or more arguments (e.g., `(<= 0 x 100)`, `(= a b c)`).
 
@@ -296,6 +296,24 @@ Any runtime error - including user errors raised with `(error "message")`, divis
 (assert (= (get r "label") "sum"))
 (assert (= (get r "value") 42))
 (assert (>= (get r "elapsed_ms") 0))
+
+; Bounded loop macro in userland (zero runtime overhead when unused)
+(defmacro safe-while (limit cond-expr & body)
+  (let ((n (gensym "n"))
+        (lim (gensym "lim")))
+    `(let ((,n 0) (,lim ,limit))
+       (while ,cond-expr
+         (when (>= ,n ,lim)
+           (error (str "safe-while: exceeded " ,lim " iterations")))
+         (set! ,n (+ ,n 1))
+         ,@body))))
+
+(let ((i 0))
+  (safe-while 10 (< i 4) (set! i (+ i 1)))
+  (assert (= i 4)))
+(assert (str/contains?
+  (try (safe-while 3 true nil) (catch e e))
+  "exceeded 3 iterations"))
 ```
 
 ---

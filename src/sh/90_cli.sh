@@ -806,6 +806,9 @@ main() {
     fi
     read_file_exact "$_file"
     _file_src=$RET
+    if [ "${#_file_src}" -ge 32768 ] && [ -t 2 ]; then
+      printf 'shimu: warning: running %s (%d KB) in pure POSIX sh interpreter (slow); install native C binary with: shimu --install --yes\n' "$_file" $((${#_file_src} / 1024)) >&2
+    fi
     script_path_push_sh "$_file"
     cli_run_source "$_file_src" "$_is_check" "$_is_md" 0
     ;;

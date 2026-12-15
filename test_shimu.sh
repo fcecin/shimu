@@ -336,11 +336,79 @@ rc_c_psh=$?
 set -e
 assert_eq "shimu-native --pure-sh exits 2" "$rc_c_psh" "2"
 
-# Stale build-id check: corrupt C1.id -> must fall back to sh; restore -> back to c
+# Stale build-id check: non-interactive must fail loudly (exit 2, no silent fallback);
+# interactive PTY prompt supports [1] recompile, [2] remove+sh, [3] sh once, [?] explain, [q] abort
 orig_id=$(cat "${C1}.id")
 printf 'stale-000\n' > "${C1}.id"
-got=$(SHIMU_NATIVE_BIN="$C1" "$SHIMU" -p '(sys/runtime)')
-assert_eq "stale build-id falls back to sh" "$got" '"sh"'
+set +e
+stale_err=$(SHIMU_NATIVE_BIN="$C1" "$SHIMU" -p '(sys/runtime)' 2>&1)
+stale_rc=$?
+set -e
+assert_eq "stale build-id non-interactive exits 2 (no silent fallback)" "$stale_rc" "2"
+assert_contains "stale build-id non-interactive prints diagnostic" "$stale_err" "stale native binary"
+got=$(SHIMU_NATIVE_BIN="$C1" "$SHIMU" --pure-sh -p '(sys/runtime)')
+assert_eq "stale build-id bypassed by --pure-sh" "$got" '"sh"'
+if command -v python3 >/dev/null 2>&1; then
+  stale_pty_out=$(python3 - "$SHIMU" "$C1" <<'PY'
+import os, pty, select, subprocess, sys, time
+shimu, c1 = sys.argv[1], sys.argv[2]
+def run_pty(inputs, bin_path):
+    m, s = pty.openpty()
+    env = dict(os.environ, SHIMU_NATIVE_BIN=bin_path)
+    p = subprocess.Popen([shimu, "-p", "(sys/runtime)"], stdin=s, stdout=s, stderr=s, env=env, close_fds=True)
+    os.close(s)
+    buf = b""
+    idx = 0
+    deadline = time.time() + 40
+    while time.time() < deadline:
+        r, _, _ = select.select([m], [], [], 0.2)
+        if r:
+            try:
+                chunk = os.read(m, 4096)
+                if not chunk: break
+                buf += chunk
+            except OSError:
+                break
+        if idx < len(inputs) and b"Choice [1/2/3/?/q]:" in buf:
+            os.write(m, (inputs[idx] + "\n").encode())
+            idx += 1
+            if idx < len(inputs):
+                buf = buf.replace(b"Choice [1/2/3/?/q]:", b"PROMPTED:", 1)
+        if p.poll() is not None:
+            while True:
+                r2, _, _ = select.select([m], [], [], 0.05)
+                if not r2: break
+                try:
+                    c = os.read(m, 4096)
+                    if not c: break
+                    buf += c
+                except OSError:
+                    break
+            break
+    os.close(m)
+    return p.wait(), buf.decode("utf-8", "replace")
+
+rc_q, out_q = run_pty(["?", "q"], c1)
+rc_3, out_3 = run_pty(["3"], c1)
+c1_copy = c1 + "_del"
+import shutil
+shutil.copy2(c1, c1_copy)
+shutil.copy2(c1 + ".id", c1_copy + ".id")
+rc_2, out_2 = run_pty(["2"], c1_copy)
+del_ok = (not os.path.exists(c1_copy)) and (not os.path.exists(c1_copy + ".id"))
+c1_rec = c1 + "_rec"
+shutil.copy2(c1, c1_rec)
+shutil.copy2(c1 + ".id", c1_rec + ".id")
+rc_1, out_1 = run_pty(["1"], c1_rec)
+rec_run = subprocess.check_output([shimu, "-p", "(sys/runtime)"], env=dict(os.environ, SHIMU_NATIVE_BIN=c1_rec), text=True).strip()
+print(f"Q={rc_q}:{'Why this happened' in out_q}:{'aborted' in out_q} "
+      f"3={rc_3}:{'\"sh\"' in out_3} "
+      f"2={rc_2}:{del_ok}:{'\"sh\"' in out_2} "
+      f"1={rc_1}:{'Please run your command again.' in out_1}:{rec_run}")
+PY
+)
+  assert_eq "stale build-id interactive PTY expert prompt (1/2/3/?/q)" "$stale_pty_out" 'Q=1:True:True 3=0:True 2=0:True:True 1=0:True:"c"'
+fi
 printf '%s\n' "$orig_id" > "${C1}.id"
 got=$(SHIMU_NATIVE_BIN="$C1" "$SHIMU" -p '(sys/runtime)')
 assert_eq "restored build-id delegates to c" "$got" '"c"'
@@ -540,7 +608,7 @@ assert_eq "--install onto self is idempotent" "$reinst_ok" "true"
 INST_SH="$TMP/inst_sh"
 "$SHIMU" --pure-sh --install "$INST_SH" >/dev/null
 assert_eq "--pure-sh --install omits native binary" "$([ -x "$INST_SH/shimu" ] && [ ! -e "$INST_SH/shimu-native" ] && printf ok)" "ok"
-shebang_sh_only=$(PATH="$INST_SH:$PATH" "$DIR/examples/demos/log_pipeline.shimu")
+shebang_sh_only=$(HOME="$TMP/inst_sh_home" PATH="$INST_SH:$PATH" "$DIR/examples/demos/log_pipeline.shimu")
 assert_eq "shebang works with pure-sh-only install" "$shebang_sh_only" "$want_log"
 
 # --allow core blocks --install
@@ -2956,7 +3024,7 @@ if [ "$(uname -s 2>/dev/null || true)" = "Linux" ] && [ "$(uname -m 2>/dev/null 
   assert_eq "shimu --cc -o produces bit-exact native binary (sh == c)" "$(cmp -s "$TMP/cc_out_c" "$TMP/cc_out_sh" && echo eq)" "eq"
   assert_eq "shimu --cc compiled binary runs natively with -DVAL=42" "$("$TMP/cc_out_c")" "cc=42"
   assert_eq "installed shimu-cc --run executes directly (zero host gcc)" \
-    "$("$CC_INST/shimu-cc" --run -DVAL=77 "$CC_SRC")" "cc=77"
+    "$(HOME="$TMP/cc_inst_home" "$CC_INST/shimu-cc" --run -DVAL=77 "$CC_SRC")" "cc=77"
 fi
 "$C1" --cc --target macos-arm64 --no-preamble - -o "$TMP/cc_mac_out" <<'EOF'
 int main(void) { return 42; }
@@ -3281,7 +3349,7 @@ assert_eq "audio/open denied under --allow \"\" (sh)" "$("$SHIMU" --pure-sh --al
 assert_contains "base/lib/bgi BGI (graphics.h) self-test" "$("$C1" "$DIR/base/lib/bgi/test_bgi.shimu")" "FAILED=0"
 assert_contains "base/lib/opengl OpenGL 1.1 + GLU + GLUT self-test" \
   "$(SHIMU_NATIVE_BIN="$C1" "$C1" "$DIR/base/lib/opengl/test_gl.shimu")" "FAILED=0"
-assert_contains "base/lib/ai AI device multiplexer self-test" "$("$C1" "$DIR/base/lib/ai/test_ai.shimu")" "FAILED=0"
+assert_contains "base/lib/ai AI device multiplexer self-test" "$(SHIMU_NATIVE_BIN="$C1" "$C1" "$DIR/base/lib/ai/test_ai.shimu")" "FAILED=0"
 assert_contains "ext/ external extension & compiler integration self-test" "$(SHIMU_NATIVE_BIN="$C1" SHIMU_EXT_HOME="$(mktemp -d)" "$C1" "$DIR/ext/test_ext.shimu")" "FAILED=0"
 assert_contains "run.shimu universal launcher/walker/plumber self-test" \
   "$(SHIMU_NATIVE_BIN="$C1" "$C1" "$DIR/src/tools/test_run.shimu")" "FAILED=0"
@@ -3323,12 +3391,27 @@ W12_EXPR='(let ((closures (list))
                   (try (parse "\"\\uD800\"") (catch e (str/contains? e "surrogate")))
                   (try (parse "0x8000000000000000") (catch e (str/contains? e "overflow")))
                   (try ((fn () (break 1))) (catch e (str/contains? e "not inside loop")))
-                  (try ((fn () (recur 1))) (catch e (str/contains? e "not inside loop")))))'
-W12_WANT='(24090 0 5 220 16 40 0 true false true false true false true true true ("c" "a" "f" "é") 255 -16 -9223372036854775808 7 "<fn>" 2 nil true true true true true true true true)'
+                  (try ((fn () (recur 1))) (catch e (str/contains? e "too many arguments")))
+                  (try ((fn (a b) (recur 1)) 1 2) (catch e (str/contains? e "arity")))
+                  (let ((cl (list)))
+                    (defn f-rec (n acc)
+                      (set! cl (push cl (fn () n)))
+                      (if (<= n 0) acc (recur (- n 1) (+ acc n))))
+                    (list (f-rec 220 0) ((nth cl 0)) ((nth cl 220))))
+                  (let ((xs (list/repeat 8 0)) (i 0))
+                    (while (< i 8) (set! xs (list/set xs i (* i i))) (set! i (+ i 1)))
+                    (let ((alias xs))
+                      (set! xs (list/set xs 0 99))
+                      (list (nth alias 0) (nth xs 0) (nth xs 7))))
+                  (let ((range (fn (a b) (list 10 20))) (acc 0))
+                    (for (x (range 0 1)) (set! acc (+ acc x)))
+                    acc)))'
+W12_WANT='(24090 0 5 220 16 40 0 true false true false true false true true true ("c" "a" "f" "é") 255 -16 -9223372036854775808 7 "<fn>" 2 nil true true true true true true true true true (24310 220 0) (0 99 49) 30)'
 assert_eq "Waves 1-2 core language parity (c)"  "$("$C1" --allow "" -p "$W12_EXPR")" "$W12_WANT"
 assert_eq "Waves 1-2 core language parity (sh)" "$("$SHIMU" --pure-sh --allow "" -p "$W12_EXPR")" "$W12_WANT"
 assert_eq "Wave 1 stray top-level break parity" "$("$C1" --allow "" -e '(break 1)' 2>&1 || true)" "$("$SHIMU" --pure-sh --allow "" -e '(break 1)' 2>&1 || true)"
 assert_eq "Wave 1 stray top-level return parity" "$("$C1" --allow "" -e '(return 1)' 2>&1 || true)" "$("$SHIMU" --pure-sh --allow "" -e '(return 1)' 2>&1 || true)"
+assert_eq "Wave 1 stray top-level recur parity" "$("$C1" --allow "" -e '(recur 1)' 2>&1 || true)" "$("$SHIMU" --pure-sh --allow "" -e '(recur 1)' 2>&1 || true)"
 
 # Wave 1 import / script-path / script-dir / sys/main? + circular detection + fs-root jail
 W1_MOD_DIR="$TMP/w1_mods"
@@ -3749,6 +3832,11 @@ assert_eq "in-process (cc/recon) + (cc/build) survive SHIMU_GC_STRESS=1" \
   "$(SHIMU_GC_STRESS=1 "$C1" -p "(let ((r (cc/recon)) (b (cc/build (map \"src\" \"$TMP/cc_auto_c99.c\" \"cache\" \"gc_stress\" \"cache_dir\" \"$TMP/cc_cache\")))) (list (get r \"ready\") (fs/file? b)))")" "(true true)"
 assert_contains "base/cc/stage1 zero-GCC Stage-0 -> Stage-1 C89 bootstrap self-test" \
   "$("$C1" --deny c-compiler "$DIR/base/cc/stage1/test_stage1.shimu")" "FAILED=0"
+
+if command -v node >/dev/null 2>&1; then
+  assert_contains "src/tools/sync_audit.js C/sh/JS runtime & doc sync audit" \
+    "$(SHIMU_NATIVE_BIN="$C1" node "$DIR/src/tools/sync_audit.js")" "FAILED=0"
+fi
 
 printf '\n========================================\n'
 printf 'PASSED: %d  FAILED: %d\n' "$PASS" "$FAIL"

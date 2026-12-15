@@ -1364,7 +1364,7 @@ static Val *build_spec_map(void) {
   SF("while", " cond body...) -> loop while cond is truthy");
   SF("for", " (sym seq) body...) -> iterate list with fresh binding per iteration");
   SF("loop", " ((k v) ...) body...) -> constant-stack tail-recursive loop with (recur ...)");
-  SF("recur", " next...) -> rebind enclosing loop vars and jump to start");
+  SF("recur", " next...) -> rebind enclosing loop or fn/defn params and jump to start");
   SF("break", " [val]) -> exit enclosing while/for/loop with val (default nil)");
   SF("continue", ") -> skip to next iteration of enclosing while/for");
   SF("return", " [val]) -> return val (default nil) from enclosing fn/defn");
@@ -1561,7 +1561,7 @@ static Val *build_spec_map(void) {
   }
   if (get_cap_provider("gui")) {
     c = "gui";
-    SFNC("gfx/open", " width height [{\"title\" str \"backend\" \"auto\"|\"wayland\"|\"x11\"|\"cocoa\"|\"win32\"|\"web\"|\"tty\"|\"browser\"|\"headless\" \"scale\" 1..8 \"launch\" bool}]) -> {id,backend,w,h,scale,title,[url,port]}");
+    SFNC("gfx/open", " width height [{\"title\" str \"backend\" \"auto\"|\"wayland\"|\"x11\"|\"cocoa\"|\"win32\"|\"web\"|\"tty\"|\"browser\"|\"headless\" \"scale\" 1..8 \"launch\" bool \"titlebar_h\" int>=0 \"close_right_w\" int>=0}]) -> {id,backend,w,h,scale,title,[url,port]}");
     SFNC("gfx/present", " win fb) -> true (uploads RGBA framebuffer to live window/display)");
     SFNC("gfx/poll-event", " win [timeout-ms]) -> event-map|nil (mouse/key/resize/close; default 0ms non-blocking, -1 block)");
     SFNC("gfx/push-event", " win event-map) -> true (injects normalized event into window queue)");

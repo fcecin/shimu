@@ -406,7 +406,33 @@ static Val *call_builtin_ext(cstr name, Val **args, uz argc, Env *env) {
   FN("list/unique") {
     REQ1(T_LIST);
     Val *out = mkl();
-    FOR(i, A0L.len) {
+    uz n = A0L.len;
+    int scalar_only = (n >= 16);
+    if (scalar_only) {
+      FOR(i, n) {
+        ValType t = A0L.items[i]->type;
+        if (t != T_STR && t != T_INT && t != T_BOOL && t != T_NIL && t != T_SYM) { scalar_only = 0; break; }
+      }
+    }
+    if (scalar_only) {
+      Val *seen = mkm();
+      char kbuf[48];
+      FOR(i, n) {
+        Val *el = A0L.items[i];
+        cstr sk; char *dyn = NULL;
+        if (el->type == T_STR) { dyn = (char *)malloc(el->u.str.len + 3); dyn[0] = 'S'; dyn[1] = ':'; memcpy(dyn + 2, el->u.str.s, el->u.str.len + 1); sk = dyn; }
+        else if (el->type == T_INT) { snprintf(kbuf, sizeof(kbuf), "I:%lld", (long long)el->u.i); sk = kbuf; }
+        else if (el->type == T_BOOL) { sk = el->u.b ? "B:1" : "B:0"; }
+        else if (el->type == T_NIL) { sk = "N:"; }
+        else { dyn = (char *)malloc(el->u.str.len + 3); dyn[0] = 'Y'; dyn[1] = ':'; memcpy(dyn + 2, el->u.str.s, el->u.str.len + 1); sk = dyn; }
+        int f = 0;
+        mget(seen, sk, &f);
+        if (!f) { mput(seen, sk, V_TRUE); lpush(out, el); }
+        free(dyn);
+      }
+      return out;
+    }
+    FOR(i, n) {
       Val *el = A0L.items[i];
       int dup = 0;
       FOR(j, LL(out)) {
@@ -444,17 +470,32 @@ static Val *call_builtin_ext(cstr name, Val **args, uz argc, Env *env) {
   }
   FN("list/distinct-by") {
     REQ_FL();
-    Val *out = mkl(), *seen = mkl();
+    Val *out = mkl(), *seen = mkl(), *seen_s = mkm();
+    char kbuf[48];
     FOR(i, A1L.len) {
       Val *el = A1L.items[i];
       Val *kv = callv(args[0], &el, 1, env);
       CHK_STOP();
-      int dup = 0;
-      FOR(j, LL(seen)) {
-        if (veq(kv, LI(seen, j))) { dup = 1; break; }
-        CHK_ERR();
+      ValType t = kv->type;
+      if (t == T_STR || t == T_INT || t == T_BOOL || t == T_NIL || t == T_SYM) {
+        cstr sk; char *dyn = NULL;
+        if (t == T_STR) { dyn = (char *)malloc(kv->u.str.len + 3); dyn[0] = 'S'; dyn[1] = ':'; memcpy(dyn + 2, kv->u.str.s, kv->u.str.len + 1); sk = dyn; }
+        else if (t == T_INT) { snprintf(kbuf, sizeof(kbuf), "I:%lld", (long long)kv->u.i); sk = kbuf; }
+        else if (t == T_BOOL) { sk = kv->u.b ? "B:1" : "B:0"; }
+        else if (t == T_NIL) { sk = "N:"; }
+        else { dyn = (char *)malloc(kv->u.str.len + 3); dyn[0] = 'Y'; dyn[1] = ':'; memcpy(dyn + 2, kv->u.str.s, kv->u.str.len + 1); sk = dyn; }
+        int f = 0;
+        mget(seen_s, sk, &f);
+        if (!f) { mput(seen_s, sk, V_TRUE); lpush(out, el); }
+        free(dyn);
+      } else {
+        int dup = 0;
+        FOR(j, LL(seen)) {
+          if (veq(kv, LI(seen, j))) { dup = 1; break; }
+          CHK_ERR();
+        }
+        if (!dup) { lpush(seen, kv); lpush(out, el); }
       }
-      if (!dup) { lpush(seen, kv); lpush(out, el); }
     }
     return out;
   }

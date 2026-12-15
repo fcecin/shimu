@@ -538,6 +538,36 @@ static Val *call_builtin_fast(u8 pid, cstr name, Val **args, uz argc, Env *env) 
       if (A0I >= 0 || sh == 0) return mki((i64)(ua >> sh));
       return mki((i64)(~((~ua) >> sh)));
     }
+    case PRIM_LIST_SET: {
+      CHK_AC(3, 3);
+      EXP_T(0, T_LIST); EXP_T(1, T_INT);
+      uz n = LL(args[0]);
+      i64 idx = A1I;
+      if (idx < 0) idx += (i64)n;
+      if (idx < 0 || (uz)idx >= n) RERR("list/set: index out of bounds");
+      Val *v = args[2];
+      if (args[0]->u.list.raw_bytes && v->type == T_INT && v->u.i >= 0 && v->u.i <= 255) {
+        Val *out = mkl_bytes_c(args[0]->u.list.raw_bytes, n);
+        out->u.list.raw_bytes[(uz)idx] = (u8)v->u.i;
+        return out;
+      }
+      Val *out = mkl();
+      FOR(i, n) lpush(out, (i == (uz)idx) ? v : LI(args[0], i));
+      return out;
+    }
+    case PRIM_RANGE: {
+      if (!check_argc("range", argc, 1, 2) || !expect_t("range", args[0], T_INT)) return V_NIL;
+      i64 st = 0, en = A0I;
+      if (argc == 2) {
+        if (!expect_t("range", args[1], T_INT)) return V_NIL;
+        st = A0I; en = A1I;
+      }
+      if (en > st && ((u64)en - (u64)st) > 1000000ULL)
+        RERR("range: length exceeds limit (1000000)");
+      Val *l = mkl();
+      for (i64 i = st; i < en; i++) lpush(l, mki(i));
+      return l;
+    }
     default:
       return V_UNHANDLED;
   }
@@ -772,19 +802,6 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
   }
 
   /* Lists */
-  FN("range") {
-    if (!check_argc("range", argc, 1, 2) || !expect_t("range", args[0], T_INT)) return V_NIL;
-    i64 st = 0, en = A0I;
-    if (argc == 2) {
-      if (!expect_t("range", args[1], T_INT)) return V_NIL;
-      st = A0I; en = A1I;
-    }
-    if (en > st && ((u64)en - (u64)st) > 1000000ULL)
-      RERR("range: length exceeds limit (1000000)");
-    Val *l = mkl();
-    for (i64 i = st; i < en; i++) lpush(l, mki(i));
-    return l;
-  }
   FN("list/repeat") {
     CHK_AC(2, 2); EXP_T(0, T_INT);
     i64 n = A0I;
@@ -1393,23 +1410,6 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
   /* Introspection */
   FN("sys/runtime") { CHK_AC(0, 0); return mks("c"); }
   FN("sys/shell")   { CHK_AC(0, 0); return mks("native-c"); }
-  FN("list/set") {
-    CHK_AC(3, 3);
-    EXP_T(0, T_LIST); EXP_T(1, T_INT);
-    uz n = LL(args[0]);
-    i64 idx = A1I;
-    if (idx < 0) idx += (i64)n;
-    if (idx < 0 || (uz)idx >= n) RERR("list/set: index out of bounds");
-    Val *v = args[2];
-    if (args[0]->u.list.raw_bytes && v->type == T_INT && v->u.i >= 0 && v->u.i <= 255) {
-      Val *out = mkl_bytes_c(args[0]->u.list.raw_bytes, n);
-      out->u.list.raw_bytes[(uz)idx] = (u8)v->u.i;
-      return out;
-    }
-    Val *out = mkl();
-    FOR(i, n) lpush(out, (i == (uz)idx) ? v : LI(args[0], i));
-    return out;
-  }
   FN("sys/os")      { CHK_AC(0, 0); return mks(CAP_OS); }
   FN("sys/arch")    { CHK_AC(0, 0); return mks(CAP_ARCH); }
   FN("sys/cwd") {

@@ -1,21 +1,17 @@
 /* @doc-c-module C99 Evaluator, Macros & CLI | Tree-walking S-expression evaluator, lexical closures, AST macros, quasiquote, Markdown runner, and CLI flag/REPL entrypoint. */
 /* ---- Evaluator ----------------------------------------------------------- */
 
-static Val *call_closure_body(Val *callee, Val **args, uz argc) {
-  if (g_call_depth >= 150) RERR("recursion depth exceeded (limit: 150)");
-  Val *params = callee->u.fn.params;
-  Val *body = callee->u.fn.body;
-  Env *cenv = env_new(callee->u.fn.env);
+static int bind_fn_params_c(Env *cenv, Val *params, Val **args, uz argc, cstr who) {
   uz pi = 0, ai = 0, pn = LL(params);
   while (pi < pn) {
     Val *psym = LI(params, pi);
-    if (STREQ(SS(psym), "&")) {
+    if (psym->u.str.len == 1 && psym->u.str.s[0] == '&') {
       pi++;
-      if (pi >= pn) RERR("fn: missing rest parameter name after &");
+      if (pi >= pn) { rerr("fn: missing rest parameter name after &"); return 0; }
       Val *rsym = LI(params, pi);
       Val *rlist = mkl();
       while (ai < argc) lpush(rlist, args[ai++]);
-      env_def(cenv, SS(rsym), rlist);
+      env_def_sym_c(cenv, rsym, rlist);
       pi++;
       break;
     }
@@ -24,13 +20,23 @@ static Val *call_closure_body(Val *callee, Val **args, uz argc) {
       for (uz k = pi; k < pn; k++) {
         if (STREQ(SS(LI(params, k)), "&")) { req = k; is_var = 1; break; }
       }
-      if (is_var) RERR("fn: arity mismatch (expected at least %zu args, got %zu)", req, argc);
-      RERR("fn: arity mismatch (expected %zu args, got %zu)", pn, argc);
+      if (is_var) { rerr("%s: arity mismatch (expected at least %zu args, got %zu)", who, req, argc); return 0; }
+      rerr("%s: arity mismatch (expected %zu args, got %zu)", who, pn, argc);
+      return 0;
     }
-    env_def(cenv, SS(psym), args[ai++]);
+    env_def_sym_c(cenv, psym, args[ai++]);
     pi++;
   }
-  if (ai < argc) RERR("fn: too many arguments (got %zu)", argc);
+  if (ai < argc) { rerr("%s: too many arguments (got %zu)", who, argc); return 0; }
+  return 1;
+}
+
+static Val *call_closure_body(Val *callee, Val **args, uz argc) {
+  if (g_call_depth >= 150) RERR("recursion depth exceeded (limit: 150)");
+  Val *params = callee->u.fn.params;
+  Val *body = callee->u.fn.body;
+  Env *cenv = env_new(callee->u.fn.env);
+  if (!bind_fn_params_c(cenv, params, args, argc, "fn")) return V_NIL;
   int pushed = 0;
   if (g_call_depth < 1024) {
     g_call_stack[g_call_depth++] = callee->u.fn.name ? callee->u.fn.name : "<fn>";
@@ -41,18 +47,45 @@ static Val *call_closure_body(Val *callee, Val **args, uz argc) {
   gc_eroot_push(cenv);
   Val *res = V_NIL;
   g_eval_depth++;
-  FOR(i, LL(body)) {
-    res = eval_node(LI(body, i), cenv);
-    if (g_err) { g_eval_depth--; if (pushed) g_call_depth--; g_val_roots_len = vm_fn; g_env_roots_len = em_fn; return V_NIL; }
-    if (g_ctrl) {
-      if (g_ctrl == CTRL_RETURN) {
-        res = g_ctrl_val ? g_ctrl_val : V_NIL;
-        g_ctrl = CTRL_NONE; set_ctrl_val_c(V_NIL);
-        break;
+  for (;;) {
+    g_env_roots[em_fn] = cenv;
+    int did_recur = 0;
+    res = V_NIL;
+    FOR(i, LL(body)) {
+      res = eval_node(LI(body, i), cenv);
+      if (g_err) { g_eval_depth--; if (pushed) g_call_depth--; g_val_roots_len = vm_fn; g_env_roots_len = em_fn; return V_NIL; }
+      if (g_ctrl) {
+        if (g_ctrl == CTRL_RETURN) {
+          res = g_ctrl_val ? g_ctrl_val : V_NIL;
+          g_ctrl = CTRL_NONE; set_ctrl_val_c(V_NIL);
+          break;
+        }
+        if (g_ctrl == CTRL_RECUR) {
+          Val *rvals = g_ctrl_val;
+          g_ctrl = CTRL_NONE; g_ctrl_line = 0;
+          uz vm_rec = g_val_roots_len;
+          gc_vroot_push(rvals);
+          set_ctrl_val_c(V_NIL);
+          Env *nenv = env_new(callee->u.fn.env);
+          uz rargc = (rvals && rvals->type == T_LIST) ? LL(rvals) : (uz)0;
+          Val **rargv = (rvals && rvals->type == T_LIST && rargc > 0) ? list_ensure_items_c(rvals)->u.list.items : NULL;
+          int bok = bind_fn_params_c(nenv, params, rargv, rargc, "recur");
+          g_val_roots_len = vm_rec;
+          if (!bok) {
+            g_eval_depth--; if (pushed) g_call_depth--; g_val_roots_len = vm_fn; g_env_roots_len = em_fn;
+            return V_NIL;
+          }
+          cenv = nenv;
+          g_env_roots[em_fn] = cenv;
+          gc_maybe_collect_c();
+          did_recur = 1;
+          break;
+        }
+        rerr_stray_ctrl_c();
+        g_eval_depth--; if (pushed) g_call_depth--; g_val_roots_len = vm_fn; g_env_roots_len = em_fn; return V_NIL;
       }
-      rerr_stray_ctrl_c();
-      g_eval_depth--; if (pushed) g_call_depth--; g_val_roots_len = vm_fn; g_env_roots_len = em_fn; return V_NIL;
     }
+    if (!did_recur) break;
   }
   g_eval_depth--;
   if (pushed) g_call_depth--;
@@ -245,6 +278,21 @@ static Val *eval_node_inner(Val *node, Env *env);
 
 static Val *eval_node(Val *node, Env *env) {
   CHK_STOP();
+  if (!g_sig_any) {
+    ValType nt = node->type;
+    if (nt != T_LIST && nt != T_SYM) {
+      g_overwritable_last = NULL;
+      return node;
+    }
+    if (nt == T_SYM) {
+      int found = 0;
+      Val *v = env_get_sym_c(env, node, &found);
+      if (found) {
+        g_overwritable_last = NULL;
+        return v;
+      }
+    }
+  }
   if (g_eval_depth >= 650 || g_eval_depth + g_sh_ex >= 940) RERR("eval nesting depth exceeded (limit: 650)");
   uz vm = g_val_roots_len, em = g_env_roots_len;
   gc_vroot_push(node);
@@ -345,7 +393,7 @@ static Val *eval_node_inner(Val *node, Env *env) {
       return node;
     case T_SYM: {
       int found = 0;
-      Val *v = env_get(env, SS(node), &found);
+      Val *v = env_get_sym_c(env, node, &found);
       if (!found) { rerr_unbound_c(env, SS(node)); return V_NIL; }
       return v;
     }
@@ -527,7 +575,7 @@ static Val *eval_node_inner(Val *node, Env *env) {
             if (n != 3 || items[1]->type != T_SYM) RERR("def: expected (def sym expr)");
             Val *v = eval_node(items[2], env);
             CHK_STOP();
-            env_def(env, SS(items[1]), v);
+            env_def_sym_c(env, items[1], v);
             return v;
           }
           case KW_SET: {
@@ -537,125 +585,158 @@ static Val *eval_node_inner(Val *node, Env *env) {
             if (rhs->type == T_LIST && LL(rhs) >= 3) {
               Val **ritems = list_ensure_items_c(rhs)->u.list.items;
               uz rn = LL(rhs);
-              if (ritems[0]->type == T_SYM && ritems[0]->kw_id == KW_NONE && ritems[1]->type == T_SYM && STREQ(SS(ritems[1]), xname)) {
-                int opf = 0;
-                Val *opv = env_get(env, SS(ritems[0]), &opf);
-                u8 pid = (opf && opv->type == T_PRIM) ? opv->prim_id : PRIM_NONE;
-                int cow_op = (pid == PRIM_PUSH) ||
-                             (pid == PRIM_ASSOC && rn >= 4 && (rn % 2 == 0)) ||
-                             (pid == PRIM_DISSOC && rn == 3) ||
-                             (pid == PRIM_STR);
-                Env *slot_env = NULL; uz slot_idx = 0;
-                if (cow_op && env_find_slot(env, xname, &slot_env, &slot_idx)) {
-                  Val *old = slot_env->vals[slot_idx];
-                  int type_ok = (pid == PRIM_PUSH && old->type == T_LIST) ||
-                                ((pid == PRIM_ASSOC || pid == PRIM_DISSOC) && old->type == T_MAP) ||
-                                (pid == PRIM_STR && old->type == T_STR);
-                  if (type_ok && !(old->flags & (VF_IMMORTAL | VF_AST))) {
-                    uz vm_sw = g_val_roots_len;
-                    val_retain(old);
-                    gc_vroot_push(old);
-                    gc_vroot_push(opv);
-                    uz ac = rn - 2;
-                    Val *sargs[16];
-                    Val **cargs = (ac <= 16) ? sargs : (Val **)malloc(ac * sizeof(Val *));
-                    if (!cargs) abort();
-                    uz evaled = 0;
-                    for (; evaled < ac; evaled++) {
-                      cargs[evaled] = eval_node(ritems[evaled + 2], env);
-                      if (g_err || g_ctrl) break;
-                      val_retain(cargs[evaled]);
-                      gc_vroot_push(cargs[evaled]);
-                    }
-                    if (g_err || g_ctrl) {
-                      FOR(j, evaled) val_release(cargs[j]);
-                      if (cargs != sargs) free(cargs);
-                      val_release(old);
-                      g_val_roots_len = vm_sw;
-                      return V_NIL;
-                    }
-                    int self_alias = 0;
-                    FOR(j, ac) if (cargs[j] == old) { self_alias = 1; break; }
-                    u32 want_rc = (ow_last && old == ow_last) ? 3u : 2u;
-                    Env *cur_se = NULL; uz cur_si = 0;
-                    int same_slot = (env_find_slot(env, xname, &cur_se, &cur_si) &&
-                                     cur_se == slot_env && cur_si == slot_idx &&
-                                     slot_env->vals[slot_idx] == old);
-                    u32 prev_l = g_cur_line;
-                    if (rhs->line > 0) g_cur_line = rhs->line;
-                    if (same_slot && old->rc == want_rc && !self_alias) {
-                      if (pid == PRIM_PUSH) {
-                        old->u.list.lowered = NULL;
-                        FOR(j, ac) lpush(old, cargs[j]);
-                      } else if (pid == PRIM_ASSOC) {
-                        uz npairs = ac / 2;
-                        cstr sk[8]; char *sown[8];
-                        cstr *ks = (npairs <= 8) ? sk : (cstr *)malloc(npairs * sizeof(cstr));
-                        char **owns = (npairs <= 8) ? sown : (char **)malloc(npairs * sizeof(char *));
-                        if (!ks || !owns) abort();
-                        uz kdone = 0;
-                        for (; kdone < npairs; kdone++) {
-                          owns[kdone] = NULL;
-                          ks[kdone] = val_as_key_c(cargs[kdone * 2], &owns[kdone]);
-                          if (g_err) { free(owns[kdone]); break; }
-                        }
-                        if (!g_err) {
-                          FOR(ki, npairs) mput(old, ks[ki], cargs[ki * 2 + 1]);
-                        }
-                        FOR(ki, kdone) free(owns[ki]);
-                        if (ks != sk) free(ks);
-                        if (owns != sown) free(owns);
-                      } else if (pid == PRIM_DISSOC) {
-                        char *owned = NULL;
-                        cstr k = val_as_key_c(cargs[0], &owned);
-                        if (!g_err) mdel_inplace_c(old, k);
-                        free(owned);
-                      } else {
-                        int all_s = 1;
-                        FOR(j, ac) if (cargs[j]->type != T_STR) { all_s = 0; break; }
-                        if (all_s) {
-                          FOR(j, ac) str_append_inplace_c(old, SS(cargs[j]), SL(cargs[j]));
-                        } else {
-                          SB(tsb);
-                          int ok = 1;
-                          FOR(j, ac) {
-                            if (!val_to_sb(cargs[j], 0, &tsb)) { ok = 0; break; }
-                          }
-                          if (ok) str_append_inplace_c(old, tsb.data, tsb.len);
-                          free(tsb.data);
-                        }
+              if (ritems[0]->type == T_SYM && ritems[0]->kw_id == KW_NONE && ritems[1]->type == T_SYM && ritems[1]->u.str.s == xname) {
+                cstr r0 = SS(ritems[0]);
+                char c0 = r0[0];
+                if (c0 == 'p' || c0 == 'a' || c0 == 'd' || c0 == 's' || c0 == 'l') {
+                  int opf = 0;
+                  Val *opv = env_get_sym_c(env, ritems[0], &opf);
+                  u8 pid = (opf && opv->type == T_PRIM) ? opv->prim_id : PRIM_NONE;
+                  int cow_op = (pid == PRIM_PUSH) ||
+                               (pid == PRIM_LIST_SET && rn == 4) ||
+                               (pid == PRIM_ASSOC && rn >= 4 && (rn % 2 == 0)) ||
+                               (pid == PRIM_DISSOC && rn == 3) ||
+                               (pid == PRIM_STR);
+                  Env *slot_env = NULL; uz slot_idx = 0;
+                  if (cow_op && env_find_slot_interned(env, xname, items[1]->u.str.hash, &slot_env, &slot_idx)) {
+                    Val *old = slot_env->vals[slot_idx];
+                    int type_ok = ((pid == PRIM_PUSH || pid == PRIM_LIST_SET) && old->type == T_LIST) ||
+                                  ((pid == PRIM_ASSOC || pid == PRIM_DISSOC) && old->type == T_MAP) ||
+                                  (pid == PRIM_STR && old->type == T_STR);
+                    if (type_ok && !(old->flags & (VF_IMMORTAL | VF_AST))) {
+                      uz vm_sw = g_val_roots_len;
+                      val_retain(old);
+                      gc_vroot_push(old);
+                      gc_vroot_push(opv);
+                      uz ac = rn - 2;
+                      Val *sargs[16];
+                      Val **cargs = (ac <= 16) ? sargs : (Val **)malloc(ac * sizeof(Val *));
+                      if (!cargs) abort();
+                      uz evaled = 0;
+                      for (; evaled < ac; evaled++) {
+                        cargs[evaled] = eval_node(ritems[evaled + 2], env);
+                        if (g_err || g_ctrl) break;
+                        val_retain(cargs[evaled]);
+                        gc_vroot_push(cargs[evaled]);
                       }
+                      if (g_err || g_ctrl) {
+                        FOR(j, evaled) val_release(cargs[j]);
+                        if (cargs != sargs) free(cargs);
+                        val_release(old);
+                        g_val_roots_len = vm_sw;
+                        return V_NIL;
+                      }
+                      int self_alias = 0;
+                      FOR(j, ac) if (cargs[j] == old) { self_alias = 1; break; }
+                      u32 want_rc = (ow_last && old == ow_last) ? 3u : 2u;
+                      Env *cur_se = NULL; uz cur_si = 0;
+                      int same_slot = (env_find_slot_interned(env, xname, items[1]->u.str.hash, &cur_se, &cur_si) &&
+                                       cur_se == slot_env && cur_si == slot_idx &&
+                                       slot_env->vals[slot_idx] == old);
+                      u32 prev_l = g_cur_line;
+                      if (rhs->line > 0) g_cur_line = rhs->line;
+                      if (same_slot && old->rc == want_rc && !self_alias) {
+                        if (pid == PRIM_PUSH) {
+                          old->u.list.lowered = NULL;
+                          FOR(j, ac) lpush(old, cargs[j]);
+                        } else if (pid == PRIM_LIST_SET) {
+                          if (!expect_t("list/set", cargs[0], T_INT)) {
+                            /* g_err set */
+                          } else {
+                            uz ln = LL(old);
+                            i64 idx = cargs[0]->u.i;
+                            if (idx < 0) idx += (i64)ln;
+                            if (idx < 0 || (uz)idx >= ln) {
+                              rerr("list/set: index out of bounds");
+                            } else {
+                              old->u.list.lowered = NULL;
+                              Val *nv = cargs[1];
+                              if (old->u.list.raw_bytes) {
+                                if (nv->type == T_INT && nv->u.i >= 0 && nv->u.i <= 255) {
+                                  old->u.list.raw_bytes[(uz)idx] = (u8)nv->u.i;
+                                } else {
+                                  list_ensure_items_c(old);
+                                  val_retain(nv);
+                                  val_release(old->u.list.items[(uz)idx]);
+                                  old->u.list.items[(uz)idx] = nv;
+                                }
+                              } else {
+                                val_retain(nv);
+                                val_release(old->u.list.items[(uz)idx]);
+                                old->u.list.items[(uz)idx] = nv;
+                              }
+                            }
+                          }
+                        } else if (pid == PRIM_ASSOC) {
+                          uz npairs = ac / 2;
+                          cstr sk[8]; char *sown[8];
+                          cstr *ks = (npairs <= 8) ? sk : (cstr *)malloc(npairs * sizeof(cstr));
+                          char **owns = (npairs <= 8) ? sown : (char **)malloc(npairs * sizeof(char *));
+                          if (!ks || !owns) abort();
+                          uz kdone = 0;
+                          for (; kdone < npairs; kdone++) {
+                            owns[kdone] = NULL;
+                            ks[kdone] = val_as_key_c(cargs[kdone * 2], &owns[kdone]);
+                            if (g_err) { free(owns[kdone]); break; }
+                          }
+                          if (!g_err) {
+                            FOR(ki, npairs) mput(old, ks[ki], cargs[ki * 2 + 1]);
+                          }
+                          FOR(ki, kdone) free(owns[ki]);
+                          if (ks != sk) free(ks);
+                          if (owns != sown) free(owns);
+                        } else if (pid == PRIM_DISSOC) {
+                          char *owned = NULL;
+                          cstr k = val_as_key_c(cargs[0], &owned);
+                          if (!g_err) mdel_inplace_c(old, k);
+                          free(owned);
+                        } else {
+                          int all_s = 1;
+                          FOR(j, ac) if (cargs[j]->type != T_STR) { all_s = 0; break; }
+                          if (all_s) {
+                            FOR(j, ac) str_append_inplace_c(old, SS(cargs[j]), SL(cargs[j]));
+                          } else {
+                            SB(tsb);
+                            int ok = 1;
+                            FOR(j, ac) {
+                              if (!val_to_sb(cargs[j], 0, &tsb)) { ok = 0; break; }
+                            }
+                            if (ok) str_append_inplace_c(old, tsb.data, tsb.len);
+                            free(tsb.data);
+                          }
+                        }
+                        g_cur_line = prev_l;
+                        FOR(j, ac) val_release(cargs[j]);
+                        if (cargs != sargs) free(cargs);
+                        val_release(old);
+                        g_val_roots_len = vm_sw;
+                        if (g_err) return V_NIL;
+                        return old;
+                      }
+                      /* Fallback preserving exact left-to-right semantics when aliased or rebound */
+                      Val *sfull[17];
+                      Val **full = (ac + 1 <= 17) ? sfull : (Val **)malloc((ac + 1) * sizeof(Val *));
+                      if (!full) abort();
+                      full[0] = old;
+                      FOR(j, ac) full[j + 1] = cargs[j];
+                      Val *res = call_builtin_fast(pid, SS(opv), full, ac + 1, env);
                       g_cur_line = prev_l;
+                      if (full != sfull) free(full);
                       FOR(j, ac) val_release(cargs[j]);
                       if (cargs != sargs) free(cargs);
                       val_release(old);
                       g_val_roots_len = vm_sw;
-                      if (g_err) return V_NIL;
-                      return old;
+                      CHK_STOP();
+                      if (!env_set_sym_c(env, items[1], res)) RERR("set!: unbound symbol '%s'", xname);
+                      return res;
                     }
-                    /* Fallback preserving exact left-to-right semantics when aliased or rebound */
-                    Val *sfull[17];
-                    Val **full = (ac + 1 <= 17) ? sfull : (Val **)malloc((ac + 1) * sizeof(Val *));
-                    if (!full) abort();
-                    full[0] = old;
-                    FOR(j, ac) full[j + 1] = cargs[j];
-                    Val *res = call_builtin_fast(pid, SS(opv), full, ac + 1, env);
-                    g_cur_line = prev_l;
-                    if (full != sfull) free(full);
-                    FOR(j, ac) val_release(cargs[j]);
-                    if (cargs != sargs) free(cargs);
-                    val_release(old);
-                    g_val_roots_len = vm_sw;
-                    CHK_STOP();
-                    if (!env_set(env, xname, res)) RERR("set!: unbound symbol '%s'", xname);
-                    return res;
                   }
                 }
               }
             }
             Val *v = eval_node(items[2], env);
             CHK_STOP();
-            if (!env_set(env, xname, v))
+            if (!env_set_sym_c(env, items[1], v))
               RERR("set!: unbound symbol '%s'", xname);
             return v;
           }
@@ -769,8 +850,67 @@ static Val *eval_node_inner(Val *node, Env *env) {
           case KW_FOR: {
             if (n < 2 || items[1]->type != T_LIST || LL(items[1]) != 2 || LI(items[1], 0)->type != T_SYM)
               RERR("for: expected (for (sym seq) body...)");
-            cstr var = SS(LI(items[1], 0));
-            Val *seq = eval_node(LI(items[1], 1), env);
+            Val *var_sym = LI(items[1], 0);
+            Val *seq_expr = LI(items[1], 1);
+            /* Zero-allocation fast path for (for (sym (range ...)) body...) when range is not shadowed */
+            if (seq_expr->type == T_LIST && (LL(seq_expr) == 2 || LL(seq_expr) == 3) &&
+                LI(seq_expr, 0)->type == T_SYM && LI(seq_expr, 0)->kw_id == KW_NONE && !g_trace_path) {
+              int rf = 0;
+              Val *rfn = env_get_sym_c(env, LI(seq_expr, 0), &rf);
+              if (rf && rfn->type == T_PRIM && rfn->prim_id == PRIM_RANGE) {
+                uz rlen = LL(seq_expr);
+                Val *ra0 = eval_node(LI(seq_expr, 1), env);
+                CHK_STOP();
+                if (!expect_t("range", ra0, T_INT)) return V_NIL;
+                i64 st = 0, en = ra0->u.i;
+                if (rlen == 3) {
+                  uz vm_ra = g_val_roots_len;
+                  gc_vroot_push(ra0);
+                  Val *ra1 = eval_node(LI(seq_expr, 2), env);
+                  g_val_roots_len = vm_ra;
+                  CHK_STOP();
+                  if (!expect_t("range", ra1, T_INT)) return V_NIL;
+                  st = ra0->u.i; en = ra1->u.i;
+                }
+                if (en > st && ((u64)en - (u64)st) > 1000000ULL)
+                  RERR("range: length exceeds limit (1000000)");
+                uz vm_fr = g_val_roots_len, em_fr = g_env_roots_len;
+                uz lslot = g_val_roots_len;
+                gc_vroot_push(V_NIL);
+                gc_eroot_push(NULL);
+                Val *last = V_NIL;
+                for (i64 ri = st; ri < en; ri++) {
+                  g_env_roots[em_fr] = NULL;
+                  gc_maybe_collect_c();
+                  Env *fenv = env_new(env);
+                  env_def_sym_c(fenv, var_sym, mki(ri));
+                  g_env_roots[em_fr] = fenv;
+                  for (uz i = 2; i < n; i++) {
+                    Val *stmt = items[i];
+                    if (stmt->type == T_LIST && LL(stmt) == 3 && LI(stmt, 0)->type == T_SYM && LI(stmt, 0)->kw_id == KW_SET)
+                      g_overwritable_last = last;
+                    Val *v = eval_node(stmt, fenv);
+                    g_overwritable_last = NULL;
+                    if (g_err) { val_release(last); g_val_roots_len = vm_fr; g_env_roots_len = em_fr; return V_NIL; }
+                    if (g_ctrl) {
+                      if (g_ctrl == CTRL_BREAK) {
+                        Val *bv = g_ctrl_val ? g_ctrl_val : V_NIL;
+                        g_ctrl = CTRL_NONE; set_ctrl_val_c(V_NIL);
+                        val_release(last); g_val_roots_len = vm_fr; g_env_roots_len = em_fr; return bv;
+                      }
+                      if (g_ctrl == CTRL_CONTINUE) { g_ctrl = CTRL_NONE; set_ctrl_val_c(V_NIL); break; }
+                      val_release(last); g_val_roots_len = vm_fr; g_env_roots_len = em_fr; return V_NIL;
+                    }
+                    val_retain(v); val_release(last);
+                    last = v; g_val_roots[lslot] = last;
+                  }
+                }
+                val_release(last);
+                g_val_roots_len = vm_fr; g_env_roots_len = em_fr;
+                return last;
+              }
+            }
+            Val *seq = eval_node(seq_expr, env);
             CHK_STOP();
             if (!expect_t("for", seq, T_LIST)) return V_NIL;
             val_retain(seq);
@@ -784,7 +924,7 @@ static Val *eval_node_inner(Val *node, Env *env) {
               g_env_roots[em_fr] = NULL;
               gc_maybe_collect_c();
               Env *fenv = env_new(env);
-              env_def(fenv, var, LI(seq, k));
+              env_def_sym_c(fenv, var_sym, LI(seq, k));
               g_env_roots[em_fr] = fenv;
               for (uz i = 2; i < n; i++) {
                 Val *stmt = items[i];
@@ -1009,6 +1149,46 @@ static Val *eval_node_inner(Val *node, Env *env) {
       }
       Val *callee = eval_node(items[0], env);
       CHK_STOP();
+      /* Inline fast path for 2-arg integer primitives (+ - * < <= > >= = !=) */
+      if (n == 3 && callee->type == T_PRIM && !g_trace_path) {
+        u8 pid = callee->prim_id;
+        if (pid >= PRIM_ADD && pid <= PRIM_GE && pid != PRIM_DIV && pid != PRIM_MOD && pid != PRIM_MIN && pid != PRIM_MAX) {
+          Val *a0 = eval_node(items[1], env);
+          CHK_STOP();
+          Val *a1;
+          if (items[2]->type != T_LIST) {
+            a1 = eval_node(items[2], env);
+            CHK_STOP();
+          } else {
+            uz vm_p = g_val_roots_len;
+            gc_vroot_push(a0);
+            a1 = eval_node(items[2], env);
+            g_val_roots_len = vm_p;
+            CHK_STOP();
+          }
+          if (a0->type == T_INT && a1->type == T_INT) {
+            i64 x = a0->u.i, y = a1->u.i;
+            switch (pid) {
+              case PRIM_ADD: return mki((i64)((u64)x + (u64)y));
+              case PRIM_SUB: return mki((i64)((u64)x - (u64)y));
+              case PRIM_MUL: return mki((i64)((u64)x * (u64)y));
+              case PRIM_EQ:  return mk_bool(x == y);
+              case PRIM_NEQ: return mk_bool(x != y);
+              case PRIM_LT:  return mk_bool(x < y);
+              case PRIM_LE:  return mk_bool(x <= y);
+              case PRIM_GT:  return mk_bool(x > y);
+              case PRIM_GE:  return mk_bool(x >= y);
+              default: break;
+            }
+          }
+          Val *pargs[2] = { a0, a1 };
+          uz vm_p2 = g_val_roots_len;
+          gc_vroot_push(callee); gc_vroot_push(a0); gc_vroot_push(a1);
+          Val *pr = callv_direct(callee, pargs, 2, env);
+          g_val_roots_len = vm_p2;
+          return pr;
+        }
+      }
       uz vm_cl = g_val_roots_len;
       gc_vroot_push(callee);
       if (callee->type == T_MACRO) {

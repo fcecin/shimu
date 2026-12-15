@@ -3,7 +3,7 @@
 
 # shimu Reference Manual
 
-**Version:** `0.1.0` · **Builtins:** `501` · **Special Forms:** `29` · **Capabilities:** `20` · **Feature Groups:** `60` · **Source Modules:** `28` POSIX `sh` / `25` C99
+**Version:** `0.1.1` · **Builtins:** `501` · **Special Forms:** `29` · **Capabilities:** `20` · **Feature Groups:** `60` · **Source Modules:** `28` POSIX `sh` / `25` C99
 
 This reference manual is generated directly from `@doc-*` annotations in [`src/sh/`](../src/sh/) and [`src/c/`](../src/c/) plus the canonical self-specification in [`src/sh/30_caps.sh`](../src/sh/30_caps.sh) by [`src/tools/gendocs.shimu`](../src/tools/gendocs.shimu) (written in `shimu` itself). Every builtin, capability, special form, CLI flag, and code example is verified on every build.
 
@@ -134,7 +134,7 @@ S-expressions: (fn arg ...); ';' line comments and leading '#!' shebang skipped;
 | `while` | `(while cond body...) -> loop while cond is truthy` |
 | `for` | `(for (sym seq) body...) -> iterate list with fresh binding per iteration` |
 | `loop` | `(loop ((k v) ...) body...) -> constant-stack tail-recursive loop with (recur ...)` |
-| `recur` | `(recur next...) -> rebind enclosing loop vars and jump to start` |
+| `recur` | `(recur next...) -> rebind enclosing loop or fn/defn params and jump to start` |
 | `break` | `(break [val]) -> exit enclosing while/for/loop with val (default nil)` |
 | `continue` | `(continue) -> skip to next iteration of enclosing while/for` |
 | `return` | `(return [val]) -> return val (default nil) from enclosing fn/defn` |
@@ -1450,7 +1450,7 @@ Zero-library native windowing and normalized mouse/keyboard/resize/close event l
 
 | Builtin | Capability | Signature |
 | --- | --- | --- |
-| `gfx/open` | `gui` | `(gfx/open width height [{"title" str "backend" "auto"\|"wayland"\|"x11"\|"cocoa"\|"win32"\|"web"\|"tty"\|"browser"\|"headless" "scale" 1..8 "launch" bool}]) -> {id,backend,w,h,scale,title,[url,port]} [cap: gui]` |
+| `gfx/open` | `gui` | `(gfx/open width height [{"title" str "backend" "auto"\|"wayland"\|"x11"\|"cocoa"\|"win32"\|"web"\|"tty"\|"browser"\|"headless" "scale" 1..8 "launch" bool "titlebar_h" int>=0 "close_right_w" int>=0}]) -> {id,backend,w,h,scale,title,[url,port]} [cap: gui]` |
 | `gfx/present` | `gui` | `(gfx/present win fb) -> true (uploads RGBA framebuffer to live window/display) [cap: gui]` |
 | `gfx/poll-event` | `gui` | `(gfx/poll-event win [timeout-ms]) -> event-map\|nil (mouse/key/resize/close; default 0ms non-blocking, -1 block) [cap: gui]` |
 | `gfx/push-event` | `gui` | `(gfx/push-event win event-map) -> true (injects normalized event into window queue) [cap: gui]` |

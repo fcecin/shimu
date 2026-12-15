@@ -72,7 +72,7 @@ rerr_stray_ctrl_sh() {
   1) rerr "break: not inside loop" ;;
   2) rerr "continue: not inside loop" ;;
   3) rerr "return: not inside function" ;;
-  4) rerr "recur: not inside loop" ;;
+  4) rerr "recur: not inside loop or fn" ;;
   esac
   return 1
 }
@@ -318,9 +318,7 @@ mkl() {
 lpush() {
   # lpush <list_id> <val_id>
   eval "_lidx=\$VL_$1"
-  eval "VL_${1}_${_lidx}=\$2"
-  _lidx=$((_lidx + 1))
-  eval "VL_$1=\$_lidx"
+  eval "VL_${1}_${_lidx}=\$2; VL_$1=$((_lidx + 1))"
 }
 
 mkm() {
@@ -342,9 +340,7 @@ mput() {
       return 0
     fi
     _mk=$2
-    eval "VMK_${1}_${_mn}=\$_mk; VMV_${1}_${_mn}=\$3; VMI_${1}_${_mp_kid}=\$_mn"
-    _mn=$((_mn + 1))
-    eval "VM_$1=\$_mn"
+    eval "VMK_${1}_${_mn}=\$_mk; VMV_${1}_${_mn}=\$3; VMKID_${1}_${_mn}=\$_mp_kid; VMI_${1}_${_mp_kid}=\$_mn; VM_$1=$((_mn + 1))"
     return 0
   fi
   _mi=0
@@ -367,7 +363,7 @@ mput() {
     while [ "$_mi" -lt "$_mn" ]; do
       eval "_mk=\$VMK_${1}_${_mi}"
       intern_sym "$_mk"
-      eval "VMI_${1}_${RET}=\$_mi"
+      eval "VMKID_${1}_${_mi}=\$RET; VMI_${1}_${RET}=\$_mi"
       _mi=$((_mi + 1))
     done
     RET=$_mp_sret

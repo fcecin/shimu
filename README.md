@@ -88,7 +88,7 @@ shimu-cc --target wasm32 hello.c -o hello.wasm
 - [`base/`](base/README.md): bundled libraries ([`lib/`](base/lib/README.md)), retro VMs ([`vm/`](base/vm/README.md)), and language runtimes ([`lang/`](base/lang/README.md)).
 - [`ext/`](ext/README.md): external toolchain recipes ([`ext/ext.shimu`](ext/ext.shimu) + [`ext/shimu_ext.h`](ext/shimu_ext.h)) for compilers, languages, native libraries, and CLI tools.
 - [`examples/`](examples/README.md): runnable `shimu` demos, standalone apps, and CLI tools.
-- [`docs/`](docs/): [`WHY.md`](docs/WHY.md), [`LANGUAGE.md`](docs/LANGUAGE.md), [`DOCS.md`](docs/DOCS.md), and [`LICENSE`](docs/LICENSE).
+- [`docs/`](docs/README.md): [`QUICKSTART.md`](docs/QUICKSTART.md) (AI & human task router), [`LANGUAGE.md`](docs/LANGUAGE.md), [`DOCS.md`](docs/DOCS.md), [`WHY.md`](docs/WHY.md), and [`LICENSE`](docs/LICENSE).
 
 ## Live self-check block
 

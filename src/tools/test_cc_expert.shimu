@@ -170,12 +170,12 @@
 (let ((r1 (mk-recon (map "os" "linux"
                          "which" (map "cc" "/home/u/.local/bin/cc")
                          "runs"  (map "/home/u/.local/bin/cc --version"
-                                      (map "code" 0 "out" "shimu-cc 0.1.0 (runtime: c; host: linux-x86_64)\n" "err" "")))))
+                                      (map "code" 0 "out" "shimu-cc 0.1.1 (runtime: c; host: linux-x86_64)\n" "err" "")))))
       (r2 (mk-recon (map "os" "linux"
                          "compiler" "shimu-cc"
                          "which" (map "shimu-cc" "/home/u/.local/bin/shimu-cc")
                          "runs"  (map "/home/u/.local/bin/shimu-cc --version"
-                                      (map "code" 0 "out" "shimu-cc 0.1.0 (runtime: c)\n" "err" ""))))))
+                                      (map "code" 0 "out" "shimu-cc 0.1.1 (runtime: c)\n" "err" ""))))))
   (chk "6.12 cc copied from shimu-cc rejected (no fork bomb)" (get r1 "ready") false)
   (chk "6.13 shimu-cc-self-wrapper anomaly logged"
        (list/any? (fn (a) (= (get a "code") "shimu-cc-self-wrapper")) (get r1 "anomalies")) true)

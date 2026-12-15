@@ -93,6 +93,65 @@ if [ "$_shimu_f" -eq 0 ]; then
       esac
       _shimu_cdir=$(unset CDPATH; cd -P -- "$_shimu_cd0" 2>/dev/null && pwd || printf '%s' "$_shimu_cd0")
       _SHIMU_CARRIER_DIR="$_shimu_cdir" exec "$_shimu_nb" "$@"
+    else
+      if [ -t 0 ] && [ -t 2 ]; then
+        printf 'shimu: stale native binary (build-id mismatch)\n' >&2
+        printf '  binary: %s (id: %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" >&2
+        printf '  script: %s (id: %s)\n\n' "$0" "@@SHIMU_BUILD_ID@@" >&2
+        printf '  [1] Recompile native binary now (recommended)\n' >&2
+        printf '  [2] Remove stale binary & run POSIX sh\n' >&2
+        printf '  [3] Run POSIX sh once (keep stale binary)\n' >&2
+        printf '  [?] Explain more\n' >&2
+        printf '  [q] Abort\n' >&2
+        while :; do
+          printf '\nChoice [1/2/3/?/q]: ' >&2
+          if ! IFS= read -r _shimu_ans; then
+            printf '\nshimu: aborted.\n' >&2
+            exit 1
+          fi
+          case $_shimu_ans in
+          ""|1)
+            printf 'shimu: recompiling %s ...\n' "$_shimu_nb" >&2
+            _shimu_self=$0
+            [ -r "$_shimu_self" ] || _shimu_self=$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")
+            if /bin/sh "$_shimu_self" --pure-sh -e '(let ((r (self/install (nth (sys/args) 0)))) (if (and (get r "ok") (get r "verified")) (sys/exit 0) (sys/exit 1)))' -- "$_shimu_nb" >/dev/null; then
+              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "@@SHIMU_BUILD_ID@@" >&2
+              exit 0
+            else
+              printf 'shimu: recompile failed. Check C compiler/permissions, or re-run with --pure-sh.\n' >&2
+              exit 1
+            fi
+            ;;
+          2)
+            rm -f -- "$_shimu_nb" "${_shimu_nb}.id"
+            printf 'shimu: removed stale %s; continuing in POSIX sh.\n' "$_shimu_nb" >&2
+            break
+            ;;
+          3)
+            break
+            ;;
+          "?"|help|explain)
+            printf '\nWhy this happened:\n' >&2
+            printf '  shimu.cmd delegates to the compiled C99 binary (shimu-native) only when\n' >&2
+            printf '  both share the same build-id. After ./build.sh or upgrading shimu.cmd,\n' >&2
+            printf '  the old binary no longer matches -- running it would execute stale code,\n' >&2
+            printf '  while silently falling back to POSIX sh is ~100x slower.\n' >&2
+            printf '  Choose [1] to rebuild shimu-native to match this shimu.cmd.\n' >&2
+            ;;
+          q|Q)
+            printf 'shimu: aborted.\n' >&2
+            exit 1
+            ;;
+          *)
+            printf 'Invalid choice. Enter 1, 2, 3, ?, or q.\n' >&2
+            ;;
+          esac
+        done
+      else
+        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "@@SHIMU_BUILD_ID@@" >&2
+        printf 'shimu: refusing silent POSIX sh fallback. Recompile with: shimu --install --yes (or pass --pure-sh / remove stale binary).\n' >&2
+        exit 2
+      fi
     fi
   fi
 fi
@@ -234,7 +293,7 @@ unset _shimu_f _shimu_sk _shimu_a _shimu_nb _shimu_d _shimu_w _shimu_ok _shimu_i
       _shimu_exp _shimu_m _shimu_names _shimu_snap _shimu_unsets _shimu_rest \
       _shimu_nl _shimu_el _shimu_en _shimu_ev _shimu_set _shimu_rhs _shimu_q _shimu_r
 
-SHIMU_VERSION="0.1.0"
+SHIMU_VERSION="0.1.1"
 SHIMU_BUILD_ID="@@SHIMU_BUILD_ID@@"
 SHIMU_SCRIPT_PATH=$0
 case $0 in

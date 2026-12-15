@@ -1,0 +1,137 @@
+# shimu Quickstart & Task Router (AI + Human)
+
+A fast, inverted index of the `shimu` repository: find the user's goal on the left, jump straight to the exact command, builtin, or file on the right.
+
+---
+
+## 1. Top Routes (First 30 Seconds)
+
+- **Look up builtin signatures without reading the 208 KB `DOCS.md`:**
+  Run `./shimu --spec --brief` (namespace index), `./shimu --spec <ns>` (e.g. `./shimu --spec gfx`), or `./shimu --spec --search <query>`. Live in code: `(sys/spec)` / `(sys/api)`.
+- **Syntax-check or run a script fast:**
+  `./shimu --check app.shimu`, `./shimu app.shimu`, `./shimu -p '(+ 1 2)'`, or `./shimu --json -e '...'`.
+- **Understand the 3 runtimes & why `./shimu` might say "stale native binary":**
+  `shimu.cmd` embeds a POSIX `sh` interpreter, C99 source, Windows `.ps1`/C#, and Browser JS (`src/web/01_engine.js`). Running `./shimu --install --yes` compiles `shimu-native` + `.id` once into `~/.local/bin/`. If `./build.sh` updates `shimu.cmd`, the build-id changes and `shimu` refuses silent slow `sh` fallback — choose `[1]` at the prompt (or re-run `./shimu --install --yes`) to recompile, or pass `--pure-sh`.
+- **Check what works in Browser Studio vs native C/sh:**
+  Launch with `shimu.cmd --web`. Browser JS (`src/web/01_engine.js`) has 100% parity on 16 pure-core/studio namespaces (`list/*`, `str/*`, `map/*`, `set/*`, `bit/*`, `rand/*`, `int/*`, `path/*`, `glob/*`, `utf8/*`, `bytes/*`, `gfx/*`, `b64/*`, `hex/*`, `jwt/*`, `fn/*`) plus `audio/seq`, `audio/wav-decode`, `uuid/*`, pure `math/*`, `json/*`, and `sys/*` core. Host/OS builtins (`proc/*`, `net/*`, `tty/*`, `cc/*`, `git/*`, etc.) are native-only — see the exact Tier-1/Tier-2 manifest in `src/tools/sync_audit.js`.
+- **Sandbox untrusted code & audit side effects:**
+  `./shimu --allow "" script.shimu` (pure core only), `--allow fs-read,gui`, `--deny exec`, `--fs-root ./sandbox`, `--trace-effects -` (JSONL effect log to stderr).
+- **Bundle a script + sandbox policy into one standalone executable:**
+  `./shimu --allow core --bundle script.shimu ./out_bin` (add `--pure-sh` for a portable shell bundle).
+- **Run executable Markdown or update output blocks in place:**
+  `./shimu --md docs/LANGUAGE.md`, `./shimu --md --update report.md`.
+- **Launch the universal file explorer / `run.json` plumber:**
+  `shimu-run [dir]` (or `./shimu run.shimu --actions <file>` / `--which <file>` / `--list`).
+- **Make something shiny right away (graphics + sound):**
+  `./shimu examples/demos/retro_arcade.shimu`, `./shimu examples/apps/snake_game.shimu`, or `./shimu examples/apps/synth_studio.shimu`.
+- **Verify everything after editing `src/`:**
+  `./build.sh` → `./shimu --install --yes` → `node src/tools/sync_audit.js` → `./shimu src/tools/gendocs.shimu --check` → `./test_shimu.sh`.
+
+---
+
+## 2. Graphics, Games, Audio & GUI
+
+- **Open a cross-platform pixel window (Wayland, X11, Cocoa, Win32, Web, TTY, Browser, Headless):**
+  `(gfx/open w h (map "title" "App" "backend" "auto" "scale" 2 "titlebar_h" 18 "close_right_w" 20))` — use `"backend" "headless"` for deterministic CI/snapshots and `(gfx/to-bmp fb)` to dump frames.
+- **Draw 2D primitives & bitmap fonts (`8x8`, `5x7`, `sans`, `8x16`):**
+  `gfx/fb`, `gfx/clear`, `gfx/pixel`, `gfx/line`, `gfx/rect`, `gfx/circle`, `gfx/text`, `gfx/text-size`, `gfx/blit-rgb`, `gfx/present`, `gfx/poll-event`, `gfx/loop`, `gfx/close`. Reference: `examples/demos/gfx_demo.shimu`, `examples/demos/retro_arcade.shimu`, `examples/apps/life_sim.shimu`.
+- **Synthesize sound effects, chiptunes & live WebAudio/ALSA/CoreAudio/WinMM:**
+  `(audio/synth spec)`, `(audio/seq "C4:80 E4:80 G4:120" opts)` (supports `tempo` BPM or `duration_ms`), `(audio/mix tracks gain)`, `(audio/wav-encode pcm rate)`, `(audio/wav-decode bytes)`, streaming `(audio/open)` + `(audio/write)` + `(audio/close)`. Reference: `examples/apps/synth_studio.shimu`, `examples/demos/wav_inspect.shimu`.
+- **Build a classic Motif/Tk desktop widget app:**
+  `(import "base/lib/tk/tk.shimu")` — see `base/lib/tk/README.md` and `base/lib/tk/test_tk.shimu`.
+- **Render 3D OpenGL-style scenes in software:**
+  `(import "base/lib/opengl/gl.shimu")` — see `base/lib/opengl/README.md`.
+- **Draw Borland BGI-style vector graphics:**
+  `(import "base/lib/bgi/bgi.shimu")` — see `base/lib/bgi/README.md`.
+- **Build a live browser-backed WebSocket UI (WUI):**
+  `(import "base/lib/wui/wui.shimu")` — see `base/lib/wui/README.md`.
+- **Generate SVG charts & PNGs in pure core:**
+  `svg/render`, `examples/apps/svg_chart_studio.shimu`, `examples/demos/gen_png.shimu`.
+- **Run Freedoom via `ext/`:**
+  `ext/games/freedoom/ext.shimu` (`ext/games/freedoom/README.md`).
+
+---
+
+## 3. Terminal UIs, CLI Tools & File Plumbing
+
+- **Build an interactive raw-mode TUI with guaranteed terminal restore:**
+  `(tty/with-raw (map "alt_screen" true "hide_cursor" true "mouse" true) (fn () ...))`, `(tty/read-event ms)`, `(tty/read-key ms)`, `(tty/size)`, `ansi/*`, `(gfx/to-ansi fb (map "max_w" 80 "max_h" 24))`. Reference: `examples/apps/tui_kanban.shimu`, `examples/demos/status_dashboard.shimu`.
+- **Build a declarative CLI parser with help/flags/subcommands:**
+  `(import "base/lib/cli/cli.shimu")` — see `base/lib/cli/README.md`.
+- **Prompt users cleanly on the terminal:**
+  `tty/prompt`, `tty/prompt-secret`, `tty/confirm`, `tty/select`, `table/format`, `chart/bar`, `chart/sparkline`.
+- **Browse directories or wire declarative `run.json` file-type handlers:**
+  `run.shimu` (installed as `shimu-run`). Supports `templates`, `probe`, `steps`, `allow`/`deny`/`fs_root` sandboxing, and `--actions`/`--verb`/`--which`/`--list`. Reference: `examples/demos/run.json`, `src/tools/test_run.shimu`.
+- **Ready-to-copy CLI tool templates:**
+  `examples/tools/` — `cidr_planner.shimu`, `cron_next.shimu`, `csv2md.shimu`, `dotenv_lint.shimu`, `hash_tree.shimu`, `jwt_inspect.shimu`, `port_probe.shimu`, `proc_watch.shimu`, `seal_file.shimu`, `semver_bump.shimu`, `tar_gz_backup.shimu`, `task_runner.shimu`, `toml_query.shimu`, `tree_du.shimu`, `utf8_inspect.shimu`, `xml_fmt.shimu`, `zip_audit.shimu`.
+
+---
+
+## 4. Zero-GCC C Compilation, Stage-1 & WebAssembly
+
+- **Compile & run C code via the unified compiler CLI:**
+  `./shimu --cc file.c` (or `shimu-cc`), with `--diagnose`, `--cache`, and zero-GCC `--stage0`. Implementation: `src/tools/cc_expert.shimu`.
+- **Compile/execute C or inspect toolchains from inside a `.shimu` script:**
+  `cc/recon`, `cc/compile`, `cc/build`, `cc/exec`, `c/run`. Reference: `examples/demos/signed_c_runner.shimu`, `examples/demos/bootstrap_compiler.shimu`.
+- **Bootstrap a zero-GCC native ELF64 VM or C89 compiler:**
+  `./shimu --bootstrap [out_path]` (builds `src/c0/stage1_vm.c0`), or run `base/cc/stage1/test_stage1.shimu` (`base/cc/stage1/README.md`).
+- **Benchmark or target native C0 / WASM32:**
+  `examples/apps/c0_native_bench.shimu`; WASM32/WASI execution in Browser Studio via `wasm/load`, `wasm/call`, `wasi/run-bytes` (`src/web/01_engine.js`).
+
+---
+
+## 5. Extensions (`ext/`) & External Toolchains
+
+- **Understand the extension system & C ABI bridge:**
+  Read `ext/README.md`, `ext/ext.shimu`, and `ext/shimu_ext.h`. Self-test: `ext/test_ext.shimu`.
+- **Invoke external compilers & languages through `ext/`:**
+  - Compilers: `ext/compilers/` (`cc`, `cxx`, `tcc`, `zig`, `rust`, `go`, `fpc`, `nasm`)
+  - Languages: `ext/lang/` (`python`, `node`, `lua`, `ruby`, `perl`)
+  - Native libs: `ext/libs/` (`sqlite`, `raylib`, `sdl-bgi`, `tvision`)
+  - CLI tools: `ext/tools/` (`ffmpeg`, `git`, `graphviz`, `imagemagick`, `jq`)
+- **Multiplex AI CLIs (`agy`, `claude`, `codex`):**
+  `base/lib/ai/ai.shimu` (`base/lib/ai/README.md`) + `ext/ai/{agy,claude,codex}/ext.shimu`.
+
+---
+
+## 6. Retro VMs & Preserved Languages (`base/`)
+
+- **Boot an MS-DOS `.COM` VM or assemble 8086 code:**
+  `base/vm/dos/dos.shimu` + `base/vm/dos/asm86.shimu` (`base/vm/dos/README.md`).
+- **Run CHIP-8 or Infocom Z-Machine games:**
+  `base/vm/chip8/chip8.shimu`, `base/vm/zmachine/zmachine.shimu`.
+- **Run preserved classic languages directly on `shimu`:**
+  - `base/lang/basic/basic.shimu` (BASIC)
+  - `base/lang/arexx/rexx.shimu` (Amiga ARexx)
+  - `base/lang/dcl/dcl.shimu` (VAX/VMS DCL)
+  - `base/lang/hypertalk/hypertalk.shimu` (HyperTalk)
+  - `base/lang/tcl/` (`tclsh`, `tcl85`, `tcl86`, `tcl90`, `wish`, `expect`)
+  - `base/lang/js/` (`es3`, `es5`, `es6`, `node`, `npm`, `nvm`)
+
+---
+
+## 7. Data, Crypto, Logic, HTTP & MCP Servers
+
+- **Expose a `.shimu` script as an MCP (JSON-RPC 2.0 stdio) server:**
+  `./shimu --mcp examples/apps/mcp_dev_toolkit.shimu` or `examples/demos/mcp_agent_server.shimu` (`mcp/serve`).
+- **Run an HTTP server or parallel HTTP client:**
+  `http/serve`, `http/req`, `http/get`, `http/post`, `http/parallel`, `http/download`. Reference: `examples/apps/kv_http_server.shimu`.
+- **Query data with Datalog, PEG grammars, or mini-SQL:**
+  `datalog/query` (`examples/apps/access_reasoner.shimu`), `peg/parse` / `peg/match` (`examples/apps/peg_json5_calc.shimu`), `examples/apps/mini_sql.shimu`.
+- **Encrypt, sign, hash, TOTP, JWT & secrets:**
+  `crypto/aead-encrypt`/`decrypt`, `crypto/hkdf-sha256`, Ed25519 signing, `hash/sha256*`/`hmac-*`, `jwt/*`. Reference: `examples/apps/secret_vault.shimu`, `examples/demos/encrypted_vault.shimu`, `examples/demos/totp_2fa.shimu`.
+- **Parse/emit structured formats & archives:**
+  `json/*`, `jsonl/*`, `csv/*`, `ini/*`, `dotenv/*`, `toml/*`, `xml/parse`, `tar/*`, `zip/*`, `gzip/*`. Reference: `examples/demos/zip_toml_xml_demo.shimu`.
+
+---
+
+## 8. Developing `shimu` Itself
+
+- **Source layout:**
+  `src/sh/*.sh` (POSIX `sh` VM & builtins), `src/c/*.c` (C99 VM & builtins), `src/c0/stage1_vm.c0` (Stage-1 ELF64 VM), `src/win/shimu_win.ps1` (Windows `.cmd`/C#), `src/web/{01_engine.js,02_studio.html}` (Browser Studio). **Never hand-edit `shimu.cmd`** — edit `src/` and run `./build.sh`.
+- **Add or change a builtin:**
+  1. Implement in both `src/c/` and `src/sh/` (and `src/web/01_engine.js` if in a Tier-1 namespace).
+  2. Document identically in `src/c/10_caps.c` and `src/sh/30_caps.sh` (including all option-map keys!).
+  3. Rebuild `./build.sh`, regenerate `./shimu src/tools/gendocs.shimu`, and verify with `node src/tools/sync_audit.js`, `./shimu src/tools/gendocs.shimu --check`, and `./test_shimu.sh`.
+- **Refresh your local native binary after `./build.sh`:**
+  `./shimu --install --yes` (or choose `[1]` when prompted on a stale build-id).

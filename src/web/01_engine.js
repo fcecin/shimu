@@ -7,6 +7,7 @@
 (function (root) {
   'use strict';
 
+  const SHIMU_VERSION = '0.1.1';
   const I64_MASK = (1n << 64n) - 1n;
   const I64_SIGN = 1n << 63n;
   const I64_MIN = -9223372036854775808n;
@@ -66,10 +67,67 @@
   const TRUE = Object.freeze({ t: 'bool', v: true });
   const FALSE = Object.freeze({ t: 'bool', v: false });
   const mkBool = (b) => (b ? TRUE : FALSE);
-  const mkInt = (n) => ({ t: 'int', v: i64(n) });
+  const SMALL_INT_MIN = -128;
+  const SMALL_INT_MAX = 383;
+  const SMALL_INTS = new Array(SMALL_INT_MAX - SMALL_INT_MIN + 1);
+  for (let i = SMALL_INT_MIN; i <= SMALL_INT_MAX; i++) {
+    SMALL_INTS[i - SMALL_INT_MIN] = Object.freeze({ t: 'int', v: BigInt(i) });
+  }
+  function mkInt(n) {
+    if (typeof n === 'number') {
+      if (n >= SMALL_INT_MIN && n <= SMALL_INT_MAX && Number.isInteger(n)) return SMALL_INTS[n - SMALL_INT_MIN];
+      return { t: 'int', v: i64(n) };
+    }
+    if (typeof n === 'bigint') {
+      if (n >= -128n && n <= 383n) return SMALL_INTS[Number(n) - SMALL_INT_MIN];
+      if (n >= I64_MIN && n <= I64_MAX) return { t: 'int', v: n };
+    }
+    return { t: 'int', v: i64(n) };
+  }
   const mkStr = (s) => ({ t: 'str', v: String(s) });
   const mkSym = (s) => ({ t: 'sym', v: String(s) });
-  const mkList = (arr) => ({ t: 'list', v: Array.from(arr) });
+
+  class ListVal {
+    constructor(arr) { this.t = 'list'; this._a = arr; this._d = null; }
+    get v() {
+      if (this._a !== null) return this._a;
+      const chain = [];
+      let cur = this;
+      while (cur._a === null) { chain.push(cur._d); cur = cur._d.next; }
+      const clone = cur._a.slice();
+      for (let i = chain.length - 1; i >= 0; i--) {
+        const d = chain[i];
+        if (d.kind === 0) clone.length = d.oldLen;
+        else clone[d.idx] = d.oldVal;
+      }
+      this._a = clone;
+      this._d = null;
+      return clone;
+    }
+  }
+  const mkList = (arr) => new ListVal(Array.isArray(arr) ? arr.slice() : Array.from(arr));
+  const mkListOwn = (arr) => new ListVal(arr);
+
+  class MapVal {
+    constructor(m) { this.t = 'map'; this._m = m; this._d = null; }
+    get v() {
+      if (this._m !== null) return this._m;
+      const chain = [];
+      let cur = this;
+      while (cur._m === null) { chain.push(cur._d); cur = cur._d.next; }
+      const clone = new Map(cur._m);
+      for (let ci = chain.length - 1; ci >= 0; ci--) {
+        const undo = chain[ci].undo;
+        for (let ui = undo.length - 1; ui >= 0; ui--) {
+          const [k, had, ov] = undo[ui];
+          if (had) clone.set(k, ov); else clone.delete(k);
+        }
+      }
+      this._m = clone;
+      this._d = null;
+      return clone;
+    }
+  }
   const mkMap = (entries) => {
     const m = new Map();
     if (entries instanceof Map) {
@@ -77,8 +135,18 @@
     } else if (entries) {
       for (const [k, v] of entries) m.set(strToRawKey(String(k)), v);
     }
-    return { t: 'map', v: m };
+    return new MapVal(m);
   };
+  function valScalarKey(v) {
+    switch (v.t) {
+      case 'int':  return 'I:' + v.v;
+      case 'str':  return 'S:' + (v.bytes ? bytesToRawKey(v.bytes) : v.v);
+      case 'bool': return v.v ? 'B:1' : 'B:0';
+      case 'nil':  return 'N';
+      case 'sym':  return 'Y:' + v.v;
+      default:     return null;
+    }
+  }
   const isTruthy = (val) => !(val.t === 'nil' || (val.t === 'bool' && !val.v));
 
   class ShimuError extends Error {
@@ -377,8 +445,8 @@
 
   function u8ToVal(u8) {
     const arr = new Array(u8.length);
-    for (let i = 0; i < u8.length; i++) arr[i] = mkInt(u8[i]);
-    return mkList(arr);
+    for (let i = 0; i < u8.length; i++) arr[i] = SMALL_INTS[u8[i] - SMALL_INT_MIN];
+    return mkListOwn(arr);
   }
 
   function bytesToHex(u8) {
@@ -1385,25 +1453,42 @@
       }
       return a[idx];
     });
-    defB('push', '(push xs item) -> list', (xs) => mkList([...reqT('push', xs[0], 'list').v, xs[1]]));
+    defB('push', '(push xs item ...) -> list', (xs) => {
+      if (xs.length < 2) throw new ShimuError('push: expected at least 2 args');
+      const lv = reqT('push', xs[0], 'list');
+      const arr = lv.v;
+      const oldLen = arr.length;
+      for (let i = 1; i < xs.length; i++) arr.push(xs[i]);
+      const nl = mkListOwn(arr);
+      lv._a = null;
+      lv._d = { kind: 0, next: nl, oldLen };
+      return nl;
+    });
     defB('concat', '(concat xs ...) -> list', (xs) => mkList(xs.flatMap((x) => reqT('concat', x, 'list').v)));
     defB('range', '(range [start] end [step]) -> list', (xs) => {
       let s = 0n, e = 0n, step = 1n;
       if (xs.length === 1) e = reqT('range', xs[0], 'int').v;
       else { s = reqT('range', xs[0], 'int').v; e = reqT('range', xs[1], 'int').v; if (xs[2]) step = reqT('range', xs[2], 'int').v; }
       if (step === 0n) throw new ShimuError('range: step must not be 0');
+      if (step > 0n && e > s && ((e - s + step - 1n) / step) > 1000000n) throw new ShimuError('range: length exceeds limit (1000000)');
+      if (step < 0n && s > e && ((s - e - step - 1n) / (-step)) > 1000000n) throw new ShimuError('range: length exceeds limit (1000000)');
       const out = [];
       for (let i = s; step > 0n ? i < e : i > e; i += step) out.push(mkInt(i));
-      return mkList(out);
+      return mkListOwn(out);
     });
     defB('list/last', '(list/last xs) -> val|nil', (xs) => { const a = reqT('list/last', xs[0], 'list').v; return a.length ? a[a.length - 1] : NIL; });
     defB('list/set', '(list/set xs idx val) -> list', (xs) => {
-      const a = reqT('list/set', xs[0], 'list').v;
+      const lv = reqT('list/set', xs[0], 'list');
+      const a = lv.v;
       let idx = Number(reqT('list/set', xs[1], 'int').v);
       if (idx < 0) idx += a.length;
       if (idx < 0 || idx >= a.length) throw new ShimuError('list/set: index out of bounds');
-      const out = a.slice(); out[idx] = xs[2];
-      return mkList(out);
+      const oldVal = a[idx];
+      a[idx] = xs[2];
+      const nl = mkListOwn(a);
+      lv._a = null;
+      lv._d = { kind: 1, next: nl, idx, oldVal };
+      return nl;
     });
     defB('list/reverse', '(list/reverse xs) -> list', (xs) => mkList([...reqT('list/reverse', xs[0], 'list').v].reverse()));
     defB('list/slice', '(list/slice xs start [end]) -> list', (xs) => {
@@ -1440,9 +1525,16 @@
     });
     defB('list/contains?', '(list/contains? xs item) -> bool', (xs) => mkBool(reqT('list/contains?', xs[0], 'list').v.some((el) => deepEq(el, xs[1]))));
     defB('list/unique', '(list/unique xs) -> list', (xs) => {
-      const out = [];
-      for (const el of reqT('list/unique', xs[0], 'list').v) if (!out.some((x) => deepEq(x, el))) out.push(el);
-      return mkList(out);
+      const seenS = new Set(), seenC = [], out = [];
+      for (const el of reqT('list/unique', xs[0], 'list').v) {
+        const sk = valScalarKey(el);
+        if (sk !== null) {
+          if (!seenS.has(sk)) { seenS.add(sk); out.push(el); }
+        } else if (!seenC.some((x) => deepEq(x, el))) {
+          seenC.push(el); out.push(el);
+        }
+      }
+      return mkListOwn(out);
     });
     defB('list/sum', '(list/sum xs) -> int', (xs) => mkInt(reqT('list/sum', xs[0], 'list').v.reduce((a, x) => a + reqT('list/sum', x, 'int').v, 0n)));
     defB('list/zip', '(list/zip xs ys) -> list', (xs) => {
@@ -1468,9 +1560,18 @@
       if (xs.length < 3 || (xs.length - 1) % 2 !== 0) {
         throw new ShimuError('assoc: expected (assoc map k v ...)');
       }
-      const m = mkMap(reqT('assoc', xs[0], 'map').v);
-      for (let i = 1; i < xs.length; i += 2) m.v.set(valToMapKey(xs[i]), xs[i + 1]);
-      return m;
+      const mv = reqT('assoc', xs[0], 'map');
+      const base = mv.v;
+      const undo = [];
+      for (let i = 1; i < xs.length; i += 2) {
+        const k = valToMapKey(xs[i]);
+        undo.push([k, base.has(k), base.get(k)]);
+        base.set(k, xs[i + 1]);
+      }
+      const nm = new MapVal(base);
+      mv._m = null;
+      mv._d = { next: nm, undo };
+      return nm;
     });
     defB('dissoc', '(dissoc m k ...) -> map', (xs) => {
       const m = mkMap(reqT('dissoc', xs[0], 'map').v);
@@ -2014,9 +2115,10 @@
         else if (wave === 'noise') { rng = (Math.imul(rng, 1664525) + 1013904223) | 0; v = ((rng >>> 16) / 32768) - 1; }
         else v = Math.sin(2 * Math.PI * ph);
         const env = (i < 64 ? i / 64 : (i > ns - 64 ? (ns - i) / 64 : 1));
-        out[i] = mkInt(Math.max(-32768, Math.min(32767, Math.round(v * env * (amp / 1000) * 32767))));
+        const sv = Math.max(-32768, Math.min(32767, Math.round(v * env * (amp / 1000) * 32767)));
+        out[i] = (sv >= SMALL_INT_MIN && sv <= SMALL_INT_MAX) ? SMALL_INTS[sv - SMALL_INT_MIN] : { t: 'int', v: BigInt(sv) };
       }
-      return mkList(out);
+      return mkListOwn(out);
     });
     defB('audio/mix', '(audio/mix tracks [gain-permille]) -> sample-list', (xs) => {
       const tracks = reqT('audio/mix', xs[0], 'list').v;
@@ -2042,9 +2144,7 @@
       dv.setUint32(28, sr * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
       buf.set([100,97,116,97], 36); dv.setUint32(40, dsz, true);
       for (let i = 0; i < ls.length; i++) dv.setInt16(44 + i * 2, Number(ls[i].v) | 0, true);
-      const res = new Array(buf.length);
-      for (let i = 0; i < buf.length; i++) res[i] = mkInt(buf[i]);
-      return mkList(res);
+      return u8ToVal(buf);
     });
     defB('audio/open', '(audio/open [opts]) -> stream', (xs) => {
       const o = xs.length >= 1 && xs[0].t === 'map' ? xs[0].v : new Map();
@@ -2240,10 +2340,18 @@
     function gfxFillRect(fb, x, y, w, h, c) {
       if (w <= 0 || h <= 0) return;
       const x0 = Math.max(0, x), y0 = Math.max(0, y), x1 = Math.min(fb.w, x + w), y1 = Math.min(fb.h, y + h);
-      for (let ry = y0; ry < y1; ry++) {
-        const base = ry * fb.w;
-        if ((c & 255) === 255) for (let rx = x0; rx < x1; rx++) fb.px[base + rx] = c >>> 0;
-        else for (let rx = x0; rx < x1; rx++) fb.px[base + rx] = gfxBlend(fb.px[base + rx], c);
+      if (x0 >= x1 || y0 >= y1) return;
+      const cu = c >>> 0;
+      if ((cu & 255) === 255) {
+        for (let ry = y0; ry < y1; ry++) {
+          const base = ry * fb.w;
+          fb.px.fill(cu, base + x0, base + x1);
+        }
+      } else {
+        for (let ry = y0; ry < y1; ry++) {
+          const base = ry * fb.w;
+          for (let rx = x0; rx < x1; rx++) fb.px[base + rx] = gfxBlend(fb.px[base + rx], cu);
+        }
       }
     }
     function gfxLine(fb, x0, y0, x1, y1, c, th) {
@@ -2759,6 +2867,1364 @@
       return mkInt(frame);
     });
 
+    // ---- Tier-1 Parity Builtins (Core, Random, Audio, List, Str, Map, Set, Math, Bit, Path, Glob, JSON, UTF-8, Bytes, Sys) ----
+    // Core
+    defB('type', '(type x) -> str', (xs) => {
+      if (xs.length !== 1) throw new ShimuError('type: expected 1 arg, got ' + xs.length);
+      const t = xs[0].t;
+      return mkStr(t === 'builtin' ? 'fn' : t);
+    });
+    defB('macro?', '(macro? x) -> bool', (xs) => mkBool(xs[0] && xs[0].t === 'macro'));
+    defB('entries', '(entries m) -> list', (xs) => {
+      const m = reqT('entries', xs[0], 'map').v;
+      const out = [];
+      for (const [k, v] of m) out.push(mkList([mkStrFromBytes(rawKeyToBytes(k)), v]));
+      return mkList(out);
+    });
+    defB('get-in', '(get-in m path [default]) -> val', (xs) => {
+      const path = reqT('get-in', xs[1], 'list').v;
+      const defv = xs.length >= 3 ? xs[2] : NIL;
+      let cur = xs[0];
+      for (const seg of path) {
+        if (cur.t === 'map') {
+          const k = valToMapKey(seg);
+          if (!cur.v.has(k)) return defv;
+          cur = cur.v.get(k);
+        } else if (cur.t === 'list') {
+          if (seg.t !== 'int') return defv;
+          const idx = Number(seg.v);
+          if (idx < 0 || idx >= cur.v.length) return defv;
+          cur = cur.v[idx];
+        } else {
+          return defv;
+        }
+      }
+      return cur;
+    });
+    function assocInRec(cur, path, idx, val) {
+      const key = path[idx];
+      const base = (cur && cur.t === 'map') ? mkMap(cur.v) : mkMap();
+      const k = valToMapKey(key);
+      if (idx === path.length - 1) {
+        base.v.set(k, val);
+      } else {
+        base.v.set(k, assocInRec(base.v.has(k) ? base.v.get(k) : NIL, path, idx + 1, val));
+      }
+      return base;
+    }
+    defB('assoc-in', '(assoc-in m path val) -> map', (xs) => {
+      const path = reqT('assoc-in', xs[1], 'list').v;
+      if (path.length === 0) return xs[2];
+      return assocInRec(xs[0], path, 0, xs[2]);
+    });
+    defB('update', '(update data k f) -> new data with (f old)', (xs, env) => {
+      if (xs.length !== 3) throw new ShimuError('update: expected 3 args, got ' + xs.length);
+      const fn = xs[2];
+      if (!fn || (fn.t !== 'fn' && fn.t !== 'builtin')) throw new ShimuError('update: expected callable');
+      if (xs[0].t === 'list') {
+        const idx = gi('update', xs[1]);
+        const arr = xs[0].v.slice();
+        if (idx < 0 || idx >= arr.length) throw new ShimuError('update: list index out of range');
+        arr[idx] = callFn(fn, [arr[idx]], env);
+        return mkList(arr);
+      }
+      const m = xs[0].t === 'nil' ? mkMap() : mkMap(reqT('update', xs[0], 'map').v);
+      const k = valToMapKey(xs[1]);
+      const cur = m.v.has(k) ? m.v.get(k) : NIL;
+      m.v.set(k, callFn(fn, [cur], env));
+      return m;
+    });
+    defB('update-in', '(update-in data path f) -> new data with (f old)', (xs, env) => {
+      if (xs.length !== 3) throw new ShimuError('update-in: expected 3 args, got ' + xs.length);
+      const path = reqT('update-in', xs[1], 'list').v;
+      const fn = xs[2];
+      if (!fn || (fn.t !== 'fn' && fn.t !== 'builtin')) throw new ShimuError('update-in: expected callable');
+      if (path.length === 0) throw new ShimuError('update-in: path must be non-empty');
+      let cur = xs[0];
+      for (const seg of path) {
+        if (cur && cur.t === 'map') { const k = valToMapKey(seg); cur = cur.v.has(k) ? cur.v.get(k) : NIL; }
+        else { cur = NIL; break; }
+      }
+      const nv = callFn(fn, [cur], env);
+      return assocInRec(xs[0], path, 0, nv);
+    });
+    defB('select-keys', '(select-keys m ks) -> map', (xs) => {
+      const m = reqT('select-keys', xs[0], 'map').v;
+      const ks = reqT('select-keys', xs[1], 'list').v;
+      const out = mkMap();
+      for (const kv of ks) { const k = valToMapKey(kv); if (m.has(k)) out.v.set(k, m.get(k)); }
+      return out;
+    });
+    defB('omit-keys', '(omit-keys m ks) -> map', (xs) => {
+      const m = mkMap(reqT('omit-keys', xs[0], 'map').v);
+      const ks = reqT('omit-keys', xs[1], 'list').v;
+      for (const kv of ks) m.v.delete(valToMapKey(kv));
+      return m;
+    });
+    defB('zip-map', '(zip-map ks vs) -> map', (xs) => {
+      const ks = reqT('zip-map', xs[0], 'list').v, vs = reqT('zip-map', xs[1], 'list').v;
+      const n = Math.min(ks.length, vs.length), m = mkMap();
+      for (let i = 0; i < n; i++) m.v.set(valToMapKey(ks[i]), vs[i]);
+      return m;
+    });
+    defB('dbg', '(dbg label val) -> val', (xs) => {
+      if (xs.length === 1) { stderr.push('[dbg] ' + valToStr(xs[0], true) + '\n'); return xs[0]; }
+      stderr.push('[dbg ' + valToStr(xs[0], false) + '] ' + valToStr(xs[1], true) + '\n');
+      return xs[1];
+    });
+    defB('assert-eq', '(assert-eq actual expected [msg]) -> true', (xs) => {
+      if (!deepEq(xs[0], xs[1])) {
+        const prefix = xs[2] ? valToStr(xs[2], false) + ': ' : '';
+        throw new ShimuError(prefix + 'expected ' + valToStr(xs[1], true) + ', got ' + valToStr(xs[0], true));
+      }
+      return TRUE;
+    });
+
+    // Deterministic SplitMix64 PRNG & UUID
+    let randState = 0n, randSeeded = false;
+    function randNextU64() {
+      if (!randSeeded) {
+        randSeeded = true;
+        randState = (BigInt(Math.floor(Date.now() / 1000)) * 6364136223846793005n + 1442695040888963407n) & I64_MASK;
+      }
+      randState = (randState + 0x9e3779b97f4a7c15n) & I64_MASK;
+      let z = randState;
+      z = ((z ^ (z >> 30n)) * 0xbf58476d1ce4e5b9n) & I64_MASK;
+      z = ((z ^ (z >> 27n)) * 0x94d049bb133111ebn) & I64_MASK;
+      return (z ^ (z >> 31n)) & I64_MASK;
+    }
+    defB('rand/seed', '(rand/seed n) -> nil', (xs) => {
+      if (xs.length !== 1) throw new ShimuError('rand/seed: expected 1 arg');
+      randState = BigInt.asUintN(64, reqT('rand/seed', xs[0], 'int').v);
+      randSeeded = true;
+      return NIL;
+    });
+    defB('rand/int', '(rand/int [lo] hi) -> int', (xs) => {
+      let lo = 0n, hi = 0n;
+      if (xs.length === 1) { hi = reqT('rand/int', xs[0], 'int').v; }
+      else if (xs.length === 2) { lo = reqT('rand/int', xs[0], 'int').v; hi = reqT('rand/int', xs[1], 'int').v; }
+      else throw new ShimuError('rand/int: expected 1 or 2 args');
+      if (hi <= lo) throw new ShimuError('rand/int: hi must be > lo');
+      const uspan = hi - lo;
+      if (uspan > I64_MAX) throw new ShimuError('rand/int: range overflow');
+      const u63 = randNextU64() & 0x7fffffffffffffffn;
+      return mkInt(lo + (u63 % uspan));
+    });
+    defB('uuid/v4', '(uuid/v4) -> str', () => {
+      const b = new Uint8Array(16);
+      if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+        crypto.getRandomValues(b);
+      } else {
+        const r1 = randNextU64(), r2 = randNextU64();
+        for (let i = 0; i < 8; i++) { b[i] = Number((r1 >> BigInt(i * 8)) & 0xffn); b[i + 8] = Number((r2 >> BigInt(i * 8)) & 0xffn); }
+      }
+      b[6] = (b[6] & 0x0f) | 0x40;
+      b[8] = (b[8] & 0x3f) | 0x80;
+      const h = bytesToHex(b);
+      return mkStr(h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20));
+    });
+    defB('uuid/valid?', '(uuid/valid? s) -> bool', (xs) => {
+      const s = reqT('uuid/valid?', xs[0], 'str').v;
+      return mkBool(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(s));
+    });
+
+    // Audio parity: audio/seq & audio/wav-decode
+    function audioSynthOne(wave, sr, dur, amp, freqHz, seedVal, outArr) {
+      const ns = Math.floor(sr * dur / 1000);
+      if (ns <= 0) return;
+      let rng = (seedVal | 0) || 1;
+      for (let i = 0; i < ns; i++) {
+        const ph = (i * freqHz / sr) % 1;
+        let v = 0;
+        if (wave === 'square') v = ph < 0.5 ? 1 : -1;
+        else if (wave === 'saw') v = 2 * ph - 1;
+        else if (wave === 'triangle') v = ph < 0.5 ? (4 * ph - 1) : (3 - 4 * ph);
+        else if (wave === 'noise') { rng = (Math.imul(rng, 1664525) + 1013904223) | 0; v = ((rng >>> 16) / 32768) - 1; }
+        else v = Math.sin(2 * Math.PI * ph);
+        const env = (i < 64 ? i / 64 : (i > ns - 64 ? (ns - i) / 64 : 1));
+        outArr.push(mkInt(Math.max(-32768, Math.min(32767, Math.round(v * env * (amp / 1000) * 32767)))));
+      }
+    }
+    defB('audio/seq', '(audio/seq mml [opts]) -> sample-list', (xs) => {
+      if (xs.length < 1 || xs.length > 2) throw new ShimuError('audio/seq: expected 1 or 2 args');
+      const mml = reqT('audio/seq', xs[0], 'str').v;
+      const m = xs.length === 2 ? reqT('audio/seq', xs[1], 'map').v : new Map();
+      const wave = m.has('wave') ? reqT('audio/seq', m.get('wave'), 'str').v : 'sine';
+      const sr = m.has('sample_rate') ? gi('audio/seq', m.get('sample_rate')) : 22050;
+      if (sr < 8000 || sr > 48000) throw new ShimuError('audio/seq: sample_rate must be 8000..48000');
+      const amp = m.has('amp') ? gi('audio/seq', m.get('amp')) : 500;
+      const seedVal = m.has('seed') ? gi('audio/seq', m.get('seed')) : 1;
+      let baseDur = 150;
+      if (m.has('tempo')) {
+        const tempo = gi('audio/seq', m.get('tempo'));
+        if (tempo < 20 || tempo > 600) throw new ShimuError('audio/seq: tempo must be 20..600');
+        baseDur = Math.floor(60000 / tempo);
+      }
+      if (m.has('duration_ms')) {
+        baseDur = gi('audio/seq', m.get('duration_ms'));
+        if (baseDur < 1 || baseDur > 60000) throw new ShimuError('audio/seq: duration_ms must be 1..60000');
+      }
+      const tokens = mml.split(/[ \t\r\n]+/).filter((t) => t.length > 0);
+      const out = [];
+      let total = 0;
+      for (const tok of tokens) {
+        const ci = tok.indexOf(':');
+        const notePart = ci >= 0 ? tok.slice(0, ci) : tok;
+        let dur = baseDur;
+        if (ci >= 0) {
+          const ds = tok.slice(ci + 1);
+          if (!/^[0-9]+$/.test(ds)) throw new ShimuError("audio/seq: invalid step duration in '" + tok + "'");
+          dur = Number(ds);
+          if (dur < 1 || dur > 60000) throw new ShimuError("audio/seq: invalid step duration in '" + tok + "'");
+        }
+        const ns = Math.floor(sr * dur / 1000);
+        if (total + ns > 2646000) throw new ShimuError('audio/seq: output exceeds 2646000 sample limit');
+        total += ns;
+        if (notePart === 'R' || notePart === 'r' || notePart === '-') {
+          for (let k = 0; k < ns; k++) out.push(mkInt(0));
+        } else {
+          const freqHz = audioNoteToMhz(mkStr(notePart)) / 1000;
+          audioSynthOne(wave, sr, dur, amp, freqHz, seedVal, out);
+        }
+      }
+      return mkList(out);
+    });
+    defB('audio/wav-decode', '(audio/wav-decode wav-bytes) -> {sample_rate,channels,bits,samples}', (xs) => {
+      const buf = valToU8('audio/wav-decode', xs[0]);
+      if (buf.length < 44 || buf.length > 16777216) throw new ShimuError('audio/wav-decode: invalid WAV size');
+      if (buf[0] !== 82 || buf[1] !== 73 || buf[2] !== 70 || buf[3] !== 70 ||
+          buf[8] !== 87 || buf[9] !== 65 || buf[10] !== 86 || buf[11] !== 69) {
+        throw new ShimuError('audio/wav-decode: missing RIFF/WAVE header');
+      }
+      const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      let pos = 12, fmtFound = false, dataOff = -1, dataLen = 0;
+      let audioFmt = 0, ch = 0, sr = 0, bits = 0;
+      while (pos + 8 <= buf.length) {
+        const id = String.fromCharCode(buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]);
+        const csz = dv.getUint32(pos + 4, true);
+        pos += 8;
+        if (pos + csz > buf.length) throw new ShimuError('audio/wav-decode: truncated chunk');
+        if (id === 'fmt ') {
+          if (csz < 16) throw new ShimuError('audio/wav-decode: truncated fmt chunk');
+          audioFmt = dv.getUint16(pos, true);
+          ch = dv.getUint16(pos + 2, true);
+          sr = dv.getUint32(pos + 4, true);
+          bits = dv.getUint16(pos + 14, true);
+          fmtFound = true;
+        } else if (id === 'data') {
+          dataOff = pos; dataLen = csz;
+        }
+        pos += csz + (csz & 1);
+      }
+      if (!fmtFound || dataOff < 0) throw new ShimuError('audio/wav-decode: missing fmt or data chunk');
+      if (audioFmt !== 1 || bits !== 16 || (ch !== 1 && ch !== 2)) throw new ShimuError('audio/wav-decode: only 16-bit PCM mono/stereo supported');
+      const ns = Math.floor(dataLen / 2);
+      if (ns > 2646000) throw new ShimuError('audio/wav-decode: exceeds 2646000 sample limit');
+      const samples = new Array(ns);
+      for (let i = 0; i < ns; i++) samples[i] = mkInt(dv.getInt16(dataOff + i * 2, true));
+      return mkMap([['sample_rate', mkInt(sr)], ['channels', mkInt(ch)], ['bits', mkInt(bits)], ['samples', mkList(samples)]]);
+    });
+
+    // Complete List Parity (54/54)
+    defB('list/take-last', '(list/take-last xs n) -> list', (xs) => {
+      const a = reqT('list/take-last', xs[0], 'list').v;
+      const n = Math.max(0, Number(reqT('list/take-last', xs[1], 'int').v));
+      return mkList(n === 0 ? [] : a.slice(Math.max(0, a.length - n)));
+    });
+    defB('list/drop-last', '(list/drop-last xs n) -> list', (xs) => {
+      const a = reqT('list/drop-last', xs[0], 'list').v;
+      const n = Math.max(0, Number(reqT('list/drop-last', xs[1], 'int').v));
+      return mkList(a.slice(0, Math.max(0, a.length - n)));
+    });
+    defB('list/split-at', '(list/split-at xs n) -> (take drop)', (xs) => {
+      const a = reqT('list/split-at', xs[0], 'list').v;
+      const n = Math.max(0, Number(reqT('list/split-at', xs[1], 'int').v));
+      return mkList([mkList(a.slice(0, n)), mkList(a.slice(n))]);
+    });
+    defB('list/all?', '(list/all? pred xs) -> bool', (xs, env) => mkBool(reqT('list/all?', xs[1], 'list').v.every((el) => isTruthy(callFn(xs[0], [el], env)))));
+    defB('list/any?', '(list/any? pred xs) -> bool', (xs, env) => mkBool(reqT('list/any?', xs[1], 'list').v.some((el) => isTruthy(callFn(xs[0], [el], env)))));
+    defB('list/find', '(list/find pred xs) -> val', (xs, env) => {
+      for (const el of reqT('list/find', xs[1], 'list').v) if (isTruthy(callFn(xs[0], [el], env))) return el;
+      return NIL;
+    });
+    defB('list/find-index', '(list/find-index pred xs) -> int', (xs, env) => {
+      const a = reqT('list/find-index', xs[1], 'list').v;
+      for (let i = 0; i < a.length; i++) if (isTruthy(callFn(xs[0], [a[i]], env))) return mkInt(i);
+      return mkInt(-1);
+    });
+    defB('list/index-of', '(list/index-of xs item) -> int', (xs) => {
+      const a = reqT('list/index-of', xs[0], 'list').v;
+      for (let i = 0; i < a.length; i++) if (deepEq(a[i], xs[1])) return mkInt(i);
+      return mkInt(-1);
+    });
+    defB('list/count', '(list/count pred xs) -> int', (xs, env) => {
+      let c = 0;
+      for (const el of reqT('list/count', xs[1], 'list').v) if (isTruthy(callFn(xs[0], [el], env))) c++;
+      return mkInt(c);
+    });
+    defB('list/compact', '(list/compact xs) -> list', (xs) => mkList(reqT('list/compact', xs[0], 'list').v.filter((el) => isTruthy(el))));
+    defB('list/dedupe', '(list/dedupe xs) -> list', (xs) => {
+      const a = reqT('list/dedupe', xs[0], 'list').v, out = [];
+      for (const el of a) if (out.length === 0 || !deepEq(out[out.length - 1], el)) out.push(el);
+      return mkList(out);
+    });
+    defB('list/reject', '(list/reject pred xs) -> list', (xs, env) => mkList(reqT('list/reject', xs[1], 'list').v.filter((el) => !isTruthy(callFn(xs[0], [el], env)))));
+    defB('list/chunk', '(list/chunk xs n) -> list', (xs) => {
+      const a = reqT('list/chunk', xs[0], 'list').v, n = gi('list/chunk', xs[1]);
+      if (n <= 0) throw new ShimuError('list/chunk: size must be > 0');
+      const out = [];
+      for (let i = 0; i < a.length; i += n) out.push(mkList(a.slice(i, i + n)));
+      return mkList(out);
+    });
+    defB('list/window', '(list/window xs n) -> list', (xs) => {
+      const a = reqT('list/window', xs[0], 'list').v, n = gi('list/window', xs[1]);
+      if (n <= 0) throw new ShimuError('list/window: size must be > 0');
+      const out = [];
+      for (let i = 0; i + n <= a.length; i++) out.push(mkList(a.slice(i, i + n)));
+      return mkList(out);
+    });
+    defB('list/flatten-deep', '(list/flatten-deep xs) -> list', (xs) => {
+      const out = [];
+      function rec(arr) { for (const el of arr) { if (el.t === 'list') rec(el.v); else out.push(el); } }
+      rec(reqT('list/flatten-deep', xs[0], 'list').v);
+      return mkList(out);
+    });
+    defB('list/group-by', '(list/group-by key-fn xs) -> map', (xs, env) => {
+      const m = mkMap();
+      for (const el of reqT('list/group-by', xs[1], 'list').v) {
+        const k = valToMapKey(callFn(xs[0], [el], env));
+        if (!m.v.has(k)) m.v.set(k, mkList([]));
+        m.v.get(k).v.push(el);
+      }
+      return m;
+    });
+    defB('list/frequencies', '(list/frequencies xs) -> map', (xs) => {
+      const m = mkMap();
+      for (const el of reqT('list/frequencies', xs[0], 'list').v) {
+        const k = valToMapKey(el);
+        m.v.set(k, mkInt((m.v.has(k) ? m.v.get(k).v : 0n) + 1n));
+      }
+      return m;
+    });
+    defB('list/frequencies-by', '(list/frequencies-by key-fn xs) -> map', (xs, env) => {
+      const m = mkMap();
+      for (const el of reqT('list/frequencies-by', xs[1], 'list').v) {
+        const k = valToMapKey(callFn(xs[0], [el], env));
+        m.v.set(k, mkInt((m.v.has(k) ? m.v.get(k).v : 0n) + 1n));
+      }
+      return m;
+    });
+    defB('list/partition', '(list/partition pred xs) -> (matched unmatched)', (xs, env) => {
+      const yes = [], no = [];
+      for (const el of reqT('list/partition', xs[1], 'list').v) {
+        if (isTruthy(callFn(xs[0], [el], env))) yes.push(el); else no.push(el);
+      }
+      return mkList([mkList(yes), mkList(no)]);
+    });
+    defB('list/zip-with', '(list/zip-with f xs ys) -> list', (xs, env) => {
+      const a = reqT('list/zip-with', xs[1], 'list').v, b = reqT('list/zip-with', xs[2], 'list').v;
+      const n = Math.min(a.length, b.length), out = [];
+      for (let i = 0; i < n; i++) out.push(callFn(xs[0], [a[i], b[i]], env));
+      return mkList(out);
+    });
+    defB('list/interleave', '(list/interleave xs ys) -> list', (xs) => {
+      const a = reqT('list/interleave', xs[0], 'list').v, b = reqT('list/interleave', xs[1], 'list').v;
+      const n = Math.min(a.length, b.length), out = [];
+      for (let i = 0; i < n; i++) { out.push(a[i]); out.push(b[i]); }
+      return mkList(out);
+    });
+    defB('list/interpose', '(list/interpose sep xs) -> list', (xs) => {
+      const a = reqT('list/interpose', xs[1], 'list').v, out = [];
+      for (let i = 0; i < a.length; i++) { if (i > 0) out.push(xs[0]); out.push(a[i]); }
+      return mkList(out);
+    });
+    defB('list/init', '(list/init xs) -> list', (xs) => {
+      const a = reqT('list/init', xs[0], 'list').v;
+      return mkList(a.length <= 1 ? [] : a.slice(0, -1));
+    });
+    defB('list/rotate', '(list/rotate xs n) -> list', (xs) => {
+      const a = reqT('list/rotate', xs[0], 'list').v;
+      if (a.length === 0) return mkList([]);
+      const n = Number(reqT('list/rotate', xs[1], 'int').v % BigInt(a.length));
+      const k = ((n % a.length) + a.length) % a.length;
+      return mkList([...a.slice(k), ...a.slice(0, k)]);
+    });
+    defB('list/scan', '(list/scan f init xs) -> list', (xs, env) => {
+      const a = reqT('list/scan', xs[2], 'list').v;
+      let acc = xs[1];
+      const out = [acc];
+      for (const el of a) { acc = callFn(xs[0], [acc, el], env); out.push(acc); }
+      return mkList(out);
+    });
+    defB('list/take-while', '(list/take-while pred xs) -> list', (xs, env) => {
+      const out = [];
+      for (const el of reqT('list/take-while', xs[1], 'list').v) {
+        if (!isTruthy(callFn(xs[0], [el], env))) break;
+        out.push(el);
+      }
+      return mkList(out);
+    });
+    defB('list/drop-while', '(list/drop-while pred xs) -> list', (xs, env) => {
+      const a = reqT('list/drop-while', xs[1], 'list').v;
+      let i = 0;
+      while (i < a.length && isTruthy(callFn(xs[0], [a[i]], env))) i++;
+      return mkList(a.slice(i));
+    });
+    defB('list/span', '(list/span pred xs) -> (take-while drop-while)', (xs, env) => {
+      const a = reqT('list/span', xs[1], 'list').v;
+      let i = 0;
+      while (i < a.length && isTruthy(callFn(xs[0], [a[i]], env))) i++;
+      return mkList([mkList(a.slice(0, i)), mkList(a.slice(i))]);
+    });
+    defB('list/transpose', '(list/transpose rows) -> list', (xs) => {
+      const rows = reqT('list/transpose', xs[0], 'list').v;
+      if (rows.length === 0) return mkList([]);
+      let minLen = Infinity;
+      for (const r of rows) { const rv = reqT('list/transpose', r, 'list').v; if (rv.length < minLen) minLen = rv.length; }
+      const out = [];
+      for (let c = 0; c < minLen; c++) out.push(mkList(rows.map((r) => r.v[c])));
+      return mkList(out);
+    });
+    defB('list/product', '(list/product xs) -> int', (xs) => {
+      if (xs.length !== 1) throw new ShimuError('list/product: expected 1 arg, got ' + xs.length);
+      let p = 1n;
+      for (const el of reqT('list/product', xs[0], 'list').v) p = i64(p * reqT('list/product', el, 'int').v);
+      return mkInt(p);
+    });
+    defB('list/sort-with', '(list/sort-with cmp xs) -> list', (xs, env) => {
+      const pairs = reqT('list/sort-with', xs[1], 'list').v.map((el, i) => [el, i]);
+      pairs.sort((a, b) => {
+        const r = callFn(xs[0], [a[0], b[0]], env);
+        const d = r.t === 'int' ? (r.v < 0n ? -1 : r.v > 0n ? 1 : 0) : (isTruthy(r) ? -1 : 1);
+        return d !== 0 ? d : (a[1] - b[1]);
+      });
+      return mkList(pairs.map((p) => p[0]));
+    });
+    defB('list/min-by', '(list/min-by key-fn xs) -> val', (xs, env) => {
+      const a = reqT('list/min-by', xs[1], 'list').v;
+      if (a.length === 0) return NIL;
+      let best = a[0], bestK = callFn(xs[0], [a[0]], env);
+      for (let i = 1; i < a.length; i++) {
+        const k = callFn(xs[0], [a[i]], env);
+        const d = (k.t === 'str' && bestK.t === 'str') ? cmpStrBytes(k, bestK) : (k.v < bestK.v ? -1 : k.v > bestK.v ? 1 : 0);
+        if (d < 0) { best = a[i]; bestK = k; }
+      }
+      return best;
+    });
+    defB('list/max-by', '(list/max-by key-fn xs) -> val', (xs, env) => {
+      const a = reqT('list/max-by', xs[1], 'list').v;
+      if (a.length === 0) return NIL;
+      let best = a[0], bestK = callFn(xs[0], [a[0]], env);
+      for (let i = 1; i < a.length; i++) {
+        const k = callFn(xs[0], [a[i]], env);
+        const d = (k.t === 'str' && bestK.t === 'str') ? cmpStrBytes(k, bestK) : (k.v < bestK.v ? -1 : k.v > bestK.v ? 1 : 0);
+        if (d > 0) { best = a[i]; bestK = k; }
+      }
+      return best;
+    });
+    defB('list/distinct-by', '(list/distinct-by key-fn xs) -> list', (xs, env) => {
+      const seenS = new Set(), seenC = [], out = [];
+      for (const el of reqT('list/distinct-by', xs[1], 'list').v) {
+        const k = callFn(xs[0], [el], env);
+        const sk = valScalarKey(k);
+        if (sk !== null) {
+          if (!seenS.has(sk)) { seenS.add(sk); out.push(el); }
+        } else if (!seenC.some((s) => deepEq(s, k))) {
+          seenC.push(k); out.push(el);
+        }
+      }
+      return mkListOwn(out);
+    });
+    defB('list/index-by', '(list/index-by key-fn xs) -> map', (xs, env) => {
+      const m = mkMap();
+      for (const el of reqT('list/index-by', xs[1], 'list').v) m.v.set(valToMapKey(callFn(xs[0], [el], env)), el);
+      return m;
+    });
+
+    // Complete String Parity (57/57)
+    const STR_PAD_MAX = 16777216;
+    function strPadHelper(fn, xs) {
+      const sb = valStrBytes(reqT(fn, xs[0], 'str'));
+      const w = reqT(fn, xs[1], 'int').v;
+      if (w > BigInt(STR_PAD_MAX)) throw new ShimuError(fn + ': width exceeds limit');
+      const width = Number(w);
+      const chb = xs.length >= 3 ? valStrBytes(reqT(fn, xs[2], 'str')) : strToBytes(' ');
+      if (chb.length === 0) throw new ShimuError(fn + ': pad string must be non-empty');
+      if (width <= sb.length) return xs[0];
+      const need = width - sb.length;
+      const fillBytes = (n) => {
+        const out = new Uint8Array(n);
+        for (let i = 0; i < n; i++) out[i] = chb[i % chb.length];
+        return out;
+      };
+      const out = new Uint8Array(width);
+      if (fn === 'str/pad-left') {
+        out.set(fillBytes(need), 0);
+        out.set(sb, need);
+      } else if (fn === 'str/pad-right') {
+        out.set(sb, 0);
+        out.set(fillBytes(need), sb.length);
+      } else {
+        const left = Math.floor(need / 2), right = need - left;
+        out.set(fillBytes(left), 0);
+        out.set(sb, left);
+        out.set(fillBytes(right), left + sb.length);
+      }
+      return mkStrFromBytes(out);
+    }
+    defB('str/pad-left', '(str/pad-left s width [ch]) -> str', (xs) => strPadHelper('str/pad-left', xs));
+    defB('str/pad-right', '(str/pad-right s width [ch]) -> str', (xs) => strPadHelper('str/pad-right', xs));
+    defB('str/pad-center', '(str/pad-center s width [ch]) -> str', (xs) => strPadHelper('str/pad-center', xs));
+    defB('str/reverse', '(str/reverse s) -> str', (xs) => {
+      const b = valStrBytes(reqT('str/reverse', xs[0], 'str'));
+      const out = new Uint8Array(b.length);
+      for (let i = 0; i < b.length; i++) out[i] = b[b.length - 1 - i];
+      return mkStrFromBytes(out);
+    });
+    defB('str/truncate', '(str/truncate s max-len [ellipsis]) -> str', (xs) => {
+      const sb = valStrBytes(reqT('str/truncate', xs[0], 'str'));
+      const maxLen = Math.max(0, Number(reqT('str/truncate', xs[1], 'int').v));
+      const ell = xs.length >= 3 ? valStrBytes(reqT('str/truncate', xs[2], 'str')) : strToBytes('...');
+      if (sb.length <= maxLen) return xs[0];
+      if (maxLen <= ell.length) return mkStrFromBytes(ell.subarray(0, maxLen));
+      const out = new Uint8Array(maxLen);
+      out.set(sb.subarray(0, maxLen - ell.length), 0);
+      out.set(ell, maxLen - ell.length);
+      return mkStrFromBytes(out);
+    });
+    defB('str/blank?', '(str/blank? s) -> bool', (xs) => {
+      const b = valStrBytes(reqT('str/blank?', xs[0], 'str'));
+      for (let i = 0; i < b.length; i++) if (!isAsciiWs(b[i])) return FALSE;
+      return TRUE;
+    });
+    defB('str/trim-left', '(str/trim-left s) -> str', (xs) => {
+      const b = valStrBytes(reqT('str/trim-left', xs[0], 'str'));
+      let i = 0; while (i < b.length && isAsciiWs(b[i])) i++;
+      return mkStrFromBytes(b.subarray(i));
+    });
+    defB('str/trim-right', '(str/trim-right s) -> str', (xs) => {
+      const b = valStrBytes(reqT('str/trim-right', xs[0], 'str'));
+      let e = b.length; while (e > 0 && isAsciiWs(b[e - 1])) e--;
+      return mkStrFromBytes(b.subarray(0, e));
+    });
+    defB('str/capitalize', '(str/capitalize s) -> str', (xs) => {
+      const s = reqT('str/capitalize', xs[0], 'str').v;
+      return mkStr(s.length === 0 ? '' : s[0].toUpperCase() + s.slice(1).toLowerCase());
+    });
+    defB('str/title', '(str/title s) -> str', (xs) => {
+      const s = reqT('str/title', xs[0], 'str').v;
+      let out = '', inW = false;
+      for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (/[A-Za-z0-9]/.test(c)) { out += inW ? c.toLowerCase() : c.toUpperCase(); inW = true; }
+        else { out += c; inW = false; }
+      }
+      return mkStr(out);
+    });
+    defB('str/lines', '(str/lines s) -> list', (xs) => {
+      const s = reqT('str/lines', xs[0], 'str').v;
+      if (s.length === 0) return mkList([]);
+      const lines = s.replace(/\r\n/g, '\n').split('\n');
+      if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+      return mkList(lines.map(mkStr));
+    });
+    defB('str/count', '(str/count s sub) -> int', (xs) => {
+      const a = valStrBytes(reqT('str/count', xs[0], 'str')), b = valStrBytes(reqT('str/count', xs[1], 'str'));
+      if (b.length === 0) return mkInt(0);
+      let c = 0, pos = 0;
+      while (true) { const hit = bytesIndexOf(a, b, pos); if (hit < 0) break; c++; pos = hit + b.length; }
+      return mkInt(c);
+    });
+    defB('str/compare', '(str/compare a b) -> int', (xs) => {
+      const d = cmpStrBytes(reqT('str/compare', xs[0], 'str'), reqT('str/compare', xs[1], 'str'));
+      return mkInt(d < 0 ? -1 : d > 0 ? 1 : 0);
+    });
+    defB('str/byte-at', '(str/byte-at s idx) -> int', (xs) => {
+      const b = valStrBytes(reqT('str/byte-at', xs[0], 'str'));
+      let idx = Number(reqT('str/byte-at', xs[1], 'int').v);
+      if (idx < 0) idx += b.length;
+      if (idx < 0 || idx >= b.length) throw new ShimuError('str/byte-at: index out of range');
+      return mkInt(b[idx]);
+    });
+    defB('str/last-index-of', '(str/last-index-of s sub) -> int', (xs) => {
+      const a = valStrBytes(reqT('str/last-index-of', xs[0], 'str')), b = valStrBytes(reqT('str/last-index-of', xs[1], 'str'));
+      if (b.length === 0) return mkInt(a.length);
+      if (b.length > a.length) return mkInt(-1);
+      for (let i = a.length - b.length; i >= 0; i--) {
+        let ok = true;
+        for (let j = 0; j < b.length; j++) if (a[i + j] !== b[j]) { ok = false; break; }
+        if (ok) return mkInt(i);
+      }
+      return mkInt(-1);
+    });
+    defB('str/replace-first', '(str/replace-first s old new) -> str', (xs) => {
+      const a = valStrBytes(reqT('str/replace-first', xs[0], 'str'));
+      const o = valStrBytes(reqT('str/replace-first', xs[1], 'str'));
+      const n = valStrBytes(reqT('str/replace-first', xs[2], 'str'));
+      if (o.length === 0) return xs[0];
+      const hit = bytesIndexOf(a, o, 0);
+      if (hit < 0) return xs[0];
+      const out = new Uint8Array(a.length - o.length + n.length);
+      out.set(a.subarray(0, hit), 0);
+      out.set(n, hit);
+      out.set(a.subarray(hit + o.length), hit + n.length);
+      return mkStrFromBytes(out);
+    });
+    defB('str/split-once', '(str/split-once s sep) -> (before after) | nil', (xs) => {
+      const a = valStrBytes(reqT('str/split-once', xs[0], 'str')), b = valStrBytes(reqT('str/split-once', xs[1], 'str'));
+      if (b.length === 0) return mkList([mkStr(''), xs[0]]);
+      const hit = bytesIndexOf(a, b, 0);
+      if (hit < 0) return NIL;
+      return mkList([mkStrFromBytes(a.subarray(0, hit)), mkStrFromBytes(a.subarray(hit + b.length))]);
+    });
+    defB('str/rsplit-once', '(str/rsplit-once s sep) -> (before after) | nil', (xs) => {
+      const a = valStrBytes(reqT('str/rsplit-once', xs[0], 'str')), b = valStrBytes(reqT('str/rsplit-once', xs[1], 'str'));
+      if (b.length === 0) return mkList([xs[0], mkStr('')]);
+      if (b.length > a.length) return NIL;
+      for (let i = a.length - b.length; i >= 0; i--) {
+        let ok = true;
+        for (let j = 0; j < b.length; j++) if (a[i + j] !== b[j]) { ok = false; break; }
+        if (ok) return mkList([mkStrFromBytes(a.subarray(0, i)), mkStrFromBytes(a.subarray(i + b.length))]);
+      }
+      return NIL;
+    });
+    defB('str/strip-prefix', '(str/strip-prefix s pfx) -> str', (xs) => {
+      const a = valStrBytes(reqT('str/strip-prefix', xs[0], 'str')), b = valStrBytes(reqT('str/strip-prefix', xs[1], 'str'));
+      if (b.length <= a.length) {
+        let ok = true;
+        for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) { ok = false; break; }
+        if (ok) return mkStrFromBytes(a.subarray(b.length));
+      }
+      return xs[0];
+    });
+    defB('str/strip-suffix', '(str/strip-suffix s suf) -> str', (xs) => {
+      const a = valStrBytes(reqT('str/strip-suffix', xs[0], 'str')), b = valStrBytes(reqT('str/strip-suffix', xs[1], 'str'));
+      if (b.length <= a.length) {
+        let ok = true;
+        for (let i = 0; i < b.length; i++) if (a[a.length - b.length + i] !== b[i]) { ok = false; break; }
+        if (ok) return mkStrFromBytes(a.subarray(0, a.length - b.length));
+      }
+      return xs[0];
+    });
+    defB('str/ensure-prefix', '(str/ensure-prefix s pfx) -> str', (xs) => {
+      const a = valStrBytes(reqT('str/ensure-prefix', xs[0], 'str')), b = valStrBytes(reqT('str/ensure-prefix', xs[1], 'str'));
+      let ok = b.length <= a.length;
+      if (ok) for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) { ok = false; break; }
+      if (ok) return xs[0];
+      const out = new Uint8Array(b.length + a.length); out.set(b, 0); out.set(a, b.length);
+      return mkStrFromBytes(out);
+    });
+    defB('str/ensure-suffix', '(str/ensure-suffix s suf) -> str', (xs) => {
+      const a = valStrBytes(reqT('str/ensure-suffix', xs[0], 'str')), b = valStrBytes(reqT('str/ensure-suffix', xs[1], 'str'));
+      let ok = b.length <= a.length;
+      if (ok) for (let i = 0; i < b.length; i++) if (a[a.length - b.length + i] !== b[i]) { ok = false; break; }
+      if (ok) return xs[0];
+      const out = new Uint8Array(a.length + b.length); out.set(a, 0); out.set(b, a.length);
+      return mkStrFromBytes(out);
+    });
+    defB('str/common-prefix', '(str/common-prefix xs) -> str', (xs) => {
+      const arr = reqT('str/common-prefix', xs[0], 'list').v;
+      if (arr.length === 0) return mkStr('');
+      const bs = arr.map((x) => valStrBytes(reqT('str/common-prefix', x, 'str')));
+      let n = bs[0].length;
+      for (let i = 1; i < bs.length; i++) {
+        let j = 0;
+        const lim = Math.min(n, bs[i].length);
+        while (j < lim && bs[0][j] === bs[i][j]) j++;
+        n = j;
+      }
+      return mkStrFromBytes(bs[0].subarray(0, n));
+    });
+    defB('str/common-suffix', '(str/common-suffix xs) -> str', (xs) => {
+      const arr = reqT('str/common-suffix', xs[0], 'list').v;
+      if (arr.length === 0) return mkStr('');
+      const bs = arr.map((x) => valStrBytes(reqT('str/common-suffix', x, 'str')));
+      let n = bs[0].length;
+      for (let i = 1; i < bs.length; i++) {
+        let j = 0;
+        const lim = Math.min(n, bs[i].length);
+        while (j < lim && bs[0][bs[0].length - 1 - j] === bs[i][bs[i].length - 1 - j]) j++;
+        n = j;
+      }
+      return mkStrFromBytes(bs[0].subarray(bs[0].length - n));
+    });
+    function splitCaseWords(s) {
+      const words = [];
+      let cur = '';
+      for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (!/[A-Za-z0-9]/.test(c)) {
+          if (cur) { words.push(cur); cur = ''; }
+        } else {
+          const isU = c >= 'A' && c <= 'Z';
+          const prev = cur.length > 0 ? cur[cur.length - 1] : '';
+          const prevL = prev >= 'a' && prev <= 'z';
+          const prevU = prev >= 'A' && prev <= 'Z';
+          const prevD = prev >= '0' && prev <= '9';
+          const next = i + 1 < s.length ? s[i + 1] : '';
+          const nextL = next >= 'a' && next <= 'z';
+          if (cur && ((isU && (prevL || prevD)) || (isU && prevU && nextL))) {
+            words.push(cur); cur = c;
+          } else {
+            cur += c;
+          }
+        }
+      }
+      if (cur) words.push(cur);
+      return words;
+    }
+    defB('str/camel-case', '(str/camel-case s) -> str', (xs) => {
+      const ws = splitCaseWords(reqT('str/camel-case', xs[0], 'str').v);
+      return mkStr(ws.map((w, i) => i === 0 ? w.toLowerCase() : (w[0].toUpperCase() + w.slice(1).toLowerCase())).join(''));
+    });
+    defB('str/pascal-case', '(str/pascal-case s) -> str', (xs) => {
+      const ws = splitCaseWords(reqT('str/pascal-case', xs[0], 'str').v);
+      return mkStr(ws.map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(''));
+    });
+    defB('str/snake-case', '(str/snake-case s) -> str', (xs) => {
+      const ws = splitCaseWords(reqT('str/snake-case', xs[0], 'str').v);
+      return mkStr(ws.map((w) => w.toLowerCase()).join('_'));
+    });
+    defB('str/kebab-case', '(str/kebab-case s) -> str', (xs) => {
+      const ws = splitCaseWords(reqT('str/kebab-case', xs[0], 'str').v);
+      return mkStr(ws.map((w) => w.toLowerCase()).join('-'));
+    });
+    defB('str/slugify', '(str/slugify s) -> str', (xs) => {
+      const s = reqT('str/slugify', xs[0], 'str').v.toLowerCase();
+      return mkStr(s.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''));
+    });
+    defB('str/indent', '(str/indent s prefix) -> str', (xs) => {
+      const s = reqT('str/indent', xs[0], 'str').v, pfx = reqT('str/indent', xs[1], 'str').v;
+      if (s.length === 0) return mkStr('');
+      return mkStr(s.split('\n').map((l) => pfx + l).join('\n'));
+    });
+    defB('str/dedent', '(str/dedent s) -> str', (xs) => {
+      const s = reqT('str/dedent', xs[0], 'str').v;
+      const lines = s.split('\n');
+      let minInd = Infinity;
+      for (const l of lines) {
+        if (l.trim().length === 0) continue;
+        let n = 0; while (n < l.length && (l[n] === ' ' || l[n] === '\t')) n++;
+        if (n < minInd) minInd = n;
+      }
+      if (!isFinite(minInd) || minInd === 0) return mkStr(s);
+      return mkStr(lines.map((l) => l.length >= minInd ? l.slice(minInd) : l.trimStart()).join('\n'));
+    });
+    defB('str/wrap', '(str/wrap s width) -> str', (xs) => {
+      const s = reqT('str/wrap', xs[0], 'str').v, w = gi('str/wrap', xs[1]);
+      if (w <= 0) throw new ShimuError('str/wrap: width must be > 0');
+      const paras = s.split('\n');
+      const out = [];
+      for (const p of paras) {
+        const words = p.split(/[ \t]+/).filter((x) => x.length > 0);
+        if (words.length === 0) { out.push(''); continue; }
+        let line = words[0];
+        for (let i = 1; i < words.length; i++) {
+          if (line.length + 1 + words[i].length <= w) line += ' ' + words[i];
+          else { out.push(line); line = words[i]; }
+        }
+        out.push(line);
+      }
+      return mkStr(out.join('\n'));
+    });
+    defB('str/template', '(str/template tpl map) -> str', (xs) => {
+      const tpl = reqT('str/template', xs[0], 'str').v, m = reqT('str/template', xs[1], 'map').v;
+      return mkStr(tpl.replace(/\{\{([^{}]+)\}\}/g, (all, k) => {
+        const rk = strToRawKey(k.trim());
+        return m.has(rk) ? valToStr(m.get(rk), false) : all;
+      }));
+    });
+    defB('str/html-escape', '(str/html-escape s) -> str', (xs) => {
+      const s = reqT('str/html-escape', xs[0], 'str').v;
+      return mkStr(s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'));
+    });
+    defB('str/html-unescape', '(str/html-unescape s) -> str', (xs) => {
+      const s = reqT('str/html-unescape', xs[0], 'str').v;
+      return mkStr(s.replace(/&(amp|lt|gt|quot|apos|#x[0-9a-fA-F]+|#[0-9]+);/g, (all, ent) => {
+        if (ent === 'amp') return '&';
+        if (ent === 'lt') return '<';
+        if (ent === 'gt') return '>';
+        if (ent === 'quot') return '"';
+        if (ent === 'apos') return "'";
+        const cp = ent[1] === 'x' ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
+        if (!Number.isInteger(cp) || cp <= 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return all;
+        return String.fromCodePoint(cp);
+      }));
+    });
+    defB('str/escape-regex', '(str/escape-regex s) -> str', (xs) => {
+      const s = reqT('str/escape-regex', xs[0], 'str').v;
+      return mkStr(s.replace(/[.^$*+?()[\]{}|\\]/g, '\\$&'));
+    });
+    defB('str/distance', '(str/distance a b) -> int', (xs) => {
+      const a = valStrBytes(reqT('str/distance', xs[0], 'str')), b = valStrBytes(reqT('str/distance', xs[1], 'str'));
+      const m = a.length, n = b.length;
+      let prev = new Int32Array(n + 1), cur = new Int32Array(n + 1);
+      for (let j = 0; j <= n; j++) prev[j] = j;
+      for (let i = 1; i <= m; i++) {
+        cur[0] = i;
+        for (let j = 1; j <= n; j++) {
+          const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+          cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+        }
+        const tmp = prev; prev = cur; cur = tmp;
+      }
+      return mkInt(prev[n]);
+    });
+    defB('str/shell-quote', '(str/shell-quote s) -> str', (xs) => {
+      const s = reqT('str/shell-quote', xs[0], 'str').v;
+      return mkStr("'" + s.replace(/'/g, "'\\''") + "'");
+    });
+    defB('str/shell-split', '(str/shell-split s) -> list', (xs) => {
+      const s = reqT('str/shell-split', xs[0], 'str').v;
+      const out = [];
+      let cur = '', hasTok = false, i = 0;
+      while (i < s.length) {
+        const c = s[i];
+        if (c === ' ' || c === '\t' || c === '\r' || c === '\n') {
+          if (hasTok) { out.push(mkStr(cur)); cur = ''; hasTok = false; }
+          i++;
+        } else if (c === "'") {
+          hasTok = true; i++;
+          while (i < s.length && s[i] !== "'") cur += s[i++];
+          if (i >= s.length) throw new ShimuError('str/shell-split: unclosed single quote');
+          i++;
+        } else if (c === '"') {
+          hasTok = true; i++;
+          while (i < s.length && s[i] !== '"') {
+            if (s[i] === '\\' && i + 1 < s.length && '"\\$`\n'.includes(s[i + 1])) { cur += s[i + 1]; i += 2; }
+            else cur += s[i++];
+          }
+          if (i >= s.length) throw new ShimuError('str/shell-split: unclosed double quote');
+          i++;
+        } else if (c === '\\') {
+          hasTok = true; i++;
+          if (i >= s.length) throw new ShimuError('str/shell-split: trailing backslash');
+          cur += s[i++];
+        } else {
+          hasTok = true; cur += c; i++;
+        }
+      }
+      if (hasTok) out.push(mkStr(cur));
+      return mkList(out);
+    });
+
+    // Complete Map Parity (10/10)
+    defB('map/compact', '(map/compact m) -> map', (xs) => {
+      const out = mkMap();
+      for (const [k, v] of reqT('map/compact', xs[0], 'map').v) if (v.t !== 'nil') out.v.set(k, v);
+      return out;
+    });
+    function deepMergeMaps(a, b) {
+      const out = mkMap(a.v);
+      for (const [k, v] of b.v) {
+        if (v.t === 'map' && out.v.has(k) && out.v.get(k).t === 'map') out.v.set(k, deepMergeMaps(out.v.get(k), v));
+        else out.v.set(k, v);
+      }
+      return out;
+    }
+    defB('map/deep-merge', '(map/deep-merge m1 m2 ...) -> map', (xs) => {
+      let acc = mkMap();
+      for (const arg of xs) acc = deepMergeMaps(acc, reqT('map/deep-merge', arg, 'map'));
+      return acc;
+    });
+    defB('map/diff', '(map/diff a b) -> {added,removed,changed}', (xs) => {
+      const a = reqT('map/diff', xs[0], 'map').v, b = reqT('map/diff', xs[1], 'map').v;
+      const added = mkMap(), removed = [], changed = mkMap();
+      for (const [k, v] of a) {
+        if (!b.has(k)) removed.push(mkStrFromBytes(rawKeyToBytes(k)));
+        else if (!deepEq(v, b.get(k))) changed.v.set(k, mkMap([['old', v], ['new', b.get(k)]]));
+      }
+      for (const [k, v] of b) if (!a.has(k)) added.v.set(k, v);
+      return mkMap([['added', added], ['removed', mkList(removed)], ['changed', changed]]);
+    });
+    defB('map/filter', '(map/filter pred m) -> map', (xs, env) => {
+      const out = mkMap();
+      for (const [k, v] of reqT('map/filter', xs[1], 'map').v) {
+        const kv = mkStrFromBytes(rawKeyToBytes(k));
+        if (isTruthy(callFn(xs[0], [kv, v], env))) out.v.set(k, v);
+      }
+      return out;
+    });
+    defB('map/from-entries', '(map/from-entries pairs) -> map', (xs) => {
+      const out = mkMap();
+      for (const p of reqT('map/from-entries', xs[0], 'list').v) {
+        const pv = reqT('map/from-entries', p, 'list').v;
+        if (pv.length < 2) throw new ShimuError('map/from-entries: expected (k v) pair');
+        out.v.set(valToMapKey(pv[0]), pv[1]);
+      }
+      return out;
+    });
+    defB('map/invert', '(map/invert m) -> map', (xs) => {
+      const out = mkMap();
+      for (const [k, v] of reqT('map/invert', xs[0], 'map').v) out.v.set(valToMapKey(v), mkStrFromBytes(rawKeyToBytes(k)));
+      return out;
+    });
+    defB('map/map-keys', '(map/map-keys f m) -> map', (xs, env) => {
+      const out = mkMap();
+      for (const [k, v] of reqT('map/map-keys', xs[1], 'map').v) {
+        const nk = valToMapKey(callFn(xs[0], [mkStrFromBytes(rawKeyToBytes(k))], env));
+        out.v.set(nk, v);
+      }
+      return out;
+    });
+    defB('map/map-vals', '(map/map-vals f m) -> map', (xs, env) => {
+      const out = mkMap();
+      for (const [k, v] of reqT('map/map-vals', xs[1], 'map').v) out.v.set(k, callFn(xs[0], [v], env));
+      return out;
+    });
+    defB('map/rename-keys', '(map/rename-keys m kmap) -> map', (xs) => {
+      const m = reqT('map/rename-keys', xs[0], 'map').v, km = reqT('map/rename-keys', xs[1], 'map').v;
+      const out = mkMap();
+      for (const [k, v] of m) out.v.set(km.has(k) ? valToMapKey(km.get(k)) : k, v);
+      return out;
+    });
+
+    // Complete Set Parity (6/6, O(N+M) hash fast path for scalars)
+    function makeSetIndex(arr) {
+      const s = new Set(), c = [];
+      for (const el of arr) {
+        const sk = valScalarKey(el);
+        if (sk !== null) s.add(sk); else c.push(el);
+      }
+      return { s, c };
+    }
+    function setIndexHas(idx, el) {
+      const sk = valScalarKey(el);
+      if (sk !== null) return idx.s.has(sk);
+      return idx.c.some((x) => deepEq(x, el));
+    }
+    defB('set/union', '(set/union a b) -> list', (xs) => {
+      const seenS = new Set(), seenC = [], out = [];
+      for (const arr of [reqT('set/union', xs[0], 'list').v, reqT('set/union', xs[1], 'list').v]) {
+        for (const el of arr) {
+          const sk = valScalarKey(el);
+          if (sk !== null) { if (!seenS.has(sk)) { seenS.add(sk); out.push(el); } }
+          else if (!seenC.some((x) => deepEq(x, el))) { seenC.push(el); out.push(el); }
+        }
+      }
+      return mkListOwn(out);
+    });
+    defB('set/intersect', '(set/intersect a b) -> list', (xs) => {
+      const bIdx = makeSetIndex(reqT('set/intersect', xs[1], 'list').v);
+      const seenS = new Set(), seenC = [], out = [];
+      for (const el of reqT('set/intersect', xs[0], 'list').v) {
+        if (!setIndexHas(bIdx, el)) continue;
+        const sk = valScalarKey(el);
+        if (sk !== null) { if (!seenS.has(sk)) { seenS.add(sk); out.push(el); } }
+        else if (!seenC.some((x) => deepEq(x, el))) { seenC.push(el); out.push(el); }
+      }
+      return mkListOwn(out);
+    });
+    defB('set/diff', '(set/diff a b) -> list', (xs) => {
+      const bIdx = makeSetIndex(reqT('set/diff', xs[1], 'list').v);
+      const seenS = new Set(), seenC = [], out = [];
+      for (const el of reqT('set/diff', xs[0], 'list').v) {
+        if (setIndexHas(bIdx, el)) continue;
+        const sk = valScalarKey(el);
+        if (sk !== null) { if (!seenS.has(sk)) { seenS.add(sk); out.push(el); } }
+        else if (!seenC.some((x) => deepEq(x, el))) { seenC.push(el); out.push(el); }
+      }
+      return mkListOwn(out);
+    });
+    defB('set/sym-diff', '(set/sym-diff a b) -> list', (xs) => {
+      const a = reqT('set/sym-diff', xs[0], 'list').v, b = reqT('set/sym-diff', xs[1], 'list').v;
+      const aIdx = makeSetIndex(a), bIdx = makeSetIndex(b);
+      const seenS = new Set(), seenC = [], out = [];
+      for (const el of a) {
+        if (setIndexHas(bIdx, el)) continue;
+        const sk = valScalarKey(el);
+        if (sk !== null) { if (!seenS.has(sk)) { seenS.add(sk); out.push(el); } }
+        else if (!seenC.some((x) => deepEq(x, el))) { seenC.push(el); out.push(el); }
+      }
+      for (const el of b) {
+        if (setIndexHas(aIdx, el)) continue;
+        const sk = valScalarKey(el);
+        if (sk !== null) { if (!seenS.has(sk)) { seenS.add(sk); out.push(el); } }
+        else if (!seenC.some((x) => deepEq(x, el))) { seenC.push(el); out.push(el); }
+      }
+      return mkListOwn(out);
+    });
+    defB('set/subset?', '(set/subset? a b) -> bool', (xs) => {
+      const bIdx = makeSetIndex(reqT('set/subset?', xs[1], 'list').v);
+      return mkBool(reqT('set/subset?', xs[0], 'list').v.every((el) => setIndexHas(bIdx, el)));
+    });
+    defB('set/disjoint?', '(set/disjoint? a b) -> bool', (xs) => {
+      const bIdx = makeSetIndex(reqT('set/disjoint?', xs[1], 'list').v);
+      return mkBool(!reqT('set/disjoint?', xs[0], 'list').v.some((el) => setIndexHas(bIdx, el)));
+    });
+
+    // Math, Int & Bit Parity
+    defB('math/clamp', '(math/clamp x lo hi) -> int', (xs) => {
+      const x = reqT('math/clamp', xs[0], 'int').v, lo = reqT('math/clamp', xs[1], 'int').v, hi = reqT('math/clamp', xs[2], 'int').v;
+      if (lo > hi) throw new ShimuError('math/clamp: lo must be <= hi');
+      return mkInt(x < lo ? lo : x > hi ? hi : x);
+    });
+    defB('math/sign', '(math/sign x) -> int', (xs) => {
+      const x = reqT('math/sign', xs[0], 'int').v;
+      return mkInt(x < 0n ? -1n : x > 0n ? 1n : 0n);
+    });
+    defB('math/gcd', '(math/gcd a b) -> int', (xs) => {
+      let a = reqT('math/gcd', xs[0], 'int').v, b = reqT('math/gcd', xs[1], 'int').v;
+      if (a < 0n) a = -a;
+      if (b < 0n) b = -b;
+      while (b !== 0n) { const t = a % b; a = b; b = t; }
+      return mkInt(a);
+    });
+    defB('math/lcm', '(math/lcm a b) -> int', (xs) => {
+      let a = reqT('math/lcm', xs[0], 'int').v, b = reqT('math/lcm', xs[1], 'int').v;
+      if (a === 0n || b === 0n) return mkInt(0n);
+      if (a < 0n) a = -a;
+      if (b < 0n) b = -b;
+      let ga = a, gb = b;
+      while (gb !== 0n) { const t = ga % gb; ga = gb; gb = t; }
+      return mkInt((a / ga) * b);
+    });
+    defB('math/isqrt', '(math/isqrt n) -> int', (xs) => {
+      const n = reqT('math/isqrt', xs[0], 'int').v;
+      if (n < 0n) throw new ShimuError('math/isqrt: negative input');
+      if (n < 2n) return mkInt(n);
+      let x = n, y = (x + 1n) >> 1n;
+      while (y < x) { x = y; y = (x + n / x) >> 1n; }
+      return mkInt(x);
+    });
+    defB('math/log2', '(math/log2 n) -> int', (xs) => {
+      let n = reqT('math/log2', xs[0], 'int').v;
+      if (n <= 0n) throw new ShimuError('math/log2: expected positive int');
+      let r = 0n;
+      while (n > 1n) { n >>= 1n; r++; }
+      return mkInt(r);
+    });
+    defB('math/divmod', '(math/divmod a b) -> (quot rem)', (xs) => {
+      const a = reqT('math/divmod', xs[0], 'int').v, b = reqT('math/divmod', xs[1], 'int').v;
+      if (b === 0n) throw new ShimuError('math/divmod: division by zero');
+      if (a === I64_MIN && b === -1n) throw new ShimuError('math/divmod: overflow');
+      return mkList([mkInt(a / b), mkInt(a % b)]);
+    });
+    defB('math/factorial', '(math/factorial n) -> int', (xs) => {
+      const n = reqT('math/factorial', xs[0], 'int').v;
+      if (n < 0n || n > 20n) throw new ShimuError('math/factorial: n must be 0..20');
+      let r = 1n;
+      for (let i = 2n; i <= n; i++) r *= i;
+      return mkInt(r);
+    });
+    defB('math/comb', '(math/comb n k) -> int', (xs) => {
+      const n = reqT('math/comb', xs[0], 'int').v, k0 = reqT('math/comb', xs[1], 'int').v;
+      if (n < 0n || k0 < 0n) throw new ShimuError('math/comb: negative argument');
+      if (k0 > n) return mkInt(0n);
+      const k = k0 > n - k0 ? n - k0 : k0;
+      let r = 1n;
+      for (let i = 1n; i <= k; i++) r = (r * (n - k + i)) / i;
+      return mkInt(r);
+    });
+    defB('math/perm', '(math/perm n k) -> int', (xs) => {
+      const n = reqT('math/perm', xs[0], 'int').v, k = reqT('math/perm', xs[1], 'int').v;
+      if (n < 0n || k < 0n) throw new ShimuError('math/perm: negative argument');
+      if (k > n) return mkInt(0n);
+      let r = 1n;
+      for (let i = 0n; i < k; i++) r *= (n - i);
+      return mkInt(r);
+    });
+    defB('math/stats', '(math/stats xs) -> {count,sum,min,max,mean,median}', (xs) => {
+      const a = reqT('math/stats', xs[0], 'list').v;
+      if (a.length === 0) throw new ShimuError('math/stats: empty list');
+      const nums = a.map((x) => reqT('math/stats', x, 'int').v);
+      let sum = 0n, mn = nums[0], mx = nums[0];
+      for (const v of nums) { sum += v; if (v < mn) mn = v; if (v > mx) mx = v; }
+      const sorted = [...nums].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
+      const mid = sorted.length >> 1;
+      const median = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2n;
+      return mkMap([
+        ['count', mkInt(nums.length)], ['sum', mkInt(sum)],
+        ['min', mkInt(mn)], ['max', mkInt(mx)],
+        ['mean', mkInt(sum / BigInt(nums.length))], ['median', mkInt(median)]
+      ]);
+    });
+    defB('int/format', '(int/format n radix) -> str', (xs) => {
+      const n = reqT('int/format', xs[0], 'int').v, r = gi('int/format', xs[1]);
+      if (r < 2 || r > 36) throw new ShimuError('int/format: radix must be 2..36');
+      return mkStr(n.toString(r));
+    });
+    defB('bit/ushr', '(bit/ushr a n) -> int', (xs) => {
+      const a = BigInt.asUintN(64, reqT('bit/ushr', xs[0], 'int').v);
+      const n = reqT('bit/ushr', xs[1], 'int').v;
+      if (n < 0n || n > 63n) throw new ShimuError('bit/ushr: shift out of range 0..63');
+      return mkInt(a >> n);
+    });
+    defB('bit/popcount', '(bit/popcount n) -> int', (xs) => {
+      let u = BigInt.asUintN(64, reqT('bit/popcount', xs[0], 'int').v), c = 0n;
+      while (u !== 0n) { u &= (u - 1n); c++; }
+      return mkInt(c);
+    });
+    defB('bit/clz', '(bit/clz n) -> int', (xs) => {
+      let u = BigInt.asUintN(64, reqT('bit/clz', xs[0], 'int').v);
+      if (u === 0n) return mkInt(64);
+      let c = 0;
+      for (let bit = 63n; bit >= 0n; bit--) { if ((u >> bit) & 1n) break; c++; }
+      return mkInt(c);
+    });
+    defB('bit/ctz', '(bit/ctz n) -> int', (xs) => {
+      let u = BigInt.asUintN(64, reqT('bit/ctz', xs[0], 'int').v);
+      if (u === 0n) return mkInt(64);
+      let c = 0;
+      while ((u & 1n) === 0n) { u >>= 1n; c++; }
+      return mkInt(c);
+    });
+
+    // Path, Glob, JSON, UTF-8 & Bytes Parity
+    function pathNormStr(p) {
+      if (!p) return '.';
+      const abs = p.startsWith('/');
+      const parts = p.split('/');
+      const stk = [];
+      for (const seg of parts) {
+        if (!seg || seg === '.') continue;
+        if (seg === '..') {
+          if (stk.length > 0 && stk[stk.length - 1] !== '..') stk.pop();
+          else if (!abs) stk.push('..');
+        } else {
+          stk.push(seg);
+        }
+      }
+      const res = (abs ? '/' : '') + stk.join('/');
+      return res || (abs ? '/' : '.');
+    }
+    defB('path/norm', '(path/norm p) -> str', (xs) => mkStr(pathNormStr(reqT('path/norm', xs[0], 'str').v)));
+    defB('path/join', '(path/join parts...) -> str', (xs) => {
+      let res = '';
+      for (const x of xs) {
+        const s = reqT('path/join', x, 'str').v;
+        if (!s) continue;
+        if (s.startsWith('/')) res = s;
+        else res = res ? (res.endsWith('/') ? res + s : res + '/' + s) : s;
+      }
+      return mkStr(res);
+    });
+    defB('path/dirname', '(path/dirname p) -> str', (xs) => {
+      let p = reqT('path/dirname', xs[0], 'str').v.replace(/\/+$/, '');
+      if (!p) return mkStr(reqT('path/dirname', xs[0], 'str').v.startsWith('/') ? '/' : '.');
+      const i = p.lastIndexOf('/');
+      if (i < 0) return mkStr('.');
+      return mkStr(i === 0 ? '/' : p.slice(0, i));
+    });
+    defB('path/basename', '(path/basename p) -> str', (xs) => {
+      let p = reqT('path/basename', xs[0], 'str').v.replace(/\/+$/, '');
+      if (!p) return mkStr(reqT('path/basename', xs[0], 'str').v.startsWith('/') ? '/' : '');
+      const i = p.lastIndexOf('/');
+      return mkStr(i < 0 ? p : p.slice(i + 1));
+    });
+    defB('path/ext', '(path/ext p) -> str', (xs) => {
+      let b = reqT('path/ext', xs[0], 'str').v.replace(/\/+$/, '');
+      const si = b.lastIndexOf('/'); if (si >= 0) b = b.slice(si + 1);
+      const di = b.lastIndexOf('.');
+      return mkStr(di <= 0 ? '' : b.slice(di));
+    });
+    defB('path/stem', '(path/stem p) -> str', (xs) => {
+      let b = reqT('path/stem', xs[0], 'str').v.replace(/\/+$/, '');
+      const si = b.lastIndexOf('/'); if (si >= 0) b = b.slice(si + 1);
+      const di = b.lastIndexOf('.');
+      return mkStr(di <= 0 ? b : b.slice(0, di));
+    });
+    defB('path/rel', '(path/rel base target) -> str', (xs) => {
+      const b = pathNormStr(reqT('path/rel', xs[0], 'str').v);
+      const t = pathNormStr(reqT('path/rel', xs[1], 'str').v);
+      if (b.startsWith('/') !== t.startsWith('/')) throw new ShimuError('path/rel: cannot mix absolute and relative paths');
+      const bs = b === '/' || b === '.' ? [] : b.replace(/^\//, '').split('/');
+      const ts = t === '/' || t === '.' ? [] : t.replace(/^\//, '').split('/');
+      let i = 0;
+      while (i < bs.length && i < ts.length && bs[i] === ts[i]) i++;
+      for (let j = i; j < bs.length; j++) if (bs[j] === '..') throw new ShimuError("path/rel: cannot ascend past '..'");
+      const out = [];
+      for (let j = i; j < bs.length; j++) out.push('..');
+      for (let j = i; j < ts.length; j++) out.push(ts[j]);
+      return mkStr(out.length === 0 ? '.' : out.join('/'));
+    });
+    function globMatchStr(pat, txt) {
+      let pi = 0, ti = 0, starP = -1, starT = 0;
+      while (ti < txt.length) {
+        if (pi < pat.length && pat[pi] === '\\' && pi + 1 < pat.length) {
+          if (txt[ti] === pat[pi + 1]) { pi += 2; ti++; continue; }
+        } else if (pi < pat.length && pat[pi] === '?') {
+          pi++; ti++; continue;
+        } else if (pi < pat.length && pat[pi] === '*') {
+          starP = pi++; starT = ti; continue;
+        } else if (pi < pat.length && pat[pi] === '[') {
+          let j = pi + 1, neg = false, matched = false;
+          if (j < pat.length && (pat[j] === '!' || pat[j] === '^')) { neg = true; j++; }
+          const ch = txt[ti];
+          while (j < pat.length && pat[j] !== ']') {
+            if (j + 2 < pat.length && pat[j + 1] === '-' && pat[j + 2] !== ']') {
+              if (ch >= pat[j] && ch <= pat[j + 2]) matched = true;
+              j += 3;
+            } else {
+              if (ch === pat[j]) matched = true;
+              j++;
+            }
+          }
+          if (j < pat.length && pat[j] === ']') {
+            if (neg ? !matched : matched) { pi = j + 1; ti++; continue; }
+          } else if (txt[ti] === '[') { pi++; ti++; continue; }
+        } else if (pi < pat.length && pat[pi] === txt[ti]) {
+          pi++; ti++; continue;
+        }
+        if (starP >= 0) { pi = starP + 1; ti = ++starT; continue; }
+        return false;
+      }
+      while (pi < pat.length && pat[pi] === '*') pi++;
+      return pi === pat.length;
+    }
+    defB('glob/match?', '(glob/match? pat text) -> bool', (xs) => mkBool(globMatchStr(reqT('glob/match?', xs[0], 'str').v, reqT('glob/match?', xs[1], 'str').v)));
+    defB('glob/filter', '(glob/filter pat xs) -> list', (xs) => {
+      const pat = reqT('glob/filter', xs[0], 'str').v;
+      return mkList(reqT('glob/filter', xs[1], 'list').v.filter((x) => globMatchStr(pat, reqT('glob/filter', x, 'str').v)));
+    });
+    defB('json/valid?', '(json/valid? s) -> bool', (xs) => {
+      try {
+        const s = requireValidUtf8('json/valid?', reqT('json/valid?', xs[0], 'str'));
+        validateJsonStrings(s);
+        JSON.parse(s);
+        return TRUE;
+      } catch (_) { return FALSE; }
+    });
+    defB('json/ptr', '(json/ptr val ptr [default]) -> val', (xs) => {
+      const ptr = reqT('json/ptr', xs[1], 'str').v;
+      const defv = xs.length >= 3 ? xs[2] : NIL;
+      if (ptr === '') return xs[0];
+      if (!ptr.startsWith('/')) throw new ShimuError('json/ptr: pointer must start with /');
+      const segs = ptr.slice(1).split('/').map((s) => s.replace(/~1/g, '/').replace(/~0/g, '~'));
+      let cur = xs[0];
+      for (const seg of segs) {
+        if (cur.t === 'map') {
+          const k = strToRawKey(seg);
+          if (!cur.v.has(k)) return defv;
+          cur = cur.v.get(k);
+        } else if (cur.t === 'list') {
+          if (!/^(0|[1-9][0-9]*)$/.test(seg)) return defv;
+          const idx = Number(seg);
+          if (idx < 0 || idx >= cur.v.length) return defv;
+          cur = cur.v[idx];
+        } else {
+          return defv;
+        }
+      }
+      return cur;
+    });
+    function jsonMergePatch(target, patch) {
+      if (patch.t !== 'map') return patch;
+      const out = target.t === 'map' ? mkMap(target.v) : mkMap();
+      for (const [k, v] of patch.v) {
+        if (v.t === 'nil') out.v.delete(k);
+        else out.v.set(k, jsonMergePatch(out.v.has(k) ? out.v.get(k) : mkMap(), v));
+      }
+      return out;
+    }
+    defB('json/merge-patch', '(json/merge-patch target patch) -> val', (xs) => jsonMergePatch(xs[0], xs[1]));
+    defB('utf8/valid?', '(utf8/valid? s) -> bool', (xs) => {
+      const sv = reqT('utf8/valid?', xs[0], 'str');
+      if (!sv.bytes) return TRUE;
+      try { tdStrict.decode(sv.bytes); return TRUE; } catch (_) { return FALSE; }
+    });
+    defB('utf8/len', '(utf8/len s) -> int', (xs) => mkInt(Array.from(requireValidUtf8('utf8/len', reqT('utf8/len', xs[0], 'str'))).length));
+    defB('utf8/chars', '(utf8/chars s) -> list', (xs) => mkList(Array.from(requireValidUtf8('utf8/chars', reqT('utf8/chars', xs[0], 'str'))).map(mkStr)));
+    defB('utf8/codepoints', '(utf8/codepoints s) -> list', (xs) => mkList(Array.from(requireValidUtf8('utf8/codepoints', reqT('utf8/codepoints', xs[0], 'str'))).map((c) => mkInt(c.codePointAt(0)))));
+    defB('utf8/from-codepoints', '(utf8/from-codepoints xs) -> str', (xs) => {
+      const arr = reqT('utf8/from-codepoints', xs[0], 'list').v;
+      let s = '';
+      for (const item of arr) {
+        const cp = Number(reqT('utf8/from-codepoints', item, 'int').v);
+        if (!Number.isInteger(cp) || cp < 1 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+          throw new ShimuError('utf8/from-codepoints: invalid scalar value ' + cp);
+        }
+        s += String.fromCodePoint(cp);
+      }
+      return mkStr(s);
+    });
+    defB('utf8/slice', '(utf8/slice s start [end]) -> str', (xs) => {
+      const cs = Array.from(requireValidUtf8('utf8/slice', reqT('utf8/slice', xs[0], 'str')));
+      let s = Number(reqT('utf8/slice', xs[1], 'int').v);
+      let e = xs.length >= 3 ? Number(reqT('utf8/slice', xs[2], 'int').v) : cs.length;
+      if (s < 0) s = Math.max(0, cs.length + s);
+      if (e < 0) e = Math.max(0, cs.length + e);
+      return mkStr(cs.slice(Math.max(0, s), Math.min(cs.length, e)).join(''));
+    });
+    defB('bytes/xor', '(bytes/xor data key) -> bytes', (xs) => {
+      const d = valToU8('bytes/xor', xs[0]), k = valToU8('bytes/xor', xs[1]);
+      if (k.length === 0) throw new ShimuError('bytes/xor: key must be non-empty');
+      const out = new Uint8Array(d.length);
+      for (let i = 0; i < d.length; i++) out[i] = d[i] ^ k[i % k.length];
+      return u8ToVal(out);
+    });
+    defB('bytes/index-of', '(bytes/index-of data needle [start]) -> int', (xs) => {
+      const a = valToU8('bytes/index-of', xs[0]), b = valToU8('bytes/index-of', xs[1]);
+      let start = xs.length >= 3 ? Number(reqT('bytes/index-of', xs[2], 'int').v) : 0;
+      if (start < 0) start = 0;
+      if (start > a.length) return mkInt(-1);
+      return mkInt(bytesIndexOf(a, b, start));
+    });
+    defB('bytes/starts-with?', '(bytes/starts-with? data pfx) -> bool', (xs) => {
+      const a = valToU8('bytes/starts-with?', xs[0]), b = valToU8('bytes/starts-with?', xs[1]);
+      if (b.length > a.length) return FALSE;
+      for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) return FALSE;
+      return TRUE;
+    });
+    defB('bytes/ends-with?', '(bytes/ends-with? data suf) -> bool', (xs) => {
+      const a = valToU8('bytes/ends-with?', xs[0]), b = valToU8('bytes/ends-with?', xs[1]);
+      if (b.length > a.length) return FALSE;
+      const off = a.length - b.length;
+      for (let i = 0; i < b.length; i++) if (a[off + i] !== b[i]) return FALSE;
+      return TRUE;
+    });
+    defB('bytes/pack-be', '(bytes/pack-be n width) -> bytes', (xs) => {
+      const n = BigInt.asUintN(64, reqT('bytes/pack-be', xs[0], 'int').v);
+      const w = gi('bytes/pack-be', xs[1]);
+      if (w < 1 || w > 8) throw new ShimuError('bytes/pack-be: width must be 1..8');
+      const out = new Uint8Array(w);
+      for (let i = 0; i < w; i++) out[w - 1 - i] = Number((n >> BigInt(i * 8)) & 0xffn);
+      return u8ToVal(out);
+    });
+    defB('bytes/pack-le', '(bytes/pack-le n width) -> bytes', (xs) => {
+      const n = BigInt.asUintN(64, reqT('bytes/pack-le', xs[0], 'int').v);
+      const w = gi('bytes/pack-le', xs[1]);
+      if (w < 1 || w > 8) throw new ShimuError('bytes/pack-le: width must be 1..8');
+      const out = new Uint8Array(w);
+      for (let i = 0; i < w; i++) out[i] = Number((n >> BigInt(i * 8)) & 0xffn);
+      return u8ToVal(out);
+    });
+    defB('bytes/unpack-be', '(bytes/unpack-be bytes) -> int', (xs) => {
+      const b = valToU8('bytes/unpack-be', xs[0]);
+      if (b.length < 1 || b.length > 8) throw new ShimuError('bytes/unpack-be: expected 1..8 bytes');
+      let v = 0n;
+      for (let i = 0; i < b.length; i++) v = (v << 8n) | BigInt(b[i]);
+      return mkInt(v);
+    });
+    defB('bytes/unpack-le', '(bytes/unpack-le bytes) -> int', (xs) => {
+      const b = valToU8('bytes/unpack-le', xs[0]);
+      if (b.length < 1 || b.length > 8) throw new ShimuError('bytes/unpack-le: expected 1..8 bytes');
+      let v = 0n;
+      for (let i = b.length - 1; i >= 0; i--) v = (v << 8n) | BigInt(b[i]);
+      return mkInt(v);
+    });
+
+    // Sys Core Introspection Parity
+    defB('sys/version', '(sys/version) -> str', () => mkStr(SHIMU_VERSION));
+    defB('sys/time', '(sys/time) -> int', () => mkInt(Math.floor(Date.now() / 1000)));
+    defB('sys/time-ms', '(sys/time-ms) -> int', () => mkInt(Date.now()));
+    defB('sys/cwd', '(sys/cwd) -> str', () => mkStr('/'));
+    defB('sys/cap?', '(sys/cap? name) -> bool', (xs) => mkBool(hasCap(reqT('sys/cap?', xs[0], 'str').v)));
+    defB('sys/api', '(sys/api) -> map', () => {
+      const fns = mkMap();
+      for (const [k, v] of sigs) fns.v.set(strToRawKey(k), mkStr(v));
+      return mkMap([['version', mkStr(SHIMU_VERSION)], ['runtime', mkStr('js')], ['functions', fns]]);
+    });
+    defB('sys/spec', '(sys/spec) -> map', () => {
+      const fns = mkMap();
+      for (const [k, v] of sigs) fns.v.set(strToRawKey(k), mkStr(v));
+      return mkMap([
+        ['name', mkStr('shimu')], ['version', mkStr(SHIMU_VERSION)],
+        ['runtime', mkStr('js')], ['os', mkStr('browser')], ['functions', fns]
+      ]);
+    });
+
+    const rangeBuiltin = rootEnv.map.get('range');
     // ---- Evaluator ----------------------------------------------------------
     class CtrlSignal {
       constructor(kind, val) { this.kind = kind; this.val = val; }
@@ -2767,34 +4233,48 @@
       if (sig.kind === 'break') return new ShimuError('break: not inside loop');
       if (sig.kind === 'continue') return new ShimuError('continue: not inside loop');
       if (sig.kind === 'return') return new ShimuError('return: not inside function');
-      return new ShimuError('recur: not inside loop');
+      return new ShimuError('recur: not inside loop or fn');
+    }
+    function bindFnParams(frame, params, argList, who, strictArity) {
+      let pi = 0, ai = 0;
+      while (pi < params.length) {
+        const pname = params[pi++];
+        if (pname === '&') {
+          if (pi >= params.length) throw new ShimuError('fn: missing rest param after &');
+          frame.map.set(params[pi++], mkList(argList.slice(ai)));
+          ai = argList.length;
+          break;
+        }
+        if (strictArity && ai >= argList.length) {
+          const restIdx = params.indexOf('&', pi - 1);
+          if (restIdx >= 0) throw new ShimuError(`${who}: arity mismatch (expected at least ${restIdx} args, got ${argList.length})`);
+          throw new ShimuError(`${who}: arity mismatch (expected ${params.length} args, got ${argList.length})`);
+        }
+        frame.map.set(pname, ai < argList.length ? argList[ai++] : NIL);
+      }
+      if (strictArity && ai < argList.length) throw new ShimuError(`${who}: too many arguments (got ${argList.length})`);
     }
     function callFn(fn, evalArgs, env) {
       if (fn.t === 'builtin') return fn.fn(evalArgs, env);
       if (fn.t === 'fn') {
-        const frame = makeEnv(fn.env);
-        let pi = 0, ai = 0;
-        while (pi < fn.params.length) {
-          const pname = fn.params[pi++];
-          if (pname === '&') {
-            if (pi >= fn.params.length) throw new ShimuError('fn: missing rest param after &');
-            frame.map.set(fn.params[pi++], mkList(evalArgs.slice(ai)));
-            ai = evalArgs.length;
-            break;
+        let curArgs = evalArgs;
+        let who = 'fn', strict = false;
+        while (true) {
+          const frame = makeEnv(fn.env);
+          bindFnParams(frame, fn.params, curArgs, who, strict);
+          let res = NIL;
+          try {
+            for (const form of fn.body) res = evalNode(form, frame);
+            return res;
+          } catch (err) {
+            if (err instanceof CtrlSignal) {
+              if (err.kind === 'return') return err.val;
+              if (err.kind === 'recur') { curArgs = err.val; who = 'recur'; strict = true; continue; }
+              throw strayCtrlErr(err);
+            }
+            throw err;
           }
-          frame.map.set(pname, ai < evalArgs.length ? evalArgs[ai++] : NIL);
         }
-        let res = NIL;
-        try {
-          for (const form of fn.body) res = evalNode(form, frame);
-        } catch (err) {
-          if (err instanceof CtrlSignal) {
-            if (err.kind === 'return') return err.val;
-            throw strayCtrlErr(err);
-          }
-          throw err;
-        }
-        return res;
       }
       throw new ShimuError('not callable: ' + valToStr(fn, true));
     }
@@ -2818,17 +4298,17 @@
 
     let evalDepth = 0;
     function evalNode(node, env) {
+      const nt = node.t;
+      if (nt !== 'list' && nt !== 'sym') return node;
+      if (nt === 'sym') {
+        const v = envGet(env, node.v);
+        if (v !== null) return v;
+        const hints = suggestSymbol(env, node.v);
+        throw new ShimuError('unbound symbol: ' + node.v + (hints.length ? ' (did you mean: ' + hints.join(', ') + '?)' : ''));
+      }
       if (++evalDepth > 1024) { evalDepth--; throw new ShimuError('recursion limit exceeded'); }
       try {
-        if (node.t === 'sym') {
-          const v = envGet(env, node.v);
-          if (v === null) {
-            const hints = suggestSymbol(env, node.v);
-            throw new ShimuError('unbound symbol: ' + node.v + (hints.length ? ' (did you mean: ' + hints.join(', ') + '?)' : ''));
-          }
-          return v;
-        }
-        if (node.t !== 'list' || node.v.length === 0) return node;
+        if (node.v.length === 0) return node;
         const head = node.v[0];
         const rest = node.v.slice(1);
         if (head.t === 'sym') {
@@ -2968,7 +4448,34 @@
               if (rest.length < 1 || rest[0].t !== 'list' || rest[0].v.length !== 2 || rest[0].v[0].t !== 'sym')
                 throw new ShimuError('for: expected (for (sym seq) body...)');
               const sym = rest[0].v[0].v;
-              const seq = reqT('for', evalNode(rest[0].v[1], env), 'list').v;
+              const seqExpr = rest[0].v[1];
+              // Zero-allocation fast path for (for (sym (range ...)) body...) when range is not shadowed
+              if (seqExpr.t === 'list' && (seqExpr.v.length === 2 || seqExpr.v.length === 3) &&
+                  seqExpr.v[0].t === 'sym' && envGet(env, seqExpr.v[0].v) === rangeBuiltin) {
+                const a0 = reqT('range', evalNode(seqExpr.v[1], env), 'int').v;
+                let st = 0n, en = a0;
+                if (seqExpr.v.length === 3) {
+                  st = a0;
+                  en = reqT('range', evalNode(seqExpr.v[2], env), 'int').v;
+                }
+                if (en > st && (en - st) > 1000000n) throw new ShimuError('range: length exceeds limit (1000000)');
+                let res = NIL;
+                for (let ri = st; ri < en; ri++) {
+                  const frame = makeEnv(env);
+                  frame.map.set(sym, mkInt(ri));
+                  try {
+                    for (let k = 1; k < rest.length; k++) res = evalNode(rest[k], frame);
+                  } catch (err) {
+                    if (err instanceof CtrlSignal) {
+                      if (err.kind === 'break') return err.val;
+                      if (err.kind === 'continue') continue;
+                    }
+                    throw err;
+                  }
+                }
+                return res;
+              }
+              const seq = reqT('for', evalNode(seqExpr, env), 'list').v;
               let res = NIL;
               for (const el of seq) {
                 const frame = makeEnv(env);

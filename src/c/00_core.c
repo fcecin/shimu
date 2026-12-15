@@ -65,7 +65,7 @@ extern char **environ;
 #include "shimu_bundled_script.h"
 #endif
 
-#define SHIMU_VERSION  "0.1.0"
+#define SHIMU_VERSION  "0.1.1"
 #define SHIMU_BUILD_ID "@@SHIMU_BUILD_ID@@"
 
 /* ---- String Builder ------------------------------------------------------ */
@@ -188,7 +188,7 @@ enum {
   PRIM_TO_STR, PRIM_TO_INT,
   PRIM_STR, PRIM_STR_LEN, PRIM_STR_SLICE, PRIM_STR_JOIN,
   PRIM_LIST, PRIM_LEN, PRIM_NTH, PRIM_FIRST, PRIM_LIST_LAST,
-  PRIM_REST, PRIM_LIST_INIT, PRIM_PUSH, PRIM_CONCAT,
+  PRIM_REST, PRIM_LIST_INIT, PRIM_PUSH, PRIM_CONCAT, PRIM_LIST_SET, PRIM_RANGE,
   PRIM_MAP, PRIM_GET, PRIM_ASSOC, PRIM_DISSOC, PRIM_HAS_P,
   PRIM_BIT_AND, PRIM_BIT_OR, PRIM_BIT_XOR, PRIM_BIT_NOT,
   PRIM_BIT_SHL, PRIM_BIT_SHR, PRIM_BIT_USHR
@@ -206,7 +206,7 @@ struct Val {
   union {
     int b;
     i64 i;
-    struct { char *s; uz len, cap; } str;
+    struct { char *s; uz len, cap; u64 hash; } str;
     struct { Val **items; u8 *raw_bytes; uz len, cap; Val *lowered; } list;
     struct { char **keys; Val **vals; uz len, cap; uz *ht; uz hcap; } map;
     struct { Val *params; Val *body; Env *env; char *name; } fn;
@@ -266,9 +266,13 @@ struct Env {
   u8 gc_mark;
   char **keys;
   Val **vals;
+  u64 *khashes;
   uz len, cap;
   uz *ht;
   uz hcap;
+  char *ikeys[4];
+  Val *ivals[4];
+  u64 ikhashes[4];
 };
 
 static Val g_nil_v       = { T_NIL,  VF_IMMORTAL, 0, 0, 0, 0, 0, NULL, { .b = 0 } };
@@ -300,6 +304,58 @@ static Val *g_sig_handlers[5] = {NULL, NULL, NULL, NULL, NULL};
 static Val *g_overwritable_last = NULL;
 static Val *g_gc_vals = NULL;
 static Env *g_gc_envs = NULL;
+static Val *g_val_free = NULL;
+static uz g_val_free_n = 0;
+static Env *g_env_free = NULL;
+static uz g_env_free_n = 0;
+
+/* Global symbol interning table: canonical immortal cstr pointers + precomputed FNV-1a hashes */
+typedef struct { char *s; uz len; u64 hash; } SymInternEntry;
+static SymInternEntry *g_sym_tab = NULL;
+static uz g_sym_len = 0, g_sym_cap = 0;
+
+static inline u64 hash_bytes_fnv_c(cstr s, uz n) {
+  u64 h = UINT64_C(14695981039346656037);
+  FOR(i, n) { h ^= (u8)s[i]; h *= UINT64_C(1099511628211); }
+  return h;
+}
+
+static char *intern_sym_c(cstr s, uz n, u64 *out_hash) {
+  u64 h = hash_bytes_fnv_c(s, n);
+  if (out_hash) *out_hash = h;
+  if (g_sym_cap == 0) {
+    g_sym_cap = 1024;
+    g_sym_tab = (SymInternEntry *)xcalloc(g_sym_cap, sizeof(SymInternEntry));
+  } else if (g_sym_len * 2 >= g_sym_cap) {
+    uz nc = g_sym_cap * 2;
+    SymInternEntry *nt = (SymInternEntry *)xcalloc(nc, sizeof(SymInternEntry));
+    uz nmask = nc - 1;
+    FOR(i, g_sym_cap) {
+      if (g_sym_tab[i].s) {
+        uz sl = (uz)g_sym_tab[i].hash & nmask;
+        while (nt[sl].s) sl = (sl + 1) & nmask;
+        nt[sl] = g_sym_tab[i];
+      }
+    }
+    free(g_sym_tab);
+    g_sym_tab = nt;
+    g_sym_cap = nc;
+  }
+  uz mask = g_sym_cap - 1;
+  uz slot = (uz)h & mask;
+  while (g_sym_tab[slot].s) {
+    if (g_sym_tab[slot].hash == h && g_sym_tab[slot].len == n && memcmp(g_sym_tab[slot].s, s, n) == 0) {
+      return g_sym_tab[slot].s;
+    }
+    slot = (slot + 1) & mask;
+  }
+  char *copy = xstrdup_n(s, n);
+  g_sym_tab[slot].s = copy;
+  g_sym_tab[slot].len = n;
+  g_sym_tab[slot].hash = h;
+  g_sym_len++;
+  return copy;
+}
 static uz g_gc_bytes = 0;
 static uz g_gc_threshold = 4u * 1024u * 1024u;
 static int g_gc_inhibit = 0;
@@ -446,15 +502,24 @@ static void gc_collect_c(void) {
     Env *e = *ep;
     if (e->gc_mark) {
       e->gc_mark = 0;
-      live += sizeof(Env) + e->cap * (sizeof(char *) + sizeof(Val *)) + e->hcap * sizeof(uz);
+      uz ext_b = (e->keys != e->ikeys) ? (e->cap * (sizeof(char *) + sizeof(Val *) + sizeof(u64))) : 0;
+      live += sizeof(Env) + ext_b + e->hcap * sizeof(uz);
       ep = &e->gc_next;
     } else {
       *ep = e->gc_next;
-      FOR(i, e->len) free(e->keys[i]);
-      free(e->keys);
-      free(e->vals);
+      if (e->keys != e->ikeys) {
+        free(e->keys);
+        free(e->vals);
+        free(e->khashes);
+      }
       free(e->ht);
-      free(e);
+      if (g_env_free_n < 8192) {
+        e->gc_next = g_env_free;
+        g_env_free = e;
+        g_env_free_n++;
+      } else {
+        free(e);
+      }
     }
   }
   Val **vp = &g_gc_vals;
@@ -463,7 +528,7 @@ static void gc_collect_c(void) {
     if (v->flags & VF_MARK) {
       v->flags &= (u8)~VF_MARK;
       live += sizeof(Val);
-      if (v->type == T_STR || v->type == T_SYM || v->type == T_PRIM) live += v->u.str.cap ? v->u.str.cap : (v->u.str.len + 1);
+      if (v->type == T_STR || v->type == T_PRIM) live += v->u.str.cap ? v->u.str.cap : (v->u.str.len + 1);
       else if (v->type == T_LIST) live += v->u.list.raw_bytes ? v->u.list.cap : (v->u.list.cap * sizeof(Val *));
       else if (v->type == T_MAP) live += v->u.map.cap * (sizeof(char *) + sizeof(Val *)) + v->u.map.hcap * sizeof(uz);
       vp = &v->gc_next;
@@ -471,9 +536,11 @@ static void gc_collect_c(void) {
       *vp = v->gc_next;
       switch (v->type) {
         case T_STR:
-        case T_SYM:
         case T_PRIM:
           free(v->u.str.s);
+          break;
+        case T_SYM:
+          /* Symbol strings are interned in g_sym_tab */
           break;
         case T_LIST:
           free(v->u.list.items);
@@ -492,7 +559,13 @@ static void gc_collect_c(void) {
         default:
           break;
       }
-      free(v);
+      if (g_val_free_n < 65536) {
+        v->gc_next = g_val_free;
+        g_val_free = v;
+        g_val_free_n++;
+      } else {
+        free(v);
+      }
     }
   }
   g_gc_bytes = live;
@@ -606,7 +679,7 @@ static Val *rerr_stray_ctrl_c(void) {
   if (c == CTRL_BREAK)    return rerr("break: not inside loop");
   if (c == CTRL_CONTINUE) return rerr("continue: not inside loop");
   if (c == CTRL_RETURN)   return rerr("return: not inside function");
-  if (c == CTRL_RECUR)    return rerr("recur: not inside loop");
+  if (c == CTRL_RECUR)    return rerr("recur: not inside loop or fn");
   return V_NIL;
 }
 
@@ -722,7 +795,15 @@ static int cmp_cstr_qsort_c(const void *a, const void *b) {
 }
 
 static Val *val_new(ValType t) {
-  Val *v = (Val *)xcalloc(1, sizeof(Val));
+  Val *v;
+  if (g_val_free) {
+    v = g_val_free;
+    g_val_free = v->gc_next;
+    g_val_free_n--;
+    memset(v, 0, sizeof(Val));
+  } else {
+    v = (Val *)xcalloc(1, sizeof(Val));
+  }
   v->type = t;
   v->gc_next = g_gc_vals;
   g_gc_vals = v;
@@ -876,6 +957,7 @@ static u8 prim_id_for_c(cstr s) {
       if (STREQ(s, "list?")) return PRIM_LIST_P;
       if (STREQ(s, "list/last")) return PRIM_LIST_LAST;
       if (STREQ(s, "list/init")) return PRIM_LIST_INIT;
+      if (STREQ(s, "list/set")) return PRIM_LIST_SET;
       return PRIM_NONE;
     case 'm':
       if (STREQ(s, "map")) return PRIM_MAP;
@@ -889,7 +971,10 @@ static u8 prim_id_for_c(cstr s) {
       if (STREQ(s, "nil?")) return PRIM_NIL_P;
       return PRIM_NONE;
     case 'p': if (STREQ(s, "push")) return PRIM_PUSH; return PRIM_NONE;
-    case 'r': if (STREQ(s, "rest")) return PRIM_REST; return PRIM_NONE;
+    case 'r':
+      if (STREQ(s, "rest")) return PRIM_REST;
+      if (STREQ(s, "range")) return PRIM_RANGE;
+      return PRIM_NONE;
     case 's':
       if (STREQ(s, "str")) return PRIM_STR;
       if (STREQ(s, "str?")) return PRIM_STR_P;
@@ -909,7 +994,7 @@ static u8 prim_id_for_c(cstr s) {
 
 static Val *mk_sym_n(cstr s, uz n) {
   Val *v = val_new(T_SYM);
-  v->u.str.s = xstrdup_n(s, n);
+  v->u.str.s = intern_sym_c(s, n, &v->u.str.hash);
   v->u.str.len = n;
   v->kw_id = sym_kw_id_c(s, n);
   return v;
@@ -1166,12 +1251,52 @@ static int is_truthy(Val *v) {
 }
 
 static Env *env_new(Env *parent) {
-  Env *e = (Env *)xcalloc(1, sizeof(Env));
+  Env *e;
+  if (g_env_free) {
+    e = g_env_free;
+    g_env_free = e->gc_next;
+    g_env_free_n--;
+  } else {
+    e = (Env *)malloc(sizeof(Env));
+    if (!e) abort();
+  }
   e->parent = parent;
+  e->gc_mark = 0;
+  e->keys = e->ikeys;
+  e->vals = e->ivals;
+  e->khashes = e->ikhashes;
+  e->len = 0;
+  e->cap = 4;
+  e->ht = NULL;
+  e->hcap = 0;
   e->gc_next = g_gc_envs;
   g_gc_envs = e;
   gc_note_alloc(sizeof(Env));
   return e;
+}
+
+static void env_grow_c(Env *e) {
+  uz oc = e->cap;
+  uz nc = oc ? oc * 2 : 8;
+  if (e->keys == e->ikeys) {
+    char **nk = (char **)malloc(nc * sizeof(char *));
+    Val **nv = (Val **)malloc(nc * sizeof(Val *));
+    u64 *nh = (u64 *)malloc(nc * sizeof(u64));
+    if (!nk || !nv || !nh) abort();
+    if (e->len) {
+      memcpy(nk, e->ikeys, e->len * sizeof(char *));
+      memcpy(nv, e->ivals, e->len * sizeof(Val *));
+      memcpy(nh, e->ikhashes, e->len * sizeof(u64));
+    }
+    e->keys = nk; e->vals = nv; e->khashes = nh; e->cap = nc;
+    gc_note_alloc(nc * (sizeof(char *) + sizeof(Val *) + sizeof(u64)));
+  } else {
+    e->keys = (char **)xrealloc(e->keys, nc * sizeof(char *));
+    e->vals = (Val **)xrealloc(e->vals, nc * sizeof(Val *));
+    e->khashes = (u64 *)xrealloc(e->khashes, nc * sizeof(u64));
+    e->cap = nc;
+    gc_note_alloc((nc - oc) * (sizeof(char *) + sizeof(Val *) + sizeof(u64)));
+  }
 }
 
 static void eht_rebuild(Env *e, uz min_cap) {
@@ -1180,7 +1305,7 @@ static void eht_rebuild(Env *e, uz min_cap) {
   uz *ht = (uz *)xcalloc(hc, sizeof(uz));
   uz mask = hc - 1;
   FOR(i, e->len) {
-    uz slot = (uz)mhash_c(e->keys[i]) & mask;
+    uz slot = (uz)e->khashes[i] & mask;
     while (ht[slot]) slot = (slot + 1) & mask;
     ht[slot] = i + 1;
   }
@@ -1190,13 +1315,13 @@ static void eht_rebuild(Env *e, uz min_cap) {
   e->hcap = hc;
 }
 
-static void env_def(Env *e, cstr key, Val *val) {
+static void env_def_interned(Env *e, char *ikey, u64 h, Val *val) {
   if (e->ht) {
     uz mask = e->hcap - 1;
-    uz slot = (uz)mhash_c(key) & mask;
+    uz slot = (uz)h & mask;
     while (e->ht[slot]) {
       uz idx = e->ht[slot] - 1;
-      if (strcmp(e->keys[idx], key) == 0) {
+      if (e->keys[idx] == ikey) {
         val_retain(val);
         val_release(e->vals[idx]);
         e->vals[idx] = val;
@@ -1204,15 +1329,10 @@ static void env_def(Env *e, cstr key, Val *val) {
       }
       slot = (slot + 1) & mask;
     }
-    if (e->len == e->cap) {
-      uz oc = e->cap;
-      e->cap = oc ? oc * 2 : 16;
-      e->keys = (char **)xrealloc(e->keys, e->cap * sizeof(char *));
-      e->vals = (Val **)xrealloc(e->vals, e->cap * sizeof(Val *));
-      gc_note_alloc((e->cap - oc) * (sizeof(char *) + sizeof(Val *)));
-    }
+    if (e->len == e->cap) env_grow_c(e);
     uz ni = e->len++;
-    e->keys[ni] = xstrdup(key);
+    e->keys[ni] = ikey;
+    e->khashes[ni] = h;
     val_retain(val);
     e->vals[ni] = val;
     if (e->len * 2 >= e->hcap) {
@@ -1223,38 +1343,40 @@ static void env_def(Env *e, cstr key, Val *val) {
     return;
   }
   FOR(i, e->len) {
-    if (strcmp(e->keys[i], key) == 0) {
+    if (e->keys[i] == ikey) {
       val_retain(val);
       val_release(e->vals[i]);
       e->vals[i] = val;
       return;
     }
   }
-  if (e->len == e->cap) {
-    uz oc = e->cap;
-    e->cap = oc ? oc * 2 : 8;
-    e->keys = (char **)xrealloc(e->keys, e->cap * sizeof(char *));
-    e->vals = (Val **)xrealloc(e->vals, e->cap * sizeof(Val *));
-    gc_note_alloc((e->cap - oc) * (sizeof(char *) + sizeof(Val *)));
-  }
-  e->keys[e->len] = xstrdup(key);
+  if (e->len == e->cap) env_grow_c(e);
+  e->keys[e->len] = ikey;
+  e->khashes[e->len] = h;
   val_retain(val);
   e->vals[e->len] = val;
   e->len++;
   if (e->len >= 16) eht_rebuild(e, e->len * 2);
 }
 
-static int env_find_slot(Env *e, cstr key, Env **out_env, uz *out_idx) {
-  int hashed = 0;
+static void env_def(Env *e, cstr key, Val *val) {
   u64 h = 0;
+  char *ikey = intern_sym_c(key, strlen(key), &h);
+  env_def_interned(e, ikey, h, val);
+}
+
+static inline void env_def_sym_c(Env *e, Val *sym, Val *val) {
+  env_def_interned(e, sym->u.str.s, sym->u.str.hash, val);
+}
+
+static inline int env_find_slot_interned(Env *e, cstr ikey, u64 h, Env **out_env, uz *out_idx) {
   while (e) {
     if (e->ht) {
-      if (!hashed) { h = mhash_c(key); hashed = 1; }
       uz mask = e->hcap - 1;
       uz slot = (uz)h & mask;
       while (e->ht[slot]) {
         uz idx = e->ht[slot] - 1;
-        if (strcmp(e->keys[idx], key) == 0) {
+        if (e->keys[idx] == ikey) {
           *out_env = e;
           *out_idx = idx;
           return 1;
@@ -1262,8 +1384,10 @@ static int env_find_slot(Env *e, cstr key, Env **out_env, uz *out_idx) {
         slot = (slot + 1) & mask;
       }
     } else {
-      FOR(i, e->len) {
-        if (strcmp(e->keys[i], key) == 0) {
+      char **ks = e->keys;
+      uz n = e->len;
+      for (uz i = 0; i < n; i++) {
+        if (ks[i] == ikey) {
           *out_env = e;
           *out_idx = i;
           return 1;
@@ -1275,6 +1399,22 @@ static int env_find_slot(Env *e, cstr key, Env **out_env, uz *out_idx) {
   return 0;
 }
 
+static int env_find_slot(Env *e, cstr key, Env **out_env, uz *out_idx) {
+  u64 h = 0;
+  char *ikey = intern_sym_c(key, strlen(key), &h);
+  return env_find_slot_interned(e, ikey, h, out_env, out_idx);
+}
+
+static inline Val *env_get_sym_c(Env *e, Val *sym, int *found) {
+  Env *oe = NULL; uz idx = 0;
+  if (env_find_slot_interned(e, sym->u.str.s, sym->u.str.hash, &oe, &idx)) {
+    if (found) *found = 1;
+    return oe->vals[idx];
+  }
+  if (found) *found = 0;
+  return V_NIL;
+}
+
 static Val *env_get(Env *e, cstr key, int *found) {
   Env *oe = NULL; uz idx = 0;
   if (env_find_slot(e, key, &oe, &idx)) {
@@ -1283,6 +1423,17 @@ static Val *env_get(Env *e, cstr key, int *found) {
   }
   if (found) *found = 0;
   return V_NIL;
+}
+
+static inline int env_set_sym_c(Env *e, Val *sym, Val *val) {
+  Env *oe = NULL; uz idx = 0;
+  if (env_find_slot_interned(e, sym->u.str.s, sym->u.str.hash, &oe, &idx)) {
+    val_retain(val);
+    val_release(oe->vals[idx]);
+    oe->vals[idx] = val;
+    return 1;
+  }
+  return 0;
 }
 
 static int env_set(Env *e, cstr key, Val *val) {
