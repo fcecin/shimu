@@ -1,0 +1,124 @@
+; ============================================================================
+; base/lib/ces/lib/apps.shimu — Role-Gated CES Server Builtins (`think`, `mail`)
+;
+; Invariants:
+;   - `ces/think` and `ces/mail` fail closed unless the target server explicitly
+;     holds the `"think"` or `"mail"` role in `servers.json` (or explicit `--ep`,
+;     respecting `trusted_only`).
+;   - Peer-to-peer protocols (rooms, queues, dead-drop parcels, relayed pipes)
+;     live cleanly in `base/lib/lichen/` (`shimu -x lichen`).
+; ============================================================================
+
+; ---- Zero-API-Key AI Inference (cesh think) & Zero-SMTP Email (cesh mail) ----
+
+(defn _ces-pick-preferred-peer (peers)
+  ; Prefer configured operator seeds for plaintext services (think / mail) before falling back to spidered peers
+  (let ((seeds (list/filter (fn (p) (get p "is_seed" false)) peers)))
+    (get (nth (if (> (len seeds) 0) seeds peers) 0) "endpoint")))
+
+(defn ces/think (prompt & opts-arg)
+  ; Role-gated AI inference: fails closed unless a server in servers.json has the "think" role
+  ; (or explicit --ep / server is passed; trusted_only requires trusted server).
+  (let ((o (ces-opts opts-arg))
+        (wallet (ces/ensure-wallet o))
+        (mesh (ces/load-mesh o))
+        (raw-ep (get o "server" (get o "endpoint" "")))
+        (explicit-ep (ces-norm-ep raw-ep)))
+    (when (and (> (str/len explicit-ep) 0) (not (ces/valid-endpoint? explicit-ep)))
+      (error (str "ces/think: invalid server '" raw-ep "'")))
+    (when (and (> (str/len explicit-ep) 0) (get o "trusted_only" false)
+               (not (ces/server-trusted? explicit-ep o)))
+      (error (str "ces/think: untrusted server '" explicit-ep "' (trusted_only)")))
+    (let ((filter-tr (fn (ps) (if (get o "trusted_only" false)
+                                (list/filter (fn (p) (get p "trusted" false)) ps)
+                                ps)))
+          (ep (if (> (str/len explicit-ep) 0)
+                explicit-ep
+                (let ((peers (filter-tr (ces/healthy-peers mesh "think"))))
+                  (when (= (len peers) 0)
+                    (set! mesh (get (ces/sync-mesh! o) "mesh"))
+                    (set! peers (filter-tr (ces/healthy-peers mesh "think"))))
+                  (when (= (len peers) 0)
+                    (error "ces/think: no reachable server has the 'think' role and builtin:think (grant via: shimu -x ces server role <ep> +think)"))
+                  (_ces-pick-preferred-peer peers)))))
+      (ces/ensure-fuel! ep 5000000 (assoc o "action" (str "thinking on " ep)))
+      (set! mesh (ces/load-mesh o))
+      (let ((m (get mesh ep (map)))
+            (to (get o "timeout_ms" 120000)))
+        (if (ces/rpc-available?)
+          (let ((r (ces/rpc-call "think"
+                     (ces-rpc-server-params ep m (get wallet "path") true (map "prompt" (str prompt)))
+                     to)))
+            (if (get r "ok" false)
+              (do
+                (ces/refresh-balance! ep wallet mesh o)
+                (map "ok" true "text" (str/trim (ces-str (get (get r "result" (map)) "text" "")))
+                     "server" ep "model" (get (get m "rates" (map)) "thinkModel" "ces-think")))
+              (error (str "ces/think failed: " (ces-rpc-err-str r)))))
+          (let ((args (concat (ces-server-args ep m (get wallet "path") true) (list "think")))
+                (r (ces/run-cesh args (map "timeout_ms" to "stdin" (str prompt)))))
+            (if (= (get r "code" 1) 0)
+              (do
+                (ces/refresh-balance! ep wallet mesh o)
+                (map "ok" true "text" (str/trim (get r "out" ""))
+                     "server" ep "model" (get (get m "rates" (map)) "thinkModel" "ces-think")))
+              (error (str "ces/think failed: " (get r "err" "") (get r "out" ""))))))))))
+
+(defn ces/mail (to subject body & opts-arg)
+  ; Role-gated SMTP gateway: fails closed unless a server in servers.json has the "mail" role
+  ; (or explicit --ep / server is passed).
+  (when (or (not (ces-safe-arg? to)) (not (ces-safe-arg? subject))
+            (str/contains? to "\r") (str/contains? to "\n")
+            (str/contains? subject "\r") (str/contains? subject "\n"))
+    (error "ces/mail: 'to' and 'subject' must be single-line non-empty strings not starting with '-'"))
+  (let ((o (ces-opts opts-arg))
+        (wallet (ces/ensure-wallet o))
+        (mesh (ces/load-mesh o))
+        (raw-ep (get o "server" (get o "endpoint" "")))
+        (explicit-ep (ces-norm-ep raw-ep)))
+    (when (and (> (str/len explicit-ep) 0) (not (ces/valid-endpoint? explicit-ep)))
+      (error (str "ces/mail: invalid server '" raw-ep "'")))
+    (when (and (> (str/len explicit-ep) 0) (get o "trusted_only" false)
+               (not (ces/server-trusted? explicit-ep o)))
+      (error (str "ces/mail: untrusted server '" explicit-ep "' (trusted_only)")))
+    (let ((filter-tr (fn (ps) (if (get o "trusted_only" false)
+                                (list/filter (fn (p) (get p "trusted" false)) ps)
+                                ps)))
+          (ep (if (> (str/len explicit-ep) 0)
+                explicit-ep
+                (let ((peers (filter-tr (ces/healthy-peers mesh "mail"))))
+                  (when (= (len peers) 0)
+                    (set! mesh (get (ces/sync-mesh! o) "mesh"))
+                    (set! peers (filter-tr (ces/healthy-peers mesh "mail"))))
+                  (when (= (len peers) 0)
+                    (error "ces/mail: no reachable server has the 'mail' role and builtin:mail (grant via: shimu -x ces server role <ep> +mail)"))
+                  (_ces-pick-preferred-peer peers)))))
+      (ces/ensure-fuel! ep 5000000 (assoc o "action" (str "sending mail via " ep)))
+      (set! mesh (ces/load-mesh o))
+      (let ((m (get mesh ep (map))))
+        (if (ces/rpc-available?)
+          (let ((r (ces/rpc-call "mail_send"
+                     (ces-rpc-server-params ep m (get wallet "path") true
+                                            (map "to" to "subject" subject "body" (str body)))
+                     30000)))
+            (if (get r "ok" false)
+              (do
+                (ces/refresh-balance! ep wallet mesh o)
+                (map "ok" true "server" ep "out" "sent"))
+              (error (str "ces/mail failed: " (ces-rpc-err-str r)))))
+          (let ((tmp (fs/mktemp "shimu_ces_mail_")))
+            (try
+              (do
+                (fs/write tmp (str body))
+                (let ((args (concat (ces-server-args ep m (get wallet "path") true)
+                                    (list "mail" "send" "--to" to "--subject" subject "--in" (str "file:" tmp))))
+                      (r (ces/run-cesh args (map "timeout_ms" 30000 "stdin" ""))))
+                  (try (fs/rm tmp) (catch _ nil))
+                  (if (= (get r "code" 1) 0)
+                    (do
+                      (ces/refresh-balance! ep wallet mesh o)
+                      (map "ok" true "server" ep "out" (str/trim (get r "out" ""))))
+                    (error (str "ces/mail failed: " (get r "err" "") (get r "out" ""))))))
+              (catch e
+                (try (fs/rm tmp) (catch _ nil))
+                (error e)))))))))

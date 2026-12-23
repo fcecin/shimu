@@ -46,12 +46,13 @@
   var ENUMS = {
     // "crit" is an alias of "err"; "accent" opts a series/gauge into the accent color.
     tone:  ["default", "muted", "strong", "code", "ok", "warn", "err", "info", "crit", "accent"],
-    kind:  ["default", "primary", "danger", "ghost", "text", "number", "password", "textarea",
+    kind:  ["default", "primary", "publish", "danger", "ghost", "text", "number", "password", "textarea",
             "sparkline", "line", "bar"],
     align: ["start", "center", "end", "between"],
     dir:   ["row", "col"],
     trend: ["up", "down", "flat"],
-    layout: ["radial", "ring", "fixed", "force"]
+    layout: ["radial", "ring", "fixed", "force"],
+    variant: ["default", "paper", "bar", "title", "subtitle", "prose", "plain", "pill", "subtle", "shelf"]
   };
 
   // ---- primitives ---------------------------------------------------------

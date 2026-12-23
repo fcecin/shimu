@@ -1,0 +1,802 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lib/webapp/webapp.shimu — First-Class Local Web-App Host for Shimu
+;
+; Peer to base/lib/wui/:
+;   - base/lib/wui/    = declarative widget UI (dashboards, monitors, quick tools)
+;   - base/lib/webapp/ = full HTML/CSS/JS local web-app host ("Electron minus Chromium")
+;
+; Same app code works in BOTH modes:
+;   1. Standalone trusted local apps: starts shared C99 websrv on 127.0.0.1:0,
+;      serves /shimu.js + your HTML/CSS/JS, detaches cleanly to background by
+;      default (returning your shell prompt immediately!), registers in the
+;      general Shimu process registry (~/.shimu/run via base/lib/proc/), and
+;      exits cleanly in <50ms on Ctrl-C.
+;   2. Brokered untrusted apps (when running inside an --ipc-fds 3,4 jail):
+;      automatically speaks the host broker's "webapp" IPC capability so the
+;      browser renders your HTML/CSS/JS inside an opaque sandboxed iframe.
+;
+; Usage:
+;   (import "base/lib/webapp/webapp.shimu" "webapp")
+;   (webapp/main (map
+;     "name"    "notes"
+;     "title"   "Notes"
+;     "root"    "./web"
+;     "init"    (fn () (map "items" (list)))
+;     "methods" (map
+;       "list"  (fn (st _) (get st "items"))
+;       "add"   (fn (st p) ...))))
+; ============================================================================
+
+(def _wa-self-dir
+  (let ((sd (sys/script-dir)))
+    (if (and (str? sd) (> (str/len sd) 0)) sd "")))
+
+(defn base-dir ()
+  (let ((home (try (sys/home) (catch _ ""))))
+    (cond
+      ((and (> (str/len _wa-self-dir) 0) (fs/dir? (path/join _wa-self-dir "web")))
+       _wa-self-dir)
+      ((and (str? home) (> (str/len home) 0)
+            (fs/dir? (path/join home "base" "lib" "webapp" "web")))
+       (path/join home "base" "lib" "webapp"))
+      ((fs/dir? "base/lib/webapp/web") (path/abs "base/lib/webapp"))
+      (else (error "webapp: base/lib/webapp/web directory not found")))))
+
+(def _wa-websrv nil)
+(def _wa-reg nil)
+(def _wa-jrpc nil)
+
+(defn _wa-get-jsonrpc! ()
+  (when (nil? _wa-jrpc)
+    (let ((jp (path/join (path/dirname (base-dir)) "jsonrpc" "jsonrpc.shimu")))
+      (when (not (fs/file? jp))
+        (error (str "webapp: base/lib/jsonrpc/jsonrpc.shimu not found at " jp)))
+      (import jp "_wa_jrpc")
+      (set! _wa-jrpc (map "request"        _wa_jrpc/request
+                          "notify"         _wa_jrpc/notify
+                          "result"         _wa_jrpc/result
+                          "error_resp"     _wa_jrpc/error-resp
+                          "parse_request"  _wa_jrpc/parse-request
+                          "parse_response" _wa_jrpc/parse-response
+                          "ipc_call"       _wa_jrpc/ipc-call))))
+  _wa-jrpc)
+
+(defn _wa-get-websrv! ()
+  (when (nil? _wa-websrv)
+    (let ((wp (path/join (path/dirname (base-dir)) "websrv" "websrv.shimu")))
+      (when (not (fs/file? wp))
+        (error (str "webapp: base/lib/websrv/websrv.shimu not found at " wp)))
+      (import wp "_wa_ws")
+      (set! _wa-websrv (map "ensure_server" _wa_ws/ensure-server
+                            "open_url"      _wa_ws/open-url
+                            "detach_exec"   _wa_ws/detach-exec!
+                            "stop_procs"    _wa_ws/stop-procs!))))
+  _wa-websrv)
+
+(defn _wa-get-reg! ()
+  (when (nil? _wa-reg)
+    (let ((rp (path/join (path/dirname (base-dir)) "proc" "proc.shimu")))
+      (when (not (fs/file? rp))
+        (error (str "webapp: base/lib/proc/proc.shimu not found at " rp)))
+      (import rp "_wa_rg")
+      (set! _wa-reg (map "run_dir"     _wa_rg/run-dir
+                         "pid_alive"   _wa_rg/pid-alive?
+                         "register"    _wa_rg/register!
+                         "unregister"  _wa_rg/unregister!
+                         "ps"          _wa_rg/ps
+                         "find"        _wa_rg/find
+                         "find_exact"  _wa_rg/find-exact
+                         "open"        _wa_rg/open!
+                         "stop"        _wa_rg/stop!
+                         "stop_all"    _wa_rg/stop-all!
+                         "logs"        _wa_rg/logs))))
+  _wa-reg)
+
+(defn web-dir () (path/join (base-dir) "web"))
+
+(defn sdk-js ()
+  (fs/read (path/join (web-dir) "shimu.js")))
+
+; ---- Active Runtime Context ------------------------------------------------
+
+(def _wa-ctx nil)
+(def _WA_LATER_TAG "__SHIMU_WEBAPP_LATER__")
+
+(defn _wa-guess-mime (p)
+  (let ((lo (str/lower (to-str p))))
+    (cond
+      ((or (str/ends-with? lo ".html") (str/ends-with? lo ".htm")) "text/html;charset=utf-8")
+      ((or (str/ends-with? lo ".js") (str/ends-with? lo ".mjs"))   "application/javascript;charset=utf-8")
+      ((str/ends-with? lo ".css")  "text/css;charset=utf-8")
+      ((str/ends-with? lo ".json") "application/json;charset=utf-8")
+      ((str/ends-with? lo ".svg")  "image/svg+xml")
+      ((str/ends-with? lo ".png")  "image/png")
+      ((or (str/ends-with? lo ".jpg") (str/ends-with? lo ".jpeg")) "image/jpeg")
+      ((str/ends-with? lo ".gif")  "image/gif")
+      ((str/ends-with? lo ".webp") "image/webp")
+      ((str/ends-with? lo ".ico")  "image/x-icon")
+      ((str/ends-with? lo ".woff2") "font/woff2")
+      ((str/ends-with? lo ".woff") "font/woff")
+      ((str/ends-with? lo ".txt")  "text/plain;charset=utf-8")
+      (else "application/octet-stream"))))
+
+(defn _wa-strip-ws (s)
+  (str/replace (str/replace (str/replace (str/replace (to-str s) "\r" "") "\n" "") " " "") "\t" ""))
+
+(defn _wa-clean-mime (mime)
+  (_wa-strip-ws (str/trim (to-str mime))))
+
+(defn _wa-deferred-reply? (res)
+  (and (map? res) (= (get res "_tag" "") _WA_LATER_TAG)))
+
+(defn _wa-normalize-assets (assets-in)
+  ; Normalize user asset map into a list of {path, mime, data_b64, opts}.
+  (let ((out (list)))
+    (when (map? assets-in)
+      (for (k (keys assets-in))
+        (let ((v (get assets-in k))
+              (kp (if (str/starts-with? k "/") k (str "/" k))))
+          (if (map? v)
+            (let ((m (_wa-clean-mime (get v "mime" (_wa-guess-mime kp))))
+                  (b64 (if (str? (get v "data_b64" nil))
+                         (get v "data_b64")
+                         (_wa-encode-b64 (get v "data" "")))))
+              (set! out (push out (map "path" kp "mime" m "data_b64" b64 "opts" v))))
+            (set! out (push out (map "path" kp "mime" (_wa-guess-mime kp)
+                                     "data_b64" (_wa-encode-b64 v) "opts" (map))))))))
+    out))
+
+(defn _wa-invoke-rpc-method! (methods meth params tok with-ctx get-state)
+  (let ((h (get methods meth nil)))
+    (if (not (fn? h))
+      ((get tok "err") "E_METHOD" (str "unknown method: " meth))
+      (with-ctx tok (fn ()
+        (try
+          (let ((res (h (get-state) params)))
+            (when (not (_wa-deferred-reply? res))
+              ((get tok "ok") res)))
+          (catch e
+            ((get tok "err") "E_APP" (to-str e)))))))))
+
+(defn _wa-encode-b64 (data)
+  (cond
+    ((nil? data) "")
+    ((list? data) (b64/encode-bytes data))
+    ((str? data) (b64/encode data))
+    (else (error "webapp/asset!: data must be string, byte list, or nil"))))
+
+(defn emit! (event & data-arg)
+  (when (nil? _wa-ctx) (error "webapp/emit!: no active webapp session"))
+  (let ((d (if (> (len data-arg) 0) (nth data-arg 0) nil))
+        (f (get _wa-ctx "emit" nil)))
+    (when (fn? f) (f (to-str event) d)))
+  true)
+
+(defn asset! (url-path mime data & opt-arg)
+  (when (nil? _wa-ctx) (error "webapp/asset!: no active webapp session"))
+  (let ((opts (if (and (> (len opt-arg) 0) (map? (nth opt-arg 0))) (nth opt-arg 0) (map)))
+        (p (if (str/starts-with? (to-str url-path) "/") (to-str url-path) (str "/" (to-str url-path))))
+        (m (if (nil? mime) "-" (_wa-clean-mime mime)))
+        (b64 (if (= m "-") "" (_wa-encode-b64 data)))
+        (f (get _wa-ctx "asset" nil)))
+    (when (fn? f) (f p m b64 opts)))
+  url-path)
+
+(defn later ()
+  (when (nil? _wa-ctx) (error "webapp/later: no active webapp session"))
+  (let ((tok (get _wa-ctx "cur_reply" nil)))
+    (when (nil? tok) (error "webapp/later: only valid inside an RPC method handler"))
+    (map "_tag" _WA_LATER_TAG "token" tok)))
+
+(defn reply! (later-or-tok value)
+  (let ((tok (if (and (map? later-or-tok) (= (get later-or-tok "_tag" "") _WA_LATER_TAG))
+               (get later-or-tok "token")
+               later-or-tok)))
+    (when (not (and (map? tok) (fn? (get tok "ok" nil))))
+      (error "webapp/reply!: invalid reply token"))
+    ((get tok "ok") value)
+    true))
+
+(defn reply-error! (later-or-tok code msg)
+  (let ((tok (if (and (map? later-or-tok) (= (get later-or-tok "_tag" "") _WA_LATER_TAG))
+               (get later-or-tok "token")
+               later-or-tok)))
+    (when (not (and (map? tok) (fn? (get tok "err" nil))))
+      (error "webapp/reply-error!: invalid reply token"))
+    ((get tok "err") (to-str code) (to-str msg))
+    true))
+
+(defn shutdown! (& msg-arg)
+  (when (nil? _wa-ctx) (error "webapp/shutdown!: no active webapp session"))
+  (let ((msg (if (> (len msg-arg) 0) (to-str (nth msg-arg 0)) "Application closed — you may close this tab."))
+        (f (get _wa-ctx "shutdown" nil)))
+    (when (fn? f) (f msg)))
+  true)
+
+; ---- Jailed Broker Mode (when running under --ipc-fds 3,4) -----------------
+
+(def _wa-ipc-seq 0)
+
+(defn _wa-broker-ipc (method params & to-arg)
+  (set! _wa-ipc-seq (+ _wa-ipc-seq 1))
+  (let ((id _wa-ipc-seq)
+        (to (if (and (> (len to-arg) 0) (int? (nth to-arg 0))) (nth to-arg 0) 120000))
+        (jrpc (_wa-get-jsonrpc!)))
+    ((get jrpc "ipc_call") id method (if (map? params) params (map))
+                           (map "timeout_ms" to "prefix" "webapp"))))
+
+(defn _wa-run-brokered (spec)
+  (let ((title      (get spec "title" (get spec "name" "Shimu App")))
+        (assets-in  (get spec "assets" (map)))
+        (init-fn    (get spec "init" nil))
+        (methods    (get spec "methods" (map)))
+        (upload-fn  (get spec "upload" nil))
+        (close-fn   (get spec "close" nil))
+        (no-open    (not (get spec "open" true)))
+        (keep-alive (get spec "keep_alive" false))
+        (st         (map "state" nil "running" true)))
+    ; Prepare initial asset table (normalized to { "/relpath": {mime, data_b64} })
+    (let ((wire-assets (map)))
+      (for (ent (_wa-normalize-assets assets-in))
+        (set! wire-assets (assoc wire-assets (get ent "path")
+                                 (map "mime" (get ent "mime") "data_b64" (get ent "data_b64")))))
+
+      (defn make-ctx (cur-tok)
+        (map
+          "cur_reply" cur-tok
+          "emit"  (fn (ev d)
+                    (_wa-broker-ipc "webapp_push" (map "event" ev "data" d)))
+          "asset" (fn (p m b64 _opts)
+                    (if (= m "-")
+                      (_wa-broker-ipc "webapp_asset" (map "path" p "remove" true))
+                      (_wa-broker-ipc "webapp_asset" (map "path" p "mime" m "data_b64" b64))))
+          "shutdown" (fn (msg)
+                       (set! st (assoc st "running" false))
+                       (try (_wa-broker-ipc "webapp_close" (map "message" msg)) (catch _ nil)))))
+
+      (defn with-ctx (tok thunk)
+        (let ((prev _wa-ctx))
+          (set! _wa-ctx (make-ctx tok))
+          (try (thunk) (finally (set! _wa-ctx prev)))))
+
+      (_wa-broker-ipc "webapp_open"
+        (map "title" title "assets" wire-assets "no_open" no-open "keep_alive" keep-alive))
+      (try
+        (do
+          (when (fn? init-fn)
+            (with-ctx nil (fn () (set! st (assoc st "state" (init-fn))))))
+          (while (get st "running")
+            (let ((ev (_wa-broker-ipc "webapp_next_event" (map "timeout_ms" 0) 0))
+                  (et (get ev "type" "")))
+              (cond
+                ((= et "closed")
+                 (set! st (assoc st "running" false)))
+                ((= et "rpc")
+                 (let ((cid (get ev "cid"))
+                       (rid (get ev "id"))
+                       (meth (get ev "method" ""))
+                       (params (get ev "params" (map)))
+                       (tok (map
+                              "ok"  (fn (val) (_wa-broker-ipc "webapp_reply" (map "cid" cid "id" rid "result" val)))
+                              "err" (fn (code msg) (_wa-broker-ipc "webapp_reply" (map "cid" cid "id" rid "error" (map "code" code "message" msg)))))))
+                   (_wa-invoke-rpc-method! methods meth params tok with-ctx (fn () (get st "state")))))
+                ((= et "upload")
+                 (let ((cid (get ev "cid"))
+                       (uid (get ev "id"))
+                       (finfo (get ev "file" (map)))
+                       (fbytes (b64/decode-bytes (get finfo "data_b64" "")))
+                       (fobj (map "name" (get finfo "name" "upload.bin")
+                                  "type" (get finfo "type" "application/octet-stream")
+                                  "size" (len fbytes)
+                                  "bytes" fbytes)))
+                   (if (not (fn? upload-fn))
+                     (_wa-broker-ipc "webapp_upload_reply"
+                       (map "cid" cid "id" uid "result" (map "name" (get fobj "name") "type" (get fobj "type") "size" (get fobj "size"))))
+                     (with-ctx nil (fn ()
+                       (try
+                         (let ((res (upload-fn (get st "state") fobj)))
+                           (_wa-broker-ipc "webapp_upload_reply" (map "cid" cid "id" uid "result" res)))
+                         (catch e
+                           (_wa-broker-ipc "webapp_upload_reply"
+                             (map "cid" cid "id" uid "error" (map "code" "E_UPLOAD" "msg" (to-str e)))))))))))
+                (else nil))))
+          (get st "state"))
+        (finally
+          (when (fn? close-fn)
+            (try (close-fn (get st "state")) (catch _ nil)))
+          (try (_wa-broker-ipc "webapp_close" (map "message" "Application closed.")) (catch _ nil)))))))
+
+; ---- Standalone Local Web-App Host -----------------------------------------
+
+(defn _wa-no-ctl? (s)
+  (if (not (str? s))
+    false
+    (let ((bs (str/to-bytes s)) (ok true) (i 0))
+      (while (and (< i (len bs)) ok)
+        (let ((b (nth bs i)))
+          (when (or (<= b 32) (>= b 127)) (set! ok false)))
+        (set! i (+ i 1)))
+      ok)))
+
+(defn _wa-write-srv (srv line)
+  (when (or (not (str? line)) (str/contains? line "\n") (str/contains? line "\r"))
+    (error "webapp: illegal newline in websrv command"))
+  (try (proc/write srv (str line "\n") 5000) (catch _ false)))
+
+(defn _wa-wait-synced! (srv tag)
+  (_wa-write-srv srv (str "SYNC " tag))
+  (let ((want (str "SYNCED " tag))
+        (dl (+ (sys/mono-ms) 10000))
+        (done false))
+    (while (and (not done) (< (sys/mono-ms) dl))
+      (let ((ln (try (proc/read-line srv 2000)
+                  (catch e
+                    (if (str/contains? (str/lower (to-str e)) "timeout")
+                      "__TIMEOUT__"
+                      (error e))))))
+        (cond
+          ((nil? ln) (error "webapp: websrv exited before SYNCED"))
+          ((= ln want) (set! done true))
+          (else nil))))
+    (when (not done) (error "webapp: timed out waiting for websrv SYNCED"))
+    true))
+
+(defn _wa-sanitize-upload (meta upload-dir max-bytes)
+  (let ((raw-p (get meta "path" "")))
+    (when (or (not (str? raw-p)) (= raw-p ""))
+      (error "upload missing path"))
+    (when (try (fs/symlink? raw-p) (catch _ true))
+      (error "upload symlink rejected"))
+    (let ((up-canon (fs/realpath upload-dir))
+          (rp (fs/realpath raw-p)))
+      (when (or (= rp up-canon) (not (str/starts-with? rp (str up-canon "/"))))
+        (error "upload outside private directory"))
+      (let ((st (fs/stat rp)))
+        (when (not (= (get st "type" "") "file"))
+          (error "upload not a regular file"))
+        (let ((sz (get st "size" 0)))
+          (when (> sz max-bytes)
+            (try (fs/rm rp) (catch _ nil))
+            (error "upload exceeds size limit"))
+          (map "path" rp
+               "name" (get meta "name" (path/basename rp))
+               "type" (get meta "type" "application/octet-stream")
+               "size" sz))))))
+
+(defn _wa-safe-open-url? (u)
+  (if (not (and (str? u)
+                (<= (str/len u) 2048)
+                (or (str/starts-with? u "https://") (str/starts-with? u "http://"))))
+    false
+    (let ((bs (str/to-bytes u)) (bi 0) (bn (len bs)) (safe true)
+          (hex? (fn (x) (or (and (>= x 48) (<= x 57))
+                            (and (>= x 65) (<= x 70))
+                            (and (>= x 97) (<= x 102))))))
+      (while (and safe (< bi bn))
+        (let ((b (nth bs bi)))
+          ; Reject controls, whitespace, quotes, angle/pipe/caret/backslash/backtick, and malformed % escapes
+          (cond
+            ((or (<= b 32) (>= b 127)
+                 (= b 34) (= b 60) (= b 62) (= b 92) (= b 94) (= b 96) (= b 124))
+             (set! safe false))
+            ((= b 37)
+             (when (or (>= (+ bi 2) bn)
+                       (not (hex? (nth bs (+ bi 1))))
+                       (not (hex? (nth bs (+ bi 2)))))
+               (set! safe false)))
+            (else nil)))
+        (set! bi (+ bi 1)))
+      safe)))
+
+(defn _wa-mount-initial-assets! (put-asset! assets-in)
+  ; Always mount /shimu.js (public) + initial in-memory assets
+  (put-asset! "/shimu.js" "application/javascript;charset=utf-8"
+              (b64/encode (sdk-js)) (map "public" true))
+  (for (ent (_wa-normalize-assets assets-in))
+    (put-asset! (get ent "path") (get ent "mime") (get ent "data_b64") (get ent "opts"))))
+
+(defn _wa-dispatch-rpc-msg! (line send-json ws-mod jrpc upload-fn upload-dir max-up-mb methods with-ctx get-state)
+  (let ((rest (str/slice line 4))
+        (sp (str/index-of rest " ")))
+    (when (<= sp 0) (return nil))
+    (let ((cid (str/slice rest 0 sp))
+          (raw (str/slice rest (+ sp 1)))
+          (msg (try (json/parse raw) (catch _ nil)))
+          (pr ((get jrpc "parse_request") msg)))
+      (when (not (get pr "ok" false))
+        (when (and (map? msg) (has? msg "id") (not (nil? (get pr "id" nil))))
+          (send-json cid ((get jrpc "error_resp") (get pr "id") (get pr "code" -32600) (get pr "message" "invalid JSON-RPC 2.0 request"))))
+        (return nil))
+      (when (or (get pr "is_notification" false) (nil? (get pr "id" nil)))
+        (return nil))
+      (let ((rid (get pr "id"))
+            (meth (get pr "method"))
+            (params (get pr "params" (map)))
+            (tok (map
+                   "ok"  (fn (val) (send-json cid ((get jrpc "result") rid val)))
+                   "err" (fn (code m) (send-json cid ((get jrpc "error_resp") rid code m))))))
+        (cond
+          ((= meth "__shimu:open")
+           (let ((u (if (map? params) (get params "url" "") "")))
+             (if (_wa-safe-open-url? u)
+               (do
+                 ((get ws-mod "open_url") u (map))
+                 ((get tok "ok") (map "ok" true)))
+               ((get tok "err") "E_URL" "unsafe or non-http(s) URL rejected"))))
+          ((= meth "__shimu:upload")
+           (try
+             (let ((fmeta (_wa-sanitize-upload (if (map? params) params (map))
+                                               upload-dir (* max-up-mb 1048576))))
+               (if (not (fn? upload-fn))
+                 ((get tok "ok") fmeta)
+                 (let ((fpath (get fmeta "path"))
+                       (fbytes (try (fs/read-bytes fpath)
+                                 (finally (try (fs/rm fpath) (catch _ nil)))))
+                       (fobj (assoc fmeta "bytes" fbytes)))
+                   (with-ctx tok (fn ()
+                     (let ((res (upload-fn (get-state) fobj)))
+                       (when (not (_wa-deferred-reply? res))
+                         ((get tok "ok") res))))))))
+             (catch e
+               ((get tok "err") "E_UPLOAD" (to-str e)))))
+          (else
+           (_wa-invoke-rpc-method! methods meth params tok with-ctx get-state)))))))
+
+(defn _wa-run-event-loop! (srv keep-alive tick-fn tick-ms set-in-read! on-msg! with-ctx st-ref)
+  (let ((last-tick (sys/mono-ms)))
+    (while (get (st-ref "get") "running")
+      (let ((read-ms
+              (if (and (fn? tick-fn) (> tick-ms 0))
+                (let ((rem (- tick-ms (- (sys/mono-ms) last-tick))))
+                  (cond ((< rem 1) 1) ((> rem 250) 250) (else rem)))
+                250))
+            (line
+              (try
+                (do
+                  (set-in-read! true)
+                  (proc/read-line srv read-ms))
+                (catch e
+                  (let ((es (to-str e)))
+                    (cond
+                      ((= es "__WEBAPP_SIG__") nil)
+                      ((str/contains? (str/lower es) "timeout") "__TIMEOUT__")
+                      (else (error e)))))
+                (finally (set-in-read! false)))))
+        (cond
+          ((nil? line)
+           (st-ref "set" (assoc (st-ref "get") "running" false)))
+          ((= line "__TIMEOUT__") nil)
+          ((str/starts-with? line "OPEN ")
+           (let ((cur (st-ref "get")))
+             (st-ref "set" (assoc cur "clients" (+ (get cur "clients") 1)))))
+          ((str/starts-with? line "CLOSE ")
+           (let ((parts (str/split (str/trim (str/slice line 6)) " ")))
+             (when (>= (len parts) 2)
+               (st-ref "set" (assoc (st-ref "get") "clients" (try (to-int (nth parts 1)) (catch _ 0)))))))
+          ((= line "IDLE")
+           (when (not keep-alive)
+             (st-ref "set" (assoc (st-ref "get") "running" false))))
+          ((str/starts-with? line "MSG ")
+           (on-msg! line)))
+        (when (and (get (st-ref "get") "running") (fn? tick-fn) (> tick-ms 0))
+          (let ((now (sys/mono-ms)))
+            (when (>= (- now last-tick) tick-ms)
+              (set! last-tick now)
+              (with-ctx nil (fn ()
+                (try
+                  (let ((nm (tick-fn (get (st-ref "get") "state"))))
+                    (when (not (nil? nm))
+                      (st-ref "set" (assoc (st-ref "get") "state" nm))))
+                  (catch _ nil)))))))))))
+
+(defn app (spec)
+  (when (try (ipc/available?) (catch _ false))
+    (return (_wa-run-brokered spec)))
+  (let ((name       (get spec "name" "app"))
+        (title      (get spec "title" name))
+        (root-dir   (get spec "root" nil))
+        (assets-in  (get spec "assets" (map)))
+        (host       (get spec "host" "127.0.0.1"))
+        (req-port   (get spec "port" 0))
+        (want-open  (get spec "open" true))
+        (app-window (get spec "app_window" false))
+        (width      (get spec "width" 1180))
+        (height     (get spec "height" 780))
+        (grace-ms   (get spec "grace_ms" 2000))
+        (first-ms   (get spec "first_ms" 0))
+        (keep-alive (get spec "keep_alive" false))
+        (max-up-mb  (get spec "max_upload_mb" 64))
+        (user-updir (get spec "upload_dir" nil))
+        (ready-file (get spec "ready_file" nil))
+        (log-file   (get spec "log_file" ""))
+        (run-dir    (get spec "run_dir" ""))
+        (do-reg     (get spec "register" true))
+        (tick-ms    (get spec "tick_ms" 0))
+        (init-fn    (get spec "init" nil))
+        (methods    (get spec "methods" (map)))
+        (upload-fn  (get spec "upload" nil))
+        (tick-fn    (get spec "tick" nil))
+        (on-ready   (get spec "on_ready" nil))
+        (close-fn   (get spec "close" nil))
+        (token      (get spec "token" (hex/encode-bytes (crypto/random-bytes 16))))
+        (ws-mod     (_wa-get-websrv!))
+        (reg-mod    (_wa-get-reg!))
+        (jrpc-mod   (_wa-get-jsonrpc!))
+        (srv-bin    ((get ws-mod "ensure_server")))
+        (auto-updir (if (and (str? user-updir) (> (str/len user-updir) 0))
+                      nil
+                      (fs/mktemp "shimu_webapp_up_" true)))
+        (upload-dir (if (nil? auto-updir) user-updir auto-updir))
+        (reg-opts   (if (> (str/len run-dir) 0) (map "run_dir" run-dir) (map)))
+        (reg-id     nil)
+        (srv        nil))
+    (try
+      (do
+        (when (str? upload-dir)
+          (fs/mkdir upload-dir)
+          (try (fs/chmod upload-dir 448) (catch _ nil)))
+        (let ((argv (list srv-bin
+                          "--token-stdin"
+                          "--host" host
+                          "--port" (to-str req-port)
+                          "--grace-ms" (to-str grace-ms)
+                          "--upload-dir" upload-dir
+                          "--max-upload-mb" (to-str max-up-mb))))
+          (when (and (str? root-dir) (> (str/len root-dir) 0))
+            (set! argv (concat argv (list "--root" root-dir))))
+          (when (> first-ms 0)
+            (set! argv (concat argv (list "--first-ms" (to-str first-ms)))))
+          (when keep-alive
+            (set! argv (concat argv (list "--keep-alive" "--reusable-auth"))))
+          (set! srv (proc/spawn argv (map "stderr" "null")))
+          (_wa-write-srv srv (str "TOKEN " token)))
+
+        (let ((rline (proc/read-line srv 10000)))
+          (when (or (nil? rline) (not (str/starts-with? rline "READY ")))
+            (error (str "webapp/app: websrv failed to start: " (to-str rline))))
+          (let ((actual-port (to-int (str/trim (str/slice rline 6))))
+                (st (map "state" nil "running" true "clients" 0))
+                (in-read false))
+
+            (defn send-json (cid obj)
+              (_wa-write-srv srv (str "SEND " cid " " (json/encode obj))))
+
+            (defn push-json (obj)
+              (_wa-write-srv srv (str "PUSH " (json/encode obj))))
+
+            (defn put-asset! (p m b64 opts)
+              (when (or (not (_wa-no-ctl? p)) (not (str/starts-with? p "/")))
+                (error (str "webapp/asset!: invalid asset path '" (to-str p) "'")))
+              (if (= m "-")
+                (_wa-write-srv srv (str "ASSET " p " -"))
+                (let ((pol (get opts "policy" ""))
+                      (pub (get opts "public" false))
+                      (clean-b64 (_wa-strip-ws b64))
+                      (flags ""))
+                  (when (and (str? pol) (> (str/len pol) 0))
+                    (when (not (_wa-no-ctl? pol))
+                      (error (str "webapp/asset!: invalid policy id '" pol "'")))
+                    (set! flags (str flags "policy=" pol " ")))
+                  (when pub
+                    (set! flags (str flags "public ")))
+                  (_wa-write-srv srv (str "ASSET " p " " m " " flags clean-b64)))))
+
+            (defn make-ctx (cur-tok)
+              (map
+                "cur_reply" cur-tok
+                "emit" (fn (ev d) (push-json ((get jrpc-mod "notify") ev d)))
+                "asset" put-asset!
+                "shutdown" (fn (msg)
+                             (push-json ((get jrpc-mod "notify") "__shimu:shutdown" (map "msg" msg)))
+                             (set! st (assoc st "running" false)))))
+
+            (defn with-ctx (tok thunk)
+              (let ((prev _wa-ctx))
+                (set! _wa-ctx (make-ctx tok))
+                (try (thunk) (finally (set! _wa-ctx prev)))))
+
+            (defn stop-app ()
+              (set! st (assoc st "running" false))
+              (_wa-write-srv srv "STOP"))
+
+            (_wa-mount-initial-assets! put-asset! assets-in)
+
+            ; Run init() with live context so initial webapp/asset! calls apply before SYNC
+            (when (fn? init-fn)
+              (with-ctx nil (fn () (set! st (assoc st "state" (init-fn))))))
+
+            ; Barrier: guarantee all assets are served before browser opens or READY fires!
+            (_wa-wait-synced! srv "init")
+
+            (let ((auth-url (str "http://" host ":" actual-port "/auth?t=" token))
+                  (base-url (str "http://" host ":" actual-port "/")))
+              (when do-reg
+                (let ((rec ((get reg-mod "register")
+                            (map "app" name
+                                 "title" title
+                                 "kind" "webapp"
+                                 "host" host
+                                 "port" actual-port
+                                 "url" auth-url
+                                 "base_url" base-url
+                                 "opened_once" (if (has? spec "will_open") (= (get spec "will_open") true) want-open)
+                                 "launch_key" (get spec "launch_key" "")
+                                 "log" log-file)
+                            reg-opts)))
+                  (set! reg-id (get rec "id"))))
+
+              (if (and (str? ready-file) (> (str/len ready-file) 0))
+                (fs/write-atomic ready-file (str "READY " auth-url "\n") "0600")
+                (if want-open
+                  (do
+                    (eprintln (str "webapp: " title " -> " base-url))
+                    ((get ws-mod "open_url") auth-url
+                      (map "app_window" app-window "width" width "height" height)))
+                  (println (str "READY " auth-url))))
+
+              (when (fn? on-ready)
+                (with-ctx nil (fn ()
+                  (on-ready (map "id" reg-id "host" host "port" actual-port "token" token
+                                 "url" auth-url "base_url" base-url "upload_dir" upload-dir
+                                 "stop" stop-app)))))
+
+              ; Instant <50ms shutdown on SIGINT / SIGTERM
+              (try (sys/trap "INT"  (fn (_) (stop-app) (when in-read (error "__WEBAPP_SIG__")))) (catch _ nil))
+              (try (sys/trap "TERM" (fn (_) (stop-app) (when in-read (error "__WEBAPP_SIG__")))) (catch _ nil))
+
+              (_wa-run-event-loop!
+                srv keep-alive tick-fn tick-ms
+                (fn (v) (set! in-read v))
+                (fn (line)
+                  (_wa-dispatch-rpc-msg! line send-json ws-mod jrpc-mod upload-fn upload-dir
+                                         max-up-mb methods with-ctx (fn () (get st "state"))))
+                with-ctx
+                (fn (op & v-opt) (if (= op "get") st (do (set! st (nth v-opt 0)) st))))
+
+              (when (fn? close-fn)
+                (try (close-fn (get st "state")) (catch _ nil)))
+              (get st "state")))))
+      (finally
+        (try (sys/trap "INT" "default") (catch _ nil))
+        (try (sys/trap "TERM" "default") (catch _ nil))
+        (when (str? reg-id)
+          (try ((get reg-mod "unregister") reg-id reg-opts) (catch _ nil)))
+        (when (not (nil? srv))
+          ((get ws-mod "stop_procs")
+           (list (map "handle" srv "stop_cmd" "STOP" "close_stdin" true "term" true))
+           35))
+        (when (and (str? auto-updir) (fs/dir? auto-updir))
+          (try (fs/rm auto-updir) (catch _ nil)))))))
+
+; ---- CLI-Aware Detached Launcher (`webapp/main`) ---------------------------
+
+(defn _wa-shimu-bin ()
+  (let ((home (try (sys/home) (catch _ "")))
+        (is-win (= (sys/os) "windows"))
+        (c1 (if (> (str/len home) 0) (path/join home (if is-win "shimu.cmd" "shimu")) ""))
+        (c1b (if (> (str/len home) 0) (path/join home "shimu") ""))
+        (c-fhs (if (> (str/len home) 0) (path/norm (path/join home ".." ".." "bin" (if is-win "shimu.cmd" "shimu"))) ""))
+        (c2 (try (sys/which (if is-win "shimu.cmd" "shimu")) (catch _ nil)))
+        (c3 (try (sys/which "shimu") (catch _ nil))))
+    (cond
+      ((and (> (str/len c1) 0) (fs/file? c1)) c1)
+      ((and (> (str/len c1b) 0) (fs/file? c1b)) c1b)
+      ((and (> (str/len c-fhs) 0) (fs/file? c-fhs)) c-fhs)
+      ((str? c2) c2)
+      ((str? c3) c3)
+      (else (if is-win "shimu.cmd" "shimu")))))
+
+(defn main (spec & args-opt)
+  (when (try (ipc/available?) (catch _ false))
+    (return (_wa-run-brokered spec)))
+  (let ((argv (if (and (> (len args-opt) 0) (list? (nth args-opt 0))) (nth args-opt 0) (sys/args)))
+        (fg false)
+        (no-open false)
+        (force-new false)
+        (keep-alive (get spec "keep_alive" false))
+        (req-port (get spec "port" 0))
+        (detached-child false)
+        (ready-file nil)
+        (log-file "")
+        (pass-args (list))
+        (i 0))
+    (while (< i (len argv))
+      (let ((a (nth argv i)))
+        (cond
+          ((or (= a "--fg") (= a "--foreground")) (set! fg true))
+          ((= a "--no-open") (set! no-open true))
+          ((= a "--new") (set! force-new true))
+          ((= a "--keep-alive") (set! keep-alive true))
+          ((= a "--port")
+           (set! i (+ i 1))
+           (when (< i (len argv)) (set! req-port (to-int (nth argv i)))))
+          ((= a "--_webapp-detached") (set! detached-child true))
+          ((= a "--_webapp-ready-file")
+           (set! i (+ i 1))
+           (when (< i (len argv)) (set! ready-file (nth argv i))))
+          ((= a "--_webapp-log")
+           (set! i (+ i 1))
+           (when (< i (len argv)) (set! log-file (nth argv i))))
+          (else (set! pass-args (push pass-args a)))))
+      (set! i (+ i 1)))
+
+    (let ((name (get spec "name" "app"))
+          (run-dir (get spec "run_dir" ""))
+          (script (sys/script-path))
+          (lkey (hash/sha256 (json/encode (map "name" name "script" (if (str? script) script "") "args" pass-args))))
+          (reg-opts (if (> (str/len run-dir) 0)
+                      (map "run_dir" run-dir "launch_key" lkey)
+                      (map "launch_key" lkey)))
+          (ws-mod (_wa-get-websrv!))
+          (reg-mod (_wa-get-reg!)))
+      ; 1. Running as foreground (--fg) or as detached host child
+      (when (or fg detached-child)
+        (let ((first-ms (cond
+                          ((has? spec "first_ms") (get spec "first_ms"))
+                          (fg 0)
+                          (no-open 600000)
+                          (else 60000)))
+              (run-spec (assoc spec
+                          "open" (and (not no-open) (not detached-child))
+                          "will_open" (not no-open)
+                          "launch_key" lkey
+                          "keep_alive" keep-alive
+                          "port" req-port
+                          "first_ms" first-ms
+                          "ready_file" ready-file
+                          "log_file" log-file
+                          "args" pass-args)))
+          (return (app run-spec))))
+
+      ; 2. Launcher mode: exact single-instance reopen if same app + launch_key is already live!
+      (when (not force-new)
+        (let ((live ((get reg-mod "find_exact") name (assoc reg-opts "check_port" true))))
+          (when (map? live)
+            (let ((u (if (get live "opened_once" false)
+                       (get live "base_url" (get live "url" ""))
+                       (get live "url" (get live "base_url" "")))))
+              (when (not no-open)
+                ((get ws-mod "open_url") u
+                  (map "app_window" (get spec "app_window" false)
+                       "width" (get spec "width" 1180)
+                       "height" (get spec "height" 780))))
+              (println u)
+              (return 0)))))
+
+      ; 3. Spawn detached host child and wait race-free for READY <url>
+      (do
+        (when (or (not (str? script)) (= (str/len script) 0))
+          ; Fallback when run via `shimu -e` (no script path to re-exec)
+          (return (app (assoc spec "open" (not no-open) "keep_alive" keep-alive "port" req-port))))
+        (let ((rdir ((get reg-mod "run_dir") reg-opts))
+              (nonce (hex/encode-bytes (crypto/random-bytes 6)))
+              (rfile (path/join rdir (str "." name "-" nonce ".ready")))
+              (lfile (path/join rdir (str name "-" nonce ".log")))
+              (cmd (list (_wa-shimu-bin) script
+                         "--_webapp-detached"
+                         "--_webapp-ready-file" rfile
+                         "--_webapp-log" lfile)))
+          (when no-open (set! cmd (push cmd "--no-open")))
+          (when keep-alive (set! cmd (push cmd "--keep-alive")))
+          (when (> req-port 0) (set! cmd (concat cmd (list "--port" (to-str req-port)))))
+          (set! cmd (concat cmd pass-args))
+          (let ((dr ((get ws-mod "detach_exec") cmd
+                     (map "ready_file" rfile "log_file" lfile
+                          "timeout_ms" (get spec "start_timeout_ms" 30000)))))
+            (if (get dr "ok" false)
+              (let ((line (get dr "ready" ""))
+                    (url (if (str/starts-with? line "READY ")
+                           (str/trim (str/slice line 6))
+                           line)))
+                (when (not no-open)
+                  ((get ws-mod "open_url") url
+                    (map "app_window" (get spec "app_window" false)
+                         "width" (get spec "width" 1180)
+                         "height" (get spec "height" 780))))
+                (println url)
+                0)
+              (do
+                (let ((em (get dr "err" "")))
+                  (when (> (str/len em) 0) (eprintln (str/trim em))))
+                (sys/exit (get dr "code" 1))))))))))

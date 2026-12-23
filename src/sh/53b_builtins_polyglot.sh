@@ -130,7 +130,7 @@ sha512_arr_sh() {
         if command -v sha512sum >/dev/null 2>&1; then
           _s5f_h=$(sha512sum < "$_s5f_t" 2>/dev/null || true); _s5f_h=${_s5f_h%% *}
         elif command -v python3 >/dev/null 2>&1; then
-          _s5f_h=$(python3 -W ignore -c 'import hashlib,sys
+          _s5f_h=$(python3 -I -W ignore -c 'import hashlib,sys
 with open(sys.argv[1],"rb") as f: print(hashlib.sha512(f.read()).hexdigest())' "$_s5f_t" 2>/dev/null || true)
         fi
         rm -rf -- "$_s5f_d" 2>/dev/null || /bin/rm -rf -- "$_s5f_d" 2>/dev/null || true
@@ -735,7 +735,7 @@ call_builtin_polyglot() {
       _ed_i=0
       while [ "$_ed_i" -lt "$_ed_msn" ]; do eval "SHAB_${_ed_i}=\$EDMS_${_ed_i}"; _ed_i=$((_ed_i + 1)); done
       if gz_write_bin_sh "$_ed_msn" "$_ed_mf"; then
-        _ed_res=$(python3 -W ignore -c '
+        _ed_res=$(python3 -I -W ignore -c '
 import hashlib, sys
 pk = bytes.fromhex(sys.argv[1])
 sig = bytes.fromhex(sys.argv[2])

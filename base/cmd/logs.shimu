@@ -1,0 +1,4 @@
+#!/usr/bin/env shimu
+; desc: Show log output of a background process
+(import "base/lib/proc/proc.shimu" "p")
+(sys/exit (p/run-cli (concat (list "logs") (sys/args))))

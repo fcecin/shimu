@@ -1,0 +1,1065 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lib/ces/pilot.shimu — Shimu CES Background Pilot & Boot Service
+;
+; Keeps per-server balances between low/high watermarks on servers where
+; `mine_allowed` is enabled, maintains claimed handles, pins, commons seeds,
+; and colonized Lua services/organelles, and writes atomic `status.json` so
+; CLI tools read cached telemetry quickly.
+;
+; Supports zero-sudo user-level background service installation on Linux
+; (systemd --user; enable lingering via `loginctl enable-linger` to survive
+; logout), macOS (launchd LaunchAgent), and Windows (schtasks).
+;
+; Invariants:
+;   - PILOT_LIB_ONLY skips daemon run when loaded as a library/test.
+;   - Single-instance lock (pilot.lock) is reclaimed only when >10s old and
+;     pilot/running? confirms the recorded PID is dead or non-pilot.
+;   - control.json timestamps use epoch ms (sys/time-ms); fresh startup
+;     ignores stale commands written before pilot/init-ctrl-ts.
+;   - Mining respects gear == "off", servers[ep].mine_allowed, daily_cap_raw,
+;     and server pow_engine == true. Per-server upkeep runs independently on
+;     each configured server without gating server Y on home server X.
+;   - Service upkeep only reads and deposits, except explicit per-service
+;     `keepalive_interval_s` pings when configured.
+; ============================================================================
+
+(def _PILOT_DIR
+  (let ((sp (sys/script-path))
+        (sd (if (and (str? sp) (> (str/len sp) 0))
+              (path/dirname (try (fs/realpath sp) (catch _ sp)))
+              (sys/script-dir))))
+    (cond
+      ((and (str? sd) (fs/file? (path/join sd "ces.shimu"))) sd)
+      ((fs/file? "base/lib/ces/ces.shimu") (try (fs/realpath "base/lib/ces") (catch _ "base/lib/ces")))
+      (else (if (str? sd) sd ".")))))
+
+(when (not (try (fn? ces/sync-mesh!) (catch _ false)))
+  (load (path/join _PILOT_DIR "ces.shimu")))
+
+(def _PILOT_STOP (try _PILOT_STOP (catch _ false)))
+(def PILOT_LOG_MAX_BYTES 65536)
+
+(def _PILOT_PROC_MOD nil)
+(defn _pilot-get-proc! ()
+  (when (nil? _PILOT_PROC_MOD)
+    (let ((pp (path/join (path/dirname _PILOT_DIR) "proc" "proc.shimu")))
+      (when (fs/file? pp)
+        (try
+          (do (import pp "_pil_pr")
+              (set! _PILOT_PROC_MOD (map "register" _pil_pr/register! "unregister" _pil_pr/unregister!)))
+          (catch _ nil)))))
+  _PILOT_PROC_MOD)
+
+(defn _pilot-reg-opts (o)
+  (if (has? o "state_dir")
+    (map "run_dir" (path/join (ces/state-dir o) "run"))
+    (map)))
+
+(defn pilot/pid-file (& opts-arg)
+  (let ((o (ces-opts opts-arg)))
+    (path/join (ces/state-dir o) "pilot.pid")))
+
+(defn pilot/log-file (& opts-arg)
+  (let ((o (ces-opts opts-arg)))
+    (path/join (ces/state-dir o) "pilot.log")))
+
+(defn pilot/log! (msg & opts-arg)
+  (let ((o (ces-opts opts-arg))
+        (lf (pilot/log-file o))
+        (line (str (sys/time) " " (ces/safe-text msg true) "\n")))
+    (try
+      (do
+        (fs/mkdir (path/dirname lf))
+        (when (fs/file? lf)
+          (let ((sz (get (try (fs/stat lf) (catch _ (map))) "size" 0)))
+            (when (> sz PILOT_LOG_MAX_BYTES)
+              (try (fs/mv lf (str lf ".1")) (catch _ nil)))))
+        (fs/append lf line))
+      (catch _ nil))
+    true))
+
+; `pilot-cmdline-is-pilot?`, `_ces-pilot-posix-cmdline-matches?`, and
+; `_ces-pilot-win-cmdline-matches?` live in `lib/session_pilot.shimu` (loaded
+; via `ces.shimu` above) as the single source of truth.
+
+(defn pilot/running? (& opts-arg)
+  (let ((o (ces-opts opts-arg))
+        (pf (pilot/pid-file o)))
+    (if (not (fs/file? pf))
+      false
+      (let ((pid (ces-to-int (try (fs/read pf) (catch _ "")) -1)))
+        (if (<= pid 0)
+          false
+          (if (= (sys/os) "windows")
+            (_ces-pilot-win-cmdline-matches? pid)
+            (_ces-pilot-posix-cmdline-matches? pid)))))))
+
+; ---- OS Service Templates (Zero-Sudo User Services) ----
+
+(defn _pilot-xml-esc (s)
+  (str/replace
+    (str/replace
+      (str/replace
+        (str/replace
+          (str/replace s "&" "&amp;")
+          "<" "&lt;")
+        ">" "&gt;")
+      "\"" "&quot;")
+    "'" "&apos;"))
+
+(defn _pilot-systemd-quote (s)
+  (let ((clean (str/replace (str/replace (ces-str s "") "\r" "") "\n" "")))
+    (str "\""
+         (str/replace
+           (str/replace
+             (str/replace
+               (str/replace clean "\\" "\\\\")
+               "\"" "\\\"")
+             "$" "$$")
+           "%" "%%")
+         "\"")))
+
+(defn _pilot-win-quote (s)
+  (let ((clean (str/replace (str/replace (ces-str s "") "\r" "") "\n" "")))
+    (str "\"" (str/replace clean "\"" "\\\"") "\"")))
+
+(defn _pilot-systemd-path ()
+  (let ((xdg (str/trim (env/get "XDG_CONFIG_HOME" "")))
+        (base (if (> (str/len xdg) 0) xdg (path/join (env/get "HOME" "") ".config"))))
+    (path/join base "systemd" "user" "shimu-ces-pilot.service")))
+
+(defn _pilot-launchd-path ()
+  (path/join (env/get "HOME" "") "Library" "LaunchAgents" "org.shimu.ces.pilot.plist"))
+
+(defn pilot/service-spec (& opts-arg)
+  (let ((o (ces-opts opts-arg))
+        (sdir (get o "state_dir" ""))
+        (has-sd (> (str/len sdir) 0))
+        (os (sys/os))
+        (shimu-bin (ces-shimu-bin))
+        (script (path/join _PILOT_DIR "pilot.shimu"))
+        (logp (pilot/log-file o)))
+    (cond
+      ((= os "linux")
+       (map "os" "linux"
+            "kind" "systemd-user"
+            "path" (_pilot-systemd-path)
+            "content" (str "[Unit]\n"
+                           "Description=Shimu CES Mesh Pilot\n"
+                           "After=network-online.target\n\n"
+                           "[Service]\n"
+                           "Type=simple\n"
+                           "ExecStart=" (_pilot-systemd-quote shimu-bin) " " (_pilot-systemd-quote script)
+                           (if has-sd (str " --state-dir " (_pilot-systemd-quote sdir)) "")
+                           " run\n"
+                           "Restart=on-failure\n"
+                           "RestartSec=10\n"
+                           "Nice=15\n\n"
+                           "[Install]\n"
+                           "WantedBy=default.target\n")))
+      ((= os "macos")
+       (map "os" "macos"
+            "kind" "launchd"
+            "path" (_pilot-launchd-path)
+            "content" (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                           "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+                           "<plist version=\"1.0\"><dict>\n"
+                           "  <key>Label</key><string>org.shimu.ces.pilot</string>\n"
+                           "  <key>ProgramArguments</key><array>\n"
+                           "    <string>" (_pilot-xml-esc shimu-bin) "</string>\n"
+                           "    <string>" (_pilot-xml-esc script) "</string>\n"
+                           (if has-sd
+                             (str "    <string>--state-dir</string>\n    <string>" (_pilot-xml-esc sdir) "</string>\n")
+                             "")
+                           "    <string>run</string>\n"
+                           "  </array>\n"
+                           "  <key>ProcessType</key><string>Background</string>\n"
+                           "  <key>RunAtLoad</key><true/>\n"
+                           "  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n"
+                           "  <key>Nice</key><integer>15</integer>\n"
+                           "  <key>StandardOutPath</key><string>" (_pilot-xml-esc logp) "</string>\n"
+                           "  <key>StandardErrorPath</key><string>" (_pilot-xml-esc logp) "</string>\n"
+                           "</dict></plist>\n")))
+      ((= os "windows")
+       (map "os" "windows"
+            "kind" "schtasks"
+            "task" "ShimuCesPilot"
+            "cmd" (str (_pilot-win-quote shimu-bin) " " (_pilot-win-quote script)
+                       (if has-sd (str " --state-dir " (_pilot-win-quote sdir)) "")
+                       " run")))
+      (else
+       (map "os" os "kind" "manual"
+            "cmd" (str shimu-bin " " script (if has-sd (str " --state-dir " sdir) "") " run"))))))
+
+(defn _pilot-install-systemd! (spec)
+  (let ((p (get spec "path"))
+        (kind (get spec "kind")))
+    (fs/mkdir (path/dirname p))
+    (fs/write p (get spec "content"))
+    (let ((sc (sys/which "systemctl")))
+      (if (nil? sc)
+        (map "ok" true "kind" kind "path" p "started" false
+             "msg" (str "wrote " p " (systemctl not found; run pilot manually)"))
+        (do
+          (proc/run (list sc "--user" "daemon-reload") (map "timeout_ms" 10000 "stdin" ""))
+          (let ((r1 (proc/run (list sc "--user" "enable" "shimu-ces-pilot.service")
+                              (map "timeout_ms" 15000 "stdin" "")))
+                (r2 (if (= (get r1 "code" 1) 0)
+                      (proc/run (list sc "--user" "restart" "shimu-ces-pilot.service")
+                                (map "timeout_ms" 15000 "stdin" ""))
+                      r1))
+                (ok (and (= (get r1 "code" 1) 0) (= (get r2 "code" 1) 0))))
+            (map "ok" ok "kind" kind "path" p "started" ok
+                 "msg" (if ok
+                         (str "enabled & restarted systemd user service -> " p
+                              " (note: run 'loginctl enable-linger' to keep running after logout)")
+                         (str "wrote " p " (systemctl failed: " (str/trim (get r2 "err" "")) ")")))))))))
+
+(defn _pilot-install-launchd! (spec o)
+  (let ((p (get spec "path"))
+        (kind (get spec "kind"))
+        (lc (sys/which "launchctl")))
+    (fs/mkdir (path/dirname p))
+    (fs/mkdir (path/dirname (pilot/log-file o)))
+    (fs/write p (get spec "content"))
+    (if (nil? lc)
+      (map "ok" true "kind" kind "path" p "started" false "msg" (str "wrote " p))
+      (let ((dom (str "gui/" (sys/uid)))
+            (_ (try (proc/run (list lc "bootout" (str dom "/org.shimu.ces.pilot")) (map "timeout_ms" 10000 "stdin" "")) (catch _ nil)))
+            (boot-res (proc/run (list lc "bootstrap" dom p) (map "timeout_ms" 10000 "stdin" "")))
+            (r  (if (= (get boot-res "code" 1) 0)
+                  boot-res
+                  (proc/run (list lc "load" "-w" p) (map "timeout_ms" 10000 "stdin" ""))))
+            (ok (= (get r "code" 1) 0)))
+        (map "ok" ok "kind" kind "path" p "started" ok
+             "msg" (if ok
+                     (str "loaded launchd agent -> " p)
+                     (str "wrote " p " (launchctl failed: "
+                          (str/trim (str (get r "err" "") " " (get r "out" ""))) ")")))))))
+
+(defn _pilot-install-schtasks! (spec)
+  (let ((st (sys/which "schtasks"))
+        (kind (get spec "kind")))
+    (if (nil? st)
+      (map "ok" false "err" "schtasks not found")
+      (let ((r (proc/run (list st "/Create" "/TN" "ShimuCesPilot" "/TR" (get spec "cmd")
+                               "/SC" "ONLOGON" "/F") (map "timeout_ms" 15000 "stdin" "")))
+            (created (= (get r "code" 1) 0))
+            (rr (if created
+                  (try (proc/run (list st "/Run" "/TN" "ShimuCesPilot") (map "timeout_ms" 10000 "stdin" ""))
+                    (catch e (map "code" 1 "err" (to-str e))))
+                  nil))
+            (started (and created (map? rr) (= (get rr "code" 1) 0))))
+        (map "ok" created "kind" kind "task" "ShimuCesPilot"
+             "started" started
+             "msg" (cond
+                     (started "created & started Windows ONLOGON task ShimuCesPilot")
+                     (created (str "created Windows ONLOGON task ShimuCesPilot (start failed: "
+                                   (str/trim (str (get rr "err" "") " " (get rr "out" ""))) ")"))
+                     (else (str (get r "err" "") (get r "out" "")))))))))
+
+(defn pilot/install! (& opts-arg)
+  (let ((o (ces-opts opts-arg)))
+    ; Do not clobber the global user service unit when an isolated --state-dir is passed (symmetric with pilot/remove!)
+    (if (> (str/len (get o "state_dir" "")) 0)
+      (map "ok" false "kind" "isolated"
+           "msg" (str "refusing to overwrite global user service with custom --state-dir "
+                      (get o "state_dir") " (run: shimu -x ces --state-dir " (get o "state_dir") " pilot run)"))
+      (let ((spec (pilot/service-spec o))
+            (kind (get spec "kind")))
+        (cond
+          ((= kind "systemd-user") (_pilot-install-systemd! spec))
+          ((= kind "launchd")      (_pilot-install-launchd! spec o))
+          ((= kind "schtasks")     (_pilot-install-schtasks! spec))
+          (else (map "ok" false "err" (str "unsupported OS service manager; run: " (get spec "cmd")))))))))
+
+(defn pilot/remove! (& opts-arg)
+  (let ((o (ces-opts opts-arg))
+        (spec (pilot/service-spec o))
+        (kind (get spec "kind")))
+    (try (ces/write-control (map "cmd" "stop") o) (catch _ nil))
+    ; When a custom --state-dir is passed, only signal that isolated pilot (do not delete global user unit)
+    (if (> (str/len (get o "state_dir" "")) 0)
+      (map "ok" true "kind" "isolated" "msg" (str "signaled isolated pilot in " (get o "state_dir") " to stop"))
+      (cond
+        ((= kind "systemd-user")
+         (let ((p (get spec "path")) (sc (sys/which "systemctl")) (ok true) (err ""))
+           (when (not (nil? sc))
+             (let ((r (proc/run (list sc "--user" "disable" "--now" "shimu-ces-pilot.service")
+                                (map "timeout_ms" 10000 "stdin" ""))))
+               (when (and (not (= (get r "code" 0) 0)) (fs/file? p))
+                 (set! ok false)
+                 (set! err (str/trim (str (get r "err" "") " " (get r "out" "")))))))
+           (when (fs/file? p) (try (fs/rm p) (catch _ nil)))
+           (map "ok" ok "kind" kind "msg" (if ok "disabled and removed shimu-ces-pilot.service" (str "removed unit file, but systemctl reported: " err)))))
+        ((= kind "launchd")
+         (let ((p (get spec "path")) (lc (sys/which "launchctl")) (ok true) (err ""))
+           (when (not (nil? lc))
+             (let ((dom (str "gui/" (sys/uid) "/org.shimu.ces.pilot"))
+                   (bootout-res (proc/run (list lc "bootout" dom) (map "timeout_ms" 10000 "stdin" ""))))
+               (when (and (not (= (get bootout-res "code" 1) 0)) (fs/file? p))
+                 (let ((ul (proc/run (list lc "unload" "-w" p) (map "timeout_ms" 10000 "stdin" ""))))
+                   (when (not (= (get ul "code" 0) 0))
+                     (set! ok false)
+                     (set! err (str/trim (str (get ul "err" "") " " (get ul "out" "")))))))))
+           (when (fs/file? p) (try (fs/rm p) (catch _ nil)))
+           (map "ok" ok "kind" kind "msg" (if ok "unloaded and removed org.shimu.ces.pilot.plist" (str "removed plist, but launchctl reported: " err)))))
+        ((= kind "schtasks")
+         (let ((st (sys/which "schtasks")) (ok true) (err "") (msg "Windows task ShimuCesPilot already removed"))
+           (when (not (nil? st))
+             (let ((q (proc/run (list st "/Query" "/TN" "ShimuCesPilot") (map "timeout_ms" 10000 "stdin" ""))))
+               (when (= (get q "code" 1) 0)
+                 (let ((r (proc/run (list st "/Delete" "/TN" "ShimuCesPilot" "/F") (map "timeout_ms" 10000 "stdin" ""))))
+                   (if (= (get r "code" 0) 0)
+                     (set! msg "removed Windows task ShimuCesPilot")
+                     (do
+                       (set! ok false)
+                       (set! err (str/trim (str (get r "err" "") " " (get r "out" ""))))))))))
+           (map "ok" ok "kind" kind "msg" (if ok msg (str "schtasks reported: " err)))))
+        (else (map "ok" true "msg" "stopped"))))))
+
+; ---- Single Pilot Cycle (pure & testable) ----
+
+(defn _pilot-consume-control (cfg state o)
+  (let ((ctrl (ces/read-control o))
+        (last-ctrl-ts (get state "last_ctrl_ts" 0))
+        (boost-ret (let ((sr (ces-str (get state "boost_return_gear" "") "")))
+                     (if (> (str/len sr) 0) sr (ces-str (get cfg "boost_return_gear" "") ""))))
+        (stop-req _PILOT_STOP)
+        (force-sync false)
+        (clear-backoff false))
+    (when (and (map? ctrl) (> (get ctrl "ts" 0) last-ctrl-ts))
+      (set! last-ctrl-ts (get ctrl "ts" 0))
+      (let ((cmd (get ctrl "cmd" "")))
+        (cond
+          ((= cmd "stop") (set! stop-req true))
+          ((= cmd "resync") (set! force-sync true) (set! clear-backoff true))
+          ((= cmd "wake") (set! clear-backoff true))
+          ((= cmd "boost_once")
+           (set! clear-backoff true)
+           (let ((cur-g (str/lower (get cfg "gear" "idle"))))
+             (when (not (= cur-g "boost")) (set! boost-ret cur-g))
+             (set! cfg (ces-update-json! "config.json" cfg
+                         (fn (c) (assoc c "gear" "boost" "boost_return_gear"
+                                        (if (> (str/len boost-ret) 0) boost-ret "idle"))) o))))
+          ((and (= cmd "gear") (ces/valid-gear? (get ctrl "gear" "")))
+           (set! clear-backoff true)
+           (let ((ng (str/lower (get ctrl "gear"))))
+             (when (not (= ng "boost")) (set! boost-ret ""))
+             (set! cfg (ces-update-json! "config.json" cfg
+                         (fn (c) (assoc (dissoc c "boost_return_gear") "gear" ng)) o))))
+          (else nil))))
+    (map "cfg" cfg "last_ctrl_ts" last-ctrl-ts "stop_req" stop-req
+         "force_sync" force-sync "clear_backoff" clear-backoff "boost_return_gear" boost-ret)))
+
+(defn _pilot-load-upkeep (o)
+  (let ((p (path/join (ces/state-dir o) "upkeep.json")))
+    (if (fs/file? p)
+      (let ((d (ces-parse-json-safe (try (fs/read p) (catch _ "")))))
+        (if (map? d) d (map)))
+      (map))))
+
+(defn _pilot-record-upkeep! (ukey now o)
+  ; Persist 6h cooldown in upkeep.json (pruning entries older than 7 days) before spending
+  (ces-update-json! "upkeep.json" (map)
+    (fn (u)
+      (let ((out (map)) (ks (keys u)) (i 0))
+        (while (< i (len ks))
+          (let ((k (nth ks i)) (ts (ces-to-int (get u k 0) 0)))
+            (when (and (> ts 0) (< (- now ts) (* 7 86400)))
+              (set! out (assoc out k ts))))
+          (set! i (+ i 1)))
+        (assoc out ukey now)))
+    o))
+
+; ---- Compute Services: Top-Up above the 24-Hour Rent Reserve ----
+
+(def PILOT_SERVICE_CHECK_S 21600)     ; the reserve lasts 24 hours, so 6 hours is soon enough
+(def PILOT_SERVICE_PASS_CAP 50000000) ; largest spend for one endpoint in one pass
+
+(defn _pilot-own-service? (c)
+  (and (map? c) (= (get c "mode" "") "service") (get c "owned" false)))
+
+(defn _pilot-service-upkeep-enabled? (c)
+  (let ((ucfg (get c "upkeep_cfg" nil)))
+    (if (map? ucfg)
+      (and (get c "upkeep" true) (get ucfg "enabled" true))
+      (get c "upkeep" true))))
+
+(defn _pilot-funded-services (services ep colonies)
+  ; The services in the local record that the operator wants to keep.
+  ; An MCP client can create a service, but its session limit does not cover later deposits.
+  (let ((keep (map)))
+    (for (k (keys colonies))
+      (let ((c (get colonies k)))
+        (when (and (_pilot-own-service? c) (= (get c "endpoint" "") ep) (_pilot-service-upkeep-enabled? c))
+          (set! keep (assoc keep (get c "remote" "") true)))))
+    (list/filter (fn (s) (has? keep (get s "path" ""))) services)))
+
+(defn _pilot-low-deposits (services ep rates wallet mesh)
+  ; Give a list of {path, amount} for the wallets and the code images that are low
+  (let ((out (list)) (code-paths (map))
+        (home (str "/h/" (str/lower (get wallet "pubkey")) "/code/"))
+        (cap-pass (fn (amount) (min PILOT_SERVICE_PASS_CAP (max 1000000 amount)))))
+    (for (s services)
+      (let ((bal (get s "balance" 0)) (code (get s "codePath" "")))
+        (when (ces/service-low? bal rates)
+          (set! out (push out (map "path" (get s "path") "amount" (cap-pass (- (ces/calc-service-deposit rates) bal))))))
+        (when (str/starts-with? code home) (set! code-paths (assoc code-paths code true)))))
+    ; A service cannot wake without its code image, and the image pays its own rent
+    (for (code (keys code-paths))
+      (let ((st (ces/file-stat ep code wallet mesh))
+            (need (ces-code-top-up (min 1048576 (max 0 (ces-to-int (get st "size" 0) 0)))
+                                   (max 0 (ces-to-int (get st "balance" 0) 0)) rates)))
+        (when (and (get st "ok" false) (> need 0))
+          (set! out (push out (map "path" code "amount" (cap-pass need)))))))
+    out))
+
+(defn _pilot-synced-record (c s gone)
+  ; Give the record with the state from the server, or nil to remove it. A service that is not in the
+  ; list stays "offline" in the record, because a server that starts can give an empty list. Only an
+  ; organelle that the server does not have is removed, because its next use makes a new record.
+  (cond
+    ((map? s) (assoc c "state" (get s "state" "") "tier" (get s "tier" "")
+                       "pid" (if (> (get s "pid" 0) 0) (get s "pid") nil) "verified_s" (sys/time)))
+    ((and gone (not (get c "custom" false))) nil)
+    (else (assoc c "state" "offline" "pid" nil))))
+
+(defn _pilot-gone-paths (ep by-path wallet mesh o)
+  ; Paths of the recorded services that are not in the list and that the server does not have
+  (let ((cols (ces/load-colonies o)) (gone (map))
+        (missing (list/filter (fn (c) (and (_pilot-own-service? c) (= (get c "endpoint" "") ep)
+                                           (not (has? by-path (get c "remote" "")))))
+                              (list/map (fn (k) (get cols k)) (keys cols))))
+        (paths (list/map (fn (c) (get c "remote" "")) missing))
+        (res (if (> (len paths) 0) (ces-service-resolve ep paths wallet mesh) (list)))
+        (i 0))
+    (while (< i (len paths))
+      (let ((r (nth res i)))
+        (when (and (get r "ok" false) (not (get (get r "reply") "exists" false)))
+          (set! gone (assoc gone (nth paths i) true))))
+      (set! i (+ i 1)))
+    gone))
+
+(defn _pilot-sync-services! (ep services wallet mesh o)
+  (let ((by-path (map)) (gone (map)))
+    (for (s services) (set! by-path (assoc by-path (get s "path" "") s)))
+    (set! gone (_pilot-gone-paths ep by-path wallet mesh o))
+    (ces-update-json! "colonies.json" (map)
+      (fn (cur)
+        (let ((out cur))
+          (for (k (keys cur))
+            (let ((c (get cur k)))
+              (when (and (_pilot-own-service? c) (= (get c "endpoint" "") ep))
+                (let ((rec (_pilot-synced-record c (get by-path (get c "remote" "") nil) (has? gone (get c "remote" "")))))
+                  (when (and (map? rec) (= (get rec "state" "") "offline"))
+                    (pilot/log! (str "WARN service " (get c "remote") " is offline or missing on " ep) o))
+                  (set! out (if (nil? rec) (dissoc out k) (assoc out k rec)))))))
+          out))
+      o)))
+
+(defn _pilot-keepalive-low-wallet? (cr)
+  (if (get cr "ok" false)
+    (let ((out (ces-str (get cr "out" "")))
+          (j (ces-parse-json-safe out)))
+      (if (and (map? j) (has? j "low_wallet"))
+        (= (get j "low_wallet" false) true)
+        (str/contains? (str/lower out) "low_wallet")))
+    (or (= (get cr "err_code" "") "COMPUTE_FUND_TOO_LOW")
+        (str/contains? (str/upper (ces-str (get cr "err" ""))) "COMPUTE_FUND_TOO_LOW"))))
+
+(defn _pilot-keepalive-one! (ep k c upkeep rates ftx fuel-opts wallet now spent o)
+  (when (not (and (_pilot-own-service? c)
+                  (= (get c "endpoint" "") ep)
+                  (_pilot-service-upkeep-enabled? c)
+                  (not (= (get c "state" "") "offline"))))
+    (return (map "sent" 0 "spent" spent)))
+  (let ((ucfg (get c "upkeep_cfg" (map)))
+        (memo (if (map? ucfg) (ces-str (get ucfg "keepalive_memo" "")) ""))
+        (iv   (max CES_SERVICE_MIN_KEEPALIVE_S
+                   (ces-to-int (if (map? ucfg) (get ucfg "keepalive_interval_s" CES_SERVICE_DEF_KEEPALIVE_S) CES_SERVICE_DEF_KEEPALIVE_S)
+                               CES_SERVICE_DEF_KEEPALIVE_S)))
+        (remote (ces-str (get c "remote" "")))
+        (kkey (str ep "|keepalive|" remote))
+        ; Read max of colonies.json and upkeep.json so >7d intervals survive 7d upkeep.json pruning
+        (last-ka (max (ces-to-int (get c "last_keepalive_s" 0) 0)
+                      (ces-to-int (get upkeep kkey 0) 0)))
+        (sent 0))
+    (when (not (and (> (str/len memo) 0) (> (str/len remote) 0)
+                    (or (= last-ka 0) (>= (- now last-ka) iv))
+                    (<= (+ spent ftx) PILOT_SERVICE_PASS_CAP)))
+      (return (map "sent" 0 "spent" spent)))
+    ; Record last_keepalive_s BEFORE calling so errors cannot spin every tick
+    (_pilot-record-upkeep! kkey now o)
+    (ces-update-json! "colonies.json" (map)
+      (fn (cur) (if (has? cur k) (assoc cur k (assoc (get cur k) "last_keepalive_s" now)) cur)) o)
+    (try
+      (do
+        (ces/ensure-fuel! ep (+ ftx 1000000) fuel-opts)
+        (let ((cr (ces-compute-call ep remote 0 memo wallet (ces/load-mesh o) (map "timeout_ms" 15000))))
+          (set! spent (+ spent ftx))
+          (cond
+            ((not (_pilot-keepalive-low-wallet? cr))
+             (if (get cr "ok" false)
+               (do (set! sent 1) (pilot/log! (str "INFO keepalive sent to " remote " on " ep) o))
+               (pilot/log! (str "WARN keepalive to " remote " on " ep ": " (get cr "err" "")) o)))
+            (else
+             ; Service wallet hit reserve or signaled low_wallet — top up once within pass cap & retry!
+             (let ((dep (ces/calc-service-deposit rates)))
+               (if (not (and (> dep 0) (<= (+ spent dep) PILOT_SERVICE_PASS_CAP)))
+                 (pilot/log! (str "WARN keepalive low_wallet on " remote " skipped (pass cap reached)") o)
+                 (do
+                   (ces/ensure-fuel! ep (+ dep 1000000) fuel-opts)
+                   (let ((dr (ces-service-deposit! ep remote dep wallet (ces/load-mesh o))))
+                     (if (not (get dr "ok" false))
+                       (pilot/log! (str "WARN keepalive top-up for " remote " on " ep ": " (get dr "err" "")) o)
+                       (do
+                         (set! spent (+ spent dep))
+                         (pilot/log! (str "INFO keepalive top-up deposited " dep " to " remote " on " ep) o)
+                         (when (<= (+ spent ftx) PILOT_SERVICE_PASS_CAP)
+                           (let ((cr2 (ces-compute-call ep remote 0 memo wallet (ces/load-mesh o) (map "timeout_ms" 15000))))
+                             (set! spent (+ spent ftx))
+                             (if (get cr2 "ok" false)
+                               (do (set! sent 1) (pilot/log! (str "INFO keepalive sent to " remote " on " ep " after top-up") o))
+                               (pilot/log! (str "WARN keepalive retry to " remote " on " ep ": " (get cr2 "err" "")) o))))))))))))))
+      (catch e
+        (pilot/log! (str "WARN keepalive to " remote " on " ep ": " e) o)))
+    (map "sent" sent "spent" spent)))
+
+(defn pilot-keepalive-services-on! (ep mesh wallet gear o & spent-opt)
+  ; Send ONE lightweight keepalive compute_call (value 0) for each owned, upkeep-enabled service
+  ; that configures `upkeep_cfg.keepalive_memo` once its `keepalive_interval_s` (>=3600s, def 21600s)
+  ; has elapsed. Never wakes services without a configured keepalive_memo!
+  ; Records `ep|keepalive|<remote>` (last_keepalive_s) in upkeep.json AND colonies.json BEFORE calling.
+  (let ((now (sys/time))
+        (m (get mesh ep (map)))
+        (spent (if (> (len spent-opt) 0) (ces-to-int (nth spent-opt 0) 0) 0))
+        (sent 0))
+    (if (not (get m "ok" false))
+      (map "sent" 0 "spent" spent)
+      (let ((cols (ces/load-colonies o))
+            (upkeep (_pilot-load-upkeep o))
+            (rates (get m "rates" (map)))
+            (ftx (max 320000 (ces-clamp-rate (get rates "feeTx" 320000) 0 CES_MAX_FEE_TX 320000)))
+            (fuel-opts (assoc o "gear" gear "no_mine" (= gear "off") "endpoint" ep)))
+        (for (k (list/sort (keys cols)))
+          (let ((r (_pilot-keepalive-one! ep k (get cols k) upkeep rates ftx fuel-opts wallet now spent o)))
+            (set! sent (+ sent (get r "sent" 0)))
+            (set! spent (get r "spent" spent))))
+        (map "sent" sent "spent" spent)))))
+
+(defn _pilot-upkeep-alias-one! (ep sa my-pub low-mark target-bal ftx facct fuel-opts wallet spent o)
+  (try
+    (let ((aw (ces-alias-wallet sa wallet o))
+          (aw-pub (str/lower (get aw "pubkey")))
+          (cur-mesh (ces/load-mesh o))
+          (owner (ces-keyname-resolve-one ep sa cur-mesh)))
+      ; Only top up aliases actively owned by our dedicated HKDF sub-wallet (never primary/external)
+      (when (not (and (not (= aw-pub my-pub)) (= owner aw-pub)))
+        (return spent))
+      (let ((abal (ces-account-balance-one ep aw cur-mesh)))
+        (when (not (and (int? abal) (< abal low-mark)))
+          (return spent))
+        (let ((topup (min (- PILOT_SERVICE_PASS_CAP spent)
+                          (max 1000000 (- target-bal abal)))))
+          (when (not (and (> topup 0) (<= (+ spent topup) PILOT_SERVICE_PASS_CAP)))
+            (return spent))
+          (ces/ensure-fuel! ep (+ topup ftx (* 3 facct) 1000000) fuel-opts)
+          (let ((tr (ces-transfer-open! ep aw-pub topup wallet (ces/load-mesh o))))
+            (if (get tr "ok" false)
+              (do
+                (set! spent (+ spent topup))
+                (pilot/log! (str "INFO topped up alias @" sa " (" topup " raw) on " ep) o))
+              (pilot/log! (str "WARN alias top-up @" sa " on " ep ": " (get tr "err" "")) o))))))
+    (catch e
+      (pilot/log! (str "WARN alias upkeep @" sa " on " ep ": " e) o)))
+  spent)
+
+(defn _pilot-upkeep-service-aliases-on! (ep colonies mesh wallet gear o spent)
+  ; Top up HKDF-derived `service:` alias sub-wallets for owned, upkeep-enabled services on `ep`
+  ; whenever their balance drops below 25*facct (protecting against 19*facct daily alias+keyname rent).
+  (let ((m (get mesh ep (map)))
+        (rates (get m "rates" (map)))
+        (facct (ces-clamp-rate (get rates "feeAccount" 640000) 0 CES_MAX_FEE_ACCOUNT 640000))
+        (ftx   (ces-clamp-rate (get rates "feeTx" 320000) 0 CES_MAX_FEE_TX 320000))
+        (low-mark (* 25 facct))
+        (target-bal (+ (* 42 facct) 2000000))
+        (my-pub (str/lower (get wallet "pubkey")))
+        (fuel-opts (assoc o "gear" gear "no_mine" (= gear "off") "endpoint" ep))
+        (seen (map)))
+    (for (k (list/sort (keys colonies)))
+      (let ((c (get colonies k)))
+        (when (and (_pilot-own-service? c)
+                   (= (get c "endpoint" "") ep)
+                   (_pilot-service-upkeep-enabled? c))
+          (let ((sa (str/lower (ces-str (get c "service_alias" "")))))
+            (when (and (> (str/len sa) 0) (not (has? seen sa)))
+              (set! seen (assoc seen sa true))
+              (set! spent (_pilot-upkeep-alias-one! ep sa my-pub low-mark target-bal ftx facct fuel-opts wallet spent o)))))))
+    spent))
+
+(defn pilot-upkeep-services-on! (ep mesh wallet gear o)
+  ; Give the raw credits spent, or nil when this endpoint is not due
+  (let ((now (sys/time)) (ukey (str ep "|services"))
+        (last-check (ces-to-int (get (_pilot-load-upkeep o) ukey 0) 0))
+        (m (get mesh ep (map)))
+        (fuel-opts (assoc o "gear" gear "no_mine" (= gear "off") "endpoint" ep)))
+    (if (or (not (get m "ok" false)) (and (> last-check 0) (< (- now last-check) PILOT_SERVICE_CHECK_S)))
+      nil
+      (let ((ls (ces/service-list fuel-opts)) (spent 0))
+        (when (not (get ls "ok" false))
+          (error (str "could not list services: " (json/encode (get ls "errors" (list))))))
+        ; Record the check before the deposits, so a server that always reports 0 cannot drain the wallet
+        (_pilot-record-upkeep! ukey now o)
+        (let ((synced-cols (_pilot-sync-services! ep (get ls "services") wallet mesh o)))
+          (for (d (_pilot-low-deposits (_pilot-funded-services (get ls "services") ep synced-cols)
+                                       ep (ces-current-file-rates ep m wallet) wallet mesh))
+            (when (<= (+ spent (get d "amount")) PILOT_SERVICE_PASS_CAP)
+              (try
+                (do
+                  (ces/ensure-fuel! ep (+ (get d "amount") 1000000) fuel-opts)
+                  (let ((r (ces-service-deposit! ep (get d "path") (get d "amount") wallet (ces/load-mesh o))))
+                    (if (get r "ok" false)
+                      (do
+                        (set! spent (+ spent (get d "amount")))
+                        (pilot/log! (str "INFO deposited " (get d "amount") " to " (get d "path") " on " ep) o))
+                      (pilot/log! (str "WARN deposit to " (get d "path") " on " ep ": " (get r "err" "")) o))))
+                (catch e
+                  (pilot/log! (str "WARN deposit to " (get d "path") " on " ep ": " e) o)))))
+          (set! spent (_pilot-upkeep-service-aliases-on! ep synced-cols (ces/load-mesh o) wallet gear o spent))
+          (let ((ka (pilot-keepalive-services-on! ep (ces/load-mesh o) wallet gear o spent)))
+            (get ka "spent" spent)))))))
+
+(defn _pilot-upkeep-services! (colonies mesh wallet gear o)
+  (let ((eps (map)))
+    (for (k (keys colonies))
+      (let ((c (get colonies k)))
+        (when (_pilot-own-service? c) (set! eps (assoc eps (get c "endpoint") true)))))
+    (for (ep (keys eps))
+      (try
+        (let ((res (pilot-upkeep-services-on! ep mesh wallet gear o)))
+          ; When the 6h balance check was not due, still check per-service keepalive intervals (>=3600s)
+          (when (nil? res)
+            (pilot-keepalive-services-on! ep mesh wallet gear o 0)))
+        (catch e (pilot/log! (str "WARN service upkeep on " ep ": " e) o))))
+    (ces/load-colonies o)))
+
+(defn _pilot-pick-mine-target (mesh gear home o & backoff-opt)
+  ; Pick the first eligible server (home prioritized) that allows mining, is under daily cap,
+  ; has PoW enabled, is not in recent failure backoff, and is below its own watermark target.
+  (let ((bmap (if (and (> (len backoff-opt) 0) (map? (nth backoff-opt 0))) (nth backoff-opt 0) (map)))
+        (now-s (sys/time)))
+    (if (= gear "off")
+      ""
+      (let ((order (list))
+            (ks (list/sort (keys mesh)))
+            (chosen ""))
+        (when (and (> (str/len home) 0) (has? mesh home))
+          (set! order (push order home)))
+        (for (k ks)
+          (when (not (= k home)) (set! order (push order k))))
+        (for (ep order)
+          (when (= chosen "")
+            (let ((m (get mesh ep (map)))
+                  (bo-until (ces-to-int (get bmap ep 0) 0)))
+              (when (and (get m "ok" false)
+                         (get m "pow_engine" false)
+                         (<= bo-until now-s)
+                         (_ces-server-mining-allowed? ep m o))
+                (let ((bal (ces-to-int (get m "balance" 0) 0))
+                      (wm  (max 1 (ces-to-int (get m "watermark_raw" CES_DEFAULT_WATERMARK) CES_DEFAULT_WATERMARK)))
+                      (lp  (max 5 (min 95 (ces-to-int (get m "low_pct" CES_LOW_WATER_PCT) CES_LOW_WATER_PCT))))
+                      (fpct (min 100 (/ (* bal 100) wm)))
+                      (need (cond
+                              ((= gear "boost") (< fpct 100))
+                              ((= gear "cruise") (< fpct (max lp 60)))
+                              (else (< fpct lp)))))
+                  (when need (set! chosen ep)))))))
+        chosen))))
+
+(defn _pilot-boost-eval (mesh bmap & strikes-opt)
+  ; Inspect all mine_allowed servers: downshift once at least one online PoW-capable
+  ; server exists and ALL online PoW-capable mine_allowed servers are >= 100%.
+  ; When `strikes` is supplied (inside pilot/step!), require >=3 consecutive offline ticks
+  ; before skipping a flaky server so a single failed probe never cancels BOOST prematurely.
+  (let ((now-s (sys/time))
+        (strikes (if (and (> (len strikes-opt) 0) (map? (nth strikes-opt 0))) (nth strikes-opt 0) nil))
+        (online-pow 0) (below-online 0) (offline (list)))
+    (for (ep (list/sort (keys mesh)))
+      (let ((m (get mesh ep (map))))
+        (when (and (map? m) (get m "mine_allowed" false))
+          (let ((bo-until (ces-to-int (get bmap ep 0) 0)))
+            (cond
+              ((not (get m "ok" false))
+               (if (and (map? strikes) (< (ces-to-int (get strikes ep 0) 0) 3))
+                 (set! below-online (+ below-online 1))
+                 (set! offline (push offline ep))))
+              ((not (get m "pow_engine" false))
+               nil)
+              (else
+               (set! online-pow (+ online-pow 1))
+               (let ((bal (ces-to-int (get m "balance" 0) 0))
+                     (wm  (max 1 (ces-to-int (get m "watermark_raw" CES_DEFAULT_WATERMARK) CES_DEFAULT_WATERMARK)))
+                     (fpct (min 100 (/ (* bal 100) wm))))
+                 (when (or (< fpct 100) (> bo-until now-s))
+                   (set! below-online (+ below-online 1))))))))))
+    (map "all_online_full" (and (> online-pow 0) (= below-online 0))
+         "offline" offline)))
+
+(defn _pilot-any-mineable-funded? (mesh)
+  (let ((hit false))
+    (for (ep (keys mesh))
+      (let ((m (get mesh ep (map))))
+        (when (and (map? m) (get m "ok" false) (get m "mine_allowed" false)
+                   (> (ces-to-int (get m "balance" 0) 0) 0))
+          (set! hit true))))
+    hit))
+
+(defn _pilot-maybe-downshift! (cfg mesh st o & extra-opt)
+  (let ((bmap (if (and (> (len extra-opt) 0) (map? (nth extra-opt 0))) (nth extra-opt 0) (map)))
+        (strikes (if (and (> (len extra-opt) 1) (map? (nth extra-opt 1))) (nth extra-opt 1) nil))
+        (did-mine? (if (> (len extra-opt) 2) (= (nth extra-opt 2) true) false))
+        (home (get st "home_endpoint" "")))
+    (if (not (= (str/lower (get cfg "gear" "")) "boost"))
+      (map "cfg" cfg "st" st "downshifted" false)
+      (if (and (= (get cfg "bootstrap_mining" false) true) (_pilot-any-mineable-funded? mesh))
+        (let ((ret-g "off")
+              (ncfg (ces-update-json! "config.json" cfg
+                      (fn (c)
+                        (if (= (str/lower (ces-str (get c "gear" "") "")) "boost")
+                          (assoc (dissoc (dissoc c "boost_return_gear") "bootstrap_mining") "gear" ret-g "gear_explicit" false)
+                          (dissoc c "bootstrap_mining"))) o))
+              (new-g (str/lower (ces-str (get ncfg "gear" ret-g) ret-g)))
+              (did-ds (not (= new-g "boost")))
+              (act (if did-mine?
+                     (str "bootstrap funded -> " (str/upper new-g))
+                     (str "already funded -> " (str/upper new-g)))))
+          (map "cfg" ncfg "st" (assoc st "gear" new-g "action" act) "downshifted" did-ds))
+        (let ((ev (_pilot-boost-eval mesh bmap strikes))
+              (off (get ev "offline" (list))))
+          (if (get ev "all_online_full" false)
+            (let ((ret-g (let ((rg (str/lower (ces-str (get cfg "boost_return_gear" "")))))
+                           (if (and (> (str/len rg) 0) (ces/valid-gear? rg) (not (= rg "boost"))) rg "off")))
+                  ; Guard inside config.json lock so an external `ces off` is NEVER overwritten!
+                  (ncfg (ces-update-json! "config.json" cfg
+                          (fn (c)
+                            (if (= (str/lower (ces-str (get c "gear" "") "")) "boost")
+                              (assoc (dissoc (dissoc c "boost_return_gear") "bootstrap_mining") "gear" ret-g)
+                              c)) o))
+                  (new-g (str/lower (ces-str (get ncfg "gear" ret-g) ret-g)))
+                  (did-ds (not (= new-g "boost")))
+                  (act (if (not (= new-g ret-g))
+                         (str "gear -> " (str/upper new-g))
+                         (if (> (len off) 0)
+                           (str "tank full -> " (str/upper new-g) " (offline skipped: " (str/join off ", ") ")")
+                           (str "tank full -> " (str/upper new-g))))))
+              (map "cfg" ncfg "st" (assoc st "gear" new-g "action" act) "downshifted" did-ds))
+            (if (= (_pilot-pick-mine-target mesh "boost" home o bmap) "")
+              (map "cfg" cfg "st" (assoc st "action" "boost waiting (no mineable server available/under cap)") "downshifted" false)
+              (map "cfg" cfg "st" st "downshifted" false))))))))
+
+(defn _pilot-mine-should-stop? (gear last-ctrl-ts tk o)
+  (cond
+    (_PILOT_STOP "stop")
+    ((= (% tk 3) 0)
+     (let ((ctrl (ces/read-control o)))
+       (if (and (map? ctrl) (> (get ctrl "ts" 0) last-ctrl-ts)
+                (or (= (get ctrl "cmd" "") "stop")
+                    (= (get ctrl "cmd" "") "boost_once")
+                    (and (= (get ctrl "cmd" "") "gear")
+                         (not (= (str/lower (get ctrl "gear" "")) gear)))))
+         "stop" nil)))
+    (else nil)))
+
+(defn _pilot-mine-round! (ctx wallet mesh o)
+  (let ((target-ep (get ctx "target_ep" (get ctx "home")))
+        (colonies (get ctx "colonies"))
+        (pins (get ctx "pins"))
+        (gear (get ctx "gear"))
+        (last-ctrl-ts (get ctx "last_ctrl_ts"))
+        (st (get ctx "st"))
+        (threads (max 1 (ces/gear-threads gear)))
+        (tm (get mesh target-ep (map))))
+    (ces/save-status (assoc st "mining" true "threads" threads "action" (str "mining on " target-ep)) o)
+    (let ((mr (ces/mine-one! target-ep wallet threads
+                             (map "timeout_ms" (get o "mine_timeout_ms" 90000)
+                                  "server_key" (get tm "server_key" "")
+                                  "rpc_port" (get tm "rpc_port" 0)
+                                  "on_tick" (fn (_ tk) (_pilot-mine-should-stop? gear last-ctrl-ts tk o))))))
+      (if (or _PILOT_STOP (get mr "stopped" false))
+        (let ((ncfg (ces/load-config o)))
+          (map "mined" 0
+               "mesh" mesh
+               "cfg" ncfg
+               "st" (assoc st "mining" false)))
+        (do
+          (when (get mr "ok" false)
+            (ces-ledger-record-mine! target-ep (get mr "credit" 0) o))
+          (let ((rb (ces/refresh-balance! target-ep wallet mesh o))
+                (nmesh (_ces-maybe-probe-rates! target-ep wallet (get rb "mesh" mesh) (get rb "balance" 0) o))
+                (ncfg (ces/load-config o))
+                (bmap (get ctx "mine_backoff" (map)))
+                (next-bmap (if (get mr "ok" false) (dissoc bmap target-ep) (assoc bmap target-ep (+ (sys/time) 180))))
+                (next-st (ces/build-status ncfg wallet nmesh colonies pins
+                           (map "pilot_running" true "extra_warnings" (ces-list (get ctx "upkeep_warnings" (list))))))
+                (ds (_pilot-maybe-downshift! ncfg nmesh next-st o next-bmap (get ctx "offline_strikes" nil) (get mr "ok" false))))
+            (map "mined" (if (get mr "ok" false) 1 0)
+                 "failed" (not (get mr "ok" false))
+                 "mine_backoff" next-bmap
+                 "mesh" nmesh
+                 "cfg" (get ds "cfg")
+                 "st" (get ds "st"))))))))
+
+(defn _pilot-status-sig (st)
+  (dissoc (if (map? st) st (map)) "updated_s"))
+
+(defn pilot/step! (state & opts-arg)
+  (let ((o (ces-opts opts-arg))
+        (cc (_pilot-consume-control (ces/load-config o) state o))
+        (cfg (get cc "cfg"))
+        (last-ctrl-ts (get cc "last_ctrl_ts"))
+        (boost-ret (get cc "boost_return_gear" ""))
+        (force-sync (get cc "force_sync")))
+    (when (get cc "stop_req")
+      (return (map "stop" true "state" (assoc state "last_ctrl_ts" last-ctrl-ts))))
+    (let ((now (sys/time))
+          (last-sync (get state "last_sync_s" 0))
+          (sync-iv (get o "sync_interval_s" 120))
+          (upkeep-warns (ces-list (get state "upkeep_warnings" (list)))))
+      (when (or force-sync (= last-sync 0) (>= (- now last-sync) sync-iv))
+        (let ((step-gear (str/lower (get cfg "gear" "idle"))))
+          (try
+            (let ((ur (ces/upkeep-pass! (assoc o "pilot_running" true
+                                               "on_tick" (fn (_ tk) (_pilot-mine-should-stop? step-gear last-ctrl-ts tk o)))))
+                  (ws (ces-list (get ur "warnings" (list)))))
+              (set! upkeep-warns ws)
+              (for (w ws) (pilot/log! (str "WARN " w) o)))
+            (catch e (pilot/log! (str "WARN upkeep-pass: " e) o)))
+          (set! last-sync now)))
+      (let ((cc2 (_pilot-consume-control (ces/load-config o)
+                   (assoc state "last_ctrl_ts" last-ctrl-ts "boost_return_gear" boost-ret) o)))
+        (set! cfg (get cc2 "cfg"))
+        (set! last-ctrl-ts (get cc2 "last_ctrl_ts"))
+        (set! boost-ret (get cc2 "boost_return_gear" boost-ret))
+        ; Preserve any resync signal that arrived while upkeep-pass was running!
+        (when (get cc2 "force_sync" false) (set! last-sync 0))
+        (when (get cc2 "stop_req")
+          (return (map "stop" true "state" (map "last_ctrl_ts" last-ctrl-ts
+                                                "last_sync_s" last-sync
+                                                "last_colony_s" (get state "last_colony_s" 0)
+                                                "boost_return_gear" boost-ret
+                                                "upkeep_warnings" upkeep-warns))))
+        (let ((wallet (ces/ensure-wallet o))
+              (mesh (ces/load-mesh o))
+              (colonies (ces/load-colonies o))
+              (pins (ces/load-pins o))
+              (mine-backoff (if (or (get cc "clear_backoff" false) (get cc2 "clear_backoff" false))
+                              (map)
+                              (if (map? (get state "mine_backoff" nil)) (get state "mine_backoff") (map))))
+              (prev-strike-sync (ces-to-int (get state "last_strike_sync_s" 0) 0))
+              (new-probe? (> last-sync prev-strike-sync))
+              (off-strikes (let ((prev-st (if (map? (get state "offline_strikes" nil)) (get state "offline_strikes") (map)))
+                                 (nxt (map)))
+                             (for (ep (keys mesh))
+                               (let ((m (get mesh ep (map))))
+                                 (when (and (map? m) (not (get m "ok" false)))
+                                   (let ((pv (ces-to-int (get prev-st ep 0) 0)))
+                                     (set! nxt (assoc nxt ep (if new-probe? (+ pv 1) (max 1 pv))))))))
+                             nxt))
+              (strike-sync-s (if new-probe? last-sync prev-strike-sync))
+              (built (ces/build-status cfg wallet mesh colonies pins
+                       (map "pilot_running" true "extra_warnings" upkeep-warns)))
+              (ds (_pilot-maybe-downshift! cfg mesh built o mine-backoff off-strikes))
+              (cfg (get ds "cfg"))
+              (st (get ds "st"))
+              (gear (str/lower (get cfg "gear" "idle")))
+              (home (get st "home_endpoint" ""))
+              (mine-ep (_pilot-pick-mine-target mesh gear home o mine-backoff))
+              (mined 0)
+              (mine-attempted false)
+              (last-col (get state "last_colony_s" 0)))
+          (when (or (get ds "downshifted" false) (not (= gear "boost"))) (set! boost-ret ""))
+          (when (and (not _PILOT_STOP) (> (str/len mine-ep) 0))
+            (set! mine-attempted true)
+            (let ((mr (_pilot-mine-round!
+                        (map "home" home "target_ep" mine-ep "colonies" colonies "pins" pins
+                             "gear" gear "last_ctrl_ts" last-ctrl-ts "st" st
+                             "upkeep_warnings" upkeep-warns "mine_backoff" mine-backoff
+                             "offline_strikes" off-strikes)
+                        wallet mesh o)))
+              (set! mined (get mr "mined"))
+              (set! mesh (get mr "mesh"))
+              (set! cfg (get mr "cfg"))
+              (set! st (get mr "st"))
+              (when (map? (get mr "mine_backoff" nil)) (set! mine-backoff (get mr "mine_backoff")))
+              (set! gear (str/lower (get cfg "gear" "idle")))
+              (when (not (= gear "boost")) (set! boost-ret ""))))
+          ; Per-server compute service upkeep: server Y is NEVER gated on home X's fuel_pct!
+          (when (and (not _PILOT_STOP) (>= (- now last-col) 1800) (> (len (keys colonies)) 0))
+            (let ((col-opts (assoc o "on_tick" (fn (_ tk) (_pilot-mine-should-stop? gear last-ctrl-ts tk o)))))
+              (set! colonies (_pilot-upkeep-services! colonies mesh wallet gear col-opts)))
+            (set! last-col now))
+          (let ((sig (_pilot-status-sig st))
+                (prev-sig (get state "last_status_sig" nil))
+                (prev-ws (get state "last_status_write_s" 0))
+                (wrote-s prev-ws))
+            ; Always flush status.json after any attempted mining round so mining:true never lingers on disk!
+            (when (or mine-attempted (not (= sig prev-sig)) (>= (- now prev-ws) 30) (> mined 0))
+              (ces/save-status st o)
+              (set! wrote-s now))
+            (map "stop" _PILOT_STOP "mined" mined "status" st
+                 "state" (map "last_ctrl_ts" last-ctrl-ts
+                              "last_sync_s" last-sync
+                              "last_colony_s" last-col
+                              "boost_return_gear" boost-ret
+                              "upkeep_warnings" upkeep-warns
+                              "mine_backoff" mine-backoff
+                              "offline_strikes" off-strikes
+                              "last_strike_sync_s" strike-sync-s
+                              "last_status_sig" sig
+                              "last_status_write_s" wrote-s))))))))
+
+(defn pilot/init-ctrl-ts (& opts-arg)
+  (let ((o (ces-opts opts-arg))
+        (ctrl (ces/read-control o)))
+    (if (and (map? ctrl) (> (get ctrl "ts" 0) 0))
+      (get ctrl "ts" 0)
+      (sys/time-ms))))
+
+(defn _pilot-reclaim-stale-lock! (lock-path o)
+  ; Serialize stale lockdir reclamation under a short-lived meta-lock to prevent 2-process TOCTOU deletion
+  (when (and (fs/dir? lock-path) (not (pilot/running? o)))
+    (try
+      (fs/with-lock (str lock-path ".reclaim")
+        (fn ()
+          (when (and (fs/dir? lock-path) (not (pilot/running? o)))
+            (let ((ls (try (fs/stat lock-path) (catch _ (map))))
+                  (mt (get ls "mtime" 0)))
+              (when (and (int? mt) (> mt 0) (> (- (sys/time) mt) 10))
+                (try (fs/rm lock-path) (catch _ nil))))))
+        2000)
+      (catch _ nil))))
+
+(defn _pilot-interruptible-sleep! (ms last-ctrl-ts o)
+  (let ((rem (if (and (int? ms) (> ms 0)) ms 0))
+        (woke false))
+    (while (and (> rem 0) (not woke))
+      (if _PILOT_STOP
+        (set! woke true)
+        (let ((ctrl (ces/read-control o)))
+          (if (and (map? ctrl) (> (get ctrl "ts" 0) last-ctrl-ts))
+            (set! woke true)
+            (let ((step (min 250 rem)))
+              (try (sys/sleep step)
+                (catch e
+                  (if (= (to-str e) "__PILOT_STOP__")
+                    (set! woke true)
+                    (error e))))
+              (set! rem (- rem step)))))))
+    woke))
+
+(defn _pilot-serve-locked! (pf my-pid sleep-ms o)
+  (let ((state (map "last_ctrl_ts" (pilot/init-ctrl-ts o)
+                    "last_sync_s" 0 "last_colony_s" 0))
+        (running true)
+        (sleeping false)
+        (reg-id "")
+        (reg-o (_pilot-reg-opts o)))
+    (try (sys/trap "TERM" (fn (_) (set! _PILOT_STOP true) (when sleeping (error "__PILOT_STOP__")))) (catch _ nil))
+    (try (sys/trap "INT"  (fn (_) (set! _PILOT_STOP true) (when sleeping (error "__PILOT_STOP__")))) (catch _ nil))
+    (fs/write-atomic pf (str my-pid "\n"))
+    (let ((pm (_pilot-get-proc!)))
+      (when (map? pm)
+        (try
+          (let ((rec ((get pm "register")
+                      (map "app" "ces-pilot"
+                           "kind" "daemon"
+                           "pid" my-pid
+                           "log" (pilot/log-file o)
+                           "state_dir" (ces/state-dir o)
+                           "info" "CES mesh pilot daemon")
+                      reg-o)))
+            (set! reg-id (get rec "id" "")))
+          (catch _ nil))))
+    (pilot/log! (str "INFO pilot started pid=" my-pid) o)
+    (try
+      (while (and running (not _PILOT_STOP))
+        (let ((res (pilot/step! state o)))
+          (set! state (get res "state" state))
+          (if (or _PILOT_STOP (get res "stop" false))
+            (set! running false)
+            (when (= (get res "mined" 0) 0)
+              (set! sleeping true)
+              (try (_pilot-interruptible-sleep! sleep-ms (get state "last_ctrl_ts" 0) o)
+                (catch e
+                  (if (= (to-str e) "__PILOT_STOP__")
+                    (set! running false)
+                    (error e)))
+                (finally (set! sleeping false)))))))
+      (catch e
+        (pilot/log! (str "ERROR pilot loop: " e) o)
+        (error e))
+      (finally
+        (when (> (str/len reg-id) 0)
+          (let ((pm (_pilot-get-proc!)))
+            (when (map? pm)
+              (try ((get pm "unregister") reg-id reg-o) (catch _ nil)))))
+        (try (ces/rpc-close!) (catch _ nil))
+        (try (sys/trap "TERM" "default") (catch _ nil))
+        (try (sys/trap "INT"  "default") (catch _ nil))))
+    (let ((st (ces/load-status o)))
+      (when (map? st) (ces/save-status (assoc st "pilot_running" false "mining" false) o)))
+    (pilot/log! (str "INFO pilot stopped pid=" my-pid) o)
+    0))
+
+(defn pilot/run-loop (& opts-arg)
+  (let ((o (ces-opts opts-arg))
+        (pf (pilot/pid-file o))
+        (lock-path (path/join (ces/state-dir o) "pilot.lock"))
+        (sleep-ms (get o "loop_sleep_ms" 3000)))
+    (set! _PILOT_STOP false)
+    (let ((pdir (path/dirname pf)))
+      (fs/mkdir pdir)
+      (try (fs/chmod pdir 448) (catch _ nil)))
+    (_pilot-reclaim-stale-lock! lock-path o)
+    (let ((my-pid (sys/pid))
+          (rm-own-pid (fn ()
+                        (when (= (ces-to-int (try (fs/read pf) (catch _ "")) -1) my-pid)
+                          (try (fs/rm pf) (catch _ nil))))))
+      (try
+        (let ((rc (fs/with-lock lock-path (fn () (_pilot-serve-locked! pf my-pid sleep-ms o)) 100)))
+          ; Remove pilot.pid ONLY AFTER pilot.lock is released and ONLY if it still names this PID
+          (rm-own-pid)
+          rc)
+        (catch e
+          (rm-own-pid)
+          (if (str/contains? (to-str e) "timeout acquiring lock")
+            (if (pilot/running? o)
+              0
+              (do (pilot/log! "WARN pilot lock busy with no live pilot" o) 1))
+            (error e)))))))
+
+(when (not (try PILOT_LIB_ONLY (catch _ false)))
+  (let ((argv (sys/args)) (opts (map)) (cmd "") (i 0))
+    (while (< i (len argv))
+      (let ((a (nth argv i)))
+        (cond
+          ((= a "--state-dir")
+           (set! i (+ i 1))
+           (when (>= i (len argv)) (error "pilot.shimu: missing value after --state-dir"))
+           (set! opts (assoc opts "state_dir" (nth argv i))))
+          ((str/starts-with? a "--state-dir=")
+           (set! opts (assoc opts "state_dir" (str/slice a 12 (str/len a)))))
+          ((= cmd "") (set! cmd a))
+          (else nil)))
+      (set! i (+ i 1)))
+    (cond
+      ((= cmd "run")
+       (let ((rc (pilot/run-loop opts)))
+         (when (and (int? rc) (not (= rc 0))) (sys/exit rc))))
+      ((or (= cmd "--help") (= cmd "-h") (= cmd ""))
+       (println "usage: pilot.shimu [--state-dir D] run"))
+      (else
+       (eprintln (str "pilot.shimu: unknown command '" cmd "' (expected 'run')"))
+       (sys/exit 2)))))

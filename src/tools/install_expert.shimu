@@ -194,8 +194,9 @@
           ((and (int? mode) (not (= (bit/and mode 2) 0))) true)
           ((and (int? mode) (= (bit/and mode 16) 0) (int? uid) (int? st-uid)) false)
           (allow-probe
-           (let ((probe (path/join found (str ".shimu_wprobe_" (sys/pid)))))
-             (try (do (fs/write probe "") (fs/rm probe) true) (catch _ false))))
+           (let ((rnd (try (hex/encode-bytes (crypto/random-bytes 6)) (catch _ (to-str (sys/time-ms)))))
+                 (probe (path/join found (str ".shimu_wprobe_" (sys/pid) "_" rnd))))
+             (try (do (fs/mkdir probe) (fs/rm probe) true) (catch _ false))))
           (else false))))))
 
 (defn inst-read-head-text (filepath max-bytes)
@@ -485,6 +486,7 @@
                          "has_native" (or (f-file? (str d "/shimu-native")) (f-file? (str d "/shimu-native.exe")))
                          "has_cc" (f-file? (str d "/shimu-cc"))
                          "has_run" (f-file? (str d "/shimu-run"))
+                         "has_ces" (f-file? (str d "/shimu-ces"))
                          "distro_dir" dd
                          "has_distro" (or (f-dir? (str dd "/base")) (f-dir? (str dd "/ext")))
                          "build_id" (f-bid bid-src))))))))
@@ -716,7 +718,14 @@
 ; ---- Shell PATH Hint Helper ------------------------------------------------
 
 (defn inst/path-hint (bin-dir os shell)
-  (let ((sh-base (str/lower (path/basename (if (str? shell) shell "")))))
+  (let ((sh-base (str/lower (path/basename (if (str? shell) shell ""))))
+        (dq (str/replace
+              (str/replace
+                (str/replace
+                  (str/replace bin-dir "\\" "\\\\")
+                  "\"" "\\\"")
+                "$" "\\$")
+              "`" "\\`")))
     (cond
       ((= os "windows")
        (let ((pq (str/replace bin-dir "'" "''")))
@@ -725,11 +734,11 @@
        (let ((fq (str/replace (str/replace bin-dir "\\" "\\\\") "'" "\\'")))
          (str "Add to your fish PATH:\n  fish_add_path '" fq "'")))
       ((= sh-base "zsh")
-       (str "Add to ~/.zshrc:\n  export PATH=\"" bin-dir ":$PATH\""))
+       (str "Add to ~/.zshrc:\n  export PATH=\"" dq ":$PATH\""))
       ((= sh-base "bash")
-       (str "Add to ~/.bashrc (or ~/.profile):\n  export PATH=\"" bin-dir ":$PATH\""))
+       (str "Add to ~/.bashrc (or ~/.profile):\n  export PATH=\"" dq ":$PATH\""))
       (else
-       (str "Add to ~/.profile:\n  export PATH=\"" bin-dir ":$PATH\"")))))
+       (str "Add to ~/.profile:\n  export PATH=\"" dq ":$PATH\"")))))
 
 ; ---- Report Printer & Interactive Expert Dialogue --------------------------
 
@@ -927,7 +936,7 @@
             (body (str "#!/bin/sh\n"
                        "# shimu-run — Universal file explorer & runner (relocatable pass-by-value install)\n"
                        "_d=${0%/*}; [ \"$_d\" = \"$0\" ] && _d=.\n"
-                       "_d=$(cd -- \"$_d\" 2>/dev/null && pwd || printf '%s' \"$_d\")\n"
+                       "_d=$(CDPATH= cd -- \"$_d\" 2>/dev/null && pwd || printf '%s' \"$_d\")\n"
                        "_h=$_d\n"
                        "if [ ! -f \"$_h/run.shimu\" ]; then\n"
                        "  case $_h in */bin) _p=${_h%/bin}; [ -z \"$_p\" ] && _p=/; [ \"$_p\" = \"/\" ] && _h=/share/shimu || _h=\"$_p/share/shimu\" ;; esac\n"
@@ -939,7 +948,7 @@
 
 (defn inst/remove-stale-copy (entry)
   (let ((d (get entry "dir")) (removed (list)))
-    (for (nm (list "shimu" "shimu.cmd" "shimu-native" "shimu-native.id" "shimu-native.exe" "shimu-cc" "shimu-run"))
+    (for (nm (list "shimu" "shimu.cmd" "shimu-native" "shimu-native.id" "shimu-native.exe" "shimu-cc" "shimu-run" "shimu-ces" "shimu-ces.cmd"))
       (let ((fp (path/join d nm)))
         (when (or (fs/file? fp) (fs/symlink? fp))
           (try (do (fs/rm fp) (set! removed (push removed fp))) (catch _ nil)))))

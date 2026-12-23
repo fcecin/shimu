@@ -96,6 +96,8 @@ static Val *do_mcp_serve_c(Val *tools, Val *opts, Env *env) {
     if (f && !expect_t("mcp/serve description", dv, T_STR)) return V_NIL;
     Val *sv = mget(tv, "schema", &f);
     if (f && !expect_t("mcp/serve schema", sv, T_MAP)) return V_NIL;
+    Val *av = mget(tv, "annotations", &f);
+    if (f && !expect_t("mcp/serve annotations", av, T_MAP)) return V_NIL;
   }
 
   /* Pre-build sorted tools/list JSON payload */
@@ -128,6 +130,15 @@ static Val *do_mcp_serve_c(Val *tools, Val *opts, Env *env) {
         return V_NIL;
       }
     }
+    char *ann_j = NULL;
+    Val *av = mget(tspec, "annotations", &f);
+    if (f) {
+      ann_j = val_to_json(av);
+      if (!ann_j) {
+        free(sch_j); free(sorted_keys); free(init_sb.data); free(list_sb.data);
+        return V_NIL;
+      }
+    }
     if (ti > 0) sb_c(&list_sb, ',');
     sb_s(&list_sb, "{\"name\":");
     sb_push_json_str(&list_sb, tk, strlen(tk));
@@ -135,8 +146,13 @@ static Val *do_mcp_serve_c(Val *tools, Val *opts, Env *env) {
     sb_push_json_str(&list_sb, desc, strlen(desc));
     sb_s(&list_sb, ",\"inputSchema\":");
     sb_s(&list_sb, sch_j ? sch_j : "{\"type\":\"object\",\"properties\":{}}");
+    if (ann_j) {
+      sb_s(&list_sb, ",\"annotations\":");
+      sb_s(&list_sb, ann_j);
+    }
     sb_c(&list_sb, '}');
     free(sch_j);
+    free(ann_j);
   }
   sb_s(&list_sb, "]}");
   free(sorted_keys);
@@ -889,6 +905,7 @@ static Val *call_builtin_net_c(cstr name, Val **args, uz argc, Env *env) {
       int yes = 1;
       (void)setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
       if (bind(s, ai->ai_addr, ai->ai_addrlen) == 0 && listen(s, 64) == 0) {
+        (void)fcntl(s, F_SETFD, FD_CLOEXEC);
         lfd = s; break;
       }
       close(s);
@@ -956,8 +973,17 @@ static Val *call_builtin_net_c(cstr name, Val **args, uz argc, Env *env) {
           }
           continue;
         }
+        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == ECONNABORTED || errno == EPROTO) {
+          continue;
+        }
+        if (errno == EMFILE || errno == ENFILE) {
+          struct timespec slp; slp.tv_sec = 0; slp.tv_nsec = 50000000L;
+          nanosleep(&slp, NULL);
+          continue;
+        }
         break;
       }
+      (void)fcntl(cfd, F_SETFD, FD_CLOEXEC);
       (void)net_set_nonblock_c(cfd);
       char rip[INET6_ADDRSTRLEN]; rip[0] = '\0';
       if (caddr.ss_family == AF_INET)

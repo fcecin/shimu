@@ -65,7 +65,7 @@ extern char **environ;
 #include "shimu_bundled_script.h"
 #endif
 
-#define SHIMU_VERSION  "0.1.1"
+#define SHIMU_VERSION  "0.2.0"
 #define SHIMU_BUILD_ID "@@SHIMU_BUILD_ID@@"
 
 /* ---- String Builder ------------------------------------------------------ */
@@ -607,6 +607,8 @@ static uz g_sh_ex = 0;
 static void dispatch_pending_signals_c(Env *env);
 static void async_reset_child_signals_c(void);
 static void async_cleanup_c(void);
+static int set_ipc_fds_c(cstr spec);
+static void async_close_all_fds_in_fork_c(void);
 static i64 ansi_width_c(cstr s, uz len);
 
 static cstr val_type_name(ValType t) {

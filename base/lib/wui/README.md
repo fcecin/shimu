@@ -2,7 +2,7 @@
 
 A single `.shimu` script owns host logic (`fs/*`, `sqlite/*`, `proc/run`, `gfx/*`, `audio/*`, AI CLIs) while the user's browser renders the interface over an event-driven local WebSocket.
 
-- **Compiled on demand:** the companion RFC 6455 HTTP/WebSocket bridge (`wui_srv.c`) compiles into `~/.cache/shimu/wui/` and is cached by SHA-256.
+- **Compiled on demand:** the shared RFC 6455 HTTP/WebSocket bridge (`base/lib/websrv/websrv.c`) compiles into `~/.cache/shimu/websrv/` and is cached by SHA-256.
 - **Event-driven:** bidirectional WebSocket push via a single-threaded C99 `poll()` loop (`WSAPoll()` on Windows).
 - **No `innerHTML`:** closed widget vocabulary, enum-whitelisted CSS classes, strict `/asset/...` URL allowlists, focus-safe in-place DOM reconciliation, and keyed live Canvas/SVG widgets.
 
@@ -65,7 +65,7 @@ All constructors return plain JSON-encodable `["type", {attrs?}, child*]` lists 
 
 ## Runtime API & Headless Testing
 
-- `(wui/app spec)`: launches `wui_srv` on `127.0.0.1:0` (or `"port"`), opens a frameless Chromium/Chrome/Brave/Edge `--app=URL` window (fallback: `ui/open`), runs the event-driven WebSocket loop, and auto-exits after the last window closes (`grace_ms` default `2000` ms so browser reloads never kill the app; pass `"keep_alive" true` to stay resident).
+- `(wui/app spec)`: launches `websrv` on `127.0.0.1:0` (or `"port"`), opens a frameless Chromium/Chrome/Brave/Edge `--app=URL` window (fallback: `ui/open`), runs the event-driven WebSocket loop, and auto-exits after the last window closes (`grace_ms` default `2000` ms so browser reloads never kill the app; pass `"keep_alive" true` to stay resident).
 - `(wui/driver spec)`: pure-data headless MVU driver (`render`, `dispatch`, `tick`, `model`, `tree`, `toasts`, `assets`, `theme`, `closed?`) for instant unit tests with zero browser or sockets.
 - **Session side effects** (usable inside `init`, `update`, `tick` in both `wui/app` and `wui/driver`):
   - `(wui/push! [tree-or-model])`: immediate WebSocket broadcast mid-handler

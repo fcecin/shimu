@@ -1,0 +1,174 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/ai/ces/ext.shimu — Zero-API-Key CES Mesh AI Device (builtin:think)
+;
+; Implements the shimu AI device contract (`info`, `build-cmd`, `ask`, `reset!`)
+; over `ext/tools/cesh` + `base/lib/ces/ces.shimu`. Zero subscriptions, zero
+; API keys, zero SHIMU_* env vars — fueled automatically via the CES mesh.
+; ============================================================================
+
+(def CES_AI_INFO nil)
+
+(def _CES_AI_LIB_PATH
+  (let ((eh (try EXT_ROOT_HINT (catch _ nil)))
+        (root (cond
+                ((and (str? eh) (> (str/len eh) 0)) (path/dirname eh))
+                ((try (fn? ext/builtin-dir) (catch _ false))
+                 (let ((bd (try (ext/builtin-dir) (catch _ ""))))
+                   (if (and (str? bd) (> (str/len bd) 0)) (path/dirname bd) "")))
+                (else "")))
+        (cands (list (if (> (str/len root) 0) (path/join root "base" "lib" "ces" "ces.shimu") "")
+                     "base/lib/ces/ces.shimu"
+                     (path/join (try (sys/home) (catch _ "")) "base" "lib" "ces" "ces.shimu")))
+        (i 0) (found ""))
+    (while (and (< i (len cands)) (= found ""))
+      (let ((p (nth cands i)))
+        (when (and (> (str/len p) 0) (fs/file? p)) (set! found p)))
+      (set! i (+ i 1)))
+    found))
+
+(when (and (not (try (fn? ces/think) (catch _ false))) (> (str/len _CES_AI_LIB_PATH) 0))
+  (load _CES_AI_LIB_PATH))
+
+(defn ces-ai-lib-loaded? ()
+  (try (fn? ces/think) (catch _ false)))
+
+(defn ces-ai-detect-impl (ctx)
+  (let ((chk (try (ext/check "tools/cesh") (catch _ (map "ready" false))))
+        (det (get chk "detect" (map))))
+    (if (not (get chk "ready" false))
+      (map "ready" false "device" "ces" "modes" (list "print")
+           "detail" "tools/cesh not built yet — run: shimu -x ext install cesh")
+      (map "ready" true
+           "device" "ces"
+           "path" (get det "path" "")
+           "version" (get det "version" "")
+           "modes" (list "print")
+           "capabilities" (list "print" "system")
+           "detail" (str "CES builtin:think via " (get det "path" "tools/cesh"))))))
+
+(defn ces-ai/reset! () (set! CES_AI_INFO nil) true)
+
+(defn ces-ai/info ()
+  (when (nil? CES_AI_INFO) (set! CES_AI_INFO (ces-ai-detect-impl (map))))
+  CES_AI_INFO)
+
+(defn ces-ai-full-prompt (prompt opts)
+  (let ((o (if (map? opts) opts (map)))
+        (raw-sys (get o "system" ""))
+        (sys-s (if (str? raw-sys) (str/trim raw-sys) "")))
+    (if (> (str/len sys-s) 0)
+      (str sys-s "\n\n" prompt)
+      prompt)))
+
+(defn ces-ai/build-cmd (prompt opts)
+  (let ((info (ces-ai/info))
+        (o (if (map? opts) opts (map)))
+        (bin (let ((p (get info "path" ""))) (if (> (str/len p) 0) p "cesh")))
+        (has-ces-lib (try (fn? ces/load-mesh) (catch _ false)))
+        (mesh (if has-ces-lib (ces/load-mesh o) (map)))
+        (think-peers (if (try (fn? ces/healthy-peers) (catch _ false)) (ces/healthy-peers mesh "think") (list)))
+        (raw-srv (get o "server" nil))
+        (has-explicit (and (str? raw-srv) (> (str/len (str/trim raw-srv)) 0))))
+    (when (and (not has-explicit) (= (len think-peers) 0) (not (get o "dry_run" false))
+               (try (fn? ces/refresh-servers!) (catch _ false)))
+      (try (ces/refresh-servers! o) (catch _ nil))
+      (set! mesh (ces/load-mesh o))
+      (set! think-peers (ces/healthy-peers mesh "think")))
+    (let ((dry? (= (get o "dry_run" false) true))
+          (def-srv (cond
+                     ((> (len think-peers) 0) (get (nth think-peers 0) "endpoint" ""))
+                     (dry? (try
+                             (let ((srvs (get (ces/load-servers o) "servers" (map))) (pick ""))
+                               (for (ep (list/sort (keys srvs)))
+                                 (let ((se (get srvs ep (map))))
+                                   (when (and (= pick "") (map? se) (list/contains? (get se "roles" (list)) "think"))
+                                     (set! pick ep))))
+                               pick)
+                             (catch _ "")))
+                     (else "")))
+          (srv-str (if has-explicit (str/trim raw-srv) def-srv))
+          (server (if (try (fn? ces-norm-ep) (catch _ false)) (ces-norm-ep srv-str) (str/lower srv-str)))
+          (wpath (if (try (fn? ces/wallet-path) (catch _ false)) (ces/wallet-path o) ""))
+          (mentry (get mesh server (map)))
+          (skey (get mentry "server_key" ""))
+          (rp (get mentry "rpc_port" 0))
+          (full (ces-ai-full-prompt prompt o))
+          (argv (list bin)))
+      (when (and (not has-explicit) (= server ""))
+        (let ((has-think-role (try
+                                (let ((srvs (get (ces/load-servers o) "servers" (map))) (found false))
+                                  (for (ep (keys srvs))
+                                    (let ((se (get srvs ep (map))))
+                                      (when (and (map? se) (list/contains? (get se "roles" (list)) "think"))
+                                        (set! found true))))
+                                  found)
+                                (catch _ false))))
+          (if has-think-role
+            (error "ai/ces: no server with the 'think' role answered (check connectivity or pass server)")
+            (error "ai/ces: no server has the 'think' role (grant via: shimu -x ces server role <ep> +think, or pass server)"))))
+      (when (if (try (fn? ces/valid-endpoint?) (catch _ false))
+              (not (ces/valid-endpoint? server))
+              (or (not (str? server)) (= (str/trim server) "")
+                  (str/starts-with? (str/trim server) "-") (str/contains? server " ")))
+        (error (str "ai/ces: invalid server '" server "'")))
+      (when (and (map? mentry) (get mentry "server_key_mismatch" false))
+        (error (str "ai/ces: refusing server '" server "' (server_key_mismatch; run: shimu -x ces trust accept-server " server ")")))
+      (when (> (str/len wpath) 0)
+        (set! argv (concat argv (list "-r" wpath "-a" "@0"))))
+      (set! argv (concat argv (list "--server" server)))
+      (when (and (try (fn? ces/hex64?) (catch _ false)) (ces/hex64? skey))
+        (set! argv (concat argv (list "--server-key" skey))))
+      (when (and (int? rp) (> rp 0))
+        (set! argv (concat argv (list "--rpc-port" (to-str rp)))))
+      (set! argv (concat argv (list "think")))
+      (map "device" "ces" "mode" "print" "argv" argv "stdin" full "cwd" "" "env" (map)))))
+
+(defn ces-ai/ask (prompt opts)
+  (when (= (str/trim (to-str (if (nil? prompt) "" prompt))) "")
+    (error "ai/ces: prompt must not be empty"))
+  (let ((o (if (map? opts) opts (map)))
+        (info (ces-ai/info)))
+    (when (and (not (get o "dry_run" false)) (not (get info "ready" false)))
+      (error (str "ai/ces: " (get info "detail" "tools/cesh not ready"))))
+    (let ((plan (ces-ai/build-cmd prompt o)))
+      (if (get o "dry_run" false)
+        (assoc plan "ok" true "dry_run" true)
+        (do
+          (when (not (ces-ai-lib-loaded?))
+            (error "ai/ces: could not load base/lib/ces/ces.shimu"))
+          (let ((full (ces-ai-full-prompt prompt o))
+                (r (ces/think full o))
+                (used-srv (get r "server" ""))
+                (actual-plan (if (> (str/len used-srv) 0)
+                               (ces-ai/build-cmd prompt (assoc o "server" used-srv))
+                               plan)))
+            (map "ok" true "device" "ces" "mode" "print"
+                 "text" (get r "text" "") "code" 0
+                 "server" used-srv
+                 "model" (get r "model" "ces-think")
+                 "argv" (get actual-plan "argv"))))))))
+
+(ext/define (map
+  "name"     "ces"
+  "kind"     "ai"
+  "version"  "0.1.0"
+  "summary"  "Zero-API-key CES mesh AI device (builtin:think via tools/cesh)"
+  "license"  "Unlicense"
+  "upstream" (map "url" "https://github.com/fcecin/ces" "ref" "main")
+  "requires" (list "tools/cesh")
+  "needs"    (list "exec" "fs-read" "fs-write" "net")
+  "detect"   ces-ai-detect-impl
+  "api"      (map "info" ces-ai/info "build-cmd" ces-ai/build-cmd "ask" ces-ai/ask "reset!" ces-ai/reset!)
+  "exports"  (fn (ctx) (set! CES_AI_INFO (ces-ai-detect-impl ctx)) nil)
+  "run"      (fn (ctx args)
+               (cond
+                 ((= (len args) 0)
+                  (println (json/encode (ces-ai/info) true)) 0)
+                 ((or (= (nth args 0) "--help") (= (nth args 0) "-h"))
+                  (println "usage: shimu -x ext run ai/ces [prompt...]") 0)
+                 (else
+                  (let ((r (ces-ai/ask (str/join args " ") (map)))
+                        (txt (get r "text" "")))
+                    (println (if (try (fn? ces/safe-text) (catch _ false)) (ces/safe-text txt) txt))
+                    0))))))

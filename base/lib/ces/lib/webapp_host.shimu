@@ -1,0 +1,1188 @@
+; ============================================================================
+; base/lib/ces/lib/webapp_host.shimu — Brokered Sandboxed Webapp Host, Master
+;                                      IPC Dispatcher & Jailed Process Runner
+;
+; Invariants:
+;   - Untrusted webapp assets are served inside a sandboxed origin-isolated iframe
+;     under `127.0.0.1` with 128-bit single-session auth + Host/Origin CSRF checks.
+;   - MIME types are strictly allowlisted (`_CAP_WEBAPP_MIMES`); path traversal
+;     and NUL bytes fail closed.
+;   - `ces/run-app-broker!` runs child processes strictly jailed with `--allow core`,
+;     cleans up webapp/pilot handles in `finally`, and reaps child on timeout.
+; ============================================================================
+
+; ---- Shared Broker Webapp Helpers (Parallel Reap, Telemetry Sig & Upload Sanitizer) ----
+
+(defn _cap-reap-parallel! (procs deadline-ms)
+  (let ((dl (+ (sys/mono-ms) deadline-ms))
+        (rem procs))
+    (while (and (> (len rem) 0) (< (sys/mono-ms) dl))
+      (let ((nxt (list)))
+        (for (h rem)
+          (let ((wr (try (proc/wait h 5) (catch _ (map "timed_out" false)))))
+            (when (get wr "timed_out" false)
+              (set! nxt (push nxt h)))))
+        (set! rem nxt)))
+    (for (h rem) (try (proc/kill h "KILL") (catch _ nil)))
+    (for (h rem) (try (proc/wait h 250) (catch _ nil)))
+    nil))
+
+(defn _cap-wui-tel-sig (snap)
+  (list (get snap "fuel_pct" 0)
+        (get snap "balance_raw" 0)
+        (get snap "mining" false)
+        (get snap "bootstrap_mining" false)
+        (get snap "threads" 1)
+        (get snap "gear" "OFF")
+        (get snap "servers_healthy" 0)
+        (get snap "servers_total" 0)
+        (get snap "commons_pct" 0)
+        (get snap "warnings_count" 0)
+        (get snap "pilot_mode" "OFF")
+        (get snap "budget_spent" 0)
+        (get snap "home_ep" "")))
+
+(defn _cap-wui-sanitize-files! (raw-files upload-dir)
+  (let ((up-canon (if (and (str? upload-dir) (fs/dir? upload-dir)) (_cap-canon-path upload-dir) ""))
+        (rm-inside (fn (raw-list)
+                     (when (> (str/len up-canon) 0)
+                       (for (ent raw-list)
+                         (when (and (map? ent) (str? (get ent "path" nil)))
+                           (let ((rp (get ent "path")))
+                             (when (not (try (fs/symlink? rp) (catch _ true)))
+                               (let ((cp (try (_cap-strip-trailing-slash (fs/realpath rp)) (catch _ ""))))
+                                 (when (and (> (str/len cp) 0) (not (= cp up-canon)) (_cap-path-within? cp up-canon) (fs/file? cp))
+                                   (try (fs/rm cp) (catch _ nil))))))))))))
+    (cond
+      ((= up-canon "")
+       (map "ok" false "error" "upload directory unavailable"))
+      ((or (not (list? raw-files)) (= (len raw-files) 0) (> (len raw-files) CES_CAP_WEBAPP_MAX_UPLOAD_FILES))
+       (rm-inside (if (list? raw-files) raw-files (list)))
+       (map "ok" false "error" (str "upload must contain 1.." CES_CAP_WEBAPP_MAX_UPLOAD_FILES " files")))
+      (else
+       (let ((validated (list)) (est-total 0) (err nil) (i 0))
+         (while (and (< i (len raw-files)) (nil? err))
+           (let ((f (nth raw-files i)))
+             (if (or (not (map? f)) (not (str? (get f "path" nil))) (= (str/trim (get f "path")) ""))
+               (set! err "upload entry missing file path")
+               (let ((raw-p (get f "path")))
+                 (if (try (fs/symlink? raw-p) (catch _ true))
+                   (set! err "upload rejected: symlink not allowed")
+                   (let ((real-p (try (_cap-strip-trailing-slash (fs/realpath raw-p)) (catch _ ""))))
+                     (if (or (= real-p "") (= real-p up-canon) (not (_cap-path-within? real-p up-canon)))
+                       (set! err "upload rejected: path outside upload directory")
+                       (let ((st (try (fs/stat real-p) (catch _ (map)))))
+                         (if (or (not (get st "exists" false)) (not (= (get st "type" "") "file")))
+                           (set! err "upload rejected: not a regular file")
+                           (let ((sz (ces-to-int (get st "size" -1) -1)))
+                             (if (or (< sz 0) (> sz CES_CAP_WEBAPP_MAX_UPLOAD_BYTES)
+                                     (> (+ est-total sz) CES_CAP_WEBAPP_MAX_UPLOAD_BYTES))
+                               (set! err (str "upload rejected: exceeds " CES_CAP_WEBAPP_MAX_UPLOAD_BYTES " byte total cap"))
+                               (do
+                                 (set! est-total (+ est-total sz))
+                                 (set! validated (push validated (map "real_p" real-p "raw" f))))))))))))))
+           (set! i (+ i 1)))
+         (if (not (nil? err))
+           (do (rm-inside raw-files) (map "ok" false "error" err))
+           (let ((clean (list)) (real-total 0) (j 0))
+             (while (and (< j (len validated)) (nil? err))
+               (let ((v (nth validated j))
+                     (real-p (get v "real_p"))
+                     (f (get v "raw"))
+                     (bs (try (fs/read-bytes real-p 0 (+ CES_CAP_WEBAPP_MAX_UPLOAD_BYTES 1)) (catch _ nil))))
+                 (try (fs/rm real-p) (catch _ nil))
+                 (cond
+                   ((nil? bs)
+                    (set! err "upload rejected: failed to read uploaded file"))
+                   ((or (> (len bs) CES_CAP_WEBAPP_MAX_UPLOAD_BYTES)
+                        (> (+ real-total (len bs)) CES_CAP_WEBAPP_MAX_UPLOAD_BYTES))
+                    (set! err (str "upload rejected: exceeds " CES_CAP_WEBAPP_MAX_UPLOAD_BYTES " byte total cap")))
+                   (else
+                    (let ((raw-nm (ces-str (get f "name" (path/basename real-p)) "upload.bin"))
+                          (bn (ces/safe-text (path/basename raw-nm) true))
+                          (safe-nm (if (> (str/len bn) 0) (str/slice bn 0 (min 128 (str/len bn))) "upload.bin"))
+                          (raw-ty (ces/safe-text (ces-str (get f "type" "application/octet-stream") "application/octet-stream") true))
+                          (safe-ty (if (> (str/len raw-ty) 0) (str/slice raw-ty 0 (min 128 (str/len raw-ty))) "application/octet-stream")))
+                      (set! real-total (+ real-total (len bs)))
+                      (set! clean (push clean (map "name" safe-nm
+                                                   "size" (len bs)
+                                                   "type" safe-ty
+                                                   "data_b64" (b64/encode-bytes bs))))))))
+               (set! j (+ j 1)))
+             (if (not (nil? err))
+               (do (rm-inside raw-files) (map "ok" false "error" err))
+               (map "ok" true "files" clean)))))))))
+
+; ---- Brokered Untrusted "webapp" Capability (Sandboxed Iframe + Outer Shell) ----
+
+(def _CAP_WEBAPP_MIMES
+  (list "text/html" "text/css" "application/javascript" "text/javascript"
+        "application/json" "image/png" "image/jpeg" "image/gif" "image/webp"
+        "image/svg+xml" "image/x-icon" "font/woff2" "font/woff" "font/ttf"
+        "text/plain" "application/wasm"))
+
+(defn _cap-ces-shell-assets ()
+  (let ((wdir (path/join _CES_LIB_DIR "web"))
+        (wa-mod (_cap-get-webapp-mod!)))
+    (map "shimu.js"   ((get wa-mod "sdk_js"))
+         "shell.html" (fs/read (path/join wdir "shell.html"))
+         "shell.css"  (fs/read (path/join wdir "shell.css"))
+         "shell.js"   (fs/read (path/join wdir "shell.js")))))
+
+(def _CES_JSONRPC_MOD nil)
+
+(defn _cap-get-jsonrpc! ()
+  (when (nil? _CES_JSONRPC_MOD)
+    (let ((base-lib (path/dirname _CES_LIB_DIR))
+          (jp (path/join base-lib "jsonrpc" "jsonrpc.shimu")))
+      (when (not (fs/file? jp))
+        (error "app-broker: base/lib/jsonrpc/jsonrpc.shimu not found"))
+      (import jp "_cap_jrpc")
+      (set! _CES_JSONRPC_MOD (map "valid_id"      _cap_jrpc/valid-id?
+                                  "sanitize_id"   _cap_jrpc/sanitize-id
+                                  "notify"        _cap_jrpc/notify
+                                  "result"        _cap_jrpc/result
+                                  "error_resp"    _cap_jrpc/error-resp
+                                  "parse_request" _cap_jrpc/parse-request))))
+  _CES_JSONRPC_MOD)
+
+(defn _cap-get-webapp-mod! ()
+  (when (nil? _CES_WEBAPP_MOD)
+    (let ((base-lib (path/dirname _CES_LIB_DIR))
+          (ws-p (path/join base-lib "websrv" "websrv.shimu"))
+          (wa-p (path/join base-lib "webapp" "webapp.shimu"))
+          (pr-p (path/join base-lib "proc"   "proc.shimu")))
+      (when (not (and (fs/file? ws-p) (fs/file? wa-p) (fs/file? pr-p)))
+        (error "app-broker webapp: base/lib/{websrv,webapp,proc} not found"))
+      (import ws-p "_cap_ws")
+      (import wa-p "_cap_wa")
+      (import pr-p "_cap_pr")
+      (set! _CES_WEBAPP_MOD (map "ensure_server"       _cap_ws/ensure-server
+                                 "open_url"            _cap_ws/open-url
+                                 "sdk_js"              _cap_wa/sdk-js
+                                 "broker_shell_assets" _cap-ces-shell-assets
+                                 "register"            _cap_pr/register!
+                                 "unregister"          _cap_pr/unregister!))))
+  _CES_WEBAPP_MOD)
+
+(defn _cap-html-escape (s)
+  (let ((x (ces/safe-text (ces-str s "") true)))
+    (str/replace
+      (str/replace
+        (str/replace
+          (str/replace
+            (str/replace x "&" "&amp;")
+            "<" "&lt;")
+          ">" "&gt;")
+        "\"" "&quot;")
+      "'" "&#39;")))
+
+(defn _cap-webapp-valid-path? (p)
+  (if (or (not (str? p)) (= (str/len p) 0) (> (str/len p) 256)
+          (not (str/starts-with? p "/"))
+          (str/contains? p "..") (str/contains? p "\\")
+          (str/contains? p " ") (str/contains? p "\t")
+          (str/contains? p "\r") (str/contains? p "\n")
+          (= p "/ws") (= p "/auth") (= p "/upload")
+          (= p "/shimu.js") (= p "/shell.js") (= p "/shell.css"))
+    false
+    (let ((bs (str/to-bytes p)) (ok true) (i 0))
+      (while (and (< i (len bs)) ok)
+        (let ((b (nth bs i)))
+          (when (or (<= b 32) (>= b 127)) (set! ok false)))
+        (set! i (+ i 1)))
+      ok)))
+
+(defn _cap-webapp-clean-mime! (raw)
+  (when (or (not (str? raw)) (= (str/trim raw) "") (> (str/len raw) 128))
+    (error "app-broker webapp: invalid asset MIME type"))
+  (let ((m (str/lower (str/replace (str/replace (str/replace (str/replace (str/trim raw) "\r" "") "\n" "") " " "") "\t" "")))
+        (semi (str/index-of m ";"))
+        (base (if (> semi 0) (str/slice m 0 semi) m))
+        (tail (if (> semi 0) (str/slice m semi (str/len m)) "")))
+    (when (not (list/contains? _CAP_WEBAPP_MIMES base))
+      (error (str "app-broker webapp: forbidden asset MIME '" base "'")))
+    (when (and (> (str/len tail) 0) (not (= tail ";charset=utf-8")))
+      (error (str "app-broker webapp: unsupported MIME parameter '" tail "'")))
+    m))
+
+(defn _cap-webapp-validate-asset! (raw-path raw-mime raw-b64)
+  (when (not (_cap-webapp-valid-path? raw-path))
+    (error (str "app-broker webapp: invalid asset path '" (to-str raw-path) "'")))
+  (let ((mime (_cap-webapp-clean-mime! raw-mime)))
+    (when (not (str? raw-b64))
+      (error "app-broker webapp: asset 'data_b64' must be a base64 string"))
+    (when (> (str/len raw-b64) (+ (* (/ CES_CAP_WEBAPP_MAX_ASSET_ONE 3) 4) 16))
+      (error (str "app-broker webapp: asset '" raw-path "' exceeds 2 MiB cap")))
+    (let ((bs (try (b64/decode-bytes raw-b64) (catch _ nil))))
+      (when (nil? bs)
+        (error (str "app-broker webapp: invalid base64 for asset '" raw-path "'")))
+      (when (> (len bs) CES_CAP_WEBAPP_MAX_ASSET_ONE)
+        (error (str "app-broker webapp: asset '" raw-path "' exceeds 2 MiB cap")))
+      (map "path" raw-path "mime" mime "b64" (b64/encode-bytes bs) "size" (len bs)))))
+
+(defn _cap-valid-cid? (cid)
+  (let ((s (cond ((int? cid) (to-str cid)) ((str? cid) cid) (else ""))))
+    (if (or (= (str/len s) 0) (> (str/len s) 16))
+      false
+      (let ((bs (str/to-bytes s)) (ok true) (i 0))
+        (while (and (< i (len bs)) ok)
+          (let ((b (nth bs i)))
+            (when (or (< b 48) (> b 57)) (set! ok false)))
+          (set! i (+ i 1)))
+        ok))))
+
+(defn _cap-webapp-open-real-backend! (cfg o)
+  (let ((wmod (_cap-get-webapp-mod!))
+        (srv-bin ((get wmod "ensure_server")))
+        (shell-assets ((get wmod "broker_shell_assets")))
+        (upload-dir (get cfg "upload_dir"))
+        (tok (get cfg "token"))
+        (frame-tok (get cfg "frame_token"))
+        (title (get cfg "title" "Shimu CES App"))
+        (keep-alive (get cfg "keep_alive" false))
+        (first-ms (get cfg "first_ms" 0))
+        (init-assets (get cfg "assets" (list)))
+        (srv nil))
+    (try
+      (do
+        (let ((argv (list srv-bin
+                          "--upload-dir" upload-dir
+                          "--max-upload-mb" "1"
+                          "--token-stdin"
+                          "--host" "127.0.0.1"
+                          "--port" "0"
+                          "--grace-ms" "2000")))
+          (when (> first-ms 0) (set! argv (concat argv (list "--first-ms" (to-str first-ms)))))
+          (when keep-alive (set! argv (concat argv (list "--keep-alive" "--reusable-auth"))))
+          (set! srv (proc/spawn argv (map "stderr" "null")))
+          (proc/write srv (str "TOKEN " tok "\n") 5000))
+        (let ((rline (proc/read-line srv 10000)))
+          (when (or (nil? rline) (not (str/starts-with? rline "READY ")))
+            (error (str "app-broker webapp_open: websrv failed to start: " (to-str rline))))
+          (let ((port (ces-to-int (str/trim (str/slice rline 6 (str/len rline))) 0))
+                (origin (str "http://127.0.0.1:" port))
+                (frame-pfx (str "/a/" frame-tok "/"))
+                (frame-base (str origin frame-pfx))
+                (auth-url (str origin "/auth?t=" tok))
+                (base-url (str origin "/"))
+                (write-srv (fn (line)
+                             (when (or (not (str? line)) (str/contains? line "\n") (str/contains? line "\r"))
+                               (error "app-broker webapp: illegal newline in server command"))
+                             (try (proc/write srv (str line "\n") 5000) (catch _ false)))))
+            (when (<= port 0)
+              (error "app-broker webapp_open: invalid websrv port"))
+            ; 1. Strict per-asset CSP policies: outer broker shell vs sandboxed opaque-origin app frame
+            (let ((gw-origins (_cap-allowed-gateway-origins o))
+                  (gw-img-src (if (> (len gw-origins) 0) (str " " (str/join gw-origins " ")) ""))
+                  (shell-csp (str "default-src 'none'; script-src " origin "/shell.js; "
+                                  "style-src " origin "/shell.css; img-src data:; "
+                                  "connect-src " origin "/upload ws://127.0.0.1:" port "/ws; "
+                                  "frame-src " frame-base "; form-action 'none'; "
+                                  "base-uri 'none'; frame-ancestors 'none'"))
+                  (app-csp   (str "sandbox allow-scripts allow-forms; default-src 'none'; "
+                                  "script-src " frame-base " " origin "/shimu.js blob:; "
+                                  "style-src " frame-base " 'unsafe-inline'; "
+                                  "img-src " frame-base " data: blob:" gw-img-src "; "
+                                  "media-src " frame-base " data: blob:; "
+                                  "font-src " frame-base " data:; "
+                                  "connect-src " frame-base "; worker-src blob:; "
+                                  "form-action 'none'; base-uri 'none'; "
+                                  "frame-ancestors " origin))
+                  (sh-html (str/replace
+                             (str/replace (get shell-assets "shell.html") "__SHIMU_FRAME_SRC__" frame-pfx)
+                             "__SHIMU_TITLE__" (_cap-html-escape title))))
+              (write-srv (str "POLICY shell " shell-csp))
+              (write-srv (str "POLICY app " app-csp))
+              (write-srv (str "PREFIX_POLICY " frame-pfx " app public"))
+              ; Outer broker shell assets (cookie-protected, policy=shell)
+              (write-srv (str "ASSET /index.html text/html;charset=utf-8 policy=shell " (b64/encode sh-html)))
+              (write-srv (str "ASSET /shell.css text/css;charset=utf-8 policy=shell " (b64/encode (get shell-assets "shell.css"))))
+              (write-srv (str "ASSET /shell.js application/javascript;charset=utf-8 policy=shell " (b64/encode (get shell-assets "shell.js"))))
+              ; Public browser SDK (accessible by opaque-origin frame via CORS *)
+              (write-srv (str "ASSET /shimu.js application/javascript;charset=utf-8 public " (b64/encode (get shell-assets "shimu.js"))))
+              ; Initial verified app assets under /a/<T>/ (policy=app public)
+              (for (a init-assets)
+                (let ((ap (str "/a/" frame-tok (get a "path"))))
+                  (write-srv (str "ASSET " ap " " (get a "mime") " policy=app public " (get a "b64")))))
+              ; Barrier: guarantee shell + all assets are loaded BEFORE opening browser or READY
+              (write-srv "SYNC init")
+              (let ((synced false) (dl (+ (sys/mono-ms) 10000)))
+                (while (and (not synced) (< (sys/mono-ms) dl))
+                  (let ((rem (max 1 (- dl (sys/mono-ms))))
+                        (sl (try (proc/read-line srv (min 2000 rem))
+                              (catch e
+                                (if (str/contains? (str/lower (to-str e)) "timeout") "__TIMEOUT__" (error e))))))
+                    (when (nil? sl) (error "app-broker webapp_open: websrv exited before SYNCED"))
+                    (when (= sl "SYNCED init") (set! synced true))))
+                (when (not synced) (error "app-broker webapp_open: websrv SYNC timeout"))))
+
+            (map "port" port
+                 "token" tok
+                 "frame_tok" frame-tok
+                 "frame_prefix" frame-pfx
+                 "url" auth-url
+                 "base_url" base-url
+                 "upload_dir" upload-dir
+                 "srv_handle" srv
+                 "send" (fn (cid obj) (write-srv (str "SEND " cid " " (json/encode obj))))
+                 "push" (fn (obj) (write-srv (str "PUSH " (json/encode obj))))
+                 "set_asset" (fn (rel-path mime b64)
+                               (let ((ap (str "/a/" frame-tok rel-path)))
+                                 (if (= mime "-")
+                                   (write-srv (str "ASSET " ap " -"))
+                                   (write-srv (str "ASSET " ap " " mime " policy=app public " b64)))))
+                 "read_line" (fn (ms)
+                               (try (proc/read-line srv ms)
+                                 (catch e
+                                   (let ((es (str/lower (to-str e))))
+                                     (cond
+                                       ((= (to-str e) "__CAP_SIG__") "__SIG__")
+                                       ((or (str/contains? es "timeout") (str/contains? es "timed out"))
+                                        "__TIMEOUT__")
+                                       (else (error e)))))))
+                 "signal_stop" (fn ()
+                                 (write-srv "STOP")
+                                 (try (proc/close-stdin srv) (catch _ nil))
+                                 ; Give websrv up to 80ms to flush the shutdown WS frame to Chrome before SIGTERM
+                                 (let ((wr (try (proc/wait srv 80) (catch _ (map "timed_out" true)))))
+                                   (when (get wr "timed_out" false)
+                                     (try (proc/kill srv "TERM") (catch _ nil))))
+                                 nil)
+                 "close" (fn ()
+                           (write-srv "STOP")
+                           (try (proc/close-stdin srv) (catch _ nil))
+                           (let ((wr (try (proc/wait srv 80) (catch _ (map "timed_out" true)))))
+                             (when (get wr "timed_out" false)
+                               (try (proc/kill srv "TERM") (catch _ nil))
+                               (let ((wr2 (try (proc/wait srv 35) (catch _ (map "timed_out" true)))))
+                                 (when (get wr2 "timed_out" false)
+                                   (try (proc/kill srv "KILL") (catch _ nil))
+                                   (try (proc/wait srv 250) (catch _ nil))))))
+                           nil)))))
+      (catch e
+        (when (not (nil? srv))
+          (try (ces/kill-reap! srv 35) (catch _ nil)))
+        (error e)))))
+
+(defn ces-cap/cleanup-webapp! (ctx & msg-opt)
+  (let ((get-fn (if (map? ctx) (get ctx "webapp_get" nil) nil))
+        (set-fn (if (map? ctx) (get ctx "webapp_set" nil) nil)))
+    (when (and (fn? get-fn) (fn? set-fn))
+      (let ((sess (get-fn)))
+        (when (map? sess)
+          (set-fn nil)
+          (let ((backend (get sess "backend" nil))
+                (pilot-h (get sess "pilot_handle" nil))
+                (updir (get sess "upload_dir" nil))
+                (reg-id (get sess "reg_id" nil))
+                (reg-opts (get sess "reg_opts" (map)))
+                (msg (if (and (> (len msg-opt) 0) (str? (nth msg-opt 0))) (nth msg-opt 0) ""))
+                (real-procs (list))
+                (use-parallel (and (map? backend)
+                                   (fn? (get backend "signal_stop" nil))
+                                   (not (nil? (get backend "srv_handle" nil))))))
+            (when (and (> (str/len msg) 0) (map? backend) (fn? (get backend "push" nil)))
+              (try ((get backend "push") (map "ch" "ui" "u" "shutdown" "text" msg)) (catch _ nil)))
+            (when (and (str? reg-id) (> (str/len reg-id) 0))
+              (try ((get (_cap-get-webapp-mod!) "unregister") reg-id reg-opts) (catch _ nil)))
+            (if use-parallel
+              (do
+                (try ((get backend "signal_stop")) (catch _ nil))
+                (set! real-procs (push real-procs (get backend "srv_handle")))
+                (when (not (nil? pilot-h))
+                  (if (and (map? pilot-h) (fn? (get pilot-h "stop" nil)))
+                    (try ((get pilot-h "stop")) (catch _ nil))
+                    (do
+                      (try (proc/kill pilot-h "TERM") (catch _ nil))
+                      (set! real-procs (push real-procs pilot-h)))))
+                (_cap-reap-parallel! real-procs 35)
+                (when (not (nil? pilot-h))
+                  (try (ces-wui-clear-bootstrap! (get ctx "opts")) (catch _ nil))))
+              (do
+                (when (and (map? backend) (fn? (get backend "close" nil)))
+                  (try ((get backend "close")) (catch _ nil)))
+                (try (ces-wui/session-pilot-stop! pilot-h (get ctx "opts")) (catch _ nil))))
+            (when (and (str? updir) (fs/dir? updir))
+              (try (fs/rm updir) (catch _ nil))))))))
+  nil)
+
+(defn _cap-rand-hex16 ()
+  ; Fail closed if OS CSPRNG is unavailable (never fall back to predictable time/PID hash).
+  (hex/encode-bytes (crypto/random-bytes 16)))
+
+(defn _cap-handle-webapp-open (ctx params)
+  (let ((o (get ctx "opts"))
+        (pol (get ctx "policy"))
+        (get-sess (get ctx "webapp_get"))
+        (set-sess (get ctx "webapp_set")))
+    (when (not (ces-cap/check-cap pol "webapp"))
+      (error "app-broker webapp_open: missing capability 'webapp'"))
+    (when (not (nil? (get-sess)))
+      (error "app-broker webapp_open: webapp session already open"))
+    (let ((raw-title (get params "title" "Shimu CES App"))
+          (raw-no    (get params "no_open" false))
+          (raw-ka    (get params "keep_alive" false))
+          (raw-as    (get params "assets" (map))))
+      (when (or (not (str? raw-title)) (> (str/len raw-title) 128))
+        (error "app-broker webapp_open: 'title' must be a string <= 128 chars"))
+      (when (not (bool? raw-no))
+        (error "app-broker webapp_open: 'no_open' must be a boolean"))
+      (when (not (bool? raw-ka))
+        (error "app-broker webapp_open: 'keep_alive' must be a boolean"))
+      (when (not (map? raw-as))
+        (error "app-broker webapp_open: 'assets' must be a map"))
+      (let ((title (ces/safe-text raw-title true))
+            (ks (keys raw-as))
+            (val-assets (list))
+            (asset-sizes (map))
+            (total-bytes 0))
+        (when (> (len ks) CES_CAP_WEBAPP_MAX_ASSETS)
+          (error (str "app-broker webapp_open: too many assets (max " CES_CAP_WEBAPP_MAX_ASSETS ")")))
+        (for (k ks)
+          (let ((ent (get raw-as k)))
+            (when (not (map? ent))
+              (error (str "app-broker webapp_open: asset '" (to-str k) "' must be an object {mime, data_b64}")))
+            (let ((va (_cap-webapp-validate-asset! k (get ent "mime" nil) (get ent "data_b64" nil))))
+              (set! total-bytes (+ total-bytes (get va "size")))
+              (when (> total-bytes CES_CAP_WEBAPP_MAX_ASSET_TOTAL)
+                (error "app-broker webapp_open: total assets exceed 8 MiB cap"))
+              (set! val-assets (push val-assets va))
+              (set! asset-sizes (assoc asset-sizes (get va "path") (get va "size"))))))
+        (let ((no-open (or (get ctx "no_open" false) raw-no))
+              (keep-alive (or (get ctx "keep_alive" false) raw-ka))
+              (tok (_cap-rand-hex16))
+              (frame-tok (_cap-rand-hex16))
+              (ready-file (get ctx "ready_file" ""))
+              (log-file (get ctx "log_file" ""))
+              (run-dir (get ctx "run_dir" ""))
+              (reg-opts (if (> (str/len run-dir) 0) (map "run_dir" run-dir) (map)))
+              (man (get ctx "manifest" nil))
+              (app-name (let ((an (get ctx "app_name" "")))
+                          (cond
+                            ((> (str/len an) 0) an)
+                            ((and (map? man) (> (str/len (ces-str (get man "name" ""))) 0)) (ces-str (get man "name")))
+                            (else "ces-app"))))
+              (upload-dir (fs/mktemp "shimu_ces_wa_up_" true))
+              (backend nil)
+              (pilot-h nil)
+              (reg-id nil))
+          (try
+            (do
+              (fs/mkdir upload-dir)
+              (try (fs/chmod upload-dir 448) (catch _ nil))
+              (let ((cfg (map "title" title "no_open" no-open "keep_alive" keep-alive
+                              "first_ms" (get ctx "first_ms" 0)
+                              "ready_file" ready-file
+                              "upload_dir" upload-dir "token" tok "frame_token" frame-tok
+                              "assets" val-assets)))
+                (if (fn? _CES_WEBAPP_BACKEND)
+                  (set! backend (_CES_WEBAPP_BACKEND "open" cfg))
+                  (set! backend (_cap-webapp-open-real-backend! cfg o))))
+              (when (not keep-alive)
+                (set! pilot-h (ces-wui/session-pilot-ensure! nil (assoc o "bootstrap_zero" true))))
+              (let ((eff-updir (ces-str (get backend "upload_dir" upload-dir) upload-dir))
+                    (snap (ces-wui/telemetry-snapshot (assoc o "_wallet_obj" (get ctx "wallet"))
+                                                      (get ctx "budget")
+                                                      (not (nil? pilot-h))))
+                    (port (ces-to-int (get backend "port" 0) 0))
+                    (auth-url (ces-str (get backend "url" (str "http://127.0.0.1:" port "/auth?t=" tok))))
+                    (base-url (ces-str (get backend "base_url" (str "http://127.0.0.1:" port "/")))))
+                ; Self-register in plain-process registry (~/.shimu/run/) before READY
+                (when (and (get ctx "register_webapp" true) (not (fn? _CES_WEBAPP_BACKEND)))
+                  (let ((wmod (_cap-get-webapp-mod!))
+                        (rrec ((get wmod "register")
+                               (map "app" app-name
+                                    "title" title
+                                    "kind" "webapp"
+                                    "broker" "ces"
+                                    "host" "127.0.0.1"
+                                    "port" port
+                                    "url" auth-url
+                                    "base_url" base-url
+                                    "opened_once" (and (get ctx "will_open" true) (not raw-no))
+                                    "launch_key" (get ctx "launch_key" "")
+                                    "state_dir" (ces/state-dir o)
+                                    "log" log-file)
+                               reg-opts)))
+                    (set! reg-id (get rrec "id"))))
+                ; Emit READY to detached launcher OR open browser directly in foreground mode
+                (cond
+                  ((> (str/len ready-file) 0)
+                   (fs/write-atomic ready-file (str "READY " auth-url "\n") "0600"))
+                  (no-open
+                   (eprintln (str "WEBAPP: listening at " auth-url)))
+                  ((not (nil? _CES_URL_OPENER))
+                   (try (_CES_URL_OPENER auth-url o) (catch _ nil)))
+                  (else
+                   (eprintln (str "WEBAPP: " title " -> " base-url))
+                   (try ((get (_cap-get-webapp-mod!) "open_url") auth-url (map)) (catch _ nil))))
+                (let ((sess (map "backend" backend
+                                 "upload_dir" eff-updir
+                                 "title" title
+                                 "keep_alive" keep-alive
+                                 "pilot_handle" pilot-h
+                                 "snap" snap
+                                 "sig" (_cap-wui-tel-sig snap)
+                                 "asset_sizes" asset-sizes
+                                 "asset_total" total-bytes
+                                 "clients" 0
+                                 "port" port
+                                 "url" auth-url
+                                 "base_url" base-url
+                                 "reg_id" reg-id
+                                 "reg_opts" reg-opts)))
+                  (set-sess sess)
+                  (let ((hook (get ctx "on_webapp_open" nil)))
+                    (when (fn? hook)
+                      (hook (map "port" port "url" auth-url "base_url" base-url
+                                 "frame_prefix" (get backend "frame_prefix" "")
+                                 "upload_dir" eff-updir "token" tok "title" title "reg_id" reg-id))))
+                  (map "ok" true "port" port "url" auth-url "base_url" base-url))))
+            (catch e
+              (set-sess nil)
+              (when (and (str? reg-id) (> (str/len reg-id) 0))
+                (try ((get (_cap-get-webapp-mod!) "unregister") reg-id reg-opts) (catch _ nil)))
+              (when (and (map? backend) (fn? (get backend "close" nil)))
+                (try ((get backend "close")) (catch _ nil)))
+              (try (ces-wui/session-pilot-stop! pilot-h o) (catch _ nil))
+              (when (and (str? upload-dir) (fs/dir? upload-dir))
+                (try (fs/rm upload-dir) (catch _ nil)))
+              (error e))))))))
+
+(defn _cap-handle-webapp-asset (ctx params)
+  (let ((pol (get ctx "policy"))
+        (get-sess (get ctx "webapp_get"))
+        (set-sess (get ctx "webapp_set")))
+    (when (not (ces-cap/check-cap pol "webapp"))
+      (error "app-broker webapp_asset: missing capability 'webapp'"))
+    (let ((sess (get-sess)))
+      (when (not (map? sess))
+        (error "app-broker webapp_asset: no active webapp session"))
+      (let ((p (get params "path" ""))
+            (rm (= (get params "remove" false) true))
+            (set-asset-fn (get (get sess "backend") "set_asset" nil))
+            (sizes (get sess "asset_sizes" (map)))
+            (cur-total (get sess "asset_total" 0)))
+        (when (not (_cap-webapp-valid-path? p))
+          (error (str "app-broker webapp_asset: invalid asset path '" (to-str p) "'")))
+        (if rm
+          (let ((old-sz (get sizes p 0)))
+            (when (fn? set-asset-fn) (set-asset-fn p "-" ""))
+            (set! sess (assoc sess "asset_sizes" (dissoc sizes p)
+                                   "asset_total" (max 0 (- cur-total old-sz))))
+            (set-sess sess)
+            (map "ok" true "path" p "removed" true))
+          (let ((va (_cap-webapp-validate-asset! p (get params "mime" nil) (get params "data_b64" nil)))
+                (old-sz (get sizes p 0))
+                (new-cnt (if (has? sizes p) (len (keys sizes)) (+ (len (keys sizes)) 1)))
+                (new-tot (+ (- cur-total old-sz) (get va "size"))))
+            (when (> new-cnt CES_CAP_WEBAPP_MAX_ASSETS)
+              (error (str "app-broker webapp_asset: too many assets (max " CES_CAP_WEBAPP_MAX_ASSETS ")")))
+            (when (> new-tot CES_CAP_WEBAPP_MAX_ASSET_TOTAL)
+              (error "app-broker webapp_asset: total assets exceed 8 MiB cap"))
+            (when (fn? set-asset-fn)
+              (set-asset-fn (get va "path") (get va "mime") (get va "b64")))
+            (set! sess (assoc sess "asset_sizes" (assoc sizes (get va "path") (get va "size"))
+                                   "asset_total" new-tot))
+            (set-sess sess)
+            (map "ok" true "path" (get va "path") "size" (get va "size"))))))))
+
+(defn _cap-handle-webapp-push (ctx params)
+  (let ((pol (get ctx "policy"))
+        (sess ((get ctx "webapp_get"))))
+    (when (not (ces-cap/check-cap pol "webapp"))
+      (error "app-broker webapp_push: missing capability 'webapp'"))
+    (when (not (map? sess))
+      (error "app-broker webapp_push: no active webapp session"))
+    (let ((ev (get params "event" nil)))
+      (when (or (not (str? ev)) (= (str/len ev) 0) (> (str/len ev) 128)
+                (str/starts-with? (str/lower ev) "__shimu:"))
+        (error "app-broker webapp_push: invalid event name"))
+      (let ((jrpc (_cap-get-jsonrpc!))
+            (frame (map "ch" "app" "body" ((get jrpc "notify") ev (get params "data" nil))))
+            (enc (json/encode frame)))
+        (when (> (str/len enc) CES_CAP_WEBAPP_MAX_MSG)
+          (error "app-broker webapp_push: payload exceeds 512 KiB cap"))
+        ((get (get sess "backend") "push") frame)
+        (map "ok" true)))))
+
+(defn _cap-handle-webapp-reply (ctx params)
+  (let ((pol (get ctx "policy"))
+        (sess ((get ctx "webapp_get")))
+        (jrpc (_cap-get-jsonrpc!)))
+    (when (not (ces-cap/check-cap pol "webapp"))
+      (error "app-broker webapp_reply: missing capability 'webapp'"))
+    (when (not (map? sess))
+      (error "app-broker webapp_reply: no active webapp session"))
+    (let ((cid (get params "cid" nil))
+          (rid (get params "id" nil)))
+      (when (or (not (_cap-valid-cid? cid)) (not ((get jrpc "valid_id") rid)))
+        (error "app-broker webapp_reply: invalid 'cid' or missing 'id'"))
+      (let ((body (if (and (has? params "error") (not (nil? (get params "error" nil))))
+                    (let ((err (get params "error")))
+                      (if (map? err)
+                        ((get jrpc "error_resp") rid
+                         (get err "code" "E_APP")
+                         (get err "message" (get err "msg" "call failed"))
+                         (get err "data" nil))
+                        ((get jrpc "error_resp") rid "E_APP" (to-str err))))
+                    ((get jrpc "result") rid (get params "result" nil))))
+            (frame (map "ch" "app" "body" body))
+            (enc (json/encode frame)))
+        (when (> (str/len enc) CES_CAP_WEBAPP_MAX_MSG)
+          (error "app-broker webapp_reply: payload exceeds 512 KiB cap"))
+        ((get (get sess "backend") "send") (to-str cid) frame)
+        (map "ok" true)))))
+
+(defn _cap-handle-webapp-upload-reply (ctx params)
+  (let ((pol (get ctx "policy"))
+        (sess ((get ctx "webapp_get"))))
+    (when (not (ces-cap/check-cap pol "webapp"))
+      (error "app-broker webapp_upload_reply: missing capability 'webapp'"))
+    (when (not (map? sess))
+      (error "app-broker webapp_upload_reply: no active webapp session"))
+    (let ((cid (get params "cid" nil))
+          (uid (get params "id" nil)))
+      (when (or (not (_cap-valid-cid? cid)) (nil? uid))
+        (error "app-broker webapp_upload_reply: invalid 'cid' or missing 'id'"))
+      (let ((frame (if (and (has? params "error") (not (nil? (get params "error"))))
+                     (map "ch" "app_up" "id" uid "error" (get params "error"))
+                     (map "ch" "app_up" "id" uid "result" (get params "result" nil))))
+            (enc (json/encode frame)))
+        (when (> (str/len enc) CES_CAP_WEBAPP_MAX_MSG)
+          (error "app-broker webapp_upload_reply: payload exceeds 512 KiB cap"))
+        ((get (get sess "backend") "send") (to-str cid) frame)
+        (map "ok" true)))))
+
+(defn _cap-webapp-push-telemetry! (ctx sess0 emit-fn only-if-changed)
+  (let ((o (get ctx "opts"))
+        (set-sess (get ctx "webapp_set"))
+        (snap0 (ces-wui/telemetry-snapshot (assoc o "_wallet_obj" (get ctx "wallet"))
+                                           (get ctx "budget")
+                                           (ces-wui/handle-alive? (get sess0 "pilot_handle"))))
+        (snap (assoc snap0 "trusted_gateways" (_cap-allowed-gateway-origins o)))
+        (sig (str (_cap-wui-tel-sig snap0) "|" (str/join (get snap "trusted_gateways" (list)) ","))))
+    (if (and only-if-changed (= sig (get sess0 "sig")))
+      sess0
+      (let ((sess (assoc sess0 "snap" snap "sig" sig)))
+        (set-sess sess)
+        (emit-fn (map "ch" "ui" "u" "telemetry" "data" snap))
+        sess))))
+
+(defn _cap-webapp-handle-ui-msg! (ctx sess0 cid msg send-fn push-fn)
+  (let ((o (get ctx "opts"))
+        (pol (get ctx "policy"))
+        (sess sess0)
+        (u (get msg "u" "")))
+    (cond
+      ((= u "hello")
+       (set! sess (assoc sess "clients" (max 1 (get sess "clients" 0))))
+       (set! sess (_cap-webapp-push-telemetry! ctx sess (fn (f) (send-fn cid f)) false)))
+      ((= u "gear")
+       (let ((gr (ces-wui/set-gear! (get msg "gear" "") (get sess "pilot_handle") o)))
+         (if (get gr "ok" false)
+           (do
+             (set! sess (assoc sess "pilot_handle" (get gr "pilot_handle")))
+             (set! sess (_cap-webapp-push-telemetry! ctx sess push-fn false))
+             (push-fn (map "ch" "ui" "u" "toast" "level" "ok" "text" (str "Mining gear -> " (get gr "gear")))))
+           (send-fn cid (map "ch" "ui" "u" "toast" "level" "error" "text" (get gr "error" "invalid gear"))))))
+      ((= u "open_url")
+       (try
+         (do
+           (when (not (ces-cap/check-cap pol "open-url"))
+             (error "app missing 'open-url' capability"))
+           (let ((url (ces-cap/validate-url (get msg "url" "") (assoc o "allow_pct" true))))
+             (if (not (nil? _CES_URL_OPENER))
+               (_CES_URL_OPENER url o)
+               ((get (_cap-get-webapp-mod!) "open_url") url (map)))))
+         (catch e
+           (send-fn cid (map "ch" "ui" "u" "toast" "level" "error" "text" (_cap-clean-err e))))))
+      (else nil))
+    sess))
+
+(defn _cap-webapp-dispatch-line! (ctx sess0 line send-fn push-fn)
+  (let ((o (get ctx "opts"))
+        (set-sess (get ctx "webapp_set"))
+        (sess sess0)
+        (result nil))
+    (cond
+      ((nil? line)
+       (ces-cap/cleanup-webapp! ctx)
+       (set! result (map "type" "closed")))
+      ((= line "__TIMEOUT__") nil)
+      ((str/starts-with? line "OPEN ")
+       (let ((cid (str/trim (str/slice line 5 (str/len line))))
+             (prev-c (get sess "clients" 0)))
+         (set! sess (assoc sess "clients" (+ prev-c 1)))
+         ; Re-ensure session pilot if resuming from 0 tabs under keep_alive
+         (when (and (= prev-c 0) (nil? (get sess "pilot_handle" nil)))
+           (set! sess (assoc sess "pilot_handle" (ces-wui/session-pilot-ensure! nil (assoc o "bootstrap_zero" true)))))
+         (set-sess sess)
+         (set! sess (_cap-webapp-push-telemetry! ctx sess (fn (f) (send-fn cid f)) false))))
+      ((str/starts-with? line "CLOSE ")
+       (let ((parts (str/split (str/trim (str/slice line 6 (str/len line))) " ")))
+         (when (>= (len parts) 2)
+           (let ((nc (max 0 (ces-to-int (nth parts 1) 0))))
+             (set! sess (assoc sess "clients" nc))
+             ; At 0 tabs under keep_alive, stop session pilot immediately so it doesn't refuel unattended
+             (when (and (= nc 0) (get sess "keep_alive" false) (not (nil? (get sess "pilot_handle" nil))))
+               (try (ces-wui/session-pilot-stop! (get sess "pilot_handle") o) (catch _ nil))
+               (set! sess (assoc sess "pilot_handle" nil)))
+             (set-sess sess)))))
+      ((= line "IDLE")
+       (when (not (get sess "keep_alive" false))
+         (ces-cap/cleanup-webapp! ctx)
+         (set! result (map "type" "closed"))))
+      ((str/starts-with? line "MSG ")
+       (let ((rest (str/slice line 4 (str/len line)))
+             (sp (str/index-of rest " ")))
+         (when (> sp 0)
+           (let ((cid (str/slice rest 0 sp))
+                 (raw (str/slice rest (+ sp 1) (str/len rest)))
+                 (msg (ces-parse-json-safe raw)))
+             (when (map? msg)
+               (let ((ch (get msg "ch" "")))
+                 (cond
+                   ; Untamperable outer broker shell UI actions
+                   ((= ch "ui")
+                    (set! sess (_cap-webapp-handle-ui-msg! ctx sess cid msg send-fn push-fn)))
+                   ; Sandboxed app JSON-RPC 2.0 call
+                   ((= ch "app")
+                    (let ((jrpc (_cap-get-jsonrpc!))
+                          (body (get msg "body" nil))
+                          (pr ((get jrpc "parse_request") body)))
+                      (cond
+                        ((and (get pr "ok" false) (not (get pr "is_notification" false)) (not (nil? (get pr "id" nil))))
+                         (set! result (map "type" "rpc"
+                                           "cid" cid
+                                           "id" (get pr "id")
+                                           "method" (get pr "method")
+                                           "params" (get pr "params" (map)))))
+                        ((and (map? body) (has? body "id") (not (nil? (get pr "id" nil))))
+                         (send-fn cid (map "ch" "app"
+                                           "body" ((get jrpc "error_resp") (get pr "id")
+                                                   (get pr "code" -32600)
+                                                   (get pr "message" "invalid JSON-RPC 2.0 request")))))
+                        (else nil))))
+                   ; Sandboxed app file upload (sanitized strictly inside private upload_dir)
+                   ((= ch "app_up")
+                    (let ((uid (get msg "id" nil))
+                          (fraw (get msg "file" nil))
+                          (sr (_cap-wui-sanitize-files!
+                                (if (map? fraw) (list fraw) (list))
+                                (get sess "upload_dir"))))
+                      (if (and (get sr "ok" false) (> (len (get sr "files" (list))) 0))
+                        (set! result (map "type" "upload"
+                                          "cid" cid
+                                          "id" uid
+                                          "file" (nth (get sr "files") 0)))
+                        (send-fn cid (map "ch" "app_up" "id" uid
+                                          "error" (map "code" "E_UPLOAD" "msg" (get sr "error" "upload rejected")))))))
+                   (else nil))))))))
+      (else nil))
+    (map "sess" sess "result" result)))
+
+(defn _cap-handle-webapp-next-event (ctx params)
+  (let ((pol (get ctx "policy"))
+        (get-sess (get ctx "webapp_get")))
+    (when (not (ces-cap/check-cap pol "webapp"))
+      (error "app-broker webapp_next_event: missing capability 'webapp'"))
+    (let ((sess (get-sess)))
+      (when (not (map? sess))
+        (error "app-broker webapp_next_event: no active webapp session"))
+      (let ((raw-to (get params "timeout_ms" 0)))
+        (when (or (not (int? raw-to)) (< raw-to 0) (> raw-to 600000))
+          (error "app-broker webapp_next_event: 'timeout_ms' must be an integer in 0..600000"))
+        (let ((backend (get sess "backend"))
+              (send-fn (get backend "send"))
+              (push-fn (get backend "push"))
+              (read-fn (get backend "read_line"))
+              (tel-iv (max 50 (ces-to-int (get ctx "webapp_tel_interval_ms" (get ctx "wui_tel_interval_ms" 200)) 200)))
+              (deadline (if (> raw-to 0) (+ (sys/mono-ms) raw-to) 0))
+              (last-tel (sys/mono-ms))
+              (trapped-int false)
+              (trapped-term false)
+              (sig-hit false)
+              (term-sig false)
+              (restore-int (if (get ctx "inherit_tty" false) "ignore" "default"))
+              (restore-term (get ctx "restore_term" "default"))
+              (on-term (get ctx "on_term" nil))
+              (in-read false)
+              (result nil))
+          (try
+            (do
+              (try (do (sys/trap "INT"  (fn (_) (set! sig-hit true) (when in-read (error "__CAP_SIG__")))) (set! trapped-int true)) (catch _ nil))
+              (try (do (sys/trap "TERM" (fn (_) (set! sig-hit true) (set! term-sig true) (when in-read (error "__CAP_SIG__")))) (set! trapped-term true)) (catch _ nil))
+              (while (nil? result)
+                (if sig-hit
+                  (do
+                    (when (and term-sig (fn? on-term)) (on-term))
+                    (ces-cap/cleanup-webapp! ctx "Session interrupted — you may close this tab.")
+                    (set! result (map "type" "closed")))
+                  (let ((slice-ms (if (> raw-to 0)
+                                    (let ((rem (- deadline (sys/mono-ms))))
+                                      (if (<= rem 0) 0 (min 50 rem)))
+                                    50)))
+                    (if (and (> raw-to 0) (<= slice-ms 0))
+                      (set! result (map "type" "timeout"))
+                      (let ((line (do (set! in-read true)
+                                      (try (read-fn slice-ms)
+                                        (catch e
+                                          (if (= (to-str e) "__CAP_SIG__") "__SIG__" (error e)))
+                                        (finally (set! in-read false))))))
+                        (if (or sig-hit (= line "__SIG__"))
+                          nil
+                          (do
+                            (let ((dr (_cap-webapp-dispatch-line! ctx sess line send-fn push-fn)))
+                              (set! sess (get dr "sess"))
+                              (set! result (get dr "result")))
+                            (when sig-hit
+                              (when (and term-sig (fn? on-term)) (on-term))
+                              (ces-cap/cleanup-webapp! ctx "Session interrupted — you may close this tab.")
+                              (set! result (map "type" "closed")))
+                            ; Periodic live telemetry refresh (pushes only when signature changes)
+                            (when (and (nil? result) (not sig-hit) (> (get sess "clients" 0) 0))
+                              (let ((now-ms (sys/mono-ms)))
+                                (when (>= (- now-ms last-tel) tel-iv)
+                                  (set! last-tel now-ms)
+                                  (set! sess (_cap-webapp-push-telemetry! ctx sess push-fn true)))))
+                            (when (and (nil? result) (not sig-hit) (> raw-to 0) (>= (sys/mono-ms) deadline))
+                              (set! result (map "type" "timeout"))))))))))
+              result)
+            (finally
+              (when trapped-int
+                (try (sys/trap "INT" restore-int) (catch _ nil)))
+              (when trapped-term
+                (try (sys/trap "TERM" restore-term) (catch _ nil))))))))))
+
+(defn _cap-handle-webapp-close (ctx params)
+  (let ((pol (get ctx "policy"))
+        (raw-msg (get params "message" "Application closed — you may close this tab.")))
+    (when (not (ces-cap/check-cap pol "webapp"))
+      (error "app-broker webapp_close: missing capability 'webapp'"))
+    (when (or (not (str? raw-msg)) (> (str/len raw-msg) 256))
+      (error "app-broker webapp_close: 'message' must be a string <= 256 chars"))
+    (ces-cap/cleanup-webapp! ctx (ces/safe-text raw-msg true))
+    (map "ok" true)))
+
+(defn _cap-err-code (msg)
+  (let ((m (str/lower (ces-str msg ""))))
+    (cond
+      ((str/contains? m "unknown ipc method") "UNKNOWN_METHOD")
+      ((str/contains? m "session spend cap") "BUDGET_EXCEEDED")
+      ((or (str/contains? m "missing capability")
+           (str/contains? m "missing explicit capability")
+           (str/contains? m "capability denied")
+           (str/contains? m "access denied")
+           (str/contains? m "refusing to")
+           (str/contains? m "refusing private")
+           (str/contains? m "server_key_mismatch")
+           (str/contains? m "conflicts with target authority")
+           (str/contains? m "forbidden")
+           (str/contains? m "outside your personal")
+           (str/contains? m "not in local healthy mesh")
+           (str/contains? m "not a trusted healthy server")
+           (str/contains? m "not in trusted servers.json")
+           (str/contains? m "trusted_only")
+           (str/contains? m "untrusted")
+           (str/contains? m "only https://")
+           (str/contains? m "path traversal")
+           (str/contains? m "only deploy personal"))
+       "CAP_DENIED")
+      ((or (str/contains? m "missing required")
+           (str/contains? m "invalid ")
+           (str/contains? m "must be ")
+           (str/contains? m "must not ")
+           (str/contains? m "must contain")
+           (str/contains? m "must equal ")
+           (str/contains? m "is required")
+           (str/contains? m "exceeds ")
+           (str/contains? m "does not match")
+           (str/contains? m "expected ")
+           (str/contains? m "already open")
+           (str/contains? m "no active webapp")
+           (str/contains? m "too many ")
+           (str/contains? m "unknown widget")
+           (str/contains? m "requires string")
+           (str/contains? m "malformed "))
+       "BAD_REQUEST")
+      (else "BROKER_ERROR"))))
+
+(defn _cap-err-obj (code msg)
+  (map "code" code "message" (_cap-clean-err msg)))
+
+(defn _cap-method-spend-hint (method p)
+  ; Returns {spend?: bool, est_raw: int} for methods that mutate wallet balance on CES.
+  ; Read-only calls (service_call with value=0, shared_service_call with tip=0, etc.) return spend?=false (0 overhead).
+  (cond
+    ((= method "shared_service_call")
+     (let ((tip (max 0 (ces-to-int (get p "tip" 0) 0))))
+       (map "spend" (> tip 0) "est" tip)))
+    ((= method "service_call")
+     (let ((v (max 0 (ces-to-int (if (has? p "value") (get p "value") (get p "tip_raw" 0)) 0))))
+       (map "spend" (> v 0) "est" v)))
+    ((= method "service_fund")
+     (let ((a (max 0 (ces-to-int (get p "amount" 0) 0))))
+       (map "spend" (> a 0) "est" a)))
+    ((= method "cas_deposit")
+     (let ((a (max 0 (ces-to-int (get p "amount" (get p "target_raw" 0)) 0))))
+       (map "spend" (> a 0) "est" a)))
+    ((or (= method "publish") (= method "publish_renew") (= method "cas_seal")
+         (= method "name_claim") (= method "service_alias") (= method "head_put")
+         (= method "ensure_service") (= method "shared_service_ensure"))
+     (map "spend" true "est" (max 0 (ces-to-int (get p "deposit" 0) 0))))
+    (else (map "spend" false "est" 0))))
+
+(defn _cap-emit-predicted-spend! (ctx est-raw)
+  (try
+    (when (> est-raw 0)
+      (let ((get-sess (get ctx "webapp_get" nil)))
+        (when (fn? get-sess)
+          (let ((sess (get-sess)))
+            (when (and (map? sess) (> (get sess "clients" 0) 0))
+              (let ((snap (get sess "snap" nil))
+                    (push-fn (get (get sess "backend" (map)) "push" nil)))
+                (when (and (map? snap) (fn? push-fn) (int? (get snap "balance_raw" nil)))
+                  (let ((cur-b (get snap "balance_raw" 0)))
+                    (when (>= cur-b est-raw)
+                      (let ((pred-b (max 0 (- cur-b est-raw)))
+                            (wm (max 1 (ces-to-int (get snap "watermark_raw" CES_DEFAULT_WATERMARK) CES_DEFAULT_WATERMARK)))
+                            (pred-pct (max 0 (min 100 (ces-to-int (/ (* pred-b 100) wm) 0))))
+                            (psnap (assoc snap "balance_raw" pred-b "fuel_pct" pred-pct "predicted" true)))
+                        (push-fn (map "ch" "ui" "u" "telemetry" "data" psnap))))))))))))
+    (catch _ nil)))
+
+(defn _cap-reconcile-spend! (ctx res p)
+  (try
+    (let ((o (get ctx "opts"))
+          (wallet (get ctx "wallet"))
+          (ep-cand (cond
+                     ((and (map? res) (> (str/len (ces-str (get res "endpoint" ""))) 0)) (ces-str (get res "endpoint" "")))
+                     ((> (str/len (ces-str (get p "endpoint" ""))) 0) (ces-str (get p "endpoint" "")))
+                     (else (ces-str (get (ces/load-servers o) "home" "")))))
+          (new-bal nil))
+      (when (and (> (str/len ep-cand) 0) (ces/valid-endpoint? ep-cand))
+        (let ((rf (try (ces/refresh-balance! ep-cand wallet (ces/load-mesh o) o) (catch _ nil))))
+          (when (and (map? rf) (int? (get rf "balance" nil)))
+            (set! new-bal (get rf "balance")))))
+      ; Immediately push authoritative telemetry to connected browser shell (no 120s pilot lag!)
+      (let ((get-sess (get ctx "webapp_get" nil)))
+        (when (fn? get-sess)
+          (let ((sess (get-sess)))
+            (when (and (map? sess) (> (get sess "clients" 0) 0))
+              (let ((push-fn (get (get sess "backend" (map)) "push" nil)))
+                (when (fn? push-fn)
+                  (try (_cap-webapp-push-telemetry! ctx sess push-fn false) (catch _ nil))))))))
+      ; If spend dropped home balance below watermark while pilot is running, wake pilot immediately (<=250ms)
+      (when (int? new-bal)
+        (let ((cfg (ces/load-config o))
+              (gear (str/lower (ces-str (get cfg "gear" "idle") "idle")))
+              (wm (ces-to-int (get cfg "watermark_raw" CES_DEFAULT_WATERMARK) CES_DEFAULT_WATERMARK)))
+          (when (and (not (= gear "off")) (< new-bal wm) (ces-wui/pilot-running? o))
+            (ces/write-control (map "cmd" "wake") o)))))
+    (catch _ nil)))
+
+(defn ces-cap/dispatch! (ctx method params)
+  ; Dispatch one broker IPC method with capability, budget, and output/error guards.
+  ; Returns {ok: true, result: {...}} or {ok: false, error: {code, message}}.
+  (let ((p (if (map? params) params (map)))
+        (sh (_cap-method-spend-hint method p))
+        (will-spend? (get sh "spend" false))
+        (est-spend (get sh "est" 0))
+        ; Never freeze a live interactive browser webapp inside synchronous multi-minute PoW mining;
+        ; fail fast and let the background pilot refill fuel while the UI and fuel meter stay live.
+        (live-web? (let ((gs (get ctx "webapp_get" nil)))
+                     (if (fn? gs)
+                       (let ((s (gs))) (and (map? s) (> (get s "clients" 0) 0)))
+                       false)))
+        (ectx (if live-web?
+                (assoc ctx "opts" (assoc (get ctx "opts") "no_mine" true))
+                ctx))
+        (cap-lim (cond
+                   ((or (= method "read_arg_file") (= method "cas_get") (= method "webapp_next_event"))
+                    CES_CAP_ARG_FILE_WIRE_JSON)
+                   ((= method "app_state_get")
+                    (+ CES_CAP_MAX_APP_STATE_BYTES 16384))
+                   (else CES_CAP_MAX_JSON))))
+    (when (and will-spend? (> est-spend 0))
+      (_cap-emit-predicted-spend! ctx est-spend))
+    (try
+      (let ((res
+              (cond
+                ((= method "app_info")               (_cap-handle-app-info ectx))
+                ((= method "ensure_service")         (_cap-handle-ensure-service ectx p))
+                ((= method "service_resolve")        (_cap-handle-service-resolve ectx p))
+                ((= method "service_call")           (_cap-handle-service-call ectx p))
+                ((= method "service_fund")           (_cap-handle-service-fund ectx p))
+                ((= method "service_alias")          (_cap-handle-service-alias ectx p))
+                ((= method "service_url")            (_cap-handle-service-url ectx p))
+                ((= method "service_destroy")        (_cap-handle-service-destroy ectx p))
+                ((= method "resolve_logical")        (_cap-handle-resolve-logical ectx p))
+                ((= method "publish")                (_cap-handle-publish ectx p))
+                ((= method "publish_renew")          (_cap-handle-publish-renew ectx p))
+                ((= method "publish_rm")             (_cap-handle-publish-rm ectx p))
+                ((= method "fetch")                  (_cap-handle-fetch ectx p))
+                ((= method "whois")                  (_cap-handle-whois ectx p))
+                ((= method "open_url")               (_cap-handle-open-url ectx p))
+                ((= method "read_arg_file")          (_cap-handle-read-arg-file ectx p))
+                ((= method "cas_get")                (_cap-handle-cas-get ectx p))
+                ((= method "cas_stat")               (_cap-handle-cas-stat ectx p))
+                ((= method "cas_seal")               (_cap-handle-cas-seal ectx p))
+                ((= method "cas_deposit")            (_cap-handle-cas-deposit ectx p))
+                ((= method "head_get")               (_cap-handle-head-get ectx p))
+                ((= method "head_put")               (_cap-handle-head-put ectx p))
+                ((= method "shared_service_ensure")  (_cap-handle-shared-service-ensure ectx p))
+                ((= method "shared_service_call")    (_cap-handle-shared-service-call ectx p))
+                ((= method "servers_list")           (_cap-handle-servers-list ectx p))
+                ((= method "app_state_get")          (_cap-handle-app-state-get ectx p))
+                ((= method "app_state_put")          (_cap-handle-app-state-put ectx p))
+                ((= method "name_claim")             (_cap-handle-name-claim ectx p))
+                ((= method "webapp_open")         (_cap-handle-webapp-open ectx p))
+                ((= method "webapp_asset")        (_cap-handle-webapp-asset ectx p))
+                ((= method "webapp_push")         (_cap-handle-webapp-push ectx p))
+                ((= method "webapp_reply")        (_cap-handle-webapp-reply ectx p))
+                ((= method "webapp_upload_reply") (_cap-handle-webapp-upload-reply ectx p))
+                ((= method "webapp_next_event")   (_cap-handle-webapp-next-event ectx p))
+                ((= method "webapp_close")        (_cap-handle-webapp-close ectx p))
+                (else (error (str "app-broker: unknown IPC method '" (to-str method) "'"))))))
+        (when will-spend?
+          (_cap-reconcile-spend! ctx res p))
+        (ces-cap/enforce-cap (map "ok" true "result" res) cap-lim))
+      (catch e
+        (when (and will-spend? (> est-spend 0))
+          (_cap-reconcile-spend! ctx nil p))
+        (let ((ce (_cap-clean-err e)))
+          (map "ok" false "error" (_cap-err-obj (_cap-err-code ce) ce)))))))
+
+; ---- IPC App Broker Process Runner (`ces/run-app-broker!`) ----
+
+(defn _cap-drain-stdout-nonblock (h)
+  ; Drain buffered child stdout lines when inherit_tty=false so >64 KiB stdout never deadlocks IPC
+  (let ((more true) (n 0))
+    (while (and more (< n 64))
+      (let ((ol (try (proc/read-line h 1) (catch _ false))))
+        (if (or (nil? ol) (= ol false))
+          (set! more false)
+          (set! n (+ n 1)))))))
+
+(defn ces/run-app-broker! (app-path app-args & opts-arg)
+  ; Spawn a jailed Shimu app child with `--allow "core" --ipc-fds 3,4` and serve
+  ; capability-checked JSON-lines IPC requests until child EOF; return child exit code.
+  (let ((o (ces-opts opts-arg))
+        (aargs (ces-list app-args))
+        (insp (ces/inspect-app-file app-path)))
+    (when (and (get insp "is_bundle" false) (not (nil? (get insp "error" nil))))
+      (error (str "ces/run-app-broker!: invalid app manifest in " app-path ": " (get insp "error"))))
+    (let ((raw-fs-root (ces-str (get o "fs_root" "")))
+          (fs-root (if (> (str/len raw-fs-root) 0) (ces-cap/validate-fs-root! raw-fs-root o) "")))
+      (let ((pol-opts (map))
+            (man-caps (if (get insp "is_bundle" false) (get insp "capabilities" (list)) (list))))
+        (when (has? o "max_spend") (set! pol-opts (assoc pol-opts "max_spend" (get o "max_spend"))))
+        (when (has? o "grants")    (set! pol-opts (assoc pol-opts "grants"    (get o "grants"))))
+        (let ((policy (ces-cap/parse-caps man-caps pol-opts))
+              (inherit-tty (not (= (get o "inherit_tty" true) false)))
+              (term-hit false)
+              (term-handler (fn (_) (set! term-hit true) (error "app-broker: terminated by SIGTERM")))
+              (ctx (ces-cap/make-context policy
+                     (assoc o "manifest" (get insp "manifest" nil)
+                              "app_args" aargs
+                              "inherit_tty" inherit-tty
+                              "restore_term" term-handler
+                              "on_term" (fn () (set! term-hit true)))))
+              (shimu-bin (let ((sb (ces-str (get o "shimu_bin" ""))))
+                           (if (> (str/len sb) 0) sb (ces-shimu-bin))))
+              (raw-allow (ces-str (get o "allow" "")))
+              (eff-allow (if (> (str/len raw-allow) 0) raw-allow "core"))
+              (deny-caps (ces-str (get o "deny" "")))
+              (cmd (list shimu-bin "--allow" eff-allow "--ipc-fds" "3,4")))
+          (when (> (str/len deny-caps) 0) (set! cmd (concat cmd (list "--deny" deny-caps))))
+          (when (> (str/len fs-root) 0)   (set! cmd (concat cmd (list "--fs-root" fs-root))))
+          (set! cmd (concat cmd (list "--" app-path) aargs))
+          (let ((spawn-opts (if inherit-tty
+                              (map "ipc" true "inherit_tty" true)
+                              (map "ipc" true "stderr" (ces-str (get o "stderr" "null") "null"))))
+                (h (proc/spawn cmd spawn-opts))
+                (trapped-int false)
+                (trapped-term false)
+                (aborted false))
+            (try
+              (do
+                (when inherit-tty
+                  (try (do (sys/trap "INT" "ignore") (set! trapped-int true)) (catch _ nil)))
+                (try (do (sys/trap "TERM" term-handler) (set! trapped-term true)) (catch _ nil))
+                (let ((running true)
+                      (ipc-to (if inherit-tty 0 50)))
+                  (while (and running (not term-hit))
+                    (when (not inherit-tty) (_cap-drain-stdout-nonblock h))
+                    (let ((line (try (proc/ipc-read-line h ipc-to)
+                                  (catch e (map "__err" (to-str e))))))
+                      (cond
+                        (term-hit (error "app-broker: terminated by SIGTERM"))
+                        ((nil? line) (set! running false))
+                        ((map? line)
+                         (let ((emsg (get line "__err" "ipc read error")))
+                           (if (and (not inherit-tty)
+                                    (or (str/contains? emsg "timed out") (str/contains? emsg "timeout")))
+                             (_cap-drain-stdout-nonblock h)
+                             (do
+                               (let ((jrpc (_cap-get-jsonrpc!)))
+                                 (try
+                                   (proc/ipc-write h (str (json/encode ((get jrpc "error_resp") nil "IPC_ERROR" emsg)) "\n") 5000)
+                                   (catch _ nil)))
+                               (set! running false)))))
+                        (else
+                         (let ((jrpc (_cap-get-jsonrpc!))
+                               (req (ces-parse-json-safe line))
+                               (reply
+                                 (if (nil? req)
+                                   ((get jrpc "error_resp") nil -32700 "app-broker: malformed JSON-RPC 2.0 request" (map "code" "BAD_REQUEST"))
+                                   (let ((pr ((get jrpc "parse_request") req)))
+                                     (if (not (get pr "ok" false))
+                                       (let ((is-legacy (and (map? req) (not (has? req "jsonrpc")) (str? (get req "method" nil))))
+                                             (emsg (if is-legacy
+                                                     "app-broker: missing jsonrpc \"2.0\" (rebuild or reinstall this app bundle with current shimu)"
+                                                     (str "app-broker: " (get pr "message" "malformed JSON-RPC 2.0 request")))))
+                                         ((get jrpc "error_resp") (get pr "id" nil) (get pr "code" -32600)
+                                          emsg
+                                          (map "code" "BAD_REQUEST")))
+                                       (let ((dr (ces-cap/dispatch! ctx (get pr "method") (get pr "params" (map))))
+                                             (rid (get pr "id" nil)))
+                                         (if (get pr "is_notification" false)
+                                           nil
+                                           (if (get dr "ok" false)
+                                             ((get jrpc "result") rid (get dr "result" nil))
+                                             (let ((eo (get dr "error" (map))))
+                                               ((get jrpc "error_resp") rid
+                                                (get eo "code" "BROKER_ERROR")
+                                                (get eo "message" "failed")))))))))))
+                           (when term-hit (error "app-broker: terminated by SIGTERM"))
+                           (when (not (nil? reply))
+                             (let ((wrote (try (do (proc/ipc-write h (str (json/encode reply) "\n") 5000) true)
+                                               (catch _ false))))
+                               (when (not wrote) (set! running false)))))))))))
+              (catch e
+                (set! aborted true)
+                (ces/kill-reap! h)
+                (when (not term-hit) (error e)))
+              (finally
+                (try (ces-cap/cleanup-webapp! ctx) (catch _ nil))
+                (try (proc/ipc-close h) (catch _ nil))
+                (when trapped-int
+                  (try (sys/trap "INT" "default") (catch _ nil)))
+                (when trapped-term
+                  (try (sys/trap "TERM" "default") (catch _ nil)))))
+            (if aborted
+              143
+              (do
+                (when (not inherit-tty)
+                  ; Drain any remaining child stdout cleanly before bounded proc/wait
+                  (let ((draining true) (dl (+ (sys/mono-ms) 5000)))
+                    (while (and draining (< (sys/mono-ms) dl))
+                      (let ((ol (try (proc/read-line h 200) (catch _ nil))))
+                        (when (nil? ol) (set! draining false))))))
+                (let ((wr (try (proc/wait h 5000) (catch _ (map "timed_out" true)))))
+                  (if (get wr "timed_out" false)
+                    (do (ces/kill-reap! h) 1)
+                    (get wr "code" 1)))))))))))
+

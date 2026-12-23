@@ -52,9 +52,9 @@
                         "compilers/zig" "compilers/tcc" "compilers/fpc" "compilers/nasm"
                         "lang/python" "lang/node" "lang/ruby" "lang/perl" "lang/lua"
                         "libs/tvision" "libs/sqlite" "libs/raylib" "libs/sdl-bgi"
-                        "ai/claude" "ai/codex" "ai/agy"
+                        "ai/claude" "ai/codex" "ai/agy" "ai/ces"
                         "games/freedoom"
-                        "tools/ffmpeg" "tools/git" "tools/jq" "tools/imagemagick" "tools/graphviz"))
+                        "tools/cesh" "tools/ffmpeg" "tools/git" "tools/jq" "tools/imagemagick" "tools/graphviz"))
             (k 0))
         (while (< k (len expected))
           (let ((eid (nth expected k)))
@@ -65,10 +65,14 @@
     (let ((p1 (ext/check "python"))
           (p2 (ext/check "lang/python"))
           (tv (ext/check "libs/tvision"))
-          (sq (ext/check "libs/sqlite")))
+          (sq (ext/check "libs/sqlite"))
+          (ch (ext/check "tools/cesh"))
+          (ac (ext/check "ai/ces")))
       (check "short and qualified python ids match" (get p1 "id") (get p2 "id"))
       (check "tvision requires cxx" (get (nth (get tv "requires") 0) "name") "cxx")
-      (check "sqlite requires cc"   (get (nth (get sq "requires") 0) "name") "cc"))
+      (check "sqlite requires cc"   (get (nth (get sq "requires") 0) "name") "cc")
+      (check "cesh requires cxx"    (get (nth (get ch "requires") 0) "name") "cxx")
+      (check "ai/ces requires cesh" (get (nth (get ac "requires") 0) "name") "cesh"))
 
     (def TEST_SRC_DIR (path/join TMP "src"))
     (fs/mkdir TEST_SRC_DIR)
@@ -221,7 +225,62 @@
             (catch e (ext/close db) (error e)))
           (ext/close db))))
 
-    ; 9. tools/git, tools/jq, tools/imagemagick (only test git rev when inside a git checkout)
+    ; 9. tools/cesh (managed data-dir build detection, CLI passthrough, script capture; never scrapes host PATH)
+    (when (not (ext/is-win?))
+      (let ((bd (ext/builtin-dir))
+            (launcher (path/join (path/dirname bd) "shimu"))
+            (bin (if (fs/file? launcher) launcher (sys/which "shimu")))
+            (cesh-home (path/join TMP "cesh-home"))
+            (cesh-data (path/join cesh-home "_data" "cesh"))
+            (cesh-build (path/join cesh-data "build"))
+            (decoy-dir (path/join TMP "cesh-decoy-path"))
+            (orig-path (env/get "PATH" ""))
+            (base-env (map "SHIMU_HOME" (path/dirname bd)
+                           "SHIMU_EXT_HOME" cesh-home
+                           "SHIMU_EXT_PATH" ""
+                           "SHIMU_ALLOW_LOCAL_EXT" "0")))
+        ; Even with a decoy `cesh` on PATH, detect stays false until built into data_dir
+        (fs/mkdir decoy-dir)
+        (fs/write (path/join decoy-dir "cesh") "#!/bin/sh\necho DECOY\n")
+        (fs/chmod (path/join decoy-dir "cesh") "0755")
+        (let ((env-with-decoy (assoc base-env "PATH" (str decoy-dir ":" orig-path)))
+              (chk-script (str "(load " (json/encode _TEST_EXT_LIB) ") "
+                               "(println (json/encode (ext/check \"tools/cesh\")))")))
+          (let ((r0 (proc/run (list bin "-e" chk-script) (map "env" env-with-decoy))))
+            (let ((c0 (json/parse (get r0 "out"))))
+              (check "cesh ignores decoy on PATH when not built" (get c0 "ready") false)
+              (check "cesh detail points to install cesh"
+                     (str/contains? (get (get c0 "detect" (map)) "detail" "") "install cesh") true)))
+          ; Place built binary + version stamp in shimu's managed _data/cesh/build/cesh
+          (fs/mkdir cesh-build)
+          (let ((built (path/join cesh-build "cesh")))
+            (fs/write built (str "#!/bin/sh\nset -eu\n"
+                                 "printf 'argc=%s\\n' \"$#\"\nfor arg do printf '<%s>\\n' \"$arg\"; done\n"
+                                 "cat\nprintf 'diagnostic' >&2\nexit 37\n"))
+            (fs/chmod built "0755")
+            (fs/write (path/join cesh-data "version.txt") "cesh test-rev\n")
+            (let ((opts (map "stdin" "piped input\n" "env" env-with-decoy))
+                  (cli (list bin (path/join bd "ext.shimu") "run" "cesh")))
+              (let ((r1 (proc/run (list bin "-e" chk-script) (map "env" env-with-decoy))))
+                (let ((c1 (json/parse (get r1 "out"))))
+                  (check "cesh detects managed data_dir binary" (get c1 "ready") true)
+                  (check "cesh detects version.txt" (get (get c1 "detect" (map)) "version" "") "cesh test-rev")))
+              (let ((r (proc/run (concat cli (list "--quiet" "a b" "--" "" "*")) opts)))
+                (check "cesh argv and stdin" (get r "out") "argc=5\n<--quiet>\n<a b>\n<-->\n<>\n<*>\npiped input\n")
+                (check "cesh stderr" (get r "err") "diagnostic")
+                (check "cesh exit status" (get r "code") 37)
+                (check "cesh with no arguments" (get (proc/run cli opts) "out") "argc=0\npiped input\n"))
+              (let ((script (str "(load " (json/encode _TEST_EXT_LIB) ") "
+                                 "(println (json/encode (ext/invoke \"tools/cesh\" \"run\" (list \"ping\") (map \"stdin\" \"data\"))))"))
+                    (r (proc/run (list bin "-e" script) opts)))
+                (check "cesh script capture" (json/parse (get r "out"))
+                       (map "code" 37 "out" "argc=1\n<ping>\ndata" "err" "diagnostic"))))))))
+
+    (when (get (ext/check "tools/cesh") "ready" false)
+      (let ((vr (ext/invoke "cesh" "run" (list "--version") (map "stdin" ""))))
+        (check "tools/cesh built binary --version exits 0" (get vr "code") 0)))
+
+    ; 10. tools/git, tools/jq, tools/imagemagick (only test git rev when inside a git checkout)
     (when (and (get (ext/check "tools/git") "ready" false) (fs/exists? ".git"))
       (check "tools/git rev returns short hash" (> (str/len (ext/invoke "git" "rev" ".")) 4) true)
       (check "tools/git log returns structured commits" (> (len (ext/invoke "git" "log" "." 3)) 0) true))

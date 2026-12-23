@@ -1,0 +1,237 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lib/websrv/websrv.shimu — Shared C99 WebSocket/HTTP Server & Detach Layer
+;
+; Shared foundation used by both base/lib/wui/ (declarative widgets) and
+; base/lib/webapp/ (full HTML/CSS/JS local apps & brokered app frames).
+;
+; Exports:
+;   websrv/base-dir        () -> directory containing websrv.c
+;   websrv/ensure-server   () -> cached compiled websrv executable path
+;   websrv/find-chromium   () -> chromium/chrome/brave/edge binary or nil
+;   websrv/open-url        (url [opts]) -> opens browser in its own detached session
+;   websrv/open-window     (url width height app-mode profile-dir) -> legacy wui wrapper
+;   websrv/detach-exec!    (cmd-argv opts) -> launches host detached, waits for READY
+;   websrv/stop-procs!     (procs [deadline-ms]) -> parallel TERM -> deadline -> KILL
+; ============================================================================
+
+(def _websrv-self-dir
+  (let ((sd (sys/script-dir)))
+    (if (and (str? sd) (> (str/len sd) 0)) sd "")))
+
+(defn base-dir ()
+  (let ((home (try (sys/home) (catch _ ""))))
+    (cond
+      ((and (> (str/len _websrv-self-dir) 0) (fs/file? (path/join _websrv-self-dir "websrv.c")))
+       _websrv-self-dir)
+      ((and (str? home) (> (str/len home) 0)
+            (fs/file? (path/join home "base" "lib" "websrv" "websrv.c")))
+       (path/join home "base" "lib" "websrv"))
+      ((fs/file? "base/lib/websrv/websrv.c") (path/abs "base/lib/websrv"))
+      (else (error "websrv: base/lib/websrv/websrv.c not found")))))
+
+(defn _websrv-in-shared-tmp? (p)
+  (let ((s (str/replace (path/norm p) "\\" "/")))
+    (or (= s "/tmp") (str/starts-with? s "/tmp/")
+        (= s "/var/tmp") (str/starts-with? s "/var/tmp/")
+        (= s "/private/tmp") (str/starts-with? s "/private/tmp/")
+        (= s "/dev/shm") (str/starts-with? s "/dev/shm/"))))
+
+(def _websrv-fallback-cache nil)
+
+(defn _websrv-cache-dir ()
+  (let ((xdg (env/get "XDG_CACHE_HOME" ""))
+        (h   (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (let ((dir (cond
+                 ((and (path/abs? xdg) (not (_websrv-in-shared-tmp? xdg)))
+                  (path/join xdg "shimu" "websrv"))
+                 ((and (path/abs? h) (not (_websrv-in-shared-tmp? h)))
+                  (path/join h ".cache" "shimu" "websrv"))
+                 (else
+                  (when (or (not (str? _websrv-fallback-cache))
+                            (not (fs/dir? _websrv-fallback-cache)))
+                    (set! _websrv-fallback-cache (fs/mktemp "shimu_websrv_cache_" true)))
+                  _websrv-fallback-cache))))
+      (fs/mkdir dir)
+      dir)))
+
+(defn ensure-server ()
+  (let ((bdir (base-dir))
+        (src-path (path/join bdir "websrv.c"))
+        (os-tag (sys/os))
+        (cdir (_websrv-cache-dir)))
+    (cc/build (map
+      "src"       src-path
+      "cache"     "websrv"
+      "cache_dir" cdir
+      "opt"       "-O2"
+      "std"       "c99"
+      "libs"      (if (= os-tag "windows") (list "ws2_32" "advapi32") (list))
+      "defines"   (if (= os-tag "windows") (list) (list "_POSIX_C_SOURCE=200809L"))))))
+
+; ---- Detached Browser Window / Tab Launcher --------------------------------
+; Starts the browser in its own session (setsid / nohup) so Ctrl-C under --fg
+; NEVER signals or closes the user's browser!
+
+(defn find-chromium ()
+  (let ((os-tag (sys/os)))
+    (cond
+      ((= os-tag "macos")
+       (let ((cands (list
+               "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+               "/Applications/Chromium.app/Contents/MacOS/Chromium"
+               "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+               "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"))
+             (found nil))
+         (for (p cands) (when (and (nil? found) (fs/file? p)) (set! found p)))
+         found))
+      ((= os-tag "windows")
+       (let ((cands (list "msedge" "chrome" "brave" "chromium")) (found nil))
+         (for (b cands)
+           (when (nil? found)
+             (let ((w (sys/which b))) (when (str? w) (set! found w)))))
+         found))
+      (else
+       (let ((cands (list "chromium" "chromium-browser" "google-chrome" "google-chrome-stable"
+                          "brave-browser" "microsoft-edge" "microsoft-edge-stable"))
+             (found nil))
+         (for (b cands)
+           (when (nil? found)
+             (let ((w (sys/which b))) (when (str? w) (set! found w)))))
+         found)))))
+
+(defn _websrv-spawn-detached-posix (cmd-argv)
+  (let ((has-setsid (not (nil? (sys/which "setsid")))))
+    (if has-setsid
+      (try (proc/run (concat (list "sh" "-c" "setsid \"$@\" </dev/null >/dev/null 2>&1 &" "_") cmd-argv)
+                     (map "timeout_ms" 4000))
+           (catch _ nil))
+      (try (proc/run (concat (list "sh" "-c" "nohup \"$@\" </dev/null >/dev/null 2>&1 &" "_") cmd-argv)
+                     (map "timeout_ms" 4000))
+           (catch _ nil)))))
+
+(defn _websrv-open-system-browser (url)
+  (let ((os-tag (sys/os)))
+    (cond
+      ((= os-tag "windows")
+       (try (ui/open url) (catch _ nil)))
+      ((= os-tag "macos")
+       (_websrv-spawn-detached-posix (list "open" url)))
+      (else
+       (let ((xo (sys/which "xdg-open")))
+         (if (str? xo)
+           (_websrv-spawn-detached-posix (list xo url))
+           (try (ui/open url) (catch _ nil))))))))
+
+(defn open-window (url width height app-mode profile-dir)
+  (let ((cr (if app-mode (find-chromium) nil)))
+    (if (str? cr)
+      (let ((args (list (str "--app=" url)
+                        (str "--window-size=" width "," height)
+                        "--no-first-run"
+                        "--no-default-browser-check"
+                        "--new-window")))
+        (when (and (str? profile-dir) (> (str/len profile-dir) 0))
+          (set! args (push args (str "--user-data-dir=" profile-dir))))
+        (if (= (sys/os) "windows")
+          (try
+            (let ((sp (detach-spawn! (concat (list cr) args) (map "log_file" "NUL"))))
+              (when (not (get sp "ok" false)) (_websrv-open-system-browser url)))
+            (catch _ (_websrv-open-system-browser url)))
+          (_websrv-spawn-detached-posix (concat (list cr) args))))
+      (_websrv-open-system-browser url))))
+
+(defn open-url (url & opt-arg)
+  (let ((opts (if (and (> (len opt-arg) 0) (map? (nth opt-arg 0))) (nth opt-arg 0) (map)))
+        (app-mode (get opts "app_window" false))
+        (width    (get opts "width" 1180))
+        (height   (get opts "height" 780))
+        (prof-dir (get opts "profile_dir" nil)))
+    (if app-mode
+      (open-window url width height true prof-dir)
+      (_websrv-open-system-browser url))))
+
+; ---- Portable Background Detach Launcher -----------------------------------
+; Spawns `cmd-argv` in its own OS session (setsid / DETACHED_PROCESS), redirects
+; stdio to `log_file`, and blocks until either:
+;   - host atomically writes `ready_file` -> returns {ok: true, ready: <line>}
+;   - host exits early -> forwards host log to stderr, returns {ok: false, code: <rc>}
+;   - Ctrl-C / timeout -> kills host process group cleanly, zero orphans!
+
+(defn detach-exec! (cmd-argv opts)
+  (let ((srv-bin    (ensure-server))
+        (ready-file (get opts "ready_file"))
+        (log-file   (get opts "log_file"))
+        (timeout-ms (get opts "timeout_ms" 30000)))
+    (when (or (not (str? ready-file)) (= (str/len ready-file) 0))
+      (error "websrv/detach-exec!: requires 'ready_file'"))
+    (when (or (not (str? log-file)) (= (str/len log-file) 0))
+      (error "websrv/detach-exec!: requires 'log_file'"))
+    (let ((argv (concat (list srv-bin "--detach"
+                              "--ready-file" ready-file
+                              "--log" log-file
+                              "--timeout-ms" (to-str timeout-ms)
+                              "--")
+                        cmd-argv))
+          (res (proc/run argv (map "timeout_ms" (+ timeout-ms 5000)))))
+      (if (= (get res "code" 1) 0)
+        (map "ok" true "ready" (str/trim (get res "out" "")))
+        (map "ok" false
+             "code" (get res "code" 1)
+             "err"  (get res "err" ""))))))
+
+(defn detach-spawn! (cmd-argv opts)
+  ; Portable immediate background spawn (setsid / DETACHED_PROCESS), returning {ok, pid}.
+  (let ((srv-bin  (ensure-server))
+        (log-file (get opts "log_file")))
+    (when (or (not (str? log-file)) (= (str/len log-file) 0))
+      (error "websrv/detach-spawn!: requires 'log_file'"))
+    (let ((argv (concat (list srv-bin "--detach" "--no-wait" "--log" log-file "--") cmd-argv))
+          (res  (proc/run argv (map "timeout_ms" 5000)))
+          (out  (str/trim (get res "out" ""))))
+      (if (and (= (get res "code" 1) 0) (str/starts-with? out "PID "))
+        (map "ok" true "pid" (to-int (str/trim (str/slice out 4))))
+        (map "ok" false "code" (get res "code" 1) "err" (get res "err" ""))))))
+
+; ---- Parallel Fast Process Teardown (<50ms Ctrl-C) -------------------------
+; Signals all handles in parallel first, shares one tight deadline (default 35ms),
+; then SIGKILLs any straggler so teardown never stacks 1500ms + 3000ms waits.
+
+(defn stop-procs! (procs & dl-arg)
+  (let ((deadline-ms (if (and (> (len dl-arg) 0) (int? (nth dl-arg 0)) (>= (nth dl-arg 0) 0))
+                       (nth dl-arg 0)
+                       35))
+        (live (list)))
+    ; 1. Signal every process in parallel first
+    (for (p procs)
+      (when (not (nil? p))
+        (if (and (map? p) (has? p "handle"))
+          (let ((h (get p "handle"))
+                (stop-cmd (get p "stop_cmd" nil)))
+            (when (not (nil? h))
+              (when (str? stop-cmd)
+                (try (proc/write h (str stop-cmd "\n") 50) (catch _ nil)))
+              (when (get p "close_stdin" false)
+                (try (proc/close-stdin h) (catch _ nil)))
+              (when (get p "term" true)
+                (try (proc/kill h "TERM") (catch _ nil)))
+              (set! live (push live h))))
+          (do
+            (try (proc/kill p "TERM") (catch _ nil))
+            (set! live (push live p))))))
+    ; 2. Wait for all handles under ONE shared tight deadline
+    (let ((dl (+ (sys/mono-ms) deadline-ms))
+          (rem live))
+      (while (and (> (len rem) 0) (< (sys/mono-ms) dl))
+        (let ((next-rem (list)))
+          (for (h rem)
+            (let ((wr (try (proc/wait h 5) (catch _ (map "timed_out" false)))))
+              (when (get wr "timed_out" false)
+                (set! next-rem (push next-rem h)))))
+          (set! rem next-rem)))
+      ; 3. SIGKILL any straggler immediately and reap
+      (for (h rem)
+        (try (proc/kill h "KILL") (catch _ nil)))
+      (for (h rem)
+        (try (proc/wait h 250) (catch _ nil)))))
+  nil)

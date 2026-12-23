@@ -147,6 +147,9 @@ do_mcp_serve_sh() {
     if mget "$_ms_tv" "schema"; then
       req_t "mcp/serve schema" "$RET" "M" || return 1
     fi
+    if mget "$_ms_tv" "annotations"; then
+      req_t "mcp/serve annotations" "$RET" "M" || return 1
+    fi
     _ms_ti=$((_ms_ti + 1))
   done
 
@@ -165,10 +168,15 @@ do_mcp_serve_sh() {
       val_to_json "$RET" || return 1
       _ms_schj=$RET
     fi
+    _ms_ann_frag=""
+    if mget "$_ms_spec" "annotations"; then
+      val_to_json "$RET" || return 1
+      _ms_ann_frag=",\"annotations\":${RET}"
+    fi
     json_escape_str "$_ms_tk"; _ms_jk=$RET
     json_escape_str "$_ms_desc"; _ms_jd=$RET
     if [ "$_ms_ti" -gt 0 ]; then _ms_tlist="${_ms_tlist},"; fi
-    _ms_tlist="${_ms_tlist}{\"name\":${_ms_jk},\"description\":${_ms_jd},\"inputSchema\":${_ms_schj}}"
+    _ms_tlist="${_ms_tlist}{\"name\":${_ms_jk},\"description\":${_ms_jd},\"inputSchema\":${_ms_schj}${_ms_ann_frag}}"
     _ms_ti=$((_ms_ti + 1))
   done
   _ms_tlist="${_ms_tlist}]"
@@ -188,8 +196,9 @@ do_mcp_serve_sh() {
       _ms_ff="${_ms_dir}/in.fifo"
       if mkfifo "$_ms_ff" 2>/dev/null; then
         exec 9<&0
-        python3 -W ignore -u -c '
-import sys
+        python3 -I -W ignore -u -c '
+import os, sys
+os.closerange(3, 4096)
 out = open(sys.argv[1], "wb", buffering=0)
 try:
     for line in sys.stdin.buffer:
@@ -468,7 +477,7 @@ call_builtin_net() {
     req1_cap_sh "net/dns" "net" "S" || return 1
     vget _nd_h "$_v1"
     if ! net_valid_host_sh "$_nd_h"; then rerr "net/dns: invalid host '$_nd_h'"; return 1; fi
-    _nd_out=$(python3 -W ignore - "$_nd_h" 2>&1 <<'__SHIMU_PY_DNS__'
+    _nd_out=$(python3 -I -W ignore - "$_nd_h" 2>&1 <<'__SHIMU_PY_DNS__'
 import socket, sys
 host = sys.argv[1]
 try:
@@ -510,7 +519,7 @@ __SHIMU_PY_DNS__
       lget _v3 "$_al" 2; rt "$_v3" I || return 1; vget _np_to "$_v3"
       if [ "$_np_to" -lt 1 ] || [ "$_np_to" -gt 300000 ]; then rerr "net/port-open?: timeout_ms must be 1..300000"; return 1; fi
     fi
-    if python3 -W ignore - "$_np_h" "$_np_p" "$_np_to" >/dev/null 2>&1 <<'__SHIMU_PY_PORT__'
+    if python3 -I -W ignore - "$_np_h" "$_np_p" "$_np_to" >/dev/null 2>&1 <<'__SHIMU_PY_PORT__'
 import socket, sys, time
 host, port, to_ms = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 deadline = time.monotonic() + to_ms / 1000.0
@@ -558,7 +567,7 @@ __SHIMU_PY_PORT__
       lget _v4 "$_al" 3; rt "$_v4" I || return 1; vget _nt_to "$_v4"
       if [ "$_nt_to" -lt 1 ] || [ "$_nt_to" -gt 300000 ]; then rerr "net/tcp-req: timeout_ms must be 1..300000"; return 1; fi
     fi
-    _nt_out=$(printf '%s' "$_nt_pay" | python3 -W ignore -c '
+    _nt_out=$(printf '%s' "$_nt_pay" | python3 -I -W ignore -c '
 import socket, sys, time
 host, port, to_ms = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 payload = sys.stdin.buffer.read()
@@ -636,7 +645,7 @@ finally:
       lget _v3 "$_al" 2; rt "$_v3" I || return 1; vget _nu_to "$_v3"
       if [ "$_nu_to" -lt 1 ] || [ "$_nu_to" -gt 300000 ]; then rerr "net/unix-req: timeout_ms must be 1..300000"; return 1; fi
     fi
-    _nu_out=$(printf '%s' "$_nu_pay" | python3 -W ignore -c '
+    _nu_out=$(printf '%s' "$_nu_pay" | python3 -I -W ignore -c '
 import socket, sys, time
 path, to_ms = sys.argv[1], int(sys.argv[2])
 payload = sys.stdin.buffer.read()
@@ -721,7 +730,7 @@ finally:
       fi
     fi
 
-    _hs_dir=$(python3 -W ignore - "${TMPDIR:-/tmp}" 2>/dev/null <<'__SHIMU_PY_MKF__'
+    _hs_dir=$(python3 -I -W ignore - "${TMPDIR:-/tmp}" 2>/dev/null <<'__SHIMU_PY_MKF__'
 import os, sys, tempfile
 d = tempfile.mkdtemp(prefix="shimu_httpd_", dir=sys.argv[1])
 os.chmod(d, 0o700)
@@ -735,8 +744,9 @@ __SHIMU_PY_MKF__
     fi
     _hs_reqf="${_hs_dir}/req"; _hs_respf="${_hs_dir}/resp"
 
-    python3 -W ignore - "$_hs_host" "$_hs_port" "$_hs_max" "$_hs_to" "$_hs_reqf" "$_hs_respf" >/dev/null 2>&1 <<'__SHIMU_PY_HTTPD__' &
-import json, os, select, shutil, signal, socket, sys, time
+    python3 -I -W ignore - "$_hs_host" "$_hs_port" "$_hs_max" "$_hs_to" "$_hs_reqf" "$_hs_respf" >/dev/null 2>&1 <<'__SHIMU_PY_HTTPD__' &
+import errno, json, os, select, shutil, signal, socket, sys, time
+os.closerange(3, 4096)
 host, port, max_req, to_ms, req_path, resp_path = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6]
 ipc_dir = os.path.dirname(req_path)
 def _sig_stop(_s, _f):
@@ -885,7 +895,12 @@ try:
         if rf in rdy: break
         try:
             conn, caddr = srv.accept()
-        except OSError:
+        except OSError as e:
+            if e.errno in (errno.EINTR, errno.EAGAIN, errno.EWOULDBLOCK, errno.ECONNABORTED, getattr(errno, "EPROTO", -1)):
+                continue
+            if e.errno in (errno.EMFILE, errno.ENFILE):
+                time.sleep(0.05)
+                continue
             break
         stop_now = False
         try:

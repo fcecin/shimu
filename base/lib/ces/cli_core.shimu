@@ -1,0 +1,163 @@
+; ============================================================================
+; base/lib/ces/cli_core.shimu — Shared Shimu CES CLI Helpers & Usage
+;
+; Responsibilities:
+;   - `_CLI_DIR` resolution, `_cli-usage`, HUD wrapper (`cli-with-hud`),
+;     strict flag helpers, `--flag=value` expansion, global `--state-dir`
+;     parsing, terminal text sanitization.
+;
+; Invariants:
+;   - Loaded FIRST by `cli.shimu` before `cockpit.shimu`, `cli_apps.shimu`,
+;     and `cli_ops.shimu` so the CLI layer is a strict acyclic DAG with zero
+;     upward edges back to `cli.shimu`.
+; ============================================================================
+
+(def _CLI_DIR
+  (let ((sp (sys/script-path))
+        (sd (if (and (str? sp) (> (str/len sp) 0))
+              (path/dirname (try (fs/realpath sp) (catch _ sp)))
+              (sys/script-dir))))
+    (cond
+      ((and (str? sd) (fs/file? (path/join sd "ces.shimu"))) sd)
+      (else (if (str? sd) sd ".")))))
+
+; ---- Shared CLI Argument & Output Helpers ----
+
+(defn _cli-usage ()
+  (println "shimu -x ces — Shimu CES Multi-Server Client, Miner & App Broker")
+  (println "Global option: --state-dir <dir> (isolate wallet & server state)")
+  (println "Detached webapps: manage via shimu -x ps | open | stop | logs")
+  (println "")
+  (println "Everyday Tools:")
+  (println "  ces drop [file|-] [--ttl 24h] [--public] [--keep] [--dry-run]")
+  (println "  ces fetch <link|/c/...|@id/path> [-o file]")
+  (println "  ces ask <prompt...|-> [--ep ..]     AI prompt (plaintext, role: think)")
+  (println "  ces mail <to> <subj> [body|-]       Email relay (plaintext, role: mail)")
+  (println "")
+  (println "Cockpit, UI & Background Miner (Pilot):")
+  (println "  ces                                 Terminal cockpit (80-col, r=refresh)")
+  (println "  ces ui [--port N] [--no-open] [--no-pilot]  Browser panel (starts pilot)")
+  (println "  ces status [--refresh] [--json]     One-line telemetry strip (or JSON)")
+  (println "  ces boost | cruise | idle | off     Set CPU PoW gear (off = no mining)")
+  (println "  ces pilot on|off|status|run|resync|logs  Background miner & upkeep")
+  (println "")
+  (println "Servers, Discovery, Routing & Diagnostics:")
+  (println "  ces doctor [--json]                 Read-only state/key/pin/transit check")
+  (println "  ces server [list|add|rm|home|role|set]  Manage your explicit server list")
+  (println "  ces find [--walks N] [--steps N]    Peer-graph walks (0 cost, read-only)")
+  (println "  ces route <from> <to> <amt> [--servers-only] [--dry-run] [--force]")
+  (println "  ces route status|settle [id]        Inspect or reconcile transit ledger")
+  (println "  ces commons [status|set|put|seed|forget|fund]  Opt-in /c/ funding")
+  (println "  ces profile [show|publish|rm]       Signed /k/<pub>/profile heads")
+  (println "")
+  (println "Identity, Publishing, Compute & Keys:")
+  (println "  ces name <handle> [--on ep|--release]  Claim or release @handle on 1 srv")
+  (println "  ces whois <id> [--verify-profile]   Resolve identity with TOFU/petname")
+  (println "  ces trust [list|petname|forget|accept-user|accept-server <ep> [pfx]]")
+  (println "  ces publish <file> <rel> [--ep ..] [--dry-run] [--max-spend <amt>]")
+  (println "  ces rm <path|ces:d1:...> [--ep ..]  Delete owned replicas & unpin")
+  (println "  ces pins [list|add|unpin|check [--repair]]  Manage & repair renewal pins")
+  (println "  ces backup <file> | restore <file>  Portable backup & merging restore")
+  (println "  ces open <target> [--no-open]       Resolve app target & open URL")
+  (println "  ces app pack|publish|inspect|run|install|uninstall|list")
+  (println "  ces service list|resolve|create|upgrade|policy|start|stop|fund|destroy")
+  (println "  ces service alias|unalias           Wire or clear a service redirect")
+  (println "  ces spawn|call|ps|stop              Remote Lua programs (pid@host:port)")
+  (println "  ces mcp                             MCP JSON-RPC 2.0 stdio server")
+  (println "  ces key [show|export|restore|issue|revoke|list|next-gen|rotate]")
+  (println "")
+  (println "P2P swarms, archives, rooms, queues, pipes, parcels: shimu -x lichen"))
+
+(defn cli-fresh-status (opts)
+  (let ((st (ces/load-status opts))
+        (now (sys/time)))
+    (if (and (map? st) (> (get st "mesh_total" 0) 0) (< (- now (get st "updated_s" 0)) 60))
+      (assoc st "pilot_running" (pilot/running? opts))
+      (let ((synced (ces/sync-mesh! (assoc opts "no_seed_probe" true))))
+        (assoc (get synced "status") "pilot_running" (pilot/running? opts))))))
+
+(defn cli-with-hud (opts f)
+  (let ((surf (hud/surface (map "stream" "stderr" "min_interval_ms" 100))))
+    (try
+      (let ((res (f (assoc opts "hud" surf))))
+        (hud/clear! surf)
+        res)
+      (catch e
+        (hud/clear! surf)
+        (error e)))))
+
+(defn cli-need-arg (args idx flag)
+  (when (>= idx (len args))
+    (error (str "shimu -x ces: missing value after " flag)))
+  (nth args idx))
+
+(defn cli-flag? (s)
+  (and (str? s) (> (str/len s) 1) (str/starts-with? s "-")))
+
+(defn cli-help-flag? (s)
+  (or (= s "--help") (= s "-h")))
+
+(def CLI_VALUE_FLAGS
+  (list "--state-dir" "--ttl" "--replicas" "--out"
+        "--name" "--deposit" "--ep" "--on" "--tip"
+        "--allow" "--deny" "--fs-root" "--port" "--max-bytes"
+        "--code" "--wake" "--idle-sleep" "--tier" "--mem-max"
+        "--max-spend" "--grant" "--installed" "--bin-dir" "--cmd-dir" "--sha256"
+        "--walks" "--steps" "--roles" "--bio" "--next" "--target" "--out-dir"))
+
+(defn _cli-expand-args (argv)
+  ; Expand --flag=value into ("--flag" "value") only for value flags accepted by the active subcommand
+  ; before "--" so free-text payloads (ask/mail) containing `--target=armv7` pass untouched.
+  (let ((out (list)) (seen-dd false) (sub "") (skip-val false) (i 0)
+        (ask-flags   (list "--state-dir" "--ep")))
+    (while (< i (len argv))
+      (let ((a (nth argv i))
+            (active-flags (cond
+                            ((or (= sub "ask") (= sub "mail")) ask-flags)
+                            (else CLI_VALUE_FLAGS))))
+        (cond
+          (seen-dd (set! out (push out a)))
+          ((= a "--") (set! seen-dd true) (set! out (push out a)))
+          (skip-val
+           (set! skip-val false)
+           (set! out (push out a)))
+          ((and (str/starts-with? a "--") (> (str/index-of a "=") 2))
+           (let ((eq (str/index-of a "="))
+                 (fl (str/slice a 0 eq)))
+             (if (list/contains? active-flags fl)
+               (do
+                 (set! out (push out fl))
+                 (set! out (push out (str/slice a (+ eq 1) (str/len a)))))
+               (set! out (push out a)))))
+          ((list/contains? active-flags a)
+           (set! skip-val true)
+           (set! out (push out a)))
+          ((cli-flag? a)
+           (set! out (push out a)))
+          (else
+           (when (= sub "") (set! sub a))
+           (set! out (push out a)))))
+      (set! i (+ i 1)))
+    out))
+
+(defn _cli-parse-global (argv base-opts)
+  ; Strip global --state-dir <dir> before subcommand
+  (let ((opts (if (map? base-opts) base-opts (map)))
+        (rest-args (list))
+        (i 0) (in-global true))
+    (while (< i (len argv))
+      (let ((a (nth argv i)))
+        (if (and in-global (= a "--state-dir"))
+          (do
+            (set! i (+ i 1))
+            (set! opts (assoc opts "state_dir" (cli-need-arg argv i "--state-dir"))))
+          (do
+            (set! in-global false)
+            (set! rest-args (push rest-args a)))))
+      (set! i (+ i 1)))
+    (map "opts" opts "argv" rest-args)))
+
+(defn cli-safe-text (s)
+  ; Strip ANSI/OSC, C0/DEL, UTF-8 C1 controls and flatten newlines (prevents terminal line forging)
+  (ces/safe-text s true))
+

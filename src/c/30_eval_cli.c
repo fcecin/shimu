@@ -1486,12 +1486,12 @@ static void vm_init(void) {
     "fs/exists?", "fs/dir?", "fs/file?", "fs/symlink?", "fs/realpath", "fs/readlink", "fs/stat", "fs/read", "fs/read-bytes",
     "fs/write", "fs/write-bytes", "fs/write-atomic", "fs/write-bytes-atomic", "fs/append", "fs/mktemp", "fs/copy",
     "fs/chmod", "fs/symlink", "fs/touch", "fs/with-lock",
-    "fs/list", "fs/walk", "fs/glob", "fs/watch", "fs/mkdir", "fs/mv", "fs/rm", "sys/which",
+    "fs/list", "fs/walk", "fs/glob", "fs/watch", "fs/mkdir", "fs/mv", "fs/rm", "sys/which", "cmd/resolve", "cmd/list",
     "sys/hostname", "sys/user", "sys/uid", "sys/cpu-count", "sys/mem", "sys/disk",
     "ui/clip-get", "ui/clip-set", "ui/notify", "ui/open",
     "net/dns", "net/port-open?", "net/tcp-req", "net/unix-req", "http/serve",
     "self/bootstrap", "self/compile", "self/install", "self/bundle", "c/run", "cc/exec", "cc/build",
-    "sh/exec", "proc/run", "proc/parallel", "proc/spawn", "proc/write", "proc/close-stdin", "proc/read-line", "proc/wait", "proc/kill",
+    "sh/exec", "proc/run", "proc/parallel", "proc/spawn", "proc/write", "proc/close-stdin", "proc/read-line", "proc/ipc-write", "proc/ipc-read-line", "proc/ipc-close", "proc/wait", "proc/kill",
     "math/eval", "json/query", "re/match?", "re/replace", "re/find-all",
     "hash/sha1", "hash/sha1-bytes", "hash/hmac-sha1", "hash/hmac-sha1-bytes",
     "hash/sha256", "hash/sha256-bytes", "hash/hmac-sha256", "hash/hmac-sha256-bytes",
@@ -1606,8 +1606,10 @@ static void print_usage(void) {
   printf("shimu %s (runtime: c)\n"
        "Usage: shimu [options] [--] [file.shimu | -] [args...]\n"
        "       shimu [options] -e|-p <code> [--] [args...]\n"
+       "       shimu [options] -x <cmd> [args...]\n"
        "  -e <code>       Evaluate code string (extra positional args -> sys/args)\n"
        "  -p <code>       Evaluate code string and print final value (repr)\n"
+       "  -x <cmd> [...]  Resolve and execute installed command (base/cmd > ext/cmd > ~/.shimu/cmd)\n"
        "  --check         Syntax-check script, -e, stdin, or --md without executing\n"
        "  --repl          Start interactive multi-line REPL (:help, :caps, :env, :clear, :reset, :quit)\n"
        "  --md            Markdown mode: execute fenced ```shimu blocks in file or stdin\n"
@@ -1617,6 +1619,7 @@ static void print_usage(void) {
        "  --deny <caps>   Forbid comma-separated capabilities (overrides --allow)\n"
        "  --fs-root <dir> Host-path jail under <dir> (relative paths use cwd; pair with --deny exec)\n"
        "  --trace-effects <file|->  Append permitted host calls as JSONL (stderr for -)\n"
+       "  --ipc-fds <r,w> Attach pre-opened parent-brokered IPC pipe fds (rfd,wfd >= 3) for core ipc/*\n"
        "  --bundle <script> <out>   Bundle script + runtime into standalone exe (bakes --allow/--deny/--fs-root/--md; --pure-sh for sh bundle)\n"
        "  --mcp <script> [--] [args...]  Run <script> (returning tools map or {tools,name,version}) as JSON-RPC 2.0 MCP stdio server\n"
        "  --cc [opts] <file.c|->  Unified C compiler expert (auto C99 + --diagnose/--cache + zero-GCC --stage0)\n"
@@ -2157,6 +2160,7 @@ int main(int argc, char **argv) {
   int is_update = 0;
   int is_check = 0;
   int cc_start = 0;
+  cstr cmd_name = NULL;
   cstr spec_mode = NULL;
   cstr spec_arg = NULL;
   cstr install_dir = NULL;
@@ -2175,6 +2179,9 @@ int main(int argc, char **argv) {
       return 2;
     } else if (STREQ(argv[i], "--cc")) {
       mode = "cc"; cc_start = ++i; break;
+    } else if (STREQ(argv[i], "-x")) {
+      if (++i >= argc) { fprintf(stderr, "shimu: -x requires <cmd>\n"); return 2; }
+      mode = "cmd"; cmd_name = argv[i++]; break;
     } else if (STREQ(argv[i], "--bootstrap")) {
       mode = "bootstrap"; i++;
       if (i < argc && argv[i][0] != '-') boot_path = argv[i++];
@@ -2214,6 +2221,9 @@ int main(int argc, char **argv) {
     } else if (STREQ(argv[i], "--trace-effects")) {
       if (++i >= argc) { fprintf(stderr, "shimu: --trace-effects requires a path (or -)\n"); return 2; }
       g_trace_path = argv[i++];
+    } else if (STREQ(argv[i], "--ipc-fds")) {
+      if (++i >= argc) { fprintf(stderr, "shimu: --ipc-fds requires <rfd>,<wfd>\n"); return 2; }
+      if (!set_ipc_fds_c(argv[i++])) return 2;
     } else if (STREQ(argv[i], "--bundle")) {
       if (i + 2 >= argc) { fprintf(stderr, "shimu: --bundle requires <script> <out>\n"); return 2; }
       mode = "bundle"; bundle_src = argv[i + 1]; bundle_out = argv[i + 2]; i += 3;
@@ -2294,6 +2304,38 @@ int main(int argc, char **argv) {
 
   if (STREQ(mode, "cc")) {
     return do_cli_cc_c(argc, argv, cc_start);
+  }
+  if (STREQ(mode, "cmd")) {
+    if (!require_cap("fs-read")) {
+      if (g_json_out) emit_json_err(g_err_msg);
+      else print_err_stderr(g_err_msg);
+      return 1;
+    }
+    char ppath[PATH_MAX + 128];
+    if (!cmd_name || !valid_cmd_name_c(cmd_name, strlen(cmd_name))) {
+      char msg[256];
+      snprintf(msg, sizeof(msg), "invalid command name '%s' (must match ^[a-z][a-z0-9_-]{0,31}$)", cmd_name ? cmd_name : "");
+      return cli_fail_c(msg, 0);
+    }
+    if (!resolve_cmd_c(cmd_name, strlen(cmd_name), ppath, sizeof(ppath), NULL, 1)) {
+      char msg[256];
+      snprintf(msg, sizeof(msg), "unknown command '%s' (run 'shimu -x cmds' to list commands)", cmd_name);
+      return cli_fail_c(msg, 0);
+    }
+    struct stat st;
+    FILE *f = (stat(ppath, &st) == 0 && !S_ISDIR(st.st_mode)) ? fopen(ppath, "rb") : NULL;
+    if (!f) {
+      char msg[PATH_MAX + 64];
+      snprintf(msg, sizeof(msg), "cannot read command file: %s", ppath);
+      return cli_fail_c(msg, 0);
+    }
+    char *src = read_stream_all(f);
+    fclose(f);
+    script_path_push_c(ppath);
+    int rc = cli_run_source_c(src, is_check, 0, 0);
+    script_path_pop_c();
+    free(src);
+    return rc;
   }
   if (STREQ(mode, "caps")) {
     char *j = val_to_json(build_caps_map());

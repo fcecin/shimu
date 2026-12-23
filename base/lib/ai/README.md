@@ -7,6 +7,7 @@ Treats installed AI extensions (`ext/ai/*`) like pluggable devices behind a sing
 - **[`ext/ai/claude/`](../../../ext/ai/claude/ext.shimu)**: local subscription Claude Code CLI (`claude -p`)
 - **[`ext/ai/codex/`](../../../ext/ai/codex/ext.shimu)**: local subscription Codex CLI (`codex exec`)
 - **[`ext/ai/agy/`](../../../ext/ai/agy/ext.shimu)**: local subscription Antigravity CLI (`agy --print`)
+- **[`ext/ai/ces/`](../../../ext/ai/ces/ext.shimu)**: zero-API-key CES mesh AI (`cesh think`, fueled automatically via `base/lib/ces/`)
 
 Any additional `ext/ai/<name>/ext.shimu` extension (or runtime `(ai/register-device! name spec)`) implementing `info` and `ask` is discovered and routed automatically.
 

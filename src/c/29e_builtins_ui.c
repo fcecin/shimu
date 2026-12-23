@@ -795,9 +795,16 @@ static Val *call_builtin_ui(cstr name, Val **args, uz argc, Env *env) {
     if (STREQ(CAP_OS, "macos") && cmd_exists("open")) {
       char *av[] = {"open", "--", tcopy, NULL};
       out = run_argv(av, NULL, 0, &rc, NULL);
-    } else if (STREQ(CAP_OS, "windows") && cmd_exists("cmd.exe")) {
-      char *av[] = {"cmd.exe", "/c", "start", "", tcopy, NULL};
-      out = run_argv(av, NULL, 0, &rc, NULL);
+    } else if (STREQ(CAP_OS, "windows")) {
+      if (cmd_exists("rundll32.exe")) {
+        char *av[] = {"rundll32.exe", "url.dll,FileProtocolHandler", tcopy, NULL};
+        out = run_argv(av, NULL, 0, &rc, NULL);
+      } else if (cmd_exists("explorer.exe")) {
+        char *av[] = {"explorer.exe", tcopy, NULL};
+        out = run_argv(av, NULL, 0, &rc, NULL);
+      } else {
+        free(tcopy); RERR("ui/open: no opener backend available");
+      }
     } else if (cmd_exists("xdg-open")) {
       char *av[] = {"xdg-open", tcopy, NULL};
       out = run_argv(av, NULL, 0, &rc, NULL);

@@ -1,0 +1,429 @@
+; ============================================================================
+; base/lib/lichen/lib/substrate.shimu — Invisible CES Rock-Pool Substrate
+;
+; Responsibilities:
+;   - Hide CES server addresses (`host:port`), PoW gears, and raw credit math
+;     behind a clean "rock pool" substrate adapter.
+;   - Opaque, self-contained `lichen:` token codecs:
+;       * `lichen:c1:<b64url-json>` — chunked content-addressed swarm manifest
+;       * `lichen:f1:<b64url-json>` — single-object ownerless `/c/` link
+;       * `lichen:d1:<b64url-json>` — private AEAD encrypted drop (also accepts `ces:d1:`)
+;       * `lichen:r1:<b64url-json>` — zero-address rendezvous invite (`{p, c, r}`)
+;   - Pluggable backend hook (`lichen/set-backend!`) so multi-peer simulations
+;     (`lichen sim`) and offline tests run full real Lichen crypto/chunking/
+;     archive/protocol paths over fast in-memory rocks with rent decay & churn!
+;
+; Invariants:
+;   - Normal Lichen calls NEVER require the user to enter a `host:port`.
+;   - All content-addressed reads verify SHA-256 fail-closed before returning.
+;   - Backend hook is strictly opt-in for tests/sim; when a simulated backend
+;     is installed, missing backend handlers fail closed (never fall through to
+;     live CES state or network!).
+; ============================================================================
+
+(def LICHEN_DEFAULT_CHUNK_BYTES   262144)   ; 256 KiB content-addressed swarm chunks
+(def LICHEN_MAX_CHUNK_BYTES       524288)   ; 512 KiB per-chunk ceiling
+(def LICHEN_MAX_MANIFEST_CHUNKS   4096)
+(def LICHEN_DEFAULT_MAX_GET_BYTES 67108864) ; 64 MiB default safety cap on reassembled fetches
+(def LICHEN_DEFAULT_REPLICAS      2)
+(def LICHEN_DEFAULT_TTL           "30d")
+
+(def _LICHEN_BACKEND nil)
+
+(defn lichen/set-backend! (backend-or-nil)
+  ; Install or clear a pluggable substrate backend map (for `lichen sim` and offline tests).
+  ; Backend map keys: list_rocks, cas_put, cas_get, cas_fund, head_put, head_get, head_fund,
+  ;                   drop_put, drop_get, proto_ensure, proto_call, pipe_push, pipe_pop,
+  ;                   wallet (optional), kdf_iters (optional).
+  (set! _LICHEN_BACKEND backend-or-nil)
+  _LICHEN_BACKEND)
+
+(defn lichen/backend () _LICHEN_BACKEND)
+
+(defn _lichen-opts (opts-arg)
+  (let ((o (ces-opts opts-arg)))
+    (if (and (not (has? o "backend")) (map? _LICHEN_BACKEND))
+      (assoc o "backend" _LICHEN_BACKEND)
+      o)))
+
+(defn _lichen-backend-of (o)
+  (let ((b (get o "backend" _LICHEN_BACKEND)))
+    (if (map? b) b nil)))
+
+(defn _lichen-require-backend-fn (b key)
+  (let ((f (get b key nil)))
+    (when (not (fn? f))
+      (error (str "lichen: active simulated backend does not implement '" key "' (refusing live CES fallback)")))
+    f))
+
+(defn _lichen-wallet (o)
+  (let ((b (_lichen-backend-of o)))
+    (if (and (map? b) (fn? (get b "wallet" nil)))
+      ((get b "wallet") o)
+      (ces/ensure-wallet o))))
+
+; ---- Opaque Zero-Address `lichen:` Token Codecs ----
+
+(defn lichen/encode-token (kind payload-map)
+  (str "lichen:" kind ":" (b64/url-encode (json/encode payload-map))))
+
+(defn lichen/parse-token (raw)
+  (let ((s (str/trim (ces-str raw ""))))
+    (cond
+      ((str/starts-with? s "ces:d1:")
+       (let ((p (ces/parse-drop-link s)))
+         (if (get p "ok" false)
+           (assoc p "kind" "d1" "raw" s)
+           (map "ok" false "err" (get p "err" "invalid drop token")))))
+      ((str/starts-with? s "lichen:")
+       (let ((rest-s (str/slice s 7 (str/len s)))
+             (col (str/index-of rest-s ":")))
+         (if (<= col 0)
+           (map "ok" false "err" (str "malformed lichen token '" s "'"))
+           (let ((kind (str/slice rest-s 0 col))
+                 (b64 (str/slice rest-s (+ col 1) (str/len rest-s)))
+                 (obj (try (json/parse (str/from-bytes (b64/url-decode-bytes b64))) (catch _ nil))))
+             (if (not (map? obj))
+               (map "ok" false "err" (str "corrupt payload in lichen:" kind " token"))
+               (map "ok" true "kind" kind "data" obj "raw" s))))))
+      ((ces/valid-cas-path? s)
+       (map "ok" true "kind" "cas_path" "path" (str/lower s)
+            "hash" (str/lower (str/slice s 3 67)) "raw" s))
+      ((ces/hex64? s)
+       (map "ok" true "kind" "cas_hash" "path" (str "/c/" (str/lower s))
+            "hash" (str/lower s) "raw" s))
+      (else
+       (map "ok" false "err" (str "unrecognized lichen reference '" s "'"))))))
+
+; ---- Invisible Rock Pool (Auto-Select & HRW over Healthy CES Substrate) ----
+
+(defn lichen/rocks (& opts-arg)
+  ; Return list of healthy rock descriptors [{id, rtt_ms, roles, ok, balance, has_cas, has_head, has_file_caps}]
+  ; without forcing users to enter server addresses. Respects `trusted_only` and configured `roles`.
+  (let ((o (_lichen-opts opts-arg))
+        (b (_lichen-backend-of o))
+        (tr-only (= (get o "trusted_only" false) true)))
+    (if (not (nil? b))
+      ((_lichen-require-backend-fn b "list_rocks") o)
+      (let ((mesh (ces/load-mesh o)))
+        (when (and (= (len (ces/healthy-peers mesh "file")) 0)
+                   (not (get o "no_sync" false))
+                   (not tr-only))
+          (try (set! mesh (get (ces/sync-mesh! (assoc o "no_seed_probe" true)) "mesh")) (catch _ nil)))
+        (let ((out (list)))
+          (for (ep (list/sort (keys mesh)))
+            (let ((m (get mesh ep (map))))
+              (when (and (get m "ok" false)
+                         (not (get m "server_key_mismatch" false))
+                         (or (not tr-only) (get m "trusted" false)))
+                (let ((fc (if (map? (get m "file_caps" nil)) (get m "file_caps") (map))))
+                  (set! out (push out (map "id" ep
+                                           "ok" true
+                                           "trusted" (get m "trusted" false)
+                                           "rtt_ms" (ces-to-int (get m "rtt_ms" 999) 999)
+                                           "has_roles" (has? m "roles")
+                                           "roles" (ces-list (get m "roles" (list)))
+                                           "builtins" (ces-list (get m "builtins" (list)))
+                                           "balance" (ces-to-int (get m "balance" 0) 0)
+                                           "has_file_caps" (> (len (keys fc)) 0)
+                                           "has_cas" (get fc "cas" false)
+                                           "has_head" (get fc "head" false))))))))
+          out)))))
+
+(defn lichen/pick-rocks (key-seed count & opts-arg)
+  ; Deterministic HRW (Rendezvous) selection of up to `count` healthy capable rocks for `key-seed`.
+  ; Supports `cap`: "" | "file" | "cas" | "head" | "compute".
+  ; Optional `opts["rock"]` overrides for explicit testing/debugging; normal UX omits it.
+  (let ((o (_lichen-opts opts-arg))
+        (want (max 1 (ces-to-int count 1)))
+        (explicit (str/trim (ces-str (get o "rock" (get o "endpoint" "")))))
+        (cap (ces-str (get o "cap" ""))))
+    (if (> (str/len explicit) 0)
+      (list explicit)
+      (let ((all (lichen/rocks o))
+            (want-bin (cond ((or (= cap "file") (= cap "cas") (= cap "head")) "file")
+                            ((= cap "compute") "compute")
+                            (else "")))
+            (want-role (cond ((= want-bin "file") "storage")
+                             ((= want-bin "compute") "compute")
+                             (else "")))
+            (pool (if (= cap "")
+                    all
+                    (list/filter
+                      (fn (r)
+                        (let ((bins (ces-list (get r "builtins" (list))))
+                              (rls  (ces-list (get r "roles" (list))))
+                              (has-roles (or (= (get r "has_roles" false) true) (has? r "roles")))
+                              (has-fc (= (get r "has_file_caps" false) true))
+                              (subcap-ok
+                                (cond
+                                  ((= cap "cas")  (or (not has-fc) (= (get r "has_cas" false) true)))
+                                  ((= cap "head") (or (not has-fc) (= (get r "has_head" false) true)))
+                                  (else true))))
+                          (and (or (= want-bin "") (= (len bins) 0) (list/contains? bins want-bin))
+                               (or (= want-role "") (and (not has-roles) (= (len rls) 0)) (list/contains? rls want-role))
+                               subcap-ok)))
+                      all)))
+            (scored (list)))
+        (for (r pool)
+          (let ((rid (get r "id" "")))
+            (when (> (str/len rid) 0)
+              (let ((confirmed (cond ((= cap "cas") (= (get r "has_cas" false) true))
+                                     ((= cap "head") (= (get r "has_head" false) true))
+                                     (else true)))
+                    (sc (str (if confirmed "1" "0") (hash/sha256 (str key-seed "|" rid)))))
+                (set! scored (push scored (map "id" rid "score" sc "r" r)))))))
+        (let ((sorted (list/sort-with
+                        (fn (a b)
+                          (let ((sa (get a "score")) (sb (get b "score")))
+                            (if (< sa sb) 1 (if (> sa sb) -1 0))))
+                        scored))
+              (out (list))
+              (lim (min want (len sorted)))
+              (i 0))
+          (while (< i lim)
+            (set! out (push out (get (nth sorted i) "id")))
+            (set! i (+ i 1)))
+          out)))))
+
+(defn _lichen-safe-hint-ep (raw-ep mesh wallet o)
+  ; Fail-closed endpoint validator for untrusted token/archive rock hints:
+  ; rejects malformed endpoints, private/SSRF targets (unless allow_private), and untrusted
+  ; servers under trusted_only; probes unlisted public hosts ephemerally for TOFU key pinning.
+  (let ((ep (ces-norm-ep raw-ep)))
+    (cond
+      ((or (= ep "") (not (ces/valid-endpoint? ep))) nil)
+      ((and (not (get o "allow_private" false)) (not (has? mesh ep)) (ces-private-endpoint? ep)) nil)
+      ((and (get o "trusted_only" false)
+            (or (not (ces/server-trusted? ep o))
+                (not (map? (get mesh ep nil)))
+                (not (get (get mesh ep) "ok" false)))) nil)
+      ((has? mesh ep)
+       (if (get (get mesh ep (map)) "server_key_mismatch" false) nil (map "ep" ep "mesh" mesh)))
+      (else
+       (let ((pr (try (ces/probe-server ep wallet (assoc o "ephemeral" true "no_rates" true)) (catch _ nil))))
+         (if (and (map? pr) (get pr "ok" false) (not (get pr "server_key_mismatch" false)))
+           (map "ep" ep "mesh" (assoc mesh ep pr))
+           nil))))))
+
+; ---- Low-Level Substrate Operations (Routed Through Pluggable Backend or Real CES) ----
+
+(defn _lichen-sub-cas-put! (bytes rock-ids ttl-secs o)
+  (let ((b (_lichen-backend-of o))
+        (sha (str/lower (hash/sha256-bytes bytes)))
+        (cpath (str "/c/" sha))
+        (cands (ces-list rock-ids))
+        (want-reps (max 1 (min (max 1 (len cands))
+                               (ces-to-int (get o "replicas" (len cands)) (len cands))))))
+    (if (not (nil? b))
+      ((_lichen-require-backend-fn b "cas_put") bytes
+        (if (> (len cands) want-reps) (list/slice cands 0 want-reps) cands) ttl-secs o)
+      (let ((stored (list)) (last-err "")
+            (ttl-str (ces-str (get o "ttl" (str ttl-secs "s"))))
+            (i 0))
+        (while (and (< i (len cands)) (< (len stored) want-reps))
+          (let ((ep (nth cands i))
+                (r (try (ces/commons-put! bytes (assoc o "endpoint" ep "ttl" ttl-str "replicas" 1))
+                        (catch e (map "ok" false "err" (to-str e))))))
+            (if (get r "ok" false)
+              (set! stored (push stored ep))
+              (set! last-err (ces-str (get r "err" "")))))
+          (set! i (+ i 1)))
+        (if (> (len stored) 0)
+          (map "ok" true "path" cpath "hash" sha "size" (len bytes) "rocks" stored)
+          (map "ok" false "path" cpath "hash" sha "err" (if (> (str/len last-err) 0) last-err "failed to store CAS object")))))))
+
+(defn _lichen-sub-cas-get (cas-hash rock-hints o)
+  (let ((b (_lichen-backend-of o))
+        (want-h (str/lower (str/trim cas-hash)))
+        (cpath (str "/c/" want-h))
+        (max-b (ces-to-int (get o "max_bytes" 0) 0)))
+    (when (not (ces/hex64? want-h))
+      (error (str "lichen: invalid CAS hash '" cas-hash "'")))
+    (if (not (nil? b))
+      (let ((res ((_lichen-require-backend-fn b "cas_get") want-h rock-hints o)))
+        (when (get res "ok" false)
+          (let ((bs (get res "bytes" (list))))
+            (when (and (> max-b 0) (> (len bs) max-b))
+              (error (str "lichen: CAS object " want-h " exceeds max_bytes (" max-b ")")))
+            (when (not (= (str/lower (hash/sha256-bytes bs)) want-h))
+              (error (str "lichen: integrity mismatch on CAS object " want-h)))))
+        res)
+      (let ((wallet (_lichen-wallet o))
+            (peer-pk (str/lower (get wallet "pubkey")))
+            (mesh (ces/load-mesh o))
+            (eff-mesh mesh)
+            (raw-hints (ces-list rock-hints))
+            (capped-hints (if (> (len raw-hints) 8) (list/slice raw-hints 0 8) raw-hints))
+            (hint-set (list))
+            (cands (list)))
+        ; Validate every untrusted rock hint fail-closed (SSRF + trusted_only + TOFU) and
+        ; peer-salt ordering over hints + top HRW replicas so reads & co-funding spread evenly.
+        (for (ep capped-hints)
+          (let ((ok-h (_lichen-safe-hint-ep ep eff-mesh wallet o)))
+            (when (map? ok-h)
+              (set! eff-mesh (get ok-h "mesh"))
+              (let ((nep (get ok-h "ep")))
+                (when (not (list/contains? hint-set nep))
+                  (set! hint-set (push hint-set nep)))))))
+        (let ((salt-sort (fn (xs)
+                           (list/map (fn (x) (get x "ep"))
+                             (list/sort-with
+                               (fn (a b) (let ((sa (get a "s")) (sb (get b "s"))) (if (< sa sb) 1 (if (> sa sb) -1 0))))
+                               (list/map (fn (ep) (map "ep" ep "s" (hash/sha256 (str peer-pk "|" want-h "|" ep)))) xs))))))
+          (for (ep (salt-sort hint-set)) (set! cands (push cands ep)))
+          (let ((hrw-top (lichen/pick-rocks want-h 6 (assoc o "cap" "cas")))
+                (pri (if (> (len hrw-top) LICHEN_DEFAULT_REPLICAS)
+                       (list/slice hrw-top 0 LICHEN_DEFAULT_REPLICAS) hrw-top))
+                (sec (if (> (len hrw-top) LICHEN_DEFAULT_REPLICAS)
+                       (list/slice hrw-top LICHEN_DEFAULT_REPLICAS (len hrw-top)) (list))))
+            (for (ep (concat (salt-sort pri) sec))
+              (when (not (list/contains? cands ep))
+                (set! cands (push cands ep))))))
+        (let ((found nil) (asked (list)) (last-err "") (i 0)
+              (get-o (if (> max-b 0) (assoc o "max_bytes" max-b) o)))
+          (while (and (< i (len cands)) (nil? found))
+            (let ((ep (nth cands i)))
+              (set! asked (push asked ep))
+              (when (and (has? mesh ep) (not (get o "no_mine" false)))
+                (try (ces/ensure-fuel! ep 1000000 (assoc o "action" (str "reading " cpath))) (catch _ nil))
+                (set! eff-mesh (assoc eff-mesh ep (get (ces/load-mesh o) ep (get eff-mesh ep (map))))))
+              (let ((gr (try (ces/file-get-bytes ep cpath wallet eff-mesh get-o)
+                             (catch e (map "ok" false "err" (to-str e))))))
+                (if (get gr "ok" false)
+                  (let ((bs (get gr "bytes" (list))))
+                    (cond
+                      ((and (> max-b 0) (> (len bs) max-b))
+                       (set! last-err (str "payload exceeds max_bytes (" max-b ") on " ep)))
+                      ((not (= (str/lower (hash/sha256-bytes bs)) want-h))
+                       (set! last-err (str "SHA-256 mismatch from " ep)))
+                      (else
+                       (when (not (get o "no_tithe" false))
+                         (try (ces/commons-on-open! cpath bs (len asked) o) (catch _ nil)))
+                       (set! found (map "ok" true "path" cpath "hash" want-h "bytes" bs "size" (len bs) "rock" ep)))))
+                  (set! last-err (ces-str (get gr "err" ""))))))
+            (set! i (+ i 1)))
+          (if (not (nil? found))
+            found
+            (map "ok" false "path" cpath "hash" want-h
+                 "err" (if (> (str/len last-err) 0) last-err "object not found on any reachable rock"))))))))
+
+(defn _lichen-sub-cas-fund! (cas-hash rock-ids amount-raw o)
+  (let ((b (_lichen-backend-of o))
+        (h (str/lower (str/trim cas-hash)))
+        (cpath (str "/c/" h))
+        (raw-rks (ces-list rock-ids))
+        (capped-rks (if (> (len raw-rks) 8) (list/slice raw-rks 0 8) raw-rks))
+        (per-rock (max 1 (/ amount-raw (max 1 (len capped-rks))))))
+    (if (not (nil? b))
+      ((_lichen-require-backend-fn b "cas_fund") h capped-rks per-rock o)
+      (let ((wallet (_lichen-wallet o))
+            (mesh (ces/load-mesh o))
+            (funded (list)) (errs (list)))
+        (for (ep capped-rks)
+          (let ((ok-h (_lichen-safe-hint-ep ep mesh wallet o)))
+            (if (not (map? ok-h))
+              (set! errs (push errs (str ep ": rejected untrusted/invalid rock hint")))
+              (let ((nep (get ok-h "ep"))
+                    (ep-mesh (get ok-h "mesh"))
+                    (r (try (ces/commons-fund! nep cpath per-rock (assoc o "mesh" ep-mesh))
+                            (catch e (map "ok" false "err" (to-str e))))))
+                (if (get r "ok" false)
+                  (set! funded (push funded nep))
+                  (set! errs (push errs (str ep ": " (ces-str (get r "err" ""))))))))))
+        (map "ok" (> (len funded) 0) "hash" h "path" cpath "rocks" funded "errors" errs)))))
+
+(def _LICHEN_SIM_HEAD_SEQ 0)
+
+(defn _lichen-next-sim-seq! (& min-opt)
+  (let ((fl (if (and (> (len min-opt) 0) (int? (nth min-opt 0))) (nth min-opt 0) 0))
+        (n (max (sys/time-ms) (max (+ _LICHEN_SIM_HEAD_SEQ 1) (+ fl 1)))))
+    (set! _LICHEN_SIM_HEAD_SEQ n)
+    n))
+
+(defn _lichen-sub-head-put! (label payload-str rock-ids o)
+  (let ((b (_lichen-backend-of o))
+        (wallet (_lichen-wallet o))
+        (min-seq (ces-to-int (get o "min_seq" 0) 0))
+        (hpath (ces/head-path (get wallet "pubkey") label))
+        (cands (ces-list rock-ids))
+        (want-reps (max 1 (min (max 1 (len cands))
+                               (ces-to-int (get o "replicas" (len cands)) (len cands)))))
+        (signed (cond
+                  ((not (nil? b)) (ces/head-sign label payload-str wallet (_lichen-next-sim-seq! min-seq)))
+                  ((> min-seq 0)  (ces/head-sign label payload-str wallet (_ces-next-head-seq! hpath o min-seq)))
+                  (else           (ces/head-sign label payload-str wallet o)))))
+    (if (not (nil? b))
+      ((_lichen-require-backend-fn b "head_put") signed
+        (if (> (len cands) want-reps) (list/slice cands 0 want-reps) cands) o)
+      (let ((stored (list)) (errs (list)) (i 0)
+            (hdep (get o "head_deposit_raw" nil))
+            (ho (if (and (int? hdep) (> hdep 0))
+                  (assoc o "deposit_raw" hdep "target_balance" hdep)
+                  o)))
+        (while (and (< i (len cands)) (< (len stored) want-reps))
+          (let ((ep (nth cands i))
+                (r (try (ces/head-put! ep signed ho)
+                        (catch e (map "ok" false "err" (to-str e))))))
+            (if (get r "ok" false)
+              (set! stored (push stored ep))
+              (set! errs (push errs (str ep ": " (ces-str (get r "err" "")))))))
+          (set! i (+ i 1)))
+        (map "ok" (> (len stored) 0) "path" (get signed "path") "seq" (get signed "seq")
+             "rocks" stored "errors" errs)))))
+
+(defn _lichen-sub-head-get (pub-hex label rock-ids o)
+  (let ((b (_lichen-backend-of o)))
+    (if (not (nil? b))
+      ((_lichen-require-backend-fn b "head_get") (str/lower pub-hex) label rock-ids o)
+      (let ((eps (if (> (len (ces-list rock-ids)) 0)
+                   (ces-list rock-ids)
+                   (lichen/pick-rocks (str pub-hex "/" label) 4 (assoc o "cap" "head")))))
+        (ces/head-get eps (str/lower pub-hex) label o)))))
+
+(defn _lichen-sub-head-fund! (pub-hex label rock-ids amount-raw o)
+  ; Co-fund a signed `/k/<pub>/<label>` head across holding rocks so archives outlive authors.
+  (let ((b (_lichen-backend-of o))
+        (pk (str/lower (str/trim pub-hex)))
+        (hpath (ces/head-path pk label))
+        (raw-rks (ces-list rock-ids))
+        (capped-rks (if (> (len raw-rks) 8) (list/slice raw-rks 0 8) raw-rks))
+        (per-rock (max 1 (/ amount-raw (max 1 (len capped-rks))))))
+    (if (not (nil? b))
+      ((_lichen-require-backend-fn b "head_fund") pk label capped-rks per-rock o)
+      (let ((wallet (_lichen-wallet o))
+            (mesh (ces/load-mesh o))
+            (funded (list)) (errs (list)))
+        (for (ep capped-rks)
+          (let ((ok-h (_lichen-safe-hint-ep ep mesh wallet o)))
+            (if (not (map? ok-h))
+              (set! errs (push errs (str ep ": rejected untrusted/invalid rock hint")))
+              (let ((nep (get ok-h "ep"))
+                    (ep-mesh (get ok-h "mesh")))
+                (try
+                  (do
+                    (when (not (get o "no_mine" false))
+                      (ces/ensure-fuel! nep (+ per-rock 1000000) (assoc o "action" (str "funding head " hpath))))
+                    (when (has? mesh nep) (set! ep-mesh (ces/load-mesh o)))
+                    (let ((dr (ces/file-deposit-target nep hpath per-rock 0 wallet ep-mesh o)))
+                      (if (get dr "ok" false)
+                        (set! funded (push funded nep))
+                        (set! errs (push errs (str nep ": " (ces-str (get dr "err" ""))))))))
+                  (catch e
+                    (set! errs (push errs (str nep ": " (to-str e))))))))))
+        (map "ok" (> (len funded) 0) "path" hpath "rocks" funded "errors" errs)))))
+
+(defn lichen/substrate-status (& opts-arg)
+  ; Calm, non-jargon summary of peer readiness (no raw CES gears or host:port dumps by default).
+  (let ((o (_lichen-opts opts-arg))
+        (w (_lichen-wallet o))
+        (rks (lichen/rocks (assoc o "no_sync" true)))
+        (cm (try (ces/commons-status o) (catch _ (map "commons_pct" 0 "seeds" (map))))))
+    (map "ok" true
+         "peer_id" (str/lower (get w "pubkey"))
+         "short_id" (str/slice (str/lower (get w "pubkey")) 0 12)
+         "rocks_ready" (len rks)
+         "commons_tithe_pct" (ces-to-int (get cm "commons_pct" 0) 0)
+         "commons_rehost" (= (get cm "commons_rehost" false) true)
+         "commons_seeded" (let ((sd (get cm "seeds" (map)))) (if (map? sd) (len (keys sd)) 0))
+         "simulated" (not (nil? (_lichen-backend-of o))))))

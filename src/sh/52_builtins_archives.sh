@@ -155,7 +155,7 @@ gz_write_list_sh() {
         fi
       done
       [ -n "$_gwl_buf" ] && printf '%s\n' "$_gwl_buf"
-    } | python3 -W ignore -c 'import sys
+    } | python3 -I -W ignore -c 'import sys
 with open(sys.argv[1], "wb") as f:
     f.write(bytes(int(x) for x in sys.stdin.read().split()))' "$_gwl_f" 2>/dev/null
     return $?
@@ -237,7 +237,7 @@ gz_read_bin_to_list_sh() {
   # gz_read_bin_to_list_sh <file> <max_bytes> -> RET=list_vid, returns 0 ok else 1 (2=limit exceeded)
   _gr_f=$1; _gr_max=$2
   if command -v python3 >/dev/null 2>&1; then
-    _gr_out=$(python3 -W ignore -c '
+    _gr_out=$(python3 -I -W ignore -c '
 import sys
 with open(sys.argv[1], "rb") as f:
     d = f.read(int(sys.argv[2]) + 1)
@@ -484,7 +484,7 @@ call_builtin_archives() {
           _gc_ok=0
           if command -v gzip >/dev/null 2>&1 && gzip -c -n < "$_gc_t1" > "$_gc_t2" 2>/dev/null; then
             _gc_ok=1
-          elif command -v python3 >/dev/null 2>&1 && python3 -W ignore -c 'import gzip,sys
+          elif command -v python3 >/dev/null 2>&1 && python3 -I -W ignore -c 'import gzip,sys
 with open(sys.argv[1],"rb") as f: d=f.read()
 with open(sys.argv[2],"wb") as f: f.write(gzip.compress(d, mtime=0))' "$_gc_t1" "$_gc_t2" 2>/dev/null; then
             _gc_ok=1
@@ -554,7 +554,7 @@ with open(sys.argv[2],"wb") as f: f.write(gzip.compress(d, mtime=0))' "$_gc_t1" 
         if gz_write_list_sh "$_v1" "$_gd_n" "$_gd_t1"; then
         _gd_rc=1
         if command -v python3 >/dev/null 2>&1; then
-          python3 -W ignore -c '
+          python3 -I -W ignore -c '
 import struct, sys, zlib
 with open(sys.argv[1], "rb") as f:
     raw = f.read()

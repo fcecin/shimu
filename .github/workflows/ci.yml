@@ -67,8 +67,16 @@ jobs:
           shimu base/lib/tk/examples/counter_form.shimu --backend headless --frames 2
           shimu base/vm/dos/test_dos.shimu
           cc -std=c99 -Wall -Wextra -Wpedantic -Werror -O2 base/lib/opengl/gl_sw.c -o /tmp/gl_sw_ci && rm -f /tmp/gl_sw_ci
-          cc -std=c99 -Wall -Wextra -Wpedantic -Werror -O2 base/lib/wui/wui_srv.c -o /tmp/wui_srv_ci && rm -f /tmp/wui_srv_ci
+          cc -std=c99 -Wall -Wextra -Wpedantic -Werror -O2 base/lib/websrv/websrv.c -o /tmp/websrv_ci && rm -f /tmp/websrv_ci
           shimu base/lib/wui/examples/wui_workbench.shimu --check
+          shimu -x fortune --count
+          sudo apt-get update && sudo apt-get install -y luajit
+          luajit apps/blog/src/test_lua.lua
+          for k in beam room mailbox queue; do
+            cat base/lib/lichen/lua/common_v1.lua base/lib/lichen/lua/${k}_v1.lua > /tmp/ci_${k}.lua
+            luajit base/lib/lichen/lua/test_organelles.lua "${k}" "/tmp/ci_${k}.lua"
+            rm -f "/tmp/ci_${k}.lua"
+          done
           shimu base/lib/bgi/test_bgi.shimu
           shimu base/lib/opengl/test_gl.shimu
           shimu base/lang/tcl/test_tcl.shimu
@@ -347,9 +355,9 @@ jobs:
           esac
           [ "$(wc -c < win_gl_fb.bin)" -eq 77568 ]
           echo "WINDOWS_SGI_OPENGL_NATIVE_OK=1"
-          # Compile & smoke-test native Windows base/lib/wui/wui_srv.c (strict C99 + Winsock2 WSAPoll)
-          "$CC" -std=c99 -Wall -Wextra -Wpedantic -Werror -O2 base/lib/wui/wui_srv.c -o wui_srv_win.exe -lws2_32
-          wuiout=$(printf 'QUIT\n' | ./wui_srv_win.exe --root base/lib/wui/web --token deadbeef01234567 | tr -d '\r')
-          echo "Windows wui_srv.exe response: $wuiout"
+          # Compile & smoke-test native Windows base/lib/websrv/websrv.c (strict C99 + Winsock2 WSAPoll + CryptoAPI)
+          "$CC" -std=c99 -Wall -Wextra -Wpedantic -Werror -O2 base/lib/websrv/websrv.c -o websrv_win.exe -lws2_32 -ladvapi32
+          wuiout=$(printf 'QUIT\n' | ./websrv_win.exe --root base/lib/wui/web --token deadbeef01234567 | tr -d '\r')
+          echo "Windows websrv.exe response: $wuiout"
           echo "$wuiout" | grep -q '^READY [0-9][0-9]*$'
-          echo "WINDOWS_WUI_SRV_NATIVE_OK=1"
+          echo "WINDOWS_WEBSRV_NATIVE_OK=1"

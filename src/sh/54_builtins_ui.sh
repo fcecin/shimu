@@ -914,8 +914,14 @@ end run' "$_un_t" "$_un_b" >/dev/null 2>&1 && _un_ok=1
     _uo_ok=0
     if [ "$CAP_OS" = "macos" ] && command -v open >/dev/null 2>&1; then
       open -- "$_uo_t" >/dev/null 2>&1 && _uo_ok=1
-    elif [ "$CAP_OS" = "windows" ] && command -v cmd.exe >/dev/null 2>&1; then
-      cmd.exe /c start "" "$_uo_t" >/dev/null 2>&1 && _uo_ok=1
+    elif [ "$CAP_OS" = "windows" ]; then
+      if command -v rundll32.exe >/dev/null 2>&1; then
+        rundll32.exe url.dll,FileProtocolHandler "$_uo_t" >/dev/null 2>&1 && _uo_ok=1
+      elif command -v explorer.exe >/dev/null 2>&1; then
+        explorer.exe "$_uo_t" >/dev/null 2>&1 && _uo_ok=1
+      else
+        rerr "ui/open: no opener backend available"; return 1
+      fi
     elif command -v xdg-open >/dev/null 2>&1; then
       xdg-open "$_uo_t" >/dev/null 2>&1 && _uo_ok=1
     else

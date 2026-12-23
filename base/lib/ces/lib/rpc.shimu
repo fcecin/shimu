@@ -1,0 +1,387 @@
+; ============================================================================
+; base/lib/ces/lib/rpc.shimu — Persistent `cesh rpc` Stdio JSON-RPC Transport
+;
+; Keeps a single lazy-started `cesh rpc` child process per Shimu process
+; (stderr suppressed, stdout pure JSON-lines). Leverages `cesh rpc`'s built-in
+; cross-server parallelism, per-(server, key) serialized nonces, inline
+; base64 transfers, TOFU `server_key` wire guard, and structured `pre_exec`
+; retry accuracy.
+;
+; Invariants:
+;   - Zero SHIMU_* env vars.
+;   - On first launch probes `version`; if the binary lacks `rpc`, caches
+;     `_CES_RPC_UNSUPPORTED = true` and transparently falls back to CLI mode.
+;   - When a test overrides `_CES_RUNNER` (without setting `_CES_RPC_RUNNER`),
+;     `ces/rpc-available?` returns false so legacy CLI test stubs keep working.
+;   - Auto-restarts cleanly if the child died between calls; NEVER silently
+;     retries a request whose bytes were already sent to a child that died
+;     mid-request (returns `{ok:false, error:{code:"RPC_DIED", pre_exec:false}}`).
+;   - Inline `file_put` caps at 12,000,000 raw bytes (<16 MiB cesh line cap);
+;     inline `file_get` caps at 3,000,000 raw bytes (<4 MiB Shimu read-line cap).
+; ============================================================================
+
+(def CES_RPC_INLINE_PUT_MAX 12000000) ; ~11.4 MiB raw -> 16 MB b64 < 16 MiB cesh line cap
+(def CES_RPC_INLINE_GET_MAX 3000000)  ; ~2.86 MiB raw -> 4 MB b64 < 4 MiB proc/read-line cap
+
+(def _CES_RPC_LOCAL_METHODS (list "version" "wallet_info" "close_sessions" "shutdown"))
+(def _CES_RPC_BATCH_MAX_INFLIGHT 24)
+(def _CES_RPC_BATCH_MAX_BYTES (if (= (sys/os) "windows") 3584 16384))
+
+(def _CES_RPC_PROC         (try _CES_RPC_PROC (catch _ nil)))
+(def _CES_RPC_BIN          (try _CES_RPC_BIN (catch _ "")))
+(def _CES_RPC_PROBED       (try _CES_RPC_PROBED (catch _ false)))
+(def _CES_RPC_UNSUPPORTED  (try _CES_RPC_UNSUPPORTED (catch _ false)))
+(def _CES_RPC_METHODS      (try _CES_RPC_METHODS (catch _ (map))))
+(def _CES_RPC_NEXT_ID      (try _CES_RPC_NEXT_ID (catch _ 1)))
+(def _CES_RPC_RUNNER       (try _CES_RPC_RUNNER (catch _ nil)))
+(def _CES_RPC_BIN_OVERRIDE (try _CES_RPC_BIN_OVERRIDE (catch _ nil)))
+
+(defn _ces-rpc-err (code pre-exec msg)
+  (map "ok" false
+       "error" (map "code" (ces-str code "ERROR")
+                    "pre_exec" (= pre-exec true)
+                    "message" (ces-str msg ""))))
+
+(defn _ces-rpc-ok (result)
+  (map "ok" true "result" (if (map? result) result (map))))
+
+(defn _ces-rpc-next-id! ()
+  (let ((id _CES_RPC_NEXT_ID))
+    (set! _CES_RPC_NEXT_ID (+ id 1))
+    id))
+
+(defn _ces-rpc-kill! ()
+  (when (not (nil? _CES_RPC_PROC))
+    (let ((p _CES_RPC_PROC))
+      (set! _CES_RPC_PROC nil)
+      (ces/kill-reap! p)))
+  nil)
+
+(defn ces/rpc-close! ()
+  (when (not (nil? _CES_RPC_PROC))
+    (let ((p _CES_RPC_PROC)
+          (sid (_ces-rpc-next-id!)))
+      (set! _CES_RPC_PROC nil)
+      (try
+        (do
+          (proc/write p (str (json/encode (map "id" sid "method" "shutdown" "params" (map))) "\n") 2000)
+          (proc/read-line p 2000))
+        (catch _ nil))
+      (try (proc/close-stdin p) (catch _ nil))
+      (let ((wr (try (proc/wait p 2000) (catch _ (map "timed_out" true)))))
+        (when (get wr "timed_out" false)
+          (ces/kill-reap! p)))))
+  true)
+
+(defn ces/set-rpc-runner! (f)
+  (ces/rpc-close!)
+  (set! _CES_RPC_RUNNER f)
+  nil)
+
+(defn ces-rpc-set-bin! (bin-path)
+  (ces/rpc-close!)
+  (set! _CES_RPC_BIN_OVERRIDE bin-path)
+  (set! _CES_RPC_BIN "")
+  (set! _CES_RPC_PROBED false)
+  (set! _CES_RPC_UNSUPPORTED false)
+  (set! _CES_RPC_METHODS (map))
+  nil)
+
+(defn ces-rpc-reset! ()
+  (ces/rpc-close!)
+  (set! _CES_RPC_BIN "")
+  (set! _CES_RPC_PROBED false)
+  (set! _CES_RPC_UNSUPPORTED false)
+  (set! _CES_RPC_METHODS (map))
+  (set! _CES_RPC_RUNNER nil)
+  (set! _CES_RPC_BIN_OVERRIDE nil)
+  nil)
+
+(defn _ces-rpc-bin ()
+  (if (and (str? _CES_RPC_BIN_OVERRIDE) (> (str/len _CES_RPC_BIN_OVERRIDE) 0))
+    _CES_RPC_BIN_OVERRIDE
+    (try (ces/bin-path) (catch _ ""))))
+
+(defn _ces-rpc-proc-alive? ()
+  (if (nil? _CES_RPC_PROC)
+    false
+    (let ((wr (try (proc/wait _CES_RPC_PROC 1) (catch _ (map "timed_out" false)))))
+      (if (get wr "timed_out" false)
+        true
+        (do (set! _CES_RPC_PROC nil) false)))))
+
+(defn _ces-rpc-start! ()
+  (let ((bin (_ces-rpc-bin)))
+    (if (= bin "")
+      false
+      (do
+        (when (not (= bin _CES_RPC_BIN))
+          (_ces-rpc-kill!)
+          (set! _CES_RPC_BIN bin)
+          (set! _CES_RPC_PROBED false)
+          (set! _CES_RPC_UNSUPPORTED false)
+          (set! _CES_RPC_METHODS (map)))
+        (if _CES_RPC_UNSUPPORTED
+          false
+          (let ((proc (try (proc/spawn (list bin "rpc") (map "stderr" "null")) (catch _ nil))))
+            (if (nil? proc)
+              false
+              (let ((vid (_ces-rpc-next-id!))
+                    (req-ln (str (json/encode (map "id" vid "method" "version" "params" (map))) "\n"))
+                    (wrote (try (do (proc/write proc req-ln 5000) true) (catch _ false)))
+                    (raw (if wrote (try (proc/read-line proc 5000) (catch _ nil)) nil))
+                    (j (if (str? raw) (ces-parse-json-safe raw) nil))
+                    (res (if (map? j) (get j "result" nil) nil))
+                    (ms (if (map? res) (get res "methods" nil) nil)))
+                (if (and (map? j) (= (get j "id" nil) vid) (= (get j "ok" false) true) (list? ms))
+                  (let ((mm (map)) (i 0))
+                    (while (< i (len ms))
+                      (let ((mn (nth ms i)))
+                        (when (str? mn) (set! mm (assoc mm mn true))))
+                      (set! i (+ i 1)))
+                    (set! _CES_RPC_PROC proc)
+                    (set! _CES_RPC_PROBED true)
+                    (set! _CES_RPC_UNSUPPORTED false)
+                    (set! _CES_RPC_METHODS mm)
+                    true)
+                  (do
+                    (ces/kill-reap! proc)
+                    (when (not _CES_RPC_PROBED)
+                      (set! _CES_RPC_PROBED true)
+                      (set! _CES_RPC_UNSUPPORTED true))
+                    false))))))))))
+
+(defn _ces-rpc-ensure! ()
+  (if (_ces-rpc-proc-alive?)
+    true
+    (_ces-rpc-start!)))
+
+(defn ces/rpc-available? ()
+  (cond
+    ((not (nil? _CES_RPC_RUNNER)) true)
+    ((not (nil? _CES_RUNNER)) false)
+    (_CES_RPC_UNSUPPORTED false)
+    (else (_ces-rpc-ensure!))))
+
+(defn ces-rpc-has-method? (method)
+  (if (not (nil? _CES_RPC_RUNNER))
+    true
+    (and (ces/rpc-available?) (has? _CES_RPC_METHODS method))))
+
+(defn _ces-rpc-clean-params (method raw-params timeout-ms)
+  (let ((src (if (map? raw-params) raw-params (map)))
+        (out (map))
+        (ks (keys src)) (i 0))
+    (while (< i (len ks))
+      (let ((k (nth ks i)) (v (get src k nil)))
+        (when (and (not (nil? v)) (not (= k "skip_server_key")))
+          (set! out (assoc out k v))))
+      (set! i (+ i 1)))
+    (when (and (int? timeout-ms) (> timeout-ms 0)
+               (not (list/contains? _CES_RPC_LOCAL_METHODS method))
+               (not (has? out "timeout_ms")))
+      (set! out (assoc out "timeout_ms" (min 3600000 (max 1 timeout-ms)))))
+    out))
+
+(defn _ces-rpc-parse-reply (j)
+  (cond
+    ((not (map? j)) (_ces-rpc-err "BAD_REPLY" false "malformed JSON reply from cesh rpc"))
+    ((= (get j "ok" false) true) (_ces-rpc-ok (get j "result" (map))))
+    (else
+     (let ((e (get j "error" (map))))
+       (if (map? e)
+         (_ces-rpc-err (ces-str (get e "code" "ERROR"))
+                       (= (get e "pre_exec" false) true)
+                       (ces-str (get e "message" "")))
+         (_ces-rpc-err "ERROR" false (to-str e)))))))
+
+(defn _ces-rpc-fill-pending (results pending-ids err-resp)
+  (let ((out results) (ks (keys pending-ids)) (i 0))
+    (while (< i (len ks))
+      (let ((idx (get pending-ids (nth ks i))))
+        (set! out (list/set out idx err-resp)))
+      (set! i (+ i 1)))
+    out))
+
+(defn _ces-rpc-session-key (method params)
+  (str (str/lower (ces-str (get params "server" ""))) "|"
+       (ces-str (get params "wallet" "")) "|"
+       (ces-str (get params "account" "")) "|"
+       (if (= method "mine") "mine" "main")))
+
+(defn _ces-rpc-send-window (items def-timeout-ms)
+  ; `items` are pre-encoded maps `{id, method, line, timeout_ms, sess_key}` (no double JSON encode).
+  (let ((n (len items))
+        (results (list)) (i 0))
+    (while (< i n) (set! results (push results nil)) (set! i (+ i 1)))
+    (if (not (_ces-rpc-ensure!))
+      (list/map (fn (_) (_ces-rpc-err "RPC_UNAVAILABLE" true "cesh rpc process could not be started")) items)
+      (let ((sess-sums (map)) (max-sess-to def-timeout-ms) (max-item-to def-timeout-ms) (k 0))
+        (while (< k n)
+          (let ((it (nth items k))
+                (ito (get it "timeout_ms" def-timeout-ms))
+                (sk  (get it "sess_key" "")))
+            (when (> ito max-item-to) (set! max-item-to ito))
+            (let ((ns (+ (get sess-sums sk 0) ito)))
+              (set! sess-sums (assoc sess-sums sk ns))
+              (when (> ns max-sess-to) (set! max-sess-to ns))))
+          (set! k (+ k 1)))
+        (let ((pending (map)) (sent-n 0) (write-to (min 60000 (max 5000 max-item-to)))
+              (restarted false) (wi 0) (write-failed false))
+          (while (and (< wi n) (not write-failed))
+            (let ((it (nth items wi))
+                  (wrote (try (do (proc/write _CES_RPC_PROC (get it "line") write-to) true) (catch _ false))))
+              (cond
+                (wrote
+                 (set! pending (assoc pending (to-str (get it "id")) wi))
+                 (set! sent-n (+ sent-n 1))
+                 (set! wi (+ wi 1)))
+                ((and (= wi 0) (not restarted))
+                 ; Child exited between calls before receiving any bytes: auto-restart once cleanly.
+                 (set! restarted true)
+                 (_ces-rpc-kill!)
+                 (when (not (_ces-rpc-start!))
+                   (set! write-failed true)))
+                (else
+                 (set! write-failed true)))))
+          (when write-failed
+            (let ((fi wi))
+              (while (< fi n)
+                (set! results (list/set results fi (_ces-rpc-err "RPC_WRITE_FAILED" true "failed writing request to cesh rpc")))
+                (set! fi (+ fi 1)))))
+          (let ((remaining sent-n)
+                (win-to (min 3605000 (max 5000 (+ max-sess-to 5000))))
+                (deadline (+ (sys/mono-ms) win-to))
+                (done (= remaining 0)))
+            (while (not done)
+              (let ((rem-ms (- deadline (sys/mono-ms))))
+                (if (<= rem-ms 0)
+                  (do
+                    (_ces-rpc-kill!)
+                    (set! results (_ces-rpc-fill-pending results pending (_ces-rpc-err "TIMEOUT" false "cesh rpc read timed out")))
+                    (set! done true))
+                  (let ((ln (try (proc/read-line _CES_RPC_PROC (min 300000 (max 1 rem-ms)))
+                              (catch e (map "__err" (to-str e))))))
+                    (cond
+                      ((nil? ln)
+                       (_ces-rpc-kill!)
+                       (set! results (_ces-rpc-fill-pending results pending (_ces-rpc-err "RPC_DIED" false "cesh rpc child exited mid-request")))
+                       (set! done true))
+                      ((map? ln)
+                       (let ((emsg (get ln "__err" "")))
+                         (when (not (str/contains? emsg "timeout"))
+                           (_ces-rpc-kill!)
+                           (set! results (_ces-rpc-fill-pending results pending (_ces-rpc-err "RPC_IO_ERROR" false emsg)))
+                           (set! done true))))
+                      (else
+                       (let ((j (ces-parse-json-safe ln)))
+                         (cond
+                           ((and (map? j) (has? j "id") (nil? (get j "id" nil)) (= (get j "ok" true) false))
+                            ; Framing/protocol error (id: null) — fail fast & kill child instead of hanging to timeout
+                            (_ces-rpc-kill!)
+                            (set! results (_ces-rpc-fill-pending results pending (_ces-rpc-parse-reply j)))
+                            (set! done true))
+                           ((and (map? j) (has? j "id"))
+                            (let ((rk (to-str (get j "id"))))
+                              (when (has? pending rk)
+                                (let ((slot-i (get pending rk)))
+                                  (set! results (list/set results slot-i (_ces-rpc-parse-reply j)))
+                                  (set! pending (dissoc pending rk))
+                                  (set! remaining (- remaining 1))
+                                  (when (= remaining 0) (set! done true))))))
+                           (else nil)))))))))
+            ; Any write failure may have left a partial line in child stdin — always kill & respawn on next call
+            (when write-failed (_ces-rpc-kill!))
+            results))))))
+
+(defn ces/rpc-batch (reqs & timeout-opt)
+  (let ((def-to (if (> (len timeout-opt) 0) (ces-to-int (nth timeout-opt 0) 15000) 15000))
+        (n (len reqs)))
+    (cond
+      ((= n 0) (list))
+      ((not (nil? _CES_RPC_RUNNER))
+       (list/map (fn (req)
+                   (let ((m (get req "method"))
+                         (to (ces-to-int (get req "timeout_ms" def-to) def-to))
+                         (p (_ces-rpc-clean-params m (get req "params" (map)) to)))
+                     (_CES_RPC_RUNNER m p to)))
+                 reqs))
+      (else
+       (let ((out (list)) (win (list)) (win-bytes 0) (i 0))
+         (while (< i n)
+           (let ((req (nth reqs i))
+                 (m   (get req "method"))
+                 (ito (ces-to-int (get req "timeout_ms" def-to) def-to))
+                 (p   (_ces-rpc-clean-params m (get req "params" (map)) ito))
+                 (rid (_ces-rpc-next-id!))
+                 (ln  (str (json/encode (map "id" rid "method" m "params" p)) "\n"))
+                 (est (str/len ln))
+                 (enc (map "id" rid "method" m "line" ln "timeout_ms" ito
+                           "sess_key" (_ces-rpc-session-key m p))))
+             (when (and (> (len win) 0)
+                        (or (>= (len win) _CES_RPC_BATCH_MAX_INFLIGHT)
+                            (> (+ win-bytes est) _CES_RPC_BATCH_MAX_BYTES)))
+               (set! out (concat out (_ces-rpc-send-window win def-to)))
+               (set! win (list))
+               (set! win-bytes 0))
+             (set! win (push win enc))
+             (set! win-bytes (+ win-bytes est)))
+           (set! i (+ i 1)))
+         (when (> (len win) 0)
+           (set! out (concat out (_ces-rpc-send-window win def-to))))
+         out)))))
+
+(defn ces/rpc-call (method params & timeout-opt)
+  (let ((to (if (> (len timeout-opt) 0) (ces-to-int (nth timeout-opt 0) 15000) 15000)))
+    (nth (ces/rpc-batch (list (map "method" method "params" (if (map? params) params (map)) "timeout_ms" to)) to) 0)))
+
+; ---- Shared RPC Request / Error Helpers ----
+
+(defn ces-rpc-server-params (ep mesh-entry wallet-path signed? & extra-opt)
+  ; Build standard cesh rpc params with TOFU server_key pin and rpc_port whenever known
+  (let ((extra (if (and (> (len extra-opt) 0) (map? (nth extra-opt 0))) (nth extra-opt 0) (map)))
+        (p (map "server" ep))
+        (skey (if (map? mesh-entry) (str/lower (ces-str (get mesh-entry "server_key" ""))) ""))
+        (rp   (if (map? mesh-entry) (ces-to-int (get mesh-entry "rpc_port" 0) 0) 0)))
+    (when (and (ces/hex64? skey) (not (get extra "skip_server_key" false)))
+      (set! p (assoc p "server_key" skey)))
+    (when (and (int? rp) (> rp 0))
+      (set! p (assoc p "rpc_port" rp)))
+    (when (and (str? wallet-path) (> (str/len wallet-path) 0))
+      (set! p (assoc p "wallet" wallet-path))
+      (when signed? (set! p (assoc p "account" "@0"))))
+    (let ((eks (keys extra)) (i 0))
+      (while (< i (len eks))
+        (let ((k (nth eks i)) (v (get extra k nil)))
+          (when (and (not (nil? v)) (not (= k "skip_server_key")))
+            (set! p (assoc p k v))))
+        (set! i (+ i 1))))
+    p))
+
+(defn ces-rpc-err-code (resp)
+  (if (and (map? resp) (map? (get resp "error" nil)))
+    (str/upper (ces-str (get (get resp "error") "code" "")))
+    ""))
+
+(defn ces-rpc-pre-exec? (resp)
+  (and (map? resp) (map? (get resp "error" nil))
+       (= (get (get resp "error") "pre_exec" false) true)))
+
+(defn ces-rpc-err-str (resp)
+  (if (not (map? resp))
+    "rpc error"
+    (let ((e (get resp "error" (map)))
+          (code (ces-str (get e "code" "")))
+          (msg  (ces-str (get e "message" ""))))
+      (cond
+        ((and (> (str/len code) 0) (> (str/len msg) 0))
+         (if (str/contains? (str/upper msg) (str/upper code)) msg (str code ": " msg)))
+        ((> (str/len msg) 0) msg)
+        ((> (str/len code) 0) code)
+        (else "rpc error")))))
+
+(defn ces-rpc-err-map (resp)
+  (map "ok" false
+       "err" (ces-rpc-err-str resp)
+       "err_code" (ces-rpc-err-code resp)
+       "pre_exec" (ces-rpc-pre-exec? resp)))

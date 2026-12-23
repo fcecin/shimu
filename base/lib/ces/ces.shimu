@@ -1,0 +1,98 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lib/ces/ces.shimu — Shimu CES Mesh Core Architectural Spine
+;
+; Zero-account, zero-SHIMU_*-env-var CES mesh fabric over ext/tools/cesh.
+; Loads lib/validate + HUD + 20 cohesive internal modules in strict DAG order:
+;   lib/validate.shimu          — pure zero-I/O validators, LL(1) parse-id, credit units & gears
+;   hud.shimu                   — 80-col DEC 2026 synchronized terminal HUD & cockpit layout
+;   lib/store.shimu             — 4-file state split, state.lock, migration, wallet, cesh driver, backup/restore
+;   lib/rpc.shimu               — persistent `cesh rpc` stdio JSON-RPC daemon transport
+;   lib/mesh.shimu              — explicit-server probing, TOFU keys, peer selection, MH-walk `ces find`
+;   lib/fuel.shimu              — per-server PoW mining, file verbs, CAS/Head/Target RPCs, transit journal & quotes
+;   lib/router.shimu            — self-owned multi-hop `ces route`, route status/settle & prepaid child keys
+;   lib/heads.shimu             — signed mutable heads `/k/<pub>/<label>`, 3-way profiles & next-key prep
+;   lib/commons.shimu           — opt-in fund-on-open commons, ownerless `/c/` & key-rotation sealing
+;   lib/service.shimu           — rent-funded Compute Services, CRUD, compute calls & `service:` aliases
+;   lib/service_reconcile.shimu — declarative `ces/ensure-service!` reconciler & pinning
+;   lib/organelle.shimu         — generic compute daemon primitives (`ps`/`kill`/`spawn`/`call`)
+;   lib/naming.shimu            — Layer 1 TOFU + local petnames + Layer 2 resolvers + handle claims
+;   lib/upkeep.shimu            — per-server handle/pin/commons upkeep sweep, Tahoe-LAFS pins & `ces/doctor`
+;   lib/drops.shimu             — SHD2/SHD1 encrypted drops/fetches, signed `/h/<pub>/` publish & `ces rm`
+;   lib/apps.shimu              — role-gated CES server builtins (`ces/think`, `ces/mail`)
+;   lib/resolve.shimu           — unified Layer 0/1/2 logical service addressing (`ces/resolve-logical`)
+;   lib/cap.shimu               — capability/budget guards, zero-eval manifest inspector, Powerbox path guards
+;   lib/broker.shimu            — IPC app broker context & core CES method handlers
+;   lib/session_pilot.shimu     — shared session-scoped auto-pilot (`ces-wui/*`) & canonical fuel bar
+;   lib/webapp_host.shimu       — brokered sandboxed webapp host, IPC dispatcher & `ces/run-app-broker!`
+;   lib/app_pkg.shimu           — HTTPS/CES app drivers, publisher & installed-apps registry/shims
+; ============================================================================
+
+(def _CES_LIB_DIR
+  (let ((sp (sys/script-path))
+        (sd (if (and (str? sp) (> (str/len sp) 0))
+              (path/dirname (try (fs/realpath sp) (catch _ sp)))
+              (sys/script-dir))))
+    (cond
+      ((and (str? sd) (fs/file? (path/join sd "hud.shimu"))) sd)
+      (else (if (str? sd) sd ".")))))
+
+(def _CES_EXT_LIB
+  (let ((root (path/dirname (path/dirname (path/dirname _CES_LIB_DIR))))
+        (cands (list (path/join root "ext" "lib.shimu")
+                     (path/join (try (sys/home) (catch _ "")) "ext" "lib.shimu")))
+        (i 0) (found ""))
+    (while (and (< i (len cands)) (= found ""))
+      (let ((p (nth cands i)))
+        (when (and (> (str/len p) 0) (fs/file? p)) (set! found p)))
+      (set! i (+ i 1)))
+    found))
+
+(when (and (not (try (fn? ext/invoke) (catch _ false))) (> (str/len _CES_EXT_LIB) 0))
+  (load _CES_EXT_LIB)
+  (set! EXT_ROOT_HINT (path/dirname _CES_EXT_LIB)))
+
+(when (not (try (fn? ces/valid-endpoint?) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "validate.shimu")))
+(when (not (try (fn? hud/render-line) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "hud.shimu")))
+(when (not (try (fn? ces/ensure-wallet) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "store.shimu")))
+(when (not (try (fn? ces/rpc-call) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "rpc.shimu")))
+(when (not (try (fn? ces/sync-mesh!) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "mesh.shimu")))
+(when (not (try (fn? ces/ensure-fuel!) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "fuel.shimu")))
+(when (not (try (fn? ces/route-find) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "router.shimu")))
+(when (not (try (fn? ces/head-sign) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "heads.shimu")))
+(when (not (try (fn? ces/commons-status) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "commons.shimu")))
+(when (not (try (fn? ces/service-list) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "service.shimu")))
+(when (not (try (fn? ces/ensure-service!) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "service_reconcile.shimu")))
+(when (not (try (fn? ces/spawn-lua) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "organelle.shimu")))
+(when (not (try (fn? ces/name-resolve) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "naming.shimu")))
+(when (not (try (fn? ces/doctor) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "upkeep.shimu")))
+(when (not (try (fn? ces/drop) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "drops.shimu")))
+(when (not (try (fn? ces/think) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "apps.shimu")))
+(when (not (try (fn? ces/resolve-logical) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "resolve.shimu")))
+(when (not (try (fn? ces/inspect-app-file) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "cap.shimu")))
+(when (not (try (fn? ces-cap/make-context) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "broker.shimu")))
+(when (not (try (fn? ces-wui/session-pilot-ensure!) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "session_pilot.shimu")))
+(when (not (try (fn? ces/run-app-broker!) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "webapp_host.shimu")))
+(when (not (try (fn? ces/app-publish!) (catch _ false)))
+  (load (path/join _CES_LIB_DIR "lib" "app_pkg.shimu")))

@@ -30,6 +30,11 @@
 # @doc-note Pure-core IEEE CRC-32, RFC 1950 Adler-32, 64-bit FNV-1a checksums, and built-in FIPS 180-4 HMAC-SHA256.
 # @doc-fns hash/crc32 hash/crc32-bytes hash/adler32-bytes hash/fnv1a hash/hmac-sha256
 # @doc-example (hash/crc32 "123456789")
+#
+# @doc-group Command Resolution
+# @doc-note Grammar-validated tiered command lookup (cmd/resolve) and discovery (cmd/list) powering `shimu -x <cmd>` across base/cmd/, installed extensions, and user ~/.shimu/cmd/.
+# @doc-fns cmd/resolve cmd/list
+# @doc-example (list? (cmd/list))
 # ---- Batch 2 Builtins: Binary FS I/O, Codecs, Built-in Crypto, Formats, Diff, Paths, Math ----
 
 # Zero-fork ASCII byte -> int (1..255), fallback to printf for non-ASCII/control bytes
@@ -1997,8 +2002,179 @@ call_builtin_codecs() {
     RET=$V_NIL; return 0
     ;;
 
+  cmd/resolve)
+    req1_cap_sh "cmd/resolve" "fs-read" "S" || return 1
+    vget _cr_nm "$_v1"
+    if resolve_cmd_sh "$_cr_nm"; then
+      mkm; _cr_m=$RET
+      mputs "$_cr_m" "name" "$_cr_nm"
+      mputs "$_cr_m" "path" "$_CMD_RES_PATH"
+      mputs "$_cr_m" "origin" "$_CMD_RES_ORIGIN"
+      RET=$_cr_m
+    else
+      RET=$V_NIL
+    fi
+    return 0
+    ;;
+
+  cmd/list)
+    chk_ac "cmd/list" "$_ac" 0 0 || return 1
+    req_cap "fs-read" || return 1
+    cmd_list_sh
+    return 0
+    ;;
+
   *)
     return 127
     ;;
   esac
+}
+
+# ---- Extensible Command Resolver Helpers (base/cmd > ext/cmd > ~/.shimu/cmd) ----
+valid_cmd_name_sh() {
+  _vcn=$1
+  [ -z "$_vcn" ] && return 1
+  [ "${#_vcn}" -gt 32 ] && return 1
+  case $_vcn in
+  [a-z]*) ;;
+  *) return 1 ;;
+  esac
+  case $_vcn in
+  *[!a-z0-9_-]*) return 1 ;;
+  esac
+  return 0
+}
+
+resolve_cmd_sh() {
+  _rc_nm=$1
+  _CMD_RES_PATH=""
+  _CMD_RES_ORIGIN=""
+  valid_cmd_name_sh "$_rc_nm" || return 1
+  sys_home_sh; _rc_sh=$RET
+  _rc_uh=${HOME:-${USERPROFILE:-}}
+  _rc_uh=${_rc_uh%/}
+  for _rc_pair in "base:${_rc_sh}/base/cmd" "ext:${_rc_sh}/ext/cmd" "user:${_rc_uh}/.shimu/cmd"; do
+    _rc_or=${_rc_pair%%:*}
+    _rc_dr=${_rc_pair#*:}
+    if [ "$_rc_or" = "user" ] && [ -z "$_rc_uh" ]; then continue; fi
+    _rc_cand="${_rc_dr}/${_rc_nm}.shimu"
+    if [ -n "$SANDBOX_FS_ROOT" ]; then
+      if ! req_fsr "$_rc_cand" 1; then
+        ERR=0; ERR_MSG=""; ERR_TRACE_N=0
+        continue
+      fi
+    fi
+    if [ -f "$_rc_cand" ] && [ ! -d "$_rc_cand" ]; then
+      _CMD_RES_PATH=$_rc_cand
+      _CMD_RES_ORIGIN=$_rc_or
+      return 0
+    fi
+  done
+  return 1
+}
+
+read_cmd_desc_sh() {
+  _rcd_p=$1
+  RET=""
+  [ -r "$_rcd_p" ] || return 0
+  _rcd_n=0
+  while IFS= read -r _rcd_ln || [ -n "$_rcd_ln" ]; do
+    _rcd_n=$((_rcd_n + 1))
+    [ "$_rcd_n" -gt 8 ] && break
+    _rcd_t=$_rcd_ln
+    while :; do
+      case $_rcd_t in " "*|"	"*) _rcd_t=${_rcd_t#?} ;; *) break ;; esac
+    done
+    case $_rcd_t in
+    ";"*|"#"*)
+      _rcd_t=${_rcd_t#?}
+      while :; do
+        case $_rcd_t in " "*|"	"*) _rcd_t=${_rcd_t#?} ;; *) break ;; esac
+      done
+      case $_rcd_t in
+      desc:*)
+        _rcd_t=${_rcd_t#desc:}
+        while :; do
+          case $_rcd_t in " "*|"	"*) _rcd_t=${_rcd_t#?} ;; *) break ;; esac
+        done
+        _rcd_t=$(printf '%s' "$_rcd_t" | tr -d '\r')
+        while :; do
+          case $_rcd_t in *" "|*"	") _rcd_t=${_rcd_t%?} ;; *) break ;; esac
+        done
+        RET=$_rcd_t
+        break
+        ;;
+      esac
+      ;;
+    esac
+  done < "$_rcd_p"
+}
+
+cmd_list_sh() {
+  sys_home_sh; _cl_sh=$RET
+  _cl_uh=${HOME:-${USERPROFILE:-}}
+  _cl_uh=${_cl_uh%/}
+  _cl_seen="|"
+  _cl_cnt=0
+  for _cl_pair in "base:${_cl_sh}/base/cmd" "ext:${_cl_sh}/ext/cmd" "user:${_cl_uh}/.shimu/cmd"; do
+    _cl_or=${_cl_pair%%:*}
+    _cl_dr=${_cl_pair#*:}
+    if [ "$_cl_or" = "user" ] && [ -z "$_cl_uh" ]; then continue; fi
+    [ -d "$_cl_dr" ] || continue
+    for _cl_f in "$_cl_dr"/*.shimu; do
+      [ -f "$_cl_f" ] || continue
+      [ -d "$_cl_f" ] && continue
+      _cl_bn=${_cl_f##*/}
+      _cl_st=${_cl_bn%.shimu}
+      valid_cmd_name_sh "$_cl_st" || continue
+      case $_cl_seen in *"|${_cl_st}|"*) continue ;; esac
+      if [ -n "$SANDBOX_FS_ROOT" ]; then
+        if ! req_fsr "$_cl_f" 1; then
+          ERR=0; ERR_MSG=""; ERR_TRACE_N=0
+          continue
+        fi
+      fi
+      _cl_seen="${_cl_seen}${_cl_st}|"
+      read_cmd_desc_sh "$_cl_f"; _cl_ds=$RET
+      eval "_CL_N_${_cl_cnt}=\$_cl_st"
+      eval "_CL_P_${_cl_cnt}=\$_cl_f"
+      eval "_CL_O_${_cl_cnt}=\$_cl_or"
+      eval "_CL_D_${_cl_cnt}=\$_cl_ds"
+      _cl_cnt=$((_cl_cnt + 1))
+    done
+  done
+  # Pure-sh lexicographic insertion sort on command names (LC_ALL=C parity with C qsort)
+  _cl_i=1
+  while [ "$_cl_i" -lt "$_cl_cnt" ]; do
+    eval "_cl_kn=\$_CL_N_${_cl_i}; _cl_kp=\$_CL_P_${_cl_i}; _cl_ko=\$_CL_O_${_cl_i}; _cl_kd=\$_CL_D_${_cl_i}"
+    _cl_j=$((_cl_i - 1))
+    while [ "$_cl_j" -ge 0 ]; do
+      eval "_cl_jn=\$_CL_N_${_cl_j}"
+      str_cmp "$_cl_jn" "$_cl_kn"
+      if [ "$RET" -gt 0 ]; then
+        _cl_jp=$((_cl_j + 1))
+        eval "_CL_N_${_cl_jp}=\$_CL_N_${_cl_j}; _CL_P_${_cl_jp}=\$_CL_P_${_cl_j}; _CL_O_${_cl_jp}=\$_CL_O_${_cl_j}; _CL_D_${_cl_jp}=\$_CL_D_${_cl_j}"
+        _cl_j=$((_cl_j - 1))
+      else
+        break
+      fi
+    done
+    _cl_jp=$((_cl_j + 1))
+    eval "_CL_N_${_cl_jp}=\$_cl_kn; _CL_P_${_cl_jp}=\$_cl_kp; _CL_O_${_cl_jp}=\$_cl_ko; _CL_D_${_cl_jp}=\$_cl_kd"
+    _cl_i=$((_cl_i + 1))
+  done
+  mkl; _cl_out=$RET
+  _cl_i=0
+  while [ "$_cl_i" -lt "$_cl_cnt" ]; do
+    eval "_cl_kn=\$_CL_N_${_cl_i}; _cl_kp=\$_CL_P_${_cl_i}; _cl_ko=\$_CL_O_${_cl_i}; _cl_kd=\$_CL_D_${_cl_i}"
+    mkm; _cl_m=$RET
+    mputs "$_cl_m" "name" "$_cl_kn"
+    mputs "$_cl_m" "path" "$_cl_kp"
+    mputs "$_cl_m" "origin" "$_cl_ko"
+    mputs "$_cl_m" "desc" "$_cl_kd"
+    lpush "$_cl_out" "$_cl_m"
+    _cl_i=$((_cl_i + 1))
+  done
+  RET=$_cl_out
+  return 0
 }

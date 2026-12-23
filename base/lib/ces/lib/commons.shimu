@@ -1,0 +1,691 @@
+; ============================================================================
+; base/lib/ces/lib/commons.shimu — Opt-In Fund-on-Open Ownerless CAS Commons
+;                                  & `/c/<sha256>` Publishing
+;
+; Invariants:
+;   - `commons_pct` defaults to 0 (range 0..10). When 0, background commons
+;     pays ZERO runtime cost (zero RPCs, zero credits, zero ledger churn).
+;   - Fractional tithe is accounted locally per server in `ledger.json`
+;     (`commons_budget_num` / 100), capped at 20M raw/server/day, strictly
+;     respects personal reserve floor (max(60%, low_pct + 10%)), reserves
+;     BEFORE network I/O, accounts for fileRentBp & write fees, and ALWAYS
+;     runs with `no_mine: true`.
+;   - `ces/commons-put!` hashes locally and `file_stat`s `/c/<sha256>`
+;     FIRST (mining only the stat fee if needed!) so already-sealed content
+;     skips upload; verifies returned sha256; records operator QUARANTINED
+;     refusals locally; cleans orphaned staging files by DELETE (refunding
+;     owner, never sealing unverified half-uploads).
+; ============================================================================
+
+(def CES_COMMONS_MAX_SEED_BYTES 4194304)  ; hard ceiling 4 MiB on organic seed payload bytes
+(def CES_COMMONS_MAX_TARGET_RAW 15000000) ; 0.15 CES per-item target rent cap (bounds organic seed size at current fees)
+(def CES_COMMONS_MIN_SPEND_RAW  500000)   ; ignore dust below 0.005 CES
+(def CES_COMMONS_HOME_FLOOR_PCT 60)       ; keep >= 60% of home watermark for personal use
+(def CES_ZERO_OWNER             "0000000000000000000000000000000000000000000000000000000000000000")
+
+(defn ces/commons-status (& opts-arg)
+  (let ((o (ces-opts opts-arg))
+        (cfg (ces/load-config o))
+        (ledger (ces/load-ledger o))
+        (pct (get cfg "commons_pct" 0))
+        (cb (get ledger "commons_budget_num" (map)))
+        (cds (get ledger "commons_daily_spent" (map)))
+        (sv (ces/load-servers o))
+        (per-srv (map)))
+    (for (ep (list/sort (keys (get sv "servers" (map)))))
+      (let ((bnum (ces-to-int (get cb ep 0) 0))
+            (spent (ces-to-int (get cds ep 0) 0)))
+        (set! per-srv (assoc per-srv ep
+          (map "budget_raw" (/ bnum 100)
+               "budget_num" bnum
+               "daily_spent_raw" spent
+               "remaining_daily_raw" (max 0 (- CES_COMMONS_DAILY_CAP spent)))))))
+    (map "ok" true
+         "commons_pct" pct
+         "commons_rehost" (= (get cfg "commons_rehost" false) true)
+         "daily_cap_raw" CES_COMMONS_DAILY_CAP
+         "per_server" per-srv
+         "seeds" (get ledger "commons_seeds" (map))
+         "pending_stages" (len (get ledger "cas_stages" (list))))))
+
+(defn ces/commons-set! (pct-arg & opts-arg)
+  (let ((o (ces-opts opts-arg))
+        (pct (ces-to-int pct-arg -1))
+        (has-rh (has? o "rehost"))
+        (rh (= (get o "rehost" false) true)))
+    (when (or (< pct 0) (> pct CES_COMMONS_MAX_PCT))
+      (error (str "ces/commons-set!: percentage must be an integer 0.." CES_COMMONS_MAX_PCT)))
+    (let ((ncfg (ces-update-json! "config.json" (ces/load-config o)
+                  (fn (c)
+                    (let ((c1 (assoc c "commons_pct" pct)))
+                      (if has-rh (assoc c1 "commons_rehost" rh) c1)))
+                  o)))
+      (map "ok" true "commons_pct" pct
+           "commons_rehost" (= (get ncfg "commons_rehost" false) true)))))
+
+(defn _ces-commons-stage-add! (ep stage-path sha o)
+  (ces-update-ledger!
+    (fn (l)
+      (let ((stgs (ces-list (get l "cas_stages" (list)))))
+        (assoc l "cas_stages"
+          (push stgs (map "endpoint" ep "stage_path" stage-path "sha256" sha "created_s" (sys/time))))))
+    o))
+
+(defn _ces-commons-stage-rm! (ep stage-path o)
+  (ces-update-ledger!
+    (fn (l)
+      (let ((stgs (ces-list (get l "cas_stages" (list))))
+            (out (list)))
+        (for (s stgs)
+          (when (not (and (= (get s "endpoint" "") ep) (= (get s "stage_path" "") stage-path)))
+            (set! out (push out s))))
+        (assoc l "cas_stages" out)))
+    o))
+
+(defn _ces-commons-floor-pct (m)
+  (let ((lp (max 5 (min 85 (ces-to-int (get m "low_pct" CES_LOW_WATER_PCT) CES_LOW_WATER_PCT)))))
+    (min 90 (max CES_COMMONS_HOME_FLOOR_PCT (+ lp 10)))))
+
+(defn _ces-commons-daily-rent (sz rates)
+  (ces/calc-daily-rent sz rates))
+
+(defn _ces-commons-write-fee (sz rates)
+  (ces/calc-write-fee sz rates))
+
+(defn _ces-commons-remember-quarantine! (ep cas-path o)
+  (ces-update-ledger!
+    (fn (l)
+      (let ((qm (get l "quarantined_cas" (map))))
+        (assoc l "quarantined_cas" (assoc qm (str ep "|" cas-path) (sys/time)))))
+    o))
+
+(defn _ces-commons-clear-quarantine! (ep cas-path o)
+  (let ((qk (str ep "|" cas-path))
+        (qm (get (ces/load-ledger o) "quarantined_cas" (map))))
+    (when (has? qm qk)
+      (ces-update-ledger!
+        (fn (l)
+          (assoc l "quarantined_cas" (dissoc (get l "quarantined_cas" (map)) qk)))
+        o))))
+
+(defn _ces-commons-is-quarantined? (ep cas-path o)
+  (let ((qm (get (ces/load-ledger o) "quarantined_cas" (map)))
+        (qk (str ep "|" cas-path)))
+    (if (not (has? qm qk))
+      false
+      (let ((ts (ces-to-int (get qm qk 0) 0)))
+        (or (<= ts 0) (< (- (sys/time) ts) 604800))))))
+
+(defn _ces-commons-reserve! (ep want-raw mesh o & bal-opt)
+  ; Atomically reserve commons spend inside state.lock BEFORE network I/O.
+  ; Enforces: tithe budget, per-server daily cap (20M), and personal reserve floor
+  ; (accounting for concurrent/in-flight pending reservations so parallel opens
+  ; and multi-seed loops cannot collectively breach the personal reserve floor).
+  (let ((m (get mesh ep (map)))
+        (bal (if (> (len bal-opt) 0) (ces-to-int (nth bal-opt 0) 0) (ces-to-int (get m "balance" 0) 0)))
+        (wm (max 1 (ces-to-int (get m "watermark_raw" CES_DEFAULT_WATERMARK) CES_DEFAULT_WATERMARK)))
+        (floor-bal (/ (* wm (_ces-commons-floor-pct m)) 100))
+        (base-headroom (max 0 (- bal floor-bal)))
+        (now-s (sys/time))
+        (res-id (hex/encode-bytes (crypto/random-bytes 6)))
+        (granted 0))
+    (if (< base-headroom CES_COMMONS_MIN_SPEND_RAW)
+      (map "alloc" 0 "id" "")
+      (do
+        (ces-update-ledger!
+          (fn (l)
+            (let ((cb (get l "commons_budget_num" (map)))
+                  (cds (get l "commons_daily_spent" (map)))
+                  (pend (ces-list (get l "commons_pending" (list))))
+                  (live-pend (list))
+                  (inflight-ep 0))
+              (for (pe pend)
+                (when (and (map? pe) (< (- now-s (ces-to-int (get pe "ts" 0) 0)) 120))
+                  (set! live-pend (push live-pend pe))
+                  (when (= (get pe "ep" "") ep)
+                    (set! inflight-ep (+ inflight-ep (ces-to-int (get pe "amt" 0) 0))))))
+              (let ((headroom (max 0 (- base-headroom inflight-ep)))
+                    (bnum (ces-to-int (get cb ep 0) 0))
+                    (avail-tithe (/ bnum 100))
+                    (spent-today (ces-to-int (get cds ep 0) 0))
+                    (rem-daily (max 0 (- CES_COMMONS_DAILY_CAP spent-today)))
+                    (alloc (min want-raw (min avail-tithe (min rem-daily headroom)))))
+                (if (< alloc CES_COMMONS_MIN_SPEND_RAW)
+                  (assoc l "commons_pending" live-pend)
+                  (do
+                    (set! granted alloc)
+                    (assoc l
+                           "commons_budget_num" (assoc cb ep (max 0 (- bnum (* alloc 100))))
+                           "commons_daily_spent" (assoc cds ep (+ spent-today alloc))
+                           "commons_pending" (push live-pend (map "id" res-id "ep" ep "amt" alloc "ts" now-s))))))))
+          o)
+        (map "alloc" granted "id" (if (> granted 0) res-id ""))))))
+
+(defn _ces-commons-release-pending! (res-id o)
+  (when (and (str? res-id) (> (str/len res-id) 0))
+    (ces-update-ledger!
+      (fn (l)
+        (let ((pend (ces-list (get l "commons_pending" (list))))
+              (kept (list)))
+          (for (pe pend)
+            (when (and (map? pe) (not (= (get pe "id" "") res-id)))
+              (set! kept (push kept pe))))
+          (assoc l "commons_pending" kept)))
+      o)))
+
+(defn _ces-commons-refund! (ep amt-raw o & res-id-opt)
+  (let ((rid (if (> (len res-id-opt) 0) (ces-str (nth res-id-opt 0) "") "")))
+    (when (or (> amt-raw 0) (> (str/len rid) 0))
+      (ces-update-ledger!
+        (fn (l)
+          (let ((cb (get l "commons_budget_num" (map)))
+                (cds (get l "commons_daily_spent" (map)))
+                (pend (ces-list (get l "commons_pending" (list))))
+                (kept (list)))
+            (for (pe pend)
+              (when (and (map? pe) (or (= rid "") (not (= (get pe "id" "") rid))))
+                (set! kept (push kept pe))))
+            (if (> amt-raw 0)
+              (assoc l
+                     "commons_budget_num" (assoc cb ep (+ (ces-to-int (get cb ep 0) 0) (* amt-raw 100)))
+                     "commons_daily_spent" (assoc cds ep (max 0 (- (ces-to-int (get cds ep 0) 0) amt-raw)))
+                     "commons_pending" kept)
+              (assoc l "commons_pending" kept))))
+        o))))
+
+(defn _ces-commons-ensure-cas-cap (ep wallet mesh o)
+  (if (= (get o "force_cas" false) true)
+    (map "supported" true "status" "supported" "mesh" mesh)
+    (let ((m (get mesh ep (map))))
+      (when (not (has? (get m "file_caps" (map)) "cas"))
+        (when (not (get m "ok" false))
+          (let ((pm0 (get (ces-probe-frontier (list ep) wallet mesh (assoc o "refresh_rates" true)) ep nil)))
+            (when (map? pm0)
+              (set! mesh (ces-merge-mesh! (map ep pm0) (list) o))
+              (set! m (get mesh ep (map))))))
+        (when (and (get m "ok" false) (not (has? (get m "file_caps" (map)) "cas"))
+                   (< (ces-to-int (get m "balance" 0) 0) 1000000))
+          (try
+            (ces/ensure-fuel! ep 1000000 (assoc o "action" (str "checking CAS capability on " ep)))
+            (set! mesh (ces/load-mesh o))
+            (set! m (get mesh ep (map)))
+            (catch _ nil)))
+        (when (and (get m "ok" false) (not (has? (get m "file_caps" (map)) "cas"))
+                   (>= (ces-to-int (get m "balance" 0) 0) 1000000))
+          (let ((pm (get (ces-probe-frontier (list ep) wallet mesh (assoc o "refresh_rates" true)) ep nil)))
+            (when (map? pm)
+              (set! mesh (ces-merge-mesh! (map ep pm) (list) o))
+              (set! m (get mesh ep (map)))))))
+      (let ((fc (get m "file_caps" (map))))
+        (cond
+          ((= (get fc "cas" false) true) (map "supported" true "status" "supported" "mesh" mesh))
+          ((has? fc "cas") (map "supported" false "status" "unsupported" "mesh" mesh))
+          (else (map "supported" false "status" "unknown" "mesh" mesh)))))))
+
+(defn _ces-commons-put-core! (data-bytes o)
+  ; Returns map with `ok` and (on failure) `pre_exec` so callers know whether credits may have been spent.
+  (let ((raw (if (str? data-bytes) (str/to-bytes data-bytes) data-bytes))
+        (wallet (ces/ensure-wallet o))
+        (sv (ces/load-servers o))
+        (raw-ep (get o "endpoint" (get sv "home" "")))
+        (ep (ces-norm-ep raw-ep))
+        (ttl-secs (ces/parse-ttl (get o "ttl" "30d"))))
+    (cond
+      ((= (len raw) 0)
+       (map "ok" false "pre_exec" true "err" "ces/commons-put!: payload must not be empty"))
+      ((not (ces/valid-endpoint? ep))
+       (map "ok" false "pre_exec" true "err" (str "ces/commons-put!: invalid or missing target server '" raw-ep "'")))
+      ((and (get o "trusted_only" false) (not (ces/server-trusted? ep o)))
+       (map "ok" false "pre_exec" true "err" (str "ces/commons-put!: untrusted server '" ep "'")))
+      (else
+       (let ((mesh (ces/load-mesh o)))
+         (when (and (not (has? mesh ep)) (not (get o "allow_private" false)) (ces-private-endpoint? ep))
+           (return (map "ok" false "pre_exec" true
+                        "err" (str "ces/commons-put!: refusing private unlisted endpoint '" ep "'"))))
+         (when (not (has? mesh ep))
+           (set! mesh (get (ces/sync-mesh! o) "mesh")))
+         (let ((cap (_ces-commons-ensure-cas-cap ep wallet mesh o)))
+           (set! mesh (get cap "mesh"))
+           (if (not (get cap "supported" false))
+             (map "ok" false "pre_exec" true
+                  "err" (if (= (get cap "status" "unknown") "unknown")
+                          (str "ces/commons-put!: could not check CAS capability on " ep " (server unreachable or unfunded)")
+                          (str "ces/commons-put!: server " ep " does not advertise ownerless /c/ seal (file_caps.cas)")))
+             (let ((sha (str/lower (hash/sha256-bytes raw)))
+                   (cas-path (str "/c/" sha))
+                   (rates (get (get mesh ep (map)) "rates" (map)))
+                   (dep (get o "deposit_raw" (ces/calc-deposit (len raw) ttl-secs rates)))
+                   (wfee (_ces-commons-write-fee (len raw) rates))
+                   (max-dep (get o "max_deposit_raw" nil)))
+               (when (and (int? max-dep) (> (+ dep wfee) max-dep))
+                 (return (map "ok" false "pre_exec" true
+                              "err" (str "ces/commons-put!: total cost (" (+ dep wfee) " raw) exceeds max_deposit_raw cap (" max-dep ")"))))
+               ; Pre-flight stat: fuel ONLY stat fee first so already-sealed content never mines a full deposit!
+               (let ((f1-err ""))
+                 (try (ces/ensure-fuel! ep 1000000 (assoc o "action" (str "checking CAS on " ep)))
+                      (catch e (set! f1-err (to-str e))))
+                 (when (> (str/len f1-err) 0)
+                   (return (map "ok" false "pre_exec" true "err" f1-err))))
+               (set! mesh (ces/load-mesh o))
+               (let ((st (ces/file-stat ep cas-path wallet mesh)))
+                 (cond
+                   ((= (get st "err_code" "") "QUARANTINED")
+                    (_ces-commons-remember-quarantine! ep cas-path o)
+                    (map "ok" false "pre_exec" true "err" (str "ces/commons-put!: " cas-path " is quarantined on " ep)))
+                   ((and (get st "ok" false)
+                         (or (not (= (str/lower (ces-str (get st "owner" ""))) CES_ZERO_OWNER))
+                             (not (= (ces-to-int (get st "pricePerKb" -1) -1) 0))))
+                    (map "ok" false "pre_exec" true
+                         "err" (str "ces/commons-put!: quarantine: non-ownerless or priced file occupies " cas-path " on " ep)))
+                   ((and (get st "ok" false)
+                         (= (str/lower (ces-str (get st "owner" ""))) CES_ZERO_OWNER)
+                         (= (ces-to-int (get st "pricePerKb" -1) -1) 0)
+                         (= (ces-to-int (get st "size" -1) -1) (len raw)))
+                    (_ces-commons-clear-quarantine! ep cas-path o)
+                    (let ((cur-bal (ces-to-int (get st "balance" 0) 0))
+                          (final-bal cur-bal))
+                      (if (and (= (get o "topup_existing" false) true) (< cur-bal dep))
+                        (do
+                          (let ((f2-err ""))
+                            (try (ces/ensure-fuel! ep (+ (- dep cur-bal) 1000000) (assoc o "action" (str "topping up CAS on " ep)))
+                                 (catch e (set! f2-err (to-str e))))
+                            (when (> (str/len f2-err) 0)
+                              (return (map "ok" false "pre_exec" true "err" f2-err))))
+                          (set! mesh (ces/load-mesh o))
+                          (let ((dr (ces/file-deposit-target ep cas-path (- dep cur-bal) dep wallet mesh (assoc o "cur_balance" cur-bal))))
+                            (if (not (get dr "ok" false))
+                              (map "ok" false "pre_exec" (get dr "pre_exec" false)
+                                   "err" (str "ces/commons-put!: top-up failed: " (get dr "err" "")))
+                              (map "ok" true "endpoint" ep "remote" cas-path "sha256" sha
+                                   "balance" (ces-to-int (get dr "balance" cur-bal) cur-bal) "size" (len raw)
+                                   "deduplicated" true "skipped_upload" true))))
+                        (map "ok" true "endpoint" ep "remote" cas-path "sha256" sha
+                             "balance" final-bal "size" (len raw)
+                             "deduplicated" true "skipped_upload" true))))
+                   ((and (not (get st "ok" false)) (not (ces-file-not-found? st)))
+                    (map "ok" false "pre_exec" true
+                         "err" (str "ces/commons-put!: pre-flight stat failed on " ep ": " (ces-str (get st "err" "unknown")))))
+                   (else
+                    (let ((f3-err ""))
+                      (try (ces/ensure-fuel! ep (+ dep (_ces-commons-write-fee (len raw) rates) 2000000)
+                                             (assoc o "action" (str "uploading CAS on " ep)))
+                           (catch e (set! f3-err (to-str e))))
+                      (when (> (str/len f3-err) 0)
+                        (return (map "ok" false "pre_exec" true "err" f3-err))))
+                    (set! mesh (ces/load-mesh o))
+                    (let ((rand-tag (hex/encode-bytes (crypto/random-bytes 4)))
+                          (stage-path (str "/h/" (str/lower (get wallet "pubkey")) "/stage/" (str/slice sha 0 12) "-" rand-tag)))
+                      (_ces-commons-stage-add! ep stage-path sha o)
+                      (let ((pr (ces/file-put-bytes ep stage-path raw dep wallet mesh o)))
+                        (if (not (get pr "ok" false))
+                          (do
+                            (when (= (get pr "pre_exec" false) true)
+                              (_ces-commons-stage-rm! ep stage-path o))
+                            (map "ok" false "pre_exec" (= (get pr "pre_exec" false) true)
+                                 "err" (str "ces/commons-put!: stage upload failed: " (get pr "err" ""))))
+                          (let ((sr (ces/file-seal-cas ep stage-path wallet (ces/load-mesh o) o)))
+                            (if (not (get sr "ok" false))
+                              (do
+                                (when (= (get sr "err_code" "") "QUARANTINED")
+                                  (_ces-commons-remember-quarantine! ep cas-path o)
+                                  (let ((dr (try (ces/file-delete ep stage-path wallet (ces/load-mesh o)) (catch _ (map "ok" false)))))
+                                    (when (or (get dr "ok" false) (ces-file-not-found? dr))
+                                      (_ces-commons-stage-rm! ep stage-path o))))
+                                ; Upload already executed and paid deposit/write-fee -> pre_exec is false!
+                                (map "ok" false "pre_exec" false
+                                     "err" (str "ces/commons-put!: seal failed: " (get sr "err" ""))))
+                              (let ((got-sha (str/lower (ces-str (get sr "sha256" "") "")))
+                                    (got-rem (ces-str (get sr "remote" "") "")))
+                                (cond
+                                  ((not (= got-sha sha))
+                                   (map "ok" false "pre_exec" false
+                                        "err" (str "ces/commons-put!: sealed sha256 mismatch (expected " sha ", got '" got-sha "')")))
+                                  ((and (> (str/len got-rem) 0) (not (= got-rem cas-path)))
+                                   (map "ok" false "pre_exec" false
+                                        "err" (str "ces/commons-put!: sealed remote path mismatch (expected " cas-path ", got '" got-rem "')")))
+                                  (else
+                                   (_ces-commons-stage-rm! ep stage-path o)
+                                   (_ces-commons-clear-quarantine! ep cas-path o)
+                                   (try (ces/refresh-balance! ep wallet (ces/load-mesh o) o) (catch _ nil))
+                                   (map "ok" true "endpoint" ep
+                                        "remote" cas-path
+                                        "sha256" sha
+                                        "balance" (ces-to-int (get sr "balance" 0) 0)
+                                        "size" (len raw)
+                                        "deduplicated" (= (get sr "deduplicated" false) true)
+                                        "skipped_upload" false))))))))))))))))))))
+
+(defn ces/commons-put! (data-bytes & opts-arg)
+  ; Publish immutable ownerless content to `/c/<sha256>`:
+  ;   1) Hash locally + `file_stat /c/<sha256>` FIRST (skip upload if already sealed!).
+  ;   2) Refuse if `QUARANTINED` or if server lacks `file_caps.cas`.
+  ;   3) Journal private staging path in `ledger.json`, upload, atomically `file_seal`, clear journal.
+  (let ((r (_ces-commons-put-core! data-bytes (ces-opts opts-arg))))
+    (when (not (get r "ok" false))
+      (error (get r "err" "ces/commons-put!: failed")))
+    r))
+
+(defn ces/commons-fund! (raw-ep raw-cas-path amount-raw & opts-arg)
+  (let ((ep (ces-norm-ep raw-ep))
+        (cas-path (str/lower (str/trim (ces-str raw-cas-path ""))))
+        (o (ces-opts opts-arg))
+        (amt (ces-to-int amount-raw 0))
+        (target (ces-to-int (get o "target_balance" 0) 0)))
+    (when (not (ces/valid-endpoint? ep))
+      (error (str "ces/commons-fund!: invalid endpoint '" raw-ep "'")))
+    (when (not (ces/valid-cas-path? cas-path))
+      (error (str "ces/commons-fund!: expected /c/<64-hex>, got '" cas-path "'")))
+    (when (<= amt 0)
+      (error "ces/commons-fund!: amount must be > 0"))
+    (when (and (get o "trusted_only" false) (not (ces/server-trusted? ep o)))
+      (error (str "ces/commons-fund!: untrusted server '" ep "'")))
+    (let ((wallet (ces/ensure-wallet o))
+          (extra-m (if (map? (get o "mesh" nil)) (get (get o "mesh") ep nil) nil))
+          (load-m (fn ()
+                    (let ((lm (ces/load-mesh o)))
+                      (if (and (not (has? lm ep)) (map? extra-m)) (assoc lm ep extra-m) lm))))
+          (mesh (load-m)))
+      (when (and (not (has? mesh ep)) (not (get o "allow_private" false)) (ces-private-endpoint? ep))
+        (error (str "ces/commons-fund!: refusing private unlisted endpoint '" ep "'")))
+      ; Fuel ONLY stat fee first so funding an expired/quarantined path doesn't over-mine!
+      (ces/ensure-fuel! ep 1000000 (assoc o "action" (str "checking " cas-path)))
+      (set! mesh (load-m))
+      (let ((st (ces/file-stat ep cas-path wallet mesh)))
+        (when (= (get st "err_code" "") "QUARANTINED")
+          (_ces-commons-remember-quarantine! ep cas-path o))
+        (when (not (get st "ok" false))
+          (error (str "ces/commons-fund!: stat failed: " (get st "err" ""))))
+        (when (or (not (= (str/lower (ces-str (get st "owner" ""))) CES_ZERO_OWNER))
+                  (not (= (ces-to-int (get st "pricePerKb" -1) -1) 0)))
+          (error (str "ces/commons-fund!: refusing to fund non-ownerless or priced file at " cas-path)))
+        (_ces-commons-clear-quarantine! ep cas-path o)
+        (ces/ensure-fuel! ep (+ amt 1000000) (assoc o "action" (str "funding " cas-path)))
+        (set! mesh (load-m))
+        (let ((dr (ces/file-deposit-target ep cas-path amt target wallet mesh (assoc o "cur_balance" (ces-to-int (get st "balance" 0) 0)))))
+          (when (not (get dr "ok" false))
+            (error (str "ces/commons-fund!: deposit failed: " (get dr "err" ""))))
+          (assoc dr "endpoint" ep "remote" cas-path))))))
+
+(defn ces/commons-seed! (raw-ep raw-cas-path & opts-arg)
+  (let ((ep (ces-norm-ep raw-ep))
+        (cas-path (str/lower (str/trim (ces-str raw-cas-path ""))))
+        (o (ces-opts opts-arg))
+        (sv (ces/load-servers o))
+        (pct (get (ces/load-config o) "commons_pct" 0)))
+    (when (not (ces/valid-endpoint? ep))
+      (error (str "ces/commons-seed!: invalid endpoint '" raw-ep "'")))
+    (when (not (has? (get sv "servers" (map)) ep))
+      (error (str "ces/commons-seed!: '" ep "' is not in servers.json (add first with: ces server add " ep ")")))
+    (when (not (ces/valid-cas-path? cas-path))
+      (error (str "ces/commons-seed!: expected /c/<64-hex>, got '" cas-path "'")))
+    (let ((skey (str ep "|" cas-path)))
+      (ces-update-ledger!
+        (fn (l)
+          (let ((seeds (get l "commons_seeds" (map))))
+            (assoc l "commons_seeds"
+              (assoc seeds skey (map "endpoint" ep "path" cas-path
+                                     "added_s" (sys/time) "last_checked_s" 0)))))
+        o)
+      (map "ok" true "endpoint" ep "path" cas-path
+           "warning" (if (= pct 0) "commons_pct is 0%; seed will not be renewed until you run: ces commons set <1..10>" "")))))
+
+(defn ces/commons-unseed! (raw-ep raw-cas-path & opts-arg)
+  (let ((ep (ces-norm-ep raw-ep))
+        (cas-path (str/lower (str/trim (ces-str raw-cas-path ""))))
+        (o (ces-opts opts-arg))
+        (skey (str ep "|" cas-path))
+        (had false))
+    (ces-update-ledger!
+      (fn (l)
+        (let ((seeds (get l "commons_seeds" (map))))
+          (when (has? seeds skey) (set! had true))
+          (assoc l "commons_seeds" (dissoc seeds skey))))
+      o)
+    (map "ok" had "endpoint" ep "path" cas-path)))
+
+(defn ces/commons-on-open! (raw-cas-path bytes servers-asked & opts-arg)
+  ; Opt-in fund-on-verified-open commons hook.
+  ; Zero cost when commons_pct == 0; strictly non-mining, reserve-first,
+  ; floor = max(60%, low_pct + 10%), 20M/day cap, accounts for fileRentBp & write fees.
+  (let ((cas-path (str/lower (str/trim (ces-str raw-cas-path ""))))
+        (o (ces-opts opts-arg))
+        (cfg (ces/load-config o))
+        (pct (get cfg "commons_pct" 0)))
+    (if (or (<= pct 0) (not (ces/valid-cas-path? cas-path)) (get o "trusted_only" false))
+      (map "ok" true "action" "noop")
+      (let ((sv (ces/load-servers o))
+            (home (get sv "home" ""))
+            (mesh (ces/load-mesh o))
+            (hm (get mesh home nil)))
+        (cond
+          ((or (= home "") (not (map? hm)) (not (get hm "ok" false)))
+           (map "ok" true "action" "noop_no_home"))
+          ((_ces-commons-is-quarantined? home cas-path o)
+           (map "ok" true "action" "skipped_quarantined"))
+          (else
+           (let ((wallet (ces/ensure-wallet o))
+                 (sz (max 256 (len bytes)))
+                 (rates (get hm "rates" (map)))
+                 (daily-rent (_ces-commons-daily-rent sz rates))
+                 (min-7d (* 7 daily-rent))
+                 (days (max 7 (min 90 (* 7 (max 1 (ces-to-int servers-asked 1))))))
+                 (target (min CES_COMMONS_MAX_TARGET_RAW (* days daily-rent)))
+                 (wm (max 0 (ces-to-int (get hm "watermark_raw" CES_DEFAULT_WATERMARK) CES_DEFAULT_WATERMARK)))
+                 (floor-raw (/ (* wm (_ces-commons-floor-pct hm)) 100))
+                 (home-bal (max 0 (ces-to-int (get hm "balance" 0) 0)))
+                 (st (if (< home-bal floor-raw) nil (ces/file-stat home cas-path wallet mesh))))
+             (cond
+               ((< home-bal floor-raw)
+                (map "ok" true "action" "skip_low_home" "balance" home-bal "floor" floor-raw))
+               ((= (get st "err_code" "") "QUARANTINED")
+                (_ces-commons-remember-quarantine! home cas-path o)
+                (map "ok" true "action" "skipped_quarantined"))
+               ((and (get st "ok" false)
+                     (= (str/lower (ces-str (get st "owner" ""))) CES_ZERO_OWNER)
+                     (= (ces-to-int (get st "pricePerKb" -1) -1) 0))
+                (let ((cur-bal (ces-to-int (get st "balance" 0) 0))
+                      (need (max 0 (- target cur-bal))))
+                  (if (< need CES_COMMONS_MIN_SPEND_RAW)
+                    (map "ok" true "action" "already_funded" "balance" cur-bal)
+                    (let ((res (_ces-commons-reserve! home need mesh o))
+                          (alloc (get res "alloc" 0))
+                          (rid (get res "id" "")))
+                      (if (<= alloc 0)
+                        (map "ok" true "action" "budget_insufficient")
+                        (let ((dr (try (ces/file-deposit-target home cas-path alloc target wallet mesh
+                                         (assoc o "no_tithe" true "no_mine" true "cur_balance" cur-bal))
+                                       (catch e (map "ok" false "err" (to-str e))))))
+                          (if (get dr "ok" false)
+                            (let ((dep-spent (min alloc (max 0 (ces-to-int (get dr "deposited" alloc) alloc))))
+                                  (unused (- alloc dep-spent)))
+                              (when (> unused 0) (_ces-commons-refund! home unused o))
+                              ; Keep pending entry for its 120s TTL after refresh so concurrent readers with stale mesh don't double-spend headroom!
+                              (try (ces/refresh-balance! home wallet mesh o) (catch _ nil))
+                              (map "ok" true "action" "funded" "endpoint" home "remote" cas-path
+                                   "spent" dep-spent "target" target "balance" (get dr "balance" cur-bal)))
+                            (do
+                              (if (get dr "pre_exec" false)
+                                (_ces-commons-refund! home alloc o rid)
+                                (try (ces/refresh-balance! home wallet mesh o) (catch _ nil)))
+                              (map "ok" false "action" "fund_failed" "err" (get dr "err" ""))))))))))
+               ((and (ces-file-not-found? st)
+                     (not (or (= (get cfg "commons_rehost" false) true) (= (get o "rehost" false) true))))
+                (map "ok" true "action" "skip_rehost_disabled"))
+               ((and (ces-file-not-found? st)
+                     (<= (len bytes) CES_COMMONS_MAX_SEED_BYTES)
+                     (= (get (get hm "file_caps" (map)) "cas" false) true))
+                ; Only organically seed if budget cap covers >= 7 days rent PLUS write fee!
+                (let ((wfee (_ces-commons-write-fee (len bytes) rates))
+                      (total-need (+ min-7d wfee)))
+                  (if (> total-need CES_COMMONS_MAX_TARGET_RAW)
+                    (map "ok" true "action" "skip_too_expensive" "need" total-need)
+                    (let ((dep-want (min (- CES_COMMONS_MAX_TARGET_RAW wfee) (* days daily-rent)))
+                          (reserve-want (max CES_COMMONS_MIN_SPEND_RAW (+ dep-want wfee)))
+                          (res (_ces-commons-reserve! home reserve-want mesh o))
+                          (alloc (get res "alloc" 0))
+                          (rid (get res "id" "")))
+                      (if (< alloc total-need)
+                        (do
+                          (_ces-commons-refund! home alloc o rid)
+                          (map "ok" true "action" "budget_insufficient_for_seed"))
+                        (let ((dep-alloc (max min-7d (- alloc wfee)))
+                              (pr (try (_ces-commons-put-core! bytes (assoc o "endpoint" home "deposit_raw" dep-alloc
+                                                                            "no_tithe" true "no_mine" true))
+                                       (catch e (map "ok" false "pre_exec" false "err" (to-str e))))))
+                          (if (get pr "ok" false)
+                            (if (get pr "skipped_upload" false)
+                              (do
+                                (_ces-commons-refund! home alloc o rid)
+                                (map "ok" true "action" "already_funded" "endpoint" home "remote" (get pr "remote") "spent" 0))
+                              (do
+                                (try (ces/refresh-balance! home wallet mesh o) (catch _ nil))
+                                (map "ok" true "action" "seeded" "endpoint" home "remote" (get pr "remote") "spent" alloc)))
+                            (do
+                              (if (get pr "pre_exec" false)
+                                (_ces-commons-refund! home alloc o rid)
+                                (try (ces/refresh-balance! home wallet mesh o) (catch _ nil)))
+                              (map "ok" false "action" "seed_failed" "err" (get pr "err" ""))))))))))
+               (else
+                (map "ok" true "action" "noop"))))))))))
+
+(defn ces/commons-upkeep-pass! (& opts-arg)
+  ; Maintain orphaned CAS staging files (by DELETE, refunding owner) and explicitly seeded
+  ; `/c/` entries on a 6h + deterministic hex jitter interval.
+  ; Zero network traffic when commons_pct == 0 and no pending stages exist.
+  (let ((o (ces-opts opts-arg))
+        (cfg (ces/load-config o))
+        (pct (get cfg "commons_pct" 0))
+        (ledger (ces/load-ledger o))
+        (stages (ces-list (get ledger "cas_stages" (list))))
+        (seeds (get ledger "commons_seeds" (map)))
+        (now-s (sys/time))
+        (cleaned 0) (funded 0))
+    (when (or (> (len stages) 0) (and (> pct 0) (> (len (keys seeds)) 0)))
+      (let ((wallet (ces/ensure-wallet o))
+            (mesh (ces/load-mesh o)))
+        ; 1. Delete stale (>1h) orphaned CAS stage files (refunding owner; NEVER seal unverified partials!)
+        (for (stg stages)
+          (let ((ep (ces-norm-ep (ces-str (get stg "endpoint" ""))))
+                (sp (ces-str (get stg "stage_path" "")))
+                (cr (ces-to-int (get stg "created_s" 0) 0)))
+            (when (and (> (str/len ep) 0) (> (str/len sp) 0) (>= (- now-s cr) 3600)
+                       (has? mesh ep) (get (get mesh ep) "ok" false))
+              (try
+                (let ((dr (ces/file-delete ep sp wallet mesh)))
+                  (when (or (get dr "ok" false) (ces-file-not-found? dr))
+                    (_ces-commons-stage-rm! ep sp o)
+                    (set! cleaned (+ cleaned 1))))
+                (catch _ nil)))))
+        ; 2. Renew explicitly seeded CAS entries on 6h + deterministic jitter interval
+        (when (> pct 0)
+          (let ((ep-refresh-s (map)))
+            (for (skey (list/sort (keys seeds)))
+              (let ((se (get seeds skey))
+                    (ep (ces-norm-ep (ces-str (get se "endpoint" ""))))
+                    (cp (ces-str (get se "path" "")))
+                    (last-c (ces-to-int (get se "last_checked_s" 0) 0))
+                    ; Deterministic jitter 0..1799s via hex parser (to-int does not accept 0x prefix)
+                    (hval (_ces-parse-hex-u16 (str/slice (hash/sha256 skey) 0 4)))
+                    (jit (% (if (>= hval 0) hval 0) 1800))
+                    (iv (if (_ces-commons-is-quarantined? ep cp o) 604800 (+ 21600 jit))))
+                (when (and (ces/valid-cas-path? cp) (has? mesh ep) (get (get mesh ep) "ok" false)
+                           (or (= last-c 0) (>= (- now-s last-c) iv)))
+                  (ces-update-ledger!
+                    (fn (l)
+                      (let ((ss (get l "commons_seeds" (map))))
+                        (if (has? ss skey)
+                          (assoc l "commons_seeds" (assoc ss skey (assoc (get ss skey) "last_checked_s" now-s)))
+                          l)))
+                    o)
+                  (try
+                    ; Per-endpoint refresh timer: re-read live balance if this endpoint outlasted the 120s pending TTL
+                    (let ((last-rf (ces-to-int (get ep-refresh-s ep now-s) now-s)))
+                      (when (>= (- (sys/time) last-rf) 100)
+                        (let ((rf (ces/refresh-balance! ep wallet mesh o)))
+                          (when (map? (get rf "mesh" nil)) (set! mesh (get rf "mesh")))
+                          (when (get rf "ok" false)
+                            (set! ep-refresh-s (assoc ep-refresh-s ep (sys/time)))))))
+                    (let ((st (ces/file-stat ep cp wallet mesh)))
+                      (when (= (get st "err_code" "") "QUARANTINED")
+                        (_ces-commons-remember-quarantine! ep cp o))
+                      (when (and (not (get st "ok" false)) (ces-file-not-found? st))
+                        (let ((wmsg (str "seeded CAS " cp " on " ep " expired or missing"))
+                              (wkey (str "commons:" ep ":" cp)))
+                          (ces-update-ledger!
+                            (fn (l)
+                              (let ((wm (assoc (get l "upkeep_warnings_map" (map)) wkey (map "msg" wmsg "ts" now-s)))
+                                    (wks (list/sort (keys wm))) (flat (list)))
+                                (when (> (len wks) 24) (set! wks (list/slice wks 0 24)))
+                                (for (wk wks)
+                                  (let ((v (get wm wk))
+                                        (m (if (map? v) (ces-str (get v "msg" "") "") (ces-str v ""))))
+                                    (when (> (str/len m) 0) (set! flat (push flat m)))))
+                                (assoc l "upkeep_warnings_map" wm "upkeep_warnings" flat)))
+                            o)))
+                      (when (and (get st "ok" false)
+                                 (= (str/lower (ces-str (get st "owner" ""))) CES_ZERO_OWNER)
+                                 (= (ces-to-int (get st "pricePerKb" -1) -1) 0))
+                        (_ces-commons-clear-quarantine! ep cp o)
+                        (let ((sz (max 256 (ces-to-int (get st "size" 256) 256)))
+                              (rates (get (get mesh ep) "rates" (map)))
+                              (daily-rent (_ces-commons-daily-rent sz rates))
+                              (target (min CES_COMMONS_MAX_TARGET_RAW (* 30 daily-rent)))
+                              (cur-bal (ces-to-int (get st "balance" 0) 0))
+                              (need (max 0 (- target cur-bal))))
+                          (when (>= need CES_COMMONS_MIN_SPEND_RAW)
+                            (let ((res (_ces-commons-reserve! ep need mesh o))
+                                  (alloc (get res "alloc" 0))
+                                  (rid (get res "id" "")))
+                              (when (> alloc 0)
+                                (let ((dr (ces/file-deposit-target ep cp alloc target wallet mesh
+                                            (assoc o "no_tithe" true "no_mine" true "cur_balance" cur-bal))))
+                                  (if (get dr "ok" false)
+                                    (let ((dep-spent (min alloc (max 0 (ces-to-int (get dr "deposited" alloc) alloc))))
+                                          (unused (- alloc dep-spent)))
+                                      (when (> unused 0) (_ces-commons-refund! ep unused o))
+                                      (set! funded (+ funded 1)))
+                                    (when (get dr "pre_exec" false)
+                                      (_ces-commons-refund! ep alloc o rid))))))))))
+                    (catch _ nil)))))))))
+    (map "ok" true "cleaned_stages" cleaned "funded_seeds" funded)))
+
+(defn ces/key-rotate! (bundle-path & opts-arg)
+  ; Seal a pre-committed KERI key-succession bundle (from `ces/key-next-gen!`) to ownerless
+  ; `/c/<next_sha256>` so contacts verify the transition and a key thief cannot delete it.
+  (let ((o (ces-opts opts-arg))
+        (src (str/trim (ces-str bundle-path ""))))
+    (when (or (= src "") (not (fs/file? src)))
+      (error (str "ces/key-rotate!: succession bundle not found: " src)))
+    (let ((b (ces-parse-json-safe (fs/read src))))
+      (when (or (not (map? b)) (not (= (get b "format" "") "shimu-ces-next-key/v1")))
+        (error "ces/key-rotate!: invalid bundle format (expected shimu-ces-next-key/v1)"))
+      (let ((stmt (ces-str (get b "statement_json" "") ""))
+            (old-pub (str/lower (ces-str (get b "old_pubkey" "") "")))
+            (want-sha (str/lower (ces-str (get b "next_sha256" "") "")))
+            (ver (ces/verify-succession stmt old-pub want-sha)))
+        (when (not (get ver "ok" false))
+          (error (str "ces/key-rotate!: bundle verification failed: " (get ver "err" ""))))
+        ; Accept rotation when EITHER live profile OR local pinned next matches want-sha
+        ; (so recovery succeeds even after a key thief replaces the live profile's `next`!).
+        (let ((rot-warn ""))
+          (when (not (get o "skip_profile_check" false))
+            (let ((pf (try (ces/profile-fetch old-pub (assoc o "no_ledger" true)) (catch _ (map "ok" false))))
+                  (got-live (and (get pf "ok" false) (map? (get pf "profile" nil))))
+                  (live-nxt (if got-live (str/lower (ces-str (get (get pf "profile") "next" "") "")) ""))
+                  (pin-nxt (str/lower (ces-str (get (get (ces/load-ledger o) "head_next_pin" (map)) old-pub "") ""))))
+              (when (and (not (= live-nxt want-sha)) (not (= pin-nxt want-sha)))
+                (error (str "ces/key-rotate!: old key's profile/pin does not commit to next=" want-sha
+                            " (publish first with: shimu -x ces profile publish --next " want-sha ")")))
+              (when (and got-live (not (= live-nxt want-sha)) (= pin-nxt want-sha))
+                (set! rot-warn "live profile next differs from local pin; proceeding with pinned successor commitment"))))
+          (let ((put-r (ces/commons-put! (str/to-bytes stmt) o)))
+            (when (not (= (get put-r "sha256" "") want-sha))
+              (error (str "ces/key-rotate!: sealed sha256 mismatch (expected " want-sha ")")))
+            (let ((out (map "ok" true
+                            "endpoint" (get put-r "endpoint")
+                            "remote" (get put-r "remote")
+                            "sha256" want-sha
+                            "old_pubkey" old-pub
+                            "new_pubkey" (get ver "new_pubkey")
+                            "balance" (get put-r "balance" 0))))
+              (if (> (str/len rot-warn) 0) (assoc out "warning" rot-warn) out))))))))

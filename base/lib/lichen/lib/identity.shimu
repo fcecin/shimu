@@ -1,0 +1,103 @@
+; ============================================================================
+; base/lib/lichen/lib/identity.shimu — Sovereign Lichen Identity & Trust
+;
+; Responsibilities:
+;   - Peer identity (`lichen/id`, portable `lichen/backup!`, `lichen/restore!`)
+;   - 3-way multi-device profiles over signed `/k/<pub>/profile` heads
+;   - KERI-style pre-committed key succession (`lichen/key-next-gen!`, `lichen/key-rotate!`)
+;   - Petnames, TOFU trust & two-way verification (`lichen/whois`, `lichen/trust-*`)
+;
+; Invariants:
+;   - All profile and succession envelopes are verified by Ed25519 signature
+;     before trusting any field.
+; ============================================================================
+
+(defn lichen/id (& opts-arg)
+  (let ((o (_lichen-opts opts-arg))
+        (w (_lichen-wallet o))
+        (pub (str/lower (get w "pubkey")))
+        (cfg (try (ces/load-config o) (catch _ (map)))))
+    (map "ok" true
+         "pubkey" pub
+         "short_id" (str/slice pub 0 12)
+         "handle" (ces-str (get cfg "handle" "")))))
+
+(defn lichen/profile-show (& args)
+  (let ((target (if (and (> (len args) 0) (str? (nth args 0))) (nth args 0) ""))
+        (o (_lichen-opts (if (> (len args) 1) (list (nth args 1))
+                           (if (and (> (len args) 0) (map? (nth args 0))) (list (nth args 0)) (list)))))
+        (w (_lichen-wallet o))
+        (t0 (str/trim target))
+        (pub (if (or (= t0 "") (= (str/lower t0) "me") (= (str/lower t0) "self"))
+               (str/lower (get w "pubkey")) (str/lower t0))))
+    (if (not (nil? (_lichen-backend-of o)))
+      (let ((hg (_lichen-sub-head-get pub "profile" (list) o)))
+        (if (get hg "ok" false)
+          (let ((pj (get hg "payload_json" nil))
+                (pt (get hg "payload_text" (get hg "payload" ""))))
+            (map "ok" true "pubkey" pub "seq" (get hg "seq" 0)
+                 "profile" (if (map? pj) pj (ces-parse-json-safe (ces-str pt "")))))
+          hg))
+      (ces/profile-fetch (if (or (= t0 "") (= (str/lower t0) "me") (= (str/lower t0) "self")) pub t0) o))))
+
+(defn lichen/profile-publish! (patch & opts-arg)
+  (let ((o (_lichen-opts opts-arg))
+        (b (_lichen-backend-of o)))
+    (if (not (nil? b))
+      ; Backend-aware 3-way merge over `/k/<pub>/profile` for simulation & offline tests
+      (let ((w (_lichen-wallet o))
+            (pub (str/lower (get w "pubkey")))
+            (rocks (lichen/pick-rocks (str pub "/profile") LICHEN_DEFAULT_REPLICAS o))
+            (cur (let ((g (_lichen-sub-head-get pub "profile" rocks o)))
+                   (if (get g "ok" false)
+                     (let ((pj (get g "payload_json" nil))
+                           (pt (get g "payload_text" (get g "payload" ""))))
+                       (if (map? pj) pj (let ((p (ces-parse-json-safe (ces-str pt "")))) (if (map? p) p (map)))))
+                     (map))))
+            (merged cur))
+        (when (map? patch)
+          (for (k (keys patch))
+            (let ((v (get patch k)))
+              (if (and (list? v) (list? (get merged k nil)))
+                (let ((u (get merged k)))
+                  (for (it v)
+                    (when (not (list/contains? u it)) (set! u (push u it))))
+                  (set! merged (assoc merged k u)))
+                (set! merged (assoc merged k v))))))
+        (set! merged (assoc merged "v" 1 "pubkey" pub "updated_s" (sys/time)))
+        (let ((pr (_lichen-sub-head-put! "profile" (json/encode merged) rocks o)))
+          (assoc pr "profile" merged "pubkey" pub)))
+      (ces/profile-publish! patch o))))
+
+(defn lichen/profile-rm! (& opts-arg)
+  (let ((o (_lichen-opts opts-arg)))
+    (if (not (nil? (_lichen-backend-of o)))
+      (let ((w (_lichen-wallet o))
+            (pub (str/lower (get w "pubkey")))
+            (rocks (lichen/pick-rocks (str pub "/profile") LICHEN_DEFAULT_REPLICAS o)))
+        (_lichen-sub-head-put! "profile" (json/encode (map "v" 1 "tombstone" true "ts" (sys/time))) rocks o))
+      (ces/profile-rm! o))))
+
+(defn lichen/whois (target & opts-arg)
+  (ces/whois target (_lichen-opts opts-arg)))
+
+(defn lichen/trust-list (& opts-arg)
+  (ces/load-tofu (_lichen-opts opts-arg)))
+
+(defn lichen/trust-petname! (petname pub-hex & opts-arg)
+  (ces/petname-set! petname pub-hex (_lichen-opts opts-arg)))
+
+(defn lichen/trust-forget! (key & opts-arg)
+  (ces/tofu-forget! key (_lichen-opts opts-arg)))
+
+(defn lichen/key-next-gen! (out-path & opts-arg)
+  (ces/key-next-gen! out-path (_lichen-opts opts-arg)))
+
+(defn lichen/key-rotate! (next-key-file & opts-arg)
+  (ces/key-rotate! next-key-file (_lichen-opts opts-arg)))
+
+(defn lichen/backup! (out-path & opts-arg)
+  (ces/backup-state! out-path (_lichen-opts opts-arg)))
+
+(defn lichen/restore! (in-path & opts-arg)
+  (ces/restore-state! in-path (_lichen-opts opts-arg)))

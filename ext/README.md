@@ -11,7 +11,7 @@ Extensions live under `ext/<category>/<name>/ext.shimu` (and flat user installs 
 - **`ext/libs/`**: Thin build recipes & bridges for upstream native libraries.
 - **`ext/ai/`**: Local subscription AI CLI device drivers (`claude`, `codex`, `agy`, ... - multiplexed by [`base/lib/ai/`](../base/lib/ai/README.md)).
 - **`ext/games/`**: Native C game engines bridged directly onto `shimu` `gfx/*` & audio (e.g. [`games/freedoom/`](games/freedoom/README.md)).
-- **`ext/tools/`**: Homogeneous wrappers for external CLI tools.
+- **`ext/tools/`**: External CLI tools, including [CES shell client (`tools/cesh`)](tools/cesh/README.md) built from source.
 
 Run `./shimu ext/ext.shimu list` for the live inventory and host readiness of every discovered extension.
 

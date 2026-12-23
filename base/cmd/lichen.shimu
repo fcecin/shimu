@@ -1,0 +1,3 @@
+#!/usr/bin/env shimu
+; desc: Lichen zero-server-address Unix P2P OS (swarms, archives, protocols, sim)
+(load (path/join (sys/home) "base" "lib" "lichen" "cli.shimu"))

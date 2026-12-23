@@ -1,0 +1,756 @@
+; ============================================================================
+; base/lib/ces/lib/router.shimu — Self-Owned Multi-Hop Credit Router, Transit
+;                                 Status/Settle & Prepaid HKDF Child Keys
+;
+; Invariants:
+;   - Moves credits strictly between the user's own Ed25519 accounts across up to
+;     4 mutually-peered hops, verifying full-amount + downstream-fee reserves and
+;     `keys.json` TOFU pins BEFORE dispatch; journals every hop in `ledger.json`.
+;   - `ces/route-settle!` reconciles balances without sending credits and clears
+;     backoffs ONLY for reconciled pairs with zero remaining unsettled entries.
+;   - `ces/key-issue!` reserves label atomically in `ledger.json` BEFORE writing
+;     isolated child `--state-dir` (`mine_allowed: false`, `gear: "off"`) or
+;     moving credits; `ces/key-revoke!` verifies pubkey match and balance sweep
+;     before marking `revoked: true`.
+; ============================================================================
+
+(defn _ces-route-hop-fee (ep mesh)
+  (let ((m (if (map? mesh) (get mesh ep nil) nil))
+        (rates (if (map? m) (get m "rates" (map)) (map))))
+    (ces-clamp-rate (get rates "feeTx" CES_ROUTE_HOP_FEE_RAW) 0 CES_MAX_FEE_TX CES_ROUTE_HOP_FEE_RAW)))
+
+(defn _ces-route-edge-reserve (x-ep y-ep min-need allow-priv st)
+  ; Verify X <-> Y mutual peering, enforce keys.json TOFU pins, and check
+  ; unsigned reserve balance(Y, X.server_key) >= min-need.
+  (let ((keys-tbl (get st "keys_tbl" (map)))
+        (px (_ces-find-ping-node x-ep (get st "ping_cache") keys-tbl))
+        (x-info (get px "info"))
+        (st1 (assoc st "ping_cache" (get px "ping_cache")))
+        (py (_ces-find-ping-node y-ep (get st1 "ping_cache") keys-tbl))
+        (y-info (get py "info"))
+        (st2 (assoc st1 "ping_cache" (get py "ping_cache"))))
+    (if (not (and (get x-info "ok" false) (get y-info "ok" false)
+                  (not (get x-info "server_key_mismatch" false))
+                  (not (get y-info "server_key_mismatch" false))))
+      (map "ok" false "reserve" 0 "st" st2)
+      (let ((x-key (ces-str (get x-info "server_key" "")))
+            (y-key (ces-str (get y-info "server_key" "")))
+            (ax (_ces-find-peers-of x-ep x-info allow-priv (get st2 "adj_cache")))
+            (st3 (assoc st2 "adj_cache" (get ax "adj_cache")))
+            (ay (_ces-find-peers-of y-ep y-info allow-priv (get st3 "adj_cache")))
+            (st4 (assoc st3 "adj_cache" (get ay "adj_cache"))))
+        (if (not (and (_ces-peer-lists-node? (get ax "peers") y-ep y-key)
+                      (_ces-peer-lists-node? (get ay "peers") x-ep x-key)))
+          (map "ok" false "reserve" 0 "st" st4)
+          (let ((rb (ces/account-balance-of y-ep x-key y-info))
+                (resv (if (get rb "ok" false) (get rb "balance" 0) 0)))
+            (map "ok" (and (get rb "ok" false) (>= resv min-need))
+                 "reserve" resv
+                 "from_key" x-key "to_key" y-key
+                 "from_rpc_port" (ces-to-int (get x-info "rpc_port" 0) 0)
+                 "to_rpc_port" (ces-to-int (get y-info "rpc_port" 0) 0)
+                 "st" st4)))))))
+
+(defn _ces-route-expand-hop (frontier visited amount-raw forward? allow-priv servers-only trusted-only my-srvs o st)
+  ; Keep up to 3 alternate paths per reached node so a tight-reserve edge (passing amount-raw
+  ; but failing full downstream-fee verification) never shadows a higher-reserve alternate!
+  (let ((next-f (map)) (nvis visited) (cur-st st)
+        (deadline (get st "deadline_ms" 0)))
+    (for (u (list/sort (keys frontier)))
+      (when (or (<= deadline 0) (< (sys/mono-ms) deadline))
+        (let ((paths-u (get frontier u))
+              (mn (_ces-find-mutual-neighbors u allow-priv cur-st))
+              (nbs (get mn "neighbors")))
+          (set! cur-st (get mn "st"))
+          (for (v nbs)
+            (when (and (or (<= deadline 0) (< (sys/mono-ms) deadline))
+                       (not (has? visited v))
+                       (or (not servers-only) (has? my-srvs v))
+                       (or (not trusted-only) (ces/server-trusted? v o)))
+              (let ((cur-vp (get next-f v (list))))
+                (when (< (len cur-vp) 3)
+                  (let ((ex-from (if forward? u v))
+                        (ex-to   (if forward? v u))
+                        (er (_ces-route-edge-reserve ex-from ex-to amount-raw allow-priv cur-st)))
+                    (set! cur-st (get er "st"))
+                    (when (get er "ok" false)
+                      (set! nvis (assoc nvis v true))
+                      (for (pu paths-u)
+                        (when (and (< (len cur-vp) 3) (not (list/contains? pu v)))
+                          (set! cur-vp (push cur-vp (push pu v)))))
+                      (set! next-f (assoc next-f v cur-vp)))))))))))
+    (map "frontier" next-f "visited" nvis "st" cur-st)))
+
+(defn _ces-route-slow-start-schedule (amount-raw max-chunk)
+  ; Doubling chunk schedule: 1M -> 2M -> 4M -> 8M ... capped at max-chunk & remaining amount.
+  (let ((rem amount-raw) (cwnd 1000000) (out (list)))
+    (while (> rem 0)
+      (let ((pkt (min rem (min max-chunk cwnd))))
+        (set! out (push out pkt))
+        (set! rem (- rem pkt))
+        (set! cwnd (min max-chunk (* cwnd 2)))))
+    out))
+
+(defn _ces-route-verify-path (path amount-raw allow-priv mesh st)
+  ; Verify EVERY hop's mutual peering AND full-amount reserve coverage (using per-hop feeTx rates!).
+  (let ((hops (- (len path) 1))
+        (hop-fees (let ((fs (list)) (fi 0))
+                    (while (< fi hops)
+                      (set! fs (push fs (_ces-route-hop-fee (nth path fi) mesh)))
+                      (set! fi (+ fi 1)))
+                    fs))
+        (down-fee-sum (fn (idx)
+                        (let ((s 0) (k (+ idx 1)))
+                          (while (< k hops)
+                            (set! s (+ s (nth hop-fees k)))
+                            (set! k (+ k 1)))
+                          s)))
+        (edges (list)) (ok true) (min-resv nil) (cur-st st) (i 0))
+    (while (and (< i hops) ok)
+      (let ((u (nth path i))
+            (v (nth path (+ i 1)))
+            (min-need (+ amount-raw (down-fee-sum i)))
+            (er (_ces-route-edge-reserve u v min-need allow-priv cur-st)))
+        (set! cur-st (get er "st"))
+        (if (not (get er "ok" false))
+          (set! ok false)
+          (let ((rv (get er "reserve" 0)))
+            (when (or (nil? min-resv) (< rv min-resv)) (set! min-resv rv))
+            (set! edges (push edges (map "from" u "to" v "reserve" rv
+                                         "hop_fee_raw" (nth hop-fees i)
+                                         "from_key" (get er "from_key" "")
+                                         "to_key" (get er "to_key" "")
+                                         "from_rpc_port" (get er "from_rpc_port" 0)
+                                         "to_rpc_port" (get er "to_rpc_port" 0)))))))
+      (set! i (+ i 1)))
+    (when ok
+      (let ((max-pkt (max 1000000 (min 50000000 (if (nil? min-resv) 1000000 min-resv))))
+            (sched (_ces-route-slow-start-schedule amount-raw max-pkt))
+            (n-pkts (len sched))
+            (ei 0))
+        (while (and (< ei hops) ok)
+          (let ((total-on-hop (+ amount-raw (* n-pkts (down-fee-sum ei)))))
+            (when (< (get (nth edges ei) "reserve" 0) total-on-hop)
+              (set! ok false)))
+          (set! ei (+ ei 1)))))
+    (map "ok" ok "edges" edges "hop_fees" hop-fees "min_reserve" (if (nil? min-resv) 0 min-resv) "st" cur-st)))
+
+(defn ces/route-find (raw-from raw-to amount-raw & opts-arg)
+  ; Bidirectional peer_info search (max 4 hops) verifying mutual peering, keys.json TOFU,
+  ; trusted_only policy, directional full-amount reserves, and source wallet balance.
+  (let ((from-ep (ces-norm-ep raw-from))
+        (to-ep (ces-norm-ep raw-to))
+        (o (ces-opts opts-arg))
+        (allow-priv (= (get o "allow_private" false) true))
+        (servers-only (= (get o "servers_only" false) true))
+        (trusted-only (= (get o "trusted_only" false) true))
+        (max-hops (max 1 (min 4 (ces-to-int (get o "max_hops" 4) 4))))
+        (budget-ms (max 2000 (min 60000 (ces-to-int (get o "timeout_ms" 20000) 20000))))
+        (deadline-ms (+ (sys/mono-ms) budget-ms))
+        (my-srvs (get (ces/load-servers o) "servers" (map)))
+        (mesh (ces/load-mesh o))
+        (keys-tbl (ces/load-keys o)))
+    (cond
+      ((or (not (ces/valid-endpoint? from-ep)) (not (ces/valid-endpoint? to-ep)))
+       (map "ok" false "err" "ces/route-find: invalid source or destination endpoint"))
+      ((= from-ep to-ep)
+       (map "ok" false "err" "ces/route-find: source and destination are identical"))
+      ((<= amount-raw 0)
+       (map "ok" false "err" "ces/route-find: amount must be > 0"))
+      ((and trusted-only (or (not (ces/server-trusted? from-ep o)) (not (ces/server-trusted? to-ep o))))
+       (map "ok" false "err" "ces/route-find: source or destination is untrusted (trusted_only)"))
+      (else
+       (let ((st (map "ping_cache" (map) "adj_cache" (map) "mut_cache" (map)
+                      "keys_tbl" keys-tbl "deadline_ms" deadline-ms))
+             (found nil))
+         ; 1. Check direct 1-hop first
+         (let ((v1 (_ces-route-verify-path (list from-ep to-ep) amount-raw allow-priv mesh st)))
+           (set! st (get v1 "st"))
+           (when (get v1 "ok" false)
+             (set! found (map "path" (list from-ep to-ep) "edges" (get v1 "edges")
+                              "hop_fees" (get v1 "hop_fees") "min_reserve" (get v1 "min_reserve")))))
+         ; 2. Bidirectional BFS up to max-hops (max 2 forward + 2 backward = 4 hops)
+         (when (and (nil? found) (> max-hops 1))
+           (let ((fwd (map from-ep (list (list from-ep))))
+                 (bwd (map to-ep (list (list to-ep))))
+                 (fvis (map from-ep true))
+                 (bvis (map to-ep true))
+                 (step 0))
+             (while (and (nil? found) (< step max-hops) (< (sys/mono-ms) deadline-ms))
+               (if (= (% step 2) 0)
+                 (let ((ex (_ces-route-expand-hop fwd fvis amount-raw true allow-priv servers-only trusted-only my-srvs o st)))
+                   (set! fwd (get ex "frontier"))
+                   (set! fvis (get ex "visited"))
+                   (set! st (get ex "st")))
+                 (let ((ex (_ces-route-expand-hop bwd bvis amount-raw false allow-priv servers-only trusted-only my-srvs o st)))
+                   (set! bwd (get ex "frontier"))
+                   (set! bvis (get ex "visited"))
+                   (set! st (get ex "st"))))
+               (for (mid (list/sort (keys fwd)))
+                 (when (and (nil? found) (has? bwd mid))
+                   (for (fp (get fwd mid))
+                     (for (bp (get bwd mid))
+                       (when (nil? found)
+                         (let ((full fp)
+                               (bi (- (len bp) 2)))
+                           (while (>= bi 0)
+                             (set! full (push full (nth bp bi)))
+                             (set! bi (- bi 1)))
+                           (when (<= (- (len full) 1) max-hops)
+                             (let ((vr (_ces-route-verify-path full amount-raw allow-priv mesh st)))
+                               (set! st (get vr "st"))
+                               (when (get vr "ok" false)
+                                 (set! found (map "path" full "edges" (get vr "edges")
+                                                  "hop_fees" (get vr "hop_fees") "min_reserve" (get vr "min_reserve"))))))))))))
+               (set! step (+ step 1)))))
+         (if (nil? found)
+           (map "ok" false "from" from-ep "to" to-ep "amount_raw" amount-raw
+                "err" (str "no mutually-peered credit route with sufficient reserve found within " max-hops " hops"))
+           (let ((path (get found "path"))
+                 (hops (- (len path) 1))
+                 (hop-fees (get found "hop_fees" (list)))
+                 (max-pkt (max 1000000 (min 50000000 (get found "min_reserve" 1000000))))
+                 (sched (_ces-route-slow-start-schedule amount-raw max-pkt))
+                 (per-pkt-fee (let ((s 0)) (for (f hop-fees) (set! s (+ s f))) s))
+                 (est-fee (* (len sched) per-pkt-fee))
+                 (need-src (+ amount-raw est-fee))
+                 (src-bal nil) (shortfall 0))
+             (try
+               (let ((w (ces/ensure-wallet o))
+                     (src-info (get (get st "ping_cache" (map)) from-ep (get mesh from-ep (map))))
+                     (sb (ces/account-balance-of from-ep (get w "pubkey") src-info)))
+                 (when (get sb "ok" false)
+                   (set! src-bal (get sb "balance" 0))
+                   (set! shortfall (max 0 (- need-src src-bal)))))
+               (catch _ nil))
+             (map "ok" true
+                  "from" from-ep
+                  "to" to-ep
+                  "amount_raw" amount-raw
+                  "path" path
+                  "hops" hops
+                  "edges" (get found "edges")
+                  "hop_fees" hop-fees
+                  "min_reserve" (get found "min_reserve")
+                  "chunk_schedule" sched
+                  "estimated_fee_raw" est-fee
+                  "source_balance_raw" src-bal
+                  "shortfall_raw" shortfall))))))))
+
+
+(defn _ces-route-preflight (from-ep to-ep amount-raw plan wallet mesh0)
+  (let ((mesh mesh0)
+        (path (get plan "path"))
+        (edges (get plan "edges"))
+        (est-fee (get plan "estimated_fee_raw" 0)))
+    ; Ensure edge server keys & rpc_ports are available in local working mesh map
+    (for (ed edges)
+      (let ((u (get ed "from")) (v (get ed "to")))
+        (when (not (has? mesh u))
+          (set! mesh (assoc mesh u (map "endpoint" u "ok" true
+                                        "server_key" (get ed "from_key" "")
+                                        "rpc_port" (get ed "from_rpc_port" 0)))))
+        (when (not (has? mesh v))
+          (set! mesh (assoc mesh v (map "endpoint" v "ok" true
+                                        "server_key" (get ed "to_key" "")
+                                        "rpc_port" (get ed "to_rpc_port" 0)))))))
+    ; Verify confirmed source balance covers full amount + estimated fees BEFORE packet 0!
+    (let ((src-q (ces/account-balance-of from-ep (get wallet "pubkey") (get mesh from-ep (map)))))
+      (if (not (get src-q "ok" false))
+        (map "ok" false "res"
+             (map "ok" false "from" from-ep "to" to-ep "path" path
+                  "err" (str "cannot verify source balance on " from-ep ": " (ces-str (get src-q "err" "")))))
+        (let ((src-bal (get src-q "balance" 0))
+              (need-total (+ amount-raw est-fee)))
+          (if (< src-bal need-total)
+            (map "ok" false "res"
+                 (map "ok" false "from" from-ep "to" to-ep "path" path
+                      "source_balance_raw" src-bal "needed_raw" need-total
+                      "shortfall_raw" (- need-total src-bal)
+                      "err" (str "insufficient source balance on " from-ep " (have " src-bal ", need " need-total " including fees)")))
+            (map "ok" true "mesh" mesh)))))))
+
+(defn _ces-route-exec-hop! (rctx plan pkt pi hi wallet mesh o)
+  (let ((run-lock-id  (get rctx "run_lock_id"))
+        (from-ep      (get rctx "from_ep"))
+        (to-ep        (get rctx "to_ep"))
+        (bkey         (get rctx "bkey"))
+        (settle-tries (get rctx "settle_tries"))
+        (settle-ms    (get rctx "settle_ms"))
+        (path         (get plan "path"))
+        (hops         (get plan "hops"))
+        (hop-fees     (get plan "hop_fees" (list)))
+        (u            (nth path hi))
+        (v            (nth path (+ hi 1)))
+        (u-fee        (if (< hi (len hop-fees)) (nth hop-fees hi) CES_ROUTE_HOP_FEE_RAW))
+        (down-fee     (let ((s 0) (k (+ hi 1)))
+                        (while (< k hops)
+                          (set! s (+ s (if (< k (len hop-fees)) (nth hop-fees k) CES_ROUTE_HOP_FEE_RAW)))
+                          (set! k (+ k 1)))
+                        s))
+        (send-amt     (+ pkt down-fee))
+        (strnd        (if (> hi 0) (map "endpoint" u "amount_raw" (+ send-amt u-fee)) nil))
+        (set-backoff! (fn ()
+                        (ces-update-ledger!
+                          (fn (l) (assoc l "route_backoff" (assoc (get l "route_backoff" (map)) bkey (+ (sys/time) 3600))))
+                          o))))
+    (when (not (_ces-route-touch-claim! run-lock-id from-ep to-ep o))
+      (return (map "err" (str "route lease lost to concurrent transfer on " from-ep " -> " to-ep)
+                   "transit_id" run-lock-id "in_flight_raw" 0 "stranded" strnd)))
+    (let ((vm (get mesh v (map)))
+          (tid (str (sys/time-ms) "-" (hex/encode-bytes (crypto/random-bytes 4)) "-" pi "-" hi))
+          (_ (when (> hi 0) (try (_ces-reconcile-transit! u v wallet mesh o) (catch _ nil))))
+          (pre-ts-ms (sys/time-ms))
+          (pre-ts-s (sys/time))
+          (mined-now (ces-ledger-total-mined v (ces/load-ledger o)))
+          (base-trec (map "id" tid "from" from-ep "to" to-ep
+                          "hop_from" u "hop_to" v
+                          "hop_to_key" (ces-str (get vm "server_key" "") "")
+                          "hop_to_rpc_port" (ces-to-int (get vm "rpc_port" 0) 0)
+                          "amount" send-amt "fee" u-fee
+                          "ts" pre-ts-s "ts_ms" pre-ts-ms))
+          ; Retry baseline query up to 3x on intermediate hops to avoid unnecessary stranding
+          (pre-q (let ((q (ces/account-balance-of v (get wallet "pubkey") vm))
+                       (rt 0))
+                   (while (and (> hi 0) (not (get q "ok" false)) (< rt 2))
+                     (sys/sleep 250)
+                     (set! q (ces/account-balance-of v (get wallet "pubkey") vm))
+                     (set! rt (+ rt 1)))
+                   q)))
+      (when (not (get pre-q "ok" false))
+        (let ((err-s (str "cannot read confirmed baseline balance on " v ": " (ces-str (get pre-q "err" "")))))
+          (when (> hi 0)
+            (_ces-route-record-transit! (assoc base-trec "state" "failed" "err" err-s "stranded" strnd) o))
+          (return (map "err" err-s "transit_id" tid "in_flight_raw" 0 "stranded" strnd))))
+      (let ((v-before (get pre-q "balance" 0))
+            (trec (assoc base-trec "dest_bal_before" v-before "mined_at_send" mined-now "state" "sent")))
+        (_ces-route-record-transit! trec o)
+        (let ((xr (ces/cross-fuel! u v send-amt wallet mesh o)))
+          (when (not (get xr "ok" false))
+            (let ((pre? (= (get xr "pre_exec" false) true))
+                  (st-lbl (if pre? "failed" "pending_ambiguous"))
+                  (infl (if pre? 0 send-amt)))
+              (_ces-route-record-transit!
+                (assoc trec "state" st-lbl "err" (ces-str (get xr "err" "")) "stranded" strnd) o)
+              (set-backoff!)
+              (return (map "err" (str "hop " u " -> " v " failed (" st-lbl "): " (ces-str (get xr "err" "")))
+                           "transit_id" tid "in_flight_raw" infl "stranded" strnd))))
+          (let ((arrived false) (tr 0))
+            (while (and (< tr settle-tries) (not arrived))
+              (sys/sleep settle-ms)
+              (let ((post-q (ces/account-balance-of v (get wallet "pubkey") vm)))
+                (when (get post-q "ok" false)
+                  (let ((mined-delta (max 0 (- (ces-ledger-total-mined v (ces/load-ledger o)) mined-now))))
+                    (when (>= (- (- (get post-q "balance" 0) v-before) mined-delta) send-amt)
+                      (set! arrived true)))))
+              (set! tr (+ tr 1)))
+            (if arrived
+              (do
+                (_ces-route-record-transit!
+                  (assoc trec "state" "settled" "settled_s" (sys/time) "settled_ms" (sys/time-ms)) o)
+                nil)
+              (do
+                ; Pending late: packet was accepted by u and is in-flight to v (NOT stranded at u!)
+                (_ces-route-record-transit! (assoc trec "state" "pending_late") o)
+                (set-backoff!)
+                (map "err" (str "hop " u " -> " v " did not settle within deadline; not resending (recorded in ledger.json)")
+                     "transit_id" tid "in_flight_raw" send-amt "stranded" nil)))))))))
+
+(defn ces/route-credits! (raw-from raw-to amount-raw & opts-arg)
+  ; Self-owned multi-hop credit transfer with per-hop feeTx accounting,
+  ; directional full-amount reserve verification, source balance check,
+  ; single run-level atomic claim (so pilot auto-refuel never preempts intermediate hops!),
+  ; confirmed baseline/settlement balance checks, durable stranded-credit journaling,
+  ; and zero duplicate resends on ambiguous/late delivery (+ 1h route backoff).
+  (let ((from-ep (ces-norm-ep raw-from))
+        (to-ep (ces-norm-ep raw-to))
+        (o (ces-opts opts-arg))
+        (bkey (str from-ep "|" to-ep))
+        (now-s (sys/time))
+        (wallet (ces/ensure-wallet o))
+        (mesh0 (ces/load-mesh o)))
+    ; Reconcile any prior late transfers across ALL hop_to endpoints before checking unsettled blocks
+    (when (and (ces/valid-endpoint? from-ep) (ces/valid-endpoint? to-ep) (not (get o "dry_run" false)))
+      (_ces-reconcile-transit! from-ep to-ep wallet mesh0 o))
+    (let ((ledger (ces/load-ledger o))
+          (backoff-until (ces-to-int (get (get ledger "route_backoff" (map)) bkey 0) 0))
+          (unsettled-for-route
+            (list/filter
+              (fn (t) (and (= (get t "from" "") from-ep) (= (get t "to" "") to-ep)
+                           (_ces-route-active-unsettled? t now-s)))
+              (ces-list (get ledger "transit" (list))))))
+      (when (and (not (get o "force" false)) (not (get o "dry_run" false)))
+        (when (> backoff-until now-s)
+          (error (str "ces/route-credits!: route " from-ep " -> " to-ep
+                      " is in backoff for " (- backoff-until now-s) "s after a failed/unsettled hop (pass --force to override)")))
+        (when (> (len unsettled-for-route) 0)
+          (error (str "ces/route-credits!: route " from-ep " -> " to-ep
+                      " has " (len unsettled-for-route) " unsettled in-flight transfer(s) in ledger.json (pass --force to override)"))))
+      (let ((plan (ces/route-find from-ep to-ep amount-raw o)))
+        (if (not (get plan "ok" false))
+          plan
+          (if (= (get o "dry_run" false) true)
+            (assoc plan "dry_run" true)
+            (let ((path (get plan "path"))
+                  (hops (get plan "hops"))
+                  (sched (get plan "chunk_schedule"))
+                  (settle-tries (max 1 (min 20 (ces-to-int (get o "settle_tries" 10) 10))))
+                  (settle-ms (max 10 (min 2000 (ces-to-int (get o "settle_ms" 250) 250))))
+                  (mesh-in (ces/load-mesh o))
+                  (run-lock-id (str (sys/time-ms) "-" (hex/encode-bytes (crypto/random-bytes 4)) "-run"))
+                  (pf (_ces-route-preflight from-ep to-ep amount-raw plan wallet mesh-in)))
+              (when (not (get pf "ok" false))
+                (return (get pf "res")))
+              (let ((mesh (get pf "mesh"))
+                    (rctx (map "run_lock_id" run-lock-id "from_ep" from-ep "to_ep" to-ep
+                               "bkey" bkey "settle_tries" settle-tries "settle_ms" settle-ms))
+                    (delivered 0) (packets-ok 0) (aborted nil)
+                    (pi 0)
+                    ; Take ONE run-level atomic claim for the entire multi-hop run so concurrent pilot
+                    ; auto-refuel or another route process can NEVER preempt between hop 0 and hop 1!
+                    (run-claim (_ces-route-claim-hop!
+                                 (map "id" run-lock-id "from" from-ep "to" to-ep
+                                      "hop_from" from-ep "hop_to" to-ep "amount" 0
+                                      "state" "routing" "ts" (sys/time) "ts_ms" (sys/time-ms))
+                                 bkey (= (get o "force" false) true) 0 0 o)))
+                (when (not (get run-claim "ok" false))
+                  (return (map "ok" false "from" from-ep "to" to-ep "path" path
+                               "err" (get run-claim "err" "concurrent route transfer in progress"))))
+                (try
+                  (while (and (< pi (len sched)) (nil? aborted))
+                    (let ((pkt (nth sched pi))
+                          (hi 0))
+                      (while (and (< hi hops) (nil? aborted))
+                        (set! aborted (_ces-route-exec-hop! rctx plan pkt pi hi wallet mesh o))
+                        (set! hi (+ hi 1)))
+                      (when (nil? aborted)
+                        (set! delivered (+ delivered pkt))
+                        (set! packets-ok (+ packets-ok 1))))
+                    (set! pi (+ pi 1)))
+                  (finally
+                    (_ces-route-drop-claim! run-lock-id o)))
+                ; Refresh balances on configured servers touched by this route
+                (let ((sv-srvs (get (ces/load-servers o) "servers" (map))))
+                  (for (ep path)
+                    (when (has? sv-srvs ep)
+                      (try (ces/refresh-balance! ep wallet (ces/load-mesh o) o) (catch _ nil)))))
+                (if (nil? aborted)
+                  (map "ok" true "from" from-ep "to" to-ep "path" path "hops" hops
+                       "delivered_raw" delivered "packets" packets-ok)
+                  (let ((res (map "ok" false "partial" (> delivered 0) "from" from-ep "to" to-ep "path" path
+                                  "delivered_raw" delivered "packets" packets-ok
+                                  "in_flight_raw" (get aborted "in_flight_raw" 0)
+                                  "transit_id" (get aborted "transit_id" "")
+                                  "err" (get aborted "err"))))
+                    (if (map? (get aborted "stranded" nil))
+                      (assoc res "stranded" (get aborted "stranded"))
+                      res)))))))))))
+
+
+(defn ces/route-status (& opts-arg)
+  ; Read-only operator view of ledger.json transit records and active route backoffs.
+  (let ((o (ces-opts opts-arg))
+        (ledger (ces/load-ledger o))
+        (now-s (sys/time))
+        (ts (ces-list (get ledger "transit" (list))))
+        (bo (get ledger "route_backoff" (map)))
+        (unsettled (list)) (stranded (list)) (expired (list)) (recent (list)) (backoffs (list)))
+    (for (t ts)
+      (when (map? t)
+        (let ((st (get t "state" ""))
+              (strnd (get t "stranded" nil)))
+          (cond
+            ((_ces-route-active-unsettled? t now-s)
+             (set! unsettled (push unsettled t)))
+            ((= st "expired_unsettled")
+             (set! expired (push expired t)))
+            (else
+             (set! recent (push recent t))))
+          (when (map? strnd)
+            (let ((sep (ces-str (get strnd "endpoint" "") ""))
+                  (samt (ces-to-int (get strnd "amount_raw" 0) 0))
+                  (to-ep (ces-str (get t "to" "") ""))
+                  (rec-cmd (if (and (> (str/len sep) 0) (> (str/len to-ep) 0) (> samt 0) (not (= sep to-ep)))
+                             (let ((tpath (ces-list (get t "path" (list))))
+                                   (rem-hops (let ((idx -1) (pi 0))
+                                               (while (< pi (len tpath))
+                                                 (when (= (ces-norm-ep (nth tpath pi)) (ces-norm-ep sep)) (set! idx pi))
+                                                 (set! pi (+ pi 1)))
+                                               (if (and (>= idx 0) (> (- (len tpath) 1 idx) 0))
+                                                 (- (len tpath) 1 idx)
+                                                 1)))
+                                   (rf (try (ces/route-find sep to-ep samt o) (catch _ (map "ok" false))))
+                                   (efee (if (get rf "ok" false)
+                                           (ces-to-int (get rf "estimated_fee_raw" 0) (* rem-hops CES_ROUTE_HOP_FEE_RAW))
+                                           (* rem-hops CES_ROUTE_HOP_FEE_RAW)))
+                                   (net-amt (- samt efee)))
+                               (if (> net-amt 0)
+                                 (str "shimu -x ces route " sep " " to-ep " " net-amt)
+                                 ""))
+                             "")))
+              (set! stranded (push stranded (assoc t "recovery_cmd" rec-cmd))))))))
+    (for (bk (list/sort (keys bo)))
+      (let ((until (ces-to-int (get bo bk 0) 0)))
+        (when (> until now-s)
+          (set! backoffs (push backoffs (map "route" bk "remaining_s" (- until now-s) "until_s" until))))))
+    (map "ok" true
+         "unsettled" unsettled
+         "stranded" stranded
+         "expired_unsettled" expired
+         "backoffs" backoffs
+         "recent_count" (len recent))))
+
+(defn ces/route-settle! (& args)
+  ; Re-read live balances and settle matching unsettled transit records WITHOUT sending credits.
+  ; Rejects unknown explicit transit ids and clears backoffs ONLY for reconciled route pairs!
+  (let ((tid (if (and (> (len args) 0) (str? (nth args 0))) (nth args 0) "all"))
+        (o (cond
+             ((and (> (len args) 1) (map? (nth args 1))) (nth args 1))
+             ((and (> (len args) 0) (map? (nth args 0))) (nth args 0))
+             (else (map))))
+        (wallet (ces/ensure-wallet o))
+        (mesh (ces/load-mesh o))
+        (before (ces/route-status o))
+        (explicit-id (and (not (= tid "all")) (not (= tid ""))))
+        (matched 0)
+        (pairs (map)))
+    (for (t (get before "unsettled" (list)))
+      (when (or (not explicit-id) (= (get t "id" "") tid))
+        (set! matched (+ matched 1))
+        (let ((fe (ces-str (get t "from" "") ""))
+              (te (ces-str (get t "to" "") ""))
+              (pk (str fe "|" te)))
+          (when (and (> (str/len fe) 0) (> (str/len te) 0) (not (has? pairs pk)))
+            (set! pairs (assoc pairs pk (list fe te)))))))
+    (if (and explicit-id (= matched 0))
+      (assoc before "ok" false "settled_count" 0
+             "err" (str "ces/route-settle!: no active unsettled transit matching '" tid "'"))
+      (do
+        (for (pk (list/sort (keys pairs)))
+          (let ((pr (get pairs pk)))
+            (_ces-reconcile-transit! (nth pr 0) (nth pr 1) wallet mesh o)))
+        ; Clear backoffs ONLY for route pairs we reconciled that now have 0 unsettled records!
+        (let ((after (ces/route-status o))
+              (still-un (map)))
+          (for (t (get after "unsettled" (list)))
+            (set! still-un (assoc still-un (str (get t "from" "") "|" (get t "to" "")) true)))
+          (ces-update-ledger!
+            (fn (l)
+              (let ((bo (get l "route_backoff" (map))) (nbo (map)))
+                (for (bk (keys bo))
+                  (when (or (not (has? pairs bk)) (has? still-un bk))
+                    (set! nbo (assoc nbo bk (get bo bk)))))
+                (assoc l "route_backoff" nbo)))
+            o)
+          (let ((final-st (ces/route-status o)))
+            (assoc final-st
+                   "settled_count" (max 0 (- (len (get before "unsettled" (list)))
+                                             (len (get final-st "unsettled" (list))))))))))))
+
+(defn _ces-transfer-direct! (ep to-pub amount-raw open? wallet mesh)
+  (let ((m (get mesh ep (map))))
+    (if (ces/rpc-available?)
+      (let ((p (map "to" to-pub "amount" amount-raw))
+            (p2 (if open? (assoc p "open" true) p))
+            (r (ces/rpc-call "transfer" (ces-rpc-server-params ep m (get wallet "path") true p2) 15000)))
+        (if (get r "ok" false)
+          (map "ok" true)
+          (map "ok" false "err" (ces-rpc-err-str r) "pre_exec" (ces-rpc-pre-exec? r))))
+      (let ((extra (if open? (list "transfer" to-pub (to-str amount-raw) "--open")
+                             (list "transfer" to-pub (to-str amount-raw))))
+            (r (ces/run-cesh (concat (ces-server-args ep m (get wallet "path") true) extra)
+                             (map "timeout_ms" 15000 "stdin" ""))))
+        (if (= (get r "code" 1) 0)
+          (map "ok" true)
+          (map "ok" false "err" (str/trim (str (get r "err" "") (get r "out" ""))) "pre_exec" false))))))
+
+(defn _ces-child-keypair (wallet label gen & nonce-opt)
+  (let ((nonce (if (and (> (len nonce-opt) 0) (str? (nth nonce-opt 0))) (nth nonce-opt 0) ""))
+        (info (if (> (str/len nonce) 0) (str label ":" gen ":" nonce) (str label ":" gen)))
+        (seed (crypto/hkdf-sha256 (get wallet "seed")
+                                  (str/to-bytes "shimu-ces-child-v1")
+                                  (str/to-bytes info)
+                                  32))
+        (kp (crypto/ed25519-keypair seed)))
+    (map "seed" seed "pubkey" (str/lower (hex/encode-bytes (get kp "public"))))))
+
+(defn ces/key-list (& opts-arg)
+  (let ((o (ces-opts opts-arg))
+        (ik (get (ces/load-ledger o) "issued_keys" (map)))
+        (items (list)))
+    (for (lbl (list/sort (keys ik)))
+      (let ((rec (get ik lbl)))
+        (when (map? rec) (set! items (push items (assoc rec "label" lbl))))))
+    (map "ok" true "keys" items)))
+
+(defn ces/key-issue! (raw-label raw-amount & opts-arg)
+  ; Derive a prepaid HKDF child key with random nonce, reserve & write isolated state-dir BEFORE
+  ; funding on `ep`, refuse overwriting live unrevoked labels or existing wallets!
+  (let ((o (ces-opts opts-arg))
+        (label (str/lower (str/trim (ces-str raw-label ""))))
+        (amt (ces/parse-amount raw-amount)))
+    (when (or (= label "") (> (str/len label) 32) (not (ces/valid-handle? label)))
+      (error (str "ces/key-issue!: invalid key label '" raw-label "' (1..32 alphanumeric/_/-)")))
+    (when (<= amt 0)
+      (error "ces/key-issue!: funding amount must be positive"))
+    (let ((sv (ces/load-servers o))
+          (ep (ces-norm-ep (get o "endpoint" (get sv "home" "")))))
+      (when (not (ces/valid-endpoint? ep))
+        (error (str "ces/key-issue!: invalid or missing server endpoint '" ep "'")))
+      (let ((wallet (ces/ensure-wallet o))
+            (mesh (ces/load-mesh o)))
+        (when (not (has? mesh ep))
+          (error (str "ces/key-issue!: server '" ep "' is not in servers.json")))
+        (let ((prev (get (get (ces/load-ledger o) "issued_keys" (map)) label nil)))
+          (when (and (map? prev) (not (get prev "revoked" false)))
+            (error (str "ces/key-issue!: label '" label "' already has an active issued key (pubkey "
+                        (str/slice (ces-str (get prev "pubkey" "") "") 0 12)
+                        "... on " (get prev "endpoint" "") "); revoke it first with: shimu -x ces key revoke " label)))
+          (let ((gen (+ 1 (if (map? prev) (ces-to-int (get prev "gen" 0) 0) 0)))
+                (nonce (hex/encode-bytes (crypto/random-bytes 16)))
+                (ckp (_ces-child-keypair wallet label gen nonce))
+                (cpub (get ckp "pubkey"))
+                (m (get mesh ep (map)))
+                (rates (get m "rates" (map)))
+                (ftx (ces-clamp-rate (get rates "feeTx" 320000) 0 CES_MAX_FEE_TX 320000))
+                (facct (ces-clamp-rate (get rates "feeAccount" 640000) 0 CES_MAX_FEE_ACCOUNT 640000))
+                (out-dir (let ((od (str/trim (ces-str (get o "out_dir" "") ""))))
+                           (if (> (str/len od) 0) od (path/join (ces/state-dir o) "issued" label))))
+                (same-revoked-dir (and (map? prev) (get prev "revoked" false)
+                                       (= (ces-str (get prev "out_dir" "") "") out-dir))))
+            (when (and (fs/file? (path/join out-dir "wallet"))
+                       (not same-revoked-dir)
+                       (not (get o "force" false)))
+              (error (str "ces/key-issue!: refusing to overwrite existing wallet in '" out-dir
+                          "' (choose a fresh --out-dir)")))
+            (ces/ensure-fuel! ep (+ amt ftx (* 3 facct) 1000000)
+                              (assoc o "action" (str "funding child key '" label "' on " ep)))
+            (set! mesh (ces/load-mesh o))
+            ; Atomically reserve label in ledger BEFORE writing child wallet or moving credits (prevents overlapping issue races)!
+            (let ((pending-rec (map "label" label "gen" gen "nonce" nonce "pubkey" cpub "endpoint" ep
+                                    "funded_raw" amt "out_dir" out-dir "status" "pending"
+                                    "issued_s" (sys/time) "revoked" false "swept_raw" 0))
+                  (conflict-err ""))
+              (ces-update-ledger!
+                (fn (l)
+                  (let ((ik (get l "issued_keys" (map)))
+                        (cur (get ik label nil)))
+                    (if (and (map? cur) (not (get cur "revoked" false)))
+                      (do (set! conflict-err (str "ces/key-issue!: concurrent issue already active for label '" label "'")) l)
+                      (assoc l "issued_keys" (assoc ik label pending-rec)))))
+                o)
+              (when (> (str/len conflict-err) 0) (error conflict-err))
+              (try
+                (do
+                  (fs/mkdir out-dir)
+                  (fs/write-atomic (path/join out-dir "wallet")
+                                   (str "00" (hex/encode-bytes (get ckp "seed")) "\n") "0600")
+                  (let ((c-roles (ces-list (get o "roles" (list "storage" "compute"))))
+                        (c-srv (map "version" 2 "home" ep
+                                    "servers" (map ep (map "endpoint" ep "trusted" true "roles" c-roles
+                                                           "handles" (list) "watermark_raw" amt
+                                                           "low_pct" 20 "mine_allowed" false "daily_cap_raw" 0
+                                                           "added_reason" (str "issued:" label) "added_s" (sys/time)))))
+                        (ke (get (ces/load-keys o) ep nil)))
+                    (_ces-write-json (path/join out-dir "servers.json") c-srv)
+                    (_ces-write-json (path/join out-dir "config.json")
+                      (map "gear" "off" "watermark_raw" amt "replicas" 1 "handle" "" "commons_pct" 0 "commons_rehost" false))
+                    (when (map? ke)
+                      (_ces-write-json (path/join out-dir "keys.json") (map ep ke)))))
+                (catch e
+                  ; Roll back pending reservation if out-dir/file creation failed before any transfer!
+                  (try
+                    (ces-update-ledger!
+                      (fn (l)
+                        (let ((ik (get l "issued_keys" (map)))
+                              (cur (get ik label nil)))
+                          (if (and (map? cur) (= (get cur "nonce" "") nonce))
+                            (assoc l "issued_keys" (if (map? prev) (assoc ik label prev) (dissoc ik label)))
+                            l)))
+                      o)
+                    (catch _ nil))
+                  (error e)))
+              (let ((tr (_ces-transfer-direct! ep cpub amt true wallet mesh)))
+                (when (not (get tr "ok" false))
+                  (let ((pre? (= (get tr "pre_exec" false) true))
+                        (live-q (if pre? (map "ok" true "balance" 0)
+                                  (try (ces/account-balance-of ep cpub (get mesh ep (map))) (catch _ (map "ok" false)))))
+                        (arrived (and (get live-q "ok" false) (>= (ces-to-int (get live-q "balance" 0) 0) amt))))
+                    (if arrived
+                      (set! tr (map "ok" true))
+                      (do
+                        (if pre?
+                          (ces-update-ledger!
+                            (fn (l)
+                              (let ((ik (get l "issued_keys" (map))))
+                                (assoc l "issued_keys" (if (map? prev) (assoc ik label prev) (dissoc ik label)))))
+                            o)
+                          (ces-update-ledger!
+                            (fn (l) (assoc l "issued_keys" (assoc (get l "issued_keys" (map)) label (assoc pending-rec "status" "pending_ambiguous"))))
+                            o))
+                        (error (str "ces/key-issue!: transfer failed on " ep ": " (get tr "err" "")))))))
+                (ces-update-ledger!
+                  (fn (l) (assoc l "issued_keys" (assoc (get l "issued_keys" (map)) label (assoc pending-rec "status" "active"))))
+                  o)
+                (try (ces/refresh-balance! ep wallet (ces/load-mesh o) o) (catch _ nil))
+                (map "ok" true "label" label "gen" gen "pubkey" cpub "endpoint" ep
+                     "funded_raw" amt "funded_cr" (ces/format-credits amt)
+                     "state_dir" out-dir)))))))))
+
+(defn ces/key-revoke! (raw-label & opts-arg)
+  ; Re-derive issued child key, verify pubkey matches ledger record, sweep remaining balance back
+  ; to operator's main pubkey, and mark revoked ONLY when balance check & sweep actually succeeded!
+  (let ((o (ces-opts opts-arg))
+        (label (str/lower (str/trim (ces-str raw-label ""))))
+        (rec (get (get (ces/load-ledger o) "issued_keys" (map)) label nil)))
+    (when (not (map? rec))
+      (error (str "ces/key-revoke!: no issued child key named '" raw-label "'")))
+    (let ((ep (ces-norm-ep (get rec "endpoint" "")))
+          (gen (ces-to-int (get rec "gen" 1) 1))
+          (nonce (ces-str (get rec "nonce" "") ""))
+          (rec-pub (str/lower (ces-str (get rec "pubkey" "") "")))
+          (wallet (ces/ensure-wallet o))
+          (my-pub (str/lower (get wallet "pubkey")))
+          (mesh (ces/load-mesh o))
+          (ckp (_ces-child-keypair wallet label gen nonce))
+          (cpub (get ckp "pubkey")))
+      (when (and (ces/hex64? rec-pub) (not (= cpub rec-pub)))
+        (error (str "ces/key-revoke!: current wallet cannot re-derive child key '" label
+                    "' (expected pubkey " (str/slice rec-pub 0 12) "...; restore original issuing wallet to sweep)")))
+      (let ((m (get mesh ep (map)))
+            (rates (get m "rates" (map)))
+            (ftx (ces-clamp-rate (get rates "feeTx" 320000) 0 CES_MAX_FEE_TX 320000))
+            (bq (ces/account-balance-of ep cpub m))
+            (cbal (if (get bq "ok" false) (ces-to-int (get bq "balance" 0) 0) -1))
+            (swept 0)
+            (sweep-err ""))
+        (if (not (get bq "ok" false))
+          (set! sweep-err (str "balance check failed on " ep ": " (ces-str (get bq "err" "unreachable"))))
+          (let ((sweep (max 0 (- cbal ftx))))
+            (when (> sweep 0)
+              (let ((tmpw (path/join (ces/state-dir o) (str ".revoke_" label "_" (sys/pid) ".wallet"))))
+                (try
+                  (do
+                    (fs/write-atomic tmpw (str "00" (hex/encode-bytes (get ckp "seed")) "\n") "0600")
+                    (let ((tr (_ces-transfer-direct! ep my-pub sweep false (map "path" tmpw "pubkey" cpub) mesh)))
+                      (if (get tr "ok" false)
+                        (set! swept sweep)
+                        (set! sweep-err (get tr "err" "sweep failed")))))
+                  (finally
+                    (try (fs/rm tmpw) (catch _ nil))))))))
+        (let ((rev-ok (= sweep-err "")))
+          (ces-update-ledger!
+            (fn (l)
+              (let ((ik (get l "issued_keys" (map)))
+                    (cur (get ik label rec)))
+                (assoc l "issued_keys"
+                  (assoc ik label (assoc cur "revoked" rev-ok
+                                         "status" (if rev-ok "revoked" (get cur "status" "active"))
+                                         "revoked_s" (if rev-ok (sys/time) (get cur "revoked_s" 0))
+                                         "swept_raw" (+ (ces-to-int (get cur "swept_raw" 0) 0) swept))))))
+            o)
+          (when (> swept 0)
+            (try (ces/refresh-balance! ep wallet (ces/load-mesh o) o) (catch _ nil)))
+          (map "ok" rev-ok "revoked" rev-ok "label" label "pubkey" cpub "endpoint" ep
+               "balance_before_raw" (max 0 cbal) "swept_raw" swept "swept_cr" (ces/format-credits swept)
+               "err" sweep-err))))))

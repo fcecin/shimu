@@ -5,15 +5,157 @@
 static char *g_lock_stack[LOCK_STACK_MAX];
 static int g_lock_sp = 0;
 static int g_lock_atexit_reg = 0;
+
+static void lock_unlink_dir_c(cstr lp) {
+  if (!lp || !*lp) return;
+  SB(ob); sb_s(&ob, lp); sb_s(&ob, "/owner");
+  unlink(ob.data);
+  free(ob.data);
+  rmdir(lp);
+}
+
 static void lock_cleanup_c(void) {
   while (g_lock_sp > 0) {
     g_lock_sp--;
     if (g_lock_stack[g_lock_sp]) {
-      rmdir(g_lock_stack[g_lock_sp]);
+      lock_unlink_dir_c(g_lock_stack[g_lock_sp]);
       free(g_lock_stack[g_lock_sp]);
       g_lock_stack[g_lock_sp] = NULL;
     }
   }
+}
+
+static void lock_read_boot_id_c(char *buf, uz sz) {
+  buf[0] = '\0';
+  FILE *f = fopen("/proc/sys/kernel/random/boot_id", "rb");
+  if (!f) return;
+  if (fgets(buf, (int)sz, f)) {
+    uz l = strlen(buf);
+    while (l > 0 && (buf[l - 1] == '\n' || buf[l - 1] == '\r' || buf[l - 1] == ' ')) l--;
+    buf[l] = '\0';
+  }
+  fclose(f);
+}
+
+static int lock_read_proc_stat_c(i64 pid, char *state_out, i64 *start_out) {
+  *state_out = '\0'; *start_out = 0;
+  if (pid <= 0) return 0;
+  char pbuf[64];
+  snprintf(pbuf, sizeof(pbuf), "/proc/%lld/stat", (long long)pid);
+  FILE *f = fopen(pbuf, "rb");
+  if (!f) return 0;
+  char line[1024];
+  uz n = fread(line, 1, sizeof(line) - 1, f);
+  fclose(f);
+  line[n] = '\0';
+  char *rp = strrchr(line, ')');
+  if (!rp || rp[1] != ' ' || !rp[2]) return 0;
+  *state_out = rp[2];
+  /* Field 3 is state (rp+2); field 22 is starttime (skip 19 spaces after rp+2) */
+  char *p = rp + 2;
+  int field = 3;
+  while (*p && field < 22) {
+    while (*p && *p != ' ') p++;
+    while (*p == ' ') p++;
+    field++;
+  }
+  if (field == 22 && *p >= '0' && *p <= '9') {
+    i64 v = 0;
+    while (*p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); p++; }
+    *start_out = v;
+  }
+  return 1;
+}
+
+static void lock_write_owner_c(cstr lp) {
+  char bid[96]; lock_read_boot_id_c(bid, sizeof(bid));
+  char stc = '\0'; i64 stt = 0;
+  (void)lock_read_proc_stat_c((i64)getpid(), &stc, &stt);
+  SB(ob); sb_s(&ob, lp); sb_s(&ob, "/owner");
+  int fd = open(ob.data, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd >= 0) {
+    char info[192];
+    int ilen = snprintf(info, sizeof(info), "%lld %s %lld\n",
+                        (long long)getpid(), bid[0] ? bid : "-", (long long)stt);
+    if (ilen > 0) {
+      ssize_t wr = write(fd, info, (uz)ilen);
+      (void)wr;
+    }
+    close(fd);
+  }
+  free(ob.data);
+}
+
+static int lock_try_reclaim_stale_c(cstr lp) {
+  /* Serialize stale check + reclaim under a sibling meta-lock so two concurrent
+   * waiters can never race and rename a freshly re-acquired live lock. */
+  SB(mb); sb_s(&mb, lp); sb_s(&mb, ".reclaim.lock");
+  if (mkdir(mb.data, 0700) != 0) {
+    struct stat mst;
+    if (lstat(mb.data, &mst) == 0 && S_ISDIR(mst.st_mode) && (time(NULL) - mst.st_mtime) >= 5) {
+      (void)rmdir(mb.data);
+    }
+    free(mb.data);
+    return 0;
+  }
+  int reclaimed = 0;
+  SB(ob); sb_s(&ob, lp); sb_s(&ob, "/owner");
+  FILE *f = fopen(ob.data, "rb");
+  if (f) {
+    int dead = 0;
+    int parsed = 0;
+    char line[256];
+    line[0] = '\0';
+    if (fgets(line, sizeof(line), f)) {
+      long long opid = 0, ost = 0;
+      char obid[96]; obid[0] = '\0';
+      if (sscanf(line, "%lld %95s %lld", &opid, obid, &ost) >= 1 && opid > 0) {
+        parsed = 1;
+        char cbid[96]; lock_read_boot_id_c(cbid, sizeof(cbid));
+        if (obid[0] && !STREQ(obid, "-") && cbid[0] && !STREQ(obid, cbid)) {
+          dead = 1;
+        } else if (kill((pid_t)opid, 0) != 0 && errno == ESRCH) {
+          dead = 1;
+        } else if (ost > 0) {
+          char stc = '\0'; i64 cur_st = 0;
+          if (lock_read_proc_stat_c((i64)opid, &stc, &cur_st)) {
+            if (stc == 'Z' || (cur_st > 0 && cur_st != ost)) dead = 1;
+          }
+        }
+      }
+    }
+    fclose(f);
+    if (!parsed) {
+      /* Crash mid-write left empty/corrupt owner file: reclaim if >= 2s old */
+      struct stat ost_st;
+      if (lstat(ob.data, &ost_st) == 0 && (time(NULL) - ost_st.st_mtime) >= 2) {
+        dead = 1;
+      }
+    }
+    free(ob.data);
+    if (dead) {
+      char rbuf[64];
+      snprintf(rbuf, sizeof(rbuf), ".reclaim.%lld.%lld", (long long)getpid(), (long long)mono_now_ms());
+      SB(rb); sb_s(&rb, lp); sb_s(&rb, rbuf);
+      if (rename(lp, rb.data) == 0) {
+        lock_unlink_dir_c(rb.data);
+        reclaimed = 1;
+      }
+      free(rb.data);
+    }
+  } else {
+    /* Owner killed between mkdir() and owner-file creation: safe rmdir only if empty & >= 2s old */
+    struct stat st;
+    if (lstat(lp, &st) == 0 && S_ISDIR(st.st_mode)) {
+      time_t nowt = time(NULL);
+      if (nowt - st.st_mtime >= 2) {
+        if (rmdir(lp) == 0) reclaimed = 1;
+      }
+    }
+  }
+  (void)rmdir(mb.data);
+  free(mb.data);
+  return reclaimed;
 }
 
 static int parse_octal_mode_c(cstr s, uz len, i64 *out) {
@@ -144,11 +286,13 @@ static Val *call_builtin_os(cstr name, Val **args, uz argc, Env *env) {
       if (g_sig_any) { dispatch_pending_signals_c(env); CHK_ERR(); }
       if (mkdir(A0S, 0700) == 0) { got = 1; break; }
       if (errno != EEXIST) RERR("fs/with-lock: cannot create lock '%s'", A0S);
+      if (lock_try_reclaim_stale_c(A0S)) continue;
       if (mono_now_ms() - t0 >= timeout_ms) break;
       struct timespec slp; slp.tv_sec = 0; slp.tv_nsec = 20000000L;
       nanosleep(&slp, NULL);
     }
     if (!got) RERR("fs/with-lock: timeout acquiring lock '%s'", A0S);
+    lock_write_owner_c(A0S);
     if (!g_lock_atexit_reg) { atexit(lock_cleanup_c); g_lock_atexit_reg = 1; }
     char *lp = xstrdup(A0S);
     int pushed = 0;
@@ -158,7 +302,7 @@ static Val *call_builtin_os(cstr name, Val **args, uz argc, Env *env) {
       g_lock_sp--;
       g_lock_stack[g_lock_sp] = NULL;
     }
-    rmdir(lp);
+    lock_unlink_dir_c(lp);
     free(lp);
     CHK_ERR();
     return res;

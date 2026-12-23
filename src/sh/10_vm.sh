@@ -145,7 +145,7 @@ probe_read_n1_sh() {
 }
 
 read_line_eintr_sh() {
-  # read_line_eintr_sh <fd:0|3|6> <env_id> -> RET=line (no \n), RL_EOF=0|1; returns 1 on trap error
+  # read_line_eintr_sh <fd:0|3..9> <env_id> -> RET=line (no \n), RL_EOF=0|1; returns 1 on trap error
   push_sp
   eval "F${SP}_rl=\"\"; F${SP}_re=\$2; F${SP}_rfd=\$1"
   RL_EOF=0
@@ -159,16 +159,24 @@ read_line_eintr_sh() {
         if ! dispatch_pending_signals_sh "$_rle"; then pop_sp; return 1; fi
       fi
       eval "_rlfd=\$F${SP}_rfd"
+      if [ "$_rlfd" -eq 3 ] && [ "${IPC_AVAIL:-0}" -ne 1 ]; then RL_EOF=1; break; fi
       _rlc=""
       case $_rlfd in
       0) IFS= read -r -n 1 _rlc; _rlrc=$? ;;
       3) IFS= read -r -n 1 _rlc <&3; _rlrc=$? ;;
+      4) IFS= read -r -n 1 _rlc <&4; _rlrc=$? ;;
+      5) IFS= read -r -n 1 _rlc <&5; _rlrc=$? ;;
       6) IFS= read -r -n 1 _rlc <&6; _rlrc=$? ;;
+      7) IFS= read -r -n 1 _rlc <&7; _rlrc=$? ;;
+      8) IFS= read -r -n 1 _rlc <&8; _rlrc=$? ;;
+      9) IFS= read -r -n 1 _rlc <&9; _rlrc=$? ;;
       esac
       if [ "$_rlrc" -ne 0 ]; then
         if [ "${SIG_ANY:-0}" -ne 0 ]; then
           eval "_rle=\$F${SP}_re"
           if ! dispatch_pending_signals_sh "$_rle"; then pop_sp; return 1; fi
+          eval "_rlfd=\$F${SP}_rfd"
+          if [ "$_rlfd" -eq 3 ] && [ "${IPC_AVAIL:-0}" -ne 1 ]; then RL_EOF=1; break; fi
           continue
         fi
         RL_EOF=1
@@ -186,16 +194,24 @@ read_line_eintr_sh() {
         if ! dispatch_pending_signals_sh "$_rle"; then pop_sp; return 1; fi
       fi
       eval "_rlfd=\$F${SP}_rfd"
+      if [ "$_rlfd" -eq 3 ] && [ "${IPC_AVAIL:-0}" -ne 1 ]; then RL_EOF=1; break; fi
       _rll=""
       case $_rlfd in
       0) IFS= read -r _rll; _rlrc=$? ;;
       3) IFS= read -r _rll <&3; _rlrc=$? ;;
+      4) IFS= read -r _rll <&4; _rlrc=$? ;;
+      5) IFS= read -r _rll <&5; _rlrc=$? ;;
       6) IFS= read -r _rll <&6; _rlrc=$? ;;
+      7) IFS= read -r _rll <&7; _rlrc=$? ;;
+      8) IFS= read -r _rll <&8; _rlrc=$? ;;
+      9) IFS= read -r _rll <&9; _rlrc=$? ;;
       esac
       if [ "$_rlrc" -ne 0 ]; then
         if [ "${SIG_ANY:-0}" -ne 0 ]; then
           eval "F${SP}_rl=\"\${F${SP}_rl}\${_rll}\"; _rle=\$F${SP}_re"
           if ! dispatch_pending_signals_sh "$_rle"; then pop_sp; return 1; fi
+          eval "_rlfd=\$F${SP}_rfd"
+          if [ "$_rlfd" -eq 3 ] && [ "${IPC_AVAIL:-0}" -ne 1 ]; then RL_EOF=1; break; fi
           continue
         fi
         eval "F${SP}_rl=\"\${F${SP}_rl}\${_rll}\""
@@ -552,7 +568,7 @@ json_escape_str() {
   *) RET="\"${_js}\""; return 0 ;;
   esac
   if [ "${#_js}" -gt 1024 ] && command -v python3 >/dev/null 2>&1; then
-    _jpy=$(printf '%s' "$_js" | python3 -W ignore -c '
+    _jpy=$(printf '%s' "$_js" | python3 -I -W ignore -c '
 import sys
 b = sys.stdin.buffer.read()
 out = bytearray(b"\"")

@@ -85,6 +85,7 @@
     card: function (a, ch) {
       var c = el("div", "wui-card");
       addEnumClass(c, "wui-card", "tone", a.tone);
+      addEnumClass(c, "wui-card-v", "variant", a.variant);
       if (a.title != null || a.subtitle != null) {
         var head = el("div", "wui-card-head");
         if (a.title != null) head.appendChild(setText(el("div", "wui-card-title"), a.title));
@@ -100,6 +101,7 @@
     row: function (a, ch) {
       var e = el("div", "wui-row");
       addEnumClass(e, "wui-align", "align", a.align);
+      addEnumClass(e, "wui-row-v", "variant", a.variant);
       if (a.wrap) e.classList.add("wui-wrap");
       if (typeof a.gap === "number") e.style.gap = a.gap + "px";
       appendChildren(e, ch);
@@ -108,6 +110,7 @@
 
     stack: function (a, ch) {
       var e = el("div", "wui-stack");
+      addEnumClass(e, "wui-stack-v", "variant", a.variant);
       if (typeof a.gap === "number") e.style.gap = a.gap + "px";
       appendChildren(e, ch);
       return e;
@@ -280,6 +283,7 @@
     markdown: function (a, ch) {
       var raw = (a.text != null) ? S.textOf(a.text) : ch.map(S.textOf).join("\n");
       var wrap = el("div", "wui-md");
+      addEnumClass(wrap, "wui-md-v", "variant", a.variant);
       var blocks = S.parseMarkdownBlocks(raw);
       function appendInlines(parent, s) {
         var toks = S.parseMarkdownInlines(s);
@@ -380,7 +384,12 @@
       var isDl = (a.download === true || (typeof a.download === "string" && a.download.length > 0));
       var asBtn = isDl || (a.kind != null);
       var lnk = el("a", asBtn ? "wui-button wui-link-btn" : "wui-link");
-      if (asBtn) addEnumClass(lnk, "wui-button", "kind", a.kind);
+      if (asBtn) {
+        addEnumClass(lnk, "wui-button", "kind", a.kind);
+        addEnumClass(lnk, "wui-button-v", "variant", a.variant);
+      } else {
+        addEnumClass(lnk, "wui-link-v", "variant", a.variant);
+      }
       if (isDl && S.isSafeAssetPath(href)) {
         var dlVal = (typeof a.download === "string") ? a.download : "1";
         href += (href.indexOf("?") >= 0 ? "&" : "?") + "download=" + encodeURIComponent(dlVal);
@@ -553,6 +562,7 @@
     // re-render. It never round-trips to the server.
     table: function (a) {
       var t = el("table", "wui-table");
+      addEnumClass(t, "wui-table-v", "variant", a.variant);
       var cols = Array.isArray(a.cols) ? a.cols : [];
       var rows = Array.isArray(a.rows) ? a.rows : [];
       var sortable = !!a.sortable;
@@ -861,8 +871,12 @@
     alert: function (a, ch) {
       var e = el("div", "wui-alert");
       addEnumClass(e, "wui-alert", "tone", a.tone);
+      if (a.busy) {
+        e.classList.add("is-busy");
+        e.setAttribute("aria-busy", "true");
+      }
       var icon = el("span", "wui-alert-icon");
-      icon.appendChild(txt(alertIcon(a.tone)));
+      icon.appendChild(txt(a.busy ? "" : alertIcon(a.tone)));
       e.appendChild(icon);
       var body = el("div", "wui-alert-body");
       if (a.title != null) body.appendChild(setText(el("div", "wui-alert-title"), a.title));
@@ -1008,8 +1022,15 @@
       var b = el("button", "wui-button");
       b.type = "button";
       addEnumClass(b, "wui-button", "kind", a.kind);
+      addEnumClass(b, "wui-button-v", "variant", a.variant);
       appendChildren(b, ch);
-      if (a.disabled) b.disabled = true;
+      if (a.busy) {
+        b.classList.add("is-busy");
+        b.setAttribute("aria-busy", "true");
+        b.disabled = true;
+      } else if (a.disabled) {
+        b.disabled = true;
+      }
       if (a.on != null) b.setAttribute("data-wui-on", String(a.on));
       if (a.confirm != null) b.setAttribute("data-wui-confirm", String(a.confirm));
       return b;
@@ -1018,31 +1039,40 @@
     // form: {on}; on submit, walk descendant field/select/checkbox by `name`.
     form: function (a, ch) {
       var f = el("form", "wui-form");
+      addEnumClass(f, "wui-form-v", "variant", a.variant);
       if (a.on != null) f.setAttribute("data-wui-on", String(a.on));
       appendChildren(f, ch);
       return f;
     },
 
-    // labeled input: {name, kind?(text|number|password|textarea), label?, placeholder?,
-    // value?, on?}. change (if `on`) -> {on, value:str}.
+    // labeled input: {name, kind?(text|number|password|textarea), multiline?, rows?,
+    // label?, placeholder?, value?, on?}. change (if `on`) -> {on, value:str}.
     field: function (a) {
-      var kind = S.enumClass("kind", a.kind) === a.kind ? a.kind : "text";
+      var kind = a.multiline === true ? "textarea" : (S.enumClass("kind", a.kind) === a.kind ? a.kind : "text");
       if (kind !== "text" && kind !== "number" && kind !== "password" && kind !== "textarea") {
         kind = "text";
       }
       var wrap = el("label", "wui-field");
+      addEnumClass(wrap, "wui-field-v", "variant", a.variant);
       if (a.label != null) wrap.appendChild(setText(el("span", "wui-field-label"), a.label));
 
       var input;
       if (kind === "textarea") {
         input = el("textarea", "wui-input wui-textarea");
+        if (typeof a.rows === "number" && isFinite(a.rows) && a.rows >= 2 && a.rows <= 80) {
+          var r = Math.round(a.rows);
+          input.rows = r;
+          input.setAttribute("rows", String(r));
+        }
       } else {
         input = el("input", "wui-input");
         input.type = (kind === "number") ? "number" : (kind === "password") ? "password" : "text";
       }
       if (a.name != null) input.setAttribute("name", String(a.name));
       if (a.placeholder != null) input.setAttribute("placeholder", S.textOf(a.placeholder));
-      if (a.value != null) input.value = S.textOf(a.value);
+      var initVal = (a.value != null) ? S.textOf(a.value) : "";
+      input.value = initVal;
+      input.__wuiModelVal = initVal;
       input.setAttribute("data-wui-input", "field");
       if (a.on != null) input.setAttribute("data-wui-change", String(a.on));
       if (a.on_input != null) {
@@ -1072,6 +1102,7 @@
         opt.value = val;
         setText(opt, o.length > 1 ? o[1] : o[0]);
         if (want !== null && val === want) { opt.selected = true; matched = true; }
+        opt.__wuiModelSel = !!opt.selected;
         sel.appendChild(opt);
       }
       // Value matches no option: prepend a selected option carrying `want` so
@@ -1082,6 +1113,7 @@
         extra.value = want;
         setText(extra, want);
         extra.selected = true;
+        extra.__wuiModelSel = true;
         sel.insertBefore(extra, sel.firstChild || null);
       }
       wrap.appendChild(sel);
@@ -1095,6 +1127,7 @@
       box.type = "checkbox";
       if (a.name != null) box.setAttribute("name", String(a.name));
       if (a.checked) box.checked = true;
+      box.__wuiModelChecked = !!box.checked;
       box.setAttribute("data-wui-input", "checkbox");
       if (a.on != null) box.setAttribute("data-wui-change", String(a.on));
       wrap.appendChild(box);
@@ -1102,11 +1135,19 @@
       return wrap;
     },
 
-    // form submit button: {kind?}. Submits the enclosing form (delegated submit).
+    // form submit button: {kind?, variant?, disabled?, busy?}. Submits the enclosing form.
     submit: function (a, ch) {
       var b = el("button", "wui-button wui-submit");
       b.type = "submit";
       addEnumClass(b, "wui-button", "kind", a.kind);
+      addEnumClass(b, "wui-button-v", "variant", a.variant);
+      if (a.busy) {
+        b.classList.add("is-busy");
+        b.setAttribute("aria-busy", "true");
+        b.disabled = true;
+      } else if (a.disabled) {
+        b.disabled = true;
+      }
       if (ch.length) appendChildren(b, ch);
       else b.appendChild(txt("Submit"));
       return b;
@@ -1877,9 +1918,12 @@
         var ring = (prev && prev.ring) ? prev.ring : new S.RingBuffer(state.window + 2);
         if (ring.cap !== state.window + 2) ring = new S.RingBuffer(state.window + 2);
         ring.setFrom(data);
+        var rawColor = (typeof sIn.color === "string" &&
+          /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(sIn.color))
+          ? sIn.color : seriesColorVar(sIn.tone, i);
         next.push({
           name: sIn.name != null ? String(sIn.name) : ("s" + (i + 1)),
-          color: sIn.color != null ? String(sIn.color) : seriesColorVar(sIn.tone, i),
+          color: rawColor,
           area: !!sIn.area,
           ring: ring
         });
@@ -2118,7 +2162,7 @@
         any = true;
         var row = el("div", "wui-ts-tooltip-row");
         var sw = el("span", "wui-ts-tooltip-sw");
-        sw.style.background = state.series[s].color;
+        sw.style.backgroundColor = state.series[s].color;
         row.appendChild(sw);
         row.appendChild(setText(el("span", "wui-ts-tooltip-name"), state.series[s].name));
         row.appendChild(setText(el("span", "wui-ts-tooltip-val"), fmtMetric(arr[idx])));
@@ -2141,7 +2185,7 @@
       var ySpan = (yMax - yMin) || 1;
       var py = p.y + p.h - ((v - yMin) / ySpan) * p.h;
       if (!pill) { pill = el("div", "wui-ts-pill"); host.appendChild(pill); }
-      pill.style.background = ser.color;
+      pill.style.backgroundColor = ser.color;
       pill.style.top = S.clamp(py, p.y + 6, p.y + p.h - 6) + "px";
       pill.textContent = fmtMetric(v);
     }
@@ -2152,7 +2196,7 @@
         var ser = state.series[s];
         var item = el("div", "wui-ts-legend-item");
         var sw = el("span", "wui-ts-legend-sw");
-        sw.style.background = ser.color; sw.style.color = ser.color;
+        sw.style.backgroundColor = ser.color; sw.style.color = ser.color;
         item.appendChild(sw);
         item.appendChild(setText(el("span", "wui-ts-legend-name"), ser.name));
         var arr = ser.ring.toArray();
@@ -2901,7 +2945,12 @@
     }
     if (tag === "OPTION") {
       if (oldNode.value !== newNode.value) oldNode.value = newNode.value;
-      if (!!oldNode.selected !== !!newNode.selected) oldNode.selected = !!newNode.selected;
+      var newSel = !!newNode.selected;
+      var prevSel = ("__wuiModelSel" in oldNode) ? oldNode.__wuiModelSel : !!oldNode.selected;
+      if (newSel !== prevSel) {
+        oldNode.__wuiModelSel = newSel;
+        if (!!oldNode.selected !== newSel) oldNode.selected = newSel;
+      }
     }
     if (tag === "BUTTON" || tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") {
       // Coerce to boolean: an unset `.disabled` is undefined (fake DOM) or false (real
@@ -2909,14 +2958,32 @@
       if (!!oldNode.disabled !== !!newNode.disabled) oldNode.disabled = !!newNode.disabled;
     }
     if (tag === "INPUT" && (newNode.type === "checkbox" || newNode.type === "radio")) {
-      if (!!oldNode.checked !== !!newNode.checked) oldNode.checked = !!newNode.checked;
+      var newChk = !!newNode.checked;
+      var prevChk = ("__wuiModelChecked" in oldNode) ? oldNode.__wuiModelChecked : !!oldNode.checked;
+      if (newChk !== prevChk) {
+        oldNode.__wuiModelChecked = newChk;
+        if (!!oldNode.checked !== newChk) oldNode.checked = newChk;
+      }
     }
     if (TEXTISH[tag]) {
       var active = (typeof document !== "undefined") ? document.activeElement : null;
       // SELECT reflects .value through its <option>.selected children (patched via child
       // reconcile), so assign a raw value only for INPUT/TEXTAREA.
-      if (tag !== "SELECT" && oldNode !== active && oldNode.value !== newNode.value) {
-        oldNode.value = newNode.value;
+      // Preserve uncommitted edits in unfocused form fields across live background pushes
+      // whenever the server's rendered model value itself has not changed.
+      if (tag !== "SELECT") {
+        var newVal = (newNode.value == null) ? "" : newNode.value;
+        var prevModelVal = ("__wuiModelVal" in oldNode) ? oldNode.__wuiModelVal : ((oldNode.value == null) ? "" : oldNode.value);
+        if (newVal !== prevModelVal) {
+          oldNode.__wuiModelVal = newVal;
+          if (oldNode !== active && oldNode.value !== newVal) {
+            if (oldNode.__wuiInputTimer) {
+              if (typeof clearTimeout === "function") clearTimeout(oldNode.__wuiInputTimer);
+              oldNode.__wuiInputTimer = null;
+            }
+            oldNode.value = newVal;
+          }
+        }
       }
     }
   }
@@ -3020,6 +3087,13 @@
     // scroll automatically (the <pre> element persists across renders).
     applyPostMount(rootEl);
 
+    // Keep the top progress bar visible iff the authoritative tree still carries a busy
+    // indicator; otherwise clear transient click-pending state from the previous action.
+    if (rootEl.classList) {
+      var hasBusy = !!(rootEl.querySelector && rootEl.querySelector(".is-busy"));
+      rootEl.classList.toggle("is-wui-working", hasBusy);
+    }
+
     if (rootEl.__wuiWired) return;
     rootEl.__wuiWired = true;
     function emit(evt) { rootEl.__wuiEmit(evt); }
@@ -3042,6 +3116,10 @@
         if (btn.disabled) return;
         var confirmMsg = btn.getAttribute("data-wui-confirm");
         if (confirmMsg != null && !global.confirm(confirmMsg)) return;
+        // 0ms tactile feedback until the server replies with its next render.
+        if (btn.classList) btn.classList.add("is-busy");
+        btn.setAttribute("aria-busy", "true");
+        if (rootEl.classList) rootEl.classList.add("is-wui-working");
         emit(S.eventButton(btn.getAttribute("data-wui-on")));
         return;
       }
@@ -3317,7 +3395,19 @@
       var f = ev.target.closest ? ev.target.closest("form[data-wui-on]") : null;
       if (!f) return;
       ev.preventDefault();
-      emit(S.eventSubmit(f.getAttribute("data-wui-on"), collectForm(f)));
+      var subs = f.querySelectorAll ? f.querySelectorAll("button.wui-submit") : [];
+      for (var si = 0; si < subs.length; si++) {
+        if (subs[si].disabled) return;
+      }
+      var payload = collectForm(f);
+      // 0ms tactile feedback + prevent double-submit until next server render.
+      for (var sj = 0; sj < subs.length; sj++) {
+        if (subs[sj].classList) subs[sj].classList.add("is-busy");
+        subs[sj].setAttribute("aria-busy", "true");
+        subs[sj].disabled = true;
+      }
+      if (rootEl.classList) rootEl.classList.add("is-wui-working");
+      emit(S.eventSubmit(f.getAttribute("data-wui-on"), payload));
     });
 
     // field / select live change + file_drop hidden input selection.

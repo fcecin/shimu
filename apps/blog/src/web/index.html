@@ -1,0 +1,670 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-accent="amber">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shimu Blog</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="top-prog" class="top-prog" aria-hidden="true"><div class="top-prog-bar"></div></div>
+
+<!-- 1. Federated Address Bar (Editable URL bar + canonical HTTPS breadcrumbs) -->
+<div id="gps-bar" class="gps-bar" role="navigation" aria-label="Web location">
+  <div class="gps-left">
+    <span class="gps-globe" aria-hidden="true">◎</span>
+    <div id="gps-crumbs" class="gps-crumbs"></div>
+    <form id="gps-omni-form" class="gps-omni-form hidden">
+      <input type="text" id="gps-omni-input" class="gps-omni-input mono" placeholder="https://ces.pubcom.org/@user/blog/slug or @user@server" autocomplete="off" spellcheck="false">
+      <button type="submit" class="gps-btn gps-btn-live">Go</button>
+      <button type="button" id="btn-omni-cancel" class="gps-btn">Esc</button>
+    </form>
+    <button type="button" id="btn-gps-edit" class="gps-edit-btn" title="Type or paste any CES blog URL (/)">✎</button>
+    <button type="button" id="btn-claim-pill" class="gps-claim-pill hidden" title="Claim a sovereign @handle on this CES server">Claim @handle</button>
+  </div>
+  <div class="gps-right">
+    <span id="gps-trust" class="gps-trust hidden"></span>
+    <button type="button" id="btn-copy-url" class="gps-btn hidden" title="Copy canonical HTTPS URL">Copy URL</button>
+    <button type="button" id="btn-open-live" class="gps-btn gps-btn-live hidden" title="Open public Web gateway">Web ↗</button>
+  </div>
+</div>
+
+<!-- 2A. Main Editorial Navigation Bar (Home / Stories / Read) -->
+<header id="nav-main" class="topbar">
+  <div class="topbar-left">
+    <button type="button" id="btn-brand-home" class="wordmark-btn" title="Home">
+      <span class="wordmark-dot" aria-hidden="true"></span>
+      <span class="wordmark-text">Shimu</span>
+    </button>
+    <button type="button" id="btn-cmd-open" class="search-pill" title="Search stories or visit any CES blog URL (⌘/Ctrl+K)">
+      <span class="search-icon" aria-hidden="true">⌕</span>
+      <span class="search-placeholder">Search or go to @user / https://…</span>
+      <kbd class="search-kbd">⌘K</kbd>
+    </button>
+  </div>
+
+  <nav class="topbar-nav" aria-label="Primary">
+    <button type="button" id="nav-home" class="nav-tab active" data-place="home">Home</button>
+    <button type="button" id="nav-stories" class="nav-tab" data-place="stories">
+      <span>Stories</span>
+      <span id="nav-stories-count" class="nav-badge hidden">0</span>
+    </button>
+    <button type="button" id="nav-myblog" class="nav-tab" data-place="myblog">My Blog</button>
+  </nav>
+
+  <div class="topbar-right">
+    <button type="button" id="btn-top-write" class="btn-write" title="Write a new story">
+      <span class="write-ico" aria-hidden="true">✎</span>
+      <span>Write</span>
+    </button>
+    <button type="button" id="btn-theme" class="btn-icon" title="Switch light / dark paper" aria-label="Switch theme">☾</button>
+    <div class="id-menu-wrap">
+      <button type="button" id="btn-id-pill" class="id-pill" aria-haspopup="menu" aria-expanded="false">
+        <span id="id-avatar" class="avatar avatar-sm"></span>
+        <span id="id-label" class="id-label">…</span>
+      </button>
+      <div id="id-menu" class="pop-menu hidden" role="menu">
+        <div class="pop-menu-head">
+          <div id="menu-name" class="pop-menu-name">Your Identity</div>
+          <div id="menu-sub" class="pop-menu-sub mono"></div>
+        </div>
+        <button type="button" class="pop-menu-item" data-menu="myblog">My Blog</button>
+        <button type="button" class="pop-menu-item" data-menu="stories">Your Stories</button>
+        <button type="button" class="pop-menu-item" data-menu="write">Write a story</button>
+        <div class="pop-menu-sep"></div>
+        <button type="button" class="pop-menu-item" data-menu="settings">Blog Settings &amp; Upkeep</button>
+        <button type="button" class="pop-menu-item" data-menu="claim">Claim / Manage @handle</button>
+        <button type="button" class="pop-menu-item" data-menu="copy-blog">Copy my blog URL</button>
+        <button type="button" class="pop-menu-item" data-menu="copy-pub">Copy Ed25519 pubkey</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- 2B. Distraction-Free Writer Header (Shown Only in Write/Edit Place) -->
+<header id="nav-write" class="topbar topbar-write hidden">
+  <div class="topbar-left">
+    <button type="button" id="btn-write-back" class="btn-ghost" title="Back to Stories">← Stories</button>
+    <span class="write-ctx">
+      <span id="write-pub-name" class="write-pub-name">My Notes</span>
+      <span class="write-ctx-sep">·</span>
+      <span id="draft-status" class="status-note">Draft</span>
+    </span>
+  </div>
+
+  <div class="topbar-center">
+    <div class="seg" role="tablist" aria-label="Editor view">
+      <button type="button" id="tab-write" class="seg-btn active" role="tab" aria-selected="true">Write</button>
+      <button type="button" id="tab-preview" class="seg-btn" role="tab" aria-selected="false">Preview</button>
+    </div>
+  </div>
+
+  <div class="topbar-right">
+    <button type="button" id="btn-write-new" class="btn-ghost" title="Start a blank story">New</button>
+    <button type="button" id="btn-options" class="btn-ghost" title="Story slug, tags, media &amp; comments">Options</button>
+    <button type="button" id="btn-write-settings" class="btn-ghost" title="Blog settings &amp; upkeep">Settings</button>
+    <button type="button" id="btn-theme-write" class="btn-icon" title="Switch light / dark paper" aria-label="Switch theme">☾</button>
+    <button type="button" id="btn-publish" class="btn-publish" title="Review &amp; publish story (⌘/Ctrl+Enter)">
+      <span class="btn-spin hidden" id="pub-spin"></span>
+      <span id="pub-label">Publish…</span>
+    </button>
+  </div>
+</header>
+
+<!-- Server Switcher Popover (Anchored to Server Breadcrumb) -->
+<div id="server-pop" class="pop-menu server-pop hidden" role="menu">
+  <div class="pop-menu-head">
+    <div class="pop-menu-name">Federated CES Servers</div>
+    <div class="pop-menu-sub">Choose a server world to browse</div>
+  </div>
+  <div id="server-pop-list"></div>
+</div>
+
+<!-- Main Scrollable Viewport -->
+<main id="viewport" class="viewport">
+  <div id="fuel-banner" class="global-banner banner-warn hidden">
+    <span id="fuel-banner-text">Waiting for CES fuel. Auto-pilot is warming up.</span>
+    <button type="button" id="btn-retry-load" class="btn-sm">Check now</button>
+  </div>
+
+  <div id="error-banner" class="global-banner banner-err hidden">
+    <span id="error-banner-text">Could not verify your blog state on CES.</span>
+    <button type="button" id="btn-retry-err" class="btn-sm">Retry</button>
+  </div>
+
+  <!-- ========== PLACE 1: HOME / WORLD FEED ========== -->
+  <section id="place-home" class="place place-home">
+    <div class="home-grid">
+      <div class="home-main">
+        <div class="feed-tabs-bar">
+          <div class="feed-tabs" role="tablist">
+            <button type="button" class="feed-tab active" data-feed="server" id="tab-feed-server">On this server</button>
+            <button type="button" class="feed-tab" data-feed="following" id="tab-feed-following">Following</button>
+            <button type="button" class="feed-tab" data-feed="saved" id="tab-feed-saved">Saved <span id="cnt-saved" class="count-inline">0</span></button>
+          </div>
+          <button type="button" id="btn-home-refresh" class="btn-text-sm" title="Refresh directory &amp; feed">↻ Refresh</button>
+        </div>
+        <div id="home-sort-bar" class="sort-strip" role="tablist" aria-label="Sort stories">
+          <button type="button" class="sort-pill active" data-sort="hot">Hot</button>
+          <button type="button" class="sort-pill" data-sort="new">New</button>
+          <button type="button" class="sort-pill" data-sort="cold">Cold</button>
+          <button type="button" class="sort-pill" data-sort="rate">Burn/day</button>
+          <button type="button" class="sort-pill" data-sort="total">All-time</button>
+        </div>
+        <div id="home-topic-strip" class="topic-strip hidden"></div>
+        <div id="home-feed-list" class="feed-list"></div>
+        <div id="home-feed-pager"></div>
+      </div>
+
+      <aside class="home-rail">
+        <!-- Your Publication Card -->
+        <div class="rail-card pub-card">
+          <div class="pub-card-top">
+            <span id="rail-my-avatar" class="avatar avatar-md"></span>
+            <div class="pub-card-meta">
+              <div id="rail-my-title" class="pub-card-title">Your Blog</div>
+              <div id="rail-my-handle" class="pub-card-handle mono"></div>
+            </div>
+          </div>
+          <div id="rail-my-url-row" class="pub-card-url-row">
+            <span id="rail-my-url" class="pub-card-url mono"></span>
+            <button type="button" id="btn-rail-copy-url" class="btn-text-xs hidden" title="Copy blog URL">Copy</button>
+          </div>
+          <div id="rail-my-stats" class="pub-card-stats"></div>
+          <div class="pub-card-actions">
+            <button type="button" id="btn-rail-write" class="btn-publish btn-sm-pill">Write a story</button>
+            <button type="button" id="btn-rail-stories" class="btn-sm">Stories</button>
+            <button type="button" id="btn-rail-blog" class="btn-sm">View</button>
+          </div>
+          <div id="rail-vanity-tip" class="rail-tip hidden">
+            <span>Using an auto handle?</span>
+            <button type="button" id="btn-rail-claim-vanity" class="btn-text-xs">Claim @yourname</button>
+          </div>
+        </div>
+
+        <!-- Visit Any Federated Blog -->
+        <div class="rail-card">
+          <div class="rail-heading">Visit any CES blog</div>
+          <form id="visit-form" class="visit-form">
+            <input type="text" id="visit-input" class="field-input mono" placeholder="@alice or https://…" autocomplete="off">
+            <button type="submit" class="btn-sm btn-sm-solid">Go</button>
+          </form>
+          <p class="rail-hint">Paste any federated gateway URL or <code>@user@server</code> handle to read, follow, and comment.</p>
+        </div>
+
+        <!-- Directory of Writers on Active Server -->
+        <div class="rail-card">
+          <div class="rail-head-row">
+            <div id="rail-dir-heading" class="rail-heading">Writers on server</div>
+            <button type="button" id="btn-rail-announce" class="btn-text-xs hidden" title="List your blog in this server directory">List mine</button>
+          </div>
+          <div id="rail-dir-list" class="rail-writers"></div>
+        </div>
+
+        <!-- Following List -->
+        <div class="rail-card">
+          <div class="rail-heading">Following <span id="rail-follow-count" class="count-inline">0</span></div>
+          <div id="rail-follow-list" class="rail-writers"></div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ========== PLACE 2: STORIES WORKSPACE (/me/stories) ========== -->
+  <section id="place-stories" class="place place-stories hidden">
+    <div class="stories-wrap">
+      <div class="stories-head">
+        <div>
+          <h1 class="page-h1">Your stories</h1>
+          <div id="stories-pub-line" class="stories-pub-line"></div>
+        </div>
+        <div class="stories-head-actions">
+          <button type="button" id="btn-stories-write" class="btn-publish">Write a story</button>
+          <button type="button" id="btn-stories-import" class="btn-sm" title="Import a local Markdown (.md) file as a draft">Import .md</button>
+          <input type="file" id="md-picker" class="hidden" accept=".md,.markdown,.txt,text/markdown,text/plain">
+          <button type="button" id="btn-stories-upkeep" class="btn-sm">Renew 30d</button>
+          <button type="button" id="btn-stories-settings" class="btn-sm">Settings</button>
+        </div>
+      </div>
+
+      <div id="stories-econ-strip" class="econ-strip hidden"></div>
+
+      <div id="stories-upgrade-banner" class="claim-banner banner-upgrade hidden">
+        <div>
+          <strong id="upgrade-banner-title">Blog engine update available</strong>
+          <p class="claim-banner-sub">Your CES service is running v<span id="upgrade-cur-ver">1.0.0</span>. Upgrade in place (zero data loss) for reader patronage, adaptive post endowment, and a calmer reading layout.</p>
+        </div>
+        <button type="button" id="btn-stories-upgrade" class="btn-sm btn-sm-solid">Upgrade engine</button>
+      </div>
+
+      <div id="stories-claim-banner" class="claim-banner hidden">
+        <div>
+          <strong>Give your blog a real Web address</strong>
+          <p class="claim-banner-sub">Claim a sovereign <code>@handle</code> on <span id="claim-banner-host">this server</span> to get a permanent <code>/@handle/blog/</code> coordinate.</p>
+        </div>
+        <button type="button" id="btn-stories-claim" class="btn-sm btn-sm-solid">Claim @handle</button>
+      </div>
+
+      <div class="stories-toolbar">
+        <div class="feed-tabs" role="tablist">
+          <button type="button" class="feed-tab active" data-stab="published" id="stab-published">Published <span id="cnt-published" class="count-inline">0</span></button>
+          <button type="button" class="feed-tab" data-stab="drafts" id="stab-drafts">Drafts <span id="cnt-drafts" class="count-inline">0</span></button>
+          <button type="button" class="feed-tab" data-stab="media" id="stab-media">Media <span id="cnt-media" class="count-inline">0</span></button>
+        </div>
+        <div class="stories-search-box">
+          <input type="search" id="stories-search" class="field-input" placeholder="Filter stories…">
+          <button type="button" id="btn-stories-refresh" class="btn-sm" title="Refresh from CES">↻</button>
+        </div>
+      </div>
+
+      <div id="stories-pane-published" class="stories-pane"></div>
+      <div id="stories-pane-drafts" class="stories-pane hidden"></div>
+      <div id="stories-pane-media" class="stories-pane hidden">
+        <div class="media-bar">
+          <span class="rail-hint">Content-hashed images &amp; files stored under <code>blog-assets/</code>, renewed together with your stories.</span>
+          <button type="button" id="btn-media-upload" class="btn-sm btn-sm-solid">+ Upload file</button>
+        </div>
+        <div id="media-grid" class="media-grid"></div>
+        <div id="stories-media-pager"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== PLACE 3: UNIFIED READER (YOUR BLOG & ANY FEDERATED BLOG) ========== -->
+  <section id="place-read" class="place place-read hidden">
+    <div id="read-blog-index" class="read-wrap hidden">
+      <header id="read-masthead" class="read-masthead"></header>
+      <nav id="read-pages-nav" class="read-pages-nav hidden" aria-label="Blog pages"></nav>
+      <div id="read-tags-bar" class="topic-strip hidden"></div>
+      <div id="read-posts-list" class="feed-list"></div>
+      <div id="read-posts-pager"></div>
+    </div>
+
+    <div id="read-not-found" class="read-wrap hidden">
+      <div class="empty-state">
+        <h3 id="not-found-title">Story not found</h3>
+        <p id="not-found-sub">That story may have been deleted or its slug changed.</p>
+        <button type="button" id="btn-not-found-back" class="btn-sm btn-sm-solid">← Back to blog</button>
+      </div>
+    </div>
+
+    <div id="read-article-wrap" class="article-wrap hidden">
+      <div class="article-back-row">
+        <button type="button" id="btn-article-back" class="btn-text-sm">← All stories</button>
+        <div id="article-owner-actions" class="article-owner-actions"></div>
+      </div>
+      <article class="article-paper">
+        <header id="article-header" class="article-header"></header>
+        <div id="article-body" class="prose"></div>
+        <aside id="article-colophon" class="article-colophon"></aside>
+        <nav id="article-neighbors" class="article-neighbors hidden"></nav>
+      </article>
+
+      <section id="article-comments-sec" class="comments-section">
+        <div class="comments-head-row">
+          <h2 class="comments-title">Responses <span id="article-comments-count" class="count-inline">0</span></h2>
+        </div>
+
+        <form id="comment-compose-form" class="comment-composer">
+          <div class="comment-compose-who">
+            <span id="compose-avatar" class="avatar avatar-xs"></span>
+            <span id="compose-identity" class="comment-compose-id"></span>
+          </div>
+          <textarea id="comment-input" class="comment-textarea" rows="3" placeholder="What are your thoughts?"></textarea>
+          <div class="comment-compose-foot">
+            <span id="comment-compose-hint" class="rail-hint">Signed · ~7d lease (1M raw)</span>
+            <button type="submit" id="btn-comment-submit" class="btn-publish btn-sm-pill">Respond</button>
+          </div>
+        </form>
+
+        <div id="article-comments-list" class="comments-list"></div>
+        <div id="article-comments-pager"></div>
+      </section>
+    </div>
+  </section>
+
+  <!-- ========== PLACE 4: WRITE / EDIT PAPER ========== -->
+  <section id="place-write" class="place place-write hidden">
+    <div id="drop-halo" class="drop-halo hidden">
+      <div class="drop-halo-inner">Drop image to upload to CES, or .md file to import</div>
+    </div>
+
+    <article id="pane-write" class="paper">
+      <div id="live-notice" class="banner banner-ok hidden">
+        <span id="live-notice-text"></span>
+        <div class="banner-actions">
+          <button type="button" id="btn-notice-read" class="btn-sm btn-sm-ok">Read</button>
+          <button type="button" id="btn-notice-open" class="btn-sm hidden" title="Open public Web gateway">Web ↗</button>
+          <button type="button" id="btn-notice-copy" class="btn-sm hidden">Copy link</button>
+          <button type="button" id="btn-notice-close" class="btn-sm-x" aria-label="Dismiss">×</button>
+        </div>
+      </div>
+
+      <textarea id="input-title" class="title-field" rows="1" placeholder="Title" autocomplete="off" spellcheck="true"></textarea>
+
+      <div class="quiet-bar">
+        <div class="quiet-meta">
+          <span id="word-stats">0 words · 1 min read</span>
+          <span id="slug-preview" class="slug-hint"></span>
+        </div>
+        <div class="fmt-tools" aria-label="Formatting">
+          <button type="button" class="fmt-btn" data-fmt="bold" title="Bold (⌘/Ctrl+B)"><b>B</b></button>
+          <button type="button" class="fmt-btn" data-fmt="italic" title="Italic (⌘/Ctrl+I)"><i>I</i></button>
+          <button type="button" class="fmt-btn" data-fmt="h2" title="Heading">H2</button>
+          <button type="button" class="fmt-btn" data-fmt="list" title="Bullet list">• List</button>
+          <button type="button" class="fmt-btn" data-fmt="quote" title="Blockquote">“</button>
+          <button type="button" class="fmt-btn" data-fmt="code" title="Inline or block code">&lt;/&gt;</button>
+          <button type="button" class="fmt-btn" id="btn-insert-link" title="Insert link to any story or URL">Link</button>
+          <button type="button" class="fmt-btn" id="btn-insert-break" title="Insert free preview cutoff (<!-- more -->) for paid stories">Break</button>
+          <button type="button" id="btn-add-img" class="fmt-btn fmt-img" title="Upload or paste image (auto-resized if >900 KB)">+ Image</button>
+          <input type="file" id="file-picker" class="hidden" accept="image/*,.pdf,.txt,.md" multiple>
+        </div>
+      </div>
+
+      <div id="body-blocks" class="body-blocks"></div>
+      <textarea id="input-body" class="hidden" aria-hidden="true" tabindex="-1"></textarea>
+    </article>
+
+    <article id="pane-preview" class="paper preview-paper hidden">
+      <header class="article-header">
+        <h1 id="preview-title" class="article-h1"></h1>
+        <div class="article-byline">
+          <div class="article-byline-left">
+            <span id="preview-avatar" class="avatar avatar-md"></span>
+            <div>
+              <div id="preview-author" class="article-author-name"></div>
+              <div id="preview-meta" class="article-meta-sub"></div>
+            </div>
+          </div>
+        </div>
+        <div id="preview-tags" class="article-tags"></div>
+      </header>
+      <div id="preview-body" class="prose"></div>
+    </article>
+  </section>
+</main>
+
+<!-- ========== DRAWER / MODAL BACKDROP ========== -->
+<div id="modal-backdrop" class="backdrop hidden"></div>
+
+<!-- Pre-Publish Review Sheet (Medium-style Calm Confirmation) -->
+<div id="modal-publish" class="modal hidden" role="dialog" aria-modal="true" aria-label="Review and publish story">
+  <div class="modal-head">
+    <h2 id="pub-sheet-heading" class="drawer-title">Ready to publish?</h2>
+    <button type="button" class="btn-close" data-close-overlay aria-label="Close">×</button>
+  </div>
+  <form id="publish-sheet-form" class="modal-body">
+    <div class="pub-preview-card">
+      <div class="pub-preview-label">Canonical Web Coordinate</div>
+      <div id="pub-sheet-url" class="pub-preview-url mono"></div>
+    </div>
+
+    <label class="field-label" for="pub-sheet-slug">URL slug</label>
+    <input type="text" id="pub-sheet-slug" class="field-input mono" placeholder="my-story-slug">
+
+    <label class="field-label" for="pub-sheet-summary">Excerpt shown on story cards</label>
+    <textarea id="pub-sheet-summary" class="field-textarea" rows="2" placeholder="Optional one-line hook for readers"></textarea>
+
+    <label class="field-label" for="pub-sheet-tags">Topics / tags (comma separated)</label>
+    <input type="text" id="pub-sheet-tags" class="field-input" placeholder="essays, p2p, engineering">
+
+    <label class="field-label" for="pub-sheet-cover">Cover image URL (optional, used for OpenGraph cards)</label>
+    <input type="url" id="pub-sheet-cover" class="field-input mono" placeholder="https://… (or pick below)">
+    <div id="pub-cover-picks" class="cover-picks hidden"></div>
+
+    <div class="field-label">Placement &amp; visibility</div>
+    <div class="pub-flags-row">
+      <label class="check-chip"><input type="checkbox" id="pub-sheet-pinned"><span>Pin to top</span></label>
+      <label class="check-chip"><input type="checkbox" id="pub-sheet-unlisted"><span>Unlisted (link only)</span></label>
+      <label class="check-chip"><input type="checkbox" id="pub-sheet-page"><span>Static page (top nav)</span></label>
+    </div>
+
+    <label class="field-label" for="pub-sheet-schedule">Schedule publish (optional local time)</label>
+    <input type="datetime-local" id="pub-sheet-schedule" class="field-input mono">
+
+    <label class="check-row hidden" id="pub-mentions-row">
+      <input type="checkbox" id="pub-sheet-mentions" checked>
+      <span id="pub-mentions-label">Send signed mention ping to referenced CES blogs</span>
+    </label>
+
+    <div class="field-label">Access &amp; pay-per-read</div>
+    <div id="pub-price-tiers" class="price-tiers" role="radiogroup" aria-label="Story price"></div>
+    <div id="pub-price-custom-row" class="price-custom-row hidden">
+      <input type="number" id="pub-price-custom" class="field-input mono" min="1" step="1" placeholder="Price in M raw (e.g. 100)">
+      <span class="rail-hint">M raw</span>
+    </div>
+    <div id="pub-price-hint" class="rail-hint"></div>
+
+    <div class="field-label" id="pub-endow-label">Initial horizon</div>
+    <div id="pub-endow-tiers" class="endow-tiers" role="radiogroup" aria-label="Post endowment"></div>
+
+    <label class="check-row">
+      <input type="checkbox" id="pub-sheet-listed" checked>
+      <span>Announce in <span id="pub-sheet-host">this server</span>'s public blog directory</span>
+    </label>
+
+    <div id="pub-sheet-note" class="rail-hint"></div>
+
+    <div class="form-actions pub-sheet-actions">
+      <button type="button" class="btn-sm" data-close-overlay>Cancel</button>
+      <button type="submit" id="btn-pub-confirm" class="btn-publish">Publish now</button>
+    </div>
+  </form>
+</div>
+
+<!-- Right Drawer: Story Options (Write Mode) -->
+<aside id="drawer-options" class="drawer drawer-right hidden" aria-label="Story options">
+  <div class="drawer-head">
+    <h2 class="drawer-title">Story options</h2>
+    <button type="button" class="btn-close" data-close-overlay aria-label="Close">×</button>
+  </div>
+  <div class="drawer-body">
+    <section class="drawer-sec">
+      <label class="field-label" for="opt-slug">URL slug</label>
+      <input type="text" id="opt-slug" class="field-input mono" placeholder="auto-from-title">
+      <div id="opt-full-url" class="url-preview mono"></div>
+      <label class="field-label" for="opt-tags">Tags (comma separated)</label>
+      <input type="text" id="opt-tags" class="field-input" placeholder="notes, essays, ces">
+      <label class="field-label" for="opt-summary">Excerpt / summary</label>
+      <textarea id="opt-summary" class="field-textarea" rows="3" placeholder="Optional short summary shown on blog cards"></textarea>
+      <label class="field-label" for="opt-cover">Cover image URL (optional)</label>
+      <input type="url" id="opt-cover" class="field-input mono" placeholder="https://…">
+      <div class="opt-io-row">
+        <button type="button" id="btn-opt-import-md" class="btn-sm">Import .md</button>
+        <button type="button" id="btn-opt-export-md" class="btn-sm">Export .md</button>
+      </div>
+    </section>
+
+    <section class="drawer-sec">
+      <div class="sec-head">
+        <h3 class="sec-title">Uploaded media</h3>
+        <button type="button" id="btn-opt-upload" class="btn-sm">+ Upload</button>
+      </div>
+      <div id="opt-assets-list" class="muted-empty">Drop or paste an image onto your story to publish it on CES.</div>
+    </section>
+
+    <section class="drawer-sec" id="sec-opt-comments">
+      <div class="sec-head">
+        <h3 class="sec-title">Responses <span id="opt-comments-count" class="count-inline">0</span></h3>
+      </div>
+      <div id="opt-comments-list" class="muted-empty">No responses on this story yet.</div>
+    </section>
+
+    <section class="drawer-sec drawer-danger hidden" id="sec-delete">
+      <h3 class="sec-title">Remove story</h3>
+      <p class="sec-help">Removes this story permanently from your CES blog.</p>
+      <div id="del-row-idle">
+        <button type="button" id="btn-del-ask" class="btn-danger">Delete story</button>
+      </div>
+      <div id="del-row-confirm" class="confirm-row hidden">
+        <span>Delete permanently?</span>
+        <button type="button" id="btn-del-yes" class="btn-danger-solid">Yes, delete</button>
+        <button type="button" id="btn-del-no" class="btn-sm">Cancel</button>
+      </div>
+    </section>
+  </div>
+</aside>
+
+<!-- Centered Modal: Blog Settings & Verified CES Identity -->
+<div id="modal-settings" class="modal hidden" role="dialog" aria-modal="true" aria-label="Blog settings and identity">
+  <div class="modal-head">
+    <h2 class="drawer-title">Blog settings &amp; identity</h2>
+    <button type="button" class="btn-close" data-close-overlay aria-label="Close">×</button>
+  </div>
+  <div class="modal-body">
+    <!-- Verified CES Identity Section -->
+    <section class="drawer-sec">
+      <h3 class="sec-title">Sovereign CES Identity</h3>
+      <div class="id-card">
+        <span id="set-id-avatar" class="avatar avatar-md"></span>
+        <div class="id-card-info">
+          <div id="set-id-handle" class="id-card-handle"></div>
+          <div id="set-id-pub" class="id-card-pub mono"></div>
+        </div>
+      </div>
+      <div id="claim-box" class="claim-box">
+        <label class="field-label" for="claim-handle-input">Claim verified @handle on <span id="claim-srv-label">server</span></label>
+        <div class="claim-row">
+          <input type="text" id="claim-handle-input" class="field-input mono" placeholder="yourname">
+          <button type="button" id="btn-claim-submit" class="btn-publish btn-sm-pill">Claim @handle</button>
+        </div>
+        <div class="rail-hint">Registers your Ed25519 key on this CES server so your blog lives at <code>/@yourname/blog/</code>.</div>
+      </div>
+      <div class="autopay-box">
+        <label class="field-label">Auto-unlock paid stories (wallet signing)</label>
+        <div id="autopay-pills" class="autopay-pills" role="radiogroup" aria-label="Auto-pay per read limit">
+          <button type="button" class="autopay-pill" data-autopay="0">Ask every time</button>
+          <button type="button" class="autopay-pill" data-autopay="10000000">Up to 10M</button>
+          <button type="button" class="autopay-pill" data-autopay="50000000">Up to 50M</button>
+          <button type="button" class="autopay-pill" data-autopay="250000000">Up to 250M</button>
+        </div>
+        <div class="rail-hint">Stories priced at or below this limit unlock automatically with your wallet when you open them.</div>
+      </div>
+      <div id="set-econ-box" class="econ-strip econ-strip-modal hidden"></div>
+    </section>
+
+    <!-- Publication Settings -->
+    <form id="settings-form" class="drawer-sec">
+      <h3 class="sec-title">Publication</h3>
+      <label class="field-label" for="set-title">Blog title</label>
+      <input type="text" id="set-title" class="field-input" placeholder="My Notes" required>
+
+      <label class="field-label" for="set-subtitle">Subtitle</label>
+      <input type="text" id="set-subtitle" class="field-input" placeholder="Essays on permanent computing">
+
+      <label class="field-label" for="set-author">Author display name</label>
+      <input type="text" id="set-author" class="field-input" placeholder="Your name">
+
+      <label class="field-label">Publication accent</label>
+      <div id="accent-swatches" class="swatches" role="radiogroup" aria-label="Accent color">
+        <button type="button" class="swatch" data-swatch="amber" title="Amber"></button>
+        <button type="button" class="swatch" data-swatch="vermilion" title="Vermilion"></button>
+        <button type="button" class="swatch" data-swatch="forest" title="Forest"></button>
+        <button type="button" class="swatch" data-swatch="cobalt" title="Cobalt"></button>
+        <button type="button" class="swatch" data-swatch="plum" title="Plum"></button>
+      </div>
+
+      <label class="field-label" for="set-alias">Optional short URL alias (e.g. <code>my-blog</code>)</label>
+      <input type="text" id="set-alias" class="field-input mono" placeholder="optional-alias">
+
+      <label class="check-row">
+        <input type="checkbox" id="set-listed" checked>
+        <span>List publicly in this server's blog directory</span>
+      </label>
+
+      <div class="form-actions">
+        <button type="submit" id="btn-save-settings" class="btn-publish">Save settings</button>
+      </div>
+    </form>
+
+    <!-- Storage & Upkeep -->
+    <section class="drawer-sec">
+      <h3 class="sec-title">Canonical URL, Engine &amp; Unified 30-Day Lease</h3>
+      <div id="set-live-url" class="url-box mono"></div>
+      <div id="set-engine-line" class="rail-hint"></div>
+      <div class="upkeep-row">
+        <button type="button" id="btn-upkeep" class="btn-sm">Renew stories + media (30d)</button>
+        <button type="button" id="btn-set-upgrade" class="btn-sm btn-sm-solid hidden">Upgrade engine</button>
+        <button type="button" id="btn-copy-set-url" class="btn-sm">Copy URL</button>
+        <button type="button" id="btn-open-blog-set" class="btn-sm hidden">Web ↗</button>
+      </div>
+    </section>
+
+    <!-- Full Blog Backup & 1-Click Restore (#1) + 301 Redirects (#3) -->
+    <section class="drawer-sec">
+      <h3 class="sec-title">Full Backup, Restore &amp; 301 Redirects</h3>
+      <p class="rail-hint">Exports all stories (including paid bodies), settings, and 301 redirects as one portable JSON file.</p>
+      <div class="upkeep-row">
+        <button type="button" id="btn-backup-export" class="btn-sm btn-sm-solid">Export Backup (.json)</button>
+        <button type="button" id="btn-backup-restore" class="btn-sm">Restore from .json</button>
+        <input type="file" id="backup-picker" class="hidden" accept=".json,application/json">
+      </div>
+      <div id="set-redirects-box" class="redirects-box hidden"></div>
+    </section>
+  </div>
+</div>
+
+<!-- Command & Federated Address Palette (⌘K) -->
+<div id="modal-cmd" class="modal modal-cmd hidden" role="dialog" aria-modal="true" aria-label="Search or go to URL">
+  <div class="cmd-head">
+    <span class="cmd-ico" aria-hidden="true">⌕</span>
+    <input type="text" id="cmd-input" class="cmd-input" placeholder="Paste https://… or @user@server, or search stories…" autocomplete="off">
+    <button type="button" class="btn-close" data-close-overlay aria-label="Close">×</button>
+  </div>
+  <div id="cmd-results" class="cmd-results"></div>
+  <div class="cmd-foot">
+    <span>Enter to open</span>
+    <span>↑↓ navigate</span>
+    <span>Esc close</span>
+  </div>
+</div>
+
+<!-- Smart Link Picker Modal (Write Mode) -->
+<div id="modal-link" class="modal modal-cmd hidden" role="dialog" aria-modal="true" aria-label="Insert link">
+  <div class="modal-head">
+    <h2 class="drawer-title">Insert link</h2>
+    <button type="button" class="btn-close" data-close-overlay aria-label="Close">×</button>
+  </div>
+  <div class="modal-body">
+    <form id="link-custom-form" class="link-form">
+      <label class="field-label" for="link-text-input">Link text</label>
+      <input type="text" id="link-text-input" class="field-input" placeholder="Display text">
+      <label class="field-label" for="link-url-input">URL or pick a story below</label>
+      <div class="claim-row">
+        <input type="text" id="link-url-input" class="field-input mono" placeholder="https://ces.pubcom.org/@user/blog/slug">
+        <button type="submit" class="btn-publish btn-sm-pill">Insert</button>
+      </div>
+    </form>
+    <div class="link-pick-head">Your stories &amp; followed stories</div>
+    <div id="link-pick-list" class="cmd-results link-pick-list"></div>
+  </div>
+</div>
+
+<!-- Full-Size Image Lightbox -->
+<div id="modal-lightbox" class="modal-lightbox hidden" role="dialog" aria-modal="true" aria-label="Full image preview">
+  <button type="button" class="lightbox-close" data-close-overlay aria-label="Close">×</button>
+  <div class="lightbox-stage">
+    <img id="lightbox-img" class="lightbox-img" alt="">
+  </div>
+  <div class="lightbox-bar">
+    <div class="lightbox-meta">
+      <div id="lightbox-name" class="lightbox-name mono"></div>
+      <div id="lightbox-sub" class="lightbox-sub"></div>
+    </div>
+    <div id="lightbox-actions" class="lightbox-actions"></div>
+  </div>
+</div>
+
+<!-- Live CES Progress Pill -->
+<div id="busy-pill" class="busy-pill hidden" role="status" aria-live="polite">
+  <span class="pill-spin"></span>
+  <span id="busy-text">Working…</span>
+</div>
+
+<!-- App Toast Stack -->
+<div id="toasts" class="toasts" aria-live="polite"></div>
+
+<script src="/shimu.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

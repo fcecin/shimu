@@ -1,0 +1,24 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; examples/apps/ces_cockpit_wui.shimu — Shimu CES Local-Browser Cockpit (WUI)
+;
+; Thin runnable example wrapper delegating to base/lib/ces/wui.shimu
+; (also launchable directly via `shimu-ces ui [--port N] [--no-open]`).
+;
+; Usage:
+;   ./shimu examples/apps/ces_cockpit_wui.shimu [--port N] [--no-open] [--keep-alive]
+;   ./shimu examples/apps/ces_cockpit_wui.shimu --check
+; ============================================================================
+
+(def _EX_WUI_ROOT
+  (let ((sp (sys/script-path))
+        (sd (if (and (str? sp) (> (str/len sp) 0))
+              (path/dirname (try (fs/realpath sp) (catch _ sp)))
+              (sys/script-dir))))
+    (cond
+      ((and (str? sd) (fs/file? (path/join (path/dirname (path/dirname sd)) "base" "lib" "ces" "wui.shimu")))
+       (path/dirname (path/dirname sd)))
+      ((fs/file? "base/lib/ces/wui.shimu") ".")
+      (else (try (sys/home) (catch _ "."))))))
+
+(load (path/join _EX_WUI_ROOT "base" "lib" "ces" "wui.shimu"))

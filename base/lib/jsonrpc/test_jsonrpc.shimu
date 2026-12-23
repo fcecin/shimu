@@ -1,0 +1,157 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lib/jsonrpc/test_jsonrpc.shimu — Unit tests for JSON-RPC 2.0 primitive
+; ============================================================================
+
+(import (path/join (sys/script-dir) "jsonrpc.shimu") "jrpc")
+
+(def PASS 0)
+(def FAIL 0)
+
+(defn check (name got want)
+  (if (= got want)
+    (set! PASS (+ PASS 1))
+    (do
+      (set! FAIL (+ FAIL 1))
+      (eprintln (str "FAIL: " name "\n  got:  " (json/encode got) "\n  want: " (json/encode want))))))
+
+; 1. Request / Notification / Result / Error builders
+(let ((req (jrpc/request 1 "math.add" (map "a" 2 "b" 3))))
+  (check "request builds valid JSON-RPC 2.0 map"
+         (list (get req "jsonrpc") (get req "id") (get req "method") (get (get req "params") "a"))
+         (list "2.0" 1 "math.add" 2)))
+
+(let ((ntf (jrpc/notify "progress" (map "pct" 50)))
+      (ntf-nil (jrpc/notify "ping")))
+  (check "notify omits id and sets jsonrpc/method/params"
+         (list (get ntf "jsonrpc") (has? ntf "id") (get ntf "method") (get (get ntf "params") "pct"))
+         (list "2.0" false "progress" 50))
+  (check "notify with omitted/nil params omits params key (JSON-RPC 2.0)"
+         (list (get ntf-nil "jsonrpc") (has? ntf-nil "id") (has? ntf-nil "params") (get ntf-nil "method"))
+         (list "2.0" false false "ping"))
+  (check "notify rejects scalar params"
+         (try (do (jrpc/notify "bad" 42) false) (catch _ true))
+         true))
+
+(let ((res (jrpc/result 7 (map "sum" 5))))
+  (check "result builds valid JSON-RPC 2.0 response"
+         (list (get res "jsonrpc") (get res "id") (get (get res "result") "sum") (has? res "error"))
+         (list "2.0" 7 5 false)))
+
+(let ((er1 (jrpc/error-resp 4 "E_METHOD" "unknown method: foo"))
+      (er2 (jrpc/error-resp 5 "CAP_DENIED" "missing cap"))
+      (er3 (jrpc/error-resp 6 jrpc/INVALID_PARAMS "bad arg" (map "field" "x"))))
+  (check "symbolic E_METHOD maps to -32601 with data.code preserved"
+         (list (get er1 "jsonrpc") (get er1 "id")
+               (get (get er1 "error") "code")
+               (get (get er1 "error") "message")
+               (jrpc/error-sym (get er1 "error")))
+         (list "2.0" 4 -32601 "unknown method: foo" "E_METHOD"))
+  (check "symbolic CAP_DENIED maps to -32001 with data.code preserved"
+         (list (get (get er2 "error") "code") (jrpc/error-sym (get er2 "error")))
+         (list -32001 "CAP_DENIED"))
+  (check "numeric error code preserves extra data map"
+         (list (get (get er3 "error") "code") (get (get (get er3 "error") "data") "field"))
+         (list -32602 "x")))
+
+; 2. ID validation & sanitization
+(check "valid-id? accepts ints and 1..128 byte strings; rejects nil, empty, >128B, maps"
+       (list (jrpc/valid-id? 0)
+             (jrpc/valid-id? "req-1")
+             (jrpc/valid-id? "")
+             (jrpc/valid-id? nil)
+             (jrpc/valid-id? (str/repeat "a" 128))
+             (jrpc/valid-id? (str/repeat "a" 129))
+             (jrpc/valid-id? (map)))
+       (list true true false false true false false))
+
+(check "result sanitizes oversized id (>128B) to nil"
+       (nil? (get (jrpc/result (str/repeat "z" 200) "ok") "id" "bad"))
+       true)
+
+; 3. parse-request validation
+(let ((p-ok   (jrpc/parse-request (jrpc/request 9 "ping" (map "k" 1))))
+      (p-ntf  (jrpc/parse-request (jrpc/notify "ev" (map "v" 2))))
+      (p-arr  (jrpc/parse-request (jrpc/request 10 "sum" (list 1 2 3))))
+      (p-nover (jrpc/parse-request (map "id" 1 "method" "ping")))
+      (p-badm  (jrpc/parse-request (map "jsonrpc" "2.0" "id" 2 "method" "")))
+      (p-badid (jrpc/parse-request (map "jsonrpc" "2.0" "id" (map) "method" "ping")))
+      (p-badp  (jrpc/parse-request (map "jsonrpc" "2.0" "id" 3 "method" "x" "params" "scalar"))))
+  (check "parse-request accepts valid request"
+         (list (get p-ok "ok") (get p-ok "id") (get p-ok "is_notification") (get p-ok "method"))
+         (list true 9 false "ping"))
+  (check "parse-request identifies notification (no id)"
+         (list (get p-ntf "ok") (get p-ntf "is_notification") (get p-ntf "method"))
+         (list true true "ev"))
+  (check "parse-request accepts positional array params"
+         (list (get p-arr "ok") (get p-arr "params"))
+         (list true (list 1 2 3)))
+  (check "parse-request rejects missing jsonrpc=2.0 with -32600"
+         (list (get p-nover "ok") (get p-nover "code") (get p-nover "id"))
+         (list false -32600 1))
+  (check "parse-request rejects empty method with -32600"
+         (list (get p-badm "ok") (get p-badm "code"))
+         (list false -32600))
+  (check "parse-request rejects object id with -32600 before dispatch"
+         (list (get p-badid "ok") (get p-badid "code"))
+         (list false -32600))
+  (check "parse-request rejects scalar params with -32602"
+         (list (get p-badp "ok") (get p-badp "code"))
+         (list false -32602)))
+
+; 5. Real IPC pipe M1 regression: ipc-call discards stale late replies (error or result) for older id
+(when (= (sys/runtime) "c")
+  (let ((shimu-bin (let ((home (try (sys/home) (catch _ ""))))
+                     (cond
+                       ((and (> (str/len home) 0) (fs/file? (path/join home "shimu"))) (path/join home "shimu"))
+                       ((fs/file? "./shimu") "./shimu")
+                       (else "shimu"))))
+        (mod-path (path/join (sys/script-dir) "jsonrpc.shimu"))
+        (child-code (str "(import " (json/encode mod-path) " \"jr\")\n"
+                         "(let ((r2 (jr/ipc-call 2 \"echo\" (map \"x\" 99) (map \"timeout_ms\" 5000))))\n"
+                         "  (println (json/encode r2)))\n"))
+        (h (proc/spawn (list shimu-bin "--ipc-fds" "3,4" "-e" child-code) (map "ipc" true "stderr" "null"))))
+    (try
+      (do
+        (let ((req-line (proc/ipc-read-line h 5000))
+              (req (json/parse req-line)))
+          (check "ipc-call sends valid JSON-RPC 2.0 request over ipc pipe"
+                 (list (get req "jsonrpc") (get req "id") (get req "method"))
+                 (list "2.0" 2 "echo"))
+          ; Inject stale error for id=1 AND stale result for id=99 BEFORE real result for id=2!
+          (proc/ipc-write h (str (json/encode (jrpc/error-resp 1 "E_APP" "stale err for 1")) "\n") 5000)
+          (proc/ipc-write h (str (json/encode (jrpc/result 99 (map "stale" true))) "\n") 5000)
+          (proc/ipc-write h (str (json/encode (jrpc/result 2 (map "x" 99 "matched" true))) "\n") 5000)
+          (let ((out-line (proc/read-line h 5000))
+                (w (proc/wait h 5000))
+                (got (if (str? out-line) (json/parse out-line) (map))))
+            (check "ipc-call skips stale replies (id=1 err, id=99 ok) and returns matching id=2 result"
+                   (list (get w "code") (get got "x") (get got "matched"))
+                   (list 0 99 true)))))
+      (finally
+        (try (proc/ipc-close h) (catch _ nil))
+        (try (proc/kill h "KILL") (catch _ nil))
+        (try (proc/wait h 1000) (catch _ nil))))))
+
+; 4. parse-response validation
+(let ((r-ok   (jrpc/parse-response (jrpc/result 1 (map "x" 42))))
+      (r-nil  (jrpc/parse-response (jrpc/result 2 nil)))
+      (r-err  (jrpc/parse-response (jrpc/error-resp 3 "BUDGET_EXCEEDED" "over cap")))
+      (r-bad  (jrpc/parse-response (map "id" 1 "ok" true "result" 1)))
+      (r-miss (jrpc/parse-response (map "jsonrpc" "2.0" "id" 1))))
+  (check "parse-response decodes result"
+         (list (get r-ok "ok") (get r-ok "id") (get (get r-ok "result") "x"))
+         (list true 1 42))
+  (check "parse-response preserves nil result value"
+         (list (get r-nil "ok") (nil? (get r-nil "result" "bad")))
+         (list true true))
+  (check "parse-response decodes error with numeric and symbolic code"
+         (list (get r-err "ok") (get r-err "code") (get r-err "sym_code") (get r-err "message"))
+         (list false -32002 "BUDGET_EXCEEDED" "over cap"))
+  (check "parse-response rejects legacy non-2.0 response"
+         (get r-bad "ok") false)
+  (check "parse-response rejects response missing both result and error"
+         (get r-miss "ok") false))
+
+(println (str "base/lib/jsonrpc/test_jsonrpc.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
+(if (> FAIL 0) (sys/exit 1) (sys/exit 0))

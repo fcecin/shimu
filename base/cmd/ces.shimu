@@ -1,0 +1,3 @@
+#!/usr/bin/env shimu
+; desc: CES mesh cockpit, pilot, services, drops, and apps
+(load (path/join (sys/home) "base" "lib" "ces" "cli.shimu"))

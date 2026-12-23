@@ -2452,10 +2452,10 @@ assert_eq "Cycle 58 src/tools/gendocs.shimu --check syntax (sh)" "$("$SHIMU" --p
 assert_eq "Cycle 58 src/tools/gendocs.shimu --check syntax (c)"  "$("$C1" --check "$DIR/src/tools/gendocs.shimu")" "shimu check OK (17 forms)"
 assert_eq "Cycle 58 src/tools/gendocs.shimu --check live repo (c)" \
   "$("$C1" "$DIR/src/tools/gendocs.shimu" --check --root "$DIR")" \
-  "gendocs check OK (501 builtins, 29 special forms, 20 caps, 60 groups, 28 sh / 25 c modules)"
+  "gendocs check OK (510 builtins, 29 special forms, 20 caps, 62 groups, 28 sh / 25 c modules)"
 assert_eq "Cycle 58 src/tools/gendocs.shimu --check headless + --allow fs-read (c)" \
   "$(DISPLAY="" WAYLAND_DISPLAY="" "$C1" --allow fs-read "$DIR/src/tools/gendocs.shimu" --check --root "$DIR")" \
-  "gendocs check OK (501 builtins, 29 special forms, 20 caps, 60 groups, 28 sh / 25 c modules)"
+  "gendocs check OK (510 builtins, 29 special forms, 20 caps, 62 groups, 28 sh / 25 c modules)"
 
 # Negative coverage tests on an isolated copy of src/ + docs/DOCS.md
 mkdir -p "$TMP/c58_neg/src/sh" "$TMP/c58_neg/src/c" "$TMP/c58_neg/docs"
@@ -3169,8 +3169,10 @@ assert_contains "base/lib/tk/ shimu/Tk GUI self-test passes (1995 Motif/Tk on gf
   "$("$C1" "$DIR/base/lib/tk/test_tk.shimu")" "PASSED=21 FAILED=0"
 assert_contains "base/lib/cli/ declarative CLI parser self-test passes" \
   "$("$C1" "$DIR/base/lib/cli/test_cli.shimu")" "87 passed, 0 failed"
+assert_contains "base/lib/jsonrpc/ JSON-RPC 2.0 primitive self-test passes" \
+  "$("$C1" "$DIR/base/lib/jsonrpc/test_jsonrpc.shimu")" "PASSED=24 FAILED=0"
 assert_contains "base/lib/wui/ event-driven WebSocket GUI self-test passes" \
-  "$("$C1" "$DIR/base/lib/wui/test_wui.shimu")" "PASSED=48 FAILED=0"
+  "$("$C1" "$DIR/base/lib/wui/test_wui.shimu")" "PASSED=50 FAILED=0"
 assert_contains "vm/dos self-test passes (Real-Mode 8086/186 .COM + VGA 13h + AdLib FM)" \
   "$("$C1" "$DIR/base/vm/dos/test_dos.shimu")" "PASSED=33 FAILED=0"
 assert_contains "lang/tcl self-test passes (Tcl 8.5/8.6/9.0 + live shimu/Tcl/Tk + Expect)" \
@@ -3216,8 +3218,8 @@ assert_eq "BUG-320 validate entire pointer (c)" "$("$C1" -p "$ptr_miss")" '(true
 # ---- Plane 8: Scoped --spec, Did-You-Mean, Living Markdown --md --update ---
 echo "--- Plane 8: Scoped --spec, Did-You-Mean, Living Markdown ---"
 assert_eq "--spec --brief sh==c parity" \
-  "$("$SHIMU" --pure-sh --spec --brief | sed 's/"runtime":"sh"/"runtime":"X"/')" \
-  "$("$C1" --spec --brief | sed 's/"runtime":"c"/"runtime":"X"/')"
+  "$("$SHIMU" --pure-sh --spec --brief | sed 's/"runtime":"sh"/"runtime":"X"/; s/"caps":{[^}]*},//')" \
+  "$("$C1" --spec --brief | sed 's/"runtime":"c"/"runtime":"X"/; s/"caps":{[^}]*},//')"
 assert_eq "--spec hash sh==c parity" \
   "$("$SHIMU" --pure-sh --spec hash | sed 's/"runtime":"sh"/"runtime":"X"/')" \
   "$("$C1" --spec hash | sed 's/"runtime":"c"/"runtime":"X"/')"
@@ -3350,6 +3352,7 @@ assert_contains "base/lib/bgi BGI (graphics.h) self-test" "$("$C1" "$DIR/base/li
 assert_contains "base/lib/opengl OpenGL 1.1 + GLU + GLUT self-test" \
   "$(SHIMU_NATIVE_BIN="$C1" "$C1" "$DIR/base/lib/opengl/test_gl.shimu")" "FAILED=0"
 assert_contains "base/lib/ai AI device multiplexer self-test" "$(SHIMU_NATIVE_BIN="$C1" "$C1" "$DIR/base/lib/ai/test_ai.shimu")" "FAILED=0"
+assert_contains "base/lib/ces CES mesh client, pilot & organelles self-test" "$("$C1" "$DIR/base/lib/ces/test_ces.shimu")" "FAILED=0"
 assert_contains "ext/ external extension & compiler integration self-test" "$(SHIMU_NATIVE_BIN="$C1" SHIMU_EXT_HOME="$(mktemp -d)" "$C1" "$DIR/ext/test_ext.shimu")" "FAILED=0"
 assert_contains "run.shimu universal launcher/walker/plumber self-test" \
   "$(SHIMU_NATIVE_BIN="$C1" "$C1" "$DIR/src/tools/test_run.shimu")" "FAILED=0"
@@ -3832,6 +3835,667 @@ assert_eq "in-process (cc/recon) + (cc/build) survive SHIMU_GC_STRESS=1" \
   "$(SHIMU_GC_STRESS=1 "$C1" -p "(let ((r (cc/recon)) (b (cc/build (map \"src\" \"$TMP/cc_auto_c99.c\" \"cache\" \"gc_stress\" \"cache_dir\" \"$TMP/cc_cache\")))) (list (get r \"ready\") (fs/file? b)))")" "(true true)"
 assert_contains "base/cc/stage1 zero-GCC Stage-0 -> Stage-1 C89 bootstrap self-test" \
   "$("$C1" --deny c-compiler "$DIR/base/cc/stage1/test_stage1.shimu")" "FAILED=0"
+
+printf '=== Dual-runtime parent<->child capability IPC pipe (--ipc-fds, proc/ipc-*, ipc/*) ===\n'
+cat > "$TMP/ipc_echo.shimu" <<'EOF'
+(if (not (ipc/available?)) (error "expected ipc/available? true"))
+(def caps_chk
+  (list (try (fs/read "/etc/hosts") (catch _ "fs-denied"))
+        (try (proc/run (list "true")) (catch _ "exec-denied"))
+        (try (env/get "PATH") (catch _ "env-denied"))
+        (try (net/dns "localhost") (catch _ "net-denied"))
+        (sys/runtime)))
+(ipc/write (str (json/encode caps_chk) "\n"))
+(while true
+  (let ((ln (ipc/read-line 5000)))
+    (if (nil? ln)
+      (break)
+      (ipc/write (str "ECHO:" ln "\n")))))
+(ipc/write "DONE\n")
+(def c1 (ipc/close))
+(def c2 (ipc/close))
+(if (or (not c1) (not c2) (ipc/available?)) (error "close failed"))
+(def post_w (try (ipc/write "X\n") (catch _ "closed-w")))
+(def post_r (try (ipc/read-line 100) (catch _ "closed-r")))
+(if (or (!= post_w "closed-w") (!= post_r "closed-r")) (error "post-close must error"))
+EOF
+
+IPC_PARENT_ROUNDTRIP='
+(let ((argv (sys/args)))
+  (let ((h (proc/spawn argv (map "ipc" true))))
+    (let ((fds (get h "ipc_fds"))
+          (info (json/parse (proc/ipc-read-line h 5000))))
+      (proc/ipc-write h "alpha\nbeta\r\n\ngamma\n")
+      (let ((e1 (proc/ipc-read-line h 5000))
+            (e2 (proc/ipc-read-line h 5000))
+            (e3 (proc/ipc-read-line h 5000))
+            (e4 (proc/ipc-read-line h 5000)))
+        (let ((hc1 (proc/ipc-close h))
+              (hc2 (proc/ipc-close h))
+              (pw (try (proc/ipc-write h "after\n") (catch _ "closed-pw")))
+              (done (proc/ipc-read-line h 5000))
+              (eof (proc/ipc-read-line h 5000))
+              (w (proc/wait h 5000)))
+          (list fds info e1 e2 e3 e4 hc1 hc2 pw done eof (get w "code")))))))'
+
+IPC_WANT_C='((3 4) ("fs-denied" "exec-denied" "env-denied" "net-denied" "c") "ECHO:alpha" "ECHO:beta" "ECHO:" "ECHO:gamma" true true "closed-pw" "DONE" nil 0)'
+IPC_WANT_SH='((3 4) ("fs-denied" "exec-denied" "env-denied" "net-denied" "sh") "ECHO:alpha" "ECHO:beta" "ECHO:" "ECHO:gamma" true true "closed-pw" "DONE" nil 0)'
+
+assert_eq "IPC round-trip C->C under --allow core" \
+  "$("$C1" -p "$IPC_PARENT_ROUNDTRIP" -- "$C1" --allow "core" --ipc-fds 3,4 "$TMP/ipc_echo.shimu")" "$IPC_WANT_C"
+assert_eq "IPC round-trip C->sh under --allow core" \
+  "$("$C1" -p "$IPC_PARENT_ROUNDTRIP" -- "$SHIMU" --pure-sh --allow "core" --ipc-fds 3,4 "$TMP/ipc_echo.shimu")" "$IPC_WANT_SH"
+assert_eq "IPC round-trip sh->C under --allow core" \
+  "$("$SHIMU" --pure-sh -p "$IPC_PARENT_ROUNDTRIP" -- "$C1" --allow "core" --ipc-fds 3,4 "$TMP/ipc_echo.shimu")" "$IPC_WANT_C"
+assert_eq "IPC round-trip sh->sh under --allow core" \
+  "$("$SHIMU" --pure-sh -p "$IPC_PARENT_ROUNDTRIP" -- "$SHIMU" --pure-sh --allow "core" --ipc-fds 3,4 "$TMP/ipc_echo.shimu")" "$IPC_WANT_SH"
+assert_eq "IPC round-trip auto-delegated shimu child (--ipc-fds survives exec)" \
+  "$(SHIMU_NATIVE_BIN="$C1" "$C1" -p "$IPC_PARENT_ROUNDTRIP" -- "$SHIMU" --ipc-fds 3,4 --allow "core" "$TMP/ipc_echo.shimu")" "$IPC_WANT_C"
+
+# inherit_tty:true + ipc:true concurrently (stdout stays clean while IPC exchanges messages)
+cat > "$TMP/ipc_tty_child.shimu" <<'EOF'
+(println "CHILD_TTY_BEFORE")
+(ipc/write "IPC_HELLO\n")
+(let ((req (ipc/read-line 5000)))
+  (println (str "CHILD_TTY_GOT:" req))
+  (ipc/write (str "IPC_ACK:" req "\n")))
+(ipc/close)
+EOF
+
+IPC_TTY_PARENT='
+(let ((argv (sys/args)))
+  (let ((h (proc/spawn argv (map "inherit_tty" true "ipc" true))))
+    (let ((w_err (try (proc/write h "x") (catch _ "no-write")))
+          (r_err (try (proc/read-line h 100) (catch _ "no-read")))
+          (c_err (try (proc/close-stdin h) (catch _ "no-close")))
+          (m1 (proc/ipc-read-line h 5000)))
+      (proc/ipc-write h "BROKER_OK\n")
+      (let ((m2 (proc/ipc-read-line h 5000))
+            (eof (proc/ipc-read-line h 5000))
+            (w (proc/wait h 5000)))
+        (println (str "PARENT_IPC:" (json/encode (list (get h "ipc_fds") w_err r_err c_err m1 m2 eof (get w "code")))))))))'
+
+IPC_TTY_WANT='CHILD_TTY_BEFORE
+CHILD_TTY_GOT:BROKER_OK
+PARENT_IPC:[[3,4],"no-write","no-read","no-close","IPC_HELLO","IPC_ACK:BROKER_OK",null,0]'
+
+assert_eq "IPC inherit_tty:true + ipc:true concurrently (C->C)" \
+  "$("$C1" -e "$IPC_TTY_PARENT" -- "$C1" --allow "core" --ipc-fds 3,4 "$TMP/ipc_tty_child.shimu")" "$IPC_TTY_WANT"
+assert_eq "IPC inherit_tty:true + ipc:true concurrently (sh->sh)" \
+  "$("$SHIMU" --pure-sh -e "$IPC_TTY_PARENT" -- "$SHIMU" --pure-sh --allow "core" --ipc-fds 3,4 "$TMP/ipc_tty_child.shimu")" "$IPC_TTY_WANT"
+assert_eq "IPC inherit_tty:true + ipc:true concurrently (sh->C)" \
+  "$("$SHIMU" --pure-sh -e "$IPC_TTY_PARENT" -- "$C1" --allow "core" --ipc-fds 3,4 "$TMP/ipc_tty_child.shimu")" "$IPC_TTY_WANT"
+
+# inherit_tty:true + ipc:true also passes parent stdin cleanly (both C and SCM_RIGHTS sh)
+cat > "$TMP/ipc_tty_stdin.shimu" <<'EOF'
+(let ((u (str/trim (io/read-stdin))))
+  (println (str "STDOUT:" u))
+  (ipc/write (str "IPC:" u "\n"))
+  (ipc/close))
+EOF
+IPC_TTY_STDIN_PARENT='
+(let ((argv (sys/args)))
+  (let ((h (proc/spawn argv (map "inherit_tty" true "ipc" true))))
+    (let ((m (proc/ipc-read-line h 5000))
+          (w (proc/wait h 5000)))
+      (println (str "PARENT:" m ":" (get w "code"))))))'
+IPC_TTY_STDIN_WANT='STDOUT:USER_KEY
+PARENT:IPC:USER_KEY:0'
+assert_eq "IPC inherit_tty:true stdin passthrough + IPC (C->C)" \
+  "$(printf 'USER_KEY\n' | "$C1" -e "$IPC_TTY_STDIN_PARENT" -- "$C1" --allow "core" --ipc-fds 3,4 "$TMP/ipc_tty_stdin.shimu")" "$IPC_TTY_STDIN_WANT"
+assert_eq "IPC inherit_tty:true stdin passthrough + IPC (sh->sh SCM_RIGHTS)" \
+  "$(printf 'USER_KEY\n' | "$SHIMU" --pure-sh -e "$IPC_TTY_STDIN_PARENT" -- "$SHIMU" --pure-sh --allow "core" --ipc-fds 3,4 "$TMP/ipc_tty_stdin.shimu")" "$IPC_TTY_STDIN_WANT"
+
+# sys/trap wakes blocking (proc/ipc-read-line h 0) in both C and sh
+IPC_TRAP_BLOCK='
+(let ((me (sys/pid)))
+  (def h (proc/spawn (list "sh" "-c" (str "sleep 0.1; kill -USR1 " me "; exec sleep 5")) (map "ipc" true)))
+  (def got nil)
+  (sys/trap "USR1" (fn (s) (set! got s) (proc/kill h "KILL")))
+  (let ((r (proc/ipc-read-line h 0))
+        (w (proc/wait h 5000)))
+    (list got r (get w "code"))))'
+assert_eq "IPC sys/trap wakes blocking proc/ipc-read-line 0 (c)" "$("$C1" -p "$IPC_TRAP_BLOCK")" '("USR1" nil 137)'
+assert_eq "IPC sys/trap wakes blocking proc/ipc-read-line 0 (sh)" "$("$SHIMU" --pure-sh -p "$IPC_TRAP_BLOCK")" '("USR1" nil 137)'
+
+# Pure-sh supervisor reaps orphan child & TMPDIR within ~200ms on parent SIGKILL during ipc-read-line 0
+mkdir -p "$TMP/ipc_orph_tmp"
+TMPDIR="$TMP/ipc_orph_tmp" "$SHIMU" --pure-sh -e '(let ((h (proc/spawn (list "sleep" "30") (map "ipc" true)))) (proc/ipc-read-line h 0))' &
+_ipc_orph_pid=$!
+sleep 0.35
+kill -KILL "$_ipc_orph_pid" 2>/dev/null || true
+wait "$_ipc_orph_pid" 2>/dev/null || true
+sleep 0.5
+assert_eq "IPC pure-sh supervisor reaps orphan within 200ms on parent SIGKILL" "$(ls -A "$TMP/ipc_orph_tmp" | wc -l | tr -d ' ')" "0"
+
+# Validation guards on proc/spawn options and non-IPC handles
+IPC_GUARDS='
+(list
+  (try (proc/spawn (list "true") (map "inherit_tty" true "stderr" "merge")) (catch e (str/contains? e "mutually exclusive")))
+  (try (proc/spawn (list "true") (map "inherit_tty" true "stderr" "null")) (catch e (str/contains? e "mutually exclusive")))
+  (let ((h (proc/spawn (list "true"))))
+    (let ((has_fds (has? h "ipc_fds"))
+          (e1 (try (proc/ipc-write h "x") (catch e (str/contains? e "ipc:true"))))
+          (e2 (try (proc/ipc-read-line h 100) (catch e (str/contains? e "ipc:true"))))
+          (e3 (try (proc/ipc-close h) (catch e (str/contains? e "ipc:true")))))
+      (proc/wait h)
+      (list has_fds e1 e2 e3))))'
+assert_eq "IPC proc/spawn option & non-IPC handle guards (c)" "$("$C1" -p "$IPC_GUARDS")" '(true true (false true true true))'
+assert_eq "IPC proc/spawn option & non-IPC handle guards (sh)" "$("$SHIMU" --pure-sh -p "$IPC_GUARDS")" '(true true (false true true true))'
+
+# timeout-ms = 0 blocking wait + immediate EOF on child exit + short timeout error
+cat > "$TMP/ipc_block_child.shimu" <<'EOF'
+(sys/sleep 120)
+(ipc/write "DELAYED\n")
+(let ((w (ipc/read-line 0)))
+  (ipc/write (str "WOKE:" w "\n")))
+(let ((eof (ipc/read-line 0)))
+  (if (nil? eof) (ipc/write "CHILD_EOF\n")))
+EOF
+
+IPC_BLOCK_PARENT='
+(let ((argv (sys/args)))
+  (let ((h (proc/spawn argv (map "ipc" true))))
+    (let ((to_err (try (proc/ipc-read-line h 30) (catch e (str/contains? e "timeout"))))
+          (d (proc/ipc-read-line h 0)))
+      (sys/sleep 60)
+      (proc/ipc-write h "PING\n")
+      (let ((w1 (proc/ipc-read-line h 0)))
+        (proc/ipc-close h)
+        (let ((w2 (proc/ipc-read-line h 0))
+              (eof (proc/ipc-read-line h 0))
+              (rc (get (proc/wait h 5000) "code")))
+          (list to_err d w1 w2 eof rc))))))'
+
+assert_eq "IPC timeout=0 blocking + child exit EOF (C->C)" \
+  "$("$C1" -p "$IPC_BLOCK_PARENT" -- "$C1" --allow "core" --ipc-fds 3,4 "$TMP/ipc_block_child.shimu")" \
+  '(true "DELAYED" "WOKE:PING" "CHILD_EOF" nil 0)'
+assert_eq "IPC timeout=0 blocking + child exit EOF (sh->sh)" \
+  "$("$SHIMU" --pure-sh -p "$IPC_BLOCK_PARENT" -- "$SHIMU" --pure-sh --allow "core" --ipc-fds 3,4 "$TMP/ipc_block_child.shimu")" \
+  '(true "DELAYED" "WOKE:PING" "CHILD_EOF" nil 0)'
+
+# EPIPE catchable error (parent -> closed child, and child -> closed parent incl. empty-PATH fallback)
+cat > "$TMP/ipc_epipe_child.shimu" <<'EOF'
+(ipc/write "READY\n")
+(ipc/close)
+(sys/sleep 300)
+EOF
+
+IPC_EPIPE_PARENT='
+(let ((argv (sys/args)))
+  (let ((h (proc/spawn argv (map "ipc" true))))
+    (let ((r (proc/ipc-read-line h 5000))
+          (eof (proc/ipc-read-line h 5000))
+          (ep (try (proc/ipc-write h "BROKEN\n") (catch e "epipe-caught")))
+          (w (proc/wait h 5000)))
+      (list r eof ep (get w "code")))))'
+
+assert_eq "IPC parent EPIPE catchable without SIGPIPE death (c)" \
+  "$("$C1" -p "$IPC_EPIPE_PARENT" -- "$C1" --allow "core" --ipc-fds 3,4 "$TMP/ipc_epipe_child.shimu")" \
+  '("READY" nil "epipe-caught" 0)'
+assert_eq "IPC parent EPIPE catchable without SIGPIPE death (sh)" \
+  "$("$SHIMU" --pure-sh -p "$IPC_EPIPE_PARENT" -- "$SHIMU" --pure-sh --allow "core" --ipc-fds 3,4 "$TMP/ipc_epipe_child.shimu")" \
+  '("READY" nil "epipe-caught" 0)'
+
+if command -v python3 >/dev/null 2>&1; then
+  IPC_CHILD_EPIPE_RES=$(python3 - "$C1" "$SHIMU" "$TMP" <<'PY'
+import os, subprocess, sys
+c1, shimu, tmp = sys.argv[1], sys.argv[2], sys.argv[3]
+code = '(list (ipc/available?) (try (ipc/write "BROKEN\\n") (catch e "epipe-caught")) (ipc/close) (ipc/available?))'
+def run_broken(cmd, env=None):
+    p2c_r, p2c_w = os.pipe()
+    c2p_r, c2p_w = os.pipe()
+    os.close(c2p_r)  # close parent read end -> child write triggers EPIPE!
+    def setup():
+        os.dup2(p2c_r, 3); os.set_inheritable(3, True)
+        os.dup2(c2p_w, 4); os.set_inheritable(4, True)
+        if p2c_r not in (3, 4): os.close(p2c_r)
+        if c2p_w not in (3, 4): os.close(c2p_w)
+    try:
+        p = subprocess.run(cmd, pass_fds=(3, 4), preexec_fn=setup, capture_output=True, text=True, env=env)
+        return (p.returncode, p.stdout.strip())
+    finally:
+        os.close(p2c_r); os.close(p2c_w); os.close(c2p_w)
+
+r_c = run_broken([c1, "--allow", "core", "--ipc-fds", "3,4", "-p", code])
+r_sh = run_broken([shimu, "--pure-sh", "--allow", "core", "--ipc-fds", "3,4", "-p", code])
+r_sh_empty = run_broken(["/usr/bin/dash", shimu, "--pure-sh", "--allow", "core", "--ipc-fds", "3,4", "-p", code], env={"PATH": ""})
+
+# Also test empty-PATH pure-sh fs/read (fd 5 fallback) + ipc/* round-trip on fd 3/4
+with open(os.path.join(tmp, "ipc_fs_test.txt"), "w") as f:
+    f.write("FD5_SAFE_CONTENT")
+p2c_r, p2c_w = os.pipe()
+c2p_r, c2p_w = os.pipe()
+os.write(p2c_w, b"HELLO_EMPTY_PATH\r\n")
+os.close(p2c_w)
+def setup2():
+    os.dup2(p2c_r, 3); os.set_inheritable(3, True)
+    os.dup2(c2p_w, 4); os.set_inheritable(4, True)
+    if p2c_r not in (3, 4): os.close(p2c_r)
+    if c2p_w not in (3, 4): os.close(c2p_w)
+fs_code = f'(let ((s (fs/read "{tmp}/ipc_fs_test.txt")) (m (ipc/read-line)) (e (ipc/read-line))) (ipc/write (str s "|" m "|" (nil? e) "\\n")) (ipc/close))'
+p2 = subprocess.run(["/usr/bin/dash", shimu, "--pure-sh", "--allow", "fs-read", "--ipc-fds", "3,4", "-e", fs_code],
+                    pass_fds=(3, 4), preexec_fn=setup2, capture_output=True, text=True, env={"PATH": ""})
+os.close(p2c_r); os.close(c2p_w)
+got_ipc = os.read(c2p_r, 4096).decode("utf-8").strip()
+os.close(c2p_r)
+
+# Also test C & pure-sh reversed pipe direction rejection (rfd=write-only, wfd=read-only -> exit 2)
+r1, w1 = os.pipe()
+def setup_rev():
+    os.dup2(w1, 3); os.set_inheritable(3, True)
+    os.dup2(r1, 4); os.set_inheritable(4, True)
+    if r1 not in (3, 4): os.close(r1)
+    if w1 not in (3, 4): os.close(w1)
+p_rev_c = subprocess.run([c1, "--ipc-fds", "3,4", "-p", "(ipc/available?)"],
+                         pass_fds=(3, 4), preexec_fn=setup_rev, capture_output=True, text=True)
+p_rev_sh = subprocess.run([shimu, "--pure-sh", "--ipc-fds", "3,4", "-p", "(ipc/available?)"],
+                          pass_fds=(3, 4), preexec_fn=setup_rev, capture_output=True, text=True)
+os.close(r1); os.close(w1)
+
+print(f"{r_c[0]}:{r_c[1]}||{r_sh[0]}:{r_sh[1]}||{r_sh_empty[0]}:{r_sh_empty[1]}||{p2.returncode}:{got_ipc}||{p_rev_c.returncode}:{p_rev_sh.returncode}")
+PY
+)
+  assert_eq "IPC child EPIPE (C, sh, empty-PATH sh) + fd-5 fs/read safety + reversed-fd reject (C & sh)" \
+    "$IPC_CHILD_EPIPE_RES" \
+    '0:(true "epipe-caught" true false)||0:(true "epipe-caught" true false)||0:(true "epipe-caught" true false)||0:FD5_SAFE_CONTENT|HELLO_EMPTY_PATH|true||2:2'
+fi
+
+# Security rejections: invalid --ipc-fds, <3, r==w, duplicate, closed fds, regular file fd, env-var spoofing
+printf 'regfile' > "$TMP/ipc_reg_in.txt"
+for bad_spec in "" "3" "3,4,5" "a,b" "03,04" "-3,4" "0,4" "2,4" "3,2" "3,3"; do
+  rc_c=0; "$C1" --ipc-fds "$bad_spec" -p '(ipc/available?)' >/dev/null 2>&1 || rc_c=$?
+  rc_sh=0; "$SHIMU" --pure-sh --ipc-fds "$bad_spec" -p '(ipc/available?)' >/dev/null 2>&1 || rc_sh=$?
+  assert_eq "IPC rejects invalid --ipc-fds '$bad_spec' (c)" "$rc_c" "2"
+  assert_eq "IPC rejects invalid --ipc-fds '$bad_spec' (sh)" "$rc_sh" "2"
+done
+rc_m_c=0; "$C1" --ipc-fds >/dev/null 2>&1 || rc_m_c=$?
+rc_m_sh=0; "$SHIMU" --pure-sh --ipc-fds >/dev/null 2>&1 || rc_m_sh=$?
+assert_eq "IPC rejects missing --ipc-fds value (c)" "$rc_m_c" "2"
+assert_eq "IPC rejects missing --ipc-fds value (sh)" "$rc_m_sh" "2"
+
+rc_cl_c=0; ( exec 7<&- 8<&-; "$C1" --ipc-fds 7,8 -p '(ipc/available?)' ) >/dev/null 2>&1 || rc_cl_c=$?
+rc_cl_sh=0; ( exec 7<&- 8<&-; "$SHIMU" --pure-sh --ipc-fds 7,8 -p '(ipc/available?)' ) >/dev/null 2>&1 || rc_cl_sh=$?
+assert_eq "IPC rejects closed fds 7,8 (c)" "$rc_cl_c" "2"
+assert_eq "IPC rejects closed fds 7,8 (sh)" "$rc_cl_sh" "2"
+
+rc_rf_c=0; "$C1" --ipc-fds 3,4 -p '(ipc/available?)' 3<"$TMP/ipc_reg_in.txt" 4>"$TMP/ipc_reg_out.txt" >/dev/null 2>&1 || rc_rf_c=$?
+rc_rf_sh=0; "$SHIMU" --pure-sh --ipc-fds 3,4 -p '(ipc/available?)' 3<"$TMP/ipc_reg_in.txt" 4>"$TMP/ipc_reg_out.txt" >/dev/null 2>&1 || rc_rf_sh=$?
+assert_eq "IPC rejects non-FIFO regular file fds (c)" "$rc_rf_c" "2"
+assert_eq "IPC rejects non-FIFO regular file fds (sh)" "$rc_rf_sh" "2"
+
+# Duplicate --ipc-fds rejection even with real open pipes
+assert_eq "IPC rejects duplicate --ipc-fds (c)" \
+  "$("$C1" -p "(let ((h (proc/spawn (list \"$C1\" \"--ipc-fds\" \"3,4\" \"--ipc-fds\" \"3,4\" \"-p\" \"1\") (map \"ipc\" true)))) (get (proc/wait h 5000) \"code\"))")" "2"
+assert_eq "IPC rejects duplicate --ipc-fds (sh)" \
+  "$("$C1" -p "(let ((h (proc/spawn (list \"$SHIMU\" \"--pure-sh\" \"--ipc-fds\" \"3,4\" \"--ipc-fds\" \"3,4\" \"-p\" \"1\") (map \"ipc\" true)))) (get (proc/wait h 5000) \"code\"))")" "2"
+
+# IPC_* env-var spoofing & no-IPC defaults
+IPC_NO_FDS='(list (ipc/available?) (try (ipc/write "x") (catch _ "no-w")) (try (ipc/read-line 100) (catch _ "no-r")) (ipc/close) (ipc/available?))'
+assert_eq "IPC_* env spoofing ignored & no-IPC defaults (c)" \
+  "$(IPC_AVAIL=1 IPC_RFD=3 IPC_WFD=4 IPC_HAS_FLAG=1 "$C1" --allow "core" -p "$IPC_NO_FDS")" '(false "no-w" "no-r" true false)'
+assert_eq "IPC_* env spoofing ignored & no-IPC defaults (sh)" \
+  "$(IPC_AVAIL=1 IPC_RFD=3 IPC_WFD=4 IPC_HAS_FLAG=1 "$SHIMU" --pure-sh --allow "core" -p "$IPC_NO_FDS")" '(false "no-w" "no-r" true false)'
+
+# --trace-effects coverage for proc/ipc-*
+rm -f "$TMP/ipc_trace_c.jsonl" "$TMP/ipc_trace_sh.jsonl"
+"$C1" --trace-effects "$TMP/ipc_trace_c.jsonl" -e "$IPC_PARENT_ROUNDTRIP" -- "$C1" --allow "core" --ipc-fds 3,4 "$TMP/ipc_echo.shimu" >/dev/null
+"$SHIMU" --pure-sh --trace-effects "$TMP/ipc_trace_sh.jsonl" -e "$IPC_PARENT_ROUNDTRIP" -- "$C1" --allow "core" --ipc-fds 3,4 "$TMP/ipc_echo.shimu" >/dev/null
+assert_contains "IPC --trace-effects logs proc/ipc-write (c)" "$(cat "$TMP/ipc_trace_c.jsonl")" '"fn":"proc/ipc-write","cap":"exec"'
+assert_contains "IPC --trace-effects logs proc/ipc-read-line (c)" "$(cat "$TMP/ipc_trace_c.jsonl")" '"fn":"proc/ipc-read-line","cap":"exec"'
+assert_contains "IPC --trace-effects logs proc/ipc-close (c)" "$(cat "$TMP/ipc_trace_c.jsonl")" '"fn":"proc/ipc-close","cap":"exec"'
+assert_contains "IPC --trace-effects logs proc/ipc-write (sh)" "$(cat "$TMP/ipc_trace_sh.jsonl")" '"fn":"proc/ipc-write","cap":"exec"'
+assert_contains "IPC --trace-effects logs proc/ipc-read-line (sh)" "$(cat "$TMP/ipc_trace_sh.jsonl")" '"fn":"proc/ipc-read-line","cap":"exec"'
+assert_contains "IPC --trace-effects logs proc/ipc-close (sh)" "$(cat "$TMP/ipc_trace_sh.jsonl")" '"fn":"proc/ipc-close","cap":"exec"'
+
+# SHIMU_GC_STRESS=1 stress test on IPC suite (both parent and child!)
+assert_eq "IPC C->C round-trip survives SHIMU_GC_STRESS=1" \
+  "$(SHIMU_GC_STRESS=1 "$C1" -p "$IPC_PARENT_ROUNDTRIP" -- "$C1" --allow "core" --ipc-fds 3,4 "$TMP/ipc_echo.shimu")" "$IPC_WANT_C"
+assert_eq "IPC inherit_tty:true + ipc:true survives SHIMU_GC_STRESS=1" \
+  "$(SHIMU_GC_STRESS=1 "$C1" -e "$IPC_TTY_PARENT" -- "$C1" --allow "core" --ipc-fds 3,4 "$TMP/ipc_tty_child.shimu")" "$IPC_TTY_WANT"
+
+# Hardening audit regressions (P1-1..P1-6, P2-1..P2-3)
+if command -v python3 >/dev/null 2>&1; then
+  IPC_AUDIT_RES=$(python3 - "$C1" "$SHIMU" "$TMP" <<'PY'
+import fcntl, os, signal, subprocess, sys, threading, time
+c1, shimu, tmp = sys.argv[1], sys.argv[2], sys.argv[3]
+
+# P1-1: NUL flood >4 MiB + oversized 'A' line both rejected AND stream recovers to NEXT\n (C & sh parent + C & sh child)
+flood_script = os.path.join(tmp, "ipc_flood.py")
+with open(flood_script, "w") as f:
+    f.write("""import os, sys
+mode = sys.argv[1]
+chunk = (b"\\x00" if mode == "nul" else b"A") * 65536
+for _ in range(65):  # 4,259,840 bytes > 4 MiB
+    os.write(4, chunk)
+os.write(4, b"\\nRECOVERED_" + mode.encode() + b"\\n")
+os.close(4)
+""")
+parent_flood_code = '''
+(let ((argv (sys/args)))
+  (let ((h (proc/spawn argv (map "ipc" true))))
+    (let ((e1 (try (proc/ipc-read-line h 5000) (catch e (str/contains? e "4 MiB"))))
+          (ok (proc/ipc-read-line h 5000))
+          (eof (proc/ipc-read-line h 5000))
+          (w (proc/wait h 5000)))
+      (list e1 ok eof (get w "code")))))'''
+for lbl, pcmd in [("c", [c1]), ("sh", [shimu, "--pure-sh"])]:
+    for mode in ("nul", "big"):
+        r = subprocess.run(pcmd + ["-p", parent_flood_code, "--", sys.executable, flood_script, mode],
+                           capture_output=True, text=True, timeout=30)
+        want = f'(true "RECOVERED_{mode}" nil 0)'
+        assert r.returncode == 0 and r.stdout.strip() == want, f"P1-1 parent {lbl}/{mode}: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}"
+
+child_flood_code = '''
+(let ((e1 (try (ipc/read-line 5000) (catch e (str/contains? e "4 MiB"))))
+      (ok (ipc/read-line 5000))
+      (eof (ipc/read-line 5000)))
+  (ipc/write (str (json/encode (list e1 ok eof)) "\\n"))
+  (ipc/close))'''
+for lbl, ccmd in [("c", [c1]), ("sh", [shimu, "--pure-sh"])]:
+    for mode in ("nul", "big"):
+        p2c_r, p2c_w = os.pipe()
+        c2p_r, c2p_w = os.pipe()
+        def prep():
+            os.dup2(p2c_r, 3); os.set_inheritable(3, True)
+            os.dup2(c2p_w, 4); os.set_inheritable(4, True)
+            if p2c_r not in (3, 4): os.close(p2c_r)
+            if c2p_w not in (3, 4): os.close(c2p_w)
+        p = subprocess.Popen(ccmd + ["--allow", "core", "--ipc-fds", "3,4", "-e", child_flood_code],
+                             pass_fds=(3, 4), preexec_fn=prep, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        os.close(p2c_r); os.close(c2p_w)
+        def feeder(wfd=p2c_w, m=mode):
+            chunk = (b"\x00" if m == "nul" else b"A") * 65536
+            try:
+                for _ in range(65):
+                    os.write(wfd, chunk)
+                os.write(wfd, b"\nRECOVERED_" + m.encode() + b"\n")
+            finally:
+                os.close(wfd)
+        t = threading.Thread(target=feeder); t.start()
+        out_b = b""
+        while True:
+            d = os.read(c2p_r, 4096)
+            if not d: break
+            out_b += d
+        os.close(c2p_r); t.join(); p.wait(timeout=30)
+        want = f'[true,"RECOVERED_{mode}",null]'
+        assert p.returncode == 0 and out_b.decode().strip() == want, f"P1-1 child {lbl}/{mode}: rc={p.returncode} out={out_b!r} err={p.stderr.read()!r}"
+
+# P1-3: Pure-sh --ipc-fds 8,9 and 4,3 relocated to 3,4 so io/read-stdin + sys/trap (uses fd 9) never clobbers IPC
+for r_in, w_in in [(8, 9), (4, 3)]:
+    p2c_r, p2c_w = os.pipe()
+    c2p_r, c2p_w = os.pipe()
+    os.write(p2c_w, b"PING_RELOC\n")
+    os.close(p2c_w)
+    def prep_reloc(rin=r_in, win=w_in, rr=p2c_r, ww=c2p_w):
+        lr = fcntl.fcntl(rr, fcntl.F_DUPFD, 10)
+        lw = fcntl.fcntl(ww, fcntl.F_DUPFD, 10)
+        os.close(rr); os.close(ww)
+        os.dup2(lr, rin); os.set_inheritable(rin, True)
+        os.dup2(lw, win); os.set_inheritable(win, True)
+        os.close(lr); os.close(lw)
+    reloc_code = '(sys/trap "USR1" (fn (s) nil)) (let ((st (str/trim (io/read-stdin))) (m (ipc/read-line 5000))) (ipc/write (str st ":" m "\\n")) (ipc/close))'
+    p = subprocess.run([shimu, "--pure-sh", "--allow", "core", "--ipc-fds", f"{r_in},{w_in}", "-e", reloc_code],
+                       input="STDIN_OK\n", pass_fds=(r_in, w_in), preexec_fn=prep_reloc,
+                       capture_output=True, text=True, timeout=15)
+    os.close(p2c_r); os.close(c2p_w)
+    got = os.read(c2p_r, 4096).decode().strip()
+    os.close(c2p_r)
+    assert p.returncode == 0 and got == "STDIN_OK:PING_RELOC", f"P1-3 ({r_in},{w_in}): rc={p.returncode} got={got!r} err={p.stderr!r}"
+
+# P1-4: C proc/spawn child closes extra non-CLOEXEC inherited fd 7 + pure-sh mcp/serve closes IPC fds in background filter
+lr, lw = os.pipe()
+def prep_leak():
+    os.dup2(lw, 7); os.set_inheritable(7, True)
+    if lw != 7: os.close(lw)
+leak_code = '(let ((h (proc/spawn (list "sh" "-c" "if ( : >&7 ) 2>/dev/null; then echo LEAKED; else echo CLEAN; fi") (map "ipc" true)))) (let ((l (proc/read-line h 5000))) (proc/wait h 5000) l))'
+p_leak = subprocess.run([c1, "-p", leak_code], pass_fds=(7,), preexec_fn=prep_leak, capture_output=True, text=True, timeout=15)
+os.close(lr); os.close(lw)
+assert p_leak.returncode == 0 and p_leak.stdout.strip() == '"CLEAN"', f"P1-4 C extra fd leak: rc={p_leak.returncode} out={p_leak.stdout!r}"
+
+# Pure-sh mcp/serve child with IPC delivers immediate EOF on exit (background python3 filter does not pin fd 4)
+mcp_code = '(let ((h (proc/spawn (list (nth (sys/args) 0) "--pure-sh" "--ipc-fds" "3,4" "-e" "(ipc/write \\"PRE\\n\\") (mcp/serve (map)) (ipc/write \\"POST\\n\\") (ipc/close)") (map "ipc" true)))) (proc/close-stdin h) (let ((a (proc/ipc-read-line h 5000)) (b (proc/ipc-read-line h 5000)) (c (proc/ipc-read-line h 5000)) (w (proc/wait h 5000))) (list a b c (get w "code"))))'
+p_mcp = subprocess.run([c1, "-p", mcp_code, "--", shimu], capture_output=True, text=True, timeout=15)
+assert p_mcp.returncode == 0 and p_mcp.stdout.strip() == '("PRE" "POST" nil 0)', f"P1-4 sh mcp/serve: rc={p_mcp.returncode} out={p_mcp.stdout!r} err={p_mcp.stderr!r}"
+
+# P1-5: SIGINT to entire process group does NOT kill pure-sh supervisor during inherit_tty:true + ipc:true
+sigint_child = os.path.join(tmp, "ipc_sigint_child.shimu")
+with open(sigint_child, "w") as f:
+    f.write('(def got false)\n(sys/trap "INT" (fn (s) (set! got true)))\n(ipc/write "ARMED\\n")\n(let ((m (ipc/read-line 5000))) (ipc/write (str "DONE:" got ":" m "\\n")) (ipc/close))\n')
+sigint_parent = f'''
+(def pgot false)
+(sys/trap "INT" (fn (s) (set! pgot true)))
+(let ((h (proc/spawn (list "{c1}" "--allow" "core" "--ipc-fds" "3,4" "{sigint_child}") (map "inherit_tty" true "ipc" true))))
+  (let ((a (proc/ipc-read-line h 5000)))
+    (println (str "PARENT_ARMED:" a))
+    (sys/sleep 300)
+    (proc/ipc-write h "GO\\n")
+    (let ((d (proc/ipc-read-line h 5000))
+          (w (proc/wait h 5000)))
+      (println (str "RES:" pgot ":" d ":" (get w "code"))))))'''
+p_sg = subprocess.Popen([shimu, "--pure-sh", "-e", sigint_parent],
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+armed_ln = p_sg.stdout.readline().strip()
+assert armed_ln == "PARENT_ARMED:ARMED", f"P1-5 armed={armed_ln!r}"
+os.killpg(p_sg.pid, signal.SIGINT)
+rest_out, rest_err = p_sg.communicate(timeout=15)
+assert p_sg.returncode == 0 and "RES:true:DONE:true:GO:0" in rest_out, f"P1-5: rc={p_sg.returncode} out={rest_out!r} err={rest_err!r}"
+
+# P1-6 + P2-2: Pure-sh chunked 200KB read + pipelined follow-up + partial bytes preserved across USR1 + empty-PATH trap ipc/close error
+p2c_r, p2c_w = os.pipe()
+c2p_r, c2p_w = os.pipe()
+def prep_big():
+    os.dup2(p2c_r, 3); os.set_inheritable(3, True)
+    os.dup2(c2p_w, 4); os.set_inheritable(4, True)
+    if p2c_r not in (3, 4): os.close(p2c_r)
+    if c2p_w not in (3, 4): os.close(c2p_w)
+big_code = '(let ((a (ipc/read-line 5000)) (b (ipc/read-line 5000))) (ipc/write (str (str/len a) ":" b "\\n")) (ipc/close))'
+p_big = subprocess.Popen([shimu, "--pure-sh", "--allow", "core", "--ipc-fds", "3,4", "-e", big_code],
+                         pass_fds=(3, 4), preexec_fn=prep_big, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+os.close(p2c_r); os.close(c2p_w)
+def feed_big():
+    os.write(p2c_w, b"X" * 200000 + b"\nPIPE_NEXT\n")
+    os.close(p2c_w)
+tb = threading.Thread(target=feed_big); tb.start()
+got_big = os.read(c2p_r, 4096).decode().strip()
+os.close(c2p_r); tb.join(); p_big.wait(timeout=15)
+assert p_big.returncode == 0 and got_big == "200000:PIPE_NEXT", f"P2-2 big chunk: rc={p_big.returncode} got={got_big!r}"
+
+# P1-6 partial line preserved across USR1 trap in pure-sh
+p2c_r, p2c_w = os.pipe()
+c2p_r, c2p_w = os.pipe()
+def prep_part():
+    os.dup2(p2c_r, 3); os.set_inheritable(3, True)
+    os.dup2(c2p_w, 4); os.set_inheritable(4, True)
+    if p2c_r not in (3, 4): os.close(p2c_r)
+    if c2p_w not in (3, 4): os.close(c2p_w)
+part_code = '(def sgot false) (sys/trap "USR1" (fn (s) (set! sgot true))) (ipc/write "RDY\\n") (let ((l (ipc/read-line 5000))) (ipc/write (str sgot ":" l "\\n")) (ipc/close))'
+p_part = subprocess.Popen([shimu, "--pure-sh", "--allow", "core", "--ipc-fds", "3,4", "-e", part_code],
+                          pass_fds=(3, 4), preexec_fn=prep_part, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+os.close(p2c_r); os.close(c2p_w)
+rdy = os.read(c2p_r, 64)
+assert b"RDY" in rdy
+os.write(p2c_w, b"PART_")
+time.sleep(0.2)
+os.kill(p_part.pid, signal.SIGUSR1)
+time.sleep(0.2)
+os.write(p2c_w, b"REST\n")
+os.close(p2c_w)
+got_part = b""
+while True:
+    d = os.read(c2p_r, 4096)
+    if not d: break
+    got_part += d
+os.close(c2p_r); p_part.wait(timeout=15)
+assert p_part.returncode == 0 and got_part.decode().strip() == "true:PART_REST", f"P1-6 partial: rc={p_part.returncode} got={got_part!r}"
+
+# P1-6 empty-PATH fallback: trap calls (ipc/close) -> ipc/read-line errors instead of nil
+p2c_r, p2c_w = os.pipe()
+c2p_r, c2p_w = os.pipe()
+def prep_ec():
+    os.dup2(p2c_r, 3); os.set_inheritable(3, True)
+    os.dup2(c2p_w, 4); os.set_inheritable(4, True)
+    if p2c_r not in (3, 4): os.close(p2c_r)
+    if c2p_w not in (3, 4): os.close(c2p_w)
+ec_code = '(sys/trap "USR1" (fn (s) (ipc/close))) (ipc/write "ARM\\n") (println (try (ipc/read-line) (catch e (if (str/contains? e "not available") "CLOSED_ERR" e))))'
+p_ec = subprocess.Popen(["/usr/bin/dash", shimu, "--pure-sh", "--allow", "core", "--ipc-fds", "3,4", "-e", ec_code],
+                        pass_fds=(3, 4), preexec_fn=prep_ec, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env={"PATH": ""})
+os.close(p2c_r); os.close(c2p_w)
+assert b"ARM" in os.read(c2p_r, 64)
+time.sleep(0.15)
+os.kill(p_ec.pid, signal.SIGUSR1)
+ec_out, ec_err = p_ec.communicate(timeout=15)
+os.close(p2c_w); os.close(c2p_r)
+assert p_ec.returncode == 0 and ec_out.strip() == "CLOSED_ERR" and ec_err.strip() == "", f"P1-6/R2-3 empty-PATH trap close: rc={p_ec.returncode} out={ec_out!r} err={ec_err!r}"
+
+# R2-1: ipc_close_fd_sh must NOT redirect stderr to /dev/null (after --ipc-fds 8,9, proc/run, and ipc/close)
+p2c_r, p2c_w = os.pipe()
+c2p_r, c2p_w = os.pipe()
+def prep_stderr_chk(rr=p2c_r, ww=c2p_w):
+    lr = fcntl.fcntl(rr, fcntl.F_DUPFD, 10)
+    lw = fcntl.fcntl(ww, fcntl.F_DUPFD, 10)
+    os.close(rr); os.close(ww)
+    os.dup2(lr, 8); os.set_inheritable(8, True)
+    os.dup2(lw, 9); os.set_inheritable(9, True)
+    os.close(lr); os.close(lw)
+stderr_code = '(eprintln "STDERR_BEFORE") (let ((r (proc/run (list "sh" "-c" "echo SUB_ERR >&2")))) (eprintln (str "PROC_ERR:" (str/trim (get r "err"))))) (ipc/close) (eprintln "STDERR_AFTER")'
+p_se = subprocess.run([shimu, "--pure-sh", "--ipc-fds", "8,9", "-e", stderr_code],
+                      pass_fds=(8, 9), preexec_fn=prep_stderr_chk, capture_output=True, text=True, timeout=15)
+os.close(p2c_r); os.close(p2c_w); os.close(c2p_r); os.close(c2p_w)
+assert p_se.returncode == 0 and p_se.stderr.splitlines() == ["STDERR_BEFORE", "PROC_ERR:SUB_ERR", "STDERR_AFTER"], f"R2-1 stderr clobber: rc={p_se.returncode} err={p_se.stderr!r}"
+
+# R2-2: Pure-sh ipc/read-line preserves SIG_IGN (sys/trap "INT" "ignore" does not error timeout on SIGINT)
+p2c_r, p2c_w = os.pipe()
+c2p_r, c2p_w = os.pipe()
+def prep_ign(rr=p2c_r, ww=c2p_w):
+    os.dup2(rr, 3); os.set_inheritable(3, True)
+    os.dup2(ww, 4); os.set_inheritable(4, True)
+    if rr not in (3, 4): os.close(rr)
+    if ww not in (3, 4): os.close(ww)
+ign_code = '(sys/trap "INT" "ignore") (ipc/write "IGN_RDY\\n") (let ((l (ipc/read-line 0))) (ipc/write (str "GOT:" l "\\n")) (ipc/close))'
+p_ign = subprocess.Popen([shimu, "--pure-sh", "--allow", "core", "--ipc-fds", "3,4", "-e", ign_code],
+                         pass_fds=(3, 4), preexec_fn=prep_ign, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+os.close(p2c_r); os.close(c2p_w)
+assert b"IGN_RDY" in os.read(c2p_r, 64)
+time.sleep(0.15)
+os.killpg(p_ign.pid, signal.SIGINT)
+time.sleep(0.15)
+os.write(p2c_w, b"STILL_ALIVE\n")
+os.close(p2c_w)
+got_ign = b""
+while True:
+    d = os.read(c2p_r, 4096)
+    if not d: break
+    got_ign += d
+os.close(c2p_r); p_ign.wait(timeout=15)
+assert p_ign.returncode == 0 and got_ign.decode().strip() == "GOT:STILL_ALIVE", f"R2-2 SIG_IGN: rc={p_ign.returncode} got={got_ign!r} err={p_ign.stderr.read()!r}"
+
+# R2-4: C poll() with to_ms > 0 + sys/trap wakes promptly on USR1 and still honors full deadline
+r2_4_code = '''
+(let ((me (sys/pid)))
+  (def h (proc/spawn (list "sh" "-c" (str "sleep 0.08; kill -USR1 " me "; exec sleep 5")) (map "ipc" true)))
+  (def hit false)
+  (sys/trap "USR1" (fn (s) (set! hit true) (proc/kill h "KILL")))
+  (let ((r (proc/ipc-read-line h 5000))
+        (w (proc/wait h 5000)))
+    (def h2 (proc/spawn (list "sleep" "5") (map "ipc" true)))
+    (let ((to (try (proc/ipc-read-line h2 250) (catch e (str/contains? e "timeout")))))
+      (proc/kill h2 "KILL") (proc/wait h2 5000)
+      (list hit r (get w "code") to))))'''
+p_r24 = subprocess.run([c1, "-p", r2_4_code], capture_output=True, text=True, timeout=15)
+assert p_r24.returncode == 0 and p_r24.stdout.strip() == '(true nil 137 true)', f"R2-4 C poll to_ms>0 trap: rc={p_r24.returncode} out={p_r24.stdout!r} err={p_r24.stderr!r}"
+
+# P2-1: O_NONBLOCK wfd with to_ms=0 handles 256 KB write without EAGAIN failure (C & sh)
+for lbl, ccmd in [("c", [c1]), ("sh", [shimu, "--pure-sh"])]:
+    p2c_r, p2c_w = os.pipe()
+    c2p_r, c2p_w = os.pipe()
+    os.set_blocking(c2p_w, False)
+    def prep_nb(rr=p2c_r, ww=c2p_w):
+        os.dup2(rr, 3); os.set_inheritable(3, True)
+        os.dup2(ww, 4); os.set_inheritable(4, True)
+        if rr not in (3, 4): os.close(rr)
+        if ww not in (3, 4): os.close(ww)
+    nb_code = '(ipc/write (str (str/repeat "B" 262144) "\\n")) (ipc/close)'
+    p_nb = subprocess.Popen(ccmd + ["--allow", "core", "--ipc-fds", "3,4", "-e", nb_code],
+                            pass_fds=(3, 4), preexec_fn=prep_nb, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    os.close(p2c_r); os.close(p2c_w); os.close(c2p_w)
+    got_nb = bytearray()
+    while True:
+        d = os.read(c2p_r, 8192)
+        if not d: break
+        got_nb.extend(d)
+    os.close(c2p_r); p_nb.wait(timeout=15)
+    assert p_nb.returncode == 0 and len(got_nb) == 262145, f"P2-1 nonblock {lbl}: rc={p_nb.returncode} len={len(got_nb)} err={p_nb.stderr.read()!r}"
+
+print("IPC_AUDIT_REGRESSIONS_OK")
+PY
+)
+  assert_eq "IPC hardening audit regressions (P1-1..P1-6, P2-1..P2-3)" "$IPC_AUDIT_RES" "IPC_AUDIT_REGRESSIONS_OK"
+fi
+
+# Release-hardening regressions: stale lock reclaim, python3 -I isolation, --spec --brief caps, fortune, ext, cross-origin redirect auth strip
+c_lk_dir="$TMP/c_stale_lock_test"
+mkdir -p "$c_lk_dir/stale.lock"
+printf '999999 - 0\n' > "$c_lk_dir/stale.lock/owner"
+assert_eq "fs/with-lock reclaims dead-PID lock (c)" \
+  "$("$C1" -e "(println (fs/with-lock \"$c_lk_dir/stale.lock\" (fn () \"ok-c\") 1000))")" "ok-c"
+mkdir -p "$c_lk_dir/stale_sh.lock"
+printf '999999 - 0\n' > "$c_lk_dir/stale_sh.lock/owner"
+assert_eq "fs/with-lock reclaims dead-PID lock (sh)" \
+  "$("$SHIMU" --pure-sh -e "(println (fs/with-lock \"$c_lk_dir/stale_sh.lock\" (fn () \"ok-sh\") 1000))")" "ok-sh"
+
+assert_contains "--spec --brief includes caps (c)" "$("$C1" --spec --brief)" '"caps":{'
+assert_contains "--spec --brief includes caps (sh)" "$("$SHIMU" --pure-sh --spec --brief)" '"caps":{'
+
+assert_eq "shimu -x fortune --count" "$(SHIMU_NATIVE_BIN="$C1" "$DIR/shimu" -x fortune --count)" "30"
+assert_contains "shimu -x fortune --index 0 --json" "$(SHIMU_NATIVE_BIN="$C1" "$DIR/shimu" -x fortune --index 0 --json)" '"index":0'
+assert_eq "fortune library does not export _FORTUNES" \
+  "$(SHIMU_NATIVE_BIN="$C1" "$DIR/shimu" -e '(import "base/lib/fortune.shimu" "f") (println (try (do f/_FORTUNES "LEAKED") (catch _ "HIDDEN")))')" "HIDDEN"
+assert_contains "shimu -x ext list works" "$(SHIMU_NATIVE_BIN="$C1" "$DIR/shimu" -x ext list)" "ai/ces"
+
+if command -v python3 >/dev/null 2>&1; then
+  py_iso_dir="$TMP/py_iso_cwd"
+  mkdir -p "$py_iso_dir"
+  printf 'raise SystemExit("HIJACKED_BY_CWD")\n' > "$py_iso_dir/json.py"
+  assert_eq "python3 -I resists CWD json.py hijack (sh)" \
+    "$(cd "$py_iso_dir" && "$SHIMU" --pure-sh -e '(println (json/encode (map "ok" 1)))')" '{"ok":1}'
+  HTTP_REDIR_RES=$(python3 - "$C1" "$SHIMU" <<'PY'
+import http.server, socketserver, subprocess, sys, threading
+c1, shimu = sys.argv[1], sys.argv[2]
+seen = []
+class TargetH(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        seen.append((self.headers.get("Authorization"), self.headers.get("Cookie"), self.headers.get("X-Custom")))
+        self.send_response(200); self.end_headers(); self.wfile.write(b"TARGET_OK")
+    def log_message(self, *a): pass
+s2 = socketserver.TCPServer(("127.0.0.1", 0), TargetH)
+p2 = s2.server_address[1]
+class RedirH(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(302)
+        self.send_header("Location", f"http://127.0.0.1:{p2}/dest")
+        self.end_headers()
+    def log_message(self, *a): pass
+s1 = socketserver.TCPServer(("127.0.0.1", 0), RedirH)
+p1 = s1.server_address[1]
+t1 = threading.Thread(target=s1.serve_forever, daemon=True); t1.start()
+t2 = threading.Thread(target=s2.serve_forever, daemon=True); t2.start()
+expr = f'(println (get (http/req (map "url" "http://127.0.0.1:{p1}/start" "headers" (map "Authorization" "Bearer SECRET" "Cookie" "sid=1" "X-Custom" "keep"))) "body"))'
+try:
+    for cmd in ([c1, "-e", expr], [shimu, "--pure-sh", "-e", expr]):
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        assert r.returncode == 0 and r.stdout.strip() == "TARGET_OK", f"cmd={cmd} rc={r.returncode} out={r.stdout!r} err={r.stderr!r}"
+    assert len(seen) == 2, f"seen={seen}"
+    for auth, cookie, xcus in seen:
+        assert auth is None and cookie is None and xcus == "keep", f"leaked headers: {seen}"
+    print("CROSS_ORIGIN_AUTH_STRIP_OK")
+finally:
+    s1.shutdown(); s2.shutdown(); s1.server_close(); s2.server_close()
+PY
+)
+  assert_eq "http/req strips Authorization/Cookie on cross-origin redirect (c+sh)" "$HTTP_REDIR_RES" "CROSS_ORIGIN_AUTH_STRIP_OK"
+fi
 
 if command -v node >/dev/null 2>&1; then
   assert_contains "src/tools/sync_audit.js C/sh/JS runtime & doc sync audit" \

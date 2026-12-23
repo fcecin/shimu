@@ -1,0 +1,264 @@
+; ============================================================================
+; base/lib/ces/lib/organelle.shimu — Generic CES Compute Daemon Primitives
+;
+; Responsibilities:
+;   - Instance listing, process inspection (`ces/compute-ps`), termination
+;     (`ces/compute-kill!`), ad-hoc Lua program deployment (`ces/spawn-lua`),
+;     and direct `on_l2call` invocation (`ces/call-lua`).
+;   - Shared system-service prefix predicate (`ces-organelle-path?`) guarding
+;     `/p/shimu/svc/` and `/p/lichen/svc/` from untrusted app/MCP teardown.
+;
+; Note: Built-in P2P protocols (`pipe`, `room`, `queue`, `parcel`) live cleanly
+; in `base/lib/lichen/` (`shimu -x lichen`) over generic `ces/ensure-service!`.
+; ============================================================================
+
+(defn ces-organelle-path? (path)
+  ; True for shared system protocol services deployed under /p/shimu/svc/ or /p/lichen/svc/.
+  (and (str? path)
+       (or (str/starts-with? path "/p/shimu/svc/")
+           (str/starts-with? path "/p/lichen/svc/"))))
+
+; ---- Instance Parsing & RPC/CLI Compute Primitives ----
+
+(defn _ces-clean-instance-list (arr)
+  (let ((out (list)) (lim (min 256 (len arr))) (i 0))
+    (while (< i lim)
+      (let ((it (nth arr i)))
+        (cond
+          ((and (map? it) (>= (ces-to-int (get it "pid" -1) -1) 0))
+           (let ((ppk (str/lower (ces-str (get it "programPubkey" ""))))
+                 (rem (ces-str (get it "sourceName" (get it "remote" ""))))
+                 (rec (map "pid" (ces-to-int (get it "pid") -1)
+                           "startedAtUs" (ces-to-int (get it "startedAtUs" 0) 0)
+                           "programPubkey" (str/slice ppk 0 (min 128 (str/len ppk))))))
+             (when (> (str/len rem) 0)
+               (set! rec (assoc rec "remote" (str/slice rem 0 (min 256 (str/len rem))))))
+             (set! out (push out rec))))
+          ((and (int? it) (>= it 0))
+           (set! out (push out (map "pid" it "startedAtUs" 0 "programPubkey" ""))))
+          (else nil)))
+      (set! i (+ i 1)))
+    out))
+
+(defn ces-parse-instances-out (raw-out)
+  ; Real `cesh -q compute instances` returns JSON array `[{"pid":123,"sourceName":"/p/x","startedAtUs":...,"programPubkey":"..."}]`;
+  ; non-quiet / mocks may emit one numeric pid per line. Return list of maps `{pid, startedAtUs, programPubkey}`.
+  (let ((t (str/trim (if (str? raw-out) raw-out ""))))
+    (if (= t "")
+      (list)
+      (if (str/starts-with? t "[")
+        (let ((arr (ces-parse-json-safe t)))
+          (if (list? arr) (_ces-clean-instance-list arr) (list)))
+        (let ((lines (str/split t "\n")) (out (list)) (i 0))
+          (while (< i (len lines))
+            (let ((ln (str/trim (nth lines i))))
+              (when (> (str/len ln) 0)
+                (let ((p (ces-to-int ln -1)))
+                  (when (>= p 0) (set! out (push out (map "pid" p "startedAtUs" 0 "programPubkey" "")))))))
+            (set! i (+ i 1)))
+          out)))))
+
+(defn _ces-compute-instances (ep remote wallet mesh)
+  (let ((m (get mesh ep (map))))
+    (if (ces/rpc-available?)
+      (let ((r (ces/rpc-call "compute_instances"
+                 (ces-rpc-server-params ep m (get wallet "path") true (map "path" remote)) 8000)))
+        (if (get r "ok" false)
+          (_ces-clean-instance-list (ces-list (get (get r "result" (map)) "instances" (list))))
+          (list)))
+      (let ((args (concat (ces-server-args ep m (get wallet "path") true)
+                          (list "compute" "instances" remote)))
+            (r (ces/run-cesh args (map "timeout_ms" 8000 "stdin" ""))))
+        (if (not (= (get r "code" 1) 0))
+          (list)
+          (ces-parse-instances-out (get r "out" "")))))))
+
+(defn ces/calc-organelle-seed (rates)
+  ; Calibrate initial ad-hoc Lua program deposit using measured ~12 MiB cesluajitd RSS:
+  ; - Explicit feeComputeRssByteDay == 0 (cheap compute tier): 15M lasts weeks/months.
+  ; - Unknown rates (missing key): conservative paid fallback (17715) so launches don't underfund.
+  (let ((rss-day (if (and (map? rates) (has? rates "feeComputeRssByteDay"))
+                   (ces-to-int (get rates "feeComputeRssByteDay") 0)
+                   17715)))
+    (if (<= rss-day 0)
+      15000000
+      (let ((est (/ (* 12582912 rss-day 120) 86400)))
+        (max 15000000 (min 350000000 est))))))
+
+(defn _ces-upload-and-launch! (req wallet mesh o)
+  (let ((ep (get req "ep"))
+        (remote (get req "remote"))
+        (bytes (get req "bytes"))
+        (deposit-raw (get req "deposit_raw"))
+        (err-prefix (get req "err_prefix"))
+        (pr (ces/file-put-bytes ep remote bytes deposit-raw wallet mesh o))
+        (pid-prefix (if (str/ends-with? err-prefix ":") err-prefix (str err-prefix ":"))))
+    (when (not (get pr "ok" false))
+      (error (str err-prefix " upload failed: " (get pr "err" ""))))
+    (let ((m (get mesh ep (map))))
+      (if (ces/rpc-available?)
+        (let ((lr (ces/rpc-call "compute_spawn"
+                    (ces-rpc-server-params ep m (get wallet "path") true (map "path" remote)) 30000)))
+          (when (not (get lr "ok" false))
+            (error (str err-prefix " launch failed: " (ces-rpc-err-str lr))))
+          (let ((pid (ces-to-int (get (get lr "result" (map)) "pid" -1) -1)))
+            (when (< pid 0)
+              (error (str pid-prefix " could not parse launched pid from rpc reply")))
+            pid))
+        (let ((largs (concat (ces-server-args ep m (get wallet "path") true)
+                             (list "compute" "launch" remote)))
+              (lr (ces/run-cesh largs (map "timeout_ms" 15000 "stdin" ""))))
+          (when (not (= (get lr "code" 1) 0))
+            (error (str err-prefix " launch failed: " (get lr "err" "") (get lr "out" ""))))
+          (let ((lj (ces-parse-json-safe (get lr "out" "")))
+                (pid (cond
+                       ((and (map? lj) (not (nil? (get lj "pid" nil)))) (ces-to-int (get lj "pid") -1))
+                       (else (ces-to-int (str/trim (get lr "out" "")) -1)))))
+            (when (< pid 0)
+              (let ((insts (_ces-compute-instances ep remote wallet mesh)))
+                (when (> (len insts) 0) (set! pid (get (nth insts (- (len insts) 1)) "pid")))))
+            (when (< pid 0)
+              (error (str pid-prefix " could not parse launched pid from: " (get lr "out" ""))))
+            pid))))))
+
+; ---- Managed User Compute Inspection & Teardown (`pid@host:port` + `--ep`) ----
+
+(defn ces-parse-pid-target (raw-pid o)
+  ; Parse integer `pid`, numeric string `"123"`, or explicit `"123@host:port"`.
+  (cond
+    ((and (int? raw-pid) (>= raw-pid 0))
+     (map "pid" raw-pid "endpoint" (ces-norm-ep (get o "endpoint" ""))))
+    ((and (str? raw-pid) (str/contains? raw-pid "@"))
+     (let ((at (str/index-of raw-pid "@"))
+           (pstr (str/slice raw-pid 0 at))
+           (hstr (str/slice raw-pid (+ at 1) (str/len raw-pid)))
+           (pnum (if (ces-all-digits? pstr) (ces-to-int pstr -1) -1))
+           (ep (ces-norm-ep (cond
+                              ((and (str/starts-with? hstr "[") (str/ends-with? hstr "]")) (str hstr ":53830"))
+                              ((str/contains? hstr ":") hstr)
+                              (else (str hstr ":53830"))))))
+       (when (or (< pnum 0) (not (ces/valid-endpoint? ep)))
+         (error (str "ces: invalid pid@host:port target '" raw-pid "'")))
+       (let ((opt-ep (ces-norm-ep (get o "endpoint" ""))))
+         (when (and (> (str/len opt-ep) 0) (not (= opt-ep ep)))
+           (error (str "ces: --ep '" opt-ep "' conflicts with target '" raw-pid "'"))))
+       (map "pid" pnum "endpoint" ep)))
+    ((and (str? raw-pid) (ces-all-digits? raw-pid))
+     (map "pid" (ces-to-int raw-pid -1) "endpoint" (ces-norm-ep (get o "endpoint" ""))))
+    (else
+     (error (str "ces: 'pid' must be a non-negative integer or pid@host:port (got '" raw-pid "')")))))
+
+(defn ces/compute-ps (& opts-arg)
+  (let ((o (ces-opts opts-arg))
+        (ep (ces-pick-compute-ep o))
+        (wallet (ces/ensure-wallet o)))
+    (ces/ensure-fuel! ep 1000000 (assoc o "no_mine" true "action" (str "listing compute on " ep)))
+    (let ((mesh (ces/load-mesh o))
+          (m (get mesh ep (map)))
+          (tag-insts (fn (xs)
+                       (list/map (fn (it)
+                                   (assoc it "endpoint" ep "pid_ref" (str (get it "pid") "@" ep)))
+                                 xs))))
+      (if (ces/rpc-available?)
+        (let ((r (ces/rpc-call "compute_ps" (ces-rpc-server-params ep m (get wallet "path") true) 10000)))
+          (if (get r "ok" false)
+            (map "ok" true "endpoint" ep
+                 "instances" (tag-insts (_ces-clean-instance-list (ces-list (get (get r "result" (map)) "instances" (list))))))
+            (map "ok" false "endpoint" ep "err" (ces-rpc-err-str r))))
+        (let ((r (ces/run-cesh (concat (ces-server-args ep m (get wallet "path") true) (list "compute" "ps"))
+                               (map "timeout_ms" 10000 "stdin" ""))))
+          (if (= (get r "code" 1) 0)
+            (map "ok" true "endpoint" ep "instances" (tag-insts (ces-parse-instances-out (get r "out" ""))))
+            (map "ok" false "endpoint" ep "err" (str (get r "err" "") (get r "out" "")))))))))
+
+(defn ces/compute-kill! (raw-pid & opts-arg)
+  (let ((o (ces-opts opts-arg))
+        (pt (ces-parse-pid-target raw-pid o))
+        (pid (get pt "pid"))
+        (eo (if (> (str/len (get pt "endpoint")) 0) (assoc o "endpoint" (get pt "endpoint")) o))
+        (ep (ces-pick-compute-ep eo))
+        (wallet (ces/ensure-wallet eo)))
+    (ces/ensure-fuel! ep 1000000 (assoc eo "action" (str "stopping pid#" pid " on " ep)))
+    (let ((mesh (ces/load-mesh eo))
+          (m (get mesh ep (map)))
+          (res (if (ces/rpc-available?)
+                 (let ((r (ces/rpc-call "compute_kill"
+                            (ces-rpc-server-params ep m (get wallet "path") true (map "pid" pid)) 10000)))
+                   (if (get r "ok" false) (map "ok" true) (map "ok" false "err" (ces-rpc-err-str r))))
+                 (let ((r (ces/run-cesh (concat (ces-server-args ep m (get wallet "path") true)
+                                                (list "compute" "kill" (to-str pid)))
+                                        (map "timeout_ms" 10000 "stdin" ""))))
+                   (if (= (get r "code" 1) 0)
+                     (map "ok" true)
+                     (map "ok" false "err" (str (get r "err" "") (get r "out" ""))))))))
+      (if (get res "ok" false)
+        (do
+          (ces-update-json! "colonies.json" (map)
+            (fn (cur)
+              (let ((out cur) (cks (keys cur)) (i 0))
+                (while (< i (len cks))
+                  (let ((colony-key (nth cks i)) (cv (get cur colony-key)))
+                    (when (and (map? cv) (= (get cv "endpoint" "") ep) (= (get cv "pid" -1) pid))
+                      (set! out (if (= (get cv "mode" "") "service")
+                                  (assoc out colony-key (assoc cv "pid" nil "state" (ces-service-run-state 0 (get cv "wakePolicy" ""))))
+                                  (dissoc out colony-key)))))
+                  (set! i (+ i 1)))
+                out))
+            eo)
+          (map "ok" true "endpoint" ep "pid" pid "pid_ref" (str pid "@" ep)))
+        (map "ok" false "endpoint" ep "pid" pid "pid_ref" (str pid "@" ep) "err" (get res "err" ""))))))
+
+; ---- Ad-Hoc Lua Computing (Humans & AIs) ----
+
+(defn ces/spawn-lua (name lua-src & opts-arg)
+  (let ((o (ces-opts opts-arg))
+        (raw-dep (get o "deposit_raw" nil)))
+    (when (not (ces/valid-handle? name))
+      (error "ces/spawn-lua: 'name' must be 1..32 alphanumeric, '_', or '-' characters"))
+    (when (or (not (str? lua-src)) (= (str/trim lua-src) ""))
+      (error "ces/spawn-lua: lua source must not be empty"))
+    (when (and (not (nil? raw-dep)) (or (not (int? raw-dep)) (< raw-dep 0)))
+      (error "ces/spawn-lua: 'deposit_raw' must be >= 0"))
+    (let ((ep (ces-pick-compute-ep o))
+          (wallet (ces/ensure-wallet o))
+          (sha (hash/sha256 lua-src))
+          (sha8 (str/slice sha 0 8))
+          (zone (get o "zone" "home"))
+          (remote (if (= zone "public")
+                    (str "/p/shimu/ai/" name "_" sha8 ".lua")
+                    (str "/h/" (get wallet "pubkey") "/ai/" name "_" sha8 ".lua")))
+          (mesh (ces/load-mesh o))
+          (rates (get (get mesh ep (map)) "rates" (map)))
+          (dep (if (int? raw-dep) raw-dep (ces/calc-organelle-seed rates))))
+      (ces/ensure-fuel! ep (+ dep 3000000) (assoc o "action" (str "spawning " name " on " ep)))
+      (set! mesh (ces/load-mesh o))
+      (let ((pid (_ces-upload-and-launch!
+                   (map "ep" ep "remote" remote "bytes" (str/to-bytes lua-src)
+                        "deposit_raw" dep "err_prefix" "ces/spawn-lua")
+                   wallet mesh o)))
+        (ces/refresh-balance! ep wallet mesh o)
+        (map "ok" true "endpoint" ep "remote" remote "sha256" sha
+             "pid" pid "pid_ref" (str pid "@" ep) "deposit_raw" dep)))))
+
+(defn ces/call-lua (target memo & opts-arg)
+  ; Call `on_l2call` of a running pid, `pid@host:port`, or a named service
+  (let ((o (ces-opts opts-arg))
+        (tip (get o "tip_raw" 100000))
+        (is-pid-ref (and (str? target) (str/contains? target "@")
+                         (ces-all-digits? (str/slice target 0 (str/index-of target "@")))))
+        (named (and (not is-pid-ref) (ces/valid-service-target? target))))
+    (when (not (or named is-pid-ref (and (int? target) (>= target 0))))
+      (error "ces/call-lua: 'pid' must be a non-negative integer, pid@host:port, or a service target"))
+    (when (or (not (int? tip)) (< tip 0))
+      (error "ces/call-lua: 'tip_raw' must be >= 0"))
+    (let ((loc (cond
+                 (named (ces-service-locate target o))
+                 (is-pid-ref
+                  (let ((pt (ces-parse-pid-target target o)))
+                    (map "ep" (ces-pick-compute-ep (assoc o "endpoint" (get pt "endpoint")))
+                         "path" (get pt "pid"))))
+                 (else (map "ep" (ces-pick-compute-ep o) "path" target))))
+          (ep (get loc "ep"))
+          (wallet (ces/ensure-wallet o)))
+      (ces/ensure-fuel! ep (+ tip 500000) (assoc o "action" (str "calling " (if named target (str "pid#" (get loc "path"))) " on " ep)))
+      (ces-compute-call ep (get loc "path") tip memo wallet (ces/load-mesh o) o))))

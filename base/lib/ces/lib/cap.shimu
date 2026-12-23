@@ -1,0 +1,849 @@
+; ============================================================================
+; base/lib/ces/lib/cap.shimu — Shared Capability Engine, Zero-Eval Manifest
+;                              Inspector & Powerbox Path Guards
+;
+; Invariants:
+;   - Zero `SHIMU_*` environment variables; zero upward edges in `ces.shimu` DAG.
+;   - Provides ONE canonical spend budget (`ces-cap/make-budget`), endpoint/organelle
+;     guard, and 64 KiB JSON/error cap shared by `mcp.shimu` and `lib/broker.shimu`.
+;   - Zero-eval manifest inspection reads <= 32 KiB / 32 comment lines without
+;     evaluating a single form; malformed `shimu-ces-app/v1` headers fail closed.
+;   - `--fs-root` and Powerbox paths canonically exclude `<state_dir>`, `~/.shimu`,
+;     `~/.ssh`, and `/etc`.
+; ============================================================================
+
+(def CES_CAP_DEFAULT_MAX_SPEND  5000000000)    ; 5G raw (50 cr) bounded default per-session app spend cap (override via --max-spend)
+(def CES_CAP_MAX_SPEND_CEIL     1000000000000) ; 10^12 hard upper ceiling on parsed spend
+(def CES_CAP_MAX_TEXT           65536)
+(def CES_CAP_MAX_JSON           65536)
+(def CES_CAP_MAX_ERR            4096)
+(def CES_CAP_QUERY_FLOOR        50000)         ; 50K raw pre-flight floor for read-only queries (25x feeQuery)
+(def CES_CAP_TX_FLOOR           1000000)
+(def CES_CAP_DEPLOY_TX_OVERHEAD 3000000)       ; matches ces/ensure-service! 3M L1 tx headroom
+(def CES_CAP_MAX_PUBLISH_BYTES      262144)    ; 256 KiB cap for text/data publish
+(def CES_CAP_MAX_PUBLISH_B64_BYTES  1048576)   ; 1 MiB decoded cap for binary data_b64 publish
+(def CES_CAP_MAX_PUBLISH_B64_CHARS  1400000)   ; pre-decode base64 string cap for <= 1 MiB publish
+(def CES_CAP_MAX_FETCH_BYTES        262144)    ; 256 KiB
+(def CES_CAP_MAX_LUA_BYTES          262144)    ; 256 KiB
+(def CES_CAP_MAX_B64_256K           360000)    ; pre-decode cap for <= 256 KiB Lua payloads
+(def CES_CAP_WEBAPP_MAX_UPLOAD_BYTES 1048576)  ; 1 MiB total file upload cap
+(def CES_CAP_WEBAPP_MAX_UPLOAD_FILES 4)        ; max files per upload event
+(def CES_CAP_WEBAPP_MAX_ASSETS      64)        ; max in-memory app assets in brokered webapp
+(def CES_CAP_WEBAPP_MAX_ASSET_ONE   2097152)   ; 2 MiB max single webapp asset
+(def CES_CAP_WEBAPP_MAX_ASSET_TOTAL 8388608)   ; 8 MiB max total webapp assets
+(def CES_CAP_WEBAPP_MAX_MSG         524288)    ; 512 KiB max single webapp RPC/push JSON
+(def CES_CAP_MAX_APP_STATE_BYTES    524288)    ; 512 KiB max persisted app-scoped local state JSON
+(def CES_CAP_MAX_ARG_FILE_BYTES     2097152)   ; 2 MiB Powerbox cap
+(def CES_CAP_ARG_FILE_WIRE_JSON     3670016)   ; < 4 MiB Shimu IPC line cap
+(def CES_CAP_INSPECT_MAX_BYTES      32768)     ; 32 KiB header read cap
+(def CES_CAP_INSPECT_MAX_LINES      32)        ; 32 leading header lines cap
+
+(def CES_APP_BUNDLE_MARKER      "; shimu-ces-app: v1")
+(def CES_APP_MANIFEST_PREFIX    "; shimu-ces-manifest:")
+(def CES_APP_BUNDLE_FORMAT      "shimu-ces-app/v1")
+(def CES_APP_SHIM_TAG_PREFIX    "# shimu-ces-app-shim: ")
+(def CES_APP_CMD_TAG_PREFIX     "; shimu-ces-app-cmd: ")
+(def CES_APP_RESERVED_CMDS      (list "ces" "cc" "run" "native" "shimu" "ai" "ps" "bg" "stop" "logs" "open" "cmds" "lichen" "fortune" "ext"))
+
+(defn ces-cap/reserved-cmd? (name)
+  (or (list/contains? CES_APP_RESERVED_CMDS name)
+      (let ((r (try (cmd/resolve name) (catch _ nil))))
+        (and (map? r)
+             (or (= (get r "origin" "") "base")
+                 (= (get r "origin" "") "ext"))))))
+
+(def CES_APP_MAX_BYTES          4194304) ; 4 MiB hard app bundle ceiling
+(def CES_HTTPS_MAX_REDIRECTS    5)
+(def CES_HTTPS_TIMEOUT_MS       30000)
+
+(def _CES_URL_OPENER        (try _CES_URL_OPENER        (catch _ nil))) ; (fn (url opts) -> bool) for offline tests
+(def _CES_HTTPS_FETCHER     (try _CES_HTTPS_FETCHER     (catch _ nil))) ; (fn (url opts) -> {status,bytes,headers}) for offline tests
+(def _CES_WEBAPP_BACKEND    (try _CES_WEBAPP_BACKEND    (catch _ nil))) ; (fn ("open" cfg) -> backend) for offline tests
+(def _CES_WEBAPP_MOD        (try _CES_WEBAPP_MOD        (catch _ nil))) ; lazy-imported base/lib/webapp/ + websrv/ exports
+
+(defn ces-cap/set-url-opener! (f)
+  (set! _CES_URL_OPENER f)
+  nil)
+
+(defn ces-cap/set-https-fetcher! (f)
+  (set! _CES_HTTPS_FETCHER f)
+  nil)
+
+(defn ces-cap/set-webapp-backend! (f)
+  (set! _CES_WEBAPP_BACKEND f)
+  nil)
+
+; ---- Shared Amount Parser, Budget, Guards & Output Cap (MCP + App Broker) ----
+
+(defn ces-cap/parse-amount (val)
+  ; Parse non-negative raw int or shorthand string ("0.25cr", "500K", "25M", "5G") bounded by CES_CAP_MAX_SPEND_CEIL.
+  (when (and (str? val) (= (str/trim val) ""))
+    (error "ces-cap: amount must not be empty"))
+  (when (not (or (int? val) (str? val)))
+    (error (str "ces-cap: amount must be an integer or string, got " (to-str val))))
+  (let ((n (try (ces/parse-amount val)
+             (catch _
+               (error (str "ces-cap: invalid amount '" val "' (expected non-negative integer or <N>cr/<N>K/<N>M/<N>G)"))))))
+    (when (or (< n 0) (> n CES_CAP_MAX_SPEND_CEIL))
+      (error (str "ces-cap: amount out of range (0.." CES_CAP_MAX_SPEND_CEIL "): '" val "'")))
+    n))
+
+(defn _cap-try-parse-amount (val)
+  (try (ces-cap/parse-amount val) (catch _ nil)))
+
+(defn ces-cap/make-budget (max-raw & label-opt)
+  (let ((cap (if (and (int? max-raw) (>= max-raw 0) (<= max-raw CES_CAP_MAX_SPEND_CEIL))
+               max-raw
+               (error "ces-cap/make-budget: max_raw must be a non-negative integer")))
+        (lbl (if (and (> (len label-opt) 0) (str? (nth label-opt 0))) (nth label-opt 0) "cap"))
+        (spent 0))
+    (map "max" cap
+         "label" lbl
+         "spent" (fn () spent)
+         "remaining" (fn () (max 0 (- cap spent)))
+         "reset" (fn () (set! spent 0) 0)
+         "check" (fn (amt kind)
+                   (when (or (not (int? amt)) (< amt 0))
+                     (error (str lbl ": " kind " must be a non-negative integer")))
+                   ; Overflow-safe comparison (never computes (+ spent amt) on untrusted int64!)
+                   (when (or (> amt cap) (> amt (- cap spent)))
+                     (error (str lbl ": session spend cap (" cap " raw) exceeded; spent="
+                                 spent " requested=" amt " (raise with --max-spend)")))
+                   true)
+         "reserve" (fn (amt kind)
+                     (when (or (not (int? amt)) (< amt 0))
+                       (error (str lbl ": " kind " must be a non-negative integer")))
+                     (when (or (> amt cap) (> amt (- cap spent)))
+                       (error (str lbl ": session spend cap (" cap " raw) exceeded; spent="
+                                   spent " requested=" amt " (raise with --max-spend)")))
+                     (when (> amt 0) (set! spent (+ spent amt)))
+                     spent)
+         "refund" (fn (amt)
+                    (when (and (int? amt) (> amt 0))
+                      (set! spent (if (>= amt spent) 0 (- spent amt))))
+                    spent))))
+
+(defn ces-cap/reserve! (budget amt kind) ((get budget "reserve") amt kind))
+(defn ces-cap/refund!  (budget amt)      ((get budget "refund") amt))
+(defn ces-cap/spent    (budget)          ((get budget "spent")))
+(defn ces-cap/remaining (budget)         ((get budget "remaining")))
+(defn ces-cap/reset!   (budget)          ((get budget "reset")))
+
+(defn ces-cap/validate-ep (raw-ep o & label-opt)
+  (let ((lbl (if (and (> (len label-opt) 0) (str? (nth label-opt 0))) (nth label-opt 0) "cap"))
+        (ep (ces-norm-ep raw-ep)))
+    (when (> (str/len ep) 0)
+      (when (not (ces/valid-endpoint? ep))
+        (error (str lbl ": invalid endpoint '" raw-ep "'")))
+      (let ((m (get (ces/load-mesh o) ep nil)))
+        (when (or (not (ces/server-trusted? ep o)) (not (map? m)) (not (get m "ok" false)))
+          (error (str lbl ": endpoint '" ep "' is not a trusted healthy server in servers.json")))))
+    ep))
+
+(defn ces-cap/refuse-organelle! (target & label-opt)
+  (let ((lbl (if (and (> (len label-opt) 0) (str? (nth label-opt 0))) (nth label-opt 0) "cap")))
+    (when (and (str? target)
+               (or (str/starts-with? target "/p/shimu/")
+                   (str/starts-with? target "/p/lichen/")))
+      (error (str lbl ": refusing to change shared system service " target)))))
+
+(defn ces-cap/owned-target (target o & label-opt)
+  ; Give {target, endpoint} for a service that a tool can change. Resolves aliases to paths so
+  ; a stranger's alias pointing to /p/shimu/ can never bypass the organelle fence.
+  (let ((lbl (if (and (> (len label-opt) 0) (str? (nth label-opt 0))) (nth label-opt 0) "cap")))
+    (if (str/starts-with? target "/")
+      (do
+        (ces-cap/refuse-organelle! target lbl)
+        (map "target" target "endpoint" (get o "endpoint" "")))
+      (let ((r (ces/service-resolve target o)) (path (get r "path" "")))
+        (when (not (and (get r "ok" false) (get r "isService" false) (str/starts-with? path "/")))
+          (error (str lbl ": no service " target " on " (get r "endpoint" "") " " (get r "err" ""))))
+        (ces-cap/refuse-organelle! path lbl)
+        (map "target" path "endpoint" (get r "endpoint"))))))
+
+(defn ces-cap/cap-str (s max-len)
+  (let ((txt (if (str? s) s (if (nil? s) "" (to-str s)))))
+    (if (> (str/len txt) max-len)
+      (map "text" (str/slice txt 0 max-len) "truncated" true)
+      (map "text" txt "truncated" false))))
+
+(defn _cap-shrink-val (v str-lim item-lim depth)
+  (cond
+    ((str? v) (if (> (str/len v) str-lim) (str/slice v 0 str-lim) v))
+    ((> depth 6) "[truncated]")
+    ((list? v)
+     (let ((lim (min item-lim (len v))) (out (list)) (i 0))
+       (while (< i lim)
+         (set! out (push out (_cap-shrink-val (nth v i) str-lim item-lim (+ depth 1))))
+         (set! i (+ i 1)))
+       out))
+    ((map? v)
+     (let ((ks (keys v)) (lim (min item-lim (len ks))) (out (map)) (i 0))
+       (while (< i lim)
+         (let ((k (nth ks i)))
+           (set! out (assoc out k (_cap-shrink-val (get v k) str-lim item-lim (+ depth 1)))))
+         (set! i (+ i 1)))
+       out))
+    (else v)))
+
+(defn ces-cap/enforce-cap (res & max-json-opt)
+  ; Progressive shrink guarantees serialized JSON NEVER exceeds max-json (default 64 KiB)
+  (let ((lim (if (and (> (len max-json-opt) 0) (int? (nth max-json-opt 0)))
+               (nth max-json-opt 0) CES_CAP_MAX_JSON)))
+    (if (<= (str/len (json/encode res)) lim)
+      res
+      (let ((tiers (list (list 512 64) (list 128 16) (list 32 8)))
+            (best nil) (ti 0))
+        (while (and (< ti (len tiers)) (nil? best))
+          (let ((t (nth tiers ti))
+                (s (_cap-shrink-val res (nth t 0) (nth t 1) 0)))
+            (when (map? s) (set! s (assoc s "truncated" true)))
+            (when (<= (str/len (json/encode s)) lim)
+              (set! best s)))
+          (set! ti (+ ti 1)))
+        (if (not (nil? best))
+          best
+          (map "ok" (if (map? res) (get res "ok" false) false)
+               "truncated" true
+               "summary" "output exceeded cap and was truncated"))))))
+
+(defn _cap-clean-err (e)
+  (let ((ce (ces/safe-text (to-str e))))
+    (if (> (str/len ce) CES_CAP_MAX_ERR)
+      (str (str/slice ce 0 (- CES_CAP_MAX_ERR 3)) "...")
+      ce)))
+
+(defn ces-cap/guard-json (thunk & max-json-opt)
+  ; Enforce universal output JSON cap (default 64 KiB) and 4 KiB sanitized error cap
+  (let ((lim (if (and (> (len max-json-opt) 0) (int? (nth max-json-opt 0)))
+               (nth max-json-opt 0) CES_CAP_MAX_JSON)))
+    (try
+      (ces-cap/enforce-cap (thunk) lim)
+      (catch e (error (_cap-clean-err e))))))
+
+; ---- App Name, Capability Token & Zero-Eval Manifest Inspector ----
+
+(defn cap-valid-app-name? (s)
+  ; Strict ^[a-z0-9][a-z0-9-]{0,31}$
+  (if (or (not (str? s)) (< (str/len s) 1) (> (str/len s) 32))
+    false
+    (let ((bs (str/to-bytes s))
+          (b0 (nth bs 0))
+          (alnum (fn (b) (or (and (>= b 48) (<= b 57)) (and (>= b 97) (<= b 122))))))
+      (if (not (alnum b0))
+        false
+        (let ((ok true) (i 1))
+          (while (and (< i (len bs)) ok)
+            (let ((b (nth bs i)))
+              (when (not (or (alnum b) (= b 45))) (set! ok false)))
+            (set! i (+ i 1)))
+          ok)))))
+
+(defn _cap-valid-publish-prefix? (pfx)
+  (if (or (not (str? pfx)) (= (str/len pfx) 0) (> (str/len pfx) 128)
+          (str/starts-with? pfx "/") (str/starts-with? pfx "-")
+          (str/contains? pfx "//") (str/contains? pfx "*")
+          (str/contains? pfx " ") (str/contains? pfx "|")
+          (str/contains? pfx "\n") (str/contains? pfx "\r") (str/contains? pfx "\t"))
+    false
+    (let ((trimmed (if (str/ends-with? pfx "/") (str/slice pfx 0 (- (str/len pfx) 1)) pfx)))
+      (if (= trimmed "")
+        false
+        (ces-valid-rel-path? trimmed)))))
+
+(defn _cap-prefix-match? (rel prefix)
+  (if (str/ends-with? prefix "/")
+    (str/starts-with? rel prefix)
+    (or (= rel prefix) (str/starts-with? rel (str prefix "/")))))
+
+(defn _cap-parse-token (tok)
+  ; Returns structured capability descriptor map, or nil if invalid/unknown (fail closed)
+  (if (or (not (str? tok)) (= (str/len tok) 0) (> (str/len tok) 160))
+    nil
+    (cond
+      ((= tok "fetch")         (map "kind" "fetch" "raw" tok))
+      ((= tok "open-url")      (map "kind" "open-url" "raw" tok))
+      ((= tok "read-arg-file") (map "kind" "read-arg-file" "raw" tok))
+      ((= tok "webapp")        (map "kind" "webapp" "raw" tok))
+      ((= tok "app-state")     (map "kind" "app-state" "raw" tok))
+      ((= tok "name-claim")    (map "kind" "name-claim" "raw" tok))
+      ((= tok "cas:read")      (map "kind" "cas-read" "raw" tok))
+      ((= tok "cas:seal")      (map "kind" "cas-seal" "raw" tok))
+      ((= tok "cas:fund")      (map "kind" "cas-fund" "raw" tok))
+      ((= tok "head:read")     (map "kind" "head-read" "raw" tok))
+      ((= tok "servers:read")  (map "kind" "servers-read" "raw" tok))
+      ((str/starts-with? tok "head:write:")
+       (let ((pfx (str/lower (str/slice tok 11 (str/len tok)))))
+         (if (and (ces/valid-head-label? pfx) (not (= pfx "profile")))
+           (map "kind" "head-write" "prefix" pfx "raw" tok)
+           nil)))
+      ((str/starts-with? tok "shared-service:")
+       (let ((sha (str/lower (str/slice tok 15 (str/len tok)))))
+         (if (ces/hex64? sha) (map "kind" "shared-service" "sha256" sha "raw" tok) nil)))
+      ((= tok "call:*")        (map "kind" "call" "any" true "app" "*" "raw" tok))
+      ((str/starts-with? tok "service:")
+       (let ((nm (str/slice tok 8 (str/len tok))))
+         (if (cap-valid-app-name? nm) (map "kind" "service" "name" nm "raw" tok) nil)))
+      ((str/starts-with? tok "service-destroy:")
+       (let ((nm (str/slice tok 16 (str/len tok))))
+         (if (cap-valid-app-name? nm) (map "kind" "service-destroy" "name" nm "raw" tok) nil)))
+      ((str/starts-with? tok "call:*/")
+       (let ((app (str/slice tok 7 (str/len tok))))
+         (if (cap-valid-app-name? app) (map "kind" "call" "any" false "app" app "raw" tok) nil)))
+      ((str/starts-with? tok "call:")
+       (let ((app (str/slice tok 5 (str/len tok))))
+         (if (cap-valid-app-name? app) (map "kind" "call" "any" false "app" app "raw" tok) nil)))
+      ((str/starts-with? tok "spend:")
+       (let ((amt (_cap-try-parse-amount (str/slice tok 6 (str/len tok)))))
+         (if (nil? amt) nil (map "kind" "spend" "amount" amt "raw" tok))))
+      ((str/starts-with? tok "publish:")
+       (let ((pfx (str/slice tok 8 (str/len tok))))
+         (if (_cap-valid-publish-prefix? pfx) (map "kind" "publish" "prefix" pfx "raw" tok) nil)))
+      (else nil))))
+
+(defn _cap-validate-manifest (m)
+  ; Validate parsed manifest map strictly; returns {ok, manifest, capabilities} or {ok:false, error}
+  (cond
+    ((not (map? m)) (map "ok" false "error" "manifest JSON must be an object"))
+    ((not (= (get m "format" nil) CES_APP_BUNDLE_FORMAT))
+     (map "ok" false "error" (str "manifest format must be '" CES_APP_BUNDLE_FORMAT "'")))
+    ((not (cap-valid-app-name? (get m "name" nil)))
+     (map "ok" false "error" "manifest 'name' must match ^[a-z0-9][a-z0-9-]{0,31}$"))
+    (else
+     (let ((err nil)
+           (name (get m "name"))
+           (title (get m "title" ""))
+           (ver   (get m "version" ""))
+           (desc  (get m "description" ""))
+           (ssha  (get m "server_sha256" nil))
+           (sbytes (get m "server_bytes" nil))
+           (svc   (get m "service" nil))
+           (raw-dcmds (get m "detach_commands" nil))
+           (dcmds nil)
+           (raw-caps (get m "capabilities" (list)))
+           (caps (list)))
+       (when (and (not (nil? title)) (not (str? title)))
+         (set! err "manifest 'title' must be a string"))
+       (when (and (nil? err) (not (nil? ver)) (not (str? ver)))
+         (set! err "manifest 'version' must be a string"))
+       (when (and (nil? err) (not (nil? desc)) (not (str? desc)))
+         (set! err "manifest 'description' must be a string"))
+       (when (and (nil? err) (not (nil? ssha)))
+         (when (not (ces/hex64? ssha))
+           (set! err "manifest 'server_sha256' must be a 64-char hex SHA-256 digest")))
+       (when (and (nil? err) (not (nil? sbytes)))
+         (when (or (not (int? sbytes)) (< sbytes 0) (> sbytes 1048576))
+           (set! err "manifest 'server_bytes' must be an integer in 0..1048576")))
+       (when (and (nil? err) (not (nil? svc)))
+         (cond
+           ((not (map? svc)) (set! err "manifest 'service' must be an object"))
+           ((and (has? svc "id") (not (cap-valid-app-name? (get svc "id" nil))))
+            (set! err "manifest 'service.id' must match ^[a-z0-9][a-z0-9-]{0,31}$"))
+           ((and (has? svc "mode") (not (= (get svc "mode") "personal")))
+            (set! err "manifest 'service.mode' must be 'personal'"))
+           (else nil)))
+       (when (and (nil? err) (not (nil? raw-dcmds)))
+         (if (or (not (list? raw-dcmds)) (> (len raw-dcmds) 16))
+           (set! err "manifest 'detach_commands' must be a list of <= 16 command names")
+           (let ((di 0) (dc-out (list)))
+             (while (and (< di (len raw-dcmds)) (nil? err))
+               (let ((dc (nth raw-dcmds di)))
+                 (if (not (cap-valid-app-name? dc))
+                   (set! err (str "manifest 'detach_commands' has invalid command '" (to-str dc) "'"))
+                   (set! dc-out (push dc-out dc))))
+               (set! di (+ di 1)))
+             (when (nil? err) (set! dcmds dc-out)))))
+       (when (nil? err)
+         (if (or (not (list? raw-caps)) (> (len raw-caps) 32))
+           (set! err "manifest 'capabilities' must be a list of <= 32 capability strings")
+           (let ((i 0))
+             (while (and (< i (len raw-caps)) (nil? err))
+               (let ((tok (nth raw-caps i)))
+                 (if (nil? (_cap-parse-token tok))
+                   (set! err (str "manifest has invalid capability token '" (to-str tok) "'"))
+                   (set! caps (push caps tok))))
+               (set! i (+ i 1))))))
+       (if (not (nil? err))
+         (map "ok" false "error" err)
+         (let ((clean (map "format" CES_APP_BUNDLE_FORMAT
+                           "name" name
+                           "title" (str/slice (ces/safe-text (ces-str title "") true) 0
+                                              (min 128 (str/len (ces/safe-text (ces-str title "") true))))
+                           "version" (str/slice (ces/safe-text (ces-str ver "") true) 0
+                                                (min 64 (str/len (ces/safe-text (ces-str ver "") true))))
+                           "description" (str/slice (ces/safe-text (ces-str desc "") true) 0
+                                                    (min 512 (str/len (ces/safe-text (ces-str desc "") true))))
+                           "capabilities" caps)))
+           (when (str? ssha)   (set! clean (assoc clean "server_sha256" (str/lower ssha))))
+           (when (int? sbytes) (set! clean (assoc clean "server_bytes" sbytes)))
+           (when (map? svc)    (set! clean (assoc clean "service" svc)))
+           (when (list? dcmds) (set! clean (assoc clean "detach_commands" dcmds)))
+           (map "ok" true "manifest" clean "capabilities" caps)))))))
+
+(defn ces/inspect-app-text (text)
+  ; Zero-eval manifest inspector: scans ONLY the first <= 32 KiB / <= 32 leading comment lines.
+  ; Never evaluates a single Shimu expression; malformed headers fail closed.
+  (let ((raw (if (str? text) text ""))
+        (head (if (> (str/len raw) CES_CAP_INSPECT_MAX_BYTES)
+                (str/slice raw 0 CES_CAP_INSPECT_MAX_BYTES)
+                raw))
+        (norm (str/replace (str/replace head "\r\n" "\n") "\r" "\n"))
+        (lines (str/split norm "\n"))
+        (lim (min CES_CAP_INSPECT_MAX_LINES (len lines)))
+        (has-marker false) (marker-err nil)
+        (manifest-raw nil) (dup-manifest false)
+        (stop false) (i 0))
+    (while (and (< i lim) (not stop))
+      (let ((ln (str/trim (nth lines i))))
+        (cond
+          ((= ln "") nil)
+          ((and (= i 0) (str/starts-with? ln "#!")) nil)
+          ((str/starts-with? ln ";")
+           (cond
+             ((= ln CES_APP_BUNDLE_MARKER)
+              (if has-marker
+                (set! marker-err "duplicate shimu-ces-app header marker")
+                (set! has-marker true)))
+             ((str/starts-with? ln "; shimu-ces-app:")
+              (set! has-marker true)
+              (set! marker-err (str "unsupported app bundle marker '" ln "' (expected '" CES_APP_BUNDLE_MARKER "')")))
+             ((str/starts-with? ln CES_APP_MANIFEST_PREFIX)
+              (if (not (nil? manifest-raw))
+                (set! dup-manifest true)
+                (set! manifest-raw (str/trim (str/slice ln (str/len CES_APP_MANIFEST_PREFIX) (str/len ln))))))
+             (else nil)))
+          ; Stop scanning as soon as real code begins (prevents fake markers inside string literals)
+          (else (set! stop true))))
+      (set! i (+ i 1)))
+    (cond
+      ((and (not has-marker) (nil? manifest-raw))
+       (map "is_bundle" false "manifest" nil "capabilities" (list) "error" nil))
+      ((not (nil? marker-err))
+       (map "is_bundle" true "manifest" nil "capabilities" (list) "error" marker-err))
+      ((not has-marker)
+       (map "is_bundle" true "manifest" nil "capabilities" (list)
+            "error" (str "missing '" CES_APP_BUNDLE_MARKER "' header marker")))
+      ((nil? manifest-raw)
+       (map "is_bundle" true "manifest" nil "capabilities" (list)
+            "error" (str "missing '" CES_APP_MANIFEST_PREFIX "' header line")))
+      (dup-manifest
+       (map "is_bundle" true "manifest" nil "capabilities" (list)
+            "error" "duplicate shimu-ces-manifest header line"))
+      (else
+       (let ((parsed (try (json/parse manifest-raw) (catch _ nil))))
+         (if (nil? parsed)
+           (map "is_bundle" true "manifest" nil "capabilities" (list)
+                "error" "malformed JSON in shimu-ces-manifest header")
+           (let ((val (_cap-validate-manifest parsed)))
+             (if (get val "ok" false)
+               (map "is_bundle" true
+                    "manifest" (get val "manifest")
+                    "capabilities" (get val "capabilities")
+                    "error" nil)
+               (map "is_bundle" true "manifest" nil "capabilities" (list)
+                    "error" (get val "error" "invalid app manifest"))))))))))
+
+(defn ces/inspect-app-bytes (bytes)
+  ; Inspect raw bytes (first <= 32 KiB) fail-closed: NUL bytes or bad UTF-8 in header ALWAYS fail closed!
+  (let ((raw (if (list? bytes) bytes (list)))
+        (head-bs (if (> (len raw) CES_CAP_INSPECT_MAX_BYTES)
+                   (list/slice raw 0 CES_CAP_INSPECT_MAX_BYTES)
+                   raw)))
+    (if (list/contains? head-bs 0)
+      (map "is_bundle" true "manifest" nil "capabilities" (list) "error" "NUL byte in app header")
+      (let ((txt (try (str/from-bytes head-bs) (catch _ nil))))
+        (if (nil? txt)
+          (map "is_bundle" true "manifest" nil "capabilities" (list) "error" "invalid text encoding in app header")
+          (ces/inspect-app-text txt))))))
+
+(defn ces/inspect-app-file (path)
+  ; Reads at most 32 KiB of a regular file without evaluating any Shimu form.
+  (when (or (not (str? path)) (= (str/trim path) ""))
+    (error "ces/inspect-app-file: path must be non-empty"))
+  (let ((st (fs/stat path)))
+    (when (or (not (get st "exists" false)) (not (= (get st "type" "") "file")))
+      (error (str "ces/inspect-app-file: regular file not found: " path)))
+    (ces/inspect-app-bytes (fs/read-bytes path 0 CES_CAP_INSPECT_MAX_BYTES))))
+
+; ---- Capability Policy Parser & Checker ----
+
+(defn ces-cap/parse-caps (tokens & opts-arg)
+  (let ((o (ces-opts opts-arg))
+        (op-max (if (has? o "max_spend")
+                  (ces-cap/parse-amount (get o "max_spend"))
+                  CES_CAP_DEFAULT_MAX_SPEND))
+        (grants (ces-list (get o "grants" (list))))
+        (services (map)) (destroy (map)) (call-any false) (call-apps (map))
+        (publish (list)) (has-fetch false) (has-open false) (has-argf false) (has-webapp false)
+        (has-app-st false) (has-name-cl false)
+        (has-cas-r false) (has-cas-s false) (has-cas-f false) (has-head-r false) (has-srvs-r false)
+        (head-writes (list)) (shared-svcs (map))
+        (man-spend nil) (grant-spend nil) (raw-out (list))
+        (add-tok (fn (tok from-grant?)
+                   (let ((d (_cap-parse-token tok)))
+                     (when (nil? d)
+                       (error (str "ces-cap/parse-caps: invalid capability token '" (to-str tok) "'")))
+                     (when (not (list/contains? raw-out tok))
+                       (set! raw-out (push raw-out tok)))
+                     (let ((k (get d "kind")))
+                       (cond
+                         ((= k "service")         (set! services (assoc services (get d "name") true)))
+                         ((= k "service-destroy") (set! destroy (assoc destroy (get d "name") true)))
+                         ((= k "call")
+                          (if (get d "any" false)
+                            (set! call-any true)
+                            (set! call-apps (assoc call-apps (get d "app") true))))
+                         ((= k "publish")
+                          (let ((p (get d "prefix")))
+                            (when (not (list/contains? publish p))
+                              (set! publish (push publish p)))))
+                         ((= k "fetch")           (set! has-fetch true))
+                         ((= k "open-url")        (set! has-open true))
+                         ((= k "read-arg-file")   (set! has-argf true))
+                         ((= k "webapp")          (set! has-webapp true))
+                         ((= k "app-state")       (set! has-app-st true))
+                         ((= k "name-claim")      (set! has-name-cl true))
+                         ((= k "cas-read")        (set! has-cas-r true))
+                         ((= k "cas-seal")        (set! has-cas-s true))
+                         ((= k "cas-fund")        (set! has-cas-f true))
+                         ((= k "head-read")       (set! has-head-r true))
+                         ((= k "servers-read")    (set! has-srvs-r true))
+                         ((= k "head-write")
+                          (let ((p (get d "prefix")))
+                            (when (not (list/contains? head-writes p))
+                              (set! head-writes (push head-writes p)))))
+                         ((= k "shared-service")
+                          (set! shared-svcs (assoc shared-svcs (get d "sha256") true)))
+                         ((= k "spend")
+                          (let ((a (get d "amount")))
+                            (if from-grant?
+                              (set! grant-spend (if (nil? grant-spend) a (max grant-spend a)))
+                              (set! man-spend   (if (nil? man-spend)   a (min man-spend a))))))
+                         (else nil)))))))
+    (when (not (list? tokens))
+      (error "ces-cap/parse-caps: tokens must be a list"))
+    (for (t tokens) (add-tok t false))
+    (for (g grants) (add-tok g true))
+    (let ((req-spend (cond
+                       ((and (not (nil? man-spend)) (not (nil? grant-spend))) (max man-spend grant-spend))
+                       ((not (nil? grant-spend)) grant-spend)
+                       ((not (nil? man-spend))   man-spend)
+                       (else 0)))
+          (eff-spend (min req-spend op-max)))
+      (map "tokens" raw-out
+           "services" services
+           "destroy" destroy
+           "call_any" call-any
+           "call_apps" call-apps
+           "publish" publish
+           "fetch" has-fetch
+           "open_url" has-open
+           "read_arg_file" has-argf
+           "webapp" has-webapp
+           "app_state" has-app-st
+           "name_claim" has-name-cl
+           "cas_read" has-cas-r
+           "cas_seal" has-cas-s
+           "cas_fund" has-cas-f
+           "head_read" has-head-r
+           "head_writes" head-writes
+           "shared_services" shared-svcs
+           "servers_read" has-srvs-r
+           "requested_spend" req-spend
+           "operator_max_spend" op-max
+           "max_spend" eff-spend))))
+
+(defn ces-cap/check-cap (policy kind & arg-opt)
+  (let ((arg (if (> (len arg-opt) 0) (nth arg-opt 0) nil)))
+    (cond
+      ((not (map? policy)) false)
+      ((= kind "service")
+       (and (str? arg) (has? (get policy "services" (map)) arg)))
+      ((= kind "service-destroy")
+       (and (str? arg) (has? (get policy "destroy" (map)) arg)))
+      ((= kind "call")
+       (or (get policy "call_any" false)
+           (and (str? arg) (has? (get policy "call_apps" (map)) arg))))
+      ((= kind "publish")
+       (if (not (and (str? arg) (ces-valid-rel-path? arg)))
+         false
+         (let ((pfxs (get policy "publish" (list))) (hit false) (i 0))
+           (while (and (< i (len pfxs)) (not hit))
+             (when (_cap-prefix-match? arg (nth pfxs i)) (set! hit true))
+             (set! i (+ i 1)))
+           hit)))
+      ((= kind "fetch")         (get policy "fetch" false))
+      ((= kind "open-url")      (get policy "open_url" false))
+      ((= kind "read-arg-file") (get policy "read_arg_file" false))
+      ((= kind "webapp")        (get policy "webapp" false))
+      ((= kind "app-state")     (get policy "app_state" false))
+      ((= kind "name-claim")    (get policy "name_claim" false))
+      ((= kind "cas-read")      (get policy "cas_read" false))
+      ((= kind "cas-seal")      (get policy "cas_seal" false))
+      ((= kind "cas-fund")      (get policy "cas_fund" false))
+      ((= kind "head-read")     (get policy "head_read" false))
+      ((= kind "servers-read")  (get policy "servers_read" false))
+      ((= kind "head-write")
+       (if (not (and (str? arg) (ces/valid-head-label? arg)))
+         false
+         (let ((pfxs (get policy "head_writes" (list))) (hit false) (i 0))
+           (while (and (< i (len pfxs)) (not hit))
+             (let ((p (nth pfxs i)))
+               (when (or (= arg p)
+                         (str/starts-with? arg (str p "-"))
+                         (str/starts-with? arg (str p "_")))
+                 (set! hit true)))
+             (set! i (+ i 1)))
+           hit)))
+      ((= kind "shared-service")
+       (and (str? arg) (has? (get policy "shared_services" (map)) (str/lower arg))))
+      (else false))))
+
+; ---- Strict Gateway URL Validator & Shared Browser Opener ----
+
+(defn _cap-url-bad-char? (b)
+  ; Reject control/whitespace/non-ASCII and shell/cmd metacharacters
+  (or (< b 33) (>= b 127)
+      (= b 34) (= b 36) (= b 38) (= b 39) (= b 40) (= b 41) (= b 42)
+      (= b 59) (= b 60) (= b 62) (= b 92) (= b 94) (= b 96)
+      (= b 123) (= b 124) (= b 125) (= b 33)))
+
+(defn _cap-allowed-gateway-hosts (o)
+  ; Exact allowlist from trusted `servers.json` members (validated webGateway hosts or exact trusted server hosts)
+  (let ((hosts (map))
+        (mesh (ces/load-mesh o))
+        (ks (keys mesh)) (i 0))
+    (while (< i (len ks))
+      (let ((ep (nth ks i))
+            (m (get mesh ep (map))))
+        (when (and (map? m) (get m "trusted" false) (not (get m "server_key_mismatch" false))
+                   (not (ces-private-endpoint? ep)))
+          (let ((wg (_ces-ep-unique-web-gateway ep mesh)))
+            (if (> (str/len wg) 8)
+              (set! hosts (assoc hosts (str/lower (str/slice wg 8 (str/len wg))) true))
+              (let ((h (str/lower (ces-ep-host (ces-norm-ep ep)))))
+                (when (and (> (str/len h) 0) (not (str/starts-with? h "[")))
+                  (set! hosts (assoc hosts h true))))))))
+      (set! i (+ i 1)))
+    hosts))
+
+(defn _cap-allowed-gateway-origins (o)
+  ; Deduplicated sorted list of validated https://<host> webGateway origins for trusted healthy servers.
+  (let ((seen (map))
+        (out (list))
+        (mesh (ces/load-mesh o))
+        (ks (list/sort (keys mesh)))
+        (i 0))
+    (while (< i (len ks))
+      (let ((ep (nth ks i))
+            (m (get mesh ep (map))))
+        (when (and (map? m) (get m "trusted" false) (not (get m "server_key_mismatch" false))
+                   (not (ces-private-endpoint? ep)))
+          (let ((wg (_ces-ep-unique-web-gateway ep mesh)))
+            (when (and (> (str/len wg) 8) (str/starts-with? (str/lower wg) "https://")
+                       (not (has? seen wg)))
+              (set! seen (assoc seen wg true))
+              (set! out (push out wg))))))
+      (set! i (+ i 1)))
+    out))
+
+(defn ces-cap/validate-url (raw-url & opts-arg)
+  ; Strict https:// gateway URL validator: rejects file://, javascript:, http://, userinfo @,
+  ; shell metachars, whitespace, control chars, % on Windows, %2e dot-segments, non-443 ports,
+  ; path traversal, and untrusted domains.
+  (let ((o (ces-opts opts-arg))
+        (os (get o "os" (sys/os))))
+    (when (or (not (str? raw-url)) (= (str/len raw-url) 0) (> (str/len raw-url) 1024))
+      (error "ces-cap/validate-url: URL must be a non-empty string <= 1024 bytes"))
+    (let ((bs (str/to-bytes raw-url)) (i 0))
+      (while (< i (len bs))
+        (when (_cap-url-bad-char? (nth bs i))
+          (error "ces-cap/validate-url: URL contains forbidden whitespace, control, or shell metacharacter"))
+        (set! i (+ i 1))))
+    (when (and (= os "windows") (not (get o "allow_pct" false)) (str/contains? raw-url "%"))
+      (error "ces-cap/validate-url: '%' is forbidden in URLs on Windows"))
+    (when (str/contains? raw-url "%")
+      ; Only strict %XX hex escapes are allowed (blocks Windows %ENV% expansion even with allow_pct=true)
+      (let ((bs (str/to-bytes raw-url)) (n (len bs)) (pi 0)
+            (is-hex (fn (b) (or (and (>= b 48) (<= b 57))
+                                (and (>= b 65) (<= b 70))
+                                (and (>= b 97) (<= b 102))))))
+        (while (< pi n)
+          (when (= (nth bs pi) 37)
+            (when (or (>= (+ pi 2) n) (not (is-hex (nth bs (+ pi 1)))) (not (is-hex (nth bs (+ pi 2)))))
+              (error "ces-cap/validate-url: malformed percent-encoding in URL")))
+          (set! pi (+ pi 1)))))
+    (when (not (str/starts-with? (str/lower raw-url) "https://"))
+      (error (str "ces-cap/validate-url: only https:// URLs are allowed (got '" raw-url "')")))
+    (let ((after (str/slice raw-url 8 (str/len raw-url)))
+          (end (str/len after))
+          (k 0))
+      (while (< k (str/len after))
+        (let ((ch (str/slice after k (+ k 1))))
+          (when (and (= end (str/len after)) (or (= ch "/") (= ch "?") (= ch "#")))
+            (set! end k)))
+        (set! k (+ k 1)))
+      (let ((auth (str/slice after 0 end))
+            (rest-url (str/slice after end (str/len after)))
+            (rest-lo (str/lower rest-url)))
+        (when (or (= auth "") (str/contains? auth "@") (str/starts-with? auth "-") (str/starts-with? auth "."))
+          (error (str "ces-cap/validate-url: invalid authority in URL '" raw-url "'")))
+        (when (or (str/contains? rest-lo "/../") (str/ends-with? rest-lo "/..")
+                  (str/contains? rest-lo "%2e"))
+          (error "ces-cap/validate-url: path traversal rejected in URL"))
+        (let ((col (str/index-of auth ":"))
+              (host (str/lower (if (>= col 0) (str/slice auth 0 col) auth)))
+              (port (if (>= col 0) (str/slice auth (+ col 1) (str/len auth)) "")))
+          (when (and (>= col 0) (not (= port "443")))
+            (error (str "ces-cap/validate-url: only standard HTTPS port 443 (or omitted) is allowed in URL '" raw-url "'")))
+          (let ((allowed (_cap-allowed-gateway-hosts o)))
+            (when (and (not (get o "trusted_only" false)) (list? (get o "extra_allowed_hosts" nil)))
+              (for (eh (get o "extra_allowed_hosts"))
+                (let ((nh (str/lower (str/trim (ces-str eh "")))))
+                  (when (and (> (str/len nh) 0) (not (ces-private-endpoint? (str nh ":443"))))
+                    (set! allowed (assoc allowed nh true))))))
+            (when (not (has? allowed host))
+              (error (str "ces-cap/validate-url: untrusted host '" host "' (only trusted configured CES server hosts allowed)"))))
+          raw-url)))))
+
+(defn _cap-open-browser-raw! (url o)
+  (if (not (nil? _CES_URL_OPENER))
+    (do (_CES_URL_OPENER url o) true)
+    (try
+      (do (ui/open url) true)
+      (catch e
+        (let ((os (sys/os)))
+          (cond
+            ((and (= os "macos") (not (nil? (sys/which "open"))))
+             (let ((r (proc/run (list "open" "--" url) (map "timeout_ms" 5000))))
+               (when (not (= (get r "code" 1) 0)) (error (str "ces/open-url!: open failed: " (get r "err" ""))))
+               true))
+            ((and (= os "windows") (not (nil? (sys/which "cmd.exe"))))
+             (let ((r (proc/run (list "cmd.exe" "/c" "start" "" url) (map "timeout_ms" 5000))))
+               (when (not (= (get r "code" 1) 0)) (error (str "ces/open-url!: start failed: " (get r "err" ""))))
+               true))
+            ((not (nil? (sys/which "xdg-open")))
+             (let ((r (proc/run (list "xdg-open" url) (map "timeout_ms" 5000))))
+               (when (not (= (get r "code" 1) 0)) (error (str "ces/open-url!: xdg-open failed: " (get r "err" ""))))
+               true))
+            (else (error (str "ces/open-url!: " e)))))))))
+
+(defn ces/open-url! (raw-url & opts-arg)
+  ; Validate URL strictly and open in system browser without shell interpolation.
+  (let ((o (ces-opts opts-arg))
+        (url (ces-cap/validate-url raw-url o)))
+    (_cap-open-browser-raw! url o)))
+
+; ---- Canonical Path Guards (--fs-root & Plan 9 Powerbox) ----
+
+(defn _cap-strip-trailing-slash (p)
+  (let ((s (path/norm (if (str? p) p ""))))
+    (while (and (> (str/len s) 1) (or (str/ends-with? s "/") (str/ends-with? s "\\")))
+      (set! s (str/slice s 0 (- (str/len s) 1))))
+    s))
+
+(defn _cap-canon-path (p)
+  ; Canonicalize existing or non-existing path: ALWAYS call fs/realpath on raw `p` BEFORE
+  ; any lexical path/abs normalization so `<symlink>/..` never collapses past a symlink!
+  (let ((direct (try (fs/realpath p) (catch _ nil))))
+    (if (str? direct)
+      (_cap-strip-trailing-slash direct)
+      (let ((abs-p (try (path/abs p) (catch _ p)))
+            (direct2 (try (fs/realpath abs-p) (catch _ nil))))
+        (if (str? direct2)
+          (_cap-strip-trailing-slash direct2)
+          (let ((cur (_cap-strip-trailing-slash abs-p))
+                (tail (list)) (found nil) (guard 0))
+            (while (and (nil? found) (< guard 64))
+              (set! guard (+ guard 1))
+              (let ((rp (try (fs/realpath cur) (catch _ nil))))
+                (if (str? rp)
+                  (set! found (_cap-strip-trailing-slash rp))
+                  (let ((par (_cap-strip-trailing-slash (path/dirname cur)))
+                        (bn  (path/basename cur)))
+                    (if (= par cur)
+                      (set! found cur)
+                      (do
+                        (set! tail (concat (list bn) tail))
+                        (set! cur par)))))))
+            (let ((res (if (str? found) found cur)) (i 0))
+              (while (< i (len tail))
+                (set! res (path/join res (nth tail i)))
+                (set! i (+ i 1)))
+              (_cap-strip-trailing-slash res))))))))
+
+(defn _cap-path-within? (p dir)
+  (let ((ci (or (= (sys/os) "windows") (= (sys/os) "macos")))
+        (raw-p (_cap-strip-trailing-slash p))
+        (raw-d (_cap-strip-trailing-slash dir))
+        (cp (if ci (str/lower raw-p) raw-p))
+        (cd (if ci (str/lower raw-d) raw-d)))
+    (cond
+      ((or (= cp "") (= cd "")) false)
+      ((= cp cd) true)
+      ((= cd "/") (str/starts-with? cp "/"))
+      (else (or (str/starts-with? cp (str cd "/"))
+                (str/starts-with? cp (str cd "\\")))))))
+
+(defn _cap-forbidden-dirs (o)
+  (let ((dirs (list (_cap-canon-path (ces/state-dir o))
+                    (_cap-canon-path "/etc")
+                    "/etc"
+                    "/private/etc"
+                    (_cap-canon-path "/proc")
+                    "/proc"
+                    (_cap-canon-path "/sys")
+                    "/sys"
+                    (_cap-canon-path "/dev")
+                    "/dev"))
+        (home (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (when (> (str/len home) 0)
+      (set! dirs (push dirs (_cap-canon-path (path/join home ".shimu"))))
+      (set! dirs (push dirs (_cap-canon-path (path/join home ".ssh")))))
+    dirs))
+
+(defn _cap-path-forbidden? (canon-p o)
+  (let ((fdirs (_cap-forbidden-dirs o)) (bad false) (i 0))
+    (while (and (< i (len fdirs)) (not bad))
+      (when (_cap-path-within? canon-p (nth fdirs i)) (set! bad true))
+      (set! i (+ i 1)))
+    bad))
+
+(defn ces-cap/validate-fs-root! (fs-root & opts-arg)
+  ; Canonically verify --fs-root is an existing directory via raw fs/realpath (preventing
+  ; `<symlink>/..` lexical collapse) and does NOT contain or overlap <state_dir> or ~/.shimu.
+  (let ((o (ces-opts opts-arg)))
+    (when (or (not (str? fs-root)) (= (str/trim fs-root) ""))
+      (error "ces-cap: --fs-root must be a non-empty directory path"))
+    (let ((st (try (fs/stat fs-root) (catch _ (map "exists" false)))))
+      (when (or (not (get st "exists" false)) (not (= (get st "type" "") "dir")))
+        (error (str "ces-cap: --fs-root '" fs-root "' must be an existing directory"))))
+    (let ((rp (try (fs/realpath fs-root) (catch _ nil))))
+      (when (not (str? rp))
+        (error (str "ces-cap: cannot canonically resolve --fs-root '" fs-root "'")))
+      (let ((cfsr (_cap-strip-trailing-slash rp))
+            (cstate (_cap-canon-path (ces/state-dir o)))
+            (home (env/get "HOME" (env/get "USERPROFILE" "")))
+            (cdot (if (> (str/len home) 0) (_cap-canon-path (path/join home ".shimu")) "")))
+        (when (or (_cap-path-within? cstate cfsr) (_cap-path-within? cfsr cstate))
+          (error (str "ces-cap: refusing --fs-root '" fs-root "' (overlaps or contains CES state_dir '" cstate "')")))
+        (when (and (> (str/len cdot) 0)
+                   (or (_cap-path-within? cdot cfsr) (_cap-path-within? cfsr cdot)))
+          (error (str "ces-cap: refusing --fs-root '" fs-root "' (overlaps or contains '" cdot "')")))
+        cfsr))))
+
+(defn _cap-build-arg-files (app-args o)
+  ; Plan 9 Powerbox: snapshot exact literal CLI file arguments that exist as regular files
+  ; strictly outside <state_dir>, ~/.shimu, ~/.ssh, and /etc.
+  (let ((allowed (map)) (i 0))
+    (while (< i (len app-args))
+      (let ((a (nth app-args i)))
+        (when (and (str? a) (> (str/len a) 0) (not (str/starts-with? a "-")))
+          (let ((st (try (fs/stat a) (catch _ (map "exists" false)))))
+            (when (and (get st "exists" false) (= (get st "type" "") "file"))
+              (let ((rp (try (fs/realpath a) (catch _ nil))))
+                (when (and (str? rp) (not (_cap-path-forbidden? (_cap-strip-trailing-slash rp) o)))
+                  (set! allowed (assoc allowed a (_cap-strip-trailing-slash rp)))))))))
+      (set! i (+ i 1)))
+    allowed))
+

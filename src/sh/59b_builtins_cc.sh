@@ -2441,7 +2441,7 @@ cc_write_elf64_direct_sh() {
         if [ $((_wi % 256)) -eq 0 ]; then printf '%s\n' "$_wb"; _wb=""; fi
       done
       [ -n "$_wb" ] && printf '%s\n' "$_wb"
-    } | python3 -W ignore -c 'import sys
+    } | python3 -I -W ignore -c 'import sys
 with open(sys.argv[1], "wb") as f:
     f.write(bytes(int(x) for x in sys.stdin.read().split()))' "$_wed_f" 2>/dev/null
     return $?

@@ -1587,7 +1587,7 @@ call_builtin() {
       _rs_out="${_rs_dir}/in"
       _rs_done="${_rs_dir}/done"
       exec 9<&0
-      ( trap '' INT HUP USR1 USR2 2>/dev/null || true; cat > "$_rs_out"; : > "$_rs_done" ) <&9 9<&- 2>/dev/null &
+      ( trap '' INT HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; cat > "$_rs_out"; : > "$_rs_done" ) <&9 9<&- 2>/dev/null &
       _rs_pid=$!
       exec 9<&-
       push_sp
@@ -2012,7 +2012,7 @@ call_builtin() {
           if command -v sleep >/dev/null 2>&1; then
             sleep "$_s_cd" 2>/dev/null || sleep 1 2>/dev/null || true
           elif command -v python3 >/dev/null 2>&1; then
-            python3 -W ignore -c "import time; time.sleep($_s_cd)" 2>/dev/null || true
+            python3 -I -W ignore -c "import time; time.sleep($_s_cd)" 2>/dev/null || true
           else
             pop_sp; rerr "sys/sleep: sleep utility unavailable"; return 1
           fi
@@ -2030,7 +2030,7 @@ call_builtin() {
         if command -v sleep >/dev/null 2>&1; then
           sleep "$_s_dur" 2>/dev/null || sleep "$((_s_sec > 0 ? _s_sec : 1))" 2>/dev/null || true
         elif command -v python3 >/dev/null 2>&1; then
-          python3 -W ignore -c "import time; time.sleep($_s_dur)" 2>/dev/null || true
+          python3 -I -W ignore -c "import time; time.sleep($_s_dur)" 2>/dev/null || true
         else
           rerr "sys/sleep: sleep utility unavailable"; return 1
         fi

@@ -1,0 +1,3 @@
+#!/usr/bin/env shimu
+; desc: Manage shimu extensions (install, list, check, remove)
+(load (path/join (sys/home) "ext" "ext.shimu"))

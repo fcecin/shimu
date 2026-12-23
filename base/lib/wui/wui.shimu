@@ -7,8 +7,8 @@
 ;     gfx/*, audio/*, AI CLIs) while the user's browser is the live screen.
 ;   - Zero npm, zero build step, zero innerHTML, zero frontend/backend split.
 ;   - Strictly event-driven (zero polling) over a tiny C99 RFC 6455 WebSocket
-;     bridge (wui_srv.c) compiled & cached on demand (0 bytes added to shimu).
-;   - 37 declarative widgets: full mene operator/monitoring suite (focus-safe
+;     bridge (base/lib/websrv/websrv.c) compiled & cached on demand (0 bytes added to shimu).
+;   - 39 declarative widgets: full mene operator/monitoring suite (focus-safe
 ;     DOM reconciler, live Canvas timeseries, pan/zoom SVG netgraph, sortable/
 ;     paged tables) + desktop evolutions (split, modal, tree, image, sandbox,
 ;     keyboard shortcuts, light/dark OKLCH themes, in-memory /asset/* routes).
@@ -371,7 +371,7 @@
       "theme"        (fn () (get st "theme"))
       "closed?"  (fn () (get st "closed")))))
 
-; ---- Companion Server Discovery, Compilation & Caching ---------------------
+; ---- Companion Server Discovery, Compilation & Caching (delegates to base/lib/websrv/) ----
 
 (def _wui-self-dir
   (let ((sd (sys/script-dir)))
@@ -380,96 +380,46 @@
 (defn _wui-base-dir ()
   (let ((home (try (sys/home) (catch _ ""))))
     (cond
-      ((and (> (str/len _wui-self-dir) 0) (fs/file? (path/join _wui-self-dir "wui_srv.c")))
+      ((and (> (str/len _wui-self-dir) 0) (fs/dir? (path/join _wui-self-dir "web")))
        _wui-self-dir)
       ((and (str? home) (> (str/len home) 0)
-            (fs/file? (path/join home "base" "lib" "wui" "wui_srv.c")))
+            (fs/dir? (path/join home "base" "lib" "wui" "web")))
        (path/join home "base" "lib" "wui"))
-      ((fs/file? "base/lib/wui/wui_srv.c") (path/abs "base/lib/wui"))
-      (else (error "wui: base/lib/wui/wui_srv.c not found")))))
+      ((fs/dir? "base/lib/wui/web") (path/abs "base/lib/wui"))
+      (else (error "wui: base/lib/wui/web directory not found")))))
 
-(defn _wui-in-shared-tmp? (p)
-  (let ((s (str/replace (path/norm p) "\\" "/")))
-    (or (= s "/tmp") (str/starts-with? s "/tmp/")
-        (= s "/var/tmp") (str/starts-with? s "/var/tmp/")
-        (= s "/private/tmp") (str/starts-with? s "/private/tmp/")
-        (= s "/dev/shm") (str/starts-with? s "/dev/shm/"))))
+(def _wui-websrv-mod nil)
 
-(defn _wui-cache-dir ()
-  (let ((xdg (env/get "XDG_CACHE_HOME" ""))
-        (h   (env/get "HOME" (env/get "USERPROFILE" ""))))
-    (let ((dir (cond
-                 ((and (path/abs? xdg) (not (_wui-in-shared-tmp? xdg)))
-                  (path/join xdg "shimu" "wui"))
-                 ((and (path/abs? h) (not (_wui-in-shared-tmp? h)))
-                  (path/join h ".cache" "shimu" "wui"))
-                 (else (fs/mktemp "shimu_wui_cache_" true)))))
-      (fs/mkdir dir)
-      dir)))
+(defn _wui-get-websrv! ()
+  (when (nil? _wui-websrv-mod)
+    (let ((bdir (_wui-base-dir))
+          (wp (path/join (path/dirname bdir) "websrv" "websrv.shimu")))
+      (when (not (fs/file? wp))
+        (error (str "wui: base/lib/websrv/websrv.shimu not found at " wp)))
+      (import wp "_websrv")
+      (set! _wui-websrv-mod (map "ensure_server" _websrv/ensure-server
+                                 "open_window"   _websrv/open-window
+                                 "stop_procs"    _websrv/stop-procs!))))
+  _wui-websrv-mod)
+
+(defn base-dir () (_wui-base-dir))
 
 (defn ensure-server ()
-  (let ((bdir (_wui-base-dir))
-        (src-path (path/join bdir "wui_srv.c"))
-        (os-tag (sys/os))
-        (cdir (_wui-cache-dir)))
-    (cc/build (map
-      "src"       src-path
-      "cache"     "wui_srv"
-      "cache_dir" cdir
-      "opt"       "-O2"
-      "std"       "c99"
-      "libs"      (if (= os-tag "windows") (list "ws2_32") (list))
-      "defines"   (if (= os-tag "windows") (list) (list "_POSIX_C_SOURCE=200809L"))))))
+  ((get (_wui-get-websrv!) "ensure_server")))
 
 ; ---- Frameless Browser Desktop Window Launcher -----------------------------
 
-(defn _wui-find-chromium ()
-  (let ((os-tag (sys/os)))
-    (cond
-      ((= os-tag "macos")
-       (let ((cands (list
-               "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-               "/Applications/Chromium.app/Contents/MacOS/Chromium"
-               "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
-               "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"))
-             (found nil))
-         (for (p cands) (when (and (nil? found) (fs/file? p)) (set! found p)))
-         found))
-      ((= os-tag "windows")
-       (let ((cands (list "msedge" "chrome" "brave" "chromium")) (found nil))
-         (for (b cands)
-           (when (nil? found)
-             (let ((w (sys/which b))) (when (str? w) (set! found w)))))
-         found))
-      (else
-       (let ((cands (list "chromium" "chromium-browser" "google-chrome" "google-chrome-stable"
-                          "brave-browser" "microsoft-edge" "microsoft-edge-stable"))
-             (found nil))
-         (for (b cands)
-           (when (nil? found)
-             (let ((w (sys/which b))) (when (str? w) (set! found w)))))
-         found)))))
+(defn open-window (url width height app-mode profile-dir)
+  ((get (_wui-get-websrv!) "open_window") url width height app-mode profile-dir))
 
 (defn _wui-open-window (url width height app-mode profile-dir)
-  (let ((cr (if app-mode (_wui-find-chromium) nil)))
-    (if (str? cr)
-      (let ((args (list (str "--app=" url)
-                        (str "--window-size=" width "," height)
-                        "--no-first-run"
-                        "--no-default-browser-check"
-                        "--new-window")))
-        (when (and (str? profile-dir) (> (str/len profile-dir) 0))
-          (set! args (push args (str "--user-data-dir=" profile-dir))))
-        (if (= (sys/os) "windows")
-          (try (proc/run (concat (list "cmd" "/c" "start" "" cr) args) (map "timeout_ms" 4000))
-               (catch _ (try (ui/open url) (catch _ nil))))
-          (try (proc/run (concat (list "sh" "-c" "\"$@\" >/dev/null 2>&1 &" "_" cr) args) (map "timeout_ms" 4000))
-               (catch _ (try (ui/open url) (catch _ nil))))))
-      (try (ui/open url) (catch _ nil)))))
+  (open-window url width height app-mode profile-dir))
 
 ; ---- Event-Driven WebSocket Application Host (Zero Polling) ----------------
 
 (defn _wui-write-srv (srv line)
+  (when (or (not (str? line)) (str/contains? line "\n") (str/contains? line "\r"))
+    (error "wui: illegal newline in websrv command"))
   (try (proc/write srv (str line "\n") 5000) (catch _ false)))
 
 (defn app (spec)
@@ -505,7 +455,9 @@
                         (fs/mktemp "shimu_wui_up_" true)))
           (upload-dir (if (nil? auto-updir) user-updir auto-updir))
           (prof-dir   (if (and want-open app-mode) (fs/mktemp "shimu_wui_prof_" true) nil))
-          (srv        nil))
+          (srv        nil)
+          (reg-id     "")
+          (reg-unreg  nil))
       (try
         (do
           (when (str? upload-dir) (fs/mkdir upload-dir))
@@ -513,12 +465,13 @@
                             "--root" web-dir
                             "--upload-dir" upload-dir
                             "--max-upload-mb" (to-str max-up-mb)
-                            "--token" token
+                            "--token-stdin"
                             "--host" host
                             "--port" (to-str req-port)
                             "--grace-ms" (to-str grace-ms))))
-            (when keep-alive (set! argv (push argv "--keep-alive")))
-            (set! srv (proc/spawn argv (map "stderr" "null"))))
+            (when keep-alive (set! argv (concat argv (list "--keep-alive" "--reusable-auth"))))
+            (set! srv (proc/spawn argv (map "stderr" "null")))
+            (_wui-write-srv srv (str "TOKEN " token)))
           (let ((st (map "model" nil "running" true "clients" 0
                          "title" title "subtitle" subtitle "theme" theme "shortcuts" shortcuts
                          "pushed" false))
@@ -579,22 +532,43 @@
 
         (defn stop-app ()
           (set! st (assoc st "running" false))
-          (_wui-write-srv srv "QUIT"))
+          (_wui-write-srv srv "STOP"))
 
             ; Wait for READY <port>
             (let ((rline (proc/read-line srv 10000)))
               (when (or (nil? rline) (not (str/starts-with? rline "READY ")))
-                (error (str "wui/app: wui_srv failed to start: " (to-str rline))))
+                (error (str "wui/app: websrv failed to start: " (to-str rline))))
               (set! actual-port (to-int (str/trim (str/slice rline 6)))))
 
             ; Run init() with live context so initial wui/asset! calls register before first client
             (when (fn? init-fn)
               (with-ctx (fn () (let ((m0 (init-fn))) (set! st (assoc st "model" m0))))))
 
-            (let ((auth-url (str "http://" host ":" actual-port "/auth?t=" token))
-                  (base-url (str "http://" host ":" actual-port "/"))
-                  (ws-url   (str "ws://" host ":" actual-port "/ws?t=" token)))
-              (if want-open
+              (let ((auth-url (str "http://" host ":" actual-port "/auth?t=" token))
+                    (base-url (str "http://" host ":" actual-port "/"))
+                    (ws-url   (str "ws://" host ":" actual-port "/ws?t=" token))
+                    (do-reg   (get spec "register" true))
+                    (reg-opts (if (str? (get spec "run_dir" nil)) (map "run_dir" (get spec "run_dir")) (map))))
+                (when do-reg
+                  (let ((pp (path/join (path/dirname bdir) "proc" "proc.shimu")))
+                    (when (fs/file? pp)
+                      (try
+                        (do
+                          (import pp "_wui_pr")
+                          (let ((rec (_wui_pr/register!
+                                       (map "app" (get spec "name" title)
+                                            "title" title
+                                            "kind" "wui"
+                                            "host" host
+                                            "port" actual-port
+                                            "url" auth-url
+                                            "base_url" base-url
+                                            "opened_once" want-open)
+                                       reg-opts)))
+                            (set! reg-id (get rec "id" ""))
+                            (set! reg-unreg (fn () (try (_wui_pr/unregister! reg-id reg-opts) (catch _ nil))))))
+                        (catch _ nil)))))
+                (if want-open
                 (do
                   (eprintln (str "wui: " title " -> " base-url))
                   (_wui-open-window auth-url width height app-mode prof-dir))
@@ -606,9 +580,9 @@
                                  "url" auth-url "base_url" base-url "ws_url" ws-url
                                  "upload_dir" upload-dir "stop" stop-app)))))
 
-              ; Clean shutdown on SIGINT / SIGTERM
-              (try (sys/trap "INT"  (fn (_) (stop-app))) (catch _ nil))
-              (try (sys/trap "TERM" (fn (_) (stop-app))) (catch _ nil))
+              ; Clean <50ms shutdown on SIGINT / SIGTERM (throw sentinel to unwind blocking poll immediately)
+              (try (sys/trap "INT"  (fn (_) (stop-app) (error "__WUI_SIG__"))) (catch _ nil))
+              (try (sys/trap "TERM" (fn (_) (stop-app) (error "__WUI_SIG__"))) (catch _ nil))
 
               ; Main event-driven loop: blocks inside proc/read-line with zero CPU polling
               (let ((last-tick (sys/mono-ms)))
@@ -621,9 +595,11 @@
                         (line
                           (try (proc/read-line srv read-ms)
                                (catch e
-                                 (if (= (to-str e) "proc/read-line: timeout")
-                                   "__TIMEOUT__"
-                                   (error e))))))
+                                 (let ((es (to-str e)))
+                                   (cond
+                                     ((= es "__WUI_SIG__") nil)
+                                     ((= es "proc/read-line: timeout") "__TIMEOUT__")
+                                     (else (error e))))))))
                     (cond
                       ((nil? line)
                        (set! st (assoc st "running" false)))
@@ -703,15 +679,13 @@
               (try (on-close (get st "model")) (catch _ nil)))
             (get st "model")))
         (finally
+          (when (fn? reg-unreg) (try (reg-unreg) (catch _ nil)))
           (try (sys/trap "INT" "default") (catch _ nil))
           (try (sys/trap "TERM" "default") (catch _ nil))
           (when (not (nil? srv))
-            (_wui-write-srv srv "QUIT")
-            (try (proc/close-stdin srv) (catch _ nil))
-            (let ((wr (try (proc/wait srv 1500) (catch _ (map "timed_out" true)))))
-              (when (get wr "timed_out" false)
-                (try (proc/kill srv "KILL") (catch _ nil))
-                (try (proc/wait srv 1000) (catch _ nil)))))
+            ((get (_wui-get-websrv!) "stop_procs")
+             (list (map "handle" srv "stop_cmd" "STOP" "close_stdin" true "term" true))
+             35))
           (when (and (str? auto-updir) (fs/dir? auto-updir))
             (try (fs/rm auto-updir) (catch _ nil)))
           (when (and (str? prof-dir) (fs/dir? prof-dir))

@@ -1,0 +1,1222 @@
+; ============================================================================
+; base/lib/ces/lib/service.shimu — Permanent Compute Services, Declarative
+;                                  Service Spec (`ces/ensure-service!`) & Aliases
+;
+; Wrappers for Compute Services over persistent `cesh rpc` (with transparent
+; CLI fallback for older `cesh` binaries or mocked CLI test runners).
+;
+; Invariants:
+;   - A target is "/zone/path", "rel@user", "@user/rel" or "@name". A bare name
+;     is refused by valid-service-target?, because `cesh` reads digits as a pid.
+;   - Compute fees stop at a reserve of 24 hours of shell rent. The deposit of
+;     a new service is always above that reserve, so its first call can wake it.
+;   - A reply from a server is remote text. Only known fields pass, with a limit
+;     on their length and with no control characters.
+;   - Slice 1b protocol truth: RESOLVE returns `runningCodeSha256`, `canWake`,
+;     and `lowBalance`. `ces/ensure-service!` verifies `runningCodeSha256` when
+;     online (catching `--no-restart` mismatches) and repairs/skips `canWake:false`
+;     services without waking them.
+;   - Both built-in organelles and userland apps deploy through ONE universal
+;     declarative Service Spec (`ces/ensure-service!`) and record unified upkeep
+;     units in `colonies.json`.
+;   - `ces/service-destroy!` cleans up the entire upkeep unit (colony entry,
+;     alias note, linked service-scoped pins, and keepalive timestamp).
+; ============================================================================
+
+(def CES_SERVICE_SHELL_BYTES    4096)       ; a service pays rent for this shell
+(def CES_SERVICE_MIN_DEPOSIT    10000000)
+(def CES_SERVICE_MAX_DEPOSIT    100000000)
+(def CES_SERVICE_CODE_DEPOSIT   5000000)    ; rent of one code image in /h/<key>/code/
+; A cold wake takes approximately 20 ms, and some servers charge for the memory of an idle run
+(def CES_SERVICE_IDLE_SLEEP_S   30)
+(def CES_SERVICE_RECHECK_S      21600)      ; time between two checks of an endpoint without services
+(def CES_SERVICE_HEALS_PER_HOUR 3)          ; max automatic revive deposits per service per hour
+(def CES_SERVICE_MIN_KEEPALIVE_S 3600)      ; min interval between pilot keepalive calls
+(def CES_SERVICE_DEF_KEEPALIVE_S 21600)     ; default 6h interval for durable own:* KV renewal
+
+; ---- Targets & URLs ----
+
+(defn ces/valid-service-target? (t)
+  (if (or (not (ces-safe-arg? t)) (> (str/len t) 512)
+          (not (or (str/starts-with? t "/") (str/contains? t "@"))))
+    false
+    (let ((bs (str/to-bytes t)) (ok true) (i 0))
+      (while (and (< i (len bs)) ok)
+        (when (or (< (nth bs i) 33) (> (nth bs i) 126)) (set! ok false))
+        (set! i (+ i 1)))
+      ok)))
+
+(defn _ces-valid-ascii-arg? (t max-len)
+  (if (or (not (ces-safe-arg? t)) (> (str/len t) max-len))
+    false
+    (let ((bs (str/to-bytes t)) (ok true) (i 0))
+      (while (and (< i (len bs)) ok)
+        (when (or (< (nth bs i) 33) (> (nth bs i) 126)) (set! ok false))
+        (set! i (+ i 1)))
+      ok)))
+
+(defn ces/service-target (name wallet)
+  ; Expand a bare name to a service in the home zone of this wallet
+  (cond
+    ((ces/valid-service-target? name) name)
+    ((and (ces/valid-handle? name) (not (ces-all-digits? name)))
+     (str "/h/" (get wallet "pubkey") "/" name))
+    (else (error (str "ces: invalid service target '" name "' (use name, /zone/path, name@user, or @name)")))))
+
+(defn _ces-user-target-rel (target)
+  ; "rel" of "rel@user" or "@user/rel", or nil for each other target
+  (let ((at (str/index-of target "@")) (slash (str/index-of target "/")))
+    (cond
+      ((and (= at 0) (> slash 1)) (str/slice target (+ slash 1) (str/len target)))
+      ((and (> at 0) (< slash 0)) (str/slice target 0 at))
+      (else nil))))
+
+(defn _ces-lookup-service-alias (ep target o)
+  (let ((direct (ces-str (get o "service_alias" ""))))
+    (if (ces/valid-handle? direct)
+      direct
+      (let ((cols (if (map? (get o "colonies" nil)) (get o "colonies") (ces/load-colonies o)))
+            (nep (ces-norm-ep ep))
+            (found "") (ks (keys cols)) (i 0))
+        (while (and (< i (len ks)) (= found ""))
+          (let ((c (get cols (nth ks i))))
+            (when (and (map? c) (= (get c "mode" "") "service")
+                       (= (ces-norm-ep (ces-str (get c "endpoint" ""))) nep)
+                       (or (= (get c "remote" "") target) (= (get c "alias" "") target)))
+              (let ((sa (ces-str (get c "service_alias" ""))))
+                (when (ces/valid-handle? sa) (set! found sa)))))
+          (set! i (+ i 1)))
+        found))))
+
+(defn _ces-ep-web-gateway (ep o)
+  (if (not (map? o))
+    ""
+    (let ((nep (ces-norm-ep ep)))
+      (if (has? o "web_gateway")
+        (ces/valid-web-gateway nep (get o "web_gateway"))
+        (let ((mesh (if (map? (get o "mesh" nil))
+                      (get o "mesh")
+                      (ces/load-mesh o)))
+              (eff-mesh (if (has? mesh nep)
+                          mesh
+                          (let ((ce (get (ces/load-cache o) nep nil)))
+                            (if (map? ce) (assoc mesh nep ce) mesh)))))
+          (_ces-ep-unique-web-gateway nep eff-mesh))))))
+
+(defn ces/service-url (ep target & opts-arg)
+  ; Browser URL of a service using the server's advertised `webGateway` capability, or "" when
+  ; that CES server does not advertise an HTTPS gateway. Works identically for any host and port.
+  ; When opts are passed and a recorded `service:` alias exists, returns the clean alias URL.
+  ; The gateway has no form for "@user/a/b". Use the path of that service.
+  (let ((has-o (and (> (len opts-arg) 0) (map? (nth opts-arg 0))))
+        (o (if has-o (nth opts-arg 0) nil))
+        (gw (_ces-ep-web-gateway ep o))
+        (eff-target (if (and has-o (> (len (keys o)) 0))
+                      (let ((sa (_ces-lookup-service-alias ep target o)))
+                        (if (> (str/len sa) 0) (str "@" sa) target))
+                      target)))
+    (if (or (= gw "") (not (ces/valid-service-target? eff-target))
+            (str/contains? (ces-str (_ces-user-target-rel eff-target)) "/"))
+      ""
+      (let ((slash (str/index-of eff-target "/"))
+            (canon (cond
+                     ((and (str/starts-with? eff-target "@") (> slash 1))
+                      (str (str/slice eff-target (+ slash 1) (str/len eff-target)) "@" (str/slice eff-target 1 slash)))
+                     ((str/starts-with? eff-target "@") (str/slice eff-target 1 (str/len eff-target)))
+                     (else eff-target))))
+        (str gw "/service/"
+             (str/replace (url/encode canon) "%40" "@") "/")))))
+
+(defn ces-service-preferred-url (ep remote handle app cols & opts-arg)
+  ; Prefer clean URL forms without exposing raw /h/<64-hex>/... hashes:
+  ; 1) bare @alias target, 2) recorded service: alias in colonies.json,
+  ; 3) @handle/<app> -> <app>@<handle>, 4) raw remote path fallback.
+  (let ((o (if (and (> (len opts-arg) 0) (map? (nth opts-arg 0))) (nth opts-arg 0) (map)))
+        (url-o (assoc o "colonies" cols)))
+    (cond
+      ((str/starts-with? remote "@") (ces/service-url ep remote url-o))
+      (else
+       (let ((sa (_ces-lookup-service-alias ep remote url-o)))
+         (cond
+           ((> (str/len sa) 0) (ces/service-url ep (str "@" sa) url-o))
+           ((and (> (str/len handle) 0) (> (str/len app) 0) (not (str/contains? app "/")))
+            (ces/service-url ep (str "@" handle "/" app) url-o))
+           (else (ces/service-url ep remote url-o))))))))
+
+(defn ces-fediverse-service-url (ep remote handle app cols & opts-arg)
+  ; Clean browser URL for Layer 1 Fediverse @user@host[:port]/<app> using the server's advertised
+  ; webGateway capability (any host, any port; "" when that server has no HTTPS gateway).
+  (let ((o (if (and (> (len opts-arg) 0) (map? (nth opts-arg 0))) (nth opts-arg 0) (map)))
+        (url-o (assoc o "colonies" cols))
+        (gw (_ces-ep-web-gateway ep url-o)))
+    (if (= gw "")
+      ""
+      (let ((sa (_ces-lookup-service-alias ep remote url-o))
+            (sa-url (if (> (str/len sa) 0) (ces/service-url ep (str "@" sa) url-o) "")))
+        (if (> (str/len sa-url) 0)
+          sa-url
+          (if (or (= handle "") (= app "") (str/contains? app "/"))
+            ""
+            (str gw "/@" (url/encode handle) "/" (url/encode app) "/")))))))
+
+; ---- Money ----
+
+(defn ces/service-reserve (rates)
+  ; Raw credits that compute fees never take from the wallet (24 hours of shell rent)
+  (* CES_SERVICE_SHELL_BYTES
+     (ces-clamp-rate (get rates "feeFileRent" 1500) 0 CES_MAX_FEE_FILE_RENT 1500)))
+
+(defn _ces-service-run-cost (rates)
+  ; Compute cost of one wake and one idle interval, for a 128 KiB isolate
+  (let ((rss (ces-clamp-rate (get rates "feeComputeRssByteDay" 17715) 0 CES_MAX_FEE_RSS_DAY 17715)))
+    (* (/ (* 131072 rss) 86400) CES_SERVICE_IDLE_SLEEP_S)))
+
+(defn ces/service-floor (rates)
+  ; Smallest wallet balance that can pay for a wake
+  (+ (ces/service-reserve rates) 2000000))
+
+(defn _ces-service-low-mark (rates)
+  (+ (ces/service-reserve rates) (max 2000000 (* 2 (_ces-service-run-cost rates)))))
+
+(defn ces/service-low? (balance rates)
+  (< balance (_ces-service-low-mark rates)))
+
+(defn ces/calc-service-deposit (rates)
+  ; Always above the low mark, also on an expensive server. If not, a service is low
+  ; immediately after a full deposit, and the pilot pays at each check.
+  (let ((r (if (map? rates) rates (map))))
+    (max CES_SERVICE_MIN_DEPOSIT (+ (_ces-service-low-mark r) 1000000)
+         (min CES_SERVICE_MAX_DEPOSIT
+              (+ (ces/service-reserve r) 4000000 (* 20 (_ces-service-run-cost r)))))))
+
+(defn _ces-code-day-rent (size rates)
+  ; Rent of a code image for one day at the current price, or 0 when the price is not known.
+  ; The price follows the use of the file store (`fileRentBp`, 10000 = full price).
+  (if (has? rates "fileRentBp")
+    (/ (* size (ces-clamp-rate (get rates "feeFileRent" 1500) 0 CES_MAX_FEE_FILE_RENT 1500)
+          (ces-clamp-rate (get rates "fileRentBp") 1 10000 10000))
+       10000)
+    0))
+
+(defn ces-code-top-up (size balance rates)
+  ; Raw credits that a code image needs now, or 0. The image must live longer than the time
+  ; between two pilot checks, because a service cannot wake without it.
+  (let ((day (_ces-code-day-rent size rates))
+        (rent (ces-clamp-rate (get rates "feeFileRent" 1500) 0 CES_MAX_FEE_FILE_RENT 1500))
+        (low (max day (min 3000000 (/ (* size rent) 8)))))
+    (if (< balance low) (max CES_SERVICE_CODE_DEPOSIT (- (* 2 day) balance)) 0)))
+
+; ---- Low-Level Compute Call (RPC with zero temp files + CLI fallback) ----
+
+(defn ces-compute-call (ep target tip-raw memo wallet mesh & opts-arg)
+  ; `target` is a pid of a running instance or a service target. A service wakes on the call.
+  ; Over cesh rpc, returns structured `err_code` and `pre_exec` directly without temp files.
+  (let ((o (ces-opts opts-arg))
+        (m (get mesh ep (map)))
+        (memo-s (if (str? memo) memo (to-str memo)))
+        (to (get o "timeout_ms" 15000)))
+    (if (ces/rpc-available?)
+      (let ((extra (map "memo" memo-s "value" tip-raw)))
+        (if (int? target)
+          (set! extra (assoc extra "pid" target))
+          (set! extra (assoc extra "target" (to-str target))))
+        (let ((r (ces/rpc-call "compute_call"
+                   (ces-rpc-server-params ep m (get wallet "path") true extra)
+                   to)))
+          (if (get r "ok" false)
+            (let ((res (get r "result" (map)))
+                  (rep (get res "reply" nil))
+                  (b64 (ces-str (get res "reply_b64" "")))
+                  (out (if (str? rep)
+                         rep
+                         (try (str/from-bytes (b64/decode-bytes b64)) (catch _ "")))))
+              (map "ok" true "out" out "reply_b64" b64))
+            (map "ok" false
+                 "err" (ces-rpc-err-str r)
+                 "err_code" (ces-rpc-err-code r)
+                 "pre_exec" (ces-rpc-pre-exec? r)
+                 "timed_out" (= (ces-rpc-err-code r) "TIMEOUT")))))
+      (let ((use-file (or (> (str/len memo-s) 1024) (str/contains? memo-s "\n") (str/contains? memo-s "\r")))
+            (run-call (fn (in-spec)
+                        (let ((args (concat (ces-server-args ep m (get wallet "path") true)
+                                            (list "compute" "call" (to-str target) (to-str tip-raw) "--in" in-spec)))
+                              (r (ces/run-cesh args (map "timeout_ms" to "stdin" ""))))
+                          (if (= (get r "code" 1) 0)
+                            (map "ok" true "out" (get r "out" ""))
+                            (map "ok" false "err" (str (get r "err" "") (get r "out" ""))
+                                 "timed_out" (get r "timed_out" false)))))))
+        (if use-file
+          ; Use --in file:<tmp> for large or multiline memos (avoids Windows 32 KiB argv cap & /proc/cmdline leak)
+          (let ((tmp (fs/mktemp "shimu_ces_call_")))
+            (try
+              (do
+                (fs/write-atomic tmp memo-s "0600")
+                (let ((res (run-call (str "file:" tmp))))
+                  (try (fs/rm tmp) (catch _ nil))
+                  res))
+              (catch e
+                (try (fs/rm tmp) (catch _ nil))
+                (error e))))
+          (run-call (str "text:" memo-s)))))))
+
+; ---- `cesh compute service` / `cesh rpc` Service Driver ----
+
+(def _CES_SERVICE_STRS
+  (list "state" "path" "codePath" "codeSha256" "runningCodeSha256" "ownerPubkey" "programPubkey" "wakePolicy" "tier" "redirect"))
+(def _CES_SERVICE_INTS
+  (list "pid" "balance" "startedAtUs" "idleSleepS" "memMax" "rssBytes" "costDebited" "refunded"))
+(def _CES_SERVICE_BOOLS
+  (list "exists" "isService" "acceptsConn" "stopped" "wasRunning" "destroyed" "canWake" "lowBalance"))
+
+(defn ces-clean-service (j)
+  ; Keep only the known fields of a server reply
+  (let ((out (map)))
+    (for (k _CES_SERVICE_STRS)
+      (when (has? j k)
+        (let ((v (ces/safe-text (ces-str (get j k "")) true)))
+          (set! out (assoc out k (str/slice v 0 (min 512 (str/len v))))))))
+    (for (k _CES_SERVICE_INTS)
+      (when (has? j k) (set! out (assoc out k (max 0 (ces-to-int (get j k) 0))))))
+    (for (k _CES_SERVICE_BOOLS)
+      (when (has? j k) (set! out (assoc out k (= (get j k) true)))))
+    out))
+
+(defn _ces-service-verbs-missing? (raw)
+  ; An older `cesh` prints its help or a conversion error for the service verbs
+  (and (not (str/contains? raw "CES_ERROR_"))
+       (or (str/contains? raw "SUBCOMMANDS") (str/contains? raw "not expected")
+           (str/contains? raw "Could not convert"))))
+
+(defn ces-parse-service-reply (r)
+  ; Give {ok:true, reply} or {ok:false, err, unsupported, timed_out}
+  (let ((raw (str (get r "err" "") (get r "out" "")))
+        (j (ces-parse-json-safe (get r "out" "")))
+        ; `resolve` gives exit 1 and valid JSON when the target does not exist
+        (ok (or (and (= (get r "code" 1) 0) (or (map? j) (list? j)))
+                (and (map? j) (has? j "exists")))))
+    (if ok
+      (map "ok" true "reply" (if (list? j)
+                               (list/map ces-clean-service (list/filter map? (list/slice j 0 (min 256 (len j)))))
+                               (ces-clean-service j)))
+      (map "ok" false "err" (str/trim raw)
+           "timed_out" (get r "timed_out" false)
+           "unsupported" (_ces-service-verbs-missing? raw)))))
+
+(defn _ces-rpc-service-reply (r)
+  (if (get r "ok" false)
+    (map "ok" true "reply" (ces-clean-service (get r "result" (map))))
+    (let ((code (ces-rpc-err-code r)))
+      (map "ok" false
+           "err" (ces-rpc-err-str r)
+           "err_code" code
+           "pre_exec" (ces-rpc-pre-exec? r)
+           "timed_out" (= code "TIMEOUT")
+           "unsupported" (or (= code "UNKNOWN_METHOD") (= code "UNSUPPORTED"))))))
+
+(defn _ces-service-argv (ep args wallet mesh)
+  (concat (ces-server-args ep (get mesh ep (map)) (get wallet "path") true)
+          (list "compute" "service") args))
+
+(defn ces-service-cmd (ep args wallet mesh & opts-arg)
+  (let ((o (ces-opts opts-arg)))
+    (ces-parse-service-reply
+      (ces/run-cesh (_ces-service-argv ep args wallet mesh)
+                    (map "timeout_ms" (get o "timeout_ms" 15000) "stdin" "")))))
+
+(defn _ces-connection-lost? (r)
+  (and (not (get r "ok" false))
+       (or (= (get r "err_code" "") "CONNECTION_LOST")
+           (str/contains? (get r "err" "") "CES_ERROR_CONNECTION_LOST"))))
+
+(defn _ces-server-answers-compute? (ep wallet mesh)
+  (if (ces/rpc-available?)
+    (get (ces/rpc-call "compute_ps"
+           (ces-rpc-server-params ep (get mesh ep (map)) (get wallet "path") true) 8000)
+         "ok" false)
+    (= (get (ces/run-cesh (concat (ces-server-args ep (get mesh ep (map)) (get wallet "path") true)
+                                  (list "compute" "ps"))
+                          (map "timeout_ms" 8000 "stdin" ""))
+            "code" 1) 0)))
+
+(defn _ces-all-lost? (replies)
+  (and (> (len replies) 0) (= (len (list/filter _ces-connection-lost? replies)) (len replies))))
+
+(defn ces-service-resolve (ep targets wallet mesh)
+  ; Resolve many targets on one server in one parallel burst. Give a list of parsed replies.
+  (let ((m (get mesh ep (map)))
+        (ask (fn ()
+               (if (ces/rpc-available?)
+                 (list/map _ces-rpc-service-reply
+                   (ces/rpc-batch
+                     (list/map (fn (t)
+                                 (map "method" "service_resolve"
+                                      "params" (ces-rpc-server-params ep m (get wallet "path") true (map "target" t))
+                                      "timeout_ms" 10000))
+                               targets)
+                     10000))
+                 (list/map ces-parse-service-reply
+                   (ces/run-cesh-batch
+                     (list/map (fn (t) (_ces-service-argv ep (list "resolve" t) wallet mesh)) targets)
+                     (map "timeout_ms" 10000 "max_jobs" 8))))))
+        (out (ask)))
+    ; An older server ends the channel at a service verb each time, and its other compute verbs
+    ; still answer. A network fault can also end a channel one time, so ask again.
+    (if (not (and (_ces-all-lost? out) (_ces-server-answers-compute? ep wallet mesh)))
+      out
+      (let ((again (ask)))
+        (if (_ces-all-lost? again)
+          (list/map (fn (r) (assoc r "unsupported" true "server_old" true)) again)
+          again)))))
+
+(defn ces-service-resolve-mesh (eps remote wallet mesh)
+  ; Resolve one service target across many endpoints in ONE parallel burst (RPC with CLI fallback).
+  (if (= (len eps) 0)
+    (list)
+    (if (ces/rpc-available?)
+      (list/map _ces-rpc-service-reply
+        (ces/rpc-batch
+          (list/map (fn (ep)
+                      (map "method" "service_resolve"
+                           "params" (ces-rpc-server-params ep (get mesh ep (map)) (get wallet "path") true (map "target" remote))
+                           "timeout_ms" 10000))
+                    eps)
+          10000))
+      (list/map ces-parse-service-reply
+        (ces/run-cesh-batch
+          (list/map (fn (ep) (_ces-service-argv ep (list "resolve" remote) wallet mesh)) eps)
+          (map "timeout_ms" 10000 "max_jobs" 8))))))
+
+(defn _ces-service-err (r ep)
+  (cond
+    ((get r "unsupported" false)
+     (str "Compute Services are not available on " ep " (update cesh or the server)"))
+    ((_ces-connection-lost? r)
+     (str (get r "err") " (a server without Compute Services does this)"))
+    (else (get r "err" ""))))
+
+; ---- Endpoints without Services ----
+
+(defn ces-services-off? (ep mesh)
+  (let ((ts (ces-to-int (get (get mesh ep (map)) "services_off_s" 0) 0)))
+    (and (> ts 0) (< (- (sys/time) ts) CES_SERVICE_RECHECK_S))))
+
+(defn ces-mark-services-off! (ep o)
+  (ces-update-json! "cache.json" (map)
+    (fn (m) (if (map? (get m ep nil)) (assoc m ep (assoc (get m ep) "services_off_s" (sys/time))) m)) o))
+
+; ---- Local Record of Services & Upkeep Units (colonies.json) ----
+; Named / personal services use key "ep|service|path"; canonical organelles use "ep|svc|sha8".
+; The pilot pays only for owned services whose upkeep is enabled.
+
+(defn _ces-service-key (ep path) (str ep "|service|" path))
+
+(defn _ces-record-fields (info)
+  (let ((pid (get info "pid" 0)) (out (map "verified_s" (sys/time))))
+    (for (k (list "state" "tier" "wakePolicy" "programPubkey" "codePath" "codeSha256"))
+      (when (has? info k) (set! out (assoc out k (get info k)))))
+    (when (has? info "codePath") (set! out (assoc out "code_path" (get info "codePath"))))
+    (when (has? info "codeSha256") (set! out (assoc out "sha256" (get info "codeSha256"))))
+    (when (has? info "pid") (set! out (assoc out "pid" (if (> pid 0) pid nil))))
+    out))
+
+(defn ces-merge-colony-rec! (colony-key rec o)
+  ; Preserve concurrent pilot last_topup_s, heals, service_alias, and upkeep_cfg inside state.lock.
+  ; When `no_upkeep` is set (e.g., read-only Lichen calls), preserve existing upkeep/upkeep_cfg instead of disabling funding!
+  (let ((no-up (= (get o "no_upkeep" false) true)))
+    (ces-update-json! "colonies.json" (map)
+      (fn (c)
+        (let ((cur (get c colony-key nil))
+              (prev-tu (if (map? cur) (ces-to-int (get cur "last_topup_s" 0) 0) 0))
+              (new-tu  (ces-to-int (get rec "last_topup_s" 0) 0))
+              (best-tu (max prev-tu new-tu)))
+          (when (map? cur)
+            (when (and (has? cur "heals") (not (has? rec "heals")))
+              (set! rec (assoc rec "heals" (get cur "heals"))))
+            (when (and (> (str/len (ces-str (get cur "service_alias" ""))) 0)
+                       (= (str/len (ces-str (get rec "service_alias" ""))) 0))
+              (set! rec (assoc rec "service_alias" (get cur "service_alias"))))
+            (when (and no-up (has? cur "upkeep"))
+              (set! rec (assoc rec "upkeep" (get cur "upkeep"))))
+            (when (and no-up (map? (get cur "upkeep_cfg" nil)))
+              (set! rec (assoc rec "upkeep_cfg" (get cur "upkeep_cfg")))))
+          ; An upgrade changes the hash in the key. Remove any older record of the same service path on the same ep.
+          (when (= (get rec "mode" "") "service")
+            (for (k (keys c))
+              (when (not (= k colony-key))
+                (let ((other (get c k)))
+                  (when (and (map? other) (= (get other "remote" "") (get rec "remote"))
+                             (= (get other "endpoint" "") (get rec "endpoint")))
+                    (when (and (has? other "heals") (not (has? rec "heals")))
+                      (set! rec (assoc rec "heals" (get other "heals"))))
+                    (when (and (> (str/len (ces-str (get other "service_alias" ""))) 0)
+                               (= (str/len (ces-str (get rec "service_alias" ""))) 0))
+                      (set! rec (assoc rec "service_alias" (get other "service_alias"))))
+                    (when (and no-up (not (map? cur)) (has? other "upkeep"))
+                      (set! rec (assoc rec "upkeep" (get other "upkeep"))))
+                    (when (and no-up (not (map? cur)) (map? (get other "upkeep_cfg" nil)))
+                      (set! rec (assoc rec "upkeep_cfg" (get other "upkeep_cfg"))))
+                    (set! c (dissoc c k)))))))
+          (assoc c colony-key (if (> best-tu 0) (assoc rec "last_topup_s" best-tu) rec))))
+      o)))
+
+(defn _ces-record-service! (ep path target info o)
+  (let ((up-en (not (get o "no_upkeep" false)))
+        (rec (map "endpoint" ep "service" (path/basename path) "mode" "service" "custom" true "owned" true
+                  "remote" path "alias" target "upkeep" up-en
+                  "upkeep_cfg" (map "enabled" up-en "keepalive_memo" nil
+                                    "keepalive_interval_s" CES_SERVICE_DEF_KEEPALIVE_S "pins" (list))))
+        (f (_ces-record-fields info)))
+    (for (k (keys f)) (set! rec (assoc rec k (get f k))))
+    (ces-merge-colony-rec! (_ces-service-key ep path) rec o)))
+
+(defn _ces-touch-service! (ep path info o)
+  ; Copy a new state to the record, if this service has one
+  (let ((key (_ces-service-key ep path)))
+    (when (has? (ces/load-colonies o) key)
+      (ces-update-json! "colonies.json" (map)
+        (fn (c)
+          (let ((rec (get c key nil)) (f (_ces-record-fields info)))
+            (when (map? rec)
+              (for (k (keys f)) (set! rec (assoc rec k (get f k))))
+              (set! c (assoc c key rec)))
+            c))
+        o))))
+
+(defn _ces-forget-service-unit! (ep path o)
+  ; Clean up the upkeep unit for a destroyed service on `ep` ONLY:
+  ; colony entry (including service_alias note), endpoint-scoped linked pins, and keepalive state.
+  ; Returns `{removed_colonies, unpinned, aliases}` so callers can best-effort clear sub-wallet aliases.
+  (let ((nep (ces-norm-ep ep))
+        (pin-remotes (list))
+        (aliases (list))
+        (removed-keys (list)))
+    (ces-update-json! "colonies.json" (map)
+      (fn (c)
+        (let ((out c))
+          (for (k (keys c))
+            (let ((rec (get c k)))
+              (when (and (map? rec) (= (get rec "mode" "") "service")
+                         (= (ces-norm-ep (ces-str (get rec "endpoint" ""))) nep)
+                         (= (get rec "remote" "") path))
+                (let ((ucfg (get rec "upkeep_cfg" (map)))
+                      (sa (str/lower (ces-str (get rec "service_alias" "")))))
+                  (when (and (> (str/len sa) 0) (not (list/contains? aliases sa)))
+                    (set! aliases (push aliases sa)))
+                  (when (map? ucfg)
+                    (for (pr (ces-list (get ucfg "pins" (list))))
+                      (when (and (str? pr) (> (str/len pr) 0) (not (list/contains? pin-remotes pr)))
+                        (set! pin-remotes (push pin-remotes pr))))))
+                (set! removed-keys (push removed-keys k))
+                (set! out (dissoc out k)))))
+          out))
+      o)
+    (let ((unpinned 0))
+      ; Remove ONLY the destroyed endpoint from linked pins (drop pin when no endpoints remain)
+      (ces-update-json! "pins.json" (list)
+        (fn (pins)
+          (let ((out (list)) (i 0))
+            (while (< i (len pins))
+              (let ((p (nth pins i))
+                    (prem (get p "remote" ""))
+                    (linked (or (list/contains? pin-remotes prem)
+                                (= (get p "service_remote" "") path))))
+                (if (not linked)
+                  (set! out (push out p))
+                  (let ((peps (ces-list (get p "endpoints" (list))))
+                        (kept-eps (list/filter (fn (e) (not (= (ces-norm-ep e) nep))) peps)))
+                    (when (< (len kept-eps) (len peps)) (set! unpinned (+ unpinned 1)))
+                    (when (> (len kept-eps) 0)
+                      (let ((ep-tu (get p "ep_topup_s" (map)))
+                            (ep-at (get p "ep_attempt_s" (map)))
+                            (np (assoc p "endpoints" kept-eps)))
+                        (when (map? ep-tu) (set! np (assoc np "ep_topup_s" (dissoc ep-tu nep))))
+                        (when (map? ep-at) (set! np (assoc np "ep_attempt_s" (dissoc ep-at nep))))
+                        (set! out (push out np)))))))
+              (set! i (+ i 1)))
+            out))
+        o)
+      ; Remove keepalive cooldown entry from upkeep.json if present
+      (let ((kkey (str nep "|keepalive|" path)))
+        (when (fs/file? (path/join (ces/state-dir o) "upkeep.json"))
+          (ces-update-json! "upkeep.json" (map) (fn (u) (dissoc u kkey)) o)))
+      (map "removed_colonies" (len removed-keys) "unpinned" unpinned "aliases" aliases))))
+
+(defn ces-service-locate (target o)
+  ; Give {ep, path} for a target. The local record gives the path of an alias. The endpoint is the
+  ; explicit one, then the one in the local record, then a rendezvous on the target.
+  (let ((want-ep (ces-norm-ep (get o "endpoint" ""))) (eps (map)) (cols (ces/load-colonies o))
+        (stripped (str/lower (ces-strip-at target))))
+    (for (k (keys cols))
+      (let ((c (get cols k)))
+        (when (and (map? c) (= (get c "mode" "") "service")
+                   (or (= (get c "remote" "") target)
+                       (= (get c "alias" "") target)
+                       (and (> (str/len stripped) 0)
+                            (= (str/lower (ces-str (get c "service_alias" ""))) stripped)))
+                   (or (= want-ep "") (= (get c "endpoint" "") want-ep)))
+          (set! eps (assoc eps (get c "endpoint") (get c "remote"))))))
+    (when (> (len (keys eps)) 1)
+      (error (str "ces: " target " is on more than one server. Give one with --ep: " (str/join (list/sort (keys eps)) ", "))))
+    (let ((known (if (= (len (keys eps)) 1) (nth (keys eps) 0) nil)))
+      (map "ep" (ces-pick-compute-ep (if (nil? known) o (assoc o "endpoint" known)) (str "service:" target))
+           "path" (if (nil? known) target (get eps known))))))
+
+; ---- Public Operations ----
+
+(defn _ces-service-op (target need-raw what o f)
+  ; Select the endpoint, pay its fuel, then run `(f ep path wallet mesh)`
+  (let ((wallet (ces/ensure-wallet o))
+        (loc (ces-service-locate (ces/service-target target wallet) o))
+        (path (get loc "path"))
+        (ep (get loc "ep")))
+    (ces/ensure-fuel! ep need-raw (assoc o "action" (str what " " path " on " ep)))
+    (let ((r (f ep path wallet (ces/load-mesh o))))
+      (if (get r "ok" false)
+        (assoc (get r "reply") "ok" true "endpoint" ep "target" path)
+        (map "ok" false "endpoint" ep "target" path
+             "err" (_ces-service-err r ep))))))
+
+(defn ces/service-resolve (target & opts-arg)
+  (let ((o (ces-opts opts-arg)))
+    (_ces-service-op target 1000000 "resolving" o
+      (fn (ep path wallet mesh)
+        (let ((r (nth (ces-service-resolve ep (list path) wallet mesh) 0)) (info (get r "reply" (map))))
+          (if (not (get info "isService" false))
+            r
+            (do
+              (_ces-touch-service! ep path info o)
+              (assoc r "reply" (assoc info "url" (ces/service-url ep (get info "path") o))))))))))
+
+(defn _ces-service-list-eps (o wallet)
+  ; The given endpoint, or each compute peer that has credits for the query
+  (let ((first-ep (ces-pick-compute-ep o "services"))
+        (funded (if (> (str/len (get o "endpoint" "")) 0)
+                  (list)
+                  (list/map (fn (p) (get p "endpoint"))
+                            (list/filter (fn (p) (>= (ces-to-int (get p "balance" 0) 0) 1000000))
+                                         (ces/healthy-peers-for (ces/load-mesh o) o "compute"))))))
+    (if (> (len funded) 0)
+      funded
+      (do
+        (ces/ensure-fuel! first-ep 1000000 (assoc o "action" (str "listing services on " first-ep)))
+        (list first-ep)))))
+
+(defn ces/service-list (& opts-arg)
+  ; Services that this wallet owns
+  (let ((o (ces-opts opts-arg))
+        (wallet (ces/ensure-wallet o))
+        (eps (_ces-service-list-eps o wallet))
+        (mesh (ces/load-mesh o))
+        (url-opts (assoc o "colonies" (ces/load-colonies o)))
+        (svcs (list)) (errs (list)) (i 0))
+    (if (ces/rpc-available?)
+      (let ((reqs (list/map (fn (ep)
+                              (map "method" "service_list"
+                                   "params" (ces-rpc-server-params ep (get mesh ep (map)) (get wallet "path") true)
+                                   "timeout_ms" 15000))
+                            eps))
+            (res (ces/rpc-batch reqs 15000)))
+        (while (< i (len eps))
+          (let ((ep (nth eps i)) (r (nth res i)))
+            (if (get r "ok" false)
+              (let ((raw-list (ces-list (get (get r "result" (map)) "services" (list)))))
+                (for (raw-s (list/filter map? (list/slice raw-list 0 (min 256 (len raw-list)))))
+                  (let ((s (ces-clean-service raw-s)))
+                    (set! svcs (push svcs (assoc s "endpoint" ep "url" (ces/service-url ep (get s "path" "") url-opts)))))))
+              (set! errs (push errs (map "endpoint" ep "err" (_ces-service-err (_ces-rpc-service-reply r) ep))))))
+          (set! i (+ i 1))))
+      (let ((res (ces/run-cesh-batch (list/map (fn (ep) (_ces-service-argv ep (list "list") wallet mesh)) eps)
+                                     (map "timeout_ms" 15000 "max_jobs" 8))))
+        (while (< i (len eps))
+          (let ((ep (nth eps i)) (r (ces-parse-service-reply (nth res i))))
+            (if (list? (get r "reply" nil))
+              (for (s (get r "reply"))
+                (set! svcs (push svcs (assoc s "endpoint" ep "url" (ces/service-url ep (get s "path" "") url-opts)))))
+              (set! errs (push errs (map "endpoint" ep "err" (_ces-service-err r ep))))))
+          (set! i (+ i 1)))))
+    (map "ok" (< (len errs) (len eps)) "services" svcs "errors" errs)))
+
+(defn _ces-policy-args (o)
+  (let ((args (list)))
+    (for (p (list (list "wake" "--wake") (list "idle_sleep_s" "--idle-sleep") (list "tier" "--tier") (list "mem_max" "--mem-max")))
+      (let ((v (get o (nth p 0) nil)))
+        (when (not (nil? v)) (set! args (concat args (list (nth p 1) (to-str v)))))))
+    args))
+
+(defn _ces-policy-rpc-params (o)
+  (let ((p (map)))
+    (when (not (nil? (get o "wake" nil)))         (set! p (assoc p "wake_policy" (get o "wake"))))
+    (when (not (nil? (get o "idle_sleep_s" nil))) (set! p (assoc p "idle_sleep_s" (get o "idle_sleep_s"))))
+    (when (not (nil? (get o "tier" nil)))         (set! p (assoc p "tier" (get o "tier"))))
+    (when (not (nil? (get o "mem_max" nil)))      (set! p (assoc p "mem_max" (get o "mem_max"))))
+    p))
+
+(defn _ces-check-policy! (o)
+  (when (not (list/contains? (list nil "wake_on_call" "manual") (get o "wake" nil)))
+    (error "ces: 'wake' must be wake_on_call or manual"))
+  (when (not (list/contains? (list nil "micro" "dedicated") (get o "tier" nil)))
+    (error "ces: 'tier' must be micro or dedicated"))
+  (for (k (list "idle_sleep_s" "mem_max"))
+    (let ((v (get o k nil)))
+      (when (and (not (nil? v)) (or (not (int? v)) (< v 0)))
+        (error (str "ces: '" k "' must be a non-negative integer"))))))
+
+(defn ces-service-code-path (name sha wallet)
+  ; The path contains the hash, so an upload never changes the code of a live service
+  (str "/h/" (get wallet "pubkey") "/code/" name "_" (str/slice sha 0 8) ".lua"))
+
+(defn ces-put-service-code! (ep remote bytes wallet mesh o)
+  ; Upload a code image one time. Many services can use the same image.
+  (let ((st (ces/file-stat ep remote wallet mesh)))
+    (if (and (get st "ok" false) (not (get o "force_put" false))
+             (= (ces-to-int (get st "size" -1) -1) (len bytes)))
+      false
+      (let ((pr (ces/file-put-bytes ep remote bytes CES_SERVICE_CODE_DEPOSIT wallet mesh o)))
+        (when (not (get pr "ok" false))
+          (error (str "ces: could not upload " remote ": " (get pr "err" ""))))
+        true))))
+
+(defn ces-bind-service-code! (ep name code wallet mesh o f)
+  ; Run `(f code-info)` where code-info has `{code_path, sha256, pin, cli_args}`.
+  ; `code` has "bytes" (local source) or "remote" (a path on the server).
+  ; A stopped upload leaves an image with the correct size and a wrong hash, so upload it again one time.
+  (when (not (or (has? code "bytes") (ces/valid-service-target? (get code "remote" nil))))
+    (error "ces: the code of a service must be 'bytes' or a 'remote' path"))
+  (if (not (has? code "bytes"))
+    (let ((rem (get code "remote")))
+      (f (map "code_path" rem "sha256" nil "pin" true "cli_args" (list "--code" rem "--pin"))))
+    (let ((bytes (get code "bytes"))
+          (sha (hash/sha256-bytes bytes))
+          (remote (ces-service-code-path name sha wallet))
+          (cinfo (map "code_path" remote "sha256" sha "pin" false "cli_args" (list "--code" remote "--sha256" sha)))
+          (fresh (ces-put-service-code! ep remote bytes wallet mesh o))
+          (r (f cinfo)))
+      (if (and (not fresh) (not (get r "ok" false))
+               (or (= (get r "err_code" "") "COMPUTE_CODE_MISMATCH")
+                   (str/contains? (get r "err" "") "CODE_MISMATCH")))
+        (do
+          (ces-put-service-code! ep remote bytes wallet mesh (assoc o "force_put" true))
+          (f cinfo))
+        r))))
+
+(defn ces-service-create-cmd (ep path code-name code dep-raw wallet o)
+  (let ((mesh (ces/load-mesh o))
+        (po (assoc o "wake" (get o "wake" "wake_on_call")
+                     "idle_sleep_s" (get o "idle_sleep_s" CES_SERVICE_IDLE_SLEEP_S)))
+        (policy (_ces-policy-args po)))
+    (ces-bind-service-code! ep code-name code wallet mesh o
+      (fn (ci)
+        (if (ces/rpc-available?)
+          (let ((extra (assoc (_ces-policy-rpc-params po)
+                              "path" path
+                              "code_path" (get ci "code_path")
+                              "deposit" dep-raw)))
+            (when (not (nil? (get ci "sha256" nil))) (set! extra (assoc extra "sha256" (get ci "sha256"))))
+            (when (get ci "pin" false)               (set! extra (assoc extra "pin" true)))
+            (when (get o "start" false)              (set! extra (assoc extra "start" true)))
+            (_ces-rpc-service-reply
+              (ces/rpc-call "service_create"
+                (ces-rpc-server-params ep (get mesh ep (map)) (get wallet "path") true extra) 30000)))
+          (ces-service-cmd ep (concat (list "create" path) (get ci "cli_args") (list "--deposit" (to-str dep-raw)) policy
+                                      (if (get o "start" false) (list "--start") (list)))
+                           wallet mesh))))))
+
+(defn ces-service-upgrade-cmd (ep path code-name code wallet o)
+  (let ((mesh (ces/load-mesh o)))
+    (ces-bind-service-code! ep code-name code wallet mesh o
+      (fn (ci)
+        (if (ces/rpc-available?)
+          (let ((extra (map "target" path
+                            "code_path" (get ci "code_path")
+                            "restart" (not (get o "no_restart" false)))))
+            (when (not (nil? (get ci "sha256" nil))) (set! extra (assoc extra "sha256" (get ci "sha256"))))
+            (when (get ci "pin" false)               (set! extra (assoc extra "pin" true)))
+            (_ces-rpc-service-reply
+              (ces/rpc-call "service_update"
+                (ces-rpc-server-params ep (get mesh ep (map)) (get wallet "path") true extra) 30000)))
+          (ces-service-cmd ep (concat (list "upgrade" path) (get ci "cli_args")
+                                      (if (get o "no_restart" false) (list "--no-restart") (list)))
+                           wallet mesh))))))
+
+(defn ces-service-run-state (pid wake)
+  (cond ((> pid 0) "online") ((= wake "manual") "offline") (else "hibernated")))
+
+(defn _ces-created-path (target wallet)
+  ; Path of a service that this wallet created. Only the owner of a home zone can create in it,
+  ; so "rel@user" is in the home zone of this wallet.
+  (let ((rel (if (str/starts-with? target "/") nil (_ces-user-target-rel target))))
+    (if (nil? rel) target (str "/h/" (get wallet "pubkey") "/" rel))))
+
+(defn ces/service-create! (target code & opts-arg)
+  (let ((o (ces-opts opts-arg))
+        (raw-dep (get o "deposit_raw" nil)))
+    (_ces-check-policy! o)
+    (when (and (not (nil? raw-dep)) (or (not (int? raw-dep)) (< raw-dep 0)))
+      (error "ces/service-create!: 'deposit_raw' must be >= 0"))
+    (let ((need (+ (if (nil? raw-dep) CES_SERVICE_MIN_DEPOSIT raw-dep) CES_SERVICE_CODE_DEPOSIT 3000000))
+          (out (_ces-service-op target need "creating" o
+                 (fn (ep path wallet mesh)
+                   (let ((rates (get (get mesh ep (map)) "rates" (map)))
+                         (dep (if (nil? raw-dep) (ces/calc-service-deposit rates) raw-dep)))
+                     (when (< dep (ces/service-floor rates))
+                       (error (str "ces/service-create!: deposit " dep " is below " (ces/service-floor rates)
+                                   ", so the service could not start on " ep)))
+                     (ces/ensure-fuel! ep (+ dep CES_SERVICE_CODE_DEPOSIT 3000000) o)
+                     (ces-service-create-cmd ep path (path/basename (_ces-created-path path wallet)) code dep wallet o))))))
+      (if (not (get out "ok" false))
+        out
+        (let ((wake (get o "wake" "wake_on_call"))
+              (wallet (ces/ensure-wallet o))
+              (path (_ces-created-path (get out "target") wallet))
+              (cpath (if (has? code "bytes")
+                       (ces-service-code-path (path/basename path) (hash/sha256-bytes (get code "bytes")) wallet)
+                       (get code "remote" ""))))
+          (_ces-record-service! (get out "endpoint") path (get out "target")
+                                (assoc out "wakePolicy" wake "tier" (get o "tier" "micro")
+                                       "codePath" cpath
+                                       "state" (ces-service-run-state (get out "pid" 0) wake)) o)
+          (assoc out "target" path "url" (ces/service-url (get out "endpoint") path o)))))))
+
+(defn ces/service-upgrade! (target code & opts-arg)
+  ; Change the code of a service. Its path, wallet and KV state do not change.
+  (let ((o (ces-opts opts-arg)))
+    (_ces-service-op target (+ CES_SERVICE_CODE_DEPOSIT 3000000) "upgrading" o
+      (fn (ep path wallet _) (ces-service-upgrade-cmd ep path (path/basename path) code wallet o)))))
+
+(defn ces/service-policy! (target & opts-arg)
+  (let ((o (ces-opts opts-arg)))
+    (_ces-check-policy! o)
+    (when (= (len (_ces-policy-args o)) 0)
+      (error "ces/service-policy!: give at least one of wake, idle_sleep_s, tier, mem_max"))
+    (_ces-service-op target 1000000 "changing" o
+      (fn (ep path wallet mesh)
+        (let ((r (if (ces/rpc-available?)
+                   (_ces-rpc-service-reply
+                     (ces/rpc-call "service_update"
+                       (ces-rpc-server-params ep (get mesh ep (map)) (get wallet "path") true
+                         (assoc (_ces-policy-rpc-params o) "target" path "restart" (get o "restart" false)))
+                       15000))
+                   (ces-service-cmd ep
+                     (concat (list "policy" path) (_ces-policy-args o)
+                             (if (get o "restart" false) (list "--restart") (list)))
+                     wallet mesh)))
+              (info (get r "reply" nil)))
+          (when (map? info)
+            (_ces-touch-service! ep path (assoc info "state" (ces-service-run-state (get info "pid" 0) (get info "wakePolicy" ""))) o))
+          r)))))
+
+(defn _ces-service-verb! (verb what target o)
+  (_ces-service-op target 1000000 what o
+    (fn (ep path wallet mesh)
+      (if (ces/rpc-available?)
+        (let ((rm (cond
+                    ((= verb "start")   "service_start")
+                    ((= verb "stop")    "service_stop")
+                    ((= verb "destroy") "service_destroy")
+                    (else (error (str "ces: unknown service verb " verb))))))
+          (_ces-rpc-service-reply
+            (ces/rpc-call rm
+              (ces-rpc-server-params ep (get mesh ep (map)) (get wallet "path") true (map "target" path))
+              30000)))
+        (ces-service-cmd ep (list verb path) wallet mesh)))))
+
+(defn ces/service-start! (target & opts-arg)
+  (let ((o (ces-opts opts-arg)) (r (_ces-service-verb! "start" "starting" target o)))
+    (when (get r "ok" false)
+      (_ces-touch-service! (get r "endpoint") (get r "target") (map "pid" (get r "pid" 0) "state" "online") o))
+    r))
+
+(defn ces/service-stop! (target & opts-arg)
+  (let ((o (ces-opts opts-arg)) (r (_ces-service-verb! "stop" "stopping" target o)))
+    (when (get r "ok" false)
+      (let ((rec (get (ces/load-colonies o) (_ces-service-key (get r "endpoint") (get r "target")) (map))))
+        (_ces-touch-service! (get r "endpoint") (get r "target")
+                             (map "pid" 0 "state" (ces-service-run-state 0 (get rec "wakePolicy" ""))) o)))
+    r))
+
+(defn ces-service-deposit! (ep path amount-raw wallet mesh)
+  ; A deposit is the only operation that revives a service at its reserve (and also tops up files/pins)
+  (if (ces/rpc-available?)
+    (let ((r (ces/rpc-call "file_deposit"
+               (ces-rpc-server-params ep (get mesh ep (map)) (get wallet "path") true
+                                      (map "path" path "amount" amount-raw))
+               15000)))
+      (if (get r "ok" false)
+        (map "ok" true "reply" (map "deposited_raw" amount-raw
+                                    "balance" (ces-to-int (get (get r "result" (map)) "balance" 0) 0)))
+        (map "ok" false "err" (ces-rpc-err-str r) "err_code" (ces-rpc-err-code r) "pre_exec" (ces-rpc-pre-exec? r))))
+    (let ((r (ces/run-cesh (concat (ces-server-args ep (get mesh ep (map)) (get wallet "path") true)
+                                   (list "file" "deposit" path (to-str amount-raw)))
+                           (map "timeout_ms" 10000 "stdin" ""))))
+      (if (= (get r "code" 1) 0)
+        (map "ok" true "reply" (map "deposited_raw" amount-raw))
+        (map "ok" false "err" (str/trim (str (get r "err" "") (get r "out" ""))))))))
+
+(defn ces/service-fund! (target amount-raw & opts-arg)
+  (when (or (not (int? amount-raw)) (<= amount-raw 0))
+    (error "ces/service-fund!: the amount must be a positive integer"))
+  (_ces-service-op target (+ amount-raw 1000000) "funding" (ces-opts opts-arg)
+    (fn (ep path wallet mesh) (ces-service-deposit! ep path amount-raw wallet mesh))))
+
+; ---- First-Class Node-Local `service:` Alias Helper ----
+; (ces-valid-alias-name? lives in lib/validate.shimu)
+
+(defn ces-alias-wallet (alias-name wallet o)
+  ; Deterministic Ed25519 sub-wallet per canonical lowercase alias name (derived via HKDF from
+  ; primary wallet seed), always verified against disk so `key restore` / alternate `opts.wallet`
+  ; can never reuse a stale sub-wallet file. Pass `no_write: true` for pure in-memory derivation.
+  (let ((lname (str/lower alias-name))
+        (seed (crypto/hkdf-sha256 (get wallet "seed")
+                                  (str/to-bytes "shimu-ces-service-alias-v1")
+                                  (str/to-bytes lname) 32))
+        (seed-hex (hex/encode-bytes seed))
+        (kp (crypto/ed25519-keypair seed))
+        (pub-bytes (get kp "public"))
+        (pub-hex (hex/encode-bytes pub-bytes))
+        (adir (path/join (ces/state-dir o) "aliases"))
+        (wpath (path/join adir (str lname ".wallet")))
+        (want-ln (str "00" seed-hex)))
+    (when (not (get o "no_write" false))
+      (let ((cur-ln (if (fs/file? wpath) (str/trim (try (fs/read wpath) (catch _ ""))) "")))
+        (fs/mkdir adir)
+        (try (fs/chmod adir 448) (catch _ nil))
+        (when (not (= cur-ln want-ln))
+          (fs/write-atomic wpath (str want-ln "\n") "0600"))))
+    (map "path" wpath "seed" seed "seed_hex" seed-hex "public" pub-bytes "pubkey" pub-hex)))
+
+(defn ces-keyname-resolve-status (ep name mesh)
+  ; Returns {ok:true, key:hex64}, {ok:false, not_found:true}, {ok:false, server_key_mismatch:true, err:...},
+  ; or {ok:false, not_found:false, error:true, err:...} on network/RPC error.
+  (let ((m (get mesh ep (map))))
+    (if (ces/rpc-available?)
+      (let ((r (ces/rpc-call "keyname_resolve"
+                 (ces-rpc-server-params ep m "" false (map "name" name)) 5000)))
+        (cond
+          ((and (get r "ok" false) (map? (get r "result" nil)))
+           (let ((res (get r "result")))
+             (if (get res "found" false)
+               (let ((k (ces-str (get res "key" ""))))
+                 (if (ces/hex64? k) (map "ok" true "key" (str/lower k)) (map "ok" false "not_found" true)))
+               (map "ok" false "not_found" true))))
+          ((= (ces-rpc-err-code r) "SERVER_KEY_MISMATCH")
+           (map "ok" false "not_found" false "server_key_mismatch" true "err" (ces-rpc-err-str r)))
+          ((or (= (ces-rpc-err-code r) "NOT_FOUND")
+               (str/contains? (str/lower (ces-rpc-err-str r)) "not found"))
+           (map "ok" false "not_found" true))
+          (else
+           (map "ok" false "not_found" false "error" true "err" (ces-rpc-err-str r)))))
+      (let ((r (ces/run-cesh (concat (ces-server-args ep m "" false) (list "keyname" "resolve" name))
+                             (map "timeout_ms" 5000 "stdin" ""))))
+        (if (and (not (get r "timed_out" false)) (= (get r "code" 1) 0))
+          (let ((raw (str/trim (get r "out" "")))
+                (j (ces-parse-json-safe raw)))
+            (cond
+              ((and (map? j) (ces/hex64? (get j "key" ""))) (map "ok" true "key" (str/lower (get j "key"))))
+              ((ces/hex64? raw) (map "ok" true "key" (str/lower raw)))
+              (else (map "ok" false "not_found" true))))
+          (let ((es (str/upper (str (get r "err" "") " " (get r "out" "")))))
+            (cond
+              ((str/contains? es "SERVER_KEY_MISMATCH")
+               (map "ok" false "not_found" false "server_key_mismatch" true "err" (get r "err" "")))
+              ((or (str/contains? es "NOT FOUND") (str/contains? es "NOT_FOUND"))
+               (map "ok" false "not_found" true))
+              (else
+               (map "ok" false "not_found" false "error" true
+                    "err" (str/trim (str (get r "err" "") " " (get r "out" ""))))))))))))
+
+(defn ces-keyname-resolve-one (ep name mesh)
+  (let ((st (ces-keyname-resolve-status ep name mesh)))
+    (if (get st "ok" false) (get st "key") nil)))
+
+(defn ces-alias-get-one (ep name-or-key mesh)
+  ; Free unsigned lookup of an account's alias text over cesh rpc; returns text string, "" if absent
+  ; (unregistered keyname or empty alias cell), or nil when rpc/network is unavailable.
+  (if (not (ces/rpc-available?))
+    nil
+    (let ((m (get mesh ep (map)))
+          (k (if (ces/hex64? name-or-key) (str/lower name-or-key) nil))
+          (absent false)
+          (err false))
+      (when (nil? k)
+        (let ((kr (ces/rpc-call "keyname_resolve"
+                    (ces-rpc-server-params ep m "" false (map "name" (str/lower name-or-key))) 5000)))
+          (if (and (get kr "ok" false) (map? (get kr "result" nil)))
+            (let ((res (get kr "result")))
+              (if (and (get res "found" false) (ces/hex64? (ces-str (get res "key" ""))))
+                (set! k (str/lower (ces-str (get res "key" ""))))
+                (set! absent true)))
+            (set! err true))))
+      (cond
+        (err nil)
+        (absent "")
+        (else
+         (let ((r (ces/rpc-call "alias_get"
+                    (ces-rpc-server-params ep m "" false (map "key" k)) 5000)))
+           (if (and (get r "ok" false) (map? (get r "result" nil)))
+             (let ((res (get r "result")))
+               (if (get res "found" false) (ces-str (get res "text" "")) ""))
+             nil)))))))
+
+(defn ces-account-balance-one (ep wallet mesh)
+  ; Returns non-negative integer balance, or nil on RPC/CLI failure.
+  (let ((m (get mesh ep (map))))
+    (if (ces/rpc-available?)
+      (let ((r (ces/rpc-call "balance"
+                 (ces-rpc-server-params ep m (get wallet "path") true) 5000)))
+        (if (and (get r "ok" false) (map? (get r "result" nil)))
+          (max 0 (ces-to-int (get (get r "result") "balance" 0) 0))
+          nil))
+      (let ((r (ces/run-cesh (concat (ces-server-args ep m (get wallet "path") false) (list "query" "@0"))
+                             (map "timeout_ms" 5000 "stdin" "")))
+            (j (if (= (get r "code" 1) 0) (ces-parse-json-safe (get r "out" "")) nil)))
+        (if (map? j) (max 0 (ces-to-int (get j "balance" 0) 0)) nil)))))
+
+(defn ces-transfer-open! (ep to-pub amount-raw wallet mesh)
+  (let ((m (get mesh ep (map))))
+    (if (ces/rpc-available?)
+      (let ((r (ces/rpc-call "transfer"
+                 (ces-rpc-server-params ep m (get wallet "path") true
+                                        (map "to" to-pub "amount" amount-raw "open" true))
+                 15000)))
+        (if (get r "ok" false)
+          (map "ok" true)
+          (map "ok" false "err" (ces-rpc-err-str r))))
+      (let ((r (ces/run-cesh (concat (ces-server-args ep m (get wallet "path") true)
+                                     (list "transfer" to-pub (to-str amount-raw) "--open"))
+                             (map "timeout_ms" 15000 "stdin" ""))))
+        (if (= (get r "code" 1) 0)
+          (map "ok" true)
+          (map "ok" false "err" (str/trim (str (get r "err" "") (get r "out" "")))))))))
+
+(defn _ces-alias-register-name! (ep name signer mesh)
+  (let ((m (get mesh ep (map))))
+    (if (ces/rpc-available?)
+      (let ((r (ces/rpc-call "keyname_register"
+                 (ces-rpc-server-params ep m (get signer "path") true (map "name" name))
+                 15000)))
+        (if (get r "ok" false)
+          (map "ok" true)
+          (map "ok" false "err" (ces-rpc-err-str r))))
+      (let ((r (ces/run-cesh (concat (ces-server-args ep m (get signer "path") true)
+                                     (list "keyname" "register" name))
+                             (map "timeout_ms" 15000 "stdin" ""))))
+        (if (= (get r "code" 1) 0)
+          (map "ok" true)
+          (map "ok" false "err" (str/trim (str (get r "err" "") (get r "out" "")))))))))
+
+(defn _ces-alias-set-text! (ep text signer mesh)
+  (let ((m (get mesh ep (map))))
+    (if (ces/rpc-available?)
+      (let ((r (ces/rpc-call "alias_set"
+                 (ces-rpc-server-params ep m (get signer "path") true (map "text" text))
+                 15000)))
+        (if (get r "ok" false)
+          (map "ok" true "aliasId" (ces-to-int (get (get r "result" (map)) "aliasId" 0) 0))
+          (map "ok" false "err" (ces-rpc-err-str r))))
+      ; Legacy CLI fallback: ALIAS_OFF_OP=16, ALIAS_OP_STRING=0x0001 (LE "0100") + UTF-8 bytes + NUL
+      (let ((hx (str "0100" (hex/encode-bytes (str/to-bytes text)) "00"))
+            (r (ces/run-cesh (concat (ces-server-args ep m (get signer "path") true)
+                                     (list "alias" "write" "16" "--hexcontent" hx))
+                             (map "timeout_ms" 15000 "stdin" ""))))
+        (if (= (get r "code" 1) 0)
+          (let ((j (ces-parse-json-safe (get r "out" ""))))
+            (map "ok" true "aliasId" (if (map? j) (ces-to-int (get j "aliasId" 0) 0) 0)))
+          (map "ok" false "err" (str/trim (str (get r "err" "") (get r "out" "")))))))))
+
+(defn _ces-record-service-alias! (ep target-path alias-name o)
+  ; Record canonical lowercase `service_alias` on (ep, target-path) and clear it from any
+  ; previously-pointed service on the same endpoint so repoints never leave stale aliases behind.
+  (let ((lname (str/lower alias-name))
+        (nep (ces-norm-ep ep)))
+    (ces-update-json! "colonies.json" (map)
+      (fn (c)
+        (let ((out c))
+          (for (k (keys c))
+            (let ((rec (get c k)))
+              (when (and (map? rec) (= (get rec "mode" "") "service")
+                         (= (ces-norm-ep (ces-str (get rec "endpoint" ""))) nep))
+                (cond
+                  ((= (get rec "remote" "") target-path)
+                   (set! out (assoc out k (assoc rec "service_alias" lname))))
+                  ((= (str/lower (ces-str (get rec "service_alias" ""))) lname)
+                   (set! out (assoc out k (dissoc rec "service_alias"))))
+                  (else nil)))))
+          out))
+      o)))
+
+(defn ces/service-alias! (raw-alias raw-target & opts-arg)
+  ; Wire a node-local `service:<target>` redirect alias via `alias_set` and return its clean browser URL.
+  (when (not (str? raw-alias))
+    (error "ces/service-alias!: alias name must be a string"))
+  (when (or (not (str? raw-target)) (= (str/trim raw-target) ""))
+    (error "ces/service-alias!: target path must be a non-empty string"))
+  (let ((o (ces-opts opts-arg))
+        (trimmed-a (str/trim raw-alias))
+        (stripped-a (if (str/starts-with? trimmed-a "@")
+                      (str/slice trimmed-a 1 (str/len trimmed-a))
+                      trimmed-a))
+        (alias-name (str/lower stripped-a))
+        (trimmed-t (str/trim raw-target)))
+    (when (or (str/starts-with? trimmed-a "-") (not (ces-valid-alias-name? alias-name)))
+      (error (str "ces/service-alias!: invalid alias name '" raw-alias "' (1..32 lowercase alnum/_/-, must start and end with alnum)")))
+    (when (not (_ces-valid-ascii-arg? trimmed-t 512))
+      (error (str "ces/service-alias!: invalid target '" raw-target "'")))
+    (let ((wallet (ces/ensure-wallet o))
+          (is-redirect (str/starts-with? trimmed-t "ces://"))
+          (target-arg (if is-redirect trimmed-t (ces/service-target trimmed-t wallet)))
+          (loc (if is-redirect
+                 (map "ep" (ces-pick-compute-ep o (str "alias:" alias-name)) "path" target-arg)
+                 (ces-service-locate target-arg o)))
+          (ep (get loc "ep"))
+          (path (get loc "path"))
+          (alias-text (str "service:" path)))
+      (when (> (len (str/to-bytes alias-text)) 990)
+        (error "ces/service-alias!: service target exceeds 990-byte alias payload limit"))
+      (ces/ensure-fuel! ep 1000000 (assoc o "action" (str "wiring alias @" alias-name " on " ep)))
+      (let ((mesh (ces/load-mesh o))
+            (cfg (ces/load-config o))
+            (my-pub (str/lower (get wallet "pubkey")))
+            (my-handle (str/lower (ces-strip-at (get cfg "handle" ""))))
+            (no-primary (get o "no_primary" false))
+            (cur-owner (ces-keyname-resolve-one ep alias-name mesh))
+            (wants-primary (or (= cur-owner my-pub)
+                               (and (> (str/len my-handle) 0) (= alias-name my-handle))
+                               (and (nil? cur-owner) (get o "use_primary" false)))))
+        (when (and no-primary wants-primary)
+          (error (str "ces/service-alias!: refusing to use primary wallet for alias '" alias-name "' (no_primary=true)")))
+        (let ((aw (ces-alias-wallet alias-name wallet (if wants-primary (assoc o "no_write" true) o)))
+              (aw-pub (str/lower (get aw "pubkey")))
+              (use-primary (and (not no-primary) wants-primary)))
+          (when (and (not (nil? cur-owner)) (not (= cur-owner my-pub)) (not (= cur-owner aw-pub)))
+            (error (str "ces/service-alias!: alias '" alias-name "' is already owned by another key on " ep)))
+          (let ((signer (if use-primary wallet aw))
+                (need-reg (nil? cur-owner))
+                (rates (get (get mesh ep (map)) "rates" (map)))
+                (facct (ces-clamp-rate (get rates "feeAccount" 640000) 0 CES_MAX_FEE_ACCOUNT 640000))
+                (ftx   (ces-clamp-rate (get rates "feeTx" 320000) 0 CES_MAX_FEE_TX 320000))
+                ; Creation takes 18*facct (2*facct keyname + 16*facct alias) + 2*ftx, and 24h maintenance
+                ; takes 19*facct; fund creation fees + >= 40*facct + 2M (~2d full-price runway) so the
+                ; sub-wallet survives Day 1 + multi-day runway before pilot upkeep!
+                (need-bal (+ (if need-reg (* 18 facct) 0) (* 40 facct) (* 2 ftx) 2000000)))
+            (if use-primary
+              (ces/ensure-fuel! ep (+ (* 20 facct) (* 2 ftx) 2000000)
+                                (assoc o "action" (str "setting alias @" alias-name " on " ep)))
+              (let ((abal (ces-account-balance-one ep signer mesh)))
+                (when (nil? abal)
+                  (error (str "ces/service-alias!: could not query alias account balance on " ep)))
+                (when (< abal need-bal)
+                  (let ((xfer (+ (- need-bal abal) 1000000)))
+                    ; transfer --open charges ftx + 3*facct on the sender
+                    (ces/ensure-fuel! ep (+ xfer ftx (* 3 facct) 1000000)
+                                      (assoc o "action" (str "funding alias @" alias-name " on " ep)))
+                    (let ((tr (ces-transfer-open! ep aw-pub xfer wallet (ces/load-mesh o))))
+                      (when (not (get tr "ok" false))
+                        (error (str "ces/service-alias!: could not fund alias account on " ep ": " (get tr "err" "")))))))))
+            (set! mesh (ces/load-mesh o))
+            (when need-reg
+              (let ((rr (_ces-alias-register-name! ep alias-name signer mesh)))
+                (when (not (get rr "ok" false))
+                  (error (str "ces/service-alias!: could not register alias name '" alias-name "' on " ep ": " (get rr "err" ""))))))
+            (let ((ar (_ces-alias-set-text! ep alias-text signer mesh)))
+              (when (not (get ar "ok" false))
+                (error (str "ces/service-alias!: alias_set failed on " ep ": " (get ar "err" ""))))
+              (when (not is-redirect)
+                (_ces-record-service-alias! ep path alias-name o))
+              (map "ok" true
+                   "alias" alias-name
+                   "target" path
+                   "text" alias-text
+                   "endpoint" ep
+                   "aliasId" (get ar "aliasId" 0)
+                   "owner" (get signer "pubkey")
+                   "url" (ces/service-url ep (str "@" alias-name) o)))))))))
+
+(defn ces/service-destroy! (target & opts-arg)
+  (let ((o (ces-opts opts-arg))
+        (r (_ces-service-verb! "destroy" "destroying" target o)))
+    (when (get r "ok" false)
+      (let ((ep (get r "endpoint"))
+            (path (get r "target"))
+            (cleaned (_ces-forget-service-unit! ep path o))
+            (aliases (get cleaned "aliases" (list))))
+        (when (> (len aliases) 0)
+          (let ((wallet (ces/ensure-wallet o))
+                (my-pub (str/lower (get wallet "pubkey")))
+                (mesh (ces/load-mesh o)))
+            (for (sa aliases)
+              (try
+                (let ((aw (ces-alias-wallet sa wallet o))
+                      (aw-pub (str/lower (get aw "pubkey")))
+                      (cur-owner (ces-keyname-resolve-one ep sa mesh)))
+                  ; Best-effort clear dangling on-chain alias ONLY on our dedicated sub-wallet
+                  (when (and (not (= aw-pub my-pub)) (= cur-owner aw-pub))
+                    (_ces-alias-set-text! ep "" aw mesh)))
+                (catch _ nil)))))))
+    r))
+
+(defn ces/service-unalias! (raw-alias & opts-arg)
+  ; Inverse of `ces/service-alias!`: clears local `service_alias` record and clears on-chain
+  ; alias text on the dedicated sub-wallet (refuses to clobber primary operator handle).
+  (let ((o (ces-opts opts-arg))
+        (a0 (str/trim (ces-str raw-alias "")))
+        (aname (str/lower (if (str/starts-with? a0 "@") (str/slice a0 1 (str/len a0)) a0))))
+    (when (not (ces-valid-alias-name? aname))
+      (error (str "ces/service-unalias!: invalid alias name '" raw-alias "'")))
+    (let ((wallet (ces/ensure-wallet o))
+          (my-pub (str/lower (get wallet "pubkey")))
+          (explicit-ep (ces-norm-ep (get o "endpoint" "")))
+          (recorded-ep (if (> (str/len explicit-ep) 0)
+                         explicit-ep
+                         (let ((cols (ces/load-colonies o)) (found ""))
+                           (for (ck (list/sort (keys cols)))
+                             (when (= found "")
+                               (let ((rec (get cols ck)))
+                                 (when (and (map? rec)
+                                            (= (str/lower (ces-str (get rec "service_alias" ""))) aname))
+                                   (set! found (ces-norm-ep (ces-str (get rec "endpoint" ""))))))))
+                           found)))
+          (ep (if (> (str/len recorded-ep) 0)
+                recorded-ep
+                (ces-norm-ep (get (ces/load-servers o) "home" "")))))
+      (when (not (ces/valid-endpoint? ep))
+        (error (str "ces/service-unalias!: invalid or missing endpoint '" ep "'")))
+      (let ((mesh (ces/load-mesh o))
+            (aw (ces-alias-wallet aname wallet (assoc o "no_write" true)))
+            (aw-pub (str/lower (get aw "pubkey")))
+            (res-err "")
+            (cur-owner nil)
+            (cleared-remote false))
+        (try
+          (let ((st (ces-keyname-resolve-status ep aname mesh)))
+            (cond
+              ((get st "ok" false) (set! cur-owner (get st "key")))
+              ((get st "not_found" false) (set! cur-owner nil))
+              (else (set! res-err (str "keyname resolve failed on " ep ": " (ces-str (get st "err" "unreachable") "unreachable"))))))
+          (catch e (set! res-err (str "keyname resolve failed on " ep ": " (to-str e)))))
+        (when (> (str/len res-err) 0)
+          (return (map "ok" false "alias" aname "endpoint" ep
+                       "cleared_remote" false "cleared_local" false "err" res-err)))
+        (when (and (not (= aw-pub my-pub)) (= cur-owner aw-pub))
+          (let ((aw-disk (ces-alias-wallet aname wallet o))
+                (ar (_ces-alias-set-text! ep "" aw-disk mesh)))
+            (if (get ar "ok" false)
+              (set! cleared-remote true)
+              (return (map "ok" false "alias" aname "endpoint" ep
+                           "cleared_remote" false "cleared_local" false
+                           "err" (str "failed to clear remote alias on " ep ": " (ces-str (get ar "err" "unknown"))))))))
+        (let ((cleared-local false))
+          (ces-update-json! "colonies.json" (map)
+            (fn (c)
+              (let ((out c))
+                (for (k (keys c))
+                  (let ((rec (get c k)))
+                    (when (and (map? rec)
+                               (= (ces-norm-ep (ces-str (get rec "endpoint" ""))) ep)
+                               (= (str/lower (ces-str (get rec "service_alias" ""))) aname))
+                      (set! cleared-local true)
+                      (set! out (assoc out k (dissoc rec "service_alias"))))))
+                out))
+            o)
+          (map "ok" true "alias" aname "endpoint" ep
+               "cleared_remote" cleared-remote "cleared_local" cleared-local))))))
+

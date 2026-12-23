@@ -145,7 +145,7 @@ atomic_replace_sh() {
     if command -v stat >/dev/null 2>&1; then
       _fwa_mode=$(stat -L -c '%a' "$_fwa_sp" 2>/dev/null || stat -L -f '%Lp' "$_fwa_sp" 2>/dev/null || true)
     elif command -v python3 >/dev/null 2>&1; then
-      _fwa_mode=$(python3 -W ignore -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o7777, "o"))' "$_fwa_p" 2>/dev/null || true)
+      _fwa_mode=$(python3 -I -W ignore -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o7777, "o"))' "$_fwa_p" 2>/dev/null || true)
     fi
     case $_fwa_mode in ''|*[!0-7]*) _fwa_mode="" ;; esac
   fi
@@ -206,7 +206,7 @@ atomic_replace_bytes_sh() {
     if command -v stat >/dev/null 2>&1; then
       _fwb_mode=$(stat -L -c '%a' "$_fwb_sp" 2>/dev/null || stat -L -f '%Lp' "$_fwb_sp" 2>/dev/null || true)
     elif command -v python3 >/dev/null 2>&1; then
-      _fwb_mode=$(python3 -W ignore -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o7777, "o"))' "$_fwb_p" 2>/dev/null || true)
+      _fwb_mode=$(python3 -I -W ignore -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o7777, "o"))' "$_fwb_p" 2>/dev/null || true)
     fi
     case $_fwb_mode in ''|*[!0-7]*) _fwb_mode="" ;; esac
   fi

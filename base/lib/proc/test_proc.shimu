@@ -1,0 +1,149 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lib/proc/test_proc.shimu — Self-Test for base/lib/proc + cmd/resolve + shimu -x
+;
+; Verifies:
+;   1. Built-in (cmd/resolve) & (cmd/list) across base/cmd + invalid name rejection
+;   2. `shimu -x cmds` + `shimu -x ps|bg|stop|logs|open` across ALL process kinds
+;      (headless scripts, daemons, webapps) — proving zero web-only or CES lock-in.
+;   3. Parity between compiled C runtime and `--pure-sh`.
+; ============================================================================
+
+(import "./proc.shimu" "bgproc")
+
+(def PASS 0)
+(def FAIL 0)
+(defn check (label ok)
+  (if ok
+    (set! PASS (+ PASS 1))
+    (do (set! FAIL (+ FAIL 1)) (eprintln (str "FAIL: " label)))))
+
+(def SHIMU_BIN
+  (let ((h (try (sys/home) (catch _ ""))))
+    (if (and (> (str/len h) 0) (fs/file? (path/join h "shimu")))
+      (path/join h "shimu")
+      "shimu")))
+
+; ---- 1. Built-in (cmd/resolve) & (cmd/list) --------------------------------
+
+(let ((r-ps (cmd/resolve "ps"))
+      (r-ces (cmd/resolve "ces"))
+      (r-bad1 (cmd/resolve "../etc/passwd"))
+      (r-bad2 (cmd/resolve "foo.shimu"))
+      (r-bad3 (cmd/resolve "-flag"))
+      (r-miss (cmd/resolve "definitely_no_such_cmd_999"))
+      (clist (cmd/list)))
+  (check "cmd/resolve finds base/cmd/ps.shimu with origin=base"
+         (and (map? r-ps) (= (get r-ps "origin") "base") (str/ends-with? (get r-ps "path") "/base/cmd/ps.shimu")))
+  (check "cmd/resolve finds base/cmd/ces.shimu with origin=base"
+         (and (map? r-ces) (= (get r-ces "origin") "base") (str/ends-with? (get r-ces "path") "/base/cmd/ces.shimu")))
+  (check "cmd/resolve rejects traversal, dots, leading dash, and missing commands"
+         (and (nil? r-bad1) (nil? r-bad2) (nil? r-bad3) (nil? r-miss)))
+  (check "cmd/list returns sorted commands with desc metadata"
+         (and (list? clist) (>= (len clist) 7)
+              (> (str/len (get (nth clist 0) "desc" "")) 0))))
+
+; Verify C == --pure-sh parity for (cmd/list) and (cmd/resolve)
+(let ((r-c  (proc/run (list SHIMU_BIN "-p" "(json/encode (cmd/list))") (map "timeout_ms" 5000)))
+      (r-sh (proc/run (list SHIMU_BIN "--pure-sh" "-p" "(json/encode (cmd/list))") (map "timeout_ms" 10000))))
+  (check "cmd/list C == --pure-sh bit-exact parity"
+         (and (= (get r-c "code") 0) (= (get r-sh "code") 0)
+              (= (get r-c "out") (get r-sh "out")))))
+
+; ---- 2. General Process Table via `shimu -x ps|bg|stop|logs|open` ----------
+
+(let ((tmp (fs/mktemp "shimu_proc_test_" true))
+      (rdir nil))
+  (try
+    (do
+      (set! rdir (path/join tmp "run"))
+      (let ((ro (map "run_dir" rdir)))
+        ; 2a. Empty ps returns empty list & clean message
+        (check "empty ps returns 0 items" (= (len (bgproc/ps ro)) 0))
+        (let ((r0 (proc/run (list SHIMU_BIN "-x" "ps" "--run-dir" rdir) (map "timeout_ms" 5000))))
+          (check "shimu -x ps on empty run-dir exits 0 and prints generic message"
+                 (and (= (get r0 "code") 0)
+                      (str/contains? (get r0 "out" "") "no running shimu processes"))))
+
+        ; 2b. Launch a completely headless non-web script with `shimu -x bg`!
+        (let ((worker (path/join tmp "ticker.shimu")))
+          (fs/write worker
+            "(println \"TICKER_STARTED\")\n(try (sys/trap \"TERM\" (fn (_) (sys/exit 0))) (catch _ nil))\n(while true (sys/sleep 100))\n")
+          (let ((t0 (sys/mono-ms))
+                (rb (proc/run (list SHIMU_BIN "-x" "bg" "--name" "my-ticker" "--run-dir" rdir worker "arg1")
+                              (map "timeout_ms" 8000)))
+                (dt (- (sys/mono-ms) t0)))
+            (check "shimu -x bg launches headless script & returns prompt immediately"
+                   (and (= (get rb "code") 0)
+                        (str/contains? (get rb "out" "") "my-ticker-")
+                        (< dt 4000)))
+            (sys/sleep 80)
+
+            ; 2c. `shimu -x ps --json` sees it with kind="script" and proc_start!
+            (let ((rp (proc/run (list SHIMU_BIN "-x" "ps" "--json" "--run-dir" rdir) (map "timeout_ms" 5000)))
+                  (arr (try (json/parse (get rp "out" "[]")) (catch _ (list)))))
+              (check "shimu -x ps --json lists headless script with kind=script"
+                     (and (= (get rp "code") 0)
+                          (= (len arr) 1)
+                          (= (get (nth arr 0) "app") "my-ticker")
+                          (= (get (nth arr 0) "kind") "script")))
+              (when (= (sys/os) "linux")
+                (check "Linux record captures /proc/<pid>/stat proc_start + boot_id"
+                       (and (> (str/len (get (nth arr 0) "proc_start" "")) 0)
+                            (> (str/len (get (nth arr 0) "boot_id" "")) 0))))
+
+              ; 2d. `shimu -x logs my-ticker` returns headless script stdout + `-n 1` returns non-empty last line!
+              (let ((rl (proc/run (list SHIMU_BIN "-x" "logs" "my-ticker" "--run-dir" rdir) (map "timeout_ms" 5000)))
+                    (rl1 (proc/run (list SHIMU_BIN "-x" "logs" "my-ticker" "-n" "1" "--run-dir" rdir) (map "timeout_ms" 5000))))
+                (check "shimu -x logs prints detached script output"
+                       (and (= (get rl "code") 0)
+                            (str/contains? (get rl "out" "") "TICKER_STARTED")))
+                (check "shimu -x logs -n 1 returns last non-empty line despite trailing newline"
+                       (and (= (get rl1 "code") 0)
+                            (> (str/len (str/trim (get rl1 "out" ""))) 0))))
+
+              ; 2e. `shimu -x open my-ticker` fails cleanly because headless script has no URL
+              (let ((ro-res (proc/run (list SHIMU_BIN "-x" "open" "my-ticker" "--no-open" "--run-dir" rdir) (map "timeout_ms" 5000))))
+                (check "shimu -x open rejects headless process cleanly with clear message"
+                       (and (not (= (get ro-res "code") 0))
+                            (str/contains? (get ro-res "err" "") "has no browser URL"))))
+
+              ; 2f. Heterogeneous kind filtering (daemon vs script)
+              (bgproc/register! (map "app" "fake-daemon" "kind" "daemon" "pid" (sys/pid) "info" "mesh daemon") ro)
+              (let ((rd (proc/run (list SHIMU_BIN "-x" "ps" "--kind" "daemon" "--json" "--run-dir" rdir) (map "timeout_ms" 5000)))
+                    (darr (try (json/parse (get rd "out" "[]")) (catch _ (list)))))
+                (check "shimu -x ps --kind daemon filters cleanly across heterogeneous kinds"
+                       (and (= (get rd "code") 0)
+                            (= (len darr) 1)
+                            (= (get (nth darr 0) "app") "fake-daemon"))))
+              (bgproc/unregister! (str "fake-daemon-" (sys/pid)) ro)
+
+              ; 2g. Stop by PID string works cleanly and cleans up record + managed log!
+              (let ((pid-s (to-str (get (nth arr 0) "pid" 0)))
+                    (log-p (get (nth arr 0) "log" ""))
+                    (rs (proc/run (list SHIMU_BIN "-x" "stop" pid-s "--run-dir" rdir) (map "timeout_ms" 5000))))
+                (check "shimu -x stop <pid> terminates headless script and cleans up record + log"
+                       (and (= (get rs "code") 0)
+                            (= (len (bgproc/ps ro)) 0)
+                            (not (fs/file? log-p))))))))
+
+        ; 2h. Dead PID record auto-prunes on ps and preserves its log as <app>.last.log!
+        (let ((dlog (path/join rdir "ghost-999999.log")))
+          (fs/write dlog "CRASH: boom before exit\n")
+          (fs/write-atomic (path/join rdir "ghost-999999.json")
+                           (json/encode (map "id" "ghost-999999" "app" "ghost" "kind" "daemon" "pid" 999999 "log" dlog))
+                           "0600")
+          (let ((alive-after (bgproc/ps ro))
+                (lres (bgproc/logs "ghost" (assoc ro "lines" 10))))
+            (check "dead PID record auto-prunes on ps and preserves crash log as <app>.last.log"
+                   (and (= (len alive-after) 0)
+                        (not (fs/file? (path/join rdir "ghost-999999.json")))
+                        (fs/file? (path/join rdir "ghost.last.log"))
+                        (str? lres)
+                        (str/contains? lres "CRASH: boom before exit")))))))
+    (finally
+      (when (str? rdir) (try (bgproc/stop-all! (map "run_dir" rdir)) (catch _ nil)))
+      (try (fs/rm tmp) (catch _ nil)))))
+
+(println (str "base/lib/proc test_proc.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
+(if (> FAIL 0) (sys/exit 1) (sys/exit 0))

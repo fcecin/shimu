@@ -1,0 +1,61 @@
+#!/usr/bin/env shimu
+; desc: Print a built-in shimu fortune cookie
+(import "base/lib/fortune.shimu" "f")
+
+(let ((argv (sys/args))
+      (show-all false)
+      (as-json false)
+      (show-count false)
+      (idx nil)
+      (i 0)
+      (argc (len (sys/args))))
+  (while (< i argc)
+    (let ((a (nth argv i)))
+      (cond
+        ((or (= a "-h") (= a "--help"))
+         (println "usage: shimu -x fortune [--all] [--index N] [--count] [--json]")
+         (sys/exit 0))
+        ((= a "--all") (set! show-all true))
+        ((= a "--json") (set! as-json true))
+        ((= a "--count") (set! show-count true))
+        ((or (= a "-n") (= a "--index"))
+         (when (>= (+ i 1) argc)
+           (eprintln "shimu -x fortune: --index requires an integer")
+           (sys/exit 2))
+         (set! i (+ i 1))
+         (set! idx (try (to-int (nth argv i))
+                        (catch _
+                          (eprintln (str "shimu -x fortune: invalid index '" (nth argv i) "'"))
+                          (sys/exit 2)))))
+        (else
+         (eprintln (str "shimu -x fortune: unknown option '" a "'"))
+         (sys/exit 2))))
+    (set! i (+ i 1)))
+  (cond
+    (show-count
+     (if as-json
+       (println (json/encode (map "count" (f/count))))
+       (println (f/count))))
+    (show-all
+     (if as-json
+       (println (json/encode (f/fortunes) true))
+       (let ((xs (f/fortunes))
+             (k 0)
+             (n (len xs)))
+         (while (< k n)
+           (println (str (+ k 1) ". " (nth xs k)))
+           (set! k (+ k 1))))))
+    ((not (nil? idx))
+     (let ((n (f/count))
+           (m (% idx (f/count)))
+           (norm (if (< m 0) (+ m n) m))
+           (q (f/fortune idx)))
+       (if as-json
+         (println (json/encode (map "index" norm "fortune" q)))
+         (println q))))
+    (else
+     (let ((pick (rand/int (f/count)))
+           (q (f/fortune pick)))
+       (if as-json
+         (println (json/encode (map "index" pick "fortune" q)))
+         (println q))))))

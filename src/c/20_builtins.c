@@ -1592,7 +1592,7 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
         "  if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in FNS and not n.keywords: return FNS[n.func.id](*[ev(a) for a in n.args])\n"
         "  raise ValueError('unsupported math expression')\n"
         "print('{:.12g}'.format(ev(ast.parse(sys.argv[1].replace('^', '**'), mode='eval'))))\n";
-      char *argv[] = { "python3", "-W", "ignore", "-c", (char *)py_math, A0S, NULL };
+      char *argv[] = { "python3", "-I", "-W", "ignore", "-c", (char *)py_math, A0S, NULL };
       out = run_argv(argv, NULL, 0, &rc, NULL);
     } else if (STREQ(CAP_MATH, "bc")) {
       SB(in);
@@ -1661,7 +1661,7 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
         "  else:\n"
         "    raise TypeError('cannot index non-container')\n"
         "print(obj if isinstance(obj, str) else json.dumps(obj))\n";
-      char *argv[] = { "python3", "-W", "ignore", "-c", (char *)py_jq, A0S, A1S, NULL };
+      char *argv[] = { "python3", "-I", "-W", "ignore", "-c", (char *)py_jq, A0S, A1S, NULL };
       out = run_argv(argv, NULL, 0, &rc, NULL);
     }
     strip_trailing_nl(out);
@@ -1693,7 +1693,7 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
       if (st && st->u.i >= 400) RERR("http/get: HTTP %lld", st->u.i);
       return mget(r, "body", &f);
     } else {
-      char *argv[] = { "python3", "-W", "ignore", "-c", (char *)PY_HTTP_SIMPLE, A0S, NULL };
+      char *argv[] = { "python3", "-I", "-W", "ignore", "-c", (char *)PY_HTTP_SIMPLE, A0S, NULL };
       out = run_argv(argv, NULL, 0, &rc, &olen);
     }
     if (rc != 0) { strip_trailing_nl(out); Val *e = rerr("http/get: %s", out); free(out); return e; }
@@ -1727,7 +1727,7 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
       if (st && st->u.i >= 400) RERR("http/post: HTTP %lld", st->u.i);
       return mget(r, "body", &f);
     } else {
-      char *argv[] = { "python3", "-W", "ignore", "-c", (char *)PY_HTTP_SIMPLE, A0S, A1S, (char *)ct, NULL };
+      char *argv[] = { "python3", "-I", "-W", "ignore", "-c", (char *)PY_HTTP_SIMPLE, A0S, A1S, (char *)ct, NULL };
       out = run_argv(argv, NULL, 0, &rc, &olen);
     }
     if (rc != 0) { strip_trailing_nl(out); Val *e = rerr("http/post: %s", out); free(out); return e; }

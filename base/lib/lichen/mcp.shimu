@@ -1,0 +1,423 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lib/lichen/mcp.shimu — Lichen MCP JSON-RPC 2.0 Server (`shimu -x lichen mcp`)
+;
+; Exposes the Lichen Unix P2P OS directly to AI agents with wire-level MCP
+; annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`,
+; `openWorldHint`), strict JSON Schemas (`schema`), hard per-session credit
+; spend caps, `trusted_only=true`, `no_mine=true`, `no_deploy=true`, and
+; `untrusted_content: true` on all remote peer data.
+; ============================================================================
+
+(def _LICHEN_MCP_DIR
+  (let ((sp (sys/script-path))
+        (sd (if (and (str? sp) (> (str/len sp) 0))
+              (path/dirname (try (fs/realpath sp) (catch _ sp)))
+              (sys/script-dir))))
+    (cond
+      ((and (str? sd) (fs/file? (path/join sd "lichen.shimu"))) sd)
+      (else (if (str? sd) sd ".")))))
+
+(when (not (try (fn? lichen/share!) (catch _ false)))
+  (load (path/join _LICHEN_MCP_DIR "lichen.shimu")))
+
+(def LICHEN_MCP_DEFAULT_MAX_SPEND 100000000) ; 100M raw (1.00 cr) default session cap (matches ces/mcp.shimu; raise via --max-spend)
+(def LICHEN_MCP_MAX_DEPOSIT       50000000)
+(def LICHEN_MCP_DEFAULT_TTL       "24h")
+(def LICHEN_MCP_MAX_TTL_SECS      (* 30 86400))
+
+(def _LICHEN_MCP_STATE_DIR (try _LICHEN_MCP_STATE_DIR (catch _ "")))
+(def _LICHEN_MCP_BUDGET    (try _LICHEN_MCP_BUDGET (catch _ (ces-cap/make-budget LICHEN_MCP_DEFAULT_MAX_SPEND "lichen-mcp"))))
+
+(defn lichen-mcp/set-state-dir! (dir)
+  (set! _LICHEN_MCP_STATE_DIR (if (str? dir) dir ""))
+  true)
+
+(defn lichen-mcp/reset-budget! (& max-opt)
+  (let ((cap (if (and (> (len max-opt) 0) (int? (nth max-opt 0))) (nth max-opt 0) LICHEN_MCP_DEFAULT_MAX_SPEND)))
+    (set! _LICHEN_MCP_BUDGET (ces-cap/make-budget cap "lichen-mcp"))
+    true))
+
+(defn lichen-mcp/session-spent () (ces-cap/spent _LICHEN_MCP_BUDGET))
+
+(defn _lmcp-opts ()
+  (let ((o (map "trusted_only" true "no_spider" true "no_seed_probe" true
+                "no_rates" true "no_mine" true "no_cross" true
+                "no_upkeep" true "no_tithe" true)))
+    (when (and (str? _LICHEN_MCP_STATE_DIR) (> (str/len _LICHEN_MCP_STATE_DIR) 0))
+      (set! o (assoc o "state_dir" _LICHEN_MCP_STATE_DIR)))
+    o))
+
+(defn _lmcp-req-str (args k)
+  (let ((v (get args k nil)))
+    (when (or (nil? v) (not (str? v)) (= (str/trim v) ""))
+      (error (str "lichen-mcp: missing required string argument '" k "'")))
+    v))
+
+(defn _lmcp-opt-str (args k def)
+  (if (not (has? args k))
+    def
+    (let ((v (get args k nil)))
+      (cond ((nil? v) def)
+            ((str? v) v)
+            (else (error (str "lichen-mcp: argument '" k "' must be a string")))))))
+
+(defn _lmcp-opt-int (args k def)
+  (if (not (has? args k))
+    def
+    (let ((v (get args k nil)))
+      (cond ((nil? v) def)
+            ((int? v) v)
+            (else (error (str "lichen-mcp: argument '" k "' must be an integer")))))))
+
+(defn _lmcp-opt-bool (args k def)
+  (if (not (has? args k))
+    def
+    (let ((v (get args k nil)))
+      (cond ((nil? v) def)
+            ((bool? v) v)
+            (else (error (str "lichen-mcp: argument '" k "' must be a boolean")))))))
+
+(defn _lmcp-worst-rates (o)
+  ; Compute worst-case rates across trusted healthy file servers in local mesh (or CES defaults).
+  (if (not (nil? (_lichen-backend-of o)))
+    (map)
+    (let ((mesh (try (ces/load-mesh o) (catch _ (map))))
+          (peers (try (ces/healthy-peers-for mesh o "file") (catch _ (list))))
+          (max-rent 1500) (max-wf 13500) (max-bp 10000))
+      (for (p peers)
+        (let ((r (get p "rates" (map))))
+          (when (map? r)
+            (set! max-rent (max max-rent (ces-clamp-rate (get r "feeFileRent" 1500) 0 CES_MAX_FEE_FILE_RENT 1500)))
+            (set! max-wf   (max max-wf   (ces-clamp-rate (get r "feeFileWrite" 13500) 0 CES_MAX_FEE_FILE_WRITE 13500)))
+            (set! max-bp   (max max-bp   (ces-clamp-rate (get r "fileRentBp" 10000) 1 10000 10000))))))
+      (map "feeFileRent" max-rent "feeFileWrite" max-wf "fileRentBp" max-bp))))
+
+(defn _lmcp-quote-objects (obj-sizes ttl-s reps o)
+  ; Quote per-object max deposit and total multi-replica reserve across ALL objects using live worst-case rates.
+  (let ((rates (_lmcp-worst-rates o))
+        (r (max 1 reps))
+        (total 0) (max-one 0))
+    (for (sz obj-sizes)
+      (let ((one (+ (ces/calc-deposit sz ttl-s rates) (ces/calc-write-fee sz rates))))
+        (when (> one max-one) (set! max-one one))
+        (set! total (+ total (* r one)))))
+    (map "total" total "per_object_max" max-one)))
+
+(defn _lmcp-tool (desc props req handler annotations)
+  (map "description" desc
+       "schema" (map "type" "object" "properties" props "required" req)
+       "annotations" annotations
+       "handler" handler))
+
+(def _LMCP_RO  (map "readOnlyHint" true  "destructiveHint" false "idempotentHint" true  "openWorldHint" true))
+(def _LMCP_ROL (map "readOnlyHint" true  "destructiveHint" false "idempotentHint" true  "openWorldHint" false))
+(def _LMCP_WR  (map "readOnlyHint" false "destructiveHint" false "idempotentHint" false "openWorldHint" true))
+
+(def LICHEN_MCP_INFO
+  (map "name" "shimu-lichen" "version" "0.1.0"))
+
+(def LICHEN_MCP_TOOLS
+  (map
+    "lichen_status"
+    (_lmcp-tool "Inspect local Lichen peer identity, rock-pool readiness, and commons tithe (read-only)."
+      (map) (list)
+      (fn (_a)
+        (ces-cap/guard-json (fn ()
+          (assoc (lichen/substrate-status (_lmcp-opts))
+                 "session_budget_spent_raw" (ces-cap/spent _LICHEN_MCP_BUDGET)
+                 "session_budget_remaining_raw" (ces-cap/remaining _LICHEN_MCP_BUDGET)))))
+      _LMCP_ROL)
+
+    "lichen_share"
+    (_lmcp-tool "Share text (<=256 KiB, default ttl 24h) into Lichen as ownerless CAS (or chunked swarm) or private E2E drop."
+      (map "text"    (map "type" "string"  "description" "UTF-8 text payload (<= 256 KiB)")
+           "name"    (map "type" "string"  "description" "Optional filename hint (<= 256 bytes)")
+           "private" (map "type" "boolean" "description" "Encrypt client-side as private AEAD drop")
+           "chunked" (map "type" "boolean" "description" "Force chunked swarm manifest (lichen:c1)")
+           "ttl"     (map "type" "string"  "description" "Duration string (default 24h, capped by 50M raw per-call deposit limit)"))
+      (list "text")
+      (fn (a)
+        (ces-cap/guard-json (fn ()
+          (let ((o (_lmcp-opts))
+                (txt (_lmcp-req-str a "text"))
+                (bs (str/to-bytes txt))
+                (nm (_lmcp-opt-str a "name" "note.txt"))
+                (priv (_lmcp-opt-bool a "private" false))
+                (chunked (_lmcp-opt-bool a "chunked" false))
+                (ttl (_lmcp-opt-str a "ttl" LICHEN_MCP_DEFAULT_TTL))
+                (ttl-s (ces/parse-ttl ttl)))
+            (when (> (len bs) CES_CAP_MAX_PUBLISH_BYTES)
+              (error (str "lichen-mcp: share text exceeds " CES_CAP_MAX_PUBLISH_BYTES " bytes cap")))
+            (when (> (str/len nm) 256)
+              (error "lichen-mcp: share name exceeds 256 bytes cap"))
+            (when (> ttl-s LICHEN_MCP_MAX_TTL_SECS)
+              (error (str "lichen-mcp: share ttl exceeds 30d cap (" ttl-s "s)")))
+            (let ((obj-sizes (cond
+                               (priv (list (+ (len bs) 256)))
+                               (chunked (list (len bs) 512))
+                               (else (list (len bs)))))
+                  (q (_lmcp-quote-objects obj-sizes ttl-s LICHEN_DEFAULT_REPLICAS o))
+                  (tot (get q "total"))
+                  (per-max (get q "per_object_max")))
+              (when (> tot LICHEN_MCP_MAX_DEPOSIT)
+                (error (str "lichen-mcp: estimated deposit (" tot " raw) exceeds per-call cap (" LICHEN_MCP_MAX_DEPOSIT "); use a shorter ttl")))
+              (ces-cap/reserve! _LICHEN_MCP_BUDGET tot "lichen_share")
+              (lichen/share! bs
+                (assoc o "name" nm "private" priv "chunked" chunked
+                         "ttl" ttl "replicas" LICHEN_DEFAULT_REPLICAS
+                         "max_deposit_raw" (if priv tot per-max))))))))
+      _LMCP_WR)
+
+    "lichen_get"
+    (_lmcp-tool "Fetch and SHA-256-verify any lichen:f1, lichen:c1 swarm, lichen:d1 drop, or /c/ object (untrusted_content: true)."
+      (map "ref" (map "type" "string" "description" "Lichen token (lichen:f1/c1/d1), /c/<hash>, or 64-hex hash"))
+      (list "ref")
+      (fn (a)
+        (ces-cap/guard-json (fn ()
+          (let ((ref (_lmcp-req-str a "ref")))
+            (ces-cap/reserve! _LICHEN_MCP_BUDGET CES_CAP_QUERY_FLOOR "lichen_get")
+            (assoc (dissoc (lichen/get ref (assoc (_lmcp-opts) "max_bytes" CES_CAP_MAX_FETCH_BYTES)) "bytes")
+                   "untrusted_content" true)))))
+      _LMCP_RO)
+
+    "lichen_archive_put"
+    (_lmcp-tool "Add or update an entry (<=256 KiB, default ttl 24h) in your signed Collaborative Archive (head -> CAS catalog -> CAS object)."
+      (map "archive" (map "type" "string" "description" "Archive name (1..22 [a-z0-9_-])")
+           "path"    (map "type" "string" "description" "Relative logical entry path")
+           "text"    (map "type" "string" "description" "UTF-8 entry contents (<= 256 KiB)")
+           "ttl"     (map "type" "string" "description" "Duration string (default 24h, capped by 50M raw per-call deposit limit)"))
+      (list "archive" "path" "text")
+      (fn (a)
+        (ces-cap/guard-json (fn ()
+          (let ((o (_lmcp-opts))
+                (arch (_lmcp-req-str a "archive"))
+                (ep (_lmcp-req-str a "path"))
+                (txt (_lmcp-req-str a "text"))
+                (bs (str/to-bytes txt))
+                (ttl (_lmcp-opt-str a "ttl" LICHEN_MCP_DEFAULT_TTL))
+                (ttl-s (ces/parse-ttl ttl)))
+            (when (> (len bs) CES_CAP_MAX_PUBLISH_BYTES)
+              (error (str "lichen-mcp: archive text exceeds " CES_CAP_MAX_PUBLISH_BYTES " bytes cap")))
+            (when (> ttl-s LICHEN_MCP_MAX_TTL_SECS)
+              (error (str "lichen-mcp: archive ttl exceeds 30d cap (" ttl-s "s)")))
+            ; Load existing catalog (if any) to quote real projected catalog size instead of hardcoded 4096 bytes.
+            (let ((my-pub (str/lower (get (_lichen-wallet o) "pubkey")))
+                  (cur-cat (try (_lichen-archive-load-catalog my-pub arch o) (catch _ (map "ok" false))))
+                  (cur-sz (if (and (map? cur-cat) (get cur-cat "ok" false))
+                            (str/len (json/encode (get cur-cat "catalog" (map))))
+                            0))
+                  (cat-est (max 4096 (+ cur-sz (str/len ep) 512)))
+                  (q-cas  (_lmcp-quote-objects (list (len bs) cat-est) ttl-s LICHEN_DEFAULT_REPLICAS o))
+                  (q-head (_lmcp-quote-objects (list 512) ttl-s LICHEN_DEFAULT_REPLICAS o))
+                  (tot (+ (get q-cas "total") (get q-head "total") (* 2 CES_CAP_TX_FLOOR)))
+                  (per-cas (get q-cas "per_object_max"))
+                  (per-head (get q-head "per_object_max")))
+              (when (> tot LICHEN_MCP_MAX_DEPOSIT)
+                (error (str "lichen-mcp: estimated archive deposit (" tot " raw) exceeds per-call cap (" LICHEN_MCP_MAX_DEPOSIT "); use a shorter ttl")))
+              (ces-cap/reserve! _LICHEN_MCP_BUDGET tot "lichen_archive_put")
+              (lichen/archive-put! arch ep bs
+                (assoc o "ttl" ttl "replicas" LICHEN_DEFAULT_REPLICAS
+                         "max_deposit_raw" per-cas "head_deposit_raw" per-head)))))))
+      _LMCP_WR)
+
+    "lichen_archive_ls"
+    (_lmcp-tool "List entries in a Collaborative Archive by owner pubkey (or 'me') and archive name (untrusted_content: true)."
+      (map "owner"   (map "type" "string" "description" "Owner 64-hex pubkey or 'me'")
+           "archive" (map "type" "string" "description" "Archive name"))
+      (list "owner" "archive")
+      (fn (a)
+        (ces-cap/guard-json (fn ()
+          (let ((own (_lmcp-req-str a "owner"))
+                (arch (_lmcp-req-str a "archive")))
+            (ces-cap/reserve! _LICHEN_MCP_BUDGET CES_CAP_QUERY_FLOOR "lichen_archive_ls")
+            (assoc (lichen/archive-ls own arch (_lmcp-opts)) "untrusted_content" true)))))
+      _LMCP_RO)
+
+    "lichen_archive_verify"
+    (_lmcp-tool "Cryptographically verify every object and chunk in a Collaborative Archive (untrusted_content: true)."
+      (map "owner"   (map "type" "string" "description" "Owner 64-hex pubkey or 'me'")
+           "archive" (map "type" "string" "description" "Archive name"))
+      (list "owner" "archive")
+      (fn (a)
+        (ces-cap/guard-json (fn ()
+          (let ((o (_lmcp-opts))
+                (own (_lmcp-req-str a "owner"))
+                (arch (_lmcp-req-str a "archive")))
+            (ces-cap/reserve! _LICHEN_MCP_BUDGET CES_CAP_QUERY_FLOOR "lichen_archive_verify")
+            (let ((ls (lichen/archive-ls own arch o))
+                  (n-ents (len (ces-list (get ls "entries" (list))))))
+              (when (> n-ents 0)
+                (ces-cap/reserve! _LICHEN_MCP_BUDGET (* n-ents CES_CAP_QUERY_FLOOR) "lichen_archive_verify_entries"))
+              (assoc (lichen/archive-verify own arch (assoc o "max_bytes" CES_CAP_MAX_FETCH_BYTES))
+                     "untrusted_content" true))))))
+      _LMCP_RO)
+
+    "lichen_room_post"
+    (_lmcp-tool "Post an AEAD-encrypted message to a Lichen collaborative room using its zero-address invite."
+      (map "invite" (map "type" "string" "description" "lichen:r1 invite token or room passphrase")
+           "text"   (map "type" "string" "description" "Message text to encrypt and post"))
+      (list "invite" "text")
+      (fn (a)
+        (ces-cap/guard-json (fn ()
+          (let ((inv (_lmcp-req-str a "invite"))
+                (txt (_lmcp-req-str a "text")))
+            (when (> (str/len txt) 16384)
+              (error "lichen-mcp: room message exceeds 16 KiB cap"))
+            (ces-cap/reserve! _LICHEN_MCP_BUDGET (+ CES_ORGANELLE_TIP CES_CAP_TX_FLOOR) "lichen_room_post")
+            (lichen/room-post! inv txt (assoc (_lmcp-opts) "no_deploy" true))))))
+      _LMCP_WR)
+
+    "lichen_room_sync"
+    (_lmcp-tool "Sync and decrypt events from a Lichen collaborative room (untrusted_content: true)."
+      (map "invite" (map "type" "string"  "description" "lichen:r1 invite token or room passphrase")
+           "since"  (map "type" "integer" "description" "Return events with seq > since (default 0)"))
+      (list "invite")
+      (fn (a)
+        (ces-cap/guard-json (fn ()
+          (let ((inv (_lmcp-req-str a "invite"))
+                (since (_lmcp-opt-int a "since" 0)))
+            (ces-cap/reserve! _LICHEN_MCP_BUDGET CES_CAP_QUERY_FLOOR "lichen_room_sync")
+            (assoc (lichen/room-sync inv since (assoc (_lmcp-opts) "no_deploy" true))
+                   "untrusted_content" true)))))
+      _LMCP_RO)
+
+    "lichen_queue_put"
+    (_lmcp-tool "Enqueue an AEAD-encrypted job into a Lichen distributed tuple space."
+      (map "invite"  (map "type" "string" "description" "lichen:r1 invite token or queue space")
+           "task_id" (map "type" "string" "description" "Unique task identifier (1..32 [A-Za-z0-9_-])")
+           "payload" (map "type" "string" "description" "Task payload string (<= 16 KiB)"))
+      (list "invite" "task_id" "payload")
+      (fn (a)
+        (ces-cap/guard-json (fn ()
+          (let ((inv (_lmcp-req-str a "invite"))
+                (tid (_lmcp-req-str a "task_id"))
+                (pl  (_lmcp-req-str a "payload")))
+            (when (> (str/len pl) 16384)
+              (error "lichen-mcp: queue payload exceeds 16 KiB cap"))
+            (ces-cap/reserve! _LICHEN_MCP_BUDGET (+ CES_ORGANELLE_TIP CES_CAP_TX_FLOOR) "lichen_queue_put")
+            (lichen/queue-put! inv tid pl (assoc (_lmcp-opts) "no_deploy" true))))))
+      _LMCP_WR)
+
+    "lichen_queue_take"
+    (_lmcp-tool "Lease and decrypt the next available job from a Lichen queue (untrusted_content: true)."
+      (map "invite"  (map "type" "string"  "description" "lichen:r1 invite token or queue space")
+           "lease_s" (map "type" "integer" "description" "Lease duration in seconds (5..3600, default 60)"))
+      (list "invite")
+      (fn (a)
+        (ces-cap/guard-json (fn ()
+          (let ((inv (_lmcp-req-str a "invite"))
+                (ls (_lmcp-opt-int a "lease_s" 60)))
+            (ces-cap/reserve! _LICHEN_MCP_BUDGET (+ CES_ORGANELLE_TIP CES_CAP_TX_FLOOR) "lichen_queue_take")
+            (assoc (lichen/queue-take! inv (assoc (_lmcp-opts) "lease_s" ls "no_deploy" true))
+                   "untrusted_content" true)))))
+      _LMCP_WR)
+
+    "lichen_queue_done"
+    (_lmcp-tool "Submit an encrypted result and complete a leased job in a Lichen queue."
+      (map "invite"      (map "type" "string" "description" "lichen:r1 invite token or queue space")
+           "task_id"     (map "type" "string" "description" "Leased task ID")
+           "lease_token" (map "type" "string" "description" "Lease token returned by lichen_queue_take")
+           "result"      (map "type" "string" "description" "Result payload string (<= 16 KiB)"))
+      (list "invite" "task_id" "lease_token" "result")
+      (fn (a)
+        (ces-cap/guard-json (fn ()
+          (let ((inv (_lmcp-req-str a "invite"))
+                (tid (_lmcp-req-str a "task_id"))
+                (tok (_lmcp-req-str a "lease_token"))
+                (res (_lmcp-req-str a "result")))
+            (when (> (str/len res) 16384)
+              (error "lichen-mcp: queue result exceeds 16 KiB cap"))
+            (ces-cap/reserve! _LICHEN_MCP_BUDGET (+ CES_ORGANELLE_TIP CES_CAP_TX_FLOOR) "lichen_queue_done")
+            (lichen/queue-done! inv tid tok res (assoc (_lmcp-opts) "no_deploy" true))))))
+      _LMCP_WR)
+
+    "lichen_parcel_send"
+    (_lmcp-tool "Send a signed async dead-drop parcel. Plaintext unless non-empty 'secret' is provided."
+      (map "to"      (map "type" "string" "description" "Recipient 64-hex pubkey or @handle")
+           "message" (map "type" "string" "description" "Message text (<= 7 KiB)")
+           "secret"  (map "type" "string" "description" "Optional shared AEAD passphrase (must be non-empty if supplied)"))
+      (list "to" "message")
+      (fn (a)
+        (ces-cap/guard-json (fn ()
+          (let ((to  (_lmcp-req-str a "to"))
+                (msg (_lmcp-req-str a "message"))
+                (has-sec (has? a "secret"))
+                (sec (if has-sec (_lmcp-opt-str a "secret" "") "")))
+            (when (and has-sec (= (str/trim sec) ""))
+              (error "lichen-mcp: 'secret' must be non-empty when supplied (omit 'secret' for plaintext)"))
+            (when (> (str/len msg) 8192)
+              (error "lichen-mcp: parcel message exceeds 8 KiB cap"))
+            (ces-cap/reserve! _LICHEN_MCP_BUDGET (+ CES_ORGANELLE_TIP CES_CAP_TX_FLOOR) "lichen_parcel_send")
+            (let ((so (assoc (_lmcp-opts) "no_deploy" true)))
+              (lichen/parcel-send! to msg (if has-sec (assoc so "secret" sec) so)))))))
+      _LMCP_WR)
+
+    "lichen_parcels"
+    (_lmcp-tool "Fetch verified dead-drop parcels waiting for this peer (untrusted_content: true)."
+      (map "secret" (map "type" "string" "description" "Optional shared AEAD passphrase to unlock encrypted parcels"))
+      (list)
+      (fn (a)
+        (ces-cap/guard-json (fn ()
+          (let ((sec (_lmcp-opt-str a "secret" ""))
+                (po (assoc (_lmcp-opts) "no_deploy" true)))
+            (ces-cap/reserve! _LICHEN_MCP_BUDGET CES_CAP_QUERY_FLOOR "lichen_parcels")
+            (assoc (lichen/parcels (if (> (str/len sec) 0) (assoc po "secret" sec) po))
+                   "untrusted_content" true)))))
+      _LMCP_RO)
+
+    "lichen_sim"
+    (_lmcp-tool "Run a multi-peer offline Lichen network simulation measuring file survival, chunk dedup, bandwidth, commons tithe impact, archive integrity, and protocol delivery (read-only, zero network I/O)."
+      (map "peers"     (map "type" "integer" "description" "Simulated peer count (2..32, default 6)")
+           "rocks"     (map "type" "integer" "description" "Simulated rock count (3..32, default 5)")
+           "epochs"    (map "type" "integer" "description" "Rent epochs to simulate (4..50, default 8)")
+           "churn"     (map "type" "integer" "description" "Rocks killed mid-run (0..10, default 1)")
+           "replicas"  (map "type" "integer" "description" "Initial chunk replication factor (1..8, default 2)")
+           "tithe_pct" (map "type" "integer" "description" "Active commons tithe percentage (1..20, default 5)")
+           "files"     (map "type" "integer" "description" "Files shared into swarm (2..64, default 8)"))
+      (list)
+      (fn (a)
+        (ces-cap/guard-json (fn ()
+          (lichen/sim-run (map "peers"     (_lmcp-opt-int a "peers" 6)
+                               "rocks"     (_lmcp-opt-int a "rocks" 5)
+                               "epochs"    (_lmcp-opt-int a "epochs" 8)
+                               "churn"     (_lmcp-opt-int a "churn" 1)
+                               "replicas"  (_lmcp-opt-int a "replicas" 2)
+                               "tithe_pct" (_lmcp-opt-int a "tithe_pct" 5)
+                               "files"     (_lmcp-opt-int a "files" 8))))))
+      _LMCP_ROL)))
+
+(when (not (try LICHEN_MCP_LIB_ONLY (catch _ false)))
+  (let ((argv (sys/args)) (i 0))
+    (while (< i (len argv))
+      (let ((x (nth argv i)))
+        (cond
+          ((or (= x "--help") (= x "-h"))
+           (println "usage: shimu -x lichen mcp [--state-dir <dir>] [--max-spend <amt>]")
+           (println "Serves Lichen MCP JSON-RPC 2.0 tools on stdio.")
+           (sys/exit 0))
+          ((= x "--state-dir")
+           (set! i (+ i 1))
+           (when (>= i (len argv))
+             (eprintln "lichen mcp: missing value after --state-dir")
+             (sys/exit 2))
+           (lichen-mcp/set-state-dir! (nth argv i)))
+          ((= x "--max-spend")
+           (set! i (+ i 1))
+           (when (>= i (len argv))
+             (eprintln "lichen mcp: missing value after --max-spend")
+             (sys/exit 2))
+           (lichen-mcp/reset-budget! (ces-cap/parse-amount (nth argv i))))
+          ((str/starts-with? x "--max-spend=")
+           (lichen-mcp/reset-budget! (ces-cap/parse-amount (str/slice x 12 (str/len x)))))
+          (else
+           (eprintln (str "lichen mcp: unknown option '" x "'"))
+           (sys/exit 2))))
+      (set! i (+ i 1))))
+  (try
+    (do
+      (mcp/serve LICHEN_MCP_TOOLS LICHEN_MCP_INFO)
+      (try (ces/rpc-close!) (catch _ nil)))
+    (catch e
+      (try (ces/rpc-close!) (catch _ nil))
+      (error e))))

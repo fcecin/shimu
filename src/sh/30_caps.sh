@@ -58,7 +58,12 @@ maybe_trace_effect() {
   case $_te_fn in
   env/get) _te_cap="env"; [ "$_te_ac" -ge 1 ] && { eval "_te_v=\$VL_${_te_al}_0"; v2s "$_te_v" 0; _te_tgt=$RET; } ;;
   env/all) _te_cap="env"; _te_tgt="*" ;;
-  fs/exists?|fs/dir?|fs/file?|fs/symlink?|fs/realpath|fs/readlink|fs/stat|fs/read|fs/read-bytes|fs/list|fs/walk|fs/watch|load|import|sys/which)
+  gfx/blit-rgb)
+    if [ "$_te_ac" -ge 2 ]; then
+      eval "_te_v=\$VL_${_te_al}_1"
+      case $_te_v in S*) _te_cap="fs-read"; v2s "$_te_v" 0; _te_tgt=$RET ;; esac
+    fi ;;
+  fs/exists?|fs/dir?|fs/file?|fs/symlink?|fs/realpath|fs/readlink|fs/stat|fs/read|fs/read-bytes|fs/list|fs/walk|fs/watch|load|import|sys/which|cmd/resolve|cmd/list)
     _te_cap="fs-read"; [ "$_te_ac" -ge 1 ] && { eval "_te_v=\$VL_${_te_al}_0"; v2s "$_te_v" 0; _te_tgt=$RET; } ;;
   fs/glob)
     _te_cap="fs-read"
@@ -89,7 +94,7 @@ maybe_trace_effect() {
       llen _te_an "$_te_av"
       _te_tgt="${_te_an} jobs"
     fi ;;
-  proc/write|proc/close-stdin|proc/read-line|proc/wait|proc/kill)
+  proc/write|proc/close-stdin|proc/read-line|proc/ipc-write|proc/ipc-read-line|proc/ipc-close|proc/wait|proc/kill)
     _te_cap="exec"
     if [ "$_te_ac" -ge 1 ]; then
       eval "_te_hm=\$VL_${_te_al}_0"
@@ -535,7 +540,7 @@ mk_priv_tmpdir_sh() {
     fi
   fi
   if command -v python3 >/dev/null 2>&1; then
-    _mpt_d=$(python3 -W ignore -c 'import os,sys,tempfile; d=tempfile.mkdtemp(prefix=sys.argv[2],dir=sys.argv[1]); os.chmod(d,0o700); print(d)' "$_mpt_base" "$_mpt_pfx" 2>/dev/null)
+    _mpt_d=$(python3 -I -W ignore -c 'import os,sys,tempfile; d=tempfile.mkdtemp(prefix=sys.argv[2],dir=sys.argv[1]); os.chmod(d,0o700); print(d)' "$_mpt_base" "$_mpt_pfx" 2>/dev/null)
     if [ -n "$_mpt_d" ] && [ -d "$_mpt_d" ] && [ ! -L "$_mpt_d" ]; then
       RET=$_mpt_d
       return 0
@@ -930,7 +935,7 @@ build_api_map() {
   mputs "$_am" "core" "$_api_core"
   api_cap "env" "env/get env/all"
   if cap_effective "fs-read"; then
-    _fr="fs/exists? fs/dir? fs/file? fs/symlink? fs/realpath fs/readlink fs/stat fs/read fs/read-bytes fs/watch load import sys/which"
+    _fr="fs/exists? fs/dir? fs/file? fs/symlink? fs/realpath fs/readlink fs/stat fs/read fs/read-bytes fs/watch load import sys/which cmd/resolve cmd/list"
     cap_effective "fs-rich" && _fr="$_fr fs/list fs/walk fs/glob"
     get_cap_provider "fs-read"
     mputs "$_am" "fs-read" "fs-read ($RET): $_fr"
@@ -943,7 +948,7 @@ build_api_map() {
     mputs "$_am" "fs-write" "fs-write ($RET): $_fw"
   fi
   if cap_effective "exec"; then
-    _ex="sh/exec proc/run proc/parallel proc/spawn proc/write proc/close-stdin proc/read-line proc/wait proc/kill"
+    _ex="sh/exec proc/run proc/parallel proc/spawn proc/write proc/close-stdin proc/read-line proc/ipc-write proc/ipc-read-line proc/ipc-close proc/wait proc/kill"
     cap_effective "fs-write" && _ex="$_ex cc/exec"
     get_cap_provider "exec"
     mputs "$_am" "exec" "exec ($RET): $_ex"
@@ -1363,7 +1368,11 @@ emit_core_specs() {
   sfn "sys/cap?" " name) -> bool"
   sfn "sys/api" ") -> map"
   sfn "sys/spec" ") -> map"
-  sfn "mcp/serve" " tools [{\"name\" str \"version\" str}]) -> {handled} (pure-core JSON-RPC 2.0 MCP stdio server; tools:{name:{\"description\" str \"schema\" map \"handler\" (fn (args) -> str|json)}}; errors->isError:true; handled counts valid msgs incl notifications)"
+  sfn "mcp/serve" " tools [{\"name\" str \"version\" str}]) -> {handled} (pure-core JSON-RPC 2.0 MCP stdio server; tools:{name:{\"description\" str \"schema\" map \"annotations\" map \"handler\" (fn (args) -> str|json)}}; errors->isError:true; handled counts valid msgs incl notifications)"
+  sfn "ipc/available?" ") -> bool (true iff started with valid --ipc-fds and not closed; never errors)"
+  sfn "ipc/write" " data [timeout-ms]) -> true (write str to parent IPC pipe; SIGPIPE-safe catchable error; optional timeout 1..300000ms)"
+  sfn "ipc/read-line" " [timeout-ms]) -> str|nil (reads line from parent IPC pipe stripping \\n/\\r\\n; nil on EOF; timeout_ms 0..300000 def 5000, 0=block; 4 MiB line cap)"
+  sfn "ipc/close" ") -> true (close child IPC pipe fds and set ipc/available? to false; idempotent)"
   sfn "gfx/backends" ") -> {wayland,x11,cocoa,win32,web,tty,browser,headless,default} map of display backends on this host"
   sfn "gfx/fb" " width height [color]) -> {id,w,h} RGBA software framebuffer handle (color: 0xRRGGBB/0xRRGGBBAA int, \"#RGB\"/\"#RRGGBB\"/\"#RRGGBBAA\", or named)"
   sfn "gfx/fb-free" " fb) -> true (frees framebuffer handle; idempotent)"
@@ -1470,6 +1479,8 @@ build_spec_map() {
     sfnc "load" " path) -> evals file in current env"
     sfnc "import" " path [prefix]) -> cached module map; ./.. = script-dir, bare = sys/home, / = abs (zero fallbacks); optional prefix binds into scope"
     sfnc "sys/which" " cmd) -> executable path str or nil"
+    sfnc "cmd/resolve" " name) -> {name,path,origin} map or nil (base/cmd > ext/cmd > ~/.shimu/cmd)"
+    sfnc "cmd/list" ") -> sorted list of {name,path,origin,desc} installed commands"
     sfnc "fs/watch" " path {\"interval_ms\" int \"timeout_ms\" int \"max_events\" int \"recursive\" bool \"on_ready\" (fn ())} (fn ({kind,path}) -> bool|any)) -> {events,polls} (kind: \"created\"|\"modified\"|\"deleted\", path: rel/basename; defaults: 100ms [20..60000], 5000ms [0..3600000], max 0, recursive false; return false to stop; --fs-root jailed)"
     if cap_effective "fs-rich"; then
       _sc="fs-read"
@@ -1509,10 +1520,13 @@ build_spec_map() {
     sfnc "sh/exec" " cmd) -> {code,out}"
     sfnc "proc/run" " argv [{\"stdin\" str \"stdin_bytes\" bytes \"cwd\" str \"env\" map \"timeout_ms\" int \"inherit_tty\" bool}]) -> {code,out,err} (env merges onto inherited env; inherit_tty passes parent stdio directly)"
     sfnc "proc/parallel" " jobs [{\"max_jobs\" int \"timeout_ms\" int}]) -> list of {code,out,err,timed_out} (<=256 jobs; item: argv list or {argv,stdin,cwd,env,timeout_ms}; max_jobs 1..64 def 4; timeout_ms 1..300000)"
-    sfnc "proc/spawn" " argv [{\"cwd\" str \"env\" map \"stderr\" \"null\"|\"merge\"}]) -> {id,pid} (interactive child handle; default stderr:\"null\"; max 32 open handles)"
+    sfnc "proc/spawn" " argv [{\"cwd\" str \"env\" map \"stderr\" \"null\"|\"merge\" \"inherit_tty\" bool \"ipc\" bool}]) -> {id,pid,[ipc_fds]} (interactive child handle; default stderr:\"null\"; inherit_tty inherits parent stdio and forbids stderr; ipc adds child fds (3 4); max 32 open handles)"
     sfnc "proc/write" " handle data [timeout-ms]) -> true (write str to spawned child stdin; optional timeout 1..300000ms)"
     sfnc "proc/close-stdin" " handle) -> true (close spawned child stdin; idempotent)"
     sfnc "proc/read-line" " handle [timeout-ms]) -> str|nil (reads line stripping \\n/\\r\\n; nil on EOF; errors on timeout [1..300000 def 5000ms] or >4 MiB line)"
+    sfnc "proc/ipc-write" " handle data [timeout-ms]) -> true (write str to spawned child IPC pipe; SIGPIPE-safe catchable error; optional timeout 1..300000ms)"
+    sfnc "proc/ipc-read-line" " handle [timeout-ms]) -> str|nil (reads line from spawned child IPC pipe stripping \\n/\\r\\n; nil on EOF; timeout_ms 0..300000 def 5000, 0=block; 4 MiB line cap)"
+    sfnc "proc/ipc-close" " handle) -> true (half-close parent write end of spawned child IPC pipe; idempotent)"
     sfnc "proc/wait" " handle [timeout-ms]) -> {code,timed_out} (wait/reap spawned child; timeout_ms 0=wait; frees handle when reaped)"
     sfnc "proc/kill" " handle [sig]) -> true (send TERM|KILL|INT|HUP|USR1|USR2 to spawned child; default TERM)"
     if cap_effective "fs-write"; then
@@ -1651,7 +1665,7 @@ build_spec_scoped_sh() {
   spec_put "$_bs_out" "os" "$CAP_OS"
   if [ "$_bs_mode" = "brief" ]; then
     if mget "$_bs_full" "sandbox"; then mput "$_bs_out" "sandbox" "$RET"; fi
-    if mget "$_bs_full" "capabilities"; then mput "$_bs_out" "capabilities" "$RET"; fi
+    if mget "$_bs_full" "caps"; then mput "$_bs_out" "caps" "$RET"; fi
     mkl; _bs_sfl=$RET
     if mget "$_bs_full" "special_forms"; then
       _bs_sf=$RET; eval "_bs_sfn=\$VM_${_bs_sf}"; _bs_i=0

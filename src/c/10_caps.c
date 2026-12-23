@@ -87,11 +87,15 @@ static void maybe_trace_effect_c(cstr fn, Val **args, uz argc, Val *ret) {
   } else if (STREQ(fn, "env/all")) {
     cap = "env";
     tgt = xstrdup("*");
+  } else if (STREQ(fn, "gfx/blit-rgb") && argc >= 2 && args[1]->type == T_STR) {
+    cap = "fs-read";
+    tgt = v2s(args[1], 0);
   } else if (STREQ(fn, "fs/exists?") || STREQ(fn, "fs/dir?") || STREQ(fn, "fs/file?") ||
          STREQ(fn, "fs/symlink?") || STREQ(fn, "fs/realpath") || STREQ(fn, "fs/readlink") ||
          STREQ(fn, "fs/stat") || STREQ(fn, "fs/read") || STREQ(fn, "fs/read-bytes") ||
          STREQ(fn, "fs/list") || STREQ(fn, "fs/walk") || STREQ(fn, "fs/watch") || STREQ(fn, "load") ||
-         STREQ(fn, "import") || STREQ(fn, "sys/which")) {
+         STREQ(fn, "import") || STREQ(fn, "sys/which") ||
+         STREQ(fn, "cmd/resolve") || STREQ(fn, "cmd/list")) {
     cap = "fs-read";
     if (argc >= 1) tgt = v2s(args[0], 0);
   } else if (STREQ(fn, "fs/glob")) {
@@ -126,6 +130,7 @@ static void maybe_trace_effect_c(cstr fn, Val **args, uz argc, Val *ret) {
       char nb[48]; snprintf(nb, sizeof(nb), "%zu jobs", LL(args[0])); tgt = xstrdup(nb);
     }
   } else if (STREQ(fn, "proc/write") || STREQ(fn, "proc/close-stdin") || STREQ(fn, "proc/read-line") ||
+             STREQ(fn, "proc/ipc-write") || STREQ(fn, "proc/ipc-read-line") || STREQ(fn, "proc/ipc-close") ||
              STREQ(fn, "proc/wait") || STREQ(fn, "proc/kill")) {
     cap = "exec";
     if (argc >= 1 && args[0]->type == T_MAP) {
@@ -275,7 +280,7 @@ static int validate_cap_csv(cstr csv, cstr flag_name) {
     if (len > 0 && !is_known_cap(p, len)) {
       if (flag_name) {
         char *bad = xstrdup_n(p, len);
-        fprintf(stderr, "shimu: unknown capability in %s: %s (valid: core env fs-read fs-write exec c-compiler math-float json-query regex crypto-hash http base64 git fs-rich sys-info desktop net net-listen audio)\n", flag_name, bad);
+        fprintf(stderr, "shimu: unknown capability in %s: %s (valid: core env fs-read fs-write exec c-compiler math-float json-query regex crypto-hash http base64 git fs-rich sys-info desktop net net-listen audio gui)\n", flag_name, bad);
         free(bad);
       }
       return 0;
@@ -1247,7 +1252,11 @@ static const char *const CORE_SPECS[][2] = {
   {"sys/cap?", " name) -> bool"},
   {"sys/api", ") -> map"},
   {"sys/spec", ") -> map"},
-  {"mcp/serve", " tools [{\"name\" str \"version\" str}]) -> {handled} (pure-core JSON-RPC 2.0 MCP stdio server; tools:{name:{\"description\" str \"schema\" map \"handler\" (fn (args) -> str|json)}}; errors->isError:true; handled counts valid msgs incl notifications)"},
+  {"mcp/serve", " tools [{\"name\" str \"version\" str}]) -> {handled} (pure-core JSON-RPC 2.0 MCP stdio server; tools:{name:{\"description\" str \"schema\" map \"annotations\" map \"handler\" (fn (args) -> str|json)}}; errors->isError:true; handled counts valid msgs incl notifications)"},
+  {"ipc/available?", ") -> bool (true iff started with valid --ipc-fds and not closed; never errors)"},
+  {"ipc/write", " data [timeout-ms]) -> true (write str to parent IPC pipe; SIGPIPE-safe catchable error; optional timeout 1..300000ms)"},
+  {"ipc/read-line", " [timeout-ms]) -> str|nil (reads line from parent IPC pipe stripping \\n/\\r\\n; nil on EOF; timeout_ms 0..300000 def 5000, 0=block; 4 MiB line cap)"},
+  {"ipc/close", ") -> true (close child IPC pipe fds and set ipc/available? to false; idempotent)"},
   {"gfx/backends", ") -> {wayland,x11,cocoa,win32,web,tty,browser,headless,default} map of display backends on this host"},
   {"gfx/fb", " width height [color]) -> {id,w,h} RGBA software framebuffer handle (color: 0xRRGGBB/0xRRGGBBAA int, \"#RGB\"/\"#RRGGBB\"/\"#RRGGBBAA\", or named)"},
   {"gfx/fb-free", " fb) -> true (frees framebuffer handle; idempotent)"},
@@ -1287,7 +1296,7 @@ static Val *build_api_map(void) {
   cstr p;
   api_cap_c(m, "env", "env/get env/all");
   if ((p = get_cap_provider("fs-read")) != NULL) {
-    snprintf(buf, sizeof(buf), "fs-read (%s): fs/exists? fs/dir? fs/file? fs/symlink? fs/realpath fs/readlink fs/stat fs/read fs/read-bytes fs/watch load import sys/which%s", p,
+    snprintf(buf, sizeof(buf), "fs-read (%s): fs/exists? fs/dir? fs/file? fs/symlink? fs/realpath fs/readlink fs/stat fs/read fs/read-bytes fs/watch load import sys/which cmd/resolve cmd/list%s", p,
          get_cap_provider("fs-rich") ? " fs/list fs/walk fs/glob" : "");
     mputs(m, "fs-read", buf);
   }
@@ -1298,7 +1307,7 @@ static Val *build_api_map(void) {
     mputs(m, "fs-write", buf);
   }
   if ((p = get_cap_provider("exec")) != NULL) {
-    snprintf(buf, sizeof(buf), "exec (%s): sh/exec proc/run proc/parallel proc/spawn proc/write proc/close-stdin proc/read-line proc/wait proc/kill%s", p,
+    snprintf(buf, sizeof(buf), "exec (%s): sh/exec proc/run proc/parallel proc/spawn proc/write proc/close-stdin proc/read-line proc/ipc-write proc/ipc-read-line proc/ipc-close proc/wait proc/kill%s", p,
          get_cap_provider("fs-write") ? " cc/exec" : "");
     mputs(m, "exec", buf);
   }
@@ -1408,6 +1417,8 @@ static Val *build_spec_map(void) {
     SFNC("load", " path) -> evals file in current env");
     SFNC("import", " path [prefix]) -> cached module map; ./.. = script-dir, bare = sys/home, / = abs (zero fallbacks); optional prefix binds into scope");
     SFNC("sys/which", " cmd) -> executable path str or nil");
+    SFNC("cmd/resolve", " name) -> {name,path,origin} map or nil (base/cmd > ext/cmd > ~/.shimu/cmd)");
+    SFNC("cmd/list", ") -> sorted list of {name,path,origin,desc} installed commands");
     SFNC("fs/watch", " path {\"interval_ms\" int \"timeout_ms\" int \"max_events\" int \"recursive\" bool \"on_ready\" (fn ())} (fn ({kind,path}) -> bool|any)) -> {events,polls} (kind: \"created\"|\"modified\"|\"deleted\", path: rel/basename; defaults: 100ms [20..60000], 5000ms [0..3600000], max 0, recursive false; return false to stop; --fs-root jailed)");
     if (get_cap_provider("fs-rich")) {
       c = "fs-read";
@@ -1447,10 +1458,13 @@ static Val *build_spec_map(void) {
     SFNC("sh/exec", " cmd) -> {code,out}");
     SFNC("proc/run", " argv [{\"stdin\" str \"stdin_bytes\" bytes \"cwd\" str \"env\" map \"timeout_ms\" int \"inherit_tty\" bool}]) -> {code,out,err} (env merges onto inherited env; inherit_tty passes parent stdio directly)");
     SFNC("proc/parallel", " jobs [{\"max_jobs\" int \"timeout_ms\" int}]) -> list of {code,out,err,timed_out} (<=256 jobs; item: argv list or {argv,stdin,cwd,env,timeout_ms}; max_jobs 1..64 def 4; timeout_ms 1..300000)");
-    SFNC("proc/spawn", " argv [{\"cwd\" str \"env\" map \"stderr\" \"null\"|\"merge\"}]) -> {id,pid} (interactive child handle; default stderr:\"null\"; max 32 open handles)");
+    SFNC("proc/spawn", " argv [{\"cwd\" str \"env\" map \"stderr\" \"null\"|\"merge\" \"inherit_tty\" bool \"ipc\" bool}]) -> {id,pid,[ipc_fds]} (interactive child handle; default stderr:\"null\"; inherit_tty inherits parent stdio and forbids stderr; ipc adds child fds (3 4); max 32 open handles)");
     SFNC("proc/write", " handle data [timeout-ms]) -> true (write str to spawned child stdin; optional timeout 1..300000ms)");
     SFNC("proc/close-stdin", " handle) -> true (close spawned child stdin; idempotent)");
     SFNC("proc/read-line", " handle [timeout-ms]) -> str|nil (reads line stripping \\n/\\r\\n; nil on EOF; errors on timeout [1..300000 def 5000ms] or >4 MiB line)");
+    SFNC("proc/ipc-write", " handle data [timeout-ms]) -> true (write str to spawned child IPC pipe; SIGPIPE-safe catchable error; optional timeout 1..300000ms)");
+    SFNC("proc/ipc-read-line", " handle [timeout-ms]) -> str|nil (reads line from spawned child IPC pipe stripping \\n/\\r\\n; nil on EOF; timeout_ms 0..300000 def 5000, 0=block; 4 MiB line cap)");
+    SFNC("proc/ipc-close", " handle) -> true (half-close parent write end of spawned child IPC pipe; idempotent)");
     SFNC("proc/wait", " handle [timeout-ms]) -> {code,timed_out} (wait/reap spawned child; timeout_ms 0=wait; frees handle when reaped)");
     SFNC("proc/kill", " handle [sig]) -> true (send TERM|KILL|INT|HUP|USR1|USR2 to spawned child; default TERM)");
     if (get_cap_provider("fs-write")) {
@@ -1606,7 +1620,7 @@ static Val *build_spec_scoped_c(cstr smode, cstr sarg) {
   { Val *osv = mget(full, "os", &f); if (f) mput(out, "os", osv); }
   if (STREQ(smode, "brief")) {
     Val *sbx = mget(full, "sandbox", &f); if (f) mput(out, "sandbox", sbx);
-    Val *cps = mget(full, "capabilities", &f); if (f) mput(out, "capabilities", cps);
+    Val *cps = mget(full, "caps", &f); if (f) mput(out, "caps", cps);
     Val *sf = mget(full, "special_forms", &f);
     Val *sfl = mkl();
     if (f && sf->type == T_MAP) FOR(i, ML(sf)) lpush(sfl, mks(MK(sf, i)));
@@ -1716,6 +1730,7 @@ static char *run_argv_env(char *const argv[], const char *const env_pairs[],
   }
   if (pid == 0) {
     async_reset_child_signals_c();
+    async_close_all_fds_in_fork_c();
     close(pfd[0]);
     dup2(pfd[1], STDOUT_FILENO);
     dup2(pfd[1], STDERR_FILENO);
@@ -1894,6 +1909,7 @@ static Val *run_proc_c(Val *argv_list, Val *opts_map) {
   }
   if (pid == 0) {
     async_reset_child_signals_c();
+    async_close_all_fds_in_fork_c();
     if (!inherit_tty) {
       close(out_p[0]);
       close(err_p[0]);
@@ -2151,6 +2167,60 @@ static int ascii_ieq_n(cstr a, cstr b, uz n) {
   return 1;
 }
 
+static int is_sensitive_http_hdr_c(cstr k) {
+  uz l = strlen(k);
+  return (l == 13 && ascii_ieq_n(k, "authorization", 13)) ||
+         (l == 6  && ascii_ieq_n(k, "cookie", 6)) ||
+         (l == 19 && ascii_ieq_n(k, "proxy-authorization", 19));
+}
+
+static void parse_http_origin_c(cstr u, char *sch, uz sch_sz, char *host, uz host_sz, int *port) {
+  sch[0] = '\0'; host[0] = '\0'; *port = 0;
+  cstr sep = strstr(u, "://");
+  if (!sep) return;
+  uz sl = (uz)(sep - u);
+  if (sl >= sch_sz) sl = sch_sz - 1;
+  FOR(i, sl) { char c = u[i]; sch[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
+  sch[sl] = '\0';
+  int def_p = STREQ(sch, "https") ? 443 : 80;
+  *port = def_p;
+  cstr a = sep + 3;
+  cstr aend = a;
+  while (*aend && *aend != '/' && *aend != '?' && *aend != '#') aend++;
+  cstr at = (cstr)memchr(a, '@', (uz)(aend - a));
+  if (at) a = at + 1;
+  cstr hstart = a, hend = aend;
+  if (a < aend && *a == '[') {
+    cstr rb = (cstr)memchr(a, ']', (uz)(aend - a));
+    if (rb) {
+      hend = rb + 1;
+      if (rb + 1 < aend && rb[1] == ':') {
+        i64 pv = 0;
+        if (parse_int_exact(rb + 2, (uz)(aend - (rb + 2)), &pv) && pv > 0 && pv <= 65535) *port = (int)pv;
+      }
+    }
+  } else {
+    cstr col = (cstr)memchr(a, ':', (uz)(aend - a));
+    if (col) {
+      hend = col;
+      i64 pv = 0;
+      if (parse_int_exact(col + 1, (uz)(aend - (col + 1)), &pv) && pv > 0 && pv <= 65535) *port = (int)pv;
+    }
+  }
+  uz hl = (uz)(hend - hstart);
+  if (hl >= host_sz) hl = host_sz - 1;
+  FOR(i, hl) { char c = hstart[i]; host[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
+  host[hl] = '\0';
+}
+
+static int same_http_origin_c(cstr u1, cstr u2) {
+  char s1[16], s2[16], h1[256], h2[256];
+  int p1 = 0, p2 = 0;
+  parse_http_origin_c(u1, s1, sizeof(s1), h1, sizeof(h1), &p1);
+  parse_http_origin_c(u2, s2, sizeof(s2), h2, sizeof(h2), &p2);
+  return s1[0] && STREQ(s1, s2) && h1[0] && STREQ(h1, h2) && p1 == p2;
+}
+
 static char *resolve_http_redir_c(cstr cur, cstr raw_loc) {
   while (*raw_loc == ' ' || *raw_loc == '\t') raw_loc++;
   uz ll = strlen(raw_loc);
@@ -2370,7 +2440,7 @@ static Val *run_http_req_c(Val *opts, cstr caller) {
   if (STREQ(CAP_HTTP, "curl")) {
     char *cur_url = xstrdup(url);
     cstr cur_m = method;
-    int cur_hb = has_body, hop = 0;
+    int cur_hb = has_body, hop = 0, strip_auth = 0;
     for (;;) {
       FILE *tb0 = fopen(body_file, "wb"); if (tb0) fclose(tb0);
       FILE *th0 = fopen(hdr_file, "wb"); if (th0) fclose(th0);
@@ -2403,6 +2473,7 @@ static Val *run_http_req_c(Val *opts, cstr caller) {
       }
       if (hdrs) {
         FOR(i, ML(hdrs)) {
+          if (strip_auth && is_sensitive_http_hdr_c(MK(hdrs, i))) continue;
           SB(hs);
           sb_s(&hs, MK(hdrs, i)); sb_s(&hs, ": "); sb_s(&hs, MV(hdrs, i)->u.str.s);
           allocs[nc++] = sb_take(&hs);
@@ -2456,6 +2527,7 @@ static Val *run_http_req_c(Val *opts, cstr caller) {
           char *nxt = resolve_http_redir_c(cur_url, loc);
           free(loc);
           if (!nxt) { free(out); out = xstrdup("disallowed redirect scheme"); rc = 1; break; }
+          if (!same_http_origin_c(cur_url, nxt)) strip_auth = 1;
           free(cur_url); cur_url = nxt; hop++;
           if (status_code == 303) {
             if (!STREQ(cur_m, "GET") && !STREQ(cur_m, "HEAD")) cur_m = "GET";
@@ -2506,6 +2578,11 @@ static Val *run_http_req_c(Val *opts, cstr caller) {
       "    if '\\r' in loc or '\\n' in loc: raise urllib.error.URLError('disallowed redirect scheme')\n"
       "    nxt=urllib.parse.urljoin(cur_u,loc)\n"
       "    if not nxt.lower().startswith(('http://','https://')): raise urllib.error.URLError('disallowed redirect scheme')\n"
+      "    p1,p2=urllib.parse.urlsplit(cur_u),urllib.parse.urlsplit(nxt)\n"
+      "    o1=(p1.scheme.lower(),(p1.hostname or '').lower(),p1.port or (443 if p1.scheme.lower()=='https' else 80))\n"
+      "    o2=(p2.scheme.lower(),(p2.hostname or '').lower(),p2.port or (443 if p2.scheme.lower()=='https' else 80))\n"
+      "    if o1!=o2:\n"
+      "      cur_h={k:v for k,v in cur_h.items() if k.lower() not in ('authorization','cookie','proxy-authorization')}\n"
       "    cur_u=nxt; hop+=1\n"
       "    if st==303:\n"
       "      if cur_m not in ('GET','HEAD'): cur_m='GET'\n"
@@ -2520,7 +2597,7 @@ static Val *run_http_req_c(Val *opts, cstr caller) {
       "  print(st)\n"
       "  break\n";
     char *argv[] = {
-      "python3", "-W", "ignore", "-c", (char *)py, (char *)url, (char *)method,
+      "python3", "-I", "-W", "ignore", "-c", (char *)py, (char *)url, (char *)method,
       hjson, has_body ? "1" : "0", in_file, body_file, tobuf, want_hdrs ? hdr_file : "", NULL
     };
     out = run_argv(argv, NULL, 0, &rc, NULL);
@@ -2532,7 +2609,7 @@ static Val *run_http_req_c(Val *opts, cstr caller) {
   } else {
     char *cur_url = xstrdup(url);
     cstr cur_m = method;
-    int cur_hb = has_body, hop = 0;
+    int cur_hb = has_body, hop = 0, strip_auth = 0;
     for (;;) {
       uz max_args = 18 + (hdrs ? ML(hdrs) : 0);
       char **argv = (char **)calloc(max_args, sizeof(char *));
@@ -2550,6 +2627,7 @@ static Val *run_http_req_c(Val *opts, cstr caller) {
       }
       if (hdrs) {
         FOR(i, ML(hdrs)) {
+          if (strip_auth && is_sensitive_http_hdr_c(MK(hdrs, i))) continue;
           SB(hs); sb_s(&hs, "--header="); sb_s(&hs, MK(hdrs, i)); sb_s(&hs, ": "); sb_s(&hs, MV(hdrs, i)->u.str.s);
           allocs[nc++] = sb_take(&hs); argv[ac++] = allocs[nc - 1];
         }
@@ -2591,6 +2669,7 @@ static Val *run_http_req_c(Val *opts, cstr caller) {
         char *nxt = resolve_http_redir_c(cur_url, loc);
         free(loc);
         if (!nxt) { free(out); out = xstrdup("disallowed redirect scheme"); rc = 1; break; }
+        if (!same_http_origin_c(cur_url, nxt)) strip_auth = 1;
         free(cur_url); cur_url = nxt; hop++;
         if (status_code == 303) {
           if (!STREQ(cur_m, "GET") && !STREQ(cur_m, "HEAD")) cur_m = "GET";

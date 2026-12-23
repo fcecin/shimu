@@ -3,7 +3,7 @@
 
 # shimu Reference Manual
 
-**Version:** `0.1.1` · **Builtins:** `501` · **Special Forms:** `29` · **Capabilities:** `20` · **Feature Groups:** `60` · **Source Modules:** `28` POSIX `sh` / `25` C99
+**Version:** `0.2.0` · **Builtins:** `510` · **Special Forms:** `29` · **Capabilities:** `20` · **Feature Groups:** `62` · **Source Modules:** `28` POSIX `sh` / `25` C99
 
 This reference manual is generated directly from `@doc-*` annotations in [`src/sh/`](../src/sh/) and [`src/c/`](../src/c/) plus the canonical self-specification in [`src/sh/30_caps.sh`](../src/sh/30_caps.sh) by [`src/tools/gendocs.shimu`](../src/tools/gendocs.shimu) (written in `shimu` itself). Every builtin, capability, special form, CLI flag, and code example is verified on every build.
 
@@ -31,6 +31,7 @@ This reference manual is generated directly from `@doc-*` annotations in [`src/s
   - [Binary I/O & Byte Packing](#binary-io--byte-packing)
   - [Hex, URL & Base64 Byte Codecs](#hex-url--base64-byte-codecs)
   - [Checksums & HMAC-SHA256](#checksums--hmac-sha256)
+  - [Command Resolution](#command-resolution)
   - [Text Layout, Markdown Tables & Collection Helpers](#text-layout-markdown-tables--collection-helpers)
   - [ISO-8601 UTC Time & Cron Matching](#iso-8601-utc-time--cron-matching)
   - [SemVer 2.0.0, SplitMix64 PRNG & UUIDv4](#semver-200-splitmix64-prng--uuidv4)
@@ -61,6 +62,7 @@ This reference manual is generated directly from `@doc-*` annotations in [`src/s
   - [Model Context Protocol (MCP) Stdio Server](#model-context-protocol-mcp-stdio-server)
   - [Bounded Parallel Execution (Processes & HTTP)](#bounded-parallel-execution-processes--http)
   - [Streaming Interactive Child Processes](#streaming-interactive-child-processes)
+  - [Parent-Brokered Capability IPC (Core)](#parent-brokered-capability-ipc-core)
   - [Synchronous Signal Trapping & Jailed File Watching](#synchronous-signal-trapping--jailed-file-watching)
   - [High-Resolution Clocks & Binary Stdio](#high-resolution-clocks--binary-stdio)
   - [CSPRNG, HKDF, ChaCha20-Poly1305 AEAD & Ed25519 Signing](#csprng-hkdf-chacha20-poly1305-aead--ed25519-signing)
@@ -97,7 +99,9 @@ shimu [options] -e|-p <code> [--] [args...]
 | `--deny <caps>` | Monotonic denylist: forbid comma-separated capabilities (overrides --allow; cannot deny core). |
 | `--fs-root <dir>` | Path-scoped filesystem jail for fs/*, load, git/*, sys/disk, ui/open, net/unix-req, and self/* (pair with --deny exec). |
 | `--trace-effects <file\|->` | Append every permitted host side effect as {"fn","cap","target"} JSONL (or stderr for -). |
+| `--ipc-fds <r,w>` | Attach pre-opened parent-brokered IPC pipe descriptors (rfd,wfd >= 3) for core ipc/* builtins. |
 | `--bundle <script> <out>` | Package script + runtime + active sandbox policy (--allow/--deny/--fs-root/--md) into a standalone executable. |
+| `-x <cmd> [args...]` | Resolve and execute an installed Shimu command via cmd/resolve (base/cmd > ext/cmd > ~/.shimu/cmd). |
 | `--mcp <script> [--] [args...]` | Evaluate script returning a tools map (or {tools,name,version}) and serve it as a JSON-RPC 2.0 MCP stdio server. |
 | `--cc [opts] <file.c\|->` | Unified C compiler expert (auto C99 with --diagnose/--info/--cache + zero-GCC Stage-0 C0 compiler via --stage0/--target); installed as shimu-cc by --install. |
 | `--bootstrap [path]` | Zero-GCC self-bootstrap: compile embedded Stage-1 C0 Lisp VM into a static Linux x86_64 ELF64 executable using built-in Stage-0 cc/compile (no host C compiler needed). |
@@ -154,11 +158,11 @@ At startup, `shimu` scans `PATH` with zero forks and progressively unlocks host 
 
 | Capability | Policy | Builtins | Description |
 | --- | --- | ---: | --- |
-| `core` | `always-on` | 393 | Pure computation, data structures, codecs, PEG, Datalog, tar/gzip, Ed25519, ANSI/SVG/TTY, sys/trap, and MCP stdio server; cannot be denied. |
+| `core` | `always-on` | 397 | Pure computation, data structures, codecs, PEG, Datalog, tar/gzip, Ed25519, ANSI/SVG/TTY, sys/trap, and MCP stdio server; cannot be denied. |
 | `env` | `builtin` | 2 | Read inherited host environment variables via env/get and env/all. |
-| `fs-read` | `builtin` | 19 | Read files, binary bytes, metadata, symlinks, watch paths, load scripts, and look up executables (jailed under --fs-root). |
+| `fs-read` | `builtin` | 21 | Read files, binary bytes, metadata, symlinks, watch paths, load scripts, and look up executables (jailed under --fs-root). |
 | `fs-write` | `builtin` | 22 | Create, write, append, chmod, symlink, touch, lock, copy files, and build standalone bundles (jailed under --fs-root). |
-| `exec` | `host-discovered` | 11 | Spawn host commands and interactive/parallel child processes via sh/exec, proc/run, proc/parallel, and proc/spawn*. |
+| `exec` | `host-discovered` | 14 | Spawn host commands and interactive/parallel child processes via sh/exec, proc/run, proc/parallel, and proc/spawn*. |
 | `c-compiler` | `host-discovered` | 3 | Host C99 compiler (cc, gcc, clang, tcc); unlocks self/compile, self/install, native C self/bundle, and cached c/run. |
 | `math-float` | `host-discovered` | 1 | Host floating-point expression evaluator (gawk, mawk, python3, awk, bc) for math/eval. |
 | `json-query` | `host-discovered` | 1 | Host JSON query engine (jq or python3) for json/query. |
@@ -664,6 +668,21 @@ Pure-core IEEE CRC-32, RFC 1950 Adler-32, 64-bit FNV-1a checksums, and built-in 
 | `hash/adler32-bytes` | `core` | `(hash/adler32-bytes bytes) -> 8-char RFC 1950 Adler-32 lowercase hex (0..255, NUL-safe)` |
 | `hash/fnv1a` | `core` | `(hash/fnv1a s) -> 16-char 64-bit FNV-1a lowercase hex` |
 | `hash/hmac-sha256` | `crypto-hash` | `(hash/hmac-sha256 key msg) -> 64-char HMAC-SHA256 hex (builtin; disable via --deny crypto-hash) [cap: crypto-hash]` |
+
+### Command Resolution
+
+_Source: [`src/sh/46_builtins_codecs.sh`](../src/sh/46_builtins_codecs.sh) · C99 peer: [`src/c/26_builtins_codecs.c`](../src/c/26_builtins_codecs.c)_
+
+Grammar-validated tiered command lookup (cmd/resolve) and discovery (cmd/list) powering `shimu -x <cmd>` across base/cmd/, installed extensions, and user ~/.shimu/cmd/.
+
+```shimu
+(list? (cmd/list))
+```
+
+| Builtin | Capability | Signature |
+| --- | --- | --- |
+| `cmd/resolve` | `fs-read` | `(cmd/resolve name) -> {name,path,origin} map or nil (base/cmd > ext/cmd > ~/.shimu/cmd) [cap: fs-read]` |
+| `cmd/list` | `fs-read` | `(cmd/list) -> sorted list of {name,path,origin,desc} installed commands [cap: fs-read]` |
 
 ### Text Layout, Markdown Tables & Collection Helpers
 
@@ -1194,7 +1213,7 @@ Pure-core JSON-RPC 2.0 MCP stdio server (works even under --allow "" and PATH=""
 
 | Builtin | Capability | Signature |
 | --- | --- | --- |
-| `mcp/serve` | `core` | `(mcp/serve tools [{"name" str "version" str}]) -> {handled} (pure-core JSON-RPC 2.0 MCP stdio server; tools:{name:{"description" str "schema" map "handler" (fn (args) -> str\|json)}}; errors->isError:true; handled counts valid msgs incl notifications)` |
+| `mcp/serve` | `core` | `(mcp/serve tools [{"name" str "version" str}]) -> {handled} (pure-core JSON-RPC 2.0 MCP stdio server; tools:{name:{"description" str "schema" map "annotations" map "handler" (fn (args) -> str\|json)}}; errors->isError:true; handled counts valid msgs incl notifications)` |
 
 ### Bounded Parallel Execution (Processes & HTTP)
 
@@ -1215,7 +1234,7 @@ Deterministic input-order parallel fan-out for up to 256 subprocesses (exec, pro
 
 _Source: [`src/sh/56_builtins_async.sh`](../src/sh/56_builtins_async.sh) · C99 peer: [`src/c/29g_builtins_async.c`](../src/c/29g_builtins_async.c)_
 
-Persistent line-oriented bidirectional subprocess handles (exec, max 32 open handles, 4 MiB line cap, FD_CLOEXEC hygiene, clean signal reset, timeout-safe read-line & wait).
+Persistent line-oriented bidirectional subprocess handles (exec, max 32 open handles, 4 MiB line cap, FD_CLOEXEC hygiene, clean signal reset, timeout-safe read-line & wait, optional inherit_tty and dedicated parent<->child IPC pipe on child fds 3/4).
 
 ```shimu
 (let ((p (proc/spawn (list "cat")))) (proc/write p "hi\n") (proc/close-stdin p) (let ((l (proc/read-line p))) (proc/wait p) l))
@@ -1223,12 +1242,32 @@ Persistent line-oriented bidirectional subprocess handles (exec, max 32 open han
 
 | Builtin | Capability | Signature |
 | --- | --- | --- |
-| `proc/spawn` | `exec` | `(proc/spawn argv [{"cwd" str "env" map "stderr" "null"\|"merge"}]) -> {id,pid} (interactive child handle; default stderr:"null"; max 32 open handles) [cap: exec]` |
+| `proc/spawn` | `exec` | `(proc/spawn argv [{"cwd" str "env" map "stderr" "null"\|"merge" "inherit_tty" bool "ipc" bool}]) -> {id,pid,[ipc_fds]} (interactive child handle; default stderr:"null"; inherit_tty inherits parent stdio and forbids stderr; ipc adds child fds (3 4); max 32 open handles) [cap: exec]` |
 | `proc/write` | `exec` | `(proc/write handle data [timeout-ms]) -> true (write str to spawned child stdin; optional timeout 1..300000ms) [cap: exec]` |
 | `proc/close-stdin` | `exec` | `(proc/close-stdin handle) -> true (close spawned child stdin; idempotent) [cap: exec]` |
 | `proc/read-line` | `exec` | `(proc/read-line handle [timeout-ms]) -> str\|nil (reads line stripping \n/\r\n; nil on EOF; errors on timeout [1..300000 def 5000ms] or >4 MiB line) [cap: exec]` |
+| `proc/ipc-write` | `exec` | `(proc/ipc-write handle data [timeout-ms]) -> true (write str to spawned child IPC pipe; SIGPIPE-safe catchable error; optional timeout 1..300000ms) [cap: exec]` |
+| `proc/ipc-read-line` | `exec` | `(proc/ipc-read-line handle [timeout-ms]) -> str\|nil (reads line from spawned child IPC pipe stripping \n/\r\n; nil on EOF; timeout_ms 0..300000 def 5000, 0=block; 4 MiB line cap) [cap: exec]` |
+| `proc/ipc-close` | `exec` | `(proc/ipc-close handle) -> true (half-close parent write end of spawned child IPC pipe; idempotent) [cap: exec]` |
 | `proc/wait` | `exec` | `(proc/wait handle [timeout-ms]) -> {code,timed_out} (wait/reap spawned child; timeout_ms 0=wait; frees handle when reaped) [cap: exec]` |
 | `proc/kill` | `exec` | `(proc/kill handle [sig]) -> true (send TERM\|KILL\|INT\|HUP\|USR1\|USR2 to spawned child; default TERM) [cap: exec]` |
+
+### Parent-Brokered Capability IPC (Core)
+
+_Source: [`src/sh/56_builtins_async.sh`](../src/sh/56_builtins_async.sh) · C99 peer: [`src/c/29g_builtins_async.c`](../src/c/29g_builtins_async.c)_
+
+Always-available core IPC pipe client for sandboxed child processes started with --ipc-fds <r,w> (works under --allow "core" while stdin/stdout/stderr stay attached to the user's TTY).
+
+```shimu
+(ipc/available?)
+```
+
+| Builtin | Capability | Signature |
+| --- | --- | --- |
+| `ipc/available?` | `core` | `(ipc/available?) -> bool (true iff started with valid --ipc-fds and not closed; never errors)` |
+| `ipc/write` | `core` | `(ipc/write data [timeout-ms]) -> true (write str to parent IPC pipe; SIGPIPE-safe catchable error; optional timeout 1..300000ms)` |
+| `ipc/read-line` | `core` | `(ipc/read-line [timeout-ms]) -> str\|nil (reads line from parent IPC pipe stripping \n/\r\n; nil on EOF; timeout_ms 0..300000 def 5000, 0=block; 4 MiB line cap)` |
+| `ipc/close` | `core` | `(ipc/close) -> true (close child IPC pipe fds and set ipc/available? to false; idempotent)` |
 
 ### Synchronous Signal Trapping & Jailed File Watching
 
@@ -1600,6 +1639,8 @@ Zero-library native windowing and normalized mouse/keyboard/resize/close event l
 | `cc/recon` | `core` | [Zero-Dependency Stage-0 C Compiler & Unified C99 Expert](#zero-dependency-stage-0-c-compiler--unified-c99-expert) | [`src/sh/59b_builtins_cc.sh`](../src/sh/59b_builtins_cc.sh) |
 | `chart/bar` | `core` | [ANSI Styling, Terminal Charts & SVG Rendering](#ansi-styling-terminal-charts--svg-rendering) | [`src/sh/54_builtins_ui.sh`](../src/sh/54_builtins_ui.sh) |
 | `chart/sparkline` | `core` | [ANSI Styling, Terminal Charts & SVG Rendering](#ansi-styling-terminal-charts--svg-rendering) | [`src/sh/54_builtins_ui.sh`](../src/sh/54_builtins_ui.sh) |
+| `cmd/list` | `fs-read` | [Command Resolution](#command-resolution) | [`src/sh/46_builtins_codecs.sh`](../src/sh/46_builtins_codecs.sh) |
+| `cmd/resolve` | `fs-read` | [Command Resolution](#command-resolution) | [`src/sh/46_builtins_codecs.sh`](../src/sh/46_builtins_codecs.sh) |
 | `concat` | `core` | [Core Lists & Functional Operations](#core-lists--functional-operations) | [`src/sh/40_builtins_core.sh`](../src/sh/40_builtins_core.sh) |
 | `cron/match?` | `core` | [ISO-8601 UTC Time & Cron Matching](#iso-8601-utc-time--cron-matching) | [`src/sh/47_builtins_power.sh`](../src/sh/47_builtins_power.sh) |
 | `crypto/aead-decrypt` | `core` | [CSPRNG, HKDF, ChaCha20-Poly1305 AEAD & Ed25519 Signing](#csprng-hkdf-chacha20-poly1305-aead--ed25519-signing) | [`src/sh/57_builtins_crypto_io.sh`](../src/sh/57_builtins_crypto_io.sh) |
@@ -1726,6 +1767,10 @@ Zero-library native windowing and normalized mouse/keyboard/resize/close event l
 | `io/read-stdin-bytes` | `core` | [High-Resolution Clocks & Binary Stdio](#high-resolution-clocks--binary-stdio) | [`src/sh/57_builtins_crypto_io.sh`](../src/sh/57_builtins_crypto_io.sh) |
 | `io/write-stderr-bytes` | `core` | [High-Resolution Clocks & Binary Stdio](#high-resolution-clocks--binary-stdio) | [`src/sh/57_builtins_crypto_io.sh`](../src/sh/57_builtins_crypto_io.sh) |
 | `io/write-stdout-bytes` | `core` | [High-Resolution Clocks & Binary Stdio](#high-resolution-clocks--binary-stdio) | [`src/sh/57_builtins_crypto_io.sh`](../src/sh/57_builtins_crypto_io.sh) |
+| `ipc/available?` | `core` | [Parent-Brokered Capability IPC (Core)](#parent-brokered-capability-ipc-core) | [`src/sh/56_builtins_async.sh`](../src/sh/56_builtins_async.sh) |
+| `ipc/close` | `core` | [Parent-Brokered Capability IPC (Core)](#parent-brokered-capability-ipc-core) | [`src/sh/56_builtins_async.sh`](../src/sh/56_builtins_async.sh) |
+| `ipc/read-line` | `core` | [Parent-Brokered Capability IPC (Core)](#parent-brokered-capability-ipc-core) | [`src/sh/56_builtins_async.sh`](../src/sh/56_builtins_async.sh) |
+| `ipc/write` | `core` | [Parent-Brokered Capability IPC (Core)](#parent-brokered-capability-ipc-core) | [`src/sh/56_builtins_async.sh`](../src/sh/56_builtins_async.sh) |
 | `json/encode` | `core` | [JSON, Markdown, I/O & Metaprogramming](#json-markdown-io--metaprogramming) | [`src/sh/40_builtins_core.sh`](../src/sh/40_builtins_core.sh) |
 | `json/merge-patch` | `core` | [Combinatorics, Statistics & JSON Merge Patch](#combinatorics-statistics--json-merge-patch) | [`src/sh/48_builtins_batch4.sh`](../src/sh/48_builtins_batch4.sh) |
 | `json/parse` | `core` | [JSON, Markdown, I/O & Metaprogramming](#json-markdown-io--metaprogramming) | [`src/sh/40_builtins_core.sh`](../src/sh/40_builtins_core.sh) |
@@ -1856,6 +1901,9 @@ Zero-library native windowing and normalized mouse/keyboard/resize/close event l
 | `print` | `core` | [JSON, Markdown, I/O & Metaprogramming](#json-markdown-io--metaprogramming) | [`src/sh/40_builtins_core.sh`](../src/sh/40_builtins_core.sh) |
 | `println` | `core` | [JSON, Markdown, I/O & Metaprogramming](#json-markdown-io--metaprogramming) | [`src/sh/40_builtins_core.sh`](../src/sh/40_builtins_core.sh) |
 | `proc/close-stdin` | `exec` | [Streaming Interactive Child Processes](#streaming-interactive-child-processes) | [`src/sh/56_builtins_async.sh`](../src/sh/56_builtins_async.sh) |
+| `proc/ipc-close` | `exec` | [Streaming Interactive Child Processes](#streaming-interactive-child-processes) | [`src/sh/56_builtins_async.sh`](../src/sh/56_builtins_async.sh) |
+| `proc/ipc-read-line` | `exec` | [Streaming Interactive Child Processes](#streaming-interactive-child-processes) | [`src/sh/56_builtins_async.sh`](../src/sh/56_builtins_async.sh) |
+| `proc/ipc-write` | `exec` | [Streaming Interactive Child Processes](#streaming-interactive-child-processes) | [`src/sh/56_builtins_async.sh`](../src/sh/56_builtins_async.sh) |
 | `proc/kill` | `exec` | [Streaming Interactive Child Processes](#streaming-interactive-child-processes) | [`src/sh/56_builtins_async.sh`](../src/sh/56_builtins_async.sh) |
 | `proc/parallel` | `exec` | [Bounded Parallel Execution (Processes & HTTP)](#bounded-parallel-execution-processes--http) | [`src/sh/56_builtins_async.sh`](../src/sh/56_builtins_async.sh) |
 | `proc/read-line` | `exec` | [Streaming Interactive Child Processes](#streaming-interactive-child-processes) | [`src/sh/56_builtins_async.sh`](../src/sh/56_builtins_async.sh) |

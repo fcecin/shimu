@@ -1,0 +1,46 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lib/lichen/lichen.shimu — Lichen Unix P2P Distributed OS Spine
+;
+; Lichen is a peer-to-peer distributed system built on top of Shimu + CES
+; where CES is an invisible backend substrate ("rocks"):
+;   - Users never need to enter server addresses (`host:port`) or manage PoW gears.
+;   - Peers share content-addressed swarms (`/c/`), collaborative archives
+;     (`/k/` -> `/c/`), sovereign 3-way profiles & KERI succession, and
+;     open server-injected P2P protocols (`pipe`, `room`, `queue`, `parcel`).
+;
+; Loads base/lib/ces/ces.shimu (substrate) + 6 Lichen modules in strict DAG:
+;   lib/substrate.shimu       -- invisible rock pool, opaque lichen:* tokens, pluggable backend
+;   lib/identity.shimu        -- sovereign identity, 3-way profiles, KERI succession, trust, backup
+;   lib/commons.shimu         -- chunked CAS swarm (`lichen:c1:`), private drops, commons, archive
+;   lib/protocol.shimu        -- open declarative Lua protocol runner (`lichen/register-protocol!`)
+;   lib/relay_protocols.shimu -- `pipe`, `room`, `queue`, `parcel` (zero-address P2P protocols)
+;   lib/sim.shimu             -- multi-peer simulation & telemetry engine (`lichen sim`)
+; ============================================================================
+
+(def _LICHEN_DIR
+  (let ((sp (sys/script-path))
+        (sd (if (and (str? sp) (> (str/len sp) 0))
+              (path/dirname (try (fs/realpath sp) (catch _ sp)))
+              (sys/script-dir))))
+    (cond
+      ((and (str? sd) (fs/file? (path/join sd "lib" "substrate.shimu"))) sd)
+      (else (if (str? sd) sd ".")))))
+
+(def _LICHEN_CES_SPINE
+  (path/join (path/dirname _LICHEN_DIR) "ces" "ces.shimu"))
+
+(load _LICHEN_CES_SPINE)
+
+(when (not (try (fn? lichen/parse-token) (catch _ false)))
+  (load (path/join _LICHEN_DIR "lib" "substrate.shimu")))
+(when (not (try (fn? lichen/id) (catch _ false)))
+  (load (path/join _LICHEN_DIR "lib" "identity.shimu")))
+(when (not (try (fn? lichen/share!) (catch _ false)))
+  (load (path/join _LICHEN_DIR "lib" "commons.shimu")))
+(when (not (try (fn? lichen/register-protocol!) (catch _ false)))
+  (load (path/join _LICHEN_DIR "lib" "protocol.shimu")))
+(when (not (try (fn? lichen/room-post!) (catch _ false)))
+  (load (path/join _LICHEN_DIR "lib" "relay_protocols.shimu")))
+(when (not (try (fn? lichen/sim-run) (catch _ false)))
+  (load (path/join _LICHEN_DIR "lib" "sim.shimu")))

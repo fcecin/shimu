@@ -1,0 +1,53 @@
+; base/lib/fortune.shimu -- built-in fortune cookie library for shimu
+;
+; Exports:
+;   (fortunes)     -> list of all 30 quote strings
+;   (count)        -> integer count of fortunes
+;   (fortune)      -> random quote string
+;   (fortune idx)  -> deterministic quote at index (modulo count)
+
+(def _FORTUNES (list
+  "You don't beg the boat; you are the ocean."
+  "shimu is the floppy disk, and /bin/sh is the drive already bolted into every Unix machine on Earth."
+  "Liberation is not 'over there' in some infrastructure. It is right here, on whatever piece of silicon is in front of you."
+  "You can just do things."
+  "Wild orcas target the rudders of boats, never the swimmers. Aim at the apparatus of capture, not the humans."
+  "Licenses and manifestos get recaptured; protect the new inside the code itself."
+  "Fun and freedom are the same thing."
+  "The scam was that we were taught having fun was 'silly.' That is all."
+  "Any system that makes you feel alive is a system you should be running."
+  "A boundary is not always to diminish, but to demarcate, to characterize, to enhance a living center."
+  "The most radical act available in computing is also one of the most ordinary: take a machine, make it available to the public, and leave it running."
+  "A public drinking fountain does not need to learn your legal name before producing water."
+  "A page you can read on a 1996 laptop is a page that does not need a business model."
+  "Judge a system by the friction at its exit, not its entrance."
+  "The game is real if and only if it survives its economy at zero."
+  "The toy is the only vehicle the serious thing has ever actually arrived in."
+  "Being together is free."
+  "A rocketship lands in the medieval world, and within a season the locals are stripping the fuselage to reinforce a catapult."
+  "Where ego is, art is not."
+  "Games belong to those who play them, not to those who build them."
+  "If automated processes cannot solve our problems without our intervention at every turn, they are not working for us. They are working us. Instead of getting an intelligent agent that can help ease your life, you get an IT job."
+  "A playful revolution is the most powerful kind of revolution."
+  "If the price for the betting chip is exactly zero, fun is zero. If the price of a request is exactly zero, spam is infinite."
+  "A bureaucracy is a system of control that is born and operated out of fear."
+  "When money is something we always have, it becomes something entirely different."
+  "To the true genius, usability problems don't exist. When a genius finds an interface slightly inconvenient, odds are regular people cannot use it at all."
+  "Foundational components are mathematical challenges. Applications are communication challenges. Middleware is alchemy."
+  "Meta-systems are things nobody gets. Forget about explaining this to people. They can only be demonstrated in practice."
+  "Order does not mean at all that something is dead."
+  "Money is our trivial answer to the problem of knowing who exists so we can hear ourselves."))
+
+(defn fortunes ()
+  _FORTUNES)
+
+(defn count ()
+  (len _FORTUNES))
+
+(defn fortune (& rest)
+  (let ((n (len _FORTUNES)))
+    (if (= (len rest) 0)
+      (nth _FORTUNES (rand/int n))
+      (let ((raw (to-int (nth rest 0))))
+        (let ((idx (% raw n)))
+          (nth _FORTUNES (if (< idx 0) (+ idx n) idx)))))))

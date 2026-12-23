@@ -1,0 +1,585 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lib/ces/mcp.shimu — Shimu CES Native MCP (JSON-RPC 2.0) Server for AIs
+;
+; Invariants:
+;   - CES_MCP_LIB_ONLY skips stdio serving when loaded as a library/test.
+;   - Caller-supplied state_dir is ALWAYS ignored (uses _CES_MCP_STATE_DIR only).
+;   - Every spending tool enforces per-call (<=50M deposit, <=5M tip) and
+;     cumulative session (<=100M raw) caps BEFORE I/O (including L1 tx floor,
+;     auto-colonization reserve, and multi-server inbox/list scaling).
+;   - Caller-supplied endpoints are restricted to already-known healthy trusted
+;     servers in local servers.json/cache.json (trusted_only=true; never persists/mines stranger hosts).
+;   - All text-returning tools cap output at CES_MCP_MAX_TEXT (64 KiB).
+;
+; Usage:
+;   ./shimu base/lib/ces/mcp.shimu [--state-dir D]  (serves MCP JSON-RPC 2.0 on stdio)
+;   ./shimu --mcp base/lib/ces/mcp.shimu            (same)
+;   ./shimu base/lib/ces/mcp.shimu --help
+; ============================================================================
+
+(def _MCP_DIR
+  (let ((sp (sys/script-path))
+        (sd (if (and (str? sp) (> (str/len sp) 0))
+              (path/dirname (try (fs/realpath sp) (catch _ sp)))
+              (sys/script-dir))))
+    (cond
+      ((and (str? sd) (fs/file? (path/join sd "ces.shimu"))) sd)
+      (else ""))))
+
+(when (not (try (fn? ces/sync-mesh!) (catch _ false)))
+  (when (= _MCP_DIR "")
+    (error "mcp: cannot locate ces.shimu relative to script directory"))
+  (load (path/join _MCP_DIR "ces.shimu")))
+
+(def CES_MCP_INFO (map "name" "shimu-ces" "version" "0.2.0"))
+(def CES_MCP_MAX_DEPOSIT 50000000)
+(def CES_MCP_MAX_TIP 5000000)
+(def CES_MCP_SESSION_CAP 100000000)
+(def CES_MCP_MAX_TEXT 65536)
+(def CES_MCP_MAX_JSON (+ CES_MCP_MAX_TEXT 4096))
+(def CES_MCP_MAX_LUA_BYTES 65536)
+(def CES_MCP_MAX_DROP_BYTES 262144)
+(def CES_MCP_MAX_DROP_TTL (* 30 86400))
+(def CES_MCP_TX_FLOOR 1000000)
+(def CES_MCP_DEPLOY_RESERVE 15000000)
+
+(def _CES_MCP_STATE_DIR (try _CES_MCP_STATE_DIR (catch _ "")))
+(def _CES_MCP_BUDGET (try _CES_MCP_BUDGET (catch _ (ces-cap/make-budget CES_MCP_SESSION_CAP "mcp"))))
+
+(defn ces-mcp/set-state-dir! (d) (set! _CES_MCP_STATE_DIR (if (str? d) d "")) true)
+(defn ces-mcp/reset-budget! () (ces-cap/reset! _CES_MCP_BUDGET) true)
+(defn ces-mcp/session-spent () (ces-cap/spent _CES_MCP_BUDGET))
+
+(defn _mcp-prop (kind desc) (map "type" kind "description" desc))
+
+(defn _mcp-enforce-cap (res)
+  (ces-cap/enforce-cap res CES_MCP_MAX_JSON))
+
+(defn _mcp-guard (thunk)
+  ; Enforce universal 64 KiB output cap and 4 KiB sanitized error cap via shared lib/cap.shimu guard
+  (ces-cap/guard-json thunk CES_MCP_MAX_JSON))
+
+(defn _mcp-tool (desc props req handler & ann-opt)
+  (let ((base (map "description" desc
+                   "schema" (map "type" "object" "properties" props "required" req)
+                   "handler" handler)))
+    (if (and (> (len ann-opt) 0) (map? (nth ann-opt 0)))
+      (assoc base "annotations" (nth ann-opt 0))
+      base)))
+
+(defn _mcp-req-str (args k)
+  (let ((v (get args k nil)))
+    (when (or (nil? v) (not (str? v)) (= (str/trim v) ""))
+      (error (str "missing required string argument '" k "'")))
+    v))
+
+(defn _mcp-opt-str (args k def)
+  (if (not (has? args k))
+    def
+    (let ((v (get args k nil)))
+      (cond ((nil? v) def)
+            ((str? v) v)
+            (else (error (str "mcp: argument '" k "' must be a string")))))))
+
+(defn _mcp-opt-int (args k def)
+  (if (not (has? args k))
+    def
+    (let ((v (get args k nil)))
+      (cond ((nil? v) def)
+            ((int? v) v)
+            (else (error (str "mcp: argument '" k "' must be an integer")))))))
+
+(defn _mcp-opt-bool (args k def)
+  (if (not (has? args k))
+    def
+    (let ((v (get args k nil)))
+      (cond ((nil? v) def)
+            ((bool? v) v)
+            (else (error (str "mcp: argument '" k "' must be a boolean")))))))
+
+(defn mcp-opts (args)
+  ; Never honor caller-supplied state_dir over MCP; always isolate mesh and disable spidering, seed probes, rate probes, mining & cross-fueling
+  (let ((base (map "trusted_only" true "no_spider" true "no_seed_probe" true "no_rates" true "no_mine" true "no_cross" true)))
+    (if (> (str/len _CES_MCP_STATE_DIR) 0)
+      (assoc base "state_dir" _CES_MCP_STATE_DIR)
+      base)))
+
+(defn mcp-reserve-budget! (amt kind)
+  ; Debit BEFORE I/O via shared lib/cap.shimu budget so exceptions cannot reset spend tracking to 0
+  (ces-cap/reserve! _CES_MCP_BUDGET amt kind))
+
+(defn _mcp-refund-budget! (amt)
+  (ces-cap/refund! _CES_MCP_BUDGET amt))
+
+(defn _mcp-validate-ep (raw-ep o)
+  (ces-cap/validate-ep raw-ep o "mcp"))
+
+(defn _mcp-check-input-cap (s kind)
+  (when (> (str/len s) CES_MCP_MAX_TEXT)
+    (error (str "mcp: " kind " exceeds " CES_MCP_MAX_TEXT " bytes cap")))
+  s)
+
+(defn _mcp-cap-str (s max-len)
+  (ces-cap/cap-str s max-len))
+
+(defn _mcp-with-err (out r)
+  (if (and (map? r) (has? r "err"))
+    (let ((err-s (get (_mcp-cap-str (ces/safe-text (ces-str (get r "err" ""))) 512) "text")))
+      (if (> (str/len err-s) 0) (assoc out "err" err-s) out))
+    out))
+
+(defn tool-ces-status (args)
+  (_mcp-guard (fn ()
+    (let ((o (mcp-opts args))
+          (st (if (_mcp-opt-bool args "refresh" false)
+                (let ((cfg (ces/load-config o))
+                      (mesh (ces/load-mesh o))
+                      (n-peers (min 12 (max 1 (max (len (keys mesh))
+                                                   (len (get cfg "seeds" CES_DEFAULT_SEEDS)))))))
+                  (mcp-reserve-budget! (max CES_MCP_TX_FLOOR (* n-peers 2000000)) "status_refresh")
+                  (get (ces/sync-mesh! (assoc o "no_rates" false "refresh_rates" true)) "status"))
+                (let ((cached (ces/load-status o)))
+                  (if (and (map? cached) (> (get cached "mesh_total" 0) 0))
+                    cached
+                    ; Cold cache fallback uses free unsigned pings/balances only (no_rates=true -> 0 L1 txs)
+                    (get (ces/sync-mesh! (assoc o "no_rates" true)) "status"))))))
+      (assoc st
+             "session_budget_cap_raw" CES_MCP_SESSION_CAP
+             "session_budget_spent_raw" (ces-cap/spent _CES_MCP_BUDGET)
+             "session_budget_remaining_raw" (ces-cap/remaining _CES_MCP_BUDGET))))))
+
+(defn tool-ces-drop (args)
+  (_mcp-guard (fn ()
+    (let ((o (mcp-opts args))
+          (text (_mcp-req-str args "text"))
+          (raw-bytes (str/to-bytes text))
+          (ttl  (_mcp-opt-str args "ttl" "24h"))
+          (ttl-s (ces/parse-ttl ttl))
+          (pub  (_mcp-opt-bool args "public" false))
+          (name (_mcp-opt-str args "name" "")))
+      (when (> (len raw-bytes) CES_MCP_MAX_DROP_BYTES)
+        (error (str "mcp: drop payload exceeds " CES_MCP_MAX_DROP_BYTES " bytes cap")))
+      (when (> (str/len name) 256)
+        (error "mcp: drop name exceeds 256 bytes cap"))
+      (when (> ttl-s CES_MCP_MAX_DROP_TTL)
+        (error (str "mcp: drop ttl exceeds 30d cap (" ttl-s "s)")))
+      ; Estimate deposit from real ranked storage peers & cfg.replicas (clamped), and cap ces/drop!
+      (let ((cfg (ces/load-config o))
+            (mesh (ces/load-mesh o))
+            (peers (list/filter (fn (p) (get p "trusted" false)) (ces/healthy-peers mesh "file")))
+            (est-sz (+ (len raw-bytes) 256))
+            (ranked (if (> (len peers) 0) (ces-rank-storage-peers peers est-sz ttl-s) (list)))
+            (k-rep (if (> (len ranked) 0)
+                     (min (get cfg "replicas" CES_DEFAULT_REPLICAS) (len ranked))
+                     (get cfg "replicas" CES_DEFAULT_REPLICAS)))
+            (est-dep 0) (i 0))
+        (if (> (len ranked) 0)
+          (while (< i k-rep)
+            (let ((rk (nth ranked i))
+                  (rates (get (get rk "pm" (map)) "rates" (map))))
+              (set! est-dep (+ est-dep (get rk "dep" 0) (ces/calc-write-fee est-sz rates))))
+            (set! i (+ i 1)))
+          (set! est-dep (* k-rep (+ (ces/calc-deposit est-sz ttl-s (map)) (ces/calc-write-fee est-sz (map))))))
+        (when (> est-dep CES_MCP_MAX_DEPOSIT)
+          (error (str "mcp: estimated drop deposit (" est-dep " raw) exceeds per-call cap (" CES_MCP_MAX_DEPOSIT ")")))
+        (mcp-reserve-budget! est-dep "drop")
+        (ces/drop raw-bytes (assoc o "ttl" ttl "public" pub "name" name "max_deposit_raw" est-dep)))))))
+
+(defn tool-ces-fetch (args)
+  (_mcp-guard (fn ()
+    (let ((o (mcp-opts args))
+          (lnk (_mcp-req-str args "link")))
+      (mcp-reserve-budget! (* 5 CES_MCP_TX_FLOOR) "fetch")
+      ; Allow +512B SHD2 framing overhead on ciphertext so valid 256 KiB drops always fetch cleanly
+      (let ((r (ces/fetch lnk (assoc o "max_bytes" (+ CES_MCP_MAX_DROP_BYTES 512) "max_replicas" 5)))
+            (raw-len (len (get r "bytes" (list))))
+            (capped (_mcp-cap-str (get r "text" "") CES_MCP_MAX_TEXT))
+            (nm (ces-str (get r "name" ""))))
+        (when (> raw-len CES_MCP_MAX_DROP_BYTES)
+          (error (str "mcp: fetched plaintext exceeds " CES_MCP_MAX_DROP_BYTES " bytes cap")))
+        (map "ok" true "text" (get capped "text") "truncated" (get capped "truncated")
+             "size" raw-len
+             "endpoint" (ces-str (get r "endpoint" ""))
+             "name" (str/slice nm 0 (min 256 (str/len nm)))
+             "encrypted" (get r "encrypted" false)
+             "verified" (get r "verified" false)
+             "untrusted_content" true))))))
+
+(defn tool-ces-spawn-lua (args)
+  (_mcp-guard (fn ()
+    (let ((o (mcp-opts args))
+          (name (_mcp-req-str args "name"))
+          (src  (_mcp-req-str args "lua_source"))
+          (raw-ep (_mcp-validate-ep (_mcp-opt-str args "endpoint" "") o))
+          (raw-dep (get args "deposit_raw" nil))
+          (dep  (if (nil? raw-dep) CES_MCP_DEPLOY_RESERVE raw-dep)))
+      (when (not (ces/valid-handle? name))
+        (error "ces/spawn-lua: 'name' must be 1..32 alphanumeric, '_', or '-' characters"))
+      (when (= (str/trim src) "")
+        (error "ces/spawn-lua: lua source must not be empty"))
+      (when (> (str/len src) CES_MCP_MAX_LUA_BYTES)
+        (error (str "mcp: lua_source exceeds " CES_MCP_MAX_LUA_BYTES " bytes cap")))
+      (when (or (not (int? dep)) (< dep 0) (> dep CES_MCP_MAX_DEPOSIT))
+        (error (str "mcp: deposit_raw must be an integer in 0.." CES_MCP_MAX_DEPOSIT)))
+      ; Reserve dep + 3M L1 file-write/launch headroom BEFORE I/O (matches ces/spawn-lua ensure-fuel!)
+      (mcp-reserve-budget! (+ dep 3000000) "spawn_lua")
+      (let ((sopts (assoc o "zone" (_mcp-opt-str args "zone" "home")
+                            "endpoint" raw-ep
+                            "deposit_raw" dep)))
+        (ces/spawn-lua name src sopts))))))
+
+(defn tool-ces-call-lua (args)
+  (_mcp-guard (fn ()
+    (let ((o (mcp-opts args))
+          (pid  (_mcp-opt-int args "pid" -1))
+          (target (_mcp-opt-str args "target" ""))
+          (memo (_mcp-check-input-cap (_mcp-req-str args "memo") "call_lua memo"))
+          (raw-ep (_mcp-validate-ep (_mcp-opt-str args "endpoint" "") o))
+          (tip  (_mcp-opt-int args "tip_raw" 100000)))
+      (if (= target "")
+        (when (< pid 0) (error "mcp: pid must be a non-negative integer"))
+        (when (or (>= pid 0) (not (ces/valid-service-target? target)))
+          (error "mcp: give either pid or a target like /zone/path, name@user, or @name")))
+      (when (or (< tip 0) (> tip CES_MCP_MAX_TIP))
+        (error (str "mcp: tip_raw must be an integer in 0.." CES_MCP_MAX_TIP)))
+      (mcp-reserve-budget! (max CES_MCP_TX_FLOOR (+ tip 500000)) "call_lua")
+      (let ((r (ces/call-lua (if (= target "") pid target) memo (assoc o "tip_raw" tip "endpoint" raw-ep)))
+            (co (_mcp-cap-str (get r "out" "") CES_MCP_MAX_TEXT))
+            (ce (_mcp-cap-str (get r "err" "") 4096)))
+        (assoc r "out" (get co "text") "err" (get ce "text")
+                 "truncated" (or (get co "truncated") (get ce "truncated"))
+                 "untrusted_content" true))))))
+
+(defn tool-ces-ps (args)
+  (_mcp-guard (fn ()
+    (let ((o (mcp-opts args))
+          (raw-ep (_mcp-validate-ep (_mcp-opt-str args "endpoint" "") o)))
+      (mcp-reserve-budget! CES_MCP_TX_FLOOR "ps")
+      (let ((r (ces/compute-ps (assoc o "endpoint" raw-ep)))
+            (insts (get r "instances" (list)))
+            (out (if (> (len insts) 64)
+                   (assoc r "instances" (list/slice insts 0 64) "truncated" true)
+                   r)))
+        (_mcp-with-err out r))))))
+
+(defn tool-ces-stop (args)
+  (_mcp-guard (fn ()
+    (let ((o (mcp-opts args))
+          (pid (_mcp-opt-int args "pid" -1))
+          (raw-ep (_mcp-validate-ep (_mcp-opt-str args "endpoint" "") o)))
+      (when (< pid 0) (error "mcp: pid must be a non-negative integer"))
+      (let ((target-ep (ces-pick-compute-ep (assoc o "endpoint" raw-ep)))
+            (cols (ces/load-colonies o)))
+        (for (ck (keys cols))
+          (let ((cv (get cols ck)))
+            (when (and (map? cv) (not (get cv "custom" false))
+                       (= (get cv "endpoint" "") target-ep) (= (get cv "pid" -1) pid))
+              (error (str "mcp: refusing to stop canonical organelle pid#" pid " on " target-ep)))))
+        (mcp-reserve-budget! CES_MCP_TX_FLOOR "stop")
+        ; A service gets a new pid at each start, so the record can have an old pid or none
+        (let ((ps (ces/compute-ps (assoc o "endpoint" target-ep))))
+          (when (not (get ps "ok" false))
+            (error (str "mcp: could not examine pid#" pid " on " target-ep ": " (get ps "err" ""))))
+          (for (inst (get ps "instances"))
+            (when (and (= (get inst "pid") pid) (ces-organelle-path? (get inst "remote" "")))
+              (error (str "mcp: refusing to stop canonical organelle pid#" pid " on " target-ep)))))
+        (let ((r (ces/compute-kill! pid (assoc o "endpoint" target-ep))))
+          (_mcp-with-err r r)))))))
+
+; ---- Permanent Compute Services ----
+
+(defn _mcp-service-target (args o)
+  (let ((t (_mcp-req-str args "target")))
+    (ces/service-target t (ces/ensure-wallet o))))
+
+(defn _mcp-refuse-organelle! (target)
+  (ces-cap/refuse-organelle! target "mcp"))
+
+(defn _mcp-owned-target (target o)
+  (ces-cap/owned-target target o "mcp"))
+
+(defn tool-ces-service-list (args)
+  (_mcp-guard (fn ()
+    (let ((o (mcp-opts args))
+          (raw-ep (_mcp-validate-ep (_mcp-opt-str args "endpoint" "") o))
+          (n-eps (if (= raw-ep "") (max 1 (len (ces/healthy-peers-for (ces/load-mesh o) o "compute"))) 1)))
+      (mcp-reserve-budget! (* n-eps CES_MCP_TX_FLOOR) "service_list")
+      (let ((r (ces/service-list (assoc o "endpoint" raw-ep)))
+            (svcs (get r "services" (list))))
+        (if (> (len svcs) 64)
+          (assoc r "services" (list/slice svcs 0 64) "truncated" true)
+          r))))))
+
+(defn _mcp-change-service (args cost kind f)
+  ; Check the target and the endpoint, reserve `cost`, then run `(f target opts)`
+  (let ((o (mcp-opts args))
+        (target (_mcp-service-target args o))
+        (raw-ep (_mcp-validate-ep (_mcp-opt-str args "endpoint" "") o)))
+    (_mcp-refuse-organelle! target)
+    (mcp-reserve-budget! cost kind)
+    (let ((t (_mcp-owned-target target (assoc o "endpoint" raw-ep)))
+          (r (f (get t "target") (assoc o "endpoint" (get t "endpoint")))))
+      (_mcp-with-err r r))))
+
+(defn tool-ces-service-resolve (args)
+  (_mcp-guard (fn ()
+    (let ((o (mcp-opts args))
+          (target (_mcp-service-target args o))
+          (raw-ep (_mcp-validate-ep (_mcp-opt-str args "endpoint" "") o)))
+      (mcp-reserve-budget! CES_MCP_TX_FLOOR "service_resolve")
+      (let ((r (ces/service-resolve target (assoc o "endpoint" raw-ep))))
+        (_mcp-with-err r r))))))
+
+(defn tool-ces-service-start (args)
+  (_mcp-guard (fn ()
+    (_mcp-change-service args CES_MCP_TX_FLOOR "service_start" (fn (t o) (ces/service-start! t o))))))
+
+(defn tool-ces-service-stop (args)
+  (_mcp-guard (fn ()
+    (_mcp-change-service args CES_MCP_TX_FLOOR "service_stop" (fn (t o) (ces/service-stop! t o))))))
+
+(defn _mcp-service-code (args)
+  (let ((src (_mcp-req-str args "lua_source")))
+    (when (> (str/len src) CES_MCP_MAX_LUA_BYTES)
+      (error (str "mcp: lua_source exceeds " CES_MCP_MAX_LUA_BYTES " bytes cap")))
+    (map "bytes" (str/to-bytes src))))
+
+(defn tool-ces-service-create (args)
+  (_mcp-guard (fn ()
+    (let ((o (mcp-opts args))
+          (code (_mcp-service-code args))
+          (target (_mcp-service-target args o))
+          (raw-ep (_mcp-validate-ep (_mcp-opt-str args "endpoint" "") o))
+          (raw-dep (get args "deposit_raw" nil))
+          (dep (if (nil? raw-dep) CES_SERVICE_MIN_DEPOSIT raw-dep))
+          (copts (assoc o "endpoint" raw-ep "deposit_raw" dep "wake" (_mcp-opt-str args "wake" "wake_on_call")
+                         ; The pilot does not pay for it later, because the session cap does not cover that
+                         "no_upkeep" true)))
+      (_mcp-refuse-organelle! target)
+      (when (or (not (int? dep)) (< dep 0) (> dep CES_MCP_MAX_DEPOSIT))
+        (error (str "mcp: deposit_raw must be an integer in 0.." CES_MCP_MAX_DEPOSIT)))
+      (when (not (list/contains? (list "wake_on_call" "manual") (get copts "wake")))
+        (error "mcp: wake must be wake_on_call or manual"))
+      (mcp-reserve-budget! (+ dep CES_SERVICE_CODE_DEPOSIT 3000000) "service_create")
+      (let ((r (ces/service-create! target code copts)))
+        (_mcp-with-err r r))))))
+
+(defn tool-ces-service-upgrade (args)
+  (_mcp-guard (fn ()
+    (let ((code (_mcp-service-code args)))
+      (_mcp-change-service args (+ CES_SERVICE_CODE_DEPOSIT 3000000) "service_upgrade"
+                           (fn (t o) (ces/service-upgrade! t code o)))))))
+
+(defn tool-ces-service-fund (args)
+  (_mcp-guard (fn ()
+    (let ((raw-amt (get args "amount_raw" nil))
+          (amt (cond ((int? raw-amt) raw-amt)
+                     ((str? raw-amt) (ces/parse-amount raw-amt))
+                     (else 0))))
+      (when (or (<= amt 0) (> amt CES_MCP_MAX_DEPOSIT))
+        (error (str "mcp: amount_raw must be in 1.." CES_MCP_MAX_DEPOSIT)))
+      (_mcp-change-service args (+ amt CES_MCP_TX_FLOOR) "service_fund"
+                           (fn (t o) (ces/service-fund! t amt o)))))))
+
+(defn tool-ces-service-destroy (args)
+  (_mcp-guard (fn ()
+    (_mcp-change-service args CES_MCP_TX_FLOOR "service_destroy"
+                         (fn (t o) (ces/service-destroy! t o))))))
+
+(defn tool-ces-doctor (args)
+  (_mcp-guard (fn ()
+    (ces/doctor (mcp-opts args)))))
+
+(defn tool-ces-route-status (args)
+  (_mcp-guard (fn ()
+    (ces/route-status (mcp-opts args)))))
+
+(defn tool-ces-think (args)
+  (_mcp-guard (fn ()
+    (let ((o (mcp-opts args))
+          (sys-s (str/trim (_mcp-opt-str args "system" "")))
+          (prompt (_mcp-req-str args "prompt"))
+          (full (_mcp-check-input-cap (if (> (str/len sys-s) 0) (str sys-s "\n\n" prompt) prompt) "think prompt")))
+      (mcp-reserve-budget! 5000000 "think")
+      (let ((r (ces/think full o))
+            (c (_mcp-cap-str (get r "text" "") CES_MCP_MAX_TEXT)))
+        (assoc r "text" (get c "text") "truncated" (get c "truncated") "untrusted_content" true))))))
+
+(defn tool-ces-name-claim (args)
+  (_mcp-guard (fn ()
+    (let ((base-o (mcp-opts args))
+          (raw-ep (_mcp-validate-ep (_mcp-opt-str args "endpoint" "") base-o))
+          (o (if (> (str/len raw-ep) 0) (assoc base-o "endpoint" raw-ep) base-o))
+          (sv (ces/load-servers o))
+          (target-ep (if (> (str/len raw-ep) 0) raw-ep (get sv "home" "")))
+          (srv-hs (ces-list (get (get (get sv "servers" (map)) target-ep (map)) "handles" (list))))
+          (cur-hs (if (> (len srv-hs) 0)
+                    (list/map (fn (h) (str/lower (ces-strip-at h))) srv-hs)
+                    (let ((gh (str/lower (ces-strip-at (get (ces/load-config o) "handle" "")))))
+                      (if (and (= target-ep (get sv "home" "")) (> (str/len gh) 0)) (list gh) (list)))))
+          (want-h (ces-strip-at (_mcp-req-str args "handle")))
+          (est 5000000))
+      (when (not (ces/valid-handle? want-h))
+        (error (str "ces/name-claim!: invalid handle '" want-h "' (1..32 alphanumeric/_/- chars)")))
+      (when (and (> (len cur-hs) 0) (not (list/contains? cur-hs (str/lower want-h))))
+        (error (str "mcp: refusing to overwrite operator handle(s) @" (str/join cur-hs ",@") " on " target-ep " with @" want-h)))
+      (mcp-reserve-budget! est "name_claim")
+      (let ((r (ces/name-claim! want-h o))
+            (fails (ces-list (get r "failed" (list))))
+            (cap-f (list)) (fi 0))
+        (while (< fi (min 32 (len fails)))
+          (let ((fe (nth fails fi)))
+            (when (map? fe)
+              (set! cap-f (push cap-f (map "endpoint" (ces-str (get fe "endpoint" ""))
+                                           "err" (get (_mcp-cap-str (ces/safe-text (ces-str (get fe "err" ""))) 256) "text"))))))
+          (set! fi (+ fi 1)))
+        (assoc r "failed" cap-f))))))
+
+(defn tool-ces-whois (args)
+  (_mcp-guard (fn ()
+    (let ((r (ces/whois (_mcp-req-str args "handle") (assoc (mcp-opts args) "no_rates" true))))
+      (if (has? r "err")
+        (let ((ce (get (_mcp-cap-str (ces/safe-text (ces-str (get r "err" ""))) 512) "text")))
+          (assoc r "err" ce "error" ce "untrusted_content" true))
+        (assoc r "untrusted_content" true))))))
+
+(def _MCP_ANN_LOCAL_RO (map "readOnlyHint" true  "destructiveHint" false "idempotentHint" true  "openWorldHint" false))
+(def _MCP_ANN_RO       (map "readOnlyHint" true  "destructiveHint" false "idempotentHint" true  "openWorldHint" true))
+(def _MCP_ANN_WR       (map "readOnlyHint" false "destructiveHint" false "idempotentHint" false "openWorldHint" true))
+(def _MCP_ANN_DEST     (map "readOnlyHint" false "destructiveHint" true  "idempotentHint" false "openWorldHint" true))
+
+(def CES_MCP_TOOLS
+  (map
+    "ces_status"
+    (_mcp-tool "Inspect configured CES server health, balances, watermark %, session spend budget remaining, pilot gear, and active helpers. refresh=true may spend up to 24M raw on paid rate probes."
+              (map "refresh" (_mcp-prop "boolean" "Force live probe of configured servers (may spend up to 24M raw on rate probes; default false)"))
+              (list) tool-ces-status _MCP_ANN_WR)
+    "ces_doctor"
+    (_mcp-tool "Run read-only local diagnostics over state files, wallet permissions, key mismatches, unsettled transfers, and expiring pins (0 cost)."
+              (map) (list) tool-ces-doctor _MCP_ANN_LOCAL_RO)
+    "ces_route_status"
+    (_mcp-tool "Inspect unsettled, stranded, or expired multi-hop route transfers and active backoffs in ledger.json (0 cost, read-only)."
+              (map) (list) tool-ces-route-status _MCP_ANN_LOCAL_RO)
+    "ces_drop"
+    (_mcp-tool "Upload text (<=256 KiB, ttl <=30d, deposit capped at 50M raw per call) encrypted client-side with STREAM ChaCha20-Poly1305. Returns a ces:d1:... link."
+              (map "text" (_mcp-prop "string" "Payload text to upload (<=256 KiB)")
+                   "ttl" (_mcp-prop "string" "Retention TTL like '24h', '7d', or '4w' (max 30d, default '24h')")
+                   "public" (_mcp-prop "boolean" "Store plaintext readable by anyone with the link (default false)")
+                   "name" (_mcp-prop "string" "Optional filename hint"))
+              (list "text") tool-ces-drop _MCP_ANN_WR)
+    "ces_fetch"
+    (_mcp-tool "Fetch and decrypt a ces:d1:... drop link or @handle/path from the fastest healthy trusted CES replica (pays small read fee; output capped at 64 KiB; untrusted_content: true)."
+              (map "link" (_mcp-prop "string" "ces:d1:... link or @handle/path"))
+              (list "link") tool-ces-fetch _MCP_ANN_WR)
+    "ces_spawn_lua"
+    (_mcp-tool "Upload and launch a custom Lua micro-daemon onto a CES server (capped at 50M raw deposit; server operator can read Lua source & runtime state)."
+              (map "name" (_mcp-prop "string" "Short program name (1..32 alphanumeric/_/-)")
+                   "lua_source" (_mcp-prop "string" "Complete CES Lua source code (must call ces.run(); readable by server operator)")
+                   "zone" (_mcp-prop "string" "'home' (/h/<key>/ai/..., default) or 'public' (/p/shimu/ai/...)")
+                   "deposit_raw" (_mcp-prop "integer" "Optional initial credit deposit in raw units (0..50000000, default 15000000)")
+                   "endpoint" (_mcp-prop "string" "Optional specific CES server host:port"))
+              (list "name" "lua_source") tool-ces-spawn-lua _MCP_ANN_WR)
+    "ces_call_lua"
+    (_mcp-tool "Invoke on_l2call on a running CES Lua instance by pid, or on a named Compute Service by target (wakes it; may mutate service state; payload readable by operator; untrusted_content: true). Tip capped at 5M raw; output capped at 64 KiB."
+              (map "pid" (_mcp-prop "integer" "Running Lua instance pid (give pid or target)")
+                   "target" (_mcp-prop "string" "Service target: /zone/path, name@user, or @name")
+                   "memo" (_mcp-prop "string" "Text memo passed to on_l2call(memo, info)")
+                   "tip_raw" (_mcp-prop "integer" "Micro-payment in raw units (0..5000000, default 100000)")
+                   "endpoint" (_mcp-prop "string" "Optional specific CES server host:port"))
+              (list "memo") tool-ces-call-lua _MCP_ANN_DEST)
+    "ces_ps"
+    (_mcp-tool "List running Lua compute instances on a CES compute server (pays small query tx fee)."
+              (map "endpoint" (_mcp-prop "string" "Optional specific CES server host:port"))
+              (list) tool-ces-ps _MCP_ANN_WR)
+    "ces_stop"
+    (_mcp-tool "Stop a running Lua compute instance you control by pid."
+              (map "pid" (_mcp-prop "integer" "Running Lua instance pid to terminate")
+                   "endpoint" (_mcp-prop "string" "Optional specific CES server host:port"))
+              (list "pid") tool-ces-stop _MCP_ANN_DEST)
+    "ces_service_list"
+    (_mcp-tool "List your rent-funded Compute Services with state (online, hibernated, offline), balance and URL (pays small query tx fee)."
+              (map "endpoint" (_mcp-prop "string" "Optional specific CES server host:port"))
+              (list) tool-ces-service-list _MCP_ANN_WR)
+    "ces_service_resolve"
+    (_mcp-tool "Resolve a Compute Service target to its state, code hash, owner, tier and URL. Does not wake it (pays small query tx fee)."
+              (map "target" (_mcp-prop "string" "Service name in your home zone, /zone/path, name@user, or @name")
+                   "endpoint" (_mcp-prop "string" "Optional specific CES server host:port"))
+              (list "target") tool-ces-service-resolve _MCP_ANN_WR)
+    "ces_service_create"
+    (_mcp-tool "Create a rent-funded Compute Service from Lua source (operator can read Lua code & ces.kv). Wakes on ces_call_lua while funded. Capped at 50M raw deposit."
+              (map "target" (_mcp-prop "string" "Service name in your home zone, /zone/path, name@user, or @name")
+                   "lua_source" (_mcp-prop "string" "Complete CES Lua source code (define on_l2call, then call ces.run(); store state in ces.kv)")
+                   "deposit_raw" (_mcp-prop "integer" "Initial wallet deposit in raw units (0..50000000, default 10000000)")
+                   "wake" (_mcp-prop "string" "wake_on_call (default) or manual")
+                   "endpoint" (_mcp-prop "string" "Optional specific CES server host:port"))
+              (list "target" "lua_source") tool-ces-service-create _MCP_ANN_WR)
+    "ces_service_upgrade"
+    (_mcp-tool "Replace the code of a Compute Service you own (overwrites live code; operator can read code). Keeps its name, wallet and ces.kv state."
+              (map "target" (_mcp-prop "string" "Service name in your home zone, /zone/path, name@user, or @name")
+                   "lua_source" (_mcp-prop "string" "Complete new CES Lua source code")
+                   "endpoint" (_mcp-prop "string" "Optional specific CES server host:port"))
+              (list "target" "lua_source") tool-ces-service-upgrade _MCP_ANN_DEST)
+    "ces_service_fund"
+    (_mcp-tool "Top up the wallet of a Compute Service you own (capped at 50M raw per call)."
+              (map "target" (_mcp-prop "string" "Service name in your home zone, /zone/path, name@user, or @name")
+                   "amount_raw" (_mcp-prop "integer" "Credits to deposit in raw units (1..50000000)")
+                   "endpoint" (_mcp-prop "string" "Optional specific CES server host:port"))
+              (list "target" "amount_raw") tool-ces-service-fund _MCP_ANN_WR)
+    "ces_service_destroy"
+    (_mcp-tool "Delete a Compute Service you own and its ces.kv state, refunding its remaining wallet balance to your account."
+              (map "target" (_mcp-prop "string" "Service name in your home zone, /zone/path, name@user, or @name")
+                   "endpoint" (_mcp-prop "string" "Optional specific CES server host:port"))
+              (list "target") tool-ces-service-destroy _MCP_ANN_DEST)
+    "ces_service_start"
+    (_mcp-tool "Start a Compute Service you own."
+              (map "target" (_mcp-prop "string" "Service name in your home zone, /zone/path, name@user, or @name")
+                   "endpoint" (_mcp-prop "string" "Optional specific CES server host:port"))
+              (list "target") tool-ces-service-start _MCP_ANN_WR)
+    "ces_service_stop"
+    (_mcp-tool "Stop the current run of a Compute Service you own. Its state and wallet stay."
+              (map "target" (_mcp-prop "string" "Service name in your home zone, /zone/path, name@user, or @name")
+                   "endpoint" (_mcp-prop "string" "Optional specific CES server host:port"))
+              (list "target") tool-ces-service-stop _MCP_ANN_DEST)
+    "ces_think"
+    (_mcp-tool "Run a zero-API-key LLM prompt via CES builtin:think (plaintext readable by the selected 'think'-role server operator; output capped at 64 KiB; untrusted_content: true)."
+              (map "prompt" (_mcp-prop "string" "Prompt text (plaintext to selected server operator)")
+                   "system" (_mcp-prop "string" "Optional system instruction prepended to prompt"))
+              (list "prompt") tool-ces-think _MCP_ANN_WR)
+    "ces_name_claim"
+    (_mcp-tool "Claim a server-scoped @handle on your home server or an explicit trusted server."
+              (map "handle" (_mcp-prop "string" "Handle to claim (1..32 alphanumeric/_/-)")
+                   "endpoint" (_mcp-prop "string" "Optional specific trusted server host:port (default home)"))
+              (list "handle") tool-ces-name-claim _MCP_ANN_WR)
+    "ces_whois"
+    (_mcp-tool "Resolve a @handle, @user@host[:port] (trusted healthy mesh peers only; read-only without mutating TOFU pins; untrusted_content: true), or @name.<net> identity."
+              (map "handle" (_mcp-prop "string" "Identity to resolve (@handle, @user@host[:port], or @name.<net>)"))
+              (list "handle") tool-ces-whois _MCP_ANN_WR)))
+
+(when (not (try CES_MCP_LIB_ONLY (catch _ false)))
+  (let ((argv (sys/args)) (show-help false) (i 0))
+    (while (< i (len argv))
+      (let ((a (nth argv i)))
+        (cond
+          ((or (= a "--help") (= a "-h")) (set! show-help true))
+          ((= a "--state-dir")
+           (set! i (+ i 1))
+           (when (>= i (len argv)) (error "mcp.shimu: missing value after --state-dir"))
+           (ces-mcp/set-state-dir! (nth argv i)))
+          ((str/starts-with? a "--state-dir=")
+           (ces-mcp/set-state-dir! (str/slice a 12 (str/len a))))
+          (else (error (str "mcp.shimu: unknown argument '" a "'")))))
+      (set! i (+ i 1)))
+    (if show-help
+      (do
+        (println "shimu-ces MCP server (JSON-RPC 2.0 on stdio)")
+        (println (str "Tools (" (len (keys CES_MCP_TOOLS)) "): " (str/join (list/sort (keys CES_MCP_TOOLS)) ", ")))
+        (println "Run: ./shimu base/lib/ces/mcp.shimu [--state-dir <dir>]"))
+      (do
+        (try
+          (mcp/serve CES_MCP_TOOLS CES_MCP_INFO)
+          (catch e
+            (try (ces/rpc-close!) (catch _ nil))
+            (error e)))
+        (try (ces/rpc-close!) (catch _ nil))
+        (sys/exit 0)))))

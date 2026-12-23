@@ -6,7 +6,7 @@
 //
 // What "sync" means here:
 //   shimu ships three runtimes with different scopes:
-//     - C99 (src/c/) and POSIX sh (src/sh/): 100% full builtin parity (501/501)
+//     - C99 (src/c/) and POSIX sh (src/sh/): 100% full builtin parity (510/510)
 //     - Browser JS (src/web/01_engine.js): sandboxed Tier-1 browser/core subset
 //       (16 full pure-core namespaces + studio audio/gfx/sys) plus an explicit
 //       Tier-2 manifest of host/OS-only builtins (proc/*, net/*, tty/*, cc/*,
@@ -109,8 +109,8 @@ const TIER1_FULL_NAMESPACES = new Set([
 
 // Explicitly classified Tier-2 (host/OS/native-only or deferred heavy engines)
 const TIER2_NAMESPACES = new Set([
-  'ansi', 'b32', 'c', 'cc', 'chart', 'cron', 'csv', 'datalog', 'diff',
-  'dotenv', 'env', 'git', 'graph', 'gzip', 'http', 'ini', 'jsonl',
+  'ansi', 'b32', 'c', 'cc', 'chart', 'cmd', 'cron', 'csv', 'datalog', 'diff',
+  'dotenv', 'env', 'git', 'graph', 'gzip', 'http', 'ini', 'ipc', 'jsonl',
   'mcp', 'md', 'net', 'peg', 'proc', 're', 'self', 'semver', 'sh',
   'svg', 'table', 'tar', 'time', 'toml', 'tty', 'ui', 'url', 'xml', 'zip'
 ]);

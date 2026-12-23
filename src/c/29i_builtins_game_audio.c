@@ -1821,6 +1821,7 @@ static Val *call_builtin_game_audio(cstr name, Val **args, uz argc, Env *env) {
       pid_t p1 = fork();
       if (p1 < 0) { rm_rf(tdir); RERR("audio/play: fork failed"); }
       if (p1 == 0) {
+        async_close_all_fds_in_fork_c();
         pid_t p2 = fork();
         if (p2 == 0) {
           int dn = open("/dev/null", O_RDWR);

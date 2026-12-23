@@ -8,6 +8,97 @@ static int hex_nib_c(u8 c) {
   return -1;
 }
 
+/* ---- Extensible Command Resolver (base/cmd > ext/cmd > ~/.shimu/cmd) ---- */
+static int valid_cmd_name_c(cstr s, uz n) {
+  if (!s || n == 0 || n > 32) return 0;
+  if (!(s[0] >= 'a' && s[0] <= 'z')) return 0;
+  for (uz i = 1; i < n; i++) {
+    char c = s[i];
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) return 0;
+  }
+  return 1;
+}
+
+static int cmd_search_dirs_c(char dirs[3][PATH_MAX + 64], cstr origins[3]) {
+  char hbuf[PATH_MAX];
+  int nd = 0;
+  compute_sys_home_c(hbuf, sizeof(hbuf));
+  snprintf(dirs[nd], PATH_MAX + 64, "%s/base/cmd", hbuf);
+  origins[nd++] = "base";
+  snprintf(dirs[nd], PATH_MAX + 64, "%s/ext/cmd", hbuf);
+  origins[nd++] = "ext";
+  cstr uh = getenv("HOME");
+  if (!uh || !*uh) uh = getenv("USERPROFILE");
+  if (uh && *uh) {
+    uz ul = strlen(uh);
+    while (ul > 1 && (uh[ul - 1] == '/' || uh[ul - 1] == '\\')) ul--;
+    snprintf(dirs[nd], PATH_MAX + 64, "%.*s/.shimu/cmd", (int)ul, uh);
+    origins[nd++] = "user";
+  }
+  return nd;
+}
+
+static int resolve_cmd_c(cstr name, uz nlen, char *out_path, uz out_sz, cstr *out_origin, int check_fs_root) {
+  if (!valid_cmd_name_c(name, nlen)) return 0;
+  char dirs[3][PATH_MAX + 64];
+  cstr origins[3];
+  int nd = cmd_search_dirs_c(dirs, origins);
+  for (int i = 0; i < nd; i++) {
+    char cand[PATH_MAX + 128];
+    struct stat st;
+    snprintf(cand, sizeof(cand), "%s/%.*s.shimu", dirs[i], (int)nlen, name);
+    if (check_fs_root && g_fs_root) {
+      if (!require_fs_root_c(cand, 1)) {
+        g_err = 0; if (g_err_msg) g_err_msg[0] = '\0'; g_err_trace_len = 0;
+        continue;
+      }
+    }
+    if (stat(cand, &st) == 0 && S_ISREG(st.st_mode)) {
+      snprintf(out_path, out_sz, "%s", cand);
+      if (out_origin) *out_origin = origins[i];
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static void read_cmd_desc_c(cstr path, char *out, uz out_sz) {
+  if (!out || out_sz == 0) return;
+  out[0] = '\0';
+  FILE *f = fopen(path, "rb");
+  if (!f) return;
+  char line[512];
+  for (int ln = 0; ln < 8 && fgets(line, sizeof(line), f); ln++) {
+    char *p = line;
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p != ';' && *p != '#') continue;
+    p++;
+    while (*p == ' ' || *p == '\t') p++;
+    if (strncmp(p, "desc:", 5) == 0) {
+      p += 5;
+      while (*p == ' ' || *p == '\t') p++;
+      uz len = strlen(p);
+      while (len > 0 && (p[len - 1] == '\n' || p[len - 1] == '\r' || p[len - 1] == ' ' || p[len - 1] == '\t')) len--;
+      if (len >= out_sz) len = out_sz - 1;
+      memcpy(out, p, len);
+      out[len] = '\0';
+      break;
+    }
+  }
+  fclose(f);
+}
+
+static int cmp_cmd_map_ptr_c(const void *a, const void *b) {
+  Val *va = *(Val *const *)a;
+  Val *vb = *(Val *const *)b;
+  int fa = 0, fb = 0;
+  Val *na = mget(va, "name", &fa);
+  Val *nb = mget(vb, "name", &fb);
+  cstr sa = (fa && na->type == T_STR) ? SS(na) : "";
+  cstr sb = (fb && nb->type == T_STR) ? SS(nb) : "";
+  return strcmp(sa, sb);
+}
+
 /* ---- Native C99 FIPS 180-4 SHA-256 & RFC 2104 HMAC-SHA256 ---- */
 static const u32 SHIMU_SHA256_K[64] = {
   0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
@@ -1327,6 +1418,69 @@ static Val *call_builtin_codecs(cstr name, Val **args, uz argc, Env *env) {
       p = colon + 1;
     }
     return V_NIL;
+  }
+  FN("cmd/resolve") {
+    REQ_CAP1("fs-read", T_STR);
+    char pbuf[PATH_MAX + 128];
+    cstr origin = NULL;
+    if (!resolve_cmd_c(A0S, A0SL, pbuf, sizeof(pbuf), &origin, 1)) return V_NIL;
+    Val *m = mkm();
+    mput(m, "name", mk_str_n(A0S, A0SL));
+    mputs(m, "path", pbuf);
+    mputs(m, "origin", origin);
+    return m;
+  }
+  FN("cmd/list") {
+    if (!check_argc(name, argc, 0, 0) || !require_cap("fs-read")) return V_NIL;
+    char dirs[3][PATH_MAX + 64];
+    cstr origins[3];
+    int nd = cmd_search_dirs_c(dirs, origins);
+    Val *out = mkl();
+    Val *seen = mkm();
+    uz vm_cl = g_val_roots_len;
+    gc_vroot_push(out);
+    gc_vroot_push(seen);
+    for (int i = 0; i < nd; i++) {
+      DIR *d = opendir(dirs[i]);
+      if (!d) continue;
+      struct dirent *de;
+      while ((de = readdir(d)) != NULL) {
+        cstr fnm = de->d_name;
+        uz fl = strlen(fnm);
+        if (fl <= 6 || strcmp(fnm + fl - 6, ".shimu") != 0) continue;
+        uz stem_len = fl - 6;
+        if (!valid_cmd_name_c(fnm, stem_len)) continue;
+        char stem[40];
+        memcpy(stem, fnm, stem_len);
+        stem[stem_len] = '\0';
+        int already = 0;
+        mget(seen, stem, &already);
+        if (already) continue;
+        char full[PATH_MAX + 128];
+        struct stat st;
+        snprintf(full, sizeof(full), "%s/%s", dirs[i], fnm);
+        if (g_fs_root) {
+          if (!require_fs_root_c(full, 1)) {
+            g_err = 0; if (g_err_msg) g_err_msg[0] = '\0'; g_err_trace_len = 0;
+            continue;
+          }
+        }
+        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        mput(seen, stem, V_TRUE);
+        char desc[512];
+        read_cmd_desc_c(full, desc, sizeof(desc));
+        Val *rec = mkm();
+        mputs(rec, "name", stem);
+        mputs(rec, "path", full);
+        mputs(rec, "origin", origins[i]);
+        mputs(rec, "desc", desc);
+        lpush(out, rec);
+      }
+      closedir(d);
+    }
+    if (LL(out) > 1) qsort(out->u.list.items, LL(out), sizeof(Val *), cmp_cmd_map_ptr_c);
+    g_val_roots_len = vm_cl;
+    return out;
   }
 
   return V_UNHANDLED;

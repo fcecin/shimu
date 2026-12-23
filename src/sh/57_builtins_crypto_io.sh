@@ -27,7 +27,7 @@ csprng_fill_arr_sh() {
     [ "$_cr_i" -eq "$_cr_n" ] && return 0
   fi
   if command -v python3 >/dev/null 2>&1; then
-    _cr_raw=$(python3 -W ignore -c 'import os,sys; print(" ".join(str(b) for b in os.urandom(int(sys.argv[1]))))' "$_cr_n" 2>/dev/null) || _cr_raw=""
+    _cr_raw=$(python3 -I -W ignore -c 'import os,sys; print(" ".join(str(b) for b in os.urandom(int(sys.argv[1]))))' "$_cr_n" 2>/dev/null) || _cr_raw=""
     _cr_i=0
     for _cr_b in $_cr_raw; do
       eval "${_cr_p}_${_cr_i}=\$_cr_b"
@@ -339,7 +339,7 @@ call_builtin_crypto_io() {
       case $_tm in ''|*[!0-9]*) _tm="" ;; esac
     fi
     if [ -z "$_tm" ] && command -v python3 >/dev/null 2>&1; then
-      _tm=$(python3 -W ignore -c 'import time; print(int(time.time()*1000))' 2>/dev/null || true)
+      _tm=$(python3 -I -W ignore -c 'import time; print(int(time.time()*1000))' 2>/dev/null || true)
       case $_tm in ''|*[!0-9]*) _tm="" ;; esac
     fi
     if [ -z "$_tm" ] && command -v date >/dev/null 2>&1; then
@@ -365,7 +365,7 @@ call_builtin_crypto_io() {
       fi
     fi
     if [ -z "$_mm" ] && command -v python3 >/dev/null 2>&1; then
-      _mm=$(python3 -W ignore -c 'import time; print(int(time.monotonic()*1000))' 2>/dev/null || true)
+      _mm=$(python3 -I -W ignore -c 'import time; print(int(time.monotonic()*1000))' 2>/dev/null || true)
       case $_mm in ''|*[!0-9]*) _mm="" ;; esac
     fi
     if [ -z "$_mm" ] && command -v date >/dev/null 2>&1; then
@@ -399,11 +399,11 @@ call_builtin_crypto_io() {
       _rb_cap=$((_rb_lim + 1))
       exec 9<&0
       if command -v head >/dev/null 2>&1; then
-        ( trap '' INT HUP USR1 USR2 2>/dev/null || true; head -c "$_rb_cap" > "$_rb_out" 2>/dev/null; : > "$_rb_done" ) <&9 9<&- 2>/dev/null &
+        ( trap '' INT HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; head -c "$_rb_cap" > "$_rb_out" 2>/dev/null; : > "$_rb_done" ) <&9 9<&- 2>/dev/null &
       elif command -v python3 >/dev/null 2>&1; then
-        ( trap '' INT HUP USR1 USR2 2>/dev/null || true; python3 -W ignore -c 'import sys; d=sys.stdin.buffer.read(int(sys.argv[1])); open(sys.argv[2],"wb").write(d)' "$_rb_cap" "$_rb_out" 2>/dev/null; : > "$_rb_done" ) <&9 9<&- 2>/dev/null &
+        ( trap '' INT HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; python3 -I -W ignore -c 'import sys; d=sys.stdin.buffer.read(int(sys.argv[1])); open(sys.argv[2],"wb").write(d)' "$_rb_cap" "$_rb_out" 2>/dev/null; : > "$_rb_done" ) <&9 9<&- 2>/dev/null &
       else
-        ( trap '' INT HUP USR1 USR2 2>/dev/null || true; cat > "$_rb_out" 2>/dev/null; : > "$_rb_done" ) <&9 9<&- 2>/dev/null &
+        ( trap '' INT HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; cat > "$_rb_out" 2>/dev/null; : > "$_rb_done" ) <&9 9<&- 2>/dev/null &
       fi
       _rb_pid=$!
       exec 9<&-
@@ -427,7 +427,7 @@ call_builtin_crypto_io() {
       if command -v od >/dev/null 2>&1; then
         _rb_raw=$(od -An -t u1 -v < "$_rb_o" 2>/dev/null) || _rb_raw=""
       else
-        _rb_raw=$(python3 -W ignore -c 'import sys; print(" ".join(str(b) for b in open(sys.argv[1],"rb").read()))' "$_rb_o" 2>/dev/null) || _rb_raw=""
+        _rb_raw=$(python3 -I -W ignore -c 'import sys; print(" ".join(str(b) for b in open(sys.argv[1],"rb").read()))' "$_rb_o" 2>/dev/null) || _rb_raw=""
       fi
       rm -rf -- "$_rb_d" 2>/dev/null || /bin/rm -rf -- "$_rb_d" 2>/dev/null || true
       if [ "${SIG_ANY:-0}" -ne 0 ]; then
@@ -593,7 +593,7 @@ call_builtin_crypto_io() {
       if gz_write_bin_sh "$_pb_pn" "$_pb_pf"; then
         _pb_i=0; while [ "$_pb_i" -lt "$_pb_sn" ]; do eval "SHAB_${_pb_i}=\$PBS_${_pb_i}"; _pb_i=$((_pb_i + 1)); done
         if gz_write_bin_sh "$_pb_sn" "$_pb_sf"; then
-          _pb_py=$(python3 -W ignore -c 'import hashlib,sys
+          _pb_py=$(python3 -I -W ignore -c 'import hashlib,sys
 p=open(sys.argv[1],"rb").read()
 s=open(sys.argv[2],"rb").read()
 dk=hashlib.pbkdf2_hmac("sha256",p,s,int(sys.argv[3]),int(sys.argv[4]))
@@ -673,9 +673,10 @@ print(" ".join(str(b) for b in dk))' "$_pb_pf" "$_pb_sf" "$_pb_it" "$_pb_len" 2>
       _ae_i=0; while [ "$_ae_i" -lt "$_ae_an" ]; do eval "SHAB_${_ae_i}=\$AEADA_${_ae_i}"; _ae_i=$((_ae_i + 1)); done
       _ae_w2=0; [ "$_ae_w1" -eq 1 ] && gz_write_bin_sh "$_ae_an" "$_ae_af" && _ae_w2=1
       if [ "$_ae_w2" -eq 1 ]; then
-        _ae_pr=$(python3 -W ignore -c '
+        _ae_pr=$(printf '%s %s\n' "$_ae_kh" "$_ae_nh" | python3 -I -W ignore -c '
 import hmac, struct, sys
-mode, kh, nh, df, af, of = sys.argv[1:]
+mode, df, af, of = sys.argv[1:]
+kh, nh = sys.stdin.readline().strip().split()
 key = bytes.fromhex(kh); nonce = bytes.fromhex(nh)
 with open(df, "rb") as f: data = f.read()
 with open(af, "rb") as f: aad = f.read()
@@ -729,7 +730,7 @@ else:
     else:
         with open(of, "w") as f: f.write(" ".join(str(b) for b in cc20(ct, 1)))
         print("OK")
-' "$_ae_enc" "$_ae_kh" "$_ae_nh" "$_ae_df" "$_ae_af" "$_ae_of" 2>/dev/null || true)
+' "$_ae_enc" "$_ae_df" "$_ae_af" "$_ae_of" 2>/dev/null || true)
         if [ "$_ae_pr" = "AUTH" ]; then
           rm -rf -- "$_ae_td" 2>/dev/null || /bin/rm -rf -- "$_ae_td" 2>/dev/null || true
           rerr "crypto/aead-decrypt: authentication failed"; return 1
@@ -812,9 +813,9 @@ else:
     _ek_done=0
     if command -v python3 >/dev/null 2>&1; then
       _ek_sh=""; _ek_i=0; while [ "$_ek_i" -lt 32 ]; do eval "_ek_b=\$EDSD_${_ek_i}"; byte_to_hex2_sh "$_ek_b"; _ek_sh="${_ek_sh}${RET}"; _ek_i=$((_ek_i + 1)); done
-      _ek_ph=$(python3 -W ignore -c '
+      _ek_ph=$(printf '%s\n' "$_ek_sh" | python3 -I -W ignore -c '
 import hashlib, sys
-seed = bytes.fromhex(sys.argv[1])
+seed = bytes.fromhex(sys.stdin.readline().strip())
 p = (1 << 255) - 19
 d = (-121665 * pow(121666, p - 2, p)) % p
 def padd(P, Q):
@@ -840,7 +841,7 @@ a = int.from_bytes(h[:32], "little")
 By = (4 * pow(5, p - 2, p)) % p
 Bx = 15112221349535400772501151409588531511454012693041857206046113283949847762202
 print(pack(smul((Bx, By, 1, (Bx*By)%p), a)).hex())
-' "$_ek_sh" 2>/dev/null || true)
+' 2>/dev/null || true)
       if [ "${#_ek_ph}" -eq 64 ]; then
         hex_to_byte_list_sh "$_ek_ph"; _ek_pl=$RET
         _ek_done=1
@@ -869,10 +870,10 @@ print(pack(smul((Bx, By, 1, (Bx*By)%p), a)).hex())
       _es_sh=""; _es_i=0; while [ "$_es_i" -lt 32 ]; do eval "_es_b=\$EDSD_${_es_i}"; byte_to_hex2_sh "$_es_b"; _es_sh="${_es_sh}${RET}"; _es_i=$((_es_i + 1)); done
       _es_i=0; while [ "$_es_i" -lt "$_es_mn" ]; do eval "SHAB_${_es_i}=\$EDMS_${_es_i}"; _es_i=$((_es_i + 1)); done
       if gz_write_bin_sh "$_es_mn" "$_es_mf"; then
-        _es_gh=$(python3 -W ignore -c '
+        _es_gh=$(printf '%s\n' "$_es_sh" | python3 -I -W ignore -c '
 import hashlib, sys
-seed = bytes.fromhex(sys.argv[1])
-with open(sys.argv[2], "rb") as f: msg = f.read()
+seed = bytes.fromhex(sys.stdin.readline().strip())
+with open(sys.argv[1], "rb") as f: msg = f.read()
 p = (1 << 255) - 19
 L = (1 << 252) + 27742317777372353535851937790883648493
 d = (-121665 * pow(121666, p - 2, p)) % p
@@ -906,7 +907,7 @@ R = pack(smul(B, r))
 k = int.from_bytes(hashlib.sha512(R + A + msg).digest(), "little") % L
 S = ((r + k * a) % L).to_bytes(32, "little")
 print((R + S).hex())
-' "$_es_sh" "$_es_mf" 2>/dev/null || true)
+' "$_es_mf" 2>/dev/null || true)
         rm -rf -- "$_es_md" 2>/dev/null || /bin/rm -rf -- "$_es_md" 2>/dev/null || true
         if [ "${#_es_gh}" -eq 128 ]; then
           hex_to_byte_list_sh "$_es_gh"; return 0

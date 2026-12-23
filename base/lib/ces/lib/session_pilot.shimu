@@ -1,0 +1,302 @@
+; ============================================================================
+; base/lib/ces/lib/session_pilot.shimu — Shared Session Auto-Pilot & Telemetry
+;
+; Responsibilities:
+;   - Shared pilot process cmdline/PID liveness checks (POSIX + Windows)
+;   - Session-scoped auto-pilot lifecycle (`ces-wui/session-pilot-ensure!`, stop)
+;   - Canonical live telemetry snapshot (`ces-wui/telemetry-snapshot`) & gear set
+;
+; Invariants:
+;   - Loaded BEFORE `lib/webapp_host.shimu` and `pilot.shimu` with zero static
+;     upward edges (uses one guarded runtime `fn?` check for `pilot/running?`).
+; ============================================================================
+
+; ---- Shared Session-Scoped Auto-Pilot & Telemetry (`ces-wui/*`) ----
+
+(def _CES_WUI_PILOT_SPAWNER (try _CES_WUI_PILOT_SPAWNER (catch _ nil))) ; (fn ("start" opts) -> handle) for offline tests
+
+(defn ces-wui/set-pilot-spawner! (f)
+  (set! _CES_WUI_PILOT_SPAWNER f)
+  nil)
+
+(defn pilot-cmdline-is-pilot? (txt)
+  (or (str/contains? txt "pilot.shimu")
+      (and (str/contains? txt "cli.shimu") (str/contains? txt "pilot"))
+      (and (str/contains? txt "shimu") (str/contains? txt "ces") (str/contains? txt "pilot"))))
+
+(defn _ces-pilot-posix-cmdline-matches? (pid)
+  ; Verify PID specifically belongs to a Shimu CES pilot process (avoids PID-reuse false positives)
+  (let ((pproc (str "/proc/" pid "/cmdline")))
+    (cond
+      ((fs/file? pproc)
+       (let ((bs (try (fs/read-bytes pproc) (catch _ (list))))
+             (norm (list/map (fn (b) (if (= b 0) 32 b)) bs))
+             (txt (try (str/from-bytes norm) (catch _ ""))))
+         (pilot-cmdline-is-pilot? txt)))
+      ((not (nil? (sys/which "ps")))
+       (let ((r (try (proc/run (list "ps" "-p" (to-str pid) "-o" "command=")
+                               (map "timeout_ms" 2000 "stdin" ""))
+                     (catch _ (map "code" 1 "out" ""))))
+             (txt (get r "out" "")))
+         (and (= (get r "code" 1) 0) (pilot-cmdline-is-pilot? txt))))
+      (else
+       (= (get (try (proc/run (list "kill" "-0" (to-str pid)) (map "timeout_ms" 2000 "stdin" ""))
+                    (catch _ (map "code" 1))) "code" 1) 0)))))
+
+(defn _ces-pilot-win-cmdline-matches? (pid)
+  ; Verify Windows PID belongs to a Shimu CES pilot process (powershell -> wmic -> tasklist("shimu")).
+  (let ((run-tool (fn (bin args)
+                    (if (nil? bin)
+                      (map "code" 1 "out" "")
+                      (try (proc/run (concat (list bin) args) (map "timeout_ms" 3000 "stdin" ""))
+                           (catch _ (map "code" 1 "out" ""))))))
+        (ps-res (run-tool (sys/which "powershell")
+                  (list "-NoProfile" "-Command"
+                        (str "(Get-CimInstance Win32_Process -Filter 'ProcessId=" pid "').CommandLine"))))
+        (ps-out (str/trim (get ps-res "out" ""))))
+    (when (and (= (get ps-res "code" 1) 0) (> (str/len ps-out) 0))
+      (return (pilot-cmdline-is-pilot? ps-out)))
+    (let ((wr (run-tool (sys/which "wmic")
+                (list "process" "where" (str "ProcessId=" pid) "get" "CommandLine")))
+          (wout (str/trim (get wr "out" ""))))
+      (when (and (= (get wr "code" 1) 0) (> (str/len wout) 0))
+        (return (pilot-cmdline-is-pilot? wout)))
+      (let ((tr (run-tool (sys/which "tasklist")
+                  (list "/FI" (str "PID eq " pid) "/FO" "CSV" "/NH")))
+            (tout (str/lower (get tr "out" ""))))
+        (and (= (get tr "code" 1) 0)
+             (str/contains? tout (to-str pid))
+             (str/contains? tout "shimu"))))))
+
+(defn _wui-pid-alive-pilot? (pid)
+  (if (and (= (sys/os) "windows") (not (fs/file? (str "/proc/" pid "/cmdline"))))
+    (_ces-pilot-win-cmdline-matches? pid)
+    (_ces-pilot-posix-cmdline-matches? pid)))
+
+(defn ces-wui/handle-alive? (h)
+  (cond
+    ((nil? h) false)
+    ((and (map? h) (fn? (get h "alive?" nil)))
+     (try ((get h "alive?")) (catch _ false)))
+    ((and (map? h) (get h "mock_pilot" false)) true)
+    ((map? h)
+     (let ((pid (get h "pid" 0)))
+       (if (and (int? pid) (> pid 0))
+         (let ((pproc (str "/proc/" pid "/cmdline")))
+           (if (fs/file? pproc)
+             (_wui-pid-alive-pilot? pid)
+             (let ((rd (try (proc/read-line h 1)
+                         (catch e
+                           (let ((es (str/lower (to-str e))))
+                             (if (or (str/contains? es "timeout") (str/contains? es "timed out"))
+                               "__ALIVE__"
+                               nil))))))
+               (not (nil? rd)))))
+         false)))
+    (else false)))
+
+(defn ces-wui/pilot-running? (& opts-arg)
+  (let ((o (ces-opts opts-arg)))
+    (if (try (fn? pilot/running?) (catch _ false))
+      (try (pilot/running? o) (catch _ false))
+      (let ((pf (path/join (ces/state-dir o) "pilot.pid")))
+        (if (not (fs/file? pf))
+          false
+          (let ((pid (ces-to-int (try (fs/read pf) (catch _ "")) -1)))
+            (if (<= pid 0)
+              false
+              (_wui-pid-alive-pilot? pid))))))))
+
+(def _CES_WUI_BOOT_OPTS nil)
+
+(defn _wui-bootstrap-active? (c)
+  (and (= (get c "bootstrap_mining" false) true)
+       (= (str/lower (ces-str (get c "gear" "") "")) "boost")
+       (not (get c "gear_explicit" false))))
+
+(defn _wui-revert-bootstrap! (o)
+  (when (map? o)
+    (try
+      (let ((cfg (ces/load-config o)))
+        (when (_wui-bootstrap-active? cfg)
+          (ces-update-json! "config.json" cfg
+            (fn (c)
+              (if (_wui-bootstrap-active? c)
+                (dissoc (dissoc (dissoc c "gear") "boost_return_gear") "bootstrap_mining")
+                c))
+            o)))
+      (catch _ nil))))
+
+(defn ces-wui-clear-bootstrap! (o)
+  (when (not (nil? _CES_WUI_BOOT_OPTS))
+    (_wui-revert-bootstrap! o)
+    (set! _CES_WUI_BOOT_OPTS nil)))
+
+(defn ces-wui/session-pilot-stop! (handle & opts-arg)
+  (let ((o (if (> (len opts-arg) 0) (ces-opts opts-arg) _CES_WUI_BOOT_OPTS)))
+    (when (not (nil? handle))
+      (if (and (map? handle) (fn? (get handle "stop" nil)))
+        (try ((get handle "stop")) (catch _ nil))
+        (try (ces/kill-reap! handle 3000) (catch _ nil)))
+      (ces-wui-clear-bootstrap! o)))
+  nil)
+
+(defn _wui-should-bootstrap-zero? (cfg o)
+  (and (= (get o "bootstrap_zero" false) true)
+       (not (get cfg "gear_explicit" false))
+       (not (ces-ci-env?))
+       (let ((mesh (try (ces/load-mesh o) (catch _ (map))))
+             (has-mineable false) (has-bal false))
+         (for (ep (keys mesh))
+           (let ((m (get mesh ep (map))))
+             (when (and (map? m) (get m "mine_allowed" false))
+               (set! has-mineable true)
+               (when (> (ces-to-int (get m "balance" 0) 0) 0)
+                 (set! has-bal true)))))
+         (and has-mineable (not has-bal)))))
+
+(defn ces-wui/session-pilot-ensure! (cur-handle & opts-arg)
+  (let ((o (ces-opts opts-arg)))
+    (if (ces-wui/handle-alive? cur-handle)
+      cur-handle
+      (do
+        (when (not (nil? cur-handle))
+          (ces-wui/session-pilot-stop! cur-handle o))
+        (let ((cfg (ces/load-config o))
+              (gear (str/lower (ces-str (get cfg "gear" "off") "off"))))
+          (cond
+            ((or (get o "no_mine" false) (get o "no_pilot" false)) nil)
+            ((ces-wui/pilot-running? o) nil)
+            ((and (= gear "off") (not (_wui-should-bootstrap-zero? cfg o))) nil)
+            (else
+             (let ((did-boot (= gear "off")))
+               (when did-boot
+                 (ces-update-json! "config.json" cfg
+                   (fn (c)
+                     (if (and (= (str/lower (ces-str (get c "gear" "off") "off")) "off")
+                              (not (get c "gear_explicit" false)))
+                       (assoc c "gear" "boost" "boost_return_gear" "off" "bootstrap_mining" true)
+                       c))
+                   o))
+               (let ((nh (if (fn? _CES_WUI_PILOT_SPAWNER)
+                           (try (_CES_WUI_PILOT_SPAWNER "start" o) (catch _ nil))
+                           (let ((cmd (list (ces-shimu-bin)
+                                            (path/join _CES_LIB_DIR "pilot.shimu")
+                                            "--state-dir" (ces/state-dir o)
+                                            "run")))
+                             (try (proc/spawn cmd (map "stderr" "null")) (catch _ nil))))))
+                 (if (nil? nh)
+                   (do (when did-boot (_wui-revert-bootstrap! o)) nil)
+                   (do (when did-boot (set! _CES_WUI_BOOT_OPTS o)) nh)))))))))))
+
+(defn ces-wui/set-gear! (raw-gear cur-handle & opts-arg)
+  (let ((o (ces-opts opts-arg)))
+    (if (not (and (str? raw-gear) (ces/valid-gear? raw-gear)))
+      (map "ok" false
+           "error" (str "invalid gear '" (to-str raw-gear) "' (expected OFF, IDLE, CRUISE, or BOOST)")
+           "pilot_handle" cur-handle)
+      (let ((g (str/lower raw-gear))
+            (ctrl-cmd (if (= g "boost")
+                        (map "cmd" "boost_once")
+                        (map "cmd" "gear" "gear" g))))
+        (ces-update-json! "config.json" (ces/load-config o)
+          (fn (c)
+            (let ((cur-g (str/lower (ces-str (get c "gear" "off") "off")))
+                  (prev-ret (str/lower (ces-str (get c "boost_return_gear" "") "")))
+                  (c2 (assoc c "gear" g "gear_explicit" true "bootstrap_mining" false)))
+              (cond
+                ((= g "boost")
+                 (let ((ret-g (cond
+                                ((and (> (str/len prev-ret) 0) (ces/valid-gear? prev-ret) (not (= prev-ret "boost"))) prev-ret)
+                                ((and (ces/valid-gear? cur-g) (not (= cur-g "boost"))) cur-g)
+                                (else "off"))))
+                   (assoc c2 "boost_return_gear" ret-g)))
+                (else (dissoc c2 "boost_return_gear")))))
+          o)
+        (try (ces/write-control ctrl-cmd o) (catch _ nil))
+        (let ((nh (if (not (= g "off"))
+                    (ces-wui/session-pilot-ensure! cur-handle o)
+                    cur-handle)))
+          (map "ok" true "gear" (str/upper g) "pilot_handle" nh))))))
+
+(defn ces-wui/telemetry-snapshot (o budget-opt session-pilot-active?)
+  (let ((opts (if (map? o) o (map)))
+        (cfg (ces/load-config opts))
+        (wallet (if (map? (get opts "_wallet_obj" nil)) (get opts "_wallet_obj") (ces/ensure-wallet opts)))
+        (mesh (ces/load-mesh opts))
+        (colonies (ces/load-colonies opts))
+        (pins (ces/load-pins opts))
+        (saved-st (ces/load-status opts))
+        (sess-on? (= session-pilot-active? true))
+        (ext-on? (and (not sess-on?) (ces-wui/pilot-running? opts)))
+        (pilot-on? (or sess-on? ext-on?))
+        (pilot-mode (cond (sess-on? "SESSION") (ext-on? "PILOT") (else "OFF")))
+        (st (ces/build-status cfg wallet mesh colonies pins (map "pilot_running" pilot-on?)))
+        (now (sys/time))
+        (upd-s (if (map? saved-st) (ces-to-int (get saved-st "updated_s" 0) 0) 0))
+        (upd-ms (if (map? saved-st)
+                  (if (has? saved-st "updated_ms")
+                    (ces-to-int (get saved-st "updated_ms" 0) 0)
+                    (* upd-s 1000))
+                  0))
+        (st-fresh? (and (map? saved-st) (> upd-s 0) (<= (- now upd-s) 120) (>= (- now upd-s) -60)))
+        (cache-mt (ces-to-int (get (try (fs/stat (path/join (ces/state-dir opts) "cache.json")) (catch _ (map))) "mtime" 0) 0))
+        (srvs-mt  (ces-to-int (get (try (fs/stat (path/join (ces/state-dir opts) "servers.json")) (catch _ (map))) "mtime" 0) 0))
+        (state-mt (max cache-mt srvs-mt))
+        (home-ep (ces-str (get st "home_endpoint" "")))
+        (home-bal-ms (if (> (str/len home-ep) 0)
+                       (ces-to-int (get (get mesh home-ep (map)) "balance_ts_ms" 0) 0)
+                       0))
+        (cache-newer? (and (> home-bal-ms 0) (> home-bal-ms upd-ms)))
+        (cfg-gear (str/lower (ces-str (get cfg "gear" "off") "off")))
+        (use-saved? (and st-fresh?
+                         (not cache-newer?)
+                         (or (>= upd-s state-mt)
+                             (and (= (ces-to-int (get st "servers_total" 0) 0) 0)
+                                  (> (ces-to-int (get saved-st "servers_total" (get saved-st "mesh_total" 0)) 0) 0)))))
+        (fpct (if (and use-saved? (has? saved-st "fuel_pct"))
+                (ces-to-int (get saved-st "fuel_pct" 0) 0)
+                (ces-to-int (get st "fuel_pct" 0) 0)))
+        (bal (if (and use-saved? (has? saved-st "home_balance"))
+               (ces-to-int (get saved-st "home_balance" 0) 0)
+               (ces-to-int (get st "home_balance" 0) 0)))
+        (wm (ces-to-int (get st "watermark_raw" CES_DEFAULT_WATERMARK) CES_DEFAULT_WATERMARK))
+        (mh (if (and use-saved? (or (has? saved-st "servers_healthy") (has? saved-st "mesh_healthy")))
+              (ces-to-int (get saved-st "servers_healthy" (get saved-st "mesh_healthy" 0)) 0)
+              (ces-to-int (get st "servers_healthy" 0) 0)))
+        (mt (if (and use-saved? (or (has? saved-st "servers_total") (has? saved-st "mesh_total")))
+              (ces-to-int (get saved-st "servers_total" (get saved-st "mesh_total" 0)) 0)
+              (ces-to-int (get st "servers_total" 0) 0)))
+        (mining (and pilot-on? st-fresh? (= (get saved-st "mining" false) true)))
+        (threads (if mining
+                   (max 1 (ces-to-int (get saved-st "threads" (ces/gear-threads cfg-gear)) 1))
+                   (ces/gear-threads cfg-gear)))
+        (warns (if (and use-saved? (list? (get saved-st "warnings" nil)))
+                 (get saved-st "warnings")
+                 (ces-list (get st "warnings" (list)))))
+        (boot-m (and pilot-on? (= (get cfg "bootstrap_mining" false) true) (= cfg-gear "boost") (= bal 0)))
+        (snap (map "fuel_pct" (max 0 (min 100 fpct))
+                   "mining" mining
+                   "bootstrap_mining" boot-m
+                   "threads" threads
+                   "gear" (str/upper cfg-gear)
+                   "balance_raw" bal
+                   "watermark_raw" wm
+                   "servers_healthy" mh
+                   "servers_total" mt
+                   "mesh_healthy" mh
+                   "mesh_total" mt
+                   "commons_pct" (get cfg "commons_pct" 0)
+                   "warnings_count" (len warns)
+                   "pilot_running" pilot-on?
+                   "pilot_mode" pilot-mode
+                   "handle" (ces-str (get st "handle" (get cfg "handle" "")))
+                   "pubkey" (str/lower (ces-str (get wallet "pubkey" "")))
+                   "home_ep" (ces-str (get st "home_endpoint" "")))))
+    (when (map? budget-opt)
+      (set! snap (assoc snap
+                        "budget_max" (get budget-opt "max" 0)
+                        "budget_spent" (ces-cap/spent budget-opt)
+                        "budget_remaining" (ces-cap/remaining budget-opt))))
+    snap))
+

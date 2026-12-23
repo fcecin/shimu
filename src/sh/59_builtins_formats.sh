@@ -424,7 +424,7 @@ zip_inflate_raw_sh() {
         _zir_k=$((_zir_k + 1))
       done
       if gz_write_list_sh "$_zir_tmp" "$_zir_c" "$_zir_f1"; then
-        python3 -W ignore -c '
+        python3 -I -W ignore -c '
 import sys, zlib
 lim = int(sys.argv[3])
 raw = open(sys.argv[1], "rb").read()

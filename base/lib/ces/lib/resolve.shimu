@@ -1,0 +1,339 @@
+; ============================================================================
+; base/lib/ces/lib/resolve.shimu — Unified Logical Service Addressing
+;
+; Responsibilities:
+;   - Parse Layer 0/1/2 logical app/service targets (`_ces-parse-logical-target`)
+;   - Select healthy/trusted candidate compute peers (`_ces-resolve-select-peers`)
+;   - Rank replicas, verify owner bindings, and synthesize gateway URLs (`ces/resolve-logical`)
+;
+; Invariants:
+;   - Explicit `--ep` authority conflicts, `server_key_mismatch`, and `trusted_only`
+;     violations fail closed before any compute RPC.
+; ============================================================================
+
+; ---- Unified Logical Addressing (`ces/resolve-logical`) ----
+
+(defn _ces-own-handle-servers (my-h o)
+  (if (= my-h "")
+    (list)
+    (let ((lh (str/lower (ces-strip-at my-h)))
+          (sv (ces/load-servers o))
+          (srvs (get sv "servers" (map)))
+          (out (list)))
+      (for (ep (list/sort (keys srvs)))
+        (when (list/contains? (ces-list (get (get srvs ep) "handles" (list))) lh)
+          (set! out (push out ep))))
+      out)))
+
+(defn _ces-valid-logical-app? (app)
+  (and (str? app) (> (str/len app) 0) (not (str/contains? app "/"))
+       (ces/valid-handle? app) (not (ces-all-digits? app))))
+
+(defn _ces-parse-logical-target (raw-target wallet cfg o)
+  (let ((t (str/trim (if (str? raw-target) raw-target ""))))
+    (when (= t "")
+      (error "ces/resolve-logical: target must be non-empty"))
+    (when (str/starts-with? t "-")
+      (error (str "ces/resolve-logical: invalid target '" raw-target "'")))
+    (let ((pid (ces/parse-id t o)))
+      (when (not (get pid "ok" false))
+        (error (str "ces/resolve-logical: " (get pid "error" (str "invalid logical target '" raw-target "'")))))
+      (let ((kind (get pid "kind")))
+        (cond
+          ; Raw /h/<64-hex>/<app> or /p/...
+          ((= kind "ces_path")
+           (when (not (ces/valid-service-target? t))
+             (error (str "ces/resolve-logical: invalid path target '" raw-target "'")))
+           (let ((parts (str/split t "/"))
+                 (is-home (and (>= (len parts) 4) (= (nth parts 1) "h") (ces/hex64? (nth parts 2))))
+                 (opub (if is-home (str/lower (nth parts 2)) ""))
+                 (app  (if is-home (str/join (list/slice parts 3 (len parts)) "/") (path/basename t)))
+                 (my-pub (str/lower (get wallet "pubkey")))
+                 (my-h   (str/lower (ces-strip-at (get cfg "handle" ""))))
+                 (h      (if (and is-home (= opub my-pub)) my-h "")))
+             (map "ok" true "kind" "ces_path" "logical" t "owner_pub" opub "handle" h "app" app
+                  "handle_servers" (_ces-own-handle-servers h o)
+                  "target_eps" nil
+                  "remote" t
+                  "app_remote" (if (and is-home (> (str/len app) 0) (not (str/contains? app "/")))
+                                 (str "/h/" opub "/apps/" app ".shimu") ""))))
+          ; Layer 1 Fediverse: @user@host[:port]/<app> -> Layer 0 /h/<pub>/<app> on host:port
+          ((= kind "fediverse")
+           (let ((h (get pid "handle"))
+                 (host (get pid "host"))
+                 (fep (get pid "endpoint"))
+                 (app (get pid "rest" ""))
+                 (want-ep (ces-norm-ep (get o "endpoint" ""))))
+             (when (not (_ces-valid-logical-app? app))
+               (error (str "ces/resolve-logical: invalid fediverse target '" raw-target "' (expected @user@host[:port]/<app>)")))
+             (when (> (str/len want-ep) 0)
+               (when (not (ces/valid-endpoint? want-ep))
+                 (error (str "ces/resolve-logical: invalid endpoint '" (get o "endpoint") "'")))
+               (when (not (= want-ep fep))
+                 (error (str "ces/resolve-logical: endpoint '" want-ep "' conflicts with target authority (" fep ")"))))
+             (let ((log-id (str "@" h "@" (if (str/ends-with? fep ":53830") host fep) "/" app))
+                   (nr (ces/name-resolve (str "@" h "@" fep) o)))
+               (if (not (get nr "ok" false))
+                 (let ((emsg (get nr "err" (str "cannot resolve @" h "@" fep))))
+                   (map "ok" false "kind" "fediverse" "logical" log-id "owner_pub" "" "handle" h
+                        "host" host "endpoint" fep "app" app
+                        "remote" "" "app_remote" "" "replicas" (list) "best_ep" "" "best_url" ""
+                        "err" emsg "error" emsg))
+                 (let ((opub (str/lower (get nr "pubkey"))))
+                   (map "ok" true "kind" "fediverse" "logical" log-id "owner_pub" opub
+                        "handle" h "host" host "endpoint" fep "app" app
+                        "handle_servers" (list fep)
+                        "target_eps" (list fep)
+                        "remote" (str "/h/" opub "/" app)
+                        "app_remote" (str "/h/" opub "/apps/" app ".shimu")))))))
+          ; Layer 2 Explicit Resolver: @name.<net>/<app> -> Layer 0 /h/<pub>/<app> on nodes[] (NEVER local keynames!)
+          ((= kind "resolver")
+           (let ((h (get pid "handle"))
+                 (net (get pid "net"))
+                 (app (get pid "rest" "")))
+             (when (not (_ces-valid-logical-app? app))
+               (error (str "ces/resolve-logical: invalid resolver target '" raw-target "' (expected @name.<net>/<app>)")))
+             (let ((log-id (str "@" h "." net "/" app))
+                   (nr (ces/name-resolve (str "@" h "." net) (assoc o "no_rates" true))))
+               (if (not (get nr "ok" false))
+                 (let ((emsg (get nr "err" (str "cannot resolve @" h "." net))))
+                   (map "ok" false "kind" "resolver" "logical" log-id "owner_pub" "" "handle" h
+                        "net" net "app" app
+                        "remote" "" "app_remote" "" "replicas" (list) "best_ep" "" "best_url" ""
+                        "err" emsg "error" emsg))
+                 (let ((opub (str/lower (get nr "pubkey")))
+                       (nodes (ces-list (get nr "nodes" (get nr "servers" (list))))))
+                   (if (= (len nodes) 0)
+                     (let ((emsg (str "resolver '." net "' returned no node endpoints for @" h "." net)))
+                       (map "ok" false "kind" "resolver" "logical" log-id "owner_pub" opub "handle" h
+                            "net" net "app" app
+                            "remote" (str "/h/" opub "/" app)
+                            "app_remote" (str "/h/" opub "/apps/" app ".shimu")
+                            "replicas" (list) "best_ep" "" "best_url" "" "err" emsg "error" emsg))
+                     (map "ok" true "kind" "resolver" "logical" log-id "owner_pub" opub
+                          "handle" h "net" net "app" app
+                          ; Empty handle_servers guarantees Layer 2 never emits local-keyname <app>@<handle> URLs
+                          "handle_servers" (list)
+                          "target_eps" nodes
+                          "remote" (str "/h/" opub "/" app)
+                          "app_remote" (str "/h/" opub "/apps/" app ".shimu"))))))))
+          ; Global @handle/<app> or bare @alias
+          ((= kind "global")
+           (let ((h (get pid "handle"))
+                 (app (get pid "rest" "")))
+             (if (= app "")
+               (map "ok" true "kind" "global" "logical" (str "@" h) "owner_pub" "" "handle" "" "app" h
+                    "handle_servers" (list) "target_eps" nil
+                    "remote" (str "@" h) "app_remote" "")
+               (do
+                 (when (not (_ces-valid-logical-app? app))
+                   (error (str "ces/resolve-logical: invalid @handle/<app> target '" raw-target "'")))
+                 (let ((nr (ces/name-resolve (str "@" h) (assoc o "no_rates" true))))
+                   (if (not (get nr "ok" false))
+                     (let ((emsg (get nr "err" (str "cannot resolve @" h))))
+                       (map "ok" false "kind" "global" "logical" (str "@" h "/" app) "owner_pub" ""
+                            "handle" h "app" app "remote" "" "app_remote" ""
+                            "replicas" (list) "best_ep" "" "best_url" "" "err" emsg "error" emsg))
+                     (let ((opub (str/lower (get nr "pubkey")))
+                           (hsrvs (list/map ces-norm-ep (ces-list (get nr "servers" (list))))))
+                       (map "ok" true "kind" "global" "logical" (str "@" h "/" app) "owner_pub" opub
+                            "handle" h "app" app
+                            "handle_servers" hsrvs
+                            "target_eps" nil
+                            "remote" (str "/h/" opub "/" app)
+                            "app_remote" (str "/h/" opub "/apps/" app ".shimu")))))))))
+          ; Bare <app> -> own personal service /h/<me>/<app>
+          ((= kind "self_app")
+           (let ((app (get pid "app")))
+             (when (ces-all-digits? app)
+               (error (str "ces/resolve-logical: invalid logical target '" raw-target "' (numeric app name not allowed)")))
+             (let ((my-pub (str/lower (get wallet "pubkey")))
+                   (my-h   (str/lower (ces-strip-at (get cfg "handle" "")))))
+               (map "ok" true "kind" "self_app" "logical" app "owner_pub" my-pub "handle" my-h "app" app
+                    "handle_servers" (_ces-own-handle-servers my-h o)
+                    "target_eps" nil
+                    "remote" (str "/h/" my-pub "/" app)
+                    "app_remote" (str "/h/" my-pub "/apps/" app ".shimu")))))
+          (else
+           (error (str "ces/resolve-logical: invalid logical target '" raw-target "' (expected <app>, @handle/<app>, @user@host[:port]/<app>, @name.<net>/<app>, @alias, or /h/<key>/<name>)"))))))))
+
+(defn _ces-replica-rank (info)
+  ; Rank live replicas: (online && canWake) > (hibernated && canWake) > (online) > (hibernated) > other
+  (let ((st (ces-str (get info "state" "")))
+        (cw (ces-service-can-wake? info)))
+    (cond
+      ((and (= st "online") cw)     0)
+      ((and (= st "hibernated") cw) 1)
+      ((= st "online")              2)
+      ((= st "hibernated")          3)
+      (else                         4))))
+
+(defn _ces-resolve-select-peers (parsed mesh0 o)
+  (let ((mesh mesh0)
+        (target-eps (get parsed "target_eps" nil))
+        (want-ep (ces-norm-ep (get o "endpoint" "")))
+        (ep-guard-errs (list)))
+    (when (> (str/len want-ep) 0)
+      (when (not (ces/valid-endpoint? want-ep))
+        (error (str "ces/resolve-logical: invalid endpoint '" (get o "endpoint") "'")))
+      (when (and (list? target-eps) (> (len target-eps) 0)
+                 (not (list/contains? (list/map ces-norm-ep target-eps) want-ep)))
+        (error (str "ces/resolve-logical: endpoint '" want-ep "' conflicts with target authority ("
+                    (str/join target-eps ", ") ")")))
+      (let ((pm (get mesh want-ep nil)))
+        (when (and (get o "trusted_only" false) (not (ces/server-trusted? want-ep o)))
+          (error (str "ces/resolve-logical: untrusted endpoint '" want-ep "' (trusted_only)")))
+        (when (and (map? pm) (get pm "server_key_mismatch" false))
+          (error (str "ces/resolve-logical: refusing endpoint '" want-ep "' (server_key_mismatch)")))
+        (when (or (not (map? pm)) (not (get pm "ok" false)))
+          (error (str "ces/resolve-logical: endpoint '" want-ep "' is not in local healthy mesh")))))
+    (when (and (= want-ep "") (nil? target-eps)
+               (or (= (len (keys mesh)) 0) (= (len (ces/healthy-peers-for mesh o "compute")) 0))
+               (not (get o "no_sync" false)))
+      (try (set! mesh (get (ces/sync-mesh! (assoc o "no_seed_probe" true "no_rates" true)) "mesh")) (catch _ nil)))
+    (let ((eps (cond
+                 ((> (str/len want-ep) 0) (list want-ep))
+                 ((list? target-eps)
+                  (let ((ready (list)) (ens-entries (map)) (ti 0))
+                    (while (< ti (len target-eps))
+                      (let ((ens (ces-ensure-endpoint-mesh! (nth target-eps ti) o)))
+                        (if (get ens "ok" false)
+                          (do
+                            (set! ready (push ready (get ens "endpoint")))
+                            (when (map? (get ens "entry" nil))
+                              (set! ens-entries (assoc ens-entries (get ens "endpoint") (get ens "entry")))))
+                          (set! ep-guard-errs (push ep-guard-errs (get ens "err" "endpoint rejected")))))
+                      (set! ti (+ ti 1)))
+                    (set! mesh (ces/load-mesh o))
+                    (for (ek (keys ens-entries))
+                      (when (not (has? mesh ek))
+                        (set! mesh (assoc mesh ek (get ens-entries ek)))))
+                    ready))
+                 (else
+                  (list/map (fn (p) (get p "endpoint")) (ces/healthy-peers-for mesh o "compute"))))))
+      (map "eps" eps "mesh" mesh "ep_guard_errs" ep-guard-errs))))
+
+(defn _ces-resolve-rank-replicas (parsed eps replies mesh cols o)
+  (let ((kind (get parsed "kind" "global"))
+        (remote (get parsed "remote"))
+        (want-owner (str/lower (ces-str (get parsed "owner_pub" ""))))
+        (is-home-remote (and (ces/hex64? want-owner) (str/starts-with? remote "/h/")))
+        (handle (get parsed "handle"))
+        (handle-srvs (ces-list (get parsed "handle_servers" (list))))
+        (app (get parsed "app"))
+        (found (list)) (probe-errs (list)) (i 0))
+    (while (< i (len eps))
+      (let ((ep (nth eps i))
+            (r (nth replies i))
+            (rok (and (map? r) (get r "ok" false)))
+            (info (if rok (get r "reply" (map)) (map))))
+        (when (not rok)
+          (let ((es (ces-str (if (map? r) (get r "err" "") "") "")))
+            (set! probe-errs (push probe-errs (str ep ": " (if (> (str/len es) 0) es "resolve failed"))))))
+        (when (and rok (get info "exists" false) (get info "isService" false))
+          (let ((pm (get mesh ep (map)))
+                (rtt (ces-to-int (get pm "rtt_ms" 999999) 999999))
+                (rpath (let ((ip (ces-str (get info "path" "")))) (if (> (str/len ip) 0) ip remote)))
+                (rowner (str/lower (ces-str (get info "ownerPubkey" ""))))
+                (owner-ok (or (not is-home-remote)
+                              (and (= rowner want-owner) (= rpath remote)))))
+            (when owner-ok
+              (let ((url (if (= kind "fediverse")
+                           (ces-fediverse-service-url ep rpath handle app cols (assoc o "mesh" mesh))
+                           ; Only emit clean <app>@<handle> URLs on peers verified in the handle majority quorum
+                           (let ((ep-handle (if (and (> (str/len handle) 0)
+                                                     (list/contains? handle-srvs (ces-norm-ep ep)))
+                                              handle "")))
+                             (ces-service-preferred-url ep (if (str/starts-with? remote "@") remote rpath) ep-handle app cols (assoc o "mesh" mesh))))))
+                (set! found (push found (map "endpoint" ep
+                                             "remote" rpath
+                                             "state" (ces-str (get info "state" ""))
+                                             "canWake" (ces-service-can-wake? info)
+                                             "lowBalance" (get info "lowBalance" false)
+                                             "tier" (ces-str (get info "tier" ""))
+                                             "codeSha256" (ces-str (get info "codeSha256" ""))
+                                             "runningCodeSha256" (ces-str (get info "runningCodeSha256" ""))
+                                             "ownerPubkey" rowner
+                                             "rtt_ms" rtt
+                                             "rank" (_ces-replica-rank info)
+                                             "url" url))))))))
+      (set! i (+ i 1)))
+    (let ((ranked (list/sort-with
+                    (fn (a b)
+                      (let ((ra (get a "rank" 4)) (rb (get b "rank" 4)))
+                        (if (not (= ra rb))
+                          (- ra rb)
+                          (let ((ta (get a "rtt_ms" 999999)) (tb (get b "rtt_ms" 999999)))
+                            (if (not (= ta tb))
+                              (- ta tb)
+                              (if (< (get a "endpoint" "") (get b "endpoint" "")) -1
+                                (if (> (get a "endpoint" "") (get b "endpoint" "")) 1 0)))))))
+                    found))
+          (best (if (> (len ranked) 0) (nth ranked 0) nil))
+          (best-ep (if (nil? best) "" (get best "endpoint" "")))
+          ; Pick best_url and its supplying replica endpoint from the FIRST ranked replica with a non-empty gateway URL
+          (best-url-pair (let ((u "") (uep "") (ri 0))
+                           (while (and (< ri (len ranked)) (= u ""))
+                             (let ((cu (ces-str (get (nth ranked ri) "url" ""))))
+                               (when (> (str/len cu) 0)
+                                 (set! u cu)
+                                 (set! uep (ces-str (get (nth ranked ri) "endpoint" "")))))
+                             (set! ri (+ ri 1)))
+                           (map "url" u "ep" uep)))
+          (best-url (get best-url-pair "url"))
+          (best-url-ep (get best-url-pair "ep"))
+          (best-url-host (if (str/starts-with? best-url "https://")
+                           (let ((pu (_ces-parse-https-url best-url true)))
+                             (if (get pu "ok" false)
+                               (str/lower (ces-str (get pu "host" "")))
+                               ""))
+                           "")))
+      (map "ranked" ranked "probe_errs" probe-errs "best" best "best_ep" best-ep
+           "best_url" best-url "best_url_ep" best-url-ep "best_url_host" best-url-host))))
+
+(defn ces/resolve-logical (target & opts-arg)
+  ; Unified logical address resolver across healthy compute peers, Layer 1 fediverse host, or Layer 2 nodes[].
+  (let ((o (ces-opts opts-arg))
+        (wallet (ces/ensure-wallet o))
+        (cfg (ces/load-config o))
+        (parsed (_ces-parse-logical-target target wallet cfg o)))
+    (if (not (get parsed "ok" false))
+      parsed
+      (let ((sel (_ces-resolve-select-peers parsed (ces/load-mesh o) o))
+            (eps (get sel "eps"))
+            (mesh (get sel "mesh"))
+            (ep-guard-errs (get sel "ep_guard_errs"))
+            (remote (get parsed "remote"))
+            (cols (ces/load-colonies o))
+            (replies (ces-service-resolve-mesh eps remote wallet mesh))
+            (rr (_ces-resolve-rank-replicas parsed eps replies mesh cols o))
+            (ranked (get rr "ranked"))
+            (probe-errs (get rr "probe_errs"))
+            (best (get rr "best"))
+            (opub (let ((p (get parsed "owner_pub" "")))
+                    (if (and (= p "") (not (nil? best))) (str/lower (get best "ownerPubkey" "")) p)))
+            (err-msg (cond
+                       ((> (len ranked) 0) "")
+                       ((and (= (len eps) 0) (> (len ep-guard-errs) 0))
+                        (nth ep-guard-errs 0))
+                       ((= (len eps) 0) "no healthy compute peers in local mesh")
+                       ((= (len probe-errs) (len eps))
+                        (str "service '" (get parsed "logical") "' resolve errored on all " (len eps)
+                             " peer(s) (" (nth probe-errs 0) ")"))
+                       (else
+                        (str "service '" (get parsed "logical") "' not found on any healthy compute peer")))))
+        (map "ok" (> (len ranked) 0)
+             "kind" (get parsed "kind" "global")
+             "logical" (get parsed "logical")
+             "owner_pub" opub
+             "handle" (get parsed "handle")
+             "app" (get parsed "app")
+             "remote" (if (and (str/starts-with? remote "@") (not (nil? best))) (get best "remote" remote) remote)
+             "app_remote" (get parsed "app_remote")
+             "replicas" ranked
+             "best_ep" (get rr "best_ep")
+             "best_url" (get rr "best_url")
+             "best_url_ep" (get rr "best_url_ep")
+             "best_url_host" (get rr "best_url_host")
+             "err" err-msg)))))
+

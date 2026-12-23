@@ -102,7 +102,7 @@ tty_now_mono_ms_sh() {
     fi
   fi
   if [ -z "$_tmm" ] && command -v python3 >/dev/null 2>&1; then
-    _tmm=$(python3 -W ignore -c 'import time; print(int(time.monotonic()*1000))' 2>/dev/null || true)
+    _tmm=$(python3 -I -W ignore -c 'import time; print(int(time.monotonic()*1000))' 2>/dev/null || true)
     case $_tmm in ''|*[!0-9]*) _tmm="" ;; esac
   fi
   if [ -z "$_tmm" ] && command -v date >/dev/null 2>&1; then
@@ -154,7 +154,7 @@ tty_q_fill_sh() {
         if [ "$_tqf_rem" -le 0 ]; then RET=0; return 0; fi
         [ "$_tqf_rem" -lt 50 ] && _tqf_sl=$_tqf_rem
       fi
-      _tqf_out=$(trap '' INT TERM HUP USR1 USR2 2>/dev/null || true; python3 -W ignore -c '
+      _tqf_out=$(trap '' INT TERM HUP USR1 USR2 2>/dev/null || true; python3 -I -W ignore -c '
 import os, select, sys
 ms = int(sys.argv[1])
 try:
@@ -850,7 +850,7 @@ audio_synth_append_sh() {
   [ "$_asa_n" -le 0 ] && return 0
   # Bit-exact Python3 accelerator when available & n > 64
   if [ "$_asa_n" -gt 64 ] && command -v python3 >/dev/null 2>&1; then
-    _asa_raw=$(python3 -W ignore -c '
+    _asa_raw=$(python3 -I -W ignore -c '
 import sys
 w,fm,du,sr,am,at,dc,su,rl,sd = [int(x) for x in sys.argv[1:]]
 S65 = (0,804,1608,2410,3212,4011,4808,5602,6393,7179,7962,8739,9512,
@@ -1318,6 +1318,7 @@ call_builtin_game_audio() {
     esac
     if [ "$_ap_async" -eq 1 ]; then
       (
+        ipc_close_in_subshell_sh
         case $CAP_AUDIO in
         pw-play)    "$_ap_bin" -- "$_ap_wf" >/dev/null 2>&1 ;;
         paplay)     "$_ap_bin" -- "$_ap_wf" >/dev/null 2>&1 ;;

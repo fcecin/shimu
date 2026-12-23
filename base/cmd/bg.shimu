@@ -1,0 +1,4 @@
+#!/usr/bin/env shimu
+; desc: Run a script detached in the background
+(import "base/lib/proc/proc.shimu" "p")
+(sys/exit (p/run-cli (concat (list "bg") (sys/args))))

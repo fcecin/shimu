@@ -1,0 +1,788 @@
+; ============================================================================
+; base/lib/ces/lib/validate.shimu — Pure Validators, Parsers & Credit Units
+;
+; Invariants:
+;   - Zero disk I/O and zero network calls; sits at the root of the `ces.shimu` DAG.
+;   - Strict endpoint/IPv4/IPv6/SSRF, handle, relative/remote path, CAS path,
+;     ANSI/OSC-safe text, and LL(1) identifier (`ces/parse-id`) validation.
+;   - Exact integer decimal scaling for credit units (`ces/parse-amount`,
+;     `ces/format-credits`); rejects unrepresentable precision (never rounds to 0).
+; ============================================================================
+
+(defn ces-opts (opts-arg)
+  (if (and (> (len opts-arg) 0) (map? (nth opts-arg 0))) (nth opts-arg 0) (map)))
+
+(defn ces-parse-json-safe (s)
+  (let ((t (str/trim (if (str? s) s ""))))
+    (if (= t "")
+      nil
+      (try (json/parse t) (catch _ nil)))))
+
+(defn ces-str (v & def-opt)
+  (if (str? v) v (if (> (len def-opt) 0) (nth def-opt 0) "")))
+
+(defn ces-list (v)
+  (if (list? v) v (list)))
+
+(defn ces-to-int (v def)
+  (cond
+    ((int? v) v)
+    ((str? v) (try (to-int (str/trim v)) (catch _ def)))
+    (else def)))
+
+; ---- Thrust Gear Helpers ----
+
+(defn ces/valid-gear? (g)
+  (let ((gl (str/lower (if (str? g) g ""))))
+    (or (= gl "off") (= gl "idle") (= gl "cruise") (= gl "boost"))))
+
+(defn ces/gear-threads (gear)
+  (let ((g (str/lower (if (str? gear) gear "idle")))
+        (cpus (max 1 (try (sys/cpu-count) (catch _ 2)))))
+    (cond
+      ((= g "off")    0)
+      ((= g "idle")   1)
+      ((= g "cruise") (max 1 (min 4 (/ cpus 4))))
+      ((= g "boost")  (max 1 (min 8 (if (> cpus 2) (- cpus 2) cpus))))
+      (else           1))))
+
+(defn ces/step-gear (gear delta)
+  (let ((order (list "off" "idle" "cruise" "boost"))
+        (g (str/lower (if (str? gear) gear "idle")))
+        (idx 1) (i 0))
+    (while (< i (len order))
+      (when (= (nth order i) g) (set! idx i))
+      (set! i (+ i 1)))
+    (let ((nidx (+ idx delta)))
+      (cond
+        ((< nidx 0) "off")
+        ((>= nidx (len order)) "boost")
+        (else (nth order nidx))))))
+
+; ---- Unified Credit Amount Parser & Formatter (0.25cr, 25M, 500k, raw) ----
+
+(def _CES_MAX_SAFE_INT 9000000000000000000)
+
+(defn _ces-parse-decimal-scaled (num-str scale)
+  ; Exact integer scaling of non-negative decimal string (e.g. "0.25" * 100000000 -> 25000000).
+  ; Rejects int64 wraparound before multiplying.
+  (let ((s (str/trim (ces-str num-str "")))
+        (dot (str/index-of s "."))
+        (max-w (/ _CES_MAX_SAFE_INT scale)))
+    (cond
+      ((= s "") -1)
+      ((< dot 0)
+       (if (or (not (ces-all-digits? s)) (> (str/len s) 19))
+         -1
+         (let ((wval (try (to-int s) (catch _ -1))))
+           (if (or (< wval 0) (> wval max-w)) -1 (* wval scale)))))
+      (else
+       (let ((whole (str/slice s 0 dot))
+             (frac (str/slice s (+ dot 1) (str/len s))))
+         (if (or (str/contains? frac ".")
+                 (> (str/len whole) 19)
+                 (and (> (str/len whole) 0) (not (ces-all-digits? whole)))
+                 (not (ces-all-digits? frac))
+                 (= (str/len frac) 0))
+           -1
+           (let ((wval (if (= whole "") 0 (try (to-int whole) (catch _ -1))))
+                 (sc scale) (fval 0) (i 0))
+             (if (or (< wval 0) (> wval max-w))
+               -1
+               (do
+                 (while (and (< i (str/len frac)) (> sc 1))
+                   (set! sc (/ sc 10))
+                   (let ((d (- (nth (str/to-bytes (str/slice frac i (+ i 1))) 0) 48)))
+                     (set! fval (+ fval (* d sc))))
+                   (set! i (+ i 1)))
+                 ; Reject unrepresentable fractional precision (e.g. "0.4" at scale 1) instead of silently truncating to 0!
+                 (let ((scaled (* wval scale)))
+                   (if (or (< i (str/len frac)) (> fval (- _CES_MAX_SAFE_INT scaled)))
+                     -1
+                     (+ scaled fval))))))))))))
+
+(defn ces/parse-amount (raw-val)
+  ; Parse human credit notation ("0.25cr", "4cr", "5G", "25M", "500k") or raw integer -> non-negative int64 raw.
+  (cond
+    ((int? raw-val)
+     (if (< raw-val 0) (error (str "ces/parse-amount: negative amount '" raw-val "'")) raw-val))
+    ((not (str? raw-val))
+     (error (str "ces/parse-amount: invalid amount '" (to-str raw-val) "'")))
+    (else
+     (let ((s (str/lower (str/trim raw-val)))
+           (n (str/len s))
+           (val -1))
+       (cond
+         ((= n 0) (set! val -1))
+         ((str/ends-with? s "ces")
+          (set! val (_ces-parse-decimal-scaled (str/slice s 0 (- n 3)) 100000000)))
+         ((str/ends-with? s "cr")
+          (set! val (_ces-parse-decimal-scaled (str/slice s 0 (- n 2)) 100000000)))
+         ((str/ends-with? s "g")
+          (set! val (_ces-parse-decimal-scaled (str/slice s 0 (- n 1)) 1000000000)))
+         ((str/ends-with? s "m")
+          (set! val (_ces-parse-decimal-scaled (str/slice s 0 (- n 1)) 1000000)))
+         ((str/ends-with? s "k")
+          (set! val (_ces-parse-decimal-scaled (str/slice s 0 (- n 1)) 1000)))
+         (else
+          (set! val (_ces-parse-decimal-scaled s 1))))
+       (when (< val 0)
+         (error (str "ces/parse-amount: invalid amount '" raw-val "' (use e.g. 0.25cr, 5G, 25M, 500k, or raw integer)")))
+       val))))
+
+(defn ces/format-credits (raw)
+  ; Format raw units (100,000,000 raw = 1.00 cr) as honest decimal credits (e.g. "4.00 cr").
+  (let ((n (max 0 (ces-to-int raw 0)))
+        (whole (/ n 100000000))
+        (cent (/ (% n 100000000) 1000000)))
+    (str whole "." (if (< cent 10) (str "0" cent) (to-str cent)) " cr")))
+
+; ---- Environment Detection ----
+
+(defn ces-ci-env? ()
+  (let ((v (str/lower (str/trim (ces-str (env/get "CI" "") "")))))
+    (and (> (str/len v) 0)
+         (not (list/contains? (list "0" "false" "no" "off") v)))))
+
+
+(defn ces-all-digits? (s)
+  (if (= (str/len s) 0)
+    false
+    (let ((bs (str/to-bytes s)) (ok true) (i 0))
+      (while (and (< i (len bs)) ok)
+        (let ((b (nth bs i)))
+          (when (or (< b 48) (> b 57)) (set! ok false)))
+        (set! i (+ i 1)))
+      ok)))
+
+(defn _ces-parse-hex-u16 (s)
+  (if (or (= (str/len s) 0) (> (str/len s) 4))
+    -1
+    (let ((bs (str/to-bytes s)) (val 0) (ok true) (i 0))
+      (while (and (< i (len bs)) ok)
+        (let ((b (nth bs i))
+              (d (cond
+                   ((and (>= b 48) (<= b 57)) (- b 48))
+                   ((and (>= b 97) (<= b 102)) (+ (- b 97) 10))
+                   ((and (>= b 65) (<= b 70)) (+ (- b 65) 10))
+                   (else -1))))
+          (if (< d 0) (set! ok false) (set! val (+ (* val 16) d))))
+        (set! i (+ i 1)))
+      (if ok val -1))))
+
+(defn _ces-parse-ipv4-octets (host)
+  (let ((parts (str/split host ".")))
+    (if (not (= (len parts) 4))
+      nil
+      (let ((out (list)) (ok true) (i 0))
+        (while (and (< i 4) ok)
+          (let ((p (nth parts i)))
+            (if (or (not (ces-all-digits? p)) (and (> (str/len p) 1) (str/starts-with? p "0")))
+              (set! ok false)
+              (let ((v (ces-to-int p -1)))
+                (if (or (< v 0) (> v 255)) (set! ok false) (set! out (push out v))))))
+          (set! i (+ i 1)))
+        (if ok out nil)))))
+
+(defn _ces-parse-ipv6-groups (s)
+  ; Parse colon-separated hex groups with optional trailing dotted-quad IPv4 into u16 list (or nil on invalid)
+  (if (= s "")
+    (list)
+    (let ((parts (str/split s ":")) (out (list)) (ok true) (i 0))
+      (while (and (< i (len parts)) ok)
+        (let ((g (nth parts i)))
+          (if (and (= (+ i 1) (len parts)) (str/contains? g "."))
+            (let ((octs (_ces-parse-ipv4-octets g)))
+              (if (nil? octs)
+                (set! ok false)
+                (do
+                  (set! out (push out (+ (* (nth octs 0) 256) (nth octs 1))))
+                  (set! out (push out (+ (* (nth octs 2) 256) (nth octs 3)))))))
+            (let ((v (_ces-parse-hex-u16 g)))
+              (if (< v 0) (set! ok false) (set! out (push out v))))))
+        (set! i (+ i 1)))
+      (if ok out nil))))
+
+(defn ces-parse-ipv6-hextets (host)
+  ; Expand RFC-4291 IPv6 literal (including :: and embedded IPv4 tail) into 8x u16 hextets, or nil if invalid
+  (let ((dd (str/index-of host "::")))
+    (if (< dd 0)
+      (let ((gs (_ces-parse-ipv6-groups host)))
+        (if (and (list? gs) (= (len gs) 8)) gs nil))
+      (let ((lhs (str/slice host 0 dd))
+            (rhs (str/slice host (+ dd 2) (str/len host))))
+        (if (or (str/contains? rhs "::") (str/contains? lhs "."))
+          nil
+          (let ((lg (_ces-parse-ipv6-groups lhs))
+                (rg (_ces-parse-ipv6-groups rhs)))
+            (if (or (nil? lg) (nil? rg) (> (+ (len lg) (len rg)) 7))
+              nil
+              (let ((zeros (- 8 (+ (len lg) (len rg)))) (out lg) (zi 0))
+                (while (< zi zeros) (set! out (push out 0)) (set! zi (+ zi 1)))
+                (concat out rg)))))))))
+
+(defn _ces-u16-hex (v)
+  (if (= v 0)
+    "0"
+    (let ((digs "0123456789abcdef") (n v) (s ""))
+      (while (> n 0)
+        (let ((r (% n 16)))
+          (set! s (str (str/slice digs r (+ r 1)) s))
+          (set! n (/ n 16))))
+      s)))
+
+(defn _ces-canon-ipv6 (hs)
+  ; Format 8 u16 hextets in RFC-5952 canonical compressed form
+  (let ((best-s -1) (best-l 0) (cur-s -1) (cur-l 0) (i 0))
+    (while (< i 8)
+      (if (= (nth hs i) 0)
+        (do
+          (when (< cur-s 0) (set! cur-s i))
+          (set! cur-l (+ cur-l 1))
+          (when (> cur-l best-l) (set! best-s cur-s) (set! best-l cur-l)))
+        (do (set! cur-s -1) (set! cur-l 0)))
+      (set! i (+ i 1)))
+    (let ((hexs (list/map _ces-u16-hex hs)))
+      (if (< best-l 2)
+        (str/join hexs ":")
+        (str (str/join (list/slice hexs 0 best-s) ":") "::"
+             (str/join (list/slice hexs (+ best-s best-l) 8) ":"))))))
+
+(defn ces-norm-ep (ep)
+  ; Canonicalize endpoint (lowercase, trim, strip trailing FQDN dots, RFC-5952 IPv6) so aliases cannot bypass TOFU
+  (let ((s (str/lower (str/trim (if (str? ep) ep ""))))
+        (lc -1) (i 0))
+    (while (< i (str/len s))
+      (when (= (str/slice s i (+ i 1)) ":") (set! lc i))
+      (set! i (+ i 1)))
+    (if (or (<= lc 0) (>= (+ lc 1) (str/len s)))
+      s
+      (let ((host (str/slice s 0 lc))
+            (port (str/slice s (+ lc 1) (str/len s))))
+        (if (and (str/starts-with? host "[") (str/ends-with? host "]"))
+          (let ((hs (ces-parse-ipv6-hextets (str/slice host 1 (- (str/len host) 1)))))
+            (if (nil? hs) s (str "[" (_ces-canon-ipv6 hs) "]:" port)))
+          (do
+            (while (str/ends-with? host ".")
+              (set! host (str/slice host 0 (- (str/len host) 1))))
+            (str host ":" port)))))))
+
+
+(defn ces/hex64? (s)
+  (if (or (not (str? s)) (not (= (str/len s) 64)))
+    false
+    (let ((bs (str/to-bytes s)) (ok true) (i 0))
+      (while (and (< i 64) ok)
+        (let ((b (nth bs i)))
+          (when (not (or (and (>= b 48) (<= b 57))
+                         (and (>= b 65) (<= b 70))
+                         (and (>= b 97) (<= b 102))))
+            (set! ok false)))
+        (set! i (+ i 1)))
+      ok)))
+
+(defn ces/valid-cas-path? (p)
+  (and (str? p)
+       (str/starts-with? p "/c/")
+       (= (str/len p) 67)
+       (ces/hex64? (str/slice p 3 67))))
+
+(defn ces-safe-arg? (s)
+  (and (str? s) (> (str/len s) 0) (not (str/starts-with? s "-"))))
+
+(defn ces/valid-endpoint? (ep)
+  ; Strict host:port allowlist (rejects ANSI/OSC, newlines, spaces, flag injection, unbracketed IPv6, bad ports)
+  (if (or (not (str? ep)) (< (str/len ep) 3) (> (str/len ep) 253) (str/starts-with? ep "-"))
+    false
+    (let ((bs (str/to-bytes ep)) (ok true) (colons 0) (last-colon -1)
+          (lb -1) (rb -1) (i 0))
+      (while (and (< i (len bs)) ok)
+        (let ((b (nth bs i)))
+          (when (= b 58) (set! colons (+ colons 1)) (set! last-colon i))
+          (when (= b 91) (if (= lb -1) (set! lb i) (set! ok false)))
+          (when (= b 93) (if (= rb -1) (set! rb i) (set! ok false)))
+          (when (not (or (and (>= b 48) (<= b 57))
+                         (and (>= b 65) (<= b 90))
+                         (and (>= b 97) (<= b 122))
+                         (= b 45) (= b 46) (= b 58) (= b 91) (= b 93) (= b 95)))
+            (set! ok false)))
+        (set! i (+ i 1)))
+      (let ((has-br (or (>= lb 0) (>= rb 0)))
+            (br-ok (if has-br
+                     (and (= lb 0) (> rb 1) (= (+ rb 1) last-colon))
+                     (= colons 1))))
+        (if (or (not ok) (not br-ok) (<= last-colon 0) (>= (+ last-colon 1) (str/len ep)))
+          false
+          (let ((host-s (str/slice ep 0 last-colon))
+                (port-s (str/slice ep (+ last-colon 1) (str/len ep)))
+                (host-ok (if has-br
+                           (not (nil? (ces-parse-ipv6-hextets (str/slice host-s 1 (- (str/len host-s) 1)))))
+                           (and (> (str/len host-s) 0)
+                                (not (str/starts-with? host-s "."))
+                                (not (str/ends-with? host-s "."))
+                                (not (str/contains? host-s "..")))))
+                (pok (and (ces-all-digits? port-s) (not (str/starts-with? port-s "0")))))
+            (if (or (not host-ok) (not pok))
+              false
+              (let ((pnum (try (to-int port-s) (catch _ -1))))
+                (and (>= pnum 1) (<= pnum 65535))))))))))
+
+(defn ces/safe-text (s & single-line-opt)
+  ; Strip ANSI/OSC escapes, C0/DEL, and UTF-8 C1 controls (0xC2 0x80..0x9F); optionally flatten newlines
+  (let ((single-line (and (> (len single-line-opt) 0) (nth single-line-opt 0)))
+        (stripped (ansi/strip (if (str? s) s (to-str (if (nil? s) "" s)))))
+        (bs (str/to-bytes stripped))
+        (n (len bs)) (out (list)) (i 0))
+    (while (< i n)
+      (let ((b (nth bs i)))
+        (cond
+          ; Skip 2-byte UTF-8 C1 control block (U+0080..U+009F = 0xC2 0x80..0x9F)
+          ((and (= b 194) (< (+ i 1) n) (>= (nth bs (+ i 1)) 128) (<= (nth bs (+ i 1)) 159))
+           (set! i (+ i 1)))
+          ((or (= b 10) (= b 13))
+           (if single-line
+             (set! out (push out 32))
+             (when (= b 10) (set! out (push out 10)))))
+          ((or (= b 9) (and (>= b 32) (not (= b 127))))
+           (set! out (push out b)))
+          (else nil)))
+      (set! i (+ i 1)))
+    (try (str/from-bytes out) (catch _ stripped))))
+
+(defn ces/valid-handle? (handle)
+  (if (or (not (str? handle)) (< (str/len handle) 1) (> (str/len handle) 32) (str/starts-with? handle "-"))
+    false
+    (let ((bs (str/to-bytes handle)) (ok true) (i 0))
+      (while (and (< i (len bs)) ok)
+        (let ((b (nth bs i)))
+          (when (not (or (and (>= b 48) (<= b 57))
+                         (and (>= b 65) (<= b 90))
+                         (and (>= b 97) (<= b 122))
+                         (= b 95) (= b 45)))
+            (set! ok false)))
+        (set! i (+ i 1)))
+      ok)))
+
+(defn ces-valid-alias-name? (name)
+  ; Match CES KeyNames::normalize 1-to-1: ^[a-z0-9]([a-z0-9_-]{0,30}[a-z0-9])?$
+  (if (not (str? name))
+    false
+    (let ((s (str/lower name))
+          (n (str/len s)))
+      (if (or (< n 1) (> n 32))
+        false
+        (let ((bs (str/to-bytes s))
+              (b0 (nth bs 0))
+              (bn (nth bs (- n 1)))
+              (alnum (fn (b) (or (and (>= b 48) (<= b 57)) (and (>= b 97) (<= b 122))))))
+          (if (or (not (alnum b0)) (not (alnum bn)))
+            false
+            (let ((ok true) (i 1))
+              (while (and (< i (- n 1)) ok)
+                (let ((b (nth bs i)))
+                  (when (not (or (alnum b) (= b 45) (= b 95))) (set! ok false)))
+                (set! i (+ i 1)))
+              ok)))))))
+
+(defn _ces-starts-digit? (s)
+  (and (> (str/len s) 0)
+       (let ((b (nth (str/to-bytes s) 0))) (and (>= b 48) (<= b 57)))))
+
+(defn _ces-private-ipv4? (host)
+  ; Reject decimal/hex/octal/short IPv4 forms, single-label hostnames, and private/reserved CIDRs
+  (if (not (str/contains? host "."))
+    true
+    (let ((parts (str/split host "."))
+          (all-num-start true) (has-bad-num false) (i 0))
+      (while (< i (len parts))
+        (let ((p (nth parts i)))
+          (if (not (_ces-starts-digit? p))
+            (set! all-num-start false)
+            (when (or (not (ces-all-digits? p))
+                      (and (> (str/len p) 1) (str/starts-with? p "0")))
+              (set! has-bad-num true))))
+        (set! i (+ i 1)))
+      (if (not all-num-start)
+        false
+        (if (or has-bad-num (not (= (len parts) 4)))
+          true
+          (let ((a (ces-to-int (nth parts 0) -1))
+                (b (ces-to-int (nth parts 1) -1))
+                (c (ces-to-int (nth parts 2) -1))
+                (d (ces-to-int (nth parts 3) -1)))
+            (or (< a 0) (> a 255) (< b 0) (> b 255) (< c 0) (> c 255) (< d 0) (> d 255)
+                (= a 0) (= a 10) (= a 127)
+                (and (= a 100) (>= b 64) (<= b 127))
+                (and (= a 169) (= b 254))
+                (and (= a 172) (>= b 16) (<= b 31))
+                (and (= a 192) (= b 0) (= c 0))
+                (and (= a 192) (= b 0) (= c 2))
+                (and (= a 192) (= b 168))
+                (and (= a 198) (or (= b 18) (= b 19)))
+                (and (= a 198) (= b 51) (= c 100))
+                (and (= a 203) (= b 0) (= c 113))
+                (>= a 224))))))))
+
+(defn _ces-private-ipv6? (host)
+  ; Allow ONLY RFC-4291 Global Unicast 2000::/3 minus reserved sub-ranges (Teredo, benchmarking, ORCHID, doc, 6to4)
+  (let ((hs (ces-parse-ipv6-hextets host)))
+    (if (nil? hs)
+      true
+      (let ((h0 (nth hs 0)) (h1 (nth hs 1)) (h2 (nth hs 2)))
+        (or (not (= (bit/and h0 57344) 8192))                     ; outside 2000::/3 (blocks ::/128, ::1, ::ffff:, 64:ff9b::, fc00::/7, fe80::/10, ff00::/8, 4000::/2, 8000::/1)
+            (and (= h0 8193) (= h1 0))                            ; 2001::/32 (Teredo)
+            (and (= h0 8193) (= h1 2) (= h2 0))                   ; 2001:2::/48 (benchmarking)
+            (and (= h0 8193) (= (bit/and h1 65520) 16))           ; 2001:10::/28 (ORCHID)
+            (and (= h0 8193) (= (bit/and h1 65520) 32))           ; 2001:20::/28 (ORCHIDv2)
+            (and (= h0 8193) (= h1 3512))                         ; 2001:db8::/32 (documentation)
+            (= h0 8194)                                           ; 2002::/16 (6to4)
+            (and (= h0 16383) (<= h1 4095)))))))                  ; 3fff::/20 (RFC 9637 documentation)
+
+(defn ces-ep-host (ep)
+  (let ((low (str/lower (str/trim (ces-str ep ""))))
+        (lc -1) (i 0))
+    (while (< i (str/len low))
+      (when (= (str/slice low i (+ i 1)) ":") (set! lc i))
+      (set! i (+ i 1)))
+    (let ((raw-host (if (> lc 0) (str/slice low 0 lc) low))
+          (host (if (and (str/starts-with? raw-host "[") (str/ends-with? raw-host "]"))
+                  (str/slice raw-host 1 (- (str/len raw-host) 1))
+                  raw-host)))
+      (while (str/ends-with? host ".")
+        (set! host (str/slice host 0 (- (str/len host) 1))))
+      host)))
+
+(defn ces-private-endpoint? (ep)
+  ; Reject loopback, link-local, RFC1918, CGNAT, 0/8, all RFC-4291 non-global IPv6 forms, and numeric IP obfuscations
+  (let ((low (str/lower (str/trim (ces-str ep ""))))
+        (host (ces-ep-host ep)))
+    (cond
+      ((= host "") true)
+      ((or (= host "localhost") (str/ends-with? host ".localhost")
+           (str/ends-with? host ".local") (str/ends-with? host ".internal")) true)
+      ((str/starts-with? low "[") (_ces-private-ipv6? host))
+      ((str/contains? host ":") true)
+      (else (_ces-private-ipv4? host)))))
+
+(defn _ces-ascii-nospace? (s)
+  (let ((bs (str/to-bytes s)) (ok true) (i 0))
+    (while (and (< i (len bs)) ok)
+      (let ((b (nth bs i)))
+        (when (or (< b 33) (> b 126)) (set! ok false)))
+      (set! i (+ i 1)))
+    ok))
+
+(defn _ces-valid-rel-path-len? (rel max-len)
+  (if (or (not (str? rel)) (= (str/len rel) 0) (> (str/len rel) max-len)
+          (str/starts-with? rel "-") (str/starts-with? rel "/") (str/ends-with? rel "/")
+          (str/contains? rel "//") (str/contains? rel " ") (str/contains? rel "|")
+          (str/contains? rel "\\") (str/contains? rel "?") (str/contains? rel "#") (str/contains? rel "%")
+          (str/contains? rel "\n") (str/contains? rel "\r") (str/contains? rel "\t"))
+    false
+    (let ((bs (str/to-bytes rel)) (ctl-ok true) (ci 0))
+      (while (and (< ci (len bs)) ctl-ok)
+        (let ((b (nth bs ci)))
+          (when (or (< b 32) (>= b 127)) (set! ctl-ok false)))
+        (set! ci (+ ci 1)))
+      (if (not ctl-ok)
+        false
+        (let ((segs (str/split rel "/")) (ok true) (i 0))
+          (while (and (< i (len segs)) ok)
+            (let ((sg (nth segs i)))
+              (when (or (= sg "") (= sg ".") (= sg "..")) (set! ok false)))
+            (set! i (+ i 1)))
+          ok)))))
+
+(defn ces-valid-rel-path? (rel)
+  (_ces-valid-rel-path-len? rel 256))
+
+(defn ces/valid-head-path? (p)
+  (if (not (and (str? p) (str/starts-with? p "/k/")))
+    false
+    (let ((parts (str/split p "/")))
+      (and (= (len parts) 4)
+           (ces/hex64? (nth parts 2))
+           (= (nth parts 3) (str/lower (nth parts 3)))
+           (ces-valid-alias-name? (nth parts 3))))))
+
+(defn ces/valid-remote-path? (p)
+  (and (str? p)
+       (> (str/len p) 3)
+       (<= (str/len p) 512)
+       (let ((pfx (str/slice p 0 3)))
+         (cond
+           ((= pfx "/c/") (ces/valid-cas-path? p))
+           ((= pfx "/k/") (ces/valid-head-path? p))
+           ((list/contains? (list "/h/" "/f/" "/p/" "/s/") pfx)
+            (_ces-valid-rel-path-len? (str/slice p 3 (str/len p)) 509))
+           (else false)))))
+
+(defn ces-valid-net-tag? (net)
+  ; Strict ^[a-z][a-z0-9-]{0,15}$ (e.g. "hyle", "ropu", "dht")
+  (if (or (not (str? net)) (< (str/len net) 1) (> (str/len net) 16))
+    false
+    (let ((bs (str/to-bytes net))
+          (b0 (nth bs 0)))
+      (if (or (< b0 97) (> b0 122))
+        false
+        (let ((ok true) (i 1))
+          (while (and (< i (len bs)) ok)
+            (let ((b (nth bs i)))
+              (when (not (or (and (>= b 97) (<= b 122))
+                             (and (>= b 48) (<= b 57))
+                             (= b 45)))
+                (set! ok false)))
+            (set! i (+ i 1)))
+          ok)))))
+
+(defn _ces-valid-self-app? (s)
+  ; Strict ^[a-z0-9][a-z0-9-]{0,31}$ (no /, @, ., :, _, uppercase, or leading -)
+  (if (or (not (str? s)) (< (str/len s) 1) (> (str/len s) 32))
+    false
+    (let ((bs (str/to-bytes s))
+          (b0 (nth bs 0))
+          (alnum (fn (b) (or (and (>= b 48) (<= b 57)) (and (>= b 97) (<= b 122))))))
+      (if (not (alnum b0))
+        false
+        (let ((ok true) (i 1))
+          (while (and (< i (len bs)) ok)
+            (let ((b (nth bs i)))
+              (when (not (or (alnum b) (= b 45))) (set! ok false)))
+            (set! i (+ i 1)))
+          ok)))))
+
+(defn _ces-b64url-chars? (s)
+  (if (or (not (str? s)) (= (str/len s) 0) (> (str/len s) 4096))
+    false
+    (let ((bs (str/to-bytes s)) (ok true) (i 0))
+      (while (and (< i (len bs)) ok)
+        (let ((b (nth bs i)))
+          (when (not (or (and (>= b 48) (<= b 57))
+                         (and (>= b 65) (<= b 90))
+                         (and (>= b 97) (<= b 122))
+                         (= b 45) (= b 95) (= b 61)))
+            (set! ok false)))
+        (set! i (+ i 1)))
+      ok)))
+
+(defn _ces-parse-id-err (raw msg)
+  (map "ok" false "error" msg "raw" raw))
+
+(defn _ces-https-unsafe-char? (b)
+  ; Reject shell/quote/delimiter metachars: " ' ` \ < > { } | ^ $ ;
+  (or (= b 34) (= b 39) (= b 96) (= b 92) (= b 60) (= b 62)
+      (= b 123) (= b 125) (= b 124) (= b 94) (= b 36) (= b 59)))
+
+(defn _ces-parse-https-url (raw allow-private)
+  (if (> (str/len raw) 2048)
+    (_ces-parse-id-err raw "HTTPS URL exceeds 2048 bytes")
+    (let ((bs (str/to-bytes raw)) (safe true) (bi 0))
+      (while (and (< bi (len bs)) safe)
+        (when (_ces-https-unsafe-char? (nth bs bi)) (set! safe false))
+        (set! bi (+ bi 1)))
+      (if (not safe)
+        (_ces-parse-id-err raw "HTTPS URL contains forbidden shell or delimiter character")
+        (let ((after (str/slice raw 8 (str/len raw)))
+              (alen (str/len after))
+              (cut alen) (k 0))
+          (while (< k alen)
+            (let ((ch (str/slice after k (+ k 1))))
+              (when (and (= cut alen) (or (= ch "/") (= ch "?") (= ch "#")))
+                (set! cut k)))
+            (set! k (+ k 1)))
+          (let ((authority (str/slice after 0 cut))
+                (tail      (str/slice after cut alen)))
+            (cond
+              ((= authority "")
+               (_ces-parse-id-err raw "HTTPS URL has empty host authority"))
+              ((str/contains? authority "@")
+               (_ces-parse-id-err raw "HTTPS URL must not contain userinfo '@'"))
+              ((or (str/starts-with? authority "-") (str/starts-with? authority ".")
+                   (str/contains? authority ".."))
+               (_ces-parse-id-err raw (str "invalid HTTPS host authority '" authority "'")))
+              (else
+               (let ((ep-cand
+                       (if (str/starts-with? authority "[")
+                         (let ((rb (str/index-of authority "]")))
+                           (cond
+                             ((< rb 2) "")
+                             ((= (+ rb 1) (str/len authority)) (str authority ":443"))
+                             ((= (str/slice authority (+ rb 1) (+ rb 2)) ":") authority)
+                             (else "")))
+                         (if (str/contains? authority ":") authority (str authority ":443")))))
+                 (if (= ep-cand "")
+                   (_ces-parse-id-err raw (str "invalid HTTPS host:port '" authority "'"))
+                   (let ((ep (ces-norm-ep ep-cand)))
+                     (cond
+                       ((not (ces/valid-endpoint? ep))
+                        (_ces-parse-id-err raw (str "invalid HTTPS endpoint '" ep "'")))
+                       ((and (not allow-private) (ces-private-endpoint? ep))
+                        (_ces-parse-id-err raw (str "refusing private, loopback, or single-label HTTPS host '" ep "'")))
+                       (else
+                        (let ((lc -1) (i 0))
+                          (while (< i (str/len ep))
+                            (when (= (str/slice ep i (+ i 1)) ":") (set! lc i))
+                            (set! i (+ i 1)))
+                          (let ((host (str/slice ep 0 lc))
+                                (port (str/slice ep (+ lc 1) (str/len ep)))
+                                (tlen (str/len tail))
+                                (pend tlen) (ti 0))
+                            (while (< ti tlen)
+                              (let ((tch (str/slice tail ti (+ ti 1))))
+                                (when (and (= pend tlen) (or (= tch "?") (= tch "#")))
+                                  (set! pend ti)))
+                              (set! ti (+ ti 1)))
+                            (let ((raw-path (str/slice tail 0 pend))
+                                  (url-path (if (= raw-path "") "/" raw-path))
+                                  (plo (str/lower url-path))
+                                  (tlo (str/lower tail)))
+                              (cond
+                                ((or (str/contains? plo "/../") (str/ends-with? plo "/..")
+                                     (str/contains? tlo "/../") (str/ends-with? tlo "/..")
+                                     (str/contains? tlo "%2e"))
+                                 (_ces-parse-id-err raw "path traversal rejected in HTTPS URL"))
+                                ((str/contains? tlo "%00")
+                                 (_ces-parse-id-err raw "percent-encoded NUL rejected in HTTPS URL"))
+                                (else
+                                 (let ((rest-p (if (str/starts-with? url-path "/")
+                                                 (str/slice url-path 1 (str/len url-path))
+                                                 url-path)))
+                                   (map "ok" true "kind" "https_url"
+                                        "url" raw "host" host "port" port
+                                        "path" url-path "rest" rest-p "raw" raw))))))))))))))))))))
+
+(defn _ces-parse-ces-path (raw)
+  (cond
+    ((> (str/len raw) 512) (_ces-parse-id-err raw "CES path exceeds 512 bytes"))
+    ((or (< (str/len raw) 4) (not (= (str/slice raw 2 3) "/")))
+     (_ces-parse-id-err raw "CES path must have form /<h|p|s|f|c|k>/<path>"))
+    (else
+     (let ((zone (str/slice raw 1 2))
+           (rel  (str/slice raw 3 (str/len raw))))
+       (cond
+         ((not (or (= zone "h") (= zone "p") (= zone "s") (= zone "f") (= zone "c") (= zone "k")))
+          (_ces-parse-id-err raw (str "invalid CES path zone '/" zone "/' (expected /h/, /p/, /s/, /f/, /c/, or /k/)")))
+         ((and (= zone "c") (not (ces/valid-cas-path? raw)))
+          (_ces-parse-id-err raw (str "invalid /c/ CAS path '" raw "' (expected /c/<64-hex>)")))
+         ((and (= zone "k") (not (ces/valid-head-path? raw)))
+          (_ces-parse-id-err raw (str "invalid /k/ head path '" raw "' (expected /k/<64-hex>/<label>)")))
+         ((not (_ces-valid-rel-path-len? rel 509))
+          (_ces-parse-id-err raw (str "invalid CES path '" raw "'")))
+         (else
+          (map "ok" true "kind" "ces_path" "zone" zone "path" raw "raw" raw)))))))
+
+(defn _ces-parse-fediverse-auth (raw authority rest allow-private)
+  (let ((at1 (str/index-of authority "@")))
+    (if (>= (str/index-of authority "@" (+ at1 1)) 0)
+      (_ces-parse-id-err raw "fediverse identifier must contain exactly one inner '@'")
+      (let ((handle (str/lower (str/slice authority 0 at1)))
+            (raw-hp (str/slice authority (+ at1 1) (str/len authority))))
+        (cond
+          ((not (ces-valid-alias-name? handle))
+           (_ces-parse-id-err raw (str "invalid fediverse handle '" handle "' (1..32 [a-z0-9_-], no leading/trailing _ or -)")))
+          ((or (= raw-hp "") (str/starts-with? raw-hp "-") (str/starts-with? raw-hp ".") (str/contains? raw-hp ".."))
+           (_ces-parse-id-err raw (str "invalid fediverse host '" raw-hp "'")))
+          (else
+           (let ((ep-cand
+                   (if (str/starts-with? raw-hp "[")
+                     (let ((rb (str/index-of raw-hp "]")))
+                       (cond
+                         ((< rb 2) "")
+                         ((= (+ rb 1) (str/len raw-hp)) (str raw-hp ":53830"))
+                         ((= (str/slice raw-hp (+ rb 1) (+ rb 2)) ":") raw-hp)
+                         (else "")))
+                     (if (str/contains? raw-hp ":") raw-hp (str raw-hp ":53830")))))
+             (if (= ep-cand "")
+               (_ces-parse-id-err raw (str "invalid fediverse host:port '" raw-hp "'"))
+               (let ((ep (ces-norm-ep ep-cand)))
+                 (cond
+                   ((not (ces/valid-endpoint? ep))
+                    (_ces-parse-id-err raw (str "invalid fediverse endpoint '" ep "'")))
+                   ((and (not allow-private) (ces-private-endpoint? ep))
+                    (_ces-parse-id-err raw (str "refusing private, loopback, or single-label fediverse host '" ep "'")))
+                   (else
+                    (let ((lc -1) (i 0))
+                      (while (< i (str/len ep))
+                        (when (= (str/slice ep i (+ i 1)) ":") (set! lc i))
+                        (set! i (+ i 1)))
+                      (let ((host (str/slice ep 0 lc)))
+                        (map "ok" true "kind" "fediverse"
+                             "handle" handle "host" host "endpoint" ep
+                             "rest" rest "raw" raw))))))))))))))
+
+(defn _ces-parse-at-id (raw allow-private)
+  (if (> (str/len raw) 512)
+    (_ces-parse-id-err raw "identifier exceeds 512 bytes")
+    (let ((body (str/slice raw 1 (str/len raw))))
+      (cond
+        ((= body "") (_ces-parse-id-err raw "empty '@' identifier"))
+        ((str/starts-with? body "-") (_ces-parse-id-err raw "identifier must not start with '-'"))
+        (else
+         (let ((slash (str/index-of body "/"))
+               (authority (if (< slash 0) body (str/slice body 0 slash)))
+               (rest (if (< slash 0) "" (str/slice body (+ slash 1) (str/len body)))))
+           (if (and (>= slash 0) (not (ces-valid-rel-path? rest)))
+             (_ces-parse-id-err raw (str "invalid path segment '" rest "'"))
+             (cond
+               ((str/contains? authority "@")
+                (_ces-parse-fediverse-auth raw authority rest allow-private))
+               ((str/contains? authority ".")
+                (let ((d1 (str/index-of authority ".")))
+                  (if (>= (str/index-of authority "." (+ d1 1)) 0)
+                    (_ces-parse-id-err raw "resolver identifier must contain exactly one '.' (@name.<net>)")
+                    (let ((handle (str/lower (str/slice authority 0 d1)))
+                          (net    (str/lower (str/slice authority (+ d1 1) (str/len authority)))))
+                      (cond
+                        ((not (ces-valid-alias-name? handle))
+                         (_ces-parse-id-err raw (str "invalid handle '" handle "' (1..32 [a-z0-9_-], no leading/trailing _ or -)")))
+                        ((not (ces-valid-net-tag? net))
+                         (_ces-parse-id-err raw (str "invalid resolver tag '." net "' (expected ^[a-z][a-z0-9-]{0,15}$)")))
+                        (else
+                         (map "ok" true "kind" "resolver"
+                              "handle" handle "net" net
+                              "rest" rest "raw" raw)))))))
+               (else
+                (let ((handle (str/lower authority)))
+                  (if (not (ces-valid-alias-name? handle))
+                    (_ces-parse-id-err raw (str "invalid handle '" handle "' (1..32 [a-z0-9_-], no leading/trailing _ or -)"))
+                    (map "ok" true "kind" "global"
+                         "handle" handle "rest" rest "raw" raw))))))))))))
+
+(defn ces/parse-id (raw & opts-arg)
+  ; Canonical LL(1) identifier parser: strictly disjoint 7-form grammar, fail-closed.
+  ; Forms: https_url, drop_link, ces_path, fediverse, resolver, global, self_app.
+  (let ((o (ces-opts opts-arg))
+        (allow-private (= (get o "allow_private" false) true)))
+    (cond
+      ((not (str? raw))
+       (_ces-parse-id-err raw "identifier must be a string"))
+      ((= (str/len raw) 0)
+       (_ces-parse-id-err raw "identifier must not be empty"))
+      ((str/starts-with? raw "-")
+       (_ces-parse-id-err raw "identifier must not start with '-'"))
+      ((not (_ces-ascii-nospace? raw))
+       (_ces-parse-id-err raw "identifier contains forbidden whitespace or control characters"))
+      ((str/starts-with? (str/lower raw) "https://")
+       (_ces-parse-https-url raw allow-private))
+      ((str/starts-with? (str/lower raw) "http://")
+       (_ces-parse-id-err raw "only https:// URLs are allowed (refusing plain http://)"))
+      ((str/contains? raw "://")
+       (_ces-parse-id-err raw (str "unsupported URL scheme in '" raw "' (only https:// URLs are allowed)")))
+      ((str/starts-with? raw "ces:d1:")
+       (let ((body (str/slice raw 7 (str/len raw))))
+         (if (_ces-b64url-chars? body)
+           (map "ok" true "kind" "drop_link" "raw" raw)
+           (_ces-parse-id-err raw "malformed ces:d1: drop link"))))
+      ((str/starts-with? raw "/")
+       (_ces-parse-ces-path raw))
+      ((str/starts-with? raw "@")
+       (_ces-parse-at-id raw allow-private))
+      ((_ces-valid-self-app? raw)
+       (map "ok" true "kind" "self_app" "app" raw "raw" raw))
+      (else
+       (_ces-parse-id-err raw (str "unrecognized or invalid identifier '" raw "'"))))))
+
+(defn ces-strip-at (s)
+  (let ((t (str/trim (if (str? s) s ""))))
+    (if (str/starts-with? t "@") (str/slice t 1 (str/len t)) t)))
+

@@ -1,0 +1,260 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; examples/apps/ces_lunch_room.shimu — "Eleven Neighbors Ordering Lunch"
+;
+; A single-file collaborative application running over Lichen's encrypted
+; `room` protocol (`base/lib/lichen/`).
+;
+; Share this script and a room code with neighbors. Zero accounts, zero cloud,
+; zero servers to deploy:
+;   - Client-side ChaCha20-Poly1305 AEAD encryption (room_v1 sees ciphertext)
+;   - Auto-colonizes room_v1.lua onto a CES compute node if absent
+;   - Deterministic pure-functional reducer for totals & delivery split
+;
+; Usage:
+;   ./shimu examples/apps/ces_lunch_room.shimu --demo
+;   ./shimu examples/apps/ces_lunch_room.shimu <room-code> show
+;   ./shimu examples/apps/ces_lunch_room.shimu <room-code> order <name> <item> <price>
+;   ./shimu examples/apps/ces_lunch_room.shimu <room-code> cancel <name> <item>
+;   ./shimu examples/apps/ces_lunch_room.shimu <room-code> delivery <price> [equal|proportional]
+;   ./shimu examples/apps/ces_lunch_room.shimu <room-code> note <name> <text...>
+;
+; Price accepts decimal dollars ("28.00", "$14.50", "9.5") or integer cents ("2800").
+; ============================================================================
+
+(def _LUNCH_ROOT
+  (let ((sp (sys/script-path))
+        (sd (if (and (str? sp) (> (str/len sp) 0))
+              (path/dirname (try (fs/realpath sp) (catch _ sp)))
+              (sys/script-dir))))
+    (cond
+      ((and (str? sd) (fs/file? (path/join (path/dirname (path/dirname sd)) "base" "lib" "ces" "ces.shimu")))
+       (path/dirname (path/dirname sd)))
+      ((fs/file? "base/lib/ces/ces.shimu") ".")
+      (else (try (sys/home) (catch _ "."))))))
+
+(when (not (try (fn? lichen/room-post!) (catch _ false)))
+  (load (path/join _LUNCH_ROOT "base" "lib" "lichen" "lichen.shimu")))
+
+(defn parse-nonneg-int (s)
+  (let ((t (str/trim (to-str s))))
+    (when (= t "") (error (str "invalid number: '" s "'")))
+    (let ((i 0))
+      (while (< i (str/len t))
+        (when (not (str/contains? "0123456789" (str/slice t i (+ i 1))))
+          (error (str "invalid price: '" s "'")))
+        (set! i (+ i 1))))
+    (let ((n (try (to-int t) (catch _ -1))))
+      (when (< n 0) (error (str "invalid price: '" s "'")))
+      n)))
+
+(defn parse-price-cents (raw)
+  ; Accepts integer cents (2800 / "2800"), whole dollars ("$15"), or decimal dollars ("28.00", "$14.50", "9.5")
+  (if (int? raw)
+    (if (< raw 0) (error (str "price must be >= 0: " raw)) raw)
+    (let ((s (str/trim (to-str raw)))
+          (has-dollar (str/starts-with? s "$")))
+      (when has-dollar (set! s (str/slice s 1 (str/len s))))
+      (when (= s "") (error "price must not be empty"))
+      (let ((dot (str/index-of s ".")))
+        (if (< dot 0)
+          (if has-dollar
+            (let ((d (parse-nonneg-int s)))
+              (when (> d 1000000) (error (str "price too large: '" raw "'")))
+              (* d 100))
+            (parse-nonneg-int s))
+          (let ((whole-s (if (= dot 0) "0" (str/slice s 0 dot)))
+                (frac-s  (str/slice s (+ dot 1) (str/len s))))
+            (when (or (> (str/len frac-s) 2) (str/contains? frac-s "."))
+              (error (str "invalid decimal price (use up to 2 decimal places): '" raw "'")))
+            (let ((dollars (parse-nonneg-int whole-s))
+                  (cents (cond
+                           ((= (str/len frac-s) 0) 0)
+                           ((= (str/len frac-s) 1) (* (parse-nonneg-int frac-s) 10))
+                           (else (parse-nonneg-int frac-s)))))
+              (when (> dollars 1000000) (error (str "price too large: '" raw "'")))
+              (+ (* dollars 100) cents))))))))
+
+(defn safe-event-cents (v)
+  (max 0 (min 100000000 (try (parse-price-cents v) (catch _ 0)))))
+
+(defn fmt-cents (c)
+  (let ((neg (< c 0))
+        (a (if neg (- 0 c) c))
+        (d (/ a 100))
+        (r (% a 100)))
+    (str (if neg "-" "") "$" d "." (if (< r 10) "0" "") r)))
+
+(defn lunch-remove-one (items item-name)
+  (let ((out (list)) (removed false) (i 0))
+    (while (< i (len items))
+      (let ((it (nth items i)))
+        (if (and (not removed) (= (str/lower (get it "item" "")) (str/lower item-name)))
+          (set! removed true)
+          (set! out (push out it))))
+      (set! i (+ i 1)))
+    out))
+
+(defn lunch-str (v def)
+  (cond ((str? v) v) ((nil? v) def) (else (to-str v))))
+
+(defn lunch-reduce (events)
+  ; Deterministic pure-functional reducer over the encrypted room event log
+  (let ((orders (map)) ; person -> list of {item, cents}
+        (delivery 0)
+        (split-mode "equal")
+        (notes (list))
+        (i 0))
+    (while (< i (len events))
+      (let ((ev (nth events i))
+            (obj (get ev "json" nil)))
+        (when (map? obj)
+          (let ((k (lunch-str (get obj "kind" "") "")))
+            (cond
+              ((= k "order")
+               (let ((who (lunch-str (get obj "who" "anon") "anon"))
+                     (cur (get orders who (list))))
+                 (set! orders (assoc orders who (push cur (map "item" (lunch-str (get obj "item" "?") "?")
+                                                               "cents" (safe-event-cents (get obj "cents" 0))))))))
+              ((= k "cancel")
+               (let ((who (lunch-str (get obj "who" "") ""))
+                     (item (lunch-str (get obj "item" "") ""))
+                     (cur (get orders who (list)))
+                     (nxt (lunch-remove-one cur item)))
+                 (if (= (len nxt) 0)
+                   (set! orders (dissoc orders who))
+                   (set! orders (assoc orders who nxt)))))
+              ((= k "delivery")
+               (set! delivery (safe-event-cents (get obj "cents" 0)))
+               (let ((m (lunch-str (get obj "mode" "") "")))
+                 (when (or (= m "equal") (= m "proportional")) (set! split-mode m))))
+              ((= k "note")
+               (set! notes (push notes (str (lunch-str (get obj "who" "?") "?") ": " (lunch-str (get obj "text" "") "")))))
+              (else nil)))))
+      (set! i (+ i 1)))
+    (let ((people (list/sort (keys orders)))
+          (n (len people))
+          (food-total 0)
+          (per-person (map))
+          (p 0))
+      (while (< p n)
+        (let ((who (nth people p))
+              (items (get orders who))
+              (sub 0) (j 0))
+          (while (< j (len items))
+            (set! sub (+ sub (get (nth items j) "cents" 0)))
+            (set! j (+ j 1)))
+          (set! food-total (+ food-total sub))
+          (set! per-person (assoc per-person who (map "items" items "food" sub))))
+        (set! p (+ p 1)))
+      ; Compute delivery share (exact integer cents, remainder allocated deterministically)
+      (let ((rem-del delivery) (q 0))
+        (while (< q n)
+          (let ((who (nth people q))
+                (rec (get per-person who))
+                (share (cond
+                         ((= q (- n 1)) rem-del)
+                         ((and (= split-mode "proportional") (> food-total 0))
+                          (/ (* delivery (get rec "food")) food-total))
+                         (else (/ delivery n)))))
+            (set! rem-del (- rem-del share))
+            (set! per-person (assoc per-person who
+                                    (assoc rec "delivery" share "total" (+ (get rec "food") share)))))
+          (set! q (+ q 1))))
+      (map "people" people "per_person" per-person "food_total" food-total
+           "delivery" delivery "split_mode" split-mode "grand_total" (+ food-total delivery)
+           "notes" notes))))
+
+(defn lunch-render (code state)
+  (let ((people (get state "people"))
+        (pp (get state "per_person"))
+        (notes (get state "notes")))
+    (println (str "=== LUNCH ROOM: " (ces/safe-text code true) "  (split: " (get state "split_mode") ") ==="))
+    (if (= (len people) 0)
+      (println "  (no orders yet — add one with: order <name> <item> <price>)")
+      (let ((i 0))
+        (while (< i (len people))
+          (let ((who (nth people i))
+                (rec (get pp who))
+                (items (get rec "items"))
+                (desc (list/map (fn (it) (str (ces/safe-text (get it "item") true) " " (fmt-cents (get it "cents")))) items)))
+            (println (str "  " (ansi/pad-right (ces/safe-text who true) 12 " ")
+                          (ansi/pad-right (str/join desc ", ") 34 " ")
+                          "  food " (ansi/pad-left (fmt-cents (get rec "food")) 7 " ")
+                          " + del " (ansi/pad-left (fmt-cents (get rec "delivery")) 6 " ")
+                          " = " (fmt-cents (get rec "total")))))
+          (set! i (+ i 1)))))
+    (println "------------------------------------------------------------------------")
+    (println (str "  Food: " (fmt-cents (get state "food_total"))
+                  "   Delivery: " (fmt-cents (get state "delivery"))
+                  "   GRAND TOTAL: " (fmt-cents (get state "grand_total"))))
+    (when (> (len notes) 0)
+      (println "  Notes:")
+      (let ((k 0))
+        (while (< k (len notes))
+          (println (str "    - " (ces/safe-text (nth notes k) true)))
+          (set! k (+ k 1)))))))
+
+(defn lunch-main (argv)
+  (cond
+    ((or (= (len argv) 0) (= (nth argv 0) "--help") (= (nth argv 0) "-h"))
+     (println "ces_lunch_room.shimu — Zero-account encrypted collaborative lunch order over CES")
+     (println "  ./shimu examples/apps/ces_lunch_room.shimu --demo")
+     (println "  ./shimu examples/apps/ces_lunch_room.shimu <room-code> show")
+     (println "  ./shimu examples/apps/ces_lunch_room.shimu <room-code> order <who> <item> <price>")
+     (println "  ./shimu examples/apps/ces_lunch_room.shimu <room-code> cancel <who> <item>")
+     (println "  ./shimu examples/apps/ces_lunch_room.shimu <room-code> delivery <price> [equal|proportional]")
+     (println "  ./shimu examples/apps/ces_lunch_room.shimu <room-code> note <who> <text...>")
+     0)
+    ((= (nth argv 0) "--demo")
+     (let ((sample (list
+                     (map "json" (map "kind" "order" "who" "Ana" "item" "Feijoada" "cents" 2800))
+                     (map "json" (map "kind" "order" "who" "Bruno" "item" "Moqueca" "cents" 3400))
+                     (map "json" (map "kind" "order" "who" "Bruno" "item" "Soda" "cents" 500))
+                     (map "json" (map "kind" "cancel" "who" "Bruno" "item" "Soda"))
+                     (map "json" (map "kind" "order" "who" "Clara" "item" "Tapioca" "cents" 1400))
+                     (map "json" (map "kind" "delivery" "cents" 900 "mode" "proportional"))
+                     (map "json" (map "kind" "note" "who" "Clara" "text" "No cilantro please!")))))
+       (lunch-render "offline-demo" (lunch-reduce sample))
+       0))
+    (else
+     (let ((code (nth argv 0))
+           (cmd  (if (>= (len argv) 2) (nth argv 1) "show"))
+           (surf (hud/surface (map "stream" "stderr" "min_interval_ms" 100))))
+       (try
+         (do
+           (cond
+             ((= cmd "order")
+              (when (< (len argv) 5) (error "usage: <room> order <who> <item> <price>"))
+              (let ((cents (parse-price-cents (nth argv 4))))
+                (lichen/room-post! code (map "kind" "order" "who" (nth argv 2)
+                                             "item" (nth argv 3) "cents" cents)
+                                   (map "hud" surf))))
+             ((= cmd "cancel")
+              (when (< (len argv) 4) (error "usage: <room> cancel <who> <item>"))
+              (lichen/room-post! code (map "kind" "cancel" "who" (nth argv 2) "item" (nth argv 3))
+                                 (map "hud" surf)))
+             ((= cmd "delivery")
+              (when (< (len argv) 3) (error "usage: <room> delivery <price> [equal|proportional]"))
+              (let ((cents (parse-price-cents (nth argv 2))))
+                (lichen/room-post! code (map "kind" "delivery" "cents" cents
+                                             "mode" (if (>= (len argv) 4) (nth argv 3) "equal"))
+                                   (map "hud" surf))))
+             ((= cmd "note")
+              (when (< (len argv) 4) (error "usage: <room> note <who> <text...>"))
+              (lichen/room-post! code (map "kind" "note" "who" (nth argv 2)
+                                           "text" (str/join (list/slice argv 3 (len argv)) " "))
+                                 (map "hud" surf)))
+             ((= cmd "show") nil)
+             (else (error (str "unknown command: " cmd))))
+           (let ((synced (lichen/room-sync code 0 (map "hud" surf))))
+             (hud/clear! surf)
+             (lunch-render code (lunch-reduce (get synced "events" (list))))
+             0))
+         (catch e
+           (hud/clear! surf)
+           (error e)))))))
+
+(when (not (try LUNCH_LIB_ONLY (catch _ false)))
+  (let ((rc (lunch-main (sys/args))))
+    (when (and (int? rc) (not (= rc 0))) (sys/exit rc))))

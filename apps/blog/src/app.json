@@ -1,0 +1,39 @@
+{
+  "name": "blog",
+  "title": "Shimu Blog",
+  "version": "1.0.0",
+  "description": "Federated CES blog with static pages, wikilinks & backlinks, scheduled publishing, 301 redirects, cross-blog mentions, backup/restore, pay-per-read, thermodynamics, and Editorial Studio",
+  "client": "client.shimu",
+  "server": "server.lua",
+  "shared_services": {
+    "blogdir": "blogdir.lua"
+  },
+  "assets_dir": "web",
+  "detach_commands": ["studio", "write", "stories", "world", "home"],
+  "service": {
+    "id": "blog",
+    "mode": "personal",
+    "wake": "wake_on_call",
+    "idle_sleep_s": 30,
+    "tier": "micro",
+    "mem_max": 8388608,
+    "web": true,
+    "upkeep": {
+      "enabled": true,
+      "keepalive_memo": "keepalive",
+      "keepalive_interval_s": 21600
+    }
+  },
+  "capabilities": [
+    "service:blog",
+    "call:*/blog",
+    "publish:blog-assets/",
+    "spend:5G",
+    "open-url",
+    "read-arg-file",
+    "webapp",
+    "app-state",
+    "name-claim",
+    "servers:read"
+  ]
+}

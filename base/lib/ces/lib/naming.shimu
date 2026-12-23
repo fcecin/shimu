@@ -1,0 +1,583 @@
+; ============================================================================
+; base/lib/ces/lib/naming.shimu — Sovereign Layer 1 TOFU, Local Petnames,
+;                                 Layer 2 Resolvers & Per-Server Upkeep
+;
+; Invariants:
+;   - NO fake majority-quorum across arbitrary peer subsets (independent
+;     servers do not share a global name namespace).
+;   - Layer 1 (@user@host[:port]) enforces SSRF guards, server-key TOFU in
+;     keys.json (NEVER adds host to servers.json!), user-key TOFU keyed by
+;     `user@ep` in tofu.json (fail-closed with `ces trust accept-user`), and
+;     trusted_only isolation (`servers[ep].trusted && !keys[ep].mismatch`).
+;   - Bare `@alice` resolution priority:
+;       1. Local explicit petname (`tofu[alice].petname == true`) FIRST
+;          (warns/conflicts if a Layer 2 resolver disagrees!)
+;       2. Registered Layer 2 consensus resolver (if configured)
+;       3. Interactive read-only `home` fallback (never silently redirects
+;          paid operations or code execution; legacy unconfirmed bare keys
+;          are `whois`-only until confirmed).
+;   - `ces/name-claim!` registers a handle on ONE explicit server (`--on` or
+;     `home`) and records it in `servers[ep].handles[]`. Background upkeep
+;     renews ONLY recorded handles and surfaces unreachable pin warnings.
+; ============================================================================
+
+; ---- Extensible Layer 2 Resolver Registry (_CES_NAME_RESOLVERS) ----
+
+(def _CES_NAME_RESOLVERS (try _CES_NAME_RESOLVERS (catch _ (map))))
+
+(defn ces/register-name-resolver! (net-tag resolver-fn)
+  (when (not (str? net-tag))
+    (error "ces/register-name-resolver!: net-tag must be a string"))
+  (let ((tag (str/lower (str/trim net-tag))))
+    (when (not (ces-valid-net-tag? tag))
+      (error (str "ces/register-name-resolver!: invalid net tag '" net-tag "' (expected ^[a-z][a-z0-9-]{0,15}$)")))
+    (when (and (not (nil? resolver-fn)) (not (fn? resolver-fn)))
+      (error "ces/register-name-resolver!: resolver must be a function or nil"))
+    (if (nil? resolver-fn)
+      (set! _CES_NAME_RESOLVERS (dissoc _CES_NAME_RESOLVERS tag))
+      (set! _CES_NAME_RESOLVERS (assoc _CES_NAME_RESOLVERS tag resolver-fn)))
+    tag))
+
+(defn ces/name-resolvers ()
+  (list/sort (keys _CES_NAME_RESOLVERS)))
+
+(defn _ces-name-err (msg & extra-arg)
+  (let ((base (map "ok" false "err" msg "error" msg))
+        (ex (if (and (> (len extra-arg) 0) (map? (nth extra-arg 0))) (nth extra-arg 0) (map)))
+        (ks (keys ex)) (i 0))
+    (while (< i (len ks))
+      (let ((k (nth ks i)))
+        (set! base (assoc base k (get ex k))))
+      (set! i (+ i 1)))
+    base))
+
+(defn ces-ensure-endpoint-mesh! (raw-ep o)
+  ; Validate & TOFU-pin an explicit endpoint in keys.json + cache.json ONLY.
+  ; NEVER adds an endpoint to servers.json!
+  ; Under trusted_only=true, strictly requires `servers[ep].trusted == true && !keys[ep].mismatch`.
+  (let ((ep (ces-norm-ep raw-ep))
+        (allow-priv (= (get o "allow_private" false) true)))
+    (cond
+      ((not (ces/valid-endpoint? ep))
+       (_ces-name-err (str "invalid endpoint '" raw-ep "'") (map "endpoint" ep)))
+      ((and (not allow-priv) (ces-private-endpoint? ep))
+       (_ces-name-err (str "refusing private, loopback, or single-label endpoint '" ep "'")
+                      (map "endpoint" ep "ssrf" true)))
+      (else
+       (let ((mesh (ces/load-mesh o))
+             (keys-tbl (ces/load-keys o))
+             (cache-tbl (ces/load-cache o))
+             (ke (get keys-tbl ep nil))
+             (ce (get cache-tbl ep nil))
+             (existing (get mesh ep nil)))
+         (cond
+           ((and (map? ke) (get ke "mismatch" false))
+            (_ces-name-err
+              (str "server_key_mismatch for " ep " (inspect/accept with: shimu -x ces trust accept-server " ep ")")
+              (map "endpoint" ep "conflict" true "server_key_mismatch" true)))
+           ((get o "trusted_only" false)
+            (if (and (ces/server-trusted? ep o) (map? existing) (get existing "ok" false))
+              (map "ok" true "endpoint" ep "mesh" mesh "entry" existing)
+              (_ces-name-err
+                (str "untrusted or unhealthy endpoint '" ep "' is not in trusted servers.json (trusted_only)")
+                (map "endpoint" ep "untrusted" true))))
+           ((and (map? existing) (get existing "ok" false)
+                 (ces/hex64? (ces-str (get existing "server_key" ""))))
+            (map "ok" true "endpoint" ep "mesh" mesh "entry" existing))
+           ((and (map? ce) (get ce "ok" false) (map? ke)
+                 (ces/hex64? (ces-str (get ke "server_key" "")))
+                 (< (- (sys/time) (ces-to-int (get ce "last_seen" 0) 0)) 300))
+            (let ((ep-entry (assoc ce "endpoint" ep "server_key" (get ke "server_key") "server_key_mismatch" false)))
+              (map "ok" true "endpoint" ep "mesh" (assoc mesh ep ep-entry) "entry" ep-entry)))
+           (else
+            (let ((wallet (ces/ensure-wallet o))
+                  (prev-e (if (map? ke)
+                            (assoc (if (map? ce) ce (map)) "server_key" (get ke "server_key" ""))
+                            (if (map? ce) ce (map))))
+                  (probed (ces/probe-server ep wallet (assoc o "prev" prev-e))))
+              (cond
+                ((get probed "server_key_mismatch" false)
+                 (ces-merge-keys! (map ep probed) o)
+                 (_ces-name-err
+                   (str "server_key_mismatch for " ep " (inspect/accept with: shimu -x ces trust accept-server " ep ")")
+                   (map "endpoint" ep "conflict" true "server_key_mismatch" true)))
+                ((not (get probed "ok" false))
+                 (_ces-name-err (str "endpoint '" ep "' is unreachable or failed ping/TOFU probe")
+                                (map "endpoint" ep)))
+                (else
+                 (ces-merge-keys! (map ep probed) o)
+                 (ces-merge-cache! (map ep probed) (list) o)
+                 (let ((ke2 (get (ces/load-keys o) ep (map))))
+                   (if (get ke2 "mismatch" false)
+                     (_ces-name-err
+                       (str "server_key_mismatch for " ep " (inspect/accept with: shimu -x ces trust accept-server " ep ")")
+                       (map "endpoint" ep "conflict" true "server_key_mismatch" true))
+                     (let ((entry (assoc probed "server_key" (get ke2 "server_key" (get probed "server_key" ""))
+                                         "server_key_mismatch" false)))
+                       (map "ok" true "endpoint" ep "mesh" (assoc (ces/load-mesh o) ep entry) "entry" entry))))))))))))))
+
+; ---- Local Petnames & Layer 1 User-Key TOFU Management ----
+
+(defn ces/petname-set! (raw-name pubkey & opts-arg)
+  (let ((o (ces-opts opts-arg))
+        (name (str/lower (str/trim (ces-strip-at (ces-str raw-name "")))))
+        (pk (str/lower (str/trim (ces-str pubkey ""))))
+        (raw-eps (ces-list (get o "servers" (get o "nodes" (list)))))
+        (clean-eps (list)))
+    (when (not (ces-valid-alias-name? name))
+      (error (str "ces/petname-set!: invalid petname '" raw-name "'")))
+    (when (not (ces/hex64? pk))
+      (error (str "ces/petname-set!: invalid 64-hex pubkey '" pubkey "'")))
+    (for (e raw-eps)
+      (let ((nep (ces-norm-ep (ces-str e ""))))
+        (when (and (ces/valid-endpoint? nep) (not (list/contains? clean-eps nep)))
+          (set! clean-eps (push clean-eps nep)))))
+    (ces-update-json! "tofu.json" (map)
+      (fn (t)
+        (assoc t name (map "handle" name "pubkey" pk "petname" true
+                           "servers" clean-eps "pinned_s" (sys/time))))
+      o)
+    (map "ok" true "petname" name "pubkey" pk "servers" clean-eps)))
+
+(defn ces/tofu-accept-user! (raw-user-id & opts-arg)
+  ; Re-pin a Layer 1 `@user@host[:port]` identity after an operator-verified key rotation.
+  (when (and (> (len opts-arg) 0) (not (nil? (nth opts-arg 0))) (not (map? (nth opts-arg 0))))
+    (error "ces/tofu-accept-user!: optional second argument must be an opts map"))
+  (let ((o (ces-opts opts-arg))
+        (cand (if (str/starts-with? (str/trim (ces-str raw-user-id "")) "@")
+                (str/trim raw-user-id)
+                (str "@" (str/trim (ces-str raw-user-id "")))))
+        (pid (ces/parse-id cand o)))
+    (when (or (not (get pid "ok" false)) (not (= (get pid "kind") "fediverse")) (> (str/len (get pid "rest" "")) 0))
+      (error (str "ces/tofu-accept-user!: expected @user@host[:port], got '" raw-user-id "'")))
+    (let ((handle (str/lower (ces-str (get pid "handle") "")))
+          (ep (get pid "endpoint"))
+          (tkey (str handle "@" ep))
+          (ens (ces-ensure-endpoint-mesh! ep o)))
+      (when (not (get ens "ok" false))
+        (error (str "ces/tofu-accept-user!: " (get ens "err" "endpoint probe failed"))))
+      (let ((pk (ces-keyname-resolve-one ep handle (get ens "mesh"))))
+        (when (or (nil? pk) (not (ces/hex64? pk)))
+          (error (str "ces/tofu-accept-user!: handle @" handle " not found on " ep)))
+        (let ((pub (str/lower pk)))
+          (ces-update-json! "tofu.json" (map)
+            (fn (t)
+              (assoc t tkey (map "handle" handle "endpoint" ep "pubkey" pub
+                                 "servers" (list ep) "pinned_s" (sys/time))))
+            o)
+          (map "ok" true "key" tkey "handle" handle "endpoint" ep "pubkey" pub))))))
+
+; ---- Keyname RPC Primitives ----
+
+(defn _ces-keyname-register! (ep handle wallet mesh)
+  (let ((m (get mesh ep (map))))
+    (if (ces/rpc-available?)
+      (let ((r (ces/rpc-call "keyname_register"
+                 (ces-rpc-server-params ep m (get wallet "path") true (map "name" handle))
+                 10000)))
+        (if (get r "ok" false)
+          (map "ok" true)
+          (map "ok" false "err" (ces-rpc-err-str r) "err_code" (ces-rpc-err-code r) "pre_exec" (ces-rpc-pre-exec? r))))
+      (let ((args (concat (ces-server-args ep m (get wallet "path") true)
+                          (list "keyname" "register" handle)))
+            (r (ces/run-cesh args (map "timeout_ms" 10000 "stdin" ""))))
+        (if (= (get r "code" 1) 0)
+          (map "ok" true)
+          (map "ok" false "err" (str (get r "err" "") (get r "out" ""))))))))
+
+; ---- Layer 1 (`@user@host[:port]`) with User-Key TOFU Pinning ----
+
+(defn _ces-resolve-fediverse (handle host ep o)
+  (let ((ens (ces-ensure-endpoint-mesh! ep o)))
+    (if (not (get ens "ok" false))
+      (assoc ens "handle" handle "host" host "resolver" "fediverse")
+      (let ((mesh (get ens "mesh"))
+            (kst (ces-keyname-resolve-status ep handle mesh))
+            (pk (if (get kst "ok" false) (get kst "key" nil) nil)))
+        (cond
+          ((get kst "server_key_mismatch" false)
+           (ces-merge-mesh! (map ep (map "ok" false "server_key_mismatch" true)) (list) o)
+           (_ces-name-err
+             (str "server_key_mismatch for " ep " (inspect/accept with: shimu -x ces trust accept-server " ep ")")
+             (map "handle" handle "host" host "endpoint" ep "resolver" "fediverse"
+                  "conflict" true "server_key_mismatch" true)))
+          ((or (nil? pk) (not (ces/hex64? pk)))
+           (_ces-name-err (str "handle @" handle " not found on " ep)
+                          (map "handle" handle "host" host "endpoint" ep "resolver" "fediverse")))
+          (else
+           (let ((pub (str/lower pk))
+                (tkey (str (str/lower handle) "@" ep))
+                (tofu (ces/load-tofu o))
+                (pinned (get tofu tkey nil))
+                (pinned-pk (if (map? pinned) (str/lower (ces-str (get pinned "pubkey" ""))) "")))
+            (if (and (ces/hex64? pinned-pk) (not (= pinned-pk pub)))
+              (_ces-name-err
+                (str "TOFU mismatch for @" handle "@" ep ": pinned " pinned-pk
+                     " != observed " pub " (accept with: shimu -x ces trust accept-user @" handle "@" ep ")")
+                (map "handle" handle "host" host "endpoint" ep "resolver" "fediverse"
+                     "conflict" true "tofu_mismatch" true
+                     "expected_pubkey" pinned-pk "observed_pubkey" pub))
+              (do
+                ; Pin on first seen when not in trusted_only read-only jail; re-check after lock!
+                (let ((race-pin-pk ""))
+                  (when (and (not (ces/hex64? pinned-pk)) (not (get o "trusted_only" false)))
+                    (ces-update-json! "tofu.json" (map)
+                      (fn (t)
+                        (if (has? t tkey)
+                          (do
+                            (let ((ex-pk (str/lower (ces-str (get (get t tkey (map)) "pubkey" "")))))
+                              (when (and (ces/hex64? ex-pk) (not (= ex-pk pub)))
+                                (set! race-pin-pk ex-pk)))
+                            t)
+                          (assoc t tkey (map "handle" (str/lower handle) "endpoint" ep "pubkey" pub
+                                             "servers" (list ep) "pinned_s" (sys/time)))))
+                      o))
+                  (if (ces/hex64? race-pin-pk)
+                    (_ces-name-err
+                      (str "TOFU mismatch for @" handle "@" ep ": pinned " race-pin-pk
+                           " != observed " pub " (accept with: shimu -x ces trust accept-user @" handle "@" ep ")")
+                      (map "handle" handle "host" host "endpoint" ep "resolver" "fediverse"
+                           "conflict" true "tofu_mismatch" true
+                           "expected_pubkey" race-pin-pk "observed_pubkey" pub))
+                    (let ((raw-al (try (ces-alias-get-one ep pub mesh) (catch _ nil)))
+                          (res (map "ok" true
+                                    "handle" handle
+                                    "host" host
+                                    "endpoint" ep
+                                    "canonical" (str "@" handle "@" ep)
+                                    "pubkey" pub
+                                    "tofu" (ces/hex64? pinned-pk)
+                                    "nodes" (list ep)
+                                    "servers" (list ep)
+                                    "resolver" "fediverse"
+                                    "verified" false)))
+                      (when (and (str? raw-al) (> (str/len raw-al) 0))
+                        (let ((clean-al (ces/safe-text raw-al true)))
+                          (set! res (assoc res "alias" (str/slice clean-al 0 (min 512 (str/len clean-al)))))))
+                      res))))))))))))
+
+; ---- Layer 2 Explicit Resolver (`@name.<net>`) ----
+
+(defn _ces-resolve-ext-net (handle net o)
+  (let ((rfn (get _CES_NAME_RESOLVERS net nil)))
+    (if (not (fn? rfn))
+      (let ((regs (ces/name-resolvers))
+            (supp (if (> (len regs) 0)
+                    (str "@name, @user@host[:port], "
+                         (str/join (list/map (fn (t) (str "@name." t)) regs) ", "))
+                    "@name, @user@host[:port]"))
+            (msg (str "resolver '." net "' is not configured yet (supported: " supp ")")))
+        (_ces-name-err msg (map "handle" handle "net" net "resolver" net)))
+      (let ((raw-res (try (rfn handle o)
+                       (catch e (_ces-name-err (str "resolver '." net "' error: " (to-str e)))))))
+        (cond
+          ((not (map? raw-res))
+           (_ces-name-err (str "resolver '." net "' returned invalid result")
+                          (map "handle" handle "net" net "resolver" net)))
+          ((not (get raw-res "ok" false))
+           (let ((msg (ces-str (get raw-res "error" (get raw-res "err" (str "handle @" handle "." net " not found"))))))
+             (assoc raw-res "ok" false "handle" handle "net" net "resolver" net "err" msg "error" msg)))
+          (else
+           (let ((raw-pk (ces-str (get raw-res "pubkey" (get raw-res "pub" ""))))
+                 (has-nodes (or (has? raw-res "nodes") (has? raw-res "servers")))
+                 (raw-nodes (if (has? raw-res "nodes") (get raw-res "nodes") (get raw-res "servers" (list))))
+                 (allow-priv (= (get o "allow_private" false) true)))
+             (cond
+               ((not (ces/hex64? raw-pk))
+                (_ces-name-err (str "resolver '." net "' returned invalid pubkey for @" handle "." net)
+                               (map "handle" handle "net" net "resolver" net)))
+               ((and has-nodes (not (list? raw-nodes)))
+                (_ces-name-err (str "resolver '." net "' returned invalid nodes list for @" handle "." net)
+                               (map "handle" handle "net" net "resolver" net)))
+               (else
+                (let ((clean-nodes (list)) (had-ssrf false) (had-untrusted false) (had-mismatch false)
+                      (mm-ep "") (trusted-only (= (get o "trusted_only" false) true))
+                      (keys-tbl (if (= (get o "trusted_only" false) true) (ces/load-keys o) (map)))
+                      (i 0))
+                  (while (and (< i (len raw-nodes)) (< (len clean-nodes) 12))
+                    (let ((nep (ces-norm-ep (nth raw-nodes i))))
+                      (cond
+                        ((not (and (ces/valid-endpoint? nep)
+                                   (or allow-priv (not (ces-private-endpoint? nep)))))
+                         (set! had-ssrf true))
+                        ((and trusted-only (let ((ke (get keys-tbl nep nil))) (and (map? ke) (get ke "mismatch" false))))
+                         (set! had-mismatch true)
+                         (when (= mm-ep "") (set! mm-ep nep)))
+                        ((and trusted-only (not (ces/server-trusted? nep o)))
+                         (set! had-untrusted true))
+                        (else
+                         (when (not (list/contains? clean-nodes nep))
+                           (set! clean-nodes (push clean-nodes nep))))))
+                    (set! i (+ i 1)))
+                  (cond
+                    ((and (> (len raw-nodes) 0) (= (len clean-nodes) 0) had-mismatch)
+                     (_ces-name-err (str "server_key_mismatch for " mm-ep " (resolver '." net "' for @" handle "." net ")")
+                                    (map "handle" handle "net" net "resolver" net "conflict" true "server_key_mismatch" true)))
+                    ((and (> (len raw-nodes) 0) (= (len clean-nodes) 0) had-untrusted)
+                     (_ces-name-err (str "untrusted host — resolver '." net "' returned no trusted node endpoints for @" handle "." net)
+                                    (map "handle" handle "net" net "resolver" net "untrusted" true)))
+                    ((and (> (len raw-nodes) 0) (= (len clean-nodes) 0) had-ssrf)
+                     (_ces-name-err (str "refusing private or invalid node endpoints from resolver '." net "' for @" handle "." net)
+                                    (map "handle" handle "net" net "resolver" net "ssrf" true)))
+                    (else
+                     (assoc raw-res
+                            "ok" true
+                            "handle" handle
+                            "net" net
+                            "pubkey" (str/lower raw-pk)
+                            "nodes" clean-nodes
+                            "servers" clean-nodes
+                            "resolver" (ces-str (get raw-res "resolver" net) net)
+                            "verified" (= (get raw-res "verified" false) true))))))))))))))
+
+; ---- Bare `@alice` Resolution (Petname FIRST -> Layer 2 -> Read-Only Home Fallback) ----
+
+(defn _ces-resolve-bare (handle o)
+  (let ((lkey (str/lower handle))
+        (tofu (ces/load-tofu o))
+        (pinned (get tofu lkey nil))
+        (is-petname (and (map? pinned) (= (get pinned "petname" false) true)
+                         (ces/hex64? (ces-str (get pinned "pubkey" "")))))
+        (is-legacy-bare (and (map? pinned) (not is-petname)
+                             (ces/hex64? (ces-str (get pinned "pubkey" "")))))
+        (has-l2 (fn? (get _CES_NAME_RESOLVERS "default" nil)))
+        (l2-res (if has-l2 (_ces-resolve-ext-net handle "default" o) nil))
+        (strict-op (or (= (get o "paid_op" false) true)
+                       (= (get o "code_exec" false) true))))
+    (cond
+      ; 1. Explicit local petname ALWAYS wins; flag conflict if Layer 2 disagrees!
+      (is-petname
+       (let ((ppk (str/lower (get pinned "pubkey")))
+             (psrv (ces-list (get pinned "servers" (list))))
+             (l2-ok (and (map? l2-res) (get l2-res "ok" false)))
+             (l2-pk (if l2-ok (str/lower (ces-str (get l2-res "pubkey" ""))) "")))
+         (if (and l2-ok (ces/hex64? l2-pk) (not (= l2-pk ppk)))
+           (_ces-name-err
+             (str "conflict resolving @" handle ": local petname " ppk
+                  " disagrees with Layer 2 resolver (" l2-pk "); use explicit @user@host or @name.<net>")
+             (map "handle" handle "conflict" true "petname_pubkey" ppk "resolver_pubkey" l2-pk))
+           (let ((raw-nodes (if (> (len psrv) 0)
+                              psrv
+                              (if l2-ok (ces-list (get l2-res "nodes" (list))) (list))))
+                 (nodes (if (get o "trusted_only" false)
+                          (list/filter (fn (n) (ces/server-trusted? n o)) raw-nodes)
+                          raw-nodes)))
+             (map "ok" true "handle" handle "pubkey" ppk "tofu" true "petname" true
+                  "nodes" nodes "servers" nodes "resolver" "petname")))))
+      ; 2. Layer 2 default consensus resolver (if configured)
+      ((and (map? l2-res) (get l2-res "ok" false))
+       l2-res)
+      ; 3. Legacy unconfirmed bare key -> whois-only (never silently used for paid ops or code exec)
+      (is-legacy-bare
+       (if strict-op
+         (_ces-name-err
+           (str "@" handle " is a legacy unconfirmed bare pin; confirm with 'shimu -x ces trust petname "
+                handle " " (get pinned "pubkey") "' or use explicit @" handle "@<host:port>")
+           (map "handle" handle "unconfirmed" true "pubkey" (str/lower (get pinned "pubkey"))))
+         (let ((raw-psrv (ces-list (get pinned "servers" (list))))
+               (psrv (if (get o "trusted_only" false)
+                       (list/filter (fn (n) (ces/server-trusted? n o)) raw-psrv)
+                       raw-psrv)))
+           (map "ok" true "handle" handle "pubkey" (str/lower (get pinned "pubkey"))
+                "tofu" true "unconfirmed" true
+                "nodes" psrv "servers" psrv "resolver" "legacy-tofu"
+                "warning" (str "legacy unconfirmed bare pin; confirm with: shimu -x ces trust petname "
+                               handle " " (get pinned "pubkey"))))))
+      ; 4. Interactive read-only `home` server fallback (never silently redirects paid ops or code execution)
+      (strict-op
+       (_ces-name-err
+         (str "ambiguous bare handle @" handle " for paid/code operation; use @" handle "@<host:port> or bind a local petname")
+         (map "handle" handle "ambiguous" true)))
+      (else
+       (let ((sv (ces/load-servers o))
+             (home (get sv "home" "")))
+         (if (= home "")
+           (_ces-name-err (str "handle @" handle " not found (no petname and no home server configured; use @" handle "@<host:port>)")
+                          (map "handle" handle))
+           (let ((hr (_ces-resolve-fediverse handle (ces-ep-host home) home (assoc o "allow_private" true))))
+             (if (get hr "ok" false)
+               (assoc hr "from_home_fallback" true "resolver" "home-fallback")
+               (if (or (get hr "conflict" false) (get hr "tofu_mismatch" false)
+                       (get hr "server_key_mismatch" false) (get hr "untrusted" false))
+                 (assoc hr "handle" handle "endpoint" home "from_home_fallback" true)
+                 (assoc hr "handle" handle "endpoint" home "from_home_fallback" true
+                        "err" (let ((he (ces-str (get hr "err" "") "")))
+                                (if (> (str/len he) 0)
+                                  (str he " (tried home server " home "; use explicit @" handle "@<host:port>)")
+                                  (str "handle @" handle " not found as local petname or on home server " home
+                                       " (use explicit @" handle "@<host:port>)")))))))))))))
+
+(defn ces/name-resolve (raw-handle & opts-arg)
+  (let ((o (ces-opts opts-arg)))
+    (cond
+      ((not (str? raw-handle))
+       (_ces-name-err "handle must be a string"))
+      ((ces/hex64? raw-handle)
+       (map "ok" true "handle" raw-handle "pubkey" (str/lower raw-handle)
+            "nodes" (list) "servers" (list) "source" "raw-pubkey" "resolver" "raw-pubkey"))
+      (else
+       (let ((cand (if (or (str/starts-with? raw-handle "@")
+                           (str/starts-with? raw-handle "/")
+                           (str/starts-with? raw-handle "ces:d1:")
+                           (str/contains? raw-handle "://"))
+                     raw-handle
+                     (str "@" raw-handle)))
+             (pid (ces/parse-id cand o)))
+         (if (not (get pid "ok" false))
+           (let ((msg (get pid "error" (str "invalid identifier '" raw-handle "'")))
+                 (ex (if (str/contains? msg "private") (map "ssrf" true) (map))))
+             (_ces-name-err msg ex))
+           (let ((kind (get pid "kind"))
+                 (rest-p (get pid "rest" "")))
+             (cond
+               ((not (or (= kind "global") (= kind "fediverse") (= kind "resolver")))
+                (_ces-name-err (str "cannot resolve non-name identifier '" raw-handle "'")))
+               ((> (str/len rest-p) 0)
+                (_ces-name-err (str "expected identity without '/" rest-p "' in name resolution")))
+               ((= kind "global")
+                (_ces-resolve-bare (get pid "handle") o))
+               ((= kind "fediverse")
+                (_ces-resolve-fediverse (get pid "handle") (get pid "host") (get pid "endpoint") o))
+               ((= kind "resolver")
+                (_ces-resolve-ext-net (get pid "handle") (get pid "net") o))
+               (else
+                (_ces-name-err (str "unsupported identifier kind '" kind "'")))))))))))
+
+(defn ces/whois (raw-id & opts-arg)
+  (let ((o (ces-opts opts-arg))
+        (res (ces/name-resolve raw-id o)))
+    ; Optional AT-Protocol two-way verification: cross-check whether pubkey's signed profile
+    ; claims this handle on the resolved server.
+    (if (and (get res "ok" false) (get o "verify_profile" false)
+             (ces/hex64? (ces-str (get res "pubkey" "") ""))
+             (> (str/len (ces-str (get res "handle" "") "")) 0)
+             (> (str/len (ces-str (get res "endpoint" "") "")) 0))
+      (let ((ep (ces-norm-ep (get res "endpoint")))
+            (pk (str/lower (get res "pubkey")))
+            (h  (str/lower (get res "handle")))
+            (mesh (ces/load-mesh o))
+            (q-eps (let ((out (list ep)))
+                     (for (p (ces/healthy-peers mesh))
+                       (let ((pep (get p "endpoint")))
+                         (when (not (list/contains? out pep)) (set! out (push out pep)))))
+                     out))
+            (pf (try (ces/profile-fetch pk (assoc o "endpoints" q-eps))
+                     (catch _ (map "ok" false)))))
+        (if (and (get pf "ok" false) (map? (get pf "profile" nil))
+                 (not (get (get pf "profile") "withdrawn" false)))
+          (let ((ph (ces-list (get (get (get pf "profile") "handles" (map)) ep (list)))))
+            (assoc res "profile_verified" (list/contains? ph h)
+                       "profile_next" (ces-str (get (get pf "profile") "next" "") "")
+                       "next_conflict" (get pf "next_conflict" false)))
+          (assoc res "profile_verified" (if (get pf "stale_replay" false) false nil))))
+      res)))
+
+(defn ces/name-release! (raw-handle & opts-arg)
+  ; Inverse of `ces/name-claim!`: stops pilot from renewing `@handle` on target server
+  ; by removing it from `servers[ep].handles[]` (and clears `config.json.handle` if matching).
+  (let ((o (ces-opts opts-arg))
+        (handle (str/lower (ces-strip-at raw-handle)))
+        (sv (ces/load-servers o))
+        (ep (ces-norm-ep (get o "endpoint" (get sv "home" "")))))
+    (when (not (ces-valid-alias-name? handle))
+      (error (str "ces/name-release!: invalid handle '" raw-handle "'")))
+    (when (= ep "")
+      (error "ces/name-release!: no target server specified and no home server configured"))
+    (let ((removed false))
+      (ces-update-servers!
+        (fn (cur)
+          (let ((srvs (get cur "servers" (map)))
+                (se (get srvs ep nil)))
+            (if (not (map? se))
+              cur
+              (let ((hs (ces-list (get se "handles" (list))))
+                    (nhs (list/filter (fn (x) (not (= (str/lower x) handle))) hs)))
+                (when (< (len nhs) (len hs)) (set! removed true))
+                (assoc cur "servers" (assoc srvs ep (assoc se "handles" nhs)))))))
+        o)
+      (when (= ep (get sv "home" ""))
+        (ces-update-json! "config.json" (ces/load-config o)
+          (fn (c)
+            (if (= (str/lower (ces-strip-at (ces-str (get c "handle" "") ""))) handle)
+              (assoc c "handle" "")
+              c))
+          o))
+      (map "ok" true "handle" handle "endpoint" ep "removed" removed))))
+
+; ---- Per-Server Handle Claim (`ces name <handle> [--on <ep>]`) ----
+
+(defn ces/name-claim! (raw-handle & opts-arg)
+  ; Claims `@handle` on ONE explicit server (`--on` / `opts.endpoint` or `servers.json.home`)
+  ; and records it in `servers[ep].handles[]` + `tofu.json[handle@ep]`.
+  (let ((o (ces-opts opts-arg))
+        (handle (str/lower (ces-strip-at raw-handle))))
+    (when (not (ces-valid-alias-name? handle))
+      (error (str "ces/name-claim!: invalid handle '" handle "' (1..32 [a-z0-9_-], no leading/trailing _ or -)")))
+    (let ((sv (ces/load-servers o))
+          (raw-ep (get o "endpoint" (get sv "home" "")))
+          (ep (ces-norm-ep raw-ep))
+          (wallet (ces/ensure-wallet o))
+          (my-pub (str/lower (get wallet "pubkey"))))
+      (when (= ep "")
+        (error "ces/name-claim!: no target server specified and no home server configured (pass --on <host:port>)"))
+      (when (not (ces/valid-endpoint? ep))
+        (error (str "ces/name-claim!: invalid endpoint '" raw-ep "'")))
+      (when (and (get o "trusted_only" false) (not (ces/server-trusted? ep o)))
+        (error (str "ces/name-claim!: untrusted endpoint '" ep "'")))
+      (let ((mesh (ces/load-mesh o)))
+        (when (or (not (has? mesh ep)) (not (get (get mesh ep) "ok" false)))
+          (let ((ens (ces-ensure-endpoint-mesh! ep (assoc o "allow_private" true))))
+            (when (not (get ens "ok" false))
+              (error (str "ces/name-claim!: " (get ens "err" (str "cannot reach " ep)))))
+            (set! mesh (get ens "mesh"))))
+        (let ((existing (ces-keyname-resolve-one ep handle mesh)))
+          (if (and (not (nil? existing)) (not (= (str/lower existing) my-pub)))
+            (map "ok" false "conflict" true "handle" handle "endpoint" ep "owner" (str/lower existing)
+                 "err" (str "@" handle " is already claimed on " ep " by " (str/lower existing)))
+            (do
+              (when (nil? existing)
+                (ces/ensure-fuel! ep 5000000 (assoc o "action" (str "claiming @" handle " on " ep)))
+                (set! mesh (ces/load-mesh o))
+                (when (not (has? mesh ep))
+                  (let ((ens2 (ces-ensure-endpoint-mesh! ep (assoc o "allow_private" true))))
+                    (when (not (get ens2 "ok" false))
+                      (return (map "ok" false "handle" handle "endpoint" ep
+                                   "conflict" (get ens2 "conflict" false)
+                                   "server_key_mismatch" (get ens2 "server_key_mismatch" false)
+                                   "err" (get ens2 "err" (str "failed to re-verify " ep)))))
+                    (set! mesh (get ens2 "mesh"))))
+                (let ((r (_ces-keyname-register! ep handle wallet mesh)))
+                  (when (not (get r "ok" false))
+                    (return (map "ok" false "handle" handle "endpoint" ep
+                                 "err" (get r "err" "keyname register failed"))))))
+              (let ((post (ces-keyname-resolve-one ep handle mesh)))
+                (if (not (= (str/lower (ces-str post "")) my-pub))
+                  (map "ok" false "handle" handle "endpoint" ep
+                       "err" (str "post-flight verification failed for @" handle " on " ep))
+                  (let ((is-member (has? (get (ces/load-servers o) "servers" (map)) ep)))
+                    ; Record handle in servers[ep].handles[] if server is in servers.json
+                    (when is-member
+                      (ces-update-servers!
+                        (fn (cur)
+                          (let ((srvs (get cur "servers" (map)))
+                                (se (get srvs ep))
+                                (hs (ces-list (get se "handles" (list)))))
+                            (if (list/contains? hs handle)
+                              cur
+                              (assoc cur "servers" (assoc srvs ep (assoc se "handles" (push hs handle)))))))
+                        o))
+                    (when (= ep (get sv "home" ""))
+                      (ces-update-json! "config.json" (ces/load-config o) (fn (c) (assoc c "handle" handle)) o))
+                    (ces-update-json! "tofu.json" (map)
+                      (fn (t)
+                        (assoc t (str handle "@" ep)
+                               (map "handle" handle "endpoint" ep "pubkey" my-pub
+                                    "servers" (list ep) "pinned_s" (sys/time))))
+                      o)
+                    (let ((res (map "ok" true "handle" handle "endpoint" ep
+                                    "canonical" (str "@" handle "@" ep)
+                                    "pubkey" my-pub "verified" 1 "total" 1)))
+                      (if is-member
+                        res
+                        (assoc res "warning" (str ep " is not in servers.json; handle will not be auto-renewed until you run: shimu -x ces server add " ep " && shimu -x ces name " handle " --on " ep))))))))))))))
+

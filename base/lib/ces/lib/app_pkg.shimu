@@ -1,0 +1,1032 @@
+; ============================================================================
+; base/lib/ces/lib/app_pkg.shimu — HTTPS/CES App Drivers, Publisher & Installer
+;
+; Invariants:
+;   - Driver #1 (`ces/fetch-https-app`): HTTPS-only, SSRF-checked across redirects,
+;     <= CES_APP_MAX_BYTES, optional pinned `--sha256` verification.
+;   - Driver #2 (`ces/app-publish!`): zero-eval manifest validation before upload,
+;     canonical `/h/<pub>/` signed publish with `.shimu-sig`.
+;   - Installed bundles live under `<state_dir>/installed-apps/` (`0600`) with
+;     SHA-256 verification on launch and relocatable `~/.shimu/cmd/` shims.
+; ============================================================================
+
+; ---- Driver #1: Web / HTTPS App Source (`ces/fetch-https-app`) ----
+
+(defn _cap-parse-http-headers (raw)
+  (let ((norm (str/replace (str/replace (if (str? raw) raw "") "\r\n" "\n") "\r" "\n"))
+        (lines (str/split norm "\n"))
+        (hdrs (map)) (i 0))
+    (while (< i (len lines))
+      (let ((ln (nth lines i)))
+        (cond
+          ((str/starts-with? (str/upper ln) "HTTP/")
+           (set! hdrs (map)))
+          (else
+           (let ((col (str/index-of ln ":")))
+             (when (> col 0)
+               (let ((k (str/lower (str/trim (str/slice ln 0 col))))
+                     (v (str/trim (str/slice ln (+ col 1) (str/len ln)))))
+                 (when (> (str/len k) 0)
+                   (set! hdrs (assoc hdrs k v)))))))))
+      (set! i (+ i 1)))
+    hdrs))
+
+(defn _cap-header-ci (hdrs want-key)
+  (if (not (map? hdrs))
+    ""
+    (let ((wl (str/lower want-key))
+          (ks (keys hdrs)) (val "") (i 0))
+      (while (< i (len ks))
+        (let ((k (nth ks i)))
+          (when (= (str/lower (ces-str k "")) wl)
+            (set! val (ces-str (get hdrs k "")))))
+        (set! i (+ i 1)))
+      val)))
+
+(defn _cap-https-req-curl (url)
+  (let ((tdir (fs/mktemp "shimu_ces_https_" true))
+        (hdrf (path/join tdir "hdr.txt"))
+        (bodyf (path/join tdir "body.bin")))
+    (try
+      (let ((cmd (list "curl" "-q" "-sS" "-g"
+                       "--proto" "=https" "--proto-redir" "=https" "--max-redirs" "0"
+                       "--connect-timeout" "15" "--max-time" "30"
+                       "--max-filesize" (to-str CES_APP_MAX_BYTES)
+                       "-D" hdrf "-o" bodyf "-w" "%{http_code}"
+                       "--" url))
+            (r (proc/run cmd (map "timeout_ms" (+ CES_HTTPS_TIMEOUT_MS 5000))))
+            (code (get r "code" 1)))
+        (when (not (= code 0))
+          (if (= code 63)
+            (error (str "ces/fetch-https-app: response exceeds CES_APP_MAX_BYTES (" CES_APP_MAX_BYTES " bytes) for " url))
+            (error (str "ces/fetch-https-app: curl failed (exit " code "): " (str/trim (ces-str (get r "err" "")))))))
+        (let ((st (ces-to-int (str/trim (ces-str (get r "out" ""))) 0))
+              (hdr-raw (if (fs/file? hdrf)
+                         (try (str/from-bytes (fs/read-bytes hdrf 0 65536)) (catch _ ""))
+                         ""))
+              (hdrs (_cap-parse-http-headers hdr-raw))
+              (bs (if (fs/file? bodyf)
+                    (let ((fst (fs/stat bodyf))
+                          (fsz (ces-to-int (get fst "size" 0) 0)))
+                      (when (> fsz CES_APP_MAX_BYTES)
+                        (error (str "ces/fetch-https-app: response body (" fsz " bytes) exceeds " CES_APP_MAX_BYTES " byte cap")))
+                      (if (> fsz 0) (fs/read-bytes bodyf) (list)))
+                    (list))))
+          (map "status" st "bytes" bs "headers" hdrs)))
+      (finally
+        (try (fs/rm tdir) (catch _ nil))))))
+
+(def _CAP_PY_HTTPS_ONCE
+  (str "import json, sys, urllib.request, urllib.error\n"
+       "class NoRedirect(urllib.request.HTTPRedirectHandler):\n"
+       "    def http_error_301(self, req, fp, code, msg, headers):\n"
+       "        return fp\n"
+       "    http_error_302 = http_error_303 = http_error_307 = http_error_308 = http_error_301\n"
+       "url, out_path, max_b = sys.argv[1], sys.argv[2], int(sys.argv[3])\n"
+       "opener = urllib.request.build_opener(NoRedirect())\n"
+       "req = urllib.request.Request(url, headers={'User-Agent': 'shimu-ces'})\n"
+       "try:\n"
+       "    resp = opener.open(req, timeout=30)\n"
+       "    status = getattr(resp, 'status', None) or resp.getcode()\n"
+       "    loc = (resp.headers.get('Location', '') if resp.headers else '') or ''\n"
+       "    data = b'' if status in (301, 302, 303, 307, 308) else resp.read(max_b + 1)\n"
+       "    resp.close()\n"
+       "except urllib.error.HTTPError as e:\n"
+       "    status = e.code\n"
+       "    loc = (e.headers.get('Location', '') if e.headers else '') or ''\n"
+       "    data = b''\n"
+       "if len(data) > max_b:\n"
+       "    sys.stderr.write('response exceeds max bytes\\n')\n"
+       "    sys.exit(63)\n"
+       "with open(out_path, 'wb') as f:\n"
+       "    f.write(data)\n"
+       "print(json.dumps({'status': int(status), 'location': loc}))\n"))
+
+(defn _cap-https-req-python3 (url)
+  (let ((tdir (fs/mktemp "shimu_ces_https_" true))
+        (bodyf (path/join tdir "body.bin")))
+    (try
+      (let ((cmd (list "python3" "-c" _CAP_PY_HTTPS_ONCE url bodyf (to-str CES_APP_MAX_BYTES)))
+            (r (proc/run cmd (map "timeout_ms" (+ CES_HTTPS_TIMEOUT_MS 5000))))
+            (code (get r "code" 1)))
+        (when (not (= code 0))
+          (if (= code 63)
+            (error (str "ces/fetch-https-app: response exceeds " CES_APP_MAX_BYTES " byte cap for " url))
+            (error (str "ces/fetch-https-app: python3 fetch failed (exit " code "): " (str/trim (ces-str (get r "err" "")))))))
+        (let ((meta (ces-parse-json-safe (get r "out" ""))))
+          (when (not (map? meta))
+            (error "ces/fetch-https-app: malformed response metadata from python3 fetcher"))
+          (let ((st (ces-to-int (get meta "status" 0) 0))
+                (loc (str/trim (ces-str (get meta "location" ""))))
+                (hdrs (if (> (str/len loc) 0) (map "location" loc) (map)))
+                (bs (if (fs/file? bodyf)
+                      (let ((fst (fs/stat bodyf))
+                            (fsz (ces-to-int (get fst "size" 0) 0)))
+                        (when (> fsz CES_APP_MAX_BYTES)
+                          (error (str "ces/fetch-https-app: response body (" fsz " bytes) exceeds " CES_APP_MAX_BYTES " byte cap")))
+                        (if (> fsz 0) (fs/read-bytes bodyf) (list)))
+                      (list))))
+            (map "status" st "bytes" bs "headers" hdrs))))
+      (finally
+        (try (fs/rm tdir) (catch _ nil))))))
+
+(defn _cap-https-req-once (url o)
+  ; Single-hop HTTPS fetch (NO auto-redirects!) so every redirect target is re-validated by ces/parse-id.
+  (cond
+    ((not (nil? _CES_HTTPS_FETCHER))
+     (_CES_HTTPS_FETCHER url o))
+    ((not (nil? (sys/which "curl")))
+     (_cap-https-req-curl url))
+    ((not (nil? (sys/which "python3")))
+     (_cap-https-req-python3 url))
+    (else
+     (error "ces/fetch-https-app: requires 'curl' or 'python3' on PATH for strict single-hop HTTPS"))))
+
+(defn _cap-resolve-redirect-url (cur-pid loc)
+  (let ((host (get cur-pid "host"))
+        (port (get cur-pid "port"))
+        (url-path (get cur-pid "path" "/"))
+        (origin (str "https://" host (if (= port "443") "" (str ":" port)))))
+    (cond
+      ((= loc "")
+       (error "ces/fetch-https-app: redirect missing Location header"))
+      ((str/starts-with? loc "//")
+       (str "https:" loc))
+      ((str/starts-with? loc "/")
+       (str origin loc))
+      ((or (str/starts-with? loc "?") (str/starts-with? loc "#"))
+       (str origin url-path loc))
+      (else
+       ; RFC 3986: a scheme exists iff ':' appears before the first '/', '?', or '#'.
+       (let ((llen (str/len loc))
+             (sep llen) (col -1) (k 0))
+         (while (< k llen)
+           (let ((ch (str/slice loc k (+ k 1))))
+             (when (and (= sep llen) (or (= ch "/") (= ch "?") (= ch "#")))
+               (set! sep k))
+             (when (and (< col 0) (= ch ":"))
+               (set! col k)))
+           (set! k (+ k 1)))
+         (if (and (>= col 0) (< col sep))
+           (if (and (> col 0) (str/starts-with? (str/slice loc col llen) "://"))
+             loc
+             (error (str "ces/fetch-https-app: unsupported redirect Location '" loc "'")))
+           (let ((ls -1) (i 0))
+             (while (< i (str/len url-path))
+               (when (= (str/slice url-path i (+ i 1)) "/") (set! ls i))
+               (set! i (+ i 1)))
+             (let ((dir (if (>= ls 0) (str/slice url-path 0 (+ ls 1)) "/")))
+               (str origin dir loc)))))))))
+
+(defn ces/fetch-https-app (raw-url & opts-arg)
+  ; Fetch a single-file .shimu app bundle over HTTPS with strict per-hop SSRF/scheme
+  ; re-validation, manual redirect cap (<=5), <=4 MiB size cap, NUL rejection, and optional --sha256 pin.
+  (let ((o (ces-opts opts-arg))
+        (want-sha (str/trim (ces-str (get o "sha256" "")))))
+    (when (and (> (str/len want-sha) 0) (not (ces/hex64? want-sha)))
+      (error (str "ces/fetch-https-app: invalid sha256 digest '" want-sha "' (expected 64 hex chars)")))
+    (when (not (str? raw-url))
+      (error "ces/fetch-https-app: URL must be a string"))
+    (let ((cur-url (str/trim raw-url))
+          (hop 0) (done false) (result nil))
+      (while (not done)
+        (let ((pid (ces/parse-id cur-url o)))
+          (when (or (not (get pid "ok" false)) (not (= (get pid "kind") "https_url")))
+            (error (str "ces/fetch-https-app: " (get pid "error" (str "invalid HTTPS URL '" cur-url "'")))))
+          (let ((resp (_cap-https-req-once cur-url o))
+                (st (ces-to-int (get resp "status" 0) 0))
+                (hdrs (get resp "headers" (map))))
+            (if (or (= st 301) (= st 302) (= st 303) (= st 307) (= st 308))
+              (let ((loc (str/trim (_cap-header-ci hdrs "location"))))
+                (when (= loc "")
+                  (error (str "ces/fetch-https-app: HTTP " st " redirect missing Location header from " cur-url)))
+                (when (>= hop CES_HTTPS_MAX_REDIRECTS)
+                  (error (str "ces/fetch-https-app: too many HTTPS redirects (max " CES_HTTPS_MAX_REDIRECTS ")")))
+                (set! cur-url (_cap-resolve-redirect-url pid loc))
+                (set! hop (+ hop 1)))
+              (do
+                (when (not (= st 200))
+                  (error (str "ces/fetch-https-app: HTTP " st " fetching " cur-url)))
+                (let ((bs (get resp "bytes" nil)))
+                  (when (or (not (list? bs)) (= (len bs) 0))
+                    (error (str "ces/fetch-https-app: empty response body from " cur-url)))
+                  (when (> (len bs) CES_APP_MAX_BYTES)
+                    (error (str "ces/fetch-https-app: response exceeds " CES_APP_MAX_BYTES " byte cap (" (len bs) " bytes)")))
+                  (when (list/contains? bs 0)
+                    (error (str "ces/fetch-https-app: response contains forbidden NUL byte from " cur-url)))
+                  (let ((sha (hash/sha256-bytes bs))
+                        (pinned (> (str/len want-sha) 0)))
+                    (when (and pinned (not (= sha (str/lower want-sha))))
+                      (error (str "ces/fetch-https-app: SHA-256 mismatch (expected " (str/lower want-sha) ", got " sha ")")))
+                    (set! result
+                      (map "ok" true
+                           "kind" "https"
+                           "source_kind" "https"
+                           "source" raw-url
+                           "final_url" cur-url
+                           "uri" raw-url
+                           "bytes" bs
+                           "text" (try (str/from-bytes bs) (catch _ ""))
+                           "sha256" sha
+                           "size" (len bs)
+                           "verified" (if pinned true nil)
+                           "sha256_pinned" pinned))
+                    (set! done true))))))))
+      result)))
+
+; ---- Driver #2: Ironclad CES-Native App Publishing (`ces/app-publish!`) ----
+
+(defn _cap-ep-short (ep)
+  (if (str/ends-with? ep ":53830")
+    (str/slice ep 0 (- (str/len ep) 6))
+    ep))
+
+(defn _cap-app-publish-validate (plain-bytes opt-name o)
+  (when (and (not (nil? opt-name)) (not (str? opt-name)))
+    (error "ces/app-publish!: opt-name must be a string or nil"))
+  (when (or (not (list? plain-bytes)) (= (len plain-bytes) 0))
+    (error "ces/app-publish!: app bytes must not be empty"))
+  (when (> (len plain-bytes) CES_APP_MAX_BYTES)
+    (error (str "ces/app-publish!: app exceeds " CES_APP_MAX_BYTES " byte cap (" (len plain-bytes) " bytes)")))
+  (when (list/contains? plain-bytes 0)
+    (error "ces/app-publish!: app bundle contains forbidden NUL byte"))
+  (let ((insp (ces/inspect-app-bytes plain-bytes))
+        (is-bundle (get insp "is_bundle" false))
+        (man (get insp "manifest" nil))
+        (clean-opt (if (str? opt-name) (str/trim opt-name) ""))
+        (app-name "") (version ""))
+    (when (and is-bundle (not (nil? (get insp "error" nil))))
+      (error (str "ces/app-publish!: invalid app manifest: " (get insp "error"))))
+    (if is-bundle
+      (do
+        (set! app-name (ces-str (get man "name" "")))
+        (set! version (ces-str (get man "version" "")))
+        (when (and (> (str/len clean-opt) 0) (not (= clean-opt app-name)))
+          (error (str "ces/app-publish!: manifest declares name '" app-name "', refusing mismatched publish name '" clean-opt "'"))))
+      (do
+        (when (= clean-opt "")
+          (error "ces/app-publish!: explicit app name required for non-bundle .shimu script"))
+        (when (not (cap-valid-app-name? clean-opt))
+          (error (str "ces/app-publish!: invalid app name '" clean-opt "' (must match ^[a-z0-9][a-z0-9-]{0,31}$)")))
+        (set! app-name clean-opt)))
+    (when (ces-cap/reserved-cmd? app-name)
+      (error (str "ces/app-publish!: refusing reserved app command name '" app-name "'")))
+    (let ((ttl-secs (ces/parse-ttl (get o "ttl" "30d")))
+          (raw-ep (str/trim (ces-str (get o "endpoint" ""))))
+          (raw-rep (get o "replicas" nil))
+          (explicit-ep? (> (str/len raw-ep) 0)))
+      (when (and explicit-ep? (not (nil? raw-rep)))
+        (error "ces/app-publish!: specify either --ep <host:port> or --replicas <N>, not both"))
+      (when (and (not (nil? raw-rep)) (or (not (int? raw-rep)) (<= raw-rep 0)))
+        (error "ces/app-publish!: --replicas must be a positive integer"))
+      (map "app_name" app-name "version" version "is_bundle" is-bundle
+           "ttl_secs" ttl-secs "raw_ep" raw-ep "raw_rep" raw-rep "explicit_ep" explicit-ep?))))
+
+(defn _cap-app-publish-check-file! (ep pm)
+  (when (and (get pm "rates_checked" false)
+             (not (list/contains? (ces-list (get pm "builtins" (list))) "file")))
+    (error (str "ces/app-publish!: server " ep " does not support 'file' storage"))))
+
+(defn _cap-app-publish-probe-rates! (ep pm0 wallet mesh0 o)
+  (let ((mesh mesh0)
+        (pm pm0)
+        (probed (ces/probe-server ep wallet (assoc o "prev" pm "no_rates" false "refresh_rates" true))))
+    (when (get probed "server_key_mismatch" false)
+      (ces-merge-mesh! (map ep probed) (list) o)
+      (error (str "ces/app-publish!: server_key_mismatch for " ep)))
+    (when (get probed "ok" false)
+      (set! mesh (ces-merge-mesh! (map ep probed) (list) o))
+      (set! pm (get mesh ep probed)))
+    (map "pm" pm "mesh" mesh)))
+
+(defn _cap-app-publish-select-peers! (v plain-bytes cfg wallet mesh0 o)
+  (let ((mesh mesh0)
+        (target-peers (list)))
+    (if (get v "explicit_ep" false)
+      (let ((raw-ep (get v "raw_ep"))
+            (ens (ces-ensure-endpoint-mesh! raw-ep o)))
+        (when (not (get ens "ok" false))
+          (error (str "ces/app-publish!: " (get ens "err" (str "endpoint '" raw-ep "' validation failed")))))
+        (let ((ep (get ens "endpoint")))
+          (set! mesh (get ens "mesh" (ces/load-mesh o)))
+          (let ((pm (get mesh ep (get ens "entry" (map)))))
+            (when (and (not (get pm "rates_checked" false))
+                       (>= (ces-to-int (get pm "balance" 0) 0) 1000000))
+              (let ((pr (_cap-app-publish-probe-rates! ep pm wallet mesh o)))
+                (set! mesh (get pr "mesh"))
+                (set! pm (get pr "pm"))))
+            (_cap-app-publish-check-file! ep pm)
+            (set! target-peers (list pm)))))
+      (do
+        (when (or (= (len (keys mesh)) 0) (= (len (ces/healthy-peers mesh "file")) 0))
+          (set! mesh (get (ces/sync-mesh! o) "mesh")))
+        (let ((peers (ces/healthy-peers mesh "file")))
+          (when (= (len peers) 0)
+            (error "ces/app-publish!: no reachable CES servers with file storage"))
+          (let ((ranked (ces-rank-storage-peers peers (len plain-bytes) (get v "ttl_secs")))
+                (raw-rep (get v "raw_rep"))
+                (want-rep (if (not (nil? raw-rep)) raw-rep (get cfg "replicas" CES_DEFAULT_REPLICAS)))
+                (k-rep (min want-rep (len ranked)))
+                (ri 0))
+            (while (< ri k-rep)
+              (set! target-peers (push target-peers (get (nth ranked ri) "pm")))
+              (set! ri (+ ri 1)))))))
+    (map "peers" target-peers "mesh" mesh)))
+
+(defn _cap-app-publish-prep-target! (pm0 app-name plain-bytes sig-bytes ttl-secs wallet mesh0 set-mesh! o)
+  (let ((mesh mesh0)
+        (ep (get pm0 "endpoint"))
+        (pm pm0)
+        (rates0 (if (map? (get pm "rates" nil)) (get pm "rates") (map)))
+        (has-rates (and (get pm "rates_checked" false)
+                        (has? rates0 "feeFileRent")
+                        (has? rates0 "feeFileWrite")))
+        (dep (ces/calc-deposit (len plain-bytes) ttl-secs rates0))
+        (sdep (ces/calc-deposit (len sig-bytes) ttl-secs rates0))
+        (init-need (max 1000000 (+ dep sdep 1000000))))
+    (_cap-app-publish-check-file! ep pm)
+    (ces/ensure-fuel! ep init-need (assoc o "action" (str "publishing app " app-name " -> " ep)))
+    (set! mesh (ces/load-mesh o))
+    (set-mesh! mesh)
+    (set! pm (get mesh ep pm))
+    (when (not has-rates)
+      (let ((cur-rates (if (map? (get pm "rates" nil)) (get pm "rates") (map)))
+            (cur-bins  (ces-list (get pm "builtins" (list))))
+            (still-missing
+              (or (not (get pm "rates_checked" false))
+                  (and (list/contains? cur-bins "file")
+                       (or (not (has? cur-rates "feeFileRent"))
+                           (not (has? cur-rates "feeFileWrite")))))))
+        (when still-missing
+          (let ((pr (_cap-app-publish-probe-rates! ep pm wallet mesh o)))
+            (set! mesh (get pr "mesh"))
+            (set-mesh! mesh)
+            (set! pm (get pr "pm")))))
+      (_cap-app-publish-check-file! ep pm)
+      (let ((real-rates (if (map? (get pm "rates" nil)) (get pm "rates") (map))))
+        (set! dep  (ces/calc-deposit (len plain-bytes) ttl-secs real-rates))
+        (set! sdep (ces/calc-deposit (len sig-bytes) ttl-secs real-rates))
+        (let ((true-need (+ dep sdep 1000000)))
+          (when (or (> true-need init-need)
+                    (< (ces-to-int (get pm "balance" 0) 0) true-need))
+            (ces/ensure-fuel! ep true-need (assoc o "action" (str "publishing app " app-name " -> " ep)))
+            (set! mesh (ces/load-mesh o))
+            (set-mesh! mesh)))))
+    (map "target" (map "endpoint" ep "deposit_raw" dep)
+         "sig_target" (map "endpoint" ep "deposit_raw" sdep))))
+
+(defn _cap-app-publish-build-result (v plain-bytes sha pub-hex remote sig-remote verified-eps cfg mesh o)
+  (let ((app-name (get v "app_name"))
+        (drop-manifest (map "r" remote "e" verified-eps "h" sha "n" (str app-name ".shimu")))
+        (drop-link (str "ces:d1:" (b64/url-encode (json/encode drop-manifest))))
+        (handle (str/lower (ces-strip-at (get o "handle" (get cfg "handle" "")))))
+        (has-h (> (str/len handle) 0))
+        (l1-uris (list))
+        (l2-uri ""))
+    (when has-h
+      (for (ep verified-eps)
+        (let ((owner (try (ces-keyname-resolve-one ep handle mesh) (catch _ nil))))
+          (when (and (str? owner) (= (str/lower owner) pub-hex))
+            (set! l1-uris (push l1-uris (str "@" handle "@" (_cap-ep-short ep) "/" app-name))))))
+      (when (> (len l1-uris) 0)
+        (let ((nr (try (ces/name-resolve (str "@" handle) (assoc o "no_rates" true "code_exec" true))
+                       (catch _ (map "ok" false)))))
+          (when (and (map? nr)
+                     (get nr "ok" false)
+                     (= (str/lower (ces-str (get nr "pubkey" ""))) pub-hex))
+            (let ((ns (list/map ces-norm-ep (ces-list (get nr "nodes" (get nr "servers" (list))))))
+                  (v-norm (list/map ces-norm-ep verified-eps))
+                  (overlap false) (ni 0))
+              (while (and (< ni (len ns)) (not overlap))
+                (when (list/contains? v-norm (nth ns ni))
+                  (set! overlap true))
+                (set! ni (+ ni 1)))
+              (when overlap
+                (set! l2-uri (str "@" handle "/" app-name))))))))
+    (let ((l1-cmds (list/map (fn (u) (str "shimu -x ces app install " u)) l1-uris))
+          (l2-cmd  (if (> (str/len l2-uri) 0) (str "shimu -x ces app install " l2-uri) ""))
+          (def-seeds (list/map ces-norm-ep CES_DEFAULT_SEEDS))
+          (non-def-eps (list/filter (fn (ep) (not (list/contains? def-seeds (ces-norm-ep ep)))) verified-eps))
+          (seed-hint (list/map (fn (ep) (str "shimu -x ces server add " ep)) non-def-eps))
+          (out (map "ok" true
+                    "name" app-name
+                    "version" (get v "version")
+                    "is_bundle" (get v "is_bundle")
+                    "sha256" sha
+                    "size" (len plain-bytes)
+                    "ttl_secs" (get v "ttl_secs")
+                    "pinned" true
+                    "signed" true
+                    "verified" true
+                    "pubkey" pub-hex
+                    "handle" handle
+                    "remote" remote
+                    "sig_remote" sig-remote
+                    "endpoints" verified-eps
+                    "drop_link" drop-link
+                    "uris" (map "layer0" drop-link "layer1" l1-uris "layer2" l2-uri)
+                    "install" (map "layer0" (str "shimu -x ces app install " drop-link)
+                                   "layer1" l1-cmds
+                                   "layer2" l2-cmd))))
+      (when (> (len seed-hint) 0)
+        (set! out (assoc out "seed_hint" seed-hint)))
+      out)))
+
+(defn ces/app-publish! (data-bytes opt-name & opts-arg)
+  ; Publish a .shimu app bundle to Layer 0 /h/<my-pub>/apps/<name>.shimu + Ed25519 .shimu-sig
+  ; with manifest name inference, optional explicit --ep targeting, 30d default TTL,
+  ; post-upload file_stat size verification, pins.json registration, and explicit Layer 0/1/2 coordinates.
+  (let ((o (ces-opts opts-arg))
+        (plain-bytes (if (str? data-bytes) (str/to-bytes data-bytes) data-bytes))
+        (v (_cap-app-publish-validate plain-bytes opt-name o))
+        (app-name (get v "app_name"))
+        (ttl-secs (get v "ttl_secs"))
+        (explicit-ep? (get v "explicit_ep"))
+        (cfg (ces/load-config o))
+        (wallet (ces/ensure-wallet o))
+        (sel (_cap-app-publish-select-peers! v plain-bytes cfg wallet (ces/load-mesh o) o))
+        (target-peers (get sel "peers"))
+        (mesh (get sel "mesh"))
+        (set-mesh! (fn (m) (set! mesh m)))
+        (pub-hex (str/lower (get wallet "pubkey")))
+        (remote (str "/h/" pub-hex "/apps/" app-name ".shimu"))
+        (sig-remote (str remote ".shimu-sig"))
+        (sha (hash/sha256-bytes plain-bytes))
+        (ts (sys/time))
+        (canon (str "SHP1|" pub-hex "|" remote "|" sha "|" ts))
+        (sig-hex (hex/encode-bytes (crypto/ed25519-sign (get wallet "seed") (str/to-bytes canon))))
+        (sig-bytes (str/to-bytes (json/encode (map "v" 1 "author" pub-hex "remote" remote "sha256" sha "ts" ts "sig" sig-hex))))
+        (targets (list)) (sig-targets (list)) (fuel-err ""))
+    (for (pm target-peers)
+      (try
+        (let ((pr (_cap-app-publish-prep-target! pm app-name plain-bytes sig-bytes ttl-secs wallet mesh set-mesh! o)))
+          (set! targets (push targets (get pr "target")))
+          (set! sig-targets (push sig-targets (get pr "sig_target"))))
+        (catch e
+          (if explicit-ep? (error e) (set! fuel-err (to-str e))))))
+    (let ((uploaded (ces-upload-replicas-parallel targets remote plain-bytes wallet mesh o)))
+      (when (= (len uploaded) 0)
+        (error (str "ces/app-publish!: failed to upload " remote
+                    (if (> (str/len fuel-err) 0) (str " (" fuel-err ")") ""))))
+      (let ((sig-targets-ok (list/filter (fn (t) (list/contains? uploaded (get t "endpoint"))) sig-targets))
+            (sig-uploaded (ces-upload-replicas-parallel sig-targets-ok sig-remote sig-bytes wallet (ces/load-mesh o) o))
+            (both (list/filter (fn (ep) (list/contains? sig-uploaded ep)) uploaded)))
+        (when (= (len both) 0)
+          (error (str "ces/app-publish!: failed to upload companion signature " sig-remote)))
+        ; Post-upload verification: confirm both payload and .shimu-sig exist with exact expected sizes!
+        (set! mesh (ces/load-mesh o))
+        (let ((verified-eps (list)))
+          (for (ep both)
+            (let ((fst (ces/file-stat ep remote wallet mesh))
+                  (sst (ces/file-stat ep sig-remote wallet mesh)))
+              (when (and (get fst "ok" false)
+                         (= (ces-to-int (get fst "size" -1) -1) (len plain-bytes))
+                         (get sst "ok" false)
+                         (= (ces-to-int (get sst "size" -1) -1) (len sig-bytes)))
+                (set! verified-eps (push verified-eps ep)))))
+          (when (= (len verified-eps) 0)
+            (error "ces/app-publish!: post-upload verification failed: uploaded app or .shimu-sig not confirmed by file_stat"))
+          (ces-upsert-pin! (map "kind" "app" "remote" remote "sig_remote" sig-remote
+                                "endpoints" verified-eps "size" (len plain-bytes)
+                                "ttl_secs" ttl-secs "created_s" ts "last_topup_s" ts) o)
+          (_cap-app-publish-build-result v plain-bytes sha pub-hex remote sig-remote verified-eps cfg mesh o))))))
+
+; ---- Installed Apps Registry & Relocatable `shimu-<cmd>` Shims ----
+
+(defn ces/load-apps (& opts-arg)
+  (let ((o (ces-opts opts-arg))
+        (p (path/join (ces/state-dir o) "apps.json"))
+        (raw (_ces-read-json-strict p (map))))
+    (if (map? raw) raw (error (str "ces: apps.json must be a JSON object (" p ")")))))
+
+(defn _cap-sh-quote (s)
+  (when (or (not (str? s)) (str/contains? s "\n") (str/contains? s "\r"))
+    (error "ces-cap: path contains forbidden newline"))
+  (str "'" (str/replace s "'" "'\\''") "'"))
+
+(defn _cap-default-cmd-dir ()
+  (let ((home (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (if (> (str/len home) 0)
+      (path/join home ".shimu" "cmd")
+      (path/join (ces/state-dir (map)) "cmd"))))
+
+(defn _cap-file-has-line? (fpath want)
+  (if (or (fs/symlink? fpath) (not (fs/file? fpath)))
+    false
+    (let ((bs (try (fs/read-bytes fpath 0 512) (catch _ (list))))
+          (txt (try (str/from-bytes bs) (catch _ "")))
+          (lines (str/split (str/replace txt "\r\n" "\n") "\n"))
+          (hit false) (i 0))
+      (while (and (< i (len lines)) (not hit))
+        (when (= (nth lines i) want) (set! hit true))
+        (set! i (+ i 1)))
+      hit)))
+
+(defn _cap-shim-has-marker? (shim-path cmd-name)
+  (_cap-file-has-line? shim-path (str CES_APP_SHIM_TAG_PREFIX cmd-name)))
+
+(defn _cap-cmd-has-marker? (cmd-path cmd-name)
+  (_cap-file-has-line? cmd-path (str CES_APP_CMD_TAG_PREFIX cmd-name)))
+
+(defn _cap-build-cmd-script (cmd-name man o)
+  (let ((title (if (map? man) (ces-str (get man "title" "")) ""))
+        (desc  (if (map? man) (ces-str (get man "description" "")) ""))
+        (desc-line (ces/safe-text
+                     (cond
+                       ((and (> (str/len title) 0) (> (str/len desc) 0)) (str title " - " desc))
+                       ((> (str/len title) 0) title)
+                       ((> (str/len desc) 0) desc)
+                       (else (str "Installed CES app '" cmd-name "'")))
+                     true))
+        (explicit-sd (ces-str (get o "state_dir" "")))
+        (sd-expr (if (> (str/len explicit-sd) 0)
+                   (str "(list \"--state-dir\" " (json/encode (_cap-canon-path explicit-sd))
+                        " \"app\" \"run\" \"--installed\" " (json/encode cmd-name) " \"--\")")
+                   (str "(list \"app\" \"run\" \"--installed\" " (json/encode cmd-name) " \"--\")"))))
+    (str "#!/usr/bin/env shimu\n"
+         CES_APP_CMD_TAG_PREFIX cmd-name "\n"
+         "; desc: " desc-line "\n"
+         "(def CES_CLI_LIB_ONLY true)\n"
+         "(load (path/join (sys/home) \"base\" \"lib\" \"ces\" \"cli.shimu\"))\n"
+         "(let ((rc (try\n"
+         "            (let ((r (ces-cli-main (concat " sd-expr " (sys/args)))))\n"
+         "              (try (ces/rpc-close!) (catch _ nil))\n"
+         "              r)\n"
+         "            (catch e\n"
+         "              (try (ces/rpc-close!) (catch _ nil))\n"
+         "              (error e)))))\n"
+         "  (when (and (int? rc) (not (= rc 0))) (sys/exit rc)))\n")))
+
+(defn _cap-build-shim-script (cmd-name bin-dir o)
+  (let ((shimu-root (_cap-canon-path (path/dirname (path/dirname (path/dirname _CES_LIB_DIR)))))
+        (shimu-cmd  (let ((c1 (path/join shimu-root "shimu.cmd"))
+                          (c2 (path/join (path/dirname (ces-shimu-bin)) "shimu.cmd")))
+                      (if (fs/file? c1) c1 c2)))
+        (same-dir?  (fs/file? (path/join bin-dir "shimu.cmd")))
+        (explicit-sd (ces-str (get o "state_dir" "")))
+        (sd-args (if (> (str/len explicit-sd) 0)
+                   (str "--state-dir " (_cap-sh-quote (_cap-canon-path explicit-sd)) " ")
+                   ""))
+        (lines (list
+                 "#!/bin/sh"
+                 (str CES_APP_SHIM_TAG_PREFIX cmd-name)
+                 "_d=${0%/*}; [ \"$_d\" = \"$0\" ] && _d=."
+                 "_d=$(CDPATH= cd -- \"$_d\" 2>/dev/null && pwd || printf '%s' \"$_d\")"
+                 "_h=$_d"
+                 "if [ ! -f \"$_h/base/lib/ces/cli.shimu\" ]; then"
+                 "  case $_h in */bin) _p=${_h%/bin}; [ -z \"$_p\" ] && _p=/; [ \"$_p\" = \"/\" ] && _h=/share/shimu || _h=\"$_p/share/shimu\" ;; esac"
+                 "fi")))
+    (if same-dir?
+      (set! lines (push lines (str "exec /bin/sh \"$_d/shimu.cmd\" \"$_h/base/lib/ces/cli.shimu\" "
+                                   sd-args "app run --installed " cmd-name " -- \"$@\"")))
+      (set! lines (concat lines (list
+                    "_c=\"$_d/shimu.cmd\""
+                    (str "if [ ! -f \"$_c\" ]; then _c=" (_cap-sh-quote shimu-cmd) "; fi")
+                    (str "if [ ! -f \"$_h/base/lib/ces/cli.shimu\" ]; then _h=" (_cap-sh-quote shimu-root) "; fi")
+                    (str "exec /bin/sh \"$_c\" \"$_h/base/lib/ces/cli.shimu\" "
+                         sd-args "app run --installed " cmd-name " -- \"$@\"")))))
+    (str (str/join lines "\n") "\n")))
+
+(defn ces/app-get-installed (cmd-name & opts-arg)
+  (let ((o (ces-opts opts-arg)))
+    (when (not (cap-valid-app-name? cmd-name))
+      (error (str "ces/app-get-installed: invalid app command name '" cmd-name "'")))
+    (let ((apps (ces/load-apps o))
+          (rec (get apps cmd-name nil))
+          (ipath (path/join (ces/state-dir o) "installed-apps" (str cmd-name ".shimu"))))
+      (when (not (map? rec))
+        (error (str "ces/app-get-installed: app '" cmd-name "' is not installed")))
+      (when (not (fs/file? ipath))
+        (error (str "ces/app-get-installed: installed bundle missing at " ipath)))
+      (let ((got-bs (fs/read-bytes ipath 0 (+ CES_APP_MAX_BYTES 1))))
+        (when (> (len got-bs) CES_APP_MAX_BYTES)
+          (error (str "ces/app-get-installed: installed app '" cmd-name "' exceeds " CES_APP_MAX_BYTES " byte cap")))
+        (let ((got-sha (hash/sha256-bytes got-bs))
+              (want-sha (str/lower (ces-str (get rec "sha256" "")))))
+          (when (and (> (str/len want-sha) 0) (not (= got-sha want-sha)))
+            (error (str "ces/app-get-installed: SHA-256 mismatch for installed app '" cmd-name "' (reinstall required)")))
+          (map "cmd" cmd-name "path" ipath "rec" rec "sha256" got-sha))))))
+
+(defn ces/app-install! (source-info raw-cmd-name & opts-arg)
+  ; Atomically install an app bundle into <state_dir>/installed-apps/<cmd>.shimu,
+  ; persist apps.json under state.lock, and emit relocatable `shimu-<cmd>` shim (0755).
+  (let ((o (ces-opts opts-arg))
+        (bytes (get source-info "bytes" nil))
+        (source (ces-str (get source-info "source" ""))))
+    (when (or (not (list? bytes)) (= (len bytes) 0))
+      (error "ces/app-install!: app bytes must not be empty"))
+    (when (> (len bytes) CES_APP_MAX_BYTES)
+      (error (str "ces/app-install!: app exceeds " CES_APP_MAX_BYTES " byte cap (" (len bytes) " bytes)")))
+    (when (list/contains? bytes 0)
+      (error "ces/app-install!: app bundle contains forbidden NUL byte"))
+    (let ((insp (ces/inspect-app-bytes bytes)))
+      (when (and (get insp "is_bundle" false) (not (nil? (get insp "error" nil))))
+        (error (str "ces/app-install!: invalid app manifest: " (get insp "error"))))
+    (let ((man (get insp "manifest" nil))
+          (source-kind
+            (let ((sk (ces-str (get source-info "source_kind" (get source-info "kind" "")))))
+              (cond
+                ((or (= sk "https") (str/starts-with? (str/lower source) "https://")) "https")
+                ((or (= sk "ces") (= sk "remote") (str/starts-with? source "@") (str/starts-with? source "ces:d1:")) "ces")
+                ((= sk "local") "local")
+                (else "local"))))
+          (derived-app
+            (let ((pid (ces/parse-id source (map "allow_private" true)))
+                  (from-pid (if (and (get pid "ok" false) (> (str/len (get pid "rest" "")) 0))
+                              (let ((bn (path/basename (get pid "rest")))
+                                    (cand (if (str/ends-with? bn ".shimu") (str/slice bn 0 (- (str/len bn) 6)) bn)))
+                                (if (cap-valid-app-name? cand) cand ""))
+                              "")))
+              (if (> (str/len from-pid) 0)
+                from-pid
+                (let ((hn (ces-str (get source-info "name" ""))))
+                  (if (> (str/len hn) 0)
+                    (let ((bn (path/basename hn))
+                          (cand (if (str/ends-with? bn ".shimu") (str/slice bn 0 (- (str/len bn) 6)) bn)))
+                      (if (cap-valid-app-name? cand) cand ""))
+                    "")))))
+          (cmd-name (cond
+                      ((and (str? raw-cmd-name) (> (str/len (str/trim raw-cmd-name)) 0))
+                       (str/trim raw-cmd-name))
+                      ((and (map? man) (> (str/len (ces-str (get man "name" ""))) 0))
+                       (ces-str (get man "name" "")))
+                      (else derived-app))))
+      (when (= cmd-name "")
+        (error "ces/app-install!: command name required (or provide a shimu-ces-app/v1 bundle with manifest.name)"))
+      (when (not (cap-valid-app-name? cmd-name))
+        (error (str "ces/app-install!: invalid command name '" cmd-name "' (must match ^[a-z0-9][a-z0-9-]{0,31}$)")))
+      (when (ces-cap/reserved-cmd? cmd-name)
+        (error (str "ces/app-install!: refusing reserved command name '" cmd-name "'")))
+      (let ((max-spend (if (has? o "max_spend")
+                         (ces-cap/parse-amount (get o "max_spend"))
+                         CES_CAP_DEFAULT_MAX_SPEND))
+            (explicit-bd (ces-str (get o "bin_dir" "")))
+            (explicit-cd (ces-str (get o "cmd_dir" "")))
+            (use-shim?   (> (str/len explicit-bd) 0))
+            (use-cmd?    (or (not use-shim?) (> (str/len explicit-cd) 0)))
+            (cmd-dir     (if (> (str/len explicit-cd) 0) explicit-cd (_cap-default-cmd-dir)))
+            (cmd-path    (if use-cmd? (path/join cmd-dir (str cmd-name ".shimu")) ""))
+            (bin-dir     (if use-shim? explicit-bd ""))
+            (shim-path   (if use-shim? (path/join bin-dir (str "shimu-" cmd-name)) ""))
+            (inst-dir (path/join (ces/state-dir o) "installed-apps"))
+            (inst-path (path/join inst-dir (str cmd-name ".shimu")))
+            (sha (hash/sha256-bytes bytes)))
+        (when (and use-cmd?
+                   (or (fs/exists? cmd-path) (fs/symlink? cmd-path))
+                   (not (_cap-cmd-has-marker? cmd-path cmd-name)))
+          (error (str "ces/app-install!: refusing to overwrite foreign file at " cmd-path)))
+        (when (and use-shim?
+                   (or (fs/exists? shim-path) (fs/symlink? shim-path))
+                   (not (_cap-shim-has-marker? shim-path cmd-name)))
+          (error (str "ces/app-install!: refusing to overwrite foreign file at " shim-path)))
+        (fs/mkdir inst-dir)
+        (try (fs/chmod inst-dir 448) (catch _ nil))
+        (fs/write-bytes-atomic inst-path bytes "0600")
+        (when use-cmd?
+          (fs/mkdir cmd-dir)
+          (fs/write-atomic cmd-path (_cap-build-cmd-script cmd-name man o) "0755"))
+        (when use-shim?
+          (fs/mkdir bin-dir)
+          (fs/write-atomic shim-path (_cap-build-shim-script cmd-name bin-dir o) "0755"))
+        (let ((rec (map "cmd" cmd-name
+                        "source" source
+                        "source_kind" source-kind
+                        "sha256" sha
+                        "is_bundle" (get insp "is_bundle" false)
+                        "manifest" man
+                        "capabilities" (get insp "capabilities" (list))
+                        "max_spend" max-spend
+                        "cmd_dir"  (if use-cmd? (_cap-canon-path cmd-dir) "")
+                        "cmd_path" (if use-cmd? (_cap-canon-path cmd-path) "")
+                        "bin_dir"  (if use-shim? (_cap-canon-path bin-dir) "")
+                        "shim_path" (if use-shim? (_cap-canon-path shim-path) "")
+                        "installed_s" (sys/time))))
+          (ces-update-json! "apps.json" (map) (fn (a) (assoc (if (map? a) a (map)) cmd-name rec)) o)
+          (assoc rec "ok" true "bundle_path" inst-path)))))))
+
+(defn ces/app-uninstall! (cmd-name & opts-arg)
+  (let ((o (ces-opts opts-arg)))
+    (when (not (cap-valid-app-name? cmd-name))
+      (error (str "ces/app-uninstall!: invalid command name '" cmd-name "'")))
+    (let ((apps (ces/load-apps o))
+          (rec (get apps cmd-name nil))
+          (explicit-bd (ces-str (get o "bin_dir" "")))
+          (explicit-cd (ces-str (get o "cmd_dir" "")))
+          (cmd-path (cond
+                      ((> (str/len explicit-cd) 0) (path/join explicit-cd (str cmd-name ".shimu")))
+                      ((and (map? rec) (> (str/len (ces-str (get rec "cmd_path" ""))) 0)) (get rec "cmd_path"))
+                      ((= (str/len explicit-bd) 0) (path/join (_cap-default-cmd-dir) (str cmd-name ".shimu")))
+                      (else "")))
+          (shim-path (cond
+                       ((> (str/len explicit-bd) 0) (path/join explicit-bd (str "shimu-" cmd-name)))
+                       ((and (map? rec) (> (str/len (ces-str (get rec "shim_path" ""))) 0)) (get rec "shim_path"))
+                       (else "")))
+          (inst-path (path/join (ces/state-dir o) "installed-apps" (str cmd-name ".shimu")))
+          (cmd-exists  (and (> (str/len cmd-path) 0) (or (fs/exists? cmd-path) (fs/symlink? cmd-path))))
+          (shim-exists (and (> (str/len shim-path) 0) (or (fs/exists? shim-path) (fs/symlink? shim-path))))
+          (cmd-removed false)
+          (shim-removed false)
+          (cmd-refused false)
+          (shim-refused false)
+          (had-app (or (map? rec) (fs/file? inst-path))))
+      (when cmd-exists
+        (if (_cap-cmd-has-marker? cmd-path cmd-name)
+          (do (fs/rm cmd-path) (set! cmd-removed true))
+          (set! cmd-refused true)))
+      (when shim-exists
+        (if (_cap-shim-has-marker? shim-path cmd-name)
+          (do (fs/rm shim-path) (set! shim-removed true))
+          (set! shim-refused true)))
+      (when (fs/file? inst-path)
+        (fs/rm inst-path))
+      (when (map? rec)
+        (ces-update-json! "apps.json" (map) (fn (a) (dissoc (if (map? a) a (map)) cmd-name)) o))
+      (when cmd-refused
+        (error (str "ces/app-uninstall!: refusing to delete foreign file at " cmd-path
+                    " (missing '" CES_APP_CMD_TAG_PREFIX cmd-name "' marker)")))
+      (when shim-refused
+        (error (str "ces/app-uninstall!: refusing to delete foreign file at " shim-path
+                    " (missing '" CES_APP_SHIM_TAG_PREFIX cmd-name "' marker)")))
+      (map "ok" (or had-app cmd-removed shim-removed)
+           "cmd" cmd-name
+           "removed_app" had-app
+           "cmd_removed" cmd-removed
+           "cmd_path" cmd-path
+           "shim_removed" shim-removed
+           "shim_path" shim-path))))
+
+(defn ces/app-list (& opts-arg)
+  (let ((o (ces-opts opts-arg))
+        (apps (ces/load-apps o))
+        (ks (list/sort (keys apps)))
+        (out (list)) (i 0))
+    (while (< i (len ks))
+      (let ((k (nth ks i)) (rec (get apps k)))
+        (when (map? rec)
+          (let ((man (get rec "manifest" nil)))
+            (set! out (push out (map "cmd" (ces-str (get rec "cmd" k) k)
+                                     "version" (if (map? man) (ces-str (get man "version" "")) "")
+                                     "title" (if (map? man) (ces-str (get man "title" "")) "")
+                                     "sha256" (ces-str (get rec "sha256" ""))
+                                     "max_spend" (ces-to-int (get rec "max_spend" CES_CAP_DEFAULT_MAX_SPEND) CES_CAP_DEFAULT_MAX_SPEND)
+                                     "capabilities" (ces-list (get rec "capabilities" (list)))
+                                     "source" (ces-str (get rec "source" ""))
+                                     "source_kind" (ces-str (get rec "source_kind" ""))
+                                     "shim_path" (ces-str (get rec "shim_path" ""))
+                                     "installed_s" (ces-to-int (get rec "installed_s" 0) 0)))))))
+      (set! i (+ i 1)))
+    out))
+
+; ---- App SDK Bundle Packer (`ces/app-pack!`) ----
+
+(defn _cap-pack-rel-path! (base-dir rel label)
+  (when (or (not (str? rel)) (= (str/len (str/trim rel)) 0))
+    (error (str "ces/app-pack!: invalid relative path for " label)))
+  (let ((r (str/trim rel)))
+    (when (or (str/starts-with? r "/") (str/starts-with? r "\\")
+              (str/contains? r "\\"))
+      (error (str "ces/app-pack!: path for " label " must be relative inside source dir: '" r "'")))
+    (let ((segs (str/split r "/")) (i 0))
+      (while (< i (len segs))
+        (let ((s (nth segs i)))
+          (when (or (= s "..") (= s ""))
+            (error (str "ces/app-pack!: unsafe path segment in " label ": '" r "'"))))
+        (set! i (+ i 1))))
+    (path/join base-dir r)))
+
+(defn _cap-pack-walk-assets (root-dir rel-prefix out-acc)
+  (let ((cur-dir (if (> (str/len rel-prefix) 0) (path/join root-dir rel-prefix) root-dir))
+        (entries (list/sort (fs/list cur-dir)))
+        (out out-acc) (i 0))
+    (while (< i (len entries))
+      (let ((nm (nth entries i)))
+        (when (and (str? nm) (> (str/len nm) 0) (not (str/starts-with? nm ".")))
+          (let ((sub-rel (if (> (str/len rel-prefix) 0) (str rel-prefix "/" nm) nm))
+                (full (path/join cur-dir nm)))
+            (if (fs/dir? full)
+              (set! out (_cap-pack-walk-assets root-dir sub-rel out))
+              (when (fs/file? full)
+                (set! out (push out (map "rel" sub-rel "path" full))))))))
+      (set! i (+ i 1)))
+    out))
+
+(defn _cap-pack-b64-lisp (bs indent)
+  (let ((b64 (b64/encode-bytes bs))
+        (n (str/len b64))
+        (lines (list)) (pos 0))
+    (while (< pos n)
+      (let ((end (min n (+ pos 76))))
+        (set! lines (push lines (str indent "\"" (str/slice b64 pos end) "\""))))
+      (set! pos (+ pos 76)))
+    (if (= (len lines) 0)
+      (str indent "\"\"")
+      (str/join lines "\n"))))
+
+(defn _cap-pack-lisp-val (v indent)
+  (cond
+    ((nil? v) "nil")
+    ((bool? v) (if v "true" "false"))
+    ((int? v) (to-str v))
+    ((str? v) (json/encode v))
+    ((list? v)
+     (let ((parts (list)) (i 0))
+       (while (< i (len v))
+         (set! parts (push parts (_cap-pack-lisp-val (nth v i) indent)))
+         (set! i (+ i 1)))
+       (str "(list" (if (> (len parts) 0) (str " " (str/join parts " ")) "") ")")))
+    ((map? v)
+     (let ((ks (list/sort (keys v)))
+           (sub-ind (str indent "  "))
+           (lines (list)) (i 0))
+       (while (< i (len ks))
+         (let ((k (nth ks i)))
+           (set! lines (push lines (str sub-ind (json/encode (to-str k)) " " (_cap-pack-lisp-val (get v k) sub-ind)))))
+         (set! i (+ i 1)))
+       (if (= (len lines) 0)
+         "(map)"
+         (str "(map\n" (str/join lines "\n") "\n" indent ")"))))
+    (else (json/encode (to-str v)))))
+
+(defn ces/app-pack! (src-dir & opts-arg)
+  ; Pack a structured CES app source directory (<src-dir>/app.json + client + optional server/shared_services/web)
+  ; into a single reproducible shimu-ces-app/v1 bundle file. Pure Shimu, zero external pack scripts.
+  (let ((o (ces-opts opts-arg))
+        (dir (if (str? src-dir) (str/trim src-dir) "")))
+    (when (or (= dir "") (not (fs/dir? dir)))
+      (error (str "ces/app-pack!: source directory not found: '" dir "'")))
+    (let ((spec-path (path/join dir "app.json")))
+      (when (not (fs/file? spec-path))
+        (error (str "ces/app-pack!: missing app.json in '" dir "'")))
+      (let ((spec (ces-parse-json-safe (fs/read spec-path))))
+        (when (not (map? spec))
+          (error (str "ces/app-pack!: invalid JSON object in " spec-path)))
+        (let ((name (ces-str (get spec "name" "") ""))
+              (title (ces-str (get spec "title" name) name))
+              (version (ces-str (get spec "version" "0.1.0") "0.1.0"))
+              (desc (ces-str (get spec "description" "") ""))
+              (client-rel (ces-str (get spec "client" "client.shimu") "client.shimu"))
+              (server-rel (ces-str (get spec "server" "") ""))
+              (assets-rel (ces-str (get spec "assets_dir" "") ""))
+              (shared-spec (get spec "shared_services" nil))
+              (svc-spec (get spec "service" nil))
+              (raw-caps (ces-list (get spec "capabilities" (list)))))
+          (when (not (cap-valid-app-name? name))
+            (error (str "ces/app-pack!: invalid app name '" name "' (1..32 lowercase [a-z0-9_-])")))
+          (let ((client-path (_cap-pack-rel-path! dir client-rel "client")))
+            (when (not (fs/file? client-path))
+              (error (str "ces/app-pack!: client source not found: " client-path)))
+            (let ((client-src (fs/read client-path))
+                  (caps (list))
+                  (server-bs nil) (server-sha "") (server-bytes 0)
+                  (shared-b64 (map)) (shared-meta (map))
+                  (assets (list)) (total-asset-bytes 0)
+                  (out-opt (ces-str (get o "output" "") ""))
+                  (out-path (if (> (str/len out-opt) 0) out-opt (path/join dir (str name ".shimu")))))
+              ; Copy base capabilities (deduped)
+              (let ((ci 0))
+                (while (< ci (len raw-caps))
+                  (let ((c (ces-str (nth raw-caps ci) "")))
+                    (when (and (> (str/len c) 0) (not (list/contains? caps c)))
+                      (set! caps (push caps c))))
+                  (set! ci (+ ci 1))))
+              ; Optional personal CES Lua server
+              (when (> (str/len server-rel) 0)
+                (let ((sp (_cap-pack-rel-path! dir server-rel "server")))
+                  (when (not (fs/file? sp))
+                    (error (str "ces/app-pack!: server Lua file not found: " sp)))
+                  (set! server-bs (fs/read-bytes sp))
+                  (set! server-bytes (len server-bs))
+                  (when (> server-bytes CES_CAP_MAX_LUA_BYTES)
+                    (error (str "ces/app-pack!: server Lua (" server-bytes " bytes) exceeds " CES_CAP_MAX_LUA_BYTES " byte cap")))
+                  (set! server-sha (hash/sha256-bytes server-bs))))
+              ; Optional code-pinned shared CES Lua services
+              (when (map? shared-spec)
+                (let ((sks (list/sort (keys shared-spec))) (si 0))
+                  (while (< si (len sks))
+                    (let ((sid (nth sks si))
+                          (srel (ces-str (get shared-spec sid "") "")))
+                      (when (not (cap-valid-app-name? sid))
+                        (error (str "ces/app-pack!: invalid shared service id '" sid "'")))
+                      (let ((sp (_cap-pack-rel-path! dir srel (str "shared_services." sid))))
+                        (when (not (fs/file? sp))
+                          (error (str "ces/app-pack!: shared service Lua file not found: " sp)))
+                        (let ((sbs (fs/read-bytes sp))
+                              (sbytes (len sbs))
+                              (ssha (hash/sha256-bytes sbs))
+                              (scap (str "shared-service:" ssha)))
+                          (when (> sbytes CES_CAP_MAX_LUA_BYTES)
+                            (error (str "ces/app-pack!: shared service '" sid "' (" sbytes " bytes) exceeds " CES_CAP_MAX_LUA_BYTES " byte cap")))
+                          (set! shared-b64 (assoc shared-b64 sid sbs))
+                          (set! shared-meta (assoc shared-meta sid (map "sha256" ssha "bytes" sbytes)))
+                          (when (not (list/contains? caps scap))
+                            (set! caps (push caps scap))))))
+                    (set! si (+ si 1)))))
+              ; Optional browser webapp assets directory
+              (when (> (str/len assets-rel) 0)
+                (let ((adir (_cap-pack-rel-path! dir assets-rel "assets_dir")))
+                  (when (not (fs/dir? adir))
+                    (error (str "ces/app-pack!: assets_dir not found: " adir)))
+                  (let ((found (_cap-pack-walk-assets adir "" (list))) (ai 0))
+                    (when (> (len found) CES_CAP_WEBAPP_MAX_ASSETS)
+                      (error (str "ces/app-pack!: too many webapp assets (" (len found) " > " CES_CAP_WEBAPP_MAX_ASSETS ")")))
+                    (while (< ai (len found))
+                      (let ((item (nth found ai))
+                            (abs-bs (fs/read-bytes (get item "path")))
+                            (asz (len abs-bs)))
+                        (when (> asz CES_CAP_WEBAPP_MAX_ASSET_ONE)
+                          (error (str "ces/app-pack!: asset '" (get item "rel") "' (" asz " bytes) exceeds " CES_CAP_WEBAPP_MAX_ASSET_ONE " byte cap")))
+                        (set! total-asset-bytes (+ total-asset-bytes asz))
+                        (when (> total-asset-bytes CES_CAP_WEBAPP_MAX_ASSET_TOTAL)
+                          (error (str "ces/app-pack!: total webapp assets exceed " CES_CAP_WEBAPP_MAX_ASSET_TOTAL " byte cap")))
+                        (set! assets (push assets (map "rel" (get item "rel") "bytes" abs-bs))))
+                      (set! ai (+ ai 1))))))
+              ; Build manifest header (strict shimu-ces-app/v1 schema) & runtime APP_MANIFEST
+              (let ((hdr-man (map "format" CES_APP_BUNDLE_FORMAT
+                                  "name" name
+                                  "title" title
+                                  "version" version
+                                  "description" desc
+                                  "capabilities" caps)))
+                (when (> (str/len server-sha) 0)
+                  (set! hdr-man (assoc hdr-man "server_sha256" server-sha "server_bytes" server-bytes)))
+                (when (map? svc-spec)
+                  (set! hdr-man (assoc hdr-man "service" svc-spec)))
+                (when (list? (get spec "detach_commands" nil))
+                  (set! hdr-man (assoc hdr-man "detach_commands" (get spec "detach_commands"))))
+                (let ((rt-man hdr-man))
+                  (when (> (len (keys shared-meta)) 0)
+                    (set! rt-man (assoc rt-man "shared_services" shared-meta))
+                    (let ((sks (list/sort (keys shared-meta))) (si 0))
+                      (while (< si (len sks))
+                        (let ((sid (nth sks si)))
+                          (set! rt-man (assoc rt-man (str sid "_sha256") (get (get shared-meta sid) "sha256"))))
+                        (set! si (+ si 1)))))
+                  ; Assemble deterministic single-file bundle
+                  (let ((parts (list
+                                 "#!/usr/bin/env shimu"
+                                 CES_APP_BUNDLE_MARKER
+                                 (str CES_APP_MANIFEST_PREFIX " " (json/encode hdr-man))
+                                 ""
+                                 (str "(def APP_MANIFEST " (_cap-pack-lisp-val rt-man "") ")")
+                                 "")))
+                    (when (not (nil? server-bs))
+                      (set! parts (push parts (str "(def _APP_SERVER_LUA_B64 (str\n" (_cap-pack-b64-lisp server-bs "  ") "\n))")))
+                      (set! parts (push parts ""))
+                      (set! parts (push parts "(defn app/server-bytes ()\n  (let ((bs (b64/decode-bytes _APP_SERVER_LUA_B64)))\n    (when (not (= (hash/sha256-bytes bs) (get APP_MANIFEST \"server_sha256\")))\n      (error \"shimu-ces-app: embedded server_sha256 mismatch\"))\n    bs))"))
+                      (set! parts (push parts ""))
+                      (set! parts (push parts "(defn app/server-spec (& rest)\n  (let ((overrides (if (and (> (len rest) 0) (map? (nth rest 0))) (nth rest 0) (map)))\n        (svc (get APP_MANIFEST \"service\" (map)))\n        (spec (map)))\n    (for (k (keys svc)) (set! spec (assoc spec k (get svc k))))\n    (set! spec (assoc spec \"source\" (app/server-bytes) \"sha256\" (get APP_MANIFEST \"server_sha256\")))\n    (for (k (keys overrides)) (set! spec (assoc spec k (get overrides k))))\n    spec))"))
+                      (set! parts (push parts "")))
+                    (when (> (len (keys shared-b64)) 0)
+                      (let ((sks (list/sort (keys shared-b64)))
+                            (map-entries (list)) (si 0))
+                        (while (< si (len sks))
+                          (let ((sid (nth sks si)))
+                            (set! map-entries (push map-entries
+                              (str "  " (json/encode sid) " (str\n" (_cap-pack-b64-lisp (get shared-b64 sid) "    ") "\n  )"))))
+                          (set! si (+ si 1)))
+                        (set! parts (push parts (str "(def _APP_SHARED_SERVICES (map\n" (str/join map-entries "\n") "\n))")))
+                        (set! parts (push parts ""))
+                        (set! parts (push parts "(defn app/shared-service-b64 (id)\n  (let ((raw (get _APP_SHARED_SERVICES id nil)))\n    (when (nil? raw) (error (str \"shimu-ces-app: shared service not found: \" id)))\n    raw))"))
+                        (set! parts (push parts ""))
+                        (set! parts (push parts "(defn app/shared-service-sha256 (id)\n  (get (get (get APP_MANIFEST \"shared_services\" (map)) id (map)) \"sha256\" \"\"))"))
+                        (set! parts (push parts ""))
+                        (set! parts (push parts "(defn app/shared-service-bytes (id)\n  (let ((bs (b64/decode-bytes (app/shared-service-b64 id)))\n        (want (app/shared-service-sha256 id)))\n    (when (and (> (str/len want) 0) (not (= (hash/sha256-bytes bs) want)))\n      (error (str \"shimu-ces-app: embedded shared service sha256 mismatch: \" id)))\n    bs))"))
+                        (set! parts (push parts ""))))
+                    (set! parts (push parts "(def _APP_IPC_SEQ 0)\n(defn app/ipc (method params & rest)\n  (when (not (ipc/available?))\n    (error \"shimu-ces-app: requires shimu-ces capability broker (run via shimu -x ces app run or installed command)\"))\n  (set! _APP_IPC_SEQ (+ _APP_IPC_SEQ 1))\n  (let ((id _APP_IPC_SEQ)\n        (to (if (and (> (len rest) 0) (not (nil? (first rest)))) (first rest) 120000))\n        (req (json/encode (map \"jsonrpc\" \"2.0\" \"id\" id \"method\" method \"params\" (if (nil? params) (map) params))))\n        (dl (if (> to 0) (+ (sys/mono-ms) to) 0)))\n    (ipc/write (str req \"\\n\") 5000)\n    (while true\n      (let ((rem (if (> to 0) (max 1 (- dl (sys/mono-ms))) 0))\n            (line (ipc/read-line rem)))\n        (when (nil? line) (error \"shimu-ces-app: broker closed IPC channel\"))\n        (let ((resp (json/parse line))\n              (rid (if (map? resp) (get resp \"id\" nil) nil))\n              (has-err (and (map? resp) (has? resp \"error\") (not (nil? (get resp \"error\" nil))))))\n          (cond\n            ((or (not (map? resp)) (not (= (get resp \"jsonrpc\" \"\") \"2.0\")))\n             (error (str \"shimu-ces-app \" method \": malformed JSON-RPC 2.0 response\")))\n            ((= rid id)\n             (cond\n               (has-err (error (str \"shimu-ces-app \" method \": \" (get (get resp \"error\" (map)) \"message\" \"failed\"))))\n               ((has? resp \"result\") (return (get resp \"result\")))\n               (else (error (str \"shimu-ces-app \" method \": JSON-RPC 2.0 response missing result\")))))\n            ((and (nil? rid) has-err)\n             (error (str \"shimu-ces-app \" method \": \" (get (get resp \"error\" (map)) \"message\" \"failed\"))))\n            ((nil? rid)\n             (error (str \"shimu-ces-app \" method \": JSON-RPC 2.0 response id mismatch\")))\n            (else\n             (when (and (> to 0) (>= (sys/mono-ms) dl))\n               (error (str \"shimu-ces-app \" method \": timed out waiting for matching JSON-RPC 2.0 response\"))))))))))"))
+                    (set! parts (push parts ""))
+                    (when (> (len assets) 0)
+                      (let ((a-entries (list)) (ai 0))
+                        (while (< ai (len assets))
+                          (let ((it (nth assets ai)))
+                            (set! a-entries (push a-entries
+                              (str "  " (json/encode (get it "rel")) " (str\n" (_cap-pack-b64-lisp (get it "bytes") "    ") "\n  )"))))
+                          (set! ai (+ ai 1)))
+                        (set! parts (push parts (str "(def _APP_CLIENT_ASSETS (map\n" (str/join a-entries "\n") "\n))")))
+                        (set! parts (push parts ""))
+                        (set! parts (push parts "(defn app/client-asset-bytes (name)\n  (let ((key (if (str/starts-with? name \"/\") (str/slice name 1 (str/len name)) name))\n        (raw (get _APP_CLIENT_ASSETS key nil)))\n    (when (nil? raw)\n      (error (str \"shimu-ces-app: client asset not found: \" name)))\n    (b64/decode-bytes raw)))"))
+                        (set! parts (push parts ""))
+                        (set! parts (push parts "(defn app/client-asset (name)\n  (str/from-bytes (app/client-asset-bytes name)))"))
+                        (set! parts (push parts ""))))
+                    (set! parts (push parts client-src))
+                    (let ((bundle (str/join parts "\n"))
+                          (b-bytes (str/len bundle)))
+                      (when (> b-bytes CES_APP_MAX_BYTES)
+                        (error (str "ces/app-pack!: packed bundle (" b-bytes " bytes) exceeds " CES_APP_MAX_BYTES " byte cap")))
+                      (let ((pdir (path/dirname out-path)))
+                        (when (and (> (str/len pdir) 0) (not (fs/dir? pdir)))
+                          (fs/mkdir pdir)))
+                      (fs/write-atomic out-path bundle "0755")
+                      (try (fs/chmod out-path 493) (catch _ nil))
+                      (let ((insp (ces/inspect-app-file out-path)))
+                        (when (or (not (get insp "is_bundle" false)) (not (nil? (get insp "error" nil))))
+                          (error (str "ces/app-pack!: packed bundle failed self-inspection: " (get insp "error" "invalid bundle"))))
+                        (map "ok" true
+                             "output" out-path
+                             "name" name
+                             "version" version
+                             "bytes" b-bytes
+                             "sha256" (hash/sha256-bytes (fs/read-bytes out-path))
+                             "server_sha256" server-sha
+                             "shared_services" shared-meta
+                             "assets_count" (len assets)
+                             "capabilities" caps)))))))))))))

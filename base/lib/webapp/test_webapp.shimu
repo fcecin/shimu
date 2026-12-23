@@ -1,0 +1,455 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lib/webapp/test_webapp.shimu — Self-Test for base/lib/webapp/ + websrv
+;
+; Covers:
+;   1. Standalone webapp/app E2E: /shimu.js public asset, SYNC barrier, RPC
+;      call/reply, async webapp/later + webapp/reply!, server-push webapp/emit!,
+;      streaming POST /upload -> upload handler, dynamic webapp/asset!,
+;      error isolation, port-scoped cookie, single-use /auth, strict Origin.
+;   2. Portable detached launch (webapp/main):
+;      - `shimu app.shimu --no-open` returns immediately with READY URL (no hang)
+;      - Immediate HTTP fetch of URL succeeds (proving SYNC before READY)
+;      - Plain-process registry (~/.shimu/run isolated run_dir): ps, idempotent
+;        reopen, stop, dead-PID auto-pruning.
+;      - Early crash before READY returns non-zero exit code + stderr + 0 orphans.
+;   3. Fast <50ms Ctrl-C (SIGINT) under --fg.
+;   4. Broker shell CSP & sandbox invariants: POLICY, PREFIX_POLICY (incl. 404),
+;      public CORS headers on /a/<T>/ and /shimu.js, zero innerHTML in shell.js.
+; ============================================================================
+
+(import "./webapp.shimu" "webapp")
+(import "../proc/proc.shimu" "reg")
+
+(def PASS 0)
+(def FAIL 0)
+(defn check (label cond)
+  (if cond
+    (set! PASS (+ PASS 1))
+    (do (set! FAIL (+ FAIL 1)) (eprintln (str "FAIL: " label)))))
+
+(def HAS_CC (or (not (nil? (sys/which "cc")))
+                (not (nil? (sys/which "gcc")))
+                (not (nil? (sys/which "clang")))
+                (not (nil? (sys/which "cl")))))
+
+(def PY (cond ((not (nil? (sys/which "python3"))) (sys/which "python3"))
+              ((not (nil? (sys/which "python")))  (sys/which "python"))
+              (else nil)))
+
+; ---- 1. Browser SDK Static Security Invariants -----------------------------
+
+(let ((sdk (webapp/sdk-js)))
+  (check "webapp/sdk-js returns non-empty /shimu.js browser SDK"
+         (and (str? sdk) (> (str/len sdk) 500) (str/contains? sdk "window.shimu")))
+  (check "shimu.js has zero .innerHTML assignments"
+         (not (str/contains? sdk ".innerHTML")))
+  (check "shimu.js brokered upload transfers ArrayBuffer across OOPIF boundary"
+         (and (str/contains? sdk "arrayBuffer") (str/contains? sdk "bytes: buf") (str/contains? sdk "[buf]"))))
+
+; ---- 2. Standalone webapp/app Full E2E (RPC, async later, emit, upload) ----
+
+(when (and HAS_CC (str? PY))
+  (let ((tmp-dir (fs/mktemp "shimu_webapp_e2e_" true))
+        (run-dir nil)
+        (res-file nil)
+        (py-script nil)
+        (client-proc nil))
+    (try
+      (do
+        (set! run-dir (path/join tmp-dir "run"))
+        (set! res-file (path/join tmp-dir "result.json"))
+        (set! py-script (path/join tmp-dir "wa_client.py"))
+        (fs/write py-script
+          (str
+            "import base64, hashlib, json, os, socket, struct, sys\n"
+            "port = int(sys.argv[1])\n"
+            "tok = sys.argv[2]\n"
+            "out_path = sys.argv[3]\n"
+            "def http_req(raw, body=b''):\n"
+            "    s = socket.create_connection(('127.0.0.1', port), timeout=5)\n"
+            "    s.sendall(raw.encode('utf-8') + body)\n"
+            "    s.shutdown(socket.SHUT_WR)\n"
+            "    chunks = []\n"
+            "    while True:\n"
+            "        b = s.recv(65536)\n"
+            "        if not b: break\n"
+            "        chunks.append(b)\n"
+            "    s.close()\n"
+            "    head, _, rbody = b''.join(chunks).partition(b'\\r\\n\\r\\n')\n"
+            "    lines = head.decode('latin1').split('\\r\\n')\n"
+            "    code = int(lines[0].split()[1])\n"
+            "    hdrs = {}\n"
+            "    for ln in lines[1:]:\n"
+            "        if ':' in ln:\n"
+            "            k, v = ln.split(':', 1)\n"
+            "            hdrs[k.strip().lower()] = v.strip()\n"
+            "    return code, hdrs, rbody\n"
+            "res = {}\n"
+            "# Public /shimu.js accessible without cookie and carries CORS header\n"
+            "c, h, b = http_req(f'GET /shimu.js HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\n\\r\\n')\n"
+            "res['shimu_js_public'] = (c == 200 and h.get('access-control-allow-origin') == '*' and b'window.shimu' in b)\n"
+            "# Auth sets port-scoped cookie shimu_<port>\n"
+            "c, h, _ = http_req(f'GET /auth?t={tok} HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\n\\r\\n')\n"
+            "sc = h.get('set-cookie', '')\n"
+            "res['auth_port_cookie'] = (c == 302 and f'shimu_{port}=' in sc and 'HttpOnly' in sc)\n"
+            "cookie = sc.split(';', 1)[0].strip()\n"
+            "# GET / serves in-memory index.html\n"
+            "c, h, b = http_req(f'GET / HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\nCookie: {cookie}\\r\\n\\r\\n')\n"
+            "res['index_200'] = (c == 200 and b'WEBAPP_INDEX_OK' in b and h.get('cache-control') == 'no-store')\n"
+            "# Dynamic asset registered in init()\n"
+            "c, h, b = http_req(f'GET /data/hello.txt HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\nCookie: {cookie}\\r\\n\\r\\n')\n"
+            "res['init_asset_200'] = (c == 200 and b == b'hello-from-init')\n"
+            "# Upload binary\n"
+            "payload = b'PNG_FAKE_BYTES_123456'\n"
+            "c, h, b = http_req(f'POST /upload?name=pic.png HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\nCookie: {cookie}\\r\\nOrigin: http://127.0.0.1:{port}\\r\\nContent-Type: image/png\\r\\nContent-Length: {len(payload)}\\r\\n\\r\\n', payload)\n"
+            "up_meta = json.loads(b.decode('utf-8')) if c == 200 else {}\n"
+            "res['upload_http_200'] = (c == 200 and up_meta.get('ok') is True)\n"
+            "# WebSocket RPC session\n"
+            "key = base64.b64encode(os.urandom(16)).decode()\n"
+            "ws = socket.create_connection(('127.0.0.1', port), timeout=5)\n"
+            "ws.settimeout(5.0)\n"
+            "ws.sendall((f'GET /ws HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\nCookie: {cookie}\\r\\nOrigin: http://127.0.0.1:{port}\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Key: {key}\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n').encode())\n"
+            "buf = bytearray()\n"
+            "while b'\\r\\n\\r\\n' not in buf: buf += ws.recv(4096)\n"
+            "sep = buf.index(b'\\r\\n\\r\\n')\n"
+            "buf = buf[sep+4:]\n"
+            "def ws_send(obj):\n"
+            "    data = json.dumps(obj).encode('utf-8')\n"
+            "    mask = b'\\x11\\x22\\x33\\x44'\n"
+            "    hdr = bytearray([0x81])\n"
+            "    n = len(data)\n"
+            "    if n < 126: hdr.append(0x80 | n)\n"
+            "    else: hdr.append(0x80 | 126); hdr += struct.pack('!H', n)\n"
+            "    hdr += mask\n"
+            "    ws.sendall(bytes(hdr) + bytes(data[i] ^ mask[i & 3] for i in range(n)))\n"
+            "def ws_recv():\n"
+            "    def need(k):\n"
+            "        while len(buf) < k:\n"
+            "            ch = ws.recv(65536)\n"
+            "            if not ch: raise EOFError()\n"
+            "            buf.extend(ch)\n"
+            "    need(2)\n"
+            "    ln = buf[1] & 0x7F; off = 2\n"
+            "    if ln == 126: need(4); ln = struct.unpack('!H', buf[2:4])[0]; off = 4\n"
+            "    need(off + ln)\n"
+            "    pl = bytes(buf[off:off+ln]); del buf[:off+ln]\n"
+            "    return json.loads(pl.decode('utf-8'))\n"
+            "# 1. Sync JSON-RPC 2.0 add + server push notification\n"
+            "ws_send({'jsonrpc': '2.0', 'id': 1, 'method': 'add', 'params': {'a': 19, 'b': 23}})\n"
+            "got_ev = None; got_r1 = None\n"
+            "for _ in range(3):\n"
+            "    m = ws_recv()\n"
+            "    if m.get('jsonrpc') == '2.0' and m.get('method') == 'added' and 'id' not in m: got_ev = m.get('params')\n"
+            "    if m.get('jsonrpc') == '2.0' and m.get('id') == 1: got_r1 = m.get('result')\n"
+            "    if got_ev and got_r1: break\n"
+            "res['rpc_add_and_emit'] = (got_r1 == {'sum': 42} and got_ev == {'sum': 42})\n"
+            "# 2. Deferred async reply via webapp/later + webapp/reply!\n"
+            "ws_send({'jsonrpc': '2.0', 'id': 2, 'method': 'defer', 'params': {'v': 'async-ok'}})\n"
+            "m2 = ws_recv()\n"
+            "res['rpc_later_reply'] = (m2.get('jsonrpc') == '2.0' and m2.get('id') == 2 and m2.get('result') == {'echo': 'async-ok'})\n"
+            "# 3. Upload handler via __shimu:upload\n"
+            "ws_send({'jsonrpc': '2.0', 'id': 3, 'method': '__shimu:upload', 'params': up_meta})\n"
+            "m3 = ws_recv()\n"
+            "res['rpc_upload_handler'] = (m3.get('jsonrpc') == '2.0' and m3.get('id') == 3 and m3.get('result', {}).get('len') == len(payload))\n"
+            "# 4. Unknown method -> JSON-RPC 2.0 -32601 (data.code=E_METHOD)\n"
+            "ws_send({'jsonrpc': '2.0', 'id': 4, 'method': 'nope', 'params': {}})\n"
+            "m4 = ws_recv()\n"
+            "res['rpc_unknown_err'] = (m4.get('jsonrpc') == '2.0' and m4.get('id') == 4 and m4.get('error', {}).get('code') == -32601 and m4.get('error', {}).get('data', {}).get('code') == 'E_METHOD')\n"
+            "# 5. Handler error -> JSON-RPC 2.0 -32000 (data.code=E_APP, server stays alive)\n"
+            "ws_send({'jsonrpc': '2.0', 'id': 5, 'method': 'boom', 'params': {}})\n"
+            "m5 = ws_recv()\n"
+            "res['rpc_boom_err'] = (m5.get('jsonrpc') == '2.0' and m5.get('id') == 5 and m5.get('error', {}).get('code') == -32000 and m5.get('error', {}).get('data', {}).get('code') == 'E_APP' and 'kaboom' in m5.get('error', {}).get('message', ''))\n"
+            "# 6. Non-2.0 request rejected with -32600\n"
+            "ws_send({'id': 6, 'method': 'add', 'params': {}})\n"
+            "m6 = ws_recv()\n"
+            "res['rpc_bad_ver_err'] = (m6.get('jsonrpc') == '2.0' and m6.get('id') == 6 and m6.get('error', {}).get('code') == -32600)\n"
+            "ws.close()\n"
+            "with open(out_path, 'w') as fh: json.dump(res, fh)\n"))
+
+        (let ((deferred-tok nil)
+              (deferred-val nil)
+              (final-st
+                (webapp/app (map
+                  "name" "wa-e2e"
+                  "title" "Webapp E2E"
+                  "open" false
+                  "grace_ms" 120
+                  "tick_ms" 40
+                  "run_dir" run-dir
+                  "assets" (map "/index.html" "<html><body>WEBAPP_INDEX_OK</body></html>")
+                  "init" (fn ()
+                           (webapp/asset! "/data/hello.txt" "text/plain;charset=utf-8" "hello-from-init")
+                           (map "uploads" 0))
+                  "methods" (map
+                    "add" (fn (_st p)
+                            (let ((s (+ (get p "a" 0) (get p "b" 0))))
+                              (webapp/emit! "added" (map "sum" s))
+                              (map "sum" s)))
+                    "defer" (fn (_st p)
+                              (let ((lt (webapp/later)))
+                                (set! deferred-tok lt)
+                                (set! deferred-val (get p "v" ""))
+                                lt))
+                    "boom" (fn (_st _p) (error "kaboom")))
+                  "tick" (fn (st)
+                           (when (not (nil? deferred-tok))
+                             (let ((t deferred-tok) (v deferred-val))
+                               (set! deferred-tok nil)
+                               (webapp/reply! t (map "echo" v))))
+                           st)
+                  "upload" (fn (st f)
+                             (map "name" (get f "name") "len" (len (get f "bytes"))))
+                  "on_ready" (fn (info)
+                               (set! client-proc
+                                 (proc/spawn (list PY py-script (to-str (get info "port"))
+                                                   (get info "token") res-file)
+                                             (map "stderr" "merge"))))))))
+          (when (not (nil? client-proc)) (proc/wait client-proc 5000))
+          (let ((r (if (fs/file? res-file) (json/parse (fs/read res-file)) (map))))
+            (check "e2e: /shimu.js served public with CORS *"          (get r "shimu_js_public" false))
+            (check "e2e: /auth sets port-scoped shimu_<port> cookie"   (get r "auth_port_cookie" false))
+            (check "e2e: GET / serves index.html with no-store"        (get r "index_200" false))
+            (check "e2e: init webapp/asset! served immediately"        (get r "init_asset_200" false))
+            (check "e2e: POST /upload streams binary cleanly"          (get r "upload_http_200" false))
+            (check "e2e: RPC call + server push webapp/emit!"          (get r "rpc_add_and_emit" false))
+            (check "e2e: async webapp/later + webapp/reply!"           (get r "rpc_later_reply" false))
+            (check "e2e: __shimu:upload invokes upload handler w/bytes"(get r "rpc_upload_handler" false))
+            (check "e2e: unknown RPC method -> JSON-RPC 2.0 -32601/E_METHOD" (get r "rpc_unknown_err" false))
+            (check "e2e: handler throw -> JSON-RPC 2.0 -32000/E_APP"         (get r "rpc_boom_err" false))
+            (check "e2e: missing jsonrpc=2.0 rejected with -32600"           (get r "rpc_bad_ver_err" false))
+            (check "e2e: registry entry cleaned up on exit"            (= (len (reg/ps (map "run_dir" run-dir))) 0)))))
+      (finally
+        (when (not (nil? client-proc))
+          (try (proc/kill client-proc "KILL") (catch _ nil))
+          (try (proc/wait client-proc 1000) (catch _ nil)))
+        (try (fs/rm tmp-dir) (catch _ nil))))))
+
+; ---- 3. Detached Background Launch + Process Registry + Fast Ctrl-C --------
+
+(when (and HAS_CC (str? PY))
+  (let ((tmp-dir (fs/mktemp "shimu_webapp_det_" true))
+        (run-dir nil)
+        (demo-app nil)
+        (crash-app nil)
+        (shimu-bin (let ((h (try (sys/home) (catch _ ""))))
+                     (if (and (> (str/len h) 0) (fs/file? (path/join h "shimu")))
+                       (path/join h "shimu")
+                       "shimu")))
+        (wa-path (path/join (sys/script-dir) "webapp.shimu")))
+    (try
+      (do
+        (set! run-dir (path/join tmp-dir "run"))
+        (set! demo-app (path/join tmp-dir "demo_det.shimu"))
+        (set! crash-app (path/join tmp-dir "crash_det.shimu"))
+        (fs/write demo-app
+          (str "(import " (json/encode wa-path) " \"webapp\")\n"
+               "(webapp/main (map\n"
+               "  \"name\" \"detdemo\"\n"
+               "  \"title\" \"Detached Demo\"\n"
+               "  \"run_dir\" " (json/encode run-dir) "\n"
+               "  \"assets\" (map \"/index.html\" \"<html>DETACHED_READY_OK</html>\")\n"
+               "  \"methods\" (map \"ping\" (fn (_ _) \"pong\"))))\n"))
+        (fs/write crash-app
+          (str "(import " (json/encode wa-path) " \"webapp\")\n"
+               "(webapp/main (map\n"
+               "  \"name\" \"crashdemo\"\n"
+               "  \"run_dir\" " (json/encode run-dir) "\n"
+               "  \"init\" (fn () (error \"early-boom-before-ready\"))))\n"))
+
+        ; 3a. Detached launch returns immediately without hanging stdout!
+        (let ((t0 (sys/mono-ms))
+              (r1 (proc/run (list shimu-bin demo-app "--no-open") (map "timeout_ms" 8000)))
+              (dt (- (sys/mono-ms) t0))
+              (url (str/trim (get r1 "out" ""))))
+          (check "detach: exits 0 and returns URL promptly"
+                 (and (= (get r1 "code") 0) (str/starts-with? url "http://127.0.0.1:") (< dt 5000)))
+          ; 3b. Immediate HTTP fetch of returned URL succeeds (proves SYNC before READY!)
+          (let ((chk (proc/run (list PY "-c"
+                                 (str "import urllib.request, http.cookiejar, sys\n"
+                                      "cj = http.cookiejar.CookieJar()\n"
+                                      "op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))\n"
+                                      "body = op.open(sys.argv[1], timeout=5).read().decode()\n"
+                                      "print('FETCH_OK' if 'DETACHED_READY_OK' in body else 'BAD')\n")
+                                 url)
+                               (map "timeout_ms" 5000))))
+            (check "detach: immediate fetch of READY URL serves page"
+                   (str/contains? (get chk "out" "") "FETCH_OK")))
+          ; 3c. Registry lists the running detached app
+          (let ((items (reg/ps (map "run_dir" run-dir))))
+            (check "registry: ps lists detached app"
+                   (and (= (len items) 1) (= (get (nth items 0) "app") "detdemo"))))
+          ; 3d. Idempotent reopen returns same port in <500ms without spawning duplicate!
+          (let ((t2 (sys/mono-ms))
+                (r2 (proc/run (list shimu-bin demo-app "--no-open") (map "timeout_ms" 5000)))
+                (dt2 (- (sys/mono-ms) t2))
+                (items2 (reg/ps (map "run_dir" run-dir))))
+            (check "detach: idempotent reopen keeps single instance"
+                   (and (= (get r2 "code") 0) (= (len items2) 1) (< dt2 1500))))
+          ; 3e. registry stop! kills detached app cleanly and removes record
+          (let ((sr (reg/stop! "detdemo" (map "run_dir" run-dir)))
+                (items3 (reg/ps (map "run_dir" run-dir))))
+            (check "registry: stop! terminates detached app and cleans record"
+                   (and (get sr "ok" false) (= (len items3) 0)))))
+
+        ; 3f. Early crash before READY forwards stderr and returns non-zero with 0 orphans
+        (let ((rc (proc/run (list shimu-bin crash-app "--no-open") (map "timeout_ms" 8000)))
+              (items4 (reg/ps (map "run_dir" run-dir))))
+          (check "detach: early crash returns non-zero + stderr + zero registry entries"
+                 (and (not (= (get rc "code") 0))
+                      (str/contains? (get rc "err" "") "early-boom-before-ready")
+                      (= (len items4) 0))))
+
+        ; 3g. Fast <50ms SIGINT under --fg
+        (let ((sig-chk (proc/run (list PY "-c"
+                                   (str "import signal, subprocess, sys, time\n"
+                                        "p = subprocess.Popen([sys.argv[1], sys.argv[2], '--fg', '--no-open'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)\n"
+                                        "ln = p.stdout.readline().strip()\n"
+                                        "assert ln.startswith('READY '), f'got {ln}'\n"
+                                        "t0 = time.monotonic()\n"
+                                        "p.send_signal(signal.SIGINT)\n"
+                                        "p.wait(timeout=5)\n"
+                                        "dt = int(round((time.monotonic() - t0) * 1000))\n"
+                                        "print(f'MS={dt}')\n")
+                                   shimu-bin demo-app)
+                                 (map "timeout_ms" 8000))))
+          (let ((out (str/trim (get sig-chk "out" "")))
+                (ms-str (if (str/starts-with? out "MS=") (str/slice out 3) "9999"))
+                (ms (try (to-int ms-str) (catch _ 9999))))
+            (check (str "fg SIGINT exits under 50ms (got " ms-str "ms)") (< ms 50)))))
+      (finally
+        (try (reg/stop-all! (map "run_dir" run-dir)) (catch _ nil))
+        (try (fs/rm tmp-dir) (catch _ nil))))))
+
+; ---- 4. websrv POLICY + PREFIX_POLICY + 404 Sandbox CSP Test ---------------
+
+(when (and HAS_CC (str? PY))
+  (let ((ws-mod-path (path/join (path/dirname (sys/script-dir)) "websrv" "websrv.shimu")))
+    (import ws-mod-path "_tws")
+    (let ((srv-bin (_tws/ensure-server))
+          (res (proc/run (list PY "-c"
+            (str "import base64, json, socket, subprocess, sys\n"
+                 "p = subprocess.Popen([sys.argv[1], '--token', 'tok123', '--keep-alive'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)\n"
+                 "rdy = p.stdout.readline().strip()\n"
+                 "port = int(rdy.split()[1])\n"
+                 "p.stdin.write('POLICY app sandbox allow-scripts allow-forms; default-src \\'none\\';\\n')\n"
+                 "p.stdin.write('PREFIX_POLICY /a/tok/ app public\\n')\n"
+                 "b64 = base64.b64encode(b'<html>APP_FRAME</html>').decode()\n"
+                 "p.stdin.write(f'ASSET /a/tok/index.html text/html;charset=utf-8 policy=app public {b64}\\n')\n"
+                 "p.stdin.write('SYNC 42\\n')\n"
+                 "p.stdin.flush()\n"
+                 "syn = p.stdout.readline().strip()\n"
+                 "def req(raw):\n"
+                 "    s = socket.create_connection(('127.0.0.1', port), timeout=3)\n"
+                 "    s.sendall(raw.encode()); s.shutdown(socket.SHUT_WR)\n"
+                 "    d = b''\n"
+                 "    while True:\n"
+                 "        c = s.recv(65536)\n"
+                 "        if not c: break\n"
+                 "        d += c\n"
+                 "    s.close()\n"
+                 "    h, _, b = d.partition(b'\\r\\n\\r\\n')\n"
+                 "    lns = h.decode('latin1').split('\\r\\n')\n"
+                 "    code = int(lns[0].split()[1])\n"
+                 "    hdrs = {ln.split(':',1)[0].strip().lower(): ln.split(':',1)[1].strip() for ln in lns[1:] if ':' in ln}\n"
+                 "    return code, hdrs, b\n"
+                 "c1, h1, b1 = req(f'GET /a/tok/ HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\n\\r\\n')\n"
+                 "c2, h2, _  = req(f'GET /a/tok/missing.svg HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\n\\r\\n')\n"
+                 "p.stdin.write('STOP\\n'); p.stdin.flush(); p.wait(timeout=3)\n"
+                 "out = {\n"
+                 "  'synced': syn == 'SYNCED 42',\n"
+                 "  'frame_200': c1 == 200 and b'APP_FRAME' in b1,\n"
+                 "  'frame_csp': 'sandbox allow-scripts allow-forms' in h1.get('content-security-policy', ''),\n"
+                 "  'frame_cors': h1.get('access-control-allow-origin') == '*' and 'x-frame-options' not in h1,\n"
+                 "  'miss_404_sandbox': c2 == 404 and 'sandbox allow-scripts allow-forms' in h2.get('content-security-policy', '')\n"
+                 "}\n"
+                 "print(json.dumps(out))\n")
+            srv-bin) (map "timeout_ms" 8000)))
+          (j (try (json/parse (str/trim (get res "out" ""))) (catch _ (map)))))
+      (check "websrv: SYNC 42 -> SYNCED 42"                     (get j "synced" false))
+      (check "websrv: /a/<T>/ serves index.html without cookie" (get j "frame_200" false))
+      (check "websrv: /a/<T>/ carries sandbox CSP"              (get j "frame_csp" false))
+      (check "websrv: /a/<T>/ has CORS * and omits X-Frame-Options" (get j "frame_cors" false))
+      (check "websrv: /a/<T>/missing 404 STILL carries sandbox CSP" (get j "miss_404_sandbox" false)))))
+
+; ---- 5. Audit A Regression: --token-stdin + fail-closed missing policy + launch_key ----
+
+(when (and HAS_CC (str? PY))
+  (let ((ws-mod-path (path/join (path/dirname (sys/script-dir)) "websrv" "websrv.shimu")))
+    (import ws-mod-path "_tws2")
+    (let ((srv-bin (_tws2/ensure-server))
+          (res (proc/run (list PY "-c"
+            (str "import base64, json, socket, subprocess, sys\n"
+                 "p = subprocess.Popen([sys.argv[1], '--token-stdin', '--keep-alive'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)\n"
+                 "p.stdin.write('TOKEN secret_from_stdin_only\\n')\n"
+                 "p.stdin.flush()\n"
+                 "rdy = p.stdout.readline().strip()\n"
+                 "port = int(rdy.split()[1])\n"
+                 "b64 = base64.b64encode(b'<html>X</html>').decode()\n"
+                 "p.stdin.write(f'ASSET /a/x/index.html text/html;charset=utf-8 policy=missing_pol public {b64}\\n')\n"
+                 "p.stdin.write('SYNC 99\\n')\n"
+                 "p.stdin.flush()\n"
+                 "syn = p.stdout.readline().strip()\n"
+                 "def req(raw):\n"
+                 "    s = socket.create_connection(('127.0.0.1', port), timeout=3)\n"
+                 "    s.sendall(raw.encode()); s.shutdown(socket.SHUT_WR)\n"
+                 "    d = b''\n"
+                 "    while True:\n"
+                 "        c = s.recv(65536)\n"
+                 "        if not c: break\n"
+                 "        d += c\n"
+                 "    s.close()\n"
+                 "    h, _, b = d.partition(b'\\r\\n\\r\\n')\n"
+                 "    lns = h.decode('latin1').split('\\r\\n')\n"
+                 "    code = int(lns[0].split()[1])\n"
+                 "    hdrs = {ln.split(':',1)[0].strip().lower(): ln.split(':',1)[1].strip() for ln in lns[1:] if ':' in ln}\n"
+                 "    return code, hdrs, b\n"
+                 "c_ok, h_ok, _ = req(f'GET /auth?t=secret_from_stdin_only HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\n\\r\\n')\n"
+                 "c_bad, _, _   = req(f'GET /auth?t=wrong HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\n\\r\\n')\n"
+                 "c_mp, h_mp, _ = req(f'GET /a/x/index.html HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\n\\r\\n')\n"
+                 "p.stdin.write('STOP\\n'); p.stdin.flush(); p.wait(timeout=3)\n"
+                 "print(json.dumps({\n"
+                 "  'synced': syn == 'SYNCED 99',\n"
+                 "  'auth_ok': c_ok == 302 and f'shimu_{port}=' in h_ok.get('set-cookie', ''),\n"
+                 "  'auth_bad': c_bad == 403,\n"
+                 "  'missing_policy_fail_closed': c_mp == 200 and h_mp.get('content-security-policy') == \"sandbox; default-src 'none'\"\n"
+                 "}))\n")
+            srv-bin) (map "timeout_ms" 8000)))
+          (j (try (json/parse (str/trim (get res "out" ""))) (catch _ (map)))))
+      (check "websrv --token-stdin: SYNC after TOKEN handshake"        (get j "synced" false))
+      (check "websrv --token-stdin: authenticates stdin token"         (get j "auth_ok" false))
+      (check "websrv --token-stdin: rejects wrong token 403"           (get j "auth_bad" false))
+      (check "websrv missing policy fails closed to sandbox; default-src 'none'" (get j "missing_policy_fail_closed" false)))
+    ; Empty --root-policy "" must also fail closed to WEBSRV_FALLBACK_CSP on static files
+    (let ((srv-bin (_tws2/ensure-server))
+          (res (proc/run (list PY "-c"
+            (str "import json, os, socket, subprocess, sys, tempfile\n"
+                 "d = tempfile.mkdtemp(prefix='ws_rp_')\n"
+                 "with open(os.path.join(d, 'index.html'), 'w') as f: f.write('<h1>Hi</h1>')\n"
+                 "p = subprocess.Popen([sys.argv[1], '--root', d, '--root-policy', '', '--token-stdin', '--keep-alive'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)\n"
+                 "p.stdin.write('TOKEN rp_tok\\n'); p.stdin.flush()\n"
+                 "port = int(p.stdout.readline().strip().split()[1])\n"
+                 "def req(raw):\n"
+                 "    s = socket.create_connection(('127.0.0.1', port), timeout=3)\n"
+                 "    s.sendall(raw.encode()); s.shutdown(socket.SHUT_WR)\n"
+                 "    out = b''\n"
+                 "    while True:\n"
+                 "        ch = s.recv(65536)\n"
+                 "        if not ch: break\n"
+                 "        out += ch\n"
+                 "    s.close()\n"
+                 "    h, _, b = out.partition(b'\\r\\n\\r\\n')\n"
+                 "    lns = h.decode('latin1').split('\\r\\n')\n"
+                 "    return int(lns[0].split()[1]), {ln.split(':',1)[0].strip().lower(): ln.split(':',1)[1].strip() for ln in lns[1:] if ':' in ln}\n"
+                 "_, ha = req(f'GET /auth?t=rp_tok HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\n\\r\\n')\n"
+                 "cookie = ha.get('set-cookie', '').split(';')[0]\n"
+                 "c2, h2 = req(f'GET /index.html HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\nCookie: {cookie}\\r\\n\\r\\n')\n"
+                 "p.stdin.write('STOP\\n'); p.stdin.flush(); p.wait(timeout=3)\n"
+                 "os.remove(os.path.join(d, 'index.html')); os.rmdir(d)\n"
+                 "print(json.dumps({'ok': c2 == 200 and h2.get('content-security-policy') == \"sandbox; default-src 'none'\"}))\n")
+            srv-bin) (map "timeout_ms" 8000)))
+          (j (try (json/parse (str/trim (get res "out" ""))) (catch _ (map)))))
+      (check "websrv empty --root-policy fails closed to sandbox; default-src 'none'" (get j "ok" false)))))
+
+(println (str "base/lib/webapp test_webapp.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
+(if (> FAIL 0) (sys/exit 1) (sys/exit 0))

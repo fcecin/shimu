@@ -1,0 +1,4 @@
+#!/usr/bin/env shimu
+; desc: Stop running background process(es)
+(import "base/lib/proc/proc.shimu" "p")
+(sys/exit (p/run-cli (concat (list "stop") (sys/args))))

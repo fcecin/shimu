@@ -18,7 +18,7 @@
 ;
 ; Usage (CLI):
 ;   ./shimu base/lib/ai/ai.shimu probe
-;   ./shimu base/lib/ai/ai.shimu ask [--device auto|other|claude|codex|agy]
+;   ./shimu base/lib/ai/ai.shimu ask [--device auto|other|claude|codex|agy|ces]
 ;                                    [--system S] [--model M] [--effort E]
 ;                                    [--max-effort E] [--workdir D]
 ;                                    [--cache-dir D] [--no-isolate]

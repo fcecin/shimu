@@ -1,0 +1,4 @@
+#!/usr/bin/env shimu
+; desc: List running background processes
+(import "base/lib/proc/proc.shimu" "p")
+(sys/exit (p/run-cli (concat (list "ps") (sys/args))))

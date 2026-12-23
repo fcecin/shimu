@@ -25,7 +25,7 @@
 PROC_SEQ=0
 
 py_http_simple_sh() {
-  python3 -W ignore -c 'import urllib.request as u,urllib.error as e,sys
+  python3 -I -W ignore -c 'import urllib.request as u,urllib.error as e,sys
 class R(u.HTTPRedirectHandler):
  def redirect_request(s,r,f,c,m,h,n):
   if not n.lower().startswith(("http://","https://")): raise e.URLError("disallowed redirect scheme")
@@ -283,6 +283,7 @@ copy_distro_to_sh() {
   # copy_distro_to_sh <src_home> <dest_distro> <bin_dir> -> sets _CD_DISTRO_OUT, _CD_RUN_SHIM
   _CD_DISTRO_OUT=""
   _CD_RUN_SHIM=""
+  _CD_CES_SHIM=""
   _cd_src=${1%/}; [ -z "$_cd_src" ] && _cd_src="/"
   _cd_dst=${2%/}; [ -z "$_cd_dst" ] && _cd_dst="/"
   _cd_bin=${3%/}; [ -z "$_cd_bin" ] && _cd_bin="/"
@@ -388,7 +389,7 @@ clean_stale_dir_sh() {
   req_fsr "$_cs_d" 1 || return 1
   _cs_dp=$_cs_d; case $_cs_dp in -*) _cs_dp="./$_cs_dp" ;; esac
   _cs_n=0
-  for _cs_nm in shimu shimu.cmd shimu-native shimu-native.id shimu-native.exe shimu-cc shimu-run; do
+  for _cs_nm in shimu shimu.cmd shimu-native shimu-native.id shimu-native.exe shimu-cc shimu-run shimu-ces; do
     _cs_fp="${_cs_dp}/${_cs_nm}"
     if [ -f "$_cs_fp" ] || [ -L "$_cs_fp" ]; then
       if rm -f -- "$_cs_fp" 2>/dev/null; then
@@ -743,7 +744,7 @@ verify_hash_stdin_sh() {
     sha256sum) sha256sum ;;
     shasum)    shasum -a 256 ;;
     openssl)   openssl dgst -sha256 -r ;;
-    python3)   python3 -W ignore -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' ;;
+    python3)   python3 -I -W ignore -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' ;;
   esac
 }
 
@@ -826,6 +827,7 @@ read_file_exact_env() {
     _rfe_done="${_rfe_dir}/done"
     _rfe_rcf="${_rfe_dir}/rc"
     ( trap '' INT HUP USR1 USR2 2>/dev/null || true
+      ipc_close_in_subshell_sh
       cat < "$_rfe_p" > "$_rfe_out" 2>/dev/null
       printf '%s\n' "$?" > "$_rfe_rcf"
       : > "$_rfe_done" ) 2>/dev/null &
@@ -871,7 +873,7 @@ read_file_exact_env() {
     pop_sp
     return 0
   fi
-  # Minimal-PATH fallback: open fd 3 retrying EINTR, read line-by-line EINTR-safely
+  # Minimal-PATH fallback: open fd 5 retrying EINTR, read line-by-line EINTR-safely
   push_sp
   eval "F${SP}_rp=\$_rfe_p; F${SP}_re=\$_rfe_e; F${SP}_rc=\$_rfe_c; F${SP}_rb=\"\""
   while :; do
@@ -879,7 +881,7 @@ read_file_exact_env() {
     if [ "${SIG_ANY:-0}" -ne 0 ]; then
       if ! dispatch_pending_signals_sh "$_rfe_e"; then pop_sp; return 1; fi
     fi
-    if exec 3< "$_rfe_mp" 2>/dev/null; then break; fi
+    if exec 5< "$_rfe_mp" 2>/dev/null; then break; fi
     if [ "${SIG_ANY:-0}" -ne 0 ]; then
       if ! dispatch_pending_signals_sh "$_rfe_e"; then pop_sp; return 1; fi
       continue
@@ -889,7 +891,7 @@ read_file_exact_env() {
   done
   while :; do
     eval "_rfe_e=\$F${SP}_re"
-    if ! read_line_eintr_sh 3 "$_rfe_e"; then exec 3<&-; pop_sp; return 1; fi
+    if ! read_line_eintr_sh 5 "$_rfe_e"; then exec 5<&-; pop_sp; return 1; fi
     _rfline=$RET
     if [ "$RL_EOF" -eq 0 ]; then
       eval "F${SP}_rb=\"\${F${SP}_rb}\${_rfline}\${NL}\""
@@ -898,7 +900,7 @@ read_file_exact_env() {
       break
     fi
   done
-  exec 3<&-
+  exec 5<&-
   eval "RET=\$F${SP}_rb"
   pop_sp
   return 0
@@ -1163,16 +1165,17 @@ run_proc_sh() {
     _pr_saved_fd9=0
     if [ "$_pr_inherit_tty" -eq 1 ]; then
       if [ "$_pr_has_in" -ne 0 ]; then
-        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; proc_apply_env_sh || exit 126; exec "$@" ) < "$_pr_in" &
+        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; exec "$@" ) < "$_pr_in" &
       elif ( exec 9<&0 ) 2>/dev/null && { command exec 9<&0; } 2>/dev/null; then
         _pr_saved_fd9=1
-        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; proc_apply_env_sh || exit 126; exec "$@" ) <&9 9<&- &
+        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; exec "$@" ) <&9 9<&- &
       else
-        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; proc_apply_env_sh || exit 126; exec "$@" ) &
+        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; exec "$@" ) &
       fi
     else
       (
         trap - INT TERM HUP USR1 USR2 2>/dev/null || true
+        ipc_close_in_subshell_sh
         proc_apply_env_sh || exit 126
         exec "$@"
       ) < "$_pr_in" > "$_pr_out" 2> "$_pr_err" &
@@ -1180,6 +1183,7 @@ run_proc_sh() {
     _pr_cpid=$!
     [ "$_pr_saved_fd9" -eq 1 ] && exec 9<&-
     (
+      ipc_close_in_subshell_sh
       _sp=""
       trap 'kill "$_sp" 2>/dev/null || true; exit 0' TERM INT
       sleep "$_pr_tdur" 2>/dev/null &
@@ -1212,15 +1216,16 @@ run_proc_sh() {
     fi
   elif [ "$_pr_inherit_tty" -eq 1 ]; then
     if [ "$_pr_has_in" -ne 0 ]; then
-      ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; proc_apply_env_sh || exit 126; exec "$@" ) < "$_pr_in"
+      ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; exec "$@" ) < "$_pr_in"
     else
-      ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; proc_apply_env_sh || exit 126; exec "$@" )
+      ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; exec "$@" )
     fi
     _pr_rc=$?
   else
     (
       (
         trap - INT TERM HUP USR1 USR2 2>/dev/null || true
+        ipc_close_in_subshell_sh
         exec 3< "$_pr_in" 4> "$_pr_out" 5> "$_pr_err"
         proc_apply_env_sh || exit 126
         exec "$@" <&3 >&4 2>&5 3<&- 4>&- 5>&-
@@ -1492,7 +1497,7 @@ BEGIN {
 
 py_re_sh() {
   # py_re_sh <match|replace|findall> (reads NUL-delimited pat\0txt or pat\0rep\0txt on stdin; byte-oriented POSIX ERE)
-  python3 -W ignore -c '
+  python3 -I -W ignore -c '
 import re, sys
 CLS = {
     b"alnum":b"0-9A-Za-z",b"alpha":b"A-Za-z",b"blank":b" \\t",b"cntrl":b"\\x00-\\x1f\\x7f",
@@ -1568,6 +1573,37 @@ else:
         sys.stdout.buffer.write(f"{len(vb)}:".encode() + vb + b"\n")
         prev_ne = (m.end() > m.start()); prev_end = m.end()
 ' "$1"
+}
+
+is_sensitive_http_hdr_sh() {
+  case $1 in
+  [Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]|[Cc][Oo][Oo][Kk][Ii][Ee]|[Pp][Rr][Oo][Xx][Yy]-[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]) return 0 ;;
+  *) return 1 ;;
+  esac
+}
+
+parse_http_origin_sh() {
+  # parse_http_origin_sh <url> -> RET = "scheme|host|port" (lowercased, default port normalized)
+  _po_u=$1
+  _po_sch=$(printf '%s' "${_po_u%%://*}" | tr 'A-Z' 'a-z')
+  _po_rest=${_po_u#*://}
+  _po_auth=${_po_rest%%[/?#]*}
+  case $_po_auth in *@*) _po_auth=${_po_auth#*@} ;; esac
+  _po_def=80; [ "$_po_sch" = "https" ] && _po_def=443
+  _po_host=$_po_auth; _po_port=$_po_def
+  case $_po_auth in
+  \[*\]:*) _po_host="${_po_auth%%\]:*}]"; _po_port=${_po_auth##*\]:} ;;
+  \[*\])   _po_host=$_po_auth; _po_port=$_po_def ;;
+  *:*)     _po_host=${_po_auth%:*}; _po_port=${_po_auth##*:} ;;
+  esac
+  _po_host=$(printf '%s' "$_po_host" | tr 'A-Z' 'a-z')
+  RET="${_po_sch}|${_po_host}|${_po_port}"
+}
+
+same_http_origin_sh() {
+  parse_http_origin_sh "$1"; _so_a=$RET
+  parse_http_origin_sh "$2"; _so_b=$RET
+  [ "$_so_a" = "$_so_b" ]
 }
 
 resolve_http_redir_sh() {
@@ -1752,7 +1788,7 @@ do_http_req_sh() {
   _hstatus=""; _hrc=1
   case $CAP_HTTP in
   curl)
-    _chop=0; _ccur=$_hurl; _cmeth=$_hmethod; _chb=$_hhas_body
+    _chop=0; _ccur=$_hurl; _cmeth=$_hmethod; _chb=$_hhas_body; _cstrip=0
     while :; do
       { true > "$_ht_body"; true > "$_ht_hdr"; } 2>/dev/null || true
       set -- "${CAP_HTTP_BIN:-curl}" -sS -g --proto =http,https
@@ -1774,6 +1810,9 @@ do_http_req_sh() {
         eval "_hhn=\$VM_$_hhdrs_mid"; _hhi=0
         while [ "$_hhi" -lt "$_hhn" ]; do
           eval "_hhk=\$VMK_${_hhdrs_mid}_${_hhi}; _hhvid=\$VMV_${_hhdrs_mid}_${_hhi}"
+          if [ "$_cstrip" -eq 1 ] && is_sensitive_http_hdr_sh "$_hhk"; then
+            _hhi=$((_hhi + 1)); continue
+          fi
           vget _hhvs "$_hhvid"
           set -- "$@" -H "${_hhk}: ${_hhvs}"
           _hhi=$((_hhi + 1))
@@ -1803,7 +1842,9 @@ do_http_req_sh() {
             if ! resolve_http_redir_sh "$_ccur" "$_cloc"; then
               printf 'disallowed redirect scheme\n' > "$_ht_err"; _hrc=1; break
             fi
-            _ccur=$RET; _chop=$((_chop + 1))
+            _cnxt=$RET
+            if ! same_http_origin_sh "$_ccur" "$_cnxt"; then _cstrip=1; fi
+            _ccur=$_cnxt; _chop=$((_chop + 1))
             if [ "$_hstatus" = "303" ]; then
               if [ "$_cmeth" != "GET" ] && [ "$_cmeth" != "HEAD" ]; then _cmeth="GET"; fi
               _chb=0
@@ -1825,7 +1866,7 @@ do_http_req_sh() {
       _hh_json=$RET
     fi
     _hp_hdrarg=""; [ "$_hwant_hdrs" -eq 1 ] && _hp_hdrarg=$_ht_hdr
-    _hstatus=$("${CAP_HTTP_BIN:-python3}" -W ignore - "$_hurl" "$_hmethod" "$_hh_json" "$_hhas_body" "$_ht_in" "$_ht_body" "$_hto_ms" "$_hp_hdrarg" 2>"$_ht_err" <<'__SHIMU_PY_HTTP__'
+    _hstatus=$("${CAP_HTTP_BIN:-python3}" -I -W ignore - "$_hurl" "$_hmethod" "$_hh_json" "$_hhas_body" "$_ht_in" "$_ht_body" "$_hto_ms" "$_hp_hdrarg" 2>"$_ht_err" <<'__SHIMU_PY_HTTP__'
 import json, sys, urllib.request, urllib.error, urllib.parse
 url, method, hjson, has_body, in_path, out_path, to_ms, hdr_path = sys.argv[1:]
 hdrs = {str(k): str(v) for k, v in json.loads(hjson).items()}
@@ -1867,6 +1908,11 @@ while True:
         nxt = urllib.parse.urljoin(cur_u, loc)
         if not nxt.lower().startswith(("http://", "https://")):
             raise urllib.error.URLError("disallowed redirect scheme")
+        p1, p2 = urllib.parse.urlsplit(cur_u), urllib.parse.urlsplit(nxt)
+        o1 = (p1.scheme.lower(), (p1.hostname or "").lower(), p1.port or (443 if p1.scheme.lower() == "https" else 80))
+        o2 = (p2.scheme.lower(), (p2.hostname or "").lower(), p2.port or (443 if p2.scheme.lower() == "https" else 80))
+        if o1 != o2:
+            cur_h = {k: v for k, v in cur_h.items() if k.lower() not in ("authorization", "cookie", "proxy-authorization")}
         cur_u = nxt
         hop += 1
         if st == 303:
@@ -1889,7 +1935,7 @@ __SHIMU_PY_HTTP__
     ); _hrc=$?
     ;;
   wget)
-    _whop=0; _wcur=$_hurl; _wmeth=$_hmethod; _whb=$_hhas_body
+    _whop=0; _wcur=$_hurl; _wmeth=$_hmethod; _whb=$_hhas_body; _wstrip=0
     while :; do
       set -- "${CAP_HTTP_BIN:-wget}" -q -S --tries=1 --max-redirect=0 -O "$_ht_body" --method="$_wmeth"
       if [ "$_hto_ms" -gt 0 ]; then
@@ -1899,6 +1945,9 @@ __SHIMU_PY_HTTP__
         eval "_hhn=\$VM_$_hhdrs_mid"; _hhi=0
         while [ "$_hhi" -lt "$_hhn" ]; do
           eval "_hhk=\$VMK_${_hhdrs_mid}_${_hhi}; _hhvid=\$VMV_${_hhdrs_mid}_${_hhi}"
+          if [ "$_wstrip" -eq 1 ] && is_sensitive_http_hdr_sh "$_hhk"; then
+            _hhi=$((_hhi + 1)); continue
+          fi
           vget _hhvs "$_hhvid"
           set -- "$@" --header="${_hhk}: ${_hhvs}"
           _hhi=$((_hhi + 1))
@@ -1932,7 +1981,9 @@ __SHIMU_PY_HTTP__
           if ! resolve_http_redir_sh "$_wcur" "$_wloc"; then
             printf 'disallowed redirect scheme\n' > "$_ht_err"; _hrc=1; break
           fi
-          _wcur=$RET; _whop=$((_whop + 1))
+          _wnxt=$RET
+          if ! same_http_origin_sh "$_wcur" "$_wnxt"; then _wstrip=1; fi
+          _wcur=$_wnxt; _whop=$((_whop + 1))
           if [ "$_hstatus" = "303" ]; then
             if [ "$_wmeth" != "GET" ] && [ "$_wmeth" != "HEAD" ]; then _wmeth="GET"; fi
             _whb=0
@@ -1971,7 +2022,7 @@ __SHIMU_PY_HTTP__
       is_int "$_hbytes" || _hbytes=""
     fi
     if [ -z "$_hbytes" ] && command -v python3 >/dev/null 2>&1; then
-      _hbytes=$(python3 -W ignore -c 'import os,sys; print(os.path.getsize(sys.argv[1]))' "$_ht_body" 2>/dev/null || true)
+      _hbytes=$(python3 -I -W ignore -c 'import os,sys; print(os.path.getsize(sys.argv[1]))' "$_ht_body" 2>/dev/null || true)
       is_int "$_hbytes" || _hbytes=""
     fi
     if [ -z "$_hbytes" ] && command -v cksum >/dev/null 2>&1; then
@@ -2012,7 +2063,7 @@ __SHIMU_PY_HTTP__
       is_int "$_hbytes" || _hbytes=""
     fi
     if [ -z "$_hbytes" ] && command -v python3 >/dev/null 2>&1; then
-      _hbytes=$(python3 -W ignore -c 'import os,sys; print(os.path.getsize(sys.argv[1]))' "$_ht_body" 2>/dev/null || true)
+      _hbytes=$(python3 -I -W ignore -c 'import os,sys; print(os.path.getsize(sys.argv[1]))' "$_ht_body" 2>/dev/null || true)
       is_int "$_hbytes" || _hbytes=""
     fi
     if [ -z "$_hbytes" ] && command -v cksum >/dev/null 2>&1; then
@@ -2033,7 +2084,7 @@ __SHIMU_PY_HTTP__
     elif command -v od >/dev/null 2>&1; then
       if _hbraw=$(od -An -t u1 -v < "$_ht_body" 2>/dev/null); then _hb_ok=1; fi
     elif command -v python3 >/dev/null 2>&1; then
-      if _hbraw=$(python3 -W ignore -c 'import sys; d=open(sys.argv[1],"rb").read(); print(" ".join(str(b) for b in d))' "$_ht_body" 2>/dev/null); then _hb_ok=1; fi
+      if _hbraw=$(python3 -I -W ignore -c 'import sys; d=open(sys.argv[1],"rb").read(); print(" ".join(str(b) for b in d))' "$_ht_body" 2>/dev/null); then _hb_ok=1; fi
     fi
     rm -rf -- "$_ht_dir" 2>/dev/null || /bin/rm -rf -- "$_ht_dir" 2>/dev/null || true
     if [ "$_hb_ok" -ne 1 ]; then
@@ -2129,6 +2180,7 @@ call_builtin_caps() {
     vget _cmd "$_v1"
     _out=$(
       set -- "$_cmd"
+      ipc_close_in_subshell_sh
       restore_caller_env_sh
       sh -c "$1" 2>&1
       _ec=$?
@@ -2166,7 +2218,7 @@ call_builtin_caps() {
       _mout=$("$CAP_MATH" "function abs(x){return x<0?-x:x} function fabs(x){return x<0?-x:x} function floor(x){return (x>=0||x==int(x))?int(x):int(x)-1} function ceil(x){return (x<=0||x==int(x))?int(x):int(x)+1} function pow(a,b){return a^b} function min(a,b){return a<b?a:b} function max(a,b){return a>b?a:b} function tan(x){return sin(x)/cos(x)} function log10(x){return log(x)/log(10)} function asin(x){return atan2(x,sqrt(1-x*x))} function acos(x){return atan2(sqrt(1-x*x),x)} BEGIN { pi = 3.14159265358979323846; e = 2.71828182845904523536; E = e; printf \"%.12g\", ($_expr) }" 2>&1) || { rerr "math/eval: $_mout"; return 1; }
       ;;
     python3)
-      _mout=$(python3 -W ignore -c '
+      _mout=$(python3 -I -W ignore -c '
 import ast, math, operator, sys
 FNS = {k: getattr(math, k) for k in ("sin","cos","tan","asin","acos","atan","atan2","sqrt","log","log10","exp","fabs","floor","ceil","pow") if hasattr(math, k)}
 FNS.update({"abs": abs, "int": int, "min": min, "max": max})
@@ -2223,7 +2275,7 @@ define acos(x){return 2*a(1)-asin(x)}'
       _jout=$(printf '%s' "$_js" | jq -r -- "$_jq" 2>&1) || { rerr "json/query: $_jout"; return 1; }
       ;;
     python3)
-      _jout=$(python3 -W ignore -c '
+      _jout=$(python3 -I -W ignore -c '
 import json, sys, re
 obj = json.loads(sys.argv[1])
 q = sys.argv[2].strip()
@@ -2323,7 +2375,7 @@ print(obj if isinstance(obj, str) else json.dumps(obj))
       sha256sum) _h=$(printf '%s' "$_txt" | sha256sum); _h=${_h%% *} ;;
       shasum)    _h=$(printf '%s' "$_txt" | shasum -a 256); _h=${_h%% *} ;;
       openssl)   _h=$(printf '%s' "$_txt" | openssl dgst -sha256 -r); _h=${_h%% *} ;;
-      python3)   _h=$(printf '%s' "$_txt" | python3 -W ignore -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())') ;;
+      python3)   _h=$(printf '%s' "$_txt" | python3 -I -W ignore -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())') ;;
       esac
     else
       sha256_str_pure_sh "$_txt"; _h=$RET
@@ -2340,7 +2392,7 @@ print(obj if isinstance(obj, str) else json.dumps(obj))
       case $_b6_prov in
       base64)  _bo=$(printf '%s' "$_txt" | base64 | tr -d '\n\r') ;;
       openssl) _bo=$(printf '%s' "$_txt" | openssl base64 -A) ;;
-      python3) _bo=$(printf '%s' "$_txt" | python3 -W ignore -c 'import base64, sys; print(base64.b64encode(sys.stdin.buffer.read()).decode())') ;;
+      python3) _bo=$(printf '%s' "$_txt" | python3 -I -W ignore -c 'import base64, sys; print(base64.b64encode(sys.stdin.buffer.read()).decode())') ;;
       esac
     else
       b64_encode_str_pure_sh "$_txt"; _bo=$RET
@@ -2382,7 +2434,7 @@ print(obj if isinstance(obj, str) else json.dumps(obj))
         fi
         ;;
       python3)
-        _bo=$(printf '%s' "$_txt" | python3 -W ignore -c 'import base64, sys; raw = base64.b64decode(b"".join(sys.stdin.buffer.read().split()), validate=True); (sys.exit(3) if b"\x00" in raw else sys.stdout.buffer.write(raw))' 2>&1; _brc=$?; printf '::%d' "$_brc")
+        _bo=$(printf '%s' "$_txt" | python3 -I -W ignore -c 'import base64, sys; raw = base64.b64decode(b"".join(sys.stdin.buffer.read().split()), validate=True); (sys.exit(3) if b"\x00" in raw else sys.stdout.buffer.write(raw))' 2>&1; _brc=$?; printf '::%d' "$_brc")
         ;;
       esac
       _brc=${_bo##*::}

@@ -26,10 +26,32 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
   `./shimu examples/demos/retro_arcade.shimu`, `./shimu examples/apps/snake_game.shimu`, or `./shimu examples/apps/synth_studio.shimu`.
 - **Verify everything after editing `src/`:**
   `./build.sh` → `./shimu --install --yes` → `node src/tools/sync_audit.js` → `./shimu src/tools/gendocs.shimu --check` → `./test_shimu.sh`.
+- **Use no-signup P2P storage, wake-on-call Lua services, sandboxed browser apps, or federated blogging:**
+  Read [**docs/CES.md**](CES.md) — covers `shimu -x ces`, `shimu -x lichen`, `shimu -x blog`, MCP tools, and `base/lib/{webapp,wui,jsonrpc,proc}/`.
 
 ---
 
-## 2. Graphics, Games, Audio & GUI
+## 2. CES Cloud, Lichen P2P, Local Webapps & Sandboxed Apps
+
+- **End-to-end CES + Lichen + Sandboxed App playbook (read first for networking/cloud tasks):**
+  [**docs/CES.md**](CES.md) — setup (`shimu -x ext install cesh`), spend caps, honest `0.x` rent-funded boundaries, and copy-pasteable recipes.
+- **No-signup prepaid files, encrypted drops, Lua services, routing & health (`shimu -x ces`):**
+  `shimu -x ces doctor`, `ces boost|cruise|idle|off`, `ces drop --dry-run` / `fetch`, `ces publish` / `rm`, `ces service create|list|call|upgrade|alias`, `ces key issue` (prepaid child keys for untrusted agents), `ces mcp` (20 JSON-RPC 2.0 MCP tools). Reference: `base/lib/ces/README.md`, `base/lib/ces/ARCHITECTURE.md`.
+- **Zero-address P2P file swarms, rooms, queues, pipes & encrypted parcels (`shimu -x lichen`):**
+  `lichen share|get|inspect`, `lichen pipe|room|queue`, `lichen parcel|parcels`, `lichen archive`, `lichen sim`, `lichen mcp`. Reference: `base/lib/lichen/README.md`, `base/lib/lichen/ARCHITECTURE.md`.
+- **Federated zero-JS blog & jailed Editorial Studio (`shimu -x blog`):**
+  Install once via `shimu -x ces app install ./apps/blog/blog.shimu`, then `shimu -x blog` (detached Studio), `cat post.md | shimu -x blog post -`, `shimu -x blog ls|read|upkeep|export`. Reference: `apps/blog/README.md`, `apps/blog/src/`.
+- **Build a local browser app (custom HTML/CSS/JS) vs declarative GUI (`wui`):**
+  - Custom HTML/CSS/JS + `/shimu.js` JSON-RPC 2.0 SDK + uploads + detached launch: `(import "base/lib/webapp/webapp.shimu" "webapp")` (`base/lib/webapp/README.md`).
+  - Pure-Shimu zero-HTML declarative widgets + headless `wui/driver`: `(import "base/lib/wui/wui.shimu" "wui")` (`base/lib/wui/README.md`).
+  - Shared JSON-RPC 2.0 codec & IPC helper (used across `webapp` and jailed `--ipc-fds 3,4` `app/ipc`): `(import "base/lib/jsonrpc/jsonrpc.shimu" "jsonrpc")` (`base/lib/jsonrpc/README.md`).
+  - Manage detached webapps, WUI windows & background scripts: `shimu -x ps`, `shimu -x bg <script>`, `shimu -x open <id>`, `shimu -x logs <id>`, `shimu -x stop <id>` (`base/lib/proc/README.md`).
+- **Package, inspect & run sandboxed `shimu-ces-app/v1` app bundles:**
+  `shimu -x ces app pack <src-dir> -o app.shimu`, `ces app inspect app.shimu` (zero-eval manifest/cap check), `ces app run app.shimu` (jailed `--allow core` + opaque sandboxed iframe), `ces app install app.shimu`.
+
+---
+
+## 3. Graphics, Games, Audio & GUI
 
 - **Open a cross-platform pixel window (Wayland, X11, Cocoa, Win32, Web, TTY, Browser, Headless):**
   `(gfx/open w h (map "title" "App" "backend" "auto" "scale" 2 "titlebar_h" 18 "close_right_w" 20))` — use `"backend" "headless"` for deterministic CI/snapshots and `(gfx/to-bmp fb)` to dump frames.
@@ -52,7 +74,7 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
 
 ---
 
-## 3. Terminal UIs, CLI Tools & File Plumbing
+## 4. Terminal UIs, CLI Tools & File Plumbing
 
 - **Build an interactive raw-mode TUI with guaranteed terminal restore:**
   `(tty/with-raw (map "alt_screen" true "hide_cursor" true "mouse" true) (fn () ...))`, `(tty/read-event ms)`, `(tty/read-key ms)`, `(tty/size)`, `ansi/*`, `(gfx/to-ansi fb (map "max_w" 80 "max_h" 24))`. Reference: `examples/apps/tui_kanban.shimu`, `examples/demos/status_dashboard.shimu`.
@@ -67,7 +89,7 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
 
 ---
 
-## 4. Zero-GCC C Compilation, Stage-1 & WebAssembly
+## 5. Zero-GCC C Compilation, Stage-1 & WebAssembly
 
 - **Compile & run C code via the unified compiler CLI:**
   `./shimu --cc file.c` (or `shimu-cc`), with `--diagnose`, `--cache`, and zero-GCC `--stage0`. Implementation: `src/tools/cc_expert.shimu`.
@@ -80,7 +102,7 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
 
 ---
 
-## 5. Extensions (`ext/`) & External Toolchains
+## 6. Extensions (`ext/`) & External Toolchains
 
 - **Understand the extension system & C ABI bridge:**
   Read `ext/README.md`, `ext/ext.shimu`, and `ext/shimu_ext.h`. Self-test: `ext/test_ext.shimu`.
@@ -88,13 +110,15 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
   - Compilers: `ext/compilers/` (`cc`, `cxx`, `tcc`, `zig`, `rust`, `go`, `fpc`, `nasm`)
   - Languages: `ext/lang/` (`python`, `node`, `lua`, `ruby`, `perl`)
   - Native libs: `ext/libs/` (`sqlite`, `raylib`, `sdl-bgi`, `tvision`)
-  - CLI tools: `ext/tools/` (`ffmpeg`, `git`, `graphviz`, `imagemagick`, `jq`)
-- **Multiplex AI CLIs (`agy`, `claude`, `codex`):**
-  `base/lib/ai/ai.shimu` (`base/lib/ai/README.md`) + `ext/ai/{agy,claude,codex}/ext.shimu`.
+  - CLI tools: `ext/tools/` (`cesh`, `ffmpeg`, `git`, `graphviz`, `imagemagick`, `jq`)
+- **Multiplex AI CLIs (`agy`, `ces`, `claude`, `codex`):**
+  `base/lib/ai/ai.shimu` (`base/lib/ai/README.md`) + `ext/ai/{agy,ces,claude,codex}/ext.shimu`.
+- **Install or list external toolchains (`shimu -x ext`):**
+  `shimu -x ext list`, `shimu -x ext install cesh`.
 
 ---
 
-## 6. Retro VMs & Preserved Languages (`base/`)
+## 7. Retro VMs & Preserved Languages (`base/`)
 
 - **Boot an MS-DOS `.COM` VM or assemble 8086 code:**
   `base/vm/dos/dos.shimu` + `base/vm/dos/asm86.shimu` (`base/vm/dos/README.md`).
@@ -110,7 +134,7 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
 
 ---
 
-## 7. Data, Crypto, Logic, HTTP & MCP Servers
+## 8. Data, Crypto, Logic, HTTP & MCP Servers
 
 - **Expose a `.shimu` script as an MCP (JSON-RPC 2.0 stdio) server:**
   `./shimu --mcp examples/apps/mcp_dev_toolkit.shimu` or `examples/demos/mcp_agent_server.shimu` (`mcp/serve`).
@@ -125,7 +149,7 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
 
 ---
 
-## 8. Developing `shimu` Itself
+## 9. Developing `shimu` Itself
 
 - **Source layout:**
   `src/sh/*.sh` (POSIX `sh` VM & builtins), `src/c/*.c` (C99 VM & builtins), `src/c0/stage1_vm.c0` (Stage-1 ELF64 VM), `src/win/shimu_win.ps1` (Windows `.cmd`/C#), `src/web/{01_engine.js,02_studio.html}` (Browser Studio). **Never hand-edit `shimu.cmd`** — edit `src/` and run `./build.sh`.
@@ -133,5 +157,7 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
   1. Implement in both `src/c/` and `src/sh/` (and `src/web/01_engine.js` if in a Tier-1 namespace).
   2. Document identically in `src/c/10_caps.c` and `src/sh/30_caps.sh` (including all option-map keys!).
   3. Rebuild `./build.sh`, regenerate `./shimu src/tools/gendocs.shimu`, and verify with `node src/tools/sync_audit.js`, `./shimu src/tools/gendocs.shimu --check`, and `./test_shimu.sh`.
+- **No new `SHIMU_*` environment variables for runtime config:**
+  Aside from the carrier's existing internal plumbing (`SHIMU_HOME`, `SHIMU_BIN`, `SHIMU_NATIVE_BIN`, `SHIMU_EXEC_NAME`, `SHIMU_RUNTIME`, `SHIMU_EXT_HOME`, `SHIMU_INSTALL_DIR`, `SHIMU_GC_STRESS`), do not add new `SHIMU_*` environment variables for runtime configuration or overriding paths/binaries. Pass runtime config explicitly (CLI flags, function arguments, or config files), and have extensions download/build artifacts into their managed data dir instead of assuming pre-installed host paths via env vars.
 - **Refresh your local native binary after `./build.sh`:**
   `./shimu --install --yes` (or choose `[1]` when prompted on a stale build-id).

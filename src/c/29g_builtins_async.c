@@ -63,28 +63,364 @@ static void dispatch_pending_signals_c(Env *env) {
   g_sig_in_dispatch = 0;
 }
 
-/* ---- Streaming Interactive Child Handle Table ---- */
+/* ---- Streaming Interactive Child Handle Table & Capability IPC ---- */
 #define ASYNC_MAX_PROCS 32
 
 typedef struct {
   int active;
   int id;
   pid_t pid;
+  int inherit_tty;
   int in_fd;
   int out_fd;
   int in_closed;
   int eof;
+  int discard_to_nl;
   StrBuf rbuf;
+  int has_ipc;
+  int ipc_wfd;
+  int ipc_rfd;
+  int ipc_wclosed;
+  int ipc_eof;
+  int ipc_discard_to_nl;
+  StrBuf ipc_rbuf;
 } AsyncProc;
 
 static AsyncProc g_aprocs[ASYNC_MAX_PROCS];
 static int g_aproc_next_id = 1;
+
+static int g_ipc_flag_set = 0;
+static int g_ipc_avail = 0;
+static int g_ipc_rfd = -1;
+static int g_ipc_wfd = -1;
+static int g_ipc_eof = 0;
+static int g_ipc_discard_to_nl = 0;
+static StrBuf g_ipc_rbuf;
+static int g_ipc_rbuf_init = 0;
+
+static int parse_ipc_fd_num_c(cstr s, uz len, int *out) {
+  if (len == 0 || len > 4) return 0;
+  if (s[0] < '1' || s[0] > '9') return 0;
+  int v = 0;
+  for (uz k = 0; k < len; k++) {
+    if (s[k] < '0' || s[k] > '9') return 0;
+    v = v * 10 + (s[k] - '0');
+  }
+  if (v < 3 || v > 1024) return 0;
+  *out = v;
+  return 1;
+}
+
+static int set_ipc_fds_c(cstr spec) {
+  if (g_ipc_flag_set) {
+    fprintf(stderr, "shimu: duplicate --ipc-fds option\n");
+    return 0;
+  }
+  if (!spec || !*spec) {
+    fprintf(stderr, "shimu: --ipc-fds requires <rfd>,<wfd>\n");
+    return 0;
+  }
+  cstr comma = strchr(spec, ',');
+  if (!comma || strchr(comma + 1, ',') != NULL) {
+    fprintf(stderr, "shimu: --ipc-fds requires <rfd>,<wfd> with distinct fds in 3..1024\n");
+    return 0;
+  }
+  int rfd = -1, wfd = -1;
+  if (!parse_ipc_fd_num_c(spec, (uz)(comma - spec), &rfd) ||
+      !parse_ipc_fd_num_c(comma + 1, strlen(comma + 1), &wfd) ||
+      rfd == wfd) {
+    fprintf(stderr, "shimu: --ipc-fds requires <rfd>,<wfd> with distinct fds in 3..1024\n");
+    return 0;
+  }
+  struct stat rst, wst;
+  if (fstat(rfd, &rst) != 0 || !S_ISFIFO(rst.st_mode)) {
+    fprintf(stderr, "shimu: --ipc-fds: read fd %d is not an open pipe\n", rfd);
+    return 0;
+  }
+  if (fstat(wfd, &wst) != 0 || !S_ISFIFO(wst.st_mode)) {
+    fprintf(stderr, "shimu: --ipc-fds: write fd %d is not an open pipe\n", wfd);
+    return 0;
+  }
+  int rfl = fcntl(rfd, F_GETFL, 0);
+  if (rfl < 0 || (rfl & O_ACCMODE) == O_WRONLY) {
+    fprintf(stderr, "shimu: --ipc-fds: read fd %d is not readable\n", rfd);
+    return 0;
+  }
+  int wfl = fcntl(wfd, F_GETFL, 0);
+  if (wfl < 0 || (wfl & O_ACCMODE) == O_RDONLY) {
+    fprintf(stderr, "shimu: --ipc-fds: write fd %d is not writable\n", wfd);
+    return 0;
+  }
+  (void)fcntl(rfd, F_SETFD, FD_CLOEXEC);
+  (void)fcntl(wfd, F_SETFD, FD_CLOEXEC);
+  (void)fcntl(rfd, F_SETFL, rfl | O_NONBLOCK);
+  g_ipc_flag_set = 1;
+  g_ipc_avail = 1;
+  g_ipc_rfd = rfd;
+  g_ipc_wfd = wfd;
+  g_ipc_eof = 0;
+  g_ipc_discard_to_nl = 0;
+  if (!g_ipc_rbuf_init) {
+    sb_init(&g_ipc_rbuf);
+    g_ipc_rbuf_init = 1;
+  } else {
+    g_ipc_rbuf.len = 0;
+    g_ipc_rbuf.data[0] = '\0';
+  }
+  return 1;
+}
+
+static void async_close_all_fds_in_fork_c(void) {
+  for (int k = 0; k < ASYNC_MAX_PROCS; k++) {
+    if (!g_aprocs[k].active) continue;
+    if (g_aprocs[k].in_fd >= 0) { close(g_aprocs[k].in_fd); g_aprocs[k].in_fd = -1; }
+    if (g_aprocs[k].out_fd >= 0) { close(g_aprocs[k].out_fd); g_aprocs[k].out_fd = -1; }
+    if (g_aprocs[k].ipc_wfd >= 0) { close(g_aprocs[k].ipc_wfd); g_aprocs[k].ipc_wfd = -1; }
+    if (g_aprocs[k].ipc_rfd >= 0) { close(g_aprocs[k].ipc_rfd); g_aprocs[k].ipc_rfd = -1; }
+  }
+  if (g_ipc_rfd >= 0) { close(g_ipc_rfd); g_ipc_rfd = -1; }
+  if (g_ipc_wfd >= 0) { close(g_ipc_wfd); g_ipc_wfd = -1; }
+  g_ipc_avail = 0;
+}
+
+static int async_lift_fd_c(int *fdp, int cloexec) {
+  if (*fdp >= 0 && *fdp < 5) {
+    int nfd = fcntl(*fdp, F_DUPFD, 5);
+    if (nfd < 0) return -1;
+    if (cloexec) (void)fcntl(nfd, F_SETFD, FD_CLOEXEC);
+    close(*fdp);
+    *fdp = nfd;
+  } else if (*fdp >= 0 && cloexec) {
+    (void)fcntl(*fdp, F_SETFD, FD_CLOEXEC);
+  }
+  return 0;
+}
+
+static int async_has_sig_trap_c(void) {
+  for (int k = 0; k < 5; k++) {
+    if (g_sig_handlers[k] != NULL) return 1;
+  }
+  return 0;
+}
+
+static void async_close_extra_fds_in_child_c(int min_fd, int keep_fd) {
+  DIR *d = opendir("/proc/self/fd");
+  if (!d) d = opendir("/dev/fd");
+  if (d) {
+    int dfd = dirfd(d);
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+      cstr nm = de->d_name;
+      if (nm[0] < '0' || nm[0] > '9') continue;
+      char *end = NULL;
+      long v = strtol(nm, &end, 10);
+      if (!end || *end != '\0' || v < (long)min_fd || v > INT_MAX) continue;
+      int fd = (int)v;
+      if (fd == keep_fd || fd == dfd) continue;
+      close(fd);
+    }
+    closedir(d);
+    return;
+  }
+  long max_fd = sysconf(_SC_OPEN_MAX);
+  if (max_fd < 0 || max_fd > 4096) max_fd = 4096;
+  for (int fd = min_fd; fd < (int)max_fd; fd++) {
+    if (fd != keep_fd) close(fd);
+  }
+}
+
+static Val *async_make_line_val_c(const char *s, uz len) {
+  if (len == 0) return mk_str_n("", 0);
+  if (!memchr(s, '\0', len)) {
+    if (s[len - 1] == '\r') len--;
+    return mk_str_n(s, len);
+  }
+  SB(clean);
+  sb_push_text(&clean, s, len);
+  uz clen = clean.len;
+  if (clen > 0 && clean.data[clen - 1] == '\r') clen--;
+  Val *v = mk_str_n(clean.data, clen);
+  free(clean.data);
+  return v;
+}
+
+static void async_reset_rbuf_c(StrBuf *rbuf) {
+  free(rbuf->data);
+  sb_init(rbuf);
+}
+
+static Val *async_write_fd_c(cstr caller, int *fdp, cstr data, uz len, i64 to_ms,
+                             Env *env, AsyncProc *ap, int ap_id, int is_child_ipc) {
+  signal(SIGPIPE, SIG_IGN);
+  int old_fl = -1;
+  if (to_ms > 0 && *fdp >= 0) {
+    old_fl = fcntl(*fdp, F_GETFL, 0);
+    if (old_fl >= 0) (void)fcntl(*fdp, F_SETFL, old_fl | O_NONBLOCK);
+  }
+  i64 dl = to_ms > 0 ? (mono_now_ms() + to_ms) : 0;
+  uz off = 0;
+  int err_kind = 0;
+  int need_poll = (to_ms > 0);
+  while (off < len) {
+    if (g_sig_any) {
+      if (old_fl >= 0 && *fdp >= 0) (void)fcntl(*fdp, F_SETFL, old_fl);
+      dispatch_pending_signals_c(env);
+      CHK_ERR();
+      if (ap && (!ap->active || ap->id != ap_id))
+        RERR("%s: invalid or closed handle", caller);
+      if (is_child_ipc && (!g_ipc_avail || g_ipc_wfd < 0))
+        RERR("%s: IPC channel is not available", caller);
+      if (*fdp < 0) RERR("%s: write end closed", caller);
+      if (to_ms > 0 && old_fl >= 0) (void)fcntl(*fdp, F_SETFL, old_fl | O_NONBLOCK);
+    }
+    if (need_poll) {
+      int poll_to = -1;
+      if (to_ms > 0) {
+        i64 rem = dl - mono_now_ms();
+        if (rem <= 0) { err_kind = 2; break; }
+        poll_to = rem > INT_MAX ? INT_MAX : (int)rem;
+        if (async_has_sig_trap_c() && poll_to > 100) poll_to = 100;
+      } else if (async_has_sig_trap_c()) {
+        poll_to = 100;
+      }
+      if (g_sig_any) continue;
+      struct pollfd pfd;
+      pfd.fd = *fdp; pfd.events = POLLOUT; pfd.revents = 0;
+      int pr = poll(&pfd, 1, poll_to);
+      if (pr < 0) { if (errno == EINTR) continue; err_kind = 1; break; }
+      if (pr == 0) {
+        if (to_ms > 0 && mono_now_ms() >= dl) { err_kind = 2; break; }
+        continue;
+      }
+      if (to_ms == 0) need_poll = 0;
+    }
+    ssize_t w = write(*fdp, data + off, len - off);
+    if (w < 0) {
+      if (errno == EINTR) continue;
+      if (errno == EAGAIN || errno == EWOULDBLOCK) { need_poll = 1; continue; }
+      err_kind = 1; break;
+    }
+    if (w == 0) { err_kind = 1; break; }
+    off += (uz)w;
+  }
+  if (old_fl >= 0 && *fdp >= 0) (void)fcntl(*fdp, F_SETFL, old_fl);
+  if (err_kind == 2) RERR("%s: timed out after %lldms", caller, (long long)to_ms);
+  if (err_kind == 1) RERR("%s: write failed", caller);
+  return V_TRUE;
+}
+
+static Val *async_read_line_fd_c(cstr caller, int *fdp, int *eofp, int *discard_p, StrBuf *rbuf,
+                                 i64 to_ms, Env *env, AsyncProc *ap, int ap_id,
+                                 int is_child_ipc) {
+  i64 dl = to_ms > 0 ? (mono_now_ms() + to_ms) : 0;
+  char buf[4096];
+  for (;;) {
+    if (g_sig_any) {
+      dispatch_pending_signals_c(env);
+      CHK_ERR();
+      if (ap && (!ap->active || ap->id != ap_id))
+        RERR("%s: invalid or closed handle", caller);
+      if (is_child_ipc && (!g_ipc_avail || g_ipc_rfd < 0))
+        RERR("%s: IPC channel is not available", caller);
+    }
+    if (*discard_p) {
+      if (rbuf->len > 0) {
+        char *nl = (char *)memchr(rbuf->data, '\n', rbuf->len);
+        if (nl) {
+          uz rem_len = rbuf->len - (uz)(nl - rbuf->data) - 1;
+          if (rem_len > 0) memmove(rbuf->data, nl + 1, rem_len);
+          rbuf->len = rem_len;
+          rbuf->data[rem_len] = '\0';
+          *discard_p = 0;
+          continue;
+        }
+        async_reset_rbuf_c(rbuf);
+      }
+      if (*eofp) {
+        *discard_p = 0;
+        return V_NIL;
+      }
+    } else {
+      char *nl = rbuf->len > 0 ? (char *)memchr(rbuf->data, '\n', rbuf->len) : NULL;
+      if (nl) {
+        uz llen = (uz)(nl - rbuf->data);
+        uz rem_len = rbuf->len - (llen + 1);
+        if (llen > 4194304) {
+          if (rem_len > 0) memmove(rbuf->data, rbuf->data + llen + 1, rem_len);
+          rbuf->len = rem_len;
+          rbuf->data[rem_len] = '\0';
+          if (rem_len == 0 && rbuf->cap > 65536) async_reset_rbuf_c(rbuf);
+          RERR("%s: line exceeded 4 MiB limit", caller);
+        }
+        Val *res = async_make_line_val_c(rbuf->data, llen);
+        if (rem_len > 0) memmove(rbuf->data, rbuf->data + llen + 1, rem_len);
+        rbuf->len = rem_len;
+        rbuf->data[rem_len] = '\0';
+        return res;
+      }
+      if (rbuf->len > 4194304) {
+        async_reset_rbuf_c(rbuf);
+        *discard_p = 1;
+        RERR("%s: line exceeded 4 MiB limit", caller);
+      }
+      if (*eofp) {
+        if (rbuf->len > 0) {
+          Val *res = async_make_line_val_c(rbuf->data, rbuf->len);
+          rbuf->len = 0; rbuf->data[0] = '\0';
+          return res;
+        }
+        return V_NIL;
+      }
+    }
+    int poll_to = -1;
+    if (to_ms > 0) {
+      i64 rem = dl - mono_now_ms();
+      if (rem <= 0) RERR("%s: timeout", caller);
+      poll_to = (int)(rem > 300000 ? 300000 : rem);
+      if (async_has_sig_trap_c() && poll_to > 100) poll_to = 100;
+    } else if (async_has_sig_trap_c()) {
+      poll_to = 100;
+    }
+    if (g_sig_any) continue;
+    struct pollfd pfd; pfd.fd = *fdp; pfd.events = POLLIN; pfd.revents = 0;
+    int pr = poll(&pfd, 1, poll_to);
+    if (pr < 0) { if (errno == EINTR) continue; *eofp = 1; continue; }
+    if (pr == 0) {
+      if (to_ms > 0 && mono_now_ms() >= dl) RERR("%s: timeout", caller);
+      continue;
+    }
+    ssize_t r = read(*fdp, buf, sizeof(buf));
+    if (r < 0) {
+      if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+      *eofp = 1;
+    } else if (r == 0) {
+      *eofp = 1;
+    } else if (*discard_p) {
+      char *nl = (char *)memchr(buf, '\n', (uz)r);
+      if (nl) {
+        uz tail = (uz)r - (uz)(nl - buf) - 1;
+        if (tail > 0) sb_n(rbuf, nl + 1, tail);
+        *discard_p = 0;
+      }
+    } else {
+      sb_n(rbuf, buf, (uz)r);
+      char *nl = (char *)memchr(rbuf->data, '\n', rbuf->len);
+      if (!nl && rbuf->len > 4194304) {
+        async_reset_rbuf_c(rbuf);
+        *discard_p = 1;
+        RERR("%s: line exceeded 4 MiB limit", caller);
+      }
+    }
+  }
+}
 
 static void async_cleanup_c(void) {
   for (int k = 0; k < ASYNC_MAX_PROCS; k++) {
     if (!g_aprocs[k].active) continue;
     if (g_aprocs[k].in_fd >= 0) { close(g_aprocs[k].in_fd); g_aprocs[k].in_fd = -1; }
     if (g_aprocs[k].out_fd >= 0) { close(g_aprocs[k].out_fd); g_aprocs[k].out_fd = -1; }
+    if (g_aprocs[k].ipc_wfd >= 0) { close(g_aprocs[k].ipc_wfd); g_aprocs[k].ipc_wfd = -1; }
+    if (g_aprocs[k].ipc_rfd >= 0) { close(g_aprocs[k].ipc_rfd); g_aprocs[k].ipc_rfd = -1; }
     if (g_aprocs[k].pid > 0) {
       int st = 0;
       if (waitpid(g_aprocs[k].pid, &st, WNOHANG) == 0) {
@@ -95,7 +431,17 @@ static void async_cleanup_c(void) {
     }
     free(g_aprocs[k].rbuf.data);
     g_aprocs[k].rbuf.data = NULL;
+    free(g_aprocs[k].ipc_rbuf.data);
+    g_aprocs[k].ipc_rbuf.data = NULL;
     g_aprocs[k].active = 0;
+  }
+  if (g_ipc_rfd >= 0) { close(g_ipc_rfd); g_ipc_rfd = -1; }
+  if (g_ipc_wfd >= 0) { close(g_ipc_wfd); g_ipc_wfd = -1; }
+  g_ipc_avail = 0;
+  if (g_ipc_rbuf_init) {
+    free(g_ipc_rbuf.data);
+    g_ipc_rbuf.data = NULL;
+    g_ipc_rbuf_init = 0;
   }
 }
 
@@ -426,6 +772,7 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
         if (pid == 0) {
           (void)setpgid(0, 0);
           async_reset_child_signals_c();
+          async_close_all_fds_in_fork_c();
           for (uz j = 0; j < cap_slots; j++) {
             if (slots[j].active && slots[j].out_fd >= 0) close(slots[j].out_fd);
           }
@@ -637,12 +984,7 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
           for (uz j = 0; j < cap_slots; j++) {
             if (slots[j].active && slots[j].out_fd >= 0) close(slots[j].out_fd);
           }
-          for (int k = 0; k < ASYNC_MAX_PROCS; k++) {
-            if (g_aprocs[k].active) {
-              if (g_aprocs[k].in_fd >= 0) close(g_aprocs[k].in_fd);
-              if (g_aprocs[k].out_fd >= 0) close(g_aprocs[k].out_fd);
-            }
-          }
+          async_close_all_fds_in_fork_c();
           close(op[0]);
           mcp_clear_err_c();
           Val *res = run_http_req_c(rmaps[ri], "http/parallel");
@@ -743,6 +1085,9 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
 
     cstr cwd = NULL;
     int merge_err = 0;
+    int has_stderr = 0;
+    int inherit_tty = 0;
+    int want_ipc = 0;
     Val *env_map = NULL;
     if (argc == 2) {
       if (args[1]->type != T_MAP) { free(argv); RERR("proc/spawn opts: type mismatch (expected map)"); }
@@ -761,7 +1106,21 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
         if (sv->type != T_STR || (!STREQ(SS(sv), "null") && !STREQ(SS(sv), "merge"))) {
           free(argv); RERR("proc/spawn: stderr must be \"null\" or \"merge\"");
         }
+        has_stderr = 1;
         merge_err = STREQ(SS(sv), "merge");
+      }
+      Val *itv = mget(args[1], "inherit_tty", &f);
+      if (f) {
+        if (!expect_t("proc/spawn inherit_tty", itv, T_BOOL)) { free(argv); return V_NIL; }
+        inherit_tty = itv->u.b ? 1 : 0;
+      }
+      Val *ipv = mget(args[1], "ipc", &f);
+      if (f) {
+        if (!expect_t("proc/spawn ipc", ipv, T_BOOL)) { free(argv); return V_NIL; }
+        want_ipc = ipv->u.b ? 1 : 0;
+      }
+      if (inherit_tty && has_stderr) {
+        free(argv); RERR("proc/spawn: inherit_tty and stderr are mutually exclusive");
       }
       Val *ev = mget(args[1], "env", &f);
       if (f) {
@@ -786,31 +1145,77 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
     }
     if (slot_idx < 0) { free(argv); RERR("proc/spawn: maximum open handles exceeded (limit: 32)"); }
 
-    int ip[2], op[2], ep[2];
-    if (pipe(ip) != 0) { free(argv); RERR("proc/spawn: pipe failed"); }
-    if (pipe(op) != 0) { close(ip[0]); close(ip[1]); free(argv); RERR("proc/spawn: pipe failed"); }
-    if (pipe(ep) != 0) { close(ip[0]); close(ip[1]); close(op[0]); close(op[1]); free(argv); RERR("proc/spawn: pipe failed"); }
+    int ip[2] = { -1, -1 }, op[2] = { -1, -1 }, ep[2] = { -1, -1 };
+    int ipc_p2c[2] = { -1, -1 }, ipc_c2p[2] = { -1, -1 };
+    int pipe_ok = 1;
+    if (!inherit_tty) {
+      if (pipe(ip) != 0) pipe_ok = 0;
+      if (pipe_ok && pipe(op) != 0) pipe_ok = 0;
+    }
+    if (pipe_ok && pipe(ep) != 0) pipe_ok = 0;
+    if (pipe_ok && want_ipc) {
+      if (pipe(ipc_p2c) != 0) pipe_ok = 0;
+      if (pipe_ok && pipe(ipc_c2p) != 0) pipe_ok = 0;
+    }
+    if (!pipe_ok) {
+      if (ip[0] >= 0) { close(ip[0]); close(ip[1]); }
+      if (op[0] >= 0) { close(op[0]); close(op[1]); }
+      if (ep[0] >= 0) { close(ep[0]); close(ep[1]); }
+      if (ipc_p2c[0] >= 0) { close(ipc_p2c[0]); close(ipc_p2c[1]); }
+      if (ipc_c2p[0] >= 0) { close(ipc_c2p[0]); close(ipc_c2p[1]); }
+      free(argv); RERR("proc/spawn: pipe failed");
+    }
     (void)fcntl(ep[1], F_SETFD, FD_CLOEXEC);
 
     pid_t pid = fork();
     if (pid < 0) {
-      close(ip[0]); close(ip[1]); close(op[0]); close(op[1]); close(ep[0]); close(ep[1]);
+      if (ip[0] >= 0) { close(ip[0]); close(ip[1]); }
+      if (op[0] >= 0) { close(op[0]); close(op[1]); }
+      close(ep[0]); close(ep[1]);
+      if (ipc_p2c[0] >= 0) { close(ipc_p2c[0]); close(ipc_p2c[1]); }
+      if (ipc_c2p[0] >= 0) { close(ipc_c2p[0]); close(ipc_c2p[1]); }
       free(argv); RERR("proc/spawn: fork failed");
     }
     if (pid == 0) {
       async_reset_child_signals_c();
-      close(ip[1]); close(op[0]); close(ep[0]);
-      dup2(ip[0], STDIN_FILENO);
-      dup2(op[1], STDOUT_FILENO);
-      if (merge_err) {
-        dup2(op[1], STDERR_FILENO);
-      } else {
-        int dn = open("/dev/null", O_WRONLY);
-        if (dn >= 0) { dup2(dn, STDERR_FILENO); close(dn); }
+      async_close_all_fds_in_fork_c();
+      close(ep[0]);
+      if (!inherit_tty) { close(ip[1]); close(op[0]); }
+      if (want_ipc) { close(ipc_p2c[1]); close(ipc_c2p[0]); }
+      int c_ep = ep[1];
+      int c_in = inherit_tty ? -1 : ip[0];
+      int c_out = inherit_tty ? -1 : op[1];
+      int c_rfd = want_ipc ? ipc_p2c[0] : -1;
+      int c_wfd = want_ipc ? ipc_c2p[1] : -1;
+      if (async_lift_fd_c(&c_ep, 1) != 0 ||
+          (!inherit_tty && (async_lift_fd_c(&c_in, 0) != 0 || async_lift_fd_c(&c_out, 0) != 0)) ||
+          (want_ipc && (async_lift_fd_c(&c_rfd, 0) != 0 || async_lift_fd_c(&c_wfd, 0) != 0))) {
+        int e = errno; ssize_t wr_ign = write(c_ep, &e, sizeof(e)); (void)wr_ign; _exit(127);
       }
-      close(ip[0]); close(op[1]);
+      if (!inherit_tty) {
+        dup2(c_in, STDIN_FILENO);
+        dup2(c_out, STDOUT_FILENO);
+        if (merge_err) {
+          dup2(c_out, STDERR_FILENO);
+        } else {
+          int dn = open("/dev/null", O_WRONLY);
+          if (dn >= 0) {
+            if (dn != STDERR_FILENO) { dup2(dn, STDERR_FILENO); close(dn); }
+          }
+        }
+        close(c_in); close(c_out);
+      }
+      if (want_ipc) {
+        if (dup2(c_rfd, 3) < 0 || dup2(c_wfd, 4) < 0) {
+          int e = errno; ssize_t wr_ign = write(c_ep, &e, sizeof(e)); (void)wr_ign; _exit(127);
+        }
+        (void)fcntl(3, F_SETFD, 0);
+        (void)fcntl(4, F_SETFD, 0);
+        close(c_rfd); close(c_wfd);
+      }
+      async_close_extra_fds_in_child_c(want_ipc ? 5 : 3, c_ep);
       if (cwd && chdir(cwd) != 0) {
-        int e = errno; ssize_t wr_ign = write(ep[1], &e, sizeof(e)); (void)wr_ign; _exit(127);
+        int e = errno; ssize_t wr_ign = write(c_ep, &e, sizeof(e)); (void)wr_ign; _exit(127);
       }
       if (env_map) {
         for (uz ei = 0; ei < ML(env_map); ei++) {
@@ -820,16 +1225,19 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
       }
       execvp(argv[0], argv);
       int e = errno;
-      ssize_t wr_ign = write(ep[1], &e, sizeof(e)); (void)wr_ign;
+      ssize_t wr_ign = write(c_ep, &e, sizeof(e)); (void)wr_ign;
       _exit(127);
     }
-    close(ip[0]); close(op[1]); close(ep[1]);
+    close(ep[1]);
+    if (!inherit_tty) { close(ip[0]); close(op[1]); }
+    if (want_ipc) { close(ipc_p2c[0]); close(ipc_c2p[1]); }
     int child_err = 0;
     ssize_t er;
     do { er = read(ep[0], &child_err, sizeof(child_err)); } while (er < 0 && errno == EINTR);
     close(ep[0]);
     if (er > 0) {
-      close(ip[1]); close(op[0]);
+      if (!inherit_tty) { close(ip[1]); close(op[0]); }
+      if (want_ipc) { close(ipc_p2c[1]); close(ipc_c2p[0]); }
       int st = 0;
       while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
       cstr a0 = argv[0];
@@ -837,24 +1245,45 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
       RERR("proc/spawn: failed to execute '%s'", a0);
     }
     free(argv);
-    (void)fcntl(ip[1], F_SETFD, FD_CLOEXEC);
-    (void)fcntl(op[0], F_SETFD, FD_CLOEXEC);
-    (void)net_set_nonblock_c(op[0]);
+    if (!inherit_tty) {
+      (void)fcntl(ip[1], F_SETFD, FD_CLOEXEC);
+      (void)fcntl(op[0], F_SETFD, FD_CLOEXEC);
+      (void)net_set_nonblock_c(op[0]);
+    }
+    if (want_ipc) {
+      (void)fcntl(ipc_p2c[1], F_SETFD, FD_CLOEXEC);
+      (void)fcntl(ipc_c2p[0], F_SETFD, FD_CLOEXEC);
+      (void)net_set_nonblock_c(ipc_c2p[0]);
+    }
     signal(SIGPIPE, SIG_IGN);
 
     AsyncProc *ap = &g_aprocs[slot_idx];
+    memset(ap, 0, sizeof(*ap));
     ap->active = 1;
     ap->id = g_aproc_next_id++;
     ap->pid = pid;
-    ap->in_fd = ip[1];
-    ap->out_fd = op[0];
-    ap->in_closed = 0;
-    ap->eof = 0;
+    ap->inherit_tty = inherit_tty;
+    ap->in_fd = inherit_tty ? -1 : ip[1];
+    ap->out_fd = inherit_tty ? -1 : op[0];
+    ap->in_closed = inherit_tty ? 1 : 0;
+    ap->eof = inherit_tty ? 1 : 0;
     sb_init(&ap->rbuf);
+    ap->has_ipc = want_ipc;
+    ap->ipc_wfd = want_ipc ? ipc_p2c[1] : -1;
+    ap->ipc_rfd = want_ipc ? ipc_c2p[0] : -1;
+    ap->ipc_wclosed = want_ipc ? 0 : 1;
+    ap->ipc_eof = want_ipc ? 0 : 1;
+    sb_init(&ap->ipc_rbuf);
 
     Val *hm = mkm();
     mputi(hm, "id", (i64)ap->id);
     mputi(hm, "pid", (i64)ap->pid);
+    if (want_ipc) {
+      Val *fds = mkl();
+      lpush(fds, mki(3));
+      lpush(fds, mki(4));
+      mput(hm, "ipc_fds", fds);
+    }
     return hm;
   }
 
@@ -869,38 +1298,9 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
       EXP_T(2, T_INT); to_ms = args[2]->u.i;
       if (to_ms < 1 || to_ms > 300000) RERR("proc/write: timeout_ms must be 1..300000");
     }
+    if (ap->inherit_tty) RERR("proc/write: child stdio is inherited (inherit_tty: true)");
     if (ap->in_closed || ap->in_fd < 0) RERR("proc/write: stdin already closed");
-    signal(SIGPIPE, SIG_IGN);
-    int old_fl = -1;
-    if (to_ms > 0) {
-      old_fl = fcntl(ap->in_fd, F_GETFL, 0);
-      if (old_fl >= 0) fcntl(ap->in_fd, F_SETFL, old_fl | O_NONBLOCK);
-    }
-    i64 dl = to_ms > 0 ? (mono_now_ms() + to_ms) : 0;
-    uz off = 0;
-    int err_kind = 0;
-    while (off < A1SL) {
-      if (to_ms > 0) {
-        i64 rem = dl - mono_now_ms();
-        if (rem <= 0) { err_kind = 2; break; }
-        struct pollfd pfd;
-        pfd.fd = ap->in_fd; pfd.events = POLLOUT; pfd.revents = 0;
-        int pr = poll(&pfd, 1, rem > INT_MAX ? INT_MAX : (int)rem);
-        if (pr < 0) { if (errno == EINTR) continue; err_kind = 1; break; }
-        if (pr == 0) { err_kind = 2; break; }
-      }
-      ssize_t w = write(ap->in_fd, A1S + off, A1SL - off);
-      if (w < 0) {
-        if (errno == EINTR) continue;
-        if (to_ms > 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) continue;
-        err_kind = 1; break;
-      }
-      off += (uz)w;
-    }
-    if (old_fl >= 0) fcntl(ap->in_fd, F_SETFL, old_fl);
-    if (err_kind == 2) RERR("proc/write: timed out after %lldms", to_ms);
-    if (err_kind == 1) RERR("proc/write: write failed");
-    return V_TRUE;
+    return async_write_fd_c("proc/write", &ap->in_fd, A1S, A1SL, to_ms, env, ap, ap->id, 0);
   }
 
   FN("proc/close-stdin") {
@@ -908,6 +1308,7 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
     if (!require_cap("exec")) return V_NIL;
     AsyncProc *ap = async_find_proc_c("proc/close-stdin", args[0]);
     if (!ap) return V_NIL;
+    if (ap->inherit_tty) RERR("proc/close-stdin: child stdio is inherited (inherit_tty: true)");
     if (!ap->in_closed && ap->in_fd >= 0) {
       close(ap->in_fd); ap->in_fd = -1; ap->in_closed = 1;
     }
@@ -924,55 +1325,99 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
       EXP_T(1, T_INT); to_ms = A1I;
       if (to_ms < 1 || to_ms > 300000) RERR("proc/read-line: timeout_ms must be 1..300000");
     }
-    i64 dl = mono_now_ms() + to_ms;
-    int ap_id = ap->id;
-    char buf[4096];
-    for (;;) {
-      if (g_sig_any) {
-        dispatch_pending_signals_c(env);
-        CHK_ERR();
-        if (!ap->active || ap->id != ap_id) RERR("proc/read-line: invalid or closed handle");
-      }
-      char *nl = ap->rbuf.len > 0 ? (char *)memchr(ap->rbuf.data, '\n', ap->rbuf.len) : NULL;
-      if (nl) {
-        uz llen = (uz)(nl - ap->rbuf.data);
-        if (llen > 4194304) RERR("proc/read-line: line exceeded 4 MiB limit");
-        uz clean = (llen > 0 && ap->rbuf.data[llen - 1] == '\r') ? llen - 1 : llen;
-        Val *res = mk_str_n(ap->rbuf.data, clean);
-        uz rem_len = ap->rbuf.len - (llen + 1);
-        if (rem_len > 0) memmove(ap->rbuf.data, ap->rbuf.data + llen + 1, rem_len);
-        ap->rbuf.len = rem_len;
-        ap->rbuf.data[rem_len] = '\0';
-        return res;
-      }
-      if (ap->eof) {
-        if (ap->rbuf.len > 0) {
-          if (ap->rbuf.len > 4194304) RERR("proc/read-line: line exceeded 4 MiB limit");
-          uz clean = (ap->rbuf.data[ap->rbuf.len - 1] == '\r') ? ap->rbuf.len - 1 : ap->rbuf.len;
-          Val *res = mk_str_n(ap->rbuf.data, clean);
-          ap->rbuf.len = 0; ap->rbuf.data[0] = '\0';
-          return res;
-        }
-        return V_NIL;
-      }
-      i64 rem = dl - mono_now_ms();
-      if (rem <= 0) RERR("proc/read-line: timeout");
-      struct pollfd pfd; pfd.fd = ap->out_fd; pfd.events = POLLIN; pfd.revents = 0;
-      int pr = poll(&pfd, 1, (int)(rem > 300000 ? 300000 : rem));
-      if (pr < 0) { if (errno == EINTR) continue; ap->eof = 1; continue; }
-      if (pr == 0) RERR("proc/read-line: timeout");
-      ssize_t r = read(ap->out_fd, buf, sizeof(buf));
-      if (r < 0) {
-        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
-        ap->eof = 1;
-      } else if (r == 0) {
-        ap->eof = 1;
-      } else {
-        sb_push_text(&ap->rbuf, buf, (uz)r);
-        if (ap->rbuf.len > 4194304 && !memchr(ap->rbuf.data, '\n', ap->rbuf.len))
-          RERR("proc/read-line: line exceeded 4 MiB limit");
-      }
+    if (ap->inherit_tty) RERR("proc/read-line: child stdio is inherited (inherit_tty: true)");
+    return async_read_line_fd_c("proc/read-line", &ap->out_fd, &ap->eof, &ap->discard_to_nl,
+                                &ap->rbuf, to_ms, env, ap, ap->id, 0);
+  }
+
+  FN("proc/ipc-write") {
+    CHK_AC(2, 3);
+    if (!require_cap("exec")) return V_NIL;
+    AsyncProc *ap = async_find_proc_c("proc/ipc-write", args[0]);
+    if (!ap) return V_NIL;
+    EXP_T(1, T_STR);
+    i64 to_ms = 0;
+    if (argc == 3) {
+      EXP_T(2, T_INT); to_ms = args[2]->u.i;
+      if (to_ms < 1 || to_ms > 300000) RERR("proc/ipc-write: timeout_ms must be 1..300000");
     }
+    if (!ap->has_ipc) RERR("proc/ipc-write: handle was not spawned with ipc:true");
+    if (ap->ipc_wclosed || ap->ipc_wfd < 0) RERR("proc/ipc-write: IPC write end already closed");
+    return async_write_fd_c("proc/ipc-write", &ap->ipc_wfd, A1S, A1SL, to_ms, env, ap, ap->id, 0);
+  }
+
+  FN("proc/ipc-read-line") {
+    CHK_AC(1, 2);
+    if (!require_cap("exec")) return V_NIL;
+    AsyncProc *ap = async_find_proc_c("proc/ipc-read-line", args[0]);
+    if (!ap) return V_NIL;
+    i64 to_ms = 5000;
+    if (argc == 2) {
+      EXP_T(1, T_INT); to_ms = A1I;
+      if (to_ms < 0 || to_ms > 300000) RERR("proc/ipc-read-line: timeout_ms must be 0..300000");
+    }
+    if (!ap->has_ipc) RERR("proc/ipc-read-line: handle was not spawned with ipc:true");
+    return async_read_line_fd_c("proc/ipc-read-line", &ap->ipc_rfd, &ap->ipc_eof,
+                                &ap->ipc_discard_to_nl, &ap->ipc_rbuf, to_ms, env, ap, ap->id, 0);
+  }
+
+  FN("proc/ipc-close") {
+    CHK_AC(1, 1);
+    if (!require_cap("exec")) return V_NIL;
+    AsyncProc *ap = async_find_proc_c("proc/ipc-close", args[0]);
+    if (!ap) return V_NIL;
+    if (!ap->has_ipc) RERR("proc/ipc-close: handle was not spawned with ipc:true");
+    if (!ap->ipc_wclosed && ap->ipc_wfd >= 0) {
+      close(ap->ipc_wfd); ap->ipc_wfd = -1; ap->ipc_wclosed = 1;
+    }
+    return V_TRUE;
+  }
+
+  /* ---- Child Capability IPC Pipe (cap: core) ---- */
+  FN("ipc/available?") {
+    CHK_AC(0, 0);
+    return mk_bool(g_ipc_avail && g_ipc_rfd >= 0 && g_ipc_wfd >= 0);
+  }
+
+  FN("ipc/write") {
+    CHK_AC(1, 2);
+    EXP_T(0, T_STR);
+    i64 to_ms = 0;
+    if (argc == 2) {
+      EXP_T(1, T_INT); to_ms = A1I;
+      if (to_ms < 1 || to_ms > 300000) RERR("ipc/write: timeout_ms must be 1..300000");
+    }
+    if (!g_ipc_avail || g_ipc_wfd < 0) RERR("ipc/write: IPC channel is not available");
+    return async_write_fd_c("ipc/write", &g_ipc_wfd, A0S, A0SL, to_ms, env, NULL, 0, 1);
+  }
+
+  FN("ipc/read-line") {
+    CHK_AC(0, 1);
+    i64 to_ms = 5000;
+    if (argc == 1) {
+      EXP_T(0, T_INT); to_ms = A0I;
+      if (to_ms < 0 || to_ms > 300000) RERR("ipc/read-line: timeout_ms must be 0..300000");
+    }
+    if (!g_ipc_avail || g_ipc_rfd < 0) RERR("ipc/read-line: IPC channel is not available");
+    return async_read_line_fd_c("ipc/read-line", &g_ipc_rfd, &g_ipc_eof, &g_ipc_discard_to_nl,
+                                &g_ipc_rbuf, to_ms, env, NULL, 0, 1);
+  }
+
+  FN("ipc/close") {
+    CHK_AC(0, 0);
+    if (g_ipc_rfd >= 0) { close(g_ipc_rfd); g_ipc_rfd = -1; }
+    if (g_ipc_wfd >= 0) { close(g_ipc_wfd); g_ipc_wfd = -1; }
+    g_ipc_avail = 0;
+    g_ipc_eof = 1;
+    g_ipc_discard_to_nl = 0;
+    if (g_ipc_rbuf_init) {
+      free(g_ipc_rbuf.data);
+      g_ipc_rbuf.data = NULL;
+      g_ipc_rbuf.len = 0;
+      g_ipc_rbuf.cap = 0;
+      g_ipc_rbuf_init = 0;
+    }
+    return V_TRUE;
   }
 
   FN("proc/wait") {
@@ -1022,7 +1467,10 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
     int code = (wr > 0) ? (WIFEXITED(st) ? WEXITSTATUS(st) : (WIFSIGNALED(st) ? 128 + WTERMSIG(st) : 128)) : -1;
     if (ap->in_fd >= 0) { close(ap->in_fd); ap->in_fd = -1; }
     if (ap->out_fd >= 0) { close(ap->out_fd); ap->out_fd = -1; }
+    if (ap->ipc_wfd >= 0) { close(ap->ipc_wfd); ap->ipc_wfd = -1; }
+    if (ap->ipc_rfd >= 0) { close(ap->ipc_rfd); ap->ipc_rfd = -1; }
     free(ap->rbuf.data); ap->rbuf.data = NULL;
+    free(ap->ipc_rbuf.data); ap->ipc_rbuf.data = NULL;
     ap->pid = -1; ap->active = 0;
     Val *rm = mkm(); mputi(rm, "code", (i64)code); mput(rm, "timed_out", V_FALSE);
     return rm;

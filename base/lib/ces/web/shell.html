@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="shimu-frame" content="__SHIMU_FRAME_SRC__">
+<meta name="shimu-title" content="__SHIMU_TITLE__">
+<title>__SHIMU_TITLE__</title>
+<link rel="stylesheet" href="/shell.css">
+</head>
+<body>
+<div class="sh-shell">
+  <iframe id="app-frame" class="sh-frame" sandbox="allow-scripts allow-forms" title="Application"></iframe>
+  <footer id="ces-bar" class="sh-bar" aria-label="CES Fuel and Budget">
+    <div class="sh-bar-left">
+      <span id="sh-dot" class="sh-dot sh-dot-conn" title="Broker link"></span>
+      <span id="sh-fuel-wrap" class="sh-fuel-wrap" title="Log fuel gauge: 100M / 1B / 10B / 100B raw">
+        <span class="sh-lbl">FUEL</span>
+        <span class="sh-gauge">
+          <span class="sh-meter">
+            <span id="sh-fuel-ghost" class="sh-meter-ghost" aria-hidden="true"></span>
+            <span id="sh-fuel-fill" class="sh-meter-fill"></span>
+            <span class="sh-tick sh-t1" aria-hidden="true"></span>
+            <span class="sh-tick sh-t2" aria-hidden="true"></span>
+            <span class="sh-tick sh-t3" aria-hidden="true"></span>
+          </span>
+          <span class="sh-scale" aria-hidden="true">
+            <span id="sh-mk-1" class="sh-mk sh-s1">100M</span>
+            <span id="sh-mk-2" class="sh-mk sh-s2">1B</span>
+            <span id="sh-mk-3" class="sh-mk sh-s3">10B</span>
+            <span id="sh-mk-4" class="sh-mk sh-s4">100B</span>
+          </span>
+        </span>
+        <span id="sh-fuel-pct" class="sh-val">-</span>
+        <span id="sh-fuel-delta" class="sh-delta" aria-hidden="true"></span>
+      </span>
+      <span class="sh-sep">·</span>
+      <span id="sh-home" class="sh-meta" title="Home CES server">-</span>
+      <span class="sh-sep">·</span>
+      <span id="sh-servers" class="sh-meta" title="Healthy / configured CES servers">0/0 servers</span>
+      <span id="sh-budget-sep" class="sh-sep sh-hidden">·</span>
+      <span id="sh-budget" class="sh-meta sh-hidden">Budget -</span>
+      <span class="sh-sep">·</span>
+      <span id="sh-pilot" class="sh-meta" title="Background PoW miner and upkeep daemon (PILOT = system daemon, SESSION = active for this window, OFF = stopped)">Pilot -</span>
+    </div>
+    <div class="sh-bar-right" id="sh-gears" role="group" aria-label="Mining gear">
+      <button type="button" class="sh-gear" data-gear="off">OFF</button>
+      <button type="button" class="sh-gear" data-gear="idle">IDLE</button>
+      <button type="button" class="sh-gear" data-gear="cruise">CRUISE</button>
+      <button type="button" class="sh-gear" data-gear="boost">BOOST</button>
+    </div>
+  </footer>
+</div>
+<div id="open-bar" class="sh-open-bar sh-hidden" role="dialog" aria-live="polite">
+  <div class="sh-open-label">Open external link?</div>
+  <div id="open-url" class="sh-open-url"></div>
+  <div class="sh-open-actions">
+    <button type="button" id="open-confirm" class="sh-btn-primary" disabled>Open ↗</button>
+    <button type="button" id="open-cancel" class="sh-btn-ghost">Cancel</button>
+  </div>
+</div>
+<div id="dl-bar" class="sh-open-bar sh-hidden" role="dialog" aria-live="polite">
+  <div class="sh-open-label">Save exported file?</div>
+  <div id="dl-name" class="sh-open-url"></div>
+  <div class="sh-open-actions">
+    <button type="button" id="dl-confirm" class="sh-btn-primary">Save</button>
+    <button type="button" id="dl-cancel" class="sh-btn-ghost">Dismiss</button>
+  </div>
+</div>
+<div id="toast-box" class="sh-toast-box" aria-live="polite"></div>
+<div id="shutdown-veil" class="sh-veil sh-hidden" role="alertdialog" aria-modal="true" aria-labelledby="shutdown-msg">
+  <div class="sh-veil-card">
+    <div id="shutdown-msg" class="sh-veil-msg">This Shimu session ended.</div>
+    <div id="shutdown-sub" class="sh-veil-sub">Switch to the newer tab or relaunch from your terminal.</div>
+    <div class="sh-veil-actions">
+      <button type="button" id="shutdown-retry" class="sh-btn-ghost sh-veil-btn">Retry</button>
+    </div>
+  </div>
+</div>
+<script src="/shell.js"></script>
+</body>
+</html>

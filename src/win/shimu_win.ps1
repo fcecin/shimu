@@ -535,10 +535,10 @@ public static class ShimuWinRt {
       if (a == "--json") jsonOut = true;
       else if (a == "--check") checkOnly = true;
       else if (a == "--md") isMd = true;
-      else if (a == "--version") { Console.WriteLine("shimu 0.1.1 (runtime: windows-dotnet)"); return 0; }
+      else if (a == "--version") { Console.WriteLine("shimu 0.2.0 (runtime: windows-dotnet)"); return 0; }
       else if (a == "--build-id") { Console.WriteLine(buildId); return 0; }
       else if (a == "-h" || a == "--help") {
-        Console.WriteLine("shimu 0.1.1 (runtime: windows-dotnet — stock Windows, zero Git Bash)");
+        Console.WriteLine("shimu 0.2.0 (runtime: windows-dotnet — stock Windows, zero Git Bash)");
         Console.WriteLine("Usage: shimu.cmd [options] [file.shimu | -] [args...]");
         Console.WriteLine("       shimu.cmd [options] -e|-p <code> [args...]");
         Console.WriteLine("       shimu.cmd --web   (launch offline Browser Studio)");
@@ -552,7 +552,15 @@ public static class ShimuWinRt {
       } else if (a == "--deny" && i + 1 < args.Length) {
         foreach (var c in args[++i].Split(',')) if (!string.IsNullOrEmpty(c)) deny.Add(c.Trim());
       } else if (a == "--fs-root" && i + 1 < args.Length) {
-        fsRoot = Path.GetFullPath(args[++i]);
+        string cand = Path.GetFullPath(args[++i]);
+        if (!string.IsNullOrEmpty(fsRoot)) {
+          string prevR = fsRoot.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+          if (!cand.Equals(fsRoot, StringComparison.OrdinalIgnoreCase) && !cand.StartsWith(prevR, StringComparison.OrdinalIgnoreCase)) {
+            Console.Error.WriteLine("shimu: --fs-root cannot widen existing jail");
+            return 2;
+          }
+        }
+        fsRoot = cand;
       } else if (a == "--caps") {
         Console.WriteLine("{\"core\":\"windows-dotnet\",\"fs-read\":\"builtin\",\"fs-write\":\"builtin\",\"crypto-hash\":\"builtin\",\"base64\":\"builtin\",\"env\":\"builtin\",\"gui\":\"win32\"}");
         return 0;
@@ -560,6 +568,9 @@ public static class ShimuWinRt {
         if (mode == "auto" && i + 1 < args.Length) { mode = "file"; file = args[++i]; }
         for (int j = i + 1; j < args.Length; j++) scriptArgs.Add(MkStr(args[j]));
         break;
+      } else if (mode == "auto" && a.StartsWith("-") && a != "-") {
+        Console.Error.WriteLine("shimu: unknown option in windows-dotnet runtime: " + a);
+        return 2;
       } else if (mode == "auto" && !a.StartsWith("-")) {
         mode = "file"; file = a;
         for (int j = i + 1; j < args.Length; j++) scriptArgs.Add(MkStr(args[j]));
@@ -631,19 +642,22 @@ public static class ShimuWinRt {
       res.Sort((a, b) => a.T == "int" && b.T == "int" ? a.I.CompareTo(b.I) : string.CompareOrdinal(ValStr(a, false), ValStr(b, false)));
       return MkList(res);
     });
-    defB("hash/sha256", (xs, e) => { using (var h = SHA256.Create()) return MkStr(BytesHex(h.ComputeHash(Encoding.UTF8.GetBytes(xs[0].S)))); });
+    defB("hash/sha256", (xs, e) => { reqCap("crypto-hash"); using (var h = SHA256.Create()) return MkStr(BytesHex(h.ComputeHash(Encoding.UTF8.GetBytes(xs[0].S)))); });
     defB("hash/sha256-bytes", (xs, e) => {
+      reqCap("crypto-hash");
       var b = new byte[xs[0].L.Count]; for (int i = 0; i < b.Length; i++) b[i] = (byte)(xs[0].L[i].I & 255);
       using (var h = SHA256.Create()) return MkStr(BytesHex(h.ComputeHash(b)));
     });
-    defB("hash/sha512", (xs, e) => { using (var h = SHA512.Create()) return MkStr(BytesHex(h.ComputeHash(Encoding.UTF8.GetBytes(xs[0].S)))); });
-    defB("b64/encode", (xs, e) => MkStr(Convert.ToBase64String(Encoding.UTF8.GetBytes(xs[0].S))));
-    defB("b64/decode", (xs, e) => MkStr(Encoding.UTF8.GetString(Convert.FromBase64String(xs[0].S))));
+    defB("hash/sha512", (xs, e) => { reqCap("crypto-hash"); using (var h = SHA512.Create()) return MkStr(BytesHex(h.ComputeHash(Encoding.UTF8.GetBytes(xs[0].S)))); });
+    defB("b64/encode", (xs, e) => { reqCap("base64"); return MkStr(Convert.ToBase64String(Encoding.UTF8.GetBytes(xs[0].S))); });
+    defB("b64/decode", (xs, e) => { reqCap("base64"); return MkStr(Encoding.UTF8.GetString(Convert.FromBase64String(xs[0].S))); });
     defB("b64/encode-bytes", (xs, e) => {
+      reqCap("base64");
       var b = new byte[xs[0].L.Count]; for (int i = 0; i < b.Length; i++) b[i] = (byte)(xs[0].L[i].I & 255);
       return MkStr(Convert.ToBase64String(b));
     });
     defB("b64/decode-bytes", (xs, e) => {
+      reqCap("base64");
       var b = Convert.FromBase64String(xs[0].S); var l = new List<Val>(b.Length);
       for (int i = 0; i < b.Length; i++) l.Add(MkInt(b[i]));
       return MkList(l);
@@ -704,8 +718,17 @@ public static class ShimuWinRt {
       for (int k = 1; k < argv.Count; k++) {
         if (k > 1) sb.Append(' ');
         string a = ValStr(argv[k], false);
-        if (a.Length == 0 || a.IndexOfAny(new[] { ' ', '\t', '"' }) >= 0) sb.Append('"').Append(a.Replace("\"", "\\\"")).Append('"');
-        else sb.Append(a);
+        if (a.Length == 0 || a.IndexOfAny(new[] { ' ', '\t', '"' }) >= 0) {
+          sb.Append('"');
+          int bs = 0;
+          for (int ci = 0; ci < a.Length; ci++) {
+            if (a[ci] == '\\') { bs++; }
+            else if (a[ci] == '"') { sb.Append('\\', bs * 2 + 1).Append('"'); bs = 0; }
+            else { if (bs > 0) { sb.Append('\\', bs); bs = 0; } sb.Append(a[ci]); }
+          }
+          if (bs > 0) sb.Append('\\', bs * 2);
+          sb.Append('"');
+        } else sb.Append(a);
       }
       psi.Arguments = sb.ToString();
       return psi;
@@ -715,9 +738,12 @@ public static class ShimuWinRt {
       var psi = mkPsi(xs[0].L);
       using (var p = System.Diagnostics.Process.Start(psi)) {
         p.StandardInput.Close();
+        var errSb = new StringBuilder();
+        p.ErrorDataReceived += (s, ev) => { if (ev.Data != null) errSb.Append(ev.Data).Append('\n'); };
+        p.BeginErrorReadLine();
         string so = p.StandardOutput.ReadToEnd();
-        string se = p.StandardError.ReadToEnd();
         p.WaitForExit();
+        string se = errSb.ToString();
         var m = new Dictionary<string, Val>(StringComparer.Ordinal);
         m["code"] = MkInt(p.ExitCode); m["out"] = MkStr(so); m["err"] = MkStr(se);
         return MkMap(m);
@@ -945,7 +971,8 @@ public static class ShimuWinRt {
         return xs[0];
       }
       if (xs[1].T == "str") {
-        var b = File.ReadAllBytes(xs[1].S); int lim = Math.Min(npix, b.Length / 3);
+        reqCap("fs-read");
+        var b = File.ReadAllBytes(checkFsRoot(xs[1].S)); int lim = Math.Min(npix, b.Length / 3);
         for (int i = 0; i < lim; i++) fb.Px[i] = (((uint)b[i*3]) << 24) | (((uint)b[i*3+1]) << 16) | (((uint)b[i*3+2]) << 8) | 255u;
         return xs[0];
       }

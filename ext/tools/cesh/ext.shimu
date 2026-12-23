@@ -1,0 +1,300 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/tools/cesh/ext.shimu — CES Shell Client (built from fcecin/ces main)
+;
+; Thin extension recipe (zero vendored upstream code, zero host PATH/env hacks):
+;   - Upstream : https://github.com/fcecin/ces (branch: main, Unlicense)
+;   - Build    : CMake with -DCES_CLIENT_ONLY=ON -DCES_BUILD_TESTS=OFF
+;                (--target cesh) into shimu's managed extension data dir
+;   - Portable : Linux (GCC/Clang, glibc/musl), macOS, FreeBSD, Windows (UCRT64/MSVC)
+; ============================================================================
+
+(def CESH_REPO     "https://github.com/fcecin/ces.git")
+(def CESH_REF      "c972e515e5738d1d8d4efba6bb2307be7f8efe48")
+(def CESH_BRANCH   "main")
+(def CESH_INFO     nil)
+(def CESH_DATA_DIR "")
+
+(defn cesh-data-dir (& ctx-opt)
+  (let ((c (if (and (> (len ctx-opt) 0) (map? (nth ctx-opt 0))) (nth ctx-opt 0) nil))
+        (cd (if (nil? c) "" (get c "data_dir" ""))))
+    (cond
+      ((> (str/len cd) 0) cd)
+      ((> (str/len CESH_DATA_DIR) 0) CESH_DATA_DIR)
+      (else (ext/data-dir "cesh")))))
+
+(defn cesh-find-bin (build-dir)
+  (let ((exe (str "cesh" (ext/exe-ext)))
+        (cands (list (path/join build-dir exe)
+                     (path/join build-dir "Release" exe)
+                     (path/join build-dir "RelWithDebInfo" exe)
+                     (path/join build-dir "Debug" exe)))
+        (i 0) (found nil))
+    (while (and (< i (len cands)) (nil? found))
+      (when (fs/file? (nth cands i)) (set! found (nth cands i)))
+      (set! i (+ i 1)))
+    found))
+
+(defn cesh-first-line (s)
+  (let ((lines (str/split (str/trim s) "\n")))
+    (if (> (len lines) 0) (str/trim (nth lines 0)) "")))
+
+(defn cesh-read-version (data-dir)
+  (let ((vf (path/join data-dir "version.txt")))
+    (if (fs/file? vf)
+      (str/trim (try (fs/read vf) (catch _ "")))
+      "")))
+
+(defn cesh-detect-impl (ctx)
+  (let ((data-dir  (cesh-data-dir ctx))
+        (src-dir   (path/join data-dir "src"))
+        (build-dir (path/join data-dir "build"))
+        (bin       (cesh-find-bin build-dir)))
+    (if (not (nil? bin))
+      (let ((ver (cesh-read-version data-dir)))
+        (map "ready" true
+             "path" bin
+             "bin" bin
+             "src_dir" src-dir
+             "build_dir" build-dir
+             "version" ver
+             "detail" (str "cesh built at " bin
+                           (if (> (str/len ver) 0) (str " (" ver ")") ""))))
+      (map "ready" false
+           "detail" "not built yet — run: ./shimu ext/ext.shimu install cesh"))))
+
+(defn cesh-pair-cc (cxx-path)
+  (let ((dir (path/dirname cxx-path))
+        (base (path/basename cxx-path))
+        (low (str/lower base))
+        (ext (if (str/ends-with? low ".exe") ".exe" ""))
+        (stem (if (> (str/len ext) 0) (str/slice low 0 (- (str/len low) 4)) low))
+        (cc-stem (cond
+                   ((= stem "g++") "gcc")
+                   ((str/ends-with? stem "-g++") (str (str/slice stem 0 (- (str/len stem) 4)) "-gcc"))
+                   ((str/starts-with? stem "g++-") (str "gcc-" (str/slice stem 4 (str/len stem))))
+                   ((str/contains? stem "-g++-") (str/replace stem "-g++-" "-gcc-"))
+                   ((= stem "clang++") "clang")
+                   ((str/ends-with? stem "-clang++") (str (str/slice stem 0 (- (str/len stem) 8)) "-clang"))
+                   ((str/starts-with? stem "clang++-") (str "clang-" (str/slice stem 8 (str/len stem))))
+                   ((str/contains? stem "-clang++-") (str/replace stem "-clang++-" "-clang-"))
+                   ((= stem "c++") "cc")
+                   ((= stem "cl") "cl")
+                   (else ""))))
+    (if (= cc-stem "")
+      nil
+      (let ((cc-name (str cc-stem ext))
+            (sib (if (> (str/len dir) 0) (path/join dir cc-name) "")))
+        (if (and (> (str/len sib) 0) (fs/file? sib))
+          sib
+          (sys/which cc-name))))))
+
+(defn cesh-boost-hint ()
+  (let ((os (sys/os)))
+    (cond
+      ((= os "macos")   "Install Boost 1.83+ (e.g. brew install boost)")
+      ((= os "windows") "Install Boost 1.83+ (MSYS2 UCRT64: pacman -S mingw-w64-ucrt-x86_64-boost; MSVC: install Boost and set BOOST_ROOT)")
+      ((= os "bsd")     "Install Boost 1.83+ (e.g. pkg install boost-libs)")
+      (else             "Install Boost 1.83+ log libs (Debian/Ubuntu: sudo apt install libboost-log-dev; Alpine: apk add boost-dev; Fedora: sudo dnf install boost-devel)"))))
+
+(defn cesh-mentions-boost? (out err)
+  (let ((low (str/lower (str err "\n" out))))
+    (or (str/contains? low "could not find boost")
+        (str/contains? low "boostconfig.cmake")
+        (str/contains? low "boost-config.cmake")
+        (str/contains? low "find_package(boost")
+        (str/contains? low "missing: boost"))))
+
+(defn cesh-format-cmake-err (stage out err)
+  (let ((raw (str "cmake " stage " failed:\n" err out))
+        (low (str/lower raw))
+        (hint (cond
+                ((cesh-mentions-boost? out err) (str "\nHint: " (cesh-boost-hint)))
+                ((or (str/contains? low "cmake 3.28") (str/contains? low "cmake_minimum_required"))
+                 "\nHint: fcecin/ces requires CMake 3.28 or newer.")
+                (else ""))))
+    (str raw hint)))
+
+(defn cesh-use-ninja? (ninja cinfo)
+  ; On Windows MSVC, only select Ninja when vcvarsall environment (VCINSTALLDIR/INCLUDE) is active
+  (if (nil? ninja)
+    false
+    (if (and (= (sys/os) "windows") (get cinfo "is_msvc" false))
+      (or (> (str/len (env/get "VCINSTALLDIR" "")) 0)
+          (> (str/len (env/get "INCLUDE" "")) 0))
+      true)))
+
+(defn cesh-cmake-configure-args (cmake src-dir build-dir ninja cinfo extra-defs)
+  (let ((cfg (list cmake "-S" src-dir "-B" build-dir
+                   "-DCMAKE_BUILD_TYPE=Release"
+                   "-DCES_CLIENT_ONLY=ON"
+                   "-DCES_BUILD_TESTS=OFF"))
+        (cargv (get cinfo "argv" (list)))
+        (is-msvc (get cinfo "is_msvc" false))
+        (use-ninja (cesh-use-ninja? ninja cinfo)))
+    (when use-ninja
+      (set! cfg (push cfg "-G"))
+      (set! cfg (push cfg "Ninja")))
+    (cond
+      ((and (= (len cargv) 1) (not (and is-msvc (not use-ninja))))
+       (let ((cxx-p (nth cargv 0))
+             (cc-p  (cesh-pair-cc cxx-p)))
+         (set! cfg (push cfg (str "-DCMAKE_CXX_COMPILER=" cxx-p)))
+         (when (not (nil? cc-p))
+           (set! cfg (push cfg (str "-DCMAKE_C_COMPILER=" cc-p))))))
+      ((>= (len cargv) 2)
+       ; Support multi-word compilers like [zig, "c++"]
+       (let ((bin  (nth cargv 0))
+             (arg1 (nth cargv 1)))
+         (set! cfg (push cfg (str "-DCMAKE_CXX_COMPILER=" bin)))
+         (set! cfg (push cfg (str "-DCMAKE_CXX_COMPILER_ARG1=" arg1)))
+         (when (= arg1 "c++")
+           (set! cfg (push cfg (str "-DCMAKE_C_COMPILER=" bin)))
+           (set! cfg (push cfg "-DCMAKE_C_COMPILER_ARG1=cc")))))
+      (else nil))
+    (let ((i 0))
+      (while (< i (len extra-defs))
+        (set! cfg (push cfg (nth extra-defs i)))
+        (set! i (+ i 1))))
+    cfg))
+
+(defn cesh-reset-cache (build-dir)
+  (if (not (fs/dir? (path/join build-dir "_deps")))
+    (when (fs/exists? build-dir) (fs/rm build-dir))
+    (let ((cf (path/join build-dir "CMakeCache.txt")))
+      (when (fs/file? cf) (fs/rm cf)))))
+
+(defn cesh-sync-source (git src-dir)
+  (let ((want-ref (if (and (str? CESH_REF) (> (str/len CESH_REF) 0)) CESH_REF CESH_BRANCH))
+        (pinned?  (and (str? CESH_REF) (= (str/len CESH_REF) 40))))
+    (if (fs/dir? (path/join src-dir ".git"))
+      (do
+        (println (str "Updating upstream fcecin/ces (" want-ref ")..."))
+        (let ((rf (proc/run (list git "-C" src-dir "fetch" "--depth" "1" "origin" want-ref) (map "stdin" ""))))
+          (if (= (get rf "code") 0)
+            (let ((rr (proc/run (list git "-C" src-dir "reset" "--hard" "FETCH_HEAD") (map "stdin" ""))))
+              (when (not (= (get rr "code") 0))
+                (error (str "cesh git reset failed: " (get rr "err" "")))))
+            (let ((rh (proc/run (list git "-C" src-dir "rev-parse" "HEAD") (map "stdin" "")))
+                  (cur (if (= (get rh "code") 0) (str/trim (get rh "out" "")) "")))
+              (if (and pinned? (not (= cur want-ref)))
+                (error (str "cesh git fetch failed for pinned ref " want-ref " (local HEAD is " cur "): " (get rf "err" "")))
+                (println "Note: could not refresh fcecin/ces from origin; building existing checkout."))))))
+      (do
+        (when (fs/exists? src-dir) (fs/rm src-dir))
+        (println (str "Cloning upstream fcecin/ces (" want-ref ")..."))
+        (fs/mkdir src-dir)
+        (let ((ri (proc/run (list git "-C" src-dir "init" "-q") (map "stdin" "")))
+              (ra (proc/run (list git "-C" src-dir "remote" "add" "origin" CESH_REPO) (map "stdin" "")))
+              (rf (proc/run (list git "-C" src-dir "fetch" "--depth" "1" "origin" want-ref) (map "stdin" "")))
+              (rc (if (= (get rf "code") 0)
+                    (proc/run (list git "-C" src-dir "checkout" "--detach" "FETCH_HEAD") (map "stdin" ""))
+                    (map "code" 1 "err" ""))))
+          (when (or (not (= (get ri "code") 0)) (not (= (get ra "code") 0))
+                    (not (= (get rf "code") 0)) (not (= (get rc "code") 0)))
+            (when (fs/exists? src-dir) (try (fs/rm src-dir) (catch _ nil)))
+            (error (str "cesh git fetch failed: " (get rf "err" "") (get rc "err" "")))))))))
+
+(defn cesh-install-impl (ctx)
+  (let ((git       (sys/which "git"))
+        (cmake     (sys/which "cmake"))
+        (ninja     (sys/which "ninja"))
+        (cinfo     (ext/invoke "cxx" "info"))
+        (data-dir  (cesh-data-dir ctx))
+        (src-dir   (path/join data-dir "src"))
+        (build-dir (path/join data-dir "build")))
+    (cond
+      ((nil? git)   (map "ok" false "err" "git not found on PATH"))
+      ((nil? cmake) (map "ok" false "err" "cmake not found on PATH (CMake 3.28+ required)"))
+      ((not (get cinfo "ready" false)) (map "ok" false "err" "cxx extension not ready (C++20 compiler required)"))
+      (else
+       (try
+         (do
+           (fs/mkdir data-dir)
+           (cesh-sync-source git src-dir)
+           ; Clean failed/generator-mismatched configure state without discarding fetched _deps
+           (when (fs/exists? build-dir)
+             (let ((cf (path/join build-dir "CMakeCache.txt")))
+               (cond
+                 ((not (fs/dir? (path/join build-dir "_deps")))
+                  (fs/rm build-dir))
+                 ((and (fs/file? cf)
+                       (let ((has-ninja (str/contains? (try (fs/read cf) (catch _ "")) "CMAKE_GENERATOR:INTERNAL=Ninja"))
+                             (want-ninja (cesh-use-ninja? ninja cinfo)))
+                         (not (= has-ninja want-ninja))))
+                  (fs/rm build-dir))
+                 (else nil))))
+           (println "Configuring fcecin/ces (CES_CLIENT_ONLY=ON) with CMake...")
+           (let ((cfg-res (proc/run (cesh-cmake-configure-args cmake src-dir build-dir ninja cinfo (list)) (map "stdin" ""))))
+             (when (and (not (= (get cfg-res "code") 0))
+                        (cesh-mentions-boost? (get cfg-res "out" "") (get cfg-res "err" "")))
+               (println "Retrying CMake configure with static Boost libraries...")
+               (cesh-reset-cache build-dir)
+               (set! cfg-res (proc/run (cesh-cmake-configure-args cmake src-dir build-dir ninja cinfo
+                                                             (list "-DBoost_USE_STATIC_LIBS=ON")) (map "stdin" ""))))
+             (when (not (= (get cfg-res "code") 0))
+               (error (cesh-format-cmake-err "configure" (get cfg-res "out" "") (get cfg-res "err" "")))))
+           (let ((jobs (to-str (sys/cpu-count))))
+             (println (str "Building cesh (-j" jobs ")..."))
+             (let ((build-res (proc/run (list cmake "--build" build-dir "--config" "Release"
+                                       "--target" "cesh" "-j" jobs) (map "stdin" ""))))
+               (when (not (= (get build-res "code") 0))
+                 (error (str "cmake build failed:\n" (get build-res "err" "") (get build-res "out" ""))))))
+           (let ((bin (cesh-find-bin build-dir)))
+             (when (nil? bin)
+               (error (str "cesh build finished but binary not found in " build-dir)))
+             (let ((vr (proc/run (list bin "--version") (map "timeout_ms" 10000 "stdin" ""))))
+               (when (not (= (get vr "code") 0))
+                 (try (fs/rm bin) (catch _ nil))
+                 (error (str "cesh built at " bin " but failed --version:\n"
+                             (get vr "err" "") (get vr "out" ""))))
+               (let ((ver (cesh-first-line
+                            (if (> (str/len (get vr "out" "")) 0)
+                              (get vr "out" "")
+                              (get vr "err" "")))))
+                 (when (> (str/len ver) 0)
+                   (fs/write (path/join data-dir "version.txt") (str ver "\n")))
+                 (set! CESH_DATA_DIR data-dir)
+                 (set! CESH_INFO (cesh-detect-impl ctx))
+                 (map "ok" true "bin" bin "version" ver
+                      "msg" (str "built cesh -> " bin))))))
+         (catch e
+           (map "ok" false "err" (to-str e))))))))
+
+(defn cesh/info ()
+  (when (nil? CESH_INFO)
+    (set! CESH_INFO (cesh-detect-impl (map "data_dir" (cesh-data-dir)))))
+  CESH_INFO)
+
+(defn cesh/run (args & opts)
+  (let ((info (cesh/info))
+        (bin  (get info "path" "")))
+    (when (or (not (get info "ready" false)) (= bin ""))
+      (error "cesh/run: cesh not built yet (run: ./shimu ext/ext.shimu install cesh)"))
+    (let ((argv (cond
+                  ((nil? args) (list))
+                  ((list? args) args)
+                  (else (list args))))
+          (o    (if (and (> (len opts) 0) (map? (nth opts 0))) (nth opts 0) (map))))
+      (proc/run (concat (list bin) argv) o))))
+
+(ext/define (map
+  "name"     "cesh"
+  "kind"     "tool"
+  "version"  "0.1.0"
+  "summary"  "CES shell client (built from source via CMake from fcecin/ces)"
+  "license"  "Unlicense (upstream CES)"
+  "upstream" (map "url" "https://github.com/fcecin/ces" "ref" CESH_REF)
+  "requires" (list "cxx")
+  "needs"    (list "exec" "fs-read" "fs-write" "net")
+  "detect"   cesh-detect-impl
+  "install"  cesh-install-impl
+  "api"      (map "info" cesh/info "run" cesh/run)
+  "exports"  (fn (ctx)
+               (set! CESH_DATA_DIR (cesh-data-dir ctx))
+               (set! CESH_INFO (cesh-detect-impl ctx))
+               nil)
+  "run"      (fn (ctx args)
+               (set! CESH_DATA_DIR (cesh-data-dir ctx))
+               (set! CESH_INFO (cesh-detect-impl ctx))
+               (get (cesh/run args (map "inherit_tty" true)) "code"))))

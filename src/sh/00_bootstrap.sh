@@ -29,10 +29,10 @@ for _shimu_a in "$@"; do
   fi
   case $_shimu_a in
   --pure-sh|--install|--verify) _shimu_f=1 ;;
-  --allow|--deny|--fs-root|--trace-effects|--mcp|--search|-e|-p) _shimu_sk=1 ;;
+  --allow|--deny|--fs-root|--trace-effects|--ipc-fds|--mcp|--search|-e|-p) _shimu_sk=1 ;;
   --bundle) _shimu_sk=2 ;;
-  -|--|--cc|--json|--md|--update|--check|--repl|--caps|--spec|--brief|--bootstrap|--version|--build-id|-h|--help)
-    case $_shimu_a in -|--|--cc) break ;; esac
+  -|--|--cc|-x|--json|--md|--update|--check|--repl|--caps|--spec|--brief|--bootstrap|--version|--build-id|-h|--help)
+    case $_shimu_a in -|--|--cc|-x) break ;; esac
     ;;
   -*) ;;
   *) break ;;
@@ -72,6 +72,11 @@ if [ "$_shimu_f" -eq 0 ]; then
     _shimu_ok=1
     if [ -r "${_shimu_nb}.id" ]; then
       IFS= read -r _shimu_id < "${_shimu_nb}.id" || _shimu_id=""
+      if [ "$_shimu_id" != "@@SHIMU_BUILD_ID@@" ]; then
+        _shimu_ok=0
+      fi
+    else
+      _shimu_id=$("$_shimu_nb" --build-id 2>/dev/null || true)
       if [ "$_shimu_id" != "@@SHIMU_BUILD_ID@@" ]; then
         _shimu_ok=0
       fi
@@ -236,7 +241,7 @@ while [ -n "$_shimu_exp" ]; do
           _[a-zA-Z0-9_]*|SB_*|SYM_*|VT_*|VV_*|VL_*|VM_*|VMK_*|VMV_*|VMI_*|VMX_*|VF_*|VF[A-Z]_*|VS_*|EP_*|EB_*|F[0-9]*|\
           CALL_*|EVAL_DEPTH|SH_EX|SH_READ_N1|RL_EOF|ERR|ERR_*|CTRL|CTRL_*|CUR_LINE|RET|SP|HEAP_N|ENV_N|ROOT_ENV|ALL_CAPS|CAP_*|SANDBOX_*|\
           SHIMU_ARGS_LID|SHIMU_ASSET_*|SHIMU_BUILD_ID|SHIMU_CARRIER_DIR|SHIMU_CKSUM|SHIMU_JSON_OUT|SHIMU_RE_*|SHIMU_SCRIPT_PATH|SHIMU_SHA256|SHIMU_STDOUT_BUF|SHIMU_STDOUT_CAP|SHIMU_TRACE_PATH|SHIMU_VERSION|\
-          PROC_SEQ|PROC_SUP_*|GENSYM_SEQ|FS_ATOMIC_SEQ|FS_ROOT_LAST_RESOLVED|RAND_*|JSON_*|LEX_*|TOK_*|PARSE_*|\
+          PROC_SEQ|PROC_SUP_*|IPC_*|GENSYM_SEQ|FS_ATOMIC_SEQ|FS_ROOT_LAST_RESOLVED|RAND_*|JSON_*|LEX_*|TOK_*|PARSE_*|\
           SIG_*|HTTP_SERVE_*|UI_READY|UI_*|UISP_*|ANSB_*|ANSO_*|SGA_*|PEGB_*|DL_*|GZ_*|TAR_*|SBA_*|\
           SHAB_*|SHAD_*|SHAK_*|SHAW_*|SHA256_K_INIT|SHA512_*|S5K_*|ED_*|ED[A-Z0-9]*_*|HMB_*|HMK_*|B64B_*|B64D_*|S1W_*|\
           CRND_*|CC20[A-Z0-9]*_*|PL[A-Z0-9]*_*|HK[A-Z0-9]*_*|AEAD[A-Z0-9]*_*|EFI_*|EGP_*|\
@@ -293,7 +298,7 @@ unset _shimu_f _shimu_sk _shimu_a _shimu_nb _shimu_d _shimu_w _shimu_ok _shimu_i
       _shimu_exp _shimu_m _shimu_names _shimu_snap _shimu_unsets _shimu_rest \
       _shimu_nl _shimu_el _shimu_en _shimu_ev _shimu_set _shimu_rhs _shimu_q _shimu_r
 
-SHIMU_VERSION="0.1.1"
+SHIMU_VERSION="0.2.0"
 SHIMU_BUILD_ID="@@SHIMU_BUILD_ID@@"
 SHIMU_SCRIPT_PATH=$0
 case $0 in

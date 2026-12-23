@@ -64,7 +64,7 @@ Now run the same task in `shimu`:
 ```
 
 ```
-$ sh shimu sign.shimu notes.txt
+$ sh shimu.cmd sign.shimu notes.txt
 public key: e707b63ceda14849796efedf5d96a63d16e234d82a45c3ce8c29e0776a134f06
 signature:  dbe3145350cde3106a9333e904b2c06c2bbc7375e0708033eb57b9c23ad78a6f4ddaa0aeb041d19e75ade36299a4ee7fd4f2ad610f988b96f82af223354eb206
 valid:      true
@@ -73,7 +73,7 @@ valid:      true
 One file. One download:
 
 ```
-$ curl -LO https://raw.githubusercontent.com/fcecin/shimu/main/shimu
+$ curl -LO https://raw.githubusercontent.com/fcecin/shimu/main/shimu.cmd
 ```
 
 No `pip`. No `venv`. No dot-folder. No Rust toolchain. No Xcode pop-up. No `chmod +x`. It runs on the machine as the machine already sits.

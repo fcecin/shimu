@@ -27,12 +27,12 @@ vm_init() {
     fs/exists? fs/dir? fs/file? fs/symlink? fs/realpath fs/readlink fs/stat fs/read fs/read-bytes \
     fs/write fs/write-bytes fs/write-atomic fs/write-bytes-atomic fs/append fs/mktemp fs/copy \
     fs/chmod fs/symlink fs/touch fs/with-lock \
-    fs/list fs/walk fs/glob fs/watch fs/mkdir fs/mv fs/rm sys/which \
+    fs/list fs/walk fs/glob fs/watch fs/mkdir fs/mv fs/rm sys/which cmd/resolve cmd/list \
     sys/hostname sys/user sys/uid sys/cpu-count sys/mem sys/disk \
     ui/clip-get ui/clip-set ui/notify ui/open \
     net/dns net/port-open? net/tcp-req net/unix-req http/serve \
     self/bootstrap self/compile self/install self/bundle c/run cc/exec cc/build \
-    sh/exec proc/run proc/parallel proc/spawn proc/write proc/close-stdin proc/read-line proc/wait proc/kill \
+    sh/exec proc/run proc/parallel proc/spawn proc/write proc/close-stdin proc/read-line proc/ipc-write proc/ipc-read-line proc/ipc-close proc/wait proc/kill \
     math/eval json/query re/match? re/replace re/find-all \
     hash/sha1 hash/sha1-bytes hash/hmac-sha1 hash/hmac-sha1-bytes hash/sha256 hash/sha256-bytes hash/hmac-sha256 hash/hmac-sha256-bytes hash/sha512 hash/sha512-bytes hash/hmac-sha512 crypto/hkdf-sha256 crypto/pbkdf2-sha256 \
     b64/encode b64/decode b64/encode-bytes b64/decode-bytes b64/url-encode b64/url-decode b64/url-encode-bytes b64/url-decode-bytes \
@@ -57,7 +57,9 @@ vm_init() {
 # @doc-cli --deny <caps> | Monotonic denylist: forbid comma-separated capabilities (overrides --allow; cannot deny core).
 # @doc-cli --fs-root <dir> | Path-scoped filesystem jail for fs/*, load, git/*, sys/disk, ui/open, net/unix-req, and self/* (pair with --deny exec).
 # @doc-cli --trace-effects <file|-> | Append every permitted host side effect as {"fn","cap","target"} JSONL (or stderr for -).
+# @doc-cli --ipc-fds <r,w> | Attach pre-opened parent-brokered IPC pipe descriptors (rfd,wfd >= 3) for core ipc/* builtins.
 # @doc-cli --bundle <script> <out> | Package script + runtime + active sandbox policy (--allow/--deny/--fs-root/--md) into a standalone executable.
+# @doc-cli -x <cmd> [args...] | Resolve and execute an installed Shimu command via cmd/resolve (base/cmd > ext/cmd > ~/.shimu/cmd).
 # @doc-cli --mcp <script> [--] [args...] | Evaluate script returning a tools map (or {tools,name,version}) and serve it as a JSON-RPC 2.0 MCP stdio server.
 # @doc-cli --cc [opts] <file.c|-> | Unified C compiler expert (auto C99 with --diagnose/--info/--cache + zero-GCC Stage-0 C0 compiler via --stage0/--target); installed as shimu-cc by --install.
 # @doc-cli --bootstrap [path] | Zero-GCC self-bootstrap: compile embedded Stage-1 C0 Lisp VM into a static Linux x86_64 ELF64 executable using built-in Stage-0 cc/compile (no host C compiler needed).
@@ -74,8 +76,10 @@ print_usage() {
     "shimu $SHIMU_VERSION (runtime: sh)" \
     "Usage: shimu [options] [--] [file.shimu | -] [args...]" \
     "       shimu [options] -e|-p <code> [--] [args...]" \
+    "       shimu [options] -x <cmd> [args...]" \
     "  -e <code>       Evaluate code string (extra positional args -> sys/args)" \
     "  -p <code>       Evaluate code string and print final value (repr)" \
+    "  -x <cmd> [...]  Resolve and execute installed command (base/cmd > ext/cmd > ~/.shimu/cmd)" \
     "  --check         Syntax-check script, -e, stdin, or --md without executing" \
     "  --repl          Start interactive multi-line REPL (:help, :caps, :env, :clear, :reset, :quit)" \
     "  --md            Markdown mode: execute fenced \`\`\`shimu blocks in file or stdin" \
@@ -85,6 +89,7 @@ print_usage() {
     "  --deny <caps>   Forbid comma-separated capabilities (overrides --allow)" \
     "  --fs-root <dir> Host-path jail under <dir> (relative paths use cwd; pair with --deny exec)" \
     "  --trace-effects <file|->  Append permitted host calls as JSONL (stderr for -)" \
+    "  --ipc-fds <r,w> Attach pre-opened parent-brokered IPC pipe fds (rfd,wfd >= 3) for core ipc/*" \
     "  --bundle <script> <out>   Bundle script + runtime into standalone exe (bakes --allow/--deny/--fs-root/--md; --pure-sh for sh bundle)" \
     "  --mcp <script> [--] [args...]  Run <script> (returning tools map or {tools,name,version}) as JSON-RPC 2.0 MCP stdio server" \
     "  --cc [opts] <file.c|->  Unified C compiler expert (auto C99 + --diagnose/--cache + zero-GCC --stage0)" \
@@ -444,6 +449,7 @@ main() {
   _bundle_out=""
   _code=""
   _file=""
+  _cmd_name=""
   SHIMU_JSON_OUT=0
   SHIMU_STDOUT_BUF=""
   SHIMU_TRACE_PATH=""
@@ -455,6 +461,11 @@ main() {
       ;;
     --cc)
       _mode="cc"; shift; break
+      ;;
+    -x)
+      shift
+      [ $# -eq 0 ] && { printf 'shimu: -x requires <cmd>\n' >&2; exit 2; }
+      _mode="cmd"; _cmd_name=$1; shift; break
       ;;
     --bootstrap)
       _mode="bootstrap"; _boot_path=""; shift
@@ -507,6 +518,11 @@ main() {
       shift
       [ $# -eq 0 ] && { printf 'shimu: --trace-effects requires a path (or -)\n' >&2; exit 2; }
       SHIMU_TRACE_PATH=$1; shift
+      ;;
+    --ipc-fds)
+      shift
+      [ $# -eq 0 ] && { printf 'shimu: --ipc-fds requires <rfd>,<wfd>\n' >&2; exit 2; }
+      set_ipc_fds_sh "$1"; shift
       ;;
     --bundle)
       shift
@@ -630,6 +646,23 @@ main() {
     [ "$ERR" -ne 0 ] && cli_fail_exit "$ERR_MSG"
     proc_sup_cleanup_sh
     exit "$_cc_rc"
+    ;;
+  cmd)
+    req_cap "fs-read" || cli_fail_exit "$ERR_MSG"
+    if ! valid_cmd_name_sh "$_cmd_name"; then
+      cli_fail_exit "invalid command name '$_cmd_name' (must match ^[a-z][a-z0-9_-]{0,31}\$)"
+    fi
+    if ! resolve_cmd_sh "$_cmd_name"; then
+      cli_fail_exit "unknown command '$_cmd_name' (run 'shimu -x cmds' to list commands)"
+    fi
+    _cmd_p=$_CMD_RES_PATH
+    if [ ! -r "$_cmd_p" ] || [ -d "$_cmd_p" ]; then
+      cli_fail_exit "cannot read command file: $_cmd_p"
+    fi
+    read_file_exact "$_cmd_p"
+    _cmd_src=$RET
+    script_path_push_sh "$_cmd_p"
+    cli_run_source "$_cmd_src" "$_is_check" 0 0
     ;;
   caps)
     build_caps_map

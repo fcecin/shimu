@@ -51,7 +51,8 @@
         (set! i (+ i 1)))
       (check "ai/probe discovers claude" (list/contains? names "claude") true)
       (check "ai/probe discovers codex"  (list/contains? names "codex") true)
-      (check "ai/probe discovers agy"    (list/contains? names "agy") true))
+      (check "ai/probe discovers agy"    (list/contains? names "agy") true)
+      (check "ai/probe discovers ces"    (list/contains? names "ces") true))
 
     ; 2. Dry-run argv generation for all 3 devices (zero tokens, works even when CLIs aren't installed!)
     (let ((rc (ai/ask "hello world" (iso-opts (map "device" "claude" "system" "Be brief" "effort" "medium" "model" "demo-m" "dry_run" true)))))
@@ -87,6 +88,13 @@
         (check "agy aligns max effort -> xhigh flag" (list/contains? av "xhigh") true)
         (check "agy sets empty stdin" (get ra "stdin") "")
         (check "agy passes --print=hello world" (list/contains? av "--print=hello world") true)))
+
+    (let ((ces-sd (path/join TMP_CACHE "ces_state"))
+          (rces (ai/ask "hello world" (iso-opts (map "device" "ces" "system" "Sys" "state_dir" ces-sd "dry_run" true)))))
+      (let ((av (get rces "argv")))
+        (check "ces dry_run ok" (get rces "ok") true)
+        (check "ces argv invokes think" (list/contains? av "think") true)
+        (check "ces combines system+prompt on stdin" (get rces "stdin") "Sys\n\nhello world")))
 
     ; 3. Effort capping & validation
     (let ((rcap (ai/ask "hi" (iso-opts (map "device" "claude" "effort" "max" "max_effort" "medium" "dry_run" true))))

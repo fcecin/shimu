@@ -10,8 +10,8 @@ exit /b %ERRORLEVEL%
 <!-- '
 # __SHIMU_SH_START__
 # NOTE: Amalgamated by ./build.sh from src/{sh,c,c0,win,web}/ — edit src/ instead.
-# SHIMU_CKSUM=3037495734-3267971
-# SHIMU_SHA256=3b5116d844aa356c1b5730e90d0f7355d6812f8170699d09560edf2d86bd937e
+# SHIMU_CKSUM=1460473414-3361872
+# SHIMU_SHA256=9f2ff4f968bce46ed36bbcae1f9d29686fb0703041b72df8bf36bd0677f5d0a6
 # ============================================================================
 # shimu - Portable AI-Native Scripting Language Interpreter
 #
@@ -42,10 +42,10 @@ for _shimu_a in "$@"; do
   fi
   case $_shimu_a in
   --pure-sh|--install|--verify) _shimu_f=1 ;;
-  --allow|--deny|--fs-root|--trace-effects|--mcp|--search|-e|-p) _shimu_sk=1 ;;
+  --allow|--deny|--fs-root|--trace-effects|--ipc-fds|--mcp|--search|-e|-p) _shimu_sk=1 ;;
   --bundle) _shimu_sk=2 ;;
-  -|--|--cc|--json|--md|--update|--check|--repl|--caps|--spec|--brief|--bootstrap|--version|--build-id|-h|--help)
-    case $_shimu_a in -|--|--cc) break ;; esac
+  -|--|--cc|-x|--json|--md|--update|--check|--repl|--caps|--spec|--brief|--bootstrap|--version|--build-id|-h|--help)
+    case $_shimu_a in -|--|--cc|-x) break ;; esac
     ;;
   -*) ;;
   *) break ;;
@@ -85,7 +85,12 @@ if [ "$_shimu_f" -eq 0 ]; then
     _shimu_ok=1
     if [ -r "${_shimu_nb}.id" ]; then
       IFS= read -r _shimu_id < "${_shimu_nb}.id" || _shimu_id=""
-      if [ "$_shimu_id" != "1004011152-3098564" ]; then
+      if [ "$_shimu_id" != "2361403828-3191948" ]; then
+        _shimu_ok=0
+      fi
+    else
+      _shimu_id=$("$_shimu_nb" --build-id 2>/dev/null || true)
+      if [ "$_shimu_id" != "2361403828-3191948" ]; then
         _shimu_ok=0
       fi
     fi
@@ -110,7 +115,7 @@ if [ "$_shimu_f" -eq 0 ]; then
       if [ -t 0 ] && [ -t 2 ]; then
         printf 'shimu: stale native binary (build-id mismatch)\n' >&2
         printf '  binary: %s (id: %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" >&2
-        printf '  script: %s (id: %s)\n\n' "$0" "1004011152-3098564" >&2
+        printf '  script: %s (id: %s)\n\n' "$0" "2361403828-3191948" >&2
         printf '  [1] Recompile native binary now (recommended)\n' >&2
         printf '  [2] Remove stale binary & run POSIX sh\n' >&2
         printf '  [3] Run POSIX sh once (keep stale binary)\n' >&2
@@ -128,7 +133,7 @@ if [ "$_shimu_f" -eq 0 ]; then
             _shimu_self=$0
             [ -r "$_shimu_self" ] || _shimu_self=$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")
             if /bin/sh "$_shimu_self" --pure-sh -e '(let ((r (self/install (nth (sys/args) 0)))) (if (and (get r "ok") (get r "verified")) (sys/exit 0) (sys/exit 1)))' -- "$_shimu_nb" >/dev/null; then
-              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "1004011152-3098564" >&2
+              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "2361403828-3191948" >&2
               exit 0
             else
               printf 'shimu: recompile failed. Check C compiler/permissions, or re-run with --pure-sh.\n' >&2
@@ -161,7 +166,7 @@ if [ "$_shimu_f" -eq 0 ]; then
           esac
         done
       else
-        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "1004011152-3098564" >&2
+        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "2361403828-3191948" >&2
         printf 'shimu: refusing silent POSIX sh fallback. Recompile with: shimu --install --yes (or pass --pure-sh / remove stale binary).\n' >&2
         exit 2
       fi
@@ -249,7 +254,7 @@ while [ -n "$_shimu_exp" ]; do
           _[a-zA-Z0-9_]*|SB_*|SYM_*|VT_*|VV_*|VL_*|VM_*|VMK_*|VMV_*|VMI_*|VMX_*|VF_*|VF[A-Z]_*|VS_*|EP_*|EB_*|F[0-9]*|\
           CALL_*|EVAL_DEPTH|SH_EX|SH_READ_N1|RL_EOF|ERR|ERR_*|CTRL|CTRL_*|CUR_LINE|RET|SP|HEAP_N|ENV_N|ROOT_ENV|ALL_CAPS|CAP_*|SANDBOX_*|\
           SHIMU_ARGS_LID|SHIMU_ASSET_*|SHIMU_BUILD_ID|SHIMU_CARRIER_DIR|SHIMU_CKSUM|SHIMU_JSON_OUT|SHIMU_RE_*|SHIMU_SCRIPT_PATH|SHIMU_SHA256|SHIMU_STDOUT_BUF|SHIMU_STDOUT_CAP|SHIMU_TRACE_PATH|SHIMU_VERSION|\
-          PROC_SEQ|PROC_SUP_*|GENSYM_SEQ|FS_ATOMIC_SEQ|FS_ROOT_LAST_RESOLVED|RAND_*|JSON_*|LEX_*|TOK_*|PARSE_*|\
+          PROC_SEQ|PROC_SUP_*|IPC_*|GENSYM_SEQ|FS_ATOMIC_SEQ|FS_ROOT_LAST_RESOLVED|RAND_*|JSON_*|LEX_*|TOK_*|PARSE_*|\
           SIG_*|HTTP_SERVE_*|UI_READY|UI_*|UISP_*|ANSB_*|ANSO_*|SGA_*|PEGB_*|DL_*|GZ_*|TAR_*|SBA_*|\
           SHAB_*|SHAD_*|SHAK_*|SHAW_*|SHA256_K_INIT|SHA512_*|S5K_*|ED_*|ED[A-Z0-9]*_*|HMB_*|HMK_*|B64B_*|B64D_*|S1W_*|\
           CRND_*|CC20[A-Z0-9]*_*|PL[A-Z0-9]*_*|HK[A-Z0-9]*_*|AEAD[A-Z0-9]*_*|EFI_*|EGP_*|\
@@ -306,8 +311,8 @@ unset _shimu_f _shimu_sk _shimu_a _shimu_nb _shimu_d _shimu_w _shimu_ok _shimu_i
       _shimu_exp _shimu_m _shimu_names _shimu_snap _shimu_unsets _shimu_rest \
       _shimu_nl _shimu_el _shimu_en _shimu_ev _shimu_set _shimu_rhs _shimu_q _shimu_r
 
-SHIMU_VERSION="0.1.1"
-SHIMU_BUILD_ID="1004011152-3098564"
+SHIMU_VERSION="0.2.0"
+SHIMU_BUILD_ID="2361403828-3191948"
 SHIMU_SCRIPT_PATH=$0
 case $0 in
 */*) _shimu_cd0=${0%/*}; [ -z "$_shimu_cd0" ] && _shimu_cd0="/" ;;
@@ -487,7 +492,7 @@ probe_read_n1_sh() {
 }
 
 read_line_eintr_sh() {
-  # read_line_eintr_sh <fd:0|3|6> <env_id> -> RET=line (no \n), RL_EOF=0|1; returns 1 on trap error
+  # read_line_eintr_sh <fd:0|3..9> <env_id> -> RET=line (no \n), RL_EOF=0|1; returns 1 on trap error
   push_sp
   eval "F${SP}_rl=\"\"; F${SP}_re=\$2; F${SP}_rfd=\$1"
   RL_EOF=0
@@ -501,16 +506,24 @@ read_line_eintr_sh() {
         if ! dispatch_pending_signals_sh "$_rle"; then pop_sp; return 1; fi
       fi
       eval "_rlfd=\$F${SP}_rfd"
+      if [ "$_rlfd" -eq 3 ] && [ "${IPC_AVAIL:-0}" -ne 1 ]; then RL_EOF=1; break; fi
       _rlc=""
       case $_rlfd in
       0) IFS= read -r -n 1 _rlc; _rlrc=$? ;;
       3) IFS= read -r -n 1 _rlc <&3; _rlrc=$? ;;
+      4) IFS= read -r -n 1 _rlc <&4; _rlrc=$? ;;
+      5) IFS= read -r -n 1 _rlc <&5; _rlrc=$? ;;
       6) IFS= read -r -n 1 _rlc <&6; _rlrc=$? ;;
+      7) IFS= read -r -n 1 _rlc <&7; _rlrc=$? ;;
+      8) IFS= read -r -n 1 _rlc <&8; _rlrc=$? ;;
+      9) IFS= read -r -n 1 _rlc <&9; _rlrc=$? ;;
       esac
       if [ "$_rlrc" -ne 0 ]; then
         if [ "${SIG_ANY:-0}" -ne 0 ]; then
           eval "_rle=\$F${SP}_re"
           if ! dispatch_pending_signals_sh "$_rle"; then pop_sp; return 1; fi
+          eval "_rlfd=\$F${SP}_rfd"
+          if [ "$_rlfd" -eq 3 ] && [ "${IPC_AVAIL:-0}" -ne 1 ]; then RL_EOF=1; break; fi
           continue
         fi
         RL_EOF=1
@@ -528,16 +541,24 @@ read_line_eintr_sh() {
         if ! dispatch_pending_signals_sh "$_rle"; then pop_sp; return 1; fi
       fi
       eval "_rlfd=\$F${SP}_rfd"
+      if [ "$_rlfd" -eq 3 ] && [ "${IPC_AVAIL:-0}" -ne 1 ]; then RL_EOF=1; break; fi
       _rll=""
       case $_rlfd in
       0) IFS= read -r _rll; _rlrc=$? ;;
       3) IFS= read -r _rll <&3; _rlrc=$? ;;
+      4) IFS= read -r _rll <&4; _rlrc=$? ;;
+      5) IFS= read -r _rll <&5; _rlrc=$? ;;
       6) IFS= read -r _rll <&6; _rlrc=$? ;;
+      7) IFS= read -r _rll <&7; _rlrc=$? ;;
+      8) IFS= read -r _rll <&8; _rlrc=$? ;;
+      9) IFS= read -r _rll <&9; _rlrc=$? ;;
       esac
       if [ "$_rlrc" -ne 0 ]; then
         if [ "${SIG_ANY:-0}" -ne 0 ]; then
           eval "F${SP}_rl=\"\${F${SP}_rl}\${_rll}\"; _rle=\$F${SP}_re"
           if ! dispatch_pending_signals_sh "$_rle"; then pop_sp; return 1; fi
+          eval "_rlfd=\$F${SP}_rfd"
+          if [ "$_rlfd" -eq 3 ] && [ "${IPC_AVAIL:-0}" -ne 1 ]; then RL_EOF=1; break; fi
           continue
         fi
         eval "F${SP}_rl=\"\${F${SP}_rl}\${_rll}\""
@@ -894,7 +915,7 @@ json_escape_str() {
   *) RET="\"${_js}\""; return 0 ;;
   esac
   if [ "${#_js}" -gt 1024 ] && command -v python3 >/dev/null 2>&1; then
-    _jpy=$(printf '%s' "$_js" | python3 -W ignore -c '
+    _jpy=$(printf '%s' "$_js" | python3 -I -W ignore -c '
 import sys
 b = sys.stdin.buffer.read()
 out = bytearray(b"\"")
@@ -2000,7 +2021,7 @@ json_parse_string_raw() {
       set -- ${JSON_SRC}X
       IFS=$_jp_oi; set +f
       if [ $# -gt 256 ] && command -v python3 >/dev/null 2>&1; then
-        _jp_py=$(printf '%s' "$JSON_SRC" | python3 -W ignore -c '
+        _jp_py=$(printf '%s' "$JSON_SRC" | python3 -I -W ignore -c '
 import sys
 b = sys.stdin.buffer.read()
 n = len(b); i = 0; out = bytearray()
@@ -2505,7 +2526,12 @@ maybe_trace_effect() {
   case $_te_fn in
   env/get) _te_cap="env"; [ "$_te_ac" -ge 1 ] && { eval "_te_v=\$VL_${_te_al}_0"; v2s "$_te_v" 0; _te_tgt=$RET; } ;;
   env/all) _te_cap="env"; _te_tgt="*" ;;
-  fs/exists?|fs/dir?|fs/file?|fs/symlink?|fs/realpath|fs/readlink|fs/stat|fs/read|fs/read-bytes|fs/list|fs/walk|fs/watch|load|import|sys/which)
+  gfx/blit-rgb)
+    if [ "$_te_ac" -ge 2 ]; then
+      eval "_te_v=\$VL_${_te_al}_1"
+      case $_te_v in S*) _te_cap="fs-read"; v2s "$_te_v" 0; _te_tgt=$RET ;; esac
+    fi ;;
+  fs/exists?|fs/dir?|fs/file?|fs/symlink?|fs/realpath|fs/readlink|fs/stat|fs/read|fs/read-bytes|fs/list|fs/walk|fs/watch|load|import|sys/which|cmd/resolve|cmd/list)
     _te_cap="fs-read"; [ "$_te_ac" -ge 1 ] && { eval "_te_v=\$VL_${_te_al}_0"; v2s "$_te_v" 0; _te_tgt=$RET; } ;;
   fs/glob)
     _te_cap="fs-read"
@@ -2536,7 +2562,7 @@ maybe_trace_effect() {
       llen _te_an "$_te_av"
       _te_tgt="${_te_an} jobs"
     fi ;;
-  proc/write|proc/close-stdin|proc/read-line|proc/wait|proc/kill)
+  proc/write|proc/close-stdin|proc/read-line|proc/ipc-write|proc/ipc-read-line|proc/ipc-close|proc/wait|proc/kill)
     _te_cap="exec"
     if [ "$_te_ac" -ge 1 ]; then
       eval "_te_hm=\$VL_${_te_al}_0"
@@ -2982,7 +3008,7 @@ mk_priv_tmpdir_sh() {
     fi
   fi
   if command -v python3 >/dev/null 2>&1; then
-    _mpt_d=$(python3 -W ignore -c 'import os,sys,tempfile; d=tempfile.mkdtemp(prefix=sys.argv[2],dir=sys.argv[1]); os.chmod(d,0o700); print(d)' "$_mpt_base" "$_mpt_pfx" 2>/dev/null)
+    _mpt_d=$(python3 -I -W ignore -c 'import os,sys,tempfile; d=tempfile.mkdtemp(prefix=sys.argv[2],dir=sys.argv[1]); os.chmod(d,0o700); print(d)' "$_mpt_base" "$_mpt_pfx" 2>/dev/null)
     if [ -n "$_mpt_d" ] && [ -d "$_mpt_d" ] && [ ! -L "$_mpt_d" ]; then
       RET=$_mpt_d
       return 0
@@ -3377,7 +3403,7 @@ build_api_map() {
   mputs "$_am" "core" "$_api_core"
   api_cap "env" "env/get env/all"
   if cap_effective "fs-read"; then
-    _fr="fs/exists? fs/dir? fs/file? fs/symlink? fs/realpath fs/readlink fs/stat fs/read fs/read-bytes fs/watch load import sys/which"
+    _fr="fs/exists? fs/dir? fs/file? fs/symlink? fs/realpath fs/readlink fs/stat fs/read fs/read-bytes fs/watch load import sys/which cmd/resolve cmd/list"
     cap_effective "fs-rich" && _fr="$_fr fs/list fs/walk fs/glob"
     get_cap_provider "fs-read"
     mputs "$_am" "fs-read" "fs-read ($RET): $_fr"
@@ -3390,7 +3416,7 @@ build_api_map() {
     mputs "$_am" "fs-write" "fs-write ($RET): $_fw"
   fi
   if cap_effective "exec"; then
-    _ex="sh/exec proc/run proc/parallel proc/spawn proc/write proc/close-stdin proc/read-line proc/wait proc/kill"
+    _ex="sh/exec proc/run proc/parallel proc/spawn proc/write proc/close-stdin proc/read-line proc/ipc-write proc/ipc-read-line proc/ipc-close proc/wait proc/kill"
     cap_effective "fs-write" && _ex="$_ex cc/exec"
     get_cap_provider "exec"
     mputs "$_am" "exec" "exec ($RET): $_ex"
@@ -3810,7 +3836,11 @@ emit_core_specs() {
   sfn "sys/cap?" " name) -> bool"
   sfn "sys/api" ") -> map"
   sfn "sys/spec" ") -> map"
-  sfn "mcp/serve" " tools [{\"name\" str \"version\" str}]) -> {handled} (pure-core JSON-RPC 2.0 MCP stdio server; tools:{name:{\"description\" str \"schema\" map \"handler\" (fn (args) -> str|json)}}; errors->isError:true; handled counts valid msgs incl notifications)"
+  sfn "mcp/serve" " tools [{\"name\" str \"version\" str}]) -> {handled} (pure-core JSON-RPC 2.0 MCP stdio server; tools:{name:{\"description\" str \"schema\" map \"annotations\" map \"handler\" (fn (args) -> str|json)}}; errors->isError:true; handled counts valid msgs incl notifications)"
+  sfn "ipc/available?" ") -> bool (true iff started with valid --ipc-fds and not closed; never errors)"
+  sfn "ipc/write" " data [timeout-ms]) -> true (write str to parent IPC pipe; SIGPIPE-safe catchable error; optional timeout 1..300000ms)"
+  sfn "ipc/read-line" " [timeout-ms]) -> str|nil (reads line from parent IPC pipe stripping \\n/\\r\\n; nil on EOF; timeout_ms 0..300000 def 5000, 0=block; 4 MiB line cap)"
+  sfn "ipc/close" ") -> true (close child IPC pipe fds and set ipc/available? to false; idempotent)"
   sfn "gfx/backends" ") -> {wayland,x11,cocoa,win32,web,tty,browser,headless,default} map of display backends on this host"
   sfn "gfx/fb" " width height [color]) -> {id,w,h} RGBA software framebuffer handle (color: 0xRRGGBB/0xRRGGBBAA int, \"#RGB\"/\"#RRGGBB\"/\"#RRGGBBAA\", or named)"
   sfn "gfx/fb-free" " fb) -> true (frees framebuffer handle; idempotent)"
@@ -3917,6 +3947,8 @@ build_spec_map() {
     sfnc "load" " path) -> evals file in current env"
     sfnc "import" " path [prefix]) -> cached module map; ./.. = script-dir, bare = sys/home, / = abs (zero fallbacks); optional prefix binds into scope"
     sfnc "sys/which" " cmd) -> executable path str or nil"
+    sfnc "cmd/resolve" " name) -> {name,path,origin} map or nil (base/cmd > ext/cmd > ~/.shimu/cmd)"
+    sfnc "cmd/list" ") -> sorted list of {name,path,origin,desc} installed commands"
     sfnc "fs/watch" " path {\"interval_ms\" int \"timeout_ms\" int \"max_events\" int \"recursive\" bool \"on_ready\" (fn ())} (fn ({kind,path}) -> bool|any)) -> {events,polls} (kind: \"created\"|\"modified\"|\"deleted\", path: rel/basename; defaults: 100ms [20..60000], 5000ms [0..3600000], max 0, recursive false; return false to stop; --fs-root jailed)"
     if cap_effective "fs-rich"; then
       _sc="fs-read"
@@ -3956,10 +3988,13 @@ build_spec_map() {
     sfnc "sh/exec" " cmd) -> {code,out}"
     sfnc "proc/run" " argv [{\"stdin\" str \"stdin_bytes\" bytes \"cwd\" str \"env\" map \"timeout_ms\" int \"inherit_tty\" bool}]) -> {code,out,err} (env merges onto inherited env; inherit_tty passes parent stdio directly)"
     sfnc "proc/parallel" " jobs [{\"max_jobs\" int \"timeout_ms\" int}]) -> list of {code,out,err,timed_out} (<=256 jobs; item: argv list or {argv,stdin,cwd,env,timeout_ms}; max_jobs 1..64 def 4; timeout_ms 1..300000)"
-    sfnc "proc/spawn" " argv [{\"cwd\" str \"env\" map \"stderr\" \"null\"|\"merge\"}]) -> {id,pid} (interactive child handle; default stderr:\"null\"; max 32 open handles)"
+    sfnc "proc/spawn" " argv [{\"cwd\" str \"env\" map \"stderr\" \"null\"|\"merge\" \"inherit_tty\" bool \"ipc\" bool}]) -> {id,pid,[ipc_fds]} (interactive child handle; default stderr:\"null\"; inherit_tty inherits parent stdio and forbids stderr; ipc adds child fds (3 4); max 32 open handles)"
     sfnc "proc/write" " handle data [timeout-ms]) -> true (write str to spawned child stdin; optional timeout 1..300000ms)"
     sfnc "proc/close-stdin" " handle) -> true (close spawned child stdin; idempotent)"
     sfnc "proc/read-line" " handle [timeout-ms]) -> str|nil (reads line stripping \\n/\\r\\n; nil on EOF; errors on timeout [1..300000 def 5000ms] or >4 MiB line)"
+    sfnc "proc/ipc-write" " handle data [timeout-ms]) -> true (write str to spawned child IPC pipe; SIGPIPE-safe catchable error; optional timeout 1..300000ms)"
+    sfnc "proc/ipc-read-line" " handle [timeout-ms]) -> str|nil (reads line from spawned child IPC pipe stripping \\n/\\r\\n; nil on EOF; timeout_ms 0..300000 def 5000, 0=block; 4 MiB line cap)"
+    sfnc "proc/ipc-close" " handle) -> true (half-close parent write end of spawned child IPC pipe; idempotent)"
     sfnc "proc/wait" " handle [timeout-ms]) -> {code,timed_out} (wait/reap spawned child; timeout_ms 0=wait; frees handle when reaped)"
     sfnc "proc/kill" " handle [sig]) -> true (send TERM|KILL|INT|HUP|USR1|USR2 to spawned child; default TERM)"
     if cap_effective "fs-write"; then
@@ -4098,7 +4133,7 @@ build_spec_scoped_sh() {
   spec_put "$_bs_out" "os" "$CAP_OS"
   if [ "$_bs_mode" = "brief" ]; then
     if mget "$_bs_full" "sandbox"; then mput "$_bs_out" "sandbox" "$RET"; fi
-    if mget "$_bs_full" "capabilities"; then mput "$_bs_out" "capabilities" "$RET"; fi
+    if mget "$_bs_full" "caps"; then mput "$_bs_out" "caps" "$RET"; fi
     mkl; _bs_sfl=$RET
     if mget "$_bs_full" "special_forms"; then
       _bs_sf=$RET; eval "_bs_sfn=\$VM_${_bs_sf}"; _bs_i=0
@@ -5790,7 +5825,7 @@ call_builtin() {
       _rs_out="${_rs_dir}/in"
       _rs_done="${_rs_dir}/done"
       exec 9<&0
-      ( trap '' INT HUP USR1 USR2 2>/dev/null || true; cat > "$_rs_out"; : > "$_rs_done" ) <&9 9<&- 2>/dev/null &
+      ( trap '' INT HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; cat > "$_rs_out"; : > "$_rs_done" ) <&9 9<&- 2>/dev/null &
       _rs_pid=$!
       exec 9<&-
       push_sp
@@ -6215,7 +6250,7 @@ call_builtin() {
           if command -v sleep >/dev/null 2>&1; then
             sleep "$_s_cd" 2>/dev/null || sleep 1 2>/dev/null || true
           elif command -v python3 >/dev/null 2>&1; then
-            python3 -W ignore -c "import time; time.sleep($_s_cd)" 2>/dev/null || true
+            python3 -I -W ignore -c "import time; time.sleep($_s_cd)" 2>/dev/null || true
           else
             pop_sp; rerr "sys/sleep: sleep utility unavailable"; return 1
           fi
@@ -6233,7 +6268,7 @@ call_builtin() {
         if command -v sleep >/dev/null 2>&1; then
           sleep "$_s_dur" 2>/dev/null || sleep "$((_s_sec > 0 ? _s_sec : 1))" 2>/dev/null || true
         elif command -v python3 >/dev/null 2>&1; then
-          python3 -W ignore -c "import time; time.sleep($_s_dur)" 2>/dev/null || true
+          python3 -I -W ignore -c "import time; time.sleep($_s_dur)" 2>/dev/null || true
         else
           rerr "sys/sleep: sleep utility unavailable"; return 1
         fi
@@ -7726,6 +7761,11 @@ call_builtin_ext() {
 # @doc-note Pure-core IEEE CRC-32, RFC 1950 Adler-32, 64-bit FNV-1a checksums, and built-in FIPS 180-4 HMAC-SHA256.
 # @doc-fns hash/crc32 hash/crc32-bytes hash/adler32-bytes hash/fnv1a hash/hmac-sha256
 # @doc-example (hash/crc32 "123456789")
+#
+# @doc-group Command Resolution
+# @doc-note Grammar-validated tiered command lookup (cmd/resolve) and discovery (cmd/list) powering `shimu -x <cmd>` across base/cmd/, installed extensions, and user ~/.shimu/cmd/.
+# @doc-fns cmd/resolve cmd/list
+# @doc-example (list? (cmd/list))
 # ---- Batch 2 Builtins: Binary FS I/O, Codecs, Built-in Crypto, Formats, Diff, Paths, Math ----
 
 # Zero-fork ASCII byte -> int (1..255), fallback to printf for non-ASCII/control bytes
@@ -9693,10 +9733,181 @@ call_builtin_codecs() {
     RET=$V_NIL; return 0
     ;;
 
+  cmd/resolve)
+    req1_cap_sh "cmd/resolve" "fs-read" "S" || return 1
+    vget _cr_nm "$_v1"
+    if resolve_cmd_sh "$_cr_nm"; then
+      mkm; _cr_m=$RET
+      mputs "$_cr_m" "name" "$_cr_nm"
+      mputs "$_cr_m" "path" "$_CMD_RES_PATH"
+      mputs "$_cr_m" "origin" "$_CMD_RES_ORIGIN"
+      RET=$_cr_m
+    else
+      RET=$V_NIL
+    fi
+    return 0
+    ;;
+
+  cmd/list)
+    chk_ac "cmd/list" "$_ac" 0 0 || return 1
+    req_cap "fs-read" || return 1
+    cmd_list_sh
+    return 0
+    ;;
+
   *)
     return 127
     ;;
   esac
+}
+
+# ---- Extensible Command Resolver Helpers (base/cmd > ext/cmd > ~/.shimu/cmd) ----
+valid_cmd_name_sh() {
+  _vcn=$1
+  [ -z "$_vcn" ] && return 1
+  [ "${#_vcn}" -gt 32 ] && return 1
+  case $_vcn in
+  [a-z]*) ;;
+  *) return 1 ;;
+  esac
+  case $_vcn in
+  *[!a-z0-9_-]*) return 1 ;;
+  esac
+  return 0
+}
+
+resolve_cmd_sh() {
+  _rc_nm=$1
+  _CMD_RES_PATH=""
+  _CMD_RES_ORIGIN=""
+  valid_cmd_name_sh "$_rc_nm" || return 1
+  sys_home_sh; _rc_sh=$RET
+  _rc_uh=${HOME:-${USERPROFILE:-}}
+  _rc_uh=${_rc_uh%/}
+  for _rc_pair in "base:${_rc_sh}/base/cmd" "ext:${_rc_sh}/ext/cmd" "user:${_rc_uh}/.shimu/cmd"; do
+    _rc_or=${_rc_pair%%:*}
+    _rc_dr=${_rc_pair#*:}
+    if [ "$_rc_or" = "user" ] && [ -z "$_rc_uh" ]; then continue; fi
+    _rc_cand="${_rc_dr}/${_rc_nm}.shimu"
+    if [ -n "$SANDBOX_FS_ROOT" ]; then
+      if ! req_fsr "$_rc_cand" 1; then
+        ERR=0; ERR_MSG=""; ERR_TRACE_N=0
+        continue
+      fi
+    fi
+    if [ -f "$_rc_cand" ] && [ ! -d "$_rc_cand" ]; then
+      _CMD_RES_PATH=$_rc_cand
+      _CMD_RES_ORIGIN=$_rc_or
+      return 0
+    fi
+  done
+  return 1
+}
+
+read_cmd_desc_sh() {
+  _rcd_p=$1
+  RET=""
+  [ -r "$_rcd_p" ] || return 0
+  _rcd_n=0
+  while IFS= read -r _rcd_ln || [ -n "$_rcd_ln" ]; do
+    _rcd_n=$((_rcd_n + 1))
+    [ "$_rcd_n" -gt 8 ] && break
+    _rcd_t=$_rcd_ln
+    while :; do
+      case $_rcd_t in " "*|"	"*) _rcd_t=${_rcd_t#?} ;; *) break ;; esac
+    done
+    case $_rcd_t in
+    ";"*|"#"*)
+      _rcd_t=${_rcd_t#?}
+      while :; do
+        case $_rcd_t in " "*|"	"*) _rcd_t=${_rcd_t#?} ;; *) break ;; esac
+      done
+      case $_rcd_t in
+      desc:*)
+        _rcd_t=${_rcd_t#desc:}
+        while :; do
+          case $_rcd_t in " "*|"	"*) _rcd_t=${_rcd_t#?} ;; *) break ;; esac
+        done
+        _rcd_t=$(printf '%s' "$_rcd_t" | tr -d '\r')
+        while :; do
+          case $_rcd_t in *" "|*"	") _rcd_t=${_rcd_t%?} ;; *) break ;; esac
+        done
+        RET=$_rcd_t
+        break
+        ;;
+      esac
+      ;;
+    esac
+  done < "$_rcd_p"
+}
+
+cmd_list_sh() {
+  sys_home_sh; _cl_sh=$RET
+  _cl_uh=${HOME:-${USERPROFILE:-}}
+  _cl_uh=${_cl_uh%/}
+  _cl_seen="|"
+  _cl_cnt=0
+  for _cl_pair in "base:${_cl_sh}/base/cmd" "ext:${_cl_sh}/ext/cmd" "user:${_cl_uh}/.shimu/cmd"; do
+    _cl_or=${_cl_pair%%:*}
+    _cl_dr=${_cl_pair#*:}
+    if [ "$_cl_or" = "user" ] && [ -z "$_cl_uh" ]; then continue; fi
+    [ -d "$_cl_dr" ] || continue
+    for _cl_f in "$_cl_dr"/*.shimu; do
+      [ -f "$_cl_f" ] || continue
+      [ -d "$_cl_f" ] && continue
+      _cl_bn=${_cl_f##*/}
+      _cl_st=${_cl_bn%.shimu}
+      valid_cmd_name_sh "$_cl_st" || continue
+      case $_cl_seen in *"|${_cl_st}|"*) continue ;; esac
+      if [ -n "$SANDBOX_FS_ROOT" ]; then
+        if ! req_fsr "$_cl_f" 1; then
+          ERR=0; ERR_MSG=""; ERR_TRACE_N=0
+          continue
+        fi
+      fi
+      _cl_seen="${_cl_seen}${_cl_st}|"
+      read_cmd_desc_sh "$_cl_f"; _cl_ds=$RET
+      eval "_CL_N_${_cl_cnt}=\$_cl_st"
+      eval "_CL_P_${_cl_cnt}=\$_cl_f"
+      eval "_CL_O_${_cl_cnt}=\$_cl_or"
+      eval "_CL_D_${_cl_cnt}=\$_cl_ds"
+      _cl_cnt=$((_cl_cnt + 1))
+    done
+  done
+  # Pure-sh lexicographic insertion sort on command names (LC_ALL=C parity with C qsort)
+  _cl_i=1
+  while [ "$_cl_i" -lt "$_cl_cnt" ]; do
+    eval "_cl_kn=\$_CL_N_${_cl_i}; _cl_kp=\$_CL_P_${_cl_i}; _cl_ko=\$_CL_O_${_cl_i}; _cl_kd=\$_CL_D_${_cl_i}"
+    _cl_j=$((_cl_i - 1))
+    while [ "$_cl_j" -ge 0 ]; do
+      eval "_cl_jn=\$_CL_N_${_cl_j}"
+      str_cmp "$_cl_jn" "$_cl_kn"
+      if [ "$RET" -gt 0 ]; then
+        _cl_jp=$((_cl_j + 1))
+        eval "_CL_N_${_cl_jp}=\$_CL_N_${_cl_j}; _CL_P_${_cl_jp}=\$_CL_P_${_cl_j}; _CL_O_${_cl_jp}=\$_CL_O_${_cl_j}; _CL_D_${_cl_jp}=\$_CL_D_${_cl_j}"
+        _cl_j=$((_cl_j - 1))
+      else
+        break
+      fi
+    done
+    _cl_jp=$((_cl_j + 1))
+    eval "_CL_N_${_cl_jp}=\$_cl_kn; _CL_P_${_cl_jp}=\$_cl_kp; _CL_O_${_cl_jp}=\$_cl_ko; _CL_D_${_cl_jp}=\$_cl_kd"
+    _cl_i=$((_cl_i + 1))
+  done
+  mkl; _cl_out=$RET
+  _cl_i=0
+  while [ "$_cl_i" -lt "$_cl_cnt" ]; do
+    eval "_cl_kn=\$_CL_N_${_cl_i}; _cl_kp=\$_CL_P_${_cl_i}; _cl_ko=\$_CL_O_${_cl_i}; _cl_kd=\$_CL_D_${_cl_i}"
+    mkm; _cl_m=$RET
+    mputs "$_cl_m" "name" "$_cl_kn"
+    mputs "$_cl_m" "path" "$_cl_kp"
+    mputs "$_cl_m" "origin" "$_cl_ko"
+    mputs "$_cl_m" "desc" "$_cl_kd"
+    lpush "$_cl_out" "$_cl_m"
+    _cl_i=$((_cl_i + 1))
+  done
+  RET=$_cl_out
+  return 0
 }
 
 # @doc-module Time, SemVer, PRNG, Formatting & Bundler
@@ -10356,7 +10567,7 @@ file_to_hex_sh() {
   # file_to_hex_sh <path> -> RET=lowercase hex str of exact binary bytes
   _fh_p=$1
   if command -v python3 >/dev/null 2>&1; then
-    RET=$(python3 -W ignore -c 'import sys
+    RET=$(python3 -I -W ignore -c 'import sys
 with open(sys.argv[1],"rb") as f: print(f.read().hex())' "$_fh_p" 2>/dev/null) && return 0
   fi
   if command -v od >/dev/null 2>&1; then
@@ -11456,7 +11667,7 @@ atomic_replace_sh() {
     if command -v stat >/dev/null 2>&1; then
       _fwa_mode=$(stat -L -c '%a' "$_fwa_sp" 2>/dev/null || stat -L -f '%Lp' "$_fwa_sp" 2>/dev/null || true)
     elif command -v python3 >/dev/null 2>&1; then
-      _fwa_mode=$(python3 -W ignore -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o7777, "o"))' "$_fwa_p" 2>/dev/null || true)
+      _fwa_mode=$(python3 -I -W ignore -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o7777, "o"))' "$_fwa_p" 2>/dev/null || true)
     fi
     case $_fwa_mode in ''|*[!0-7]*) _fwa_mode="" ;; esac
   fi
@@ -11517,7 +11728,7 @@ atomic_replace_bytes_sh() {
     if command -v stat >/dev/null 2>&1; then
       _fwb_mode=$(stat -L -c '%a' "$_fwb_sp" 2>/dev/null || stat -L -f '%Lp' "$_fwb_sp" 2>/dev/null || true)
     elif command -v python3 >/dev/null 2>&1; then
-      _fwb_mode=$(python3 -W ignore -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o7777, "o"))' "$_fwb_p" 2>/dev/null || true)
+      _fwb_mode=$(python3 -I -W ignore -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o7777, "o"))' "$_fwb_p" 2>/dev/null || true)
     fi
     case $_fwb_mode in ''|*[!0-7]*) _fwb_mode="" ;; esac
   fi
@@ -13359,7 +13570,7 @@ call_builtin_batch5() {
 PROC_SEQ=0
 
 py_http_simple_sh() {
-  python3 -W ignore -c 'import urllib.request as u,urllib.error as e,sys
+  python3 -I -W ignore -c 'import urllib.request as u,urllib.error as e,sys
 class R(u.HTTPRedirectHandler):
  def redirect_request(s,r,f,c,m,h,n):
   if not n.lower().startswith(("http://","https://")): raise e.URLError("disallowed redirect scheme")
@@ -13617,6 +13828,7 @@ copy_distro_to_sh() {
   # copy_distro_to_sh <src_home> <dest_distro> <bin_dir> -> sets _CD_DISTRO_OUT, _CD_RUN_SHIM
   _CD_DISTRO_OUT=""
   _CD_RUN_SHIM=""
+  _CD_CES_SHIM=""
   _cd_src=${1%/}; [ -z "$_cd_src" ] && _cd_src="/"
   _cd_dst=${2%/}; [ -z "$_cd_dst" ] && _cd_dst="/"
   _cd_bin=${3%/}; [ -z "$_cd_bin" ] && _cd_bin="/"
@@ -13722,7 +13934,7 @@ clean_stale_dir_sh() {
   req_fsr "$_cs_d" 1 || return 1
   _cs_dp=$_cs_d; case $_cs_dp in -*) _cs_dp="./$_cs_dp" ;; esac
   _cs_n=0
-  for _cs_nm in shimu shimu.cmd shimu-native shimu-native.id shimu-native.exe shimu-cc shimu-run; do
+  for _cs_nm in shimu shimu.cmd shimu-native shimu-native.id shimu-native.exe shimu-cc shimu-run shimu-ces; do
     _cs_fp="${_cs_dp}/${_cs_nm}"
     if [ -f "$_cs_fp" ] || [ -L "$_cs_fp" ]; then
       if rm -f -- "$_cs_fp" 2>/dev/null; then
@@ -14077,7 +14289,7 @@ verify_hash_stdin_sh() {
     sha256sum) sha256sum ;;
     shasum)    shasum -a 256 ;;
     openssl)   openssl dgst -sha256 -r ;;
-    python3)   python3 -W ignore -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' ;;
+    python3)   python3 -I -W ignore -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' ;;
   esac
 }
 
@@ -14160,6 +14372,7 @@ read_file_exact_env() {
     _rfe_done="${_rfe_dir}/done"
     _rfe_rcf="${_rfe_dir}/rc"
     ( trap '' INT HUP USR1 USR2 2>/dev/null || true
+      ipc_close_in_subshell_sh
       cat < "$_rfe_p" > "$_rfe_out" 2>/dev/null
       printf '%s\n' "$?" > "$_rfe_rcf"
       : > "$_rfe_done" ) 2>/dev/null &
@@ -14205,7 +14418,7 @@ read_file_exact_env() {
     pop_sp
     return 0
   fi
-  # Minimal-PATH fallback: open fd 3 retrying EINTR, read line-by-line EINTR-safely
+  # Minimal-PATH fallback: open fd 5 retrying EINTR, read line-by-line EINTR-safely
   push_sp
   eval "F${SP}_rp=\$_rfe_p; F${SP}_re=\$_rfe_e; F${SP}_rc=\$_rfe_c; F${SP}_rb=\"\""
   while :; do
@@ -14213,7 +14426,7 @@ read_file_exact_env() {
     if [ "${SIG_ANY:-0}" -ne 0 ]; then
       if ! dispatch_pending_signals_sh "$_rfe_e"; then pop_sp; return 1; fi
     fi
-    if exec 3< "$_rfe_mp" 2>/dev/null; then break; fi
+    if exec 5< "$_rfe_mp" 2>/dev/null; then break; fi
     if [ "${SIG_ANY:-0}" -ne 0 ]; then
       if ! dispatch_pending_signals_sh "$_rfe_e"; then pop_sp; return 1; fi
       continue
@@ -14223,7 +14436,7 @@ read_file_exact_env() {
   done
   while :; do
     eval "_rfe_e=\$F${SP}_re"
-    if ! read_line_eintr_sh 3 "$_rfe_e"; then exec 3<&-; pop_sp; return 1; fi
+    if ! read_line_eintr_sh 5 "$_rfe_e"; then exec 5<&-; pop_sp; return 1; fi
     _rfline=$RET
     if [ "$RL_EOF" -eq 0 ]; then
       eval "F${SP}_rb=\"\${F${SP}_rb}\${_rfline}\${NL}\""
@@ -14232,7 +14445,7 @@ read_file_exact_env() {
       break
     fi
   done
-  exec 3<&-
+  exec 5<&-
   eval "RET=\$F${SP}_rb"
   pop_sp
   return 0
@@ -14497,16 +14710,17 @@ run_proc_sh() {
     _pr_saved_fd9=0
     if [ "$_pr_inherit_tty" -eq 1 ]; then
       if [ "$_pr_has_in" -ne 0 ]; then
-        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; proc_apply_env_sh || exit 126; exec "$@" ) < "$_pr_in" &
+        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; exec "$@" ) < "$_pr_in" &
       elif ( exec 9<&0 ) 2>/dev/null && { command exec 9<&0; } 2>/dev/null; then
         _pr_saved_fd9=1
-        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; proc_apply_env_sh || exit 126; exec "$@" ) <&9 9<&- &
+        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; exec "$@" ) <&9 9<&- &
       else
-        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; proc_apply_env_sh || exit 126; exec "$@" ) &
+        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; exec "$@" ) &
       fi
     else
       (
         trap - INT TERM HUP USR1 USR2 2>/dev/null || true
+        ipc_close_in_subshell_sh
         proc_apply_env_sh || exit 126
         exec "$@"
       ) < "$_pr_in" > "$_pr_out" 2> "$_pr_err" &
@@ -14514,6 +14728,7 @@ run_proc_sh() {
     _pr_cpid=$!
     [ "$_pr_saved_fd9" -eq 1 ] && exec 9<&-
     (
+      ipc_close_in_subshell_sh
       _sp=""
       trap 'kill "$_sp" 2>/dev/null || true; exit 0' TERM INT
       sleep "$_pr_tdur" 2>/dev/null &
@@ -14546,15 +14761,16 @@ run_proc_sh() {
     fi
   elif [ "$_pr_inherit_tty" -eq 1 ]; then
     if [ "$_pr_has_in" -ne 0 ]; then
-      ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; proc_apply_env_sh || exit 126; exec "$@" ) < "$_pr_in"
+      ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; exec "$@" ) < "$_pr_in"
     else
-      ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; proc_apply_env_sh || exit 126; exec "$@" )
+      ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; exec "$@" )
     fi
     _pr_rc=$?
   else
     (
       (
         trap - INT TERM HUP USR1 USR2 2>/dev/null || true
+        ipc_close_in_subshell_sh
         exec 3< "$_pr_in" 4> "$_pr_out" 5> "$_pr_err"
         proc_apply_env_sh || exit 126
         exec "$@" <&3 >&4 2>&5 3<&- 4>&- 5>&-
@@ -14826,7 +15042,7 @@ BEGIN {
 
 py_re_sh() {
   # py_re_sh <match|replace|findall> (reads NUL-delimited pat\0txt or pat\0rep\0txt on stdin; byte-oriented POSIX ERE)
-  python3 -W ignore -c '
+  python3 -I -W ignore -c '
 import re, sys
 CLS = {
     b"alnum":b"0-9A-Za-z",b"alpha":b"A-Za-z",b"blank":b" \\t",b"cntrl":b"\\x00-\\x1f\\x7f",
@@ -14902,6 +15118,37 @@ else:
         sys.stdout.buffer.write(f"{len(vb)}:".encode() + vb + b"\n")
         prev_ne = (m.end() > m.start()); prev_end = m.end()
 ' "$1"
+}
+
+is_sensitive_http_hdr_sh() {
+  case $1 in
+  [Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]|[Cc][Oo][Oo][Kk][Ii][Ee]|[Pp][Rr][Oo][Xx][Yy]-[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]) return 0 ;;
+  *) return 1 ;;
+  esac
+}
+
+parse_http_origin_sh() {
+  # parse_http_origin_sh <url> -> RET = "scheme|host|port" (lowercased, default port normalized)
+  _po_u=$1
+  _po_sch=$(printf '%s' "${_po_u%%://*}" | tr 'A-Z' 'a-z')
+  _po_rest=${_po_u#*://}
+  _po_auth=${_po_rest%%[/?#]*}
+  case $_po_auth in *@*) _po_auth=${_po_auth#*@} ;; esac
+  _po_def=80; [ "$_po_sch" = "https" ] && _po_def=443
+  _po_host=$_po_auth; _po_port=$_po_def
+  case $_po_auth in
+  \[*\]:*) _po_host="${_po_auth%%\]:*}]"; _po_port=${_po_auth##*\]:} ;;
+  \[*\])   _po_host=$_po_auth; _po_port=$_po_def ;;
+  *:*)     _po_host=${_po_auth%:*}; _po_port=${_po_auth##*:} ;;
+  esac
+  _po_host=$(printf '%s' "$_po_host" | tr 'A-Z' 'a-z')
+  RET="${_po_sch}|${_po_host}|${_po_port}"
+}
+
+same_http_origin_sh() {
+  parse_http_origin_sh "$1"; _so_a=$RET
+  parse_http_origin_sh "$2"; _so_b=$RET
+  [ "$_so_a" = "$_so_b" ]
 }
 
 resolve_http_redir_sh() {
@@ -15086,7 +15333,7 @@ do_http_req_sh() {
   _hstatus=""; _hrc=1
   case $CAP_HTTP in
   curl)
-    _chop=0; _ccur=$_hurl; _cmeth=$_hmethod; _chb=$_hhas_body
+    _chop=0; _ccur=$_hurl; _cmeth=$_hmethod; _chb=$_hhas_body; _cstrip=0
     while :; do
       { true > "$_ht_body"; true > "$_ht_hdr"; } 2>/dev/null || true
       set -- "${CAP_HTTP_BIN:-curl}" -sS -g --proto =http,https
@@ -15108,6 +15355,9 @@ do_http_req_sh() {
         eval "_hhn=\$VM_$_hhdrs_mid"; _hhi=0
         while [ "$_hhi" -lt "$_hhn" ]; do
           eval "_hhk=\$VMK_${_hhdrs_mid}_${_hhi}; _hhvid=\$VMV_${_hhdrs_mid}_${_hhi}"
+          if [ "$_cstrip" -eq 1 ] && is_sensitive_http_hdr_sh "$_hhk"; then
+            _hhi=$((_hhi + 1)); continue
+          fi
           vget _hhvs "$_hhvid"
           set -- "$@" -H "${_hhk}: ${_hhvs}"
           _hhi=$((_hhi + 1))
@@ -15137,7 +15387,9 @@ do_http_req_sh() {
             if ! resolve_http_redir_sh "$_ccur" "$_cloc"; then
               printf 'disallowed redirect scheme\n' > "$_ht_err"; _hrc=1; break
             fi
-            _ccur=$RET; _chop=$((_chop + 1))
+            _cnxt=$RET
+            if ! same_http_origin_sh "$_ccur" "$_cnxt"; then _cstrip=1; fi
+            _ccur=$_cnxt; _chop=$((_chop + 1))
             if [ "$_hstatus" = "303" ]; then
               if [ "$_cmeth" != "GET" ] && [ "$_cmeth" != "HEAD" ]; then _cmeth="GET"; fi
               _chb=0
@@ -15159,7 +15411,7 @@ do_http_req_sh() {
       _hh_json=$RET
     fi
     _hp_hdrarg=""; [ "$_hwant_hdrs" -eq 1 ] && _hp_hdrarg=$_ht_hdr
-    _hstatus=$("${CAP_HTTP_BIN:-python3}" -W ignore - "$_hurl" "$_hmethod" "$_hh_json" "$_hhas_body" "$_ht_in" "$_ht_body" "$_hto_ms" "$_hp_hdrarg" 2>"$_ht_err" <<'__SHIMU_PY_HTTP__'
+    _hstatus=$("${CAP_HTTP_BIN:-python3}" -I -W ignore - "$_hurl" "$_hmethod" "$_hh_json" "$_hhas_body" "$_ht_in" "$_ht_body" "$_hto_ms" "$_hp_hdrarg" 2>"$_ht_err" <<'__SHIMU_PY_HTTP__'
 import json, sys, urllib.request, urllib.error, urllib.parse
 url, method, hjson, has_body, in_path, out_path, to_ms, hdr_path = sys.argv[1:]
 hdrs = {str(k): str(v) for k, v in json.loads(hjson).items()}
@@ -15201,6 +15453,11 @@ while True:
         nxt = urllib.parse.urljoin(cur_u, loc)
         if not nxt.lower().startswith(("http://", "https://")):
             raise urllib.error.URLError("disallowed redirect scheme")
+        p1, p2 = urllib.parse.urlsplit(cur_u), urllib.parse.urlsplit(nxt)
+        o1 = (p1.scheme.lower(), (p1.hostname or "").lower(), p1.port or (443 if p1.scheme.lower() == "https" else 80))
+        o2 = (p2.scheme.lower(), (p2.hostname or "").lower(), p2.port or (443 if p2.scheme.lower() == "https" else 80))
+        if o1 != o2:
+            cur_h = {k: v for k, v in cur_h.items() if k.lower() not in ("authorization", "cookie", "proxy-authorization")}
         cur_u = nxt
         hop += 1
         if st == 303:
@@ -15223,7 +15480,7 @@ __SHIMU_PY_HTTP__
     ); _hrc=$?
     ;;
   wget)
-    _whop=0; _wcur=$_hurl; _wmeth=$_hmethod; _whb=$_hhas_body
+    _whop=0; _wcur=$_hurl; _wmeth=$_hmethod; _whb=$_hhas_body; _wstrip=0
     while :; do
       set -- "${CAP_HTTP_BIN:-wget}" -q -S --tries=1 --max-redirect=0 -O "$_ht_body" --method="$_wmeth"
       if [ "$_hto_ms" -gt 0 ]; then
@@ -15233,6 +15490,9 @@ __SHIMU_PY_HTTP__
         eval "_hhn=\$VM_$_hhdrs_mid"; _hhi=0
         while [ "$_hhi" -lt "$_hhn" ]; do
           eval "_hhk=\$VMK_${_hhdrs_mid}_${_hhi}; _hhvid=\$VMV_${_hhdrs_mid}_${_hhi}"
+          if [ "$_wstrip" -eq 1 ] && is_sensitive_http_hdr_sh "$_hhk"; then
+            _hhi=$((_hhi + 1)); continue
+          fi
           vget _hhvs "$_hhvid"
           set -- "$@" --header="${_hhk}: ${_hhvs}"
           _hhi=$((_hhi + 1))
@@ -15266,7 +15526,9 @@ __SHIMU_PY_HTTP__
           if ! resolve_http_redir_sh "$_wcur" "$_wloc"; then
             printf 'disallowed redirect scheme\n' > "$_ht_err"; _hrc=1; break
           fi
-          _wcur=$RET; _whop=$((_whop + 1))
+          _wnxt=$RET
+          if ! same_http_origin_sh "$_wcur" "$_wnxt"; then _wstrip=1; fi
+          _wcur=$_wnxt; _whop=$((_whop + 1))
           if [ "$_hstatus" = "303" ]; then
             if [ "$_wmeth" != "GET" ] && [ "$_wmeth" != "HEAD" ]; then _wmeth="GET"; fi
             _whb=0
@@ -15305,7 +15567,7 @@ __SHIMU_PY_HTTP__
       is_int "$_hbytes" || _hbytes=""
     fi
     if [ -z "$_hbytes" ] && command -v python3 >/dev/null 2>&1; then
-      _hbytes=$(python3 -W ignore -c 'import os,sys; print(os.path.getsize(sys.argv[1]))' "$_ht_body" 2>/dev/null || true)
+      _hbytes=$(python3 -I -W ignore -c 'import os,sys; print(os.path.getsize(sys.argv[1]))' "$_ht_body" 2>/dev/null || true)
       is_int "$_hbytes" || _hbytes=""
     fi
     if [ -z "$_hbytes" ] && command -v cksum >/dev/null 2>&1; then
@@ -15346,7 +15608,7 @@ __SHIMU_PY_HTTP__
       is_int "$_hbytes" || _hbytes=""
     fi
     if [ -z "$_hbytes" ] && command -v python3 >/dev/null 2>&1; then
-      _hbytes=$(python3 -W ignore -c 'import os,sys; print(os.path.getsize(sys.argv[1]))' "$_ht_body" 2>/dev/null || true)
+      _hbytes=$(python3 -I -W ignore -c 'import os,sys; print(os.path.getsize(sys.argv[1]))' "$_ht_body" 2>/dev/null || true)
       is_int "$_hbytes" || _hbytes=""
     fi
     if [ -z "$_hbytes" ] && command -v cksum >/dev/null 2>&1; then
@@ -15367,7 +15629,7 @@ __SHIMU_PY_HTTP__
     elif command -v od >/dev/null 2>&1; then
       if _hbraw=$(od -An -t u1 -v < "$_ht_body" 2>/dev/null); then _hb_ok=1; fi
     elif command -v python3 >/dev/null 2>&1; then
-      if _hbraw=$(python3 -W ignore -c 'import sys; d=open(sys.argv[1],"rb").read(); print(" ".join(str(b) for b in d))' "$_ht_body" 2>/dev/null); then _hb_ok=1; fi
+      if _hbraw=$(python3 -I -W ignore -c 'import sys; d=open(sys.argv[1],"rb").read(); print(" ".join(str(b) for b in d))' "$_ht_body" 2>/dev/null); then _hb_ok=1; fi
     fi
     rm -rf -- "$_ht_dir" 2>/dev/null || /bin/rm -rf -- "$_ht_dir" 2>/dev/null || true
     if [ "$_hb_ok" -ne 1 ]; then
@@ -15463,6 +15725,7 @@ call_builtin_caps() {
     vget _cmd "$_v1"
     _out=$(
       set -- "$_cmd"
+      ipc_close_in_subshell_sh
       restore_caller_env_sh
       sh -c "$1" 2>&1
       _ec=$?
@@ -15500,7 +15763,7 @@ call_builtin_caps() {
       _mout=$("$CAP_MATH" "function abs(x){return x<0?-x:x} function fabs(x){return x<0?-x:x} function floor(x){return (x>=0||x==int(x))?int(x):int(x)-1} function ceil(x){return (x<=0||x==int(x))?int(x):int(x)+1} function pow(a,b){return a^b} function min(a,b){return a<b?a:b} function max(a,b){return a>b?a:b} function tan(x){return sin(x)/cos(x)} function log10(x){return log(x)/log(10)} function asin(x){return atan2(x,sqrt(1-x*x))} function acos(x){return atan2(sqrt(1-x*x),x)} BEGIN { pi = 3.14159265358979323846; e = 2.71828182845904523536; E = e; printf \"%.12g\", ($_expr) }" 2>&1) || { rerr "math/eval: $_mout"; return 1; }
       ;;
     python3)
-      _mout=$(python3 -W ignore -c '
+      _mout=$(python3 -I -W ignore -c '
 import ast, math, operator, sys
 FNS = {k: getattr(math, k) for k in ("sin","cos","tan","asin","acos","atan","atan2","sqrt","log","log10","exp","fabs","floor","ceil","pow") if hasattr(math, k)}
 FNS.update({"abs": abs, "int": int, "min": min, "max": max})
@@ -15557,7 +15820,7 @@ define acos(x){return 2*a(1)-asin(x)}'
       _jout=$(printf '%s' "$_js" | jq -r -- "$_jq" 2>&1) || { rerr "json/query: $_jout"; return 1; }
       ;;
     python3)
-      _jout=$(python3 -W ignore -c '
+      _jout=$(python3 -I -W ignore -c '
 import json, sys, re
 obj = json.loads(sys.argv[1])
 q = sys.argv[2].strip()
@@ -15657,7 +15920,7 @@ print(obj if isinstance(obj, str) else json.dumps(obj))
       sha256sum) _h=$(printf '%s' "$_txt" | sha256sum); _h=${_h%% *} ;;
       shasum)    _h=$(printf '%s' "$_txt" | shasum -a 256); _h=${_h%% *} ;;
       openssl)   _h=$(printf '%s' "$_txt" | openssl dgst -sha256 -r); _h=${_h%% *} ;;
-      python3)   _h=$(printf '%s' "$_txt" | python3 -W ignore -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())') ;;
+      python3)   _h=$(printf '%s' "$_txt" | python3 -I -W ignore -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())') ;;
       esac
     else
       sha256_str_pure_sh "$_txt"; _h=$RET
@@ -15674,7 +15937,7 @@ print(obj if isinstance(obj, str) else json.dumps(obj))
       case $_b6_prov in
       base64)  _bo=$(printf '%s' "$_txt" | base64 | tr -d '\n\r') ;;
       openssl) _bo=$(printf '%s' "$_txt" | openssl base64 -A) ;;
-      python3) _bo=$(printf '%s' "$_txt" | python3 -W ignore -c 'import base64, sys; print(base64.b64encode(sys.stdin.buffer.read()).decode())') ;;
+      python3) _bo=$(printf '%s' "$_txt" | python3 -I -W ignore -c 'import base64, sys; print(base64.b64encode(sys.stdin.buffer.read()).decode())') ;;
       esac
     else
       b64_encode_str_pure_sh "$_txt"; _bo=$RET
@@ -15716,7 +15979,7 @@ print(obj if isinstance(obj, str) else json.dumps(obj))
         fi
         ;;
       python3)
-        _bo=$(printf '%s' "$_txt" | python3 -W ignore -c 'import base64, sys; raw = base64.b64decode(b"".join(sys.stdin.buffer.read().split()), validate=True); (sys.exit(3) if b"\x00" in raw else sys.stdout.buffer.write(raw))' 2>&1; _brc=$?; printf '::%d' "$_brc")
+        _bo=$(printf '%s' "$_txt" | python3 -I -W ignore -c 'import base64, sys; raw = base64.b64decode(b"".join(sys.stdin.buffer.read().split()), validate=True); (sys.exit(3) if b"\x00" in raw else sys.stdout.buffer.write(raw))' 2>&1; _brc=$?; printf '::%d' "$_brc")
         ;;
       esac
       _brc=${_bo##*::}
@@ -15980,13 +16243,109 @@ print(obj if isinstance(obj, str) else json.dumps(obj))
 # ---- Axis 3 OS Builtins: FS Metadata/Control, Atomic Locks & Machine Telemetry ----
 
 LOCK_SP=0
+lock_unlink_dir_sh() {
+  [ -n "$1" ] || return 0
+  rm -f -- "$1/owner" 2>/dev/null || true
+  rmdir -- "$1" 2>/dev/null || true
+}
 lock_cleanup_sh() {
   while [ "$LOCK_SP" -gt 0 ]; do
     eval "_lc_p=\$LOCK_STK_${LOCK_SP}"
     unset "LOCK_STK_${LOCK_SP}"
     LOCK_SP=$((LOCK_SP - 1))
-    [ -n "$_lc_p" ] && rmdir -- "$_lc_p" 2>/dev/null || true
+    lock_unlink_dir_sh "$_lc_p"
   done
+}
+lock_boot_id_sh() {
+  RET="-"
+  if [ -r /proc/sys/kernel/random/boot_id ]; then
+    IFS= read -r _lbi < /proc/sys/kernel/random/boot_id 2>/dev/null || _lbi=""
+    [ -n "$_lbi" ] && RET=$_lbi
+  fi
+}
+lock_proc_stat_sh() {
+  # lock_proc_stat_sh <pid> -> _LPS_STATE, _LPS_START; returns 0 if readable
+  _LPS_STATE=""; _LPS_START=0
+  [ -r "/proc/$1/stat" ] || return 1
+  IFS= read -r _lps_ln < "/proc/$1/stat" 2>/dev/null || return 1
+  _lps_r=${_lps_ln##*') '}
+  [ "$_lps_r" = "$_lps_ln" ] && return 1
+  set -- $_lps_r
+  _LPS_STATE=${1:-}
+  _LPS_START=${20:-0}
+  return 0
+}
+lock_write_owner_sh() {
+  lock_boot_id_sh; _lwo_bid=$RET
+  _lwo_st=0
+  if lock_proc_stat_sh "$$"; then _lwo_st=$_LPS_START; fi
+  printf '%s %s %s\n' "$$" "$_lwo_bid" "$_lwo_st" > "$1/owner" 2>/dev/null || true
+}
+lock_dir_age_sh() {
+  # lock_dir_age_sh <dir> -> sets _LDA_AGE (seconds), returns 0 if known else 1
+  _LDA_AGE=0
+  _lda_p=$1
+  case $_lda_p in -*) _lda_p="./$_lda_p" ;; esac
+  _lda_mt=$(stat -c '%Y' "$_lda_p" 2>/dev/null || stat -f '%m' "$_lda_p" 2>/dev/null || true)
+  case $_lda_mt in ''|*[!0-9]*) return 1 ;; esac
+  _lda_now=$(date +%s 2>/dev/null || true)
+  case $_lda_now in ''|*[!0-9]*) return 1 ;; esac
+  _LDA_AGE=$((_lda_now - _lda_mt))
+  return 0
+}
+lock_try_reclaim_stale_sh() {
+  _lr_p=$1
+  _lr_ml="${_lr_p}.reclaim.lock"
+  if ! mkdir -- "$_lr_ml" 2>/dev/null; then
+    if [ -d "$_lr_ml" ] && lock_dir_age_sh "$_lr_ml" && [ "$_LDA_AGE" -ge 5 ]; then
+      rmdir -- "$_lr_ml" 2>/dev/null || true
+    fi
+    return 1
+  fi
+  _lr_rc=1
+  if [ -r "$_lr_p/owner" ]; then
+    _lr_dead=0; _lr_parsed=0
+    if IFS= read -r _lr_ln < "$_lr_p/owner" 2>/dev/null; then
+      set -- $_lr_ln
+      _lr_pid=${1:-}; _lr_bid=${2:--}; _lr_ost=${3:-0}
+      case $_lr_pid in ''|*[!0-9]*) _lr_pid=0 ;; esac
+      if [ "$_lr_pid" -gt 0 ] 2>/dev/null; then
+        _lr_parsed=1
+        lock_boot_id_sh; _lr_cbid=$RET
+        if [ "$_lr_bid" != "-" ] && [ "$_lr_cbid" != "-" ] && [ "$_lr_bid" != "$_lr_cbid" ]; then
+          _lr_dead=1
+        elif ! kill -0 "$_lr_pid" 2>/dev/null; then
+          # Distinguish ESRCH (dead) vs EPERM (alive, owned by another user)
+          if [ ! -d "/proc/$_lr_pid" ] && ! ps -p "$_lr_pid" >/dev/null 2>&1; then
+            _lr_dead=1
+          fi
+        elif [ "$_lr_ost" -gt 0 ] 2>/dev/null && lock_proc_stat_sh "$_lr_pid"; then
+          if [ "$_LPS_STATE" = "Z" ] || { [ "$_LPS_START" -gt 0 ] 2>/dev/null && [ "$_LPS_START" != "$_lr_ost" ]; }; then
+            _lr_dead=1
+          fi
+        fi
+      fi
+    fi
+    if [ "$_lr_parsed" -eq 0 ]; then
+      if lock_dir_age_sh "$_lr_p/owner" && [ "$_LDA_AGE" -ge 2 ]; then
+        _lr_dead=1
+      fi
+    fi
+    if [ "$_lr_dead" -eq 1 ]; then
+      _lr_tmp="${_lr_p}.reclaim.$$.${_wel:-0}"
+      if mv -- "$_lr_p" "$_lr_tmp" 2>/dev/null; then
+        lock_unlink_dir_sh "$_lr_tmp"
+        _lr_rc=0
+      fi
+    fi
+  else
+    # Owner killed between mkdir and writing owner file: safe rmdir only if lockdir mtime >= 2s old
+    if [ -d "$_lr_p" ] && lock_dir_age_sh "$_lr_p" && [ "$_LDA_AGE" -ge 2 ]; then
+      rmdir -- "$_lr_p" 2>/dev/null && _lr_rc=0
+    fi
+  fi
+  rmdir -- "$_lr_ml" 2>/dev/null || true
+  return $_lr_rc
 }
 
 oct_to_dec_sh() {
@@ -16018,7 +16377,7 @@ fs_stat_meta_sh() {
   if command -v stat >/dev/null 2>&1; then
     _fm_raw=$(stat -L -c '%Y %a %u %g %h %s' "$_fm_sp" 2>/dev/null || stat -L -f '%m %Lp %u %g %l %z' "$_fm_sp" 2>/dev/null || true)
   elif command -v python3 >/dev/null 2>&1; then
-    _fm_raw=$(python3 -W ignore -c 'import os,sys; s=os.stat(sys.argv[1]); print(int(s.st_mtime), format(s.st_mode&0o7777,"o"), s.st_uid, s.st_gid, s.st_nlink, s.st_size)' "$_fm_p" 2>/dev/null || true)
+    _fm_raw=$(python3 -I -W ignore -c 'import os,sys; s=os.stat(sys.argv[1]); print(int(s.st_mtime), format(s.st_mode&0o7777,"o"), s.st_uid, s.st_gid, s.st_nlink, s.st_size)' "$_fm_p" 2>/dev/null || true)
   fi
   if [ -n "$_fm_raw" ]; then
     _fm_old_ifs=$IFS; IFS=' '
@@ -16043,7 +16402,7 @@ fs_stat_meta_sh() {
 sleep_short_20ms_sh() {
   if sleep 0.02 2>/dev/null; then return 0; fi
   if command -v python3 >/dev/null 2>&1; then
-    python3 -W ignore -c 'import time; time.sleep(0.02)' 2>/dev/null && return 0
+    python3 -I -W ignore -c 'import time; time.sleep(0.02)' 2>/dev/null && return 0
   fi
   sleep 1 2>/dev/null || true
 }
@@ -16116,7 +16475,7 @@ call_builtin_os() {
       _rt=${_rt%x}; _rt=${_rt%"$NL"}
       mks "$_rt"; return 0
     elif command -v python3 >/dev/null 2>&1; then
-      _rt=$(python3 -W ignore -c 'import os,sys; sys.stdout.write(os.readlink(sys.argv[1])+"x")' "$_fp" 2>/dev/null) || { rerr "fs/readlink: cannot readlink '$_fp'"; return 1; }
+      _rt=$(python3 -I -W ignore -c 'import os,sys; sys.stdout.write(os.readlink(sys.argv[1])+"x")' "$_fp" 2>/dev/null) || { rerr "fs/readlink: cannot readlink '$_fp'"; return 1; }
       mks "${_rt%x}"; return 0
     fi
     rerr "fs/readlink: cannot readlink '$_fp'"; return 1
@@ -16159,7 +16518,7 @@ call_builtin_os() {
         fi
       fi
       if [ "$_tok" -eq 0 ] && command -v python3 >/dev/null 2>&1; then
-        python3 -W ignore -c 'import os,sys; p=sys.argv[1]; t=int(sys.argv[2]); (not os.path.exists(p) and open(p,"ab").close()); os.utime(p,(t,t))' "$_fp" "$_mt" 2>/dev/null && _tok=1
+        python3 -I -W ignore -c 'import os,sys; p=sys.argv[1]; t=int(sys.argv[2]); (not os.path.exists(p) and open(p,"ab").close()); os.utime(p,(t,t))' "$_fp" "$_mt" 2>/dev/null && _tok=1
       fi
       if [ "$_tok" -eq 0 ]; then rerr "fs/touch: failed on '$_fp'"; return 1; fi
     fi
@@ -16193,11 +16552,13 @@ call_builtin_os() {
       if [ ! -e "$_lp" ] && [ ! -L "$_lp" ]; then
         rerr "fs/with-lock: cannot create lock '$_lp'"; return 1
       fi
+      if lock_try_reclaim_stale_sh "$_lp"; then continue; fi
       if [ "$_wel" -ge "$_wto" ]; then break; fi
       sleep_short_20ms_sh
       _wel=$((_wel + 20))
     done
     if [ "$_wgot" -eq 0 ]; then rerr "fs/with-lock: timeout acquiring lock '$_lp'"; return 1; fi
+    lock_write_owner_sh "$_lp"
     LOCK_SP=$((LOCK_SP + 1))
     eval "LOCK_STK_${LOCK_SP}=\$_lp"
     push_sp
@@ -16210,7 +16571,7 @@ call_builtin_os() {
       unset "LOCK_STK_${LOCK_SP}"
       LOCK_SP=$((LOCK_SP - 1))
     fi
-    rmdir -- "$_wclp" 2>/dev/null || true
+    lock_unlink_dir_sh "$_wclp"
     pop_sp
     if [ "$ERR" -ne 0 ]; then return 1; fi
     RET=$_wres; return 0
@@ -16340,7 +16701,7 @@ call_builtin_os() {
       _dr=$(stat -f -c '%S %b %f %a' "$_dsp" 2>/dev/null || true)
     fi
     if [ -z "$_dr" ] && command -v python3 >/dev/null 2>&1; then
-      _dr=$(python3 -W ignore -c 'import os,sys; s=os.statvfs(sys.argv[1]); print(s.f_frsize,s.f_blocks,s.f_bfree,s.f_bavail)' "$_dp" 2>/dev/null || true)
+      _dr=$(python3 -I -W ignore -c 'import os,sys; s=os.statvfs(sys.argv[1]); print(s.f_frsize,s.f_blocks,s.f_bfree,s.f_bavail)' "$_dp" 2>/dev/null || true)
     fi
     if [ -n "$_dr" ]; then
       _d_oi=$IFS; IFS=' '
@@ -16529,7 +16890,7 @@ gz_write_list_sh() {
         fi
       done
       [ -n "$_gwl_buf" ] && printf '%s\n' "$_gwl_buf"
-    } | python3 -W ignore -c 'import sys
+    } | python3 -I -W ignore -c 'import sys
 with open(sys.argv[1], "wb") as f:
     f.write(bytes(int(x) for x in sys.stdin.read().split()))' "$_gwl_f" 2>/dev/null
     return $?
@@ -16611,7 +16972,7 @@ gz_read_bin_to_list_sh() {
   # gz_read_bin_to_list_sh <file> <max_bytes> -> RET=list_vid, returns 0 ok else 1 (2=limit exceeded)
   _gr_f=$1; _gr_max=$2
   if command -v python3 >/dev/null 2>&1; then
-    _gr_out=$(python3 -W ignore -c '
+    _gr_out=$(python3 -I -W ignore -c '
 import sys
 with open(sys.argv[1], "rb") as f:
     d = f.read(int(sys.argv[2]) + 1)
@@ -16858,7 +17219,7 @@ call_builtin_archives() {
           _gc_ok=0
           if command -v gzip >/dev/null 2>&1 && gzip -c -n < "$_gc_t1" > "$_gc_t2" 2>/dev/null; then
             _gc_ok=1
-          elif command -v python3 >/dev/null 2>&1 && python3 -W ignore -c 'import gzip,sys
+          elif command -v python3 >/dev/null 2>&1 && python3 -I -W ignore -c 'import gzip,sys
 with open(sys.argv[1],"rb") as f: d=f.read()
 with open(sys.argv[2],"wb") as f: f.write(gzip.compress(d, mtime=0))' "$_gc_t1" "$_gc_t2" 2>/dev/null; then
             _gc_ok=1
@@ -16928,7 +17289,7 @@ with open(sys.argv[2],"wb") as f: f.write(gzip.compress(d, mtime=0))' "$_gc_t1" 
         if gz_write_list_sh "$_v1" "$_gd_n" "$_gd_t1"; then
         _gd_rc=1
         if command -v python3 >/dev/null 2>&1; then
-          python3 -W ignore -c '
+          python3 -I -W ignore -c '
 import struct, sys, zlib
 with open(sys.argv[1], "rb") as f:
     raw = f.read()
@@ -17981,7 +18342,7 @@ sha512_arr_sh() {
         if command -v sha512sum >/dev/null 2>&1; then
           _s5f_h=$(sha512sum < "$_s5f_t" 2>/dev/null || true); _s5f_h=${_s5f_h%% *}
         elif command -v python3 >/dev/null 2>&1; then
-          _s5f_h=$(python3 -W ignore -c 'import hashlib,sys
+          _s5f_h=$(python3 -I -W ignore -c 'import hashlib,sys
 with open(sys.argv[1],"rb") as f: print(hashlib.sha512(f.read()).hexdigest())' "$_s5f_t" 2>/dev/null || true)
         fi
         rm -rf -- "$_s5f_d" 2>/dev/null || /bin/rm -rf -- "$_s5f_d" 2>/dev/null || true
@@ -18586,7 +18947,7 @@ call_builtin_polyglot() {
       _ed_i=0
       while [ "$_ed_i" -lt "$_ed_msn" ]; do eval "SHAB_${_ed_i}=\$EDMS_${_ed_i}"; _ed_i=$((_ed_i + 1)); done
       if gz_write_bin_sh "$_ed_msn" "$_ed_mf"; then
-        _ed_res=$(python3 -W ignore -c '
+        _ed_res=$(python3 -I -W ignore -c '
 import hashlib, sys
 pk = bytes.fromhex(sys.argv[1])
 sig = bytes.fromhex(sys.argv[2])
@@ -19569,8 +19930,14 @@ end run' "$_un_t" "$_un_b" >/dev/null 2>&1 && _un_ok=1
     _uo_ok=0
     if [ "$CAP_OS" = "macos" ] && command -v open >/dev/null 2>&1; then
       open -- "$_uo_t" >/dev/null 2>&1 && _uo_ok=1
-    elif [ "$CAP_OS" = "windows" ] && command -v cmd.exe >/dev/null 2>&1; then
-      cmd.exe /c start "" "$_uo_t" >/dev/null 2>&1 && _uo_ok=1
+    elif [ "$CAP_OS" = "windows" ]; then
+      if command -v rundll32.exe >/dev/null 2>&1; then
+        rundll32.exe url.dll,FileProtocolHandler "$_uo_t" >/dev/null 2>&1 && _uo_ok=1
+      elif command -v explorer.exe >/dev/null 2>&1; then
+        explorer.exe "$_uo_t" >/dev/null 2>&1 && _uo_ok=1
+      else
+        rerr "ui/open: no opener backend available"; return 1
+      fi
     elif command -v xdg-open >/dev/null 2>&1; then
       xdg-open "$_uo_t" >/dev/null 2>&1 && _uo_ok=1
     else
@@ -19734,6 +20101,9 @@ do_mcp_serve_sh() {
     if mget "$_ms_tv" "schema"; then
       req_t "mcp/serve schema" "$RET" "M" || return 1
     fi
+    if mget "$_ms_tv" "annotations"; then
+      req_t "mcp/serve annotations" "$RET" "M" || return 1
+    fi
     _ms_ti=$((_ms_ti + 1))
   done
 
@@ -19752,10 +20122,15 @@ do_mcp_serve_sh() {
       val_to_json "$RET" || return 1
       _ms_schj=$RET
     fi
+    _ms_ann_frag=""
+    if mget "$_ms_spec" "annotations"; then
+      val_to_json "$RET" || return 1
+      _ms_ann_frag=",\"annotations\":${RET}"
+    fi
     json_escape_str "$_ms_tk"; _ms_jk=$RET
     json_escape_str "$_ms_desc"; _ms_jd=$RET
     if [ "$_ms_ti" -gt 0 ]; then _ms_tlist="${_ms_tlist},"; fi
-    _ms_tlist="${_ms_tlist}{\"name\":${_ms_jk},\"description\":${_ms_jd},\"inputSchema\":${_ms_schj}}"
+    _ms_tlist="${_ms_tlist}{\"name\":${_ms_jk},\"description\":${_ms_jd},\"inputSchema\":${_ms_schj}${_ms_ann_frag}}"
     _ms_ti=$((_ms_ti + 1))
   done
   _ms_tlist="${_ms_tlist}]"
@@ -19775,8 +20150,9 @@ do_mcp_serve_sh() {
       _ms_ff="${_ms_dir}/in.fifo"
       if mkfifo "$_ms_ff" 2>/dev/null; then
         exec 9<&0
-        python3 -W ignore -u -c '
-import sys
+        python3 -I -W ignore -u -c '
+import os, sys
+os.closerange(3, 4096)
 out = open(sys.argv[1], "wb", buffering=0)
 try:
     for line in sys.stdin.buffer:
@@ -20055,7 +20431,7 @@ call_builtin_net() {
     req1_cap_sh "net/dns" "net" "S" || return 1
     vget _nd_h "$_v1"
     if ! net_valid_host_sh "$_nd_h"; then rerr "net/dns: invalid host '$_nd_h'"; return 1; fi
-    _nd_out=$(python3 -W ignore - "$_nd_h" 2>&1 <<'__SHIMU_PY_DNS__'
+    _nd_out=$(python3 -I -W ignore - "$_nd_h" 2>&1 <<'__SHIMU_PY_DNS__'
 import socket, sys
 host = sys.argv[1]
 try:
@@ -20097,7 +20473,7 @@ __SHIMU_PY_DNS__
       lget _v3 "$_al" 2; rt "$_v3" I || return 1; vget _np_to "$_v3"
       if [ "$_np_to" -lt 1 ] || [ "$_np_to" -gt 300000 ]; then rerr "net/port-open?: timeout_ms must be 1..300000"; return 1; fi
     fi
-    if python3 -W ignore - "$_np_h" "$_np_p" "$_np_to" >/dev/null 2>&1 <<'__SHIMU_PY_PORT__'
+    if python3 -I -W ignore - "$_np_h" "$_np_p" "$_np_to" >/dev/null 2>&1 <<'__SHIMU_PY_PORT__'
 import socket, sys, time
 host, port, to_ms = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 deadline = time.monotonic() + to_ms / 1000.0
@@ -20145,7 +20521,7 @@ __SHIMU_PY_PORT__
       lget _v4 "$_al" 3; rt "$_v4" I || return 1; vget _nt_to "$_v4"
       if [ "$_nt_to" -lt 1 ] || [ "$_nt_to" -gt 300000 ]; then rerr "net/tcp-req: timeout_ms must be 1..300000"; return 1; fi
     fi
-    _nt_out=$(printf '%s' "$_nt_pay" | python3 -W ignore -c '
+    _nt_out=$(printf '%s' "$_nt_pay" | python3 -I -W ignore -c '
 import socket, sys, time
 host, port, to_ms = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 payload = sys.stdin.buffer.read()
@@ -20223,7 +20599,7 @@ finally:
       lget _v3 "$_al" 2; rt "$_v3" I || return 1; vget _nu_to "$_v3"
       if [ "$_nu_to" -lt 1 ] || [ "$_nu_to" -gt 300000 ]; then rerr "net/unix-req: timeout_ms must be 1..300000"; return 1; fi
     fi
-    _nu_out=$(printf '%s' "$_nu_pay" | python3 -W ignore -c '
+    _nu_out=$(printf '%s' "$_nu_pay" | python3 -I -W ignore -c '
 import socket, sys, time
 path, to_ms = sys.argv[1], int(sys.argv[2])
 payload = sys.stdin.buffer.read()
@@ -20308,7 +20684,7 @@ finally:
       fi
     fi
 
-    _hs_dir=$(python3 -W ignore - "${TMPDIR:-/tmp}" 2>/dev/null <<'__SHIMU_PY_MKF__'
+    _hs_dir=$(python3 -I -W ignore - "${TMPDIR:-/tmp}" 2>/dev/null <<'__SHIMU_PY_MKF__'
 import os, sys, tempfile
 d = tempfile.mkdtemp(prefix="shimu_httpd_", dir=sys.argv[1])
 os.chmod(d, 0o700)
@@ -20322,8 +20698,9 @@ __SHIMU_PY_MKF__
     fi
     _hs_reqf="${_hs_dir}/req"; _hs_respf="${_hs_dir}/resp"
 
-    python3 -W ignore - "$_hs_host" "$_hs_port" "$_hs_max" "$_hs_to" "$_hs_reqf" "$_hs_respf" >/dev/null 2>&1 <<'__SHIMU_PY_HTTPD__' &
-import json, os, select, shutil, signal, socket, sys, time
+    python3 -I -W ignore - "$_hs_host" "$_hs_port" "$_hs_max" "$_hs_to" "$_hs_reqf" "$_hs_respf" >/dev/null 2>&1 <<'__SHIMU_PY_HTTPD__' &
+import errno, json, os, select, shutil, signal, socket, sys, time
+os.closerange(3, 4096)
 host, port, max_req, to_ms, req_path, resp_path = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6]
 ipc_dir = os.path.dirname(req_path)
 def _sig_stop(_s, _f):
@@ -20472,7 +20849,12 @@ try:
         if rf in rdy: break
         try:
             conn, caddr = srv.accept()
-        except OSError:
+        except OSError as e:
+            if e.errno in (errno.EINTR, errno.EAGAIN, errno.EWOULDBLOCK, errno.ECONNABORTED, getattr(errno, "EPROTO", -1)):
+                continue
+            if e.errno in (errno.EMFILE, errno.ENFILE):
+                time.sleep(0.05)
+                continue
             break
         stop_now = False
         try:
@@ -20647,9 +21029,14 @@ __SHIMU_PY_HTTPD__
 # @doc-example (proc/parallel (list (list "echo" "a") (list "echo" "b")))
 #
 # @doc-group Streaming Interactive Child Processes
-# @doc-note Persistent line-oriented bidirectional subprocess handles (exec, max 32 open handles, 4 MiB line cap, FD_CLOEXEC hygiene, clean signal reset, timeout-safe read-line & wait).
-# @doc-fns proc/spawn proc/write proc/close-stdin proc/read-line proc/wait proc/kill
+# @doc-note Persistent line-oriented bidirectional subprocess handles (exec, max 32 open handles, 4 MiB line cap, FD_CLOEXEC hygiene, clean signal reset, timeout-safe read-line & wait, optional inherit_tty and dedicated parent<->child IPC pipe on child fds 3/4).
+# @doc-fns proc/spawn proc/write proc/close-stdin proc/read-line proc/ipc-write proc/ipc-read-line proc/ipc-close proc/wait proc/kill
 # @doc-example (let ((p (proc/spawn (list "cat")))) (proc/write p "hi\n") (proc/close-stdin p) (let ((l (proc/read-line p))) (proc/wait p) l))
+#
+# @doc-group Parent-Brokered Capability IPC (Core)
+# @doc-note Always-available core IPC pipe client for sandboxed child processes started with --ipc-fds <r,w> (works under --allow "core" while stdin/stdout/stderr stay attached to the user's TTY).
+# @doc-fns ipc/available? ipc/write ipc/read-line ipc/close
+# @doc-example (ipc/available?)
 #
 # @doc-group Synchronous Signal Trapping & Jailed File Watching
 # @doc-note Safe synchronous delivery for INT/TERM/HUP/USR1/USR2 (core; never corrupts VM state, wakes sys/sleep) and portable stat-polling file/directory watch (fs-read; re-validates --fs-root on every poll).
@@ -20666,6 +21053,192 @@ SIG_P_0=0; SIG_P_1=0; SIG_P_2=0; SIG_P_3=0; SIG_P_4=0
 PROC_SUP_DIR=""
 PROC_SUP_SOCK=""
 PROC_SUP_PID=""
+PROC_SUP_SEQ=0
+
+IPC_HAS_FLAG=0
+IPC_AVAIL=0
+IPC_RFD=-1
+IPC_WFD=-1
+IPC_EOF=0
+IPC_DISCARD=0
+IPC_PARTIAL=""
+IPC_PARTIAL_RAW=0
+IPC_RBUF=""
+IPC_RBUF_HEX=""
+
+ipc_close_fd_sh() {
+  case $1 in
+  3) exec 3<&- || true ;;
+  4) exec 4<&- || true ;;
+  5) exec 5<&- || true ;;
+  6) exec 6<&- || true ;;
+  7) exec 7<&- || true ;;
+  8) exec 8<&- || true ;;
+  9) exec 9<&- || true ;;
+  esac
+}
+
+ipc_dup_to_3_sh() {
+  case $1 in
+  3) exec 3<&3 ;; 4) exec 3<&4 ;; 5) exec 3<&5 ;;
+  6) exec 3<&6 ;; 7) exec 3<&7 ;; 8) exec 3<&8 ;; 9) exec 3<&9 ;;
+  esac
+}
+
+ipc_dup_to_4_sh() {
+  case $1 in
+  3) exec 4>&3 ;; 4) exec 4>&4 ;; 5) exec 4>&5 ;;
+  6) exec 4>&6 ;; 7) exec 4>&7 ;; 8) exec 4>&8 ;; 9) exec 4>&9 ;;
+  esac
+}
+
+ipc_is_fifo_sh() {
+  if [ -e "/dev/fd/$1" ]; then
+    [ -p "/dev/fd/$1" ] && return 0
+    return 1
+  elif [ -e "/proc/self/fd/$1" ]; then
+    [ -p "/proc/self/fd/$1" ] && return 0
+    return 1
+  fi
+  return 1
+}
+
+ipc_close_in_subshell_sh() {
+  if [ "${IPC_RFD:- -1}" -ge 3 ] 2>/dev/null; then
+    ipc_close_fd_sh "$IPC_RFD"
+  fi
+  if [ "${IPC_WFD:- -1}" -ge 3 ] 2>/dev/null; then
+    ipc_close_fd_sh "$IPC_WFD"
+  fi
+  return 0
+}
+
+set_ipc_fds_sh() {
+  if [ "${IPC_HAS_FLAG:-0}" -ne 0 ]; then
+    printf 'shimu: duplicate --ipc-fds option\n' >&2
+    exit 2
+  fi
+  case $1 in
+  [3-9],[3-9])
+    _if_r=${1%,*}
+    _if_w=${1#*,}
+    ;;
+  *)
+    printf 'shimu: --ipc-fds requires <rfd>,<wfd> with distinct fds in 3..9\n' >&2
+    exit 2
+    ;;
+  esac
+  if [ "$_if_r" = "$_if_w" ]; then
+    printf 'shimu: --ipc-fds requires <rfd>,<wfd> with distinct fds in 3..9\n' >&2
+    exit 2
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -I -W ignore -c '
+import fcntl, os, stat, sys
+rfd, wfd = int(sys.argv[1]), int(sys.argv[2])
+accmode = getattr(os, "O_ACCMODE", os.O_RDONLY | os.O_WRONLY | os.O_RDWR)
+try:
+    rst = os.fstat(rfd)
+    if not stat.S_ISFIFO(rst.st_mode):
+        sys.stderr.write(f"shimu: --ipc-fds: read fd {rfd} is not an open pipe\n")
+        sys.exit(2)
+except OSError:
+    sys.stderr.write(f"shimu: --ipc-fds: read fd {rfd} is not an open pipe\n")
+    sys.exit(2)
+try:
+    wst = os.fstat(wfd)
+    if not stat.S_ISFIFO(wst.st_mode):
+        sys.stderr.write(f"shimu: --ipc-fds: write fd {wfd} is not an open pipe\n")
+        sys.exit(2)
+except OSError:
+    sys.stderr.write(f"shimu: --ipc-fds: write fd {wfd} is not an open pipe\n")
+    sys.exit(2)
+rfl = fcntl.fcntl(rfd, fcntl.F_GETFL)
+if (rfl & accmode) == os.O_WRONLY:
+    sys.stderr.write(f"shimu: --ipc-fds: read fd {rfd} is not readable\n")
+    sys.exit(2)
+wfl = fcntl.fcntl(wfd, fcntl.F_GETFL)
+if (wfl & accmode) == os.O_RDONLY:
+    sys.stderr.write(f"shimu: --ipc-fds: write fd {wfd} is not writable\n")
+    sys.exit(2)
+' "$_if_r" "$_if_w" || exit 2
+  else
+    _if_rok=0
+    case $_if_r in
+    3) ( : <&3 ) 2>/dev/null && _if_rok=1 ;;
+    4) ( : <&4 ) 2>/dev/null && _if_rok=1 ;;
+    5) ( : <&5 ) 2>/dev/null && _if_rok=1 ;;
+    6) ( : <&6 ) 2>/dev/null && _if_rok=1 ;;
+    7) ( : <&7 ) 2>/dev/null && _if_rok=1 ;;
+    8) ( : <&8 ) 2>/dev/null && _if_rok=1 ;;
+    9) ( : <&9 ) 2>/dev/null && _if_rok=1 ;;
+    esac
+    if [ "$_if_rok" -ne 1 ]; then
+      printf 'shimu: --ipc-fds: read fd %s is not open\n' "$_if_r" >&2
+      exit 2
+    fi
+    _if_wok=0
+    case $_if_w in
+    3) ( : >&3 ) 2>/dev/null && _if_wok=1 ;;
+    4) ( : >&4 ) 2>/dev/null && _if_wok=1 ;;
+    5) ( : >&5 ) 2>/dev/null && _if_wok=1 ;;
+    6) ( : >&6 ) 2>/dev/null && _if_wok=1 ;;
+    7) ( : >&7 ) 2>/dev/null && _if_wok=1 ;;
+    8) ( : >&8 ) 2>/dev/null && _if_wok=1 ;;
+    9) ( : >&9 ) 2>/dev/null && _if_wok=1 ;;
+    esac
+    if [ "$_if_wok" -ne 1 ]; then
+      printf 'shimu: --ipc-fds: write fd %s is not open\n' "$_if_w" >&2
+      exit 2
+    fi
+    if ! ipc_is_fifo_sh "$_if_r"; then
+      printf 'shimu: --ipc-fds: read fd %s is not a verifiable pipe\n' "$_if_r" >&2
+      exit 2
+    fi
+    if ! ipc_is_fifo_sh "$_if_w"; then
+      printf 'shimu: --ipc-fds: write fd %s is not a verifiable pipe\n' "$_if_w" >&2
+      exit 2
+    fi
+  fi
+  # Relocate validated fds onto reserved fds 3 (read) and 4 (write) so builtins using 5..9 never clobber IPC
+  if [ "$_if_r" = "3" ] && [ "$_if_w" = "4" ]; then
+    :
+  elif [ "$_if_r" = "4" ] && [ "$_if_w" = "3" ]; then
+    exec 5<&4
+    exec 4>&3
+    exec 3<&5
+    exec 5<&-
+  elif [ "$_if_r" = "3" ]; then
+    ipc_dup_to_4_sh "$_if_w"
+    ipc_close_fd_sh "$_if_w"
+  elif [ "$_if_w" = "4" ]; then
+    ipc_dup_to_3_sh "$_if_r"
+    ipc_close_fd_sh "$_if_r"
+  elif [ "$_if_w" = "3" ]; then
+    exec 4>&3
+    ipc_dup_to_3_sh "$_if_r"
+    ipc_close_fd_sh "$_if_r"
+  elif [ "$_if_r" = "4" ]; then
+    exec 3<&4
+    ipc_dup_to_4_sh "$_if_w"
+    ipc_close_fd_sh "$_if_w"
+  else
+    ipc_dup_to_3_sh "$_if_r"
+    ipc_close_fd_sh "$_if_r"
+    ipc_dup_to_4_sh "$_if_w"
+    ipc_close_fd_sh "$_if_w"
+  fi
+  IPC_HAS_FLAG=1
+  IPC_RFD=3
+  IPC_WFD=4
+  IPC_AVAIL=1
+  IPC_EOF=0
+  IPC_DISCARD=0
+  IPC_PARTIAL=""
+  IPC_PARTIAL_RAW=0
+  IPC_RBUF=""
+  IPC_RBUF_HEX=""
+}
 
 proc_sup_cleanup_sh() {
   if [ -n "${PROC_SUP_PID:-}" ]; then
@@ -20788,13 +21361,14 @@ proc_sup_ensure_sh() {
     rerr "proc/spawn: requires python3 in pure-sh mode (compile via self/compile for zero-dep)"
     return 1
   fi
-  PROC_SUP_DIR=$(python3 -W ignore -c 'import os,sys,tempfile; d=tempfile.mkdtemp(prefix="shimu_psup_",dir=sys.argv[1]); os.chmod(d,0o700); print(d)' "${TMPDIR:-/tmp}" 2>/dev/null)
+  PROC_SUP_DIR=$(python3 -I -W ignore -c 'import os,sys,tempfile; d=tempfile.mkdtemp(prefix="shimu_psup_",dir=sys.argv[1]); os.chmod(d,0o700); print(d)' "${TMPDIR:-/tmp}" 2>/dev/null)
   if [ -z "$PROC_SUP_DIR" ] || [ ! -d "$PROC_SUP_DIR" ]; then
     rerr "proc/spawn: cannot create supervisor directory"; return 1
   fi
   PROC_SUP_SOCK="${PROC_SUP_DIR}/ctl.sock"
-  python3 -W ignore - "$PROC_SUP_SOCK" "$$" >/dev/null 2>&1 <<'__SHIMU_PY_PSUP__' &
-import errno, json, os, select, shutil, signal, socket, subprocess, sys, time
+  python3 -I -W ignore - "$PROC_SUP_SOCK" "$$" >/dev/null 2>&1 <<'__SHIMU_PY_PSUP__' &
+import array, errno, fcntl, json, os, select, shutil, signal, socket, sys, time
+os.closerange(3, 4096)
 sock_path, orig_ppid = sys.argv[1], int(sys.argv[2])
 sup_dir = os.path.dirname(sock_path)
 SIGS = {"TERM": signal.SIGTERM, "KILL": signal.SIGKILL, "INT": signal.SIGINT,
@@ -20804,7 +21378,7 @@ def _reset_sigs():
     for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGUSR1, signal.SIGUSR2, signal.SIGPIPE):
         signal.signal(s, signal.SIG_DFL)
 signal.signal(signal.SIGTERM, _sig_stop)
-signal.signal(signal.SIGINT, _sig_stop)
+signal.signal(signal.SIGINT, signal.SIG_IGN)
 signal.signal(signal.SIGPIPE, signal.SIG_IGN)
 
 srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -20814,24 +21388,211 @@ srv.listen(16)
 procs = {}
 next_id = 1
 
+def _close_fd(h, key):
+    fd = h.get(key, -1)
+    if fd >= 0:
+        try: os.close(fd)
+        except OSError: pass
+        h[key] = -1
+
+def _status_to_code(st):
+    if os.WIFEXITED(st):
+        return os.WEXITSTATUS(st)
+    if os.WIFSIGNALED(st):
+        return 128 + os.WTERMSIG(st)
+    return 128
+
+def _poll_pid(h):
+    if h["rc"] is not None:
+        return h["rc"]
+    try:
+        wpid, st = os.waitpid(h["pid"], os.WNOHANG)
+    except ChildProcessError:
+        h["rc"] = 0
+        return 0
+    if wpid == 0:
+        return None
+    h["rc"] = _status_to_code(st)
+    return h["rc"]
+
 def reap_all():
     for h in list(procs.values()):
-        p = h["p"]
-        for f in (p.stdin, p.stdout):
-            if f:
-                try: f.close()
-                except OSError: pass
-        if p.poll() is None:
-            try: p.kill()
+        _close_fd(h, "in_fd")
+        _close_fd(h, "out_fd")
+        _close_fd(h, "ipc_wfd")
+        _close_fd(h, "ipc_rfd")
+        if _poll_pid(h) is None:
+            try: os.kill(h["pid"], signal.SIGKILL)
             except OSError: pass
-            try: p.wait(timeout=1.0)
-            except Exception: pass
+            dl = time.monotonic() + 1.0
+            while _poll_pid(h) is None and time.monotonic() < dl:
+                time.sleep(0.01)
     procs.clear()
 
 def _fs(s):
     return os.fsdecode(s.encode("latin1"))
 
-def handle_cmd(cmd):
+def _lift(fd, inheritable=False):
+    if 0 <= fd < 5:
+        nfd = fcntl.fcntl(fd, fcntl.F_DUPFD, 5)
+        os.set_inheritable(nfd, inheritable)
+        os.close(fd)
+        return nfd
+    os.set_inheritable(fd, inheritable)
+    return fd
+
+def _do_write(h, is_ipc, data, to_ms):
+    caller = "proc/ipc-write" if is_ipc else "proc/write"
+    if is_ipc:
+        if not h["has_ipc"]:
+            return {"ok": False, "err": "proc/ipc-write: handle was not spawned with ipc:true"}
+        if h["ipc_wclosed"] or h["ipc_wfd"] < 0:
+            return {"ok": False, "err": "proc/ipc-write: IPC write end already closed"}
+        fd = h["ipc_wfd"]
+    else:
+        if h["inherit_tty"]:
+            return {"ok": False, "err": "proc/write: child stdio is inherited (inherit_tty: true)"}
+        if h["in_closed"] or h["in_fd"] < 0:
+            return {"ok": False, "err": "proc/write: stdin already closed"}
+        fd = h["in_fd"]
+    if not data:
+        return {"ok": True}
+    was_blocking = None
+    if to_ms > 0:
+        was_blocking = os.get_blocking(fd)
+        os.set_blocking(fd, False)
+    dl = (time.monotonic() + to_ms / 1000.0) if to_ms > 0 else None
+    off = 0
+    need_poll = (dl is not None)
+    try:
+        while off < len(data):
+            if need_poll:
+                if os.getppid() != orig_ppid:
+                    raise SystemExit(0)
+                if dl is not None:
+                    rem = dl - time.monotonic()
+                    if rem <= 0:
+                        return {"ok": False, "err": f"{caller}: timed out after {to_ms}ms"}
+                    sl = min(rem, 0.2)
+                else:
+                    sl = 0.2
+                _, wdy, _ = select.select([], [fd], [], sl)
+                if not wdy:
+                    if os.getppid() != orig_ppid:
+                        raise SystemExit(0)
+                    if dl is not None and time.monotonic() >= dl:
+                        return {"ok": False, "err": f"{caller}: timed out after {to_ms}ms"}
+                    continue
+                if dl is None:
+                    need_poll = False
+            try:
+                w = os.write(fd, data[off:])
+            except BlockingIOError:
+                need_poll = True
+                continue
+            except InterruptedError:
+                continue
+            if w <= 0:
+                return {"ok": False, "err": f"{caller}: write failed"}
+            off += w
+    except OSError as e:
+        return {"ok": False, "err": f"{caller}: write failed ({e})"}
+    finally:
+        if was_blocking is not None:
+            try: os.set_blocking(fd, was_blocking)
+            except OSError: pass
+    return {"ok": True}
+
+def _do_read_line(h, is_ipc, to_ms):
+    caller = "proc/ipc-read-line" if is_ipc else "proc/read-line"
+    if is_ipc:
+        if not h["has_ipc"]:
+            return {"_raw_resp": b"ERR\nproc/ipc-read-line: handle was not spawned with ipc:true"}
+        fd = h["ipc_rfd"]
+        buf = h["ipc_buf"]
+        eof_key = "ipc_eof"
+        disc_key = "ipc_discard"
+    else:
+        if h["inherit_tty"]:
+            return {"_raw_resp": b"ERR\nproc/read-line: child stdio is inherited (inherit_tty: true)"}
+        fd = h["out_fd"]
+        buf = h["buf"]
+        eof_key = "eof"
+        disc_key = "discard"
+    dl = (time.monotonic() + to_ms / 1000.0) if to_ms > 0 else None
+    while True:
+        if h[disc_key]:
+            if buf:
+                nl = buf.find(b"\n")
+                if nl >= 0:
+                    del buf[:nl + 1]
+                    h[disc_key] = False
+                    continue
+                buf.clear()
+            if h[eof_key]:
+                h[disc_key] = False
+                return {"_raw_resp": b"EOF\n"}
+        else:
+            nl = buf.find(b"\n")
+            if nl >= 0:
+                if nl > 4194304:
+                    del buf[:nl + 1]
+                    return {"_raw_resp": f"ERR\n{caller}: line exceeded 4 MiB limit".encode("ascii")}
+                line = bytes(buf[:nl])
+                del buf[:nl + 1]
+                if b"\x00" in line: line = line.replace(b"\x00", b"")
+                if line.endswith(b"\r"): line = line[:-1]
+                return {"_raw_resp": b"OK\n" + line}
+            if len(buf) > 4194304:
+                buf.clear()
+                h[disc_key] = True
+                return {"_raw_resp": f"ERR\n{caller}: line exceeded 4 MiB limit".encode("ascii")}
+            if h[eof_key]:
+                if len(buf) > 0:
+                    line = bytes(buf); buf.clear()
+                    if b"\x00" in line: line = line.replace(b"\x00", b"")
+                    if line.endswith(b"\r"): line = line[:-1]
+                    return {"_raw_resp": b"OK\n" + line}
+                return {"_raw_resp": b"EOF\n"}
+        if os.getppid() != orig_ppid:
+            raise SystemExit(0)
+        if dl is not None:
+            rem = dl - time.monotonic()
+            if rem <= 0:
+                return {"_raw_resp": f"ERR\n{caller}: timeout".encode("ascii")}
+            sl = min(rem, 0.2)
+        else:
+            sl = 0.2
+        rdy, _, _ = select.select([fd], [], [], sl)
+        if not rdy:
+            if os.getppid() != orig_ppid:
+                raise SystemExit(0)
+            if dl is not None and time.monotonic() >= dl:
+                return {"_raw_resp": f"ERR\n{caller}: timeout".encode("ascii")}
+            continue
+        try:
+            chunk = os.read(fd, 8192)
+        except BlockingIOError:
+            continue
+        except InterruptedError:
+            continue
+        except OSError:
+            chunk = b""
+        if not chunk:
+            h[eof_key] = True
+        elif h[disc_key]:
+            nl = chunk.find(b"\n")
+            if nl >= 0:
+                h[disc_key] = False
+                buf.extend(chunk[nl + 1:])
+        else:
+            buf.extend(chunk)
+            if len(buf) > 4194304 and buf.find(b"\n") < 0:
+                buf.clear()
+                h[disc_key] = True
+                return {"_raw_resp": f"ERR\n{caller}: line exceeded 4 MiB limit".encode("ascii")}
+
+def handle_cmd(cmd, passed_fds):
     global next_id
     op = cmd.get("op")
     if op == "spawn":
@@ -20839,153 +21600,249 @@ def handle_cmd(cmd):
             return {"ok": False, "err": "proc/spawn: maximum open handles exceeded (limit: 32)"}
         argv = [_fs(a) for a in cmd["argv"]]
         cwd = _fs(cmd["cwd"]) if cmd.get("cwd") else None
+        inherit_tty = bool(cmd.get("inherit_tty", False))
+        want_ipc = bool(cmd.get("ipc", False))
+        stderr_mode = cmd.get("stderr", "null")
+        if inherit_tty and len(passed_fds) != 3:
+            return {"ok": False, "err": "proc/spawn: failed to receive inherited stdio descriptors"}
         env_ov = cmd.get("env")
-        env = None
+        child_env = None
         if env_ov is not None:
-            env = dict(os.environ)
+            child_env = dict(os.environ)
             for k, v in env_ov.items():
                 if v is None:
-                    env.pop(_fs(k), None)
+                    child_env.pop(_fs(k), None)
                 else:
-                    env[_fs(k)] = _fs(v)
-        err_dst = subprocess.STDOUT if cmd.get("stderr") == "merge" else subprocess.DEVNULL
+                    child_env[_fs(k)] = _fs(v)
+        ip_r = ip_w = op_r = op_w = -1
+        ipc_p2c_r = ipc_p2c_w = ipc_c2p_r = ipc_c2p_w = -1
+        ep_r = ep_w = -1
         try:
-            p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err_dst, cwd=cwd, env=env, preexec_fn=_reset_sigs)
+            ep_r, ep_w = os.pipe()
+            os.set_inheritable(ep_w, False)
+            if not inherit_tty:
+                ip_r, ip_w = os.pipe()
+                op_r, op_w = os.pipe()
+            if want_ipc:
+                ipc_p2c_r, ipc_p2c_w = os.pipe()
+                ipc_c2p_r, ipc_c2p_w = os.pipe()
+            pid = os.fork()
         except OSError:
-            return {"ok": False, "err": f"proc/spawn: failed to execute '{argv[0]}'"}
-        os.set_blocking(p.stdout.fileno(), False)
-        hid = next_id; next_id += 1
-        procs[hid] = {"p": p, "buf": bytearray(), "eof": False, "in_closed": False}
-        return {"ok": True, "id": hid, "pid": p.pid}
+            for fd in (ep_r, ep_w, ip_r, ip_w, op_r, op_w, ipc_p2c_r, ipc_p2c_w, ipc_c2p_r, ipc_c2p_w):
+                if fd >= 0:
+                    try: os.close(fd)
+                    except OSError: pass
+            return {"ok": False, "err": "proc/spawn: pipe/fork failed"}
 
-    _OP_NAMES = {"write_raw": "proc/write", "write": "proc/write", "close_stdin": "proc/close-stdin", "read_line": "proc/read-line", "kill": "proc/kill", "wait": "proc/wait"}
+        if pid == 0:
+            try:
+                _reset_sigs()
+                os.close(ep_r)
+                if not inherit_tty:
+                    os.close(ip_w)
+                    os.close(op_r)
+                if want_ipc:
+                    os.close(ipc_p2c_w)
+                    os.close(ipc_c2p_r)
+                ep_w = _lift(ep_w, False)
+                if inherit_tty:
+                    t_in = _lift(passed_fds[0], False)
+                    t_out = _lift(passed_fds[1], False)
+                    t_err = _lift(passed_fds[2], False)
+                else:
+                    ip_r = _lift(ip_r, False)
+                    op_w = _lift(op_w, False)
+                if want_ipc:
+                    c_rfd = _lift(ipc_p2c_r, False)
+                    c_wfd = _lift(ipc_c2p_w, False)
+                if inherit_tty:
+                    os.dup2(t_in, 0); os.set_inheritable(0, True)
+                    os.dup2(t_out, 1); os.set_inheritable(1, True)
+                    os.dup2(t_err, 2); os.set_inheritable(2, True)
+                    os.close(t_in); os.close(t_out); os.close(t_err)
+                else:
+                    os.dup2(ip_r, 0); os.set_inheritable(0, True)
+                    os.dup2(op_w, 1); os.set_inheritable(1, True)
+                    if stderr_mode == "merge":
+                        os.dup2(op_w, 2); os.set_inheritable(2, True)
+                    else:
+                        dn = os.open(os.devnull, os.O_WRONLY)
+                        if dn != 2:
+                            os.dup2(dn, 2)
+                            os.close(dn)
+                        os.set_inheritable(2, True)
+                    os.close(ip_r); os.close(op_w)
+                if want_ipc:
+                    os.dup2(c_rfd, 3); os.set_inheritable(3, True)
+                    os.dup2(c_wfd, 4); os.set_inheritable(4, True)
+                    os.close(c_rfd); os.close(c_wfd)
+                start_close = 5 if want_ipc else 3
+                if ep_w > start_close:
+                    os.closerange(start_close, ep_w)
+                os.closerange(ep_w + 1, max(1024, ep_w + 1))
+                if cwd:
+                    os.chdir(cwd)
+                if child_env is not None:
+                    os.execvpe(argv[0], argv, child_env)
+                else:
+                    os.execvp(argv[0], argv)
+            except BaseException as exc:
+                try:
+                    ec = getattr(exc, "errno", 1) or 1
+                    os.write(ep_w, str(ec).encode("ascii"))
+                except OSError:
+                    pass
+                os._exit(127)
+            os._exit(127)
+
+        # Parent side of fork: close child ends and received TTY fds immediately
+        os.close(ep_w)
+        if not inherit_tty:
+            os.close(ip_r); os.close(op_w)
+        if want_ipc:
+            os.close(ipc_p2c_r); os.close(ipc_c2p_w)
+        for fd in passed_fds:
+            try: os.close(fd)
+            except OSError: pass
+        passed_fds[:] = []
+
+        err_bytes = b""
+        while True:
+            try:
+                ch = os.read(ep_r, 64)
+            except InterruptedError:
+                continue
+            if not ch: break
+            err_bytes += ch
+        os.close(ep_r)
+        if err_bytes:
+            for fd in (ip_w, op_r, ipc_p2c_w, ipc_c2p_r):
+                if fd >= 0:
+                    try: os.close(fd)
+                    except OSError: pass
+            while True:
+                try:
+                    os.waitpid(pid, 0)
+                    break
+                except InterruptedError:
+                    continue
+                except ChildProcessError:
+                    break
+            return {"ok": False, "err": f"proc/spawn: failed to execute '{argv[0]}'"}
+
+        if not inherit_tty:
+            os.set_inheritable(ip_w, False)
+            os.set_inheritable(op_r, False)
+            os.set_blocking(op_r, False)
+        if want_ipc:
+            os.set_inheritable(ipc_p2c_w, False)
+            os.set_inheritable(ipc_c2p_r, False)
+            os.set_blocking(ipc_c2p_r, False)
+
+        hid = next_id; next_id += 1
+        procs[hid] = {
+            "pid": pid,
+            "rc": None,
+            "inherit_tty": inherit_tty,
+            "in_fd": ip_w,
+            "out_fd": op_r,
+            "in_closed": inherit_tty,
+            "eof": inherit_tty,
+            "discard": False,
+            "buf": bytearray(),
+            "has_ipc": want_ipc,
+            "ipc_wfd": ipc_p2c_w,
+            "ipc_rfd": ipc_c2p_r,
+            "ipc_wclosed": not want_ipc,
+            "ipc_eof": not want_ipc,
+            "ipc_discard": False,
+            "ipc_buf": bytearray(),
+        }
+        resp = {"ok": True, "id": hid, "pid": pid}
+        if want_ipc:
+            resp["ipc_fds"] = [3, 4]
+        return resp
+
+    _OP_NAMES = {
+        "write_raw": "proc/write", "write": "proc/write",
+        "ipc_write_raw": "proc/ipc-write",
+        "close_stdin": "proc/close-stdin", "ipc_close": "proc/ipc-close",
+        "read_line": "proc/read-line", "ipc_read_line": "proc/ipc-read-line",
+        "kill": "proc/kill", "wait": "proc/wait"
+    }
     hid = cmd.get("id")
     h = procs.get(hid)
     if h is None:
         return {"ok": False, "err": f"{_OP_NAMES.get(op, op)}: invalid or closed handle"}
-    p = h["p"]
 
     if op == "write_raw":
-        if h["in_closed"] or p.stdin is None:
-            return {"ok": False, "err": "proc/write: stdin already closed"}
-        data = cmd.get("_raw", b"")
-        to_ms = int(cmd.get("timeout_ms", 0))
-        if to_ms > 0:
-            fd = p.stdin.fileno()
-            was_blocking = os.get_blocking(fd)
-            os.set_blocking(fd, False)
-            dl = time.monotonic() + to_ms / 1000.0
-            off = 0
-            try:
-                while off < len(data):
-                    rem = dl - time.monotonic()
-                    if rem <= 0:
-                        return {"ok": False, "err": f"proc/write: timed out after {to_ms}ms"}
-                    _, wdy, _ = select.select([], [fd], [], rem)
-                    if not wdy:
-                        return {"ok": False, "err": f"proc/write: timed out after {to_ms}ms"}
-                    try:
-                        w = os.write(fd, data[off:])
-                    except BlockingIOError:
-                        continue
-                    off += w
-            except OSError as e:
-                return {"ok": False, "err": f"proc/write: write failed ({e})"}
-            finally:
-                try: os.set_blocking(fd, was_blocking)
-                except OSError: pass
-            return {"ok": True}
-        try:
-            p.stdin.write(data)
-            p.stdin.flush()
-        except OSError as e:
-            return {"ok": False, "err": f"proc/write: write failed ({e})"}
-        return {"ok": True}
+        return _do_write(h, False, cmd.get("_raw", b""), int(cmd.get("timeout_ms", 0)))
 
     if op == "write":
-        if h["in_closed"] or p.stdin is None:
-            return {"ok": False, "err": "proc/write: stdin already closed"}
-        data = cmd["data"].encode("latin1")
-        try:
-            p.stdin.write(data)
-            p.stdin.flush()
-        except OSError as e:
-            return {"ok": False, "err": f"proc/write: write failed ({e})"}
-        return {"ok": True}
+        return _do_write(h, False, cmd["data"].encode("latin1"), 0)
+
+    if op == "ipc_write_raw":
+        return _do_write(h, True, cmd.get("_raw", b""), int(cmd.get("timeout_ms", 0)))
 
     if op == "close_stdin":
-        if not h["in_closed"] and p.stdin is not None:
-            try: p.stdin.close()
-            except OSError: pass
+        if h["inherit_tty"]:
+            return {"ok": False, "err": "proc/close-stdin: child stdio is inherited (inherit_tty: true)"}
+        if not h["in_closed"] and h["in_fd"] >= 0:
+            _close_fd(h, "in_fd")
             h["in_closed"] = True
         return {"ok": True}
 
+    if op == "ipc_close":
+        if not h["has_ipc"]:
+            return {"ok": False, "err": "proc/ipc-close: handle was not spawned with ipc:true"}
+        if not h["ipc_wclosed"] and h["ipc_wfd"] >= 0:
+            _close_fd(h, "ipc_wfd")
+            h["ipc_wclosed"] = True
+        return {"ok": True}
+
     if op == "read_line":
-        to_ms = int(cmd.get("timeout_ms", 5000))
-        dl = time.monotonic() + to_ms / 1000.0
-        buf = h["buf"]
-        while True:
-            nl = buf.find(b"\n")
-            if nl >= 0:
-                if nl > 4194304:
-                    return {"_raw_resp": b"ERR\nproc/read-line: line exceeded 4 MiB limit"}
-                line = bytes(buf[:nl])
-                del buf[:nl + 1]
-                if line.endswith(b"\r"): line = line[:-1]
-                return {"_raw_resp": b"OK\n" + line}
-            if h["eof"]:
-                if len(buf) > 0:
-                    if len(buf) > 4194304:
-                        return {"_raw_resp": b"ERR\nproc/read-line: line exceeded 4 MiB limit"}
-                    line = bytes(buf); buf.clear()
-                    if line.endswith(b"\r"): line = line[:-1]
-                    return {"_raw_resp": b"OK\n" + line}
-                return {"_raw_resp": b"EOF\n"}
-            rem = dl - time.monotonic()
-            if rem <= 0:
-                return {"_raw_resp": b"ERR\nproc/read-line: timeout"}
-            rdy, _, _ = select.select([p.stdout], [], [], rem)
-            if not rdy:
-                return {"_raw_resp": b"ERR\nproc/read-line: timeout"}
-            try:
-                chunk = os.read(p.stdout.fileno(), 8192)
-            except BlockingIOError:
-                continue
-            except OSError:
-                chunk = b""
-            if not chunk:
-                h["eof"] = True
-            else:
-                if b"\x00" in chunk: chunk = chunk.replace(b"\x00", b"")
-                buf.extend(chunk)
-                if len(buf) > 4194304 and buf.find(b"\n") < 0:
-                    return {"_raw_resp": b"ERR\nproc/read-line: line exceeded 4 MiB limit"}
+        return _do_read_line(h, False, int(cmd.get("timeout_ms", 5000)))
+
+    if op == "ipc_read_line":
+        return _do_read_line(h, True, int(cmd.get("timeout_ms", 5000)))
 
     if op == "kill":
         sig = SIGS.get(cmd.get("sig", "TERM"), signal.SIGTERM)
-        if p.poll() is None:
-            try: p.send_signal(sig)
+        if _poll_pid(h) is None:
+            try: os.kill(h["pid"], sig)
             except ProcessLookupError: pass
             except OSError as e: return {"ok": False, "err": f"proc/kill: {e}"}
         return {"ok": True}
 
     if op == "wait":
         to_ms = int(cmd.get("timeout_ms", 0))
-        rc = p.poll()
-        if rc is None:
-            try:
-                rc = p.wait(timeout=(to_ms / 1000.0) if to_ms > 0 else None)
-            except subprocess.TimeoutExpired:
-                return {"ok": True, "code": -1, "timed_out": True}
-        code = (128 - rc) if rc < 0 else rc
-        for f in (p.stdin, p.stdout):
-            if f:
-                try: f.close()
-                except OSError: pass
+        code = _poll_pid(h)
+        if code is None:
+            dl = (time.monotonic() + to_ms / 1000.0) if to_ms > 0 else None
+            slp = 0.002
+            while code is None:
+                if os.getppid() != orig_ppid:
+                    raise SystemExit(0)
+                if dl is not None:
+                    rem = dl - time.monotonic()
+                    if rem <= 0:
+                        return {"ok": True, "code": -1, "timed_out": True}
+                    time.sleep(min(slp, rem))
+                else:
+                    time.sleep(slp)
+                if slp < 0.02:
+                    slp = min(0.02, slp * 2.0)
+                code = _poll_pid(h)
+        _close_fd(h, "in_fd")
+        _close_fd(h, "out_fd")
+        _close_fd(h, "ipc_wfd")
+        _close_fd(h, "ipc_rfd")
         del procs[hid]
         return {"ok": True, "code": code, "timed_out": False}
 
     return {"ok": False, "err": "unknown op"}
+
+_CMSG_SPACE = socket.CMSG_SPACE(array.array("i", [0, 0, 0]).itemsize * 3)
 
 try:
     while True:
@@ -20995,25 +21852,36 @@ try:
         if not rdy: continue
         try: conn, _ = srv.accept()
         except OSError: break
+        passed_fds = []
         try:
             conn.settimeout(10.0)
-            raw = b""
+            raw = bytearray()
             while True:
-                d = conn.recv(65536)
+                if not passed_fds:
+                    d, ancdata, _flags, _addr = conn.recvmsg(65536, _CMSG_SPACE)
+                    for cmsg_level, cmsg_type, cmsg_data in ancdata:
+                        if cmsg_level == socket.SOL_SOCKET and cmsg_type == socket.SCM_RIGHTS:
+                            arr = array.array("i")
+                            arr.frombytes(cmsg_data[:len(cmsg_data) - (len(cmsg_data) % arr.itemsize)])
+                            passed_fds.extend(arr)
+                else:
+                    d = conn.recv(65536)
                 if not d: break
-                raw += d
+                raw.extend(d)
                 if len(raw) > 8388608: break
             if raw:
-                if raw.startswith(b"WRAW:"):
-                    nl = raw.find(b"\n")
-                    hdr = raw[5:nl].decode("ascii")
+                raw_b = bytes(raw)
+                if raw_b.startswith(b"WRAW:") or raw_b.startswith(b"WIPC:"):
+                    wop = "ipc_write_raw" if raw_b.startswith(b"WIPC:") else "write_raw"
+                    nl = raw_b.find(b"\n")
+                    hdr = raw_b[5:nl].decode("ascii")
                     if ":" in hdr:
                         hid_s, to_s = hdr.split(":", 1)
-                        res = handle_cmd({"op": "write_raw", "id": int(hid_s), "timeout_ms": int(to_s), "_raw": raw[nl+1:]})
+                        res = handle_cmd({"op": wop, "id": int(hid_s), "timeout_ms": int(to_s), "_raw": raw_b[nl+1:]}, passed_fds)
                     else:
-                        res = handle_cmd({"op": "write_raw", "id": int(hdr), "_raw": raw[nl+1:]})
+                        res = handle_cmd({"op": wop, "id": int(hdr), "_raw": raw_b[nl+1:]}, passed_fds)
                 else:
-                    res = handle_cmd(json.loads(raw.decode("latin1")))
+                    res = handle_cmd(json.loads(raw_b.decode("latin1")), passed_fds)
                 if isinstance(res, dict) and "_raw_resp" in res:
                     conn.sendall(res["_raw_resp"])
                 else:
@@ -21022,6 +21890,9 @@ try:
             try: conn.sendall(json.dumps({"ok": False, "err": str(e)}).encode("utf-8"))
             except OSError: pass
         finally:
+            for fd in passed_fds:
+                try: os.close(fd)
+                except OSError: pass
             try: conn.close()
             except OSError: pass
 finally:
@@ -21044,7 +21915,7 @@ __SHIMU_PY_PSUP__
 
 proc_sup_rpc_sh() {
   # proc_sup_rpc_sh <json_payload> -> RET = parsed map vid
-  _pr_out=$(printf '%s' "$1" | python3 -W ignore -c '
+  _pr_out=$(printf '%s' "$1" | python3 -I -W ignore -c '
 import socket, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 try:
@@ -21067,9 +21938,76 @@ finally:
   return 0
 }
 
+proc_sup_spawn_tty_rpc_sh() {
+  # proc_sup_spawn_tty_rpc_sh <json_payload> -> RET = parsed map vid
+  # Passes real parent fds 0/1/2 via SCM_RIGHTS without stdio redirections
+  PROC_SUP_SEQ=$((PROC_SUP_SEQ + 1))
+  _pst_qf="${PROC_SUP_DIR}/q_${PROC_SUP_SEQ}"
+  _pst_rf="${PROC_SUP_DIR}/r_${PROC_SUP_SEQ}"
+  if ! { printf '%s' "$1" > "$_pst_qf"; } 2>/dev/null; then
+    rm -f -- "$_pst_qf" "$_pst_rf"
+    rerr "proc/spawn: cannot write supervisor request"; return 1
+  fi
+  python3 -I -W ignore -c '
+import array, os, socket, sys
+sock_path, req_path, resp_path = sys.argv[1], sys.argv[2], sys.argv[3]
+opened_dn = []
+try:
+    with open(req_path, "rb") as f:
+        payload = f.read()
+    fds = []
+    for fd in (0, 1, 2):
+        try:
+            os.fstat(fd)
+            fds.append(fd)
+        except OSError:
+            dn = os.open(os.devnull, os.O_RDONLY if fd == 0 else os.O_WRONLY)
+            fds.append(dn)
+            opened_dn.append(dn)
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.connect(sock_path)
+        anc = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", fds))]
+        head = payload[:4096] if payload else b" "
+        sent = s.sendmsg([head], anc)
+        if sent < len(payload):
+            s.sendall(payload[sent:])
+        s.shutdown(socket.SHUT_WR)
+        chunks = []
+        while True:
+            d = s.recv(65536)
+            if not d: break
+            chunks.append(d)
+        with open(resp_path, "wb") as f:
+            f.write(b"".join(chunks))
+    finally:
+        s.close()
+except Exception:
+    sys.exit(1)
+finally:
+    for dn in opened_dn:
+        try: os.close(dn)
+        except OSError: pass
+' "$PROC_SUP_SOCK" "$_pst_qf" "$_pst_rf"
+  _pst_rc=$?
+  _pst_out=""
+  if [ "$_pst_rc" -eq 0 ] && [ -r "$_pst_rf" ]; then
+    read_file_exact "$_pst_rf"
+    _pst_out=$RET
+  fi
+  rm -f -- "$_pst_qf" "$_pst_rf"
+  if [ "$_pst_rc" -ne 0 ]; then
+    rerr "proc/spawn: supervisor communication failed"; return 1
+  fi
+  if [ -z "$_pst_out" ] || ! json_parse_str "$_pst_out"; then
+    rerr "proc/spawn: invalid supervisor response"; return 1
+  fi
+  return 0
+}
+
 proc_sup_raw_rpc_sh() {
   # proc_sup_raw_rpc_sh <json_payload> -> _PR_RAW = raw response bytes
-  _PR_RAW=$(printf '%s' "$1" | python3 -W ignore -c '
+  _PR_RAW=$(printf '%s' "$1" | python3 -I -W ignore -c '
 import socket, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 try:
@@ -21093,7 +22031,7 @@ fs_watch_snap_sh() {
   # fs_watch_snap_sh <path> <recursive:0|1> -> RET = map {relpath: "type:size:mtime_ns"}
   _fws_p=$1; _fws_rec=$2
   if command -v python3 >/dev/null 2>&1; then
-    _fws_raw=$(python3 -W ignore - "$_fws_p" "$_fws_rec" 2>/dev/null <<'__SHIMU_PY_SNAP__'
+    _fws_raw=$(python3 -I -W ignore - "$_fws_p" "$_fws_rec" 2>/dev/null <<'__SHIMU_PY_SNAP__'
 import json, os, stat, sys
 root, rec = sys.argv[1], sys.argv[2] == "1"
 out = {}
@@ -21201,7 +22139,7 @@ async_sleep_ms_sh() {
   if command -v sleep >/dev/null 2>&1; then
     sleep "$_as_dur" 2>/dev/null || sleep 1 2>/dev/null || true
   elif command -v python3 >/dev/null 2>&1; then
-    python3 -W ignore -c "import time; time.sleep($_as_dur)" 2>/dev/null || true
+    python3 -I -W ignore -c "import time; time.sleep($_as_dur)" 2>/dev/null || true
   fi
   if [ "${SIG_ANY:-0}" -ne 0 ]; then
     dispatch_pending_signals_sh "$_as_env" || return 1
@@ -21211,7 +22149,7 @@ async_sleep_ms_sh() {
 
 async_now_ms_sh() {
   if command -v python3 >/dev/null 2>&1; then
-    RET=$(python3 -W ignore -c 'import time; print(int(time.monotonic()*1000))' 2>/dev/null || echo 0)
+    RET=$(python3 -I -W ignore -c 'import time; print(int(time.monotonic()*1000))' 2>/dev/null || echo 0)
   elif command -v date >/dev/null 2>&1; then
     _an_s=$(date +%s 2>/dev/null || echo 0)
     is_int "$_an_s" && RET=$((_an_s * 1000)) || RET=0
@@ -21352,7 +22290,7 @@ call_builtin_async() {
     if command -v python3 >/dev/null 2>&1; then
       val_to_json "$_pp_norm" || return 1
       _pp_jraw=$RET
-      _pp_out=$(printf '%s' "$_pp_jraw" | python3 -W ignore -c '
+      _pp_out=$(printf '%s' "$_pp_jraw" | python3 -I -W ignore -c '
 import concurrent.futures, json, os, signal, subprocess, sys
 max_jobs = int(sys.argv[1])
 jobs = json.loads(sys.stdin.buffer.read().decode("latin1"))
@@ -21529,6 +22467,7 @@ sys.stdout.buffer.write(json.dumps(res, ensure_ascii=False).encode("latin1"))
         _hp_idx=$_hp_i
         (
           trap - INT TERM HUP USR1 USR2 2>/dev/null || true
+          ipc_close_in_subshell_sh
           PROC_SEQ=$((10000 + _hp_idx * 10))
           ERR=0; ERR_MSG=""; ERR_TRACE_N=0
           if do_http_req_sh "$_hp_rm" "http/parallel"; then
@@ -21640,6 +22579,9 @@ sys.stdout.buffer.write(json.dumps(res, ensure_ascii=False).encode("latin1"))
     mkm; _ps_cmd=$RET
     mputs "$_ps_cmd" "op" "spawn"
     mput "$_ps_cmd" "argv" "$_v1"
+    _ps_has_se=0
+    _ps_itty=0
+    _ps_ipc=0
     if [ "$_ac" -eq 2 ]; then
       lget _v2 "$_al" 1; rt "$_v2" M || return 1
       if mget "$_v2" "cwd"; then
@@ -21654,7 +22596,21 @@ sys.stdout.buffer.write(json.dumps(res, ensure_ascii=False).encode("latin1"))
         if [ "$_ps_se" != "null" ] && [ "$_ps_se" != "merge" ]; then
           rerr "proc/spawn: stderr must be \"null\" or \"merge\""; return 1
         fi
+        _ps_has_se=1
         mputs "$_ps_cmd" "stderr" "$_ps_se"
+      fi
+      if mget "$_v2" "inherit_tty"; then
+        req_t "proc/spawn inherit_tty" "$RET" "B" || return 1
+        mput "$_ps_cmd" "inherit_tty" "$RET"
+        vget _ps_itty "$RET"
+      fi
+      if mget "$_v2" "ipc"; then
+        req_t "proc/spawn ipc" "$RET" "B" || return 1
+        mput "$_ps_cmd" "ipc" "$RET"
+        vget _ps_ipc "$RET"
+      fi
+      if [ "$_ps_itty" -eq 1 ] && [ "$_ps_has_se" -eq 1 ]; then
+        rerr "proc/spawn: inherit_tty and stderr are mutually exclusive"; return 1
       fi
       if mget "$_v2" "env"; then
         req_t "proc/spawn env" "$RET" "M" || return 1
@@ -21677,7 +22633,11 @@ sys.stdout.buffer.write(json.dumps(res, ensure_ascii=False).encode("latin1"))
     fi
     proc_sup_ensure_sh || return 1
     val_to_json "$_ps_cmd" || return 1
-    proc_sup_rpc_sh "$RET" || return 1
+    if [ "$_ps_itty" -eq 1 ]; then
+      proc_sup_spawn_tty_rpc_sh "$RET" || return 1
+    else
+      proc_sup_rpc_sh "$RET" || return 1
+    fi
     _ps_res=$RET
     mget "$_ps_res" "ok"
     if ! is_truthy "$RET"; then
@@ -21688,6 +22648,12 @@ sys.stdout.buffer.write(json.dumps(res, ensure_ascii=False).encode("latin1"))
     mkm; _ps_hm=$RET
     mget "$_ps_res" "id"; mput "$_ps_hm" "id" "$RET"
     mget "$_ps_res" "pid"; mput "$_ps_hm" "pid" "$RET"
+    if [ "$_ps_ipc" -eq 1 ]; then
+      mkl; _ps_fds=$RET
+      lpushi "$_ps_fds" 3
+      lpushi "$_ps_fds" 4
+      mput "$_ps_hm" "ipc_fds" "$_ps_fds"
+    fi
     RET=$_ps_hm; return 0
     ;;
 
@@ -21713,7 +22679,7 @@ sys.stdout.buffer.write(json.dumps(res, ensure_ascii=False).encode("latin1"))
     fi
     _pw_hdr=$_pw_id
     [ "$_pw_to" -gt 0 ] && _pw_hdr="${_pw_id}:${_pw_to}"
-    _pw_raw=$(printf 'WRAW:%s\n%s' "$_pw_hdr" "$_pw_data" | python3 -W ignore -c '
+    _pw_raw=$(printf 'WRAW:%s\n%s' "$_pw_hdr" "$_pw_data" | python3 -I -W ignore -c '
 import socket, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 try:
@@ -21863,6 +22829,680 @@ finally:
       rerr "proc/read-line: invalid or closed handle"; return 1
       ;;
     esac
+    ;;
+
+  proc/ipc-write)
+    ac 2 3 || return 1
+    req_cap "exec" || return 1
+    get_v12
+    async_parse_handle_sh "proc/ipc-write" "$_v1" || return 1
+    _piw_id=$RET
+    rt "$_v2" S || return 1
+    vget _piw_data "$_v2"
+    _piw_to=0
+    if [ "$_ac" -eq 3 ]; then
+      lget _v3 "$_al" 2
+      rt "$_v3" I || return 1
+      vget _piw_to "$_v3"
+      if [ "$_piw_to" -lt 1 ] || [ "$_piw_to" -gt 300000 ]; then
+        rerr "proc/ipc-write: timeout_ms must be 1..300000"; return 1
+      fi
+    fi
+    if [ -z "$PROC_SUP_SOCK" ] || [ ! -S "$PROC_SUP_SOCK" ]; then
+      rerr "proc/ipc-write: invalid or closed handle"; return 1
+    fi
+    _piw_hdr=$_piw_id
+    [ "$_piw_to" -gt 0 ] && _piw_hdr="${_piw_id}:${_piw_to}"
+    _piw_raw=$(printf 'WIPC:%s\n%s' "$_piw_hdr" "$_piw_data" | python3 -I -W ignore -c '
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+try:
+    s.connect(sys.argv[1])
+    s.sendall(sys.stdin.buffer.read())
+    s.shutdown(socket.SHUT_WR)
+    chunks = []
+    while True:
+        d = s.recv(65536)
+        if not d: break
+        chunks.append(d)
+    sys.stdout.buffer.write(b"".join(chunks))
+finally:
+    s.close()
+' "$PROC_SUP_SOCK" 2>/dev/null && printf x) || { rerr "proc/ipc-write: supervisor communication failed"; return 1; }
+    _piw_raw=${_piw_raw%x}
+    if [ -z "$_piw_raw" ] || ! json_parse_str "$_piw_raw"; then
+      rerr "proc/ipc-write: invalid supervisor response"; return 1
+    fi
+    _piw_res=$RET
+    mget "$_piw_res" "ok"
+    if ! is_truthy "$RET"; then
+      _piw_em="write failed"; if mget "$_piw_res" "err"; then vget _piw_em "$RET"; fi
+      rerr "$_piw_em"; return 1
+    fi
+    RET=$V_TRUE; return 0
+    ;;
+
+  proc/ipc-close)
+    ac 1 1 || return 1
+    req_cap "exec" || return 1
+    get_v1
+    async_parse_handle_sh "proc/ipc-close" "$_v1" || return 1
+    _pic_id=$RET
+    if [ -z "$PROC_SUP_SOCK" ] || [ ! -S "$PROC_SUP_SOCK" ]; then
+      rerr "proc/ipc-close: invalid or closed handle"; return 1
+    fi
+    proc_sup_rpc_sh "{\"op\":\"ipc_close\",\"id\":${_pic_id}}" || return 1
+    _pic_res=$RET
+    mget "$_pic_res" "ok"
+    if ! is_truthy "$RET"; then
+      _pic_em="ipc-close failed"; if mget "$_pic_res" "err"; then vget _pic_em "$RET"; fi
+      rerr "$_pic_em"; return 1
+    fi
+    RET=$V_TRUE; return 0
+    ;;
+
+  proc/ipc-read-line)
+    ac 1 2 || return 1
+    req_cap "exec" || return 1
+    get_v1
+    async_parse_handle_sh "proc/ipc-read-line" "$_v1" || return 1
+    _pirl_id=$RET
+    _pirl_to=5000
+    if [ "$_ac" -eq 2 ]; then
+      lget _v2 "$_al" 1; rt "$_v2" I || return 1; vget _pirl_to "$_v2"
+      if [ "$_pirl_to" -lt 0 ] || [ "$_pirl_to" -gt 300000 ]; then
+        rerr "proc/ipc-read-line: timeout_ms must be 0..300000"; return 1
+      fi
+    fi
+    if [ -z "$PROC_SUP_SOCK" ] || [ ! -S "$PROC_SUP_SOCK" ]; then
+      rerr "proc/ipc-read-line: invalid or closed handle"; return 1
+    fi
+    if [ "${SIG_HAS_TRAP:-0}" -ne 0 ]; then
+      _pirl_dl=0
+      if [ "$_pirl_to" -gt 0 ]; then
+        async_now_ms_sh
+        [ "$RET" -gt 0 ] && _pirl_dl=$((RET + _pirl_to))
+      fi
+      push_sp
+      eval "F${SP}_rid=\$_pirl_id; F${SP}_rto=\$_pirl_to; F${SP}_rrem=\$_pirl_to; F${SP}_rdl=\$_pirl_dl; F${SP}_riter=0; F${SP}_re=\$_benv"
+      _pirl_raw=""
+      while :; do
+        eval "_cr_id=\$F${SP}_rid; _cr_to=\$F${SP}_rto; _cr_rem=\$F${SP}_rrem; _cr_dl=\$F${SP}_rdl; _cr_iter=\$F${SP}_riter; _cr_e=\$F${SP}_re"
+        if [ "${SIG_ANY:-0}" -ne 0 ]; then
+          dispatch_pending_signals_sh "$_cr_e" || { pop_sp; return 1; }
+          eval "_cr_id=\$F${SP}_rid; _cr_to=\$F${SP}_rto; _cr_rem=\$F${SP}_rrem; _cr_dl=\$F${SP}_rdl; _cr_iter=1; _cr_e=\$F${SP}_re"
+        fi
+        if [ "$_cr_to" -gt 0 ] && [ "$_cr_iter" -gt 0 ] && [ "$_cr_dl" -gt 0 ]; then
+          async_now_ms_sh
+          _cr_rem=$((_cr_dl - RET))
+          eval "F${SP}_rrem=\$_cr_rem"
+          if [ "$_cr_rem" -le 0 ]; then
+            _pirl_raw="ERR${NL}proc/ipc-read-line: timeout"
+            break
+          fi
+        fi
+        eval "F${SP}_riter=1"
+        if [ "$_cr_to" -gt 0 ] && [ "$_cr_to" -le 150 ]; then
+          _cr_sl=25
+        else
+          _cr_sl=150
+        fi
+        if [ "$_cr_to" -gt 0 ] && [ "$_cr_rem" -lt "$_cr_sl" ]; then _cr_sl=$_cr_rem; fi
+        if [ -z "$PROC_SUP_SOCK" ] || [ ! -S "$PROC_SUP_SOCK" ]; then
+          pop_sp; rerr "proc/ipc-read-line: invalid or closed handle"; return 1
+        fi
+        if ! proc_sup_raw_rpc_sh "{\"op\":\"ipc_read_line\",\"id\":${_cr_id},\"timeout_ms\":${_cr_sl}}"; then
+          if [ "${SIG_ANY:-0}" -ne 0 ]; then
+            dispatch_pending_signals_sh "$_cr_e" || { pop_sp; return 1; }
+            continue
+          fi
+          pop_sp; rerr "proc/ipc-read-line: supervisor communication failed"; return 1
+        fi
+        _pirl_raw=$_PR_RAW
+        if [ "$_pirl_raw" = "ERR${NL}proc/ipc-read-line: timeout" ]; then
+          if [ "$_cr_to" -eq 0 ]; then
+            continue
+          fi
+          if [ "$_cr_dl" -le 0 ]; then
+            _cr_rem=$((_cr_rem - _cr_sl))
+            eval "F${SP}_rrem=\$_cr_rem"
+            if [ "${SIG_ANY:-0}" -ne 0 ]; then
+              dispatch_pending_signals_sh "$_cr_e" || { pop_sp; return 1; }
+              eval "_cr_rem=\$F${SP}_rrem"
+            fi
+            if [ "$_cr_rem" -le 0 ]; then
+              _pirl_raw="ERR${NL}proc/ipc-read-line: timeout"
+              break
+            fi
+          fi
+          continue
+        fi
+        break
+      done
+      eval "F${SP}_rraw=\$_pirl_raw; _cr_e=\$F${SP}_re"
+      if [ "${SIG_ANY:-0}" -ne 0 ]; then
+        dispatch_pending_signals_sh "$_cr_e" || { pop_sp; return 1; }
+        eval "_pirl_raw=\$F${SP}_rraw"
+      fi
+      pop_sp
+    else
+      if ! proc_sup_raw_rpc_sh "{\"op\":\"ipc_read_line\",\"id\":${_pirl_id},\"timeout_ms\":${_pirl_to}}"; then
+        rerr "proc/ipc-read-line: supervisor communication failed"; return 1
+      fi
+      _pirl_raw=$_PR_RAW
+    fi
+    case $_pirl_raw in
+    "OK${NL}"*)
+      mks "${_pirl_raw#"OK${NL}"}"; return 0
+      ;;
+    "EOF${NL}"|"EOF")
+      RET=$V_NIL; return 0
+      ;;
+    "ERR${NL}"*)
+      rerr "${_pirl_raw#"ERR${NL}"}"; return 1
+      ;;
+    *)
+      if [ -n "$_pirl_raw" ] && json_parse_str "$_pirl_raw"; then
+        _pirl_res=$RET
+        if mget "$_pirl_res" "err"; then vget _pirl_em "$RET"; rerr "$_pirl_em"; return 1; fi
+      fi
+      rerr "proc/ipc-read-line: invalid or closed handle"; return 1
+      ;;
+    esac
+    ;;
+
+  # ---- Child Capability IPC Pipe (cap: core) ----
+  ipc/available?)
+    ac 0 0 || return 1
+    if [ "${IPC_AVAIL:-0}" -eq 1 ] && [ "${IPC_RFD:- -1}" -ge 3 ] 2>/dev/null && [ "${IPC_WFD:- -1}" -ge 3 ] 2>/dev/null; then
+      RET=$V_TRUE
+    else
+      RET=$V_FALSE
+    fi
+    return 0
+    ;;
+
+  ipc/close)
+    ac 0 0 || return 1
+    if [ "${IPC_RFD:- -1}" -ge 3 ] 2>/dev/null; then
+      ipc_close_fd_sh "$IPC_RFD"
+      IPC_RFD=-1
+    fi
+    if [ "${IPC_WFD:- -1}" -ge 3 ] 2>/dev/null; then
+      ipc_close_fd_sh "$IPC_WFD"
+      IPC_WFD=-1
+    fi
+    IPC_AVAIL=0
+    IPC_EOF=0
+    IPC_DISCARD=0
+    IPC_PARTIAL=""
+    IPC_PARTIAL_RAW=0
+    IPC_RBUF=""
+    IPC_RBUF_HEX=""
+    RET=$V_TRUE
+    return 0
+    ;;
+
+  ipc/write)
+    ac 1 2 || return 1
+    get_v1
+    rt "$_v1" S || return 1
+    vget _iw_data "$_v1"
+    _iw_to=0
+    if [ "$_ac" -eq 2 ]; then
+      lget _v2 "$_al" 1
+      rt "$_v2" I || return 1
+      vget _iw_to "$_v2"
+      if [ "$_iw_to" -lt 1 ] || [ "$_iw_to" -gt 300000 ]; then
+        rerr "ipc/write: timeout_ms must be 1..300000"; return 1
+      fi
+    fi
+    if [ "${IPC_AVAIL:-0}" -ne 1 ] || [ "${IPC_WFD:- -1}" -lt 3 ] 2>/dev/null; then
+      rerr "ipc/write: IPC channel is not available"; return 1
+    fi
+    if command -v python3 >/dev/null 2>&1; then
+      _iw_rc=0
+      _iw_out=$(printf '%s' "$_iw_data" | python3 -I -W ignore -c '
+import os, select, signal, sys, time
+signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+wfd = int(sys.argv[1])
+to_ms = int(sys.argv[2])
+data = sys.stdin.buffer.read()
+if not data:
+    sys.exit(0)
+was_blk = None
+if to_ms > 0:
+    was_blk = os.get_blocking(wfd)
+    os.set_blocking(wfd, False)
+dl = (time.monotonic() + to_ms / 1000.0) if to_ms > 0 else None
+off = 0
+need_poll = (dl is not None)
+try:
+    while off < len(data):
+        if need_poll:
+            if dl is not None:
+                rem = dl - time.monotonic()
+                if rem <= 0:
+                    sys.stdout.write(f"TIMEDOUT:{to_ms}")
+                    sys.exit(2)
+                _, wdy, _ = select.select([], [wfd], [], rem)
+                if not wdy:
+                    sys.stdout.write(f"TIMEDOUT:{to_ms}")
+                    sys.exit(2)
+            else:
+                select.select([], [wfd], [], None)
+                need_poll = False
+        try:
+            w = os.write(wfd, data[off:])
+        except BlockingIOError:
+            need_poll = True
+            continue
+        except InterruptedError:
+            continue
+        if w <= 0:
+            sys.stdout.write("ERR")
+            sys.exit(1)
+        off += w
+except OSError:
+    sys.stdout.write("ERR")
+    sys.exit(1)
+finally:
+    if was_blk is not None:
+        try: os.set_blocking(wfd, was_blk)
+        except OSError: pass
+' "$IPC_WFD" "$_iw_to" 2>/dev/null) || _iw_rc=$?
+      if [ "$_iw_rc" -eq 2 ]; then
+        rerr "ipc/write: timed out after ${_iw_to}ms"; return 1
+      elif [ "$_iw_rc" -ne 0 ]; then
+        rerr "ipc/write: write failed"; return 1
+      fi
+      RET=$V_TRUE; return 0
+    fi
+    # Pure-sh fallback without python3: subshell with SIGPIPE ignored
+    _iw_rc=0
+    case $IPC_WFD in
+    3) ( trap '' PIPE; printf '%s' "$_iw_data" >&3 ) 2>/dev/null || _iw_rc=$? ;;
+    4) ( trap '' PIPE; printf '%s' "$_iw_data" >&4 ) 2>/dev/null || _iw_rc=$? ;;
+    5) ( trap '' PIPE; printf '%s' "$_iw_data" >&5 ) 2>/dev/null || _iw_rc=$? ;;
+    6) ( trap '' PIPE; printf '%s' "$_iw_data" >&6 ) 2>/dev/null || _iw_rc=$? ;;
+    7) ( trap '' PIPE; printf '%s' "$_iw_data" >&7 ) 2>/dev/null || _iw_rc=$? ;;
+    8) ( trap '' PIPE; printf '%s' "$_iw_data" >&8 ) 2>/dev/null || _iw_rc=$? ;;
+    9) ( trap '' PIPE; printf '%s' "$_iw_data" >&9 ) 2>/dev/null || _iw_rc=$? ;;
+    *) _iw_rc=1 ;;
+    esac
+    if [ "$_iw_rc" -ne 0 ]; then
+      rerr "ipc/write: write failed"; return 1
+    fi
+    RET=$V_TRUE; return 0
+    ;;
+
+  ipc/read-line)
+    ac 0 1 || return 1
+    _irl_to=5000
+    if [ "$_ac" -eq 1 ]; then
+      get_v1; rt "$_v1" I || return 1; vget _irl_to "$_v1"
+      if [ "$_irl_to" -lt 0 ] || [ "$_irl_to" -gt 300000 ]; then
+        rerr "ipc/read-line: timeout_ms must be 0..300000"; return 1
+      fi
+    fi
+    if [ "${SIG_ANY:-0}" -ne 0 ]; then
+      dispatch_pending_signals_sh "$_benv" || return 1
+    fi
+    if [ "${IPC_AVAIL:-0}" -ne 1 ] || [ "${IPC_RFD:- -1}" -lt 3 ] 2>/dev/null; then
+      rerr "ipc/read-line: IPC channel is not available"; return 1
+    fi
+    if command -v python3 >/dev/null 2>&1; then
+      # Fast path: drain buffered pipelined lines in pure shell (0 forks)
+      if [ "${IPC_DISCARD:-0}" -eq 0 ] && [ -z "${IPC_RBUF_HEX:-}" ]; then
+        case $IPC_RBUF in
+        *"$NL"*)
+          _irl_hd=${IPC_RBUF%%"$NL"*}
+          IPC_RBUF=${IPC_RBUF#*"$NL"}
+          _irl_rtot=$((IPC_PARTIAL_RAW + ${#_irl_hd}))
+          if [ "$_irl_rtot" -gt 4194304 ]; then
+            IPC_PARTIAL=""; IPC_PARTIAL_RAW=0
+            rerr "ipc/read-line: line exceeded 4 MiB limit"; return 1
+          fi
+          _irl_val="${IPC_PARTIAL}${_irl_hd}"
+          IPC_PARTIAL=""; IPC_PARTIAL_RAW=0
+          case $_irl_val in *"$CR") _irl_val=${_irl_val%"$CR"} ;; esac
+          mks "$_irl_val"; return 0
+          ;;
+        esac
+        if [ "${IPC_EOF:-0}" -eq 1 ]; then
+          if [ -n "$IPC_RBUF" ] || [ -n "$IPC_PARTIAL" ] || [ "${IPC_PARTIAL_RAW:-0}" -gt 0 ]; then
+            _irl_rtot=$((IPC_PARTIAL_RAW + ${#IPC_RBUF}))
+            if [ "$_irl_rtot" -gt 4194304 ]; then
+              IPC_PARTIAL=""; IPC_PARTIAL_RAW=0; IPC_RBUF=""
+              rerr "ipc/read-line: line exceeded 4 MiB limit"; return 1
+            fi
+            _irl_val="${IPC_PARTIAL}${IPC_RBUF}"
+            IPC_PARTIAL=""; IPC_PARTIAL_RAW=0; IPC_RBUF=""
+            case $_irl_val in *"$CR") _irl_val=${_irl_val%"$CR"} ;; esac
+            mks "$_irl_val"; return 0
+          fi
+          RET=$V_NIL; return 0
+        fi
+      fi
+      _irl_dl=0
+      if [ "${SIG_HAS_TRAP:-0}" -ne 0 ] && [ "$_irl_to" -gt 0 ]; then
+        async_now_ms_sh
+        [ "$RET" -gt 0 ] && _irl_dl=$((RET + _irl_to))
+      fi
+      push_sp
+      eval "F${SP}_ito=\$_irl_to; F${SP}_irem=\$_irl_to; F${SP}_idl=\$_irl_dl; F${SP}_iiter=0; F${SP}_ie=\$_benv"
+      _irl_res_kind=""
+      _irl_res_val=""
+      while :; do
+        eval "_ci_to=\$F${SP}_ito; _ci_rem=\$F${SP}_irem; _ci_dl=\$F${SP}_idl; _ci_iter=\$F${SP}_iiter; _ci_e=\$F${SP}_ie"
+        if [ "${SIG_ANY:-0}" -ne 0 ]; then
+          dispatch_pending_signals_sh "$_ci_e" || { pop_sp; return 1; }
+          if [ "${IPC_AVAIL:-0}" -ne 1 ] || [ "${IPC_RFD:- -1}" -lt 3 ] 2>/dev/null; then
+            pop_sp; rerr "ipc/read-line: IPC channel is not available"; return 1
+          fi
+          eval "_ci_to=\$F${SP}_ito; _ci_rem=\$F${SP}_irem; _ci_dl=\$F${SP}_idl; _ci_iter=1; _ci_e=\$F${SP}_ie"
+        fi
+        # Re-check fast path in case previous loop or signal populated IPC_RBUF
+        if [ "${IPC_DISCARD:-0}" -eq 0 ] && [ -z "${IPC_RBUF_HEX:-}" ]; then
+          case $IPC_RBUF in
+          *"$NL"*)
+            _irl_hd=${IPC_RBUF%%"$NL"*}
+            IPC_RBUF=${IPC_RBUF#*"$NL"}
+            _irl_rtot=$((IPC_PARTIAL_RAW + ${#_irl_hd}))
+            if [ "$_irl_rtot" -gt 4194304 ]; then
+              IPC_PARTIAL=""; IPC_PARTIAL_RAW=0
+              _irl_res_kind="LIMIT"; break
+            fi
+            _irl_res_kind="OK"
+            _irl_res_val="${IPC_PARTIAL}${_irl_hd}"
+            IPC_PARTIAL=""; IPC_PARTIAL_RAW=0
+            break
+            ;;
+          esac
+          if [ -n "$IPC_RBUF" ]; then
+            IPC_PARTIAL="${IPC_PARTIAL}${IPC_RBUF}"
+            IPC_PARTIAL_RAW=$((IPC_PARTIAL_RAW + ${#IPC_RBUF}))
+            IPC_RBUF=""
+            if [ "$IPC_PARTIAL_RAW" -gt 4194304 ]; then
+              IPC_PARTIAL=""; IPC_PARTIAL_RAW=0; IPC_DISCARD=1
+              _irl_res_kind="LIMIT"; break
+            fi
+          fi
+        elif [ "${IPC_DISCARD:-0}" -eq 1 ] && [ -z "${IPC_RBUF_HEX:-}" ] && [ -n "$IPC_RBUF" ]; then
+          case $IPC_RBUF in
+          *"$NL"*)
+            IPC_RBUF=${IPC_RBUF#*"$NL"}
+            IPC_DISCARD=0
+            continue
+            ;;
+          *)
+            IPC_RBUF=""
+            ;;
+          esac
+        fi
+        _ci_call_to=$_ci_to
+        if [ "${SIG_HAS_TRAP:-0}" -ne 0 ]; then
+          if [ "$_ci_to" -gt 0 ] && [ "$_ci_iter" -gt 0 ] && [ "$_ci_dl" -gt 0 ]; then
+            async_now_ms_sh
+            _ci_rem=$((_ci_dl - RET))
+            eval "F${SP}_irem=\$_ci_rem"
+            if [ "$_ci_rem" -le 0 ]; then
+              _irl_res_kind="TIMEOUT"
+              break
+            fi
+          fi
+          eval "F${SP}_iiter=1"
+          if [ "$_ci_to" -gt 0 ] && [ "$_ci_to" -le 150 ]; then
+            _ci_call_to=25
+          else
+            _ci_call_to=150
+          fi
+          if [ "$_ci_to" -gt 0 ] && [ "$_ci_rem" -lt "$_ci_call_to" ]; then _ci_call_to=$_ci_rem; fi
+        fi
+        _irl_raw=$(printf '%s' "$IPC_RBUF_HEX" | python3 -I -W ignore -c '
+import os, select, signal, sys, time
+rfd = int(sys.argv[1])
+to_ms = int(sys.argv[2])
+raw_so_far = int(sys.argv[3])
+discard = int(sys.argv[4]) == 1
+eof = int(sys.argv[5]) == 1
+init_hex = sys.stdin.read().strip()
+buf = bytearray(bytes.fromhex(init_hex)) if init_hex else bytearray()
+dl = (time.monotonic() + to_ms / 1000.0) if to_ms > 0 else None
+
+class _SigInterrupt(Exception):
+    pass
+
+def _on_sig(_s, _f):
+    raise _SigInterrupt()
+
+for _sn in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGUSR1, signal.SIGUSR2):
+    try:
+        if signal.getsignal(_sn) != signal.SIG_IGN:
+            signal.signal(_sn, _on_sig)
+    except (OSError, ValueError):
+        pass
+
+def emit(kind, payload, raw_added, disc, eof_f, rem_b):
+    if not rem_b:
+        rk = "N"; rem_out = b""
+    elif b"\x00" in rem_b:
+        rk = "H"; rem_out = rem_b.hex().encode("ascii")
+    else:
+        rk = "P"; rem_out = rem_b
+    hdr = f"{kind}:{raw_added}:{1 if disc else 0}:{1 if eof_f else 0}:{rk}\n".encode("ascii")
+    sys.stdout.buffer.write(hdr + payload + b"\n" + rem_out)
+    sys.stdout.buffer.flush()
+    sys.exit(0)
+
+try:
+    while True:
+        if discard:
+            if buf:
+                nl = buf.find(b"\n")
+                if nl >= 0:
+                    del buf[:nl + 1]
+                    discard = False
+                    raw_so_far = 0
+                    continue
+                buf.clear()
+            if eof:
+                discard = False
+                emit("EOF", b"", 0, False, True, b"")
+        else:
+            nl = buf.find(b"\n")
+            if nl >= 0:
+                rem_b = bytes(buf[nl + 1:])
+                if raw_so_far + nl > 4194304:
+                    emit("LIMIT", b"", 0, False, eof, rem_b)
+                line = bytes(buf[:nl])
+                if b"\x00" in line:
+                    line = line.replace(b"\x00", b"")
+                emit("OK", line, nl, False, eof, rem_b)
+            if raw_so_far + len(buf) > 4194304:
+                buf.clear()
+                emit("LIMIT", b"", 0, True, eof, b"")
+            if eof:
+                if len(buf) > 0 or raw_so_far > 0:
+                    line = bytes(buf)
+                    if b"\x00" in line:
+                        line = line.replace(b"\x00", b"")
+                    emit("EOFDATA", line, len(buf), False, True, b"")
+                emit("EOF", b"", 0, False, True, b"")
+        if dl is not None:
+            rem_t = dl - time.monotonic()
+            if rem_t <= 0:
+                if discard:
+                    emit("TIMEOUT", b"", 0, True, eof, b"")
+                part = bytes(buf).replace(b"\x00", b"") if b"\x00" in buf else bytes(buf)
+                emit("TIMEOUT", part, len(buf), False, eof, b"")
+            rdy, _, _ = select.select([rfd], [], [], rem_t)
+        else:
+            rdy, _, _ = select.select([rfd], [], [], None)
+        if not rdy:
+            if discard:
+                emit("TIMEOUT", b"", 0, True, eof, b"")
+            part = bytes(buf).replace(b"\x00", b"") if b"\x00" in buf else bytes(buf)
+            emit("TIMEOUT", part, len(buf), False, eof, b"")
+        try:
+            chunk = os.read(rfd, 8192)
+        except BlockingIOError:
+            continue
+        except InterruptedError:
+            continue
+        except OSError:
+            chunk = b""
+        if not chunk:
+            eof = True
+        elif discard:
+            nl = chunk.find(b"\n")
+            if nl >= 0:
+                discard = False
+                raw_so_far = 0
+                buf.extend(chunk[nl + 1:])
+        else:
+            buf.extend(chunk)
+except (KeyboardInterrupt, _SigInterrupt):
+    if discard:
+        nl = buf.find(b"\n")
+        if nl >= 0:
+            del buf[:nl + 1]
+            discard = False
+            emit("TIMEOUT", b"", 0, False, eof, bytes(buf))
+        emit("TIMEOUT", b"", 0, True, eof, b"")
+    if b"\n" in buf:
+        emit("TIMEOUT", b"", 0, False, eof, bytes(buf))
+    part = bytes(buf).replace(b"\x00", b"") if b"\x00" in buf else bytes(buf)
+    emit("TIMEOUT", part, len(buf), False, eof, b"")
+' "$IPC_RFD" "$_ci_call_to" "${IPC_PARTIAL_RAW:-0}" "${IPC_DISCARD:-0}" "${IPC_EOF:-0}" 2>/dev/null && printf x) || _irl_raw=""
+        _irl_raw=${_irl_raw%x}
+        _irl_h1=""; _irl_p2=""; _irl_rem=""
+        case $_irl_raw in
+        *"$NL"*"$NL"*)
+          _irl_h1=${_irl_raw%%"$NL"*}; _irl_rest=${_irl_raw#*"$NL"}
+          _irl_p2=${_irl_rest%%"$NL"*}; _irl_rem=${_irl_rest#*"$NL"}
+          ;;
+        esac
+        _irl_kind=""; _irl_radd=0; _irl_disc=0; _irl_eof=0; _irl_rk="N"
+        case $_irl_h1 in
+        *:*:*:*:*)
+          _irl_kind=${_irl_h1%%:*}; _irl_t=${_irl_h1#*:}
+          _irl_radd=${_irl_t%%:*}; _irl_t=${_irl_t#*:}
+          _irl_disc=${_irl_t%%:*}; _irl_t=${_irl_t#*:}
+          _irl_eof=${_irl_t%%:*}; _irl_rk=${_irl_t#*:}
+          ;;
+        esac
+        case $_irl_kind in
+        OK|EOFDATA|EOF|LIMIT|TIMEOUT)
+          IPC_DISCARD=$_irl_disc
+          IPC_EOF=$_irl_eof
+          if [ "$_irl_rk" = "P" ]; then
+            IPC_RBUF=$_irl_rem; IPC_RBUF_HEX=""
+          elif [ "$_irl_rk" = "H" ]; then
+            IPC_RBUF=""; IPC_RBUF_HEX=$_irl_rem
+          else
+            IPC_RBUF=""; IPC_RBUF_HEX=""
+          fi
+          ;;
+        esac
+        case $_irl_kind in
+        OK|EOFDATA)
+          _irl_res_kind="OK"
+          _irl_res_val="${IPC_PARTIAL}${_irl_p2}"
+          IPC_PARTIAL=""; IPC_PARTIAL_RAW=0
+          break
+          ;;
+        EOF)
+          if [ -n "$IPC_PARTIAL" ] || [ "${IPC_PARTIAL_RAW:-0}" -gt 0 ]; then
+            _irl_res_kind="OK"
+            _irl_res_val=$IPC_PARTIAL
+            IPC_PARTIAL=""; IPC_PARTIAL_RAW=0
+          else
+            _irl_res_kind="EOF"
+          fi
+          break
+          ;;
+        LIMIT)
+          IPC_PARTIAL=""; IPC_PARTIAL_RAW=0
+          _irl_res_kind="LIMIT"
+          break
+          ;;
+        TIMEOUT)
+          if [ -n "$_irl_p2" ] || [ "$_irl_radd" -gt 0 ]; then
+            IPC_PARTIAL="${IPC_PARTIAL}${_irl_p2}"
+            IPC_PARTIAL_RAW=$((IPC_PARTIAL_RAW + _irl_radd))
+            if [ "$IPC_PARTIAL_RAW" -gt 4194304 ]; then
+              IPC_PARTIAL=""; IPC_PARTIAL_RAW=0; IPC_DISCARD=1
+              _irl_res_kind="LIMIT"; break
+            fi
+          fi
+          if [ "${SIG_HAS_TRAP:-0}" -ne 0 ]; then
+            if [ "$_ci_to" -eq 0 ]; then continue; fi
+            if [ "$_ci_dl" -le 0 ]; then
+              _ci_rem=$((_ci_rem - _ci_call_to))
+              eval "F${SP}_irem=\$_ci_rem"
+              if [ "$_ci_rem" -le 0 ]; then _irl_res_kind="TIMEOUT"; break; fi
+            fi
+            continue
+          fi
+          _irl_res_kind="TIMEOUT"
+          break
+          ;;
+        *)
+          if [ "${SIG_ANY:-0}" -ne 0 ]; then
+            dispatch_pending_signals_sh "$_ci_e" || { pop_sp; return 1; }
+            if [ "${IPC_AVAIL:-0}" -ne 1 ] || [ "${IPC_RFD:- -1}" -lt 3 ] 2>/dev/null; then
+              pop_sp; rerr "ipc/read-line: IPC channel is not available"; return 1
+            fi
+            continue
+          fi
+          _irl_res_kind="ERR"
+          break
+          ;;
+        esac
+      done
+      eval "F${SP}_irk=\$_irl_res_kind; F${SP}_irv=\$_irl_res_val; _ci_e=\$F${SP}_ie"
+      if [ "${SIG_ANY:-0}" -ne 0 ]; then
+        dispatch_pending_signals_sh "$_ci_e" || { pop_sp; return 1; }
+        eval "_irl_res_kind=\$F${SP}_irk; _irl_res_val=\$F${SP}_irv"
+      fi
+      pop_sp
+      case $_irl_res_kind in
+      OK)
+        case $_irl_res_val in *"$CR") _irl_res_val=${_irl_res_val%"$CR"} ;; esac
+        mks "$_irl_res_val"; return 0
+        ;;
+      EOF)
+        RET=$V_NIL; return 0
+        ;;
+      LIMIT)
+        rerr "ipc/read-line: line exceeded 4 MiB limit"; return 1
+        ;;
+      TIMEOUT)
+        rerr "ipc/read-line: timeout"; return 1
+        ;;
+      *)
+        rerr "ipc/read-line: read failed"; return 1
+        ;;
+      esac
+    fi
+    # Pure-sh fallback without python3
+    read_line_eintr_sh "$IPC_RFD" "$_benv" || return 1
+    _irl_fb=$RET
+    if [ "${IPC_AVAIL:-0}" -ne 1 ] || [ "${IPC_RFD:- -1}" -lt 3 ] 2>/dev/null; then
+      rerr "ipc/read-line: IPC channel is not available"; return 1
+    fi
+    if [ "$RL_EOF" -eq 1 ] && [ -z "$_irl_fb" ] && [ -z "$IPC_PARTIAL" ] && [ "${IPC_PARTIAL_RAW:-0}" -eq 0 ]; then
+      RET=$V_NIL; return 0
+    fi
+    _irl_rtot=$((IPC_PARTIAL_RAW + ${#_irl_fb}))
+    _irl_fb="${IPC_PARTIAL}${_irl_fb}"
+    IPC_PARTIAL=""; IPC_PARTIAL_RAW=0
+    if [ "$_irl_rtot" -gt 4194304 ]; then
+      rerr "ipc/read-line: line exceeded 4 MiB limit"; return 1
+    fi
+    case $_irl_fb in *"$CR") _irl_fb=${_irl_fb%"$CR"} ;; esac
+    mks "$_irl_fb"; return 0
     ;;
 
   proc/wait)
@@ -22161,7 +23801,7 @@ csprng_fill_arr_sh() {
     [ "$_cr_i" -eq "$_cr_n" ] && return 0
   fi
   if command -v python3 >/dev/null 2>&1; then
-    _cr_raw=$(python3 -W ignore -c 'import os,sys; print(" ".join(str(b) for b in os.urandom(int(sys.argv[1]))))' "$_cr_n" 2>/dev/null) || _cr_raw=""
+    _cr_raw=$(python3 -I -W ignore -c 'import os,sys; print(" ".join(str(b) for b in os.urandom(int(sys.argv[1]))))' "$_cr_n" 2>/dev/null) || _cr_raw=""
     _cr_i=0
     for _cr_b in $_cr_raw; do
       eval "${_cr_p}_${_cr_i}=\$_cr_b"
@@ -22473,7 +24113,7 @@ call_builtin_crypto_io() {
       case $_tm in ''|*[!0-9]*) _tm="" ;; esac
     fi
     if [ -z "$_tm" ] && command -v python3 >/dev/null 2>&1; then
-      _tm=$(python3 -W ignore -c 'import time; print(int(time.time()*1000))' 2>/dev/null || true)
+      _tm=$(python3 -I -W ignore -c 'import time; print(int(time.time()*1000))' 2>/dev/null || true)
       case $_tm in ''|*[!0-9]*) _tm="" ;; esac
     fi
     if [ -z "$_tm" ] && command -v date >/dev/null 2>&1; then
@@ -22499,7 +24139,7 @@ call_builtin_crypto_io() {
       fi
     fi
     if [ -z "$_mm" ] && command -v python3 >/dev/null 2>&1; then
-      _mm=$(python3 -W ignore -c 'import time; print(int(time.monotonic()*1000))' 2>/dev/null || true)
+      _mm=$(python3 -I -W ignore -c 'import time; print(int(time.monotonic()*1000))' 2>/dev/null || true)
       case $_mm in ''|*[!0-9]*) _mm="" ;; esac
     fi
     if [ -z "$_mm" ] && command -v date >/dev/null 2>&1; then
@@ -22533,11 +24173,11 @@ call_builtin_crypto_io() {
       _rb_cap=$((_rb_lim + 1))
       exec 9<&0
       if command -v head >/dev/null 2>&1; then
-        ( trap '' INT HUP USR1 USR2 2>/dev/null || true; head -c "$_rb_cap" > "$_rb_out" 2>/dev/null; : > "$_rb_done" ) <&9 9<&- 2>/dev/null &
+        ( trap '' INT HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; head -c "$_rb_cap" > "$_rb_out" 2>/dev/null; : > "$_rb_done" ) <&9 9<&- 2>/dev/null &
       elif command -v python3 >/dev/null 2>&1; then
-        ( trap '' INT HUP USR1 USR2 2>/dev/null || true; python3 -W ignore -c 'import sys; d=sys.stdin.buffer.read(int(sys.argv[1])); open(sys.argv[2],"wb").write(d)' "$_rb_cap" "$_rb_out" 2>/dev/null; : > "$_rb_done" ) <&9 9<&- 2>/dev/null &
+        ( trap '' INT HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; python3 -I -W ignore -c 'import sys; d=sys.stdin.buffer.read(int(sys.argv[1])); open(sys.argv[2],"wb").write(d)' "$_rb_cap" "$_rb_out" 2>/dev/null; : > "$_rb_done" ) <&9 9<&- 2>/dev/null &
       else
-        ( trap '' INT HUP USR1 USR2 2>/dev/null || true; cat > "$_rb_out" 2>/dev/null; : > "$_rb_done" ) <&9 9<&- 2>/dev/null &
+        ( trap '' INT HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; cat > "$_rb_out" 2>/dev/null; : > "$_rb_done" ) <&9 9<&- 2>/dev/null &
       fi
       _rb_pid=$!
       exec 9<&-
@@ -22561,7 +24201,7 @@ call_builtin_crypto_io() {
       if command -v od >/dev/null 2>&1; then
         _rb_raw=$(od -An -t u1 -v < "$_rb_o" 2>/dev/null) || _rb_raw=""
       else
-        _rb_raw=$(python3 -W ignore -c 'import sys; print(" ".join(str(b) for b in open(sys.argv[1],"rb").read()))' "$_rb_o" 2>/dev/null) || _rb_raw=""
+        _rb_raw=$(python3 -I -W ignore -c 'import sys; print(" ".join(str(b) for b in open(sys.argv[1],"rb").read()))' "$_rb_o" 2>/dev/null) || _rb_raw=""
       fi
       rm -rf -- "$_rb_d" 2>/dev/null || /bin/rm -rf -- "$_rb_d" 2>/dev/null || true
       if [ "${SIG_ANY:-0}" -ne 0 ]; then
@@ -22727,7 +24367,7 @@ call_builtin_crypto_io() {
       if gz_write_bin_sh "$_pb_pn" "$_pb_pf"; then
         _pb_i=0; while [ "$_pb_i" -lt "$_pb_sn" ]; do eval "SHAB_${_pb_i}=\$PBS_${_pb_i}"; _pb_i=$((_pb_i + 1)); done
         if gz_write_bin_sh "$_pb_sn" "$_pb_sf"; then
-          _pb_py=$(python3 -W ignore -c 'import hashlib,sys
+          _pb_py=$(python3 -I -W ignore -c 'import hashlib,sys
 p=open(sys.argv[1],"rb").read()
 s=open(sys.argv[2],"rb").read()
 dk=hashlib.pbkdf2_hmac("sha256",p,s,int(sys.argv[3]),int(sys.argv[4]))
@@ -22807,9 +24447,10 @@ print(" ".join(str(b) for b in dk))' "$_pb_pf" "$_pb_sf" "$_pb_it" "$_pb_len" 2>
       _ae_i=0; while [ "$_ae_i" -lt "$_ae_an" ]; do eval "SHAB_${_ae_i}=\$AEADA_${_ae_i}"; _ae_i=$((_ae_i + 1)); done
       _ae_w2=0; [ "$_ae_w1" -eq 1 ] && gz_write_bin_sh "$_ae_an" "$_ae_af" && _ae_w2=1
       if [ "$_ae_w2" -eq 1 ]; then
-        _ae_pr=$(python3 -W ignore -c '
+        _ae_pr=$(printf '%s %s\n' "$_ae_kh" "$_ae_nh" | python3 -I -W ignore -c '
 import hmac, struct, sys
-mode, kh, nh, df, af, of = sys.argv[1:]
+mode, df, af, of = sys.argv[1:]
+kh, nh = sys.stdin.readline().strip().split()
 key = bytes.fromhex(kh); nonce = bytes.fromhex(nh)
 with open(df, "rb") as f: data = f.read()
 with open(af, "rb") as f: aad = f.read()
@@ -22863,7 +24504,7 @@ else:
     else:
         with open(of, "w") as f: f.write(" ".join(str(b) for b in cc20(ct, 1)))
         print("OK")
-' "$_ae_enc" "$_ae_kh" "$_ae_nh" "$_ae_df" "$_ae_af" "$_ae_of" 2>/dev/null || true)
+' "$_ae_enc" "$_ae_df" "$_ae_af" "$_ae_of" 2>/dev/null || true)
         if [ "$_ae_pr" = "AUTH" ]; then
           rm -rf -- "$_ae_td" 2>/dev/null || /bin/rm -rf -- "$_ae_td" 2>/dev/null || true
           rerr "crypto/aead-decrypt: authentication failed"; return 1
@@ -22946,9 +24587,9 @@ else:
     _ek_done=0
     if command -v python3 >/dev/null 2>&1; then
       _ek_sh=""; _ek_i=0; while [ "$_ek_i" -lt 32 ]; do eval "_ek_b=\$EDSD_${_ek_i}"; byte_to_hex2_sh "$_ek_b"; _ek_sh="${_ek_sh}${RET}"; _ek_i=$((_ek_i + 1)); done
-      _ek_ph=$(python3 -W ignore -c '
+      _ek_ph=$(printf '%s\n' "$_ek_sh" | python3 -I -W ignore -c '
 import hashlib, sys
-seed = bytes.fromhex(sys.argv[1])
+seed = bytes.fromhex(sys.stdin.readline().strip())
 p = (1 << 255) - 19
 d = (-121665 * pow(121666, p - 2, p)) % p
 def padd(P, Q):
@@ -22974,7 +24615,7 @@ a = int.from_bytes(h[:32], "little")
 By = (4 * pow(5, p - 2, p)) % p
 Bx = 15112221349535400772501151409588531511454012693041857206046113283949847762202
 print(pack(smul((Bx, By, 1, (Bx*By)%p), a)).hex())
-' "$_ek_sh" 2>/dev/null || true)
+' 2>/dev/null || true)
       if [ "${#_ek_ph}" -eq 64 ]; then
         hex_to_byte_list_sh "$_ek_ph"; _ek_pl=$RET
         _ek_done=1
@@ -23003,10 +24644,10 @@ print(pack(smul((Bx, By, 1, (Bx*By)%p), a)).hex())
       _es_sh=""; _es_i=0; while [ "$_es_i" -lt 32 ]; do eval "_es_b=\$EDSD_${_es_i}"; byte_to_hex2_sh "$_es_b"; _es_sh="${_es_sh}${RET}"; _es_i=$((_es_i + 1)); done
       _es_i=0; while [ "$_es_i" -lt "$_es_mn" ]; do eval "SHAB_${_es_i}=\$EDMS_${_es_i}"; _es_i=$((_es_i + 1)); done
       if gz_write_bin_sh "$_es_mn" "$_es_mf"; then
-        _es_gh=$(python3 -W ignore -c '
+        _es_gh=$(printf '%s\n' "$_es_sh" | python3 -I -W ignore -c '
 import hashlib, sys
-seed = bytes.fromhex(sys.argv[1])
-with open(sys.argv[2], "rb") as f: msg = f.read()
+seed = bytes.fromhex(sys.stdin.readline().strip())
+with open(sys.argv[1], "rb") as f: msg = f.read()
 p = (1 << 255) - 19
 L = (1 << 252) + 27742317777372353535851937790883648493
 d = (-121665 * pow(121666, p - 2, p)) % p
@@ -23040,7 +24681,7 @@ R = pack(smul(B, r))
 k = int.from_bytes(hashlib.sha512(R + A + msg).digest(), "little") % L
 S = ((r + k * a) % L).to_bytes(32, "little")
 print((R + S).hex())
-' "$_es_sh" "$_es_mf" 2>/dev/null || true)
+' "$_es_mf" 2>/dev/null || true)
         rm -rf -- "$_es_md" 2>/dev/null || /bin/rm -rf -- "$_es_md" 2>/dev/null || true
         if [ "${#_es_gh}" -eq 128 ]; then
           hex_to_byte_list_sh "$_es_gh"; return 0
@@ -23164,7 +24805,7 @@ tty_now_mono_ms_sh() {
     fi
   fi
   if [ -z "$_tmm" ] && command -v python3 >/dev/null 2>&1; then
-    _tmm=$(python3 -W ignore -c 'import time; print(int(time.monotonic()*1000))' 2>/dev/null || true)
+    _tmm=$(python3 -I -W ignore -c 'import time; print(int(time.monotonic()*1000))' 2>/dev/null || true)
     case $_tmm in ''|*[!0-9]*) _tmm="" ;; esac
   fi
   if [ -z "$_tmm" ] && command -v date >/dev/null 2>&1; then
@@ -23216,7 +24857,7 @@ tty_q_fill_sh() {
         if [ "$_tqf_rem" -le 0 ]; then RET=0; return 0; fi
         [ "$_tqf_rem" -lt 50 ] && _tqf_sl=$_tqf_rem
       fi
-      _tqf_out=$(trap '' INT TERM HUP USR1 USR2 2>/dev/null || true; python3 -W ignore -c '
+      _tqf_out=$(trap '' INT TERM HUP USR1 USR2 2>/dev/null || true; python3 -I -W ignore -c '
 import os, select, sys
 ms = int(sys.argv[1])
 try:
@@ -23912,7 +25553,7 @@ audio_synth_append_sh() {
   [ "$_asa_n" -le 0 ] && return 0
   # Bit-exact Python3 accelerator when available & n > 64
   if [ "$_asa_n" -gt 64 ] && command -v python3 >/dev/null 2>&1; then
-    _asa_raw=$(python3 -W ignore -c '
+    _asa_raw=$(python3 -I -W ignore -c '
 import sys
 w,fm,du,sr,am,at,dc,su,rl,sd = [int(x) for x in sys.argv[1:]]
 S65 = (0,804,1608,2410,3212,4011,4808,5602,6393,7179,7962,8739,9512,
@@ -24380,6 +26021,7 @@ call_builtin_game_audio() {
     esac
     if [ "$_ap_async" -eq 1 ]; then
       (
+        ipc_close_in_subshell_sh
         case $CAP_AUDIO in
         pw-play)    "$_ap_bin" -- "$_ap_wf" >/dev/null 2>&1 ;;
         paplay)     "$_ap_bin" -- "$_ap_wf" >/dev/null 2>&1 ;;
@@ -24959,7 +26601,7 @@ zip_inflate_raw_sh() {
         _zir_k=$((_zir_k + 1))
       done
       if gz_write_list_sh "$_zir_tmp" "$_zir_c" "$_zir_f1"; then
-        python3 -W ignore -c '
+        python3 -I -W ignore -c '
 import sys, zlib
 lim = int(sys.argv[3])
 raw = open(sys.argv[1], "rb").read()
@@ -29303,7 +30945,7 @@ cc_write_elf64_direct_sh() {
         if [ $((_wi % 256)) -eq 0 ]; then printf '%s\n' "$_wb"; _wb=""; fi
       done
       [ -n "$_wb" ] && printf '%s\n' "$_wb"
-    } | python3 -W ignore -c 'import sys
+    } | python3 -I -W ignore -c 'import sys
 with open(sys.argv[1], "wb") as f:
     f.write(bytes(int(x) for x in sys.stdin.read().split()))' "$_wed_f" 2>/dev/null
     return $?
@@ -35681,8 +37323,8 @@ extern char **environ;
 #include "shimu_bundled_script.h"
 #endif
 
-#define SHIMU_VERSION  "0.1.1"
-#define SHIMU_BUILD_ID "1004011152-3098564"
+#define SHIMU_VERSION  "0.2.0"
+#define SHIMU_BUILD_ID "2361403828-3191948"
 
 /* ---- String Builder ------------------------------------------------------ */
 typedef unsigned char u8;
@@ -36223,6 +37865,8 @@ static uz g_sh_ex = 0;
 static void dispatch_pending_signals_c(Env *env);
 static void async_reset_child_signals_c(void);
 static void async_cleanup_c(void);
+static int set_ipc_fds_c(cstr spec);
+static void async_close_all_fds_in_fork_c(void);
 static i64 ansi_width_c(cstr s, uz len);
 
 static cstr val_type_name(ValType t) {
@@ -37950,11 +39594,15 @@ static void maybe_trace_effect_c(cstr fn, Val **args, uz argc, Val *ret) {
   } else if (STREQ(fn, "env/all")) {
     cap = "env";
     tgt = xstrdup("*");
+  } else if (STREQ(fn, "gfx/blit-rgb") && argc >= 2 && args[1]->type == T_STR) {
+    cap = "fs-read";
+    tgt = v2s(args[1], 0);
   } else if (STREQ(fn, "fs/exists?") || STREQ(fn, "fs/dir?") || STREQ(fn, "fs/file?") ||
          STREQ(fn, "fs/symlink?") || STREQ(fn, "fs/realpath") || STREQ(fn, "fs/readlink") ||
          STREQ(fn, "fs/stat") || STREQ(fn, "fs/read") || STREQ(fn, "fs/read-bytes") ||
          STREQ(fn, "fs/list") || STREQ(fn, "fs/walk") || STREQ(fn, "fs/watch") || STREQ(fn, "load") ||
-         STREQ(fn, "import") || STREQ(fn, "sys/which")) {
+         STREQ(fn, "import") || STREQ(fn, "sys/which") ||
+         STREQ(fn, "cmd/resolve") || STREQ(fn, "cmd/list")) {
     cap = "fs-read";
     if (argc >= 1) tgt = v2s(args[0], 0);
   } else if (STREQ(fn, "fs/glob")) {
@@ -37989,6 +39637,7 @@ static void maybe_trace_effect_c(cstr fn, Val **args, uz argc, Val *ret) {
       char nb[48]; snprintf(nb, sizeof(nb), "%zu jobs", LL(args[0])); tgt = xstrdup(nb);
     }
   } else if (STREQ(fn, "proc/write") || STREQ(fn, "proc/close-stdin") || STREQ(fn, "proc/read-line") ||
+             STREQ(fn, "proc/ipc-write") || STREQ(fn, "proc/ipc-read-line") || STREQ(fn, "proc/ipc-close") ||
              STREQ(fn, "proc/wait") || STREQ(fn, "proc/kill")) {
     cap = "exec";
     if (argc >= 1 && args[0]->type == T_MAP) {
@@ -38138,7 +39787,7 @@ static int validate_cap_csv(cstr csv, cstr flag_name) {
     if (len > 0 && !is_known_cap(p, len)) {
       if (flag_name) {
         char *bad = xstrdup_n(p, len);
-        fprintf(stderr, "shimu: unknown capability in %s: %s (valid: core env fs-read fs-write exec c-compiler math-float json-query regex crypto-hash http base64 git fs-rich sys-info desktop net net-listen audio)\n", flag_name, bad);
+        fprintf(stderr, "shimu: unknown capability in %s: %s (valid: core env fs-read fs-write exec c-compiler math-float json-query regex crypto-hash http base64 git fs-rich sys-info desktop net net-listen audio gui)\n", flag_name, bad);
         free(bad);
       }
       return 0;
@@ -39110,7 +40759,11 @@ static const char *const CORE_SPECS[][2] = {
   {"sys/cap?", " name) -> bool"},
   {"sys/api", ") -> map"},
   {"sys/spec", ") -> map"},
-  {"mcp/serve", " tools [{\"name\" str \"version\" str}]) -> {handled} (pure-core JSON-RPC 2.0 MCP stdio server; tools:{name:{\"description\" str \"schema\" map \"handler\" (fn (args) -> str|json)}}; errors->isError:true; handled counts valid msgs incl notifications)"},
+  {"mcp/serve", " tools [{\"name\" str \"version\" str}]) -> {handled} (pure-core JSON-RPC 2.0 MCP stdio server; tools:{name:{\"description\" str \"schema\" map \"annotations\" map \"handler\" (fn (args) -> str|json)}}; errors->isError:true; handled counts valid msgs incl notifications)"},
+  {"ipc/available?", ") -> bool (true iff started with valid --ipc-fds and not closed; never errors)"},
+  {"ipc/write", " data [timeout-ms]) -> true (write str to parent IPC pipe; SIGPIPE-safe catchable error; optional timeout 1..300000ms)"},
+  {"ipc/read-line", " [timeout-ms]) -> str|nil (reads line from parent IPC pipe stripping \\n/\\r\\n; nil on EOF; timeout_ms 0..300000 def 5000, 0=block; 4 MiB line cap)"},
+  {"ipc/close", ") -> true (close child IPC pipe fds and set ipc/available? to false; idempotent)"},
   {"gfx/backends", ") -> {wayland,x11,cocoa,win32,web,tty,browser,headless,default} map of display backends on this host"},
   {"gfx/fb", " width height [color]) -> {id,w,h} RGBA software framebuffer handle (color: 0xRRGGBB/0xRRGGBBAA int, \"#RGB\"/\"#RRGGBB\"/\"#RRGGBBAA\", or named)"},
   {"gfx/fb-free", " fb) -> true (frees framebuffer handle; idempotent)"},
@@ -39150,7 +40803,7 @@ static Val *build_api_map(void) {
   cstr p;
   api_cap_c(m, "env", "env/get env/all");
   if ((p = get_cap_provider("fs-read")) != NULL) {
-    snprintf(buf, sizeof(buf), "fs-read (%s): fs/exists? fs/dir? fs/file? fs/symlink? fs/realpath fs/readlink fs/stat fs/read fs/read-bytes fs/watch load import sys/which%s", p,
+    snprintf(buf, sizeof(buf), "fs-read (%s): fs/exists? fs/dir? fs/file? fs/symlink? fs/realpath fs/readlink fs/stat fs/read fs/read-bytes fs/watch load import sys/which cmd/resolve cmd/list%s", p,
          get_cap_provider("fs-rich") ? " fs/list fs/walk fs/glob" : "");
     mputs(m, "fs-read", buf);
   }
@@ -39161,7 +40814,7 @@ static Val *build_api_map(void) {
     mputs(m, "fs-write", buf);
   }
   if ((p = get_cap_provider("exec")) != NULL) {
-    snprintf(buf, sizeof(buf), "exec (%s): sh/exec proc/run proc/parallel proc/spawn proc/write proc/close-stdin proc/read-line proc/wait proc/kill%s", p,
+    snprintf(buf, sizeof(buf), "exec (%s): sh/exec proc/run proc/parallel proc/spawn proc/write proc/close-stdin proc/read-line proc/ipc-write proc/ipc-read-line proc/ipc-close proc/wait proc/kill%s", p,
          get_cap_provider("fs-write") ? " cc/exec" : "");
     mputs(m, "exec", buf);
   }
@@ -39271,6 +40924,8 @@ static Val *build_spec_map(void) {
     SFNC("load", " path) -> evals file in current env");
     SFNC("import", " path [prefix]) -> cached module map; ./.. = script-dir, bare = sys/home, / = abs (zero fallbacks); optional prefix binds into scope");
     SFNC("sys/which", " cmd) -> executable path str or nil");
+    SFNC("cmd/resolve", " name) -> {name,path,origin} map or nil (base/cmd > ext/cmd > ~/.shimu/cmd)");
+    SFNC("cmd/list", ") -> sorted list of {name,path,origin,desc} installed commands");
     SFNC("fs/watch", " path {\"interval_ms\" int \"timeout_ms\" int \"max_events\" int \"recursive\" bool \"on_ready\" (fn ())} (fn ({kind,path}) -> bool|any)) -> {events,polls} (kind: \"created\"|\"modified\"|\"deleted\", path: rel/basename; defaults: 100ms [20..60000], 5000ms [0..3600000], max 0, recursive false; return false to stop; --fs-root jailed)");
     if (get_cap_provider("fs-rich")) {
       c = "fs-read";
@@ -39310,10 +40965,13 @@ static Val *build_spec_map(void) {
     SFNC("sh/exec", " cmd) -> {code,out}");
     SFNC("proc/run", " argv [{\"stdin\" str \"stdin_bytes\" bytes \"cwd\" str \"env\" map \"timeout_ms\" int \"inherit_tty\" bool}]) -> {code,out,err} (env merges onto inherited env; inherit_tty passes parent stdio directly)");
     SFNC("proc/parallel", " jobs [{\"max_jobs\" int \"timeout_ms\" int}]) -> list of {code,out,err,timed_out} (<=256 jobs; item: argv list or {argv,stdin,cwd,env,timeout_ms}; max_jobs 1..64 def 4; timeout_ms 1..300000)");
-    SFNC("proc/spawn", " argv [{\"cwd\" str \"env\" map \"stderr\" \"null\"|\"merge\"}]) -> {id,pid} (interactive child handle; default stderr:\"null\"; max 32 open handles)");
+    SFNC("proc/spawn", " argv [{\"cwd\" str \"env\" map \"stderr\" \"null\"|\"merge\" \"inherit_tty\" bool \"ipc\" bool}]) -> {id,pid,[ipc_fds]} (interactive child handle; default stderr:\"null\"; inherit_tty inherits parent stdio and forbids stderr; ipc adds child fds (3 4); max 32 open handles)");
     SFNC("proc/write", " handle data [timeout-ms]) -> true (write str to spawned child stdin; optional timeout 1..300000ms)");
     SFNC("proc/close-stdin", " handle) -> true (close spawned child stdin; idempotent)");
     SFNC("proc/read-line", " handle [timeout-ms]) -> str|nil (reads line stripping \\n/\\r\\n; nil on EOF; errors on timeout [1..300000 def 5000ms] or >4 MiB line)");
+    SFNC("proc/ipc-write", " handle data [timeout-ms]) -> true (write str to spawned child IPC pipe; SIGPIPE-safe catchable error; optional timeout 1..300000ms)");
+    SFNC("proc/ipc-read-line", " handle [timeout-ms]) -> str|nil (reads line from spawned child IPC pipe stripping \\n/\\r\\n; nil on EOF; timeout_ms 0..300000 def 5000, 0=block; 4 MiB line cap)");
+    SFNC("proc/ipc-close", " handle) -> true (half-close parent write end of spawned child IPC pipe; idempotent)");
     SFNC("proc/wait", " handle [timeout-ms]) -> {code,timed_out} (wait/reap spawned child; timeout_ms 0=wait; frees handle when reaped)");
     SFNC("proc/kill", " handle [sig]) -> true (send TERM|KILL|INT|HUP|USR1|USR2 to spawned child; default TERM)");
     if (get_cap_provider("fs-write")) {
@@ -39469,7 +41127,7 @@ static Val *build_spec_scoped_c(cstr smode, cstr sarg) {
   { Val *osv = mget(full, "os", &f); if (f) mput(out, "os", osv); }
   if (STREQ(smode, "brief")) {
     Val *sbx = mget(full, "sandbox", &f); if (f) mput(out, "sandbox", sbx);
-    Val *cps = mget(full, "capabilities", &f); if (f) mput(out, "capabilities", cps);
+    Val *cps = mget(full, "caps", &f); if (f) mput(out, "caps", cps);
     Val *sf = mget(full, "special_forms", &f);
     Val *sfl = mkl();
     if (f && sf->type == T_MAP) FOR(i, ML(sf)) lpush(sfl, mks(MK(sf, i)));
@@ -39579,6 +41237,7 @@ static char *run_argv_env(char *const argv[], const char *const env_pairs[],
   }
   if (pid == 0) {
     async_reset_child_signals_c();
+    async_close_all_fds_in_fork_c();
     close(pfd[0]);
     dup2(pfd[1], STDOUT_FILENO);
     dup2(pfd[1], STDERR_FILENO);
@@ -39757,6 +41416,7 @@ static Val *run_proc_c(Val *argv_list, Val *opts_map) {
   }
   if (pid == 0) {
     async_reset_child_signals_c();
+    async_close_all_fds_in_fork_c();
     if (!inherit_tty) {
       close(out_p[0]);
       close(err_p[0]);
@@ -40014,6 +41674,60 @@ static int ascii_ieq_n(cstr a, cstr b, uz n) {
   return 1;
 }
 
+static int is_sensitive_http_hdr_c(cstr k) {
+  uz l = strlen(k);
+  return (l == 13 && ascii_ieq_n(k, "authorization", 13)) ||
+         (l == 6  && ascii_ieq_n(k, "cookie", 6)) ||
+         (l == 19 && ascii_ieq_n(k, "proxy-authorization", 19));
+}
+
+static void parse_http_origin_c(cstr u, char *sch, uz sch_sz, char *host, uz host_sz, int *port) {
+  sch[0] = '\0'; host[0] = '\0'; *port = 0;
+  cstr sep = strstr(u, "://");
+  if (!sep) return;
+  uz sl = (uz)(sep - u);
+  if (sl >= sch_sz) sl = sch_sz - 1;
+  FOR(i, sl) { char c = u[i]; sch[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
+  sch[sl] = '\0';
+  int def_p = STREQ(sch, "https") ? 443 : 80;
+  *port = def_p;
+  cstr a = sep + 3;
+  cstr aend = a;
+  while (*aend && *aend != '/' && *aend != '?' && *aend != '#') aend++;
+  cstr at = (cstr)memchr(a, '@', (uz)(aend - a));
+  if (at) a = at + 1;
+  cstr hstart = a, hend = aend;
+  if (a < aend && *a == '[') {
+    cstr rb = (cstr)memchr(a, ']', (uz)(aend - a));
+    if (rb) {
+      hend = rb + 1;
+      if (rb + 1 < aend && rb[1] == ':') {
+        i64 pv = 0;
+        if (parse_int_exact(rb + 2, (uz)(aend - (rb + 2)), &pv) && pv > 0 && pv <= 65535) *port = (int)pv;
+      }
+    }
+  } else {
+    cstr col = (cstr)memchr(a, ':', (uz)(aend - a));
+    if (col) {
+      hend = col;
+      i64 pv = 0;
+      if (parse_int_exact(col + 1, (uz)(aend - (col + 1)), &pv) && pv > 0 && pv <= 65535) *port = (int)pv;
+    }
+  }
+  uz hl = (uz)(hend - hstart);
+  if (hl >= host_sz) hl = host_sz - 1;
+  FOR(i, hl) { char c = hstart[i]; host[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
+  host[hl] = '\0';
+}
+
+static int same_http_origin_c(cstr u1, cstr u2) {
+  char s1[16], s2[16], h1[256], h2[256];
+  int p1 = 0, p2 = 0;
+  parse_http_origin_c(u1, s1, sizeof(s1), h1, sizeof(h1), &p1);
+  parse_http_origin_c(u2, s2, sizeof(s2), h2, sizeof(h2), &p2);
+  return s1[0] && STREQ(s1, s2) && h1[0] && STREQ(h1, h2) && p1 == p2;
+}
+
 static char *resolve_http_redir_c(cstr cur, cstr raw_loc) {
   while (*raw_loc == ' ' || *raw_loc == '\t') raw_loc++;
   uz ll = strlen(raw_loc);
@@ -40233,7 +41947,7 @@ static Val *run_http_req_c(Val *opts, cstr caller) {
   if (STREQ(CAP_HTTP, "curl")) {
     char *cur_url = xstrdup(url);
     cstr cur_m = method;
-    int cur_hb = has_body, hop = 0;
+    int cur_hb = has_body, hop = 0, strip_auth = 0;
     for (;;) {
       FILE *tb0 = fopen(body_file, "wb"); if (tb0) fclose(tb0);
       FILE *th0 = fopen(hdr_file, "wb"); if (th0) fclose(th0);
@@ -40266,6 +41980,7 @@ static Val *run_http_req_c(Val *opts, cstr caller) {
       }
       if (hdrs) {
         FOR(i, ML(hdrs)) {
+          if (strip_auth && is_sensitive_http_hdr_c(MK(hdrs, i))) continue;
           SB(hs);
           sb_s(&hs, MK(hdrs, i)); sb_s(&hs, ": "); sb_s(&hs, MV(hdrs, i)->u.str.s);
           allocs[nc++] = sb_take(&hs);
@@ -40319,6 +42034,7 @@ static Val *run_http_req_c(Val *opts, cstr caller) {
           char *nxt = resolve_http_redir_c(cur_url, loc);
           free(loc);
           if (!nxt) { free(out); out = xstrdup("disallowed redirect scheme"); rc = 1; break; }
+          if (!same_http_origin_c(cur_url, nxt)) strip_auth = 1;
           free(cur_url); cur_url = nxt; hop++;
           if (status_code == 303) {
             if (!STREQ(cur_m, "GET") && !STREQ(cur_m, "HEAD")) cur_m = "GET";
@@ -40369,6 +42085,11 @@ static Val *run_http_req_c(Val *opts, cstr caller) {
       "    if '\\r' in loc or '\\n' in loc: raise urllib.error.URLError('disallowed redirect scheme')\n"
       "    nxt=urllib.parse.urljoin(cur_u,loc)\n"
       "    if not nxt.lower().startswith(('http://','https://')): raise urllib.error.URLError('disallowed redirect scheme')\n"
+      "    p1,p2=urllib.parse.urlsplit(cur_u),urllib.parse.urlsplit(nxt)\n"
+      "    o1=(p1.scheme.lower(),(p1.hostname or '').lower(),p1.port or (443 if p1.scheme.lower()=='https' else 80))\n"
+      "    o2=(p2.scheme.lower(),(p2.hostname or '').lower(),p2.port or (443 if p2.scheme.lower()=='https' else 80))\n"
+      "    if o1!=o2:\n"
+      "      cur_h={k:v for k,v in cur_h.items() if k.lower() not in ('authorization','cookie','proxy-authorization')}\n"
       "    cur_u=nxt; hop+=1\n"
       "    if st==303:\n"
       "      if cur_m not in ('GET','HEAD'): cur_m='GET'\n"
@@ -40383,7 +42104,7 @@ static Val *run_http_req_c(Val *opts, cstr caller) {
       "  print(st)\n"
       "  break\n";
     char *argv[] = {
-      "python3", "-W", "ignore", "-c", (char *)py, (char *)url, (char *)method,
+      "python3", "-I", "-W", "ignore", "-c", (char *)py, (char *)url, (char *)method,
       hjson, has_body ? "1" : "0", in_file, body_file, tobuf, want_hdrs ? hdr_file : "", NULL
     };
     out = run_argv(argv, NULL, 0, &rc, NULL);
@@ -40395,7 +42116,7 @@ static Val *run_http_req_c(Val *opts, cstr caller) {
   } else {
     char *cur_url = xstrdup(url);
     cstr cur_m = method;
-    int cur_hb = has_body, hop = 0;
+    int cur_hb = has_body, hop = 0, strip_auth = 0;
     for (;;) {
       uz max_args = 18 + (hdrs ? ML(hdrs) : 0);
       char **argv = (char **)calloc(max_args, sizeof(char *));
@@ -40413,6 +42134,7 @@ static Val *run_http_req_c(Val *opts, cstr caller) {
       }
       if (hdrs) {
         FOR(i, ML(hdrs)) {
+          if (strip_auth && is_sensitive_http_hdr_c(MK(hdrs, i))) continue;
           SB(hs); sb_s(&hs, "--header="); sb_s(&hs, MK(hdrs, i)); sb_s(&hs, ": "); sb_s(&hs, MV(hdrs, i)->u.str.s);
           allocs[nc++] = sb_take(&hs); argv[ac++] = allocs[nc - 1];
         }
@@ -40454,6 +42176,7 @@ static Val *run_http_req_c(Val *opts, cstr caller) {
         char *nxt = resolve_http_redir_c(cur_url, loc);
         free(loc);
         if (!nxt) { free(out); out = xstrdup("disallowed redirect scheme"); rc = 1; break; }
+        if (!same_http_origin_c(cur_url, nxt)) strip_auth = 1;
         free(cur_url); cur_url = nxt; hop++;
         if (status_code == 303) {
           if (!STREQ(cur_m, "GET") && !STREQ(cur_m, "HEAD")) cur_m = "GET";
@@ -42496,7 +44219,7 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
         "  if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in FNS and not n.keywords: return FNS[n.func.id](*[ev(a) for a in n.args])\n"
         "  raise ValueError('unsupported math expression')\n"
         "print('{:.12g}'.format(ev(ast.parse(sys.argv[1].replace('^', '**'), mode='eval'))))\n";
-      char *argv[] = { "python3", "-W", "ignore", "-c", (char *)py_math, A0S, NULL };
+      char *argv[] = { "python3", "-I", "-W", "ignore", "-c", (char *)py_math, A0S, NULL };
       out = run_argv(argv, NULL, 0, &rc, NULL);
     } else if (STREQ(CAP_MATH, "bc")) {
       SB(in);
@@ -42565,7 +44288,7 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
         "  else:\n"
         "    raise TypeError('cannot index non-container')\n"
         "print(obj if isinstance(obj, str) else json.dumps(obj))\n";
-      char *argv[] = { "python3", "-W", "ignore", "-c", (char *)py_jq, A0S, A1S, NULL };
+      char *argv[] = { "python3", "-I", "-W", "ignore", "-c", (char *)py_jq, A0S, A1S, NULL };
       out = run_argv(argv, NULL, 0, &rc, NULL);
     }
     strip_trailing_nl(out);
@@ -42597,7 +44320,7 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
       if (st && st->u.i >= 400) RERR("http/get: HTTP %lld", st->u.i);
       return mget(r, "body", &f);
     } else {
-      char *argv[] = { "python3", "-W", "ignore", "-c", (char *)PY_HTTP_SIMPLE, A0S, NULL };
+      char *argv[] = { "python3", "-I", "-W", "ignore", "-c", (char *)PY_HTTP_SIMPLE, A0S, NULL };
       out = run_argv(argv, NULL, 0, &rc, &olen);
     }
     if (rc != 0) { strip_trailing_nl(out); Val *e = rerr("http/get: %s", out); free(out); return e; }
@@ -42631,7 +44354,7 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
       if (st && st->u.i >= 400) RERR("http/post: HTTP %lld", st->u.i);
       return mget(r, "body", &f);
     } else {
-      char *argv[] = { "python3", "-W", "ignore", "-c", (char *)PY_HTTP_SIMPLE, A0S, A1S, (char *)ct, NULL };
+      char *argv[] = { "python3", "-I", "-W", "ignore", "-c", (char *)PY_HTTP_SIMPLE, A0S, A1S, (char *)ct, NULL };
       out = run_argv(argv, NULL, 0, &rc, &olen);
     }
     if (rc != 0) { strip_trailing_nl(out); Val *e = rerr("http/post: %s", out); free(out); return e; }
@@ -43674,6 +45397,97 @@ static int hex_nib_c(u8 c) {
   if (c >= 'a' && c <= 'f') return (int)(c - 'a' + 10);
   if (c >= 'A' && c <= 'F') return (int)(c - 'A' + 10);
   return -1;
+}
+
+/* ---- Extensible Command Resolver (base/cmd > ext/cmd > ~/.shimu/cmd) ---- */
+static int valid_cmd_name_c(cstr s, uz n) {
+  if (!s || n == 0 || n > 32) return 0;
+  if (!(s[0] >= 'a' && s[0] <= 'z')) return 0;
+  for (uz i = 1; i < n; i++) {
+    char c = s[i];
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) return 0;
+  }
+  return 1;
+}
+
+static int cmd_search_dirs_c(char dirs[3][PATH_MAX + 64], cstr origins[3]) {
+  char hbuf[PATH_MAX];
+  int nd = 0;
+  compute_sys_home_c(hbuf, sizeof(hbuf));
+  snprintf(dirs[nd], PATH_MAX + 64, "%s/base/cmd", hbuf);
+  origins[nd++] = "base";
+  snprintf(dirs[nd], PATH_MAX + 64, "%s/ext/cmd", hbuf);
+  origins[nd++] = "ext";
+  cstr uh = getenv("HOME");
+  if (!uh || !*uh) uh = getenv("USERPROFILE");
+  if (uh && *uh) {
+    uz ul = strlen(uh);
+    while (ul > 1 && (uh[ul - 1] == '/' || uh[ul - 1] == '\\')) ul--;
+    snprintf(dirs[nd], PATH_MAX + 64, "%.*s/.shimu/cmd", (int)ul, uh);
+    origins[nd++] = "user";
+  }
+  return nd;
+}
+
+static int resolve_cmd_c(cstr name, uz nlen, char *out_path, uz out_sz, cstr *out_origin, int check_fs_root) {
+  if (!valid_cmd_name_c(name, nlen)) return 0;
+  char dirs[3][PATH_MAX + 64];
+  cstr origins[3];
+  int nd = cmd_search_dirs_c(dirs, origins);
+  for (int i = 0; i < nd; i++) {
+    char cand[PATH_MAX + 128];
+    struct stat st;
+    snprintf(cand, sizeof(cand), "%s/%.*s.shimu", dirs[i], (int)nlen, name);
+    if (check_fs_root && g_fs_root) {
+      if (!require_fs_root_c(cand, 1)) {
+        g_err = 0; if (g_err_msg) g_err_msg[0] = '\0'; g_err_trace_len = 0;
+        continue;
+      }
+    }
+    if (stat(cand, &st) == 0 && S_ISREG(st.st_mode)) {
+      snprintf(out_path, out_sz, "%s", cand);
+      if (out_origin) *out_origin = origins[i];
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static void read_cmd_desc_c(cstr path, char *out, uz out_sz) {
+  if (!out || out_sz == 0) return;
+  out[0] = '\0';
+  FILE *f = fopen(path, "rb");
+  if (!f) return;
+  char line[512];
+  for (int ln = 0; ln < 8 && fgets(line, sizeof(line), f); ln++) {
+    char *p = line;
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p != ';' && *p != '#') continue;
+    p++;
+    while (*p == ' ' || *p == '\t') p++;
+    if (strncmp(p, "desc:", 5) == 0) {
+      p += 5;
+      while (*p == ' ' || *p == '\t') p++;
+      uz len = strlen(p);
+      while (len > 0 && (p[len - 1] == '\n' || p[len - 1] == '\r' || p[len - 1] == ' ' || p[len - 1] == '\t')) len--;
+      if (len >= out_sz) len = out_sz - 1;
+      memcpy(out, p, len);
+      out[len] = '\0';
+      break;
+    }
+  }
+  fclose(f);
+}
+
+static int cmp_cmd_map_ptr_c(const void *a, const void *b) {
+  Val *va = *(Val *const *)a;
+  Val *vb = *(Val *const *)b;
+  int fa = 0, fb = 0;
+  Val *na = mget(va, "name", &fa);
+  Val *nb = mget(vb, "name", &fb);
+  cstr sa = (fa && na->type == T_STR) ? SS(na) : "";
+  cstr sb = (fb && nb->type == T_STR) ? SS(nb) : "";
+  return strcmp(sa, sb);
 }
 
 /* ---- Native C99 FIPS 180-4 SHA-256 & RFC 2104 HMAC-SHA256 ---- */
@@ -44995,6 +46809,69 @@ static Val *call_builtin_codecs(cstr name, Val **args, uz argc, Env *env) {
       p = colon + 1;
     }
     return V_NIL;
+  }
+  FN("cmd/resolve") {
+    REQ_CAP1("fs-read", T_STR);
+    char pbuf[PATH_MAX + 128];
+    cstr origin = NULL;
+    if (!resolve_cmd_c(A0S, A0SL, pbuf, sizeof(pbuf), &origin, 1)) return V_NIL;
+    Val *m = mkm();
+    mput(m, "name", mk_str_n(A0S, A0SL));
+    mputs(m, "path", pbuf);
+    mputs(m, "origin", origin);
+    return m;
+  }
+  FN("cmd/list") {
+    if (!check_argc(name, argc, 0, 0) || !require_cap("fs-read")) return V_NIL;
+    char dirs[3][PATH_MAX + 64];
+    cstr origins[3];
+    int nd = cmd_search_dirs_c(dirs, origins);
+    Val *out = mkl();
+    Val *seen = mkm();
+    uz vm_cl = g_val_roots_len;
+    gc_vroot_push(out);
+    gc_vroot_push(seen);
+    for (int i = 0; i < nd; i++) {
+      DIR *d = opendir(dirs[i]);
+      if (!d) continue;
+      struct dirent *de;
+      while ((de = readdir(d)) != NULL) {
+        cstr fnm = de->d_name;
+        uz fl = strlen(fnm);
+        if (fl <= 6 || strcmp(fnm + fl - 6, ".shimu") != 0) continue;
+        uz stem_len = fl - 6;
+        if (!valid_cmd_name_c(fnm, stem_len)) continue;
+        char stem[40];
+        memcpy(stem, fnm, stem_len);
+        stem[stem_len] = '\0';
+        int already = 0;
+        mget(seen, stem, &already);
+        if (already) continue;
+        char full[PATH_MAX + 128];
+        struct stat st;
+        snprintf(full, sizeof(full), "%s/%s", dirs[i], fnm);
+        if (g_fs_root) {
+          if (!require_fs_root_c(full, 1)) {
+            g_err = 0; if (g_err_msg) g_err_msg[0] = '\0'; g_err_trace_len = 0;
+            continue;
+          }
+        }
+        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        mput(seen, stem, V_TRUE);
+        char desc[512];
+        read_cmd_desc_c(full, desc, sizeof(desc));
+        Val *rec = mkm();
+        mputs(rec, "name", stem);
+        mputs(rec, "path", full);
+        mputs(rec, "origin", origins[i]);
+        mputs(rec, "desc", desc);
+        lpush(out, rec);
+      }
+      closedir(d);
+    }
+    if (LL(out) > 1) qsort(out->u.list.items, LL(out), sizeof(Val *), cmp_cmd_map_ptr_c);
+    g_val_roots_len = vm_cl;
+    return out;
   }
 
   return V_UNHANDLED;
@@ -47744,15 +49621,157 @@ static Val *call_builtin_batch5(cstr name, Val **args, uz argc, Env *env) {
 static char *g_lock_stack[LOCK_STACK_MAX];
 static int g_lock_sp = 0;
 static int g_lock_atexit_reg = 0;
+
+static void lock_unlink_dir_c(cstr lp) {
+  if (!lp || !*lp) return;
+  SB(ob); sb_s(&ob, lp); sb_s(&ob, "/owner");
+  unlink(ob.data);
+  free(ob.data);
+  rmdir(lp);
+}
+
 static void lock_cleanup_c(void) {
   while (g_lock_sp > 0) {
     g_lock_sp--;
     if (g_lock_stack[g_lock_sp]) {
-      rmdir(g_lock_stack[g_lock_sp]);
+      lock_unlink_dir_c(g_lock_stack[g_lock_sp]);
       free(g_lock_stack[g_lock_sp]);
       g_lock_stack[g_lock_sp] = NULL;
     }
   }
+}
+
+static void lock_read_boot_id_c(char *buf, uz sz) {
+  buf[0] = '\0';
+  FILE *f = fopen("/proc/sys/kernel/random/boot_id", "rb");
+  if (!f) return;
+  if (fgets(buf, (int)sz, f)) {
+    uz l = strlen(buf);
+    while (l > 0 && (buf[l - 1] == '\n' || buf[l - 1] == '\r' || buf[l - 1] == ' ')) l--;
+    buf[l] = '\0';
+  }
+  fclose(f);
+}
+
+static int lock_read_proc_stat_c(i64 pid, char *state_out, i64 *start_out) {
+  *state_out = '\0'; *start_out = 0;
+  if (pid <= 0) return 0;
+  char pbuf[64];
+  snprintf(pbuf, sizeof(pbuf), "/proc/%lld/stat", (long long)pid);
+  FILE *f = fopen(pbuf, "rb");
+  if (!f) return 0;
+  char line[1024];
+  uz n = fread(line, 1, sizeof(line) - 1, f);
+  fclose(f);
+  line[n] = '\0';
+  char *rp = strrchr(line, ')');
+  if (!rp || rp[1] != ' ' || !rp[2]) return 0;
+  *state_out = rp[2];
+  /* Field 3 is state (rp+2); field 22 is starttime (skip 19 spaces after rp+2) */
+  char *p = rp + 2;
+  int field = 3;
+  while (*p && field < 22) {
+    while (*p && *p != ' ') p++;
+    while (*p == ' ') p++;
+    field++;
+  }
+  if (field == 22 && *p >= '0' && *p <= '9') {
+    i64 v = 0;
+    while (*p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); p++; }
+    *start_out = v;
+  }
+  return 1;
+}
+
+static void lock_write_owner_c(cstr lp) {
+  char bid[96]; lock_read_boot_id_c(bid, sizeof(bid));
+  char stc = '\0'; i64 stt = 0;
+  (void)lock_read_proc_stat_c((i64)getpid(), &stc, &stt);
+  SB(ob); sb_s(&ob, lp); sb_s(&ob, "/owner");
+  int fd = open(ob.data, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd >= 0) {
+    char info[192];
+    int ilen = snprintf(info, sizeof(info), "%lld %s %lld\n",
+                        (long long)getpid(), bid[0] ? bid : "-", (long long)stt);
+    if (ilen > 0) {
+      ssize_t wr = write(fd, info, (uz)ilen);
+      (void)wr;
+    }
+    close(fd);
+  }
+  free(ob.data);
+}
+
+static int lock_try_reclaim_stale_c(cstr lp) {
+  /* Serialize stale check + reclaim under a sibling meta-lock so two concurrent
+   * waiters can never race and rename a freshly re-acquired live lock. */
+  SB(mb); sb_s(&mb, lp); sb_s(&mb, ".reclaim.lock");
+  if (mkdir(mb.data, 0700) != 0) {
+    struct stat mst;
+    if (lstat(mb.data, &mst) == 0 && S_ISDIR(mst.st_mode) && (time(NULL) - mst.st_mtime) >= 5) {
+      (void)rmdir(mb.data);
+    }
+    free(mb.data);
+    return 0;
+  }
+  int reclaimed = 0;
+  SB(ob); sb_s(&ob, lp); sb_s(&ob, "/owner");
+  FILE *f = fopen(ob.data, "rb");
+  if (f) {
+    int dead = 0;
+    int parsed = 0;
+    char line[256];
+    line[0] = '\0';
+    if (fgets(line, sizeof(line), f)) {
+      long long opid = 0, ost = 0;
+      char obid[96]; obid[0] = '\0';
+      if (sscanf(line, "%lld %95s %lld", &opid, obid, &ost) >= 1 && opid > 0) {
+        parsed = 1;
+        char cbid[96]; lock_read_boot_id_c(cbid, sizeof(cbid));
+        if (obid[0] && !STREQ(obid, "-") && cbid[0] && !STREQ(obid, cbid)) {
+          dead = 1;
+        } else if (kill((pid_t)opid, 0) != 0 && errno == ESRCH) {
+          dead = 1;
+        } else if (ost > 0) {
+          char stc = '\0'; i64 cur_st = 0;
+          if (lock_read_proc_stat_c((i64)opid, &stc, &cur_st)) {
+            if (stc == 'Z' || (cur_st > 0 && cur_st != ost)) dead = 1;
+          }
+        }
+      }
+    }
+    fclose(f);
+    if (!parsed) {
+      /* Crash mid-write left empty/corrupt owner file: reclaim if >= 2s old */
+      struct stat ost_st;
+      if (lstat(ob.data, &ost_st) == 0 && (time(NULL) - ost_st.st_mtime) >= 2) {
+        dead = 1;
+      }
+    }
+    free(ob.data);
+    if (dead) {
+      char rbuf[64];
+      snprintf(rbuf, sizeof(rbuf), ".reclaim.%lld.%lld", (long long)getpid(), (long long)mono_now_ms());
+      SB(rb); sb_s(&rb, lp); sb_s(&rb, rbuf);
+      if (rename(lp, rb.data) == 0) {
+        lock_unlink_dir_c(rb.data);
+        reclaimed = 1;
+      }
+      free(rb.data);
+    }
+  } else {
+    /* Owner killed between mkdir() and owner-file creation: safe rmdir only if empty & >= 2s old */
+    struct stat st;
+    if (lstat(lp, &st) == 0 && S_ISDIR(st.st_mode)) {
+      time_t nowt = time(NULL);
+      if (nowt - st.st_mtime >= 2) {
+        if (rmdir(lp) == 0) reclaimed = 1;
+      }
+    }
+  }
+  (void)rmdir(mb.data);
+  free(mb.data);
+  return reclaimed;
 }
 
 static int parse_octal_mode_c(cstr s, uz len, i64 *out) {
@@ -47883,11 +49902,13 @@ static Val *call_builtin_os(cstr name, Val **args, uz argc, Env *env) {
       if (g_sig_any) { dispatch_pending_signals_c(env); CHK_ERR(); }
       if (mkdir(A0S, 0700) == 0) { got = 1; break; }
       if (errno != EEXIST) RERR("fs/with-lock: cannot create lock '%s'", A0S);
+      if (lock_try_reclaim_stale_c(A0S)) continue;
       if (mono_now_ms() - t0 >= timeout_ms) break;
       struct timespec slp; slp.tv_sec = 0; slp.tv_nsec = 20000000L;
       nanosleep(&slp, NULL);
     }
     if (!got) RERR("fs/with-lock: timeout acquiring lock '%s'", A0S);
+    lock_write_owner_c(A0S);
     if (!g_lock_atexit_reg) { atexit(lock_cleanup_c); g_lock_atexit_reg = 1; }
     char *lp = xstrdup(A0S);
     int pushed = 0;
@@ -47897,7 +49918,7 @@ static Val *call_builtin_os(cstr name, Val **args, uz argc, Env *env) {
       g_lock_sp--;
       g_lock_stack[g_lock_sp] = NULL;
     }
-    rmdir(lp);
+    lock_unlink_dir_c(lp);
     free(lp);
     CHK_ERR();
     return res;
@@ -50439,9 +52460,16 @@ static Val *call_builtin_ui(cstr name, Val **args, uz argc, Env *env) {
     if (STREQ(CAP_OS, "macos") && cmd_exists("open")) {
       char *av[] = {"open", "--", tcopy, NULL};
       out = run_argv(av, NULL, 0, &rc, NULL);
-    } else if (STREQ(CAP_OS, "windows") && cmd_exists("cmd.exe")) {
-      char *av[] = {"cmd.exe", "/c", "start", "", tcopy, NULL};
-      out = run_argv(av, NULL, 0, &rc, NULL);
+    } else if (STREQ(CAP_OS, "windows")) {
+      if (cmd_exists("rundll32.exe")) {
+        char *av[] = {"rundll32.exe", "url.dll,FileProtocolHandler", tcopy, NULL};
+        out = run_argv(av, NULL, 0, &rc, NULL);
+      } else if (cmd_exists("explorer.exe")) {
+        char *av[] = {"explorer.exe", tcopy, NULL};
+        out = run_argv(av, NULL, 0, &rc, NULL);
+      } else {
+        free(tcopy); RERR("ui/open: no opener backend available");
+      }
     } else if (cmd_exists("xdg-open")) {
       char *av[] = {"xdg-open", tcopy, NULL};
       out = run_argv(av, NULL, 0, &rc, NULL);
@@ -50555,6 +52583,8 @@ static Val *do_mcp_serve_c(Val *tools, Val *opts, Env *env) {
     if (f && !expect_t("mcp/serve description", dv, T_STR)) return V_NIL;
     Val *sv = mget(tv, "schema", &f);
     if (f && !expect_t("mcp/serve schema", sv, T_MAP)) return V_NIL;
+    Val *av = mget(tv, "annotations", &f);
+    if (f && !expect_t("mcp/serve annotations", av, T_MAP)) return V_NIL;
   }
 
   /* Pre-build sorted tools/list JSON payload */
@@ -50587,6 +52617,15 @@ static Val *do_mcp_serve_c(Val *tools, Val *opts, Env *env) {
         return V_NIL;
       }
     }
+    char *ann_j = NULL;
+    Val *av = mget(tspec, "annotations", &f);
+    if (f) {
+      ann_j = val_to_json(av);
+      if (!ann_j) {
+        free(sch_j); free(sorted_keys); free(init_sb.data); free(list_sb.data);
+        return V_NIL;
+      }
+    }
     if (ti > 0) sb_c(&list_sb, ',');
     sb_s(&list_sb, "{\"name\":");
     sb_push_json_str(&list_sb, tk, strlen(tk));
@@ -50594,8 +52633,13 @@ static Val *do_mcp_serve_c(Val *tools, Val *opts, Env *env) {
     sb_push_json_str(&list_sb, desc, strlen(desc));
     sb_s(&list_sb, ",\"inputSchema\":");
     sb_s(&list_sb, sch_j ? sch_j : "{\"type\":\"object\",\"properties\":{}}");
+    if (ann_j) {
+      sb_s(&list_sb, ",\"annotations\":");
+      sb_s(&list_sb, ann_j);
+    }
     sb_c(&list_sb, '}');
     free(sch_j);
+    free(ann_j);
   }
   sb_s(&list_sb, "]}");
   free(sorted_keys);
@@ -51348,6 +53392,7 @@ static Val *call_builtin_net_c(cstr name, Val **args, uz argc, Env *env) {
       int yes = 1;
       (void)setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
       if (bind(s, ai->ai_addr, ai->ai_addrlen) == 0 && listen(s, 64) == 0) {
+        (void)fcntl(s, F_SETFD, FD_CLOEXEC);
         lfd = s; break;
       }
       close(s);
@@ -51415,8 +53460,17 @@ static Val *call_builtin_net_c(cstr name, Val **args, uz argc, Env *env) {
           }
           continue;
         }
+        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == ECONNABORTED || errno == EPROTO) {
+          continue;
+        }
+        if (errno == EMFILE || errno == ENFILE) {
+          struct timespec slp; slp.tv_sec = 0; slp.tv_nsec = 50000000L;
+          nanosleep(&slp, NULL);
+          continue;
+        }
         break;
       }
+      (void)fcntl(cfd, F_SETFD, FD_CLOEXEC);
       (void)net_set_nonblock_c(cfd);
       char rip[INET6_ADDRSTRLEN]; rip[0] = '\0';
       if (caddr.ss_family == AF_INET)
@@ -51543,28 +53597,364 @@ static void dispatch_pending_signals_c(Env *env) {
   g_sig_in_dispatch = 0;
 }
 
-/* ---- Streaming Interactive Child Handle Table ---- */
+/* ---- Streaming Interactive Child Handle Table & Capability IPC ---- */
 #define ASYNC_MAX_PROCS 32
 
 typedef struct {
   int active;
   int id;
   pid_t pid;
+  int inherit_tty;
   int in_fd;
   int out_fd;
   int in_closed;
   int eof;
+  int discard_to_nl;
   StrBuf rbuf;
+  int has_ipc;
+  int ipc_wfd;
+  int ipc_rfd;
+  int ipc_wclosed;
+  int ipc_eof;
+  int ipc_discard_to_nl;
+  StrBuf ipc_rbuf;
 } AsyncProc;
 
 static AsyncProc g_aprocs[ASYNC_MAX_PROCS];
 static int g_aproc_next_id = 1;
+
+static int g_ipc_flag_set = 0;
+static int g_ipc_avail = 0;
+static int g_ipc_rfd = -1;
+static int g_ipc_wfd = -1;
+static int g_ipc_eof = 0;
+static int g_ipc_discard_to_nl = 0;
+static StrBuf g_ipc_rbuf;
+static int g_ipc_rbuf_init = 0;
+
+static int parse_ipc_fd_num_c(cstr s, uz len, int *out) {
+  if (len == 0 || len > 4) return 0;
+  if (s[0] < '1' || s[0] > '9') return 0;
+  int v = 0;
+  for (uz k = 0; k < len; k++) {
+    if (s[k] < '0' || s[k] > '9') return 0;
+    v = v * 10 + (s[k] - '0');
+  }
+  if (v < 3 || v > 1024) return 0;
+  *out = v;
+  return 1;
+}
+
+static int set_ipc_fds_c(cstr spec) {
+  if (g_ipc_flag_set) {
+    fprintf(stderr, "shimu: duplicate --ipc-fds option\n");
+    return 0;
+  }
+  if (!spec || !*spec) {
+    fprintf(stderr, "shimu: --ipc-fds requires <rfd>,<wfd>\n");
+    return 0;
+  }
+  cstr comma = strchr(spec, ',');
+  if (!comma || strchr(comma + 1, ',') != NULL) {
+    fprintf(stderr, "shimu: --ipc-fds requires <rfd>,<wfd> with distinct fds in 3..1024\n");
+    return 0;
+  }
+  int rfd = -1, wfd = -1;
+  if (!parse_ipc_fd_num_c(spec, (uz)(comma - spec), &rfd) ||
+      !parse_ipc_fd_num_c(comma + 1, strlen(comma + 1), &wfd) ||
+      rfd == wfd) {
+    fprintf(stderr, "shimu: --ipc-fds requires <rfd>,<wfd> with distinct fds in 3..1024\n");
+    return 0;
+  }
+  struct stat rst, wst;
+  if (fstat(rfd, &rst) != 0 || !S_ISFIFO(rst.st_mode)) {
+    fprintf(stderr, "shimu: --ipc-fds: read fd %d is not an open pipe\n", rfd);
+    return 0;
+  }
+  if (fstat(wfd, &wst) != 0 || !S_ISFIFO(wst.st_mode)) {
+    fprintf(stderr, "shimu: --ipc-fds: write fd %d is not an open pipe\n", wfd);
+    return 0;
+  }
+  int rfl = fcntl(rfd, F_GETFL, 0);
+  if (rfl < 0 || (rfl & O_ACCMODE) == O_WRONLY) {
+    fprintf(stderr, "shimu: --ipc-fds: read fd %d is not readable\n", rfd);
+    return 0;
+  }
+  int wfl = fcntl(wfd, F_GETFL, 0);
+  if (wfl < 0 || (wfl & O_ACCMODE) == O_RDONLY) {
+    fprintf(stderr, "shimu: --ipc-fds: write fd %d is not writable\n", wfd);
+    return 0;
+  }
+  (void)fcntl(rfd, F_SETFD, FD_CLOEXEC);
+  (void)fcntl(wfd, F_SETFD, FD_CLOEXEC);
+  (void)fcntl(rfd, F_SETFL, rfl | O_NONBLOCK);
+  g_ipc_flag_set = 1;
+  g_ipc_avail = 1;
+  g_ipc_rfd = rfd;
+  g_ipc_wfd = wfd;
+  g_ipc_eof = 0;
+  g_ipc_discard_to_nl = 0;
+  if (!g_ipc_rbuf_init) {
+    sb_init(&g_ipc_rbuf);
+    g_ipc_rbuf_init = 1;
+  } else {
+    g_ipc_rbuf.len = 0;
+    g_ipc_rbuf.data[0] = '\0';
+  }
+  return 1;
+}
+
+static void async_close_all_fds_in_fork_c(void) {
+  for (int k = 0; k < ASYNC_MAX_PROCS; k++) {
+    if (!g_aprocs[k].active) continue;
+    if (g_aprocs[k].in_fd >= 0) { close(g_aprocs[k].in_fd); g_aprocs[k].in_fd = -1; }
+    if (g_aprocs[k].out_fd >= 0) { close(g_aprocs[k].out_fd); g_aprocs[k].out_fd = -1; }
+    if (g_aprocs[k].ipc_wfd >= 0) { close(g_aprocs[k].ipc_wfd); g_aprocs[k].ipc_wfd = -1; }
+    if (g_aprocs[k].ipc_rfd >= 0) { close(g_aprocs[k].ipc_rfd); g_aprocs[k].ipc_rfd = -1; }
+  }
+  if (g_ipc_rfd >= 0) { close(g_ipc_rfd); g_ipc_rfd = -1; }
+  if (g_ipc_wfd >= 0) { close(g_ipc_wfd); g_ipc_wfd = -1; }
+  g_ipc_avail = 0;
+}
+
+static int async_lift_fd_c(int *fdp, int cloexec) {
+  if (*fdp >= 0 && *fdp < 5) {
+    int nfd = fcntl(*fdp, F_DUPFD, 5);
+    if (nfd < 0) return -1;
+    if (cloexec) (void)fcntl(nfd, F_SETFD, FD_CLOEXEC);
+    close(*fdp);
+    *fdp = nfd;
+  } else if (*fdp >= 0 && cloexec) {
+    (void)fcntl(*fdp, F_SETFD, FD_CLOEXEC);
+  }
+  return 0;
+}
+
+static int async_has_sig_trap_c(void) {
+  for (int k = 0; k < 5; k++) {
+    if (g_sig_handlers[k] != NULL) return 1;
+  }
+  return 0;
+}
+
+static void async_close_extra_fds_in_child_c(int min_fd, int keep_fd) {
+  DIR *d = opendir("/proc/self/fd");
+  if (!d) d = opendir("/dev/fd");
+  if (d) {
+    int dfd = dirfd(d);
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+      cstr nm = de->d_name;
+      if (nm[0] < '0' || nm[0] > '9') continue;
+      char *end = NULL;
+      long v = strtol(nm, &end, 10);
+      if (!end || *end != '\0' || v < (long)min_fd || v > INT_MAX) continue;
+      int fd = (int)v;
+      if (fd == keep_fd || fd == dfd) continue;
+      close(fd);
+    }
+    closedir(d);
+    return;
+  }
+  long max_fd = sysconf(_SC_OPEN_MAX);
+  if (max_fd < 0 || max_fd > 4096) max_fd = 4096;
+  for (int fd = min_fd; fd < (int)max_fd; fd++) {
+    if (fd != keep_fd) close(fd);
+  }
+}
+
+static Val *async_make_line_val_c(const char *s, uz len) {
+  if (len == 0) return mk_str_n("", 0);
+  if (!memchr(s, '\0', len)) {
+    if (s[len - 1] == '\r') len--;
+    return mk_str_n(s, len);
+  }
+  SB(clean);
+  sb_push_text(&clean, s, len);
+  uz clen = clean.len;
+  if (clen > 0 && clean.data[clen - 1] == '\r') clen--;
+  Val *v = mk_str_n(clean.data, clen);
+  free(clean.data);
+  return v;
+}
+
+static void async_reset_rbuf_c(StrBuf *rbuf) {
+  free(rbuf->data);
+  sb_init(rbuf);
+}
+
+static Val *async_write_fd_c(cstr caller, int *fdp, cstr data, uz len, i64 to_ms,
+                             Env *env, AsyncProc *ap, int ap_id, int is_child_ipc) {
+  signal(SIGPIPE, SIG_IGN);
+  int old_fl = -1;
+  if (to_ms > 0 && *fdp >= 0) {
+    old_fl = fcntl(*fdp, F_GETFL, 0);
+    if (old_fl >= 0) (void)fcntl(*fdp, F_SETFL, old_fl | O_NONBLOCK);
+  }
+  i64 dl = to_ms > 0 ? (mono_now_ms() + to_ms) : 0;
+  uz off = 0;
+  int err_kind = 0;
+  int need_poll = (to_ms > 0);
+  while (off < len) {
+    if (g_sig_any) {
+      if (old_fl >= 0 && *fdp >= 0) (void)fcntl(*fdp, F_SETFL, old_fl);
+      dispatch_pending_signals_c(env);
+      CHK_ERR();
+      if (ap && (!ap->active || ap->id != ap_id))
+        RERR("%s: invalid or closed handle", caller);
+      if (is_child_ipc && (!g_ipc_avail || g_ipc_wfd < 0))
+        RERR("%s: IPC channel is not available", caller);
+      if (*fdp < 0) RERR("%s: write end closed", caller);
+      if (to_ms > 0 && old_fl >= 0) (void)fcntl(*fdp, F_SETFL, old_fl | O_NONBLOCK);
+    }
+    if (need_poll) {
+      int poll_to = -1;
+      if (to_ms > 0) {
+        i64 rem = dl - mono_now_ms();
+        if (rem <= 0) { err_kind = 2; break; }
+        poll_to = rem > INT_MAX ? INT_MAX : (int)rem;
+        if (async_has_sig_trap_c() && poll_to > 100) poll_to = 100;
+      } else if (async_has_sig_trap_c()) {
+        poll_to = 100;
+      }
+      if (g_sig_any) continue;
+      struct pollfd pfd;
+      pfd.fd = *fdp; pfd.events = POLLOUT; pfd.revents = 0;
+      int pr = poll(&pfd, 1, poll_to);
+      if (pr < 0) { if (errno == EINTR) continue; err_kind = 1; break; }
+      if (pr == 0) {
+        if (to_ms > 0 && mono_now_ms() >= dl) { err_kind = 2; break; }
+        continue;
+      }
+      if (to_ms == 0) need_poll = 0;
+    }
+    ssize_t w = write(*fdp, data + off, len - off);
+    if (w < 0) {
+      if (errno == EINTR) continue;
+      if (errno == EAGAIN || errno == EWOULDBLOCK) { need_poll = 1; continue; }
+      err_kind = 1; break;
+    }
+    if (w == 0) { err_kind = 1; break; }
+    off += (uz)w;
+  }
+  if (old_fl >= 0 && *fdp >= 0) (void)fcntl(*fdp, F_SETFL, old_fl);
+  if (err_kind == 2) RERR("%s: timed out after %lldms", caller, (long long)to_ms);
+  if (err_kind == 1) RERR("%s: write failed", caller);
+  return V_TRUE;
+}
+
+static Val *async_read_line_fd_c(cstr caller, int *fdp, int *eofp, int *discard_p, StrBuf *rbuf,
+                                 i64 to_ms, Env *env, AsyncProc *ap, int ap_id,
+                                 int is_child_ipc) {
+  i64 dl = to_ms > 0 ? (mono_now_ms() + to_ms) : 0;
+  char buf[4096];
+  for (;;) {
+    if (g_sig_any) {
+      dispatch_pending_signals_c(env);
+      CHK_ERR();
+      if (ap && (!ap->active || ap->id != ap_id))
+        RERR("%s: invalid or closed handle", caller);
+      if (is_child_ipc && (!g_ipc_avail || g_ipc_rfd < 0))
+        RERR("%s: IPC channel is not available", caller);
+    }
+    if (*discard_p) {
+      if (rbuf->len > 0) {
+        char *nl = (char *)memchr(rbuf->data, '\n', rbuf->len);
+        if (nl) {
+          uz rem_len = rbuf->len - (uz)(nl - rbuf->data) - 1;
+          if (rem_len > 0) memmove(rbuf->data, nl + 1, rem_len);
+          rbuf->len = rem_len;
+          rbuf->data[rem_len] = '\0';
+          *discard_p = 0;
+          continue;
+        }
+        async_reset_rbuf_c(rbuf);
+      }
+      if (*eofp) {
+        *discard_p = 0;
+        return V_NIL;
+      }
+    } else {
+      char *nl = rbuf->len > 0 ? (char *)memchr(rbuf->data, '\n', rbuf->len) : NULL;
+      if (nl) {
+        uz llen = (uz)(nl - rbuf->data);
+        uz rem_len = rbuf->len - (llen + 1);
+        if (llen > 4194304) {
+          if (rem_len > 0) memmove(rbuf->data, rbuf->data + llen + 1, rem_len);
+          rbuf->len = rem_len;
+          rbuf->data[rem_len] = '\0';
+          if (rem_len == 0 && rbuf->cap > 65536) async_reset_rbuf_c(rbuf);
+          RERR("%s: line exceeded 4 MiB limit", caller);
+        }
+        Val *res = async_make_line_val_c(rbuf->data, llen);
+        if (rem_len > 0) memmove(rbuf->data, rbuf->data + llen + 1, rem_len);
+        rbuf->len = rem_len;
+        rbuf->data[rem_len] = '\0';
+        return res;
+      }
+      if (rbuf->len > 4194304) {
+        async_reset_rbuf_c(rbuf);
+        *discard_p = 1;
+        RERR("%s: line exceeded 4 MiB limit", caller);
+      }
+      if (*eofp) {
+        if (rbuf->len > 0) {
+          Val *res = async_make_line_val_c(rbuf->data, rbuf->len);
+          rbuf->len = 0; rbuf->data[0] = '\0';
+          return res;
+        }
+        return V_NIL;
+      }
+    }
+    int poll_to = -1;
+    if (to_ms > 0) {
+      i64 rem = dl - mono_now_ms();
+      if (rem <= 0) RERR("%s: timeout", caller);
+      poll_to = (int)(rem > 300000 ? 300000 : rem);
+      if (async_has_sig_trap_c() && poll_to > 100) poll_to = 100;
+    } else if (async_has_sig_trap_c()) {
+      poll_to = 100;
+    }
+    if (g_sig_any) continue;
+    struct pollfd pfd; pfd.fd = *fdp; pfd.events = POLLIN; pfd.revents = 0;
+    int pr = poll(&pfd, 1, poll_to);
+    if (pr < 0) { if (errno == EINTR) continue; *eofp = 1; continue; }
+    if (pr == 0) {
+      if (to_ms > 0 && mono_now_ms() >= dl) RERR("%s: timeout", caller);
+      continue;
+    }
+    ssize_t r = read(*fdp, buf, sizeof(buf));
+    if (r < 0) {
+      if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+      *eofp = 1;
+    } else if (r == 0) {
+      *eofp = 1;
+    } else if (*discard_p) {
+      char *nl = (char *)memchr(buf, '\n', (uz)r);
+      if (nl) {
+        uz tail = (uz)r - (uz)(nl - buf) - 1;
+        if (tail > 0) sb_n(rbuf, nl + 1, tail);
+        *discard_p = 0;
+      }
+    } else {
+      sb_n(rbuf, buf, (uz)r);
+      char *nl = (char *)memchr(rbuf->data, '\n', rbuf->len);
+      if (!nl && rbuf->len > 4194304) {
+        async_reset_rbuf_c(rbuf);
+        *discard_p = 1;
+        RERR("%s: line exceeded 4 MiB limit", caller);
+      }
+    }
+  }
+}
 
 static void async_cleanup_c(void) {
   for (int k = 0; k < ASYNC_MAX_PROCS; k++) {
     if (!g_aprocs[k].active) continue;
     if (g_aprocs[k].in_fd >= 0) { close(g_aprocs[k].in_fd); g_aprocs[k].in_fd = -1; }
     if (g_aprocs[k].out_fd >= 0) { close(g_aprocs[k].out_fd); g_aprocs[k].out_fd = -1; }
+    if (g_aprocs[k].ipc_wfd >= 0) { close(g_aprocs[k].ipc_wfd); g_aprocs[k].ipc_wfd = -1; }
+    if (g_aprocs[k].ipc_rfd >= 0) { close(g_aprocs[k].ipc_rfd); g_aprocs[k].ipc_rfd = -1; }
     if (g_aprocs[k].pid > 0) {
       int st = 0;
       if (waitpid(g_aprocs[k].pid, &st, WNOHANG) == 0) {
@@ -51575,7 +53965,17 @@ static void async_cleanup_c(void) {
     }
     free(g_aprocs[k].rbuf.data);
     g_aprocs[k].rbuf.data = NULL;
+    free(g_aprocs[k].ipc_rbuf.data);
+    g_aprocs[k].ipc_rbuf.data = NULL;
     g_aprocs[k].active = 0;
+  }
+  if (g_ipc_rfd >= 0) { close(g_ipc_rfd); g_ipc_rfd = -1; }
+  if (g_ipc_wfd >= 0) { close(g_ipc_wfd); g_ipc_wfd = -1; }
+  g_ipc_avail = 0;
+  if (g_ipc_rbuf_init) {
+    free(g_ipc_rbuf.data);
+    g_ipc_rbuf.data = NULL;
+    g_ipc_rbuf_init = 0;
   }
 }
 
@@ -51906,6 +54306,7 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
         if (pid == 0) {
           (void)setpgid(0, 0);
           async_reset_child_signals_c();
+          async_close_all_fds_in_fork_c();
           for (uz j = 0; j < cap_slots; j++) {
             if (slots[j].active && slots[j].out_fd >= 0) close(slots[j].out_fd);
           }
@@ -52117,12 +54518,7 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
           for (uz j = 0; j < cap_slots; j++) {
             if (slots[j].active && slots[j].out_fd >= 0) close(slots[j].out_fd);
           }
-          for (int k = 0; k < ASYNC_MAX_PROCS; k++) {
-            if (g_aprocs[k].active) {
-              if (g_aprocs[k].in_fd >= 0) close(g_aprocs[k].in_fd);
-              if (g_aprocs[k].out_fd >= 0) close(g_aprocs[k].out_fd);
-            }
-          }
+          async_close_all_fds_in_fork_c();
           close(op[0]);
           mcp_clear_err_c();
           Val *res = run_http_req_c(rmaps[ri], "http/parallel");
@@ -52223,6 +54619,9 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
 
     cstr cwd = NULL;
     int merge_err = 0;
+    int has_stderr = 0;
+    int inherit_tty = 0;
+    int want_ipc = 0;
     Val *env_map = NULL;
     if (argc == 2) {
       if (args[1]->type != T_MAP) { free(argv); RERR("proc/spawn opts: type mismatch (expected map)"); }
@@ -52241,7 +54640,21 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
         if (sv->type != T_STR || (!STREQ(SS(sv), "null") && !STREQ(SS(sv), "merge"))) {
           free(argv); RERR("proc/spawn: stderr must be \"null\" or \"merge\"");
         }
+        has_stderr = 1;
         merge_err = STREQ(SS(sv), "merge");
+      }
+      Val *itv = mget(args[1], "inherit_tty", &f);
+      if (f) {
+        if (!expect_t("proc/spawn inherit_tty", itv, T_BOOL)) { free(argv); return V_NIL; }
+        inherit_tty = itv->u.b ? 1 : 0;
+      }
+      Val *ipv = mget(args[1], "ipc", &f);
+      if (f) {
+        if (!expect_t("proc/spawn ipc", ipv, T_BOOL)) { free(argv); return V_NIL; }
+        want_ipc = ipv->u.b ? 1 : 0;
+      }
+      if (inherit_tty && has_stderr) {
+        free(argv); RERR("proc/spawn: inherit_tty and stderr are mutually exclusive");
       }
       Val *ev = mget(args[1], "env", &f);
       if (f) {
@@ -52266,31 +54679,77 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
     }
     if (slot_idx < 0) { free(argv); RERR("proc/spawn: maximum open handles exceeded (limit: 32)"); }
 
-    int ip[2], op[2], ep[2];
-    if (pipe(ip) != 0) { free(argv); RERR("proc/spawn: pipe failed"); }
-    if (pipe(op) != 0) { close(ip[0]); close(ip[1]); free(argv); RERR("proc/spawn: pipe failed"); }
-    if (pipe(ep) != 0) { close(ip[0]); close(ip[1]); close(op[0]); close(op[1]); free(argv); RERR("proc/spawn: pipe failed"); }
+    int ip[2] = { -1, -1 }, op[2] = { -1, -1 }, ep[2] = { -1, -1 };
+    int ipc_p2c[2] = { -1, -1 }, ipc_c2p[2] = { -1, -1 };
+    int pipe_ok = 1;
+    if (!inherit_tty) {
+      if (pipe(ip) != 0) pipe_ok = 0;
+      if (pipe_ok && pipe(op) != 0) pipe_ok = 0;
+    }
+    if (pipe_ok && pipe(ep) != 0) pipe_ok = 0;
+    if (pipe_ok && want_ipc) {
+      if (pipe(ipc_p2c) != 0) pipe_ok = 0;
+      if (pipe_ok && pipe(ipc_c2p) != 0) pipe_ok = 0;
+    }
+    if (!pipe_ok) {
+      if (ip[0] >= 0) { close(ip[0]); close(ip[1]); }
+      if (op[0] >= 0) { close(op[0]); close(op[1]); }
+      if (ep[0] >= 0) { close(ep[0]); close(ep[1]); }
+      if (ipc_p2c[0] >= 0) { close(ipc_p2c[0]); close(ipc_p2c[1]); }
+      if (ipc_c2p[0] >= 0) { close(ipc_c2p[0]); close(ipc_c2p[1]); }
+      free(argv); RERR("proc/spawn: pipe failed");
+    }
     (void)fcntl(ep[1], F_SETFD, FD_CLOEXEC);
 
     pid_t pid = fork();
     if (pid < 0) {
-      close(ip[0]); close(ip[1]); close(op[0]); close(op[1]); close(ep[0]); close(ep[1]);
+      if (ip[0] >= 0) { close(ip[0]); close(ip[1]); }
+      if (op[0] >= 0) { close(op[0]); close(op[1]); }
+      close(ep[0]); close(ep[1]);
+      if (ipc_p2c[0] >= 0) { close(ipc_p2c[0]); close(ipc_p2c[1]); }
+      if (ipc_c2p[0] >= 0) { close(ipc_c2p[0]); close(ipc_c2p[1]); }
       free(argv); RERR("proc/spawn: fork failed");
     }
     if (pid == 0) {
       async_reset_child_signals_c();
-      close(ip[1]); close(op[0]); close(ep[0]);
-      dup2(ip[0], STDIN_FILENO);
-      dup2(op[1], STDOUT_FILENO);
-      if (merge_err) {
-        dup2(op[1], STDERR_FILENO);
-      } else {
-        int dn = open("/dev/null", O_WRONLY);
-        if (dn >= 0) { dup2(dn, STDERR_FILENO); close(dn); }
+      async_close_all_fds_in_fork_c();
+      close(ep[0]);
+      if (!inherit_tty) { close(ip[1]); close(op[0]); }
+      if (want_ipc) { close(ipc_p2c[1]); close(ipc_c2p[0]); }
+      int c_ep = ep[1];
+      int c_in = inherit_tty ? -1 : ip[0];
+      int c_out = inherit_tty ? -1 : op[1];
+      int c_rfd = want_ipc ? ipc_p2c[0] : -1;
+      int c_wfd = want_ipc ? ipc_c2p[1] : -1;
+      if (async_lift_fd_c(&c_ep, 1) != 0 ||
+          (!inherit_tty && (async_lift_fd_c(&c_in, 0) != 0 || async_lift_fd_c(&c_out, 0) != 0)) ||
+          (want_ipc && (async_lift_fd_c(&c_rfd, 0) != 0 || async_lift_fd_c(&c_wfd, 0) != 0))) {
+        int e = errno; ssize_t wr_ign = write(c_ep, &e, sizeof(e)); (void)wr_ign; _exit(127);
       }
-      close(ip[0]); close(op[1]);
+      if (!inherit_tty) {
+        dup2(c_in, STDIN_FILENO);
+        dup2(c_out, STDOUT_FILENO);
+        if (merge_err) {
+          dup2(c_out, STDERR_FILENO);
+        } else {
+          int dn = open("/dev/null", O_WRONLY);
+          if (dn >= 0) {
+            if (dn != STDERR_FILENO) { dup2(dn, STDERR_FILENO); close(dn); }
+          }
+        }
+        close(c_in); close(c_out);
+      }
+      if (want_ipc) {
+        if (dup2(c_rfd, 3) < 0 || dup2(c_wfd, 4) < 0) {
+          int e = errno; ssize_t wr_ign = write(c_ep, &e, sizeof(e)); (void)wr_ign; _exit(127);
+        }
+        (void)fcntl(3, F_SETFD, 0);
+        (void)fcntl(4, F_SETFD, 0);
+        close(c_rfd); close(c_wfd);
+      }
+      async_close_extra_fds_in_child_c(want_ipc ? 5 : 3, c_ep);
       if (cwd && chdir(cwd) != 0) {
-        int e = errno; ssize_t wr_ign = write(ep[1], &e, sizeof(e)); (void)wr_ign; _exit(127);
+        int e = errno; ssize_t wr_ign = write(c_ep, &e, sizeof(e)); (void)wr_ign; _exit(127);
       }
       if (env_map) {
         for (uz ei = 0; ei < ML(env_map); ei++) {
@@ -52300,16 +54759,19 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
       }
       execvp(argv[0], argv);
       int e = errno;
-      ssize_t wr_ign = write(ep[1], &e, sizeof(e)); (void)wr_ign;
+      ssize_t wr_ign = write(c_ep, &e, sizeof(e)); (void)wr_ign;
       _exit(127);
     }
-    close(ip[0]); close(op[1]); close(ep[1]);
+    close(ep[1]);
+    if (!inherit_tty) { close(ip[0]); close(op[1]); }
+    if (want_ipc) { close(ipc_p2c[0]); close(ipc_c2p[1]); }
     int child_err = 0;
     ssize_t er;
     do { er = read(ep[0], &child_err, sizeof(child_err)); } while (er < 0 && errno == EINTR);
     close(ep[0]);
     if (er > 0) {
-      close(ip[1]); close(op[0]);
+      if (!inherit_tty) { close(ip[1]); close(op[0]); }
+      if (want_ipc) { close(ipc_p2c[1]); close(ipc_c2p[0]); }
       int st = 0;
       while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
       cstr a0 = argv[0];
@@ -52317,24 +54779,45 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
       RERR("proc/spawn: failed to execute '%s'", a0);
     }
     free(argv);
-    (void)fcntl(ip[1], F_SETFD, FD_CLOEXEC);
-    (void)fcntl(op[0], F_SETFD, FD_CLOEXEC);
-    (void)net_set_nonblock_c(op[0]);
+    if (!inherit_tty) {
+      (void)fcntl(ip[1], F_SETFD, FD_CLOEXEC);
+      (void)fcntl(op[0], F_SETFD, FD_CLOEXEC);
+      (void)net_set_nonblock_c(op[0]);
+    }
+    if (want_ipc) {
+      (void)fcntl(ipc_p2c[1], F_SETFD, FD_CLOEXEC);
+      (void)fcntl(ipc_c2p[0], F_SETFD, FD_CLOEXEC);
+      (void)net_set_nonblock_c(ipc_c2p[0]);
+    }
     signal(SIGPIPE, SIG_IGN);
 
     AsyncProc *ap = &g_aprocs[slot_idx];
+    memset(ap, 0, sizeof(*ap));
     ap->active = 1;
     ap->id = g_aproc_next_id++;
     ap->pid = pid;
-    ap->in_fd = ip[1];
-    ap->out_fd = op[0];
-    ap->in_closed = 0;
-    ap->eof = 0;
+    ap->inherit_tty = inherit_tty;
+    ap->in_fd = inherit_tty ? -1 : ip[1];
+    ap->out_fd = inherit_tty ? -1 : op[0];
+    ap->in_closed = inherit_tty ? 1 : 0;
+    ap->eof = inherit_tty ? 1 : 0;
     sb_init(&ap->rbuf);
+    ap->has_ipc = want_ipc;
+    ap->ipc_wfd = want_ipc ? ipc_p2c[1] : -1;
+    ap->ipc_rfd = want_ipc ? ipc_c2p[0] : -1;
+    ap->ipc_wclosed = want_ipc ? 0 : 1;
+    ap->ipc_eof = want_ipc ? 0 : 1;
+    sb_init(&ap->ipc_rbuf);
 
     Val *hm = mkm();
     mputi(hm, "id", (i64)ap->id);
     mputi(hm, "pid", (i64)ap->pid);
+    if (want_ipc) {
+      Val *fds = mkl();
+      lpush(fds, mki(3));
+      lpush(fds, mki(4));
+      mput(hm, "ipc_fds", fds);
+    }
     return hm;
   }
 
@@ -52349,38 +54832,9 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
       EXP_T(2, T_INT); to_ms = args[2]->u.i;
       if (to_ms < 1 || to_ms > 300000) RERR("proc/write: timeout_ms must be 1..300000");
     }
+    if (ap->inherit_tty) RERR("proc/write: child stdio is inherited (inherit_tty: true)");
     if (ap->in_closed || ap->in_fd < 0) RERR("proc/write: stdin already closed");
-    signal(SIGPIPE, SIG_IGN);
-    int old_fl = -1;
-    if (to_ms > 0) {
-      old_fl = fcntl(ap->in_fd, F_GETFL, 0);
-      if (old_fl >= 0) fcntl(ap->in_fd, F_SETFL, old_fl | O_NONBLOCK);
-    }
-    i64 dl = to_ms > 0 ? (mono_now_ms() + to_ms) : 0;
-    uz off = 0;
-    int err_kind = 0;
-    while (off < A1SL) {
-      if (to_ms > 0) {
-        i64 rem = dl - mono_now_ms();
-        if (rem <= 0) { err_kind = 2; break; }
-        struct pollfd pfd;
-        pfd.fd = ap->in_fd; pfd.events = POLLOUT; pfd.revents = 0;
-        int pr = poll(&pfd, 1, rem > INT_MAX ? INT_MAX : (int)rem);
-        if (pr < 0) { if (errno == EINTR) continue; err_kind = 1; break; }
-        if (pr == 0) { err_kind = 2; break; }
-      }
-      ssize_t w = write(ap->in_fd, A1S + off, A1SL - off);
-      if (w < 0) {
-        if (errno == EINTR) continue;
-        if (to_ms > 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) continue;
-        err_kind = 1; break;
-      }
-      off += (uz)w;
-    }
-    if (old_fl >= 0) fcntl(ap->in_fd, F_SETFL, old_fl);
-    if (err_kind == 2) RERR("proc/write: timed out after %lldms", to_ms);
-    if (err_kind == 1) RERR("proc/write: write failed");
-    return V_TRUE;
+    return async_write_fd_c("proc/write", &ap->in_fd, A1S, A1SL, to_ms, env, ap, ap->id, 0);
   }
 
   FN("proc/close-stdin") {
@@ -52388,6 +54842,7 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
     if (!require_cap("exec")) return V_NIL;
     AsyncProc *ap = async_find_proc_c("proc/close-stdin", args[0]);
     if (!ap) return V_NIL;
+    if (ap->inherit_tty) RERR("proc/close-stdin: child stdio is inherited (inherit_tty: true)");
     if (!ap->in_closed && ap->in_fd >= 0) {
       close(ap->in_fd); ap->in_fd = -1; ap->in_closed = 1;
     }
@@ -52404,55 +54859,99 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
       EXP_T(1, T_INT); to_ms = A1I;
       if (to_ms < 1 || to_ms > 300000) RERR("proc/read-line: timeout_ms must be 1..300000");
     }
-    i64 dl = mono_now_ms() + to_ms;
-    int ap_id = ap->id;
-    char buf[4096];
-    for (;;) {
-      if (g_sig_any) {
-        dispatch_pending_signals_c(env);
-        CHK_ERR();
-        if (!ap->active || ap->id != ap_id) RERR("proc/read-line: invalid or closed handle");
-      }
-      char *nl = ap->rbuf.len > 0 ? (char *)memchr(ap->rbuf.data, '\n', ap->rbuf.len) : NULL;
-      if (nl) {
-        uz llen = (uz)(nl - ap->rbuf.data);
-        if (llen > 4194304) RERR("proc/read-line: line exceeded 4 MiB limit");
-        uz clean = (llen > 0 && ap->rbuf.data[llen - 1] == '\r') ? llen - 1 : llen;
-        Val *res = mk_str_n(ap->rbuf.data, clean);
-        uz rem_len = ap->rbuf.len - (llen + 1);
-        if (rem_len > 0) memmove(ap->rbuf.data, ap->rbuf.data + llen + 1, rem_len);
-        ap->rbuf.len = rem_len;
-        ap->rbuf.data[rem_len] = '\0';
-        return res;
-      }
-      if (ap->eof) {
-        if (ap->rbuf.len > 0) {
-          if (ap->rbuf.len > 4194304) RERR("proc/read-line: line exceeded 4 MiB limit");
-          uz clean = (ap->rbuf.data[ap->rbuf.len - 1] == '\r') ? ap->rbuf.len - 1 : ap->rbuf.len;
-          Val *res = mk_str_n(ap->rbuf.data, clean);
-          ap->rbuf.len = 0; ap->rbuf.data[0] = '\0';
-          return res;
-        }
-        return V_NIL;
-      }
-      i64 rem = dl - mono_now_ms();
-      if (rem <= 0) RERR("proc/read-line: timeout");
-      struct pollfd pfd; pfd.fd = ap->out_fd; pfd.events = POLLIN; pfd.revents = 0;
-      int pr = poll(&pfd, 1, (int)(rem > 300000 ? 300000 : rem));
-      if (pr < 0) { if (errno == EINTR) continue; ap->eof = 1; continue; }
-      if (pr == 0) RERR("proc/read-line: timeout");
-      ssize_t r = read(ap->out_fd, buf, sizeof(buf));
-      if (r < 0) {
-        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
-        ap->eof = 1;
-      } else if (r == 0) {
-        ap->eof = 1;
-      } else {
-        sb_push_text(&ap->rbuf, buf, (uz)r);
-        if (ap->rbuf.len > 4194304 && !memchr(ap->rbuf.data, '\n', ap->rbuf.len))
-          RERR("proc/read-line: line exceeded 4 MiB limit");
-      }
+    if (ap->inherit_tty) RERR("proc/read-line: child stdio is inherited (inherit_tty: true)");
+    return async_read_line_fd_c("proc/read-line", &ap->out_fd, &ap->eof, &ap->discard_to_nl,
+                                &ap->rbuf, to_ms, env, ap, ap->id, 0);
+  }
+
+  FN("proc/ipc-write") {
+    CHK_AC(2, 3);
+    if (!require_cap("exec")) return V_NIL;
+    AsyncProc *ap = async_find_proc_c("proc/ipc-write", args[0]);
+    if (!ap) return V_NIL;
+    EXP_T(1, T_STR);
+    i64 to_ms = 0;
+    if (argc == 3) {
+      EXP_T(2, T_INT); to_ms = args[2]->u.i;
+      if (to_ms < 1 || to_ms > 300000) RERR("proc/ipc-write: timeout_ms must be 1..300000");
     }
+    if (!ap->has_ipc) RERR("proc/ipc-write: handle was not spawned with ipc:true");
+    if (ap->ipc_wclosed || ap->ipc_wfd < 0) RERR("proc/ipc-write: IPC write end already closed");
+    return async_write_fd_c("proc/ipc-write", &ap->ipc_wfd, A1S, A1SL, to_ms, env, ap, ap->id, 0);
+  }
+
+  FN("proc/ipc-read-line") {
+    CHK_AC(1, 2);
+    if (!require_cap("exec")) return V_NIL;
+    AsyncProc *ap = async_find_proc_c("proc/ipc-read-line", args[0]);
+    if (!ap) return V_NIL;
+    i64 to_ms = 5000;
+    if (argc == 2) {
+      EXP_T(1, T_INT); to_ms = A1I;
+      if (to_ms < 0 || to_ms > 300000) RERR("proc/ipc-read-line: timeout_ms must be 0..300000");
+    }
+    if (!ap->has_ipc) RERR("proc/ipc-read-line: handle was not spawned with ipc:true");
+    return async_read_line_fd_c("proc/ipc-read-line", &ap->ipc_rfd, &ap->ipc_eof,
+                                &ap->ipc_discard_to_nl, &ap->ipc_rbuf, to_ms, env, ap, ap->id, 0);
+  }
+
+  FN("proc/ipc-close") {
+    CHK_AC(1, 1);
+    if (!require_cap("exec")) return V_NIL;
+    AsyncProc *ap = async_find_proc_c("proc/ipc-close", args[0]);
+    if (!ap) return V_NIL;
+    if (!ap->has_ipc) RERR("proc/ipc-close: handle was not spawned with ipc:true");
+    if (!ap->ipc_wclosed && ap->ipc_wfd >= 0) {
+      close(ap->ipc_wfd); ap->ipc_wfd = -1; ap->ipc_wclosed = 1;
+    }
+    return V_TRUE;
+  }
+
+  /* ---- Child Capability IPC Pipe (cap: core) ---- */
+  FN("ipc/available?") {
+    CHK_AC(0, 0);
+    return mk_bool(g_ipc_avail && g_ipc_rfd >= 0 && g_ipc_wfd >= 0);
+  }
+
+  FN("ipc/write") {
+    CHK_AC(1, 2);
+    EXP_T(0, T_STR);
+    i64 to_ms = 0;
+    if (argc == 2) {
+      EXP_T(1, T_INT); to_ms = A1I;
+      if (to_ms < 1 || to_ms > 300000) RERR("ipc/write: timeout_ms must be 1..300000");
+    }
+    if (!g_ipc_avail || g_ipc_wfd < 0) RERR("ipc/write: IPC channel is not available");
+    return async_write_fd_c("ipc/write", &g_ipc_wfd, A0S, A0SL, to_ms, env, NULL, 0, 1);
+  }
+
+  FN("ipc/read-line") {
+    CHK_AC(0, 1);
+    i64 to_ms = 5000;
+    if (argc == 1) {
+      EXP_T(0, T_INT); to_ms = A0I;
+      if (to_ms < 0 || to_ms > 300000) RERR("ipc/read-line: timeout_ms must be 0..300000");
+    }
+    if (!g_ipc_avail || g_ipc_rfd < 0) RERR("ipc/read-line: IPC channel is not available");
+    return async_read_line_fd_c("ipc/read-line", &g_ipc_rfd, &g_ipc_eof, &g_ipc_discard_to_nl,
+                                &g_ipc_rbuf, to_ms, env, NULL, 0, 1);
+  }
+
+  FN("ipc/close") {
+    CHK_AC(0, 0);
+    if (g_ipc_rfd >= 0) { close(g_ipc_rfd); g_ipc_rfd = -1; }
+    if (g_ipc_wfd >= 0) { close(g_ipc_wfd); g_ipc_wfd = -1; }
+    g_ipc_avail = 0;
+    g_ipc_eof = 1;
+    g_ipc_discard_to_nl = 0;
+    if (g_ipc_rbuf_init) {
+      free(g_ipc_rbuf.data);
+      g_ipc_rbuf.data = NULL;
+      g_ipc_rbuf.len = 0;
+      g_ipc_rbuf.cap = 0;
+      g_ipc_rbuf_init = 0;
+    }
+    return V_TRUE;
   }
 
   FN("proc/wait") {
@@ -52502,7 +55001,10 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
     int code = (wr > 0) ? (WIFEXITED(st) ? WEXITSTATUS(st) : (WIFSIGNALED(st) ? 128 + WTERMSIG(st) : 128)) : -1;
     if (ap->in_fd >= 0) { close(ap->in_fd); ap->in_fd = -1; }
     if (ap->out_fd >= 0) { close(ap->out_fd); ap->out_fd = -1; }
+    if (ap->ipc_wfd >= 0) { close(ap->ipc_wfd); ap->ipc_wfd = -1; }
+    if (ap->ipc_rfd >= 0) { close(ap->ipc_rfd); ap->ipc_rfd = -1; }
     free(ap->rbuf.data); ap->rbuf.data = NULL;
+    free(ap->ipc_rbuf.data); ap->ipc_rbuf.data = NULL;
     ap->pid = -1; ap->active = 0;
     Val *rm = mkm(); mputi(rm, "code", (i64)code); mput(rm, "timed_out", V_FALSE);
     return rm;
@@ -55027,6 +57529,7 @@ static Val *call_builtin_game_audio(cstr name, Val **args, uz argc, Env *env) {
       pid_t p1 = fork();
       if (p1 < 0) { rm_rf(tdir); RERR("audio/play: fork failed"); }
       if (p1 == 0) {
+        async_close_all_fds_in_fork_c();
         pid_t p2 = fork();
         if (p2 == 0) {
           int dn = open("/dev/null", O_RDWR);
@@ -57809,7 +60312,7 @@ static const char *const SHIMU_STAGE1_C0_LINES[] = {
   "    char *a = argv[i];\n",
   "    if (strcmp(a, \"--json\") == 0) { G_JSON = 1; i = i + 1; }\n",
   "    else if (strcmp(a, \"--check\") == 0) { check_only = 1; i = i + 1; }\n",
-  "    else if (strcmp(a, \"--version\") == 0) { s1_out_cstr(\"shimu 0.1.1 (runtime: stage1-elf64)\\n\"); return 0; }\n",
+  "    else if (strcmp(a, \"--version\") == 0) { s1_out_cstr(\"shimu 0.2.0 (runtime: stage1-elf64)\\n\"); return 0; }\n",
   "    else if (strcmp(a, \"-e\") == 0 && i + 1 < argc) { mode = 1; code = argv[i + 1]; i = i + 2; }\n",
   "    else if (strcmp(a, \"-p\") == 0 && i + 1 < argc) { mode = 1; print_res = 1; code = argv[i + 1]; i = i + 2; }\n",
   "    else if (strcmp(a, \"--allow\") == 0 && i + 1 < argc) { parse_cap_csv(argv[i + 1], 1); i = i + 2; }\n",
@@ -67271,8 +69774,9 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "          ((and (int? mode) (not (= (bit/and mode 2) 0))) true)\n",
   "          ((and (int? mode) (= (bit/and mode 16) 0) (int? uid) (int? st-uid)) false)\n",
   "          (allow-probe\n",
-  "           (let ((probe (path/join found (str \".shimu_wprobe_\" (sys/pid)))))\n",
-  "             (try (do (fs/write probe \"\") (fs/rm probe) true) (catch _ false))))\n",
+  "           (let ((rnd (try (hex/encode-bytes (crypto/random-bytes 6)) (catch _ (to-str (sys/time-ms)))))\n",
+  "                 (probe (path/join found (str \".shimu_wprobe_\" (sys/pid) \"_\" rnd))))\n",
+  "             (try (do (fs/mkdir probe) (fs/rm probe) true) (catch _ false))))\n",
   "          (else false))))))\n",
   "\n",
   "(defn inst-read-head-text (filepath max-bytes)\n",
@@ -67562,6 +70066,7 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "                         \"has_native\" (or (f-file? (str d \"/shimu-native\")) (f-file? (str d \"/shimu-native.exe\")))\n",
   "                         \"has_cc\" (f-file? (str d \"/shimu-cc\"))\n",
   "                         \"has_run\" (f-file? (str d \"/shimu-run\"))\n",
+  "                         \"has_ces\" (f-file? (str d \"/shimu-ces\"))\n",
   "                         \"distro_dir\" dd\n",
   "                         \"has_distro\" (or (f-dir? (str dd \"/base\")) (f-dir? (str dd \"/ext\")))\n",
   "                         \"build_id\" (f-bid bid-src))))))))\n",
@@ -67793,7 +70298,14 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "; ---- Shell PATH Hint Helper ------------------------------------------------\n",
   "\n",
   "(defn inst/path-hint (bin-dir os shell)\n",
-  "  (let ((sh-base (str/lower (path/basename (if (str? shell) shell \"\")))))\n",
+  "  (let ((sh-base (str/lower (path/basename (if (str? shell) shell \"\"))))\n",
+  "        (dq (str/replace\n",
+  "              (str/replace\n",
+  "                (str/replace\n",
+  "                  (str/replace bin-dir \"\\\\\" \"\\\\\\\\\")\n",
+  "                  \"\\\"\" \"\\\\\\\"\")\n",
+  "                \"$\" \"\\\\$\")\n",
+  "              \"`\" \"\\\\`\")))\n",
   "    (cond\n",
   "      ((= os \"windows\")\n",
   "       (let ((pq (str/replace bin-dir \"'\" \"''\")))\n",
@@ -67802,11 +70314,11 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "       (let ((fq (str/replace (str/replace bin-dir \"\\\\\" \"\\\\\\\\\") \"'\" \"\\\\'\")))\n",
   "         (str \"Add to your fish PATH:\\n  fish_add_path '\" fq \"'\")))\n",
   "      ((= sh-base \"zsh\")\n",
-  "       (str \"Add to ~/.zshrc:\\n  export PATH=\\\"\" bin-dir \":$PATH\\\"\"))\n",
+  "       (str \"Add to ~/.zshrc:\\n  export PATH=\\\"\" dq \":$PATH\\\"\"))\n",
   "      ((= sh-base \"bash\")\n",
-  "       (str \"Add to ~/.bashrc (or ~/.profile):\\n  export PATH=\\\"\" bin-dir \":$PATH\\\"\"))\n",
+  "       (str \"Add to ~/.bashrc (or ~/.profile):\\n  export PATH=\\\"\" dq \":$PATH\\\"\"))\n",
   "      (else\n",
-  "       (str \"Add to ~/.profile:\\n  export PATH=\\\"\" bin-dir \":$PATH\\\"\")))))\n",
+  "       (str \"Add to ~/.profile:\\n  export PATH=\\\"\" dq \":$PATH\\\"\")))))\n",
   "\n",
   "; ---- Report Printer & Interactive Expert Dialogue --------------------------\n",
   "\n",
@@ -68004,7 +70516,7 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "            (body (str \"#!/bin/sh\\n\"\n",
   "                       \"# shimu-run — Universal file explorer & runner (relocatable pass-by-value install)\\n\"\n",
   "                       \"_d=${0%/*}; [ \\\"$_d\\\" = \\\"$0\\\" ] && _d=.\\n\"\n",
-  "                       \"_d=$(cd -- \\\"$_d\\\" 2>/dev/null && pwd || printf '%s' \\\"$_d\\\")\\n\"\n",
+  "                       \"_d=$(CDPATH= cd -- \\\"$_d\\\" 2>/dev/null && pwd || printf '%s' \\\"$_d\\\")\\n\"\n",
   "                       \"_h=$_d\\n\"\n",
   "                       \"if [ ! -f \\\"$_h/run.shimu\\\" ]; then\\n\"\n",
   "                       \"  case $_h in */bin) _p=${_h%/bin}; [ -z \\\"$_p\\\" ] && _p=/; [ \\\"$_p\\\" = \\\"/\\\" ] && _h=/share/shimu || _h=\\\"$_p/share/shimu\\\" ;; esac\\n\"\n",
@@ -68016,7 +70528,7 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "\n",
   "(defn inst/remove-stale-copy (entry)\n",
   "  (let ((d (get entry \"dir\")) (removed (list)))\n",
-  "    (for (nm (list \"shimu\" \"shimu.cmd\" \"shimu-native\" \"shimu-native.id\" \"shimu-native.exe\" \"shimu-cc\" \"shimu-run\"))\n",
+  "    (for (nm (list \"shimu\" \"shimu.cmd\" \"shimu-native\" \"shimu-native.id\" \"shimu-native.exe\" \"shimu-cc\" \"shimu-run\" \"shimu-ces\" \"shimu-ces.cmd\"))\n",
   "      (let ((fp (path/join d nm)))\n",
   "        (when (or (fs/file? fp) (fs/symlink? fp))\n",
   "          (try (do (fs/rm fp) (set! removed (push removed fp))) (catch _ nil)))))\n",
@@ -70509,12 +73021,12 @@ static void vm_init(void) {
     "fs/exists?", "fs/dir?", "fs/file?", "fs/symlink?", "fs/realpath", "fs/readlink", "fs/stat", "fs/read", "fs/read-bytes",
     "fs/write", "fs/write-bytes", "fs/write-atomic", "fs/write-bytes-atomic", "fs/append", "fs/mktemp", "fs/copy",
     "fs/chmod", "fs/symlink", "fs/touch", "fs/with-lock",
-    "fs/list", "fs/walk", "fs/glob", "fs/watch", "fs/mkdir", "fs/mv", "fs/rm", "sys/which",
+    "fs/list", "fs/walk", "fs/glob", "fs/watch", "fs/mkdir", "fs/mv", "fs/rm", "sys/which", "cmd/resolve", "cmd/list",
     "sys/hostname", "sys/user", "sys/uid", "sys/cpu-count", "sys/mem", "sys/disk",
     "ui/clip-get", "ui/clip-set", "ui/notify", "ui/open",
     "net/dns", "net/port-open?", "net/tcp-req", "net/unix-req", "http/serve",
     "self/bootstrap", "self/compile", "self/install", "self/bundle", "c/run", "cc/exec", "cc/build",
-    "sh/exec", "proc/run", "proc/parallel", "proc/spawn", "proc/write", "proc/close-stdin", "proc/read-line", "proc/wait", "proc/kill",
+    "sh/exec", "proc/run", "proc/parallel", "proc/spawn", "proc/write", "proc/close-stdin", "proc/read-line", "proc/ipc-write", "proc/ipc-read-line", "proc/ipc-close", "proc/wait", "proc/kill",
     "math/eval", "json/query", "re/match?", "re/replace", "re/find-all",
     "hash/sha1", "hash/sha1-bytes", "hash/hmac-sha1", "hash/hmac-sha1-bytes",
     "hash/sha256", "hash/sha256-bytes", "hash/hmac-sha256", "hash/hmac-sha256-bytes",
@@ -70629,8 +73141,10 @@ static void print_usage(void) {
   printf("shimu %s (runtime: c)\n"
        "Usage: shimu [options] [--] [file.shimu | -] [args...]\n"
        "       shimu [options] -e|-p <code> [--] [args...]\n"
+       "       shimu [options] -x <cmd> [args...]\n"
        "  -e <code>       Evaluate code string (extra positional args -> sys/args)\n"
        "  -p <code>       Evaluate code string and print final value (repr)\n"
+       "  -x <cmd> [...]  Resolve and execute installed command (base/cmd > ext/cmd > ~/.shimu/cmd)\n"
        "  --check         Syntax-check script, -e, stdin, or --md without executing\n"
        "  --repl          Start interactive multi-line REPL (:help, :caps, :env, :clear, :reset, :quit)\n"
        "  --md            Markdown mode: execute fenced ```shimu blocks in file or stdin\n"
@@ -70640,6 +73154,7 @@ static void print_usage(void) {
        "  --deny <caps>   Forbid comma-separated capabilities (overrides --allow)\n"
        "  --fs-root <dir> Host-path jail under <dir> (relative paths use cwd; pair with --deny exec)\n"
        "  --trace-effects <file|->  Append permitted host calls as JSONL (stderr for -)\n"
+       "  --ipc-fds <r,w> Attach pre-opened parent-brokered IPC pipe fds (rfd,wfd >= 3) for core ipc/*\n"
        "  --bundle <script> <out>   Bundle script + runtime into standalone exe (bakes --allow/--deny/--fs-root/--md; --pure-sh for sh bundle)\n"
        "  --mcp <script> [--] [args...]  Run <script> (returning tools map or {tools,name,version}) as JSON-RPC 2.0 MCP stdio server\n"
        "  --cc [opts] <file.c|->  Unified C compiler expert (auto C99 + --diagnose/--cache + zero-GCC --stage0)\n"
@@ -71180,6 +73695,7 @@ int main(int argc, char **argv) {
   int is_update = 0;
   int is_check = 0;
   int cc_start = 0;
+  cstr cmd_name = NULL;
   cstr spec_mode = NULL;
   cstr spec_arg = NULL;
   cstr install_dir = NULL;
@@ -71198,6 +73714,9 @@ int main(int argc, char **argv) {
       return 2;
     } else if (STREQ(argv[i], "--cc")) {
       mode = "cc"; cc_start = ++i; break;
+    } else if (STREQ(argv[i], "-x")) {
+      if (++i >= argc) { fprintf(stderr, "shimu: -x requires <cmd>\n"); return 2; }
+      mode = "cmd"; cmd_name = argv[i++]; break;
     } else if (STREQ(argv[i], "--bootstrap")) {
       mode = "bootstrap"; i++;
       if (i < argc && argv[i][0] != '-') boot_path = argv[i++];
@@ -71237,6 +73756,9 @@ int main(int argc, char **argv) {
     } else if (STREQ(argv[i], "--trace-effects")) {
       if (++i >= argc) { fprintf(stderr, "shimu: --trace-effects requires a path (or -)\n"); return 2; }
       g_trace_path = argv[i++];
+    } else if (STREQ(argv[i], "--ipc-fds")) {
+      if (++i >= argc) { fprintf(stderr, "shimu: --ipc-fds requires <rfd>,<wfd>\n"); return 2; }
+      if (!set_ipc_fds_c(argv[i++])) return 2;
     } else if (STREQ(argv[i], "--bundle")) {
       if (i + 2 >= argc) { fprintf(stderr, "shimu: --bundle requires <script> <out>\n"); return 2; }
       mode = "bundle"; bundle_src = argv[i + 1]; bundle_out = argv[i + 2]; i += 3;
@@ -71317,6 +73839,38 @@ int main(int argc, char **argv) {
 
   if (STREQ(mode, "cc")) {
     return do_cli_cc_c(argc, argv, cc_start);
+  }
+  if (STREQ(mode, "cmd")) {
+    if (!require_cap("fs-read")) {
+      if (g_json_out) emit_json_err(g_err_msg);
+      else print_err_stderr(g_err_msg);
+      return 1;
+    }
+    char ppath[PATH_MAX + 128];
+    if (!cmd_name || !valid_cmd_name_c(cmd_name, strlen(cmd_name))) {
+      char msg[256];
+      snprintf(msg, sizeof(msg), "invalid command name '%s' (must match ^[a-z][a-z0-9_-]{0,31}$)", cmd_name ? cmd_name : "");
+      return cli_fail_c(msg, 0);
+    }
+    if (!resolve_cmd_c(cmd_name, strlen(cmd_name), ppath, sizeof(ppath), NULL, 1)) {
+      char msg[256];
+      snprintf(msg, sizeof(msg), "unknown command '%s' (run 'shimu -x cmds' to list commands)", cmd_name);
+      return cli_fail_c(msg, 0);
+    }
+    struct stat st;
+    FILE *f = (stat(ppath, &st) == 0 && !S_ISDIR(st.st_mode)) ? fopen(ppath, "rb") : NULL;
+    if (!f) {
+      char msg[PATH_MAX + 64];
+      snprintf(msg, sizeof(msg), "cannot read command file: %s", ppath);
+      return cli_fail_c(msg, 0);
+    }
+    char *src = read_stream_all(f);
+    fclose(f);
+    script_path_push_c(ppath);
+    int rc = cli_run_source_c(src, is_check, 0, 0);
+    script_path_pop_c();
+    free(src);
+    return rc;
   }
   if (STREQ(mode, "caps")) {
     char *j = val_to_json(build_caps_map());
@@ -72778,7 +75332,7 @@ int main(int argc, char **argv) {
     char *a = argv[i];
     if (strcmp(a, "--json") == 0) { G_JSON = 1; i = i + 1; }
     else if (strcmp(a, "--check") == 0) { check_only = 1; i = i + 1; }
-    else if (strcmp(a, "--version") == 0) { s1_out_cstr("shimu 0.1.1 (runtime: stage1-elf64)\n"); return 0; }
+    else if (strcmp(a, "--version") == 0) { s1_out_cstr("shimu 0.2.0 (runtime: stage1-elf64)\n"); return 0; }
     else if (strcmp(a, "-e") == 0 && i + 1 < argc) { mode = 1; code = argv[i + 1]; i = i + 2; }
     else if (strcmp(a, "-p") == 0 && i + 1 < argc) { mode = 1; print_res = 1; code = argv[i + 1]; i = i + 2; }
     else if (strcmp(a, "--allow") == 0 && i + 1 < argc) { parse_cap_csv(argv[i + 1], 1); i = i + 2; }
@@ -73090,8 +75644,9 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
           ((and (int? mode) (not (= (bit/and mode 2) 0))) true)
           ((and (int? mode) (= (bit/and mode 16) 0) (int? uid) (int? st-uid)) false)
           (allow-probe
-           (let ((probe (path/join found (str ".shimu_wprobe_" (sys/pid)))))
-             (try (do (fs/write probe "") (fs/rm probe) true) (catch _ false))))
+           (let ((rnd (try (hex/encode-bytes (crypto/random-bytes 6)) (catch _ (to-str (sys/time-ms)))))
+                 (probe (path/join found (str ".shimu_wprobe_" (sys/pid) "_" rnd))))
+             (try (do (fs/mkdir probe) (fs/rm probe) true) (catch _ false))))
           (else false))))))
 
 (defn inst-read-head-text (filepath max-bytes)
@@ -73381,6 +75936,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                          "has_native" (or (f-file? (str d "/shimu-native")) (f-file? (str d "/shimu-native.exe")))
                          "has_cc" (f-file? (str d "/shimu-cc"))
                          "has_run" (f-file? (str d "/shimu-run"))
+                         "has_ces" (f-file? (str d "/shimu-ces"))
                          "distro_dir" dd
                          "has_distro" (or (f-dir? (str dd "/base")) (f-dir? (str dd "/ext")))
                          "build_id" (f-bid bid-src))))))))
@@ -73612,7 +76168,14 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
 ; ---- Shell PATH Hint Helper ------------------------------------------------
 
 (defn inst/path-hint (bin-dir os shell)
-  (let ((sh-base (str/lower (path/basename (if (str? shell) shell "")))))
+  (let ((sh-base (str/lower (path/basename (if (str? shell) shell ""))))
+        (dq (str/replace
+              (str/replace
+                (str/replace
+                  (str/replace bin-dir "\\" "\\\\")
+                  "\"" "\\\"")
+                "$" "\\$")
+              "`" "\\`")))
     (cond
       ((= os "windows")
        (let ((pq (str/replace bin-dir "'" "''")))
@@ -73621,11 +76184,11 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
        (let ((fq (str/replace (str/replace bin-dir "\\" "\\\\") "'" "\\'")))
          (str "Add to your fish PATH:\n  fish_add_path '" fq "'")))
       ((= sh-base "zsh")
-       (str "Add to ~/.zshrc:\n  export PATH=\"" bin-dir ":$PATH\""))
+       (str "Add to ~/.zshrc:\n  export PATH=\"" dq ":$PATH\""))
       ((= sh-base "bash")
-       (str "Add to ~/.bashrc (or ~/.profile):\n  export PATH=\"" bin-dir ":$PATH\""))
+       (str "Add to ~/.bashrc (or ~/.profile):\n  export PATH=\"" dq ":$PATH\""))
       (else
-       (str "Add to ~/.profile:\n  export PATH=\"" bin-dir ":$PATH\"")))))
+       (str "Add to ~/.profile:\n  export PATH=\"" dq ":$PATH\"")))))
 
 ; ---- Report Printer & Interactive Expert Dialogue --------------------------
 
@@ -73823,7 +76386,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
             (body (str "#!/bin/sh\n"
                        "# shimu-run — Universal file explorer & runner (relocatable pass-by-value install)\n"
                        "_d=${0%/*}; [ \"$_d\" = \"$0\" ] && _d=.\n"
-                       "_d=$(cd -- \"$_d\" 2>/dev/null && pwd || printf '%s' \"$_d\")\n"
+                       "_d=$(CDPATH= cd -- \"$_d\" 2>/dev/null && pwd || printf '%s' \"$_d\")\n"
                        "_h=$_d\n"
                        "if [ ! -f \"$_h/run.shimu\" ]; then\n"
                        "  case $_h in */bin) _p=${_h%/bin}; [ -z \"$_p\" ] && _p=/; [ \"$_p\" = \"/\" ] && _h=/share/shimu || _h=\"$_p/share/shimu\" ;; esac\n"
@@ -73835,7 +76398,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
 
 (defn inst/remove-stale-copy (entry)
   (let ((d (get entry "dir")) (removed (list)))
-    (for (nm (list "shimu" "shimu.cmd" "shimu-native" "shimu-native.id" "shimu-native.exe" "shimu-cc" "shimu-run"))
+    (for (nm (list "shimu" "shimu.cmd" "shimu-native" "shimu-native.id" "shimu-native.exe" "shimu-cc" "shimu-run" "shimu-ces" "shimu-ces.cmd"))
       (let ((fp (path/join d nm)))
         (when (or (fs/file? fp) (fs/symlink? fp))
           (try (do (fs/rm fp) (set! removed (push removed fp))) (catch _ nil)))))
@@ -74872,12 +77435,12 @@ vm_init() {
     fs/exists? fs/dir? fs/file? fs/symlink? fs/realpath fs/readlink fs/stat fs/read fs/read-bytes \
     fs/write fs/write-bytes fs/write-atomic fs/write-bytes-atomic fs/append fs/mktemp fs/copy \
     fs/chmod fs/symlink fs/touch fs/with-lock \
-    fs/list fs/walk fs/glob fs/watch fs/mkdir fs/mv fs/rm sys/which \
+    fs/list fs/walk fs/glob fs/watch fs/mkdir fs/mv fs/rm sys/which cmd/resolve cmd/list \
     sys/hostname sys/user sys/uid sys/cpu-count sys/mem sys/disk \
     ui/clip-get ui/clip-set ui/notify ui/open \
     net/dns net/port-open? net/tcp-req net/unix-req http/serve \
     self/bootstrap self/compile self/install self/bundle c/run cc/exec cc/build \
-    sh/exec proc/run proc/parallel proc/spawn proc/write proc/close-stdin proc/read-line proc/wait proc/kill \
+    sh/exec proc/run proc/parallel proc/spawn proc/write proc/close-stdin proc/read-line proc/ipc-write proc/ipc-read-line proc/ipc-close proc/wait proc/kill \
     math/eval json/query re/match? re/replace re/find-all \
     hash/sha1 hash/sha1-bytes hash/hmac-sha1 hash/hmac-sha1-bytes hash/sha256 hash/sha256-bytes hash/hmac-sha256 hash/hmac-sha256-bytes hash/sha512 hash/sha512-bytes hash/hmac-sha512 crypto/hkdf-sha256 crypto/pbkdf2-sha256 \
     b64/encode b64/decode b64/encode-bytes b64/decode-bytes b64/url-encode b64/url-decode b64/url-encode-bytes b64/url-decode-bytes \
@@ -74902,7 +77465,9 @@ vm_init() {
 # @doc-cli --deny <caps> | Monotonic denylist: forbid comma-separated capabilities (overrides --allow; cannot deny core).
 # @doc-cli --fs-root <dir> | Path-scoped filesystem jail for fs/*, load, git/*, sys/disk, ui/open, net/unix-req, and self/* (pair with --deny exec).
 # @doc-cli --trace-effects <file|-> | Append every permitted host side effect as {"fn","cap","target"} JSONL (or stderr for -).
+# @doc-cli --ipc-fds <r,w> | Attach pre-opened parent-brokered IPC pipe descriptors (rfd,wfd >= 3) for core ipc/* builtins.
 # @doc-cli --bundle <script> <out> | Package script + runtime + active sandbox policy (--allow/--deny/--fs-root/--md) into a standalone executable.
+# @doc-cli -x <cmd> [args...] | Resolve and execute an installed Shimu command via cmd/resolve (base/cmd > ext/cmd > ~/.shimu/cmd).
 # @doc-cli --mcp <script> [--] [args...] | Evaluate script returning a tools map (or {tools,name,version}) and serve it as a JSON-RPC 2.0 MCP stdio server.
 # @doc-cli --cc [opts] <file.c|-> | Unified C compiler expert (auto C99 with --diagnose/--info/--cache + zero-GCC Stage-0 C0 compiler via --stage0/--target); installed as shimu-cc by --install.
 # @doc-cli --bootstrap [path] | Zero-GCC self-bootstrap: compile embedded Stage-1 C0 Lisp VM into a static Linux x86_64 ELF64 executable using built-in Stage-0 cc/compile (no host C compiler needed).
@@ -74919,8 +77484,10 @@ print_usage() {
     "shimu $SHIMU_VERSION (runtime: sh)" \
     "Usage: shimu [options] [--] [file.shimu | -] [args...]" \
     "       shimu [options] -e|-p <code> [--] [args...]" \
+    "       shimu [options] -x <cmd> [args...]" \
     "  -e <code>       Evaluate code string (extra positional args -> sys/args)" \
     "  -p <code>       Evaluate code string and print final value (repr)" \
+    "  -x <cmd> [...]  Resolve and execute installed command (base/cmd > ext/cmd > ~/.shimu/cmd)" \
     "  --check         Syntax-check script, -e, stdin, or --md without executing" \
     "  --repl          Start interactive multi-line REPL (:help, :caps, :env, :clear, :reset, :quit)" \
     "  --md            Markdown mode: execute fenced \`\`\`shimu blocks in file or stdin" \
@@ -74930,6 +77497,7 @@ print_usage() {
     "  --deny <caps>   Forbid comma-separated capabilities (overrides --allow)" \
     "  --fs-root <dir> Host-path jail under <dir> (relative paths use cwd; pair with --deny exec)" \
     "  --trace-effects <file|->  Append permitted host calls as JSONL (stderr for -)" \
+    "  --ipc-fds <r,w> Attach pre-opened parent-brokered IPC pipe fds (rfd,wfd >= 3) for core ipc/*" \
     "  --bundle <script> <out>   Bundle script + runtime into standalone exe (bakes --allow/--deny/--fs-root/--md; --pure-sh for sh bundle)" \
     "  --mcp <script> [--] [args...]  Run <script> (returning tools map or {tools,name,version}) as JSON-RPC 2.0 MCP stdio server" \
     "  --cc [opts] <file.c|->  Unified C compiler expert (auto C99 + --diagnose/--cache + zero-GCC --stage0)" \
@@ -75289,6 +77857,7 @@ main() {
   _bundle_out=""
   _code=""
   _file=""
+  _cmd_name=""
   SHIMU_JSON_OUT=0
   SHIMU_STDOUT_BUF=""
   SHIMU_TRACE_PATH=""
@@ -75300,6 +77869,11 @@ main() {
       ;;
     --cc)
       _mode="cc"; shift; break
+      ;;
+    -x)
+      shift
+      [ $# -eq 0 ] && { printf 'shimu: -x requires <cmd>\n' >&2; exit 2; }
+      _mode="cmd"; _cmd_name=$1; shift; break
       ;;
     --bootstrap)
       _mode="bootstrap"; _boot_path=""; shift
@@ -75352,6 +77926,11 @@ main() {
       shift
       [ $# -eq 0 ] && { printf 'shimu: --trace-effects requires a path (or -)\n' >&2; exit 2; }
       SHIMU_TRACE_PATH=$1; shift
+      ;;
+    --ipc-fds)
+      shift
+      [ $# -eq 0 ] && { printf 'shimu: --ipc-fds requires <rfd>,<wfd>\n' >&2; exit 2; }
+      set_ipc_fds_sh "$1"; shift
       ;;
     --bundle)
       shift
@@ -75475,6 +78054,23 @@ main() {
     [ "$ERR" -ne 0 ] && cli_fail_exit "$ERR_MSG"
     proc_sup_cleanup_sh
     exit "$_cc_rc"
+    ;;
+  cmd)
+    req_cap "fs-read" || cli_fail_exit "$ERR_MSG"
+    if ! valid_cmd_name_sh "$_cmd_name"; then
+      cli_fail_exit "invalid command name '$_cmd_name' (must match ^[a-z][a-z0-9_-]{0,31}\$)"
+    fi
+    if ! resolve_cmd_sh "$_cmd_name"; then
+      cli_fail_exit "unknown command '$_cmd_name' (run 'shimu -x cmds' to list commands)"
+    fi
+    _cmd_p=$_CMD_RES_PATH
+    if [ ! -r "$_cmd_p" ] || [ -d "$_cmd_p" ]; then
+      cli_fail_exit "cannot read command file: $_cmd_p"
+    fi
+    read_file_exact "$_cmd_p"
+    _cmd_src=$RET
+    script_path_push_sh "$_cmd_p"
+    cli_run_source "$_cmd_src" "$_is_check" 0 0
     ;;
   caps)
     build_caps_map
@@ -75911,7 +78507,7 @@ if (-not $CliArgs) { $CliArgs = @() }
 $SelfPath = $env:SHIMU_SELF
 if (-not $SelfPath) { $SelfPath = Join-Path (Get-Location) "shimu.cmd" }
 $SelfDir = Split-Path -Parent $SelfPath
-$BuildId = "1004011152-3098564"
+$BuildId = "2361403828-3191948"
 
 $ForceWin = $false
 $ForceWeb = $false
@@ -76415,10 +79011,10 @@ public static class ShimuWinRt {
       if (a == "--json") jsonOut = true;
       else if (a == "--check") checkOnly = true;
       else if (a == "--md") isMd = true;
-      else if (a == "--version") { Console.WriteLine("shimu 0.1.1 (runtime: windows-dotnet)"); return 0; }
+      else if (a == "--version") { Console.WriteLine("shimu 0.2.0 (runtime: windows-dotnet)"); return 0; }
       else if (a == "--build-id") { Console.WriteLine(buildId); return 0; }
       else if (a == "-h" || a == "--help") {
-        Console.WriteLine("shimu 0.1.1 (runtime: windows-dotnet — stock Windows, zero Git Bash)");
+        Console.WriteLine("shimu 0.2.0 (runtime: windows-dotnet — stock Windows, zero Git Bash)");
         Console.WriteLine("Usage: shimu.cmd [options] [file.shimu | -] [args...]");
         Console.WriteLine("       shimu.cmd [options] -e|-p <code> [args...]");
         Console.WriteLine("       shimu.cmd --web   (launch offline Browser Studio)");
@@ -76432,7 +79028,15 @@ public static class ShimuWinRt {
       } else if (a == "--deny" && i + 1 < args.Length) {
         foreach (var c in args[++i].Split(',')) if (!string.IsNullOrEmpty(c)) deny.Add(c.Trim());
       } else if (a == "--fs-root" && i + 1 < args.Length) {
-        fsRoot = Path.GetFullPath(args[++i]);
+        string cand = Path.GetFullPath(args[++i]);
+        if (!string.IsNullOrEmpty(fsRoot)) {
+          string prevR = fsRoot.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+          if (!cand.Equals(fsRoot, StringComparison.OrdinalIgnoreCase) && !cand.StartsWith(prevR, StringComparison.OrdinalIgnoreCase)) {
+            Console.Error.WriteLine("shimu: --fs-root cannot widen existing jail");
+            return 2;
+          }
+        }
+        fsRoot = cand;
       } else if (a == "--caps") {
         Console.WriteLine("{\"core\":\"windows-dotnet\",\"fs-read\":\"builtin\",\"fs-write\":\"builtin\",\"crypto-hash\":\"builtin\",\"base64\":\"builtin\",\"env\":\"builtin\",\"gui\":\"win32\"}");
         return 0;
@@ -76440,6 +79044,9 @@ public static class ShimuWinRt {
         if (mode == "auto" && i + 1 < args.Length) { mode = "file"; file = args[++i]; }
         for (int j = i + 1; j < args.Length; j++) scriptArgs.Add(MkStr(args[j]));
         break;
+      } else if (mode == "auto" && a.StartsWith("-") && a != "-") {
+        Console.Error.WriteLine("shimu: unknown option in windows-dotnet runtime: " + a);
+        return 2;
       } else if (mode == "auto" && !a.StartsWith("-")) {
         mode = "file"; file = a;
         for (int j = i + 1; j < args.Length; j++) scriptArgs.Add(MkStr(args[j]));
@@ -76511,19 +79118,22 @@ public static class ShimuWinRt {
       res.Sort((a, b) => a.T == "int" && b.T == "int" ? a.I.CompareTo(b.I) : string.CompareOrdinal(ValStr(a, false), ValStr(b, false)));
       return MkList(res);
     });
-    defB("hash/sha256", (xs, e) => { using (var h = SHA256.Create()) return MkStr(BytesHex(h.ComputeHash(Encoding.UTF8.GetBytes(xs[0].S)))); });
+    defB("hash/sha256", (xs, e) => { reqCap("crypto-hash"); using (var h = SHA256.Create()) return MkStr(BytesHex(h.ComputeHash(Encoding.UTF8.GetBytes(xs[0].S)))); });
     defB("hash/sha256-bytes", (xs, e) => {
+      reqCap("crypto-hash");
       var b = new byte[xs[0].L.Count]; for (int i = 0; i < b.Length; i++) b[i] = (byte)(xs[0].L[i].I & 255);
       using (var h = SHA256.Create()) return MkStr(BytesHex(h.ComputeHash(b)));
     });
-    defB("hash/sha512", (xs, e) => { using (var h = SHA512.Create()) return MkStr(BytesHex(h.ComputeHash(Encoding.UTF8.GetBytes(xs[0].S)))); });
-    defB("b64/encode", (xs, e) => MkStr(Convert.ToBase64String(Encoding.UTF8.GetBytes(xs[0].S))));
-    defB("b64/decode", (xs, e) => MkStr(Encoding.UTF8.GetString(Convert.FromBase64String(xs[0].S))));
+    defB("hash/sha512", (xs, e) => { reqCap("crypto-hash"); using (var h = SHA512.Create()) return MkStr(BytesHex(h.ComputeHash(Encoding.UTF8.GetBytes(xs[0].S)))); });
+    defB("b64/encode", (xs, e) => { reqCap("base64"); return MkStr(Convert.ToBase64String(Encoding.UTF8.GetBytes(xs[0].S))); });
+    defB("b64/decode", (xs, e) => { reqCap("base64"); return MkStr(Encoding.UTF8.GetString(Convert.FromBase64String(xs[0].S))); });
     defB("b64/encode-bytes", (xs, e) => {
+      reqCap("base64");
       var b = new byte[xs[0].L.Count]; for (int i = 0; i < b.Length; i++) b[i] = (byte)(xs[0].L[i].I & 255);
       return MkStr(Convert.ToBase64String(b));
     });
     defB("b64/decode-bytes", (xs, e) => {
+      reqCap("base64");
       var b = Convert.FromBase64String(xs[0].S); var l = new List<Val>(b.Length);
       for (int i = 0; i < b.Length; i++) l.Add(MkInt(b[i]));
       return MkList(l);
@@ -76584,8 +79194,17 @@ public static class ShimuWinRt {
       for (int k = 1; k < argv.Count; k++) {
         if (k > 1) sb.Append(' ');
         string a = ValStr(argv[k], false);
-        if (a.Length == 0 || a.IndexOfAny(new[] { ' ', '\t', '"' }) >= 0) sb.Append('"').Append(a.Replace("\"", "\\\"")).Append('"');
-        else sb.Append(a);
+        if (a.Length == 0 || a.IndexOfAny(new[] { ' ', '\t', '"' }) >= 0) {
+          sb.Append('"');
+          int bs = 0;
+          for (int ci = 0; ci < a.Length; ci++) {
+            if (a[ci] == '\\') { bs++; }
+            else if (a[ci] == '"') { sb.Append('\\', bs * 2 + 1).Append('"'); bs = 0; }
+            else { if (bs > 0) { sb.Append('\\', bs); bs = 0; } sb.Append(a[ci]); }
+          }
+          if (bs > 0) sb.Append('\\', bs * 2);
+          sb.Append('"');
+        } else sb.Append(a);
       }
       psi.Arguments = sb.ToString();
       return psi;
@@ -76595,9 +79214,12 @@ public static class ShimuWinRt {
       var psi = mkPsi(xs[0].L);
       using (var p = System.Diagnostics.Process.Start(psi)) {
         p.StandardInput.Close();
+        var errSb = new StringBuilder();
+        p.ErrorDataReceived += (s, ev) => { if (ev.Data != null) errSb.Append(ev.Data).Append('\n'); };
+        p.BeginErrorReadLine();
         string so = p.StandardOutput.ReadToEnd();
-        string se = p.StandardError.ReadToEnd();
         p.WaitForExit();
+        string se = errSb.ToString();
         var m = new Dictionary<string, Val>(StringComparer.Ordinal);
         m["code"] = MkInt(p.ExitCode); m["out"] = MkStr(so); m["err"] = MkStr(se);
         return MkMap(m);
@@ -76825,7 +79447,8 @@ public static class ShimuWinRt {
         return xs[0];
       }
       if (xs[1].T == "str") {
-        var b = File.ReadAllBytes(xs[1].S); int lim = Math.Min(npix, b.Length / 3);
+        reqCap("fs-read");
+        var b = File.ReadAllBytes(checkFsRoot(xs[1].S)); int lim = Math.Min(npix, b.Length / 3);
         for (int i = 0; i < lim; i++) fb.Px[i] = (((uint)b[i*3]) << 24) | (((uint)b[i*3+1]) << 16) | (((uint)b[i*3+2]) << 8) | 255u;
         return xs[0];
       }
@@ -77287,7 +79910,7 @@ SHIMU_WIN_PS1_END
 (function (root) {
   'use strict';
 
-  const SHIMU_VERSION = '0.1.1';
+  const SHIMU_VERSION = '0.2.0';
   const I64_MASK = (1n << 64n) - 1n;
   const I64_SIGN = 1n << 63n;
   const I64_MIN = -9223372036854775808n;

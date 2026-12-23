@@ -655,7 +655,7 @@ file_to_hex_sh() {
   # file_to_hex_sh <path> -> RET=lowercase hex str of exact binary bytes
   _fh_p=$1
   if command -v python3 >/dev/null 2>&1; then
-    RET=$(python3 -W ignore -c 'import sys
+    RET=$(python3 -I -W ignore -c 'import sys
 with open(sys.argv[1],"rb") as f: print(f.read().hex())' "$_fh_p" 2>/dev/null) && return 0
   fi
   if command -v od >/dev/null 2>&1; then

@@ -81,7 +81,7 @@ json_parse_string_raw() {
       set -- ${JSON_SRC}X
       IFS=$_jp_oi; set +f
       if [ $# -gt 256 ] && command -v python3 >/dev/null 2>&1; then
-        _jp_py=$(printf '%s' "$JSON_SRC" | python3 -W ignore -c '
+        _jp_py=$(printf '%s' "$JSON_SRC" | python3 -I -W ignore -c '
 import sys
 b = sys.stdin.buffer.read()
 n = len(b); i = 0; out = bytearray()

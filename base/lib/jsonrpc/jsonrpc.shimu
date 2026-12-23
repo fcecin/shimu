@@ -1,0 +1,208 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lib/jsonrpc/jsonrpc.shimu — JSON-RPC 2.0 Wire Protocol Primitive
+;
+; Zero-dependency, pure-core JSON-RPC 2.0 codec & IPC helper shared across
+; base/lib/webapp/ (browser /shimu.js <-> host WebSocket) and base/lib/ces/
+; (jailed app --ipc-fds 3,4 <-> capability broker).
+;
+; Spec compliance (https://www.jsonrpc.org/specification):
+;   - Request:      {"jsonrpc":"2.0","id":<int|str>,"method":<str>,"params":<obj|arr>}
+;   - Notification: {"jsonrpc":"2.0","method":<str>,"params":<obj|arr>}
+;   - Success:      {"jsonrpc":"2.0","id":<int|str|null>,"result":<any>}
+;   - Error:        {"jsonrpc":"2.0","id":<int|str|null>,"error":{"code":<int>,"message":<str>[,"data":<any>]}}
+;
+; Symbolic app/broker error codes (e.g. "E_METHOD", "CAP_DENIED") map to
+; valid JSON-RPC 2.0 integer codes while preserving the symbolic string in
+; error.data.code so callers inspect either standard numeric or symbolic codes.
+; ============================================================================
+
+; ---- Standard JSON-RPC 2.0 Error Codes -------------------------------------
+
+(def PARSE_ERROR      -32700)
+(def INVALID_REQUEST  -32600)
+(def METHOD_NOT_FOUND -32601)
+(def INVALID_PARAMS   -32602)
+(def INTERNAL_ERROR   -32603)
+(def APP_ERROR        -32000)
+
+; ---- ID Validation & Error-Code Mapping ------------------------------------
+
+(defn valid-id? (v)
+  ; Valid non-null JSON-RPC 2.0 request ID (bounded <=128B string or integer).
+  (or (int? v) (and (str? v) (> (str/len v) 0) (<= (str/len v) 128))))
+
+(defn sanitize-id (v)
+  ; Return v if it is a valid bounded ID, else nil (JSON null).
+  (if (valid-id? v) v nil))
+
+(defn sym->code (sym)
+  ; Map symbolic app/broker error code string to a valid JSON-RPC 2.0 integer code.
+  (cond
+    ((int? sym) sym)
+    ((not (str? sym)) APP_ERROR)
+    ((or (= sym "E_METHOD") (= sym "UNKNOWN_METHOD")) METHOD_NOT_FOUND)
+    ((or (= sym "E_ARG") (= sym "BAD_REQUEST"))       INVALID_PARAMS)
+    ((= sym "CAP_DENIED")                             -32001)
+    ((= sym "BUDGET_EXCEEDED")                        -32002)
+    ((= sym "E_UPLOAD")                               -32003)
+    ((= sym "E_URL")                                  -32004)
+    ((= sym "E_TOO_LARGE")                            -32005)
+    ((= sym "E_DISCONNECTED")                         -32006)
+    ((= sym "IPC_ERROR")                              -32007)
+    ((= sym "BROKER_ERROR")                           INTERNAL_ERROR)
+    (else APP_ERROR)))
+
+(defn error-sym (err-obj & default-opt)
+  ; Extract symbolic code (error.data.code) if present, else stringified numeric code.
+  (let ((def (if (> (len default-opt) 0) (nth default-opt 0) "E_APP")))
+    (if (not (map? err-obj))
+      def
+      (let ((d (get err-obj "data" nil))
+            (dc (if (map? d) (get d "code" nil) nil)))
+        (cond
+          ((and (str? dc) (> (str/len dc) 0)) dc)
+          ((str? (get err-obj "code" nil)) (get err-obj "code"))
+          ((int? (get err-obj "code" nil)) (to-str (get err-obj "code")))
+          (else def))))))
+
+; ---- Pure Frame Constructors -----------------------------------------------
+
+(defn request (id method & params-opt)
+  (let ((p (if (> (len params-opt) 0) (nth params-opt 0) (map))))
+    (map "jsonrpc" "2.0"
+         "id" id
+         "method" (to-str method)
+         "params" (if (nil? p) (map) p))))
+
+(defn notify (method & params-opt)
+  (let ((p (if (> (len params-opt) 0) (nth params-opt 0) nil))
+        (base (map "jsonrpc" "2.0" "method" (to-str method))))
+    (cond
+      ((nil? p) base)
+      ((or (map? p) (list? p)) (assoc base "params" p))
+      (else (error "jsonrpc/notify: params must be a map, list, or nil")))))
+
+(defn result (id value)
+  (map "jsonrpc" "2.0"
+       "id" (sanitize-id id)
+       "result" value))
+
+(defn error-obj (code message & data-opt)
+  (let ((nc (sym->code code))
+        (msg (to-str (if (nil? message) "error" message)))
+        (base (map "code" nc "message" msg))
+        (extra (if (> (len data-opt) 0) (nth data-opt 0) nil)))
+    (cond
+      ((and (str? code) (> (str/len code) 0))
+       (let ((d (if (map? extra) (assoc extra "code" code)
+                    (if (nil? extra) (map "code" code) (map "code" code "detail" extra)))))
+         (assoc base "data" d)))
+      ((not (nil? extra))
+       (assoc base "data" extra))
+      (else base))))
+
+(defn error-resp (id code message & data-opt)
+  (let ((eo (if (> (len data-opt) 0)
+              (error-obj code message (nth data-opt 0))
+              (error-obj code message))))
+    (map "jsonrpc" "2.0"
+         "id" (sanitize-id id)
+         "error" eo)))
+
+; ---- Pure Frame Parsers & Validators ---------------------------------------
+
+(defn parse-request (obj)
+  ; Validate a decoded JSON-RPC 2.0 request or notification object.
+  ; Returns:
+  ;   {ok: true, id: <val|nil>, has_id: <bool>, is_notification: <bool>, method: <str>, params: <map|list>}
+  ;   or {ok: false, id: <sanitized|nil>, code: -32600, message: <str>}
+  (if (not (map? obj))
+    (map "ok" false "id" nil "code" INVALID_REQUEST "message" "JSON-RPC 2.0 request must be an object")
+    (let ((has-id (has? obj "id"))
+          (raw-id (if has-id (get obj "id" nil) nil))
+          (rid (sanitize-id raw-id))
+          (ver (get obj "jsonrpc" nil))
+          (meth (get obj "method" nil))
+          (has-p (has? obj "params"))
+          (raw-p (if has-p (get obj "params" nil) (map))))
+      (cond
+        ((not (= ver "2.0"))
+         (map "ok" false "id" rid "code" INVALID_REQUEST "message" "missing or invalid jsonrpc version (expected \"2.0\")"))
+        ((and has-id (not (nil? raw-id)) (not (int? raw-id)) (not (str? raw-id)))
+         (map "ok" false "id" nil "code" INVALID_REQUEST "message" "id must be an integer, string, or null"))
+        ((or (not (str? meth)) (= (str/len meth) 0))
+         (map "ok" false "id" rid "code" INVALID_REQUEST "message" "missing or invalid method"))
+        ((and has-p (not (nil? raw-p)) (not (map? raw-p)) (not (list? raw-p)))
+         (map "ok" false "id" rid "code" INVALID_PARAMS "message" "params must be an object or array"))
+        (else
+         (map "ok" true
+              "id" rid
+              "raw_id" raw-id
+              "has_id" has-id
+              "is_notification" (not has-id)
+              "method" meth
+              "params" (if (nil? raw-p) (map) raw-p)))))))
+
+(defn parse-response (obj)
+  ; Validate a decoded JSON-RPC 2.0 response object.
+  ; Returns {ok: true, id, result} or {ok: false, id, code, sym_code, message, error}.
+  (if (or (not (map? obj)) (not (= (get obj "jsonrpc" nil) "2.0")))
+    (map "ok" false "id" nil "code" PARSE_ERROR "sym_code" "E_PROTO"
+         "message" "invalid JSON-RPC 2.0 response" "error" (error-obj PARSE_ERROR "invalid JSON-RPC 2.0 response"))
+    (let ((rid (get obj "id" nil))
+          (has-err (and (has? obj "error") (not (nil? (get obj "error" nil)))))
+          (has-res (has? obj "result")))
+      (cond
+        (has-err
+         (let ((eo (get obj "error")))
+           (if (map? eo)
+             (map "ok" false "id" rid
+                  "code" (if (int? (get eo "code" nil)) (get eo "code") APP_ERROR)
+                  "sym_code" (error-sym eo)
+                  "message" (to-str (get eo "message" "failed"))
+                  "error" eo)
+             (map "ok" false "id" rid "code" INTERNAL_ERROR "sym_code" "E_APP"
+                  "message" (to-str eo) "error" (error-obj INTERNAL_ERROR (to-str eo))))))
+        (has-res
+         (map "ok" true "id" rid "result" (get obj "result")))
+        (else
+         (map "ok" false "id" rid "code" PARSE_ERROR "sym_code" "E_PROTO"
+              "message" "JSON-RPC 2.0 response missing result and error"
+              "error" (error-obj PARSE_ERROR "JSON-RPC 2.0 response missing result and error")))))))
+
+; ---- Shimu IPC Pipe Client Helper (`--ipc-fds`) ----------------------------
+
+(defn ipc-call (id method params & opts-opt)
+  ; Send one JSON-RPC 2.0 request over Shimu's native ipc/* channel and return result or raise error.
+  ; Discards any stale out-of-order replies from previously timed-out calls until the deadline.
+  (let ((opts (if (and (> (len opts-opt) 0) (map? (nth opts-opt 0))) (nth opts-opt 0) (map)))
+        (to (if (and (> (len opts-opt) 0) (int? (nth opts-opt 0)))
+              (nth opts-opt 0)
+              (get opts "timeout_ms" 120000)))
+        (prefix (get opts "prefix" "jsonrpc"))
+        (req (json/encode (request id method (if (nil? params) (map) params))))
+        (dl (if (> to 0) (+ (sys/mono-ms) to) 0)))
+    (ipc/write (str req "\n") 5000)
+    (while true
+      (let ((rem (if (> to 0) (max 1 (- dl (sys/mono-ms))) 0))
+            (line (ipc/read-line rem)))
+        (when (nil? line)
+          (error (str prefix ": broker closed IPC channel")))
+        (let ((raw (try (json/parse line)
+                     (catch _ (error (str prefix " " method ": malformed JSON-RPC 2.0 response")))))
+              (parsed (parse-response raw))
+              (rid (get parsed "id" nil)))
+          (cond
+            ((= rid id)
+             (if (get parsed "ok" false)
+               (return (get parsed "result"))
+               (error (str prefix " " method ": " (get parsed "message" "failed")))))
+            ((and (nil? rid) (not (get parsed "ok" false)))
+             (error (str prefix " " method ": " (get parsed "message" "failed"))))
+            ((nil? rid)
+             (error (str prefix " " method ": JSON-RPC 2.0 response id mismatch")))
+            (else
+             ; Stale reply for an earlier timed-out request id; discard and keep waiting until deadline
+             (when (and (> to 0) (>= (sys/mono-ms) dl))
+               (error (str prefix " " method ": timed out waiting for matching JSON-RPC 2.0 response"))))))))))

@@ -1702,7 +1702,14 @@
             (rdy (if (run-eval-probe (get r "probe" nil) (get r "origin_dir" "") (get r "_trusted" true) (get r "_vars" nil)) "" " [missing]")))
         (println (str "  " (tui-pad pat 22) " [" (tui-pad (get r "verb" "run") 10) "] " sc
                       " p=" (tui-pad (to-str (get r "priority" 0)) 3) " -> " (get r "label" (get r "rel" "")) rdy)))
-      (set! i (+ i 1)))))
+      (set! i (+ i 1))))
+  (when (try (fn? cmd/list) (catch _ false))
+    (let ((cmds (try (cmd/list) (catch _ (list)))))
+      (when (> (len cmds) 0)
+        (println "")
+        (println "Installed commands (via cmd/resolve & shimu -x <cmd>):")
+        (for (c cmds)
+          (println (str "  " (tui-pad (get c "name" "") 18) " [" (tui-pad (get c "origin" "") 4) "]  " (get c "desc" ""))))))))
 
 (defn run-print-actions (filepath)
   (let ((acts (run-resolve-actions filepath)) (i 0))
@@ -2134,6 +2141,9 @@
 (defn run-exec (act)
   (cond
     ((nil? act) 0)
+    ((= (get act "mode") "cmd-exec")
+     (let ((cmd (concat (list (run-shimu-bin) (get act "path")) (get act "args" (list)))))
+       (run-exec-proc cmd (map "env" (run-child-env)) true false)))
     ((= (get act "mode") "steps")
      (let ((od (get act "cwd" (sys/cwd)))
            (st (get act "steps" (list)))
@@ -2328,13 +2338,19 @@
                 "rt" (run-resolve abs-t v) "argv" (get clean "argv")))))
       (else
        (let ((tinfo (run-find-target-arg-info args false)))
-         (when (nil? tinfo)
-           (eprintln (str "run: no existing file found in args: " (str/join args " ")))
-           (sys/exit 1))
-         (let ((abs-t (run-abs-path (get tinfo "path")))
-               (clean (run-strip-target-dd args tinfo)))
-           (map "mode" "dispatch" "target" abs-t "target_idx" (get clean "target_idx")
-                "rt" (run-resolve abs-t) "argv" (get clean "argv"))))))))
+         (if (not (nil? tinfo))
+           (let ((abs-t (run-abs-path (get tinfo "path")))
+                 (clean (run-strip-target-dd args tinfo)))
+             (map "mode" "dispatch" "target" abs-t "target_idx" (get clean "target_idx")
+                  "rt" (run-resolve abs-t) "argv" (get clean "argv")))
+           (let ((cres (if (and (> (len args) 0) (try (fn? cmd/resolve) (catch _ false)))
+                         (try (cmd/resolve (nth args 0)) (catch _ nil))
+                         nil)))
+             (if (map? cres)
+               (map "mode" "cmd-exec" "path" (get cres "path") "args" (rest args))
+               (do
+                 (eprintln (str "run: no existing file or command found in args: " (str/join args " ")))
+                 (sys/exit 1))))))))))
 
 ; ---- Top-Level Entrypoint ----
 (when (not (try RUN_LIB_ONLY (catch _ false)))

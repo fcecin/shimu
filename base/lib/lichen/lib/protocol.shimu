@@ -1,0 +1,194 @@
+; ============================================================================
+; base/lib/lichen/lib/protocol.shimu — Open Injected Lua Protocol Runner
+;
+; Responsibilities:
+;   - Open declarative registry (`lichen/register-protocol!`) for server-side
+;     Lua workers injected onto CES rocks via generic `ces/ensure-service!`.
+;   - Zero-server-address rendezvous invite tokens (`lichen:r1:...`) and
+;     deterministic HRW rock selection over the invisible rock pool.
+;   - Pluggable backend hooks (`proto_ensure`, `proto_call`) for `lichen sim`.
+;
+; Invariants:
+;   - Zero closed-world enum: any third-party or built-in P2P protocol plugs
+;     into the exact same `lichen/register-protocol!` + `ces/ensure-service!` path.
+;   - Protocol code is content-verified by exact SHA-256 and deployed at a
+;     code-pinned shared path (`/p/lichen/svc/<name>_<ver>_<sha8>`) so source
+;     revisions never clobber or lock out live rooms.
+; ============================================================================
+
+(def _LICHEN_PROTOCOLS (map))
+
+(defn lichen/register-protocol! (name spec)
+  (let ((n (str/lower (str/trim (ces-str name "")))))
+    (when (not (cap-valid-app-name? n))
+      (error (str "lichen/register-protocol!: invalid protocol name '" name "'")))
+    (when (not (map? spec))
+      (error "lichen/register-protocol!: spec must be a map"))
+    (set! _LICHEN_PROTOCOLS (assoc _LICHEN_PROTOCOLS n (assoc spec "name" n)))
+    n))
+
+(defn lichen/protocols ()
+  (let ((out (list)))
+    (for (k (list/sort (keys _LICHEN_PROTOCOLS)))
+      (let ((sp (lichen/protocol-spec k)))
+        (set! out (push out (map "name" k
+                                 "version" (get sp "version" "v1")
+                                 "sha256" (get sp "sha256")
+                                 "bytes" (len (get sp "bytes" (list)))
+                                 "description" (get sp "description" ""))))))
+    out))
+
+(defn _lichen-read-lua (fname)
+  (let ((p (path/join _LICHEN_DIR "lua" fname)))
+    (when (not (fs/file? p))
+      (error (str "lichen: missing protocol Lua source " p)))
+    (fs/read p)))
+
+(defn lichen/protocol-spec (name)
+  (let ((n (str/lower (str/trim (ces-str name ""))))
+        (reg (get _LICHEN_PROTOCOLS n nil)))
+    (when (not (map? reg))
+      (error (str "lichen/protocol-spec: unknown protocol '" name "'")))
+    (let ((src (if (str? (get reg "lua_source" nil))
+                 (get reg "lua_source")
+                 (let ((pre (ces-str (get reg "prelude" "common_v1.lua")))
+                       (lf  (ces-str (get reg "lua_file" ""))))
+                   (if (> (str/len pre) 0)
+                     (str (_lichen-read-lua pre) "\n" (_lichen-read-lua lf))
+                     (_lichen-read-lua lf)))))
+          (ver (ces-str (get reg "version" "v1")))
+          (bs  (str/to-bytes src))
+          (sha (str/lower (hash/sha256-bytes bs)))
+          (sha8 (str/slice sha 0 8))
+          (ping-tag (ces-str (get reg "ping_tag" (str "shimu/" n "/" ver))))
+          (pfx (ces-str (get reg "path" (str "/p/lichen/svc/" n "_" ver "_" sha8)))))
+      (map "id" (str n "_" ver "_" sha8)
+           "name" n
+           "service_name" n
+           "version" ver
+           "description" (ces-str (get reg "description" ""))
+           "mode" "shared"
+           "custom" false
+           "path" pfx
+           "source" bs
+           "bytes" bs
+           "sha256" sha
+           "sha8" sha8
+           "wake" "wake_on_call"
+           "idle_sleep_s" CES_SERVICE_IDLE_SLEEP_S
+           "tier" (ces-str (get reg "tier" "micro"))
+           "verify_ping" (fn (reply info)
+                           (let ((parts (str/split (str/trim (ces-str reply "")) " "))
+                                 (ppk (str/lower (ces-str (get info "programPubkey" "")))))
+                             (and (>= (len parts) 3)
+                                  (= (nth parts 0) "ok")
+                                  (= (nth parts 1) ping-tag)
+                                  (>= (str/len ppk) 16)
+                                  (= (str/lower (nth parts 2)) (str/slice ppk 0 16)))))
+           "upkeep" (map "enabled" true
+                         "keepalive_memo" nil
+                         "keepalive_interval_s" CES_SERVICE_DEF_KEEPALIVE_S
+                         "pins" (list))))))
+
+; ---- Zero-Address Rendezvous Invite Codecs (`lichen:r1:...`) ----
+
+(defn lichen/make-invite (proto code rock)
+  (lichen/encode-token "r1" (map "p" (str/lower proto) "c" code "r" rock)))
+
+(defn _lichen-validate-invite-rock (raw-rk want-p o)
+  ; In production (real CES), reject malformed, private/SSRF, or untrusted invite rocks fail-closed!
+  (if (not (nil? (_lichen-backend-of o)))
+    raw-rk
+    (let ((ep (ces-norm-ep raw-rk)))
+      (when (not (ces/valid-endpoint? ep))
+        (error (str "lichen " want-p ": invalid rock endpoint in invite token '" raw-rk "'")))
+      (let ((mesh (ces/load-mesh o)))
+        (when (and (not (has? mesh ep)) (not (get o "allow_private" false)) (ces-private-endpoint? ep))
+          (error (str "lichen " want-p ": refusing private unlisted rock endpoint '" ep "' in invite")))
+        (when (and (get o "trusted_only" false)
+                   (or (not (ces/server-trusted? ep o))
+                       (not (map? (get mesh ep nil)))
+                       (not (get (get mesh ep) "ok" false))))
+          (error (str "lichen " want-p ": untrusted or unhealthy rock '" ep "' in invite (trusted_only)"))))
+      ep)))
+
+(defn lichen/parse-invite (proto raw-ref & opts-arg)
+  ; Resolve a zero-address invite (`lichen:r1:...`), plain code (via HRW over rock pool),
+  ; or optional explicit `rock` override. Never forces users to type `host:port`.
+  (let ((o (_lichen-opts opts-arg))
+        (want-p (str/lower (str/trim proto)))
+        (s (str/trim (ces-str raw-ref "")))
+        (explicit-rk (str/trim (ces-str (get o "rock" (get o "endpoint" ""))))))
+    (when (= s "")
+      (error (str "lichen " want-p ": invite token or code must not be empty")))
+    (if (str/starts-with? s "lichen:r1:")
+      (let ((p (lichen/parse-token s)))
+        (when (not (get p "ok" false))
+          (error (str "lichen " want-p ": " (get p "err" "invalid invite token"))))
+        (let ((d (get p "data" (map)))
+              (tp (str/lower (ces-str (get d "p" ""))))
+              (tc (ces-str (get d "c" "")))
+              (tr (str/trim (ces-str (get d "r" "")))))
+          (when (and (> (str/len tp) 0) (not (= tp want-p)))
+            (error (str "lichen " want-p ": invite token belongs to protocol '" tp "', not '" want-p "'")))
+          (when (= tc "")
+            (error (str "lichen " want-p ": invite token missing code")))
+          (let ((rk (cond
+                      ((> (str/len explicit-rk) 0) (_lichen-validate-invite-rock explicit-rk want-p o))
+                      ((> (str/len tr) 0) (_lichen-validate-invite-rock tr want-p o))
+                      (else
+                       (let ((pks (lichen/pick-rocks (str want-p "|" tc) 1 (assoc o "cap" "compute"))))
+                         (if (> (len pks) 0) (nth pks 0) ""))))))
+            (map "protocol" want-p "code" tc "rock" rk "token" s))))
+      ; Plain code -> deterministic HRW across rock pool (or explicit --rock override)
+      (let ((rk (if (> (str/len explicit-rk) 0)
+                  (_lichen-validate-invite-rock explicit-rk want-p o)
+                  (let ((pks (lichen/pick-rocks (str want-p "|" s) 1 (assoc o "cap" "compute"))))
+                    (if (> (len pks) 0) (nth pks 0) "")))))
+        (map "protocol" want-p "code" s "rock" rk
+             "token" (if (> (str/len rk) 0) (lichen/make-invite want-p s rk) s))))))
+
+; ---- Protocol Ensure & Call Execution ----
+
+(defn lichen/ensure-protocol! (name & opts-arg)
+  (let ((o (_lichen-opts opts-arg))
+        (spec (lichen/protocol-spec name))
+        (b (_lichen-backend-of o))
+        (rk (let ((er (str/trim (ces-str (get o "rock" (get o "endpoint" ""))))))
+              (if (> (str/len er) 0) er
+                (let ((pks (lichen/pick-rocks (get spec "id") 1 (assoc o "cap" "compute"))))
+                  (if (> (len pks) 0) (nth pks 0) ""))))))
+    (when (= rk "")
+      (error (str "lichen: no reachable compute rock available for protocol '" name "'")))
+    (if (not (nil? b))
+      ((_lichen-require-backend-fn b "proto_ensure") spec rk o)
+      (let ((res (ces/ensure-service! spec (assoc o "endpoint" rk))))
+        (assoc res "protocol" (get spec "name") "rock" (get res "endpoint" rk) "sha256" (get spec "sha256"))))))
+
+(defn lichen/call-protocol! (name memo & opts-arg)
+  (let ((o (_lichen-opts opts-arg))
+        (spec (lichen/protocol-spec name))
+        (b (_lichen-backend-of o))
+        (tip (max 0 (ces-to-int (get o "tip" CES_ORGANELLE_TIP) CES_ORGANELLE_TIP)))
+        (rk (let ((er (str/trim (ces-str (get o "rock" (get o "endpoint" ""))))))
+              (if (> (str/len er) 0) er
+                (let ((pks (lichen/pick-rocks (get spec "id") 1 (assoc o "cap" "compute"))))
+                  (if (> (len pks) 0) (nth pks 0) ""))))))
+    (when (= rk "")
+      (error (str "lichen: no reachable compute rock available for protocol '" name "'")))
+    (if (not (nil? b))
+      ((_lichen-require-backend-fn b "proto_call") spec rk memo (assoc o "tip" tip))
+      (do
+        ; Do not over-mine or fail zero-tip read-only queries under no_mine=true!
+        (when (not (and (= tip 0) (get o "no_mine" false)))
+          (ces/ensure-fuel! rk (if (> tip 0) (+ tip 1000000) 50000) (assoc o "action" (str "lichen " name))))
+        (let ((ens (ces/ensure-service! spec (assoc o "endpoint" rk)))
+              (wallet (_lichen-wallet o))
+              (mesh (ces/load-mesh o))
+              (target (get ens "remote" (get ens "target" (get spec "path"))))
+              (cr (ces-compute-call rk target tip memo wallet mesh o)))
+          (when (not (get cr "ok" false))
+            (error (str "lichen " name ": call failed on rock (" (ces-str (get cr "err" "")) ")")))
+          (map "ok" true "protocol" (get spec "name") "rock" rk
+               "target" target "reply" (ces-str (get cr "out" ""))
+               "deployed" (get ens "deployed" false)))))))

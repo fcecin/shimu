@@ -1,0 +1,410 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/lib/lichen/test_lichen.shimu — Offline Test Suite for Lichen P2P OS
+;
+; Covers:
+;   1. Opaque zero-address `lichen:*` token codecs (`f1`, `c1`, `d1`, `r1`, `ces:d1:`)
+;   2. Deterministic HRW rock selection & zero-address invite parsing/isolation
+;   3. Single-object CAS (`f1`) & multi-chunk swarm (`c1`), chunk deduplication,
+;      tampered-chunk SHA-256 rejection, rock failover on read, co-funding
+;   4. Collaborative Internet Archive (`put`, `ls`, `get`, `verify`, `fund`,
+;      post-churn verification, corrupt-chunk detection, label validation)
+;   5. Sovereign 3-way profile merge & real Ed25519 head signature verification
+;   6. Open protocol registry (`lichen/register-protocol!`) including custom 5th protocol
+;   7. Built-in P2P protocols (`room`, `queue`, `parcel` [E2E + signed + bad-sig drop],
+;      `pipe` [AEAD framed chunks + bad-chunk rejection])
+;   8. CLI dispatch (`--help` <= 80 col, `--json`, exit 2 on bad flags, empty `--secret`
+;      refusal, `lichen sim --json`)
+;   9. MCP server wire `annotations`, `untrusted_content`, and credit spend cap
+;  10. Multi-peer `lichen/sim-run` survival lift assertion (5% tithe > 0% baseline)
+; ============================================================================
+
+(def _TEST_LICHEN_DIR
+  (let ((sp (sys/script-path))
+        (sd (if (and (str? sp) (> (str/len sp) 0))
+              (path/dirname (try (fs/realpath sp) (catch _ sp)))
+              (sys/script-dir))))
+    (if (str? sd) sd ".")))
+
+(def LICHEN_CLI_LIB_ONLY true)
+(def LICHEN_MCP_LIB_ONLY true)
+(load (path/join _TEST_LICHEN_DIR "cli.shimu"))
+(load (path/join _TEST_LICHEN_DIR "mcp.shimu"))
+
+(def _PASSED 0)
+(def _FAILED 0)
+
+(defn check (name cond)
+  (if cond
+    (set! _PASSED (+ _PASSED 1))
+    (do
+      (set! _FAILED (+ _FAILED 1))
+      (eprintln (str "FAIL: " name)))))
+
+(defn check-err (name thunk)
+  (let ((threw false))
+    (try (thunk) (catch _ (set! threw true)))
+    (check name threw)))
+
+; ---- 1. Opaque Token Codecs ----
+
+(let ((tok (lichen/encode-token "f1" (map "h" (hash/sha256 "abc") "n" "a.txt" "s" 3)))
+      (p (lichen/parse-token tok)))
+  (check "token f1 encode prefix" (str/starts-with? tok "lichen:f1:"))
+  (check "token f1 parse ok" (get p "ok" false))
+  (check "token f1 kind" (= (get p "kind") "f1"))
+  (check "token f1 hash" (= (get (get p "data") "h") (hash/sha256 "abc"))))
+
+(let ((h (hash/sha256 "hello"))
+      (p1 (lichen/parse-token (str "/c/" h)))
+      (p2 (lichen/parse-token h))
+      (p3 (lichen/parse-token "lichen:bad"))
+      (p4 (lichen/parse-token "garbage"))
+      (d1-ok (lichen/parse-token (str "ces:d1:" (b64/url-encode (json/encode (map "v" 2 "r" "/h/a/b" "h" h "k" h))))))
+      (d1-bad (lichen/parse-token "ces:d1:!!!not-valid-b64")))
+  (check "token cas_path" (and (get p1 "ok" false) (= (get p1 "kind") "cas_path") (= (get p1 "hash") h)))
+  (check "token cas_hash" (and (get p2 "ok" false) (= (get p2 "kind") "cas_hash") (= (get p2 "hash") h)))
+  (check "token ces:d1 parses via ces/parse-drop-link" (and (get d1-ok "ok" false) (= (get d1-ok "kind") "d1")))
+  (check "token bad ces:d1 rejected" (not (get d1-bad "ok" false)))
+  (check "token malformed rejected" (not (get p3 "ok" false)))
+  (check "token garbage rejected" (not (get p4 "ok" false))))
+
+; ---- 2. Multi-Rock World Setup ----
+
+(def _WREF (_lsim-box (lichen-sim/make-world (map "rocks" 5 "peers" 4 "tithe_pct" 0 "init_epochs" 3 "replicas" 2))))
+(lichen/set-backend! (lichen-sim/world-backend _WREF))
+
+; HRW selection determinism & invite isolation
+(let ((r1 (lichen/pick-rocks "same-key" 3))
+      (r2 (lichen/pick-rocks "same-key" 3)))
+  (check "hrw deterministic length" (= (len r1) 3))
+  (check "hrw deterministic order" (= (json/encode r1) (json/encode r2))))
+
+; Role-stripped ("roles": []) servers must NEVER be picked for storage/compute/cas/head!
+(let ((prev (lichen/backend)))
+  (lichen/set-backend!
+    (map "list_rocks"
+         (fn (_o)
+           (list (map "id" "stripped-rock" "ok" true "has_roles" true "roles" (list) "builtins" (list "file" "compute") "has_file_caps" true "has_cas" true "has_head" true)
+                 (map "id" "storage-rock"  "ok" true "has_roles" true "roles" (list "storage") "builtins" (list "file") "has_file_caps" true "has_cas" true "has_head" true)))))
+  (check "pick-rocks excludes explicit empty roles: [] for cas" (= (lichen/pick-rocks "k" 4 (map "cap" "cas")) (list "storage-rock")))
+  (check "pick-rocks excludes explicit empty roles: [] for compute" (= (len (lichen/pick-rocks "k" 4 (map "cap" "compute"))) 0))
+  (lichen/set-backend! prev))
+
+(let ((inv (lichen/make-invite "room" "secret-code-123" "rock-02"))
+      (pi (lichen/parse-invite "room" inv)))
+  (check "invite r1 prefix" (str/starts-with? inv "lichen:r1:"))
+  (check "invite parses code" (= (get pi "code") "secret-code-123"))
+  (check "invite parses rock" (= (get pi "rock") "rock-02"))
+  (check-err "invite rejects cross-protocol use" (fn () (lichen/parse-invite "queue" inv))))
+
+; ---- 3. Single CAS (f1), Chunked Swarm (c1), Dedup, Failover & Tamper Rejection ----
+
+(let ((sh (lichen/share! "hello lichen world" (map "name" "hello.txt" "replicas" 2)))
+      (got (lichen/get (get sh "token")))
+      (priv-sh (lichen/share! "top secret bytes" (map "name" "sec.txt" "private" true "replicas" 2)))
+      (priv-got (lichen/get (get priv-sh "token"))))
+  (check "share f1 ok" (and (get sh "ok" false) (= (get sh "kind") "f1") (= (get sh "chunks") 1)))
+  (check "get f1 text matches" (and (get got "verified" false) (= (get got "text") "hello lichen world")))
+  (check "get f1 enforces max_bytes" (try (do (lichen/get (get sh "token") (map "max_bytes" 4)) false) (catch _ true)))
+  (check "private share d1 works offline with AEAD" (and (get priv-sh "ok" false) (= (get priv-sh "kind") "d1")
+                                                         (str/starts-with? (get priv-sh "token") "lichen:d1:")))
+  (check "private get d1 decrypts exact plaintext" (and (get priv-got "ok" false) (get priv-got "private" false)
+                                                        (= (get priv-got "text") "top secret bytes"))))
+
+; Partial simulated backend fails closed (never falls through to real CES!)
+(let ((prev (lichen/backend)))
+  (lichen/set-backend! (map "list_rocks" (fn (_o) (list (map "id" "r1" "ok" true)))))
+  (check-err "partial backend missing cas_put fails closed" (fn () (lichen/share! "hello")))
+  (check-err "partial backend missing drop_put fails closed" (fn () (lichen/share! "hello" (map "private" true))))
+  (lichen/set-backend! prev))
+
+; Chunked swarm with repeated identical chunks -> deduplication
+(let ((blk (_lsim-make-blob "dup-block" 1024 ""))
+      (big (str blk blk blk (_lsim-make-blob "tail" 512 "")))
+      (sh (lichen/share! big (map "name" "big.bin" "chunked" true "chunk_bytes" 1024 "replicas" 2)))
+      (got (lichen/get (get sh "token"))))
+  (check "share c1 ok" (and (get sh "ok" false) (= (get sh "kind") "c1")))
+  (check "share c1 logical chunks == 4" (= (get sh "chunks") 4))
+  (check "share c1 unique chunks == 2 (deduped!)" (= (get sh "unique_chunks") 2))
+  (check "get c1 reassembles exact payload" (and (get got "verified" false) (= (get got "text") big)))
+  ; Explicit co-funding of every chunk + manifest of a c1 swarm
+  (let ((cf (lichen/commons-fund! (get sh "token") 30000)))
+    (check "commons-fund c1 funds all objects" (and (get cf "ok" false) (= (get cf "objects_funded") 3)))))
+
+; Failover when one replica rock dies
+(let ((sh (lichen/share! "survive-one-rock-death" (map "name" "failover.txt" "replicas" 2)))
+      (r0 (nth (get sh "rocks") 0)))
+  (lichen-sim/kill-rock! _WREF r0)
+  (let ((got (lichen/get (get sh "token"))))
+    (check "cas failover after rock death" (and (get got "ok" false) (= (get got "text") "survive-one-rock-death")))))
+
+; Corrupt chunk tamper rejection (SHA-256 fail-closed)
+(let ((sh (lichen/share! "integrity-target" (map "name" "tamper.txt" "replicas" 1)))
+      (h (get sh "hash"))
+      (rk-id (nth (get sh "rocks") 0))
+      (w (_lsim-get _WREF))
+      (rks (get w "rocks"))
+      (rk (get rks rk-id))
+      (cas (get rk "cas"))
+      (obj (get cas h)))
+  (set! cas (assoc cas h (assoc obj "bytes" (str/to-bytes "TAMPERED-PAYLOAD"))))
+  (_lsim-set! _WREF (assoc w "rocks" (assoc rks rk-id (assoc rk "cas" cas))))
+  (check-err "tampered CAS object rejected fail-closed" (fn () (lichen/get (get sh "token")))))
+
+; ---- 4. Collaborative Internet Archive ----
+
+(let ((p0 (lichen-sim/set-peer! _WREF 0))
+      (pub0 (get p0 "pubkey")))
+  (check-err "archive rejects invalid name with dot" (fn () (lichen/archive-put! "bad.name" "a.txt" "x")))
+  (check-err "archive rejects traversal entry path" (fn () (lichen/archive-put! "good-arch" "../etc/passwd" "x")))
+  (let ((a1 (lichen/archive-put! "my-archive" "docs/a.txt" "first document"))
+        (a2 (lichen/archive-put! "my-archive" "docs/b.bin" (_lsim-make-blob "arch-b" 3000 "") (map "chunked" true "chunk_bytes" 1024)))
+        (ls (lichen/archive-ls "me" "my-archive"))
+        (g1 (lichen/archive-get pub0 "my-archive" "docs/a.txt"))
+        (v1 (lichen/archive-verify pub0 "my-archive"))
+        (f1 (lichen/archive-fund! pub0 "my-archive" 50000)))
+    (check "archive put 1 ok" (and (get a1 "ok" false) (= (get a1 "total_entries") 1)))
+    (check "archive put 2 merges catalog" (and (get a2 "ok" false) (= (get a2 "total_entries") 2)))
+    (check "archive ls count == 2" (= (get ls "count") 2))
+    (check "archive get matches" (= (get g1 "text") "first document"))
+    (check "archive verify passes 2/2" (and (get v1 "ok" false) (= (get v1 "verified") 2)))
+    (check "archive fund co-funds head + catalog + entries"
+           (and (get f1 "ok" false) (get f1 "head_funded" false) (= (get f1 "funded_entries") 4))))
+
+  ; archive-put! refuses to wipe existing entries if current catalog is unreadable/corrupt!
+  (let ((w (_lsim-get _WREF))
+        (ls-pre (lichen/archive-ls pub0 "my-archive"))
+        (cat-h (get ls-pre "catalog_hash"))
+        (rks (get w "rocks")))
+    (for (rid (get w "rock_order"))
+      (let ((rk (get rks rid)))
+        (when (has? (get rk "cas") cat-h)
+          (set! rks (assoc rks rid (assoc rk "cas" (dissoc (get rk "cas") cat-h)))))))
+    (_lsim-set! _WREF (assoc w "rocks" rks))
+    (check-err "archive-put! refuses to overwrite when existing catalog is unreadable"
+               (fn () (lichen/archive-put! "my-archive" "docs/c.txt" "would wipe!")))
+    ; Restore world for remaining tests
+    (_lsim-set! _WREF w))
+
+  ; archive-get rejects non-CAS entry tokens and catalog hash mismatches!
+  (let ((priv (lichen/share! "secret" (map "private" true)))
+        (legit (lichen/share! "real content"))
+        (bad-cat (map "v" 1 "name" "evil-arch" "pubkey" pub0 "updated_s" (sys/time)
+                      "entries" (map "drop.txt" (map "token" (get priv "token") "hash" (hash/sha256 "secret") "size" 6 "kind" "d1")
+                                     "lied.txt" (map "token" (get legit "token") "hash" (hash/sha256 "DIFFERENT") "size" 12 "kind" "f1"))))
+        (cb (str/to-bytes (json/encode bad-cat)))
+        (cs (str/lower (hash/sha256-bytes cb)))
+        (crks (lichen/pick-rocks cs 2 (map "cap" "cas"))))
+    (_lichen-sub-cas-put! cb crks 86400 (map))
+    (_lichen-sub-head-put! "archive-evil-arch"
+      (json/encode (map "v" 1 "format" "lichen-archive/v1" "name" "evil-arch" "catalog_hash" cs "entries" 2 "total_bytes" 18 "rocks" crks))
+      (lichen/pick-rocks (str pub0 "/archive-evil-arch") 2 (map "cap" "head")) (map))
+    (check-err "archive-get rejects non-CAS d1 entry token" (fn () (lichen/archive-get pub0 "evil-arch" "drop.txt")))
+    (check-err "archive-get rejects catalog hash mismatch" (fn () (lichen/archive-get pub0 "evil-arch" "lied.txt")))
+    (let ((ev (lichen/archive-verify pub0 "evil-arch")))
+      (check "archive-verify flags non-CAS and mismatched entries" (and (not (get ev "ok" true)) (= (len (get ev "broken")) 2)))))
+
+  ; archive-fund! blocks <= 0 amounts and NEVER amplifies spend beyond budget on malicious untrusted chunk counts!
+  (check-err "archive-fund! rejects non-positive amount" (fn () (lichen/archive-fund! pub0 "my-archive" 0)))
+  (check-err "archive-fund! rejects negative amount" (fn () (lichen/archive-fund! pub0 "my-archive" -100)))
+  (let ((legit (lichen/share! (_lsim-make-blob "amp-src" 2048 "") (map "chunked" true "chunk_bytes" 1024)))
+        (amp-cat (map "v" 1 "name" "amp-arch" "pubkey" pub0 "updated_s" (sys/time)
+                      "entries" (map "huge.bin" (map "token" (get legit "token") "hash" (get legit "hash")
+                                                     "size" 2048 "kind" "c1" "chunks" 500000000))))
+        (cb (str/to-bytes (json/encode amp-cat)))
+        (cs (str/lower (hash/sha256-bytes cb)))
+        (crks (lichen/pick-rocks cs 2 (map "cap" "cas"))))
+    (_lichen-sub-cas-put! cb crks 86400 (map))
+    (_lichen-sub-head-put! "archive-amp-arch"
+      (json/encode (map "v" 1 "format" "lichen-archive/v1" "name" "amp-arch" "catalog_hash" cs "entries" 1 "total_bytes" 2048 "rocks" crks))
+      (lichen/pick-rocks (str pub0 "/archive-amp-arch") 2 (map "cap" "head")) (map))
+    (let ((af (lichen/archive-fund! pub0 "amp-arch" 100000)))
+      (check "archive-fund! caps total spend <= requested budget on hostile chunks:500000000 catalog"
+             (and (get af "ok" false) (<= (get af "budget_spent" 999999999) 100000))))))
+
+; ---- 5. Sovereign Profile 3-Way Merge + Ed25519 Head Verification ----
+
+(let ((p0 (lichen-sim/set-peer! _WREF 0))
+      (pub0 (get p0 "pubkey")))
+  (lichen/profile-publish! (map "bio" "first" "tags" (list "a" "b")))
+  (lichen/profile-publish! (map "tags" (list "b" "c")))
+  (let ((sh (lichen/profile-show pub0)))
+    (check "profile 3-way preserves bio" (= (get (get sh "profile") "bio") "first"))
+    (check "profile 3-way merges tag list" (= (len (get (get sh "profile") "tags")) 3))))
+
+; ---- 6. Open Protocol Registry (Custom 5th Protocol!) ----
+
+(let ((ps (lichen/protocols)))
+  (check "4 built-in protocols registered" (= (len ps) 4)))
+
+(lichen/register-protocol! "echo5"
+  (map "lua_source" "-- minimal echo5\nfunction on_l2call(m) return 'ok ' .. m end\n"
+       "prelude" "" "version" "v1" "description" "Custom 5th protocol test"))
+
+(let ((sp (lichen/protocol-spec "echo5"))
+      (sp-room (lichen/protocol-spec "room"))
+      (cr (lichen/call-protocol! "echo5" "hello-custom")))
+  (check "custom 5th protocol sha256 computed" (ces/hex64? (get sp "sha256")))
+  (check "protocol path is code-pinned with sha8"
+         (str/ends-with? (get sp-room "path") (str "_" (get sp-room "sha8"))))
+  (check "custom 5th protocol calls cleanly" (and (get cr "ok" false) (str/contains? (get cr "reply") "hello-custom"))))
+
+; ---- 7. Built-in P2P Protocols (Room, Queue, Parcel, Pipe) ----
+
+; Room
+(let ((rn (lichen/room-new))
+      (inv (get rn "invite")))
+  (lichen-sim/set-peer! _WREF 0)
+  (lichen/room-post! inv "msg one")
+  (lichen-sim/set-peer! _WREF 1)
+  (lichen/room-post! inv "msg two")
+  (let ((sy (lichen/room-sync inv 0)))
+    (check "room sync decrypts 2 events" (= (len (get sy "events")) 2))
+    (check "room event 1 text" (= (get (nth (get sy "events") 0) "text") "msg one"))
+    (check "room event 2 text" (= (get (nth (get sy "events") 1) "text") "msg two"))))
+
+; Queue
+(let ((qn (lichen/queue-new))
+      (inv (get qn "invite")))
+  (lichen-sim/set-peer! _WREF 0)
+  (lichen/queue-put! inv "t-100" "{\"x\":7}")
+  (lichen-sim/set-peer! _WREF 1)
+  (let ((tk (lichen/queue-take! inv (map "lease_s" 30))))
+    (check "queue take decrypts payload" (and (get tk "found" false) (= (get tk "payload") "{\"x\":7}")))
+    (lichen/queue-done! inv "t-100" (get tk "lease_token") "{\"y\":49}")
+    (let ((g (lichen/queue-get inv "t-100"))
+          (empty-tk (lichen/queue-take! inv)))
+      (check "queue get decrypts result" (and (= (get g "state") "done") (= (get g "result") "{\"y\":49}")))
+      (check "queue take when empty returns found=false" (not (get empty-tk "found" true))))))
+
+; Parcel (plaintext + E2E + wrong secret + forged signature drop + ack)
+(let ((p1 (lichen-sim/set-peer! _WREF 1))
+      (pub1 (get p1 "pubkey")))
+  (lichen-sim/set-peer! _WREF 0)
+  (check-err "parcel-send! refuses empty secret fail-closed" (fn () (lichen/parcel-send! pub1 "oops" (map "secret" ""))))
+  (lichen/parcel-send! pub1 "plain hello")
+  (lichen/parcel-send! pub1 "secret hello" (map "secret" "pw-42"))
+  (lichen-sim/set-peer! _WREF 1)
+  (let ((no-sec (lichen/parcels))
+        (bad-sec (lichen/parcels (map "secret" "wrong")))
+        (good-sec (lichen/parcels (map "secret" "pw-42"))))
+    (check "parcels count == 2" (= (get no-sec "count") 2))
+    (check "parcel 1 verified plaintext" (and (get (nth (get no-sec "parcels") 0) "verified" false)
+                                              (= (get (nth (get no-sec "parcels") 0) "text") "plain hello")))
+    (check "parcel 2 locked without secret" (get (nth (get no-sec "parcels") 1) "locked" false))
+    (check "parcel 2 decrypt_failed with wrong secret" (get (nth (get bad-sec "parcels") 1) "decrypt_failed" false))
+    (check "parcel 2 decrypted with right secret" (and (get (nth (get good-sec "parcels") 1) "verified" false)
+                                                       (= (get (nth (get good-sec "parcels") 1) "text") "secret hello")))
+    ; Inject a forged-signature parcel directly into mailbox -> must be silently rejected fail-closed!
+    (let ((rk-id (get (nth (get good-sec "parcels") 0) "rock"))
+          (id1 (get (nth (get good-sec "parcels") 0) "id"))
+          (forged (hex/encode-bytes (str/to-bytes (json/encode (map "v" 2 "enc" false "msg" "{\"body\":\"forged\"}" "sig" "0000")))))
+          (w (_lsim-get _WREF))
+          (rks (get w "rocks"))
+          (rk (get rks rk-id))
+          (mbs (get rk "mailboxes"))
+          (box (get mbs pub1 (list))))
+      (set! mbs (assoc mbs pub1 (push box (map "id" 999 "from" (get (nth (get w "peers") 0) "pubkey") "ts" (sys/time) "data" forged))))
+      (_lsim-set! _WREF (assoc w "rocks" (assoc rks rk-id (assoc rk "mailboxes" mbs))))
+      (let ((after-forge (lichen/parcels (map "secret" "pw-42"))))
+        (check "forged parcel rejected fail-closed" (and (= (get after-forge "count") 2) (= (get after-forge "rejected") 1))))
+      ; Parcel ack rejects malformed/injected IDs, requires --rock for upto=true, selective-acks single ID by default!
+      (check-err "parcel-ack! rejects injected string id" (fn () (lichen/parcel-ack! "1 foo" (map "rock" rk-id))))
+      (check-err "parcel-ack! rejects non-positive id" (fn () (lichen/parcel-ack! 0 (map "rock" rk-id))))
+      (check-err "parcel-ack! rejects upto=true without explicit --rock" (fn () (lichen/parcel-ack! 999 (map "upto" true))))
+      (lichen/parcel-ack! id1 (map "rock" rk-id))
+      (let ((after-one (lichen/parcels (map "secret" "pw-42"))))
+        (check "parcel-ack! single ID is selective (keeps other parcel!)" (= (get after-one "count") 1)))
+      (lichen/parcel-ack! 999 (map "rock" rk-id "upto" true))
+      (let ((after-ack (lichen/parcels)))
+        (check "parcel-ack! with upto=true clears inbox" (= (get after-ack "count") 0))))
+    ; All-rocks-offline outage surfaces ok=false + errors instead of silent empty inbox!
+    (let ((out-res (lichen/parcels (map "rock" "offline-rock-99")))
+          (empty-b (assoc (lichen/backend) "list_rocks" (fn (_) (list))))
+          (zero-res (lichen/parcels (map "backend" empty-b))))
+      (check "parcels reports ok=false on full rock outage"
+             (and (not (get out-res "ok" true)) (> (len (get out-res "errors" (list))) 0)))
+      (check "parcels reports ok=false when zero rocks are reachable"
+             (and (not (get zero-res "ok" true)) (> (len (get zero-res "errors" (list))) 0))))))
+
+; Pipe (multi-chunk AEAD framed send/recv + wrong-invite rejection)
+(let ((pn (lichen/pipe-new))
+      (inv (get pn "invite"))
+      (blob (_lsim-make-blob "pipe-test" 24000 "")))
+  (let ((ps (lichen/pipe-send! inv blob))
+        (pr (lichen/pipe-recv! inv)))
+    (check "pipe send splits into 2 chunks" (= (get ps "chunks") 2))
+    (check "pipe recv verifies sha256 & payload" (and (get pr "found" false)
+                                                     (= (get pr "sha256") (get ps "sha256"))
+                                                     (= (get pr "text") blob)))))
+
+; ---- 8. CLI & MCP Invariants ----
+
+(check "cli unknown cmd returns exit 2" (= (lichen-cli-main (list "nonexistent-verb")) 2))
+(check "cli share unknown flag returns exit 2" (= (lichen-cli-main (list "share" "--bogus")) 2))
+(check "cli id unknown flag returns exit 2" (= (lichen-cli-main (list "id" "--bogus")) 2))
+(check "cli sim non-integer flag returns exit 2" (= (lichen-cli-main (list "sim" "--peers" "abc")) 2))
+(check "cli commons tithe non-integer returns exit 2" (= (lichen-cli-main (list "commons" "tithe" "nope")) 2))
+(check "cli parcels invalid --ack returns exit 2" (= (lichen-cli-main (list "parcels" "--ack" "not-an-id")) 2))
+(check "cli parcel empty --secret refuses plaintext (exit 2)" (= (lichen-cli-main (list "parcel" "--secret" "" "alice" "hi")) 2))
+; Offline token inspector (zero network / zero spend) + strict non-zero exit on whois/trust failure
+(let ((tok-s (lichen/encode-token "c1" (map "h" (hash/sha256 "hello") "s" 5 "r" (list "ces.pubcom.org:53830")))))
+  (check "cli inspect decodes valid lichen token offline (exit 0)" (= (lichen-cli-main (list "inspect" tok-s "--json")) 0))
+  (check "cli inspect rejects malformed token (exit 2)" (= (lichen-cli-main (list "inspect" "not-a-token")) 2))
+  (check "cli trust forget nonexistent petname returns exit 1" (= (lichen-cli-main (list "trust" "forget" "definitely-missing-petname-99")) 1)))
+
+; Verify ALL 14 MCP tools carry valid annotations AND 'schema' (never dead 'params' key!)
+(let ((tks (keys LICHEN_MCP_TOOLS)) (ann-ok true) (schema-ok true))
+  (for (k tks)
+    (let ((t (get LICHEN_MCP_TOOLS k))
+          (an (get t "annotations" nil))
+          (sc (get t "schema" nil)))
+      (when (or (not (map? an)) (not (bool? (get an "readOnlyHint" nil)))
+                (not (bool? (get an "destructiveHint" nil))))
+        (set! ann-ok false))
+      (when (or (not (map? sc)) (not (= (get sc "type" "") "object")) (has? t "params"))
+        (set! schema-ok false))))
+  (check "mcp exposes 14 annotated tools with valid schema" (and (= (len tks) 14) ann-ok schema-ok)))
+
+; MCP default-args share & archive_put succeed under 50M cap, plus type safety, empty-secret rejection & untrusted_content
+(lichen-sim/set-peer! _WREF 0)
+(lichen-mcp/reset-budget!)
+(let ((h-get (get (get LICHEN_MCP_TOOLS "lichen_get") "handler"))
+      (h-sh  (get (get LICHEN_MCP_TOOLS "lichen_share") "handler"))
+      (h-ap  (get (get LICHEN_MCP_TOOLS "lichen_archive_put") "handler"))
+      (h-ps  (get (get LICHEN_MCP_TOOLS "lichen_parcel_send") "handler"))
+      (h-av  (get (get LICHEN_MCP_TOOLS "lichen_archive_verify") "handler"))
+      (sh-mcp (h-sh (map "text" "mcp default share text")))
+      (ap-mcp (h-ap (map "archive" "mcp-arch" "path" "hello.txt" "text" "mcp archive text")))
+      (raw (h-get (map "ref" (get sh-mcp "token"))))
+      (res (if (str? raw) (json/parse raw) raw))
+      (av-res (h-av (map "owner" "me" "archive" "mcp-arch"))))
+  (check "mcp lichen_share works with default ttl under 50M cap" (get sh-mcp "ok" false))
+  (check "mcp lichen_archive_put works with default ttl under 50M cap" (get ap-mcp "ok" false))
+  (check "mcp lichen_get stamps untrusted_content" (and (= (get res "text") "mcp default share text")
+                                                        (= (get res "untrusted_content" false) true)))
+  (check "mcp lichen_archive_verify stamps untrusted_content" (and (get av-res "ok" false)
+                                                                   (= (get av-res "untrusted_content" false) true)))
+  (check-err "mcp lichen_share rejects non-boolean private" (fn () (h-sh (map "text" "x" "private" "true"))))
+  (check-err "mcp lichen_parcel_send rejects empty secret" (fn () (h-ps (map "to" (hash/sha256 "x") "message" "hi" "secret" ""))))
+  (check "mcp default session spend cap is 100M raw" (= LICHEN_MCP_DEFAULT_MAX_SPEND 100000000)))
+
+; MCP spend cap fail-closed
+(lichen-mcp/reset-budget! 100)
+(let ((h (get (get LICHEN_MCP_TOOLS "lichen_share") "handler")))
+  (check-err "mcp spend cap blocks over-budget write" (fn () (h (map "text" "over budget")))))
+(lichen-mcp/reset-budget!)
+
+; ---- 9. Multi-Peer Simulation Survival Lift Check ----
+
+(lichen/set-backend! nil)
+(let ((sim (lichen/sim-run (map "peers" 6 "rocks" 5 "epochs" 8 "churn" 1 "replicas" 3 "tithe_pct" 5 "files" 6))))
+  (check "sim overall ok" (get sim "ok" false))
+  (check "sim 0% tithe loses files under rent decay" (< (get (get sim "baseline") "survival_pct") 100))
+  (check "sim 5% tithe achieves 100% survival with R=3" (= (get (get sim "symbiotic") "survival_pct") 100))
+  (check "sim positive survival lift" (> (get sim "survival_lift_pct") 0))
+  (check "sim chunk dedup active" (> (get (get sim "symbiotic") "cas_dedups") 0)))
+
+(println (str "test_lichen.shimu: PASSED=" _PASSED " FAILED=" _FAILED))
+(when (> _FAILED 0) (sys/exit 1))

@@ -1,0 +1,764 @@
+; ============================================================================
+; base/lib/lichen/lib/relay_protocols.shimu — Built-in Lichen P2P Protocols
+;
+; Registers the 4 injected server-side P2P protocols cleanly on the open
+; `lichen/register-protocol!` engine (zero hardcoded CES coupling) and speaks
+; the EXACT wire protocol of the real Lua workers in `base/lib/lichen/lua/`:
+;   - `pipe`   (`beam_v1.lua`)    — live E2E framed dial relay (file transfer + chat)
+;   - `room`   (`room_v1.lua`)    — E2E AEAD encrypted collaborative log/room
+;   - `queue`  (`queue_v1.lua`)   — blind AEAD encrypted distributed job tuple space
+;   - `parcel` (`mailbox_v1.lua`) — Ed25519-signed async dead-drop delivery
+;
+; Invariants:
+;   - Users pass opaque `lichen:r1:...` invite tokens or plain passphrases;
+;     never forced to type `host:port`.
+;   - Room, queue, and pipe payloads use PBKDF2+HKDF + domain-separated
+;     ChaCha20-Poly1305 AEAD; rocks see only blinded tags and hex ciphertexts.
+;   - Parcel envelopes verify Ed25519 signature (`SHM1|<msg>`), `from == payer`,
+;     `to == recipient`, and local trust/TOFU before trusting any sender handle.
+;   - Pipe CHUNK/DONE frames verify AEAD BEFORE sequence/abort checks and reap
+;     dial subprocesses via `ces/kill-reap!` on both normal and error paths.
+; ============================================================================
+
+; ---- Register the 4 Built-in P2P Protocols on the Open Registry ----
+
+(lichen/register-protocol! "pipe"
+  (map "lua_file" "beam_v1.lua" "version" "v1" "ping_tag" "shimu/beam/v1"
+       "description" "Relayed E2E encrypted file pipe and chat (works behind CGNAT)"))
+
+(lichen/register-protocol! "room"
+  (map "lua_file" "room_v1.lua" "version" "v1" "ping_tag" "shimu/room/v1"
+       "description" "Client-side AEAD encrypted collaborative append-only room"))
+
+(lichen/register-protocol! "queue"
+  (map "lua_file" "queue_v1.lua" "version" "v1" "ping_tag" "shimu/queue/v1"
+       "description" "Blind AEAD encrypted distributed job queue with leases and acks"))
+
+(lichen/register-protocol! "parcel"
+  (map "lua_file" "mailbox_v1.lua" "version" "v1" "ping_tag" "shimu/mailbox/v1"
+       "description" "Ed25519-signed async dead-drop delivery (optional AEAD secret)"))
+
+; ---- Shared KDF & Hex AEAD Helpers (Exact Lua Worker Wire Format) ----
+
+(defn _lichen-kdf-iters (o)
+  ; Production always uses CES_KDF_ITERS; offline sim may pass a lower iteration count via backend.
+  (let ((b (_lichen-backend-of o)))
+    (if (and (map? b) (int? (get b "kdf_iters" nil)) (> (get b "kdf_iters") 0))
+      (get b "kdf_iters")
+      CES_KDF_ITERS)))
+
+(defn _lichen-rand-code ()
+  (hex/encode-bytes (crypto/random-bytes 16)))
+
+(defn _lichen-room-keys (code o)
+  (let ((master (crypto/pbkdf2-sha256 (str/to-bytes code) (str/to-bytes "shimu-room-v2") (_lichen-kdf-iters o) 32))
+        (tag (hex/encode-bytes (crypto/hkdf-sha256 master (str/to-bytes "tag") (str/to-bytes "room-v2") 16)))
+        (key (crypto/hkdf-sha256 master (str/to-bytes "aead") (str/to-bytes "room-v2") 32)))
+    (map "tag" tag "key" key)))
+
+(defn _lichen-queue-keys (space o)
+  (let ((master (crypto/pbkdf2-sha256 (str/to-bytes space) (str/to-bytes "shimu-queue-v1") (_lichen-kdf-iters o) 32))
+        (tag (hex/encode-bytes (crypto/hkdf-sha256 master (str/to-bytes "tag") (str/to-bytes "queue-v1") 16)))
+        (key (crypto/hkdf-sha256 master (str/to-bytes "aead") (str/to-bytes "queue-v1") 32)))
+    (map "tag" tag "key" key)))
+
+(defn lichen-pipe-derive (code & opts-arg)
+  (let ((o (_lichen-opts opts-arg))
+        (mk (crypto/pbkdf2-sha256 (str/to-bytes code) (str/to-bytes "shimu-beam-kdf-v2") (_lichen-kdf-iters o) 32)))
+    (map "tag" (str/slice (hex/encode-bytes (crypto/hkdf-sha256 mk (str/to-bytes "tag") (str/to-bytes "beam-v2") 16)) 0 32)
+         "key" (crypto/hkdf-sha256 mk (str/to-bytes "key") (str/to-bytes "beam-v2") 32))))
+
+(defn lichen-pipe-seal-frame (key aad-ctx payload-bytes)
+  (let ((n (crypto/random-bytes 12))
+        (ct (crypto/aead-encrypt key n payload-bytes (str/to-bytes aad-ctx))))
+    (hex/encode-bytes (concat n ct))))
+
+(defn lichen-pipe-open-frame (key aad-ctx hx)
+  (let ((bs (hex/decode-bytes (str/trim hx)))
+        (n (list/slice bs 0 12))
+        (ct (list/slice bs 12 (len bs))))
+    (crypto/aead-decrypt key n ct (str/to-bytes aad-ctx))))
+
+; ---- 1. Collaborative Encrypted Rooms (`room_v1.lua`) ----
+
+(defn lichen/room-new (& opts-arg)
+  (let ((o (_lichen-opts opts-arg))
+        (code (_lichen-rand-code))
+        (pks (lichen/pick-rocks (str "room|" code) 1 (assoc o "cap" "compute")))
+        (rk (if (> (len pks) 0) (nth pks 0) "")))
+    (when (= rk "")
+      (error "lichen/room-new: no reachable compute rock available"))
+    (map "ok" true "protocol" "room" "code" code "rock" rk
+         "invite" (lichen/make-invite "room" code rk))))
+
+(defn lichen/room-post! (invite-or-code payload & opts-arg)
+  ; Wire: `post <tag_hex32> <hex(nonce12 + aead_ct)>` (AAD = tag bytes)
+  (let ((o (_lichen-opts opts-arg))
+        (inv (lichen/parse-invite "room" invite-or-code o))
+        (code (get inv "code"))
+        (rk (get inv "rock"))
+        (rks (_lichen-room-keys code o))
+        (tag (get rks "tag"))
+        (plain (str/to-bytes (if (str? payload) payload (json/encode payload))))
+        (nonce (crypto/random-bytes 12))
+        (ct (crypto/aead-encrypt (get rks "key") nonce plain (str/to-bytes tag)))
+        (hx (hex/encode-bytes (concat nonce ct))))
+    (when (> (str/len hx) 32768)
+      (error "lichen/room-post!: encrypted payload exceeds 32768 hex chars (~16 KiB) worker cap"))
+    (let ((cr (lichen/call-protocol! "room" (str "post " tag " " hx) (assoc o "rock" rk)))
+          (j (ces-parse-json-safe (get cr "reply" ""))))
+      (when (or (not (map? j)) (not (get j "ok" false)))
+        (error (str "lichen room post failed: " (get cr "reply" ""))))
+      (assoc j "invite" (get inv "token") "rock" rk "deployed" (get cr "deployed" false)))))
+
+(defn lichen/room-sync (invite-or-code & args)
+  ; Wire: `sync <tag_hex32> <since_seq>` -> `{ok, seq, more, events:[{seq, ts, author, data}]}`
+  (let ((since (if (and (> (len args) 0) (int? (nth args 0))) (nth args 0) 0))
+        (o (_lichen-opts (if (> (len args) 1) (list (nth args 1))
+                           (if (and (> (len args) 0) (map? (nth args 0))) (list (nth args 0)) (list)))))
+        (inv (lichen/parse-invite "room" invite-or-code o))
+        (code (get inv "code"))
+        (rk (get inv "rock"))
+        (rks (_lichen-room-keys code o))
+        (tag (get rks "tag"))
+        (cursor (max 0 since))
+        (max-pg (max 1 (min 16 (ces-to-int (get o "max_pages" 16) 16))))
+        (events (list)) (last-seq cursor) (more true) (pages 0) (skipped 0))
+    (while (and more (< pages max-pg))
+      (set! pages (+ pages 1))
+      (let ((cr (lichen/call-protocol! "room" (str "sync " tag " " cursor)
+                  (assoc o "rock" rk "tip" 0 "no_deploy" true "no_upkeep" true)))
+            (j (ces-parse-json-safe (get cr "reply" ""))))
+        (when (or (not (map? j)) (not (get j "ok" false)))
+          (error (str "lichen room sync failed: " (get cr "reply" ""))))
+        (let ((raw-evs (ces-list (get j "events" (list)))))
+          (for (ev raw-evs)
+            (if (not (map? ev))
+              (set! skipped (+ skipped 1))
+              (let ((ev-seq (ces-to-int (get ev "seq" 0) 0))
+                    (hx (ces-str (get ev "data" ""))))
+                (when (> ev-seq cursor) (set! cursor ev-seq))
+                (let ((dec (try
+                             (let ((bs (hex/decode-bytes hx)))
+                               (when (< (len bs) 28) (error "short"))
+                               (str/from-bytes (crypto/aead-decrypt (get rks "key")
+                                                 (list/slice bs 0 12) (list/slice bs 12 (len bs))
+                                                 (str/to-bytes tag))))
+                             (catch _ nil))))
+                  (if (str? dec)
+                    (set! events (push events (map "seq" ev-seq "ts" (ces-to-int (get ev "ts" 0) 0)
+                                                   "author" (ces-str (get ev "author" ""))
+                                                   "text" dec "json" (ces-parse-json-safe dec)
+                                                   "decrypt_failed" false)))
+                    (do
+                      (set! skipped (+ skipped 1))
+                      (set! events (push events (map "seq" ev-seq "ts" (ces-to-int (get ev "ts" 0) 0)
+                                                     "author" (ces-str (get ev "author" ""))
+                                                     "text" "" "json" nil "decrypt_failed" true)))))))))
+          (set! last-seq (max last-seq (ces-to-int (get j "seq" 0) 0)))
+          (set! more (and (get j "more" false) (> (len raw-evs) 0))))))
+    (map "ok" true "invite" (get inv "token") "rock" rk
+         "seq" last-seq "next_seq" (if more cursor last-seq) "truncated" more "skipped" skipped "events" events)))
+
+; ---- 2. Blind Encrypted Distributed Job Queue (`queue_v1.lua`) ----
+
+(defn lichen/queue-new (& opts-arg)
+  (let ((o (_lichen-opts opts-arg))
+        (code (_lichen-rand-code))
+        (pks (lichen/pick-rocks (str "queue|" code) 1 (assoc o "cap" "compute")))
+        (rk (if (> (len pks) 0) (nth pks 0) "")))
+    (when (= rk "")
+      (error "lichen/queue-new: no reachable compute rock available"))
+    (map "ok" true "protocol" "queue" "code" code "rock" rk
+         "invite" (lichen/make-invite "queue" code rk))))
+
+(defn lichen/queue-put! (invite-or-code task-id payload & opts-arg)
+  ; Wire: `put <tag_hex32> <task_id> <hex(nonce12 + aead_ct)>` (AAD = `<tag>|task|<task_id>`)
+  (when (not (ces/valid-handle? task-id))
+    (error (str "lichen/queue-put!: invalid task_id '" task-id "'")))
+  (let ((o (_lichen-opts opts-arg))
+        (inv (lichen/parse-invite "queue" invite-or-code o))
+        (code (get inv "code"))
+        (rk (get inv "rock"))
+        (qk (_lichen-queue-keys code o))
+        (tag (get qk "tag"))
+        (n (crypto/random-bytes 12))
+        (pt (str/to-bytes (if (str? payload) payload (json/encode payload))))
+        (ct (crypto/aead-encrypt (get qk "key") n pt (str/to-bytes (str tag "|task|" task-id))))
+        (hx (hex/encode-bytes (concat n ct))))
+    (when (> (str/len hx) 32768)
+      (error "lichen/queue-put!: encrypted payload exceeds 32768 hex chars (~16 KiB) worker cap"))
+    (let ((cr (lichen/call-protocol! "queue" (str "put " tag " " task-id " " hx) (assoc o "rock" rk)))
+          (j (ces-parse-json-safe (get cr "reply" ""))))
+      (when (or (not (map? j)) (not (get j "ok" false)))
+        (error (str "lichen queue put failed: " (get cr "reply" ""))))
+      (assoc j "invite" (get inv "token") "rock" rk))))
+
+(defn lichen/queue-take! (invite-or-code & opts-arg)
+  ; Wire: `take <tag_hex32> <lease_sec>` -> `{ok, empty:true}` or `{ok, empty:false, id, lease_token, data}`
+  (let ((o (_lichen-opts opts-arg))
+        (inv (lichen/parse-invite "queue" invite-or-code o))
+        (code (get inv "code"))
+        (rk (get inv "rock"))
+        (qk (_lichen-queue-keys code o))
+        (tag (get qk "tag"))
+        (lease-s (max 5 (min 3600 (ces-to-int (get o "lease_s" (get o "lease_sec" 60)) 60))))
+        (cr (lichen/call-protocol! "queue" (str "take " tag " " lease-s) (assoc o "rock" rk)))
+        (j (ces-parse-json-safe (get cr "reply" ""))))
+    (when (or (not (map? j)) (not (get j "ok" false)))
+      (error (str "lichen queue take failed: " (get cr "reply" ""))))
+    (if (get j "empty" false)
+      (assoc j "found" false "invite" (get inv "token") "rock" rk)
+      (let ((tid (ces-str (get j "id" "")))
+            (dec (try
+                   (let ((bs (hex/decode-bytes (ces-str (get j "data" "")))))
+                     (when (< (len bs) 28) (error "short"))
+                     (str/from-bytes (crypto/aead-decrypt (get qk "key")
+                                       (list/slice bs 0 12) (list/slice bs 12 (len bs))
+                                       (str/to-bytes (str tag "|task|" tid)))))
+                   (catch _ nil))))
+        (if (str? dec)
+          (assoc j "found" true "payload" dec "json" (ces-parse-json-safe dec) "decrypt_failed" false
+                   "invite" (get inv "token") "rock" rk)
+          (assoc j "found" true "payload" "" "json" nil "decrypt_failed" true
+                   "invite" (get inv "token") "rock" rk))))))
+
+(defn lichen/queue-done! (invite-or-code task-id lease-tok result & opts-arg)
+  ; Wire: `done <tag_hex32> <task_id> <lease_token> <hex(nonce12 + aead_ct)>` (AAD = `<tag>|res|<task_id>`)
+  (when (not (ces/valid-handle? task-id))
+    (error (str "lichen/queue-done!: invalid task_id '" task-id "'")))
+  (when (not (and (str? lease-tok) (> (str/len lease-tok) 0) (<= (str/len lease-tok) 128)
+                  (ces-safe-arg? lease-tok) (not (str/contains? lease-tok " "))))
+    (error "lichen/queue-done!: invalid lease_token"))
+  (let ((o (_lichen-opts opts-arg))
+        (inv (lichen/parse-invite "queue" invite-or-code o))
+        (code (get inv "code"))
+        (rk (get inv "rock"))
+        (qk (_lichen-queue-keys code o))
+        (tag (get qk "tag"))
+        (n (crypto/random-bytes 12))
+        (pt (str/to-bytes (if (str? result) result (json/encode result))))
+        (ct (crypto/aead-encrypt (get qk "key") n pt (str/to-bytes (str tag "|res|" task-id))))
+        (hx (hex/encode-bytes (concat n ct))))
+    (when (> (str/len hx) 32768)
+      (error "lichen/queue-done!: encrypted result exceeds 32768 hex chars (~16 KiB) worker cap"))
+    (let ((cr (lichen/call-protocol! "queue" (str "done " tag " " task-id " " lease-tok " " hx) (assoc o "rock" rk)))
+          (j (ces-parse-json-safe (get cr "reply" ""))))
+      (when (or (not (map? j)) (not (get j "ok" false)))
+        (error (str "lichen queue done failed: " (get cr "reply" ""))))
+      (assoc j "invite" (get inv "token") "rock" rk))))
+
+(defn lichen/queue-get (invite-or-code task-id & opts-arg)
+  ; Wire: `get <tag_hex32> <task_id>` -> `{ok, id, state, author, worker, ts, lease_until, data, result}`
+  (when (not (ces/valid-handle? task-id))
+    (error (str "lichen/queue-get: invalid task_id '" task-id "'")))
+  (let ((o (_lichen-opts opts-arg))
+        (inv (lichen/parse-invite "queue" invite-or-code o))
+        (code (get inv "code"))
+        (rk (get inv "rock"))
+        (qk (_lichen-queue-keys code o))
+        (tag (get qk "tag"))
+        (cr (lichen/call-protocol! "queue" (str "get " tag " " task-id)
+              (assoc o "rock" rk "tip" 0 "no_deploy" true "no_upkeep" true)))
+        (j (ces-parse-json-safe (get cr "reply" ""))))
+    (when (not (map? j))
+      (error (str "lichen queue get failed: " (get cr "reply" ""))))
+    (if (not (get j "ok" false))
+      (assoc j "found" false "invite" (get inv "token") "rock" rk)
+      (let ((res-hx (ces-str (get j "result" ""))))
+        (if (= res-hx "")
+          (assoc j "found" true "result" "" "result_json" nil "invite" (get inv "token") "rock" rk)
+          (let ((dec (try
+                       (let ((bs (hex/decode-bytes res-hx)))
+                         (when (< (len bs) 28) (error "short"))
+                         (str/from-bytes (crypto/aead-decrypt (get qk "key")
+                                           (list/slice bs 0 12) (list/slice bs 12 (len bs))
+                                           (str/to-bytes (str tag "|res|" task-id)))))
+                       (catch _ nil))))
+            (assoc j "found" true
+                     "result" (if (str? dec) dec "")
+                     "result_json" (if (str? dec) (ces-parse-json-safe dec) nil)
+                     "decrypt_failed" (not (str? dec))
+                     "invite" (get inv "token") "rock" rk)))))))
+
+(defn lichen/queue-list (invite-or-code & opts-arg)
+  (let ((o (_lichen-opts opts-arg))
+        (inv (lichen/parse-invite "queue" invite-or-code o))
+        (code (get inv "code"))
+        (rk (get inv "rock"))
+        (qk (_lichen-queue-keys code o))
+        (cr (lichen/call-protocol! "queue" (str "list " (get qk "tag"))
+              (assoc o "rock" rk "tip" 0 "no_deploy" true "no_upkeep" true)))
+        (j (ces-parse-json-safe (get cr "reply" ""))))
+    (when (or (not (map? j)) (not (get j "ok" false)))
+      (error (str "lichen queue list failed: " (get cr "reply" ""))))
+    (assoc j "invite" (get inv "token") "rock" rk)))
+
+; ---- 3. Async Signed Dead-Drop Parcels (`mailbox_v1.lua`) ----
+
+(defn _lichen-resolve-recipient-pub (target o)
+  (let ((s (str/trim (ces-str target ""))))
+    (cond
+      ((ces/hex64? s) (str/lower s))
+      ((not (nil? (_lichen-backend-of o)))
+       (error (str "lichen parcel: recipient '" target "' must be a 64-hex pubkey in offline mode")))
+      (else
+       (let ((w (ces/whois s (assoc o "no_rates" true "paid_op" true))))
+         (when (not (get w "ok" false))
+           (error (str "lichen parcel: cannot resolve recipient '" target "' (" (get w "err" "") ")")))
+         (str/lower (get w "pubkey")))))))
+
+(defn _lichen-verified-sender-handle (from-hex claimed-handle tofu)
+  (if (or (= claimed-handle "") (not (map? tofu)))
+    ""
+    (let ((lh (str/lower claimed-handle))
+          (rec (get tofu lh nil)))
+      (if (and (map? rec) (= (str/lower (get rec "pubkey" "")) (str/lower from-hex)))
+        (get rec "handle" claimed-handle)
+        (let ((hit "") (ks (keys tofu)) (i 0))
+          (while (and (< i (len ks)) (= hit ""))
+            (let ((k (nth ks i)) (r (get tofu k)))
+              (when (and (map? r) (str/starts-with? k (str lh "@"))
+                         (= (str/lower (get r "pubkey" "")) (str/lower from-hex)))
+                (set! hit k)))
+            (set! i (+ i 1)))
+          hit)))))
+
+(defn lichen/parcel-send! (to-target message & opts-arg)
+  ; Wire: `send <to_hex64> <hex(json_env)>` (exact mailbox_v1.lua v2 signed/AEAD format)
+  (let ((o (_lichen-opts opts-arg))
+        (wallet (_lichen-wallet o))
+        (cfg (if (and (not (nil? (_lichen-backend-of o))) (not (has? o "state_dir")))
+               (map)
+               (try (ces/load-config o) (catch _ (map)))))
+        (from-pub (str/lower (get wallet "pubkey")))
+        (to-pub (_lichen-resolve-recipient-pub to-target o))
+        (has-secret (has? o "secret"))
+        (secret (if has-secret (str/trim (ces-str (get o "secret" ""))) ""))
+        (encrypted (if has-secret
+                     (if (= secret "")
+                       (error "lichen/parcel-send!: empty secret rejected (omit 'secret' to send plaintext)")
+                       true)
+                     false))
+        (body-obj (map "v" 2 "from" from-pub "to" to-pub
+                       "handle" (ces-str (get cfg "handle" "")) "ts" (sys/time)
+                       "body" (ces-str message "")))
+        (body-str (json/encode body-obj))
+        (sig-hex (hex/encode-bytes (crypto/ed25519-sign (get wallet "seed") (str/to-bytes (str "SHM1|" body-str)))))
+        (env-obj (if encrypted
+                   (let ((k (crypto/pbkdf2-sha256 (str/to-bytes secret)
+                              (str/to-bytes (str "shimu-mbox-v2:" to-pub)) (_lichen-kdf-iters o) 32))
+                         (n (crypto/random-bytes 12))
+                         (inner (str/to-bytes (json/encode (map "msg" body-str "sig" sig-hex))))
+                         (ct (crypto/aead-encrypt k n inner (str/to-bytes (str "mbox-v2:" to-pub)))))
+                     (map "v" 2 "enc" true "n" (hex/encode-bytes n) "ct" (hex/encode-bytes ct)))
+                   (map "v" 2 "enc" false "msg" body-str "sig" sig-hex)))
+        (hx (hex/encode-bytes (str/to-bytes (json/encode env-obj))))
+        (rk (let ((er (str/trim (ces-str (get o "rock" (get o "endpoint" ""))))))
+              (if (> (str/len er) 0) er
+                (let ((pks (lichen/pick-rocks (str "parcel|" to-pub) 1 (assoc o "cap" "compute"))))
+                  (if (> (len pks) 0) (nth pks 0) ""))))))
+    (when (> (str/len hx) 32768)
+      (error "lichen/parcel-send!: encoded envelope exceeds 32768 hex chars (~7.5 KiB E2E) worker cap"))
+    (let ((cr (lichen/call-protocol! "parcel" (str "send " to-pub " " hx) (assoc o "rock" rk)))
+          (j (ces-parse-json-safe (get cr "reply" ""))))
+      (when (or (not (map? j)) (not (get j "ok" false)))
+        (error (str "lichen parcel send failed: " (get cr "reply" ""))))
+      (assoc j "to" to-pub "from" from-pub "encrypted" encrypted "rock" rk))))
+
+(defn _lichen-decode-parcel-record (rm my-pub secret v2-key tofu rk)
+  (let ((mid (ces-to-int (get rm "id" 0) 0))
+        (from-hex (str/lower (ces-str (get rm "from" ""))))
+        (ts (ces-to-int (get rm "ts" 0) 0))
+        (env-str (str/from-bytes (hex/decode-bytes (ces-str (get rm "data" "")))))
+        (env (json/parse env-str)))
+    (when (not (map? env)) (error "malformed parcel envelope"))
+    (let ((ev (ces-to-int (get env "v" 2) 2))
+          (enc (= (get env "enc" false) true)))
+      (if (and enc (= secret ""))
+        (map "id" mid "rock" rk "from" from-hex "ts" ts
+             "handle" "" "handle_verified" false
+             "encrypted" true "locked" true "verified" false "decrypt_failed" false
+             "text" "[encrypted — pass --secret]")
+        (let ((dec-res
+                (if enc
+                  (try
+                    (if (>= ev 2)
+                      (let ((n (hex/decode-bytes (get env "n")))
+                            (ct (hex/decode-bytes (get env "ct")))
+                            (inner (json/parse (str/from-bytes (crypto/aead-decrypt v2-key n ct (str/to-bytes (str "mbox-v2:" my-pub)))))))
+                        (map "ok" true "msg" (get inner "msg" "") "sig" (get inner "sig" "")))
+                      (let ((k (crypto/hkdf-sha256 (str/to-bytes secret) (str/to-bytes "shimu-mbox-v1") (str/to-bytes my-pub) 32))
+                            (n (hex/decode-bytes (get env "n")))
+                            (ct (hex/decode-bytes (get env "ct"))))
+                        (map "ok" true "msg" (str/from-bytes (crypto/aead-decrypt k n ct (str/to-bytes my-pub))) "sig" (get env "sig" ""))))
+                    (catch _ (map "ok" false)))
+                  (map "ok" true "msg" (get env "msg" "") "sig" (get env "sig" "")))))
+          (if (not (get dec-res "ok" false))
+            (map "id" mid "rock" rk "from" from-hex "ts" ts
+                 "handle" "" "handle_verified" false
+                 "encrypted" true "locked" true "verified" false "decrypt_failed" true
+                 "text" "[encrypted with a different secret]")
+            (let ((msg-str (ces-str (get dec-res "msg" "")))
+                  (sig-hex (ces-str (get dec-res "sig" "")))
+                  (body-obj (ces-parse-json-safe msg-str))
+                  (pub-bs (try (hex/decode-bytes from-hex) (catch _ nil)))
+                  (sig-bs (try (hex/decode-bytes sig-hex) (catch _ nil)))
+                  (sig-ok (and (not (nil? pub-bs)) (not (nil? sig-bs))
+                               (try (crypto/ed25519-verify? pub-bs (str/to-bytes (str "SHM1|" msg-str)) sig-bs) (catch _ false))))
+                  (to-ok (and (map? body-obj)
+                              (= (str/lower (ces-str (get body-obj "to" ""))) my-pub)
+                              (= (str/lower (ces-str (get body-obj "from" ""))) from-hex)))
+                  (claimed (if (map? body-obj) (ces-str (get body-obj "handle" "")) ""))
+                  (ver-h (if (and sig-ok to-ok) (_lichen-verified-sender-handle from-hex claimed tofu) ""))
+                  (body-raw (if (map? body-obj) (get body-obj "body" msg-str) msg-str))
+                  (body-txt (if (str? body-raw) body-raw (if (nil? body-raw) "" (json/encode body-raw))))
+                  (signed-ts (if (and sig-ok to-ok (map? body-obj))
+                               (ces-to-int (get body-obj "ts" ts) ts)
+                               ts)))
+              (map "id" mid "rock" rk "from" from-hex "ts" signed-ts
+                   "handle" ver-h "claimed_handle" claimed "handle_verified" (> (str/len ver-h) 0)
+                   "encrypted" enc "locked" false "verified" (and sig-ok to-ok)
+                   "decrypt_failed" false "text" body-txt))))))))
+
+(defn lichen/parcels (& opts-arg)
+  ; Wire: `list [after_id]` (server authenticates caller via `info.payer`).
+  ; Drops tampered/forged envelopes (`verified == false` when unlocked) fail-closed!
+  ; Surfaces rock outage errors (`ok: false`) when no rock answered so outages never look like an empty inbox.
+  (let ((o (_lichen-opts opts-arg))
+        (wallet (_lichen-wallet o))
+        (my-pub (str/lower (get wallet "pubkey")))
+        (tofu (if (and (not (nil? (_lichen-backend-of o))) (not (has? o "state_dir")))
+                (map)
+                (try (ces/load-tofu o) (catch _ (map)))))
+        (secret (ces-str (get o "secret" "")))
+        (v2-key (if (> (str/len secret) 0)
+                  (crypto/pbkdf2-sha256 (str/to-bytes secret)
+                    (str/to-bytes (str "shimu-mbox-v2:" my-pub)) (_lichen-kdf-iters o) 32)
+                  nil))
+        (rocks (let ((er (str/trim (ces-str (get o "rock" (get o "endpoint" ""))))))
+                 (if (> (str/len er) 0) (list er) (lichen/pick-rocks (str "parcel|" my-pub) 3 (assoc o "cap" "compute")))))
+        (max-pg (max 1 (min 16 (ces-to-int (get o "max_pages" 16) 16))))
+        (msgs (list)) (rejected 0) (seen (map)) (answered 0) (errs (list)))
+    (for (rk rocks)
+      (let ((cursor 0) (more true) (pages 0) (rk-answered false))
+        (while (and more (< pages max-pg))
+          (set! pages (+ pages 1))
+          (let ((memo (if (= cursor 0) "list" (str "list " cursor)))
+                (cr (try (lichen/call-protocol! "parcel" memo
+                           (assoc o "rock" rk "tip" 0 "no_deploy" true "no_upkeep" true))
+                         (catch e (map "ok" false "err" (to-str e))))))
+            (if (or (not (map? cr)) (not (get cr "ok" false)))
+              (do
+                (when (not rk-answered)
+                  (set! errs (push errs (str rk ": " (ces-str (get cr "err" "unreachable"))))))
+                (set! more false))
+              (let ((j (ces-parse-json-safe (get cr "reply" ""))))
+                (if (or (not (map? j)) (not (get j "ok" false)))
+                  (do
+                    (when (not rk-answered)
+                      (set! errs (push errs (str rk ": " (ces-str (get cr "reply" "invalid response"))))))
+                    (set! more false))
+                  (do
+                    (when (not rk-answered)
+                      (set! rk-answered true)
+                      (set! answered (+ answered 1)))
+                    (let ((raw-msgs (ces-list (get j "msgs" (list)))))
+                      (for (rm raw-msgs)
+                        (when (map? rm)
+                          (let ((mid (ces-to-int (get rm "id" 0) 0)))
+                            (when (> mid cursor) (set! cursor mid))
+                            (when (not (has? seen (str rk "|" mid)))
+                              (set! seen (assoc seen (str rk "|" mid) true))
+                              (let ((dec (try (_lichen-decode-parcel-record rm my-pub secret v2-key tofu rk)
+                                              (catch _ nil))))
+                                (cond
+                                  ((nil? dec) (set! rejected (+ rejected 1)))
+                                  ((or (get dec "verified" false) (get dec "locked" false))
+                                   (set! msgs (push msgs dec)))
+                                  (else (set! rejected (+ rejected 1)))))))))
+                      (set! more (and (get j "more" false) (> (len raw-msgs) 0))))))))))))
+    (when (= (len rocks) 0)
+      (set! errs (push errs "no reachable compute rock available")))
+    (map "ok" (and (> (len rocks) 0) (> answered 0))
+         "pubkey" my-pub "count" (len msgs) "rejected" rejected
+         "answered_rocks" answered "errors" errs "parcels" msgs)))
+
+(defn _lichen-parse-pos-id (v)
+  (cond
+    ((int? v) (if (> v 0) v nil))
+    ((str? v)
+     (let ((s (str/trim v)))
+       (if (and (ces-all-digits? s) (> (str/len s) 0) (<= (str/len s) 18))
+         (let ((n (try (to-int s) (catch _ 0)))) (if (> n 0) n nil))
+         nil)))
+    (else nil)))
+
+(defn lichen/parcel-ack! (parcel-id-or-ids & opts-arg)
+  ; Wire: selective `ack ids <id1,id2,...>` by default; cumulative `ack <up_to_id>` ONLY when `upto: true`.
+  ; Strictly validates positive integer IDs (blocks memo injection) and checks all candidate rocks when no rock is given.
+  (let ((o (_lichen-opts opts-arg))
+        (wallet (_lichen-wallet o))
+        (my-pub (str/lower (get wallet "pubkey")))
+        (upto (= (get o "upto" false) true))
+        (memo
+          (if (list? parcel-id-or-ids)
+            (do
+              (when upto (error "lichen/parcel-ack!: upto=true requires a single positive integer ID, not a list"))
+              (when (or (= (len parcel-id-or-ids) 0) (> (len parcel-id-or-ids) 64))
+                (error "lichen/parcel-ack!: id list must contain 1..64 positive integers"))
+              (let ((clean (list)))
+                (for (x parcel-id-or-ids)
+                  (let ((id (_lichen-parse-pos-id x)))
+                    (when (nil? id) (error (str "lichen/parcel-ack!: invalid parcel id '" (to-str x) "'")))
+                    (set! clean (push clean (to-str id)))))
+                (str "ack ids " (str/join clean ","))))
+            (let ((id (_lichen-parse-pos-id parcel-id-or-ids)))
+              (when (nil? id)
+                (error (str "lichen/parcel-ack!: invalid parcel id '" (to-str parcel-id-or-ids) "' (must be positive integer)")))
+              (if upto (str "ack " id) (str "ack ids " id)))))
+        (explicit-rock (str/trim (ces-str (get o "rock" (get o "endpoint" "")))))
+        (_ (when (and upto (= (str/len explicit-rock) 0))
+             (error "lichen/parcel-ack!: cumulative --ack-up-to requires explicit --rock <id> so unseen parcels on other rocks are not deleted")))
+        (rocks (if (> (str/len explicit-rock) 0)
+                 (list explicit-rock)
+                 (lichen/pick-rocks (str "parcel|" my-pub) 3 (assoc o "cap" "compute"))))
+        (acked-rocks (list)) (total-del 0) (errs (list)))
+    (when (= (len rocks) 0)
+      (error "lichen/parcel-ack!: no reachable compute rock available"))
+    (for (rk rocks)
+      (let ((cr (try (lichen/call-protocol! "parcel" memo
+                       (assoc o "rock" rk "tip" 0 "no_deploy" true "no_upkeep" true))
+                     (catch e (map "ok" false "err" (to-str e)))))
+            (j (if (get cr "ok" false) (ces-parse-json-safe (get cr "reply" "")) nil)))
+        (if (and (map? j) (get j "ok" false))
+          (do
+            (set! acked-rocks (push acked-rocks rk))
+            (set! total-del (+ total-del (ces-to-int (get j "deleted" 0) 0))))
+          (set! errs (push errs (str rk ": " (ces-str (get cr "err" (get cr "reply" "ack failed")))))))))
+    (if (> (len acked-rocks) 0)
+      (map "ok" true "deleted" total-del "rocks" acked-rocks "rock" (nth acked-rocks 0) "errors" errs)
+      (map "ok" false "deleted" 0 "rocks" (list) "errors" errs
+           "err" (if (> (len errs) 0) (nth errs 0) "ack failed on all candidate rocks")))))
+
+; ---- 4. Relayed E2E Pipe (`beam_v1.lua` Live Framed Dial Relay) ----
+; Real CES path uses `cesh dial <remote>` over `beam_v1.lua` (`JOIN <tag> ROOM`,
+; `READY`, `CHUNK`, `DONE`, `ACK`, `CHAT`). Offline sim/test backends plug in
+; `pipe_push_frames` / `pipe_pop_frames` to test the exact same AEAD chunking,
+; sequence validation, and SHA-256 integrity loop without spawning a live socket!
+
+(defn lichen/pipe-new (& opts-arg)
+  (let ((o (_lichen-opts opts-arg))
+        (code (_lichen-rand-code))
+        (pks (lichen/pick-rocks (str "pipe|" code) 1 (assoc o "cap" "compute")))
+        (rk (if (> (len pks) 0) (nth pks 0) "")))
+    (when (= rk "")
+      (error "lichen/pipe-new: no reachable compute rock available"))
+    (map "ok" true "protocol" "pipe" "code" code "rock" rk
+         "invite" (lichen/make-invite "pipe" code rk))))
+
+(defn _lichen-pipe-dial-join! (remote rk tag wallet o)
+  (let ((m (get (ces/load-mesh o) rk (map)))
+        (args (concat (ces-server-args rk m (get wallet "path") true false) (list "dial" (to-str remote))))
+        (proc (proc/spawn (concat (list (ces/bin-path)) args) (map "stderr" "null"))))
+    (try
+      (do
+        (try (proc/write proc (str "JOIN " tag " ROOM\n")) (catch _ nil))
+        (let ((jln (proc/read-line proc 10000)))
+          (cond
+            ((nil? jln) (ces/kill-reap! proc) nil)
+            ((str/starts-with? jln "JOINED") proc)
+            (else (error (str "lichen pipe handshake failed: " (ces/safe-text jln true)))))))
+      (catch e
+        (ces/kill-reap! proc)
+        (error e)))))
+
+(defn _lichen-pipe-connect! (rk tag o)
+  (let ((ens (lichen/ensure-protocol! "pipe" (assoc o "rock" rk)))
+        (remote (get ens "remote" (get ens "target" (get ens "path" ""))))
+        (wallet (_lichen-wallet o))
+        (proc (_lichen-pipe-dial-join! remote rk tag wallet o)))
+    (if (not (nil? proc))
+      (map "remote" remote "proc" proc)
+      (let ((cr (lichen/call-protocol! "pipe" "ping" (assoc o "rock" rk "tip" 0)))
+            (next-rem (get cr "target" remote))
+            (next-proc (_lichen-pipe-dial-join! next-rem rk tag wallet o)))
+        (when (nil? next-proc)
+          (error "lichen pipe handshake failed: relay closed connection"))
+        (map "remote" next-rem "proc" next-proc)))))
+
+(defn _lichen-pipe-encode-frames (key tag raw)
+  ; Produce wire CHUNK + DONE lines using exact beam_v1.lua AEAD framing.
+  (let ((total (len raw))
+        (digest (str/lower (hash/sha256-bytes raw)))
+        (chunk-sz 16384) (off 0) (seq 0) (lines (list)))
+    (while (< off total)
+      (let ((end (min total (+ off chunk-sz)))
+            (part (list/slice raw off end))
+            (frame (lichen-pipe-seal-frame key (str tag ":CHUNK:" seq) part)))
+        (set! lines (push lines (str "CHUNK " seq " " frame)))
+        (set! off end)
+        (set! seq (+ seq 1))))
+    (set! lines (push lines (str "DONE " (lichen-pipe-seal-frame key (str tag ":DONE")
+                                           (str/to-bytes (str "EOF:" digest ":" total))))))
+    (map "lines" lines "digest" digest "size" total "chunks" seq)))
+
+(defn _lichen-pipe-recv-step (st parts key tag max-b)
+  ; Authenticate AEAD BEFORE sequence/abort checks (blocks unauthenticated DoS).
+  (if (< (len parts) 2)
+    st
+    (let ((kind (nth parts 0)))
+      (cond
+        ((and (= kind "CHUNK") (>= (len parts) 3))
+         (let ((got-seq (ces-to-int (nth parts 1) -1)))
+           (if (< got-seq 0)
+             st
+             (let ((pt (try (lichen-pipe-open-frame key (str tag ":CHUNK:" got-seq) (nth parts 2)) (catch _ nil))))
+               (if (nil? pt)
+                 st
+                 (let ((expect-seq (get st "expect_seq"))
+                       (next-bytes (+ (get st "recv_bytes") (len pt))))
+                   (cond
+                     ((< got-seq expect-seq) st)
+                     ((not (= got-seq expect-seq))
+                      (error (str "lichen pipe chunk sequence error: got " got-seq " expected " expect-seq)))
+                     ((and (> max-b 0) (> next-bytes max-b))
+                      (error (str "lichen pipe payload exceeds max_bytes cap (" max-b ")")))
+                     (else
+                      (assoc st "recv_bytes" next-bytes "expect_seq" (+ expect-seq 1)
+                                "chunks" (push (get st "chunks") pt)
+                                "deadline" (+ (sys/mono-ms) 60000))))))))))
+        ((= kind "DONE")
+         (let ((pt (try (lichen-pipe-open-frame key (str tag ":DONE") (nth parts 1)) (catch _ nil))))
+           (if (nil? pt)
+             st
+             (let ((mp (str/split (try (str/from-bytes pt) (catch _ "")) ":")))
+               (if (and (= (len mp) 3) (= (nth mp 0) "EOF")
+                        (ces/hex64? (nth mp 1)) (>= (ces-to-int (nth mp 2) -1) 0))
+                 (assoc st "expected_sha" (str/lower (nth mp 1))
+                           "expected_sz" (ces-to-int (nth mp 2) -1) "done" true)
+                 st)))))
+        (else st)))))
+
+(defn lichen/pipe-send! (invite-or-code data & opts-arg)
+  ; Stream an AEAD-framed payload over `beam_v1.lua` (or backend frame relay in sim/tests).
+  (let ((o (_lichen-opts opts-arg))
+        (inv (lichen/parse-invite "pipe" invite-or-code o))
+        (code (get inv "code"))
+        (rk (get inv "rock"))
+        (bk (lichen-pipe-derive code o))
+        (tag (get bk "tag"))
+        (key (get bk "key"))
+        (raw (if (str? data) (str/to-bytes data) data))
+        (encoded (_lichen-pipe-encode-frames key tag raw))
+        (b (_lichen-backend-of o)))
+    (if (not (nil? b))
+      (let ((pr ((_lichen-require-backend-fn b "pipe_push") rk tag (get encoded "lines") o)))
+        (when (not (get pr "ok" false))
+          (error (str "lichen/pipe-send!: " (get pr "err" "relay push failed"))))
+        (map "ok" true "invite" (get inv "token") "rock" rk
+             "size" (get encoded "size") "chunks" (get encoded "chunks")
+             "sha256" (get encoded "digest")))
+      (let ((conn (_lichen-pipe-connect! rk tag o))
+            (proc (get conn "proc"))
+            (digest (get encoded "digest")))
+        (try
+          (do
+            (let ((ready false) (dl (+ (sys/mono-ms) 60000)))
+              (while (and (not ready) (< (sys/mono-ms) dl))
+                (let ((ln (try (proc/read-line proc 500) (catch _ "__T__"))))
+                  (cond
+                    ((= ln "__T__") nil)
+                    ((nil? ln) (error "lichen pipe disconnected while waiting for receiver READY"))
+                    ((str/starts-with? ln "MSG ")
+                     (let ((ps (str/split (str/trim ln) " ")))
+                       (when (and (>= (len ps) 4) (= (nth ps 2) "READY"))
+                         (when (try (= (str/from-bytes (lichen-pipe-open-frame key (str tag ":READY") (nth ps 3))) "READY") (catch _ false))
+                           (set! ready true)))))
+                    (else nil))))
+              (when (not ready) (error "lichen pipe timed out waiting for receiver READY")))
+            (for (line (get encoded "lines"))
+              (proc/write proc (str line "\n")))
+            (let ((acked false) (dl (+ (sys/mono-ms) 10000)))
+              (while (and (not acked) (< (sys/mono-ms) dl))
+                (let ((ln (try (proc/read-line proc 500) (catch _ "__T__"))))
+                  (cond
+                    ((= ln "__T__") nil)
+                    ((nil? ln) (set! dl 0))
+                    ((str/starts-with? ln "MSG ")
+                     (let ((ps (str/split (str/trim ln) " ")))
+                       (when (and (>= (len ps) 4) (= (nth ps 2) "ACK"))
+                         (when (try (= (str/from-bytes (lichen-pipe-open-frame key (str tag ":ACK") (nth ps 3))) (str "ACK:" digest)) (catch _ false))
+                           (set! acked true)))))
+                    (else nil))))
+              (try (proc/close-stdin proc) (catch _ nil))
+              (ces/kill-reap! proc)
+              (when (not acked) (error "lichen pipe receiver ACK timed out"))
+              (map "ok" true "invite" (get inv "token") "rock" rk
+                   "size" (get encoded "size") "chunks" (get encoded "chunks") "sha256" digest)))
+          (catch e
+            (ces/kill-reap! proc)
+            (error e)))))))
+
+(defn lichen/pipe-recv! (invite-or-code & opts-arg)
+  ; Receive, AEAD-authenticate, sequence-check, and SHA-256 verify a piped payload.
+  (let ((o (_lichen-opts opts-arg))
+        (inv (lichen/parse-invite "pipe" invite-or-code o))
+        (code (get inv "code"))
+        (rk (get inv "rock"))
+        (bk (lichen-pipe-derive code o))
+        (tag (get bk "tag"))
+        (key (get bk "key"))
+        (max-b (ces-to-int (get o "max_bytes" 67108864) 67108864))
+        (b (_lichen-backend-of o)))
+    (if (not (nil? b))
+      (let ((pr ((_lichen-require-backend-fn b "pipe_pop") rk tag o)))
+        (if (not (get pr "found" false))
+          (map "ok" true "found" false "invite" (get inv "token") "rock" rk)
+          (let ((st (map "chunks" (list) "recv_bytes" 0 "expect_seq" 0 "done" false
+                         "expected_sha" "" "expected_sz" -1 "deadline" (+ (sys/mono-ms) 60000))))
+            (for (ln (ces-list (get pr "lines" (list))))
+              (set! st (_lichen-pipe-recv-step st (str/split (str/trim ln) " ") key tag max-b)))
+            (when (not (get st "done")) (error "lichen/pipe-recv!: incomplete frame stream"))
+            (let ((acc (ces-flatten-bytes (get st "chunks")))
+                  (got-sha (str/lower (hash/sha256-bytes acc))))
+              (when (not (= (len acc) (get st "expected_sz"))) (error "lichen/pipe-recv!: size mismatch"))
+              (when (not (= got-sha (get st "expected_sha"))) (error "lichen/pipe-recv!: integrity mismatch"))
+              (map "ok" true "found" true "invite" (get inv "token") "rock" rk
+                   "size" (len acc) "sha256" got-sha "bytes" acc
+                   "text" (try (str/from-bytes acc) (catch _ "")))))))
+      (let ((conn (_lichen-pipe-connect! rk tag o))
+            (proc (get conn "proc"))
+            (send-ready (fn ()
+                          (proc/write proc (str "READY " (lichen-pipe-seal-frame key (str tag ":READY") (str/to-bytes "READY")) "\n")))))
+        (try
+          (do
+            (send-ready)
+            (let ((st (map "chunks" (list) "recv_bytes" 0 "expect_seq" 0 "done" false
+                           "expected_sha" "" "expected_sz" -1 "deadline" (+ (sys/mono-ms) 60000))))
+              (while (and (not (get st "done")) (< (sys/mono-ms) (get st "deadline")))
+                (let ((ln (try (proc/read-line proc 500) (catch _ "__T__"))))
+                  (cond
+                    ((= ln "__T__") nil)
+                    ((nil? ln) (error "lichen pipe disconnected while waiting for sender"))
+                    ((str/starts-with? ln "PEER_JOIN") (send-ready))
+                    ((str/starts-with? ln "MSG ")
+                     (let ((ps (str/split (str/trim ln) " ")))
+                       (when (>= (len ps) 4)
+                         (set! st (_lichen-pipe-recv-step st (list/slice ps 2 (len ps)) key tag max-b)))))
+                    (else nil))))
+              (when (not (get st "done")) (error "lichen pipe timed out waiting for sender"))
+              (let ((acc (ces-flatten-bytes (get st "chunks")))
+                    (got-sha (str/lower (hash/sha256-bytes acc))))
+                (when (not (= (len acc) (get st "expected_sz"))) (error "lichen pipe size mismatch"))
+                (when (not (= got-sha (get st "expected_sha"))) (error "lichen pipe integrity mismatch"))
+                (try (proc/write proc (str "ACK " (lichen-pipe-seal-frame key (str tag ":ACK") (str/to-bytes (str "ACK:" got-sha))) "\n")) (catch _ nil))
+                (sys/sleep 100)
+                (try (proc/close-stdin proc) (catch _ nil))
+                (ces/kill-reap! proc)
+                (map "ok" true "found" true "invite" (get inv "token") "rock" rk
+                     "size" (len acc) "sha256" got-sha "bytes" acc
+                     "text" (try (str/from-bytes acc) (catch _ ""))))))
+          (catch e
+            (ces/kill-reap! proc)
+            (error e)))))))

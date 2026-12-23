@@ -1,0 +1,4 @@
+#!/usr/bin/env shimu
+; desc: Open browser URL of a web/WUI process
+(import "base/lib/proc/proc.shimu" "p")
+(sys/exit (p/run-cli (concat (list "open") (sys/args))))

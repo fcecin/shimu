@@ -14,13 +14,109 @@
 # ---- Axis 3 OS Builtins: FS Metadata/Control, Atomic Locks & Machine Telemetry ----
 
 LOCK_SP=0
+lock_unlink_dir_sh() {
+  [ -n "$1" ] || return 0
+  rm -f -- "$1/owner" 2>/dev/null || true
+  rmdir -- "$1" 2>/dev/null || true
+}
 lock_cleanup_sh() {
   while [ "$LOCK_SP" -gt 0 ]; do
     eval "_lc_p=\$LOCK_STK_${LOCK_SP}"
     unset "LOCK_STK_${LOCK_SP}"
     LOCK_SP=$((LOCK_SP - 1))
-    [ -n "$_lc_p" ] && rmdir -- "$_lc_p" 2>/dev/null || true
+    lock_unlink_dir_sh "$_lc_p"
   done
+}
+lock_boot_id_sh() {
+  RET="-"
+  if [ -r /proc/sys/kernel/random/boot_id ]; then
+    IFS= read -r _lbi < /proc/sys/kernel/random/boot_id 2>/dev/null || _lbi=""
+    [ -n "$_lbi" ] && RET=$_lbi
+  fi
+}
+lock_proc_stat_sh() {
+  # lock_proc_stat_sh <pid> -> _LPS_STATE, _LPS_START; returns 0 if readable
+  _LPS_STATE=""; _LPS_START=0
+  [ -r "/proc/$1/stat" ] || return 1
+  IFS= read -r _lps_ln < "/proc/$1/stat" 2>/dev/null || return 1
+  _lps_r=${_lps_ln##*') '}
+  [ "$_lps_r" = "$_lps_ln" ] && return 1
+  set -- $_lps_r
+  _LPS_STATE=${1:-}
+  _LPS_START=${20:-0}
+  return 0
+}
+lock_write_owner_sh() {
+  lock_boot_id_sh; _lwo_bid=$RET
+  _lwo_st=0
+  if lock_proc_stat_sh "$$"; then _lwo_st=$_LPS_START; fi
+  printf '%s %s %s\n' "$$" "$_lwo_bid" "$_lwo_st" > "$1/owner" 2>/dev/null || true
+}
+lock_dir_age_sh() {
+  # lock_dir_age_sh <dir> -> sets _LDA_AGE (seconds), returns 0 if known else 1
+  _LDA_AGE=0
+  _lda_p=$1
+  case $_lda_p in -*) _lda_p="./$_lda_p" ;; esac
+  _lda_mt=$(stat -c '%Y' "$_lda_p" 2>/dev/null || stat -f '%m' "$_lda_p" 2>/dev/null || true)
+  case $_lda_mt in ''|*[!0-9]*) return 1 ;; esac
+  _lda_now=$(date +%s 2>/dev/null || true)
+  case $_lda_now in ''|*[!0-9]*) return 1 ;; esac
+  _LDA_AGE=$((_lda_now - _lda_mt))
+  return 0
+}
+lock_try_reclaim_stale_sh() {
+  _lr_p=$1
+  _lr_ml="${_lr_p}.reclaim.lock"
+  if ! mkdir -- "$_lr_ml" 2>/dev/null; then
+    if [ -d "$_lr_ml" ] && lock_dir_age_sh "$_lr_ml" && [ "$_LDA_AGE" -ge 5 ]; then
+      rmdir -- "$_lr_ml" 2>/dev/null || true
+    fi
+    return 1
+  fi
+  _lr_rc=1
+  if [ -r "$_lr_p/owner" ]; then
+    _lr_dead=0; _lr_parsed=0
+    if IFS= read -r _lr_ln < "$_lr_p/owner" 2>/dev/null; then
+      set -- $_lr_ln
+      _lr_pid=${1:-}; _lr_bid=${2:--}; _lr_ost=${3:-0}
+      case $_lr_pid in ''|*[!0-9]*) _lr_pid=0 ;; esac
+      if [ "$_lr_pid" -gt 0 ] 2>/dev/null; then
+        _lr_parsed=1
+        lock_boot_id_sh; _lr_cbid=$RET
+        if [ "$_lr_bid" != "-" ] && [ "$_lr_cbid" != "-" ] && [ "$_lr_bid" != "$_lr_cbid" ]; then
+          _lr_dead=1
+        elif ! kill -0 "$_lr_pid" 2>/dev/null; then
+          # Distinguish ESRCH (dead) vs EPERM (alive, owned by another user)
+          if [ ! -d "/proc/$_lr_pid" ] && ! ps -p "$_lr_pid" >/dev/null 2>&1; then
+            _lr_dead=1
+          fi
+        elif [ "$_lr_ost" -gt 0 ] 2>/dev/null && lock_proc_stat_sh "$_lr_pid"; then
+          if [ "$_LPS_STATE" = "Z" ] || { [ "$_LPS_START" -gt 0 ] 2>/dev/null && [ "$_LPS_START" != "$_lr_ost" ]; }; then
+            _lr_dead=1
+          fi
+        fi
+      fi
+    fi
+    if [ "$_lr_parsed" -eq 0 ]; then
+      if lock_dir_age_sh "$_lr_p/owner" && [ "$_LDA_AGE" -ge 2 ]; then
+        _lr_dead=1
+      fi
+    fi
+    if [ "$_lr_dead" -eq 1 ]; then
+      _lr_tmp="${_lr_p}.reclaim.$$.${_wel:-0}"
+      if mv -- "$_lr_p" "$_lr_tmp" 2>/dev/null; then
+        lock_unlink_dir_sh "$_lr_tmp"
+        _lr_rc=0
+      fi
+    fi
+  else
+    # Owner killed between mkdir and writing owner file: safe rmdir only if lockdir mtime >= 2s old
+    if [ -d "$_lr_p" ] && lock_dir_age_sh "$_lr_p" && [ "$_LDA_AGE" -ge 2 ]; then
+      rmdir -- "$_lr_p" 2>/dev/null && _lr_rc=0
+    fi
+  fi
+  rmdir -- "$_lr_ml" 2>/dev/null || true
+  return $_lr_rc
 }
 
 oct_to_dec_sh() {
@@ -52,7 +148,7 @@ fs_stat_meta_sh() {
   if command -v stat >/dev/null 2>&1; then
     _fm_raw=$(stat -L -c '%Y %a %u %g %h %s' "$_fm_sp" 2>/dev/null || stat -L -f '%m %Lp %u %g %l %z' "$_fm_sp" 2>/dev/null || true)
   elif command -v python3 >/dev/null 2>&1; then
-    _fm_raw=$(python3 -W ignore -c 'import os,sys; s=os.stat(sys.argv[1]); print(int(s.st_mtime), format(s.st_mode&0o7777,"o"), s.st_uid, s.st_gid, s.st_nlink, s.st_size)' "$_fm_p" 2>/dev/null || true)
+    _fm_raw=$(python3 -I -W ignore -c 'import os,sys; s=os.stat(sys.argv[1]); print(int(s.st_mtime), format(s.st_mode&0o7777,"o"), s.st_uid, s.st_gid, s.st_nlink, s.st_size)' "$_fm_p" 2>/dev/null || true)
   fi
   if [ -n "$_fm_raw" ]; then
     _fm_old_ifs=$IFS; IFS=' '
@@ -77,7 +173,7 @@ fs_stat_meta_sh() {
 sleep_short_20ms_sh() {
   if sleep 0.02 2>/dev/null; then return 0; fi
   if command -v python3 >/dev/null 2>&1; then
-    python3 -W ignore -c 'import time; time.sleep(0.02)' 2>/dev/null && return 0
+    python3 -I -W ignore -c 'import time; time.sleep(0.02)' 2>/dev/null && return 0
   fi
   sleep 1 2>/dev/null || true
 }
@@ -150,7 +246,7 @@ call_builtin_os() {
       _rt=${_rt%x}; _rt=${_rt%"$NL"}
       mks "$_rt"; return 0
     elif command -v python3 >/dev/null 2>&1; then
-      _rt=$(python3 -W ignore -c 'import os,sys; sys.stdout.write(os.readlink(sys.argv[1])+"x")' "$_fp" 2>/dev/null) || { rerr "fs/readlink: cannot readlink '$_fp'"; return 1; }
+      _rt=$(python3 -I -W ignore -c 'import os,sys; sys.stdout.write(os.readlink(sys.argv[1])+"x")' "$_fp" 2>/dev/null) || { rerr "fs/readlink: cannot readlink '$_fp'"; return 1; }
       mks "${_rt%x}"; return 0
     fi
     rerr "fs/readlink: cannot readlink '$_fp'"; return 1
@@ -193,7 +289,7 @@ call_builtin_os() {
         fi
       fi
       if [ "$_tok" -eq 0 ] && command -v python3 >/dev/null 2>&1; then
-        python3 -W ignore -c 'import os,sys; p=sys.argv[1]; t=int(sys.argv[2]); (not os.path.exists(p) and open(p,"ab").close()); os.utime(p,(t,t))' "$_fp" "$_mt" 2>/dev/null && _tok=1
+        python3 -I -W ignore -c 'import os,sys; p=sys.argv[1]; t=int(sys.argv[2]); (not os.path.exists(p) and open(p,"ab").close()); os.utime(p,(t,t))' "$_fp" "$_mt" 2>/dev/null && _tok=1
       fi
       if [ "$_tok" -eq 0 ]; then rerr "fs/touch: failed on '$_fp'"; return 1; fi
     fi
@@ -227,11 +323,13 @@ call_builtin_os() {
       if [ ! -e "$_lp" ] && [ ! -L "$_lp" ]; then
         rerr "fs/with-lock: cannot create lock '$_lp'"; return 1
       fi
+      if lock_try_reclaim_stale_sh "$_lp"; then continue; fi
       if [ "$_wel" -ge "$_wto" ]; then break; fi
       sleep_short_20ms_sh
       _wel=$((_wel + 20))
     done
     if [ "$_wgot" -eq 0 ]; then rerr "fs/with-lock: timeout acquiring lock '$_lp'"; return 1; fi
+    lock_write_owner_sh "$_lp"
     LOCK_SP=$((LOCK_SP + 1))
     eval "LOCK_STK_${LOCK_SP}=\$_lp"
     push_sp
@@ -244,7 +342,7 @@ call_builtin_os() {
       unset "LOCK_STK_${LOCK_SP}"
       LOCK_SP=$((LOCK_SP - 1))
     fi
-    rmdir -- "$_wclp" 2>/dev/null || true
+    lock_unlink_dir_sh "$_wclp"
     pop_sp
     if [ "$ERR" -ne 0 ]; then return 1; fi
     RET=$_wres; return 0
@@ -374,7 +472,7 @@ call_builtin_os() {
       _dr=$(stat -f -c '%S %b %f %a' "$_dsp" 2>/dev/null || true)
     fi
     if [ -z "$_dr" ] && command -v python3 >/dev/null 2>&1; then
-      _dr=$(python3 -W ignore -c 'import os,sys; s=os.statvfs(sys.argv[1]); print(s.f_frsize,s.f_blocks,s.f_bfree,s.f_bavail)' "$_dp" 2>/dev/null || true)
+      _dr=$(python3 -I -W ignore -c 'import os,sys; s=os.statvfs(sys.argv[1]); print(s.f_frsize,s.f_blocks,s.f_bfree,s.f_bavail)' "$_dp" 2>/dev/null || true)
     fi
     if [ -n "$_dr" ]; then
       _d_oi=$IFS; IFS=' '
