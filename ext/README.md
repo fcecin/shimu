@@ -38,6 +38,9 @@ Run `./shimu ext/ext.shimu list` for the live inventory and host readiness of ev
 # Add any third-party extension from a local directory or Git URL (no central registry)
 ./shimu ext/ext.shimu add ./my-ext
 ./shimu ext/ext.shimu add https://github.com/someone/shimu-ext-foo.git foo
+# Install ONLY a subdirectory of a large repository via sparse/blobless git clone
+./shimu ext/ext.shimu add https://github.com/someone/monorepo.git#ext/foo
+./shimu ext/ext.shimu add https://github.com/someone/monorepo.git foo --subdir ext/foo --ref main
 
 # Run the offline self-test suite
 ./shimu ext/test_ext.shimu
@@ -45,7 +48,8 @@ Run `./shimu ext/ext.shimu list` for the live inventory and host readiness of ev
 
 ## Core Primitives
 
-- **[`ext/ext.shimu`](ext.shimu)**: CLI app (`list`, `search`, `info`, `check`, `install`, `add`, `remove`, `run`).
+- **[`ext/ext.shimu`](ext.shimu)**: CLI app (`list`, `search`, `info`, `check`, `install`, `add`, `remove`, `run`, `powerup`).
+- **[`ext/powerup.shimu`](powerup.shimu)**: Cross-platform host powerup survey & zero-sudo portable installer (`shimu -x powerup` / `shimu -x ext powerup`; also offered interactively by `shimu --install`).
 - **[`ext/lib.shimu`](lib.shimu)**: Library for `.shimu` scripts: `(ext/use ...)`, `(ext/invoke ...)`, `(ext/compile-cache ...)`, `(ext/spawn ...)`, `(ext/call ...)`, `(ext/close ...)`.
 - **[`ext/shimu_ext.h`](shimu_ext.h)**: Zero-dependency single-header C99 / C++17 NDJSON IPC SDK (`shimu_ext_serve`), letting any native library run as a crash-isolated `shimu` service across C99, Windows `.NET`, and pure POSIX `sh`.
 - **Self-registering file handlers (`"handles"`)**: Any `ext.shimu` recipe can declare a `"handles"` list (extensions, magic bytes, shebangs, verbs, priority) to register automatically with [`run.shimu`](../run.shimu).

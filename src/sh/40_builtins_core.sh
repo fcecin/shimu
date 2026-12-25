@@ -43,7 +43,7 @@
 # @doc-group Runtime & Capability Introspection
 # @doc-note Inspect CLI arguments, active runtime ("sh" or "c"), host OS/shell, working directory, epoch time, PID, sleep, exit, version, and live capability/spec manifests.
 # @doc-fns sys/args sys/script-path sys/script-dir sys/main? sys/home sys/runtime sys/shell sys/os sys/arch sys/cwd sys/time sys/pid sys/sleep sys/exit
-# @doc-fns sys/version sys/caps sys/cap? sys/api sys/spec
+# @doc-fns sys/version sys/caps sys/cap? sys/api sys/spec host/call
 # @doc-example (map "runtime" (sys/runtime) "os" (sys/os) "core" (sys/cap? "core"))
 #
 # @doc-group Core Environment & Filesystem
@@ -1986,6 +1986,14 @@ call_builtin() {
 
   # ---- System & Capability Introspection ----
   sys/runtime) ac 0 0 || return 1; mks "sh"; return 0 ;;
+  host/call)
+    ac 2 3 || return 1
+    lget _hc0 "$al" 0; req_t "host/call" "$_hc0" S || return 1
+    lget _hc1 "$al" 1; req_t "host/call" "$_hc1" S || return 1
+    vget _hcp "$_hc0"
+    rerr "host/call: port '$_hcp' is not mounted"
+    return 1
+    ;;
   sys/shell)   ac 0 0 || return 1; mks "$CAP_SHELL"; return 0 ;;
   sys/os)      ac 0 0 || return 1; mks "$CAP_OS"; return 0 ;;
   sys/arch)    ac 0 0 || return 1; mks "$CAP_ARCH"; return 0 ;;

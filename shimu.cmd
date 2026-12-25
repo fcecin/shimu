@@ -10,8 +10,8 @@ exit /b %ERRORLEVEL%
 <!-- '
 # __SHIMU_SH_START__
 # NOTE: Amalgamated by ./build.sh from src/{sh,c,c0,win,web}/ — edit src/ instead.
-# SHIMU_CKSUM=1460473414-3361872
-# SHIMU_SHA256=9f2ff4f968bce46ed36bbcae1f9d29686fb0703041b72df8bf36bd0677f5d0a6
+# SHIMU_CKSUM=2517935604-3394909
+# SHIMU_SHA256=14c747efee7183ae8f28deb4ad2a3a1f87ddc10483f3774764e26a9448566254
 # ============================================================================
 # shimu - Portable AI-Native Scripting Language Interpreter
 #
@@ -85,12 +85,12 @@ if [ "$_shimu_f" -eq 0 ]; then
     _shimu_ok=1
     if [ -r "${_shimu_nb}.id" ]; then
       IFS= read -r _shimu_id < "${_shimu_nb}.id" || _shimu_id=""
-      if [ "$_shimu_id" != "2361403828-3191948" ]; then
+      if [ "$_shimu_id" != "619158259-3230769" ]; then
         _shimu_ok=0
       fi
     else
       _shimu_id=$("$_shimu_nb" --build-id 2>/dev/null || true)
-      if [ "$_shimu_id" != "2361403828-3191948" ]; then
+      if [ "$_shimu_id" != "619158259-3230769" ]; then
         _shimu_ok=0
       fi
     fi
@@ -115,7 +115,7 @@ if [ "$_shimu_f" -eq 0 ]; then
       if [ -t 0 ] && [ -t 2 ]; then
         printf 'shimu: stale native binary (build-id mismatch)\n' >&2
         printf '  binary: %s (id: %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" >&2
-        printf '  script: %s (id: %s)\n\n' "$0" "2361403828-3191948" >&2
+        printf '  script: %s (id: %s)\n\n' "$0" "619158259-3230769" >&2
         printf '  [1] Recompile native binary now (recommended)\n' >&2
         printf '  [2] Remove stale binary & run POSIX sh\n' >&2
         printf '  [3] Run POSIX sh once (keep stale binary)\n' >&2
@@ -133,7 +133,7 @@ if [ "$_shimu_f" -eq 0 ]; then
             _shimu_self=$0
             [ -r "$_shimu_self" ] || _shimu_self=$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")
             if /bin/sh "$_shimu_self" --pure-sh -e '(let ((r (self/install (nth (sys/args) 0)))) (if (and (get r "ok") (get r "verified")) (sys/exit 0) (sys/exit 1)))' -- "$_shimu_nb" >/dev/null; then
-              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "2361403828-3191948" >&2
+              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "619158259-3230769" >&2
               exit 0
             else
               printf 'shimu: recompile failed. Check C compiler/permissions, or re-run with --pure-sh.\n' >&2
@@ -166,7 +166,7 @@ if [ "$_shimu_f" -eq 0 ]; then
           esac
         done
       else
-        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "2361403828-3191948" >&2
+        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "619158259-3230769" >&2
         printf 'shimu: refusing silent POSIX sh fallback. Recompile with: shimu --install --yes (or pass --pure-sh / remove stale binary).\n' >&2
         exit 2
       fi
@@ -311,8 +311,8 @@ unset _shimu_f _shimu_sk _shimu_a _shimu_nb _shimu_d _shimu_w _shimu_ok _shimu_i
       _shimu_exp _shimu_m _shimu_names _shimu_snap _shimu_unsets _shimu_rest \
       _shimu_nl _shimu_el _shimu_en _shimu_ev _shimu_set _shimu_rhs _shimu_q _shimu_r
 
-SHIMU_VERSION="0.2.0"
-SHIMU_BUILD_ID="2361403828-3191948"
+SHIMU_VERSION="0.2.1"
+SHIMU_BUILD_ID="619158259-3230769"
 SHIMU_SCRIPT_PATH=$0
 case $0 in
 */*) _shimu_cd0=${0%/*}; [ -z "$_shimu_cd0" ] && _shimu_cd0="/" ;;
@@ -3822,6 +3822,7 @@ emit_core_specs() {
   sfn "sys/main?" ") -> bool (true if top-level entrypoint, false inside load/import)"
   sfn "sys/home" ") -> interpreter home directory str (zero env vars; <exe-dir> or ../share/shimu)"
   sfn "sys/runtime" ") -> \"sh\"|\"c\""
+  sfn "host/call" " port cmd [arg]) -> val (invoke host-mounted device port; fails closed if unmounted)"
   sfn "sys/shell" ") -> str"
   sfn "sys/os" ") -> \"linux\"|\"macos\"|\"windows\"|\"bsd\"|\"unknown\""
   sfn "sys/arch" ") -> \"x86_64\"|\"arm64\"|\"arm\"|\"x86\"|\"riscv64\"|\"ppc64le\"|\"s390x\"|\"unknown\""
@@ -4281,7 +4282,7 @@ build_spec_scoped_sh() {
 # @doc-group Runtime & Capability Introspection
 # @doc-note Inspect CLI arguments, active runtime ("sh" or "c"), host OS/shell, working directory, epoch time, PID, sleep, exit, version, and live capability/spec manifests.
 # @doc-fns sys/args sys/script-path sys/script-dir sys/main? sys/home sys/runtime sys/shell sys/os sys/arch sys/cwd sys/time sys/pid sys/sleep sys/exit
-# @doc-fns sys/version sys/caps sys/cap? sys/api sys/spec
+# @doc-fns sys/version sys/caps sys/cap? sys/api sys/spec host/call
 # @doc-example (map "runtime" (sys/runtime) "os" (sys/os) "core" (sys/cap? "core"))
 #
 # @doc-group Core Environment & Filesystem
@@ -6224,6 +6225,14 @@ call_builtin() {
 
   # ---- System & Capability Introspection ----
   sys/runtime) ac 0 0 || return 1; mks "sh"; return 0 ;;
+  host/call)
+    ac 2 3 || return 1
+    lget _hc0 "$al" 0; req_t "host/call" "$_hc0" S || return 1
+    lget _hc1 "$al" 1; req_t "host/call" "$_hc1" S || return 1
+    vget _hcp "$_hc0"
+    rerr "host/call: port '$_hcp' is not mounted"
+    return 1
+    ;;
   sys/shell)   ac 0 0 || return 1; mks "$CAP_SHELL"; return 0 ;;
   sys/os)      ac 0 0 || return 1; mks "$CAP_OS"; return 0 ;;
   sys/arch)    ac 0 0 || return 1; mks "$CAP_ARCH"; return 0 ;;
@@ -14027,6 +14036,7 @@ do_cli_install() {
   _ci_distro=""
   _ci_want_distro=1
   [ "$_ci_konly" -eq 1 ] && _ci_want_distro=0
+  _ci_run_powerup=0
   _ci_clean_lid=""
   _ci_path_hint=""
   _ci_shadow_lid=""
@@ -14137,6 +14147,13 @@ do_cli_install() {
         vtype _ci_cdt "$RET"
         [ "$_ci_cdt" = "L" ] && _ci_clean_lid=$RET
       fi
+      if mget "$_ci_ch" "run_powerup"; then
+        vtype _ci_rpt "$RET"
+        if [ "$_ci_rpt" = "B" ]; then
+          vget _ci_rpb "$RET"
+          [ "$_ci_rpb" = "1" ] && _ci_run_powerup=1
+        fi
+      fi
     fi
     if mget "$_ci_pm" "path_hint"; then
       vtype _ci_pht "$RET"
@@ -14233,6 +14250,10 @@ do_cli_install() {
       fi
       _ci_cli=$((_ci_cli + 1))
     done
+  fi
+
+  if [ "$_ci_run_powerup" -eq 1 ] && [ "$SHIMU_JSON_OUT" -eq 0 ] && [ -x "${_ci_dir%/}/shimu" ]; then
+    "${_ci_dir%/}/shimu" -x powerup || true
   fi
 
   _ci_on_path=0
@@ -37282,17 +37303,19 @@ cat <<'__SHIMU_C_EOF__'
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
+#if !defined(__wasm__)
 #include <pwd.h>
-#include <regex.h>
 #include <signal.h>
+#include <sys/statvfs.h>
+#endif
+#include <regex.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasm__)
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -37303,16 +37326,281 @@ cat <<'__SHIMU_C_EOF__'
 #if defined(__APPLE__)
 #include <dlfcn.h>
 #endif
-#else
+#elif defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 #endif
 #include <sys/types.h>
+#if !defined(__wasm__)
 #include <sys/wait.h>
+#endif
 #include <time.h>
 #include <unistd.h>
+
+#if defined(__wasm__)
+/* Minimal POSIX compatibility shims for wasm32-wasi reactor builds.
+ * Native OS processes, signals, raw sockets, and mmap are unavailable inside
+ * the browser WebAssembly sandbox and fail cleanly with ENOSYS. */
+typedef int sig_atomic_t;
+typedef void (*shimu_sig_fn)(int);
+#ifndef SIGINT
+#define SIGINT   2
+#define SIGHUP   1
+#define SIGKILL  9
+#define SIGPIPE  13
+#define SIGTERM  15
+#define SIGUSR1  10
+#define SIGUSR2  12
+#define SIG_DFL  ((shimu_sig_fn)0)
+#define SIG_IGN  ((shimu_sig_fn)1)
+#define SIG_ERR  ((shimu_sig_fn)-1)
+#endif
+#ifndef SA_RESTART
+#define SA_RESTART 0
+#endif
+struct sigaction { shimu_sig_fn sa_handler; int sa_flags; int sa_mask; };
+static inline int sigemptyset(int *s) { if (s) *s = 0; return 0; }
+static inline int sigaction(int sig, const struct sigaction *a, struct sigaction *o) { (void)sig; (void)a; if (o) memset(o, 0, sizeof(*o)); return 0; }
+static inline shimu_sig_fn signal(int sig, shimu_sig_fn fn) { (void)sig; return fn; }
+static inline int raise(int sig) { (void)sig; return 0; }
+static inline int kill(pid_t pid, int sig) { (void)pid; (void)sig; errno = ENOSYS; return -1; }
+static inline pid_t fork(void) { errno = ENOSYS; return -1; }
+static inline int pipe(int fds[2]) { (void)fds; errno = ENOSYS; return -1; }
+static inline int dup2(int a, int b) { (void)a; (void)b; errno = ENOSYS; return -1; }
+static inline int execvp(const char *f, char *const argv[]) { (void)f; (void)argv; errno = ENOSYS; return -1; }
+static inline pid_t waitpid(pid_t p, int *st, int opt) { (void)p; (void)st; (void)opt; errno = ENOSYS; return -1; }
+#ifndef WIFEXITED
+#define WIFEXITED(s)   (((s) & 0x7f) == 0)
+#define WEXITSTATUS(s) (((s) >> 8) & 0xff)
+#define WIFSIGNALED(s) (((s) & 0x7f) != 0)
+#define WTERMSIG(s)    ((s) & 0x7f)
+#endif
+#ifndef WNOHANG
+#define WNOHANG 1
+#endif
+static inline FILE *popen(const char *c, const char *m) { (void)c; (void)m; errno = ENOSYS; return NULL; }
+static inline int pclose(FILE *f) { (void)f; return -1; }
+static inline int chmod(const char *p, mode_t m) { (void)p; (void)m; return 0; }
+static inline int fchmod(int fd, mode_t m) { (void)fd; (void)m; return 0; }
+static inline uid_t geteuid(void) { return 0; }
+static inline uid_t getuid(void) { return 0; }
+static inline int mkstemp(char *t) { (void)t; errno = ENOSYS; return -1; }
+static inline char *mkdtemp(char *t) { (void)t; errno = ENOSYS; return NULL; }
+static inline char *realpath(const char *path, char *out) {
+  if (!path) return NULL;
+  size_t n = strlen(path);
+  char *res = out ? out : (char *)malloc(n + 1);
+  if (res) memcpy(res, path, n + 1);
+  return res;
+}
+#ifndef F_DUPFD
+#define F_DUPFD 0
+#endif
+struct passwd { char *pw_name; char *pw_dir; };
+static inline struct passwd *getpwuid(uid_t u) { (void)u; return NULL; }
+struct statvfs { unsigned long f_bsize; unsigned long f_frsize; unsigned long f_blocks; unsigned long f_bfree; unsigned long f_bavail; };
+static inline int statvfs(const char *p, struct statvfs *s) { (void)p; if (s) memset(s, 0, sizeof(*s)); errno = ENOSYS; return -1; }
+#ifndef TIOCGWINSZ
+#define TIOCGWINSZ 0x5413
+#endif
+struct winsize { unsigned short ws_row; unsigned short ws_col; unsigned short ws_xpixel; unsigned short ws_ypixel; };
+static inline int ioctl(int fd, unsigned long req, ...) { (void)fd; (void)req; errno = ENOSYS; return -1; }
+#ifndef PROT_READ
+#define PROT_READ  1
+#define PROT_WRITE 2
+#define MAP_SHARED 1
+#define MAP_FAILED ((void *)-1)
+#endif
+static inline void *mmap(void *a, size_t l, int p, int f, int fd, off_t o) { (void)a; (void)l; (void)p; (void)f; (void)fd; (void)o; errno = ENOSYS; return MAP_FAILED; }
+static inline int munmap(void *a, size_t l) { (void)a; (void)l; return 0; }
+#ifndef AF_UNIX
+#define AF_UNIX          1
+#define AF_INET          2
+#define AF_INET6         10
+#define AF_UNSPEC        0
+#define SOCK_STREAM      1
+#define SOL_SOCKET       1
+#define SO_REUSEADDR     2
+#define SO_ERROR         4
+#define MSG_DONTWAIT     0x40
+#define SHUT_WR          1
+#define AI_PASSIVE       1
+#define INET6_ADDRSTRLEN 46
+#endif
+typedef uint32_t socklen_t;
+struct sockaddr { unsigned short sa_family; char sa_data[14]; };
+struct sockaddr_storage { unsigned short ss_family; char __ss_pad[126]; };
+struct sockaddr_un { unsigned short sun_family; char sun_path[108]; };
+struct sockaddr_in { unsigned short sin_family; unsigned short sin_port; struct { uint32_t s_addr; } sin_addr; char sin_zero[8]; };
+struct sockaddr_in6 { unsigned short sin6_family; unsigned short sin6_port; uint32_t sin6_flowinfo; unsigned char sin6_addr[16]; uint32_t sin6_scope_id; };
+struct addrinfo { int ai_flags; int ai_family; int ai_socktype; int ai_protocol; socklen_t ai_addrlen; struct sockaddr *ai_addr; char *ai_canonname; struct addrinfo *ai_next; };
+static inline int socket(int d, int t, int p) { (void)d; (void)t; (void)p; errno = ENOSYS; return -1; }
+static inline int bind(int fd, const struct sockaddr *a, socklen_t l) { (void)fd; (void)a; (void)l; errno = ENOSYS; return -1; }
+static inline int listen(int fd, int b) { (void)fd; (void)b; errno = ENOSYS; return -1; }
+static inline int connect(int fd, const struct sockaddr *a, socklen_t l) { (void)fd; (void)a; (void)l; errno = ENOSYS; return -1; }
+static inline int accept(int fd, struct sockaddr *a, socklen_t *l) { (void)fd; (void)a; (void)l; errno = ENOSYS; return -1; }
+static inline int setsockopt(int fd, int lv, int op, const void *v, socklen_t l) { (void)fd; (void)lv; (void)op; (void)v; (void)l; errno = ENOSYS; return -1; }
+static inline int getsockopt(int fd, int lv, int op, void *v, socklen_t *l) { (void)fd; (void)lv; (void)op; (void)v; (void)l; errno = ENOSYS; return -1; }
+static inline int getsockname(int fd, struct sockaddr *a, socklen_t *l) { (void)fd; (void)a; (void)l; errno = ENOSYS; return -1; }
+static inline ssize_t send(int fd, const void *b, size_t l, int f) { (void)fd; (void)b; (void)l; (void)f; errno = ENOSYS; return -1; }
+static inline ssize_t recv(int fd, void *b, size_t l, int f) { (void)fd; (void)b; (void)l; (void)f; errno = ENOSYS; return -1; }
+static inline int shutdown(int fd, int how) { (void)fd; (void)how; errno = ENOSYS; return -1; }
+static inline int setpgid(pid_t p, pid_t g) { (void)p; (void)g; return 0; }
+static inline int getaddrinfo(const char *n, const char *s, const struct addrinfo *h, struct addrinfo **r) { (void)n; (void)s; (void)h; if (r) *r = NULL; return -1; }
+static inline void freeaddrinfo(struct addrinfo *r) { (void)r; }
+static inline const char *gai_strerror(int e) { (void)e; return "wasm: net unavailable"; }
+static inline const char *inet_ntop(int af, const void *src, char *dst, socklen_t sz) { (void)af; (void)src; if (dst && sz) dst[0] = '\0'; return NULL; }
+static inline int inet_pton(int af, const char *src, void *dst) { (void)af; (void)src; (void)dst; return 0; }
+static inline uint16_t htons(uint16_t x) { return (uint16_t)((x << 8) | (x >> 8)); }
+static inline uint16_t ntohs(uint16_t x) { return htons(x); }
+static inline uint32_t htonl(uint32_t x) { return __builtin_bswap32(x); }
+static inline uint32_t ntohl(uint32_t x) { return __builtin_bswap32(x); }
+typedef unsigned int tcflag_t;
+struct termios { tcflag_t c_iflag, c_oflag, c_cflag, c_lflag; unsigned char c_cc[32]; };
+#ifndef TCSANOW
+#define TCSANOW 0
+#define VMIN    6
+#define VTIME   5
+#define IGNBRK  0x01
+#define BRKINT  0x02
+#define PARMRK  0x08
+#define ISTRIP  0x20
+#define INLCR   0x40
+#define IGNCR   0x80
+#define ICRNL   0x100
+#define IXON    0x400
+#define ECHO    0x08
+#define ECHONL  0x40
+#define ICANON  0x02
+#define ISIG    0x01
+#define IEXTEN  0x8000
+#define CSIZE   0x30
+#define PARENB  0x100
+#define CS8     0x30
+#endif
+static inline int tcgetattr(int fd, struct termios *t) { (void)fd; if (t) memset(t, 0, sizeof(*t)); errno = ENOTTY; return -1; }
+static inline int tcsetattr(int fd, int a, const struct termios *t) { (void)fd; (void)a; (void)t; errno = ENOTTY; return -1; }
+#define getpid() ((pid_t)1)
+#define tmpfile() ((FILE *)NULL)
+static inline int shimu_wasm_gethostname(char *b, size_t n) {
+  const char *h = "wasm32";
+  if (b && n > 0) { size_t l = strlen(h); if (l >= n) l = n - 1; memcpy(b, h, l); b[l] = '\0'; }
+  return 0;
+}
+#define gethostname shimu_wasm_gethostname
+
+/* In-memory Virtual File System for wasm32 host VFS parity with 01_engine.js */
+typedef struct {
+  char *path;
+  unsigned char *data;
+  size_t len;
+} WasmVfsEntry;
+
+static WasmVfsEntry *g_wasm_vfs = NULL;
+static size_t g_wasm_vfs_len = 0;
+static size_t g_wasm_vfs_cap = 0;
+
+static void wasm_vfs_norm(const char *p, char *out, size_t out_sz) {
+  if (!p || !out || out_sz < 2) { if (out && out_sz) out[0] = '\0'; return; }
+  size_t o = 0;
+  int last_sl = 0;
+  for (size_t i = 0; p[i] && o + 1 < out_sz; i++) {
+    char c = p[i];
+    if (c == '\\') c = '/';
+    if (c == '/') {
+      if (last_sl) continue;
+      last_sl = 1;
+    } else last_sl = 0;
+    out[o++] = c;
+  }
+  while (o > 1 && out[o - 1] == '/') o--;
+  out[o] = '\0';
+}
+
+static WasmVfsEntry *wasm_vfs_find(const char *path) {
+  char norm[PATH_MAX];
+  wasm_vfs_norm(path, norm, sizeof(norm));
+  for (size_t i = 0; i < g_wasm_vfs_len; i++) {
+    if (strcmp(g_wasm_vfs[i].path, norm) == 0) return &g_wasm_vfs[i];
+  }
+  return NULL;
+}
+
+static int wasm_vfs_is_dir(const char *path) {
+  char norm[PATH_MAX];
+  wasm_vfs_norm(path, norm, sizeof(norm));
+  size_t nl = strlen(norm);
+  if (nl == 0) return 0;
+  if (nl == 1 && norm[0] == '/') return 1;
+  for (size_t i = 0; i < g_wasm_vfs_len; i++) {
+    const char *ep = g_wasm_vfs[i].path;
+    if (strncmp(ep, norm, nl) == 0 && ep[nl] == '/') return 1;
+  }
+  return 0;
+}
+
+static int wasm_vfs_set(const char *path, const unsigned char *data, size_t len, int append) {
+  char norm[PATH_MAX];
+  wasm_vfs_norm(path, norm, sizeof(norm));
+  WasmVfsEntry *e = wasm_vfs_find(norm);
+  if (e) {
+    if (append) {
+      unsigned char *nb = (unsigned char *)malloc(e->len + len + 1);
+      if (!nb) return 0;
+      if (e->len) memcpy(nb, e->data, e->len);
+      if (len) memcpy(nb + e->len, data, len);
+      nb[e->len + len] = '\0';
+      free(e->data);
+      e->data = nb;
+      e->len += len;
+      return 1;
+    }
+    unsigned char *nb = (unsigned char *)malloc(len + 1);
+    if (!nb) return 0;
+    if (len) memcpy(nb, data, len);
+    nb[len] = '\0';
+    free(e->data);
+    e->data = nb;
+    e->len = len;
+    return 1;
+  }
+  if (g_wasm_vfs_len >= g_wasm_vfs_cap) {
+    size_t nc = g_wasm_vfs_cap ? g_wasm_vfs_cap * 2 : 32;
+    WasmVfsEntry *na = (WasmVfsEntry *)realloc(g_wasm_vfs, nc * sizeof(WasmVfsEntry));
+    if (!na) return 0;
+    g_wasm_vfs = na;
+    g_wasm_vfs_cap = nc;
+  }
+  char *kp = (char *)malloc(strlen(norm) + 1);
+  unsigned char *nb = (unsigned char *)malloc(len + 1);
+  if (!kp || !nb) { free(kp); free(nb); return 0; }
+  strcpy(kp, norm);
+  if (len) memcpy(nb, data, len);
+  nb[len] = '\0';
+  g_wasm_vfs[g_wasm_vfs_len].path = kp;
+  g_wasm_vfs[g_wasm_vfs_len].data = nb;
+  g_wasm_vfs[g_wasm_vfs_len].len = len;
+  g_wasm_vfs_len++;
+  return 1;
+}
+
+static int wasm_vfs_rm(const char *path) {
+  char norm[PATH_MAX];
+  wasm_vfs_norm(path, norm, sizeof(norm));
+  for (size_t i = 0; i < g_wasm_vfs_len; i++) {
+    if (strcmp(g_wasm_vfs[i].path, norm) == 0) {
+      free(g_wasm_vfs[i].path);
+      free(g_wasm_vfs[i].data);
+      g_wasm_vfs[i] = g_wasm_vfs[g_wasm_vfs_len - 1];
+      g_wasm_vfs_len--;
+      return 1;
+    }
+  }
+  return 0;
+}
+#endif
 
 extern char **environ;
 
@@ -37323,8 +37611,8 @@ extern char **environ;
 #include "shimu_bundled_script.h"
 #endif
 
-#define SHIMU_VERSION  "0.2.0"
-#define SHIMU_BUILD_ID "2361403828-3191948"
+#define SHIMU_VERSION  "0.2.1"
+#define SHIMU_BUILD_ID "619158259-3230769"
 
 /* ---- String Builder ------------------------------------------------------ */
 typedef unsigned char u8;
@@ -38824,8 +39112,10 @@ static int val_to_json_sb_d(Val *v, StrBuf *sb, uz depth) {
       }
       sb_c(sb, '}');
       return 1;
+    default:
+      rerr("json/encode: invalid value type");
+      return 0;
   }
-  return 1;
 }
 
 static char *val_to_json(Val *v) {
@@ -38885,8 +39175,10 @@ static int val_to_json_pretty_sb(Val *v, StrBuf *sb, uz depth) {
       sb_push_indent(sb, depth);
       sb_c(sb, '}');
       return 1;
+    default:
+      rerr("json/encode: invalid value type");
+      return 0;
   }
-  return 1;
 }
 
 static char *val_to_json_pretty(Val *v) {
@@ -39530,7 +39822,9 @@ static cstr CAP_NET_LISTEN = "builtin-c";
 static cstr CAP_AUDIO      = NULL;
 static cstr CAP_GUI        = "headless";
 
-#if defined(_WIN32) || defined(__CYGWIN__)
+#if defined(__wasm__)
+static cstr CAP_OS = "wasm";
+#elif defined(_WIN32) || defined(__CYGWIN__)
 static cstr CAP_OS = "windows";
 #elif defined(__APPLE__)
 static cstr CAP_OS = "macos";
@@ -39542,7 +39836,9 @@ static cstr CAP_OS = "bsd";
 static cstr CAP_OS = "unknown";
 #endif
 
-#if defined(__x86_64__) || defined(_M_X64)
+#if defined(__wasm__)
+static cstr CAP_ARCH = "wasm32";
+#elif defined(__x86_64__) || defined(_M_X64)
 static cstr CAP_ARCH = "x86_64";
 #elif defined(__aarch64__) || defined(_M_ARM64)
 static cstr CAP_ARCH = "arm64";
@@ -40252,6 +40548,24 @@ static void scan_cc_capability(void) {
 }
 
 static void scan_capabilities(void) {
+#if defined(__wasm__)
+  CAP_EXEC       = NULL;
+  CAP_CC         = NULL;
+  CAP_MATH       = NULL;
+  CAP_JSON_Q     = NULL;
+  CAP_REGEX      = "builtin";
+  CAP_HASH       = "builtin";
+  CAP_HTTP       = NULL;
+  CAP_B64        = "builtin";
+  CAP_GIT        = NULL;
+  CAP_FS_RICH    = "builtin-c";
+  CAP_DESKTOP    = NULL;
+  CAP_NET        = NULL;
+  CAP_NET_LISTEN = NULL;
+  CAP_AUDIO      = "headless";
+  CAP_GUI        = "browser";
+  return;
+#else
   if (cmd_exists("/bin/sh") || cmd_exists("sh")) CAP_EXEC = "sh";
   static cstr maths[] = { "gawk", "mawk", "python3", "awk", "bc", NULL };
   static cstr jsons[] = { "jq", "python3", NULL };
@@ -40325,6 +40639,7 @@ static void scan_capabilities(void) {
     else if (isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)) CAP_GUI = "tty";
 #endif
   }
+#endif
 }
 
 static cstr get_cap_provider_raw(cstr name) {
@@ -40745,6 +41060,7 @@ static const char *const CORE_SPECS[][2] = {
   {"sys/main?", ") -> bool (true if top-level entrypoint, false inside load/import)"},
   {"sys/home", ") -> interpreter home directory str (zero env vars; <exe-dir> or ../share/shimu)"},
   {"sys/runtime", ") -> \"sh\"|\"c\""},
+  {"host/call", " port cmd [arg]) -> val (invoke host-mounted device port; fails closed if unmounted)"},
   {"sys/shell", ") -> str"},
   {"sys/os", ") -> \"linux\"|\"macos\"|\"windows\"|\"bsd\"|\"unknown\""},
   {"sys/arch", ") -> \"x86_64\"|\"arm64\"|\"arm\"|\"x86\"|\"riscv64\"|\"ppc64le\"|\"s390x\"|\"unknown\""},
@@ -42636,6 +42952,12 @@ static char *read_stream_all(FILE *f);
 static char *read_stream_all_env(FILE *f, Env *env);
 static int emit_json_ok(Val *v);
 static void emit_json_err(cstr msg);
+#if defined(__wasm__)
+__attribute__((import_module("shimu"), import_name("call")))
+extern int shimu_host_call(const char *port, uz plen, const char *cmd, uz clen,
+                           const char *arg_json, uz alen,
+                           char **out_ptr_slot, uz *out_len_slot);
+#endif
 
 static int check_argc(cstr name, uz argc, uz min_a, int max_a) {
   if (argc < min_a) { rerr("%s: expected at least %zu args, got %zu", name, min_a, argc); return 0; }
@@ -43747,14 +44069,27 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
   FN("load") {
     REQ_FSR();
     if (g_call_depth >= 150) RERR("recursion depth exceeded (limit: 150)");
+    char *src = NULL;
+#if defined(__wasm__)
+    WasmVfsEntry *ve = wasm_vfs_find(A0S);
+    if (ve) {
+      src = (char *)malloc(ve->len + 1);
+      if (!src) RERR("load: out of memory");
+      if (ve->len) memcpy(src, ve->data, ve->len);
+      src[ve->len] = '\0';
+    } else {
+      RERR("load: cannot read '%s'", A0S);
+    }
+#else
     struct stat st;
     if (stat(A0S, &st) != 0 || S_ISDIR(st.st_mode))
       RERR("load: cannot read '%s'", A0S);
     FILE *f = fopen_eintr_c(A0S, "rb", env);
     if (!f) { if (g_err) return V_NIL; RERR("load: cannot read '%s'", A0S); }
-    char *src = read_stream_all_env(f, env);
+    src = read_stream_all_env(f, env);
     fclose(f);
     if (!src) return V_NIL;
+#endif
     script_path_push_c(A0S);
     g_load_depth++;
     g_call_stack[g_call_depth++] = "load";
@@ -43945,15 +44280,42 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
   }
   if (IS("fs/exists?") || IS("fs/dir?") || IS("fs/file?")) {
     REQ_FSR();
+#if defined(__wasm__)
+    WasmVfsEntry *ve = wasm_vfs_find(A0S);
+    int isd = (!ve) && wasm_vfs_is_dir(A0S);
+    if (name[3] == 'd') return mk_bool(isd);
+    if (name[3] == 'f') return mk_bool(ve != NULL);
+    return mk_bool(ve != NULL || isd);
+#else
     struct stat st;
     if (stat(A0S, &st) != 0) return V_FALSE;
     if (name[3] == 'd') return mk_bool(S_ISDIR(st.st_mode));
     if (name[3] == 'f') return mk_bool(S_ISREG(st.st_mode));
     return V_TRUE;
+#endif
   }
   FN("fs/stat") {
     REQ_FSR();
     Val *m = mkm();
+#if defined(__wasm__)
+    WasmVfsEntry *ve = wasm_vfs_find(A0S);
+    int isd = (!ve) && wasm_vfs_is_dir(A0S);
+    if (!ve && !isd) {
+      mput(m, "exists", V_FALSE);
+      mput(m, "type", V_NIL);
+      mputi(m, "size", 0);
+      mput(m, "mtime", V_NIL); mput(m, "mode", V_NIL);
+      mput(m, "uid", V_NIL); mput(m, "gid", V_NIL); mput(m, "links", V_NIL);
+      return m;
+    }
+    mput(m, "exists", V_TRUE);
+    mputs(m, "type", isd ? "dir" : "file");
+    mput(m, "size", mki(ve ? (i64)ve->len : 0));
+    mputi(m, "mtime", 0);
+    mputi(m, "mode", isd ? 0755 : 0644);
+    mputi(m, "uid", 0); mputi(m, "gid", 0); mputi(m, "links", 1);
+    return m;
+#else
     struct stat st;
     if (stat(A0S, &st) != 0) {
       mput(m, "exists", V_FALSE);
@@ -43980,9 +44342,15 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     mputi(m, "gid", (i64)st.st_gid);
     mputi(m, "links", (i64)st.st_nlink);
     return m;
+#endif
   }
   FN("fs/read") {
     REQ_FSR();
+#if defined(__wasm__)
+    WasmVfsEntry *ve = wasm_vfs_find(A0S);
+    if (!ve) RERR("fs/read: cannot read '%s'", A0S);
+    return mk_str_n((const char *)ve->data, ve->len);
+#else
     struct stat st;
     if (stat(A0S, &st) != 0 || S_ISDIR(st.st_mode))
       RERR("fs/read: cannot read '%s'", A0S);
@@ -43992,16 +44360,23 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     fclose(f);
     if (!s) return V_NIL;
     Val *v = mks(s); free(s); return v;
+#endif
   }
   if (IS("fs/write") || IS("fs/append")) {
     if (!req2_cap(name, "fs-write", args, argc, T_STR, T_STR) || !require_fs_root_c(A0S, 1)) return V_NIL;
     int app = (IS("fs/append"));
+#if defined(__wasm__)
+    if (!wasm_vfs_set(A0S, (const unsigned char *)A1S, A1SL, app))
+      RERR("%s: out of memory writing '%s'", name, A0S);
+    return V_TRUE;
+#else
     FILE *f = fopen(A0S, app ? "ab" : "wb");
     if (!f) RERR("%s: cannot %s '%s'", name, app ? "append" : "write", A0S);
     int ok = (A1SL == 0) || (fwrite(A1S, 1, A1SL, f) == A1SL);
     if (fclose(f) != 0) ok = 0;
     if (!ok) RERR("%s: cannot %s '%s'", name, app ? "append" : "write", A0S);
     return V_TRUE;
+#endif
   }
   FN("fs/mktemp") {
     if (!check_argc(name, argc, 0, 2) || !require_cap("fs-write")) return V_NIL;
@@ -44035,8 +44410,44 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
   }
 
   /* Introspection */
+#if defined(__wasm__)
+  FN("sys/runtime") { CHK_AC(0, 0); return mks("wasm32"); }
+  FN("sys/shell")   { CHK_AC(0, 0); return mks("wasm32-c"); }
+#else
   FN("sys/runtime") { CHK_AC(0, 0); return mks("c"); }
   FN("sys/shell")   { CHK_AC(0, 0); return mks("native-c"); }
+#endif
+  FN("host/call") {
+    CHK_AC(2, 3);
+    EXP_T(0, T_STR);
+    EXP_T(1, T_STR);
+#if defined(__wasm__)
+    char *aj = NULL;
+    if (argc == 3) {
+      aj = val_to_json(args[2]);
+      if (!aj) return V_NIL;
+    } else {
+      aj = xstrdup("null");
+    }
+    char *out_ptr = NULL;
+    uz out_len = 0;
+    int ok = shimu_host_call(A0S, A0SL, A1S, A1SL, aj, strlen(aj), &out_ptr, &out_len);
+    free(aj);
+    if (!ok) {
+      char *emsg = out_ptr ? xstrdup_n(out_ptr, out_len) : xstrdup("host/call: port call failed");
+      free(out_ptr);
+      Val *er = rerr("%s", emsg);
+      free(emsg);
+      return er;
+    }
+    if (!out_ptr || out_len == 0) { free(out_ptr); return V_NIL; }
+    Val *rv = json_parse_str(out_ptr, out_len);
+    free(out_ptr);
+    return rv;
+#else
+    RERR("host/call: port '%s' is not mounted", A0S);
+#endif
+  }
   FN("sys/os")      { CHK_AC(0, 0); return mks(CAP_OS); }
   FN("sys/arch")    { CHK_AC(0, 0); return mks(CAP_ARCH); }
   FN("sys/cwd") {
@@ -44442,6 +44853,32 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
   FN("fs/list") {
     if (!check_argc(name, argc, 1, 1) || !require_cap("fs-read") || !require_cap("fs-rich") || !expect_t(name, args[0], T_STR)) return V_NIL;
     if (!require_fs_root_c(A0S, 1)) return V_NIL;
+#if defined(__wasm__)
+    char norm[PATH_MAX];
+    wasm_vfs_norm(A0S, norm, sizeof(norm));
+    if (!wasm_vfs_is_dir(norm)) RERR("fs/list: not a directory '%s'", A0S);
+    size_t nl = strlen(norm);
+    Val *l = mkl();
+    for (size_t i = 0; i < g_wasm_vfs_len; i++) {
+      const char *ep = g_wasm_vfs[i].path;
+      const char *rest = NULL;
+      if (nl == 1 && norm[0] == '/') {
+        if (ep[0] == '/') rest = ep + 1;
+      } else if (strncmp(ep, norm, nl) == 0 && ep[nl] == '/') {
+        rest = ep + nl + 1;
+      }
+      if (!rest || !*rest) continue;
+      const char *sl = strchr(rest, '/');
+      size_t clen = sl ? (size_t)(sl - rest) : strlen(rest);
+      int dup = 0;
+      FOR(k, LL(l)) {
+        if (LI(l, k)->u.str.len == clen && memcmp(LI(l, k)->u.str.s, rest, clen) == 0) { dup = 1; break; }
+      }
+      if (!dup) lpush(l, mk_str_n(rest, clen));
+    }
+    if (LL(l) > 1) qsort(l->u.list.items, LL(l), sizeof(Val *), cmp_val_str_ptr);
+    return l;
+#else
     DIR *d = opendir(A0S);
     if (!d) {
       if (errno == EACCES || errno == EPERM)
@@ -44457,6 +44894,7 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     closedir(d);
     if (LL(l) > 1) qsort(l->u.list.items, LL(l), sizeof(Val *), cmp_val_str_ptr);
     return l;
+#endif
   }
   FN("fs/mkdir") {
     if (!check_argc(name, argc, 1, 1) || !require_cap("fs-write") || !require_cap("fs-rich") || !expect_t(name, args[0], T_STR)) return V_NIL;
@@ -46000,6 +46438,12 @@ static Val *call_builtin_codecs(cstr name, Val **args, uz argc, Env *env) {
     uz n = 0;
     u8 *buf = val_list_to_bytes_c(name, args[1], &n);
     if (!buf) return V_NIL;
+#if defined(__wasm__)
+    int ok = wasm_vfs_set(p, buf, n, 0);
+    free(buf);
+    if (!ok) RERR("fs/write-bytes: cannot write '%s'", p);
+    return V_TRUE;
+#else
     FILE *f = fopen(p, "wb");
     if (!f) { free(buf); RERR("fs/write-bytes: cannot write '%s'", p); }
     int ok = (n == 0) || (fwrite(buf, 1, n, f) == n);
@@ -46007,6 +46451,7 @@ static Val *call_builtin_codecs(cstr name, Val **args, uz argc, Env *env) {
     free(buf);
     if (!ok) RERR("fs/write-bytes: cannot write '%s'", p);
     return V_TRUE;
+#endif
   }
   FN("fs/read-bytes") {
     if (!check_argc(name, argc, 1, 3) || !require_cap("fs-read") || !expect_t(name, args[0], T_STR)) return V_NIL;
@@ -46023,6 +46468,16 @@ static Val *call_builtin_codecs(cstr name, Val **args, uz argc, Env *env) {
     }
     cstr p = A0S;
     if (!require_fs_root_c(p, 1)) return V_NIL;
+#if defined(__wasm__)
+    WasmVfsEntry *ve = wasm_vfs_find(p);
+    if (A0SL == 0 || !ve) RERR("fs/read-bytes: cannot read '%s'", p);
+    Val *out = mkl();
+    if (max_len == 0 || (uz)off >= ve->len) return out;
+    uz avail = ve->len - (uz)off;
+    uz take = (max_len >= 0 && (uz)max_len < avail) ? (uz)max_len : avail;
+    FOR(k, take) lpush(out, mki((i64)ve->data[(uz)off + k]));
+    return out;
+#else
     struct stat st;
     if (A0SL == 0 || stat(p, &st) != 0 || S_ISDIR(st.st_mode))
       RERR("fs/read-bytes: cannot read '%s'", p);
@@ -46089,6 +46544,7 @@ static Val *call_builtin_codecs(cstr name, Val **args, uz argc, Env *env) {
     fclose(f);
     if (ferr) { free(rbuf); RERR("fs/read-bytes: cannot read '%s'", p); }
     return mkl_bytes_take_c(rbuf, rlen, rcap);
+#endif
   }
 
   /* Hex Codecs */
@@ -59206,6 +59662,7 @@ static Val *call_builtin_formats_c(cstr name, Val **args, uz argc, Env *env) {
   return V_UNHANDLED;
 }
 
+#if !defined(__wasm__)
 static const char *const SHIMU_STAGE1_C0_LINES[] = {
   "/* ============================================================================\n",
   " * stage1_vm.c0 - Zero-GCC Self-Bootstrapped Native x86_64 ELF64 Lisp-1 VM\n",
@@ -60312,7 +60769,7 @@ static const char *const SHIMU_STAGE1_C0_LINES[] = {
   "    char *a = argv[i];\n",
   "    if (strcmp(a, \"--json\") == 0) { G_JSON = 1; i = i + 1; }\n",
   "    else if (strcmp(a, \"--check\") == 0) { check_only = 1; i = i + 1; }\n",
-  "    else if (strcmp(a, \"--version\") == 0) { s1_out_cstr(\"shimu 0.2.0 (runtime: stage1-elf64)\\n\"); return 0; }\n",
+  "    else if (strcmp(a, \"--version\") == 0) { s1_out_cstr(\"shimu 0.2.1 (runtime: stage1-elf64)\\n\"); return 0; }\n",
   "    else if (strcmp(a, \"-e\") == 0 && i + 1 < argc) { mode = 1; code = argv[i + 1]; i = i + 2; }\n",
   "    else if (strcmp(a, \"-p\") == 0 && i + 1 < argc) { mode = 1; print_res = 1; code = argv[i + 1]; i = i + 2; }\n",
   "    else if (strcmp(a, \"--allow\") == 0 && i + 1 < argc) { parse_cap_csv(argv[i + 1], 1); i = i + 2; }\n",
@@ -60423,6 +60880,9 @@ static const char *const SHIMU_STAGE1_C0_LINES[] = {
   "}\n",
   NULL
 };
+#else
+static const char *const SHIMU_STAGE1_C0_LINES[] = { NULL };
+#endif
 
 /* @doc-c-module C99 Stage-0 x86_64 ELF64 C Compiler | Zero-dependency, zero-blob self-bootstrapping Stage-0 C0 compiler emitting static W^X Linux x86_64 ELF64 executables directly from plain-text codegen (cc/compile in core; cc/exec in exec+fs-write). */
 /* ---- Batch D: Zero-Dependency Stage-0 C0 -> Linux x86_64 ELF64 Compiler -- */
@@ -66994,7 +67454,8 @@ enum {
   GFX_BK_X11      = 4,
   GFX_BK_WAYLAND  = 5,
   GFX_BK_COCOA    = 6,
-  GFX_BK_WIN32    = 7
+  GFX_BK_WIN32    = 7,
+  GFX_BK_BROWSER  = 8
 };
 
 typedef struct {
@@ -67034,7 +67495,7 @@ typedef struct {
   int tty_draw_w;
   int tty_draw_h;
 
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasm__)
   /* Web localhost HTTP server state */
   int web_lfd;
   int web_port;
@@ -67113,10 +67574,40 @@ static cstr gfx_backend_name_c(int bk) {
     case GFX_BK_WIN32:    return "win32";
     case GFX_BK_WEB:      return "web";
     case GFX_BK_TTY:      return "tty";
+    case GFX_BK_BROWSER:  return "browser";
     case GFX_BK_HEADLESS: return "headless";
     default:              return "none";
   }
 }
+
+#if defined(__wasm__)
+__attribute__((import_module("shimu"), import_name("present")))
+extern void shimu_host_present(int win_id, const u8 *rgba, int w, int h);
+
+static u8 *g_wasm_rgba = NULL;
+static uz  g_wasm_rgba_cap = 0;
+static int g_wasm_fb_w = 0;
+static int g_wasm_fb_h = 0;
+static u32 g_wasm_fb_seq = 0;
+
+static void gfx_wasm_present_c(GfxWin *win, GfxFb *fb) {
+  uz npix = (uz)fb->w * (uz)fb->h;
+  uz nbytes = npix * 4u;
+  if (nbytes > g_wasm_rgba_cap) {
+    u8 *nb = (u8 *)realloc(g_wasm_rgba, nbytes ? nbytes : 4u);
+    if (!nb) return;
+    g_wasm_rgba = nb;
+    g_wasm_rgba_cap = nbytes;
+  }
+  u32 *dst = (u32 *)g_wasm_rgba;
+  const u32 *src = fb->px;
+  for (uz i = 0; i < npix; i++) dst[i] = __builtin_bswap32(src[i]);
+  g_wasm_fb_w = fb->w;
+  g_wasm_fb_h = fb->h;
+  g_wasm_fb_seq++;
+  shimu_host_present(win->id, g_wasm_rgba, fb->w, fb->h);
+}
+#endif
 
 static void gfx_evq_push_c(GfxWin *win, const GfxEvent *e) {
   if (!win || !e) return;
@@ -67163,7 +67654,7 @@ static void gfx_store_last_frame_c(GfxWin *win, GfxFb *fb, int make_bmp) {
 /* ==========================================================================
  * 1. POSIX Helpers: Raw Wayland Wire Protocol (ZERO libwayland-client!)
  * ========================================================================== */
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasm__)
 
 static void gfx_put_u16le(u8 *p, u16 v) { p[0] = (u8)(v & 0xFFu); p[1] = (u8)(v >> 8); }
 static void gfx_put_u32le(u8 *p, u32 v) {
@@ -68660,7 +69151,7 @@ static void gfx_win32_close_c(GfxWin *win) {
  * 6. Terminal Truecolor Half-Block + SGR Mouse Backend (Works over SSH!)
  * ========================================================================== */
 static int gfx_tty_open_c(GfxWin *win) {
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasm__)
   if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) return 0;
   if (g_tty_raw_depth == 0) {
     if (tcgetattr(STDIN_FILENO, &g_tty_saved) == 0) {
@@ -68695,7 +69186,7 @@ static int gfx_tty_open_c(GfxWin *win) {
 
 static void gfx_tty_present_c(GfxWin *win, GfxFb *fb) {
   int cols = 80, rows = 24;
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasm__)
   struct winsize ws;
   if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0 && ws.ws_row > 0) {
     cols = (int)ws.ws_col;
@@ -68772,7 +69263,7 @@ static void gfx_tty_drain_c(GfxWin *win, int timeout_ms, Env *env) {
 }
 
 static void gfx_tty_close_c(GfxWin *win) {
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasm__)
   if (win->tty_active) {
     win->tty_active = 0;
     if (g_tty_raw_depth > 0) {
@@ -68794,10 +69285,10 @@ static void gfx_tty_close_c(GfxWin *win) {
  * ========================================================================== */
 static void gfx_close_win_internal_c(GfxWin *win) {
   if (!win || !win->used) return;
-#if !defined(_WIN32) && !defined(__APPLE__)
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__wasm__)
   if (win->backend == GFX_BK_WAYLAND) gfx_wayland_close_c(win);
 #endif
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasm__)
   if (win->backend == GFX_BK_X11) gfx_x11_close_c(win);
   else if (win->backend == GFX_BK_WEB) gfx_web_close_c(win);
 #endif
@@ -68834,7 +69325,9 @@ static GfxWin *gfx_get_win_c(cstr fn, Val *v) {
 }
 
 static cstr gfx_detect_default_backend_c(void) {
-#if defined(_WIN32)
+#if defined(__wasm__)
+  return "browser";
+#elif defined(_WIN32)
   return "win32";
 #elif defined(__APPLE__)
   if (gfx_cocoa_available_c()) return "cocoa";
@@ -68858,13 +69351,22 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
   FN("gfx/backends") {
     CHK_AC(0, 0);
     Val *m = mkm();
-#if defined(_WIN32)
+#if defined(__wasm__)
+    mput(m, "wayland",  V_FALSE);
+    mput(m, "x11",      V_FALSE);
+    mput(m, "cocoa",    V_FALSE);
+    mput(m, "win32",    V_FALSE);
+    mput(m, "web",      V_FALSE);
+    mput(m, "tty",      V_FALSE);
+    mput(m, "browser",  V_TRUE);
+#elif defined(_WIN32)
     mput(m, "wayland",  V_FALSE);
     mput(m, "x11",      V_FALSE);
     mput(m, "cocoa",    V_FALSE);
     mput(m, "win32",    V_TRUE);
     mput(m, "web",      V_FALSE);
     mput(m, "tty",      V_FALSE);
+    mput(m, "browser",  V_FALSE);
 #elif defined(__APPLE__)
     mput(m, "wayland",  V_FALSE);
     mput(m, "x11",      mk_bool(gfx_x11_available_c()));
@@ -68872,6 +69374,7 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
     mput(m, "win32",    V_FALSE);
     mput(m, "web",      V_TRUE);
     mput(m, "tty",      mk_bool(isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)));
+    mput(m, "browser",  V_FALSE);
 #else
     mput(m, "wayland",  mk_bool(gfx_wayland_available_c()));
     mput(m, "x11",      mk_bool(gfx_x11_available_c()));
@@ -68879,8 +69382,8 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
     mput(m, "win32",    V_FALSE);
     mput(m, "web",      V_TRUE);
     mput(m, "tty",      mk_bool(isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)));
-#endif
     mput(m, "browser",  V_FALSE);
+#endif
     mput(m, "headless", V_TRUE);
     mputs(m, "default", gfx_detect_default_backend_c());
     return m;
@@ -69325,7 +69828,7 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
     if (slot < 0) RERR("gfx/open: max open windows (%d) reached", GFX_MAX_WINS);
     GfxWin *win = &g_gfx_wins[slot];
     memset(win, 0, sizeof(*win));
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasm__)
     win->wl_fd = -1; win->x11_fd = -1; win->web_lfd = -1;
 #endif
     win->used = 1;
@@ -69341,18 +69844,22 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
     int ok = 0;
     if (STREQ(req_bk, "headless")) {
       win->backend = GFX_BK_HEADLESS; ok = 1;
+    } else if (STREQ(req_bk, "browser")) {
+#if defined(__wasm__)
+      win->backend = GFX_BK_BROWSER; ok = 1;
+#endif
     } else if (STREQ(req_bk, "tty")) {
       win->backend = GFX_BK_TTY; ok = gfx_tty_open_c(win);
     } else if (STREQ(req_bk, "web")) {
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasm__)
       win->backend = GFX_BK_WEB; ok = gfx_web_open_c(win, auto_launch);
 #endif
     } else if (STREQ(req_bk, "wayland")) {
-#if !defined(_WIN32) && !defined(__APPLE__)
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__wasm__)
       win->backend = GFX_BK_WAYLAND; ok = gfx_wayland_open_c(win);
 #endif
     } else if (STREQ(req_bk, "x11")) {
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasm__)
       win->backend = GFX_BK_X11; ok = gfx_x11_open_c(win);
 #endif
     } else if (STREQ(req_bk, "cocoa")) {
@@ -69364,14 +69871,16 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
       win->backend = GFX_BK_WIN32; ok = gfx_win32_open_c(win);
 #endif
     } else if (STREQ(req_bk, "auto")) {
-      /* Auto fallback cascade: native OS -> X11 -> TTY -> headless */
-#if defined(_WIN32)
+      /* Auto fallback cascade: native OS / browser -> X11 -> TTY -> headless */
+#if defined(__wasm__)
+      win->backend = GFX_BK_BROWSER; ok = 1;
+#elif defined(_WIN32)
       if (!ok && gfx_win32_open_c(win)) { win->backend = GFX_BK_WIN32; ok = 1; }
 #elif defined(__APPLE__)
       if (!ok && gfx_cocoa_open_c(win)) { win->backend = GFX_BK_COCOA; ok = 1; }
       if (!ok && gfx_x11_open_c(win))   { win->backend = GFX_BK_X11;   ok = 1; }
 #else
-      if (!ok && gfx_wayland_open_c(win)) { win->backend = GFX_BK_WAYLAND; ok = 1; }
+      if (!ok && gfx_wayland_available_c() && gfx_wayland_open_c(win)) { win->backend = GFX_BK_WAYLAND; ok = 1; }
       if (!ok && gfx_x11_open_c(win))     { win->backend = GFX_BK_X11;     ok = 1; }
 #endif
       if (!ok && gfx_tty_open_c(win))     { win->backend = GFX_BK_TTY;     ok = 1; }
@@ -69392,7 +69901,7 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
     mputi(m, "h", win->h / win->scale);
     mputi(m, "scale", win->scale);
     mputs(m, "title", win->title);
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasm__)
     if (win->backend == GFX_BK_WEB) {
       mputs(m, "url", win->web_url);
       mputi(m, "port", win->web_port);
@@ -69406,11 +69915,17 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
     CHK_AC(2, 2);
     GfxWin *win = gfx_get_win_c("gfx/present", args[0]); CHK_ERR();
     GfxFb *fb   = gfx_get_fb_c("gfx/present", args[1]);  CHK_ERR();
+#if defined(__wasm__)
+    if (win->backend == GFX_BK_BROWSER) {
+      gfx_wasm_present_c(win, fb);
+      return V_TRUE;
+    }
+#endif
     gfx_store_last_frame_c(win, fb, win->backend == GFX_BK_WEB);
-#if !defined(_WIN32) && !defined(__APPLE__)
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__wasm__)
     if (win->backend == GFX_BK_WAYLAND) gfx_wayland_present_c(win, fb);
 #endif
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasm__)
     if (win->backend == GFX_BK_X11) gfx_x11_present_c(win, fb);
     else if (win->backend == GFX_BK_WEB) gfx_web_serve_once_c(win, 0);
 #endif
@@ -69442,10 +69957,10 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
         if (el >= timeout_ms) rem = 0;
         else { i64 d = timeout_ms - el; rem = (d > 25) ? 25 : (int)d; }
       }
-#if !defined(_WIN32) && !defined(__APPLE__)
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__wasm__)
       if (win->backend == GFX_BK_WAYLAND) wl_recv_drain(win, rem, 0, NULL);
 #endif
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasm__)
       if (win->backend == GFX_BK_X11) gfx_x11_drain_c(win, rem);
       else if (win->backend == GFX_BK_WEB) gfx_web_serve_once_c(win, rem);
 #endif
@@ -69489,12 +70004,12 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
     GfxWin *win = gfx_get_win_c("gfx/set-title", args[0]); CHK_ERR();
     EXP_T(1, T_STR);
     snprintf(win->title, sizeof(win->title), "%s", args[1]->u.str.s);
-#if !defined(_WIN32) && !defined(__APPLE__)
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__wasm__)
     if (win->backend == GFX_BK_WAYLAND && win->wl_fd >= 0 && win->wl_id_top) {
       wl_send_str(win->wl_fd, win->wl_id_top, 2u, win->title);
     }
 #endif
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasm__)
     if (win->backend == GFX_BK_X11 && win->x11_fd >= 0) {
       x11_change_prop_str(win->x11_fd, win->x11_wid, 39u, 31u, win->title);
     }
@@ -69577,6 +70092,7 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
   return V_UNHANDLED;
 }
 
+#if !defined(__wasm__)
 static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "#!/usr/bin/env shimu\n",
   "; ============================================================================\n",
@@ -69931,6 +70447,43 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "\n",
   "; ---- Core Recon Engine (pure-data, injectable probes for unit tests) -------\n",
   "\n",
+  "(defn inst/survey-powerups (os home f-which f-file?)\n",
+  "  (let ((exe (if (= os \"windows\") \".exe\" \"\"))\n",
+  "        (ext-zig-1 (if (> (str/len home) 0) (str home \"/.shimu/ext/_data/zig/zig/zig\" exe) \"\"))\n",
+  "        (ext-zig-2 (if (> (str/len home) 0) (str home \"/.local/share/shimu/ext/_data/zig/zig/zig\" exe) \"\"))\n",
+  "        (ext-tcc-1 (if (> (str/len home) 0) (str home \"/.shimu/ext/_data/tcc/bin/tcc\" exe) \"\"))\n",
+  "        (has-cmd (fn (cs)\n",
+  "                   (let ((hit false))\n",
+  "                     (for (c cs)\n",
+  "                       (when (not hit)\n",
+  "                         (let ((p (f-which c)))\n",
+  "                           (when (and (str? p) (> (str/len p) 0)) (set! hit true)))))\n",
+  "                     hit)))\n",
+  "        (has-zig (or (has-cmd (list \"zig\"))\n",
+  "                     (and (> (str/len ext-zig-1) 0) (f-file? ext-zig-1))\n",
+  "                     (and (> (str/len ext-zig-2) 0) (f-file? ext-zig-2))))\n",
+  "        (has-cc  (or (has-cmd (list \"gcc\" \"clang\" \"cc\")) has-zig\n",
+  "                     (and (> (str/len ext-tcc-1) 0) (f-file? ext-tcc-1))))\n",
+  "        (has-git  (has-cmd (list \"git\")))\n",
+  "        (has-curl (has-cmd (list \"curl\")))\n",
+  "        (has-jq   (has-cmd (list \"jq\")))\n",
+  "        (has-ff   (has-cmd (list \"ffmpeg\")))\n",
+  "        (pkg-mgr  (cond\n",
+  "                    ((= os \"macos\")   (if (has-cmd (list \"brew\")) \"brew\" \"xcode-clt\"))\n",
+  "                    ((= os \"windows\") (cond ((has-cmd (list \"winget\")) \"winget\") ((has-cmd (list \"scoop\")) \"scoop\") (else \"\")))\n",
+  "                    (else (cond ((has-cmd (list \"apt-get\")) \"apt\") ((has-cmd (list \"dnf\")) \"dnf\")\n",
+  "                                ((has-cmd (list \"pacman\")) \"pacman\") ((has-cmd (list \"apk\")) \"apk\") (else \"\")))))\n",
+  "        (ready (list))\n",
+  "        (missing (list)))\n",
+  "    (for (pair (list (list \"cc\" has-cc) (list \"zig\" has-zig) (list \"git\" has-git)\n",
+  "                     (list \"curl\" has-curl) (list \"jq\" has-jq) (list \"ffmpeg\" has-ff)))\n",
+  "      (if (nth pair 1)\n",
+  "        (set! ready (push ready (nth pair 0)))\n",
+  "        (set! missing (push missing (nth pair 0)))))\n",
+  "    (map \"ready\" ready \"missing\" missing\n",
+  "         \"has_cc\" has-cc \"has_zig\" has-zig \"has_git\" has-git \"has_curl\" has-curl\n",
+  "         \"pkg_manager\" pkg-mgr)))\n",
+  "\n",
   "(defn inst/recon (& opts-opt)\n",
   "  (let ((o (if (and (> (len opts-opt) 0) (map? (nth opts-opt 0))) (nth opts-opt 0) (map)))\n",
   "        (os   (get o \"os\" (sys/os)))\n",
@@ -69949,6 +70502,7 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "        (explicit-dir (inst-norm (get o \"explicit_dir\" \"\")))\n",
   "        (f-dir?  (get o \"fs_dir?\" (fn (p) (fs/dir? p))))\n",
   "        (f-file? (get o \"fs_file?\" (fn (p) (fs/file? p))))\n",
+  "        (f-which (get o \"which\" (fn (c) (sys/which c))))\n",
   "        (f-sym?  (get o \"fs_symlink?\" (fn (p) (try (fs/symlink? p) (catch _ false)))))\n",
   "        (f-rp    (get o \"fs_realpath\" (fn (p) (try (fs/realpath p) (catch _ p)))))\n",
   "        (f-read  (get o \"fs_read\" (fn (p)\n",
@@ -70146,7 +70700,8 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "                 \"canon_map\" canon-map\n",
   "                 \"writable_map\" writable-map\n",
   "                 \"rc_hits\" rc-hits \"boot_dir_map\" boot-dir-map\n",
-  "                 \"existing\" existing \"anomalies\" anomalies)))))))\n",
+  "                 \"existing\" existing \"anomalies\" anomalies\n",
+  "                 \"powerups\" (inst/survey-powerups os home f-which f-file?))))))))\n",
   "\n",
   "; ---- Candidate Ranking & Recommendation Engine -----------------------------\n",
   "\n",
@@ -70352,6 +70907,16 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "                (str \"  +  distro -> \" (get best \"distro_dir\") \" (\" (get best \"layout\") \", copy-only)\")\n",
   "                \"  (kernel only)\")))\n",
   "    (say (str \"  Why            : \" (get best \"reason\")))\n",
+  "    (let ((pw (get recon \"powerups\" nil)))\n",
+  "      (when (map? pw)\n",
+  "        (let ((pr (get pw \"ready\" (list)))\n",
+  "              (pm (get pw \"missing\" (list))))\n",
+  "          (say (str \"  Powerups       : ready [\"\n",
+  "                    (if (> (len pr) 0) (str/join pr \", \") \"none\")\n",
+  "                    \"] | optional missing [\"\n",
+  "                    (if (> (len pm) 0) (str/join pm \", \") \"none\") \"]\"))\n",
+  "          (when (> (len pm) 0)\n",
+  "            (say \"  Powerup tip    : Run 'shimu -x powerup' anytime for zero-sudo zig (C99+wasm32) & OS hints\")))))\n",
   "    (when (> (len shads) 0)\n",
   "      (for (s shads)\n",
   "        (say (str \"  WARNING        : \" (get s \"bin\") \" (PATH #\" (get s \"path_rank\")\n",
@@ -70413,17 +70978,30 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "          (when (= (nth opts i) pick-label) (set! chosen (nth acts i)))\n",
   "          (set! i (+ i 1)))\n",
   "        (when (nil? chosen) (set! chosen (map \"action\" \"cancel\")))\n",
-  "        (if (= (get chosen \"action\") \"custom\")\n",
-  "          (let ((raw-d (try (tty/prompt \"Target bin directory\" nil) (catch _ nil))))\n",
-  "            (if (or (nil? raw-d) (= (str/trim raw-d) \"\"))\n",
-  "              (map \"action\" \"cancel\")\n",
-  "              (let ((cd (inst-norm (str/replace (str/trim raw-d) \"~/\" (str (get recon \"home\") \"/\"))))\n",
-  "                    (dl (inst/distro-layout cd (get recon \"os\") (get recon \"home\") (fn (p) (fs/dir? p)))))\n",
-  "                (map \"action\" \"install\" \"bin_dir\" cd\n",
-  "                     \"distro_dir\" (get dl \"distro_dir\")\n",
-  "                     \"install_distro\" (get plan \"install_distro\")\n",
-  "                     \"clean_stale\" false))))\n",
-  "          chosen)))))\n",
+  "        (let ((final-choice\n",
+  "                (if (= (get chosen \"action\") \"custom\")\n",
+  "                  (let ((raw-d (try (tty/prompt \"Target bin directory\" nil) (catch _ nil))))\n",
+  "                    (if (or (nil? raw-d) (= (str/trim raw-d) \"\"))\n",
+  "                      (map \"action\" \"cancel\")\n",
+  "                      (let ((cd (inst-norm (str/replace (str/trim raw-d) \"~/\" (str (get recon \"home\") \"/\"))))\n",
+  "                            (dl (inst/distro-layout cd (get recon \"os\") (get recon \"home\") (fn (p) (fs/dir? p)))))\n",
+  "                        (map \"action\" \"install\" \"bin_dir\" cd\n",
+  "                             \"distro_dir\" (get dl \"distro_dir\")\n",
+  "                             \"install_distro\" (get plan \"install_distro\")\n",
+  "                             \"clean_stale\" false))))\n",
+  "                  chosen)))\n",
+  "          (let ((pw (get recon \"powerups\" (map)))\n",
+  "                (pm (get pw \"missing\" (list))))\n",
+  "            (if (and (= (get final-choice \"action\") \"install\")\n",
+  "                     (get final-choice \"install_distro\" false)\n",
+  "                     (> (len pm) 0))\n",
+  "              (let ((p-yes (str \"Yes — run 'shimu -x powerup' after install (missing: \" (str/join pm \", \") \")\"))\n",
+  "                    (p-no  \"No — just install shimu (you can run 'shimu -x powerup' anytime)\"))\n",
+  "                (if to-err (eprintln \"\") (println \"\"))\n",
+  "                (let ((pp (try (tty/select \"Power up this machine with optional toolchains after install?\" (list p-yes p-no))\n",
+  "                               (catch _ p-no))))\n",
+  "                  (assoc final-choice \"run_powerup\" (= pp p-yes))))\n",
+  "              (assoc final-choice \"run_powerup\" false))))))))\n",
   "\n",
   "; ---- Pass-By-Value Distro Copy Engine (Zero Symlinks!) ---------------------\n",
   "\n",
@@ -70593,6 +71171,7 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "                                         \"best\" (get plan \"best\")\n",
   "                                         \"anomalies\" (get recon \"anomalies\")\n",
   "                                         \"shadowers\" (get plan \"shadowers\")\n",
+  "                                         \"powerups\" (get recon \"powerups\")\n",
   "                                         \"path_hint\" (inst/path-hint (get choice \"bin_dir\" (get (get plan \"best\") \"bin_dir\"))\n",
   "                                                                     (get recon \"os\") (get recon \"shell\")))))\n",
   "              0))\n",
@@ -70609,7 +71188,11 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "    (when (not (= rc 0)) (sys/exit rc))))\n",
   NULL
 };
+#else
+static const char *const SHIMU_INSTALL_EXPERT_LINES[] = { NULL };
+#endif
 
+#if !defined(__wasm__)
 static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "#!/usr/bin/env shimu\n",
   "; ============================================================================\n",
@@ -71532,6 +72115,9 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "    (when (not (= rc 0)) (sys/exit rc))))\n",
   NULL
 };
+#else
+static const char *const SHIMU_CC_EXPERT_LINES[] = { NULL };
+#endif
 
 /* @doc-c-module C99 Evaluator, Macros & CLI | Tree-walking S-expression evaluator, lexical closures, AST macros, quasiquote, Markdown runner, and CLI flag/REPL entrypoint. */
 /* ---- Evaluator ----------------------------------------------------------- */
@@ -73666,6 +74252,7 @@ static int do_cli_cc_c(int argc, char **argv, int start_i) {
   return 0;
 }
 
+#if !defined(__wasm__)
 int main(int argc, char **argv) {
   init_carrier_dir_c(argc > 0 ? argv[0] : NULL);
 #ifdef SHIMU_HAS_BUNDLED_SCRIPT
@@ -74220,6 +74807,131 @@ int main(int argc, char **argv) {
   printf("\n");
   return 0;
 }
+#else
+/* ==========================================================================
+ * Tier-1 WebAssembly Reactor ABI (shimu.wasm)
+ * Zero-copy linear-memory bridge for browsers, Node.js, and Wasm hosts.
+ * ========================================================================== */
+static StrBuf g_wasm_out;
+static int g_wasm_out_init = 0;
+static int g_wasm_vm_ready = 0;
+
+__attribute__((export_name("shimu_wasm_alloc")))
+void *shimu_wasm_alloc(uz n) {
+  return malloc(n ? n : 1u);
+}
+
+__attribute__((export_name("shimu_wasm_free")))
+void shimu_wasm_free(void *p) {
+  free(p);
+}
+
+__attribute__((export_name("shimu_wasm_init")))
+int shimu_wasm_init(const char *allow_csv, uz allow_len) {
+  if (!g_wasm_out_init) { sb_init(&g_wasm_out); g_wasm_out_init = 1; }
+  if (g_wasm_vm_ready) return 1;
+  init_carrier_dir_c("/shimu");
+  if (allow_csv && allow_len > 0) {
+    char *ac = (char *)malloc(allow_len + 1u);
+    if (!ac) return 0;
+    memcpy(ac, allow_csv, allow_len);
+    ac[allow_len] = '\0';
+    int ok = set_sandbox_allow_c(ac);
+    free(ac);
+    if (!ok) return 0;
+  }
+  vm_init();
+  g_stdout_capture = 1;
+  g_wasm_vm_ready = 1;
+  return 1;
+}
+
+__attribute__((export_name("shimu_wasm_vfs_set")))
+int shimu_wasm_vfs_set(const char *path, uz plen, const u8 *data, uz dlen) {
+  char *ps = (char *)malloc(plen + 1u);
+  if (!ps) return 0;
+  if (plen) memcpy(ps, path, plen);
+  ps[plen] = '\0';
+  int ok = wasm_vfs_set(ps, data, dlen, 0);
+  free(ps);
+  return ok;
+}
+
+__attribute__((export_name("shimu_wasm_vfs_rm")))
+int shimu_wasm_vfs_rm(const char *path, uz plen) {
+  char *ps = (char *)malloc(plen + 1u);
+  if (!ps) return 0;
+  if (plen) memcpy(ps, path, plen);
+  ps[plen] = '\0';
+  int ok = wasm_vfs_rm(ps);
+  free(ps);
+  return ok;
+}
+
+__attribute__((export_name("shimu_wasm_eval")))
+int shimu_wasm_eval(const char *code, uz clen) {
+  if (!g_wasm_vm_ready) shimu_wasm_init(NULL, 0);
+  g_wasm_out.len = 0; g_wasm_out.data[0] = '\0';
+  g_stdout_buf.len = 0; g_stdout_buf.data[0] = '\0';
+  g_err = 0; free(g_err_msg); g_err_msg = NULL; clear_err_trace();
+  g_ctrl = CTRL_NONE; g_ctrl_val = V_NIL;
+
+  char *src = (char *)malloc(clen + 1u);
+  if (!src) { sb_s(&g_wasm_out, "{\"ok\":false,\"error\":\"oom\"}"); return 0; }
+  if (clen) memcpy(src, code, clen);
+  src[clen] = '\0';
+
+  Val *r = eval_program_in(src, g_root_env);
+  free(src);
+
+  if (g_err) {
+    sb_s(&g_wasm_out, "{\"ok\":false,\"error\":");
+    sb_push_json_str(&g_wasm_out, g_err_msg ? g_err_msg : "error", g_err_msg ? strlen(g_err_msg) : 5u);
+    if (g_stdout_buf.len > 0) {
+      sb_s(&g_wasm_out, ",\"stdout\":");
+      sb_push_json_str(&g_wasm_out, g_stdout_buf.data, g_stdout_buf.len);
+    }
+    sb_c(&g_wasm_out, '}');
+    gc_maybe_collect_c();
+    return 0;
+  }
+  char *j = val_to_json(r);
+  if (!j) {
+    /* Top-level defn/fn returns a closure that isn't JSON-encodable: succeed with null */
+    g_err = 0; free(g_err_msg); g_err_msg = NULL; clear_err_trace();
+    sb_s(&g_wasm_out, "{\"ok\":true,\"value\":null");
+  } else {
+    sb_s(&g_wasm_out, "{\"ok\":true,\"value\":");
+    sb_s(&g_wasm_out, j);
+    free(j);
+  }
+  if (g_stdout_buf.len > 0) {
+    sb_s(&g_wasm_out, ",\"stdout\":");
+    sb_push_json_str(&g_wasm_out, g_stdout_buf.data, g_stdout_buf.len);
+  }
+  sb_c(&g_wasm_out, '}');
+  gc_maybe_collect_c();
+  return 1;
+}
+
+__attribute__((export_name("shimu_wasm_out_ptr")))
+const char *shimu_wasm_out_ptr(void) { return g_wasm_out_init ? g_wasm_out.data : ""; }
+
+__attribute__((export_name("shimu_wasm_out_len")))
+uz shimu_wasm_out_len(void) { return g_wasm_out_init ? g_wasm_out.len : 0u; }
+
+__attribute__((export_name("shimu_wasm_fb_ptr")))
+const u8 *shimu_wasm_fb_ptr(void) { return g_wasm_rgba; }
+
+__attribute__((export_name("shimu_wasm_fb_w")))
+int shimu_wasm_fb_w(void) { return g_wasm_fb_w; }
+
+__attribute__((export_name("shimu_wasm_fb_h")))
+int shimu_wasm_fb_h(void) { return g_wasm_fb_h; }
+
+__attribute__((export_name("shimu_wasm_fb_seq")))
+u32 shimu_wasm_fb_seq(void) { return g_wasm_fb_seq; }
+#endif
 
 __SHIMU_C_EOF__
 }
@@ -75332,7 +76044,7 @@ int main(int argc, char **argv) {
     char *a = argv[i];
     if (strcmp(a, "--json") == 0) { G_JSON = 1; i = i + 1; }
     else if (strcmp(a, "--check") == 0) { check_only = 1; i = i + 1; }
-    else if (strcmp(a, "--version") == 0) { s1_out_cstr("shimu 0.2.0 (runtime: stage1-elf64)\n"); return 0; }
+    else if (strcmp(a, "--version") == 0) { s1_out_cstr("shimu 0.2.1 (runtime: stage1-elf64)\n"); return 0; }
     else if (strcmp(a, "-e") == 0 && i + 1 < argc) { mode = 1; code = argv[i + 1]; i = i + 2; }
     else if (strcmp(a, "-p") == 0 && i + 1 < argc) { mode = 1; print_res = 1; code = argv[i + 1]; i = i + 2; }
     else if (strcmp(a, "--allow") == 0 && i + 1 < argc) { parse_cap_csv(argv[i + 1], 1); i = i + 2; }
@@ -75801,6 +76513,43 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
 
 ; ---- Core Recon Engine (pure-data, injectable probes for unit tests) -------
 
+(defn inst/survey-powerups (os home f-which f-file?)
+  (let ((exe (if (= os "windows") ".exe" ""))
+        (ext-zig-1 (if (> (str/len home) 0) (str home "/.shimu/ext/_data/zig/zig/zig" exe) ""))
+        (ext-zig-2 (if (> (str/len home) 0) (str home "/.local/share/shimu/ext/_data/zig/zig/zig" exe) ""))
+        (ext-tcc-1 (if (> (str/len home) 0) (str home "/.shimu/ext/_data/tcc/bin/tcc" exe) ""))
+        (has-cmd (fn (cs)
+                   (let ((hit false))
+                     (for (c cs)
+                       (when (not hit)
+                         (let ((p (f-which c)))
+                           (when (and (str? p) (> (str/len p) 0)) (set! hit true)))))
+                     hit)))
+        (has-zig (or (has-cmd (list "zig"))
+                     (and (> (str/len ext-zig-1) 0) (f-file? ext-zig-1))
+                     (and (> (str/len ext-zig-2) 0) (f-file? ext-zig-2))))
+        (has-cc  (or (has-cmd (list "gcc" "clang" "cc")) has-zig
+                     (and (> (str/len ext-tcc-1) 0) (f-file? ext-tcc-1))))
+        (has-git  (has-cmd (list "git")))
+        (has-curl (has-cmd (list "curl")))
+        (has-jq   (has-cmd (list "jq")))
+        (has-ff   (has-cmd (list "ffmpeg")))
+        (pkg-mgr  (cond
+                    ((= os "macos")   (if (has-cmd (list "brew")) "brew" "xcode-clt"))
+                    ((= os "windows") (cond ((has-cmd (list "winget")) "winget") ((has-cmd (list "scoop")) "scoop") (else "")))
+                    (else (cond ((has-cmd (list "apt-get")) "apt") ((has-cmd (list "dnf")) "dnf")
+                                ((has-cmd (list "pacman")) "pacman") ((has-cmd (list "apk")) "apk") (else "")))))
+        (ready (list))
+        (missing (list)))
+    (for (pair (list (list "cc" has-cc) (list "zig" has-zig) (list "git" has-git)
+                     (list "curl" has-curl) (list "jq" has-jq) (list "ffmpeg" has-ff)))
+      (if (nth pair 1)
+        (set! ready (push ready (nth pair 0)))
+        (set! missing (push missing (nth pair 0)))))
+    (map "ready" ready "missing" missing
+         "has_cc" has-cc "has_zig" has-zig "has_git" has-git "has_curl" has-curl
+         "pkg_manager" pkg-mgr)))
+
 (defn inst/recon (& opts-opt)
   (let ((o (if (and (> (len opts-opt) 0) (map? (nth opts-opt 0))) (nth opts-opt 0) (map)))
         (os   (get o "os" (sys/os)))
@@ -75819,6 +76568,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
         (explicit-dir (inst-norm (get o "explicit_dir" "")))
         (f-dir?  (get o "fs_dir?" (fn (p) (fs/dir? p))))
         (f-file? (get o "fs_file?" (fn (p) (fs/file? p))))
+        (f-which (get o "which" (fn (c) (sys/which c))))
         (f-sym?  (get o "fs_symlink?" (fn (p) (try (fs/symlink? p) (catch _ false)))))
         (f-rp    (get o "fs_realpath" (fn (p) (try (fs/realpath p) (catch _ p)))))
         (f-read  (get o "fs_read" (fn (p)
@@ -76016,7 +76766,8 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                  "canon_map" canon-map
                  "writable_map" writable-map
                  "rc_hits" rc-hits "boot_dir_map" boot-dir-map
-                 "existing" existing "anomalies" anomalies)))))))
+                 "existing" existing "anomalies" anomalies
+                 "powerups" (inst/survey-powerups os home f-which f-file?))))))))
 
 ; ---- Candidate Ranking & Recommendation Engine -----------------------------
 
@@ -76222,6 +76973,16 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                 (str "  +  distro -> " (get best "distro_dir") " (" (get best "layout") ", copy-only)")
                 "  (kernel only)")))
     (say (str "  Why            : " (get best "reason")))
+    (let ((pw (get recon "powerups" nil)))
+      (when (map? pw)
+        (let ((pr (get pw "ready" (list)))
+              (pm (get pw "missing" (list))))
+          (say (str "  Powerups       : ready ["
+                    (if (> (len pr) 0) (str/join pr ", ") "none")
+                    "] | optional missing ["
+                    (if (> (len pm) 0) (str/join pm ", ") "none") "]"))
+          (when (> (len pm) 0)
+            (say "  Powerup tip    : Run 'shimu -x powerup' anytime for zero-sudo zig (C99+wasm32) & OS hints")))))
     (when (> (len shads) 0)
       (for (s shads)
         (say (str "  WARNING        : " (get s "bin") " (PATH #" (get s "path_rank")
@@ -76283,17 +77044,30 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
           (when (= (nth opts i) pick-label) (set! chosen (nth acts i)))
           (set! i (+ i 1)))
         (when (nil? chosen) (set! chosen (map "action" "cancel")))
-        (if (= (get chosen "action") "custom")
-          (let ((raw-d (try (tty/prompt "Target bin directory" nil) (catch _ nil))))
-            (if (or (nil? raw-d) (= (str/trim raw-d) ""))
-              (map "action" "cancel")
-              (let ((cd (inst-norm (str/replace (str/trim raw-d) "~/" (str (get recon "home") "/"))))
-                    (dl (inst/distro-layout cd (get recon "os") (get recon "home") (fn (p) (fs/dir? p)))))
-                (map "action" "install" "bin_dir" cd
-                     "distro_dir" (get dl "distro_dir")
-                     "install_distro" (get plan "install_distro")
-                     "clean_stale" false))))
-          chosen)))))
+        (let ((final-choice
+                (if (= (get chosen "action") "custom")
+                  (let ((raw-d (try (tty/prompt "Target bin directory" nil) (catch _ nil))))
+                    (if (or (nil? raw-d) (= (str/trim raw-d) ""))
+                      (map "action" "cancel")
+                      (let ((cd (inst-norm (str/replace (str/trim raw-d) "~/" (str (get recon "home") "/"))))
+                            (dl (inst/distro-layout cd (get recon "os") (get recon "home") (fn (p) (fs/dir? p)))))
+                        (map "action" "install" "bin_dir" cd
+                             "distro_dir" (get dl "distro_dir")
+                             "install_distro" (get plan "install_distro")
+                             "clean_stale" false))))
+                  chosen)))
+          (let ((pw (get recon "powerups" (map)))
+                (pm (get pw "missing" (list))))
+            (if (and (= (get final-choice "action") "install")
+                     (get final-choice "install_distro" false)
+                     (> (len pm) 0))
+              (let ((p-yes (str "Yes — run 'shimu -x powerup' after install (missing: " (str/join pm ", ") ")"))
+                    (p-no  "No — just install shimu (you can run 'shimu -x powerup' anytime)"))
+                (if to-err (eprintln "") (println ""))
+                (let ((pp (try (tty/select "Power up this machine with optional toolchains after install?" (list p-yes p-no))
+                               (catch _ p-no))))
+                  (assoc final-choice "run_powerup" (= pp p-yes))))
+              (assoc final-choice "run_powerup" false))))))))
 
 ; ---- Pass-By-Value Distro Copy Engine (Zero Symlinks!) ---------------------
 
@@ -76463,6 +77237,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                                          "best" (get plan "best")
                                          "anomalies" (get recon "anomalies")
                                          "shadowers" (get plan "shadowers")
+                                         "powerups" (get recon "powerups")
                                          "path_hint" (inst/path-hint (get choice "bin_dir" (get (get plan "best") "bin_dir"))
                                                                      (get recon "os") (get recon "shell")))))
               0))
@@ -78507,7 +79282,7 @@ if (-not $CliArgs) { $CliArgs = @() }
 $SelfPath = $env:SHIMU_SELF
 if (-not $SelfPath) { $SelfPath = Join-Path (Get-Location) "shimu.cmd" }
 $SelfDir = Split-Path -Parent $SelfPath
-$BuildId = "2361403828-3191948"
+$BuildId = "619158259-3230769"
 
 $ForceWin = $false
 $ForceWeb = $false
@@ -79011,10 +79786,10 @@ public static class ShimuWinRt {
       if (a == "--json") jsonOut = true;
       else if (a == "--check") checkOnly = true;
       else if (a == "--md") isMd = true;
-      else if (a == "--version") { Console.WriteLine("shimu 0.2.0 (runtime: windows-dotnet)"); return 0; }
+      else if (a == "--version") { Console.WriteLine("shimu 0.2.1 (runtime: windows-dotnet)"); return 0; }
       else if (a == "--build-id") { Console.WriteLine(buildId); return 0; }
       else if (a == "-h" || a == "--help") {
-        Console.WriteLine("shimu 0.2.0 (runtime: windows-dotnet — stock Windows, zero Git Bash)");
+        Console.WriteLine("shimu 0.2.1 (runtime: windows-dotnet — stock Windows, zero Git Bash)");
         Console.WriteLine("Usage: shimu.cmd [options] [file.shimu | -] [args...]");
         Console.WriteLine("       shimu.cmd [options] -e|-p <code> [args...]");
         Console.WriteLine("       shimu.cmd --web   (launch offline Browser Studio)");
@@ -79910,7 +80685,7 @@ SHIMU_WIN_PS1_END
 (function (root) {
   'use strict';
 
-  const SHIMU_VERSION = '0.2.0';
+  const SHIMU_VERSION = '0.2.1';
   const I64_MASK = (1n << 64n) - 1n;
   const I64_SIGN = 1n << 63n;
   const I64_MIN = -9223372036854775808n;
@@ -81766,7 +82541,24 @@ SHIMU_WIN_PS1_END
       return (abs ? '/' : '') + stack.join('/') || (abs ? '/' : '.');
     }
     const sysHome = opts.home ? pathNorm(opts.home) : '/';
+    const hostPorts = Object.assign({}, opts.ports || {});
     defB('sys/runtime', '(sys/runtime) -> "js"', () => mkStr(opts.runtimeName || 'js'));
+    defB('host/call', '(host/call port cmd [arg]) -> val (invoke host-mounted device port; fails closed if unmounted)', (xs) => {
+      if (xs.length < 2 || xs.length > 3) throw new ShimuError('host/call: expected 2..3 args, got ' + xs.length);
+      const port = reqT('host/call', xs[0], 'str').v;
+      const cmd = reqT('host/call', xs[1], 'str').v;
+      const arg = xs.length === 3 ? JSON.parse(valToJson(xs[2])) : null;
+      const fn = Object.prototype.hasOwnProperty.call(hostPorts, port) ? hostPorts[port] : null;
+      if (typeof fn === 'function') {
+        const r = fn(cmd, arg);
+        return jsToVal(r === undefined ? null : r);
+      }
+      if (typeof opts.hostCall === 'function') {
+        const r = opts.hostCall(port, cmd, arg);
+        return jsToVal(r === undefined ? null : r);
+      }
+      throw new ShimuError("host/call: port '" + port + "' is not mounted");
+    });
     defB('sys/args', '(sys/args) -> list', () => mkList(args));
     defB('sys/script-path', '(sys/script-path) -> str|nil', () => scriptStack.length ? mkStr(scriptStack[scriptStack.length - 1]) : NIL);
     defB('sys/script-dir', '(sys/script-dir) -> str|nil', () => scriptStack.length ? mkStr(pathDirname(scriptStack[scriptStack.length - 1])) : NIL);

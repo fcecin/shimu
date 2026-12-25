@@ -10,6 +10,7 @@
 #   ./build.sh                 Build ./shimu.cmd and ./shimu from src/
 #   ./build.sh --check         Verify ./shimu.cmd and ./shimu match src/ (exit 1 if stale)
 #   ./build.sh --emit-c <out>  Emit amalgamated C99 source to <out> (or '-')
+#   ./build.sh --wasm [out]    Build Tier-1 WebAssembly runtime (default: ./dist/shimu.wasm)
 # ============================================================================
 set -eu
 
@@ -63,6 +64,7 @@ subst_build_id() {
 
 emit_c_str_lines_array() {
   # emit_c_str_lines_array <C_SYMBOL> <FILE>
+  printf '#if !defined(__wasm__)\n'
   printf 'static const char *const %s[] = {\n' "$1"
   if command -v awk >/dev/null 2>&1; then
     awk '{
@@ -87,6 +89,7 @@ emit_c_str_lines_array() {
     done < "$2"
   fi
   printf '  NULL\n};\n'
+  printf '#else\nstatic const char *const %s[] = { NULL };\n#endif\n' "$1"
 }
 
 emit_stage1_c0_c_array() {
@@ -281,6 +284,7 @@ assemble_shimu() {
 
 mode="build"
 emit_c_target=""
+wasm_target="$DIR/dist/shimu.wasm"
 
 while [ $# -gt 0 ]; do
   case $1 in
@@ -292,12 +296,22 @@ while [ $# -gt 0 ]; do
       [ $# -eq 0 ] && { printf 'build.sh: --emit-c requires a path (or -)\n' >&2; exit 2; }
       mode="emit-c"; emit_c_target=$1; shift
       ;;
+    --wasm)
+      mode="wasm"; shift
+      if [ $# -gt 0 ]; then
+        case $1 in
+          -*) ;;
+          *) wasm_target=$1; shift ;;
+        esac
+      fi
+      ;;
     -h|--help)
       printf '%s\n' \
-        "Usage: ./build.sh [--check | --emit-c <path|->]" \
-        "  (default)       Amalgamate src/{sh,c,win,web}/ into ./shimu.cmd + ./shimu" \
-        "  --check         Exit 0 if ./shimu.cmd and ./shimu match src/, else exit 1" \
-        "  --emit-c <out>  Write amalgamated C99 source to <out> (or stdout for -)"
+        "Usage: ./build.sh [--check | --emit-c <path|-> | --wasm [out.wasm]]" \
+        "  (default)          Amalgamate src/{sh,c,win,web}/ into ./shimu.cmd + ./shimu" \
+        "  --check            Exit 0 if ./shimu.cmd and ./shimu match src/, else exit 1" \
+        "  --emit-c <out>     Write amalgamated C99 source to <out> (or stdout for -)" \
+        "  --wasm [out.wasm]  Compile C99 VM to Tier-1 wasm32-wasi reactor (default: ./dist/shimu.wasm)"
       exit 0
       ;;
     *)
@@ -316,6 +330,34 @@ case $mode in
     else
       emit_amalgamated_c > "$emit_c_target"
     fi
+    ;;
+  wasm)
+    _wc="$TMPD/shimu_wasm.c"
+    emit_amalgamated_c > "$_wc"
+    mkdir -p "$(dirname "$wasm_target")"
+    _wflags="${SHIMU_WASM_OPT:--O2} -s -mexec-model=reactor -Wl,--import-memory"
+    _ext_zig="${SHIMU_EXT_HOME:-${HOME:-}/.shimu/ext}/_data/zig/zig/zig"
+    _shr_zig="${HOME:-}/.local/share/shimu/ext/_data/zig/zig/zig"
+    if [ -n "${WASM_CC:-}" ]; then
+      # shellcheck disable=SC2086
+      $WASM_CC $_wflags "$_wc" -o "$wasm_target"
+    elif command -v zig >/dev/null 2>&1; then
+      # shellcheck disable=SC2086
+      zig cc -target wasm32-wasi $_wflags "$_wc" -o "$wasm_target"
+    elif [ -x "$_ext_zig" ]; then
+      # shellcheck disable=SC2086
+      "$_ext_zig" cc -target wasm32-wasi $_wflags "$_wc" -o "$wasm_target"
+    elif [ -x "$_shr_zig" ]; then
+      # shellcheck disable=SC2086
+      "$_shr_zig" cc -target wasm32-wasi $_wflags "$_wc" -o "$wasm_target"
+    else
+      printf 'build.sh --wasm: no wasm32-wasi compiler found\n' >&2
+      printf '  Power up zero-sudo: shimu -x powerup --install zig  (or: shimu -x ext install zig)\n' >&2
+      printf '  Or set WASM_CC="clang --target=wasm32-wasi --sysroot=..."\n' >&2
+      exit 1
+    fi
+    _wsz=$(wc -c < "$wasm_target")
+    printf 'Built %s (%s bytes, build-id: %s)\n' "$wasm_target" "$_wsz" "$BUILD_ID"
     ;;
   check)
     if [ ! -f "$OUT" ] || [ ! -f "$LAUNCHER" ]; then

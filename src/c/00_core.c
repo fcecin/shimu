@@ -24,17 +24,19 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
+#if !defined(__wasm__)
 #include <pwd.h>
-#include <regex.h>
 #include <signal.h>
+#include <sys/statvfs.h>
+#endif
+#include <regex.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasm__)
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -45,16 +47,281 @@
 #if defined(__APPLE__)
 #include <dlfcn.h>
 #endif
-#else
+#elif defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 #endif
 #include <sys/types.h>
+#if !defined(__wasm__)
 #include <sys/wait.h>
+#endif
 #include <time.h>
 #include <unistd.h>
+
+#if defined(__wasm__)
+/* Minimal POSIX compatibility shims for wasm32-wasi reactor builds.
+ * Native OS processes, signals, raw sockets, and mmap are unavailable inside
+ * the browser WebAssembly sandbox and fail cleanly with ENOSYS. */
+typedef int sig_atomic_t;
+typedef void (*shimu_sig_fn)(int);
+#ifndef SIGINT
+#define SIGINT   2
+#define SIGHUP   1
+#define SIGKILL  9
+#define SIGPIPE  13
+#define SIGTERM  15
+#define SIGUSR1  10
+#define SIGUSR2  12
+#define SIG_DFL  ((shimu_sig_fn)0)
+#define SIG_IGN  ((shimu_sig_fn)1)
+#define SIG_ERR  ((shimu_sig_fn)-1)
+#endif
+#ifndef SA_RESTART
+#define SA_RESTART 0
+#endif
+struct sigaction { shimu_sig_fn sa_handler; int sa_flags; int sa_mask; };
+static inline int sigemptyset(int *s) { if (s) *s = 0; return 0; }
+static inline int sigaction(int sig, const struct sigaction *a, struct sigaction *o) { (void)sig; (void)a; if (o) memset(o, 0, sizeof(*o)); return 0; }
+static inline shimu_sig_fn signal(int sig, shimu_sig_fn fn) { (void)sig; return fn; }
+static inline int raise(int sig) { (void)sig; return 0; }
+static inline int kill(pid_t pid, int sig) { (void)pid; (void)sig; errno = ENOSYS; return -1; }
+static inline pid_t fork(void) { errno = ENOSYS; return -1; }
+static inline int pipe(int fds[2]) { (void)fds; errno = ENOSYS; return -1; }
+static inline int dup2(int a, int b) { (void)a; (void)b; errno = ENOSYS; return -1; }
+static inline int execvp(const char *f, char *const argv[]) { (void)f; (void)argv; errno = ENOSYS; return -1; }
+static inline pid_t waitpid(pid_t p, int *st, int opt) { (void)p; (void)st; (void)opt; errno = ENOSYS; return -1; }
+#ifndef WIFEXITED
+#define WIFEXITED(s)   (((s) & 0x7f) == 0)
+#define WEXITSTATUS(s) (((s) >> 8) & 0xff)
+#define WIFSIGNALED(s) (((s) & 0x7f) != 0)
+#define WTERMSIG(s)    ((s) & 0x7f)
+#endif
+#ifndef WNOHANG
+#define WNOHANG 1
+#endif
+static inline FILE *popen(const char *c, const char *m) { (void)c; (void)m; errno = ENOSYS; return NULL; }
+static inline int pclose(FILE *f) { (void)f; return -1; }
+static inline int chmod(const char *p, mode_t m) { (void)p; (void)m; return 0; }
+static inline int fchmod(int fd, mode_t m) { (void)fd; (void)m; return 0; }
+static inline uid_t geteuid(void) { return 0; }
+static inline uid_t getuid(void) { return 0; }
+static inline int mkstemp(char *t) { (void)t; errno = ENOSYS; return -1; }
+static inline char *mkdtemp(char *t) { (void)t; errno = ENOSYS; return NULL; }
+static inline char *realpath(const char *path, char *out) {
+  if (!path) return NULL;
+  size_t n = strlen(path);
+  char *res = out ? out : (char *)malloc(n + 1);
+  if (res) memcpy(res, path, n + 1);
+  return res;
+}
+#ifndef F_DUPFD
+#define F_DUPFD 0
+#endif
+struct passwd { char *pw_name; char *pw_dir; };
+static inline struct passwd *getpwuid(uid_t u) { (void)u; return NULL; }
+struct statvfs { unsigned long f_bsize; unsigned long f_frsize; unsigned long f_blocks; unsigned long f_bfree; unsigned long f_bavail; };
+static inline int statvfs(const char *p, struct statvfs *s) { (void)p; if (s) memset(s, 0, sizeof(*s)); errno = ENOSYS; return -1; }
+#ifndef TIOCGWINSZ
+#define TIOCGWINSZ 0x5413
+#endif
+struct winsize { unsigned short ws_row; unsigned short ws_col; unsigned short ws_xpixel; unsigned short ws_ypixel; };
+static inline int ioctl(int fd, unsigned long req, ...) { (void)fd; (void)req; errno = ENOSYS; return -1; }
+#ifndef PROT_READ
+#define PROT_READ  1
+#define PROT_WRITE 2
+#define MAP_SHARED 1
+#define MAP_FAILED ((void *)-1)
+#endif
+static inline void *mmap(void *a, size_t l, int p, int f, int fd, off_t o) { (void)a; (void)l; (void)p; (void)f; (void)fd; (void)o; errno = ENOSYS; return MAP_FAILED; }
+static inline int munmap(void *a, size_t l) { (void)a; (void)l; return 0; }
+#ifndef AF_UNIX
+#define AF_UNIX          1
+#define AF_INET          2
+#define AF_INET6         10
+#define AF_UNSPEC        0
+#define SOCK_STREAM      1
+#define SOL_SOCKET       1
+#define SO_REUSEADDR     2
+#define SO_ERROR         4
+#define MSG_DONTWAIT     0x40
+#define SHUT_WR          1
+#define AI_PASSIVE       1
+#define INET6_ADDRSTRLEN 46
+#endif
+typedef uint32_t socklen_t;
+struct sockaddr { unsigned short sa_family; char sa_data[14]; };
+struct sockaddr_storage { unsigned short ss_family; char __ss_pad[126]; };
+struct sockaddr_un { unsigned short sun_family; char sun_path[108]; };
+struct sockaddr_in { unsigned short sin_family; unsigned short sin_port; struct { uint32_t s_addr; } sin_addr; char sin_zero[8]; };
+struct sockaddr_in6 { unsigned short sin6_family; unsigned short sin6_port; uint32_t sin6_flowinfo; unsigned char sin6_addr[16]; uint32_t sin6_scope_id; };
+struct addrinfo { int ai_flags; int ai_family; int ai_socktype; int ai_protocol; socklen_t ai_addrlen; struct sockaddr *ai_addr; char *ai_canonname; struct addrinfo *ai_next; };
+static inline int socket(int d, int t, int p) { (void)d; (void)t; (void)p; errno = ENOSYS; return -1; }
+static inline int bind(int fd, const struct sockaddr *a, socklen_t l) { (void)fd; (void)a; (void)l; errno = ENOSYS; return -1; }
+static inline int listen(int fd, int b) { (void)fd; (void)b; errno = ENOSYS; return -1; }
+static inline int connect(int fd, const struct sockaddr *a, socklen_t l) { (void)fd; (void)a; (void)l; errno = ENOSYS; return -1; }
+static inline int accept(int fd, struct sockaddr *a, socklen_t *l) { (void)fd; (void)a; (void)l; errno = ENOSYS; return -1; }
+static inline int setsockopt(int fd, int lv, int op, const void *v, socklen_t l) { (void)fd; (void)lv; (void)op; (void)v; (void)l; errno = ENOSYS; return -1; }
+static inline int getsockopt(int fd, int lv, int op, void *v, socklen_t *l) { (void)fd; (void)lv; (void)op; (void)v; (void)l; errno = ENOSYS; return -1; }
+static inline int getsockname(int fd, struct sockaddr *a, socklen_t *l) { (void)fd; (void)a; (void)l; errno = ENOSYS; return -1; }
+static inline ssize_t send(int fd, const void *b, size_t l, int f) { (void)fd; (void)b; (void)l; (void)f; errno = ENOSYS; return -1; }
+static inline ssize_t recv(int fd, void *b, size_t l, int f) { (void)fd; (void)b; (void)l; (void)f; errno = ENOSYS; return -1; }
+static inline int shutdown(int fd, int how) { (void)fd; (void)how; errno = ENOSYS; return -1; }
+static inline int setpgid(pid_t p, pid_t g) { (void)p; (void)g; return 0; }
+static inline int getaddrinfo(const char *n, const char *s, const struct addrinfo *h, struct addrinfo **r) { (void)n; (void)s; (void)h; if (r) *r = NULL; return -1; }
+static inline void freeaddrinfo(struct addrinfo *r) { (void)r; }
+static inline const char *gai_strerror(int e) { (void)e; return "wasm: net unavailable"; }
+static inline const char *inet_ntop(int af, const void *src, char *dst, socklen_t sz) { (void)af; (void)src; if (dst && sz) dst[0] = '\0'; return NULL; }
+static inline int inet_pton(int af, const char *src, void *dst) { (void)af; (void)src; (void)dst; return 0; }
+static inline uint16_t htons(uint16_t x) { return (uint16_t)((x << 8) | (x >> 8)); }
+static inline uint16_t ntohs(uint16_t x) { return htons(x); }
+static inline uint32_t htonl(uint32_t x) { return __builtin_bswap32(x); }
+static inline uint32_t ntohl(uint32_t x) { return __builtin_bswap32(x); }
+typedef unsigned int tcflag_t;
+struct termios { tcflag_t c_iflag, c_oflag, c_cflag, c_lflag; unsigned char c_cc[32]; };
+#ifndef TCSANOW
+#define TCSANOW 0
+#define VMIN    6
+#define VTIME   5
+#define IGNBRK  0x01
+#define BRKINT  0x02
+#define PARMRK  0x08
+#define ISTRIP  0x20
+#define INLCR   0x40
+#define IGNCR   0x80
+#define ICRNL   0x100
+#define IXON    0x400
+#define ECHO    0x08
+#define ECHONL  0x40
+#define ICANON  0x02
+#define ISIG    0x01
+#define IEXTEN  0x8000
+#define CSIZE   0x30
+#define PARENB  0x100
+#define CS8     0x30
+#endif
+static inline int tcgetattr(int fd, struct termios *t) { (void)fd; if (t) memset(t, 0, sizeof(*t)); errno = ENOTTY; return -1; }
+static inline int tcsetattr(int fd, int a, const struct termios *t) { (void)fd; (void)a; (void)t; errno = ENOTTY; return -1; }
+#define getpid() ((pid_t)1)
+#define tmpfile() ((FILE *)NULL)
+static inline int shimu_wasm_gethostname(char *b, size_t n) {
+  const char *h = "wasm32";
+  if (b && n > 0) { size_t l = strlen(h); if (l >= n) l = n - 1; memcpy(b, h, l); b[l] = '\0'; }
+  return 0;
+}
+#define gethostname shimu_wasm_gethostname
+
+/* In-memory Virtual File System for wasm32 host VFS parity with 01_engine.js */
+typedef struct {
+  char *path;
+  unsigned char *data;
+  size_t len;
+} WasmVfsEntry;
+
+static WasmVfsEntry *g_wasm_vfs = NULL;
+static size_t g_wasm_vfs_len = 0;
+static size_t g_wasm_vfs_cap = 0;
+
+static void wasm_vfs_norm(const char *p, char *out, size_t out_sz) {
+  if (!p || !out || out_sz < 2) { if (out && out_sz) out[0] = '\0'; return; }
+  size_t o = 0;
+  int last_sl = 0;
+  for (size_t i = 0; p[i] && o + 1 < out_sz; i++) {
+    char c = p[i];
+    if (c == '\\') c = '/';
+    if (c == '/') {
+      if (last_sl) continue;
+      last_sl = 1;
+    } else last_sl = 0;
+    out[o++] = c;
+  }
+  while (o > 1 && out[o - 1] == '/') o--;
+  out[o] = '\0';
+}
+
+static WasmVfsEntry *wasm_vfs_find(const char *path) {
+  char norm[PATH_MAX];
+  wasm_vfs_norm(path, norm, sizeof(norm));
+  for (size_t i = 0; i < g_wasm_vfs_len; i++) {
+    if (strcmp(g_wasm_vfs[i].path, norm) == 0) return &g_wasm_vfs[i];
+  }
+  return NULL;
+}
+
+static int wasm_vfs_is_dir(const char *path) {
+  char norm[PATH_MAX];
+  wasm_vfs_norm(path, norm, sizeof(norm));
+  size_t nl = strlen(norm);
+  if (nl == 0) return 0;
+  if (nl == 1 && norm[0] == '/') return 1;
+  for (size_t i = 0; i < g_wasm_vfs_len; i++) {
+    const char *ep = g_wasm_vfs[i].path;
+    if (strncmp(ep, norm, nl) == 0 && ep[nl] == '/') return 1;
+  }
+  return 0;
+}
+
+static int wasm_vfs_set(const char *path, const unsigned char *data, size_t len, int append) {
+  char norm[PATH_MAX];
+  wasm_vfs_norm(path, norm, sizeof(norm));
+  WasmVfsEntry *e = wasm_vfs_find(norm);
+  if (e) {
+    if (append) {
+      unsigned char *nb = (unsigned char *)malloc(e->len + len + 1);
+      if (!nb) return 0;
+      if (e->len) memcpy(nb, e->data, e->len);
+      if (len) memcpy(nb + e->len, data, len);
+      nb[e->len + len] = '\0';
+      free(e->data);
+      e->data = nb;
+      e->len += len;
+      return 1;
+    }
+    unsigned char *nb = (unsigned char *)malloc(len + 1);
+    if (!nb) return 0;
+    if (len) memcpy(nb, data, len);
+    nb[len] = '\0';
+    free(e->data);
+    e->data = nb;
+    e->len = len;
+    return 1;
+  }
+  if (g_wasm_vfs_len >= g_wasm_vfs_cap) {
+    size_t nc = g_wasm_vfs_cap ? g_wasm_vfs_cap * 2 : 32;
+    WasmVfsEntry *na = (WasmVfsEntry *)realloc(g_wasm_vfs, nc * sizeof(WasmVfsEntry));
+    if (!na) return 0;
+    g_wasm_vfs = na;
+    g_wasm_vfs_cap = nc;
+  }
+  char *kp = (char *)malloc(strlen(norm) + 1);
+  unsigned char *nb = (unsigned char *)malloc(len + 1);
+  if (!kp || !nb) { free(kp); free(nb); return 0; }
+  strcpy(kp, norm);
+  if (len) memcpy(nb, data, len);
+  nb[len] = '\0';
+  g_wasm_vfs[g_wasm_vfs_len].path = kp;
+  g_wasm_vfs[g_wasm_vfs_len].data = nb;
+  g_wasm_vfs[g_wasm_vfs_len].len = len;
+  g_wasm_vfs_len++;
+  return 1;
+}
+
+static int wasm_vfs_rm(const char *path) {
+  char norm[PATH_MAX];
+  wasm_vfs_norm(path, norm, sizeof(norm));
+  for (size_t i = 0; i < g_wasm_vfs_len; i++) {
+    if (strcmp(g_wasm_vfs[i].path, norm) == 0) {
+      free(g_wasm_vfs[i].path);
+      free(g_wasm_vfs[i].data);
+      g_wasm_vfs[i] = g_wasm_vfs[g_wasm_vfs_len - 1];
+      g_wasm_vfs_len--;
+      return 1;
+    }
+  }
+  return 0;
+}
+#endif
 
 extern char **environ;
 
@@ -65,7 +332,7 @@ extern char **environ;
 #include "shimu_bundled_script.h"
 #endif
 
-#define SHIMU_VERSION  "0.2.0"
+#define SHIMU_VERSION  "0.2.1"
 #define SHIMU_BUILD_ID "@@SHIMU_BUILD_ID@@"
 
 /* ---- String Builder ------------------------------------------------------ */
@@ -1566,8 +1833,10 @@ static int val_to_json_sb_d(Val *v, StrBuf *sb, uz depth) {
       }
       sb_c(sb, '}');
       return 1;
+    default:
+      rerr("json/encode: invalid value type");
+      return 0;
   }
-  return 1;
 }
 
 static char *val_to_json(Val *v) {
@@ -1627,8 +1896,10 @@ static int val_to_json_pretty_sb(Val *v, StrBuf *sb, uz depth) {
       sb_push_indent(sb, depth);
       sb_c(sb, '}');
       return 1;
+    default:
+      rerr("json/encode: invalid value type");
+      return 0;
   }
-  return 1;
 }
 
 static char *val_to_json_pretty(Val *v) {

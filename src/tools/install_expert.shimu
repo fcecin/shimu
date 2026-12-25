@@ -351,6 +351,43 @@
 
 ; ---- Core Recon Engine (pure-data, injectable probes for unit tests) -------
 
+(defn inst/survey-powerups (os home f-which f-file?)
+  (let ((exe (if (= os "windows") ".exe" ""))
+        (ext-zig-1 (if (> (str/len home) 0) (str home "/.shimu/ext/_data/zig/zig/zig" exe) ""))
+        (ext-zig-2 (if (> (str/len home) 0) (str home "/.local/share/shimu/ext/_data/zig/zig/zig" exe) ""))
+        (ext-tcc-1 (if (> (str/len home) 0) (str home "/.shimu/ext/_data/tcc/bin/tcc" exe) ""))
+        (has-cmd (fn (cs)
+                   (let ((hit false))
+                     (for (c cs)
+                       (when (not hit)
+                         (let ((p (f-which c)))
+                           (when (and (str? p) (> (str/len p) 0)) (set! hit true)))))
+                     hit)))
+        (has-zig (or (has-cmd (list "zig"))
+                     (and (> (str/len ext-zig-1) 0) (f-file? ext-zig-1))
+                     (and (> (str/len ext-zig-2) 0) (f-file? ext-zig-2))))
+        (has-cc  (or (has-cmd (list "gcc" "clang" "cc")) has-zig
+                     (and (> (str/len ext-tcc-1) 0) (f-file? ext-tcc-1))))
+        (has-git  (has-cmd (list "git")))
+        (has-curl (has-cmd (list "curl")))
+        (has-jq   (has-cmd (list "jq")))
+        (has-ff   (has-cmd (list "ffmpeg")))
+        (pkg-mgr  (cond
+                    ((= os "macos")   (if (has-cmd (list "brew")) "brew" "xcode-clt"))
+                    ((= os "windows") (cond ((has-cmd (list "winget")) "winget") ((has-cmd (list "scoop")) "scoop") (else "")))
+                    (else (cond ((has-cmd (list "apt-get")) "apt") ((has-cmd (list "dnf")) "dnf")
+                                ((has-cmd (list "pacman")) "pacman") ((has-cmd (list "apk")) "apk") (else "")))))
+        (ready (list))
+        (missing (list)))
+    (for (pair (list (list "cc" has-cc) (list "zig" has-zig) (list "git" has-git)
+                     (list "curl" has-curl) (list "jq" has-jq) (list "ffmpeg" has-ff)))
+      (if (nth pair 1)
+        (set! ready (push ready (nth pair 0)))
+        (set! missing (push missing (nth pair 0)))))
+    (map "ready" ready "missing" missing
+         "has_cc" has-cc "has_zig" has-zig "has_git" has-git "has_curl" has-curl
+         "pkg_manager" pkg-mgr)))
+
 (defn inst/recon (& opts-opt)
   (let ((o (if (and (> (len opts-opt) 0) (map? (nth opts-opt 0))) (nth opts-opt 0) (map)))
         (os   (get o "os" (sys/os)))
@@ -369,6 +406,7 @@
         (explicit-dir (inst-norm (get o "explicit_dir" "")))
         (f-dir?  (get o "fs_dir?" (fn (p) (fs/dir? p))))
         (f-file? (get o "fs_file?" (fn (p) (fs/file? p))))
+        (f-which (get o "which" (fn (c) (sys/which c))))
         (f-sym?  (get o "fs_symlink?" (fn (p) (try (fs/symlink? p) (catch _ false)))))
         (f-rp    (get o "fs_realpath" (fn (p) (try (fs/realpath p) (catch _ p)))))
         (f-read  (get o "fs_read" (fn (p)
@@ -566,7 +604,8 @@
                  "canon_map" canon-map
                  "writable_map" writable-map
                  "rc_hits" rc-hits "boot_dir_map" boot-dir-map
-                 "existing" existing "anomalies" anomalies)))))))
+                 "existing" existing "anomalies" anomalies
+                 "powerups" (inst/survey-powerups os home f-which f-file?))))))))
 
 ; ---- Candidate Ranking & Recommendation Engine -----------------------------
 
@@ -772,6 +811,16 @@
                 (str "  +  distro -> " (get best "distro_dir") " (" (get best "layout") ", copy-only)")
                 "  (kernel only)")))
     (say (str "  Why            : " (get best "reason")))
+    (let ((pw (get recon "powerups" nil)))
+      (when (map? pw)
+        (let ((pr (get pw "ready" (list)))
+              (pm (get pw "missing" (list))))
+          (say (str "  Powerups       : ready ["
+                    (if (> (len pr) 0) (str/join pr ", ") "none")
+                    "] | optional missing ["
+                    (if (> (len pm) 0) (str/join pm ", ") "none") "]"))
+          (when (> (len pm) 0)
+            (say "  Powerup tip    : Run 'shimu -x powerup' anytime for zero-sudo zig (C99+wasm32) & OS hints")))))
     (when (> (len shads) 0)
       (for (s shads)
         (say (str "  WARNING        : " (get s "bin") " (PATH #" (get s "path_rank")
@@ -833,17 +882,30 @@
           (when (= (nth opts i) pick-label) (set! chosen (nth acts i)))
           (set! i (+ i 1)))
         (when (nil? chosen) (set! chosen (map "action" "cancel")))
-        (if (= (get chosen "action") "custom")
-          (let ((raw-d (try (tty/prompt "Target bin directory" nil) (catch _ nil))))
-            (if (or (nil? raw-d) (= (str/trim raw-d) ""))
-              (map "action" "cancel")
-              (let ((cd (inst-norm (str/replace (str/trim raw-d) "~/" (str (get recon "home") "/"))))
-                    (dl (inst/distro-layout cd (get recon "os") (get recon "home") (fn (p) (fs/dir? p)))))
-                (map "action" "install" "bin_dir" cd
-                     "distro_dir" (get dl "distro_dir")
-                     "install_distro" (get plan "install_distro")
-                     "clean_stale" false))))
-          chosen)))))
+        (let ((final-choice
+                (if (= (get chosen "action") "custom")
+                  (let ((raw-d (try (tty/prompt "Target bin directory" nil) (catch _ nil))))
+                    (if (or (nil? raw-d) (= (str/trim raw-d) ""))
+                      (map "action" "cancel")
+                      (let ((cd (inst-norm (str/replace (str/trim raw-d) "~/" (str (get recon "home") "/"))))
+                            (dl (inst/distro-layout cd (get recon "os") (get recon "home") (fn (p) (fs/dir? p)))))
+                        (map "action" "install" "bin_dir" cd
+                             "distro_dir" (get dl "distro_dir")
+                             "install_distro" (get plan "install_distro")
+                             "clean_stale" false))))
+                  chosen)))
+          (let ((pw (get recon "powerups" (map)))
+                (pm (get pw "missing" (list))))
+            (if (and (= (get final-choice "action") "install")
+                     (get final-choice "install_distro" false)
+                     (> (len pm) 0))
+              (let ((p-yes (str "Yes — run 'shimu -x powerup' after install (missing: " (str/join pm ", ") ")"))
+                    (p-no  "No — just install shimu (you can run 'shimu -x powerup' anytime)"))
+                (if to-err (eprintln "") (println ""))
+                (let ((pp (try (tty/select "Power up this machine with optional toolchains after install?" (list p-yes p-no))
+                               (catch _ p-no))))
+                  (assoc final-choice "run_powerup" (= pp p-yes))))
+              (assoc final-choice "run_powerup" false))))))))
 
 ; ---- Pass-By-Value Distro Copy Engine (Zero Symlinks!) ---------------------
 
@@ -1013,6 +1075,7 @@
                                          "best" (get plan "best")
                                          "anomalies" (get recon "anomalies")
                                          "shadowers" (get plan "shadowers")
+                                         "powerups" (get recon "powerups")
                                          "path_hint" (inst/path-hint (get choice "bin_dir" (get (get plan "best") "bin_dir"))
                                                                      (get recon "os") (get recon "shell")))))
               0))

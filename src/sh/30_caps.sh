@@ -1354,6 +1354,7 @@ emit_core_specs() {
   sfn "sys/main?" ") -> bool (true if top-level entrypoint, false inside load/import)"
   sfn "sys/home" ") -> interpreter home directory str (zero env vars; <exe-dir> or ../share/shimu)"
   sfn "sys/runtime" ") -> \"sh\"|\"c\""
+  sfn "host/call" " port cmd [arg]) -> val (invoke host-mounted device port; fails closed if unmounted)"
   sfn "sys/shell" ") -> str"
   sfn "sys/os" ") -> \"linux\"|\"macos\"|\"windows\"|\"bsd\"|\"unknown\""
   sfn "sys/arch" ") -> \"x86_64\"|\"arm64\"|\"arm\"|\"x86\"|\"riscv64\"|\"ppc64le\"|\"s390x\"|\"unknown\""

@@ -482,6 +482,7 @@ do_cli_install() {
   _ci_distro=""
   _ci_want_distro=1
   [ "$_ci_konly" -eq 1 ] && _ci_want_distro=0
+  _ci_run_powerup=0
   _ci_clean_lid=""
   _ci_path_hint=""
   _ci_shadow_lid=""
@@ -592,6 +593,13 @@ do_cli_install() {
         vtype _ci_cdt "$RET"
         [ "$_ci_cdt" = "L" ] && _ci_clean_lid=$RET
       fi
+      if mget "$_ci_ch" "run_powerup"; then
+        vtype _ci_rpt "$RET"
+        if [ "$_ci_rpt" = "B" ]; then
+          vget _ci_rpb "$RET"
+          [ "$_ci_rpb" = "1" ] && _ci_run_powerup=1
+        fi
+      fi
     fi
     if mget "$_ci_pm" "path_hint"; then
       vtype _ci_pht "$RET"
@@ -688,6 +696,10 @@ do_cli_install() {
       fi
       _ci_cli=$((_ci_cli + 1))
     done
+  fi
+
+  if [ "$_ci_run_powerup" -eq 1 ] && [ "$SHIMU_JSON_OUT" -eq 0 ] && [ -x "${_ci_dir%/}/shimu" ]; then
+    "${_ci_dir%/}/shimu" -x powerup || true
   fi
 
   _ci_on_path=0

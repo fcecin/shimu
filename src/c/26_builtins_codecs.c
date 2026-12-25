@@ -609,6 +609,12 @@ static Val *call_builtin_codecs(cstr name, Val **args, uz argc, Env *env) {
     uz n = 0;
     u8 *buf = val_list_to_bytes_c(name, args[1], &n);
     if (!buf) return V_NIL;
+#if defined(__wasm__)
+    int ok = wasm_vfs_set(p, buf, n, 0);
+    free(buf);
+    if (!ok) RERR("fs/write-bytes: cannot write '%s'", p);
+    return V_TRUE;
+#else
     FILE *f = fopen(p, "wb");
     if (!f) { free(buf); RERR("fs/write-bytes: cannot write '%s'", p); }
     int ok = (n == 0) || (fwrite(buf, 1, n, f) == n);
@@ -616,6 +622,7 @@ static Val *call_builtin_codecs(cstr name, Val **args, uz argc, Env *env) {
     free(buf);
     if (!ok) RERR("fs/write-bytes: cannot write '%s'", p);
     return V_TRUE;
+#endif
   }
   FN("fs/read-bytes") {
     if (!check_argc(name, argc, 1, 3) || !require_cap("fs-read") || !expect_t(name, args[0], T_STR)) return V_NIL;
@@ -632,6 +639,16 @@ static Val *call_builtin_codecs(cstr name, Val **args, uz argc, Env *env) {
     }
     cstr p = A0S;
     if (!require_fs_root_c(p, 1)) return V_NIL;
+#if defined(__wasm__)
+    WasmVfsEntry *ve = wasm_vfs_find(p);
+    if (A0SL == 0 || !ve) RERR("fs/read-bytes: cannot read '%s'", p);
+    Val *out = mkl();
+    if (max_len == 0 || (uz)off >= ve->len) return out;
+    uz avail = ve->len - (uz)off;
+    uz take = (max_len >= 0 && (uz)max_len < avail) ? (uz)max_len : avail;
+    FOR(k, take) lpush(out, mki((i64)ve->data[(uz)off + k]));
+    return out;
+#else
     struct stat st;
     if (A0SL == 0 || stat(p, &st) != 0 || S_ISDIR(st.st_mode))
       RERR("fs/read-bytes: cannot read '%s'", p);
@@ -698,6 +715,7 @@ static Val *call_builtin_codecs(cstr name, Val **args, uz argc, Env *env) {
     fclose(f);
     if (ferr) { free(rbuf); RERR("fs/read-bytes: cannot read '%s'", p); }
     return mkl_bytes_take_c(rbuf, rlen, rcap);
+#endif
   }
 
   /* Hex Codecs */

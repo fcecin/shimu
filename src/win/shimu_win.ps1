@@ -535,10 +535,10 @@ public static class ShimuWinRt {
       if (a == "--json") jsonOut = true;
       else if (a == "--check") checkOnly = true;
       else if (a == "--md") isMd = true;
-      else if (a == "--version") { Console.WriteLine("shimu 0.2.0 (runtime: windows-dotnet)"); return 0; }
+      else if (a == "--version") { Console.WriteLine("shimu 0.2.1 (runtime: windows-dotnet)"); return 0; }
       else if (a == "--build-id") { Console.WriteLine(buildId); return 0; }
       else if (a == "-h" || a == "--help") {
-        Console.WriteLine("shimu 0.2.0 (runtime: windows-dotnet — stock Windows, zero Git Bash)");
+        Console.WriteLine("shimu 0.2.1 (runtime: windows-dotnet — stock Windows, zero Git Bash)");
         Console.WriteLine("Usage: shimu.cmd [options] [file.shimu | -] [args...]");
         Console.WriteLine("       shimu.cmd [options] -e|-p <code> [args...]");
         Console.WriteLine("       shimu.cmd --web   (launch offline Browser Studio)");

@@ -1,0 +1,72 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/test_powerup.shimu — Deterministic Cross-Platform Powerup Unit Tests
+;
+; Tests Linux (apt/dnf/pacman), macOS (brew/xcode-clt), and Windows (winget)
+; surveys, portable ~/.shimu/ext/_data/zig detection, and CLI flags with ZERO
+; network access and ZERO sudo!
+; ============================================================================
+
+(def POWERUP_LIB_ONLY true)
+(def _TDIR
+  (let ((sp (try (sys/script-path) (catch _ "")))
+        (sd (try (sys/script-dir) (catch _ ""))))
+    (cond
+      ((and (str? sp) (> (str/len sp) 0)) (path/dirname (try (fs/realpath sp) (catch _ sp))))
+      ((and (str? sd) (> (str/len sd) 0)) sd)
+      (else (sys/cwd)))))
+
+(load (path/join _TDIR "powerup.shimu"))
+
+(let ((pass 0) (fail 0))
+  (defn chk (label got want)
+    (if (= got want)
+      (set! pass (+ pass 1))
+      (do (set! fail (+ fail 1))
+          (eprintln (str "FAIL [" label "]: got=" (repr got) " want=" (repr want))))))
+
+  ; 1. Bare Ubuntu Linux box (only apt-get + curl present)
+  (let ((sv (powerup/survey (map
+              "os" "linux" "arch" "x86_64" "home" "/home/u" "ext_home" "/home/u/.shimu/ext"
+              "which" (fn (c) (if (or (= c "apt-get") (= c "curl")) (str "/usr/bin/" c) nil))
+              "file?" (fn (p) false)))))
+    (chk "Linux apt pkg_manager" (get sv "pkg_manager") "apt")
+    (chk "Linux bare missing_portable includes zig and tcc" (get sv "missing_portable") (list "zig" "tcc"))
+    (chk "Linux apt os_install_cmd includes build-essential and git"
+         (and (str/contains? (get sv "os_install_cmd") "sudo apt-get install -y")
+              (str/contains? (get sv "os_install_cmd") "build-essential")
+              (str/contains? (get sv "os_install_cmd") "git"))
+         true))
+
+  ; 2. Portable ~/.shimu/ext/_data/zig satisfies BOTH `zig` AND `cc` with zero system gcc!
+  (let ((sv (powerup/survey (map
+              "os" "linux" "arch" "x86_64" "home" "/home/u" "ext_home" "/home/u/.shimu/ext"
+              "which" (fn (c) (if (= c "apt-get") "/usr/bin/apt-get" nil))
+              "file?" (fn (p) (= p "/home/u/.shimu/ext/_data/zig/zig/zig"))))))
+    (chk "ext portable zig removes zig from missing_portable"
+         (list/contains? (get sv "missing_portable") "zig") false)
+    (chk "ext portable zig also satisfies cc powerup"
+         (list/any? (fn (it) (and (= (get it "id") "cc") (get it "ready"))) (get sv "items")) true))
+
+  ; 3. macOS Apple Silicon with Homebrew
+  (let ((sv (powerup/survey (map
+              "os" "macos" "arch" "arm64" "home" "/Users/m" "ext_home" "/Users/m/.shimu/ext"
+              "which" (fn (c) (if (or (= c "brew") (= c "git") (= c "curl")) (str "/opt/homebrew/bin/" c) nil))
+              "file?" (fn (p) false)))))
+    (chk "macOS brew pkg_manager" (get sv "pkg_manager") "brew")
+    (chk "macOS brew os_install_cmd uses brew install"
+         (str/starts-with? (get sv "os_install_cmd") "brew install ") true))
+
+  ; 4. Windows x86_64 with winget + portable zig.exe
+  (let ((sv (powerup/survey (map
+              "os" "windows" "arch" "x86_64" "home" "C:/Users/m" "ext_home" "C:/Users/m/.shimu/ext"
+              "which" (fn (c) (if (= c "winget") "C:/Windows/winget.exe" nil))
+              "file?" (fn (p) (= p "C:/Users/m/.shimu/ext/_data/zig/zig/zig.exe"))))))
+    (chk "Windows winget pkg_manager" (get sv "pkg_manager") "winget")
+    (chk "Windows portable zig.exe detected"
+         (list/contains? (get sv "missing_portable") "zig") false)
+    (chk "Windows os_install_cmd uses winget install"
+         (str/contains? (get sv "os_install_cmd") "winget install -e --id Git.Git") true))
+
+  (println (str "test_powerup.shimu: PASSED=" pass " FAILED=" fail))
+  (when (> fail 0) (sys/exit 1)))

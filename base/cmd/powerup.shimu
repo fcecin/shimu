@@ -1,0 +1,3 @@
+#!/usr/bin/env shimu
+; desc: Survey & install optional host powerups (zero-sudo zig/wasm32, tcc, system tools)
+(load (path/join (sys/home) "ext" "powerup.shimu"))

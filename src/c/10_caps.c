@@ -23,7 +23,9 @@ static cstr CAP_NET_LISTEN = "builtin-c";
 static cstr CAP_AUDIO      = NULL;
 static cstr CAP_GUI        = "headless";
 
-#if defined(_WIN32) || defined(__CYGWIN__)
+#if defined(__wasm__)
+static cstr CAP_OS = "wasm";
+#elif defined(_WIN32) || defined(__CYGWIN__)
 static cstr CAP_OS = "windows";
 #elif defined(__APPLE__)
 static cstr CAP_OS = "macos";
@@ -35,7 +37,9 @@ static cstr CAP_OS = "bsd";
 static cstr CAP_OS = "unknown";
 #endif
 
-#if defined(__x86_64__) || defined(_M_X64)
+#if defined(__wasm__)
+static cstr CAP_ARCH = "wasm32";
+#elif defined(__x86_64__) || defined(_M_X64)
 static cstr CAP_ARCH = "x86_64";
 #elif defined(__aarch64__) || defined(_M_ARM64)
 static cstr CAP_ARCH = "arm64";
@@ -745,6 +749,24 @@ static void scan_cc_capability(void) {
 }
 
 static void scan_capabilities(void) {
+#if defined(__wasm__)
+  CAP_EXEC       = NULL;
+  CAP_CC         = NULL;
+  CAP_MATH       = NULL;
+  CAP_JSON_Q     = NULL;
+  CAP_REGEX      = "builtin";
+  CAP_HASH       = "builtin";
+  CAP_HTTP       = NULL;
+  CAP_B64        = "builtin";
+  CAP_GIT        = NULL;
+  CAP_FS_RICH    = "builtin-c";
+  CAP_DESKTOP    = NULL;
+  CAP_NET        = NULL;
+  CAP_NET_LISTEN = NULL;
+  CAP_AUDIO      = "headless";
+  CAP_GUI        = "browser";
+  return;
+#else
   if (cmd_exists("/bin/sh") || cmd_exists("sh")) CAP_EXEC = "sh";
   static cstr maths[] = { "gawk", "mawk", "python3", "awk", "bc", NULL };
   static cstr jsons[] = { "jq", "python3", NULL };
@@ -818,6 +840,7 @@ static void scan_capabilities(void) {
     else if (isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)) CAP_GUI = "tty";
 #endif
   }
+#endif
 }
 
 static cstr get_cap_provider_raw(cstr name) {
@@ -1238,6 +1261,7 @@ static const char *const CORE_SPECS[][2] = {
   {"sys/main?", ") -> bool (true if top-level entrypoint, false inside load/import)"},
   {"sys/home", ") -> interpreter home directory str (zero env vars; <exe-dir> or ../share/shimu)"},
   {"sys/runtime", ") -> \"sh\"|\"c\""},
+  {"host/call", " port cmd [arg]) -> val (invoke host-mounted device port; fails closed if unmounted)"},
   {"sys/shell", ") -> str"},
   {"sys/os", ") -> \"linux\"|\"macos\"|\"windows\"|\"bsd\"|\"unknown\""},
   {"sys/arch", ") -> \"x86_64\"|\"arm64\"|\"arm\"|\"x86\"|\"riscv64\"|\"ppc64le\"|\"s390x\"|\"unknown\""},

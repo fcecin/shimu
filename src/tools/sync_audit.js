@@ -6,7 +6,7 @@
 //
 // What "sync" means here:
 //   shimu ships three runtimes with different scopes:
-//     - C99 (src/c/) and POSIX sh (src/sh/): 100% full builtin parity (510/510)
+//     - C99 (src/c/) and POSIX sh (src/sh/): 100% full builtin parity
 //     - Browser JS (src/web/01_engine.js): sandboxed Tier-1 browser/core subset
 //       (16 full pure-core namespaces + studio audio/gfx/sys) plus an explicit
 //       Tier-2 manifest of host/OS-only builtins (proc/*, net/*, tty/*, cc/*,

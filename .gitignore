@@ -6,4 +6,6 @@
 shimu-native
 shimu-native.exe
 shimu-native.id
+/dist/
+*.wasm
 *.tmp

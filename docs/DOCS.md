@@ -3,7 +3,7 @@
 
 # shimu Reference Manual
 
-**Version:** `0.2.0` · **Builtins:** `510` · **Special Forms:** `29` · **Capabilities:** `20` · **Feature Groups:** `62` · **Source Modules:** `28` POSIX `sh` / `25` C99
+**Version:** `0.2.1` · **Builtins:** `511` · **Special Forms:** `29` · **Capabilities:** `20` · **Feature Groups:** `62` · **Source Modules:** `28` POSIX `sh` / `25` C99
 
 This reference manual is generated directly from `@doc-*` annotations in [`src/sh/`](../src/sh/) and [`src/c/`](../src/c/) plus the canonical self-specification in [`src/sh/30_caps.sh`](../src/sh/30_caps.sh) by [`src/tools/gendocs.shimu`](../src/tools/gendocs.shimu) (written in `shimu` itself). Every builtin, capability, special form, CLI flag, and code example is verified on every build.
 
@@ -158,7 +158,7 @@ At startup, `shimu` scans `PATH` with zero forks and progressively unlocks host 
 
 | Capability | Policy | Builtins | Description |
 | --- | --- | ---: | --- |
-| `core` | `always-on` | 397 | Pure computation, data structures, codecs, PEG, Datalog, tar/gzip, Ed25519, ANSI/SVG/TTY, sys/trap, and MCP stdio server; cannot be denied. |
+| `core` | `always-on` | 398 | Pure computation, data structures, codecs, PEG, Datalog, tar/gzip, Ed25519, ANSI/SVG/TTY, sys/trap, and MCP stdio server; cannot be denied. |
 | `env` | `builtin` | 2 | Read inherited host environment variables via env/get and env/all. |
 | `fs-read` | `builtin` | 21 | Read files, binary bytes, metadata, symlinks, watch paths, load scripts, and look up executables (jailed under --fs-root). |
 | `fs-write` | `builtin` | 22 | Create, write, append, chmod, symlink, touch, lock, copy files, and build standalone bundles (jailed under --fs-root). |
@@ -400,6 +400,7 @@ Inspect CLI arguments, active runtime ("sh" or "c"), host OS/shell, working dire
 | `sys/cap?` | `core` | `(sys/cap? name) -> bool` |
 | `sys/api` | `core` | `(sys/api) -> map` |
 | `sys/spec` | `core` | `(sys/spec) -> map` |
+| `host/call` | `core` | `(host/call port cmd [arg]) -> val (invoke host-mounted device port; fails closed if unmounted)` |
 
 ### Core Environment & Filesystem
 
@@ -1752,6 +1753,7 @@ Zero-library native windowing and normalized mouse/keyboard/resize/close event l
 | `hex/decode-bytes` | `core` | [Hex, URL & Base64 Byte Codecs](#hex-url--base64-byte-codecs) | [`src/sh/46_builtins_codecs.sh`](../src/sh/46_builtins_codecs.sh) |
 | `hex/encode` | `core` | [Hex, URL & Base64 Byte Codecs](#hex-url--base64-byte-codecs) | [`src/sh/46_builtins_codecs.sh`](../src/sh/46_builtins_codecs.sh) |
 | `hex/encode-bytes` | `core` | [Hex, URL & Base64 Byte Codecs](#hex-url--base64-byte-codecs) | [`src/sh/46_builtins_codecs.sh`](../src/sh/46_builtins_codecs.sh) |
+| `host/call` | `core` | [Runtime & Capability Introspection](#runtime--capability-introspection) | [`src/sh/40_builtins_core.sh`](../src/sh/40_builtins_core.sh) |
 | `http/download` | `http,fs-write` | [HTTP Client & Built-in SHA-256 / Base64 Strings](#http-client--built-in-sha-256--base64-strings) | [`src/sh/50_builtins_caps.sh`](../src/sh/50_builtins_caps.sh) |
 | `http/get` | `http` | [HTTP Client & Built-in SHA-256 / Base64 Strings](#http-client--built-in-sha-256--base64-strings) | [`src/sh/50_builtins_caps.sh`](../src/sh/50_builtins_caps.sh) |
 | `http/parallel` | `http` | [Bounded Parallel Execution (Processes & HTTP)](#bounded-parallel-execution-processes--http) | [`src/sh/56_builtins_async.sh`](../src/sh/56_builtins_async.sh) |

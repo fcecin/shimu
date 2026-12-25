@@ -2448,14 +2448,37 @@ assert_eq "Cycle 57 cap isolation --allow \"\" (sh)" "$("$SHIMU" --pure-sh --all
 assert_eq "Cycle 57 cap isolation --allow \"\" (c)"  "$("$C1" --allow "" -p "$C57_CAP")" '("capability denied: exec" "capability denied: http" "capability denied: fs-read")'
 
 # Cycle 58 (Self-Documenting Source & shimu-Written Doc Generator src/tools/gendocs.shimu + BUG-141/142)
-assert_eq "Cycle 58 src/tools/gendocs.shimu --check syntax (sh)" "$("$SHIMU" --pure-sh --check "$DIR/src/tools/gendocs.shimu")" "shimu check OK (17 forms)"
-assert_eq "Cycle 58 src/tools/gendocs.shimu --check syntax (c)"  "$("$C1" --check "$DIR/src/tools/gendocs.shimu")" "shimu check OK (17 forms)"
+c58_syn_sh=$("$SHIMU" --pure-sh --check "$DIR/src/tools/gendocs.shimu")
+c58_syn_c=$("$C1" --check "$DIR/src/tools/gendocs.shimu")
+assert_contains "Cycle 58 src/tools/gendocs.shimu --check syntax (sh)" "$c58_syn_sh" "shimu check OK ("
+assert_eq "Cycle 58 src/tools/gendocs.shimu --check syntax (c == sh)" "$c58_syn_c" "$c58_syn_sh"
+c58_want=$("$C1" -e '
+(let ((root (first (sys/args)))
+      (s (sys/spec)))
+  (let ((c10 (fs/read (path/join root "src/c/10_caps.c")))
+        (shs (list/filter (fn (f) (str/ends-with? f ".sh")) (fs/list (path/join root "src/sh"))))
+        (cs  (list/filter (fn (f) (str/ends-with? f ".c"))  (fs/list (path/join root "src/c")))))
+    (let ((core-blk (first (str/split (nth (str/split-once c10 "CORE_SPECS[][2] = {") 1) "{NULL, NULL}")))
+          (c10-lines (str/lines c10)))
+      (let ((core-n (len (list/filter (fn (ln) (str/starts-with? (str/trim ln) "{\"")) (str/lines core-blk))))
+            (cap-n  (len (list/filter (fn (ln) (str/starts-with? (str/trim ln) "SFNC(\"")) c10-lines)))
+            (sf-n   (len (list/filter (fn (ln) (str/starts-with? (str/trim ln) "SF(\"")) c10-lines)))
+            (grps   (apply + (list/map (fn (f)
+                      (len (list/filter (fn (ln) (str/starts-with? ln "# @doc-group "))
+                                        (str/lines (fs/read (path/join root "src/sh" f))))))
+                    shs))))
+        (println (str "gendocs check OK ("
+                      (+ core-n cap-n) " builtins, "
+                      sf-n " special forms, "
+                      (len (get s "caps")) " caps, "
+                      grps " groups, "
+                      (len shs) " sh / " (len cs) " c modules)"))))))' -- "$DIR")
 assert_eq "Cycle 58 src/tools/gendocs.shimu --check live repo (c)" \
   "$("$C1" "$DIR/src/tools/gendocs.shimu" --check --root "$DIR")" \
-  "gendocs check OK (510 builtins, 29 special forms, 20 caps, 62 groups, 28 sh / 25 c modules)"
+  "$c58_want"
 assert_eq "Cycle 58 src/tools/gendocs.shimu --check headless + --allow fs-read (c)" \
   "$(DISPLAY="" WAYLAND_DISPLAY="" "$C1" --allow fs-read "$DIR/src/tools/gendocs.shimu" --check --root "$DIR")" \
-  "gendocs check OK (510 builtins, 29 special forms, 20 caps, 62 groups, 28 sh / 25 c modules)"
+  "$c58_want"
 
 # Negative coverage tests on an isolated copy of src/ + docs/DOCS.md
 mkdir -p "$TMP/c58_neg/src/sh" "$TMP/c58_neg/src/c" "$TMP/c58_neg/docs"

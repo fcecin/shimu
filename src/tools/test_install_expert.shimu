@@ -365,5 +365,18 @@
         (catch e (fs/rm td) (error e)))
       (fs/rm td)))
 
+  ; 15. Install Expert powerup survey (injectable `which` + portable ~/.shimu/ext/_data/zig)
+  (let ((h (assoc (mk-host (map "dirs" (list "/home/u/.local/bin" "/usr/bin")
+                                "files" (map "/home/u/.shimu/ext/_data/zig/zig/zig" "bin")
+                                "writable" (list "/home/u/.local/bin")
+                                "path" "/home/u/.local/bin:/usr/bin"))
+                  "which" (fn (c) (if (or (= c "apt-get") (= c "git") (= c "curl")) (str "/usr/bin/" c) nil))))
+        (r (inst/recon h)))
+    (let ((pw (get r "powerups")))
+      (chk "S15 recon powerups detects portable zig" (get pw "has_zig") true)
+      (chk "S15 recon powerups detects cc via portable zig" (get pw "has_cc") true)
+      (chk "S15 recon powerups detects apt pkg_manager" (get pw "pkg_manager") "apt")
+      (chk "S15 recon powerups lists jq as optional missing" (list/contains? (get pw "missing") "jq") true)))
+
   (println (str "src/tools/test_install_expert.shimu: PASSED=" pass " FAILED=" fail " (runtime=" (sys/runtime) ")"))
   (when (> fail 0) (sys/exit 1)))

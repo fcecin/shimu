@@ -298,7 +298,7 @@ unset _shimu_f _shimu_sk _shimu_a _shimu_nb _shimu_d _shimu_w _shimu_ok _shimu_i
       _shimu_exp _shimu_m _shimu_names _shimu_snap _shimu_unsets _shimu_rest \
       _shimu_nl _shimu_el _shimu_en _shimu_ev _shimu_set _shimu_rhs _shimu_q _shimu_r
 
-SHIMU_VERSION="0.2.0"
+SHIMU_VERSION="0.2.1"
 SHIMU_BUILD_ID="@@SHIMU_BUILD_ID@@"
 SHIMU_SCRIPT_PATH=$0
 case $0 in

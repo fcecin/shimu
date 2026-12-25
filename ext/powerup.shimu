@@ -1,0 +1,300 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/powerup.shimu — Cross-Platform Shimu Machine Powerup Survey & Installer
+;
+; Shimu has ZERO prerequisites. Powerups are optional tools that make a host
+; machine faster or more capable for Shimu:
+;   - Tier 1 (Zero-Sudo Portable): SHA-256-pinned ext recipes (`zig` for C99 +
+;     `wasm32-wasi` builds, `tcc` for instant source-bootstrapped C) installed
+;     into ~/.shimu/ext/_data/ with zero system pollution.
+;   - Tier 2 (OS Packages): surveys system tools (`cc`, `git`, `curl`, `jq`,
+;     `ffmpeg`, `node`, `python3`) and generates the exact platform package
+;     command (`apt`, `dnf`, `pacman`, `apk`, `brew`, `winget`) without ever
+;     running `sudo` silently.
+;
+; Reusable by BOTH:
+;   - `shimu -x powerup` / `shimu -x ext powerup` (standalone tool)
+;   - `shimu --install` (Install Expert post-install prompt)
+;
+; Usage:
+;   shimu -x powerup                       Interactive survey & menu
+;   shimu -x powerup --survey | --dry-run  Read-only survey report
+;   shimu -x powerup --json                Machine-readable survey JSON
+;   shimu -x powerup --install <name>      Install a portable powerup (e.g. zig, tcc)
+;   shimu -x powerup --recommended --yes   Install missing recommended zero-sudo powerups
+; ============================================================================
+
+(def _PWR_SELF_DIR
+  (let ((sp (try (sys/script-path) (catch _ "")))
+        (sd (try (sys/script-dir) (catch _ ""))))
+    (cond
+      ((and (str? sp) (> (str/len sp) 0)) (path/dirname (try (fs/realpath sp) (catch _ sp))))
+      ((and (str? sd) (> (str/len sd) 0)) sd)
+      (else ""))))
+
+(defn _pwr-load-ext-lib! ()
+  (when (not (try (fn? ext/check) (catch _ false)))
+    (let ((cands (list (path/join _PWR_SELF_DIR "lib.shimu")
+                       (path/join (try (sys/home) (catch _ "")) "ext" "lib.shimu")))
+          (loaded false))
+      (for (p cands)
+        (when (and (not loaded) (> (str/len p) 0) (fs/file? p))
+          (load p)
+          (set! loaded true))))))
+
+; ---- Pure Platform & Package-Manager Knowledge Base ------------------------
+
+(def POWERUP_CATALOG
+  (list
+    (map "id" "zig" "tier" "portable" "ext" "zig" "recommended" true
+         "cmds" (list "zig")
+         "unlocks" "Portable C99 + wasm32-wasi compiler (shimu.wasm + zero-sudo native builds)"
+         "pkg" (map "apt" "" "dnf" "zig" "pacman" "zig" "apk" "zig" "brew" "zig" "winget" "zig.zig"))
+    (map "id" "tcc" "tier" "portable" "ext" "tcc" "recommended" false
+         "cmds" (list "tcc")
+         "unlocks" "Instant zero-sudo source-bootstrapped C compiler"
+         "pkg" (map "apt" "tcc" "dnf" "tcc" "pacman" "tcc" "apk" "" "brew" "" "winget" ""))
+    (map "id" "cc" "tier" "system" "ext" "" "recommended" true
+         "cmds" (list "gcc" "clang" "cc" "zig")
+         "unlocks" "Native C99 shimu-native (~50x faster than POSIX sh)"
+         "pkg" (map "apt" "build-essential" "dnf" "gcc" "pacman" "base-devel" "apk" "build-base" "brew" "llvm" "winget" "LLVM.LLVM"))
+    (map "id" "git" "tier" "system" "ext" "" "recommended" true
+         "cmds" (list "git")
+         "unlocks" "shimu -x ext add <git-url#subdir> & git/* builtins"
+         "pkg" (map "apt" "git" "dnf" "git" "pacman" "git" "apk" "git" "brew" "git" "winget" "Git.Git"))
+    (map "id" "curl" "tier" "system" "ext" "" "recommended" true
+         "cmds" (list "curl")
+         "unlocks" "HTTP client & portable SHA-256-pinned downloads"
+         "pkg" (map "apt" "curl" "dnf" "curl" "pacman" "curl" "apk" "curl" "brew" "curl" "winget" "cURL.cURL"))
+    (map "id" "jq" "tier" "system" "ext" "" "recommended" false
+         "cmds" (list "jq")
+         "unlocks" "json/query native filter acceleration"
+         "pkg" (map "apt" "jq" "dnf" "jq" "pacman" "jq" "apk" "jq" "brew" "jq" "winget" "jqlang.jq"))
+    (map "id" "ffmpeg" "tier" "system" "ext" "" "recommended" false
+         "cmds" (list "ffmpeg")
+         "unlocks" "Audio/video transcoding & media extensions"
+         "pkg" (map "apt" "ffmpeg" "dnf" "ffmpeg" "pacman" "ffmpeg" "apk" "ffmpeg" "brew" "ffmpeg" "winget" "Gyan.FFmpeg"))
+    (map "id" "node" "tier" "system" "ext" "" "recommended" false
+         "cmds" (list "node")
+         "unlocks" "Web bundling, sync_audit & wasm32 test runner"
+         "pkg" (map "apt" "nodejs" "dnf" "nodejs" "pacman" "nodejs" "apk" "nodejs" "brew" "node" "winget" "OpenJS.NodeJS.LTS"))
+    (map "id" "python3" "tier" "system" "ext" "" "recommended" false
+         "cmds" (list "python3" "python")
+         "unlocks" "Python scripting & math fallback"
+         "pkg" (map "apt" "python3" "dnf" "python3" "pacman" "python" "apk" "python3" "brew" "python" "winget" "Python.Python.3.12"))))
+
+(defn powerup/pkg-manager (os which-fn)
+  (cond
+    ((= os "macos")   (if (which-fn "brew") "brew" "xcode-clt"))
+    ((= os "windows") (cond ((which-fn "winget") "winget") ((which-fn "scoop") "scoop") ((which-fn "choco") "choco") (else "")))
+    (else
+     (cond
+       ((which-fn "apt-get") "apt")
+       ((which-fn "dnf")     "dnf")
+       ((which-fn "pacman")  "pacman")
+       ((which-fn "apk")     "apk")
+       ((which-fn "brew")    "brew")
+       (else "")))))
+
+(defn powerup/os-install-cmd (pkg-mgr pkg-list)
+  (let ((uniq (list)))
+    (for (p pkg-list)
+      (when (and (str? p) (> (str/len p) 0) (not (list/contains? uniq p)))
+        (set! uniq (push uniq p))))
+    (if (= (len uniq) 0)
+      ""
+      (let ((joined (str/join uniq " ")))
+        (cond
+          ((= pkg-mgr "apt")       (str "sudo apt-get update && sudo apt-get install -y " joined))
+          ((= pkg-mgr "dnf")       (str "sudo dnf install -y " joined))
+          ((= pkg-mgr "pacman")    (str "sudo pacman -S --needed " joined))
+          ((= pkg-mgr "apk")       (str "sudo apk add " joined))
+          ((= pkg-mgr "brew")      (str "brew install " joined))
+          ((= pkg-mgr "xcode-clt") "xcode-select --install")
+          ((= pkg-mgr "winget")    (str/join (list/map (fn (p) (str "winget install -e --id " p)) uniq) " && "))
+          (else ""))))))
+
+(defn powerup/survey (& host-opt)
+  ; Fully mockable read-only host survey (zero disk writes, zero sudo!)
+  (let ((h (if (and (> (len host-opt) 0) (map? (nth host-opt 0))) (nth host-opt 0) (map))))
+    (let ((os (get h "os" (sys/os)))
+          (arch (get h "arch" (sys/arch)))
+          (home (get h "home" (env/get "HOME" (env/get "USERPROFILE" ""))))
+          (ext-home (get h "ext_home" (let ((eh (env/get "SHIMU_EXT_HOME" "")))
+                                        (if (> (str/len eh) 0) eh
+                                          (if (> (str/len home) 0) (path/join home ".shimu" "ext") "")))))
+          (which-fn (get h "which" (fn (c) (sys/which c))))
+          (file-fn  (get h "file?" (fn (p) (fs/file? p)))))
+      (let ((exe (if (= os "windows") ".exe" ""))
+            (pkg-mgr (powerup/pkg-manager os which-fn))
+            (items (list))
+            (missing-portable (list))
+            (missing-system-pkgs (list))
+            (ready-count 0))
+        (for (spec POWERUP_CATALOG)
+          (let ((id (get spec "id"))
+                (tier (get spec "tier"))
+                (cmds (get spec "cmds"))
+                (found-path nil))
+            ; Check Shimu's own ext/_data/<id> portable install first for portable powerups
+            (when (and (= tier "portable") (> (str/len ext-home) 0))
+              (let ((ep1 (path/join ext-home "_data" id id (str id exe)))
+                    (ep2 (path/join home ".local" "share" "shimu" "ext" "_data" id id (str id exe))))
+                (cond
+                  ((file-fn ep1) (set! found-path ep1))
+                  ((file-fn ep2) (set! found-path ep2))
+                  (else nil))))
+            (when (nil? found-path)
+              (for (c cmds)
+                (when (nil? found-path)
+                  (let ((wp (which-fn c)))
+                    (when (and (str? wp) (> (str/len wp) 0))
+                      (set! found-path wp))))))
+            ; If `cc` wasn't on PATH, check Shimu's portable zig/tcc too!
+            (when (and (= id "cc") (nil? found-path) (> (str/len ext-home) 0))
+              (let ((zp (path/join ext-home "_data" "zig" "zig" (str "zig" exe)))
+                    (tp (path/join ext-home "_data" "tcc" "bin" (str "tcc" exe))))
+                (cond
+                  ((file-fn zp) (set! found-path zp))
+                  ((file-fn tp) (set! found-path tp))
+                  (else nil))))
+            (let ((ready (not (nil? found-path)))
+                  (pkg-nm (get (get spec "pkg" (map)) pkg-mgr "")))
+              (when ready (set! ready-count (+ ready-count 1)))
+              (when (and (not ready) (= tier "portable"))
+                (set! missing-portable (push missing-portable id)))
+              (when (and (not ready) (= tier "system") (> (str/len pkg-nm) 0))
+                (set! missing-system-pkgs (push missing-system-pkgs pkg-nm)))
+              (set! items (push items (map
+                "id" id
+                "tier" tier
+                "ext" (get spec "ext" "")
+                "recommended" (get spec "recommended" false)
+                "ready" ready
+                "path" (if ready found-path "")
+                "unlocks" (get spec "unlocks" "")
+                "os_pkg" pkg-nm))))))
+        (map
+          "os" os
+          "arch" arch
+          "pkg_manager" pkg-mgr
+          "ready_count" ready-count
+          "total_count" (len items)
+          "items" items
+          "missing_portable" missing-portable
+          "os_install_cmd" (powerup/os-install-cmd pkg-mgr missing-system-pkgs))))))
+
+(defn _pwr-pad (s n)
+  (let ((out s))
+    (while (< (str/len out) n) (set! out (str out " ")))
+    out))
+
+(defn powerup/print-survey (sv & err-opt)
+  (let ((to-err (and (> (len err-opt) 0) (nth err-opt 0)))
+        (say (fn (s) (if to-err (eprintln s) (println s))))
+        (items (get sv "items"))
+        (pm (get sv "pkg_manager" ""))
+        (oscmd (get sv "os_install_cmd" "")))
+    (say (str "shimu powerup survey — " (get sv "os") "/" (get sv "arch")
+              " (" (get sv "ready_count") "/" (get sv "total_count") " ready"
+              (if (> (str/len pm) 0) (str ", pkg: " pm) "") ")"))
+    (say "")
+    (for (it items)
+      (let ((st (if (get it "ready") "[OK]     " "[missing]"))
+            (tag (if (= (get it "tier") "portable") "zero-sudo" "system   ")))
+        (say (str "  " st " " (_pwr-pad (get it "id") 9) " (" tag ")  "
+                  (if (get it "ready")
+                    (get it "path")
+                    (get it "unlocks"))))))
+    (when (> (len (get sv "missing_portable")) 0)
+      (say "")
+      (say (str "  Zero-sudo portable installs available: " (str/join (get sv "missing_portable") ", ")))
+      (say "    e.g.: shimu -x powerup --install zig"))
+    (when (> (str/len oscmd) 0)
+      (say "")
+      (say "  Optional OS packages (run manually if you want system-wide installs):")
+      (say (str "    " oscmd)))))
+
+(defn powerup/install-portable! (name)
+  (_pwr-load-ext-lib!)
+  (when (not (try (fn? ext/install) (catch _ false)))
+    (error "powerup: ext/lib.shimu unavailable; cannot install portable powerup"))
+  (let ((res (ext/install name)))
+    (if (get res "ok" false)
+      (do (println (str "powerup: installed '" name "' — " (get res "msg" "ready"))) true)
+      (do (eprintln (str "powerup: failed installing '" name "': " (get res "err" "unknown error"))) false))))
+
+(defn powerup/run-interactive ()
+  (let ((sv (powerup/survey)))
+    (powerup/print-survey sv false)
+    (let ((mp (get sv "missing_portable"))
+          (oscmd (get sv "os_install_cmd" ""))
+          (opts (list))
+          (acts (list)))
+      (when (list/contains? mp "zig")
+        (set! opts (push opts "Install Zig 0.13.0 (zero-sudo, SHA-256-pinned -> unlocks C99 + wasm32)"))
+        (set! acts (push acts (list "portable" "zig"))))
+      (when (list/contains? mp "tcc")
+        (set! opts (push opts "Install TCC (zero-sudo, source-bootstrapped instant C compiler)"))
+        (set! acts (push acts (list "portable" "tcc"))))
+      (when (> (str/len oscmd) 0)
+        (set! opts (push opts (str "Run OS package command now (" (get sv "pkg_manager") ", may ask for sudo password)")))
+        (set! acts (push acts (list "os-cmd" oscmd))))
+      (set! opts (push opts "Done (leave system untouched)"))
+      (set! acts (push acts (list "done" "")))
+      (if (= (len opts) 1)
+        (do (println "\nThis machine already has every shimu powerup installed!") 0)
+        (do
+          (println "")
+          (let ((pick (try (tty/select "Power up this machine for shimu?" opts) (catch _ nil)))
+                (chosen nil) (i 0))
+            (while (and (< i (len opts)) (nil? chosen))
+              (when (= (nth opts i) pick) (set! chosen (nth acts i)))
+              (set! i (+ i 1)))
+            (cond
+              ((or (nil? chosen) (= (nth chosen 0) "done")) 0)
+              ((= (nth chosen 0) "portable")
+               (if (powerup/install-portable! (nth chosen 1)) 0 1))
+              ((= (nth chosen 0) "os-cmd")
+               (println (str "Running: " (nth chosen 1)))
+               (let ((sh-cmd (if (= (sys/os) "windows")
+                               (list "cmd.exe" "/c" (nth chosen 1))
+                               (list "/bin/sh" "-c" (nth chosen 1)))))
+                 (get (proc/run sh-cmd (map "inherit" true)) "code" 1)))
+              (else 0))))))))
+
+(defn powerup/main (argv)
+  (let ((survey-only false) (json-out false) (yes false) (rec false) (inst-name "") (i 0) (n (len argv)))
+    (while (< i n)
+      (let ((a (nth argv i)))
+        (cond
+          ((or (= a "--survey") (= a "--dry-run") (= a "survey") (= a "check")) (set! survey-only true) (set! i (+ i 1)))
+          ((= a "--json") (set! json-out true) (set! i (+ i 1)))
+          ((or (= a "--yes") (= a "-y")) (set! yes true) (set! i (+ i 1)))
+          ((= a "--recommended") (set! rec true) (set! i (+ i 1)))
+          ((and (or (= a "--install") (= a "install")) (< (+ i 1) n))
+           (set! inst-name (nth argv (+ i 1))) (set! i (+ i 2)))
+          ((or (= a "--help") (= a "-h") (= a "help"))
+           (println "shimu -x powerup — Optional host powerup survey & zero-sudo toolchain installer")
+           (println "  shimu -x powerup                       Interactive survey & menu")
+           (println "  shimu -x powerup --survey | --dry-run  Read-only survey report")
+           (println "  shimu -x powerup --json                Machine-readable JSON survey")
+           (println "  shimu -x powerup --install <zig|tcc>   Install portable zero-sudo powerup")
+           (println "  shimu -x powerup --recommended --yes   Install recommended missing zero-sudo powerups")
+           (return 0))
+          (else (set! i (+ i 1))))))
+    (cond
+      (json-out (println (json/encode (powerup/survey))) 0)
+      (survey-only (powerup/print-survey (powerup/survey) false) 0)
+      ((> (str/len inst-name) 0) (if (powerup/install-portable! inst-name) 0 1))
+      ((and rec yes)
+       (let ((sv (powerup/survey)) (ok true))
+         (for (it (get sv "items"))
+           (when (and (not (get it "ready")) (= (get it "tier") "portable") (get it "recommended"))
+             (when (not (powerup/install-portable! (get it "id"))) (set! ok false))))
+         (if ok 0 1)))
+      (else (powerup/run-interactive)))))
+
+(when (not (try POWERUP_LIB_ONLY (catch _ false)))
+  (let ((rc (powerup/main (sys/args))))
+    (when (not (= rc 0)) (sys/exit rc))))

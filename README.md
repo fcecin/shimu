@@ -35,7 +35,7 @@ curl -LO https://raw.githubusercontent.com/fcecin/shimu/main/shimu.cmd
   ```bat
   shimu.cmd script.shimu
   ```
-  Double-click `shimu.cmd` (or run `shimu.cmd --web`) to open the offline Browser Studio. On stock Windows without `shimu-native.exe` or `sh.exe` (or when forced via `--win-native`), `shimu.cmd` runs its embedded `.NET` C# subset (~70 core/fs/gfx/proc/hash builtins); for the full 510-builtin language on Windows, compile the C99 twin (`shimu-native.exe`) or use Git Bash/WSL.
+  Double-click `shimu.cmd` (or run `shimu.cmd --web`) to open the offline Browser Studio. On stock Windows without `shimu-native.exe` or `sh.exe` (or when forced via `--win-native`), `shimu.cmd` runs its embedded `.NET` C# subset (~70 core/fs/gfx/proc/hash builtins); for the full language on Windows, compile the C99 twin (`shimu-native.exe`) or use Git Bash/WSL.
 - **Browser (phone, Chromebook, or any environment without local install):**
   Rename `shimu.cmd` to `shimu.html` and open it. Runs offline with a built-in JS `shimu` VM, Ed25519/SHA-256/512, live SVG canvas, and drag-and-drop sandboxed files.
 
@@ -53,7 +53,7 @@ Inside the repo, [`./shimu`](shimu) simply `exec`s `/bin/sh` on `shimu.cmd` so `
 
 ### Dependency boundary
 
-- **Core `shimu.cmd` (`v0.2.0`):** zero-dependency single file (runs on stock POSIX `sh`, stock Windows `.NET`, or any browser; optional C99 native twin via `--install`).
+- **Core `shimu.cmd` (`v0.2.1`):** zero-dependency single file (runs on stock POSIX `sh`, stock Windows `.NET`, or any browser; optional C99 native twin via `--install`).
 - **Optional local web UI & CES ecosystem (`base/lib/`, `apps/`):**
   - `base/lib/websrv/`, `base/lib/webapp/`, `base/lib/wui/`, `base/lib/jsonrpc/`, and `base/lib/proc/` provide local-first loopback browser UIs (declarative zero-HTML `wui` or custom HTML/CSS/JS `webapp` over `/shimu.js` + JSON-RPC 2.0) with detached background process management (`shimu -x ps|open|stop|logs`), compiling `websrv.c` on demand with a local C compiler (`cc`/`gcc`/`clang`).
   - `base/lib/ces/`, `base/lib/lichen/`, and `apps/blog/` add a **no-signup prepaid P2P storage, messaging, wake-on-call Lua compute, MCP, and sandboxed-app layer** over [CES](https://github.com/fcecin/ces) (via `shimu -x ext install cesh`; CMake 3.28+, C++20, Boost 1.83+; early `0.x` source preview). See [**docs/CES.md**](docs/CES.md) for the end-to-end architecture and playbooks.

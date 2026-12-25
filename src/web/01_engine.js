@@ -7,7 +7,7 @@
 (function (root) {
   'use strict';
 
-  const SHIMU_VERSION = '0.2.0';
+  const SHIMU_VERSION = '0.2.1';
   const I64_MASK = (1n << 64n) - 1n;
   const I64_SIGN = 1n << 63n;
   const I64_MIN = -9223372036854775808n;
@@ -1863,7 +1863,24 @@
       return (abs ? '/' : '') + stack.join('/') || (abs ? '/' : '.');
     }
     const sysHome = opts.home ? pathNorm(opts.home) : '/';
+    const hostPorts = Object.assign({}, opts.ports || {});
     defB('sys/runtime', '(sys/runtime) -> "js"', () => mkStr(opts.runtimeName || 'js'));
+    defB('host/call', '(host/call port cmd [arg]) -> val (invoke host-mounted device port; fails closed if unmounted)', (xs) => {
+      if (xs.length < 2 || xs.length > 3) throw new ShimuError('host/call: expected 2..3 args, got ' + xs.length);
+      const port = reqT('host/call', xs[0], 'str').v;
+      const cmd = reqT('host/call', xs[1], 'str').v;
+      const arg = xs.length === 3 ? JSON.parse(valToJson(xs[2])) : null;
+      const fn = Object.prototype.hasOwnProperty.call(hostPorts, port) ? hostPorts[port] : null;
+      if (typeof fn === 'function') {
+        const r = fn(cmd, arg);
+        return jsToVal(r === undefined ? null : r);
+      }
+      if (typeof opts.hostCall === 'function') {
+        const r = opts.hostCall(port, cmd, arg);
+        return jsToVal(r === undefined ? null : r);
+      }
+      throw new ShimuError("host/call: port '" + port + "' is not mounted");
+    });
     defB('sys/args', '(sys/args) -> list', () => mkList(args));
     defB('sys/script-path', '(sys/script-path) -> str|nil', () => scriptStack.length ? mkStr(scriptStack[scriptStack.length - 1]) : NIL);
     defB('sys/script-dir', '(sys/script-dir) -> str|nil', () => scriptStack.length ? mkStr(pathDirname(scriptStack[scriptStack.length - 1])) : NIL);

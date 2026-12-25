@@ -2131,6 +2131,7 @@ static int do_cli_cc_c(int argc, char **argv, int start_i) {
   return 0;
 }
 
+#if !defined(__wasm__)
 int main(int argc, char **argv) {
   init_carrier_dir_c(argc > 0 ? argv[0] : NULL);
 #ifdef SHIMU_HAS_BUNDLED_SCRIPT
@@ -2685,3 +2686,128 @@ int main(int argc, char **argv) {
   printf("\n");
   return 0;
 }
+#else
+/* ==========================================================================
+ * Tier-1 WebAssembly Reactor ABI (shimu.wasm)
+ * Zero-copy linear-memory bridge for browsers, Node.js, and Wasm hosts.
+ * ========================================================================== */
+static StrBuf g_wasm_out;
+static int g_wasm_out_init = 0;
+static int g_wasm_vm_ready = 0;
+
+__attribute__((export_name("shimu_wasm_alloc")))
+void *shimu_wasm_alloc(uz n) {
+  return malloc(n ? n : 1u);
+}
+
+__attribute__((export_name("shimu_wasm_free")))
+void shimu_wasm_free(void *p) {
+  free(p);
+}
+
+__attribute__((export_name("shimu_wasm_init")))
+int shimu_wasm_init(const char *allow_csv, uz allow_len) {
+  if (!g_wasm_out_init) { sb_init(&g_wasm_out); g_wasm_out_init = 1; }
+  if (g_wasm_vm_ready) return 1;
+  init_carrier_dir_c("/shimu");
+  if (allow_csv && allow_len > 0) {
+    char *ac = (char *)malloc(allow_len + 1u);
+    if (!ac) return 0;
+    memcpy(ac, allow_csv, allow_len);
+    ac[allow_len] = '\0';
+    int ok = set_sandbox_allow_c(ac);
+    free(ac);
+    if (!ok) return 0;
+  }
+  vm_init();
+  g_stdout_capture = 1;
+  g_wasm_vm_ready = 1;
+  return 1;
+}
+
+__attribute__((export_name("shimu_wasm_vfs_set")))
+int shimu_wasm_vfs_set(const char *path, uz plen, const u8 *data, uz dlen) {
+  char *ps = (char *)malloc(plen + 1u);
+  if (!ps) return 0;
+  if (plen) memcpy(ps, path, plen);
+  ps[plen] = '\0';
+  int ok = wasm_vfs_set(ps, data, dlen, 0);
+  free(ps);
+  return ok;
+}
+
+__attribute__((export_name("shimu_wasm_vfs_rm")))
+int shimu_wasm_vfs_rm(const char *path, uz plen) {
+  char *ps = (char *)malloc(plen + 1u);
+  if (!ps) return 0;
+  if (plen) memcpy(ps, path, plen);
+  ps[plen] = '\0';
+  int ok = wasm_vfs_rm(ps);
+  free(ps);
+  return ok;
+}
+
+__attribute__((export_name("shimu_wasm_eval")))
+int shimu_wasm_eval(const char *code, uz clen) {
+  if (!g_wasm_vm_ready) shimu_wasm_init(NULL, 0);
+  g_wasm_out.len = 0; g_wasm_out.data[0] = '\0';
+  g_stdout_buf.len = 0; g_stdout_buf.data[0] = '\0';
+  g_err = 0; free(g_err_msg); g_err_msg = NULL; clear_err_trace();
+  g_ctrl = CTRL_NONE; g_ctrl_val = V_NIL;
+
+  char *src = (char *)malloc(clen + 1u);
+  if (!src) { sb_s(&g_wasm_out, "{\"ok\":false,\"error\":\"oom\"}"); return 0; }
+  if (clen) memcpy(src, code, clen);
+  src[clen] = '\0';
+
+  Val *r = eval_program_in(src, g_root_env);
+  free(src);
+
+  if (g_err) {
+    sb_s(&g_wasm_out, "{\"ok\":false,\"error\":");
+    sb_push_json_str(&g_wasm_out, g_err_msg ? g_err_msg : "error", g_err_msg ? strlen(g_err_msg) : 5u);
+    if (g_stdout_buf.len > 0) {
+      sb_s(&g_wasm_out, ",\"stdout\":");
+      sb_push_json_str(&g_wasm_out, g_stdout_buf.data, g_stdout_buf.len);
+    }
+    sb_c(&g_wasm_out, '}');
+    gc_maybe_collect_c();
+    return 0;
+  }
+  char *j = val_to_json(r);
+  if (!j) {
+    /* Top-level defn/fn returns a closure that isn't JSON-encodable: succeed with null */
+    g_err = 0; free(g_err_msg); g_err_msg = NULL; clear_err_trace();
+    sb_s(&g_wasm_out, "{\"ok\":true,\"value\":null");
+  } else {
+    sb_s(&g_wasm_out, "{\"ok\":true,\"value\":");
+    sb_s(&g_wasm_out, j);
+    free(j);
+  }
+  if (g_stdout_buf.len > 0) {
+    sb_s(&g_wasm_out, ",\"stdout\":");
+    sb_push_json_str(&g_wasm_out, g_stdout_buf.data, g_stdout_buf.len);
+  }
+  sb_c(&g_wasm_out, '}');
+  gc_maybe_collect_c();
+  return 1;
+}
+
+__attribute__((export_name("shimu_wasm_out_ptr")))
+const char *shimu_wasm_out_ptr(void) { return g_wasm_out_init ? g_wasm_out.data : ""; }
+
+__attribute__((export_name("shimu_wasm_out_len")))
+uz shimu_wasm_out_len(void) { return g_wasm_out_init ? g_wasm_out.len : 0u; }
+
+__attribute__((export_name("shimu_wasm_fb_ptr")))
+const u8 *shimu_wasm_fb_ptr(void) { return g_wasm_rgba; }
+
+__attribute__((export_name("shimu_wasm_fb_w")))
+int shimu_wasm_fb_w(void) { return g_wasm_fb_w; }
+
+__attribute__((export_name("shimu_wasm_fb_h")))
+int shimu_wasm_fb_h(void) { return g_wasm_fb_h; }
+
+__attribute__((export_name("shimu_wasm_fb_seq")))
+u32 shimu_wasm_fb_seq(void) { return g_wasm_fb_seq; }
+#endif

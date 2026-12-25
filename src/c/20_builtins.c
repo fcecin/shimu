@@ -9,6 +9,12 @@ static char *read_stream_all(FILE *f);
 static char *read_stream_all_env(FILE *f, Env *env);
 static int emit_json_ok(Val *v);
 static void emit_json_err(cstr msg);
+#if defined(__wasm__)
+__attribute__((import_module("shimu"), import_name("call")))
+extern int shimu_host_call(const char *port, uz plen, const char *cmd, uz clen,
+                           const char *arg_json, uz alen,
+                           char **out_ptr_slot, uz *out_len_slot);
+#endif
 
 static int check_argc(cstr name, uz argc, uz min_a, int max_a) {
   if (argc < min_a) { rerr("%s: expected at least %zu args, got %zu", name, min_a, argc); return 0; }
@@ -1120,14 +1126,27 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
   FN("load") {
     REQ_FSR();
     if (g_call_depth >= 150) RERR("recursion depth exceeded (limit: 150)");
+    char *src = NULL;
+#if defined(__wasm__)
+    WasmVfsEntry *ve = wasm_vfs_find(A0S);
+    if (ve) {
+      src = (char *)malloc(ve->len + 1);
+      if (!src) RERR("load: out of memory");
+      if (ve->len) memcpy(src, ve->data, ve->len);
+      src[ve->len] = '\0';
+    } else {
+      RERR("load: cannot read '%s'", A0S);
+    }
+#else
     struct stat st;
     if (stat(A0S, &st) != 0 || S_ISDIR(st.st_mode))
       RERR("load: cannot read '%s'", A0S);
     FILE *f = fopen_eintr_c(A0S, "rb", env);
     if (!f) { if (g_err) return V_NIL; RERR("load: cannot read '%s'", A0S); }
-    char *src = read_stream_all_env(f, env);
+    src = read_stream_all_env(f, env);
     fclose(f);
     if (!src) return V_NIL;
+#endif
     script_path_push_c(A0S);
     g_load_depth++;
     g_call_stack[g_call_depth++] = "load";
@@ -1318,15 +1337,42 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
   }
   if (IS("fs/exists?") || IS("fs/dir?") || IS("fs/file?")) {
     REQ_FSR();
+#if defined(__wasm__)
+    WasmVfsEntry *ve = wasm_vfs_find(A0S);
+    int isd = (!ve) && wasm_vfs_is_dir(A0S);
+    if (name[3] == 'd') return mk_bool(isd);
+    if (name[3] == 'f') return mk_bool(ve != NULL);
+    return mk_bool(ve != NULL || isd);
+#else
     struct stat st;
     if (stat(A0S, &st) != 0) return V_FALSE;
     if (name[3] == 'd') return mk_bool(S_ISDIR(st.st_mode));
     if (name[3] == 'f') return mk_bool(S_ISREG(st.st_mode));
     return V_TRUE;
+#endif
   }
   FN("fs/stat") {
     REQ_FSR();
     Val *m = mkm();
+#if defined(__wasm__)
+    WasmVfsEntry *ve = wasm_vfs_find(A0S);
+    int isd = (!ve) && wasm_vfs_is_dir(A0S);
+    if (!ve && !isd) {
+      mput(m, "exists", V_FALSE);
+      mput(m, "type", V_NIL);
+      mputi(m, "size", 0);
+      mput(m, "mtime", V_NIL); mput(m, "mode", V_NIL);
+      mput(m, "uid", V_NIL); mput(m, "gid", V_NIL); mput(m, "links", V_NIL);
+      return m;
+    }
+    mput(m, "exists", V_TRUE);
+    mputs(m, "type", isd ? "dir" : "file");
+    mput(m, "size", mki(ve ? (i64)ve->len : 0));
+    mputi(m, "mtime", 0);
+    mputi(m, "mode", isd ? 0755 : 0644);
+    mputi(m, "uid", 0); mputi(m, "gid", 0); mputi(m, "links", 1);
+    return m;
+#else
     struct stat st;
     if (stat(A0S, &st) != 0) {
       mput(m, "exists", V_FALSE);
@@ -1353,9 +1399,15 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     mputi(m, "gid", (i64)st.st_gid);
     mputi(m, "links", (i64)st.st_nlink);
     return m;
+#endif
   }
   FN("fs/read") {
     REQ_FSR();
+#if defined(__wasm__)
+    WasmVfsEntry *ve = wasm_vfs_find(A0S);
+    if (!ve) RERR("fs/read: cannot read '%s'", A0S);
+    return mk_str_n((const char *)ve->data, ve->len);
+#else
     struct stat st;
     if (stat(A0S, &st) != 0 || S_ISDIR(st.st_mode))
       RERR("fs/read: cannot read '%s'", A0S);
@@ -1365,16 +1417,23 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     fclose(f);
     if (!s) return V_NIL;
     Val *v = mks(s); free(s); return v;
+#endif
   }
   if (IS("fs/write") || IS("fs/append")) {
     if (!req2_cap(name, "fs-write", args, argc, T_STR, T_STR) || !require_fs_root_c(A0S, 1)) return V_NIL;
     int app = (IS("fs/append"));
+#if defined(__wasm__)
+    if (!wasm_vfs_set(A0S, (const unsigned char *)A1S, A1SL, app))
+      RERR("%s: out of memory writing '%s'", name, A0S);
+    return V_TRUE;
+#else
     FILE *f = fopen(A0S, app ? "ab" : "wb");
     if (!f) RERR("%s: cannot %s '%s'", name, app ? "append" : "write", A0S);
     int ok = (A1SL == 0) || (fwrite(A1S, 1, A1SL, f) == A1SL);
     if (fclose(f) != 0) ok = 0;
     if (!ok) RERR("%s: cannot %s '%s'", name, app ? "append" : "write", A0S);
     return V_TRUE;
+#endif
   }
   FN("fs/mktemp") {
     if (!check_argc(name, argc, 0, 2) || !require_cap("fs-write")) return V_NIL;
@@ -1408,8 +1467,44 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
   }
 
   /* Introspection */
+#if defined(__wasm__)
+  FN("sys/runtime") { CHK_AC(0, 0); return mks("wasm32"); }
+  FN("sys/shell")   { CHK_AC(0, 0); return mks("wasm32-c"); }
+#else
   FN("sys/runtime") { CHK_AC(0, 0); return mks("c"); }
   FN("sys/shell")   { CHK_AC(0, 0); return mks("native-c"); }
+#endif
+  FN("host/call") {
+    CHK_AC(2, 3);
+    EXP_T(0, T_STR);
+    EXP_T(1, T_STR);
+#if defined(__wasm__)
+    char *aj = NULL;
+    if (argc == 3) {
+      aj = val_to_json(args[2]);
+      if (!aj) return V_NIL;
+    } else {
+      aj = xstrdup("null");
+    }
+    char *out_ptr = NULL;
+    uz out_len = 0;
+    int ok = shimu_host_call(A0S, A0SL, A1S, A1SL, aj, strlen(aj), &out_ptr, &out_len);
+    free(aj);
+    if (!ok) {
+      char *emsg = out_ptr ? xstrdup_n(out_ptr, out_len) : xstrdup("host/call: port call failed");
+      free(out_ptr);
+      Val *er = rerr("%s", emsg);
+      free(emsg);
+      return er;
+    }
+    if (!out_ptr || out_len == 0) { free(out_ptr); return V_NIL; }
+    Val *rv = json_parse_str(out_ptr, out_len);
+    free(out_ptr);
+    return rv;
+#else
+    RERR("host/call: port '%s' is not mounted", A0S);
+#endif
+  }
   FN("sys/os")      { CHK_AC(0, 0); return mks(CAP_OS); }
   FN("sys/arch")    { CHK_AC(0, 0); return mks(CAP_ARCH); }
   FN("sys/cwd") {
@@ -1815,6 +1910,32 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
   FN("fs/list") {
     if (!check_argc(name, argc, 1, 1) || !require_cap("fs-read") || !require_cap("fs-rich") || !expect_t(name, args[0], T_STR)) return V_NIL;
     if (!require_fs_root_c(A0S, 1)) return V_NIL;
+#if defined(__wasm__)
+    char norm[PATH_MAX];
+    wasm_vfs_norm(A0S, norm, sizeof(norm));
+    if (!wasm_vfs_is_dir(norm)) RERR("fs/list: not a directory '%s'", A0S);
+    size_t nl = strlen(norm);
+    Val *l = mkl();
+    for (size_t i = 0; i < g_wasm_vfs_len; i++) {
+      const char *ep = g_wasm_vfs[i].path;
+      const char *rest = NULL;
+      if (nl == 1 && norm[0] == '/') {
+        if (ep[0] == '/') rest = ep + 1;
+      } else if (strncmp(ep, norm, nl) == 0 && ep[nl] == '/') {
+        rest = ep + nl + 1;
+      }
+      if (!rest || !*rest) continue;
+      const char *sl = strchr(rest, '/');
+      size_t clen = sl ? (size_t)(sl - rest) : strlen(rest);
+      int dup = 0;
+      FOR(k, LL(l)) {
+        if (LI(l, k)->u.str.len == clen && memcmp(LI(l, k)->u.str.s, rest, clen) == 0) { dup = 1; break; }
+      }
+      if (!dup) lpush(l, mk_str_n(rest, clen));
+    }
+    if (LL(l) > 1) qsort(l->u.list.items, LL(l), sizeof(Val *), cmp_val_str_ptr);
+    return l;
+#else
     DIR *d = opendir(A0S);
     if (!d) {
       if (errno == EACCES || errno == EPERM)
@@ -1830,6 +1951,7 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     closedir(d);
     if (LL(l) > 1) qsort(l->u.list.items, LL(l), sizeof(Val *), cmp_val_str_ptr);
     return l;
+#endif
   }
   FN("fs/mkdir") {
     if (!check_argc(name, argc, 1, 1) || !require_cap("fs-write") || !require_cap("fs-rich") || !expect_t(name, args[0], T_STR)) return V_NIL;
