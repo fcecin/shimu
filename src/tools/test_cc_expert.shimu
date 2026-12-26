@@ -231,5 +231,82 @@
           (try (fs/rm td) (catch _ nil))
           (try (fs/rm cdir) (catch _ nil)))))))
 
+; 9. FTLC recon ranking, self-wrapper guard, version-keyed capability gating & dynamic failure learning
+(let ((ftlc-user "/home/u/.ftlc/bin/ftlc")
+      (ftlc-ext  "/home/u/.shimu/ext/_data/ftlc/bin/ftlc")
+      (ftlc-zig  "/home/u/.shimu/ext/_data/zig/zig/zig")
+      (ftlc-comp (map "path" "/home/u/.ftlc/bin/ftlc" "argv" (list "/home/u/.ftlc/bin/ftlc") "is_ftlc" true "version" "ftlc 0.4.24 (x64-linux)")))
+  (chk "9.1 kind from ftlc basename or banner"
+       (and (= (ccx-kind-from-name "/opt/bin/ftlc" "") "ftlc")
+            (= (ccx-kind-from-name "/usr/bin/cc" "ftlc 0.4.24 (x64-linux)") "ftlc")) true)
+  (let ((r-gcc-ftlc (mk-recon (map "os" "linux"
+                                   "which" (map "gcc" "/usr/bin/gcc" "ftlc" "/usr/bin/ftlc")
+                                   "runs"  (map "/usr/bin/gcc --version" (map "code" 0 "out" "gcc (Ubuntu 13.3.0) 13.3.0\n" "err" "")
+                                                "/usr/bin/ftlc --version" (map "code" 0 "out" "ftlc 0.4.24 (x64-linux)\n" "err" "")))))
+        (r-cc-is-ftlc (mk-recon (map "os" "linux"
+                                     "which" (map "cc" "/usr/bin/cc" "gcc" "/usr/bin/gcc")
+                                     "runs"  (map "/usr/bin/cc --version" (map "code" 0 "out" "ftlc 0.4.24 (x64-linux)\n" "err" "")
+                                                  "/usr/bin/gcc --version" (map "code" 0 "out" "gcc (Ubuntu 13.3.0) 13.3.0\n" "err" "")))))
+        (r-zig-ftlc (mk-recon (map "os" "linux"
+                                   "files" (map ftlc-zig true ftlc-ext true)
+                                   "runs"  (map (str ftlc-zig " version") (map "code" 0 "out" "0.13.0\n" "err" "")
+                                                (str ftlc-ext " --version") (map "code" 0 "out" "ftlc 0.4.24 (x64-linux)\n" "err" "")))))
+        (r-bare-ftlc (mk-recon (map "os" "linux"
+                                    "files" (map ftlc-ext true)
+                                    "runs"  (map (str ftlc-ext " --version") (map "code" 0 "out" "ftlc 0.4.24 (x64-linux)\n" "err" "")))))
+        (r-explicit (mk-recon (map "os" "linux"
+                                   "compiler" "ftlc"
+                                   "which" (map "gcc" "/usr/bin/gcc")
+                                   "files" (map ftlc-ext true)
+                                   "runs"  (map "/usr/bin/gcc --version" (map "code" 0 "out" "gcc (Ubuntu 13.3.0) 13.3.0\n" "err" "")
+                                                (str ftlc-ext " --version") (map "code" 0 "out" "ftlc 0.4.24 (x64-linux)\n" "err" "")))))
+        (r-self (mk-recon (map "os" "linux"
+                               "compiler" "shimu-ftlc"
+                               "which" (map "shimu-ftlc" "/home/u/.local/bin/shimu-ftlc")
+                               "runs"  (map "/home/u/.local/bin/shimu-ftlc --version" (map "code" 0 "out" "shimu-ftlc: not installed\n" "err" ""))))))
+    (chk "9.2 gcc stays best when ftlc also on PATH" (get (get r-gcc-ftlc "best") "path") "/usr/bin/gcc")
+    (chk "9.3 ftlc exposed separately as fastpath on recon" (get (get r-gcc-ftlc "ftlc") "path") "/usr/bin/ftlc")
+    (chk "9.4 FTLC installed as cc is capped below gcc" (get (get r-cc-is-ftlc "best") "path") "/usr/bin/gcc")
+    (chk "9.5 ext-zig beats ext-ftlc as best" (get (get r-zig-ftlc "best") "source") "ext-zig")
+    (chk "9.6 bare box with only ext-ftlc is ready" (and (get r-bare-ftlc "ready") (= (get (get r-bare-ftlc "best") "source") "ext-ftlc")) true)
+    (chk "9.7 explicit --compiler ftlc resolves ext-ftlc even when gcc on PATH" (get (get r-explicit "best") "path") ftlc-ext)
+    (chk "9.8 shimu-ftlc wrapper rejected (no fork bomb)" (get r-self "ready") false))
+  (let ((av (ccx-build-argv ftlc-comp (list "a.c") "a.out"
+                            (map "_os" "linux" "flags" (list "-fPIC" "-Wall") "libs" (list "m" "pthread" "stdc++")) nil))
+        (sh-err (try (do (ccx-build-argv ftlc-comp (list "a.c") "a.so" (map "_os" "linux" "shared" true) nil) "") (catch e (to-str e))))
+        (lib-err (try (do (ccx-build-argv ftlc-comp (list "a.c") "a.out" (map "_os" "linux" "libs" (list "m" "ssl")) nil) "") (catch e (to-str e))))
+        (future-caps (assoc (ccx-ftlc-default-caps "ftlc 0.9.0") "shared" true "external_libs" true))
+        (av-future (ccx-build-argv ftlc-comp (list "a.c") "a.so" (map "_os" "linux" "shared" true "libs" (list "ssl") "_ftlc_caps" future-caps) nil)))
+    (chk "9.9 ftlc argv strips -fPIC and accepts built-in libs"
+         (and (list/contains? av "-Wall") (not (list/contains? av "-fPIC")) (not (list/contains? av "-lm"))) true)
+    (chk "9.10 ftlc shared fails closed under 0.4.24 caps" (str/contains? sh-err "static executables only") true)
+    (chk "9.11 ftlc external lib fails closed under 0.4.24 caps" (str/contains? lib-err "external prebuilt library 'ssl'") true)
+    (chk "9.12 future ftlc caps unlock -shared and -lssl automatically"
+         (and (list/contains? av-future "-shared") (list/contains? av-future "-lssl")) true))
+  ; Dynamic failure extraction & version-keyed eligibility
+  (let ((rej (ccx-ftlc-extract-rejections
+               "ftlc: error: FTLC does not support '-fsanitize=address'\n-lcrypto: FTLC does not link prebuilt libraries"
+               (list "-Wall" "-fsanitize=address") (list "m" "crypto"))))
+    (chk "9.13 extract-rejections learns unsupported flag" (get rej "flags") (list "-fsanitize=address"))
+    (chk "9.14 extract-rejections learns unsupported lib" (get rej "libs") (list "crypto")))
+  ; Silent runtime-trap exemption (dlopen / getaddrinfo) gated on empirical caps
+  (let ((td (fs/mktemp "shimu_ftlc_elig_" true)))
+    (try
+      (let ((f-clean (path/join td "clean.c"))
+            (f-dl    (path/join td "dl.c"))
+            (f-dns   (path/join td "dns.c"))
+            (caps0   (ccx-ftlc-default-caps "ftlc 0.4.24"))
+            (caps1   (assoc (assoc caps0 "dlopen_live" true) "dns_live" true)))
+        (fs/write f-clean "#include <stdio.h>\nint main(void){ puts(\"ok\"); return 0; }\n")
+        (fs/write f-dl "#include <dlfcn.h>\nint main(void){ return dlopen(0, 1) != 0; }\n")
+        (fs/write f-dns "#include <netdb.h>\nint main(void){ return getaddrinfo(\"example.com\", 0, 0, 0); }\n")
+        (chk "9.15 clean C file is auto-FTLC eligible" (ccx-ftlc-eligible? (list f-clean) (map) caps0) true)
+        (chk "9.16 dlopen( file auto-exempted when dlopen_live=false" (ccx-ftlc-eligible? (list f-dl) (map) caps0) false)
+        (chk "9.17 getaddrinfo( file auto-exempted when dns_live=false" (ccx-ftlc-eligible? (list f-dns) (map) caps0) false)
+        (chk "9.18 both become eligible automatically once future FTLC caps flip true"
+             (and (ccx-ftlc-eligible? (list f-dl) (map) caps1)
+                  (ccx-ftlc-eligible? (list f-dns) (map) caps1)) true))
+      (finally (try (fs/rm td) (catch _ nil))))))
+
 (println (str "src/tools/test_cc_expert.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
 (if (> FAIL 0) (sys/exit 1) (sys/exit 0))

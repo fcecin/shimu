@@ -1,0 +1,142 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/compilers/ftlc/test_ftlc.shimu — Offline & Conditional Live FTLC Tests
+; ============================================================================
+
+(def _T_ROOT (sys/home))
+(load (path/join _T_ROOT "ext" "lib.shimu"))
+(load (path/join _T_ROOT "ext" "compilers" "ftlc" "ext.shimu"))
+
+(def T_PASS 0)
+(def T_FAIL 0)
+(def T_DIR (fs/mktemp "shimu_ftlc_test_" true))
+
+(defn t-check (label pass)
+  (if pass
+    (set! T_PASS (+ T_PASS 1))
+    (do (set! T_FAIL (+ T_FAIL 1))
+        (eprintln (str "FAIL [" label "]")))))
+
+(defn t-eq (label got want)
+  (let ((g (json/encode got)) (w (json/encode want)))
+    (if (= g w)
+      (set! T_PASS (+ T_PASS 1))
+      (do (set! T_FAIL (+ T_FAIL 1))
+          (eprintln (str "FAIL [" label "]: got=" g " want=" w))))))
+
+(defn t-rejects (label thunk needle)
+  (let ((msg (try (do (thunk) nil) (catch e (to-str e)))))
+    (if (and (str? msg) (str/contains? msg needle))
+      (set! T_PASS (+ T_PASS 1))
+      (do (set! T_FAIL (+ T_FAIL 1))
+          (eprintln (str "FAIL [" label "]: expected error containing '" needle "', got=" (repr msg)))))))
+
+(try
+  (do
+    ; 1. Pinned 0.4.24 release checksums & platform matrix
+    (t-eq "linux/x86_64 asset" (get (ftlc-asset "linux" "x86_64") "file") "ftlc-x64-linux")
+    (t-eq "linux/x86_64 sha256" (get (ftlc-asset "linux" "x86_64") "sha256")
+          "7244508f1d3121e284c6c90a952976ba20c1e3168bf7337dc977af154bb9aa7c")
+    (t-eq "linux/aarch64 asset" (get (ftlc-asset "linux" "aarch64") "file") "ftlc-a64-linux")
+    (t-eq "macos/arm64 asset" (get (ftlc-asset "macos" "arm64") "file") "ftlc-a64-macos")
+    (t-check "unsupported macOS x86_64 returns nil" (nil? (ftlc-asset "macos" "x86_64")))
+    (t-check "unsupported Windows returns nil" (nil? (ftlc-asset "windows" "x86_64")))
+
+    ; 2. Semver & checksums.txt parser for 24h auto-upgrade
+    (t-check "valid semver 0.4.24" (ftlc-valid-semver? "0.4.24"))
+    (t-check "invalid semver with newline rejected" (not (ftlc-valid-semver? "0.4.24\necho pwn")))
+    (t-check "invalid semver path traversal rejected" (not (ftlc-valid-semver? "../evil")))
+    (let ((cs (str "7244508f1d3121e284c6c90a952976ba20c1e3168bf7337dc977af154bb9aa7c  ftlc-x64-linux\n"
+                   "c91b2f2d789e79cff9bae140614f37d9e2641e571e46a59a38cf5e75c5c6ee5b  ftlc-a64-linux\n")))
+      (t-eq "parse checksums finds x64-linux"
+            (ftlc-parse-checksums cs "ftlc-x64-linux")
+            "7244508f1d3121e284c6c90a952976ba20c1e3168bf7337dc977af154bb9aa7c")
+      (t-eq "parse checksums rejects missing file"
+            (ftlc-parse-checksums cs "ftlc-win.exe") ""))
+
+    ; 3. Pure build-argv & fail-closed limitation guards
+    (t-eq "minimal build-argv" (ftlc/build-argv "ftlc" "a.c" "a" nil) (list "ftlc" "a.c" "-o" "a"))
+    (t-eq "full AI/C23 options"
+          (ftlc/build-argv "ftlc" (list "a.c" "b.c") "app"
+            (map "std" "c23" "opt" 2 "march" "x86-64"
+                 "include_dirs" (list "inc")
+                 "defines" (map "A" 1 "FLAG" true)
+                 "flags" (list "-Wall" "-fPIC" "-fpic")
+                 "libs" (list "m" "-lpthread" "stdc++")
+                 "diagnostics_format" "json" "facts" "f.json" "cache" true "jobs" 4
+                 "fix" false "fix_dry_run" true "diff_opt" true))
+          (list "ftlc" "-std=c23" "-O2" "-march=x86-64" "-Iinc" "-DA=1" "-DFLAG" "-Wall"
+                "--diagnostics-format=json" "--facts=f.json" "--cache" "-j" "4" "--fix-dry-run" "--diff-opt"
+                "a.c" "b.c" "-lm" "-lpthread" "-lstdc++" "-o" "app"))
+    (t-rejects "rejects shared:true" (fn () (ftlc/build-argv "ftlc" "a.c" "a.so" (map "shared" true))) "shared libraries")
+    (t-rejects "rejects -shared in flags" (fn () (ftlc/build-argv "ftlc" "a.c" "a.so" (map "flags" (list "-shared")))) "shared libraries")
+    (t-rejects "rejects -lssl" (fn () (ftlc/build-argv "ftlc" "a.c" "a" (map "libs" (list "m" "ssl")))) "'ssl'")
+    (t-rejects "rejects -lcrypto in flags" (fn () (ftlc/build-argv "ftlc" "a.c" "a" (map "flags" (list "-lcrypto")))) "'crypto'")
+
+    ; 4. JSON diagnostics parser
+    (let ((ds (ftlc/parse-diagnostics
+                (str "plain noise\n"
+                     "{\"severity\":\"error\",\"message\":\"undeclared\"}\n"
+                     "{broken\n"
+                     "[1,2]\n"
+                     "  {\"severity\":\"warning\",\"file\":\"x.c\"}  \n"))))
+      (t-eq "parse-diagnostics keeps only JSON objects" (len ds) 2)
+      (t-eq "diag 0 message" (get (nth ds 0) "message") "undeclared")
+      (t-eq "diag 1 file" (get (nth ds 1) "file") "x.c"))
+
+    ; 5. Self-wrapper guard
+    (let ((w1 (path/join T_DIR "shimu-ftlc"))
+          (w2 (path/join T_DIR "fake_ftlc"))
+          (w3 (path/join T_DIR "real_like")))
+      (fs/write w1 "#!/bin/sh\necho hi\n")
+      (fs/write w2 "#!/bin/sh\n# shimu-ftlc — launcher\nexec /bin/sh shimu.cmd -x ftlc\n")
+      (fs/write w3 "#!/bin/sh\necho 'ftlc 0.4.24 (x64-linux)'\n")
+      (t-check "self-wrapper rejects shimu-ftlc by name" (ftlc-self-wrapper? w1))
+      (t-check "self-wrapper rejects renamed shimu-ftlc by header" (ftlc-self-wrapper? w2))
+      (t-check "self-wrapper allows non-shimu binary" (not (ftlc-self-wrapper? w3))))
+
+    ; 6. Offline SHA-256 mismatch rejection via explicit ctx src_bin (zero env vars)
+    (let ((data (path/join T_DIR "inst_data"))
+          (fake (path/join T_DIR "bad_ftlc")))
+      (fs/write fake "not-a-valid-ftlc-binary\n")
+      (let ((r (ftlc-install-impl (map "data_dir" data "src_bin" fake))))
+        (t-eq "bad src_bin fails closed" (get r "ok" true) false)
+        (when (not (nil? (ftlc-asset (sys/os) (sys/arch))))
+          (t-check "error reports SHA-256 mismatch" (str/contains? (get r "err" "") "SHA-256 mismatch"))
+          (t-check "no binary left installed" (not (fs/exists? (ftlc-local-bin data)))))))
+
+    ; 7. Recursive local include collector (with cycle protection)
+    (let ((incd (path/join T_DIR "inc"))
+          (ah   (path/join T_DIR "a.h"))
+          (bh   (path/join T_DIR "inc" "b.h"))
+          (mc   (path/join T_DIR "main.c")))
+      (fs/mkdir incd)
+      (fs/write ah "#include \"b.h\"\n")
+      (fs/write bh "#include \"../a.h\"\n")
+      (fs/write mc "#include <stdio.h>\n#include \"a.h\"\nint main(void){return 0;}\n")
+      (let ((deps (ftlc-collect-includes (list mc) (list incd))))
+        (t-eq "collects main.c + a.h + b.h without looping" (len deps) 3)))
+
+    ; 8. Live tests when FTLC is installed on host
+    (set! FTLC_INFO nil)
+    (let ((info (ftlc/info)))
+      (when (get info "ready" false)
+        (let ((c23 (path/join T_DIR "live.c"))
+              (cpp (path/join T_DIR "live.cpp"))
+              (bad (path/join T_DIR "bad.c"))
+              (outb (path/join T_DIR "live_app")))
+          (fs/write c23 "#include <stdio.h>\nint main(void){ constexpr int v = 42; printf(\"C23_%d\\n\", v); return 0; }\n")
+          (fs/write cpp "#include <cstdio>\n#include <vector>\nint main(){ std::vector<int> v{10,32}; std::printf(\"CPP23_%d\\n\", v[0]+v[1]); return 0; }\n")
+          (fs/write bad "int f(void){ return undeclared_sym; }\n")
+          (t-eq "live C23 compile+run" (str/trim (get (ftlc/run c23 (list) (map "std" "c23")) "out" "")) "C23_42")
+          (t-eq "live C++23 compile+run" (str/trim (get (ftlc/run cpp (list) (map "std" "c++23")) "out" "")) "CPP23_42")
+          (t-eq "live compile returns out path" (ftlc/compile c23 outb (map "std" "c23")) outb)
+          (t-eq "live compiled binary runs" (str/trim (get (proc/run (list outb)) "out" "")) "C23_42")
+          (let ((chk-bad (ftlc/check bad (map))))
+            (t-eq "live check detects error" (get chk-bad "ok") false)
+            (t-check "live check parses JSON diagnostics" (> (len (get chk-bad "diagnostics")) 0)))))))
+  (finally
+    (try (fs/rm T_DIR) (catch _ nil))))
+
+(println (str "ext/compilers/ftlc/test_ftlc.shimu: PASSED=" T_PASS " FAILED=" T_FAIL))
+(when (> T_FAIL 0) (sys/exit 1))

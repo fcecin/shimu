@@ -49,7 +49,7 @@
         (set! i (+ i 1)))
       (let ((expected (list
                         "compilers/cc" "compilers/cxx" "compilers/rust" "compilers/go"
-                        "compilers/zig" "compilers/tcc" "compilers/fpc" "compilers/nasm"
+                        "compilers/zig" "compilers/tcc" "compilers/ftlc" "compilers/fpc" "compilers/nasm"
                         "lang/python" "lang/node" "lang/ruby" "lang/perl" "lang/lua"
                         "libs/tvision" "libs/sqlite" "libs/raylib" "libs/sdl-bgi"
                         "ai/claude" "ai/codex" "ai/agy" "ai/ces"
@@ -146,7 +146,15 @@
               (catch e (ext/close svc) (error e)))
             (ext/close svc)))))
 
-    ; 5. compilers/rust & compilers/go (when installed)
+    ; 5. compilers/ftlc, compilers/rust & compilers/go (when installed)
+    (when (get (ext/check "compilers/ftlc") "ready" false)
+      (let ((fc (path/join TEST_SRC_DIR "hi_ftlc.c"))
+            (fp (path/join TEST_SRC_DIR "hi_ftlc.cpp")))
+        (fs/write fc "#include <stdio.h>\nint main(void){ constexpr int x = 42; printf(\"EXT_FTLC_C_%d\\n\", x); return 0; }\n")
+        (fs/write fp "#include <cstdio>\nint main(){ std::puts(\"EXT_FTLC_CXX_OK\"); return 0; }\n")
+        (check "compilers/ftlc compiled & ran C23" (str/trim (get (ext/invoke "ftlc" "run" fc (list) (map "std" "c23")) "out" "")) "EXT_FTLC_C_42")
+        (check "compilers/ftlc compiled & ran C++23" (str/trim (get (ext/invoke "ftlc" "run" fp (list) (map "std" "c++23")) "out" "")) "EXT_FTLC_CXX_OK")))
+
     (when (get (ext/check "compilers/rust") "ready" false)
       (let ((rs (path/join TEST_SRC_DIR "hi.rs")))
         (fs/write rs "fn main(){ println!(\"EXT_RUST_OK\"); }\n")

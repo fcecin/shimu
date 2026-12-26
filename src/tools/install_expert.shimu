@@ -356,6 +356,9 @@
         (ext-zig-1 (if (> (str/len home) 0) (str home "/.shimu/ext/_data/zig/zig/zig" exe) ""))
         (ext-zig-2 (if (> (str/len home) 0) (str home "/.local/share/shimu/ext/_data/zig/zig/zig" exe) ""))
         (ext-tcc-1 (if (> (str/len home) 0) (str home "/.shimu/ext/_data/tcc/bin/tcc" exe) ""))
+        (ext-ftlc-1 (if (> (str/len home) 0) (str home "/.shimu/ext/_data/ftlc/bin/ftlc" exe) ""))
+        (ext-ftlc-2 (if (> (str/len home) 0) (str home "/.local/share/shimu/ext/_data/ftlc/bin/ftlc" exe) ""))
+        (usr-ftlc-1 (if (> (str/len home) 0) (str home "/.ftlc/bin/ftlc" exe) ""))
         (has-cmd (fn (cs)
                    (let ((hit false))
                      (for (c cs)
@@ -366,6 +369,10 @@
         (has-zig (or (has-cmd (list "zig"))
                      (and (> (str/len ext-zig-1) 0) (f-file? ext-zig-1))
                      (and (> (str/len ext-zig-2) 0) (f-file? ext-zig-2))))
+        (has-ftlc (or (has-cmd (list "ftlc"))
+                      (and (> (str/len ext-ftlc-1) 0) (f-file? ext-ftlc-1))
+                      (and (> (str/len ext-ftlc-2) 0) (f-file? ext-ftlc-2))
+                      (and (> (str/len usr-ftlc-1) 0) (f-file? usr-ftlc-1))))
         (has-cc  (or (has-cmd (list "gcc" "clang" "cc")) has-zig
                      (and (> (str/len ext-tcc-1) 0) (f-file? ext-tcc-1))))
         (has-git  (has-cmd (list "git")))
@@ -385,7 +392,7 @@
         (set! ready (push ready (nth pair 0)))
         (set! missing (push missing (nth pair 0)))))
     (map "ready" ready "missing" missing
-         "has_cc" has-cc "has_zig" has-zig "has_git" has-git "has_curl" has-curl
+         "has_cc" has-cc "has_zig" has-zig "has_ftlc" has-ftlc "has_git" has-git "has_curl" has-curl
          "pkg_manager" pkg-mgr)))
 
 (defn inst/recon (& opts-opt)
@@ -523,6 +530,7 @@
                          "is_symlink" (or (f-sym? b-sh) (f-sym? b-cmd))
                          "has_native" (or (f-file? (str d "/shimu-native")) (f-file? (str d "/shimu-native.exe")))
                          "has_cc" (f-file? (str d "/shimu-cc"))
+                         "has_ftlc" (f-file? (str d "/shimu-ftlc"))
                          "has_run" (f-file? (str d "/shimu-run"))
                          "has_ces" (f-file? (str d "/shimu-ces"))
                          "distro_dir" dd
@@ -1010,7 +1018,7 @@
 
 (defn inst/remove-stale-copy (entry)
   (let ((d (get entry "dir")) (removed (list)))
-    (for (nm (list "shimu" "shimu.cmd" "shimu-native" "shimu-native.id" "shimu-native.exe" "shimu-cc" "shimu-run" "shimu-ces" "shimu-ces.cmd"))
+    (for (nm (list "shimu" "shimu.cmd" "shimu-native" "shimu-native.id" "shimu-native.exe" "shimu-cc" "shimu-ftlc" "shimu-run" "shimu-ces" "shimu-ces.cmd"))
       (let ((fp (path/join d nm)))
         (when (or (fs/file? fp) (fs/symlink? fp))
           (try (do (fs/rm fp) (set! removed (push removed fp))) (catch _ nil)))))

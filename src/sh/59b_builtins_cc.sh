@@ -3276,7 +3276,7 @@ cc_wants_expert_sh() {
     --stage0) _cwe_s0=1; shift ;;
     --run) _cwe_run=1; shift ;;
     --diagnose|--info) _cwe_diag=1; shift ;;
-    --c99|--host|--cache=*|--cache-dir=*|--compiler=*|--fallback-lib=*|-c|-shared|-I?*|-L?*|-l?*)
+    --c99|--host|--ftlc|--no-ftlc|--cache=*|--cache-dir=*|--compiler=*|--fallback-lib=*|-c|-shared|-I?*|-L?*|-l?*)
       _cwe_exp=1; shift ;;
     --cache|--cache-dir|--compiler|--fallback-lib|-I|-L|-l)
       _cwe_exp=1; shift; [ $# -gt 0 ] && shift ;;
@@ -3359,6 +3359,7 @@ do_cli_cc_sh() {
         "  --diagnose          Run C99 compiler expert recon and print findings" \
         "  --info              Print JSON compiler expert report (host + ext + Stage-0)" \
         "  --c99 / --host      Force full C99 compiler expert path (auto for #include/-I/-L/-l)" \
+        "  --ftlc / --no-ftlc  Force FTLC fast static compiler, or disable auto-FTLC fast path" \
         "  --stage0            Force built-in zero-GCC Stage-0 C0 compiler" \
         "  --cache <name>      Content-hashed C99 build cache (prints binary path)" \
         "  --compiler <bin>    Explicit C99 compiler override" \

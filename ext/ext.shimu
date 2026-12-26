@@ -90,7 +90,7 @@
   (println "  shimu -x ext add <dir|git-url[#subdir]> [name] [--subdir <path>] [--ref <ref>]")
   (println "  shimu -x ext remove <name>            Remove a user-installed extension")
   (println "  shimu -x ext run <name> [args...]     Run an extension's CLI entrypoint")
-  (println "  shimu -x ext powerup [--survey|--install <zig|tcc>]  Survey/install host powerups")
+  (println "  shimu -x ext powerup [--survey|--install <zig|tcc|ftlc>]  Survey/install host powerups")
   (println "")
   (println (str "Extension home: " (let ((h (ext/home))) (if (= h "") "(unset)" h)) " (override via SHIMU_EXT_HOME)")))
 

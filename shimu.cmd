@@ -10,8 +10,8 @@ exit /b %ERRORLEVEL%
 <!-- '
 # __SHIMU_SH_START__
 # NOTE: Amalgamated by ./build.sh from src/{sh,c,c0,win,web}/ — edit src/ instead.
-# SHIMU_CKSUM=2517935604-3394909
-# SHIMU_SHA256=14c747efee7183ae8f28deb4ad2a3a1f87ddc10483f3774764e26a9448566254
+# SHIMU_CKSUM=1757530733-3445474
+# SHIMU_SHA256=a2d1a2dd299a379160b14b260e83b58353c80de3fb37dac8b873a15443b9b6f5
 # ============================================================================
 # shimu - Portable AI-Native Scripting Language Interpreter
 #
@@ -85,12 +85,12 @@ if [ "$_shimu_f" -eq 0 ]; then
     _shimu_ok=1
     if [ -r "${_shimu_nb}.id" ]; then
       IFS= read -r _shimu_id < "${_shimu_nb}.id" || _shimu_id=""
-      if [ "$_shimu_id" != "619158259-3230769" ]; then
+      if [ "$_shimu_id" != "1609525610-3255596" ]; then
         _shimu_ok=0
       fi
     else
       _shimu_id=$("$_shimu_nb" --build-id 2>/dev/null || true)
-      if [ "$_shimu_id" != "619158259-3230769" ]; then
+      if [ "$_shimu_id" != "1609525610-3255596" ]; then
         _shimu_ok=0
       fi
     fi
@@ -115,7 +115,7 @@ if [ "$_shimu_f" -eq 0 ]; then
       if [ -t 0 ] && [ -t 2 ]; then
         printf 'shimu: stale native binary (build-id mismatch)\n' >&2
         printf '  binary: %s (id: %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" >&2
-        printf '  script: %s (id: %s)\n\n' "$0" "619158259-3230769" >&2
+        printf '  script: %s (id: %s)\n\n' "$0" "1609525610-3255596" >&2
         printf '  [1] Recompile native binary now (recommended)\n' >&2
         printf '  [2] Remove stale binary & run POSIX sh\n' >&2
         printf '  [3] Run POSIX sh once (keep stale binary)\n' >&2
@@ -133,7 +133,7 @@ if [ "$_shimu_f" -eq 0 ]; then
             _shimu_self=$0
             [ -r "$_shimu_self" ] || _shimu_self=$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")
             if /bin/sh "$_shimu_self" --pure-sh -e '(let ((r (self/install (nth (sys/args) 0)))) (if (and (get r "ok") (get r "verified")) (sys/exit 0) (sys/exit 1)))' -- "$_shimu_nb" >/dev/null; then
-              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "619158259-3230769" >&2
+              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "1609525610-3255596" >&2
               exit 0
             else
               printf 'shimu: recompile failed. Check C compiler/permissions, or re-run with --pure-sh.\n' >&2
@@ -166,7 +166,7 @@ if [ "$_shimu_f" -eq 0 ]; then
           esac
         done
       else
-        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "619158259-3230769" >&2
+        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "1609525610-3255596" >&2
         printf 'shimu: refusing silent POSIX sh fallback. Recompile with: shimu --install --yes (or pass --pure-sh / remove stale binary).\n' >&2
         exit 2
       fi
@@ -312,7 +312,7 @@ unset _shimu_f _shimu_sk _shimu_a _shimu_nb _shimu_d _shimu_w _shimu_ok _shimu_i
       _shimu_nl _shimu_el _shimu_en _shimu_ev _shimu_set _shimu_rhs _shimu_q _shimu_r
 
 SHIMU_VERSION="0.2.1"
-SHIMU_BUILD_ID="619158259-3230769"
+SHIMU_BUILD_ID="1609525610-3255596"
 SHIMU_SCRIPT_PATH=$0
 case $0 in
 */*) _shimu_cd0=${0%/*}; [ -z "$_shimu_cd0" ] && _shimu_cd0="/" ;;
@@ -13726,6 +13726,49 @@ install_script_to() {
       rm -f -- "$_is_cctmp" 2>/dev/null || true
     fi
   fi
+  # Also write the FTLC launcher (`shimu-ftlc` -> direct exec of installed FTLC binary, else `shimu.cmd -x ftlc`)
+  _is_fl="${_is_dir%/}/shimu-ftlc"
+  _is_fltmp="${_is_fl}.tmp.$$"
+  req_fsr "$_is_fltmp" 0 || return 1
+  req_fsr "$_is_fltmp" 1 || return 1
+  if [ ! -e "$_is_fltmp" ] && [ ! -L "$_is_fltmp" ]; then
+    if (set -C; printf '%s\n' \
+      '#!/bin/sh' \
+      '# shimu-ftlc — zero-overhead launcher for FTLC C23/C++23 static compiler' \
+      'case ${1:-} in' \
+      '  --shimu-info|--shimu-install|--shimu-upgrade|--shimu-probe) ;;' \
+      '  *)' \
+      '    _e=${SHIMU_EXT_HOME:-${HOME:+$HOME/.shimu/ext}}' \
+      '    _s=${HOME:+$HOME/.local/share/shimu/ext}' \
+      '    for _b in "${_e:+$_e/_data/ftlc/bin/ftlc}" "${_s:+$_s/_data/ftlc/bin/ftlc}" "${HOME:+$HOME/.ftlc/bin/ftlc}"; do' \
+      '      if [ -f "$_b" ] && [ -x "$_b" ]; then exec "$_b" "$@"; fi' \
+      '    done' \
+      '    # PATH: skip any ftlc that is this launcher under another name (symlink or copy)' \
+      '    _i=$IFS; IFS=:; set -f' \
+      '    for _b in ${PATH:-}; do' \
+      '      _b=${_b:-.}/ftlc' \
+      '      if [ -f "$_b" ] && [ -x "$_b" ]; then' \
+      '        _m=; { read -r _m; read -r _m; } 2>/dev/null <"$_b" || :' \
+      '        case $_m in "# shimu-ftlc "*) ;; *) exec "$_b" "$@" ;; esac' \
+      '      fi' \
+      '    done' \
+      '    IFS=$_i; set +f ;;' \
+      'esac' \
+      '_p=$0' \
+      'case $_p in */*) ;; *) _p=./$_p ;; esac' \
+      'if [ -L "$_p" ] && command -v readlink >/dev/null 2>&1; then' \
+      '  _t=$(readlink "$_p" 2>/dev/null || true)' \
+      '  case $_t in /*) _p=$_t ;; ?*) _p="${_p%/*}/$_t" ;; esac' \
+      'fi' \
+      '_d=${_p%/*}' \
+      'exec /bin/sh "$_d/shimu.cmd" -x ftlc "$@"' > "$_is_fltmp") 2>/dev/null; then
+      case $_is_fltmp in -*) _is_cp="./$_is_fltmp" ;; *) _is_cp=$_is_fltmp ;; esac
+      chmod +x "$_is_cp" 2>/dev/null || true
+      mv -- "$_is_fltmp" "$_is_fl" 2>/dev/null || rm -f -- "$_is_fltmp" 2>/dev/null || true
+    else
+      rm -f -- "$_is_fltmp" 2>/dev/null || true
+    fi
+  fi
   RET=$_is_dest
   return 0
 }
@@ -13943,7 +13986,7 @@ clean_stale_dir_sh() {
   req_fsr "$_cs_d" 1 || return 1
   _cs_dp=$_cs_d; case $_cs_dp in -*) _cs_dp="./$_cs_dp" ;; esac
   _cs_n=0
-  for _cs_nm in shimu shimu.cmd shimu-native shimu-native.id shimu-native.exe shimu-cc shimu-run shimu-ces; do
+  for _cs_nm in shimu shimu.cmd shimu-native shimu-native.id shimu-native.exe shimu-cc shimu-ftlc shimu-run shimu-ces; do
     _cs_fp="${_cs_dp}/${_cs_nm}"
     if [ -f "$_cs_fp" ] || [ -L "$_cs_fp" ]; then
       if rm -f -- "$_cs_fp" 2>/dev/null; then
@@ -14263,6 +14306,7 @@ do_cli_install() {
   mk_bool 1; mput "$_ci_m" "ok" "$RET"
   mputs "$_ci_m" "script" "$_ci_script"
   mputs "$_ci_m" "cc_shim" "${_ci_dir%/}/shimu-cc"
+  mputs "$_ci_m" "ftlc_shim" "${_ci_dir%/}/shimu-ftlc"
   if [ -n "$_ci_native" ]; then
     mputs "$_ci_m" "native" "$_ci_native"
     mputs "$_ci_m" "compiler" "$_ci_cc"
@@ -31801,7 +31845,7 @@ cc_wants_expert_sh() {
     --stage0) _cwe_s0=1; shift ;;
     --run) _cwe_run=1; shift ;;
     --diagnose|--info) _cwe_diag=1; shift ;;
-    --c99|--host|--cache=*|--cache-dir=*|--compiler=*|--fallback-lib=*|-c|-shared|-I?*|-L?*|-l?*)
+    --c99|--host|--ftlc|--no-ftlc|--cache=*|--cache-dir=*|--compiler=*|--fallback-lib=*|-c|-shared|-I?*|-L?*|-l?*)
       _cwe_exp=1; shift ;;
     --cache|--cache-dir|--compiler|--fallback-lib|-I|-L|-l)
       _cwe_exp=1; shift; [ $# -gt 0 ] && shift ;;
@@ -31884,6 +31928,7 @@ do_cli_cc_sh() {
         "  --diagnose          Run C99 compiler expert recon and print findings" \
         "  --info              Print JSON compiler expert report (host + ext + Stage-0)" \
         "  --c99 / --host      Force full C99 compiler expert path (auto for #include/-I/-L/-l)" \
+        "  --ftlc / --no-ftlc  Force FTLC fast static compiler, or disable auto-FTLC fast path" \
         "  --stage0            Force built-in zero-GCC Stage-0 C0 compiler" \
         "  --cache <name>      Content-hashed C99 build cache (prints binary path)" \
         "  --compiler <bin>    Explicit C99 compiler override" \
@@ -37612,7 +37657,7 @@ extern char **environ;
 #endif
 
 #define SHIMU_VERSION  "0.2.1"
-#define SHIMU_BUILD_ID "619158259-3230769"
+#define SHIMU_BUILD_ID "1609525610-3255596"
 
 /* ---- String Builder ------------------------------------------------------ */
 typedef unsigned char u8;
@@ -70452,6 +70497,9 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "        (ext-zig-1 (if (> (str/len home) 0) (str home \"/.shimu/ext/_data/zig/zig/zig\" exe) \"\"))\n",
   "        (ext-zig-2 (if (> (str/len home) 0) (str home \"/.local/share/shimu/ext/_data/zig/zig/zig\" exe) \"\"))\n",
   "        (ext-tcc-1 (if (> (str/len home) 0) (str home \"/.shimu/ext/_data/tcc/bin/tcc\" exe) \"\"))\n",
+  "        (ext-ftlc-1 (if (> (str/len home) 0) (str home \"/.shimu/ext/_data/ftlc/bin/ftlc\" exe) \"\"))\n",
+  "        (ext-ftlc-2 (if (> (str/len home) 0) (str home \"/.local/share/shimu/ext/_data/ftlc/bin/ftlc\" exe) \"\"))\n",
+  "        (usr-ftlc-1 (if (> (str/len home) 0) (str home \"/.ftlc/bin/ftlc\" exe) \"\"))\n",
   "        (has-cmd (fn (cs)\n",
   "                   (let ((hit false))\n",
   "                     (for (c cs)\n",
@@ -70462,6 +70510,10 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "        (has-zig (or (has-cmd (list \"zig\"))\n",
   "                     (and (> (str/len ext-zig-1) 0) (f-file? ext-zig-1))\n",
   "                     (and (> (str/len ext-zig-2) 0) (f-file? ext-zig-2))))\n",
+  "        (has-ftlc (or (has-cmd (list \"ftlc\"))\n",
+  "                      (and (> (str/len ext-ftlc-1) 0) (f-file? ext-ftlc-1))\n",
+  "                      (and (> (str/len ext-ftlc-2) 0) (f-file? ext-ftlc-2))\n",
+  "                      (and (> (str/len usr-ftlc-1) 0) (f-file? usr-ftlc-1))))\n",
   "        (has-cc  (or (has-cmd (list \"gcc\" \"clang\" \"cc\")) has-zig\n",
   "                     (and (> (str/len ext-tcc-1) 0) (f-file? ext-tcc-1))))\n",
   "        (has-git  (has-cmd (list \"git\")))\n",
@@ -70481,7 +70533,7 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "        (set! ready (push ready (nth pair 0)))\n",
   "        (set! missing (push missing (nth pair 0)))))\n",
   "    (map \"ready\" ready \"missing\" missing\n",
-  "         \"has_cc\" has-cc \"has_zig\" has-zig \"has_git\" has-git \"has_curl\" has-curl\n",
+  "         \"has_cc\" has-cc \"has_zig\" has-zig \"has_ftlc\" has-ftlc \"has_git\" has-git \"has_curl\" has-curl\n",
   "         \"pkg_manager\" pkg-mgr)))\n",
   "\n",
   "(defn inst/recon (& opts-opt)\n",
@@ -70619,6 +70671,7 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "                         \"is_symlink\" (or (f-sym? b-sh) (f-sym? b-cmd))\n",
   "                         \"has_native\" (or (f-file? (str d \"/shimu-native\")) (f-file? (str d \"/shimu-native.exe\")))\n",
   "                         \"has_cc\" (f-file? (str d \"/shimu-cc\"))\n",
+  "                         \"has_ftlc\" (f-file? (str d \"/shimu-ftlc\"))\n",
   "                         \"has_run\" (f-file? (str d \"/shimu-run\"))\n",
   "                         \"has_ces\" (f-file? (str d \"/shimu-ces\"))\n",
   "                         \"distro_dir\" dd\n",
@@ -71106,7 +71159,7 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "\n",
   "(defn inst/remove-stale-copy (entry)\n",
   "  (let ((d (get entry \"dir\")) (removed (list)))\n",
-  "    (for (nm (list \"shimu\" \"shimu.cmd\" \"shimu-native\" \"shimu-native.id\" \"shimu-native.exe\" \"shimu-cc\" \"shimu-run\" \"shimu-ces\" \"shimu-ces.cmd\"))\n",
+  "    (for (nm (list \"shimu\" \"shimu.cmd\" \"shimu-native\" \"shimu-native.id\" \"shimu-native.exe\" \"shimu-cc\" \"shimu-ftlc\" \"shimu-run\" \"shimu-ces\" \"shimu-ces.cmd\"))\n",
   "      (let ((fp (path/join d nm)))\n",
   "        (when (or (fs/file? fp) (fs/symlink? fp))\n",
   "          (try (do (fs/rm fp) (set! removed (push removed fp))) (catch _ nil)))))\n",
@@ -71291,16 +71344,38 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "      (hash/sha256 txt)\n",
   "      (hash/sha256-bytes (fs/read-bytes fp)))))\n",
   "\n",
+  "; FTLC ranks below ext-zig (70) as fallback `best`, while serving as zero-conf fast-path accelerator when installed\n",
+  "(def CCX_FTLC_SCORE 68)\n",
+  "(def CCX_FTLC_CAPS_CACHE (map))\n",
+  "\n",
   "(defn ccx-kind-from-name (nm ver)\n",
   "  (let ((bn (str/lower (path/basename (ccx-slash nm))))\n",
   "        (vl (str/lower (if (str? ver) ver \"\"))))\n",
   "    (cond\n",
   "      ((or (= bn \"cl\") (= bn \"cl.exe\")) \"msvc\")\n",
   "      ((or (= bn \"zig\") (= bn \"zig.exe\")) \"zig-cc\")\n",
+  "      ((or (= bn \"ftlc\") (= bn \"ftlc.exe\") (str/starts-with? bn \"ftlc-\") (str/starts-with? vl \"ftlc\")) \"ftlc\")\n",
   "      ((or (= bn \"tcc\") (= bn \"tcc.exe\") (str/starts-with? bn \"tcc-\") (str/contains? vl \"tcc version\")) \"tcc\")\n",
   "      ((or (str/starts-with? bn \"clang\") (str/contains? vl \"clang\")) \"clang\")\n",
   "      ((or (str/starts-with? bn \"gcc\") (str/contains? bn \"musl-gcc\") (str/contains? vl \"gcc\") (str/contains? vl \"free software foundation\")) \"gcc\")\n",
   "      (else \"cc\"))))\n",
+  "\n",
+  "; Installed FTLC binaries as (path source score), best first. Pure PATH/filesystem probe: never loads ext/.\n",
+  "(defn ccx-ftlc-candidates (home ext-home ext-suffix f-which f-file?)\n",
+  "  (let ((on-path (f-which \"ftlc\"))\n",
+  "        (user-bin (if (> (str/len home) 0) (str home \"/.ftlc/bin/ftlc\" ext-suffix) \"\"))\n",
+  "        (ext-bin (if (> (str/len ext-home) 0) (str ext-home \"/_data/ftlc/bin/ftlc\" ext-suffix) \"\"))\n",
+  "        (shr-bin (if (> (str/len home) 0) (str home \"/.local/share/shimu/ext/_data/ftlc/bin/ftlc\" ext-suffix) \"\"))\n",
+  "        (out (list)))\n",
+  "    (when (and (str? on-path) (> (str/len on-path) 0))\n",
+  "      (set! out (push out (list on-path \"path\" CCX_FTLC_SCORE))))\n",
+  "    (when (and (> (str/len user-bin) 0) (f-file? user-bin))\n",
+  "      (set! out (push out (list user-bin \"user-ftlc\" 66))))\n",
+  "    (when (and (> (str/len ext-bin) 0) (f-file? ext-bin))\n",
+  "      (set! out (push out (list ext-bin \"ext-ftlc\" 65))))\n",
+  "    (when (and (> (str/len shr-bin) 0) (not (= shr-bin ext-bin)) (f-file? shr-bin))\n",
+  "      (set! out (push out (list shr-bin \"ext-ftlc\" 65))))\n",
+  "    out))\n",
   "\n",
   "(defn ccx-macos-stub-output? (r)\n",
   "  (let ((out (str/lower (str (get r \"out\" \"\") \"\\n\" (get r \"err\" \"\")))))\n",
@@ -71354,6 +71429,9 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "      ; Reject shimu-cc itself (e.g. --compiler shimu-cc or copied wrapper) to prevent recursive fork bombs!\n",
   "      ((or (= bn-l \"shimu-cc\") (= bn-l \"shimu-cc.cmd\") (= bn-l \"shimu-cc.exe\"))\n",
   "       (map \"self_rejected\" true \"path\" path \"name\" name))\n",
+  "      ; Same for shimu-ftlc, which re-enters shimu when no FTLC binary is installed\n",
+  "      ((or (= bn-l \"shimu-ftlc\") (= bn-l \"shimu-ftlc.cmd\") (= bn-l \"shimu-ftlc.exe\"))\n",
+  "       (map \"self_rejected\" true \"wrapper\" \"shimu-ftlc\" \"path\" path \"name\" name))\n",
   "      ; On macOS without Xcode CLT, reject /usr/bin/{cc,clang,gcc} trap shims without invoking GUI prompt!\n",
   "      ((and (or (= os \"macos\") (= os \"darwin\"))\n",
   "            (not macos-clt-ok)\n",
@@ -71380,31 +71458,40 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "                 (both-l (str/lower (str out-s \"\\n\" err-s)))\n",
   "                 (ver (ccx-first-line raw-txt))\n",
   "                 (ver-l (str/lower ver)))\n",
-  "             (if (str/starts-with? ver-l \"shimu-cc\")\n",
-  "               (map \"self_rejected\" true \"path\" path \"name\" name)\n",
-  "               (let ((ok (cond\n",
-  "                           (is-msvc (or (= code 0) (str/contains? both-l \"microsoft\")))\n",
-  "                           (is-tcc  (or (= code 0) (str/contains? both-l \"tcc version\")))\n",
-  "                           (else    (= code 0)))))\n",
-  "                 (if (not ok)\n",
-  "                   nil\n",
-  "                   (let ((kind (if is-zig \"zig-cc\" (ccx-kind-from-name path ver)))\n",
-  "                         (adj-score (if (and is-msvc (not msvc-env-ok)) (- base-score 50) base-score))\n",
-  "                         (usable (or (not is-msvc) msvc-env-ok))\n",
-  "                         (label (if is-zig (str path \" cc\") path)))\n",
-  "                     (map \"name\" name\n",
-  "                          \"kind\" kind\n",
-  "                          \"source\" source\n",
-  "                          \"path\" path\n",
-  "                          \"argv\" argv\n",
-  "                          \"version\" ver\n",
-  "                          \"c99\" true\n",
-  "                          \"ready\" usable\n",
-  "                          \"is_msvc\" is-msvc\n",
-  "                          \"is_zig\" is-zig\n",
-  "                          \"is_tcc\" (= kind \"tcc\")\n",
-  "                          \"score\" adj-score\n",
-  "                          \"detail\" (str label (if (> (str/len ver) 0) (str \" (\" ver \")\") \"\"))))))))))))))\n",
+  "             (cond\n",
+  "               ((str/starts-with? ver-l \"shimu-cc\")\n",
+  "                (map \"self_rejected\" true \"path\" path \"name\" name))\n",
+  "               ((str/starts-with? ver-l \"shimu-ftlc\")\n",
+  "                (map \"self_rejected\" true \"wrapper\" \"shimu-ftlc\" \"path\" path \"name\" name))\n",
+  "               (else\n",
+  "                (let ((ok (cond\n",
+  "                            (is-msvc (or (= code 0) (str/contains? both-l \"microsoft\")))\n",
+  "                            (is-tcc  (or (= code 0) (str/contains? both-l \"tcc version\")))\n",
+  "                            (else    (= code 0)))))\n",
+  "                  (if (not ok)\n",
+  "                    nil\n",
+  "                    (let ((kind (if is-zig \"zig-cc\" (ccx-kind-from-name path ver)))\n",
+  "                          ; FTLC installed under a generic name (cc -> ftlc) still ranks below ext-zig\n",
+  "                          (adj-score (cond\n",
+  "                                       ((and is-msvc (not msvc-env-ok)) (- base-score 50))\n",
+  "                                       ((and (= kind \"ftlc\") (not (= source \"explicit\")) (> base-score CCX_FTLC_SCORE)) CCX_FTLC_SCORE)\n",
+  "                                       (else base-score)))\n",
+  "                          (usable (or (not is-msvc) msvc-env-ok))\n",
+  "                          (label (if is-zig (str path \" cc\") path)))\n",
+  "                      (map \"name\" name\n",
+  "                           \"kind\" kind\n",
+  "                           \"source\" source\n",
+  "                           \"path\" path\n",
+  "                           \"argv\" argv\n",
+  "                           \"version\" ver\n",
+  "                           \"c99\" true\n",
+  "                           \"ready\" usable\n",
+  "                           \"is_msvc\" is-msvc\n",
+  "                           \"is_zig\" is-zig\n",
+  "                           \"is_tcc\" (= kind \"tcc\")\n",
+  "                           \"is_ftlc\" (= kind \"ftlc\")\n",
+  "                           \"score\" adj-score\n",
+  "                           \"detail\" (str label (if (> (str/len ver) 0) (str \" (\" ver \")\") \"\")))))))))))))))\n",
   "\n",
   "; Locate MSVC cl.exe via vswhere.exe on Windows (zero symlinks, pure probe)\n",
   "(defn ccx-find-vswhere-cl (f-file? f-dir? f-list f-run)\n",
@@ -71504,8 +71591,11 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "                  (cond\n",
   "                    ((nil? res) nil)\n",
   "                    ((get res \"self_rejected\" false)\n",
-  "                     (add-anom \"shimu-cc-self-wrapper\" \"warn\"\n",
-  "                               (str \"Skipped shimu-cc wrapper at \" pn \" to prevent recursive self-invocation (use CC=shimu-cc for Stage-0, or install tcc/zig for C99).\")))\n",
+  "                     (if (= (get res \"wrapper\" \"shimu-cc\") \"shimu-ftlc\")\n",
+  "                       (add-anom \"shimu-ftlc-self-wrapper\" \"warn\"\n",
+  "                                 (str \"Skipped shimu-ftlc wrapper at \" pn \" to prevent recursive self-invocation (install FTLC: shimu -x ext install ftlc).\"))\n",
+  "                       (add-anom \"shimu-cc-self-wrapper\" \"warn\"\n",
+  "                                 (str \"Skipped shimu-cc wrapper at \" pn \" to prevent recursive self-invocation (use CC=shimu-cc for Stage-0, or install tcc/zig for C99).\"))))\n",
   "                    ((get res \"stub_rejected\" false)\n",
   "                     (add-anom \"macos-clt-stub\" \"warn\"\n",
   "                               (str \"Skipped Apple stub \" pn \" (Xcode Command Line Tools not installed).\")))\n",
@@ -71517,21 +71607,34 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "                     (when (and (get res \"is_msvc\" false) (not (get res \"ready\" true)))\n",
   "                       (add-anom \"msvc-missing-env\" \"warn\"\n",
   "                                 (str \"Found MSVC at \" pn \" but INCLUDE/LIB are unset (run from VS Developer Prompt, or install MSYS2/clang/zig).\")))\n",
-  "                     (when (get res \"ready\" false) (set! found-ready true))\n",
+  "                     ; FTLC must not end the search before gcc/clang/tcc/zig had their turn\n",
+  "                     (when (and (get res \"ready\" false)\n",
+  "                                (or (= source \"explicit\") (not (get res \"is_ftlc\" false))))\n",
+  "                       (set! found-ready true))\n",
   "                     (set! cands (push cands res)))))))))\n",
   "\n",
   "        (when allow-c99\n",
   "          ; 0. Explicit user --compiler override (strict: never silently fall back if explicit compiler is unusable)\n",
   "          (if (> (str/len explicit) 0)\n",
-  "            (let ((ep (if (or (ccx-is-abs? explicit) (str/contains? (ccx-slash explicit) \"/\"))\n",
-  "                        (if (f-file? explicit) explicit nil)\n",
-  "                        (f-which explicit))))\n",
-  "              (if (not (nil? ep))\n",
-  "                (let ((bn (str/lower (path/basename (ccx-slash ep))))\n",
-  "                      (is-z (or (= bn \"zig\") (= bn \"zig.exe\"))))\n",
-  "                  (try-add (if is-z \"zig\" bn) ep (if is-z (list ep \"cc\") (list ep)) \"explicit\" 200))\n",
+  "            (let ((is-bare (not (or (ccx-is-abs? explicit) (str/contains? (ccx-slash explicit) \"/\"))))\n",
+  "                  (ex-l (str/lower explicit))\n",
+  "                  (want-ftlc (and is-bare (or (= ex-l \"ftlc\") (= ex-l \"ftlc.exe\"))))\n",
+  "                  (eps (cond\n",
+  "                         (want-ftlc (list/map (fn (fc) (nth fc 0))\n",
+  "                                              (ccx-ftlc-candidates home ext-home ext-suffix f-which f-file?)))\n",
+  "                         (is-bare (let ((wp (f-which explicit))) (if (nil? wp) (list) (list wp))))\n",
+  "                         ((f-file? explicit) (list explicit))\n",
+  "                         (else (list)))))\n",
+  "              (for (ep eps)\n",
+  "                (when (not found-ready)\n",
+  "                  (let ((bn (str/lower (path/basename (ccx-slash ep))))\n",
+  "                        (is-z (or (= bn \"zig\") (= bn \"zig.exe\"))))\n",
+  "                    (try-add (if is-z \"zig\" bn) ep (if is-z (list ep \"cc\") (list ep)) \"explicit\" 200))))\n",
+  "              (when (= (len eps) 0)\n",
   "                (add-anom \"explicit-compiler-missing\" \"error\"\n",
-  "                          (str \"Explicit --compiler '\" explicit \"' was not found or is not executable.\"))))\n",
+  "                          (if want-ftlc\n",
+  "                            \"Explicit --compiler 'ftlc' was not found on PATH, in ~/.ftlc/bin, or in the ext cache (install: shimu -x ext install ftlc).\"\n",
+  "                            (str \"Explicit --compiler '\" explicit \"' was not found or is not executable.\")))))\n",
   "            (do\n",
   "              ; 1. Host PATH compilers (short-circuits on first ready candidate unless scan_all is true)\n",
   "              (let ((path-specs\n",
@@ -71634,12 +71737,33 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "                  (when (f-file? tcc-bin)\n",
   "                    (try-add \"tcc\" tcc-bin (list tcc-bin) \"ext-tcc\" 74))\n",
   "                  (when (and (f-file? zig-bin) (or scan-all (not found-ready)))\n",
-  "                    (try-add \"zig\" zig-bin (list zig-bin \"cc\") \"ext-zig\" 70)))))))\n",
+  "                    (try-add \"zig\" zig-bin (list zig-bin \"cc\") \"ext-zig\" 70))))\n",
   "\n",
-  "        ; Sort descending by score; pick best ready C99 compiler\n",
+  "              ; 4. FTLC (pure filesystem/PATH probe — ranked below ext-zig (70) so gcc/clang/tcc/zig stay `best`,\n",
+  "              ;    while local FTLC installs are also probed on disk for the zero-conf fast-path accelerator).\n",
+  "              (let ((ftlc-cands (if (or scan-all (not found-ready))\n",
+  "                                  (ccx-ftlc-candidates home ext-home ext-suffix f-which f-file?)\n",
+  "                                  (let ((ub (if (> (str/len home) 0) (str home \"/.ftlc/bin/ftlc\" ext-suffix) \"\"))\n",
+  "                                        (eb (if (> (str/len ext-home) 0) (str ext-home \"/_data/ftlc/bin/ftlc\" ext-suffix) \"\"))\n",
+  "                                        (sb (if (> (str/len home) 0) (str home \"/.local/share/shimu/ext/_data/ftlc/bin/ftlc\" ext-suffix) \"\"))\n",
+  "                                        (out (list)))\n",
+  "                                    (when (and (> (str/len ub) 0) (f-file? ub)) (set! out (push out (list ub \"user-ftlc\" 66))))\n",
+  "                                    (when (and (> (str/len eb) 0) (f-file? eb)) (set! out (push out (list eb \"ext-ftlc\" 65))))\n",
+  "                                    (when (and (> (str/len sb) 0) (not (= sb eb)) (f-file? sb)) (set! out (push out (list sb \"ext-ftlc\" 65))))\n",
+  "                                    out))))\n",
+  "                (for (fc ftlc-cands)\n",
+  "                  (let ((prev-fr found-ready))\n",
+  "                    (when (or scan-all (not prev-fr) (not (list/any? (fn (c) (and (get c \"is_ftlc\" false) (get c \"ready\" false))) cands)))\n",
+  "                      (set! found-ready false)\n",
+  "                      (try-add \"ftlc\" (nth fc 0) (list (nth fc 0)) (nth fc 1) (nth fc 2))\n",
+  "                      (set! found-ready prev-fr))))))))\n",
+  "\n",
+  "        ; Sort descending by score; pick best ready C99 compiler & best ready FTLC fast-path accelerator\n",
   "        (let ((ranked (list/sort-by (fn (c) (- 0 (get c \"score\" 0))) cands))\n",
   "              (ready-cands (list/filter (fn (c) (get c \"ready\" false)) ranked))\n",
   "              (best (if (> (len ready-cands) 0) (nth ready-cands 0) nil))\n",
+  "              (ready-ftlc (list/filter (fn (c) (get c \"is_ftlc\" false)) ready-cands))\n",
+  "              (best-ftlc (if (> (len ready-ftlc) 0) (nth ready-ftlc 0) nil))\n",
   "              (hints (list)))\n",
   "          (when (nil? best)\n",
   "            (add-anom \"no-c99-compiler\" \"info\"\n",
@@ -71647,6 +71771,7 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "            (set! hints (list\n",
   "              \"Source bootstrap (zero precompiled third-party binaries): shimu ext/ext.shimu install tcc\"\n",
   "              \"Fast SHA-256-pinned portable Clang (zig cc):              shimu ext/ext.shimu install zig\"\n",
+  "              \"Fast 40x AI C23/C++23 static compiler (FTLC):             shimu -x ext install ftlc\"\n",
   "              (cond\n",
   "                ((or (= os \"macos\") (= os \"darwin\")) \"System toolchain: xcode-select --install\")\n",
   "                ((= os \"windows\") \"System toolchain: install MSYS2 (ucrt64 gcc), LLVM clang, or Visual Studio Build Tools\")\n",
@@ -71655,6 +71780,7 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "                             \"arch\" arch\n",
   "                             \"ready\" (not (nil? best))\n",
   "                             \"best\" best\n",
+  "                             \"ftlc\" best-ftlc\n",
   "                             \"candidates\" ranked\n",
   "                             \"stage0\" (map \"name\" \"shimu-cc\" \"tier\" \"stage0\" \"c99\" false \"ready\" true\n",
   "                                           \"targets\" (list \"linux-x86_64\" \"linux-arm64\" \"macos-arm64\" \"windows-x86_64\" \"wasm32\"))\n",
@@ -71732,6 +71858,241 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "          (else (set! out (push out f))))))\n",
   "    out))\n",
   "\n",
+  "; ---- Version-Keyed Empirical FTLC Capability Probing, Learning & 24h Auto-Upgrade ----\n",
+  "\n",
+  "(defn ccx-ftlc-verhash (comp)\n",
+  "  (str/slice (hash/sha256 (str (get comp \"path\" \"\") \"|\" (get comp \"version\" \"\"))) 0 16))\n",
+  "\n",
+  "(defn ccx-ftlc-default-caps (ver)\n",
+  "  (map \"version\" (if (str? ver) ver \"\")\n",
+  "       \"shared\" false\n",
+  "       \"fpic\" true\n",
+  "       \"asan\" false\n",
+  "       \"openmp\" false\n",
+  "       \"external_libs\" false\n",
+  "       \"dlopen_live\" false\n",
+  "       \"dns_live\" false\n",
+  "       \"unsupported_flags\" (list)\n",
+  "       \"unsupported_libs\" (list)))\n",
+  "\n",
+  "(defn ccx-ftlc-state-dir (os home env-get-fn)\n",
+  "  (let ((eh (ccx-ext-home home env-get-fn)))\n",
+  "    (if (> (str/len eh) 0)\n",
+  "      (str eh \"/_data/ftlc\")\n",
+  "      (ccx-default-cache-dir os home env-get-fn))))\n",
+  "\n",
+  "; Pure ASCII byte subsequence check (safe over arbitrary binary ELF/Mach-O files)\n",
+  "(defn ccx-bytes-contains-ascii? (bs needle)\n",
+  "  (let ((nb (str/to-bytes needle))\n",
+  "        (n (len bs))\n",
+  "        (m (len nb))\n",
+  "        (found false))\n",
+  "    (when (and (> m 0) (<= m n))\n",
+  "      (let ((i 0) (lim (- n m)))\n",
+  "        (while (and (<= i lim) (not found))\n",
+  "          (when (= (nth bs i) (nth nb 0))\n",
+  "            (let ((j 1) (ok true))\n",
+  "              (while (and (< j m) ok)\n",
+  "                (when (not (= (nth bs (+ i j)) (nth nb j))) (set! ok false))\n",
+  "                (set! j (+ j 1)))\n",
+  "              (when ok (set! found true))))\n",
+  "          (set! i (+ i 1)))))\n",
+  "    found))\n",
+  "\n",
+  "; Empirically probe an FTLC binary once per version (~30 ms total, zero network)\n",
+  "(defn ccx-ftlc-probe-caps (comp)\n",
+  "  (let ((bin (get comp \"path\" \"\"))\n",
+  "        (ver (get comp \"version\" \"\"))\n",
+  "        (base (ccx-ftlc-default-caps ver)))\n",
+  "    (if (or (= bin \"\") (not (fs/file? bin)) (not (sys/cap? \"exec\")) (not (sys/cap? \"fs-write\")))\n",
+  "      base\n",
+  "      (let ((td (fs/mktemp \"shimu_ftlc_probe_\" true)))\n",
+  "        (try\n",
+  "          (let ((plib (path/join td \"lib.c\"))\n",
+  "                (pmain (path/join td \"main.c\"))\n",
+  "                (pdl (path/join td \"dl.c\"))\n",
+  "                (pdns (path/join td \"dns.c\"))\n",
+  "                (pout (path/join td \"out\")))\n",
+  "            (fs/write plib \"int shimu_ftlc_probe_f(void){return 1;}\\n\")\n",
+  "            (fs/write pmain \"int main(void){return 0;}\\n\")\n",
+  "            (fs/write pdl \"#include <dlfcn.h>\\nint main(void){return dlopen(0, 1) ? 0 : 1;}\\n\")\n",
+  "            (fs/write pdns \"#include <netdb.h>\\nint main(void){struct addrinfo *r=0;int rc=getaddrinfo(\\\"127.0.0.1\\\",\\\"80\\\",0,&r);if(r)freeaddrinfo(r);return rc;}\\n\")\n",
+  "            (let ((try-ok (fn (args)\n",
+  "                            (= (get (try (proc/run args (map \"timeout_ms\" 5000 \"stdin\" \"\"))\n",
+  "                                         (catch _ (map \"code\" 1))) \"code\" 1) 0)))\n",
+  "                  (has-shared (try-ok (list bin \"-shared\" plib \"-o\" (str pout \".so\"))))\n",
+  "                  (has-fpic   (try-ok (list bin \"-fPIC\" pmain \"-o\" (str pout \"_pic\"))))\n",
+  "                  (has-asan   (try-ok (list bin \"-fsanitize=address\" pmain \"-o\" (str pout \"_asan\"))))\n",
+  "                  (has-omp    (try-ok (list bin \"-fopenmp\" pmain \"-o\" (str pout \"_omp\"))))\n",
+  "                  (has-extlib (try-ok (list bin \"-lssl\" pmain \"-o\" (str pout \"_ssl\"))))\n",
+  "                  (dl-bin     (str pout \"_dl\"))\n",
+  "                  (dl-live    (and (try-ok (list bin pdl \"-o\" dl-bin))\n",
+  "                                   (try-ok (list dl-bin))))\n",
+  "                  (dns-bin    (str pout \"_dns\"))\n",
+  "                  (dns-live   (and (try-ok (list bin pdns \"-o\" dns-bin))\n",
+  "                                   (try (ccx-bytes-contains-ascii? (fs/read-bytes dns-bin) \"resolv.conf\")\n",
+  "                                        (catch _ false)))))\n",
+  "              (assoc base\n",
+  "                     \"shared\" has-shared\n",
+  "                     \"fpic\" has-fpic\n",
+  "                     \"asan\" has-asan\n",
+  "                     \"openmp\" has-omp\n",
+  "                     \"external_libs\" has-extlib\n",
+  "                     \"dlopen_live\" dl-live\n",
+  "                     \"dns_live\" dns-live)))\n",
+  "          (finally\n",
+  "            (try (fs/rm td) (catch _ nil))))))))\n",
+  "\n",
+  "(defn ccx-ftlc-caps-file (comp state-dir)\n",
+  "  (if (or (not (str? state-dir)) (= state-dir \"\"))\n",
+  "    \"\"\n",
+  "    (path/join state-dir (str \"caps_\" (ccx-ftlc-verhash comp) \".json\"))))\n",
+  "\n",
+  "(defn ccx-ftlc-save-caps! (caps cfile)\n",
+  "  (when (and (str? cfile) (> (str/len cfile) 0) (sys/cap? \"fs-write\"))\n",
+  "    (try\n",
+  "      (let ((cdir (path/dirname (ccx-slash cfile)))\n",
+  "            (tmp (str cfile \".tmp.\" (sys/pid))))\n",
+  "        (when (not (fs/dir? cdir)) (fs/mkdir cdir))\n",
+  "        (fs/write tmp (json/encode caps))\n",
+  "        (fs/mv tmp cfile))\n",
+  "      (catch _ nil))))\n",
+  "\n",
+  "(defn ccx-ftlc-get-caps (comp state-dir)\n",
+  "  (let ((vh (ccx-ftlc-verhash comp)))\n",
+  "    (if (has? CCX_FTLC_CAPS_CACHE vh)\n",
+  "      (get CCX_FTLC_CAPS_CACHE vh)\n",
+  "      (let ((cfile (ccx-ftlc-caps-file comp state-dir))\n",
+  "            (loaded nil))\n",
+  "        (when (and (> (str/len cfile) 0) (fs/file? cfile))\n",
+  "          (let ((parsed (try (json/parse (fs/read cfile)) (catch _ nil))))\n",
+  "            (when (and (map? parsed) (= (get parsed \"version\" \"\") (get comp \"version\" \"\")))\n",
+  "              (set! loaded parsed))))\n",
+  "        (let ((caps (if (not (nil? loaded)) loaded (ccx-ftlc-probe-caps comp))))\n",
+  "          (when (nil? loaded) (ccx-ftlc-save-caps! caps cfile))\n",
+  "          (set! CCX_FTLC_CAPS_CACHE (assoc CCX_FTLC_CAPS_CACHE vh caps))\n",
+  "          caps)))))\n",
+  "\n",
+  "; Parse FTLC failure output to learn rejected flags/libs for THIS FTLC version only.\n",
+  "; Automatically resets when FTLC upgrades to a new version (different verhash).\n",
+  "(defn ccx-ftlc-extract-rejections (err-txt flgs libs)\n",
+  "  (let ((txt (if (str? err-txt) err-txt \"\"))\n",
+  "        (bad-flags (list))\n",
+  "        (bad-libs (list)))\n",
+  "    (when (or (str/contains? txt \"FTLC does not support\")\n",
+  "              (str/contains? txt \"unknown option\")\n",
+  "              (str/contains? txt \"unrecognized\")\n",
+  "              (str/contains? txt \"FTLC does not link prebuilt libraries\"))\n",
+  "      (for (f flgs)\n",
+  "        (when (and (str? f) (> (str/len f) 1)\n",
+  "                   (or (str/contains? txt (str \"'\" f \"'\"))\n",
+  "                       (str/contains? txt (str \"\\\"\" f \"\\\"\"))\n",
+  "                       (str/contains? txt (str f \": FTLC does not support\"))))\n",
+  "          (when (not (list/contains? bad-flags f))\n",
+  "            (set! bad-flags (push bad-flags f)))))\n",
+  "      (for (lb libs)\n",
+  "        (when (and (str? lb) (> (str/len lb) 0)\n",
+  "                   (str/contains? txt (str \"-l\" lb)))\n",
+  "          (when (not (list/contains? bad-libs lb))\n",
+  "            (set! bad-libs (push bad-libs lb))))))\n",
+  "    (map \"flags\" bad-flags \"libs\" bad-libs)))\n",
+  "\n",
+  "(defn ccx-ftlc-learn-failure! (comp state-dir err-txt flgs libs caps)\n",
+  "  (let ((rej (ccx-ftlc-extract-rejections err-txt flgs libs))\n",
+  "        (bf (get rej \"flags\" (list)))\n",
+  "        (bl (get rej \"libs\" (list))))\n",
+  "    (when (or (> (len bf) 0) (> (len bl) 0))\n",
+  "      (let ((uf (get caps \"unsupported_flags\" (list)))\n",
+  "            (ul (get caps \"unsupported_libs\" (list)))\n",
+  "            (changed false))\n",
+  "        (for (f bf)\n",
+  "          (when (not (list/contains? uf f))\n",
+  "            (set! uf (push uf f))\n",
+  "            (set! changed true)))\n",
+  "        (for (lb bl)\n",
+  "          (when (not (list/contains? ul lb))\n",
+  "            (set! ul (push ul lb))\n",
+  "            (set! changed true)))\n",
+  "        (when changed\n",
+  "          (let ((nc (assoc (assoc caps \"unsupported_flags\" uf) \"unsupported_libs\" ul))\n",
+  "                (vh (ccx-ftlc-verhash comp)))\n",
+  "            (set! CCX_FTLC_CAPS_CACHE (assoc CCX_FTLC_CAPS_CACHE vh nc))\n",
+  "            (ccx-ftlc-save-caps! nc (ccx-ftlc-caps-file comp state-dir))))))))\n",
+  "\n",
+  "(defn ccx-ftlc-sources-hit-runtime-trap? (all-files caps)\n",
+  "  (let ((need-dl (not (get caps \"dlopen_live\" false)))\n",
+  "        (need-dns (not (get caps \"dns_live\" false)))\n",
+  "        (hit false))\n",
+  "    (when (or need-dl need-dns)\n",
+  "      (for (fp all-files)\n",
+  "        (when (and (not hit) (fs/file? fp))\n",
+  "          (let ((txt (try (fs/read fp) (catch _ \"\"))))\n",
+  "            (when (or (and need-dl (str/contains? txt \"dlopen(\"))\n",
+  "                      (and need-dns (str/contains? txt \"getaddrinfo(\")))\n",
+  "              (set! hit true))))))\n",
+  "    hit))\n",
+  "\n",
+  "; Pure pre-flight eligibility check for zero-conf auto-FTLC fast path\n",
+  "(defn ccx-ftlc-eligible? (all-files opts caps)\n",
+  "  (let ((o (if (map? opts) opts (map)))\n",
+  "        (flgs (get o \"flags\" (list)))\n",
+  "        (libs (get o \"libs\" (list)))\n",
+  "        (shared (or (get o \"shared\" false) (list/contains? flgs \"-shared\")))\n",
+  "        (uf (get caps \"unsupported_flags\" (list)))\n",
+  "        (ul (get caps \"unsupported_libs\" (list)))\n",
+  "        (ok true))\n",
+  "    (when (and shared (not (get caps \"shared\" false))) (set! ok false))\n",
+  "    (when ok\n",
+  "      (for (f flgs)\n",
+  "        (when (and ok (str? f))\n",
+  "          (cond\n",
+  "            ((list/contains? uf f) (set! ok false))\n",
+  "            ((and (= f \"-fsanitize=address\") (not (get caps \"asan\" false))) (set! ok false))\n",
+  "            ((and (= f \"-fopenmp\") (not (get caps \"openmp\" false))) (set! ok false))\n",
+  "            (else nil)))))\n",
+  "    (when ok\n",
+  "      (for (lb libs)\n",
+  "        (when (and ok (str? lb) (> (str/len lb) 0))\n",
+  "          (cond\n",
+  "            ((list/contains? ul lb) (set! ok false))\n",
+  "            ((or (= lb \"m\") (= lb \"pthread\") (= lb \"stdc++\")) nil)\n",
+  "            ((= lb \"dl\") (when (not (get caps \"dlopen_live\" false)) (set! ok false)))\n",
+  "            ((not (get caps \"external_libs\" false)) (set! ok false))\n",
+  "            (else nil)))))\n",
+  "    (when (and ok (ccx-ftlc-sources-hit-runtime-trap? all-files caps))\n",
+  "      (set! ok false))\n",
+  "    ok))\n",
+  "\n",
+  "; Non-blocking once-per-24h background upgrade trigger (zero compile-path latency)\n",
+  "(defn ccx-ftlc-maybe-bg-upgrade! (comp state-dir)\n",
+  "  (when (and (= (get comp \"source\" \"\") \"ext-ftlc\")\n",
+  "             (str? state-dir) (> (str/len state-dir) 0)\n",
+  "             (sys/cap? \"net\") (sys/cap? \"exec\") (sys/cap? \"fs-write\")\n",
+  "             (not (fs/file? (path/join state-dir \"no_auto_upgrade\"))))\n",
+  "    (try\n",
+  "      (let ((stamp-file (path/join state-dir \"last_check\"))\n",
+  "            (now (time/now))\n",
+  "            (prev (if (fs/file? stamp-file)\n",
+  "                    (try (int (str/trim (fs/read stamp-file))) (catch _ 0))\n",
+  "                    0)))\n",
+  "        (when (>= (- now prev) 86400)\n",
+  "          (when (not (fs/dir? state-dir)) (fs/mkdir state-dir))\n",
+  "          ; Stamp immediately BEFORE spawning so concurrent builds never double-fire\n",
+  "          (let ((tmp (str stamp-file \".tmp.\" (sys/pid))))\n",
+  "            (fs/write tmp (str now \"\\n\"))\n",
+  "            (fs/mv tmp stamp-file))\n",
+  "          (let ((shimu-bin (let ((sb (try (env/get \"SHIMU_BIN\" \"\") (catch _ \"\"))))\n",
+  "                             (if (and (> (str/len sb) 0) (fs/file? sb))\n",
+  "                               sb\n",
+  "                               (let ((w (try (sys/which \"shimu\") (catch _ nil))))\n",
+  "                                 (if (str? w) w \"\"))))))\n",
+  "            (when (> (str/len shimu-bin) 0)\n",
+  "              (proc/run (list \"/bin/sh\" \"-c\"\n",
+  "                              \"\\\"$1\\\" -x ftlc --shimu-upgrade --quiet </dev/null >/dev/null 2>&1 &\"\n",
+  "                              \"_\" shimu-bin)\n",
+  "                        (map \"timeout_ms\" 2000 \"stdin\" \"\"))))))\n",
+  "      (catch _ nil))))\n",
+  "\n",
   "(defn ccx-build-argv (comp srcs out opts tmp-obj-dir)\n",
   "  (let ((o (if (map? opts) opts (map)))\n",
   "        (inc   (get o \"include_dirs\" (list)))\n",
@@ -71744,6 +72105,7 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "        (comp-only (get o \"compile_only\" false))\n",
   "        (shared (get o \"shared\" false))\n",
   "        (os-tag (get o \"_os\" (sys/os)))\n",
+  "        (caps  (get o \"_ftlc_caps\" nil))\n",
   "        (argv  (get comp \"argv\" (list (get comp \"path\")))))\n",
   "    (if (get comp \"is_msvc\" false)\n",
   "      (do\n",
@@ -71778,6 +72140,20 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "                  (set! argv (push argv (str \"/LIBPATH:\" ld))))))))\n",
   "        argv)\n",
   "      (do\n",
+  "        ; FTLC gates limitations dynamically via version-keyed empirical caps (default conservative when nil)\n",
+  "        (when (get comp \"is_ftlc\" false)\n",
+  "          (let ((fcaps (if (map? caps) caps (ccx-ftlc-default-caps (get comp \"version\" \"\")))))\n",
+  "            (when (and (or shared (list/contains? flgs \"-shared\")) (not (get fcaps \"shared\" false)))\n",
+  "              (error \"shimu --cc: FTLC produces static executables only; use --no-ftlc or --compiler gcc/clang/tcc/zig for -shared.\"))\n",
+  "            (when (not (get fcaps \"external_libs\" false))\n",
+  "              (for (lb libs)\n",
+  "                (when (and (str? lb) (> (str/len lb) 0)\n",
+  "                           (not (or (= lb \"m\") (= lb \"pthread\") (= lb \"stdc++\") (= lb \"dl\"))))\n",
+  "                  (error (str \"shimu --cc: FTLC does not link external prebuilt library '\" lb \"' (built in: m, pthread, stdc++); use --no-ftlc or --compiler gcc/clang/tcc/zig.\"))))\n",
+  "              (set! libs (list))\n",
+  "              (set! ldir (list)))\n",
+  "            (when (not shared)\n",
+  "              (set! flgs (list/filter (fn (f) (not (or (= f \"-fPIC\") (= f \"-fpic\")))) flgs)))))\n",
   "        (when (> (str/len opt) 0) (set! argv (push argv opt)))\n",
   "        (let ((eff-std (if (get comp \"is_tcc\" false) (ccx-tcc-std std) std)))\n",
   "          (when (> (str/len eff-std) 0)\n",
@@ -71785,6 +72161,7 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "        (when comp-only (set! argv (push argv \"-c\")))\n",
   "        (when shared\n",
   "          (when (and (not (= os-tag \"windows\"))\n",
+  "                     (not (get comp \"is_ftlc\" false))\n",
   "                     (not (list/contains? flgs \"-fPIC\"))\n",
   "                     (not (list/contains? flgs \"-fpic\")))\n",
   "            (set! argv (push argv \"-fPIC\")))\n",
@@ -71800,73 +72177,128 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "          (for (lb libs) (when (and (str? lb) (> (str/len lb) 0)) (set! argv (push argv (str \"-l\" lb))))))\n",
   "        argv))))\n",
   "\n",
+  "(defn ccx-compile-with (comp files final-out o rec)\n",
+  "  (let ((is-msvc (get comp \"is_msvc\" false))\n",
+  "        (comp-only (get o \"compile_only\" false))\n",
+  "        (is-cache (get o \"_is_cache\" false))\n",
+  "        (o-os (assoc o \"_os\" (get rec \"os\" (sys/os))))\n",
+  "        (out-dir (ccx-norm-dir (path/dirname final-out)))\n",
+  "        (tmp-pfx (cond\n",
+  "                   ((= out-dir \".\") \"\")\n",
+  "                   ((str/ends-with? out-dir \"/\") out-dir)\n",
+  "                   (else (str out-dir \"/\"))))\n",
+  "        (tmp-out (str tmp-pfx \".shimu_cc_tmp_\" (sys/pid) \"_\" (path/basename final-out)))\n",
+  "        (tmp-obj-dir nil))\n",
+  "    (try\n",
+  "      (do\n",
+  "        (when (not (fs/dir? out-dir))\n",
+  "          (fs/mkdir out-dir))\n",
+  "        (when (and is-msvc (not comp-only))\n",
+  "          (set! tmp-obj-dir (fs/mktemp \"shimu_cc_obj_\" true)))\n",
+  "        (let ((argv (ccx-build-argv comp files tmp-out o-os tmp-obj-dir))\n",
+  "              (r (proc/run argv)))\n",
+  "          (when (not (= (get r \"code\") 0))\n",
+  "            (let ((fblib (get o \"fallback_lib\" \"\")))\n",
+  "              (if (and (> (str/len fblib) 0) (not is-msvc) (not (get comp \"is_ftlc\" false)))\n",
+  "                (let ((o2 (assoc o-os \"libs\" (push (get o \"libs\" (list)) fblib)))\n",
+  "                      (argv2 (ccx-build-argv comp files tmp-out o2 tmp-obj-dir))\n",
+  "                      (r2 (proc/run argv2)))\n",
+  "                  (when (not (= (get r2 \"code\") 0))\n",
+  "                    (error (str \"shimu --cc (\" (get comp \"kind\") \") failed (code \" (get r2 \"code\") \"):\\n\"\n",
+  "                                (get r2 \"err\" \"\") (get r2 \"out\" \"\")))))\n",
+  "                (error (str \"shimu --cc (\" (get comp \"kind\") \") failed (code \" (get r \"code\") \"):\\n\"\n",
+  "                            (get r \"err\" \"\") (get r \"out\" \"\"))))))\n",
+  "          (try (fs/mv tmp-out final-out)\n",
+  "               (catch e\n",
+  "                 (if (and is-cache (fs/file? final-out))\n",
+  "                   (try (fs/rm tmp-out) (catch _ nil))\n",
+  "                   (error e))))\n",
+  "          final-out))\n",
+  "      (finally\n",
+  "        (try (when (fs/exists? tmp-out) (fs/rm tmp-out)) (catch _ nil))\n",
+  "        (when (not (nil? tmp-obj-dir))\n",
+  "          (try (when (fs/exists? tmp-obj-dir) (fs/rm tmp-obj-dir)) (catch _ nil)))))))\n",
+  "\n",
   "(defn ccx/compile (srcs out opts & recon-opt)\n",
   "  (when (not (sys/cap? \"exec\"))     (error \"capability denied: exec\"))\n",
   "  (when (not (sys/cap? \"fs-read\"))  (error \"capability denied: fs-read\"))\n",
   "  (when (not (sys/cap? \"fs-write\")) (error \"capability denied: fs-write\"))\n",
   "  (let ((o (if (map? opts) opts (map)))\n",
   "        (files (if (list? srcs) srcs (list srcs)))\n",
+  "        (explicit (get o \"compiler\" \"\"))\n",
   "        (rec (if (and (> (len recon-opt) 0) (map? (nth recon-opt 0)))\n",
   "               (nth recon-opt 0)\n",
-  "               (ccx/recon (map \"compiler\" (get o \"compiler\" \"\")))))\n",
-  "        (comp (get rec \"best\")))\n",
+  "               (ccx/recon (map \"compiler\" explicit))))\n",
+  "        (comp (get rec \"best\"))\n",
+  "        (ftlc-comp (get rec \"ftlc\" nil)))\n",
   "    (when (nil? comp)\n",
   "      (error (str \"shimu --cc: no ready C99 compiler found.\\n  \"\n",
   "                  (str/join (get rec \"hints\" (list)) \"\\n  \"))))\n",
   "    (for (sf files)\n",
   "      (when (not (fs/file? sf))\n",
   "        (error (str \"shimu --cc: input file not found: \" sf))))\n",
-  "    (let ((is-msvc (get comp \"is_msvc\" false))\n",
-  "          (comp-only (get o \"compile_only\" false))\n",
+  "    (let ((comp-only (get o \"compile_only\" false))\n",
   "          (is-shared (get o \"shared\" false))\n",
-  "          (is-cache (get o \"_is_cache\" false))\n",
-  "          (o-os (assoc o \"_os\" (get rec \"os\" (sys/os))))\n",
   "          (out-s (ccx-slash out))\n",
-  "          (out-dir (ccx-norm-dir (path/dirname out-s)))\n",
-  "          (chk-dir out-dir)\n",
   "          (ext (if (and (= (get rec \"os\") \"windows\") (not comp-only) (not is-shared) (not (str/ends-with? (str/lower out-s) \".exe\"))) \".exe\" \"\"))\n",
   "          (final-out (str out-s ext))\n",
-  "          (tmp-pfx (cond\n",
-  "                     ((= out-dir \".\") \"\")\n",
-  "                     ((str/ends-with? out-dir \"/\") out-dir)\n",
-  "                     (else (str out-dir \"/\"))))\n",
-  "          (tmp-out (str tmp-pfx \".shimu_cc_tmp_\" (sys/pid) \"_\" (path/basename final-out)))\n",
-  "          (tmp-obj-dir nil))\n",
-  "      (try\n",
-  "        (do\n",
-  "          (when (not (fs/dir? chk-dir))\n",
-  "            (fs/mkdir chk-dir))\n",
-  "          (when (and is-msvc (not comp-only))\n",
-  "            (set! tmp-obj-dir (fs/mktemp \"shimu_cc_obj_\" true)))\n",
-  "          (let ((argv (ccx-build-argv comp files tmp-out o-os tmp-obj-dir))\n",
-  "                (r (proc/run argv)))\n",
-  "            (when (not (= (get r \"code\") 0))\n",
-  "              (let ((fblib (get o \"fallback_lib\" \"\")))\n",
-  "                (if (and (> (str/len fblib) 0) (not is-msvc))\n",
-  "                  (let ((o2 (assoc o-os \"libs\" (push (get o \"libs\" (list)) fblib)))\n",
-  "                        (argv2 (ccx-build-argv comp files tmp-out o2 tmp-obj-dir))\n",
-  "                        (r2 (proc/run argv2)))\n",
-  "                    (when (not (= (get r2 \"code\") 0))\n",
-  "                      (error (str \"shimu --cc (\" (get comp \"kind\") \") failed (code \" (get r2 \"code\") \"):\\n\"\n",
-  "                                  (get r2 \"err\" \"\") (get r2 \"out\" \"\")))))\n",
-  "                  (error (str \"shimu --cc (\" (get comp \"kind\") \") failed (code \" (get r \"code\") \"):\\n\"\n",
-  "                              (get r \"err\" \"\") (get r \"out\" \"\"))))))\n",
-  "            (try (fs/mv tmp-out final-out)\n",
-  "                 (catch e\n",
-  "                   (if (and is-cache (fs/file? final-out))\n",
-  "                     (try (fs/rm tmp-out) (catch _ nil))\n",
-  "                     (error e))))\n",
-  "            final-out))\n",
-  "        (finally\n",
-  "          (try (when (fs/exists? tmp-out) (fs/rm tmp-out)) (catch _ nil))\n",
-  "          (when (not (nil? tmp-obj-dir))\n",
-  "            (try (when (fs/exists? tmp-obj-dir) (fs/rm tmp-obj-dir)) (catch _ nil))))))))\n",
+  "          (eg (fn (k df) (try (env/get k df) (catch _ df))))\n",
+  "          (home (eg \"HOME\" (eg \"USERPROFILE\" \"\")))\n",
+  "          (ftlc-sdir (ccx-ftlc-state-dir (get rec \"os\" (sys/os)) home eg))\n",
+  "          (try-auto-ftlc (and (= explicit \"\")\n",
+  "                              (not (get o \"no_ftlc\" false))\n",
+  "                              (not (nil? ftlc-comp))\n",
+  "                              (not (get comp \"is_ftlc\" false)))))\n",
+  "      (if try-auto-ftlc\n",
+  "        (let ((inc (get o \"include_dirs\" (list)))\n",
+  "              (all-files (ccx-collect-includes files inc))\n",
+  "              (caps (ccx-ftlc-get-caps ftlc-comp ftlc-sdir)))\n",
+  "          (ccx-ftlc-maybe-bg-upgrade! ftlc-comp ftlc-sdir)\n",
+  "          (if (ccx-ftlc-eligible? all-files o caps)\n",
+  "            (let ((o-f (assoc o \"_ftlc_caps\" caps))\n",
+  "                  (f-ok nil))\n",
+  "              (try\n",
+  "                (set! f-ok (ccx-compile-with ftlc-comp files final-out o-f rec))\n",
+  "                (catch e\n",
+  "                  (ccx-ftlc-learn-failure! ftlc-comp ftlc-sdir (to-str e) (get o \"flags\" (list)) (get o \"libs\" (list)) caps)\n",
+  "                  (set! f-ok nil)))\n",
+  "              (if (not (nil? f-ok))\n",
+  "                f-ok\n",
+  "                (ccx-compile-with comp files final-out o rec)))\n",
+  "            (ccx-compile-with comp files final-out o rec)))\n",
+  "        (let ((o-use (if (get comp \"is_ftlc\" false)\n",
+  "                       (let ((caps (ccx-ftlc-get-caps comp ftlc-sdir)))\n",
+  "                         (ccx-ftlc-maybe-bg-upgrade! comp ftlc-sdir)\n",
+  "                         (assoc o \"_ftlc_caps\" caps))\n",
+  "                       o)))\n",
+  "          (ccx-compile-with comp files final-out o-use rec))))))\n",
+  "\n",
+  "(defn ccx-cache-bin-path (name cdir comp os-tag arch ext all-files o)\n",
+  "  (let ((inc (get o \"include_dirs\" (list)))\n",
+  "        (comp-only (get o \"compile_only\" false))\n",
+  "        (is-shared (get o \"shared\" false))\n",
+  "        (hlabels (get o \"_hash_labels\" (map)))\n",
+  "        (hparts (list (get comp \"kind\") (get comp \"path\") (get comp \"version\" \"\")\n",
+  "                      os-tag arch\n",
+  "                      (json/encode (map \"std\" (get o \"std\" \"c99\") \"opt\" (get o \"opt\" \"-O2\")\n",
+  "                                        \"include_dirs\" inc \"lib_dirs\" (get o \"lib_dirs\" (list))\n",
+  "                                        \"compile_only\" comp-only \"shared\" is-shared\n",
+  "                                        \"defs\" (ccx-norm-defines (get o \"defines\" (list))) \"libs\" (get o \"libs\" (list))\n",
+  "                                        \"flags\" (get o \"flags\" (list)) \"fallback_lib\" (get o \"fallback_lib\" \"\"))))))\n",
+  "    (for (fp all-files)\n",
+  "      (when (fs/file? fp)\n",
+  "        (set! hparts (push hparts (str (get hlabels (ccx-norm fp) fp) \":\" (ccx-hash-file fp))))))\n",
+  "    (let ((h (str/slice (hash/sha256 (str/join hparts \"\\n\")) 0 16))\n",
+  "          (safe-nm (ccx-safe-name name)))\n",
+  "      (path/join cdir (str safe-nm \"_\" os-tag \"_\" (get comp \"kind\") \"_\" h ext)))))\n",
   "\n",
   "(defn ccx/compile-cached (name srcs opts)\n",
   "  (let ((o (if (map? opts) opts (map)))\n",
   "        (files (if (list? srcs) srcs (list srcs)))\n",
-  "        (rec (ccx/recon (map \"compiler\" (get o \"compiler\" \"\"))))\n",
-  "        (comp (get rec \"best\")))\n",
+  "        (explicit (get o \"compiler\" \"\"))\n",
+  "        (rec (ccx/recon (map \"compiler\" explicit)))\n",
+  "        (comp (get rec \"best\"))\n",
+  "        (ftlc-comp (get rec \"ftlc\" nil)))\n",
   "    (when (nil? comp)\n",
   "      (error (str \"shimu --cc: no ready C99 compiler found.\\n  \"\n",
   "                  (str/join (get rec \"hints\" (list)) \"\\n  \"))))\n",
@@ -71877,35 +72309,52 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "          (watch (get o \"watch_files\" (list)))\n",
   "          (all-files (ccx-collect-includes (concat files watch) inc))\n",
   "          (os-tag (get rec \"os\"))\n",
+  "          (arch (get rec \"arch\" \"\"))\n",
   "          (comp-only (get o \"compile_only\" false))\n",
   "          (is-shared (get o \"shared\" false))\n",
   "          (ext (cond\n",
   "                 (comp-only (if (get comp \"is_msvc\" false) \".obj\" \".o\"))\n",
   "                 (is-shared (cond ((= os-tag \"windows\") \".dll\") ((= os-tag \"macos\") \".dylib\") (else \".so\")))\n",
   "                 (else (ccx-exe-ext os-tag))))\n",
+  "          (eg (fn (k df) (try (env/get k df) (catch _ df))))\n",
+  "          (home (eg \"HOME\" (eg \"USERPROFILE\" \"\")))\n",
   "          (cdir (let ((d (get o \"cache_dir\" \"\")))\n",
-  "                  (if (> (str/len d) 0)\n",
-  "                    d\n",
-  "                    (let ((eg (fn (k df) (try (env/get k df) (catch _ df)))))\n",
-  "                      (ccx-default-cache-dir os-tag (eg \"HOME\" (eg \"USERPROFILE\" \"\")) eg)))))\n",
-  "          (hlabels (get o \"_hash_labels\" (map)))\n",
-  "          (hparts (list (get comp \"kind\") (get comp \"path\") (get comp \"version\" \"\")\n",
-  "                        os-tag (get rec \"arch\" \"\")\n",
-  "                        (json/encode (map \"std\" (get o \"std\" \"c99\") \"opt\" (get o \"opt\" \"-O2\")\n",
-  "                                          \"include_dirs\" inc \"lib_dirs\" (get o \"lib_dirs\" (list))\n",
-  "                                          \"compile_only\" comp-only \"shared\" is-shared\n",
-  "                                          \"defs\" (ccx-norm-defines (get o \"defines\" (list))) \"libs\" (get o \"libs\" (list))\n",
-  "                                          \"flags\" (get o \"flags\" (list)) \"fallback_lib\" (get o \"fallback_lib\" \"\"))))))\n",
-  "      (for (fp all-files)\n",
-  "        (when (fs/file? fp)\n",
-  "          (set! hparts (push hparts (str (get hlabels (ccx-norm fp) fp) \":\" (ccx-hash-file fp))))))\n",
-  "      (let ((h (str/slice (hash/sha256 (str/join hparts \"\\n\")) 0 16))\n",
-  "            (safe-nm (ccx-safe-name name))\n",
-  "            (bin (path/join cdir (str safe-nm \"_\" os-tag \"_\" (get comp \"kind\") \"_\" h ext))))\n",
-  "        (when (not (fs/dir? cdir)) (fs/mkdir cdir))\n",
-  "        (when (not (fs/file? bin))\n",
-  "          (ccx/compile files bin (assoc o \"_is_cache\" true) rec))\n",
-  "        bin))))\n",
+  "                  (if (> (str/len d) 0) d (ccx-default-cache-dir os-tag home eg))))\n",
+  "          (ftlc-sdir (ccx-ftlc-state-dir os-tag home eg))\n",
+  "          (try-auto-ftlc (and (= explicit \"\")\n",
+  "                              (not (get o \"no_ftlc\" false))\n",
+  "                              (not (nil? ftlc-comp))\n",
+  "                              (not (get comp \"is_ftlc\" false))))\n",
+  "          (cc-bin (ccx-cache-bin-path name cdir comp os-tag arch ext all-files o)))\n",
+  "      (when (not (fs/dir? cdir)) (fs/mkdir cdir))\n",
+  "      (if try-auto-ftlc\n",
+  "        (let ((ftlc-bin (ccx-cache-bin-path name cdir ftlc-comp os-tag arch ext all-files o)))\n",
+  "          (cond\n",
+  "            ((fs/file? ftlc-bin) ftlc-bin)\n",
+  "            ((fs/file? cc-bin) cc-bin)\n",
+  "            (else\n",
+  "             (let ((caps (ccx-ftlc-get-caps ftlc-comp ftlc-sdir)))\n",
+  "               (ccx-ftlc-maybe-bg-upgrade! ftlc-comp ftlc-sdir)\n",
+  "               (if (ccx-ftlc-eligible? all-files o caps)\n",
+  "                 (let ((f-ok nil))\n",
+  "                   (try\n",
+  "                     (set! f-ok (ccx-compile-with ftlc-comp files ftlc-bin (assoc (assoc o \"_is_cache\" true) \"_ftlc_caps\" caps) rec))\n",
+  "                     (catch e\n",
+  "                       (ccx-ftlc-learn-failure! ftlc-comp ftlc-sdir (to-str e) (get o \"flags\" (list)) (get o \"libs\" (list)) caps)\n",
+  "                       (set! f-ok nil)))\n",
+  "                   (if (not (nil? f-ok))\n",
+  "                     f-ok\n",
+  "                     (ccx-compile-with comp files cc-bin (assoc o \"_is_cache\" true) rec)))\n",
+  "                 (ccx-compile-with comp files cc-bin (assoc o \"_is_cache\" true) rec))))))\n",
+  "        (do\n",
+  "          (when (not (fs/file? cc-bin))\n",
+  "            (let ((o-use (if (get comp \"is_ftlc\" false)\n",
+  "                           (let ((caps (ccx-ftlc-get-caps comp ftlc-sdir)))\n",
+  "                             (ccx-ftlc-maybe-bg-upgrade! comp ftlc-sdir)\n",
+  "                             (assoc (assoc o \"_is_cache\" true) \"_ftlc_caps\" caps))\n",
+  "                           (assoc o \"_is_cache\" true))))\n",
+  "              (ccx-compile-with comp files cc-bin o-use rec)))\n",
+  "          cc-bin)))))\n",
   "\n",
   "(defn ccx/build (opts)\n",
   "  (let ((o (if (map? opts) opts (map)))\n",
@@ -71927,6 +72376,7 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "\n",
   "(defn ccx/print-diagnose (rec)\n",
   "  (let ((best (get rec \"best\"))\n",
+  "        (ftlc (get rec \"ftlc\" nil))\n",
   "        (cands (get rec \"candidates\" (list)))\n",
   "        (anoms (get rec \"anomalies\" (list)))\n",
   "        (hints (get rec \"hints\" (list))))\n",
@@ -71934,6 +72384,8 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "    (if (not (nil? best))\n",
   "      (println (str \"  Active C99   : \" (get best \"detail\") \" [\" (get best \"source\") \", kind=\" (get best \"kind\") \"]\"))\n",
   "      (println \"  Active C99   : NONE\"))\n",
+  "    (when (and (not (nil? ftlc)) (not (and (not (nil? best)) (get best \"is_ftlc\" false))))\n",
+  "      (println (str \"  FTLC fastpath: \" (get ftlc \"detail\") \" [\" (get ftlc \"source\") \", auto try-first w/ cc fallback; --no-ftlc to bypass]\")))\n",
   "    (println \"  Built-in C0  : shimu-cc --stage0 (always available: linux-x86_64, linux-arm64, macos-arm64, windows-x86_64, wasm32)\")\n",
   "    (when (> (len cands) 0)\n",
   "      (println (str \"  Discovered (\" (len cands) \"):\"))\n",
@@ -71952,7 +72404,7 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "; ---- CLI Entrypoint (invoked by `shimu --cc` / `shimu-cc`) -----------------\n",
   "\n",
   "(defn ccx/main (argv)\n",
-  "  (let ((mode \"compile\") (json-out false) (allow-c99 true) (do-run false)\n",
+  "  (let ((mode \"compile\") (json-out false) (allow-c99 true) (do-run false) (no-ftlc false)\n",
   "        (out-path \"\") (cache-name \"\") (cache-dir \"\") (compiler-ov \"\") (fallback-lib \"\")\n",
   "        (std \"c99\") (opt \"-O2\") (comp-only false) (shared false)\n",
   "        (srcs (list)) (inc (list)) (ldir (list)) (libs (list)) (defs (list)) (flgs (list))\n",
@@ -71968,6 +72420,8 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "              ((= a \"--json\")     (set! json-out true) (set! i (+ i 1)))\n",
   "              ((= a \"--no-c99\")   (set! allow-c99 false) (set! i (+ i 1)))\n",
   "              ((or (= a \"--c99\") (= a \"--host\")) (set! i (+ i 1)))\n",
+  "              ((= a \"--ftlc\")     (set! compiler-ov \"ftlc\") (set! i (+ i 1)))\n",
+  "              ((= a \"--no-ftlc\")  (set! no-ftlc true) (set! i (+ i 1)))\n",
   "              ((= a \"--run\")      (set! do-run true) (set! i (+ i 1)))\n",
   "              ((= a \"-c\")         (set! comp-only true) (set! i (+ i 1)))\n",
   "              ((= a \"-shared\")    (set! shared true) (set! i (+ i 1)))\n",
@@ -72065,7 +72519,7 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "                   (set! eff-cdir run-tmp-cdir))))\n",
   "             (let ((copts (map \"include_dirs\" inc \"lib_dirs\" ldir \"libs\" libs \"defines\" defs\n",
   "                               \"flags\" flgs \"std\" std \"opt\" opt \"compile_only\" comp-only\n",
-  "                               \"shared\" shared \"compiler\" compiler-ov \"cache_dir\" eff-cdir\n",
+  "                               \"shared\" shared \"compiler\" compiler-ov \"no_ftlc\" no-ftlc \"cache_dir\" eff-cdir\n",
   "                               \"fallback_lib\" fallback-lib \"_hash_labels\" stdin-labels)))\n",
   "               (cond\n",
   "                 (do-run\n",
@@ -73871,7 +74325,7 @@ static int cc_wants_expert_c(int argc, char **argv, int start_i) {
     if (STREQ(a, "--stage0")) { force_s0 = 1; continue; }
     if (STREQ(a, "--run")) { saw_run = 1; continue; }
     if (STREQ(a, "--diagnose") || STREQ(a, "--info")) { force_diag = 1; continue; }
-    if (STREQ(a, "--c99") || STREQ(a, "--host") ||
+    if (STREQ(a, "--c99") || STREQ(a, "--host") || STREQ(a, "--ftlc") || STREQ(a, "--no-ftlc") ||
         STREQ(a, "--cache") || strncmp(a, "--cache=", 8) == 0 ||
         STREQ(a, "--cache-dir") || strncmp(a, "--cache-dir=", 12) == 0 ||
         STREQ(a, "--compiler") || strncmp(a, "--compiler=", 11) == 0 ||
@@ -74104,6 +74558,7 @@ static int do_cli_cc_c(int argc, char **argv, int start_i) {
              "  --diagnose          Run C99 compiler expert recon and print findings\n"
              "  --info              Print JSON compiler expert report (host + ext + Stage-0)\n"
              "  --c99 / --host      Force full C99 compiler expert path (auto for #include/-I/-L/-l)\n"
+             "  --ftlc / --no-ftlc  Force FTLC fast static compiler, or disable auto-FTLC fast path\n"
              "  --stage0            Force built-in zero-GCC Stage-0 C0 compiler\n"
              "  --cache <name>      Content-hashed C99 build cache (prints binary path)\n"
              "  --compiler <bin>    Explicit C99 compiler override\n"
@@ -76518,6 +76973,9 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
         (ext-zig-1 (if (> (str/len home) 0) (str home "/.shimu/ext/_data/zig/zig/zig" exe) ""))
         (ext-zig-2 (if (> (str/len home) 0) (str home "/.local/share/shimu/ext/_data/zig/zig/zig" exe) ""))
         (ext-tcc-1 (if (> (str/len home) 0) (str home "/.shimu/ext/_data/tcc/bin/tcc" exe) ""))
+        (ext-ftlc-1 (if (> (str/len home) 0) (str home "/.shimu/ext/_data/ftlc/bin/ftlc" exe) ""))
+        (ext-ftlc-2 (if (> (str/len home) 0) (str home "/.local/share/shimu/ext/_data/ftlc/bin/ftlc" exe) ""))
+        (usr-ftlc-1 (if (> (str/len home) 0) (str home "/.ftlc/bin/ftlc" exe) ""))
         (has-cmd (fn (cs)
                    (let ((hit false))
                      (for (c cs)
@@ -76528,6 +76986,10 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
         (has-zig (or (has-cmd (list "zig"))
                      (and (> (str/len ext-zig-1) 0) (f-file? ext-zig-1))
                      (and (> (str/len ext-zig-2) 0) (f-file? ext-zig-2))))
+        (has-ftlc (or (has-cmd (list "ftlc"))
+                      (and (> (str/len ext-ftlc-1) 0) (f-file? ext-ftlc-1))
+                      (and (> (str/len ext-ftlc-2) 0) (f-file? ext-ftlc-2))
+                      (and (> (str/len usr-ftlc-1) 0) (f-file? usr-ftlc-1))))
         (has-cc  (or (has-cmd (list "gcc" "clang" "cc")) has-zig
                      (and (> (str/len ext-tcc-1) 0) (f-file? ext-tcc-1))))
         (has-git  (has-cmd (list "git")))
@@ -76547,7 +77009,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
         (set! ready (push ready (nth pair 0)))
         (set! missing (push missing (nth pair 0)))))
     (map "ready" ready "missing" missing
-         "has_cc" has-cc "has_zig" has-zig "has_git" has-git "has_curl" has-curl
+         "has_cc" has-cc "has_zig" has-zig "has_ftlc" has-ftlc "has_git" has-git "has_curl" has-curl
          "pkg_manager" pkg-mgr)))
 
 (defn inst/recon (& opts-opt)
@@ -76685,6 +77147,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                          "is_symlink" (or (f-sym? b-sh) (f-sym? b-cmd))
                          "has_native" (or (f-file? (str d "/shimu-native")) (f-file? (str d "/shimu-native.exe")))
                          "has_cc" (f-file? (str d "/shimu-cc"))
+                         "has_ftlc" (f-file? (str d "/shimu-ftlc"))
                          "has_run" (f-file? (str d "/shimu-run"))
                          "has_ces" (f-file? (str d "/shimu-ces"))
                          "distro_dir" dd
@@ -77172,7 +77635,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
 
 (defn inst/remove-stale-copy (entry)
   (let ((d (get entry "dir")) (removed (list)))
-    (for (nm (list "shimu" "shimu.cmd" "shimu-native" "shimu-native.id" "shimu-native.exe" "shimu-cc" "shimu-run" "shimu-ces" "shimu-ces.cmd"))
+    (for (nm (list "shimu" "shimu.cmd" "shimu-native" "shimu-native.id" "shimu-native.exe" "shimu-cc" "shimu-ftlc" "shimu-run" "shimu-ces" "shimu-ces.cmd"))
       (let ((fp (path/join d nm)))
         (when (or (fs/file? fp) (fs/symlink? fp))
           (try (do (fs/rm fp) (set! removed (push removed fp))) (catch _ nil)))))
@@ -77356,16 +77819,38 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
       (hash/sha256 txt)
       (hash/sha256-bytes (fs/read-bytes fp)))))
 
+; FTLC ranks below ext-zig (70) as fallback `best`, while serving as zero-conf fast-path accelerator when installed
+(def CCX_FTLC_SCORE 68)
+(def CCX_FTLC_CAPS_CACHE (map))
+
 (defn ccx-kind-from-name (nm ver)
   (let ((bn (str/lower (path/basename (ccx-slash nm))))
         (vl (str/lower (if (str? ver) ver ""))))
     (cond
       ((or (= bn "cl") (= bn "cl.exe")) "msvc")
       ((or (= bn "zig") (= bn "zig.exe")) "zig-cc")
+      ((or (= bn "ftlc") (= bn "ftlc.exe") (str/starts-with? bn "ftlc-") (str/starts-with? vl "ftlc")) "ftlc")
       ((or (= bn "tcc") (= bn "tcc.exe") (str/starts-with? bn "tcc-") (str/contains? vl "tcc version")) "tcc")
       ((or (str/starts-with? bn "clang") (str/contains? vl "clang")) "clang")
       ((or (str/starts-with? bn "gcc") (str/contains? bn "musl-gcc") (str/contains? vl "gcc") (str/contains? vl "free software foundation")) "gcc")
       (else "cc"))))
+
+; Installed FTLC binaries as (path source score), best first. Pure PATH/filesystem probe: never loads ext/.
+(defn ccx-ftlc-candidates (home ext-home ext-suffix f-which f-file?)
+  (let ((on-path (f-which "ftlc"))
+        (user-bin (if (> (str/len home) 0) (str home "/.ftlc/bin/ftlc" ext-suffix) ""))
+        (ext-bin (if (> (str/len ext-home) 0) (str ext-home "/_data/ftlc/bin/ftlc" ext-suffix) ""))
+        (shr-bin (if (> (str/len home) 0) (str home "/.local/share/shimu/ext/_data/ftlc/bin/ftlc" ext-suffix) ""))
+        (out (list)))
+    (when (and (str? on-path) (> (str/len on-path) 0))
+      (set! out (push out (list on-path "path" CCX_FTLC_SCORE))))
+    (when (and (> (str/len user-bin) 0) (f-file? user-bin))
+      (set! out (push out (list user-bin "user-ftlc" 66))))
+    (when (and (> (str/len ext-bin) 0) (f-file? ext-bin))
+      (set! out (push out (list ext-bin "ext-ftlc" 65))))
+    (when (and (> (str/len shr-bin) 0) (not (= shr-bin ext-bin)) (f-file? shr-bin))
+      (set! out (push out (list shr-bin "ext-ftlc" 65))))
+    out))
 
 (defn ccx-macos-stub-output? (r)
   (let ((out (str/lower (str (get r "out" "") "\n" (get r "err" "")))))
@@ -77419,6 +77904,9 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
       ; Reject shimu-cc itself (e.g. --compiler shimu-cc or copied wrapper) to prevent recursive fork bombs!
       ((or (= bn-l "shimu-cc") (= bn-l "shimu-cc.cmd") (= bn-l "shimu-cc.exe"))
        (map "self_rejected" true "path" path "name" name))
+      ; Same for shimu-ftlc, which re-enters shimu when no FTLC binary is installed
+      ((or (= bn-l "shimu-ftlc") (= bn-l "shimu-ftlc.cmd") (= bn-l "shimu-ftlc.exe"))
+       (map "self_rejected" true "wrapper" "shimu-ftlc" "path" path "name" name))
       ; On macOS without Xcode CLT, reject /usr/bin/{cc,clang,gcc} trap shims without invoking GUI prompt!
       ((and (or (= os "macos") (= os "darwin"))
             (not macos-clt-ok)
@@ -77445,31 +77933,40 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                  (both-l (str/lower (str out-s "\n" err-s)))
                  (ver (ccx-first-line raw-txt))
                  (ver-l (str/lower ver)))
-             (if (str/starts-with? ver-l "shimu-cc")
-               (map "self_rejected" true "path" path "name" name)
-               (let ((ok (cond
-                           (is-msvc (or (= code 0) (str/contains? both-l "microsoft")))
-                           (is-tcc  (or (= code 0) (str/contains? both-l "tcc version")))
-                           (else    (= code 0)))))
-                 (if (not ok)
-                   nil
-                   (let ((kind (if is-zig "zig-cc" (ccx-kind-from-name path ver)))
-                         (adj-score (if (and is-msvc (not msvc-env-ok)) (- base-score 50) base-score))
-                         (usable (or (not is-msvc) msvc-env-ok))
-                         (label (if is-zig (str path " cc") path)))
-                     (map "name" name
-                          "kind" kind
-                          "source" source
-                          "path" path
-                          "argv" argv
-                          "version" ver
-                          "c99" true
-                          "ready" usable
-                          "is_msvc" is-msvc
-                          "is_zig" is-zig
-                          "is_tcc" (= kind "tcc")
-                          "score" adj-score
-                          "detail" (str label (if (> (str/len ver) 0) (str " (" ver ")") ""))))))))))))))
+             (cond
+               ((str/starts-with? ver-l "shimu-cc")
+                (map "self_rejected" true "path" path "name" name))
+               ((str/starts-with? ver-l "shimu-ftlc")
+                (map "self_rejected" true "wrapper" "shimu-ftlc" "path" path "name" name))
+               (else
+                (let ((ok (cond
+                            (is-msvc (or (= code 0) (str/contains? both-l "microsoft")))
+                            (is-tcc  (or (= code 0) (str/contains? both-l "tcc version")))
+                            (else    (= code 0)))))
+                  (if (not ok)
+                    nil
+                    (let ((kind (if is-zig "zig-cc" (ccx-kind-from-name path ver)))
+                          ; FTLC installed under a generic name (cc -> ftlc) still ranks below ext-zig
+                          (adj-score (cond
+                                       ((and is-msvc (not msvc-env-ok)) (- base-score 50))
+                                       ((and (= kind "ftlc") (not (= source "explicit")) (> base-score CCX_FTLC_SCORE)) CCX_FTLC_SCORE)
+                                       (else base-score)))
+                          (usable (or (not is-msvc) msvc-env-ok))
+                          (label (if is-zig (str path " cc") path)))
+                      (map "name" name
+                           "kind" kind
+                           "source" source
+                           "path" path
+                           "argv" argv
+                           "version" ver
+                           "c99" true
+                           "ready" usable
+                           "is_msvc" is-msvc
+                           "is_zig" is-zig
+                           "is_tcc" (= kind "tcc")
+                           "is_ftlc" (= kind "ftlc")
+                           "score" adj-score
+                           "detail" (str label (if (> (str/len ver) 0) (str " (" ver ")") "")))))))))))))))
 
 ; Locate MSVC cl.exe via vswhere.exe on Windows (zero symlinks, pure probe)
 (defn ccx-find-vswhere-cl (f-file? f-dir? f-list f-run)
@@ -77569,8 +78066,11 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                   (cond
                     ((nil? res) nil)
                     ((get res "self_rejected" false)
-                     (add-anom "shimu-cc-self-wrapper" "warn"
-                               (str "Skipped shimu-cc wrapper at " pn " to prevent recursive self-invocation (use CC=shimu-cc for Stage-0, or install tcc/zig for C99).")))
+                     (if (= (get res "wrapper" "shimu-cc") "shimu-ftlc")
+                       (add-anom "shimu-ftlc-self-wrapper" "warn"
+                                 (str "Skipped shimu-ftlc wrapper at " pn " to prevent recursive self-invocation (install FTLC: shimu -x ext install ftlc)."))
+                       (add-anom "shimu-cc-self-wrapper" "warn"
+                                 (str "Skipped shimu-cc wrapper at " pn " to prevent recursive self-invocation (use CC=shimu-cc for Stage-0, or install tcc/zig for C99)."))))
                     ((get res "stub_rejected" false)
                      (add-anom "macos-clt-stub" "warn"
                                (str "Skipped Apple stub " pn " (Xcode Command Line Tools not installed).")))
@@ -77582,21 +78082,34 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                      (when (and (get res "is_msvc" false) (not (get res "ready" true)))
                        (add-anom "msvc-missing-env" "warn"
                                  (str "Found MSVC at " pn " but INCLUDE/LIB are unset (run from VS Developer Prompt, or install MSYS2/clang/zig).")))
-                     (when (get res "ready" false) (set! found-ready true))
+                     ; FTLC must not end the search before gcc/clang/tcc/zig had their turn
+                     (when (and (get res "ready" false)
+                                (or (= source "explicit") (not (get res "is_ftlc" false))))
+                       (set! found-ready true))
                      (set! cands (push cands res)))))))))
 
         (when allow-c99
           ; 0. Explicit user --compiler override (strict: never silently fall back if explicit compiler is unusable)
           (if (> (str/len explicit) 0)
-            (let ((ep (if (or (ccx-is-abs? explicit) (str/contains? (ccx-slash explicit) "/"))
-                        (if (f-file? explicit) explicit nil)
-                        (f-which explicit))))
-              (if (not (nil? ep))
-                (let ((bn (str/lower (path/basename (ccx-slash ep))))
-                      (is-z (or (= bn "zig") (= bn "zig.exe"))))
-                  (try-add (if is-z "zig" bn) ep (if is-z (list ep "cc") (list ep)) "explicit" 200))
+            (let ((is-bare (not (or (ccx-is-abs? explicit) (str/contains? (ccx-slash explicit) "/"))))
+                  (ex-l (str/lower explicit))
+                  (want-ftlc (and is-bare (or (= ex-l "ftlc") (= ex-l "ftlc.exe"))))
+                  (eps (cond
+                         (want-ftlc (list/map (fn (fc) (nth fc 0))
+                                              (ccx-ftlc-candidates home ext-home ext-suffix f-which f-file?)))
+                         (is-bare (let ((wp (f-which explicit))) (if (nil? wp) (list) (list wp))))
+                         ((f-file? explicit) (list explicit))
+                         (else (list)))))
+              (for (ep eps)
+                (when (not found-ready)
+                  (let ((bn (str/lower (path/basename (ccx-slash ep))))
+                        (is-z (or (= bn "zig") (= bn "zig.exe"))))
+                    (try-add (if is-z "zig" bn) ep (if is-z (list ep "cc") (list ep)) "explicit" 200))))
+              (when (= (len eps) 0)
                 (add-anom "explicit-compiler-missing" "error"
-                          (str "Explicit --compiler '" explicit "' was not found or is not executable."))))
+                          (if want-ftlc
+                            "Explicit --compiler 'ftlc' was not found on PATH, in ~/.ftlc/bin, or in the ext cache (install: shimu -x ext install ftlc)."
+                            (str "Explicit --compiler '" explicit "' was not found or is not executable.")))))
             (do
               ; 1. Host PATH compilers (short-circuits on first ready candidate unless scan_all is true)
               (let ((path-specs
@@ -77699,12 +78212,33 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                   (when (f-file? tcc-bin)
                     (try-add "tcc" tcc-bin (list tcc-bin) "ext-tcc" 74))
                   (when (and (f-file? zig-bin) (or scan-all (not found-ready)))
-                    (try-add "zig" zig-bin (list zig-bin "cc") "ext-zig" 70)))))))
+                    (try-add "zig" zig-bin (list zig-bin "cc") "ext-zig" 70))))
 
-        ; Sort descending by score; pick best ready C99 compiler
+              ; 4. FTLC (pure filesystem/PATH probe — ranked below ext-zig (70) so gcc/clang/tcc/zig stay `best`,
+              ;    while local FTLC installs are also probed on disk for the zero-conf fast-path accelerator).
+              (let ((ftlc-cands (if (or scan-all (not found-ready))
+                                  (ccx-ftlc-candidates home ext-home ext-suffix f-which f-file?)
+                                  (let ((ub (if (> (str/len home) 0) (str home "/.ftlc/bin/ftlc" ext-suffix) ""))
+                                        (eb (if (> (str/len ext-home) 0) (str ext-home "/_data/ftlc/bin/ftlc" ext-suffix) ""))
+                                        (sb (if (> (str/len home) 0) (str home "/.local/share/shimu/ext/_data/ftlc/bin/ftlc" ext-suffix) ""))
+                                        (out (list)))
+                                    (when (and (> (str/len ub) 0) (f-file? ub)) (set! out (push out (list ub "user-ftlc" 66))))
+                                    (when (and (> (str/len eb) 0) (f-file? eb)) (set! out (push out (list eb "ext-ftlc" 65))))
+                                    (when (and (> (str/len sb) 0) (not (= sb eb)) (f-file? sb)) (set! out (push out (list sb "ext-ftlc" 65))))
+                                    out))))
+                (for (fc ftlc-cands)
+                  (let ((prev-fr found-ready))
+                    (when (or scan-all (not prev-fr) (not (list/any? (fn (c) (and (get c "is_ftlc" false) (get c "ready" false))) cands)))
+                      (set! found-ready false)
+                      (try-add "ftlc" (nth fc 0) (list (nth fc 0)) (nth fc 1) (nth fc 2))
+                      (set! found-ready prev-fr))))))))
+
+        ; Sort descending by score; pick best ready C99 compiler & best ready FTLC fast-path accelerator
         (let ((ranked (list/sort-by (fn (c) (- 0 (get c "score" 0))) cands))
               (ready-cands (list/filter (fn (c) (get c "ready" false)) ranked))
               (best (if (> (len ready-cands) 0) (nth ready-cands 0) nil))
+              (ready-ftlc (list/filter (fn (c) (get c "is_ftlc" false)) ready-cands))
+              (best-ftlc (if (> (len ready-ftlc) 0) (nth ready-ftlc 0) nil))
               (hints (list)))
           (when (nil? best)
             (add-anom "no-c99-compiler" "info"
@@ -77712,6 +78246,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
             (set! hints (list
               "Source bootstrap (zero precompiled third-party binaries): shimu ext/ext.shimu install tcc"
               "Fast SHA-256-pinned portable Clang (zig cc):              shimu ext/ext.shimu install zig"
+              "Fast 40x AI C23/C++23 static compiler (FTLC):             shimu -x ext install ftlc"
               (cond
                 ((or (= os "macos") (= os "darwin")) "System toolchain: xcode-select --install")
                 ((= os "windows") "System toolchain: install MSYS2 (ucrt64 gcc), LLVM clang, or Visual Studio Build Tools")
@@ -77720,6 +78255,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                              "arch" arch
                              "ready" (not (nil? best))
                              "best" best
+                             "ftlc" best-ftlc
                              "candidates" ranked
                              "stage0" (map "name" "shimu-cc" "tier" "stage0" "c99" false "ready" true
                                            "targets" (list "linux-x86_64" "linux-arm64" "macos-arm64" "windows-x86_64" "wasm32"))
@@ -77797,6 +78333,241 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
           (else (set! out (push out f))))))
     out))
 
+; ---- Version-Keyed Empirical FTLC Capability Probing, Learning & 24h Auto-Upgrade ----
+
+(defn ccx-ftlc-verhash (comp)
+  (str/slice (hash/sha256 (str (get comp "path" "") "|" (get comp "version" ""))) 0 16))
+
+(defn ccx-ftlc-default-caps (ver)
+  (map "version" (if (str? ver) ver "")
+       "shared" false
+       "fpic" true
+       "asan" false
+       "openmp" false
+       "external_libs" false
+       "dlopen_live" false
+       "dns_live" false
+       "unsupported_flags" (list)
+       "unsupported_libs" (list)))
+
+(defn ccx-ftlc-state-dir (os home env-get-fn)
+  (let ((eh (ccx-ext-home home env-get-fn)))
+    (if (> (str/len eh) 0)
+      (str eh "/_data/ftlc")
+      (ccx-default-cache-dir os home env-get-fn))))
+
+; Pure ASCII byte subsequence check (safe over arbitrary binary ELF/Mach-O files)
+(defn ccx-bytes-contains-ascii? (bs needle)
+  (let ((nb (str/to-bytes needle))
+        (n (len bs))
+        (m (len nb))
+        (found false))
+    (when (and (> m 0) (<= m n))
+      (let ((i 0) (lim (- n m)))
+        (while (and (<= i lim) (not found))
+          (when (= (nth bs i) (nth nb 0))
+            (let ((j 1) (ok true))
+              (while (and (< j m) ok)
+                (when (not (= (nth bs (+ i j)) (nth nb j))) (set! ok false))
+                (set! j (+ j 1)))
+              (when ok (set! found true))))
+          (set! i (+ i 1)))))
+    found))
+
+; Empirically probe an FTLC binary once per version (~30 ms total, zero network)
+(defn ccx-ftlc-probe-caps (comp)
+  (let ((bin (get comp "path" ""))
+        (ver (get comp "version" ""))
+        (base (ccx-ftlc-default-caps ver)))
+    (if (or (= bin "") (not (fs/file? bin)) (not (sys/cap? "exec")) (not (sys/cap? "fs-write")))
+      base
+      (let ((td (fs/mktemp "shimu_ftlc_probe_" true)))
+        (try
+          (let ((plib (path/join td "lib.c"))
+                (pmain (path/join td "main.c"))
+                (pdl (path/join td "dl.c"))
+                (pdns (path/join td "dns.c"))
+                (pout (path/join td "out")))
+            (fs/write plib "int shimu_ftlc_probe_f(void){return 1;}\n")
+            (fs/write pmain "int main(void){return 0;}\n")
+            (fs/write pdl "#include <dlfcn.h>\nint main(void){return dlopen(0, 1) ? 0 : 1;}\n")
+            (fs/write pdns "#include <netdb.h>\nint main(void){struct addrinfo *r=0;int rc=getaddrinfo(\"127.0.0.1\",\"80\",0,&r);if(r)freeaddrinfo(r);return rc;}\n")
+            (let ((try-ok (fn (args)
+                            (= (get (try (proc/run args (map "timeout_ms" 5000 "stdin" ""))
+                                         (catch _ (map "code" 1))) "code" 1) 0)))
+                  (has-shared (try-ok (list bin "-shared" plib "-o" (str pout ".so"))))
+                  (has-fpic   (try-ok (list bin "-fPIC" pmain "-o" (str pout "_pic"))))
+                  (has-asan   (try-ok (list bin "-fsanitize=address" pmain "-o" (str pout "_asan"))))
+                  (has-omp    (try-ok (list bin "-fopenmp" pmain "-o" (str pout "_omp"))))
+                  (has-extlib (try-ok (list bin "-lssl" pmain "-o" (str pout "_ssl"))))
+                  (dl-bin     (str pout "_dl"))
+                  (dl-live    (and (try-ok (list bin pdl "-o" dl-bin))
+                                   (try-ok (list dl-bin))))
+                  (dns-bin    (str pout "_dns"))
+                  (dns-live   (and (try-ok (list bin pdns "-o" dns-bin))
+                                   (try (ccx-bytes-contains-ascii? (fs/read-bytes dns-bin) "resolv.conf")
+                                        (catch _ false)))))
+              (assoc base
+                     "shared" has-shared
+                     "fpic" has-fpic
+                     "asan" has-asan
+                     "openmp" has-omp
+                     "external_libs" has-extlib
+                     "dlopen_live" dl-live
+                     "dns_live" dns-live)))
+          (finally
+            (try (fs/rm td) (catch _ nil))))))))
+
+(defn ccx-ftlc-caps-file (comp state-dir)
+  (if (or (not (str? state-dir)) (= state-dir ""))
+    ""
+    (path/join state-dir (str "caps_" (ccx-ftlc-verhash comp) ".json"))))
+
+(defn ccx-ftlc-save-caps! (caps cfile)
+  (when (and (str? cfile) (> (str/len cfile) 0) (sys/cap? "fs-write"))
+    (try
+      (let ((cdir (path/dirname (ccx-slash cfile)))
+            (tmp (str cfile ".tmp." (sys/pid))))
+        (when (not (fs/dir? cdir)) (fs/mkdir cdir))
+        (fs/write tmp (json/encode caps))
+        (fs/mv tmp cfile))
+      (catch _ nil))))
+
+(defn ccx-ftlc-get-caps (comp state-dir)
+  (let ((vh (ccx-ftlc-verhash comp)))
+    (if (has? CCX_FTLC_CAPS_CACHE vh)
+      (get CCX_FTLC_CAPS_CACHE vh)
+      (let ((cfile (ccx-ftlc-caps-file comp state-dir))
+            (loaded nil))
+        (when (and (> (str/len cfile) 0) (fs/file? cfile))
+          (let ((parsed (try (json/parse (fs/read cfile)) (catch _ nil))))
+            (when (and (map? parsed) (= (get parsed "version" "") (get comp "version" "")))
+              (set! loaded parsed))))
+        (let ((caps (if (not (nil? loaded)) loaded (ccx-ftlc-probe-caps comp))))
+          (when (nil? loaded) (ccx-ftlc-save-caps! caps cfile))
+          (set! CCX_FTLC_CAPS_CACHE (assoc CCX_FTLC_CAPS_CACHE vh caps))
+          caps)))))
+
+; Parse FTLC failure output to learn rejected flags/libs for THIS FTLC version only.
+; Automatically resets when FTLC upgrades to a new version (different verhash).
+(defn ccx-ftlc-extract-rejections (err-txt flgs libs)
+  (let ((txt (if (str? err-txt) err-txt ""))
+        (bad-flags (list))
+        (bad-libs (list)))
+    (when (or (str/contains? txt "FTLC does not support")
+              (str/contains? txt "unknown option")
+              (str/contains? txt "unrecognized")
+              (str/contains? txt "FTLC does not link prebuilt libraries"))
+      (for (f flgs)
+        (when (and (str? f) (> (str/len f) 1)
+                   (or (str/contains? txt (str "'" f "'"))
+                       (str/contains? txt (str "\"" f "\""))
+                       (str/contains? txt (str f ": FTLC does not support"))))
+          (when (not (list/contains? bad-flags f))
+            (set! bad-flags (push bad-flags f)))))
+      (for (lb libs)
+        (when (and (str? lb) (> (str/len lb) 0)
+                   (str/contains? txt (str "-l" lb)))
+          (when (not (list/contains? bad-libs lb))
+            (set! bad-libs (push bad-libs lb))))))
+    (map "flags" bad-flags "libs" bad-libs)))
+
+(defn ccx-ftlc-learn-failure! (comp state-dir err-txt flgs libs caps)
+  (let ((rej (ccx-ftlc-extract-rejections err-txt flgs libs))
+        (bf (get rej "flags" (list)))
+        (bl (get rej "libs" (list))))
+    (when (or (> (len bf) 0) (> (len bl) 0))
+      (let ((uf (get caps "unsupported_flags" (list)))
+            (ul (get caps "unsupported_libs" (list)))
+            (changed false))
+        (for (f bf)
+          (when (not (list/contains? uf f))
+            (set! uf (push uf f))
+            (set! changed true)))
+        (for (lb bl)
+          (when (not (list/contains? ul lb))
+            (set! ul (push ul lb))
+            (set! changed true)))
+        (when changed
+          (let ((nc (assoc (assoc caps "unsupported_flags" uf) "unsupported_libs" ul))
+                (vh (ccx-ftlc-verhash comp)))
+            (set! CCX_FTLC_CAPS_CACHE (assoc CCX_FTLC_CAPS_CACHE vh nc))
+            (ccx-ftlc-save-caps! nc (ccx-ftlc-caps-file comp state-dir))))))))
+
+(defn ccx-ftlc-sources-hit-runtime-trap? (all-files caps)
+  (let ((need-dl (not (get caps "dlopen_live" false)))
+        (need-dns (not (get caps "dns_live" false)))
+        (hit false))
+    (when (or need-dl need-dns)
+      (for (fp all-files)
+        (when (and (not hit) (fs/file? fp))
+          (let ((txt (try (fs/read fp) (catch _ ""))))
+            (when (or (and need-dl (str/contains? txt "dlopen("))
+                      (and need-dns (str/contains? txt "getaddrinfo(")))
+              (set! hit true))))))
+    hit))
+
+; Pure pre-flight eligibility check for zero-conf auto-FTLC fast path
+(defn ccx-ftlc-eligible? (all-files opts caps)
+  (let ((o (if (map? opts) opts (map)))
+        (flgs (get o "flags" (list)))
+        (libs (get o "libs" (list)))
+        (shared (or (get o "shared" false) (list/contains? flgs "-shared")))
+        (uf (get caps "unsupported_flags" (list)))
+        (ul (get caps "unsupported_libs" (list)))
+        (ok true))
+    (when (and shared (not (get caps "shared" false))) (set! ok false))
+    (when ok
+      (for (f flgs)
+        (when (and ok (str? f))
+          (cond
+            ((list/contains? uf f) (set! ok false))
+            ((and (= f "-fsanitize=address") (not (get caps "asan" false))) (set! ok false))
+            ((and (= f "-fopenmp") (not (get caps "openmp" false))) (set! ok false))
+            (else nil)))))
+    (when ok
+      (for (lb libs)
+        (when (and ok (str? lb) (> (str/len lb) 0))
+          (cond
+            ((list/contains? ul lb) (set! ok false))
+            ((or (= lb "m") (= lb "pthread") (= lb "stdc++")) nil)
+            ((= lb "dl") (when (not (get caps "dlopen_live" false)) (set! ok false)))
+            ((not (get caps "external_libs" false)) (set! ok false))
+            (else nil)))))
+    (when (and ok (ccx-ftlc-sources-hit-runtime-trap? all-files caps))
+      (set! ok false))
+    ok))
+
+; Non-blocking once-per-24h background upgrade trigger (zero compile-path latency)
+(defn ccx-ftlc-maybe-bg-upgrade! (comp state-dir)
+  (when (and (= (get comp "source" "") "ext-ftlc")
+             (str? state-dir) (> (str/len state-dir) 0)
+             (sys/cap? "net") (sys/cap? "exec") (sys/cap? "fs-write")
+             (not (fs/file? (path/join state-dir "no_auto_upgrade"))))
+    (try
+      (let ((stamp-file (path/join state-dir "last_check"))
+            (now (time/now))
+            (prev (if (fs/file? stamp-file)
+                    (try (int (str/trim (fs/read stamp-file))) (catch _ 0))
+                    0)))
+        (when (>= (- now prev) 86400)
+          (when (not (fs/dir? state-dir)) (fs/mkdir state-dir))
+          ; Stamp immediately BEFORE spawning so concurrent builds never double-fire
+          (let ((tmp (str stamp-file ".tmp." (sys/pid))))
+            (fs/write tmp (str now "\n"))
+            (fs/mv tmp stamp-file))
+          (let ((shimu-bin (let ((sb (try (env/get "SHIMU_BIN" "") (catch _ ""))))
+                             (if (and (> (str/len sb) 0) (fs/file? sb))
+                               sb
+                               (let ((w (try (sys/which "shimu") (catch _ nil))))
+                                 (if (str? w) w ""))))))
+            (when (> (str/len shimu-bin) 0)
+              (proc/run (list "/bin/sh" "-c"
+                              "\"$1\" -x ftlc --shimu-upgrade --quiet </dev/null >/dev/null 2>&1 &"
+                              "_" shimu-bin)
+                        (map "timeout_ms" 2000 "stdin" ""))))))
+      (catch _ nil))))
+
 (defn ccx-build-argv (comp srcs out opts tmp-obj-dir)
   (let ((o (if (map? opts) opts (map)))
         (inc   (get o "include_dirs" (list)))
@@ -77809,6 +78580,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
         (comp-only (get o "compile_only" false))
         (shared (get o "shared" false))
         (os-tag (get o "_os" (sys/os)))
+        (caps  (get o "_ftlc_caps" nil))
         (argv  (get comp "argv" (list (get comp "path")))))
     (if (get comp "is_msvc" false)
       (do
@@ -77843,6 +78615,20 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                   (set! argv (push argv (str "/LIBPATH:" ld))))))))
         argv)
       (do
+        ; FTLC gates limitations dynamically via version-keyed empirical caps (default conservative when nil)
+        (when (get comp "is_ftlc" false)
+          (let ((fcaps (if (map? caps) caps (ccx-ftlc-default-caps (get comp "version" "")))))
+            (when (and (or shared (list/contains? flgs "-shared")) (not (get fcaps "shared" false)))
+              (error "shimu --cc: FTLC produces static executables only; use --no-ftlc or --compiler gcc/clang/tcc/zig for -shared."))
+            (when (not (get fcaps "external_libs" false))
+              (for (lb libs)
+                (when (and (str? lb) (> (str/len lb) 0)
+                           (not (or (= lb "m") (= lb "pthread") (= lb "stdc++") (= lb "dl"))))
+                  (error (str "shimu --cc: FTLC does not link external prebuilt library '" lb "' (built in: m, pthread, stdc++); use --no-ftlc or --compiler gcc/clang/tcc/zig."))))
+              (set! libs (list))
+              (set! ldir (list)))
+            (when (not shared)
+              (set! flgs (list/filter (fn (f) (not (or (= f "-fPIC") (= f "-fpic")))) flgs)))))
         (when (> (str/len opt) 0) (set! argv (push argv opt)))
         (let ((eff-std (if (get comp "is_tcc" false) (ccx-tcc-std std) std)))
           (when (> (str/len eff-std) 0)
@@ -77850,6 +78636,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
         (when comp-only (set! argv (push argv "-c")))
         (when shared
           (when (and (not (= os-tag "windows"))
+                     (not (get comp "is_ftlc" false))
                      (not (list/contains? flgs "-fPIC"))
                      (not (list/contains? flgs "-fpic")))
             (set! argv (push argv "-fPIC")))
@@ -77865,73 +78652,128 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
           (for (lb libs) (when (and (str? lb) (> (str/len lb) 0)) (set! argv (push argv (str "-l" lb))))))
         argv))))
 
+(defn ccx-compile-with (comp files final-out o rec)
+  (let ((is-msvc (get comp "is_msvc" false))
+        (comp-only (get o "compile_only" false))
+        (is-cache (get o "_is_cache" false))
+        (o-os (assoc o "_os" (get rec "os" (sys/os))))
+        (out-dir (ccx-norm-dir (path/dirname final-out)))
+        (tmp-pfx (cond
+                   ((= out-dir ".") "")
+                   ((str/ends-with? out-dir "/") out-dir)
+                   (else (str out-dir "/"))))
+        (tmp-out (str tmp-pfx ".shimu_cc_tmp_" (sys/pid) "_" (path/basename final-out)))
+        (tmp-obj-dir nil))
+    (try
+      (do
+        (when (not (fs/dir? out-dir))
+          (fs/mkdir out-dir))
+        (when (and is-msvc (not comp-only))
+          (set! tmp-obj-dir (fs/mktemp "shimu_cc_obj_" true)))
+        (let ((argv (ccx-build-argv comp files tmp-out o-os tmp-obj-dir))
+              (r (proc/run argv)))
+          (when (not (= (get r "code") 0))
+            (let ((fblib (get o "fallback_lib" "")))
+              (if (and (> (str/len fblib) 0) (not is-msvc) (not (get comp "is_ftlc" false)))
+                (let ((o2 (assoc o-os "libs" (push (get o "libs" (list)) fblib)))
+                      (argv2 (ccx-build-argv comp files tmp-out o2 tmp-obj-dir))
+                      (r2 (proc/run argv2)))
+                  (when (not (= (get r2 "code") 0))
+                    (error (str "shimu --cc (" (get comp "kind") ") failed (code " (get r2 "code") "):\n"
+                                (get r2 "err" "") (get r2 "out" "")))))
+                (error (str "shimu --cc (" (get comp "kind") ") failed (code " (get r "code") "):\n"
+                            (get r "err" "") (get r "out" ""))))))
+          (try (fs/mv tmp-out final-out)
+               (catch e
+                 (if (and is-cache (fs/file? final-out))
+                   (try (fs/rm tmp-out) (catch _ nil))
+                   (error e))))
+          final-out))
+      (finally
+        (try (when (fs/exists? tmp-out) (fs/rm tmp-out)) (catch _ nil))
+        (when (not (nil? tmp-obj-dir))
+          (try (when (fs/exists? tmp-obj-dir) (fs/rm tmp-obj-dir)) (catch _ nil)))))))
+
 (defn ccx/compile (srcs out opts & recon-opt)
   (when (not (sys/cap? "exec"))     (error "capability denied: exec"))
   (when (not (sys/cap? "fs-read"))  (error "capability denied: fs-read"))
   (when (not (sys/cap? "fs-write")) (error "capability denied: fs-write"))
   (let ((o (if (map? opts) opts (map)))
         (files (if (list? srcs) srcs (list srcs)))
+        (explicit (get o "compiler" ""))
         (rec (if (and (> (len recon-opt) 0) (map? (nth recon-opt 0)))
                (nth recon-opt 0)
-               (ccx/recon (map "compiler" (get o "compiler" "")))))
-        (comp (get rec "best")))
+               (ccx/recon (map "compiler" explicit))))
+        (comp (get rec "best"))
+        (ftlc-comp (get rec "ftlc" nil)))
     (when (nil? comp)
       (error (str "shimu --cc: no ready C99 compiler found.\n  "
                   (str/join (get rec "hints" (list)) "\n  "))))
     (for (sf files)
       (when (not (fs/file? sf))
         (error (str "shimu --cc: input file not found: " sf))))
-    (let ((is-msvc (get comp "is_msvc" false))
-          (comp-only (get o "compile_only" false))
+    (let ((comp-only (get o "compile_only" false))
           (is-shared (get o "shared" false))
-          (is-cache (get o "_is_cache" false))
-          (o-os (assoc o "_os" (get rec "os" (sys/os))))
           (out-s (ccx-slash out))
-          (out-dir (ccx-norm-dir (path/dirname out-s)))
-          (chk-dir out-dir)
           (ext (if (and (= (get rec "os") "windows") (not comp-only) (not is-shared) (not (str/ends-with? (str/lower out-s) ".exe"))) ".exe" ""))
           (final-out (str out-s ext))
-          (tmp-pfx (cond
-                     ((= out-dir ".") "")
-                     ((str/ends-with? out-dir "/") out-dir)
-                     (else (str out-dir "/"))))
-          (tmp-out (str tmp-pfx ".shimu_cc_tmp_" (sys/pid) "_" (path/basename final-out)))
-          (tmp-obj-dir nil))
-      (try
-        (do
-          (when (not (fs/dir? chk-dir))
-            (fs/mkdir chk-dir))
-          (when (and is-msvc (not comp-only))
-            (set! tmp-obj-dir (fs/mktemp "shimu_cc_obj_" true)))
-          (let ((argv (ccx-build-argv comp files tmp-out o-os tmp-obj-dir))
-                (r (proc/run argv)))
-            (when (not (= (get r "code") 0))
-              (let ((fblib (get o "fallback_lib" "")))
-                (if (and (> (str/len fblib) 0) (not is-msvc))
-                  (let ((o2 (assoc o-os "libs" (push (get o "libs" (list)) fblib)))
-                        (argv2 (ccx-build-argv comp files tmp-out o2 tmp-obj-dir))
-                        (r2 (proc/run argv2)))
-                    (when (not (= (get r2 "code") 0))
-                      (error (str "shimu --cc (" (get comp "kind") ") failed (code " (get r2 "code") "):\n"
-                                  (get r2 "err" "") (get r2 "out" "")))))
-                  (error (str "shimu --cc (" (get comp "kind") ") failed (code " (get r "code") "):\n"
-                              (get r "err" "") (get r "out" ""))))))
-            (try (fs/mv tmp-out final-out)
-                 (catch e
-                   (if (and is-cache (fs/file? final-out))
-                     (try (fs/rm tmp-out) (catch _ nil))
-                     (error e))))
-            final-out))
-        (finally
-          (try (when (fs/exists? tmp-out) (fs/rm tmp-out)) (catch _ nil))
-          (when (not (nil? tmp-obj-dir))
-            (try (when (fs/exists? tmp-obj-dir) (fs/rm tmp-obj-dir)) (catch _ nil))))))))
+          (eg (fn (k df) (try (env/get k df) (catch _ df))))
+          (home (eg "HOME" (eg "USERPROFILE" "")))
+          (ftlc-sdir (ccx-ftlc-state-dir (get rec "os" (sys/os)) home eg))
+          (try-auto-ftlc (and (= explicit "")
+                              (not (get o "no_ftlc" false))
+                              (not (nil? ftlc-comp))
+                              (not (get comp "is_ftlc" false)))))
+      (if try-auto-ftlc
+        (let ((inc (get o "include_dirs" (list)))
+              (all-files (ccx-collect-includes files inc))
+              (caps (ccx-ftlc-get-caps ftlc-comp ftlc-sdir)))
+          (ccx-ftlc-maybe-bg-upgrade! ftlc-comp ftlc-sdir)
+          (if (ccx-ftlc-eligible? all-files o caps)
+            (let ((o-f (assoc o "_ftlc_caps" caps))
+                  (f-ok nil))
+              (try
+                (set! f-ok (ccx-compile-with ftlc-comp files final-out o-f rec))
+                (catch e
+                  (ccx-ftlc-learn-failure! ftlc-comp ftlc-sdir (to-str e) (get o "flags" (list)) (get o "libs" (list)) caps)
+                  (set! f-ok nil)))
+              (if (not (nil? f-ok))
+                f-ok
+                (ccx-compile-with comp files final-out o rec)))
+            (ccx-compile-with comp files final-out o rec)))
+        (let ((o-use (if (get comp "is_ftlc" false)
+                       (let ((caps (ccx-ftlc-get-caps comp ftlc-sdir)))
+                         (ccx-ftlc-maybe-bg-upgrade! comp ftlc-sdir)
+                         (assoc o "_ftlc_caps" caps))
+                       o)))
+          (ccx-compile-with comp files final-out o-use rec))))))
+
+(defn ccx-cache-bin-path (name cdir comp os-tag arch ext all-files o)
+  (let ((inc (get o "include_dirs" (list)))
+        (comp-only (get o "compile_only" false))
+        (is-shared (get o "shared" false))
+        (hlabels (get o "_hash_labels" (map)))
+        (hparts (list (get comp "kind") (get comp "path") (get comp "version" "")
+                      os-tag arch
+                      (json/encode (map "std" (get o "std" "c99") "opt" (get o "opt" "-O2")
+                                        "include_dirs" inc "lib_dirs" (get o "lib_dirs" (list))
+                                        "compile_only" comp-only "shared" is-shared
+                                        "defs" (ccx-norm-defines (get o "defines" (list))) "libs" (get o "libs" (list))
+                                        "flags" (get o "flags" (list)) "fallback_lib" (get o "fallback_lib" ""))))))
+    (for (fp all-files)
+      (when (fs/file? fp)
+        (set! hparts (push hparts (str (get hlabels (ccx-norm fp) fp) ":" (ccx-hash-file fp))))))
+    (let ((h (str/slice (hash/sha256 (str/join hparts "\n")) 0 16))
+          (safe-nm (ccx-safe-name name)))
+      (path/join cdir (str safe-nm "_" os-tag "_" (get comp "kind") "_" h ext)))))
 
 (defn ccx/compile-cached (name srcs opts)
   (let ((o (if (map? opts) opts (map)))
         (files (if (list? srcs) srcs (list srcs)))
-        (rec (ccx/recon (map "compiler" (get o "compiler" ""))))
-        (comp (get rec "best")))
+        (explicit (get o "compiler" ""))
+        (rec (ccx/recon (map "compiler" explicit)))
+        (comp (get rec "best"))
+        (ftlc-comp (get rec "ftlc" nil)))
     (when (nil? comp)
       (error (str "shimu --cc: no ready C99 compiler found.\n  "
                   (str/join (get rec "hints" (list)) "\n  "))))
@@ -77942,35 +78784,52 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
           (watch (get o "watch_files" (list)))
           (all-files (ccx-collect-includes (concat files watch) inc))
           (os-tag (get rec "os"))
+          (arch (get rec "arch" ""))
           (comp-only (get o "compile_only" false))
           (is-shared (get o "shared" false))
           (ext (cond
                  (comp-only (if (get comp "is_msvc" false) ".obj" ".o"))
                  (is-shared (cond ((= os-tag "windows") ".dll") ((= os-tag "macos") ".dylib") (else ".so")))
                  (else (ccx-exe-ext os-tag))))
+          (eg (fn (k df) (try (env/get k df) (catch _ df))))
+          (home (eg "HOME" (eg "USERPROFILE" "")))
           (cdir (let ((d (get o "cache_dir" "")))
-                  (if (> (str/len d) 0)
-                    d
-                    (let ((eg (fn (k df) (try (env/get k df) (catch _ df)))))
-                      (ccx-default-cache-dir os-tag (eg "HOME" (eg "USERPROFILE" "")) eg)))))
-          (hlabels (get o "_hash_labels" (map)))
-          (hparts (list (get comp "kind") (get comp "path") (get comp "version" "")
-                        os-tag (get rec "arch" "")
-                        (json/encode (map "std" (get o "std" "c99") "opt" (get o "opt" "-O2")
-                                          "include_dirs" inc "lib_dirs" (get o "lib_dirs" (list))
-                                          "compile_only" comp-only "shared" is-shared
-                                          "defs" (ccx-norm-defines (get o "defines" (list))) "libs" (get o "libs" (list))
-                                          "flags" (get o "flags" (list)) "fallback_lib" (get o "fallback_lib" ""))))))
-      (for (fp all-files)
-        (when (fs/file? fp)
-          (set! hparts (push hparts (str (get hlabels (ccx-norm fp) fp) ":" (ccx-hash-file fp))))))
-      (let ((h (str/slice (hash/sha256 (str/join hparts "\n")) 0 16))
-            (safe-nm (ccx-safe-name name))
-            (bin (path/join cdir (str safe-nm "_" os-tag "_" (get comp "kind") "_" h ext))))
-        (when (not (fs/dir? cdir)) (fs/mkdir cdir))
-        (when (not (fs/file? bin))
-          (ccx/compile files bin (assoc o "_is_cache" true) rec))
-        bin))))
+                  (if (> (str/len d) 0) d (ccx-default-cache-dir os-tag home eg))))
+          (ftlc-sdir (ccx-ftlc-state-dir os-tag home eg))
+          (try-auto-ftlc (and (= explicit "")
+                              (not (get o "no_ftlc" false))
+                              (not (nil? ftlc-comp))
+                              (not (get comp "is_ftlc" false))))
+          (cc-bin (ccx-cache-bin-path name cdir comp os-tag arch ext all-files o)))
+      (when (not (fs/dir? cdir)) (fs/mkdir cdir))
+      (if try-auto-ftlc
+        (let ((ftlc-bin (ccx-cache-bin-path name cdir ftlc-comp os-tag arch ext all-files o)))
+          (cond
+            ((fs/file? ftlc-bin) ftlc-bin)
+            ((fs/file? cc-bin) cc-bin)
+            (else
+             (let ((caps (ccx-ftlc-get-caps ftlc-comp ftlc-sdir)))
+               (ccx-ftlc-maybe-bg-upgrade! ftlc-comp ftlc-sdir)
+               (if (ccx-ftlc-eligible? all-files o caps)
+                 (let ((f-ok nil))
+                   (try
+                     (set! f-ok (ccx-compile-with ftlc-comp files ftlc-bin (assoc (assoc o "_is_cache" true) "_ftlc_caps" caps) rec))
+                     (catch e
+                       (ccx-ftlc-learn-failure! ftlc-comp ftlc-sdir (to-str e) (get o "flags" (list)) (get o "libs" (list)) caps)
+                       (set! f-ok nil)))
+                   (if (not (nil? f-ok))
+                     f-ok
+                     (ccx-compile-with comp files cc-bin (assoc o "_is_cache" true) rec)))
+                 (ccx-compile-with comp files cc-bin (assoc o "_is_cache" true) rec))))))
+        (do
+          (when (not (fs/file? cc-bin))
+            (let ((o-use (if (get comp "is_ftlc" false)
+                           (let ((caps (ccx-ftlc-get-caps comp ftlc-sdir)))
+                             (ccx-ftlc-maybe-bg-upgrade! comp ftlc-sdir)
+                             (assoc (assoc o "_is_cache" true) "_ftlc_caps" caps))
+                           (assoc o "_is_cache" true))))
+              (ccx-compile-with comp files cc-bin o-use rec)))
+          cc-bin)))))
 
 (defn ccx/build (opts)
   (let ((o (if (map? opts) opts (map)))
@@ -77992,6 +78851,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
 
 (defn ccx/print-diagnose (rec)
   (let ((best (get rec "best"))
+        (ftlc (get rec "ftlc" nil))
         (cands (get rec "candidates" (list)))
         (anoms (get rec "anomalies" (list)))
         (hints (get rec "hints" (list))))
@@ -77999,6 +78859,8 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
     (if (not (nil? best))
       (println (str "  Active C99   : " (get best "detail") " [" (get best "source") ", kind=" (get best "kind") "]"))
       (println "  Active C99   : NONE"))
+    (when (and (not (nil? ftlc)) (not (and (not (nil? best)) (get best "is_ftlc" false))))
+      (println (str "  FTLC fastpath: " (get ftlc "detail") " [" (get ftlc "source") ", auto try-first w/ cc fallback; --no-ftlc to bypass]")))
     (println "  Built-in C0  : shimu-cc --stage0 (always available: linux-x86_64, linux-arm64, macos-arm64, windows-x86_64, wasm32)")
     (when (> (len cands) 0)
       (println (str "  Discovered (" (len cands) "):"))
@@ -78017,7 +78879,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
 ; ---- CLI Entrypoint (invoked by `shimu --cc` / `shimu-cc`) -----------------
 
 (defn ccx/main (argv)
-  (let ((mode "compile") (json-out false) (allow-c99 true) (do-run false)
+  (let ((mode "compile") (json-out false) (allow-c99 true) (do-run false) (no-ftlc false)
         (out-path "") (cache-name "") (cache-dir "") (compiler-ov "") (fallback-lib "")
         (std "c99") (opt "-O2") (comp-only false) (shared false)
         (srcs (list)) (inc (list)) (ldir (list)) (libs (list)) (defs (list)) (flgs (list))
@@ -78033,6 +78895,8 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
               ((= a "--json")     (set! json-out true) (set! i (+ i 1)))
               ((= a "--no-c99")   (set! allow-c99 false) (set! i (+ i 1)))
               ((or (= a "--c99") (= a "--host")) (set! i (+ i 1)))
+              ((= a "--ftlc")     (set! compiler-ov "ftlc") (set! i (+ i 1)))
+              ((= a "--no-ftlc")  (set! no-ftlc true) (set! i (+ i 1)))
               ((= a "--run")      (set! do-run true) (set! i (+ i 1)))
               ((= a "-c")         (set! comp-only true) (set! i (+ i 1)))
               ((= a "-shared")    (set! shared true) (set! i (+ i 1)))
@@ -78130,7 +78994,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                    (set! eff-cdir run-tmp-cdir))))
              (let ((copts (map "include_dirs" inc "lib_dirs" ldir "libs" libs "defines" defs
                                "flags" flgs "std" std "opt" opt "compile_only" comp-only
-                               "shared" shared "compiler" compiler-ov "cache_dir" eff-cdir
+                               "shared" shared "compiler" compiler-ov "no_ftlc" no-ftlc "cache_dir" eff-cdir
                                "fallback_lib" fallback-lib "_hash_labels" stdin-labels)))
                (cond
                  (do-run
@@ -78920,6 +79784,10 @@ main() {
         vget _icc_p "$RET"
         printf 'Installed zero-GCC C compiler: %s\n' "$_icc_p"
       fi
+      if mget "$_im" "ftlc_shim"; then
+        vget _ifl_p "$RET"
+        printf 'Installed FTLC launcher: %s\n' "$_ifl_p"
+      fi
       _has_nat=0
       if mget "$_im" "native"; then
         vtype _nt "$RET"
@@ -79282,7 +80150,7 @@ if (-not $CliArgs) { $CliArgs = @() }
 $SelfPath = $env:SHIMU_SELF
 if (-not $SelfPath) { $SelfPath = Join-Path (Get-Location) "shimu.cmd" }
 $SelfDir = Split-Path -Parent $SelfPath
-$BuildId = "619158259-3230769"
+$BuildId = "1609525610-3255596"
 
 $ForceWin = $false
 $ForceWeb = $false

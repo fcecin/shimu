@@ -75,9 +75,10 @@ Inside the repo, [`./shimu`](shimu) simply `exec`s `/bin/sh` on `shimu.cmd` so `
 # Pack a script and its sandbox policy into a standalone executable
 ./shimu --allow core --bundle script.shimu ./tool
 
-# Compile C0 without a host C compiler (or pass full C through host GCC/Clang when installed)
+# Compile C0 without a host C compiler (or full C via auto-FTLC fast path with transparent GCC/Clang fallback)
 shimu-cc hello.c -o hello
 shimu-cc --target wasm32 hello.c -o hello.wasm
+shimu-ftlc hello.cpp -o hello        # Direct-exec FTLC C23/C++23 static compiler (`shimu -x ext install ftlc`)
 
 # Bundled commands via `shimu -x` (extensions, process manager, CES, Lichen, fortune)
 ./shimu -x ext list

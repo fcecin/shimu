@@ -6,7 +6,7 @@ External tools (compilers, language runtimes, native libraries, and CLI tools) c
 
 Extensions live under `ext/<category>/<name>/ext.shimu` (and flat user installs in `~/.shimu/ext/<name>/ext.shimu`), addressable by either short name (`"python"`, `"cxx"`) or qualified ID (`"lang/python"`, `"compilers/cxx"`):
 
-- **`ext/compilers/`**: Native & cross compiler toolchains (C, C++, Rust, Go, Zig, Pascal, assemblers, ...).
+- **`ext/compilers/`**: Native & cross compiler toolchains (C, C++, FTLC C23/C++23, TCC, Zig, Rust, Go, Pascal, assemblers, ...).
 - **`ext/lang/`**: External language runtimes & persistent IPC bridges (e.g. [`lang/python/`](lang/python/README.md), Node.js, Ruby, Perl, Lua, ...).
 - **`ext/libs/`**: Thin build recipes & bridges for upstream native libraries.
 - **`ext/ai/`**: Local subscription AI CLI device drivers (`claude`, `codex`, `agy`, ... - multiplexed by [`base/lib/ai/`](../base/lib/ai/README.md)).

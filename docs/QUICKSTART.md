@@ -107,7 +107,7 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
 - **Understand the extension system & C ABI bridge:**
   Read `ext/README.md`, `ext/ext.shimu`, and `ext/shimu_ext.h`. Self-test: `ext/test_ext.shimu`.
 - **Invoke external compilers & languages through `ext/`:**
-  - Compilers: `ext/compilers/` (`cc`, `cxx`, `tcc`, `zig`, `rust`, `go`, `fpc`, `nasm`)
+  - Compilers: `ext/compilers/` (`cc`, `cxx`, `ftlc`, `tcc`, `zig`, `rust`, `go`, `fpc`, `nasm`)
   - Languages: `ext/lang/` (`python`, `node`, `lua`, `ruby`, `perl`)
   - Native libs: `ext/libs/` (`sqlite`, `raylib`, `sdl-bgi`, `tvision`)
   - CLI tools: `ext/tools/` (`cesh`, `ffmpeg`, `git`, `graphviz`, `imagemagick`, `jq`)

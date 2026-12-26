@@ -1750,7 +1750,7 @@ static int cc_wants_expert_c(int argc, char **argv, int start_i) {
     if (STREQ(a, "--stage0")) { force_s0 = 1; continue; }
     if (STREQ(a, "--run")) { saw_run = 1; continue; }
     if (STREQ(a, "--diagnose") || STREQ(a, "--info")) { force_diag = 1; continue; }
-    if (STREQ(a, "--c99") || STREQ(a, "--host") ||
+    if (STREQ(a, "--c99") || STREQ(a, "--host") || STREQ(a, "--ftlc") || STREQ(a, "--no-ftlc") ||
         STREQ(a, "--cache") || strncmp(a, "--cache=", 8) == 0 ||
         STREQ(a, "--cache-dir") || strncmp(a, "--cache-dir=", 12) == 0 ||
         STREQ(a, "--compiler") || strncmp(a, "--compiler=", 11) == 0 ||
@@ -1983,6 +1983,7 @@ static int do_cli_cc_c(int argc, char **argv, int start_i) {
              "  --diagnose          Run C99 compiler expert recon and print findings\n"
              "  --info              Print JSON compiler expert report (host + ext + Stage-0)\n"
              "  --c99 / --host      Force full C99 compiler expert path (auto for #include/-I/-L/-l)\n"
+             "  --ftlc / --no-ftlc  Force FTLC fast static compiler, or disable auto-FTLC fast path\n"
              "  --stage0            Force built-in zero-GCC Stage-0 C0 compiler\n"
              "  --cache <name>      Content-hashed C99 build cache (prints binary path)\n"
              "  --compiler <bin>    Explicit C99 compiler override\n"

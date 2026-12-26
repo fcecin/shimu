@@ -1,0 +1,590 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; ext/compilers/ftlc/ext.shimu — SHA-256-Pinned Zero-Sudo FTLC C23/C++23 Compiler
+;
+; Delivers rysana-os/ftlc (Faster Than Light Compiler) with zero sudo, SHA-256
+; verification, live C23 smoke-compile check, version-keyed empirical capability
+; probing, and once-per-24h non-blocking self-upgrade.
+;
+; Strictly one-way: ext/ -> core. Zero new SHIMU_* environment variables.
+; ============================================================================
+
+(def FTLC_INFO nil)
+(def FTLC_VER "0.4.24")
+(def FTLC_URL_PRIMARY (str "https://github.com/rysana-os/ftlc/releases/download/" FTLC_VER "/"))
+(def FTLC_URL_FALLBACK (str "https://rysana.com/ftlc/releases/" FTLC_VER "/"))
+(def FTLC_SITE "https://rysana.com/ftlc")
+
+; Official SHA-256 digests from rysana-os/ftlc release 0.4.24 checksums.txt
+(def FTLC_ASSETS
+  (map
+    "linux-x86_64"  (map "file" "ftlc-x64-linux"
+                         "sha256" "7244508f1d3121e284c6c90a952976ba20c1e3168bf7337dc977af154bb9aa7c")
+    "linux-aarch64" (map "file" "ftlc-a64-linux"
+                         "sha256" "c91b2f2d789e79cff9bae140614f37d9e2641e571e46a59a38cf5e75c5c6ee5b")
+    "macos-aarch64" (map "file" "ftlc-a64-macos"
+                         "sha256" "ad6154a6b9c12f1acf630baf93380d8ee3db23deed4c40e633043ec2fb453ada")))
+
+(def FTLC_SMOKE_C
+  (str "#include <stdio.h>\n"
+       "int main(void) {\n"
+       "  constexpr int ans = 42;\n"
+       "  printf(\"ftlc-smoke-%d\\n\", ans);\n"
+       "  return 0;\n"
+       "}\n"))
+
+; ---- small pure helpers ----------------------------------------------------
+
+(defn ftlc-as-list (v)
+  (cond
+    ((nil? v) (list))
+    ((list? v) v)
+    (else (list v))))
+
+(defn ftlc-strip-prefix (s pfx)
+  (if (and (str? s) (str/starts-with? s pfx))
+    (str/slice s (str/len pfx))
+    (if (str? s) s "")))
+
+(defn ftlc-asset (os arch)
+  (let ((cpu (cond
+               ((or (= arch "arm64") (= arch "aarch64")) "aarch64")
+               ((or (= arch "x86_64") (= arch "amd64")) "x86_64")
+               (else "")))
+        (plat (if (= os "darwin") "macos" os)))
+    (get FTLC_ASSETS (str plat "-" cpu) nil)))
+
+(defn ftlc-asset-file (os arch)
+  (let ((a (ftlc-asset os arch)))
+    (if (map? a) (get a "file" "") "")))
+
+(defn ftlc-data-dir (ctx) (get ctx "data_dir" (ext/data-dir "ftlc")))
+
+(defn ftlc-local-bin (data-dir) (path/join data-dir "bin" "ftlc"))
+
+(defn ftlc-home-bin ()
+  (let ((h (env/get "HOME" (env/get "USERPROFILE" ""))))
+    (if (> (str/len h) 0) (path/join h ".ftlc" "bin" "ftlc") "")))
+
+; Reject shimu-ftlc wrapper scripts (or symlinks/copies of it) to prevent infinite recursion
+(defn ftlc-self-wrapper? (p)
+  (if (or (nil? p) (not (str? p)) (= p ""))
+    true
+    (let ((bn (str/lower (path/basename (str/replace p "\\" "/"))))
+          (rl (try (fs/readlink p) (catch _ "")))
+          (head (try
+                  (let ((bs (fs/read-bytes p)))
+                    (if (> (len bs) 0)
+                      (let ((take-n (if (> (len bs) 256) 256 (len bs)))
+                            (slice (list)) (i 0))
+                        (while (< i take-n)
+                          (set! slice (push slice (nth bs i)))
+                          (set! i (+ i 1)))
+                        (try (str/from-bytes slice) (catch _ "")))
+                      ""))
+                  (catch _ ""))))
+      (or (str/contains? bn "shimu-ftlc")
+          (str/contains? (str/lower rl) "shimu-ftlc")
+          (and (str/starts-with? head "#!")
+               (or (str/contains? head "# shimu-ftlc ")
+                   (str/contains? head "shimu.cmd")))))))
+
+(defn ftlc-external? (p)
+  (and (str? p) (> (str/len p) 0) (fs/file? p) (not (ftlc-self-wrapper? p))))
+
+(defn ftlc-find-bin (ctx)
+  (let ((lb (ftlc-local-bin (ftlc-data-dir ctx))))
+    (if (ftlc-external? lb)
+      lb
+      (let ((hb (ftlc-home-bin)))
+        (if (ftlc-external? hb)
+          hb
+          (let ((pb (sys/which "ftlc")))
+            (if (ftlc-external? pb) pb nil)))))))
+
+(defn ftlc-version-of (txt)
+  (let ((s (str/trim (if (str? txt) txt ""))))
+    (if (= s "")
+      ""
+      (let ((first-ln (str/trim (nth (str/split s "\n") 0))))
+        (ftlc-strip-prefix first-ln "ftlc ")))))
+
+; Extract leading semantic version token (e.g. "0.4.24" from "0.4.24 (x64-linux)")
+(defn ftlc-semver-head (ver)
+  (let ((s (str/trim (if (str? ver) ver ""))))
+    (if (= s "") "" (nth (str/split s " ") 0))))
+
+(defn ftlc-valid-semver? (s)
+  (and (str? s) (> (str/len s) 0) (<= (str/len s) 40)
+       (re/match? "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$" s)))
+
+(defn ftlc-parse-checksums (txt filename)
+  (let ((lines (str/split (if (str? txt) txt "") "\n"))
+        (hits (list)))
+    (for (ln lines)
+      (let ((t (str/trim ln)))
+        (when (> (str/len t) 66)
+          (let ((h (str/slice t 0 64))
+                (sep (str/slice t 64 66))
+                (nm (str/slice t 66)))
+            (when (and (= sep "  ") (= nm filename) (re/match? "^[0-9a-f]{64}$" h))
+              (set! hits (push hits h)))))))
+    (if (= (len hits) 1) (nth hits 0) "")))
+
+(defn ftlc-detect-impl (ctx)
+  (let ((p (ftlc-find-bin ctx)))
+    (if (nil? p)
+      (map "ready" false "detail" "ftlc not found (run: shimu -x ext install ftlc)")
+      (let ((vr (try (proc/run (list p "--version") (map "timeout_ms" 5000 "stdin" ""))
+                     (catch _ (map "code" 1 "out" "" "err" ""))))
+            (raw (if (> (str/len (str/trim (get vr "out" ""))) 0) (get vr "out" "") (get vr "err" "")))
+            (ver (ftlc-version-of raw)))
+        (if (not (= (get vr "code" 1) 0))
+          (map "ready" false "detail" (str p " failed version check"))
+          (map "ready" true
+               "path" p
+               "version" ver
+               "semver" (ftlc-semver-head ver)
+               "detail" (str p " (ftlc " ver ")")
+               "limitations" "static executables only; no -shared/dlopen, no prebuilt external .a/.so libs (-lssl/-lcrypto), no DNS, no RandomX asm (auto-falls back to host cc via shimu-cc)"))))))
+
+(defn ftlc/info ()
+  (when (nil? FTLC_INFO) (set! FTLC_INFO (ftlc-detect-impl (map))))
+  FTLC_INFO)
+
+(defn ftlc-require (who)
+  (let ((info (ftlc/info)))
+    (if (get info "ready" false)
+      info
+      (error (str who ": " (get info "detail" "ftlc not available"))))))
+
+; ---- command line builder (pure) -------------------------------------------
+
+(defn ftlc-lib-flag (lib)
+  (let ((base (ftlc-strip-prefix (to-str lib) "-l")))
+    (if (or (= base "m") (= base "pthread") (= base "stdc++") (= base "dl"))
+      (str "-l" base)
+      (error (str "ftlc/build-argv: cannot link external library '" base
+                  "': FTLC builds from source and natively supports m, pthread, stdc++ (use shimu-cc / host gcc/clang/zig)")))))
+
+(defn ftlc-opt-flag (level)
+  (let ((s (to-str level)))
+    (cond
+      ((str/starts-with? s "-O") s)
+      ((str/starts-with? s "O") (str "-" s))
+      (else (str "-O" s)))))
+
+(defn ftlc-define-flags (defs)
+  (cond
+    ((map? defs)
+     (let ((ks (list/sort (keys defs))) (out (list)))
+       (for (k ks)
+         (let ((v (get defs k)))
+           (cond
+             ((nil? v) (set! out (push out (str "-D" k))))
+             ((bool? v) (when v (set! out (push out (str "-D" k)))))
+             (else (set! out (push out (str "-D" k "=" v)))))))
+       out))
+    (else
+     (list/map (fn (d) (str "-D" (ftlc-strip-prefix (to-str d) "-D"))) (ftlc-as-list defs)))))
+
+(defn ftlc-long-opt (argv flag v)
+  (cond
+    ((nil? v) argv)
+    ((bool? v) (if v (push argv flag) argv))
+    (else (push argv (str flag "=" v)))))
+
+(defn ftlc-argv (bin srcs out o obj-only diag)
+  (let ((files (ftlc-as-list srcs))
+        (flags (ftlc-as-list (get o "flags" nil)))
+        (libs  (list/map ftlc-lib-flag
+                         (concat (ftlc-as-list (get o "libs" nil))
+                                 (list/filter (fn (x) (and (str? x) (str/starts-with? x "-l"))) flags))))
+        (argv  (list bin)))
+    (when (or (get o "shared" false) (list/contains? flags "-shared"))
+      (error "ftlc/build-argv: shared libraries are not supported: FTLC writes static executables only (use shimu-cc / host gcc/clang/zig for -shared)"))
+    (when (= (len files) 0)
+      (error "ftlc/build-argv: no source files given"))
+    (when (not (nil? (get o "std" nil)))
+      (set! argv (push argv (str "-std=" (get o "std")))))
+    (when (not (nil? (get o "opt" nil)))
+      (set! argv (push argv (ftlc-opt-flag (get o "opt")))))
+    (when (not (nil? (get o "march" nil)))
+      (set! argv (push argv (str "-march=" (get o "march")))))
+    (when obj-only
+      (set! argv (push argv "-c")))
+    (for (d (ftlc-as-list (get o "include_dirs" nil)))
+      (when (and (str? d) (> (str/len d) 0))
+        (set! argv (push argv (str "-I" d)))))
+    (set! argv (concat argv (ftlc-define-flags (get o "defines" nil))))
+    (for (x flags)
+      (when (and (str? x) (> (str/len x) 0)
+                 (not (or (= x "-fPIC") (= x "-fpic") (str/starts-with? x "-l"))))
+        (set! argv (push argv x))))
+    (set! argv (ftlc-long-opt argv "--diagnostics-format" diag))
+    (set! argv (ftlc-long-opt argv "--facts" (get o "facts" nil)))
+    (set! argv (ftlc-long-opt argv "--cache" (get o "cache" nil)))
+    (when (not (nil? (get o "jobs" nil)))
+      (set! argv (push (push argv "-j") (to-str (get o "jobs")))))
+    (set! argv (ftlc-long-opt argv "--fix" (get o "fix" nil)))
+    (set! argv (ftlc-long-opt argv "--fix-dry-run" (get o "fix_dry_run" nil)))
+    (set! argv (ftlc-long-opt argv "--diff-opt" (get o "diff_opt" nil)))
+    (set! argv (concat argv files))
+    (when (not obj-only)
+      (set! argv (concat argv libs)))
+    (when (and (str? out) (> (str/len out) 0))
+      (set! argv (concat argv (list "-o" out))))
+    argv))
+
+(defn ftlc/build-argv (bin srcs out opts)
+  (let ((o (if (map? opts) opts (map))))
+    (ftlc-argv bin srcs out o (get o "compile_only" false) (get o "diagnostics_format" nil))))
+
+; ---- compile, include tracking & cache -------------------------------------
+
+(defn ftlc/compile (srcs out opts)
+  (let ((info (ftlc-require "ftlc/compile"))
+        (argv (ftlc/build-argv (get info "path") srcs nil opts)))
+    (when (or (not (str? out)) (= out "")) (error "ftlc/compile: output path required"))
+    (let ((out-dir (path/dirname (str/replace out "\\" "/")))
+          (tmp (str out ".ftlc_tmp_" (sys/pid))))
+      (when (and (> (str/len out-dir) 0) (not (= out-dir ".")) (not (fs/dir? out-dir)))
+        (fs/mkdir out-dir))
+      (try
+        (let ((r (proc/run (concat argv (list "-o" tmp)) (map "stdin" ""))))
+          (when (not (= (get r "code" 1) 0))
+            (error (str "ftlc/compile failed (code " (get r "code" 1) "):\n"
+                        (get r "err" "") (get r "out" ""))))
+          (when (not (fs/file? tmp))
+            (error "ftlc/compile failed: ftlc exited 0 but wrote no output file"))
+          (fs/mv tmp out)
+          out)
+        (finally
+          (when (fs/exists? tmp) (try (fs/rm tmp) (catch _ nil))))))))
+
+(defn ftlc-collect-includes (srcs inc-dirs)
+  (let ((queue (list)) (seen (map)) (out (list)) (qi 0))
+    (for (f srcs)
+      (when (and (str? f) (> (str/len f) 0) (not (has? seen f)))
+        (set! seen (assoc seen f true))
+        (set! queue (push queue f))
+        (set! out (push out f))))
+    (while (and (< qi (len queue)) (< (len out) 512))
+      (let ((cur (nth queue qi))
+            (cdir (path/dirname (str/replace cur "\\" "/")))
+            (txt (try (if (fs/file? cur) (fs/read cur) "") (catch _ ""))))
+        (set! qi (+ qi 1))
+        (when (> (str/len txt) 0)
+          (for (ln (str/split txt "\n"))
+            (let ((tr (str/trim ln)))
+              (when (str/starts-with? tr "#")
+                (let ((after (str/trim (str/slice tr 1))))
+                  (when (str/starts-with? after "include")
+                    (let ((rest-s (str/trim (str/slice after 7))))
+                      (when (str/starts-with? rest-s "\"")
+                        (let ((q2 (str/index-of (str/slice rest-s 1) "\"")))
+                          (when (> q2 0)
+                            (let ((rel (str/slice rest-s 1 (+ q2 1)))
+                                  (sdirs (concat (list cdir) inc-dirs))
+                                  (found nil))
+                              (for (sd sdirs)
+                                (when (and (nil? found) (str? sd) (> (str/len sd) 0))
+                                  (let ((cand (path/norm (if (= sd ".") rel (path/join sd rel)))))
+                                    (when (fs/file? cand) (set! found cand)))))
+                              (when (and (not (nil? found)) (not (has? seen found)))
+                                (set! seen (assoc seen found true))
+                                (set! queue (push queue found))
+                                (set! out (push out found))))))))))))))))
+    out))
+
+(defn ftlc/compile-cached (name srcs opts)
+  (let ((info  (ftlc-require "ftlc/compile-cached"))
+        (o     (if (map? opts) opts (map)))
+        (files (ftlc-as-list srcs))
+        (inc   (ftlc-as-list (get o "include_dirs" nil)))
+        (watch (ftlc-as-list (get o "watch_files" nil)))
+        (deps  (ftlc-collect-includes (concat files watch) inc))
+        (key   (str (get info "version" "") "|" (json/encode files) "|" (json/encode o))))
+    (ext/compile-cache (str "ftlc_" name) deps key
+                       (fn (tmp) (ftlc/compile files tmp o)))))
+
+(defn ftlc/run (src args opts)
+  (let ((files (ftlc-as-list src))
+        (bin   (ftlc/compile-cached (path/stem (nth files 0)) files opts)))
+    (proc/run (concat (list bin) (ftlc-as-list args)))))
+
+; ---- diagnostics & check ---------------------------------------------------
+
+(defn ftlc/parse-diagnostics (stderr-txt)
+  (let ((out (list)))
+    (for (raw (str/split (if (str? stderr-txt) stderr-txt "") "\n"))
+      (let ((line (str/trim raw)))
+        (when (str/starts-with? line "{")
+          (let ((v (try (json/parse line) (catch _ nil))))
+            (when (map? v) (set! out (push out v)))))))
+    out))
+
+(defn ftlc/check (srcs opts)
+  (let ((info  (ftlc-require "ftlc/check"))
+        (o     (if (map? opts) opts (map)))
+        (files (ftlc-as-list srcs)))
+    (when (= (len files) 0) (error "ftlc/check: no source files given"))
+    (let ((tdir (fs/mktemp "shimu_ftlc_chk_" true))
+          (obj  (path/join tdir "check.o"))
+          (all-diags (list))
+          (raw-err "")
+          (raw-out "")
+          (first-err-code 0))
+      (try
+        (do
+          (for (src files)
+            (let ((argv (ftlc-argv (get info "path") src obj o true "json"))
+                  (r (proc/run argv (map "stdin" "")))
+                  (err (get r "err" "")))
+              (when (and (= first-err-code 0) (not (= (get r "code" 1) 0)))
+                (set! first-err-code (get r "code" 1)))
+              (set! raw-err (str raw-err err))
+              (set! raw-out (str raw-out (get r "out" "")))
+              (set! all-diags (concat all-diags (ftlc/parse-diagnostics err)))))
+          (map "ok" (= first-err-code 0)
+               "code" first-err-code
+               "diagnostics" all-diags
+               "raw_err" raw-err
+               "raw_out" raw-out))
+        (finally
+          (try (fs/rm tdir) (catch _ nil)))))))
+
+; ---- install & non-blocking 24h self-upgrade -------------------------------
+
+(defn ftlc-url (base asset) (str base (get asset "file")))
+
+(defn ftlc-verify-sha (file want-sha label)
+  (let ((got (ext/sha256-file file)))
+    (if (= got want-sha)
+      ""
+      (do
+        (when (fs/exists? file) (try (fs/rm file) (catch _ nil)))
+        (str "SHA-256 mismatch for " label ": got " got " expected " want-sha)))))
+
+(defn ftlc-http-get-text (url)
+  (let ((curl (sys/which "curl"))
+        (wget (sys/which "wget")))
+    (cond
+      ((not (nil? curl))
+       (proc/run (list curl "-fsSL" "--connect-timeout" "10" "--max-time" "30" url) (map "stdin" "")))
+      ((not (nil? wget))
+       (proc/run (list wget "-qO-" "--timeout=30" url) (map "stdin" "")))
+      (else (map "code" 1 "out" "" "err" "curl or wget required")))))
+
+(defn ftlc-http-download (url dst)
+  (let ((curl (sys/which "curl"))
+        (wget (sys/which "wget")))
+    (cond
+      ((not (nil? curl))
+       (proc/run (list curl "-fsSL" "--connect-timeout" "15" "--max-time" "120" url "-o" dst) (map "stdin" "")))
+      ((not (nil? wget))
+       (proc/run (list wget "-qO" dst "--timeout=120" url) (map "stdin" "")))
+      (else (map "code" 1 "out" "" "err" "curl or wget required")))))
+
+(defn ftlc-smoke (bin dir)
+  (let ((src (path/join dir "smoke.c"))
+        (exe (path/join dir "smoke")))
+    (fs/write src FTLC_SMOKE_C)
+    (let ((c (proc/run (ftlc/build-argv bin src exe (map "std" "c23"))
+                       (map "timeout_ms" 60000 "stdin" ""))))
+      (if (not (= (get c "code" 1) 0))
+        (str "smoke compile failed: " (str/trim (str (get c "err" "") (get c "out" ""))))
+        (let ((r (proc/run (list exe) (map "timeout_ms" 10000 "stdin" "")))
+              (got (str/trim (get r "out" ""))))
+          (if (and (= (get r "code" 1) 0) (= got "ftlc-smoke-42"))
+            ""
+            (str "smoke program failed: exit " (get r "code" 1) ", output '" got "'")))))))
+
+(defn ftlc-stamp-check! (data-dir)
+  (try
+    (let ((sf (path/join data-dir "last_check"))
+          (tmp (str sf ".tmp." (sys/pid))))
+      (when (not (fs/dir? data-dir)) (fs/mkdir data-dir))
+      (fs/write tmp (str (time/now) "\n"))
+      (fs/mv tmp sf))
+    (catch _ nil)))
+
+(defn ftlc-stage-and-swap (stage dst want-sha label fetch-fn ver-label)
+  (let ((bin (path/join stage "ftlc"))
+        (e1 (fetch-fn bin)))
+    (if (not (= e1 ""))
+      (map "ok" false "err" e1)
+      (let ((e-sha (ftlc-verify-sha bin want-sha label)))
+        (if (not (= e-sha ""))
+          (map "ok" false "err" e-sha)
+          (do
+            (fs/chmod bin "0755")
+            (let ((e2 (ftlc-smoke bin stage)))
+              (if (not (= e2 ""))
+                (map "ok" false "err" e2)
+                (do
+                  (fs/mv bin dst)
+                  (map "ok" true "msg" (str "installed SHA-256 verified ftlc " ver-label " into " dst)))))))))))
+
+; ctx "src_bin": explicit local release binary path (zero env vars; still SHA-256 verified!)
+(defn ftlc-install-impl (ctx)
+  (let ((src-bin (get ctx "src_bin" ""))
+        (det     (if (= src-bin "") (ftlc-detect-impl ctx) (map "ready" false)))
+        (asset   (ftlc-asset (sys/os) (sys/arch))))
+    (cond
+      ((get det "ready" false)
+       (map "ok" true "msg" (str "already available: " (get det "detail"))))
+      ((nil? asset)
+       (map "ok" false "err"
+            (str "unsupported OS/arch for pinned portable ftlc: " (sys/os) "/" (sys/arch)
+                 " (prebuilt binaries exist for linux-x86_64, linux-aarch64, macos-aarch64; build from source or use `shimu -x ext install zig`)")))
+      (else
+       (let ((data-dir (ftlc-data-dir ctx))
+             (dst      (ftlc-local-bin data-dir))
+             (stage    (fs/mktemp "shimu_ftlc_inst_" true)))
+         (fs/mkdir data-dir)
+         (fs/mkdir (path/join data-dir "bin"))
+         (try
+           (let ((res (ftlc-stage-and-swap
+                        stage dst (get asset "sha256") (get asset "file")
+                        (fn (bin)
+                          (if (> (str/len src-bin) 0)
+                            (if (fs/file? src-bin)
+                              (do (fs/copy src-bin bin) "")
+                              (str "src_bin not found: " src-bin))
+                            (do
+                              (println (str "Downloading portable FTLC " FTLC_VER " (" (ftlc-url FTLC_URL_PRIMARY asset) ")..."))
+                              (let ((r1 (ftlc-http-download (ftlc-url FTLC_URL_PRIMARY asset) bin)))
+                                (if (= (get r1 "code" 1) 0)
+                                  ""
+                                  (do
+                                    (println (str "  primary download failed; trying fallback (" (ftlc-url FTLC_URL_FALLBACK asset) ")..."))
+                                    (let ((r2 (ftlc-http-download (ftlc-url FTLC_URL_FALLBACK asset) bin)))
+                                      (if (= (get r2 "code" 1) 0)
+                                        ""
+                                        (str "download failed: " (str/trim (get r2 "err" "")))))))))))
+                        FTLC_VER)))
+             (when (get res "ok" false)
+               (ftlc-stamp-check! data-dir)
+               (set! FTLC_INFO (ftlc-detect-impl ctx)))
+             res)
+           (catch e (map "ok" false "err" (to-str e)))
+           (finally (try (fs/rm stage) (catch _ nil)))))))))
+
+; Self-upgrade managed <data_dir>/bin/ftlc against upstream latest.txt + checksums.txt.
+; Safe to invoke in a detached 24h background job or interactively (`--shimu-upgrade [--check]`).
+(defn ftlc/upgrade (ctx opts)
+  (let ((o (if (map? opts) opts (map)))
+        (check-only (get o "check" false))
+        (quiet (get o "quiet" false))
+        (data-dir (ftlc-data-dir ctx))
+        (fname (ftlc-asset-file (sys/os) (sys/arch)))
+        (det (ftlc-detect-impl ctx))
+        (cur-ver (get det "semver" "")))
+    (cond
+      ((= fname "")
+       (map "ok" false "err" (str "unsupported OS/arch for ftlc upgrade: " (sys/os) "/" (sys/arch))))
+      ((not (sys/cap? "net"))
+       (map "ok" false "err" "network capability unavailable"))
+      (else
+       (ftlc-stamp-check! data-dir)
+       (let ((r-lat (ftlc-http-get-text (str FTLC_SITE "/latest.txt"))))
+         (if (not (= (get r-lat "code" 1) 0))
+           (map "ok" false "err" (str "failed fetching latest.txt: " (str/trim (get r-lat "err" ""))))
+           (let ((latest (str/trim (get r-lat "out" ""))))
+             (if (not (ftlc-valid-semver? latest))
+               (map "ok" false "err" (str "invalid version in latest.txt: " latest))
+               (if (and (= latest cur-ver) (get det "ready" false))
+                 (map "ok" true "upgraded" false "current" cur-ver "latest" latest
+                      "msg" (str "ftlc " cur-ver " is already up to date"))
+                 (if check-only
+                   (map "ok" true "upgraded" false "update_available" true "current" cur-ver "latest" latest
+                        "msg" (str "ftlc update available: " cur-ver " -> " latest))
+                   (let ((cs-url (str FTLC_SITE "/releases/" latest "/checksums.txt"))
+                         (r-cs (ftlc-http-get-text cs-url)))
+                     (if (not (= (get r-cs "code" 1) 0))
+                       (map "ok" false "err" (str "failed fetching checksums.txt for " latest))
+                       (let ((want-sha (ftlc-parse-checksums (get r-cs "out" "") fname)))
+                         (if (= want-sha "")
+                           (map "ok" false "err" (str "no SHA-256 entry for " fname " in release " latest))
+                           (let ((dst (ftlc-local-bin data-dir))
+                                 (stage (fs/mktemp "shimu_ftlc_upg_" true))
+                                 (url-gh (str "https://github.com/rysana-os/ftlc/releases/download/" latest "/" fname))
+                                 (url-rs (str FTLC_SITE "/releases/" latest "/" fname)))
+                             (fs/mkdir data-dir)
+                             (fs/mkdir (path/join data-dir "bin"))
+                             (try
+                               (let ((res (ftlc-stage-and-swap
+                                            stage dst want-sha fname
+                                            (fn (bin)
+                                              (when (not quiet) (println (str "Upgrading FTLC " cur-ver " -> " latest "...")))
+                                              (let ((r1 (ftlc-http-download url-gh bin)))
+                                                (if (= (get r1 "code" 1) 0)
+                                                  ""
+                                                  (let ((r2 (ftlc-http-download url-rs bin)))
+                                                    (if (= (get r2 "code" 1) 0) "" (str "download failed: " (str/trim (get r2 "err" ""))))))))
+                                            latest)))
+                                 (if (get res "ok" false)
+                                   (do
+                                     (set! FTLC_INFO (ftlc-detect-impl ctx))
+                                     ; Clear stale version caps for old versions? Version-keyed caps auto-invalidate by verhash!
+                                     (assoc res "upgraded" true "previous" cur-ver "latest" latest))
+                                   res))
+                               (catch e (map "ok" false "err" (to-str e)))
+                               (finally (try (fs/rm stage) (catch _ nil)))))))))))))))))))
+
+; ---- CLI handler -----------------------------------------------------------
+
+(defn ftlc-cli (ctx args)
+  (let ((a0 (if (> (len args) 0) (nth args 0) "")))
+    (cond
+      ((or (= (len args) 0) (= a0 "--shimu-info"))
+       (println (json/encode (ftlc/info))) 0)
+      ((= a0 "--shimu-install")
+       (let ((r (ext/install "compilers/ftlc")))
+         (set! FTLC_INFO (ftlc-detect-impl ctx))
+         (if (get r "ok" false)
+           (do (println (get FTLC_INFO "detail" "installed")) 0)
+           (do (eprintln (str "ftlc: install failed: " (json/encode r))) 1))))
+      ((= a0 "--shimu-upgrade")
+       (let ((chk (list/contains? args "--check"))
+             (qt  (list/contains? args "--quiet"))
+             (r   (ftlc/upgrade ctx (map "check" chk "quiet" qt))))
+         (when (not qt) (println (json/encode r)))
+         (if (get r "ok" false) 0 1)))
+      ((= a0 "--shimu-probe")
+       (let ((info (ftlc/info)))
+         (if (not (get info "ready" false))
+           (do (eprintln (str "ftlc: " (get info "detail" "not installed"))) 1)
+           (let ((rec (cc/recon (map "compiler" "ftlc"))))
+             (println (json/encode rec)) 0))))
+      (else
+       (let ((info (ftlc/info)))
+         (if (get info "ready" false)
+           (get (proc/run (concat (list (get info "path")) args) (map "inherit_tty" true)) "code" 1)
+           (do
+             (eprintln (str "ftlc: " (get info "detail")
+                            "\nInstall zero-sudo SHA-256-pinned FTLC " FTLC_VER " with: shimu -x ext install ftlc"))
+             127)))))))
+
+(ext/define (map
+  "name"     "ftlc"
+  "kind"     "compiler"
+  "version"  FTLC_VER
+  "summary"  "Fast AI-oriented C23/C++23 static compiler (FTLC; SHA-256-pinned, zero-sudo, 24h auto-upgrade)"
+  "license"  "MIT with runtime exception (upstream rysana-os/ftlc)"
+  "upstream" (map "url" "https://github.com/rysana-os/ftlc" "ref" FTLC_VER)
+  "requires" (list)
+  "needs"    (list "exec" "fs-read" "fs-write")
+  "detect"   ftlc-detect-impl
+  "install"  ftlc-install-impl
+  "api"      (map "info"              ftlc/info
+                  "build-argv"        ftlc/build-argv
+                  "compile"           ftlc/compile
+                  "compile-cached"    ftlc/compile-cached
+                  "run"               ftlc/run
+                  "parse-diagnostics" ftlc/parse-diagnostics
+                  "check"             ftlc/check
+                  "upgrade"           ftlc/upgrade)
+  "exports"  (fn (ctx) (set! FTLC_INFO (ftlc-detect-impl ctx)) nil)
+  "run"      ftlc-cli))

@@ -737,6 +737,10 @@ main() {
         vget _icc_p "$RET"
         printf 'Installed zero-GCC C compiler: %s\n' "$_icc_p"
       fi
+      if mget "$_im" "ftlc_shim"; then
+        vget _ifl_p "$RET"
+        printf 'Installed FTLC launcher: %s\n' "$_ifl_p"
+      fi
       _has_nat=0
       if mget "$_im" "native"; then
         vtype _nt "$RET"
