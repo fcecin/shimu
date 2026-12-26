@@ -553,6 +553,7 @@ do_cli_install() {
       _ci_nb=$RET
       if [ -z "$_ci_nb" ] && [ "$_ci_dry" -eq 0 ] && cap_effective "c-compiler"; then
         _ci_tmpn="${_ci_tmpd}/shimu-native"
+        [ "$SHIMU_JSON_OUT" -eq 0 ] && printf 'shimu: compiling native binary with %s...\n' "$CAP_CC" >&2
         if do_self_compile "$_ci_tmpn"; then
           _ci_precomp=$_ci_tmpn
           _ci_precomp_cc=$CAP_CC
@@ -694,6 +695,7 @@ do_cli_install() {
       }
     fi
     if [ -z "$_ci_native" ]; then
+      [ "$SHIMU_JSON_OUT" -eq 0 ] && printf 'shimu: compiling native binary with %s...\n' "$CAP_CC" >&2
       if do_self_compile "$_ci_npath"; then
         if mget "$RET" "path"; then
           vget _ci_native "$RET"

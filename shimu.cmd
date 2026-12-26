@@ -10,8 +10,8 @@ exit /b %ERRORLEVEL%
 <!-- '
 # __SHIMU_SH_START__
 # NOTE: Amalgamated by ./build.sh from src/{sh,c,c0,win,web}/ — edit src/ instead.
-# SHIMU_CKSUM=1757530733-3445474
-# SHIMU_SHA256=a2d1a2dd299a379160b14b260e83b58353c80de3fb37dac8b873a15443b9b6f5
+# SHIMU_CKSUM=2593149769-3445759
+# SHIMU_SHA256=9b598ac1a63e467667fc597a5fb0b3395c51b405b4bc76a4147d3d2f91098114
 # ============================================================================
 # shimu - Portable AI-Native Scripting Language Interpreter
 #
@@ -85,12 +85,12 @@ if [ "$_shimu_f" -eq 0 ]; then
     _shimu_ok=1
     if [ -r "${_shimu_nb}.id" ]; then
       IFS= read -r _shimu_id < "${_shimu_nb}.id" || _shimu_id=""
-      if [ "$_shimu_id" != "1609525610-3255596" ]; then
+      if [ "$_shimu_id" != "1322543349-3255881" ]; then
         _shimu_ok=0
       fi
     else
       _shimu_id=$("$_shimu_nb" --build-id 2>/dev/null || true)
-      if [ "$_shimu_id" != "1609525610-3255596" ]; then
+      if [ "$_shimu_id" != "1322543349-3255881" ]; then
         _shimu_ok=0
       fi
     fi
@@ -115,7 +115,7 @@ if [ "$_shimu_f" -eq 0 ]; then
       if [ -t 0 ] && [ -t 2 ]; then
         printf 'shimu: stale native binary (build-id mismatch)\n' >&2
         printf '  binary: %s (id: %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" >&2
-        printf '  script: %s (id: %s)\n\n' "$0" "1609525610-3255596" >&2
+        printf '  script: %s (id: %s)\n\n' "$0" "1322543349-3255881" >&2
         printf '  [1] Recompile native binary now (recommended)\n' >&2
         printf '  [2] Remove stale binary & run POSIX sh\n' >&2
         printf '  [3] Run POSIX sh once (keep stale binary)\n' >&2
@@ -133,7 +133,7 @@ if [ "$_shimu_f" -eq 0 ]; then
             _shimu_self=$0
             [ -r "$_shimu_self" ] || _shimu_self=$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")
             if /bin/sh "$_shimu_self" --pure-sh -e '(let ((r (self/install (nth (sys/args) 0)))) (if (and (get r "ok") (get r "verified")) (sys/exit 0) (sys/exit 1)))' -- "$_shimu_nb" >/dev/null; then
-              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "1609525610-3255596" >&2
+              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "1322543349-3255881" >&2
               exit 0
             else
               printf 'shimu: recompile failed. Check C compiler/permissions, or re-run with --pure-sh.\n' >&2
@@ -166,7 +166,7 @@ if [ "$_shimu_f" -eq 0 ]; then
           esac
         done
       else
-        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "1609525610-3255596" >&2
+        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "1322543349-3255881" >&2
         printf 'shimu: refusing silent POSIX sh fallback. Recompile with: shimu --install --yes (or pass --pure-sh / remove stale binary).\n' >&2
         exit 2
       fi
@@ -312,7 +312,7 @@ unset _shimu_f _shimu_sk _shimu_a _shimu_nb _shimu_d _shimu_w _shimu_ok _shimu_i
       _shimu_nl _shimu_el _shimu_en _shimu_ev _shimu_set _shimu_rhs _shimu_q _shimu_r
 
 SHIMU_VERSION="0.2.1"
-SHIMU_BUILD_ID="1609525610-3255596"
+SHIMU_BUILD_ID="1322543349-3255881"
 SHIMU_SCRIPT_PATH=$0
 case $0 in
 */*) _shimu_cd0=${0%/*}; [ -z "$_shimu_cd0" ] && _shimu_cd0="/" ;;
@@ -14107,6 +14107,7 @@ do_cli_install() {
       _ci_nb=$RET
       if [ -z "$_ci_nb" ] && [ "$_ci_dry" -eq 0 ] && cap_effective "c-compiler"; then
         _ci_tmpn="${_ci_tmpd}/shimu-native"
+        [ "$SHIMU_JSON_OUT" -eq 0 ] && printf 'shimu: compiling native binary with %s...\n' "$CAP_CC" >&2
         if do_self_compile "$_ci_tmpn"; then
           _ci_precomp=$_ci_tmpn
           _ci_precomp_cc=$CAP_CC
@@ -14248,6 +14249,7 @@ do_cli_install() {
       }
     fi
     if [ -z "$_ci_native" ]; then
+      [ "$SHIMU_JSON_OUT" -eq 0 ] && printf 'shimu: compiling native binary with %s...\n' "$CAP_CC" >&2
       if do_self_compile "$_ci_npath"; then
         if mget "$RET" "path"; then
           vget _ci_native "$RET"
@@ -37657,7 +37659,7 @@ extern char **environ;
 #endif
 
 #define SHIMU_VERSION  "0.2.1"
-#define SHIMU_BUILD_ID "1609525610-3255596"
+#define SHIMU_BUILD_ID "1322543349-3255881"
 
 /* ---- String Builder ------------------------------------------------------ */
 typedef unsigned char u8;
@@ -39021,17 +39023,6 @@ static Val *env_get(Env *e, cstr key, int *found) {
 static inline int env_set_sym_c(Env *e, Val *sym, Val *val) {
   Env *oe = NULL; uz idx = 0;
   if (env_find_slot_interned(e, sym->u.str.s, sym->u.str.hash, &oe, &idx)) {
-    val_retain(val);
-    val_release(oe->vals[idx]);
-    oe->vals[idx] = val;
-    return 1;
-  }
-  return 0;
-}
-
-static int env_set(Env *e, cstr key, Val *val) {
-  Env *oe = NULL; uz idx = 0;
-  if (env_find_slot(e, key, &oe, &idx)) {
     val_retain(val);
     val_release(oe->vals[idx]);
     oe->vals[idx] = val;
@@ -41588,6 +41579,7 @@ static char *run_argv_env(char *const argv[], const char *const env_pairs[],
     if (in_len > 0) fwrite(in_data, 1, in_len, in_tmp);
     fflush(in_tmp);
     rewind(in_tmp);
+    (void)lseek(fileno(in_tmp), 0, SEEK_SET);
   }
   pid_t pid = fork();
   if (pid < 0) {
@@ -41763,6 +41755,7 @@ static Val *run_proc_c(Val *argv_list, Val *opts_map) {
       fwrite(in_data, 1, in_len, in_tmp);
       fflush(in_tmp);
       rewind(in_tmp);
+      (void)lseek(fileno(in_tmp), 0, SEEK_SET);
     }
   }
   free(in_bytes_owned);
@@ -45920,7 +45913,8 @@ static int resolve_cmd_c(cstr name, uz nlen, char *out_path, uz out_sz, cstr *ou
   for (int i = 0; i < nd; i++) {
     char cand[PATH_MAX + 128];
     struct stat st;
-    snprintf(cand, sizeof(cand), "%s/%.*s.shimu", dirs[i], (int)nlen, name);
+    int cn = snprintf(cand, sizeof(cand), "%s/%.*s.shimu", dirs[i], (int)nlen, name);
+    if (cn < 0 || (uz)cn >= sizeof(cand)) continue;
     if (check_fs_root && g_fs_root) {
       if (!require_fs_root_c(cand, 1)) {
         g_err = 0; if (g_err_msg) g_err_msg[0] = '\0'; g_err_trace_len = 0;
@@ -47350,7 +47344,8 @@ static Val *call_builtin_codecs(cstr name, Val **args, uz argc, Env *env) {
         if (already) continue;
         char full[PATH_MAX + 128];
         struct stat st;
-        snprintf(full, sizeof(full), "%s/%s", dirs[i], fnm);
+        int fn = snprintf(full, sizeof(full), "%s/%s", dirs[i], fnm);
+        if (fn < 0 || (uz)fn >= sizeof(full)) continue;
         if (g_fs_root) {
           if (!require_fs_root_c(full, 1)) {
             g_err = 0; if (g_err_msg) g_err_msg[0] = '\0'; g_err_trace_len = 0;
@@ -54794,7 +54789,9 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
           in_tmp = tmpfile();
           if (in_tmp) {
             if (specs[ji].stdin_len > 0) fwrite(specs[ji].stdin_data, 1, specs[ji].stdin_len, in_tmp);
+            fflush(in_tmp);
             rewind(in_tmp);
+            (void)lseek(fileno(in_tmp), 0, SEEK_SET);
           }
         }
         pid_t pid = fork();
@@ -74902,7 +74899,7 @@ int main(int argc, char **argv) {
     struct stat st;
     FILE *f = (stat(ppath, &st) == 0 && !S_ISDIR(st.st_mode)) ? fopen(ppath, "rb") : NULL;
     if (!f) {
-      char msg[PATH_MAX + 64];
+      char msg[sizeof(ppath) + 32];
       snprintf(msg, sizeof(msg), "cannot read command file: %s", ppath);
       return cli_fail_c(msg, 0);
     }
@@ -80150,7 +80147,7 @@ if (-not $CliArgs) { $CliArgs = @() }
 $SelfPath = $env:SHIMU_SELF
 if (-not $SelfPath) { $SelfPath = Join-Path (Get-Location) "shimu.cmd" }
 $SelfDir = Split-Path -Parent $SelfPath
-$BuildId = "1609525610-3255596"
+$BuildId = "1322543349-3255881"
 
 $ForceWin = $false
 $ForceWeb = $false

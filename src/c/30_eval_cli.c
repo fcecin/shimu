@@ -2327,7 +2327,7 @@ int main(int argc, char **argv) {
     struct stat st;
     FILE *f = (stat(ppath, &st) == 0 && !S_ISDIR(st.st_mode)) ? fopen(ppath, "rb") : NULL;
     if (!f) {
-      char msg[PATH_MAX + 64];
+      char msg[sizeof(ppath) + 32];
       snprintf(msg, sizeof(msg), "cannot read command file: %s", ppath);
       return cli_fail_c(msg, 0);
     }

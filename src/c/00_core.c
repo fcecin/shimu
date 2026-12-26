@@ -1705,17 +1705,6 @@ static inline int env_set_sym_c(Env *e, Val *sym, Val *val) {
   return 0;
 }
 
-static int env_set(Env *e, cstr key, Val *val) {
-  Env *oe = NULL; uz idx = 0;
-  if (env_find_slot(e, key, &oe, &idx)) {
-    val_retain(val);
-    val_release(oe->vals[idx]);
-    oe->vals[idx] = val;
-    return 1;
-  }
-  return 0;
-}
-
 /* ---- Formatting & Equality ----------------------------------------------- */
 static void sb_push_json_str(StrBuf *sb, cstr s, uz len) {
   sb_c(sb, '"');

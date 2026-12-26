@@ -759,7 +759,9 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
           in_tmp = tmpfile();
           if (in_tmp) {
             if (specs[ji].stdin_len > 0) fwrite(specs[ji].stdin_data, 1, specs[ji].stdin_len, in_tmp);
+            fflush(in_tmp);
             rewind(in_tmp);
+            (void)lseek(fileno(in_tmp), 0, SEEK_SET);
           }
         }
         pid_t pid = fork();

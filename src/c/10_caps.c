@@ -1744,6 +1744,7 @@ static char *run_argv_env(char *const argv[], const char *const env_pairs[],
     if (in_len > 0) fwrite(in_data, 1, in_len, in_tmp);
     fflush(in_tmp);
     rewind(in_tmp);
+    (void)lseek(fileno(in_tmp), 0, SEEK_SET);
   }
   pid_t pid = fork();
   if (pid < 0) {
@@ -1919,6 +1920,7 @@ static Val *run_proc_c(Val *argv_list, Val *opts_map) {
       fwrite(in_data, 1, in_len, in_tmp);
       fflush(in_tmp);
       rewind(in_tmp);
+      (void)lseek(fileno(in_tmp), 0, SEEK_SET);
     }
   }
   free(in_bytes_owned);
