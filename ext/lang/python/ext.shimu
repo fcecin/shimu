@@ -64,6 +64,7 @@
             (ver (py-first-line (if (> (str/len (get vr "out" "")) 0) (get vr "out") (get vr "err" "")))))
         (map "ready" true
              "installed" has-venv
+             "managed" has-venv
              "path" bin
              "venv" has-venv
              "venv_dir" (path/join data-dir "venv")

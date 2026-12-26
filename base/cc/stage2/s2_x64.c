@@ -419,7 +419,23 @@ static void x_emit_func(S2Func *fn) {
   /* Prologue */
   x1(0x55);                     /* push rbp */
   x3(0x48, 0x89, 0xE5);         /* mov rbp, rsp */
-  x3(0x48, 0x81, 0xEC); xu32((unsigned long)total_frame); /* sub rsp, total_frame */
+  if (is_win && total_frame >= 4096L) {
+    /* Win64 stack probe: touch every 4 KiB guard page before allocating large frames */
+    long lp_top, j_done;
+    x_imm64_rax((s2_u64)total_frame);
+    lp_top = G_TEXT.len;
+    x3(0x48, 0x3D, 0x00); x3(0x10, 0x00, 0x00);             /* cmp rax, 4096 */
+    x2(0x0F, 0x82); j_done = G_TEXT.len; xu32(0UL);         /* jb done */
+    x3(0x48, 0x81, 0xEC); xu32(4096UL);                     /* sub rsp, 4096 */
+    x3(0x85, 0x04, 0x24);                                   /* test [rsp], eax */
+    x3(0x48, 0x2D, 0x00); x3(0x10, 0x00, 0x00);             /* sub rax, 4096 */
+    x1(0xE9); xu32((unsigned long)(lp_top - (G_TEXT.len + 4L))); /* jmp lp_top */
+    patch_u32(&G_TEXT, j_done, (unsigned long)(G_TEXT.len - (j_done + 4L)));
+    x3(0x48, 0x29, 0xC4);                                   /* sub rsp, rax */
+    x3(0x85, 0x04, 0x24);                                   /* test [rsp], eax */
+  } else {
+    x3(0x48, 0x81, 0xEC); xu32((unsigned long)total_frame); /* sub rsp, total_frame */
+  }
   x3(0x48, 0x89, 0x9D); xu32((unsigned long)(-rbx_off));  /* mov [rbp - rbx_off], rbx */
 
   /* Spill incoming arguments into their local parameter slots */
@@ -519,19 +535,23 @@ static void x_emit_func(S2Func *fn) {
       break;
     case IR_MEMCPY:
       x1(0x59); /* pop rcx (dst) */
+      if (is_win) { x1(0x57); x1(0x56); } /* preserve Win64 callee-saved rdi, rsi */
       x3(0x48, 0x89, 0xCA); /* mov rdx, rcx */
       x3(0x48, 0x89, 0xCF); /* mov rdi, rcx */
       x3(0x48, 0x89, 0xC6); /* mov rsi, rax */
       x_imm64_rcx((s2_u64)o->a);
       x1(0xFC); x2(0xF3, 0xA4); /* cld; rep movsb */
+      if (is_win) { x1(0x5E); x1(0x5F); } /* pop rsi; pop rdi */
       x3(0x48, 0x89, 0xD0); /* mov rax, rdx */
       break;
     case IR_ZERO:
+      if (is_win) { x1(0x57); } /* preserve Win64 callee-saved rdi */
       x3(0x48, 0x89, 0xC2); /* mov rdx, rax */
       x3(0x48, 0x89, 0xC7); /* mov rdi, rax */
       x2(0x31, 0xC0);       /* xor eax, eax */
       x_imm64_rcx((s2_u64)o->a);
       x1(0xFC); x2(0xF3, 0xAA); /* cld; rep stosb */
+      if (is_win) { x1(0x5F); } /* pop rdi */
       x3(0x48, 0x89, 0xD0); /* mov rax, rdx */
       break;
     case IR_PUSH:

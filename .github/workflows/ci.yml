@@ -504,9 +504,13 @@ jobs:
       - name: LIVE Stage-2 C99 self-hosting fixpoint + PE32+ C99 torture + 43K-line shimu.c compile on real Windows x86_64
         shell: bash
         run: |
+          set -x
           CC=$(command -v gcc || command -v clang)
           "$CC" -std=c89 -O2 -Wall -Wextra -I base/cc/stage2 base/cc/stage2/stage2.c -o s2_win_g1.exe
+          ./s2_win_g1.exe --version
           ./s2_win_g1.exe -I base/cc/stage2/sysroot -I base/cc/stage2 base/cc/stage2/stage2.c -o s2_win_g2.exe
+          ls -la s2_win_g2.exe
+          powershell -NoProfile -Command '$p = Start-Process -FilePath .\s2_win_g2.exe -ArgumentList "--version" -Wait -NoNewWindow -PassThru; Write-Host ("s2_win_g2 --version exit=0x{0:X8} ({0})" -f $p.ExitCode); if ($p.ExitCode -ne 0) { exit 1 }'
           ./s2_win_g2.exe -I base/cc/stage2/sysroot -I base/cc/stage2 base/cc/stage2/stage2.c -o s2_win_g3.exe
           h2=$(sha256sum s2_win_g2.exe | awk '{print $1}')
           h3=$(sha256sum s2_win_g3.exe | awk '{print $1}')

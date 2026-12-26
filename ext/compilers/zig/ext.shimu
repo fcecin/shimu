@@ -48,10 +48,10 @@
             (tar  (sys/which "tar"))
             (data-dir (get ctx "data_dir" (ext/data-dir "zig"))))
         (cond
-          ((or (= plat "") (= arch "") (= want-sha ""))
-           (map "ok" false "err" (str "unsupported OS/arch for pinned portable zig: " os "/" sa)))
           ((not (sys/cap? "net"))
            (map "ok" false "err" "network capability unavailable (cannot download portable zig)"))
+          ((or (= plat "") (= arch "") (= want-sha ""))
+           (map "ok" false "err" (str "unsupported OS/arch for pinned portable zig: " os "/" sa)))
           ((nil? curl)
            (map "ok" false "err" "curl required to fetch portable zig"))
           ((and (not (= plat "windows")) (nil? tar))

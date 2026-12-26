@@ -10,8 +10,8 @@ exit /b %ERRORLEVEL%
 <!-- '
 # __SHIMU_SH_START__
 # NOTE: Amalgamated by ./build.sh from src/{sh,c,c0,win,web}/ — edit src/ instead.
-# SHIMU_CKSUM=362705553-4663140
-# SHIMU_SHA256=02db3f6fe3f664f9d4282ac512cea1c9c1dbebd9bbea2ddd03a9f4c863f75637
+# SHIMU_CKSUM=2060453672-4665810
+# SHIMU_SHA256=c8bc7d9794d0d63cd00754422cc365e3ef3fc2318465df73d788042f2b9c2081
 # ============================================================================
 # shimu - Portable AI-Native Scripting Language Interpreter
 #
@@ -85,12 +85,12 @@ if [ "$_shimu_f" -eq 0 ]; then
     _shimu_ok=1
     if [ -r "${_shimu_nb}.id" ]; then
       IFS= read -r _shimu_id < "${_shimu_nb}.id" || _shimu_id=""
-      if [ "$_shimu_id" != "2220801314-3827846" ]; then
+      if [ "$_shimu_id" != "2347736445-3829160" ]; then
         _shimu_ok=0
       fi
     else
       _shimu_id=$("$_shimu_nb" --build-id 2>/dev/null || true)
-      if [ "$_shimu_id" != "2220801314-3827846" ]; then
+      if [ "$_shimu_id" != "2347736445-3829160" ]; then
         _shimu_ok=0
       fi
     fi
@@ -115,7 +115,7 @@ if [ "$_shimu_f" -eq 0 ]; then
       if [ -t 0 ] && [ -t 2 ]; then
         printf 'shimu: stale native binary (build-id mismatch)\n' >&2
         printf '  binary: %s (id: %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" >&2
-        printf '  script: %s (id: %s)\n\n' "$0" "2220801314-3827846" >&2
+        printf '  script: %s (id: %s)\n\n' "$0" "2347736445-3829160" >&2
         printf '  [1] Recompile native binary now (recommended)\n' >&2
         printf '  [2] Remove stale binary & run POSIX sh\n' >&2
         printf '  [3] Run POSIX sh once (keep stale binary)\n' >&2
@@ -133,7 +133,7 @@ if [ "$_shimu_f" -eq 0 ]; then
             _shimu_self=$0
             [ -r "$_shimu_self" ] || _shimu_self=$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")
             if /bin/sh "$_shimu_self" --pure-sh -e '(let ((r (self/install (nth (sys/args) 0)))) (if (and (get r "ok") (get r "verified")) (sys/exit 0) (sys/exit 1)))' -- "$_shimu_nb" >/dev/null; then
-              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "2220801314-3827846" >&2
+              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "2347736445-3829160" >&2
               exit 0
             else
               printf 'shimu: recompile failed. Check C compiler/permissions, or re-run with --pure-sh.\n' >&2
@@ -166,7 +166,7 @@ if [ "$_shimu_f" -eq 0 ]; then
           esac
         done
       else
-        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "2220801314-3827846" >&2
+        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "2347736445-3829160" >&2
         printf 'shimu: refusing silent POSIX sh fallback. Recompile with: shimu --install --yes (or pass --pure-sh / remove stale binary).\n' >&2
         exit 2
       fi
@@ -312,7 +312,7 @@ unset _shimu_f _shimu_sk _shimu_a _shimu_nb _shimu_d _shimu_w _shimu_ok _shimu_i
       _shimu_nl _shimu_el _shimu_en _shimu_ev _shimu_set _shimu_rhs _shimu_q _shimu_r
 
 SHIMU_VERSION="0.2.1"
-SHIMU_BUILD_ID="2220801314-3827846"
+SHIMU_BUILD_ID="2347736445-3829160"
 SHIMU_SCRIPT_PATH=$0
 case $0 in
 */*) _shimu_cd0=${0%/*}; [ -z "$_shimu_cd0" ] && _shimu_cd0="/" ;;
@@ -38112,7 +38112,7 @@ extern char **environ;
 #endif
 
 #define SHIMU_VERSION  "0.2.1"
-#define SHIMU_BUILD_ID "2220801314-3827846"
+#define SHIMU_BUILD_ID "2347736445-3829160"
 
 /* ---- String Builder ------------------------------------------------------ */
 typedef unsigned char u8;
@@ -53789,6 +53789,11 @@ static int net_set_nonblock_c(int fd) {
   if (fl < 0) return -1;
   return fcntl(fd, F_SETFL, fl | O_NONBLOCK);
 }
+#else
+static int net_set_nonblock_c(int fd) { (void)fd; return -1; }
+#endif
+
+#if !defined(_WIN32)
 
 static int net_connect_nb_c(int fd, const struct sockaddr *addr, socklen_t alen, i64 deadline, int *timed_out) {
   *timed_out = 0;
@@ -71944,7 +71949,23 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  /* Prologue */\n",
   "  x1(0x55);                     /* push rbp */\n",
   "  x3(0x48, 0x89, 0xE5);         /* mov rbp, rsp */\n",
-  "  x3(0x48, 0x81, 0xEC); xu32((unsigned long)total_frame); /* sub rsp, total_frame */\n",
+  "  if (is_win && total_frame >= 4096L) {\n",
+  "    /* Win64 stack probe: touch every 4 KiB guard page before allocating large frames */\n",
+  "    long lp_top, j_done;\n",
+  "    x_imm64_rax((s2_u64)total_frame);\n",
+  "    lp_top = G_TEXT.len;\n",
+  "    x3(0x48, 0x3D, 0x00); x3(0x10, 0x00, 0x00);             /* cmp rax, 4096 */\n",
+  "    x2(0x0F, 0x82); j_done = G_TEXT.len; xu32(0UL);         /* jb done */\n",
+  "    x3(0x48, 0x81, 0xEC); xu32(4096UL);                     /* sub rsp, 4096 */\n",
+  "    x3(0x85, 0x04, 0x24);                                   /* test [rsp], eax */\n",
+  "    x3(0x48, 0x2D, 0x00); x3(0x10, 0x00, 0x00);             /* sub rax, 4096 */\n",
+  "    x1(0xE9); xu32((unsigned long)(lp_top - (G_TEXT.len + 4L))); /* jmp lp_top */\n",
+  "    patch_u32(&G_TEXT, j_done, (unsigned long)(G_TEXT.len - (j_done + 4L)));\n",
+  "    x3(0x48, 0x29, 0xC4);                                   /* sub rsp, rax */\n",
+  "    x3(0x85, 0x04, 0x24);                                   /* test [rsp], eax */\n",
+  "  } else {\n",
+  "    x3(0x48, 0x81, 0xEC); xu32((unsigned long)total_frame); /* sub rsp, total_frame */\n",
+  "  }\n",
   "  x3(0x48, 0x89, 0x9D); xu32((unsigned long)(-rbx_off));  /* mov [rbp - rbx_off], rbx */\n",
   "\n",
   "  /* Spill incoming arguments into their local parameter slots */\n",
@@ -72044,19 +72065,23 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      break;\n",
   "    case IR_MEMCPY:\n",
   "      x1(0x59); /* pop rcx (dst) */\n",
+  "      if (is_win) { x1(0x57); x1(0x56); } /* preserve Win64 callee-saved rdi, rsi */\n",
   "      x3(0x48, 0x89, 0xCA); /* mov rdx, rcx */\n",
   "      x3(0x48, 0x89, 0xCF); /* mov rdi, rcx */\n",
   "      x3(0x48, 0x89, 0xC6); /* mov rsi, rax */\n",
   "      x_imm64_rcx((s2_u64)o->a);\n",
   "      x1(0xFC); x2(0xF3, 0xA4); /* cld; rep movsb */\n",
+  "      if (is_win) { x1(0x5E); x1(0x5F); } /* pop rsi; pop rdi */\n",
   "      x3(0x48, 0x89, 0xD0); /* mov rax, rdx */\n",
   "      break;\n",
   "    case IR_ZERO:\n",
+  "      if (is_win) { x1(0x57); } /* preserve Win64 callee-saved rdi */\n",
   "      x3(0x48, 0x89, 0xC2); /* mov rdx, rax */\n",
   "      x3(0x48, 0x89, 0xC7); /* mov rdi, rax */\n",
   "      x2(0x31, 0xC0);       /* xor eax, eax */\n",
   "      x_imm64_rcx((s2_u64)o->a);\n",
   "      x1(0xFC); x2(0xF3, 0xAA); /* cld; rep stosb */\n",
+  "      if (is_win) { x1(0x5F); } /* pop rdi */\n",
   "      x3(0x48, 0x89, 0xD0); /* mov rax, rdx */\n",
   "      break;\n",
   "    case IR_PUSH:\n",
@@ -104020,7 +104045,23 @@ static void x_emit_func(S2Func *fn) {
   /* Prologue */
   x1(0x55);                     /* push rbp */
   x3(0x48, 0x89, 0xE5);         /* mov rbp, rsp */
-  x3(0x48, 0x81, 0xEC); xu32((unsigned long)total_frame); /* sub rsp, total_frame */
+  if (is_win && total_frame >= 4096L) {
+    /* Win64 stack probe: touch every 4 KiB guard page before allocating large frames */
+    long lp_top, j_done;
+    x_imm64_rax((s2_u64)total_frame);
+    lp_top = G_TEXT.len;
+    x3(0x48, 0x3D, 0x00); x3(0x10, 0x00, 0x00);             /* cmp rax, 4096 */
+    x2(0x0F, 0x82); j_done = G_TEXT.len; xu32(0UL);         /* jb done */
+    x3(0x48, 0x81, 0xEC); xu32(4096UL);                     /* sub rsp, 4096 */
+    x3(0x85, 0x04, 0x24);                                   /* test [rsp], eax */
+    x3(0x48, 0x2D, 0x00); x3(0x10, 0x00, 0x00);             /* sub rax, 4096 */
+    x1(0xE9); xu32((unsigned long)(lp_top - (G_TEXT.len + 4L))); /* jmp lp_top */
+    patch_u32(&G_TEXT, j_done, (unsigned long)(G_TEXT.len - (j_done + 4L)));
+    x3(0x48, 0x29, 0xC4);                                   /* sub rsp, rax */
+    x3(0x85, 0x04, 0x24);                                   /* test [rsp], eax */
+  } else {
+    x3(0x48, 0x81, 0xEC); xu32((unsigned long)total_frame); /* sub rsp, total_frame */
+  }
   x3(0x48, 0x89, 0x9D); xu32((unsigned long)(-rbx_off));  /* mov [rbp - rbx_off], rbx */
 
   /* Spill incoming arguments into their local parameter slots */
@@ -104120,19 +104161,23 @@ static void x_emit_func(S2Func *fn) {
       break;
     case IR_MEMCPY:
       x1(0x59); /* pop rcx (dst) */
+      if (is_win) { x1(0x57); x1(0x56); } /* preserve Win64 callee-saved rdi, rsi */
       x3(0x48, 0x89, 0xCA); /* mov rdx, rcx */
       x3(0x48, 0x89, 0xCF); /* mov rdi, rcx */
       x3(0x48, 0x89, 0xC6); /* mov rsi, rax */
       x_imm64_rcx((s2_u64)o->a);
       x1(0xFC); x2(0xF3, 0xA4); /* cld; rep movsb */
+      if (is_win) { x1(0x5E); x1(0x5F); } /* pop rsi; pop rdi */
       x3(0x48, 0x89, 0xD0); /* mov rax, rdx */
       break;
     case IR_ZERO:
+      if (is_win) { x1(0x57); } /* preserve Win64 callee-saved rdi */
       x3(0x48, 0x89, 0xC2); /* mov rdx, rax */
       x3(0x48, 0x89, 0xC7); /* mov rdi, rax */
       x2(0x31, 0xC0);       /* xor eax, eax */
       x_imm64_rcx((s2_u64)o->a);
       x1(0xFC); x2(0xF3, 0xAA); /* cld; rep stosb */
+      if (is_win) { x1(0x5F); } /* pop rdi */
       x3(0x48, 0x89, 0xD0); /* mov rax, rdx */
       break;
     case IR_PUSH:
@@ -112958,7 +113003,7 @@ if (-not $CliArgs) { $CliArgs = @() }
 $SelfPath = $env:SHIMU_SELF
 if (-not $SelfPath) { $SelfPath = Join-Path (Get-Location) "shimu.cmd" }
 $SelfDir = Split-Path -Parent $SelfPath
-$BuildId = "2220801314-3827846"
+$BuildId = "2347736445-3829160"
 
 $ForceWin = $false
 $ForceWeb = $false

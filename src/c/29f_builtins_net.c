@@ -353,6 +353,11 @@ static int net_set_nonblock_c(int fd) {
   if (fl < 0) return -1;
   return fcntl(fd, F_SETFL, fl | O_NONBLOCK);
 }
+#else
+static int net_set_nonblock_c(int fd) { (void)fd; return -1; }
+#endif
+
+#if !defined(_WIN32)
 
 static int net_connect_nb_c(int fd, const struct sockaddr *addr, socklen_t alen, i64 deadline, int *timed_out) {
   *timed_out = 0;

@@ -748,13 +748,14 @@
               (check "13d rollback on thrown error sets restored=true" (get uf2 "restored") true)
               (check "13d rollback on thrown error preserved v2 built.txt"
                      (str/trim (fs/read (path/join upg-home "_data" "upg_demo" "built.txt"))) "v2"))
-            ; Post-upgrade detect failure
+            ; Post-upgrade detect failure (bump version to v3-bad so built.txt genuinely proves rollback from bak!)
             (fs/write (path/join upg-src "ext.shimu")
-                      (str/replace orig-src "(def _UPG_DEMO_BAD_DET false)" "(def _UPG_DEMO_BAD_DET true)"))
+                      (str/replace (str/replace orig-src "(def _UPG_DEMO_VER \"v2\")" "(def _UPG_DEMO_VER \"v3-bad\")")
+                                   "(def _UPG_DEMO_BAD_DET false)" "(def _UPG_DEMO_BAD_DET true)"))
             (let ((uf3 (ext/upgrade "upg_demo")))
               (check "13d rollback on detect fail returns ok=false" (get uf3 "ok") false)
               (check "13d rollback on detect fail sets restored=true" (get uf3 "restored") true)
-              (check "13d rollback on detect fail preserved v2 built.txt"
+              (check "13d rollback on detect fail preserved v2 built.txt (not v3-bad)"
                      (str/trim (fs/read (path/join upg-home "_data" "upg_demo" "built.txt"))) "v2"))
             ; Corrupt upstream ext.shimu syntax
             (fs/write (path/join upg-src "ext.shimu") "(this is broken syntax ((((")
@@ -846,7 +847,8 @@
                   (check "13f CLI upgrade --dry-run lists upg_demo" (str/contains? (get r1 "out" "") "WOULD UPGRADE: upg_demo") true)
                   (check "13f CLI upgrade upg_demo exits 0" (get r2 "code") 0)
                   (check "13f CLI install upg_demo --force exits 0" (get r3 "code") 0)
-                  (check "13f CLI upgrade tools/jq exits non-zero" (not (= (get r4 "code") 0)) true)
+                  (check "13f CLI upgrade tools/jq exits non-zero with host-managed error"
+                         (and (not (= (get r4 "code") 0)) (str/contains? (get r4 "err" "") "host-managed")) true)
                   (check "13f CLI upgrade --bogus exits 2" (get r5 "code") 2)))))
 
           ; 13g. Local git repo ext/add + ext/upgrade refreshes new git commit cleanly + Windows backslash ext-infer-name
@@ -890,7 +892,10 @@
                            "  \"name\" \"upg_pres\" \"kind\" \"game\" \"version\" \"1.0.0\" \"summary\" \"preserve test\"\n"
                            "  \"preserve\" (list \"saves\")\n"
                            "  \"detect\" (fn (ctx) (map \"ready\" (fs/file? (path/join (get ctx \"data_dir\") \"bin.txt\"))))\n"
-                           "  \"install\" (fn (ctx) (fs/write (path/join (get ctx \"data_dir\") \"bin.txt\") \"fresh\") (map \"ok\" true))))\n"))
+                           "  \"install\" (fn (ctx)\n"
+                           "              (fs/mkdir (path/join (get ctx \"data_dir\") \"saves\"))\n"
+                           "              (fs/write (path/join (get ctx \"data_dir\") \"bin.txt\") \"fresh\")\n"
+                           "              (map \"ok\" true))))\n"))
             (let ((pr (ext/add pres-src "upg_pres")))
               (check "13h ext/add resists upstream .shimu-origin.json/ directory DoS" (get pr "ok") true))
             (ext/install "upg_pres")
@@ -957,7 +962,76 @@
                         (rfw (proc/run (list nb "--deny" "fs-write" ecli "upgrade" "upg_demo") (map "env" cenv))))
                     (check "13h --deny net blocks remote git ext add" (and (not (= (get rn1 "code") 0)) (str/contains? (get rn1 "err" "") "network capability")) true)
                     (check "13h --deny net blocks ftlc install --force" (and (not (= (get rn2 "code") 0)) (str/contains? (get rn2 "err" "") "network capability")) true)
-                    (check "13h --deny fs-write returns clean failure on upgrade" (not (= (get rfw "code") 0)) true)))))
+                    (check "13h --deny fs-write returns clean failure with fs-write error on upgrade"
+                           (and (not (= (get rfw "code") 0)) (str/contains? (get rfw "err" "") "fs-write")) true)
+                    (let ((rbulk (proc/run (list nb "--deny" "fs-write" ecli "upgrade") (map "env" cenv)))
+                          (runc  (proc/run (list nb "--deny" "net" ecli "add" "file://192.0.2.1/share/repo" "unc_evil") (map "env" cenv)))
+                          (rfd   (proc/run (list nb ecli "add" "fd::17/repo" "fd_evil") (map "env" cenv))))
+                      (check "13h --deny fs-write bulk upgrade exits non-zero with fs-write error"
+                             (and (not (= (get rbulk "code") 0)) (str/contains? (get rbulk "err" "") "fs-write")) true)
+                      (check "13h --deny net blocks Windows UNC file://host/share URL"
+                             (and (not (= (get runc "code") 0)) (str/contains? (get runc "err" "") "network capability")) true)
+                      (check "13h ext add blocks git remote-helper fd:: URL"
+                             (and (not (= (get rfd "code") 0)) (str/contains? (get rfd "err" "") "unsafe or invalid")) true))))))
+            ; 13i. Round-2 regressions: v1->v2 renamed artifact in upgrade-all, pre_wipe on v1 closure,
+            ;      read-only 0555 dir rollback, lexical isolation (def prev ...), leading-dash name block,
+            ;      ext-abs-dir backslash normalization, & EXT_HOME_OVERRIDE switching
+            (check "13i ext/valid-name? rejects leading dash" (ext/valid-name? "--force") false)
+            (check "13i ext-abs-dir normalizes relative backslash path"
+                   (str/contains? (ext-abs-dir ".\\my_ext") "\\") false)
+            (let ((ren-src (path/join TMP "upg_ren_src"))
+                  (pw-file (path/join TMP "pre_wipe_called.txt"))
+                  (lex-src (path/join TMP "upg_lex_src")))
+              (fs/mkdir ren-src)
+              (fs/mkdir lex-src)
+              (fs/write (path/join ren-src "ext.shimu")
+                        (str "(def _PW_MARK \"" (str/replace pw-file "\\" "/") "\")\n"
+                             "(ext/define (map \"name\" \"upg_ren\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"ren v1\"\n"
+                             "  \"pre_wipe\" (fn () (fs/write _PW_MARK \"v1-closed\"))\n"
+                             "  \"detect\" (fn (ctx) (map \"ready\" (fs/file? (path/join (get ctx \"data_dir\") \"v1.bin\"))))\n"
+                             "  \"install\" (fn (ctx) (fs/write (path/join (get ctx \"data_dir\") \"v1.bin\") \"1\") (map \"ok\" true))))\n"))
+              (ext/add ren-src "upg_ren")
+              (ext/install "upg_ren")
+              (fs/write (path/join ren-src "ext.shimu")
+                        (str "(ext/define (map \"name\" \"upg_ren\" \"kind\" \"tool\" \"version\" \"2.0.0\" \"summary\" \"ren v2\"\n"
+                             "  \"detect\" (fn (ctx) (map \"ready\" (fs/file? (path/join (get ctx \"data_dir\") \"v2.bin\"))))\n"
+                             "  \"install\" (fn (ctx) (fs/write (path/join (get ctx \"data_dir\") \"v2.bin\") \"2\") (map \"ok\" true))))\n"))
+              (let ((ru (ext/upgrade-all)))
+                (check "13i upgrade-all rebuilds renamed v1->v2 artifact cleanly" (get ru "ok") true)
+                (check "13i v2.bin created and extension ready after upgrade-all" (get (ext/check "upg_ren") "ready") true)
+                (check "13i v1 pre_wipe ran BEFORE source refresh replaced spec"
+                       (and (fs/file? pw-file) (= (fs/read pw-file) "v1-closed")) true))
+              ; Read-only 0555 subdir rollback test (POSIX)
+              (when (not (= (sys/os) "windows"))
+                (fs/write (path/join ren-src "ext.shimu")
+                          (str "(ext/define (map \"name\" \"upg_ren\" \"kind\" \"tool\" \"version\" \"3.0.0\" \"summary\" \"ro fail\"\n"
+                               "  \"detect\" (fn (ctx) (map \"ready\" (fs/file? (path/join (get ctx \"data_dir\") \"v2.bin\"))))\n"
+                               "  \"install\" (fn (ctx)\n"
+                               "              (let ((ro (path/join (get ctx \"data_dir\") \"ro\")))\n"
+                               "                (fs/mkdir ro)\n"
+                               "                (fs/write (path/join ro \"x\") \"1\")\n"
+                               "                (fs/chmod ro 365)\n"
+                               "                (map \"ok\" false \"err\" \"ro boom\")))))\n"))
+                (let ((rro (ext/upgrade "upg_ren")))
+                  (check "13i read-only 0555 dir failure rolls back cleanly" (and (not (get rro "ok")) (get rro "restored")) true)
+                  (check "13i v2.bin survived read-only failure rollback"
+                         (fs/file? (path/join upg-home "_data" "upg_ren" "v2.bin")) true)))
+              ; Lexical isolation: top-level (def prev ...) must not clobber ext/load-meta!
+              (fs/write (path/join lex-src "ext.shimu")
+                        "(def prev \"1.0.0\") (def eid \"hijack\") (ext/define (map \"name\" \"upg_lex\" \"kind\" \"tool\" \"version\" prev \"summary\" \"lex\"))\n")
+              (ext/add lex-src "upg_lex")
+              (check "13i ext/load-meta isolates recipe (def prev/eid ...)" (get (ext/load-meta "upg_lex") "version") "1.0.0")
+              (check "13i EXT_CUR_ENTRY stays nil after loading recipe defining prev" (nil? EXT_CUR_ENTRY) true)
+              ; EXT_HOME_OVERRIDE switching must not leak zombie disk entries!
+              (let ((empty-home (path/join TMP "upg_empty_home")))
+                (fs/mkdir empty-home)
+                (set! EXT_HOME_OVERRIDE empty-home)
+                (let ((zerr (try (do (ext/load-meta "upg_lex") "") (catch e (to-str e)))))
+                  (check "13i switching EXT_HOME_OVERRIDE blocks zombie disk entry in EXT_REGISTRY"
+                         (str/contains? zerr "unknown extension") true))
+                (set! EXT_HOME_OVERRIDE upg-home))
+              (ext/remove "upg_ren")
+              (ext/remove "upg_lex"))
             (ext/remove "upg_pres")
             (ext/remove "upg_aaa")
             (ext/remove "upg_zzz"))

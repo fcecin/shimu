@@ -438,42 +438,43 @@
     (cond
       ((get det "ready" false)
        (map "ok" true "msg" (str "already available: " (get det "detail"))))
+      ((and (= src-bin "") (not (sys/cap? "net")))
+       (map "ok" false "err" "network capability unavailable"))
       ((nil? asset)
        (map "ok" false "err"
             (str "unsupported OS/arch for pinned portable ftlc: " (sys/os) "/" (sys/arch)
                  " (prebuilt binaries exist for linux-x86_64, linux-aarch64, macos-aarch64; build from source or use `shimu -x ext install zig`)")))
-      ((and (= src-bin "") (not (sys/cap? "net")))
-       (map "ok" false "err" "network capability unavailable"))
       (else
        (let ((data-dir (ftlc-data-dir ctx))
              (dst      (ftlc-local-bin data-dir))
              (stage    (fs/mktemp "shimu_ftlc_inst_" true)))
-         (fs/mkdir data-dir)
-         (fs/mkdir (path/join data-dir "bin"))
          (try
-           (let ((res (ftlc-stage-and-swap
-                        stage dst (get asset "sha256") (get asset "file")
-                        (fn (bin)
-                          (if (> (str/len src-bin) 0)
-                            (if (fs/file? src-bin)
-                              (do (fs/copy src-bin bin) "")
-                              (str "src_bin not found: " src-bin))
-                            (do
-                              (println (str "Downloading portable FTLC " FTLC_VER " (" (ftlc-url FTLC_URL_PRIMARY asset) ")..."))
-                              (let ((r1 (ftlc-http-download (ftlc-url FTLC_URL_PRIMARY asset) bin)))
-                                (if (= (get r1 "code" 1) 0)
-                                  ""
-                                  (do
-                                    (println (str "  primary download failed; trying fallback (" (ftlc-url FTLC_URL_FALLBACK asset) ")..."))
-                                    (let ((r2 (ftlc-http-download (ftlc-url FTLC_URL_FALLBACK asset) bin)))
-                                      (if (= (get r2 "code" 1) 0)
-                                        ""
-                                        (str "download failed: " (str/trim (get r2 "err" "")))))))))))
-                        FTLC_VER)))
-             (when (get res "ok" false)
-               (ftlc-stamp-check! data-dir)
-               (set! FTLC_INFO (ftlc-detect-impl ctx)))
-             res)
+           (do
+             (fs/mkdir data-dir)
+             (fs/mkdir (path/join data-dir "bin"))
+             (let ((res (ftlc-stage-and-swap
+                          stage dst (get asset "sha256") (get asset "file")
+                          (fn (bin)
+                            (if (> (str/len src-bin) 0)
+                              (if (fs/file? src-bin)
+                                (do (fs/copy src-bin bin) "")
+                                (str "src_bin not found: " src-bin))
+                              (do
+                                (println (str "Downloading portable FTLC " FTLC_VER " (" (ftlc-url FTLC_URL_PRIMARY asset) ")..."))
+                                (let ((r1 (ftlc-http-download (ftlc-url FTLC_URL_PRIMARY asset) bin)))
+                                  (if (= (get r1 "code" 1) 0)
+                                    ""
+                                    (do
+                                      (println (str "  primary download failed; trying fallback (" (ftlc-url FTLC_URL_FALLBACK asset) ")..."))
+                                      (let ((r2 (ftlc-http-download (ftlc-url FTLC_URL_FALLBACK asset) bin)))
+                                        (if (= (get r2 "code" 1) 0)
+                                          ""
+                                          (str "download failed: " (str/trim (get r2 "err" "")))))))))))
+                          FTLC_VER)))
+               (when (get res "ok" false)
+                 (ftlc-stamp-check! data-dir)
+                 (set! FTLC_INFO (ftlc-detect-impl ctx)))
+               res))
            (catch e (map "ok" false "err" (to-str e)))
            (finally (try (fs/rm stage) (catch _ nil)))))))))
 
@@ -488,10 +489,10 @@
         (det (ftlc-detect-impl ctx))
         (cur-ver (get det "semver" "")))
     (cond
-      ((= fname "")
-       (map "ok" false "err" (str "unsupported OS/arch for ftlc upgrade: " (sys/os) "/" (sys/arch))))
       ((not (sys/cap? "net"))
        (map "ok" false "err" "network capability unavailable"))
+      ((= fname "")
+       (map "ok" false "err" (str "unsupported OS/arch for ftlc upgrade: " (sys/os) "/" (sys/arch))))
       (else
        (let ((r-lat (ftlc-http-get-text (str FTLC_SITE "/latest.txt"))))
          (if (not (= (get r-lat "code" 1) 0))
@@ -519,26 +520,27 @@
                                  (stage (fs/mktemp "shimu_ftlc_upg_" true))
                                  (url-gh (str "https://github.com/rysana-os/ftlc/releases/download/" latest "/" fname))
                                  (url-rs (str FTLC_SITE "/releases/" latest "/" fname)))
-                             (fs/mkdir data-dir)
-                             (fs/mkdir (path/join data-dir "bin"))
                              (try
-                               (let ((res (ftlc-stage-and-swap
-                                            stage dst want-sha fname
-                                            (fn (bin)
-                                              (when (not quiet) (println (str "Upgrading FTLC " cur-ver " -> " latest "...")))
-                                              (let ((r1 (ftlc-http-download url-gh bin)))
-                                                (if (= (get r1 "code" 1) 0)
-                                                  ""
-                                                  (let ((r2 (ftlc-http-download url-rs bin)))
-                                                    (if (= (get r2 "code" 1) 0) "" (str "download failed: " (str/trim (get r2 "err" ""))))))))
-                                            latest)))
-                                 (if (get res "ok" false)
-                                   (do
-                                     (ftlc-stamp-check! data-dir)
-                                     (set! FTLC_INFO (ftlc-detect-impl ctx))
-                                     ; Clear stale version caps for old versions? Version-keyed caps auto-invalidate by verhash!
-                                     (assoc res "upgraded" true "previous" cur-ver "latest" latest))
-                                   res))
+                               (do
+                                 (fs/mkdir data-dir)
+                                 (fs/mkdir (path/join data-dir "bin"))
+                                 (let ((res (ftlc-stage-and-swap
+                                              stage dst want-sha fname
+                                              (fn (bin)
+                                                (when (not quiet) (println (str "Upgrading FTLC " cur-ver " -> " latest "...")))
+                                                (let ((r1 (ftlc-http-download url-gh bin)))
+                                                  (if (= (get r1 "code" 1) 0)
+                                                    ""
+                                                    (let ((r2 (ftlc-http-download url-rs bin)))
+                                                      (if (= (get r2 "code" 1) 0) "" (str "download failed: " (str/trim (get r2 "err" ""))))))))
+                                              latest)))
+                                   (if (get res "ok" false)
+                                     (do
+                                       (ftlc-stamp-check! data-dir)
+                                       (set! FTLC_INFO (ftlc-detect-impl ctx))
+                                       ; Clear stale version caps for old versions? Version-keyed caps auto-invalidate by verhash!
+                                       (assoc res "upgraded" true "previous" cur-ver "latest" latest))
+                                     res)))
                                (catch e (map "ok" false "err" (to-str e)))
                                (finally (try (fs/rm stage) (catch _ nil)))))))))))))))))))
 
