@@ -505,21 +505,33 @@ jobs:
         shell: bash
         run: |
           CC=$(command -v gcc || command -v clang)
-          check_pe_imports() {
-            local exe="$1"
-            objdump -p "$exe" | powershell -NoProfile -Command '
-              Add-Type -TypeDefinition "using System; using System.Runtime.InteropServices; public class K32 { [DllImport(\"kernel32.dll\", CharSet=CharSet.Ansi)] public static extern IntPtr LoadLibraryA(string n); [DllImport(\"kernel32.dll\", CharSet=CharSet.Ansi)] public static extern IntPtr GetProcAddress(IntPtr h, string p); }"
-              $dll = ""; $h = [IntPtr]::Zero; $bad = 0
-              foreach ($line in @($input)) {
-                if ($line -match "DLL Name:\s+(\S+)") { $dll = $Matches[1]; $h = [K32]::LoadLibraryA($dll); if ($h -eq [IntPtr]::Zero) { Write-Host "MISSING DLL: $dll"; $bad++ } }
-                elseif ($h -ne [IntPtr]::Zero -and $line -match "^\s+[0-9a-f]+\s+[0-9]+\s+([A-Za-z_][A-Za-z0-9_]*)\s*$") {
-                  $sym = $Matches[1]
-                  if ([K32]::GetProcAddress($h, $sym) -eq [IntPtr]::Zero) { Write-Host "MISSING IMPORT: $dll!$sym"; $bad++ }
-                }
-              }
-              if ($bad -gt 0) { exit 1 }
-            '
+          cat > check_pe_imports.ps1 <<'PS1'
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public class K32 {
+            [DllImport("kernel32.dll", CharSet = CharSet.Ansi)]
+            public static extern IntPtr LoadLibraryA(string n);
+            [DllImport("kernel32.dll", CharSet = CharSet.Ansi)]
+            public static extern IntPtr GetProcAddress(IntPtr h, string p);
           }
+          '@
+          $dll = ""
+          $h = [IntPtr]::Zero
+          $bad = 0
+          foreach ($line in @($input)) {
+            if ($line -match 'DLL Name:\s+(\S+)') {
+              $dll = $Matches[1]
+              $h = [K32]::LoadLibraryA($dll)
+              if ($h -eq [IntPtr]::Zero) { Write-Host "MISSING DLL: $dll"; $bad++ }
+            } elseif ($h -ne [IntPtr]::Zero -and $line -match '^\s+[0-9a-f]+\s+[0-9]+\s+([A-Za-z_][A-Za-z0-9_]*)\s*$') {
+              $sym = $Matches[1]
+              if ([K32]::GetProcAddress($h, $sym) -eq [IntPtr]::Zero) { Write-Host "MISSING IMPORT: $dll!$sym"; $bad++ }
+            }
+          }
+          if ($bad -gt 0) { exit 1 }
+          PS1
+          check_pe_imports() { objdump -p "$1" | powershell -NoProfile -File check_pe_imports.ps1; }
           "$CC" -std=c89 -O2 -Wall -Wextra -I base/cc/stage2 base/cc/stage2/stage2.c -o s2_win_g1.exe
           ./s2_win_g1.exe --version
           ./s2_win_g1.exe -I base/cc/stage2/sysroot -I base/cc/stage2 base/cc/stage2/stage2.c -o s2_win_g2.exe
