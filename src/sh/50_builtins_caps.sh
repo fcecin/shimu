@@ -432,7 +432,7 @@ clean_stale_dir_sh() {
   req_fsr "$_cs_d" 1 || return 1
   _cs_dp=$_cs_d; case $_cs_dp in -*) _cs_dp="./$_cs_dp" ;; esac
   _cs_n=0
-  for _cs_nm in shimu shimu.cmd shimu-native shimu-native.id shimu-native.exe shimu-cc shimu-ftlc shimu-run shimu-ces; do
+  for _cs_nm in shimu shimu.cmd shimu-native shimu-native.id shimu-native.exe shimu-cc shimu-ftlc shimu-stage1 shimu-run shimu-ces; do
     _cs_fp="${_cs_dp}/${_cs_nm}"
     if [ -f "$_cs_fp" ] || [ -L "$_cs_fp" ]; then
       if rm -f -- "$_cs_fp" 2>/dev/null; then
@@ -526,6 +526,8 @@ do_cli_install() {
   _ci_want_distro=1
   [ "$_ci_konly" -eq 1 ] && _ci_want_distro=0
   _ci_run_powerup=0
+  _ci_run_bootstrap=0
+  _ci_stage1=""
   _ci_clean_lid=""
   _ci_path_hint=""
   _ci_shadow_lid=""
@@ -644,6 +646,13 @@ do_cli_install() {
           [ "$_ci_rpb" = "1" ] && _ci_run_powerup=1
         fi
       fi
+      if mget "$_ci_ch" "run_bootstrap"; then
+        vtype _ci_rbt "$RET"
+        if [ "$_ci_rbt" = "B" ]; then
+          vget _ci_rbb "$RET"
+          [ "$_ci_rbb" = "1" ] && _ci_run_bootstrap=1
+        fi
+      fi
     fi
     if mget "$_ci_pm" "path_hint"; then
       vtype _ci_pht "$RET"
@@ -743,6 +752,15 @@ do_cli_install() {
     done
   fi
 
+  if [ "$_ci_run_bootstrap" -eq 1 ] && [ "$SHIMU_JSON_OUT" -eq 0 ]; then
+    _ci_s1_dst="${_ci_dir%/}/shimu-stage1"
+    if do_self_bootstrap_sh "$_ci_s1_dst" 1; then
+      _ci_stage1=$_ci_s1_dst
+    else
+      ERR=0; ERR_MSG=""
+    fi
+  fi
+
   if [ "$_ci_run_powerup" -eq 1 ] && [ "$SHIMU_JSON_OUT" -eq 0 ] && [ -x "${_ci_dir%/}/shimu" ]; then
     "${_ci_dir%/}/shimu" -x powerup || true
   fi
@@ -771,6 +789,9 @@ do_cli_install() {
     mputs "$_ci_m" "run_shim" "$_CD_RUN_SHIM"
   else
     mput "$_ci_m" "run_shim" "$V_NIL"
+  fi
+  if [ -n "$_ci_stage1" ]; then
+    mputs "$_ci_m" "stage1" "$_ci_stage1"
   fi
   mputi "$_ci_m" "cleaned_files" "$_ci_cleaned_n"
   if [ -n "$_ci_path_hint" ]; then

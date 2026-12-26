@@ -602,18 +602,29 @@
                 (map "code" "no-user-path-dir" "severity" "info"
                      "summary" "No general writable user bin directory is currently on your live PATH."))))
 
-            (map "os" os "arch" arch "home" home "local_app_data" lad
-                 "dry_run" dry-run
-                 "shell" shell "is_tty" is-tty
-                 "carrier_dir" carrier-dir "has_distro" has-distro
-                 "explicit_dir" explicit-dir
-                 "path_entries" path-entries "path_rank_map" path-rank-map
-                 "path_canon_rank_map" path-canon-rank-map
-                 "canon_map" canon-map
-                 "writable_map" writable-map
-                 "rc_hits" rc-hits "boot_dir_map" boot-dir-map
-                 "existing" existing "anomalies" anomalies
-                 "powerups" (inst/survey-powerups os home f-which f-file?))))))))
+            ; Detect sealed zero-GCC Linux x86_64 box where embedded Stage-1 C89 self-bootstrap is available offline
+            (let ((pw (inst/survey-powerups os home f-which f-file?)))
+              (let ((sealed-s1 (and (not (get pw "has_cc" false)) (= os "linux") (= arch "x86_64"))))
+                (when sealed-s1
+                  (set! pw (assoc pw "sealed_bootstrap_ready" true))
+                  (set! anomalies (push anomalies
+                    (map "code" "no-host-cc-sealed-bootstrap" "severity" "info"
+                         "summary" "No host C compiler detected — embedded Stage-1 self-hosting C89 compiler can be bootstrapped offline via 'shimu --bootstrap' (zero gcc/as/ld/internet)."))))
+                (when (not sealed-s1)
+                  (set! pw (assoc pw "sealed_bootstrap_ready" false)))
+
+                (map "os" os "arch" arch "home" home "local_app_data" lad
+                     "dry_run" dry-run
+                     "shell" shell "is_tty" is-tty
+                     "carrier_dir" carrier-dir "has_distro" has-distro
+                     "explicit_dir" explicit-dir
+                     "path_entries" path-entries "path_rank_map" path-rank-map
+                     "path_canon_rank_map" path-canon-rank-map
+                     "canon_map" canon-map
+                     "writable_map" writable-map
+                     "rc_hits" rc-hits "boot_dir_map" boot-dir-map
+                     "existing" existing "anomalies" anomalies
+                     "powerups" pw)))))))))
 
 ; ---- Candidate Ranking & Recommendation Engine -----------------------------
 
@@ -758,6 +769,7 @@
            "install_distro" (and (not kernel-only) (get recon "has_distro"))
            "stale_writable" stale-writable
            "shadowers" shadowers
+           "sealed_bootstrap_available" (get (get recon "powerups" (map)) "sealed_bootstrap_ready" false)
            "needs_dialogue" (or (> (len (get recon "anomalies")) 0)
                                 (> (len shadowers) 0)
                                 (not (get best "on_path")))))))
@@ -827,8 +839,12 @@
                     (if (> (len pr) 0) (str/join pr ", ") "none")
                     "] | optional missing ["
                     (if (> (len pm) 0) (str/join pm ", ") "none") "]"))
+          (when (get pw "sealed_bootstrap_ready" false)
+            (say "  Offline C89    : ready (embedded Stage-1 self-hosting C89 compiler; run 'shimu --bootstrap' — zero gcc/internet)"))
           (when (> (len pm) 0)
-            (say "  Powerup tip    : Run 'shimu -x powerup' anytime for zero-sudo zig (C99+wasm32) & OS hints")))))
+            (say (if (get pw "sealed_bootstrap_ready" false)
+                   "  Powerup tip    : Run 'shimu --bootstrap' offline (zero gcc/internet) or 'shimu -x powerup' online (zig/ftlc)"
+                   "  Powerup tip    : Run 'shimu -x powerup' anytime for zero-sudo zig (C99+wasm32) & OS hints"))))))
     (when (> (len shads) 0)
       (for (s shads)
         (say (str "  WARNING        : " (get s "bin") " (PATH #" (get s "path_rank")
@@ -849,7 +865,15 @@
       (set! acts (push acts (map "action" "install" "bin_dir" (get best "bin_dir")
                                  "distro_dir" (get best "distro_dir")
                                  "install_distro" (get plan "install_distro")
-                                 "clean_stale" false)))
+                                 "clean_stale" false "run_bootstrap" false)))
+      ; Option 1b: Sealed zero-GCC Linux x86_64 box -> install + offline self-hosting Stage-1 C89 bootstrap
+      (when (get plan "sealed_bootstrap_available" false)
+        (set! opts (push opts (str "Install recommended AND bootstrap embedded Stage-1 C89 compiler offline -> "
+                                   (get best "bin_dir") "/shimu-stage1 (zero gcc/internet)")))
+        (set! acts (push acts (map "action" "install" "bin_dir" (get best "bin_dir")
+                                   "distro_dir" (get best "distro_dir")
+                                   "install_distro" (get plan "install_distro")
+                                   "clean_stale" false "run_bootstrap" true))))
       ; Option 2: Recommended + clean stale shadowed writable copies
       (when (> (len stale) 0)
         (set! opts (push opts (str "Install recommended AND remove " (len stale)
@@ -903,17 +927,37 @@
                              "clean_stale" false))))
                   chosen)))
           (let ((pw (get recon "powerups" (map)))
-                (pm (get pw "missing" (list))))
-            (if (and (= (get final-choice "action") "install")
-                     (get final-choice "install_distro" false)
-                     (> (len pm) 0))
-              (let ((p-yes (str "Yes — run 'shimu -x powerup' after install (missing: " (str/join pm ", ") ")"))
-                    (p-no  "No — just install shimu (you can run 'shimu -x powerup' anytime)"))
-                (if to-err (eprintln "") (println ""))
-                (let ((pp (try (tty/select "Power up this machine with optional toolchains after install?" (list p-yes p-no))
-                               (catch _ p-no))))
-                  (assoc final-choice "run_powerup" (= pp p-yes))))
-              (assoc final-choice "run_powerup" false))))))))
+                (pm (get pw "missing" (list)))
+                (already-boot (get final-choice "run_bootstrap" false))
+                (can-boot (get pw "sealed_bootstrap_ready" false)))
+            (cond
+              (already-boot
+               (assoc final-choice "run_powerup" false))
+              ((and (= (get final-choice "action") "install") can-boot)
+               (let ((p-boot (str "Yes — bootstrap embedded Stage-1 C89 compiler offline (zero gcc/internet -> "
+                                  (get final-choice "bin_dir") "/shimu-stage1)"))
+                     (p-pow  (str "Yes — run 'shimu -x powerup' online (missing: " (str/join pm ", ") ")"))
+                     (p-no   "No — just install shimu (you can run 'shimu --bootstrap' or 'shimu -x powerup' anytime)"))
+                 (if to-err (eprintln "") (println ""))
+                 (let ((pp (try (tty/select "No host C compiler found — how would you like to equip this box?"
+                                            (if (get final-choice "install_distro" false)
+                                              (list p-boot p-pow p-no)
+                                              (list p-boot p-no)))
+                                (catch _ p-no))))
+                   (assoc (assoc final-choice "run_bootstrap" (= pp p-boot))
+                          "run_powerup" (= pp p-pow)))))
+              ((and (= (get final-choice "action") "install")
+                    (get final-choice "install_distro" false)
+                    (> (len pm) 0))
+               (let ((p-yes (str "Yes — run 'shimu -x powerup' after install (missing: " (str/join pm ", ") ")"))
+                     (p-no  "No — just install shimu (you can run 'shimu -x powerup' anytime)"))
+                 (if to-err (eprintln "") (println ""))
+                 (let ((pp (try (tty/select "Power up this machine with optional toolchains after install?" (list p-yes p-no))
+                                (catch _ p-no))))
+                   (assoc (assoc final-choice "run_powerup" (= pp p-yes))
+                          "run_bootstrap" false))))
+              (else
+               (assoc (assoc final-choice "run_powerup" false) "run_bootstrap" false)))))))))
 
 ; ---- Pass-By-Value Distro Copy Engine (Zero Symlinks!) ---------------------
 
@@ -1018,7 +1062,7 @@
 
 (defn inst/remove-stale-copy (entry)
   (let ((d (get entry "dir")) (removed (list)))
-    (for (nm (list "shimu" "shimu.cmd" "shimu-native" "shimu-native.id" "shimu-native.exe" "shimu-cc" "shimu-ftlc" "shimu-run" "shimu-ces" "shimu-ces.cmd"))
+    (for (nm (list "shimu" "shimu.cmd" "shimu-native" "shimu-native.id" "shimu-native.exe" "shimu-cc" "shimu-ftlc" "shimu-stage1" "shimu-run" "shimu-ces" "shimu-ces.cmd"))
       (let ((fp (path/join d nm)))
         (when (or (fs/file? fp) (fs/symlink? fp))
           (try (do (fs/rm fp) (set! removed (push removed fp))) (catch _ nil)))))
