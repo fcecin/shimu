@@ -1,0 +1,359 @@
+/* ============================================================================
+ * base/cc/stage2/s2_type.c — C99 Type System & Scoped Symbol Tables
+ * ============================================================================ */
+
+#include "s2.h"
+
+S2Type *T_VOID, *T_BOOL, *T_CHAR, *T_UCHAR, *T_SHORT, *T_USHORT;
+S2Type *T_INT, *T_UINT, *T_LONG, *T_ULONG, *T_FLOAT, *T_DOUBLE;
+S2Type *T_CHAR_PTR, *T_VOID_PTR;
+
+static int G_SCOPE = 0;
+
+static S2Typedef *G_TDEFS;
+static long       G_NTDEFS, G_CTDEFS;
+
+static S2EnumVal *G_ENUMS;
+static long       G_NENUMS, G_CENUMS;
+
+static S2Tag     *G_TAGS;
+static long       G_NTAGS, G_CTAGS;
+
+static S2Local   *G_LOCS;
+static long       G_NLOCS, G_CLOCS;
+
+static S2Type *mk_prim(int kind, long sz, long al) {
+  S2Type *t = (S2Type *)s2_alloc((long)sizeof(S2Type));
+  t->kind = kind;
+  t->size = sz;
+  t->align = al;
+  t->is_complete = (kind != TY_VOID);
+  return t;
+}
+
+void type_init(void) {
+  G_SCOPE = 0;
+  G_NTDEFS = 0; G_NENUMS = 0; G_NTAGS = 0; G_NLOCS = 0;
+  T_VOID   = mk_prim(TY_VOID,   0, 1);
+  T_BOOL   = mk_prim(TY_BOOL,   1, 1);
+  T_CHAR   = mk_prim(TY_CHAR,   1, 1);
+  T_UCHAR  = mk_prim(TY_UCHAR,  1, 1);
+  T_SHORT  = mk_prim(TY_SHORT,  2, 2);
+  T_USHORT = mk_prim(TY_USHORT, 2, 2);
+  T_INT    = mk_prim(TY_INT,    4, 4);
+  T_UINT   = mk_prim(TY_UINT,   4, 4);
+  T_LONG   = mk_prim(TY_LONG,   8, 8);
+  T_ULONG  = mk_prim(TY_ULONG,  8, 8);
+  T_FLOAT  = mk_prim(TY_FLOAT,  4, 4);
+  T_DOUBLE = mk_prim(TY_DOUBLE, 8, 8);
+  T_CHAR_PTR = ty_ptr(T_CHAR);
+  T_VOID_PTR = ty_ptr(T_VOID);
+}
+
+S2Type *ty_new(int kind) {
+  S2Type *t = (S2Type *)s2_alloc((long)sizeof(S2Type));
+  t->kind = kind;
+  t->align = 1;
+  return t;
+}
+
+S2Type *ty_ptr(S2Type *base) {
+  S2Type *t = ty_new(TY_PTR);
+  t->base = base;
+  t->size = 8;
+  t->align = 8;
+  t->is_complete = 1;
+  return t;
+}
+
+S2Type *ty_array(S2Type *base, long len) {
+  S2Type *t = ty_new(TY_ARRAY);
+  t->base = base;
+  t->arr_len = len;
+  t->align = ty_align(base);
+  t->size = (len >= 0) ? (len * ty_size(base)) : 0;
+  t->is_complete = (len >= 0);
+  return t;
+}
+
+S2Type *ty_func(S2Type *ret) {
+  S2Type *t = ty_new(TY_FUNC);
+  t->base = ret;
+  t->size = 8;
+  t->align = 8;
+  t->nparams = -1;
+  t->is_complete = 1;
+  return t;
+}
+
+int ty_is_int(S2Type *t) {
+  if (!t) return 0;
+  return t->kind >= TY_BOOL && t->kind <= TY_ULONG;
+}
+
+int ty_is_flt(S2Type *t) {
+  if (!t) return 0;
+  return t->kind == TY_FLOAT || t->kind == TY_DOUBLE;
+}
+
+int ty_is_num(S2Type *t) {
+  return ty_is_int(t) || ty_is_flt(t);
+}
+
+int ty_is_ptr(S2Type *t) {
+  if (!t) return 0;
+  return t->kind == TY_PTR || t->kind == TY_ARRAY || t->kind == TY_FUNC;
+}
+
+int ty_is_scalar(S2Type *t) {
+  return ty_is_num(t) || ty_is_ptr(t);
+}
+
+int ty_is_unsigned(S2Type *t) {
+  if (!t) return 0;
+  return t->kind == TY_BOOL || t->kind == TY_UCHAR || t->kind == TY_USHORT ||
+         t->kind == TY_UINT || t->kind == TY_ULONG || t->kind == TY_PTR ||
+         t->kind == TY_ARRAY || t->kind == TY_FUNC;
+}
+
+int ty_is_agg(S2Type *t) {
+  if (!t) return 0;
+  return t->kind == TY_STRUCT || t->kind == TY_UNION;
+}
+
+long ty_size(S2Type *t) {
+  if (!t) return 0;
+  if (t->kind == TY_ARRAY) {
+    if (t->arr_len < 0) return 0;
+    return t->arr_len * ty_size(t->base);
+  }
+  return t->size;
+}
+
+long ty_align(S2Type *t) {
+  if (!t) return 1;
+  if (t->kind == TY_ARRAY) return ty_align(t->base);
+  return t->align > 0 ? t->align : 1;
+}
+
+S2Type *ty_decay(S2Type *t) {
+  if (!t) return T_VOID;
+  if (t->kind == TY_ARRAY) return ty_ptr(t->base);
+  if (t->kind == TY_FUNC) return ty_ptr(t);
+  return t;
+}
+
+S2Type *ty_usual_arith(S2Type *a, S2Type *b) {
+  if (!a || !b) return T_INT;
+  if (a->kind == TY_DOUBLE || b->kind == TY_DOUBLE) return T_DOUBLE;
+  if (a->kind == TY_FLOAT || b->kind == TY_FLOAT) return T_FLOAT;
+  /* Integer promotion */
+  if (ty_size(a) < 4) a = T_INT;
+  if (ty_size(b) < 4) b = T_INT;
+  if (a->kind == TY_ULONG || b->kind == TY_ULONG) return T_ULONG;
+  if (a->kind == TY_LONG || b->kind == TY_LONG) return T_LONG;
+  if (a->kind == TY_UINT || b->kind == TY_UINT) return T_UINT;
+  return T_INT;
+}
+
+S2Field *ty_find_field(S2Type *t, const char *name, long *out_off) {
+  S2Field *f;
+  if (!t || !ty_is_agg(t)) return NULL;
+  for (f = t->fields; f; f = f->next) {
+    if (f->name && strcmp(f->name, name) == 0) {
+      if (out_off) *out_off = f->off;
+      return f;
+    }
+    if ((!f->name || !f->name[0]) && ty_is_agg(f->type)) {
+      long sub_off = 0;
+      S2Field *sub = ty_find_field(f->type, name, &sub_off);
+      if (sub) {
+        if (out_off) *out_off = f->off + sub_off;
+        return sub;
+      }
+    }
+  }
+  return NULL;
+}
+
+/* ---- Scoped Symbol Tables ------------------------------------------------ */
+
+void scope_push(void) { G_SCOPE++; }
+
+void scope_pop(void) {
+  while (G_NTDEFS > 0 && G_TDEFS[G_NTDEFS - 1].scope == G_SCOPE) G_NTDEFS--;
+  while (G_NENUMS > 0 && G_ENUMS[G_NENUMS - 1].scope == G_SCOPE) G_NENUMS--;
+  while (G_NTAGS  > 0 && G_TAGS[G_NTAGS - 1].scope   == G_SCOPE) G_NTAGS--;
+  while (G_NLOCS  > 0 && G_LOCS[G_NLOCS - 1].scope   == G_SCOPE) G_NLOCS--;
+  G_SCOPE--;
+}
+
+int scope_depth(void) { return G_SCOPE; }
+
+void add_typedef(const char *name, S2Type *t) {
+  long i;
+  for (i = G_NTDEFS - 1; i >= 0 && G_TDEFS[i].scope == G_SCOPE; i--) {
+    if (strcmp(G_TDEFS[i].name, name) == 0) {
+      G_TDEFS[i].type = t;
+      return;
+    }
+  }
+  if (G_NTDEFS >= G_CTDEFS) {
+    G_CTDEFS = G_CTDEFS ? G_CTDEFS * 2 : 256;
+    G_TDEFS = (S2Typedef *)s2_realloc(G_TDEFS, G_CTDEFS * (long)sizeof(S2Typedef));
+  }
+  G_TDEFS[G_NTDEFS].name = s2_strdup(name);
+  G_TDEFS[G_NTDEFS].type = t;
+  G_TDEFS[G_NTDEFS].scope = G_SCOPE;
+  G_NTDEFS++;
+}
+
+S2Type *find_typedef(const char *name) {
+  long i;
+  /* A local variable in an inner scope shadows a typedef of the same name */
+  S2Local *loc = find_local(name);
+  int loc_sc = loc ? loc->scope : -1;
+  for (i = G_NTDEFS - 1; i >= 0; i--) {
+    if (G_TDEFS[i].scope < loc_sc) return NULL;
+    if (strcmp(G_TDEFS[i].name, name) == 0) return G_TDEFS[i].type;
+  }
+  return NULL;
+}
+
+void add_enum_val(const char *name, long v) {
+  if (G_NENUMS >= G_CENUMS) {
+    G_CENUMS = G_CENUMS ? G_CENUMS * 2 : 256;
+    G_ENUMS = (S2EnumVal *)s2_realloc(G_ENUMS, G_CENUMS * (long)sizeof(S2EnumVal));
+  }
+  G_ENUMS[G_NENUMS].name = s2_strdup(name);
+  G_ENUMS[G_NENUMS].val = v;
+  G_ENUMS[G_NENUMS].scope = G_SCOPE;
+  G_NENUMS++;
+}
+
+int find_enum_val(const char *name, long *out_v) {
+  long i;
+  for (i = G_NENUMS - 1; i >= 0; i--) {
+    if (strcmp(G_ENUMS[i].name, name) == 0) {
+      if (out_v) *out_v = G_ENUMS[i].val;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+void add_tag(const char *name, S2Type *t) {
+  if (G_NTAGS >= G_CTAGS) {
+    G_CTAGS = G_CTAGS ? G_CTAGS * 2 : 128;
+    G_TAGS = (S2Tag *)s2_realloc(G_TAGS, G_CTAGS * (long)sizeof(S2Tag));
+  }
+  G_TAGS[G_NTAGS].name = s2_strdup(name);
+  G_TAGS[G_NTAGS].type = t;
+  G_TAGS[G_NTAGS].scope = G_SCOPE;
+  G_NTAGS++;
+}
+
+S2Type *find_tag(const char *name) {
+  long i;
+  for (i = G_NTAGS - 1; i >= 0; i--) {
+    if (strcmp(G_TAGS[i].name, name) == 0) return G_TAGS[i].type;
+  }
+  return NULL;
+}
+
+S2Type *find_tag_cur(const char *name) {
+  long i;
+  for (i = G_NTAGS - 1; i >= 0 && G_TAGS[i].scope == G_SCOPE; i--) {
+    if (strcmp(G_TAGS[i].name, name) == 0) return G_TAGS[i].type;
+  }
+  return NULL;
+}
+
+S2Local *add_local(const char *name, S2Type *t, long off) {
+  S2Local *l;
+  if (G_NLOCS >= G_CLOCS) {
+    G_CLOCS = G_CLOCS ? G_CLOCS * 2 : 128;
+    G_LOCS = (S2Local *)s2_realloc(G_LOCS, G_CLOCS * (long)sizeof(S2Local));
+  }
+  l = &G_LOCS[G_NLOCS++];
+  l->name = s2_strdup(name);
+  l->type = t;
+  l->off = off;
+  l->scope = G_SCOPE;
+  l->is_static = 0;
+  l->static_gid = -1;
+  return l;
+}
+
+S2Local *find_local(const char *name) {
+  long i;
+  for (i = G_NLOCS - 1; i >= 0; i--) {
+    if (strcmp(G_LOCS[i].name, name) == 0) return &G_LOCS[i];
+  }
+  return NULL;
+}
+
+void reset_locals(void) { G_NLOCS = 0; }
+
+/* ---- Global Symbol Table & Data Allocation ------------------------------- */
+
+long find_global(const char *name) {
+  long i;
+  for (i = G_NGLOBS - 1; i >= 0; i--) {
+    if (strcmp(G_GLOBS[i].name, name) == 0) return i;
+  }
+  return -1;
+}
+
+long add_global(const char *name, S2Type *t, int is_static, int is_extern) {
+  long idx = find_global(name);
+  S2Global *g;
+  if (idx >= 0) {
+    g = &G_GLOBS[idx];
+    /* Upgrade incomplete array or unprototyped function type when refined */
+    if (t) {
+      if (g->type->kind == TY_ARRAY && g->type->arr_len < 0 && t->kind == TY_ARRAY && t->arr_len >= 0) {
+        g->type = t;
+      } else if (g->type->kind == TY_FUNC && t->kind == TY_FUNC) {
+        if (g->type->nparams < 0 && t->nparams >= 0) g->type = t;
+      }
+    }
+    if (is_static) g->is_static = 1;
+    if (!is_extern) g->is_extern = 0;
+    return idx;
+  }
+  if (G_NGLOBS >= G_CGLOBS) {
+    G_CGLOBS = G_CGLOBS ? G_CGLOBS * 2 : 512;
+    G_GLOBS = (S2Global *)s2_realloc(G_GLOBS, G_CGLOBS * (long)sizeof(S2Global));
+  }
+  idx = G_NGLOBS++;
+  g = &G_GLOBS[idx];
+  memset(g, 0, sizeof(S2Global));
+  g->name = s2_strdup(name);
+  g->type = t;
+  g->is_func = (t && t->kind == TY_FUNC);
+  g->is_static = is_static;
+  g->is_extern = is_extern;
+  g->fn_idx = -1;
+  g->imp_idx = -1;
+  return idx;
+}
+
+long alloc_bss(long sz, long al) {
+  long off;
+  if (al > 1) {
+    long rem = G_BSS_LEN % al;
+    if (rem != 0) G_BSS_LEN += (al - rem);
+  }
+  off = G_BSS_LEN;
+  if (sz < 1) sz = 1;
+  G_BSS_LEN += sz;
+  return off;
+}
+
+long intern_str(const char *s, long slen) {
+  long off = G_RODATA.len;
+  buf_n(&G_RODATA, s, slen);
+  buf_b(&G_RODATA, 0);
+  return off;
+}

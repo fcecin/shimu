@@ -386,7 +386,7 @@
                                 ((has-cmd (list "pacman")) "pacman") ((has-cmd (list "apk")) "apk") (else "")))))
         (ready (list))
         (missing (list)))
-    (for (pair (list (list "cc" has-cc) (list "zig" has-zig) (list "git" has-git)
+    (for (pair (list (list "cc" has-cc) (list "ftlc" has-ftlc) (list "zig" has-zig) (list "git" has-git)
                      (list "curl" has-curl) (list "jq" has-jq) (list "ffmpeg" has-ff)))
       (if (nth pair 1)
         (set! ready (push ready (nth pair 0)))
@@ -844,7 +844,7 @@
           (when (> (len pm) 0)
             (say (if (get pw "sealed_bootstrap_ready" false)
                    "  Powerup tip    : Run 'shimu --bootstrap' offline (zero gcc/internet) or 'shimu -x powerup' online (zig/ftlc)"
-                   "  Powerup tip    : Run 'shimu -x powerup' anytime for zero-sudo zig (C99+wasm32) & OS hints"))))))
+                   "  Powerup tip    : Run 'shimu -x powerup' anytime for zero-sudo ftlc (fast C23), zig (C99+wasm32) & OS hints"))))))
     (when (> (len shads) 0)
       (for (s shads)
         (say (str "  WARNING        : " (get s "bin") " (PATH #" (get s "path_rank")

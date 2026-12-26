@@ -2405,7 +2405,8 @@ cc_push64_sh() {
 cc_write_elf64_direct_sh() {
   # cc_write_elf64_direct_sh <hdr_lid> <hdr_n> <rx_fsz> <doff> <out_file>
   _wed_hl=$1; _wed_hn=$2; _wed_rx=$3; _wed_df=$4; _wed_f=$5
-  if command -v python3 >/dev/null 2>&1; then
+  _wed_py=$(s1_find_bin_sh python3)
+  if [ -n "$_wed_py" ]; then
     { : > "$_wed_f"; } 2>/dev/null || return 1
     {
       _wi=0; _wb=""
@@ -2441,7 +2442,7 @@ cc_write_elf64_direct_sh() {
         if [ $((_wi % 256)) -eq 0 ]; then printf '%s\n' "$_wb"; _wb=""; fi
       done
       [ -n "$_wb" ] && printf '%s\n' "$_wb"
-    } | python3 -I -W ignore -c 'import sys
+    } | "$_wed_py" -I -W ignore -c 'import sys
 with open(sys.argv[1], "wb") as f:
     f.write(bytes(int(x) for x in sys.stdin.read().split()))' "$_wed_f" 2>/dev/null
     return $?
@@ -2481,6 +2482,7 @@ with open(sys.argv[1], "wb") as f:
       if [ $((_wi % 64)) -eq 0 ]; then printf "$_wf"; _wf=""; fi
     done
     [ -n "$_wf" ] && printf "$_wf"
+    :
   } > "$_wed_f" 2>/dev/null
 }
 
@@ -2489,10 +2491,11 @@ cc_compile_to_elf64_sh() {
   _usrc=$1; _upre=$2; _udef=$3; _uout=${4:-}
   if [ "${#_usrc}" -gt 524288 ]; then rerr "cc/compile: source exceeds 512 KiB limit"; return 1; fi
   # Avoid dash's 39-bucket shell variable hash cliff on large Stage-0 programs when bash is available
+  _b_bash=$(s1_find_bin_sh bash)
   if [ -n "$_uout" ] && [ -z "${BASH_VERSION:-}" ] && [ "${SHIMU_BUNDLED_SH:-0}" != "1" ] && [ "${#_usrc}" -gt 4096 ] && \
      cap_effective "exec" && cap_effective "fs-write" && [ -z "${SANDBOX_FS_ROOT:-}" ] && \
      [ -n "${SHIMU_SCRIPT_PATH:-}" ] && [ -f "$SHIMU_SCRIPT_PATH" ] && [ -r "$SHIMU_SCRIPT_PATH" ] && \
-     command -v bash >/dev/null 2>&1; then
+     [ -n "$_b_bash" ]; then
     if mk_priv_tmpdir_sh "shimu_s0b_"; then
       _b_dir=$RET
       _b_src="${_b_dir}/in.c"
@@ -2510,16 +2513,16 @@ cc_compile_to_elf64_sh() {
         done
       fi
       set -- "$@" "$_b_src" -o "$_uout"
-      bash "$@" >/dev/null 2>"$_b_err"
+      "$_b_bash" "$@" >/dev/null 2>"$_b_err"
       _b_rc=$?
       if [ "$_b_rc" -eq 0 ] && [ -f "$_uout" ]; then
-        _b_sz=$(wc -c < "$_uout" 2>/dev/null | tr -d ' \t\r\n')
-        rm -rf -- "$_b_dir" 2>/dev/null || /bin/rm -rf -- "$_b_dir" 2>/dev/null || true
+        s1_file_size_sh "$_uout"; _b_sz=$RET
+        _b_rm=$(s1_find_bin_sh rm); [ -n "$_b_rm" ] && "$_b_rm" -rf -- "$_b_dir" 2>/dev/null || true
         RET=${_b_sz:-0}
         return 0
       fi
-      _b_em=$(cat "$_b_err" 2>/dev/null || true)
-      rm -rf -- "$_b_dir" 2>/dev/null || /bin/rm -rf -- "$_b_dir" 2>/dev/null || true
+      _b_cat=$(s1_find_bin_sh cat); _b_em=""; [ -n "$_b_cat" ] && _b_em=$("$_b_cat" "$_b_err" 2>/dev/null || true)
+      _b_rm=$(s1_find_bin_sh rm); [ -n "$_b_rm" ] && "$_b_rm" -rf -- "$_b_dir" 2>/dev/null || true
       _b_em=${_b_em#'shimu error: '}
       rerr "${_b_em:-cc/compile: Stage-0 bash compile failed}"
       return 1
