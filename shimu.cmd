@@ -10,8 +10,8 @@ exit /b %ERRORLEVEL%
 <!-- '
 # __SHIMU_SH_START__
 # NOTE: Amalgamated by ./build.sh from src/{sh,c,c0,win,web}/ — edit src/ instead.
-# SHIMU_CKSUM=2060453672-4665810
-# SHIMU_SHA256=c8bc7d9794d0d63cd00754422cc365e3ef3fc2318465df73d788042f2b9c2081
+# SHIMU_CKSUM=557008559-4669286
+# SHIMU_SHA256=4e59eac4b98623886d234b3a5ed421739868af27a147e7b6bf2c51cc15199cc3
 # ============================================================================
 # shimu - Portable AI-Native Scripting Language Interpreter
 #
@@ -85,12 +85,12 @@ if [ "$_shimu_f" -eq 0 ]; then
     _shimu_ok=1
     if [ -r "${_shimu_nb}.id" ]; then
       IFS= read -r _shimu_id < "${_shimu_nb}.id" || _shimu_id=""
-      if [ "$_shimu_id" != "2347736445-3829160" ]; then
+      if [ "$_shimu_id" != "2448999086-3830743" ]; then
         _shimu_ok=0
       fi
     else
       _shimu_id=$("$_shimu_nb" --build-id 2>/dev/null || true)
-      if [ "$_shimu_id" != "2347736445-3829160" ]; then
+      if [ "$_shimu_id" != "2448999086-3830743" ]; then
         _shimu_ok=0
       fi
     fi
@@ -115,7 +115,7 @@ if [ "$_shimu_f" -eq 0 ]; then
       if [ -t 0 ] && [ -t 2 ]; then
         printf 'shimu: stale native binary (build-id mismatch)\n' >&2
         printf '  binary: %s (id: %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" >&2
-        printf '  script: %s (id: %s)\n\n' "$0" "2347736445-3829160" >&2
+        printf '  script: %s (id: %s)\n\n' "$0" "2448999086-3830743" >&2
         printf '  [1] Recompile native binary now (recommended)\n' >&2
         printf '  [2] Remove stale binary & run POSIX sh\n' >&2
         printf '  [3] Run POSIX sh once (keep stale binary)\n' >&2
@@ -133,7 +133,7 @@ if [ "$_shimu_f" -eq 0 ]; then
             _shimu_self=$0
             [ -r "$_shimu_self" ] || _shimu_self=$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")
             if /bin/sh "$_shimu_self" --pure-sh -e '(let ((r (self/install (nth (sys/args) 0)))) (if (and (get r "ok") (get r "verified")) (sys/exit 0) (sys/exit 1)))' -- "$_shimu_nb" >/dev/null; then
-              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "2347736445-3829160" >&2
+              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "2448999086-3830743" >&2
               exit 0
             else
               printf 'shimu: recompile failed. Check C compiler/permissions, or re-run with --pure-sh.\n' >&2
@@ -166,7 +166,7 @@ if [ "$_shimu_f" -eq 0 ]; then
           esac
         done
       else
-        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "2347736445-3829160" >&2
+        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "2448999086-3830743" >&2
         printf 'shimu: refusing silent POSIX sh fallback. Recompile with: shimu --install --yes (or pass --pure-sh / remove stale binary).\n' >&2
         exit 2
       fi
@@ -312,7 +312,7 @@ unset _shimu_f _shimu_sk _shimu_a _shimu_nb _shimu_d _shimu_w _shimu_ok _shimu_i
       _shimu_nl _shimu_el _shimu_en _shimu_ev _shimu_set _shimu_rhs _shimu_q _shimu_r
 
 SHIMU_VERSION="0.2.1"
-SHIMU_BUILD_ID="2347736445-3829160"
+SHIMU_BUILD_ID="2448999086-3830743"
 SHIMU_SCRIPT_PATH=$0
 case $0 in
 */*) _shimu_cd0=${0%/*}; [ -z "$_shimu_cd0" ] && _shimu_cd0="/" ;;
@@ -38112,7 +38112,7 @@ extern char **environ;
 #endif
 
 #define SHIMU_VERSION  "0.2.1"
-#define SHIMU_BUILD_ID "2347736445-3829160"
+#define SHIMU_BUILD_ID "2448999086-3830743"
 
 /* ---- String Builder ------------------------------------------------------ */
 typedef unsigned char u8;
@@ -66975,6 +66975,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  long    nops;\n",
   "  long    cops;\n",
   "  long    text_off;    /* filled by backend */\n",
+  "  int     reachable;   /* marked by collect_imports() reachability BFS */\n",
   "} S2Func;\n",
   "\n",
   "/* ---- Relocations & Dynamic Imports --------------------------------------- */\n",
@@ -72468,8 +72469,9 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    }\n",
   "  }\n",
   "\n",
-  "  /* Emit all defined functions */\n",
+  "  /* Emit all reachable defined functions */\n",
   "  for (i = 0; i < G_NFUNCS; i++) {\n",
+  "    if (!G_FUNCS[i].reachable) continue;\n",
   "    buf_align(&G_TEXT, 16);\n",
   "    x_emit_func(&G_FUNCS[i]);\n",
   "  }\n",
@@ -73508,8 +73510,9 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    }\n",
   "  }\n",
   "\n",
-  "  /* Emit all defined functions */\n",
+  "  /* Emit all reachable defined functions */\n",
   "  for (i = 0; i < G_NFUNCS; i++) {\n",
+  "    if (!G_FUNCS[i].reachable) continue;\n",
   "    buf_align(&G_TEXT, 16);\n",
   "    a64_emit_func(&G_FUNCS[i]);\n",
   "  }\n",
@@ -75369,31 +75372,65 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  return idx;\n",
   "}\n",
   "\n",
-  "/* Scan all IR ops and data relocations to import ONLY referenced undefined globals! */\n",
+  "/* Reachability BFS from main + data relocations: dead static inline helpers\n",
+  " * are never emitted and never pull unused external DLL/libc imports! */\n",
   "void collect_imports(void) {\n",
-  "  long fi, oi, ri;\n",
+  "  long *queue;\n",
+  "  long qhead = 0, qtail = 0;\n",
+  "  long main_gid, fi, oi, ri;\n",
+  "\n",
   "  for (fi = 0; fi < G_NFUNCS; fi++) {\n",
-  "    S2Func *fn = &G_FUNCS[fi];\n",
-  "    for (oi = 0; oi < fn->nops; oi++) {\n",
-  "      S2Op *o = &fn->ops[oi];\n",
-  "      if (o->op == IR_CALL || o->op == IR_LEA_FUNC || o->op == IR_LEA_GLOBAL) {\n",
-  "        long gid = (long)o->a;\n",
-  "        if (gid >= 0 && gid < G_NGLOBS && !G_GLOBS[gid].is_defined) {\n",
-  "          if (G_STATIC) s2_die2(\"undefined symbol in static build: \", G_GLOBS[gid].name);\n",
+  "    G_FUNCS[fi].reachable = 0;\n",
+  "  }\n",
+  "  queue = (G_NFUNCS > 0) ? (long *)s2_alloc(G_NFUNCS * (long)sizeof(long)) : NULL;\n",
+  "\n",
+  "  main_gid = find_global(\"main\");\n",
+  "  if (main_gid >= 0 && G_GLOBS[main_gid].is_defined &&\n",
+  "      G_GLOBS[main_gid].fn_idx >= 0 && G_GLOBS[main_gid].fn_idx < G_NFUNCS) {\n",
+  "    long mfi = G_GLOBS[main_gid].fn_idx;\n",
+  "    G_FUNCS[mfi].reachable = 1;\n",
+  "    queue[qtail++] = mfi;\n",
+  "  }\n",
+  "\n",
+  "  for (ri = 0; ri < G_NRELS; ri++) {\n",
+  "    if (G_RELS[ri].tsec == RT_GLOB) {\n",
+  "      long gid = G_RELS[ri].sym_id;\n",
+  "      if (gid >= 0 && gid < G_NGLOBS) {\n",
+  "        S2Global *g = &G_GLOBS[gid];\n",
+  "        if (!g->is_defined) {\n",
+  "          if (G_STATIC) s2_die2(\"undefined symbol in static build: \", g->name);\n",
   "          get_or_add_import(gid);\n",
+  "        } else if (g->is_func && g->fn_idx >= 0 && g->fn_idx < G_NFUNCS &&\n",
+  "                   !G_FUNCS[g->fn_idx].reachable) {\n",
+  "          G_FUNCS[g->fn_idx].reachable = 1;\n",
+  "          queue[qtail++] = g->fn_idx;\n",
   "        }\n",
   "      }\n",
   "    }\n",
   "  }\n",
-  "  for (ri = 0; ri < G_NRELS; ri++) {\n",
-  "    if (G_RELS[ri].tsec == RT_GLOB) {\n",
-  "      long gid = G_RELS[ri].sym_id;\n",
-  "      if (gid >= 0 && gid < G_NGLOBS && !G_GLOBS[gid].is_defined) {\n",
-  "        if (G_STATIC) s2_die2(\"undefined symbol in static build: \", G_GLOBS[gid].name);\n",
-  "        get_or_add_import(gid);\n",
+  "\n",
+  "  while (qhead < qtail) {\n",
+  "    S2Func *fn = &G_FUNCS[queue[qhead++]];\n",
+  "    for (oi = 0; oi < fn->nops; oi++) {\n",
+  "      S2Op *o = &fn->ops[oi];\n",
+  "      if (o->op == IR_CALL || o->op == IR_LEA_FUNC || o->op == IR_LEA_GLOBAL) {\n",
+  "        long gid = (long)o->a;\n",
+  "        if (gid >= 0 && gid < G_NGLOBS) {\n",
+  "          S2Global *g = &G_GLOBS[gid];\n",
+  "          if (!g->is_defined) {\n",
+  "            if (G_STATIC) s2_die2(\"undefined symbol in static build: \", g->name);\n",
+  "            get_or_add_import(gid);\n",
+  "          } else if (g->is_func && g->fn_idx >= 0 && g->fn_idx < G_NFUNCS &&\n",
+  "                     !G_FUNCS[g->fn_idx].reachable) {\n",
+  "            G_FUNCS[g->fn_idx].reachable = 1;\n",
+  "            queue[qtail++] = g->fn_idx;\n",
+  "          }\n",
+  "        }\n",
   "      }\n",
   "    }\n",
   "  }\n",
+  "\n",
+  "  if (queue) free(queue);\n",
   "}\n",
   "\n",
   "/* ---- CLI Driver ---------------------------------------------------------- */\n",
@@ -76323,12 +76360,14 @@ static const char *const SHIMU_STAGE2_SYSROOT_LINES[] = {
   "} FILE;\n",
   "extern FILE *stdin, *stdout, *stderr;\n",
   "#endif\n",
+  "typedef long long fpos_t;\n",
   "FILE *fopen(const char *, const char *), *freopen(const char *, const char *, FILE *), *tmpfile(void);\n",
   "size_t fread(void *, size_t, size_t, FILE *), fwrite(const void *, size_t, size_t, FILE *);\n",
   "long ftell(FILE *);\n",
   "char *fgets(char *, int, FILE *);\n",
   "void rewind(FILE *), clearerr(FILE *), perror(const char *);\n",
   "int fclose(FILE *), fflush(FILE *), setvbuf(FILE *, char *, int, size_t), fseek(FILE *, long, int),\n",
+  "    fgetpos(FILE *, fpos_t *), fsetpos(FILE *, const fpos_t *),\n",
   "    feof(FILE *), ferror(FILE *), fgetc(FILE *), getc(FILE *), getchar(void), ungetc(int, FILE *),\n",
   "    fputc(int, FILE *), putc(int, FILE *), putchar(int), fputs(const char *, FILE *), puts(const char *),\n",
   "    remove(const char *), rename(const char *, const char *),\n",
@@ -76338,9 +76377,8 @@ static const char *const SHIMU_STAGE2_SYSROOT_LINES[] = {
   "    sscanf(const char *, const char *, ...), fscanf(FILE *, const char *, ...), scanf(const char *, ...);\n",
   "#if defined(_WIN32)\n",
   "int _vsnprintf(char *, size_t, const char *, va_list), _vscprintf(const char *, va_list),\n",
-  "    _fileno(FILE *), _pclose(FILE *), _fseeki64(FILE *, long long, int);\n",
+  "    _fileno(FILE *), _pclose(FILE *);\n",
   "FILE *_fdopen(int, const char *), *_popen(const char *, const char *);\n",
-  "long long _ftelli64(FILE *);\n",
   "static inline int vsnprintf(char *b, size_t sz, const char *f, va_list ap) {\n",
   "  int n; va_list a2; va_copy(a2, ap);\n",
   "  if (b && sz) { n = _vsnprintf(b, sz, f, ap); if (n >= 0 && (size_t)n < sz) { va_end(a2); return n; } b[sz - 1] = '\\0'; }\n",
@@ -76353,8 +76391,14 @@ static const char *const SHIMU_STAGE2_SYSROOT_LINES[] = {
   "static inline FILE *fdopen(int fd, const char *m) { return _fdopen(fd, m); }\n",
   "static inline FILE *popen(const char *c, const char *m) { return _popen(c, m); }\n",
   "static inline int pclose(FILE *f) { return _pclose(f); }\n",
-  "static inline int fseeko(FILE *f, off_t o, int w) { return _fseeki64(f, (long long)o, w); }\n",
-  "static inline off_t ftello(FILE *f) { return (off_t)_ftelli64(f); }\n",
+  "static inline int fseeko(FILE *f, off_t o, int w) {\n",
+  "  fpos_t p;\n",
+  "  if (w == SEEK_SET) { p = (fpos_t)o; return fsetpos(f, &p); }\n",
+  "  if (w == SEEK_CUR) { if (fgetpos(f, &p) != 0) return -1; p += (fpos_t)o; return fsetpos(f, &p); }\n",
+  "  if (w == SEEK_END) { if (fseek(f, 0L, SEEK_END) != 0 || fgetpos(f, &p) != 0) return -1; p += (fpos_t)o; return fsetpos(f, &p); }\n",
+  "  return -1;\n",
+  "}\n",
+  "static inline off_t ftello(FILE *f) { fpos_t p = 0; return fgetpos(f, &p) == 0 ? (off_t)p : (off_t)-1; }\n",
   "#else\n",
   "int vsnprintf(char *, size_t, const char *, va_list), snprintf(char *, size_t, const char *, ...),\n",
   "    fileno(FILE *), pclose(FILE *), fseeko(FILE *, off_t, int);\n",
@@ -76615,7 +76659,7 @@ static const char *const SHIMU_STAGE2_SYSROOT_LINES[] = {
   "int _read(int, void *, unsigned int), _write(int, const void *, unsigned int), _close(int),\n",
   "    _unlink(const char *), _rmdir(const char *), _access(const char *, int), _isatty(int),\n",
   "    _chdir(const char *), _dup(int), _dup2(int, int), _pipe(int *, unsigned int, int),\n",
-  "    _getpid(void), _chsize_s(int, long long);\n",
+  "    _getpid(void), _chsize(int, long);\n",
   "long long _lseeki64(int, long long, int);\n",
   "char *_getcwd(char *, int);\n",
   "void _exit(int), Sleep(unsigned int);\n",
@@ -76632,7 +76676,7 @@ static const char *const SHIMU_STAGE2_SYSROOT_LINES[] = {
   "static inline int dup(int f) { return _dup(f); }\n",
   "static inline int dup2(int a, int b) { return _dup2(a, b); }\n",
   "static inline int pipe(int f[2]) { return _pipe(f, 4096U, 0x8000); }\n",
-  "static inline int ftruncate(int f, off_t l) { return _chsize_s(f, (long long)l) == 0 ? 0 : -1; }\n",
+  "static inline int ftruncate(int f, off_t l) { return _chsize(f, (long)l); }\n",
   "static inline int fsync(int f) { (void)f; return 0; }\n",
   "static inline int fchmod(int f, mode_t m) { (void)f; (void)m; return 0; }\n",
   "static inline int setpgid(pid_t p, pid_t g) { (void)p; (void)g; return 0; }\n",
@@ -99071,6 +99115,7 @@ typedef struct S2Func {
   long    nops;
   long    cops;
   long    text_off;    /* filled by backend */
+  int     reachable;   /* marked by collect_imports() reachability BFS */
 } S2Func;
 
 /* ---- Relocations & Dynamic Imports --------------------------------------- */
@@ -104564,8 +104609,9 @@ void emit_x64_all(void) {
     }
   }
 
-  /* Emit all defined functions */
+  /* Emit all reachable defined functions */
   for (i = 0; i < G_NFUNCS; i++) {
+    if (!G_FUNCS[i].reachable) continue;
     buf_align(&G_TEXT, 16);
     x_emit_func(&G_FUNCS[i]);
   }
@@ -105604,8 +105650,9 @@ void emit_arm64_all(void) {
     }
   }
 
-  /* Emit all defined functions */
+  /* Emit all reachable defined functions */
   for (i = 0; i < G_NFUNCS; i++) {
+    if (!G_FUNCS[i].reachable) continue;
     buf_align(&G_TEXT, 16);
     a64_emit_func(&G_FUNCS[i]);
   }
@@ -107465,31 +107512,65 @@ long get_or_add_import(long gid) {
   return idx;
 }
 
-/* Scan all IR ops and data relocations to import ONLY referenced undefined globals! */
+/* Reachability BFS from main + data relocations: dead static inline helpers
+ * are never emitted and never pull unused external DLL/libc imports! */
 void collect_imports(void) {
-  long fi, oi, ri;
+  long *queue;
+  long qhead = 0, qtail = 0;
+  long main_gid, fi, oi, ri;
+
   for (fi = 0; fi < G_NFUNCS; fi++) {
-    S2Func *fn = &G_FUNCS[fi];
-    for (oi = 0; oi < fn->nops; oi++) {
-      S2Op *o = &fn->ops[oi];
-      if (o->op == IR_CALL || o->op == IR_LEA_FUNC || o->op == IR_LEA_GLOBAL) {
-        long gid = (long)o->a;
-        if (gid >= 0 && gid < G_NGLOBS && !G_GLOBS[gid].is_defined) {
-          if (G_STATIC) s2_die2("undefined symbol in static build: ", G_GLOBS[gid].name);
+    G_FUNCS[fi].reachable = 0;
+  }
+  queue = (G_NFUNCS > 0) ? (long *)s2_alloc(G_NFUNCS * (long)sizeof(long)) : NULL;
+
+  main_gid = find_global("main");
+  if (main_gid >= 0 && G_GLOBS[main_gid].is_defined &&
+      G_GLOBS[main_gid].fn_idx >= 0 && G_GLOBS[main_gid].fn_idx < G_NFUNCS) {
+    long mfi = G_GLOBS[main_gid].fn_idx;
+    G_FUNCS[mfi].reachable = 1;
+    queue[qtail++] = mfi;
+  }
+
+  for (ri = 0; ri < G_NRELS; ri++) {
+    if (G_RELS[ri].tsec == RT_GLOB) {
+      long gid = G_RELS[ri].sym_id;
+      if (gid >= 0 && gid < G_NGLOBS) {
+        S2Global *g = &G_GLOBS[gid];
+        if (!g->is_defined) {
+          if (G_STATIC) s2_die2("undefined symbol in static build: ", g->name);
           get_or_add_import(gid);
+        } else if (g->is_func && g->fn_idx >= 0 && g->fn_idx < G_NFUNCS &&
+                   !G_FUNCS[g->fn_idx].reachable) {
+          G_FUNCS[g->fn_idx].reachable = 1;
+          queue[qtail++] = g->fn_idx;
         }
       }
     }
   }
-  for (ri = 0; ri < G_NRELS; ri++) {
-    if (G_RELS[ri].tsec == RT_GLOB) {
-      long gid = G_RELS[ri].sym_id;
-      if (gid >= 0 && gid < G_NGLOBS && !G_GLOBS[gid].is_defined) {
-        if (G_STATIC) s2_die2("undefined symbol in static build: ", G_GLOBS[gid].name);
-        get_or_add_import(gid);
+
+  while (qhead < qtail) {
+    S2Func *fn = &G_FUNCS[queue[qhead++]];
+    for (oi = 0; oi < fn->nops; oi++) {
+      S2Op *o = &fn->ops[oi];
+      if (o->op == IR_CALL || o->op == IR_LEA_FUNC || o->op == IR_LEA_GLOBAL) {
+        long gid = (long)o->a;
+        if (gid >= 0 && gid < G_NGLOBS) {
+          S2Global *g = &G_GLOBS[gid];
+          if (!g->is_defined) {
+            if (G_STATIC) s2_die2("undefined symbol in static build: ", g->name);
+            get_or_add_import(gid);
+          } else if (g->is_func && g->fn_idx >= 0 && g->fn_idx < G_NFUNCS &&
+                     !G_FUNCS[g->fn_idx].reachable) {
+            G_FUNCS[g->fn_idx].reachable = 1;
+            queue[qtail++] = g->fn_idx;
+          }
+        }
       }
     }
   }
+
+  if (queue) free(queue);
 }
 
 /* ---- CLI Driver ---------------------------------------------------------- */
@@ -108416,12 +108497,14 @@ typedef struct _s2_file {
 } FILE;
 extern FILE *stdin, *stdout, *stderr;
 #endif
+typedef long long fpos_t;
 FILE *fopen(const char *, const char *), *freopen(const char *, const char *, FILE *), *tmpfile(void);
 size_t fread(void *, size_t, size_t, FILE *), fwrite(const void *, size_t, size_t, FILE *);
 long ftell(FILE *);
 char *fgets(char *, int, FILE *);
 void rewind(FILE *), clearerr(FILE *), perror(const char *);
 int fclose(FILE *), fflush(FILE *), setvbuf(FILE *, char *, int, size_t), fseek(FILE *, long, int),
+    fgetpos(FILE *, fpos_t *), fsetpos(FILE *, const fpos_t *),
     feof(FILE *), ferror(FILE *), fgetc(FILE *), getc(FILE *), getchar(void), ungetc(int, FILE *),
     fputc(int, FILE *), putc(int, FILE *), putchar(int), fputs(const char *, FILE *), puts(const char *),
     remove(const char *), rename(const char *, const char *),
@@ -108431,9 +108514,8 @@ int fclose(FILE *), fflush(FILE *), setvbuf(FILE *, char *, int, size_t), fseek(
     sscanf(const char *, const char *, ...), fscanf(FILE *, const char *, ...), scanf(const char *, ...);
 #if defined(_WIN32)
 int _vsnprintf(char *, size_t, const char *, va_list), _vscprintf(const char *, va_list),
-    _fileno(FILE *), _pclose(FILE *), _fseeki64(FILE *, long long, int);
+    _fileno(FILE *), _pclose(FILE *);
 FILE *_fdopen(int, const char *), *_popen(const char *, const char *);
-long long _ftelli64(FILE *);
 static inline int vsnprintf(char *b, size_t sz, const char *f, va_list ap) {
   int n; va_list a2; va_copy(a2, ap);
   if (b && sz) { n = _vsnprintf(b, sz, f, ap); if (n >= 0 && (size_t)n < sz) { va_end(a2); return n; } b[sz - 1] = '\0'; }
@@ -108446,8 +108528,14 @@ static inline int fileno(FILE *f) { return _fileno(f); }
 static inline FILE *fdopen(int fd, const char *m) { return _fdopen(fd, m); }
 static inline FILE *popen(const char *c, const char *m) { return _popen(c, m); }
 static inline int pclose(FILE *f) { return _pclose(f); }
-static inline int fseeko(FILE *f, off_t o, int w) { return _fseeki64(f, (long long)o, w); }
-static inline off_t ftello(FILE *f) { return (off_t)_ftelli64(f); }
+static inline int fseeko(FILE *f, off_t o, int w) {
+  fpos_t p;
+  if (w == SEEK_SET) { p = (fpos_t)o; return fsetpos(f, &p); }
+  if (w == SEEK_CUR) { if (fgetpos(f, &p) != 0) return -1; p += (fpos_t)o; return fsetpos(f, &p); }
+  if (w == SEEK_END) { if (fseek(f, 0L, SEEK_END) != 0 || fgetpos(f, &p) != 0) return -1; p += (fpos_t)o; return fsetpos(f, &p); }
+  return -1;
+}
+static inline off_t ftello(FILE *f) { fpos_t p = 0; return fgetpos(f, &p) == 0 ? (off_t)p : (off_t)-1; }
 #else
 int vsnprintf(char *, size_t, const char *, va_list), snprintf(char *, size_t, const char *, ...),
     fileno(FILE *), pclose(FILE *), fseeko(FILE *, off_t, int);
@@ -108708,7 +108796,7 @@ extern char **_environ;
 int _read(int, void *, unsigned int), _write(int, const void *, unsigned int), _close(int),
     _unlink(const char *), _rmdir(const char *), _access(const char *, int), _isatty(int),
     _chdir(const char *), _dup(int), _dup2(int, int), _pipe(int *, unsigned int, int),
-    _getpid(void), _chsize_s(int, long long);
+    _getpid(void), _chsize(int, long);
 long long _lseeki64(int, long long, int);
 char *_getcwd(char *, int);
 void _exit(int), Sleep(unsigned int);
@@ -108725,7 +108813,7 @@ static inline int chdir(const char *p) { return _chdir(p); }
 static inline int dup(int f) { return _dup(f); }
 static inline int dup2(int a, int b) { return _dup2(a, b); }
 static inline int pipe(int f[2]) { return _pipe(f, 4096U, 0x8000); }
-static inline int ftruncate(int f, off_t l) { return _chsize_s(f, (long long)l) == 0 ? 0 : -1; }
+static inline int ftruncate(int f, off_t l) { return _chsize(f, (long)l); }
 static inline int fsync(int f) { (void)f; return 0; }
 static inline int fchmod(int f, mode_t m) { (void)f; (void)m; return 0; }
 static inline int setpgid(pid_t p, pid_t g) { (void)p; (void)g; return 0; }
@@ -113003,7 +113091,7 @@ if (-not $CliArgs) { $CliArgs = @() }
 $SelfPath = $env:SHIMU_SELF
 if (-not $SelfPath) { $SelfPath = Join-Path (Get-Location) "shimu.cmd" }
 $SelfDir = Split-Path -Parent $SelfPath
-$BuildId = "2347736445-3829160"
+$BuildId = "2448999086-3830743"
 
 $ForceWin = $false
 $ForceWeb = $false

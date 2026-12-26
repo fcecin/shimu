@@ -504,13 +504,27 @@ jobs:
       - name: LIVE Stage-2 C99 self-hosting fixpoint + PE32+ C99 torture + 43K-line shimu.c compile on real Windows x86_64
         shell: bash
         run: |
-          set -x
           CC=$(command -v gcc || command -v clang)
+          check_pe_imports() {
+            local exe="$1"
+            objdump -p "$exe" | powershell -NoProfile -Command '
+              Add-Type -TypeDefinition "using System; using System.Runtime.InteropServices; public class K32 { [DllImport(\"kernel32.dll\", CharSet=CharSet.Ansi)] public static extern IntPtr LoadLibraryA(string n); [DllImport(\"kernel32.dll\", CharSet=CharSet.Ansi)] public static extern IntPtr GetProcAddress(IntPtr h, string p); }"
+              $dll = ""; $h = [IntPtr]::Zero; $bad = 0
+              foreach ($line in @($input)) {
+                if ($line -match "DLL Name:\s+(\S+)") { $dll = $Matches[1]; $h = [K32]::LoadLibraryA($dll); if ($h -eq [IntPtr]::Zero) { Write-Host "MISSING DLL: $dll"; $bad++ } }
+                elseif ($h -ne [IntPtr]::Zero -and $line -match "^\s+[0-9a-f]+\s+[0-9]+\s+([A-Za-z_][A-Za-z0-9_]*)\s*$") {
+                  $sym = $Matches[1]
+                  if ([K32]::GetProcAddress($h, $sym) -eq [IntPtr]::Zero) { Write-Host "MISSING IMPORT: $dll!$sym"; $bad++ }
+                }
+              }
+              if ($bad -gt 0) { exit 1 }
+            '
+          }
           "$CC" -std=c89 -O2 -Wall -Wextra -I base/cc/stage2 base/cc/stage2/stage2.c -o s2_win_g1.exe
           ./s2_win_g1.exe --version
           ./s2_win_g1.exe -I base/cc/stage2/sysroot -I base/cc/stage2 base/cc/stage2/stage2.c -o s2_win_g2.exe
-          ls -la s2_win_g2.exe
-          powershell -NoProfile -Command '$p = Start-Process -FilePath .\s2_win_g2.exe -ArgumentList "--version" -Wait -NoNewWindow -PassThru; Write-Host ("s2_win_g2 --version exit=0x{0:X8} ({0})" -f $p.ExitCode); if ($p.ExitCode -ne 0) { exit 1 }'
+          check_pe_imports s2_win_g2.exe
+          ./s2_win_g2.exe --version
           ./s2_win_g2.exe -I base/cc/stage2/sysroot -I base/cc/stage2 base/cc/stage2/stage2.c -o s2_win_g3.exe
           h2=$(sha256sum s2_win_g2.exe | awk '{print $1}')
           h3=$(sha256sum s2_win_g3.exe | awk '{print $1}')
@@ -560,11 +574,13 @@ jobs:
           }
           EOF
           ./s2_win_g3.exe -I base/cc/stage2/sysroot c99_win.c -o c99_win.exe
+          check_pe_imports c99_win.exe
           out=$(./c99_win.exe | tr -d '\r')
           echo "Windows x86_64 C99 torture: $out"
           [ "$out" = "p7=7 s=55 a=3,19,100 bf=5,21,-3 d=19.0 gp=55 fp=55.0 bs=78563412 sl=4 match=1" ]
           ./build.sh --emit-c shimu_win_s2.c
           ./s2_win_g3.exe -I base/cc/stage2/sysroot shimu_win_s2.c -o shimu_win_s2.exe
+          check_pe_imports shimu_win_s2.exe
           ./shimu_win_s2.exe --version
           [ "$(./shimu_win_s2.exe -p '(+ 40 2)' | tr -d '\r')" = "42" ]
           [ "$(./shimu_win_s2.exe -p '(hash/sha256 "hello")' | tr -d '\r')" = '"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"' ]

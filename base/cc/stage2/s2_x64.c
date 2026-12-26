@@ -938,8 +938,9 @@ void emit_x64_all(void) {
     }
   }
 
-  /* Emit all defined functions */
+  /* Emit all reachable defined functions */
   for (i = 0; i < G_NFUNCS; i++) {
+    if (!G_FUNCS[i].reachable) continue;
     buf_align(&G_TEXT, 16);
     x_emit_func(&G_FUNCS[i]);
   }

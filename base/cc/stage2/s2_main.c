@@ -285,31 +285,65 @@ long get_or_add_import(long gid) {
   return idx;
 }
 
-/* Scan all IR ops and data relocations to import ONLY referenced undefined globals! */
+/* Reachability BFS from main + data relocations: dead static inline helpers
+ * are never emitted and never pull unused external DLL/libc imports! */
 void collect_imports(void) {
-  long fi, oi, ri;
+  long *queue;
+  long qhead = 0, qtail = 0;
+  long main_gid, fi, oi, ri;
+
   for (fi = 0; fi < G_NFUNCS; fi++) {
-    S2Func *fn = &G_FUNCS[fi];
-    for (oi = 0; oi < fn->nops; oi++) {
-      S2Op *o = &fn->ops[oi];
-      if (o->op == IR_CALL || o->op == IR_LEA_FUNC || o->op == IR_LEA_GLOBAL) {
-        long gid = (long)o->a;
-        if (gid >= 0 && gid < G_NGLOBS && !G_GLOBS[gid].is_defined) {
-          if (G_STATIC) s2_die2("undefined symbol in static build: ", G_GLOBS[gid].name);
+    G_FUNCS[fi].reachable = 0;
+  }
+  queue = (G_NFUNCS > 0) ? (long *)s2_alloc(G_NFUNCS * (long)sizeof(long)) : NULL;
+
+  main_gid = find_global("main");
+  if (main_gid >= 0 && G_GLOBS[main_gid].is_defined &&
+      G_GLOBS[main_gid].fn_idx >= 0 && G_GLOBS[main_gid].fn_idx < G_NFUNCS) {
+    long mfi = G_GLOBS[main_gid].fn_idx;
+    G_FUNCS[mfi].reachable = 1;
+    queue[qtail++] = mfi;
+  }
+
+  for (ri = 0; ri < G_NRELS; ri++) {
+    if (G_RELS[ri].tsec == RT_GLOB) {
+      long gid = G_RELS[ri].sym_id;
+      if (gid >= 0 && gid < G_NGLOBS) {
+        S2Global *g = &G_GLOBS[gid];
+        if (!g->is_defined) {
+          if (G_STATIC) s2_die2("undefined symbol in static build: ", g->name);
           get_or_add_import(gid);
+        } else if (g->is_func && g->fn_idx >= 0 && g->fn_idx < G_NFUNCS &&
+                   !G_FUNCS[g->fn_idx].reachable) {
+          G_FUNCS[g->fn_idx].reachable = 1;
+          queue[qtail++] = g->fn_idx;
         }
       }
     }
   }
-  for (ri = 0; ri < G_NRELS; ri++) {
-    if (G_RELS[ri].tsec == RT_GLOB) {
-      long gid = G_RELS[ri].sym_id;
-      if (gid >= 0 && gid < G_NGLOBS && !G_GLOBS[gid].is_defined) {
-        if (G_STATIC) s2_die2("undefined symbol in static build: ", G_GLOBS[gid].name);
-        get_or_add_import(gid);
+
+  while (qhead < qtail) {
+    S2Func *fn = &G_FUNCS[queue[qhead++]];
+    for (oi = 0; oi < fn->nops; oi++) {
+      S2Op *o = &fn->ops[oi];
+      if (o->op == IR_CALL || o->op == IR_LEA_FUNC || o->op == IR_LEA_GLOBAL) {
+        long gid = (long)o->a;
+        if (gid >= 0 && gid < G_NGLOBS) {
+          S2Global *g = &G_GLOBS[gid];
+          if (!g->is_defined) {
+            if (G_STATIC) s2_die2("undefined symbol in static build: ", g->name);
+            get_or_add_import(gid);
+          } else if (g->is_func && g->fn_idx >= 0 && g->fn_idx < G_NFUNCS &&
+                     !G_FUNCS[g->fn_idx].reachable) {
+            G_FUNCS[g->fn_idx].reachable = 1;
+            queue[qtail++] = g->fn_idx;
+          }
+        }
       }
     }
   }
+
+  if (queue) free(queue);
 }
 
 /* ---- CLI Driver ---------------------------------------------------------- */

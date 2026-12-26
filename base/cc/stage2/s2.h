@@ -279,6 +279,7 @@ typedef struct S2Func {
   long    nops;
   long    cops;
   long    text_off;    /* filled by backend */
+  int     reachable;   /* marked by collect_imports() reachability BFS */
 } S2Func;
 
 /* ---- Relocations & Dynamic Imports --------------------------------------- */

@@ -83,12 +83,12 @@
           (map "ok" false "err" "python3 (3.6+) not found on PATH")
           (do
             (fs/mkdir data-dir)
-            (when (fs/exists? vdir) (fs/rm vdir))
+            (when (_ext-any-exists? vdir) (_ext-rm-tree! vdir))
             (println (str "Creating isolated Python venv at " vdir "..."))
             (let ((r (proc/run (list host "-m" "venv" vdir))))
               (if (or (not (= (get r "code") 0)) (not (py-venv-healthy? vbin)))
                 (do
-                  (when (fs/exists? vdir) (try (fs/rm vdir) (catch _ nil)))
+                  (when (_ext-any-exists? vdir) (_ext-rm-tree! vdir))
                   (map "ok" false "err" (str "venv creation failed (install python3-venv if on Debian/Ubuntu): "
                                              (get r "err") (get r "out"))))
                 (do
@@ -167,32 +167,34 @@
     (if (and (not force) (py-venv-healthy? vbin))
       (map "ok" true "upgraded" false "path" vbin "msg" (str "venv healthy at " vdir " (use --force to recreate)"))
       (let ((bak (str vdir ".__bak_" (sys/pid)))
-            (had-old (fs/exists? vdir))
+            (had-old false)
             (moved false))
         (try
           (do
             (py/close-warm!)
-            (when (fs/exists? bak)
-              (fs/rm bak)
-              (when (fs/exists? bak)
-                (error (str "cannot remove stale venv backup: " bak))))
+            (_ext-rm-tree! bak)
+            (when (_ext-any-exists? bak)
+              (error (str "cannot remove stale venv backup: " bak)))
+            (when (and (fs/symlink? vdir) (not (fs/exists? vdir)))
+              (_ext-rm-tree! vdir))
+            (set! had-old (_ext-any-exists? vdir))
             (when had-old
               (fs/mv vdir bak)
               (set! moved true))
             (let ((r (py-ensure-venv! ctx)))
               (if (and (map? r) (get r "ok" false))
                 (do
-                  (when (and moved (fs/exists? bak)) (try (fs/rm bak) (catch _ nil)))
+                  (when moved (_ext-rm-tree! bak))
                   (set! PY_INFO (py-detect-impl ctx))
                   (assoc r "upgraded" true))
                 (let ((restored (if moved (_ext-safe-restore-dir! bak vdir) false)))
                   (set! PY_INFO (py-detect-impl ctx))
-                  (map "ok" false "restored" restored
+                  (map "ok" false "data_touched" moved "restored" restored
                        "err" (if (and (map? r) (str? (get r "err" nil))) (get r "err") "venv recreation failed"))))))
           (catch e
             (let ((restored (if moved (_ext-safe-restore-dir! bak vdir) false)))
               (set! PY_INFO (py-detect-impl ctx))
-              (map "ok" false "restored" restored "err" (to-str e)))))))))
+              (map "ok" false "data_touched" moved "restored" restored "err" (to-str e)))))))))
 
 (ext/define (map
   "name"     "python"

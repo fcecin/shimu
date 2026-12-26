@@ -51,11 +51,11 @@
 (defn cxx-install-impl (ctx)
   (let ((det (cxx-detect-impl ctx))
         (force (get ctx "force" false))
-        (has-zig (fs/file? (cxx-zig-bin))))
+        (using-zig (and (get det "ready" false) (= (get det "path" "") (cxx-zig-bin)))))
     (cond
       ((and (not force) (get det "ready" false))
        (map "ok" true "upgraded" false "msg" (str "using existing " (get det "detail"))))
-      ((and force (get det "ready" false) (not has-zig))
+      ((and force (get det "ready" false) (not using-zig))
        (map "ok" true "upgraded" false "msg" (str "using host " (get det "detail"))))
       (else
        (let ((zr (if force

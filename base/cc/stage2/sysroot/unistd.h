@@ -32,7 +32,7 @@ extern char **_environ;
 int _read(int, void *, unsigned int), _write(int, const void *, unsigned int), _close(int),
     _unlink(const char *), _rmdir(const char *), _access(const char *, int), _isatty(int),
     _chdir(const char *), _dup(int), _dup2(int, int), _pipe(int *, unsigned int, int),
-    _getpid(void), _chsize_s(int, long long);
+    _getpid(void), _chsize(int, long);
 long long _lseeki64(int, long long, int);
 char *_getcwd(char *, int);
 void _exit(int), Sleep(unsigned int);
@@ -49,7 +49,7 @@ static inline int chdir(const char *p) { return _chdir(p); }
 static inline int dup(int f) { return _dup(f); }
 static inline int dup2(int a, int b) { return _dup2(a, b); }
 static inline int pipe(int f[2]) { return _pipe(f, 4096U, 0x8000); }
-static inline int ftruncate(int f, off_t l) { return _chsize_s(f, (long long)l) == 0 ? 0 : -1; }
+static inline int ftruncate(int f, off_t l) { return _chsize(f, (long)l); }
 static inline int fsync(int f) { (void)f; return 0; }
 static inline int fchmod(int f, mode_t m) { (void)f; (void)m; return 0; }
 static inline int setpgid(pid_t p, pid_t g) { (void)p; (void)g; return 0; }

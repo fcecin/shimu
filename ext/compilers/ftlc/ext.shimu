@@ -416,15 +416,15 @@
   (let ((bin (path/join stage "ftlc"))
         (e1 (fetch-fn bin)))
     (if (not (= e1 ""))
-      (map "ok" false "err" e1)
+      (map "ok" false "data_touched" false "err" e1)
       (let ((e-sha (ftlc-verify-sha bin want-sha label)))
         (if (not (= e-sha ""))
-          (map "ok" false "err" e-sha)
+          (map "ok" false "data_touched" false "err" e-sha)
           (do
             (fs/chmod bin "0755")
             (let ((e2 (ftlc-smoke bin stage)))
               (if (not (= e2 ""))
-                (map "ok" false "err" e2)
+                (map "ok" false "data_touched" false "err" e2)
                 (do
                   (fs/mv bin dst)
                   (map "ok" true "msg" (str "installed SHA-256 verified ftlc " ver-label " into " dst)))))))))))
@@ -490,19 +490,19 @@
         (cur-ver (get det "semver" "")))
     (cond
       ((not (sys/cap? "net"))
-       (map "ok" false "err" "network capability unavailable"))
+       (map "ok" false "data_touched" false "err" "network capability unavailable"))
       ((= fname "")
-       (map "ok" false "err" (str "unsupported OS/arch for ftlc upgrade: " (sys/os) "/" (sys/arch))))
+       (map "ok" false "data_touched" false "err" (str "unsupported OS/arch for ftlc upgrade: " (sys/os) "/" (sys/arch))))
       (else
        (let ((r-lat (ftlc-http-get-text (str FTLC_SITE "/latest.txt"))))
          (if (not (= (get r-lat "code" 1) 0))
            (do
              (when (get det "managed" false) (ftlc-stamp-check! data-dir))
-             (map "ok" false "err" (str "failed fetching latest.txt: " (str/trim (get r-lat "err" "")))))
+             (map "ok" false "data_touched" false "err" (str "failed fetching latest.txt: " (str/trim (get r-lat "err" "")))))
            (let ((latest (str/trim (get r-lat "out" ""))))
              (when (get det "managed" false) (ftlc-stamp-check! data-dir))
              (if (not (ftlc-valid-semver? latest))
-               (map "ok" false "err" (str "invalid version in latest.txt: " latest))
+               (map "ok" false "data_touched" false "err" (str "invalid version in latest.txt: " latest))
                (if (and (not (get o "force" false)) (= latest cur-ver) (get det "ready" false))
                  (map "ok" true "upgraded" false "current" cur-ver "latest" latest
                       "msg" (str "ftlc " cur-ver " is already up to date"))
@@ -512,10 +512,10 @@
                    (let ((cs-url (str FTLC_SITE "/releases/" latest "/checksums.txt"))
                          (r-cs (ftlc-http-get-text cs-url)))
                      (if (not (= (get r-cs "code" 1) 0))
-                       (map "ok" false "err" (str "failed fetching checksums.txt for " latest))
+                       (map "ok" false "data_touched" false "err" (str "failed fetching checksums.txt for " latest))
                        (let ((want-sha (ftlc-parse-checksums (get r-cs "out" "") fname)))
                          (if (= want-sha "")
-                           (map "ok" false "err" (str "no SHA-256 entry for " fname " in release " latest))
+                           (map "ok" false "data_touched" false "err" (str "no SHA-256 entry for " fname " in release " latest))
                            (let ((dst (ftlc-local-bin data-dir))
                                  (stage (fs/mktemp "shimu_ftlc_upg_" true))
                                  (url-gh (str "https://github.com/rysana-os/ftlc/releases/download/" latest "/" fname))
@@ -541,7 +541,7 @@
                                        ; Clear stale version caps for old versions? Version-keyed caps auto-invalidate by verhash!
                                        (assoc res "upgraded" true "previous" cur-ver "latest" latest))
                                      res)))
-                               (catch e (map "ok" false "err" (to-str e)))
+                               (catch e (map "ok" false "data_touched" false "err" (to-str e)))
                                (finally (try (fs/rm stage) (catch _ nil)))))))))))))))))))
 
 ; ---- CLI handler -----------------------------------------------------------
