@@ -2976,19 +2976,32 @@ if command -v node >/dev/null 2>&1; then
   assert_eq "embedded JS engine in shimu.cmd matches native C (Ed25519 + SHA-256 + sandbox)" "$POLY_JS_GOT" "$POLY_C_WANT"
 fi
 
-# ---- Plane 3: Zero-GCC Stage-1 Bootstrap + ARM64 ELF64 & Signed Mach-O -----
-echo "--- Zero-GCC Stage-1 Bootstrap + ARM64 ELF64 / macOS Signed Mach-O ---"
+# ---- Plane 3: Zero-GCC Self-Hosting Stage-1 C89 Bootstrap + ARM64 ELF64 & Signed Mach-O -----
+echo "--- Zero-GCC Stage-1 C89 Bootstrap (Triple-Stage Fixpoint) + ARM64 ELF64 / macOS Signed Mach-O ---"
 if [ "$(uname -s 2>/dev/null || true)" = "Linux" ] && [ "$(uname -m 2>/dev/null || true)" = "x86_64" ]; then
   S1_BIN="$TMP/shimu-stage1-test"
   S1_META=$("$C1" --deny c-compiler --json --bootstrap "$S1_BIN")
-  assert_contains "zero-GCC --bootstrap succeeds under --deny c-compiler" "$S1_META" '"runtime":"stage1-elf64"'
+  assert_contains "zero-GCC --bootstrap succeeds under --deny c-compiler" "$S1_META" '"runtime":"stage1-c89"'
+  assert_contains "zero-GCC --bootstrap proves bit-exact gen2==gen3 fixpoint" "$S1_META" '"fixpoint":true'
   assert_contains "zero-GCC --bootstrap marks verified:true" "$S1_META" '"verified":true'
-  assert_eq "zero-GCC Stage-1 ELF64 executes recursive fib(18) natively" \
-    "$("$S1_BIN" -p '(do (defn fib (n) (if (<= n 1) n (+ (fib (- n 1)) (fib (- n 2))))) (fib 18))')" "2584"
-  assert_eq "zero-GCC Stage-1 ELF64 native SHA-256 matches FIPS 180-4" \
-    "$("$S1_BIN" -p '(hash/sha256 "hello")')" '"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"'
-  assert_contains "zero-GCC Stage-1 ELF64 enforces --deny fs-read" \
-    "$("$S1_BIN" --deny fs-read --json -e '(fs/read "/etc/hosts")' || true)" '"ok":false'
+  assert_contains "zero-GCC --bootstrap passes C89 smoke test" "$S1_META" '"smoke_out":"sorted=3,7,19,42,100 hyp=5.0"'
+  assert_eq "zero-GCC --bootstrap installs companion sysroot" "$([ -f "${S1_BIN}.sysroot/s1_libc.c" ] && [ -f "${S1_BIN}.sysroot/include/stdio.h" ] && echo ok)" "ok"
+  S1_DIAG=$("$C1" --deny c-compiler --bootstrap "$TMP/shimu-stage1-diag")
+  assert_contains "zero-GCC --bootstrap stdout prints triple-stage fixpoint proof" "$S1_DIAG" "BIT-EXACT SELF-HOSTING FIXPOINT"
+  cat > "$TMP/s1_real_c89.c" <<'EOF'
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+#define MUL(a,b) ((a)*(b))
+typedef struct { int x; double y; } Pt;
+int main(void) {
+  Pt p; p.x = MUL(6, 7); p.y = sqrt(16.0);
+  printf("stage1=%d,%.1f\n", p.x, p.y);
+  return 0;
+}
+EOF
+  "$C1" --deny c-compiler --cc --stage1 --cache-dir "$TMP/s1_cc_cache" "$TMP/s1_real_c89.c" -o "$TMP/s1_real_c89"
+  assert_eq "shimu --deny c-compiler --cc --stage1 compiles & runs real C89" "$("$TMP/s1_real_c89")" "stage1=42,4.0"
 fi
 
 if command -v python3 >/dev/null 2>&1; then

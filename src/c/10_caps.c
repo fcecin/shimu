@@ -1461,7 +1461,7 @@ static Val *build_spec_map(void) {
     SFNC("fs/symlink", " target linkpath) -> true (creates symlink; jailed under --fs-root)");
     SFNC("fs/touch", " path [mtime]) -> true (create if absent or update mtime epoch)");
     SFNC("fs/with-lock", " path fn [timeout-ms]) -> result of (fn) under atomic lockdir (default 5000ms)");
-    SFNC("self/bootstrap", " [path]) -> {ok,path,bytes,target,runtime,verified} (zero-GCC Stage-0 -> static Linux x86_64 ELF64 Lisp-1 VM; no host C compiler required)");
+    SFNC("self/bootstrap", " [path [opts]]) -> {ok,path,sysroot,bytes,target,compiler,runtime,gen1_bytes,gen1_sha256,gen2_bytes,gen2_sha256,gen3_bytes,gen3_sha256,fixpoint,smoke_out,verified,elapsed_ms} (zero-GCC Stage-0 -> self-hosting Stage-1 C89 compiler + triple-stage fixpoint proof + C89 smoke test + freestanding sysroot; opts: {\"verbose\" bool})");
     if (get_cap_provider("fs-read")) {
       c = "fs-read,fs-write";
       SFNC("fs/copy", " src dst) -> true (binary-safe file copy)");

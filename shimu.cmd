@@ -10,8 +10,8 @@ exit /b %ERRORLEVEL%
 <!-- '
 # __SHIMU_SH_START__
 # NOTE: Amalgamated by ./build.sh from src/{sh,c,c0,win,web}/ — edit src/ instead.
-# SHIMU_CKSUM=2593149769-3445759
-# SHIMU_SHA256=9b598ac1a63e467667fc597a5fb0b3395c51b405b4bc76a4147d3d2f91098114
+# SHIMU_CKSUM=4175315400-3842245
+# SHIMU_SHA256=2f9dd760585536c76f9668adaaeebec2802c52bfced1da680839af91785bd714
 # ============================================================================
 # shimu - Portable AI-Native Scripting Language Interpreter
 #
@@ -85,12 +85,12 @@ if [ "$_shimu_f" -eq 0 ]; then
     _shimu_ok=1
     if [ -r "${_shimu_nb}.id" ]; then
       IFS= read -r _shimu_id < "${_shimu_nb}.id" || _shimu_id=""
-      if [ "$_shimu_id" != "1322543349-3255881" ]; then
+      if [ "$_shimu_id" != "6303980-3446559" ]; then
         _shimu_ok=0
       fi
     else
       _shimu_id=$("$_shimu_nb" --build-id 2>/dev/null || true)
-      if [ "$_shimu_id" != "1322543349-3255881" ]; then
+      if [ "$_shimu_id" != "6303980-3446559" ]; then
         _shimu_ok=0
       fi
     fi
@@ -115,7 +115,7 @@ if [ "$_shimu_f" -eq 0 ]; then
       if [ -t 0 ] && [ -t 2 ]; then
         printf 'shimu: stale native binary (build-id mismatch)\n' >&2
         printf '  binary: %s (id: %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" >&2
-        printf '  script: %s (id: %s)\n\n' "$0" "1322543349-3255881" >&2
+        printf '  script: %s (id: %s)\n\n' "$0" "6303980-3446559" >&2
         printf '  [1] Recompile native binary now (recommended)\n' >&2
         printf '  [2] Remove stale binary & run POSIX sh\n' >&2
         printf '  [3] Run POSIX sh once (keep stale binary)\n' >&2
@@ -133,7 +133,7 @@ if [ "$_shimu_f" -eq 0 ]; then
             _shimu_self=$0
             [ -r "$_shimu_self" ] || _shimu_self=$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")
             if /bin/sh "$_shimu_self" --pure-sh -e '(let ((r (self/install (nth (sys/args) 0)))) (if (and (get r "ok") (get r "verified")) (sys/exit 0) (sys/exit 1)))' -- "$_shimu_nb" >/dev/null; then
-              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "1322543349-3255881" >&2
+              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "6303980-3446559" >&2
               exit 0
             else
               printf 'shimu: recompile failed. Check C compiler/permissions, or re-run with --pure-sh.\n' >&2
@@ -166,7 +166,7 @@ if [ "$_shimu_f" -eq 0 ]; then
           esac
         done
       else
-        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "1322543349-3255881" >&2
+        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "6303980-3446559" >&2
         printf 'shimu: refusing silent POSIX sh fallback. Recompile with: shimu --install --yes (or pass --pure-sh / remove stale binary).\n' >&2
         exit 2
       fi
@@ -312,7 +312,7 @@ unset _shimu_f _shimu_sk _shimu_a _shimu_nb _shimu_d _shimu_w _shimu_ok _shimu_i
       _shimu_nl _shimu_el _shimu_en _shimu_ev _shimu_set _shimu_rhs _shimu_q _shimu_r
 
 SHIMU_VERSION="0.2.1"
-SHIMU_BUILD_ID="1322543349-3255881"
+SHIMU_BUILD_ID="6303980-3446559"
 SHIMU_SCRIPT_PATH=$0
 case $0 in
 */*) _shimu_cd0=${0%/*}; [ -z "$_shimu_cd0" ] && _shimu_cd0="/" ;;
@@ -3968,7 +3968,7 @@ build_spec_map() {
     sfnc "fs/symlink" " target linkpath) -> true (creates symlink; jailed under --fs-root)"
     sfnc "fs/touch" " path [mtime]) -> true (create if absent or update mtime epoch)"
     sfnc "fs/with-lock" " path fn [timeout-ms]) -> result of (fn) under atomic lockdir (default 5000ms)"
-    sfnc "self/bootstrap" " [path]) -> {ok,path,bytes,target,runtime,verified} (zero-GCC Stage-0 -> static Linux x86_64 ELF64 Lisp-1 VM; no host C compiler required)"
+    sfnc "self/bootstrap" " [path [opts]]) -> {ok,path,sysroot,bytes,target,compiler,runtime,gen1_bytes,gen1_sha256,gen2_bytes,gen2_sha256,gen3_bytes,gen3_sha256,fixpoint,smoke_out,verified,elapsed_ms} (zero-GCC Stage-0 -> self-hosting Stage-1 C89 compiler + triple-stage fixpoint proof + C89 smoke test + freestanding sysroot; opts: {\"verbose\" bool})"
     if cap_effective "fs-read"; then
       _sc="fs-read,fs-write"
       sfnc "fs/copy" " src dst) -> true (binary-safe file copy)"
@@ -31726,67 +31726,384 @@ call_builtin_cc() {
     RET=$_cc_res; return 0
     ;;
   self/bootstrap)
-    ac 0 1 || return 1
-    _bs_out=""
-    if [ "$_ac" -eq 1 ]; then
-      get_v1; rt "$_v1" S || return 1
-      vget _bs_out "$_v1"
+    ac 0 2 || return 1
+    _bs_out=""; _bs_verb=0
+    if [ "$_ac" -ge 1 ]; then
+      get_v1
+      vtype _bst0 "$_v1"
+      if [ "$_bst0" != "N" ]; then
+        rt "$_v1" S || return 1
+        vget _bs_out "$_v1"
+      fi
     fi
-    do_self_bootstrap_sh "$_bs_out"
+    if [ "$_ac" -eq 2 ]; then
+      get_v2; rt "$_v2" M || return 1
+      if mget "$_v2" "verbose"; then
+        vtype _bsvt "$RET"
+        if [ "$_bsvt" = "B" ]; then
+          vget _bsvb "$RET"
+          [ "$_bsvb" = "1" ] && _bs_verb=1
+        fi
+      fi
+    fi
+    do_self_bootstrap_sh "$_bs_out" "$_bs_verb"
     return $?
     ;;
   *) return 127 ;;
   esac
 }
 
+s1_find_bin_sh() {
+  # Resolve coreutils binary even under env -i PATH=""
+  if command -v "$1" >/dev/null 2>&1; then
+    command -v "$1"
+  elif [ -x "/bin/$1" ]; then
+    printf '/bin/%s' "$1"
+  elif [ -x "/usr/bin/$1" ]; then
+    printf '/usr/bin/%s' "$1"
+  else
+    printf ''
+  fi
+}
+
+s1_mono_ms_sh() {
+  _sm_r=0
+  if [ -r /proc/uptime ]; then
+    IFS=' .' read -r _sm_s _sm_cs _sm_x < /proc/uptime 2>/dev/null || _sm_s=""
+    case $_sm_s in ''|*[!0-9]*) _sm_s="" ;; esac
+    case $_sm_cs in ''|*[!0-9]*) _sm_cs="0" ;; esac
+    if [ -n "$_sm_s" ]; then
+      _sm_cs=${_sm_cs#0}; [ -z "$_sm_cs" ] && _sm_cs=0
+      _sm_r=$((_sm_s * 1000 + _sm_cs * 10))
+    fi
+  fi
+  RET=$_sm_r
+}
+
+s1_sha256_file_sh() {
+  _shf_p=$1
+  _shf_b=$(s1_find_bin_sh sha256sum)
+  if [ -n "$_shf_b" ]; then
+    _shf_o=$("$_shf_b" < "$_shf_p" 2>/dev/null || true)
+    RET=${_shf_o%% *}
+    return 0
+  fi
+  _shf_b=$(s1_find_bin_sh shasum)
+  if [ -n "$_shf_b" ]; then
+    _shf_o=$("$_shf_b" -a 256 < "$_shf_p" 2>/dev/null || true)
+    RET=${_shf_o%% *}
+    return 0
+  fi
+  _shf_b=$(s1_find_bin_sh openssl)
+  if [ -n "$_shf_b" ]; then
+    _shf_o=$("$_shf_b" dgst -sha256 -r < "$_shf_p" 2>/dev/null || true)
+    RET=${_shf_o%% *}
+    return 0
+  fi
+  RET=""
+  return 0
+}
+
+s1_file_size_sh() {
+  _sfs_p=$1
+  _sfs_wc=$(s1_find_bin_sh wc)
+  if [ -n "$_sfs_wc" ]; then
+    _sfs_n=$("$_sfs_wc" -c < "$_sfs_p" 2>/dev/null || printf '0')
+    set -- $_sfs_n
+    RET=${1:-0}
+  else
+    RET=0
+  fi
+}
+
+s1_install_sysroot_sh() {
+  # s1_install_sysroot_sh <root_dir> -> extracts s1_libc.c + include/*.h + include/sys/*.h; sets _S1_HDR_N, _S1_HDR_BYTES
+  _isr_d=$1
+  _isr_mk=$(s1_find_bin_sh mkdir)
+  [ -z "$_isr_mk" ] && return 1
+  "$_isr_mk" -p -- "${_isr_d}/include/sys" 2>/dev/null || return 1
+  emit_stage1_libc > "${_isr_d}/s1_libc.c" 2>/dev/null || return 1
+  _isr_tmp="${_isr_d}/._s1_sr.$$"
+  emit_stage1_sysroot_archive > "$_isr_tmp" 2>/dev/null || return 1
+  _S1_HDR_N=0; _S1_HDR_BYTES=0
+  _isr_cur=""
+  _isr_buf=""
+  while IFS= read -r _isr_ln || [ -n "$_isr_ln" ]; do
+    case $_isr_ln in
+    '@@@SHIMU_S1_HDR:'*)
+      if [ -n "$_isr_cur" ]; then
+        printf '%s' "$_isr_buf" > "${_isr_d}/include/${_isr_cur}" 2>/dev/null || { _isr_rm=$(s1_find_bin_sh rm); [ -n "$_isr_rm" ] && "$_isr_rm" -f -- "$_isr_tmp" 2>/dev/null; return 1; }
+        _S1_HDR_BYTES=$((_S1_HDR_BYTES + ${#_isr_buf}))
+      fi
+      _isr_cur=${_isr_ln#'@@@SHIMU_S1_HDR:'}
+      _isr_buf=""
+      _S1_HDR_N=$((_S1_HDR_N + 1))
+      ;;
+    *)
+      _isr_buf="${_isr_buf}${_isr_ln}${NL}"
+      ;;
+    esac
+  done < "$_isr_tmp"
+  if [ -n "$_isr_cur" ]; then
+    printf '%s' "$_isr_buf" > "${_isr_d}/include/${_isr_cur}" 2>/dev/null || { _isr_rm=$(s1_find_bin_sh rm); [ -n "$_isr_rm" ] && "$_isr_rm" -f -- "$_isr_tmp" 2>/dev/null; return 1; }
+    _S1_HDR_BYTES=$((_S1_HDR_BYTES + ${#_isr_buf}))
+  fi
+  _isr_rm=$(s1_find_bin_sh rm); [ -n "$_isr_rm" ] && "$_isr_rm" -f -- "$_isr_tmp" 2>/dev/null || true
+  return 0
+}
+
 do_self_bootstrap_sh() {
-  # do_self_bootstrap_sh [out_path] -> {ok, path, bytes, target, runtime, verified} (ZERO host C compiler!)
+  # do_self_bootstrap_sh [out_path] [verbose:0|1] -> {ok, path, sysroot, bytes, target, compiler, runtime, gen1..3, fixpoint, smoke_out, verified, elapsed_ms}
   req_cap "fs-write" || return 1
   _bs_out=$1
+  _bs_verb=${2:-0}
+  s1_mono_ms_sh; _bs_t0=$RET
   if [ -z "$_bs_out" ]; then
     if [ -n "${HOME:-}" ]; then _bs_out="${HOME}/.local/bin/shimu-stage1"
     else _bs_out="./shimu-stage1"; fi
   fi
+  _bs_srout="${_bs_out}.sysroot"
   req_fsr "$_bs_out" 1 || return 1
+  req_fsr "$_bs_srout" 1 || return 1
+
+  _bs_mk=$(s1_find_bin_sh mkdir)
+  _bs_ch=$(s1_find_bin_sh chmod)
+  _bs_mv=$(s1_find_bin_sh mv)
+  _bs_rm=$(s1_find_bin_sh rm)
+  _bs_un=$(s1_find_bin_sh uname)
+
   case $_bs_out in
-  */*) _bs_par=${_bs_out%/*}; [ -n "$_bs_par" ] && mkdir -p -- "$_bs_par" 2>/dev/null || true ;;
+  */*) _bs_par=${_bs_out%/*}; [ -n "$_bs_par" ] && [ -n "$_bs_mk" ] && "$_bs_mk" -p -- "$_bs_par" 2>/dev/null || true ;;
   esac
+
   _bs_src=$(emit_stage1_c0; printf x)
   _bs_src=${_bs_src%x}
-  _bs_tmp="${_bs_out}.tmp.$$"
-  req_fsr "$_bs_tmp" 0 || return 1
-  if [ -e "$_bs_tmp" ] || [ -L "$_bs_tmp" ]; then
-    rerr "self/bootstrap: temp file already exists for '$_bs_out'"; return 1
+  _bs_libc=$(emit_stage1_libc; printf x)
+  _bs_libc=${_bs_libc%x}
+
+  _bs_tmpd=""
+  _bs_mkt=$(s1_find_bin_sh mktemp)
+  if [ -n "$_bs_mkt" ]; then
+    _bs_tmpd=$(umask 077 && "$_bs_mkt" -d "${TMPDIR:-/tmp}/shimu_s1boot.XXXXXX" 2>/dev/null || true)
   fi
-  case $_bs_tmp in -*) _bs_tc="./$_bs_tmp" ;; *) _bs_tc=$_bs_tmp ;; esac
-  if ! cc_compile_to_elf64_sh "$_bs_src" 1 0 "$_bs_tmp"; then
-    rm -f -- "$_bs_tmp" 2>/dev/null || true
+  if [ -z "$_bs_tmpd" ] && [ -n "$_bs_mk" ]; then
+    _bs_tmpd="${TMPDIR:-/tmp}/shimu_s1boot_$$"
+    (umask 077 && "$_bs_mk" -p -- "$_bs_tmpd") 2>/dev/null || _bs_tmpd=""
+  fi
+  if [ -z "$_bs_tmpd" ]; then
+    rerr "self/bootstrap: failed to create temp workspace"; return 1
+  fi
+
+  if ! s1_install_sysroot_sh "${_bs_tmpd}/sysroot"; then
+    [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+    rerr "self/bootstrap: failed staging embedded sysroot"; return 1
+  fi
+  printf '%s' "$_bs_src" > "${_bs_tmpd}/stage1.c0" 2>/dev/null || {
+    [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+    rerr "self/bootstrap: failed staging stage1.c0"; return 1
+  }
+  _bs_c0_b=${#_bs_src}
+  _bs_lc_b=${#_bs_libc}
+
+  if [ "$_bs_verb" -eq 1 ]; then
+    printf 'shimu bootstrap: zero-GCC self-hosting C89 compiler (linux-x86_64)\n'
+    printf '  runtime   : sh (host_cc: bypassed; external_tools: 0)\n'
+    printf '  embedded  : stage1.c0 (%s bytes) + s1_libc.c (%s bytes) + sysroot (%s headers, %s bytes)\n' \
+      "$_bs_c0_b" "$_bs_lc_b" "$_S1_HDR_N" "$_S1_HDR_BYTES"
+  fi
+
+  # [1/4] Stage-0 (in-process POSIX sh C0) -> gen1
+  s1_mono_ms_sh; _bs_t1=$RET
+  _bs_g1="${_bs_tmpd}/gen1"
+  if ! cc_compile_to_elf64_sh "$_bs_src" 1 0 "$_bs_g1"; then
+    [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
     return 1
   fi
-  _bs_elen=$RET
-  if ! chmod 0755 "$_bs_tc" 2>/dev/null; then
-    rm -f -- "$_bs_tmp" 2>/dev/null || true
-    rerr "self/bootstrap: failed writing '$_bs_out'"; return 1
+  _bs_g1_len=$RET
+  s1_mono_ms_sh; _bs_dt1=$((RET - _bs_t1))
+  [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_g1" 2>/dev/null || true
+  s1_sha256_file_sh "$_bs_g1"; _bs_g1_sha=$RET
+  if [ "$_bs_verb" -eq 1 ]; then
+    printf '  [1/4] stage0   : stage1.c0 -> gen1 (static W^X ELF64, 0 external tools)\n'
+    printf '                   %s bytes, sha256=%s (%s ms)\n' "$_bs_g1_len" "${_bs_g1_sha:-n/a}" "$_bs_dt1"
   fi
-  mv -f -- "$_bs_tmp" "$_bs_out" 2>/dev/null || {
-    rm -f -- "$_bs_tmp" 2>/dev/null || true
-    rerr "self/bootstrap: failed moving '$_bs_out'"; return 1
-  }
-  _bs_ver=0
+
+  _bs_g2_len=0; _bs_g2_sha=""
+  _bs_g3_len=0; _bs_g3_sha=""
+  _bs_fix=0; _bs_ver=0; _bs_smk_out=""
+  _bs_final_bin=$_bs_g1
+  _bs_final_len=$_bs_g1_len
+
   _bs_arch=""
-  if command -v uname >/dev/null 2>&1; then _bs_arch=$(uname -m 2>/dev/null || true); fi
+  [ -n "$_bs_un" ] && _bs_arch=$("$_bs_un" -m 2>/dev/null || true)
   if [ "$CAP_OS" = "linux" ] && [ "$_bs_arch" = "x86_64" ] && cap_effective "exec"; then
-    case $_bs_out in */*) _bs_run=$_bs_out ;; *) _bs_run="./$_bs_out" ;; esac
-    _bs_out_s=$("$_bs_run" -p '(sys/runtime)' 2>/dev/null || true)
-    [ "$_bs_out_s" = '"stage1-elf64"' ] && _bs_ver=1
+    _bs_g2="${_bs_tmpd}/gen2"
+    _bs_g3="${_bs_tmpd}/gen3"
+    _bs_inc="${_bs_tmpd}/sysroot/include"
+    _bs_lc="${_bs_tmpd}/sysroot/s1_libc.c"
+    _bs_c0="${_bs_tmpd}/stage1.c0"
+
+    # [2/4] Self-host pass 1: gen1 -> gen2
+    s1_mono_ms_sh; _bs_t2=$RET
+    _bs_log2=$("$_bs_g1" -I "$_bs_inc" "$_bs_lc" "$_bs_c0" -o "$_bs_g2" 2>&1)
+    _bs_rc2=$?
+    s1_mono_ms_sh; _bs_dt2=$((RET - _bs_t2))
+    if [ "$_bs_rc2" -ne 0 ]; then
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: stage1 self-host pass 1 (gen1 -> gen2) failed (rc=$_bs_rc2): $_bs_log2"; return 1
+    fi
+    [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_g2" 2>/dev/null || true
+    s1_file_size_sh "$_bs_g2"; _bs_g2_len=$RET
+    s1_sha256_file_sh "$_bs_g2"; _bs_g2_sha=$RET
+    if [ "$_bs_verb" -eq 1 ]; then
+      printf '  [2/4] selfhost : gen1(stage1.c0 + s1_libc.c) -> gen2 (0 host headers, 0 host libc)\n'
+      printf '                   %s bytes, sha256=%s (%s ms)\n' "$_bs_g2_len" "${_bs_g2_sha:-n/a}" "$_bs_dt2"
+    fi
+
+    # [3/4] Triple-stage fixpoint proof: gen2 -> gen3
+    s1_mono_ms_sh; _bs_t3=$RET
+    _bs_log3=$("$_bs_g2" -I "$_bs_inc" "$_bs_lc" "$_bs_c0" -o "$_bs_g3" 2>&1)
+    _bs_rc3=$?
+    s1_mono_ms_sh; _bs_dt3=$((RET - _bs_t3))
+    if [ "$_bs_rc3" -ne 0 ]; then
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: stage1 fixpoint pass 2 (gen2 -> gen3) failed (rc=$_bs_rc3): $_bs_log3"; return 1
+    fi
+    [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_g3" 2>/dev/null || true
+    s1_file_size_sh "$_bs_g3"; _bs_g3_len=$RET
+    s1_sha256_file_sh "$_bs_g3"; _bs_g3_sha=$RET
+    _bs_cmp=$(s1_find_bin_sh cmp)
+    if [ -n "$_bs_g2_sha" ] && [ "$_bs_g2_sha" = "$_bs_g3_sha" ] && [ "$_bs_g2_len" = "$_bs_g3_len" ]; then
+      _bs_fix=1
+    elif [ -n "$_bs_cmp" ] && "$_bs_cmp" -s "$_bs_g2" "$_bs_g3" 2>/dev/null; then
+      _bs_fix=1
+    fi
+    if [ "$_bs_verb" -eq 1 ]; then
+      printf '  [3/4] fixpoint : gen2(stage1.c0 + s1_libc.c) -> gen3\n'
+      printf '                   %s bytes, sha256=%s (%s ms)\n' "$_bs_g3_len" "${_bs_g3_sha:-n/a}" "$_bs_dt3"
+      if [ "$_bs_fix" -eq 1 ]; then
+        printf '                   PROOF: sha256(gen2) == sha256(gen3) [BIT-EXACT SELF-HOSTING FIXPOINT]\n'
+      else
+        printf '                   PROOF: sha256(gen2) != sha256(gen3) [FIXPOINT MISMATCH]\n'
+      fi
+    fi
+    if [ "$_bs_fix" -ne 1 ]; then
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: self-hosting fixpoint mismatch (gen2=$_bs_g2_sha != gen3=$_bs_g3_sha)"; return 1
+    fi
+
+    # [4/4] Live C89 smoke compile & execute via gen3
+    _bs_smkc="${_bs_tmpd}/smoke.c"
+    _bs_smkb="${_bs_tmpd}/smoke"
+    cat <<'__S1_SMOKE_EOF__' > "$_bs_smkc" 2>/dev/null || printf '%s\n' \
+      '#include <stdio.h>' '#include <stdlib.h>' '#include <string.h>' '#include <math.h>' \
+      '#define SQR(x) ((x) * (x))' 'typedef enum { K_INT, K_DBL } Kind;' \
+      'typedef struct { Kind k; union { int i; double d; } u; } Box;' \
+      'static int cmp_int(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }' \
+      'int main(void) { int arr[5] = { 42, 7, 19, 3, 100 }; Box b; b.k = K_DBL; b.u.d = sqrt(SQR(3.0) + SQR(4.0)); qsort(arr, 5, sizeof(int), cmp_int); printf("sorted=%d,%d,%d,%d,%d hyp=%.1f\n", arr[0], arr[1], arr[2], arr[3], arr[4], b.u.d); return 0; }' > "$_bs_smkc"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#define SQR(x) ((x) * (x))
+typedef enum { K_INT, K_DBL } Kind;
+typedef struct { Kind k; union { int i; double d; } u; } Box;
+static int cmp_int(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+int main(void) {
+  int arr[5] = { 42, 7, 19, 3, 100 };
+  Box b; b.k = K_DBL; b.u.d = sqrt(SQR(3.0) + SQR(4.0));
+  qsort(arr, 5, sizeof(int), cmp_int);
+  printf("sorted=%d,%d,%d,%d,%d hyp=%.1f\n", arr[0], arr[1], arr[2], arr[3], arr[4], b.u.d);
+  return 0;
+}
+__S1_SMOKE_EOF__
+    s1_mono_ms_sh; _bs_t4=$RET
+    _bs_log4=$("$_bs_g3" -I "$_bs_inc" "$_bs_lc" "$_bs_smkc" -o "$_bs_smkb" 2>&1)
+    _bs_rc4c=$?
+    if [ "$_bs_rc4c" -ne 0 ]; then
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: C89 smoke compile failed (rc=$_bs_rc4c): $_bs_log4"; return 1
+    fi
+    [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_smkb" 2>/dev/null || true
+    _bs_smk_out=$("$_bs_smkb" 2>&1)
+    _bs_rc4r=$?
+    s1_mono_ms_sh; _bs_dt4=$((RET - _bs_t4))
+    if [ "$_bs_rc4r" -eq 0 ] && [ "$_bs_smk_out" = "sorted=3,7,19,42,100 hyp=5.0" ]; then
+      _bs_ver=1
+    fi
+    if [ "$_bs_verb" -eq 1 ]; then
+      printf '  [4/4] c89-smoke: gen3(stdio/stdlib/math/union/enum/double/qsort/macros) -> ELF64 -> exec\n'
+      printf '                   rc=%s, out="%s" (%s ms)\n' "$_bs_rc4r" "$_bs_smk_out" "$_bs_dt4"
+    fi
+    if [ "$_bs_ver" -ne 1 ]; then
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: C89 smoke verification failed (rc=$_bs_rc4r, out=\"$_bs_smk_out\")"; return 1
+    fi
+    _bs_final_bin=$_bs_g3
+    _bs_final_len=$_bs_g3_len
+  elif [ "$_bs_verb" -eq 1 ]; then
+    printf '  [2-4] selfhost : skipped (non-linux-x86_64 host or exec capability denied)\n'
   fi
+
+  _bs_tmp="${_bs_out}.tmp.$$"
+  req_fsr "$_bs_tmp" 0 || { [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true; return 1; }
+  if [ -e "$_bs_tmp" ] || [ -L "$_bs_tmp" ]; then
+    [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+    rerr "self/bootstrap: temp file already exists for '$_bs_out'"; return 1
+  fi
+  _bs_cp=$(s1_find_bin_sh cp)
+  if [ -n "$_bs_cp" ]; then
+    "$_bs_cp" -- "$_bs_final_bin" "$_bs_tmp" 2>/dev/null || {
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: failed writing '$_bs_out'"; return 1
+    }
+  else
+    [ -n "$_bs_mv" ] && "$_bs_mv" -- "$_bs_final_bin" "$_bs_tmp" 2>/dev/null || {
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: failed writing '$_bs_out'"; return 1
+    }
+  fi
+  [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_tmp" 2>/dev/null || true
+  if [ -n "$_bs_mv" ]; then
+    "$_bs_mv" -f -- "$_bs_tmp" "$_bs_out" 2>/dev/null || {
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmp" "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: failed moving '$_bs_out'"; return 1
+    }
+  fi
+  s1_install_sysroot_sh "$_bs_srout" || {
+    [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+    rerr "self/bootstrap: failed installing sysroot '$_bs_srout'"; return 1
+  }
+  [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+
+  s1_mono_ms_sh; _bs_tot=$((RET - _bs_t0))
+  if [ "$_bs_verb" -eq 1 ]; then
+    _bs_vs="false"; [ "$_bs_ver" -eq 1 ] && _bs_vs="true"
+    printf '  installed : %s (%s bytes, static W^X ELF64, 0 dynamic libs, verified=%s, total=%s ms)\n' \
+      "$_bs_out" "$_bs_final_len" "$_bs_vs" "$_bs_tot"
+    printf '  sysroot   : %s (%s headers + s1_libc.c)\n' "$_bs_srout" "$_S1_HDR_N"
+    printf '  invoke    : %s -I %s/include %s/s1_libc.c prog.c -o prog\n' "$_bs_out" "$_bs_srout" "$_bs_srout"
+    printf '              or: shimu --cc --stage1 prog.c -o prog\n'
+  fi
+
   mkm; _bs_m=$RET
   mk_bool 1; mput "$_bs_m" "ok" "$RET"
   mputs "$_bs_m" "path" "$_bs_out"
-  mputi "$_bs_m" "bytes" "$_bs_elen"
+  mputs "$_bs_m" "sysroot" "$_bs_srout"
+  mputi "$_bs_m" "bytes" "$_bs_final_len"
   mputs "$_bs_m" "target" "linux-x86_64"
-  mputs "$_bs_m" "runtime" "stage1-elf64"
+  mputs "$_bs_m" "compiler" "shimu-stage1"
+  mputs "$_bs_m" "runtime" "stage1-c89"
+  mputi "$_bs_m" "gen1_bytes" "$_bs_g1_len"
+  mputs "$_bs_m" "gen1_sha256" "$_bs_g1_sha"
+  mputi "$_bs_m" "gen2_bytes" "$_bs_g2_len"
+  mputs "$_bs_m" "gen2_sha256" "$_bs_g2_sha"
+  mputi "$_bs_m" "gen3_bytes" "$_bs_g3_len"
+  mputs "$_bs_m" "gen3_sha256" "$_bs_g3_sha"
+  mk_bool "$_bs_fix"; mput "$_bs_m" "fixpoint" "$RET"
+  mputs "$_bs_m" "smoke_out" "$_bs_smk_out"
   mk_bool "$_bs_ver"; mput "$_bs_m" "verified" "$RET"
+  mputi "$_bs_m" "elapsed_ms" "$_bs_tot"
   RET=$_bs_m; return 0
 }
 
@@ -31837,14 +32154,15 @@ cc_file_has_include_sh() {
 }
 
 cc_wants_expert_sh() {
-  # Sets RET: 0=Stage-0, 1=Expert C99 compile, 2=Expert diag (--no-c99), 3=Expert diag (c99), -1=C99 denied
-  _cwe_s0=0; _cwe_diag=0; _cwe_exp=0; _cwe_tgt=0; _cwe_nopre=0; _cwe_stdin=0; _cwe_run=0
+  # Sets RET: 0=Stage-0, 1=Expert C99/Stage-1 compile, 2=Expert diag (--no-c99), 3=Expert diag (c99), -1=C99 denied
+  _cwe_s0=0; _cwe_s1=0; _cwe_diag=0; _cwe_exp=0; _cwe_tgt=0; _cwe_nopre=0; _cwe_stdin=0; _cwe_run=0
   _cwe_nin=0; _cwe_fin=""
   while [ $# -gt 0 ]; do
     case $1 in
     --) break ;;
     -h|--help|-v|--version) RET=0; return 0 ;;
     --stage0) _cwe_s0=1; shift ;;
+    --stage1) _cwe_s1=1; shift ;;
     --run) _cwe_run=1; shift ;;
     --diagnose|--info) _cwe_diag=1; shift ;;
     --c99|--host|--ftlc|--no-ftlc|--cache=*|--cache-dir=*|--compiler=*|--fallback-lib=*|-c|-shared|-I?*|-L?*|-l?*)
@@ -31865,6 +32183,7 @@ cc_wants_expert_sh() {
     esac
   done
   if [ "$_cwe_s0" -eq 1 ]; then RET=0; return 0; fi
+  if [ "$_cwe_s1" -eq 1 ]; then RET=1; return 0; fi
   if [ "$_cwe_diag" -eq 1 ]; then
     if cap_is_denied "c-compiler" || cap_is_denied "exec" || cap_is_denied "fs-read"; then
       RET=2; return 0
@@ -31932,6 +32251,7 @@ do_cli_cc_sh() {
         "  --c99 / --host      Force full C99 compiler expert path (auto for #include/-I/-L/-l)" \
         "  --ftlc / --no-ftlc  Force FTLC fast static compiler, or disable auto-FTLC fast path" \
         "  --stage0            Force built-in zero-GCC Stage-0 C0 compiler" \
+        "  --stage1            Force embedded zero-GCC self-hosting Stage-1 C89 compiler + libc" \
         "  --cache <name>      Content-hashed C99 build cache (prints binary path)" \
         "  --compiler <bin>    Explicit C99 compiler override" \
         "  -o <out>            Output executable path (default: a.out)" \
@@ -37659,7 +37979,7 @@ extern char **environ;
 #endif
 
 #define SHIMU_VERSION  "0.2.1"
-#define SHIMU_BUILD_ID "1322543349-3255881"
+#define SHIMU_BUILD_ID "6303980-3446559"
 
 /* ---- String Builder ------------------------------------------------------ */
 typedef unsigned char u8;
@@ -41296,7 +41616,7 @@ static Val *build_spec_map(void) {
     SFNC("fs/symlink", " target linkpath) -> true (creates symlink; jailed under --fs-root)");
     SFNC("fs/touch", " path [mtime]) -> true (create if absent or update mtime epoch)");
     SFNC("fs/with-lock", " path fn [timeout-ms]) -> result of (fn) under atomic lockdir (default 5000ms)");
-    SFNC("self/bootstrap", " [path]) -> {ok,path,bytes,target,runtime,verified} (zero-GCC Stage-0 -> static Linux x86_64 ELF64 Lisp-1 VM; no host C compiler required)");
+    SFNC("self/bootstrap", " [path [opts]]) -> {ok,path,sysroot,bytes,target,compiler,runtime,gen1_bytes,gen1_sha256,gen2_bytes,gen2_sha256,gen3_bytes,gen3_sha256,fixpoint,smoke_out,verified,elapsed_ms} (zero-GCC Stage-0 -> self-hosting Stage-1 C89 compiler + triple-stage fixpoint proof + C89 smoke test + freestanding sysroot; opts: {\"verbose\" bool})");
     if (get_cap_provider("fs-read")) {
       c = "fs-read,fs-write";
       SFNC("fs/copy", " src dst) -> true (binary-safe file copy)");
@@ -59707,1223 +60027,6531 @@ static Val *call_builtin_formats_c(cstr name, Val **args, uz argc, Env *env) {
 #if !defined(__wasm__)
 static const char *const SHIMU_STAGE1_C0_LINES[] = {
   "/* ============================================================================\n",
-  " * stage1_vm.c0 - Zero-GCC Self-Bootstrapped Native x86_64 ELF64 Lisp-1 VM\n",
+  " * base/cc/stage1/stage1.c0 — Self-Hosted Stage-1 C89 -> Linux x86_64 Compiler\n",
   " *\n",
-  " * Compiled directly by shimu's built-in Stage-0 compiler (cc/compile) with ZERO\n",
-  " * host gcc, clang, tcc, as, ld, or libc. Emits a static W^X Linux x86_64 ELF64\n",
-  " * binary executing shimu Lisp-1 at native machine speed (~1000x faster than sh).\n",
+  " * Written 100% in C0 so shimu's built-in zero-GCC Stage-0 compiler (`shimu --cc\n",
+  " * --stage0`) compiles it directly into a fast native Linux x86_64 ELF64 binary\n",
+  " * with ZERO host gcc, clang, as, ld, or /usr/include.\n",
+  " *\n",
+  " * Compiled Stage-1 then compiles full C89 programs (including upstream TinyCC\n",
+  " * via ext/compilers/tcc) directly into static W^X Linux x86_64 ELF64 binaries.\n",
   " * ============================================================================ */\n",
   "\n",
-  "#define T_NIL     0\n",
-  "#define T_BOOL    1\n",
-  "#define T_INT     2\n",
-  "#define T_STR     3\n",
-  "#define T_SYM     4\n",
-  "#define T_LIST    5\n",
-  "#define T_MAP     6\n",
-  "#define T_FN      7\n",
-  "#define T_BUILTIN 8\n",
+  "#define S1_O_RDONLY 0\n",
+  "#define S1_O_WCREAT 577\n",
+  "#define S1_SEEK_END 2\n",
+  "#define S1_SEEK_SET 0\n",
+  "#define S1_LOAD_BASE 0x400000UL\n",
   "\n",
-  "#define MAX_VALS    1048576\n",
-  "#define MAX_ITEMS   1048576\n",
-  "#define MAX_ENVS    524288\n",
-  "#define MAX_BIND    1048576\n",
-  "#define MAX_STRBUF  4194304\n",
+  "/* ---- Dynamic Byte Buffer & Diagnostics ----------------------------------- */\n",
   "\n",
-  "typedef struct Val {\n",
-  "  long type;\n",
-  "  long iv;\n",
-  "  long s_off;\n",
-  "  long s_len;\n",
-  "  long l_off;\n",
-  "  long l_len;\n",
-  "  long l_cap;\n",
-  "  long env_id;\n",
-  "  long params_id;\n",
-  "  long body_id;\n",
-  "} Val;\n",
-  "\n",
-  "typedef struct Env {\n",
-  "  long parent;\n",
-  "  long head;\n",
-  "} Env;\n",
-  "\n",
-  "typedef struct Bind {\n",
-  "  long sym_off;\n",
-  "  long sym_len;\n",
-  "  long val_id;\n",
-  "  long next;\n",
-  "} Bind;\n",
-  "\n",
-  "Val  *G_VALS;\n",
-  "long  G_NVALS;\n",
-  "long *G_ITEMS;\n",
-  "long  G_NITEMS;\n",
-  "Env  *G_ENVS;\n",
-  "long  G_NENVS;\n",
-  "Bind *G_BINDS;\n",
-  "long  G_NBINDS;\n",
-  "char *G_SBUF;\n",
-  "long  G_SLEN;\n",
-  "\n",
-  "long G_ERR;\n",
-  "char G_EMSG[512];\n",
-  "long G_DEPTH;\n",
-  "long G_JSON;\n",
-  "char *G_OUTBUF;\n",
-  "long  G_OUTLEN;\n",
-  "long  G_OUTCAP;\n",
-  "\n",
-  "long G_ALLOW_SET;\n",
-  "long G_ALLOW_FS_READ;\n",
-  "long G_ALLOW_FS_WRITE;\n",
-  "long G_DENY_FS_READ;\n",
-  "long G_DENY_FS_WRITE;\n",
-  "\n",
-  "long G_ARGS_ID;\n",
-  "long V_NIL;\n",
-  "long V_TRUE;\n",
-  "long V_FALSE;\n",
-  "\n",
-  "/* ---- Low-level Output & Error Helpers ------------------------------------ */\n",
-  "\n",
-  "void s1_write_all(int fd, char *p, long n) {\n",
-  "  long off = 0;\n",
-  "  while (off < n) {\n",
-  "    long w = write(fd, p + off, n - off);\n",
-  "    if (w <= 0) break;\n",
-  "    off = off + w;\n",
-  "  }\n",
-  "}\n",
-  "\n",
-  "void s1_out_bytes(char *p, long n) {\n",
-  "  if (G_JSON) {\n",
-  "    if (G_OUTLEN + n >= G_OUTCAP) return;\n",
-  "    memcpy(G_OUTBUF + G_OUTLEN, p, n);\n",
-  "    G_OUTLEN = G_OUTLEN + n;\n",
-  "    G_OUTBUF[G_OUTLEN] = 0;\n",
-  "  } else {\n",
-  "    s1_write_all(1, p, n);\n",
-  "  }\n",
-  "}\n",
-  "\n",
-  "void s1_out_cstr(char *s) { s1_out_bytes(s, strlen(s)); }\n",
-  "\n",
-  "void s1_err(char *msg) {\n",
-  "  if (G_ERR) return;\n",
-  "  G_ERR = 1;\n",
-  "  long n = strlen(msg);\n",
-  "  if (n > 500) n = 500;\n",
-  "  memcpy(G_EMSG, msg, n);\n",
-  "  G_EMSG[n] = 0;\n",
-  "}\n",
-  "\n",
-  "void s1_err2(char *a, char *b) {\n",
-  "  if (G_ERR) return;\n",
-  "  G_ERR = 1;\n",
-  "  long na = strlen(a);\n",
-  "  long nb = strlen(b);\n",
-  "  if (na > 240) na = 240;\n",
-  "  if (nb > 240) nb = 240;\n",
-  "  memcpy(G_EMSG, a, na);\n",
-  "  memcpy(G_EMSG + na, b, nb);\n",
-  "  G_EMSG[na + nb] = 0;\n",
-  "}\n",
-  "\n",
-  "/* ---- Arena Allocators ---------------------------------------------------- */\n",
-  "\n",
-  "void s1_init_arenas(void) {\n",
-  "  G_VALS   = (Val  *)mmap(0, MAX_VALS   * (long)sizeof(Val),  3, 34, -1, 0);\n",
-  "  G_ITEMS  = (long *)mmap(0, MAX_ITEMS  * 8,                  3, 34, -1, 0);\n",
-  "  G_ENVS   = (Env  *)mmap(0, MAX_ENVS   * (long)sizeof(Env),  3, 34, -1, 0);\n",
-  "  G_BINDS  = (Bind *)mmap(0, MAX_BIND   * (long)sizeof(Bind), 3, 34, -1, 0);\n",
-  "  G_SBUF   = (char *)mmap(0, MAX_STRBUF,                      3, 34, -1, 0);\n",
-  "  G_OUTCAP = 262144;\n",
-  "  G_OUTBUF = (char *)mmap(0, G_OUTCAP,                        3, 34, -1, 0);\n",
-  "  G_NVALS = 0; G_NITEMS = 0; G_NENVS = 0; G_NBINDS = 0; G_SLEN = 0; G_OUTLEN = 0;\n",
-  "}\n",
-  "\n",
-  "long s1_str_intern(char *p, long n) {\n",
-  "  if (G_SLEN + n + 2 >= MAX_STRBUF) { s1_err(\"out of string memory\"); return 0; }\n",
-  "  long off = G_SLEN;\n",
-  "  if (n > 0) memcpy(G_SBUF + off, p, n);\n",
-  "  G_SBUF[off + n] = 0;\n",
-  "  G_SLEN = off + n + 1;\n",
-  "  return off;\n",
-  "}\n",
-  "\n",
-  "long v_new(long t) {\n",
-  "  if (G_NVALS >= MAX_VALS) { s1_err(\"out of heap values\"); return 0; }\n",
-  "  long id = G_NVALS;\n",
-  "  G_NVALS = G_NVALS + 1;\n",
-  "  G_VALS[id].type = t;\n",
-  "  G_VALS[id].iv = 0;\n",
-  "  G_VALS[id].s_off = 0; G_VALS[id].s_len = 0;\n",
-  "  G_VALS[id].l_off = 0; G_VALS[id].l_len = 0; G_VALS[id].l_cap = 0;\n",
-  "  G_VALS[id].env_id = 0; G_VALS[id].params_id = 0; G_VALS[id].body_id = 0;\n",
-  "  return id;\n",
-  "}\n",
-  "\n",
-  "long v_int(long n) { long id = v_new(T_INT); G_VALS[id].iv = n; return id; }\n",
-  "long v_bool(long b) { return b ? V_TRUE : V_FALSE; }\n",
-  "long v_str_n(char *p, long n) {\n",
-  "  long id = v_new(T_STR);\n",
-  "  G_VALS[id].s_off = s1_str_intern(p, n);\n",
-  "  G_VALS[id].s_len = n;\n",
-  "  return id;\n",
-  "}\n",
-  "long v_str(char *s) { return v_str_n(s, strlen(s)); }\n",
-  "long v_sym_n(char *p, long n) {\n",
-  "  long id = v_new(T_SYM);\n",
-  "  G_VALS[id].s_off = s1_str_intern(p, n);\n",
-  "  G_VALS[id].s_len = n;\n",
-  "  return id;\n",
-  "}\n",
-  "\n",
-  "long v_list_cap(long cap) {\n",
-  "  long id = v_new(T_LIST);\n",
-  "  if (cap < 4) cap = 4;\n",
-  "  if (G_NITEMS + cap >= MAX_ITEMS) { s1_err(\"out of list items\"); return V_NIL; }\n",
-  "  G_VALS[id].l_off = G_NITEMS;\n",
-  "  G_VALS[id].l_len = 0;\n",
-  "  G_VALS[id].l_cap = cap;\n",
-  "  G_NITEMS = G_NITEMS + cap;\n",
-  "  return id;\n",
-  "}\n",
-  "\n",
-  "void v_list_push(long lid, long item) {\n",
-  "  long len = G_VALS[lid].l_len;\n",
-  "  long cap = G_VALS[lid].l_cap;\n",
-  "  if (len >= cap) {\n",
-  "    long ncap = cap * 2;\n",
-  "    if (ncap < 8) ncap = 8;\n",
-  "    if (G_NITEMS + ncap >= MAX_ITEMS) { s1_err(\"out of list items\"); return; }\n",
-  "    long noff = G_NITEMS;\n",
-  "    G_NITEMS = G_NITEMS + ncap;\n",
-  "    long i = 0;\n",
-  "    while (i < len) {\n",
-  "      G_ITEMS[noff + i] = G_ITEMS[G_VALS[lid].l_off + i];\n",
-  "      i = i + 1;\n",
-  "    }\n",
-  "    G_VALS[lid].l_off = noff;\n",
-  "    G_VALS[lid].l_cap = ncap;\n",
-  "  }\n",
-  "  G_ITEMS[G_VALS[lid].l_off + len] = item;\n",
-  "  G_VALS[lid].l_len = len + 1;\n",
-  "}\n",
-  "\n",
-  "long v_map_new(void) {\n",
-  "  long id = v_list_cap(8);\n",
-  "  G_VALS[id].type = T_MAP;\n",
-  "  return id;\n",
-  "}\n",
-  "\n",
-  "long s1_streq(char *a, long al, char *b, long bl) {\n",
-  "  if (al != bl) return 0;\n",
-  "  return memcmp(a, b, al) == 0;\n",
-  "}\n",
-  "\n",
-  "long v_map_find(long mid, char *k, long kl) {\n",
-  "  long n = G_VALS[mid].l_len;\n",
-  "  long off = G_VALS[mid].l_off;\n",
-  "  long i = 0;\n",
-  "  while (i + 1 < n) {\n",
-  "    long kv = G_ITEMS[off + i];\n",
-  "    if (s1_streq(G_SBUF + G_VALS[kv].s_off, G_VALS[kv].s_len, k, kl)) return i;\n",
-  "    i = i + 2;\n",
-  "  }\n",
-  "  return -1;\n",
-  "}\n",
-  "\n",
-  "void v_map_put(long mid, long kvid, long vid) {\n",
-  "  long idx = v_map_find(mid, G_SBUF + G_VALS[kvid].s_off, G_VALS[kvid].s_len);\n",
-  "  if (idx >= 0) {\n",
-  "    G_ITEMS[G_VALS[mid].l_off + idx + 1] = vid;\n",
-  "  } else {\n",
-  "    v_list_push(mid, kvid);\n",
-  "    v_list_push(mid, vid);\n",
-  "  }\n",
-  "}\n",
-  "\n",
-  "long v_truthy(long id) {\n",
-  "  long t = G_VALS[id].type;\n",
-  "  if (t == T_NIL) return 0;\n",
-  "  if (t == T_BOOL && G_VALS[id].iv == 0) return 0;\n",
-  "  return 1;\n",
-  "}\n",
-  "\n",
-  "/* ---- Environments -------------------------------------------------------- */\n",
-  "\n",
-  "long env_new(long parent) {\n",
-  "  if (G_NENVS >= MAX_ENVS) { s1_err(\"out of env frames\"); return 0; }\n",
-  "  long id = G_NENVS;\n",
-  "  G_NENVS = G_NENVS + 1;\n",
-  "  G_ENVS[id].parent = parent;\n",
-  "  G_ENVS[id].head = -1;\n",
-  "  return id;\n",
-  "}\n",
-  "\n",
-  "void env_def_n(long eid, char *name, long nlen, long vid) {\n",
-  "  long b = G_ENVS[eid].head;\n",
-  "  while (b >= 0) {\n",
-  "    if (s1_streq(G_SBUF + G_BINDS[b].sym_off, G_BINDS[b].sym_len, name, nlen)) {\n",
-  "      G_BINDS[b].val_id = vid;\n",
-  "      return;\n",
-  "    }\n",
-  "    b = G_BINDS[b].next;\n",
-  "  }\n",
-  "  if (G_NBINDS >= MAX_BIND) { s1_err(\"out of bindings\"); return; }\n",
-  "  long nb = G_NBINDS;\n",
-  "  G_NBINDS = G_NBINDS + 1;\n",
-  "  G_BINDS[nb].sym_off = s1_str_intern(name, nlen);\n",
-  "  G_BINDS[nb].sym_len = nlen;\n",
-  "  G_BINDS[nb].val_id = vid;\n",
-  "  G_BINDS[nb].next = G_ENVS[eid].head;\n",
-  "  G_ENVS[eid].head = nb;\n",
-  "}\n",
-  "\n",
-  "long env_get(long eid, char *name, long nlen) {\n",
-  "  long cur = eid;\n",
-  "  while (cur >= 0) {\n",
-  "    long b = G_ENVS[cur].head;\n",
-  "    while (b >= 0) {\n",
-  "      if (s1_streq(G_SBUF + G_BINDS[b].sym_off, G_BINDS[b].sym_len, name, nlen)) {\n",
-  "        return G_BINDS[b].val_id;\n",
-  "      }\n",
-  "      b = G_BINDS[b].next;\n",
-  "    }\n",
-  "    cur = G_ENVS[cur].parent;\n",
-  "  }\n",
-  "  return -1;\n",
-  "}\n",
-  "\n",
-  "long env_set(long eid, char *name, long nlen, long vid) {\n",
-  "  long cur = eid;\n",
-  "  while (cur >= 0) {\n",
-  "    long b = G_ENVS[cur].head;\n",
-  "    while (b >= 0) {\n",
-  "      if (s1_streq(G_SBUF + G_BINDS[b].sym_off, G_BINDS[b].sym_len, name, nlen)) {\n",
-  "        G_BINDS[b].val_id = vid;\n",
-  "        return 1;\n",
-  "      }\n",
-  "      b = G_BINDS[b].next;\n",
-  "    }\n",
-  "    cur = G_ENVS[cur].parent;\n",
-  "  }\n",
-  "  return 0;\n",
-  "}\n",
-  "\n",
-  "/* ---- Value Equality & Formatting ----------------------------------------- */\n",
-  "\n",
-  "long v_eq(long a, long b) {\n",
-  "  if (a == b) return 1;\n",
-  "  long ta = G_VALS[a].type;\n",
-  "  if (ta != G_VALS[b].type) return 0;\n",
-  "  if (ta == T_NIL) return 1;\n",
-  "  if (ta == T_BOOL || ta == T_INT) return G_VALS[a].iv == G_VALS[b].iv;\n",
-  "  if (ta == T_STR || ta == T_SYM) {\n",
-  "    return s1_streq(G_SBUF + G_VALS[a].s_off, G_VALS[a].s_len, G_SBUF + G_VALS[b].s_off, G_VALS[b].s_len);\n",
-  "  }\n",
-  "  if (ta == T_LIST) {\n",
-  "    long n = G_VALS[a].l_len;\n",
-  "    if (n != G_VALS[b].l_len) return 0;\n",
-  "    long i = 0;\n",
-  "    while (i < n) {\n",
-  "      if (!v_eq(G_ITEMS[G_VALS[a].l_off + i], G_ITEMS[G_VALS[b].l_off + i])) return 0;\n",
-  "      i = i + 1;\n",
-  "    }\n",
-  "    return 1;\n",
-  "  }\n",
-  "  if (ta == T_MAP) {\n",
-  "    long n = G_VALS[a].l_len;\n",
-  "    if (n != G_VALS[b].l_len) return 0;\n",
-  "    long i = 0;\n",
-  "    while (i + 1 < n) {\n",
-  "      long ka = G_ITEMS[G_VALS[a].l_off + i];\n",
-  "      long va = G_ITEMS[G_VALS[a].l_off + i + 1];\n",
-  "      long j = v_map_find(b, G_SBUF + G_VALS[ka].s_off, G_VALS[ka].s_len);\n",
-  "      if (j < 0) return 0;\n",
-  "      if (!v_eq(va, G_ITEMS[G_VALS[b].l_off + j + 1])) return 0;\n",
-  "      i = i + 2;\n",
-  "    }\n",
-  "    return 1;\n",
-  "  }\n",
-  "  return 0;\n",
-  "}\n",
-  "\n",
-  "void sb_put(char *buf, long *len, long cap, char ch) {\n",
-  "  if (*len + 1 < cap) { buf[*len] = ch; *len = *len + 1; buf[*len] = 0; }\n",
-  "}\n",
-  "void sb_puts(char *buf, long *len, long cap, char *s, long sl) {\n",
-  "  long i = 0;\n",
-  "  while (i < sl) { sb_put(buf, len, cap, s[i]); i = i + 1; }\n",
-  "}\n",
-  "void sb_put_cstr(char *buf, long *len, long cap, char *s) { sb_puts(buf, len, cap, s, strlen(s)); }\n",
-  "\n",
-  "void sb_put_i64(char *buf, long *len, long cap, long n) {\n",
-  "  char tmp[32];\n",
-  "  long neg = 0;\n",
-  "  unsigned long u = (unsigned long)n;\n",
-  "  if (n < 0) { neg = 1; u = (unsigned long)(0 - u); }\n",
-  "  long i = 0;\n",
-  "  if (u == 0) { tmp[i] = '0'; i = 1; }\n",
-  "  while (u > 0) { tmp[i] = (char)('0' + (u % 10)); u = u / 10; i = i + 1; }\n",
-  "  if (neg) sb_put(buf, len, cap, '-');\n",
-  "  while (i > 0) { i = i - 1; sb_put(buf, len, cap, tmp[i]); }\n",
-  "}\n",
-  "\n",
-  "void sb_put_esc(char *buf, long *len, long cap, char *s, long sl) {\n",
-  "  sb_put(buf, len, cap, '\"');\n",
-  "  long i = 0;\n",
-  "  while (i < sl) {\n",
-  "    unsigned char ch = (unsigned char)s[i];\n",
-  "    if (ch == '\\\\') sb_put_cstr(buf, len, cap, \"\\\\\\\\\");\n",
-  "    else if (ch == '\"') sb_put_cstr(buf, len, cap, \"\\\\\\\"\");\n",
-  "    else if (ch == 10) sb_put_cstr(buf, len, cap, \"\\\\n\");\n",
-  "    else if (ch == 9)  sb_put_cstr(buf, len, cap, \"\\\\t\");\n",
-  "    else if (ch == 13) sb_put_cstr(buf, len, cap, \"\\\\r\");\n",
-  "    else sb_put(buf, len, cap, (char)ch);\n",
-  "    i = i + 1;\n",
-  "  }\n",
-  "  sb_put(buf, len, cap, '\"');\n",
-  "}\n",
-  "\n",
-  "void fmt_val(long id, long repr, long as_json, char *buf, long *len, long cap) {\n",
-  "  long t = G_VALS[id].type;\n",
-  "  if (t == T_NIL) { sb_put_cstr(buf, len, cap, as_json ? \"null\" : \"nil\"); return; }\n",
-  "  if (t == T_BOOL) { sb_put_cstr(buf, len, cap, G_VALS[id].iv ? \"true\" : \"false\"); return; }\n",
-  "  if (t == T_INT) { sb_put_i64(buf, len, cap, G_VALS[id].iv); return; }\n",
-  "  if (t == T_STR) {\n",
-  "    if (repr || as_json) sb_put_esc(buf, len, cap, G_SBUF + G_VALS[id].s_off, G_VALS[id].s_len);\n",
-  "    else sb_puts(buf, len, cap, G_SBUF + G_VALS[id].s_off, G_VALS[id].s_len);\n",
-  "    return;\n",
-  "  }\n",
-  "  if (t == T_SYM) {\n",
-  "    if (as_json) sb_put_esc(buf, len, cap, G_SBUF + G_VALS[id].s_off, G_VALS[id].s_len);\n",
-  "    else sb_puts(buf, len, cap, G_SBUF + G_VALS[id].s_off, G_VALS[id].s_len);\n",
-  "    return;\n",
-  "  }\n",
-  "  if (t == T_LIST) {\n",
-  "    sb_put(buf, len, cap, as_json ? '[' : '(');\n",
-  "    long n = G_VALS[id].l_len;\n",
-  "    long i = 0;\n",
-  "    while (i < n) {\n",
-  "      if (i > 0) sb_put(buf, len, cap, as_json ? ',' : ' ');\n",
-  "      fmt_val(G_ITEMS[G_VALS[id].l_off + i], 1, as_json, buf, len, cap);\n",
-  "      i = i + 1;\n",
-  "    }\n",
-  "    sb_put(buf, len, cap, as_json ? ']' : ')');\n",
-  "    return;\n",
-  "  }\n",
-  "  if (t == T_MAP) {\n",
-  "    sb_put(buf, len, cap, '{');\n",
-  "    long n = G_VALS[id].l_len;\n",
-  "    long i = 0;\n",
-  "    while (i + 1 < n) {\n",
-  "      if (i > 0) sb_put(buf, len, cap, as_json ? ',' : ' ');\n",
-  "      long k = G_ITEMS[G_VALS[id].l_off + i];\n",
-  "      long v = G_ITEMS[G_VALS[id].l_off + i + 1];\n",
-  "      sb_put_esc(buf, len, cap, G_SBUF + G_VALS[k].s_off, G_VALS[k].s_len);\n",
-  "      sb_put(buf, len, cap, as_json ? ':' : ' ');\n",
-  "      fmt_val(v, 1, as_json, buf, len, cap);\n",
-  "      i = i + 2;\n",
-  "    }\n",
-  "    sb_put(buf, len, cap, '}');\n",
-  "    return;\n",
-  "  }\n",
-  "  sb_put_cstr(buf, len, cap, as_json ? \"\\\"<fn>\\\"\" : \"<fn>\");\n",
-  "}\n",
-  "\n",
-  "/* ---- Native x86_64 SHA-256 (compiled by Stage-0, zero gcc!) -------------- */\n",
-  "\n",
-  "unsigned int rotr32(unsigned int x, unsigned int n) {\n",
-  "  return (x >> n) | (x << (32 - n));\n",
-  "}\n",
-  "\n",
-  "void s1_sha256(unsigned char *msg, long ml, unsigned char *out) {\n",
-  "  unsigned int K[64];\n",
-  "  K[0]=0x428a2f98; K[1]=0x71374491; K[2]=0xb5c0fbcf; K[3]=0xe9b5dba5;\n",
-  "  K[4]=0x3956c25b; K[5]=0x59f111f1; K[6]=0x923f82a4; K[7]=0xab1c5ed5;\n",
-  "  K[8]=0xd807aa98; K[9]=0x12835b01; K[10]=0x243185be; K[11]=0x550c7dc3;\n",
-  "  K[12]=0x72be5d74; K[13]=0x80deb1fe; K[14]=0x9bdc06a7; K[15]=0xc19bf174;\n",
-  "  K[16]=0xe49b69c1; K[17]=0xefbe4786; K[18]=0x0fc19dc6; K[19]=0x240ca1cc;\n",
-  "  K[20]=0x2de92c6f; K[21]=0x4a7484aa; K[22]=0x5cb0a9dc; K[23]=0x76f988da;\n",
-  "  K[24]=0x983e5152; K[25]=0xa831c66d; K[26]=0xb00327c8; K[27]=0xbf597fc7;\n",
-  "  K[28]=0xc6e00bf3; K[29]=0xd5a79147; K[30]=0x06ca6351; K[31]=0x14292967;\n",
-  "  K[32]=0x27b70a85; K[33]=0x2e1b2138; K[34]=0x4d2c6dfc; K[35]=0x53380d13;\n",
-  "  K[36]=0x650a7354; K[37]=0x766a0abb; K[38]=0x81c2c92e; K[39]=0x92722c85;\n",
-  "  K[40]=0xa2bfe8a1; K[41]=0xa81a664b; K[42]=0xc24b8b70; K[43]=0xc76c51a3;\n",
-  "  K[44]=0xd192e819; K[45]=0xd6990624; K[46]=0xf40e3585; K[47]=0x106aa070;\n",
-  "  K[48]=0x19a4c116; K[49]=0x1e376c08; K[50]=0x2748774c; K[51]=0x34b0bcb5;\n",
-  "  K[52]=0x391c0cb3; K[53]=0x4ed8aa4a; K[54]=0x5b9cca4f; K[55]=0x682e6ff3;\n",
-  "  K[56]=0x748f82ee; K[57]=0x78a5636f; K[58]=0x84c87814; K[59]=0x8cc70208;\n",
-  "  K[60]=0x90befffa; K[61]=0xa4506ceb; K[62]=0xbef9a3f7; K[63]=0xc67178f2;\n",
-  "\n",
-  "  long total = ((ml + 9 + 63) / 64) * 64;\n",
-  "  unsigned char *buf = (unsigned char *)malloc(total);\n",
-  "  memset(buf, 0, total);\n",
-  "  if (ml > 0) memcpy(buf, msg, ml);\n",
-  "  buf[ml] = 0x80;\n",
-  "  unsigned long bits = (unsigned long)ml * 8;\n",
-  "  long bi = 0;\n",
-  "  while (bi < 8) {\n",
-  "    buf[total - 1 - bi] = (unsigned char)((bits >> (bi * 8)) & 255);\n",
-  "    bi = bi + 1;\n",
-  "  }\n",
-  "\n",
-  "  unsigned int H[8];\n",
-  "  H[0]=0x6a09e667; H[1]=0xbb67ae85; H[2]=0x3c6ef372; H[3]=0xa54ff53a;\n",
-  "  H[4]=0x510e527f; H[5]=0x9b05688c; H[6]=0x1f83d9ab; H[7]=0x5be0cd19;\n",
-  "\n",
-  "  unsigned int w[64];\n",
-  "  long off = 0;\n",
-  "  while (off < total) {\n",
-  "    long i = 0;\n",
-  "    while (i < 16) {\n",
-  "      w[i] = ((unsigned int)buf[off + i*4] << 24) | ((unsigned int)buf[off + i*4 + 1] << 16)\n",
-  "           | ((unsigned int)buf[off + i*4 + 2] << 8) | (unsigned int)buf[off + i*4 + 3];\n",
-  "      i = i + 1;\n",
-  "    }\n",
-  "    while (i < 64) {\n",
-  "      unsigned int s0 = rotr32(w[i-15], 7) ^ rotr32(w[i-15], 18) ^ (w[i-15] >> 3);\n",
-  "      unsigned int s1 = rotr32(w[i-2], 17) ^ rotr32(w[i-2], 19) ^ (w[i-2] >> 10);\n",
-  "      w[i] = w[i-16] + s0 + w[i-7] + s1;\n",
-  "      i = i + 1;\n",
-  "    }\n",
-  "    unsigned int a=H[0]; unsigned int b=H[1]; unsigned int c=H[2]; unsigned int d=H[3];\n",
-  "    unsigned int e=H[4]; unsigned int f=H[5]; unsigned int g=H[6]; unsigned int h=H[7];\n",
-  "    i = 0;\n",
-  "    while (i < 64) {\n",
-  "      unsigned int S1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);\n",
-  "      unsigned int ch = (e & f) ^ ((~e) & g);\n",
-  "      unsigned int t1 = h + S1 + ch + K[i] + w[i];\n",
-  "      unsigned int S0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);\n",
-  "      unsigned int maj = (a & b) ^ (a & c) ^ (b & c);\n",
-  "      unsigned int t2 = S0 + maj;\n",
-  "      h = g; g = f; f = e; e = d + t1;\n",
-  "      d = c; c = b; b = a; a = t1 + t2;\n",
-  "      i = i + 1;\n",
-  "    }\n",
-  "    H[0]=H[0]+a; H[1]=H[1]+b; H[2]=H[2]+c; H[3]=H[3]+d;\n",
-  "    H[4]=H[4]+e; H[5]=H[5]+f; H[6]=H[6]+g; H[7]=H[7]+h;\n",
-  "    off = off + 64;\n",
-  "  }\n",
-  "  long oi = 0;\n",
-  "  while (oi < 8) {\n",
-  "    out[oi*4]     = (unsigned char)((H[oi] >> 24) & 255);\n",
-  "    out[oi*4 + 1] = (unsigned char)((H[oi] >> 16) & 255);\n",
-  "    out[oi*4 + 2] = (unsigned char)((H[oi] >> 8)  & 255);\n",
-  "    out[oi*4 + 3] = (unsigned char)(H[oi] & 255);\n",
-  "    oi = oi + 1;\n",
-  "  }\n",
-  "}\n",
-  "\n",
-  "/* ---- S-Expression Parser ------------------------------------------------- */\n",
-  "\n",
-  "typedef struct Par {\n",
-  "  char *s;\n",
+  "typedef struct Buf {\n",
+  "  unsigned char *d;\n",
   "  long len;\n",
-  "  long pos;\n",
-  "  long line;\n",
-  "} Par;\n",
+  "  long cap;\n",
+  "} Buf;\n",
   "\n",
-  "void par_skip(Par *p) {\n",
-  "  while (p->pos < p->len) {\n",
-  "    char c = p->s[p->pos];\n",
-  "    if (c == ' ' || c == '\\t' || c == '\\r') p->pos = p->pos + 1;\n",
-  "    else if (c == '\\n') { p->pos = p->pos + 1; p->line = p->line + 1; }\n",
-  "    else if (c == ';') { while (p->pos < p->len && p->s[p->pos] != '\\n') p->pos = p->pos + 1; }\n",
-  "    else break;\n",
+  "char *G_ERR_FILE;\n",
+  "long  G_ERR_LINE;\n",
+  "\n",
+  "void s1_eputs(char *s) { write(2, s, strlen(s)); }\n",
+  "\n",
+  "void s1_eputi(long v) {\n",
+  "  char b[32]; int n = 0;\n",
+  "  if (v < 0) { s1_eputs(\"-\"); v = 0 - v; }\n",
+  "  if (v == 0) { s1_eputs(\"0\"); return; }\n",
+  "  while (v > 0) { b[n++] = (char)(48 + (v % 10)); v = v / 10; }\n",
+  "  while (n > 0) { n--; write(2, b + n, 1); }\n",
+  "}\n",
+  "\n",
+  "void die(char *msg) {\n",
+  "  s1_eputs(\"stage1: \");\n",
+  "  if (G_ERR_FILE && G_ERR_FILE[0]) {\n",
+  "    s1_eputs(G_ERR_FILE); s1_eputs(\":\"); s1_eputi(G_ERR_LINE); s1_eputs(\": \");\n",
+  "  } else if (G_ERR_LINE > 0) {\n",
+  "    s1_eputs(\"line \"); s1_eputi(G_ERR_LINE); s1_eputs(\": \");\n",
   "  }\n",
+  "  s1_eputs(\"error: \"); s1_eputs(msg); s1_eputs(\"\\n\");\n",
+  "  exit(1);\n",
   "}\n",
   "\n",
-  "long is_delim(char c) {\n",
-  "  return c == ' ' || c == '\\t' || c == '\\r' || c == '\\n' || c == '(' || c == ')' || c == '\"' || c == ';' || c == '\\'';\n",
+  "void die2(char *a, char *b) {\n",
+  "  s1_eputs(\"stage1: \");\n",
+  "  if (G_ERR_FILE && G_ERR_FILE[0]) {\n",
+  "    s1_eputs(G_ERR_FILE); s1_eputs(\":\"); s1_eputi(G_ERR_LINE); s1_eputs(\": \");\n",
+  "  } else if (G_ERR_LINE > 0) {\n",
+  "    s1_eputs(\"line \"); s1_eputi(G_ERR_LINE); s1_eputs(\": \");\n",
+  "  }\n",
+  "  s1_eputs(\"error: \"); s1_eputs(a); s1_eputs(b); s1_eputs(\"\\n\");\n",
+  "  exit(1);\n",
   "}\n",
   "\n",
-  "long parse_form(Par *p) {\n",
-  "  par_skip(p);\n",
-  "  if (p->pos >= p->len) return -1;\n",
-  "  char c = p->s[p->pos];\n",
-  "  if (c == '(') {\n",
-  "    p->pos = p->pos + 1;\n",
-  "    long lid = v_list_cap(4);\n",
-  "    while (1) {\n",
-  "      par_skip(p);\n",
-  "      if (p->pos >= p->len) { s1_err(\"parse error: unclosed '('\"); return V_NIL; }\n",
-  "      if (p->s[p->pos] == ')') { p->pos = p->pos + 1; return lid; }\n",
-  "      long item = parse_form(p);\n",
-  "      if (G_ERR) return V_NIL;\n",
-  "      v_list_push(lid, item);\n",
+  "void *xalloc(long n) {\n",
+  "  if (n <= 0) n = 1;\n",
+  "  void *p = calloc(1, n);\n",
+  "  if (!p) die(\"out of memory\");\n",
+  "  return p;\n",
+  "}\n",
+  "\n",
+  "void *xgrow(void *p, long n) {\n",
+  "  void *q = realloc(p, n);\n",
+  "  if (!q) die(\"out of memory\");\n",
+  "  return q;\n",
+  "}\n",
+  "\n",
+  "char *xstrndup(char *s, long n) {\n",
+  "  char *p = (char *)xalloc(n + 1);\n",
+  "  if (n > 0) memcpy(p, s, n);\n",
+  "  p[n] = 0;\n",
+  "  return p;\n",
+  "}\n",
+  "\n",
+  "char *xstrdup(char *s) { return xstrndup(s, strlen(s)); }\n",
+  "\n",
+  "void buf_res(Buf *b, long need) {\n",
+  "  if (b->len + need <= b->cap) return;\n",
+  "  long nc = b->cap ? b->cap * 2 : 1024;\n",
+  "  while (nc < b->len + need) nc = nc * 2;\n",
+  "  b->d = (unsigned char *)xgrow(b->d, nc);\n",
+  "  b->cap = nc;\n",
+  "}\n",
+  "\n",
+  "void buf_b(Buf *b, int v) {\n",
+  "  buf_res(b, 1);\n",
+  "  b->d[b->len++] = (unsigned char)(v & 255);\n",
+  "}\n",
+  "\n",
+  "void buf_n(Buf *b, void *p, long n) {\n",
+  "  if (n <= 0) return;\n",
+  "  buf_res(b, n);\n",
+  "  memcpy(b->d + b->len, p, n);\n",
+  "  b->len = b->len + n;\n",
+  "}\n",
+  "\n",
+  "void buf_s(Buf *b, char *s) { buf_n(b, s, strlen(s)); }\n",
+  "\n",
+  "void buf_u16(Buf *b, unsigned long v) {\n",
+  "  buf_res(b, 2);\n",
+  "  b->d[b->len++] = (unsigned char)(v & 255UL);\n",
+  "  b->d[b->len++] = (unsigned char)((v >> 8) & 255UL);\n",
+  "}\n",
+  "\n",
+  "void buf_u32(Buf *b, unsigned long v) {\n",
+  "  buf_res(b, 4);\n",
+  "  b->d[b->len++] = (unsigned char)(v & 255UL);\n",
+  "  b->d[b->len++] = (unsigned char)((v >> 8) & 255UL);\n",
+  "  b->d[b->len++] = (unsigned char)((v >> 16) & 255UL);\n",
+  "  b->d[b->len++] = (unsigned char)((v >> 24) & 255UL);\n",
+  "}\n",
+  "\n",
+  "void buf_u64(Buf *b, unsigned long v) {\n",
+  "  buf_u32(b, v & 0xFFFFFFFFUL);\n",
+  "  buf_u32(b, (v >> 32) & 0xFFFFFFFFUL);\n",
+  "}\n",
+  "\n",
+  "void buf_zero(Buf *b, long n) {\n",
+  "  if (n <= 0) return;\n",
+  "  buf_res(b, n);\n",
+  "  memset(b->d + b->len, 0, n);\n",
+  "  b->len = b->len + n;\n",
+  "}\n",
+  "\n",
+  "void buf_align(Buf *b, long al) {\n",
+  "  if (al <= 1) return;\n",
+  "  long r = b->len % al;\n",
+  "  if (r != 0) buf_zero(b, al - r);\n",
+  "}\n",
+  "\n",
+  "void patch_u32(Buf *b, long off, unsigned long v) {\n",
+  "  b->d[off + 0] = (unsigned char)(v & 255UL);\n",
+  "  b->d[off + 1] = (unsigned char)((v >> 8) & 255UL);\n",
+  "  b->d[off + 2] = (unsigned char)((v >> 16) & 255UL);\n",
+  "  b->d[off + 3] = (unsigned char)((v >> 24) & 255UL);\n",
+  "}\n",
+  "\n",
+  "void patch_u64(Buf *b, long off, unsigned long v) {\n",
+  "  patch_u32(b, off, v & 0xFFFFFFFFUL);\n",
+  "  patch_u32(b, off + 4, (v >> 32) & 0xFFFFFFFFUL);\n",
+  "}\n",
+  "\n",
+  "char *read_file_all(char *path, long *out_len) {\n",
+  "  int fd = open(path, S1_O_RDONLY, 0);\n",
+  "  if (fd < 0) return 0;\n",
+  "  long sz = lseek(fd, 0, S1_SEEK_END);\n",
+  "  if (sz < 0) { close(fd); return 0; }\n",
+  "  lseek(fd, 0, S1_SEEK_SET);\n",
+  "  char *p = (char *)xalloc(sz + 2);\n",
+  "  long got = 0;\n",
+  "  while (got < sz) {\n",
+  "    long r = read(fd, p + got, sz - got);\n",
+  "    if (r <= 0) break;\n",
+  "    got = got + r;\n",
+  "  }\n",
+  "  close(fd);\n",
+  "  p[got] = 0;\n",
+  "  if (out_len) *out_len = got;\n",
+  "  return p;\n",
+  "}\n",
+  "\n",
+  "/* ---- Character & Software IEEE-754 Double Literal Helpers ---------------- */\n",
+  "\n",
+  "int is_id0(int c) { return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 36; }\n",
+  "int is_id(int c)  { return is_id0(c) || (c >= 48 && c <= 57); }\n",
+  "int is_dig(int c) { return c >= 48 && c <= 57; }\n",
+  "int is_hex(int c) { return is_dig(c) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102); }\n",
+  "int is_ws(int c)  { return c == 32 || c == 9 || c == 13 || c == 11 || c == 12; }\n",
+  "\n",
+  "int hex_v(int c) {\n",
+  "  if (c >= 48 && c <= 57) return c - 48;\n",
+  "  if (c >= 65 && c <= 70) return c - 55;\n",
+  "  if (c >= 97 && c <= 102) return c - 87;\n",
+  "  return -1;\n",
+  "}\n",
+  "\n",
+  "/* Software IEEE-754 double bit encoder from integer mantissa * 2^bin_exp * 10^dec_exp\n",
+  "   Uses 64-bit normalized significand with high bit at bit 63 (exact enough for bootstrap!). */\n",
+  "unsigned long s1_mulhi64(unsigned long a, unsigned long b, unsigned long *lo_out) {\n",
+  "  unsigned long a0 = a & 0xFFFFFFFFUL;\n",
+  "  unsigned long a1 = a >> 32;\n",
+  "  unsigned long b0 = b & 0xFFFFFFFFUL;\n",
+  "  unsigned long b1 = b >> 32;\n",
+  "  unsigned long p00 = a0 * b0;\n",
+  "  unsigned long p01 = a0 * b1;\n",
+  "  unsigned long p10 = a1 * b0;\n",
+  "  unsigned long p11 = a1 * b1;\n",
+  "  unsigned long mid = (p00 >> 32) + (p01 & 0xFFFFFFFFUL) + (p10 & 0xFFFFFFFFUL);\n",
+  "  if (lo_out) *lo_out = (p00 & 0xFFFFFFFFUL) | (mid << 32);\n",
+  "  return p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);\n",
+  "}\n",
+  "\n",
+  "unsigned long pack_double_bits(unsigned long mant, long e2, long e10) {\n",
+  "  if (mant == 0UL) return 0UL;\n",
+  "  /* Normalize mant so bit 63 is 1 */\n",
+  "  while ((mant & 0x8000000000000000UL) == 0UL) { mant = mant << 1; e2--; }\n",
+  "  /* Apply powers of 10 via normalized fixed-point 64-bit multiplies */\n",
+  "  /* 10 = 1.25 * 2^3 -> 0xA000000000000000 * 2^(-60) */\n",
+  "  while (e10 > 0) {\n",
+  "    unsigned long lo = 0UL;\n",
+  "    unsigned long hi = s1_mulhi64(mant, 0xA000000000000000UL, &lo);\n",
+  "    e2 = e2 + 4;\n",
+  "    if ((hi & 0x8000000000000000UL) == 0UL) {\n",
+  "      hi = (hi << 1) | (lo >> 63);\n",
+  "      e2--;\n",
   "    }\n",
+  "    mant = hi;\n",
+  "    e10--;\n",
   "  }\n",
-  "  if (c == ')') { s1_err(\"parse error: unexpected ')'\"); return V_NIL; }\n",
-  "  if (c == '\\'') {\n",
-  "    p->pos = p->pos + 1;\n",
-  "    long inner = parse_form(p);\n",
-  "    if (inner < 0 || G_ERR) { s1_err(\"parse error: unexpected EOF after quote\"); return V_NIL; }\n",
-  "    long q = v_list_cap(2);\n",
-  "    v_list_push(q, v_sym_n(\"quote\", 5));\n",
-  "    v_list_push(q, inner);\n",
-  "    return q;\n",
+  "  /* 1/10 = 0.8 * 2^(-3) -> 0xCCCCCCCCCCCCCCCD * 2^(-64) * 2^(-3) */\n",
+  "  while (e10 < 0) {\n",
+  "    unsigned long lo = 0UL;\n",
+  "    unsigned long hi = s1_mulhi64(mant, 0xCCCCCCCCCCCCCCCDUL, &lo);\n",
+  "    e2 = e2 - 3;\n",
+  "    if ((hi & 0x8000000000000000UL) == 0UL) {\n",
+  "      hi = (hi << 1) | (lo >> 63);\n",
+  "      e2--;\n",
+  "    }\n",
+  "    mant = hi;\n",
+  "    e10++;\n",
   "  }\n",
-  "  if (c == '\"') {\n",
-  "    p->pos = p->pos + 1;\n",
-  "    char *tmp = (char *)malloc(65536);\n",
-  "    long tl = 0;\n",
-  "    while (p->pos < p->len) {\n",
-  "      char ch = p->s[p->pos];\n",
-  "      p->pos = p->pos + 1;\n",
-  "      if (ch == '\"') return v_str_n(tmp, tl);\n",
-  "      if (ch == '\\n') p->line = p->line + 1;\n",
-  "      if (ch == '\\\\') {\n",
-  "        if (p->pos >= p->len) { s1_err(\"parse error: unterminated escape\"); return V_NIL; }\n",
-  "        char e = p->s[p->pos];\n",
-  "        p->pos = p->pos + 1;\n",
-  "        if (e == 'n') ch = 10;\n",
-  "        else if (e == 't') ch = 9;\n",
-  "        else if (e == 'r') ch = 13;\n",
-  "        else ch = e;\n",
+  "  /* Value is mant * 2^e2 with bit 63 = 1 -> exponent of MSB is e2 + 63 */\n",
+  "  long exp = e2 + 63 + 1023;\n",
+  "  if (exp >= 2047) return 0x7FF0000000000000UL;\n",
+  "  if (exp <= 0) return 0UL;\n",
+  "  /* Round 64-bit mant to 53-bit significand (shift right by 11, avoiding 64-bit wraparound) */\n",
+  "  unsigned long sig = (mant >> 11) + ((mant >> 10) & 1UL);\n",
+  "  if (sig >= (1UL << 53)) { sig = sig >> 1; exp++; if (exp >= 2047) return 0x7FF0000000000000UL; }\n",
+  "  return (((unsigned long)exp) << 52) | (sig & 0x000FFFFFFFFFFFFFUL);\n",
+  "}\n",
+  "\n",
+  "unsigned long parse_double_bits(char *s, long len) {\n",
+  "  long i = 0;\n",
+  "  unsigned long mant = 0UL;\n",
+  "  long e2 = 0;\n",
+  "  long e10 = 0;\n",
+  "  if (len >= 2 && s[0] == 48 && (s[1] == 120 || s[1] == 88)) {\n",
+  "    /* Hex float: 0x1.fp3 */\n",
+  "    i = 2;\n",
+  "    int seen_dot = 0;\n",
+  "    while (i < len) {\n",
+  "      int c = s[i];\n",
+  "      if (c == 46) { seen_dot = 1; i++; continue; }\n",
+  "      if (c == 112 || c == 80) {\n",
+  "        i++;\n",
+  "        int en = 0; long ev = 0;\n",
+  "        if (i < len && s[i] == 45) { en = 1; i++; }\n",
+  "        else if (i < len && s[i] == 43) i++;\n",
+  "        while (i < len && is_dig(s[i])) { ev = ev * 10 + (s[i] - 48); i++; }\n",
+  "        e2 = e2 + (en ? (0 - ev) : ev);\n",
+  "        break;\n",
   "      }\n",
-  "      if (tl < 65535) { tmp[tl] = ch; tl = tl + 1; }\n",
+  "      int hv = hex_v(c);\n",
+  "      if (hv < 0) break;\n",
+  "      if (mant < 0x0FFFFFFFFFFFFFFFUL) {\n",
+  "        mant = (mant << 4) | (unsigned long)hv;\n",
+  "        if (seen_dot) e2 = e2 - 4;\n",
+  "      } else {\n",
+  "        if (!seen_dot) e2 = e2 + 4;\n",
+  "      }\n",
+  "      i++;\n",
   "    }\n",
-  "    s1_err(\"parse error: unterminated string\");\n",
-  "    return V_NIL;\n",
+  "    return pack_double_bits(mant, e2, 0);\n",
   "  }\n",
-  "  long st = p->pos;\n",
-  "  while (p->pos < p->len && !is_delim(p->s[p->pos])) p->pos = p->pos + 1;\n",
-  "  long tl = p->pos - st;\n",
-  "  char *ts = p->s + st;\n",
-  "  if (s1_streq(ts, tl, \"nil\", 3)) return V_NIL;\n",
-  "  if (s1_streq(ts, tl, \"true\", 4)) return V_TRUE;\n",
-  "  if (s1_streq(ts, tl, \"false\", 5)) return V_FALSE;\n",
-  "  /* Try integer */\n",
-  "  long idx = 0;\n",
-  "  long neg = 0;\n",
-  "  if (ts[0] == '-' && tl > 1) { neg = 1; idx = 1; }\n",
-  "  long is_num = 1;\n",
-  "  unsigned long acc = 0;\n",
-  "  while (idx < tl) {\n",
-  "    if (ts[idx] < '0' || ts[idx] > '9') { is_num = 0; break; }\n",
-  "    acc = acc * 10 + (unsigned long)(ts[idx] - '0');\n",
-  "    idx = idx + 1;\n",
+  "  int seen_dot = 0;\n",
+  "  while (i < len) {\n",
+  "    int c = s[i];\n",
+  "    if (c == 46) { seen_dot = 1; i++; continue; }\n",
+  "    if (c == 101 || c == 69) {\n",
+  "      i++;\n",
+  "      int en = 0; long ev = 0;\n",
+  "      if (i < len && s[i] == 45) { en = 1; i++; }\n",
+  "      else if (i < len && s[i] == 43) i++;\n",
+  "      while (i < len && is_dig(s[i])) { ev = ev * 10 + (s[i] - 48); i++; }\n",
+  "      e10 = e10 + (en ? (0 - ev) : ev);\n",
+  "      break;\n",
+  "    }\n",
+  "    if (!is_dig(c)) break;\n",
+  "    if (mant <= 1844674407370955160UL) {\n",
+  "      mant = mant * 10UL + (unsigned long)(c - 48);\n",
+  "      if (seen_dot) e10--;\n",
+  "    } else {\n",
+  "      if (!seen_dot) e10++;\n",
+  "    }\n",
+  "    i++;\n",
   "  }\n",
-  "  if (is_num) return v_int(neg ? (long)(0 - acc) : (long)acc);\n",
-  "  return v_sym_n(ts, tl);\n",
+  "  return pack_double_bits(mant, 0, e10);\n",
   "}\n",
   "\n",
-  "long parse_prog(char *src, long slen) {\n",
-  "  Par p;\n",
-  "  p.s = src; p.len = slen; p.pos = 0; p.line = 1;\n",
-  "  if (slen >= 2 && src[0] == '#' && src[1] == '!') {\n",
-  "    while (p.pos < p.len && p.s[p.pos] != '\\n') p.pos = p.pos + 1;\n",
+  "/* ---- C89 Preprocessor ---------------------------------------------------- */\n",
+  "\n",
+  "typedef struct Macro {\n",
+  "  char *name;\n",
+  "  int   is_func;\n",
+  "  int   nparams;\n",
+  "  char **params;\n",
+  "  char *body;\n",
+  "  int   active;\n",
+  "  int   hiding;\n",
+  "} Macro;\n",
+  "\n",
+  "Macro *G_MACS;\n",
+  "long   G_NMACS;\n",
+  "long   G_CMACS;\n",
+  "\n",
+  "char **G_INCDIRS;\n",
+  "long   G_NINCDIRS;\n",
+  "\n",
+  "char **G_FILES;\n",
+  "long   G_NFILES;\n",
+  "long   G_CFILES;\n",
+  "\n",
+  "long G_PP_DEPTH;\n",
+  "char *G_PP_FILE;\n",
+  "long  G_PP_LINE;\n",
+  "\n",
+  "long intern_file(char *path) {\n",
+  "  long i = 0;\n",
+  "  while (i < G_NFILES) {\n",
+  "    if (strcmp(G_FILES[i], path) == 0) return i;\n",
+  "    i++;\n",
   "  }\n",
-  "  long forms = v_list_cap(16);\n",
-  "  while (1) {\n",
-  "    par_skip(&p);\n",
-  "    if (p.pos >= p.len) break;\n",
-  "    long f = parse_form(&p);\n",
-  "    if (G_ERR) return V_NIL;\n",
-  "    if (f < 0) break;\n",
-  "    v_list_push(forms, f);\n",
+  "  if (G_NFILES >= G_CFILES) {\n",
+  "    G_CFILES = G_CFILES ? G_CFILES * 2 : 64;\n",
+  "    G_FILES = (char **)xgrow(G_FILES, G_CFILES * sizeof(char *));\n",
   "  }\n",
-  "  return forms;\n",
+  "  G_FILES[G_NFILES] = xstrdup(path);\n",
+  "  return G_NFILES++;\n",
   "}\n",
   "\n",
-  "/* ---- Builtins & Evaluator ------------------------------------------------ */\n",
-  "\n",
-  "long eval_node(long node, long eid);\n",
-  "long call_val(long fn, long *argv, long argc, long eid);\n",
-  "\n",
-  "long cap_ok_fs_read(void) {\n",
-  "  if (G_DENY_FS_READ) return 0;\n",
-  "  if (G_ALLOW_SET && !G_ALLOW_FS_READ) return 0;\n",
-  "  return 1;\n",
-  "}\n",
-  "long cap_ok_fs_write(void) {\n",
-  "  if (G_DENY_FS_WRITE) return 0;\n",
-  "  if (G_ALLOW_SET && !G_ALLOW_FS_WRITE) return 0;\n",
-  "  return 1;\n",
+  "long find_macro(char *name, long nlen) {\n",
+  "  long i = G_NMACS - 1;\n",
+  "  while (i >= 0) {\n",
+  "    if (G_MACS[i].active && (long)strlen(G_MACS[i].name) == nlen && memcmp(G_MACS[i].name, name, nlen) == 0)\n",
+  "      return i;\n",
+  "    i--;\n",
+  "  }\n",
+  "  return -1;\n",
   "}\n",
   "\n",
-  "long run_builtin(long bid, long *av, long ac, long eid) {\n",
-  "  if (bid == 1) { long a = 0; long i = 0; while (i < ac) { a = a + G_VALS[av[i]].iv; i = i + 1; } return v_int(a); }\n",
-  "  if (bid == 2) {\n",
-  "    if (ac == 1) return v_int(-G_VALS[av[0]].iv);\n",
-  "    long a = G_VALS[av[0]].iv; long i = 1;\n",
-  "    while (i < ac) { a = a - G_VALS[av[i]].iv; i = i + 1; }\n",
-  "    return v_int(a);\n",
-  "  }\n",
-  "  if (bid == 3) { long a = 1; long i = 0; while (i < ac) { a = a * G_VALS[av[i]].iv; i = i + 1; } return v_int(a); }\n",
-  "  if (bid == 4) {\n",
-  "    long a = G_VALS[av[0]].iv; long i = 1;\n",
-  "    while (i < ac) { long d = G_VALS[av[i]].iv; if (d == 0) { s1_err(\"/: division by zero\"); return V_NIL; } a = a / d; i = i + 1; }\n",
-  "    return v_int(a);\n",
-  "  }\n",
-  "  if (bid == 5) { long d = G_VALS[av[1]].iv; if (d == 0) { s1_err(\"%: division by zero\"); return V_NIL; } return v_int(G_VALS[av[0]].iv % d); }\n",
-  "  if (bid == 6) { long i = 1; while (i < ac) { if (!v_eq(av[0], av[i])) return V_FALSE; i = i + 1; } return V_TRUE; }\n",
-  "  if (bid == 7) { return v_bool(!v_eq(av[0], av[1])); }\n",
-  "  if (bid == 8) { return v_bool(G_VALS[av[0]].iv <  G_VALS[av[1]].iv); }\n",
-  "  if (bid == 9) { return v_bool(G_VALS[av[0]].iv <= G_VALS[av[1]].iv); }\n",
-  "  if (bid == 10) { return v_bool(G_VALS[av[0]].iv >  G_VALS[av[1]].iv); }\n",
-  "  if (bid == 11) { return v_bool(G_VALS[av[0]].iv >= G_VALS[av[1]].iv); }\n",
-  "  if (bid == 12) { return v_bool(!v_truthy(av[0])); }\n",
-  "  if (bid == 13) {\n",
-  "    /* str */\n",
-  "    char *b = (char *)malloc(65536); long bl = 0;\n",
-  "    long i = 0;\n",
-  "    while (i < ac) { fmt_val(av[i], 0, 0, b, &bl, 65536); i = i + 1; }\n",
-  "    return v_str_n(b, bl);\n",
-  "  }\n",
-  "  if (bid == 14 || bid == 15) {\n",
-  "    /* println / print */\n",
-  "    char *b = (char *)malloc(65536); long bl = 0;\n",
-  "    long i = 0;\n",
-  "    while (i < ac) {\n",
-  "      if (i > 0) sb_put(b, &bl, 65536, ' ');\n",
-  "      fmt_val(av[i], 0, 0, b, &bl, 65536);\n",
-  "      i = i + 1;\n",
-  "    }\n",
-  "    if (bid == 14) sb_put(b, &bl, 65536, 10);\n",
-  "    s1_out_bytes(b, bl);\n",
-  "    return V_NIL;\n",
-  "  }\n",
-  "  if (bid == 16) {\n",
-  "    /* list */\n",
-  "    long lid = v_list_cap(ac > 4 ? ac : 4);\n",
-  "    long i = 0;\n",
-  "    while (i < ac) { v_list_push(lid, av[i]); i = i + 1; }\n",
-  "    return lid;\n",
-  "  }\n",
-  "  if (bid == 17) {\n",
-  "    /* len */\n",
-  "    long t = G_VALS[av[0]].type;\n",
-  "    if (t == T_LIST) return v_int(G_VALS[av[0]].l_len);\n",
-  "    if (t == T_MAP) return v_int(G_VALS[av[0]].l_len / 2);\n",
-  "    if (t == T_STR) return v_int(G_VALS[av[0]].s_len);\n",
-  "    s1_err(\"len: expected list, map, or str\"); return V_NIL;\n",
-  "  }\n",
-  "  if (bid == 18) {\n",
-  "    /* nth */\n",
-  "    long n = G_VALS[av[0]].l_len;\n",
-  "    long idx = G_VALS[av[1]].iv;\n",
-  "    if (idx < 0) idx = n + idx;\n",
-  "    if (idx < 0 || idx >= n) { if (ac >= 3) return av[2]; s1_err(\"nth: index out of range\"); return V_NIL; }\n",
-  "    return G_ITEMS[G_VALS[av[0]].l_off + idx];\n",
-  "  }\n",
-  "  if (bid == 19) { return G_VALS[av[0]].l_len > 0 ? G_ITEMS[G_VALS[av[0]].l_off] : V_NIL; }\n",
-  "  if (bid == 20) {\n",
-  "    long n = G_VALS[av[0]].l_len;\n",
-  "    long out = v_list_cap(n > 1 ? n - 1 : 4);\n",
-  "    long i = 1;\n",
-  "    while (i < n) { v_list_push(out, G_ITEMS[G_VALS[av[0]].l_off + i]); i = i + 1; }\n",
-  "    return out;\n",
-  "  }\n",
-  "  if (bid == 21) {\n",
-  "    /* push */\n",
-  "    long n = G_VALS[av[0]].l_len;\n",
-  "    long out = v_list_cap(n + 2);\n",
-  "    long i = 0;\n",
-  "    while (i < n) { v_list_push(out, G_ITEMS[G_VALS[av[0]].l_off + i]); i = i + 1; }\n",
-  "    v_list_push(out, av[1]);\n",
-  "    return out;\n",
-  "  }\n",
-  "  if (bid == 22) {\n",
-  "    /* range */\n",
-  "    long s = 0; long e = 0; long st = 1;\n",
-  "    if (ac == 1) e = G_VALS[av[0]].iv;\n",
-  "    else { s = G_VALS[av[0]].iv; e = G_VALS[av[1]].iv; if (ac >= 3) st = G_VALS[av[2]].iv; }\n",
-  "    long out = v_list_cap(16);\n",
-  "    long i = s;\n",
-  "    while ((st > 0 && i < e) || (st < 0 && i > e)) { v_list_push(out, v_int(i)); i = i + st; }\n",
-  "    return out;\n",
-  "  }\n",
-  "  if (bid == 23) {\n",
-  "    /* list/map */\n",
-  "    long n = G_VALS[av[1]].l_len;\n",
-  "    long out = v_list_cap(n > 4 ? n : 4);\n",
-  "    long i = 0;\n",
-  "    while (i < n) {\n",
-  "      long a1[1]; a1[0] = G_ITEMS[G_VALS[av[1]].l_off + i];\n",
-  "      long r = call_val(av[0], a1, 1, eid);\n",
-  "      if (G_ERR) return V_NIL;\n",
-  "      v_list_push(out, r);\n",
-  "      i = i + 1;\n",
-  "    }\n",
-  "    return out;\n",
-  "  }\n",
-  "  if (bid == 24) {\n",
-  "    /* list/filter */\n",
-  "    long n = G_VALS[av[1]].l_len;\n",
-  "    long out = v_list_cap(4);\n",
-  "    long i = 0;\n",
-  "    while (i < n) {\n",
-  "      long a1[1]; a1[0] = G_ITEMS[G_VALS[av[1]].l_off + i];\n",
-  "      long r = call_val(av[0], a1, 1, eid);\n",
-  "      if (G_ERR) return V_NIL;\n",
-  "      if (v_truthy(r)) v_list_push(out, a1[0]);\n",
-  "      i = i + 1;\n",
-  "    }\n",
-  "    return out;\n",
-  "  }\n",
-  "  if (bid == 25) {\n",
-  "    /* list/reduce */\n",
-  "    long acc = av[1];\n",
-  "    long n = G_VALS[av[2]].l_len;\n",
-  "    long i = 0;\n",
-  "    while (i < n) {\n",
-  "      long a2[2]; a2[0] = acc; a2[1] = G_ITEMS[G_VALS[av[2]].l_off + i];\n",
-  "      acc = call_val(av[0], a2, 2, eid);\n",
-  "      if (G_ERR) return V_NIL;\n",
-  "      i = i + 1;\n",
-  "    }\n",
-  "    return acc;\n",
-  "  }\n",
-  "  if (bid == 26) {\n",
-  "    /* list/sum */\n",
-  "    long sum = 0; long n = G_VALS[av[0]].l_len; long i = 0;\n",
-  "    while (i < n) { sum = sum + G_VALS[G_ITEMS[G_VALS[av[0]].l_off + i]].iv; i = i + 1; }\n",
-  "    return v_int(sum);\n",
-  "  }\n",
-  "  if (bid == 27) {\n",
-  "    /* map */\n",
-  "    long m = v_map_new();\n",
-  "    long i = 0;\n",
-  "    while (i + 1 < ac) { v_map_put(m, av[i], av[i + 1]); i = i + 2; }\n",
-  "    return m;\n",
-  "  }\n",
-  "  if (bid == 28) {\n",
-  "    /* get */\n",
-  "    long j = v_map_find(av[0], G_SBUF + G_VALS[av[1]].s_off, G_VALS[av[1]].s_len);\n",
-  "    if (j >= 0) return G_ITEMS[G_VALS[av[0]].l_off + j + 1];\n",
-  "    return ac >= 3 ? av[2] : V_NIL;\n",
-  "  }\n",
-  "  if (bid == 29) {\n",
-  "    /* assoc */\n",
-  "    long m = v_map_new();\n",
-  "    long n = G_VALS[av[0]].l_len; long i = 0;\n",
-  "    while (i + 1 < n) { v_map_put(m, G_ITEMS[G_VALS[av[0]].l_off + i], G_ITEMS[G_VALS[av[0]].l_off + i + 1]); i = i + 2; }\n",
-  "    i = 1;\n",
-  "    while (i + 1 < ac) { v_map_put(m, av[i], av[i + 1]); i = i + 2; }\n",
-  "    return m;\n",
-  "  }\n",
-  "  if (bid == 30) {\n",
-  "    /* json/encode */\n",
-  "    char *b = (char *)malloc(65536); long bl = 0;\n",
-  "    fmt_val(av[0], 1, 1, b, &bl, 65536);\n",
-  "    return v_str_n(b, bl);\n",
-  "  }\n",
-  "  if (bid == 31) {\n",
-  "    /* hash/sha256 */\n",
-  "    unsigned char d[32];\n",
-  "    s1_sha256((unsigned char *)(G_SBUF + G_VALS[av[0]].s_off), G_VALS[av[0]].s_len, d);\n",
-  "    char hx[65];\n",
-  "    char *hd = \"0123456789abcdef\";\n",
-  "    long i = 0;\n",
-  "    while (i < 32) { hx[i*2] = hd[(d[i] >> 4) & 15]; hx[i*2 + 1] = hd[d[i] & 15]; i = i + 1; }\n",
-  "    hx[64] = 0;\n",
-  "    return v_str_n(hx, 64);\n",
-  "  }\n",
-  "  if (bid == 32) {\n",
-  "    /* hex/encode */\n",
-  "    long sl = G_VALS[av[0]].s_len;\n",
-  "    unsigned char *sp = (unsigned char *)(G_SBUF + G_VALS[av[0]].s_off);\n",
-  "    char *hx = (char *)malloc(sl * 2 + 1);\n",
-  "    char *hd = \"0123456789abcdef\";\n",
-  "    long i = 0;\n",
-  "    while (i < sl) { hx[i*2] = hd[(sp[i] >> 4) & 15]; hx[i*2 + 1] = hd[sp[i] & 15]; i = i + 1; }\n",
-  "    hx[sl * 2] = 0;\n",
-  "    return v_str_n(hx, sl * 2);\n",
-  "  }\n",
-  "  if (bid == 33) {\n",
-  "    /* fs/read */\n",
-  "    if (!cap_ok_fs_read()) { s1_err(\"capability denied: fs-read\"); return V_NIL; }\n",
-  "    int fd = open(G_SBUF + G_VALS[av[0]].s_off, 0, 0);\n",
-  "    if (fd < 0) { s1_err2(\"fs/read: cannot open \", G_SBUF + G_VALS[av[0]].s_off); return V_NIL; }\n",
-  "    char *buf = (char *)malloc(262144);\n",
-  "    long tot = 0;\n",
-  "    while (tot < 262140) {\n",
-  "      long r = read(fd, buf + tot, 262140 - tot);\n",
-  "      if (r <= 0) break;\n",
-  "      tot = tot + r;\n",
-  "    }\n",
-  "    close(fd);\n",
-  "    return v_str_n(buf, tot);\n",
-  "  }\n",
-  "  if (bid == 34) {\n",
-  "    /* fs/write */\n",
-  "    if (!cap_ok_fs_write()) { s1_err(\"capability denied: fs-write\"); return V_NIL; }\n",
-  "    int fd = open(G_SBUF + G_VALS[av[0]].s_off, 577, 420);\n",
-  "    if (fd < 0) { s1_err2(\"fs/write: cannot open \", G_SBUF + G_VALS[av[0]].s_off); return V_NIL; }\n",
-  "    s1_write_all(fd, G_SBUF + G_VALS[av[1]].s_off, G_VALS[av[1]].s_len);\n",
-  "    close(fd);\n",
-  "    return V_TRUE;\n",
-  "  }\n",
-  "  if (bid == 35) { return v_str(\"stage1-elf64\"); }\n",
-  "  if (bid == 36) { return G_ARGS_ID; }\n",
-  "  if (bid == 37) {\n",
-  "    if (!v_truthy(av[0])) {\n",
-  "      if (ac >= 2) s1_err(G_SBUF + G_VALS[av[1]].s_off);\n",
-  "      else s1_err(\"assertion failed\");\n",
-  "      return V_NIL;\n",
-  "    }\n",
-  "    return V_TRUE;\n",
-  "  }\n",
-  "  if (bid == 38) { s1_err(G_SBUF + G_VALS[av[0]].s_off); return V_NIL; }\n",
-  "  if (bid == 39) { return v_int(G_VALS[av[0]].s_len); }\n",
-  "  if (bid == 40) {\n",
-  "    /* str/join */\n",
-  "    char *sep = G_SBUF + G_VALS[av[0]].s_off; long sepl = G_VALS[av[0]].s_len;\n",
-  "    long n = G_VALS[av[1]].l_len;\n",
-  "    char *b = (char *)malloc(65536); long bl = 0;\n",
-  "    long i = 0;\n",
-  "    while (i < n) {\n",
-  "      if (i > 0) sb_puts(b, &bl, 65536, sep, sepl);\n",
-  "      fmt_val(G_ITEMS[G_VALS[av[1]].l_off + i], 0, 0, b, &bl, 65536);\n",
-  "      i = i + 1;\n",
-  "    }\n",
-  "    return v_str_n(b, bl);\n",
-  "  }\n",
-  "  if (bid == 41) { return v_int(G_VALS[av[0]].iv & G_VALS[av[1]].iv); }\n",
-  "  if (bid == 42) { return v_int(G_VALS[av[0]].iv | G_VALS[av[1]].iv); }\n",
-  "  if (bid == 43) { return v_int(G_VALS[av[0]].iv ^ G_VALS[av[1]].iv); }\n",
-  "  if (bid == 44) { return v_int(G_VALS[av[0]].iv << (G_VALS[av[1]].iv & 63)); }\n",
-  "  if (bid == 45) { return v_int((long)((unsigned long)G_VALS[av[0]].iv >> (G_VALS[av[1]].iv & 63))); }\n",
-  "  if (bid == 46) { exit(ac > 0 ? (int)G_VALS[av[0]].iv : 0); return V_NIL; }\n",
-  "  return V_NIL;\n",
+  "void undef_macro(char *name, long nlen) {\n",
+  "  long idx = find_macro(name, nlen);\n",
+  "  if (idx >= 0) G_MACS[idx].active = 0;\n",
   "}\n",
   "\n",
-  "long call_val(long fn, long *argv, long argc, long eid) {\n",
-  "  if (G_VALS[fn].type == T_BUILTIN) return run_builtin(G_VALS[fn].iv, argv, argc, eid);\n",
-  "  if (G_VALS[fn].type == T_FN) {\n",
-  "    long f = env_new(G_VALS[fn].env_id);\n",
-  "    long ps = G_VALS[fn].params_id;\n",
-  "    long pn = G_VALS[ps].l_len;\n",
-  "    long i = 0;\n",
-  "    while (i < pn) {\n",
-  "      long pv = G_ITEMS[G_VALS[ps].l_off + i];\n",
-  "      env_def_n(f, G_SBUF + G_VALS[pv].s_off, G_VALS[pv].s_len, i < argc ? argv[i] : V_NIL);\n",
-  "      i = i + 1;\n",
+  "void def_macro(char *name, int is_func, int nparams, char **params, char *body) {\n",
+  "  long idx = find_macro(name, strlen(name));\n",
+  "  if (idx < 0) {\n",
+  "    if (G_NMACS >= G_CMACS) {\n",
+  "      G_CMACS = G_CMACS ? G_CMACS * 2 : 256;\n",
+  "      G_MACS = (Macro *)xgrow(G_MACS, G_CMACS * sizeof(Macro));\n",
   "    }\n",
-  "    long bd = G_VALS[fn].body_id;\n",
-  "    long bn = G_VALS[bd].l_len;\n",
-  "    long res = V_NIL;\n",
-  "    i = 0;\n",
-  "    while (i < bn) {\n",
-  "      res = eval_node(G_ITEMS[G_VALS[bd].l_off + i], f);\n",
-  "      if (G_ERR) return V_NIL;\n",
-  "      i = i + 1;\n",
-  "    }\n",
-  "    return res;\n",
+  "    idx = G_NMACS++;\n",
   "  }\n",
-  "  s1_err(\"not callable\");\n",
-  "  return V_NIL;\n",
+  "  G_MACS[idx].name = xstrdup(name);\n",
+  "  G_MACS[idx].is_func = is_func;\n",
+  "  G_MACS[idx].nparams = nparams;\n",
+  "  G_MACS[idx].params = params;\n",
+  "  G_MACS[idx].body = xstrdup(body);\n",
+  "  G_MACS[idx].active = 1;\n",
+  "  G_MACS[idx].hiding = 0;\n",
   "}\n",
   "\n",
-  "long eval_node(long node, long eid) {\n",
-  "  if (G_ERR) return V_NIL;\n",
-  "  G_DEPTH = G_DEPTH + 1;\n",
-  "  if (G_DEPTH > 1024) { G_DEPTH = G_DEPTH - 1; s1_err(\"recursion limit exceeded\"); return V_NIL; }\n",
-  "  long t = G_VALS[node].type;\n",
-  "  if (t == T_SYM) {\n",
-  "    long v = env_get(eid, G_SBUF + G_VALS[node].s_off, G_VALS[node].s_len);\n",
-  "    G_DEPTH = G_DEPTH - 1;\n",
-  "    if (v < 0) { s1_err2(\"unbound symbol: \", G_SBUF + G_VALS[node].s_off); return V_NIL; }\n",
+  "void def_obj_macro(char *name, char *val) {\n",
+  "  def_macro(name, 0, 0, 0, val);\n",
+  "}\n",
+  "\n",
+  "/* Strip line-splices and comments into clean buffer preserving line count */\n",
+  "char *pp_clean(char *src, long len, long *out_len) {\n",
+  "  Buf b; b.d = 0; b.len = 0; b.cap = 0;\n",
+  "  long i = 0;\n",
+  "  while (i < len) {\n",
+  "    int c = (unsigned char)src[i];\n",
+  "    if (c == 92 && i + 1 < len && src[i + 1] == 10) { i = i + 2; continue; }\n",
+  "    if (c == 92 && i + 2 < len && src[i + 1] == 13 && src[i + 2] == 10) { i = i + 3; continue; }\n",
+  "    if (c == 34 || c == 39) {\n",
+  "      int q = c;\n",
+  "      buf_b(&b, c); i++;\n",
+  "      while (i < len) {\n",
+  "        int ch = (unsigned char)src[i];\n",
+  "        if (ch == 92 && i + 1 < len && src[i + 1] == 10) { i = i + 2; continue; }\n",
+  "        if (ch == 92 && i + 2 < len && src[i + 1] == 13 && src[i + 2] == 10) { i = i + 3; continue; }\n",
+  "        buf_b(&b, ch); i++;\n",
+  "        if (ch == 92 && i < len) { buf_b(&b, (unsigned char)src[i]); i++; }\n",
+  "        else if (ch == q) break;\n",
+  "      }\n",
+  "      continue;\n",
+  "    }\n",
+  "    if (c == 47 && i + 1 < len && src[i + 1] == 47) {\n",
+  "      i = i + 2;\n",
+  "      while (i < len && src[i] != 10) i++;\n",
+  "      buf_b(&b, 32);\n",
+  "      continue;\n",
+  "    }\n",
+  "    if (c == 47 && i + 1 < len && src[i + 1] == 42) {\n",
+  "      i = i + 2;\n",
+  "      buf_b(&b, 32);\n",
+  "      while (i + 1 < len && !(src[i] == 42 && src[i + 1] == 47)) {\n",
+  "        if (src[i] == 10) buf_b(&b, 10);\n",
+  "        i++;\n",
+  "      }\n",
+  "      if (i + 1 < len) i = i + 2;\n",
+  "      continue;\n",
+  "    }\n",
+  "    buf_b(&b, c);\n",
+  "    i++;\n",
+  "  }\n",
+  "  buf_b(&b, 0);\n",
+  "  if (out_len) *out_len = b.len - 1;\n",
+  "  return (char *)b.d;\n",
+  "}\n",
+  "\n",
+  "void pp_expand_str(char *src, long len, Buf *out, int depth);\n",
+  "\n",
+  "void pp_stringify(char *s, long len, Buf *out) {\n",
+  "  while (len > 0 && is_ws((unsigned char)*s)) { s++; len--; }\n",
+  "  while (len > 0 && is_ws((unsigned char)s[len - 1])) len--;\n",
+  "  buf_b(out, 34);\n",
+  "  long i = 0;\n",
+  "  while (i < len) {\n",
+  "    int c = (unsigned char)s[i];\n",
+  "    if (c == 1) { i++; continue; }\n",
+  "    if (c == 34 || c == 92) { buf_b(out, 92); buf_b(out, c); }\n",
+  "    else if (c == 10) { buf_b(out, 32); }\n",
+  "    else buf_b(out, c);\n",
+  "    i++;\n",
+  "  }\n",
+  "  buf_b(out, 34);\n",
+  "}\n",
+  "\n",
+  "int pp_find_param(Macro *m, char *name, long nlen) {\n",
+  "  int i = 0;\n",
+  "  while (i < m->nparams) {\n",
+  "    if ((long)strlen(m->params[i]) == nlen && memcmp(m->params[i], name, nlen) == 0) return i;\n",
+  "    i++;\n",
+  "  }\n",
+  "  return -1;\n",
+  "}\n",
+  "\n",
+  "/* Substitute macro parameters (handling #p stringification and a ## b pasting) */\n",
+  "char *pp_subst(Macro *m, char **args, long *alens, long *out_len) {\n",
+  "  Buf b; b.d = 0; b.len = 0; b.cap = 0;\n",
+  "  char *s = m->body;\n",
+  "  long len = strlen(s);\n",
+  "  long i = 0;\n",
+  "  while (i < len) {\n",
+  "    int c = (unsigned char)s[i];\n",
+  "    if (c == 34 || c == 39) {\n",
+  "      int q = c;\n",
+  "      buf_b(&b, c); i++;\n",
+  "      while (i < len) {\n",
+  "        int ch = (unsigned char)s[i];\n",
+  "        buf_b(&b, ch); i++;\n",
+  "        if (ch == 92 && i < len) { buf_b(&b, (unsigned char)s[i]); i++; }\n",
+  "        else if (ch == q) break;\n",
+  "      }\n",
+  "      continue;\n",
+  "    }\n",
+  "    if (c == 35 && i + 1 < len && s[i + 1] == 35) {\n",
+  "      /* Token paste ##: trim trailing spaces in b and leading spaces after ## */\n",
+  "      while (b.len > 0 && is_ws(b.d[b.len - 1])) b.len--;\n",
+  "      i = i + 2;\n",
+  "      while (i < len && is_ws((unsigned char)s[i])) i++;\n",
+  "      /* If next token is a parameter, paste raw arg directly */\n",
+  "      if (i < len && is_id0((unsigned char)s[i])) {\n",
+  "        long st = i;\n",
+  "        while (i < len && is_id((unsigned char)s[i])) i++;\n",
+  "        int pi = pp_find_param(m, s + st, i - st);\n",
+  "        if (pi >= 0) {\n",
+  "          char *as = args[pi]; long al = alens[pi];\n",
+  "          while (al > 0 && is_ws((unsigned char)*as)) { as++; al--; }\n",
+  "          while (al > 0 && is_ws((unsigned char)as[al - 1])) al--;\n",
+  "          buf_n(&b, as, al);\n",
+  "        } else {\n",
+  "          buf_n(&b, s + st, i - st);\n",
+  "        }\n",
+  "      }\n",
+  "      continue;\n",
+  "    }\n",
+  "    if (c == 35) {\n",
+  "      /* Stringification #param */\n",
+  "      long j = i + 1;\n",
+  "      while (j < len && is_ws((unsigned char)s[j])) j++;\n",
+  "      if (j < len && is_id0((unsigned char)s[j])) {\n",
+  "        long st = j;\n",
+  "        while (j < len && is_id((unsigned char)s[j])) j++;\n",
+  "        int pi = pp_find_param(m, s + st, j - st);\n",
+  "        if (pi >= 0) {\n",
+  "          pp_stringify(args[pi], alens[pi], &b);\n",
+  "          i = j;\n",
+  "          continue;\n",
+  "        }\n",
+  "      }\n",
+  "      buf_b(&b, c); i++;\n",
+  "      continue;\n",
+  "    }\n",
+  "    if (is_id0(c)) {\n",
+  "      long st = i;\n",
+  "      while (i < len && is_id((unsigned char)s[i])) i++;\n",
+  "      int pi = pp_find_param(m, s + st, i - st);\n",
+  "      if (pi >= 0) {\n",
+  "        /* Check if followed by ## (if so, do NOT pre-expand arg!) */\n",
+  "        long k = i;\n",
+  "        while (k < len && is_ws((unsigned char)s[k])) k++;\n",
+  "        if (k + 1 < len && s[k] == 35 && s[k + 1] == 35) {\n",
+  "          char *as = args[pi]; long al = alens[pi];\n",
+  "          while (al > 0 && is_ws((unsigned char)*as)) { as++; al--; }\n",
+  "          while (al > 0 && is_ws((unsigned char)as[al - 1])) al--;\n",
+  "          buf_n(&b, as, al);\n",
+  "        } else {\n",
+  "          Buf ex; ex.d = 0; ex.len = 0; ex.cap = 0;\n",
+  "          pp_expand_str(args[pi], alens[pi], &ex, 1);\n",
+  "          buf_n(&b, ex.d, ex.len);\n",
+  "          free(ex.d);\n",
+  "        }\n",
+  "      } else {\n",
+  "        buf_n(&b, s + st, i - st);\n",
+  "      }\n",
+  "      continue;\n",
+  "    }\n",
+  "    buf_b(&b, c);\n",
+  "    i++;\n",
+  "  }\n",
+  "  buf_b(&b, 0);\n",
+  "  if (out_len) *out_len = b.len - 1;\n",
+  "  return (char *)b.d;\n",
+  "}\n",
+  "\n",
+  "void pp_expand_str(char *src, long len, Buf *out, int depth) {\n",
+  "  if (depth > 32) { buf_n(out, src, len); return; }\n",
+  "  long i = 0;\n",
+  "  while (i < len) {\n",
+  "    int c = (unsigned char)src[i];\n",
+  "    if (c == 10 && depth == 0) G_PP_LINE++;\n",
+  "    if (c == 1) {\n",
+  "      /* Blue-painted identifier: never macro-expand; keep sentinel if depth > 0 */\n",
+  "      if (depth > 0) buf_b(out, 1);\n",
+  "      i++;\n",
+  "      while (i < len && is_id((unsigned char)src[i])) { buf_b(out, (unsigned char)src[i]); i++; }\n",
+  "      continue;\n",
+  "    }\n",
+  "    if (c == 34 || c == 39) {\n",
+  "      int q = c;\n",
+  "      buf_b(out, c); i++;\n",
+  "      while (i < len) {\n",
+  "        int ch = (unsigned char)src[i];\n",
+  "        if (ch == 10 && depth == 0) G_PP_LINE++;\n",
+  "        buf_b(out, ch); i++;\n",
+  "        if (ch == 92 && i < len) {\n",
+  "          int nc = (unsigned char)src[i];\n",
+  "          if (nc == 10 && depth == 0) G_PP_LINE++;\n",
+  "          buf_b(out, nc); i++;\n",
+  "        } else if (ch == q) break;\n",
+  "      }\n",
+  "      continue;\n",
+  "    }\n",
+  "    if (is_id0(c)) {\n",
+  "      long st = i;\n",
+  "      while (i < len && is_id((unsigned char)src[i])) i++;\n",
+  "      long ilen = i - st;\n",
+  "      if (ilen == 8 && memcmp(src + st, \"__LINE__\", 8) == 0) {\n",
+  "        char lb[32]; long v = G_PP_LINE; int n = 0;\n",
+  "        if (v <= 0) { lb[0] = 48; n = 1; }\n",
+  "        else { while (v > 0) { lb[n++] = (char)(48 + (v % 10)); v = v / 10; } }\n",
+  "        while (n > 0) { n--; buf_b(out, lb[n]); }\n",
+  "        continue;\n",
+  "      }\n",
+  "      if (ilen == 8 && memcmp(src + st, \"__FILE__\", 8) == 0) {\n",
+  "        char *fn = G_PP_FILE ? G_PP_FILE : \"\";\n",
+  "        pp_stringify(fn, strlen(fn), out);\n",
+  "        continue;\n",
+  "      }\n",
+  "      long mi = find_macro(src + st, ilen);\n",
+  "      if (mi >= 0 && G_MACS[mi].hiding) {\n",
+  "        if (depth > 0) buf_b(out, 1);\n",
+  "        buf_n(out, src + st, ilen);\n",
+  "        continue;\n",
+  "      }\n",
+  "      if (mi >= 0 && !G_MACS[mi].hiding) {\n",
+  "        Macro *m = &G_MACS[mi];\n",
+  "        if (!m->is_func) {\n",
+  "          Buf ob; ob.d = 0; ob.len = 0; ob.cap = 0;\n",
+  "          m->hiding = 1;\n",
+  "          pp_expand_str(m->body, strlen(m->body), &ob, depth + 1);\n",
+  "          m->hiding = 0;\n",
+  "          /* Check if object-like macro expanded to a function-like macro followed by '(' */\n",
+  "          long ts = 0, te = ob.len;\n",
+  "          while (ts < te && is_ws(ob.d[ts])) ts++;\n",
+  "          while (te > ts && is_ws(ob.d[te - 1])) te--;\n",
+  "          long ti = ts;\n",
+  "          if (ti < te && is_id0(ob.d[ti])) { while (ti < te && is_id(ob.d[ti])) ti++; }\n",
+  "          long mi2 = (ti == te && te > ts) ? find_macro((char *)ob.d + ts, te - ts) : -1;\n",
+  "          if (mi2 >= 0 && G_MACS[mi2].is_func && !G_MACS[mi2].hiding) {\n",
+  "            long pj = i;\n",
+  "            while (pj < len && (is_ws((unsigned char)src[pj]) || src[pj] == 10)) pj++;\n",
+  "            if (pj < len && src[pj] == 40) {\n",
+  "              free(ob.d);\n",
+  "              m = &G_MACS[mi2];\n",
+  "            } else {\n",
+  "              buf_n(out, ob.d, ob.len);\n",
+  "              free(ob.d);\n",
+  "              continue;\n",
+  "            }\n",
+  "          } else {\n",
+  "            buf_n(out, ob.d, ob.len);\n",
+  "            free(ob.d);\n",
+  "            continue;\n",
+  "          }\n",
+  "        }\n",
+  "        int handled_chain = 0;\n",
+  "        while (1) {\n",
+  "          /* Function-like macro: check for '(' after optional whitespace */\n",
+  "          long j = i;\n",
+  "          while (j < len && (is_ws((unsigned char)src[j]) || src[j] == 10)) j++;\n",
+  "          if (j >= len || src[j] != 40) break;\n",
+  "          j++;\n",
+  "          char **args = (char **)xalloc((m->nparams + 2) * sizeof(char *));\n",
+  "          long  *alens = (long *)xalloc((m->nparams + 2) * sizeof(long));\n",
+  "          int na = 0;\n",
+  "          int pdepth = 0;\n",
+  "          long ast = j;\n",
+  "          int ok_call = 0;\n",
+  "          while (j < len) {\n",
+  "            int ch = (unsigned char)src[j];\n",
+  "            if (ch == 10 && depth == 0) G_PP_LINE++;\n",
+  "            if (ch == 34 || ch == 39) {\n",
+  "              int q = ch; j++;\n",
+  "              while (j < len) {\n",
+  "                int qc = (unsigned char)src[j++];\n",
+  "                if (qc == 10 && depth == 0) G_PP_LINE++;\n",
+  "                if (qc == 92 && j < len) { if (src[j] == 10 && depth == 0) G_PP_LINE++; j++; }\n",
+  "                else if (qc == q) break;\n",
+  "              }\n",
+  "              continue;\n",
+  "            }\n",
+  "            if (ch == 40) { pdepth++; j++; continue; }\n",
+  "            if (ch == 41) {\n",
+  "              if (pdepth == 0) {\n",
+  "                if (na > 0 || m->nparams > 0) {\n",
+  "                  if (na < m->nparams) { args[na] = src + ast; alens[na] = j - ast; na++; }\n",
+  "                }\n",
+  "                j++; ok_call = 1; break;\n",
+  "              }\n",
+  "              pdepth--; j++; continue;\n",
+  "            }\n",
+  "            if (ch == 44 && pdepth == 0) {\n",
+  "              if (na < m->nparams) { args[na] = src + ast; alens[na] = j - ast; na++; }\n",
+  "              j++; ast = j; continue;\n",
+  "            }\n",
+  "            j++;\n",
+  "          }\n",
+  "          if (!ok_call) { free(args); free(alens); break; }\n",
+  "          while (na < m->nparams) { args[na] = \"\"; alens[na] = 0; na++; }\n",
+  "          long slen = 0;\n",
+  "          char *sub = pp_subst(m, args, alens, &slen);\n",
+  "          Buf fb; fb.d = 0; fb.len = 0; fb.cap = 0;\n",
+  "          m->hiding = 1;\n",
+  "          pp_expand_str(sub, slen, &fb, depth + 1);\n",
+  "          m->hiding = 0;\n",
+  "          free(sub);\n",
+  "          free(args); free(alens);\n",
+  "          i = j;\n",
+  "          handled_chain = 1;\n",
+  "          /* Check if expansion produced a function-like macro name followed by '(' */\n",
+  "          long fs = 0, fe = fb.len;\n",
+  "          while (fs < fe && is_ws(fb.d[fs])) fs++;\n",
+  "          while (fe > fs && is_ws(fb.d[fe - 1])) fe--;\n",
+  "          long fi = fs;\n",
+  "          if (fi < fe && is_id0(fb.d[fi])) { while (fi < fe && is_id(fb.d[fi])) fi++; }\n",
+  "          long fmi = (fi == fe && fe > fs) ? find_macro((char *)fb.d + fs, fe - fs) : -1;\n",
+  "          if (fmi >= 0 && G_MACS[fmi].is_func && !G_MACS[fmi].hiding) {\n",
+  "            long pj = i;\n",
+  "            while (pj < len && (is_ws((unsigned char)src[pj]) || src[pj] == 10)) pj++;\n",
+  "            if (pj < len && src[pj] == 40) {\n",
+  "              free(fb.d);\n",
+  "              m = &G_MACS[fmi];\n",
+  "              continue;\n",
+  "            }\n",
+  "          }\n",
+  "          buf_n(out, fb.d, fb.len);\n",
+  "          free(fb.d);\n",
+  "          break;\n",
+  "        }\n",
+  "        if (handled_chain) continue;\n",
+  "      }\n",
+  "      buf_n(out, src + st, ilen);\n",
+  "      continue;\n",
+  "    }\n",
+  "    buf_b(out, c);\n",
+  "    i++;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* ---- Preprocessor #if Expression Evaluator ------------------------------- */\n",
+  "\n",
+  "char *G_PE_S;\n",
+  "long  G_PE_I;\n",
+  "long  G_PE_N;\n",
+  "\n",
+  "void pe_ws(void) { while (G_PE_I < G_PE_N && (is_ws((unsigned char)G_PE_S[G_PE_I]) || G_PE_S[G_PE_I] == 10)) G_PE_I++; }\n",
+  "long pe_expr(void);\n",
+  "\n",
+  "long pe_prim(void) {\n",
+  "  pe_ws();\n",
+  "  if (G_PE_I >= G_PE_N) return 0;\n",
+  "  int c = (unsigned char)G_PE_S[G_PE_I];\n",
+  "  if (c == 40) { G_PE_I++; long v = pe_expr(); pe_ws(); if (G_PE_I < G_PE_N && G_PE_S[G_PE_I] == 41) G_PE_I++; return v; }\n",
+  "  if (c == 33) { G_PE_I++; return pe_prim() == 0 ? 1 : 0; }\n",
+  "  if (c == 126) { G_PE_I++; return ~pe_prim(); }\n",
+  "  if (c == 45) { G_PE_I++; return 0 - pe_prim(); }\n",
+  "  if (c == 43) { G_PE_I++; return pe_prim(); }\n",
+  "  if (c == 39) {\n",
+  "    G_PE_I++;\n",
+  "    long v = 0;\n",
+  "    if (G_PE_I < G_PE_N && G_PE_S[G_PE_I] == 92) {\n",
+  "      G_PE_I++;\n",
+  "      if (G_PE_I < G_PE_N) {\n",
+  "        int e = (unsigned char)G_PE_S[G_PE_I++];\n",
+  "        if (e == 110) v = 10; else if (e == 116) v = 9; else if (e == 114) v = 13;\n",
+  "        else if (e == 48) v = 0; else v = e;\n",
+  "      }\n",
+  "    } else if (G_PE_I < G_PE_N) {\n",
+  "      v = (unsigned char)G_PE_S[G_PE_I++];\n",
+  "    }\n",
+  "    while (G_PE_I < G_PE_N && G_PE_S[G_PE_I] != 39) G_PE_I++;\n",
+  "    if (G_PE_I < G_PE_N) G_PE_I++;\n",
   "    return v;\n",
   "  }\n",
-  "  if (t != T_LIST || G_VALS[node].l_len == 0) { G_DEPTH = G_DEPTH - 1; return node; }\n",
-  "\n",
-  "  long n = G_VALS[node].l_len;\n",
-  "  long off = G_VALS[node].l_off;\n",
-  "  long head = G_ITEMS[off];\n",
-  "  if (G_VALS[head].type == T_SYM) {\n",
-  "    char *hs = G_SBUF + G_VALS[head].s_off;\n",
-  "    long hl = G_VALS[head].s_len;\n",
-  "    if (s1_streq(hs, hl, \"quote\", 5)) { G_DEPTH = G_DEPTH - 1; return n > 1 ? G_ITEMS[off + 1] : V_NIL; }\n",
-  "    if (s1_streq(hs, hl, \"def\", 3)) {\n",
-  "      long sym = G_ITEMS[off + 1];\n",
-  "      long val = eval_node(G_ITEMS[off + 2], eid);\n",
-  "      if (!G_ERR) env_def_n(eid, G_SBUF + G_VALS[sym].s_off, G_VALS[sym].s_len, val);\n",
-  "      G_DEPTH = G_DEPTH - 1; return val;\n",
+  "  if (is_dig(c)) {\n",
+  "    unsigned long v = 0UL;\n",
+  "    if (c == 48 && G_PE_I + 1 < G_PE_N && (G_PE_S[G_PE_I + 1] == 120 || G_PE_S[G_PE_I + 1] == 88)) {\n",
+  "      G_PE_I = G_PE_I + 2;\n",
+  "      while (G_PE_I < G_PE_N && is_hex((unsigned char)G_PE_S[G_PE_I])) { v = (v << 4) | (unsigned long)hex_v(G_PE_S[G_PE_I]); G_PE_I++; }\n",
+  "    } else if (c == 48) {\n",
+  "      G_PE_I++;\n",
+  "      while (G_PE_I < G_PE_N && G_PE_S[G_PE_I] >= 48 && G_PE_S[G_PE_I] <= 55) { v = (v << 3) | (unsigned long)(G_PE_S[G_PE_I] - 48); G_PE_I++; }\n",
+  "    } else {\n",
+  "      while (G_PE_I < G_PE_N && is_dig((unsigned char)G_PE_S[G_PE_I])) { v = v * 10UL + (unsigned long)(G_PE_S[G_PE_I] - 48); G_PE_I++; }\n",
   "    }\n",
-  "    if (s1_streq(hs, hl, \"set!\", 4)) {\n",
-  "      long sym = G_ITEMS[off + 1];\n",
-  "      long val = eval_node(G_ITEMS[off + 2], eid);\n",
-  "      if (!G_ERR && !env_set(eid, G_SBUF + G_VALS[sym].s_off, G_VALS[sym].s_len, val))\n",
-  "        s1_err2(\"set!: unbound symbol \", G_SBUF + G_VALS[sym].s_off);\n",
-  "      G_DEPTH = G_DEPTH - 1; return val;\n",
-  "    }\n",
-  "    if (s1_streq(hs, hl, \"fn\", 2)) {\n",
-  "      long fn = v_new(T_FN);\n",
-  "      G_VALS[fn].params_id = G_ITEMS[off + 1];\n",
-  "      long bd = v_list_cap(n > 2 ? n - 2 : 2);\n",
-  "      long i = 2;\n",
-  "      while (i < n) { v_list_push(bd, G_ITEMS[off + i]); i = i + 1; }\n",
-  "      G_VALS[fn].body_id = bd;\n",
-  "      G_VALS[fn].env_id = eid;\n",
-  "      G_DEPTH = G_DEPTH - 1; return fn;\n",
-  "    }\n",
-  "    if (s1_streq(hs, hl, \"defn\", 4)) {\n",
-  "      long sym = G_ITEMS[off + 1];\n",
-  "      long fn = v_new(T_FN);\n",
-  "      G_VALS[fn].params_id = G_ITEMS[off + 2];\n",
-  "      long bd = v_list_cap(n > 3 ? n - 3 : 2);\n",
-  "      long i = 3;\n",
-  "      while (i < n) { v_list_push(bd, G_ITEMS[off + i]); i = i + 1; }\n",
-  "      G_VALS[fn].body_id = bd;\n",
-  "      G_VALS[fn].env_id = eid;\n",
-  "      env_def_n(eid, G_SBUF + G_VALS[sym].s_off, G_VALS[sym].s_len, fn);\n",
-  "      G_DEPTH = G_DEPTH - 1; return fn;\n",
-  "    }\n",
-  "    if (s1_streq(hs, hl, \"let\", 3)) {\n",
-  "      long f = env_new(eid);\n",
-  "      long bs = G_ITEMS[off + 1];\n",
-  "      long bn = G_VALS[bs].l_len;\n",
-  "      long i = 0;\n",
-  "      while (i < bn) {\n",
-  "        long pair = G_ITEMS[G_VALS[bs].l_off + i];\n",
-  "        long sym = G_ITEMS[G_VALS[pair].l_off];\n",
-  "        long val = eval_node(G_ITEMS[G_VALS[pair].l_off + 1], f);\n",
-  "        if (G_ERR) { G_DEPTH = G_DEPTH - 1; return V_NIL; }\n",
-  "        env_def_n(f, G_SBUF + G_VALS[sym].s_off, G_VALS[sym].s_len, val);\n",
-  "        i = i + 1;\n",
-  "      }\n",
-  "      long res = V_NIL;\n",
-  "      i = 2;\n",
-  "      while (i < n) { res = eval_node(G_ITEMS[off + i], f); if (G_ERR) break; i = i + 1; }\n",
-  "      G_DEPTH = G_DEPTH - 1; return res;\n",
-  "    }\n",
-  "    if (s1_streq(hs, hl, \"if\", 2)) {\n",
-  "      long c = eval_node(G_ITEMS[off + 1], eid);\n",
-  "      long res = V_NIL;\n",
-  "      if (!G_ERR) {\n",
-  "        if (v_truthy(c)) res = eval_node(G_ITEMS[off + 2], eid);\n",
-  "        else if (n > 3) res = eval_node(G_ITEMS[off + 3], eid);\n",
-  "      }\n",
-  "      G_DEPTH = G_DEPTH - 1; return res;\n",
-  "    }\n",
-  "    if (s1_streq(hs, hl, \"when\", 4)) {\n",
-  "      long c = eval_node(G_ITEMS[off + 1], eid);\n",
-  "      long res = V_NIL;\n",
-  "      if (!G_ERR && v_truthy(c)) {\n",
-  "        long i = 2; while (i < n) { res = eval_node(G_ITEMS[off + i], eid); if (G_ERR) break; i = i + 1; }\n",
-  "      }\n",
-  "      G_DEPTH = G_DEPTH - 1; return res;\n",
-  "    }\n",
-  "    if (s1_streq(hs, hl, \"do\", 2)) {\n",
-  "      long res = V_NIL; long i = 1;\n",
-  "      while (i < n) { res = eval_node(G_ITEMS[off + i], eid); if (G_ERR) break; i = i + 1; }\n",
-  "      G_DEPTH = G_DEPTH - 1; return res;\n",
-  "    }\n",
-  "    if (s1_streq(hs, hl, \"and\", 3)) {\n",
-  "      long res = V_TRUE; long i = 1;\n",
-  "      while (i < n) { res = eval_node(G_ITEMS[off + i], eid); if (G_ERR || !v_truthy(res)) break; i = i + 1; }\n",
-  "      G_DEPTH = G_DEPTH - 1; return res;\n",
-  "    }\n",
-  "    if (s1_streq(hs, hl, \"or\", 2)) {\n",
-  "      long res = V_FALSE; long i = 1;\n",
-  "      while (i < n) { res = eval_node(G_ITEMS[off + i], eid); if (G_ERR || v_truthy(res)) break; i = i + 1; }\n",
-  "      G_DEPTH = G_DEPTH - 1; return res;\n",
-  "    }\n",
-  "    if (s1_streq(hs, hl, \"while\", 5)) {\n",
-  "      long res = V_NIL;\n",
-  "      while (!G_ERR && v_truthy(eval_node(G_ITEMS[off + 1], eid))) {\n",
-  "        long i = 2; while (i < n) { res = eval_node(G_ITEMS[off + i], eid); if (G_ERR) break; i = i + 1; }\n",
-  "      }\n",
-  "      G_DEPTH = G_DEPTH - 1; return res;\n",
-  "    }\n",
-  "    if (s1_streq(hs, hl, \"try\", 3)) {\n",
-  "      long last = G_ITEMS[off + n - 1];\n",
-  "      long has_c = 0;\n",
-  "      if (G_VALS[last].type == T_LIST && G_VALS[last].l_len >= 2) {\n",
-  "        long ch = G_ITEMS[G_VALS[last].l_off];\n",
-  "        if (G_VALS[ch].type == T_SYM && s1_streq(G_SBUF + G_VALS[ch].s_off, G_VALS[ch].s_len, \"catch\", 5)) has_c = 1;\n",
-  "      }\n",
-  "      long end = has_c ? n - 1 : n;\n",
-  "      long res = V_NIL; long i = 1;\n",
-  "      while (i < end) { res = eval_node(G_ITEMS[off + i], eid); if (G_ERR) break; i = i + 1; }\n",
-  "      if (G_ERR && has_c) {\n",
-  "        long em = v_str(G_EMSG);\n",
-  "        G_ERR = 0; G_EMSG[0] = 0;\n",
-  "        long cf = env_new(eid);\n",
-  "        long cv = G_ITEMS[G_VALS[last].l_off + 1];\n",
-  "        env_def_n(cf, G_SBUF + G_VALS[cv].s_off, G_VALS[cv].s_len, em);\n",
-  "        long ci = 2; res = V_NIL;\n",
-  "        while (ci < G_VALS[last].l_len) { res = eval_node(G_ITEMS[G_VALS[last].l_off + ci], cf); if (G_ERR) break; ci = ci + 1; }\n",
-  "      }\n",
-  "      G_DEPTH = G_DEPTH - 1; return res;\n",
-  "    }\n",
+  "    while (G_PE_I < G_PE_N && (G_PE_S[G_PE_I] == 117 || G_PE_S[G_PE_I] == 85 || G_PE_S[G_PE_I] == 108 || G_PE_S[G_PE_I] == 76)) G_PE_I++;\n",
+  "    return (long)v;\n",
   "  }\n",
+  "  if (is_id0(c)) {\n",
+  "    long st = G_PE_I;\n",
+  "    while (G_PE_I < G_PE_N && is_id((unsigned char)G_PE_S[G_PE_I])) G_PE_I++;\n",
+  "    if (G_PE_I - st == 7 && memcmp(G_PE_S + st, \"defined\", 7) == 0) {\n",
+  "      pe_ws();\n",
+  "      int par = 0;\n",
+  "      if (G_PE_I < G_PE_N && G_PE_S[G_PE_I] == 40) { par = 1; G_PE_I++; pe_ws(); }\n",
+  "      long ns = G_PE_I;\n",
+  "      while (G_PE_I < G_PE_N && is_id((unsigned char)G_PE_S[G_PE_I])) G_PE_I++;\n",
+  "      long ok = find_macro(G_PE_S + ns, G_PE_I - ns) >= 0 ? 1 : 0;\n",
+  "      if (par) { pe_ws(); if (G_PE_I < G_PE_N && G_PE_S[G_PE_I] == 41) G_PE_I++; }\n",
+  "      return ok;\n",
+  "    }\n",
+  "    return 0;\n",
+  "  }\n",
+  "  G_PE_I++;\n",
+  "  return 0;\n",
+  "}\n",
   "\n",
-  "  long callee = eval_node(head, eid);\n",
-  "  if (G_ERR) { G_DEPTH = G_DEPTH - 1; return V_NIL; }\n",
-  "  long argv[64];\n",
-  "  long argc = n - 1;\n",
-  "  if (argc > 64) { s1_err(\"too many arguments\"); G_DEPTH = G_DEPTH - 1; return V_NIL; }\n",
+  "long pe_mul(void) {\n",
+  "  long v = pe_prim();\n",
+  "  while (1) {\n",
+  "    pe_ws();\n",
+  "    if (G_PE_I >= G_PE_N) break;\n",
+  "    int c = G_PE_S[G_PE_I];\n",
+  "    if (c == 42) { G_PE_I++; v = v * pe_prim(); }\n",
+  "    else if (c == 47) { G_PE_I++; long r = pe_prim(); v = r ? v / r : 0; }\n",
+  "    else if (c == 37) { G_PE_I++; long r = pe_prim(); v = r ? v % r : 0; }\n",
+  "    else break;\n",
+  "  }\n",
+  "  return v;\n",
+  "}\n",
+  "\n",
+  "long pe_add(void) {\n",
+  "  long v = pe_mul();\n",
+  "  while (1) {\n",
+  "    pe_ws();\n",
+  "    if (G_PE_I >= G_PE_N) break;\n",
+  "    int c = G_PE_S[G_PE_I];\n",
+  "    if (c == 43) { G_PE_I++; v = v + pe_mul(); }\n",
+  "    else if (c == 45) { G_PE_I++; v = v - pe_mul(); }\n",
+  "    else break;\n",
+  "  }\n",
+  "  return v;\n",
+  "}\n",
+  "\n",
+  "long pe_sh(void) {\n",
+  "  long v = pe_add();\n",
+  "  while (1) {\n",
+  "    pe_ws();\n",
+  "    if (G_PE_I + 1 >= G_PE_N) break;\n",
+  "    if (G_PE_S[G_PE_I] == 60 && G_PE_S[G_PE_I + 1] == 60) { G_PE_I = G_PE_I + 2; v = v << pe_add(); }\n",
+  "    else if (G_PE_S[G_PE_I] == 62 && G_PE_S[G_PE_I + 1] == 62) { G_PE_I = G_PE_I + 2; v = v >> pe_add(); }\n",
+  "    else break;\n",
+  "  }\n",
+  "  return v;\n",
+  "}\n",
+  "\n",
+  "long pe_rel(void) {\n",
+  "  long v = pe_sh();\n",
+  "  while (1) {\n",
+  "    pe_ws();\n",
+  "    if (G_PE_I >= G_PE_N) break;\n",
+  "    if (G_PE_I + 1 < G_PE_N && G_PE_S[G_PE_I] == 60 && G_PE_S[G_PE_I + 1] == 61) { G_PE_I = G_PE_I + 2; v = v <= pe_sh(); }\n",
+  "    else if (G_PE_I + 1 < G_PE_N && G_PE_S[G_PE_I] == 62 && G_PE_S[G_PE_I + 1] == 61) { G_PE_I = G_PE_I + 2; v = v >= pe_sh(); }\n",
+  "    else if (G_PE_S[G_PE_I] == 60 && (G_PE_I + 1 >= G_PE_N || G_PE_S[G_PE_I + 1] != 60)) { G_PE_I++; v = v < pe_sh(); }\n",
+  "    else if (G_PE_S[G_PE_I] == 62 && (G_PE_I + 1 >= G_PE_N || G_PE_S[G_PE_I + 1] != 62)) { G_PE_I++; v = v > pe_sh(); }\n",
+  "    else break;\n",
+  "  }\n",
+  "  return v;\n",
+  "}\n",
+  "\n",
+  "long pe_eq(void) {\n",
+  "  long v = pe_rel();\n",
+  "  while (1) {\n",
+  "    pe_ws();\n",
+  "    if (G_PE_I + 1 >= G_PE_N) break;\n",
+  "    if (G_PE_S[G_PE_I] == 61 && G_PE_S[G_PE_I + 1] == 61) { G_PE_I = G_PE_I + 2; v = v == pe_rel(); }\n",
+  "    else if (G_PE_S[G_PE_I] == 33 && G_PE_S[G_PE_I + 1] == 61) { G_PE_I = G_PE_I + 2; v = v != pe_rel(); }\n",
+  "    else break;\n",
+  "  }\n",
+  "  return v;\n",
+  "}\n",
+  "\n",
+  "long pe_band(void) {\n",
+  "  long v = pe_eq();\n",
+  "  while (1) {\n",
+  "    pe_ws();\n",
+  "    if (G_PE_I < G_PE_N && G_PE_S[G_PE_I] == 38 && (G_PE_I + 1 >= G_PE_N || G_PE_S[G_PE_I + 1] != 38)) { G_PE_I++; v = v & pe_eq(); }\n",
+  "    else break;\n",
+  "  }\n",
+  "  return v;\n",
+  "}\n",
+  "\n",
+  "long pe_bxor(void) {\n",
+  "  long v = pe_band();\n",
+  "  while (1) {\n",
+  "    pe_ws();\n",
+  "    if (G_PE_I < G_PE_N && G_PE_S[G_PE_I] == 94) { G_PE_I++; v = v ^ pe_band(); }\n",
+  "    else break;\n",
+  "  }\n",
+  "  return v;\n",
+  "}\n",
+  "\n",
+  "long pe_bor(void) {\n",
+  "  long v = pe_bxor();\n",
+  "  while (1) {\n",
+  "    pe_ws();\n",
+  "    if (G_PE_I < G_PE_N && G_PE_S[G_PE_I] == 124 && (G_PE_I + 1 >= G_PE_N || G_PE_S[G_PE_I + 1] != 124)) { G_PE_I++; v = v | pe_bxor(); }\n",
+  "    else break;\n",
+  "  }\n",
+  "  return v;\n",
+  "}\n",
+  "\n",
+  "long pe_land(void) {\n",
+  "  long v = pe_bor();\n",
+  "  while (1) {\n",
+  "    pe_ws();\n",
+  "    if (G_PE_I + 1 < G_PE_N && G_PE_S[G_PE_I] == 38 && G_PE_S[G_PE_I + 1] == 38) { G_PE_I = G_PE_I + 2; long r = pe_bor(); v = (v && r) ? 1 : 0; }\n",
+  "    else break;\n",
+  "  }\n",
+  "  return v;\n",
+  "}\n",
+  "\n",
+  "long pe_lor(void) {\n",
+  "  long v = pe_land();\n",
+  "  while (1) {\n",
+  "    pe_ws();\n",
+  "    if (G_PE_I + 1 < G_PE_N && G_PE_S[G_PE_I] == 124 && G_PE_S[G_PE_I + 1] == 124) { G_PE_I = G_PE_I + 2; long r = pe_land(); v = (v || r) ? 1 : 0; }\n",
+  "    else break;\n",
+  "  }\n",
+  "  return v;\n",
+  "}\n",
+  "\n",
+  "long pe_expr(void) {\n",
+  "  long v = pe_lor();\n",
+  "  pe_ws();\n",
+  "  if (G_PE_I < G_PE_N && G_PE_S[G_PE_I] == 63) {\n",
+  "    G_PE_I++;\n",
+  "    long a = pe_expr();\n",
+  "    pe_ws();\n",
+  "    if (G_PE_I < G_PE_N && G_PE_S[G_PE_I] == 58) G_PE_I++;\n",
+  "    long b = pe_expr();\n",
+  "    return v ? a : b;\n",
+  "  }\n",
+  "  return v;\n",
+  "}\n",
+  "\n",
+  "/* Expand macros inside #if expr EXCEPT identifiers immediately after `defined` */\n",
+  "long pp_eval_if(char *s, long len) {\n",
+  "  Buf tmp; tmp.d = 0; tmp.len = 0; tmp.cap = 0;\n",
   "  long i = 0;\n",
-  "  while (i < argc) {\n",
-  "    argv[i] = eval_node(G_ITEMS[off + 1 + i], eid);\n",
-  "    if (G_ERR) { G_DEPTH = G_DEPTH - 1; return V_NIL; }\n",
-  "    i = i + 1;\n",
+  "  while (i < len) {\n",
+  "    int c = (unsigned char)s[i];\n",
+  "    if (is_id0(c)) {\n",
+  "      long st = i;\n",
+  "      while (i < len && is_id((unsigned char)s[i])) i++;\n",
+  "      if (i - st == 7 && memcmp(s + st, \"defined\", 7) == 0) {\n",
+  "        long j = i;\n",
+  "        while (j < len && is_ws((unsigned char)s[j])) j++;\n",
+  "        int par = 0;\n",
+  "        if (j < len && s[j] == 40) { par = 1; j++; while (j < len && is_ws((unsigned char)s[j])) j++; }\n",
+  "        long ns = j;\n",
+  "        while (j < len && is_id((unsigned char)s[j])) j++;\n",
+  "        int ok = find_macro(s + ns, j - ns) >= 0 ? 1 : 0;\n",
+  "        if (par) { while (j < len && is_ws((unsigned char)s[j])) j++; if (j < len && s[j] == 41) j++; }\n",
+  "        buf_b(&tmp, ok ? 49 : 48);\n",
+  "        i = j;\n",
+  "        continue;\n",
+  "      }\n",
+  "      buf_n(&tmp, s + st, i - st);\n",
+  "      continue;\n",
+  "    }\n",
+  "    buf_b(&tmp, c);\n",
+  "    i++;\n",
   "  }\n",
-  "  long res = call_val(callee, argv, argc, eid);\n",
-  "  G_DEPTH = G_DEPTH - 1;\n",
+  "  Buf ex; ex.d = 0; ex.len = 0; ex.cap = 0;\n",
+  "  pp_expand_str((char *)tmp.d, tmp.len, &ex, 1);\n",
+  "  free(tmp.d);\n",
+  "  G_PE_S = (char *)ex.d; G_PE_I = 0; G_PE_N = ex.len;\n",
+  "  long res = pe_expr();\n",
+  "  free(ex.d);\n",
   "  return res;\n",
   "}\n",
   "\n",
-  "void reg_b(long eid, char *name, long bid) {\n",
-  "  long v = v_new(T_BUILTIN);\n",
-  "  G_VALS[v].iv = bid;\n",
-  "  env_def_n(eid, name, strlen(name), v);\n",
+  "char *path_dir_of(char *p) {\n",
+  "  long n = strlen(p);\n",
+  "  long i = n - 1;\n",
+  "  while (i >= 0 && p[i] != 47) i--;\n",
+  "  if (i < 0) return xstrdup(\".\");\n",
+  "  if (i == 0) return xstrdup(\"/\");\n",
+  "  return xstrndup(p, i);\n",
   "}\n",
   "\n",
-  "void parse_cap_csv(char *s, long is_allow) {\n",
-  "  if (is_allow) {\n",
-  "    G_ALLOW_SET = 1;\n",
-  "    G_ALLOW_FS_READ = 0; G_ALLOW_FS_WRITE = 0;\n",
+  "char *path_join2(char *a, char *b) {\n",
+  "  long la = strlen(a), lb = strlen(b);\n",
+  "  char *r = (char *)xalloc(la + lb + 2);\n",
+  "  memcpy(r, a, la);\n",
+  "  r[la] = 47;\n",
+  "  memcpy(r + la + 1, b, lb);\n",
+  "  r[la + lb + 1] = 0;\n",
+  "  return r;\n",
+  "}\n",
+  "\n",
+  "void pp_emit_line(Buf *out, long ln, char *fname) {\n",
+  "  buf_s(out, \"\\n#line \");\n",
+  "  char b[32]; int n = 0; long v = ln;\n",
+  "  if (v <= 0) { b[0] = 48; n = 1; } else { while (v > 0) { b[n++] = (char)(48 + (v % 10)); v = v / 10; } }\n",
+  "  while (n > 0) { n--; buf_b(out, b[n]); }\n",
+  "  buf_b(out, 32);\n",
+  "  pp_stringify(fname, strlen(fname), out);\n",
+  "  buf_b(out, 10);\n",
+  "}\n",
+  "\n",
+  "void pp_file(char *path, Buf *out) {\n",
+  "  if (G_PP_DEPTH > 32) die2(\"include depth exceeded: \", path);\n",
+  "  long rlen = 0;\n",
+  "  char *raw = read_file_all(path, &rlen);\n",
+  "  if (!raw) die2(\"cannot open file: \", path);\n",
+  "  long clen = 0;\n",
+  "  char *src = pp_clean(raw, rlen, &clen);\n",
+  "  free(raw);\n",
+  "\n",
+  "  char *saved_file = G_PP_FILE;\n",
+  "  long  saved_line = G_PP_LINE;\n",
+  "  G_PP_FILE = path;\n",
+  "  G_PP_LINE = 1;\n",
+  "  G_ERR_FILE = path;\n",
+  "  G_ERR_LINE = 1;\n",
+  "  G_PP_DEPTH++;\n",
+  "\n",
+  "  pp_emit_line(out, 1, path);\n",
+  "\n",
+  "  int cond_active[64];\n",
+  "  int cond_taken[64];\n",
+  "  int sp = 0;\n",
+  "  cond_active[0] = 1;\n",
+  "  cond_taken[0] = 1;\n",
+  "\n",
+  "  long i = 0;\n",
+  "  long ln = 1;\n",
+  "  while (i < clen) {\n",
+  "    G_PP_LINE = ln;\n",
+  "    G_ERR_LINE = ln;\n",
+  "    long lstart = i;\n",
+  "    while (i < clen && src[i] != 10) i++;\n",
+  "    long lend = i;\n",
+  "    if (i < clen && src[i] == 10) i++;\n",
+  "\n",
+  "    /* Check if preprocessor directive */\n",
+  "    long p = lstart;\n",
+  "    while (p < lend && is_ws((unsigned char)src[p])) p++;\n",
+  "    if (p < lend && src[p] == 35) {\n",
+  "      p++;\n",
+  "      while (p < lend && is_ws((unsigned char)src[p])) p++;\n",
+  "      long ds = p;\n",
+  "      while (p < lend && is_id((unsigned char)src[p])) p++;\n",
+  "      long dl = p - ds;\n",
+  "      while (p < lend && is_ws((unsigned char)src[p])) p++;\n",
+  "\n",
+  "      if (dl == 5 && memcmp(src + ds, \"ifdef\", 5) == 0) {\n",
+  "        if (sp >= 63) die(\"#ifdef nesting depth exceeds 63\");\n",
+  "        long ns = p; while (p < lend && is_id((unsigned char)src[p])) p++;\n",
+  "        int ok = cond_active[sp] && (find_macro(src + ns, p - ns) >= 0);\n",
+  "        sp++; cond_active[sp] = ok; cond_taken[sp] = ok;\n",
+  "      } else if (dl == 6 && memcmp(src + ds, \"ifndef\", 6) == 0) {\n",
+  "        if (sp >= 63) die(\"#ifndef nesting depth exceeds 63\");\n",
+  "        long ns = p; while (p < lend && is_id((unsigned char)src[p])) p++;\n",
+  "        int ok = cond_active[sp] && (find_macro(src + ns, p - ns) < 0);\n",
+  "        sp++; cond_active[sp] = ok; cond_taken[sp] = ok;\n",
+  "      } else if (dl == 2 && memcmp(src + ds, \"if\", 2) == 0) {\n",
+  "        if (sp >= 63) die(\"#if nesting depth exceeds 63\");\n",
+  "        int ok = cond_active[sp] && (pp_eval_if(src + p, lend - p) != 0);\n",
+  "        sp++; cond_active[sp] = ok; cond_taken[sp] = ok;\n",
+  "      } else if (dl == 4 && memcmp(src + ds, \"elif\", 4) == 0) {\n",
+  "        if (sp <= 0) die(\"#elif without #if\");\n",
+  "        if (cond_taken[sp] || !cond_active[sp - 1]) {\n",
+  "          cond_active[sp] = 0;\n",
+  "        } else {\n",
+  "          int ok = pp_eval_if(src + p, lend - p) != 0;\n",
+  "          cond_active[sp] = ok;\n",
+  "          if (ok) cond_taken[sp] = 1;\n",
+  "        }\n",
+  "      } else if (dl == 4 && memcmp(src + ds, \"else\", 4) == 0) {\n",
+  "        if (sp <= 0) die(\"#else without #if\");\n",
+  "        cond_active[sp] = cond_active[sp - 1] && !cond_taken[sp];\n",
+  "        cond_taken[sp] = 1;\n",
+  "      } else if (dl == 5 && memcmp(src + ds, \"endif\", 5) == 0) {\n",
+  "        if (sp <= 0) die(\"#endif without #if\");\n",
+  "        sp--;\n",
+  "      } else if (cond_active[sp]) {\n",
+  "        if (dl == 6 && memcmp(src + ds, \"define\", 6) == 0) {\n",
+  "          long ns = p; while (p < lend && is_id((unsigned char)src[p])) p++;\n",
+  "          char *mname = xstrndup(src + ns, p - ns);\n",
+  "          int is_f = 0; int np = 0; char **parms = 0;\n",
+  "          if (p < lend && src[p] == 40) {\n",
+  "            is_f = 1; p++;\n",
+  "            parms = (char **)xalloc(32 * sizeof(char *));\n",
+  "            while (p < lend) {\n",
+  "              while (p < lend && is_ws((unsigned char)src[p])) p++;\n",
+  "              if (p < lend && src[p] == 41) { p++; break; }\n",
+  "              long ps = p;\n",
+  "              while (p < lend && is_id((unsigned char)src[p])) p++;\n",
+  "              if (p > ps) {\n",
+  "                if (np >= 32) die(\"#define exceeds 32 macro parameters\");\n",
+  "                parms[np++] = xstrndup(src + ps, p - ps);\n",
+  "              }\n",
+  "              while (p < lend && is_ws((unsigned char)src[p])) p++;\n",
+  "              if (p < lend && src[p] == 44) p++;\n",
+  "              else if (p < lend && src[p] == 41) { p++; break; }\n",
+  "              else break;\n",
+  "            }\n",
+  "          }\n",
+  "          while (p < lend && is_ws((unsigned char)src[p])) p++;\n",
+  "          long be = lend;\n",
+  "          while (be > p && is_ws((unsigned char)src[be - 1])) be--;\n",
+  "          char *body = xstrndup(src + p, be - p);\n",
+  "          def_macro(mname, is_f, np, parms, body);\n",
+  "          free(mname); free(body);\n",
+  "        } else if (dl == 5 && memcmp(src + ds, \"undef\", 5) == 0) {\n",
+  "          long ns = p; while (p < lend && is_id((unsigned char)src[p])) p++;\n",
+  "          undef_macro(src + ns, p - ns);\n",
+  "        } else if (dl == 7 && memcmp(src + ds, \"include\", 7) == 0) {\n",
+  "          int is_ang = 0;\n",
+  "          char *iname = 0;\n",
+  "          if (p < lend && (src[p] == 34 || src[p] == 60)) {\n",
+  "            int qend = src[p] == 60 ? 62 : 34;\n",
+  "            is_ang = (src[p] == 60);\n",
+  "            p++;\n",
+  "            long is = p;\n",
+  "            while (p < lend && src[p] != qend) p++;\n",
+  "            iname = xstrndup(src + is, p - is);\n",
+  "          } else {\n",
+  "            Buf ex; ex.d = 0; ex.len = 0; ex.cap = 0;\n",
+  "            pp_expand_str(src + p, lend - p, &ex, 0);\n",
+  "            long k = 0;\n",
+  "            while (k < ex.len && is_ws(ex.d[k])) k++;\n",
+  "            if (k < ex.len && (ex.d[k] == 34 || ex.d[k] == 60)) {\n",
+  "              int qend = ex.d[k] == 60 ? 62 : 34;\n",
+  "              is_ang = (ex.d[k] == 60);\n",
+  "              k++; long is = k;\n",
+  "              while (k < ex.len && ex.d[k] != qend) k++;\n",
+  "              iname = xstrndup((char *)ex.d + is, k - is);\n",
+  "            }\n",
+  "            free(ex.d);\n",
+  "          }\n",
+  "          if (!iname) die(\"malformed #include\");\n",
+  "          char *found = 0;\n",
+  "          if (!is_ang) {\n",
+  "            char *curdir = path_dir_of(path);\n",
+  "            char *cand = path_join2(curdir, iname);\n",
+  "            free(curdir);\n",
+  "            int tfd = open(cand, S1_O_RDONLY, 0);\n",
+  "            if (tfd >= 0) { close(tfd); found = cand; }\n",
+  "            else free(cand);\n",
+  "          }\n",
+  "          long di = 0;\n",
+  "          while (!found && di < G_NINCDIRS) {\n",
+  "            char *cand = path_join2(G_INCDIRS[di], iname);\n",
+  "            int tfd = open(cand, S1_O_RDONLY, 0);\n",
+  "            if (tfd >= 0) { close(tfd); found = cand; }\n",
+  "            else free(cand);\n",
+  "            di++;\n",
+  "          }\n",
+  "          if (!found) die2(\"cannot find include file: \", iname);\n",
+  "          free(iname);\n",
+  "          pp_file(found, out);\n",
+  "          free(found);\n",
+  "          pp_emit_line(out, ln + 1, path);\n",
+  "        } else if (dl == 5 && memcmp(src + ds, \"error\", 5) == 0) {\n",
+  "          die2(\"#error \", xstrndup(src + p, lend - p));\n",
+  "        }\n",
+  "      }\n",
+  "      buf_b(out, 10);\n",
+  "      ln++;\n",
+  "      continue;\n",
+  "    }\n",
+  "\n",
+  "    if (cond_active[sp]) {\n",
+  "      /* Batch contiguous active non-directive lines so multi-line macro calls expand cleanly */\n",
+  "      long bstart = lstart;\n",
+  "      long bend = i;\n",
+  "      long blines = 1;\n",
+  "      while (i < clen) {\n",
+  "        long np = i;\n",
+  "        while (np < clen && src[np] != 10 && is_ws((unsigned char)src[np])) np++;\n",
+  "        if (np < clen && src[np] == 35) break;\n",
+  "        while (i < clen && src[i] != 10) i++;\n",
+  "        if (i < clen && src[i] == 10) i++;\n",
+  "        bend = i;\n",
+  "        blines++;\n",
+  "      }\n",
+  "      G_PP_LINE = ln;\n",
+  "      pp_expand_str(src + bstart, bend - bstart, out, 0);\n",
+  "      if (bend == lend) buf_b(out, 10);\n",
+  "      ln = ln + blines;\n",
+  "      continue;\n",
+  "    }\n",
+  "    buf_b(out, 10);\n",
+  "    ln++;\n",
   "  }\n",
-  "  long i = 0; long n = strlen(s);\n",
-  "  while (i < n) {\n",
-  "    long st = i;\n",
-  "    while (i < n && s[i] != ',') i = i + 1;\n",
-  "    long tl = i - st;\n",
-  "    if (s1_streq(s + st, tl, \"fs-read\", 7)) { if (is_allow) G_ALLOW_FS_READ = 1; else G_DENY_FS_READ = 1; }\n",
-  "    if (s1_streq(s + st, tl, \"fs-write\", 8)) { if (is_allow) G_ALLOW_FS_WRITE = 1; else G_DENY_FS_WRITE = 1; }\n",
-  "    if (i < n && s[i] == ',') i = i + 1;\n",
+  "\n",
+  "  free(src);\n",
+  "  G_PP_DEPTH--;\n",
+  "  G_PP_FILE = saved_file;\n",
+  "  G_PP_LINE = saved_line;\n",
+  "}\n",
+  "\n",
+  "\n",
+  "/* ---- Lexer --------------------------------------------------------------- */\n",
+  "\n",
+  "#define TK_EOF      0\n",
+  "#define TK_NUM      1\n",
+  "#define TK_FLT      2\n",
+  "#define TK_STR      3\n",
+  "#define TK_IDENT    4\n",
+  "\n",
+  "#define TK_ARROW    128\n",
+  "#define TK_INC      129\n",
+  "#define TK_DEC      130\n",
+  "#define TK_SHL      131\n",
+  "#define TK_SHR      132\n",
+  "#define TK_LE       133\n",
+  "#define TK_GE       134\n",
+  "#define TK_EQ       135\n",
+  "#define TK_NE       136\n",
+  "#define TK_LAND     137\n",
+  "#define TK_LOR      138\n",
+  "#define TK_ELLIPSIS 139\n",
+  "#define TK_ADDEQ    140\n",
+  "#define TK_SUBEQ    141\n",
+  "#define TK_MULEQ    142\n",
+  "#define TK_DIVEQ    143\n",
+  "#define TK_MODEQ    144\n",
+  "#define TK_ANDEQ    145\n",
+  "#define TK_OREQ     146\n",
+  "#define TK_XOREQ    147\n",
+  "#define TK_SHLEQ    148\n",
+  "#define TK_SHREQ    149\n",
+  "\n",
+  "#define KW_VOID     200\n",
+  "#define KW_CHAR     201\n",
+  "#define KW_SHORT    202\n",
+  "#define KW_INT      203\n",
+  "#define KW_LONG     204\n",
+  "#define KW_SIGNED   205\n",
+  "#define KW_UNSIGNED 206\n",
+  "#define KW_FLOAT    207\n",
+  "#define KW_DOUBLE   208\n",
+  "#define KW_BOOL     209\n",
+  "#define KW_STRUCT   210\n",
+  "#define KW_UNION    211\n",
+  "#define KW_ENUM     212\n",
+  "#define KW_TYPEDEF  213\n",
+  "#define KW_EXTERN   214\n",
+  "#define KW_STATIC   215\n",
+  "#define KW_AUTO     216\n",
+  "#define KW_REGISTER 217\n",
+  "#define KW_CONST    218\n",
+  "#define KW_VOLATILE 219\n",
+  "#define KW_INLINE   220\n",
+  "#define KW_RESTRICT 221\n",
+  "#define KW_IF       222\n",
+  "#define KW_ELSE     223\n",
+  "#define KW_WHILE    224\n",
+  "#define KW_DO       225\n",
+  "#define KW_FOR      226\n",
+  "#define KW_SWITCH   227\n",
+  "#define KW_CASE     228\n",
+  "#define KW_DEFAULT  229\n",
+  "#define KW_BREAK    230\n",
+  "#define KW_CONTINUE 231\n",
+  "#define KW_RETURN   232\n",
+  "#define KW_GOTO     233\n",
+  "#define KW_SIZEOF   234\n",
+  "#define KW_ATTR     235\n",
+  "#define KW_EXT      236\n",
+  "#define KW_ASM      237\n",
+  "\n",
+  "typedef struct Tok {\n",
+  "  int           kind;\n",
+  "  unsigned long ival;   /* integer value or IEEE-754 double bits for TK_FLT */\n",
+  "  int           flags;  /* bit0=unsigned, bit1=long, bit2=float32 */\n",
+  "  char         *sval;\n",
+  "  long          slen;\n",
+  "  long          line;\n",
+  "  char         *file;\n",
+  "} Tok;\n",
+  "\n",
+  "Tok  *G_TOKS;\n",
+  "long  G_NTOKS;\n",
+  "long  G_CTOKS;\n",
+  "long  G_TI;\n",
+  "\n",
+  "int kw_lookup(char *s, long n) {\n",
+  "  if (n == 2) {\n",
+  "    if (memcmp(s, \"if\", 2) == 0) return KW_IF;\n",
+  "    if (memcmp(s, \"do\", 2) == 0) return KW_DO;\n",
+  "  } else if (n == 3) {\n",
+  "    if (memcmp(s, \"int\", 3) == 0) return KW_INT;\n",
+  "    if (memcmp(s, \"for\", 3) == 0) return KW_FOR;\n",
+  "    if (memcmp(s, \"asm\", 3) == 0) return KW_ASM;\n",
+  "  } else if (n == 4) {\n",
+  "    if (memcmp(s, \"void\", 4) == 0) return KW_VOID;\n",
+  "    if (memcmp(s, \"char\", 4) == 0) return KW_CHAR;\n",
+  "    if (memcmp(s, \"long\", 4) == 0) return KW_LONG;\n",
+  "    if (memcmp(s, \"else\", 4) == 0) return KW_ELSE;\n",
+  "    if (memcmp(s, \"case\", 4) == 0) return KW_CASE;\n",
+  "    if (memcmp(s, \"goto\", 4) == 0) return KW_GOTO;\n",
+  "    if (memcmp(s, \"enum\", 4) == 0) return KW_ENUM;\n",
+  "    if (memcmp(s, \"auto\", 4) == 0) return KW_AUTO;\n",
+  "  } else if (n == 5) {\n",
+  "    if (memcmp(s, \"short\", 5) == 0) return KW_SHORT;\n",
+  "    if (memcmp(s, \"float\", 5) == 0) return KW_FLOAT;\n",
+  "    if (memcmp(s, \"const\", 5) == 0) return KW_CONST;\n",
+  "    if (memcmp(s, \"while\", 5) == 0) return KW_WHILE;\n",
+  "    if (memcmp(s, \"break\", 5) == 0) return KW_BREAK;\n",
+  "    if (memcmp(s, \"union\", 5) == 0) return KW_UNION;\n",
+  "    if (memcmp(s, \"_Bool\", 5) == 0) return KW_BOOL;\n",
+  "    if (memcmp(s, \"__asm\", 5) == 0) return KW_ASM;\n",
+  "  } else if (n == 6) {\n",
+  "    if (memcmp(s, \"return\", 6) == 0) return KW_RETURN;\n",
+  "    if (memcmp(s, \"struct\", 6) == 0) return KW_STRUCT;\n",
+  "    if (memcmp(s, \"static\", 6) == 0) return KW_STATIC;\n",
+  "    if (memcmp(s, \"extern\", 6) == 0) return KW_EXTERN;\n",
+  "    if (memcmp(s, \"sizeof\", 6) == 0) return KW_SIZEOF;\n",
+  "    if (memcmp(s, \"switch\", 6) == 0) return KW_SWITCH;\n",
+  "    if (memcmp(s, \"double\", 6) == 0) return KW_DOUBLE;\n",
+  "    if (memcmp(s, \"signed\", 6) == 0) return KW_SIGNED;\n",
+  "    if (memcmp(s, \"inline\", 6) == 0) return KW_INLINE;\n",
+  "  } else if (n == 7) {\n",
+  "    if (memcmp(s, \"typedef\", 7) == 0) return KW_TYPEDEF;\n",
+  "    if (memcmp(s, \"default\", 7) == 0) return KW_DEFAULT;\n",
+  "    if (memcmp(s, \"__asm__\", 7) == 0) return KW_ASM;\n",
+  "    if (memcmp(s, \"__const\", 7) == 0) return KW_CONST;\n",
+  "  } else if (n == 8) {\n",
+  "    if (memcmp(s, \"unsigned\", 8) == 0) return KW_UNSIGNED;\n",
+  "    if (memcmp(s, \"continue\", 8) == 0) return KW_CONTINUE;\n",
+  "    if (memcmp(s, \"volatile\", 8) == 0) return KW_VOLATILE;\n",
+  "    if (memcmp(s, \"register\", 8) == 0) return KW_REGISTER;\n",
+  "    if (memcmp(s, \"restrict\", 8) == 0) return KW_RESTRICT;\n",
+  "    if (memcmp(s, \"__inline\", 8) == 0) return KW_INLINE;\n",
+  "  } else if (n == 9) {\n",
+  "    if (memcmp(s, \"__const__\", 9) == 0) return KW_CONST;\n",
+  "  } else if (n == 10) {\n",
+  "    if (memcmp(s, \"__inline__\", 10) == 0) return KW_INLINE;\n",
+  "    if (memcmp(s, \"__signed__\", 10) == 0) return KW_SIGNED;\n",
+  "    if (memcmp(s, \"__restrict\", 10) == 0) return KW_RESTRICT;\n",
+  "  } else if (n == 12) {\n",
+  "    if (memcmp(s, \"__restrict__\", 12) == 0) return KW_RESTRICT;\n",
+  "    if (memcmp(s, \"__volatile__\", 12) == 0) return KW_VOLATILE;\n",
+  "  } else if (n == 13) {\n",
+  "    if (memcmp(s, \"__attribute__\", 13) == 0) return KW_ATTR;\n",
+  "    if (memcmp(s, \"__extension__\", 13) == 0) return KW_EXT;\n",
   "  }\n",
+  "  return TK_IDENT;\n",
+  "}\n",
+  "\n",
+  "Tok *push_tok(int kind, char *file, long line) {\n",
+  "  if (G_NTOKS >= G_CTOKS) {\n",
+  "    G_CTOKS = G_CTOKS ? G_CTOKS * 2 : 4096;\n",
+  "    G_TOKS = (Tok *)xgrow(G_TOKS, G_CTOKS * sizeof(Tok));\n",
+  "  }\n",
+  "  Tok *t = &G_TOKS[G_NTOKS++];\n",
+  "  t->kind = kind; t->ival = 0UL; t->flags = 0; t->sval = 0; t->slen = 0;\n",
+  "  t->file = file; t->line = line;\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "int lex_escape(char *s, long len, long *pi) {\n",
+  "  long i = *pi;\n",
+  "  if (i >= len) return 0;\n",
+  "  int c = (unsigned char)s[i++];\n",
+  "  if (c == 110) { *pi = i; return 10; }\n",
+  "  if (c == 116) { *pi = i; return 9; }\n",
+  "  if (c == 114) { *pi = i; return 13; }\n",
+  "  if (c == 97)  { *pi = i; return 7; }\n",
+  "  if (c == 98)  { *pi = i; return 8; }\n",
+  "  if (c == 102) { *pi = i; return 12; }\n",
+  "  if (c == 118) { *pi = i; return 11; }\n",
+  "  if (c == 101) { *pi = i; return 27; }\n",
+  "  if (c == 92 || c == 34 || c == 39 || c == 63) { *pi = i; return c; }\n",
+  "  if (c == 120) {\n",
+  "    int v = 0;\n",
+  "    while (i < len && is_hex((unsigned char)s[i])) {\n",
+  "      v = (v << 4) | hex_v((unsigned char)s[i]);\n",
+  "      i++;\n",
+  "    }\n",
+  "    *pi = i;\n",
+  "    return v & 255;\n",
+  "  }\n",
+  "  if (c >= 48 && c <= 55) {\n",
+  "    int v = c - 48;\n",
+  "    int cnt = 1;\n",
+  "    while (cnt < 3 && i < len && s[i] >= 48 && s[i] <= 55) {\n",
+  "      v = (v << 3) | (s[i] - 48);\n",
+  "      i++; cnt++;\n",
+  "    }\n",
+  "    *pi = i;\n",
+  "    return v & 255;\n",
+  "  }\n",
+  "  *pi = i;\n",
+  "  return c;\n",
+  "}\n",
+  "\n",
+  "void lex_all(char *src, long len) {\n",
+  "  G_NTOKS = 0;\n",
+  "  G_TI = 0;\n",
+  "  char *cur_file = \"<input>\";\n",
+  "  long  cur_line = 1;\n",
+  "  long i = 0;\n",
+  "  while (i < len) {\n",
+  "    int c = (unsigned char)src[i];\n",
+  "    if (c == 10) { cur_line++; i++; continue; }\n",
+  "    if (is_ws(c) || c == 1) { i++; continue; }\n",
+  "    /* Handle #line markers emitted by preprocessor */\n",
+  "    if (c == 35) {\n",
+  "      long j = i + 1;\n",
+  "      while (j < len && is_ws((unsigned char)src[j])) j++;\n",
+  "      if (j + 4 <= len && memcmp(src + j, \"line\", 4) == 0 && (j + 4 == len || is_ws((unsigned char)src[j + 4]))) {\n",
+  "        j = j + 4;\n",
+  "        while (j < len && is_ws((unsigned char)src[j])) j++;\n",
+  "        long nl = 0;\n",
+  "        while (j < len && is_dig((unsigned char)src[j])) { nl = nl * 10 + (src[j] - 48); j++; }\n",
+  "        cur_line = nl;\n",
+  "        while (j < len && is_ws((unsigned char)src[j])) j++;\n",
+  "        if (j < len && src[j] == 34) {\n",
+  "          j++;\n",
+  "          Buf fb; fb.d = 0; fb.len = 0; fb.cap = 0;\n",
+  "          while (j < len && src[j] != 34 && src[j] != 10) {\n",
+  "            if (src[j] == 92 && j + 1 < len) { j++; buf_b(&fb, (unsigned char)src[j++]); }\n",
+  "            else buf_b(&fb, (unsigned char)src[j++]);\n",
+  "          }\n",
+  "          buf_b(&fb, 0);\n",
+  "          long fid = intern_file((char *)fb.d);\n",
+  "          cur_file = G_FILES[fid];\n",
+  "          free(fb.d);\n",
+  "        }\n",
+  "      }\n",
+  "      while (i < len && src[i] != 10) i++;\n",
+  "      if (i < len && src[i] == 10) i++;\n",
+  "      continue;\n",
+  "    }\n",
+  "    /* Wide char/string prefix L'...' or L\"...\" -> treat as regular for bootstrap */\n",
+  "    if (c == 76 && i + 1 < len && (src[i + 1] == 34 || src[i + 1] == 39)) { i++; c = (unsigned char)src[i]; }\n",
+  "    /* String literal (auto-concat adjacent strings) */\n",
+  "    if (c == 34) {\n",
+  "      Buf sb; sb.d = 0; sb.len = 0; sb.cap = 0;\n",
+  "      long sline = cur_line;\n",
+  "      while (1) {\n",
+  "        i++; /* skip opening \" */\n",
+  "        while (i < len && src[i] != 34) {\n",
+  "          int ch = (unsigned char)src[i++];\n",
+  "          if (ch == 10) cur_line++;\n",
+  "          if (ch == 92) { int ev = lex_escape(src, len, &i); buf_b(&sb, ev); }\n",
+  "          else buf_b(&sb, ch);\n",
+  "        }\n",
+  "        if (i < len && src[i] == 34) i++;\n",
+  "        /* Look ahead for adjacent string literal */\n",
+  "        long k = i;\n",
+  "        while (k < len && (is_ws((unsigned char)src[k]) || src[k] == 10)) {\n",
+  "          if (src[k] == 10) cur_line++;\n",
+  "          k++;\n",
+  "        }\n",
+  "        if (k < len && src[k] == 34) { i = k; continue; }\n",
+  "        if (k + 1 < len && src[k] == 76 && src[k + 1] == 34) { i = k + 1; continue; }\n",
+  "        break;\n",
+  "      }\n",
+  "      long sl = sb.len;\n",
+  "      buf_b(&sb, 0);\n",
+  "      if (G_NTOKS > 0 && G_TOKS[G_NTOKS - 1].kind == TK_STR) {\n",
+  "        Tok *prev = &G_TOKS[G_NTOKS - 1];\n",
+  "        long nl = prev->slen + sl;\n",
+  "        char *ns = (char *)xalloc(nl + 1);\n",
+  "        if (prev->slen > 0) memcpy(ns, prev->sval, prev->slen);\n",
+  "        if (sl > 0) memcpy(ns + prev->slen, sb.d, sl);\n",
+  "        ns[nl] = 0;\n",
+  "        free(prev->sval);\n",
+  "        free(sb.d);\n",
+  "        prev->sval = ns;\n",
+  "        prev->slen = nl;\n",
+  "      } else {\n",
+  "        Tok *t = push_tok(TK_STR, cur_file, sline);\n",
+  "        t->sval = (char *)sb.d;\n",
+  "        t->slen = sl;\n",
+  "      }\n",
+  "      continue;\n",
+  "    }\n",
+  "    /* Char literal */\n",
+  "    if (c == 39) {\n",
+  "      long sline = cur_line;\n",
+  "      i++;\n",
+  "      long v = 0;\n",
+  "      while (i < len && src[i] != 39) {\n",
+  "        int ch = (unsigned char)src[i++];\n",
+  "        if (ch == 92) ch = lex_escape(src, len, &i);\n",
+  "        v = (v << 8) | (unsigned char)ch;\n",
+  "      }\n",
+  "      if (i < len && src[i] == 39) i++;\n",
+  "      Tok *t = push_tok(TK_NUM, cur_file, sline);\n",
+  "      t->ival = (unsigned long)v;\n",
+  "      continue;\n",
+  "    }\n",
+  "    /* Number (integer or float) */\n",
+  "    if (is_dig(c) || (c == 46 && i + 1 < len && is_dig((unsigned char)src[i + 1]))) {\n",
+  "      long st = i;\n",
+  "      int is_hex_num = 0;\n",
+  "      int is_flt = 0;\n",
+  "      if (c == 48 && i + 1 < len && (src[i + 1] == 120 || src[i + 1] == 88)) {\n",
+  "        is_hex_num = 1; i = i + 2;\n",
+  "        while (i < len && is_hex((unsigned char)src[i])) i++;\n",
+  "        if (i < len && src[i] == 46) { is_flt = 1; i++; while (i < len && is_hex((unsigned char)src[i])) i++; }\n",
+  "        if (i < len && (src[i] == 112 || src[i] == 80)) {\n",
+  "          is_flt = 1; i++;\n",
+  "          if (i < len && (src[i] == 43 || src[i] == 45)) i++;\n",
+  "          while (i < len && is_dig((unsigned char)src[i])) i++;\n",
+  "        }\n",
+  "      } else {\n",
+  "        while (i < len && is_dig((unsigned char)src[i])) i++;\n",
+  "        if (i < len && src[i] == 46) { is_flt = 1; i++; while (i < len && is_dig((unsigned char)src[i])) i++; }\n",
+  "        if (i < len && (src[i] == 101 || src[i] == 69)) {\n",
+  "          is_flt = 1; i++;\n",
+  "          if (i < len && (src[i] == 43 || src[i] == 45)) i++;\n",
+  "          while (i < len && is_dig((unsigned char)src[i])) i++;\n",
+  "        }\n",
+  "      }\n",
+  "      long nend = i;\n",
+  "      int fl = 0;\n",
+  "      while (i < len && (src[i] == 117 || src[i] == 85 || src[i] == 108 || src[i] == 76 || src[i] == 102 || src[i] == 70)) {\n",
+  "        int sc = src[i++];\n",
+  "        if (sc == 117 || sc == 85) fl = fl | 1;\n",
+  "        if (sc == 108 || sc == 76) fl = fl | 2;\n",
+  "        if (sc == 102 || sc == 70) { if (is_flt) fl = fl | 4; }\n",
+  "      }\n",
+  "      if (is_flt) {\n",
+  "        Tok *t = push_tok(TK_FLT, cur_file, cur_line);\n",
+  "        t->ival = parse_double_bits(src + st, nend - st);\n",
+  "        t->flags = fl;\n",
+  "      } else {\n",
+  "        unsigned long v = 0UL;\n",
+  "        long p = st;\n",
+  "        if (is_hex_num) {\n",
+  "          p = p + 2;\n",
+  "          while (p < nend) { v = (v << 4) | (unsigned long)hex_v((unsigned char)src[p++]); }\n",
+  "        } else if (src[p] == 48 && nend - st > 1) {\n",
+  "          p++;\n",
+  "          while (p < nend) { v = (v << 3) | (unsigned long)(src[p++] - 48); }\n",
+  "        } else {\n",
+  "          while (p < nend) { v = v * 10UL + (unsigned long)(src[p++] - 48); }\n",
+  "        }\n",
+  "        if (v > 0x7FFFFFFFUL && !(fl & 2)) {\n",
+  "          if (v > 0xFFFFFFFFUL) fl = fl | 2;\n",
+  "          else fl = fl | 1;\n",
+  "        }\n",
+  "        Tok *t = push_tok(TK_NUM, cur_file, cur_line);\n",
+  "        t->ival = v;\n",
+  "        t->flags = fl;\n",
+  "      }\n",
+  "      continue;\n",
+  "    }\n",
+  "    /* Identifier / Keyword */\n",
+  "    if (is_id0(c)) {\n",
+  "      long st = i;\n",
+  "      while (i < len && is_id((unsigned char)src[i])) i++;\n",
+  "      int kw = kw_lookup(src + st, i - st);\n",
+  "      Tok *t = push_tok(kw, cur_file, cur_line);\n",
+  "      if (kw == TK_IDENT) { t->sval = xstrndup(src + st, i - st); t->slen = i - st; }\n",
+  "      continue;\n",
+  "    }\n",
+  "    /* Multi-char punctuation */\n",
+  "    int c1 = (i + 1 < len) ? (unsigned char)src[i + 1] : 0;\n",
+  "    int c2 = (i + 2 < len) ? (unsigned char)src[i + 2] : 0;\n",
+  "    if (c == 46 && c1 == 46 && c2 == 46) { push_tok(TK_ELLIPSIS, cur_file, cur_line); i = i + 3; continue; }\n",
+  "    if (c == 60 && c1 == 60 && c2 == 61) { push_tok(TK_SHLEQ, cur_file, cur_line); i = i + 3; continue; }\n",
+  "    if (c == 62 && c1 == 62 && c2 == 61) { push_tok(TK_SHREQ, cur_file, cur_line); i = i + 3; continue; }\n",
+  "    if (c == 45 && c1 == 62) { push_tok(TK_ARROW, cur_file, cur_line); i = i + 2; continue; }\n",
+  "    if (c == 43 && c1 == 43) { push_tok(TK_INC, cur_file, cur_line); i = i + 2; continue; }\n",
+  "    if (c == 45 && c1 == 45) { push_tok(TK_DEC, cur_file, cur_line); i = i + 2; continue; }\n",
+  "    if (c == 60 && c1 == 60) { push_tok(TK_SHL, cur_file, cur_line); i = i + 2; continue; }\n",
+  "    if (c == 62 && c1 == 62) { push_tok(TK_SHR, cur_file, cur_line); i = i + 2; continue; }\n",
+  "    if (c == 60 && c1 == 61) { push_tok(TK_LE, cur_file, cur_line); i = i + 2; continue; }\n",
+  "    if (c == 62 && c1 == 61) { push_tok(TK_GE, cur_file, cur_line); i = i + 2; continue; }\n",
+  "    if (c == 61 && c1 == 61) { push_tok(TK_EQ, cur_file, cur_line); i = i + 2; continue; }\n",
+  "    if (c == 33 && c1 == 61) { push_tok(TK_NE, cur_file, cur_line); i = i + 2; continue; }\n",
+  "    if (c == 38 && c1 == 38) { push_tok(TK_LAND, cur_file, cur_line); i = i + 2; continue; }\n",
+  "    if (c == 124 && c1 == 124) { push_tok(TK_LOR, cur_file, cur_line); i = i + 2; continue; }\n",
+  "    if (c == 43 && c1 == 61) { push_tok(TK_ADDEQ, cur_file, cur_line); i = i + 2; continue; }\n",
+  "    if (c == 45 && c1 == 61) { push_tok(TK_SUBEQ, cur_file, cur_line); i = i + 2; continue; }\n",
+  "    if (c == 42 && c1 == 61) { push_tok(TK_MULEQ, cur_file, cur_line); i = i + 2; continue; }\n",
+  "    if (c == 47 && c1 == 61) { push_tok(TK_DIVEQ, cur_file, cur_line); i = i + 2; continue; }\n",
+  "    if (c == 37 && c1 == 61) { push_tok(TK_MODEQ, cur_file, cur_line); i = i + 2; continue; }\n",
+  "    if (c == 38 && c1 == 61) { push_tok(TK_ANDEQ, cur_file, cur_line); i = i + 2; continue; }\n",
+  "    if (c == 124 && c1 == 61) { push_tok(TK_OREQ, cur_file, cur_line); i = i + 2; continue; }\n",
+  "    if (c == 94 && c1 == 61) { push_tok(TK_XOREQ, cur_file, cur_line); i = i + 2; continue; }\n",
+  "    push_tok(c, cur_file, cur_line);\n",
+  "    i++;\n",
+  "  }\n",
+  "  push_tok(TK_EOF, cur_file, cur_line);\n",
+  "}\n",
+  "\n",
+  "Tok *cur_tok(void) {\n",
+  "  Tok *t = &G_TOKS[G_TI];\n",
+  "  G_ERR_FILE = t->file;\n",
+  "  G_ERR_LINE = t->line;\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "int tk(void) { return G_TOKS[G_TI].kind; }\n",
+  "int tk_at(long off) {\n",
+  "  long p = G_TI + off;\n",
+  "  if (p < 0 || p >= G_NTOKS) return TK_EOF;\n",
+  "  return G_TOKS[p].kind;\n",
+  "}\n",
+  "\n",
+  "void next_tok(void) {\n",
+  "  if (G_TI + 1 < G_NTOKS) G_TI++;\n",
+  "  G_ERR_FILE = G_TOKS[G_TI].file;\n",
+  "  G_ERR_LINE = G_TOKS[G_TI].line;\n",
+  "}\n",
+  "\n",
+  "int eat(int k) {\n",
+  "  if (tk() == k) { next_tok(); return 1; }\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "void expect(int k) {\n",
+  "  cur_tok();\n",
+  "  if (tk() != k) {\n",
+  "    char b[4]; b[0] = (char)k; b[1] = 0;\n",
+  "    if (k >= 32 && k < 127) die2(\"expected token: \", b);\n",
+  "    die(\"unexpected token\");\n",
+  "  }\n",
+  "  next_tok();\n",
+  "}\n",
+  "\n",
+  "void skip_attr(void) {\n",
+  "  while (tk() == KW_ATTR || tk() == KW_EXT) {\n",
+  "    if (tk() == KW_EXT) { next_tok(); continue; }\n",
+  "    next_tok();\n",
+  "    if (eat(40)) {\n",
+  "      int d = 1;\n",
+  "      while (d > 0 && tk() != TK_EOF) {\n",
+  "        if (tk() == 40) d++;\n",
+  "        else if (tk() == 41) d--;\n",
+  "        next_tok();\n",
+  "      }\n",
+  "    }\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* ---- Type System & Scoped Symbol Tables ---------------------------------- */\n",
+  "\n",
+  "#define TY_VOID   0\n",
+  "#define TY_BOOL   1\n",
+  "#define TY_CHAR   2\n",
+  "#define TY_UCHAR  3\n",
+  "#define TY_SHORT  4\n",
+  "#define TY_USHORT 5\n",
+  "#define TY_INT    6\n",
+  "#define TY_UINT   7\n",
+  "#define TY_LONG   8\n",
+  "#define TY_ULONG  9\n",
+  "#define TY_FLOAT  10\n",
+  "#define TY_DOUBLE 11\n",
+  "#define TY_PTR    12\n",
+  "#define TY_ARRAY  13\n",
+  "#define TY_STRUCT 14\n",
+  "#define TY_UNION  15\n",
+  "#define TY_FUNC   16\n",
+  "\n",
+  "typedef struct Type Type;\n",
+  "typedef struct Field Field;\n",
+  "typedef struct TagDef TagDef;\n",
+  "\n",
+  "struct Field {\n",
+  "  char  *name;\n",
+  "  Type  *ty;\n",
+  "  long   off;\n",
+  "  Field *next;\n",
+  "};\n",
+  "\n",
+  "struct TagDef {\n",
+  "  char   *name;\n",
+  "  int     is_union;\n",
+  "  int     defined;\n",
+  "  int     scope_depth;\n",
+  "  long    size;\n",
+  "  long    align;\n",
+  "  Field  *fields;\n",
+  "  TagDef *next;\n",
+  "};\n",
+  "\n",
+  "struct Type {\n",
+  "  int     kind;\n",
+  "  long    size;\n",
+  "  long    align;\n",
+  "  Type   *base;\n",
+  "  long    arr_len;\n",
+  "  TagDef *tag;\n",
+  "  Type  **params;\n",
+  "  int     nparams;\n",
+  "  int     is_variadic;\n",
+  "  int     has_proto;\n",
+  "};\n",
+  "\n",
+  "Type *T_VOID;\n",
+  "Type *T_BOOL;\n",
+  "Type *T_CHAR;\n",
+  "Type *T_UCHAR;\n",
+  "Type *T_SHORT;\n",
+  "Type *T_USHORT;\n",
+  "Type *T_INT;\n",
+  "Type *T_UINT;\n",
+  "Type *T_LONG;\n",
+  "Type *T_ULONG;\n",
+  "Type *T_FLOAT;\n",
+  "Type *T_DOUBLE;\n",
+  "Type *T_VOIDP;\n",
+  "Type *T_CHARP;\n",
+  "\n",
+  "Type *mk_type(int kind, long size, long align) {\n",
+  "  Type *t = (Type *)xalloc(sizeof(Type));\n",
+  "  t->kind = kind; t->size = size; t->align = align; t->arr_len = -1;\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "void init_types(void) {\n",
+  "  T_VOID   = mk_type(TY_VOID, 0, 1);\n",
+  "  T_BOOL   = mk_type(TY_BOOL, 1, 1);\n",
+  "  T_CHAR   = mk_type(TY_CHAR, 1, 1);\n",
+  "  T_UCHAR  = mk_type(TY_UCHAR, 1, 1);\n",
+  "  T_SHORT  = mk_type(TY_SHORT, 2, 2);\n",
+  "  T_USHORT = mk_type(TY_USHORT, 2, 2);\n",
+  "  T_INT    = mk_type(TY_INT, 4, 4);\n",
+  "  T_UINT   = mk_type(TY_UINT, 4, 4);\n",
+  "  T_LONG   = mk_type(TY_LONG, 8, 8);\n",
+  "  T_ULONG  = mk_type(TY_ULONG, 8, 8);\n",
+  "  T_FLOAT  = mk_type(TY_FLOAT, 4, 4);\n",
+  "  T_DOUBLE = mk_type(TY_DOUBLE, 8, 8);\n",
+  "  T_VOIDP  = mk_type(TY_PTR, 8, 8); T_VOIDP->base = T_VOID;\n",
+  "  T_CHARP  = mk_type(TY_PTR, 8, 8); T_CHARP->base = T_CHAR;\n",
+  "}\n",
+  "\n",
+  "Type *ty_ptr(Type *base) {\n",
+  "  Type *t = mk_type(TY_PTR, 8, 8);\n",
+  "  t->base = base;\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "Type *ty_array(Type *base, long n) {\n",
+  "  Type *t = mk_type(TY_ARRAY, 0, 1);\n",
+  "  t->base = base;\n",
+  "  t->arr_len = n;\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "Type *ty_func(Type *ret) {\n",
+  "  Type *t = mk_type(TY_FUNC, 0, 1);\n",
+  "  t->base = ret;\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "long ty_align(Type *t) {\n",
+  "  if (!t) return 1;\n",
+  "  if (t->kind == TY_ARRAY) return ty_align(t->base);\n",
+  "  if (t->kind == TY_STRUCT || t->kind == TY_UNION) {\n",
+  "    return (t->tag && t->tag->align > 0) ? t->tag->align : 1;\n",
+  "  }\n",
+  "  return t->align > 0 ? t->align : 1;\n",
+  "}\n",
+  "\n",
+  "long ty_size(Type *t) {\n",
+  "  if (!t) return 0;\n",
+  "  if (t->kind == TY_ARRAY) {\n",
+  "    if (t->arr_len < 0) return 0;\n",
+  "    return t->arr_len * ty_size(t->base);\n",
+  "  }\n",
+  "  if (t->kind == TY_STRUCT || t->kind == TY_UNION) {\n",
+  "    return t->tag ? t->tag->size : 0;\n",
+  "  }\n",
+  "  return t->size;\n",
+  "}\n",
+  "\n",
+  "int ty_is_int(Type *t) { return t && t->kind >= TY_BOOL && t->kind <= TY_ULONG; }\n",
+  "int ty_is_flt(Type *t) { return t && (t->kind == TY_FLOAT || t->kind == TY_DOUBLE); }\n",
+  "int ty_is_unsigned(Type *t) {\n",
+  "  return t && (t->kind == TY_BOOL || t->kind == TY_UCHAR || t->kind == TY_USHORT || t->kind == TY_UINT || t->kind == TY_ULONG || t->kind == TY_PTR);\n",
+  "}\n",
+  "int ty_is_ptr(Type *t) { return t && t->kind == TY_PTR; }\n",
+  "int ty_is_agg(Type *t) { return t && (t->kind == TY_STRUCT || t->kind == TY_UNION); }\n",
+  "int ty_is_scalar(Type *t) { return ty_is_int(t) || ty_is_flt(t) || ty_is_ptr(t); }\n",
+  "\n",
+  "Type *ty_decay(Type *t) {\n",
+  "  if (!t) return T_INT;\n",
+  "  if (t->kind == TY_ARRAY) return ty_ptr(t->base);\n",
+  "  if (t->kind == TY_FUNC) return ty_ptr(t);\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "Type *ty_promote(Type *t) {\n",
+  "  if (!t) return T_INT;\n",
+  "  if (t->kind == TY_BOOL || t->kind == TY_CHAR || t->kind == TY_UCHAR || t->kind == TY_SHORT || t->kind == TY_USHORT) return T_INT;\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "Type *ty_common(Type *a, Type *b) {\n",
+  "  a = ty_promote(a); b = ty_promote(b);\n",
+  "  if (a->kind == TY_DOUBLE || b->kind == TY_DOUBLE) return T_DOUBLE;\n",
+  "  if (a->kind == TY_FLOAT || b->kind == TY_FLOAT) return T_FLOAT;\n",
+  "  if (a->kind == TY_PTR || b->kind == TY_PTR) return T_ULONG;\n",
+  "  if (a->kind == TY_ULONG || b->kind == TY_ULONG) return T_ULONG;\n",
+  "  if (a->kind == TY_LONG || b->kind == TY_LONG) return T_LONG;\n",
+  "  if (a->kind == TY_UINT || b->kind == TY_UINT) return T_UINT;\n",
+  "  return T_INT;\n",
+  "}\n",
+  "\n",
+  "Field *tag_find_field(TagDef *td, char *name) {\n",
+  "  if (!td) return 0;\n",
+  "  Field *f = td->fields;\n",
+  "  while (f) {\n",
+  "    if (f->name && strcmp(f->name, name) == 0) return f;\n",
+  "    f = f->next;\n",
+  "  }\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "/* Scoped Typedefs, Tags, Enum Constants, Locals, and Link-Unit Globals */\n",
+  "\n",
+  "typedef struct TDef {\n",
+  "  char *name;\n",
+  "  Type *ty;\n",
+  "  int   scope_depth;\n",
+  "} TDef;\n",
+  "\n",
+  "typedef struct EConst {\n",
+  "  char *name;\n",
+  "  long  val;\n",
+  "  int   scope_depth;\n",
+  "} EConst;\n",
+  "\n",
+  "typedef struct Local {\n",
+  "  char *name;\n",
+  "  Type *ty;\n",
+  "  long  rbp_off;     /* negative for locals, positive (+16+8*i) for params */\n",
+  "  int   scope_depth;\n",
+  "  int   is_static;   /* if 1, global_id points to static Global entry */\n",
+  "  long  global_id;\n",
+  "} Local;\n",
+  "\n",
+  "typedef struct Global {\n",
+  "  char *name;\n",
+  "  Type *ty;\n",
+  "  int   tu_id;       /* -1 = external linkage, >= 0 = static to that TU */\n",
+  "  int   is_func;\n",
+  "  int   is_defined;  /* 0 = extern/decl, 1 = tentative (BSS), 2 = defined */\n",
+  "  int   is_bss;      /* 1 = BSS offset, 0 = DATA offset (for non-func) */\n",
+  "  long  off;         /* code_off for func, data/bss off for var */\n",
+  "} Global;\n",
+  "\n",
+  "TDef   *G_TDEFS;  long G_NTDEFS;  long G_CTDEFS;\n",
+  "EConst *G_ECONS;  long G_NECONS;  long G_CECONS;\n",
+  "TagDef *G_TAGS;\n",
+  "Local  *G_LOCS;   long G_NLOCS;   long G_CLOCS;\n",
+  "Global *G_GLOBS;  long G_NGLOBS;  long G_CGLOBS;\n",
+  "\n",
+  "int  G_SCOPE_DEPTH;\n",
+  "int  G_CUR_TU;\n",
+  "long G_CUR_FRAME;\n",
+  "long G_MAX_FRAME;\n",
+  "\n",
+  "void tu_reset_scopes(void) {\n",
+  "  G_NTDEFS = 0;\n",
+  "  G_NECONS = 0;\n",
+  "  G_TAGS = 0;\n",
+  "  G_NLOCS = 0;\n",
+  "  G_SCOPE_DEPTH = 0;\n",
+  "}\n",
+  "\n",
+  "void push_scope(void) { G_SCOPE_DEPTH++; }\n",
+  "\n",
+  "void pop_scope(void) {\n",
+  "  while (G_NLOCS > 0 && G_LOCS[G_NLOCS - 1].scope_depth == G_SCOPE_DEPTH) G_NLOCS--;\n",
+  "  while (G_NTDEFS > 0 && G_TDEFS[G_NTDEFS - 1].scope_depth == G_SCOPE_DEPTH) G_NTDEFS--;\n",
+  "  while (G_NECONS > 0 && G_ECONS[G_NECONS - 1].scope_depth == G_SCOPE_DEPTH) G_NECONS--;\n",
+  "  while (G_TAGS && G_TAGS->scope_depth == G_SCOPE_DEPTH) G_TAGS = G_TAGS->next;\n",
+  "  G_SCOPE_DEPTH--;\n",
+  "}\n",
+  "\n",
+  "void add_typedef(char *name, Type *ty) {\n",
+  "  if (G_NTDEFS >= G_CTDEFS) {\n",
+  "    G_CTDEFS = G_CTDEFS ? G_CTDEFS * 2 : 256;\n",
+  "    G_TDEFS = (TDef *)xgrow(G_TDEFS, G_CTDEFS * sizeof(TDef));\n",
+  "  }\n",
+  "  G_TDEFS[G_NTDEFS].name = xstrdup(name);\n",
+  "  G_TDEFS[G_NTDEFS].ty = ty;\n",
+  "  G_TDEFS[G_NTDEFS].scope_depth = G_SCOPE_DEPTH;\n",
+  "  G_NTDEFS++;\n",
+  "}\n",
+  "\n",
+  "Type *find_typedef(char *name) {\n",
+  "  long i = G_NTDEFS - 1;\n",
+  "  while (i >= 0) {\n",
+  "    if (strcmp(G_TDEFS[i].name, name) == 0) return G_TDEFS[i].ty;\n",
+  "    i--;\n",
+  "  }\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "void add_econst(char *name, long val) {\n",
+  "  if (G_NECONS >= G_CECONS) {\n",
+  "    G_CECONS = G_CECONS ? G_CECONS * 2 : 512;\n",
+  "    G_ECONS = (EConst *)xgrow(G_ECONS, G_CECONS * sizeof(EConst));\n",
+  "  }\n",
+  "  G_ECONS[G_NECONS].name = xstrdup(name);\n",
+  "  G_ECONS[G_NECONS].val = val;\n",
+  "  G_ECONS[G_NECONS].scope_depth = G_SCOPE_DEPTH;\n",
+  "  G_NECONS++;\n",
+  "}\n",
+  "\n",
+  "int find_econst(char *name, long *out_val) {\n",
+  "  long i = G_NECONS - 1;\n",
+  "  while (i >= 0) {\n",
+  "    if (strcmp(G_ECONS[i].name, name) == 0) { *out_val = G_ECONS[i].val; return 1; }\n",
+  "    i--;\n",
+  "  }\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "TagDef *find_tag(char *name, int cur_scope_only) {\n",
+  "  TagDef *t = G_TAGS;\n",
+  "  while (t) {\n",
+  "    if (cur_scope_only && t->scope_depth < G_SCOPE_DEPTH) break;\n",
+  "    if (t->name && strcmp(t->name, name) == 0) return t;\n",
+  "    t = t->next;\n",
+  "  }\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "TagDef *add_tag(char *name, int is_union) {\n",
+  "  TagDef *t = (TagDef *)xalloc(sizeof(TagDef));\n",
+  "  t->name = name ? xstrdup(name) : 0;\n",
+  "  t->is_union = is_union;\n",
+  "  t->scope_depth = G_SCOPE_DEPTH;\n",
+  "  t->next = G_TAGS;\n",
+  "  G_TAGS = t;\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "Local *find_local(char *name) {\n",
+  "  long i = G_NLOCS - 1;\n",
+  "  while (i >= 0) {\n",
+  "    if (strcmp(G_LOCS[i].name, name) == 0) return &G_LOCS[i];\n",
+  "    i--;\n",
+  "  }\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "Local *add_local(char *name, Type *ty, long rbp_off, int is_static, long gid) {\n",
+  "  if (G_NLOCS >= G_CLOCS) {\n",
+  "    G_CLOCS = G_CLOCS ? G_CLOCS * 2 : 256;\n",
+  "    G_LOCS = (Local *)xgrow(G_LOCS, G_CLOCS * sizeof(Local));\n",
+  "  }\n",
+  "  Local *l = &G_LOCS[G_NLOCS++];\n",
+  "  l->name = xstrdup(name);\n",
+  "  l->ty = ty;\n",
+  "  l->rbp_off = rbp_off;\n",
+  "  l->scope_depth = G_SCOPE_DEPTH;\n",
+  "  l->is_static = is_static;\n",
+  "  l->global_id = gid;\n",
+  "  return l;\n",
+  "}\n",
+  "\n",
+  "long alloc_stack(long sz, long al) {\n",
+  "  if (sz < 8) sz = 8;\n",
+  "  if (al < 8) al = 8;\n",
+  "  G_CUR_FRAME = G_CUR_FRAME + sz;\n",
+  "  long r = G_CUR_FRAME % al;\n",
+  "  if (r != 0) G_CUR_FRAME = G_CUR_FRAME + (al - r);\n",
+  "  if (G_CUR_FRAME > G_MAX_FRAME) G_MAX_FRAME = G_CUR_FRAME;\n",
+  "  return 0 - G_CUR_FRAME;\n",
+  "}\n",
+  "\n",
+  "long find_global(char *name) {\n",
+  "  /* Prefer static symbol in current TU, else extern symbol (tu_id == -1) */\n",
+  "  long i = G_NGLOBS - 1;\n",
+  "  while (i >= 0) {\n",
+  "    if (G_GLOBS[i].tu_id == G_CUR_TU && strcmp(G_GLOBS[i].name, name) == 0) return i;\n",
+  "    i--;\n",
+  "  }\n",
+  "  i = G_NGLOBS - 1;\n",
+  "  while (i >= 0) {\n",
+  "    if (G_GLOBS[i].tu_id == -1 && strcmp(G_GLOBS[i].name, name) == 0) return i;\n",
+  "    i--;\n",
+  "  }\n",
+  "  return -1;\n",
+  "}\n",
+  "\n",
+  "long find_global_extern(char *name) {\n",
+  "  long i = G_NGLOBS - 1;\n",
+  "  while (i >= 0) {\n",
+  "    if (G_GLOBS[i].tu_id == -1 && strcmp(G_GLOBS[i].name, name) == 0) return i;\n",
+  "    i--;\n",
+  "  }\n",
+  "  return -1;\n",
+  "}\n",
+  "\n",
+  "long add_global(char *name, Type *ty, int tu_id, int is_func) {\n",
+  "  if (G_NGLOBS >= G_CGLOBS) {\n",
+  "    G_CGLOBS = G_CGLOBS ? G_CGLOBS * 2 : 512;\n",
+  "    G_GLOBS = (Global *)xgrow(G_GLOBS, G_CGLOBS * sizeof(Global));\n",
+  "  }\n",
+  "  long id = G_NGLOBS++;\n",
+  "  G_GLOBS[id].name = xstrdup(name);\n",
+  "  G_GLOBS[id].ty = ty;\n",
+  "  G_GLOBS[id].tu_id = tu_id;\n",
+  "  G_GLOBS[id].is_func = is_func;\n",
+  "  G_GLOBS[id].is_defined = 0;\n",
+  "  G_GLOBS[id].is_bss = 0;\n",
+  "  G_GLOBS[id].off = 0;\n",
+  "  return id;\n",
+  "}\n",
+  "\n",
+  "\n",
+  "/* ---- x86_64 Codegen, Relocations, Runtime Stubs & ELF64 Linker ----------- */\n",
+  "\n",
+  "#define RSEC_TEXT 0\n",
+  "#define RSEC_DATA 1\n",
+  "#define RK_ABS64  0\n",
+  "#define RK_REL32  1\n",
+  "#define RT_DATA   0\n",
+  "#define RT_BSS    1\n",
+  "#define RT_TEXT   2\n",
+  "#define RT_GLOB   3\n",
+  "#define RT_RODATA 4\n",
+  "\n",
+  "typedef struct Reloc {\n",
+  "  int  sec;        /* RSEC_TEXT or RSEC_DATA */\n",
+  "  long off;        /* byte offset in sec to patch */\n",
+  "  int  kind;       /* RK_ABS64 or RK_REL32 */\n",
+  "  int  tsec;       /* RT_DATA, RT_BSS, RT_TEXT, RT_GLOB, RT_RODATA */\n",
+  "  long sym_id;     /* Global index if tsec == RT_GLOB */\n",
+  "  long addend;     /* byte offset / addend */\n",
+  "} Reloc;\n",
+  "\n",
+  "Buf    G_TEXT;\n",
+  "Buf    G_DATA;\n",
+  "Buf    G_RODATA;\n",
+  "long   G_BSS_LEN;\n",
+  "Reloc *G_RELS;\n",
+  "long   G_NRELS;\n",
+  "long   G_CRELS;\n",
+  "\n",
+  "void add_reloc(int sec, long off, int kind, int tsec, long sym_id, long addend) {\n",
+  "  if (G_NRELS >= G_CRELS) {\n",
+  "    G_CRELS = G_CRELS ? G_CRELS * 2 : 1024;\n",
+  "    G_RELS = (Reloc *)xgrow(G_RELS, G_CRELS * sizeof(Reloc));\n",
+  "  }\n",
+  "  Reloc *r = &G_RELS[G_NRELS++];\n",
+  "  r->sec = sec; r->off = off; r->kind = kind;\n",
+  "  r->tsec = tsec; r->sym_id = sym_id; r->addend = addend;\n",
+  "}\n",
+  "\n",
+  "long alloc_bss(long sz, long al) {\n",
+  "  if (al > 1) {\n",
+  "    long rem = G_BSS_LEN % al;\n",
+  "    if (rem != 0) G_BSS_LEN = G_BSS_LEN + (al - rem);\n",
+  "  }\n",
+  "  long off = G_BSS_LEN;\n",
+  "  if (sz < 1) sz = 1;\n",
+  "  G_BSS_LEN = G_BSS_LEN + sz;\n",
+  "  return off;\n",
+  "}\n",
+  "\n",
+  "long intern_str(char *s, long slen) {\n",
+  "  long off = G_RODATA.len;\n",
+  "  buf_n(&G_RODATA, s, slen);\n",
+  "  buf_b(&G_RODATA, 0);\n",
+  "  return off;\n",
+  "}\n",
+  "\n",
+  "void e1(int a) { buf_b(&G_TEXT, a); }\n",
+  "void e2(int a, int b) { buf_b(&G_TEXT, a); buf_b(&G_TEXT, b); }\n",
+  "void e3(int a, int b, int c) { buf_b(&G_TEXT, a); buf_b(&G_TEXT, b); buf_b(&G_TEXT, c); }\n",
+  "void e4(int a, int b, int c, int d) { buf_b(&G_TEXT, a); buf_b(&G_TEXT, b); buf_b(&G_TEXT, c); buf_b(&G_TEXT, d); }\n",
+  "void eu32(unsigned long v) { buf_u32(&G_TEXT, v); }\n",
+  "void eu64(unsigned long v) { buf_u64(&G_TEXT, v); }\n",
+  "\n",
+  "void emit_imm64(unsigned long v) { e2(0x48, 0xB8); eu64(v); }\n",
+  "void emit_rcx_imm64(unsigned long v) { e2(0x48, 0xB9); eu64(v); }\n",
+  "void emit_push_rax(void) { e1(0x50); }\n",
+  "void emit_pop_rcx(void) { e1(0x59); }\n",
+  "void emit_pop_rax(void) { e1(0x58); }\n",
+  "void emit_mov_rcx_rax(void) { e3(0x48, 0x89, 0xC1); }\n",
+  "void emit_lea_rbp(long off) { e3(0x48, 0x8D, 0x85); eu32((unsigned long)off); }\n",
+  "\n",
+  "void emit_lea_global(long gid, long addend) {\n",
+  "  e2(0x48, 0xB8);\n",
+  "  add_reloc(RSEC_TEXT, G_TEXT.len, RK_ABS64, RT_GLOB, gid, addend);\n",
+  "  eu64(0UL);\n",
+  "}\n",
+  "\n",
+  "void emit_lea_rodata(long off) {\n",
+  "  e2(0x48, 0xB8);\n",
+  "  add_reloc(RSEC_TEXT, G_TEXT.len, RK_ABS64, RT_RODATA, 0, off);\n",
+  "  eu64(0UL);\n",
+  "}\n",
+  "\n",
+  "long emit_jmp(void) { e1(0xE9); long p = G_TEXT.len; eu32(0UL); return p; }\n",
+  "long emit_jz(void)  { e3(0x48, 0x85, 0xC0); e2(0x0F, 0x84); long p = G_TEXT.len; eu32(0UL); return p; }\n",
+  "long emit_jnz(void) { e3(0x48, 0x85, 0xC0); e2(0x0F, 0x85); long p = G_TEXT.len; eu32(0UL); return p; }\n",
+  "\n",
+  "void patch_jmp_to(long off, long target) {\n",
+  "  patch_u32(&G_TEXT, off, (unsigned long)(target - (off + 4)));\n",
+  "}\n",
+  "\n",
+  "void patch_jmp(long off) { patch_jmp_to(off, G_TEXT.len); }\n",
+  "\n",
+  "void emit_load(Type *t) {\n",
+  "  if (!t) return;\n",
+  "  switch (t->kind) {\n",
+  "  case TY_BOOL:\n",
+  "  case TY_UCHAR:  e3(0x0F, 0xB6, 0x00); break;\n",
+  "  case TY_CHAR:   e4(0x48, 0x0F, 0xBE, 0x00); break;\n",
+  "  case TY_USHORT: e3(0x0F, 0xB7, 0x00); break;\n",
+  "  case TY_SHORT:  e4(0x48, 0x0F, 0xBF, 0x00); break;\n",
+  "  case TY_UINT:\n",
+  "  case TY_FLOAT:  e2(0x8B, 0x00); break;\n",
+  "  case TY_INT:    e3(0x48, 0x63, 0x00); break;\n",
+  "  case TY_LONG:\n",
+  "  case TY_ULONG:\n",
+  "  case TY_DOUBLE:\n",
+  "  case TY_PTR:    e3(0x48, 0x8B, 0x00); break;\n",
+  "  default: break; /* ARRAY, FUNC, STRUCT, UNION stay as address */\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "void emit_store(Type *t) {\n",
+  "  if (!t) return;\n",
+  "  switch (t->kind) {\n",
+  "  case TY_BOOL:\n",
+  "    e3(0x48, 0x85, 0xC0); e3(0x0F, 0x95, 0xC0); e3(0x0F, 0xB6, 0xC0);\n",
+  "    e2(0x88, 0x01); break;\n",
+  "  case TY_CHAR:\n",
+  "  case TY_UCHAR:  e2(0x88, 0x01); break;\n",
+  "  case TY_SHORT:\n",
+  "  case TY_USHORT: e3(0x66, 0x89, 0x01); break;\n",
+  "  case TY_INT:\n",
+  "  case TY_UINT:\n",
+  "  case TY_FLOAT:  e2(0x89, 0x01); break;\n",
+  "  case TY_LONG:\n",
+  "  case TY_ULONG:\n",
+  "  case TY_DOUBLE:\n",
+  "  case TY_PTR:    e3(0x48, 0x89, 0x01); break;\n",
+  "  case TY_STRUCT:\n",
+  "  case TY_UNION: {\n",
+  "    long sz = ty_size(t);\n",
+  "    e3(0x48, 0x89, 0xCA); /* mov rdx, rcx */\n",
+  "    e3(0x48, 0x89, 0xCF); /* mov rdi, rcx */\n",
+  "    e3(0x48, 0x89, 0xC6); /* mov rsi, rax */\n",
+  "    emit_rcx_imm64((unsigned long)sz);\n",
+  "    e1(0xFC); e2(0xF3, 0xA4); /* cld; rep movsb */\n",
+  "    e3(0x48, 0x89, 0xD0); /* mov rax, rdx */\n",
+  "    break;\n",
+  "  }\n",
+  "  default: break;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "void emit_rax_to_xmm0_d(Type *from) {\n",
+  "  if (from->kind == TY_FLOAT) {\n",
+  "    e4(0x66, 0x0F, 0x6E, 0xC0); /* movd xmm0, eax */\n",
+  "    e4(0xF3, 0x0F, 0x5A, 0xC0); /* cvtss2sd xmm0, xmm0 */\n",
+  "  } else {\n",
+  "    e1(0x66); e4(0x48, 0x0F, 0x6E, 0xC0); /* movq xmm0, rax */\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "void emit_cast(Type *from, Type *to) {\n",
+  "  if (!from || !to || to->kind == TY_VOID) return;\n",
+  "  if (from->kind == to->kind) return;\n",
+  "  if (to->kind == TY_BOOL) {\n",
+  "    if (ty_is_flt(from)) {\n",
+  "      emit_rax_to_xmm0_d(from);\n",
+  "      e4(0x66, 0x0F, 0xEF, 0xC9); /* pxor xmm1, xmm1 */\n",
+  "      e4(0x66, 0x0F, 0x2E, 0xC1); /* ucomisd xmm0, xmm1 */\n",
+  "      e3(0x0F, 0x95, 0xC0);       /* setne al */\n",
+  "      e3(0x0F, 0x9A, 0xC2);       /* setp dl */\n",
+  "      e2(0x08, 0xD0);             /* or al, dl */\n",
+  "      e3(0x0F, 0xB6, 0xC0);       /* movzx eax, al */\n",
+  "    } else {\n",
+  "      e3(0x48, 0x85, 0xC0);       /* test rax, rax */\n",
+  "      e3(0x0F, 0x95, 0xC0);       /* setne al */\n",
+  "      e3(0x0F, 0xB6, 0xC0);       /* movzx eax, al */\n",
+  "    }\n",
+  "    return;\n",
+  "  }\n",
+  "  if (ty_is_flt(from) && ty_is_flt(to)) {\n",
+  "    if (from->kind == TY_FLOAT && to->kind == TY_DOUBLE) {\n",
+  "      e4(0x66, 0x0F, 0x6E, 0xC0); /* movd xmm0, eax */\n",
+  "      e4(0xF3, 0x0F, 0x5A, 0xC0); /* cvtss2sd xmm0, xmm0 */\n",
+  "      e1(0x66); e4(0x48, 0x0F, 0x7E, 0xC0); /* movq rax, xmm0 */\n",
+  "    } else if (from->kind == TY_DOUBLE && to->kind == TY_FLOAT) {\n",
+  "      e1(0x66); e4(0x48, 0x0F, 0x6E, 0xC0); /* movq xmm0, rax */\n",
+  "      e4(0xF2, 0x0F, 0x5A, 0xC0); /* cvtsd2ss xmm0, xmm0 */\n",
+  "      e4(0x66, 0x0F, 0x7E, 0xC0); /* movd eax, xmm0 */\n",
+  "    }\n",
+  "    return;\n",
+  "  }\n",
+  "  if (!ty_is_flt(from) && ty_is_flt(to)) {\n",
+  "    if (from->kind == TY_ULONG || from->kind == TY_PTR) {\n",
+  "      e3(0x48, 0x85, 0xC0); /* test rax, rax */\n",
+  "      e2(0x0F, 0x88); long jbig = G_TEXT.len; eu32(0UL); /* js big */\n",
+  "      e1(0xF2); e4(0x48, 0x0F, 0x2A, 0xC0); /* cvtsi2sd xmm0, rax */\n",
+  "      long jdone = emit_jmp();\n",
+  "      patch_jmp(jbig);\n",
+  "      e3(0x48, 0x89, 0xC1); /* mov rcx, rax */\n",
+  "      e3(0x48, 0xD1, 0xE8); /* shr rax, 1 */\n",
+  "      e4(0x48, 0x83, 0xE1, 0x01); /* and rcx, 1 */\n",
+  "      e3(0x48, 0x09, 0xC8); /* or rax, rcx */\n",
+  "      e1(0xF2); e4(0x48, 0x0F, 0x2A, 0xC0); /* cvtsi2sd xmm0, rax */\n",
+  "      e4(0xF2, 0x0F, 0x58, 0xC0); /* addsd xmm0, xmm0 */\n",
+  "      patch_jmp(jdone);\n",
+  "    } else {\n",
+  "      e1(0xF2); e4(0x48, 0x0F, 0x2A, 0xC0); /* cvtsi2sd xmm0, rax */\n",
+  "    }\n",
+  "    if (to->kind == TY_FLOAT) {\n",
+  "      e4(0xF2, 0x0F, 0x5A, 0xC0); /* cvtsd2ss xmm0, xmm0 */\n",
+  "      e4(0x66, 0x0F, 0x7E, 0xC0); /* movd eax, xmm0 */\n",
+  "    } else {\n",
+  "      e1(0x66); e4(0x48, 0x0F, 0x7E, 0xC0); /* movq rax, xmm0 */\n",
+  "    }\n",
+  "    return;\n",
+  "  }\n",
+  "  if (ty_is_flt(from) && !ty_is_flt(to)) {\n",
+  "    emit_rax_to_xmm0_d(from);\n",
+  "    if (to->kind == TY_ULONG || to->kind == TY_PTR) {\n",
+  "      emit_rcx_imm64(0x43E0000000000000UL); /* 2^63 */\n",
+  "      e1(0x66); e4(0x48, 0x0F, 0x6E, 0xC9); /* movq xmm1, rcx */\n",
+  "      e4(0x66, 0x0F, 0x2E, 0xC1);           /* ucomisd xmm0, xmm1 */\n",
+  "      e2(0x0F, 0x83); long jbig = G_TEXT.len; eu32(0UL); /* jae big */\n",
+  "      e1(0xF2); e4(0x48, 0x0F, 0x2C, 0xC0); /* cvttsd2si rax, xmm0 */\n",
+  "      long jdone = emit_jmp();\n",
+  "      patch_jmp(jbig);\n",
+  "      e4(0xF2, 0x0F, 0x5C, 0xC1);           /* subsd xmm0, xmm1 */\n",
+  "      e1(0xF2); e4(0x48, 0x0F, 0x2C, 0xC0); /* cvttsd2si rax, xmm0 */\n",
+  "      emit_rcx_imm64(0x8000000000000000UL);\n",
+  "      e3(0x48, 0x31, 0xC8);                 /* xor rax, rcx */\n",
+  "      patch_jmp(jdone);\n",
+  "      return;\n",
+  "    }\n",
+  "    e1(0xF2); e4(0x48, 0x0F, 0x2C, 0xC0);   /* cvttsd2si rax, xmm0 */\n",
+  "    /* Fall through to integer narrowing */\n",
+  "  }\n",
+  "  switch (to->kind) {\n",
+  "  case TY_CHAR:   e4(0x48, 0x0F, 0xBE, 0xC0); break;\n",
+  "  case TY_UCHAR:  e3(0x0F, 0xB6, 0xC0); break;\n",
+  "  case TY_SHORT:  e4(0x48, 0x0F, 0xBF, 0xC0); break;\n",
+  "  case TY_USHORT: e3(0x0F, 0xB7, 0xC0); break;\n",
+  "  case TY_INT:    e3(0x48, 0x63, 0xC0); break;\n",
+  "  case TY_UINT:   e2(0x89, 0xC0); break;\n",
+  "  default: break;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "void emit_test_truthy(Type *t) {\n",
+  "  if (ty_is_flt(t)) emit_cast(t, T_BOOL);\n",
+  "}\n",
+  "\n",
+  "/* Emit binary arithmetic/bitwise/comparison op. LHS is in rax, RHS is in rcx. */\n",
+  "void emit_binop(int op, Type *ty) {\n",
+  "  if (ty_is_flt(ty)) {\n",
+  "    /* Both LHS (rax) and RHS (rcx) have already been cast to `ty` */\n",
+  "    if (ty->kind == TY_FLOAT) {\n",
+  "      e4(0x66, 0x0F, 0x6E, 0xC0); e4(0xF3, 0x0F, 0x5A, 0xC0); /* xmm0 = (double)eax */\n",
+  "      e4(0x66, 0x0F, 0x6E, 0xC9); e4(0xF3, 0x0F, 0x5A, 0xC9); /* xmm1 = (double)ecx */\n",
+  "    } else {\n",
+  "      e1(0x66); e4(0x48, 0x0F, 0x6E, 0xC0); /* movq xmm0, rax */\n",
+  "      e1(0x66); e4(0x48, 0x0F, 0x6E, 0xC9); /* movq xmm1, rcx */\n",
+  "    }\n",
+  "    if (op == 43 || op == 45 || op == 42 || op == 47) {\n",
+  "      if (op == 43) e4(0xF2, 0x0F, 0x58, 0xC1);      /* addsd */\n",
+  "      else if (op == 45) e4(0xF2, 0x0F, 0x5C, 0xC1); /* subsd */\n",
+  "      else if (op == 42) e4(0xF2, 0x0F, 0x59, 0xC1); /* mulsd */\n",
+  "      else e4(0xF2, 0x0F, 0x5E, 0xC1);               /* divsd */\n",
+  "      if (ty->kind == TY_FLOAT) {\n",
+  "        e4(0xF2, 0x0F, 0x5A, 0xC0); /* cvtsd2ss */\n",
+  "        e4(0x66, 0x0F, 0x7E, 0xC0); /* movd eax, xmm0 */\n",
+  "      } else {\n",
+  "        e1(0x66); e4(0x48, 0x0F, 0x7E, 0xC0); /* movq rax, xmm0 */\n",
+  "      }\n",
+  "      return;\n",
+  "    }\n",
+  "    if (op == TK_EQ) {\n",
+  "      e4(0x66, 0x0F, 0x2E, 0xC1); e3(0x0F, 0x94, 0xC0); e3(0x0F, 0x9B, 0xC2); e2(0x20, 0xD0); e3(0x0F, 0xB6, 0xC0);\n",
+  "    } else if (op == TK_NE) {\n",
+  "      e4(0x66, 0x0F, 0x2E, 0xC1); e3(0x0F, 0x95, 0xC0); e3(0x0F, 0x9A, 0xC2); e2(0x08, 0xD0); e3(0x0F, 0xB6, 0xC0);\n",
+  "    } else if (op == 60) {\n",
+  "      e4(0x66, 0x0F, 0x2E, 0xC8); e3(0x0F, 0x97, 0xC0); e3(0x0F, 0xB6, 0xC0);\n",
+  "    } else if (op == TK_LE) {\n",
+  "      e4(0x66, 0x0F, 0x2E, 0xC8); e3(0x0F, 0x93, 0xC0); e3(0x0F, 0xB6, 0xC0);\n",
+  "    } else if (op == 62) {\n",
+  "      e4(0x66, 0x0F, 0x2E, 0xC1); e3(0x0F, 0x97, 0xC0); e3(0x0F, 0xB6, 0xC0);\n",
+  "    } else if (op == TK_GE) {\n",
+  "      e4(0x66, 0x0F, 0x2E, 0xC1); e3(0x0F, 0x93, 0xC0); e3(0x0F, 0xB6, 0xC0);\n",
+  "    }\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  int is_u = ty_is_unsigned(ty);\n",
+  "  int is_64 = (ty_size(ty) == 8);\n",
+  "  switch (op) {\n",
+  "  case 43: e3(0x48, 0x01, 0xC8); if (!is_64) emit_cast(T_LONG, ty); break;\n",
+  "  case 45: e3(0x48, 0x29, 0xC8); if (!is_64) emit_cast(T_LONG, ty); break;\n",
+  "  case 42: e4(0x48, 0x0F, 0xAF, 0xC1); if (!is_64) emit_cast(T_LONG, ty); break;\n",
+  "  case 47:\n",
+  "  case 37:\n",
+  "    if (is_64) {\n",
+  "      if (is_u) { e2(0x31, 0xD2); e3(0x48, 0xF7, 0xF1); }\n",
+  "      else      { e2(0x48, 0x99); e3(0x48, 0xF7, 0xF9); }\n",
+  "      if (op == 37) e3(0x48, 0x89, 0xD0);\n",
+  "    } else {\n",
+  "      if (is_u) { e2(0x31, 0xD2); e2(0xF7, 0xF1); if (op == 37) e2(0x89, 0xD0); }\n",
+  "      else      { e1(0x99); e2(0xF7, 0xF9); if (op == 37) e3(0x48, 0x63, 0xC2); else e3(0x48, 0x63, 0xC0); }\n",
+  "    }\n",
+  "    break;\n",
+  "  case 38: e3(0x48, 0x21, 0xC8); if (!is_64) emit_cast(T_LONG, ty); break;\n",
+  "  case 124: e3(0x48, 0x09, 0xC8); if (!is_64) emit_cast(T_LONG, ty); break;\n",
+  "  case 94: e3(0x48, 0x31, 0xC8); if (!is_64) emit_cast(T_LONG, ty); break;\n",
+  "  case TK_SHL:\n",
+  "    if (is_64) e3(0x48, 0xD3, 0xE0);\n",
+  "    else { e2(0xD3, 0xE0); if (!is_u) e3(0x48, 0x63, 0xC0); }\n",
+  "    break;\n",
+  "  case TK_SHR:\n",
+  "    if (is_64) { if (is_u) e3(0x48, 0xD3, 0xE8); else e3(0x48, 0xD3, 0xF8); }\n",
+  "    else { if (is_u) e2(0xD3, 0xE8); else { e2(0xD3, 0xF8); e3(0x48, 0x63, 0xC0); } }\n",
+  "    break;\n",
+  "  case TK_EQ: e3(0x48, 0x39, 0xC8); e3(0x0F, 0x94, 0xC0); e3(0x0F, 0xB6, 0xC0); break;\n",
+  "  case TK_NE: e3(0x48, 0x39, 0xC8); e3(0x0F, 0x95, 0xC0); e3(0x0F, 0xB6, 0xC0); break;\n",
+  "  case 60:    e3(0x48, 0x39, 0xC8); e3(0x0F, is_u ? 0x92 : 0x9C, 0xC0); e3(0x0F, 0xB6, 0xC0); break;\n",
+  "  case TK_LE: e3(0x48, 0x39, 0xC8); e3(0x0F, is_u ? 0x96 : 0x9E, 0xC0); e3(0x0F, 0xB6, 0xC0); break;\n",
+  "  case 62:    e3(0x48, 0x39, 0xC8); e3(0x0F, is_u ? 0x97 : 0x9F, 0xC0); e3(0x0F, 0xB6, 0xC0); break;\n",
+  "  case TK_GE: e3(0x48, 0x39, 0xC8); e3(0x0F, is_u ? 0x93 : 0x9D, 0xC0); e3(0x0F, 0xB6, 0xC0); break;\n",
+  "  default: break;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "void emit_runtime_stubs(void) {\n",
+  "  /* 1. _start at G_TEXT offset 0 */\n",
+  "  /* Will patch call to main and optional store to environ at link time */\n",
+  "  long env_gid = find_global_extern(\"environ\");\n",
+  "  long main_gid = find_global_extern(\"main\");\n",
+  "  if (main_gid < 0) die(\"undefined reference to main\");\n",
+  "\n",
+  "  long entry_off = G_TEXT.len;\n",
+  "  e3(0x48, 0x31, 0xED);             /* xor rbp, rbp */\n",
+  "  e4(0x48, 0x8B, 0x3C, 0x24);       /* mov rdi, [rsp] ; argc */\n",
+  "  e1(0x48); e4(0x8D, 0x74, 0x24, 0x08); /* lea rsi, [rsp+8] ; argv */\n",
+  "  e1(0x48); e4(0x8D, 0x54, 0xFE, 0x08); /* lea rdx, [rsi+rdi*8+8] ; envp */\n",
+  "  if (env_gid >= 0 && G_GLOBS[env_gid].is_defined) {\n",
+  "    emit_lea_global(env_gid, 0);\n",
+  "    e3(0x48, 0x89, 0x10);           /* mov [rax], rdx */\n",
+  "  }\n",
+  "  e1(0x52); e1(0x56); e1(0x57);     /* push rdx; push rsi; push rdi */\n",
+  "  e1(0xE8);\n",
+  "  add_reloc(RSEC_TEXT, G_TEXT.len, RK_REL32, RT_GLOB, main_gid, 0);\n",
+  "  eu32(0UL);\n",
+  "  e2(0x89, 0xC7);                   /* mov edi, eax */\n",
+  "  e1(0xB8); eu32(231UL);            /* mov eax, 231 (exit_group) */\n",
+  "  e2(0x0F, 0x05);                   /* syscall */\n",
+  "  e1(0xB8); eu32(60UL);             /* mov eax, 60 (exit) */\n",
+  "  e2(0x0F, 0x05);                   /* syscall */\n",
+  "  (void)entry_off;\n",
+  "\n",
+  "  /* 2. _s1_syscall(n, a1, a2, a3, a4, a5, a6) */\n",
+  "  long sc_gid = find_global_extern(\"_s1_syscall\");\n",
+  "  if (sc_gid < 0) sc_gid = add_global(\"_s1_syscall\", ty_func(T_LONG), -1, 1);\n",
+  "  G_GLOBS[sc_gid].is_func = 1; G_GLOBS[sc_gid].is_defined = 2; G_GLOBS[sc_gid].off = G_TEXT.len;\n",
+  "  e1(0x48); e4(0x8B, 0x44, 0x24, 0x08); /* mov rax, [rsp+8] */\n",
+  "  e1(0x48); e4(0x8B, 0x7C, 0x24, 0x10); /* mov rdi, [rsp+16] */\n",
+  "  e1(0x48); e4(0x8B, 0x74, 0x24, 0x18); /* mov rsi, [rsp+24] */\n",
+  "  e1(0x48); e4(0x8B, 0x54, 0x24, 0x20); /* mov rdx, [rsp+32] */\n",
+  "  e1(0x4C); e4(0x8B, 0x54, 0x24, 0x28); /* mov r10, [rsp+40] */\n",
+  "  e1(0x4C); e4(0x8B, 0x44, 0x24, 0x30); /* mov r8,  [rsp+48] */\n",
+  "  e1(0x4C); e4(0x8B, 0x4C, 0x24, 0x38); /* mov r9,  [rsp+56] */\n",
+  "  e2(0x0F, 0x05); e1(0xC3);\n",
+  "\n",
+  "  /* 3. _s1_setjmp(long *env) */\n",
+  "  long sj_gid = find_global_extern(\"_s1_setjmp\");\n",
+  "  if (sj_gid < 0) sj_gid = add_global(\"_s1_setjmp\", ty_func(T_INT), -1, 1);\n",
+  "  G_GLOBS[sj_gid].is_func = 1; G_GLOBS[sj_gid].is_defined = 2; G_GLOBS[sj_gid].off = G_TEXT.len;\n",
+  "  e1(0x48); e4(0x8B, 0x7C, 0x24, 0x08); /* mov rdi, [rsp+8] */\n",
+  "  e3(0x48, 0x89, 0x2F);                 /* mov [rdi+0], rbp */\n",
+  "  e1(0x48); e4(0x8D, 0x44, 0x24, 0x08); /* lea rax, [rsp+8] */\n",
+  "  e4(0x48, 0x89, 0x47, 0x08);           /* mov [rdi+8], rax */\n",
+  "  e4(0x48, 0x8B, 0x04, 0x24);           /* mov rax, [rsp] */\n",
+  "  e4(0x48, 0x89, 0x47, 0x10);           /* mov [rdi+16], rax */\n",
+  "  e4(0x48, 0x89, 0x5F, 0x18);           /* mov [rdi+24], rbx */\n",
+  "  e4(0x4C, 0x89, 0x67, 0x20);           /* mov [rdi+32], r12 */\n",
+  "  e4(0x4C, 0x89, 0x6F, 0x28);           /* mov [rdi+40], r13 */\n",
+  "  e4(0x4C, 0x89, 0x77, 0x30);           /* mov [rdi+48], r14 */\n",
+  "  e4(0x4C, 0x89, 0x7F, 0x38);           /* mov [rdi+56], r15 */\n",
+  "  e2(0x31, 0xC0); e1(0xC3);             /* xor eax, eax; ret */\n",
+  "\n",
+  "  /* 4. _s1_longjmp(long *env, int val) */\n",
+  "  long lj_gid = find_global_extern(\"_s1_longjmp\");\n",
+  "  if (lj_gid < 0) lj_gid = add_global(\"_s1_longjmp\", ty_func(T_VOID), -1, 1);\n",
+  "  G_GLOBS[lj_gid].is_func = 1; G_GLOBS[lj_gid].is_defined = 2; G_GLOBS[lj_gid].off = G_TEXT.len;\n",
+  "  e1(0x48); e4(0x8B, 0x7C, 0x24, 0x08); /* mov rdi, [rsp+8] */\n",
+  "  e1(0x48); e4(0x63, 0x44, 0x24, 0x10); /* movsxd rax, dword [rsp+16] */\n",
+  "  e2(0x85, 0xC0);                       /* test eax, eax */\n",
+  "  e2(0x75, 0x02);                       /* jnz +2 */\n",
+  "  e2(0xFF, 0xC0);                       /* inc eax */\n",
+  "  e3(0x48, 0x8B, 0x2F);                 /* mov rbp, [rdi+0] */\n",
+  "  e4(0x48, 0x8B, 0x67, 0x08);           /* mov rsp, [rdi+8] */\n",
+  "  e4(0x48, 0x8B, 0x4F, 0x10);           /* mov rcx, [rdi+16] */\n",
+  "  e4(0x48, 0x8B, 0x5F, 0x18);           /* mov rbx, [rdi+24] */\n",
+  "  e4(0x4C, 0x8B, 0x67, 0x20);           /* mov r12, [rdi+32] */\n",
+  "  e4(0x4C, 0x8B, 0x6F, 0x28);           /* mov r13, [rdi+40] */\n",
+  "  e4(0x4C, 0x8B, 0x77, 0x30);           /* mov r14, [rdi+48] */\n",
+  "  e4(0x4C, 0x8B, 0x7F, 0x38);           /* mov r15, [rdi+56] */\n",
+  "  e2(0xFF, 0xE1);                       /* jmp rcx */\n",
+  "}\n",
+  "\n",
+  "void write_elf64(char *out_path, long entry_text_off) {\n",
+  "  buf_align(&G_DATA, 8);\n",
+  "  unsigned long rodata_off_in_data = (unsigned long)G_DATA.len;\n",
+  "  buf_n(&G_DATA, G_RODATA.d, G_RODATA.len);\n",
+  "\n",
+  "  unsigned long hdr_sz = 64UL + 2UL * 56UL; /* 176 bytes */\n",
+  "  unsigned long text_foff = 0x1000UL;\n",
+  "  unsigned long text_vaddr = S1_LOAD_BASE + text_foff;\n",
+  "  unsigned long text_sz = (unsigned long)G_TEXT.len;\n",
+  "  unsigned long data_foff = ((text_foff + text_sz + 0xFFFUL) / 0x1000UL) * 0x1000UL;\n",
+  "  unsigned long data_vaddr = S1_LOAD_BASE + data_foff;\n",
+  "  unsigned long rodata_vaddr = data_vaddr + rodata_off_in_data;\n",
+  "  unsigned long data_sz = (unsigned long)G_DATA.len;\n",
+  "  unsigned long bss_vaddr = data_vaddr + data_sz;\n",
+  "  unsigned long rw_memsz = data_sz + (unsigned long)G_BSS_LEN;\n",
+  "  if (rw_memsz == 0UL) rw_memsz = 8UL;\n",
+  "\n",
+  "  /* Apply all relocations */\n",
+  "  long i = 0;\n",
+  "  while (i < G_NRELS) {\n",
+  "    Reloc *r = &G_RELS[i++];\n",
+  "    unsigned long target = 0UL;\n",
+  "    if (r->tsec == RT_DATA) target = data_vaddr + (unsigned long)r->addend;\n",
+  "    else if (r->tsec == RT_RODATA) target = rodata_vaddr + (unsigned long)r->addend;\n",
+  "    else if (r->tsec == RT_BSS) target = bss_vaddr + (unsigned long)r->addend;\n",
+  "    else if (r->tsec == RT_TEXT) target = text_vaddr + (unsigned long)r->addend;\n",
+  "    else if (r->tsec == RT_GLOB) {\n",
+  "      Global *g = &G_GLOBS[r->sym_id];\n",
+  "      if (!g->is_defined) die2(\"undefined symbol: \", g->name);\n",
+  "      if (g->is_func) target = text_vaddr + (unsigned long)g->off + (unsigned long)r->addend;\n",
+  "      else if (g->is_bss) target = bss_vaddr + (unsigned long)g->off + (unsigned long)r->addend;\n",
+  "      else target = data_vaddr + (unsigned long)g->off + (unsigned long)r->addend;\n",
+  "    }\n",
+  "    Buf *dst = (r->sec == RSEC_TEXT) ? &G_TEXT : &G_DATA;\n",
+  "    unsigned long loc_vaddr = ((r->sec == RSEC_TEXT) ? text_vaddr : data_vaddr) + (unsigned long)r->off;\n",
+  "    if (r->kind == RK_ABS64) {\n",
+  "      patch_u64(dst, r->off, target);\n",
+  "    } else {\n",
+  "      patch_u32(dst, r->off, target - (loc_vaddr + 4UL));\n",
+  "    }\n",
+  "  }\n",
+  "\n",
+  "  Buf elf; elf.d = 0; elf.len = 0; elf.cap = 0;\n",
+  "  /* ELF64 header (64 bytes) */\n",
+  "  buf_b(&elf, 0x7F); buf_b(&elf, 69); buf_b(&elf, 76); buf_b(&elf, 70);\n",
+  "  buf_b(&elf, 2); buf_b(&elf, 1); buf_b(&elf, 1); buf_b(&elf, 0);\n",
+  "  buf_zero(&elf, 8);\n",
+  "  buf_u16(&elf, 2UL);                         /* ET_EXEC */\n",
+  "  buf_u16(&elf, 62UL);                        /* EM_X86_64 */\n",
+  "  buf_u32(&elf, 1UL);                         /* EV_CURRENT */\n",
+  "  buf_u64(&elf, text_vaddr + (unsigned long)entry_text_off); /* e_entry */\n",
+  "  buf_u64(&elf, 64UL);                        /* e_phoff */\n",
+  "  buf_u64(&elf, 0UL);                         /* e_shoff */\n",
+  "  buf_u32(&elf, 0UL);                         /* e_flags */\n",
+  "  buf_u16(&elf, 64UL);                        /* e_ehsize */\n",
+  "  buf_u16(&elf, 56UL);                        /* e_phentsize */\n",
+  "  buf_u16(&elf, 2UL);                         /* e_phnum */\n",
+  "  buf_u16(&elf, 0UL); buf_u16(&elf, 0UL); buf_u16(&elf, 0UL);\n",
+  "\n",
+  "  /* PT_LOAD 0: R+X (headers + .text) */\n",
+  "  buf_u32(&elf, 1UL);                         /* PT_LOAD */\n",
+  "  buf_u32(&elf, 5UL);                         /* PF_R | PF_X */\n",
+  "  buf_u64(&elf, 0UL);                         /* p_offset */\n",
+  "  buf_u64(&elf, S1_LOAD_BASE);                /* p_vaddr */\n",
+  "  buf_u64(&elf, S1_LOAD_BASE);                /* p_paddr */\n",
+  "  buf_u64(&elf, text_foff + text_sz);         /* p_filesz */\n",
+  "  buf_u64(&elf, text_foff + text_sz);         /* p_memsz */\n",
+  "  buf_u64(&elf, 0x1000UL);                    /* p_align */\n",
+  "\n",
+  "  /* PT_LOAD 1: R+W (.data + .bss) */\n",
+  "  buf_u32(&elf, 1UL);                         /* PT_LOAD */\n",
+  "  buf_u32(&elf, 6UL);                         /* PF_R | PF_W */\n",
+  "  buf_u64(&elf, data_foff);                   /* p_offset */\n",
+  "  buf_u64(&elf, data_vaddr);                  /* p_vaddr */\n",
+  "  buf_u64(&elf, data_vaddr);                  /* p_paddr */\n",
+  "  buf_u64(&elf, data_sz);                     /* p_filesz */\n",
+  "  buf_u64(&elf, rw_memsz);                    /* p_memsz */\n",
+  "  buf_u64(&elf, 0x1000UL);                    /* p_align */\n",
+  "\n",
+  "  (void)hdr_sz;\n",
+  "  buf_zero(&elf, (long)text_foff - elf.len);\n",
+  "  buf_n(&elf, G_TEXT.d, G_TEXT.len);\n",
+  "  buf_zero(&elf, (long)data_foff - elf.len);\n",
+  "  buf_n(&elf, G_DATA.d, G_DATA.len);\n",
+  "\n",
+  "  int fd = open(out_path, S1_O_WCREAT, 493); /* 0755 */\n",
+  "  if (fd < 0) die2(\"cannot write output: \", out_path);\n",
+  "  long written = 0;\n",
+  "  while (written < elf.len) {\n",
+  "    long r = write(fd, elf.d + written, elf.len - written);\n",
+  "    if (r <= 0) die(\"write error\");\n",
+  "    written = written + r;\n",
+  "  }\n",
+  "  close(fd);\n",
+  "  free(elf.d);\n",
+  "}\n",
+  "\n",
+  "\n",
+  "/* ---- Constant Expressions, Types, Declarators & Initializers ------------- */\n",
+  "\n",
+  "typedef struct ConstVal {\n",
+  "  long iv;\n",
+  "  int  is_flt;    /* 1 if iv holds IEEE-754 double bit pattern */\n",
+  "  int  is_u;      /* 1 if unsigned */\n",
+  "  Type *ty;       /* optional type for pointer scaling in const exprs */\n",
+  "  int  rel_tsec;  /* -1 = pure constant, else RT_DATA/RT_BSS/RT_TEXT/RT_GLOB */\n",
+  "  long rel_sym;\n",
+  "  long rel_add;\n",
+  "} ConstVal;\n",
+  "\n",
+  "unsigned long double_bits_to_float_bits(unsigned long d) {\n",
+  "  unsigned long sign = (d >> 63) & 1UL;\n",
+  "  long exp = (long)((d >> 52) & 0x7FFUL);\n",
+  "  unsigned long mant = d & 0x000FFFFFFFFFFFFFUL;\n",
+  "  if (exp == 0) return sign << 31;\n",
+  "  if (exp == 2047) return (sign << 31) | 0x7F800000UL | (mant ? 0x00400000UL : 0UL);\n",
+  "  long fexp = exp - 1023 + 127;\n",
+  "  if (fexp >= 255) return (sign << 31) | 0x7F800000UL;\n",
+  "  if (fexp <= 0) return sign << 31;\n",
+  "  unsigned long fmant = (mant + 0x10000000UL) >> 29;\n",
+  "  if (fmant >= 0x00800000UL) { fmant = 0UL; fexp++; if (fexp >= 255) return (sign << 31) | 0x7F800000UL; }\n",
+  "  return (sign << 31) | (((unsigned long)fexp) << 23) | (fmant & 0x007FFFFFUL);\n",
+  "}\n",
+  "\n",
+  "int is_type_spec_tok(int k) {\n",
+  "  if (k >= KW_VOID && k <= KW_RESTRICT) return 1;\n",
+  "  if (k == KW_ATTR || k == KW_EXT) return 1;\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "int is_decl_start(void) {\n",
+  "  int k = tk();\n",
+  "  if (is_type_spec_tok(k)) return 1;\n",
+  "  if (k == TK_IDENT && tk_at(1) != 58 && find_typedef(G_TOKS[G_TI].sval)) return 1;\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "int is_type_name_start(void) {\n",
+  "  int k = tk();\n",
+  "  if (k >= KW_VOID && k <= KW_ENUM) return 1;\n",
+  "  if (k == KW_CONST || k == KW_VOLATILE || k == KW_RESTRICT || k == KW_ATTR || k == KW_EXT) return 1;\n",
+  "  if (k == TK_IDENT && find_typedef(G_TOKS[G_TI].sval)) return 1;\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "/* Forward declarations */\n",
+  "Type *parse_declspec(int *out_sc);\n",
+  "Type *parse_declarator(Type *base, char **out_name, int is_abstract);\n",
+  "Type *parse_type_name(void);\n",
+  "void  eval_const_expr(ConstVal *out);\n",
+  "long  eval_const_int(void);\n",
+  "Type *parse_expr(int *is_lval);\n",
+  "Type *parse_assign(int *is_lval);\n",
+  "Type *parse_unary(int *is_lval);\n",
+  "Type *to_rval(Type *t, int *is_lval);\n",
+  "void  parse_stmt(void);\n",
+  "void  parse_compound(int push_new_scope);\n",
+  "\n",
+  "int G_NO_EMIT;\n",
+  "\n",
+  "Type *parse_sizeof_expr_type(void) {\n",
+  "  long st = G_TEXT.len;\n",
+  "  long sd = G_DATA.len;\n",
+  "  long sro = G_RODATA.len;\n",
+  "  long sr = G_NRELS;\n",
+  "  G_NO_EMIT++;\n",
+  "  int lv = 0;\n",
+  "  Type *t = parse_unary(&lv);\n",
+  "  G_NO_EMIT--;\n",
+  "  G_TEXT.len = st;\n",
+  "  G_DATA.len = sd;\n",
+  "  G_RODATA.len = sro;\n",
+  "  G_NRELS = sr;\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "/* Constant expression evaluator (handles ints, enums, sizeof, floats, strings, &sym, offsetof) */\n",
+  "void ce_cond(ConstVal *out);\n",
+  "\n",
+  "void ce_zero(ConstVal *v) {\n",
+  "  v->iv = 0; v->is_flt = 0; v->is_u = 0; v->ty = T_LONG;\n",
+  "  v->rel_tsec = -1; v->rel_sym = 0; v->rel_add = 0;\n",
+  "}\n",
+  "\n",
+  "void ce_prim(ConstVal *out) {\n",
+  "  ce_zero(out);\n",
+  "  Tok *t = cur_tok();\n",
+  "  if (t->kind == TK_NUM) {\n",
+  "    out->iv = (long)t->ival;\n",
+  "    out->is_u = (t->flags & 1) ? 1 : 0;\n",
+  "    out->ty = (t->flags & 2) ? (out->is_u ? T_ULONG : T_LONG) : (out->is_u ? T_UINT : T_INT);\n",
+  "    next_tok();\n",
+  "    return;\n",
+  "  }\n",
+  "  if (t->kind == TK_FLT) {\n",
+  "    out->iv = (long)t->ival;\n",
+  "    out->is_flt = 1;\n",
+  "    out->ty = (t->flags & 4) ? T_FLOAT : T_DOUBLE;\n",
+  "    next_tok();\n",
+  "    return;\n",
+  "  }\n",
+  "  if (t->kind == TK_STR) {\n",
+  "    long off = intern_str(t->sval, t->slen);\n",
+  "    out->rel_tsec = RT_RODATA;\n",
+  "    out->rel_add = off;\n",
+  "    out->ty = ty_array(T_CHAR, t->slen + 1);\n",
+  "    next_tok();\n",
+  "    return;\n",
+  "  }\n",
+  "  if (eat(40)) {\n",
+  "    ce_cond(out);\n",
+  "    expect(41);\n",
+  "    return;\n",
+  "  }\n",
+  "  if (t->kind == TK_IDENT) {\n",
+  "    char *nm = t->sval;\n",
+  "    next_tok();\n",
+  "    long ev = 0;\n",
+  "    if (find_econst(nm, &ev)) {\n",
+  "      out->iv = ev; out->ty = T_INT;\n",
+  "      return;\n",
+  "    }\n",
+  "    Local *loc = find_local(nm);\n",
+  "    if (loc && loc->is_static) {\n",
+  "      out->rel_tsec = RT_GLOB;\n",
+  "      out->rel_sym = loc->global_id;\n",
+  "      out->rel_add = 0;\n",
+  "      out->ty = loc->ty;\n",
+  "      return;\n",
+  "    }\n",
+  "    long gid = find_global(nm);\n",
+  "    if (gid >= 0) {\n",
+  "      out->rel_tsec = RT_GLOB;\n",
+  "      out->rel_sym = gid;\n",
+  "      out->rel_add = 0;\n",
+  "      out->ty = G_GLOBS[gid].ty;\n",
+  "      return;\n",
+  "    }\n",
+  "    die2(\"unknown identifier in constant expression: \", nm);\n",
+  "  }\n",
+  "  die(\"unexpected token in constant expression\");\n",
+  "}\n",
+  "\n",
+  "void ce_postfix(ConstVal *out) {\n",
+  "  ce_prim(out);\n",
+  "  while (1) {\n",
+  "    if (eat(46) || eat(TK_ARROW)) {\n",
+  "      Tok *ft = cur_tok();\n",
+  "      if (ft->kind != TK_IDENT) die(\"expected field name\");\n",
+  "      char *fn = ft->sval; next_tok();\n",
+  "      Type *st = out->ty;\n",
+  "      if (st && st->kind == TY_PTR) st = st->base;\n",
+  "      if (!st || !ty_is_agg(st)) die(\"member access on non-struct in const expr\");\n",
+  "      Field *f = tag_find_field(st->tag, fn);\n",
+  "      if (!f) {\n",
+  "        s1_eputs(\"stage1: in tag \");\n",
+  "        s1_eputs(st->tag && st->tag->name ? st->tag->name : \"<anon>\");\n",
+  "        s1_eputs(\"\\n\");\n",
+  "        die2(\"no such field: \", fn);\n",
+  "      }\n",
+  "      if (out->rel_tsec >= 0) out->rel_add = out->rel_add + f->off;\n",
+  "      else out->iv = out->iv + f->off;\n",
+  "      out->ty = f->ty;\n",
+  "    } else if (eat(91)) {\n",
+  "      long idx = eval_const_int();\n",
+  "      expect(93);\n",
+  "      Type *bt = (out->ty && (out->ty->kind == TY_ARRAY || out->ty->kind == TY_PTR)) ? out->ty->base : T_CHAR;\n",
+  "      long step = ty_size(bt);\n",
+  "      if (out->rel_tsec >= 0) out->rel_add = out->rel_add + idx * step;\n",
+  "      else out->iv = out->iv + idx * step;\n",
+  "      out->ty = bt;\n",
+  "    } else break;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "void ce_unary(ConstVal *out) {\n",
+  "  ce_zero(out);\n",
+  "  if (eat(KW_SIZEOF)) {\n",
+  "    Type *t = 0;\n",
+  "    if (tk() == 40) {\n",
+  "      long saved = G_TI;\n",
+  "      next_tok();\n",
+  "      if (is_type_name_start()) {\n",
+  "        t = parse_type_name();\n",
+  "        expect(41);\n",
+  "      } else {\n",
+  "        G_TI = saved;\n",
+  "        t = parse_sizeof_expr_type();\n",
+  "      }\n",
+  "    } else {\n",
+  "      t = parse_sizeof_expr_type();\n",
+  "    }\n",
+  "    out->iv = ty_size(t);\n",
+  "    out->is_u = 1;\n",
+  "    out->ty = T_ULONG;\n",
+  "    return;\n",
+  "  }\n",
+  "  if (eat(38)) { /* & */\n",
+  "    ce_unary(out);\n",
+  "    out->ty = ty_ptr(out->ty ? out->ty : T_VOID);\n",
+  "    return;\n",
+  "  }\n",
+  "  if (eat(42)) { /* * */\n",
+  "    ce_unary(out);\n",
+  "    if (out->ty && out->ty->kind == TY_PTR) out->ty = out->ty->base;\n",
+  "    return;\n",
+  "  }\n",
+  "  if (eat(43)) { ce_unary(out); return; }\n",
+  "  if (eat(45)) {\n",
+  "    ce_unary(out);\n",
+  "    if (out->is_flt) out->iv = (long)(((unsigned long)out->iv) ^ 0x8000000000000000UL);\n",
+  "    else out->iv = 0 - out->iv;\n",
+  "    return;\n",
+  "  }\n",
+  "  if (eat(126)) { ce_unary(out); out->iv = ~out->iv; return; }\n",
+  "  if (eat(33)) { ce_unary(out); out->iv = (out->rel_tsec < 0 && out->iv == 0) ? 1 : 0; out->rel_tsec = -1; out->is_flt = 0; out->ty = T_INT; return; }\n",
+  "  if (tk() == 40) {\n",
+  "    long saved = G_TI;\n",
+  "    next_tok();\n",
+  "    if (is_type_name_start()) {\n",
+  "      Type *ct = parse_type_name();\n",
+  "      expect(41);\n",
+  "      ce_unary(out);\n",
+  "      out->ty = ct;\n",
+  "      if (out->rel_tsec < 0 && !out->is_flt) {\n",
+  "        if (ct->kind == TY_CHAR) out->iv = (long)(char)out->iv;\n",
+  "        else if (ct->kind == TY_UCHAR) out->iv = (long)(unsigned char)out->iv;\n",
+  "        else if (ct->kind == TY_SHORT) out->iv = (long)(short)out->iv;\n",
+  "        else if (ct->kind == TY_USHORT) out->iv = (long)(unsigned short)out->iv;\n",
+  "        else if (ct->kind == TY_INT) out->iv = (long)(int)out->iv;\n",
+  "        else if (ct->kind == TY_UINT) out->iv = (long)(unsigned int)out->iv;\n",
+  "        else if (ct->kind == TY_BOOL) out->iv = out->iv ? 1 : 0;\n",
+  "        else if (ty_is_flt(ct)) {\n",
+  "          /* Integer constant cast to float/double */\n",
+  "          long sv = out->iv;\n",
+  "          unsigned long neg = 0UL;\n",
+  "          unsigned long mag = (unsigned long)sv;\n",
+  "          if (!out->is_u && sv < 0) { neg = 0x8000000000000000UL; mag = (unsigned long)(0 - sv); }\n",
+  "          out->iv = (long)(neg | pack_double_bits(mag, 0, 0));\n",
+  "          out->is_flt = 1;\n",
+  "        }\n",
+  "        out->is_u = ty_is_unsigned(ct);\n",
+  "      }\n",
+  "      return;\n",
+  "    }\n",
+  "    G_TI = saved;\n",
+  "  }\n",
+  "  ce_postfix(out);\n",
+  "}\n",
+  "\n",
+  "void ce_mul(ConstVal *out) {\n",
+  "  ce_unary(out);\n",
+  "  while (tk() == 42 || tk() == 47 || tk() == 37) {\n",
+  "    int op = tk(); next_tok();\n",
+  "    ConstVal r; ce_unary(&r);\n",
+  "    if (op == 42) out->iv = out->iv * r.iv;\n",
+  "    else if (op == 47) {\n",
+  "      if (r.iv == 0) die(\"division by zero in const expr\");\n",
+  "      if (out->is_u || r.is_u) out->iv = (long)((unsigned long)out->iv / (unsigned long)r.iv);\n",
+  "      else out->iv = out->iv / r.iv;\n",
+  "    } else {\n",
+  "      if (r.iv == 0) die(\"modulo by zero in const expr\");\n",
+  "      if (out->is_u || r.is_u) out->iv = (long)((unsigned long)out->iv % (unsigned long)r.iv);\n",
+  "      else out->iv = out->iv % r.iv;\n",
+  "    }\n",
+  "    out->is_u = out->is_u || r.is_u;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "void ce_add(ConstVal *out) {\n",
+  "  ce_mul(out);\n",
+  "  while (tk() == 43 || tk() == 45) {\n",
+  "    int op = tk(); next_tok();\n",
+  "    ConstVal r; ce_mul(&r);\n",
+  "    if (out->rel_tsec >= 0 && r.rel_tsec < 0) {\n",
+  "      long sc = 1;\n",
+  "      if (out->ty && (out->ty->kind == TY_PTR || out->ty->kind == TY_ARRAY) && out->ty->base && ty_size(out->ty->base) > 0)\n",
+  "        sc = ty_size(out->ty->base);\n",
+  "      if (op == 43) out->rel_add = out->rel_add + r.iv * sc;\n",
+  "      else out->rel_add = out->rel_add - r.iv * sc;\n",
+  "    } else if (out->rel_tsec < 0 && r.rel_tsec >= 0 && op == 43) {\n",
+  "      long sc = 1;\n",
+  "      if (r.ty && (r.ty->kind == TY_PTR || r.ty->kind == TY_ARRAY) && r.ty->base && ty_size(r.ty->base) > 0)\n",
+  "        sc = ty_size(r.ty->base);\n",
+  "      long iv = out->iv;\n",
+  "      *out = r;\n",
+  "      out->rel_add = out->rel_add + iv * sc;\n",
+  "    } else if (op == 45 && out->rel_tsec >= 0 && r.rel_tsec == out->rel_tsec && out->rel_sym == r.rel_sym) {\n",
+  "      long diff = out->rel_add - r.rel_add;\n",
+  "      long sc = 1;\n",
+  "      if (out->ty && (out->ty->kind == TY_PTR || out->ty->kind == TY_ARRAY) && out->ty->base && ty_size(out->ty->base) > 0)\n",
+  "        sc = ty_size(out->ty->base);\n",
+  "      ce_zero(out);\n",
+  "      out->iv = diff / sc;\n",
+  "    } else {\n",
+  "      if (op == 43) out->iv = out->iv + r.iv;\n",
+  "      else out->iv = out->iv - r.iv;\n",
+  "      out->is_u = out->is_u || r.is_u;\n",
+  "    }\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "void ce_shift(ConstVal *out) {\n",
+  "  ce_add(out);\n",
+  "  while (tk() == TK_SHL || tk() == TK_SHR) {\n",
+  "    int op = tk(); next_tok();\n",
+  "    ConstVal r; ce_add(&r);\n",
+  "    if (op == TK_SHL) out->iv = (long)((unsigned long)out->iv << (unsigned long)r.iv);\n",
+  "    else if (out->is_u) out->iv = (long)((unsigned long)out->iv >> (unsigned long)r.iv);\n",
+  "    else out->iv = out->iv >> r.iv;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "void ce_rel(ConstVal *out) {\n",
+  "  ce_shift(out);\n",
+  "  while (tk() == 60 || tk() == 62 || tk() == TK_LE || tk() == TK_GE) {\n",
+  "    int op = tk(); next_tok();\n",
+  "    ConstVal r; ce_shift(&r);\n",
+  "    int u = out->is_u || r.is_u;\n",
+  "    long v = 0;\n",
+  "    if (op == 60) v = u ? ((unsigned long)out->iv < (unsigned long)r.iv) : (out->iv < r.iv);\n",
+  "    else if (op == 62) v = u ? ((unsigned long)out->iv > (unsigned long)r.iv) : (out->iv > r.iv);\n",
+  "    else if (op == TK_LE) v = u ? ((unsigned long)out->iv <= (unsigned long)r.iv) : (out->iv <= r.iv);\n",
+  "    else v = u ? ((unsigned long)out->iv >= (unsigned long)r.iv) : (out->iv >= r.iv);\n",
+  "    out->iv = v; out->is_u = 0; out->ty = T_INT;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "void ce_eq(ConstVal *out) {\n",
+  "  ce_rel(out);\n",
+  "  while (tk() == TK_EQ || tk() == TK_NE) {\n",
+  "    int op = tk(); next_tok();\n",
+  "    ConstVal r; ce_rel(&r);\n",
+  "    out->iv = (op == TK_EQ) ? (out->iv == r.iv) : (out->iv != r.iv);\n",
+  "    out->is_u = 0; out->ty = T_INT;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "void ce_band(ConstVal *out) {\n",
+  "  ce_eq(out);\n",
+  "  while (eat(38)) { ConstVal r; ce_eq(&r); out->iv = out->iv & r.iv; out->is_u = out->is_u || r.is_u; }\n",
+  "}\n",
+  "\n",
+  "void ce_bxor(ConstVal *out) {\n",
+  "  ce_band(out);\n",
+  "  while (eat(94)) { ConstVal r; ce_band(&r); out->iv = out->iv ^ r.iv; out->is_u = out->is_u || r.is_u; }\n",
+  "}\n",
+  "\n",
+  "void ce_bor(ConstVal *out) {\n",
+  "  ce_bxor(out);\n",
+  "  while (eat(124)) { ConstVal r; ce_bxor(&r); out->iv = out->iv | r.iv; out->is_u = out->is_u || r.is_u; }\n",
+  "}\n",
+  "\n",
+  "void ce_land(ConstVal *out) {\n",
+  "  ce_bor(out);\n",
+  "  while (eat(TK_LAND)) {\n",
+  "    ConstVal r; ce_bor(&r);\n",
+  "    out->iv = (out->iv && r.iv) ? 1 : 0; out->is_u = 0; out->ty = T_INT;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "void ce_lor(ConstVal *out) {\n",
+  "  ce_land(out);\n",
+  "  while (eat(TK_LOR)) {\n",
+  "    ConstVal r; ce_land(&r);\n",
+  "    out->iv = (out->iv || r.iv) ? 1 : 0; out->is_u = 0; out->ty = T_INT;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "void ce_cond(ConstVal *out) {\n",
+  "  ce_lor(out);\n",
+  "  if (eat(63)) {\n",
+  "    ConstVal a; ce_cond(&a);\n",
+  "    expect(58);\n",
+  "    ConstVal b; ce_cond(&b);\n",
+  "    if (out->iv != 0 || out->rel_tsec >= 0) *out = a;\n",
+  "    else *out = b;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "void eval_const_expr(ConstVal *out) { ce_cond(out); }\n",
+  "\n",
+  "long eval_const_int(void) {\n",
+  "  ConstVal v; eval_const_expr(&v);\n",
+  "  if (v.rel_tsec >= 0) die(\"expected integer constant expression\");\n",
+  "  return v.iv;\n",
+  "}\n",
+  "\n",
+  "/* Struct / Union / Enum Parsers */\n",
+  "\n",
+  "void tag_add_field(TagDef *td, char *name, Type *ty, long off) {\n",
+  "  Field *f = (Field *)xalloc(sizeof(Field));\n",
+  "  f->name = name ? xstrdup(name) : 0;\n",
+  "  f->ty = ty;\n",
+  "  f->off = off;\n",
+  "  f->next = 0;\n",
+  "  if (!td->fields) { td->fields = f; return; }\n",
+  "  Field *p = td->fields;\n",
+  "  while (p->next) p = p->next;\n",
+  "  p->next = f;\n",
+  "}\n",
+  "\n",
+  "Type *parse_struct_or_union(int is_union) {\n",
+  "  skip_attr();\n",
+  "  char *tname = 0;\n",
+  "  if (tk() == TK_IDENT) {\n",
+  "    tname = xstrdup(G_TOKS[G_TI].sval);\n",
+  "    next_tok();\n",
+  "  }\n",
+  "  skip_attr();\n",
+  "  TagDef *td = 0;\n",
+  "  if (tk() == 123) { /* { definition */\n",
+  "    if (tname) td = find_tag(tname, 1);\n",
+  "    if (!td) td = add_tag(tname, is_union);\n",
+  "    if (td->defined) die2(\"redefinition of struct/union: \", tname ? tname : \"<anon>\");\n",
+  "    next_tok();\n",
+  "    long cur_off = 0;\n",
+  "    long max_sz = 0;\n",
+  "    long max_al = 1;\n",
+  "    while (tk() != 125 && tk() != TK_EOF) {\n",
+  "      if (eat(59)) continue;\n",
+  "      int sc = 0;\n",
+  "      Type *bty = parse_declspec(&sc);\n",
+  "      if (eat(59)) {\n",
+  "        /* Anonymous nested struct or union: flatten its fields! */\n",
+  "        if (ty_is_agg(bty) && bty->tag) {\n",
+  "          long al = ty_align(bty);\n",
+  "          long sz = ty_size(bty);\n",
+  "          if (al > max_al) max_al = al;\n",
+  "          long foff = 0;\n",
+  "          if (!is_union) {\n",
+  "            long rem = cur_off % al;\n",
+  "            if (rem != 0) cur_off = cur_off + (al - rem);\n",
+  "            foff = cur_off;\n",
+  "            cur_off = cur_off + sz;\n",
+  "          } else {\n",
+  "            foff = 0;\n",
+  "            if (sz > max_sz) max_sz = sz;\n",
+  "          }\n",
+  "          Field *nf = bty->tag->fields;\n",
+  "          while (nf) {\n",
+  "            tag_add_field(td, nf->name, nf->ty, foff + nf->off);\n",
+  "            nf = nf->next;\n",
+  "          }\n",
+  "        }\n",
+  "        continue;\n",
+  "      }\n",
+  "      while (1) {\n",
+  "        char *fname = 0;\n",
+  "        Type *fty = parse_declarator(bty, &fname, 0);\n",
+  "        skip_attr();\n",
+  "        if (eat(58)) {\n",
+  "          /* Unpacked bitfield storage shim: required by TinyCC internal SymAttr/FuncAttr/sym_attr structs\n",
+  "             (fields are only accessed by name in tcc-boot, never ABI-serialized). */\n",
+  "          long bw = eval_const_int();\n",
+  "          if (bw < 0 || bw > 64) die(\"invalid bitfield width\");\n",
+  "        }\n",
+  "        long al = ty_align(fty);\n",
+  "        long sz = ty_size(fty);\n",
+  "        if (al > max_al) max_al = al;\n",
+  "        long foff = 0;\n",
+  "        if (!is_union) {\n",
+  "          long rem = cur_off % al;\n",
+  "          if (rem != 0) cur_off = cur_off + (al - rem);\n",
+  "          foff = cur_off;\n",
+  "          cur_off = cur_off + sz;\n",
+  "        } else {\n",
+  "          foff = 0;\n",
+  "          if (sz > max_sz) max_sz = sz;\n",
+  "        }\n",
+  "        tag_add_field(td, fname, fty, foff);\n",
+  "        if (!eat(44)) break;\n",
+  "      }\n",
+  "      expect(59);\n",
+  "    }\n",
+  "    expect(125);\n",
+  "    skip_attr();\n",
+  "    long tot = is_union ? max_sz : cur_off;\n",
+  "    long rem = tot % max_al;\n",
+  "    if (rem != 0) tot = tot + (max_al - rem);\n",
+  "    td->size = tot;\n",
+  "    td->align = max_al;\n",
+  "    td->defined = 1;\n",
+  "  } else {\n",
+  "    if (!tname) die(\"anonymous struct/union without body\");\n",
+  "    td = find_tag(tname, 0);\n",
+  "    if (!td) td = add_tag(tname, is_union);\n",
+  "  }\n",
+  "  if (tname) free(tname);\n",
+  "  Type *t = mk_type(is_union ? TY_UNION : TY_STRUCT, td->size, td->align);\n",
+  "  t->tag = td;\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "Type *parse_enum(void) {\n",
+  "  if (tk() == TK_IDENT) next_tok();\n",
+  "  if (eat(123)) {\n",
+  "    long val = 0;\n",
+  "    while (tk() != 125 && tk() != TK_EOF) {\n",
+  "      Tok *et = cur_tok();\n",
+  "      if (et->kind != TK_IDENT) die(\"expected enumerator name\");\n",
+  "      char *nm = et->sval; next_tok();\n",
+  "      if (eat(61)) val = eval_const_int();\n",
+  "      add_econst(nm, val);\n",
+  "      val++;\n",
+  "      if (!eat(44)) break;\n",
+  "    }\n",
+  "    expect(125);\n",
+  "  }\n",
+  "  return T_INT;\n",
+  "}\n",
+  "\n",
+  "#define SC_NONE    0\n",
+  "#define SC_TYPEDEF 1\n",
+  "#define SC_EXTERN  2\n",
+  "#define SC_STATIC  3\n",
+  "\n",
+  "Type *parse_declspec(int *out_sc) {\n",
+  "  int sc = SC_NONE;\n",
+  "  int has_type = 0;\n",
+  "  int is_void = 0, is_char = 0, is_short = 0, is_int = 0, is_long = 0;\n",
+  "  int is_signed = 0, is_unsigned = 0, is_float = 0, is_double = 0, is_bool = 0;\n",
+  "  Type *user_ty = 0;\n",
+  "\n",
+  "  while (1) {\n",
+  "    skip_attr();\n",
+  "    int k = tk();\n",
+  "    if (k == KW_TYPEDEF) { sc = SC_TYPEDEF; next_tok(); continue; }\n",
+  "    if (k == KW_EXTERN)  { sc = SC_EXTERN; next_tok(); continue; }\n",
+  "    if (k == KW_STATIC)  { sc = SC_STATIC; next_tok(); continue; }\n",
+  "    if (k == KW_AUTO || k == KW_REGISTER || k == KW_CONST || k == KW_VOLATILE || k == KW_INLINE || k == KW_RESTRICT) {\n",
+  "      next_tok(); continue;\n",
+  "    }\n",
+  "    if (k == KW_VOID)     { is_void = 1; has_type = 1; next_tok(); continue; }\n",
+  "    if (k == KW_BOOL)     { is_bool = 1; has_type = 1; next_tok(); continue; }\n",
+  "    if (k == KW_CHAR)     { is_char = 1; has_type = 1; next_tok(); continue; }\n",
+  "    if (k == KW_SHORT)    { is_short = 1; has_type = 1; next_tok(); continue; }\n",
+  "    if (k == KW_INT)      { is_int = 1; has_type = 1; next_tok(); continue; }\n",
+  "    if (k == KW_LONG)     { is_long++; has_type = 1; next_tok(); continue; }\n",
+  "    if (k == KW_SIGNED)   { is_signed = 1; has_type = 1; next_tok(); continue; }\n",
+  "    if (k == KW_UNSIGNED) { is_unsigned = 1; has_type = 1; next_tok(); continue; }\n",
+  "    if (k == KW_FLOAT)    { is_float = 1; has_type = 1; next_tok(); continue; }\n",
+  "    if (k == KW_DOUBLE)   { is_double = 1; has_type = 1; next_tok(); continue; }\n",
+  "    if (k == KW_STRUCT && !has_type) { next_tok(); user_ty = parse_struct_or_union(0); has_type = 1; continue; }\n",
+  "    if (k == KW_UNION && !has_type)  { next_tok(); user_ty = parse_struct_or_union(1); has_type = 1; continue; }\n",
+  "    if (k == KW_ENUM && !has_type)   { next_tok(); user_ty = parse_enum(); has_type = 1; continue; }\n",
+  "    if (k == TK_IDENT && !has_type) {\n",
+  "      Type *td = find_typedef(G_TOKS[G_TI].sval);\n",
+  "      if (td) { user_ty = td; has_type = 1; next_tok(); continue; }\n",
+  "    }\n",
+  "    break;\n",
+  "  }\n",
+  "  if (out_sc) *out_sc = sc;\n",
+  "  if (user_ty) return user_ty;\n",
+  "  if (is_void) return T_VOID;\n",
+  "  if (is_bool) return T_BOOL;\n",
+  "  if (is_float) return T_FLOAT;\n",
+  "  if (is_double) return T_DOUBLE;\n",
+  "  if (is_char) return is_unsigned ? T_UCHAR : T_CHAR;\n",
+  "  if (is_short) return is_unsigned ? T_USHORT : T_SHORT;\n",
+  "  if (is_long > 0) return is_unsigned ? T_ULONG : T_LONG;\n",
+  "  if (is_unsigned) return T_UINT;\n",
+  "  (void)is_int; (void)is_signed;\n",
+  "  return T_INT;\n",
+  "}\n",
+  "\n",
+  "Type *parse_type_suffix(Type *base, char ***out_pnames) {\n",
+  "  if (eat(91)) { /* [ array ] */\n",
+  "    long n = -1;\n",
+  "    if (tk() != 93) n = eval_const_int();\n",
+  "    expect(93);\n",
+  "    Type *inner = parse_type_suffix(base, 0);\n",
+  "    return ty_array(inner, n);\n",
+  "  }\n",
+  "  if (eat(40)) { /* ( params ) */\n",
+  "    Type *ft = ty_func(base);\n",
+  "    int cap = 8;\n",
+  "    Type **pts = (Type **)xalloc(cap * sizeof(Type *));\n",
+  "    char **pns = out_pnames ? (char **)xalloc(cap * sizeof(char *)) : 0;\n",
+  "    int np = 0;\n",
+  "    if (eat(41)) {\n",
+  "      ft->has_proto = 0;\n",
+  "      ft->params = pts; ft->nparams = 0;\n",
+  "      if (out_pnames) *out_pnames = pns;\n",
+  "      return ft;\n",
+  "    }\n",
+  "    ft->has_proto = 1;\n",
+  "    if (tk() == KW_VOID && tk_at(1) == 41) {\n",
+  "      next_tok(); expect(41);\n",
+  "      ft->params = pts; ft->nparams = 0;\n",
+  "      if (out_pnames) *out_pnames = pns;\n",
+  "      return ft;\n",
+  "    }\n",
+  "    while (tk() != 41 && tk() != TK_EOF) {\n",
+  "      if (eat(TK_ELLIPSIS)) { ft->is_variadic = 1; break; }\n",
+  "      int psc = 0;\n",
+  "      Type *pb = parse_declspec(&psc);\n",
+  "      char *pn = 0;\n",
+  "      Type *pt = parse_declarator(pb, &pn, 0);\n",
+  "      if (pt->kind == TY_ARRAY) pt = ty_ptr(pt->base);\n",
+  "      else if (pt->kind == TY_FUNC) pt = ty_ptr(pt);\n",
+  "      if (np >= cap) {\n",
+  "        cap = cap * 2;\n",
+  "        pts = (Type **)xgrow(pts, cap * sizeof(Type *));\n",
+  "        if (pns) pns = (char **)xgrow(pns, cap * sizeof(char *));\n",
+  "      }\n",
+  "      pts[np] = pt;\n",
+  "      if (pns) pns[np] = pn;\n",
+  "      np++;\n",
+  "      if (!eat(44)) break;\n",
+  "    }\n",
+  "    expect(41);\n",
+  "    ft->params = pts;\n",
+  "    ft->nparams = np;\n",
+  "    if (out_pnames) *out_pnames = pns;\n",
+  "    /* Function returning function ptr or similar */\n",
+  "    return ft;\n",
+  "  }\n",
+  "  return base;\n",
+  "}\n",
+  "\n",
+  "char **G_LAST_FN_PNAMES;\n",
+  "\n",
+  "Type *parse_declarator_ex(Type *base, char **out_name, int is_abstract, int capture_pnames) {\n",
+  "  while (1) {\n",
+  "    skip_attr();\n",
+  "    if (eat(42)) {\n",
+  "      base = ty_ptr(base);\n",
+  "      while (tk() == KW_CONST || tk() == KW_VOLATILE || tk() == KW_RESTRICT || tk() == KW_ATTR) {\n",
+  "        if (tk() == KW_ATTR) skip_attr();\n",
+  "        else next_tok();\n",
+  "      }\n",
+  "    } else break;\n",
+  "  }\n",
+  "  if (tk() == 40) {\n",
+  "    /* Distinguish parenthesized inner declarator from abstract function params */\n",
+  "    int is_inner = 1;\n",
+  "    if (is_abstract) {\n",
+  "      int k1 = tk_at(1);\n",
+  "      if (k1 == 41 || k1 == TK_ELLIPSIS) is_inner = 0;\n",
+  "      else if (k1 >= KW_VOID && k1 <= KW_RESTRICT) is_inner = 0;\n",
+  "      else if (k1 == TK_IDENT && find_typedef(G_TOKS[G_TI + 1].sval)) is_inner = 0;\n",
+  "    }\n",
+  "    if (is_inner) {\n",
+  "      long start = G_TI;\n",
+  "      next_tok();\n",
+  "      int d = 1;\n",
+  "      while (d > 0 && tk() != TK_EOF) {\n",
+  "        if (tk() == 40) d++;\n",
+  "        else if (tk() == 41) d--;\n",
+  "        next_tok();\n",
+  "      }\n",
+  "      Type *outer = parse_type_suffix(base, capture_pnames ? &G_LAST_FN_PNAMES : 0);\n",
+  "      long after = G_TI;\n",
+  "      G_TI = start + 1;\n",
+  "      Type *res = parse_declarator_ex(outer, out_name, is_abstract, 0);\n",
+  "      expect(41);\n",
+  "      G_TI = after;\n",
+  "      return res;\n",
+  "    }\n",
+  "  }\n",
+  "  if (!is_abstract && tk() == TK_IDENT) {\n",
+  "    if (out_name) *out_name = xstrdup(G_TOKS[G_TI].sval);\n",
+  "    next_tok();\n",
+  "  }\n",
+  "  return parse_type_suffix(base, capture_pnames ? &G_LAST_FN_PNAMES : 0);\n",
+  "}\n",
+  "\n",
+  "Type *parse_declarator(Type *base, char **out_name, int is_abstract) {\n",
+  "  return parse_declarator_ex(base, out_name, is_abstract, 0);\n",
+  "}\n",
+  "\n",
+  "Type *parse_type_name(void) {\n",
+  "  int sc = 0;\n",
+  "  Type *b = parse_declspec(&sc);\n",
+  "  return parse_declarator(b, 0, 1);\n",
+  "}\n",
+  "\n",
+  "/* Global & Static Initializer Writer (directly into G_DATA + relocs) */\n",
+  "\n",
+  "void write_data_scalar(long doff, Type *ty, ConstVal *cv) {\n",
+  "  if (cv->rel_tsec >= 0) {\n",
+  "    if (ty_size(ty) != 8) die(\"relocation in non-64-bit global initializer\");\n",
+  "    add_reloc(RSEC_DATA, doff, RK_ABS64, cv->rel_tsec, cv->rel_sym, cv->rel_add);\n",
+  "    return;\n",
+  "  }\n",
+  "  unsigned long bits = (unsigned long)cv->iv;\n",
+  "  if (ty->kind == TY_FLOAT) {\n",
+  "    if (!cv->is_flt) {\n",
+  "      long sv = cv->iv; unsigned long neg = 0UL; unsigned long mag = (unsigned long)sv;\n",
+  "      if (!cv->is_u && sv < 0) { neg = 0x8000000000000000UL; mag = (unsigned long)(0 - sv); }\n",
+  "      bits = neg | pack_double_bits(mag, 0, 0);\n",
+  "    }\n",
+  "    unsigned long fb = double_bits_to_float_bits(bits);\n",
+  "    patch_u32(&G_DATA, doff, fb);\n",
+  "    return;\n",
+  "  }\n",
+  "  if (ty->kind == TY_DOUBLE) {\n",
+  "    if (!cv->is_flt) {\n",
+  "      long sv = cv->iv; unsigned long neg = 0UL; unsigned long mag = (unsigned long)sv;\n",
+  "      if (!cv->is_u && sv < 0) { neg = 0x8000000000000000UL; mag = (unsigned long)(0 - sv); }\n",
+  "      bits = neg | pack_double_bits(mag, 0, 0);\n",
+  "    }\n",
+  "    patch_u64(&G_DATA, doff, bits);\n",
+  "    return;\n",
+  "  }\n",
+  "  if (ty->kind == TY_BOOL) bits = bits ? 1UL : 0UL;\n",
+  "  long sz = ty_size(ty);\n",
+  "  if (sz == 1) G_DATA.d[doff] = (unsigned char)(bits & 255UL);\n",
+  "  else if (sz == 2) { G_DATA.d[doff] = (unsigned char)(bits & 255UL); G_DATA.d[doff + 1] = (unsigned char)((bits >> 8) & 255UL); }\n",
+  "  else if (sz == 4) patch_u32(&G_DATA, doff, bits);\n",
+  "  else if (sz == 8) patch_u64(&G_DATA, doff, bits);\n",
+  "}\n",
+  "\n",
+  "void parse_global_init_into(long base_off, Type *ty, int top_level);\n",
+  "\n",
+  "void parse_global_init_into(long base_off, Type *ty, int top_level) {\n",
+  "  /* Char array initialized by string literal */\n",
+  "  if (ty->kind == TY_ARRAY && (ty->base->kind == TY_CHAR || ty->base->kind == TY_UCHAR)) {\n",
+  "    int braced = 0;\n",
+  "    if (tk() == 123 && tk_at(1) == TK_STR && (tk_at(2) == 125 || (tk_at(2) == 44 && tk_at(3) == 125))) {\n",
+  "      braced = 1; next_tok();\n",
+  "    }\n",
+  "    if (tk() == TK_STR) {\n",
+  "      Tok *st = cur_tok();\n",
+  "      long n = st->slen + 1;\n",
+  "      if (ty->arr_len < 0) {\n",
+  "        ty->arr_len = n;\n",
+  "        long need = base_off + n;\n",
+  "        if (G_DATA.len < need) buf_zero(&G_DATA, need - G_DATA.len);\n",
+  "      }\n",
+  "      long copy_n = n < ty->arr_len ? n : ty->arr_len;\n",
+  "      if (copy_n > 0) memcpy(G_DATA.d + base_off, st->sval, copy_n);\n",
+  "      next_tok();\n",
+  "      if (braced) { eat(44); expect(125); }\n",
+  "      return;\n",
+  "    }\n",
+  "  }\n",
+  "  if (ty->kind == TY_ARRAY) {\n",
+  "    int has_brace = eat(123);\n",
+  "    long esz = ty_size(ty->base);\n",
+  "    long idx = 0;\n",
+  "    long max_idx = 0;\n",
+  "    while (tk() != 125 && tk() != TK_EOF) {\n",
+  "      if (eat(91)) {\n",
+  "        idx = eval_const_int();\n",
+  "        expect(93); expect(61);\n",
+  "      }\n",
+  "      if (ty->arr_len < 0) {\n",
+  "        long need = base_off + (idx + 1) * esz;\n",
+  "        if (G_DATA.len < need) buf_zero(&G_DATA, need - G_DATA.len);\n",
+  "      }\n",
+  "      if (ty->arr_len < 0 || idx < ty->arr_len) {\n",
+  "        parse_global_init_into(base_off + idx * esz, ty->base, 0);\n",
+  "      } else {\n",
+  "        ConstVal dummy; eval_const_expr(&dummy);\n",
+  "      }\n",
+  "      idx++;\n",
+  "      if (idx > max_idx) max_idx = idx;\n",
+  "      if (!has_brace && ty->arr_len >= 0 && idx >= ty->arr_len) break;\n",
+  "      if (!eat(44)) break;\n",
+  "    }\n",
+  "    if (has_brace) expect(125);\n",
+  "    if (ty->arr_len < 0) ty->arr_len = max_idx > 0 ? max_idx : 1;\n",
+  "    return;\n",
+  "  }\n",
+  "  if (ty->kind == TY_STRUCT || ty->kind == TY_UNION) {\n",
+  "    int has_brace = eat(123);\n",
+  "    Field *f = ty->tag ? ty->tag->fields : 0;\n",
+  "    while (tk() != 125 && tk() != TK_EOF && f) {\n",
+  "      if (eat(46)) {\n",
+  "        Tok *ft = cur_tok();\n",
+  "        if (ft->kind != TK_IDENT) die(\"expected field designator\");\n",
+  "        f = tag_find_field(ty->tag, ft->sval);\n",
+  "        if (!f) die2(\"unknown field designator: \", ft->sval);\n",
+  "        next_tok(); expect(61);\n",
+  "      }\n",
+  "      long prev_end = f->off + ty_size(f->ty);\n",
+  "      parse_global_init_into(base_off + f->off, f->ty, 0);\n",
+  "      if (ty->kind == TY_UNION) {\n",
+  "        if (eat(44) && has_brace) { /* skip remaining if any */ }\n",
+  "        break;\n",
+  "      }\n",
+  "      f = f->next;\n",
+  "      while (f && f->off < prev_end) f = f->next;\n",
+  "      if (!has_brace && !f) break;\n",
+  "      if (!eat(44)) break;\n",
+  "    }\n",
+  "    if (has_brace) {\n",
+  "      while (tk() != 125 && tk() != TK_EOF) next_tok();\n",
+  "      expect(125);\n",
+  "    }\n",
+  "    return;\n",
+  "  }\n",
+  "  /* Scalar */\n",
+  "  int braced = 0;\n",
+  "  if (top_level && eat(123)) braced = 1;\n",
+  "  ConstVal cv; eval_const_expr(&cv);\n",
+  "  write_data_scalar(base_off, ty, &cv);\n",
+  "  if (braced) { eat(44); expect(125); }\n",
+  "}\n",
+  "\n",
+  "/* Count elements in `{ ... }` for unsized local array `int a[] = { ... };` */\n",
+  "long count_brace_elems(void) {\n",
+  "  long saved = G_TI;\n",
+  "  if (!eat(123)) return 1;\n",
+  "  long cnt = 0;\n",
+  "  int d = 0;\n",
+  "  int has_item = 0;\n",
+  "  while (tk() != TK_EOF) {\n",
+  "    int k = tk();\n",
+  "    if (k == 125 && d == 0) { if (has_item) cnt++; break; }\n",
+  "    if (k == 123 || k == 40 || k == 91) d++;\n",
+  "    else if (k == 125 || k == 41 || k == 93) d--;\n",
+  "    else if (k == 44 && d == 0) { cnt++; has_item = 0; next_tok(); continue; }\n",
+  "    has_item = 1;\n",
+  "    next_tok();\n",
+  "  }\n",
+  "  G_TI = saved;\n",
+  "  return cnt > 0 ? cnt : 1;\n",
+  "}\n",
+  "\n",
+  "/* Emit local initializer stores into [rbp + base_off] (caller already zeroed aggregate!) */\n",
+  "void parse_local_init_into(long base_off, Type *ty) {\n",
+  "  if (ty->kind == TY_ARRAY && (ty->base->kind == TY_CHAR || ty->base->kind == TY_UCHAR)) {\n",
+  "    int braced = 0;\n",
+  "    if (tk() == 123 && tk_at(1) == TK_STR && (tk_at(2) == 125 || (tk_at(2) == 44 && tk_at(3) == 125))) {\n",
+  "      braced = 1; next_tok();\n",
+  "    }\n",
+  "    if (tk() == TK_STR) {\n",
+  "      Tok *st = cur_tok();\n",
+  "      long soff = intern_str(st->sval, st->slen);\n",
+  "      long copy_n = (st->slen + 1) < ty->arr_len ? (st->slen + 1) : ty->arr_len;\n",
+  "      emit_lea_rbp(base_off);\n",
+  "      e3(0x48, 0x89, 0xC7); /* mov rdi, rax */\n",
+  "      emit_lea_rodata(soff);\n",
+  "      e3(0x48, 0x89, 0xC6); /* mov rsi, rax */\n",
+  "      emit_rcx_imm64((unsigned long)copy_n);\n",
+  "      e1(0xFC); e2(0xF3, 0xA4); /* cld; rep movsb */\n",
+  "      next_tok();\n",
+  "      if (braced) { eat(44); expect(125); }\n",
+  "      return;\n",
+  "    }\n",
+  "  }\n",
+  "  if (ty->kind == TY_ARRAY) {\n",
+  "    int has_brace = eat(123);\n",
+  "    long esz = ty_size(ty->base);\n",
+  "    long idx = 0;\n",
+  "    while (tk() != 125 && tk() != TK_EOF) {\n",
+  "      if (eat(91)) { idx = eval_const_int(); expect(93); expect(61); }\n",
+  "      parse_local_init_into(base_off + idx * esz, ty->base);\n",
+  "      idx++;\n",
+  "      if (!has_brace && idx >= ty->arr_len) break;\n",
+  "      if (!eat(44)) break;\n",
+  "    }\n",
+  "    if (has_brace) expect(125);\n",
+  "    return;\n",
+  "  }\n",
+  "  if (ty->kind == TY_STRUCT || ty->kind == TY_UNION) {\n",
+  "    if (tk() != 123) {\n",
+  "      /* Struct copy from expression */\n",
+  "      int lv = 0;\n",
+  "      Type *rt = parse_assign(&lv);\n",
+  "      (void)rt;\n",
+  "      e3(0x48, 0x8D, 0x8D); eu32((unsigned long)base_off); /* lea rcx, [rbp+base_off] */\n",
+  "      emit_store(ty);\n",
+  "      return;\n",
+  "    }\n",
+  "    expect(123);\n",
+  "    Field *f = ty->tag ? ty->tag->fields : 0;\n",
+  "    while (tk() != 125 && tk() != TK_EOF && f) {\n",
+  "      if (eat(46)) {\n",
+  "        Tok *ft = cur_tok();\n",
+  "        if (ft->kind != TK_IDENT) die(\"expected field designator\");\n",
+  "        f = tag_find_field(ty->tag, ft->sval);\n",
+  "        if (!f) die2(\"unknown field designator: \", ft->sval);\n",
+  "        next_tok(); expect(61);\n",
+  "      }\n",
+  "      long prev_end = f->off + ty_size(f->ty);\n",
+  "      parse_local_init_into(base_off + f->off, f->ty);\n",
+  "      if (ty->kind == TY_UNION) break;\n",
+  "      f = f->next;\n",
+  "      while (f && f->off < prev_end) f = f->next;\n",
+  "      if (!eat(44)) break;\n",
+  "    }\n",
+  "    while (tk() != 125 && tk() != TK_EOF) next_tok();\n",
+  "    expect(125);\n",
+  "    return;\n",
+  "  }\n",
+  "  /* Scalar */\n",
+  "  int lv = 0;\n",
+  "  Type *rt = to_rval(parse_assign(&lv), &lv);\n",
+  "  emit_cast(rt, ty);\n",
+  "  e3(0x48, 0x8D, 0x8D); eu32((unsigned long)base_off); /* lea rcx, [rbp+base_off] */\n",
+  "  emit_store(ty);\n",
+  "}\n",
+  "\n",
+  "\n",
+  "/* ---- Expression Parser & Direct x86_64 Emitter --------------------------- */\n",
+  "\n",
+  "Type *to_rval(Type *t, int *is_lval) {\n",
+  "  if (!t) return T_INT;\n",
+  "  if (*is_lval) {\n",
+  "    if (t->kind != TY_ARRAY && t->kind != TY_FUNC && !ty_is_agg(t)) {\n",
+  "      emit_load(t);\n",
+  "    }\n",
+  "    *is_lval = 0;\n",
+  "  }\n",
+  "  return ty_decay(t);\n",
+  "}\n",
+  "\n",
+  "void emit_incdec(Type *t, int is_inc, int is_post) {\n",
+  "  /* Address of lval is in rax */\n",
+  "  e3(0x48, 0x89, 0xC1); /* mov rcx, rax */\n",
+  "  e1(0x51);             /* push rcx (save addr) */\n",
+  "  emit_load(t);\n",
+  "  if (is_post) emit_push_rax();\n",
+  "  if (t->kind == TY_PTR) {\n",
+  "    long step = ty_size(t->base);\n",
+  "    if (step < 1) step = 1;\n",
+  "    emit_rcx_imm64((unsigned long)step);\n",
+  "    if (is_inc) e3(0x48, 0x01, 0xC8);\n",
+  "    else e3(0x48, 0x29, 0xC8);\n",
+  "  } else if (ty_is_flt(t)) {\n",
+  "    if (t->kind == TY_FLOAT) emit_rcx_imm64(0x3F800000UL);\n",
+  "    else emit_rcx_imm64(0x3FF0000000000000UL);\n",
+  "    emit_binop(is_inc ? 43 : 45, t);\n",
+  "  } else {\n",
+  "    emit_rcx_imm64(1UL);\n",
+  "    if (is_inc) e3(0x48, 0x01, 0xC8);\n",
+  "    else e3(0x48, 0x29, 0xC8);\n",
+  "    emit_cast(T_LONG, t);\n",
+  "  }\n",
+  "  if (is_post) {\n",
+  "    e1(0x5A); /* pop rdx (old val) */\n",
+  "    emit_pop_rcx(); /* addr */\n",
+  "    emit_store(t);\n",
+  "    e3(0x48, 0x89, 0xD0); /* mov rax, rdx */\n",
+  "  } else {\n",
+  "    emit_pop_rcx(); /* addr */\n",
+  "    emit_store(t);\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "Type *parse_primary(int *is_lval) {\n",
+  "  *is_lval = 0;\n",
+  "  Tok *t = cur_tok();\n",
+  "  if (t->kind == TK_NUM) {\n",
+  "    unsigned long v = t->ival;\n",
+  "    int fl = t->flags;\n",
+  "    next_tok();\n",
+  "    Type *rt = (fl & 2) ? ((fl & 1) ? T_ULONG : T_LONG) : ((fl & 1) ? T_UINT : T_INT);\n",
+  "    if (rt->kind == TY_INT) emit_imm64((unsigned long)(long)(int)v);\n",
+  "    else if (rt->kind == TY_UINT) emit_imm64((unsigned long)(unsigned int)v);\n",
+  "    else emit_imm64(v);\n",
+  "    return rt;\n",
+  "  }\n",
+  "  if (t->kind == TK_FLT) {\n",
+  "    unsigned long bits = t->ival;\n",
+  "    int is_f32 = (t->flags & 4) ? 1 : 0;\n",
+  "    next_tok();\n",
+  "    if (is_f32) {\n",
+  "      emit_imm64(double_bits_to_float_bits(bits));\n",
+  "      return T_FLOAT;\n",
+  "    }\n",
+  "    emit_imm64(bits);\n",
+  "    return T_DOUBLE;\n",
+  "  }\n",
+  "  if (t->kind == TK_STR) {\n",
+  "    long off = intern_str(t->sval, t->slen);\n",
+  "    long n = t->slen + 1;\n",
+  "    next_tok();\n",
+  "    emit_lea_rodata(off);\n",
+  "    *is_lval = 1;\n",
+  "    return ty_array(T_CHAR, n);\n",
+  "  }\n",
+  "  if (eat(40)) {\n",
+  "    Type *rt = parse_expr(is_lval);\n",
+  "    expect(41);\n",
+  "    return rt;\n",
+  "  }\n",
+  "  if (t->kind == TK_IDENT) {\n",
+  "    char *nm = t->sval;\n",
+  "    next_tok();\n",
+  "    if (strcmp(nm, \"__func__\") == 0 || strcmp(nm, \"__FUNCTION__\") == 0) {\n",
+  "      long off = intern_str(\"<fn>\", 4);\n",
+  "      emit_lea_rodata(off);\n",
+  "      *is_lval = 1;\n",
+  "      return ty_array(T_CHAR, 5);\n",
+  "    }\n",
+  "    Local *loc = find_local(nm);\n",
+  "    if (loc) {\n",
+  "      if (loc->is_static) emit_lea_global(loc->global_id, 0);\n",
+  "      else emit_lea_rbp(loc->rbp_off);\n",
+  "      *is_lval = 1;\n",
+  "      return loc->ty;\n",
+  "    }\n",
+  "    long ev = 0;\n",
+  "    if (find_econst(nm, &ev)) {\n",
+  "      emit_imm64((unsigned long)ev);\n",
+  "      return T_INT;\n",
+  "    }\n",
+  "    long gid = find_global(nm);\n",
+  "    if (gid >= 0) {\n",
+  "      emit_lea_global(gid, 0);\n",
+  "      *is_lval = 1;\n",
+  "      return G_GLOBS[gid].ty;\n",
+  "    }\n",
+  "    /* Implicit extern function call (C89) */\n",
+  "    if (tk() == 40) {\n",
+  "      gid = add_global(nm, ty_func(T_INT), -1, 1);\n",
+  "      emit_lea_global(gid, 0);\n",
+  "      *is_lval = 1;\n",
+  "      return G_GLOBS[gid].ty;\n",
+  "    }\n",
+  "    die2(\"undeclared identifier: \", nm);\n",
+  "  }\n",
+  "  die(\"unexpected token in expression\");\n",
+  "  return T_INT;\n",
+  "}\n",
+  "\n",
+  "Type *parse_postfix(int *is_lval) {\n",
+  "  Type *t = parse_primary(is_lval);\n",
+  "  while (1) {\n",
+  "    if (eat(91)) { /* a[i] */\n",
+  "      t = to_rval(t, is_lval);\n",
+  "      emit_push_rax();\n",
+  "      int ilv = 0;\n",
+  "      Type *it = to_rval(parse_expr(&ilv), &ilv);\n",
+  "      expect(93);\n",
+  "      Type *elem = T_CHAR;\n",
+  "      if (t->kind == TY_PTR) {\n",
+  "        elem = t->base;\n",
+  "        long sc = ty_size(elem); if (sc < 1) sc = 1;\n",
+  "        if (sc != 1) { emit_rcx_imm64((unsigned long)sc); e4(0x48, 0x0F, 0xAF, 0xC1); }\n",
+  "        emit_pop_rcx();\n",
+  "        e3(0x48, 0x01, 0xC8); /* add rax, rcx */\n",
+  "      } else if (it->kind == TY_PTR) {\n",
+  "        /* i[a] */\n",
+  "        elem = it->base;\n",
+  "        long sc = ty_size(elem); if (sc < 1) sc = 1;\n",
+  "        emit_mov_rcx_rax(); /* ptr in rcx */\n",
+  "        emit_pop_rax();     /* idx in rax */\n",
+  "        if (sc != 1) {\n",
+  "          emit_push_rax();\n",
+  "          emit_pop_rax();\n",
+  "          e1(0x51); /* push ptr */\n",
+  "          emit_rcx_imm64((unsigned long)sc);\n",
+  "          e4(0x48, 0x0F, 0xAF, 0xC1);\n",
+  "          emit_pop_rcx();\n",
+  "        }\n",
+  "        e3(0x48, 0x01, 0xC8);\n",
+  "      } else {\n",
+  "        die(\"subscript of non-pointer\");\n",
+  "      }\n",
+  "      t = elem;\n",
+  "      *is_lval = 1;\n",
+  "    } else if (eat(40)) { /* call(args...) */\n",
+  "      t = to_rval(t, is_lval);\n",
+  "      Type *ft = (t->kind == TY_PTR && t->base && t->base->kind == TY_FUNC) ? t->base : (t->kind == TY_FUNC ? t : 0);\n",
+  "      if (!ft) die(\"call to non-function\");\n",
+  "      emit_push_rax(); /* push callee function address */\n",
+  "      int nargs = 0;\n",
+  "      if (tk() != 41) {\n",
+  "        while (1) {\n",
+  "          int alv = 0;\n",
+  "          Type *at = to_rval(parse_assign(&alv), &alv);\n",
+  "          if (ty_is_agg(at)) die(\"passing struct/union by value is not supported in Stage-1\");\n",
+  "          if (ft->has_proto && nargs < ft->nparams) {\n",
+  "            if (ty_is_agg(ft->params[nargs])) die(\"struct/union parameter by value is not supported in Stage-1\");\n",
+  "            emit_cast(at, ft->params[nargs]);\n",
+  "          } else if (at->kind == TY_FLOAT) {\n",
+  "            emit_cast(at, T_DOUBLE);\n",
+  "          }\n",
+  "          emit_push_rax();\n",
+  "          nargs++;\n",
+  "          if (!eat(44)) break;\n",
+  "        }\n",
+  "      }\n",
+  "      expect(41);\n",
+  "      /* Reverse top nargs stack slots so arg0 is at [rsp+0] */\n",
+  "      int i = 0;\n",
+  "      while (i < nargs / 2) {\n",
+  "        long oa = (long)i * 8;\n",
+  "        long ob = (long)(nargs - 1 - i) * 8;\n",
+  "        e4(0x48, 0x8B, 0x84, 0x24); eu32((unsigned long)oa); /* mov rax, [rsp+oa] */\n",
+  "        e4(0x48, 0x8B, 0x8C, 0x24); eu32((unsigned long)ob); /* mov rcx, [rsp+ob] */\n",
+  "        e4(0x48, 0x89, 0x8C, 0x24); eu32((unsigned long)oa); /* mov [rsp+oa], rcx */\n",
+  "        e4(0x48, 0x89, 0x84, 0x24); eu32((unsigned long)ob); /* mov [rsp+ob], rax */\n",
+  "        i++;\n",
+  "      }\n",
+  "      e4(0x4C, 0x8B, 0x9C, 0x24); eu32((unsigned long)(nargs * 8)); /* mov r11, [rsp+nargs*8] */\n",
+  "      e3(0x41, 0xFF, 0xD3);                                         /* call r11 */\n",
+  "      e3(0x48, 0x81, 0xC4); eu32((unsigned long)((nargs + 1) * 8)); /* add rsp, (nargs+1)*8 */\n",
+  "      t = ft->base ? ft->base : T_INT;\n",
+  "      *is_lval = 0;\n",
+  "    } else if (eat(46)) { /* s.field */\n",
+  "      Tok *ft = cur_tok();\n",
+  "      if (ft->kind != TK_IDENT) die(\"expected field name after '.'\");\n",
+  "      char *fn = ft->sval; next_tok();\n",
+  "      if (!ty_is_agg(t)) die(\"'.' on non-struct/union\");\n",
+  "      Field *f = tag_find_field(t->tag, fn);\n",
+  "      if (!f) {\n",
+  "        s1_eputs(\"stage1: in tag \");\n",
+  "        s1_eputs(t->tag && t->tag->name ? t->tag->name : \"<anon>\");\n",
+  "        s1_eputs(\"\\n\");\n",
+  "        die2(\"no such field: \", fn);\n",
+  "      }\n",
+  "      if (f->off != 0) { emit_rcx_imm64((unsigned long)f->off); e3(0x48, 0x01, 0xC8); }\n",
+  "      t = f->ty;\n",
+  "      *is_lval = 1;\n",
+  "    } else if (eat(TK_ARROW)) { /* p->field */\n",
+  "      Tok *ft = cur_tok();\n",
+  "      if (ft->kind != TK_IDENT) die(\"expected field name after '->'\");\n",
+  "      char *fn = ft->sval; next_tok();\n",
+  "      t = to_rval(t, is_lval);\n",
+  "      if (t->kind != TY_PTR || !ty_is_agg(t->base)) die(\"'->' on non-struct pointer\");\n",
+  "      Field *f = tag_find_field(t->base->tag, fn);\n",
+  "      if (!f) {\n",
+  "        s1_eputs(\"stage1: in tag \");\n",
+  "        s1_eputs(t->base->tag && t->base->tag->name ? t->base->tag->name : \"<anon>\");\n",
+  "        s1_eputs(\"\\n\");\n",
+  "        die2(\"no such field: \", fn);\n",
+  "      }\n",
+  "      if (f->off != 0) { emit_rcx_imm64((unsigned long)f->off); e3(0x48, 0x01, 0xC8); }\n",
+  "      t = f->ty;\n",
+  "      *is_lval = 1;\n",
+  "    } else if (eat(TK_INC)) {\n",
+  "      if (!*is_lval) die(\"postfix ++ requires lvalue\");\n",
+  "      emit_incdec(t, 1, 1);\n",
+  "      *is_lval = 0;\n",
+  "    } else if (eat(TK_DEC)) {\n",
+  "      if (!*is_lval) die(\"postfix -- requires lvalue\");\n",
+  "      emit_incdec(t, 0, 1);\n",
+  "      *is_lval = 0;\n",
+  "    } else break;\n",
+  "  }\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "Type *parse_cast(int *is_lval);\n",
+  "\n",
+  "Type *parse_unary(int *is_lval) {\n",
+  "  if (eat(KW_SIZEOF)) {\n",
+  "    Type *t = 0;\n",
+  "    if (tk() == 40) {\n",
+  "      long saved = G_TI;\n",
+  "      next_tok();\n",
+  "      if (is_type_name_start()) {\n",
+  "        t = parse_type_name();\n",
+  "        expect(41);\n",
+  "      } else {\n",
+  "        G_TI = saved;\n",
+  "        t = parse_sizeof_expr_type();\n",
+  "      }\n",
+  "    } else {\n",
+  "      t = parse_sizeof_expr_type();\n",
+  "    }\n",
+  "    emit_imm64((unsigned long)ty_size(t));\n",
+  "    *is_lval = 0;\n",
+  "    return T_ULONG;\n",
+  "  }\n",
+  "  if (eat(TK_INC)) {\n",
+  "    int lv = 0;\n",
+  "    Type *t = parse_unary(&lv);\n",
+  "    if (!lv) die(\"prefix ++ requires lvalue\");\n",
+  "    emit_incdec(t, 1, 0);\n",
+  "    *is_lval = 0;\n",
+  "    return t;\n",
+  "  }\n",
+  "  if (eat(TK_DEC)) {\n",
+  "    int lv = 0;\n",
+  "    Type *t = parse_unary(&lv);\n",
+  "    if (!lv) die(\"prefix -- requires lvalue\");\n",
+  "    emit_incdec(t, 0, 0);\n",
+  "    *is_lval = 0;\n",
+  "    return t;\n",
+  "  }\n",
+  "  if (eat(38)) { /* & */\n",
+  "    int lv = 0;\n",
+  "    Type *t = parse_cast(&lv);\n",
+  "    if (!lv && t->kind != TY_FUNC && t->kind != TY_ARRAY) die(\"cannot take address of rvalue\");\n",
+  "    *is_lval = 0;\n",
+  "    return ty_ptr(t);\n",
+  "  }\n",
+  "  if (eat(42)) { /* * */\n",
+  "    int lv = 0;\n",
+  "    Type *t = to_rval(parse_cast(&lv), &lv);\n",
+  "    if (t->kind != TY_PTR) die(\"dereference of non-pointer\");\n",
+  "    *is_lval = 1;\n",
+  "    return t->base;\n",
+  "  }\n",
+  "  if (eat(43)) { /* + */\n",
+  "    int lv = 0;\n",
+  "    Type *t = ty_promote(to_rval(parse_cast(&lv), &lv));\n",
+  "    *is_lval = 0;\n",
+  "    return t;\n",
+  "  }\n",
+  "  if (eat(45)) { /* - */\n",
+  "    int lv = 0;\n",
+  "    Type *t = ty_promote(to_rval(parse_cast(&lv), &lv));\n",
+  "    if (t->kind == TY_DOUBLE) {\n",
+  "      emit_rcx_imm64(0x8000000000000000UL);\n",
+  "      e3(0x48, 0x31, 0xC8);\n",
+  "    } else if (t->kind == TY_FLOAT) {\n",
+  "      emit_rcx_imm64(0x80000000UL);\n",
+  "      e3(0x48, 0x31, 0xC8);\n",
+  "    } else {\n",
+  "      e3(0x48, 0xF7, 0xD8); /* neg rax */\n",
+  "      if (ty_size(t) < 8) emit_cast(T_LONG, t);\n",
+  "    }\n",
+  "    *is_lval = 0;\n",
+  "    return t;\n",
+  "  }\n",
+  "  if (eat(126)) { /* ~ */\n",
+  "    int lv = 0;\n",
+  "    Type *t = ty_promote(to_rval(parse_cast(&lv), &lv));\n",
+  "    e3(0x48, 0xF7, 0xD0); /* not rax */\n",
+  "    if (ty_size(t) < 8) emit_cast(T_LONG, t);\n",
+  "    *is_lval = 0;\n",
+  "    return t;\n",
+  "  }\n",
+  "  if (eat(33)) { /* ! */\n",
+  "    int lv = 0;\n",
+  "    Type *t = to_rval(parse_cast(&lv), &lv);\n",
+  "    emit_test_truthy(t);\n",
+  "    e3(0x48, 0x85, 0xC0); e3(0x0F, 0x94, 0xC0); e3(0x0F, 0xB6, 0xC0);\n",
+  "    *is_lval = 0;\n",
+  "    return T_INT;\n",
+  "  }\n",
+  "  return parse_postfix(is_lval);\n",
+  "}\n",
+  "\n",
+  "Type *parse_cast(int *is_lval) {\n",
+  "  if (tk() == 40) {\n",
+  "    long saved = G_TI;\n",
+  "    next_tok();\n",
+  "    if (is_type_name_start()) {\n",
+  "      Type *ct = parse_type_name();\n",
+  "      expect(41);\n",
+  "      int lv = 0;\n",
+  "      Type *et = to_rval(parse_cast(&lv), &lv);\n",
+  "      emit_cast(et, ct);\n",
+  "      *is_lval = 0;\n",
+  "      return ct;\n",
+  "    }\n",
+  "    G_TI = saved;\n",
+  "  }\n",
+  "  return parse_unary(is_lval);\n",
+  "}\n",
+  "\n",
+  "Type *parse_mul(int *is_lval) {\n",
+  "  Type *lt = parse_cast(is_lval);\n",
+  "  while (tk() == 42 || tk() == 47 || tk() == 37) {\n",
+  "    int op = tk(); next_tok();\n",
+  "    lt = to_rval(lt, is_lval);\n",
+  "    emit_push_rax();\n",
+  "    int rlv = 0;\n",
+  "    Type *rt = to_rval(parse_cast(&rlv), &rlv);\n",
+  "    Type *ct = ty_common(lt, rt);\n",
+  "    emit_cast(rt, ct);\n",
+  "    emit_push_rax(); /* push converted RHS */\n",
+  "    /* pop LHS into rax, cast to ct, pop RHS into rcx */\n",
+  "    e4(0x48, 0x8B, 0x44, 0x24); e1(0x08); /* mov rax, [rsp+8] */\n",
+  "    emit_cast(lt, ct);\n",
+  "    emit_pop_rcx(); /* RHS */\n",
+  "    e4(0x48, 0x83, 0xC4, 0x08); /* add rsp, 8 (discard saved LHS) */\n",
+  "    emit_binop(op, ct);\n",
+  "    lt = ct;\n",
+  "    *is_lval = 0;\n",
+  "  }\n",
+  "  return lt;\n",
+  "}\n",
+  "\n",
+  "Type *parse_add(int *is_lval) {\n",
+  "  Type *lt = parse_mul(is_lval);\n",
+  "  while (tk() == 43 || tk() == 45) {\n",
+  "    int op = tk(); next_tok();\n",
+  "    lt = to_rval(lt, is_lval);\n",
+  "    emit_push_rax();\n",
+  "    int rlv = 0;\n",
+  "    Type *rt = to_rval(parse_mul(&rlv), &rlv);\n",
+  "    if (lt->kind == TY_PTR && rt->kind == TY_PTR && op == 45) {\n",
+  "      long sc = ty_size(lt->base); if (sc < 1) sc = 1;\n",
+  "      emit_mov_rcx_rax();\n",
+  "      emit_pop_rax();\n",
+  "      e3(0x48, 0x29, 0xC8); /* sub rax, rcx */\n",
+  "      if (sc > 1) { emit_rcx_imm64((unsigned long)sc); e2(0x48, 0x99); e3(0x48, 0xF7, 0xF9); }\n",
+  "      lt = T_LONG;\n",
+  "    } else if (lt->kind == TY_PTR) {\n",
+  "      long sc = ty_size(lt->base); if (sc < 1) sc = 1;\n",
+  "      if (sc > 1) { emit_rcx_imm64((unsigned long)sc); e4(0x48, 0x0F, 0xAF, 0xC1); }\n",
+  "      emit_mov_rcx_rax();\n",
+  "      emit_pop_rax();\n",
+  "      if (op == 43) e3(0x48, 0x01, 0xC8); else e3(0x48, 0x29, 0xC8);\n",
+  "    } else if (rt->kind == TY_PTR && op == 43) {\n",
+  "      long sc = ty_size(rt->base); if (sc < 1) sc = 1;\n",
+  "      emit_push_rax(); /* push ptr */\n",
+  "      e4(0x48, 0x8B, 0x44, 0x24); e1(0x08); /* mov rax, [rsp+8] (int) */\n",
+  "      if (sc > 1) { emit_rcx_imm64((unsigned long)sc); e4(0x48, 0x0F, 0xAF, 0xC1); }\n",
+  "      emit_pop_rcx(); /* ptr */\n",
+  "      e4(0x48, 0x83, 0xC4, 0x08);\n",
+  "      e3(0x48, 0x01, 0xC8);\n",
+  "      lt = rt;\n",
+  "    } else {\n",
+  "      Type *ct = ty_common(lt, rt);\n",
+  "      emit_cast(rt, ct);\n",
+  "      emit_push_rax();\n",
+  "      e4(0x48, 0x8B, 0x44, 0x24); e1(0x08);\n",
+  "      emit_cast(lt, ct);\n",
+  "      emit_pop_rcx();\n",
+  "      e4(0x48, 0x83, 0xC4, 0x08);\n",
+  "      emit_binop(op, ct);\n",
+  "      lt = ct;\n",
+  "    }\n",
+  "    *is_lval = 0;\n",
+  "  }\n",
+  "  return lt;\n",
+  "}\n",
+  "\n",
+  "Type *parse_shift(int *is_lval) {\n",
+  "  Type *lt = parse_add(is_lval);\n",
+  "  while (tk() == TK_SHL || tk() == TK_SHR) {\n",
+  "    int op = tk(); next_tok();\n",
+  "    lt = ty_promote(to_rval(lt, is_lval));\n",
+  "    emit_push_rax();\n",
+  "    int rlv = 0;\n",
+  "    (void)to_rval(parse_add(&rlv), &rlv);\n",
+  "    emit_mov_rcx_rax();\n",
+  "    emit_pop_rax();\n",
+  "    emit_binop(op, lt);\n",
+  "    *is_lval = 0;\n",
+  "  }\n",
+  "  return lt;\n",
+  "}\n",
+  "\n",
+  "Type *parse_rel(int *is_lval) {\n",
+  "  Type *lt = parse_shift(is_lval);\n",
+  "  while (tk() == 60 || tk() == 62 || tk() == TK_LE || tk() == TK_GE) {\n",
+  "    int op = tk(); next_tok();\n",
+  "    lt = to_rval(lt, is_lval);\n",
+  "    emit_push_rax();\n",
+  "    int rlv = 0;\n",
+  "    Type *rt = to_rval(parse_shift(&rlv), &rlv);\n",
+  "    Type *ct = ty_common(lt, rt);\n",
+  "    emit_cast(rt, ct);\n",
+  "    emit_push_rax();\n",
+  "    e4(0x48, 0x8B, 0x44, 0x24); e1(0x08);\n",
+  "    emit_cast(lt, ct);\n",
+  "    emit_pop_rcx();\n",
+  "    e4(0x48, 0x83, 0xC4, 0x08);\n",
+  "    emit_binop(op, ct);\n",
+  "    lt = T_INT;\n",
+  "    *is_lval = 0;\n",
+  "  }\n",
+  "  return lt;\n",
+  "}\n",
+  "\n",
+  "Type *parse_eq(int *is_lval) {\n",
+  "  Type *lt = parse_rel(is_lval);\n",
+  "  while (tk() == TK_EQ || tk() == TK_NE) {\n",
+  "    int op = tk(); next_tok();\n",
+  "    lt = to_rval(lt, is_lval);\n",
+  "    emit_push_rax();\n",
+  "    int rlv = 0;\n",
+  "    Type *rt = to_rval(parse_rel(&rlv), &rlv);\n",
+  "    Type *ct = ty_common(lt, rt);\n",
+  "    emit_cast(rt, ct);\n",
+  "    emit_push_rax();\n",
+  "    e4(0x48, 0x8B, 0x44, 0x24); e1(0x08);\n",
+  "    emit_cast(lt, ct);\n",
+  "    emit_pop_rcx();\n",
+  "    e4(0x48, 0x83, 0xC4, 0x08);\n",
+  "    emit_binop(op, ct);\n",
+  "    lt = T_INT;\n",
+  "    *is_lval = 0;\n",
+  "  }\n",
+  "  return lt;\n",
+  "}\n",
+  "\n",
+  "Type *parse_band(int *is_lval) {\n",
+  "  Type *lt = parse_eq(is_lval);\n",
+  "  while (eat(38)) {\n",
+  "    lt = to_rval(lt, is_lval);\n",
+  "    emit_push_rax();\n",
+  "    int rlv = 0;\n",
+  "    Type *rt = to_rval(parse_eq(&rlv), &rlv);\n",
+  "    Type *ct = ty_common(lt, rt);\n",
+  "    emit_mov_rcx_rax(); emit_pop_rax();\n",
+  "    emit_binop(38, ct);\n",
+  "    lt = ct; *is_lval = 0;\n",
+  "  }\n",
+  "  return lt;\n",
+  "}\n",
+  "\n",
+  "Type *parse_bxor(int *is_lval) {\n",
+  "  Type *lt = parse_band(is_lval);\n",
+  "  while (eat(94)) {\n",
+  "    lt = to_rval(lt, is_lval);\n",
+  "    emit_push_rax();\n",
+  "    int rlv = 0;\n",
+  "    Type *rt = to_rval(parse_band(&rlv), &rlv);\n",
+  "    Type *ct = ty_common(lt, rt);\n",
+  "    emit_mov_rcx_rax(); emit_pop_rax();\n",
+  "    emit_binop(94, ct);\n",
+  "    lt = ct; *is_lval = 0;\n",
+  "  }\n",
+  "  return lt;\n",
+  "}\n",
+  "\n",
+  "Type *parse_bor(int *is_lval) {\n",
+  "  Type *lt = parse_bxor(is_lval);\n",
+  "  while (eat(124)) {\n",
+  "    lt = to_rval(lt, is_lval);\n",
+  "    emit_push_rax();\n",
+  "    int rlv = 0;\n",
+  "    Type *rt = to_rval(parse_bxor(&rlv), &rlv);\n",
+  "    Type *ct = ty_common(lt, rt);\n",
+  "    emit_mov_rcx_rax(); emit_pop_rax();\n",
+  "    emit_binop(124, ct);\n",
+  "    lt = ct; *is_lval = 0;\n",
+  "  }\n",
+  "  return lt;\n",
+  "}\n",
+  "\n",
+  "Type *parse_land(int *is_lval) {\n",
+  "  Type *lt = parse_bor(is_lval);\n",
+  "  if (tk() != TK_LAND) return lt;\n",
+  "  lt = to_rval(lt, is_lval);\n",
+  "  emit_test_truthy(lt);\n",
+  "  long jfs[64]; int nj = 0;\n",
+  "  while (eat(TK_LAND)) {\n",
+  "    jfs[nj++] = emit_jz();\n",
+  "    int rlv = 0;\n",
+  "    Type *rt = to_rval(parse_bor(&rlv), &rlv);\n",
+  "    emit_test_truthy(rt);\n",
+  "  }\n",
+  "  jfs[nj++] = emit_jz();\n",
+  "  emit_imm64(1UL);\n",
+  "  long jend = emit_jmp();\n",
+  "  int i = 0;\n",
+  "  while (i < nj) { if (!G_NO_EMIT) patch_jmp(jfs[i]); i++; }\n",
+  "  emit_imm64(0UL);\n",
+  "  if (!G_NO_EMIT) patch_jmp(jend);\n",
+  "  *is_lval = 0;\n",
+  "  return T_INT;\n",
+  "}\n",
+  "\n",
+  "Type *parse_lor(int *is_lval) {\n",
+  "  Type *lt = parse_land(is_lval);\n",
+  "  if (tk() != TK_LOR) return lt;\n",
+  "  lt = to_rval(lt, is_lval);\n",
+  "  emit_test_truthy(lt);\n",
+  "  long jts[64]; int nj = 0;\n",
+  "  while (eat(TK_LOR)) {\n",
+  "    jts[nj++] = emit_jnz();\n",
+  "    int rlv = 0;\n",
+  "    Type *rt = to_rval(parse_land(&rlv), &rlv);\n",
+  "    emit_test_truthy(rt);\n",
+  "  }\n",
+  "  jts[nj++] = emit_jnz();\n",
+  "  emit_imm64(0UL);\n",
+  "  long jend = emit_jmp();\n",
+  "  int i = 0;\n",
+  "  while (i < nj) { if (!G_NO_EMIT) patch_jmp(jts[i]); i++; }\n",
+  "  emit_imm64(1UL);\n",
+  "  if (!G_NO_EMIT) patch_jmp(jend);\n",
+  "  *is_lval = 0;\n",
+  "  return T_INT;\n",
+  "}\n",
+  "\n",
+  "Type *parse_cond(int *is_lval) {\n",
+  "  Type *ct = parse_lor(is_lval);\n",
+  "  if (!eat(63)) return ct;\n",
+  "  ct = to_rval(ct, is_lval);\n",
+  "  emit_test_truthy(ct);\n",
+  "  long jf = emit_jz();\n",
+  "  int alv = 0;\n",
+  "  Type *at = to_rval(parse_expr(&alv), &alv);\n",
+  "  long jend = emit_jmp();\n",
+  "  if (!G_NO_EMIT) patch_jmp(jf);\n",
+  "  expect(58);\n",
+  "  int blv = 0;\n",
+  "  Type *bt = to_rval(parse_cond(&blv), &blv);\n",
+  "  Type *rt = at;\n",
+  "  if (at->kind == TY_VOID || bt->kind == TY_VOID) rt = T_VOID;\n",
+  "  else if (ty_is_agg(at)) rt = at;\n",
+  "  else if (at->kind == TY_PTR) rt = at;\n",
+  "  else if (bt->kind == TY_PTR) rt = bt;\n",
+  "  else {\n",
+  "    rt = ty_common(at, bt);\n",
+  "    if (bt->kind != rt->kind) emit_cast(bt, rt);\n",
+  "  }\n",
+  "  if (rt->kind != TY_VOID && !ty_is_agg(rt) && at->kind != rt->kind) {\n",
+  "    long jjoin = emit_jmp();\n",
+  "    if (!G_NO_EMIT) patch_jmp(jend);\n",
+  "    emit_cast(at, rt);\n",
+  "    if (!G_NO_EMIT) patch_jmp(jjoin);\n",
+  "  } else {\n",
+  "    if (!G_NO_EMIT) patch_jmp(jend);\n",
+  "  }\n",
+  "  *is_lval = 0;\n",
+  "  return rt;\n",
+  "}\n",
+  "\n",
+  "int assign_base_op(int k) {\n",
+  "  if (k == TK_ADDEQ) return 43;\n",
+  "  if (k == TK_SUBEQ) return 45;\n",
+  "  if (k == TK_MULEQ) return 42;\n",
+  "  if (k == TK_DIVEQ) return 47;\n",
+  "  if (k == TK_MODEQ) return 37;\n",
+  "  if (k == TK_ANDEQ) return 38;\n",
+  "  if (k == TK_OREQ)  return 124;\n",
+  "  if (k == TK_XOREQ) return 94;\n",
+  "  if (k == TK_SHLEQ) return TK_SHL;\n",
+  "  if (k == TK_SHREQ) return TK_SHR;\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "long G_ASSIGN_SLOTS[32];\n",
+  "int  G_ASSIGN_DEPTH;\n",
+  "\n",
+  "long get_assign_slot(int depth) {\n",
+  "  if (depth >= 32) return alloc_stack(8, 8);\n",
+  "  if (G_ASSIGN_SLOTS[depth] == 0) G_ASSIGN_SLOTS[depth] = alloc_stack(8, 8);\n",
+  "  return G_ASSIGN_SLOTS[depth];\n",
+  "}\n",
+  "\n",
+  "Type *parse_assign(int *is_lval) {\n",
+  "  Type *lt = parse_cond(is_lval);\n",
+  "  int k = tk();\n",
+  "  if (k == 61) {\n",
+  "    if (!*is_lval) die(\"assignment requires lvalue\");\n",
+  "    next_tok();\n",
+  "    long slot = get_assign_slot(G_ASSIGN_DEPTH++);\n",
+  "    e3(0x48, 0x89, 0x85); eu32((unsigned long)slot); /* mov [rbp+slot], rax */\n",
+  "    int rlv = 0;\n",
+  "    Type *rt = to_rval(parse_assign(&rlv), &rlv);\n",
+  "    G_ASSIGN_DEPTH--;\n",
+  "    if (!ty_is_agg(lt)) emit_cast(rt, lt);\n",
+  "    e3(0x48, 0x8B, 0x8D); eu32((unsigned long)slot); /* mov rcx, [rbp+slot] */\n",
+  "    emit_store(lt);\n",
+  "    *is_lval = 0;\n",
+  "    return lt;\n",
+  "  }\n",
+  "  int bop = assign_base_op(k);\n",
+  "  if (bop != 0) {\n",
+  "    if (!*is_lval) die(\"compound assignment requires lvalue\");\n",
+  "    next_tok();\n",
+  "    emit_push_rax(); /* LHS addr */\n",
+  "    emit_load(lt);\n",
+  "    emit_push_rax(); /* old LHS val */\n",
+  "    int rlv = 0;\n",
+  "    Type *rt = to_rval(parse_assign(&rlv), &rlv);\n",
+  "    if (lt->kind == TY_PTR && (bop == 43 || bop == 45)) {\n",
+  "      long sc = ty_size(lt->base); if (sc < 1) sc = 1;\n",
+  "      if (sc > 1) { emit_rcx_imm64((unsigned long)sc); e4(0x48, 0x0F, 0xAF, 0xC1); }\n",
+  "      emit_mov_rcx_rax();\n",
+  "      emit_pop_rax();\n",
+  "      if (bop == 43) e3(0x48, 0x01, 0xC8); else e3(0x48, 0x29, 0xC8);\n",
+  "    } else if (bop == TK_SHL || bop == TK_SHR) {\n",
+  "      Type *pt = ty_promote(lt);\n",
+  "      emit_mov_rcx_rax();\n",
+  "      emit_pop_rax();\n",
+  "      emit_binop(bop, pt);\n",
+  "      emit_cast(pt, lt);\n",
+  "    } else {\n",
+  "      Type *ct = ty_common(lt, rt);\n",
+  "      emit_cast(rt, ct);\n",
+  "      emit_push_rax(); /* converted RHS */\n",
+  "      e4(0x48, 0x8B, 0x44, 0x24); e1(0x08); /* old LHS */\n",
+  "      emit_cast(lt, ct);\n",
+  "      emit_pop_rcx();\n",
+  "      e4(0x48, 0x83, 0xC4, 0x08);\n",
+  "      emit_binop(bop, ct);\n",
+  "      emit_cast(ct, lt);\n",
+  "    }\n",
+  "    emit_pop_rcx(); /* LHS addr */\n",
+  "    emit_store(lt);\n",
+  "    *is_lval = 0;\n",
+  "    return lt;\n",
+  "  }\n",
+  "  return lt;\n",
+  "}\n",
+  "\n",
+  "Type *parse_expr(int *is_lval) {\n",
+  "  Type *t = parse_assign(is_lval);\n",
+  "  while (eat(44)) {\n",
+  "    (void)to_rval(t, is_lval);\n",
+  "    t = parse_assign(is_lval);\n",
+  "  }\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "/* ---- Control Flow, Statements, Local Decls, Functions & Top-Level -------- */\n",
+  "\n",
+  "typedef struct CtrlFrame {\n",
+  "  int   is_switch;\n",
+  "  long *breaks;  int nbreaks;  int cbreaks;\n",
+  "  long *conts;   int nconts;   int cconts;\n",
+  "  long *cvals;\n",
+  "  long *caddrs;\n",
+  "  int   ncases;  int ccases;\n",
+  "  long  def_addr; /* -1 if no default */\n",
+  "} CtrlFrame;\n",
+  "\n",
+  "typedef struct GotoLabel {\n",
+  "  char *name;\n",
+  "  int   defined;\n",
+  "  long  addr;\n",
+  "  long *patches;\n",
+  "  int   npatches;\n",
+  "  int   cpatches;\n",
+  "} GotoLabel;\n",
+  "\n",
+  "CtrlFrame G_CTRL[64];\n",
+  "int       G_NCTRL;\n",
+  "GotoLabel *G_LABELS;\n",
+  "int        G_NLABELS;\n",
+  "int        G_CLABELS;\n",
+  "Type      *G_CUR_RET_TY;\n",
+  "long       G_ANON_SEQ;\n",
+  "\n",
+  "void ctrl_push(int is_switch) {\n",
+  "  if (G_NCTRL >= 64) die(\"control nesting too deep\");\n",
+  "  CtrlFrame *f = &G_CTRL[G_NCTRL++];\n",
+  "  memset(f, 0, sizeof(CtrlFrame));\n",
+  "  f->is_switch = is_switch;\n",
+  "  f->def_addr = -1;\n",
+  "}\n",
+  "\n",
+  "void ctrl_add_break(long off) {\n",
+  "  if (G_NCTRL <= 0) die(\"break outside loop/switch\");\n",
+  "  CtrlFrame *f = &G_CTRL[G_NCTRL - 1];\n",
+  "  if (f->nbreaks >= f->cbreaks) {\n",
+  "    f->cbreaks = f->cbreaks ? f->cbreaks * 2 : 16;\n",
+  "    f->breaks = (long *)xgrow(f->breaks, f->cbreaks * sizeof(long));\n",
+  "  }\n",
+  "  f->breaks[f->nbreaks++] = off;\n",
+  "}\n",
+  "\n",
+  "void ctrl_add_cont(long off) {\n",
+  "  int i = G_NCTRL - 1;\n",
+  "  while (i >= 0 && G_CTRL[i].is_switch) i--;\n",
+  "  if (i < 0) die(\"continue outside loop\");\n",
+  "  CtrlFrame *f = &G_CTRL[i];\n",
+  "  if (f->nconts >= f->cconts) {\n",
+  "    f->cconts = f->cconts ? f->cconts * 2 : 16;\n",
+  "    f->conts = (long *)xgrow(f->conts, f->cconts * sizeof(long));\n",
+  "  }\n",
+  "  f->conts[f->nconts++] = off;\n",
+  "}\n",
+  "\n",
+  "void ctrl_add_case(long val, long addr) {\n",
+  "  int i = G_NCTRL - 1;\n",
+  "  while (i >= 0 && !G_CTRL[i].is_switch) i--;\n",
+  "  if (i < 0) die(\"case outside switch\");\n",
+  "  CtrlFrame *f = &G_CTRL[i];\n",
+  "  if (f->ncases >= f->ccases) {\n",
+  "    f->ccases = f->ccases ? f->ccases * 2 : 32;\n",
+  "    f->cvals = (long *)xgrow(f->cvals, f->ccases * sizeof(long));\n",
+  "    f->caddrs = (long *)xgrow(f->caddrs, f->ccases * sizeof(long));\n",
+  "  }\n",
+  "  f->cvals[f->ncases] = val;\n",
+  "  f->caddrs[f->ncases] = addr;\n",
+  "  f->ncases++;\n",
+  "}\n",
+  "\n",
+  "void ctrl_set_default(long addr) {\n",
+  "  int i = G_NCTRL - 1;\n",
+  "  while (i >= 0 && !G_CTRL[i].is_switch) i--;\n",
+  "  if (i < 0) die(\"default outside switch\");\n",
+  "  G_CTRL[i].def_addr = addr;\n",
+  "}\n",
+  "\n",
+  "void ctrl_patch_breaks(long target) {\n",
+  "  CtrlFrame *f = &G_CTRL[G_NCTRL - 1];\n",
+  "  int i = 0;\n",
+  "  while (i < f->nbreaks) { patch_jmp_to(f->breaks[i], target); i++; }\n",
+  "}\n",
+  "\n",
+  "void ctrl_patch_conts(long target) {\n",
+  "  CtrlFrame *f = &G_CTRL[G_NCTRL - 1];\n",
+  "  int i = 0;\n",
+  "  while (i < f->nconts) { patch_jmp_to(f->conts[i], target); i++; }\n",
+  "}\n",
+  "\n",
+  "void ctrl_pop(void) {\n",
+  "  CtrlFrame *f = &G_CTRL[--G_NCTRL];\n",
+  "  if (f->breaks) free(f->breaks);\n",
+  "  if (f->conts) free(f->conts);\n",
+  "  if (f->cvals) free(f->cvals);\n",
+  "  if (f->caddrs) free(f->caddrs);\n",
+  "}\n",
+  "\n",
+  "GotoLabel *find_or_add_label(char *name) {\n",
+  "  int i = 0;\n",
+  "  while (i < G_NLABELS) {\n",
+  "    if (strcmp(G_LABELS[i].name, name) == 0) return &G_LABELS[i];\n",
+  "    i++;\n",
+  "  }\n",
+  "  if (G_NLABELS >= G_CLABELS) {\n",
+  "    G_CLABELS = G_CLABELS ? G_CLABELS * 2 : 32;\n",
+  "    G_LABELS = (GotoLabel *)xgrow(G_LABELS, G_CLABELS * sizeof(GotoLabel));\n",
+  "  }\n",
+  "  GotoLabel *l = &G_LABELS[G_NLABELS++];\n",
+  "  memset(l, 0, sizeof(GotoLabel));\n",
+  "  l->name = xstrdup(name);\n",
+  "  return l;\n",
+  "}\n",
+  "\n",
+  "void resolve_and_clear_labels(void) {\n",
+  "  int i = 0;\n",
+  "  while (i < G_NLABELS) {\n",
+  "    GotoLabel *l = &G_LABELS[i];\n",
+  "    if (!l->defined) die2(\"undefined label: \", l->name);\n",
+  "    int j = 0;\n",
+  "    while (j < l->npatches) { patch_jmp_to(l->patches[j], l->addr); j++; }\n",
+  "    if (l->patches) free(l->patches);\n",
+  "    free(l->name);\n",
+  "    i++;\n",
+  "  }\n",
+  "  G_NLABELS = 0;\n",
+  "}\n",
+  "\n",
+  "void parse_local_decl(void) {\n",
+  "  int sc = SC_NONE;\n",
+  "  Type *bty = parse_declspec(&sc);\n",
+  "  if (eat(59)) return;\n",
+  "  while (1) {\n",
+  "    char *nm = 0;\n",
+  "    Type *ty = parse_declarator(bty, &nm, 0);\n",
+  "    skip_attr();\n",
+  "    if (sc == SC_TYPEDEF) {\n",
+  "      if (nm) add_typedef(nm, ty);\n",
+  "    } else if (sc == SC_EXTERN || ty->kind == TY_FUNC) {\n",
+  "      if (nm) {\n",
+  "        long gid = find_global(nm);\n",
+  "        if (gid < 0) add_global(nm, ty, -1, ty->kind == TY_FUNC);\n",
+  "      }\n",
+  "    } else if (sc == SC_STATIC) {\n",
+  "      /* Static local variable: allocate in .data or .bss with unique internal Global */\n",
+  "      char sbuf[32];\n",
+  "      G_ANON_SEQ++;\n",
+  "      long sq = G_ANON_SEQ;\n",
+  "      int sn = 2;\n",
+  "      sbuf[0] = 36; sbuf[1] = 115; /* \"$s\" + decimal sequence */\n",
+  "      char dbuf[24]; int dn = 0;\n",
+  "      while (sq > 0) { dbuf[dn++] = (char)(48 + (sq % 10)); sq = sq / 10; }\n",
+  "      while (dn > 0) { dn--; sbuf[sn++] = dbuf[dn]; }\n",
+  "      sbuf[sn] = 0;\n",
+  "      long gid = add_global(sbuf, ty, G_CUR_TU, 0);\n",
+  "      if (eat(61)) {\n",
+  "        buf_align(&G_DATA, ty_align(ty));\n",
+  "        long doff = G_DATA.len;\n",
+  "        long sz = ty_size(ty);\n",
+  "        if (sz > 0) buf_zero(&G_DATA, sz);\n",
+  "        parse_global_init_into(doff, ty, 1);\n",
+  "        G_GLOBS[gid].is_bss = 0;\n",
+  "        G_GLOBS[gid].off = doff;\n",
+  "        G_GLOBS[gid].is_defined = 2;\n",
+  "      } else {\n",
+  "        G_GLOBS[gid].is_bss = 1;\n",
+  "        G_GLOBS[gid].off = alloc_bss(ty_size(ty), ty_align(ty));\n",
+  "        G_GLOBS[gid].is_defined = 2;\n",
+  "      }\n",
+  "      if (nm) add_local(nm, ty, 0, 1, gid);\n",
+  "    } else {\n",
+  "      int has_init = eat(61);\n",
+  "      if (has_init && ty->kind == TY_ARRAY && ty->arr_len < 0) {\n",
+  "        if ((ty->base->kind == TY_CHAR || ty->base->kind == TY_UCHAR) && tk() == TK_STR) {\n",
+  "          ty->arr_len = G_TOKS[G_TI].slen + 1;\n",
+  "        } else if (tk() == 123) {\n",
+  "          ty->arr_len = count_brace_elems();\n",
+  "        }\n",
+  "      }\n",
+  "      long sz = ty_size(ty);\n",
+  "      if (sz < 1) sz = 8;\n",
+  "      long off = alloc_stack(sz, ty_align(ty));\n",
+  "      if (nm) add_local(nm, ty, off, 0, -1);\n",
+  "      if (has_init) {\n",
+  "        if (ty->kind == TY_ARRAY || (ty_is_agg(ty) && tk() == 123)) {\n",
+  "          /* Zero entire local aggregate first */\n",
+  "          emit_lea_rbp(off);\n",
+  "          e3(0x48, 0x89, 0xC7); /* mov rdi, rax */\n",
+  "          e2(0x31, 0xC0);       /* xor eax, eax */\n",
+  "          emit_rcx_imm64((unsigned long)sz);\n",
+  "          e1(0xFC); e2(0xF3, 0xAA); /* cld; rep stosb */\n",
+  "        }\n",
+  "        parse_local_init_into(off, ty);\n",
+  "      }\n",
+  "    }\n",
+  "    if (nm) free(nm);\n",
+  "    if (!eat(44)) break;\n",
+  "  }\n",
+  "  expect(59);\n",
+  "}\n",
+  "\n",
+  "void parse_stmt(void) {\n",
+  "  skip_attr();\n",
+  "  if (eat(59)) return;\n",
+  "  if (tk() == 123) { parse_compound(1); return; }\n",
+  "\n",
+  "  /* Labeled statement: ident : stmt */\n",
+  "  if (tk() == TK_IDENT && tk_at(1) == 58) {\n",
+  "    GotoLabel *l = find_or_add_label(G_TOKS[G_TI].sval);\n",
+  "    l->defined = 1;\n",
+  "    l->addr = G_TEXT.len;\n",
+  "    next_tok(); expect(58);\n",
+  "    parse_stmt();\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (eat(KW_CASE)) {\n",
+  "    long cv = eval_const_int();\n",
+  "    expect(58);\n",
+  "    ctrl_add_case(cv, G_TEXT.len);\n",
+  "    parse_stmt();\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (eat(KW_DEFAULT)) {\n",
+  "    expect(58);\n",
+  "    ctrl_set_default(G_TEXT.len);\n",
+  "    parse_stmt();\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (eat(KW_IF)) {\n",
+  "    expect(40);\n",
+  "    int lv = 0;\n",
+  "    Type *ct = to_rval(parse_expr(&lv), &lv);\n",
+  "    expect(41);\n",
+  "    emit_test_truthy(ct);\n",
+  "    long jf = emit_jz();\n",
+  "    parse_stmt();\n",
+  "    if (eat(KW_ELSE)) {\n",
+  "      long jend = emit_jmp();\n",
+  "      patch_jmp(jf);\n",
+  "      parse_stmt();\n",
+  "      patch_jmp(jend);\n",
+  "    } else {\n",
+  "      patch_jmp(jf);\n",
+  "    }\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (eat(KW_WHILE)) {\n",
+  "    ctrl_push(0);\n",
+  "    long top = G_TEXT.len;\n",
+  "    expect(40);\n",
+  "    int lv = 0;\n",
+  "    Type *ct = to_rval(parse_expr(&lv), &lv);\n",
+  "    expect(41);\n",
+  "    emit_test_truthy(ct);\n",
+  "    long jexit = emit_jz();\n",
+  "    parse_stmt();\n",
+  "    long jback = emit_jmp();\n",
+  "    patch_jmp_to(jback, top);\n",
+  "    patch_jmp(jexit);\n",
+  "    ctrl_patch_conts(top);\n",
+  "    ctrl_patch_breaks(G_TEXT.len);\n",
+  "    ctrl_pop();\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (eat(KW_DO)) {\n",
+  "    ctrl_push(0);\n",
+  "    long top = G_TEXT.len;\n",
+  "    parse_stmt();\n",
+  "    long cond_pos = G_TEXT.len;\n",
+  "    ctrl_patch_conts(cond_pos);\n",
+  "    expect(KW_WHILE); expect(40);\n",
+  "    int lv = 0;\n",
+  "    Type *ct = to_rval(parse_expr(&lv), &lv);\n",
+  "    expect(41); expect(59);\n",
+  "    emit_test_truthy(ct);\n",
+  "    long jback = emit_jnz();\n",
+  "    patch_jmp_to(jback, top);\n",
+  "    ctrl_patch_breaks(G_TEXT.len);\n",
+  "    ctrl_pop();\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (eat(KW_FOR)) {\n",
+  "    push_scope();\n",
+  "    ctrl_push(0);\n",
+  "    expect(40);\n",
+  "    if (is_decl_start()) {\n",
+  "      parse_local_decl();\n",
+  "    } else {\n",
+  "      if (tk() != 59) { int lv = 0; (void)to_rval(parse_expr(&lv), &lv); }\n",
+  "      expect(59);\n",
+  "    }\n",
+  "    long cond_pos = G_TEXT.len;\n",
+  "    long jexit = -1;\n",
+  "    if (tk() != 59) {\n",
+  "      int lv = 0;\n",
+  "      Type *ct = to_rval(parse_expr(&lv), &lv);\n",
+  "      emit_test_truthy(ct);\n",
+  "      jexit = emit_jz();\n",
+  "    }\n",
+  "    expect(59);\n",
+  "    long jbody = emit_jmp();\n",
+  "    long inc_pos = G_TEXT.len;\n",
+  "    if (tk() != 41) {\n",
+  "      int lv = 0;\n",
+  "      (void)to_rval(parse_expr(&lv), &lv);\n",
+  "    }\n",
+  "    expect(41);\n",
+  "    long jcond = emit_jmp();\n",
+  "    patch_jmp_to(jcond, cond_pos);\n",
+  "    patch_jmp(jbody);\n",
+  "    parse_stmt();\n",
+  "    long jinc = emit_jmp();\n",
+  "    patch_jmp_to(jinc, inc_pos);\n",
+  "    if (jexit >= 0) patch_jmp(jexit);\n",
+  "    ctrl_patch_conts(inc_pos);\n",
+  "    ctrl_patch_breaks(G_TEXT.len);\n",
+  "    ctrl_pop();\n",
+  "    pop_scope();\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (eat(KW_SWITCH)) {\n",
+  "    expect(40);\n",
+  "    int lv = 0;\n",
+  "    (void)to_rval(parse_expr(&lv), &lv);\n",
+  "    expect(41);\n",
+  "    /* Save switch selector value in stack local slot so nested switches never clobber */\n",
+  "    long sel_off = alloc_stack(8, 8);\n",
+  "    emit_push_rax();\n",
+  "    emit_lea_rbp(sel_off);\n",
+  "    e3(0x48, 0x89, 0xC1); /* mov rcx, rax */\n",
+  "    emit_pop_rax();\n",
+  "    e3(0x48, 0x89, 0x01); /* mov [rcx], rax */\n",
+  "    ctrl_push(1);\n",
+  "    long jdisp = emit_jmp();\n",
+  "    parse_stmt();\n",
+  "    long jend = emit_jmp();\n",
+  "    patch_jmp(jdisp);\n",
+  "    /* Load selector value into rax */\n",
+  "    emit_lea_rbp(sel_off);\n",
+  "    e3(0x48, 0x8B, 0x00); /* mov rax, [rax] */\n",
+  "    CtrlFrame *f = &G_CTRL[G_NCTRL - 1];\n",
+  "    int i = 0;\n",
+  "    while (i < f->ncases) {\n",
+  "      emit_rcx_imm64((unsigned long)f->cvals[i]);\n",
+  "      e3(0x48, 0x39, 0xC8); /* cmp rax, rcx */\n",
+  "      e2(0x0F, 0x84); long jc = G_TEXT.len; eu32(0UL); /* je case_addr */\n",
+  "      patch_jmp_to(jc, f->caddrs[i]);\n",
+  "      i++;\n",
+  "    }\n",
+  "    if (f->def_addr >= 0) {\n",
+  "      long jd = emit_jmp();\n",
+  "      patch_jmp_to(jd, f->def_addr);\n",
+  "    }\n",
+  "    patch_jmp(jend);\n",
+  "    ctrl_patch_breaks(G_TEXT.len);\n",
+  "    ctrl_pop();\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (eat(KW_BREAK)) { expect(59); ctrl_add_break(emit_jmp()); return; }\n",
+  "  if (eat(KW_CONTINUE)) { expect(59); ctrl_add_cont(emit_jmp()); return; }\n",
+  "\n",
+  "  if (eat(KW_GOTO)) {\n",
+  "    Tok *lt = cur_tok();\n",
+  "    if (lt->kind != TK_IDENT) die(\"expected label after goto\");\n",
+  "    GotoLabel *l = find_or_add_label(lt->sval);\n",
+  "    next_tok(); expect(59);\n",
+  "    long j = emit_jmp();\n",
+  "    if (l->npatches >= l->cpatches) {\n",
+  "      l->cpatches = l->cpatches ? l->cpatches * 2 : 8;\n",
+  "      l->patches = (long *)xgrow(l->patches, l->cpatches * sizeof(long));\n",
+  "    }\n",
+  "    l->patches[l->npatches++] = j;\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (eat(KW_RETURN)) {\n",
+  "    if (tk() != 59) {\n",
+  "      int lv = 0;\n",
+  "      Type *rt = to_rval(parse_expr(&lv), &lv);\n",
+  "      if (ty_is_agg(rt) || (G_CUR_RET_TY && ty_is_agg(G_CUR_RET_TY))) {\n",
+  "        die(\"returning struct/union by value is not supported in Stage-1\");\n",
+  "      }\n",
+  "      if (G_CUR_RET_TY && G_CUR_RET_TY->kind != TY_VOID) emit_cast(rt, G_CUR_RET_TY);\n",
+  "    }\n",
+  "    expect(59);\n",
+  "    e3(0x48, 0x89, 0xEC); /* mov rsp, rbp */\n",
+  "    e1(0x5D);             /* pop rbp */\n",
+  "    e1(0xC3);             /* ret */\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (eat(KW_ASM)) {\n",
+  "    die(\"inline assembly is not supported in Stage-1\");\n",
+  "  }\n",
+  "\n",
+  "  /* Expression statement */\n",
+  "  int lv = 0;\n",
+  "  (void)to_rval(parse_expr(&lv), &lv);\n",
+  "  expect(59);\n",
+  "}\n",
+  "\n",
+  "void parse_compound(int push_new_scope) {\n",
+  "  expect(123);\n",
+  "  if (push_new_scope) push_scope();\n",
+  "  while (tk() != 125 && tk() != TK_EOF) {\n",
+  "    skip_attr();\n",
+  "    if (tk() == 125) break;\n",
+  "    if (is_decl_start()) parse_local_decl();\n",
+  "    else parse_stmt();\n",
+  "  }\n",
+  "  expect(125);\n",
+  "  if (push_new_scope) pop_scope();\n",
+  "}\n",
+  "\n",
+  "void parse_toplevel(void) {\n",
+  "  while (tk() != TK_EOF) {\n",
+  "    skip_attr();\n",
+  "    if (eat(59)) continue;\n",
+  "    int sc = SC_NONE;\n",
+  "    Type *bty = parse_declspec(&sc);\n",
+  "    if (eat(59)) continue;\n",
+  "\n",
+  "    int first = 1;\n",
+  "    while (1) {\n",
+  "      char *nm = 0;\n",
+  "      G_LAST_FN_PNAMES = 0;\n",
+  "      Type *ty = parse_declarator_ex(bty, &nm, 0, 1);\n",
+  "      skip_attr();\n",
+  "\n",
+  "      if (sc == SC_TYPEDEF) {\n",
+  "        if (nm) add_typedef(nm, ty);\n",
+  "        if (nm) free(nm);\n",
+  "        if (!eat(44)) { expect(59); break; }\n",
+  "        first = 0;\n",
+  "        continue;\n",
+  "      }\n",
+  "\n",
+  "      /* Function definition */\n",
+  "      if (first && ty->kind == TY_FUNC && tk() == 123) {\n",
+  "        if (!nm) die(\"unnamed function definition\");\n",
+  "        int tu = (sc == SC_STATIC) ? G_CUR_TU : -1;\n",
+  "        long gid = -1;\n",
+  "        /* Check existing declaration in same linkage */\n",
+  "        long i = G_NGLOBS - 1;\n",
+  "        while (i >= 0) {\n",
+  "          if (strcmp(G_GLOBS[i].name, nm) == 0 && (G_GLOBS[i].tu_id == tu || G_GLOBS[i].tu_id == G_CUR_TU)) {\n",
+  "            gid = i; break;\n",
+  "          }\n",
+  "          i--;\n",
+  "        }\n",
+  "        if (gid < 0) gid = add_global(nm, ty, tu, 1);\n",
+  "        else G_GLOBS[gid].ty = ty;\n",
+  "        G_GLOBS[gid].is_func = 1;\n",
+  "        G_GLOBS[gid].is_defined = 2;\n",
+  "        G_GLOBS[gid].off = G_TEXT.len;\n",
+  "\n",
+  "        /* Prologue */\n",
+  "        e1(0x55);             /* push rbp */\n",
+  "        e3(0x48, 0x89, 0xE5); /* mov rbp, rsp */\n",
+  "        e3(0x48, 0x81, 0xEC); long frame_patch = G_TEXT.len; eu32(0UL); /* sub rsp, frame */\n",
+  "\n",
+  "        G_CUR_RET_TY = ty->base ? ty->base : T_INT;\n",
+  "        G_CUR_FRAME = 0;\n",
+  "        G_MAX_FRAME = 0;\n",
+  "        G_NCTRL = 0;\n",
+  "        G_NLABELS = 0;\n",
+  "        G_ASSIGN_DEPTH = 0;\n",
+  "        memset(G_ASSIGN_SLOTS, 0, sizeof(G_ASSIGN_SLOTS));\n",
+  "        push_scope();\n",
+  "\n",
+  "        /* Bind parameters at [rbp + 16 + 8*k] */\n",
+  "        int k = 0;\n",
+  "        while (k < ty->nparams) {\n",
+  "          char *pn = G_LAST_FN_PNAMES ? G_LAST_FN_PNAMES[k] : 0;\n",
+  "          if (pn && pn[0]) add_local(pn, ty->params[k], 16 + (long)k * 8, 0, -1);\n",
+  "          k++;\n",
+  "        }\n",
+  "\n",
+  "        parse_compound(0);\n",
+  "        pop_scope();\n",
+  "        resolve_and_clear_labels();\n",
+  "\n",
+  "        /* Implicit epilogue */\n",
+  "        e3(0x48, 0x89, 0xEC);\n",
+  "        e1(0x5D);\n",
+  "        e1(0xC3);\n",
+  "\n",
+  "        long fsz = G_MAX_FRAME;\n",
+  "        long rem = fsz % 16;\n",
+  "        if (rem != 0) fsz = fsz + (16 - rem);\n",
+  "        patch_u32(&G_TEXT, frame_patch, (unsigned long)fsz);\n",
+  "\n",
+  "        free(nm);\n",
+  "        break;\n",
+  "      }\n",
+  "\n",
+  "      /* Global variable or function prototype */\n",
+  "      if (nm) {\n",
+  "        int tu = (sc == SC_STATIC) ? G_CUR_TU : -1;\n",
+  "        long gid = -1;\n",
+  "        long i = G_NGLOBS - 1;\n",
+  "        while (i >= 0) {\n",
+  "          if (strcmp(G_GLOBS[i].name, nm) == 0 && (G_GLOBS[i].tu_id == tu || (tu == -1 && G_GLOBS[i].tu_id == G_CUR_TU))) {\n",
+  "            gid = i; break;\n",
+  "          }\n",
+  "          i--;\n",
+  "        }\n",
+  "        if (gid < 0) gid = add_global(nm, ty, tu, ty->kind == TY_FUNC);\n",
+  "        else {\n",
+  "          /* Preserve static TU linkage if previously declared static, update type if more complete */\n",
+  "          if (ty->kind == TY_ARRAY && ty->arr_len >= 0) G_GLOBS[gid].ty = ty;\n",
+  "          else if (ty->kind == TY_FUNC && ty->has_proto) G_GLOBS[gid].ty = ty;\n",
+  "          else if (!G_GLOBS[gid].is_defined) G_GLOBS[gid].ty = ty;\n",
+  "        }\n",
+  "        if (ty->kind != TY_FUNC) {\n",
+  "          if (eat(61)) {\n",
+  "            buf_align(&G_DATA, ty_align(ty));\n",
+  "            long doff = G_DATA.len;\n",
+  "            long sz = ty_size(ty);\n",
+  "            if (sz > 0) buf_zero(&G_DATA, sz);\n",
+  "            parse_global_init_into(doff, ty, 1);\n",
+  "            G_GLOBS[gid].ty = ty;\n",
+  "            G_GLOBS[gid].is_bss = 0;\n",
+  "            G_GLOBS[gid].off = doff;\n",
+  "            G_GLOBS[gid].is_defined = 2;\n",
+  "          } else if (sc != SC_EXTERN) {\n",
+  "            if (G_GLOBS[gid].is_defined == 0) {\n",
+  "              long sz = ty_size(ty);\n",
+  "              if (sz < 1) sz = 8;\n",
+  "              G_GLOBS[gid].is_bss = 1;\n",
+  "              G_GLOBS[gid].off = alloc_bss(sz, ty_align(ty));\n",
+  "              G_GLOBS[gid].is_defined = 1;\n",
+  "            }\n",
+  "          }\n",
+  "        }\n",
+  "        free(nm);\n",
+  "      }\n",
+  "      if (!eat(44)) { expect(59); break; }\n",
+  "      first = 0;\n",
+  "    }\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* ---- CLI Driver ---------------------------------------------------------- */\n",
+  "\n",
+  "void add_incdir(char *d) {\n",
+  "  G_INCDIRS = (char **)xgrow(G_INCDIRS, (G_NINCDIRS + 1) * sizeof(char *));\n",
+  "  G_INCDIRS[G_NINCDIRS++] = xstrdup(d);\n",
+  "}\n",
+  "\n",
+  "void add_cli_define(char *spec) {\n",
+  "  long i = 0;\n",
+  "  while (spec[i] && spec[i] != 61) i++;\n",
+  "  char *nm = xstrndup(spec, i);\n",
+  "  if (spec[i] == 61) def_obj_macro(nm, spec + i + 1);\n",
+  "  else def_obj_macro(nm, \"1\");\n",
+  "  free(nm);\n",
+  "}\n",
+  "\n",
+  "void init_predefs(void) {\n",
+  "  def_obj_macro(\"__STDC__\", \"1\");\n",
+  "  def_obj_macro(\"__STDC_VERSION__\", \"199901L\");\n",
+  "  def_obj_macro(\"__x86_64__\", \"1\");\n",
+  "  def_obj_macro(\"__x86_64\", \"1\");\n",
+  "  def_obj_macro(\"__amd64__\", \"1\");\n",
+  "  def_obj_macro(\"__LP64__\", \"1\");\n",
+  "  def_obj_macro(\"__linux__\", \"1\");\n",
+  "  def_obj_macro(\"__unix__\", \"1\");\n",
+  "  def_obj_macro(\"__ELF__\", \"1\");\n",
+  "  def_obj_macro(\"__SHIMU_STAGE1__\", \"1\");\n",
   "}\n",
   "\n",
   "int main(int argc, char **argv) {\n",
-  "  s1_init_arenas();\n",
-  "  V_NIL   = v_new(T_NIL);\n",
-  "  V_TRUE  = v_new(T_BOOL); G_VALS[V_TRUE].iv = 1;\n",
-  "  V_FALSE = v_new(T_BOOL); G_VALS[V_FALSE].iv = 0;\n",
-  "  G_ARGS_ID = v_list_cap(8);\n",
+  "  char *out_path = \"a.out\";\n",
+  "  char **srcs = (char **)xalloc(64 * sizeof(char *));\n",
+  "  int nsrcs = 0;\n",
+  "  char **cli_defs = (char **)xalloc(128 * sizeof(char *));\n",
+  "  int ncli_defs = 0;\n",
   "\n",
-  "  long mode = 0; /* 0=stdin, 1=eval, 2=file */\n",
-  "  long print_res = 0;\n",
-  "  long check_only = 0;\n",
-  "  char *code = 0;\n",
-  "  char *fpath = 0;\n",
-  "\n",
-  "  long i = 1;\n",
+  "  int i = 1;\n",
   "  while (i < argc) {\n",
   "    char *a = argv[i];\n",
-  "    if (strcmp(a, \"--json\") == 0) { G_JSON = 1; i = i + 1; }\n",
-  "    else if (strcmp(a, \"--check\") == 0) { check_only = 1; i = i + 1; }\n",
-  "    else if (strcmp(a, \"--version\") == 0) { s1_out_cstr(\"shimu 0.2.1 (runtime: stage1-elf64)\\n\"); return 0; }\n",
-  "    else if (strcmp(a, \"-e\") == 0 && i + 1 < argc) { mode = 1; code = argv[i + 1]; i = i + 2; }\n",
-  "    else if (strcmp(a, \"-p\") == 0 && i + 1 < argc) { mode = 1; print_res = 1; code = argv[i + 1]; i = i + 2; }\n",
-  "    else if (strcmp(a, \"--allow\") == 0 && i + 1 < argc) { parse_cap_csv(argv[i + 1], 1); i = i + 2; }\n",
-  "    else if (strcmp(a, \"--deny\") == 0 && i + 1 < argc) { parse_cap_csv(argv[i + 1], 0); i = i + 2; }\n",
-  "    else if (strcmp(a, \"--\") == 0) {\n",
-  "      i = i + 1;\n",
-  "      if (mode == 0 && i < argc) { mode = 2; fpath = argv[i]; i = i + 1; }\n",
-  "      while (i < argc) { v_list_push(G_ARGS_ID, v_str(argv[i])); i = i + 1; }\n",
-  "      break;\n",
-  "    } else if (mode == 0 && a[0] != '-') {\n",
-  "      mode = 2; fpath = a; i = i + 1;\n",
-  "      while (i < argc) { v_list_push(G_ARGS_ID, v_str(argv[i])); i = i + 1; }\n",
-  "      break;\n",
+  "    if (strcmp(a, \"-o\") == 0 && i + 1 < argc) {\n",
+  "      out_path = argv[++i];\n",
+  "    } else if (strncmp(a, \"-o\", 2) == 0 && a[2]) {\n",
+  "      out_path = a + 2;\n",
+  "    } else if (strcmp(a, \"-I\") == 0 && i + 1 < argc) {\n",
+  "      add_incdir(argv[++i]);\n",
+  "    } else if (strncmp(a, \"-I\", 2) == 0 && a[2]) {\n",
+  "      add_incdir(a + 2);\n",
+  "    } else if (strcmp(a, \"-D\") == 0 && i + 1 < argc) {\n",
+  "      if (ncli_defs >= 128) die(\"too many -D definitions (max 128)\");\n",
+  "      cli_defs[ncli_defs++] = argv[++i];\n",
+  "    } else if (strncmp(a, \"-D\", 2) == 0 && a[2]) {\n",
+  "      if (ncli_defs >= 128) die(\"too many -D definitions (max 128)\");\n",
+  "      cli_defs[ncli_defs++] = a + 2;\n",
+  "    } else if (a[0] == 45) {\n",
+  "      /* Ignore -O*, -W*, -g, -std=*, -nostdinc, -static, etc. */\n",
   "    } else {\n",
-  "      while (i < argc) { v_list_push(G_ARGS_ID, v_str(argv[i])); i = i + 1; }\n",
-  "      break;\n",
+  "      if (nsrcs >= 64) die(\"too many input source files (max 64)\");\n",
+  "      srcs[nsrcs++] = a;\n",
   "    }\n",
+  "    i++;\n",
   "  }\n",
   "\n",
-  "  long root = env_new(-1);\n",
-  "  reg_b(root, \"+\", 1); reg_b(root, \"-\", 2); reg_b(root, \"*\", 3); reg_b(root, \"/\", 4); reg_b(root, \"%\", 5);\n",
-  "  reg_b(root, \"=\", 6); reg_b(root, \"!=\", 7); reg_b(root, \"<\", 8); reg_b(root, \"<=\", 9); reg_b(root, \">\", 10); reg_b(root, \">=\", 11); reg_b(root, \"not\", 12);\n",
-  "  reg_b(root, \"str\", 13); reg_b(root, \"println\", 14); reg_b(root, \"print\", 15);\n",
-  "  reg_b(root, \"list\", 16); reg_b(root, \"len\", 17); reg_b(root, \"nth\", 18); reg_b(root, \"first\", 19); reg_b(root, \"rest\", 20);\n",
-  "  reg_b(root, \"push\", 21); reg_b(root, \"range\", 22); reg_b(root, \"list/map\", 23); reg_b(root, \"list/filter\", 24); reg_b(root, \"list/reduce\", 25); reg_b(root, \"list/sum\", 26);\n",
-  "  reg_b(root, \"map\", 27); reg_b(root, \"get\", 28); reg_b(root, \"assoc\", 29);\n",
-  "  reg_b(root, \"json/encode\", 30); reg_b(root, \"hash/sha256\", 31); reg_b(root, \"hex/encode\", 32);\n",
-  "  reg_b(root, \"fs/read\", 33); reg_b(root, \"fs/write\", 34);\n",
-  "  reg_b(root, \"sys/runtime\", 35); reg_b(root, \"sys/args\", 36);\n",
-  "  reg_b(root, \"assert\", 37); reg_b(root, \"error\", 38);\n",
-  "  reg_b(root, \"str/len\", 39); reg_b(root, \"str/join\", 40);\n",
-  "  reg_b(root, \"bit/and\", 41); reg_b(root, \"bit/or\", 42); reg_b(root, \"bit/xor\", 43); reg_b(root, \"bit/shl\", 44); reg_b(root, \"bit/shr\", 45);\n",
-  "  reg_b(root, \"sys/exit\", 46);\n",
-  "\n",
-  "  char *src = 0;\n",
-  "  long slen = 0;\n",
-  "  if (mode == 1) { src = code; slen = strlen(code); }\n",
-  "  else if (mode == 2) {\n",
-  "    int fd = open(fpath, 0, 0);\n",
-  "    if (fd < 0) { s1_err2(\"cannot open script: \", fpath); }\n",
-  "    else {\n",
-  "      src = (char *)malloc(262144);\n",
-  "      while (slen < 262140) { long r = read(fd, src + slen, 262140 - slen); if (r <= 0) break; slen = slen + r; }\n",
-  "      close(fd);\n",
-  "    }\n",
-  "  } else {\n",
-  "    src = (char *)malloc(262144);\n",
-  "    while (slen < 262140) { long r = read(0, src + slen, 262140 - slen); if (r <= 0) break; slen = slen + r; }\n",
-  "  }\n",
-  "\n",
-  "  long forms = G_ERR ? V_NIL : parse_prog(src, slen);\n",
-  "  long res = V_NIL;\n",
-  "  if (!G_ERR && !check_only) {\n",
-  "    long uenv = env_new(root);\n",
-  "    long fn = G_VALS[forms].l_len;\n",
-  "    long fi = 0;\n",
-  "    while (fi < fn) {\n",
-  "      res = eval_node(G_ITEMS[G_VALS[forms].l_off + fi], uenv);\n",
-  "      if (G_ERR) break;\n",
-  "      fi = fi + 1;\n",
-  "    }\n",
-  "  }\n",
-  "\n",
-  "  char *ob = (char *)malloc(131072);\n",
-  "  long ol = 0;\n",
-  "  if (G_ERR) {\n",
-  "    if (G_JSON) {\n",
-  "      sb_put_cstr(ob, &ol, 131072, \"{\\\"ok\\\":false,\\\"runtime\\\":\\\"stage1-elf64\\\",\\\"error\\\":\");\n",
-  "      sb_put_esc(ob, &ol, 131072, G_EMSG, strlen(G_EMSG));\n",
-  "      sb_put_cstr(ob, &ol, 131072, \"}\\n\");\n",
-  "      s1_write_all(1, ob, ol);\n",
-  "    } else {\n",
-  "      sb_put_cstr(ob, &ol, 131072, \"shimu error: \");\n",
-  "      sb_put_cstr(ob, &ol, 131072, G_EMSG);\n",
-  "      sb_put(ob, &ol, 131072, 10);\n",
-  "      s1_write_all(2, ob, ol);\n",
-  "    }\n",
+  "  if (nsrcs == 0) {\n",
+  "    s1_eputs(\"usage: stage1 [-I dir] [-D NAME[=VAL]] [-o out] file1.c ...\\n\");\n",
   "    return 1;\n",
   "  }\n",
-  "  if (check_only) {\n",
-  "    if (G_JSON) {\n",
-  "      sb_put_cstr(ob, &ol, 131072, \"{\\\"ok\\\":true,\\\"runtime\\\":\\\"stage1-elf64\\\",\\\"value\\\":{\\\"ok\\\":true,\\\"forms\\\":\");\n",
-  "      sb_put_i64(ob, &ol, 131072, G_VALS[forms].l_len);\n",
-  "      sb_put_cstr(ob, &ol, 131072, \"}}\\n\");\n",
-  "    } else {\n",
-  "      sb_put_cstr(ob, &ol, 131072, \"shimu check OK (\");\n",
-  "      sb_put_i64(ob, &ol, 131072, G_VALS[forms].l_len);\n",
-  "      sb_put_cstr(ob, &ol, 131072, \" forms)\\n\");\n",
-  "    }\n",
-  "    s1_write_all(1, ob, ol);\n",
-  "    return 0;\n",
+  "\n",
+  "  init_types();\n",
+  "\n",
+  "  /* Compile each translation unit in isolation (macros & TU-static scopes reset per TU) */\n",
+  "  int si = 0;\n",
+  "  while (si < nsrcs) {\n",
+  "    G_CUR_TU = si;\n",
+  "    G_NMACS = 0;\n",
+  "    G_PP_DEPTH = 0;\n",
+  "    init_predefs();\n",
+  "    int di = 0;\n",
+  "    while (di < ncli_defs) { add_cli_define(cli_defs[di]); di++; }\n",
+  "    tu_reset_scopes();\n",
+  "\n",
+  "    Buf pp; pp.d = 0; pp.len = 0; pp.cap = 0;\n",
+  "    pp_file(srcs[si], &pp);\n",
+  "    lex_all((char *)pp.d, pp.len);\n",
+  "    free(pp.d);\n",
+  "\n",
+  "    parse_toplevel();\n",
+  "    si++;\n",
   "  }\n",
-  "  if (G_JSON) {\n",
-  "    sb_put_cstr(ob, &ol, 131072, \"{\\\"ok\\\":true,\\\"runtime\\\":\\\"stage1-elf64\\\",\\\"value\\\":\");\n",
-  "    fmt_val(res, 1, 1, ob, &ol, 131072);\n",
-  "    if (G_OUTLEN > 0) {\n",
-  "      sb_put_cstr(ob, &ol, 131072, \",\\\"stdout\\\":\");\n",
-  "      sb_put_esc(ob, &ol, 131072, G_OUTBUF, G_OUTLEN);\n",
-  "    }\n",
-  "    sb_put_cstr(ob, &ol, 131072, \"}\\n\");\n",
-  "    s1_write_all(1, ob, ol);\n",
-  "  } else if (print_res) {\n",
-  "    fmt_val(res, 1, 0, ob, &ol, 131072);\n",
-  "    sb_put(ob, &ol, 131072, 10);\n",
-  "    s1_write_all(1, ob, ol);\n",
-  "  }\n",
+  "\n",
+  "  long entry_off = G_TEXT.len;\n",
+  "  emit_runtime_stubs();\n",
+  "  write_elf64(out_path, entry_off);\n",
   "  return 0;\n",
   "}\n",
   NULL
 };
 #else
 static const char *const SHIMU_STAGE1_C0_LINES[] = { NULL };
+#endif
+
+#if !defined(__wasm__)
+static const char *const SHIMU_STAGE1_LIBC_LINES[] = {
+  "/* ============================================================================\n",
+  " * base/cc/stage1/s1_libc.c — Freestanding Linux x86_64 Bootstrap C Runtime\n",
+  " *\n",
+  " * 100% clean-room minimal C89/POSIX libc over raw Linux x86_64 syscalls\n",
+  " * (_s1_syscall), providing the exact runtime needed by Stage-1 compiled\n",
+  " * bootstrap tools (such as upstream TinyCC) with zero host /usr/include or\n",
+  " * glibc/musl installed.\n",
+  " * ============================================================================ */\n",
+  "\n",
+  "#include <stddef.h>\n",
+  "#include <stdarg.h>\n",
+  "#include <stdint.h>\n",
+  "#include <limits.h>\n",
+  "#include <errno.h>\n",
+  "#include <fcntl.h>\n",
+  "#include <unistd.h>\n",
+  "#include <stdio.h>\n",
+  "#include <stdlib.h>\n",
+  "#include <string.h>\n",
+  "#include <ctype.h>\n",
+  "#include <time.h>\n",
+  "#include <sys/time.h>\n",
+  "#include <sys/stat.h>\n",
+  "#include <sys/mman.h>\n",
+  "#include <math.h>\n",
+  "#include <setjmp.h>\n",
+  "#include <assert.h>\n",
+  "#include <glob.h>\n",
+  "#include <dlfcn.h>\n",
+  "#include <signal.h>\n",
+  "\n",
+  "extern long _s1_syscall(long n, long a1, long a2, long a3, long a4, long a5, long a6);\n",
+  "\n",
+  "void longjmp(jmp_buf env, int val) { _s1_longjmp(env, val); }\n",
+  "\n",
+  "char **environ = 0;\n",
+  "static int _s1_errno_val = 0;\n",
+  "\n",
+  "int *__s1_errno_loc(void) { return &_s1_errno_val; }\n",
+  "\n",
+  "static long _s1_ret(long r) {\n",
+  "  if (r < 0 && r >= -4095) {\n",
+  "    _s1_errno_val = (int)(-r);\n",
+  "    return -1;\n",
+  "  }\n",
+  "  return r;\n",
+  "}\n",
+  "\n",
+  "/* ---- Linux x86_64 Raw Syscall Wrappers ----------------------------------- */\n",
+  "\n",
+  "ssize_t read(int fd, void *buf, size_t count) {\n",
+  "  return (ssize_t)_s1_ret(_s1_syscall(0, fd, (long)buf, (long)count, 0, 0, 0));\n",
+  "}\n",
+  "\n",
+  "ssize_t write(int fd, const void *buf, size_t count) {\n",
+  "  return (ssize_t)_s1_ret(_s1_syscall(1, fd, (long)buf, (long)count, 0, 0, 0));\n",
+  "}\n",
+  "\n",
+  "int open(const char *pathname, int flags, ...) {\n",
+  "  mode_t mode = 0;\n",
+  "  if (flags & O_CREAT) {\n",
+  "    va_list ap;\n",
+  "    va_start(ap, flags);\n",
+  "    mode = (mode_t)va_arg(ap, int);\n",
+  "    va_end(ap);\n",
+  "  }\n",
+  "  return (int)_s1_ret(_s1_syscall(2, (long)pathname, flags, (long)mode, 0, 0, 0));\n",
+  "}\n",
+  "\n",
+  "int close(int fd) {\n",
+  "  return (int)_s1_ret(_s1_syscall(3, fd, 0, 0, 0, 0, 0));\n",
+  "}\n",
+  "\n",
+  "int stat(const char *path, struct stat *st) {\n",
+  "  return (int)_s1_ret(_s1_syscall(4, (long)path, (long)st, 0, 0, 0, 0));\n",
+  "}\n",
+  "\n",
+  "int fstat(int fd, struct stat *st) {\n",
+  "  return (int)_s1_ret(_s1_syscall(5, fd, (long)st, 0, 0, 0, 0));\n",
+  "}\n",
+  "\n",
+  "int lstat(const char *path, struct stat *st) {\n",
+  "  return (int)_s1_ret(_s1_syscall(6, (long)path, (long)st, 0, 0, 0, 0));\n",
+  "}\n",
+  "\n",
+  "off_t lseek(int fd, off_t offset, int whence) {\n",
+  "  return (off_t)_s1_ret(_s1_syscall(8, fd, offset, whence, 0, 0, 0));\n",
+  "}\n",
+  "\n",
+  "void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset) {\n",
+  "  long r = _s1_syscall(9, (long)addr, (long)length, prot, flags, fd, offset);\n",
+  "  if (r < 0 && r >= -4095) { _s1_errno_val = (int)(-r); return MAP_FAILED; }\n",
+  "  return (void *)r;\n",
+  "}\n",
+  "\n",
+  "int mprotect(void *addr, size_t len, int prot) {\n",
+  "  return (int)_s1_ret(_s1_syscall(10, (long)addr, (long)len, prot, 0, 0, 0));\n",
+  "}\n",
+  "\n",
+  "int munmap(void *addr, size_t length) {\n",
+  "  return (int)_s1_ret(_s1_syscall(11, (long)addr, (long)length, 0, 0, 0, 0));\n",
+  "}\n",
+  "\n",
+  "int access(const char *pathname, int mode) {\n",
+  "  return (int)_s1_ret(_s1_syscall(21, (long)pathname, mode, 0, 0, 0, 0));\n",
+  "}\n",
+  "\n",
+  "pid_t getpid(void) { return (pid_t)_s1_syscall(39, 0, 0, 0, 0, 0, 0); }\n",
+  "\n",
+  "pid_t fork(void) { return (pid_t)_s1_ret(_s1_syscall(57, 0, 0, 0, 0, 0, 0)); }\n",
+  "\n",
+  "int execve(const char *path, char *const argv[], char *const envp[]) {\n",
+  "  return (int)_s1_ret(_s1_syscall(59, (long)path, (long)argv, (long)envp, 0, 0, 0));\n",
+  "}\n",
+  "\n",
+  "void _exit(int status) {\n",
+  "  _s1_syscall(231, status, 0, 0, 0, 0, 0);\n",
+  "  _s1_syscall(60, status, 0, 0, 0, 0, 0);\n",
+  "}\n",
+  "\n",
+  "char *getcwd(char *buf, size_t size) {\n",
+  "  if (!buf) {\n",
+  "    if (size == 0) size = 4096;\n",
+  "    buf = (char *)malloc(size);\n",
+  "    if (!buf) return NULL;\n",
+  "  }\n",
+  "  long r = _s1_syscall(79, (long)buf, (long)size, 0, 0, 0, 0);\n",
+  "  if (r < 0 && r >= -4095) { _s1_errno_val = (int)(-r); return NULL; }\n",
+  "  return buf;\n",
+  "}\n",
+  "\n",
+  "int chdir(const char *path) {\n",
+  "  return (int)_s1_ret(_s1_syscall(80, (long)path, 0, 0, 0, 0, 0));\n",
+  "}\n",
+  "\n",
+  "int rename(const char *oldp, const char *newp) {\n",
+  "  return (int)_s1_ret(_s1_syscall(82, (long)oldp, (long)newp, 0, 0, 0, 0));\n",
+  "}\n",
+  "\n",
+  "int mkdir(const char *path, mode_t mode) {\n",
+  "  return (int)_s1_ret(_s1_syscall(83, (long)path, (long)mode, 0, 0, 0, 0));\n",
+  "}\n",
+  "\n",
+  "int unlink(const char *pathname) {\n",
+  "  return (int)_s1_ret(_s1_syscall(87, (long)pathname, 0, 0, 0, 0, 0));\n",
+  "}\n",
+  "\n",
+  "int remove(const char *path) {\n",
+  "  int r = unlink(path);\n",
+  "  if (r < 0 && _s1_errno_val == EISDIR) {\n",
+  "    r = (int)_s1_ret(_s1_syscall(84, (long)path, 0, 0, 0, 0, 0));\n",
+  "  }\n",
+  "  return r;\n",
+  "}\n",
+  "\n",
+  "int chmod(const char *path, mode_t mode) {\n",
+  "  return (int)_s1_ret(_s1_syscall(90, (long)path, (long)mode, 0, 0, 0, 0));\n",
+  "}\n",
+  "\n",
+  "int gettimeofday(struct timeval *tv, struct timezone *tz) {\n",
+  "  return (int)_s1_ret(_s1_syscall(96, (long)tv, (long)tz, 0, 0, 0, 0));\n",
+  "}\n",
+  "\n",
+  "int isatty(int fd) {\n",
+  "  char ws[16];\n",
+  "  long r = _s1_syscall(16, fd, 0x5413, (long)ws, 0, 0, 0);\n",
+  "  return (r >= 0) ? 1 : 0;\n",
+  "}\n",
+  "\n",
+  "long sysconf(int name) {\n",
+  "  if (name == _SC_PAGESIZE) return 4096;\n",
+  "  return -1;\n",
+  "}\n",
+  "\n",
+  "/* ---- Memory & String Functions ------------------------------------------- */\n",
+  "\n",
+  "void *memcpy(void *dst, const void *src, size_t n) {\n",
+  "  unsigned char *d = (unsigned char *)dst;\n",
+  "  const unsigned char *s = (const unsigned char *)src;\n",
+  "  size_t i = 0;\n",
+  "  while (i < n) { d[i] = s[i]; i++; }\n",
+  "  return dst;\n",
+  "}\n",
+  "\n",
+  "void *memmove(void *dst, const void *src, size_t n) {\n",
+  "  unsigned char *d = (unsigned char *)dst;\n",
+  "  const unsigned char *s = (const unsigned char *)src;\n",
+  "  if (d < s) {\n",
+  "    size_t i = 0;\n",
+  "    while (i < n) { d[i] = s[i]; i++; }\n",
+  "  } else if (d > s) {\n",
+  "    size_t i = n;\n",
+  "    while (i > 0) { i--; d[i] = s[i]; }\n",
+  "  }\n",
+  "  return dst;\n",
+  "}\n",
+  "\n",
+  "void *memset(void *s, int c, size_t n) {\n",
+  "  unsigned char *p = (unsigned char *)s;\n",
+  "  unsigned char v = (unsigned char)c;\n",
+  "  size_t i = 0;\n",
+  "  while (i < n) { p[i] = v; i++; }\n",
+  "  return s;\n",
+  "}\n",
+  "\n",
+  "int memcmp(const void *a, const void *b, size_t n) {\n",
+  "  const unsigned char *p = (const unsigned char *)a;\n",
+  "  const unsigned char *q = (const unsigned char *)b;\n",
+  "  size_t i = 0;\n",
+  "  while (i < n) {\n",
+  "    if (p[i] != q[i]) return (int)p[i] - (int)q[i];\n",
+  "    i++;\n",
+  "  }\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "void *memchr(const void *s, int c, size_t n) {\n",
+  "  const unsigned char *p = (const unsigned char *)s;\n",
+  "  unsigned char v = (unsigned char)c;\n",
+  "  size_t i = 0;\n",
+  "  while (i < n) {\n",
+  "    if (p[i] == v) return (void *)(p + i);\n",
+  "    i++;\n",
+  "  }\n",
+  "  return NULL;\n",
+  "}\n",
+  "\n",
+  "size_t strlen(const char *s) {\n",
+  "  size_t n = 0;\n",
+  "  while (s[n]) n++;\n",
+  "  return n;\n",
+  "}\n",
+  "\n",
+  "size_t strnlen(const char *s, size_t maxlen) {\n",
+  "  size_t n = 0;\n",
+  "  while (n < maxlen && s[n]) n++;\n",
+  "  return n;\n",
+  "}\n",
+  "\n",
+  "int strcmp(const char *a, const char *b) {\n",
+  "  while (*a && *a == *b) { a++; b++; }\n",
+  "  return (int)(unsigned char)*a - (int)(unsigned char)*b;\n",
+  "}\n",
+  "\n",
+  "int strncmp(const char *a, const char *b, size_t n) {\n",
+  "  while (n > 0 && *a && *a == *b) { a++; b++; n--; }\n",
+  "  if (n == 0) return 0;\n",
+  "  return (int)(unsigned char)*a - (int)(unsigned char)*b;\n",
+  "}\n",
+  "\n",
+  "int tolower(int c) { return (c >= 'A' && c <= 'Z') ? (c + 32) : c; }\n",
+  "int toupper(int c) { return (c >= 'a' && c <= 'z') ? (c - 32) : c; }\n",
+  "int isalpha(int c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }\n",
+  "int isdigit(int c) { return (c >= '0' && c <= '9'); }\n",
+  "int isalnum(int c) { return isalpha(c) || isdigit(c); }\n",
+  "int isxdigit(int c) { return isdigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }\n",
+  "int isspace(int c) { return c == ' ' || c == '\\t' || c == '\\n' || c == '\\r' || c == '\\f' || c == '\\v'; }\n",
+  "int isupper(int c) { return (c >= 'A' && c <= 'Z'); }\n",
+  "int islower(int c) { return (c >= 'a' && c <= 'z'); }\n",
+  "int isprint(int c) { return (c >= 32 && c <= 126); }\n",
+  "\n",
+  "int strcasecmp(const char *a, const char *b) {\n",
+  "  while (*a && tolower((unsigned char)*a) == tolower((unsigned char)*b)) { a++; b++; }\n",
+  "  return tolower((unsigned char)*a) - tolower((unsigned char)*b);\n",
+  "}\n",
+  "\n",
+  "int strncasecmp(const char *a, const char *b, size_t n) {\n",
+  "  while (n > 0 && *a && tolower((unsigned char)*a) == tolower((unsigned char)*b)) { a++; b++; n--; }\n",
+  "  if (n == 0) return 0;\n",
+  "  return tolower((unsigned char)*a) - tolower((unsigned char)*b);\n",
+  "}\n",
+  "\n",
+  "char *strcpy(char *dst, const char *src) {\n",
+  "  char *r = dst;\n",
+  "  while ((*dst++ = *src++) != 0) {}\n",
+  "  return r;\n",
+  "}\n",
+  "\n",
+  "char *strncpy(char *dst, const char *src, size_t n) {\n",
+  "  size_t i = 0;\n",
+  "  while (i < n && src[i]) { dst[i] = src[i]; i++; }\n",
+  "  while (i < n) { dst[i] = 0; i++; }\n",
+  "  return dst;\n",
+  "}\n",
+  "\n",
+  "char *strcat(char *dst, const char *src) {\n",
+  "  char *p = dst + strlen(dst);\n",
+  "  strcpy(p, src);\n",
+  "  return dst;\n",
+  "}\n",
+  "\n",
+  "char *strncat(char *dst, const char *src, size_t n) {\n",
+  "  char *p = dst + strlen(dst);\n",
+  "  size_t i = 0;\n",
+  "  while (i < n && src[i]) { p[i] = src[i]; i++; }\n",
+  "  p[i] = 0;\n",
+  "  return dst;\n",
+  "}\n",
+  "\n",
+  "char *strchr(const char *s, int c) {\n",
+  "  char ch = (char)c;\n",
+  "  while (*s) {\n",
+  "    if (*s == ch) return (char *)s;\n",
+  "    s++;\n",
+  "  }\n",
+  "  return ch == 0 ? (char *)s : NULL;\n",
+  "}\n",
+  "\n",
+  "char *strrchr(const char *s, int c) {\n",
+  "  char ch = (char)c;\n",
+  "  const char *last = NULL;\n",
+  "  while (*s) {\n",
+  "    if (*s == ch) last = s;\n",
+  "    s++;\n",
+  "  }\n",
+  "  return ch == 0 ? (char *)s : (char *)last;\n",
+  "}\n",
+  "\n",
+  "char *strpbrk(const char *s, const char *accept) {\n",
+  "  while (*s) {\n",
+  "    if (strchr(accept, (unsigned char)*s)) return (char *)s;\n",
+  "    s++;\n",
+  "  }\n",
+  "  return NULL;\n",
+  "}\n",
+  "\n",
+  "char *strstr(const char *h, const char *n) {\n",
+  "  size_t nl = strlen(n);\n",
+  "  if (nl == 0) return (char *)h;\n",
+  "  while (*h) {\n",
+  "    if (*h == *n && strncmp(h, n, nl) == 0) return (char *)h;\n",
+  "    h++;\n",
+  "  }\n",
+  "  return NULL;\n",
+  "}\n",
+  "\n",
+  "char *strdup(const char *s) {\n",
+  "  size_t n = strlen(s) + 1;\n",
+  "  char *p = (char *)malloc(n);\n",
+  "  if (p) memcpy(p, s, n);\n",
+  "  return p;\n",
+  "}\n",
+  "\n",
+  "char *strerror(int errnum) {\n",
+  "  if (errnum == 0) return \"Success\";\n",
+  "  if (errnum == ENOENT) return \"No such file or directory\";\n",
+  "  if (errnum == EACCES) return \"Permission denied\";\n",
+  "  if (errnum == ENOMEM) return \"Out of memory\";\n",
+  "  if (errnum == EEXIST) return \"File exists\";\n",
+  "  if (errnum == EISDIR) return \"Is a directory\";\n",
+  "  if (errnum == EINVAL) return \"Invalid argument\";\n",
+  "  if (errnum == ERANGE) return \"Numerical result out of range\";\n",
+  "  return \"I/O error\";\n",
+  "}\n",
+  "\n",
+  "/* ---- Allocator (mmap slabs + direct large blocks) ------------------------ */\n",
+  "\n",
+  "static unsigned char *_s1_slab = NULL;\n",
+  "static size_t _s1_slab_off = 0;\n",
+  "static size_t _s1_slab_cap = 0;\n",
+  "\n",
+  "void *malloc(size_t size) {\n",
+  "  if (size == 0) size = 1;\n",
+  "  size_t aligned = (size + 15UL) & ~15UL;\n",
+  "  size_t total = aligned + 16UL;\n",
+  "  if (total >= 262144UL) {\n",
+  "    size_t map_sz = (total + 4095UL) & ~4095UL;\n",
+  "    void *m = mmap(NULL, map_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);\n",
+  "    if (m == MAP_FAILED) return NULL;\n",
+  "    ((size_t *)m)[0] = size;\n",
+  "    ((size_t *)m)[1] = map_sz;\n",
+  "    return (unsigned char *)m + 16;\n",
+  "  }\n",
+  "  if (!_s1_slab || _s1_slab_off + total > _s1_slab_cap) {\n",
+  "    size_t chunk = 4194304UL;\n",
+  "    void *m = mmap(NULL, chunk, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);\n",
+  "    if (m == MAP_FAILED) return NULL;\n",
+  "    _s1_slab = (unsigned char *)m;\n",
+  "    _s1_slab_off = 0;\n",
+  "    _s1_slab_cap = chunk;\n",
+  "  }\n",
+  "  unsigned char *p = _s1_slab + _s1_slab_off;\n",
+  "  _s1_slab_off += total;\n",
+  "  ((size_t *)p)[0] = size;\n",
+  "  ((size_t *)p)[1] = 0;\n",
+  "  return p + 16;\n",
+  "}\n",
+  "\n",
+  "void *calloc(size_t nmemb, size_t size) {\n",
+  "  size_t n = nmemb * size;\n",
+  "  void *p = malloc(n);\n",
+  "  if (p) memset(p, 0, n);\n",
+  "  return p;\n",
+  "}\n",
+  "\n",
+  "void free(void *ptr) {\n",
+  "  if (!ptr) return;\n",
+  "  size_t *hdr = (size_t *)((unsigned char *)ptr - 16);\n",
+  "  if (hdr[1] != 0) munmap(hdr, hdr[1]);\n",
+  "}\n",
+  "\n",
+  "void *realloc(void *ptr, size_t size) {\n",
+  "  if (!ptr) return malloc(size);\n",
+  "  if (size == 0) { free(ptr); return NULL; }\n",
+  "  size_t *hdr = (size_t *)((unsigned char *)ptr - 16);\n",
+  "  size_t old = hdr[0];\n",
+  "  if (size <= old) return ptr;\n",
+  "  void *q = malloc(size);\n",
+  "  if (!q) return NULL;\n",
+  "  memcpy(q, ptr, old);\n",
+  "  free(ptr);\n",
+  "  return q;\n",
+  "}\n",
+  "\n",
+  "/* ---- Buffered FILE* I/O -------------------------------------------------- */\n",
+  "\n",
+  "static FILE _s1_stdin_obj  = { 0, 1, 0, 0, 0, 0, {0}, 0, 0 };\n",
+  "static FILE _s1_stdout_obj = { 1, 2, 0, 0, 0, 0, {0}, 0, 0 };\n",
+  "static FILE _s1_stderr_obj = { 2, 2, 0, 0, 0, 0, {0}, 0, 0 };\n",
+  "FILE *stdin  = &_s1_stdin_obj;\n",
+  "FILE *stdout = &_s1_stdout_obj;\n",
+  "FILE *stderr = &_s1_stderr_obj;\n",
+  "\n",
+  "int fflush(FILE *f) {\n",
+  "  if (!f) { fflush(stdout); fflush(stderr); return 0; }\n",
+  "  if ((f->flags & 4) && f->pos > 0) {\n",
+  "    int off = 0;\n",
+  "    while (off < f->pos) {\n",
+  "      ssize_t w = write(f->fd, f->buf + off, (size_t)(f->pos - off));\n",
+  "      if (w <= 0) { f->err = 1; f->pos = 0; f->flags &= ~4; return EOF; }\n",
+  "      off += (int)w;\n",
+  "    }\n",
+  "    f->pos = 0;\n",
+  "  }\n",
+  "  f->flags &= ~4;\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "void exit(int status) {\n",
+  "  fflush(stdout);\n",
+  "  fflush(stderr);\n",
+  "  _exit(status);\n",
+  "}\n",
+  "\n",
+  "void abort(void) { _exit(134); }\n",
+  "\n",
+  "static int _s1_mode_flags(const char *mode, int *fflags) {\n",
+  "  int of = O_RDONLY;\n",
+  "  *fflags = 1;\n",
+  "  if (!mode) return of;\n",
+  "  if (mode[0] == 'r') {\n",
+  "    of = strchr(mode, '+') ? O_RDWR : O_RDONLY;\n",
+  "    *fflags = strchr(mode, '+') ? 3 : 1;\n",
+  "  } else if (mode[0] == 'w') {\n",
+  "    of = (strchr(mode, '+') ? O_RDWR : O_WRONLY) | O_CREAT | O_TRUNC;\n",
+  "    *fflags = strchr(mode, '+') ? 3 : 2;\n",
+  "  } else if (mode[0] == 'a') {\n",
+  "    of = (strchr(mode, '+') ? O_RDWR : O_WRONLY) | O_CREAT | O_APPEND;\n",
+  "    *fflags = strchr(mode, '+') ? 3 : 2;\n",
+  "  }\n",
+  "  return of;\n",
+  "}\n",
+  "\n",
+  "FILE *fdopen(int fd, const char *mode) {\n",
+  "  if (fd < 0) return NULL;\n",
+  "  int ff = 1;\n",
+  "  _s1_mode_flags(mode, &ff);\n",
+  "  FILE *f = (FILE *)calloc(1, sizeof(FILE));\n",
+  "  if (!f) return NULL;\n",
+  "  f->fd = fd;\n",
+  "  f->flags = ff;\n",
+  "  return f;\n",
+  "}\n",
+  "\n",
+  "FILE *fopen(const char *path, const char *mode) {\n",
+  "  int ff = 1;\n",
+  "  int of = _s1_mode_flags(mode, &ff);\n",
+  "  int fd = open(path, of, 0666);\n",
+  "  if (fd < 0) return NULL;\n",
+  "  FILE *f = (FILE *)calloc(1, sizeof(FILE));\n",
+  "  if (!f) { close(fd); return NULL; }\n",
+  "  f->fd = fd;\n",
+  "  f->flags = ff;\n",
+  "  return f;\n",
+  "}\n",
+  "\n",
+  "FILE *freopen(const char *path, const char *mode, FILE *f) {\n",
+  "  if (!f) return NULL;\n",
+  "  fflush(f);\n",
+  "  if (f->fd > 2) close(f->fd);\n",
+  "  int ff = 1;\n",
+  "  int of = _s1_mode_flags(mode, &ff);\n",
+  "  int fd = open(path, of, 0666);\n",
+  "  if (fd < 0) return NULL;\n",
+  "  f->fd = fd;\n",
+  "  f->flags = ff;\n",
+  "  f->eof = 0; f->err = 0; f->has_unget = 0; f->pos = 0; f->len = 0;\n",
+  "  return f;\n",
+  "}\n",
+  "\n",
+  "int fclose(FILE *f) {\n",
+  "  if (!f) return EOF;\n",
+  "  fflush(f);\n",
+  "  int r = close(f->fd);\n",
+  "  if (f != stdin && f != stdout && f != stderr) free(f);\n",
+  "  return r == 0 ? 0 : EOF;\n",
+  "}\n",
+  "\n",
+  "int fileno(FILE *f) { return f ? f->fd : -1; }\n",
+  "int feof(FILE *f) { return f ? f->eof : 1; }\n",
+  "int ferror(FILE *f) { return f ? f->err : 1; }\n",
+  "void clearerr(FILE *f) { if (f) { f->eof = 0; f->err = 0; } }\n",
+  "\n",
+  "int fgetc(FILE *f) {\n",
+  "  if (!f) return EOF;\n",
+  "  if (f->flags & 4) fflush(f);\n",
+  "  if (f->has_unget) { f->has_unget = 0; return f->unget_ch; }\n",
+  "  if (f->pos >= f->len) {\n",
+  "    ssize_t n = read(f->fd, f->buf, sizeof(f->buf));\n",
+  "    if (n <= 0) { if (n == 0) f->eof = 1; else f->err = 1; return EOF; }\n",
+  "    f->pos = 0;\n",
+  "    f->len = (int)n;\n",
+  "  }\n",
+  "  return (int)f->buf[f->pos++];\n",
+  "}\n",
+  "\n",
+  "int getc(FILE *f) { return fgetc(f); }\n",
+  "int getchar(void) { return fgetc(stdin); }\n",
+  "\n",
+  "int ungetc(int c, FILE *f) {\n",
+  "  if (!f || c == EOF) return EOF;\n",
+  "  f->has_unget = 1;\n",
+  "  f->unget_ch = (unsigned char)c;\n",
+  "  f->eof = 0;\n",
+  "  return f->unget_ch;\n",
+  "}\n",
+  "\n",
+  "int fputc(int c, FILE *f) {\n",
+  "  if (!f) return EOF;\n",
+  "  unsigned char b = (unsigned char)c;\n",
+  "  if (f == stderr) {\n",
+  "    return write(f->fd, &b, 1) == 1 ? (int)b : EOF;\n",
+  "  }\n",
+  "  if (!(f->flags & 4) && (f->len > 0 || f->has_unget)) {\n",
+  "    long back = (long)(f->len - f->pos) + (f->has_unget ? 1 : 0);\n",
+  "    if (back > 0) lseek(f->fd, -back, SEEK_CUR);\n",
+  "    f->pos = 0; f->len = 0; f->has_unget = 0;\n",
+  "  }\n",
+  "  if (f->pos >= (int)sizeof(f->buf)) {\n",
+  "    if (fflush(f) == EOF) return EOF;\n",
+  "  }\n",
+  "  f->flags |= 4;\n",
+  "  f->buf[f->pos++] = b;\n",
+  "  if (f == stdout && b == '\\n') fflush(f);\n",
+  "  return (int)b;\n",
+  "}\n",
+  "\n",
+  "int putc(int c, FILE *f) { return fputc(c, f); }\n",
+  "int putchar(int c) { return fputc(c, stdout); }\n",
+  "\n",
+  "int fputs(const char *s, FILE *f) {\n",
+  "  size_t n = strlen(s);\n",
+  "  return fwrite(s, 1, n, f) == n ? 0 : EOF;\n",
+  "}\n",
+  "\n",
+  "int puts(const char *s) {\n",
+  "  if (fputs(s, stdout) == EOF) return EOF;\n",
+  "  return fputc('\\n', stdout) == EOF ? EOF : 0;\n",
+  "}\n",
+  "\n",
+  "char *fgets(char *s, int size, FILE *f) {\n",
+  "  if (size <= 0) return NULL;\n",
+  "  int i = 0;\n",
+  "  while (i < size - 1) {\n",
+  "    int c = fgetc(f);\n",
+  "    if (c == EOF) { if (i == 0) return NULL; break; }\n",
+  "    s[i++] = (char)c;\n",
+  "    if (c == '\\n') break;\n",
+  "  }\n",
+  "  s[i] = 0;\n",
+  "  return s;\n",
+  "}\n",
+  "\n",
+  "size_t fread(void *ptr, size_t size, size_t nmemb, FILE *f) {\n",
+  "  size_t tot = size * nmemb;\n",
+  "  if (tot == 0 || !f) return 0;\n",
+  "  if (f->flags & 4) fflush(f);\n",
+  "  unsigned char *out = (unsigned char *)ptr;\n",
+  "  size_t got = 0;\n",
+  "  while (got < tot) {\n",
+  "    if (f->has_unget) {\n",
+  "      out[got++] = (unsigned char)f->unget_ch;\n",
+  "      f->has_unget = 0;\n",
+  "      continue;\n",
+  "    }\n",
+  "    if (f->pos < f->len) {\n",
+  "      size_t avail = (size_t)(f->len - f->pos);\n",
+  "      size_t take = (tot - got < avail) ? (tot - got) : avail;\n",
+  "      memcpy(out + got, f->buf + f->pos, take);\n",
+  "      f->pos += (int)take;\n",
+  "      got += take;\n",
+  "    } else if (tot - got >= sizeof(f->buf)) {\n",
+  "      ssize_t n = read(f->fd, out + got, tot - got);\n",
+  "      if (n <= 0) { if (n == 0) f->eof = 1; else f->err = 1; break; }\n",
+  "      got += (size_t)n;\n",
+  "    } else {\n",
+  "      ssize_t n = read(f->fd, f->buf, sizeof(f->buf));\n",
+  "      if (n <= 0) { if (n == 0) f->eof = 1; else f->err = 1; break; }\n",
+  "      f->pos = 0;\n",
+  "      f->len = (int)n;\n",
+  "    }\n",
+  "  }\n",
+  "  return size > 0 ? got / size : 0;\n",
+  "}\n",
+  "\n",
+  "size_t fwrite(const void *ptr, size_t size, size_t nmemb, FILE *f) {\n",
+  "  size_t tot = size * nmemb;\n",
+  "  if (tot == 0 || !f) return 0;\n",
+  "  if (!(f->flags & 4) && (f->len > 0 || f->has_unget)) {\n",
+  "    long back = (long)(f->len - f->pos) + (f->has_unget ? 1 : 0);\n",
+  "    if (back > 0) lseek(f->fd, -back, SEEK_CUR);\n",
+  "    f->pos = 0; f->len = 0; f->has_unget = 0;\n",
+  "  }\n",
+  "  const unsigned char *in = (const unsigned char *)ptr;\n",
+  "  if (f == stderr || tot >= sizeof(f->buf)) {\n",
+  "    if (fflush(f) == EOF) return 0;\n",
+  "    size_t off = 0;\n",
+  "    while (off < tot) {\n",
+  "      ssize_t w = write(f->fd, in + off, tot - off);\n",
+  "      if (w <= 0) { f->err = 1; break; }\n",
+  "      off += (size_t)w;\n",
+  "    }\n",
+  "    return size > 0 ? off / size : 0;\n",
+  "  }\n",
+  "  size_t i = 0;\n",
+  "  while (i < tot) {\n",
+  "    if (f->pos >= (int)sizeof(f->buf)) {\n",
+  "      if (fflush(f) == EOF) break;\n",
+  "    }\n",
+  "    f->flags |= 4;\n",
+  "    f->buf[f->pos++] = in[i++];\n",
+  "  }\n",
+  "  if (f == stdout) fflush(f);\n",
+  "  return size > 0 ? i / size : 0;\n",
+  "}\n",
+  "\n",
+  "int fseek(FILE *f, long offset, int whence) {\n",
+  "  if (!f) return -1;\n",
+  "  if (f->flags & 4) fflush(f);\n",
+  "  else if (whence == SEEK_CUR) {\n",
+  "    offset -= (long)(f->len - f->pos) + (f->has_unget ? 1 : 0);\n",
+  "  }\n",
+  "  f->pos = 0; f->len = 0; f->has_unget = 0; f->eof = 0;\n",
+  "  return lseek(f->fd, offset, whence) < 0 ? -1 : 0;\n",
+  "}\n",
+  "\n",
+  "long ftell(FILE *f) {\n",
+  "  if (!f) return -1;\n",
+  "  if (f->flags & 4) fflush(f);\n",
+  "  long r = (long)lseek(f->fd, 0, SEEK_CUR);\n",
+  "  if (r < 0) return -1;\n",
+  "  if (!(f->flags & 4)) r -= (long)(f->len - f->pos) + (f->has_unget ? 1 : 0);\n",
+  "  return r;\n",
+  "}\n",
+  "\n",
+  "void rewind(FILE *f) { fseek(f, 0, SEEK_SET); clearerr(f); }\n",
+  "\n",
+  "/* ---- Full vsnprintf / printf Family -------------------------------------- */\n",
+  "\n",
+  "static void _s1_outc(char *buf, size_t size, size_t *pos, char c) {\n",
+  "  if (buf && *pos + 1 < size) buf[*pos] = c;\n",
+  "  (*pos)++;\n",
+  "}\n",
+  "\n",
+  "int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap) {\n",
+  "  size_t pos = 0;\n",
+  "  while (*fmt) {\n",
+  "    if (*fmt != '%') { _s1_outc(buf, size, &pos, *fmt++); continue; }\n",
+  "    fmt++;\n",
+  "    int left = 0, plus = 0, sp = 0, alt = 0, zpad = 0;\n",
+  "    while (*fmt == '-' || *fmt == '+' || *fmt == ' ' || *fmt == '#' || *fmt == '0') {\n",
+  "      if (*fmt == '-') left = 1;\n",
+  "      else if (*fmt == '+') plus = 1;\n",
+  "      else if (*fmt == ' ') sp = 1;\n",
+  "      else if (*fmt == '#') alt = 1;\n",
+  "      else if (*fmt == '0') zpad = 1;\n",
+  "      fmt++;\n",
+  "    }\n",
+  "    int width = 0;\n",
+  "    if (*fmt == '*') { width = va_arg(ap, int); fmt++; if (width < 0) { left = 1; width = -width; } }\n",
+  "    else { while (*fmt >= '0' && *fmt <= '9') { width = width * 10 + (*fmt - '0'); fmt++; } }\n",
+  "    int prec = -1;\n",
+  "    if (*fmt == '.') {\n",
+  "      fmt++;\n",
+  "      prec = 0;\n",
+  "      if (*fmt == '*') { prec = va_arg(ap, int); fmt++; if (prec < 0) prec = -1; }\n",
+  "      else { while (*fmt >= '0' && *fmt <= '9') { prec = prec * 10 + (*fmt - '0'); fmt++; } }\n",
+  "    }\n",
+  "    int lmod = 0;\n",
+  "    while (*fmt == 'l' || *fmt == 'h' || *fmt == 'z' || *fmt == 'j' || *fmt == 't' || *fmt == 'L') {\n",
+  "      if (*fmt == 'l' || *fmt == 'z' || *fmt == 'j' || *fmt == 't') lmod++;\n",
+  "      fmt++;\n",
+  "    }\n",
+  "    char spec = *fmt;\n",
+  "    if (!spec) break;\n",
+  "    fmt++;\n",
+  "    if (spec == '%') {\n",
+  "      _s1_outc(buf, size, &pos, '%');\n",
+  "    } else if (spec == 'c') {\n",
+  "      char ch = (char)va_arg(ap, int);\n",
+  "      int pad = width > 1 ? width - 1 : 0;\n",
+  "      if (!left) { while (pad-- > 0) _s1_outc(buf, size, &pos, ' '); }\n",
+  "      _s1_outc(buf, size, &pos, ch);\n",
+  "      if (left) { while (pad-- > 0) _s1_outc(buf, size, &pos, ' '); }\n",
+  "    } else if (spec == 's') {\n",
+  "      const char *s = va_arg(ap, const char *);\n",
+  "      if (!s) s = \"(null)\";\n",
+  "      size_t sl = (prec >= 0) ? strnlen(s, (size_t)prec) : strlen(s);\n",
+  "      int pad = width > (int)sl ? width - (int)sl : 0;\n",
+  "      if (!left) { while (pad-- > 0) _s1_outc(buf, size, &pos, ' '); }\n",
+  "      size_t k = 0;\n",
+  "      while (k < sl) { _s1_outc(buf, size, &pos, s[k]); k++; }\n",
+  "      if (left) { while (pad-- > 0) _s1_outc(buf, size, &pos, ' '); }\n",
+  "    } else if (spec == 'd' || spec == 'i' || spec == 'u' || spec == 'x' || spec == 'X' || spec == 'o' || spec == 'p') {\n",
+  "      int is_signed = (spec == 'd' || spec == 'i');\n",
+  "      unsigned long uv = 0;\n",
+  "      int neg = 0;\n",
+  "      if (spec == 'p') {\n",
+  "        uv = (unsigned long)va_arg(ap, void *);\n",
+  "        alt = 1;\n",
+  "        spec = 'x';\n",
+  "      } else if (is_signed) {\n",
+  "        long sv = (lmod > 0) ? va_arg(ap, long) : (long)va_arg(ap, int);\n",
+  "        if (sv < 0) { neg = 1; uv = (unsigned long)(-(sv + 1)) + 1UL; }\n",
+  "        else uv = (unsigned long)sv;\n",
+  "      } else {\n",
+  "        uv = (lmod > 0) ? va_arg(ap, unsigned long) : (unsigned long)va_arg(ap, unsigned int);\n",
+  "      }\n",
+  "      unsigned long base = (spec == 'o') ? 8UL : ((spec == 'x' || spec == 'X') ? 16UL : 10UL);\n",
+  "      const char *digs = (spec == 'X') ? \"0123456789ABCDEF\" : \"0123456789abcdef\";\n",
+  "      char tmp[64];\n",
+  "      int n = 0;\n",
+  "      if (uv == 0) {\n",
+  "        if (prec != 0) tmp[n++] = '0';\n",
+  "      } else {\n",
+  "        while (uv > 0) { tmp[n++] = digs[uv % base]; uv /= base; }\n",
+  "      }\n",
+  "      int zprec = prec > n ? prec - n : 0;\n",
+  "      const char *pfx = \"\";\n",
+  "      if (neg) pfx = \"-\";\n",
+  "      else if (is_signed && plus) pfx = \"+\";\n",
+  "      else if (is_signed && sp) pfx = \" \";\n",
+  "      else if (alt && spec == 'x' && n > 0 && !(n == 1 && tmp[0] == '0')) pfx = \"0x\";\n",
+  "      else if (alt && spec == 'X' && n > 0 && !(n == 1 && tmp[0] == '0')) pfx = \"0X\";\n",
+  "      else if (alt && spec == 'o' && zprec == 0 && (n == 0 || tmp[n - 1] != '0')) pfx = \"0\";\n",
+  "      int pl = (int)strlen(pfx);\n",
+  "      int tot = pl + zprec + n;\n",
+  "      int pad = width > tot ? width - tot : 0;\n",
+  "      int use_zero = zpad && !left && prec < 0;\n",
+  "      if (!left && !use_zero) { while (pad-- > 0) _s1_outc(buf, size, &pos, ' '); }\n",
+  "      int pk = 0; while (pk < pl) { _s1_outc(buf, size, &pos, pfx[pk]); pk++; }\n",
+  "      if (use_zero) { while (pad-- > 0) _s1_outc(buf, size, &pos, '0'); }\n",
+  "      while (zprec-- > 0) _s1_outc(buf, size, &pos, '0');\n",
+  "      int i = n - 1; while (i >= 0) { _s1_outc(buf, size, &pos, tmp[i]); i--; }\n",
+  "      if (left) { while (pad-- > 0) _s1_outc(buf, size, &pos, ' '); }\n",
+  "    } else if (spec == 'f' || spec == 'g' || spec == 'e' || spec == 'F' || spec == 'G' || spec == 'E') {\n",
+  "      double dv = va_arg(ap, double);\n",
+  "      if (dv != dv) {\n",
+  "        const char *ns = (spec == 'F' || spec == 'G' || spec == 'E') ? \"NAN\" : \"nan\";\n",
+  "        while (*ns) _s1_outc(buf, size, &pos, *ns++);\n",
+  "      } else {\n",
+  "        if (dv < 0.0) { _s1_outc(buf, size, &pos, '-'); dv = -dv; }\n",
+  "        if (dv > 1e308) {\n",
+  "          const char *is = (spec == 'F' || spec == 'G' || spec == 'E') ? \"INF\" : \"inf\";\n",
+  "          while (*is) _s1_outc(buf, size, &pos, *is++);\n",
+  "        } else if (dv >= 9000000000000000000.0) {\n",
+  "          int exp10 = 0;\n",
+  "          while (dv >= 10.0 && exp10 < 400) { dv *= 0.1; exp10++; }\n",
+  "          int lead = (int)dv;\n",
+  "          if (lead < 0) lead = 0; if (lead > 9) lead = 9;\n",
+  "          _s1_outc(buf, size, &pos, (char)('0' + lead));\n",
+  "          double frac = dv - (double)lead;\n",
+  "          int dp = prec >= 0 ? prec : 6;\n",
+  "          if (dp > 0) {\n",
+  "            _s1_outc(buf, size, &pos, '.');\n",
+  "            int k = 0;\n",
+  "            while (k < dp) {\n",
+  "              frac *= 10.0;\n",
+  "              int d = (int)frac;\n",
+  "              if (d < 0) d = 0; if (d > 9) d = 9;\n",
+  "              _s1_outc(buf, size, &pos, (char)('0' + d));\n",
+  "              frac -= (double)d;\n",
+  "              k++;\n",
+  "            }\n",
+  "          }\n",
+  "          _s1_outc(buf, size, &pos, (spec == 'E' || spec == 'G') ? 'E' : 'e');\n",
+  "          _s1_outc(buf, size, &pos, '+');\n",
+  "          char eb[16]; int en = 0;\n",
+  "          while (exp10 > 0) { eb[en++] = (char)('0' + (exp10 % 10)); exp10 /= 10; }\n",
+  "          if (en < 2) eb[en++] = '0';\n",
+  "          while (en > 0) _s1_outc(buf, size, &pos, eb[--en]);\n",
+  "        } else {\n",
+  "          long ip = (long)dv;\n",
+  "          double frac = dv - (double)ip;\n",
+  "          char tmp[32]; int n = 0;\n",
+  "          if (ip == 0) tmp[n++] = '0';\n",
+  "          else { unsigned long u = (unsigned long)ip; while (u > 0) { tmp[n++] = (char)('0' + (u % 10)); u /= 10; } }\n",
+  "          while (n > 0) _s1_outc(buf, size, &pos, tmp[--n]);\n",
+  "          int dp = prec >= 0 ? prec : 6;\n",
+  "          if (dp > 0) {\n",
+  "            _s1_outc(buf, size, &pos, '.');\n",
+  "            int k = 0;\n",
+  "            while (k < dp) {\n",
+  "              frac *= 10.0;\n",
+  "              int d = (int)frac;\n",
+  "              if (d < 0) d = 0; if (d > 9) d = 9;\n",
+  "              _s1_outc(buf, size, &pos, (char)('0' + d));\n",
+  "              frac -= (double)d;\n",
+  "              k++;\n",
+  "            }\n",
+  "          }\n",
+  "        }\n",
+  "      }\n",
+  "    } else {\n",
+  "      _s1_outc(buf, size, &pos, '%');\n",
+  "      _s1_outc(buf, size, &pos, spec);\n",
+  "    }\n",
+  "  }\n",
+  "  if (buf && size > 0) {\n",
+  "    buf[pos < size ? pos : size - 1] = 0;\n",
+  "  }\n",
+  "  return (int)pos;\n",
+  "}\n",
+  "\n",
+  "int snprintf(char *buf, size_t size, const char *fmt, ...) {\n",
+  "  va_list ap;\n",
+  "  va_start(ap, fmt);\n",
+  "  int r = vsnprintf(buf, size, fmt, ap);\n",
+  "  va_end(ap);\n",
+  "  return r;\n",
+  "}\n",
+  "\n",
+  "int sprintf(char *buf, const char *fmt, ...) {\n",
+  "  va_list ap;\n",
+  "  va_start(ap, fmt);\n",
+  "  int r = vsnprintf(buf, 1073741824UL, fmt, ap);\n",
+  "  va_end(ap);\n",
+  "  return r;\n",
+  "}\n",
+  "\n",
+  "int vfprintf(FILE *f, const char *fmt, va_list ap) {\n",
+  "  char sbuf[1024];\n",
+  "  va_list ap2;\n",
+  "  va_copy(ap2, ap);\n",
+  "  int n = vsnprintf(sbuf, sizeof(sbuf), fmt, ap);\n",
+  "  if (n < 0) return n;\n",
+  "  if ((size_t)n < sizeof(sbuf)) {\n",
+  "    fwrite(sbuf, 1, (size_t)n, f);\n",
+  "  } else {\n",
+  "    char *dbuf = (char *)malloc((size_t)n + 1);\n",
+  "    if (!dbuf) return -1;\n",
+  "    vsnprintf(dbuf, (size_t)n + 1, fmt, ap2);\n",
+  "    fwrite(dbuf, 1, (size_t)n, f);\n",
+  "    free(dbuf);\n",
+  "  }\n",
+  "  return n;\n",
+  "}\n",
+  "\n",
+  "int fprintf(FILE *f, const char *fmt, ...) {\n",
+  "  va_list ap;\n",
+  "  va_start(ap, fmt);\n",
+  "  int r = vfprintf(f, fmt, ap);\n",
+  "  va_end(ap);\n",
+  "  return r;\n",
+  "}\n",
+  "\n",
+  "int vprintf(const char *fmt, va_list ap) { return vfprintf(stdout, fmt, ap); }\n",
+  "\n",
+  "int printf(const char *fmt, ...) {\n",
+  "  va_list ap;\n",
+  "  va_start(ap, fmt);\n",
+  "  int r = vfprintf(stdout, fmt, ap);\n",
+  "  va_end(ap);\n",
+  "  return r;\n",
+  "}\n",
+  "\n",
+  "void perror(const char *s) {\n",
+  "  if (s && *s) fprintf(stderr, \"%s: %s\\n\", s, strerror(_s1_errno_val));\n",
+  "  else fprintf(stderr, \"%s\\n\", strerror(_s1_errno_val));\n",
+  "}\n",
+  "\n",
+  "/* ---- Numeric Parsing, Math & Sorting ------------------------------------- */\n",
+  "\n",
+  "static int _s1_digval(int c) {\n",
+  "  if (c >= '0' && c <= '9') return c - '0';\n",
+  "  if (c >= 'a' && c <= 'z') return c - 'a' + 10;\n",
+  "  if (c >= 'A' && c <= 'Z') return c - 'A' + 10;\n",
+  "  return 99;\n",
+  "}\n",
+  "\n",
+  "static unsigned long long _s1_parse_uint(const char *s, const char **end_out, int base, int *ovf_out) {\n",
+  "  if (base == 0) {\n",
+  "    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X') && _s1_digval((unsigned char)s[2]) < 16) {\n",
+  "      base = 16; s += 2;\n",
+  "    } else if (s[0] == '0') {\n",
+  "      base = 8;\n",
+  "    } else {\n",
+  "      base = 10;\n",
+  "    }\n",
+  "  } else if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') && _s1_digval((unsigned char)s[2]) < 16) {\n",
+  "    s += 2;\n",
+  "  }\n",
+  "  const char *start = s;\n",
+  "  unsigned long long v = 0;\n",
+  "  int ovf = 0;\n",
+  "  unsigned long long b = (unsigned long long)base;\n",
+  "  while (*s) {\n",
+  "    int d = _s1_digval((unsigned char)*s);\n",
+  "    if (d >= base) break;\n",
+  "    if (v > (ULLONG_MAX - (unsigned long long)d) / b) ovf = 1;\n",
+  "    else v = v * b + (unsigned long long)d;\n",
+  "    s++;\n",
+  "  }\n",
+  "  *end_out = (s == start) ? NULL : s;\n",
+  "  *ovf_out = ovf;\n",
+  "  return v;\n",
+  "}\n",
+  "\n",
+  "unsigned long long strtoull(const char *nptr, char **endptr, int base) {\n",
+  "  const char *s = nptr;\n",
+  "  while (isspace((unsigned char)*s)) s++;\n",
+  "  int neg = 0;\n",
+  "  if (*s == '-') { neg = 1; s++; }\n",
+  "  else if (*s == '+') s++;\n",
+  "  const char *ep = NULL;\n",
+  "  int ovf = 0;\n",
+  "  unsigned long long v = _s1_parse_uint(s, &ep, base, &ovf);\n",
+  "  if (endptr) *endptr = (char *)(ep ? ep : nptr);\n",
+  "  if (ovf) { _s1_errno_val = ERANGE; return ULLONG_MAX; }\n",
+  "  return neg ? (0ULL - v) : v;\n",
+  "}\n",
+  "\n",
+  "unsigned long strtoul(const char *nptr, char **endptr, int base) {\n",
+  "  return (unsigned long)strtoull(nptr, endptr, base);\n",
+  "}\n",
+  "\n",
+  "long long strtoll(const char *nptr, char **endptr, int base) {\n",
+  "  const char *s = nptr;\n",
+  "  while (isspace((unsigned char)*s)) s++;\n",
+  "  int neg = 0;\n",
+  "  if (*s == '-') { neg = 1; s++; }\n",
+  "  else if (*s == '+') s++;\n",
+  "  const char *ep = NULL;\n",
+  "  int ovf = 0;\n",
+  "  unsigned long long v = _s1_parse_uint(s, &ep, base, &ovf);\n",
+  "  if (endptr) *endptr = (char *)(ep ? ep : nptr);\n",
+  "  if (neg) {\n",
+  "    if (ovf || v > (unsigned long long)LLONG_MAX + 1ULL) { _s1_errno_val = ERANGE; return LLONG_MIN; }\n",
+  "    return (long long)(0ULL - v);\n",
+  "  }\n",
+  "  if (ovf || v > (unsigned long long)LLONG_MAX) { _s1_errno_val = ERANGE; return LLONG_MAX; }\n",
+  "  return (long long)v;\n",
+  "}\n",
+  "\n",
+  "long strtol(const char *nptr, char **endptr, int base) {\n",
+  "  return (long)strtoll(nptr, endptr, base);\n",
+  "}\n",
+  "\n",
+  "int atoi(const char *s) { return (int)strtol(s, NULL, 10); }\n",
+  "long atol(const char *s) { return strtol(s, NULL, 10); }\n",
+  "int abs(int x) { return x < 0 ? -x : x; }\n",
+  "long labs(long x) { return x < 0 ? -x : x; }\n",
+  "\n",
+  "double ldexp(double x, int exp) {\n",
+  "  if (x == 0.0 || x != x || x > 1e308 || x < -1e308) return x;\n",
+  "  if (exp > 2048) return (x < 0.0 ? -1e308 : 1e308) * 1e308;\n",
+  "  if (exp < -2048) return 0.0;\n",
+  "  while (exp > 0) { x *= 2.0; exp--; }\n",
+  "  while (exp < 0) { x *= 0.5; exp++; }\n",
+  "  return x;\n",
+  "}\n",
+  "\n",
+  "long double ldexpl(long double x, int exp) { return (long double)ldexp((double)x, exp); }\n",
+  "double fabs(double x) { return x < 0.0 ? -x : x; }\n",
+  "double floor(double x) { long i = (long)x; return (x < (double)i) ? (double)(i - 1) : (double)i; }\n",
+  "double ceil(double x) { long i = (long)x; return (x > (double)i) ? (double)(i + 1) : (double)i; }\n",
+  "int isnan(double x) { return x != x; }\n",
+  "int isinf(double x) { return x > 1e308 || x < -1e308; }\n",
+  "\n",
+  "double sqrt(double x) {\n",
+  "  if (x <= 0.0) return 0.0;\n",
+  "  double g = x;\n",
+  "  int i = 0;\n",
+  "  while (i < 40) { g = 0.5 * (g + x / g); i++; }\n",
+  "  return g;\n",
+  "}\n",
+  "\n",
+  "double strtod(const char *nptr, char **endptr) {\n",
+  "  const char *s = nptr;\n",
+  "  while (isspace((unsigned char)*s)) s++;\n",
+  "  int neg = 0;\n",
+  "  if (*s == '-') { neg = 1; s++; }\n",
+  "  else if (*s == '+') s++;\n",
+  "  const char *start = s;\n",
+  "  double v = 0.0;\n",
+  "  if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {\n",
+  "    s += 2;\n",
+  "    int any = 0;\n",
+  "    while (isxdigit((unsigned char)*s)) { v = v * 16.0 + (double)_s1_digval((unsigned char)*s); s++; any = 1; }\n",
+  "    if (*s == '.') {\n",
+  "      s++;\n",
+  "      double sc = 1.0 / 16.0;\n",
+  "      while (isxdigit((unsigned char)*s)) { v += (double)_s1_digval((unsigned char)*s) * sc; sc /= 16.0; s++; any = 1; }\n",
+  "    }\n",
+  "    if (any && (*s == 'p' || *s == 'P')) {\n",
+  "      s++;\n",
+  "      int en = 0, ev = 0;\n",
+  "      if (*s == '-') { en = 1; s++; } else if (*s == '+') s++;\n",
+  "      while (isdigit((unsigned char)*s)) {\n",
+  "        if (ev < 10000) ev = ev * 10 + (*s - '0');\n",
+  "        s++;\n",
+  "      }\n",
+  "      v = ldexp(v, en ? -ev : ev);\n",
+  "    }\n",
+  "    if (endptr) *endptr = (char *)(any ? s : nptr);\n",
+  "    return neg ? -v : v;\n",
+  "  }\n",
+  "  int any = 0;\n",
+  "  while (isdigit((unsigned char)*s)) { v = v * 10.0 + (double)(*s - '0'); s++; any = 1; }\n",
+  "  if (*s == '.') {\n",
+  "    s++;\n",
+  "    double sc = 0.1;\n",
+  "    while (isdigit((unsigned char)*s)) { v += (double)(*s - '0') * sc; sc *= 0.1; s++; any = 1; }\n",
+  "  }\n",
+  "  if (any && (*s == 'e' || *s == 'E')) {\n",
+  "    s++;\n",
+  "    int en = 0, ev = 0;\n",
+  "    if (*s == '-') { en = 1; s++; } else if (*s == '+') s++;\n",
+  "    while (isdigit((unsigned char)*s)) {\n",
+  "      if (ev < 1000) ev = ev * 10 + (*s - '0');\n",
+  "      s++;\n",
+  "    }\n",
+  "    if (v != 0.0) {\n",
+  "      if (ev > 400) { v = en ? 0.0 : (1e308 * 1e308); }\n",
+  "      else { while (ev > 0) { v = en ? (v * 0.1) : (v * 10.0); ev--; } }\n",
+  "    }\n",
+  "  }\n",
+  "  if (endptr) *endptr = (char *)(any ? s : nptr);\n",
+  "  return neg ? -v : v;\n",
+  "}\n",
+  "\n",
+  "float strtof(const char *nptr, char **endptr) { return (float)strtod(nptr, endptr); }\n",
+  "long double strtold(const char *nptr, char **endptr) { return (long double)strtod(nptr, endptr); }\n",
+  "\n",
+  "static void _s1_swap(unsigned char *a, unsigned char *b, size_t sz) {\n",
+  "  size_t i = 0;\n",
+  "  while (i < sz) { unsigned char t = a[i]; a[i] = b[i]; b[i] = t; i++; }\n",
+  "}\n",
+  "\n",
+  "void qsort(void *base, size_t nmemb, size_t size, int (*compar)(const void *, const void *)) {\n",
+  "  if (nmemb < 2 || size == 0) return;\n",
+  "  unsigned char *arr = (unsigned char *)base;\n",
+  "  /* Heapsort: O(N log N) worst-case, O(1) stack space, zero recursion risk */\n",
+  "  size_t start = nmemb / 2;\n",
+  "  while (start > 0) {\n",
+  "    start--;\n",
+  "    size_t root = start;\n",
+  "    while (root * 2 + 1 < nmemb) {\n",
+  "      size_t ch = root * 2 + 1;\n",
+  "      if (ch + 1 < nmemb && compar(arr + ch * size, arr + (ch + 1) * size) < 0) ch++;\n",
+  "      if (compar(arr + root * size, arr + ch * size) < 0) {\n",
+  "        _s1_swap(arr + root * size, arr + ch * size, size);\n",
+  "        root = ch;\n",
+  "      } else break;\n",
+  "    }\n",
+  "  }\n",
+  "  size_t end = nmemb - 1;\n",
+  "  while (end > 0) {\n",
+  "    _s1_swap(arr, arr + end * size, size);\n",
+  "    size_t root = 0;\n",
+  "    while (root * 2 + 1 < end) {\n",
+  "      size_t ch = root * 2 + 1;\n",
+  "      if (ch + 1 < end && compar(arr + ch * size, arr + (ch + 1) * size) < 0) ch++;\n",
+  "      if (compar(arr + root * size, arr + ch * size) < 0) {\n",
+  "        _s1_swap(arr + root * size, arr + ch * size, size);\n",
+  "        root = ch;\n",
+  "      } else break;\n",
+  "    }\n",
+  "    end--;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* ---- Environment, Paths, Time, Exec, Misc -------------------------------- */\n",
+  "\n",
+  "char *getenv(const char *name) {\n",
+  "  if (!environ || !name) return NULL;\n",
+  "  size_t nlen = strlen(name);\n",
+  "  char **e = environ;\n",
+  "  while (*e) {\n",
+  "    if (strncmp(*e, name, nlen) == 0 && (*e)[nlen] == '=') return *e + nlen + 1;\n",
+  "    e++;\n",
+  "  }\n",
+  "  return NULL;\n",
+  "}\n",
+  "\n",
+  "char *realpath(const char *path, char *resolved) {\n",
+  "  if (!path || !*path) { _s1_errno_val = ENOENT; return NULL; }\n",
+  "  struct stat st;\n",
+  "  if (stat(path, &st) != 0) return NULL;\n",
+  "  char *out = resolved ? resolved : (char *)malloc(PATH_MAX);\n",
+  "  if (!out) return NULL;\n",
+  "  char tmp[PATH_MAX];\n",
+  "  if (path[0] == '/') {\n",
+  "    strncpy(tmp, path, PATH_MAX - 1); tmp[PATH_MAX - 1] = 0;\n",
+  "  } else {\n",
+  "    if (!getcwd(tmp, PATH_MAX - 2)) { if (!resolved) free(out); return NULL; }\n",
+  "    size_t l = strlen(tmp);\n",
+  "    if (l + 1 + strlen(path) >= PATH_MAX) { if (!resolved) free(out); return NULL; }\n",
+  "    tmp[l] = '/'; strcpy(tmp + l + 1, path);\n",
+  "  }\n",
+  "  /* Normalize . and .. */\n",
+  "  char *segs[256];\n",
+  "  int nseg = 0;\n",
+  "  char *p = tmp;\n",
+  "  while (*p) {\n",
+  "    while (*p == '/') p++;\n",
+  "    if (!*p) break;\n",
+  "    char *s = p;\n",
+  "    while (*p && *p != '/') p++;\n",
+  "    if (*p) *p++ = 0;\n",
+  "    if (strcmp(s, \".\") == 0) continue;\n",
+  "    if (strcmp(s, \"..\") == 0) { if (nseg > 0) nseg--; continue; }\n",
+  "    if (nseg < 256) segs[nseg++] = s;\n",
+  "  }\n",
+  "  char *w = out;\n",
+  "  if (nseg == 0) { *w++ = '/'; *w = 0; }\n",
+  "  else {\n",
+  "    int i = 0;\n",
+  "    while (i < nseg) {\n",
+  "      *w++ = '/';\n",
+  "      size_t sl = strlen(segs[i]);\n",
+  "      memcpy(w, segs[i], sl);\n",
+  "      w += sl;\n",
+  "      i++;\n",
+  "    }\n",
+  "    *w = 0;\n",
+  "  }\n",
+  "  return out;\n",
+  "}\n",
+  "\n",
+  "int execvp(const char *file, char *const argv[]) {\n",
+  "  if (!file || !*file) { _s1_errno_val = ENOENT; return -1; }\n",
+  "  if (strchr(file, '/')) return execve(file, argv, environ);\n",
+  "  const char *pe = getenv(\"PATH\");\n",
+  "  if (!pe) pe = \"/usr/bin:/bin\";\n",
+  "  char cand[PATH_MAX];\n",
+  "  while (*pe) {\n",
+  "    const char *c = strchr(pe, ':');\n",
+  "    size_t dl = c ? (size_t)(c - pe) : strlen(pe);\n",
+  "    if (dl + 1 + strlen(file) < PATH_MAX) {\n",
+  "      memcpy(cand, pe, dl);\n",
+  "      cand[dl] = '/';\n",
+  "      strcpy(cand + dl + 1, file);\n",
+  "      execve(cand, argv, environ);\n",
+  "    }\n",
+  "    if (!c) break;\n",
+  "    pe = c + 1;\n",
+  "  }\n",
+  "  _s1_errno_val = ENOENT;\n",
+  "  return -1;\n",
+  "}\n",
+  "\n",
+  "int system(const char *cmd) { (void)cmd; return -1; }\n",
+  "\n",
+  "time_t time(time_t *tloc) {\n",
+  "  struct timeval tv;\n",
+  "  tv.tv_sec = 0; tv.tv_usec = 0;\n",
+  "  gettimeofday(&tv, NULL);\n",
+  "  if (tloc) *tloc = tv.tv_sec;\n",
+  "  return tv.tv_sec;\n",
+  "}\n",
+  "\n",
+  "static struct tm _s1_tm_buf;\n",
+  "struct tm *gmtime(const time_t *timep) {\n",
+  "  long t = timep ? *timep : 0;\n",
+  "  long days = t / 86400L;\n",
+  "  long rem = t % 86400L;\n",
+  "  if (rem < 0) { rem += 86400L; days--; }\n",
+  "  _s1_tm_buf.tm_hour = (int)(rem / 3600L);\n",
+  "  _s1_tm_buf.tm_min  = (int)((rem % 3600L) / 60L);\n",
+  "  _s1_tm_buf.tm_sec  = (int)(rem % 60L);\n",
+  "  _s1_tm_buf.tm_wday = (int)((days + 4L) % 7L);\n",
+  "  if (_s1_tm_buf.tm_wday < 0) _s1_tm_buf.tm_wday += 7;\n",
+  "  int yr = 1970;\n",
+  "  while (1) {\n",
+  "    int leap = (yr % 4 == 0 && (yr % 100 != 0 || yr % 400 == 0));\n",
+  "    long yd = leap ? 366L : 365L;\n",
+  "    if (days >= yd) { days -= yd; yr++; }\n",
+  "    else if (days < 0) { yr--; leap = (yr % 4 == 0 && (yr % 100 != 0 || yr % 400 == 0)); days += leap ? 366L : 365L; }\n",
+  "    else break;\n",
+  "  }\n",
+  "  _s1_tm_buf.tm_year = yr - 1900;\n",
+  "  _s1_tm_buf.tm_yday = (int)days;\n",
+  "  int leap = (yr % 4 == 0 && (yr % 100 != 0 || yr % 400 == 0));\n",
+  "  static const int md[12] = {31,28,31,30,31,30,31,31,30,31,30,31};\n",
+  "  int m = 0;\n",
+  "  while (m < 12) {\n",
+  "    int dim = md[m] + ((m == 1 && leap) ? 1 : 0);\n",
+  "    if (days < dim) break;\n",
+  "    days -= dim;\n",
+  "    m++;\n",
+  "  }\n",
+  "  _s1_tm_buf.tm_mon = m;\n",
+  "  _s1_tm_buf.tm_mday = (int)days + 1;\n",
+  "  _s1_tm_buf.tm_isdst = 0;\n",
+  "  return &_s1_tm_buf;\n",
+  "}\n",
+  "\n",
+  "struct tm *localtime(const time_t *timep) { return gmtime(timep); }\n",
+  "\n",
+  "int glob(const char *pattern, int flags, int (*errfunc)(const char *, int), glob_t *pglob) {\n",
+  "  (void)flags; (void)errfunc;\n",
+  "  if (!pglob) return GLOB_NOMATCH;\n",
+  "  pglob->gl_pathc = 0;\n",
+  "  pglob->gl_pathv = NULL;\n",
+  "  if (!pattern || !*pattern) return GLOB_NOMATCH;\n",
+  "  struct stat st;\n",
+  "  if (stat(pattern, &st) == 0) {\n",
+  "    pglob->gl_pathv = (char **)calloc(2, sizeof(char *));\n",
+  "    if (!pglob->gl_pathv) return GLOB_NOMATCH;\n",
+  "    pglob->gl_pathv[0] = strdup(pattern);\n",
+  "    pglob->gl_pathc = 1;\n",
+  "    return 0;\n",
+  "  }\n",
+  "  return GLOB_NOMATCH;\n",
+  "}\n",
+  "\n",
+  "void globfree(glob_t *pglob) {\n",
+  "  if (!pglob || !pglob->gl_pathv) return;\n",
+  "  size_t i = 0;\n",
+  "  while (i < pglob->gl_pathc) { free(pglob->gl_pathv[i]); i++; }\n",
+  "  free(pglob->gl_pathv);\n",
+  "  pglob->gl_pathv = NULL;\n",
+  "  pglob->gl_pathc = 0;\n",
+  "}\n",
+  "\n",
+  "void *dlopen(const char *f, int fl) { (void)f; (void)fl; return NULL; }\n",
+  "void *dlsym(void *h, const char *s) { (void)h; (void)s; return NULL; }\n",
+  "int dlclose(void *h) { (void)h; return 0; }\n",
+  "char *dlerror(void) { return \"dlopen unsupported in static stage1 bootstrap\"; }\n",
+  "sighandler_t signal(int sig, sighandler_t h) { (void)sig; (void)h; return SIG_DFL; }\n",
+  "int raise(int sig) { (void)sig; abort(); return 0; }\n",
+  "\n",
+  "void __assert_fail(const char *expr, const char *file, int line, const char *func) {\n",
+  "  (void)func;\n",
+  "  fprintf(stderr, \"%s:%d: assertion failed: %s\\n\", file ? file : \"?\", line, expr ? expr : \"?\");\n",
+  "  abort();\n",
+  "}\n",
+  NULL
+};
+#else
+static const char *const SHIMU_STAGE1_LIBC_LINES[] = { NULL };
+#endif
+
+#if !defined(__wasm__)
+static const struct { const char *rel; const char *data; } SHIMU_STAGE1_SYSROOT[] = {
+  { "assert.h",
+    "#ifndef _S1_ASSERT_H\n"
+    "#define _S1_ASSERT_H\n"
+    "void __assert_fail(const char *expr, const char *file, int line, const char *func);\n"
+    "#ifdef NDEBUG\n"
+    "#define assert(e) ((void)0)\n"
+    "#else\n"
+    "#define assert(e) ((e) ? (void)0 : __assert_fail(#e, __FILE__, __LINE__, \"\"))\n"
+    "#endif\n"
+    "#endif\n"
+  },
+  { "ctype.h",
+    "#ifndef _S1_CTYPE_H\n"
+    "#define _S1_CTYPE_H\n"
+    "int isalpha(int c);\n"
+    "int isdigit(int c);\n"
+    "int isalnum(int c);\n"
+    "int isxdigit(int c);\n"
+    "int isspace(int c);\n"
+    "int isupper(int c);\n"
+    "int islower(int c);\n"
+    "int isprint(int c);\n"
+    "int tolower(int c);\n"
+    "int toupper(int c);\n"
+    "#endif\n"
+  },
+  { "dlfcn.h",
+    "#ifndef _S1_DLFCN_H\n"
+    "#define _S1_DLFCN_H\n"
+    "#define RTLD_LAZY   1\n"
+    "#define RTLD_NOW    2\n"
+    "#define RTLD_GLOBAL 256\n"
+    "#define RTLD_LOCAL  0\n"
+    "#define RTLD_DEFAULT ((void *)0)\n"
+    "void *dlopen(const char *filename, int flags);\n"
+    "void *dlsym(void *handle, const char *symbol);\n"
+    "int dlclose(void *handle);\n"
+    "char *dlerror(void);\n"
+    "#endif\n"
+  },
+  { "errno.h",
+    "#ifndef _S1_ERRNO_H\n"
+    "#define _S1_ERRNO_H\n"
+    "extern int *__s1_errno_loc(void);\n"
+    "#define errno (*__s1_errno_loc())\n"
+    "#define EPERM   1\n"
+    "#define ENOENT  2\n"
+    "#define ESRCH   3\n"
+    "#define EINTR   4\n"
+    "#define EIO     5\n"
+    "#define EBADF   9\n"
+    "#define ECHILD 10\n"
+    "#define EAGAIN 11\n"
+    "#define ENOMEM 12\n"
+    "#define EACCES 13\n"
+    "#define EFAULT 14\n"
+    "#define EEXIST 17\n"
+    "#define ENOTDIR 20\n"
+    "#define EISDIR 21\n"
+    "#define EINVAL 22\n"
+    "#define ENOSPC 28\n"
+    "#define ESPIPE 29\n"
+    "#define EPIPE  32\n"
+    "#define EDOM   33\n"
+    "#define ERANGE 34\n"
+    "#define ENAMETOOLONG 36\n"
+    "#define ENOSYS 38\n"
+    "#endif\n"
+  },
+  { "fcntl.h",
+    "#ifndef _S1_FCNTL_H\n"
+    "#define _S1_FCNTL_H\n"
+    "#define O_RDONLY   0\n"
+    "#define O_WRONLY   1\n"
+    "#define O_RDWR     2\n"
+    "#define O_CREAT    0100\n"
+    "#define O_EXCL     0200\n"
+    "#define O_TRUNC    01000\n"
+    "#define O_APPEND   02000\n"
+    "#define O_NONBLOCK 04000\n"
+    "#define O_BINARY   0\n"
+    "int open(const char *pathname, int flags, ...);\n"
+    "#endif\n"
+  },
+  { "glob.h",
+    "#ifndef _S1_GLOB_H\n"
+    "#define _S1_GLOB_H\n"
+    "#include <stddef.h>\n"
+    "typedef struct {\n"
+    "  size_t gl_pathc;\n"
+    "  char **gl_pathv;\n"
+    "  size_t gl_offs;\n"
+    "} glob_t;\n"
+    "#define GLOB_ERR      1\n"
+    "#define GLOB_MARK     2\n"
+    "#define GLOB_NOSORT   4\n"
+    "#define GLOB_NOCHECK  16\n"
+    "#define GLOB_APPEND   32\n"
+    "#define GLOB_NOESCAPE 64\n"
+    "#define GLOB_NOMATCH  3\n"
+    "int glob(const char *pattern, int flags, int (*errfunc)(const char *, int), glob_t *pglob);\n"
+    "void globfree(glob_t *pglob);\n"
+    "#endif\n"
+  },
+  { "inttypes.h",
+    "#ifndef _S1_INTTYPES_H\n"
+    "#define _S1_INTTYPES_H\n"
+    "#include <stdint.h>\n"
+    "#define PRId32 \"d\"\n"
+    "#define PRIu32 \"u\"\n"
+    "#define PRIx32 \"x\"\n"
+    "#define PRIX32 \"X\"\n"
+    "#define PRId64 \"ld\"\n"
+    "#define PRIi64 \"li\"\n"
+    "#define PRIu64 \"lu\"\n"
+    "#define PRIx64 \"lx\"\n"
+    "#define PRIX64 \"lX\"\n"
+    "#define PRIdPTR \"ld\"\n"
+    "#define PRIuPTR \"lu\"\n"
+    "#define PRIxPTR \"lx\"\n"
+    "#endif\n"
+  },
+  { "limits.h",
+    "#ifndef _S1_LIMITS_H\n"
+    "#define _S1_LIMITS_H\n"
+    "#define CHAR_BIT   8\n"
+    "#define SCHAR_MIN  (-128)\n"
+    "#define SCHAR_MAX  127\n"
+    "#define UCHAR_MAX  255\n"
+    "#define CHAR_MIN   SCHAR_MIN\n"
+    "#define CHAR_MAX   SCHAR_MAX\n"
+    "#define SHRT_MIN   (-32768)\n"
+    "#define SHRT_MAX   32767\n"
+    "#define USHRT_MAX  65535\n"
+    "#define INT_MIN    (-2147483647 - 1)\n"
+    "#define INT_MAX    2147483647\n"
+    "#define UINT_MAX   4294967295U\n"
+    "#define LONG_MIN   (-9223372036854775807L - 1L)\n"
+    "#define LONG_MAX   9223372036854775807L\n"
+    "#define ULONG_MAX  18446744073709551615UL\n"
+    "#define LLONG_MIN  LONG_MIN\n"
+    "#define LLONG_MAX  LONG_MAX\n"
+    "#define ULLONG_MAX ULONG_MAX\n"
+    "#define PATH_MAX   4096\n"
+    "#endif\n"
+  },
+  { "math.h",
+    "#ifndef _S1_MATH_H\n"
+    "#define _S1_MATH_H\n"
+    "#define HUGE_VAL  (1e308 * 1e308)\n"
+    "#define INFINITY  (1e308 * 1e308)\n"
+    "#define NAN       (0.0 / 0.0)\n"
+    "double ldexp(double x, int exp);\n"
+    "long double ldexpl(long double x, int exp);\n"
+    "double fabs(double x);\n"
+    "double floor(double x);\n"
+    "double ceil(double x);\n"
+    "double sqrt(double x);\n"
+    "int isnan(double x);\n"
+    "int isinf(double x);\n"
+    "#endif\n"
+  },
+  { "setjmp.h",
+    "#ifndef _S1_SETJMP_H\n"
+    "#define _S1_SETJMP_H\n"
+    "typedef long jmp_buf[8];\n"
+    "int _s1_setjmp(long *env);\n"
+    "void _s1_longjmp(long *env, int val);\n"
+    "#define setjmp(env)      _s1_setjmp(env)\n"
+    "#define _setjmp(env)     _s1_setjmp(env)\n"
+    "void longjmp(jmp_buf env, int val);\n"
+    "#define _longjmp(env, v) _s1_longjmp(env, v)\n"
+    "#endif\n"
+  },
+  { "signal.h",
+    "#ifndef _S1_SIGNAL_H\n"
+    "#define _S1_SIGNAL_H\n"
+    "#define SIGINT  2\n"
+    "#define SIGILL  4\n"
+    "#define SIGABRT 6\n"
+    "#define SIGFPE  8\n"
+    "#define SIGKILL 9\n"
+    "#define SIGSEGV 11\n"
+    "#define SIGPIPE 13\n"
+    "#define SIGTERM 15\n"
+    "#define SIG_DFL ((void (*)(int))0)\n"
+    "#define SIG_IGN ((void (*)(int))1)\n"
+    "typedef void (*sighandler_t)(int);\n"
+    "sighandler_t signal(int sig, sighandler_t h);\n"
+    "int raise(int sig);\n"
+    "#endif\n"
+  },
+  { "stdarg.h",
+    "#ifndef _S1_STDARG_H\n"
+    "#define _S1_STDARG_H\n"
+    "/* Stage-1 passes all arguments in uniform 8-byte stack slots */\n"
+    "typedef long *va_list;\n"
+    "#define va_start(ap, last) ((ap) = ((long *)&(last)) + 1)\n"
+    "#define va_arg(ap, type)   (*(type *)((ap)++))\n"
+    "#define va_copy(dst, src)  ((dst) = (src))\n"
+    "#define va_end(ap)         ((void)(ap))\n"
+    "#endif\n"
+  },
+  { "stdbool.h",
+    "#ifndef _S1_STDBOOL_H\n"
+    "#define _S1_STDBOOL_H\n"
+    "#define bool _Bool\n"
+    "#define true 1\n"
+    "#define false 0\n"
+    "#define __bool_true_false_are_defined 1\n"
+    "#endif\n"
+  },
+  { "stddef.h",
+    "#ifndef _S1_STDDEF_H\n"
+    "#define _S1_STDDEF_H\n"
+    "typedef long ptrdiff_t;\n"
+    "typedef unsigned long size_t;\n"
+    "typedef int wchar_t;\n"
+    "#define NULL ((void *)0)\n"
+    "#define offsetof(t, m) ((size_t)&(((t *)0)->m))\n"
+    "#endif\n"
+  },
+  { "stdint.h",
+    "#ifndef _S1_STDINT_H\n"
+    "#define _S1_STDINT_H\n"
+    "typedef signed char        int8_t;\n"
+    "typedef unsigned char      uint8_t;\n"
+    "typedef short              int16_t;\n"
+    "typedef unsigned short     uint16_t;\n"
+    "typedef int                int32_t;\n"
+    "typedef unsigned int       uint32_t;\n"
+    "typedef long               int64_t;\n"
+    "typedef unsigned long      uint64_t;\n"
+    "typedef long               intptr_t;\n"
+    "typedef unsigned long      uintptr_t;\n"
+    "typedef long               intmax_t;\n"
+    "typedef unsigned long      uintmax_t;\n"
+    "#define INT8_MIN   (-128)\n"
+    "#define INT8_MAX   127\n"
+    "#define UINT8_MAX  255U\n"
+    "#define INT16_MIN  (-32768)\n"
+    "#define INT16_MAX  32767\n"
+    "#define UINT16_MAX 65535U\n"
+    "#define INT32_MIN  (-2147483647 - 1)\n"
+    "#define INT32_MAX  2147483647\n"
+    "#define UINT32_MAX 4294967295U\n"
+    "#define INT64_MIN  (-9223372036854775807L - 1L)\n"
+    "#define INT64_MAX  9223372036854775807L\n"
+    "#define UINT64_MAX 18446744073709551615UL\n"
+    "#define SIZE_MAX   UINT64_MAX\n"
+    "#define INTPTR_MIN INT64_MIN\n"
+    "#define INTPTR_MAX INT64_MAX\n"
+    "#define UINTPTR_MAX UINT64_MAX\n"
+    "#define INT64_C(x)  x##L\n"
+    "#define UINT64_C(x) x##UL\n"
+    "#endif\n"
+  },
+  { "stdio.h",
+    "#ifndef _S1_STDIO_H\n"
+    "#define _S1_STDIO_H\n"
+    "#include <stddef.h>\n"
+    "#include <stdarg.h>\n"
+    "\n"
+    "#define EOF (-1)\n"
+    "#define SEEK_SET 0\n"
+    "#define SEEK_CUR 1\n"
+    "#define SEEK_END 2\n"
+    "#define BUFSIZ 4096\n"
+    "#define FILENAME_MAX 4096\n"
+    "\n"
+    "typedef struct _s1_file {\n"
+    "  int fd;\n"
+    "  int flags;\n"
+    "  int eof;\n"
+    "  int err;\n"
+    "  int has_unget;\n"
+    "  int unget_ch;\n"
+    "  unsigned char buf[4096];\n"
+    "  int pos;\n"
+    "  int len;\n"
+    "} FILE;\n"
+    "\n"
+    "extern FILE *stdin;\n"
+    "extern FILE *stdout;\n"
+    "extern FILE *stderr;\n"
+    "\n"
+    "FILE *fopen(const char *path, const char *mode);\n"
+    "FILE *fdopen(int fd, const char *mode);\n"
+    "FILE *freopen(const char *path, const char *mode, FILE *f);\n"
+    "int fclose(FILE *f);\n"
+    "int fflush(FILE *f);\n"
+    "size_t fread(void *ptr, size_t size, size_t nmemb, FILE *f);\n"
+    "size_t fwrite(const void *ptr, size_t size, size_t nmemb, FILE *f);\n"
+    "int fseek(FILE *f, long offset, int whence);\n"
+    "long ftell(FILE *f);\n"
+    "void rewind(FILE *f);\n"
+    "int feof(FILE *f);\n"
+    "int ferror(FILE *f);\n"
+    "void clearerr(FILE *f);\n"
+    "int fileno(FILE *f);\n"
+    "int fgetc(FILE *f);\n"
+    "int getc(FILE *f);\n"
+    "int getchar(void);\n"
+    "int ungetc(int c, FILE *f);\n"
+    "int fputc(int c, FILE *f);\n"
+    "int putc(int c, FILE *f);\n"
+    "int putchar(int c);\n"
+    "int fputs(const char *s, FILE *f);\n"
+    "int puts(const char *s);\n"
+    "char *fgets(char *s, int size, FILE *f);\n"
+    "int remove(const char *path);\n"
+    "int rename(const char *oldp, const char *newp);\n"
+    "int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap);\n"
+    "int snprintf(char *buf, size_t size, const char *fmt, ...);\n"
+    "int sprintf(char *buf, const char *fmt, ...);\n"
+    "int vfprintf(FILE *f, const char *fmt, va_list ap);\n"
+    "int fprintf(FILE *f, const char *fmt, ...);\n"
+    "int vprintf(const char *fmt, va_list ap);\n"
+    "int printf(const char *fmt, ...);\n"
+    "void perror(const char *s);\n"
+    "#endif\n"
+  },
+  { "stdlib.h",
+    "#ifndef _S1_STDLIB_H\n"
+    "#define _S1_STDLIB_H\n"
+    "#include <stddef.h>\n"
+    "\n"
+    "#define EXIT_SUCCESS 0\n"
+    "#define EXIT_FAILURE 1\n"
+    "#define RAND_MAX 2147483647\n"
+    "\n"
+    "void *malloc(size_t size);\n"
+    "void *calloc(size_t nmemb, size_t size);\n"
+    "void *realloc(void *ptr, size_t size);\n"
+    "void free(void *ptr);\n"
+    "void exit(int status);\n"
+    "void _exit(int status);\n"
+    "void abort(void);\n"
+    "char *getenv(const char *name);\n"
+    "int atoi(const char *s);\n"
+    "long atol(const char *s);\n"
+    "long strtol(const char *nptr, char **endptr, int base);\n"
+    "unsigned long strtoul(const char *nptr, char **endptr, int base);\n"
+    "long long strtoll(const char *nptr, char **endptr, int base);\n"
+    "unsigned long long strtoull(const char *nptr, char **endptr, int base);\n"
+    "double strtod(const char *nptr, char **endptr);\n"
+    "float strtof(const char *nptr, char **endptr);\n"
+    "long double strtold(const char *nptr, char **endptr);\n"
+    "void qsort(void *base, size_t nmemb, size_t size, int (*compar)(const void *, const void *));\n"
+    "char *realpath(const char *path, char *resolved_path);\n"
+    "int abs(int x);\n"
+    "long labs(long x);\n"
+    "int system(const char *cmd);\n"
+    "#endif\n"
+  },
+  { "string.h",
+    "#ifndef _S1_STRING_H\n"
+    "#define _S1_STRING_H\n"
+    "#include <stddef.h>\n"
+    "\n"
+    "void *memcpy(void *dst, const void *src, size_t n);\n"
+    "void *memmove(void *dst, const void *src, size_t n);\n"
+    "void *memset(void *s, int c, size_t n);\n"
+    "int memcmp(const void *a, const void *b, size_t n);\n"
+    "void *memchr(const void *s, int c, size_t n);\n"
+    "size_t strlen(const char *s);\n"
+    "size_t strnlen(const char *s, size_t maxlen);\n"
+    "int strcmp(const char *a, const char *b);\n"
+    "int strncmp(const char *a, const char *b, size_t n);\n"
+    "int strcasecmp(const char *a, const char *b);\n"
+    "int strncasecmp(const char *a, const char *b, size_t n);\n"
+    "char *strcpy(char *dst, const char *src);\n"
+    "char *strncpy(char *dst, const char *src, size_t n);\n"
+    "char *strcat(char *dst, const char *src);\n"
+    "char *strncat(char *dst, const char *src, size_t n);\n"
+    "char *strchr(const char *s, int c);\n"
+    "char *strrchr(const char *s, int c);\n"
+    "char *strpbrk(const char *s, const char *accept);\n"
+    "char *strstr(const char *haystack, const char *needle);\n"
+    "char *strdup(const char *s);\n"
+    "char *strerror(int errnum);\n"
+    "#endif\n"
+  },
+  { "time.h",
+    "#ifndef _S1_TIME_H\n"
+    "#define _S1_TIME_H\n"
+    "#include <stddef.h>\n"
+    "typedef long time_t;\n"
+    "typedef long clock_t;\n"
+    "typedef long suseconds_t;\n"
+    "struct tm {\n"
+    "  int tm_sec;\n"
+    "  int tm_min;\n"
+    "  int tm_hour;\n"
+    "  int tm_mday;\n"
+    "  int tm_mon;\n"
+    "  int tm_year;\n"
+    "  int tm_wday;\n"
+    "  int tm_yday;\n"
+    "  int tm_isdst;\n"
+    "};\n"
+    "struct timespec {\n"
+    "  time_t tv_sec;\n"
+    "  long tv_nsec;\n"
+    "};\n"
+    "time_t time(time_t *tloc);\n"
+    "struct tm *localtime(const time_t *timep);\n"
+    "struct tm *gmtime(const time_t *timep);\n"
+    "#endif\n"
+  },
+  { "unistd.h",
+    "#ifndef _S1_UNISTD_H\n"
+    "#define _S1_UNISTD_H\n"
+    "#include <stddef.h>\n"
+    "#include <sys/types.h>\n"
+    "\n"
+    "#define STDIN_FILENO  0\n"
+    "#define STDOUT_FILENO 1\n"
+    "#define STDERR_FILENO 2\n"
+    "#define F_OK 0\n"
+    "#define X_OK 1\n"
+    "#define W_OK 2\n"
+    "#define R_OK 4\n"
+    "#define _SC_PAGESIZE 30\n"
+    "#define _SC_PAGE_SIZE 30\n"
+    "\n"
+    "extern char **environ;\n"
+    "\n"
+    "ssize_t read(int fd, void *buf, size_t count);\n"
+    "ssize_t write(int fd, const void *buf, size_t count);\n"
+    "int close(int fd);\n"
+    "off_t lseek(int fd, off_t offset, int whence);\n"
+    "int unlink(const char *pathname);\n"
+    "int access(const char *pathname, int mode);\n"
+    "int isatty(int fd);\n"
+    "char *getcwd(char *buf, size_t size);\n"
+    "int chdir(const char *path);\n"
+    "int execvp(const char *file, char *const argv[]);\n"
+    "int execve(const char *path, char *const argv[], char *const envp[]);\n"
+    "pid_t fork(void);\n"
+    "pid_t getpid(void);\n"
+    "long sysconf(int name);\n"
+    "#endif\n"
+  },
+  { "sys/mman.h",
+    "#ifndef _S1_SYS_MMAN_H\n"
+    "#define _S1_SYS_MMAN_H\n"
+    "#include <stddef.h>\n"
+    "#include <sys/types.h>\n"
+    "#define PROT_NONE  0\n"
+    "#define PROT_READ  1\n"
+    "#define PROT_WRITE 2\n"
+    "#define PROT_EXEC  4\n"
+    "#define MAP_SHARED    0x01\n"
+    "#define MAP_PRIVATE   0x02\n"
+    "#define MAP_FIXED     0x10\n"
+    "#define MAP_ANONYMOUS 0x20\n"
+    "#define MAP_ANON      MAP_ANONYMOUS\n"
+    "#define MAP_FAILED ((void *)-1)\n"
+    "void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset);\n"
+    "int munmap(void *addr, size_t length);\n"
+    "int mprotect(void *addr, size_t len, int prot);\n"
+    "#endif\n"
+  },
+  { "sys/stat.h",
+    "#ifndef _S1_SYS_STAT_H\n"
+    "#define _S1_SYS_STAT_H\n"
+    "#include <sys/types.h>\n"
+    "#include <time.h>\n"
+    "\n"
+    "#define S_IFMT   0170000\n"
+    "#define S_IFDIR  0040000\n"
+    "#define S_IFREG  0100000\n"
+    "#define S_IFLNK  0120000\n"
+    "#define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)\n"
+    "#define S_ISREG(m) (((m) & S_IFMT) == S_IFREG)\n"
+    "#define S_ISLNK(m) (((m) & S_IFMT) == S_IFLNK)\n"
+    "\n"
+    "/* Linux x86_64 kernel struct stat layout (144 bytes) */\n"
+    "struct stat {\n"
+    "  dev_t st_dev;\n"
+    "  ino_t st_ino;\n"
+    "  nlink_t st_nlink;\n"
+    "  mode_t st_mode;\n"
+    "  uid_t st_uid;\n"
+    "  gid_t st_gid;\n"
+    "  int __pad0;\n"
+    "  dev_t st_rdev;\n"
+    "  off_t st_size;\n"
+    "  blksize_t st_blksize;\n"
+    "  blkcnt_t st_blocks;\n"
+    "  struct timespec st_atim;\n"
+    "  struct timespec st_mtim;\n"
+    "  struct timespec st_ctim;\n"
+    "  long __unused[3];\n"
+    "};\n"
+    "int stat(const char *path, struct stat *st);\n"
+    "int fstat(int fd, struct stat *st);\n"
+    "int lstat(const char *path, struct stat *st);\n"
+    "int chmod(const char *path, mode_t mode);\n"
+    "int mkdir(const char *path, mode_t mode);\n"
+    "#endif\n"
+  },
+  { "sys/time.h",
+    "#ifndef _S1_SYS_TIME_H\n"
+    "#define _S1_SYS_TIME_H\n"
+    "#include <time.h>\n"
+    "struct timeval {\n"
+    "  time_t tv_sec;\n"
+    "  suseconds_t tv_usec;\n"
+    "};\n"
+    "struct timezone {\n"
+    "  int tz_minuteswest;\n"
+    "  int tz_dsttime;\n"
+    "};\n"
+    "int gettimeofday(struct timeval *tv, struct timezone *tz);\n"
+    "#endif\n"
+  },
+  { "sys/types.h",
+    "#ifndef _S1_SYS_TYPES_H\n"
+    "#define _S1_SYS_TYPES_H\n"
+    "#include <stddef.h>\n"
+    "typedef long ssize_t;\n"
+    "typedef long off_t;\n"
+    "typedef int  pid_t;\n"
+    "typedef unsigned int uid_t;\n"
+    "typedef unsigned int gid_t;\n"
+    "typedef unsigned int mode_t;\n"
+    "typedef unsigned long dev_t;\n"
+    "typedef unsigned long ino_t;\n"
+    "typedef unsigned long nlink_t;\n"
+    "typedef long blksize_t;\n"
+    "typedef long blkcnt_t;\n"
+    "#endif\n"
+  },
+  { NULL, NULL }
+};
+#else
+static const struct { const char *rel; const char *data; } SHIMU_STAGE1_SYSROOT[] = { { NULL, NULL } };
 #endif
 
 /* @doc-c-module C99 Stage-0 x86_64 ELF64 C Compiler | Zero-dependency, zero-blob self-bootstrapping Stage-0 C0 compiler emitting static W^X Linux x86_64 ELF64 executables directly from plain-text codegen (cc/compile in core; cc/exec in exec+fs-write). */
@@ -64023,68 +69651,341 @@ static int cc_parse_opts_c(cstr fn, Val *optm, int *preamble_out, Val **defines_
   return 1;
 }
 
-static Val *do_self_bootstrap_c(cstr out_arg) {
+static void s1_sha256_hex_c(const u8 *buf, uz len, char out_hex[65]) {
+  u8 dig[32];
+  sha256_raw_c(buf, len, dig);
+  for (int i = 0; i < 32; i++) snprintf(out_hex + i * 2, 3, "%02x", dig[i]);
+  out_hex[64] = '\0';
+}
+
+static u8 *s1_read_bin_c(cstr path, uz *out_len) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return NULL;
+  if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
+  long sz = ftell(f);
+  if (sz < 0) { fclose(f); return NULL; }
+  rewind(f);
+  u8 *buf = (u8 *)malloc((uz)sz + 1);
+  if (!buf) { fclose(f); return NULL; }
+  uz got = sz > 0 ? fread(buf, 1, (uz)sz, f) : 0;
+  fclose(f);
+  if (got != (uz)sz) { free(buf); return NULL; }
+  buf[got] = 0;
+  *out_len = got;
+  return buf;
+}
+
+static int s1_write_bin_c(cstr path, const u8 *buf, uz len, mode_t mode) {
+  int fd = open(path, O_CREAT | O_WRONLY | O_TRUNC | O_NOFOLLOW, mode);
+  if (fd < 0) return 0;
+  uz wr = 0;
+  while (wr < len) {
+    ssize_t w = write(fd, buf + wr, len - wr);
+    if (w < 0 && errno == EINTR) continue;
+    if (w <= 0) { close(fd); unlink(path); return 0; }
+    wr += (uz)w;
+  }
+  if (close(fd) != 0) { unlink(path); return 0; }
+  chmod(path, mode);
+  return 1;
+}
+
+static int s1_install_sysroot_c(cstr root_dir, cstr libc_data, uz libc_len, uz *hdr_cnt_out, uz *hdr_bytes_out) {
+  char inc_dir[PATH_MAX + 64], sys_dir[PATH_MAX + 64], lp[PATH_MAX + 64];
+  int n1 = snprintf(inc_dir, sizeof(inc_dir), "%s/include", root_dir);
+  int n2 = snprintf(sys_dir, sizeof(sys_dir), "%s/include/sys", root_dir);
+  int n3 = snprintf(lp, sizeof(lp), "%s/s1_libc.c", root_dir);
+  if (n1 < 0 || (uz)n1 >= sizeof(inc_dir) || n2 < 0 || (uz)n2 >= sizeof(sys_dir) || n3 < 0 || (uz)n3 >= sizeof(lp))
+    return 0;
+  if (mkdir_p(sys_dir) != 0) return 0;
+  if (!s1_write_bin_c(lp, (const u8 *)libc_data, libc_len, 0644)) return 0;
+  uz cnt = 0, bytes = 0;
+  for (uz k = 0; SHIMU_STAGE1_SYSROOT[k].rel; k++) {
+    char hp[PATH_MAX + 128];
+    int hn = snprintf(hp, sizeof(hp), "%s/%s", inc_dir, SHIMU_STAGE1_SYSROOT[k].rel);
+    if (hn < 0 || (uz)hn >= sizeof(hp)) return 0;
+    uz dl = strlen(SHIMU_STAGE1_SYSROOT[k].data);
+    if (!s1_write_bin_c(hp, (const u8 *)SHIMU_STAGE1_SYSROOT[k].data, dl, 0644)) return 0;
+    cnt++;
+    bytes += dl;
+  }
+  if (hdr_cnt_out) *hdr_cnt_out = cnt;
+  if (hdr_bytes_out) *hdr_bytes_out = bytes;
+  return 1;
+}
+
+static Val *do_self_bootstrap_c(cstr out_arg, int verbose) {
   if (!require_cap("fs-write")) return V_NIL;
+  i64 t_all0 = mono_now_ms();
   char out_path[PATH_MAX];
   if (out_arg && out_arg[0]) {
+    if (strlen(out_arg) >= sizeof(out_path) - 16) RERR("self/bootstrap: output path too long");
     snprintf(out_path, sizeof(out_path), "%s", out_arg);
   } else {
     cstr home = getenv("HOME");
-    if (home && home[0]) snprintf(out_path, sizeof(out_path), "%s/.local/bin/shimu-stage1", home);
-    else snprintf(out_path, sizeof(out_path), "./shimu-stage1");
+    if (home && home[0]) {
+      int hn = snprintf(out_path, sizeof(out_path), "%s/.local/bin/shimu-stage1", home);
+      if (hn < 0 || (uz)hn >= sizeof(out_path) - 16) RERR("self/bootstrap: default path too long");
+    } else {
+      snprintf(out_path, sizeof(out_path), "./shimu-stage1");
+    }
   }
+  char sysroot_out[PATH_MAX + 32];
+  int srn = snprintf(sysroot_out, sizeof(sysroot_out), "%s.sysroot", out_path);
+  if (srn < 0 || (uz)srn >= sizeof(sysroot_out)) RERR("self/bootstrap: sysroot path too long");
   if (!require_fs_root_c(out_path, 1)) return V_NIL;
+  if (!require_fs_root_c(sysroot_out, 1)) return V_NIL;
+
   char *slash = strrchr(out_path, '/');
   if (slash && slash > out_path) {
     char pdir[PATH_MAX];
     uz pl = (uz)(slash - out_path);
     if (pl < sizeof(pdir)) { memcpy(pdir, out_path, pl); pdir[pl] = 0; mkdir_p(pdir); }
   }
-  SB(c0src);
-  for (uz k = 0; SHIMU_STAGE1_C0_LINES[k]; k++) sb_s(&c0src, SHIMU_STAGE1_C0_LINES[k]);
-  uz elen = 0;
-  u8 *elf = cc_compile_to_elf64_c(c0src.data, c0src.len, 1, NULL, &elen);
-  free(c0src.data);
-  if (!elf) return V_NIL;
+
+  SB(c0src); uz c0_lines = 0;
+  for (uz k = 0; SHIMU_STAGE1_C0_LINES[k]; k++) { sb_s(&c0src, SHIMU_STAGE1_C0_LINES[k]); c0_lines++; }
+  SB(libcsrc); uz libc_lines = 0;
+  for (uz k = 0; SHIMU_STAGE1_LIBC_LINES[k]; k++) { sb_s(&libcsrc, SHIMU_STAGE1_LIBC_LINES[k]); libc_lines++; }
+  uz hdr_cnt = 0, hdr_bytes = 0;
+  for (uz k = 0; SHIMU_STAGE1_SYSROOT[k].rel; k++) { hdr_cnt++; hdr_bytes += strlen(SHIMU_STAGE1_SYSROOT[k].data); }
+
+  if (verbose) {
+    printf("shimu bootstrap: zero-GCC self-hosting C89 compiler (linux-x86_64)\n");
+    printf("  runtime   : c (host_cc: bypassed; external_tools: 0)\n");
+    printf("  embedded  : stage1.c0 (%zu lines, %zu bytes) + s1_libc.c (%zu lines, %zu bytes) + sysroot (%zu headers, %zu bytes)\n",
+           c0_lines, c0src.len, libc_lines, libcsrc.len, hdr_cnt, hdr_bytes);
+    fflush(stdout);
+  }
+
+  /* [1/4] Stage-0 (in-process C0) -> gen1 */
+  i64 t1 = mono_now_ms();
+  uz gen1_len = 0;
+  u8 *gen1 = cc_compile_to_elf64_c(c0src.data, c0src.len, 1, NULL, &gen1_len);
+  if (!gen1) { free(c0src.data); free(libcsrc.data); return V_NIL; }
+  i64 dt1 = mono_now_ms() - t1;
+  char gen1_sha[65];
+  s1_sha256_hex_c(gen1, gen1_len, gen1_sha);
+  if (verbose) {
+    printf("  [1/4] stage0   : stage1.c0 -> gen1 (static W^X ELF64, 0 external tools)\n");
+    printf("                   %zu bytes, sha256=%s (%lld ms)\n", gen1_len, gen1_sha, (long long)dt1);
+    fflush(stdout);
+  }
+
+  char gen2_sha[65] = "", gen3_sha[65] = "";
+  uz gen2_len = 0, gen3_len = 0;
+  int fixpoint = 0, verified = 0;
+  char smoke_out[256] = "";
+  u8 *final_elf = gen1;
+  uz final_len = gen1_len;
+  u8 *gen3_buf = NULL;
+
+  char tdir[PATH_MAX + 32];
+  int have_tdir = (mk_priv_tmpdir_c("shimu_s1boot_", tdir, sizeof(tdir)) == 0);
+
+#if defined(__linux__) && defined(__x86_64__)
+  if (have_tdir && get_cap_provider("exec")) {
+    char p_gen1[PATH_MAX + 64], p_gen2[PATH_MAX + 64], p_gen3[PATH_MAX + 64];
+    char p_s1c[PATH_MAX + 64], p_sr[PATH_MAX + 64], p_inc[PATH_MAX + 80], p_libc[PATH_MAX + 80];
+    char p_smkc[PATH_MAX + 64], p_smkb[PATH_MAX + 64];
+    snprintf(p_gen1, sizeof(p_gen1), "%s/gen1", tdir);
+    snprintf(p_gen2, sizeof(p_gen2), "%s/gen2", tdir);
+    snprintf(p_gen3, sizeof(p_gen3), "%s/gen3", tdir);
+    snprintf(p_s1c,  sizeof(p_s1c),  "%s/stage1.c0", tdir);
+    snprintf(p_sr,   sizeof(p_sr),   "%s/sysroot", tdir);
+    snprintf(p_inc,  sizeof(p_inc),  "%s/sysroot/include", tdir);
+    snprintf(p_libc, sizeof(p_libc), "%s/sysroot/s1_libc.c", tdir);
+    snprintf(p_smkc, sizeof(p_smkc), "%s/smoke.c", tdir);
+    snprintf(p_smkb, sizeof(p_smkb), "%s/smoke", tdir);
+
+    if (!s1_write_bin_c(p_gen1, gen1, gen1_len, 0755) ||
+        !s1_write_bin_c(p_s1c, (const u8 *)c0src.data, c0src.len, 0644) ||
+        !s1_install_sysroot_c(p_sr, libcsrc.data, libcsrc.len, NULL, NULL)) {
+      rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data);
+      RERR("self/bootstrap: failed staging temporary workspace");
+    }
+
+    /* [2/4] Self-host pass 1: gen1(stage1.c0 + s1_libc.c) -> gen2 */
+    i64 t2 = mono_now_ms();
+    char *av2[] = { p_gen1, "-I", p_inc, p_libc, p_s1c, "-o", p_gen2, NULL };
+    int rc2 = 0;
+    char *log2 = run_argv(av2, NULL, 0, &rc2, NULL);
+    i64 dt2 = mono_now_ms() - t2;
+    if (rc2 != 0) {
+      Val *e = rerr("self/bootstrap: stage1 self-host pass 1 (gen1 -> gen2) failed (rc=%d): %s", rc2, log2 ? log2 : "");
+      free(log2); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data);
+      return e;
+    }
+    free(log2);
+    chmod(p_gen2, 0755);
+    u8 *gen2_buf = s1_read_bin_c(p_gen2, &gen2_len);
+    if (!gen2_buf || gen2_len < 64) {
+      free(gen2_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data);
+      RERR("self/bootstrap: gen2 binary missing or truncated");
+    }
+    s1_sha256_hex_c(gen2_buf, gen2_len, gen2_sha);
+    free(gen2_buf);
+    if (verbose) {
+      printf("  [2/4] selfhost : gen1(stage1.c0 + s1_libc.c) -> gen2 (0 host headers, 0 host libc)\n");
+      printf("                   %zu bytes, sha256=%s (%lld ms)\n", gen2_len, gen2_sha, (long long)dt2);
+      fflush(stdout);
+    }
+
+    /* [3/4] Triple-stage fixpoint proof: gen2(stage1.c0 + s1_libc.c) -> gen3 */
+    i64 t3 = mono_now_ms();
+    char *av3[] = { p_gen2, "-I", p_inc, p_libc, p_s1c, "-o", p_gen3, NULL };
+    int rc3 = 0;
+    char *log3 = run_argv(av3, NULL, 0, &rc3, NULL);
+    i64 dt3 = mono_now_ms() - t3;
+    if (rc3 != 0) {
+      Val *e = rerr("self/bootstrap: stage1 fixpoint pass 2 (gen2 -> gen3) failed (rc=%d): %s", rc3, log3 ? log3 : "");
+      free(log3); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data);
+      return e;
+    }
+    free(log3);
+    chmod(p_gen3, 0755);
+    gen3_buf = s1_read_bin_c(p_gen3, &gen3_len);
+    if (!gen3_buf || gen3_len < 64) {
+      free(gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data);
+      RERR("self/bootstrap: gen3 binary missing or truncated");
+    }
+    s1_sha256_hex_c(gen3_buf, gen3_len, gen3_sha);
+    fixpoint = (gen2_len == gen3_len && strcmp(gen2_sha, gen3_sha) == 0);
+    if (verbose) {
+      printf("  [3/4] fixpoint : gen2(stage1.c0 + s1_libc.c) -> gen3\n");
+      printf("                   %zu bytes, sha256=%s (%lld ms)\n", gen3_len, gen3_sha, (long long)dt3);
+      printf("                   PROOF: sha256(gen2) %s sha256(gen3) [%s]\n",
+             fixpoint ? "==" : "!=",
+             fixpoint ? "BIT-EXACT SELF-HOSTING FIXPOINT" : "FIXPOINT MISMATCH");
+      fflush(stdout);
+    }
+    if (!fixpoint) {
+      free(gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data);
+      RERR("self/bootstrap: self-hosting fixpoint mismatch (gen2=%s != gen3=%s)", gen2_sha, gen3_sha);
+    }
+
+    /* [4/4] Live C89 smoke compile & execute via gen3 */
+    static const char S1_SMOKE_C[] =
+      "#include <stdio.h>\n"
+      "#include <stdlib.h>\n"
+      "#include <string.h>\n"
+      "#include <math.h>\n"
+      "#define SQR(x) ((x) * (x))\n"
+      "typedef enum { K_INT, K_DBL } Kind;\n"
+      "typedef struct { Kind k; union { int i; double d; } u; } Box;\n"
+      "static int cmp_int(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }\n"
+      "int main(void) {\n"
+      "  int arr[5] = { 42, 7, 19, 3, 100 };\n"
+      "  Box b; b.k = K_DBL; b.u.d = sqrt(SQR(3.0) + SQR(4.0));\n"
+      "  qsort(arr, 5, sizeof(int), cmp_int);\n"
+      "  printf(\"sorted=%d,%d,%d,%d,%d hyp=%.1f\\n\", arr[0], arr[1], arr[2], arr[3], arr[4], b.u.d);\n"
+      "  return 0;\n"
+      "}\n";
+    if (!s1_write_bin_c(p_smkc, (const u8 *)S1_SMOKE_C, sizeof(S1_SMOKE_C) - 1, 0644)) {
+      free(gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data);
+      RERR("self/bootstrap: failed writing C89 smoke probe");
+    }
+    i64 t4 = mono_now_ms();
+    char *av4c[] = { p_gen3, "-I", p_inc, p_libc, p_smkc, "-o", p_smkb, NULL };
+    int rc4c = 0;
+    char *log4c = run_argv(av4c, NULL, 0, &rc4c, NULL);
+    if (rc4c != 0) {
+      Val *e = rerr("self/bootstrap: C89 smoke compile failed (rc=%d): %s", rc4c, log4c ? log4c : "");
+      free(log4c); free(gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data);
+      return e;
+    }
+    free(log4c);
+    chmod(p_smkb, 0755);
+    char *av4r[] = { p_smkb, NULL };
+    int rc4r = 0;
+    char *out4r = run_argv(av4r, NULL, 0, &rc4r, NULL);
+    i64 dt4 = mono_now_ms() - t4;
+    if (out4r) {
+      strip_trailing_nl(out4r);
+      snprintf(smoke_out, sizeof(smoke_out), "%s", out4r);
+      free(out4r);
+    }
+    verified = (fixpoint && rc4r == 0 && STREQ(smoke_out, "sorted=3,7,19,42,100 hyp=5.0"));
+    if (verbose) {
+      printf("  [4/4] c89-smoke: gen3(stdio/stdlib/math/union/enum/double/qsort/macros) -> ELF64 -> exec\n");
+      printf("                   rc=%d, out=\"%s\" (%lld ms)\n", rc4r, smoke_out, (long long)dt4);
+      fflush(stdout);
+    }
+    if (!verified) {
+      free(gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data);
+      RERR("self/bootstrap: C89 smoke verification failed (rc=%d, out=\"%s\")", rc4r, smoke_out);
+    }
+    final_elf = gen3_buf;
+    final_len = gen3_len;
+  } else if (verbose) {
+    printf("  [2-4] selfhost : skipped (exec capability denied or temp workspace unavailable)\n");
+    fflush(stdout);
+  }
+#else
+  if (verbose) {
+    printf("  [2-4] selfhost : skipped (cross-compiled linux-x86_64 ELF64 on non-linux-x86_64 host)\n");
+    fflush(stdout);
+  }
+#endif
+  if (have_tdir) rm_rf(tdir);
+
+  /* Atomic install of final binary + companion sysroot */
   char tpath[PATH_MAX + 32];
   snprintf(tpath, sizeof(tpath), "%s.tmp.%ld", out_path, (long)getpid());
-  if (!require_fs_root_c(tpath, 0)) { free(elf); return V_NIL; }
-  int fd = open(tpath, O_CREAT | O_WRONLY | O_EXCL, 0755);
-  if (fd < 0) { free(elf); RERR("self/bootstrap: cannot write '%s'", out_path); }
+  if (!require_fs_root_c(tpath, 0)) { free(gen3_buf); free(gen1); free(c0src.data); free(libcsrc.data); return V_NIL; }
+  int fd = open(tpath, O_CREAT | O_WRONLY | O_EXCL | O_NOFOLLOW, 0755);
+  if (fd < 0) { free(gen3_buf); free(gen1); free(c0src.data); free(libcsrc.data); RERR("self/bootstrap: cannot write '%s'", out_path); }
   uz wr = 0;
-  while (wr < elen) {
-    ssize_t w = write(fd, elf + wr, elen - wr);
+  while (wr < final_len) {
+    ssize_t w = write(fd, final_elf + wr, final_len - wr);
     if (w < 0 && errno == EINTR) continue;
-    if (w <= 0) { close(fd); unlink(tpath); free(elf); RERR("self/bootstrap: write failed"); }
+    if (w <= 0) { close(fd); unlink(tpath); free(gen3_buf); free(gen1); free(c0src.data); free(libcsrc.data); RERR("self/bootstrap: write failed"); }
     wr += (uz)w;
   }
   close(fd);
-  free(elf);
   chmod(tpath, 0755);
-  if (rename(tpath, out_path) != 0) { unlink(tpath); RERR("self/bootstrap: failed moving '%s'", out_path); }
-  int verified = 0;
-#if defined(__linux__) && defined(__x86_64__)
-  if (get_cap_provider("exec")) {
-    char runp[PATH_MAX + 4];
-    if (strchr(out_path, '/')) snprintf(runp, sizeof(runp), "%s", out_path);
-    else snprintf(runp, sizeof(runp), "./%s", out_path);
-    Val *av = mkl(); lpush(av, mks(runp)); lpush(av, mks("-p")); lpush(av, mks("(sys/runtime)"));
-    Val *pr = run_proc_c(av, NULL);
-    if (!g_err && pr && pr->type == T_MAP) {
-      int fo = 0; Val *ov = mget(pr, "out", &fo);
-      if (fo && ov->type == T_STR && (STREQ(SS(ov), "\"stage1-elf64\"\n") || STREQ(SS(ov), "\"stage1-elf64\"")))
-        verified = 1;
-    }
-    g_err = 0; free(g_err_msg); g_err_msg = NULL;
+  if (rename(tpath, out_path) != 0) {
+    unlink(tpath); free(gen3_buf); free(gen1); free(c0src.data); free(libcsrc.data);
+    RERR("self/bootstrap: failed moving '%s'", out_path);
   }
-#endif
+  if (!s1_install_sysroot_c(sysroot_out, libcsrc.data, libcsrc.len, NULL, NULL)) {
+    free(gen3_buf); free(gen1); free(c0src.data); free(libcsrc.data);
+    RERR("self/bootstrap: failed installing sysroot '%s'", sysroot_out);
+  }
+
+  free(gen3_buf);
+  free(gen1);
+  free(c0src.data);
+  free(libcsrc.data);
+
+  i64 total_ms = mono_now_ms() - t_all0;
+  if (verbose) {
+    printf("  installed : %s (%zu bytes, static W^X ELF64, 0 dynamic libs, verified=%s, total=%lld ms)\n",
+           out_path, final_len, verified ? "true" : "false", (long long)total_ms);
+    printf("  sysroot   : %s (%zu headers + s1_libc.c)\n", sysroot_out, hdr_cnt);
+    printf("  invoke    : %s -I %s/include %s/s1_libc.c prog.c -o prog\n", out_path, sysroot_out, sysroot_out);
+    printf("              or: shimu --cc --stage1 prog.c -o prog\n");
+    fflush(stdout);
+  }
+
   Val *m = mkm();
   mput(m, "ok", V_TRUE);
   mputs(m, "path", out_path);
-  mputi(m, "bytes", (i64)elen);
+  mputs(m, "sysroot", sysroot_out);
+  mputi(m, "bytes", (i64)final_len);
   mputs(m, "target", "linux-x86_64");
-  mputs(m, "runtime", "stage1-elf64");
+  mputs(m, "compiler", "shimu-stage1");
+  mputs(m, "runtime", "stage1-c89");
+  mputi(m, "gen1_bytes", (i64)gen1_len);
+  mputs(m, "gen1_sha256", gen1_sha);
+  mputi(m, "gen2_bytes", (i64)gen2_len);
+  mputs(m, "gen2_sha256", gen2_sha);
+  mputi(m, "gen3_bytes", (i64)gen3_len);
+  mputs(m, "gen3_sha256", gen3_sha);
+  mput(m, "fixpoint", fixpoint ? V_TRUE : V_FALSE);
+  mputs(m, "smoke_out", smoke_out);
   mput(m, "verified", verified ? V_TRUE : V_FALSE);
+  mputi(m, "elapsed_ms", total_ms);
   return m;
 }
 
@@ -64198,10 +70099,17 @@ static Val *call_builtin_cc_c(cstr name, Val **args, uz argc, Env *env) {
     return res;
   }
   FN("self/bootstrap") {
-    CHK_AC(0, 1);
+    CHK_AC(0, 2);
     cstr out_arg = NULL;
-    if (argc == 1) { EXP_T(0, T_STR); out_arg = A0S; }
-    return do_self_bootstrap_c(out_arg);
+    int verbose = 0;
+    if (argc >= 1 && args[0]->type != T_NIL) { EXP_T(0, T_STR); out_arg = A0S; }
+    if (argc == 2) {
+      EXP_T(1, T_MAP);
+      int fv = 0;
+      Val *vv = mget(args[1], "verbose", &fv);
+      if (fv && vv->type == T_BOOL && vv->u.b) verbose = 1;
+    }
+    return do_self_bootstrap_c(out_arg, verbose);
   }
   return V_UNHANDLED;
 }
@@ -72216,59 +78124,123 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "        (when (not (nil? tmp-obj-dir))\n",
   "          (try (when (fs/exists? tmp-obj-dir) (fs/rm tmp-obj-dir)) (catch _ nil)))))))\n",
   "\n",
+  "; ---- Embedded Self-Hosting Stage-1 C89 Compiler Backend (zero host GCC) ----\n",
+  "\n",
+  "(defn ccx-ensure-stage1! (cdir)\n",
+  "  (let ((sdir (path/join cdir \"stage1_selfhost\"))\n",
+  "        (sbin (path/join sdir \"shimu-stage1\"))\n",
+  "        (sr   (str sbin \".sysroot\"))\n",
+  "        (inc  (path/join sr \"include\"))\n",
+  "        (libc (path/join sr \"s1_libc.c\")))\n",
+  "    (when (not (and (fs/file? sbin) (fs/file? libc) (fs/file? (path/join inc \"stdio.h\"))))\n",
+  "      (when (not (fs/dir? sdir)) (fs/mkdir sdir))\n",
+  "      (let ((res (self/bootstrap sbin)))\n",
+  "        (when (not (get res \"verified\" false))\n",
+  "          (error \"shimu --cc --stage1: embedded Stage-1 bootstrap verification failed\"))))\n",
+  "    (map \"bin\" sbin \"sysroot\" sr \"inc\" inc \"libc\" libc)))\n",
+  "\n",
+  "(defn ccx-compile-stage1 (files final-out o)\n",
+  "  (when (or (not (= (sys/os) \"linux\")) (not (= (sys/arch) \"x86_64\")))\n",
+  "    (error (str \"shimu --cc --stage1: embedded Stage-1 C89 compiler targets linux/x86_64 (host: \"\n",
+  "                (sys/os) \"/\" (sys/arch) \")\")))\n",
+  "  (when (get o \"shared\" false)\n",
+  "    (error \"shimu --cc --stage1: produces static W^X ELF64 executables only (no -shared)\"))\n",
+  "  (when (get o \"compile_only\" false)\n",
+  "    (error \"shimu --cc --stage1: produces static W^X ELF64 executables directly (no -c object mode)\"))\n",
+  "  (for (sf files)\n",
+  "    (when (not (fs/file? sf))\n",
+  "      (error (str \"shimu --cc --stage1: input file not found: \" sf))))\n",
+  "  (let ((eg (fn (k df) (try (env/get k df) (catch _ df))))\n",
+  "        (home (eg \"HOME\" (eg \"USERPROFILE\" \"\")))\n",
+  "        (cdir (let ((d (get o \"cache_dir\" \"\")))\n",
+  "                (if (> (str/len d) 0) d (ccx-default-cache-dir (sys/os) home eg))))\n",
+  "        (s1 (ccx-ensure-stage1! cdir))\n",
+  "        (av (list (get s1 \"bin\") \"-I\" (get s1 \"inc\")))\n",
+  "        (pdir (path/dirname final-out))\n",
+  "        (tmp-out (str final-out \".tmp.\" (sys/pid))))\n",
+  "    (for (d (get o \"include_dirs\" (list)))\n",
+  "      (set! av (push av \"-I\"))\n",
+  "      (set! av (push av d)))\n",
+  "    (for (d (ccx-norm-defines (get o \"defines\" (list))))\n",
+  "      (set! av (push av (str \"-D\" d))))\n",
+  "    (set! av (push av (get s1 \"libc\")))\n",
+  "    (for (sf files)\n",
+  "      (set! av (push av sf)))\n",
+  "    (set! av (push av \"-o\"))\n",
+  "    (set! av (push av tmp-out))\n",
+  "    (when (and (> (str/len pdir) 0) (not (= pdir \".\")) (not (fs/dir? pdir)))\n",
+  "      (fs/mkdir pdir))\n",
+  "    (try\n",
+  "      (do\n",
+  "        (let ((r (proc/run av)))\n",
+  "          (when (not (= (get r \"code\" 1) 0))\n",
+  "            (error (str \"shimu --cc (stage1) failed (code \" (get r \"code\") \"):\\n\"\n",
+  "                        (get r \"err\" \"\") (get r \"out\" \"\")))))\n",
+  "        (try (fs/chmod tmp-out 493) (catch _ nil))\n",
+  "        (fs/mv tmp-out final-out)\n",
+  "        final-out)\n",
+  "      (finally\n",
+  "        (try (when (fs/exists? tmp-out) (fs/rm tmp-out)) (catch _ nil))))))\n",
+  "\n",
   "(defn ccx/compile (srcs out opts & recon-opt)\n",
   "  (when (not (sys/cap? \"exec\"))     (error \"capability denied: exec\"))\n",
   "  (when (not (sys/cap? \"fs-read\"))  (error \"capability denied: fs-read\"))\n",
   "  (when (not (sys/cap? \"fs-write\")) (error \"capability denied: fs-write\"))\n",
   "  (let ((o (if (map? opts) opts (map)))\n",
   "        (files (if (list? srcs) srcs (list srcs)))\n",
-  "        (explicit (get o \"compiler\" \"\"))\n",
-  "        (rec (if (and (> (len recon-opt) 0) (map? (nth recon-opt 0)))\n",
-  "               (nth recon-opt 0)\n",
-  "               (ccx/recon (map \"compiler\" explicit))))\n",
-  "        (comp (get rec \"best\"))\n",
-  "        (ftlc-comp (get rec \"ftlc\" nil)))\n",
-  "    (when (nil? comp)\n",
-  "      (error (str \"shimu --cc: no ready C99 compiler found.\\n  \"\n",
-  "                  (str/join (get rec \"hints\" (list)) \"\\n  \"))))\n",
-  "    (for (sf files)\n",
-  "      (when (not (fs/file? sf))\n",
-  "        (error (str \"shimu --cc: input file not found: \" sf))))\n",
-  "    (let ((comp-only (get o \"compile_only\" false))\n",
-  "          (is-shared (get o \"shared\" false))\n",
-  "          (out-s (ccx-slash out))\n",
-  "          (ext (if (and (= (get rec \"os\") \"windows\") (not comp-only) (not is-shared) (not (str/ends-with? (str/lower out-s) \".exe\"))) \".exe\" \"\"))\n",
-  "          (final-out (str out-s ext))\n",
-  "          (eg (fn (k df) (try (env/get k df) (catch _ df))))\n",
-  "          (home (eg \"HOME\" (eg \"USERPROFILE\" \"\")))\n",
-  "          (ftlc-sdir (ccx-ftlc-state-dir (get rec \"os\" (sys/os)) home eg))\n",
-  "          (try-auto-ftlc (and (= explicit \"\")\n",
-  "                              (not (get o \"no_ftlc\" false))\n",
-  "                              (not (nil? ftlc-comp))\n",
-  "                              (not (get comp \"is_ftlc\" false)))))\n",
-  "      (if try-auto-ftlc\n",
-  "        (let ((inc (get o \"include_dirs\" (list)))\n",
-  "              (all-files (ccx-collect-includes files inc))\n",
-  "              (caps (ccx-ftlc-get-caps ftlc-comp ftlc-sdir)))\n",
-  "          (ccx-ftlc-maybe-bg-upgrade! ftlc-comp ftlc-sdir)\n",
-  "          (if (ccx-ftlc-eligible? all-files o caps)\n",
-  "            (let ((o-f (assoc o \"_ftlc_caps\" caps))\n",
-  "                  (f-ok nil))\n",
-  "              (try\n",
-  "                (set! f-ok (ccx-compile-with ftlc-comp files final-out o-f rec))\n",
-  "                (catch e\n",
-  "                  (ccx-ftlc-learn-failure! ftlc-comp ftlc-sdir (to-str e) (get o \"flags\" (list)) (get o \"libs\" (list)) caps)\n",
-  "                  (set! f-ok nil)))\n",
-  "              (if (not (nil? f-ok))\n",
-  "                f-ok\n",
+  "        (explicit (get o \"compiler\" \"\")))\n",
+  "    (if (or (get o \"stage1\" false) (= explicit \"stage1\"))\n",
+  "      (ccx-compile-stage1 files (ccx-slash out) o)\n",
+  "      (let ((rec (if (and (> (len recon-opt) 0) (map? (nth recon-opt 0)))\n",
+  "                   (nth recon-opt 0)\n",
+  "                   (ccx/recon (map \"compiler\" explicit))))\n",
+  "            (comp (get rec \"best\"))\n",
+  "            (ftlc-comp (get rec \"ftlc\" nil)))\n",
+  "        (when (nil? comp)\n",
+  "          (if (and (= (get rec \"os\") \"linux\") (= (get rec \"arch\") \"x86_64\")\n",
+  "                   (not (get o \"shared\" false)) (not (get o \"compile_only\" false))\n",
+  "                   (= explicit \"\"))\n",
+  "            (return (ccx-compile-stage1 files (ccx-slash out) o))\n",
+  "            (error (str \"shimu --cc: no ready C99 compiler found.\\n  \"\n",
+  "                        (str/join (get rec \"hints\" (list)) \"\\n  \")))))\n",
+  "        (for (sf files)\n",
+  "          (when (not (fs/file? sf))\n",
+  "            (error (str \"shimu --cc: input file not found: \" sf))))\n",
+  "        (let ((comp-only (get o \"compile_only\" false))\n",
+  "              (is-shared (get o \"shared\" false))\n",
+  "              (out-s (ccx-slash out))\n",
+  "              (ext (if (and (= (get rec \"os\") \"windows\") (not comp-only) (not is-shared) (not (str/ends-with? (str/lower out-s) \".exe\"))) \".exe\" \"\"))\n",
+  "              (final-out (str out-s ext))\n",
+  "              (eg (fn (k df) (try (env/get k df) (catch _ df))))\n",
+  "              (home (eg \"HOME\" (eg \"USERPROFILE\" \"\")))\n",
+  "              (ftlc-sdir (ccx-ftlc-state-dir (get rec \"os\" (sys/os)) home eg))\n",
+  "              (try-auto-ftlc (and (= explicit \"\")\n",
+  "                                  (not (get o \"no_ftlc\" false))\n",
+  "                                  (not (nil? ftlc-comp))\n",
+  "                                  (not (get comp \"is_ftlc\" false)))))\n",
+  "          (if try-auto-ftlc\n",
+  "            (let ((inc (get o \"include_dirs\" (list)))\n",
+  "                  (all-files (ccx-collect-includes files inc))\n",
+  "                  (caps (ccx-ftlc-get-caps ftlc-comp ftlc-sdir)))\n",
+  "              (ccx-ftlc-maybe-bg-upgrade! ftlc-comp ftlc-sdir)\n",
+  "              (if (ccx-ftlc-eligible? all-files o caps)\n",
+  "                (let ((o-f (assoc o \"_ftlc_caps\" caps))\n",
+  "                      (f-ok nil))\n",
+  "                  (try\n",
+  "                    (set! f-ok (ccx-compile-with ftlc-comp files final-out o-f rec))\n",
+  "                    (catch e\n",
+  "                      (ccx-ftlc-learn-failure! ftlc-comp ftlc-sdir (to-str e) (get o \"flags\" (list)) (get o \"libs\" (list)) caps)\n",
+  "                      (set! f-ok nil)))\n",
+  "                  (if (not (nil? f-ok))\n",
+  "                    f-ok\n",
+  "                    (ccx-compile-with comp files final-out o rec)))\n",
   "                (ccx-compile-with comp files final-out o rec)))\n",
-  "            (ccx-compile-with comp files final-out o rec)))\n",
-  "        (let ((o-use (if (get comp \"is_ftlc\" false)\n",
-  "                       (let ((caps (ccx-ftlc-get-caps comp ftlc-sdir)))\n",
-  "                         (ccx-ftlc-maybe-bg-upgrade! comp ftlc-sdir)\n",
-  "                         (assoc o \"_ftlc_caps\" caps))\n",
-  "                       o)))\n",
-  "          (ccx-compile-with comp files final-out o-use rec))))))\n",
+  "            (let ((o-use (if (get comp \"is_ftlc\" false)\n",
+  "                           (let ((caps (ccx-ftlc-get-caps comp ftlc-sdir)))\n",
+  "                             (ccx-ftlc-maybe-bg-upgrade! comp ftlc-sdir)\n",
+  "                             (assoc o \"_ftlc_caps\" caps))\n",
+  "                           o)))\n",
+  "              (ccx-compile-with comp files final-out o-use rec))))))))\n",
   "\n",
   "(defn ccx-cache-bin-path (name cdir comp os-tag arch ext all-files o)\n",
   "  (let ((inc (get o \"include_dirs\" (list)))\n",
@@ -72292,66 +78264,84 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "(defn ccx/compile-cached (name srcs opts)\n",
   "  (let ((o (if (map? opts) opts (map)))\n",
   "        (files (if (list? srcs) srcs (list srcs)))\n",
-  "        (explicit (get o \"compiler\" \"\"))\n",
-  "        (rec (ccx/recon (map \"compiler\" explicit)))\n",
-  "        (comp (get rec \"best\"))\n",
-  "        (ftlc-comp (get rec \"ftlc\" nil)))\n",
-  "    (when (nil? comp)\n",
-  "      (error (str \"shimu --cc: no ready C99 compiler found.\\n  \"\n",
-  "                  (str/join (get rec \"hints\" (list)) \"\\n  \"))))\n",
-  "    (for (sf files)\n",
-  "      (when (not (fs/file? sf))\n",
-  "        (error (str \"shimu --cc: input file not found: \" sf))))\n",
-  "    (let ((inc (get o \"include_dirs\" (list)))\n",
-  "          (watch (get o \"watch_files\" (list)))\n",
-  "          (all-files (ccx-collect-includes (concat files watch) inc))\n",
-  "          (os-tag (get rec \"os\"))\n",
-  "          (arch (get rec \"arch\" \"\"))\n",
-  "          (comp-only (get o \"compile_only\" false))\n",
-  "          (is-shared (get o \"shared\" false))\n",
-  "          (ext (cond\n",
-  "                 (comp-only (if (get comp \"is_msvc\" false) \".obj\" \".o\"))\n",
-  "                 (is-shared (cond ((= os-tag \"windows\") \".dll\") ((= os-tag \"macos\") \".dylib\") (else \".so\")))\n",
-  "                 (else (ccx-exe-ext os-tag))))\n",
-  "          (eg (fn (k df) (try (env/get k df) (catch _ df))))\n",
-  "          (home (eg \"HOME\" (eg \"USERPROFILE\" \"\")))\n",
-  "          (cdir (let ((d (get o \"cache_dir\" \"\")))\n",
-  "                  (if (> (str/len d) 0) d (ccx-default-cache-dir os-tag home eg))))\n",
-  "          (ftlc-sdir (ccx-ftlc-state-dir os-tag home eg))\n",
-  "          (try-auto-ftlc (and (= explicit \"\")\n",
-  "                              (not (get o \"no_ftlc\" false))\n",
-  "                              (not (nil? ftlc-comp))\n",
-  "                              (not (get comp \"is_ftlc\" false))))\n",
-  "          (cc-bin (ccx-cache-bin-path name cdir comp os-tag arch ext all-files o)))\n",
-  "      (when (not (fs/dir? cdir)) (fs/mkdir cdir))\n",
-  "      (if try-auto-ftlc\n",
-  "        (let ((ftlc-bin (ccx-cache-bin-path name cdir ftlc-comp os-tag arch ext all-files o)))\n",
-  "          (cond\n",
-  "            ((fs/file? ftlc-bin) ftlc-bin)\n",
-  "            ((fs/file? cc-bin) cc-bin)\n",
-  "            (else\n",
-  "             (let ((caps (ccx-ftlc-get-caps ftlc-comp ftlc-sdir)))\n",
-  "               (ccx-ftlc-maybe-bg-upgrade! ftlc-comp ftlc-sdir)\n",
-  "               (if (ccx-ftlc-eligible? all-files o caps)\n",
-  "                 (let ((f-ok nil))\n",
-  "                   (try\n",
-  "                     (set! f-ok (ccx-compile-with ftlc-comp files ftlc-bin (assoc (assoc o \"_is_cache\" true) \"_ftlc_caps\" caps) rec))\n",
-  "                     (catch e\n",
-  "                       (ccx-ftlc-learn-failure! ftlc-comp ftlc-sdir (to-str e) (get o \"flags\" (list)) (get o \"libs\" (list)) caps)\n",
-  "                       (set! f-ok nil)))\n",
-  "                   (if (not (nil? f-ok))\n",
-  "                     f-ok\n",
-  "                     (ccx-compile-with comp files cc-bin (assoc o \"_is_cache\" true) rec)))\n",
-  "                 (ccx-compile-with comp files cc-bin (assoc o \"_is_cache\" true) rec))))))\n",
-  "        (do\n",
-  "          (when (not (fs/file? cc-bin))\n",
-  "            (let ((o-use (if (get comp \"is_ftlc\" false)\n",
-  "                           (let ((caps (ccx-ftlc-get-caps comp ftlc-sdir)))\n",
-  "                             (ccx-ftlc-maybe-bg-upgrade! comp ftlc-sdir)\n",
-  "                             (assoc (assoc o \"_is_cache\" true) \"_ftlc_caps\" caps))\n",
-  "                           (assoc o \"_is_cache\" true))))\n",
-  "              (ccx-compile-with comp files cc-bin o-use rec)))\n",
-  "          cc-bin)))))\n",
+  "        (explicit (get o \"compiler\" \"\")))\n",
+  "    (if (or (get o \"stage1\" false) (= explicit \"stage1\"))\n",
+  "      (let ((inc (get o \"include_dirs\" (list)))\n",
+  "            (watch (get o \"watch_files\" (list)))\n",
+  "            (all-files (ccx-collect-includes (concat files watch) inc))\n",
+  "            (eg (fn (k df) (try (env/get k df) (catch _ df))))\n",
+  "            (home (eg \"HOME\" (eg \"USERPROFILE\" \"\")))\n",
+  "            (cdir (let ((d (get o \"cache_dir\" \"\")))\n",
+  "                    (if (> (str/len d) 0) d (ccx-default-cache-dir (sys/os) home eg))))\n",
+  "            (s1-comp (map \"kind\" \"stage1\" \"path\" \"embedded-stage1\" \"version\" \"stage1-c89\"))\n",
+  "            (s1-bin (ccx-cache-bin-path name cdir s1-comp (sys/os) (sys/arch) \"\" all-files o)))\n",
+  "        (when (not (fs/dir? cdir)) (fs/mkdir cdir))\n",
+  "        (when (not (fs/file? s1-bin))\n",
+  "          (ccx-compile-stage1 files s1-bin o))\n",
+  "        s1-bin)\n",
+  "      (let ((rec (ccx/recon (map \"compiler\" explicit)))\n",
+  "            (comp (get rec \"best\"))\n",
+  "            (ftlc-comp (get rec \"ftlc\" nil)))\n",
+  "        (when (nil? comp)\n",
+  "          (if (and (= (get rec \"os\") \"linux\") (= (get rec \"arch\") \"x86_64\")\n",
+  "                   (not (get o \"shared\" false)) (not (get o \"compile_only\" false))\n",
+  "                   (= explicit \"\"))\n",
+  "            (return (ccx/compile-cached name srcs (assoc o \"stage1\" true)))\n",
+  "            (error (str \"shimu --cc: no ready C99 compiler found.\\n  \"\n",
+  "                        (str/join (get rec \"hints\" (list)) \"\\n  \")))))\n",
+  "        (for (sf files)\n",
+  "          (when (not (fs/file? sf))\n",
+  "            (error (str \"shimu --cc: input file not found: \" sf))))\n",
+  "        (let ((inc (get o \"include_dirs\" (list)))\n",
+  "              (watch (get o \"watch_files\" (list)))\n",
+  "              (all-files (ccx-collect-includes (concat files watch) inc))\n",
+  "              (os-tag (get rec \"os\"))\n",
+  "              (arch (get rec \"arch\" \"\"))\n",
+  "              (comp-only (get o \"compile_only\" false))\n",
+  "              (is-shared (get o \"shared\" false))\n",
+  "              (ext (cond\n",
+  "                     (comp-only (if (get comp \"is_msvc\" false) \".obj\" \".o\"))\n",
+  "                     (is-shared (cond ((= os-tag \"windows\") \".dll\") ((= os-tag \"macos\") \".dylib\") (else \".so\")))\n",
+  "                     (else (ccx-exe-ext os-tag))))\n",
+  "              (eg (fn (k df) (try (env/get k df) (catch _ df))))\n",
+  "              (home (eg \"HOME\" (eg \"USERPROFILE\" \"\")))\n",
+  "              (cdir (let ((d (get o \"cache_dir\" \"\")))\n",
+  "                      (if (> (str/len d) 0) d (ccx-default-cache-dir os-tag home eg))))\n",
+  "              (ftlc-sdir (ccx-ftlc-state-dir os-tag home eg))\n",
+  "              (try-auto-ftlc (and (= explicit \"\")\n",
+  "                                  (not (get o \"no_ftlc\" false))\n",
+  "                                  (not (nil? ftlc-comp))\n",
+  "                                  (not (get comp \"is_ftlc\" false))))\n",
+  "              (cc-bin (ccx-cache-bin-path name cdir comp os-tag arch ext all-files o)))\n",
+  "          (when (not (fs/dir? cdir)) (fs/mkdir cdir))\n",
+  "          (if try-auto-ftlc\n",
+  "            (let ((ftlc-bin (ccx-cache-bin-path name cdir ftlc-comp os-tag arch ext all-files o)))\n",
+  "              (cond\n",
+  "                ((fs/file? ftlc-bin) ftlc-bin)\n",
+  "                ((fs/file? cc-bin) cc-bin)\n",
+  "                (else\n",
+  "                 (let ((caps (ccx-ftlc-get-caps ftlc-comp ftlc-sdir)))\n",
+  "                   (ccx-ftlc-maybe-bg-upgrade! ftlc-comp ftlc-sdir)\n",
+  "                   (if (ccx-ftlc-eligible? all-files o caps)\n",
+  "                     (let ((f-ok nil))\n",
+  "                       (try\n",
+  "                         (set! f-ok (ccx-compile-with ftlc-comp files ftlc-bin (assoc (assoc o \"_is_cache\" true) \"_ftlc_caps\" caps) rec))\n",
+  "                         (catch e\n",
+  "                           (ccx-ftlc-learn-failure! ftlc-comp ftlc-sdir (to-str e) (get o \"flags\" (list)) (get o \"libs\" (list)) caps)\n",
+  "                           (set! f-ok nil)))\n",
+  "                       (if (not (nil? f-ok))\n",
+  "                         f-ok\n",
+  "                         (ccx-compile-with comp files cc-bin (assoc o \"_is_cache\" true) rec)))\n",
+  "                     (ccx-compile-with comp files cc-bin (assoc o \"_is_cache\" true) rec))))))\n",
+  "            (do\n",
+  "              (when (not (fs/file? cc-bin))\n",
+  "                (let ((o-use (if (get comp \"is_ftlc\" false)\n",
+  "                               (let ((caps (ccx-ftlc-get-caps comp ftlc-sdir)))\n",
+  "                                 (ccx-ftlc-maybe-bg-upgrade! comp ftlc-sdir)\n",
+  "                                 (assoc (assoc o \"_is_cache\" true) \"_ftlc_caps\" caps))\n",
+  "                               (assoc o \"_is_cache\" true))))\n",
+  "                  (ccx-compile-with comp files cc-bin o-use rec)))\n",
+  "              cc-bin)))))))\n",
   "\n",
   "(defn ccx/build (opts)\n",
   "  (let ((o (if (map? opts) opts (map)))\n",
@@ -72384,6 +78374,7 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "    (when (and (not (nil? ftlc)) (not (and (not (nil? best)) (get best \"is_ftlc\" false))))\n",
   "      (println (str \"  FTLC fastpath: \" (get ftlc \"detail\") \" [\" (get ftlc \"source\") \", auto try-first w/ cc fallback; --no-ftlc to bypass]\")))\n",
   "    (println \"  Built-in C0  : shimu-cc --stage0 (always available: linux-x86_64, linux-arm64, macos-arm64, windows-x86_64, wasm32)\")\n",
+  "    (println \"  Built-in C89 : shimu-cc --stage1 (embedded self-hosting C89 + freestanding libc; run 'shimu --bootstrap')\")\n",
   "    (when (> (len cands) 0)\n",
   "      (println (str \"  Discovered (\" (len cands) \"):\"))\n",
   "      (for (c cands)\n",
@@ -72401,7 +78392,7 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "; ---- CLI Entrypoint (invoked by `shimu --cc` / `shimu-cc`) -----------------\n",
   "\n",
   "(defn ccx/main (argv)\n",
-  "  (let ((mode \"compile\") (json-out false) (allow-c99 true) (do-run false) (no-ftlc false)\n",
+  "  (let ((mode \"compile\") (json-out false) (allow-c99 true) (do-run false) (no-ftlc false) (use-stage1 false)\n",
   "        (out-path \"\") (cache-name \"\") (cache-dir \"\") (compiler-ov \"\") (fallback-lib \"\")\n",
   "        (std \"c99\") (opt \"-O2\") (comp-only false) (shared false)\n",
   "        (srcs (list)) (inc (list)) (ldir (list)) (libs (list)) (defs (list)) (flgs (list))\n",
@@ -72419,6 +78410,7 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "              ((or (= a \"--c99\") (= a \"--host\")) (set! i (+ i 1)))\n",
   "              ((= a \"--ftlc\")     (set! compiler-ov \"ftlc\") (set! i (+ i 1)))\n",
   "              ((= a \"--no-ftlc\")  (set! no-ftlc true) (set! i (+ i 1)))\n",
+  "              ((= a \"--stage1\")   (set! use-stage1 true) (set! i (+ i 1)))\n",
   "              ((= a \"--run\")      (set! do-run true) (set! i (+ i 1)))\n",
   "              ((= a \"-c\")         (set! comp-only true) (set! i (+ i 1)))\n",
   "              ((= a \"-shared\")    (set! shared true) (set! i (+ i 1)))\n",
@@ -72516,7 +78508,7 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "                   (set! eff-cdir run-tmp-cdir))))\n",
   "             (let ((copts (map \"include_dirs\" inc \"lib_dirs\" ldir \"libs\" libs \"defines\" defs\n",
   "                               \"flags\" flgs \"std\" std \"opt\" opt \"compile_only\" comp-only\n",
-  "                               \"shared\" shared \"compiler\" compiler-ov \"no_ftlc\" no-ftlc \"cache_dir\" eff-cdir\n",
+  "                               \"shared\" shared \"compiler\" compiler-ov \"no_ftlc\" no-ftlc \"stage1\" use-stage1 \"cache_dir\" eff-cdir\n",
   "                               \"fallback_lib\" fallback-lib \"_hash_labels\" stdin-labels)))\n",
   "               (cond\n",
   "                 (do-run\n",
@@ -74195,7 +80187,7 @@ static void print_usage(void) {
        "  --bundle <script> <out>   Bundle script + runtime into standalone exe (bakes --allow/--deny/--fs-root/--md; --pure-sh for sh bundle)\n"
        "  --mcp <script> [--] [args...]  Run <script> (returning tools map or {tools,name,version}) as JSON-RPC 2.0 MCP stdio server\n"
        "  --cc [opts] <file.c|->  Unified C compiler expert (auto C99 + --diagnose/--cache + zero-GCC --stage0)\n"
-       "  --bootstrap [path] Zero-GCC self-bootstrap: compile native ELF64 Stage-1 VM (no gcc needed)\n"
+       "  --bootstrap [path] Zero-GCC self-bootstrap: build & fixpoint-verify embedded Stage-1 C89 compiler + libc\n"
        "  --install [--dry-run|--yes|--simple|--kernel-only] [dir]\n"
        "                  Install shimu (+ native C binary + base/ext distro) onto PATH\n"
        "                  (default: ~/.local/bin or /usr/local/bin; enables #!/usr/bin/env shimu)\n"
@@ -74312,7 +80304,7 @@ static int cc_file_has_include_c(cstr path) {
 
 /* Returns: 0 = Stage-0, 1 = Expert C99 compile, 2 = Expert diag (--no-c99), 3 = Expert diag (c99), -1 = C99 denied */
 static int cc_wants_expert_c(int argc, char **argv, int start_i) {
-  int force_s0 = 0, force_diag = 0, force_exp = 0, saw_target = 0, saw_nopre = 0, saw_stdin = 0, saw_run = 0;
+  int force_s0 = 0, force_s1 = 0, force_diag = 0, force_exp = 0, saw_target = 0, saw_nopre = 0, saw_stdin = 0, saw_run = 0;
   int n_in = 0;
   cstr first_in = NULL;
   for (int i = start_i; i < argc; i++) {
@@ -74320,6 +80312,7 @@ static int cc_wants_expert_c(int argc, char **argv, int start_i) {
     if (STREQ(a, "--")) break;
     if (STREQ(a, "-h") || STREQ(a, "--help") || STREQ(a, "-v") || STREQ(a, "--version")) return 0;
     if (STREQ(a, "--stage0")) { force_s0 = 1; continue; }
+    if (STREQ(a, "--stage1")) { force_s1 = 1; continue; }
     if (STREQ(a, "--run")) { saw_run = 1; continue; }
     if (STREQ(a, "--diagnose") || STREQ(a, "--info")) { force_diag = 1; continue; }
     if (STREQ(a, "--c99") || STREQ(a, "--host") || STREQ(a, "--ftlc") || STREQ(a, "--no-ftlc") ||
@@ -74345,6 +80338,7 @@ static int cc_wants_expert_c(int argc, char **argv, int start_i) {
     n_in++;
   }
   if (force_s0) return 0;
+  if (force_s1) return 1;
   if (force_diag) {
     if (cap_is_denied("c-compiler") || cap_is_denied("exec") || cap_is_denied("fs-read")) return 2;
     return 3;
@@ -74557,6 +80551,7 @@ static int do_cli_cc_c(int argc, char **argv, int start_i) {
              "  --c99 / --host      Force full C99 compiler expert path (auto for #include/-I/-L/-l)\n"
              "  --ftlc / --no-ftlc  Force FTLC fast static compiler, or disable auto-FTLC fast path\n"
              "  --stage0            Force built-in zero-GCC Stage-0 C0 compiler\n"
+             "  --stage1            Force embedded zero-GCC self-hosting Stage-1 C89 compiler + libc\n"
              "  --cache <name>      Content-hashed C99 build cache (prints binary path)\n"
              "  --compiler <bin>    Explicit C99 compiler override\n"
              "  -o <out>            Output executable path (default: a.out)\n"
@@ -74943,18 +80938,13 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (STREQ(mode, "bootstrap")) {
-    Val *r = do_self_bootstrap_c(boot_path);
+    Val *r = do_self_bootstrap_c(boot_path, !g_json_out);
     if (g_err) {
       if (g_json_out) emit_json_err(g_err_msg);
       else fprintf(stderr, "shimu error: %s\n", g_err_msg);
       return 1;
     }
     if (g_json_out) return emit_json_ok(r);
-    int f1 = 0, f2 = 0;
-    Val *bp = mget(r, "path", &f1), *bb = mget(r, "bytes", &f2);
-    printf("Bootstrapped zero-GCC native ELF64: %s (%lld bytes)\n",
-           (f1 && bp->type == T_STR) ? SS(bp) : "",
-           (long long)((f2 && bb->type == T_INT) ? bb->u.i : 0));
     return 0;
   }
   if (STREQ(mode, "install-expert")) {
@@ -75388,1224 +81378,6503 @@ u32 shimu_wasm_fb_seq(void) { return g_wasm_fb_seq; }
 __SHIMU_C_EOF__
 }
 
-# ---- Embedded Zero-GCC Stage-1 C0 Native VM Source -------------------------
+# ---- Embedded Zero-GCC Self-Hosting Stage-1 C89 Compiler + Libc + Sysroot --
 emit_stage1_c0() {
-cat <<'__SHIMU_STAGE1_C0_EOF__'
+if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat; elif [ -x /usr/bin/cat ]; then /usr/bin/cat; else while IFS= read -r _el || [ -n "$_el" ]; do printf '%s
+' "$_el"; done; fi <<'__SHIMU_STAGE1_C0_EOF__'
 /* ============================================================================
- * stage1_vm.c0 - Zero-GCC Self-Bootstrapped Native x86_64 ELF64 Lisp-1 VM
+ * base/cc/stage1/stage1.c0 — Self-Hosted Stage-1 C89 -> Linux x86_64 Compiler
  *
- * Compiled directly by shimu's built-in Stage-0 compiler (cc/compile) with ZERO
- * host gcc, clang, tcc, as, ld, or libc. Emits a static W^X Linux x86_64 ELF64
- * binary executing shimu Lisp-1 at native machine speed (~1000x faster than sh).
+ * Written 100% in C0 so shimu's built-in zero-GCC Stage-0 compiler (`shimu --cc
+ * --stage0`) compiles it directly into a fast native Linux x86_64 ELF64 binary
+ * with ZERO host gcc, clang, as, ld, or /usr/include.
+ *
+ * Compiled Stage-1 then compiles full C89 programs (including upstream TinyCC
+ * via ext/compilers/tcc) directly into static W^X Linux x86_64 ELF64 binaries.
  * ============================================================================ */
 
-#define T_NIL     0
-#define T_BOOL    1
-#define T_INT     2
-#define T_STR     3
-#define T_SYM     4
-#define T_LIST    5
-#define T_MAP     6
-#define T_FN      7
-#define T_BUILTIN 8
+#define S1_O_RDONLY 0
+#define S1_O_WCREAT 577
+#define S1_SEEK_END 2
+#define S1_SEEK_SET 0
+#define S1_LOAD_BASE 0x400000UL
 
-#define MAX_VALS    1048576
-#define MAX_ITEMS   1048576
-#define MAX_ENVS    524288
-#define MAX_BIND    1048576
-#define MAX_STRBUF  4194304
+/* ---- Dynamic Byte Buffer & Diagnostics ----------------------------------- */
 
-typedef struct Val {
-  long type;
-  long iv;
-  long s_off;
-  long s_len;
-  long l_off;
-  long l_len;
-  long l_cap;
-  long env_id;
-  long params_id;
-  long body_id;
-} Val;
-
-typedef struct Env {
-  long parent;
-  long head;
-} Env;
-
-typedef struct Bind {
-  long sym_off;
-  long sym_len;
-  long val_id;
-  long next;
-} Bind;
-
-Val  *G_VALS;
-long  G_NVALS;
-long *G_ITEMS;
-long  G_NITEMS;
-Env  *G_ENVS;
-long  G_NENVS;
-Bind *G_BINDS;
-long  G_NBINDS;
-char *G_SBUF;
-long  G_SLEN;
-
-long G_ERR;
-char G_EMSG[512];
-long G_DEPTH;
-long G_JSON;
-char *G_OUTBUF;
-long  G_OUTLEN;
-long  G_OUTCAP;
-
-long G_ALLOW_SET;
-long G_ALLOW_FS_READ;
-long G_ALLOW_FS_WRITE;
-long G_DENY_FS_READ;
-long G_DENY_FS_WRITE;
-
-long G_ARGS_ID;
-long V_NIL;
-long V_TRUE;
-long V_FALSE;
-
-/* ---- Low-level Output & Error Helpers ------------------------------------ */
-
-void s1_write_all(int fd, char *p, long n) {
-  long off = 0;
-  while (off < n) {
-    long w = write(fd, p + off, n - off);
-    if (w <= 0) break;
-    off = off + w;
-  }
-}
-
-void s1_out_bytes(char *p, long n) {
-  if (G_JSON) {
-    if (G_OUTLEN + n >= G_OUTCAP) return;
-    memcpy(G_OUTBUF + G_OUTLEN, p, n);
-    G_OUTLEN = G_OUTLEN + n;
-    G_OUTBUF[G_OUTLEN] = 0;
-  } else {
-    s1_write_all(1, p, n);
-  }
-}
-
-void s1_out_cstr(char *s) { s1_out_bytes(s, strlen(s)); }
-
-void s1_err(char *msg) {
-  if (G_ERR) return;
-  G_ERR = 1;
-  long n = strlen(msg);
-  if (n > 500) n = 500;
-  memcpy(G_EMSG, msg, n);
-  G_EMSG[n] = 0;
-}
-
-void s1_err2(char *a, char *b) {
-  if (G_ERR) return;
-  G_ERR = 1;
-  long na = strlen(a);
-  long nb = strlen(b);
-  if (na > 240) na = 240;
-  if (nb > 240) nb = 240;
-  memcpy(G_EMSG, a, na);
-  memcpy(G_EMSG + na, b, nb);
-  G_EMSG[na + nb] = 0;
-}
-
-/* ---- Arena Allocators ---------------------------------------------------- */
-
-void s1_init_arenas(void) {
-  G_VALS   = (Val  *)mmap(0, MAX_VALS   * (long)sizeof(Val),  3, 34, -1, 0);
-  G_ITEMS  = (long *)mmap(0, MAX_ITEMS  * 8,                  3, 34, -1, 0);
-  G_ENVS   = (Env  *)mmap(0, MAX_ENVS   * (long)sizeof(Env),  3, 34, -1, 0);
-  G_BINDS  = (Bind *)mmap(0, MAX_BIND   * (long)sizeof(Bind), 3, 34, -1, 0);
-  G_SBUF   = (char *)mmap(0, MAX_STRBUF,                      3, 34, -1, 0);
-  G_OUTCAP = 262144;
-  G_OUTBUF = (char *)mmap(0, G_OUTCAP,                        3, 34, -1, 0);
-  G_NVALS = 0; G_NITEMS = 0; G_NENVS = 0; G_NBINDS = 0; G_SLEN = 0; G_OUTLEN = 0;
-}
-
-long s1_str_intern(char *p, long n) {
-  if (G_SLEN + n + 2 >= MAX_STRBUF) { s1_err("out of string memory"); return 0; }
-  long off = G_SLEN;
-  if (n > 0) memcpy(G_SBUF + off, p, n);
-  G_SBUF[off + n] = 0;
-  G_SLEN = off + n + 1;
-  return off;
-}
-
-long v_new(long t) {
-  if (G_NVALS >= MAX_VALS) { s1_err("out of heap values"); return 0; }
-  long id = G_NVALS;
-  G_NVALS = G_NVALS + 1;
-  G_VALS[id].type = t;
-  G_VALS[id].iv = 0;
-  G_VALS[id].s_off = 0; G_VALS[id].s_len = 0;
-  G_VALS[id].l_off = 0; G_VALS[id].l_len = 0; G_VALS[id].l_cap = 0;
-  G_VALS[id].env_id = 0; G_VALS[id].params_id = 0; G_VALS[id].body_id = 0;
-  return id;
-}
-
-long v_int(long n) { long id = v_new(T_INT); G_VALS[id].iv = n; return id; }
-long v_bool(long b) { return b ? V_TRUE : V_FALSE; }
-long v_str_n(char *p, long n) {
-  long id = v_new(T_STR);
-  G_VALS[id].s_off = s1_str_intern(p, n);
-  G_VALS[id].s_len = n;
-  return id;
-}
-long v_str(char *s) { return v_str_n(s, strlen(s)); }
-long v_sym_n(char *p, long n) {
-  long id = v_new(T_SYM);
-  G_VALS[id].s_off = s1_str_intern(p, n);
-  G_VALS[id].s_len = n;
-  return id;
-}
-
-long v_list_cap(long cap) {
-  long id = v_new(T_LIST);
-  if (cap < 4) cap = 4;
-  if (G_NITEMS + cap >= MAX_ITEMS) { s1_err("out of list items"); return V_NIL; }
-  G_VALS[id].l_off = G_NITEMS;
-  G_VALS[id].l_len = 0;
-  G_VALS[id].l_cap = cap;
-  G_NITEMS = G_NITEMS + cap;
-  return id;
-}
-
-void v_list_push(long lid, long item) {
-  long len = G_VALS[lid].l_len;
-  long cap = G_VALS[lid].l_cap;
-  if (len >= cap) {
-    long ncap = cap * 2;
-    if (ncap < 8) ncap = 8;
-    if (G_NITEMS + ncap >= MAX_ITEMS) { s1_err("out of list items"); return; }
-    long noff = G_NITEMS;
-    G_NITEMS = G_NITEMS + ncap;
-    long i = 0;
-    while (i < len) {
-      G_ITEMS[noff + i] = G_ITEMS[G_VALS[lid].l_off + i];
-      i = i + 1;
-    }
-    G_VALS[lid].l_off = noff;
-    G_VALS[lid].l_cap = ncap;
-  }
-  G_ITEMS[G_VALS[lid].l_off + len] = item;
-  G_VALS[lid].l_len = len + 1;
-}
-
-long v_map_new(void) {
-  long id = v_list_cap(8);
-  G_VALS[id].type = T_MAP;
-  return id;
-}
-
-long s1_streq(char *a, long al, char *b, long bl) {
-  if (al != bl) return 0;
-  return memcmp(a, b, al) == 0;
-}
-
-long v_map_find(long mid, char *k, long kl) {
-  long n = G_VALS[mid].l_len;
-  long off = G_VALS[mid].l_off;
-  long i = 0;
-  while (i + 1 < n) {
-    long kv = G_ITEMS[off + i];
-    if (s1_streq(G_SBUF + G_VALS[kv].s_off, G_VALS[kv].s_len, k, kl)) return i;
-    i = i + 2;
-  }
-  return -1;
-}
-
-void v_map_put(long mid, long kvid, long vid) {
-  long idx = v_map_find(mid, G_SBUF + G_VALS[kvid].s_off, G_VALS[kvid].s_len);
-  if (idx >= 0) {
-    G_ITEMS[G_VALS[mid].l_off + idx + 1] = vid;
-  } else {
-    v_list_push(mid, kvid);
-    v_list_push(mid, vid);
-  }
-}
-
-long v_truthy(long id) {
-  long t = G_VALS[id].type;
-  if (t == T_NIL) return 0;
-  if (t == T_BOOL && G_VALS[id].iv == 0) return 0;
-  return 1;
-}
-
-/* ---- Environments -------------------------------------------------------- */
-
-long env_new(long parent) {
-  if (G_NENVS >= MAX_ENVS) { s1_err("out of env frames"); return 0; }
-  long id = G_NENVS;
-  G_NENVS = G_NENVS + 1;
-  G_ENVS[id].parent = parent;
-  G_ENVS[id].head = -1;
-  return id;
-}
-
-void env_def_n(long eid, char *name, long nlen, long vid) {
-  long b = G_ENVS[eid].head;
-  while (b >= 0) {
-    if (s1_streq(G_SBUF + G_BINDS[b].sym_off, G_BINDS[b].sym_len, name, nlen)) {
-      G_BINDS[b].val_id = vid;
-      return;
-    }
-    b = G_BINDS[b].next;
-  }
-  if (G_NBINDS >= MAX_BIND) { s1_err("out of bindings"); return; }
-  long nb = G_NBINDS;
-  G_NBINDS = G_NBINDS + 1;
-  G_BINDS[nb].sym_off = s1_str_intern(name, nlen);
-  G_BINDS[nb].sym_len = nlen;
-  G_BINDS[nb].val_id = vid;
-  G_BINDS[nb].next = G_ENVS[eid].head;
-  G_ENVS[eid].head = nb;
-}
-
-long env_get(long eid, char *name, long nlen) {
-  long cur = eid;
-  while (cur >= 0) {
-    long b = G_ENVS[cur].head;
-    while (b >= 0) {
-      if (s1_streq(G_SBUF + G_BINDS[b].sym_off, G_BINDS[b].sym_len, name, nlen)) {
-        return G_BINDS[b].val_id;
-      }
-      b = G_BINDS[b].next;
-    }
-    cur = G_ENVS[cur].parent;
-  }
-  return -1;
-}
-
-long env_set(long eid, char *name, long nlen, long vid) {
-  long cur = eid;
-  while (cur >= 0) {
-    long b = G_ENVS[cur].head;
-    while (b >= 0) {
-      if (s1_streq(G_SBUF + G_BINDS[b].sym_off, G_BINDS[b].sym_len, name, nlen)) {
-        G_BINDS[b].val_id = vid;
-        return 1;
-      }
-      b = G_BINDS[b].next;
-    }
-    cur = G_ENVS[cur].parent;
-  }
-  return 0;
-}
-
-/* ---- Value Equality & Formatting ----------------------------------------- */
-
-long v_eq(long a, long b) {
-  if (a == b) return 1;
-  long ta = G_VALS[a].type;
-  if (ta != G_VALS[b].type) return 0;
-  if (ta == T_NIL) return 1;
-  if (ta == T_BOOL || ta == T_INT) return G_VALS[a].iv == G_VALS[b].iv;
-  if (ta == T_STR || ta == T_SYM) {
-    return s1_streq(G_SBUF + G_VALS[a].s_off, G_VALS[a].s_len, G_SBUF + G_VALS[b].s_off, G_VALS[b].s_len);
-  }
-  if (ta == T_LIST) {
-    long n = G_VALS[a].l_len;
-    if (n != G_VALS[b].l_len) return 0;
-    long i = 0;
-    while (i < n) {
-      if (!v_eq(G_ITEMS[G_VALS[a].l_off + i], G_ITEMS[G_VALS[b].l_off + i])) return 0;
-      i = i + 1;
-    }
-    return 1;
-  }
-  if (ta == T_MAP) {
-    long n = G_VALS[a].l_len;
-    if (n != G_VALS[b].l_len) return 0;
-    long i = 0;
-    while (i + 1 < n) {
-      long ka = G_ITEMS[G_VALS[a].l_off + i];
-      long va = G_ITEMS[G_VALS[a].l_off + i + 1];
-      long j = v_map_find(b, G_SBUF + G_VALS[ka].s_off, G_VALS[ka].s_len);
-      if (j < 0) return 0;
-      if (!v_eq(va, G_ITEMS[G_VALS[b].l_off + j + 1])) return 0;
-      i = i + 2;
-    }
-    return 1;
-  }
-  return 0;
-}
-
-void sb_put(char *buf, long *len, long cap, char ch) {
-  if (*len + 1 < cap) { buf[*len] = ch; *len = *len + 1; buf[*len] = 0; }
-}
-void sb_puts(char *buf, long *len, long cap, char *s, long sl) {
-  long i = 0;
-  while (i < sl) { sb_put(buf, len, cap, s[i]); i = i + 1; }
-}
-void sb_put_cstr(char *buf, long *len, long cap, char *s) { sb_puts(buf, len, cap, s, strlen(s)); }
-
-void sb_put_i64(char *buf, long *len, long cap, long n) {
-  char tmp[32];
-  long neg = 0;
-  unsigned long u = (unsigned long)n;
-  if (n < 0) { neg = 1; u = (unsigned long)(0 - u); }
-  long i = 0;
-  if (u == 0) { tmp[i] = '0'; i = 1; }
-  while (u > 0) { tmp[i] = (char)('0' + (u % 10)); u = u / 10; i = i + 1; }
-  if (neg) sb_put(buf, len, cap, '-');
-  while (i > 0) { i = i - 1; sb_put(buf, len, cap, tmp[i]); }
-}
-
-void sb_put_esc(char *buf, long *len, long cap, char *s, long sl) {
-  sb_put(buf, len, cap, '"');
-  long i = 0;
-  while (i < sl) {
-    unsigned char ch = (unsigned char)s[i];
-    if (ch == '\\') sb_put_cstr(buf, len, cap, "\\\\");
-    else if (ch == '"') sb_put_cstr(buf, len, cap, "\\\"");
-    else if (ch == 10) sb_put_cstr(buf, len, cap, "\\n");
-    else if (ch == 9)  sb_put_cstr(buf, len, cap, "\\t");
-    else if (ch == 13) sb_put_cstr(buf, len, cap, "\\r");
-    else sb_put(buf, len, cap, (char)ch);
-    i = i + 1;
-  }
-  sb_put(buf, len, cap, '"');
-}
-
-void fmt_val(long id, long repr, long as_json, char *buf, long *len, long cap) {
-  long t = G_VALS[id].type;
-  if (t == T_NIL) { sb_put_cstr(buf, len, cap, as_json ? "null" : "nil"); return; }
-  if (t == T_BOOL) { sb_put_cstr(buf, len, cap, G_VALS[id].iv ? "true" : "false"); return; }
-  if (t == T_INT) { sb_put_i64(buf, len, cap, G_VALS[id].iv); return; }
-  if (t == T_STR) {
-    if (repr || as_json) sb_put_esc(buf, len, cap, G_SBUF + G_VALS[id].s_off, G_VALS[id].s_len);
-    else sb_puts(buf, len, cap, G_SBUF + G_VALS[id].s_off, G_VALS[id].s_len);
-    return;
-  }
-  if (t == T_SYM) {
-    if (as_json) sb_put_esc(buf, len, cap, G_SBUF + G_VALS[id].s_off, G_VALS[id].s_len);
-    else sb_puts(buf, len, cap, G_SBUF + G_VALS[id].s_off, G_VALS[id].s_len);
-    return;
-  }
-  if (t == T_LIST) {
-    sb_put(buf, len, cap, as_json ? '[' : '(');
-    long n = G_VALS[id].l_len;
-    long i = 0;
-    while (i < n) {
-      if (i > 0) sb_put(buf, len, cap, as_json ? ',' : ' ');
-      fmt_val(G_ITEMS[G_VALS[id].l_off + i], 1, as_json, buf, len, cap);
-      i = i + 1;
-    }
-    sb_put(buf, len, cap, as_json ? ']' : ')');
-    return;
-  }
-  if (t == T_MAP) {
-    sb_put(buf, len, cap, '{');
-    long n = G_VALS[id].l_len;
-    long i = 0;
-    while (i + 1 < n) {
-      if (i > 0) sb_put(buf, len, cap, as_json ? ',' : ' ');
-      long k = G_ITEMS[G_VALS[id].l_off + i];
-      long v = G_ITEMS[G_VALS[id].l_off + i + 1];
-      sb_put_esc(buf, len, cap, G_SBUF + G_VALS[k].s_off, G_VALS[k].s_len);
-      sb_put(buf, len, cap, as_json ? ':' : ' ');
-      fmt_val(v, 1, as_json, buf, len, cap);
-      i = i + 2;
-    }
-    sb_put(buf, len, cap, '}');
-    return;
-  }
-  sb_put_cstr(buf, len, cap, as_json ? "\"<fn>\"" : "<fn>");
-}
-
-/* ---- Native x86_64 SHA-256 (compiled by Stage-0, zero gcc!) -------------- */
-
-unsigned int rotr32(unsigned int x, unsigned int n) {
-  return (x >> n) | (x << (32 - n));
-}
-
-void s1_sha256(unsigned char *msg, long ml, unsigned char *out) {
-  unsigned int K[64];
-  K[0]=0x428a2f98; K[1]=0x71374491; K[2]=0xb5c0fbcf; K[3]=0xe9b5dba5;
-  K[4]=0x3956c25b; K[5]=0x59f111f1; K[6]=0x923f82a4; K[7]=0xab1c5ed5;
-  K[8]=0xd807aa98; K[9]=0x12835b01; K[10]=0x243185be; K[11]=0x550c7dc3;
-  K[12]=0x72be5d74; K[13]=0x80deb1fe; K[14]=0x9bdc06a7; K[15]=0xc19bf174;
-  K[16]=0xe49b69c1; K[17]=0xefbe4786; K[18]=0x0fc19dc6; K[19]=0x240ca1cc;
-  K[20]=0x2de92c6f; K[21]=0x4a7484aa; K[22]=0x5cb0a9dc; K[23]=0x76f988da;
-  K[24]=0x983e5152; K[25]=0xa831c66d; K[26]=0xb00327c8; K[27]=0xbf597fc7;
-  K[28]=0xc6e00bf3; K[29]=0xd5a79147; K[30]=0x06ca6351; K[31]=0x14292967;
-  K[32]=0x27b70a85; K[33]=0x2e1b2138; K[34]=0x4d2c6dfc; K[35]=0x53380d13;
-  K[36]=0x650a7354; K[37]=0x766a0abb; K[38]=0x81c2c92e; K[39]=0x92722c85;
-  K[40]=0xa2bfe8a1; K[41]=0xa81a664b; K[42]=0xc24b8b70; K[43]=0xc76c51a3;
-  K[44]=0xd192e819; K[45]=0xd6990624; K[46]=0xf40e3585; K[47]=0x106aa070;
-  K[48]=0x19a4c116; K[49]=0x1e376c08; K[50]=0x2748774c; K[51]=0x34b0bcb5;
-  K[52]=0x391c0cb3; K[53]=0x4ed8aa4a; K[54]=0x5b9cca4f; K[55]=0x682e6ff3;
-  K[56]=0x748f82ee; K[57]=0x78a5636f; K[58]=0x84c87814; K[59]=0x8cc70208;
-  K[60]=0x90befffa; K[61]=0xa4506ceb; K[62]=0xbef9a3f7; K[63]=0xc67178f2;
-
-  long total = ((ml + 9 + 63) / 64) * 64;
-  unsigned char *buf = (unsigned char *)malloc(total);
-  memset(buf, 0, total);
-  if (ml > 0) memcpy(buf, msg, ml);
-  buf[ml] = 0x80;
-  unsigned long bits = (unsigned long)ml * 8;
-  long bi = 0;
-  while (bi < 8) {
-    buf[total - 1 - bi] = (unsigned char)((bits >> (bi * 8)) & 255);
-    bi = bi + 1;
-  }
-
-  unsigned int H[8];
-  H[0]=0x6a09e667; H[1]=0xbb67ae85; H[2]=0x3c6ef372; H[3]=0xa54ff53a;
-  H[4]=0x510e527f; H[5]=0x9b05688c; H[6]=0x1f83d9ab; H[7]=0x5be0cd19;
-
-  unsigned int w[64];
-  long off = 0;
-  while (off < total) {
-    long i = 0;
-    while (i < 16) {
-      w[i] = ((unsigned int)buf[off + i*4] << 24) | ((unsigned int)buf[off + i*4 + 1] << 16)
-           | ((unsigned int)buf[off + i*4 + 2] << 8) | (unsigned int)buf[off + i*4 + 3];
-      i = i + 1;
-    }
-    while (i < 64) {
-      unsigned int s0 = rotr32(w[i-15], 7) ^ rotr32(w[i-15], 18) ^ (w[i-15] >> 3);
-      unsigned int s1 = rotr32(w[i-2], 17) ^ rotr32(w[i-2], 19) ^ (w[i-2] >> 10);
-      w[i] = w[i-16] + s0 + w[i-7] + s1;
-      i = i + 1;
-    }
-    unsigned int a=H[0]; unsigned int b=H[1]; unsigned int c=H[2]; unsigned int d=H[3];
-    unsigned int e=H[4]; unsigned int f=H[5]; unsigned int g=H[6]; unsigned int h=H[7];
-    i = 0;
-    while (i < 64) {
-      unsigned int S1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
-      unsigned int ch = (e & f) ^ ((~e) & g);
-      unsigned int t1 = h + S1 + ch + K[i] + w[i];
-      unsigned int S0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
-      unsigned int maj = (a & b) ^ (a & c) ^ (b & c);
-      unsigned int t2 = S0 + maj;
-      h = g; g = f; f = e; e = d + t1;
-      d = c; c = b; b = a; a = t1 + t2;
-      i = i + 1;
-    }
-    H[0]=H[0]+a; H[1]=H[1]+b; H[2]=H[2]+c; H[3]=H[3]+d;
-    H[4]=H[4]+e; H[5]=H[5]+f; H[6]=H[6]+g; H[7]=H[7]+h;
-    off = off + 64;
-  }
-  long oi = 0;
-  while (oi < 8) {
-    out[oi*4]     = (unsigned char)((H[oi] >> 24) & 255);
-    out[oi*4 + 1] = (unsigned char)((H[oi] >> 16) & 255);
-    out[oi*4 + 2] = (unsigned char)((H[oi] >> 8)  & 255);
-    out[oi*4 + 3] = (unsigned char)(H[oi] & 255);
-    oi = oi + 1;
-  }
-}
-
-/* ---- S-Expression Parser ------------------------------------------------- */
-
-typedef struct Par {
-  char *s;
+typedef struct Buf {
+  unsigned char *d;
   long len;
-  long pos;
-  long line;
-} Par;
+  long cap;
+} Buf;
 
-void par_skip(Par *p) {
-  while (p->pos < p->len) {
-    char c = p->s[p->pos];
-    if (c == ' ' || c == '\t' || c == '\r') p->pos = p->pos + 1;
-    else if (c == '\n') { p->pos = p->pos + 1; p->line = p->line + 1; }
-    else if (c == ';') { while (p->pos < p->len && p->s[p->pos] != '\n') p->pos = p->pos + 1; }
-    else break;
+char *G_ERR_FILE;
+long  G_ERR_LINE;
+
+void s1_eputs(char *s) { write(2, s, strlen(s)); }
+
+void s1_eputi(long v) {
+  char b[32]; int n = 0;
+  if (v < 0) { s1_eputs("-"); v = 0 - v; }
+  if (v == 0) { s1_eputs("0"); return; }
+  while (v > 0) { b[n++] = (char)(48 + (v % 10)); v = v / 10; }
+  while (n > 0) { n--; write(2, b + n, 1); }
+}
+
+void die(char *msg) {
+  s1_eputs("stage1: ");
+  if (G_ERR_FILE && G_ERR_FILE[0]) {
+    s1_eputs(G_ERR_FILE); s1_eputs(":"); s1_eputi(G_ERR_LINE); s1_eputs(": ");
+  } else if (G_ERR_LINE > 0) {
+    s1_eputs("line "); s1_eputi(G_ERR_LINE); s1_eputs(": ");
   }
+  s1_eputs("error: "); s1_eputs(msg); s1_eputs("\n");
+  exit(1);
 }
 
-long is_delim(char c) {
-  return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '(' || c == ')' || c == '"' || c == ';' || c == '\'';
+void die2(char *a, char *b) {
+  s1_eputs("stage1: ");
+  if (G_ERR_FILE && G_ERR_FILE[0]) {
+    s1_eputs(G_ERR_FILE); s1_eputs(":"); s1_eputi(G_ERR_LINE); s1_eputs(": ");
+  } else if (G_ERR_LINE > 0) {
+    s1_eputs("line "); s1_eputi(G_ERR_LINE); s1_eputs(": ");
+  }
+  s1_eputs("error: "); s1_eputs(a); s1_eputs(b); s1_eputs("\n");
+  exit(1);
 }
 
-long parse_form(Par *p) {
-  par_skip(p);
-  if (p->pos >= p->len) return -1;
-  char c = p->s[p->pos];
-  if (c == '(') {
-    p->pos = p->pos + 1;
-    long lid = v_list_cap(4);
-    while (1) {
-      par_skip(p);
-      if (p->pos >= p->len) { s1_err("parse error: unclosed '('"); return V_NIL; }
-      if (p->s[p->pos] == ')') { p->pos = p->pos + 1; return lid; }
-      long item = parse_form(p);
-      if (G_ERR) return V_NIL;
-      v_list_push(lid, item);
+void *xalloc(long n) {
+  if (n <= 0) n = 1;
+  void *p = calloc(1, n);
+  if (!p) die("out of memory");
+  return p;
+}
+
+void *xgrow(void *p, long n) {
+  void *q = realloc(p, n);
+  if (!q) die("out of memory");
+  return q;
+}
+
+char *xstrndup(char *s, long n) {
+  char *p = (char *)xalloc(n + 1);
+  if (n > 0) memcpy(p, s, n);
+  p[n] = 0;
+  return p;
+}
+
+char *xstrdup(char *s) { return xstrndup(s, strlen(s)); }
+
+void buf_res(Buf *b, long need) {
+  if (b->len + need <= b->cap) return;
+  long nc = b->cap ? b->cap * 2 : 1024;
+  while (nc < b->len + need) nc = nc * 2;
+  b->d = (unsigned char *)xgrow(b->d, nc);
+  b->cap = nc;
+}
+
+void buf_b(Buf *b, int v) {
+  buf_res(b, 1);
+  b->d[b->len++] = (unsigned char)(v & 255);
+}
+
+void buf_n(Buf *b, void *p, long n) {
+  if (n <= 0) return;
+  buf_res(b, n);
+  memcpy(b->d + b->len, p, n);
+  b->len = b->len + n;
+}
+
+void buf_s(Buf *b, char *s) { buf_n(b, s, strlen(s)); }
+
+void buf_u16(Buf *b, unsigned long v) {
+  buf_res(b, 2);
+  b->d[b->len++] = (unsigned char)(v & 255UL);
+  b->d[b->len++] = (unsigned char)((v >> 8) & 255UL);
+}
+
+void buf_u32(Buf *b, unsigned long v) {
+  buf_res(b, 4);
+  b->d[b->len++] = (unsigned char)(v & 255UL);
+  b->d[b->len++] = (unsigned char)((v >> 8) & 255UL);
+  b->d[b->len++] = (unsigned char)((v >> 16) & 255UL);
+  b->d[b->len++] = (unsigned char)((v >> 24) & 255UL);
+}
+
+void buf_u64(Buf *b, unsigned long v) {
+  buf_u32(b, v & 0xFFFFFFFFUL);
+  buf_u32(b, (v >> 32) & 0xFFFFFFFFUL);
+}
+
+void buf_zero(Buf *b, long n) {
+  if (n <= 0) return;
+  buf_res(b, n);
+  memset(b->d + b->len, 0, n);
+  b->len = b->len + n;
+}
+
+void buf_align(Buf *b, long al) {
+  if (al <= 1) return;
+  long r = b->len % al;
+  if (r != 0) buf_zero(b, al - r);
+}
+
+void patch_u32(Buf *b, long off, unsigned long v) {
+  b->d[off + 0] = (unsigned char)(v & 255UL);
+  b->d[off + 1] = (unsigned char)((v >> 8) & 255UL);
+  b->d[off + 2] = (unsigned char)((v >> 16) & 255UL);
+  b->d[off + 3] = (unsigned char)((v >> 24) & 255UL);
+}
+
+void patch_u64(Buf *b, long off, unsigned long v) {
+  patch_u32(b, off, v & 0xFFFFFFFFUL);
+  patch_u32(b, off + 4, (v >> 32) & 0xFFFFFFFFUL);
+}
+
+char *read_file_all(char *path, long *out_len) {
+  int fd = open(path, S1_O_RDONLY, 0);
+  if (fd < 0) return 0;
+  long sz = lseek(fd, 0, S1_SEEK_END);
+  if (sz < 0) { close(fd); return 0; }
+  lseek(fd, 0, S1_SEEK_SET);
+  char *p = (char *)xalloc(sz + 2);
+  long got = 0;
+  while (got < sz) {
+    long r = read(fd, p + got, sz - got);
+    if (r <= 0) break;
+    got = got + r;
+  }
+  close(fd);
+  p[got] = 0;
+  if (out_len) *out_len = got;
+  return p;
+}
+
+/* ---- Character & Software IEEE-754 Double Literal Helpers ---------------- */
+
+int is_id0(int c) { return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 36; }
+int is_id(int c)  { return is_id0(c) || (c >= 48 && c <= 57); }
+int is_dig(int c) { return c >= 48 && c <= 57; }
+int is_hex(int c) { return is_dig(c) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102); }
+int is_ws(int c)  { return c == 32 || c == 9 || c == 13 || c == 11 || c == 12; }
+
+int hex_v(int c) {
+  if (c >= 48 && c <= 57) return c - 48;
+  if (c >= 65 && c <= 70) return c - 55;
+  if (c >= 97 && c <= 102) return c - 87;
+  return -1;
+}
+
+/* Software IEEE-754 double bit encoder from integer mantissa * 2^bin_exp * 10^dec_exp
+   Uses 64-bit normalized significand with high bit at bit 63 (exact enough for bootstrap!). */
+unsigned long s1_mulhi64(unsigned long a, unsigned long b, unsigned long *lo_out) {
+  unsigned long a0 = a & 0xFFFFFFFFUL;
+  unsigned long a1 = a >> 32;
+  unsigned long b0 = b & 0xFFFFFFFFUL;
+  unsigned long b1 = b >> 32;
+  unsigned long p00 = a0 * b0;
+  unsigned long p01 = a0 * b1;
+  unsigned long p10 = a1 * b0;
+  unsigned long p11 = a1 * b1;
+  unsigned long mid = (p00 >> 32) + (p01 & 0xFFFFFFFFUL) + (p10 & 0xFFFFFFFFUL);
+  if (lo_out) *lo_out = (p00 & 0xFFFFFFFFUL) | (mid << 32);
+  return p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+}
+
+unsigned long pack_double_bits(unsigned long mant, long e2, long e10) {
+  if (mant == 0UL) return 0UL;
+  /* Normalize mant so bit 63 is 1 */
+  while ((mant & 0x8000000000000000UL) == 0UL) { mant = mant << 1; e2--; }
+  /* Apply powers of 10 via normalized fixed-point 64-bit multiplies */
+  /* 10 = 1.25 * 2^3 -> 0xA000000000000000 * 2^(-60) */
+  while (e10 > 0) {
+    unsigned long lo = 0UL;
+    unsigned long hi = s1_mulhi64(mant, 0xA000000000000000UL, &lo);
+    e2 = e2 + 4;
+    if ((hi & 0x8000000000000000UL) == 0UL) {
+      hi = (hi << 1) | (lo >> 63);
+      e2--;
     }
+    mant = hi;
+    e10--;
   }
-  if (c == ')') { s1_err("parse error: unexpected ')'"); return V_NIL; }
-  if (c == '\'') {
-    p->pos = p->pos + 1;
-    long inner = parse_form(p);
-    if (inner < 0 || G_ERR) { s1_err("parse error: unexpected EOF after quote"); return V_NIL; }
-    long q = v_list_cap(2);
-    v_list_push(q, v_sym_n("quote", 5));
-    v_list_push(q, inner);
-    return q;
+  /* 1/10 = 0.8 * 2^(-3) -> 0xCCCCCCCCCCCCCCCD * 2^(-64) * 2^(-3) */
+  while (e10 < 0) {
+    unsigned long lo = 0UL;
+    unsigned long hi = s1_mulhi64(mant, 0xCCCCCCCCCCCCCCCDUL, &lo);
+    e2 = e2 - 3;
+    if ((hi & 0x8000000000000000UL) == 0UL) {
+      hi = (hi << 1) | (lo >> 63);
+      e2--;
+    }
+    mant = hi;
+    e10++;
   }
-  if (c == '"') {
-    p->pos = p->pos + 1;
-    char *tmp = (char *)malloc(65536);
-    long tl = 0;
-    while (p->pos < p->len) {
-      char ch = p->s[p->pos];
-      p->pos = p->pos + 1;
-      if (ch == '"') return v_str_n(tmp, tl);
-      if (ch == '\n') p->line = p->line + 1;
-      if (ch == '\\') {
-        if (p->pos >= p->len) { s1_err("parse error: unterminated escape"); return V_NIL; }
-        char e = p->s[p->pos];
-        p->pos = p->pos + 1;
-        if (e == 'n') ch = 10;
-        else if (e == 't') ch = 9;
-        else if (e == 'r') ch = 13;
-        else ch = e;
+  /* Value is mant * 2^e2 with bit 63 = 1 -> exponent of MSB is e2 + 63 */
+  long exp = e2 + 63 + 1023;
+  if (exp >= 2047) return 0x7FF0000000000000UL;
+  if (exp <= 0) return 0UL;
+  /* Round 64-bit mant to 53-bit significand (shift right by 11, avoiding 64-bit wraparound) */
+  unsigned long sig = (mant >> 11) + ((mant >> 10) & 1UL);
+  if (sig >= (1UL << 53)) { sig = sig >> 1; exp++; if (exp >= 2047) return 0x7FF0000000000000UL; }
+  return (((unsigned long)exp) << 52) | (sig & 0x000FFFFFFFFFFFFFUL);
+}
+
+unsigned long parse_double_bits(char *s, long len) {
+  long i = 0;
+  unsigned long mant = 0UL;
+  long e2 = 0;
+  long e10 = 0;
+  if (len >= 2 && s[0] == 48 && (s[1] == 120 || s[1] == 88)) {
+    /* Hex float: 0x1.fp3 */
+    i = 2;
+    int seen_dot = 0;
+    while (i < len) {
+      int c = s[i];
+      if (c == 46) { seen_dot = 1; i++; continue; }
+      if (c == 112 || c == 80) {
+        i++;
+        int en = 0; long ev = 0;
+        if (i < len && s[i] == 45) { en = 1; i++; }
+        else if (i < len && s[i] == 43) i++;
+        while (i < len && is_dig(s[i])) { ev = ev * 10 + (s[i] - 48); i++; }
+        e2 = e2 + (en ? (0 - ev) : ev);
+        break;
       }
-      if (tl < 65535) { tmp[tl] = ch; tl = tl + 1; }
+      int hv = hex_v(c);
+      if (hv < 0) break;
+      if (mant < 0x0FFFFFFFFFFFFFFFUL) {
+        mant = (mant << 4) | (unsigned long)hv;
+        if (seen_dot) e2 = e2 - 4;
+      } else {
+        if (!seen_dot) e2 = e2 + 4;
+      }
+      i++;
     }
-    s1_err("parse error: unterminated string");
-    return V_NIL;
+    return pack_double_bits(mant, e2, 0);
   }
-  long st = p->pos;
-  while (p->pos < p->len && !is_delim(p->s[p->pos])) p->pos = p->pos + 1;
-  long tl = p->pos - st;
-  char *ts = p->s + st;
-  if (s1_streq(ts, tl, "nil", 3)) return V_NIL;
-  if (s1_streq(ts, tl, "true", 4)) return V_TRUE;
-  if (s1_streq(ts, tl, "false", 5)) return V_FALSE;
-  /* Try integer */
-  long idx = 0;
-  long neg = 0;
-  if (ts[0] == '-' && tl > 1) { neg = 1; idx = 1; }
-  long is_num = 1;
-  unsigned long acc = 0;
-  while (idx < tl) {
-    if (ts[idx] < '0' || ts[idx] > '9') { is_num = 0; break; }
-    acc = acc * 10 + (unsigned long)(ts[idx] - '0');
-    idx = idx + 1;
+  int seen_dot = 0;
+  while (i < len) {
+    int c = s[i];
+    if (c == 46) { seen_dot = 1; i++; continue; }
+    if (c == 101 || c == 69) {
+      i++;
+      int en = 0; long ev = 0;
+      if (i < len && s[i] == 45) { en = 1; i++; }
+      else if (i < len && s[i] == 43) i++;
+      while (i < len && is_dig(s[i])) { ev = ev * 10 + (s[i] - 48); i++; }
+      e10 = e10 + (en ? (0 - ev) : ev);
+      break;
+    }
+    if (!is_dig(c)) break;
+    if (mant <= 1844674407370955160UL) {
+      mant = mant * 10UL + (unsigned long)(c - 48);
+      if (seen_dot) e10--;
+    } else {
+      if (!seen_dot) e10++;
+    }
+    i++;
   }
-  if (is_num) return v_int(neg ? (long)(0 - acc) : (long)acc);
-  return v_sym_n(ts, tl);
+  return pack_double_bits(mant, 0, e10);
 }
 
-long parse_prog(char *src, long slen) {
-  Par p;
-  p.s = src; p.len = slen; p.pos = 0; p.line = 1;
-  if (slen >= 2 && src[0] == '#' && src[1] == '!') {
-    while (p.pos < p.len && p.s[p.pos] != '\n') p.pos = p.pos + 1;
+/* ---- C89 Preprocessor ---------------------------------------------------- */
+
+typedef struct Macro {
+  char *name;
+  int   is_func;
+  int   nparams;
+  char **params;
+  char *body;
+  int   active;
+  int   hiding;
+} Macro;
+
+Macro *G_MACS;
+long   G_NMACS;
+long   G_CMACS;
+
+char **G_INCDIRS;
+long   G_NINCDIRS;
+
+char **G_FILES;
+long   G_NFILES;
+long   G_CFILES;
+
+long G_PP_DEPTH;
+char *G_PP_FILE;
+long  G_PP_LINE;
+
+long intern_file(char *path) {
+  long i = 0;
+  while (i < G_NFILES) {
+    if (strcmp(G_FILES[i], path) == 0) return i;
+    i++;
   }
-  long forms = v_list_cap(16);
-  while (1) {
-    par_skip(&p);
-    if (p.pos >= p.len) break;
-    long f = parse_form(&p);
-    if (G_ERR) return V_NIL;
-    if (f < 0) break;
-    v_list_push(forms, f);
+  if (G_NFILES >= G_CFILES) {
+    G_CFILES = G_CFILES ? G_CFILES * 2 : 64;
+    G_FILES = (char **)xgrow(G_FILES, G_CFILES * sizeof(char *));
   }
-  return forms;
+  G_FILES[G_NFILES] = xstrdup(path);
+  return G_NFILES++;
 }
 
-/* ---- Builtins & Evaluator ------------------------------------------------ */
-
-long eval_node(long node, long eid);
-long call_val(long fn, long *argv, long argc, long eid);
-
-long cap_ok_fs_read(void) {
-  if (G_DENY_FS_READ) return 0;
-  if (G_ALLOW_SET && !G_ALLOW_FS_READ) return 0;
-  return 1;
-}
-long cap_ok_fs_write(void) {
-  if (G_DENY_FS_WRITE) return 0;
-  if (G_ALLOW_SET && !G_ALLOW_FS_WRITE) return 0;
-  return 1;
+long find_macro(char *name, long nlen) {
+  long i = G_NMACS - 1;
+  while (i >= 0) {
+    if (G_MACS[i].active && (long)strlen(G_MACS[i].name) == nlen && memcmp(G_MACS[i].name, name, nlen) == 0)
+      return i;
+    i--;
+  }
+  return -1;
 }
 
-long run_builtin(long bid, long *av, long ac, long eid) {
-  if (bid == 1) { long a = 0; long i = 0; while (i < ac) { a = a + G_VALS[av[i]].iv; i = i + 1; } return v_int(a); }
-  if (bid == 2) {
-    if (ac == 1) return v_int(-G_VALS[av[0]].iv);
-    long a = G_VALS[av[0]].iv; long i = 1;
-    while (i < ac) { a = a - G_VALS[av[i]].iv; i = i + 1; }
-    return v_int(a);
-  }
-  if (bid == 3) { long a = 1; long i = 0; while (i < ac) { a = a * G_VALS[av[i]].iv; i = i + 1; } return v_int(a); }
-  if (bid == 4) {
-    long a = G_VALS[av[0]].iv; long i = 1;
-    while (i < ac) { long d = G_VALS[av[i]].iv; if (d == 0) { s1_err("/: division by zero"); return V_NIL; } a = a / d; i = i + 1; }
-    return v_int(a);
-  }
-  if (bid == 5) { long d = G_VALS[av[1]].iv; if (d == 0) { s1_err("%: division by zero"); return V_NIL; } return v_int(G_VALS[av[0]].iv % d); }
-  if (bid == 6) { long i = 1; while (i < ac) { if (!v_eq(av[0], av[i])) return V_FALSE; i = i + 1; } return V_TRUE; }
-  if (bid == 7) { return v_bool(!v_eq(av[0], av[1])); }
-  if (bid == 8) { return v_bool(G_VALS[av[0]].iv <  G_VALS[av[1]].iv); }
-  if (bid == 9) { return v_bool(G_VALS[av[0]].iv <= G_VALS[av[1]].iv); }
-  if (bid == 10) { return v_bool(G_VALS[av[0]].iv >  G_VALS[av[1]].iv); }
-  if (bid == 11) { return v_bool(G_VALS[av[0]].iv >= G_VALS[av[1]].iv); }
-  if (bid == 12) { return v_bool(!v_truthy(av[0])); }
-  if (bid == 13) {
-    /* str */
-    char *b = (char *)malloc(65536); long bl = 0;
-    long i = 0;
-    while (i < ac) { fmt_val(av[i], 0, 0, b, &bl, 65536); i = i + 1; }
-    return v_str_n(b, bl);
-  }
-  if (bid == 14 || bid == 15) {
-    /* println / print */
-    char *b = (char *)malloc(65536); long bl = 0;
-    long i = 0;
-    while (i < ac) {
-      if (i > 0) sb_put(b, &bl, 65536, ' ');
-      fmt_val(av[i], 0, 0, b, &bl, 65536);
-      i = i + 1;
-    }
-    if (bid == 14) sb_put(b, &bl, 65536, 10);
-    s1_out_bytes(b, bl);
-    return V_NIL;
-  }
-  if (bid == 16) {
-    /* list */
-    long lid = v_list_cap(ac > 4 ? ac : 4);
-    long i = 0;
-    while (i < ac) { v_list_push(lid, av[i]); i = i + 1; }
-    return lid;
-  }
-  if (bid == 17) {
-    /* len */
-    long t = G_VALS[av[0]].type;
-    if (t == T_LIST) return v_int(G_VALS[av[0]].l_len);
-    if (t == T_MAP) return v_int(G_VALS[av[0]].l_len / 2);
-    if (t == T_STR) return v_int(G_VALS[av[0]].s_len);
-    s1_err("len: expected list, map, or str"); return V_NIL;
-  }
-  if (bid == 18) {
-    /* nth */
-    long n = G_VALS[av[0]].l_len;
-    long idx = G_VALS[av[1]].iv;
-    if (idx < 0) idx = n + idx;
-    if (idx < 0 || idx >= n) { if (ac >= 3) return av[2]; s1_err("nth: index out of range"); return V_NIL; }
-    return G_ITEMS[G_VALS[av[0]].l_off + idx];
-  }
-  if (bid == 19) { return G_VALS[av[0]].l_len > 0 ? G_ITEMS[G_VALS[av[0]].l_off] : V_NIL; }
-  if (bid == 20) {
-    long n = G_VALS[av[0]].l_len;
-    long out = v_list_cap(n > 1 ? n - 1 : 4);
-    long i = 1;
-    while (i < n) { v_list_push(out, G_ITEMS[G_VALS[av[0]].l_off + i]); i = i + 1; }
-    return out;
-  }
-  if (bid == 21) {
-    /* push */
-    long n = G_VALS[av[0]].l_len;
-    long out = v_list_cap(n + 2);
-    long i = 0;
-    while (i < n) { v_list_push(out, G_ITEMS[G_VALS[av[0]].l_off + i]); i = i + 1; }
-    v_list_push(out, av[1]);
-    return out;
-  }
-  if (bid == 22) {
-    /* range */
-    long s = 0; long e = 0; long st = 1;
-    if (ac == 1) e = G_VALS[av[0]].iv;
-    else { s = G_VALS[av[0]].iv; e = G_VALS[av[1]].iv; if (ac >= 3) st = G_VALS[av[2]].iv; }
-    long out = v_list_cap(16);
-    long i = s;
-    while ((st > 0 && i < e) || (st < 0 && i > e)) { v_list_push(out, v_int(i)); i = i + st; }
-    return out;
-  }
-  if (bid == 23) {
-    /* list/map */
-    long n = G_VALS[av[1]].l_len;
-    long out = v_list_cap(n > 4 ? n : 4);
-    long i = 0;
-    while (i < n) {
-      long a1[1]; a1[0] = G_ITEMS[G_VALS[av[1]].l_off + i];
-      long r = call_val(av[0], a1, 1, eid);
-      if (G_ERR) return V_NIL;
-      v_list_push(out, r);
-      i = i + 1;
-    }
-    return out;
-  }
-  if (bid == 24) {
-    /* list/filter */
-    long n = G_VALS[av[1]].l_len;
-    long out = v_list_cap(4);
-    long i = 0;
-    while (i < n) {
-      long a1[1]; a1[0] = G_ITEMS[G_VALS[av[1]].l_off + i];
-      long r = call_val(av[0], a1, 1, eid);
-      if (G_ERR) return V_NIL;
-      if (v_truthy(r)) v_list_push(out, a1[0]);
-      i = i + 1;
-    }
-    return out;
-  }
-  if (bid == 25) {
-    /* list/reduce */
-    long acc = av[1];
-    long n = G_VALS[av[2]].l_len;
-    long i = 0;
-    while (i < n) {
-      long a2[2]; a2[0] = acc; a2[1] = G_ITEMS[G_VALS[av[2]].l_off + i];
-      acc = call_val(av[0], a2, 2, eid);
-      if (G_ERR) return V_NIL;
-      i = i + 1;
-    }
-    return acc;
-  }
-  if (bid == 26) {
-    /* list/sum */
-    long sum = 0; long n = G_VALS[av[0]].l_len; long i = 0;
-    while (i < n) { sum = sum + G_VALS[G_ITEMS[G_VALS[av[0]].l_off + i]].iv; i = i + 1; }
-    return v_int(sum);
-  }
-  if (bid == 27) {
-    /* map */
-    long m = v_map_new();
-    long i = 0;
-    while (i + 1 < ac) { v_map_put(m, av[i], av[i + 1]); i = i + 2; }
-    return m;
-  }
-  if (bid == 28) {
-    /* get */
-    long j = v_map_find(av[0], G_SBUF + G_VALS[av[1]].s_off, G_VALS[av[1]].s_len);
-    if (j >= 0) return G_ITEMS[G_VALS[av[0]].l_off + j + 1];
-    return ac >= 3 ? av[2] : V_NIL;
-  }
-  if (bid == 29) {
-    /* assoc */
-    long m = v_map_new();
-    long n = G_VALS[av[0]].l_len; long i = 0;
-    while (i + 1 < n) { v_map_put(m, G_ITEMS[G_VALS[av[0]].l_off + i], G_ITEMS[G_VALS[av[0]].l_off + i + 1]); i = i + 2; }
-    i = 1;
-    while (i + 1 < ac) { v_map_put(m, av[i], av[i + 1]); i = i + 2; }
-    return m;
-  }
-  if (bid == 30) {
-    /* json/encode */
-    char *b = (char *)malloc(65536); long bl = 0;
-    fmt_val(av[0], 1, 1, b, &bl, 65536);
-    return v_str_n(b, bl);
-  }
-  if (bid == 31) {
-    /* hash/sha256 */
-    unsigned char d[32];
-    s1_sha256((unsigned char *)(G_SBUF + G_VALS[av[0]].s_off), G_VALS[av[0]].s_len, d);
-    char hx[65];
-    char *hd = "0123456789abcdef";
-    long i = 0;
-    while (i < 32) { hx[i*2] = hd[(d[i] >> 4) & 15]; hx[i*2 + 1] = hd[d[i] & 15]; i = i + 1; }
-    hx[64] = 0;
-    return v_str_n(hx, 64);
-  }
-  if (bid == 32) {
-    /* hex/encode */
-    long sl = G_VALS[av[0]].s_len;
-    unsigned char *sp = (unsigned char *)(G_SBUF + G_VALS[av[0]].s_off);
-    char *hx = (char *)malloc(sl * 2 + 1);
-    char *hd = "0123456789abcdef";
-    long i = 0;
-    while (i < sl) { hx[i*2] = hd[(sp[i] >> 4) & 15]; hx[i*2 + 1] = hd[sp[i] & 15]; i = i + 1; }
-    hx[sl * 2] = 0;
-    return v_str_n(hx, sl * 2);
-  }
-  if (bid == 33) {
-    /* fs/read */
-    if (!cap_ok_fs_read()) { s1_err("capability denied: fs-read"); return V_NIL; }
-    int fd = open(G_SBUF + G_VALS[av[0]].s_off, 0, 0);
-    if (fd < 0) { s1_err2("fs/read: cannot open ", G_SBUF + G_VALS[av[0]].s_off); return V_NIL; }
-    char *buf = (char *)malloc(262144);
-    long tot = 0;
-    while (tot < 262140) {
-      long r = read(fd, buf + tot, 262140 - tot);
-      if (r <= 0) break;
-      tot = tot + r;
-    }
-    close(fd);
-    return v_str_n(buf, tot);
-  }
-  if (bid == 34) {
-    /* fs/write */
-    if (!cap_ok_fs_write()) { s1_err("capability denied: fs-write"); return V_NIL; }
-    int fd = open(G_SBUF + G_VALS[av[0]].s_off, 577, 420);
-    if (fd < 0) { s1_err2("fs/write: cannot open ", G_SBUF + G_VALS[av[0]].s_off); return V_NIL; }
-    s1_write_all(fd, G_SBUF + G_VALS[av[1]].s_off, G_VALS[av[1]].s_len);
-    close(fd);
-    return V_TRUE;
-  }
-  if (bid == 35) { return v_str("stage1-elf64"); }
-  if (bid == 36) { return G_ARGS_ID; }
-  if (bid == 37) {
-    if (!v_truthy(av[0])) {
-      if (ac >= 2) s1_err(G_SBUF + G_VALS[av[1]].s_off);
-      else s1_err("assertion failed");
-      return V_NIL;
-    }
-    return V_TRUE;
-  }
-  if (bid == 38) { s1_err(G_SBUF + G_VALS[av[0]].s_off); return V_NIL; }
-  if (bid == 39) { return v_int(G_VALS[av[0]].s_len); }
-  if (bid == 40) {
-    /* str/join */
-    char *sep = G_SBUF + G_VALS[av[0]].s_off; long sepl = G_VALS[av[0]].s_len;
-    long n = G_VALS[av[1]].l_len;
-    char *b = (char *)malloc(65536); long bl = 0;
-    long i = 0;
-    while (i < n) {
-      if (i > 0) sb_puts(b, &bl, 65536, sep, sepl);
-      fmt_val(G_ITEMS[G_VALS[av[1]].l_off + i], 0, 0, b, &bl, 65536);
-      i = i + 1;
-    }
-    return v_str_n(b, bl);
-  }
-  if (bid == 41) { return v_int(G_VALS[av[0]].iv & G_VALS[av[1]].iv); }
-  if (bid == 42) { return v_int(G_VALS[av[0]].iv | G_VALS[av[1]].iv); }
-  if (bid == 43) { return v_int(G_VALS[av[0]].iv ^ G_VALS[av[1]].iv); }
-  if (bid == 44) { return v_int(G_VALS[av[0]].iv << (G_VALS[av[1]].iv & 63)); }
-  if (bid == 45) { return v_int((long)((unsigned long)G_VALS[av[0]].iv >> (G_VALS[av[1]].iv & 63))); }
-  if (bid == 46) { exit(ac > 0 ? (int)G_VALS[av[0]].iv : 0); return V_NIL; }
-  return V_NIL;
+void undef_macro(char *name, long nlen) {
+  long idx = find_macro(name, nlen);
+  if (idx >= 0) G_MACS[idx].active = 0;
 }
 
-long call_val(long fn, long *argv, long argc, long eid) {
-  if (G_VALS[fn].type == T_BUILTIN) return run_builtin(G_VALS[fn].iv, argv, argc, eid);
-  if (G_VALS[fn].type == T_FN) {
-    long f = env_new(G_VALS[fn].env_id);
-    long ps = G_VALS[fn].params_id;
-    long pn = G_VALS[ps].l_len;
-    long i = 0;
-    while (i < pn) {
-      long pv = G_ITEMS[G_VALS[ps].l_off + i];
-      env_def_n(f, G_SBUF + G_VALS[pv].s_off, G_VALS[pv].s_len, i < argc ? argv[i] : V_NIL);
-      i = i + 1;
+void def_macro(char *name, int is_func, int nparams, char **params, char *body) {
+  long idx = find_macro(name, strlen(name));
+  if (idx < 0) {
+    if (G_NMACS >= G_CMACS) {
+      G_CMACS = G_CMACS ? G_CMACS * 2 : 256;
+      G_MACS = (Macro *)xgrow(G_MACS, G_CMACS * sizeof(Macro));
     }
-    long bd = G_VALS[fn].body_id;
-    long bn = G_VALS[bd].l_len;
-    long res = V_NIL;
-    i = 0;
-    while (i < bn) {
-      res = eval_node(G_ITEMS[G_VALS[bd].l_off + i], f);
-      if (G_ERR) return V_NIL;
-      i = i + 1;
-    }
-    return res;
+    idx = G_NMACS++;
   }
-  s1_err("not callable");
-  return V_NIL;
+  G_MACS[idx].name = xstrdup(name);
+  G_MACS[idx].is_func = is_func;
+  G_MACS[idx].nparams = nparams;
+  G_MACS[idx].params = params;
+  G_MACS[idx].body = xstrdup(body);
+  G_MACS[idx].active = 1;
+  G_MACS[idx].hiding = 0;
 }
 
-long eval_node(long node, long eid) {
-  if (G_ERR) return V_NIL;
-  G_DEPTH = G_DEPTH + 1;
-  if (G_DEPTH > 1024) { G_DEPTH = G_DEPTH - 1; s1_err("recursion limit exceeded"); return V_NIL; }
-  long t = G_VALS[node].type;
-  if (t == T_SYM) {
-    long v = env_get(eid, G_SBUF + G_VALS[node].s_off, G_VALS[node].s_len);
-    G_DEPTH = G_DEPTH - 1;
-    if (v < 0) { s1_err2("unbound symbol: ", G_SBUF + G_VALS[node].s_off); return V_NIL; }
+void def_obj_macro(char *name, char *val) {
+  def_macro(name, 0, 0, 0, val);
+}
+
+/* Strip line-splices and comments into clean buffer preserving line count */
+char *pp_clean(char *src, long len, long *out_len) {
+  Buf b; b.d = 0; b.len = 0; b.cap = 0;
+  long i = 0;
+  while (i < len) {
+    int c = (unsigned char)src[i];
+    if (c == 92 && i + 1 < len && src[i + 1] == 10) { i = i + 2; continue; }
+    if (c == 92 && i + 2 < len && src[i + 1] == 13 && src[i + 2] == 10) { i = i + 3; continue; }
+    if (c == 34 || c == 39) {
+      int q = c;
+      buf_b(&b, c); i++;
+      while (i < len) {
+        int ch = (unsigned char)src[i];
+        if (ch == 92 && i + 1 < len && src[i + 1] == 10) { i = i + 2; continue; }
+        if (ch == 92 && i + 2 < len && src[i + 1] == 13 && src[i + 2] == 10) { i = i + 3; continue; }
+        buf_b(&b, ch); i++;
+        if (ch == 92 && i < len) { buf_b(&b, (unsigned char)src[i]); i++; }
+        else if (ch == q) break;
+      }
+      continue;
+    }
+    if (c == 47 && i + 1 < len && src[i + 1] == 47) {
+      i = i + 2;
+      while (i < len && src[i] != 10) i++;
+      buf_b(&b, 32);
+      continue;
+    }
+    if (c == 47 && i + 1 < len && src[i + 1] == 42) {
+      i = i + 2;
+      buf_b(&b, 32);
+      while (i + 1 < len && !(src[i] == 42 && src[i + 1] == 47)) {
+        if (src[i] == 10) buf_b(&b, 10);
+        i++;
+      }
+      if (i + 1 < len) i = i + 2;
+      continue;
+    }
+    buf_b(&b, c);
+    i++;
+  }
+  buf_b(&b, 0);
+  if (out_len) *out_len = b.len - 1;
+  return (char *)b.d;
+}
+
+void pp_expand_str(char *src, long len, Buf *out, int depth);
+
+void pp_stringify(char *s, long len, Buf *out) {
+  while (len > 0 && is_ws((unsigned char)*s)) { s++; len--; }
+  while (len > 0 && is_ws((unsigned char)s[len - 1])) len--;
+  buf_b(out, 34);
+  long i = 0;
+  while (i < len) {
+    int c = (unsigned char)s[i];
+    if (c == 1) { i++; continue; }
+    if (c == 34 || c == 92) { buf_b(out, 92); buf_b(out, c); }
+    else if (c == 10) { buf_b(out, 32); }
+    else buf_b(out, c);
+    i++;
+  }
+  buf_b(out, 34);
+}
+
+int pp_find_param(Macro *m, char *name, long nlen) {
+  int i = 0;
+  while (i < m->nparams) {
+    if ((long)strlen(m->params[i]) == nlen && memcmp(m->params[i], name, nlen) == 0) return i;
+    i++;
+  }
+  return -1;
+}
+
+/* Substitute macro parameters (handling #p stringification and a ## b pasting) */
+char *pp_subst(Macro *m, char **args, long *alens, long *out_len) {
+  Buf b; b.d = 0; b.len = 0; b.cap = 0;
+  char *s = m->body;
+  long len = strlen(s);
+  long i = 0;
+  while (i < len) {
+    int c = (unsigned char)s[i];
+    if (c == 34 || c == 39) {
+      int q = c;
+      buf_b(&b, c); i++;
+      while (i < len) {
+        int ch = (unsigned char)s[i];
+        buf_b(&b, ch); i++;
+        if (ch == 92 && i < len) { buf_b(&b, (unsigned char)s[i]); i++; }
+        else if (ch == q) break;
+      }
+      continue;
+    }
+    if (c == 35 && i + 1 < len && s[i + 1] == 35) {
+      /* Token paste ##: trim trailing spaces in b and leading spaces after ## */
+      while (b.len > 0 && is_ws(b.d[b.len - 1])) b.len--;
+      i = i + 2;
+      while (i < len && is_ws((unsigned char)s[i])) i++;
+      /* If next token is a parameter, paste raw arg directly */
+      if (i < len && is_id0((unsigned char)s[i])) {
+        long st = i;
+        while (i < len && is_id((unsigned char)s[i])) i++;
+        int pi = pp_find_param(m, s + st, i - st);
+        if (pi >= 0) {
+          char *as = args[pi]; long al = alens[pi];
+          while (al > 0 && is_ws((unsigned char)*as)) { as++; al--; }
+          while (al > 0 && is_ws((unsigned char)as[al - 1])) al--;
+          buf_n(&b, as, al);
+        } else {
+          buf_n(&b, s + st, i - st);
+        }
+      }
+      continue;
+    }
+    if (c == 35) {
+      /* Stringification #param */
+      long j = i + 1;
+      while (j < len && is_ws((unsigned char)s[j])) j++;
+      if (j < len && is_id0((unsigned char)s[j])) {
+        long st = j;
+        while (j < len && is_id((unsigned char)s[j])) j++;
+        int pi = pp_find_param(m, s + st, j - st);
+        if (pi >= 0) {
+          pp_stringify(args[pi], alens[pi], &b);
+          i = j;
+          continue;
+        }
+      }
+      buf_b(&b, c); i++;
+      continue;
+    }
+    if (is_id0(c)) {
+      long st = i;
+      while (i < len && is_id((unsigned char)s[i])) i++;
+      int pi = pp_find_param(m, s + st, i - st);
+      if (pi >= 0) {
+        /* Check if followed by ## (if so, do NOT pre-expand arg!) */
+        long k = i;
+        while (k < len && is_ws((unsigned char)s[k])) k++;
+        if (k + 1 < len && s[k] == 35 && s[k + 1] == 35) {
+          char *as = args[pi]; long al = alens[pi];
+          while (al > 0 && is_ws((unsigned char)*as)) { as++; al--; }
+          while (al > 0 && is_ws((unsigned char)as[al - 1])) al--;
+          buf_n(&b, as, al);
+        } else {
+          Buf ex; ex.d = 0; ex.len = 0; ex.cap = 0;
+          pp_expand_str(args[pi], alens[pi], &ex, 1);
+          buf_n(&b, ex.d, ex.len);
+          free(ex.d);
+        }
+      } else {
+        buf_n(&b, s + st, i - st);
+      }
+      continue;
+    }
+    buf_b(&b, c);
+    i++;
+  }
+  buf_b(&b, 0);
+  if (out_len) *out_len = b.len - 1;
+  return (char *)b.d;
+}
+
+void pp_expand_str(char *src, long len, Buf *out, int depth) {
+  if (depth > 32) { buf_n(out, src, len); return; }
+  long i = 0;
+  while (i < len) {
+    int c = (unsigned char)src[i];
+    if (c == 10 && depth == 0) G_PP_LINE++;
+    if (c == 1) {
+      /* Blue-painted identifier: never macro-expand; keep sentinel if depth > 0 */
+      if (depth > 0) buf_b(out, 1);
+      i++;
+      while (i < len && is_id((unsigned char)src[i])) { buf_b(out, (unsigned char)src[i]); i++; }
+      continue;
+    }
+    if (c == 34 || c == 39) {
+      int q = c;
+      buf_b(out, c); i++;
+      while (i < len) {
+        int ch = (unsigned char)src[i];
+        if (ch == 10 && depth == 0) G_PP_LINE++;
+        buf_b(out, ch); i++;
+        if (ch == 92 && i < len) {
+          int nc = (unsigned char)src[i];
+          if (nc == 10 && depth == 0) G_PP_LINE++;
+          buf_b(out, nc); i++;
+        } else if (ch == q) break;
+      }
+      continue;
+    }
+    if (is_id0(c)) {
+      long st = i;
+      while (i < len && is_id((unsigned char)src[i])) i++;
+      long ilen = i - st;
+      if (ilen == 8 && memcmp(src + st, "__LINE__", 8) == 0) {
+        char lb[32]; long v = G_PP_LINE; int n = 0;
+        if (v <= 0) { lb[0] = 48; n = 1; }
+        else { while (v > 0) { lb[n++] = (char)(48 + (v % 10)); v = v / 10; } }
+        while (n > 0) { n--; buf_b(out, lb[n]); }
+        continue;
+      }
+      if (ilen == 8 && memcmp(src + st, "__FILE__", 8) == 0) {
+        char *fn = G_PP_FILE ? G_PP_FILE : "";
+        pp_stringify(fn, strlen(fn), out);
+        continue;
+      }
+      long mi = find_macro(src + st, ilen);
+      if (mi >= 0 && G_MACS[mi].hiding) {
+        if (depth > 0) buf_b(out, 1);
+        buf_n(out, src + st, ilen);
+        continue;
+      }
+      if (mi >= 0 && !G_MACS[mi].hiding) {
+        Macro *m = &G_MACS[mi];
+        if (!m->is_func) {
+          Buf ob; ob.d = 0; ob.len = 0; ob.cap = 0;
+          m->hiding = 1;
+          pp_expand_str(m->body, strlen(m->body), &ob, depth + 1);
+          m->hiding = 0;
+          /* Check if object-like macro expanded to a function-like macro followed by '(' */
+          long ts = 0, te = ob.len;
+          while (ts < te && is_ws(ob.d[ts])) ts++;
+          while (te > ts && is_ws(ob.d[te - 1])) te--;
+          long ti = ts;
+          if (ti < te && is_id0(ob.d[ti])) { while (ti < te && is_id(ob.d[ti])) ti++; }
+          long mi2 = (ti == te && te > ts) ? find_macro((char *)ob.d + ts, te - ts) : -1;
+          if (mi2 >= 0 && G_MACS[mi2].is_func && !G_MACS[mi2].hiding) {
+            long pj = i;
+            while (pj < len && (is_ws((unsigned char)src[pj]) || src[pj] == 10)) pj++;
+            if (pj < len && src[pj] == 40) {
+              free(ob.d);
+              m = &G_MACS[mi2];
+            } else {
+              buf_n(out, ob.d, ob.len);
+              free(ob.d);
+              continue;
+            }
+          } else {
+            buf_n(out, ob.d, ob.len);
+            free(ob.d);
+            continue;
+          }
+        }
+        int handled_chain = 0;
+        while (1) {
+          /* Function-like macro: check for '(' after optional whitespace */
+          long j = i;
+          while (j < len && (is_ws((unsigned char)src[j]) || src[j] == 10)) j++;
+          if (j >= len || src[j] != 40) break;
+          j++;
+          char **args = (char **)xalloc((m->nparams + 2) * sizeof(char *));
+          long  *alens = (long *)xalloc((m->nparams + 2) * sizeof(long));
+          int na = 0;
+          int pdepth = 0;
+          long ast = j;
+          int ok_call = 0;
+          while (j < len) {
+            int ch = (unsigned char)src[j];
+            if (ch == 10 && depth == 0) G_PP_LINE++;
+            if (ch == 34 || ch == 39) {
+              int q = ch; j++;
+              while (j < len) {
+                int qc = (unsigned char)src[j++];
+                if (qc == 10 && depth == 0) G_PP_LINE++;
+                if (qc == 92 && j < len) { if (src[j] == 10 && depth == 0) G_PP_LINE++; j++; }
+                else if (qc == q) break;
+              }
+              continue;
+            }
+            if (ch == 40) { pdepth++; j++; continue; }
+            if (ch == 41) {
+              if (pdepth == 0) {
+                if (na > 0 || m->nparams > 0) {
+                  if (na < m->nparams) { args[na] = src + ast; alens[na] = j - ast; na++; }
+                }
+                j++; ok_call = 1; break;
+              }
+              pdepth--; j++; continue;
+            }
+            if (ch == 44 && pdepth == 0) {
+              if (na < m->nparams) { args[na] = src + ast; alens[na] = j - ast; na++; }
+              j++; ast = j; continue;
+            }
+            j++;
+          }
+          if (!ok_call) { free(args); free(alens); break; }
+          while (na < m->nparams) { args[na] = ""; alens[na] = 0; na++; }
+          long slen = 0;
+          char *sub = pp_subst(m, args, alens, &slen);
+          Buf fb; fb.d = 0; fb.len = 0; fb.cap = 0;
+          m->hiding = 1;
+          pp_expand_str(sub, slen, &fb, depth + 1);
+          m->hiding = 0;
+          free(sub);
+          free(args); free(alens);
+          i = j;
+          handled_chain = 1;
+          /* Check if expansion produced a function-like macro name followed by '(' */
+          long fs = 0, fe = fb.len;
+          while (fs < fe && is_ws(fb.d[fs])) fs++;
+          while (fe > fs && is_ws(fb.d[fe - 1])) fe--;
+          long fi = fs;
+          if (fi < fe && is_id0(fb.d[fi])) { while (fi < fe && is_id(fb.d[fi])) fi++; }
+          long fmi = (fi == fe && fe > fs) ? find_macro((char *)fb.d + fs, fe - fs) : -1;
+          if (fmi >= 0 && G_MACS[fmi].is_func && !G_MACS[fmi].hiding) {
+            long pj = i;
+            while (pj < len && (is_ws((unsigned char)src[pj]) || src[pj] == 10)) pj++;
+            if (pj < len && src[pj] == 40) {
+              free(fb.d);
+              m = &G_MACS[fmi];
+              continue;
+            }
+          }
+          buf_n(out, fb.d, fb.len);
+          free(fb.d);
+          break;
+        }
+        if (handled_chain) continue;
+      }
+      buf_n(out, src + st, ilen);
+      continue;
+    }
+    buf_b(out, c);
+    i++;
+  }
+}
+
+/* ---- Preprocessor #if Expression Evaluator ------------------------------- */
+
+char *G_PE_S;
+long  G_PE_I;
+long  G_PE_N;
+
+void pe_ws(void) { while (G_PE_I < G_PE_N && (is_ws((unsigned char)G_PE_S[G_PE_I]) || G_PE_S[G_PE_I] == 10)) G_PE_I++; }
+long pe_expr(void);
+
+long pe_prim(void) {
+  pe_ws();
+  if (G_PE_I >= G_PE_N) return 0;
+  int c = (unsigned char)G_PE_S[G_PE_I];
+  if (c == 40) { G_PE_I++; long v = pe_expr(); pe_ws(); if (G_PE_I < G_PE_N && G_PE_S[G_PE_I] == 41) G_PE_I++; return v; }
+  if (c == 33) { G_PE_I++; return pe_prim() == 0 ? 1 : 0; }
+  if (c == 126) { G_PE_I++; return ~pe_prim(); }
+  if (c == 45) { G_PE_I++; return 0 - pe_prim(); }
+  if (c == 43) { G_PE_I++; return pe_prim(); }
+  if (c == 39) {
+    G_PE_I++;
+    long v = 0;
+    if (G_PE_I < G_PE_N && G_PE_S[G_PE_I] == 92) {
+      G_PE_I++;
+      if (G_PE_I < G_PE_N) {
+        int e = (unsigned char)G_PE_S[G_PE_I++];
+        if (e == 110) v = 10; else if (e == 116) v = 9; else if (e == 114) v = 13;
+        else if (e == 48) v = 0; else v = e;
+      }
+    } else if (G_PE_I < G_PE_N) {
+      v = (unsigned char)G_PE_S[G_PE_I++];
+    }
+    while (G_PE_I < G_PE_N && G_PE_S[G_PE_I] != 39) G_PE_I++;
+    if (G_PE_I < G_PE_N) G_PE_I++;
     return v;
   }
-  if (t != T_LIST || G_VALS[node].l_len == 0) { G_DEPTH = G_DEPTH - 1; return node; }
-
-  long n = G_VALS[node].l_len;
-  long off = G_VALS[node].l_off;
-  long head = G_ITEMS[off];
-  if (G_VALS[head].type == T_SYM) {
-    char *hs = G_SBUF + G_VALS[head].s_off;
-    long hl = G_VALS[head].s_len;
-    if (s1_streq(hs, hl, "quote", 5)) { G_DEPTH = G_DEPTH - 1; return n > 1 ? G_ITEMS[off + 1] : V_NIL; }
-    if (s1_streq(hs, hl, "def", 3)) {
-      long sym = G_ITEMS[off + 1];
-      long val = eval_node(G_ITEMS[off + 2], eid);
-      if (!G_ERR) env_def_n(eid, G_SBUF + G_VALS[sym].s_off, G_VALS[sym].s_len, val);
-      G_DEPTH = G_DEPTH - 1; return val;
+  if (is_dig(c)) {
+    unsigned long v = 0UL;
+    if (c == 48 && G_PE_I + 1 < G_PE_N && (G_PE_S[G_PE_I + 1] == 120 || G_PE_S[G_PE_I + 1] == 88)) {
+      G_PE_I = G_PE_I + 2;
+      while (G_PE_I < G_PE_N && is_hex((unsigned char)G_PE_S[G_PE_I])) { v = (v << 4) | (unsigned long)hex_v(G_PE_S[G_PE_I]); G_PE_I++; }
+    } else if (c == 48) {
+      G_PE_I++;
+      while (G_PE_I < G_PE_N && G_PE_S[G_PE_I] >= 48 && G_PE_S[G_PE_I] <= 55) { v = (v << 3) | (unsigned long)(G_PE_S[G_PE_I] - 48); G_PE_I++; }
+    } else {
+      while (G_PE_I < G_PE_N && is_dig((unsigned char)G_PE_S[G_PE_I])) { v = v * 10UL + (unsigned long)(G_PE_S[G_PE_I] - 48); G_PE_I++; }
     }
-    if (s1_streq(hs, hl, "set!", 4)) {
-      long sym = G_ITEMS[off + 1];
-      long val = eval_node(G_ITEMS[off + 2], eid);
-      if (!G_ERR && !env_set(eid, G_SBUF + G_VALS[sym].s_off, G_VALS[sym].s_len, val))
-        s1_err2("set!: unbound symbol ", G_SBUF + G_VALS[sym].s_off);
-      G_DEPTH = G_DEPTH - 1; return val;
-    }
-    if (s1_streq(hs, hl, "fn", 2)) {
-      long fn = v_new(T_FN);
-      G_VALS[fn].params_id = G_ITEMS[off + 1];
-      long bd = v_list_cap(n > 2 ? n - 2 : 2);
-      long i = 2;
-      while (i < n) { v_list_push(bd, G_ITEMS[off + i]); i = i + 1; }
-      G_VALS[fn].body_id = bd;
-      G_VALS[fn].env_id = eid;
-      G_DEPTH = G_DEPTH - 1; return fn;
-    }
-    if (s1_streq(hs, hl, "defn", 4)) {
-      long sym = G_ITEMS[off + 1];
-      long fn = v_new(T_FN);
-      G_VALS[fn].params_id = G_ITEMS[off + 2];
-      long bd = v_list_cap(n > 3 ? n - 3 : 2);
-      long i = 3;
-      while (i < n) { v_list_push(bd, G_ITEMS[off + i]); i = i + 1; }
-      G_VALS[fn].body_id = bd;
-      G_VALS[fn].env_id = eid;
-      env_def_n(eid, G_SBUF + G_VALS[sym].s_off, G_VALS[sym].s_len, fn);
-      G_DEPTH = G_DEPTH - 1; return fn;
-    }
-    if (s1_streq(hs, hl, "let", 3)) {
-      long f = env_new(eid);
-      long bs = G_ITEMS[off + 1];
-      long bn = G_VALS[bs].l_len;
-      long i = 0;
-      while (i < bn) {
-        long pair = G_ITEMS[G_VALS[bs].l_off + i];
-        long sym = G_ITEMS[G_VALS[pair].l_off];
-        long val = eval_node(G_ITEMS[G_VALS[pair].l_off + 1], f);
-        if (G_ERR) { G_DEPTH = G_DEPTH - 1; return V_NIL; }
-        env_def_n(f, G_SBUF + G_VALS[sym].s_off, G_VALS[sym].s_len, val);
-        i = i + 1;
-      }
-      long res = V_NIL;
-      i = 2;
-      while (i < n) { res = eval_node(G_ITEMS[off + i], f); if (G_ERR) break; i = i + 1; }
-      G_DEPTH = G_DEPTH - 1; return res;
-    }
-    if (s1_streq(hs, hl, "if", 2)) {
-      long c = eval_node(G_ITEMS[off + 1], eid);
-      long res = V_NIL;
-      if (!G_ERR) {
-        if (v_truthy(c)) res = eval_node(G_ITEMS[off + 2], eid);
-        else if (n > 3) res = eval_node(G_ITEMS[off + 3], eid);
-      }
-      G_DEPTH = G_DEPTH - 1; return res;
-    }
-    if (s1_streq(hs, hl, "when", 4)) {
-      long c = eval_node(G_ITEMS[off + 1], eid);
-      long res = V_NIL;
-      if (!G_ERR && v_truthy(c)) {
-        long i = 2; while (i < n) { res = eval_node(G_ITEMS[off + i], eid); if (G_ERR) break; i = i + 1; }
-      }
-      G_DEPTH = G_DEPTH - 1; return res;
-    }
-    if (s1_streq(hs, hl, "do", 2)) {
-      long res = V_NIL; long i = 1;
-      while (i < n) { res = eval_node(G_ITEMS[off + i], eid); if (G_ERR) break; i = i + 1; }
-      G_DEPTH = G_DEPTH - 1; return res;
-    }
-    if (s1_streq(hs, hl, "and", 3)) {
-      long res = V_TRUE; long i = 1;
-      while (i < n) { res = eval_node(G_ITEMS[off + i], eid); if (G_ERR || !v_truthy(res)) break; i = i + 1; }
-      G_DEPTH = G_DEPTH - 1; return res;
-    }
-    if (s1_streq(hs, hl, "or", 2)) {
-      long res = V_FALSE; long i = 1;
-      while (i < n) { res = eval_node(G_ITEMS[off + i], eid); if (G_ERR || v_truthy(res)) break; i = i + 1; }
-      G_DEPTH = G_DEPTH - 1; return res;
-    }
-    if (s1_streq(hs, hl, "while", 5)) {
-      long res = V_NIL;
-      while (!G_ERR && v_truthy(eval_node(G_ITEMS[off + 1], eid))) {
-        long i = 2; while (i < n) { res = eval_node(G_ITEMS[off + i], eid); if (G_ERR) break; i = i + 1; }
-      }
-      G_DEPTH = G_DEPTH - 1; return res;
-    }
-    if (s1_streq(hs, hl, "try", 3)) {
-      long last = G_ITEMS[off + n - 1];
-      long has_c = 0;
-      if (G_VALS[last].type == T_LIST && G_VALS[last].l_len >= 2) {
-        long ch = G_ITEMS[G_VALS[last].l_off];
-        if (G_VALS[ch].type == T_SYM && s1_streq(G_SBUF + G_VALS[ch].s_off, G_VALS[ch].s_len, "catch", 5)) has_c = 1;
-      }
-      long end = has_c ? n - 1 : n;
-      long res = V_NIL; long i = 1;
-      while (i < end) { res = eval_node(G_ITEMS[off + i], eid); if (G_ERR) break; i = i + 1; }
-      if (G_ERR && has_c) {
-        long em = v_str(G_EMSG);
-        G_ERR = 0; G_EMSG[0] = 0;
-        long cf = env_new(eid);
-        long cv = G_ITEMS[G_VALS[last].l_off + 1];
-        env_def_n(cf, G_SBUF + G_VALS[cv].s_off, G_VALS[cv].s_len, em);
-        long ci = 2; res = V_NIL;
-        while (ci < G_VALS[last].l_len) { res = eval_node(G_ITEMS[G_VALS[last].l_off + ci], cf); if (G_ERR) break; ci = ci + 1; }
-      }
-      G_DEPTH = G_DEPTH - 1; return res;
-    }
+    while (G_PE_I < G_PE_N && (G_PE_S[G_PE_I] == 117 || G_PE_S[G_PE_I] == 85 || G_PE_S[G_PE_I] == 108 || G_PE_S[G_PE_I] == 76)) G_PE_I++;
+    return (long)v;
   }
+  if (is_id0(c)) {
+    long st = G_PE_I;
+    while (G_PE_I < G_PE_N && is_id((unsigned char)G_PE_S[G_PE_I])) G_PE_I++;
+    if (G_PE_I - st == 7 && memcmp(G_PE_S + st, "defined", 7) == 0) {
+      pe_ws();
+      int par = 0;
+      if (G_PE_I < G_PE_N && G_PE_S[G_PE_I] == 40) { par = 1; G_PE_I++; pe_ws(); }
+      long ns = G_PE_I;
+      while (G_PE_I < G_PE_N && is_id((unsigned char)G_PE_S[G_PE_I])) G_PE_I++;
+      long ok = find_macro(G_PE_S + ns, G_PE_I - ns) >= 0 ? 1 : 0;
+      if (par) { pe_ws(); if (G_PE_I < G_PE_N && G_PE_S[G_PE_I] == 41) G_PE_I++; }
+      return ok;
+    }
+    return 0;
+  }
+  G_PE_I++;
+  return 0;
+}
 
-  long callee = eval_node(head, eid);
-  if (G_ERR) { G_DEPTH = G_DEPTH - 1; return V_NIL; }
-  long argv[64];
-  long argc = n - 1;
-  if (argc > 64) { s1_err("too many arguments"); G_DEPTH = G_DEPTH - 1; return V_NIL; }
+long pe_mul(void) {
+  long v = pe_prim();
+  while (1) {
+    pe_ws();
+    if (G_PE_I >= G_PE_N) break;
+    int c = G_PE_S[G_PE_I];
+    if (c == 42) { G_PE_I++; v = v * pe_prim(); }
+    else if (c == 47) { G_PE_I++; long r = pe_prim(); v = r ? v / r : 0; }
+    else if (c == 37) { G_PE_I++; long r = pe_prim(); v = r ? v % r : 0; }
+    else break;
+  }
+  return v;
+}
+
+long pe_add(void) {
+  long v = pe_mul();
+  while (1) {
+    pe_ws();
+    if (G_PE_I >= G_PE_N) break;
+    int c = G_PE_S[G_PE_I];
+    if (c == 43) { G_PE_I++; v = v + pe_mul(); }
+    else if (c == 45) { G_PE_I++; v = v - pe_mul(); }
+    else break;
+  }
+  return v;
+}
+
+long pe_sh(void) {
+  long v = pe_add();
+  while (1) {
+    pe_ws();
+    if (G_PE_I + 1 >= G_PE_N) break;
+    if (G_PE_S[G_PE_I] == 60 && G_PE_S[G_PE_I + 1] == 60) { G_PE_I = G_PE_I + 2; v = v << pe_add(); }
+    else if (G_PE_S[G_PE_I] == 62 && G_PE_S[G_PE_I + 1] == 62) { G_PE_I = G_PE_I + 2; v = v >> pe_add(); }
+    else break;
+  }
+  return v;
+}
+
+long pe_rel(void) {
+  long v = pe_sh();
+  while (1) {
+    pe_ws();
+    if (G_PE_I >= G_PE_N) break;
+    if (G_PE_I + 1 < G_PE_N && G_PE_S[G_PE_I] == 60 && G_PE_S[G_PE_I + 1] == 61) { G_PE_I = G_PE_I + 2; v = v <= pe_sh(); }
+    else if (G_PE_I + 1 < G_PE_N && G_PE_S[G_PE_I] == 62 && G_PE_S[G_PE_I + 1] == 61) { G_PE_I = G_PE_I + 2; v = v >= pe_sh(); }
+    else if (G_PE_S[G_PE_I] == 60 && (G_PE_I + 1 >= G_PE_N || G_PE_S[G_PE_I + 1] != 60)) { G_PE_I++; v = v < pe_sh(); }
+    else if (G_PE_S[G_PE_I] == 62 && (G_PE_I + 1 >= G_PE_N || G_PE_S[G_PE_I + 1] != 62)) { G_PE_I++; v = v > pe_sh(); }
+    else break;
+  }
+  return v;
+}
+
+long pe_eq(void) {
+  long v = pe_rel();
+  while (1) {
+    pe_ws();
+    if (G_PE_I + 1 >= G_PE_N) break;
+    if (G_PE_S[G_PE_I] == 61 && G_PE_S[G_PE_I + 1] == 61) { G_PE_I = G_PE_I + 2; v = v == pe_rel(); }
+    else if (G_PE_S[G_PE_I] == 33 && G_PE_S[G_PE_I + 1] == 61) { G_PE_I = G_PE_I + 2; v = v != pe_rel(); }
+    else break;
+  }
+  return v;
+}
+
+long pe_band(void) {
+  long v = pe_eq();
+  while (1) {
+    pe_ws();
+    if (G_PE_I < G_PE_N && G_PE_S[G_PE_I] == 38 && (G_PE_I + 1 >= G_PE_N || G_PE_S[G_PE_I + 1] != 38)) { G_PE_I++; v = v & pe_eq(); }
+    else break;
+  }
+  return v;
+}
+
+long pe_bxor(void) {
+  long v = pe_band();
+  while (1) {
+    pe_ws();
+    if (G_PE_I < G_PE_N && G_PE_S[G_PE_I] == 94) { G_PE_I++; v = v ^ pe_band(); }
+    else break;
+  }
+  return v;
+}
+
+long pe_bor(void) {
+  long v = pe_bxor();
+  while (1) {
+    pe_ws();
+    if (G_PE_I < G_PE_N && G_PE_S[G_PE_I] == 124 && (G_PE_I + 1 >= G_PE_N || G_PE_S[G_PE_I + 1] != 124)) { G_PE_I++; v = v | pe_bxor(); }
+    else break;
+  }
+  return v;
+}
+
+long pe_land(void) {
+  long v = pe_bor();
+  while (1) {
+    pe_ws();
+    if (G_PE_I + 1 < G_PE_N && G_PE_S[G_PE_I] == 38 && G_PE_S[G_PE_I + 1] == 38) { G_PE_I = G_PE_I + 2; long r = pe_bor(); v = (v && r) ? 1 : 0; }
+    else break;
+  }
+  return v;
+}
+
+long pe_lor(void) {
+  long v = pe_land();
+  while (1) {
+    pe_ws();
+    if (G_PE_I + 1 < G_PE_N && G_PE_S[G_PE_I] == 124 && G_PE_S[G_PE_I + 1] == 124) { G_PE_I = G_PE_I + 2; long r = pe_land(); v = (v || r) ? 1 : 0; }
+    else break;
+  }
+  return v;
+}
+
+long pe_expr(void) {
+  long v = pe_lor();
+  pe_ws();
+  if (G_PE_I < G_PE_N && G_PE_S[G_PE_I] == 63) {
+    G_PE_I++;
+    long a = pe_expr();
+    pe_ws();
+    if (G_PE_I < G_PE_N && G_PE_S[G_PE_I] == 58) G_PE_I++;
+    long b = pe_expr();
+    return v ? a : b;
+  }
+  return v;
+}
+
+/* Expand macros inside #if expr EXCEPT identifiers immediately after `defined` */
+long pp_eval_if(char *s, long len) {
+  Buf tmp; tmp.d = 0; tmp.len = 0; tmp.cap = 0;
   long i = 0;
-  while (i < argc) {
-    argv[i] = eval_node(G_ITEMS[off + 1 + i], eid);
-    if (G_ERR) { G_DEPTH = G_DEPTH - 1; return V_NIL; }
-    i = i + 1;
+  while (i < len) {
+    int c = (unsigned char)s[i];
+    if (is_id0(c)) {
+      long st = i;
+      while (i < len && is_id((unsigned char)s[i])) i++;
+      if (i - st == 7 && memcmp(s + st, "defined", 7) == 0) {
+        long j = i;
+        while (j < len && is_ws((unsigned char)s[j])) j++;
+        int par = 0;
+        if (j < len && s[j] == 40) { par = 1; j++; while (j < len && is_ws((unsigned char)s[j])) j++; }
+        long ns = j;
+        while (j < len && is_id((unsigned char)s[j])) j++;
+        int ok = find_macro(s + ns, j - ns) >= 0 ? 1 : 0;
+        if (par) { while (j < len && is_ws((unsigned char)s[j])) j++; if (j < len && s[j] == 41) j++; }
+        buf_b(&tmp, ok ? 49 : 48);
+        i = j;
+        continue;
+      }
+      buf_n(&tmp, s + st, i - st);
+      continue;
+    }
+    buf_b(&tmp, c);
+    i++;
   }
-  long res = call_val(callee, argv, argc, eid);
-  G_DEPTH = G_DEPTH - 1;
+  Buf ex; ex.d = 0; ex.len = 0; ex.cap = 0;
+  pp_expand_str((char *)tmp.d, tmp.len, &ex, 1);
+  free(tmp.d);
+  G_PE_S = (char *)ex.d; G_PE_I = 0; G_PE_N = ex.len;
+  long res = pe_expr();
+  free(ex.d);
   return res;
 }
 
-void reg_b(long eid, char *name, long bid) {
-  long v = v_new(T_BUILTIN);
-  G_VALS[v].iv = bid;
-  env_def_n(eid, name, strlen(name), v);
+char *path_dir_of(char *p) {
+  long n = strlen(p);
+  long i = n - 1;
+  while (i >= 0 && p[i] != 47) i--;
+  if (i < 0) return xstrdup(".");
+  if (i == 0) return xstrdup("/");
+  return xstrndup(p, i);
 }
 
-void parse_cap_csv(char *s, long is_allow) {
-  if (is_allow) {
-    G_ALLOW_SET = 1;
-    G_ALLOW_FS_READ = 0; G_ALLOW_FS_WRITE = 0;
+char *path_join2(char *a, char *b) {
+  long la = strlen(a), lb = strlen(b);
+  char *r = (char *)xalloc(la + lb + 2);
+  memcpy(r, a, la);
+  r[la] = 47;
+  memcpy(r + la + 1, b, lb);
+  r[la + lb + 1] = 0;
+  return r;
+}
+
+void pp_emit_line(Buf *out, long ln, char *fname) {
+  buf_s(out, "\n#line ");
+  char b[32]; int n = 0; long v = ln;
+  if (v <= 0) { b[0] = 48; n = 1; } else { while (v > 0) { b[n++] = (char)(48 + (v % 10)); v = v / 10; } }
+  while (n > 0) { n--; buf_b(out, b[n]); }
+  buf_b(out, 32);
+  pp_stringify(fname, strlen(fname), out);
+  buf_b(out, 10);
+}
+
+void pp_file(char *path, Buf *out) {
+  if (G_PP_DEPTH > 32) die2("include depth exceeded: ", path);
+  long rlen = 0;
+  char *raw = read_file_all(path, &rlen);
+  if (!raw) die2("cannot open file: ", path);
+  long clen = 0;
+  char *src = pp_clean(raw, rlen, &clen);
+  free(raw);
+
+  char *saved_file = G_PP_FILE;
+  long  saved_line = G_PP_LINE;
+  G_PP_FILE = path;
+  G_PP_LINE = 1;
+  G_ERR_FILE = path;
+  G_ERR_LINE = 1;
+  G_PP_DEPTH++;
+
+  pp_emit_line(out, 1, path);
+
+  int cond_active[64];
+  int cond_taken[64];
+  int sp = 0;
+  cond_active[0] = 1;
+  cond_taken[0] = 1;
+
+  long i = 0;
+  long ln = 1;
+  while (i < clen) {
+    G_PP_LINE = ln;
+    G_ERR_LINE = ln;
+    long lstart = i;
+    while (i < clen && src[i] != 10) i++;
+    long lend = i;
+    if (i < clen && src[i] == 10) i++;
+
+    /* Check if preprocessor directive */
+    long p = lstart;
+    while (p < lend && is_ws((unsigned char)src[p])) p++;
+    if (p < lend && src[p] == 35) {
+      p++;
+      while (p < lend && is_ws((unsigned char)src[p])) p++;
+      long ds = p;
+      while (p < lend && is_id((unsigned char)src[p])) p++;
+      long dl = p - ds;
+      while (p < lend && is_ws((unsigned char)src[p])) p++;
+
+      if (dl == 5 && memcmp(src + ds, "ifdef", 5) == 0) {
+        if (sp >= 63) die("#ifdef nesting depth exceeds 63");
+        long ns = p; while (p < lend && is_id((unsigned char)src[p])) p++;
+        int ok = cond_active[sp] && (find_macro(src + ns, p - ns) >= 0);
+        sp++; cond_active[sp] = ok; cond_taken[sp] = ok;
+      } else if (dl == 6 && memcmp(src + ds, "ifndef", 6) == 0) {
+        if (sp >= 63) die("#ifndef nesting depth exceeds 63");
+        long ns = p; while (p < lend && is_id((unsigned char)src[p])) p++;
+        int ok = cond_active[sp] && (find_macro(src + ns, p - ns) < 0);
+        sp++; cond_active[sp] = ok; cond_taken[sp] = ok;
+      } else if (dl == 2 && memcmp(src + ds, "if", 2) == 0) {
+        if (sp >= 63) die("#if nesting depth exceeds 63");
+        int ok = cond_active[sp] && (pp_eval_if(src + p, lend - p) != 0);
+        sp++; cond_active[sp] = ok; cond_taken[sp] = ok;
+      } else if (dl == 4 && memcmp(src + ds, "elif", 4) == 0) {
+        if (sp <= 0) die("#elif without #if");
+        if (cond_taken[sp] || !cond_active[sp - 1]) {
+          cond_active[sp] = 0;
+        } else {
+          int ok = pp_eval_if(src + p, lend - p) != 0;
+          cond_active[sp] = ok;
+          if (ok) cond_taken[sp] = 1;
+        }
+      } else if (dl == 4 && memcmp(src + ds, "else", 4) == 0) {
+        if (sp <= 0) die("#else without #if");
+        cond_active[sp] = cond_active[sp - 1] && !cond_taken[sp];
+        cond_taken[sp] = 1;
+      } else if (dl == 5 && memcmp(src + ds, "endif", 5) == 0) {
+        if (sp <= 0) die("#endif without #if");
+        sp--;
+      } else if (cond_active[sp]) {
+        if (dl == 6 && memcmp(src + ds, "define", 6) == 0) {
+          long ns = p; while (p < lend && is_id((unsigned char)src[p])) p++;
+          char *mname = xstrndup(src + ns, p - ns);
+          int is_f = 0; int np = 0; char **parms = 0;
+          if (p < lend && src[p] == 40) {
+            is_f = 1; p++;
+            parms = (char **)xalloc(32 * sizeof(char *));
+            while (p < lend) {
+              while (p < lend && is_ws((unsigned char)src[p])) p++;
+              if (p < lend && src[p] == 41) { p++; break; }
+              long ps = p;
+              while (p < lend && is_id((unsigned char)src[p])) p++;
+              if (p > ps) {
+                if (np >= 32) die("#define exceeds 32 macro parameters");
+                parms[np++] = xstrndup(src + ps, p - ps);
+              }
+              while (p < lend && is_ws((unsigned char)src[p])) p++;
+              if (p < lend && src[p] == 44) p++;
+              else if (p < lend && src[p] == 41) { p++; break; }
+              else break;
+            }
+          }
+          while (p < lend && is_ws((unsigned char)src[p])) p++;
+          long be = lend;
+          while (be > p && is_ws((unsigned char)src[be - 1])) be--;
+          char *body = xstrndup(src + p, be - p);
+          def_macro(mname, is_f, np, parms, body);
+          free(mname); free(body);
+        } else if (dl == 5 && memcmp(src + ds, "undef", 5) == 0) {
+          long ns = p; while (p < lend && is_id((unsigned char)src[p])) p++;
+          undef_macro(src + ns, p - ns);
+        } else if (dl == 7 && memcmp(src + ds, "include", 7) == 0) {
+          int is_ang = 0;
+          char *iname = 0;
+          if (p < lend && (src[p] == 34 || src[p] == 60)) {
+            int qend = src[p] == 60 ? 62 : 34;
+            is_ang = (src[p] == 60);
+            p++;
+            long is = p;
+            while (p < lend && src[p] != qend) p++;
+            iname = xstrndup(src + is, p - is);
+          } else {
+            Buf ex; ex.d = 0; ex.len = 0; ex.cap = 0;
+            pp_expand_str(src + p, lend - p, &ex, 0);
+            long k = 0;
+            while (k < ex.len && is_ws(ex.d[k])) k++;
+            if (k < ex.len && (ex.d[k] == 34 || ex.d[k] == 60)) {
+              int qend = ex.d[k] == 60 ? 62 : 34;
+              is_ang = (ex.d[k] == 60);
+              k++; long is = k;
+              while (k < ex.len && ex.d[k] != qend) k++;
+              iname = xstrndup((char *)ex.d + is, k - is);
+            }
+            free(ex.d);
+          }
+          if (!iname) die("malformed #include");
+          char *found = 0;
+          if (!is_ang) {
+            char *curdir = path_dir_of(path);
+            char *cand = path_join2(curdir, iname);
+            free(curdir);
+            int tfd = open(cand, S1_O_RDONLY, 0);
+            if (tfd >= 0) { close(tfd); found = cand; }
+            else free(cand);
+          }
+          long di = 0;
+          while (!found && di < G_NINCDIRS) {
+            char *cand = path_join2(G_INCDIRS[di], iname);
+            int tfd = open(cand, S1_O_RDONLY, 0);
+            if (tfd >= 0) { close(tfd); found = cand; }
+            else free(cand);
+            di++;
+          }
+          if (!found) die2("cannot find include file: ", iname);
+          free(iname);
+          pp_file(found, out);
+          free(found);
+          pp_emit_line(out, ln + 1, path);
+        } else if (dl == 5 && memcmp(src + ds, "error", 5) == 0) {
+          die2("#error ", xstrndup(src + p, lend - p));
+        }
+      }
+      buf_b(out, 10);
+      ln++;
+      continue;
+    }
+
+    if (cond_active[sp]) {
+      /* Batch contiguous active non-directive lines so multi-line macro calls expand cleanly */
+      long bstart = lstart;
+      long bend = i;
+      long blines = 1;
+      while (i < clen) {
+        long np = i;
+        while (np < clen && src[np] != 10 && is_ws((unsigned char)src[np])) np++;
+        if (np < clen && src[np] == 35) break;
+        while (i < clen && src[i] != 10) i++;
+        if (i < clen && src[i] == 10) i++;
+        bend = i;
+        blines++;
+      }
+      G_PP_LINE = ln;
+      pp_expand_str(src + bstart, bend - bstart, out, 0);
+      if (bend == lend) buf_b(out, 10);
+      ln = ln + blines;
+      continue;
+    }
+    buf_b(out, 10);
+    ln++;
   }
-  long i = 0; long n = strlen(s);
-  while (i < n) {
-    long st = i;
-    while (i < n && s[i] != ',') i = i + 1;
-    long tl = i - st;
-    if (s1_streq(s + st, tl, "fs-read", 7)) { if (is_allow) G_ALLOW_FS_READ = 1; else G_DENY_FS_READ = 1; }
-    if (s1_streq(s + st, tl, "fs-write", 8)) { if (is_allow) G_ALLOW_FS_WRITE = 1; else G_DENY_FS_WRITE = 1; }
-    if (i < n && s[i] == ',') i = i + 1;
+
+  free(src);
+  G_PP_DEPTH--;
+  G_PP_FILE = saved_file;
+  G_PP_LINE = saved_line;
+}
+
+
+/* ---- Lexer --------------------------------------------------------------- */
+
+#define TK_EOF      0
+#define TK_NUM      1
+#define TK_FLT      2
+#define TK_STR      3
+#define TK_IDENT    4
+
+#define TK_ARROW    128
+#define TK_INC      129
+#define TK_DEC      130
+#define TK_SHL      131
+#define TK_SHR      132
+#define TK_LE       133
+#define TK_GE       134
+#define TK_EQ       135
+#define TK_NE       136
+#define TK_LAND     137
+#define TK_LOR      138
+#define TK_ELLIPSIS 139
+#define TK_ADDEQ    140
+#define TK_SUBEQ    141
+#define TK_MULEQ    142
+#define TK_DIVEQ    143
+#define TK_MODEQ    144
+#define TK_ANDEQ    145
+#define TK_OREQ     146
+#define TK_XOREQ    147
+#define TK_SHLEQ    148
+#define TK_SHREQ    149
+
+#define KW_VOID     200
+#define KW_CHAR     201
+#define KW_SHORT    202
+#define KW_INT      203
+#define KW_LONG     204
+#define KW_SIGNED   205
+#define KW_UNSIGNED 206
+#define KW_FLOAT    207
+#define KW_DOUBLE   208
+#define KW_BOOL     209
+#define KW_STRUCT   210
+#define KW_UNION    211
+#define KW_ENUM     212
+#define KW_TYPEDEF  213
+#define KW_EXTERN   214
+#define KW_STATIC   215
+#define KW_AUTO     216
+#define KW_REGISTER 217
+#define KW_CONST    218
+#define KW_VOLATILE 219
+#define KW_INLINE   220
+#define KW_RESTRICT 221
+#define KW_IF       222
+#define KW_ELSE     223
+#define KW_WHILE    224
+#define KW_DO       225
+#define KW_FOR      226
+#define KW_SWITCH   227
+#define KW_CASE     228
+#define KW_DEFAULT  229
+#define KW_BREAK    230
+#define KW_CONTINUE 231
+#define KW_RETURN   232
+#define KW_GOTO     233
+#define KW_SIZEOF   234
+#define KW_ATTR     235
+#define KW_EXT      236
+#define KW_ASM      237
+
+typedef struct Tok {
+  int           kind;
+  unsigned long ival;   /* integer value or IEEE-754 double bits for TK_FLT */
+  int           flags;  /* bit0=unsigned, bit1=long, bit2=float32 */
+  char         *sval;
+  long          slen;
+  long          line;
+  char         *file;
+} Tok;
+
+Tok  *G_TOKS;
+long  G_NTOKS;
+long  G_CTOKS;
+long  G_TI;
+
+int kw_lookup(char *s, long n) {
+  if (n == 2) {
+    if (memcmp(s, "if", 2) == 0) return KW_IF;
+    if (memcmp(s, "do", 2) == 0) return KW_DO;
+  } else if (n == 3) {
+    if (memcmp(s, "int", 3) == 0) return KW_INT;
+    if (memcmp(s, "for", 3) == 0) return KW_FOR;
+    if (memcmp(s, "asm", 3) == 0) return KW_ASM;
+  } else if (n == 4) {
+    if (memcmp(s, "void", 4) == 0) return KW_VOID;
+    if (memcmp(s, "char", 4) == 0) return KW_CHAR;
+    if (memcmp(s, "long", 4) == 0) return KW_LONG;
+    if (memcmp(s, "else", 4) == 0) return KW_ELSE;
+    if (memcmp(s, "case", 4) == 0) return KW_CASE;
+    if (memcmp(s, "goto", 4) == 0) return KW_GOTO;
+    if (memcmp(s, "enum", 4) == 0) return KW_ENUM;
+    if (memcmp(s, "auto", 4) == 0) return KW_AUTO;
+  } else if (n == 5) {
+    if (memcmp(s, "short", 5) == 0) return KW_SHORT;
+    if (memcmp(s, "float", 5) == 0) return KW_FLOAT;
+    if (memcmp(s, "const", 5) == 0) return KW_CONST;
+    if (memcmp(s, "while", 5) == 0) return KW_WHILE;
+    if (memcmp(s, "break", 5) == 0) return KW_BREAK;
+    if (memcmp(s, "union", 5) == 0) return KW_UNION;
+    if (memcmp(s, "_Bool", 5) == 0) return KW_BOOL;
+    if (memcmp(s, "__asm", 5) == 0) return KW_ASM;
+  } else if (n == 6) {
+    if (memcmp(s, "return", 6) == 0) return KW_RETURN;
+    if (memcmp(s, "struct", 6) == 0) return KW_STRUCT;
+    if (memcmp(s, "static", 6) == 0) return KW_STATIC;
+    if (memcmp(s, "extern", 6) == 0) return KW_EXTERN;
+    if (memcmp(s, "sizeof", 6) == 0) return KW_SIZEOF;
+    if (memcmp(s, "switch", 6) == 0) return KW_SWITCH;
+    if (memcmp(s, "double", 6) == 0) return KW_DOUBLE;
+    if (memcmp(s, "signed", 6) == 0) return KW_SIGNED;
+    if (memcmp(s, "inline", 6) == 0) return KW_INLINE;
+  } else if (n == 7) {
+    if (memcmp(s, "typedef", 7) == 0) return KW_TYPEDEF;
+    if (memcmp(s, "default", 7) == 0) return KW_DEFAULT;
+    if (memcmp(s, "__asm__", 7) == 0) return KW_ASM;
+    if (memcmp(s, "__const", 7) == 0) return KW_CONST;
+  } else if (n == 8) {
+    if (memcmp(s, "unsigned", 8) == 0) return KW_UNSIGNED;
+    if (memcmp(s, "continue", 8) == 0) return KW_CONTINUE;
+    if (memcmp(s, "volatile", 8) == 0) return KW_VOLATILE;
+    if (memcmp(s, "register", 8) == 0) return KW_REGISTER;
+    if (memcmp(s, "restrict", 8) == 0) return KW_RESTRICT;
+    if (memcmp(s, "__inline", 8) == 0) return KW_INLINE;
+  } else if (n == 9) {
+    if (memcmp(s, "__const__", 9) == 0) return KW_CONST;
+  } else if (n == 10) {
+    if (memcmp(s, "__inline__", 10) == 0) return KW_INLINE;
+    if (memcmp(s, "__signed__", 10) == 0) return KW_SIGNED;
+    if (memcmp(s, "__restrict", 10) == 0) return KW_RESTRICT;
+  } else if (n == 12) {
+    if (memcmp(s, "__restrict__", 12) == 0) return KW_RESTRICT;
+    if (memcmp(s, "__volatile__", 12) == 0) return KW_VOLATILE;
+  } else if (n == 13) {
+    if (memcmp(s, "__attribute__", 13) == 0) return KW_ATTR;
+    if (memcmp(s, "__extension__", 13) == 0) return KW_EXT;
+  }
+  return TK_IDENT;
+}
+
+Tok *push_tok(int kind, char *file, long line) {
+  if (G_NTOKS >= G_CTOKS) {
+    G_CTOKS = G_CTOKS ? G_CTOKS * 2 : 4096;
+    G_TOKS = (Tok *)xgrow(G_TOKS, G_CTOKS * sizeof(Tok));
+  }
+  Tok *t = &G_TOKS[G_NTOKS++];
+  t->kind = kind; t->ival = 0UL; t->flags = 0; t->sval = 0; t->slen = 0;
+  t->file = file; t->line = line;
+  return t;
+}
+
+int lex_escape(char *s, long len, long *pi) {
+  long i = *pi;
+  if (i >= len) return 0;
+  int c = (unsigned char)s[i++];
+  if (c == 110) { *pi = i; return 10; }
+  if (c == 116) { *pi = i; return 9; }
+  if (c == 114) { *pi = i; return 13; }
+  if (c == 97)  { *pi = i; return 7; }
+  if (c == 98)  { *pi = i; return 8; }
+  if (c == 102) { *pi = i; return 12; }
+  if (c == 118) { *pi = i; return 11; }
+  if (c == 101) { *pi = i; return 27; }
+  if (c == 92 || c == 34 || c == 39 || c == 63) { *pi = i; return c; }
+  if (c == 120) {
+    int v = 0;
+    while (i < len && is_hex((unsigned char)s[i])) {
+      v = (v << 4) | hex_v((unsigned char)s[i]);
+      i++;
+    }
+    *pi = i;
+    return v & 255;
+  }
+  if (c >= 48 && c <= 55) {
+    int v = c - 48;
+    int cnt = 1;
+    while (cnt < 3 && i < len && s[i] >= 48 && s[i] <= 55) {
+      v = (v << 3) | (s[i] - 48);
+      i++; cnt++;
+    }
+    *pi = i;
+    return v & 255;
+  }
+  *pi = i;
+  return c;
+}
+
+void lex_all(char *src, long len) {
+  G_NTOKS = 0;
+  G_TI = 0;
+  char *cur_file = "<input>";
+  long  cur_line = 1;
+  long i = 0;
+  while (i < len) {
+    int c = (unsigned char)src[i];
+    if (c == 10) { cur_line++; i++; continue; }
+    if (is_ws(c) || c == 1) { i++; continue; }
+    /* Handle #line markers emitted by preprocessor */
+    if (c == 35) {
+      long j = i + 1;
+      while (j < len && is_ws((unsigned char)src[j])) j++;
+      if (j + 4 <= len && memcmp(src + j, "line", 4) == 0 && (j + 4 == len || is_ws((unsigned char)src[j + 4]))) {
+        j = j + 4;
+        while (j < len && is_ws((unsigned char)src[j])) j++;
+        long nl = 0;
+        while (j < len && is_dig((unsigned char)src[j])) { nl = nl * 10 + (src[j] - 48); j++; }
+        cur_line = nl;
+        while (j < len && is_ws((unsigned char)src[j])) j++;
+        if (j < len && src[j] == 34) {
+          j++;
+          Buf fb; fb.d = 0; fb.len = 0; fb.cap = 0;
+          while (j < len && src[j] != 34 && src[j] != 10) {
+            if (src[j] == 92 && j + 1 < len) { j++; buf_b(&fb, (unsigned char)src[j++]); }
+            else buf_b(&fb, (unsigned char)src[j++]);
+          }
+          buf_b(&fb, 0);
+          long fid = intern_file((char *)fb.d);
+          cur_file = G_FILES[fid];
+          free(fb.d);
+        }
+      }
+      while (i < len && src[i] != 10) i++;
+      if (i < len && src[i] == 10) i++;
+      continue;
+    }
+    /* Wide char/string prefix L'...' or L"..." -> treat as regular for bootstrap */
+    if (c == 76 && i + 1 < len && (src[i + 1] == 34 || src[i + 1] == 39)) { i++; c = (unsigned char)src[i]; }
+    /* String literal (auto-concat adjacent strings) */
+    if (c == 34) {
+      Buf sb; sb.d = 0; sb.len = 0; sb.cap = 0;
+      long sline = cur_line;
+      while (1) {
+        i++; /* skip opening " */
+        while (i < len && src[i] != 34) {
+          int ch = (unsigned char)src[i++];
+          if (ch == 10) cur_line++;
+          if (ch == 92) { int ev = lex_escape(src, len, &i); buf_b(&sb, ev); }
+          else buf_b(&sb, ch);
+        }
+        if (i < len && src[i] == 34) i++;
+        /* Look ahead for adjacent string literal */
+        long k = i;
+        while (k < len && (is_ws((unsigned char)src[k]) || src[k] == 10)) {
+          if (src[k] == 10) cur_line++;
+          k++;
+        }
+        if (k < len && src[k] == 34) { i = k; continue; }
+        if (k + 1 < len && src[k] == 76 && src[k + 1] == 34) { i = k + 1; continue; }
+        break;
+      }
+      long sl = sb.len;
+      buf_b(&sb, 0);
+      if (G_NTOKS > 0 && G_TOKS[G_NTOKS - 1].kind == TK_STR) {
+        Tok *prev = &G_TOKS[G_NTOKS - 1];
+        long nl = prev->slen + sl;
+        char *ns = (char *)xalloc(nl + 1);
+        if (prev->slen > 0) memcpy(ns, prev->sval, prev->slen);
+        if (sl > 0) memcpy(ns + prev->slen, sb.d, sl);
+        ns[nl] = 0;
+        free(prev->sval);
+        free(sb.d);
+        prev->sval = ns;
+        prev->slen = nl;
+      } else {
+        Tok *t = push_tok(TK_STR, cur_file, sline);
+        t->sval = (char *)sb.d;
+        t->slen = sl;
+      }
+      continue;
+    }
+    /* Char literal */
+    if (c == 39) {
+      long sline = cur_line;
+      i++;
+      long v = 0;
+      while (i < len && src[i] != 39) {
+        int ch = (unsigned char)src[i++];
+        if (ch == 92) ch = lex_escape(src, len, &i);
+        v = (v << 8) | (unsigned char)ch;
+      }
+      if (i < len && src[i] == 39) i++;
+      Tok *t = push_tok(TK_NUM, cur_file, sline);
+      t->ival = (unsigned long)v;
+      continue;
+    }
+    /* Number (integer or float) */
+    if (is_dig(c) || (c == 46 && i + 1 < len && is_dig((unsigned char)src[i + 1]))) {
+      long st = i;
+      int is_hex_num = 0;
+      int is_flt = 0;
+      if (c == 48 && i + 1 < len && (src[i + 1] == 120 || src[i + 1] == 88)) {
+        is_hex_num = 1; i = i + 2;
+        while (i < len && is_hex((unsigned char)src[i])) i++;
+        if (i < len && src[i] == 46) { is_flt = 1; i++; while (i < len && is_hex((unsigned char)src[i])) i++; }
+        if (i < len && (src[i] == 112 || src[i] == 80)) {
+          is_flt = 1; i++;
+          if (i < len && (src[i] == 43 || src[i] == 45)) i++;
+          while (i < len && is_dig((unsigned char)src[i])) i++;
+        }
+      } else {
+        while (i < len && is_dig((unsigned char)src[i])) i++;
+        if (i < len && src[i] == 46) { is_flt = 1; i++; while (i < len && is_dig((unsigned char)src[i])) i++; }
+        if (i < len && (src[i] == 101 || src[i] == 69)) {
+          is_flt = 1; i++;
+          if (i < len && (src[i] == 43 || src[i] == 45)) i++;
+          while (i < len && is_dig((unsigned char)src[i])) i++;
+        }
+      }
+      long nend = i;
+      int fl = 0;
+      while (i < len && (src[i] == 117 || src[i] == 85 || src[i] == 108 || src[i] == 76 || src[i] == 102 || src[i] == 70)) {
+        int sc = src[i++];
+        if (sc == 117 || sc == 85) fl = fl | 1;
+        if (sc == 108 || sc == 76) fl = fl | 2;
+        if (sc == 102 || sc == 70) { if (is_flt) fl = fl | 4; }
+      }
+      if (is_flt) {
+        Tok *t = push_tok(TK_FLT, cur_file, cur_line);
+        t->ival = parse_double_bits(src + st, nend - st);
+        t->flags = fl;
+      } else {
+        unsigned long v = 0UL;
+        long p = st;
+        if (is_hex_num) {
+          p = p + 2;
+          while (p < nend) { v = (v << 4) | (unsigned long)hex_v((unsigned char)src[p++]); }
+        } else if (src[p] == 48 && nend - st > 1) {
+          p++;
+          while (p < nend) { v = (v << 3) | (unsigned long)(src[p++] - 48); }
+        } else {
+          while (p < nend) { v = v * 10UL + (unsigned long)(src[p++] - 48); }
+        }
+        if (v > 0x7FFFFFFFUL && !(fl & 2)) {
+          if (v > 0xFFFFFFFFUL) fl = fl | 2;
+          else fl = fl | 1;
+        }
+        Tok *t = push_tok(TK_NUM, cur_file, cur_line);
+        t->ival = v;
+        t->flags = fl;
+      }
+      continue;
+    }
+    /* Identifier / Keyword */
+    if (is_id0(c)) {
+      long st = i;
+      while (i < len && is_id((unsigned char)src[i])) i++;
+      int kw = kw_lookup(src + st, i - st);
+      Tok *t = push_tok(kw, cur_file, cur_line);
+      if (kw == TK_IDENT) { t->sval = xstrndup(src + st, i - st); t->slen = i - st; }
+      continue;
+    }
+    /* Multi-char punctuation */
+    int c1 = (i + 1 < len) ? (unsigned char)src[i + 1] : 0;
+    int c2 = (i + 2 < len) ? (unsigned char)src[i + 2] : 0;
+    if (c == 46 && c1 == 46 && c2 == 46) { push_tok(TK_ELLIPSIS, cur_file, cur_line); i = i + 3; continue; }
+    if (c == 60 && c1 == 60 && c2 == 61) { push_tok(TK_SHLEQ, cur_file, cur_line); i = i + 3; continue; }
+    if (c == 62 && c1 == 62 && c2 == 61) { push_tok(TK_SHREQ, cur_file, cur_line); i = i + 3; continue; }
+    if (c == 45 && c1 == 62) { push_tok(TK_ARROW, cur_file, cur_line); i = i + 2; continue; }
+    if (c == 43 && c1 == 43) { push_tok(TK_INC, cur_file, cur_line); i = i + 2; continue; }
+    if (c == 45 && c1 == 45) { push_tok(TK_DEC, cur_file, cur_line); i = i + 2; continue; }
+    if (c == 60 && c1 == 60) { push_tok(TK_SHL, cur_file, cur_line); i = i + 2; continue; }
+    if (c == 62 && c1 == 62) { push_tok(TK_SHR, cur_file, cur_line); i = i + 2; continue; }
+    if (c == 60 && c1 == 61) { push_tok(TK_LE, cur_file, cur_line); i = i + 2; continue; }
+    if (c == 62 && c1 == 61) { push_tok(TK_GE, cur_file, cur_line); i = i + 2; continue; }
+    if (c == 61 && c1 == 61) { push_tok(TK_EQ, cur_file, cur_line); i = i + 2; continue; }
+    if (c == 33 && c1 == 61) { push_tok(TK_NE, cur_file, cur_line); i = i + 2; continue; }
+    if (c == 38 && c1 == 38) { push_tok(TK_LAND, cur_file, cur_line); i = i + 2; continue; }
+    if (c == 124 && c1 == 124) { push_tok(TK_LOR, cur_file, cur_line); i = i + 2; continue; }
+    if (c == 43 && c1 == 61) { push_tok(TK_ADDEQ, cur_file, cur_line); i = i + 2; continue; }
+    if (c == 45 && c1 == 61) { push_tok(TK_SUBEQ, cur_file, cur_line); i = i + 2; continue; }
+    if (c == 42 && c1 == 61) { push_tok(TK_MULEQ, cur_file, cur_line); i = i + 2; continue; }
+    if (c == 47 && c1 == 61) { push_tok(TK_DIVEQ, cur_file, cur_line); i = i + 2; continue; }
+    if (c == 37 && c1 == 61) { push_tok(TK_MODEQ, cur_file, cur_line); i = i + 2; continue; }
+    if (c == 38 && c1 == 61) { push_tok(TK_ANDEQ, cur_file, cur_line); i = i + 2; continue; }
+    if (c == 124 && c1 == 61) { push_tok(TK_OREQ, cur_file, cur_line); i = i + 2; continue; }
+    if (c == 94 && c1 == 61) { push_tok(TK_XOREQ, cur_file, cur_line); i = i + 2; continue; }
+    push_tok(c, cur_file, cur_line);
+    i++;
+  }
+  push_tok(TK_EOF, cur_file, cur_line);
+}
+
+Tok *cur_tok(void) {
+  Tok *t = &G_TOKS[G_TI];
+  G_ERR_FILE = t->file;
+  G_ERR_LINE = t->line;
+  return t;
+}
+
+int tk(void) { return G_TOKS[G_TI].kind; }
+int tk_at(long off) {
+  long p = G_TI + off;
+  if (p < 0 || p >= G_NTOKS) return TK_EOF;
+  return G_TOKS[p].kind;
+}
+
+void next_tok(void) {
+  if (G_TI + 1 < G_NTOKS) G_TI++;
+  G_ERR_FILE = G_TOKS[G_TI].file;
+  G_ERR_LINE = G_TOKS[G_TI].line;
+}
+
+int eat(int k) {
+  if (tk() == k) { next_tok(); return 1; }
+  return 0;
+}
+
+void expect(int k) {
+  cur_tok();
+  if (tk() != k) {
+    char b[4]; b[0] = (char)k; b[1] = 0;
+    if (k >= 32 && k < 127) die2("expected token: ", b);
+    die("unexpected token");
+  }
+  next_tok();
+}
+
+void skip_attr(void) {
+  while (tk() == KW_ATTR || tk() == KW_EXT) {
+    if (tk() == KW_EXT) { next_tok(); continue; }
+    next_tok();
+    if (eat(40)) {
+      int d = 1;
+      while (d > 0 && tk() != TK_EOF) {
+        if (tk() == 40) d++;
+        else if (tk() == 41) d--;
+        next_tok();
+      }
+    }
   }
 }
 
-int main(int argc, char **argv) {
-  s1_init_arenas();
-  V_NIL   = v_new(T_NIL);
-  V_TRUE  = v_new(T_BOOL); G_VALS[V_TRUE].iv = 1;
-  V_FALSE = v_new(T_BOOL); G_VALS[V_FALSE].iv = 0;
-  G_ARGS_ID = v_list_cap(8);
+/* ---- Type System & Scoped Symbol Tables ---------------------------------- */
 
-  long mode = 0; /* 0=stdin, 1=eval, 2=file */
-  long print_res = 0;
-  long check_only = 0;
-  char *code = 0;
-  char *fpath = 0;
+#define TY_VOID   0
+#define TY_BOOL   1
+#define TY_CHAR   2
+#define TY_UCHAR  3
+#define TY_SHORT  4
+#define TY_USHORT 5
+#define TY_INT    6
+#define TY_UINT   7
+#define TY_LONG   8
+#define TY_ULONG  9
+#define TY_FLOAT  10
+#define TY_DOUBLE 11
+#define TY_PTR    12
+#define TY_ARRAY  13
+#define TY_STRUCT 14
+#define TY_UNION  15
+#define TY_FUNC   16
 
-  long i = 1;
-  while (i < argc) {
-    char *a = argv[i];
-    if (strcmp(a, "--json") == 0) { G_JSON = 1; i = i + 1; }
-    else if (strcmp(a, "--check") == 0) { check_only = 1; i = i + 1; }
-    else if (strcmp(a, "--version") == 0) { s1_out_cstr("shimu 0.2.1 (runtime: stage1-elf64)\n"); return 0; }
-    else if (strcmp(a, "-e") == 0 && i + 1 < argc) { mode = 1; code = argv[i + 1]; i = i + 2; }
-    else if (strcmp(a, "-p") == 0 && i + 1 < argc) { mode = 1; print_res = 1; code = argv[i + 1]; i = i + 2; }
-    else if (strcmp(a, "--allow") == 0 && i + 1 < argc) { parse_cap_csv(argv[i + 1], 1); i = i + 2; }
-    else if (strcmp(a, "--deny") == 0 && i + 1 < argc) { parse_cap_csv(argv[i + 1], 0); i = i + 2; }
-    else if (strcmp(a, "--") == 0) {
-      i = i + 1;
-      if (mode == 0 && i < argc) { mode = 2; fpath = argv[i]; i = i + 1; }
-      while (i < argc) { v_list_push(G_ARGS_ID, v_str(argv[i])); i = i + 1; }
-      break;
-    } else if (mode == 0 && a[0] != '-') {
-      mode = 2; fpath = a; i = i + 1;
-      while (i < argc) { v_list_push(G_ARGS_ID, v_str(argv[i])); i = i + 1; }
-      break;
-    } else {
-      while (i < argc) { v_list_push(G_ARGS_ID, v_str(argv[i])); i = i + 1; }
-      break;
-    }
+typedef struct Type Type;
+typedef struct Field Field;
+typedef struct TagDef TagDef;
+
+struct Field {
+  char  *name;
+  Type  *ty;
+  long   off;
+  Field *next;
+};
+
+struct TagDef {
+  char   *name;
+  int     is_union;
+  int     defined;
+  int     scope_depth;
+  long    size;
+  long    align;
+  Field  *fields;
+  TagDef *next;
+};
+
+struct Type {
+  int     kind;
+  long    size;
+  long    align;
+  Type   *base;
+  long    arr_len;
+  TagDef *tag;
+  Type  **params;
+  int     nparams;
+  int     is_variadic;
+  int     has_proto;
+};
+
+Type *T_VOID;
+Type *T_BOOL;
+Type *T_CHAR;
+Type *T_UCHAR;
+Type *T_SHORT;
+Type *T_USHORT;
+Type *T_INT;
+Type *T_UINT;
+Type *T_LONG;
+Type *T_ULONG;
+Type *T_FLOAT;
+Type *T_DOUBLE;
+Type *T_VOIDP;
+Type *T_CHARP;
+
+Type *mk_type(int kind, long size, long align) {
+  Type *t = (Type *)xalloc(sizeof(Type));
+  t->kind = kind; t->size = size; t->align = align; t->arr_len = -1;
+  return t;
+}
+
+void init_types(void) {
+  T_VOID   = mk_type(TY_VOID, 0, 1);
+  T_BOOL   = mk_type(TY_BOOL, 1, 1);
+  T_CHAR   = mk_type(TY_CHAR, 1, 1);
+  T_UCHAR  = mk_type(TY_UCHAR, 1, 1);
+  T_SHORT  = mk_type(TY_SHORT, 2, 2);
+  T_USHORT = mk_type(TY_USHORT, 2, 2);
+  T_INT    = mk_type(TY_INT, 4, 4);
+  T_UINT   = mk_type(TY_UINT, 4, 4);
+  T_LONG   = mk_type(TY_LONG, 8, 8);
+  T_ULONG  = mk_type(TY_ULONG, 8, 8);
+  T_FLOAT  = mk_type(TY_FLOAT, 4, 4);
+  T_DOUBLE = mk_type(TY_DOUBLE, 8, 8);
+  T_VOIDP  = mk_type(TY_PTR, 8, 8); T_VOIDP->base = T_VOID;
+  T_CHARP  = mk_type(TY_PTR, 8, 8); T_CHARP->base = T_CHAR;
+}
+
+Type *ty_ptr(Type *base) {
+  Type *t = mk_type(TY_PTR, 8, 8);
+  t->base = base;
+  return t;
+}
+
+Type *ty_array(Type *base, long n) {
+  Type *t = mk_type(TY_ARRAY, 0, 1);
+  t->base = base;
+  t->arr_len = n;
+  return t;
+}
+
+Type *ty_func(Type *ret) {
+  Type *t = mk_type(TY_FUNC, 0, 1);
+  t->base = ret;
+  return t;
+}
+
+long ty_align(Type *t) {
+  if (!t) return 1;
+  if (t->kind == TY_ARRAY) return ty_align(t->base);
+  if (t->kind == TY_STRUCT || t->kind == TY_UNION) {
+    return (t->tag && t->tag->align > 0) ? t->tag->align : 1;
   }
+  return t->align > 0 ? t->align : 1;
+}
 
-  long root = env_new(-1);
-  reg_b(root, "+", 1); reg_b(root, "-", 2); reg_b(root, "*", 3); reg_b(root, "/", 4); reg_b(root, "%", 5);
-  reg_b(root, "=", 6); reg_b(root, "!=", 7); reg_b(root, "<", 8); reg_b(root, "<=", 9); reg_b(root, ">", 10); reg_b(root, ">=", 11); reg_b(root, "not", 12);
-  reg_b(root, "str", 13); reg_b(root, "println", 14); reg_b(root, "print", 15);
-  reg_b(root, "list", 16); reg_b(root, "len", 17); reg_b(root, "nth", 18); reg_b(root, "first", 19); reg_b(root, "rest", 20);
-  reg_b(root, "push", 21); reg_b(root, "range", 22); reg_b(root, "list/map", 23); reg_b(root, "list/filter", 24); reg_b(root, "list/reduce", 25); reg_b(root, "list/sum", 26);
-  reg_b(root, "map", 27); reg_b(root, "get", 28); reg_b(root, "assoc", 29);
-  reg_b(root, "json/encode", 30); reg_b(root, "hash/sha256", 31); reg_b(root, "hex/encode", 32);
-  reg_b(root, "fs/read", 33); reg_b(root, "fs/write", 34);
-  reg_b(root, "sys/runtime", 35); reg_b(root, "sys/args", 36);
-  reg_b(root, "assert", 37); reg_b(root, "error", 38);
-  reg_b(root, "str/len", 39); reg_b(root, "str/join", 40);
-  reg_b(root, "bit/and", 41); reg_b(root, "bit/or", 42); reg_b(root, "bit/xor", 43); reg_b(root, "bit/shl", 44); reg_b(root, "bit/shr", 45);
-  reg_b(root, "sys/exit", 46);
+long ty_size(Type *t) {
+  if (!t) return 0;
+  if (t->kind == TY_ARRAY) {
+    if (t->arr_len < 0) return 0;
+    return t->arr_len * ty_size(t->base);
+  }
+  if (t->kind == TY_STRUCT || t->kind == TY_UNION) {
+    return t->tag ? t->tag->size : 0;
+  }
+  return t->size;
+}
 
-  char *src = 0;
-  long slen = 0;
-  if (mode == 1) { src = code; slen = strlen(code); }
-  else if (mode == 2) {
-    int fd = open(fpath, 0, 0);
-    if (fd < 0) { s1_err2("cannot open script: ", fpath); }
-    else {
-      src = (char *)malloc(262144);
-      while (slen < 262140) { long r = read(fd, src + slen, 262140 - slen); if (r <= 0) break; slen = slen + r; }
-      close(fd);
-    }
-  } else {
-    src = (char *)malloc(262144);
-    while (slen < 262140) { long r = read(0, src + slen, 262140 - slen); if (r <= 0) break; slen = slen + r; }
-  }
+int ty_is_int(Type *t) { return t && t->kind >= TY_BOOL && t->kind <= TY_ULONG; }
+int ty_is_flt(Type *t) { return t && (t->kind == TY_FLOAT || t->kind == TY_DOUBLE); }
+int ty_is_unsigned(Type *t) {
+  return t && (t->kind == TY_BOOL || t->kind == TY_UCHAR || t->kind == TY_USHORT || t->kind == TY_UINT || t->kind == TY_ULONG || t->kind == TY_PTR);
+}
+int ty_is_ptr(Type *t) { return t && t->kind == TY_PTR; }
+int ty_is_agg(Type *t) { return t && (t->kind == TY_STRUCT || t->kind == TY_UNION); }
+int ty_is_scalar(Type *t) { return ty_is_int(t) || ty_is_flt(t) || ty_is_ptr(t); }
 
-  long forms = G_ERR ? V_NIL : parse_prog(src, slen);
-  long res = V_NIL;
-  if (!G_ERR && !check_only) {
-    long uenv = env_new(root);
-    long fn = G_VALS[forms].l_len;
-    long fi = 0;
-    while (fi < fn) {
-      res = eval_node(G_ITEMS[G_VALS[forms].l_off + fi], uenv);
-      if (G_ERR) break;
-      fi = fi + 1;
-    }
-  }
+Type *ty_decay(Type *t) {
+  if (!t) return T_INT;
+  if (t->kind == TY_ARRAY) return ty_ptr(t->base);
+  if (t->kind == TY_FUNC) return ty_ptr(t);
+  return t;
+}
 
-  char *ob = (char *)malloc(131072);
-  long ol = 0;
-  if (G_ERR) {
-    if (G_JSON) {
-      sb_put_cstr(ob, &ol, 131072, "{\"ok\":false,\"runtime\":\"stage1-elf64\",\"error\":");
-      sb_put_esc(ob, &ol, 131072, G_EMSG, strlen(G_EMSG));
-      sb_put_cstr(ob, &ol, 131072, "}\n");
-      s1_write_all(1, ob, ol);
-    } else {
-      sb_put_cstr(ob, &ol, 131072, "shimu error: ");
-      sb_put_cstr(ob, &ol, 131072, G_EMSG);
-      sb_put(ob, &ol, 131072, 10);
-      s1_write_all(2, ob, ol);
-    }
-    return 1;
-  }
-  if (check_only) {
-    if (G_JSON) {
-      sb_put_cstr(ob, &ol, 131072, "{\"ok\":true,\"runtime\":\"stage1-elf64\",\"value\":{\"ok\":true,\"forms\":");
-      sb_put_i64(ob, &ol, 131072, G_VALS[forms].l_len);
-      sb_put_cstr(ob, &ol, 131072, "}}\n");
-    } else {
-      sb_put_cstr(ob, &ol, 131072, "shimu check OK (");
-      sb_put_i64(ob, &ol, 131072, G_VALS[forms].l_len);
-      sb_put_cstr(ob, &ol, 131072, " forms)\n");
-    }
-    s1_write_all(1, ob, ol);
-    return 0;
-  }
-  if (G_JSON) {
-    sb_put_cstr(ob, &ol, 131072, "{\"ok\":true,\"runtime\":\"stage1-elf64\",\"value\":");
-    fmt_val(res, 1, 1, ob, &ol, 131072);
-    if (G_OUTLEN > 0) {
-      sb_put_cstr(ob, &ol, 131072, ",\"stdout\":");
-      sb_put_esc(ob, &ol, 131072, G_OUTBUF, G_OUTLEN);
-    }
-    sb_put_cstr(ob, &ol, 131072, "}\n");
-    s1_write_all(1, ob, ol);
-  } else if (print_res) {
-    fmt_val(res, 1, 0, ob, &ol, 131072);
-    sb_put(ob, &ol, 131072, 10);
-    s1_write_all(1, ob, ol);
+Type *ty_promote(Type *t) {
+  if (!t) return T_INT;
+  if (t->kind == TY_BOOL || t->kind == TY_CHAR || t->kind == TY_UCHAR || t->kind == TY_SHORT || t->kind == TY_USHORT) return T_INT;
+  return t;
+}
+
+Type *ty_common(Type *a, Type *b) {
+  a = ty_promote(a); b = ty_promote(b);
+  if (a->kind == TY_DOUBLE || b->kind == TY_DOUBLE) return T_DOUBLE;
+  if (a->kind == TY_FLOAT || b->kind == TY_FLOAT) return T_FLOAT;
+  if (a->kind == TY_PTR || b->kind == TY_PTR) return T_ULONG;
+  if (a->kind == TY_ULONG || b->kind == TY_ULONG) return T_ULONG;
+  if (a->kind == TY_LONG || b->kind == TY_LONG) return T_LONG;
+  if (a->kind == TY_UINT || b->kind == TY_UINT) return T_UINT;
+  return T_INT;
+}
+
+Field *tag_find_field(TagDef *td, char *name) {
+  if (!td) return 0;
+  Field *f = td->fields;
+  while (f) {
+    if (f->name && strcmp(f->name, name) == 0) return f;
+    f = f->next;
   }
   return 0;
 }
+
+/* Scoped Typedefs, Tags, Enum Constants, Locals, and Link-Unit Globals */
+
+typedef struct TDef {
+  char *name;
+  Type *ty;
+  int   scope_depth;
+} TDef;
+
+typedef struct EConst {
+  char *name;
+  long  val;
+  int   scope_depth;
+} EConst;
+
+typedef struct Local {
+  char *name;
+  Type *ty;
+  long  rbp_off;     /* negative for locals, positive (+16+8*i) for params */
+  int   scope_depth;
+  int   is_static;   /* if 1, global_id points to static Global entry */
+  long  global_id;
+} Local;
+
+typedef struct Global {
+  char *name;
+  Type *ty;
+  int   tu_id;       /* -1 = external linkage, >= 0 = static to that TU */
+  int   is_func;
+  int   is_defined;  /* 0 = extern/decl, 1 = tentative (BSS), 2 = defined */
+  int   is_bss;      /* 1 = BSS offset, 0 = DATA offset (for non-func) */
+  long  off;         /* code_off for func, data/bss off for var */
+} Global;
+
+TDef   *G_TDEFS;  long G_NTDEFS;  long G_CTDEFS;
+EConst *G_ECONS;  long G_NECONS;  long G_CECONS;
+TagDef *G_TAGS;
+Local  *G_LOCS;   long G_NLOCS;   long G_CLOCS;
+Global *G_GLOBS;  long G_NGLOBS;  long G_CGLOBS;
+
+int  G_SCOPE_DEPTH;
+int  G_CUR_TU;
+long G_CUR_FRAME;
+long G_MAX_FRAME;
+
+void tu_reset_scopes(void) {
+  G_NTDEFS = 0;
+  G_NECONS = 0;
+  G_TAGS = 0;
+  G_NLOCS = 0;
+  G_SCOPE_DEPTH = 0;
+}
+
+void push_scope(void) { G_SCOPE_DEPTH++; }
+
+void pop_scope(void) {
+  while (G_NLOCS > 0 && G_LOCS[G_NLOCS - 1].scope_depth == G_SCOPE_DEPTH) G_NLOCS--;
+  while (G_NTDEFS > 0 && G_TDEFS[G_NTDEFS - 1].scope_depth == G_SCOPE_DEPTH) G_NTDEFS--;
+  while (G_NECONS > 0 && G_ECONS[G_NECONS - 1].scope_depth == G_SCOPE_DEPTH) G_NECONS--;
+  while (G_TAGS && G_TAGS->scope_depth == G_SCOPE_DEPTH) G_TAGS = G_TAGS->next;
+  G_SCOPE_DEPTH--;
+}
+
+void add_typedef(char *name, Type *ty) {
+  if (G_NTDEFS >= G_CTDEFS) {
+    G_CTDEFS = G_CTDEFS ? G_CTDEFS * 2 : 256;
+    G_TDEFS = (TDef *)xgrow(G_TDEFS, G_CTDEFS * sizeof(TDef));
+  }
+  G_TDEFS[G_NTDEFS].name = xstrdup(name);
+  G_TDEFS[G_NTDEFS].ty = ty;
+  G_TDEFS[G_NTDEFS].scope_depth = G_SCOPE_DEPTH;
+  G_NTDEFS++;
+}
+
+Type *find_typedef(char *name) {
+  long i = G_NTDEFS - 1;
+  while (i >= 0) {
+    if (strcmp(G_TDEFS[i].name, name) == 0) return G_TDEFS[i].ty;
+    i--;
+  }
+  return 0;
+}
+
+void add_econst(char *name, long val) {
+  if (G_NECONS >= G_CECONS) {
+    G_CECONS = G_CECONS ? G_CECONS * 2 : 512;
+    G_ECONS = (EConst *)xgrow(G_ECONS, G_CECONS * sizeof(EConst));
+  }
+  G_ECONS[G_NECONS].name = xstrdup(name);
+  G_ECONS[G_NECONS].val = val;
+  G_ECONS[G_NECONS].scope_depth = G_SCOPE_DEPTH;
+  G_NECONS++;
+}
+
+int find_econst(char *name, long *out_val) {
+  long i = G_NECONS - 1;
+  while (i >= 0) {
+    if (strcmp(G_ECONS[i].name, name) == 0) { *out_val = G_ECONS[i].val; return 1; }
+    i--;
+  }
+  return 0;
+}
+
+TagDef *find_tag(char *name, int cur_scope_only) {
+  TagDef *t = G_TAGS;
+  while (t) {
+    if (cur_scope_only && t->scope_depth < G_SCOPE_DEPTH) break;
+    if (t->name && strcmp(t->name, name) == 0) return t;
+    t = t->next;
+  }
+  return 0;
+}
+
+TagDef *add_tag(char *name, int is_union) {
+  TagDef *t = (TagDef *)xalloc(sizeof(TagDef));
+  t->name = name ? xstrdup(name) : 0;
+  t->is_union = is_union;
+  t->scope_depth = G_SCOPE_DEPTH;
+  t->next = G_TAGS;
+  G_TAGS = t;
+  return t;
+}
+
+Local *find_local(char *name) {
+  long i = G_NLOCS - 1;
+  while (i >= 0) {
+    if (strcmp(G_LOCS[i].name, name) == 0) return &G_LOCS[i];
+    i--;
+  }
+  return 0;
+}
+
+Local *add_local(char *name, Type *ty, long rbp_off, int is_static, long gid) {
+  if (G_NLOCS >= G_CLOCS) {
+    G_CLOCS = G_CLOCS ? G_CLOCS * 2 : 256;
+    G_LOCS = (Local *)xgrow(G_LOCS, G_CLOCS * sizeof(Local));
+  }
+  Local *l = &G_LOCS[G_NLOCS++];
+  l->name = xstrdup(name);
+  l->ty = ty;
+  l->rbp_off = rbp_off;
+  l->scope_depth = G_SCOPE_DEPTH;
+  l->is_static = is_static;
+  l->global_id = gid;
+  return l;
+}
+
+long alloc_stack(long sz, long al) {
+  if (sz < 8) sz = 8;
+  if (al < 8) al = 8;
+  G_CUR_FRAME = G_CUR_FRAME + sz;
+  long r = G_CUR_FRAME % al;
+  if (r != 0) G_CUR_FRAME = G_CUR_FRAME + (al - r);
+  if (G_CUR_FRAME > G_MAX_FRAME) G_MAX_FRAME = G_CUR_FRAME;
+  return 0 - G_CUR_FRAME;
+}
+
+long find_global(char *name) {
+  /* Prefer static symbol in current TU, else extern symbol (tu_id == -1) */
+  long i = G_NGLOBS - 1;
+  while (i >= 0) {
+    if (G_GLOBS[i].tu_id == G_CUR_TU && strcmp(G_GLOBS[i].name, name) == 0) return i;
+    i--;
+  }
+  i = G_NGLOBS - 1;
+  while (i >= 0) {
+    if (G_GLOBS[i].tu_id == -1 && strcmp(G_GLOBS[i].name, name) == 0) return i;
+    i--;
+  }
+  return -1;
+}
+
+long find_global_extern(char *name) {
+  long i = G_NGLOBS - 1;
+  while (i >= 0) {
+    if (G_GLOBS[i].tu_id == -1 && strcmp(G_GLOBS[i].name, name) == 0) return i;
+    i--;
+  }
+  return -1;
+}
+
+long add_global(char *name, Type *ty, int tu_id, int is_func) {
+  if (G_NGLOBS >= G_CGLOBS) {
+    G_CGLOBS = G_CGLOBS ? G_CGLOBS * 2 : 512;
+    G_GLOBS = (Global *)xgrow(G_GLOBS, G_CGLOBS * sizeof(Global));
+  }
+  long id = G_NGLOBS++;
+  G_GLOBS[id].name = xstrdup(name);
+  G_GLOBS[id].ty = ty;
+  G_GLOBS[id].tu_id = tu_id;
+  G_GLOBS[id].is_func = is_func;
+  G_GLOBS[id].is_defined = 0;
+  G_GLOBS[id].is_bss = 0;
+  G_GLOBS[id].off = 0;
+  return id;
+}
+
+
+/* ---- x86_64 Codegen, Relocations, Runtime Stubs & ELF64 Linker ----------- */
+
+#define RSEC_TEXT 0
+#define RSEC_DATA 1
+#define RK_ABS64  0
+#define RK_REL32  1
+#define RT_DATA   0
+#define RT_BSS    1
+#define RT_TEXT   2
+#define RT_GLOB   3
+#define RT_RODATA 4
+
+typedef struct Reloc {
+  int  sec;        /* RSEC_TEXT or RSEC_DATA */
+  long off;        /* byte offset in sec to patch */
+  int  kind;       /* RK_ABS64 or RK_REL32 */
+  int  tsec;       /* RT_DATA, RT_BSS, RT_TEXT, RT_GLOB, RT_RODATA */
+  long sym_id;     /* Global index if tsec == RT_GLOB */
+  long addend;     /* byte offset / addend */
+} Reloc;
+
+Buf    G_TEXT;
+Buf    G_DATA;
+Buf    G_RODATA;
+long   G_BSS_LEN;
+Reloc *G_RELS;
+long   G_NRELS;
+long   G_CRELS;
+
+void add_reloc(int sec, long off, int kind, int tsec, long sym_id, long addend) {
+  if (G_NRELS >= G_CRELS) {
+    G_CRELS = G_CRELS ? G_CRELS * 2 : 1024;
+    G_RELS = (Reloc *)xgrow(G_RELS, G_CRELS * sizeof(Reloc));
+  }
+  Reloc *r = &G_RELS[G_NRELS++];
+  r->sec = sec; r->off = off; r->kind = kind;
+  r->tsec = tsec; r->sym_id = sym_id; r->addend = addend;
+}
+
+long alloc_bss(long sz, long al) {
+  if (al > 1) {
+    long rem = G_BSS_LEN % al;
+    if (rem != 0) G_BSS_LEN = G_BSS_LEN + (al - rem);
+  }
+  long off = G_BSS_LEN;
+  if (sz < 1) sz = 1;
+  G_BSS_LEN = G_BSS_LEN + sz;
+  return off;
+}
+
+long intern_str(char *s, long slen) {
+  long off = G_RODATA.len;
+  buf_n(&G_RODATA, s, slen);
+  buf_b(&G_RODATA, 0);
+  return off;
+}
+
+void e1(int a) { buf_b(&G_TEXT, a); }
+void e2(int a, int b) { buf_b(&G_TEXT, a); buf_b(&G_TEXT, b); }
+void e3(int a, int b, int c) { buf_b(&G_TEXT, a); buf_b(&G_TEXT, b); buf_b(&G_TEXT, c); }
+void e4(int a, int b, int c, int d) { buf_b(&G_TEXT, a); buf_b(&G_TEXT, b); buf_b(&G_TEXT, c); buf_b(&G_TEXT, d); }
+void eu32(unsigned long v) { buf_u32(&G_TEXT, v); }
+void eu64(unsigned long v) { buf_u64(&G_TEXT, v); }
+
+void emit_imm64(unsigned long v) { e2(0x48, 0xB8); eu64(v); }
+void emit_rcx_imm64(unsigned long v) { e2(0x48, 0xB9); eu64(v); }
+void emit_push_rax(void) { e1(0x50); }
+void emit_pop_rcx(void) { e1(0x59); }
+void emit_pop_rax(void) { e1(0x58); }
+void emit_mov_rcx_rax(void) { e3(0x48, 0x89, 0xC1); }
+void emit_lea_rbp(long off) { e3(0x48, 0x8D, 0x85); eu32((unsigned long)off); }
+
+void emit_lea_global(long gid, long addend) {
+  e2(0x48, 0xB8);
+  add_reloc(RSEC_TEXT, G_TEXT.len, RK_ABS64, RT_GLOB, gid, addend);
+  eu64(0UL);
+}
+
+void emit_lea_rodata(long off) {
+  e2(0x48, 0xB8);
+  add_reloc(RSEC_TEXT, G_TEXT.len, RK_ABS64, RT_RODATA, 0, off);
+  eu64(0UL);
+}
+
+long emit_jmp(void) { e1(0xE9); long p = G_TEXT.len; eu32(0UL); return p; }
+long emit_jz(void)  { e3(0x48, 0x85, 0xC0); e2(0x0F, 0x84); long p = G_TEXT.len; eu32(0UL); return p; }
+long emit_jnz(void) { e3(0x48, 0x85, 0xC0); e2(0x0F, 0x85); long p = G_TEXT.len; eu32(0UL); return p; }
+
+void patch_jmp_to(long off, long target) {
+  patch_u32(&G_TEXT, off, (unsigned long)(target - (off + 4)));
+}
+
+void patch_jmp(long off) { patch_jmp_to(off, G_TEXT.len); }
+
+void emit_load(Type *t) {
+  if (!t) return;
+  switch (t->kind) {
+  case TY_BOOL:
+  case TY_UCHAR:  e3(0x0F, 0xB6, 0x00); break;
+  case TY_CHAR:   e4(0x48, 0x0F, 0xBE, 0x00); break;
+  case TY_USHORT: e3(0x0F, 0xB7, 0x00); break;
+  case TY_SHORT:  e4(0x48, 0x0F, 0xBF, 0x00); break;
+  case TY_UINT:
+  case TY_FLOAT:  e2(0x8B, 0x00); break;
+  case TY_INT:    e3(0x48, 0x63, 0x00); break;
+  case TY_LONG:
+  case TY_ULONG:
+  case TY_DOUBLE:
+  case TY_PTR:    e3(0x48, 0x8B, 0x00); break;
+  default: break; /* ARRAY, FUNC, STRUCT, UNION stay as address */
+  }
+}
+
+void emit_store(Type *t) {
+  if (!t) return;
+  switch (t->kind) {
+  case TY_BOOL:
+    e3(0x48, 0x85, 0xC0); e3(0x0F, 0x95, 0xC0); e3(0x0F, 0xB6, 0xC0);
+    e2(0x88, 0x01); break;
+  case TY_CHAR:
+  case TY_UCHAR:  e2(0x88, 0x01); break;
+  case TY_SHORT:
+  case TY_USHORT: e3(0x66, 0x89, 0x01); break;
+  case TY_INT:
+  case TY_UINT:
+  case TY_FLOAT:  e2(0x89, 0x01); break;
+  case TY_LONG:
+  case TY_ULONG:
+  case TY_DOUBLE:
+  case TY_PTR:    e3(0x48, 0x89, 0x01); break;
+  case TY_STRUCT:
+  case TY_UNION: {
+    long sz = ty_size(t);
+    e3(0x48, 0x89, 0xCA); /* mov rdx, rcx */
+    e3(0x48, 0x89, 0xCF); /* mov rdi, rcx */
+    e3(0x48, 0x89, 0xC6); /* mov rsi, rax */
+    emit_rcx_imm64((unsigned long)sz);
+    e1(0xFC); e2(0xF3, 0xA4); /* cld; rep movsb */
+    e3(0x48, 0x89, 0xD0); /* mov rax, rdx */
+    break;
+  }
+  default: break;
+  }
+}
+
+void emit_rax_to_xmm0_d(Type *from) {
+  if (from->kind == TY_FLOAT) {
+    e4(0x66, 0x0F, 0x6E, 0xC0); /* movd xmm0, eax */
+    e4(0xF3, 0x0F, 0x5A, 0xC0); /* cvtss2sd xmm0, xmm0 */
+  } else {
+    e1(0x66); e4(0x48, 0x0F, 0x6E, 0xC0); /* movq xmm0, rax */
+  }
+}
+
+void emit_cast(Type *from, Type *to) {
+  if (!from || !to || to->kind == TY_VOID) return;
+  if (from->kind == to->kind) return;
+  if (to->kind == TY_BOOL) {
+    if (ty_is_flt(from)) {
+      emit_rax_to_xmm0_d(from);
+      e4(0x66, 0x0F, 0xEF, 0xC9); /* pxor xmm1, xmm1 */
+      e4(0x66, 0x0F, 0x2E, 0xC1); /* ucomisd xmm0, xmm1 */
+      e3(0x0F, 0x95, 0xC0);       /* setne al */
+      e3(0x0F, 0x9A, 0xC2);       /* setp dl */
+      e2(0x08, 0xD0);             /* or al, dl */
+      e3(0x0F, 0xB6, 0xC0);       /* movzx eax, al */
+    } else {
+      e3(0x48, 0x85, 0xC0);       /* test rax, rax */
+      e3(0x0F, 0x95, 0xC0);       /* setne al */
+      e3(0x0F, 0xB6, 0xC0);       /* movzx eax, al */
+    }
+    return;
+  }
+  if (ty_is_flt(from) && ty_is_flt(to)) {
+    if (from->kind == TY_FLOAT && to->kind == TY_DOUBLE) {
+      e4(0x66, 0x0F, 0x6E, 0xC0); /* movd xmm0, eax */
+      e4(0xF3, 0x0F, 0x5A, 0xC0); /* cvtss2sd xmm0, xmm0 */
+      e1(0x66); e4(0x48, 0x0F, 0x7E, 0xC0); /* movq rax, xmm0 */
+    } else if (from->kind == TY_DOUBLE && to->kind == TY_FLOAT) {
+      e1(0x66); e4(0x48, 0x0F, 0x6E, 0xC0); /* movq xmm0, rax */
+      e4(0xF2, 0x0F, 0x5A, 0xC0); /* cvtsd2ss xmm0, xmm0 */
+      e4(0x66, 0x0F, 0x7E, 0xC0); /* movd eax, xmm0 */
+    }
+    return;
+  }
+  if (!ty_is_flt(from) && ty_is_flt(to)) {
+    if (from->kind == TY_ULONG || from->kind == TY_PTR) {
+      e3(0x48, 0x85, 0xC0); /* test rax, rax */
+      e2(0x0F, 0x88); long jbig = G_TEXT.len; eu32(0UL); /* js big */
+      e1(0xF2); e4(0x48, 0x0F, 0x2A, 0xC0); /* cvtsi2sd xmm0, rax */
+      long jdone = emit_jmp();
+      patch_jmp(jbig);
+      e3(0x48, 0x89, 0xC1); /* mov rcx, rax */
+      e3(0x48, 0xD1, 0xE8); /* shr rax, 1 */
+      e4(0x48, 0x83, 0xE1, 0x01); /* and rcx, 1 */
+      e3(0x48, 0x09, 0xC8); /* or rax, rcx */
+      e1(0xF2); e4(0x48, 0x0F, 0x2A, 0xC0); /* cvtsi2sd xmm0, rax */
+      e4(0xF2, 0x0F, 0x58, 0xC0); /* addsd xmm0, xmm0 */
+      patch_jmp(jdone);
+    } else {
+      e1(0xF2); e4(0x48, 0x0F, 0x2A, 0xC0); /* cvtsi2sd xmm0, rax */
+    }
+    if (to->kind == TY_FLOAT) {
+      e4(0xF2, 0x0F, 0x5A, 0xC0); /* cvtsd2ss xmm0, xmm0 */
+      e4(0x66, 0x0F, 0x7E, 0xC0); /* movd eax, xmm0 */
+    } else {
+      e1(0x66); e4(0x48, 0x0F, 0x7E, 0xC0); /* movq rax, xmm0 */
+    }
+    return;
+  }
+  if (ty_is_flt(from) && !ty_is_flt(to)) {
+    emit_rax_to_xmm0_d(from);
+    if (to->kind == TY_ULONG || to->kind == TY_PTR) {
+      emit_rcx_imm64(0x43E0000000000000UL); /* 2^63 */
+      e1(0x66); e4(0x48, 0x0F, 0x6E, 0xC9); /* movq xmm1, rcx */
+      e4(0x66, 0x0F, 0x2E, 0xC1);           /* ucomisd xmm0, xmm1 */
+      e2(0x0F, 0x83); long jbig = G_TEXT.len; eu32(0UL); /* jae big */
+      e1(0xF2); e4(0x48, 0x0F, 0x2C, 0xC0); /* cvttsd2si rax, xmm0 */
+      long jdone = emit_jmp();
+      patch_jmp(jbig);
+      e4(0xF2, 0x0F, 0x5C, 0xC1);           /* subsd xmm0, xmm1 */
+      e1(0xF2); e4(0x48, 0x0F, 0x2C, 0xC0); /* cvttsd2si rax, xmm0 */
+      emit_rcx_imm64(0x8000000000000000UL);
+      e3(0x48, 0x31, 0xC8);                 /* xor rax, rcx */
+      patch_jmp(jdone);
+      return;
+    }
+    e1(0xF2); e4(0x48, 0x0F, 0x2C, 0xC0);   /* cvttsd2si rax, xmm0 */
+    /* Fall through to integer narrowing */
+  }
+  switch (to->kind) {
+  case TY_CHAR:   e4(0x48, 0x0F, 0xBE, 0xC0); break;
+  case TY_UCHAR:  e3(0x0F, 0xB6, 0xC0); break;
+  case TY_SHORT:  e4(0x48, 0x0F, 0xBF, 0xC0); break;
+  case TY_USHORT: e3(0x0F, 0xB7, 0xC0); break;
+  case TY_INT:    e3(0x48, 0x63, 0xC0); break;
+  case TY_UINT:   e2(0x89, 0xC0); break;
+  default: break;
+  }
+}
+
+void emit_test_truthy(Type *t) {
+  if (ty_is_flt(t)) emit_cast(t, T_BOOL);
+}
+
+/* Emit binary arithmetic/bitwise/comparison op. LHS is in rax, RHS is in rcx. */
+void emit_binop(int op, Type *ty) {
+  if (ty_is_flt(ty)) {
+    /* Both LHS (rax) and RHS (rcx) have already been cast to `ty` */
+    if (ty->kind == TY_FLOAT) {
+      e4(0x66, 0x0F, 0x6E, 0xC0); e4(0xF3, 0x0F, 0x5A, 0xC0); /* xmm0 = (double)eax */
+      e4(0x66, 0x0F, 0x6E, 0xC9); e4(0xF3, 0x0F, 0x5A, 0xC9); /* xmm1 = (double)ecx */
+    } else {
+      e1(0x66); e4(0x48, 0x0F, 0x6E, 0xC0); /* movq xmm0, rax */
+      e1(0x66); e4(0x48, 0x0F, 0x6E, 0xC9); /* movq xmm1, rcx */
+    }
+    if (op == 43 || op == 45 || op == 42 || op == 47) {
+      if (op == 43) e4(0xF2, 0x0F, 0x58, 0xC1);      /* addsd */
+      else if (op == 45) e4(0xF2, 0x0F, 0x5C, 0xC1); /* subsd */
+      else if (op == 42) e4(0xF2, 0x0F, 0x59, 0xC1); /* mulsd */
+      else e4(0xF2, 0x0F, 0x5E, 0xC1);               /* divsd */
+      if (ty->kind == TY_FLOAT) {
+        e4(0xF2, 0x0F, 0x5A, 0xC0); /* cvtsd2ss */
+        e4(0x66, 0x0F, 0x7E, 0xC0); /* movd eax, xmm0 */
+      } else {
+        e1(0x66); e4(0x48, 0x0F, 0x7E, 0xC0); /* movq rax, xmm0 */
+      }
+      return;
+    }
+    if (op == TK_EQ) {
+      e4(0x66, 0x0F, 0x2E, 0xC1); e3(0x0F, 0x94, 0xC0); e3(0x0F, 0x9B, 0xC2); e2(0x20, 0xD0); e3(0x0F, 0xB6, 0xC0);
+    } else if (op == TK_NE) {
+      e4(0x66, 0x0F, 0x2E, 0xC1); e3(0x0F, 0x95, 0xC0); e3(0x0F, 0x9A, 0xC2); e2(0x08, 0xD0); e3(0x0F, 0xB6, 0xC0);
+    } else if (op == 60) {
+      e4(0x66, 0x0F, 0x2E, 0xC8); e3(0x0F, 0x97, 0xC0); e3(0x0F, 0xB6, 0xC0);
+    } else if (op == TK_LE) {
+      e4(0x66, 0x0F, 0x2E, 0xC8); e3(0x0F, 0x93, 0xC0); e3(0x0F, 0xB6, 0xC0);
+    } else if (op == 62) {
+      e4(0x66, 0x0F, 0x2E, 0xC1); e3(0x0F, 0x97, 0xC0); e3(0x0F, 0xB6, 0xC0);
+    } else if (op == TK_GE) {
+      e4(0x66, 0x0F, 0x2E, 0xC1); e3(0x0F, 0x93, 0xC0); e3(0x0F, 0xB6, 0xC0);
+    }
+    return;
+  }
+
+  int is_u = ty_is_unsigned(ty);
+  int is_64 = (ty_size(ty) == 8);
+  switch (op) {
+  case 43: e3(0x48, 0x01, 0xC8); if (!is_64) emit_cast(T_LONG, ty); break;
+  case 45: e3(0x48, 0x29, 0xC8); if (!is_64) emit_cast(T_LONG, ty); break;
+  case 42: e4(0x48, 0x0F, 0xAF, 0xC1); if (!is_64) emit_cast(T_LONG, ty); break;
+  case 47:
+  case 37:
+    if (is_64) {
+      if (is_u) { e2(0x31, 0xD2); e3(0x48, 0xF7, 0xF1); }
+      else      { e2(0x48, 0x99); e3(0x48, 0xF7, 0xF9); }
+      if (op == 37) e3(0x48, 0x89, 0xD0);
+    } else {
+      if (is_u) { e2(0x31, 0xD2); e2(0xF7, 0xF1); if (op == 37) e2(0x89, 0xD0); }
+      else      { e1(0x99); e2(0xF7, 0xF9); if (op == 37) e3(0x48, 0x63, 0xC2); else e3(0x48, 0x63, 0xC0); }
+    }
+    break;
+  case 38: e3(0x48, 0x21, 0xC8); if (!is_64) emit_cast(T_LONG, ty); break;
+  case 124: e3(0x48, 0x09, 0xC8); if (!is_64) emit_cast(T_LONG, ty); break;
+  case 94: e3(0x48, 0x31, 0xC8); if (!is_64) emit_cast(T_LONG, ty); break;
+  case TK_SHL:
+    if (is_64) e3(0x48, 0xD3, 0xE0);
+    else { e2(0xD3, 0xE0); if (!is_u) e3(0x48, 0x63, 0xC0); }
+    break;
+  case TK_SHR:
+    if (is_64) { if (is_u) e3(0x48, 0xD3, 0xE8); else e3(0x48, 0xD3, 0xF8); }
+    else { if (is_u) e2(0xD3, 0xE8); else { e2(0xD3, 0xF8); e3(0x48, 0x63, 0xC0); } }
+    break;
+  case TK_EQ: e3(0x48, 0x39, 0xC8); e3(0x0F, 0x94, 0xC0); e3(0x0F, 0xB6, 0xC0); break;
+  case TK_NE: e3(0x48, 0x39, 0xC8); e3(0x0F, 0x95, 0xC0); e3(0x0F, 0xB6, 0xC0); break;
+  case 60:    e3(0x48, 0x39, 0xC8); e3(0x0F, is_u ? 0x92 : 0x9C, 0xC0); e3(0x0F, 0xB6, 0xC0); break;
+  case TK_LE: e3(0x48, 0x39, 0xC8); e3(0x0F, is_u ? 0x96 : 0x9E, 0xC0); e3(0x0F, 0xB6, 0xC0); break;
+  case 62:    e3(0x48, 0x39, 0xC8); e3(0x0F, is_u ? 0x97 : 0x9F, 0xC0); e3(0x0F, 0xB6, 0xC0); break;
+  case TK_GE: e3(0x48, 0x39, 0xC8); e3(0x0F, is_u ? 0x93 : 0x9D, 0xC0); e3(0x0F, 0xB6, 0xC0); break;
+  default: break;
+  }
+}
+
+void emit_runtime_stubs(void) {
+  /* 1. _start at G_TEXT offset 0 */
+  /* Will patch call to main and optional store to environ at link time */
+  long env_gid = find_global_extern("environ");
+  long main_gid = find_global_extern("main");
+  if (main_gid < 0) die("undefined reference to main");
+
+  long entry_off = G_TEXT.len;
+  e3(0x48, 0x31, 0xED);             /* xor rbp, rbp */
+  e4(0x48, 0x8B, 0x3C, 0x24);       /* mov rdi, [rsp] ; argc */
+  e1(0x48); e4(0x8D, 0x74, 0x24, 0x08); /* lea rsi, [rsp+8] ; argv */
+  e1(0x48); e4(0x8D, 0x54, 0xFE, 0x08); /* lea rdx, [rsi+rdi*8+8] ; envp */
+  if (env_gid >= 0 && G_GLOBS[env_gid].is_defined) {
+    emit_lea_global(env_gid, 0);
+    e3(0x48, 0x89, 0x10);           /* mov [rax], rdx */
+  }
+  e1(0x52); e1(0x56); e1(0x57);     /* push rdx; push rsi; push rdi */
+  e1(0xE8);
+  add_reloc(RSEC_TEXT, G_TEXT.len, RK_REL32, RT_GLOB, main_gid, 0);
+  eu32(0UL);
+  e2(0x89, 0xC7);                   /* mov edi, eax */
+  e1(0xB8); eu32(231UL);            /* mov eax, 231 (exit_group) */
+  e2(0x0F, 0x05);                   /* syscall */
+  e1(0xB8); eu32(60UL);             /* mov eax, 60 (exit) */
+  e2(0x0F, 0x05);                   /* syscall */
+  (void)entry_off;
+
+  /* 2. _s1_syscall(n, a1, a2, a3, a4, a5, a6) */
+  long sc_gid = find_global_extern("_s1_syscall");
+  if (sc_gid < 0) sc_gid = add_global("_s1_syscall", ty_func(T_LONG), -1, 1);
+  G_GLOBS[sc_gid].is_func = 1; G_GLOBS[sc_gid].is_defined = 2; G_GLOBS[sc_gid].off = G_TEXT.len;
+  e1(0x48); e4(0x8B, 0x44, 0x24, 0x08); /* mov rax, [rsp+8] */
+  e1(0x48); e4(0x8B, 0x7C, 0x24, 0x10); /* mov rdi, [rsp+16] */
+  e1(0x48); e4(0x8B, 0x74, 0x24, 0x18); /* mov rsi, [rsp+24] */
+  e1(0x48); e4(0x8B, 0x54, 0x24, 0x20); /* mov rdx, [rsp+32] */
+  e1(0x4C); e4(0x8B, 0x54, 0x24, 0x28); /* mov r10, [rsp+40] */
+  e1(0x4C); e4(0x8B, 0x44, 0x24, 0x30); /* mov r8,  [rsp+48] */
+  e1(0x4C); e4(0x8B, 0x4C, 0x24, 0x38); /* mov r9,  [rsp+56] */
+  e2(0x0F, 0x05); e1(0xC3);
+
+  /* 3. _s1_setjmp(long *env) */
+  long sj_gid = find_global_extern("_s1_setjmp");
+  if (sj_gid < 0) sj_gid = add_global("_s1_setjmp", ty_func(T_INT), -1, 1);
+  G_GLOBS[sj_gid].is_func = 1; G_GLOBS[sj_gid].is_defined = 2; G_GLOBS[sj_gid].off = G_TEXT.len;
+  e1(0x48); e4(0x8B, 0x7C, 0x24, 0x08); /* mov rdi, [rsp+8] */
+  e3(0x48, 0x89, 0x2F);                 /* mov [rdi+0], rbp */
+  e1(0x48); e4(0x8D, 0x44, 0x24, 0x08); /* lea rax, [rsp+8] */
+  e4(0x48, 0x89, 0x47, 0x08);           /* mov [rdi+8], rax */
+  e4(0x48, 0x8B, 0x04, 0x24);           /* mov rax, [rsp] */
+  e4(0x48, 0x89, 0x47, 0x10);           /* mov [rdi+16], rax */
+  e4(0x48, 0x89, 0x5F, 0x18);           /* mov [rdi+24], rbx */
+  e4(0x4C, 0x89, 0x67, 0x20);           /* mov [rdi+32], r12 */
+  e4(0x4C, 0x89, 0x6F, 0x28);           /* mov [rdi+40], r13 */
+  e4(0x4C, 0x89, 0x77, 0x30);           /* mov [rdi+48], r14 */
+  e4(0x4C, 0x89, 0x7F, 0x38);           /* mov [rdi+56], r15 */
+  e2(0x31, 0xC0); e1(0xC3);             /* xor eax, eax; ret */
+
+  /* 4. _s1_longjmp(long *env, int val) */
+  long lj_gid = find_global_extern("_s1_longjmp");
+  if (lj_gid < 0) lj_gid = add_global("_s1_longjmp", ty_func(T_VOID), -1, 1);
+  G_GLOBS[lj_gid].is_func = 1; G_GLOBS[lj_gid].is_defined = 2; G_GLOBS[lj_gid].off = G_TEXT.len;
+  e1(0x48); e4(0x8B, 0x7C, 0x24, 0x08); /* mov rdi, [rsp+8] */
+  e1(0x48); e4(0x63, 0x44, 0x24, 0x10); /* movsxd rax, dword [rsp+16] */
+  e2(0x85, 0xC0);                       /* test eax, eax */
+  e2(0x75, 0x02);                       /* jnz +2 */
+  e2(0xFF, 0xC0);                       /* inc eax */
+  e3(0x48, 0x8B, 0x2F);                 /* mov rbp, [rdi+0] */
+  e4(0x48, 0x8B, 0x67, 0x08);           /* mov rsp, [rdi+8] */
+  e4(0x48, 0x8B, 0x4F, 0x10);           /* mov rcx, [rdi+16] */
+  e4(0x48, 0x8B, 0x5F, 0x18);           /* mov rbx, [rdi+24] */
+  e4(0x4C, 0x8B, 0x67, 0x20);           /* mov r12, [rdi+32] */
+  e4(0x4C, 0x8B, 0x6F, 0x28);           /* mov r13, [rdi+40] */
+  e4(0x4C, 0x8B, 0x77, 0x30);           /* mov r14, [rdi+48] */
+  e4(0x4C, 0x8B, 0x7F, 0x38);           /* mov r15, [rdi+56] */
+  e2(0xFF, 0xE1);                       /* jmp rcx */
+}
+
+void write_elf64(char *out_path, long entry_text_off) {
+  buf_align(&G_DATA, 8);
+  unsigned long rodata_off_in_data = (unsigned long)G_DATA.len;
+  buf_n(&G_DATA, G_RODATA.d, G_RODATA.len);
+
+  unsigned long hdr_sz = 64UL + 2UL * 56UL; /* 176 bytes */
+  unsigned long text_foff = 0x1000UL;
+  unsigned long text_vaddr = S1_LOAD_BASE + text_foff;
+  unsigned long text_sz = (unsigned long)G_TEXT.len;
+  unsigned long data_foff = ((text_foff + text_sz + 0xFFFUL) / 0x1000UL) * 0x1000UL;
+  unsigned long data_vaddr = S1_LOAD_BASE + data_foff;
+  unsigned long rodata_vaddr = data_vaddr + rodata_off_in_data;
+  unsigned long data_sz = (unsigned long)G_DATA.len;
+  unsigned long bss_vaddr = data_vaddr + data_sz;
+  unsigned long rw_memsz = data_sz + (unsigned long)G_BSS_LEN;
+  if (rw_memsz == 0UL) rw_memsz = 8UL;
+
+  /* Apply all relocations */
+  long i = 0;
+  while (i < G_NRELS) {
+    Reloc *r = &G_RELS[i++];
+    unsigned long target = 0UL;
+    if (r->tsec == RT_DATA) target = data_vaddr + (unsigned long)r->addend;
+    else if (r->tsec == RT_RODATA) target = rodata_vaddr + (unsigned long)r->addend;
+    else if (r->tsec == RT_BSS) target = bss_vaddr + (unsigned long)r->addend;
+    else if (r->tsec == RT_TEXT) target = text_vaddr + (unsigned long)r->addend;
+    else if (r->tsec == RT_GLOB) {
+      Global *g = &G_GLOBS[r->sym_id];
+      if (!g->is_defined) die2("undefined symbol: ", g->name);
+      if (g->is_func) target = text_vaddr + (unsigned long)g->off + (unsigned long)r->addend;
+      else if (g->is_bss) target = bss_vaddr + (unsigned long)g->off + (unsigned long)r->addend;
+      else target = data_vaddr + (unsigned long)g->off + (unsigned long)r->addend;
+    }
+    Buf *dst = (r->sec == RSEC_TEXT) ? &G_TEXT : &G_DATA;
+    unsigned long loc_vaddr = ((r->sec == RSEC_TEXT) ? text_vaddr : data_vaddr) + (unsigned long)r->off;
+    if (r->kind == RK_ABS64) {
+      patch_u64(dst, r->off, target);
+    } else {
+      patch_u32(dst, r->off, target - (loc_vaddr + 4UL));
+    }
+  }
+
+  Buf elf; elf.d = 0; elf.len = 0; elf.cap = 0;
+  /* ELF64 header (64 bytes) */
+  buf_b(&elf, 0x7F); buf_b(&elf, 69); buf_b(&elf, 76); buf_b(&elf, 70);
+  buf_b(&elf, 2); buf_b(&elf, 1); buf_b(&elf, 1); buf_b(&elf, 0);
+  buf_zero(&elf, 8);
+  buf_u16(&elf, 2UL);                         /* ET_EXEC */
+  buf_u16(&elf, 62UL);                        /* EM_X86_64 */
+  buf_u32(&elf, 1UL);                         /* EV_CURRENT */
+  buf_u64(&elf, text_vaddr + (unsigned long)entry_text_off); /* e_entry */
+  buf_u64(&elf, 64UL);                        /* e_phoff */
+  buf_u64(&elf, 0UL);                         /* e_shoff */
+  buf_u32(&elf, 0UL);                         /* e_flags */
+  buf_u16(&elf, 64UL);                        /* e_ehsize */
+  buf_u16(&elf, 56UL);                        /* e_phentsize */
+  buf_u16(&elf, 2UL);                         /* e_phnum */
+  buf_u16(&elf, 0UL); buf_u16(&elf, 0UL); buf_u16(&elf, 0UL);
+
+  /* PT_LOAD 0: R+X (headers + .text) */
+  buf_u32(&elf, 1UL);                         /* PT_LOAD */
+  buf_u32(&elf, 5UL);                         /* PF_R | PF_X */
+  buf_u64(&elf, 0UL);                         /* p_offset */
+  buf_u64(&elf, S1_LOAD_BASE);                /* p_vaddr */
+  buf_u64(&elf, S1_LOAD_BASE);                /* p_paddr */
+  buf_u64(&elf, text_foff + text_sz);         /* p_filesz */
+  buf_u64(&elf, text_foff + text_sz);         /* p_memsz */
+  buf_u64(&elf, 0x1000UL);                    /* p_align */
+
+  /* PT_LOAD 1: R+W (.data + .bss) */
+  buf_u32(&elf, 1UL);                         /* PT_LOAD */
+  buf_u32(&elf, 6UL);                         /* PF_R | PF_W */
+  buf_u64(&elf, data_foff);                   /* p_offset */
+  buf_u64(&elf, data_vaddr);                  /* p_vaddr */
+  buf_u64(&elf, data_vaddr);                  /* p_paddr */
+  buf_u64(&elf, data_sz);                     /* p_filesz */
+  buf_u64(&elf, rw_memsz);                    /* p_memsz */
+  buf_u64(&elf, 0x1000UL);                    /* p_align */
+
+  (void)hdr_sz;
+  buf_zero(&elf, (long)text_foff - elf.len);
+  buf_n(&elf, G_TEXT.d, G_TEXT.len);
+  buf_zero(&elf, (long)data_foff - elf.len);
+  buf_n(&elf, G_DATA.d, G_DATA.len);
+
+  int fd = open(out_path, S1_O_WCREAT, 493); /* 0755 */
+  if (fd < 0) die2("cannot write output: ", out_path);
+  long written = 0;
+  while (written < elf.len) {
+    long r = write(fd, elf.d + written, elf.len - written);
+    if (r <= 0) die("write error");
+    written = written + r;
+  }
+  close(fd);
+  free(elf.d);
+}
+
+
+/* ---- Constant Expressions, Types, Declarators & Initializers ------------- */
+
+typedef struct ConstVal {
+  long iv;
+  int  is_flt;    /* 1 if iv holds IEEE-754 double bit pattern */
+  int  is_u;      /* 1 if unsigned */
+  Type *ty;       /* optional type for pointer scaling in const exprs */
+  int  rel_tsec;  /* -1 = pure constant, else RT_DATA/RT_BSS/RT_TEXT/RT_GLOB */
+  long rel_sym;
+  long rel_add;
+} ConstVal;
+
+unsigned long double_bits_to_float_bits(unsigned long d) {
+  unsigned long sign = (d >> 63) & 1UL;
+  long exp = (long)((d >> 52) & 0x7FFUL);
+  unsigned long mant = d & 0x000FFFFFFFFFFFFFUL;
+  if (exp == 0) return sign << 31;
+  if (exp == 2047) return (sign << 31) | 0x7F800000UL | (mant ? 0x00400000UL : 0UL);
+  long fexp = exp - 1023 + 127;
+  if (fexp >= 255) return (sign << 31) | 0x7F800000UL;
+  if (fexp <= 0) return sign << 31;
+  unsigned long fmant = (mant + 0x10000000UL) >> 29;
+  if (fmant >= 0x00800000UL) { fmant = 0UL; fexp++; if (fexp >= 255) return (sign << 31) | 0x7F800000UL; }
+  return (sign << 31) | (((unsigned long)fexp) << 23) | (fmant & 0x007FFFFFUL);
+}
+
+int is_type_spec_tok(int k) {
+  if (k >= KW_VOID && k <= KW_RESTRICT) return 1;
+  if (k == KW_ATTR || k == KW_EXT) return 1;
+  return 0;
+}
+
+int is_decl_start(void) {
+  int k = tk();
+  if (is_type_spec_tok(k)) return 1;
+  if (k == TK_IDENT && tk_at(1) != 58 && find_typedef(G_TOKS[G_TI].sval)) return 1;
+  return 0;
+}
+
+int is_type_name_start(void) {
+  int k = tk();
+  if (k >= KW_VOID && k <= KW_ENUM) return 1;
+  if (k == KW_CONST || k == KW_VOLATILE || k == KW_RESTRICT || k == KW_ATTR || k == KW_EXT) return 1;
+  if (k == TK_IDENT && find_typedef(G_TOKS[G_TI].sval)) return 1;
+  return 0;
+}
+
+/* Forward declarations */
+Type *parse_declspec(int *out_sc);
+Type *parse_declarator(Type *base, char **out_name, int is_abstract);
+Type *parse_type_name(void);
+void  eval_const_expr(ConstVal *out);
+long  eval_const_int(void);
+Type *parse_expr(int *is_lval);
+Type *parse_assign(int *is_lval);
+Type *parse_unary(int *is_lval);
+Type *to_rval(Type *t, int *is_lval);
+void  parse_stmt(void);
+void  parse_compound(int push_new_scope);
+
+int G_NO_EMIT;
+
+Type *parse_sizeof_expr_type(void) {
+  long st = G_TEXT.len;
+  long sd = G_DATA.len;
+  long sro = G_RODATA.len;
+  long sr = G_NRELS;
+  G_NO_EMIT++;
+  int lv = 0;
+  Type *t = parse_unary(&lv);
+  G_NO_EMIT--;
+  G_TEXT.len = st;
+  G_DATA.len = sd;
+  G_RODATA.len = sro;
+  G_NRELS = sr;
+  return t;
+}
+
+/* Constant expression evaluator (handles ints, enums, sizeof, floats, strings, &sym, offsetof) */
+void ce_cond(ConstVal *out);
+
+void ce_zero(ConstVal *v) {
+  v->iv = 0; v->is_flt = 0; v->is_u = 0; v->ty = T_LONG;
+  v->rel_tsec = -1; v->rel_sym = 0; v->rel_add = 0;
+}
+
+void ce_prim(ConstVal *out) {
+  ce_zero(out);
+  Tok *t = cur_tok();
+  if (t->kind == TK_NUM) {
+    out->iv = (long)t->ival;
+    out->is_u = (t->flags & 1) ? 1 : 0;
+    out->ty = (t->flags & 2) ? (out->is_u ? T_ULONG : T_LONG) : (out->is_u ? T_UINT : T_INT);
+    next_tok();
+    return;
+  }
+  if (t->kind == TK_FLT) {
+    out->iv = (long)t->ival;
+    out->is_flt = 1;
+    out->ty = (t->flags & 4) ? T_FLOAT : T_DOUBLE;
+    next_tok();
+    return;
+  }
+  if (t->kind == TK_STR) {
+    long off = intern_str(t->sval, t->slen);
+    out->rel_tsec = RT_RODATA;
+    out->rel_add = off;
+    out->ty = ty_array(T_CHAR, t->slen + 1);
+    next_tok();
+    return;
+  }
+  if (eat(40)) {
+    ce_cond(out);
+    expect(41);
+    return;
+  }
+  if (t->kind == TK_IDENT) {
+    char *nm = t->sval;
+    next_tok();
+    long ev = 0;
+    if (find_econst(nm, &ev)) {
+      out->iv = ev; out->ty = T_INT;
+      return;
+    }
+    Local *loc = find_local(nm);
+    if (loc && loc->is_static) {
+      out->rel_tsec = RT_GLOB;
+      out->rel_sym = loc->global_id;
+      out->rel_add = 0;
+      out->ty = loc->ty;
+      return;
+    }
+    long gid = find_global(nm);
+    if (gid >= 0) {
+      out->rel_tsec = RT_GLOB;
+      out->rel_sym = gid;
+      out->rel_add = 0;
+      out->ty = G_GLOBS[gid].ty;
+      return;
+    }
+    die2("unknown identifier in constant expression: ", nm);
+  }
+  die("unexpected token in constant expression");
+}
+
+void ce_postfix(ConstVal *out) {
+  ce_prim(out);
+  while (1) {
+    if (eat(46) || eat(TK_ARROW)) {
+      Tok *ft = cur_tok();
+      if (ft->kind != TK_IDENT) die("expected field name");
+      char *fn = ft->sval; next_tok();
+      Type *st = out->ty;
+      if (st && st->kind == TY_PTR) st = st->base;
+      if (!st || !ty_is_agg(st)) die("member access on non-struct in const expr");
+      Field *f = tag_find_field(st->tag, fn);
+      if (!f) {
+        s1_eputs("stage1: in tag ");
+        s1_eputs(st->tag && st->tag->name ? st->tag->name : "<anon>");
+        s1_eputs("\n");
+        die2("no such field: ", fn);
+      }
+      if (out->rel_tsec >= 0) out->rel_add = out->rel_add + f->off;
+      else out->iv = out->iv + f->off;
+      out->ty = f->ty;
+    } else if (eat(91)) {
+      long idx = eval_const_int();
+      expect(93);
+      Type *bt = (out->ty && (out->ty->kind == TY_ARRAY || out->ty->kind == TY_PTR)) ? out->ty->base : T_CHAR;
+      long step = ty_size(bt);
+      if (out->rel_tsec >= 0) out->rel_add = out->rel_add + idx * step;
+      else out->iv = out->iv + idx * step;
+      out->ty = bt;
+    } else break;
+  }
+}
+
+void ce_unary(ConstVal *out) {
+  ce_zero(out);
+  if (eat(KW_SIZEOF)) {
+    Type *t = 0;
+    if (tk() == 40) {
+      long saved = G_TI;
+      next_tok();
+      if (is_type_name_start()) {
+        t = parse_type_name();
+        expect(41);
+      } else {
+        G_TI = saved;
+        t = parse_sizeof_expr_type();
+      }
+    } else {
+      t = parse_sizeof_expr_type();
+    }
+    out->iv = ty_size(t);
+    out->is_u = 1;
+    out->ty = T_ULONG;
+    return;
+  }
+  if (eat(38)) { /* & */
+    ce_unary(out);
+    out->ty = ty_ptr(out->ty ? out->ty : T_VOID);
+    return;
+  }
+  if (eat(42)) { /* * */
+    ce_unary(out);
+    if (out->ty && out->ty->kind == TY_PTR) out->ty = out->ty->base;
+    return;
+  }
+  if (eat(43)) { ce_unary(out); return; }
+  if (eat(45)) {
+    ce_unary(out);
+    if (out->is_flt) out->iv = (long)(((unsigned long)out->iv) ^ 0x8000000000000000UL);
+    else out->iv = 0 - out->iv;
+    return;
+  }
+  if (eat(126)) { ce_unary(out); out->iv = ~out->iv; return; }
+  if (eat(33)) { ce_unary(out); out->iv = (out->rel_tsec < 0 && out->iv == 0) ? 1 : 0; out->rel_tsec = -1; out->is_flt = 0; out->ty = T_INT; return; }
+  if (tk() == 40) {
+    long saved = G_TI;
+    next_tok();
+    if (is_type_name_start()) {
+      Type *ct = parse_type_name();
+      expect(41);
+      ce_unary(out);
+      out->ty = ct;
+      if (out->rel_tsec < 0 && !out->is_flt) {
+        if (ct->kind == TY_CHAR) out->iv = (long)(char)out->iv;
+        else if (ct->kind == TY_UCHAR) out->iv = (long)(unsigned char)out->iv;
+        else if (ct->kind == TY_SHORT) out->iv = (long)(short)out->iv;
+        else if (ct->kind == TY_USHORT) out->iv = (long)(unsigned short)out->iv;
+        else if (ct->kind == TY_INT) out->iv = (long)(int)out->iv;
+        else if (ct->kind == TY_UINT) out->iv = (long)(unsigned int)out->iv;
+        else if (ct->kind == TY_BOOL) out->iv = out->iv ? 1 : 0;
+        else if (ty_is_flt(ct)) {
+          /* Integer constant cast to float/double */
+          long sv = out->iv;
+          unsigned long neg = 0UL;
+          unsigned long mag = (unsigned long)sv;
+          if (!out->is_u && sv < 0) { neg = 0x8000000000000000UL; mag = (unsigned long)(0 - sv); }
+          out->iv = (long)(neg | pack_double_bits(mag, 0, 0));
+          out->is_flt = 1;
+        }
+        out->is_u = ty_is_unsigned(ct);
+      }
+      return;
+    }
+    G_TI = saved;
+  }
+  ce_postfix(out);
+}
+
+void ce_mul(ConstVal *out) {
+  ce_unary(out);
+  while (tk() == 42 || tk() == 47 || tk() == 37) {
+    int op = tk(); next_tok();
+    ConstVal r; ce_unary(&r);
+    if (op == 42) out->iv = out->iv * r.iv;
+    else if (op == 47) {
+      if (r.iv == 0) die("division by zero in const expr");
+      if (out->is_u || r.is_u) out->iv = (long)((unsigned long)out->iv / (unsigned long)r.iv);
+      else out->iv = out->iv / r.iv;
+    } else {
+      if (r.iv == 0) die("modulo by zero in const expr");
+      if (out->is_u || r.is_u) out->iv = (long)((unsigned long)out->iv % (unsigned long)r.iv);
+      else out->iv = out->iv % r.iv;
+    }
+    out->is_u = out->is_u || r.is_u;
+  }
+}
+
+void ce_add(ConstVal *out) {
+  ce_mul(out);
+  while (tk() == 43 || tk() == 45) {
+    int op = tk(); next_tok();
+    ConstVal r; ce_mul(&r);
+    if (out->rel_tsec >= 0 && r.rel_tsec < 0) {
+      long sc = 1;
+      if (out->ty && (out->ty->kind == TY_PTR || out->ty->kind == TY_ARRAY) && out->ty->base && ty_size(out->ty->base) > 0)
+        sc = ty_size(out->ty->base);
+      if (op == 43) out->rel_add = out->rel_add + r.iv * sc;
+      else out->rel_add = out->rel_add - r.iv * sc;
+    } else if (out->rel_tsec < 0 && r.rel_tsec >= 0 && op == 43) {
+      long sc = 1;
+      if (r.ty && (r.ty->kind == TY_PTR || r.ty->kind == TY_ARRAY) && r.ty->base && ty_size(r.ty->base) > 0)
+        sc = ty_size(r.ty->base);
+      long iv = out->iv;
+      *out = r;
+      out->rel_add = out->rel_add + iv * sc;
+    } else if (op == 45 && out->rel_tsec >= 0 && r.rel_tsec == out->rel_tsec && out->rel_sym == r.rel_sym) {
+      long diff = out->rel_add - r.rel_add;
+      long sc = 1;
+      if (out->ty && (out->ty->kind == TY_PTR || out->ty->kind == TY_ARRAY) && out->ty->base && ty_size(out->ty->base) > 0)
+        sc = ty_size(out->ty->base);
+      ce_zero(out);
+      out->iv = diff / sc;
+    } else {
+      if (op == 43) out->iv = out->iv + r.iv;
+      else out->iv = out->iv - r.iv;
+      out->is_u = out->is_u || r.is_u;
+    }
+  }
+}
+
+void ce_shift(ConstVal *out) {
+  ce_add(out);
+  while (tk() == TK_SHL || tk() == TK_SHR) {
+    int op = tk(); next_tok();
+    ConstVal r; ce_add(&r);
+    if (op == TK_SHL) out->iv = (long)((unsigned long)out->iv << (unsigned long)r.iv);
+    else if (out->is_u) out->iv = (long)((unsigned long)out->iv >> (unsigned long)r.iv);
+    else out->iv = out->iv >> r.iv;
+  }
+}
+
+void ce_rel(ConstVal *out) {
+  ce_shift(out);
+  while (tk() == 60 || tk() == 62 || tk() == TK_LE || tk() == TK_GE) {
+    int op = tk(); next_tok();
+    ConstVal r; ce_shift(&r);
+    int u = out->is_u || r.is_u;
+    long v = 0;
+    if (op == 60) v = u ? ((unsigned long)out->iv < (unsigned long)r.iv) : (out->iv < r.iv);
+    else if (op == 62) v = u ? ((unsigned long)out->iv > (unsigned long)r.iv) : (out->iv > r.iv);
+    else if (op == TK_LE) v = u ? ((unsigned long)out->iv <= (unsigned long)r.iv) : (out->iv <= r.iv);
+    else v = u ? ((unsigned long)out->iv >= (unsigned long)r.iv) : (out->iv >= r.iv);
+    out->iv = v; out->is_u = 0; out->ty = T_INT;
+  }
+}
+
+void ce_eq(ConstVal *out) {
+  ce_rel(out);
+  while (tk() == TK_EQ || tk() == TK_NE) {
+    int op = tk(); next_tok();
+    ConstVal r; ce_rel(&r);
+    out->iv = (op == TK_EQ) ? (out->iv == r.iv) : (out->iv != r.iv);
+    out->is_u = 0; out->ty = T_INT;
+  }
+}
+
+void ce_band(ConstVal *out) {
+  ce_eq(out);
+  while (eat(38)) { ConstVal r; ce_eq(&r); out->iv = out->iv & r.iv; out->is_u = out->is_u || r.is_u; }
+}
+
+void ce_bxor(ConstVal *out) {
+  ce_band(out);
+  while (eat(94)) { ConstVal r; ce_band(&r); out->iv = out->iv ^ r.iv; out->is_u = out->is_u || r.is_u; }
+}
+
+void ce_bor(ConstVal *out) {
+  ce_bxor(out);
+  while (eat(124)) { ConstVal r; ce_bxor(&r); out->iv = out->iv | r.iv; out->is_u = out->is_u || r.is_u; }
+}
+
+void ce_land(ConstVal *out) {
+  ce_bor(out);
+  while (eat(TK_LAND)) {
+    ConstVal r; ce_bor(&r);
+    out->iv = (out->iv && r.iv) ? 1 : 0; out->is_u = 0; out->ty = T_INT;
+  }
+}
+
+void ce_lor(ConstVal *out) {
+  ce_land(out);
+  while (eat(TK_LOR)) {
+    ConstVal r; ce_land(&r);
+    out->iv = (out->iv || r.iv) ? 1 : 0; out->is_u = 0; out->ty = T_INT;
+  }
+}
+
+void ce_cond(ConstVal *out) {
+  ce_lor(out);
+  if (eat(63)) {
+    ConstVal a; ce_cond(&a);
+    expect(58);
+    ConstVal b; ce_cond(&b);
+    if (out->iv != 0 || out->rel_tsec >= 0) *out = a;
+    else *out = b;
+  }
+}
+
+void eval_const_expr(ConstVal *out) { ce_cond(out); }
+
+long eval_const_int(void) {
+  ConstVal v; eval_const_expr(&v);
+  if (v.rel_tsec >= 0) die("expected integer constant expression");
+  return v.iv;
+}
+
+/* Struct / Union / Enum Parsers */
+
+void tag_add_field(TagDef *td, char *name, Type *ty, long off) {
+  Field *f = (Field *)xalloc(sizeof(Field));
+  f->name = name ? xstrdup(name) : 0;
+  f->ty = ty;
+  f->off = off;
+  f->next = 0;
+  if (!td->fields) { td->fields = f; return; }
+  Field *p = td->fields;
+  while (p->next) p = p->next;
+  p->next = f;
+}
+
+Type *parse_struct_or_union(int is_union) {
+  skip_attr();
+  char *tname = 0;
+  if (tk() == TK_IDENT) {
+    tname = xstrdup(G_TOKS[G_TI].sval);
+    next_tok();
+  }
+  skip_attr();
+  TagDef *td = 0;
+  if (tk() == 123) { /* { definition */
+    if (tname) td = find_tag(tname, 1);
+    if (!td) td = add_tag(tname, is_union);
+    if (td->defined) die2("redefinition of struct/union: ", tname ? tname : "<anon>");
+    next_tok();
+    long cur_off = 0;
+    long max_sz = 0;
+    long max_al = 1;
+    while (tk() != 125 && tk() != TK_EOF) {
+      if (eat(59)) continue;
+      int sc = 0;
+      Type *bty = parse_declspec(&sc);
+      if (eat(59)) {
+        /* Anonymous nested struct or union: flatten its fields! */
+        if (ty_is_agg(bty) && bty->tag) {
+          long al = ty_align(bty);
+          long sz = ty_size(bty);
+          if (al > max_al) max_al = al;
+          long foff = 0;
+          if (!is_union) {
+            long rem = cur_off % al;
+            if (rem != 0) cur_off = cur_off + (al - rem);
+            foff = cur_off;
+            cur_off = cur_off + sz;
+          } else {
+            foff = 0;
+            if (sz > max_sz) max_sz = sz;
+          }
+          Field *nf = bty->tag->fields;
+          while (nf) {
+            tag_add_field(td, nf->name, nf->ty, foff + nf->off);
+            nf = nf->next;
+          }
+        }
+        continue;
+      }
+      while (1) {
+        char *fname = 0;
+        Type *fty = parse_declarator(bty, &fname, 0);
+        skip_attr();
+        if (eat(58)) {
+          /* Unpacked bitfield storage shim: required by TinyCC internal SymAttr/FuncAttr/sym_attr structs
+             (fields are only accessed by name in tcc-boot, never ABI-serialized). */
+          long bw = eval_const_int();
+          if (bw < 0 || bw > 64) die("invalid bitfield width");
+        }
+        long al = ty_align(fty);
+        long sz = ty_size(fty);
+        if (al > max_al) max_al = al;
+        long foff = 0;
+        if (!is_union) {
+          long rem = cur_off % al;
+          if (rem != 0) cur_off = cur_off + (al - rem);
+          foff = cur_off;
+          cur_off = cur_off + sz;
+        } else {
+          foff = 0;
+          if (sz > max_sz) max_sz = sz;
+        }
+        tag_add_field(td, fname, fty, foff);
+        if (!eat(44)) break;
+      }
+      expect(59);
+    }
+    expect(125);
+    skip_attr();
+    long tot = is_union ? max_sz : cur_off;
+    long rem = tot % max_al;
+    if (rem != 0) tot = tot + (max_al - rem);
+    td->size = tot;
+    td->align = max_al;
+    td->defined = 1;
+  } else {
+    if (!tname) die("anonymous struct/union without body");
+    td = find_tag(tname, 0);
+    if (!td) td = add_tag(tname, is_union);
+  }
+  if (tname) free(tname);
+  Type *t = mk_type(is_union ? TY_UNION : TY_STRUCT, td->size, td->align);
+  t->tag = td;
+  return t;
+}
+
+Type *parse_enum(void) {
+  if (tk() == TK_IDENT) next_tok();
+  if (eat(123)) {
+    long val = 0;
+    while (tk() != 125 && tk() != TK_EOF) {
+      Tok *et = cur_tok();
+      if (et->kind != TK_IDENT) die("expected enumerator name");
+      char *nm = et->sval; next_tok();
+      if (eat(61)) val = eval_const_int();
+      add_econst(nm, val);
+      val++;
+      if (!eat(44)) break;
+    }
+    expect(125);
+  }
+  return T_INT;
+}
+
+#define SC_NONE    0
+#define SC_TYPEDEF 1
+#define SC_EXTERN  2
+#define SC_STATIC  3
+
+Type *parse_declspec(int *out_sc) {
+  int sc = SC_NONE;
+  int has_type = 0;
+  int is_void = 0, is_char = 0, is_short = 0, is_int = 0, is_long = 0;
+  int is_signed = 0, is_unsigned = 0, is_float = 0, is_double = 0, is_bool = 0;
+  Type *user_ty = 0;
+
+  while (1) {
+    skip_attr();
+    int k = tk();
+    if (k == KW_TYPEDEF) { sc = SC_TYPEDEF; next_tok(); continue; }
+    if (k == KW_EXTERN)  { sc = SC_EXTERN; next_tok(); continue; }
+    if (k == KW_STATIC)  { sc = SC_STATIC; next_tok(); continue; }
+    if (k == KW_AUTO || k == KW_REGISTER || k == KW_CONST || k == KW_VOLATILE || k == KW_INLINE || k == KW_RESTRICT) {
+      next_tok(); continue;
+    }
+    if (k == KW_VOID)     { is_void = 1; has_type = 1; next_tok(); continue; }
+    if (k == KW_BOOL)     { is_bool = 1; has_type = 1; next_tok(); continue; }
+    if (k == KW_CHAR)     { is_char = 1; has_type = 1; next_tok(); continue; }
+    if (k == KW_SHORT)    { is_short = 1; has_type = 1; next_tok(); continue; }
+    if (k == KW_INT)      { is_int = 1; has_type = 1; next_tok(); continue; }
+    if (k == KW_LONG)     { is_long++; has_type = 1; next_tok(); continue; }
+    if (k == KW_SIGNED)   { is_signed = 1; has_type = 1; next_tok(); continue; }
+    if (k == KW_UNSIGNED) { is_unsigned = 1; has_type = 1; next_tok(); continue; }
+    if (k == KW_FLOAT)    { is_float = 1; has_type = 1; next_tok(); continue; }
+    if (k == KW_DOUBLE)   { is_double = 1; has_type = 1; next_tok(); continue; }
+    if (k == KW_STRUCT && !has_type) { next_tok(); user_ty = parse_struct_or_union(0); has_type = 1; continue; }
+    if (k == KW_UNION && !has_type)  { next_tok(); user_ty = parse_struct_or_union(1); has_type = 1; continue; }
+    if (k == KW_ENUM && !has_type)   { next_tok(); user_ty = parse_enum(); has_type = 1; continue; }
+    if (k == TK_IDENT && !has_type) {
+      Type *td = find_typedef(G_TOKS[G_TI].sval);
+      if (td) { user_ty = td; has_type = 1; next_tok(); continue; }
+    }
+    break;
+  }
+  if (out_sc) *out_sc = sc;
+  if (user_ty) return user_ty;
+  if (is_void) return T_VOID;
+  if (is_bool) return T_BOOL;
+  if (is_float) return T_FLOAT;
+  if (is_double) return T_DOUBLE;
+  if (is_char) return is_unsigned ? T_UCHAR : T_CHAR;
+  if (is_short) return is_unsigned ? T_USHORT : T_SHORT;
+  if (is_long > 0) return is_unsigned ? T_ULONG : T_LONG;
+  if (is_unsigned) return T_UINT;
+  (void)is_int; (void)is_signed;
+  return T_INT;
+}
+
+Type *parse_type_suffix(Type *base, char ***out_pnames) {
+  if (eat(91)) { /* [ array ] */
+    long n = -1;
+    if (tk() != 93) n = eval_const_int();
+    expect(93);
+    Type *inner = parse_type_suffix(base, 0);
+    return ty_array(inner, n);
+  }
+  if (eat(40)) { /* ( params ) */
+    Type *ft = ty_func(base);
+    int cap = 8;
+    Type **pts = (Type **)xalloc(cap * sizeof(Type *));
+    char **pns = out_pnames ? (char **)xalloc(cap * sizeof(char *)) : 0;
+    int np = 0;
+    if (eat(41)) {
+      ft->has_proto = 0;
+      ft->params = pts; ft->nparams = 0;
+      if (out_pnames) *out_pnames = pns;
+      return ft;
+    }
+    ft->has_proto = 1;
+    if (tk() == KW_VOID && tk_at(1) == 41) {
+      next_tok(); expect(41);
+      ft->params = pts; ft->nparams = 0;
+      if (out_pnames) *out_pnames = pns;
+      return ft;
+    }
+    while (tk() != 41 && tk() != TK_EOF) {
+      if (eat(TK_ELLIPSIS)) { ft->is_variadic = 1; break; }
+      int psc = 0;
+      Type *pb = parse_declspec(&psc);
+      char *pn = 0;
+      Type *pt = parse_declarator(pb, &pn, 0);
+      if (pt->kind == TY_ARRAY) pt = ty_ptr(pt->base);
+      else if (pt->kind == TY_FUNC) pt = ty_ptr(pt);
+      if (np >= cap) {
+        cap = cap * 2;
+        pts = (Type **)xgrow(pts, cap * sizeof(Type *));
+        if (pns) pns = (char **)xgrow(pns, cap * sizeof(char *));
+      }
+      pts[np] = pt;
+      if (pns) pns[np] = pn;
+      np++;
+      if (!eat(44)) break;
+    }
+    expect(41);
+    ft->params = pts;
+    ft->nparams = np;
+    if (out_pnames) *out_pnames = pns;
+    /* Function returning function ptr or similar */
+    return ft;
+  }
+  return base;
+}
+
+char **G_LAST_FN_PNAMES;
+
+Type *parse_declarator_ex(Type *base, char **out_name, int is_abstract, int capture_pnames) {
+  while (1) {
+    skip_attr();
+    if (eat(42)) {
+      base = ty_ptr(base);
+      while (tk() == KW_CONST || tk() == KW_VOLATILE || tk() == KW_RESTRICT || tk() == KW_ATTR) {
+        if (tk() == KW_ATTR) skip_attr();
+        else next_tok();
+      }
+    } else break;
+  }
+  if (tk() == 40) {
+    /* Distinguish parenthesized inner declarator from abstract function params */
+    int is_inner = 1;
+    if (is_abstract) {
+      int k1 = tk_at(1);
+      if (k1 == 41 || k1 == TK_ELLIPSIS) is_inner = 0;
+      else if (k1 >= KW_VOID && k1 <= KW_RESTRICT) is_inner = 0;
+      else if (k1 == TK_IDENT && find_typedef(G_TOKS[G_TI + 1].sval)) is_inner = 0;
+    }
+    if (is_inner) {
+      long start = G_TI;
+      next_tok();
+      int d = 1;
+      while (d > 0 && tk() != TK_EOF) {
+        if (tk() == 40) d++;
+        else if (tk() == 41) d--;
+        next_tok();
+      }
+      Type *outer = parse_type_suffix(base, capture_pnames ? &G_LAST_FN_PNAMES : 0);
+      long after = G_TI;
+      G_TI = start + 1;
+      Type *res = parse_declarator_ex(outer, out_name, is_abstract, 0);
+      expect(41);
+      G_TI = after;
+      return res;
+    }
+  }
+  if (!is_abstract && tk() == TK_IDENT) {
+    if (out_name) *out_name = xstrdup(G_TOKS[G_TI].sval);
+    next_tok();
+  }
+  return parse_type_suffix(base, capture_pnames ? &G_LAST_FN_PNAMES : 0);
+}
+
+Type *parse_declarator(Type *base, char **out_name, int is_abstract) {
+  return parse_declarator_ex(base, out_name, is_abstract, 0);
+}
+
+Type *parse_type_name(void) {
+  int sc = 0;
+  Type *b = parse_declspec(&sc);
+  return parse_declarator(b, 0, 1);
+}
+
+/* Global & Static Initializer Writer (directly into G_DATA + relocs) */
+
+void write_data_scalar(long doff, Type *ty, ConstVal *cv) {
+  if (cv->rel_tsec >= 0) {
+    if (ty_size(ty) != 8) die("relocation in non-64-bit global initializer");
+    add_reloc(RSEC_DATA, doff, RK_ABS64, cv->rel_tsec, cv->rel_sym, cv->rel_add);
+    return;
+  }
+  unsigned long bits = (unsigned long)cv->iv;
+  if (ty->kind == TY_FLOAT) {
+    if (!cv->is_flt) {
+      long sv = cv->iv; unsigned long neg = 0UL; unsigned long mag = (unsigned long)sv;
+      if (!cv->is_u && sv < 0) { neg = 0x8000000000000000UL; mag = (unsigned long)(0 - sv); }
+      bits = neg | pack_double_bits(mag, 0, 0);
+    }
+    unsigned long fb = double_bits_to_float_bits(bits);
+    patch_u32(&G_DATA, doff, fb);
+    return;
+  }
+  if (ty->kind == TY_DOUBLE) {
+    if (!cv->is_flt) {
+      long sv = cv->iv; unsigned long neg = 0UL; unsigned long mag = (unsigned long)sv;
+      if (!cv->is_u && sv < 0) { neg = 0x8000000000000000UL; mag = (unsigned long)(0 - sv); }
+      bits = neg | pack_double_bits(mag, 0, 0);
+    }
+    patch_u64(&G_DATA, doff, bits);
+    return;
+  }
+  if (ty->kind == TY_BOOL) bits = bits ? 1UL : 0UL;
+  long sz = ty_size(ty);
+  if (sz == 1) G_DATA.d[doff] = (unsigned char)(bits & 255UL);
+  else if (sz == 2) { G_DATA.d[doff] = (unsigned char)(bits & 255UL); G_DATA.d[doff + 1] = (unsigned char)((bits >> 8) & 255UL); }
+  else if (sz == 4) patch_u32(&G_DATA, doff, bits);
+  else if (sz == 8) patch_u64(&G_DATA, doff, bits);
+}
+
+void parse_global_init_into(long base_off, Type *ty, int top_level);
+
+void parse_global_init_into(long base_off, Type *ty, int top_level) {
+  /* Char array initialized by string literal */
+  if (ty->kind == TY_ARRAY && (ty->base->kind == TY_CHAR || ty->base->kind == TY_UCHAR)) {
+    int braced = 0;
+    if (tk() == 123 && tk_at(1) == TK_STR && (tk_at(2) == 125 || (tk_at(2) == 44 && tk_at(3) == 125))) {
+      braced = 1; next_tok();
+    }
+    if (tk() == TK_STR) {
+      Tok *st = cur_tok();
+      long n = st->slen + 1;
+      if (ty->arr_len < 0) {
+        ty->arr_len = n;
+        long need = base_off + n;
+        if (G_DATA.len < need) buf_zero(&G_DATA, need - G_DATA.len);
+      }
+      long copy_n = n < ty->arr_len ? n : ty->arr_len;
+      if (copy_n > 0) memcpy(G_DATA.d + base_off, st->sval, copy_n);
+      next_tok();
+      if (braced) { eat(44); expect(125); }
+      return;
+    }
+  }
+  if (ty->kind == TY_ARRAY) {
+    int has_brace = eat(123);
+    long esz = ty_size(ty->base);
+    long idx = 0;
+    long max_idx = 0;
+    while (tk() != 125 && tk() != TK_EOF) {
+      if (eat(91)) {
+        idx = eval_const_int();
+        expect(93); expect(61);
+      }
+      if (ty->arr_len < 0) {
+        long need = base_off + (idx + 1) * esz;
+        if (G_DATA.len < need) buf_zero(&G_DATA, need - G_DATA.len);
+      }
+      if (ty->arr_len < 0 || idx < ty->arr_len) {
+        parse_global_init_into(base_off + idx * esz, ty->base, 0);
+      } else {
+        ConstVal dummy; eval_const_expr(&dummy);
+      }
+      idx++;
+      if (idx > max_idx) max_idx = idx;
+      if (!has_brace && ty->arr_len >= 0 && idx >= ty->arr_len) break;
+      if (!eat(44)) break;
+    }
+    if (has_brace) expect(125);
+    if (ty->arr_len < 0) ty->arr_len = max_idx > 0 ? max_idx : 1;
+    return;
+  }
+  if (ty->kind == TY_STRUCT || ty->kind == TY_UNION) {
+    int has_brace = eat(123);
+    Field *f = ty->tag ? ty->tag->fields : 0;
+    while (tk() != 125 && tk() != TK_EOF && f) {
+      if (eat(46)) {
+        Tok *ft = cur_tok();
+        if (ft->kind != TK_IDENT) die("expected field designator");
+        f = tag_find_field(ty->tag, ft->sval);
+        if (!f) die2("unknown field designator: ", ft->sval);
+        next_tok(); expect(61);
+      }
+      long prev_end = f->off + ty_size(f->ty);
+      parse_global_init_into(base_off + f->off, f->ty, 0);
+      if (ty->kind == TY_UNION) {
+        if (eat(44) && has_brace) { /* skip remaining if any */ }
+        break;
+      }
+      f = f->next;
+      while (f && f->off < prev_end) f = f->next;
+      if (!has_brace && !f) break;
+      if (!eat(44)) break;
+    }
+    if (has_brace) {
+      while (tk() != 125 && tk() != TK_EOF) next_tok();
+      expect(125);
+    }
+    return;
+  }
+  /* Scalar */
+  int braced = 0;
+  if (top_level && eat(123)) braced = 1;
+  ConstVal cv; eval_const_expr(&cv);
+  write_data_scalar(base_off, ty, &cv);
+  if (braced) { eat(44); expect(125); }
+}
+
+/* Count elements in `{ ... }` for unsized local array `int a[] = { ... };` */
+long count_brace_elems(void) {
+  long saved = G_TI;
+  if (!eat(123)) return 1;
+  long cnt = 0;
+  int d = 0;
+  int has_item = 0;
+  while (tk() != TK_EOF) {
+    int k = tk();
+    if (k == 125 && d == 0) { if (has_item) cnt++; break; }
+    if (k == 123 || k == 40 || k == 91) d++;
+    else if (k == 125 || k == 41 || k == 93) d--;
+    else if (k == 44 && d == 0) { cnt++; has_item = 0; next_tok(); continue; }
+    has_item = 1;
+    next_tok();
+  }
+  G_TI = saved;
+  return cnt > 0 ? cnt : 1;
+}
+
+/* Emit local initializer stores into [rbp + base_off] (caller already zeroed aggregate!) */
+void parse_local_init_into(long base_off, Type *ty) {
+  if (ty->kind == TY_ARRAY && (ty->base->kind == TY_CHAR || ty->base->kind == TY_UCHAR)) {
+    int braced = 0;
+    if (tk() == 123 && tk_at(1) == TK_STR && (tk_at(2) == 125 || (tk_at(2) == 44 && tk_at(3) == 125))) {
+      braced = 1; next_tok();
+    }
+    if (tk() == TK_STR) {
+      Tok *st = cur_tok();
+      long soff = intern_str(st->sval, st->slen);
+      long copy_n = (st->slen + 1) < ty->arr_len ? (st->slen + 1) : ty->arr_len;
+      emit_lea_rbp(base_off);
+      e3(0x48, 0x89, 0xC7); /* mov rdi, rax */
+      emit_lea_rodata(soff);
+      e3(0x48, 0x89, 0xC6); /* mov rsi, rax */
+      emit_rcx_imm64((unsigned long)copy_n);
+      e1(0xFC); e2(0xF3, 0xA4); /* cld; rep movsb */
+      next_tok();
+      if (braced) { eat(44); expect(125); }
+      return;
+    }
+  }
+  if (ty->kind == TY_ARRAY) {
+    int has_brace = eat(123);
+    long esz = ty_size(ty->base);
+    long idx = 0;
+    while (tk() != 125 && tk() != TK_EOF) {
+      if (eat(91)) { idx = eval_const_int(); expect(93); expect(61); }
+      parse_local_init_into(base_off + idx * esz, ty->base);
+      idx++;
+      if (!has_brace && idx >= ty->arr_len) break;
+      if (!eat(44)) break;
+    }
+    if (has_brace) expect(125);
+    return;
+  }
+  if (ty->kind == TY_STRUCT || ty->kind == TY_UNION) {
+    if (tk() != 123) {
+      /* Struct copy from expression */
+      int lv = 0;
+      Type *rt = parse_assign(&lv);
+      (void)rt;
+      e3(0x48, 0x8D, 0x8D); eu32((unsigned long)base_off); /* lea rcx, [rbp+base_off] */
+      emit_store(ty);
+      return;
+    }
+    expect(123);
+    Field *f = ty->tag ? ty->tag->fields : 0;
+    while (tk() != 125 && tk() != TK_EOF && f) {
+      if (eat(46)) {
+        Tok *ft = cur_tok();
+        if (ft->kind != TK_IDENT) die("expected field designator");
+        f = tag_find_field(ty->tag, ft->sval);
+        if (!f) die2("unknown field designator: ", ft->sval);
+        next_tok(); expect(61);
+      }
+      long prev_end = f->off + ty_size(f->ty);
+      parse_local_init_into(base_off + f->off, f->ty);
+      if (ty->kind == TY_UNION) break;
+      f = f->next;
+      while (f && f->off < prev_end) f = f->next;
+      if (!eat(44)) break;
+    }
+    while (tk() != 125 && tk() != TK_EOF) next_tok();
+    expect(125);
+    return;
+  }
+  /* Scalar */
+  int lv = 0;
+  Type *rt = to_rval(parse_assign(&lv), &lv);
+  emit_cast(rt, ty);
+  e3(0x48, 0x8D, 0x8D); eu32((unsigned long)base_off); /* lea rcx, [rbp+base_off] */
+  emit_store(ty);
+}
+
+
+/* ---- Expression Parser & Direct x86_64 Emitter --------------------------- */
+
+Type *to_rval(Type *t, int *is_lval) {
+  if (!t) return T_INT;
+  if (*is_lval) {
+    if (t->kind != TY_ARRAY && t->kind != TY_FUNC && !ty_is_agg(t)) {
+      emit_load(t);
+    }
+    *is_lval = 0;
+  }
+  return ty_decay(t);
+}
+
+void emit_incdec(Type *t, int is_inc, int is_post) {
+  /* Address of lval is in rax */
+  e3(0x48, 0x89, 0xC1); /* mov rcx, rax */
+  e1(0x51);             /* push rcx (save addr) */
+  emit_load(t);
+  if (is_post) emit_push_rax();
+  if (t->kind == TY_PTR) {
+    long step = ty_size(t->base);
+    if (step < 1) step = 1;
+    emit_rcx_imm64((unsigned long)step);
+    if (is_inc) e3(0x48, 0x01, 0xC8);
+    else e3(0x48, 0x29, 0xC8);
+  } else if (ty_is_flt(t)) {
+    if (t->kind == TY_FLOAT) emit_rcx_imm64(0x3F800000UL);
+    else emit_rcx_imm64(0x3FF0000000000000UL);
+    emit_binop(is_inc ? 43 : 45, t);
+  } else {
+    emit_rcx_imm64(1UL);
+    if (is_inc) e3(0x48, 0x01, 0xC8);
+    else e3(0x48, 0x29, 0xC8);
+    emit_cast(T_LONG, t);
+  }
+  if (is_post) {
+    e1(0x5A); /* pop rdx (old val) */
+    emit_pop_rcx(); /* addr */
+    emit_store(t);
+    e3(0x48, 0x89, 0xD0); /* mov rax, rdx */
+  } else {
+    emit_pop_rcx(); /* addr */
+    emit_store(t);
+  }
+}
+
+Type *parse_primary(int *is_lval) {
+  *is_lval = 0;
+  Tok *t = cur_tok();
+  if (t->kind == TK_NUM) {
+    unsigned long v = t->ival;
+    int fl = t->flags;
+    next_tok();
+    Type *rt = (fl & 2) ? ((fl & 1) ? T_ULONG : T_LONG) : ((fl & 1) ? T_UINT : T_INT);
+    if (rt->kind == TY_INT) emit_imm64((unsigned long)(long)(int)v);
+    else if (rt->kind == TY_UINT) emit_imm64((unsigned long)(unsigned int)v);
+    else emit_imm64(v);
+    return rt;
+  }
+  if (t->kind == TK_FLT) {
+    unsigned long bits = t->ival;
+    int is_f32 = (t->flags & 4) ? 1 : 0;
+    next_tok();
+    if (is_f32) {
+      emit_imm64(double_bits_to_float_bits(bits));
+      return T_FLOAT;
+    }
+    emit_imm64(bits);
+    return T_DOUBLE;
+  }
+  if (t->kind == TK_STR) {
+    long off = intern_str(t->sval, t->slen);
+    long n = t->slen + 1;
+    next_tok();
+    emit_lea_rodata(off);
+    *is_lval = 1;
+    return ty_array(T_CHAR, n);
+  }
+  if (eat(40)) {
+    Type *rt = parse_expr(is_lval);
+    expect(41);
+    return rt;
+  }
+  if (t->kind == TK_IDENT) {
+    char *nm = t->sval;
+    next_tok();
+    if (strcmp(nm, "__func__") == 0 || strcmp(nm, "__FUNCTION__") == 0) {
+      long off = intern_str("<fn>", 4);
+      emit_lea_rodata(off);
+      *is_lval = 1;
+      return ty_array(T_CHAR, 5);
+    }
+    Local *loc = find_local(nm);
+    if (loc) {
+      if (loc->is_static) emit_lea_global(loc->global_id, 0);
+      else emit_lea_rbp(loc->rbp_off);
+      *is_lval = 1;
+      return loc->ty;
+    }
+    long ev = 0;
+    if (find_econst(nm, &ev)) {
+      emit_imm64((unsigned long)ev);
+      return T_INT;
+    }
+    long gid = find_global(nm);
+    if (gid >= 0) {
+      emit_lea_global(gid, 0);
+      *is_lval = 1;
+      return G_GLOBS[gid].ty;
+    }
+    /* Implicit extern function call (C89) */
+    if (tk() == 40) {
+      gid = add_global(nm, ty_func(T_INT), -1, 1);
+      emit_lea_global(gid, 0);
+      *is_lval = 1;
+      return G_GLOBS[gid].ty;
+    }
+    die2("undeclared identifier: ", nm);
+  }
+  die("unexpected token in expression");
+  return T_INT;
+}
+
+Type *parse_postfix(int *is_lval) {
+  Type *t = parse_primary(is_lval);
+  while (1) {
+    if (eat(91)) { /* a[i] */
+      t = to_rval(t, is_lval);
+      emit_push_rax();
+      int ilv = 0;
+      Type *it = to_rval(parse_expr(&ilv), &ilv);
+      expect(93);
+      Type *elem = T_CHAR;
+      if (t->kind == TY_PTR) {
+        elem = t->base;
+        long sc = ty_size(elem); if (sc < 1) sc = 1;
+        if (sc != 1) { emit_rcx_imm64((unsigned long)sc); e4(0x48, 0x0F, 0xAF, 0xC1); }
+        emit_pop_rcx();
+        e3(0x48, 0x01, 0xC8); /* add rax, rcx */
+      } else if (it->kind == TY_PTR) {
+        /* i[a] */
+        elem = it->base;
+        long sc = ty_size(elem); if (sc < 1) sc = 1;
+        emit_mov_rcx_rax(); /* ptr in rcx */
+        emit_pop_rax();     /* idx in rax */
+        if (sc != 1) {
+          emit_push_rax();
+          emit_pop_rax();
+          e1(0x51); /* push ptr */
+          emit_rcx_imm64((unsigned long)sc);
+          e4(0x48, 0x0F, 0xAF, 0xC1);
+          emit_pop_rcx();
+        }
+        e3(0x48, 0x01, 0xC8);
+      } else {
+        die("subscript of non-pointer");
+      }
+      t = elem;
+      *is_lval = 1;
+    } else if (eat(40)) { /* call(args...) */
+      t = to_rval(t, is_lval);
+      Type *ft = (t->kind == TY_PTR && t->base && t->base->kind == TY_FUNC) ? t->base : (t->kind == TY_FUNC ? t : 0);
+      if (!ft) die("call to non-function");
+      emit_push_rax(); /* push callee function address */
+      int nargs = 0;
+      if (tk() != 41) {
+        while (1) {
+          int alv = 0;
+          Type *at = to_rval(parse_assign(&alv), &alv);
+          if (ty_is_agg(at)) die("passing struct/union by value is not supported in Stage-1");
+          if (ft->has_proto && nargs < ft->nparams) {
+            if (ty_is_agg(ft->params[nargs])) die("struct/union parameter by value is not supported in Stage-1");
+            emit_cast(at, ft->params[nargs]);
+          } else if (at->kind == TY_FLOAT) {
+            emit_cast(at, T_DOUBLE);
+          }
+          emit_push_rax();
+          nargs++;
+          if (!eat(44)) break;
+        }
+      }
+      expect(41);
+      /* Reverse top nargs stack slots so arg0 is at [rsp+0] */
+      int i = 0;
+      while (i < nargs / 2) {
+        long oa = (long)i * 8;
+        long ob = (long)(nargs - 1 - i) * 8;
+        e4(0x48, 0x8B, 0x84, 0x24); eu32((unsigned long)oa); /* mov rax, [rsp+oa] */
+        e4(0x48, 0x8B, 0x8C, 0x24); eu32((unsigned long)ob); /* mov rcx, [rsp+ob] */
+        e4(0x48, 0x89, 0x8C, 0x24); eu32((unsigned long)oa); /* mov [rsp+oa], rcx */
+        e4(0x48, 0x89, 0x84, 0x24); eu32((unsigned long)ob); /* mov [rsp+ob], rax */
+        i++;
+      }
+      e4(0x4C, 0x8B, 0x9C, 0x24); eu32((unsigned long)(nargs * 8)); /* mov r11, [rsp+nargs*8] */
+      e3(0x41, 0xFF, 0xD3);                                         /* call r11 */
+      e3(0x48, 0x81, 0xC4); eu32((unsigned long)((nargs + 1) * 8)); /* add rsp, (nargs+1)*8 */
+      t = ft->base ? ft->base : T_INT;
+      *is_lval = 0;
+    } else if (eat(46)) { /* s.field */
+      Tok *ft = cur_tok();
+      if (ft->kind != TK_IDENT) die("expected field name after '.'");
+      char *fn = ft->sval; next_tok();
+      if (!ty_is_agg(t)) die("'.' on non-struct/union");
+      Field *f = tag_find_field(t->tag, fn);
+      if (!f) {
+        s1_eputs("stage1: in tag ");
+        s1_eputs(t->tag && t->tag->name ? t->tag->name : "<anon>");
+        s1_eputs("\n");
+        die2("no such field: ", fn);
+      }
+      if (f->off != 0) { emit_rcx_imm64((unsigned long)f->off); e3(0x48, 0x01, 0xC8); }
+      t = f->ty;
+      *is_lval = 1;
+    } else if (eat(TK_ARROW)) { /* p->field */
+      Tok *ft = cur_tok();
+      if (ft->kind != TK_IDENT) die("expected field name after '->'");
+      char *fn = ft->sval; next_tok();
+      t = to_rval(t, is_lval);
+      if (t->kind != TY_PTR || !ty_is_agg(t->base)) die("'->' on non-struct pointer");
+      Field *f = tag_find_field(t->base->tag, fn);
+      if (!f) {
+        s1_eputs("stage1: in tag ");
+        s1_eputs(t->base->tag && t->base->tag->name ? t->base->tag->name : "<anon>");
+        s1_eputs("\n");
+        die2("no such field: ", fn);
+      }
+      if (f->off != 0) { emit_rcx_imm64((unsigned long)f->off); e3(0x48, 0x01, 0xC8); }
+      t = f->ty;
+      *is_lval = 1;
+    } else if (eat(TK_INC)) {
+      if (!*is_lval) die("postfix ++ requires lvalue");
+      emit_incdec(t, 1, 1);
+      *is_lval = 0;
+    } else if (eat(TK_DEC)) {
+      if (!*is_lval) die("postfix -- requires lvalue");
+      emit_incdec(t, 0, 1);
+      *is_lval = 0;
+    } else break;
+  }
+  return t;
+}
+
+Type *parse_cast(int *is_lval);
+
+Type *parse_unary(int *is_lval) {
+  if (eat(KW_SIZEOF)) {
+    Type *t = 0;
+    if (tk() == 40) {
+      long saved = G_TI;
+      next_tok();
+      if (is_type_name_start()) {
+        t = parse_type_name();
+        expect(41);
+      } else {
+        G_TI = saved;
+        t = parse_sizeof_expr_type();
+      }
+    } else {
+      t = parse_sizeof_expr_type();
+    }
+    emit_imm64((unsigned long)ty_size(t));
+    *is_lval = 0;
+    return T_ULONG;
+  }
+  if (eat(TK_INC)) {
+    int lv = 0;
+    Type *t = parse_unary(&lv);
+    if (!lv) die("prefix ++ requires lvalue");
+    emit_incdec(t, 1, 0);
+    *is_lval = 0;
+    return t;
+  }
+  if (eat(TK_DEC)) {
+    int lv = 0;
+    Type *t = parse_unary(&lv);
+    if (!lv) die("prefix -- requires lvalue");
+    emit_incdec(t, 0, 0);
+    *is_lval = 0;
+    return t;
+  }
+  if (eat(38)) { /* & */
+    int lv = 0;
+    Type *t = parse_cast(&lv);
+    if (!lv && t->kind != TY_FUNC && t->kind != TY_ARRAY) die("cannot take address of rvalue");
+    *is_lval = 0;
+    return ty_ptr(t);
+  }
+  if (eat(42)) { /* * */
+    int lv = 0;
+    Type *t = to_rval(parse_cast(&lv), &lv);
+    if (t->kind != TY_PTR) die("dereference of non-pointer");
+    *is_lval = 1;
+    return t->base;
+  }
+  if (eat(43)) { /* + */
+    int lv = 0;
+    Type *t = ty_promote(to_rval(parse_cast(&lv), &lv));
+    *is_lval = 0;
+    return t;
+  }
+  if (eat(45)) { /* - */
+    int lv = 0;
+    Type *t = ty_promote(to_rval(parse_cast(&lv), &lv));
+    if (t->kind == TY_DOUBLE) {
+      emit_rcx_imm64(0x8000000000000000UL);
+      e3(0x48, 0x31, 0xC8);
+    } else if (t->kind == TY_FLOAT) {
+      emit_rcx_imm64(0x80000000UL);
+      e3(0x48, 0x31, 0xC8);
+    } else {
+      e3(0x48, 0xF7, 0xD8); /* neg rax */
+      if (ty_size(t) < 8) emit_cast(T_LONG, t);
+    }
+    *is_lval = 0;
+    return t;
+  }
+  if (eat(126)) { /* ~ */
+    int lv = 0;
+    Type *t = ty_promote(to_rval(parse_cast(&lv), &lv));
+    e3(0x48, 0xF7, 0xD0); /* not rax */
+    if (ty_size(t) < 8) emit_cast(T_LONG, t);
+    *is_lval = 0;
+    return t;
+  }
+  if (eat(33)) { /* ! */
+    int lv = 0;
+    Type *t = to_rval(parse_cast(&lv), &lv);
+    emit_test_truthy(t);
+    e3(0x48, 0x85, 0xC0); e3(0x0F, 0x94, 0xC0); e3(0x0F, 0xB6, 0xC0);
+    *is_lval = 0;
+    return T_INT;
+  }
+  return parse_postfix(is_lval);
+}
+
+Type *parse_cast(int *is_lval) {
+  if (tk() == 40) {
+    long saved = G_TI;
+    next_tok();
+    if (is_type_name_start()) {
+      Type *ct = parse_type_name();
+      expect(41);
+      int lv = 0;
+      Type *et = to_rval(parse_cast(&lv), &lv);
+      emit_cast(et, ct);
+      *is_lval = 0;
+      return ct;
+    }
+    G_TI = saved;
+  }
+  return parse_unary(is_lval);
+}
+
+Type *parse_mul(int *is_lval) {
+  Type *lt = parse_cast(is_lval);
+  while (tk() == 42 || tk() == 47 || tk() == 37) {
+    int op = tk(); next_tok();
+    lt = to_rval(lt, is_lval);
+    emit_push_rax();
+    int rlv = 0;
+    Type *rt = to_rval(parse_cast(&rlv), &rlv);
+    Type *ct = ty_common(lt, rt);
+    emit_cast(rt, ct);
+    emit_push_rax(); /* push converted RHS */
+    /* pop LHS into rax, cast to ct, pop RHS into rcx */
+    e4(0x48, 0x8B, 0x44, 0x24); e1(0x08); /* mov rax, [rsp+8] */
+    emit_cast(lt, ct);
+    emit_pop_rcx(); /* RHS */
+    e4(0x48, 0x83, 0xC4, 0x08); /* add rsp, 8 (discard saved LHS) */
+    emit_binop(op, ct);
+    lt = ct;
+    *is_lval = 0;
+  }
+  return lt;
+}
+
+Type *parse_add(int *is_lval) {
+  Type *lt = parse_mul(is_lval);
+  while (tk() == 43 || tk() == 45) {
+    int op = tk(); next_tok();
+    lt = to_rval(lt, is_lval);
+    emit_push_rax();
+    int rlv = 0;
+    Type *rt = to_rval(parse_mul(&rlv), &rlv);
+    if (lt->kind == TY_PTR && rt->kind == TY_PTR && op == 45) {
+      long sc = ty_size(lt->base); if (sc < 1) sc = 1;
+      emit_mov_rcx_rax();
+      emit_pop_rax();
+      e3(0x48, 0x29, 0xC8); /* sub rax, rcx */
+      if (sc > 1) { emit_rcx_imm64((unsigned long)sc); e2(0x48, 0x99); e3(0x48, 0xF7, 0xF9); }
+      lt = T_LONG;
+    } else if (lt->kind == TY_PTR) {
+      long sc = ty_size(lt->base); if (sc < 1) sc = 1;
+      if (sc > 1) { emit_rcx_imm64((unsigned long)sc); e4(0x48, 0x0F, 0xAF, 0xC1); }
+      emit_mov_rcx_rax();
+      emit_pop_rax();
+      if (op == 43) e3(0x48, 0x01, 0xC8); else e3(0x48, 0x29, 0xC8);
+    } else if (rt->kind == TY_PTR && op == 43) {
+      long sc = ty_size(rt->base); if (sc < 1) sc = 1;
+      emit_push_rax(); /* push ptr */
+      e4(0x48, 0x8B, 0x44, 0x24); e1(0x08); /* mov rax, [rsp+8] (int) */
+      if (sc > 1) { emit_rcx_imm64((unsigned long)sc); e4(0x48, 0x0F, 0xAF, 0xC1); }
+      emit_pop_rcx(); /* ptr */
+      e4(0x48, 0x83, 0xC4, 0x08);
+      e3(0x48, 0x01, 0xC8);
+      lt = rt;
+    } else {
+      Type *ct = ty_common(lt, rt);
+      emit_cast(rt, ct);
+      emit_push_rax();
+      e4(0x48, 0x8B, 0x44, 0x24); e1(0x08);
+      emit_cast(lt, ct);
+      emit_pop_rcx();
+      e4(0x48, 0x83, 0xC4, 0x08);
+      emit_binop(op, ct);
+      lt = ct;
+    }
+    *is_lval = 0;
+  }
+  return lt;
+}
+
+Type *parse_shift(int *is_lval) {
+  Type *lt = parse_add(is_lval);
+  while (tk() == TK_SHL || tk() == TK_SHR) {
+    int op = tk(); next_tok();
+    lt = ty_promote(to_rval(lt, is_lval));
+    emit_push_rax();
+    int rlv = 0;
+    (void)to_rval(parse_add(&rlv), &rlv);
+    emit_mov_rcx_rax();
+    emit_pop_rax();
+    emit_binop(op, lt);
+    *is_lval = 0;
+  }
+  return lt;
+}
+
+Type *parse_rel(int *is_lval) {
+  Type *lt = parse_shift(is_lval);
+  while (tk() == 60 || tk() == 62 || tk() == TK_LE || tk() == TK_GE) {
+    int op = tk(); next_tok();
+    lt = to_rval(lt, is_lval);
+    emit_push_rax();
+    int rlv = 0;
+    Type *rt = to_rval(parse_shift(&rlv), &rlv);
+    Type *ct = ty_common(lt, rt);
+    emit_cast(rt, ct);
+    emit_push_rax();
+    e4(0x48, 0x8B, 0x44, 0x24); e1(0x08);
+    emit_cast(lt, ct);
+    emit_pop_rcx();
+    e4(0x48, 0x83, 0xC4, 0x08);
+    emit_binop(op, ct);
+    lt = T_INT;
+    *is_lval = 0;
+  }
+  return lt;
+}
+
+Type *parse_eq(int *is_lval) {
+  Type *lt = parse_rel(is_lval);
+  while (tk() == TK_EQ || tk() == TK_NE) {
+    int op = tk(); next_tok();
+    lt = to_rval(lt, is_lval);
+    emit_push_rax();
+    int rlv = 0;
+    Type *rt = to_rval(parse_rel(&rlv), &rlv);
+    Type *ct = ty_common(lt, rt);
+    emit_cast(rt, ct);
+    emit_push_rax();
+    e4(0x48, 0x8B, 0x44, 0x24); e1(0x08);
+    emit_cast(lt, ct);
+    emit_pop_rcx();
+    e4(0x48, 0x83, 0xC4, 0x08);
+    emit_binop(op, ct);
+    lt = T_INT;
+    *is_lval = 0;
+  }
+  return lt;
+}
+
+Type *parse_band(int *is_lval) {
+  Type *lt = parse_eq(is_lval);
+  while (eat(38)) {
+    lt = to_rval(lt, is_lval);
+    emit_push_rax();
+    int rlv = 0;
+    Type *rt = to_rval(parse_eq(&rlv), &rlv);
+    Type *ct = ty_common(lt, rt);
+    emit_mov_rcx_rax(); emit_pop_rax();
+    emit_binop(38, ct);
+    lt = ct; *is_lval = 0;
+  }
+  return lt;
+}
+
+Type *parse_bxor(int *is_lval) {
+  Type *lt = parse_band(is_lval);
+  while (eat(94)) {
+    lt = to_rval(lt, is_lval);
+    emit_push_rax();
+    int rlv = 0;
+    Type *rt = to_rval(parse_band(&rlv), &rlv);
+    Type *ct = ty_common(lt, rt);
+    emit_mov_rcx_rax(); emit_pop_rax();
+    emit_binop(94, ct);
+    lt = ct; *is_lval = 0;
+  }
+  return lt;
+}
+
+Type *parse_bor(int *is_lval) {
+  Type *lt = parse_bxor(is_lval);
+  while (eat(124)) {
+    lt = to_rval(lt, is_lval);
+    emit_push_rax();
+    int rlv = 0;
+    Type *rt = to_rval(parse_bxor(&rlv), &rlv);
+    Type *ct = ty_common(lt, rt);
+    emit_mov_rcx_rax(); emit_pop_rax();
+    emit_binop(124, ct);
+    lt = ct; *is_lval = 0;
+  }
+  return lt;
+}
+
+Type *parse_land(int *is_lval) {
+  Type *lt = parse_bor(is_lval);
+  if (tk() != TK_LAND) return lt;
+  lt = to_rval(lt, is_lval);
+  emit_test_truthy(lt);
+  long jfs[64]; int nj = 0;
+  while (eat(TK_LAND)) {
+    jfs[nj++] = emit_jz();
+    int rlv = 0;
+    Type *rt = to_rval(parse_bor(&rlv), &rlv);
+    emit_test_truthy(rt);
+  }
+  jfs[nj++] = emit_jz();
+  emit_imm64(1UL);
+  long jend = emit_jmp();
+  int i = 0;
+  while (i < nj) { if (!G_NO_EMIT) patch_jmp(jfs[i]); i++; }
+  emit_imm64(0UL);
+  if (!G_NO_EMIT) patch_jmp(jend);
+  *is_lval = 0;
+  return T_INT;
+}
+
+Type *parse_lor(int *is_lval) {
+  Type *lt = parse_land(is_lval);
+  if (tk() != TK_LOR) return lt;
+  lt = to_rval(lt, is_lval);
+  emit_test_truthy(lt);
+  long jts[64]; int nj = 0;
+  while (eat(TK_LOR)) {
+    jts[nj++] = emit_jnz();
+    int rlv = 0;
+    Type *rt = to_rval(parse_land(&rlv), &rlv);
+    emit_test_truthy(rt);
+  }
+  jts[nj++] = emit_jnz();
+  emit_imm64(0UL);
+  long jend = emit_jmp();
+  int i = 0;
+  while (i < nj) { if (!G_NO_EMIT) patch_jmp(jts[i]); i++; }
+  emit_imm64(1UL);
+  if (!G_NO_EMIT) patch_jmp(jend);
+  *is_lval = 0;
+  return T_INT;
+}
+
+Type *parse_cond(int *is_lval) {
+  Type *ct = parse_lor(is_lval);
+  if (!eat(63)) return ct;
+  ct = to_rval(ct, is_lval);
+  emit_test_truthy(ct);
+  long jf = emit_jz();
+  int alv = 0;
+  Type *at = to_rval(parse_expr(&alv), &alv);
+  long jend = emit_jmp();
+  if (!G_NO_EMIT) patch_jmp(jf);
+  expect(58);
+  int blv = 0;
+  Type *bt = to_rval(parse_cond(&blv), &blv);
+  Type *rt = at;
+  if (at->kind == TY_VOID || bt->kind == TY_VOID) rt = T_VOID;
+  else if (ty_is_agg(at)) rt = at;
+  else if (at->kind == TY_PTR) rt = at;
+  else if (bt->kind == TY_PTR) rt = bt;
+  else {
+    rt = ty_common(at, bt);
+    if (bt->kind != rt->kind) emit_cast(bt, rt);
+  }
+  if (rt->kind != TY_VOID && !ty_is_agg(rt) && at->kind != rt->kind) {
+    long jjoin = emit_jmp();
+    if (!G_NO_EMIT) patch_jmp(jend);
+    emit_cast(at, rt);
+    if (!G_NO_EMIT) patch_jmp(jjoin);
+  } else {
+    if (!G_NO_EMIT) patch_jmp(jend);
+  }
+  *is_lval = 0;
+  return rt;
+}
+
+int assign_base_op(int k) {
+  if (k == TK_ADDEQ) return 43;
+  if (k == TK_SUBEQ) return 45;
+  if (k == TK_MULEQ) return 42;
+  if (k == TK_DIVEQ) return 47;
+  if (k == TK_MODEQ) return 37;
+  if (k == TK_ANDEQ) return 38;
+  if (k == TK_OREQ)  return 124;
+  if (k == TK_XOREQ) return 94;
+  if (k == TK_SHLEQ) return TK_SHL;
+  if (k == TK_SHREQ) return TK_SHR;
+  return 0;
+}
+
+long G_ASSIGN_SLOTS[32];
+int  G_ASSIGN_DEPTH;
+
+long get_assign_slot(int depth) {
+  if (depth >= 32) return alloc_stack(8, 8);
+  if (G_ASSIGN_SLOTS[depth] == 0) G_ASSIGN_SLOTS[depth] = alloc_stack(8, 8);
+  return G_ASSIGN_SLOTS[depth];
+}
+
+Type *parse_assign(int *is_lval) {
+  Type *lt = parse_cond(is_lval);
+  int k = tk();
+  if (k == 61) {
+    if (!*is_lval) die("assignment requires lvalue");
+    next_tok();
+    long slot = get_assign_slot(G_ASSIGN_DEPTH++);
+    e3(0x48, 0x89, 0x85); eu32((unsigned long)slot); /* mov [rbp+slot], rax */
+    int rlv = 0;
+    Type *rt = to_rval(parse_assign(&rlv), &rlv);
+    G_ASSIGN_DEPTH--;
+    if (!ty_is_agg(lt)) emit_cast(rt, lt);
+    e3(0x48, 0x8B, 0x8D); eu32((unsigned long)slot); /* mov rcx, [rbp+slot] */
+    emit_store(lt);
+    *is_lval = 0;
+    return lt;
+  }
+  int bop = assign_base_op(k);
+  if (bop != 0) {
+    if (!*is_lval) die("compound assignment requires lvalue");
+    next_tok();
+    emit_push_rax(); /* LHS addr */
+    emit_load(lt);
+    emit_push_rax(); /* old LHS val */
+    int rlv = 0;
+    Type *rt = to_rval(parse_assign(&rlv), &rlv);
+    if (lt->kind == TY_PTR && (bop == 43 || bop == 45)) {
+      long sc = ty_size(lt->base); if (sc < 1) sc = 1;
+      if (sc > 1) { emit_rcx_imm64((unsigned long)sc); e4(0x48, 0x0F, 0xAF, 0xC1); }
+      emit_mov_rcx_rax();
+      emit_pop_rax();
+      if (bop == 43) e3(0x48, 0x01, 0xC8); else e3(0x48, 0x29, 0xC8);
+    } else if (bop == TK_SHL || bop == TK_SHR) {
+      Type *pt = ty_promote(lt);
+      emit_mov_rcx_rax();
+      emit_pop_rax();
+      emit_binop(bop, pt);
+      emit_cast(pt, lt);
+    } else {
+      Type *ct = ty_common(lt, rt);
+      emit_cast(rt, ct);
+      emit_push_rax(); /* converted RHS */
+      e4(0x48, 0x8B, 0x44, 0x24); e1(0x08); /* old LHS */
+      emit_cast(lt, ct);
+      emit_pop_rcx();
+      e4(0x48, 0x83, 0xC4, 0x08);
+      emit_binop(bop, ct);
+      emit_cast(ct, lt);
+    }
+    emit_pop_rcx(); /* LHS addr */
+    emit_store(lt);
+    *is_lval = 0;
+    return lt;
+  }
+  return lt;
+}
+
+Type *parse_expr(int *is_lval) {
+  Type *t = parse_assign(is_lval);
+  while (eat(44)) {
+    (void)to_rval(t, is_lval);
+    t = parse_assign(is_lval);
+  }
+  return t;
+}
+
+/* ---- Control Flow, Statements, Local Decls, Functions & Top-Level -------- */
+
+typedef struct CtrlFrame {
+  int   is_switch;
+  long *breaks;  int nbreaks;  int cbreaks;
+  long *conts;   int nconts;   int cconts;
+  long *cvals;
+  long *caddrs;
+  int   ncases;  int ccases;
+  long  def_addr; /* -1 if no default */
+} CtrlFrame;
+
+typedef struct GotoLabel {
+  char *name;
+  int   defined;
+  long  addr;
+  long *patches;
+  int   npatches;
+  int   cpatches;
+} GotoLabel;
+
+CtrlFrame G_CTRL[64];
+int       G_NCTRL;
+GotoLabel *G_LABELS;
+int        G_NLABELS;
+int        G_CLABELS;
+Type      *G_CUR_RET_TY;
+long       G_ANON_SEQ;
+
+void ctrl_push(int is_switch) {
+  if (G_NCTRL >= 64) die("control nesting too deep");
+  CtrlFrame *f = &G_CTRL[G_NCTRL++];
+  memset(f, 0, sizeof(CtrlFrame));
+  f->is_switch = is_switch;
+  f->def_addr = -1;
+}
+
+void ctrl_add_break(long off) {
+  if (G_NCTRL <= 0) die("break outside loop/switch");
+  CtrlFrame *f = &G_CTRL[G_NCTRL - 1];
+  if (f->nbreaks >= f->cbreaks) {
+    f->cbreaks = f->cbreaks ? f->cbreaks * 2 : 16;
+    f->breaks = (long *)xgrow(f->breaks, f->cbreaks * sizeof(long));
+  }
+  f->breaks[f->nbreaks++] = off;
+}
+
+void ctrl_add_cont(long off) {
+  int i = G_NCTRL - 1;
+  while (i >= 0 && G_CTRL[i].is_switch) i--;
+  if (i < 0) die("continue outside loop");
+  CtrlFrame *f = &G_CTRL[i];
+  if (f->nconts >= f->cconts) {
+    f->cconts = f->cconts ? f->cconts * 2 : 16;
+    f->conts = (long *)xgrow(f->conts, f->cconts * sizeof(long));
+  }
+  f->conts[f->nconts++] = off;
+}
+
+void ctrl_add_case(long val, long addr) {
+  int i = G_NCTRL - 1;
+  while (i >= 0 && !G_CTRL[i].is_switch) i--;
+  if (i < 0) die("case outside switch");
+  CtrlFrame *f = &G_CTRL[i];
+  if (f->ncases >= f->ccases) {
+    f->ccases = f->ccases ? f->ccases * 2 : 32;
+    f->cvals = (long *)xgrow(f->cvals, f->ccases * sizeof(long));
+    f->caddrs = (long *)xgrow(f->caddrs, f->ccases * sizeof(long));
+  }
+  f->cvals[f->ncases] = val;
+  f->caddrs[f->ncases] = addr;
+  f->ncases++;
+}
+
+void ctrl_set_default(long addr) {
+  int i = G_NCTRL - 1;
+  while (i >= 0 && !G_CTRL[i].is_switch) i--;
+  if (i < 0) die("default outside switch");
+  G_CTRL[i].def_addr = addr;
+}
+
+void ctrl_patch_breaks(long target) {
+  CtrlFrame *f = &G_CTRL[G_NCTRL - 1];
+  int i = 0;
+  while (i < f->nbreaks) { patch_jmp_to(f->breaks[i], target); i++; }
+}
+
+void ctrl_patch_conts(long target) {
+  CtrlFrame *f = &G_CTRL[G_NCTRL - 1];
+  int i = 0;
+  while (i < f->nconts) { patch_jmp_to(f->conts[i], target); i++; }
+}
+
+void ctrl_pop(void) {
+  CtrlFrame *f = &G_CTRL[--G_NCTRL];
+  if (f->breaks) free(f->breaks);
+  if (f->conts) free(f->conts);
+  if (f->cvals) free(f->cvals);
+  if (f->caddrs) free(f->caddrs);
+}
+
+GotoLabel *find_or_add_label(char *name) {
+  int i = 0;
+  while (i < G_NLABELS) {
+    if (strcmp(G_LABELS[i].name, name) == 0) return &G_LABELS[i];
+    i++;
+  }
+  if (G_NLABELS >= G_CLABELS) {
+    G_CLABELS = G_CLABELS ? G_CLABELS * 2 : 32;
+    G_LABELS = (GotoLabel *)xgrow(G_LABELS, G_CLABELS * sizeof(GotoLabel));
+  }
+  GotoLabel *l = &G_LABELS[G_NLABELS++];
+  memset(l, 0, sizeof(GotoLabel));
+  l->name = xstrdup(name);
+  return l;
+}
+
+void resolve_and_clear_labels(void) {
+  int i = 0;
+  while (i < G_NLABELS) {
+    GotoLabel *l = &G_LABELS[i];
+    if (!l->defined) die2("undefined label: ", l->name);
+    int j = 0;
+    while (j < l->npatches) { patch_jmp_to(l->patches[j], l->addr); j++; }
+    if (l->patches) free(l->patches);
+    free(l->name);
+    i++;
+  }
+  G_NLABELS = 0;
+}
+
+void parse_local_decl(void) {
+  int sc = SC_NONE;
+  Type *bty = parse_declspec(&sc);
+  if (eat(59)) return;
+  while (1) {
+    char *nm = 0;
+    Type *ty = parse_declarator(bty, &nm, 0);
+    skip_attr();
+    if (sc == SC_TYPEDEF) {
+      if (nm) add_typedef(nm, ty);
+    } else if (sc == SC_EXTERN || ty->kind == TY_FUNC) {
+      if (nm) {
+        long gid = find_global(nm);
+        if (gid < 0) add_global(nm, ty, -1, ty->kind == TY_FUNC);
+      }
+    } else if (sc == SC_STATIC) {
+      /* Static local variable: allocate in .data or .bss with unique internal Global */
+      char sbuf[32];
+      G_ANON_SEQ++;
+      long sq = G_ANON_SEQ;
+      int sn = 2;
+      sbuf[0] = 36; sbuf[1] = 115; /* "$s" + decimal sequence */
+      char dbuf[24]; int dn = 0;
+      while (sq > 0) { dbuf[dn++] = (char)(48 + (sq % 10)); sq = sq / 10; }
+      while (dn > 0) { dn--; sbuf[sn++] = dbuf[dn]; }
+      sbuf[sn] = 0;
+      long gid = add_global(sbuf, ty, G_CUR_TU, 0);
+      if (eat(61)) {
+        buf_align(&G_DATA, ty_align(ty));
+        long doff = G_DATA.len;
+        long sz = ty_size(ty);
+        if (sz > 0) buf_zero(&G_DATA, sz);
+        parse_global_init_into(doff, ty, 1);
+        G_GLOBS[gid].is_bss = 0;
+        G_GLOBS[gid].off = doff;
+        G_GLOBS[gid].is_defined = 2;
+      } else {
+        G_GLOBS[gid].is_bss = 1;
+        G_GLOBS[gid].off = alloc_bss(ty_size(ty), ty_align(ty));
+        G_GLOBS[gid].is_defined = 2;
+      }
+      if (nm) add_local(nm, ty, 0, 1, gid);
+    } else {
+      int has_init = eat(61);
+      if (has_init && ty->kind == TY_ARRAY && ty->arr_len < 0) {
+        if ((ty->base->kind == TY_CHAR || ty->base->kind == TY_UCHAR) && tk() == TK_STR) {
+          ty->arr_len = G_TOKS[G_TI].slen + 1;
+        } else if (tk() == 123) {
+          ty->arr_len = count_brace_elems();
+        }
+      }
+      long sz = ty_size(ty);
+      if (sz < 1) sz = 8;
+      long off = alloc_stack(sz, ty_align(ty));
+      if (nm) add_local(nm, ty, off, 0, -1);
+      if (has_init) {
+        if (ty->kind == TY_ARRAY || (ty_is_agg(ty) && tk() == 123)) {
+          /* Zero entire local aggregate first */
+          emit_lea_rbp(off);
+          e3(0x48, 0x89, 0xC7); /* mov rdi, rax */
+          e2(0x31, 0xC0);       /* xor eax, eax */
+          emit_rcx_imm64((unsigned long)sz);
+          e1(0xFC); e2(0xF3, 0xAA); /* cld; rep stosb */
+        }
+        parse_local_init_into(off, ty);
+      }
+    }
+    if (nm) free(nm);
+    if (!eat(44)) break;
+  }
+  expect(59);
+}
+
+void parse_stmt(void) {
+  skip_attr();
+  if (eat(59)) return;
+  if (tk() == 123) { parse_compound(1); return; }
+
+  /* Labeled statement: ident : stmt */
+  if (tk() == TK_IDENT && tk_at(1) == 58) {
+    GotoLabel *l = find_or_add_label(G_TOKS[G_TI].sval);
+    l->defined = 1;
+    l->addr = G_TEXT.len;
+    next_tok(); expect(58);
+    parse_stmt();
+    return;
+  }
+
+  if (eat(KW_CASE)) {
+    long cv = eval_const_int();
+    expect(58);
+    ctrl_add_case(cv, G_TEXT.len);
+    parse_stmt();
+    return;
+  }
+
+  if (eat(KW_DEFAULT)) {
+    expect(58);
+    ctrl_set_default(G_TEXT.len);
+    parse_stmt();
+    return;
+  }
+
+  if (eat(KW_IF)) {
+    expect(40);
+    int lv = 0;
+    Type *ct = to_rval(parse_expr(&lv), &lv);
+    expect(41);
+    emit_test_truthy(ct);
+    long jf = emit_jz();
+    parse_stmt();
+    if (eat(KW_ELSE)) {
+      long jend = emit_jmp();
+      patch_jmp(jf);
+      parse_stmt();
+      patch_jmp(jend);
+    } else {
+      patch_jmp(jf);
+    }
+    return;
+  }
+
+  if (eat(KW_WHILE)) {
+    ctrl_push(0);
+    long top = G_TEXT.len;
+    expect(40);
+    int lv = 0;
+    Type *ct = to_rval(parse_expr(&lv), &lv);
+    expect(41);
+    emit_test_truthy(ct);
+    long jexit = emit_jz();
+    parse_stmt();
+    long jback = emit_jmp();
+    patch_jmp_to(jback, top);
+    patch_jmp(jexit);
+    ctrl_patch_conts(top);
+    ctrl_patch_breaks(G_TEXT.len);
+    ctrl_pop();
+    return;
+  }
+
+  if (eat(KW_DO)) {
+    ctrl_push(0);
+    long top = G_TEXT.len;
+    parse_stmt();
+    long cond_pos = G_TEXT.len;
+    ctrl_patch_conts(cond_pos);
+    expect(KW_WHILE); expect(40);
+    int lv = 0;
+    Type *ct = to_rval(parse_expr(&lv), &lv);
+    expect(41); expect(59);
+    emit_test_truthy(ct);
+    long jback = emit_jnz();
+    patch_jmp_to(jback, top);
+    ctrl_patch_breaks(G_TEXT.len);
+    ctrl_pop();
+    return;
+  }
+
+  if (eat(KW_FOR)) {
+    push_scope();
+    ctrl_push(0);
+    expect(40);
+    if (is_decl_start()) {
+      parse_local_decl();
+    } else {
+      if (tk() != 59) { int lv = 0; (void)to_rval(parse_expr(&lv), &lv); }
+      expect(59);
+    }
+    long cond_pos = G_TEXT.len;
+    long jexit = -1;
+    if (tk() != 59) {
+      int lv = 0;
+      Type *ct = to_rval(parse_expr(&lv), &lv);
+      emit_test_truthy(ct);
+      jexit = emit_jz();
+    }
+    expect(59);
+    long jbody = emit_jmp();
+    long inc_pos = G_TEXT.len;
+    if (tk() != 41) {
+      int lv = 0;
+      (void)to_rval(parse_expr(&lv), &lv);
+    }
+    expect(41);
+    long jcond = emit_jmp();
+    patch_jmp_to(jcond, cond_pos);
+    patch_jmp(jbody);
+    parse_stmt();
+    long jinc = emit_jmp();
+    patch_jmp_to(jinc, inc_pos);
+    if (jexit >= 0) patch_jmp(jexit);
+    ctrl_patch_conts(inc_pos);
+    ctrl_patch_breaks(G_TEXT.len);
+    ctrl_pop();
+    pop_scope();
+    return;
+  }
+
+  if (eat(KW_SWITCH)) {
+    expect(40);
+    int lv = 0;
+    (void)to_rval(parse_expr(&lv), &lv);
+    expect(41);
+    /* Save switch selector value in stack local slot so nested switches never clobber */
+    long sel_off = alloc_stack(8, 8);
+    emit_push_rax();
+    emit_lea_rbp(sel_off);
+    e3(0x48, 0x89, 0xC1); /* mov rcx, rax */
+    emit_pop_rax();
+    e3(0x48, 0x89, 0x01); /* mov [rcx], rax */
+    ctrl_push(1);
+    long jdisp = emit_jmp();
+    parse_stmt();
+    long jend = emit_jmp();
+    patch_jmp(jdisp);
+    /* Load selector value into rax */
+    emit_lea_rbp(sel_off);
+    e3(0x48, 0x8B, 0x00); /* mov rax, [rax] */
+    CtrlFrame *f = &G_CTRL[G_NCTRL - 1];
+    int i = 0;
+    while (i < f->ncases) {
+      emit_rcx_imm64((unsigned long)f->cvals[i]);
+      e3(0x48, 0x39, 0xC8); /* cmp rax, rcx */
+      e2(0x0F, 0x84); long jc = G_TEXT.len; eu32(0UL); /* je case_addr */
+      patch_jmp_to(jc, f->caddrs[i]);
+      i++;
+    }
+    if (f->def_addr >= 0) {
+      long jd = emit_jmp();
+      patch_jmp_to(jd, f->def_addr);
+    }
+    patch_jmp(jend);
+    ctrl_patch_breaks(G_TEXT.len);
+    ctrl_pop();
+    return;
+  }
+
+  if (eat(KW_BREAK)) { expect(59); ctrl_add_break(emit_jmp()); return; }
+  if (eat(KW_CONTINUE)) { expect(59); ctrl_add_cont(emit_jmp()); return; }
+
+  if (eat(KW_GOTO)) {
+    Tok *lt = cur_tok();
+    if (lt->kind != TK_IDENT) die("expected label after goto");
+    GotoLabel *l = find_or_add_label(lt->sval);
+    next_tok(); expect(59);
+    long j = emit_jmp();
+    if (l->npatches >= l->cpatches) {
+      l->cpatches = l->cpatches ? l->cpatches * 2 : 8;
+      l->patches = (long *)xgrow(l->patches, l->cpatches * sizeof(long));
+    }
+    l->patches[l->npatches++] = j;
+    return;
+  }
+
+  if (eat(KW_RETURN)) {
+    if (tk() != 59) {
+      int lv = 0;
+      Type *rt = to_rval(parse_expr(&lv), &lv);
+      if (ty_is_agg(rt) || (G_CUR_RET_TY && ty_is_agg(G_CUR_RET_TY))) {
+        die("returning struct/union by value is not supported in Stage-1");
+      }
+      if (G_CUR_RET_TY && G_CUR_RET_TY->kind != TY_VOID) emit_cast(rt, G_CUR_RET_TY);
+    }
+    expect(59);
+    e3(0x48, 0x89, 0xEC); /* mov rsp, rbp */
+    e1(0x5D);             /* pop rbp */
+    e1(0xC3);             /* ret */
+    return;
+  }
+
+  if (eat(KW_ASM)) {
+    die("inline assembly is not supported in Stage-1");
+  }
+
+  /* Expression statement */
+  int lv = 0;
+  (void)to_rval(parse_expr(&lv), &lv);
+  expect(59);
+}
+
+void parse_compound(int push_new_scope) {
+  expect(123);
+  if (push_new_scope) push_scope();
+  while (tk() != 125 && tk() != TK_EOF) {
+    skip_attr();
+    if (tk() == 125) break;
+    if (is_decl_start()) parse_local_decl();
+    else parse_stmt();
+  }
+  expect(125);
+  if (push_new_scope) pop_scope();
+}
+
+void parse_toplevel(void) {
+  while (tk() != TK_EOF) {
+    skip_attr();
+    if (eat(59)) continue;
+    int sc = SC_NONE;
+    Type *bty = parse_declspec(&sc);
+    if (eat(59)) continue;
+
+    int first = 1;
+    while (1) {
+      char *nm = 0;
+      G_LAST_FN_PNAMES = 0;
+      Type *ty = parse_declarator_ex(bty, &nm, 0, 1);
+      skip_attr();
+
+      if (sc == SC_TYPEDEF) {
+        if (nm) add_typedef(nm, ty);
+        if (nm) free(nm);
+        if (!eat(44)) { expect(59); break; }
+        first = 0;
+        continue;
+      }
+
+      /* Function definition */
+      if (first && ty->kind == TY_FUNC && tk() == 123) {
+        if (!nm) die("unnamed function definition");
+        int tu = (sc == SC_STATIC) ? G_CUR_TU : -1;
+        long gid = -1;
+        /* Check existing declaration in same linkage */
+        long i = G_NGLOBS - 1;
+        while (i >= 0) {
+          if (strcmp(G_GLOBS[i].name, nm) == 0 && (G_GLOBS[i].tu_id == tu || G_GLOBS[i].tu_id == G_CUR_TU)) {
+            gid = i; break;
+          }
+          i--;
+        }
+        if (gid < 0) gid = add_global(nm, ty, tu, 1);
+        else G_GLOBS[gid].ty = ty;
+        G_GLOBS[gid].is_func = 1;
+        G_GLOBS[gid].is_defined = 2;
+        G_GLOBS[gid].off = G_TEXT.len;
+
+        /* Prologue */
+        e1(0x55);             /* push rbp */
+        e3(0x48, 0x89, 0xE5); /* mov rbp, rsp */
+        e3(0x48, 0x81, 0xEC); long frame_patch = G_TEXT.len; eu32(0UL); /* sub rsp, frame */
+
+        G_CUR_RET_TY = ty->base ? ty->base : T_INT;
+        G_CUR_FRAME = 0;
+        G_MAX_FRAME = 0;
+        G_NCTRL = 0;
+        G_NLABELS = 0;
+        G_ASSIGN_DEPTH = 0;
+        memset(G_ASSIGN_SLOTS, 0, sizeof(G_ASSIGN_SLOTS));
+        push_scope();
+
+        /* Bind parameters at [rbp + 16 + 8*k] */
+        int k = 0;
+        while (k < ty->nparams) {
+          char *pn = G_LAST_FN_PNAMES ? G_LAST_FN_PNAMES[k] : 0;
+          if (pn && pn[0]) add_local(pn, ty->params[k], 16 + (long)k * 8, 0, -1);
+          k++;
+        }
+
+        parse_compound(0);
+        pop_scope();
+        resolve_and_clear_labels();
+
+        /* Implicit epilogue */
+        e3(0x48, 0x89, 0xEC);
+        e1(0x5D);
+        e1(0xC3);
+
+        long fsz = G_MAX_FRAME;
+        long rem = fsz % 16;
+        if (rem != 0) fsz = fsz + (16 - rem);
+        patch_u32(&G_TEXT, frame_patch, (unsigned long)fsz);
+
+        free(nm);
+        break;
+      }
+
+      /* Global variable or function prototype */
+      if (nm) {
+        int tu = (sc == SC_STATIC) ? G_CUR_TU : -1;
+        long gid = -1;
+        long i = G_NGLOBS - 1;
+        while (i >= 0) {
+          if (strcmp(G_GLOBS[i].name, nm) == 0 && (G_GLOBS[i].tu_id == tu || (tu == -1 && G_GLOBS[i].tu_id == G_CUR_TU))) {
+            gid = i; break;
+          }
+          i--;
+        }
+        if (gid < 0) gid = add_global(nm, ty, tu, ty->kind == TY_FUNC);
+        else {
+          /* Preserve static TU linkage if previously declared static, update type if more complete */
+          if (ty->kind == TY_ARRAY && ty->arr_len >= 0) G_GLOBS[gid].ty = ty;
+          else if (ty->kind == TY_FUNC && ty->has_proto) G_GLOBS[gid].ty = ty;
+          else if (!G_GLOBS[gid].is_defined) G_GLOBS[gid].ty = ty;
+        }
+        if (ty->kind != TY_FUNC) {
+          if (eat(61)) {
+            buf_align(&G_DATA, ty_align(ty));
+            long doff = G_DATA.len;
+            long sz = ty_size(ty);
+            if (sz > 0) buf_zero(&G_DATA, sz);
+            parse_global_init_into(doff, ty, 1);
+            G_GLOBS[gid].ty = ty;
+            G_GLOBS[gid].is_bss = 0;
+            G_GLOBS[gid].off = doff;
+            G_GLOBS[gid].is_defined = 2;
+          } else if (sc != SC_EXTERN) {
+            if (G_GLOBS[gid].is_defined == 0) {
+              long sz = ty_size(ty);
+              if (sz < 1) sz = 8;
+              G_GLOBS[gid].is_bss = 1;
+              G_GLOBS[gid].off = alloc_bss(sz, ty_align(ty));
+              G_GLOBS[gid].is_defined = 1;
+            }
+          }
+        }
+        free(nm);
+      }
+      if (!eat(44)) { expect(59); break; }
+      first = 0;
+    }
+  }
+}
+
+/* ---- CLI Driver ---------------------------------------------------------- */
+
+void add_incdir(char *d) {
+  G_INCDIRS = (char **)xgrow(G_INCDIRS, (G_NINCDIRS + 1) * sizeof(char *));
+  G_INCDIRS[G_NINCDIRS++] = xstrdup(d);
+}
+
+void add_cli_define(char *spec) {
+  long i = 0;
+  while (spec[i] && spec[i] != 61) i++;
+  char *nm = xstrndup(spec, i);
+  if (spec[i] == 61) def_obj_macro(nm, spec + i + 1);
+  else def_obj_macro(nm, "1");
+  free(nm);
+}
+
+void init_predefs(void) {
+  def_obj_macro("__STDC__", "1");
+  def_obj_macro("__STDC_VERSION__", "199901L");
+  def_obj_macro("__x86_64__", "1");
+  def_obj_macro("__x86_64", "1");
+  def_obj_macro("__amd64__", "1");
+  def_obj_macro("__LP64__", "1");
+  def_obj_macro("__linux__", "1");
+  def_obj_macro("__unix__", "1");
+  def_obj_macro("__ELF__", "1");
+  def_obj_macro("__SHIMU_STAGE1__", "1");
+}
+
+int main(int argc, char **argv) {
+  char *out_path = "a.out";
+  char **srcs = (char **)xalloc(64 * sizeof(char *));
+  int nsrcs = 0;
+  char **cli_defs = (char **)xalloc(128 * sizeof(char *));
+  int ncli_defs = 0;
+
+  int i = 1;
+  while (i < argc) {
+    char *a = argv[i];
+    if (strcmp(a, "-o") == 0 && i + 1 < argc) {
+      out_path = argv[++i];
+    } else if (strncmp(a, "-o", 2) == 0 && a[2]) {
+      out_path = a + 2;
+    } else if (strcmp(a, "-I") == 0 && i + 1 < argc) {
+      add_incdir(argv[++i]);
+    } else if (strncmp(a, "-I", 2) == 0 && a[2]) {
+      add_incdir(a + 2);
+    } else if (strcmp(a, "-D") == 0 && i + 1 < argc) {
+      if (ncli_defs >= 128) die("too many -D definitions (max 128)");
+      cli_defs[ncli_defs++] = argv[++i];
+    } else if (strncmp(a, "-D", 2) == 0 && a[2]) {
+      if (ncli_defs >= 128) die("too many -D definitions (max 128)");
+      cli_defs[ncli_defs++] = a + 2;
+    } else if (a[0] == 45) {
+      /* Ignore -O*, -W*, -g, -std=*, -nostdinc, -static, etc. */
+    } else {
+      if (nsrcs >= 64) die("too many input source files (max 64)");
+      srcs[nsrcs++] = a;
+    }
+    i++;
+  }
+
+  if (nsrcs == 0) {
+    s1_eputs("usage: stage1 [-I dir] [-D NAME[=VAL]] [-o out] file1.c ...\n");
+    return 1;
+  }
+
+  init_types();
+
+  /* Compile each translation unit in isolation (macros & TU-static scopes reset per TU) */
+  int si = 0;
+  while (si < nsrcs) {
+    G_CUR_TU = si;
+    G_NMACS = 0;
+    G_PP_DEPTH = 0;
+    init_predefs();
+    int di = 0;
+    while (di < ncli_defs) { add_cli_define(cli_defs[di]); di++; }
+    tu_reset_scopes();
+
+    Buf pp; pp.d = 0; pp.len = 0; pp.cap = 0;
+    pp_file(srcs[si], &pp);
+    lex_all((char *)pp.d, pp.len);
+    free(pp.d);
+
+    parse_toplevel();
+    si++;
+  }
+
+  long entry_off = G_TEXT.len;
+  emit_runtime_stubs();
+  write_elf64(out_path, entry_off);
+  return 0;
+}
 __SHIMU_STAGE1_C0_EOF__
+}
+emit_stage1_libc() {
+if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat; elif [ -x /usr/bin/cat ]; then /usr/bin/cat; else while IFS= read -r _el || [ -n "$_el" ]; do printf '%s
+' "$_el"; done; fi <<'__SHIMU_STAGE1_LIBC_EOF__'
+/* ============================================================================
+ * base/cc/stage1/s1_libc.c — Freestanding Linux x86_64 Bootstrap C Runtime
+ *
+ * 100% clean-room minimal C89/POSIX libc over raw Linux x86_64 syscalls
+ * (_s1_syscall), providing the exact runtime needed by Stage-1 compiled
+ * bootstrap tools (such as upstream TinyCC) with zero host /usr/include or
+ * glibc/musl installed.
+ * ============================================================================ */
+
+#include <stddef.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <limits.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+#include <time.h>
+#include <sys/time.h>
+#include <sys/stat.h>
+#include <sys/mman.h>
+#include <math.h>
+#include <setjmp.h>
+#include <assert.h>
+#include <glob.h>
+#include <dlfcn.h>
+#include <signal.h>
+
+extern long _s1_syscall(long n, long a1, long a2, long a3, long a4, long a5, long a6);
+
+void longjmp(jmp_buf env, int val) { _s1_longjmp(env, val); }
+
+char **environ = 0;
+static int _s1_errno_val = 0;
+
+int *__s1_errno_loc(void) { return &_s1_errno_val; }
+
+static long _s1_ret(long r) {
+  if (r < 0 && r >= -4095) {
+    _s1_errno_val = (int)(-r);
+    return -1;
+  }
+  return r;
+}
+
+/* ---- Linux x86_64 Raw Syscall Wrappers ----------------------------------- */
+
+ssize_t read(int fd, void *buf, size_t count) {
+  return (ssize_t)_s1_ret(_s1_syscall(0, fd, (long)buf, (long)count, 0, 0, 0));
+}
+
+ssize_t write(int fd, const void *buf, size_t count) {
+  return (ssize_t)_s1_ret(_s1_syscall(1, fd, (long)buf, (long)count, 0, 0, 0));
+}
+
+int open(const char *pathname, int flags, ...) {
+  mode_t mode = 0;
+  if (flags & O_CREAT) {
+    va_list ap;
+    va_start(ap, flags);
+    mode = (mode_t)va_arg(ap, int);
+    va_end(ap);
+  }
+  return (int)_s1_ret(_s1_syscall(2, (long)pathname, flags, (long)mode, 0, 0, 0));
+}
+
+int close(int fd) {
+  return (int)_s1_ret(_s1_syscall(3, fd, 0, 0, 0, 0, 0));
+}
+
+int stat(const char *path, struct stat *st) {
+  return (int)_s1_ret(_s1_syscall(4, (long)path, (long)st, 0, 0, 0, 0));
+}
+
+int fstat(int fd, struct stat *st) {
+  return (int)_s1_ret(_s1_syscall(5, fd, (long)st, 0, 0, 0, 0));
+}
+
+int lstat(const char *path, struct stat *st) {
+  return (int)_s1_ret(_s1_syscall(6, (long)path, (long)st, 0, 0, 0, 0));
+}
+
+off_t lseek(int fd, off_t offset, int whence) {
+  return (off_t)_s1_ret(_s1_syscall(8, fd, offset, whence, 0, 0, 0));
+}
+
+void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset) {
+  long r = _s1_syscall(9, (long)addr, (long)length, prot, flags, fd, offset);
+  if (r < 0 && r >= -4095) { _s1_errno_val = (int)(-r); return MAP_FAILED; }
+  return (void *)r;
+}
+
+int mprotect(void *addr, size_t len, int prot) {
+  return (int)_s1_ret(_s1_syscall(10, (long)addr, (long)len, prot, 0, 0, 0));
+}
+
+int munmap(void *addr, size_t length) {
+  return (int)_s1_ret(_s1_syscall(11, (long)addr, (long)length, 0, 0, 0, 0));
+}
+
+int access(const char *pathname, int mode) {
+  return (int)_s1_ret(_s1_syscall(21, (long)pathname, mode, 0, 0, 0, 0));
+}
+
+pid_t getpid(void) { return (pid_t)_s1_syscall(39, 0, 0, 0, 0, 0, 0); }
+
+pid_t fork(void) { return (pid_t)_s1_ret(_s1_syscall(57, 0, 0, 0, 0, 0, 0)); }
+
+int execve(const char *path, char *const argv[], char *const envp[]) {
+  return (int)_s1_ret(_s1_syscall(59, (long)path, (long)argv, (long)envp, 0, 0, 0));
+}
+
+void _exit(int status) {
+  _s1_syscall(231, status, 0, 0, 0, 0, 0);
+  _s1_syscall(60, status, 0, 0, 0, 0, 0);
+}
+
+char *getcwd(char *buf, size_t size) {
+  if (!buf) {
+    if (size == 0) size = 4096;
+    buf = (char *)malloc(size);
+    if (!buf) return NULL;
+  }
+  long r = _s1_syscall(79, (long)buf, (long)size, 0, 0, 0, 0);
+  if (r < 0 && r >= -4095) { _s1_errno_val = (int)(-r); return NULL; }
+  return buf;
+}
+
+int chdir(const char *path) {
+  return (int)_s1_ret(_s1_syscall(80, (long)path, 0, 0, 0, 0, 0));
+}
+
+int rename(const char *oldp, const char *newp) {
+  return (int)_s1_ret(_s1_syscall(82, (long)oldp, (long)newp, 0, 0, 0, 0));
+}
+
+int mkdir(const char *path, mode_t mode) {
+  return (int)_s1_ret(_s1_syscall(83, (long)path, (long)mode, 0, 0, 0, 0));
+}
+
+int unlink(const char *pathname) {
+  return (int)_s1_ret(_s1_syscall(87, (long)pathname, 0, 0, 0, 0, 0));
+}
+
+int remove(const char *path) {
+  int r = unlink(path);
+  if (r < 0 && _s1_errno_val == EISDIR) {
+    r = (int)_s1_ret(_s1_syscall(84, (long)path, 0, 0, 0, 0, 0));
+  }
+  return r;
+}
+
+int chmod(const char *path, mode_t mode) {
+  return (int)_s1_ret(_s1_syscall(90, (long)path, (long)mode, 0, 0, 0, 0));
+}
+
+int gettimeofday(struct timeval *tv, struct timezone *tz) {
+  return (int)_s1_ret(_s1_syscall(96, (long)tv, (long)tz, 0, 0, 0, 0));
+}
+
+int isatty(int fd) {
+  char ws[16];
+  long r = _s1_syscall(16, fd, 0x5413, (long)ws, 0, 0, 0);
+  return (r >= 0) ? 1 : 0;
+}
+
+long sysconf(int name) {
+  if (name == _SC_PAGESIZE) return 4096;
+  return -1;
+}
+
+/* ---- Memory & String Functions ------------------------------------------- */
+
+void *memcpy(void *dst, const void *src, size_t n) {
+  unsigned char *d = (unsigned char *)dst;
+  const unsigned char *s = (const unsigned char *)src;
+  size_t i = 0;
+  while (i < n) { d[i] = s[i]; i++; }
+  return dst;
+}
+
+void *memmove(void *dst, const void *src, size_t n) {
+  unsigned char *d = (unsigned char *)dst;
+  const unsigned char *s = (const unsigned char *)src;
+  if (d < s) {
+    size_t i = 0;
+    while (i < n) { d[i] = s[i]; i++; }
+  } else if (d > s) {
+    size_t i = n;
+    while (i > 0) { i--; d[i] = s[i]; }
+  }
+  return dst;
+}
+
+void *memset(void *s, int c, size_t n) {
+  unsigned char *p = (unsigned char *)s;
+  unsigned char v = (unsigned char)c;
+  size_t i = 0;
+  while (i < n) { p[i] = v; i++; }
+  return s;
+}
+
+int memcmp(const void *a, const void *b, size_t n) {
+  const unsigned char *p = (const unsigned char *)a;
+  const unsigned char *q = (const unsigned char *)b;
+  size_t i = 0;
+  while (i < n) {
+    if (p[i] != q[i]) return (int)p[i] - (int)q[i];
+    i++;
+  }
+  return 0;
+}
+
+void *memchr(const void *s, int c, size_t n) {
+  const unsigned char *p = (const unsigned char *)s;
+  unsigned char v = (unsigned char)c;
+  size_t i = 0;
+  while (i < n) {
+    if (p[i] == v) return (void *)(p + i);
+    i++;
+  }
+  return NULL;
+}
+
+size_t strlen(const char *s) {
+  size_t n = 0;
+  while (s[n]) n++;
+  return n;
+}
+
+size_t strnlen(const char *s, size_t maxlen) {
+  size_t n = 0;
+  while (n < maxlen && s[n]) n++;
+  return n;
+}
+
+int strcmp(const char *a, const char *b) {
+  while (*a && *a == *b) { a++; b++; }
+  return (int)(unsigned char)*a - (int)(unsigned char)*b;
+}
+
+int strncmp(const char *a, const char *b, size_t n) {
+  while (n > 0 && *a && *a == *b) { a++; b++; n--; }
+  if (n == 0) return 0;
+  return (int)(unsigned char)*a - (int)(unsigned char)*b;
+}
+
+int tolower(int c) { return (c >= 'A' && c <= 'Z') ? (c + 32) : c; }
+int toupper(int c) { return (c >= 'a' && c <= 'z') ? (c - 32) : c; }
+int isalpha(int c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
+int isdigit(int c) { return (c >= '0' && c <= '9'); }
+int isalnum(int c) { return isalpha(c) || isdigit(c); }
+int isxdigit(int c) { return isdigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+int isspace(int c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'; }
+int isupper(int c) { return (c >= 'A' && c <= 'Z'); }
+int islower(int c) { return (c >= 'a' && c <= 'z'); }
+int isprint(int c) { return (c >= 32 && c <= 126); }
+
+int strcasecmp(const char *a, const char *b) {
+  while (*a && tolower((unsigned char)*a) == tolower((unsigned char)*b)) { a++; b++; }
+  return tolower((unsigned char)*a) - tolower((unsigned char)*b);
+}
+
+int strncasecmp(const char *a, const char *b, size_t n) {
+  while (n > 0 && *a && tolower((unsigned char)*a) == tolower((unsigned char)*b)) { a++; b++; n--; }
+  if (n == 0) return 0;
+  return tolower((unsigned char)*a) - tolower((unsigned char)*b);
+}
+
+char *strcpy(char *dst, const char *src) {
+  char *r = dst;
+  while ((*dst++ = *src++) != 0) {}
+  return r;
+}
+
+char *strncpy(char *dst, const char *src, size_t n) {
+  size_t i = 0;
+  while (i < n && src[i]) { dst[i] = src[i]; i++; }
+  while (i < n) { dst[i] = 0; i++; }
+  return dst;
+}
+
+char *strcat(char *dst, const char *src) {
+  char *p = dst + strlen(dst);
+  strcpy(p, src);
+  return dst;
+}
+
+char *strncat(char *dst, const char *src, size_t n) {
+  char *p = dst + strlen(dst);
+  size_t i = 0;
+  while (i < n && src[i]) { p[i] = src[i]; i++; }
+  p[i] = 0;
+  return dst;
+}
+
+char *strchr(const char *s, int c) {
+  char ch = (char)c;
+  while (*s) {
+    if (*s == ch) return (char *)s;
+    s++;
+  }
+  return ch == 0 ? (char *)s : NULL;
+}
+
+char *strrchr(const char *s, int c) {
+  char ch = (char)c;
+  const char *last = NULL;
+  while (*s) {
+    if (*s == ch) last = s;
+    s++;
+  }
+  return ch == 0 ? (char *)s : (char *)last;
+}
+
+char *strpbrk(const char *s, const char *accept) {
+  while (*s) {
+    if (strchr(accept, (unsigned char)*s)) return (char *)s;
+    s++;
+  }
+  return NULL;
+}
+
+char *strstr(const char *h, const char *n) {
+  size_t nl = strlen(n);
+  if (nl == 0) return (char *)h;
+  while (*h) {
+    if (*h == *n && strncmp(h, n, nl) == 0) return (char *)h;
+    h++;
+  }
+  return NULL;
+}
+
+char *strdup(const char *s) {
+  size_t n = strlen(s) + 1;
+  char *p = (char *)malloc(n);
+  if (p) memcpy(p, s, n);
+  return p;
+}
+
+char *strerror(int errnum) {
+  if (errnum == 0) return "Success";
+  if (errnum == ENOENT) return "No such file or directory";
+  if (errnum == EACCES) return "Permission denied";
+  if (errnum == ENOMEM) return "Out of memory";
+  if (errnum == EEXIST) return "File exists";
+  if (errnum == EISDIR) return "Is a directory";
+  if (errnum == EINVAL) return "Invalid argument";
+  if (errnum == ERANGE) return "Numerical result out of range";
+  return "I/O error";
+}
+
+/* ---- Allocator (mmap slabs + direct large blocks) ------------------------ */
+
+static unsigned char *_s1_slab = NULL;
+static size_t _s1_slab_off = 0;
+static size_t _s1_slab_cap = 0;
+
+void *malloc(size_t size) {
+  if (size == 0) size = 1;
+  size_t aligned = (size + 15UL) & ~15UL;
+  size_t total = aligned + 16UL;
+  if (total >= 262144UL) {
+    size_t map_sz = (total + 4095UL) & ~4095UL;
+    void *m = mmap(NULL, map_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (m == MAP_FAILED) return NULL;
+    ((size_t *)m)[0] = size;
+    ((size_t *)m)[1] = map_sz;
+    return (unsigned char *)m + 16;
+  }
+  if (!_s1_slab || _s1_slab_off + total > _s1_slab_cap) {
+    size_t chunk = 4194304UL;
+    void *m = mmap(NULL, chunk, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (m == MAP_FAILED) return NULL;
+    _s1_slab = (unsigned char *)m;
+    _s1_slab_off = 0;
+    _s1_slab_cap = chunk;
+  }
+  unsigned char *p = _s1_slab + _s1_slab_off;
+  _s1_slab_off += total;
+  ((size_t *)p)[0] = size;
+  ((size_t *)p)[1] = 0;
+  return p + 16;
+}
+
+void *calloc(size_t nmemb, size_t size) {
+  size_t n = nmemb * size;
+  void *p = malloc(n);
+  if (p) memset(p, 0, n);
+  return p;
+}
+
+void free(void *ptr) {
+  if (!ptr) return;
+  size_t *hdr = (size_t *)((unsigned char *)ptr - 16);
+  if (hdr[1] != 0) munmap(hdr, hdr[1]);
+}
+
+void *realloc(void *ptr, size_t size) {
+  if (!ptr) return malloc(size);
+  if (size == 0) { free(ptr); return NULL; }
+  size_t *hdr = (size_t *)((unsigned char *)ptr - 16);
+  size_t old = hdr[0];
+  if (size <= old) return ptr;
+  void *q = malloc(size);
+  if (!q) return NULL;
+  memcpy(q, ptr, old);
+  free(ptr);
+  return q;
+}
+
+/* ---- Buffered FILE* I/O -------------------------------------------------- */
+
+static FILE _s1_stdin_obj  = { 0, 1, 0, 0, 0, 0, {0}, 0, 0 };
+static FILE _s1_stdout_obj = { 1, 2, 0, 0, 0, 0, {0}, 0, 0 };
+static FILE _s1_stderr_obj = { 2, 2, 0, 0, 0, 0, {0}, 0, 0 };
+FILE *stdin  = &_s1_stdin_obj;
+FILE *stdout = &_s1_stdout_obj;
+FILE *stderr = &_s1_stderr_obj;
+
+int fflush(FILE *f) {
+  if (!f) { fflush(stdout); fflush(stderr); return 0; }
+  if ((f->flags & 4) && f->pos > 0) {
+    int off = 0;
+    while (off < f->pos) {
+      ssize_t w = write(f->fd, f->buf + off, (size_t)(f->pos - off));
+      if (w <= 0) { f->err = 1; f->pos = 0; f->flags &= ~4; return EOF; }
+      off += (int)w;
+    }
+    f->pos = 0;
+  }
+  f->flags &= ~4;
+  return 0;
+}
+
+void exit(int status) {
+  fflush(stdout);
+  fflush(stderr);
+  _exit(status);
+}
+
+void abort(void) { _exit(134); }
+
+static int _s1_mode_flags(const char *mode, int *fflags) {
+  int of = O_RDONLY;
+  *fflags = 1;
+  if (!mode) return of;
+  if (mode[0] == 'r') {
+    of = strchr(mode, '+') ? O_RDWR : O_RDONLY;
+    *fflags = strchr(mode, '+') ? 3 : 1;
+  } else if (mode[0] == 'w') {
+    of = (strchr(mode, '+') ? O_RDWR : O_WRONLY) | O_CREAT | O_TRUNC;
+    *fflags = strchr(mode, '+') ? 3 : 2;
+  } else if (mode[0] == 'a') {
+    of = (strchr(mode, '+') ? O_RDWR : O_WRONLY) | O_CREAT | O_APPEND;
+    *fflags = strchr(mode, '+') ? 3 : 2;
+  }
+  return of;
+}
+
+FILE *fdopen(int fd, const char *mode) {
+  if (fd < 0) return NULL;
+  int ff = 1;
+  _s1_mode_flags(mode, &ff);
+  FILE *f = (FILE *)calloc(1, sizeof(FILE));
+  if (!f) return NULL;
+  f->fd = fd;
+  f->flags = ff;
+  return f;
+}
+
+FILE *fopen(const char *path, const char *mode) {
+  int ff = 1;
+  int of = _s1_mode_flags(mode, &ff);
+  int fd = open(path, of, 0666);
+  if (fd < 0) return NULL;
+  FILE *f = (FILE *)calloc(1, sizeof(FILE));
+  if (!f) { close(fd); return NULL; }
+  f->fd = fd;
+  f->flags = ff;
+  return f;
+}
+
+FILE *freopen(const char *path, const char *mode, FILE *f) {
+  if (!f) return NULL;
+  fflush(f);
+  if (f->fd > 2) close(f->fd);
+  int ff = 1;
+  int of = _s1_mode_flags(mode, &ff);
+  int fd = open(path, of, 0666);
+  if (fd < 0) return NULL;
+  f->fd = fd;
+  f->flags = ff;
+  f->eof = 0; f->err = 0; f->has_unget = 0; f->pos = 0; f->len = 0;
+  return f;
+}
+
+int fclose(FILE *f) {
+  if (!f) return EOF;
+  fflush(f);
+  int r = close(f->fd);
+  if (f != stdin && f != stdout && f != stderr) free(f);
+  return r == 0 ? 0 : EOF;
+}
+
+int fileno(FILE *f) { return f ? f->fd : -1; }
+int feof(FILE *f) { return f ? f->eof : 1; }
+int ferror(FILE *f) { return f ? f->err : 1; }
+void clearerr(FILE *f) { if (f) { f->eof = 0; f->err = 0; } }
+
+int fgetc(FILE *f) {
+  if (!f) return EOF;
+  if (f->flags & 4) fflush(f);
+  if (f->has_unget) { f->has_unget = 0; return f->unget_ch; }
+  if (f->pos >= f->len) {
+    ssize_t n = read(f->fd, f->buf, sizeof(f->buf));
+    if (n <= 0) { if (n == 0) f->eof = 1; else f->err = 1; return EOF; }
+    f->pos = 0;
+    f->len = (int)n;
+  }
+  return (int)f->buf[f->pos++];
+}
+
+int getc(FILE *f) { return fgetc(f); }
+int getchar(void) { return fgetc(stdin); }
+
+int ungetc(int c, FILE *f) {
+  if (!f || c == EOF) return EOF;
+  f->has_unget = 1;
+  f->unget_ch = (unsigned char)c;
+  f->eof = 0;
+  return f->unget_ch;
+}
+
+int fputc(int c, FILE *f) {
+  if (!f) return EOF;
+  unsigned char b = (unsigned char)c;
+  if (f == stderr) {
+    return write(f->fd, &b, 1) == 1 ? (int)b : EOF;
+  }
+  if (!(f->flags & 4) && (f->len > 0 || f->has_unget)) {
+    long back = (long)(f->len - f->pos) + (f->has_unget ? 1 : 0);
+    if (back > 0) lseek(f->fd, -back, SEEK_CUR);
+    f->pos = 0; f->len = 0; f->has_unget = 0;
+  }
+  if (f->pos >= (int)sizeof(f->buf)) {
+    if (fflush(f) == EOF) return EOF;
+  }
+  f->flags |= 4;
+  f->buf[f->pos++] = b;
+  if (f == stdout && b == '\n') fflush(f);
+  return (int)b;
+}
+
+int putc(int c, FILE *f) { return fputc(c, f); }
+int putchar(int c) { return fputc(c, stdout); }
+
+int fputs(const char *s, FILE *f) {
+  size_t n = strlen(s);
+  return fwrite(s, 1, n, f) == n ? 0 : EOF;
+}
+
+int puts(const char *s) {
+  if (fputs(s, stdout) == EOF) return EOF;
+  return fputc('\n', stdout) == EOF ? EOF : 0;
+}
+
+char *fgets(char *s, int size, FILE *f) {
+  if (size <= 0) return NULL;
+  int i = 0;
+  while (i < size - 1) {
+    int c = fgetc(f);
+    if (c == EOF) { if (i == 0) return NULL; break; }
+    s[i++] = (char)c;
+    if (c == '\n') break;
+  }
+  s[i] = 0;
+  return s;
+}
+
+size_t fread(void *ptr, size_t size, size_t nmemb, FILE *f) {
+  size_t tot = size * nmemb;
+  if (tot == 0 || !f) return 0;
+  if (f->flags & 4) fflush(f);
+  unsigned char *out = (unsigned char *)ptr;
+  size_t got = 0;
+  while (got < tot) {
+    if (f->has_unget) {
+      out[got++] = (unsigned char)f->unget_ch;
+      f->has_unget = 0;
+      continue;
+    }
+    if (f->pos < f->len) {
+      size_t avail = (size_t)(f->len - f->pos);
+      size_t take = (tot - got < avail) ? (tot - got) : avail;
+      memcpy(out + got, f->buf + f->pos, take);
+      f->pos += (int)take;
+      got += take;
+    } else if (tot - got >= sizeof(f->buf)) {
+      ssize_t n = read(f->fd, out + got, tot - got);
+      if (n <= 0) { if (n == 0) f->eof = 1; else f->err = 1; break; }
+      got += (size_t)n;
+    } else {
+      ssize_t n = read(f->fd, f->buf, sizeof(f->buf));
+      if (n <= 0) { if (n == 0) f->eof = 1; else f->err = 1; break; }
+      f->pos = 0;
+      f->len = (int)n;
+    }
+  }
+  return size > 0 ? got / size : 0;
+}
+
+size_t fwrite(const void *ptr, size_t size, size_t nmemb, FILE *f) {
+  size_t tot = size * nmemb;
+  if (tot == 0 || !f) return 0;
+  if (!(f->flags & 4) && (f->len > 0 || f->has_unget)) {
+    long back = (long)(f->len - f->pos) + (f->has_unget ? 1 : 0);
+    if (back > 0) lseek(f->fd, -back, SEEK_CUR);
+    f->pos = 0; f->len = 0; f->has_unget = 0;
+  }
+  const unsigned char *in = (const unsigned char *)ptr;
+  if (f == stderr || tot >= sizeof(f->buf)) {
+    if (fflush(f) == EOF) return 0;
+    size_t off = 0;
+    while (off < tot) {
+      ssize_t w = write(f->fd, in + off, tot - off);
+      if (w <= 0) { f->err = 1; break; }
+      off += (size_t)w;
+    }
+    return size > 0 ? off / size : 0;
+  }
+  size_t i = 0;
+  while (i < tot) {
+    if (f->pos >= (int)sizeof(f->buf)) {
+      if (fflush(f) == EOF) break;
+    }
+    f->flags |= 4;
+    f->buf[f->pos++] = in[i++];
+  }
+  if (f == stdout) fflush(f);
+  return size > 0 ? i / size : 0;
+}
+
+int fseek(FILE *f, long offset, int whence) {
+  if (!f) return -1;
+  if (f->flags & 4) fflush(f);
+  else if (whence == SEEK_CUR) {
+    offset -= (long)(f->len - f->pos) + (f->has_unget ? 1 : 0);
+  }
+  f->pos = 0; f->len = 0; f->has_unget = 0; f->eof = 0;
+  return lseek(f->fd, offset, whence) < 0 ? -1 : 0;
+}
+
+long ftell(FILE *f) {
+  if (!f) return -1;
+  if (f->flags & 4) fflush(f);
+  long r = (long)lseek(f->fd, 0, SEEK_CUR);
+  if (r < 0) return -1;
+  if (!(f->flags & 4)) r -= (long)(f->len - f->pos) + (f->has_unget ? 1 : 0);
+  return r;
+}
+
+void rewind(FILE *f) { fseek(f, 0, SEEK_SET); clearerr(f); }
+
+/* ---- Full vsnprintf / printf Family -------------------------------------- */
+
+static void _s1_outc(char *buf, size_t size, size_t *pos, char c) {
+  if (buf && *pos + 1 < size) buf[*pos] = c;
+  (*pos)++;
+}
+
+int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap) {
+  size_t pos = 0;
+  while (*fmt) {
+    if (*fmt != '%') { _s1_outc(buf, size, &pos, *fmt++); continue; }
+    fmt++;
+    int left = 0, plus = 0, sp = 0, alt = 0, zpad = 0;
+    while (*fmt == '-' || *fmt == '+' || *fmt == ' ' || *fmt == '#' || *fmt == '0') {
+      if (*fmt == '-') left = 1;
+      else if (*fmt == '+') plus = 1;
+      else if (*fmt == ' ') sp = 1;
+      else if (*fmt == '#') alt = 1;
+      else if (*fmt == '0') zpad = 1;
+      fmt++;
+    }
+    int width = 0;
+    if (*fmt == '*') { width = va_arg(ap, int); fmt++; if (width < 0) { left = 1; width = -width; } }
+    else { while (*fmt >= '0' && *fmt <= '9') { width = width * 10 + (*fmt - '0'); fmt++; } }
+    int prec = -1;
+    if (*fmt == '.') {
+      fmt++;
+      prec = 0;
+      if (*fmt == '*') { prec = va_arg(ap, int); fmt++; if (prec < 0) prec = -1; }
+      else { while (*fmt >= '0' && *fmt <= '9') { prec = prec * 10 + (*fmt - '0'); fmt++; } }
+    }
+    int lmod = 0;
+    while (*fmt == 'l' || *fmt == 'h' || *fmt == 'z' || *fmt == 'j' || *fmt == 't' || *fmt == 'L') {
+      if (*fmt == 'l' || *fmt == 'z' || *fmt == 'j' || *fmt == 't') lmod++;
+      fmt++;
+    }
+    char spec = *fmt;
+    if (!spec) break;
+    fmt++;
+    if (spec == '%') {
+      _s1_outc(buf, size, &pos, '%');
+    } else if (spec == 'c') {
+      char ch = (char)va_arg(ap, int);
+      int pad = width > 1 ? width - 1 : 0;
+      if (!left) { while (pad-- > 0) _s1_outc(buf, size, &pos, ' '); }
+      _s1_outc(buf, size, &pos, ch);
+      if (left) { while (pad-- > 0) _s1_outc(buf, size, &pos, ' '); }
+    } else if (spec == 's') {
+      const char *s = va_arg(ap, const char *);
+      if (!s) s = "(null)";
+      size_t sl = (prec >= 0) ? strnlen(s, (size_t)prec) : strlen(s);
+      int pad = width > (int)sl ? width - (int)sl : 0;
+      if (!left) { while (pad-- > 0) _s1_outc(buf, size, &pos, ' '); }
+      size_t k = 0;
+      while (k < sl) { _s1_outc(buf, size, &pos, s[k]); k++; }
+      if (left) { while (pad-- > 0) _s1_outc(buf, size, &pos, ' '); }
+    } else if (spec == 'd' || spec == 'i' || spec == 'u' || spec == 'x' || spec == 'X' || spec == 'o' || spec == 'p') {
+      int is_signed = (spec == 'd' || spec == 'i');
+      unsigned long uv = 0;
+      int neg = 0;
+      if (spec == 'p') {
+        uv = (unsigned long)va_arg(ap, void *);
+        alt = 1;
+        spec = 'x';
+      } else if (is_signed) {
+        long sv = (lmod > 0) ? va_arg(ap, long) : (long)va_arg(ap, int);
+        if (sv < 0) { neg = 1; uv = (unsigned long)(-(sv + 1)) + 1UL; }
+        else uv = (unsigned long)sv;
+      } else {
+        uv = (lmod > 0) ? va_arg(ap, unsigned long) : (unsigned long)va_arg(ap, unsigned int);
+      }
+      unsigned long base = (spec == 'o') ? 8UL : ((spec == 'x' || spec == 'X') ? 16UL : 10UL);
+      const char *digs = (spec == 'X') ? "0123456789ABCDEF" : "0123456789abcdef";
+      char tmp[64];
+      int n = 0;
+      if (uv == 0) {
+        if (prec != 0) tmp[n++] = '0';
+      } else {
+        while (uv > 0) { tmp[n++] = digs[uv % base]; uv /= base; }
+      }
+      int zprec = prec > n ? prec - n : 0;
+      const char *pfx = "";
+      if (neg) pfx = "-";
+      else if (is_signed && plus) pfx = "+";
+      else if (is_signed && sp) pfx = " ";
+      else if (alt && spec == 'x' && n > 0 && !(n == 1 && tmp[0] == '0')) pfx = "0x";
+      else if (alt && spec == 'X' && n > 0 && !(n == 1 && tmp[0] == '0')) pfx = "0X";
+      else if (alt && spec == 'o' && zprec == 0 && (n == 0 || tmp[n - 1] != '0')) pfx = "0";
+      int pl = (int)strlen(pfx);
+      int tot = pl + zprec + n;
+      int pad = width > tot ? width - tot : 0;
+      int use_zero = zpad && !left && prec < 0;
+      if (!left && !use_zero) { while (pad-- > 0) _s1_outc(buf, size, &pos, ' '); }
+      int pk = 0; while (pk < pl) { _s1_outc(buf, size, &pos, pfx[pk]); pk++; }
+      if (use_zero) { while (pad-- > 0) _s1_outc(buf, size, &pos, '0'); }
+      while (zprec-- > 0) _s1_outc(buf, size, &pos, '0');
+      int i = n - 1; while (i >= 0) { _s1_outc(buf, size, &pos, tmp[i]); i--; }
+      if (left) { while (pad-- > 0) _s1_outc(buf, size, &pos, ' '); }
+    } else if (spec == 'f' || spec == 'g' || spec == 'e' || spec == 'F' || spec == 'G' || spec == 'E') {
+      double dv = va_arg(ap, double);
+      if (dv != dv) {
+        const char *ns = (spec == 'F' || spec == 'G' || spec == 'E') ? "NAN" : "nan";
+        while (*ns) _s1_outc(buf, size, &pos, *ns++);
+      } else {
+        if (dv < 0.0) { _s1_outc(buf, size, &pos, '-'); dv = -dv; }
+        if (dv > 1e308) {
+          const char *is = (spec == 'F' || spec == 'G' || spec == 'E') ? "INF" : "inf";
+          while (*is) _s1_outc(buf, size, &pos, *is++);
+        } else if (dv >= 9000000000000000000.0) {
+          int exp10 = 0;
+          while (dv >= 10.0 && exp10 < 400) { dv *= 0.1; exp10++; }
+          int lead = (int)dv;
+          if (lead < 0) lead = 0; if (lead > 9) lead = 9;
+          _s1_outc(buf, size, &pos, (char)('0' + lead));
+          double frac = dv - (double)lead;
+          int dp = prec >= 0 ? prec : 6;
+          if (dp > 0) {
+            _s1_outc(buf, size, &pos, '.');
+            int k = 0;
+            while (k < dp) {
+              frac *= 10.0;
+              int d = (int)frac;
+              if (d < 0) d = 0; if (d > 9) d = 9;
+              _s1_outc(buf, size, &pos, (char)('0' + d));
+              frac -= (double)d;
+              k++;
+            }
+          }
+          _s1_outc(buf, size, &pos, (spec == 'E' || spec == 'G') ? 'E' : 'e');
+          _s1_outc(buf, size, &pos, '+');
+          char eb[16]; int en = 0;
+          while (exp10 > 0) { eb[en++] = (char)('0' + (exp10 % 10)); exp10 /= 10; }
+          if (en < 2) eb[en++] = '0';
+          while (en > 0) _s1_outc(buf, size, &pos, eb[--en]);
+        } else {
+          long ip = (long)dv;
+          double frac = dv - (double)ip;
+          char tmp[32]; int n = 0;
+          if (ip == 0) tmp[n++] = '0';
+          else { unsigned long u = (unsigned long)ip; while (u > 0) { tmp[n++] = (char)('0' + (u % 10)); u /= 10; } }
+          while (n > 0) _s1_outc(buf, size, &pos, tmp[--n]);
+          int dp = prec >= 0 ? prec : 6;
+          if (dp > 0) {
+            _s1_outc(buf, size, &pos, '.');
+            int k = 0;
+            while (k < dp) {
+              frac *= 10.0;
+              int d = (int)frac;
+              if (d < 0) d = 0; if (d > 9) d = 9;
+              _s1_outc(buf, size, &pos, (char)('0' + d));
+              frac -= (double)d;
+              k++;
+            }
+          }
+        }
+      }
+    } else {
+      _s1_outc(buf, size, &pos, '%');
+      _s1_outc(buf, size, &pos, spec);
+    }
+  }
+  if (buf && size > 0) {
+    buf[pos < size ? pos : size - 1] = 0;
+  }
+  return (int)pos;
+}
+
+int snprintf(char *buf, size_t size, const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  int r = vsnprintf(buf, size, fmt, ap);
+  va_end(ap);
+  return r;
+}
+
+int sprintf(char *buf, const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  int r = vsnprintf(buf, 1073741824UL, fmt, ap);
+  va_end(ap);
+  return r;
+}
+
+int vfprintf(FILE *f, const char *fmt, va_list ap) {
+  char sbuf[1024];
+  va_list ap2;
+  va_copy(ap2, ap);
+  int n = vsnprintf(sbuf, sizeof(sbuf), fmt, ap);
+  if (n < 0) return n;
+  if ((size_t)n < sizeof(sbuf)) {
+    fwrite(sbuf, 1, (size_t)n, f);
+  } else {
+    char *dbuf = (char *)malloc((size_t)n + 1);
+    if (!dbuf) return -1;
+    vsnprintf(dbuf, (size_t)n + 1, fmt, ap2);
+    fwrite(dbuf, 1, (size_t)n, f);
+    free(dbuf);
+  }
+  return n;
+}
+
+int fprintf(FILE *f, const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  int r = vfprintf(f, fmt, ap);
+  va_end(ap);
+  return r;
+}
+
+int vprintf(const char *fmt, va_list ap) { return vfprintf(stdout, fmt, ap); }
+
+int printf(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  int r = vfprintf(stdout, fmt, ap);
+  va_end(ap);
+  return r;
+}
+
+void perror(const char *s) {
+  if (s && *s) fprintf(stderr, "%s: %s\n", s, strerror(_s1_errno_val));
+  else fprintf(stderr, "%s\n", strerror(_s1_errno_val));
+}
+
+/* ---- Numeric Parsing, Math & Sorting ------------------------------------- */
+
+static int _s1_digval(int c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'z') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'Z') return c - 'A' + 10;
+  return 99;
+}
+
+static unsigned long long _s1_parse_uint(const char *s, const char **end_out, int base, int *ovf_out) {
+  if (base == 0) {
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X') && _s1_digval((unsigned char)s[2]) < 16) {
+      base = 16; s += 2;
+    } else if (s[0] == '0') {
+      base = 8;
+    } else {
+      base = 10;
+    }
+  } else if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') && _s1_digval((unsigned char)s[2]) < 16) {
+    s += 2;
+  }
+  const char *start = s;
+  unsigned long long v = 0;
+  int ovf = 0;
+  unsigned long long b = (unsigned long long)base;
+  while (*s) {
+    int d = _s1_digval((unsigned char)*s);
+    if (d >= base) break;
+    if (v > (ULLONG_MAX - (unsigned long long)d) / b) ovf = 1;
+    else v = v * b + (unsigned long long)d;
+    s++;
+  }
+  *end_out = (s == start) ? NULL : s;
+  *ovf_out = ovf;
+  return v;
+}
+
+unsigned long long strtoull(const char *nptr, char **endptr, int base) {
+  const char *s = nptr;
+  while (isspace((unsigned char)*s)) s++;
+  int neg = 0;
+  if (*s == '-') { neg = 1; s++; }
+  else if (*s == '+') s++;
+  const char *ep = NULL;
+  int ovf = 0;
+  unsigned long long v = _s1_parse_uint(s, &ep, base, &ovf);
+  if (endptr) *endptr = (char *)(ep ? ep : nptr);
+  if (ovf) { _s1_errno_val = ERANGE; return ULLONG_MAX; }
+  return neg ? (0ULL - v) : v;
+}
+
+unsigned long strtoul(const char *nptr, char **endptr, int base) {
+  return (unsigned long)strtoull(nptr, endptr, base);
+}
+
+long long strtoll(const char *nptr, char **endptr, int base) {
+  const char *s = nptr;
+  while (isspace((unsigned char)*s)) s++;
+  int neg = 0;
+  if (*s == '-') { neg = 1; s++; }
+  else if (*s == '+') s++;
+  const char *ep = NULL;
+  int ovf = 0;
+  unsigned long long v = _s1_parse_uint(s, &ep, base, &ovf);
+  if (endptr) *endptr = (char *)(ep ? ep : nptr);
+  if (neg) {
+    if (ovf || v > (unsigned long long)LLONG_MAX + 1ULL) { _s1_errno_val = ERANGE; return LLONG_MIN; }
+    return (long long)(0ULL - v);
+  }
+  if (ovf || v > (unsigned long long)LLONG_MAX) { _s1_errno_val = ERANGE; return LLONG_MAX; }
+  return (long long)v;
+}
+
+long strtol(const char *nptr, char **endptr, int base) {
+  return (long)strtoll(nptr, endptr, base);
+}
+
+int atoi(const char *s) { return (int)strtol(s, NULL, 10); }
+long atol(const char *s) { return strtol(s, NULL, 10); }
+int abs(int x) { return x < 0 ? -x : x; }
+long labs(long x) { return x < 0 ? -x : x; }
+
+double ldexp(double x, int exp) {
+  if (x == 0.0 || x != x || x > 1e308 || x < -1e308) return x;
+  if (exp > 2048) return (x < 0.0 ? -1e308 : 1e308) * 1e308;
+  if (exp < -2048) return 0.0;
+  while (exp > 0) { x *= 2.0; exp--; }
+  while (exp < 0) { x *= 0.5; exp++; }
+  return x;
+}
+
+long double ldexpl(long double x, int exp) { return (long double)ldexp((double)x, exp); }
+double fabs(double x) { return x < 0.0 ? -x : x; }
+double floor(double x) { long i = (long)x; return (x < (double)i) ? (double)(i - 1) : (double)i; }
+double ceil(double x) { long i = (long)x; return (x > (double)i) ? (double)(i + 1) : (double)i; }
+int isnan(double x) { return x != x; }
+int isinf(double x) { return x > 1e308 || x < -1e308; }
+
+double sqrt(double x) {
+  if (x <= 0.0) return 0.0;
+  double g = x;
+  int i = 0;
+  while (i < 40) { g = 0.5 * (g + x / g); i++; }
+  return g;
+}
+
+double strtod(const char *nptr, char **endptr) {
+  const char *s = nptr;
+  while (isspace((unsigned char)*s)) s++;
+  int neg = 0;
+  if (*s == '-') { neg = 1; s++; }
+  else if (*s == '+') s++;
+  const char *start = s;
+  double v = 0.0;
+  if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+    s += 2;
+    int any = 0;
+    while (isxdigit((unsigned char)*s)) { v = v * 16.0 + (double)_s1_digval((unsigned char)*s); s++; any = 1; }
+    if (*s == '.') {
+      s++;
+      double sc = 1.0 / 16.0;
+      while (isxdigit((unsigned char)*s)) { v += (double)_s1_digval((unsigned char)*s) * sc; sc /= 16.0; s++; any = 1; }
+    }
+    if (any && (*s == 'p' || *s == 'P')) {
+      s++;
+      int en = 0, ev = 0;
+      if (*s == '-') { en = 1; s++; } else if (*s == '+') s++;
+      while (isdigit((unsigned char)*s)) {
+        if (ev < 10000) ev = ev * 10 + (*s - '0');
+        s++;
+      }
+      v = ldexp(v, en ? -ev : ev);
+    }
+    if (endptr) *endptr = (char *)(any ? s : nptr);
+    return neg ? -v : v;
+  }
+  int any = 0;
+  while (isdigit((unsigned char)*s)) { v = v * 10.0 + (double)(*s - '0'); s++; any = 1; }
+  if (*s == '.') {
+    s++;
+    double sc = 0.1;
+    while (isdigit((unsigned char)*s)) { v += (double)(*s - '0') * sc; sc *= 0.1; s++; any = 1; }
+  }
+  if (any && (*s == 'e' || *s == 'E')) {
+    s++;
+    int en = 0, ev = 0;
+    if (*s == '-') { en = 1; s++; } else if (*s == '+') s++;
+    while (isdigit((unsigned char)*s)) {
+      if (ev < 1000) ev = ev * 10 + (*s - '0');
+      s++;
+    }
+    if (v != 0.0) {
+      if (ev > 400) { v = en ? 0.0 : (1e308 * 1e308); }
+      else { while (ev > 0) { v = en ? (v * 0.1) : (v * 10.0); ev--; } }
+    }
+  }
+  if (endptr) *endptr = (char *)(any ? s : nptr);
+  return neg ? -v : v;
+}
+
+float strtof(const char *nptr, char **endptr) { return (float)strtod(nptr, endptr); }
+long double strtold(const char *nptr, char **endptr) { return (long double)strtod(nptr, endptr); }
+
+static void _s1_swap(unsigned char *a, unsigned char *b, size_t sz) {
+  size_t i = 0;
+  while (i < sz) { unsigned char t = a[i]; a[i] = b[i]; b[i] = t; i++; }
+}
+
+void qsort(void *base, size_t nmemb, size_t size, int (*compar)(const void *, const void *)) {
+  if (nmemb < 2 || size == 0) return;
+  unsigned char *arr = (unsigned char *)base;
+  /* Heapsort: O(N log N) worst-case, O(1) stack space, zero recursion risk */
+  size_t start = nmemb / 2;
+  while (start > 0) {
+    start--;
+    size_t root = start;
+    while (root * 2 + 1 < nmemb) {
+      size_t ch = root * 2 + 1;
+      if (ch + 1 < nmemb && compar(arr + ch * size, arr + (ch + 1) * size) < 0) ch++;
+      if (compar(arr + root * size, arr + ch * size) < 0) {
+        _s1_swap(arr + root * size, arr + ch * size, size);
+        root = ch;
+      } else break;
+    }
+  }
+  size_t end = nmemb - 1;
+  while (end > 0) {
+    _s1_swap(arr, arr + end * size, size);
+    size_t root = 0;
+    while (root * 2 + 1 < end) {
+      size_t ch = root * 2 + 1;
+      if (ch + 1 < end && compar(arr + ch * size, arr + (ch + 1) * size) < 0) ch++;
+      if (compar(arr + root * size, arr + ch * size) < 0) {
+        _s1_swap(arr + root * size, arr + ch * size, size);
+        root = ch;
+      } else break;
+    }
+    end--;
+  }
+}
+
+/* ---- Environment, Paths, Time, Exec, Misc -------------------------------- */
+
+char *getenv(const char *name) {
+  if (!environ || !name) return NULL;
+  size_t nlen = strlen(name);
+  char **e = environ;
+  while (*e) {
+    if (strncmp(*e, name, nlen) == 0 && (*e)[nlen] == '=') return *e + nlen + 1;
+    e++;
+  }
+  return NULL;
+}
+
+char *realpath(const char *path, char *resolved) {
+  if (!path || !*path) { _s1_errno_val = ENOENT; return NULL; }
+  struct stat st;
+  if (stat(path, &st) != 0) return NULL;
+  char *out = resolved ? resolved : (char *)malloc(PATH_MAX);
+  if (!out) return NULL;
+  char tmp[PATH_MAX];
+  if (path[0] == '/') {
+    strncpy(tmp, path, PATH_MAX - 1); tmp[PATH_MAX - 1] = 0;
+  } else {
+    if (!getcwd(tmp, PATH_MAX - 2)) { if (!resolved) free(out); return NULL; }
+    size_t l = strlen(tmp);
+    if (l + 1 + strlen(path) >= PATH_MAX) { if (!resolved) free(out); return NULL; }
+    tmp[l] = '/'; strcpy(tmp + l + 1, path);
+  }
+  /* Normalize . and .. */
+  char *segs[256];
+  int nseg = 0;
+  char *p = tmp;
+  while (*p) {
+    while (*p == '/') p++;
+    if (!*p) break;
+    char *s = p;
+    while (*p && *p != '/') p++;
+    if (*p) *p++ = 0;
+    if (strcmp(s, ".") == 0) continue;
+    if (strcmp(s, "..") == 0) { if (nseg > 0) nseg--; continue; }
+    if (nseg < 256) segs[nseg++] = s;
+  }
+  char *w = out;
+  if (nseg == 0) { *w++ = '/'; *w = 0; }
+  else {
+    int i = 0;
+    while (i < nseg) {
+      *w++ = '/';
+      size_t sl = strlen(segs[i]);
+      memcpy(w, segs[i], sl);
+      w += sl;
+      i++;
+    }
+    *w = 0;
+  }
+  return out;
+}
+
+int execvp(const char *file, char *const argv[]) {
+  if (!file || !*file) { _s1_errno_val = ENOENT; return -1; }
+  if (strchr(file, '/')) return execve(file, argv, environ);
+  const char *pe = getenv("PATH");
+  if (!pe) pe = "/usr/bin:/bin";
+  char cand[PATH_MAX];
+  while (*pe) {
+    const char *c = strchr(pe, ':');
+    size_t dl = c ? (size_t)(c - pe) : strlen(pe);
+    if (dl + 1 + strlen(file) < PATH_MAX) {
+      memcpy(cand, pe, dl);
+      cand[dl] = '/';
+      strcpy(cand + dl + 1, file);
+      execve(cand, argv, environ);
+    }
+    if (!c) break;
+    pe = c + 1;
+  }
+  _s1_errno_val = ENOENT;
+  return -1;
+}
+
+int system(const char *cmd) { (void)cmd; return -1; }
+
+time_t time(time_t *tloc) {
+  struct timeval tv;
+  tv.tv_sec = 0; tv.tv_usec = 0;
+  gettimeofday(&tv, NULL);
+  if (tloc) *tloc = tv.tv_sec;
+  return tv.tv_sec;
+}
+
+static struct tm _s1_tm_buf;
+struct tm *gmtime(const time_t *timep) {
+  long t = timep ? *timep : 0;
+  long days = t / 86400L;
+  long rem = t % 86400L;
+  if (rem < 0) { rem += 86400L; days--; }
+  _s1_tm_buf.tm_hour = (int)(rem / 3600L);
+  _s1_tm_buf.tm_min  = (int)((rem % 3600L) / 60L);
+  _s1_tm_buf.tm_sec  = (int)(rem % 60L);
+  _s1_tm_buf.tm_wday = (int)((days + 4L) % 7L);
+  if (_s1_tm_buf.tm_wday < 0) _s1_tm_buf.tm_wday += 7;
+  int yr = 1970;
+  while (1) {
+    int leap = (yr % 4 == 0 && (yr % 100 != 0 || yr % 400 == 0));
+    long yd = leap ? 366L : 365L;
+    if (days >= yd) { days -= yd; yr++; }
+    else if (days < 0) { yr--; leap = (yr % 4 == 0 && (yr % 100 != 0 || yr % 400 == 0)); days += leap ? 366L : 365L; }
+    else break;
+  }
+  _s1_tm_buf.tm_year = yr - 1900;
+  _s1_tm_buf.tm_yday = (int)days;
+  int leap = (yr % 4 == 0 && (yr % 100 != 0 || yr % 400 == 0));
+  static const int md[12] = {31,28,31,30,31,30,31,31,30,31,30,31};
+  int m = 0;
+  while (m < 12) {
+    int dim = md[m] + ((m == 1 && leap) ? 1 : 0);
+    if (days < dim) break;
+    days -= dim;
+    m++;
+  }
+  _s1_tm_buf.tm_mon = m;
+  _s1_tm_buf.tm_mday = (int)days + 1;
+  _s1_tm_buf.tm_isdst = 0;
+  return &_s1_tm_buf;
+}
+
+struct tm *localtime(const time_t *timep) { return gmtime(timep); }
+
+int glob(const char *pattern, int flags, int (*errfunc)(const char *, int), glob_t *pglob) {
+  (void)flags; (void)errfunc;
+  if (!pglob) return GLOB_NOMATCH;
+  pglob->gl_pathc = 0;
+  pglob->gl_pathv = NULL;
+  if (!pattern || !*pattern) return GLOB_NOMATCH;
+  struct stat st;
+  if (stat(pattern, &st) == 0) {
+    pglob->gl_pathv = (char **)calloc(2, sizeof(char *));
+    if (!pglob->gl_pathv) return GLOB_NOMATCH;
+    pglob->gl_pathv[0] = strdup(pattern);
+    pglob->gl_pathc = 1;
+    return 0;
+  }
+  return GLOB_NOMATCH;
+}
+
+void globfree(glob_t *pglob) {
+  if (!pglob || !pglob->gl_pathv) return;
+  size_t i = 0;
+  while (i < pglob->gl_pathc) { free(pglob->gl_pathv[i]); i++; }
+  free(pglob->gl_pathv);
+  pglob->gl_pathv = NULL;
+  pglob->gl_pathc = 0;
+}
+
+void *dlopen(const char *f, int fl) { (void)f; (void)fl; return NULL; }
+void *dlsym(void *h, const char *s) { (void)h; (void)s; return NULL; }
+int dlclose(void *h) { (void)h; return 0; }
+char *dlerror(void) { return "dlopen unsupported in static stage1 bootstrap"; }
+sighandler_t signal(int sig, sighandler_t h) { (void)sig; (void)h; return SIG_DFL; }
+int raise(int sig) { (void)sig; abort(); return 0; }
+
+void __assert_fail(const char *expr, const char *file, int line, const char *func) {
+  (void)func;
+  fprintf(stderr, "%s:%d: assertion failed: %s\n", file ? file : "?", line, expr ? expr : "?");
+  abort();
+}
+__SHIMU_STAGE1_LIBC_EOF__
+}
+emit_stage1_sysroot_archive() {
+if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat; elif [ -x /usr/bin/cat ]; then /usr/bin/cat; else while IFS= read -r _el || [ -n "$_el" ]; do printf '%s
+' "$_el"; done; fi <<'__SHIMU_STAGE1_SYSROOT_EOF__'
+@@@SHIMU_S1_HDR:assert.h
+#ifndef _S1_ASSERT_H
+#define _S1_ASSERT_H
+void __assert_fail(const char *expr, const char *file, int line, const char *func);
+#ifdef NDEBUG
+#define assert(e) ((void)0)
+#else
+#define assert(e) ((e) ? (void)0 : __assert_fail(#e, __FILE__, __LINE__, ""))
+#endif
+#endif
+@@@SHIMU_S1_HDR:ctype.h
+#ifndef _S1_CTYPE_H
+#define _S1_CTYPE_H
+int isalpha(int c);
+int isdigit(int c);
+int isalnum(int c);
+int isxdigit(int c);
+int isspace(int c);
+int isupper(int c);
+int islower(int c);
+int isprint(int c);
+int tolower(int c);
+int toupper(int c);
+#endif
+@@@SHIMU_S1_HDR:dlfcn.h
+#ifndef _S1_DLFCN_H
+#define _S1_DLFCN_H
+#define RTLD_LAZY   1
+#define RTLD_NOW    2
+#define RTLD_GLOBAL 256
+#define RTLD_LOCAL  0
+#define RTLD_DEFAULT ((void *)0)
+void *dlopen(const char *filename, int flags);
+void *dlsym(void *handle, const char *symbol);
+int dlclose(void *handle);
+char *dlerror(void);
+#endif
+@@@SHIMU_S1_HDR:errno.h
+#ifndef _S1_ERRNO_H
+#define _S1_ERRNO_H
+extern int *__s1_errno_loc(void);
+#define errno (*__s1_errno_loc())
+#define EPERM   1
+#define ENOENT  2
+#define ESRCH   3
+#define EINTR   4
+#define EIO     5
+#define EBADF   9
+#define ECHILD 10
+#define EAGAIN 11
+#define ENOMEM 12
+#define EACCES 13
+#define EFAULT 14
+#define EEXIST 17
+#define ENOTDIR 20
+#define EISDIR 21
+#define EINVAL 22
+#define ENOSPC 28
+#define ESPIPE 29
+#define EPIPE  32
+#define EDOM   33
+#define ERANGE 34
+#define ENAMETOOLONG 36
+#define ENOSYS 38
+#endif
+@@@SHIMU_S1_HDR:fcntl.h
+#ifndef _S1_FCNTL_H
+#define _S1_FCNTL_H
+#define O_RDONLY   0
+#define O_WRONLY   1
+#define O_RDWR     2
+#define O_CREAT    0100
+#define O_EXCL     0200
+#define O_TRUNC    01000
+#define O_APPEND   02000
+#define O_NONBLOCK 04000
+#define O_BINARY   0
+int open(const char *pathname, int flags, ...);
+#endif
+@@@SHIMU_S1_HDR:glob.h
+#ifndef _S1_GLOB_H
+#define _S1_GLOB_H
+#include <stddef.h>
+typedef struct {
+  size_t gl_pathc;
+  char **gl_pathv;
+  size_t gl_offs;
+} glob_t;
+#define GLOB_ERR      1
+#define GLOB_MARK     2
+#define GLOB_NOSORT   4
+#define GLOB_NOCHECK  16
+#define GLOB_APPEND   32
+#define GLOB_NOESCAPE 64
+#define GLOB_NOMATCH  3
+int glob(const char *pattern, int flags, int (*errfunc)(const char *, int), glob_t *pglob);
+void globfree(glob_t *pglob);
+#endif
+@@@SHIMU_S1_HDR:inttypes.h
+#ifndef _S1_INTTYPES_H
+#define _S1_INTTYPES_H
+#include <stdint.h>
+#define PRId32 "d"
+#define PRIu32 "u"
+#define PRIx32 "x"
+#define PRIX32 "X"
+#define PRId64 "ld"
+#define PRIi64 "li"
+#define PRIu64 "lu"
+#define PRIx64 "lx"
+#define PRIX64 "lX"
+#define PRIdPTR "ld"
+#define PRIuPTR "lu"
+#define PRIxPTR "lx"
+#endif
+@@@SHIMU_S1_HDR:limits.h
+#ifndef _S1_LIMITS_H
+#define _S1_LIMITS_H
+#define CHAR_BIT   8
+#define SCHAR_MIN  (-128)
+#define SCHAR_MAX  127
+#define UCHAR_MAX  255
+#define CHAR_MIN   SCHAR_MIN
+#define CHAR_MAX   SCHAR_MAX
+#define SHRT_MIN   (-32768)
+#define SHRT_MAX   32767
+#define USHRT_MAX  65535
+#define INT_MIN    (-2147483647 - 1)
+#define INT_MAX    2147483647
+#define UINT_MAX   4294967295U
+#define LONG_MIN   (-9223372036854775807L - 1L)
+#define LONG_MAX   9223372036854775807L
+#define ULONG_MAX  18446744073709551615UL
+#define LLONG_MIN  LONG_MIN
+#define LLONG_MAX  LONG_MAX
+#define ULLONG_MAX ULONG_MAX
+#define PATH_MAX   4096
+#endif
+@@@SHIMU_S1_HDR:math.h
+#ifndef _S1_MATH_H
+#define _S1_MATH_H
+#define HUGE_VAL  (1e308 * 1e308)
+#define INFINITY  (1e308 * 1e308)
+#define NAN       (0.0 / 0.0)
+double ldexp(double x, int exp);
+long double ldexpl(long double x, int exp);
+double fabs(double x);
+double floor(double x);
+double ceil(double x);
+double sqrt(double x);
+int isnan(double x);
+int isinf(double x);
+#endif
+@@@SHIMU_S1_HDR:setjmp.h
+#ifndef _S1_SETJMP_H
+#define _S1_SETJMP_H
+typedef long jmp_buf[8];
+int _s1_setjmp(long *env);
+void _s1_longjmp(long *env, int val);
+#define setjmp(env)      _s1_setjmp(env)
+#define _setjmp(env)     _s1_setjmp(env)
+void longjmp(jmp_buf env, int val);
+#define _longjmp(env, v) _s1_longjmp(env, v)
+#endif
+@@@SHIMU_S1_HDR:signal.h
+#ifndef _S1_SIGNAL_H
+#define _S1_SIGNAL_H
+#define SIGINT  2
+#define SIGILL  4
+#define SIGABRT 6
+#define SIGFPE  8
+#define SIGKILL 9
+#define SIGSEGV 11
+#define SIGPIPE 13
+#define SIGTERM 15
+#define SIG_DFL ((void (*)(int))0)
+#define SIG_IGN ((void (*)(int))1)
+typedef void (*sighandler_t)(int);
+sighandler_t signal(int sig, sighandler_t h);
+int raise(int sig);
+#endif
+@@@SHIMU_S1_HDR:stdarg.h
+#ifndef _S1_STDARG_H
+#define _S1_STDARG_H
+/* Stage-1 passes all arguments in uniform 8-byte stack slots */
+typedef long *va_list;
+#define va_start(ap, last) ((ap) = ((long *)&(last)) + 1)
+#define va_arg(ap, type)   (*(type *)((ap)++))
+#define va_copy(dst, src)  ((dst) = (src))
+#define va_end(ap)         ((void)(ap))
+#endif
+@@@SHIMU_S1_HDR:stdbool.h
+#ifndef _S1_STDBOOL_H
+#define _S1_STDBOOL_H
+#define bool _Bool
+#define true 1
+#define false 0
+#define __bool_true_false_are_defined 1
+#endif
+@@@SHIMU_S1_HDR:stddef.h
+#ifndef _S1_STDDEF_H
+#define _S1_STDDEF_H
+typedef long ptrdiff_t;
+typedef unsigned long size_t;
+typedef int wchar_t;
+#define NULL ((void *)0)
+#define offsetof(t, m) ((size_t)&(((t *)0)->m))
+#endif
+@@@SHIMU_S1_HDR:stdint.h
+#ifndef _S1_STDINT_H
+#define _S1_STDINT_H
+typedef signed char        int8_t;
+typedef unsigned char      uint8_t;
+typedef short              int16_t;
+typedef unsigned short     uint16_t;
+typedef int                int32_t;
+typedef unsigned int       uint32_t;
+typedef long               int64_t;
+typedef unsigned long      uint64_t;
+typedef long               intptr_t;
+typedef unsigned long      uintptr_t;
+typedef long               intmax_t;
+typedef unsigned long      uintmax_t;
+#define INT8_MIN   (-128)
+#define INT8_MAX   127
+#define UINT8_MAX  255U
+#define INT16_MIN  (-32768)
+#define INT16_MAX  32767
+#define UINT16_MAX 65535U
+#define INT32_MIN  (-2147483647 - 1)
+#define INT32_MAX  2147483647
+#define UINT32_MAX 4294967295U
+#define INT64_MIN  (-9223372036854775807L - 1L)
+#define INT64_MAX  9223372036854775807L
+#define UINT64_MAX 18446744073709551615UL
+#define SIZE_MAX   UINT64_MAX
+#define INTPTR_MIN INT64_MIN
+#define INTPTR_MAX INT64_MAX
+#define UINTPTR_MAX UINT64_MAX
+#define INT64_C(x)  x##L
+#define UINT64_C(x) x##UL
+#endif
+@@@SHIMU_S1_HDR:stdio.h
+#ifndef _S1_STDIO_H
+#define _S1_STDIO_H
+#include <stddef.h>
+#include <stdarg.h>
+
+#define EOF (-1)
+#define SEEK_SET 0
+#define SEEK_CUR 1
+#define SEEK_END 2
+#define BUFSIZ 4096
+#define FILENAME_MAX 4096
+
+typedef struct _s1_file {
+  int fd;
+  int flags;
+  int eof;
+  int err;
+  int has_unget;
+  int unget_ch;
+  unsigned char buf[4096];
+  int pos;
+  int len;
+} FILE;
+
+extern FILE *stdin;
+extern FILE *stdout;
+extern FILE *stderr;
+
+FILE *fopen(const char *path, const char *mode);
+FILE *fdopen(int fd, const char *mode);
+FILE *freopen(const char *path, const char *mode, FILE *f);
+int fclose(FILE *f);
+int fflush(FILE *f);
+size_t fread(void *ptr, size_t size, size_t nmemb, FILE *f);
+size_t fwrite(const void *ptr, size_t size, size_t nmemb, FILE *f);
+int fseek(FILE *f, long offset, int whence);
+long ftell(FILE *f);
+void rewind(FILE *f);
+int feof(FILE *f);
+int ferror(FILE *f);
+void clearerr(FILE *f);
+int fileno(FILE *f);
+int fgetc(FILE *f);
+int getc(FILE *f);
+int getchar(void);
+int ungetc(int c, FILE *f);
+int fputc(int c, FILE *f);
+int putc(int c, FILE *f);
+int putchar(int c);
+int fputs(const char *s, FILE *f);
+int puts(const char *s);
+char *fgets(char *s, int size, FILE *f);
+int remove(const char *path);
+int rename(const char *oldp, const char *newp);
+int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap);
+int snprintf(char *buf, size_t size, const char *fmt, ...);
+int sprintf(char *buf, const char *fmt, ...);
+int vfprintf(FILE *f, const char *fmt, va_list ap);
+int fprintf(FILE *f, const char *fmt, ...);
+int vprintf(const char *fmt, va_list ap);
+int printf(const char *fmt, ...);
+void perror(const char *s);
+#endif
+@@@SHIMU_S1_HDR:stdlib.h
+#ifndef _S1_STDLIB_H
+#define _S1_STDLIB_H
+#include <stddef.h>
+
+#define EXIT_SUCCESS 0
+#define EXIT_FAILURE 1
+#define RAND_MAX 2147483647
+
+void *malloc(size_t size);
+void *calloc(size_t nmemb, size_t size);
+void *realloc(void *ptr, size_t size);
+void free(void *ptr);
+void exit(int status);
+void _exit(int status);
+void abort(void);
+char *getenv(const char *name);
+int atoi(const char *s);
+long atol(const char *s);
+long strtol(const char *nptr, char **endptr, int base);
+unsigned long strtoul(const char *nptr, char **endptr, int base);
+long long strtoll(const char *nptr, char **endptr, int base);
+unsigned long long strtoull(const char *nptr, char **endptr, int base);
+double strtod(const char *nptr, char **endptr);
+float strtof(const char *nptr, char **endptr);
+long double strtold(const char *nptr, char **endptr);
+void qsort(void *base, size_t nmemb, size_t size, int (*compar)(const void *, const void *));
+char *realpath(const char *path, char *resolved_path);
+int abs(int x);
+long labs(long x);
+int system(const char *cmd);
+#endif
+@@@SHIMU_S1_HDR:string.h
+#ifndef _S1_STRING_H
+#define _S1_STRING_H
+#include <stddef.h>
+
+void *memcpy(void *dst, const void *src, size_t n);
+void *memmove(void *dst, const void *src, size_t n);
+void *memset(void *s, int c, size_t n);
+int memcmp(const void *a, const void *b, size_t n);
+void *memchr(const void *s, int c, size_t n);
+size_t strlen(const char *s);
+size_t strnlen(const char *s, size_t maxlen);
+int strcmp(const char *a, const char *b);
+int strncmp(const char *a, const char *b, size_t n);
+int strcasecmp(const char *a, const char *b);
+int strncasecmp(const char *a, const char *b, size_t n);
+char *strcpy(char *dst, const char *src);
+char *strncpy(char *dst, const char *src, size_t n);
+char *strcat(char *dst, const char *src);
+char *strncat(char *dst, const char *src, size_t n);
+char *strchr(const char *s, int c);
+char *strrchr(const char *s, int c);
+char *strpbrk(const char *s, const char *accept);
+char *strstr(const char *haystack, const char *needle);
+char *strdup(const char *s);
+char *strerror(int errnum);
+#endif
+@@@SHIMU_S1_HDR:time.h
+#ifndef _S1_TIME_H
+#define _S1_TIME_H
+#include <stddef.h>
+typedef long time_t;
+typedef long clock_t;
+typedef long suseconds_t;
+struct tm {
+  int tm_sec;
+  int tm_min;
+  int tm_hour;
+  int tm_mday;
+  int tm_mon;
+  int tm_year;
+  int tm_wday;
+  int tm_yday;
+  int tm_isdst;
+};
+struct timespec {
+  time_t tv_sec;
+  long tv_nsec;
+};
+time_t time(time_t *tloc);
+struct tm *localtime(const time_t *timep);
+struct tm *gmtime(const time_t *timep);
+#endif
+@@@SHIMU_S1_HDR:unistd.h
+#ifndef _S1_UNISTD_H
+#define _S1_UNISTD_H
+#include <stddef.h>
+#include <sys/types.h>
+
+#define STDIN_FILENO  0
+#define STDOUT_FILENO 1
+#define STDERR_FILENO 2
+#define F_OK 0
+#define X_OK 1
+#define W_OK 2
+#define R_OK 4
+#define _SC_PAGESIZE 30
+#define _SC_PAGE_SIZE 30
+
+extern char **environ;
+
+ssize_t read(int fd, void *buf, size_t count);
+ssize_t write(int fd, const void *buf, size_t count);
+int close(int fd);
+off_t lseek(int fd, off_t offset, int whence);
+int unlink(const char *pathname);
+int access(const char *pathname, int mode);
+int isatty(int fd);
+char *getcwd(char *buf, size_t size);
+int chdir(const char *path);
+int execvp(const char *file, char *const argv[]);
+int execve(const char *path, char *const argv[], char *const envp[]);
+pid_t fork(void);
+pid_t getpid(void);
+long sysconf(int name);
+#endif
+@@@SHIMU_S1_HDR:sys/mman.h
+#ifndef _S1_SYS_MMAN_H
+#define _S1_SYS_MMAN_H
+#include <stddef.h>
+#include <sys/types.h>
+#define PROT_NONE  0
+#define PROT_READ  1
+#define PROT_WRITE 2
+#define PROT_EXEC  4
+#define MAP_SHARED    0x01
+#define MAP_PRIVATE   0x02
+#define MAP_FIXED     0x10
+#define MAP_ANONYMOUS 0x20
+#define MAP_ANON      MAP_ANONYMOUS
+#define MAP_FAILED ((void *)-1)
+void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset);
+int munmap(void *addr, size_t length);
+int mprotect(void *addr, size_t len, int prot);
+#endif
+@@@SHIMU_S1_HDR:sys/stat.h
+#ifndef _S1_SYS_STAT_H
+#define _S1_SYS_STAT_H
+#include <sys/types.h>
+#include <time.h>
+
+#define S_IFMT   0170000
+#define S_IFDIR  0040000
+#define S_IFREG  0100000
+#define S_IFLNK  0120000
+#define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)
+#define S_ISREG(m) (((m) & S_IFMT) == S_IFREG)
+#define S_ISLNK(m) (((m) & S_IFMT) == S_IFLNK)
+
+/* Linux x86_64 kernel struct stat layout (144 bytes) */
+struct stat {
+  dev_t st_dev;
+  ino_t st_ino;
+  nlink_t st_nlink;
+  mode_t st_mode;
+  uid_t st_uid;
+  gid_t st_gid;
+  int __pad0;
+  dev_t st_rdev;
+  off_t st_size;
+  blksize_t st_blksize;
+  blkcnt_t st_blocks;
+  struct timespec st_atim;
+  struct timespec st_mtim;
+  struct timespec st_ctim;
+  long __unused[3];
+};
+int stat(const char *path, struct stat *st);
+int fstat(int fd, struct stat *st);
+int lstat(const char *path, struct stat *st);
+int chmod(const char *path, mode_t mode);
+int mkdir(const char *path, mode_t mode);
+#endif
+@@@SHIMU_S1_HDR:sys/time.h
+#ifndef _S1_SYS_TIME_H
+#define _S1_SYS_TIME_H
+#include <time.h>
+struct timeval {
+  time_t tv_sec;
+  suseconds_t tv_usec;
+};
+struct timezone {
+  int tz_minuteswest;
+  int tz_dsttime;
+};
+int gettimeofday(struct timeval *tv, struct timezone *tz);
+#endif
+@@@SHIMU_S1_HDR:sys/types.h
+#ifndef _S1_SYS_TYPES_H
+#define _S1_SYS_TYPES_H
+#include <stddef.h>
+typedef long ssize_t;
+typedef long off_t;
+typedef int  pid_t;
+typedef unsigned int uid_t;
+typedef unsigned int gid_t;
+typedef unsigned int mode_t;
+typedef unsigned long dev_t;
+typedef unsigned long ino_t;
+typedef unsigned long nlink_t;
+typedef long blksize_t;
+typedef long blkcnt_t;
+#endif
+__SHIMU_STAGE1_SYSROOT_EOF__
 }
 
 # ---- Embedded Platform & PATH Install Expert System ------------------------
@@ -78691,59 +89960,123 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
         (when (not (nil? tmp-obj-dir))
           (try (when (fs/exists? tmp-obj-dir) (fs/rm tmp-obj-dir)) (catch _ nil)))))))
 
+; ---- Embedded Self-Hosting Stage-1 C89 Compiler Backend (zero host GCC) ----
+
+(defn ccx-ensure-stage1! (cdir)
+  (let ((sdir (path/join cdir "stage1_selfhost"))
+        (sbin (path/join sdir "shimu-stage1"))
+        (sr   (str sbin ".sysroot"))
+        (inc  (path/join sr "include"))
+        (libc (path/join sr "s1_libc.c")))
+    (when (not (and (fs/file? sbin) (fs/file? libc) (fs/file? (path/join inc "stdio.h"))))
+      (when (not (fs/dir? sdir)) (fs/mkdir sdir))
+      (let ((res (self/bootstrap sbin)))
+        (when (not (get res "verified" false))
+          (error "shimu --cc --stage1: embedded Stage-1 bootstrap verification failed"))))
+    (map "bin" sbin "sysroot" sr "inc" inc "libc" libc)))
+
+(defn ccx-compile-stage1 (files final-out o)
+  (when (or (not (= (sys/os) "linux")) (not (= (sys/arch) "x86_64")))
+    (error (str "shimu --cc --stage1: embedded Stage-1 C89 compiler targets linux/x86_64 (host: "
+                (sys/os) "/" (sys/arch) ")")))
+  (when (get o "shared" false)
+    (error "shimu --cc --stage1: produces static W^X ELF64 executables only (no -shared)"))
+  (when (get o "compile_only" false)
+    (error "shimu --cc --stage1: produces static W^X ELF64 executables directly (no -c object mode)"))
+  (for (sf files)
+    (when (not (fs/file? sf))
+      (error (str "shimu --cc --stage1: input file not found: " sf))))
+  (let ((eg (fn (k df) (try (env/get k df) (catch _ df))))
+        (home (eg "HOME" (eg "USERPROFILE" "")))
+        (cdir (let ((d (get o "cache_dir" "")))
+                (if (> (str/len d) 0) d (ccx-default-cache-dir (sys/os) home eg))))
+        (s1 (ccx-ensure-stage1! cdir))
+        (av (list (get s1 "bin") "-I" (get s1 "inc")))
+        (pdir (path/dirname final-out))
+        (tmp-out (str final-out ".tmp." (sys/pid))))
+    (for (d (get o "include_dirs" (list)))
+      (set! av (push av "-I"))
+      (set! av (push av d)))
+    (for (d (ccx-norm-defines (get o "defines" (list))))
+      (set! av (push av (str "-D" d))))
+    (set! av (push av (get s1 "libc")))
+    (for (sf files)
+      (set! av (push av sf)))
+    (set! av (push av "-o"))
+    (set! av (push av tmp-out))
+    (when (and (> (str/len pdir) 0) (not (= pdir ".")) (not (fs/dir? pdir)))
+      (fs/mkdir pdir))
+    (try
+      (do
+        (let ((r (proc/run av)))
+          (when (not (= (get r "code" 1) 0))
+            (error (str "shimu --cc (stage1) failed (code " (get r "code") "):\n"
+                        (get r "err" "") (get r "out" "")))))
+        (try (fs/chmod tmp-out 493) (catch _ nil))
+        (fs/mv tmp-out final-out)
+        final-out)
+      (finally
+        (try (when (fs/exists? tmp-out) (fs/rm tmp-out)) (catch _ nil))))))
+
 (defn ccx/compile (srcs out opts & recon-opt)
   (when (not (sys/cap? "exec"))     (error "capability denied: exec"))
   (when (not (sys/cap? "fs-read"))  (error "capability denied: fs-read"))
   (when (not (sys/cap? "fs-write")) (error "capability denied: fs-write"))
   (let ((o (if (map? opts) opts (map)))
         (files (if (list? srcs) srcs (list srcs)))
-        (explicit (get o "compiler" ""))
-        (rec (if (and (> (len recon-opt) 0) (map? (nth recon-opt 0)))
-               (nth recon-opt 0)
-               (ccx/recon (map "compiler" explicit))))
-        (comp (get rec "best"))
-        (ftlc-comp (get rec "ftlc" nil)))
-    (when (nil? comp)
-      (error (str "shimu --cc: no ready C99 compiler found.\n  "
-                  (str/join (get rec "hints" (list)) "\n  "))))
-    (for (sf files)
-      (when (not (fs/file? sf))
-        (error (str "shimu --cc: input file not found: " sf))))
-    (let ((comp-only (get o "compile_only" false))
-          (is-shared (get o "shared" false))
-          (out-s (ccx-slash out))
-          (ext (if (and (= (get rec "os") "windows") (not comp-only) (not is-shared) (not (str/ends-with? (str/lower out-s) ".exe"))) ".exe" ""))
-          (final-out (str out-s ext))
-          (eg (fn (k df) (try (env/get k df) (catch _ df))))
-          (home (eg "HOME" (eg "USERPROFILE" "")))
-          (ftlc-sdir (ccx-ftlc-state-dir (get rec "os" (sys/os)) home eg))
-          (try-auto-ftlc (and (= explicit "")
-                              (not (get o "no_ftlc" false))
-                              (not (nil? ftlc-comp))
-                              (not (get comp "is_ftlc" false)))))
-      (if try-auto-ftlc
-        (let ((inc (get o "include_dirs" (list)))
-              (all-files (ccx-collect-includes files inc))
-              (caps (ccx-ftlc-get-caps ftlc-comp ftlc-sdir)))
-          (ccx-ftlc-maybe-bg-upgrade! ftlc-comp ftlc-sdir)
-          (if (ccx-ftlc-eligible? all-files o caps)
-            (let ((o-f (assoc o "_ftlc_caps" caps))
-                  (f-ok nil))
-              (try
-                (set! f-ok (ccx-compile-with ftlc-comp files final-out o-f rec))
-                (catch e
-                  (ccx-ftlc-learn-failure! ftlc-comp ftlc-sdir (to-str e) (get o "flags" (list)) (get o "libs" (list)) caps)
-                  (set! f-ok nil)))
-              (if (not (nil? f-ok))
-                f-ok
+        (explicit (get o "compiler" "")))
+    (if (or (get o "stage1" false) (= explicit "stage1"))
+      (ccx-compile-stage1 files (ccx-slash out) o)
+      (let ((rec (if (and (> (len recon-opt) 0) (map? (nth recon-opt 0)))
+                   (nth recon-opt 0)
+                   (ccx/recon (map "compiler" explicit))))
+            (comp (get rec "best"))
+            (ftlc-comp (get rec "ftlc" nil)))
+        (when (nil? comp)
+          (if (and (= (get rec "os") "linux") (= (get rec "arch") "x86_64")
+                   (not (get o "shared" false)) (not (get o "compile_only" false))
+                   (= explicit ""))
+            (return (ccx-compile-stage1 files (ccx-slash out) o))
+            (error (str "shimu --cc: no ready C99 compiler found.\n  "
+                        (str/join (get rec "hints" (list)) "\n  ")))))
+        (for (sf files)
+          (when (not (fs/file? sf))
+            (error (str "shimu --cc: input file not found: " sf))))
+        (let ((comp-only (get o "compile_only" false))
+              (is-shared (get o "shared" false))
+              (out-s (ccx-slash out))
+              (ext (if (and (= (get rec "os") "windows") (not comp-only) (not is-shared) (not (str/ends-with? (str/lower out-s) ".exe"))) ".exe" ""))
+              (final-out (str out-s ext))
+              (eg (fn (k df) (try (env/get k df) (catch _ df))))
+              (home (eg "HOME" (eg "USERPROFILE" "")))
+              (ftlc-sdir (ccx-ftlc-state-dir (get rec "os" (sys/os)) home eg))
+              (try-auto-ftlc (and (= explicit "")
+                                  (not (get o "no_ftlc" false))
+                                  (not (nil? ftlc-comp))
+                                  (not (get comp "is_ftlc" false)))))
+          (if try-auto-ftlc
+            (let ((inc (get o "include_dirs" (list)))
+                  (all-files (ccx-collect-includes files inc))
+                  (caps (ccx-ftlc-get-caps ftlc-comp ftlc-sdir)))
+              (ccx-ftlc-maybe-bg-upgrade! ftlc-comp ftlc-sdir)
+              (if (ccx-ftlc-eligible? all-files o caps)
+                (let ((o-f (assoc o "_ftlc_caps" caps))
+                      (f-ok nil))
+                  (try
+                    (set! f-ok (ccx-compile-with ftlc-comp files final-out o-f rec))
+                    (catch e
+                      (ccx-ftlc-learn-failure! ftlc-comp ftlc-sdir (to-str e) (get o "flags" (list)) (get o "libs" (list)) caps)
+                      (set! f-ok nil)))
+                  (if (not (nil? f-ok))
+                    f-ok
+                    (ccx-compile-with comp files final-out o rec)))
                 (ccx-compile-with comp files final-out o rec)))
-            (ccx-compile-with comp files final-out o rec)))
-        (let ((o-use (if (get comp "is_ftlc" false)
-                       (let ((caps (ccx-ftlc-get-caps comp ftlc-sdir)))
-                         (ccx-ftlc-maybe-bg-upgrade! comp ftlc-sdir)
-                         (assoc o "_ftlc_caps" caps))
-                       o)))
-          (ccx-compile-with comp files final-out o-use rec))))))
+            (let ((o-use (if (get comp "is_ftlc" false)
+                           (let ((caps (ccx-ftlc-get-caps comp ftlc-sdir)))
+                             (ccx-ftlc-maybe-bg-upgrade! comp ftlc-sdir)
+                             (assoc o "_ftlc_caps" caps))
+                           o)))
+              (ccx-compile-with comp files final-out o-use rec))))))))
 
 (defn ccx-cache-bin-path (name cdir comp os-tag arch ext all-files o)
   (let ((inc (get o "include_dirs" (list)))
@@ -78767,66 +90100,84 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
 (defn ccx/compile-cached (name srcs opts)
   (let ((o (if (map? opts) opts (map)))
         (files (if (list? srcs) srcs (list srcs)))
-        (explicit (get o "compiler" ""))
-        (rec (ccx/recon (map "compiler" explicit)))
-        (comp (get rec "best"))
-        (ftlc-comp (get rec "ftlc" nil)))
-    (when (nil? comp)
-      (error (str "shimu --cc: no ready C99 compiler found.\n  "
-                  (str/join (get rec "hints" (list)) "\n  "))))
-    (for (sf files)
-      (when (not (fs/file? sf))
-        (error (str "shimu --cc: input file not found: " sf))))
-    (let ((inc (get o "include_dirs" (list)))
-          (watch (get o "watch_files" (list)))
-          (all-files (ccx-collect-includes (concat files watch) inc))
-          (os-tag (get rec "os"))
-          (arch (get rec "arch" ""))
-          (comp-only (get o "compile_only" false))
-          (is-shared (get o "shared" false))
-          (ext (cond
-                 (comp-only (if (get comp "is_msvc" false) ".obj" ".o"))
-                 (is-shared (cond ((= os-tag "windows") ".dll") ((= os-tag "macos") ".dylib") (else ".so")))
-                 (else (ccx-exe-ext os-tag))))
-          (eg (fn (k df) (try (env/get k df) (catch _ df))))
-          (home (eg "HOME" (eg "USERPROFILE" "")))
-          (cdir (let ((d (get o "cache_dir" "")))
-                  (if (> (str/len d) 0) d (ccx-default-cache-dir os-tag home eg))))
-          (ftlc-sdir (ccx-ftlc-state-dir os-tag home eg))
-          (try-auto-ftlc (and (= explicit "")
-                              (not (get o "no_ftlc" false))
-                              (not (nil? ftlc-comp))
-                              (not (get comp "is_ftlc" false))))
-          (cc-bin (ccx-cache-bin-path name cdir comp os-tag arch ext all-files o)))
-      (when (not (fs/dir? cdir)) (fs/mkdir cdir))
-      (if try-auto-ftlc
-        (let ((ftlc-bin (ccx-cache-bin-path name cdir ftlc-comp os-tag arch ext all-files o)))
-          (cond
-            ((fs/file? ftlc-bin) ftlc-bin)
-            ((fs/file? cc-bin) cc-bin)
-            (else
-             (let ((caps (ccx-ftlc-get-caps ftlc-comp ftlc-sdir)))
-               (ccx-ftlc-maybe-bg-upgrade! ftlc-comp ftlc-sdir)
-               (if (ccx-ftlc-eligible? all-files o caps)
-                 (let ((f-ok nil))
-                   (try
-                     (set! f-ok (ccx-compile-with ftlc-comp files ftlc-bin (assoc (assoc o "_is_cache" true) "_ftlc_caps" caps) rec))
-                     (catch e
-                       (ccx-ftlc-learn-failure! ftlc-comp ftlc-sdir (to-str e) (get o "flags" (list)) (get o "libs" (list)) caps)
-                       (set! f-ok nil)))
-                   (if (not (nil? f-ok))
-                     f-ok
-                     (ccx-compile-with comp files cc-bin (assoc o "_is_cache" true) rec)))
-                 (ccx-compile-with comp files cc-bin (assoc o "_is_cache" true) rec))))))
-        (do
-          (when (not (fs/file? cc-bin))
-            (let ((o-use (if (get comp "is_ftlc" false)
-                           (let ((caps (ccx-ftlc-get-caps comp ftlc-sdir)))
-                             (ccx-ftlc-maybe-bg-upgrade! comp ftlc-sdir)
-                             (assoc (assoc o "_is_cache" true) "_ftlc_caps" caps))
-                           (assoc o "_is_cache" true))))
-              (ccx-compile-with comp files cc-bin o-use rec)))
-          cc-bin)))))
+        (explicit (get o "compiler" "")))
+    (if (or (get o "stage1" false) (= explicit "stage1"))
+      (let ((inc (get o "include_dirs" (list)))
+            (watch (get o "watch_files" (list)))
+            (all-files (ccx-collect-includes (concat files watch) inc))
+            (eg (fn (k df) (try (env/get k df) (catch _ df))))
+            (home (eg "HOME" (eg "USERPROFILE" "")))
+            (cdir (let ((d (get o "cache_dir" "")))
+                    (if (> (str/len d) 0) d (ccx-default-cache-dir (sys/os) home eg))))
+            (s1-comp (map "kind" "stage1" "path" "embedded-stage1" "version" "stage1-c89"))
+            (s1-bin (ccx-cache-bin-path name cdir s1-comp (sys/os) (sys/arch) "" all-files o)))
+        (when (not (fs/dir? cdir)) (fs/mkdir cdir))
+        (when (not (fs/file? s1-bin))
+          (ccx-compile-stage1 files s1-bin o))
+        s1-bin)
+      (let ((rec (ccx/recon (map "compiler" explicit)))
+            (comp (get rec "best"))
+            (ftlc-comp (get rec "ftlc" nil)))
+        (when (nil? comp)
+          (if (and (= (get rec "os") "linux") (= (get rec "arch") "x86_64")
+                   (not (get o "shared" false)) (not (get o "compile_only" false))
+                   (= explicit ""))
+            (return (ccx/compile-cached name srcs (assoc o "stage1" true)))
+            (error (str "shimu --cc: no ready C99 compiler found.\n  "
+                        (str/join (get rec "hints" (list)) "\n  ")))))
+        (for (sf files)
+          (when (not (fs/file? sf))
+            (error (str "shimu --cc: input file not found: " sf))))
+        (let ((inc (get o "include_dirs" (list)))
+              (watch (get o "watch_files" (list)))
+              (all-files (ccx-collect-includes (concat files watch) inc))
+              (os-tag (get rec "os"))
+              (arch (get rec "arch" ""))
+              (comp-only (get o "compile_only" false))
+              (is-shared (get o "shared" false))
+              (ext (cond
+                     (comp-only (if (get comp "is_msvc" false) ".obj" ".o"))
+                     (is-shared (cond ((= os-tag "windows") ".dll") ((= os-tag "macos") ".dylib") (else ".so")))
+                     (else (ccx-exe-ext os-tag))))
+              (eg (fn (k df) (try (env/get k df) (catch _ df))))
+              (home (eg "HOME" (eg "USERPROFILE" "")))
+              (cdir (let ((d (get o "cache_dir" "")))
+                      (if (> (str/len d) 0) d (ccx-default-cache-dir os-tag home eg))))
+              (ftlc-sdir (ccx-ftlc-state-dir os-tag home eg))
+              (try-auto-ftlc (and (= explicit "")
+                                  (not (get o "no_ftlc" false))
+                                  (not (nil? ftlc-comp))
+                                  (not (get comp "is_ftlc" false))))
+              (cc-bin (ccx-cache-bin-path name cdir comp os-tag arch ext all-files o)))
+          (when (not (fs/dir? cdir)) (fs/mkdir cdir))
+          (if try-auto-ftlc
+            (let ((ftlc-bin (ccx-cache-bin-path name cdir ftlc-comp os-tag arch ext all-files o)))
+              (cond
+                ((fs/file? ftlc-bin) ftlc-bin)
+                ((fs/file? cc-bin) cc-bin)
+                (else
+                 (let ((caps (ccx-ftlc-get-caps ftlc-comp ftlc-sdir)))
+                   (ccx-ftlc-maybe-bg-upgrade! ftlc-comp ftlc-sdir)
+                   (if (ccx-ftlc-eligible? all-files o caps)
+                     (let ((f-ok nil))
+                       (try
+                         (set! f-ok (ccx-compile-with ftlc-comp files ftlc-bin (assoc (assoc o "_is_cache" true) "_ftlc_caps" caps) rec))
+                         (catch e
+                           (ccx-ftlc-learn-failure! ftlc-comp ftlc-sdir (to-str e) (get o "flags" (list)) (get o "libs" (list)) caps)
+                           (set! f-ok nil)))
+                       (if (not (nil? f-ok))
+                         f-ok
+                         (ccx-compile-with comp files cc-bin (assoc o "_is_cache" true) rec)))
+                     (ccx-compile-with comp files cc-bin (assoc o "_is_cache" true) rec))))))
+            (do
+              (when (not (fs/file? cc-bin))
+                (let ((o-use (if (get comp "is_ftlc" false)
+                               (let ((caps (ccx-ftlc-get-caps comp ftlc-sdir)))
+                                 (ccx-ftlc-maybe-bg-upgrade! comp ftlc-sdir)
+                                 (assoc (assoc o "_is_cache" true) "_ftlc_caps" caps))
+                               (assoc o "_is_cache" true))))
+                  (ccx-compile-with comp files cc-bin o-use rec)))
+              cc-bin)))))))
 
 (defn ccx/build (opts)
   (let ((o (if (map? opts) opts (map)))
@@ -78859,6 +90210,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
     (when (and (not (nil? ftlc)) (not (and (not (nil? best)) (get best "is_ftlc" false))))
       (println (str "  FTLC fastpath: " (get ftlc "detail") " [" (get ftlc "source") ", auto try-first w/ cc fallback; --no-ftlc to bypass]")))
     (println "  Built-in C0  : shimu-cc --stage0 (always available: linux-x86_64, linux-arm64, macos-arm64, windows-x86_64, wasm32)")
+    (println "  Built-in C89 : shimu-cc --stage1 (embedded self-hosting C89 + freestanding libc; run 'shimu --bootstrap')")
     (when (> (len cands) 0)
       (println (str "  Discovered (" (len cands) "):"))
       (for (c cands)
@@ -78876,7 +90228,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
 ; ---- CLI Entrypoint (invoked by `shimu --cc` / `shimu-cc`) -----------------
 
 (defn ccx/main (argv)
-  (let ((mode "compile") (json-out false) (allow-c99 true) (do-run false) (no-ftlc false)
+  (let ((mode "compile") (json-out false) (allow-c99 true) (do-run false) (no-ftlc false) (use-stage1 false)
         (out-path "") (cache-name "") (cache-dir "") (compiler-ov "") (fallback-lib "")
         (std "c99") (opt "-O2") (comp-only false) (shared false)
         (srcs (list)) (inc (list)) (ldir (list)) (libs (list)) (defs (list)) (flgs (list))
@@ -78894,6 +90246,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
               ((or (= a "--c99") (= a "--host")) (set! i (+ i 1)))
               ((= a "--ftlc")     (set! compiler-ov "ftlc") (set! i (+ i 1)))
               ((= a "--no-ftlc")  (set! no-ftlc true) (set! i (+ i 1)))
+              ((= a "--stage1")   (set! use-stage1 true) (set! i (+ i 1)))
               ((= a "--run")      (set! do-run true) (set! i (+ i 1)))
               ((= a "-c")         (set! comp-only true) (set! i (+ i 1)))
               ((= a "-shared")    (set! shared true) (set! i (+ i 1)))
@@ -78991,7 +90344,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                    (set! eff-cdir run-tmp-cdir))))
              (let ((copts (map "include_dirs" inc "lib_dirs" ldir "libs" libs "defines" defs
                                "flags" flgs "std" std "opt" opt "compile_only" comp-only
-                               "shared" shared "compiler" compiler-ov "no_ftlc" no-ftlc "cache_dir" eff-cdir
+                               "shared" shared "compiler" compiler-ov "no_ftlc" no-ftlc "stage1" use-stage1 "cache_dir" eff-cdir
                                "fallback_lib" fallback-lib "_hash_labels" stdin-labels)))
                (cond
                  (do-run
@@ -79106,7 +90459,7 @@ vm_init() {
 # @doc-cli -x <cmd> [args...] | Resolve and execute an installed Shimu command via cmd/resolve (base/cmd > ext/cmd > ~/.shimu/cmd).
 # @doc-cli --mcp <script> [--] [args...] | Evaluate script returning a tools map (or {tools,name,version}) and serve it as a JSON-RPC 2.0 MCP stdio server.
 # @doc-cli --cc [opts] <file.c|-> | Unified C compiler expert (auto C99 with --diagnose/--info/--cache + zero-GCC Stage-0 C0 compiler via --stage0/--target); installed as shimu-cc by --install.
-# @doc-cli --bootstrap [path] | Zero-GCC self-bootstrap: compile embedded Stage-1 C0 Lisp VM into a static Linux x86_64 ELF64 executable using built-in Stage-0 cc/compile (no host C compiler needed).
+# @doc-cli --bootstrap [path] | Zero-GCC self-bootstrap: compile embedded Stage-1 C89 compiler via Stage-0, prove bit-exact triple-stage self-hosting fixpoint (gen2 == gen3), run live C89 smoke test, and install binary + freestanding sysroot.
 # @doc-cli --install [--dry-run|--yes|--simple|--kernel-only] [dir] | Install shimu (+ native C99 binary + base/ext distro, copy-only, zero symlinks) via the embedded platform install expert.
 # @doc-cli --verify | Verify the built-in self-integrity checksum (cksum + SHA-256) of ./shimu and exit.
 # @doc-cli --spec [--brief|<ns>|--search <q>] | Emit the machine-readable self-describing JSON manifest (full, compact --brief index, scoped namespace, or substring --search).
@@ -79137,7 +90490,7 @@ print_usage() {
     "  --bundle <script> <out>   Bundle script + runtime into standalone exe (bakes --allow/--deny/--fs-root/--md; --pure-sh for sh bundle)" \
     "  --mcp <script> [--] [args...]  Run <script> (returning tools map or {tools,name,version}) as JSON-RPC 2.0 MCP stdio server" \
     "  --cc [opts] <file.c|->  Unified C compiler expert (auto C99 + --diagnose/--cache + zero-GCC --stage0)" \
-    "  --bootstrap [path] Zero-GCC self-bootstrap: compile native ELF64 Stage-1 VM (no gcc needed)" \
+    "  --bootstrap [path] Zero-GCC self-bootstrap: build & fixpoint-verify embedded Stage-1 C89 compiler + libc" \
     "  --install [--dry-run|--yes|--simple|--kernel-only] [dir]" \
     "                  Install shimu (+ native C binary + base/ext distro, copy-only)" \
     "  --verify        Verify self-integrity checksum of the shimu script and exit" \
@@ -79738,15 +91091,12 @@ main() {
     exit 0
     ;;
   bootstrap)
-    do_self_bootstrap_sh "$_boot_path"
+    _bs_v=1
+    [ "$SHIMU_JSON_OUT" -eq 1 ] && _bs_v=0
+    do_self_bootstrap_sh "$_boot_path" "$_bs_v"
     [ "$ERR" -ne 0 ] && cli_fail_exit "$ERR_MSG"
     if [ "$SHIMU_JSON_OUT" -eq 1 ]; then
       emit_json_result 1 "$RET" || exit 1
-    else
-      _bm=$RET
-      mget "$_bm" "path"; vget _bp "$RET"
-      mget "$_bm" "bytes"; vget _bb "$RET"
-      printf 'Bootstrapped zero-GCC native ELF64: %s (%s bytes)\n' "$_bp" "$_bb"
     fi
     exit 0
     ;;
@@ -80147,7 +91497,7 @@ if (-not $CliArgs) { $CliArgs = @() }
 $SelfPath = $env:SHIMU_SELF
 if (-not $SelfPath) { $SelfPath = Join-Path (Get-Location) "shimu.cmd" }
 $SelfDir = Split-Path -Parent $SelfPath
-$BuildId = "1322543349-3255881"
+$BuildId = "6303980-3446559"
 
 $ForceWin = $false
 $ForceWeb = $false

@@ -1623,7 +1623,7 @@ static void print_usage(void) {
        "  --bundle <script> <out>   Bundle script + runtime into standalone exe (bakes --allow/--deny/--fs-root/--md; --pure-sh for sh bundle)\n"
        "  --mcp <script> [--] [args...]  Run <script> (returning tools map or {tools,name,version}) as JSON-RPC 2.0 MCP stdio server\n"
        "  --cc [opts] <file.c|->  Unified C compiler expert (auto C99 + --diagnose/--cache + zero-GCC --stage0)\n"
-       "  --bootstrap [path] Zero-GCC self-bootstrap: compile native ELF64 Stage-1 VM (no gcc needed)\n"
+       "  --bootstrap [path] Zero-GCC self-bootstrap: build & fixpoint-verify embedded Stage-1 C89 compiler + libc\n"
        "  --install [--dry-run|--yes|--simple|--kernel-only] [dir]\n"
        "                  Install shimu (+ native C binary + base/ext distro) onto PATH\n"
        "                  (default: ~/.local/bin or /usr/local/bin; enables #!/usr/bin/env shimu)\n"
@@ -1740,7 +1740,7 @@ static int cc_file_has_include_c(cstr path) {
 
 /* Returns: 0 = Stage-0, 1 = Expert C99 compile, 2 = Expert diag (--no-c99), 3 = Expert diag (c99), -1 = C99 denied */
 static int cc_wants_expert_c(int argc, char **argv, int start_i) {
-  int force_s0 = 0, force_diag = 0, force_exp = 0, saw_target = 0, saw_nopre = 0, saw_stdin = 0, saw_run = 0;
+  int force_s0 = 0, force_s1 = 0, force_diag = 0, force_exp = 0, saw_target = 0, saw_nopre = 0, saw_stdin = 0, saw_run = 0;
   int n_in = 0;
   cstr first_in = NULL;
   for (int i = start_i; i < argc; i++) {
@@ -1748,6 +1748,7 @@ static int cc_wants_expert_c(int argc, char **argv, int start_i) {
     if (STREQ(a, "--")) break;
     if (STREQ(a, "-h") || STREQ(a, "--help") || STREQ(a, "-v") || STREQ(a, "--version")) return 0;
     if (STREQ(a, "--stage0")) { force_s0 = 1; continue; }
+    if (STREQ(a, "--stage1")) { force_s1 = 1; continue; }
     if (STREQ(a, "--run")) { saw_run = 1; continue; }
     if (STREQ(a, "--diagnose") || STREQ(a, "--info")) { force_diag = 1; continue; }
     if (STREQ(a, "--c99") || STREQ(a, "--host") || STREQ(a, "--ftlc") || STREQ(a, "--no-ftlc") ||
@@ -1773,6 +1774,7 @@ static int cc_wants_expert_c(int argc, char **argv, int start_i) {
     n_in++;
   }
   if (force_s0) return 0;
+  if (force_s1) return 1;
   if (force_diag) {
     if (cap_is_denied("c-compiler") || cap_is_denied("exec") || cap_is_denied("fs-read")) return 2;
     return 3;
@@ -1985,6 +1987,7 @@ static int do_cli_cc_c(int argc, char **argv, int start_i) {
              "  --c99 / --host      Force full C99 compiler expert path (auto for #include/-I/-L/-l)\n"
              "  --ftlc / --no-ftlc  Force FTLC fast static compiler, or disable auto-FTLC fast path\n"
              "  --stage0            Force built-in zero-GCC Stage-0 C0 compiler\n"
+             "  --stage1            Force embedded zero-GCC self-hosting Stage-1 C89 compiler + libc\n"
              "  --cache <name>      Content-hashed C99 build cache (prints binary path)\n"
              "  --compiler <bin>    Explicit C99 compiler override\n"
              "  -o <out>            Output executable path (default: a.out)\n"
@@ -2371,18 +2374,13 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (STREQ(mode, "bootstrap")) {
-    Val *r = do_self_bootstrap_c(boot_path);
+    Val *r = do_self_bootstrap_c(boot_path, !g_json_out);
     if (g_err) {
       if (g_json_out) emit_json_err(g_err_msg);
       else fprintf(stderr, "shimu error: %s\n", g_err_msg);
       return 1;
     }
     if (g_json_out) return emit_json_ok(r);
-    int f1 = 0, f2 = 0;
-    Val *bp = mget(r, "path", &f1), *bb = mget(r, "bytes", &f2);
-    printf("Bootstrapped zero-GCC native ELF64: %s (%lld bytes)\n",
-           (f1 && bp->type == T_STR) ? SS(bp) : "",
-           (long long)((f2 && bb->type == T_INT) ? bb->u.i : 0));
     return 0;
   }
   if (STREQ(mode, "install-expert")) {

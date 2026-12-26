@@ -96,7 +96,7 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
 - **Compile/execute C or inspect toolchains from inside a `.shimu` script:**
   `cc/recon`, `cc/compile`, `cc/build`, `cc/exec`, `c/run`. Reference: `examples/demos/signed_c_runner.shimu`, `examples/demos/bootstrap_compiler.shimu`.
 - **Bootstrap a zero-GCC native ELF64 VM or C89 compiler:**
-  `./shimu --bootstrap [out_path]` (builds `src/c0/stage1_vm.c0`), or run `base/cc/stage1/test_stage1.shimu` (`base/cc/stage1/README.md`).
+  `./shimu --bootstrap [out_path]` (bootstraps the embedded self-hosting Stage-1 C89 compiler + freestanding sysroot from `base/cc/stage1/` with triple-stage SHA-256 fixpoint verification; also usable via `shimu --cc --stage1`).
 - **Benchmark or target native C0 / WASM32:**
   `examples/apps/c0_native_bench.shimu`; WASM32/WASI execution in Browser Studio via `wasm/load`, `wasm/call`, `wasi/run-bytes` (`src/web/01_engine.js`).
 
@@ -152,7 +152,7 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
 ## 9. Developing `shimu` Itself
 
 - **Source layout:**
-  `src/sh/*.sh` (POSIX `sh` VM & builtins), `src/c/*.c` (C99 VM & builtins), `src/c0/stage1_vm.c0` (Stage-1 ELF64 VM), `src/win/shimu_win.ps1` (Windows `.cmd`/C#), `src/web/{01_engine.js,02_studio.html}` (Browser Studio). **Never hand-edit `shimu.cmd`** — edit `src/` and run `./build.sh`.
+  `src/sh/*.sh` (POSIX `sh` VM & builtins), `src/c/*.c` (C99 VM & builtins), `base/cc/stage1/` (embedded self-hosting Stage-1 C89 compiler + freestanding libc/sysroot), `src/win/shimu_win.ps1` (Windows `.cmd`/C#), `src/web/{01_engine.js,02_studio.html}` (Browser Studio). **Never hand-edit `shimu.cmd`** — edit `src/` and run `./build.sh`.
 - **Add or change a builtin:**
   1. Implement in both `src/c/` and `src/sh/` (and `src/web/01_engine.js` if in a Tier-1 namespace).
   2. Document identically in `src/c/10_caps.c` and `src/sh/30_caps.sh` (including all option-map keys!).

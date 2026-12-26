@@ -3155,67 +3155,384 @@ call_builtin_cc() {
     RET=$_cc_res; return 0
     ;;
   self/bootstrap)
-    ac 0 1 || return 1
-    _bs_out=""
-    if [ "$_ac" -eq 1 ]; then
-      get_v1; rt "$_v1" S || return 1
-      vget _bs_out "$_v1"
+    ac 0 2 || return 1
+    _bs_out=""; _bs_verb=0
+    if [ "$_ac" -ge 1 ]; then
+      get_v1
+      vtype _bst0 "$_v1"
+      if [ "$_bst0" != "N" ]; then
+        rt "$_v1" S || return 1
+        vget _bs_out "$_v1"
+      fi
     fi
-    do_self_bootstrap_sh "$_bs_out"
+    if [ "$_ac" -eq 2 ]; then
+      get_v2; rt "$_v2" M || return 1
+      if mget "$_v2" "verbose"; then
+        vtype _bsvt "$RET"
+        if [ "$_bsvt" = "B" ]; then
+          vget _bsvb "$RET"
+          [ "$_bsvb" = "1" ] && _bs_verb=1
+        fi
+      fi
+    fi
+    do_self_bootstrap_sh "$_bs_out" "$_bs_verb"
     return $?
     ;;
   *) return 127 ;;
   esac
 }
 
+s1_find_bin_sh() {
+  # Resolve coreutils binary even under env -i PATH=""
+  if command -v "$1" >/dev/null 2>&1; then
+    command -v "$1"
+  elif [ -x "/bin/$1" ]; then
+    printf '/bin/%s' "$1"
+  elif [ -x "/usr/bin/$1" ]; then
+    printf '/usr/bin/%s' "$1"
+  else
+    printf ''
+  fi
+}
+
+s1_mono_ms_sh() {
+  _sm_r=0
+  if [ -r /proc/uptime ]; then
+    IFS=' .' read -r _sm_s _sm_cs _sm_x < /proc/uptime 2>/dev/null || _sm_s=""
+    case $_sm_s in ''|*[!0-9]*) _sm_s="" ;; esac
+    case $_sm_cs in ''|*[!0-9]*) _sm_cs="0" ;; esac
+    if [ -n "$_sm_s" ]; then
+      _sm_cs=${_sm_cs#0}; [ -z "$_sm_cs" ] && _sm_cs=0
+      _sm_r=$((_sm_s * 1000 + _sm_cs * 10))
+    fi
+  fi
+  RET=$_sm_r
+}
+
+s1_sha256_file_sh() {
+  _shf_p=$1
+  _shf_b=$(s1_find_bin_sh sha256sum)
+  if [ -n "$_shf_b" ]; then
+    _shf_o=$("$_shf_b" < "$_shf_p" 2>/dev/null || true)
+    RET=${_shf_o%% *}
+    return 0
+  fi
+  _shf_b=$(s1_find_bin_sh shasum)
+  if [ -n "$_shf_b" ]; then
+    _shf_o=$("$_shf_b" -a 256 < "$_shf_p" 2>/dev/null || true)
+    RET=${_shf_o%% *}
+    return 0
+  fi
+  _shf_b=$(s1_find_bin_sh openssl)
+  if [ -n "$_shf_b" ]; then
+    _shf_o=$("$_shf_b" dgst -sha256 -r < "$_shf_p" 2>/dev/null || true)
+    RET=${_shf_o%% *}
+    return 0
+  fi
+  RET=""
+  return 0
+}
+
+s1_file_size_sh() {
+  _sfs_p=$1
+  _sfs_wc=$(s1_find_bin_sh wc)
+  if [ -n "$_sfs_wc" ]; then
+    _sfs_n=$("$_sfs_wc" -c < "$_sfs_p" 2>/dev/null || printf '0')
+    set -- $_sfs_n
+    RET=${1:-0}
+  else
+    RET=0
+  fi
+}
+
+s1_install_sysroot_sh() {
+  # s1_install_sysroot_sh <root_dir> -> extracts s1_libc.c + include/*.h + include/sys/*.h; sets _S1_HDR_N, _S1_HDR_BYTES
+  _isr_d=$1
+  _isr_mk=$(s1_find_bin_sh mkdir)
+  [ -z "$_isr_mk" ] && return 1
+  "$_isr_mk" -p -- "${_isr_d}/include/sys" 2>/dev/null || return 1
+  emit_stage1_libc > "${_isr_d}/s1_libc.c" 2>/dev/null || return 1
+  _isr_tmp="${_isr_d}/._s1_sr.$$"
+  emit_stage1_sysroot_archive > "$_isr_tmp" 2>/dev/null || return 1
+  _S1_HDR_N=0; _S1_HDR_BYTES=0
+  _isr_cur=""
+  _isr_buf=""
+  while IFS= read -r _isr_ln || [ -n "$_isr_ln" ]; do
+    case $_isr_ln in
+    '@@@SHIMU_S1_HDR:'*)
+      if [ -n "$_isr_cur" ]; then
+        printf '%s' "$_isr_buf" > "${_isr_d}/include/${_isr_cur}" 2>/dev/null || { _isr_rm=$(s1_find_bin_sh rm); [ -n "$_isr_rm" ] && "$_isr_rm" -f -- "$_isr_tmp" 2>/dev/null; return 1; }
+        _S1_HDR_BYTES=$((_S1_HDR_BYTES + ${#_isr_buf}))
+      fi
+      _isr_cur=${_isr_ln#'@@@SHIMU_S1_HDR:'}
+      _isr_buf=""
+      _S1_HDR_N=$((_S1_HDR_N + 1))
+      ;;
+    *)
+      _isr_buf="${_isr_buf}${_isr_ln}${NL}"
+      ;;
+    esac
+  done < "$_isr_tmp"
+  if [ -n "$_isr_cur" ]; then
+    printf '%s' "$_isr_buf" > "${_isr_d}/include/${_isr_cur}" 2>/dev/null || { _isr_rm=$(s1_find_bin_sh rm); [ -n "$_isr_rm" ] && "$_isr_rm" -f -- "$_isr_tmp" 2>/dev/null; return 1; }
+    _S1_HDR_BYTES=$((_S1_HDR_BYTES + ${#_isr_buf}))
+  fi
+  _isr_rm=$(s1_find_bin_sh rm); [ -n "$_isr_rm" ] && "$_isr_rm" -f -- "$_isr_tmp" 2>/dev/null || true
+  return 0
+}
+
 do_self_bootstrap_sh() {
-  # do_self_bootstrap_sh [out_path] -> {ok, path, bytes, target, runtime, verified} (ZERO host C compiler!)
+  # do_self_bootstrap_sh [out_path] [verbose:0|1] -> {ok, path, sysroot, bytes, target, compiler, runtime, gen1..3, fixpoint, smoke_out, verified, elapsed_ms}
   req_cap "fs-write" || return 1
   _bs_out=$1
+  _bs_verb=${2:-0}
+  s1_mono_ms_sh; _bs_t0=$RET
   if [ -z "$_bs_out" ]; then
     if [ -n "${HOME:-}" ]; then _bs_out="${HOME}/.local/bin/shimu-stage1"
     else _bs_out="./shimu-stage1"; fi
   fi
+  _bs_srout="${_bs_out}.sysroot"
   req_fsr "$_bs_out" 1 || return 1
+  req_fsr "$_bs_srout" 1 || return 1
+
+  _bs_mk=$(s1_find_bin_sh mkdir)
+  _bs_ch=$(s1_find_bin_sh chmod)
+  _bs_mv=$(s1_find_bin_sh mv)
+  _bs_rm=$(s1_find_bin_sh rm)
+  _bs_un=$(s1_find_bin_sh uname)
+
   case $_bs_out in
-  */*) _bs_par=${_bs_out%/*}; [ -n "$_bs_par" ] && mkdir -p -- "$_bs_par" 2>/dev/null || true ;;
+  */*) _bs_par=${_bs_out%/*}; [ -n "$_bs_par" ] && [ -n "$_bs_mk" ] && "$_bs_mk" -p -- "$_bs_par" 2>/dev/null || true ;;
   esac
+
   _bs_src=$(emit_stage1_c0; printf x)
   _bs_src=${_bs_src%x}
-  _bs_tmp="${_bs_out}.tmp.$$"
-  req_fsr "$_bs_tmp" 0 || return 1
-  if [ -e "$_bs_tmp" ] || [ -L "$_bs_tmp" ]; then
-    rerr "self/bootstrap: temp file already exists for '$_bs_out'"; return 1
+  _bs_libc=$(emit_stage1_libc; printf x)
+  _bs_libc=${_bs_libc%x}
+
+  _bs_tmpd=""
+  _bs_mkt=$(s1_find_bin_sh mktemp)
+  if [ -n "$_bs_mkt" ]; then
+    _bs_tmpd=$(umask 077 && "$_bs_mkt" -d "${TMPDIR:-/tmp}/shimu_s1boot.XXXXXX" 2>/dev/null || true)
   fi
-  case $_bs_tmp in -*) _bs_tc="./$_bs_tmp" ;; *) _bs_tc=$_bs_tmp ;; esac
-  if ! cc_compile_to_elf64_sh "$_bs_src" 1 0 "$_bs_tmp"; then
-    rm -f -- "$_bs_tmp" 2>/dev/null || true
+  if [ -z "$_bs_tmpd" ] && [ -n "$_bs_mk" ]; then
+    _bs_tmpd="${TMPDIR:-/tmp}/shimu_s1boot_$$"
+    (umask 077 && "$_bs_mk" -p -- "$_bs_tmpd") 2>/dev/null || _bs_tmpd=""
+  fi
+  if [ -z "$_bs_tmpd" ]; then
+    rerr "self/bootstrap: failed to create temp workspace"; return 1
+  fi
+
+  if ! s1_install_sysroot_sh "${_bs_tmpd}/sysroot"; then
+    [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+    rerr "self/bootstrap: failed staging embedded sysroot"; return 1
+  fi
+  printf '%s' "$_bs_src" > "${_bs_tmpd}/stage1.c0" 2>/dev/null || {
+    [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+    rerr "self/bootstrap: failed staging stage1.c0"; return 1
+  }
+  _bs_c0_b=${#_bs_src}
+  _bs_lc_b=${#_bs_libc}
+
+  if [ "$_bs_verb" -eq 1 ]; then
+    printf 'shimu bootstrap: zero-GCC self-hosting C89 compiler (linux-x86_64)\n'
+    printf '  runtime   : sh (host_cc: bypassed; external_tools: 0)\n'
+    printf '  embedded  : stage1.c0 (%s bytes) + s1_libc.c (%s bytes) + sysroot (%s headers, %s bytes)\n' \
+      "$_bs_c0_b" "$_bs_lc_b" "$_S1_HDR_N" "$_S1_HDR_BYTES"
+  fi
+
+  # [1/4] Stage-0 (in-process POSIX sh C0) -> gen1
+  s1_mono_ms_sh; _bs_t1=$RET
+  _bs_g1="${_bs_tmpd}/gen1"
+  if ! cc_compile_to_elf64_sh "$_bs_src" 1 0 "$_bs_g1"; then
+    [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
     return 1
   fi
-  _bs_elen=$RET
-  if ! chmod 0755 "$_bs_tc" 2>/dev/null; then
-    rm -f -- "$_bs_tmp" 2>/dev/null || true
-    rerr "self/bootstrap: failed writing '$_bs_out'"; return 1
+  _bs_g1_len=$RET
+  s1_mono_ms_sh; _bs_dt1=$((RET - _bs_t1))
+  [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_g1" 2>/dev/null || true
+  s1_sha256_file_sh "$_bs_g1"; _bs_g1_sha=$RET
+  if [ "$_bs_verb" -eq 1 ]; then
+    printf '  [1/4] stage0   : stage1.c0 -> gen1 (static W^X ELF64, 0 external tools)\n'
+    printf '                   %s bytes, sha256=%s (%s ms)\n' "$_bs_g1_len" "${_bs_g1_sha:-n/a}" "$_bs_dt1"
   fi
-  mv -f -- "$_bs_tmp" "$_bs_out" 2>/dev/null || {
-    rm -f -- "$_bs_tmp" 2>/dev/null || true
-    rerr "self/bootstrap: failed moving '$_bs_out'"; return 1
-  }
-  _bs_ver=0
+
+  _bs_g2_len=0; _bs_g2_sha=""
+  _bs_g3_len=0; _bs_g3_sha=""
+  _bs_fix=0; _bs_ver=0; _bs_smk_out=""
+  _bs_final_bin=$_bs_g1
+  _bs_final_len=$_bs_g1_len
+
   _bs_arch=""
-  if command -v uname >/dev/null 2>&1; then _bs_arch=$(uname -m 2>/dev/null || true); fi
+  [ -n "$_bs_un" ] && _bs_arch=$("$_bs_un" -m 2>/dev/null || true)
   if [ "$CAP_OS" = "linux" ] && [ "$_bs_arch" = "x86_64" ] && cap_effective "exec"; then
-    case $_bs_out in */*) _bs_run=$_bs_out ;; *) _bs_run="./$_bs_out" ;; esac
-    _bs_out_s=$("$_bs_run" -p '(sys/runtime)' 2>/dev/null || true)
-    [ "$_bs_out_s" = '"stage1-elf64"' ] && _bs_ver=1
+    _bs_g2="${_bs_tmpd}/gen2"
+    _bs_g3="${_bs_tmpd}/gen3"
+    _bs_inc="${_bs_tmpd}/sysroot/include"
+    _bs_lc="${_bs_tmpd}/sysroot/s1_libc.c"
+    _bs_c0="${_bs_tmpd}/stage1.c0"
+
+    # [2/4] Self-host pass 1: gen1 -> gen2
+    s1_mono_ms_sh; _bs_t2=$RET
+    _bs_log2=$("$_bs_g1" -I "$_bs_inc" "$_bs_lc" "$_bs_c0" -o "$_bs_g2" 2>&1)
+    _bs_rc2=$?
+    s1_mono_ms_sh; _bs_dt2=$((RET - _bs_t2))
+    if [ "$_bs_rc2" -ne 0 ]; then
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: stage1 self-host pass 1 (gen1 -> gen2) failed (rc=$_bs_rc2): $_bs_log2"; return 1
+    fi
+    [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_g2" 2>/dev/null || true
+    s1_file_size_sh "$_bs_g2"; _bs_g2_len=$RET
+    s1_sha256_file_sh "$_bs_g2"; _bs_g2_sha=$RET
+    if [ "$_bs_verb" -eq 1 ]; then
+      printf '  [2/4] selfhost : gen1(stage1.c0 + s1_libc.c) -> gen2 (0 host headers, 0 host libc)\n'
+      printf '                   %s bytes, sha256=%s (%s ms)\n' "$_bs_g2_len" "${_bs_g2_sha:-n/a}" "$_bs_dt2"
+    fi
+
+    # [3/4] Triple-stage fixpoint proof: gen2 -> gen3
+    s1_mono_ms_sh; _bs_t3=$RET
+    _bs_log3=$("$_bs_g2" -I "$_bs_inc" "$_bs_lc" "$_bs_c0" -o "$_bs_g3" 2>&1)
+    _bs_rc3=$?
+    s1_mono_ms_sh; _bs_dt3=$((RET - _bs_t3))
+    if [ "$_bs_rc3" -ne 0 ]; then
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: stage1 fixpoint pass 2 (gen2 -> gen3) failed (rc=$_bs_rc3): $_bs_log3"; return 1
+    fi
+    [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_g3" 2>/dev/null || true
+    s1_file_size_sh "$_bs_g3"; _bs_g3_len=$RET
+    s1_sha256_file_sh "$_bs_g3"; _bs_g3_sha=$RET
+    _bs_cmp=$(s1_find_bin_sh cmp)
+    if [ -n "$_bs_g2_sha" ] && [ "$_bs_g2_sha" = "$_bs_g3_sha" ] && [ "$_bs_g2_len" = "$_bs_g3_len" ]; then
+      _bs_fix=1
+    elif [ -n "$_bs_cmp" ] && "$_bs_cmp" -s "$_bs_g2" "$_bs_g3" 2>/dev/null; then
+      _bs_fix=1
+    fi
+    if [ "$_bs_verb" -eq 1 ]; then
+      printf '  [3/4] fixpoint : gen2(stage1.c0 + s1_libc.c) -> gen3\n'
+      printf '                   %s bytes, sha256=%s (%s ms)\n' "$_bs_g3_len" "${_bs_g3_sha:-n/a}" "$_bs_dt3"
+      if [ "$_bs_fix" -eq 1 ]; then
+        printf '                   PROOF: sha256(gen2) == sha256(gen3) [BIT-EXACT SELF-HOSTING FIXPOINT]\n'
+      else
+        printf '                   PROOF: sha256(gen2) != sha256(gen3) [FIXPOINT MISMATCH]\n'
+      fi
+    fi
+    if [ "$_bs_fix" -ne 1 ]; then
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: self-hosting fixpoint mismatch (gen2=$_bs_g2_sha != gen3=$_bs_g3_sha)"; return 1
+    fi
+
+    # [4/4] Live C89 smoke compile & execute via gen3
+    _bs_smkc="${_bs_tmpd}/smoke.c"
+    _bs_smkb="${_bs_tmpd}/smoke"
+    cat <<'__S1_SMOKE_EOF__' > "$_bs_smkc" 2>/dev/null || printf '%s\n' \
+      '#include <stdio.h>' '#include <stdlib.h>' '#include <string.h>' '#include <math.h>' \
+      '#define SQR(x) ((x) * (x))' 'typedef enum { K_INT, K_DBL } Kind;' \
+      'typedef struct { Kind k; union { int i; double d; } u; } Box;' \
+      'static int cmp_int(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }' \
+      'int main(void) { int arr[5] = { 42, 7, 19, 3, 100 }; Box b; b.k = K_DBL; b.u.d = sqrt(SQR(3.0) + SQR(4.0)); qsort(arr, 5, sizeof(int), cmp_int); printf("sorted=%d,%d,%d,%d,%d hyp=%.1f\n", arr[0], arr[1], arr[2], arr[3], arr[4], b.u.d); return 0; }' > "$_bs_smkc"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#define SQR(x) ((x) * (x))
+typedef enum { K_INT, K_DBL } Kind;
+typedef struct { Kind k; union { int i; double d; } u; } Box;
+static int cmp_int(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+int main(void) {
+  int arr[5] = { 42, 7, 19, 3, 100 };
+  Box b; b.k = K_DBL; b.u.d = sqrt(SQR(3.0) + SQR(4.0));
+  qsort(arr, 5, sizeof(int), cmp_int);
+  printf("sorted=%d,%d,%d,%d,%d hyp=%.1f\n", arr[0], arr[1], arr[2], arr[3], arr[4], b.u.d);
+  return 0;
+}
+__S1_SMOKE_EOF__
+    s1_mono_ms_sh; _bs_t4=$RET
+    _bs_log4=$("$_bs_g3" -I "$_bs_inc" "$_bs_lc" "$_bs_smkc" -o "$_bs_smkb" 2>&1)
+    _bs_rc4c=$?
+    if [ "$_bs_rc4c" -ne 0 ]; then
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: C89 smoke compile failed (rc=$_bs_rc4c): $_bs_log4"; return 1
+    fi
+    [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_smkb" 2>/dev/null || true
+    _bs_smk_out=$("$_bs_smkb" 2>&1)
+    _bs_rc4r=$?
+    s1_mono_ms_sh; _bs_dt4=$((RET - _bs_t4))
+    if [ "$_bs_rc4r" -eq 0 ] && [ "$_bs_smk_out" = "sorted=3,7,19,42,100 hyp=5.0" ]; then
+      _bs_ver=1
+    fi
+    if [ "$_bs_verb" -eq 1 ]; then
+      printf '  [4/4] c89-smoke: gen3(stdio/stdlib/math/union/enum/double/qsort/macros) -> ELF64 -> exec\n'
+      printf '                   rc=%s, out="%s" (%s ms)\n' "$_bs_rc4r" "$_bs_smk_out" "$_bs_dt4"
+    fi
+    if [ "$_bs_ver" -ne 1 ]; then
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: C89 smoke verification failed (rc=$_bs_rc4r, out=\"$_bs_smk_out\")"; return 1
+    fi
+    _bs_final_bin=$_bs_g3
+    _bs_final_len=$_bs_g3_len
+  elif [ "$_bs_verb" -eq 1 ]; then
+    printf '  [2-4] selfhost : skipped (non-linux-x86_64 host or exec capability denied)\n'
   fi
+
+  _bs_tmp="${_bs_out}.tmp.$$"
+  req_fsr "$_bs_tmp" 0 || { [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true; return 1; }
+  if [ -e "$_bs_tmp" ] || [ -L "$_bs_tmp" ]; then
+    [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+    rerr "self/bootstrap: temp file already exists for '$_bs_out'"; return 1
+  fi
+  _bs_cp=$(s1_find_bin_sh cp)
+  if [ -n "$_bs_cp" ]; then
+    "$_bs_cp" -- "$_bs_final_bin" "$_bs_tmp" 2>/dev/null || {
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: failed writing '$_bs_out'"; return 1
+    }
+  else
+    [ -n "$_bs_mv" ] && "$_bs_mv" -- "$_bs_final_bin" "$_bs_tmp" 2>/dev/null || {
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: failed writing '$_bs_out'"; return 1
+    }
+  fi
+  [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_tmp" 2>/dev/null || true
+  if [ -n "$_bs_mv" ]; then
+    "$_bs_mv" -f -- "$_bs_tmp" "$_bs_out" 2>/dev/null || {
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmp" "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: failed moving '$_bs_out'"; return 1
+    }
+  fi
+  s1_install_sysroot_sh "$_bs_srout" || {
+    [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+    rerr "self/bootstrap: failed installing sysroot '$_bs_srout'"; return 1
+  }
+  [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+
+  s1_mono_ms_sh; _bs_tot=$((RET - _bs_t0))
+  if [ "$_bs_verb" -eq 1 ]; then
+    _bs_vs="false"; [ "$_bs_ver" -eq 1 ] && _bs_vs="true"
+    printf '  installed : %s (%s bytes, static W^X ELF64, 0 dynamic libs, verified=%s, total=%s ms)\n' \
+      "$_bs_out" "$_bs_final_len" "$_bs_vs" "$_bs_tot"
+    printf '  sysroot   : %s (%s headers + s1_libc.c)\n' "$_bs_srout" "$_S1_HDR_N"
+    printf '  invoke    : %s -I %s/include %s/s1_libc.c prog.c -o prog\n' "$_bs_out" "$_bs_srout" "$_bs_srout"
+    printf '              or: shimu --cc --stage1 prog.c -o prog\n'
+  fi
+
   mkm; _bs_m=$RET
   mk_bool 1; mput "$_bs_m" "ok" "$RET"
   mputs "$_bs_m" "path" "$_bs_out"
-  mputi "$_bs_m" "bytes" "$_bs_elen"
+  mputs "$_bs_m" "sysroot" "$_bs_srout"
+  mputi "$_bs_m" "bytes" "$_bs_final_len"
   mputs "$_bs_m" "target" "linux-x86_64"
-  mputs "$_bs_m" "runtime" "stage1-elf64"
+  mputs "$_bs_m" "compiler" "shimu-stage1"
+  mputs "$_bs_m" "runtime" "stage1-c89"
+  mputi "$_bs_m" "gen1_bytes" "$_bs_g1_len"
+  mputs "$_bs_m" "gen1_sha256" "$_bs_g1_sha"
+  mputi "$_bs_m" "gen2_bytes" "$_bs_g2_len"
+  mputs "$_bs_m" "gen2_sha256" "$_bs_g2_sha"
+  mputi "$_bs_m" "gen3_bytes" "$_bs_g3_len"
+  mputs "$_bs_m" "gen3_sha256" "$_bs_g3_sha"
+  mk_bool "$_bs_fix"; mput "$_bs_m" "fixpoint" "$RET"
+  mputs "$_bs_m" "smoke_out" "$_bs_smk_out"
   mk_bool "$_bs_ver"; mput "$_bs_m" "verified" "$RET"
+  mputi "$_bs_m" "elapsed_ms" "$_bs_tot"
   RET=$_bs_m; return 0
 }
 
@@ -3266,14 +3583,15 @@ cc_file_has_include_sh() {
 }
 
 cc_wants_expert_sh() {
-  # Sets RET: 0=Stage-0, 1=Expert C99 compile, 2=Expert diag (--no-c99), 3=Expert diag (c99), -1=C99 denied
-  _cwe_s0=0; _cwe_diag=0; _cwe_exp=0; _cwe_tgt=0; _cwe_nopre=0; _cwe_stdin=0; _cwe_run=0
+  # Sets RET: 0=Stage-0, 1=Expert C99/Stage-1 compile, 2=Expert diag (--no-c99), 3=Expert diag (c99), -1=C99 denied
+  _cwe_s0=0; _cwe_s1=0; _cwe_diag=0; _cwe_exp=0; _cwe_tgt=0; _cwe_nopre=0; _cwe_stdin=0; _cwe_run=0
   _cwe_nin=0; _cwe_fin=""
   while [ $# -gt 0 ]; do
     case $1 in
     --) break ;;
     -h|--help|-v|--version) RET=0; return 0 ;;
     --stage0) _cwe_s0=1; shift ;;
+    --stage1) _cwe_s1=1; shift ;;
     --run) _cwe_run=1; shift ;;
     --diagnose|--info) _cwe_diag=1; shift ;;
     --c99|--host|--ftlc|--no-ftlc|--cache=*|--cache-dir=*|--compiler=*|--fallback-lib=*|-c|-shared|-I?*|-L?*|-l?*)
@@ -3294,6 +3612,7 @@ cc_wants_expert_sh() {
     esac
   done
   if [ "$_cwe_s0" -eq 1 ]; then RET=0; return 0; fi
+  if [ "$_cwe_s1" -eq 1 ]; then RET=1; return 0; fi
   if [ "$_cwe_diag" -eq 1 ]; then
     if cap_is_denied "c-compiler" || cap_is_denied "exec" || cap_is_denied "fs-read"; then
       RET=2; return 0
@@ -3361,6 +3680,7 @@ do_cli_cc_sh() {
         "  --c99 / --host      Force full C99 compiler expert path (auto for #include/-I/-L/-l)" \
         "  --ftlc / --no-ftlc  Force FTLC fast static compiler, or disable auto-FTLC fast path" \
         "  --stage0            Force built-in zero-GCC Stage-0 C0 compiler" \
+        "  --stage1            Force embedded zero-GCC self-hosting Stage-1 C89 compiler + libc" \
         "  --cache <name>      Content-hashed C99 build cache (prints binary path)" \
         "  --compiler <bin>    Explicit C99 compiler override" \
         "  -o <out>            Output executable path (default: a.out)" \

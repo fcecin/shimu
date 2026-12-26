@@ -62,7 +62,7 @@ vm_init() {
 # @doc-cli -x <cmd> [args...] | Resolve and execute an installed Shimu command via cmd/resolve (base/cmd > ext/cmd > ~/.shimu/cmd).
 # @doc-cli --mcp <script> [--] [args...] | Evaluate script returning a tools map (or {tools,name,version}) and serve it as a JSON-RPC 2.0 MCP stdio server.
 # @doc-cli --cc [opts] <file.c|-> | Unified C compiler expert (auto C99 with --diagnose/--info/--cache + zero-GCC Stage-0 C0 compiler via --stage0/--target); installed as shimu-cc by --install.
-# @doc-cli --bootstrap [path] | Zero-GCC self-bootstrap: compile embedded Stage-1 C0 Lisp VM into a static Linux x86_64 ELF64 executable using built-in Stage-0 cc/compile (no host C compiler needed).
+# @doc-cli --bootstrap [path] | Zero-GCC self-bootstrap: compile embedded Stage-1 C89 compiler via Stage-0, prove bit-exact triple-stage self-hosting fixpoint (gen2 == gen3), run live C89 smoke test, and install binary + freestanding sysroot.
 # @doc-cli --install [--dry-run|--yes|--simple|--kernel-only] [dir] | Install shimu (+ native C99 binary + base/ext distro, copy-only, zero symlinks) via the embedded platform install expert.
 # @doc-cli --verify | Verify the built-in self-integrity checksum (cksum + SHA-256) of ./shimu and exit.
 # @doc-cli --spec [--brief|<ns>|--search <q>] | Emit the machine-readable self-describing JSON manifest (full, compact --brief index, scoped namespace, or substring --search).
@@ -93,7 +93,7 @@ print_usage() {
     "  --bundle <script> <out>   Bundle script + runtime into standalone exe (bakes --allow/--deny/--fs-root/--md; --pure-sh for sh bundle)" \
     "  --mcp <script> [--] [args...]  Run <script> (returning tools map or {tools,name,version}) as JSON-RPC 2.0 MCP stdio server" \
     "  --cc [opts] <file.c|->  Unified C compiler expert (auto C99 + --diagnose/--cache + zero-GCC --stage0)" \
-    "  --bootstrap [path] Zero-GCC self-bootstrap: compile native ELF64 Stage-1 VM (no gcc needed)" \
+    "  --bootstrap [path] Zero-GCC self-bootstrap: build & fixpoint-verify embedded Stage-1 C89 compiler + libc" \
     "  --install [--dry-run|--yes|--simple|--kernel-only] [dir]" \
     "                  Install shimu (+ native C binary + base/ext distro, copy-only)" \
     "  --verify        Verify self-integrity checksum of the shimu script and exit" \
@@ -694,15 +694,12 @@ main() {
     exit 0
     ;;
   bootstrap)
-    do_self_bootstrap_sh "$_boot_path"
+    _bs_v=1
+    [ "$SHIMU_JSON_OUT" -eq 1 ] && _bs_v=0
+    do_self_bootstrap_sh "$_boot_path" "$_bs_v"
     [ "$ERR" -ne 0 ] && cli_fail_exit "$ERR_MSG"
     if [ "$SHIMU_JSON_OUT" -eq 1 ]; then
       emit_json_result 1 "$RET" || exit 1
-    else
-      _bm=$RET
-      mget "$_bm" "path"; vget _bp "$RET"
-      mget "$_bm" "bytes"; vget _bb "$RET"
-      printf 'Bootstrapped zero-GCC native ELF64: %s (%s bytes)\n' "$_bp" "$_bb"
     fi
     exit 0
     ;;
