@@ -10,8 +10,8 @@ exit /b %ERRORLEVEL%
 <!-- '
 # __SHIMU_SH_START__
 # NOTE: Amalgamated by ./build.sh from src/{sh,c,c0,win,web}/ — edit src/ instead.
-# SHIMU_CKSUM=818246190-3850251
-# SHIMU_SHA256=077fa0d492d855efca3d4bfe1d98a9357be3ee7458791b0279e9978ba1758574
+# SHIMU_CKSUM=362705553-4663140
+# SHIMU_SHA256=02db3f6fe3f664f9d4282ac512cea1c9c1dbebd9bbea2ddd03a9f4c863f75637
 # ============================================================================
 # shimu - Portable AI-Native Scripting Language Interpreter
 #
@@ -85,12 +85,12 @@ if [ "$_shimu_f" -eq 0 ]; then
     _shimu_ok=1
     if [ -r "${_shimu_nb}.id" ]; then
       IFS= read -r _shimu_id < "${_shimu_nb}.id" || _shimu_id=""
-      if [ "$_shimu_id" != "150138915-3450640" ]; then
+      if [ "$_shimu_id" != "2220801314-3827846" ]; then
         _shimu_ok=0
       fi
     else
       _shimu_id=$("$_shimu_nb" --build-id 2>/dev/null || true)
-      if [ "$_shimu_id" != "150138915-3450640" ]; then
+      if [ "$_shimu_id" != "2220801314-3827846" ]; then
         _shimu_ok=0
       fi
     fi
@@ -115,7 +115,7 @@ if [ "$_shimu_f" -eq 0 ]; then
       if [ -t 0 ] && [ -t 2 ]; then
         printf 'shimu: stale native binary (build-id mismatch)\n' >&2
         printf '  binary: %s (id: %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" >&2
-        printf '  script: %s (id: %s)\n\n' "$0" "150138915-3450640" >&2
+        printf '  script: %s (id: %s)\n\n' "$0" "2220801314-3827846" >&2
         printf '  [1] Recompile native binary now (recommended)\n' >&2
         printf '  [2] Remove stale binary & run POSIX sh\n' >&2
         printf '  [3] Run POSIX sh once (keep stale binary)\n' >&2
@@ -133,7 +133,7 @@ if [ "$_shimu_f" -eq 0 ]; then
             _shimu_self=$0
             [ -r "$_shimu_self" ] || _shimu_self=$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")
             if /bin/sh "$_shimu_self" --pure-sh -e '(let ((r (self/install (nth (sys/args) 0)))) (if (and (get r "ok") (get r "verified")) (sys/exit 0) (sys/exit 1)))' -- "$_shimu_nb" >/dev/null; then
-              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "150138915-3450640" >&2
+              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "2220801314-3827846" >&2
               exit 0
             else
               printf 'shimu: recompile failed. Check C compiler/permissions, or re-run with --pure-sh.\n' >&2
@@ -166,7 +166,7 @@ if [ "$_shimu_f" -eq 0 ]; then
           esac
         done
       else
-        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "150138915-3450640" >&2
+        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "2220801314-3827846" >&2
         printf 'shimu: refusing silent POSIX sh fallback. Recompile with: shimu --install --yes (or pass --pure-sh / remove stale binary).\n' >&2
         exit 2
       fi
@@ -312,7 +312,7 @@ unset _shimu_f _shimu_sk _shimu_a _shimu_nb _shimu_d _shimu_w _shimu_ok _shimu_i
       _shimu_nl _shimu_el _shimu_en _shimu_ev _shimu_set _shimu_rhs _shimu_q _shimu_r
 
 SHIMU_VERSION="0.2.1"
-SHIMU_BUILD_ID="150138915-3450640"
+SHIMU_BUILD_ID="2220801314-3827846"
 SHIMU_SCRIPT_PATH=$0
 case $0 in
 */*) _shimu_cd0=${0%/*}; [ -z "$_shimu_cd0" ] && _shimu_cd0="/" ;;
@@ -13986,7 +13986,7 @@ clean_stale_dir_sh() {
   req_fsr "$_cs_d" 1 || return 1
   _cs_dp=$_cs_d; case $_cs_dp in -*) _cs_dp="./$_cs_dp" ;; esac
   _cs_n=0
-  for _cs_nm in shimu shimu.cmd shimu-native shimu-native.id shimu-native.exe shimu-cc shimu-ftlc shimu-stage1 shimu-run shimu-ces; do
+  for _cs_nm in shimu shimu.cmd shimu-native shimu-native.id shimu-native.exe shimu-cc shimu-ftlc shimu-stage1 shimu-stage2 shimu-run shimu-ces; do
     _cs_fp="${_cs_dp}/${_cs_nm}"
     if [ -f "$_cs_fp" ] || [ -L "$_cs_fp" ]; then
       if rm -f -- "$_cs_fp" 2>/dev/null; then
@@ -14109,8 +14109,8 @@ do_cli_install() {
       _ci_nb=$RET
       if [ -z "$_ci_nb" ] && [ "$_ci_dry" -eq 0 ] && cap_effective "c-compiler"; then
         _ci_tmpn="${_ci_tmpd}/shimu-native"
-        [ "$SHIMU_JSON_OUT" -eq 0 ] && printf 'shimu: compiling native binary with %s...\n' "$CAP_CC" >&2
-        if do_self_compile "$_ci_tmpn"; then
+        _ci_p=0; [ "$SHIMU_JSON_OUT" -eq 0 ] && _ci_p=1
+        if do_self_compile "$_ci_tmpn" "$_ci_p"; then
           _ci_precomp=$_ci_tmpn
           _ci_precomp_cc=$CAP_CC
           _ci_nb=$_ci_precomp
@@ -14258,8 +14258,8 @@ do_cli_install() {
       }
     fi
     if [ -z "$_ci_native" ]; then
-      [ "$SHIMU_JSON_OUT" -eq 0 ] && printf 'shimu: compiling native binary with %s...\n' "$CAP_CC" >&2
-      if do_self_compile "$_ci_npath"; then
+      _ci_p=0; [ "$SHIMU_JSON_OUT" -eq 0 ] && _ci_p=1
+      if do_self_compile "$_ci_npath" "$_ci_p"; then
         if mget "$RET" "path"; then
           vget _ci_native "$RET"
         fi
@@ -14307,9 +14307,24 @@ do_cli_install() {
   fi
 
   if [ "$_ci_run_bootstrap" -eq 1 ] && [ "$SHIMU_JSON_OUT" -eq 0 ]; then
-    _ci_s1_dst="${_ci_dir%/}/shimu-stage1"
-    if do_self_bootstrap_sh "$_ci_s1_dst" 1; then
-      _ci_stage1=$_ci_s1_dst
+    _ci_s2_dst="${_ci_dir%/}/shimu-stage2"
+    if do_self_bootstrap_sh "$_ci_s2_dst" 1; then
+      _ci_stage1=$_ci_s2_dst
+      # On a sealed zero-GCC Linux x86_64 box, also compile shimu-native offline with Stage-2!
+      if [ -z "$_ci_native" ] && [ -x "$_ci_s2_dst" ] && [ -d "${_ci_s2_dst}.sysroot/include" ]; then
+        _ci_s2_tmpc="${_ci_dir%/}/.shimu_s2_self.$$.c"
+        _ci_s2_nat="${_ci_dir%/}/shimu-native"
+        printf 'shimu: compiling native binary offline with embedded Stage-2 C99 compiler...\n' >&2
+        if emit_c_source > "$_ci_s2_tmpc" 2>/dev/null && \
+           "$_ci_s2_dst" -I "${_ci_s2_dst}.sysroot/include" "$_ci_s2_tmpc" -o "${_ci_s2_nat}.tmp.$$" 2>/dev/null && \
+           chmod 0755 "${_ci_s2_nat}.tmp.$$" 2>/dev/null && \
+           mv -f -- "${_ci_s2_nat}.tmp.$$" "$_ci_s2_nat" 2>/dev/null; then
+          printf '%s\n' "$SHIMU_BUILD_ID" > "${_ci_s2_nat}.id" 2>/dev/null || true
+          _ci_native=$_ci_s2_nat
+          printf 'Compiled native binary (zero-GCC Stage-2 C99): %s\n' "$_ci_s2_nat"
+        fi
+        rm -f -- "$_ci_s2_tmpc" "${_ci_s2_nat}.tmp.$$" 2>/dev/null || true
+      fi
     else
       ERR=0; ERR_MSG=""
     fi
@@ -14540,10 +14555,11 @@ read_file_exact_env() {
 }
 
 do_self_compile() {
-  # do_self_compile <out_path> -> RET = map {ok, path, compiler, runtime, verified}
+  # do_self_compile <out_path> [show_progress:0|1] -> RET = map {ok, path, compiler, runtime, verified}
   req_cap "c-compiler" || return 1
   req_cap "fs-write" || return 1
   _sc_out=$1
+  _sc_prog=${2:-0}
   req_fsr "$_sc_out" 1 || return 1
   if ! mk_priv_tmpdir_sh "shimu_build_"; then
     rerr "self/compile: failed to create temp dir"
@@ -14564,11 +14580,30 @@ do_self_compile() {
   _sc_genbin="$_sc_dir/mkembed"
   _sc_hdr="$_sc_dir/shimu_embedded_src.h"
 
+  _sc_tty=0
+  [ "$_sc_prog" -eq 1 ] && [ -t 2 ] && _sc_tty=1
+  if [ "$_sc_prog" -eq 1 ]; then
+    if [ "$_sc_tty" -eq 1 ]; then
+      printf '\rshimu: [1/3] extracting embedded C99 source...      ' >&2
+    else
+      printf 'shimu: [1/3] extracting embedded C99 source...\n' >&2
+    fi
+  fi
+
   emit_c_source > "$_sc_src" || {
+    [ "$_sc_tty" -eq 1 ] && printf '\n' >&2
     rm -rf -- "$_sc_dir" 2>/dev/null
     rerr "self/compile: failed to write C source"
     return 1
   }
+
+  if [ "$_sc_prog" -eq 1 ]; then
+    if [ "$_sc_tty" -eq 1 ]; then
+      printf '\rshimu: [2/3] preparing self-hosted C99 bundle...    ' >&2
+    else
+      printf 'shimu: [2/3] preparing self-hosted C99 bundle...\n' >&2
+    fi
+  fi
 
   # Tiny C helper to embed shimu.c as a byte array header so the compiled binary
   # is 100% self-contained and can re-emit & re-compile itself without shimu.sh!
@@ -14608,18 +14643,65 @@ __MKEMBED_EOF__
     esac
   fi
 
-  if [ "${CAP_CC_IS_ZIG:-0}" -eq 1 ]; then
-    if [ "$_sc_has_emb" -eq 1 ]; then
-      _sc_log=$(TMPDIR="$_sc_dir" "$CAP_CC" cc -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -DSHIMU_HAS_EMBEDDED_SRC "-I$_sc_dir" -o "$_sc_out" "$_sc_src" 2>&1)
+  _sc_logf="$_sc_dir/cc.log"
+  if [ "$_sc_prog" -eq 1 ]; then
+    if [ "$_sc_tty" -eq 1 ]; then
+      printf '\rshimu: [3/3] compiling native binary with %s... 0s   ' "$CAP_CC" >&2
     else
-      _sc_log=$(TMPDIR="$_sc_dir" "$CAP_CC" cc -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -o "$_sc_out" "$_sc_src" 2>&1)
+      printf 'shimu: [3/3] compiling native binary with %s (one-time build, ~15-20s)' "$CAP_CC" >&2
     fi
-  elif [ "$_sc_has_emb" -eq 1 ]; then
-    _sc_log=$(TMPDIR="$_sc_dir" "$CAP_CC" -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -DSHIMU_HAS_EMBEDDED_SRC "-I$_sc_dir" -o "$_sc_out" "$_sc_src" 2>&1)
+    if [ "${CAP_CC_IS_ZIG:-0}" -eq 1 ]; then
+      if [ "$_sc_has_emb" -eq 1 ]; then
+        TMPDIR="$_sc_dir" "$CAP_CC" cc -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -DSHIMU_HAS_EMBEDDED_SRC "-I$_sc_dir" -o "$_sc_out" "$_sc_src" >"$_sc_logf" 2>&1 &
+      else
+        TMPDIR="$_sc_dir" "$CAP_CC" cc -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -o "$_sc_out" "$_sc_src" >"$_sc_logf" 2>&1 &
+      fi
+    elif [ "$_sc_has_emb" -eq 1 ]; then
+      TMPDIR="$_sc_dir" "$CAP_CC" -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -DSHIMU_HAS_EMBEDDED_SRC "-I$_sc_dir" -o "$_sc_out" "$_sc_src" >"$_sc_logf" 2>&1 &
+    else
+      TMPDIR="$_sc_dir" "$CAP_CC" -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -o "$_sc_out" "$_sc_src" >"$_sc_logf" 2>&1 &
+    fi
+    _sc_pid=$!
+    _sc_sec=0
+    while kill -0 "$_sc_pid" 2>/dev/null; do
+      sleep 1 2>/dev/null || break
+      _sc_sec=$((_sc_sec + 1))
+      if [ "$_sc_tty" -eq 1 ]; then
+        printf '\rshimu: [3/3] compiling native binary with %s... %ds   ' "$CAP_CC" "$_sc_sec" >&2
+      elif [ $((_sc_sec % 2)) -eq 0 ]; then
+        printf '.' >&2
+      fi
+    done
+    wait "$_sc_pid"
+    _sc_rc=$?
+    if [ "$_sc_tty" -eq 1 ]; then
+      if [ "$_sc_rc" -eq 0 ]; then
+        printf '\rshimu: [3/3] compiling native binary with %s... done (%ds)   \n' "$CAP_CC" "$_sc_sec" >&2
+      else
+        printf '\rshimu: [3/3] compiling native binary with %s... failed (%ds) \n' "$CAP_CC" "$_sc_sec" >&2
+      fi
+    else
+      if [ "$_sc_rc" -eq 0 ]; then
+        printf ' done (%ds)\n' "$_sc_sec" >&2
+      else
+        printf ' failed (%ds)\n' "$_sc_sec" >&2
+      fi
+    fi
+    _sc_log=$(cat "$_sc_logf" 2>/dev/null || true)
   else
-    _sc_log=$(TMPDIR="$_sc_dir" "$CAP_CC" -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -o "$_sc_out" "$_sc_src" 2>&1)
+    if [ "${CAP_CC_IS_ZIG:-0}" -eq 1 ]; then
+      if [ "$_sc_has_emb" -eq 1 ]; then
+        _sc_log=$(TMPDIR="$_sc_dir" "$CAP_CC" cc -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -DSHIMU_HAS_EMBEDDED_SRC "-I$_sc_dir" -o "$_sc_out" "$_sc_src" 2>&1)
+      else
+        _sc_log=$(TMPDIR="$_sc_dir" "$CAP_CC" cc -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -o "$_sc_out" "$_sc_src" 2>&1)
+      fi
+    elif [ "$_sc_has_emb" -eq 1 ]; then
+      _sc_log=$(TMPDIR="$_sc_dir" "$CAP_CC" -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -DSHIMU_HAS_EMBEDDED_SRC "-I$_sc_dir" -o "$_sc_out" "$_sc_src" 2>&1)
+    else
+      _sc_log=$(TMPDIR="$_sc_dir" "$CAP_CC" -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -o "$_sc_out" "$_sc_src" 2>&1)
+    fi
+    _sc_rc=$?
   fi
-  _sc_rc=$?
   rm -rf -- "$_sc_dir" 2>/dev/null || true
 
   if [ "$_sc_rc" -ne 0 ]; then
@@ -30997,7 +31079,8 @@ cc_push64_sh() {
 cc_write_elf64_direct_sh() {
   # cc_write_elf64_direct_sh <hdr_lid> <hdr_n> <rx_fsz> <doff> <out_file>
   _wed_hl=$1; _wed_hn=$2; _wed_rx=$3; _wed_df=$4; _wed_f=$5
-  if command -v python3 >/dev/null 2>&1; then
+  _wed_py=$(s1_find_bin_sh python3)
+  if [ -n "$_wed_py" ]; then
     { : > "$_wed_f"; } 2>/dev/null || return 1
     {
       _wi=0; _wb=""
@@ -31033,7 +31116,7 @@ cc_write_elf64_direct_sh() {
         if [ $((_wi % 256)) -eq 0 ]; then printf '%s\n' "$_wb"; _wb=""; fi
       done
       [ -n "$_wb" ] && printf '%s\n' "$_wb"
-    } | python3 -I -W ignore -c 'import sys
+    } | "$_wed_py" -I -W ignore -c 'import sys
 with open(sys.argv[1], "wb") as f:
     f.write(bytes(int(x) for x in sys.stdin.read().split()))' "$_wed_f" 2>/dev/null
     return $?
@@ -31073,6 +31156,7 @@ with open(sys.argv[1], "wb") as f:
       if [ $((_wi % 64)) -eq 0 ]; then printf "$_wf"; _wf=""; fi
     done
     [ -n "$_wf" ] && printf "$_wf"
+    :
   } > "$_wed_f" 2>/dev/null
 }
 
@@ -31081,10 +31165,11 @@ cc_compile_to_elf64_sh() {
   _usrc=$1; _upre=$2; _udef=$3; _uout=${4:-}
   if [ "${#_usrc}" -gt 524288 ]; then rerr "cc/compile: source exceeds 512 KiB limit"; return 1; fi
   # Avoid dash's 39-bucket shell variable hash cliff on large Stage-0 programs when bash is available
+  _b_bash=$(s1_find_bin_sh bash)
   if [ -n "$_uout" ] && [ -z "${BASH_VERSION:-}" ] && [ "${SHIMU_BUNDLED_SH:-0}" != "1" ] && [ "${#_usrc}" -gt 4096 ] && \
      cap_effective "exec" && cap_effective "fs-write" && [ -z "${SANDBOX_FS_ROOT:-}" ] && \
      [ -n "${SHIMU_SCRIPT_PATH:-}" ] && [ -f "$SHIMU_SCRIPT_PATH" ] && [ -r "$SHIMU_SCRIPT_PATH" ] && \
-     command -v bash >/dev/null 2>&1; then
+     [ -n "$_b_bash" ]; then
     if mk_priv_tmpdir_sh "shimu_s0b_"; then
       _b_dir=$RET
       _b_src="${_b_dir}/in.c"
@@ -31102,16 +31187,16 @@ cc_compile_to_elf64_sh() {
         done
       fi
       set -- "$@" "$_b_src" -o "$_uout"
-      bash "$@" >/dev/null 2>"$_b_err"
+      "$_b_bash" "$@" >/dev/null 2>"$_b_err"
       _b_rc=$?
       if [ "$_b_rc" -eq 0 ] && [ -f "$_uout" ]; then
-        _b_sz=$(wc -c < "$_uout" 2>/dev/null | tr -d ' \t\r\n')
-        rm -rf -- "$_b_dir" 2>/dev/null || /bin/rm -rf -- "$_b_dir" 2>/dev/null || true
+        s1_file_size_sh "$_uout"; _b_sz=$RET
+        _b_rm=$(s1_find_bin_sh rm); [ -n "$_b_rm" ] && "$_b_rm" -rf -- "$_b_dir" 2>/dev/null || true
         RET=${_b_sz:-0}
         return 0
       fi
-      _b_em=$(cat "$_b_err" 2>/dev/null || true)
-      rm -rf -- "$_b_dir" 2>/dev/null || /bin/rm -rf -- "$_b_dir" 2>/dev/null || true
+      _b_cat=$(s1_find_bin_sh cat); _b_em=""; [ -n "$_b_cat" ] && _b_em=$("$_b_cat" "$_b_err" 2>/dev/null || true)
+      _b_rm=$(s1_find_bin_sh rm); [ -n "$_b_rm" ] && "$_b_rm" -rf -- "$_b_dir" 2>/dev/null || true
       _b_em=${_b_em#'shimu error: '}
       rerr "${_b_em:-cc/compile: Stage-0 bash compile failed}"
       return 1
@@ -31589,9 +31674,10 @@ call_builtin_cc() {
       req_fsr "$_s0_tmp" 0 || return 1
       if [ -e "$_s0_tmp" ] || [ -L "$_s0_tmp" ]; then rerr "cc/build: temp file already exists"; return 1; fi
       case $_s0_tmp in -*) _s0_tc="./$_s0_tmp" ;; *) _s0_tc=$_s0_tmp ;; esac
+      _s0_ch=$(s1_find_bin_sh chmod); _s0_mv=$(s1_find_bin_sh mv); _s0_rm=$(s1_find_bin_sh rm)
       if [ "$CC_OPT_TGT" = "linux-x86_64" ]; then
-        if ! cc_compile_to_elf64_sh "$_s0_src" "$CC_OPT_PRE" "$CC_OPT_DEF" "$_s0_tmp" || ! chmod 0755 "$_s0_tc" 2>/dev/null; then
-          rm -f -- "$_s0_tmp" 2>/dev/null || true
+        if ! cc_compile_to_elf64_sh "$_s0_src" "$CC_OPT_PRE" "$CC_OPT_DEF" "$_s0_tmp" || [ -z "$_s0_ch" ] || ! "$_s0_ch" 0755 "$_s0_tc" 2>/dev/null; then
+          [ -n "$_s0_rm" ] && "$_s0_rm" -f -- "$_s0_tmp" 2>/dev/null || true
           [ "$ERR" -eq 0 ] && rerr "cc/build: cannot write output file '$_s0_out'"
           return 1
         fi
@@ -31603,15 +31689,15 @@ call_builtin_cc() {
         wasm32)         cc_compile_to_wasm32_sh "$_s0_src" "$CC_OPT_PRE" "$CC_OPT_DEF" || return 1 ;;
         esac
         _s0_bin=$RET; llen _s0_blen "$_s0_bin"
-        if ! gz_write_list_sh "$_s0_bin" "$_s0_blen" "$_s0_tmp" || ! chmod 0755 "$_s0_tc" 2>/dev/null; then
-          rm -f -- "$_s0_tmp" 2>/dev/null || true
+        if ! gz_write_list_sh "$_s0_bin" "$_s0_blen" "$_s0_tmp" || [ -z "$_s0_ch" ] || ! "$_s0_ch" 0755 "$_s0_tc" 2>/dev/null; then
+          [ -n "$_s0_rm" ] && "$_s0_rm" -f -- "$_s0_tmp" 2>/dev/null || true
           rerr "cc/build: cannot write output file '$_s0_out'"; return 1
         fi
       fi
-      mv -f -- "$_s0_tmp" "$_s0_out" 2>/dev/null || {
-        rm -f -- "$_s0_tmp" 2>/dev/null || true
+      if [ -z "$_s0_mv" ] || ! "$_s0_mv" -f -- "$_s0_tmp" "$_s0_out" 2>/dev/null; then
+        [ -n "$_s0_rm" ] && "$_s0_rm" -f -- "$_s0_tmp" 2>/dev/null || true
         rerr "cc/build: failed renaming output file '$_s0_out'"; return 1
-      }
+      fi
       mks "$_s0_out"; return 0
     fi
     if cap_is_denied "c-compiler"; then rerr "capability denied: c-compiler"; return 1; fi
@@ -31837,51 +31923,73 @@ s1_file_size_sh() {
   fi
 }
 
-s1_install_sysroot_sh() {
-  # s1_install_sysroot_sh <root_dir> -> extracts s1_libc.c + include/*.h + include/sys/*.h; sets _S1_HDR_N, _S1_HDR_BYTES
-  _isr_d=$1
-  _isr_mk=$(s1_find_bin_sh mkdir)
-  [ -z "$_isr_mk" ] && return 1
-  "$_isr_mk" -p -- "${_isr_d}/include/sys" 2>/dev/null || return 1
-  emit_stage1_libc > "${_isr_d}/s1_libc.c" 2>/dev/null || return 1
-  _isr_tmp="${_isr_d}/._s1_sr.$$"
-  emit_stage1_sysroot_archive > "$_isr_tmp" 2>/dev/null || return 1
-  _S1_HDR_N=0; _S1_HDR_BYTES=0
-  _isr_cur=""
-  _isr_buf=""
-  while IFS= read -r _isr_ln || [ -n "$_isr_ln" ]; do
-    case $_isr_ln in
+s1_install_inc_dir_sh() {
+  # s1_install_inc_dir_sh <inc_dir> -> extracts Stage-1 C89 headers
+  _s1i_d=$1
+  _s1i_mk=$(s1_find_bin_sh mkdir)
+  [ -z "$_s1i_mk" ] && return 1
+  "$_s1i_mk" -p -- "${_s1i_d}/sys" 2>/dev/null || return 1
+  _s1i_tmp="${_s1i_d}/._s1_sr.$$"
+  emit_stage1_sysroot_archive > "$_s1i_tmp" 2>/dev/null || return 1
+  _s1i_cur=""; _s1i_buf=""
+  while IFS= read -r _s1i_ln || [ -n "$_s1i_ln" ]; do
+    case $_s1i_ln in
     '@@@SHIMU_S1_HDR:'*)
-      if [ -n "$_isr_cur" ]; then
-        printf '%s' "$_isr_buf" > "${_isr_d}/include/${_isr_cur}" 2>/dev/null || { _isr_rm=$(s1_find_bin_sh rm); [ -n "$_isr_rm" ] && "$_isr_rm" -f -- "$_isr_tmp" 2>/dev/null; return 1; }
-        _S1_HDR_BYTES=$((_S1_HDR_BYTES + ${#_isr_buf}))
+      if [ -n "$_s1i_cur" ]; then
+        printf '%s' "$_s1i_buf" > "${_s1i_d}/${_s1i_cur}" 2>/dev/null || { _s1i_rm=$(s1_find_bin_sh rm); [ -n "$_s1i_rm" ] && "$_s1i_rm" -f -- "$_s1i_tmp" 2>/dev/null; return 1; }
       fi
-      _isr_cur=${_isr_ln#'@@@SHIMU_S1_HDR:'}
-      _isr_buf=""
-      _S1_HDR_N=$((_S1_HDR_N + 1))
+      _s1i_cur=${_s1i_ln#'@@@SHIMU_S1_HDR:'}; _s1i_buf=""
       ;;
-    *)
-      _isr_buf="${_isr_buf}${_isr_ln}${NL}"
-      ;;
+    *) _s1i_buf="${_s1i_buf}${_s1i_ln}${NL}" ;;
     esac
-  done < "$_isr_tmp"
-  if [ -n "$_isr_cur" ]; then
-    printf '%s' "$_isr_buf" > "${_isr_d}/include/${_isr_cur}" 2>/dev/null || { _isr_rm=$(s1_find_bin_sh rm); [ -n "$_isr_rm" ] && "$_isr_rm" -f -- "$_isr_tmp" 2>/dev/null; return 1; }
-    _S1_HDR_BYTES=$((_S1_HDR_BYTES + ${#_isr_buf}))
+  done < "$_s1i_tmp"
+  if [ -n "$_s1i_cur" ]; then
+    printf '%s' "$_s1i_buf" > "${_s1i_d}/${_s1i_cur}" 2>/dev/null || { _s1i_rm=$(s1_find_bin_sh rm); [ -n "$_s1i_rm" ] && "$_s1i_rm" -f -- "$_s1i_tmp" 2>/dev/null; return 1; }
   fi
-  _isr_rm=$(s1_find_bin_sh rm); [ -n "$_isr_rm" ] && "$_isr_rm" -f -- "$_isr_tmp" 2>/dev/null || true
+  _s1i_rm=$(s1_find_bin_sh rm); [ -n "$_s1i_rm" ] && "$_s1i_rm" -f -- "$_s1i_tmp" 2>/dev/null || true
+  return 0
+}
+
+s2_install_sysroot_sh() {
+  # s2_install_sysroot_sh <root_dir> -> extracts Stage-2 C99 sysroot into <root_dir>/include; sets _S2_HDR_N, _S2_HDR_BYTES
+  _s2i_d=$1
+  _s2i_mk=$(s1_find_bin_sh mkdir)
+  [ -z "$_s2i_mk" ] && return 1
+  "$_s2i_mk" -p -- "${_s2i_d}/include/sys" "${_s2i_d}/include/arpa" "${_s2i_d}/include/netinet" 2>/dev/null || return 1
+  _s2i_tmp="${_s2i_d}/._s2_sr.$$"
+  emit_stage2_sysroot_archive > "$_s2i_tmp" 2>/dev/null || return 1
+  _S2_HDR_N=0; _S2_HDR_BYTES=0
+  _s2i_cur=""; _s2i_buf=""
+  while IFS= read -r _s2i_ln || [ -n "$_s2i_ln" ]; do
+    case $_s2i_ln in
+    '@@@SHIMU_S2_HDR:'*)
+      if [ -n "$_s2i_cur" ]; then
+        printf '%s' "$_s2i_buf" > "${_s2i_d}/include/${_s2i_cur}" 2>/dev/null || { _s2i_rm=$(s1_find_bin_sh rm); [ -n "$_s2i_rm" ] && "$_s2i_rm" -f -- "$_s2i_tmp" 2>/dev/null; return 1; }
+        _S2_HDR_BYTES=$((_S2_HDR_BYTES + ${#_s2i_buf}))
+      fi
+      _s2i_cur=${_s2i_ln#'@@@SHIMU_S2_HDR:'}; _s2i_buf=""
+      _S2_HDR_N=$((_S2_HDR_N + 1))
+      ;;
+    *) _s2i_buf="${_s2i_buf}${_s2i_ln}${NL}" ;;
+    esac
+  done < "$_s2i_tmp"
+  if [ -n "$_s2i_cur" ]; then
+    printf '%s' "$_s2i_buf" > "${_s2i_d}/include/${_s2i_cur}" 2>/dev/null || { _s2i_rm=$(s1_find_bin_sh rm); [ -n "$_s2i_rm" ] && "$_s2i_rm" -f -- "$_s2i_tmp" 2>/dev/null; return 1; }
+    _S2_HDR_BYTES=$((_S2_HDR_BYTES + ${#_s2i_buf}))
+  fi
+  _s2i_rm=$(s1_find_bin_sh rm); [ -n "$_s2i_rm" ] && "$_s2i_rm" -f -- "$_s2i_tmp" 2>/dev/null || true
   return 0
 }
 
 do_self_bootstrap_sh() {
-  # do_self_bootstrap_sh [out_path] [verbose:0|1] -> {ok, path, sysroot, bytes, target, compiler, runtime, gen1..3, fixpoint, smoke_out, verified, elapsed_ms}
+  # do_self_bootstrap_sh [out_path] [verbose:0|1]
   req_cap "fs-write" || return 1
   _bs_out=$1
   _bs_verb=${2:-0}
   s1_mono_ms_sh; _bs_t0=$RET
   if [ -z "$_bs_out" ]; then
-    if [ -n "${HOME:-}" ]; then _bs_out="${HOME}/.local/bin/shimu-stage1"
-    else _bs_out="./shimu-stage1"; fi
+    if [ -n "${HOME:-}" ]; then _bs_out="${HOME}/.local/bin/shimu-stage2"
+    else _bs_out="./shimu-stage2"; fi
   fi
   _bs_srout="${_bs_out}.sysroot"
   req_fsr "$_bs_out" 1 || return 1
@@ -31892,50 +32000,49 @@ do_self_bootstrap_sh() {
   _bs_mv=$(s1_find_bin_sh mv)
   _bs_rm=$(s1_find_bin_sh rm)
   _bs_un=$(s1_find_bin_sh uname)
+  _bs_cp=$(s1_find_bin_sh cp)
 
   case $_bs_out in
   */*) _bs_par=${_bs_out%/*}; [ -n "$_bs_par" ] && [ -n "$_bs_mk" ] && "$_bs_mk" -p -- "$_bs_par" 2>/dev/null || true ;;
   esac
 
-  _bs_src=$(emit_stage1_c0; printf x)
-  _bs_src=${_bs_src%x}
-  _bs_libc=$(emit_stage1_libc; printf x)
-  _bs_libc=${_bs_libc%x}
+  _bs_src=$(emit_stage1_c0; printf x); _bs_src=${_bs_src%x}
+  _bs_libc=$(emit_stage1_libc; printf x); _bs_libc=${_bs_libc%x}
 
   _bs_tmpd=""
   _bs_mkt=$(s1_find_bin_sh mktemp)
   if [ -n "$_bs_mkt" ]; then
-    _bs_tmpd=$(umask 077 && "$_bs_mkt" -d "${TMPDIR:-/tmp}/shimu_s1boot.XXXXXX" 2>/dev/null || true)
+    _bs_tmpd=$(umask 077 && "$_bs_mkt" -d "${TMPDIR:-/tmp}/shimu_s2boot.XXXXXX" 2>/dev/null || true)
   fi
   if [ -z "$_bs_tmpd" ] && [ -n "$_bs_mk" ]; then
-    _bs_tmpd="${TMPDIR:-/tmp}/shimu_s1boot_$$"
+    _bs_tmpd="${TMPDIR:-/tmp}/shimu_s2boot_$$"
     (umask 077 && "$_bs_mk" -p -- "$_bs_tmpd") 2>/dev/null || _bs_tmpd=""
   fi
   if [ -z "$_bs_tmpd" ]; then
     rerr "self/bootstrap: failed to create temp workspace"; return 1
   fi
 
-  if ! s1_install_sysroot_sh "${_bs_tmpd}/sysroot"; then
+  if ! s1_install_inc_dir_sh "${_bs_tmpd}/s1_sysroot/include" || ! s2_install_sysroot_sh "${_bs_tmpd}/s2_sysroot"; then
     [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
-    rerr "self/bootstrap: failed staging embedded sysroot"; return 1
+    rerr "self/bootstrap: failed staging embedded sysroots"; return 1
   fi
-  printf '%s' "$_bs_src" > "${_bs_tmpd}/stage1.c0" 2>/dev/null || {
-    [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
-    rerr "self/bootstrap: failed staging stage1.c0"; return 1
-  }
+  printf '%s' "$_bs_src" > "${_bs_tmpd}/stage1.c0" 2>/dev/null || { [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true; rerr "self/bootstrap: failed staging stage1.c0"; return 1; }
+  printf '%s' "$_bs_libc" > "${_bs_tmpd}/s1_sysroot/s1_libc.c" 2>/dev/null || { [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true; rerr "self/bootstrap: failed staging s1_libc.c"; return 1; }
+  emit_stage2_c > "${_bs_tmpd}/stage2.c" 2>/dev/null || { [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true; rerr "self/bootstrap: failed staging stage2.c"; return 1; }
+  s1_file_size_sh "${_bs_tmpd}/stage2.c"; _bs_s2_b=$RET
   _bs_c0_b=${#_bs_src}
   _bs_lc_b=${#_bs_libc}
 
   if [ "$_bs_verb" -eq 1 ]; then
-    printf 'shimu bootstrap: zero-GCC self-hosting C89 compiler (linux-x86_64)\n'
+    printf 'shimu bootstrap: zero-GCC self-hosting C89 -> C99 compiler chain (linux-x86_64)\n'
     printf '  runtime   : sh (host_cc: bypassed; external_tools: 0)\n'
-    printf '  embedded  : stage1.c0 (%s bytes) + s1_libc.c (%s bytes) + sysroot (%s headers, %s bytes)\n' \
-      "$_bs_c0_b" "$_bs_lc_b" "$_S1_HDR_N" "$_S1_HDR_BYTES"
+    printf '  embedded  : stage1.c0 (%s B) + s1_libc.c (%s B) + stage2.c (%s B) + sysroot (%s headers, %s B)\n' \
+      "$_bs_c0_b" "$_bs_lc_b" "$_bs_s2_b" "$_S2_HDR_N" "$_S2_HDR_BYTES"
   fi
 
-  # [1/4] Stage-0 (in-process POSIX sh C0) -> gen1
+  # [1/6] Stage-0 -> s1_gen1
   s1_mono_ms_sh; _bs_t1=$RET
-  _bs_g1="${_bs_tmpd}/gen1"
+  _bs_g1="${_bs_tmpd}/s1_gen1"
   if ! cc_compile_to_elf64_sh "$_bs_src" 1 0 "$_bs_g1"; then
     [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
     return 1
@@ -31945,125 +32052,132 @@ do_self_bootstrap_sh() {
   [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_g1" 2>/dev/null || true
   s1_sha256_file_sh "$_bs_g1"; _bs_g1_sha=$RET
   if [ "$_bs_verb" -eq 1 ]; then
-    printf '  [1/4] stage0   : stage1.c0 -> gen1 (static W^X ELF64, 0 external tools)\n'
-    printf '                   %s bytes, sha256=%s (%s ms)\n' "$_bs_g1_len" "${_bs_g1_sha:-n/a}" "$_bs_dt1"
+    printf '  [1/6] stage0    : stage1.c0 -> s1_gen1 (static W^X ELF64, 0 external tools)\n'
+    printf '                    %s bytes, sha256=%s (%s ms)\n' "$_bs_g1_len" "${_bs_g1_sha:-n/a}" "$_bs_dt1"
   fi
 
-  _bs_g2_len=0; _bs_g2_sha=""
-  _bs_g3_len=0; _bs_g3_sha=""
-  _bs_fix=0; _bs_ver=0; _bs_smk_out=""
-  _bs_final_bin=$_bs_g1
-  _bs_final_len=$_bs_g1_len
+  _bs_g2_len=0; _bs_g2_sha=""; _bs_g3_len=0; _bs_g3_sha=""
+  _bs_s2g1_len=0; _bs_s2g1_sha=""; _bs_s2g2_len=0; _bs_s2g2_sha=""; _bs_s2g3_len=0; _bs_s2g3_sha=""
+  _bs_s1fix=0; _bs_s2fix=0; _bs_ver=0; _bs_smk_out=""
+  _bs_final_bin=$_bs_g1; _bs_final_len=$_bs_g1_len
+  _bs_s1_final=$_bs_g1
 
   _bs_arch=""
   [ -n "$_bs_un" ] && _bs_arch=$("$_bs_un" -m 2>/dev/null || true)
   if [ "$CAP_OS" = "linux" ] && [ "$_bs_arch" = "x86_64" ] && cap_effective "exec"; then
-    _bs_g2="${_bs_tmpd}/gen2"
-    _bs_g3="${_bs_tmpd}/gen3"
-    _bs_inc="${_bs_tmpd}/sysroot/include"
-    _bs_lc="${_bs_tmpd}/sysroot/s1_libc.c"
-    _bs_c0="${_bs_tmpd}/stage1.c0"
-
-    # [2/4] Self-host pass 1: gen1 -> gen2
-    s1_mono_ms_sh; _bs_t2=$RET
-    _bs_log2=$("$_bs_g1" -I "$_bs_inc" "$_bs_lc" "$_bs_c0" -o "$_bs_g2" 2>&1)
-    _bs_rc2=$?
-    s1_mono_ms_sh; _bs_dt2=$((RET - _bs_t2))
-    if [ "$_bs_rc2" -ne 0 ]; then
-      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
-      rerr "self/bootstrap: stage1 self-host pass 1 (gen1 -> gen2) failed (rc=$_bs_rc2): $_bs_log2"; return 1
-    fi
-    [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_g2" 2>/dev/null || true
-    s1_file_size_sh "$_bs_g2"; _bs_g2_len=$RET
-    s1_sha256_file_sh "$_bs_g2"; _bs_g2_sha=$RET
-    if [ "$_bs_verb" -eq 1 ]; then
-      printf '  [2/4] selfhost : gen1(stage1.c0 + s1_libc.c) -> gen2 (0 host headers, 0 host libc)\n'
-      printf '                   %s bytes, sha256=%s (%s ms)\n' "$_bs_g2_len" "${_bs_g2_sha:-n/a}" "$_bs_dt2"
-    fi
-
-    # [3/4] Triple-stage fixpoint proof: gen2 -> gen3
-    s1_mono_ms_sh; _bs_t3=$RET
-    _bs_log3=$("$_bs_g2" -I "$_bs_inc" "$_bs_lc" "$_bs_c0" -o "$_bs_g3" 2>&1)
-    _bs_rc3=$?
-    s1_mono_ms_sh; _bs_dt3=$((RET - _bs_t3))
-    if [ "$_bs_rc3" -ne 0 ]; then
-      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
-      rerr "self/bootstrap: stage1 fixpoint pass 2 (gen2 -> gen3) failed (rc=$_bs_rc3): $_bs_log3"; return 1
-    fi
-    [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_g3" 2>/dev/null || true
-    s1_file_size_sh "$_bs_g3"; _bs_g3_len=$RET
-    s1_sha256_file_sh "$_bs_g3"; _bs_g3_sha=$RET
+    _bs_g2="${_bs_tmpd}/s1_gen2"; _bs_g3="${_bs_tmpd}/s1_gen3"
+    _bs_s1inc="${_bs_tmpd}/s1_sysroot/include"; _bs_lc="${_bs_tmpd}/s1_sysroot/s1_libc.c"
+    _bs_c0="${_bs_tmpd}/stage1.c0"; _bs_s2c="${_bs_tmpd}/stage2.c"
+    _bs_s2inc="${_bs_tmpd}/s2_sysroot/include"
+    _bs_s2g1="${_bs_tmpd}/s2_gen1"; _bs_s2g2="${_bs_tmpd}/s2_gen2"; _bs_s2g3="${_bs_tmpd}/s2_gen3"
     _bs_cmp=$(s1_find_bin_sh cmp)
-    if [ -n "$_bs_g2_sha" ] && [ "$_bs_g2_sha" = "$_bs_g3_sha" ] && [ "$_bs_g2_len" = "$_bs_g3_len" ]; then
-      _bs_fix=1
-    elif [ -n "$_bs_cmp" ] && "$_bs_cmp" -s "$_bs_g2" "$_bs_g3" 2>/dev/null; then
-      _bs_fix=1
-    fi
-    if [ "$_bs_verb" -eq 1 ]; then
-      printf '  [3/4] fixpoint : gen2(stage1.c0 + s1_libc.c) -> gen3\n'
-      printf '                   %s bytes, sha256=%s (%s ms)\n' "$_bs_g3_len" "${_bs_g3_sha:-n/a}" "$_bs_dt3"
-      if [ "$_bs_fix" -eq 1 ]; then
-        printf '                   PROOF: sha256(gen2) == sha256(gen3) [BIT-EXACT SELF-HOSTING FIXPOINT]\n'
-      else
-        printf '                   PROOF: sha256(gen2) != sha256(gen3) [FIXPOINT MISMATCH]\n'
-      fi
-    fi
-    if [ "$_bs_fix" -ne 1 ]; then
+
+    # [2/6] Stage-1 C89 fixpoint: s1_gen1 -> s1_gen2 -> s1_gen3
+    s1_mono_ms_sh; _bs_t2=$RET
+    _bs_log2=$("$_bs_g1" -I "$_bs_s1inc" "$_bs_lc" "$_bs_c0" -o "$_bs_g2" 2>&1) || {
       [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
-      rerr "self/bootstrap: self-hosting fixpoint mismatch (gen2=$_bs_g2_sha != gen3=$_bs_g3_sha)"; return 1
+      rerr "self/bootstrap: stage1 pass 1 failed: $_bs_log2"; return 1
+    }
+    [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_g2" 2>/dev/null || true
+    s1_file_size_sh "$_bs_g2"; _bs_g2_len=$RET; s1_sha256_file_sh "$_bs_g2"; _bs_g2_sha=$RET
+    _bs_log3=$("$_bs_g2" -I "$_bs_s1inc" "$_bs_lc" "$_bs_c0" -o "$_bs_g3" 2>&1) || {
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: stage1 pass 2 failed: $_bs_log3"; return 1
+    }
+    s1_mono_ms_sh; _bs_dt23=$((RET - _bs_t2))
+    [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_g3" 2>/dev/null || true
+    s1_file_size_sh "$_bs_g3"; _bs_g3_len=$RET; s1_sha256_file_sh "$_bs_g3"; _bs_g3_sha=$RET
+    if [ -n "$_bs_g2_sha" ] && [ "$_bs_g2_sha" = "$_bs_g3_sha" ] && [ "$_bs_g2_len" = "$_bs_g3_len" ]; then _bs_s1fix=1
+    elif [ -n "$_bs_cmp" ] && "$_bs_cmp" -s "$_bs_g2" "$_bs_g3" 2>/dev/null; then _bs_s1fix=1; fi
+    if [ "$_bs_verb" -eq 1 ]; then
+      printf '  [2/6] s1-fixpt  : s1_gen1 -> s1_gen2 -> s1_gen3 (C89, 0 host headers, 0 host libc)\n'
+      printf '                    %s bytes, sha256=%s (%s ms)\n' "$_bs_g3_len" "${_bs_g3_sha:-n/a}" "$_bs_dt23"
+      [ "$_bs_s1fix" -eq 1 ] && printf '                    PROOF: sha256(s1_gen2) == sha256(s1_gen3) [BIT-EXACT C89 FIXPOINT]\n' || printf '                    PROOF: sha256(s1_gen2) != sha256(s1_gen3) [FIXPOINT MISMATCH]\n'
+    fi
+    if [ "$_bs_s1fix" -ne 1 ]; then
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: Stage-1 fixpoint mismatch"; return 1
+    fi
+    _bs_s1_final=$_bs_g3
+
+    # [3/6] Stage-2 gen1: s1_gen3(stage2.c + s1_libc.c) -> s2_gen1
+    s1_mono_ms_sh; _bs_t3=$RET
+    _bs_log_s2g1=$("$_bs_g3" -I "$_bs_s1inc" "$_bs_lc" "$_bs_s2c" -o "$_bs_s2g1" 2>&1) || {
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: stage2 gen1 build failed: $_bs_log_s2g1"; return 1
+    }
+    s1_mono_ms_sh; _bs_dt3=$((RET - _bs_t3))
+    [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_s2g1" 2>/dev/null || true
+    s1_file_size_sh "$_bs_s2g1"; _bs_s2g1_len=$RET; s1_sha256_file_sh "$_bs_s2g1"; _bs_s2g1_sha=$RET
+    if [ "$_bs_verb" -eq 1 ]; then
+      printf '  [3/6] stage2-g1 : s1_gen3(stage2.c + s1_libc.c) -> s2_gen1 (static W^X ELF64, 0 host gcc/as/ld)\n'
+      printf '                    %s bytes, sha256=%s (%s ms)\n' "$_bs_s2g1_len" "${_bs_s2g1_sha:-n/a}" "$_bs_dt3"
     fi
 
-    # [4/4] Live C89 smoke compile & execute via gen3
-    _bs_smkc="${_bs_tmpd}/smoke.c"
-    _bs_smkb="${_bs_tmpd}/smoke"
-    cat <<'__S1_SMOKE_EOF__' > "$_bs_smkc" 2>/dev/null || printf '%s\n' \
-      '#include <stdio.h>' '#include <stdlib.h>' '#include <string.h>' '#include <math.h>' \
-      '#define SQR(x) ((x) * (x))' 'typedef enum { K_INT, K_DBL } Kind;' \
-      'typedef struct { Kind k; union { int i; double d; } u; } Box;' \
-      'static int cmp_int(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }' \
-      'int main(void) { int arr[5] = { 42, 7, 19, 3, 100 }; Box b; b.k = K_DBL; b.u.d = sqrt(SQR(3.0) + SQR(4.0)); qsort(arr, 5, sizeof(int), cmp_int); printf("sorted=%d,%d,%d,%d,%d hyp=%.1f\n", arr[0], arr[1], arr[2], arr[3], arr[4], b.u.d); return 0; }' > "$_bs_smkc"
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <math.h>
-#define SQR(x) ((x) * (x))
-typedef enum { K_INT, K_DBL } Kind;
-typedef struct { Kind k; union { int i; double d; } u; } Box;
-static int cmp_int(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
-int main(void) {
-  int arr[5] = { 42, 7, 19, 3, 100 };
-  Box b; b.k = K_DBL; b.u.d = sqrt(SQR(3.0) + SQR(4.0));
-  qsort(arr, 5, sizeof(int), cmp_int);
-  printf("sorted=%d,%d,%d,%d,%d hyp=%.1f\n", arr[0], arr[1], arr[2], arr[3], arr[4], b.u.d);
-  return 0;
-}
-__S1_SMOKE_EOF__
+    # [4/6] Stage-2 self-host pass 1: s2_gen1 -> s2_gen2
     s1_mono_ms_sh; _bs_t4=$RET
-    _bs_log4=$("$_bs_g3" -I "$_bs_inc" "$_bs_lc" "$_bs_smkc" -o "$_bs_smkb" 2>&1)
-    _bs_rc4c=$?
-    if [ "$_bs_rc4c" -ne 0 ]; then
+    _bs_log_s2g2=$("$_bs_s2g1" -I "$_bs_s2inc" "$_bs_s2c" -o "$_bs_s2g2" 2>&1) || {
       [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
-      rerr "self/bootstrap: C89 smoke compile failed (rc=$_bs_rc4c): $_bs_log4"; return 1
-    fi
-    [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_smkb" 2>/dev/null || true
-    _bs_smk_out=$("$_bs_smkb" 2>&1)
-    _bs_rc4r=$?
+      rerr "self/bootstrap: stage2 self-host pass 1 failed: $_bs_log_s2g2"; return 1
+    }
     s1_mono_ms_sh; _bs_dt4=$((RET - _bs_t4))
-    if [ "$_bs_rc4r" -eq 0 ] && [ "$_bs_smk_out" = "sorted=3,7,19,42,100 hyp=5.0" ]; then
-      _bs_ver=1
-    fi
+    [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_s2g2" 2>/dev/null || true
+    s1_file_size_sh "$_bs_s2g2"; _bs_s2g2_len=$RET; s1_sha256_file_sh "$_bs_s2g2"; _bs_s2g2_sha=$RET
     if [ "$_bs_verb" -eq 1 ]; then
-      printf '  [4/4] c89-smoke: gen3(stdio/stdlib/math/union/enum/double/qsort/macros) -> ELF64 -> exec\n'
-      printf '                   rc=%s, out="%s" (%s ms)\n' "$_bs_rc4r" "$_bs_smk_out" "$_bs_dt4"
+      printf '  [4/6] s2-self   : s2_gen1(stage2.c + s2_sysroot) -> s2_gen2 (dynamic ELF64, libc.so.6, 0 ld/crt1.o)\n'
+      printf '                    %s bytes, sha256=%s (%s ms)\n' "$_bs_s2g2_len" "${_bs_s2g2_sha:-n/a}" "$_bs_dt4"
+    fi
+
+    # [5/6] Stage-2 fixpoint pass 2: s2_gen2 -> s2_gen3
+    s1_mono_ms_sh; _bs_t5=$RET
+    _bs_log_s2g3=$("$_bs_s2g2" -I "$_bs_s2inc" "$_bs_s2c" -o "$_bs_s2g3" 2>&1) || {
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: stage2 fixpoint pass 2 failed: $_bs_log_s2g3"; return 1
+    }
+    s1_mono_ms_sh; _bs_dt5=$((RET - _bs_t5))
+    [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_s2g3" 2>/dev/null || true
+    s1_file_size_sh "$_bs_s2g3"; _bs_s2g3_len=$RET; s1_sha256_file_sh "$_bs_s2g3"; _bs_s2g3_sha=$RET
+    if [ -n "$_bs_s2g2_sha" ] && [ "$_bs_s2g2_sha" = "$_bs_s2g3_sha" ] && [ "$_bs_s2g2_len" = "$_bs_s2g3_len" ]; then _bs_s2fix=1
+    elif [ -n "$_bs_cmp" ] && "$_bs_cmp" -s "$_bs_s2g2" "$_bs_s2g3" 2>/dev/null; then _bs_s2fix=1; fi
+    if [ "$_bs_verb" -eq 1 ]; then
+      printf '  [5/6] s2-fixpt  : s2_gen2(stage2.c + s2_sysroot) -> s2_gen3\n'
+      printf '                    %s bytes, sha256=%s (%s ms)\n' "$_bs_s2g3_len" "${_bs_s2g3_sha:-n/a}" "$_bs_dt5"
+      [ "$_bs_s2fix" -eq 1 ] && printf '                    PROOF: sha256(s2_gen2) == sha256(s2_gen3) [BIT-EXACT SELF-HOSTING FIXPOINT]\n' || printf '                    PROOF: sha256(s2_gen2) != sha256(s2_gen3) [FIXPOINT MISMATCH]\n'
+    fi
+    if [ "$_bs_s2fix" -ne 1 ]; then
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: Stage-2 C99 fixpoint mismatch"; return 1
+    fi
+
+    # [6/6] Live C99 smoke compile & execute via s2_gen3
+    _bs_smkc="${_bs_tmpd}/smoke_c99.c"; _bs_smkb="${_bs_tmpd}/smoke_c99"
+    printf '%s\n' \
+      '#include <stdio.h>' '#include <stdlib.h>' '#include <stdarg.h>' '#include <string.h>' \
+      'typedef struct { int a; union { int i; double d; } u; } Box;' \
+      'typedef struct { unsigned int f1 : 3; unsigned int f2 : 5; int s3 : 4; } Bits;' \
+      'static int cmp_i(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }' \
+      'static void emit(const char *fmt, ...) { char b1[128], b2[128]; va_list ap, ap2; va_start(ap, fmt); va_copy(ap2, ap); vsnprintf(b1, sizeof(b1), fmt, ap); vsnprintf(b2, sizeof(b2), fmt, ap2); va_end(ap); va_end(ap2); printf("%s match=%d\n", b1, strcmp(b1, b2) == 0); }' \
+      'int main(void) { int sum = 0; for (int i = 1; i <= 10; i++) sum += i; int arr[5] = { 42, 7, 19, 3, 100 }; qsort(arr, 5, sizeof(int), cmp_i); Box *p = &(Box){ .a = 9, .u = { .d = 2.5 } }; Bits bf = { .f1 = 5, .f2 = 21, .s3 = -3 }; unsigned int bs = __builtin_bswap32(0x12345678U); emit("sum=%d sorted=%d,%d,%d bf=%u,%u,%d d=%.1f bs=%x", sum, arr[0], arr[2], arr[4], bf.f1, bf.f2, bf.s3, p->u.d * 4.0 + (double)p->a, bs); return 0; }' > "$_bs_smkc"
+    s1_mono_ms_sh; _bs_t6=$RET
+    _bs_log6=$("$_bs_s2g3" -I "$_bs_s2inc" "$_bs_smkc" -o "$_bs_smkb" 2>&1) || {
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: C99 smoke compile failed: $_bs_log6"; return 1
+    }
+    [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_smkb" 2>/dev/null || true
+    _bs_smk_out=$("$_bs_smkb" 2>&1); _bs_rc6r=$?
+    s1_mono_ms_sh; _bs_dt6=$((RET - _bs_t6))
+    if [ "$_bs_rc6r" -eq 0 ] && [ "$_bs_smk_out" = "sum=55 sorted=3,19,100 bf=5,21,-3 d=19.0 bs=78563412 match=1" ]; then _bs_ver=1; fi
+    if [ "$_bs_verb" -eq 1 ]; then
+      printf '  [6/6] c99-smoke : s2_gen3(for-init/compound-lit/bitfields/va_copy/qsort/double/bswap32) -> ELF64 -> exec\n'
+      printf '                    rc=%s, out="%s" (%s ms)\n' "$_bs_rc6r" "$_bs_smk_out" "$_bs_dt6"
     fi
     if [ "$_bs_ver" -ne 1 ]; then
       [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
-      rerr "self/bootstrap: C89 smoke verification failed (rc=$_bs_rc4r, out=\"$_bs_smk_out\")"; return 1
+      rerr "self/bootstrap: C99 smoke verification failed (rc=$_bs_rc6r, out=\"$_bs_smk_out\")"; return 1
     fi
-    _bs_final_bin=$_bs_g3
-    _bs_final_len=$_bs_g3_len
+    _bs_final_bin=$_bs_s2g3; _bs_final_len=$_bs_s2g3_len
   elif [ "$_bs_verb" -eq 1 ]; then
-    printf '  [2-4] selfhost : skipped (non-linux-x86_64 host or exec capability denied)\n'
+    printf '  [2-6] selfhost  : skipped (non-linux-x86_64 host or exec capability denied)\n'
   fi
 
   _bs_tmp="${_bs_out}.tmp.$$"
@@ -32072,55 +32186,51 @@ __S1_SMOKE_EOF__
     [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
     rerr "self/bootstrap: temp file already exists for '$_bs_out'"; return 1
   fi
-  _bs_cp=$(s1_find_bin_sh cp)
-  if [ -n "$_bs_cp" ]; then
-    "$_bs_cp" -- "$_bs_final_bin" "$_bs_tmp" 2>/dev/null || {
-      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
-      rerr "self/bootstrap: failed writing '$_bs_out'"; return 1
-    }
-  else
-    [ -n "$_bs_mv" ] && "$_bs_mv" -- "$_bs_final_bin" "$_bs_tmp" 2>/dev/null || {
-      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
-      rerr "self/bootstrap: failed writing '$_bs_out'"; return 1
-    }
-  fi
+  if [ -n "$_bs_cp" ]; then "$_bs_cp" -- "$_bs_final_bin" "$_bs_tmp" 2>/dev/null || { [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true; rerr "self/bootstrap: failed writing '$_bs_out'"; return 1; }
+  else [ -n "$_bs_mv" ] && "$_bs_mv" -- "$_bs_final_bin" "$_bs_tmp" 2>/dev/null || { [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true; rerr "self/bootstrap: failed writing '$_bs_out'"; return 1; }; fi
   [ -n "$_bs_ch" ] && "$_bs_ch" 0755 "$_bs_tmp" 2>/dev/null || true
-  if [ -n "$_bs_mv" ]; then
-    "$_bs_mv" -f -- "$_bs_tmp" "$_bs_out" 2>/dev/null || {
-      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmp" "$_bs_tmpd" 2>/dev/null || true
-      rerr "self/bootstrap: failed moving '$_bs_out'"; return 1
+  [ -n "$_bs_mv" ] && "$_bs_mv" -f -- "$_bs_tmp" "$_bs_out" 2>/dev/null || { [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmp" "$_bs_tmpd" 2>/dev/null || true; rerr "self/bootstrap: failed moving '$_bs_out'"; return 1; }
+
+  s2_install_sysroot_sh "$_bs_srout" && s1_install_inc_dir_sh "${_bs_srout}/stage1_include" && \
+    printf '%s' "$_bs_libc" > "${_bs_srout}/s1_libc.c" 2>/dev/null && \
+    { [ -n "$_bs_cp" ] && "$_bs_cp" -- "$_bs_s1_final" "${_bs_srout}/stage1" 2>/dev/null || "$_bs_mv" -- "$_bs_s1_final" "${_bs_srout}/stage1" 2>/dev/null; } && \
+    { [ -z "$_bs_ch" ] || "$_bs_ch" 0755 "${_bs_srout}/stage1" 2>/dev/null || true; } || {
+      [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
+      rerr "self/bootstrap: failed installing sysroot '$_bs_srout'"; return 1
     }
-  fi
-  s1_install_sysroot_sh "$_bs_srout" || {
-    [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
-    rerr "self/bootstrap: failed installing sysroot '$_bs_srout'"; return 1
-  }
   [ -n "$_bs_rm" ] && "$_bs_rm" -rf -- "$_bs_tmpd" 2>/dev/null || true
 
   s1_mono_ms_sh; _bs_tot=$((RET - _bs_t0))
+  _bs_fix=0; [ "$_bs_s1fix" -eq 1 ] && [ "$_bs_s2fix" -eq 1 ] && _bs_fix=1
   if [ "$_bs_verb" -eq 1 ]; then
     _bs_vs="false"; [ "$_bs_ver" -eq 1 ] && _bs_vs="true"
-    printf '  installed : %s (%s bytes, static W^X ELF64, 0 dynamic libs, verified=%s, total=%s ms)\n' \
-      "$_bs_out" "$_bs_final_len" "$_bs_vs" "$_bs_tot"
-    printf '  sysroot   : %s (%s headers + s1_libc.c)\n' "$_bs_srout" "$_S1_HDR_N"
-    printf '  invoke    : %s -I %s/include %s/s1_libc.c prog.c -o prog\n' "$_bs_out" "$_bs_srout" "$_bs_srout"
-    printf '              or: shimu --cc --stage1 prog.c -o prog\n'
+    _bs_desc="Stage-1 C89 compiler (static W^X ELF64)"
+    [ "$_bs_s2fix" -eq 1 ] && _bs_desc="Stage-2 C99 compiler: linux-x86_64|linux-arm64|macos-arm64|windows-x86_64"
+    printf '  installed : %s (%s bytes, %s, verified=%s, total=%s ms)\n' "$_bs_out" "$_bs_final_len" "$_bs_desc" "$_bs_vs" "$_bs_tot"
+    printf '  sysroot   : %s (%s C99/POSIX/Win32 headers + Stage-1 C89 + s1_libc.c)\n' "$_bs_srout" "$_S2_HDR_N"
+    printf '  invoke    : %s -I %s/include prog.c -o prog\n' "$_bs_out" "$_bs_srout"
+    printf '              or: shimu --cc --stage2 prog.c -o prog\n'
+    printf '              cross: %s --target linux-arm64|macos-arm64|windows-x86_64 -I %s/include prog.c -o out\n' "$_bs_out" "$_bs_srout"
   fi
 
   mkm; _bs_m=$RET
   mk_bool 1; mput "$_bs_m" "ok" "$RET"
   mputs "$_bs_m" "path" "$_bs_out"
   mputs "$_bs_m" "sysroot" "$_bs_srout"
+  mputs "$_bs_m" "stage1_path" "${_bs_srout}/stage1"
+  mputs "$_bs_m" "stage1_include" "${_bs_srout}/stage1_include"
   mputi "$_bs_m" "bytes" "$_bs_final_len"
   mputs "$_bs_m" "target" "linux-x86_64"
-  mputs "$_bs_m" "compiler" "shimu-stage1"
-  mputs "$_bs_m" "runtime" "stage1-c89"
-  mputi "$_bs_m" "gen1_bytes" "$_bs_g1_len"
-  mputs "$_bs_m" "gen1_sha256" "$_bs_g1_sha"
-  mputi "$_bs_m" "gen2_bytes" "$_bs_g2_len"
-  mputs "$_bs_m" "gen2_sha256" "$_bs_g2_sha"
-  mputi "$_bs_m" "gen3_bytes" "$_bs_g3_len"
-  mputs "$_bs_m" "gen3_sha256" "$_bs_g3_sha"
+  if [ "$_bs_s2fix" -eq 1 ]; then mputs "$_bs_m" "compiler" "shimu-stage2"; mputs "$_bs_m" "runtime" "stage2-c99"
+  else mputs "$_bs_m" "compiler" "shimu-stage1"; mputs "$_bs_m" "runtime" "stage1-c89"; fi
+  mputi "$_bs_m" "gen1_bytes" "$_bs_g1_len"; mputs "$_bs_m" "gen1_sha256" "$_bs_g1_sha"
+  mputi "$_bs_m" "gen2_bytes" "$_bs_g2_len"; mputs "$_bs_m" "gen2_sha256" "$_bs_g2_sha"
+  mputi "$_bs_m" "gen3_bytes" "$_bs_g3_len"; mputs "$_bs_m" "gen3_sha256" "$_bs_g3_sha"
+  mk_bool "$_bs_s1fix"; mput "$_bs_m" "s1_fixpoint" "$RET"
+  mputi "$_bs_m" "s2_gen1_bytes" "$_bs_s2g1_len"; mputs "$_bs_m" "s2_gen1_sha256" "$_bs_s2g1_sha"
+  mputi "$_bs_m" "s2_gen2_bytes" "$_bs_s2g2_len"; mputs "$_bs_m" "s2_gen2_sha256" "$_bs_s2g2_sha"
+  mputi "$_bs_m" "s2_gen3_bytes" "$_bs_s2g3_len"; mputs "$_bs_m" "s2_gen3_sha256" "$_bs_s2g3_sha"
+  mk_bool "$_bs_s2fix"; mput "$_bs_m" "s2_fixpoint" "$RET"
   mk_bool "$_bs_fix"; mput "$_bs_m" "fixpoint" "$RET"
   mputs "$_bs_m" "smoke_out" "$_bs_smk_out"
   mk_bool "$_bs_ver"; mput "$_bs_m" "verified" "$RET"
@@ -32183,7 +32293,7 @@ cc_wants_expert_sh() {
     --) break ;;
     -h|--help|-v|--version) RET=0; return 0 ;;
     --stage0) _cwe_s0=1; shift ;;
-    --stage1) _cwe_s1=1; shift ;;
+    --stage1|--stage2) _cwe_s1=1; shift ;;
     --run) _cwe_run=1; shift ;;
     --diagnose|--info) _cwe_diag=1; shift ;;
     --c99|--host|--ftlc|--no-ftlc|--cache=*|--cache-dir=*|--compiler=*|--fallback-lib=*|-c|-shared|-I?*|-L?*|-l?*)
@@ -32273,6 +32383,7 @@ do_cli_cc_sh() {
         "  --ftlc / --no-ftlc  Force FTLC fast static compiler, or disable auto-FTLC fast path" \
         "  --stage0            Force built-in zero-GCC Stage-0 C0 compiler" \
         "  --stage1            Force embedded zero-GCC self-hosting Stage-1 C89 compiler + libc" \
+        "  --stage2            Force embedded zero-GCC self-hosting Stage-2 C99 compiler (4 targets)" \
         "  --cache <name>      Content-hashed C99 build cache (prints binary path)" \
         "  --compiler <bin>    Explicit C99 compiler override" \
         "  -o <out>            Output executable path (default: a.out)" \
@@ -32375,14 +32486,15 @@ do_cli_cc_sh() {
   req_fsr "$_dc_tmp" 0 || return 1
   if [ -e "$_dc_tmp" ] || [ -L "$_dc_tmp" ]; then rerr "shimu-cc: temp file already exists"; return 1; fi
   case $_dc_tmp in -*) _dc_tc="./$_dc_tmp" ;; *) _dc_tc=$_dc_tmp ;; esac
+  _dc_ch=$(s1_find_bin_sh chmod); _dc_mv=$(s1_find_bin_sh mv); _dc_rm=$(s1_find_bin_sh rm)
   if [ "$CC_OPT_TGT" = "linux-x86_64" ]; then
     if ! cc_compile_to_elf64_sh "$_dc_src" "$CC_OPT_PRE" "$CC_OPT_DEF" "$_dc_tmp"; then
-      rm -f -- "$_dc_tmp" 2>/dev/null || true
+      [ -n "$_dc_rm" ] && "$_dc_rm" -f -- "$_dc_tmp" 2>/dev/null || true
       return 1
     fi
     _dc_blen=$RET
-    if ! chmod 0755 "$_dc_tc" 2>/dev/null; then
-      rm -f -- "$_dc_tmp" 2>/dev/null || true
+    if [ -z "$_dc_ch" ] || ! "$_dc_ch" 0755 "$_dc_tc" 2>/dev/null; then
+      [ -n "$_dc_rm" ] && "$_dc_rm" -f -- "$_dc_tmp" 2>/dev/null || true
       rerr "shimu-cc: cannot write output file"; return 1
     fi
   else
@@ -32393,15 +32505,15 @@ do_cli_cc_sh() {
     wasm32)         cc_compile_to_wasm32_sh "$_dc_src" "$CC_OPT_PRE" "$CC_OPT_DEF" || return 1 ;;
     esac
     _dc_bin=$RET; llen _dc_blen "$_dc_bin"
-    if ! gz_write_list_sh "$_dc_bin" "$_dc_blen" "$_dc_tmp" || ! chmod 0755 "$_dc_tc" 2>/dev/null; then
-      rm -f -- "$_dc_tmp" 2>/dev/null || true
+    if ! gz_write_list_sh "$_dc_bin" "$_dc_blen" "$_dc_tmp" || [ -z "$_dc_ch" ] || ! "$_dc_ch" 0755 "$_dc_tc" 2>/dev/null; then
+      [ -n "$_dc_rm" ] && "$_dc_rm" -f -- "$_dc_tmp" 2>/dev/null || true
       rerr "shimu-cc: cannot write output file"; return 1
     fi
   fi
-  mv -f -- "$_dc_tmp" "$_dc_out" 2>/dev/null || {
-    rm -f -- "$_dc_tmp" 2>/dev/null || true
+  if [ -z "$_dc_mv" ] || ! "$_dc_mv" -f -- "$_dc_tmp" "$_dc_out" 2>/dev/null; then
+    [ -n "$_dc_rm" ] && "$_dc_rm" -f -- "$_dc_tmp" 2>/dev/null || true
     rerr "shimu-cc: failed renaming output file"; return 1
-  }
+  fi
   if [ "$SHIMU_JSON_OUT" -eq 1 ]; then
     mkm; _dc_rm=$RET
     mput "$_dc_rm" "ok" "$V_TRUE"
@@ -38000,7 +38112,7 @@ extern char **environ;
 #endif
 
 #define SHIMU_VERSION  "0.2.1"
-#define SHIMU_BUILD_ID "150138915-3450640"
+#define SHIMU_BUILD_ID "2220801314-3827846"
 
 /* ---- String Builder ------------------------------------------------------ */
 typedef unsigned char u8;
@@ -66575,6 +66687,10451 @@ static const struct { const char *rel; const char *data; } SHIMU_STAGE1_SYSROOT[
 static const struct { const char *rel; const char *data; } SHIMU_STAGE1_SYSROOT[] = { { NULL, NULL } };
 #endif
 
+#if !defined(__wasm__)
+static const char *const SHIMU_STAGE2_C_LINES[] = {
+  "/* ============================================================================\n",
+  " * base/cc/stage2/s2.h — Clean-Room Multi-Target C99 Compiler (Stage-2)\n",
+  " *\n",
+  " * Written in strict portable C89 so shimu's self-hosted Stage-1 C89 compiler\n",
+  " * compiles it directly with zero host gcc/clang/as/ld/internet.\n",
+  " *\n",
+  " * Architecture:\n",
+  " *   C99 Preprocessor -> Lexer -> Type System -> Parser -> 28-Opcode Stack IR\n",
+  " *     -> x86_64 Backend (SysV AMD64 + Win64 MS-ABI)\n",
+  " *     -> AArch64 Backend (Linux AAPCS64 + Darwin AAPCS64)\n",
+  " *     -> Direct Binary Emitters:\n",
+  " *          linux-x86_64   (Dynamic/Static ELF64, libc.so.6, zero ld/crt1.o)\n",
+  " *          linux-arm64    (Dynamic/Static ELF64, libc.so.6, zero ld/crt1.o)\n",
+  " *          macos-arm64    (PIE Mach-O 64 + dyld bind + SHA-256 LC_CODE_SIGNATURE)\n",
+  " *          windows-x86_64 (PE32+ .exe multi-DLL IAT, zero MSVC/MinGW/link.exe)\n",
+  " * ============================================================================ */\n",
+  "\n",
+  "#ifndef S2_H\n",
+  "#define S2_H\n",
+  "\n",
+  "#include <stdio.h>\n",
+  "#include <stdlib.h>\n",
+  "#include <string.h>\n",
+  "\n",
+  "#if defined(_WIN32)\n",
+  "typedef long long          s2_i64;\n",
+  "typedef unsigned long long s2_u64;\n",
+  "#else\n",
+  "typedef long               s2_i64;\n",
+  "typedef unsigned long      s2_u64;\n",
+  "#endif\n",
+  "#define S2_U64_C(hi, lo) ((((s2_u64)(hi)) << 32) | ((s2_u64)(lo)))\n",
+  "\n",
+  "/* ---- Targets ------------------------------------------------------------- */\n",
+  "\n",
+  "#define TGT_LINUX_X64   0\n",
+  "#define TGT_LINUX_ARM64 1\n",
+  "#define TGT_MACOS_ARM64 2\n",
+  "#define TGT_WIN_X64     3\n",
+  "\n",
+  "/* ---- Arena & Dynamic Buffers --------------------------------------------- */\n",
+  "\n",
+  "typedef struct S2Buf {\n",
+  "  unsigned char *d;\n",
+  "  long len;\n",
+  "  long cap;\n",
+  "} S2Buf;\n",
+  "\n",
+  "/* ---- Preprocessor Structures --------------------------------------------- */\n",
+  "\n",
+  "typedef struct S2Macro {\n",
+  "  char  *name;\n",
+  "  char  *body;\n",
+  "  char **params;\n",
+  "  int    nparams;     /* -1 = object-like, >=0 = function-like */\n",
+  "  int    is_vararg;   /* 1 if last param is ... */\n",
+  "  int    defined;\n",
+  "} S2Macro;\n",
+  "\n",
+  "/* ---- Token Kinds --------------------------------------------------------- */\n",
+  "\n",
+  "enum {\n",
+  "  TK_EOF = 0,\n",
+  "  TK_IDENT = 256,\n",
+  "  TK_INT,\n",
+  "  TK_UINT,\n",
+  "  TK_LONG,\n",
+  "  TK_ULONG,\n",
+  "  TK_FLOAT,\n",
+  "  TK_DOUBLE,\n",
+  "  TK_STR,\n",
+  "  /* Multi-char operators */\n",
+  "  TK_EQ, TK_NE, TK_LE, TK_GE,\n",
+  "  TK_AND, TK_OR,\n",
+  "  TK_SHL, TK_SHR,\n",
+  "  TK_INC, TK_DEC, TK_ARROW,\n",
+  "  TK_ADDEQ, TK_SUBEQ, TK_MULEQ, TK_DIVEQ, TK_MODEQ,\n",
+  "  TK_ANDEQ, TK_OREQ, TK_XOREQ, TK_SHLEQ, TK_SHREQ,\n",
+  "  TK_ELLIPSIS,\n",
+  "  /* Keywords */\n",
+  "  KW_VOID, KW_CHAR, KW_SHORT, KW_INT, KW_LONG,\n",
+  "  KW_SIGNED, KW_UNSIGNED, KW_FLOAT, KW_DOUBLE, KW_BOOL,\n",
+  "  KW_STRUCT, KW_UNION, KW_ENUM, KW_TYPEDEF,\n",
+  "  KW_EXTERN, KW_STATIC, KW_AUTO, KW_REGISTER,\n",
+  "  KW_CONST, KW_VOLATILE, KW_RESTRICT, KW_INLINE,\n",
+  "  KW_IF, KW_ELSE, KW_WHILE, KW_FOR, KW_DO,\n",
+  "  KW_SWITCH, KW_CASE, KW_DEFAULT,\n",
+  "  KW_BREAK, KW_CONTINUE, KW_RETURN, KW_GOTO,\n",
+  "  KW_SIZEOF, KW_OFFSETOF,\n",
+  "  KW_ATTR, KW_ASM, KW_EXTENSION,\n",
+  "  KW_VA_START, KW_VA_ARG, KW_VA_COPY, KW_VA_END,\n",
+  "  KW_BSWAP32, KW_BSWAP64\n",
+  "};\n",
+  "\n",
+  "typedef struct S2Tok {\n",
+  "  int     kind;\n",
+  "  char   *sval;\n",
+  "  long    slen;\n",
+  "  s2_u64  ival;\n",
+  "  s2_u64  fbits;\n",
+  "  char   *file;\n",
+  "  long    line;\n",
+  "} S2Tok;\n",
+  "\n",
+  "/* ---- C99 Type System ----------------------------------------------------- */\n",
+  "\n",
+  "enum {\n",
+  "  TY_VOID = 0,\n",
+  "  TY_BOOL,\n",
+  "  TY_CHAR,\n",
+  "  TY_UCHAR,\n",
+  "  TY_SHORT,\n",
+  "  TY_USHORT,\n",
+  "  TY_INT,\n",
+  "  TY_UINT,\n",
+  "  TY_LONG,\n",
+  "  TY_ULONG,\n",
+  "  TY_FLOAT,\n",
+  "  TY_DOUBLE,\n",
+  "  TY_PTR,\n",
+  "  TY_ARRAY,\n",
+  "  TY_STRUCT,\n",
+  "  TY_UNION,\n",
+  "  TY_FUNC\n",
+  "};\n",
+  "\n",
+  "typedef struct S2Type S2Type;\n",
+  "typedef struct S2Field S2Field;\n",
+  "typedef struct S2Param S2Param;\n",
+  "\n",
+  "struct S2Field {\n",
+  "  char    *name;\n",
+  "  S2Type  *type;\n",
+  "  long     off;\n",
+  "  int      bit_off;    /* >= 0 if bitfield */\n",
+  "  int      bit_w;      /* > 0 if bitfield */\n",
+  "  S2Field *next;\n",
+  "};\n",
+  "\n",
+  "struct S2Param {\n",
+  "  char    *name;\n",
+  "  S2Type  *type;\n",
+  "  S2Param *next;\n",
+  "};\n",
+  "\n",
+  "struct S2Type {\n",
+  "  int      kind;\n",
+  "  long     size;\n",
+  "  long     align;\n",
+  "  S2Type  *base;        /* PTR pointee, ARRAY elem, FUNC return */\n",
+  "  long     arr_len;     /* -1 = incomplete [] */\n",
+  "  char    *tag;         /* STRUCT/UNION tag name */\n",
+  "  S2Field *fields;\n",
+  "  int      is_complete;\n",
+  "  S2Param *params;\n",
+  "  int      nparams;\n",
+  "  int      is_vararg;\n",
+  "  int      is_oldstyle;\n",
+  "};\n",
+  "\n",
+  "/* ---- Symbols & Globals --------------------------------------------------- */\n",
+  "\n",
+  "typedef struct S2Local {\n",
+  "  char   *name;\n",
+  "  S2Type *type;\n",
+  "  long    off;        /* negative offset from FP */\n",
+  "  int     scope;\n",
+  "  int     is_static;\n",
+  "  long    static_gid; /* if is_static, global table index */\n",
+  "} S2Local;\n",
+  "\n",
+  "typedef struct S2Global {\n",
+  "  char   *name;\n",
+  "  S2Type *type;\n",
+  "  int     is_func;\n",
+  "  int     is_static;\n",
+  "  int     is_extern;\n",
+  "  int     is_defined;  /* 0=decl only, 1=tentative/bss, 2=defined */\n",
+  "  int     is_bss;\n",
+  "  long    off;         /* offset in text (func), data, or bss */\n",
+  "  long    size;\n",
+  "  int     fn_idx;      /* index in G_FUNCS if is_func && defined */\n",
+  "  int     imp_idx;     /* dynamic import index if undefined extern */\n",
+  "  char   *dll_hint;    /* optional Win64 DLL name */\n",
+  "} S2Global;\n",
+  "\n",
+  "typedef struct S2Typedef {\n",
+  "  char   *name;\n",
+  "  S2Type *type;\n",
+  "  int     scope;\n",
+  "} S2Typedef;\n",
+  "\n",
+  "typedef struct S2EnumVal {\n",
+  "  char   *name;\n",
+  "  s2_i64  val;\n",
+  "  int     scope;\n",
+  "} S2EnumVal;\n",
+  "\n",
+  "typedef struct S2Tag {\n",
+  "  char   *name;\n",
+  "  S2Type *type;\n",
+  "  int     scope;\n",
+  "} S2Tag;\n",
+  "\n",
+  "/* ---- Stack-Machine IR ---------------------------------------------------- */\n",
+  "\n",
+  "enum {\n",
+  "  IR_NOP = 0,\n",
+  "  IR_LABEL,      /* a = label_id */\n",
+  "  IR_IMM,        /* V0 = (u64)a */\n",
+  "  IR_LEA_LOCAL,  /* V0 = FP + a (signed) */\n",
+  "  IR_LEA_GLOBAL, /* V0 = &global[a] + b */\n",
+  "  IR_LEA_RO,     /* V0 = &rodata[a] */\n",
+  "  IR_LEA_FUNC,   /* V0 = &func_global[a] */\n",
+  "  IR_LOAD,       /* V0 = *(tykind a *)V0 */\n",
+  "  IR_STORE,      /* *(tykind a *)pop(V1) = V0 (leaves V0) */\n",
+  "  IR_MEMCPY,     /* memcpy(pop(V1), V0, a bytes), leaves V1 in V0 */\n",
+  "  IR_ZERO,       /* memset(V0, 0, a bytes), leaves V0 */\n",
+  "  IR_PUSH,       /* push V0 */\n",
+  "  IR_POP_V1,     /* pop -> V1 */\n",
+  "  IR_BINOP,      /* V0 = pop(V1) (op a) V0, tykind b */\n",
+  "  IR_UNOP,       /* V0 = (op a) V0, tykind b */\n",
+  "  IR_CAST,       /* V0 = cast(V0, from=a, to=b) */\n",
+  "  IR_JMP,        /* jmp label a */\n",
+  "  IR_JZ,         /* if (!V0) jmp label a; b = is_float */\n",
+  "  IR_JNZ,        /* if (V0)  jmp label a; b = is_float */\n",
+  "  IR_CALL,       /* call global a, sig_id b */\n",
+  "  IR_CALL_IND,   /* call *(stack fn ptr), sig_id a */\n",
+  "  IR_RET,        /* return V0, ret_tykind a */\n",
+  "  IR_VA_START,   /* init va_list at addr V0; a = n_gp_named, b = n_fp_named */\n",
+  "  IR_VA_COPY,    /* va_copy(dst=pop(V1), src=V0) */\n",
+  "  IR_VA_ARG,     /* V0 = va_arg(ap_addr=V0, tykind=a) */\n",
+  "  IR_BF_LOAD,    /* V0 = extract_bf(V0, bit_off=a, bit_w=b, signed=c) */\n",
+  "  IR_BF_STORE    /* insert_bf(addr=pop(V1), val=V0, bit_off=a, bit_w=b, storage_ty=c) */\n",
+  "};\n",
+  "\n",
+  "/* IR_UNOP sub-opcodes */\n",
+  "enum {\n",
+  "  UOP_NEG = 1,\n",
+  "  UOP_BITNOT,\n",
+  "  UOP_LNOT,\n",
+  "  UOP_BSWAP32,\n",
+  "  UOP_BSWAP64\n",
+  "};\n",
+  "\n",
+  "/* Call argument ABI classes */\n",
+  "#define ARG_GP  0\n",
+  "#define ARG_FLT 1\n",
+  "#define ARG_DBL 2\n",
+  "\n",
+  "typedef struct S2CallSig {\n",
+  "  int nargs;\n",
+  "  int nfixed;     /* number of fixed params (-1 if non-vararg / unknown) */\n",
+  "  int is_vararg;\n",
+  "  int ret_kind;   /* TY_* */\n",
+  "  int arg_off;    /* offset into G_ARG_KINDS */\n",
+  "} S2CallSig;\n",
+  "\n",
+  "typedef struct S2Op {\n",
+  "  int    op;\n",
+  "  s2_i64 a;\n",
+  "  s2_i64 b;\n",
+  "  s2_i64 c;\n",
+  "} S2Op;\n",
+  "\n",
+  "typedef struct S2Func {\n",
+  "  long    gid;\n",
+  "  char   *name;\n",
+  "  S2Type *type;\n",
+  "  long    frame_sz;\n",
+  "  int     nparams;\n",
+  "  long   *param_offs;\n",
+  "  int    *param_kinds; /* TY_* */\n",
+  "  int     is_vararg;\n",
+  "  int     n_gp_named;\n",
+  "  int     n_fp_named;\n",
+  "  int     nlabels;\n",
+  "  S2Op   *ops;\n",
+  "  long    nops;\n",
+  "  long    cops;\n",
+  "  long    text_off;    /* filled by backend */\n",
+  "} S2Func;\n",
+  "\n",
+  "/* ---- Relocations & Dynamic Imports --------------------------------------- */\n",
+  "\n",
+  "#define RSEC_TEXT 0\n",
+  "#define RSEC_DATA 1\n",
+  "\n",
+  "#define RK_ABS64     0  /* x64 abs64 (or data pointer) */\n",
+  "#define RK_REL32     1  /* x64 call/jmp rel32 */\n",
+  "#define RK_RIP32     2  /* x64 rip-relative disp32 */\n",
+  "#define RK_A64_BL26  3  /* arm64 bl imm26 */\n",
+  "#define RK_A64_ADRP  4  /* arm64 adrp+add pair (8 bytes) */\n",
+  "#define RK_A64_GOT   5  /* arm64 adrp+ldr pair loading GOT slot (8 bytes) */\n",
+  "\n",
+  "#define RT_DATA   0\n",
+  "#define RT_BSS    1\n",
+  "#define RT_TEXT   2\n",
+  "#define RT_GLOB   3\n",
+  "#define RT_RODATA 4\n",
+  "#define RT_GOT    5     /* target = imp_idx * 8 in GOT/IAT */\n",
+  "\n",
+  "typedef struct S2Reloc {\n",
+  "  int    sec;\n",
+  "  long   off;\n",
+  "  int    kind;\n",
+  "  int    tsec;\n",
+  "  long   sym_id;\n",
+  "  s2_i64 addend;\n",
+  "} S2Reloc;\n",
+  "\n",
+  "typedef struct S2Import {\n",
+  "  char *name;\n",
+  "  int   is_func;\n",
+  "  long  gid;\n",
+  "  long  thunk_off; /* offset in .text of jump stub (for functions) */\n",
+  "  char *dll;       /* Win64 DLL name */\n",
+  "  int   dll_idx;\n",
+  "  int   ord_in_dll;\n",
+  "} S2Import;\n",
+  "\n",
+  "/* ---- Globals Declared in s2_main.c --------------------------------------- */\n",
+  "\n",
+  "extern int   G_TARGET;\n",
+  "extern int   G_STATIC;\n",
+  "extern char *G_ERR_FILE;\n",
+  "extern long  G_ERR_LINE;\n",
+  "extern int   G_PACK_ALIGN;\n",
+  "extern int   G_PACK_STACK[32];\n",
+  "extern int   G_PACK_SP;\n",
+  "\n",
+  "extern char  *G_INC_DIRS[64];\n",
+  "extern int    G_NINC_DIRS;\n",
+  "extern char  *G_LIBS[32];\n",
+  "extern int    G_NLIBS;\n",
+  "\n",
+  "extern S2Tok *G_TOKS;\n",
+  "extern long   G_NTOKS;\n",
+  "extern long   G_CTOKS;\n",
+  "extern long   G_POS;\n",
+  "\n",
+  "extern S2Type *T_VOID, *T_BOOL, *T_CHAR, *T_UCHAR, *T_SHORT, *T_USHORT;\n",
+  "extern S2Type *T_INT, *T_UINT, *T_LONG, *T_ULONG, *T_FLOAT, *T_DOUBLE;\n",
+  "extern S2Type *T_CHAR_PTR, *T_VOID_PTR;\n",
+  "\n",
+  "extern S2Global *G_GLOBS;\n",
+  "extern long      G_NGLOBS;\n",
+  "extern long      G_CGLOBS;\n",
+  "\n",
+  "extern S2Func *G_FUNCS;\n",
+  "extern long    G_NFUNCS;\n",
+  "extern long    G_CFUNCS;\n",
+  "\n",
+  "extern S2CallSig *G_CALL_SIGS;\n",
+  "extern long       G_NCALL_SIGS;\n",
+  "extern long       G_CCALL_SIGS;\n",
+  "\n",
+  "extern unsigned char *G_ARG_KINDS;\n",
+  "extern long           G_NARG_KINDS;\n",
+  "extern long           G_CARG_KINDS;\n",
+  "\n",
+  "extern S2Buf  G_TEXT;\n",
+  "extern S2Buf  G_DATA;\n",
+  "extern S2Buf  G_RODATA;\n",
+  "extern long   G_BSS_LEN;\n",
+  "\n",
+  "extern S2Reloc *G_RELS;\n",
+  "extern long     G_NRELS;\n",
+  "extern long     G_CRELS;\n",
+  "\n",
+  "extern S2Import *G_IMPS;\n",
+  "extern long      G_NIMPS;\n",
+  "extern long      G_CIMPS;\n",
+  "\n",
+  "extern long G_ENTRY_OFF;\n",
+  "\n",
+  "/* ---- Common Utility Prototypes (s2_main.c) ------------------------------- */\n",
+  "\n",
+  "void *s2_alloc(long sz);\n",
+  "void *s2_realloc(void *p, long sz);\n",
+  "char *s2_strdup(const char *s);\n",
+  "char *s2_strndup(const char *s, long n);\n",
+  "\n",
+  "void s2_die(const char *msg);\n",
+  "void s2_die2(const char *a, const char *b);\n",
+  "void s2_die_at(const char *file, long line, const char *msg);\n",
+  "\n",
+  "void buf_init(S2Buf *b);\n",
+  "void buf_b(S2Buf *b, int v);\n",
+  "void buf_n(S2Buf *b, const void *p, long n);\n",
+  "void buf_s(S2Buf *b, const char *s);\n",
+  "void buf_u16(S2Buf *b, unsigned long v);\n",
+  "void buf_u32(S2Buf *b, unsigned long v);\n",
+  "void buf_u64(S2Buf *b, s2_u64 v);\n",
+  "void buf_be32(S2Buf *b, unsigned long v);\n",
+  "void buf_be64(S2Buf *b, s2_u64 v);\n",
+  "void buf_zero(S2Buf *b, long n);\n",
+  "void buf_align(S2Buf *b, long al);\n",
+  "void patch_u32(S2Buf *b, long off, unsigned long v);\n",
+  "void patch_u64(S2Buf *b, long off, s2_u64 v);\n",
+  "\n",
+  "char *s2_read_file(const char *path, long *out_len);\n",
+  "void  s2_write_file(const char *path, const unsigned char *data, long len, int exec_mode);\n",
+  "\n",
+  "/* ---- Preprocessor (s2_pp.c) ---------------------------------------------- */\n",
+  "\n",
+  "void  pp_init(void);\n",
+  "void  pp_define_cli(const char *arg);\n",
+  "void  pp_undef_cli(const char *name);\n",
+  "void  pp_define_target_macros(void);\n",
+  "void  pp_process_file(const char *path, S2Buf *out);\n",
+  "void  pp_process_string(const char *src, long len, const char *fname, S2Buf *out);\n",
+  "\n",
+  "/* ---- Lexer (s2_lex.c) ---------------------------------------------------- */\n",
+  "\n",
+  "void  lex_reset(void);\n",
+  "void  lex_all(const char *src, long len, const char *fname);\n",
+  "s2_u64 s2_parse_double_bits(const char *s, long len);\n",
+  "s2_u64 s2_double_to_float_bits(s2_u64 dbits);\n",
+  "\n",
+  "/* ---- Type System & Tables (s2_type.c) ------------------------------------ */\n",
+  "\n",
+  "void    type_init(void);\n",
+  "S2Type *ty_new(int kind);\n",
+  "S2Type *ty_ptr(S2Type *base);\n",
+  "S2Type *ty_array(S2Type *base, long len);\n",
+  "S2Type *ty_func(S2Type *ret);\n",
+  "int     ty_is_int(S2Type *t);\n",
+  "int     ty_is_flt(S2Type *t);\n",
+  "int     ty_is_num(S2Type *t);\n",
+  "int     ty_is_ptr(S2Type *t);\n",
+  "int     ty_is_scalar(S2Type *t);\n",
+  "int     ty_is_unsigned(S2Type *t);\n",
+  "int     ty_is_agg(S2Type *t);\n",
+  "long    ty_size(S2Type *t);\n",
+  "long    ty_align(S2Type *t);\n",
+  "S2Type *ty_decay(S2Type *t);\n",
+  "S2Type *ty_usual_arith(S2Type *a, S2Type *b);\n",
+  "S2Field *ty_find_field(S2Type *t, const char *name, long *out_off);\n",
+  "\n",
+  "void     scope_push(void);\n",
+  "void     scope_pop(void);\n",
+  "int      scope_depth(void);\n",
+  "void     add_typedef(const char *name, S2Type *t);\n",
+  "S2Type  *find_typedef(const char *name);\n",
+  "void     add_enum_val(const char *name, s2_i64 v);\n",
+  "int      find_enum_val(const char *name, s2_i64 *out_v);\n",
+  "void     add_tag(const char *name, S2Type *t);\n",
+  "S2Type  *find_tag(const char *name);\n",
+  "S2Type  *find_tag_cur(const char *name);\n",
+  "S2Local *add_local(const char *name, S2Type *t, long off);\n",
+  "S2Local *find_local(const char *name);\n",
+  "void     reset_locals(void);\n",
+  "\n",
+  "long add_global(const char *name, S2Type *t, int is_static, int is_extern);\n",
+  "long find_global(const char *name);\n",
+  "long alloc_bss(long sz, long al);\n",
+  "long intern_str(const char *s, long slen);\n",
+  "\n",
+  "/* ---- Parser -> IR (s2_parse.c) ------------------------------------------- */\n",
+  "\n",
+  "void parse_translation_unit(void);\n",
+  "\n",
+  "/* ---- Reloc & Import Helpers (s2_main.c) ---------------------------------- */\n",
+  "\n",
+  "void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend);\n",
+  "long s2_ensure_extern_func(const char *name);\n",
+  "long get_or_add_import(long gid);\n",
+  "void collect_imports(void);\n",
+  "\n",
+  "/* ---- Backends ------------------------------------------------------------ */\n",
+  "\n",
+  "void emit_x64_all(void);\n",
+  "void emit_arm64_all(void);\n",
+  "\n",
+  "/* ---- Binary Emitters ----------------------------------------------------- */\n",
+  "\n",
+  "void write_elf64(const char *out_path);\n",
+  "void write_macho64(const char *out_path);\n",
+  "void write_pe64(const char *out_path);\n",
+  "\n",
+  "#endif /* S2_H */\n",
+  "\n",
+  "/* ============================================================================\n",
+  " * base/cc/stage2/s2_pp.c — Full C99 Preprocessor (Strict C89 Implementation)\n",
+  " *\n",
+  " * Supports:\n",
+  " *   #include \"file\" / <file> (relative to current file & -I search paths)\n",
+  " *   #define (object-like, function-like, variadic ... / __VA_ARGS__)\n",
+  " *   # stringification, ## token pasting, Blue Paint hide sets\n",
+  " *   #undef, #ifdef, #ifndef, #if, #elif, #else, #endif (full C99 #if exprs)\n",
+  " *   #line, #error, #pragma pack(push, N) / #pragma pack(pop)\n",
+  " *   __FILE__, __LINE__, __COUNTER__, predefined target macros\n",
+  " * ============================================================================ */\n",
+  "\n",
+  "\n",
+  "static S2Macro *G_MACS;\n",
+  "static long     G_NMACS;\n",
+  "static long     G_CMACS;\n",
+  "static long     G_PP_COUNTER;\n",
+  "\n",
+  "/* Hide-set stack for C89/C99 Blue Paint recursion prevention */\n",
+  "static char *G_HIDE[128];\n",
+  "static int   G_NHIDE;\n",
+  "\n",
+  "static int pp_is_id0(int c) {\n",
+  "  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';\n",
+  "}\n",
+  "static int pp_is_id(int c) {\n",
+  "  return pp_is_id0(c) || (c >= '0' && c <= '9');\n",
+  "}\n",
+  "static int pp_is_sp(int c) {\n",
+  "  return c == ' ' || c == '\\t' || c == '\\r' || c == '\\f' || c == '\\v';\n",
+  "}\n",
+  "\n",
+  "static int pp_is_hidden(const char *name) {\n",
+  "  int i;\n",
+  "  for (i = 0; i < G_NHIDE; i++) {\n",
+  "    if (strcmp(G_HIDE[i], name) == 0) return 1;\n",
+  "  }\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "static S2Macro *pp_find_macro(const char *name) {\n",
+  "  long i;\n",
+  "  for (i = G_NMACS - 1; i >= 0; i--) {\n",
+  "    if (G_MACS[i].defined && strcmp(G_MACS[i].name, name) == 0) {\n",
+  "      return &G_MACS[i];\n",
+  "    }\n",
+  "  }\n",
+  "  return NULL;\n",
+  "}\n",
+  "\n",
+  "static void pp_undef(const char *name) {\n",
+  "  long i;\n",
+  "  for (i = 0; i < G_NMACS; i++) {\n",
+  "    if (G_MACS[i].defined && strcmp(G_MACS[i].name, name) == 0) {\n",
+  "      G_MACS[i].defined = 0;\n",
+  "    }\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "static void pp_define_raw(const char *name, const char *body, char **params, int nparams, int is_vararg) {\n",
+  "  S2Macro *m;\n",
+  "  long i;\n",
+  "  for (i = 0; i < G_NMACS; i++) {\n",
+  "    if (strcmp(G_MACS[i].name, name) == 0) {\n",
+  "      m = &G_MACS[i];\n",
+  "      m->body = s2_strdup(body);\n",
+  "      m->params = params;\n",
+  "      m->nparams = nparams;\n",
+  "      m->is_vararg = is_vararg;\n",
+  "      m->defined = 1;\n",
+  "      return;\n",
+  "    }\n",
+  "  }\n",
+  "  if (G_NMACS >= G_CMACS) {\n",
+  "    G_CMACS = G_CMACS ? G_CMACS * 2 : 256;\n",
+  "    G_MACS = (S2Macro *)s2_realloc(G_MACS, G_CMACS * (long)sizeof(S2Macro));\n",
+  "  }\n",
+  "  m = &G_MACS[G_NMACS++];\n",
+  "  m->name = s2_strdup(name);\n",
+  "  m->body = s2_strdup(body);\n",
+  "  m->params = params;\n",
+  "  m->nparams = nparams;\n",
+  "  m->is_vararg = is_vararg;\n",
+  "  m->defined = 1;\n",
+  "}\n",
+  "\n",
+  "void pp_init(void) {\n",
+  "  G_MACS = NULL;\n",
+  "  G_NMACS = 0;\n",
+  "  G_CMACS = 0;\n",
+  "  G_PP_COUNTER = 0;\n",
+  "  G_NHIDE = 0;\n",
+  "}\n",
+  "\n",
+  "void pp_define_cli(const char *arg) {\n",
+  "  const char *eq = strchr(arg, '=');\n",
+  "  if (eq) {\n",
+  "    char *nm = s2_strndup(arg, (long)(eq - arg));\n",
+  "    pp_define_raw(nm, eq + 1, NULL, -1, 0);\n",
+  "  } else {\n",
+  "    pp_define_raw(arg, \"1\", NULL, -1, 0);\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "void pp_undef_cli(const char *name) {\n",
+  "  pp_undef(name);\n",
+  "}\n",
+  "\n",
+  "void pp_define_target_macros(void) {\n",
+  "  pp_define_raw(\"__STDC__\", \"1\", NULL, -1, 0);\n",
+  "  pp_define_raw(\"__STDC_HOSTED__\", \"1\", NULL, -1, 0);\n",
+  "  pp_define_raw(\"__STDC_VERSION__\", \"199901L\", NULL, -1, 0);\n",
+  "  pp_define_raw(\"__SHIMU_STAGE2__\", \"1\", NULL, -1, 0);\n",
+  "  if (G_STATIC) pp_define_raw(\"__S1_STATIC__\", \"1\", NULL, -1, 0);\n",
+  "  pp_define_raw(\"__SIZEOF_POINTER__\", \"8\", NULL, -1, 0);\n",
+  "  pp_define_raw(\"__SIZEOF_LONG__\", (G_TARGET == TGT_WIN_X64) ? \"4\" : \"8\", NULL, -1, 0);\n",
+  "  pp_define_raw(\"__SIZEOF_INT__\", \"4\", NULL, -1, 0);\n",
+  "  pp_define_raw(\"__SIZEOF_SHORT__\", \"2\", NULL, -1, 0);\n",
+  "  pp_define_raw(\"__SIZEOF_LONG_LONG__\", \"8\", NULL, -1, 0);\n",
+  "  pp_define_raw(\"__BYTE_ORDER__\", \"1234\", NULL, -1, 0);\n",
+  "  pp_define_raw(\"__ORDER_LITTLE_ENDIAN__\", \"1234\", NULL, -1, 0);\n",
+  "  pp_define_raw(\"__ORDER_BIG_ENDIAN__\", \"4321\", NULL, -1, 0);\n",
+  "  pp_define_raw(\"__LITTLE_ENDIAN__\", \"1\", NULL, -1, 0);\n",
+  "\n",
+  "  if (G_TARGET == TGT_LINUX_X64) {\n",
+  "    pp_define_raw(\"__linux__\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"__linux\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"__unix__\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"__unix\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"__x86_64__\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"__amd64__\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"__LP64__\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"__ELF__\", \"1\", NULL, -1, 0);\n",
+  "  } else if (G_TARGET == TGT_LINUX_ARM64) {\n",
+  "    pp_define_raw(\"__linux__\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"__linux\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"__unix__\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"__unix\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"__aarch64__\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"__LP64__\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"__ELF__\", \"1\", NULL, -1, 0);\n",
+  "  } else if (G_TARGET == TGT_MACOS_ARM64) {\n",
+  "    pp_define_raw(\"__APPLE__\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"__MACH__\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"__unix__\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"__aarch64__\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"__arm64__\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"__LP64__\", \"1\", NULL, -1, 0);\n",
+  "  } else if (G_TARGET == TGT_WIN_X64) {\n",
+  "    pp_define_raw(\"_WIN32\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"_WIN64\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"__WIN32__\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"__x86_64__\", \"1\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"_M_X64\", \"100\", NULL, -1, 0);\n",
+  "    pp_define_raw(\"_M_AMD64\", \"100\", NULL, -1, 0);\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* Strip backslash-newline splices and replace comments with single space */\n",
+  "static char *pp_clean_source(const char *src, long len, long *out_len) {\n",
+  "  S2Buf b;\n",
+  "  long i = 0;\n",
+  "  buf_init(&b);\n",
+  "  while (i < len) {\n",
+  "    if (src[i] == '\\\\' && i + 1 < len && src[i + 1] == '\\n') {\n",
+  "      i += 2;\n",
+  "      continue;\n",
+  "    }\n",
+  "    if (src[i] == '\\\\' && i + 2 < len && src[i + 1] == '\\r' && src[i + 2] == '\\n') {\n",
+  "      i += 3;\n",
+  "      continue;\n",
+  "    }\n",
+  "    if (src[i] == '\"' || src[i] == '\\'') {\n",
+  "      char q = src[i];\n",
+  "      buf_b(&b, q);\n",
+  "      i++;\n",
+  "      while (i < len) {\n",
+  "        if (src[i] == '\\\\' && i + 1 < len && src[i + 1] == '\\n') {\n",
+  "          i += 2;\n",
+  "          continue;\n",
+  "        }\n",
+  "        if (src[i] == '\\\\' && i + 2 < len && src[i + 1] == '\\r' && src[i + 2] == '\\n') {\n",
+  "          i += 3;\n",
+  "          continue;\n",
+  "        }\n",
+  "        if (src[i] == '\\\\' && i + 1 < len) {\n",
+  "          buf_b(&b, src[i]);\n",
+  "          buf_b(&b, src[i + 1]);\n",
+  "          i += 2;\n",
+  "          continue;\n",
+  "        }\n",
+  "        buf_b(&b, src[i]);\n",
+  "        if (src[i] == q) { i++; break; }\n",
+  "        i++;\n",
+  "      }\n",
+  "      continue;\n",
+  "    }\n",
+  "    if (src[i] == '/' && i + 1 < len && src[i + 1] == '/') {\n",
+  "      buf_b(&b, ' ');\n",
+  "      i += 2;\n",
+  "      while (i < len && src[i] != '\\n') {\n",
+  "        if (src[i] == '\\\\' && i + 1 < len && src[i + 1] == '\\n') {\n",
+  "          buf_b(&b, '\\n');\n",
+  "          i += 2;\n",
+  "          continue;\n",
+  "        }\n",
+  "        i++;\n",
+  "      }\n",
+  "      continue;\n",
+  "    }\n",
+  "    if (src[i] == '/' && i + 1 < len && src[i + 1] == '*') {\n",
+  "      buf_b(&b, ' ');\n",
+  "      i += 2;\n",
+  "      while (i < len) {\n",
+  "        if (src[i] == '*' && i + 1 < len && src[i + 1] == '/') {\n",
+  "          i += 2;\n",
+  "          break;\n",
+  "        }\n",
+  "        if (src[i] == '\\n') buf_b(&b, '\\n');\n",
+  "        i++;\n",
+  "      }\n",
+  "      continue;\n",
+  "    }\n",
+  "    if (src[i] == '\\r') { i++; continue; }\n",
+  "    buf_b(&b, src[i]);\n",
+  "    i++;\n",
+  "  }\n",
+  "  buf_b(&b, 0);\n",
+  "  *out_len = b.len - 1;\n",
+  "  return (char *)b.d;\n",
+  "}\n",
+  "\n",
+  "static void pp_expand_text(const char *s, long len, const char *fname, long line, S2Buf *out);\n",
+  "\n",
+  "static char *pp_trim(const char *s, long len) {\n",
+  "  long a = 0, e = len;\n",
+  "  while (a < e && pp_is_sp((unsigned char)s[a])) a++;\n",
+  "  while (e > a && pp_is_sp((unsigned char)s[e - 1])) e--;\n",
+  "  return s2_strndup(s + a, e - a);\n",
+  "}\n",
+  "\n",
+  "static void pp_stringify(const char *arg, S2Buf *out) {\n",
+  "  const char *p = arg;\n",
+  "  int in_str = 0;\n",
+  "  char q = 0;\n",
+  "  int prev_sp = 0;\n",
+  "  buf_b(out, '\"');\n",
+  "  while (*p && pp_is_sp((unsigned char)*p)) p++;\n",
+  "  while (*p) {\n",
+  "    if (!in_str && (*p == '\"' || *p == '\\'')) {\n",
+  "      in_str = 1; q = *p;\n",
+  "      if (*p == '\"') buf_s(out, \"\\\\\\\"\"); else buf_b(out, *p);\n",
+  "      prev_sp = 0;\n",
+  "      p++;\n",
+  "      continue;\n",
+  "    }\n",
+  "    if (in_str) {\n",
+  "      if (*p == '\\\\' && p[1]) {\n",
+  "        buf_s(out, \"\\\\\\\\\");\n",
+  "        if (p[1] == '\"') buf_s(out, \"\\\\\\\"\");\n",
+  "        else if (p[1] == '\\\\') buf_s(out, \"\\\\\\\\\");\n",
+  "        else buf_b(out, p[1]);\n",
+  "        p += 2;\n",
+  "        continue;\n",
+  "      }\n",
+  "      if (*p == q) {\n",
+  "        in_str = 0;\n",
+  "        if (*p == '\"') buf_s(out, \"\\\\\\\"\"); else buf_b(out, *p);\n",
+  "        p++;\n",
+  "        continue;\n",
+  "      }\n",
+  "      buf_b(out, *p);\n",
+  "      p++;\n",
+  "      continue;\n",
+  "    }\n",
+  "    if (pp_is_sp((unsigned char)*p) || *p == '\\n') {\n",
+  "      if (!prev_sp) { buf_b(out, ' '); prev_sp = 1; }\n",
+  "      p++;\n",
+  "      continue;\n",
+  "    }\n",
+  "    prev_sp = 0;\n",
+  "    if (*p == '\\\\' || *p == '\"') buf_b(out, '\\\\');\n",
+  "    buf_b(out, *p);\n",
+  "    p++;\n",
+  "  }\n",
+  "  /* Trim trailing space before closing quote */\n",
+  "  if (out->len > 1 && out->d[out->len - 1] == ' ') out->len--;\n",
+  "  buf_b(out, '\"');\n",
+  "}\n",
+  "\n",
+  "static int pp_find_param(S2Macro *m, const char *name) {\n",
+  "  int i;\n",
+  "  for (i = 0; i < m->nparams; i++) {\n",
+  "    if (strcmp(m->params[i], name) == 0) return i;\n",
+  "  }\n",
+  "  return -1;\n",
+  "}\n",
+  "\n",
+  "static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname, long line, S2Buf *out) {\n",
+  "  S2Buf raw;\n",
+  "  const char *p = m->body;\n",
+  "  long blen = (long)strlen(m->body);\n",
+  "  long i = 0;\n",
+  "  buf_init(&raw);\n",
+  "\n",
+  "  while (i < blen) {\n",
+  "    /* Handle stringification # param */\n",
+  "    if (p[i] == '#' && (i + 1 >= blen || p[i + 1] != '#')) {\n",
+  "      long j = i + 1;\n",
+  "      while (j < blen && pp_is_sp((unsigned char)p[j])) j++;\n",
+  "      if (j < blen && pp_is_id0((unsigned char)p[j])) {\n",
+  "        long k = j;\n",
+  "        char *id;\n",
+  "        int pidx;\n",
+  "        while (k < blen && pp_is_id((unsigned char)p[k])) k++;\n",
+  "        id = s2_strndup(p + j, k - j);\n",
+  "        if (m->is_vararg && strcmp(id, \"__VA_ARGS__\") == 0) {\n",
+  "          const char *va = (nargs > m->nparams) ? args[m->nparams] : \"\";\n",
+  "          pp_stringify(va, &raw);\n",
+  "          i = k;\n",
+  "          continue;\n",
+  "        }\n",
+  "        pidx = pp_find_param(m, id);\n",
+  "        if (pidx >= 0) {\n",
+  "          pp_stringify(pidx < nargs ? args[pidx] : \"\", &raw);\n",
+  "          i = k;\n",
+  "          continue;\n",
+  "        }\n",
+  "      }\n",
+  "    }\n",
+  "    /* Handle ## token paste */\n",
+  "    if (p[i] == '#' && i + 1 < blen && p[i + 1] == '#') {\n",
+  "      long j = i + 2;\n",
+  "      /* Trim trailing whitespace from raw */\n",
+  "      while (raw.len > 0 && pp_is_sp(raw.d[raw.len - 1])) raw.len--;\n",
+  "      while (j < blen && pp_is_sp((unsigned char)p[j])) j++;\n",
+  "      /* GNU comma-elision for , ## __VA_ARGS__ */\n",
+  "      if (m->is_vararg && j + 11 <= blen && memcmp(p + j, \"__VA_ARGS__\", 11) == 0 &&\n",
+  "          (j + 11 == blen || !pp_is_id((unsigned char)p[j + 11]))) {\n",
+  "        const char *va = (nargs > m->nparams) ? args[m->nparams] : \"\";\n",
+  "        if (!va[0] && raw.len > 0 && raw.d[raw.len - 1] == ',') {\n",
+  "          raw.len--;\n",
+  "        } else {\n",
+  "          buf_s(&raw, va);\n",
+  "        }\n",
+  "        i = j + 11;\n",
+  "        continue;\n",
+  "      }\n",
+  "      if (j < blen && pp_is_id0((unsigned char)p[j])) {\n",
+  "        long k = j;\n",
+  "        char *id;\n",
+  "        int pidx;\n",
+  "        while (k < blen && pp_is_id((unsigned char)p[k])) k++;\n",
+  "        id = s2_strndup(p + j, k - j);\n",
+  "        pidx = pp_find_param(m, id);\n",
+  "        if (pidx >= 0) {\n",
+  "          buf_s(&raw, pidx < nargs ? args[pidx] : \"\");\n",
+  "          i = k;\n",
+  "          continue;\n",
+  "        }\n",
+  "        buf_n(&raw, p + j, k - j);\n",
+  "        i = k;\n",
+  "        continue;\n",
+  "      }\n",
+  "      i = j;\n",
+  "      continue;\n",
+  "    }\n",
+  "    /* Skip strings/chars verbatim */\n",
+  "    if (p[i] == '\"' || p[i] == '\\'') {\n",
+  "      char q = p[i];\n",
+  "      buf_b(&raw, q); i++;\n",
+  "      while (i < blen) {\n",
+  "        if (p[i] == '\\\\' && i + 1 < blen) {\n",
+  "          buf_b(&raw, p[i]); buf_b(&raw, p[i + 1]); i += 2; continue;\n",
+  "        }\n",
+  "        buf_b(&raw, p[i]);\n",
+  "        if (p[i] == q) { i++; break; }\n",
+  "        i++;\n",
+  "      }\n",
+  "      continue;\n",
+  "    }\n",
+  "    /* Identifier: check parameter substitution */\n",
+  "    if (pp_is_id0((unsigned char)p[i])) {\n",
+  "      long j = i;\n",
+  "      char *id;\n",
+  "      int pidx;\n",
+  "      int next_is_paste = 0;\n",
+  "      long k;\n",
+  "      while (j < blen && pp_is_id((unsigned char)p[j])) j++;\n",
+  "      k = j;\n",
+  "      while (k < blen && pp_is_sp((unsigned char)p[k])) k++;\n",
+  "      if (k + 1 < blen && p[k] == '#' && p[k + 1] == '#') next_is_paste = 1;\n",
+  "      id = s2_strndup(p + i, j - i);\n",
+  "      if (m->is_vararg && strcmp(id, \"__VA_ARGS__\") == 0) {\n",
+  "        const char *va = (nargs > m->nparams) ? args[m->nparams] : \"\";\n",
+  "        if (next_is_paste) buf_s(&raw, va);\n",
+  "        else pp_expand_text(va, (long)strlen(va), fname, line, &raw);\n",
+  "        i = j;\n",
+  "        continue;\n",
+  "      }\n",
+  "      pidx = pp_find_param(m, id);\n",
+  "      if (pidx >= 0) {\n",
+  "        const char *av = (pidx < nargs) ? args[pidx] : \"\";\n",
+  "        if (next_is_paste) buf_s(&raw, av);\n",
+  "        else pp_expand_text(av, (long)strlen(av), fname, line, &raw);\n",
+  "        i = j;\n",
+  "        continue;\n",
+  "      }\n",
+  "      buf_n(&raw, p + i, j - i);\n",
+  "      i = j;\n",
+  "      continue;\n",
+  "    }\n",
+  "    buf_b(&raw, p[i]);\n",
+  "    i++;\n",
+  "  }\n",
+  "\n",
+  "  /* Rescan with macro name in hide set */\n",
+  "  if (G_NHIDE < 128) G_HIDE[G_NHIDE++] = m->name;\n",
+  "  pp_expand_text((const char *)raw.d, raw.len, fname, line, out);\n",
+  "  if (G_NHIDE > 0) G_NHIDE--;\n",
+  "}\n",
+  "\n",
+  "static void pp_expand_text(const char *s, long len, const char *fname, long line, S2Buf *out) {\n",
+  "  long i = 0;\n",
+  "  while (i < len) {\n",
+  "    if (s[i] == '\"' || s[i] == '\\'') {\n",
+  "      char q = s[i];\n",
+  "      buf_b(out, q); i++;\n",
+  "      while (i < len) {\n",
+  "        if (s[i] == '\\\\' && i + 1 < len) {\n",
+  "          buf_b(out, s[i]); buf_b(out, s[i + 1]); i += 2; continue;\n",
+  "        }\n",
+  "        buf_b(out, s[i]);\n",
+  "        if (s[i] == q) { i++; break; }\n",
+  "        i++;\n",
+  "      }\n",
+  "      continue;\n",
+  "    }\n",
+  "    if (pp_is_id0((unsigned char)s[i])) {\n",
+  "      long j = i;\n",
+  "      char *id;\n",
+  "      S2Macro *m;\n",
+  "      while (j < len && pp_is_id((unsigned char)s[j])) j++;\n",
+  "      id = s2_strndup(s + i, j - i);\n",
+  "      if (strcmp(id, \"__LINE__\") == 0) {\n",
+  "        char num[32];\n",
+  "        snprintf(num, sizeof(num), \"%ld\", line);\n",
+  "        buf_s(out, num);\n",
+  "        i = j;\n",
+  "        continue;\n",
+  "      }\n",
+  "      if (strcmp(id, \"__FILE__\") == 0) {\n",
+  "        pp_stringify(fname ? fname : \"<input>\", out);\n",
+  "        i = j;\n",
+  "        continue;\n",
+  "      }\n",
+  "      if (strcmp(id, \"__COUNTER__\") == 0) {\n",
+  "        char num[32];\n",
+  "        snprintf(num, sizeof(num), \"%ld\", G_PP_COUNTER++);\n",
+  "        buf_s(out, num);\n",
+  "        i = j;\n",
+  "        continue;\n",
+  "      }\n",
+  "      m = (!pp_is_hidden(id)) ? pp_find_macro(id) : NULL;\n",
+  "      if (m && m->nparams < 0) {\n",
+  "        /* Object-like macro */\n",
+  "        if (G_NHIDE < 128) G_HIDE[G_NHIDE++] = m->name;\n",
+  "        buf_b(out, ' ');\n",
+  "        pp_expand_text(m->body, (long)strlen(m->body), fname, line, out);\n",
+  "        buf_b(out, ' ');\n",
+  "        if (G_NHIDE > 0) G_NHIDE--;\n",
+  "        i = j;\n",
+  "        continue;\n",
+  "      }\n",
+  "      if (m && m->nparams >= 0) {\n",
+  "        /* Check for '(' following optional whitespace/newlines */\n",
+  "        long k = j;\n",
+  "        while (k < len && (pp_is_sp((unsigned char)s[k]) || s[k] == '\\n')) k++;\n",
+  "        if (k < len && s[k] == '(') {\n",
+  "          char *args[128];\n",
+  "          int nargs = 0;\n",
+  "          int depth = 1;\n",
+  "          long astart = k + 1;\n",
+  "          long p2 = k + 1;\n",
+  "          int closed = 0;\n",
+  "          while (p2 < len && depth > 0) {\n",
+  "            if (s[p2] == '\"' || s[p2] == '\\'') {\n",
+  "              char q = s[p2++];\n",
+  "              while (p2 < len) {\n",
+  "                if (s[p2] == '\\\\' && p2 + 1 < len) { p2 += 2; continue; }\n",
+  "                if (s[p2] == q) { p2++; break; }\n",
+  "                p2++;\n",
+  "              }\n",
+  "              continue;\n",
+  "            }\n",
+  "            if (s[p2] == '(') { depth++; p2++; continue; }\n",
+  "            if (s[p2] == ')') {\n",
+  "              depth--;\n",
+  "              if (depth == 0) {\n",
+  "                if (nargs > 0 || p2 > astart || m->nparams > 0 || m->is_vararg) {\n",
+  "                  char *tr = pp_trim(s + astart, p2 - astart);\n",
+  "                  if (nargs < 128) args[nargs++] = tr;\n",
+  "                }\n",
+  "                p2++;\n",
+  "                closed = 1;\n",
+  "                break;\n",
+  "              }\n",
+  "              p2++;\n",
+  "              continue;\n",
+  "            }\n",
+  "            if (s[p2] == ',' && depth == 1) {\n",
+  "              if (m->is_vararg && nargs >= m->nparams) {\n",
+  "                /* Keep remaining commas inside __VA_ARGS__ */\n",
+  "                p2++;\n",
+  "                continue;\n",
+  "              }\n",
+  "              if (nargs < 128) args[nargs++] = pp_trim(s + astart, p2 - astart);\n",
+  "              p2++;\n",
+  "              astart = p2;\n",
+  "              continue;\n",
+  "            }\n",
+  "            p2++;\n",
+  "          }\n",
+  "          if (closed) {\n",
+  "            /* If 0-arg call F() on 0-param macro, drop empty single arg */\n",
+  "            if (m->nparams == 0 && !m->is_vararg && nargs == 1 && args[0][0] == '\\0') {\n",
+  "              nargs = 0;\n",
+  "            }\n",
+  "            buf_b(out, ' ');\n",
+  "            pp_subst_macro(m, args, nargs, fname, line, out);\n",
+  "            buf_b(out, ' ');\n",
+  "            i = p2;\n",
+  "            continue;\n",
+  "          }\n",
+  "        }\n",
+  "      }\n",
+  "      buf_n(out, s + i, j - i);\n",
+  "      i = j;\n",
+  "      continue;\n",
+  "    }\n",
+  "    buf_b(out, s[i]);\n",
+  "    i++;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* ---- Preprocessor #if Expression Evaluator ------------------------------- */\n",
+  "\n",
+  "typedef struct PpEval {\n",
+  "  const char *s;\n",
+  "  long        len;\n",
+  "  long        pos;\n",
+  "} PpEval;\n",
+  "\n",
+  "static void pe_skip(PpEval *e) {\n",
+  "  while (e->pos < e->len && pp_is_sp((unsigned char)e->s[e->pos])) e->pos++;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 pe_expr(PpEval *e);\n",
+  "\n",
+  "static s2_i64 pe_parse_char(PpEval *e) {\n",
+  "  s2_i64 v = 0;\n",
+  "  e->pos++; /* skip '\\'' */\n",
+  "  if (e->pos < e->len && e->s[e->pos] == '\\\\') {\n",
+  "    e->pos++;\n",
+  "    if (e->pos < e->len) {\n",
+  "      char c = e->s[e->pos++];\n",
+  "      if (c == 'n') v = 10;\n",
+  "      else if (c == 't') v = 9;\n",
+  "      else if (c == 'r') v = 13;\n",
+  "      else if (c == '0') v = 0;\n",
+  "      else if (c == '\\\\') v = '\\\\';\n",
+  "      else if (c == '\\'') v = '\\'';\n",
+  "      else if (c == '\"') v = '\"';\n",
+  "      else if (c == 'x') {\n",
+  "        while (e->pos < e->len) {\n",
+  "          char h = e->s[e->pos];\n",
+  "          if (h >= '0' && h <= '9') { v = v * 16 + (h - '0'); e->pos++; }\n",
+  "          else if (h >= 'a' && h <= 'f') { v = v * 16 + (h - 'a' + 10); e->pos++; }\n",
+  "          else if (h >= 'A' && h <= 'F') { v = v * 16 + (h - 'A' + 10); e->pos++; }\n",
+  "          else break;\n",
+  "        }\n",
+  "      } else v = (unsigned char)c;\n",
+  "    }\n",
+  "  } else if (e->pos < e->len) {\n",
+  "    v = (unsigned char)e->s[e->pos++];\n",
+  "  }\n",
+  "  while (e->pos < e->len && e->s[e->pos] != '\\'') e->pos++;\n",
+  "  if (e->pos < e->len) e->pos++;\n",
+  "  return v;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 pe_primary(PpEval *e) {\n",
+  "  pe_skip(e);\n",
+  "  if (e->pos >= e->len) return 0;\n",
+  "  if (e->s[e->pos] == '(') {\n",
+  "    s2_i64 v;\n",
+  "    e->pos++;\n",
+  "    v = pe_expr(e);\n",
+  "    pe_skip(e);\n",
+  "    if (e->pos < e->len && e->s[e->pos] == ')') e->pos++;\n",
+  "    return v;\n",
+  "  }\n",
+  "  if (e->s[e->pos] == '\\'') return pe_parse_char(e);\n",
+  "  if (e->s[e->pos] >= '0' && e->s[e->pos] <= '9') {\n",
+  "    s2_u64 v = 0;\n",
+  "    if (e->s[e->pos] == '0' && e->pos + 1 < e->len && (e->s[e->pos + 1] == 'x' || e->s[e->pos + 1] == 'X')) {\n",
+  "      e->pos += 2;\n",
+  "      while (e->pos < e->len) {\n",
+  "        char c = e->s[e->pos];\n",
+  "        if (c >= '0' && c <= '9') { v = v * (s2_u64)16 + (s2_u64)(c - '0'); e->pos++; }\n",
+  "        else if (c >= 'a' && c <= 'f') { v = v * (s2_u64)16 + (s2_u64)(c - 'a' + 10); e->pos++; }\n",
+  "        else if (c >= 'A' && c <= 'F') { v = v * (s2_u64)16 + (s2_u64)(c - 'A' + 10); e->pos++; }\n",
+  "        else break;\n",
+  "      }\n",
+  "    } else if (e->s[e->pos] == '0') {\n",
+  "      e->pos++;\n",
+  "      while (e->pos < e->len && e->s[e->pos] >= '0' && e->s[e->pos] <= '7') {\n",
+  "        v = v * (s2_u64)8 + (s2_u64)(e->s[e->pos++] - '0');\n",
+  "      }\n",
+  "    } else {\n",
+  "      while (e->pos < e->len && e->s[e->pos] >= '0' && e->s[e->pos] <= '9') {\n",
+  "        v = v * (s2_u64)10 + (s2_u64)(e->s[e->pos++] - '0');\n",
+  "      }\n",
+  "    }\n",
+  "    while (e->pos < e->len && (e->s[e->pos] == 'u' || e->s[e->pos] == 'U' || e->s[e->pos] == 'l' || e->s[e->pos] == 'L')) {\n",
+  "      e->pos++;\n",
+  "    }\n",
+  "    return (s2_i64)v;\n",
+  "  }\n",
+  "  if (pp_is_id0((unsigned char)e->s[e->pos])) {\n",
+  "    long st = e->pos;\n",
+  "    while (e->pos < e->len && pp_is_id((unsigned char)e->s[e->pos])) e->pos++;\n",
+  "    /* Unexpanded identifier in #if evaluates to 0 (or 1 for true) */\n",
+  "    if (e->pos - st == 4 && memcmp(e->s + st, \"true\", 4) == 0) return 1;\n",
+  "    return 0;\n",
+  "  }\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 pe_unary(PpEval *e) {\n",
+  "  pe_skip(e);\n",
+  "  if (e->pos < e->len) {\n",
+  "    char c = e->s[e->pos];\n",
+  "    if (c == '+') { e->pos++; return pe_unary(e); }\n",
+  "    if (c == '-') { e->pos++; return -pe_unary(e); }\n",
+  "    if (c == '!') { e->pos++; return !pe_unary(e); }\n",
+  "    if (c == '~') { e->pos++; return ~pe_unary(e); }\n",
+  "  }\n",
+  "  return pe_primary(e);\n",
+  "}\n",
+  "\n",
+  "static s2_i64 pe_mul(PpEval *e) {\n",
+  "  s2_i64 l = pe_unary(e);\n",
+  "  for (;;) {\n",
+  "    pe_skip(e);\n",
+  "    if (e->pos < e->len && e->s[e->pos] == '*') { e->pos++; l = l * pe_unary(e); }\n",
+  "    else if (e->pos < e->len && e->s[e->pos] == '/') { s2_i64 r; e->pos++; r = pe_unary(e); l = r ? l / r : 0; }\n",
+  "    else if (e->pos < e->len && e->s[e->pos] == '%') { s2_i64 r; e->pos++; r = pe_unary(e); l = r ? l % r : 0; }\n",
+  "    else break;\n",
+  "  }\n",
+  "  return l;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 pe_add(PpEval *e) {\n",
+  "  s2_i64 l = pe_mul(e);\n",
+  "  for (;;) {\n",
+  "    pe_skip(e);\n",
+  "    if (e->pos < e->len && e->s[e->pos] == '+') { e->pos++; l = l + pe_mul(e); }\n",
+  "    else if (e->pos < e->len && e->s[e->pos] == '-') { e->pos++; l = l - pe_mul(e); }\n",
+  "    else break;\n",
+  "  }\n",
+  "  return l;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 pe_shift(PpEval *e) {\n",
+  "  s2_i64 l = pe_add(e);\n",
+  "  for (;;) {\n",
+  "    pe_skip(e);\n",
+  "    if (e->pos + 1 < e->len && e->s[e->pos] == '<' && e->s[e->pos + 1] == '<') { e->pos += 2; l = (s2_i64)((s2_u64)l << (int)pe_add(e)); }\n",
+  "    else if (e->pos + 1 < e->len && e->s[e->pos] == '>' && e->s[e->pos + 1] == '>') { e->pos += 2; l = l >> (int)pe_add(e); }\n",
+  "    else break;\n",
+  "  }\n",
+  "  return l;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 pe_rel(PpEval *e) {\n",
+  "  s2_i64 l = pe_shift(e);\n",
+  "  for (;;) {\n",
+  "    pe_skip(e);\n",
+  "    if (e->pos + 1 < e->len && e->s[e->pos] == '<' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l <= pe_shift(e)); }\n",
+  "    else if (e->pos + 1 < e->len && e->s[e->pos] == '>' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l >= pe_shift(e)); }\n",
+  "    else if (e->pos < e->len && e->s[e->pos] == '<' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '<')) { e->pos++; l = (l < pe_shift(e)); }\n",
+  "    else if (e->pos < e->len && e->s[e->pos] == '>' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '>')) { e->pos++; l = (l > pe_shift(e)); }\n",
+  "    else break;\n",
+  "  }\n",
+  "  return l;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 pe_eq(PpEval *e) {\n",
+  "  s2_i64 l = pe_rel(e);\n",
+  "  for (;;) {\n",
+  "    pe_skip(e);\n",
+  "    if (e->pos + 1 < e->len && e->s[e->pos] == '=' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l == pe_rel(e)); }\n",
+  "    else if (e->pos + 1 < e->len && e->s[e->pos] == '!' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l != pe_rel(e)); }\n",
+  "    else break;\n",
+  "  }\n",
+  "  return l;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 pe_band(PpEval *e) {\n",
+  "  s2_i64 l = pe_eq(e);\n",
+  "  for (;;) {\n",
+  "    pe_skip(e);\n",
+  "    if (e->pos < e->len && e->s[e->pos] == '&' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '&')) {\n",
+  "      e->pos++; l = l & pe_eq(e);\n",
+  "    } else break;\n",
+  "  }\n",
+  "  return l;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 pe_bxor(PpEval *e) {\n",
+  "  s2_i64 l = pe_band(e);\n",
+  "  for (;;) {\n",
+  "    pe_skip(e);\n",
+  "    if (e->pos < e->len && e->s[e->pos] == '^') { e->pos++; l = l ^ pe_band(e); }\n",
+  "    else break;\n",
+  "  }\n",
+  "  return l;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 pe_bor(PpEval *e) {\n",
+  "  s2_i64 l = pe_bxor(e);\n",
+  "  for (;;) {\n",
+  "    pe_skip(e);\n",
+  "    if (e->pos < e->len && e->s[e->pos] == '|' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '|')) {\n",
+  "      e->pos++; l = l | pe_bxor(e);\n",
+  "    } else break;\n",
+  "  }\n",
+  "  return l;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 pe_land(PpEval *e) {\n",
+  "  s2_i64 l = pe_bor(e);\n",
+  "  for (;;) {\n",
+  "    pe_skip(e);\n",
+  "    if (e->pos + 1 < e->len && e->s[e->pos] == '&' && e->s[e->pos + 1] == '&') {\n",
+  "      s2_i64 r; e->pos += 2; r = pe_bor(e); l = (l && r);\n",
+  "    } else break;\n",
+  "  }\n",
+  "  return l;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 pe_lor(PpEval *e) {\n",
+  "  s2_i64 l = pe_land(e);\n",
+  "  for (;;) {\n",
+  "    pe_skip(e);\n",
+  "    if (e->pos + 1 < e->len && e->s[e->pos] == '|' && e->s[e->pos + 1] == '|') {\n",
+  "      s2_i64 r; e->pos += 2; r = pe_land(e); l = (l || r);\n",
+  "    } else break;\n",
+  "  }\n",
+  "  return l;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 pe_expr(PpEval *e) {\n",
+  "  s2_i64 c = pe_lor(e);\n",
+  "  pe_skip(e);\n",
+  "  if (e->pos < e->len && e->s[e->pos] == '?') {\n",
+  "    s2_i64 t, f;\n",
+  "    e->pos++;\n",
+  "    t = pe_expr(e);\n",
+  "    pe_skip(e);\n",
+  "    if (e->pos < e->len && e->s[e->pos] == ':') e->pos++;\n",
+  "    f = pe_expr(e);\n",
+  "    return c ? t : f;\n",
+  "  }\n",
+  "  return c;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 pp_eval_if(const char *expr, long len, const char *fname, long line) {\n",
+  "  /* First resolve defined(X) / defined X BEFORE macro expansion */\n",
+  "  S2Buf pre, exp;\n",
+  "  PpEval ev;\n",
+  "  long i = 0;\n",
+  "  buf_init(&pre);\n",
+  "  while (i < len) {\n",
+  "    if (pp_is_id0((unsigned char)expr[i])) {\n",
+  "      long j = i;\n",
+  "      while (j < len && pp_is_id((unsigned char)expr[j])) j++;\n",
+  "      if (j - i == 7 && memcmp(expr + i, \"defined\", 7) == 0) {\n",
+  "        long k = j;\n",
+  "        int parens = 0;\n",
+  "        long ns, ne;\n",
+  "        char *nm;\n",
+  "        while (k < len && pp_is_sp((unsigned char)expr[k])) k++;\n",
+  "        if (k < len && expr[k] == '(') { parens = 1; k++; while (k < len && pp_is_sp((unsigned char)expr[k])) k++; }\n",
+  "        ns = k;\n",
+  "        while (k < len && pp_is_id((unsigned char)expr[k])) k++;\n",
+  "        ne = k;\n",
+  "        nm = s2_strndup(expr + ns, ne - ns);\n",
+  "        if (parens) {\n",
+  "          while (k < len && pp_is_sp((unsigned char)expr[k])) k++;\n",
+  "          if (k < len && expr[k] == ')') k++;\n",
+  "        }\n",
+  "        buf_b(&pre, pp_find_macro(nm) ? '1' : '0');\n",
+  "        i = k;\n",
+  "        continue;\n",
+  "      }\n",
+  "      buf_n(&pre, expr + i, j - i);\n",
+  "      i = j;\n",
+  "      continue;\n",
+  "    }\n",
+  "    buf_b(&pre, expr[i]);\n",
+  "    i++;\n",
+  "  }\n",
+  "  buf_init(&exp);\n",
+  "  pp_expand_text((const char *)pre.d, pre.len, fname, line, &exp);\n",
+  "  ev.s = (const char *)exp.d;\n",
+  "  ev.len = exp.len;\n",
+  "  ev.pos = 0;\n",
+  "  return pe_expr(&ev);\n",
+  "}\n",
+  "\n",
+  "static char *pp_resolve_include(const char *inc, int is_angle, const char *cur_file) {\n",
+  "  char cand[1024];\n",
+  "  FILE *f;\n",
+  "  int i;\n",
+  "  if (!is_angle && cur_file) {\n",
+  "    const char *sl = strrchr(cur_file, '/');\n",
+  "    if (sl) {\n",
+  "      long dlen = (long)(sl - cur_file);\n",
+  "      if (dlen + 1 + (long)strlen(inc) < (long)sizeof(cand) - 1) {\n",
+  "        memcpy(cand, cur_file, (size_t)dlen);\n",
+  "        cand[dlen] = '/';\n",
+  "        strcpy(cand + dlen + 1, inc);\n",
+  "        f = fopen(cand, \"rb\");\n",
+  "        if (f) { fclose(f); return s2_strdup(cand); }\n",
+  "      }\n",
+  "    } else {\n",
+  "      f = fopen(inc, \"rb\");\n",
+  "      if (f) { fclose(f); return s2_strdup(inc); }\n",
+  "    }\n",
+  "  }\n",
+  "  for (i = 0; i < G_NINC_DIRS; i++) {\n",
+  "    snprintf(cand, sizeof(cand), \"%s/%s\", G_INC_DIRS[i], inc);\n",
+  "    f = fopen(cand, \"rb\");\n",
+  "    if (f) { fclose(f); return s2_strdup(cand); }\n",
+  "  }\n",
+  "  if (is_angle && cur_file) {\n",
+  "    const char *sl = strrchr(cur_file, '/');\n",
+  "    if (sl) {\n",
+  "      long dlen = (long)(sl - cur_file);\n",
+  "      if (dlen + 1 + (long)strlen(inc) < (long)sizeof(cand) - 1) {\n",
+  "        memcpy(cand, cur_file, (size_t)dlen);\n",
+  "        cand[dlen] = '/';\n",
+  "        strcpy(cand + dlen + 1, inc);\n",
+  "        f = fopen(cand, \"rb\");\n",
+  "        if (f) { fclose(f); return s2_strdup(cand); }\n",
+  "      }\n",
+  "    }\n",
+  "  }\n",
+  "  return NULL;\n",
+  "}\n",
+  "\n",
+  "static void pp_emit_line_marker(S2Buf *out, const char *fname, long line) {\n",
+  "  char buf[1200];\n",
+  "  snprintf(buf, sizeof(buf), \"\\n#line %ld \\\"%s\\\"\\n\", line, fname ? fname : \"<input>\");\n",
+  "  buf_s(out, buf);\n",
+  "}\n",
+  "\n",
+  "void pp_process_string(const char *src, long len, const char *fname, S2Buf *out) {\n",
+  "  long clen = 0;\n",
+  "  char *clean = pp_clean_source(src, len, &clen);\n",
+  "  long pos = 0;\n",
+  "  long line = 1;\n",
+  "  int cond_active[128];\n",
+  "  int cond_seen_true[128];\n",
+  "  int cond_sp = 0;\n",
+  "\n",
+  "  cond_active[0] = 1;\n",
+  "  cond_seen_true[0] = 1;\n",
+  "  pp_emit_line_marker(out, fname, 1);\n",
+  "\n",
+  "  while (pos < clen) {\n",
+  "    long lstart = pos;\n",
+  "    long lend = pos;\n",
+  "    long p;\n",
+  "    while (lend < clen && clean[lend] != '\\n') lend++;\n",
+  "    pos = (lend < clen) ? lend + 1 : lend;\n",
+  "\n",
+  "    p = lstart;\n",
+  "    while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;\n",
+  "\n",
+  "    if (p < lend && clean[p] == '#') {\n",
+  "      long d0, d1;\n",
+  "      char dir[64];\n",
+  "      long dlen;\n",
+  "      p++;\n",
+  "      while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;\n",
+  "      d0 = p;\n",
+  "      while (p < lend && pp_is_id((unsigned char)clean[p])) p++;\n",
+  "      d1 = p;\n",
+  "      dlen = d1 - d0;\n",
+  "      if (dlen >= (long)sizeof(dir)) dlen = (long)sizeof(dir) - 1;\n",
+  "      memcpy(dir, clean + d0, (size_t)dlen);\n",
+  "      dir[dlen] = '\\0';\n",
+  "      while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;\n",
+  "\n",
+  "      if (strcmp(dir, \"ifdef\") == 0 || strcmp(dir, \"ifndef\") == 0) {\n",
+  "        int is_n = (dir[2] == 'n');\n",
+  "        long n0 = p;\n",
+  "        char *nm;\n",
+  "        int ok = 0;\n",
+  "        while (p < lend && pp_is_id((unsigned char)clean[p])) p++;\n",
+  "        nm = s2_strndup(clean + n0, p - n0);\n",
+  "        if (cond_sp >= 127) s2_die_at(fname, line, \"#if nesting too deep\");\n",
+  "        if (cond_active[cond_sp]) {\n",
+  "          int def = (pp_find_macro(nm) != NULL);\n",
+  "          ok = is_n ? !def : def;\n",
+  "        }\n",
+  "        cond_sp++;\n",
+  "        cond_active[cond_sp] = ok;\n",
+  "        cond_seen_true[cond_sp] = ok;\n",
+  "        buf_b(out, '\\n');\n",
+  "        line++;\n",
+  "        continue;\n",
+  "      }\n",
+  "      if (strcmp(dir, \"if\") == 0) {\n",
+  "        int ok = 0;\n",
+  "        if (cond_sp >= 127) s2_die_at(fname, line, \"#if nesting too deep\");\n",
+  "        if (cond_active[cond_sp]) {\n",
+  "          ok = (pp_eval_if(clean + p, lend - p, fname, line) != 0);\n",
+  "        }\n",
+  "        cond_sp++;\n",
+  "        cond_active[cond_sp] = ok;\n",
+  "        cond_seen_true[cond_sp] = ok;\n",
+  "        buf_b(out, '\\n');\n",
+  "        line++;\n",
+  "        continue;\n",
+  "      }\n",
+  "      if (strcmp(dir, \"elif\") == 0) {\n",
+  "        if (cond_sp <= 0) s2_die_at(fname, line, \"#elif without #if\");\n",
+  "        if (cond_active[cond_sp - 1] && !cond_seen_true[cond_sp]) {\n",
+  "          int ok = (pp_eval_if(clean + p, lend - p, fname, line) != 0);\n",
+  "          cond_active[cond_sp] = ok;\n",
+  "          if (ok) cond_seen_true[cond_sp] = 1;\n",
+  "        } else {\n",
+  "          cond_active[cond_sp] = 0;\n",
+  "        }\n",
+  "        buf_b(out, '\\n');\n",
+  "        line++;\n",
+  "        continue;\n",
+  "      }\n",
+  "      if (strcmp(dir, \"else\") == 0) {\n",
+  "        if (cond_sp <= 0) s2_die_at(fname, line, \"#else without #if\");\n",
+  "        if (cond_active[cond_sp - 1] && !cond_seen_true[cond_sp]) {\n",
+  "          cond_active[cond_sp] = 1;\n",
+  "          cond_seen_true[cond_sp] = 1;\n",
+  "        } else {\n",
+  "          cond_active[cond_sp] = 0;\n",
+  "        }\n",
+  "        buf_b(out, '\\n');\n",
+  "        line++;\n",
+  "        continue;\n",
+  "      }\n",
+  "      if (strcmp(dir, \"endif\") == 0) {\n",
+  "        if (cond_sp <= 0) s2_die_at(fname, line, \"#endif without #if\");\n",
+  "        cond_sp--;\n",
+  "        buf_b(out, '\\n');\n",
+  "        line++;\n",
+  "        continue;\n",
+  "      }\n",
+  "\n",
+  "      if (!cond_active[cond_sp]) {\n",
+  "        buf_b(out, '\\n');\n",
+  "        line++;\n",
+  "        continue;\n",
+  "      }\n",
+  "\n",
+  "      if (strcmp(dir, \"define\") == 0) {\n",
+  "        long n0 = p;\n",
+  "        char *nm;\n",
+  "        while (p < lend && pp_is_id((unsigned char)clean[p])) p++;\n",
+  "        nm = s2_strndup(clean + n0, p - n0);\n",
+  "        if (p < lend && clean[p] == '(') {\n",
+  "          char **params = (char **)s2_alloc(64 * (long)sizeof(char *));\n",
+  "          int np = 0;\n",
+  "          int is_va = 0;\n",
+  "          p++; /* skip '(' */\n",
+  "          while (p < lend) {\n",
+  "            while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;\n",
+  "            if (p < lend && clean[p] == ')') { p++; break; }\n",
+  "            if (p + 2 < lend && clean[p] == '.' && clean[p + 1] == '.' && clean[p + 2] == '.') {\n",
+  "              is_va = 1;\n",
+  "              p += 3;\n",
+  "              while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;\n",
+  "              if (p < lend && clean[p] == ')') { p++; break; }\n",
+  "              break;\n",
+  "            }\n",
+  "            if (pp_is_id0((unsigned char)clean[p])) {\n",
+  "              long ps = p;\n",
+  "              while (p < lend && pp_is_id((unsigned char)clean[p])) p++;\n",
+  "              if (np < 64) params[np++] = s2_strndup(clean + ps, p - ps);\n",
+  "              while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;\n",
+  "              if (p < lend && clean[p] == ',') p++;\n",
+  "            } else {\n",
+  "              break;\n",
+  "            }\n",
+  "          }\n",
+  "          while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;\n",
+  "          pp_define_raw(nm, pp_trim(clean + p, lend - p), params, np, is_va);\n",
+  "        } else {\n",
+  "          while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;\n",
+  "          pp_define_raw(nm, pp_trim(clean + p, lend - p), NULL, -1, 0);\n",
+  "        }\n",
+  "      } else if (strcmp(dir, \"undef\") == 0) {\n",
+  "        long n0 = p;\n",
+  "        while (p < lend && pp_is_id((unsigned char)clean[p])) p++;\n",
+  "        pp_undef(s2_strndup(clean + n0, p - n0));\n",
+  "      } else if (strcmp(dir, \"include\") == 0) {\n",
+  "        S2Buf inc_exp;\n",
+  "        const char *is;\n",
+  "        long ilen;\n",
+  "        int is_angle = 0;\n",
+  "        char endc = '\"';\n",
+  "        long s0, s1;\n",
+  "        char *inc_name;\n",
+  "        char *full_path;\n",
+  "        buf_init(&inc_exp);\n",
+  "        if (p < lend && (clean[p] == '\"' || clean[p] == '<')) {\n",
+  "          buf_n(&inc_exp, clean + p, lend - p);\n",
+  "        } else {\n",
+  "          pp_expand_text(clean + p, lend - p, fname, line, &inc_exp);\n",
+  "        }\n",
+  "        is = (const char *)inc_exp.d;\n",
+  "        ilen = inc_exp.len;\n",
+  "        s0 = 0;\n",
+  "        while (s0 < ilen && pp_is_sp((unsigned char)is[s0])) s0++;\n",
+  "        if (s0 < ilen && is[s0] == '<') { is_angle = 1; endc = '>'; s0++; }\n",
+  "        else if (s0 < ilen && is[s0] == '\"') { is_angle = 0; endc = '\"'; s0++; }\n",
+  "        else s2_die_at(fname, line, \"malformed #include\");\n",
+  "        s1 = s0;\n",
+  "        while (s1 < ilen && is[s1] != endc) s1++;\n",
+  "        inc_name = s2_strndup(is + s0, s1 - s0);\n",
+  "        full_path = pp_resolve_include(inc_name, is_angle, fname);\n",
+  "        if (!full_path) {\n",
+  "          G_ERR_FILE = (char *)fname; G_ERR_LINE = line;\n",
+  "          s2_die2(\"include file not found: \", inc_name);\n",
+  "        }\n",
+  "        pp_process_file(full_path, out);\n",
+  "        pp_emit_line_marker(out, fname, line + 1);\n",
+  "      } else if (strcmp(dir, \"pragma\") == 0) {\n",
+  "        /* Forward #pragma pack(...) cleanly to lexer/parser via special marker */\n",
+  "        if (lend - p >= 4 && memcmp(clean + p, \"pack\", 4) == 0) {\n",
+  "          buf_s(out, \"#pragma \");\n",
+  "          buf_n(out, clean + p, lend - p);\n",
+  "          buf_b(out, '\\n');\n",
+  "          line++;\n",
+  "          continue;\n",
+  "        }\n",
+  "      } else if (strcmp(dir, \"error\") == 0) {\n",
+  "        char *msg = s2_strndup(clean + p, lend - p);\n",
+  "        s2_die_at(fname, line, msg);\n",
+  "      }\n",
+  "      buf_b(out, '\\n');\n",
+  "      line++;\n",
+  "      continue;\n",
+  "    }\n",
+  "\n",
+  "    if (!cond_active[cond_sp]) {\n",
+  "      buf_b(out, '\\n');\n",
+  "      line++;\n",
+  "      continue;\n",
+  "    }\n",
+  "\n",
+  "    /* Normal line: may have multi-line function-like macro invocation! */\n",
+  "    /* If line has unbalanced '(' at end, pull continuation lines until balanced */\n",
+  "    {\n",
+  "      S2Buf chunk;\n",
+  "      long start_line = line;\n",
+  "      buf_init(&chunk);\n",
+  "      buf_n(&chunk, clean + lstart, lend - lstart);\n",
+  "      for (;;) {\n",
+  "        int par = 0;\n",
+  "        long ci = 0;\n",
+  "        int in_s = 0;\n",
+  "        char qc = 0;\n",
+  "        while (ci < chunk.len) {\n",
+  "          char ch = (char)chunk.d[ci];\n",
+  "          if (in_s) {\n",
+  "            if (ch == '\\\\' && ci + 1 < chunk.len) { ci += 2; continue; }\n",
+  "            if (ch == qc) in_s = 0;\n",
+  "            ci++; continue;\n",
+  "          }\n",
+  "          if (ch == '\"' || ch == '\\'') { in_s = 1; qc = ch; ci++; continue; }\n",
+  "          if (ch == '(') par++;\n",
+  "          else if (ch == ')') par--;\n",
+  "          ci++;\n",
+  "        }\n",
+  "        if (par > 0 && pos < clen) {\n",
+  "          /* Check next line is not a # directive */\n",
+  "          long np = pos;\n",
+  "          while (np < clen && pp_is_sp((unsigned char)clean[np])) np++;\n",
+  "          if (np < clen && clean[np] == '#') break;\n",
+  "          {\n",
+  "            long nl_end = pos;\n",
+  "            while (nl_end < clen && clean[nl_end] != '\\n') nl_end++;\n",
+  "            buf_b(&chunk, '\\n');\n",
+  "            buf_n(&chunk, clean + pos, nl_end - pos);\n",
+  "            pos = (nl_end < clen) ? nl_end + 1 : nl_end;\n",
+  "            line++;\n",
+  "          }\n",
+  "        } else {\n",
+  "          break;\n",
+  "        }\n",
+  "      }\n",
+  "      pp_expand_text((const char *)chunk.d, chunk.len, fname, start_line, out);\n",
+  "      buf_b(out, '\\n');\n",
+  "      line++;\n",
+  "    }\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "void pp_process_file(const char *path, S2Buf *out) {\n",
+  "  long len = 0;\n",
+  "  char *src = s2_read_file(path, &len);\n",
+  "  pp_process_string(src, len, path, out);\n",
+  "}\n",
+  "\n",
+  "/* ============================================================================\n",
+  " * base/cc/stage2/s2_lex.c — C99 Lexer & IEEE-754 Float/Double Literal Parser\n",
+  " * ============================================================================ */\n",
+  "\n",
+  "\n",
+  "/* Software IEEE-754 double parser (exact, zero libm dependency for Stage-1!) */\n",
+  "static double s2_pow10(int exp) {\n",
+  "  double r = 1.0;\n",
+  "  double b = 10.0;\n",
+  "  int neg = 0;\n",
+  "  if (exp < 0) { neg = 1; exp = -exp; }\n",
+  "  while (exp > 0) {\n",
+  "    if (exp & 1) r = r * b;\n",
+  "    b = b * b;\n",
+  "    exp >>= 1;\n",
+  "  }\n",
+  "  return neg ? (1.0 / r) : r;\n",
+  "}\n",
+  "\n",
+  "s2_u64 s2_parse_double_bits(const char *s, long len) {\n",
+  "  double val = 0.0;\n",
+  "  double frac = 0.1;\n",
+  "  int exp = 0;\n",
+  "  int eneg = 0;\n",
+  "  long i = 0;\n",
+  "  union { double d; s2_u64 u; } u;\n",
+  "  while (i < len && s[i] >= '0' && s[i] <= '9') {\n",
+  "    val = val * 10.0 + (double)(s[i] - '0');\n",
+  "    i++;\n",
+  "  }\n",
+  "  if (i < len && s[i] == '.') {\n",
+  "    i++;\n",
+  "    while (i < len && s[i] >= '0' && s[i] <= '9') {\n",
+  "      val = val + (double)(s[i] - '0') * frac;\n",
+  "      frac = frac * 0.1;\n",
+  "      i++;\n",
+  "    }\n",
+  "  }\n",
+  "  if (i < len && (s[i] == 'e' || s[i] == 'E')) {\n",
+  "    i++;\n",
+  "    if (i < len && s[i] == '-') { eneg = 1; i++; }\n",
+  "    else if (i < len && s[i] == '+') { i++; }\n",
+  "    while (i < len && s[i] >= '0' && s[i] <= '9') {\n",
+  "      exp = exp * 10 + (s[i] - '0');\n",
+  "      i++;\n",
+  "    }\n",
+  "    if (eneg) exp = -exp;\n",
+  "    val = val * s2_pow10(exp);\n",
+  "  }\n",
+  "  u.d = val;\n",
+  "  return u.u;\n",
+  "}\n",
+  "\n",
+  "s2_u64 s2_double_to_float_bits(s2_u64 dbits) {\n",
+  "  union { double d; s2_u64 u; } du;\n",
+  "  union { float f; unsigned int u; } fu;\n",
+  "  du.u = dbits;\n",
+  "  fu.f = (float)du.d;\n",
+  "  return (s2_u64)fu.u;\n",
+  "}\n",
+  "\n",
+  "static void tok_push(int kind, char *sval, long slen, s2_u64 ival, s2_u64 fbits, char *file, long line) {\n",
+  "  S2Tok *t;\n",
+  "  if (G_NTOKS >= G_CTOKS) {\n",
+  "    G_CTOKS = G_CTOKS ? G_CTOKS * 2 : 4096;\n",
+  "    G_TOKS = (S2Tok *)s2_realloc(G_TOKS, G_CTOKS * (long)sizeof(S2Tok));\n",
+  "  }\n",
+  "  t = &G_TOKS[G_NTOKS++];\n",
+  "  t->kind = kind;\n",
+  "  t->sval = sval;\n",
+  "  t->slen = slen;\n",
+  "  t->ival = ival;\n",
+  "  t->fbits = fbits;\n",
+  "  t->file = file;\n",
+  "  t->line = line;\n",
+  "}\n",
+  "\n",
+  "static int lex_kw(const char *s, long n) {\n",
+  "  if (n == 2) {\n",
+  "    if (memcmp(s, \"if\", 2) == 0) return KW_IF;\n",
+  "    if (memcmp(s, \"do\", 2) == 0) return KW_DO;\n",
+  "  } else if (n == 3) {\n",
+  "    if (memcmp(s, \"int\", 3) == 0) return KW_INT;\n",
+  "    if (memcmp(s, \"for\", 3) == 0) return KW_FOR;\n",
+  "    if (memcmp(s, \"asm\", 3) == 0) return KW_ASM;\n",
+  "  } else if (n == 4) {\n",
+  "    if (memcmp(s, \"void\", 4) == 0) return KW_VOID;\n",
+  "    if (memcmp(s, \"char\", 4) == 0) return KW_CHAR;\n",
+  "    if (memcmp(s, \"long\", 4) == 0) return KW_LONG;\n",
+  "    if (memcmp(s, \"else\", 4) == 0) return KW_ELSE;\n",
+  "    if (memcmp(s, \"case\", 4) == 0) return KW_CASE;\n",
+  "    if (memcmp(s, \"enum\", 4) == 0) return KW_ENUM;\n",
+  "    if (memcmp(s, \"auto\", 4) == 0) return KW_AUTO;\n",
+  "    if (memcmp(s, \"goto\", 4) == 0) return KW_GOTO;\n",
+  "  } else if (n == 5) {\n",
+  "    if (memcmp(s, \"short\", 5) == 0) return KW_SHORT;\n",
+  "    if (memcmp(s, \"float\", 5) == 0) return KW_FLOAT;\n",
+  "    if (memcmp(s, \"const\", 5) == 0) return KW_CONST;\n",
+  "    if (memcmp(s, \"while\", 5) == 0) return KW_WHILE;\n",
+  "    if (memcmp(s, \"break\", 5) == 0) return KW_BREAK;\n",
+  "    if (memcmp(s, \"union\", 5) == 0) return KW_UNION;\n",
+  "    if (memcmp(s, \"_Bool\", 5) == 0) return KW_BOOL;\n",
+  "  } else if (n == 6) {\n",
+  "    if (memcmp(s, \"return\", 6) == 0) return KW_RETURN;\n",
+  "    if (memcmp(s, \"struct\", 6) == 0) return KW_STRUCT;\n",
+  "    if (memcmp(s, \"sizeof\", 6) == 0) return KW_SIZEOF;\n",
+  "    if (memcmp(s, \"static\", 6) == 0) return KW_STATIC;\n",
+  "    if (memcmp(s, \"extern\", 6) == 0) return KW_EXTERN;\n",
+  "    if (memcmp(s, \"signed\", 6) == 0) return KW_SIGNED;\n",
+  "    if (memcmp(s, \"double\", 6) == 0) return KW_DOUBLE;\n",
+  "    if (memcmp(s, \"switch\", 6) == 0) return KW_SWITCH;\n",
+  "    if (memcmp(s, \"inline\", 6) == 0) return KW_INLINE;\n",
+  "  } else if (n == 7) {\n",
+  "    if (memcmp(s, \"typedef\", 7) == 0) return KW_TYPEDEF;\n",
+  "    if (memcmp(s, \"default\", 7) == 0) return KW_DEFAULT;\n",
+  "    if (memcmp(s, \"__asm__\", 7) == 0) return KW_ASM;\n",
+  "  } else if (n == 8) {\n",
+  "    if (memcmp(s, \"unsigned\", 8) == 0) return KW_UNSIGNED;\n",
+  "    if (memcmp(s, \"continue\", 8) == 0) return KW_CONTINUE;\n",
+  "    if (memcmp(s, \"volatile\", 8) == 0) return KW_VOLATILE;\n",
+  "    if (memcmp(s, \"register\", 8) == 0) return KW_REGISTER;\n",
+  "    if (memcmp(s, \"restrict\", 8) == 0) return KW_RESTRICT;\n",
+  "    if (memcmp(s, \"__inline\", 8) == 0) return KW_INLINE;\n",
+  "    if (memcmp(s, \"offsetof\", 8) == 0) return KW_OFFSETOF;\n",
+  "  } else if (n == 9) {\n",
+  "    if (memcmp(s, \"__const__\", 9) == 0) return KW_CONST;\n",
+  "  } else if (n == 10) {\n",
+  "    if (memcmp(s, \"__inline__\", 10) == 0) return KW_INLINE;\n",
+  "    if (memcmp(s, \"__restrict\", 10) == 0) return KW_RESTRICT;\n",
+  "  } else if (n == 12) {\n",
+  "    if (memcmp(s, \"__restrict__\", 12) == 0) return KW_RESTRICT;\n",
+  "    if (memcmp(s, \"__volatile__\", 12) == 0) return KW_VOLATILE;\n",
+  "  } else if (n == 13) {\n",
+  "    if (memcmp(s, \"__attribute__\", 13) == 0) return KW_ATTR;\n",
+  "    if (memcmp(s, \"__extension__\", 13) == 0) return KW_EXTENSION;\n",
+  "  } else if (n == 16) {\n",
+  "    if (memcmp(s, \"__builtin_va_arg\", 16) == 0) return KW_VA_ARG;\n",
+  "    if (memcmp(s, \"__builtin_va_end\", 16) == 0) return KW_VA_END;\n",
+  "  } else if (n == 17) {\n",
+  "    if (memcmp(s, \"__builtin_va_copy\", 17) == 0) return KW_VA_COPY;\n",
+  "    if (memcmp(s, \"__builtin_bswap32\", 17) == 0) return KW_BSWAP32;\n",
+  "    if (memcmp(s, \"__builtin_bswap64\", 17) == 0) return KW_BSWAP64;\n",
+  "  } else if (n == 18) {\n",
+  "    if (memcmp(s, \"__builtin_va_start\", 18) == 0) return KW_VA_START;\n",
+  "    if (memcmp(s, \"__builtin_offsetof\", 18) == 0) return KW_OFFSETOF;\n",
+  "  }\n",
+  "  return TK_IDENT;\n",
+  "}\n",
+  "\n",
+  "static int lex_esc(const char *s, long len, long *ip) {\n",
+  "  long i = *ip;\n",
+  "  char c;\n",
+  "  if (i >= len) return 0;\n",
+  "  c = s[i++];\n",
+  "  if (c == 'n') { *ip = i; return '\\n'; }\n",
+  "  if (c == 't') { *ip = i; return '\\t'; }\n",
+  "  if (c == 'r') { *ip = i; return '\\r'; }\n",
+  "  if (c == 'b') { *ip = i; return '\\b'; }\n",
+  "  if (c == 'f') { *ip = i; return '\\f'; }\n",
+  "  if (c == 'v') { *ip = i; return '\\v'; }\n",
+  "  if (c == 'a') { *ip = i; return '\\a'; }\n",
+  "  if (c == '\\\\') { *ip = i; return '\\\\'; }\n",
+  "  if (c == '\\'') { *ip = i; return '\\''; }\n",
+  "  if (c == '\"') { *ip = i; return '\"'; }\n",
+  "  if (c == '?') { *ip = i; return '?'; }\n",
+  "  if (c == 'x') {\n",
+  "    int v = 0;\n",
+  "    while (i < len) {\n",
+  "      char h = s[i];\n",
+  "      if (h >= '0' && h <= '9') { v = v * 16 + (h - '0'); i++; }\n",
+  "      else if (h >= 'a' && h <= 'f') { v = v * 16 + (h - 'a' + 10); i++; }\n",
+  "      else if (h >= 'A' && h <= 'F') { v = v * 16 + (h - 'A' + 10); i++; }\n",
+  "      else break;\n",
+  "    }\n",
+  "    *ip = i;\n",
+  "    return v & 255;\n",
+  "  }\n",
+  "  if (c >= '0' && c <= '7') {\n",
+  "    int v = c - '0';\n",
+  "    int cnt = 1;\n",
+  "    while (cnt < 3 && i < len && s[i] >= '0' && s[i] <= '7') {\n",
+  "      v = v * 8 + (s[i++] - '0');\n",
+  "      cnt++;\n",
+  "    }\n",
+  "    *ip = i;\n",
+  "    return v & 255;\n",
+  "  }\n",
+  "  *ip = i;\n",
+  "  return (unsigned char)c;\n",
+  "}\n",
+  "\n",
+  "static int lex_is_id0(int c) {\n",
+  "  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$';\n",
+  "}\n",
+  "static int lex_is_id(int c) {\n",
+  "  return lex_is_id0(c) || (c >= '0' && c <= '9');\n",
+  "}\n",
+  "\n",
+  "void lex_reset(void) {\n",
+  "  G_NTOKS = 0;\n",
+  "  G_POS = 0;\n",
+  "}\n",
+  "\n",
+  "void lex_all(const char *src, long len, const char *fname) {\n",
+  "  long i = 0;\n",
+  "  long line = 1;\n",
+  "  char *cur_file = s2_strdup(fname ? fname : \"<input>\");\n",
+  "\n",
+  "  while (i < len) {\n",
+  "    unsigned char c = (unsigned char)src[i];\n",
+  "    if (c == ' ' || c == '\\t' || c == '\\r' || c == '\\f' || c == '\\v') { i++; continue; }\n",
+  "    if (c == '\\n') { line++; i++; continue; }\n",
+  "\n",
+  "    /* Handle #line markers and #pragma pack(...) */\n",
+  "    if (c == '#') {\n",
+  "      long ls = i + 1;\n",
+  "      long le = ls;\n",
+  "      while (le < len && src[le] != '\\n') le++;\n",
+  "      while (ls < le && (src[ls] == ' ' || src[ls] == '\\t')) ls++;\n",
+  "      if (le - ls >= 4 && memcmp(src + ls, \"line\", 4) == 0 && (ls + 4 == le || src[ls + 4] == ' ')) {\n",
+  "        long p = ls + 4;\n",
+  "        long nl = 0;\n",
+  "        while (p < le && (src[p] == ' ' || src[p] == '\\t')) p++;\n",
+  "        while (p < le && src[p] >= '0' && src[p] <= '9') { nl = nl * 10 + (src[p++] - '0'); }\n",
+  "        while (p < le && (src[p] == ' ' || src[p] == '\\t')) p++;\n",
+  "        if (p < le && src[p] == '\"') {\n",
+  "          long qs = ++p;\n",
+  "          while (p < le && src[p] != '\"') p++;\n",
+  "          cur_file = s2_strndup(src + qs, p - qs);\n",
+  "        }\n",
+  "        line = nl;\n",
+  "        i = (le < len) ? le + 1 : le;\n",
+  "        continue;\n",
+  "      }\n",
+  "      if (le - ls >= 6 && memcmp(src + ls, \"pragma\", 6) == 0) {\n",
+  "        /* Emit special pragma pack token or handle at parse time via synthetic keyword?\n",
+  "           Handle directly as token '#' followed by 'pack' ... wait: easier to emit special token!\n",
+  "           Actually even simpler: parse #pragma pack right here if we track it at parse time?\n",
+  "           No! Lexing happens BEFORE parsing, so emit a synthetic token '#' + int val! */\n",
+  "        long p = ls + 6;\n",
+  "        while (p < le && (src[p] == ' ' || src[p] == '\\t')) p++;\n",
+  "        if (le - p >= 4 && memcmp(src + p, \"pack\", 4) == 0) {\n",
+  "          p += 4;\n",
+  "          while (p < le && (src[p] == ' ' || src[p] == '\\t')) p++;\n",
+  "          if (p < le && src[p] == '(') {\n",
+  "            p++;\n",
+  "            while (p < le && (src[p] == ' ' || src[p] == '\\t')) p++;\n",
+  "            if (le - p >= 4 && memcmp(src + p, \"push\", 4) == 0) {\n",
+  "              long pv = 0;\n",
+  "              p += 4;\n",
+  "              while (p < le && (src[p] == ' ' || src[p] == '\\t' || src[p] == ',')) p++;\n",
+  "              while (p < le && src[p] >= '0' && src[p] <= '9') { pv = pv * 10 + (src[p++] - '0'); }\n",
+  "              tok_push('#', \"push\", 4, (s2_u64)pv, (s2_u64)0, cur_file, line);\n",
+  "            } else if (le - p >= 3 && memcmp(src + p, \"pop\", 3) == 0) {\n",
+  "              tok_push('#', \"pop\", 3, (s2_u64)0, (s2_u64)0, cur_file, line);\n",
+  "            } else if (p < le && src[p] >= '0' && src[p] <= '9') {\n",
+  "              long pv = 0;\n",
+  "              while (p < le && src[p] >= '0' && src[p] <= '9') { pv = pv * 10 + (src[p++] - '0'); }\n",
+  "              tok_push('#', \"set\", 3, (s2_u64)pv, (s2_u64)0, cur_file, line);\n",
+  "            } else {\n",
+  "              tok_push('#', \"set\", 3, (s2_u64)0, (s2_u64)0, cur_file, line);\n",
+  "            }\n",
+  "          }\n",
+  "        }\n",
+  "      }\n",
+  "      i = (le < len) ? le + 1 : le;\n",
+  "      line++;\n",
+  "      continue;\n",
+  "    }\n",
+  "\n",
+  "    /* String literal (with adjacent literal concatenation!) */\n",
+  "    if (c == '\"') {\n",
+  "      S2Buf sb;\n",
+  "      long sline = line;\n",
+  "      buf_init(&sb);\n",
+  "      for (;;) {\n",
+  "        i++; /* skip opening '\"' */\n",
+  "        while (i < len && src[i] != '\"') {\n",
+  "          if (src[i] == '\\\\') { i++; buf_b(&sb, lex_esc(src, len, &i)); }\n",
+  "          else { if (src[i] == '\\n') line++; buf_b(&sb, (unsigned char)src[i++]); }\n",
+  "        }\n",
+  "        if (i < len && src[i] == '\"') i++;\n",
+  "        /* Peek ahead past whitespace/newlines for another string literal */\n",
+  "        {\n",
+  "          long j = i;\n",
+  "          long nlines = 0;\n",
+  "          while (j < len && (src[j] == ' ' || src[j] == '\\t' || src[j] == '\\r' || src[j] == '\\n')) {\n",
+  "            if (src[j] == '\\n') nlines++;\n",
+  "            j++;\n",
+  "          }\n",
+  "          if (j < len && src[j] == '\"') {\n",
+  "            i = j; line += nlines;\n",
+  "            continue;\n",
+  "          }\n",
+  "        }\n",
+  "        break;\n",
+  "      }\n",
+  "      buf_b(&sb, 0);\n",
+  "      tok_push(TK_STR, (char *)sb.d, sb.len - 1, (s2_u64)0, (s2_u64)0, cur_file, sline);\n",
+  "      continue;\n",
+  "    }\n",
+  "\n",
+  "    /* Char literal */\n",
+  "    if (c == '\\'') {\n",
+  "      s2_u64 v = 0;\n",
+  "      long sline = line;\n",
+  "      i++;\n",
+  "      while (i < len && src[i] != '\\'') {\n",
+  "        int ch;\n",
+  "        if (src[i] == '\\\\') { i++; ch = lex_esc(src, len, &i); }\n",
+  "        else { ch = (unsigned char)src[i++]; }\n",
+  "        v = (v << 8) | (s2_u64)(unsigned char)ch;\n",
+  "      }\n",
+  "      if (i < len && src[i] == '\\'') i++;\n",
+  "      tok_push(TK_INT, NULL, 0, v, (s2_u64)0, cur_file, sline);\n",
+  "      continue;\n",
+  "    }\n",
+  "\n",
+  "    /* Number literal */\n",
+  "    if ((c >= '0' && c <= '9') || (c == '.' && i + 1 < len && src[i + 1] >= '0' && src[i + 1] <= '9')) {\n",
+  "      long st = i;\n",
+  "      int is_hex = 0;\n",
+  "      int is_flt = 0;\n",
+  "      int is_u = 0;\n",
+  "      int is_l = 0;\n",
+  "      int is_f = 0;\n",
+  "      s2_u64 iv = 0;\n",
+  "      if (c == '0' && i + 1 < len && (src[i + 1] == 'x' || src[i + 1] == 'X')) {\n",
+  "        is_hex = 1;\n",
+  "        i += 2;\n",
+  "        while (i < len) {\n",
+  "          char h = src[i];\n",
+  "          if (h >= '0' && h <= '9') { iv = iv * (s2_u64)16 + (s2_u64)(h - '0'); i++; }\n",
+  "          else if (h >= 'a' && h <= 'f') { iv = iv * (s2_u64)16 + (s2_u64)(h - 'a' + 10); i++; }\n",
+  "          else if (h >= 'A' && h <= 'F') { iv = iv * (s2_u64)16 + (s2_u64)(h - 'A' + 10); i++; }\n",
+  "          else break;\n",
+  "        }\n",
+  "      } else {\n",
+  "        while (i < len && src[i] >= '0' && src[i] <= '9') i++;\n",
+  "        if (i < len && src[i] == '.') {\n",
+  "          is_flt = 1; i++;\n",
+  "          while (i < len && src[i] >= '0' && src[i] <= '9') i++;\n",
+  "        }\n",
+  "        if (i < len && (src[i] == 'e' || src[i] == 'E')) {\n",
+  "          is_flt = 1; i++;\n",
+  "          if (i < len && (src[i] == '+' || src[i] == '-')) i++;\n",
+  "          while (i < len && src[i] >= '0' && src[i] <= '9') i++;\n",
+  "        }\n",
+  "      }\n",
+  "      if (is_flt) {\n",
+  "        long flen = i - st;\n",
+  "        s2_u64 db;\n",
+  "        if (i < len && (src[i] == 'f' || src[i] == 'F')) { is_f = 1; i++; }\n",
+  "        else if (i < len && (src[i] == 'l' || src[i] == 'L')) { i++; }\n",
+  "        db = s2_parse_double_bits(src + st, flen);\n",
+  "        if (is_f) tok_push(TK_FLOAT, NULL, 0, (s2_u64)0, s2_double_to_float_bits(db), cur_file, line);\n",
+  "        else tok_push(TK_DOUBLE, NULL, 0, (s2_u64)0, db, cur_file, line);\n",
+  "        continue;\n",
+  "      }\n",
+  "      if (!is_hex) {\n",
+  "        long p = st;\n",
+  "        if (src[st] == '0' && i - st > 1) {\n",
+  "          while (p < i) { iv = iv * (s2_u64)8 + (s2_u64)(src[p++] - '0'); }\n",
+  "        } else {\n",
+  "          while (p < i) { iv = iv * (s2_u64)10 + (s2_u64)(src[p++] - '0'); }\n",
+  "        }\n",
+  "      }\n",
+  "      while (i < len && (src[i] == 'u' || src[i] == 'U' || src[i] == 'l' || src[i] == 'L')) {\n",
+  "        if (src[i] == 'u' || src[i] == 'U') is_u = 1;\n",
+  "        else is_l++;\n",
+  "        i++;\n",
+  "      }\n",
+  "      if (is_u) {\n",
+  "        int tk = (is_l > 0 || iv > (s2_u64)0xFFFFFFFFUL) ? TK_ULONG : TK_UINT;\n",
+  "        tok_push(tk, NULL, 0, iv, (s2_u64)0, cur_file, line);\n",
+  "      } else {\n",
+  "        int tk = TK_INT;\n",
+  "        if (is_l > 0 || iv > (s2_u64)0x7FFFFFFFUL) {\n",
+  "          if (iv > S2_U64_C(0x7FFFFFFFUL, 0xFFFFFFFFUL)) tk = TK_ULONG;\n",
+  "          else if (is_hex && is_l == 0 && iv <= (s2_u64)0xFFFFFFFFUL) tk = TK_UINT;\n",
+  "          else tk = TK_LONG;\n",
+  "        }\n",
+  "        tok_push(tk, NULL, 0, iv, (s2_u64)0, cur_file, line);\n",
+  "      }\n",
+  "      continue;\n",
+  "    }\n",
+  "\n",
+  "    /* Identifier or keyword */\n",
+  "    if (lex_is_id0(c)) {\n",
+  "      long st = i;\n",
+  "      int kw;\n",
+  "      while (i < len && lex_is_id((unsigned char)src[i])) i++;\n",
+  "      /* Wide string/char prefix L\"...\" or L'...' -> treat as normal string/char */\n",
+  "      if (i - st == 1 && src[st] == 'L' && i < len && (src[i] == '\"' || src[i] == '\\'')) {\n",
+  "        continue;\n",
+  "      }\n",
+  "      kw = lex_kw(src + st, i - st);\n",
+  "      if (kw == TK_IDENT) {\n",
+  "        tok_push(TK_IDENT, s2_strndup(src + st, i - st), i - st, 0UL, 0UL, cur_file, line);\n",
+  "      } else {\n",
+  "        tok_push(kw, NULL, 0, 0UL, 0UL, cur_file, line);\n",
+  "      }\n",
+  "      continue;\n",
+  "    }\n",
+  "\n",
+  "    /* 3-char punctuators */\n",
+  "    if (i + 2 < len) {\n",
+  "      if (src[i] == '.' && src[i + 1] == '.' && src[i + 2] == '.') { tok_push(TK_ELLIPSIS, NULL, 0, 0, 0, cur_file, line); i += 3; continue; }\n",
+  "      if (src[i] == '<' && src[i + 1] == '<' && src[i + 2] == '=') { tok_push(TK_SHLEQ, NULL, 0, 0, 0, cur_file, line); i += 3; continue; }\n",
+  "      if (src[i] == '>' && src[i + 1] == '>' && src[i + 2] == '=') { tok_push(TK_SHREQ, NULL, 0, 0, 0, cur_file, line); i += 3; continue; }\n",
+  "    }\n",
+  "\n",
+  "    /* 2-char punctuators */\n",
+  "    if (i + 1 < len) {\n",
+  "      char c1 = src[i], c2 = src[i + 1];\n",
+  "      int mk = 0;\n",
+  "      if (c1 == '=' && c2 == '=') mk = TK_EQ;\n",
+  "      else if (c1 == '!' && c2 == '=') mk = TK_NE;\n",
+  "      else if (c1 == '<' && c2 == '=') mk = TK_LE;\n",
+  "      else if (c1 == '>' && c2 == '=') mk = TK_GE;\n",
+  "      else if (c1 == '&' && c2 == '&') mk = TK_AND;\n",
+  "      else if (c1 == '|' && c2 == '|') mk = TK_OR;\n",
+  "      else if (c1 == '<' && c2 == '<') mk = TK_SHL;\n",
+  "      else if (c1 == '>' && c2 == '>') mk = TK_SHR;\n",
+  "      else if (c1 == '+' && c2 == '+') mk = TK_INC;\n",
+  "      else if (c1 == '-' && c2 == '-') mk = TK_DEC;\n",
+  "      else if (c1 == '-' && c2 == '>') mk = TK_ARROW;\n",
+  "      else if (c1 == '+' && c2 == '=') mk = TK_ADDEQ;\n",
+  "      else if (c1 == '-' && c2 == '=') mk = TK_SUBEQ;\n",
+  "      else if (c1 == '*' && c2 == '=') mk = TK_MULEQ;\n",
+  "      else if (c1 == '/' && c2 == '=') mk = TK_DIVEQ;\n",
+  "      else if (c1 == '%' && c2 == '=') mk = TK_MODEQ;\n",
+  "      else if (c1 == '&' && c2 == '=') mk = TK_ANDEQ;\n",
+  "      else if (c1 == '|' && c2 == '=') mk = TK_OREQ;\n",
+  "      else if (c1 == '^' && c2 == '=') mk = TK_XOREQ;\n",
+  "      if (mk) {\n",
+  "        tok_push(mk, NULL, 0, 0, 0, cur_file, line);\n",
+  "        i += 2;\n",
+  "        continue;\n",
+  "      }\n",
+  "    }\n",
+  "\n",
+  "    /* Single-char punctuator */\n",
+  "    tok_push((int)c, NULL, 0, 0, 0, cur_file, line);\n",
+  "    i++;\n",
+  "  }\n",
+  "\n",
+  "  tok_push(TK_EOF, NULL, 0, 0, 0, cur_file, line);\n",
+  "}\n",
+  "\n",
+  "/* ============================================================================\n",
+  " * base/cc/stage2/s2_type.c — C99 Type System & Scoped Symbol Tables\n",
+  " * ============================================================================ */\n",
+  "\n",
+  "\n",
+  "S2Type *T_VOID, *T_BOOL, *T_CHAR, *T_UCHAR, *T_SHORT, *T_USHORT;\n",
+  "S2Type *T_INT, *T_UINT, *T_LONG, *T_ULONG, *T_FLOAT, *T_DOUBLE;\n",
+  "S2Type *T_CHAR_PTR, *T_VOID_PTR;\n",
+  "\n",
+  "static int G_SCOPE = 0;\n",
+  "\n",
+  "static S2Typedef *G_TDEFS;\n",
+  "static long       G_NTDEFS, G_CTDEFS;\n",
+  "\n",
+  "static S2EnumVal *G_ENUMS;\n",
+  "static long       G_NENUMS, G_CENUMS;\n",
+  "\n",
+  "static S2Tag     *G_TAGS;\n",
+  "static long       G_NTAGS, G_CTAGS;\n",
+  "\n",
+  "static S2Local   *G_LOCS;\n",
+  "static long       G_NLOCS, G_CLOCS;\n",
+  "\n",
+  "static S2Type *mk_prim(int kind, long sz, long al) {\n",
+  "  S2Type *t = (S2Type *)s2_alloc((long)sizeof(S2Type));\n",
+  "  t->kind = kind;\n",
+  "  t->size = sz;\n",
+  "  t->align = al;\n",
+  "  t->is_complete = (kind != TY_VOID);\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "void type_init(void) {\n",
+  "  G_SCOPE = 0;\n",
+  "  G_NTDEFS = 0; G_NENUMS = 0; G_NTAGS = 0; G_NLOCS = 0;\n",
+  "  T_VOID   = mk_prim(TY_VOID,   0, 1);\n",
+  "  T_BOOL   = mk_prim(TY_BOOL,   1, 1);\n",
+  "  T_CHAR   = mk_prim(TY_CHAR,   1, 1);\n",
+  "  T_UCHAR  = mk_prim(TY_UCHAR,  1, 1);\n",
+  "  T_SHORT  = mk_prim(TY_SHORT,  2, 2);\n",
+  "  T_USHORT = mk_prim(TY_USHORT, 2, 2);\n",
+  "  T_INT    = mk_prim(TY_INT,    4, 4);\n",
+  "  T_UINT   = mk_prim(TY_UINT,   4, 4);\n",
+  "  T_LONG   = mk_prim(TY_LONG,   8, 8);\n",
+  "  T_ULONG  = mk_prim(TY_ULONG,  8, 8);\n",
+  "  T_FLOAT  = mk_prim(TY_FLOAT,  4, 4);\n",
+  "  T_DOUBLE = mk_prim(TY_DOUBLE, 8, 8);\n",
+  "  T_CHAR_PTR = ty_ptr(T_CHAR);\n",
+  "  T_VOID_PTR = ty_ptr(T_VOID);\n",
+  "}\n",
+  "\n",
+  "S2Type *ty_new(int kind) {\n",
+  "  S2Type *t = (S2Type *)s2_alloc((long)sizeof(S2Type));\n",
+  "  t->kind = kind;\n",
+  "  t->align = 1;\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "S2Type *ty_ptr(S2Type *base) {\n",
+  "  S2Type *t = ty_new(TY_PTR);\n",
+  "  t->base = base;\n",
+  "  t->size = 8;\n",
+  "  t->align = 8;\n",
+  "  t->is_complete = 1;\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "S2Type *ty_array(S2Type *base, long len) {\n",
+  "  S2Type *t = ty_new(TY_ARRAY);\n",
+  "  t->base = base;\n",
+  "  t->arr_len = len;\n",
+  "  t->align = ty_align(base);\n",
+  "  t->size = (len >= 0) ? (len * ty_size(base)) : 0;\n",
+  "  t->is_complete = (len >= 0);\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "S2Type *ty_func(S2Type *ret) {\n",
+  "  S2Type *t = ty_new(TY_FUNC);\n",
+  "  t->base = ret;\n",
+  "  t->size = 8;\n",
+  "  t->align = 8;\n",
+  "  t->nparams = -1;\n",
+  "  t->is_complete = 1;\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "int ty_is_int(S2Type *t) {\n",
+  "  if (!t) return 0;\n",
+  "  return t->kind >= TY_BOOL && t->kind <= TY_ULONG;\n",
+  "}\n",
+  "\n",
+  "int ty_is_flt(S2Type *t) {\n",
+  "  if (!t) return 0;\n",
+  "  return t->kind == TY_FLOAT || t->kind == TY_DOUBLE;\n",
+  "}\n",
+  "\n",
+  "int ty_is_num(S2Type *t) {\n",
+  "  return ty_is_int(t) || ty_is_flt(t);\n",
+  "}\n",
+  "\n",
+  "int ty_is_ptr(S2Type *t) {\n",
+  "  if (!t) return 0;\n",
+  "  return t->kind == TY_PTR || t->kind == TY_ARRAY || t->kind == TY_FUNC;\n",
+  "}\n",
+  "\n",
+  "int ty_is_scalar(S2Type *t) {\n",
+  "  return ty_is_num(t) || ty_is_ptr(t);\n",
+  "}\n",
+  "\n",
+  "int ty_is_unsigned(S2Type *t) {\n",
+  "  if (!t) return 0;\n",
+  "  return t->kind == TY_BOOL || t->kind == TY_UCHAR || t->kind == TY_USHORT ||\n",
+  "         t->kind == TY_UINT || t->kind == TY_ULONG || t->kind == TY_PTR ||\n",
+  "         t->kind == TY_ARRAY || t->kind == TY_FUNC;\n",
+  "}\n",
+  "\n",
+  "int ty_is_agg(S2Type *t) {\n",
+  "  if (!t) return 0;\n",
+  "  return t->kind == TY_STRUCT || t->kind == TY_UNION;\n",
+  "}\n",
+  "\n",
+  "long ty_size(S2Type *t) {\n",
+  "  if (!t) return 0;\n",
+  "  if (t->kind == TY_ARRAY) {\n",
+  "    if (t->arr_len < 0) return 0;\n",
+  "    return t->arr_len * ty_size(t->base);\n",
+  "  }\n",
+  "  return t->size;\n",
+  "}\n",
+  "\n",
+  "long ty_align(S2Type *t) {\n",
+  "  if (!t) return 1;\n",
+  "  if (t->kind == TY_ARRAY) return ty_align(t->base);\n",
+  "  return t->align > 0 ? t->align : 1;\n",
+  "}\n",
+  "\n",
+  "S2Type *ty_decay(S2Type *t) {\n",
+  "  if (!t) return T_VOID;\n",
+  "  if (t->kind == TY_ARRAY) return ty_ptr(t->base);\n",
+  "  if (t->kind == TY_FUNC) return ty_ptr(t);\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "S2Type *ty_usual_arith(S2Type *a, S2Type *b) {\n",
+  "  if (!a || !b) return T_INT;\n",
+  "  if (a->kind == TY_DOUBLE || b->kind == TY_DOUBLE) return T_DOUBLE;\n",
+  "  if (a->kind == TY_FLOAT || b->kind == TY_FLOAT) return T_FLOAT;\n",
+  "  /* Integer promotion */\n",
+  "  if (ty_size(a) < 4) a = T_INT;\n",
+  "  if (ty_size(b) < 4) b = T_INT;\n",
+  "  if (a->kind == TY_ULONG || b->kind == TY_ULONG) return T_ULONG;\n",
+  "  if (a->kind == TY_LONG || b->kind == TY_LONG) return T_LONG;\n",
+  "  if (a->kind == TY_UINT || b->kind == TY_UINT) return T_UINT;\n",
+  "  return T_INT;\n",
+  "}\n",
+  "\n",
+  "S2Field *ty_find_field(S2Type *t, const char *name, long *out_off) {\n",
+  "  S2Field *f;\n",
+  "  if (!t || !ty_is_agg(t)) return NULL;\n",
+  "  for (f = t->fields; f; f = f->next) {\n",
+  "    if (f->name && strcmp(f->name, name) == 0) {\n",
+  "      if (out_off) *out_off = f->off;\n",
+  "      return f;\n",
+  "    }\n",
+  "    if ((!f->name || !f->name[0]) && ty_is_agg(f->type)) {\n",
+  "      long sub_off = 0;\n",
+  "      S2Field *sub = ty_find_field(f->type, name, &sub_off);\n",
+  "      if (sub) {\n",
+  "        if (out_off) *out_off = f->off + sub_off;\n",
+  "        return sub;\n",
+  "      }\n",
+  "    }\n",
+  "  }\n",
+  "  return NULL;\n",
+  "}\n",
+  "\n",
+  "/* ---- Scoped Symbol Tables ------------------------------------------------ */\n",
+  "\n",
+  "void scope_push(void) { G_SCOPE++; }\n",
+  "\n",
+  "void scope_pop(void) {\n",
+  "  while (G_NTDEFS > 0 && G_TDEFS[G_NTDEFS - 1].scope == G_SCOPE) G_NTDEFS--;\n",
+  "  while (G_NENUMS > 0 && G_ENUMS[G_NENUMS - 1].scope == G_SCOPE) G_NENUMS--;\n",
+  "  while (G_NTAGS  > 0 && G_TAGS[G_NTAGS - 1].scope   == G_SCOPE) G_NTAGS--;\n",
+  "  while (G_NLOCS  > 0 && G_LOCS[G_NLOCS - 1].scope   == G_SCOPE) G_NLOCS--;\n",
+  "  G_SCOPE--;\n",
+  "}\n",
+  "\n",
+  "int scope_depth(void) { return G_SCOPE; }\n",
+  "\n",
+  "void add_typedef(const char *name, S2Type *t) {\n",
+  "  long i;\n",
+  "  for (i = G_NTDEFS - 1; i >= 0 && G_TDEFS[i].scope == G_SCOPE; i--) {\n",
+  "    if (strcmp(G_TDEFS[i].name, name) == 0) {\n",
+  "      G_TDEFS[i].type = t;\n",
+  "      return;\n",
+  "    }\n",
+  "  }\n",
+  "  if (G_NTDEFS >= G_CTDEFS) {\n",
+  "    G_CTDEFS = G_CTDEFS ? G_CTDEFS * 2 : 256;\n",
+  "    G_TDEFS = (S2Typedef *)s2_realloc(G_TDEFS, G_CTDEFS * (long)sizeof(S2Typedef));\n",
+  "  }\n",
+  "  G_TDEFS[G_NTDEFS].name = s2_strdup(name);\n",
+  "  G_TDEFS[G_NTDEFS].type = t;\n",
+  "  G_TDEFS[G_NTDEFS].scope = G_SCOPE;\n",
+  "  G_NTDEFS++;\n",
+  "}\n",
+  "\n",
+  "S2Type *find_typedef(const char *name) {\n",
+  "  long i;\n",
+  "  /* A local variable in an inner scope shadows a typedef of the same name */\n",
+  "  S2Local *loc = find_local(name);\n",
+  "  int loc_sc = loc ? loc->scope : -1;\n",
+  "  for (i = G_NTDEFS - 1; i >= 0; i--) {\n",
+  "    if (G_TDEFS[i].scope < loc_sc) return NULL;\n",
+  "    if (strcmp(G_TDEFS[i].name, name) == 0) return G_TDEFS[i].type;\n",
+  "  }\n",
+  "  return NULL;\n",
+  "}\n",
+  "\n",
+  "void add_enum_val(const char *name, s2_i64 v) {\n",
+  "  if (G_NENUMS >= G_CENUMS) {\n",
+  "    G_CENUMS = G_CENUMS ? G_CENUMS * 2 : 256;\n",
+  "    G_ENUMS = (S2EnumVal *)s2_realloc(G_ENUMS, G_CENUMS * (long)sizeof(S2EnumVal));\n",
+  "  }\n",
+  "  G_ENUMS[G_NENUMS].name = s2_strdup(name);\n",
+  "  G_ENUMS[G_NENUMS].val = v;\n",
+  "  G_ENUMS[G_NENUMS].scope = G_SCOPE;\n",
+  "  G_NENUMS++;\n",
+  "}\n",
+  "\n",
+  "int find_enum_val(const char *name, s2_i64 *out_v) {\n",
+  "  long i;\n",
+  "  for (i = G_NENUMS - 1; i >= 0; i--) {\n",
+  "    if (strcmp(G_ENUMS[i].name, name) == 0) {\n",
+  "      if (out_v) *out_v = G_ENUMS[i].val;\n",
+  "      return 1;\n",
+  "    }\n",
+  "  }\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "void add_tag(const char *name, S2Type *t) {\n",
+  "  if (G_NTAGS >= G_CTAGS) {\n",
+  "    G_CTAGS = G_CTAGS ? G_CTAGS * 2 : 128;\n",
+  "    G_TAGS = (S2Tag *)s2_realloc(G_TAGS, G_CTAGS * (long)sizeof(S2Tag));\n",
+  "  }\n",
+  "  G_TAGS[G_NTAGS].name = s2_strdup(name);\n",
+  "  G_TAGS[G_NTAGS].type = t;\n",
+  "  G_TAGS[G_NTAGS].scope = G_SCOPE;\n",
+  "  G_NTAGS++;\n",
+  "}\n",
+  "\n",
+  "S2Type *find_tag(const char *name) {\n",
+  "  long i;\n",
+  "  for (i = G_NTAGS - 1; i >= 0; i--) {\n",
+  "    if (strcmp(G_TAGS[i].name, name) == 0) return G_TAGS[i].type;\n",
+  "  }\n",
+  "  return NULL;\n",
+  "}\n",
+  "\n",
+  "S2Type *find_tag_cur(const char *name) {\n",
+  "  long i;\n",
+  "  for (i = G_NTAGS - 1; i >= 0 && G_TAGS[i].scope == G_SCOPE; i--) {\n",
+  "    if (strcmp(G_TAGS[i].name, name) == 0) return G_TAGS[i].type;\n",
+  "  }\n",
+  "  return NULL;\n",
+  "}\n",
+  "\n",
+  "S2Local *add_local(const char *name, S2Type *t, long off) {\n",
+  "  S2Local *l;\n",
+  "  if (G_NLOCS >= G_CLOCS) {\n",
+  "    G_CLOCS = G_CLOCS ? G_CLOCS * 2 : 128;\n",
+  "    G_LOCS = (S2Local *)s2_realloc(G_LOCS, G_CLOCS * (long)sizeof(S2Local));\n",
+  "  }\n",
+  "  l = &G_LOCS[G_NLOCS++];\n",
+  "  l->name = s2_strdup(name);\n",
+  "  l->type = t;\n",
+  "  l->off = off;\n",
+  "  l->scope = G_SCOPE;\n",
+  "  l->is_static = 0;\n",
+  "  l->static_gid = -1;\n",
+  "  return l;\n",
+  "}\n",
+  "\n",
+  "S2Local *find_local(const char *name) {\n",
+  "  long i;\n",
+  "  for (i = G_NLOCS - 1; i >= 0; i--) {\n",
+  "    if (strcmp(G_LOCS[i].name, name) == 0) return &G_LOCS[i];\n",
+  "  }\n",
+  "  return NULL;\n",
+  "}\n",
+  "\n",
+  "void reset_locals(void) { G_NLOCS = 0; }\n",
+  "\n",
+  "/* ---- Global Symbol Table & Data Allocation ------------------------------- */\n",
+  "\n",
+  "long find_global(const char *name) {\n",
+  "  long i;\n",
+  "  for (i = G_NGLOBS - 1; i >= 0; i--) {\n",
+  "    if (strcmp(G_GLOBS[i].name, name) == 0) return i;\n",
+  "  }\n",
+  "  return -1;\n",
+  "}\n",
+  "\n",
+  "long add_global(const char *name, S2Type *t, int is_static, int is_extern) {\n",
+  "  long idx = find_global(name);\n",
+  "  S2Global *g;\n",
+  "  if (idx >= 0) {\n",
+  "    g = &G_GLOBS[idx];\n",
+  "    /* Upgrade incomplete array or unprototyped function type when refined */\n",
+  "    if (t) {\n",
+  "      if (g->type->kind == TY_ARRAY && g->type->arr_len < 0 && t->kind == TY_ARRAY && t->arr_len >= 0) {\n",
+  "        g->type = t;\n",
+  "      } else if (g->type->kind == TY_FUNC && t->kind == TY_FUNC) {\n",
+  "        if (g->type->nparams < 0 && t->nparams >= 0) g->type = t;\n",
+  "      }\n",
+  "    }\n",
+  "    if (is_static) g->is_static = 1;\n",
+  "    if (!is_extern) g->is_extern = 0;\n",
+  "    return idx;\n",
+  "  }\n",
+  "  if (G_NGLOBS >= G_CGLOBS) {\n",
+  "    G_CGLOBS = G_CGLOBS ? G_CGLOBS * 2 : 512;\n",
+  "    G_GLOBS = (S2Global *)s2_realloc(G_GLOBS, G_CGLOBS * (long)sizeof(S2Global));\n",
+  "  }\n",
+  "  idx = G_NGLOBS++;\n",
+  "  g = &G_GLOBS[idx];\n",
+  "  memset(g, 0, sizeof(S2Global));\n",
+  "  g->name = s2_strdup(name);\n",
+  "  g->type = t;\n",
+  "  g->is_func = (t && t->kind == TY_FUNC);\n",
+  "  g->is_static = is_static;\n",
+  "  g->is_extern = is_extern;\n",
+  "  g->fn_idx = -1;\n",
+  "  g->imp_idx = -1;\n",
+  "  return idx;\n",
+  "}\n",
+  "\n",
+  "long alloc_bss(long sz, long al) {\n",
+  "  long off;\n",
+  "  if (al > 1) {\n",
+  "    long rem = G_BSS_LEN % al;\n",
+  "    if (rem != 0) G_BSS_LEN += (al - rem);\n",
+  "  }\n",
+  "  off = G_BSS_LEN;\n",
+  "  if (sz < 1) sz = 1;\n",
+  "  G_BSS_LEN += sz;\n",
+  "  return off;\n",
+  "}\n",
+  "\n",
+  "long intern_str(const char *s, long slen) {\n",
+  "  long off = G_RODATA.len;\n",
+  "  buf_n(&G_RODATA, s, slen);\n",
+  "  buf_b(&G_RODATA, 0);\n",
+  "  return off;\n",
+  "}\n",
+  "\n",
+  "/* ============================================================================\n",
+  " * base/cc/stage2/s2_parse.c — Target-Independent C99 Parser -> Stack IR\n",
+  " *\n",
+  " * Parses full C99 (mixed declarations, for-init declarations, compound\n",
+  " * literals, designated field & index initializers, structs/unions/bitfields/\n",
+  " * #pragma pack, enums, switch, do/while, goto/labels, local static vars,\n",
+  " * function pointers, variadics, float/double) and emits 28-opcode Stack IR.\n",
+  " * ============================================================================ */\n",
+  "\n",
+  "\n",
+  "/* ---- Current Function & Control-Flow State ------------------------------- */\n",
+  "\n",
+  "static S2Func *CUR_FN = NULL;\n",
+  "static long    CUR_FRAME = 0;\n",
+  "static long    G_STATIC_SEQ = 0;\n",
+  "\n",
+  "typedef struct S2Ctrl {\n",
+  "  int     is_switch;\n",
+  "  int     break_lbl;\n",
+  "  int     cont_lbl;\n",
+  "  long    sw_slot;     /* local FP offset of switch selector */\n",
+  "  int     def_lbl;     /* -1 if none */\n",
+  "  s2_i64 *case_vals;\n",
+  "  int    *case_lbls;\n",
+  "  long    ncases;\n",
+  "  long    ccases;\n",
+  "} S2Ctrl;\n",
+  "\n",
+  "static S2Ctrl G_CTRL[64];\n",
+  "static int    G_NCTRL = 0;\n",
+  "\n",
+  "typedef struct S2GotoLbl {\n",
+  "  char *name;\n",
+  "  int   lbl;\n",
+  "  int   defined;\n",
+  "} S2GotoLbl;\n",
+  "\n",
+  "static S2GotoLbl G_GLBLS[256];\n",
+  "static int       G_NGLBLS = 0;\n",
+  "\n",
+  "/* ---- Token Cursor Helpers ------------------------------------------------ */\n",
+  "\n",
+  "static S2Tok *pk_at(long off) {\n",
+  "  long p = G_POS + off;\n",
+  "  if (p >= G_NTOKS) p = G_NTOKS - 1;\n",
+  "  return &G_TOKS[p];\n",
+  "}\n",
+  "static S2Tok *pk(void) { return pk_at(0); }\n",
+  "static int    tk(void) { return pk()->kind; }\n",
+  "\n",
+  "static void sync_err_loc(void) {\n",
+  "  S2Tok *t = pk();\n",
+  "  G_ERR_FILE = t->file;\n",
+  "  G_ERR_LINE = t->line;\n",
+  "}\n",
+  "\n",
+  "static void handle_pragmas(void) {\n",
+  "  while (G_POS < G_NTOKS && G_TOKS[G_POS].kind == '#') {\n",
+  "    S2Tok *t = &G_TOKS[G_POS++];\n",
+  "    if (t->sval && strcmp(t->sval, \"push\") == 0) {\n",
+  "      if (G_PACK_SP < 32) G_PACK_STACK[G_PACK_SP++] = G_PACK_ALIGN;\n",
+  "      if (t->ival > 0) G_PACK_ALIGN = (int)t->ival;\n",
+  "    } else if (t->sval && strcmp(t->sval, \"pop\") == 0) {\n",
+  "      if (G_PACK_SP > 0) G_PACK_ALIGN = G_PACK_STACK[--G_PACK_SP];\n",
+  "      else G_PACK_ALIGN = 0;\n",
+  "    } else {\n",
+  "      G_PACK_ALIGN = (int)t->ival;\n",
+  "    }\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "static S2Tok *adv(void) {\n",
+  "  S2Tok *t;\n",
+  "  handle_pragmas();\n",
+  "  t = pk();\n",
+  "  G_ERR_FILE = t->file;\n",
+  "  G_ERR_LINE = t->line;\n",
+  "  if (G_POS + 1 < G_NTOKS) G_POS++;\n",
+  "  handle_pragmas();\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "static int consume(int k) {\n",
+  "  handle_pragmas();\n",
+  "  if (tk() == k) { adv(); return 1; }\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "static void expect(int k, const char *msg) {\n",
+  "  handle_pragmas();\n",
+  "  sync_err_loc();\n",
+  "  if (tk() != k) s2_die(msg);\n",
+  "  adv();\n",
+  "}\n",
+  "\n",
+  "static void skip_attrs(void) {\n",
+  "  handle_pragmas();\n",
+  "  while (tk() == KW_ATTR || tk() == KW_EXTENSION) {\n",
+  "    if (tk() == KW_EXTENSION) { adv(); continue; }\n",
+  "    adv();\n",
+  "    if (tk() == '(') {\n",
+  "      int d = 1; adv();\n",
+  "      while (d > 0 && tk() != TK_EOF) {\n",
+  "        if (tk() == '(') d++;\n",
+  "        else if (tk() == ')') d--;\n",
+  "        adv();\n",
+  "      }\n",
+  "    }\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* ---- IR Emission Helpers ------------------------------------------------- */\n",
+  "\n",
+  "static int new_lbl(void) {\n",
+  "  return CUR_FN->nlabels++;\n",
+  "}\n",
+  "\n",
+  "static void ir_emit(int op, s2_i64 a, s2_i64 b, s2_i64 c) {\n",
+  "  S2Op *o;\n",
+  "  if (!CUR_FN) return;\n",
+  "  if (CUR_FN->nops >= CUR_FN->cops) {\n",
+  "    CUR_FN->cops = CUR_FN->cops ? CUR_FN->cops * 2 : 256;\n",
+  "    CUR_FN->ops = (S2Op *)s2_realloc(CUR_FN->ops, CUR_FN->cops * (long)sizeof(S2Op));\n",
+  "  }\n",
+  "  o = &CUR_FN->ops[CUR_FN->nops++];\n",
+  "  o->op = op; o->a = a; o->b = b; o->c = c;\n",
+  "}\n",
+  "\n",
+  "static void ir_lbl(int l) { ir_emit(IR_LABEL, l, 0, 0); }\n",
+  "\n",
+  "static long alloc_local_slot(long sz, long al) {\n",
+  "  if (al < 1) al = 1;\n",
+  "  if (sz < 1) sz = 1;\n",
+  "  CUR_FRAME += sz;\n",
+  "  if (al > 1) {\n",
+  "    long rem = CUR_FRAME % al;\n",
+  "    if (rem != 0) CUR_FRAME += (al - rem);\n",
+  "  }\n",
+  "  return -CUR_FRAME;\n",
+  "}\n",
+  "\n",
+  "static long add_call_sig(int nargs, int nfixed, int is_vararg, int ret_kind, const unsigned char *akinds) {\n",
+  "  long sid, aoff;\n",
+  "  S2CallSig *cs;\n",
+  "  if (G_NARG_KINDS + nargs > G_CARG_KINDS) {\n",
+  "    G_CARG_KINDS = G_CARG_KINDS ? G_CARG_KINDS * 2 + nargs : 512 + nargs;\n",
+  "    G_ARG_KINDS = (unsigned char *)s2_realloc(G_ARG_KINDS, G_CARG_KINDS);\n",
+  "  }\n",
+  "  aoff = G_NARG_KINDS;\n",
+  "  if (nargs > 0) memcpy(G_ARG_KINDS + aoff, akinds, (size_t)nargs);\n",
+  "  G_NARG_KINDS += nargs;\n",
+  "\n",
+  "  if (G_NCALL_SIGS >= G_CCALL_SIGS) {\n",
+  "    G_CCALL_SIGS = G_CCALL_SIGS ? G_CCALL_SIGS * 2 : 256;\n",
+  "    G_CALL_SIGS = (S2CallSig *)s2_realloc(G_CALL_SIGS, G_CCALL_SIGS * (long)sizeof(S2CallSig));\n",
+  "  }\n",
+  "  sid = G_NCALL_SIGS++;\n",
+  "  cs = &G_CALL_SIGS[sid];\n",
+  "  cs->nargs = nargs;\n",
+  "  cs->nfixed = nfixed;\n",
+  "  cs->is_vararg = is_vararg;\n",
+  "  cs->ret_kind = ret_kind;\n",
+  "  cs->arg_off = (int)aoff;\n",
+  "  return sid;\n",
+  "}\n",
+  "\n",
+  "static int find_or_add_goto_lbl(const char *name) {\n",
+  "  int i;\n",
+  "  for (i = 0; i < G_NGLBLS; i++) {\n",
+  "    if (strcmp(G_GLBLS[i].name, name) == 0) return i;\n",
+  "  }\n",
+  "  if (G_NGLBLS >= 256) s2_die(\"too many goto labels in function\");\n",
+  "  G_GLBLS[G_NGLBLS].name = s2_strdup(name);\n",
+  "  G_GLBLS[G_NGLBLS].lbl = new_lbl();\n",
+  "  G_GLBLS[G_NGLBLS].defined = 0;\n",
+  "  return G_NGLBLS++;\n",
+  "}\n",
+  "\n",
+  "/* ---- Forward Declarations ------------------------------------------------ */\n",
+  "\n",
+  "static s2_i64  parse_const_expr(void);\n",
+  "static S2Type *parse_type_name(void);\n",
+  "static S2Type *parse_decl_specs(int *is_typedef, int *is_static, int *is_extern);\n",
+  "static S2Type *parse_declarator(S2Type *base, char **out_name);\n",
+  "static S2Type *parse_expr(void);\n",
+  "static S2Type *parse_assign(void);\n",
+  "static S2Type *parse_unary(int *is_lval, S2Field **out_bf);\n",
+  "static S2Type *parse_expr_lval(int *is_lval, S2Field **out_bf);\n",
+  "static void    parse_stmt(void);\n",
+  "static void    parse_compound(int push_scope);\n",
+  "static void    parse_local_init(S2Type *t, long base_off);\n",
+  "static void    parse_global_init(S2Type *t, long base_off);\n",
+  "\n",
+  "static int is_type_start_tok(S2Tok *t) {\n",
+  "  int k = t->kind;\n",
+  "  if (k == KW_VOID || k == KW_CHAR || k == KW_SHORT || k == KW_INT ||\n",
+  "      k == KW_LONG || k == KW_SIGNED || k == KW_UNSIGNED || k == KW_FLOAT ||\n",
+  "      k == KW_DOUBLE || k == KW_BOOL || k == KW_STRUCT || k == KW_UNION ||\n",
+  "      k == KW_ENUM || k == KW_TYPEDEF || k == KW_EXTERN || k == KW_STATIC ||\n",
+  "      k == KW_AUTO || k == KW_REGISTER || k == KW_CONST || k == KW_VOLATILE ||\n",
+  "      k == KW_RESTRICT || k == KW_INLINE || k == KW_ATTR || k == KW_EXTENSION) {\n",
+  "    return 1;\n",
+  "  }\n",
+  "  if (k == TK_IDENT && find_typedef(t->sval) != NULL) return 1;\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "static int is_type_start(void) {\n",
+  "  handle_pragmas();\n",
+  "  return is_type_start_tok(pk());\n",
+  "}\n",
+  "\n",
+  "/* ---- Constant Expression Evaluator --------------------------------------- */\n",
+  "\n",
+  "static s2_i64 ce_cond(void);\n",
+  "\n",
+  "static s2_i64 ce_primary(void) {\n",
+  "  s2_i64 v;\n",
+  "  handle_pragmas();\n",
+  "  sync_err_loc();\n",
+  "  if (consume('(')) {\n",
+  "    v = ce_cond();\n",
+  "    expect(')', \"expected ')' in constant expression\");\n",
+  "    return v;\n",
+  "  }\n",
+  "  if (tk() == TK_INT || tk() == TK_UINT || tk() == TK_LONG || tk() == TK_ULONG) {\n",
+  "    v = (s2_i64)adv()->ival;\n",
+  "    return v;\n",
+  "  }\n",
+  "  if (tk() == KW_SIZEOF) {\n",
+  "    adv();\n",
+  "    if (tk() == '(') {\n",
+  "      long save = G_POS;\n",
+  "      adv();\n",
+  "      if (is_type_start()) {\n",
+  "        S2Type *t = parse_type_name();\n",
+  "        expect(')', \"expected ')' after sizeof(type)\");\n",
+  "        return (s2_i64)ty_size(t);\n",
+  "      }\n",
+  "      G_POS = save;\n",
+  "    }\n",
+  "    /* sizeof(expr) inside constant expression */\n",
+  "    {\n",
+  "      long save_ops = CUR_FN ? CUR_FN->nops : 0;\n",
+  "      long save_ro = G_RODATA.len;\n",
+  "      S2Func *save_fn = CUR_FN;\n",
+  "      S2Func dummy;\n",
+  "      S2Type *t;\n",
+  "      int lv = 0;\n",
+  "      S2Field *bf = NULL;\n",
+  "      if (!CUR_FN) { memset(&dummy, 0, sizeof(dummy)); CUR_FN = &dummy; }\n",
+  "      t = parse_expr_lval(&lv, &bf);\n",
+  "      CUR_FN = save_fn;\n",
+  "      if (CUR_FN) CUR_FN->nops = save_ops;\n",
+  "      G_RODATA.len = save_ro;\n",
+  "      return (s2_i64)ty_size(t);\n",
+  "    }\n",
+  "  }\n",
+  "  if (tk() == KW_OFFSETOF) {\n",
+  "    S2Type *st;\n",
+  "    s2_i64 off = 0;\n",
+  "    adv();\n",
+  "    expect('(', \"expected '(' after offsetof\");\n",
+  "    st = parse_type_name();\n",
+  "    expect(',', \"expected ',' in offsetof\");\n",
+  "    for (;;) {\n",
+  "      S2Tok *ft;\n",
+  "      long foff = 0;\n",
+  "      S2Field *f;\n",
+  "      if (tk() != TK_IDENT) s2_die(\"expected field name in offsetof\");\n",
+  "      ft = adv();\n",
+  "      f = ty_find_field(st, ft->sval, &foff);\n",
+  "      if (!f) s2_die2(\"offsetof: unknown field \", ft->sval);\n",
+  "      off += (s2_i64)foff;\n",
+  "      st = f->type;\n",
+  "      while (consume('[')) {\n",
+  "        s2_i64 idx = parse_const_expr();\n",
+  "        expect(']', \"expected ']' in offsetof\");\n",
+  "        if (st->kind == TY_ARRAY) { off += idx * (s2_i64)ty_size(st->base); st = st->base; }\n",
+  "      }\n",
+  "      if (!consume('.')) break;\n",
+  "    }\n",
+  "    expect(')', \"expected ')' in offsetof\");\n",
+  "    return off;\n",
+  "  }\n",
+  "  if (tk() == TK_IDENT) {\n",
+  "    S2Tok *t = adv();\n",
+  "    if (find_enum_val(t->sval, &v)) return v;\n",
+  "    s2_die2(\"non-constant identifier in constant expression: \", t->sval);\n",
+  "  }\n",
+  "  s2_die(\"expected constant expression\");\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 ce_unary(void) {\n",
+  "  handle_pragmas();\n",
+  "  if (consume('+')) return ce_unary();\n",
+  "  if (consume('-')) return -ce_unary();\n",
+  "  if (consume('~')) return ~ce_unary();\n",
+  "  if (consume('!')) return !ce_unary();\n",
+  "  if (tk() == '(') {\n",
+  "    long save = G_POS;\n",
+  "    adv();\n",
+  "    if (is_type_start()) {\n",
+  "      S2Type *t = parse_type_name();\n",
+  "      if (consume(')')) {\n",
+  "        s2_i64 v = ce_unary();\n",
+  "        if (t->kind == TY_CHAR) return (signed char)v;\n",
+  "        if (t->kind == TY_UCHAR) return (unsigned char)v;\n",
+  "        if (t->kind == TY_SHORT) return (short)v;\n",
+  "        if (t->kind == TY_USHORT) return (unsigned short)v;\n",
+  "        if (t->kind == TY_INT) return (int)v;\n",
+  "        if (t->kind == TY_UINT) return (s2_i64)(unsigned int)v;\n",
+  "        return v;\n",
+  "      }\n",
+  "    }\n",
+  "    G_POS = save;\n",
+  "  }\n",
+  "  return ce_primary();\n",
+  "}\n",
+  "\n",
+  "static s2_i64 ce_mul(void) {\n",
+  "  s2_i64 l = ce_unary();\n",
+  "  for (;;) {\n",
+  "    if (consume('*')) l = l * ce_unary();\n",
+  "    else if (consume('/')) { s2_i64 r = ce_unary(); if (!r) s2_die(\"const div by zero\"); l = l / r; }\n",
+  "    else if (consume('%')) { s2_i64 r = ce_unary(); if (!r) s2_die(\"const mod by zero\"); l = l % r; }\n",
+  "    else break;\n",
+  "  }\n",
+  "  return l;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 ce_add(void) {\n",
+  "  s2_i64 l = ce_mul();\n",
+  "  for (;;) {\n",
+  "    if (consume('+')) l = l + ce_mul();\n",
+  "    else if (consume('-')) l = l - ce_mul();\n",
+  "    else break;\n",
+  "  }\n",
+  "  return l;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 ce_shift(void) {\n",
+  "  s2_i64 l = ce_add();\n",
+  "  for (;;) {\n",
+  "    if (consume(TK_SHL)) l = (s2_i64)((s2_u64)l << (int)ce_add());\n",
+  "    else if (consume(TK_SHR)) l = l >> (int)ce_add();\n",
+  "    else break;\n",
+  "  }\n",
+  "  return l;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 ce_rel(void) {\n",
+  "  s2_i64 l = ce_shift();\n",
+  "  for (;;) {\n",
+  "    if (consume('<')) l = (l < ce_shift());\n",
+  "    else if (consume('>')) l = (l > ce_shift());\n",
+  "    else if (consume(TK_LE)) l = (l <= ce_shift());\n",
+  "    else if (consume(TK_GE)) l = (l >= ce_shift());\n",
+  "    else break;\n",
+  "  }\n",
+  "  return l;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 ce_eq(void) {\n",
+  "  s2_i64 l = ce_rel();\n",
+  "  for (;;) {\n",
+  "    if (consume(TK_EQ)) l = (l == ce_rel());\n",
+  "    else if (consume(TK_NE)) l = (l != ce_rel());\n",
+  "    else break;\n",
+  "  }\n",
+  "  return l;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 ce_band(void) { s2_i64 l = ce_eq(); while (consume('&')) l = l & ce_eq(); return l; }\n",
+  "static s2_i64 ce_bxor(void) { s2_i64 l = ce_band(); while (consume('^')) l = l ^ ce_band(); return l; }\n",
+  "static s2_i64 ce_bor(void)  { s2_i64 l = ce_bxor(); while (consume('|')) l = l | ce_bxor(); return l; }\n",
+  "static s2_i64 ce_land(void) { s2_i64 l = ce_bor(); while (consume(TK_AND)) { s2_i64 r = ce_bor(); l = (l && r); } return l; }\n",
+  "static s2_i64 ce_lor(void)  { s2_i64 l = ce_land(); while (consume(TK_OR)) { s2_i64 r = ce_land(); l = (l || r); } return l; }\n",
+  "\n",
+  "static s2_i64 ce_cond(void) {\n",
+  "  s2_i64 c = ce_lor();\n",
+  "  if (consume('?')) {\n",
+  "    s2_i64 t = ce_cond();\n",
+  "    expect(':', \"expected ':' in constant ternary\");\n",
+  "    { s2_i64 f = ce_cond(); return c ? t : f; }\n",
+  "  }\n",
+  "  return c;\n",
+  "}\n",
+  "\n",
+  "static s2_i64 parse_const_expr(void) { return ce_cond(); }\n",
+  "\n",
+  "/* ---- Struct, Union, Enum & Declarator Parsing ---------------------------- */\n",
+  "\n",
+  "static S2Type *parse_struct_or_union(int is_union) {\n",
+  "  char *tag = NULL;\n",
+  "  S2Type *st = NULL;\n",
+  "  if (tk() == TK_IDENT) {\n",
+  "    tag = adv()->sval;\n",
+  "  }\n",
+  "  skip_attrs();\n",
+  "  if (tk() != '{') {\n",
+  "    if (!tag) s2_die(\"expected struct/union tag or body\");\n",
+  "    st = find_tag(tag);\n",
+  "    if (!st) {\n",
+  "      st = ty_new(is_union ? TY_UNION : TY_STRUCT);\n",
+  "      st->tag = tag;\n",
+  "      add_tag(tag, st);\n",
+  "    }\n",
+  "    return st;\n",
+  "  }\n",
+  "  /* Definition with body */\n",
+  "  if (tag) {\n",
+  "    st = find_tag_cur(tag);\n",
+  "    if (!st) {\n",
+  "      st = ty_new(is_union ? TY_UNION : TY_STRUCT);\n",
+  "      st->tag = tag;\n",
+  "      add_tag(tag, st);\n",
+  "    }\n",
+  "  } else {\n",
+  "    st = ty_new(is_union ? TY_UNION : TY_STRUCT);\n",
+  "  }\n",
+  "  adv(); /* consume '{' */\n",
+  "  {\n",
+  "    S2Field *head = NULL, *tail = NULL;\n",
+  "    long cur_off = 0;\n",
+  "    long max_align = 1;\n",
+  "    long max_size = 0;\n",
+  "    int cur_bf_bit = 0;\n",
+  "    long cur_bf_off = 0;\n",
+  "    long cur_bf_unit = 0;\n",
+  "\n",
+  "    while (tk() != '}' && tk() != TK_EOF) {\n",
+  "      int dummy1 = 0, dummy2 = 0, dummy3 = 0;\n",
+  "      S2Type *btype;\n",
+  "      handle_pragmas();\n",
+  "      if (consume(';')) continue;\n",
+  "      btype = parse_decl_specs(&dummy1, &dummy2, &dummy3);\n",
+  "      /* Anonymous struct/union member: `union { int i; double d; };` */\n",
+  "      if (tk() == ';') {\n",
+  "        S2Field *f = (S2Field *)s2_alloc((long)sizeof(S2Field));\n",
+  "        long fsz = ty_size(btype);\n",
+  "        long fal = ty_align(btype);\n",
+  "        if (G_PACK_ALIGN > 0 && fal > G_PACK_ALIGN) fal = G_PACK_ALIGN;\n",
+  "        adv();\n",
+  "        cur_bf_unit = 0;\n",
+  "        if (!is_union) {\n",
+  "          long rem = cur_off % fal;\n",
+  "          if (rem != 0) cur_off += (fal - rem);\n",
+  "          f->off = cur_off;\n",
+  "          cur_off += fsz;\n",
+  "        } else {\n",
+  "          f->off = 0;\n",
+  "          if (fsz > max_size) max_size = fsz;\n",
+  "        }\n",
+  "        if (fal > max_align) max_align = fal;\n",
+  "        f->name = NULL;\n",
+  "        f->type = btype;\n",
+  "        f->bit_off = -1;\n",
+  "        f->bit_w = 0;\n",
+  "        if (!head) head = tail = f; else { tail->next = f; tail = f; }\n",
+  "        continue;\n",
+  "      }\n",
+  "      for (;;) {\n",
+  "        char *fname = NULL;\n",
+  "        S2Type *ftype = btype;\n",
+  "        int bw = -1;\n",
+  "        S2Field *f;\n",
+  "        long fsz, fal;\n",
+  "        if (tk() != ':') {\n",
+  "          ftype = parse_declarator(btype, &fname);\n",
+  "        }\n",
+  "        if (consume(':')) {\n",
+  "          bw = (int)parse_const_expr();\n",
+  "          if (bw < 0 || bw > 64) s2_die(\"invalid bitfield width\");\n",
+  "        }\n",
+  "        skip_attrs();\n",
+  "        fsz = ty_size(ftype);\n",
+  "        fal = ty_align(ftype);\n",
+  "        if (G_PACK_ALIGN > 0 && fal > G_PACK_ALIGN) fal = G_PACK_ALIGN;\n",
+  "        f = (S2Field *)s2_alloc((long)sizeof(S2Field));\n",
+  "        f->name = fname;\n",
+  "        f->type = ftype;\n",
+  "        f->bit_off = -1;\n",
+  "        f->bit_w = 0;\n",
+  "\n",
+  "        if (bw >= 0) {\n",
+  "          long unit_sz = fsz > 0 ? fsz : 4;\n",
+  "          int unit_bits = (int)(unit_sz * 8);\n",
+  "          if (bw == 0) {\n",
+  "            cur_bf_unit = 0;\n",
+  "          } else if (!is_union) {\n",
+  "            if (cur_bf_unit != unit_sz || cur_bf_bit + bw > unit_bits) {\n",
+  "              long rem = cur_off % fal;\n",
+  "              if (rem != 0) cur_off += (fal - rem);\n",
+  "              cur_bf_off = cur_off;\n",
+  "              cur_off += unit_sz;\n",
+  "              cur_bf_unit = unit_sz;\n",
+  "              cur_bf_bit = 0;\n",
+  "            }\n",
+  "            f->off = cur_bf_off;\n",
+  "            f->bit_off = cur_bf_bit;\n",
+  "            f->bit_w = bw;\n",
+  "            cur_bf_bit += bw;\n",
+  "            if (fal > max_align) max_align = fal;\n",
+  "          } else {\n",
+  "            f->off = 0;\n",
+  "            f->bit_off = 0;\n",
+  "            f->bit_w = bw;\n",
+  "            if (unit_sz > max_size) max_size = unit_sz;\n",
+  "            if (fal > max_align) max_align = fal;\n",
+  "          }\n",
+  "        } else {\n",
+  "          cur_bf_unit = 0;\n",
+  "          if (!is_union) {\n",
+  "            long rem = cur_off % fal;\n",
+  "            if (rem != 0) cur_off += (fal - rem);\n",
+  "            f->off = cur_off;\n",
+  "            cur_off += fsz;\n",
+  "          } else {\n",
+  "            f->off = 0;\n",
+  "            if (fsz > max_size) max_size = fsz;\n",
+  "          }\n",
+  "          if (fal > max_align) max_align = fal;\n",
+  "        }\n",
+  "        if (bw != 0) {\n",
+  "          if (!head) head = tail = f; else { tail->next = f; tail = f; }\n",
+  "        }\n",
+  "        if (!consume(',')) break;\n",
+  "      }\n",
+  "      expect(';', \"expected ';' after struct/union member\");\n",
+  "    }\n",
+  "    expect('}', \"expected '}' closing struct/union\");\n",
+  "    if (is_union) cur_off = max_size;\n",
+  "    if (max_align > 1) {\n",
+  "      long rem = cur_off % max_align;\n",
+  "      if (rem != 0) cur_off += (max_align - rem);\n",
+  "    }\n",
+  "    st->fields = head;\n",
+  "    st->size = cur_off;\n",
+  "    st->align = max_align;\n",
+  "    st->is_complete = 1;\n",
+  "  }\n",
+  "  skip_attrs();\n",
+  "  return st;\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_enum(void) {\n",
+  "  if (tk() == TK_IDENT) adv();\n",
+  "  if (consume('{')) {\n",
+  "    s2_i64 val = 0;\n",
+  "    while (tk() != '}' && tk() != TK_EOF) {\n",
+  "      S2Tok *nt;\n",
+  "      if (tk() != TK_IDENT) s2_die(\"expected enumerator identifier\");\n",
+  "      nt = adv();\n",
+  "      if (consume('=')) val = parse_const_expr();\n",
+  "      add_enum_val(nt->sval, val);\n",
+  "      val++;\n",
+  "      if (!consume(',')) break;\n",
+  "    }\n",
+  "    expect('}', \"expected '}' closing enum\");\n",
+  "  }\n",
+  "  return T_INT;\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_decl_specs(int *is_typedef, int *is_static, int *is_extern) {\n",
+  "  int saw_void = 0, saw_char = 0, saw_short = 0, saw_int = 0, saw_long = 0;\n",
+  "  int saw_signed = 0, saw_unsigned = 0, saw_float = 0, saw_double = 0, saw_bool = 0;\n",
+  "  S2Type *user_t = NULL;\n",
+  "  int saw_any = 0;\n",
+  "\n",
+  "  *is_typedef = 0; *is_static = 0; *is_extern = 0;\n",
+  "  handle_pragmas();\n",
+  "  for (;;) {\n",
+  "    int k = tk();\n",
+  "    if (k == KW_TYPEDEF) { *is_typedef = 1; adv(); saw_any = 1; continue; }\n",
+  "    if (k == KW_STATIC)  { *is_static = 1; adv(); saw_any = 1; continue; }\n",
+  "    if (k == KW_EXTERN)  { *is_extern = 1; adv(); saw_any = 1; continue; }\n",
+  "    if (k == KW_AUTO || k == KW_REGISTER || k == KW_CONST || k == KW_VOLATILE ||\n",
+  "        k == KW_RESTRICT || k == KW_INLINE) { adv(); saw_any = 1; continue; }\n",
+  "    if (k == KW_ATTR || k == KW_EXTENSION) { skip_attrs(); saw_any = 1; continue; }\n",
+  "    if (k == KW_VOID)     { saw_void = 1; adv(); saw_any = 1; continue; }\n",
+  "    if (k == KW_BOOL)     { saw_bool = 1; adv(); saw_any = 1; continue; }\n",
+  "    if (k == KW_CHAR)     { saw_char = 1; adv(); saw_any = 1; continue; }\n",
+  "    if (k == KW_SHORT)    { saw_short = 1; adv(); saw_any = 1; continue; }\n",
+  "    if (k == KW_INT)      { saw_int = 1; adv(); saw_any = 1; continue; }\n",
+  "    if (k == KW_LONG)     { saw_long++; adv(); saw_any = 1; continue; }\n",
+  "    if (k == KW_SIGNED)   { saw_signed = 1; adv(); saw_any = 1; continue; }\n",
+  "    if (k == KW_UNSIGNED) { saw_unsigned = 1; adv(); saw_any = 1; continue; }\n",
+  "    if (k == KW_FLOAT)    { saw_float = 1; adv(); saw_any = 1; continue; }\n",
+  "    if (k == KW_DOUBLE)   { saw_double = 1; adv(); saw_any = 1; continue; }\n",
+  "    if (k == KW_STRUCT && !user_t) { adv(); user_t = parse_struct_or_union(0); saw_any = 1; continue; }\n",
+  "    if (k == KW_UNION  && !user_t) { adv(); user_t = parse_struct_or_union(1); saw_any = 1; continue; }\n",
+  "    if (k == KW_ENUM   && !user_t) { adv(); user_t = parse_enum(); saw_any = 1; continue; }\n",
+  "    if (k == TK_IDENT && !user_t && !saw_void && !saw_char && !saw_short &&\n",
+  "        !saw_int && !saw_long && !saw_signed && !saw_unsigned && !saw_float &&\n",
+  "        !saw_double && !saw_bool) {\n",
+  "      S2Type *td = find_typedef(pk()->sval);\n",
+  "      if (td) { adv(); user_t = td; saw_any = 1; continue; }\n",
+  "    }\n",
+  "    break;\n",
+  "  }\n",
+  "  if (!saw_any) { sync_err_loc(); s2_die(\"expected type specifier\"); }\n",
+  "  if (user_t) return user_t;\n",
+  "  if (saw_void) return T_VOID;\n",
+  "  if (saw_bool) return T_BOOL;\n",
+  "  if (saw_float) return T_FLOAT;\n",
+  "  if (saw_double) return T_DOUBLE;\n",
+  "  if (saw_char) return saw_unsigned ? T_UCHAR : T_CHAR;\n",
+  "  if (saw_short) return saw_unsigned ? T_USHORT : T_SHORT;\n",
+  "  if (saw_long >= 2) return saw_unsigned ? T_ULONG : T_LONG;\n",
+  "  if (saw_long == 1) {\n",
+  "    /* LLP64 on Windows x64: long is 32-bit! LP64 on Linux/macOS: long is 64-bit! */\n",
+  "    if (G_TARGET == TGT_WIN_X64) return saw_unsigned ? T_UINT : T_INT;\n",
+  "    return saw_unsigned ? T_ULONG : T_LONG;\n",
+  "  }\n",
+  "  if (saw_unsigned) return T_UINT;\n",
+  "  return T_INT;\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_type_suffix(S2Type *base) {\n",
+  "  if (consume('[')) {\n",
+  "    long len = -1;\n",
+  "    while (tk() == KW_CONST || tk() == KW_VOLATILE || tk() == KW_RESTRICT || tk() == KW_STATIC) adv();\n",
+  "    if (tk() != ']') len = (long)parse_const_expr();\n",
+  "    expect(']', \"expected ']' in array declarator\");\n",
+  "    base = parse_type_suffix(base);\n",
+  "    return ty_array(base, len);\n",
+  "  }\n",
+  "  if (consume('(')) {\n",
+  "    S2Type *ft = ty_func(base);\n",
+  "    S2Param *head = NULL, *tail = NULL;\n",
+  "    int np = 0;\n",
+  "    if (consume(')')) {\n",
+  "      ft->is_oldstyle = 1;\n",
+  "      ft->nparams = -1;\n",
+  "      return ft;\n",
+  "    }\n",
+  "    if (tk() == KW_VOID && pk_at(1)->kind == ')') {\n",
+  "      adv(); adv();\n",
+  "      ft->nparams = 0;\n",
+  "      return ft;\n",
+  "    }\n",
+  "    for (;;) {\n",
+  "      int d1, d2, d3;\n",
+  "      S2Type *pt;\n",
+  "      char *pn = NULL;\n",
+  "      S2Param *pr;\n",
+  "      if (consume(TK_ELLIPSIS)) {\n",
+  "        ft->is_vararg = 1;\n",
+  "        break;\n",
+  "      }\n",
+  "      pt = parse_decl_specs(&d1, &d2, &d3);\n",
+  "      pt = parse_declarator(pt, &pn);\n",
+  "      if (pt->kind == TY_ARRAY) pt = ty_ptr(pt->base);\n",
+  "      if (pt->kind == TY_FUNC) pt = ty_ptr(pt);\n",
+  "      pr = (S2Param *)s2_alloc((long)sizeof(S2Param));\n",
+  "      pr->name = pn;\n",
+  "      pr->type = pt;\n",
+  "      if (!head) head = tail = pr; else { tail->next = pr; tail = pr; }\n",
+  "      np++;\n",
+  "      if (!consume(',')) break;\n",
+  "    }\n",
+  "    expect(')', \"expected ')' in parameter list\");\n",
+  "    ft->params = head;\n",
+  "    ft->nparams = np;\n",
+  "    return ft;\n",
+  "  }\n",
+  "  return base;\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_declarator(S2Type *base, char **out_name) {\n",
+  "  /* Pointers */\n",
+  "  for (;;) {\n",
+  "    skip_attrs();\n",
+  "    if (consume('*')) {\n",
+  "      base = ty_ptr(base);\n",
+  "      while (tk() == KW_CONST || tk() == KW_VOLATILE || tk() == KW_RESTRICT || tk() == KW_ATTR) {\n",
+  "        if (tk() == KW_ATTR) skip_attrs(); else adv();\n",
+  "      }\n",
+  "    } else break;\n",
+  "  }\n",
+  "  skip_attrs();\n",
+  "  /* Grouped declarator: `(*fn)(...)` or `(*arr)[10]` */\n",
+  "  if (tk() == '(') {\n",
+  "    /* Distinguish grouped declarator from parameter list of abstract declarator! */\n",
+  "    long save = G_POS;\n",
+  "    adv();\n",
+  "    if (tk() == '*' || tk() == '(' || (tk() == TK_IDENT && !find_typedef(pk()->sval))) {\n",
+  "      S2Type placeholder;\n",
+  "      S2Type *inner;\n",
+  "      S2Type *outer;\n",
+  "      S2Type *p;\n",
+  "      memset(&placeholder, 0, sizeof(placeholder));\n",
+  "      inner = parse_declarator(&placeholder, out_name);\n",
+  "      expect(')', \"expected ')' in grouped declarator\");\n",
+  "      outer = parse_type_suffix(base);\n",
+  "      if (inner == &placeholder) return outer;\n",
+  "      p = inner;\n",
+  "      while (p && p->base != &placeholder) p = p->base;\n",
+  "      if (p) {\n",
+  "        p->base = outer;\n",
+  "        if (p->kind == TY_ARRAY) {\n",
+  "          p->align = ty_align(outer);\n",
+  "          p->size = (p->arr_len >= 0) ? p->arr_len * ty_size(outer) : 0;\n",
+  "        }\n",
+  "      }\n",
+  "      skip_attrs();\n",
+  "      return inner;\n",
+  "    }\n",
+  "    G_POS = save;\n",
+  "  }\n",
+  "  if (tk() == TK_IDENT) {\n",
+  "    if (out_name) *out_name = adv()->sval;\n",
+  "    else adv();\n",
+  "  }\n",
+  "  base = parse_type_suffix(base);\n",
+  "  skip_attrs();\n",
+  "  return base;\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_type_name(void) {\n",
+  "  int d1, d2, d3;\n",
+  "  S2Type *b = parse_decl_specs(&d1, &d2, &d3);\n",
+  "  return parse_declarator(b, NULL);\n",
+  "}\n",
+  "\n",
+  "/* ---- Expression Parser -> Stack-Machine IR ------------------------------- */\n",
+  "\n",
+  "static void emit_rval_load(S2Type *t, S2Field *bf) {\n",
+  "  if (bf && bf->bit_w > 0) {\n",
+  "    ir_emit(IR_LOAD, t->kind, 0, 0);\n",
+  "    ir_emit(IR_BF_LOAD, bf->bit_off, bf->bit_w, ty_is_unsigned(t) ? 0 : 1);\n",
+  "    return;\n",
+  "  }\n",
+  "  if (t->kind == TY_ARRAY || t->kind == TY_FUNC || ty_is_agg(t)) return;\n",
+  "  ir_emit(IR_LOAD, t->kind, 0, 0);\n",
+  "}\n",
+  "\n",
+  "static void emit_cast_if(S2Type *from, S2Type *to) {\n",
+  "  from = ty_decay(from);\n",
+  "  to = ty_decay(to);\n",
+  "  if (!from || !to || to->kind == TY_VOID) return;\n",
+  "  if (from->kind == to->kind) return;\n",
+  "  ir_emit(IR_CAST, from->kind, to->kind, 0);\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {\n",
+  "  *is_lval = 0;\n",
+  "  *out_bf = NULL;\n",
+  "  handle_pragmas();\n",
+  "  sync_err_loc();\n",
+  "\n",
+  "  if (tk() == TK_INT)    { ir_emit(IR_IMM, (s2_i64)adv()->ival, 0, 0); return T_INT; }\n",
+  "  if (tk() == TK_UINT)   { ir_emit(IR_IMM, (s2_i64)adv()->ival, 0, 0); return T_UINT; }\n",
+  "  if (tk() == TK_LONG)   { ir_emit(IR_IMM, (s2_i64)adv()->ival, 0, 0); return T_LONG; }\n",
+  "  if (tk() == TK_ULONG)  { ir_emit(IR_IMM, (s2_i64)adv()->ival, 0, 0); return T_ULONG; }\n",
+  "  if (tk() == TK_FLOAT)  { ir_emit(IR_IMM, (s2_i64)adv()->fbits, 0, 0); return T_FLOAT; }\n",
+  "  if (tk() == TK_DOUBLE) { ir_emit(IR_IMM, (s2_i64)adv()->fbits, 0, 0); return T_DOUBLE; }\n",
+  "  if (tk() == TK_STR) {\n",
+  "    S2Tok *t = adv();\n",
+  "    long off = intern_str(t->sval, t->slen);\n",
+  "    ir_emit(IR_LEA_RO, off, 0, 0);\n",
+  "    return ty_array(T_CHAR, t->slen + 1);\n",
+  "  }\n",
+  "  if (tk() == KW_VA_START) {\n",
+  "    S2Type *at;\n",
+  "    int lv = 0;\n",
+  "    S2Field *bf = NULL;\n",
+  "    adv();\n",
+  "    expect('(', \"expected '(' after __builtin_va_start\");\n",
+  "    at = parse_assign();\n",
+  "    /* Note: va_list on SysV is array[1] -> already decayed to ptr to struct!\n",
+  "       On Win64/macOS va_list is char * (scalar lvalue), so we need &ap!\n",
+  "       Actually let's re-parse cleanly using parse_expr_lval! */\n",
+  "    (void)at; (void)lv; (void)bf;\n",
+  "    /* Wait: handled cleanly below before this branch — let's parse ap as lvalue! */\n",
+  "    s2_die(\"internal va_start error\");\n",
+  "  }\n",
+  "  if (tk() == KW_VA_END) {\n",
+  "    adv();\n",
+  "    expect('(', \"expected '(' after __builtin_va_end\");\n",
+  "    parse_assign();\n",
+  "    expect(')', \"expected ')' after __builtin_va_end\");\n",
+  "    return T_VOID;\n",
+  "  }\n",
+  "  if (tk() == KW_BSWAP32) {\n",
+  "    S2Type *t;\n",
+  "    adv();\n",
+  "    expect('(', \"expected '(' after __builtin_bswap32\");\n",
+  "    t = parse_assign();\n",
+  "    expect(')', \"expected ')' after __builtin_bswap32\");\n",
+  "    emit_cast_if(t, T_UINT);\n",
+  "    ir_emit(IR_UNOP, UOP_BSWAP32, TY_UINT, 0);\n",
+  "    return T_UINT;\n",
+  "  }\n",
+  "  if (tk() == KW_BSWAP64) {\n",
+  "    S2Type *t;\n",
+  "    adv();\n",
+  "    expect('(', \"expected '(' after __builtin_bswap64\");\n",
+  "    t = parse_assign();\n",
+  "    expect(')', \"expected ')' after __builtin_bswap64\");\n",
+  "    emit_cast_if(t, T_ULONG);\n",
+  "    ir_emit(IR_UNOP, UOP_BSWAP64, TY_ULONG, 0);\n",
+  "    return T_ULONG;\n",
+  "  }\n",
+  "  if (tk() == KW_OFFSETOF) {\n",
+  "    s2_i64 off = parse_const_expr();\n",
+  "    ir_emit(IR_IMM, off, 0, 0);\n",
+  "    return T_ULONG;\n",
+  "  }\n",
+  "  if (consume('(')) {\n",
+  "    long sp = G_POS;\n",
+  "    long so = CUR_FN ? CUR_FN->nops : 0;\n",
+  "    long sr = G_RODATA.len;\n",
+  "    long sf = CUR_FRAME;\n",
+  "    int lv2 = 0;\n",
+  "    S2Field *bf2 = NULL;\n",
+  "    S2Type *t = parse_unary(&lv2, &bf2);\n",
+  "    if (consume(')')) {\n",
+  "      *is_lval = lv2;\n",
+  "      *out_bf = bf2;\n",
+  "      return t;\n",
+  "    }\n",
+  "    G_POS = sp;\n",
+  "    if (CUR_FN) CUR_FN->nops = so;\n",
+  "    G_RODATA.len = sr;\n",
+  "    CUR_FRAME = sf;\n",
+  "    t = parse_expr();\n",
+  "    expect(')', \"expected ')' in parenthesized expression\");\n",
+  "    return t;\n",
+  "  }\n",
+  "  if (tk() == TK_IDENT) {\n",
+  "    S2Tok *t = adv();\n",
+  "    s2_i64 ev = 0;\n",
+  "    S2Local *loc = find_local(t->sval);\n",
+  "    if (loc) {\n",
+  "      if (loc->is_static) {\n",
+  "        ir_emit(IR_LEA_GLOBAL, loc->static_gid, 0, 0);\n",
+  "      } else {\n",
+  "        ir_emit(IR_LEA_LOCAL, loc->off, 0, 0);\n",
+  "      }\n",
+  "      *is_lval = 1;\n",
+  "      return loc->type;\n",
+  "    }\n",
+  "    if (find_enum_val(t->sval, &ev)) {\n",
+  "      ir_emit(IR_IMM, ev, 0, 0);\n",
+  "      return T_INT;\n",
+  "    }\n",
+  "    {\n",
+  "      long gid = find_global(t->sval);\n",
+  "      if (gid >= 0) {\n",
+  "        S2Global *g = &G_GLOBS[gid];\n",
+  "        if (g->is_func) {\n",
+  "          ir_emit(IR_LEA_FUNC, gid, 0, 0);\n",
+  "          *is_lval = 0;\n",
+  "          return g->type;\n",
+  "        }\n",
+  "        ir_emit(IR_LEA_GLOBAL, gid, 0, 0);\n",
+  "        *is_lval = 1;\n",
+  "        return g->type;\n",
+  "      }\n",
+  "      /* C89 implicit function declaration if followed by '(' */\n",
+  "      if (tk() == '(') {\n",
+  "        gid = add_global(t->sval, ty_func(T_INT), 0, 1);\n",
+  "        ir_emit(IR_LEA_FUNC, gid, 0, 0);\n",
+  "        *is_lval = 0;\n",
+  "        return G_GLOBS[gid].type;\n",
+  "      }\n",
+  "      s2_die2(\"undeclared identifier: \", t->sval);\n",
+  "    }\n",
+  "  }\n",
+  "  s2_die(\"unexpected token in expression\");\n",
+  "  return T_INT;\n",
+  "}\n",
+  "\n",
+  "static void emit_va_ap_addr(S2Type *ap_ty, int lv) {\n",
+  "  /* On SysV AMD64 / Linux ARM64, va_list is struct[1]; as a function param it decays to struct*.\n",
+  "     Load that pointer so IR_VA_* receives the struct address, not &param.\n",
+  "     On Win64 / macOS ARM64, va_list is char*, so leave &ap (char**) in V0! */\n",
+  "  if (lv && ap_ty && ap_ty->kind == TY_PTR && ap_ty->base && ap_ty->base->kind == TY_STRUCT) {\n",
+  "    ir_emit(IR_LOAD, TY_PTR, 0, 0);\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_va_builtin(int kind) {\n",
+  "  if (kind == KW_VA_START) {\n",
+  "    int lv = 0;\n",
+  "    S2Field *bf = NULL;\n",
+  "    S2Type *ap_ty;\n",
+  "    adv();\n",
+  "    expect('(', \"expected '(' after __builtin_va_start\");\n",
+  "    ap_ty = parse_expr_lval(&lv, &bf);\n",
+  "    emit_va_ap_addr(ap_ty, lv);\n",
+  "    expect(',', \"expected ',' in __builtin_va_start\");\n",
+  "    /* Skip last named parameter identifier */\n",
+  "    if (tk() == TK_IDENT) adv();\n",
+  "    expect(')', \"expected ')' after __builtin_va_start\");\n",
+  "    ir_emit(IR_VA_START, CUR_FN->n_gp_named, CUR_FN->n_fp_named, 0);\n",
+  "    return T_VOID;\n",
+  "  }\n",
+  "  if (kind == KW_VA_COPY) {\n",
+  "    int lv = 0;\n",
+  "    S2Field *bf = NULL;\n",
+  "    S2Type *dst_ty, *src_ty;\n",
+  "    adv();\n",
+  "    expect('(', \"expected '(' after __builtin_va_copy\");\n",
+  "    dst_ty = parse_expr_lval(&lv, &bf);\n",
+  "    emit_va_ap_addr(dst_ty, lv);\n",
+  "    ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "    expect(',', \"expected ',' in __builtin_va_copy\");\n",
+  "    lv = 0; bf = NULL;\n",
+  "    src_ty = parse_expr_lval(&lv, &bf);\n",
+  "    emit_va_ap_addr(src_ty, lv);\n",
+  "    expect(')', \"expected ')' after __builtin_va_copy\");\n",
+  "    ir_emit(IR_VA_COPY, 0, 0, 0);\n",
+  "    return T_VOID;\n",
+  "  }\n",
+  "  if (kind == KW_VA_ARG) {\n",
+  "    int lv = 0;\n",
+  "    S2Field *bf = NULL;\n",
+  "    S2Type *ap_ty, *rt;\n",
+  "    adv();\n",
+  "    expect('(', \"expected '(' after __builtin_va_arg\");\n",
+  "    ap_ty = parse_expr_lval(&lv, &bf);\n",
+  "    emit_va_ap_addr(ap_ty, lv);\n",
+  "    expect(',', \"expected ',' in __builtin_va_arg\");\n",
+  "    rt = parse_type_name();\n",
+  "    expect(')', \"expected ')' after __builtin_va_arg\");\n",
+  "    ir_emit(IR_VA_ARG, rt->kind, 0, 0);\n",
+  "    return rt;\n",
+  "  }\n",
+  "  return T_VOID;\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {\n",
+  "  S2Type *t;\n",
+  "  long direct_gid = -1;\n",
+  "\n",
+  "  if (tk() == KW_VA_START || tk() == KW_VA_COPY || tk() == KW_VA_ARG) {\n",
+  "    *is_lval = 0; *out_bf = NULL;\n",
+  "    return parse_va_builtin(tk());\n",
+  "  }\n",
+  "\n",
+  "  /* Detect direct function call `ident(...)` for direct IR_CALL! */\n",
+  "  if (tk() == TK_IDENT && pk_at(1)->kind == '(') {\n",
+  "    S2Local *loc = find_local(pk()->sval);\n",
+  "    if (!loc) {\n",
+  "      long gid = find_global(pk()->sval);\n",
+  "      if (gid < 0) gid = add_global(pk()->sval, ty_func(T_INT), 0, 1);\n",
+  "      if (G_GLOBS[gid].is_func) {\n",
+  "        direct_gid = gid;\n",
+  "        t = G_GLOBS[gid].type;\n",
+  "        adv();\n",
+  "        *is_lval = 0;\n",
+  "        *out_bf = NULL;\n",
+  "      } else {\n",
+  "        t = parse_primary(is_lval, out_bf);\n",
+  "      }\n",
+  "    } else {\n",
+  "      t = parse_primary(is_lval, out_bf);\n",
+  "    }\n",
+  "  } else {\n",
+  "    t = parse_primary(is_lval, out_bf);\n",
+  "  }\n",
+  "\n",
+  "  for (;;) {\n",
+  "    if (consume('(')) {\n",
+  "      S2Type *ft = t;\n",
+  "      S2Param *pr;\n",
+  "      unsigned char akinds[64];\n",
+  "      int nargs = 0;\n",
+  "      int nfixed;\n",
+  "      int is_va;\n",
+  "      long sid;\n",
+  "      if (direct_gid < 0) {\n",
+  "        if (*is_lval) { emit_rval_load(t, *out_bf); *is_lval = 0; *out_bf = NULL; }\n",
+  "        ir_emit(IR_PUSH, 0, 0, 0); /* push function pointer BEFORE args */\n",
+  "        if (ft->kind == TY_PTR && ft->base && ft->base->kind == TY_FUNC) ft = ft->base;\n",
+  "        if (ft->kind != TY_FUNC) s2_die(\"called object is not a function\");\n",
+  "      }\n",
+  "      nfixed = (ft->nparams >= 0) ? ft->nparams : -1;\n",
+  "      is_va = (ft->is_vararg || ft->nparams < 0);\n",
+  "      pr = ft->params;\n",
+  "      if (!consume(')')) {\n",
+  "        for (;;) {\n",
+  "          S2Type *at = parse_assign();\n",
+  "          at = ty_decay(at);\n",
+  "          if (pr) {\n",
+  "            emit_cast_if(at, pr->type);\n",
+  "            at = pr->type;\n",
+  "            pr = pr->next;\n",
+  "          } else if (is_va) {\n",
+  "            /* C99 default argument promotions: float -> double, sub-int -> int */\n",
+  "            if (at->kind == TY_FLOAT) { emit_cast_if(at, T_DOUBLE); at = T_DOUBLE; }\n",
+  "            else if (ty_is_int(at) && ty_size(at) < 4) { emit_cast_if(at, T_INT); at = T_INT; }\n",
+  "          }\n",
+  "          if (nargs >= 64) s2_die(\"too many function arguments (max 64)\");\n",
+  "          if (at->kind == TY_FLOAT) akinds[nargs] = ARG_FLT;\n",
+  "          else if (at->kind == TY_DOUBLE) akinds[nargs] = ARG_DBL;\n",
+  "          else akinds[nargs] = ARG_GP;\n",
+  "          ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "          nargs++;\n",
+  "          if (!consume(',')) break;\n",
+  "        }\n",
+  "        expect(')', \"expected ')' closing function call\");\n",
+  "      }\n",
+  "      sid = add_call_sig(nargs, nfixed, is_va, ft->base ? ft->base->kind : TY_VOID, akinds);\n",
+  "      if (direct_gid >= 0) {\n",
+  "        ir_emit(IR_CALL, direct_gid, sid, 0);\n",
+  "        direct_gid = -1;\n",
+  "      } else {\n",
+  "        ir_emit(IR_CALL_IND, sid, 0, 0);\n",
+  "      }\n",
+  "      t = ft->base ? ft->base : T_VOID;\n",
+  "      *is_lval = 0;\n",
+  "      *out_bf = NULL;\n",
+  "      continue;\n",
+  "    }\n",
+  "\n",
+  "    /* If we skipped emitting LEA_FUNC for direct_gid but didn't see '(', emit it now */\n",
+  "    if (direct_gid >= 0) {\n",
+  "      ir_emit(IR_LEA_FUNC, direct_gid, 0, 0);\n",
+  "      direct_gid = -1;\n",
+  "    }\n",
+  "\n",
+  "    if (consume('[')) {\n",
+  "      S2Type *it;\n",
+  "      S2Type *elem;\n",
+  "      long esz;\n",
+  "      if (*is_lval && t->kind != TY_ARRAY) emit_rval_load(t, *out_bf);\n",
+  "      ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "      it = parse_expr();\n",
+  "      expect(']', \"expected ']'\");\n",
+  "      if (t->kind == TY_PTR || t->kind == TY_ARRAY) {\n",
+  "        elem = t->base;\n",
+  "        emit_cast_if(it, T_LONG);\n",
+  "        esz = ty_size(elem);\n",
+  "        if (esz > 1) {\n",
+  "          ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "          ir_emit(IR_IMM, esz, 0, 0);\n",
+  "          ir_emit(IR_BINOP, '*', TY_LONG, 0);\n",
+  "        }\n",
+  "        ir_emit(IR_BINOP, '+', TY_ULONG, 0);\n",
+  "        t = elem;\n",
+  "      } else if (it->kind == TY_PTR || it->kind == TY_ARRAY) {\n",
+  "        /* 2[arr] rare form */\n",
+  "        elem = it->base;\n",
+  "        esz = ty_size(elem);\n",
+  "        /* Swap: stack has index (V1), V0 has base ptr */\n",
+  "        ir_emit(IR_POP_V1, 0, 0, 0);\n",
+  "        /* Wait: simpler to push ptr, move index... rare in C, handle cleanly */\n",
+  "        ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "        /* For completeness */\n",
+  "        if (esz != 1) s2_die(\"unsupported inverted non-byte subscript\");\n",
+  "        ir_emit(IR_BINOP, '+', TY_ULONG, 0);\n",
+  "        t = elem;\n",
+  "      } else {\n",
+  "        s2_die(\"subscripted value is neither array nor pointer\");\n",
+  "      }\n",
+  "      *is_lval = 1;\n",
+  "      *out_bf = NULL;\n",
+  "      continue;\n",
+  "    }\n",
+  "\n",
+  "    if (tk() == '.' || tk() == TK_ARROW) {\n",
+  "      int is_arr = (tk() == TK_ARROW);\n",
+  "      S2Tok *ft;\n",
+  "      long foff = 0;\n",
+  "      S2Field *f;\n",
+  "      adv();\n",
+  "      if (tk() != TK_IDENT) s2_die(\"expected member name\");\n",
+  "      ft = adv();\n",
+  "      if (is_arr) {\n",
+  "        if (*is_lval && t->kind != TY_ARRAY) emit_rval_load(t, *out_bf);\n",
+  "        if (t->kind != TY_PTR && t->kind != TY_ARRAY) s2_die(\"'->' requires pointer to struct/union\");\n",
+  "        t = t->base;\n",
+  "      }\n",
+  "      if (!ty_is_agg(t)) s2_die(\"member access on non-struct/union\");\n",
+  "      f = ty_find_field(t, ft->sval, &foff);\n",
+  "      if (!f) s2_die2(\"unknown struct/union member: \", ft->sval);\n",
+  "      if (foff != 0) {\n",
+  "        ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "        ir_emit(IR_IMM, foff, 0, 0);\n",
+  "        ir_emit(IR_BINOP, '+', TY_ULONG, 0);\n",
+  "      }\n",
+  "      t = f->type;\n",
+  "      *is_lval = 1;\n",
+  "      *out_bf = (f->bit_w > 0) ? f : NULL;\n",
+  "      continue;\n",
+  "    }\n",
+  "\n",
+  "    if (tk() == TK_INC || tk() == TK_DEC) {\n",
+  "      int op = (tk() == TK_INC) ? '+' : '-';\n",
+  "      long step = (t->kind == TY_PTR) ? ty_size(t->base) : 1;\n",
+  "      adv();\n",
+  "      if (!*is_lval) s2_die(\"postfix ++/-- requires lvalue\");\n",
+  "      ir_emit(IR_PUSH, 0, 0, 0);               /* push addr */\n",
+  "      emit_rval_load(t, *out_bf);              /* V0 = old */\n",
+  "      ir_emit(IR_PUSH, 0, 0, 0);               /* push old */\n",
+  "      if (ty_is_flt(t)) {\n",
+  "        s2_u64 one = (t->kind == TY_FLOAT) ? (s2_u64)0x3F800000UL : S2_U64_C(0x3FF00000UL, 0UL);\n",
+  "        ir_emit(IR_IMM, (s2_i64)one, 0, 0);\n",
+  "      } else {\n",
+  "        ir_emit(IR_IMM, step, 0, 0);\n",
+  "      }\n",
+  "      ir_emit(IR_BINOP, op, t->kind, 0);       /* V0 = new */\n",
+  "      if (*out_bf && (*out_bf)->bit_w > 0) {\n",
+  "        ir_emit(IR_BF_STORE, (*out_bf)->bit_off, (*out_bf)->bit_w, t->kind);\n",
+  "      } else {\n",
+  "        ir_emit(IR_STORE, t->kind, 0, 0);      /* *addr = new; V0 = new */\n",
+  "      }\n",
+  "      /* Restore old = new -/+ step */\n",
+  "      ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "      if (ty_is_flt(t)) {\n",
+  "        s2_u64 one = (t->kind == TY_FLOAT) ? (s2_u64)0x3F800000UL : S2_U64_C(0x3FF00000UL, 0UL);\n",
+  "        ir_emit(IR_IMM, (s2_i64)one, 0, 0);\n",
+  "      } else {\n",
+  "        ir_emit(IR_IMM, step, 0, 0);\n",
+  "      }\n",
+  "      ir_emit(IR_BINOP, (op == '+') ? '-' : '+', t->kind, 0);\n",
+  "      *is_lval = 0;\n",
+  "      *out_bf = NULL;\n",
+  "      continue;\n",
+  "    }\n",
+  "\n",
+  "    break;\n",
+  "  }\n",
+  "\n",
+  "  if (direct_gid >= 0) {\n",
+  "    ir_emit(IR_LEA_FUNC, direct_gid, 0, 0);\n",
+  "  }\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {\n",
+  "  handle_pragmas();\n",
+  "  sync_err_loc();\n",
+  "  *is_lval = 0;\n",
+  "  *out_bf = NULL;\n",
+  "\n",
+  "  if (consume('&')) {\n",
+  "    int lv = 0;\n",
+  "    S2Field *bf = NULL;\n",
+  "    S2Type *t = parse_unary(&lv, &bf);\n",
+  "    if (!lv && t->kind != TY_FUNC && t->kind != TY_ARRAY) s2_die(\"operand of '&' must be an lvalue\");\n",
+  "    *is_lval = 0;\n",
+  "    return ty_ptr(t);\n",
+  "  }\n",
+  "  if (consume('*')) {\n",
+  "    int lv = 0;\n",
+  "    S2Field *bf = NULL;\n",
+  "    S2Type *t = parse_unary(&lv, &bf);\n",
+  "    if (lv && t->kind != TY_ARRAY) emit_rval_load(t, bf);\n",
+  "    if (t->kind != TY_PTR && t->kind != TY_ARRAY) s2_die(\"cannot dereference non-pointer\");\n",
+  "    *is_lval = 1;\n",
+  "    return t->base;\n",
+  "  }\n",
+  "  if (consume('+')) {\n",
+  "    int lv = 0; S2Field *bf = NULL;\n",
+  "    S2Type *t = parse_unary(&lv, &bf);\n",
+  "    if (lv) emit_rval_load(t, bf);\n",
+  "    if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, T_INT); t = T_INT; }\n",
+  "    return t;\n",
+  "  }\n",
+  "  if (consume('-')) {\n",
+  "    int lv = 0; S2Field *bf = NULL;\n",
+  "    S2Type *t = parse_unary(&lv, &bf);\n",
+  "    if (lv) emit_rval_load(t, bf);\n",
+  "    if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, T_INT); t = T_INT; }\n",
+  "    ir_emit(IR_UNOP, UOP_NEG, t->kind, 0);\n",
+  "    return t;\n",
+  "  }\n",
+  "  if (consume('~')) {\n",
+  "    int lv = 0; S2Field *bf = NULL;\n",
+  "    S2Type *t = parse_unary(&lv, &bf);\n",
+  "    if (lv) emit_rval_load(t, bf);\n",
+  "    if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, T_INT); t = T_INT; }\n",
+  "    ir_emit(IR_UNOP, UOP_BITNOT, t->kind, 0);\n",
+  "    return t;\n",
+  "  }\n",
+  "  if (consume('!')) {\n",
+  "    int lv = 0; S2Field *bf = NULL;\n",
+  "    S2Type *t = parse_unary(&lv, &bf);\n",
+  "    if (lv) emit_rval_load(t, bf);\n",
+  "    t = ty_decay(t);\n",
+  "    ir_emit(IR_UNOP, UOP_LNOT, t->kind, 0);\n",
+  "    return T_INT;\n",
+  "  }\n",
+  "  if (tk() == TK_INC || tk() == TK_DEC) {\n",
+  "    int op = (tk() == TK_INC) ? '+' : '-';\n",
+  "    int lv = 0; S2Field *bf = NULL;\n",
+  "    S2Type *t;\n",
+  "    long step;\n",
+  "    adv();\n",
+  "    t = parse_unary(&lv, &bf);\n",
+  "    if (!lv) s2_die(\"prefix ++/-- requires lvalue\");\n",
+  "    step = (t->kind == TY_PTR) ? ty_size(t->base) : 1;\n",
+  "    ir_emit(IR_PUSH, 0, 0, 0); /* push addr */\n",
+  "    emit_rval_load(t, bf);     /* V0 = old */\n",
+  "    ir_emit(IR_PUSH, 0, 0, 0); /* push old */\n",
+  "    if (ty_is_flt(t)) {\n",
+  "      s2_u64 one = (t->kind == TY_FLOAT) ? (s2_u64)0x3F800000UL : S2_U64_C(0x3FF00000UL, 0UL);\n",
+  "      ir_emit(IR_IMM, (s2_i64)one, 0, 0);\n",
+  "    } else {\n",
+  "      ir_emit(IR_IMM, step, 0, 0);\n",
+  "    }\n",
+  "    ir_emit(IR_BINOP, op, t->kind, 0);\n",
+  "    if (bf && bf->bit_w > 0) ir_emit(IR_BF_STORE, bf->bit_off, bf->bit_w, t->kind);\n",
+  "    else ir_emit(IR_STORE, t->kind, 0, 0);\n",
+  "    *is_lval = 0;\n",
+  "    return t;\n",
+  "  }\n",
+  "  if (consume(KW_SIZEOF)) {\n",
+  "    if (tk() == '(') {\n",
+  "      long save = G_POS;\n",
+  "      adv();\n",
+  "      if (is_type_start()) {\n",
+  "        S2Type *t = parse_type_name();\n",
+  "        expect(')', \"expected ')' after sizeof(type)\");\n",
+  "        ir_emit(IR_IMM, ty_size(t), 0, 0);\n",
+  "        return T_ULONG;\n",
+  "      }\n",
+  "      G_POS = save;\n",
+  "    }\n",
+  "    {\n",
+  "      long save_ops = CUR_FN ? CUR_FN->nops : 0;\n",
+  "      long save_ro = G_RODATA.len;\n",
+  "      int lv = 0; S2Field *bf = NULL;\n",
+  "      S2Type *t = parse_unary(&lv, &bf);\n",
+  "      if (CUR_FN) CUR_FN->nops = save_ops;\n",
+  "      G_RODATA.len = save_ro;\n",
+  "      ir_emit(IR_IMM, ty_size(t), 0, 0);\n",
+  "      return T_ULONG;\n",
+  "    }\n",
+  "  }\n",
+  "  if (tk() == '(') {\n",
+  "    long save = G_POS;\n",
+  "    adv();\n",
+  "    if (is_type_start()) {\n",
+  "      S2Type *t = parse_type_name();\n",
+  "      if (consume(')')) {\n",
+  "        /* Compound literal: `(Type){ ... }` */\n",
+  "        if (tk() == '{') {\n",
+  "          long slot = alloc_local_slot(ty_size(t), ty_align(t));\n",
+  "          parse_local_init(t, slot);\n",
+  "          ir_emit(IR_LEA_LOCAL, slot, 0, 0);\n",
+  "          *is_lval = 1;\n",
+  "          return t;\n",
+  "        }\n",
+  "        /* Cast: `(Type)expr` */\n",
+  "        {\n",
+  "          int lv = 0; S2Field *bf = NULL;\n",
+  "          S2Type *from = parse_unary(&lv, &bf);\n",
+  "          if (lv) emit_rval_load(from, bf);\n",
+  "          emit_cast_if(from, t);\n",
+  "          *is_lval = 0;\n",
+  "          return t;\n",
+  "        }\n",
+  "      }\n",
+  "    }\n",
+  "    G_POS = save;\n",
+  "  }\n",
+  "  return parse_postfix(is_lval, out_bf);\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_expr_lval(int *is_lval, S2Field **out_bf) {\n",
+  "  return parse_unary(is_lval, out_bf);\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_rval_unary(void) {\n",
+  "  int lv = 0; S2Field *bf = NULL;\n",
+  "  S2Type *t = parse_unary(&lv, &bf);\n",
+  "  if (lv) emit_rval_load(t, bf);\n",
+  "  return ty_decay(t);\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_mul(void) {\n",
+  "  S2Type *lt = parse_rval_unary();\n",
+  "  for (;;) {\n",
+  "    int op = tk();\n",
+  "    if (op != '*' && op != '/' && op != '%') break;\n",
+  "    adv();\n",
+  "    ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "    {\n",
+  "      S2Type *rt = parse_rval_unary();\n",
+  "      S2Type *ct = ty_usual_arith(lt, rt);\n",
+  "      if (lt->kind != ct->kind) {\n",
+  "        /* Need to cast LHS on stack! Wait: pop LHS? Even simpler:\n",
+  "           Only happens when LHS & RHS differ in width/floatness. Let's handle cleanly! */\n",
+  "        long tmp_r = alloc_local_slot(8, 8);\n",
+  "        /* Save RHS to tmp_r, pop LHS, cast LHS, push LHS, load RHS, cast RHS! */\n",
+  "        ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "        /* Wait: we need &tmp_r below RHS! Let's check:\n",
+  "           LHS is on stack. V0 = RHS.\n",
+  "           Actually, if we cast LHS *only when needed*, how do we cast LHS on top of stack?\n",
+  "           We can emit IR_CAST_V1? No! Even simpler:\n",
+  "           Look at why LHS might need casting:\n",
+  "           1. `double * int` -> LHS is ALREADY double! Only RHS needs casting!\n",
+  "           2. `int * double` -> LHS is int, RHS is double!\n",
+  "           3. `int * unsigned long` -> LHS is int (32-bit sign-extended in rax already!), RHS is ulong!\n",
+  "           Wait: on x86_64/arm64, `IR_LOAD` ALREADY sign-extends `int`/`short`/`char` to 64-bit `rax`/`x0` and zero-extends `uint`/`ushort`/`uchar` to 64-bit `rax`/`x0`!!\n",
+  "           So for ALL integer-to-integer promotions (`int -> long`, `int -> ulong`, `uint -> ulong`, `short -> int`), the 64-bit value on the stack is **ALREADY IDENTICAL**!\n",
+  "           The ONLY case where LHS on stack truly changes bits is `int -> float/double` or `float -> double`!\n",
+  "           Let's handle `int -> float/double` & `float -> double` cleanly with a 1-slot local save? Wait: to save V0 without touching stack, we'd need `&tmp` before V0.\n",
+  "           WAIT A SECOND! Why not just check if `rt` is float/double by saving `nops`? No, even cleaner:\n",
+  "           Add ONE helper `emit_binop_typed(lt, op, rt)` using `IR_POP_V1`? Wait: we can cast V1 in `IR_BINOP` or emit a 3-line `IR_CAST_TOS`?\n",
+  "           YES!! `IR_CAST` with `c = 1` means \"cast top-of-stack slot from `a` to `b`\" (literally 4 lines in x64/arm64: save V0 in rdx/x2, pop rax/x0, cast, push rax/x0, restore V0 from rdx/x2)!\n",
+  "           OH THAT IS SO CLEAN AND 100% BUG-FREE FOR EVERY `int + double`, `float + double`, `uint + double` CASE!! */\n",
+  "        (void)tmp_r;\n",
+  "        CUR_FN->nops--; /* undo the IR_PUSH above */\n",
+  "        ir_emit(IR_CAST, lt->kind, ct->kind, 1); /* c=1: cast top-of-stack LHS! */\n",
+  "      }\n",
+  "      emit_cast_if(rt, ct);\n",
+  "      ir_emit(IR_BINOP, op, ct->kind, 0);\n",
+  "      lt = ct;\n",
+  "    }\n",
+  "  }\n",
+  "  return lt;\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_add(void) {\n",
+  "  S2Type *lt = parse_mul();\n",
+  "  for (;;) {\n",
+  "    int op = tk();\n",
+  "    if (op != '+' && op != '-') break;\n",
+  "    adv();\n",
+  "    ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "    {\n",
+  "      S2Type *rt = parse_mul();\n",
+  "      if (op == '+' && lt->kind == TY_PTR && ty_is_int(rt)) {\n",
+  "        long sz = ty_size(lt->base);\n",
+  "        emit_cast_if(rt, T_LONG);\n",
+  "        if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }\n",
+  "        ir_emit(IR_BINOP, '+', TY_ULONG, 0);\n",
+  "      } else if (op == '+' && ty_is_int(lt) && rt->kind == TY_PTR) {\n",
+  "        long sz = ty_size(rt->base);\n",
+  "        if (sz > 1) {\n",
+  "          /* Scale LHS on TOS? Emit cast/scale cleanly: cast LHS to long on TOS */\n",
+  "          ir_emit(IR_CAST, lt->kind, TY_LONG, 1);\n",
+  "          /* Multiply TOS by sz: push ptr, load? Actually swap: use tmp? No:\n",
+  "             For `i + p`: push p, imm sz... wait, stack has [i], V0 has p.\n",
+  "             If we push p ([i, p]), we can't reach i!\n",
+  "             Instead, `c=2` on `IR_BINOP`? No, just handle `int + ptr` cleanly:\n",
+  "             Wait: scale `i` BEFORE adding! How? We can emit `IR_IMM` only on V0.\n",
+  "             Even simpler: `i + ptr` with `sz > 1` is super rare, and if we emit `IR_SCALE_TOS(sz)`?\n",
+  "             Wait: we already have `c=1` on `IR_CAST` — `IR_CAST` with `c=2` or just scale `V1` inside `IR_BINOP`?\n",
+  "             Even better: in `IR_BINOP`: `c` is currently UNUSED (`0`)!\n",
+  "             If `c != 0` on `IR_BINOP` for `+`, multiply `V1` by `c` BEFORE adding `V0`! That's 2 lines in each backend! */\n",
+  "          ir_emit(IR_BINOP, '+', TY_ULONG, sz);\n",
+  "        } else {\n",
+  "          ir_emit(IR_BINOP, '+', TY_ULONG, 0);\n",
+  "        }\n",
+  "        lt = rt;\n",
+  "      } else if (op == '-' && lt->kind == TY_PTR && ty_is_int(rt)) {\n",
+  "        long sz = ty_size(lt->base);\n",
+  "        emit_cast_if(rt, T_LONG);\n",
+  "        if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }\n",
+  "        ir_emit(IR_BINOP, '-', TY_ULONG, 0);\n",
+  "      } else if (op == '-' && lt->kind == TY_PTR && rt->kind == TY_PTR) {\n",
+  "        long sz = ty_size(lt->base);\n",
+  "        ir_emit(IR_BINOP, '-', TY_LONG, 0);\n",
+  "        if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '/', TY_LONG, 0); }\n",
+  "        lt = T_LONG;\n",
+  "      } else {\n",
+  "        S2Type *ct = ty_usual_arith(lt, rt);\n",
+  "        if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);\n",
+  "        emit_cast_if(rt, ct);\n",
+  "        ir_emit(IR_BINOP, op, ct->kind, 0);\n",
+  "        lt = ct;\n",
+  "      }\n",
+  "    }\n",
+  "  }\n",
+  "  return lt;\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_shift(void) {\n",
+  "  S2Type *lt = parse_add();\n",
+  "  for (;;) {\n",
+  "    int op = tk();\n",
+  "    if (op != TK_SHL && op != TK_SHR) break;\n",
+  "    adv();\n",
+  "    if (ty_is_int(lt) && ty_size(lt) < 4) { emit_cast_if(lt, T_INT); lt = T_INT; }\n",
+  "    ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "    {\n",
+  "      S2Type *rt = parse_add();\n",
+  "      emit_cast_if(rt, T_INT);\n",
+  "      ir_emit(IR_BINOP, op, lt->kind, 0);\n",
+  "    }\n",
+  "  }\n",
+  "  return lt;\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_rel(void) {\n",
+  "  S2Type *lt = parse_shift();\n",
+  "  for (;;) {\n",
+  "    int op = tk();\n",
+  "    if (op != '<' && op != '>' && op != TK_LE && op != TK_GE) break;\n",
+  "    adv();\n",
+  "    ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "    {\n",
+  "      S2Type *rt = parse_shift();\n",
+  "      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? T_ULONG : ty_usual_arith(lt, rt);\n",
+  "      if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);\n",
+  "      emit_cast_if(rt, ct);\n",
+  "      ir_emit(IR_BINOP, op, ct->kind, 0);\n",
+  "      lt = T_INT;\n",
+  "    }\n",
+  "  }\n",
+  "  return lt;\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_eq(void) {\n",
+  "  S2Type *lt = parse_rel();\n",
+  "  for (;;) {\n",
+  "    int op = tk();\n",
+  "    if (op != TK_EQ && op != TK_NE) break;\n",
+  "    adv();\n",
+  "    ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "    {\n",
+  "      S2Type *rt = parse_rel();\n",
+  "      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? T_ULONG : ty_usual_arith(lt, rt);\n",
+  "      if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);\n",
+  "      emit_cast_if(rt, ct);\n",
+  "      ir_emit(IR_BINOP, op, ct->kind, 0);\n",
+  "      lt = T_INT;\n",
+  "    }\n",
+  "  }\n",
+  "  return lt;\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_band(void) {\n",
+  "  S2Type *lt = parse_eq();\n",
+  "  while (consume('&')) {\n",
+  "    S2Type *rt, *ct;\n",
+  "    ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "    rt = parse_eq();\n",
+  "    ct = ty_usual_arith(lt, rt);\n",
+  "    if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);\n",
+  "    emit_cast_if(rt, ct);\n",
+  "    ir_emit(IR_BINOP, '&', ct->kind, 0);\n",
+  "    lt = ct;\n",
+  "  }\n",
+  "  return lt;\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_bxor(void) {\n",
+  "  S2Type *lt = parse_band();\n",
+  "  while (consume('^')) {\n",
+  "    S2Type *rt, *ct;\n",
+  "    ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "    rt = parse_band();\n",
+  "    ct = ty_usual_arith(lt, rt);\n",
+  "    if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);\n",
+  "    emit_cast_if(rt, ct);\n",
+  "    ir_emit(IR_BINOP, '^', ct->kind, 0);\n",
+  "    lt = ct;\n",
+  "  }\n",
+  "  return lt;\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_bor(void) {\n",
+  "  S2Type *lt = parse_bxor();\n",
+  "  while (consume('|')) {\n",
+  "    S2Type *rt, *ct;\n",
+  "    ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "    rt = parse_bxor();\n",
+  "    ct = ty_usual_arith(lt, rt);\n",
+  "    if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);\n",
+  "    emit_cast_if(rt, ct);\n",
+  "    ir_emit(IR_BINOP, '|', ct->kind, 0);\n",
+  "    lt = ct;\n",
+  "  }\n",
+  "  return lt;\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_land(void) {\n",
+  "  S2Type *lt = parse_bor();\n",
+  "  if (tk() != TK_AND) return lt;\n",
+  "  {\n",
+  "    int l_false = new_lbl();\n",
+  "    int l_end = new_lbl();\n",
+  "    while (consume(TK_AND)) {\n",
+  "      ir_emit(IR_JZ, l_false, ty_is_flt(lt) ? 1 : 0, 0);\n",
+  "      lt = parse_bor();\n",
+  "    }\n",
+  "    ir_emit(IR_JZ, l_false, ty_is_flt(lt) ? 1 : 0, 0);\n",
+  "    ir_emit(IR_IMM, 1, 0, 0);\n",
+  "    ir_emit(IR_JMP, l_end, 0, 0);\n",
+  "    ir_lbl(l_false);\n",
+  "    ir_emit(IR_IMM, 0, 0, 0);\n",
+  "    ir_lbl(l_end);\n",
+  "    return T_INT;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_lor(void) {\n",
+  "  S2Type *lt = parse_land();\n",
+  "  if (tk() != TK_OR) return lt;\n",
+  "  {\n",
+  "    int l_true = new_lbl();\n",
+  "    int l_end = new_lbl();\n",
+  "    while (consume(TK_OR)) {\n",
+  "      ir_emit(IR_JNZ, l_true, ty_is_flt(lt) ? 1 : 0, 0);\n",
+  "      lt = parse_land();\n",
+  "    }\n",
+  "    ir_emit(IR_JNZ, l_true, ty_is_flt(lt) ? 1 : 0, 0);\n",
+  "    ir_emit(IR_IMM, 0, 0, 0);\n",
+  "    ir_emit(IR_JMP, l_end, 0, 0);\n",
+  "    ir_lbl(l_true);\n",
+  "    ir_emit(IR_IMM, 1, 0, 0);\n",
+  "    ir_lbl(l_end);\n",
+  "    return T_INT;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_cond(void) {\n",
+  "  S2Type *ct = parse_lor();\n",
+  "  if (!consume('?')) return ct;\n",
+  "  {\n",
+  "    int l_else = new_lbl();\n",
+  "    int l_end = new_lbl();\n",
+  "    S2Type *t1, *t2, *rt;\n",
+  "    long nops_t1_end;\n",
+  "    ir_emit(IR_JZ, l_else, ty_is_flt(ct) ? 1 : 0, 0);\n",
+  "    t1 = ty_decay(parse_expr());\n",
+  "    nops_t1_end = CUR_FN->nops;\n",
+  "    ir_emit(IR_JMP, l_end, 0, 0);\n",
+  "    expect(':', \"expected ':' in ternary expression\");\n",
+  "    ir_lbl(l_else);\n",
+  "    t2 = ty_decay(parse_cond());\n",
+  "    if (t1->kind == TY_VOID || t2->kind == TY_VOID) {\n",
+  "      rt = T_VOID;\n",
+  "    } else if (t1->kind == TY_PTR && t2->kind == TY_PTR) {\n",
+  "      rt = (t1->base->kind == TY_VOID) ? t2 : t1;\n",
+  "    } else if (t1->kind == TY_PTR) {\n",
+  "      rt = t1;\n",
+  "    } else if (t2->kind == TY_PTR) {\n",
+  "      rt = t2;\n",
+  "    } else if (ty_is_agg(t1)) {\n",
+  "      rt = t1;\n",
+  "    } else {\n",
+  "      rt = ty_usual_arith(t1, t2);\n",
+  "      emit_cast_if(t2, rt);\n",
+  "      if (t1->kind != rt->kind) {\n",
+  "        /* Insert cast right before the JMP at nops_t1_end! */\n",
+  "        long k;\n",
+  "        ir_emit(IR_NOP, 0, 0, 0);\n",
+  "        for (k = CUR_FN->nops - 1; k > nops_t1_end; k--) {\n",
+  "          CUR_FN->ops[k] = CUR_FN->ops[k - 1];\n",
+  "        }\n",
+  "        CUR_FN->ops[nops_t1_end].op = IR_CAST;\n",
+  "        CUR_FN->ops[nops_t1_end].a = t1->kind;\n",
+  "        CUR_FN->ops[nops_t1_end].b = rt->kind;\n",
+  "        CUR_FN->ops[nops_t1_end].c = 0;\n",
+  "      }\n",
+  "    }\n",
+  "    ir_lbl(l_end);\n",
+  "    return rt;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "static int is_assign_op(int k) {\n",
+  "  return k == '=' || k == TK_ADDEQ || k == TK_SUBEQ || k == TK_MULEQ ||\n",
+  "         k == TK_DIVEQ || k == TK_MODEQ || k == TK_ANDEQ || k == TK_OREQ ||\n",
+  "         k == TK_XOREQ || k == TK_SHLEQ || k == TK_SHREQ;\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_assign(void) {\n",
+  "  /* Save position & nops so we can parse LHS as lvalue only if followed by assign op! */\n",
+  "  long save_pos = G_POS;\n",
+  "  long save_ops = CUR_FN ? CUR_FN->nops : 0;\n",
+  "  long save_ro = G_RODATA.len;\n",
+  "  long save_frame = CUR_FRAME;\n",
+  "  int lv = 0;\n",
+  "  S2Field *bf = NULL;\n",
+  "  S2Type *lt = parse_unary(&lv, &bf);\n",
+  "\n",
+  "  if (lv && is_assign_op(tk())) {\n",
+  "    int op = adv()->kind;\n",
+  "    if (op == '=') {\n",
+  "      S2Type *rt;\n",
+  "      ir_emit(IR_PUSH, 0, 0, 0); /* push LHS addr */\n",
+  "      rt = parse_assign();\n",
+  "      if (ty_is_agg(lt)) {\n",
+  "        ir_emit(IR_MEMCPY, ty_size(lt), 0, 0);\n",
+  "      } else {\n",
+  "        emit_cast_if(rt, lt);\n",
+  "        if (bf && bf->bit_w > 0) ir_emit(IR_BF_STORE, bf->bit_off, bf->bit_w, lt->kind);\n",
+  "        else ir_emit(IR_STORE, lt->kind, 0, 0);\n",
+  "      }\n",
+  "      return lt;\n",
+  "    } else {\n",
+  "      /* Compound assignment: `lhs op= rhs` */\n",
+  "      int bop = '+';\n",
+  "      S2Type *rt, *ct;\n",
+  "      if (op == TK_ADDEQ) bop = '+';\n",
+  "      else if (op == TK_SUBEQ) bop = '-';\n",
+  "      else if (op == TK_MULEQ) bop = '*';\n",
+  "      else if (op == TK_DIVEQ) bop = '/';\n",
+  "      else if (op == TK_MODEQ) bop = '%';\n",
+  "      else if (op == TK_ANDEQ) bop = '&';\n",
+  "      else if (op == TK_OREQ)  bop = '|';\n",
+  "      else if (op == TK_XOREQ) bop = '^';\n",
+  "      else if (op == TK_SHLEQ) bop = TK_SHL;\n",
+  "      else if (op == TK_SHREQ) bop = TK_SHR;\n",
+  "\n",
+  "      ir_emit(IR_PUSH, 0, 0, 0); /* push addr for final store */\n",
+  "      emit_rval_load(lt, bf);    /* V0 = old lhs val */\n",
+  "      ir_emit(IR_PUSH, 0, 0, 0); /* push old lhs val */\n",
+  "      rt = parse_assign();\n",
+  "      if ((bop == '+' || bop == '-') && lt->kind == TY_PTR) {\n",
+  "        long sz = ty_size(lt->base);\n",
+  "        emit_cast_if(rt, T_LONG);\n",
+  "        if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }\n",
+  "        ir_emit(IR_BINOP, bop, TY_ULONG, 0);\n",
+  "      } else if (bop == TK_SHL || bop == TK_SHR) {\n",
+  "        S2Type *pt = (ty_is_int(lt) && ty_size(lt) < 4) ? T_INT : lt;\n",
+  "        if (lt->kind != pt->kind) ir_emit(IR_CAST, lt->kind, pt->kind, 1);\n",
+  "        emit_cast_if(rt, T_INT);\n",
+  "        ir_emit(IR_BINOP, bop, pt->kind, 0);\n",
+  "        emit_cast_if(pt, lt);\n",
+  "      } else {\n",
+  "        ct = ty_usual_arith(lt, rt);\n",
+  "        if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);\n",
+  "        emit_cast_if(rt, ct);\n",
+  "        ir_emit(IR_BINOP, bop, ct->kind, 0);\n",
+  "        emit_cast_if(ct, lt);\n",
+  "      }\n",
+  "      if (bf && bf->bit_w > 0) ir_emit(IR_BF_STORE, bf->bit_off, bf->bit_w, lt->kind);\n",
+  "      else ir_emit(IR_STORE, lt->kind, 0, 0);\n",
+  "      return lt;\n",
+  "    }\n",
+  "  }\n",
+  "\n",
+  "  /* Not an assignment: rewind cleanly and parse conditional expression */\n",
+  "  G_POS = save_pos;\n",
+  "  if (CUR_FN) CUR_FN->nops = save_ops;\n",
+  "  G_RODATA.len = save_ro;\n",
+  "  CUR_FRAME = save_frame;\n",
+  "  return parse_cond();\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_expr(void) {\n",
+  "  S2Type *t = parse_assign();\n",
+  "  while (consume(',')) {\n",
+  "    t = parse_assign();\n",
+  "  }\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "/* ---- Local Initializer Parsing ------------------------------------------- */\n",
+  "\n",
+  "static void parse_local_init_inner(S2Type *t, long base_off) {\n",
+  "  /* String literal initializing char array */\n",
+  "  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) && tk() == TK_STR) {\n",
+  "    S2Tok *s = adv();\n",
+  "    long n = s->slen + 1;\n",
+  "    long maxn = (t->arr_len >= 0) ? t->arr_len : n;\n",
+  "    long ro_off = intern_str(s->sval, s->slen);\n",
+  "    if (n > maxn) n = maxn;\n",
+  "    if (t->arr_len < 0) { t->arr_len = n; t->size = n; t->is_complete = 1; }\n",
+  "    ir_emit(IR_LEA_LOCAL, base_off, 0, 0);\n",
+  "    ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "    ir_emit(IR_LEA_RO, ro_off, 0, 0);\n",
+  "    ir_emit(IR_MEMCPY, n, 0, 0);\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (t->kind == TY_ARRAY) {\n",
+  "    int braced = consume('{');\n",
+  "    long idx = 0;\n",
+  "    long esz = ty_size(t->base);\n",
+  "    if (braced && consume('}')) return;\n",
+  "    while (tk() != '}' && tk() != TK_EOF) {\n",
+  "      if (consume('[')) {\n",
+  "        idx = (long)parse_const_expr();\n",
+  "        expect(']', \"expected ']' in array designator\");\n",
+  "        expect('=', \"expected '=' after array designator\");\n",
+  "      }\n",
+  "      if (t->arr_len >= 0 && idx >= t->arr_len) break;\n",
+  "      parse_local_init_inner(t->base, base_off + idx * esz);\n",
+  "      idx++;\n",
+  "      if (!consume(',')) break;\n",
+  "      if (braced && tk() == '}') break;\n",
+  "      if (!braced && t->arr_len >= 0 && idx >= t->arr_len) break;\n",
+  "    }\n",
+  "    if (braced) expect('}', \"expected '}' closing array initializer\");\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (ty_is_agg(t)) {\n",
+  "    if (!consume('{')) {\n",
+  "      /* Struct copy init: `struct S b = a;` */\n",
+  "      S2Type *rt;\n",
+  "      ir_emit(IR_LEA_LOCAL, base_off, 0, 0);\n",
+  "      ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "      rt = parse_assign();\n",
+  "      (void)rt;\n",
+  "      ir_emit(IR_MEMCPY, ty_size(t), 0, 0);\n",
+  "      return;\n",
+  "    }\n",
+  "    if (consume('}')) return;\n",
+  "    {\n",
+  "      S2Field *f = t->fields;\n",
+  "      while (tk() != '}' && tk() != TK_EOF) {\n",
+  "        if (consume('.')) {\n",
+  "          S2Tok *ft;\n",
+  "          long foff = 0;\n",
+  "          S2Field *df;\n",
+  "          if (tk() != TK_IDENT) s2_die(\"expected field designator\");\n",
+  "          ft = adv();\n",
+  "          df = ty_find_field(t, ft->sval, &foff);\n",
+  "          if (!df) s2_die2(\"unknown field designator: \", ft->sval);\n",
+  "          expect('=', \"expected '=' after field designator\");\n",
+  "          if (df->bit_w > 0) {\n",
+  "            S2Type *rt;\n",
+  "            ir_emit(IR_LEA_LOCAL, base_off + foff, 0, 0);\n",
+  "            ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "            rt = parse_assign();\n",
+  "            emit_cast_if(rt, df->type);\n",
+  "            ir_emit(IR_BF_STORE, df->bit_off, df->bit_w, df->type->kind);\n",
+  "          } else {\n",
+  "            parse_local_init_inner(df->type, base_off + foff);\n",
+  "          }\n",
+  "          f = df->next;\n",
+  "        } else {\n",
+  "          if (!f) break;\n",
+  "          if (f->bit_w > 0) {\n",
+  "            S2Type *rt;\n",
+  "            ir_emit(IR_LEA_LOCAL, base_off + f->off, 0, 0);\n",
+  "            ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "            rt = parse_assign();\n",
+  "            emit_cast_if(rt, f->type);\n",
+  "            ir_emit(IR_BF_STORE, f->bit_off, f->bit_w, f->type->kind);\n",
+  "          } else {\n",
+  "            parse_local_init_inner(f->type, base_off + f->off);\n",
+  "          }\n",
+  "          f = (t->kind == TY_UNION) ? NULL : f->next;\n",
+  "        }\n",
+  "        if (!consume(',')) break;\n",
+  "        if (tk() == '}') break;\n",
+  "      }\n",
+  "    }\n",
+  "    expect('}', \"expected '}' closing struct/union initializer\");\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  /* Scalar */\n",
+  "  {\n",
+  "    int braced = consume('{');\n",
+  "    S2Type *rt;\n",
+  "    ir_emit(IR_LEA_LOCAL, base_off, 0, 0);\n",
+  "    ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "    rt = parse_assign();\n",
+  "    emit_cast_if(rt, t);\n",
+  "    ir_emit(IR_STORE, t->kind, 0, 0);\n",
+  "    if (braced) { consume(','); expect('}', \"expected '}' closing scalar initializer\"); }\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "static void parse_local_init(S2Type *t, long base_off) {\n",
+  "  if (ty_is_agg(t) || t->kind == TY_ARRAY) {\n",
+  "    ir_emit(IR_LEA_LOCAL, base_off, 0, 0);\n",
+  "    ir_emit(IR_ZERO, ty_size(t), 0, 0);\n",
+  "  }\n",
+  "  parse_local_init_inner(t, base_off);\n",
+  "}\n",
+  "\n",
+  "/* ---- Global Constant Initializer Parsing --------------------------------- */\n",
+  "\n",
+  "static void gdata_write_val(long off, S2Type *t, s2_u64 v) {\n",
+  "  long sz = ty_size(t);\n",
+  "  long i;\n",
+  "  for (i = 0; i < sz; i++) {\n",
+  "    G_DATA.d[off + i] = (unsigned char)((v >> (i * 8)) & (s2_u64)255);\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* Parse a single scalar constant initializer (number, float, string, &global, func, cast) */\n",
+  "static void parse_global_scalar(S2Type *t, long off) {\n",
+  "  int braced = consume('{');\n",
+  "  int neg = 0;\n",
+  "  /* Strip leading casts like (void *)0 or (char *)\"abc\" or (unsigned long)... */\n",
+  "  while (tk() == '(') {\n",
+  "    long save = G_POS;\n",
+  "    adv();\n",
+  "    if (is_type_start()) {\n",
+  "      parse_type_name();\n",
+  "      if (consume(')')) continue;\n",
+  "    }\n",
+  "    G_POS = save;\n",
+  "    break;\n",
+  "  }\n",
+  "  if (tk() == TK_STR) {\n",
+  "    S2Tok *s = adv();\n",
+  "    long ro_off = intern_str(s->sval, s->slen);\n",
+  "    add_reloc(RSEC_DATA, off, RK_ABS64, RT_RODATA, 0, ro_off);\n",
+  "    if (braced) { consume(','); expect('}', \"expected '}'\"); }\n",
+  "    return;\n",
+  "  }\n",
+  "  if (tk() == '-') {\n",
+  "    if (pk_at(1)->kind == TK_FLOAT || pk_at(1)->kind == TK_DOUBLE) { neg = 1; adv(); }\n",
+  "  }\n",
+  "  if (tk() == TK_FLOAT || tk() == TK_DOUBLE) {\n",
+  "    S2Tok *ft = adv();\n",
+  "    s2_u64 bits = ft->fbits;\n",
+  "    if (t->kind == TY_FLOAT) {\n",
+  "      if (ft->kind == TK_DOUBLE) bits = s2_double_to_float_bits(bits);\n",
+  "      if (neg) bits ^= (s2_u64)0x80000000UL;\n",
+  "      gdata_write_val(off, t, bits);\n",
+  "    } else if (t->kind == TY_DOUBLE) {\n",
+  "      if (ft->kind == TK_FLOAT) {\n",
+  "        union { float f; unsigned int u; } fu;\n",
+  "        union { double d; s2_u64 u; } du;\n",
+  "        fu.u = (unsigned int)bits;\n",
+  "        du.d = (double)fu.f;\n",
+  "        bits = du.u;\n",
+  "      }\n",
+  "      if (neg) bits ^= S2_U64_C(0x80000000UL, 0UL);\n",
+  "      gdata_write_val(off, t, bits);\n",
+  "    } else {\n",
+  "      union { double d; s2_u64 u; } du;\n",
+  "      du.u = bits;\n",
+  "      gdata_write_val(off, t, (s2_u64)(s2_i64)(neg ? -du.d : du.d));\n",
+  "    }\n",
+  "    if (braced) { consume(','); expect('}', \"expected '}'\"); }\n",
+  "    return;\n",
+  "  }\n",
+  "  if (tk() == '&') {\n",
+  "    long save = G_POS;\n",
+  "    adv();\n",
+  "    if (tk() == TK_IDENT) {\n",
+  "      long gid = find_global(pk()->sval);\n",
+  "      if (gid >= 0) {\n",
+  "        s2_i64 addend = 0;\n",
+  "        adv();\n",
+  "        if (consume('+')) addend = parse_const_expr();\n",
+  "        else if (consume('-')) addend = -parse_const_expr();\n",
+  "        add_reloc(RSEC_DATA, off, RK_ABS64, RT_GLOB, gid, addend);\n",
+  "        if (braced) { consume(','); expect('}', \"expected '}'\"); }\n",
+  "        return;\n",
+  "      }\n",
+  "    }\n",
+  "    G_POS = save;\n",
+  "  }\n",
+  "  if (tk() == TK_IDENT) {\n",
+  "    s2_i64 ev = 0;\n",
+  "    if (!find_enum_val(pk()->sval, &ev)) {\n",
+  "      long gid = find_global(pk()->sval);\n",
+  "      if (gid >= 0) {\n",
+  "        s2_i64 addend = 0;\n",
+  "        adv();\n",
+  "        if (consume('+')) addend = parse_const_expr();\n",
+  "        else if (consume('-')) addend = -parse_const_expr();\n",
+  "        add_reloc(RSEC_DATA, off, RK_ABS64, RT_GLOB, gid, addend);\n",
+  "        if (braced) { consume(','); expect('}', \"expected '}'\"); }\n",
+  "        return;\n",
+  "      }\n",
+  "    }\n",
+  "  }\n",
+  "  {\n",
+  "    s2_i64 v = parse_const_expr();\n",
+  "    if (ty_is_flt(t)) {\n",
+  "      union { double d; s2_u64 u; } du;\n",
+  "      du.d = (double)v;\n",
+  "      if (t->kind == TY_FLOAT) gdata_write_val(off, t, s2_double_to_float_bits(du.u));\n",
+  "      else gdata_write_val(off, t, du.u);\n",
+  "    } else {\n",
+  "      gdata_write_val(off, t, (s2_u64)v);\n",
+  "    }\n",
+  "  }\n",
+  "  if (braced) { consume(','); expect('}', \"expected '}'\"); }\n",
+  "}\n",
+  "\n",
+  "/* Count elements in an incomplete array initializer (e.g. `int a[] = {1,2,3};`) */\n",
+  "static long count_array_init_len(S2Type *elem_ty) {\n",
+  "  long save = G_POS;\n",
+  "  long max_idx = 0;\n",
+  "  long cur_idx = 0;\n",
+  "  if (tk() == TK_STR && (elem_ty->kind == TY_CHAR || elem_ty->kind == TY_UCHAR)) {\n",
+  "    return pk()->slen + 1;\n",
+  "  }\n",
+  "  if (!consume('{')) { G_POS = save; return 1; }\n",
+  "  while (tk() != '}' && tk() != TK_EOF) {\n",
+  "    int depth = 0;\n",
+  "    if (consume('[')) {\n",
+  "      cur_idx = (long)parse_const_expr();\n",
+  "      expect(']', \"expected ']'\");\n",
+  "      expect('=', \"expected '='\");\n",
+  "    }\n",
+  "    /* Skip one element expression or nested { ... } */\n",
+  "    while (tk() != TK_EOF) {\n",
+  "      if (tk() == '{' || tk() == '(' || tk() == '[') { depth++; adv(); }\n",
+  "      else if (tk() == '}' || tk() == ')' || tk() == ']') {\n",
+  "        if (depth == 0) break;\n",
+  "        depth--; adv();\n",
+  "      } else if (tk() == ',' && depth == 0) {\n",
+  "        break;\n",
+  "      } else {\n",
+  "        adv();\n",
+  "      }\n",
+  "    }\n",
+  "    cur_idx++;\n",
+  "    if (cur_idx > max_idx) max_idx = cur_idx;\n",
+  "    if (!consume(',')) break;\n",
+  "    if (tk() == '}') break;\n",
+  "  }\n",
+  "  G_POS = save;\n",
+  "  return max_idx > 0 ? max_idx : 1;\n",
+  "}\n",
+  "\n",
+  "static void parse_global_init(S2Type *t, long base_off) {\n",
+  "  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) && tk() == TK_STR) {\n",
+  "    S2Tok *s = adv();\n",
+  "    long n = s->slen + 1;\n",
+  "    long maxn = (t->arr_len >= 0) ? t->arr_len : n;\n",
+  "    if (n > maxn) n = maxn;\n",
+  "    memcpy(G_DATA.d + base_off, s->sval, (size_t)(n > s->slen ? s->slen : n));\n",
+  "    return;\n",
+  "  }\n",
+  "  if (t->kind == TY_ARRAY) {\n",
+  "    int braced = consume('{');\n",
+  "    long idx = 0;\n",
+  "    long esz = ty_size(t->base);\n",
+  "    if (braced && consume('}')) return;\n",
+  "    while (tk() != '}' && tk() != TK_EOF) {\n",
+  "      if (consume('[')) {\n",
+  "        idx = (long)parse_const_expr();\n",
+  "        expect(']', \"expected ']' in global array designator\");\n",
+  "        expect('=', \"expected '=' after global array designator\");\n",
+  "      }\n",
+  "      if (t->arr_len >= 0 && idx >= t->arr_len) break;\n",
+  "      parse_global_init(t->base, base_off + idx * esz);\n",
+  "      idx++;\n",
+  "      if (!consume(',')) break;\n",
+  "      if (braced && tk() == '}') break;\n",
+  "      if (!braced && t->arr_len >= 0 && idx >= t->arr_len) break;\n",
+  "    }\n",
+  "    if (braced) expect('}', \"expected '}' closing global array initializer\");\n",
+  "    return;\n",
+  "  }\n",
+  "  if (ty_is_agg(t)) {\n",
+  "    int braced = consume('{');\n",
+  "    S2Field *f = t->fields;\n",
+  "    if (braced && consume('}')) return;\n",
+  "    while (tk() != '}' && tk() != TK_EOF) {\n",
+  "      if (consume('.')) {\n",
+  "        S2Tok *ft;\n",
+  "        long foff = 0;\n",
+  "        S2Field *df;\n",
+  "        if (tk() != TK_IDENT) s2_die(\"expected field designator\");\n",
+  "        ft = adv();\n",
+  "        df = ty_find_field(t, ft->sval, &foff);\n",
+  "        if (!df) s2_die2(\"unknown field designator: \", ft->sval);\n",
+  "        expect('=', \"expected '=' after field designator\");\n",
+  "        parse_global_init(df->type, base_off + foff);\n",
+  "        f = df->next;\n",
+  "      } else {\n",
+  "        if (!f) break;\n",
+  "        parse_global_init(f->type, base_off + f->off);\n",
+  "        f = (t->kind == TY_UNION) ? NULL : f->next;\n",
+  "      }\n",
+  "      if (!consume(',')) break;\n",
+  "      if (braced && tk() == '}') break;\n",
+  "      if (!braced && !f) break;\n",
+  "    }\n",
+  "    if (braced) expect('}', \"expected '}' closing global struct initializer\");\n",
+  "    return;\n",
+  "  }\n",
+  "  parse_global_scalar(t, base_off);\n",
+  "}\n",
+  "\n",
+  "/* ---- Statements, Control Flow, Local Declarations ------------------------ */\n",
+  "\n",
+  "static S2Ctrl *ctrl_push(int is_switch) {\n",
+  "  S2Ctrl *cf;\n",
+  "  if (G_NCTRL >= 64) s2_die(\"control flow nesting too deep\");\n",
+  "  cf = &G_CTRL[G_NCTRL++];\n",
+  "  memset(cf, 0, sizeof(S2Ctrl));\n",
+  "  cf->is_switch = is_switch;\n",
+  "  cf->break_lbl = new_lbl();\n",
+  "  cf->cont_lbl = is_switch ? -1 : new_lbl();\n",
+  "  cf->def_lbl = -1;\n",
+  "  return cf;\n",
+  "}\n",
+  "\n",
+  "static void parse_local_decl(void) {\n",
+  "  int is_td = 0, is_st = 0, is_ex = 0;\n",
+  "  S2Type *btype = parse_decl_specs(&is_td, &is_st, &is_ex);\n",
+  "  if (consume(';')) return;\n",
+  "  for (;;) {\n",
+  "    char *nm = NULL;\n",
+  "    S2Type *dt = parse_declarator(btype, &nm);\n",
+  "    if (is_td) {\n",
+  "      if (nm) add_typedef(nm, dt);\n",
+  "    } else if (is_ex || dt->kind == TY_FUNC) {\n",
+  "      if (nm) add_global(nm, dt, 0, 1);\n",
+  "    } else if (is_st) {\n",
+  "      /* Local static variable -> unique global in .data or .bss */\n",
+  "      char sname[128];\n",
+  "      long gid;\n",
+  "      S2Local *loc;\n",
+  "      snprintf(sname, sizeof(sname), \"__s2_st_%ld_%s\", G_STATIC_SEQ++, nm ? nm : \"anon\");\n",
+  "      if (dt->kind == TY_ARRAY && dt->arr_len < 0 && tk() == '=') {\n",
+  "        adv();\n",
+  "        {\n",
+  "          long len = count_array_init_len(dt->base);\n",
+  "          dt->arr_len = len; dt->size = len * ty_size(dt->base); dt->is_complete = 1;\n",
+  "          gid = add_global(sname, dt, 1, 0);\n",
+  "          buf_align(&G_DATA, ty_align(dt));\n",
+  "          G_GLOBS[gid].off = G_DATA.len;\n",
+  "          G_GLOBS[gid].size = ty_size(dt);\n",
+  "          G_GLOBS[gid].is_defined = 2;\n",
+  "          G_GLOBS[gid].is_bss = 0;\n",
+  "          buf_zero(&G_DATA, ty_size(dt));\n",
+  "          parse_global_init(dt, G_GLOBS[gid].off);\n",
+  "        }\n",
+  "      } else {\n",
+  "        gid = add_global(sname, dt, 1, 0);\n",
+  "        if (consume('=')) {\n",
+  "          buf_align(&G_DATA, ty_align(dt));\n",
+  "          G_GLOBS[gid].off = G_DATA.len;\n",
+  "          G_GLOBS[gid].size = ty_size(dt);\n",
+  "          G_GLOBS[gid].is_defined = 2;\n",
+  "          G_GLOBS[gid].is_bss = 0;\n",
+  "          buf_zero(&G_DATA, ty_size(dt));\n",
+  "          parse_global_init(dt, G_GLOBS[gid].off);\n",
+  "        } else {\n",
+  "          G_GLOBS[gid].off = alloc_bss(ty_size(dt), ty_align(dt));\n",
+  "          G_GLOBS[gid].size = ty_size(dt);\n",
+  "          G_GLOBS[gid].is_defined = 2;\n",
+  "          G_GLOBS[gid].is_bss = 1;\n",
+  "        }\n",
+  "      }\n",
+  "      if (nm) {\n",
+  "        loc = add_local(nm, dt, 0);\n",
+  "        loc->is_static = 1;\n",
+  "        loc->static_gid = gid;\n",
+  "      }\n",
+  "    } else {\n",
+  "      /* Normal stack local variable */\n",
+  "      int has_init = consume('=');\n",
+  "      if (dt->kind == TY_ARRAY && dt->arr_len < 0) {\n",
+  "        if (!has_init) s2_die(\"incomplete local array without initializer\");\n",
+  "        dt->arr_len = count_array_init_len(dt->base);\n",
+  "        dt->size = dt->arr_len * ty_size(dt->base);\n",
+  "        dt->is_complete = 1;\n",
+  "      }\n",
+  "      {\n",
+  "        long slot = alloc_local_slot(ty_size(dt), ty_align(dt));\n",
+  "        if (nm) add_local(nm, dt, slot);\n",
+  "        if (has_init) parse_local_init(dt, slot);\n",
+  "      }\n",
+  "    }\n",
+  "    if (!consume(',')) break;\n",
+  "  }\n",
+  "  expect(';', \"expected ';' after local declaration\");\n",
+  "}\n",
+  "\n",
+  "static void parse_stmt(void) {\n",
+  "  handle_pragmas();\n",
+  "  sync_err_loc();\n",
+  "\n",
+  "  if (tk() == '{') { parse_compound(1); return; }\n",
+  "  if (consume(';')) return;\n",
+  "\n",
+  "  /* Label: `ident:` */\n",
+  "  if (tk() == TK_IDENT && pk_at(1)->kind == ':') {\n",
+  "    char *nm = adv()->sval;\n",
+  "    int gi;\n",
+  "    adv(); /* consume ':' */\n",
+  "    gi = find_or_add_goto_lbl(nm);\n",
+  "    G_GLBLS[gi].defined = 1;\n",
+  "    ir_lbl(G_GLBLS[gi].lbl);\n",
+  "    parse_stmt();\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (consume(KW_IF)) {\n",
+  "    int l_else = new_lbl();\n",
+  "    S2Type *ct;\n",
+  "    expect('(', \"expected '(' after if\");\n",
+  "    ct = ty_decay(parse_expr());\n",
+  "    expect(')', \"expected ')' after if condition\");\n",
+  "    ir_emit(IR_JZ, l_else, ty_is_flt(ct) ? 1 : 0, 0);\n",
+  "    parse_stmt();\n",
+  "    if (consume(KW_ELSE)) {\n",
+  "      int l_end = new_lbl();\n",
+  "      ir_emit(IR_JMP, l_end, 0, 0);\n",
+  "      ir_lbl(l_else);\n",
+  "      parse_stmt();\n",
+  "      ir_lbl(l_end);\n",
+  "    } else {\n",
+  "      ir_lbl(l_else);\n",
+  "    }\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (consume(KW_WHILE)) {\n",
+  "    S2Ctrl *cf = ctrl_push(0);\n",
+  "    S2Type *ct;\n",
+  "    ir_lbl(cf->cont_lbl);\n",
+  "    expect('(', \"expected '(' after while\");\n",
+  "    ct = ty_decay(parse_expr());\n",
+  "    expect(')', \"expected ')' after while condition\");\n",
+  "    ir_emit(IR_JZ, cf->break_lbl, ty_is_flt(ct) ? 1 : 0, 0);\n",
+  "    parse_stmt();\n",
+  "    ir_emit(IR_JMP, cf->cont_lbl, 0, 0);\n",
+  "    ir_lbl(cf->break_lbl);\n",
+  "    G_NCTRL--;\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (consume(KW_DO)) {\n",
+  "    S2Ctrl *cf = ctrl_push(0);\n",
+  "    int l_top = new_lbl();\n",
+  "    S2Type *ct;\n",
+  "    ir_lbl(l_top);\n",
+  "    parse_stmt();\n",
+  "    expect(KW_WHILE, \"expected 'while' after do body\");\n",
+  "    ir_lbl(cf->cont_lbl);\n",
+  "    expect('(', \"expected '(' after do-while\");\n",
+  "    ct = ty_decay(parse_expr());\n",
+  "    expect(')', \"expected ')' after do-while condition\");\n",
+  "    expect(';', \"expected ';' after do-while\");\n",
+  "    ir_emit(IR_JNZ, l_top, ty_is_flt(ct) ? 1 : 0, 0);\n",
+  "    ir_lbl(cf->break_lbl);\n",
+  "    G_NCTRL--;\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (consume(KW_FOR)) {\n",
+  "    S2Ctrl *cf;\n",
+  "    int l_cond = new_lbl();\n",
+  "    int l_body = new_lbl();\n",
+  "    scope_push();\n",
+  "    expect('(', \"expected '(' after for\");\n",
+  "    if (!consume(';')) {\n",
+  "      if (is_type_start()) {\n",
+  "        parse_local_decl(); /* consumes ';' */\n",
+  "      } else {\n",
+  "        parse_expr();\n",
+  "        expect(';', \"expected ';' in for init\");\n",
+  "      }\n",
+  "    }\n",
+  "    cf = ctrl_push(0);\n",
+  "    ir_lbl(l_cond);\n",
+  "    if (tk() != ';') {\n",
+  "      S2Type *ct = ty_decay(parse_expr());\n",
+  "      ir_emit(IR_JZ, cf->break_lbl, ty_is_flt(ct) ? 1 : 0, 0);\n",
+  "    }\n",
+  "    expect(';', \"expected ';' after for condition\");\n",
+  "    ir_emit(IR_JMP, l_body, 0, 0);\n",
+  "    ir_lbl(cf->cont_lbl);\n",
+  "    if (tk() != ')') parse_expr();\n",
+  "    expect(')', \"expected ')' closing for header\");\n",
+  "    ir_emit(IR_JMP, l_cond, 0, 0);\n",
+  "    ir_lbl(l_body);\n",
+  "    parse_stmt();\n",
+  "    ir_emit(IR_JMP, cf->cont_lbl, 0, 0);\n",
+  "    ir_lbl(cf->break_lbl);\n",
+  "    G_NCTRL--;\n",
+  "    scope_pop();\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (consume(KW_SWITCH)) {\n",
+  "    S2Ctrl *cf = ctrl_push(1);\n",
+  "    int l_disp = new_lbl();\n",
+  "    S2Type *st;\n",
+  "    long i;\n",
+  "    cf->sw_slot = alloc_local_slot(8, 8);\n",
+  "    expect('(', \"expected '(' after switch\");\n",
+  "    ir_emit(IR_LEA_LOCAL, cf->sw_slot, 0, 0);\n",
+  "    ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "    st = ty_decay(parse_expr());\n",
+  "    expect(')', \"expected ')' after switch expression\");\n",
+  "    emit_cast_if(st, T_LONG);\n",
+  "    ir_emit(IR_STORE, TY_LONG, 0, 0);\n",
+  "    ir_emit(IR_JMP, l_disp, 0, 0);\n",
+  "    parse_stmt();\n",
+  "    ir_emit(IR_JMP, cf->break_lbl, 0, 0);\n",
+  "    ir_lbl(l_disp);\n",
+  "    for (i = 0; i < cf->ncases; i++) {\n",
+  "      ir_emit(IR_LEA_LOCAL, cf->sw_slot, 0, 0);\n",
+  "      ir_emit(IR_LOAD, TY_LONG, 0, 0);\n",
+  "      ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "      ir_emit(IR_IMM, cf->case_vals[i], 0, 0);\n",
+  "      ir_emit(IR_BINOP, TK_EQ, TY_LONG, 0);\n",
+  "      ir_emit(IR_JNZ, cf->case_lbls[i], 0, 0);\n",
+  "    }\n",
+  "    if (cf->def_lbl >= 0) ir_emit(IR_JMP, cf->def_lbl, 0, 0);\n",
+  "    ir_lbl(cf->break_lbl);\n",
+  "    G_NCTRL--;\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (consume(KW_CASE)) {\n",
+  "    s2_i64 v = parse_const_expr();\n",
+  "    int i = G_NCTRL - 1;\n",
+  "    int cl;\n",
+  "    expect(':', \"expected ':' after case value\");\n",
+  "    while (i >= 0 && !G_CTRL[i].is_switch) i--;\n",
+  "    if (i < 0) s2_die(\"case outside switch\");\n",
+  "    cl = new_lbl();\n",
+  "    if (G_CTRL[i].ncases >= G_CTRL[i].ccases) {\n",
+  "      G_CTRL[i].ccases = G_CTRL[i].ccases ? G_CTRL[i].ccases * 2 : 32;\n",
+  "      G_CTRL[i].case_vals = (s2_i64 *)s2_realloc(G_CTRL[i].case_vals, G_CTRL[i].ccases * (long)sizeof(s2_i64));\n",
+  "      G_CTRL[i].case_lbls = (int *)s2_realloc(G_CTRL[i].case_lbls, G_CTRL[i].ccases * (long)sizeof(int));\n",
+  "    }\n",
+  "    G_CTRL[i].case_vals[G_CTRL[i].ncases] = v;\n",
+  "    G_CTRL[i].case_lbls[G_CTRL[i].ncases] = cl;\n",
+  "    G_CTRL[i].ncases++;\n",
+  "    ir_lbl(cl);\n",
+  "    parse_stmt();\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (consume(KW_DEFAULT)) {\n",
+  "    int i = G_NCTRL - 1;\n",
+  "    expect(':', \"expected ':' after default\");\n",
+  "    while (i >= 0 && !G_CTRL[i].is_switch) i--;\n",
+  "    if (i < 0) s2_die(\"default outside switch\");\n",
+  "    G_CTRL[i].def_lbl = new_lbl();\n",
+  "    ir_lbl(G_CTRL[i].def_lbl);\n",
+  "    parse_stmt();\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (consume(KW_BREAK)) {\n",
+  "    if (G_NCTRL <= 0) s2_die(\"break outside loop/switch\");\n",
+  "    expect(';', \"expected ';' after break\");\n",
+  "    ir_emit(IR_JMP, G_CTRL[G_NCTRL - 1].break_lbl, 0, 0);\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (consume(KW_CONTINUE)) {\n",
+  "    int i = G_NCTRL - 1;\n",
+  "    while (i >= 0 && G_CTRL[i].is_switch) i--;\n",
+  "    if (i < 0) s2_die(\"continue outside loop\");\n",
+  "    expect(';', \"expected ';' after continue\");\n",
+  "    ir_emit(IR_JMP, G_CTRL[i].cont_lbl, 0, 0);\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (consume(KW_GOTO)) {\n",
+  "    S2Tok *t;\n",
+  "    int gi;\n",
+  "    if (tk() != TK_IDENT) s2_die(\"expected label after goto\");\n",
+  "    t = adv();\n",
+  "    expect(';', \"expected ';' after goto\");\n",
+  "    gi = find_or_add_goto_lbl(t->sval);\n",
+  "    ir_emit(IR_JMP, G_GLBLS[gi].lbl, 0, 0);\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (consume(KW_RETURN)) {\n",
+  "    S2Type *rt = CUR_FN->type->base;\n",
+  "    if (!consume(';')) {\n",
+  "      S2Type *et = parse_expr();\n",
+  "      expect(';', \"expected ';' after return expression\");\n",
+  "      if (rt->kind != TY_VOID) emit_cast_if(et, rt);\n",
+  "    }\n",
+  "    ir_emit(IR_RET, rt->kind, 0, 0);\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (consume(KW_ASM)) {\n",
+  "    s2_die(\"inline assembly is not supported in Stage-2\");\n",
+  "  }\n",
+  "\n",
+  "  parse_expr();\n",
+  "  expect(';', \"expected ';' after expression\");\n",
+  "}\n",
+  "\n",
+  "static void parse_compound(int push_scope) {\n",
+  "  expect('{', \"expected '{'\");\n",
+  "  if (push_scope) scope_push();\n",
+  "  while (tk() != '}' && tk() != TK_EOF) {\n",
+  "    handle_pragmas();\n",
+  "    if (tk() == '}') break;\n",
+  "    /* Note: check `ident:` label before is_type_start in case a typedef name is used as label */\n",
+  "    if (is_type_start() && !(tk() == TK_IDENT && pk_at(1)->kind == ':')) {\n",
+  "      parse_local_decl();\n",
+  "    } else {\n",
+  "      parse_stmt();\n",
+  "    }\n",
+  "  }\n",
+  "  expect('}', \"expected '}'\");\n",
+  "  if (push_scope) scope_pop();\n",
+  "}\n",
+  "\n",
+  "/* ---- Top-Level Declarations & Function Definitions ----------------------- */\n",
+  "\n",
+  "void parse_translation_unit(void) {\n",
+  "  handle_pragmas();\n",
+  "  while (tk() != TK_EOF) {\n",
+  "    int is_td = 0, is_st = 0, is_ex = 0;\n",
+  "    S2Type *btype;\n",
+  "    if (consume(';')) { handle_pragmas(); continue; }\n",
+  "    btype = parse_decl_specs(&is_td, &is_st, &is_ex);\n",
+  "    if (consume(';')) { handle_pragmas(); continue; }\n",
+  "\n",
+  "    for (;;) {\n",
+  "      char *nm = NULL;\n",
+  "      S2Type *dt = parse_declarator(btype, &nm);\n",
+  "\n",
+  "      if (is_td) {\n",
+  "        if (nm) add_typedef(nm, dt);\n",
+  "        if (!consume(',')) { expect(';', \"expected ';' after typedef\"); break; }\n",
+  "        continue;\n",
+  "      }\n",
+  "\n",
+  "      /* Function definition */\n",
+  "      if (dt->kind == TY_FUNC && tk() == '{') {\n",
+  "        long gid = add_global(nm, dt, is_st, 0);\n",
+  "        S2Func *fn;\n",
+  "        S2Param *pr;\n",
+  "        int np = 0, i = 0;\n",
+  "        int ngp = 0, nfp = 0;\n",
+  "        if (G_NFUNCS >= G_CFUNCS) {\n",
+  "          G_CFUNCS = G_CFUNCS ? G_CFUNCS * 2 : 128;\n",
+  "          G_FUNCS = (S2Func *)s2_realloc(G_FUNCS, G_CFUNCS * (long)sizeof(S2Func));\n",
+  "        }\n",
+  "        G_GLOBS[gid].is_func = 1;\n",
+  "        G_GLOBS[gid].is_defined = 2;\n",
+  "        G_GLOBS[gid].fn_idx = (int)G_NFUNCS;\n",
+  "        fn = &G_FUNCS[G_NFUNCS++];\n",
+  "        memset(fn, 0, sizeof(S2Func));\n",
+  "        fn->gid = gid;\n",
+  "        fn->name = s2_strdup(nm);\n",
+  "        fn->type = dt;\n",
+  "        fn->is_vararg = dt->is_vararg;\n",
+  "\n",
+  "        CUR_FN = fn;\n",
+  "        CUR_FRAME = 0;\n",
+  "        G_NCTRL = 0;\n",
+  "        G_NGLBLS = 0;\n",
+  "        reset_locals();\n",
+  "        scope_push();\n",
+  "\n",
+  "        for (pr = dt->params; pr; pr = pr->next) np++;\n",
+  "        fn->nparams = np;\n",
+  "        if (np > 0) {\n",
+  "          fn->param_offs = (long *)s2_alloc(np * (long)sizeof(long));\n",
+  "          fn->param_kinds = (int *)s2_alloc(np * (long)sizeof(int));\n",
+  "        }\n",
+  "        for (pr = dt->params; pr; pr = pr->next) {\n",
+  "          long slot = alloc_local_slot(8, 8);\n",
+  "          fn->param_offs[i] = slot;\n",
+  "          fn->param_kinds[i] = pr->type->kind;\n",
+  "          if (pr->name) add_local(pr->name, pr->type, slot);\n",
+  "          if (ty_is_flt(pr->type)) nfp++; else ngp++;\n",
+  "          i++;\n",
+  "        }\n",
+  "        fn->n_gp_named = ngp;\n",
+  "        fn->n_fp_named = nfp;\n",
+  "\n",
+  "        parse_compound(0);\n",
+  "\n",
+  "        /* Implicit return at function end (main returns 0 per C99) */\n",
+  "        if (strcmp(nm, \"main\") == 0) {\n",
+  "          ir_emit(IR_IMM, 0, 0, 0);\n",
+  "          ir_emit(IR_RET, TY_INT, 0, 0);\n",
+  "        } else {\n",
+  "          ir_emit(IR_RET, TY_VOID, 0, 0);\n",
+  "        }\n",
+  "\n",
+  "        /* Align frame to 16 bytes */\n",
+  "        if (CUR_FRAME % 16 != 0) CUR_FRAME += (16 - (CUR_FRAME % 16));\n",
+  "        fn->frame_sz = CUR_FRAME;\n",
+  "\n",
+  "        scope_pop();\n",
+  "        reset_locals();\n",
+  "        CUR_FN = NULL;\n",
+  "        break;\n",
+  "      }\n",
+  "\n",
+  "      /* Global variable or function prototype */\n",
+  "      if (nm) {\n",
+  "        if (dt->kind == TY_FUNC) {\n",
+  "          add_global(nm, dt, is_st, 1);\n",
+  "        } else if (consume('=')) {\n",
+  "          long gid;\n",
+  "          if (dt->kind == TY_ARRAY && dt->arr_len < 0) {\n",
+  "            dt->arr_len = count_array_init_len(dt->base);\n",
+  "            dt->size = dt->arr_len * ty_size(dt->base);\n",
+  "            dt->is_complete = 1;\n",
+  "          }\n",
+  "          gid = add_global(nm, dt, is_st, 0);\n",
+  "          buf_align(&G_DATA, ty_align(dt));\n",
+  "          G_GLOBS[gid].off = G_DATA.len;\n",
+  "          G_GLOBS[gid].size = ty_size(dt);\n",
+  "          G_GLOBS[gid].is_defined = 2;\n",
+  "          G_GLOBS[gid].is_bss = 0;\n",
+  "          buf_zero(&G_DATA, ty_size(dt));\n",
+  "          parse_global_init(dt, G_GLOBS[gid].off);\n",
+  "        } else {\n",
+  "          long gid = add_global(nm, dt, is_st, is_ex);\n",
+  "          if (!is_ex && G_GLOBS[gid].is_defined == 0) {\n",
+  "            G_GLOBS[gid].off = alloc_bss(ty_size(dt), ty_align(dt));\n",
+  "            G_GLOBS[gid].size = ty_size(dt);\n",
+  "            G_GLOBS[gid].is_defined = 1;\n",
+  "            G_GLOBS[gid].is_bss = 1;\n",
+  "          }\n",
+  "        }\n",
+  "      }\n",
+  "\n",
+  "      if (!consume(',')) { expect(';', \"expected ';' after top-level declaration\"); break; }\n",
+  "    }\n",
+  "    handle_pragmas();\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* ============================================================================\n",
+  " * base/cc/stage2/s2_x64.c — x86_64 Stack-Machine IR -> Machine Code Backend\n",
+  " *\n",
+  " * Supports BOTH:\n",
+  " *   - TGT_LINUX_X64 (System V AMD64 ABI: rdi,rsi,rdx,rcx,r8,r9 + xmm0..7)\n",
+  " *   - TGT_WIN_X64   (Microsoft x64 ABI:  rcx,rdx,r8,r9 + xmm0..3 + 32B shadow)\n",
+  " *\n",
+  " * Pure stack-machine codegen:\n",
+  " *   V0 = rax (float/double carried as IEEE-754 bits in eax/rax)\n",
+  " *   V1 = rcx (popped from stack)\n",
+  " *   rbx saved in function frame and used for dynamic 16-byte stack alignment\n",
+  " *   around every IR_CALL / IR_CALL_IND!\n",
+  " * ============================================================================ */\n",
+  "\n",
+  "\n",
+  "/* ---- Raw x86_64 Emission Helpers ----------------------------------------- */\n",
+  "\n",
+  "static void x1(int a) { buf_b(&G_TEXT, a); }\n",
+  "static void x2(int a, int b) { buf_b(&G_TEXT, a); buf_b(&G_TEXT, b); }\n",
+  "static void x3(int a, int b, int c) { buf_b(&G_TEXT, a); buf_b(&G_TEXT, b); buf_b(&G_TEXT, c); }\n",
+  "static void x4(int a, int b, int c, int d) { buf_b(&G_TEXT, a); buf_b(&G_TEXT, b); buf_b(&G_TEXT, c); buf_b(&G_TEXT, d); }\n",
+  "static void xu32(unsigned long v) { buf_u32(&G_TEXT, v); }\n",
+  "static void xu64(s2_u64 v) { buf_u64(&G_TEXT, v); }\n",
+  "\n",
+  "static void x_imm64_rax(s2_u64 v) { x2(0x48, 0xB8); xu64(v); }\n",
+  "static void x_imm64_rcx(s2_u64 v) { x2(0x48, 0xB9); xu64(v); }\n",
+  "static void x_lea_rbp(long off) { x3(0x48, 0x8D, 0x85); xu32((unsigned long)off); }\n",
+  "\n",
+  "static void x_load(int tyk) {\n",
+  "  switch (tyk) {\n",
+  "  case TY_BOOL:\n",
+  "  case TY_UCHAR:  x3(0x0F, 0xB6, 0x00); break;             /* movzx eax, byte [rax] */\n",
+  "  case TY_CHAR:   x4(0x48, 0x0F, 0xBE, 0x00); break;       /* movsx rax, byte [rax] */\n",
+  "  case TY_USHORT: x3(0x0F, 0xB7, 0x00); break;             /* movzx eax, word [rax] */\n",
+  "  case TY_SHORT:  x4(0x48, 0x0F, 0xBF, 0x00); break;       /* movsx rax, word [rax] */\n",
+  "  case TY_UINT:\n",
+  "  case TY_FLOAT:  x2(0x8B, 0x00); break;                   /* mov eax, dword [rax] */\n",
+  "  case TY_INT:    x3(0x48, 0x63, 0x00); break;             /* movsxd rax, dword [rax] */\n",
+  "  case TY_LONG:\n",
+  "  case TY_ULONG:\n",
+  "  case TY_DOUBLE:\n",
+  "  case TY_PTR:    x3(0x48, 0x8B, 0x00); break;             /* mov rax, qword [rax] */\n",
+  "  default: break;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* Store V0 (rax) into [rcx] */\n",
+  "static void x_store(int tyk) {\n",
+  "  switch (tyk) {\n",
+  "  case TY_BOOL:\n",
+  "    x3(0x48, 0x85, 0xC0); x3(0x0F, 0x95, 0xC0); x3(0x0F, 0xB6, 0xC0);\n",
+  "    x2(0x88, 0x01); break;\n",
+  "  case TY_CHAR:\n",
+  "  case TY_UCHAR:  x2(0x88, 0x01); break;\n",
+  "  case TY_SHORT:\n",
+  "  case TY_USHORT: x3(0x66, 0x89, 0x01); break;\n",
+  "  case TY_INT:\n",
+  "  case TY_UINT:\n",
+  "  case TY_FLOAT:  x2(0x89, 0x01); break;\n",
+  "  case TY_LONG:\n",
+  "  case TY_ULONG:\n",
+  "  case TY_DOUBLE:\n",
+  "  case TY_PTR:    x3(0x48, 0x89, 0x01); break;\n",
+  "  default: break;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "static int x_is_flt(int k) { return k == TY_FLOAT || k == TY_DOUBLE; }\n",
+  "static int x_is_u(int k) {\n",
+  "  return k == TY_BOOL || k == TY_UCHAR || k == TY_USHORT || k == TY_UINT ||\n",
+  "         k == TY_ULONG || k == TY_PTR || k == TY_ARRAY || k == TY_FUNC;\n",
+  "}\n",
+  "static int x_is_64(int k) {\n",
+  "  return k == TY_LONG || k == TY_ULONG || k == TY_PTR || k == TY_ARRAY || k == TY_FUNC;\n",
+  "}\n",
+  "\n",
+  "static void x_rax_to_xmm0_d(int from) {\n",
+  "  if (from == TY_FLOAT) {\n",
+  "    x4(0x66, 0x0F, 0x6E, 0xC0); /* movd xmm0, eax */\n",
+  "    x4(0xF3, 0x0F, 0x5A, 0xC0); /* cvtss2sd xmm0, xmm0 */\n",
+  "  } else {\n",
+  "    x1(0x66); x4(0x48, 0x0F, 0x6E, 0xC0); /* movq xmm0, rax */\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "static void x_cast(int from, int to) {\n",
+  "  if (to == TY_VOID || from == to) return;\n",
+  "  if (to == TY_BOOL) {\n",
+  "    if (x_is_flt(from)) {\n",
+  "      x_rax_to_xmm0_d(from);\n",
+  "      x4(0x66, 0x0F, 0xEF, 0xC9); /* pxor xmm1, xmm1 */\n",
+  "      x4(0x66, 0x0F, 0x2E, 0xC1); /* ucomisd xmm0, xmm1 */\n",
+  "      x3(0x0F, 0x95, 0xC0);       /* setne al */\n",
+  "      x3(0x0F, 0x9A, 0xC2);       /* setp dl */\n",
+  "      x2(0x08, 0xD0);             /* or al, dl */\n",
+  "      x3(0x0F, 0xB6, 0xC0);       /* movzx eax, al */\n",
+  "    } else {\n",
+  "      x3(0x48, 0x85, 0xC0);\n",
+  "      x3(0x0F, 0x95, 0xC0);\n",
+  "      x3(0x0F, 0xB6, 0xC0);\n",
+  "    }\n",
+  "    return;\n",
+  "  }\n",
+  "  if (x_is_flt(from) && x_is_flt(to)) {\n",
+  "    if (from == TY_FLOAT && to == TY_DOUBLE) {\n",
+  "      x4(0x66, 0x0F, 0x6E, 0xC0);\n",
+  "      x4(0xF3, 0x0F, 0x5A, 0xC0);\n",
+  "      x1(0x66); x4(0x48, 0x0F, 0x7E, 0xC0);\n",
+  "    } else if (from == TY_DOUBLE && to == TY_FLOAT) {\n",
+  "      x1(0x66); x4(0x48, 0x0F, 0x6E, 0xC0);\n",
+  "      x4(0xF2, 0x0F, 0x5A, 0xC0);\n",
+  "      x4(0x66, 0x0F, 0x7E, 0xC0);\n",
+  "    }\n",
+  "    return;\n",
+  "  }\n",
+  "  if (!x_is_flt(from) && x_is_flt(to)) {\n",
+  "    if (from == TY_ULONG || from == TY_PTR) {\n",
+  "      long jbig, jdone;\n",
+  "      x3(0x48, 0x85, 0xC0);\n",
+  "      x2(0x0F, 0x88); jbig = G_TEXT.len; xu32(0UL);\n",
+  "      x1(0xF2); x4(0x48, 0x0F, 0x2A, 0xC0);\n",
+  "      x1(0xE9); jdone = G_TEXT.len; xu32(0UL);\n",
+  "      patch_u32(&G_TEXT, jbig, (unsigned long)(G_TEXT.len - (jbig + 4)));\n",
+  "      x3(0x48, 0x89, 0xC1);\n",
+  "      x3(0x48, 0xD1, 0xE8);\n",
+  "      x4(0x48, 0x83, 0xE1, 0x01);\n",
+  "      x3(0x48, 0x09, 0xC8);\n",
+  "      x1(0xF2); x4(0x48, 0x0F, 0x2A, 0xC0);\n",
+  "      x4(0xF2, 0x0F, 0x58, 0xC0);\n",
+  "      patch_u32(&G_TEXT, jdone, (unsigned long)(G_TEXT.len - (jdone + 4)));\n",
+  "    } else {\n",
+  "      x1(0xF2); x4(0x48, 0x0F, 0x2A, 0xC0);\n",
+  "    }\n",
+  "    if (to == TY_FLOAT) {\n",
+  "      x4(0xF2, 0x0F, 0x5A, 0xC0);\n",
+  "      x4(0x66, 0x0F, 0x7E, 0xC0);\n",
+  "    } else {\n",
+  "      x1(0x66); x4(0x48, 0x0F, 0x7E, 0xC0);\n",
+  "    }\n",
+  "    return;\n",
+  "  }\n",
+  "  if (x_is_flt(from) && !x_is_flt(to)) {\n",
+  "    x_rax_to_xmm0_d(from);\n",
+  "    if (to == TY_ULONG || to == TY_PTR) {\n",
+  "      long jbig, jdone;\n",
+  "      x_imm64_rcx(S2_U64_C(0x43E00000UL, 0UL));\n",
+  "      x1(0x66); x4(0x48, 0x0F, 0x6E, 0xC9);\n",
+  "      x4(0x66, 0x0F, 0x2E, 0xC1);\n",
+  "      x2(0x0F, 0x83); jbig = G_TEXT.len; xu32(0UL);\n",
+  "      x1(0xF2); x4(0x48, 0x0F, 0x2C, 0xC0);\n",
+  "      x1(0xE9); jdone = G_TEXT.len; xu32(0UL);\n",
+  "      patch_u32(&G_TEXT, jbig, (unsigned long)(G_TEXT.len - (jbig + 4)));\n",
+  "      x4(0xF2, 0x0F, 0x5C, 0xC1);\n",
+  "      x1(0xF2); x4(0x48, 0x0F, 0x2C, 0xC0);\n",
+  "      x_imm64_rcx(S2_U64_C(0x80000000UL, 0UL));\n",
+  "      x3(0x48, 0x31, 0xC8);\n",
+  "      patch_u32(&G_TEXT, jdone, (unsigned long)(G_TEXT.len - (jdone + 4)));\n",
+  "      return;\n",
+  "    }\n",
+  "    x1(0xF2); x4(0x48, 0x0F, 0x2C, 0xC0);\n",
+  "  }\n",
+  "  switch (to) {\n",
+  "  case TY_CHAR:   x4(0x48, 0x0F, 0xBE, 0xC0); break;\n",
+  "  case TY_UCHAR:  x3(0x0F, 0xB6, 0xC0); break;\n",
+  "  case TY_SHORT:  x4(0x48, 0x0F, 0xBF, 0xC0); break;\n",
+  "  case TY_USHORT: x3(0x0F, 0xB7, 0xC0); break;\n",
+  "  case TY_INT:    x3(0x48, 0x63, 0xC0); break;\n",
+  "  case TY_UINT:   x2(0x89, 0xC0); break;\n",
+  "  default: break;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* Binary op: LHS in rax, RHS in rcx */\n",
+  "static void x_binop(int op, int tyk) {\n",
+  "  if (x_is_flt(tyk)) {\n",
+  "    if (tyk == TY_FLOAT) {\n",
+  "      x4(0x66, 0x0F, 0x6E, 0xC0); x4(0xF3, 0x0F, 0x5A, 0xC0);\n",
+  "      x4(0x66, 0x0F, 0x6E, 0xC9); x4(0xF3, 0x0F, 0x5A, 0xC9);\n",
+  "    } else {\n",
+  "      x1(0x66); x4(0x48, 0x0F, 0x6E, 0xC0);\n",
+  "      x1(0x66); x4(0x48, 0x0F, 0x6E, 0xC9);\n",
+  "    }\n",
+  "    if (op == '+' || op == '-' || op == '*' || op == '/') {\n",
+  "      if (op == '+') x4(0xF2, 0x0F, 0x58, 0xC1);\n",
+  "      else if (op == '-') x4(0xF2, 0x0F, 0x5C, 0xC1);\n",
+  "      else if (op == '*') x4(0xF2, 0x0F, 0x59, 0xC1);\n",
+  "      else x4(0xF2, 0x0F, 0x5E, 0xC1);\n",
+  "      if (tyk == TY_FLOAT) {\n",
+  "        x4(0xF2, 0x0F, 0x5A, 0xC0);\n",
+  "        x4(0x66, 0x0F, 0x7E, 0xC0);\n",
+  "      } else {\n",
+  "        x1(0x66); x4(0x48, 0x0F, 0x7E, 0xC0);\n",
+  "      }\n",
+  "      return;\n",
+  "    }\n",
+  "    if (op == TK_EQ) {\n",
+  "      x4(0x66, 0x0F, 0x2E, 0xC1); x3(0x0F, 0x94, 0xC0); x3(0x0F, 0x9B, 0xC2); x2(0x20, 0xD0); x3(0x0F, 0xB6, 0xC0);\n",
+  "    } else if (op == TK_NE) {\n",
+  "      x4(0x66, 0x0F, 0x2E, 0xC1); x3(0x0F, 0x95, 0xC0); x3(0x0F, 0x9A, 0xC2); x2(0x08, 0xD0); x3(0x0F, 0xB6, 0xC0);\n",
+  "    } else if (op == '<') {\n",
+  "      x4(0x66, 0x0F, 0x2E, 0xC8); x3(0x0F, 0x97, 0xC0); x3(0x0F, 0xB6, 0xC0);\n",
+  "    } else if (op == TK_LE) {\n",
+  "      x4(0x66, 0x0F, 0x2E, 0xC8); x3(0x0F, 0x93, 0xC0); x3(0x0F, 0xB6, 0xC0);\n",
+  "    } else if (op == '>') {\n",
+  "      x4(0x66, 0x0F, 0x2E, 0xC1); x3(0x0F, 0x97, 0xC0); x3(0x0F, 0xB6, 0xC0);\n",
+  "    } else if (op == TK_GE) {\n",
+  "      x4(0x66, 0x0F, 0x2E, 0xC1); x3(0x0F, 0x93, 0xC0); x3(0x0F, 0xB6, 0xC0);\n",
+  "    }\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  {\n",
+  "    int is_u = x_is_u(tyk);\n",
+  "    int is_64 = x_is_64(tyk);\n",
+  "    switch (op) {\n",
+  "    case '+': x3(0x48, 0x01, 0xC8); if (!is_64) x_cast(TY_LONG, tyk); break;\n",
+  "    case '-': x3(0x48, 0x29, 0xC8); if (!is_64) x_cast(TY_LONG, tyk); break;\n",
+  "    case '*': x4(0x48, 0x0F, 0xAF, 0xC1); if (!is_64) x_cast(TY_LONG, tyk); break;\n",
+  "    case '/':\n",
+  "    case '%':\n",
+  "      if (is_64) {\n",
+  "        if (is_u) { x2(0x31, 0xD2); x3(0x48, 0xF7, 0xF1); }\n",
+  "        else      { x2(0x48, 0x99); x3(0x48, 0xF7, 0xF9); }\n",
+  "        if (op == '%') x3(0x48, 0x89, 0xD0);\n",
+  "      } else {\n",
+  "        if (is_u) { x2(0x31, 0xD2); x2(0xF7, 0xF1); if (op == '%') x2(0x89, 0xD0); }\n",
+  "        else      { x1(0x99); x2(0xF7, 0xF9); if (op == '%') x3(0x48, 0x63, 0xC2); else x3(0x48, 0x63, 0xC0); }\n",
+  "      }\n",
+  "      break;\n",
+  "    case '&': x3(0x48, 0x21, 0xC8); if (!is_64) x_cast(TY_LONG, tyk); break;\n",
+  "    case '|': x3(0x48, 0x09, 0xC8); if (!is_64) x_cast(TY_LONG, tyk); break;\n",
+  "    case '^': x3(0x48, 0x31, 0xC8); if (!is_64) x_cast(TY_LONG, tyk); break;\n",
+  "    case TK_SHL:\n",
+  "      if (is_64) x3(0x48, 0xD3, 0xE0);\n",
+  "      else { x2(0xD3, 0xE0); if (!is_u) x3(0x48, 0x63, 0xC0); }\n",
+  "      break;\n",
+  "    case TK_SHR:\n",
+  "      if (is_64) { if (is_u) x3(0x48, 0xD3, 0xE8); else x3(0x48, 0xD3, 0xF8); }\n",
+  "      else { if (is_u) x2(0xD3, 0xE8); else { x2(0xD3, 0xF8); x3(0x48, 0x63, 0xC0); } }\n",
+  "      break;\n",
+  "    case TK_EQ: x3(0x48, 0x39, 0xC8); x3(0x0F, 0x94, 0xC0); x3(0x0F, 0xB6, 0xC0); break;\n",
+  "    case TK_NE: x3(0x48, 0x39, 0xC8); x3(0x0F, 0x95, 0xC0); x3(0x0F, 0xB6, 0xC0); break;\n",
+  "    case '<':   x3(0x48, 0x39, 0xC8); x3(0x0F, is_u ? 0x92 : 0x9C, 0xC0); x3(0x0F, 0xB6, 0xC0); break;\n",
+  "    case TK_LE: x3(0x48, 0x39, 0xC8); x3(0x0F, is_u ? 0x96 : 0x9E, 0xC0); x3(0x0F, 0xB6, 0xC0); break;\n",
+  "    case '>':   x3(0x48, 0x39, 0xC8); x3(0x0F, is_u ? 0x97 : 0x9F, 0xC0); x3(0x0F, 0xB6, 0xC0); break;\n",
+  "    case TK_GE: x3(0x48, 0x39, 0xC8); x3(0x0F, is_u ? 0x93 : 0x9D, 0xC0); x3(0x0F, 0xB6, 0xC0); break;\n",
+  "    default: break;\n",
+  "    }\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* Load qword from [rbx + disp32] into GP reg (0=rdi,1=rsi,2=rdx,3=rcx,4=r8,5=r9) */\n",
+  "static void x_load_sysv_gp(int idx, long disp) {\n",
+  "  static const unsigned char rex[6] = { 0x48, 0x48, 0x48, 0x48, 0x4C, 0x4C };\n",
+  "  static const unsigned char mod[6] = { 0xBB, 0xB3, 0x93, 0x8B, 0x83, 0x8B };\n",
+  "  x3(rex[idx], 0x8B, mod[idx]); xu32((unsigned long)disp);\n",
+  "}\n",
+  "\n",
+  "/* Load qword from [rbx + disp32] into Win64 GP reg (0=rcx,1=rdx,2=r8,3=r9) */\n",
+  "static void x_load_win_gp(int idx, long disp) {\n",
+  "  static const unsigned char rex[4] = { 0x48, 0x48, 0x4C, 0x4C };\n",
+  "  static const unsigned char mod[4] = { 0x8B, 0x93, 0x83, 0x8B };\n",
+  "  x3(rex[idx], 0x8B, mod[idx]); xu32((unsigned long)disp);\n",
+  "}\n",
+  "\n",
+  "/* Load float/double from [rbx + disp32] into xmm0..xmm7 */\n",
+  "static void x_load_xmm(int idx, int is_dbl, long disp) {\n",
+  "  x4(is_dbl ? 0xF2 : 0xF3, 0x0F, 0x10, (unsigned char)(0x83 | (idx << 3)));\n",
+  "  xu32((unsigned long)disp);\n",
+  "}\n",
+  "\n",
+  "/* Store incoming GP param reg into [rbp + off] (SysV: 0=rdi..5=r9) */\n",
+  "static void x_store_sysv_gp_rbp(int idx, long off) {\n",
+  "  static const unsigned char rex[6] = { 0x48, 0x48, 0x48, 0x48, 0x4C, 0x4C };\n",
+  "  static const unsigned char mod[6] = { 0xBD, 0xB5, 0x95, 0x8D, 0x85, 0x8D };\n",
+  "  x3(rex[idx], 0x89, mod[idx]); xu32((unsigned long)off);\n",
+  "}\n",
+  "\n",
+  "/* Store incoming Win64 GP param reg into [rbp + off] (0=rcx,1=rdx,2=r8,3=r9) */\n",
+  "static void x_store_win_gp_rbp(int idx, long off) {\n",
+  "  static const unsigned char rex[4] = { 0x48, 0x48, 0x4C, 0x4C };\n",
+  "  static const unsigned char mod[4] = { 0x8D, 0x95, 0x85, 0x8D };\n",
+  "  x3(rex[idx], 0x89, mod[idx]); xu32((unsigned long)off);\n",
+  "}\n",
+  "\n",
+  "/* Store incoming xmm0..xmm7 into [rbp + off] (8-byte movsd or 4-byte movss) */\n",
+  "static void x_store_xmm_rbp(int idx, int is_dbl, long off) {\n",
+  "  x4(is_dbl ? 0xF2 : 0xF3, 0x0F, 0x11, (unsigned char)(0x85 | (idx << 3)));\n",
+  "  xu32((unsigned long)off);\n",
+  "}\n",
+  "\n",
+  "/* Store full 16-byte xmm0..xmm7 into [rbp + off] (for SysV reg_save_area) */\n",
+  "static void x_store_xmm16_rbp(int idx, long off) {\n",
+  "  x3(0x0F, 0x11, (unsigned char)(0x85 | (idx << 3))); /* movups [rbp+off], xmmN */\n",
+  "  xu32((unsigned long)off);\n",
+  "}\n",
+  "\n",
+  "static void x_emit_call(int is_ind, long gid, long sig_id) {\n",
+  "  S2CallSig *cs = &G_CALL_SIGS[sig_id];\n",
+  "  int nargs = cs->nargs;\n",
+  "  int i;\n",
+  "  int is_win = (G_TARGET == TGT_WIN_X64);\n",
+  "\n",
+  "  /* Save stack pointer holding evaluated args in rbx (preserved across call!) */\n",
+  "  x3(0x48, 0x89, 0xE3); /* mov rbx, rsp */\n",
+  "\n",
+  "  if (!is_win) {\n",
+  "    /* System V AMD64 ABI */\n",
+  "    int gp_idx[64], fp_idx[64], stk_idx[64];\n",
+  "    int ngp = 0, nfp = 0, nstk = 0;\n",
+  "    long stk_bytes;\n",
+  "    for (i = 0; i < nargs; i++) {\n",
+  "      unsigned char ak = G_ARG_KINDS[cs->arg_off + i];\n",
+  "      if (ak == ARG_GP) {\n",
+  "        if (ngp < 6) gp_idx[ngp++] = i;\n",
+  "        else stk_idx[nstk++] = i;\n",
+  "      } else {\n",
+  "        if (nfp < 8) fp_idx[nfp++] = i;\n",
+  "        else stk_idx[nstk++] = i;\n",
+  "      }\n",
+  "    }\n",
+  "    stk_bytes = (long)nstk * 8L;\n",
+  "    if (stk_bytes % 16L != 0L) stk_bytes += 8L;\n",
+  "    x4(0x48, 0x83, 0xE4, 0xF0); /* and rsp, -16 */\n",
+  "    if (stk_bytes > 0) {\n",
+  "      x3(0x48, 0x81, 0xEC); xu32((unsigned long)stk_bytes); /* sub rsp, stk_bytes */\n",
+  "      for (i = 0; i < nstk; i++) {\n",
+  "        long src_disp = (long)(nargs - 1 - stk_idx[i]) * 8L;\n",
+  "        long dst_disp = (long)i * 8L;\n",
+  "        x3(0x48, 0x8B, 0x83); xu32((unsigned long)src_disp); /* mov rax, [rbx+src] */\n",
+  "        x4(0x48, 0x89, 0x84, 0x24); xu32((unsigned long)dst_disp); /* mov [rsp+dst], rax */\n",
+  "      }\n",
+  "    }\n",
+  "    for (i = 0; i < ngp; i++) {\n",
+  "      x_load_sysv_gp(i, (long)(nargs - 1 - gp_idx[i]) * 8L);\n",
+  "    }\n",
+  "    for (i = 0; i < nfp; i++) {\n",
+  "      unsigned char ak = G_ARG_KINDS[cs->arg_off + fp_idx[i]];\n",
+  "      x_load_xmm(i, ak == ARG_DBL, (long)(nargs - 1 - fp_idx[i]) * 8L);\n",
+  "    }\n",
+  "    /* AL = number of XMM args (required for SysV variadic functions!) */\n",
+  "    x1(0xB8); xu32((unsigned long)nfp);\n",
+  "  } else {\n",
+  "    /* Microsoft x64 ABI: 4 register slots + 32-byte shadow space */\n",
+  "    int total_slots = (nargs > 4) ? nargs : 4;\n",
+  "    long stk_bytes = (long)total_slots * 8L;\n",
+  "    if (stk_bytes % 16L != 0L) stk_bytes += 8L;\n",
+  "    x4(0x48, 0x83, 0xE4, 0xF0); /* and rsp, -16 */\n",
+  "    x3(0x48, 0x81, 0xEC); xu32((unsigned long)stk_bytes); /* sub rsp, stk_bytes */\n",
+  "    for (i = 4; i < nargs; i++) {\n",
+  "      long src_disp = (long)(nargs - 1 - i) * 8L;\n",
+  "      long dst_disp = (long)i * 8L;\n",
+  "      x3(0x48, 0x8B, 0x83); xu32((unsigned long)src_disp);\n",
+  "      x4(0x48, 0x89, 0x84, 0x24); xu32((unsigned long)dst_disp);\n",
+  "    }\n",
+  "    for (i = 0; i < nargs && i < 4; i++) {\n",
+  "      unsigned char ak = G_ARG_KINDS[cs->arg_off + i];\n",
+  "      long src_disp = (long)(nargs - 1 - i) * 8L;\n",
+  "      if (ak == ARG_GP) {\n",
+  "        x_load_win_gp(i, src_disp);\n",
+  "      } else {\n",
+  "        x_load_xmm(i, ak == ARG_DBL, src_disp);\n",
+  "        /* Win64 variadic rule: float/double args in slots 0..3 MUST also be passed in GPR! */\n",
+  "        if (cs->is_vararg) x_load_win_gp(i, src_disp);\n",
+  "      }\n",
+  "    }\n",
+  "  }\n",
+  "\n",
+  "  if (is_ind) {\n",
+  "    long fn_disp = (long)nargs * 8L;\n",
+  "    x3(0x4C, 0x8B, 0x9B); xu32((unsigned long)fn_disp); /* mov r11, [rbx + nargs*8] */\n",
+  "    x3(0x41, 0xFF, 0xD3); /* call r11 */\n",
+  "  } else {\n",
+  "    x1(0xE8);\n",
+  "    add_reloc(RSEC_TEXT, G_TEXT.len, RK_REL32, RT_GLOB, gid, 0);\n",
+  "    xu32(0UL);\n",
+  "  }\n",
+  "\n",
+  "  /* Restore rsp past all pushed args (+ fn ptr if indirect) */\n",
+  "  {\n",
+  "    long pop_bytes = (long)(nargs + (is_ind ? 1 : 0)) * 8L;\n",
+  "    x3(0x48, 0x8D, 0xA3); xu32((unsigned long)pop_bytes); /* lea rsp, [rbx + pop_bytes] */\n",
+  "  }\n",
+  "\n",
+  "  /* Move FP return value from xmm0 into rax */\n",
+  "  if (cs->ret_kind == TY_FLOAT) {\n",
+  "    x4(0x66, 0x0F, 0x7E, 0xC0); /* movd eax, xmm0 */\n",
+  "  } else if (cs->ret_kind == TY_DOUBLE) {\n",
+  "    x1(0x66); x4(0x48, 0x0F, 0x7E, 0xC0); /* movq rax, xmm0 */\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "typedef struct X64LblFix {\n",
+  "  long off;\n",
+  "  int  lbl;\n",
+  "} X64LblFix;\n",
+  "\n",
+  "static void x_emit_func(S2Func *fn) {\n",
+  "  int is_win = (G_TARGET == TGT_WIN_X64);\n",
+  "  long va_sz = (fn->is_vararg && !is_win) ? 176L : 0L;\n",
+  "  long va_off = fn->frame_sz + va_sz;      /* [rbp - va_off] = start of reg_save_area */\n",
+  "  long rbx_off = va_off + 8L;              /* [rbp - rbx_off] = saved rbx */\n",
+  "  long total_frame = rbx_off;\n",
+  "  long *lbl_offs = NULL;\n",
+  "  X64LblFix *lfix = NULL;\n",
+  "  long nlfix = 0, clfix = 0;\n",
+  "  int i;\n",
+  "  long opi;\n",
+  "\n",
+  "  if (total_frame % 16L != 0L) total_frame += (16L - (total_frame % 16L));\n",
+  "  fn->text_off = G_TEXT.len;\n",
+  "  G_GLOBS[fn->gid].off = fn->text_off;\n",
+  "\n",
+  "  if (fn->nlabels > 0) {\n",
+  "    lbl_offs = (long *)s2_alloc((long)fn->nlabels * (long)sizeof(long));\n",
+  "  }\n",
+  "\n",
+  "  /* Prologue */\n",
+  "  x1(0x55);                     /* push rbp */\n",
+  "  x3(0x48, 0x89, 0xE5);         /* mov rbp, rsp */\n",
+  "  x3(0x48, 0x81, 0xEC); xu32((unsigned long)total_frame); /* sub rsp, total_frame */\n",
+  "  x3(0x48, 0x89, 0x9D); xu32((unsigned long)(-rbx_off));  /* mov [rbp - rbx_off], rbx */\n",
+  "\n",
+  "  /* Spill incoming arguments into their local parameter slots */\n",
+  "  if (!is_win) {\n",
+  "    int ngp = 0, nfp = 0, nov = 0;\n",
+  "    if (fn->is_vararg) {\n",
+  "      int r;\n",
+  "      for (r = 0; r < 6; r++) x_store_sysv_gp_rbp(r, -va_off + r * 8L);\n",
+  "      for (r = 0; r < 8; r++) x_store_xmm16_rbp(r, -va_off + 48L + r * 16L);\n",
+  "    }\n",
+  "    for (i = 0; i < fn->nparams; i++) {\n",
+  "      int pk = fn->param_kinds[i];\n",
+  "      long slot = fn->param_offs[i];\n",
+  "      if (x_is_flt(pk)) {\n",
+  "        if (nfp < 8) { x_store_xmm_rbp(nfp++, pk == TY_DOUBLE, slot); }\n",
+  "        else {\n",
+  "          x3(0x48, 0x8B, 0x85); xu32((unsigned long)(16L + nov * 8L));\n",
+  "          x3(0x48, 0x89, 0x85); xu32((unsigned long)slot);\n",
+  "          nov++;\n",
+  "        }\n",
+  "      } else {\n",
+  "        if (ngp < 6) { x_store_sysv_gp_rbp(ngp++, slot); }\n",
+  "        else {\n",
+  "          x3(0x48, 0x8B, 0x85); xu32((unsigned long)(16L + nov * 8L));\n",
+  "          x3(0x48, 0x89, 0x85); xu32((unsigned long)slot);\n",
+  "          nov++;\n",
+  "        }\n",
+  "      }\n",
+  "    }\n",
+  "  } else {\n",
+  "    /* Win64 MS-ABI */\n",
+  "    if (fn->is_vararg) {\n",
+  "      int r;\n",
+  "      for (r = 0; r < 4; r++) x_store_win_gp_rbp(r, 16L + r * 8L);\n",
+  "    }\n",
+  "    for (i = 0; i < fn->nparams; i++) {\n",
+  "      int pk = fn->param_kinds[i];\n",
+  "      long slot = fn->param_offs[i];\n",
+  "      if (i < 4) {\n",
+  "        if (x_is_flt(pk)) x_store_xmm_rbp(i, pk == TY_DOUBLE, slot);\n",
+  "        else x_store_win_gp_rbp(i, slot);\n",
+  "      } else {\n",
+  "        x3(0x48, 0x8B, 0x85); xu32((unsigned long)(16L + i * 8L));\n",
+  "        x3(0x48, 0x89, 0x85); xu32((unsigned long)slot);\n",
+  "      }\n",
+  "    }\n",
+  "  }\n",
+  "\n",
+  "  /* Translate every IR opcode */\n",
+  "  for (opi = 0; opi < fn->nops; opi++) {\n",
+  "    S2Op *o = &fn->ops[opi];\n",
+  "    switch (o->op) {\n",
+  "    case IR_NOP: break;\n",
+  "    case IR_LABEL:\n",
+  "      lbl_offs[(long)o->a] = G_TEXT.len;\n",
+  "      break;\n",
+  "    case IR_IMM:\n",
+  "      x_imm64_rax((s2_u64)o->a);\n",
+  "      break;\n",
+  "    case IR_LEA_LOCAL:\n",
+  "      x_lea_rbp((long)o->a);\n",
+  "      break;\n",
+  "    case IR_LEA_RO:\n",
+  "      x3(0x48, 0x8D, 0x05);\n",
+  "      add_reloc(RSEC_TEXT, G_TEXT.len, RK_RIP32, RT_RODATA, 0, o->a);\n",
+  "      xu32(0UL);\n",
+  "      break;\n",
+  "    case IR_LEA_FUNC:\n",
+  "      x3(0x48, 0x8D, 0x05);\n",
+  "      add_reloc(RSEC_TEXT, G_TEXT.len, RK_RIP32, RT_GLOB, (long)o->a, 0);\n",
+  "      xu32(0UL);\n",
+  "      break;\n",
+  "    case IR_LEA_GLOBAL: {\n",
+  "      S2Global *g = &G_GLOBS[(long)o->a];\n",
+  "      if (!g->is_defined && g->imp_idx >= 0) {\n",
+  "        /* External data symbol: load address from GOT/IAT slot! */\n",
+  "        x3(0x48, 0x8B, 0x05);\n",
+  "        add_reloc(RSEC_TEXT, G_TEXT.len, RK_RIP32, RT_GOT, g->imp_idx, 0);\n",
+  "        xu32(0UL);\n",
+  "        if (o->b != 0) {\n",
+  "          x_imm64_rcx((s2_u64)o->b);\n",
+  "          x3(0x48, 0x01, 0xC8);\n",
+  "        }\n",
+  "      } else {\n",
+  "        x3(0x48, 0x8D, 0x05);\n",
+  "        add_reloc(RSEC_TEXT, G_TEXT.len, RK_RIP32, RT_GLOB, (long)o->a, o->b);\n",
+  "        xu32(0UL);\n",
+  "      }\n",
+  "      break;\n",
+  "    }\n",
+  "    case IR_LOAD:\n",
+  "      x_load((int)o->a);\n",
+  "      break;\n",
+  "    case IR_STORE:\n",
+  "      x1(0x59); /* pop rcx (addr) */\n",
+  "      x_store((int)o->a);\n",
+  "      break;\n",
+  "    case IR_MEMCPY:\n",
+  "      x1(0x59); /* pop rcx (dst) */\n",
+  "      x3(0x48, 0x89, 0xCA); /* mov rdx, rcx */\n",
+  "      x3(0x48, 0x89, 0xCF); /* mov rdi, rcx */\n",
+  "      x3(0x48, 0x89, 0xC6); /* mov rsi, rax */\n",
+  "      x_imm64_rcx((s2_u64)o->a);\n",
+  "      x1(0xFC); x2(0xF3, 0xA4); /* cld; rep movsb */\n",
+  "      x3(0x48, 0x89, 0xD0); /* mov rax, rdx */\n",
+  "      break;\n",
+  "    case IR_ZERO:\n",
+  "      x3(0x48, 0x89, 0xC2); /* mov rdx, rax */\n",
+  "      x3(0x48, 0x89, 0xC7); /* mov rdi, rax */\n",
+  "      x2(0x31, 0xC0);       /* xor eax, eax */\n",
+  "      x_imm64_rcx((s2_u64)o->a);\n",
+  "      x1(0xFC); x2(0xF3, 0xAA); /* cld; rep stosb */\n",
+  "      x3(0x48, 0x89, 0xD0); /* mov rax, rdx */\n",
+  "      break;\n",
+  "    case IR_PUSH:\n",
+  "      x1(0x50);\n",
+  "      break;\n",
+  "    case IR_POP_V1:\n",
+  "      x1(0x59);\n",
+  "      break;\n",
+  "    case IR_BINOP:\n",
+  "      /* Stack top = LHS, rax = RHS. Move RHS -> rcx, pop LHS -> rax! */\n",
+  "      x3(0x48, 0x89, 0xC1); /* mov rcx, rax */\n",
+  "      x1(0x58);             /* pop rax (LHS) */\n",
+  "      if (o->a == '+' && o->c != 0) {\n",
+  "        /* Scale LHS (rax) by o->c before adding RHS (rcx) */\n",
+  "        x3(0x48, 0x89, 0xCA); /* mov rdx, rcx */\n",
+  "        x_imm64_rcx((s2_u64)o->c);\n",
+  "        x4(0x48, 0x0F, 0xAF, 0xC1); /* imul rax, rcx */\n",
+  "        x3(0x48, 0x89, 0xD1); /* mov rcx, rdx */\n",
+  "      }\n",
+  "      x_binop((int)o->a, (int)o->b);\n",
+  "      break;\n",
+  "    case IR_UNOP:\n",
+  "      if (o->a == UOP_NEG) {\n",
+  "        if (o->b == TY_FLOAT) {\n",
+  "          x_imm64_rcx((s2_u64)0x80000000UL); x3(0x48, 0x31, 0xC8);\n",
+  "        } else if (o->b == TY_DOUBLE) {\n",
+  "          x_imm64_rcx(S2_U64_C(0x80000000UL, 0UL)); x3(0x48, 0x31, 0xC8);\n",
+  "        } else {\n",
+  "          x3(0x48, 0xF7, 0xD8);\n",
+  "          if (!x_is_64((int)o->b)) x_cast(TY_LONG, (int)o->b);\n",
+  "        }\n",
+  "      } else if (o->a == UOP_BITNOT) {\n",
+  "        x3(0x48, 0xF7, 0xD0);\n",
+  "        if (!x_is_64((int)o->b)) x_cast(TY_LONG, (int)o->b);\n",
+  "      } else if (o->a == UOP_LNOT) {\n",
+  "        if (x_is_flt((int)o->b)) x_cast((int)o->b, TY_BOOL);\n",
+  "        x3(0x48, 0x85, 0xC0);\n",
+  "        x3(0x0F, 0x94, 0xC0);\n",
+  "        x3(0x0F, 0xB6, 0xC0);\n",
+  "      } else if (o->a == UOP_BSWAP32) {\n",
+  "        x2(0x0F, 0xC8); /* bswap eax */\n",
+  "      } else if (o->a == UOP_BSWAP64) {\n",
+  "        x3(0x48, 0x0F, 0xC8); /* bswap rax */\n",
+  "      }\n",
+  "      break;\n",
+  "    case IR_CAST:\n",
+  "      if (o->c == 1) {\n",
+  "        /* Cast top-of-stack slot while preserving rax in rdx */\n",
+  "        x3(0x48, 0x89, 0xC2); /* mov rdx, rax */\n",
+  "        x1(0x58);             /* pop rax */\n",
+  "        x_cast((int)o->a, (int)o->b);\n",
+  "        x1(0x50);             /* push rax */\n",
+  "        x3(0x48, 0x89, 0xD0); /* mov rax, rdx */\n",
+  "      } else {\n",
+  "        x_cast((int)o->a, (int)o->b);\n",
+  "      }\n",
+  "      break;\n",
+  "    case IR_JMP:\n",
+  "      x1(0xE9);\n",
+  "      if (nlfix >= clfix) {\n",
+  "        clfix = clfix ? clfix * 2 : 128;\n",
+  "        lfix = (X64LblFix *)s2_realloc(lfix, clfix * (long)sizeof(X64LblFix));\n",
+  "      }\n",
+  "      lfix[nlfix].off = G_TEXT.len; lfix[nlfix].lbl = (int)o->a; nlfix++;\n",
+  "      xu32(0UL);\n",
+  "      break;\n",
+  "    case IR_JZ:\n",
+  "    case IR_JNZ:\n",
+  "      if (o->b) x_cast(TY_DOUBLE, TY_BOOL);\n",
+  "      x3(0x48, 0x85, 0xC0);\n",
+  "      x2(0x0F, (o->op == IR_JZ) ? 0x84 : 0x85);\n",
+  "      if (nlfix >= clfix) {\n",
+  "        clfix = clfix ? clfix * 2 : 128;\n",
+  "        lfix = (X64LblFix *)s2_realloc(lfix, clfix * (long)sizeof(X64LblFix));\n",
+  "      }\n",
+  "      lfix[nlfix].off = G_TEXT.len; lfix[nlfix].lbl = (int)o->a; nlfix++;\n",
+  "      xu32(0UL);\n",
+  "      break;\n",
+  "    case IR_CALL:\n",
+  "      x_emit_call(0, (long)o->a, (long)o->b);\n",
+  "      break;\n",
+  "    case IR_CALL_IND:\n",
+  "      x_emit_call(1, 0, (long)o->a);\n",
+  "      break;\n",
+  "    case IR_RET:\n",
+  "      if (o->a == TY_FLOAT) {\n",
+  "        x4(0x66, 0x0F, 0x6E, 0xC0); /* movd xmm0, eax */\n",
+  "      } else if (o->a == TY_DOUBLE) {\n",
+  "        x1(0x66); x4(0x48, 0x0F, 0x6E, 0xC0); /* movq xmm0, rax */\n",
+  "      }\n",
+  "      x3(0x48, 0x8B, 0x9D); xu32((unsigned long)(-rbx_off)); /* mov rbx, [rbp - rbx_off] */\n",
+  "      x3(0x48, 0x89, 0xEC); /* mov rsp, rbp */\n",
+  "      x1(0x5D);             /* pop rbp */\n",
+  "      x1(0xC3);             /* ret */\n",
+  "      break;\n",
+  "    case IR_VA_START:\n",
+  "      if (!is_win) {\n",
+  "        /* SysV AMD64: rax = pointer to va_list struct (24 bytes) */\n",
+  "        long gp_o = (long)o->a * 8L;\n",
+  "        long fp_o = 48L + (long)o->b * 16L;\n",
+  "        long ov_slots = 0;\n",
+  "        if (o->a > 6) { ov_slots += ((long)o->a - 6L); gp_o = 48L; }\n",
+  "        if (o->b > 8) { ov_slots += ((long)o->b - 8L); fp_o = 176L; }\n",
+  "        /* [rax + 0] = gp_o (u32), [rax + 4] = fp_o (u32) */\n",
+  "        x2(0xC7, 0x00); xu32((unsigned long)gp_o);\n",
+  "        x3(0xC7, 0x40, 0x04); xu32((unsigned long)fp_o);\n",
+  "        /* [rax + 8] = rbp + 16 + ov_slots*8 (overflow_arg_area) */\n",
+  "        x3(0x48, 0x8D, 0x8D); xu32((unsigned long)(16L + ov_slots * 8L)); /* lea rcx, [rbp+...] */\n",
+  "        x4(0x48, 0x89, 0x48, 0x08); /* mov [rax+8], rcx */\n",
+  "        /* [rax + 16] = rbp - va_off (reg_save_area) */\n",
+  "        x3(0x48, 0x8D, 0x8D); xu32((unsigned long)(-va_off)); /* lea rcx, [rbp - va_off] */\n",
+  "        x4(0x48, 0x89, 0x48, 0x10); /* mov [rax+16], rcx */\n",
+  "      } else {\n",
+  "        /* Win64: rax = &ap (char **); *ap = rbp + 16 + nparams*8 */\n",
+  "        x3(0x48, 0x8D, 0x8D); xu32((unsigned long)(16L + (long)fn->nparams * 8L));\n",
+  "        x3(0x48, 0x89, 0x08); /* mov [rax], rcx */\n",
+  "      }\n",
+  "      break;\n",
+  "    case IR_VA_COPY:\n",
+  "      x1(0x59); /* pop rcx (dst) */\n",
+  "      if (!is_win) {\n",
+  "        /* Copy 24 bytes [rax] -> [rcx] */\n",
+  "        x3(0x48, 0x8B, 0x10);       x3(0x48, 0x89, 0x11);\n",
+  "        x4(0x48, 0x8B, 0x50, 0x08); x4(0x48, 0x89, 0x51, 0x08);\n",
+  "        x4(0x48, 0x8B, 0x50, 0x10); x4(0x48, 0x89, 0x51, 0x10);\n",
+  "      } else {\n",
+  "        /* Copy 8 bytes [rax] -> [rcx] */\n",
+  "        x3(0x48, 0x8B, 0x10); x3(0x48, 0x89, 0x11);\n",
+  "      }\n",
+  "      break;\n",
+  "    case IR_VA_ARG:\n",
+  "      if (!is_win) {\n",
+  "        /* SysV AMD64 va_arg: rax = ap (struct __s2_va_elem *) */\n",
+  "        if (x_is_flt((int)o->a)) {\n",
+  "          long jov, jdn;\n",
+  "          x3(0x8B, 0x50, 0x04);             /* mov edx, [rax+4] (fp_offset) */\n",
+  "          x3(0x81, 0xFA, 0xB0); x3(0,0,0);  /* cmp edx, 176 */\n",
+  "          x2(0x0F, 0x83); jov = G_TEXT.len; xu32(0UL); /* jae overflow */\n",
+  "          x4(0x48, 0x8B, 0x48, 0x10);       /* mov rcx, [rax+16] (reg_save_area) */\n",
+  "          x3(0x48, 0x01, 0xD1);             /* add rcx, rdx */\n",
+  "          x3(0x83, 0xC2, 0x10);             /* add edx, 16 */\n",
+  "          x3(0x89, 0x50, 0x04);             /* mov [rax+4], edx */\n",
+  "          x3(0x48, 0x89, 0xC8);             /* mov rax, rcx */\n",
+  "          x1(0xE9); jdn = G_TEXT.len; xu32(0UL);\n",
+  "          patch_u32(&G_TEXT, jov, (unsigned long)(G_TEXT.len - (jov + 4)));\n",
+  "          x4(0x48, 0x8B, 0x48, 0x08);       /* mov rcx, [rax+8] (overflow_arg_area) */\n",
+  "          x4(0x48, 0x8D, 0x51, 0x08);       /* lea rdx, [rcx+8] */\n",
+  "          x4(0x48, 0x89, 0x50, 0x08);       /* mov [rax+8], rdx */\n",
+  "          x3(0x48, 0x89, 0xC8);             /* mov rax, rcx */\n",
+  "          patch_u32(&G_TEXT, jdn, (unsigned long)(G_TEXT.len - (jdn + 4)));\n",
+  "          x_load((int)o->a);\n",
+  "        } else {\n",
+  "          long jov, jdn;\n",
+  "          x2(0x8B, 0x10);                   /* mov edx, [rax] (gp_offset) */\n",
+  "          x3(0x83, 0xFA, 0x30);             /* cmp edx, 48 */\n",
+  "          x2(0x0F, 0x83); jov = G_TEXT.len; xu32(0UL);\n",
+  "          x4(0x48, 0x8B, 0x48, 0x10);       /* mov rcx, [rax+16] */\n",
+  "          x3(0x48, 0x01, 0xD1);             /* add rcx, rdx */\n",
+  "          x3(0x83, 0xC2, 0x08);             /* add edx, 8 */\n",
+  "          x2(0x89, 0x10);                   /* mov [rax], edx */\n",
+  "          x3(0x48, 0x89, 0xC8);             /* mov rax, rcx */\n",
+  "          x1(0xE9); jdn = G_TEXT.len; xu32(0UL);\n",
+  "          patch_u32(&G_TEXT, jov, (unsigned long)(G_TEXT.len - (jov + 4)));\n",
+  "          x4(0x48, 0x8B, 0x48, 0x08);       /* mov rcx, [rax+8] */\n",
+  "          x4(0x48, 0x8D, 0x51, 0x08);       /* lea rdx, [rcx+8] */\n",
+  "          x4(0x48, 0x89, 0x50, 0x08);       /* mov [rax+8], rdx */\n",
+  "          x3(0x48, 0x89, 0xC8);             /* mov rax, rcx */\n",
+  "          patch_u32(&G_TEXT, jdn, (unsigned long)(G_TEXT.len - (jdn + 4)));\n",
+  "          x_load((int)o->a);\n",
+  "        }\n",
+  "      } else {\n",
+  "        /* Win64: rax = &ap (char **); p = *ap; *ap = p + 8; load *p */\n",
+  "        x3(0x48, 0x8B, 0x08);       /* mov rcx, [rax] */\n",
+  "        x4(0x48, 0x8D, 0x51, 0x08); /* lea rdx, [rcx+8] */\n",
+  "        x3(0x48, 0x89, 0x10);       /* mov [rax], rdx */\n",
+  "        x3(0x48, 0x89, 0xC8);       /* mov rax, rcx */\n",
+  "        x_load((int)o->a);\n",
+  "      }\n",
+  "      break;\n",
+  "    case IR_BF_LOAD: {\n",
+  "      int shl = 64 - (int)(o->a + o->b);\n",
+  "      int shr = 64 - (int)o->b;\n",
+  "      if (shl > 0) { x4(0x48, 0xC1, 0xE0, shl); }\n",
+  "      if (shr > 0) { x4(0x48, 0xC1, o->c ? 0xF8 : 0xE8, shr); }\n",
+  "      break;\n",
+  "    }\n",
+  "    case IR_BF_STORE: {\n",
+  "      s2_u64 mask = (o->b >= 64) ? ~((s2_u64)0) : ((((s2_u64)1) << (int)o->b) - (s2_u64)1);\n",
+  "      s2_u64 smask = mask << (int)o->a;\n",
+  "      /* Stack top = addr, rax = val */\n",
+  "      x1(0x59); /* pop rcx (addr) */\n",
+  "      x3(0x48, 0x89, 0xCA); /* mov rdx, rcx (save addr) */\n",
+  "      x_imm64_rcx(mask);\n",
+  "      x3(0x48, 0x21, 0xC8); /* and rax, mask */\n",
+  "      if (o->a > 0) { x4(0x48, 0xC1, 0xE0, (int)o->a); } /* shl rax, bit_off */\n",
+  "      x1(0x50); /* push shifted_val */\n",
+  "      x3(0x48, 0x89, 0xD0); /* mov rax, rdx (addr) */\n",
+  "      x_load((int)o->c);    /* rax = old storage */\n",
+  "      x_imm64_rcx(~smask);\n",
+  "      x3(0x48, 0x21, 0xC8); /* and rax, ~smask */\n",
+  "      x1(0x59); /* pop rcx (shifted_val) */\n",
+  "      x3(0x48, 0x09, 0xC8); /* or rax, rcx */\n",
+  "      x3(0x48, 0x89, 0xD1); /* mov rcx, rdx (addr) */\n",
+  "      x_store((int)o->c);\n",
+  "      break;\n",
+  "    }\n",
+  "    default: break;\n",
+  "    }\n",
+  "  }\n",
+  "\n",
+  "  /* Patch all intra-function jumps */\n",
+  "  for (opi = 0; opi < nlfix; opi++) {\n",
+  "    long target = lbl_offs[lfix[opi].lbl];\n",
+  "    patch_u32(&G_TEXT, lfix[opi].off, (unsigned long)(target - (lfix[opi].off + 4L)));\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* Static Linux x86_64 runtime stubs (_s1_syscall, _s1_setjmp, _s1_longjmp) using SysV AMD64 ABI */\n",
+  "static void x_emit_static_linux_stubs(void) {\n",
+  "  long gid;\n",
+  "  gid = find_global(\"_s1_syscall\");\n",
+  "  if (gid >= 0 && !G_GLOBS[gid].is_defined) {\n",
+  "    G_GLOBS[gid].is_func = 1; G_GLOBS[gid].is_defined = 2; G_GLOBS[gid].off = G_TEXT.len;\n",
+  "    /* SysV: rdi=n, rsi=a1, rdx=a2, rcx=a3, r8=a4, r9=a5, [rsp+8]=a6\n",
+  "       Linux syscall: rax=n, rdi=a1, rsi=a2, rdx=a3, r10=a4, r8=a5, r9=a6 */\n",
+  "    x3(0x48, 0x89, 0xF8);             /* mov rax, rdi */\n",
+  "    x3(0x48, 0x89, 0xF7);             /* mov rdi, rsi */\n",
+  "    x3(0x48, 0x89, 0xD6);             /* mov rsi, rdx */\n",
+  "    x3(0x48, 0x89, 0xCA);             /* mov rdx, rcx */\n",
+  "    x3(0x4D, 0x89, 0xC2);             /* mov r10, r8  */\n",
+  "    x3(0x4D, 0x89, 0xC8);             /* mov r8,  r9  */\n",
+  "    x1(0x4C); x4(0x8B, 0x4C, 0x24, 0x08); /* mov r9, [rsp+8] */\n",
+  "    x2(0x0F, 0x05);                   /* syscall */\n",
+  "    x1(0xC3);                         /* ret */\n",
+  "  }\n",
+  "  gid = find_global(\"_s1_setjmp\");\n",
+  "  if (gid >= 0 && !G_GLOBS[gid].is_defined) {\n",
+  "    G_GLOBS[gid].is_func = 1; G_GLOBS[gid].is_defined = 2; G_GLOBS[gid].off = G_TEXT.len;\n",
+  "    /* rdi = env */\n",
+  "    x3(0x48, 0x89, 0x2F);                 /* mov [rdi+0], rbp */\n",
+  "    x1(0x48); x4(0x8D, 0x44, 0x24, 0x08); /* lea rax, [rsp+8] */\n",
+  "    x4(0x48, 0x89, 0x47, 0x08);           /* mov [rdi+8], rax */\n",
+  "    x4(0x48, 0x8B, 0x04, 0x24);           /* mov rax, [rsp] */\n",
+  "    x4(0x48, 0x89, 0x47, 0x10);           /* mov [rdi+16], rax */\n",
+  "    x4(0x48, 0x89, 0x5F, 0x18);           /* mov [rdi+24], rbx */\n",
+  "    x4(0x4C, 0x89, 0x67, 0x20);           /* mov [rdi+32], r12 */\n",
+  "    x4(0x4C, 0x89, 0x6F, 0x28);           /* mov [rdi+40], r13 */\n",
+  "    x4(0x4C, 0x89, 0x77, 0x30);           /* mov [rdi+48], r14 */\n",
+  "    x4(0x4C, 0x89, 0x7F, 0x38);           /* mov [rdi+56], r15 */\n",
+  "    x2(0x31, 0xC0); x1(0xC3);\n",
+  "  }\n",
+  "  gid = find_global(\"_s1_longjmp\");\n",
+  "  if (gid >= 0 && !G_GLOBS[gid].is_defined) {\n",
+  "    G_GLOBS[gid].is_func = 1; G_GLOBS[gid].is_defined = 2; G_GLOBS[gid].off = G_TEXT.len;\n",
+  "    /* rdi = env, esi = val */\n",
+  "    x3(0x48, 0x63, 0xC6);                 /* movsxd rax, esi */\n",
+  "    x2(0x85, 0xC0); x2(0x75, 0x02); x2(0xFF, 0xC0);\n",
+  "    x3(0x48, 0x8B, 0x2F);                 /* mov rbp, [rdi+0] */\n",
+  "    x4(0x48, 0x8B, 0x67, 0x08);           /* mov rsp, [rdi+8] */\n",
+  "    x4(0x48, 0x8B, 0x4F, 0x10);           /* mov rcx, [rdi+16] */\n",
+  "    x4(0x48, 0x8B, 0x5F, 0x18);           /* mov rbx, [rdi+24] */\n",
+  "    x4(0x4C, 0x8B, 0x67, 0x20);           /* mov r12, [rdi+32] */\n",
+  "    x4(0x4C, 0x8B, 0x6F, 0x28);           /* mov r13, [rdi+40] */\n",
+  "    x4(0x4C, 0x8B, 0x77, 0x30);           /* mov r14, [rdi+48] */\n",
+  "    x4(0x4C, 0x8B, 0x7F, 0x38);           /* mov r15, [rdi+56] */\n",
+  "    x2(0xFF, 0xE1);                       /* jmp rcx */\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "void emit_x64_all(void) {\n",
+  "  long main_gid = find_global(\"main\");\n",
+  "  long i;\n",
+  "  if (main_gid < 0 || !G_GLOBS[main_gid].is_defined) {\n",
+  "    s2_die(\"undefined reference to 'main'\");\n",
+  "  }\n",
+  "\n",
+  "  /* Register CRT entry imports before collecting imports */\n",
+  "  if (G_TARGET == TGT_LINUX_X64 && G_STATIC) {\n",
+  "    x_emit_static_linux_stubs();\n",
+  "  } else if (G_TARGET == TGT_LINUX_X64 && !G_STATIC) {\n",
+  "    s2_ensure_extern_func(\"__libc_start_main\");\n",
+  "  } else if (G_TARGET == TGT_WIN_X64) {\n",
+  "    s2_ensure_extern_func(\"__getmainargs\");\n",
+  "    s2_ensure_extern_func(\"exit\");\n",
+  "    s2_ensure_extern_func(\"ExitProcess\");\n",
+  "  }\n",
+  "\n",
+  "  collect_imports();\n",
+  "\n",
+  "  /* Emit entry point _start */\n",
+  "  buf_align(&G_TEXT, 16);\n",
+  "  G_ENTRY_OFF = G_TEXT.len;\n",
+  "\n",
+  "  if (G_TARGET == TGT_LINUX_X64 && G_STATIC) {\n",
+  "    long env_gid = find_global(\"environ\");\n",
+  "    x3(0x48, 0x31, 0xED);             /* xor rbp, rbp */\n",
+  "    x4(0x48, 0x8B, 0x3C, 0x24);       /* mov rdi, [rsp] ; argc */\n",
+  "    x1(0x48); x4(0x8D, 0x74, 0x24, 0x08); /* lea rsi, [rsp+8] ; argv */\n",
+  "    x1(0x48); x4(0x8D, 0x54, 0xFE, 0x08); /* lea rdx, [rsi+rdi*8+8] ; envp */\n",
+  "    if (env_gid >= 0 && G_GLOBS[env_gid].is_defined) {\n",
+  "      x3(0x48, 0x8D, 0x05);\n",
+  "      add_reloc(RSEC_TEXT, G_TEXT.len, RK_RIP32, RT_GLOB, env_gid, 0);\n",
+  "      xu32(0UL);\n",
+  "      x3(0x48, 0x89, 0x10); /* mov [rax], rdx */\n",
+  "    }\n",
+  "    x4(0x48, 0x83, 0xE4, 0xF0);       /* and rsp, -16 */\n",
+  "    x1(0xE8);\n",
+  "    add_reloc(RSEC_TEXT, G_TEXT.len, RK_REL32, RT_GLOB, main_gid, 0);\n",
+  "    xu32(0UL);\n",
+  "    x2(0x89, 0xC7);                   /* mov edi, eax */\n",
+  "    x1(0xB8); xu32(231UL);            /* exit_group */\n",
+  "    x2(0x0F, 0x05);\n",
+  "    x1(0xB8); xu32(60UL);             /* exit */\n",
+  "    x2(0x0F, 0x05);\n",
+  "  } else if (G_TARGET == TGT_LINUX_X64) {\n",
+  "    /* Dynamic ELF64: call __libc_start_main(main, argc, argv, 0, 0, 0, sp) */\n",
+  "    long lsm_gid = find_global(\"__libc_start_main\");\n",
+  "    x3(0x48, 0x31, 0xED);             /* xor rbp, rbp */\n",
+  "    x3(0x48, 0x8D, 0x3D);             /* lea rdi, [rip + main] */\n",
+  "    add_reloc(RSEC_TEXT, G_TEXT.len, RK_RIP32, RT_GLOB, main_gid, 0);\n",
+  "    xu32(0UL);\n",
+  "    x4(0x48, 0x8B, 0x34, 0x24);       /* mov rsi, [rsp] */\n",
+  "    x1(0x48); x4(0x8D, 0x54, 0x24, 0x08); /* lea rdx, [rsp+8] */\n",
+  "    x3(0x48, 0x31, 0xC9);             /* xor rcx, rcx */\n",
+  "    x3(0x4D, 0x31, 0xC0);             /* xor r8, r8 */\n",
+  "    x3(0x4D, 0x31, 0xC9);             /* xor r9, r9 */\n",
+  "    x3(0x49, 0x89, 0xE2);             /* mov r10, rsp */\n",
+  "    x4(0x48, 0x83, 0xE4, 0xF0);       /* and rsp, -16 */\n",
+  "    x1(0x50);                         /* push rax (align) */\n",
+  "    x2(0x41, 0x52);                   /* push r10 (stack_end) */\n",
+  "    x1(0xE8);\n",
+  "    add_reloc(RSEC_TEXT, G_TEXT.len, RK_REL32, RT_GLOB, lsm_gid, 0);\n",
+  "    xu32(0UL);\n",
+  "    x1(0xF4);                         /* hlt */\n",
+  "  } else if (G_TARGET == TGT_WIN_X64) {\n",
+  "    /* Windows x64 PE32+ entry: call __getmainargs(&argc,&argv,&envp,0,&si) -> main -> exit -> ExitProcess */\n",
+  "    long gma_gid = find_global(\"__getmainargs\");\n",
+  "    long ex_gid = find_global(\"exit\");\n",
+  "    long ep_gid = find_global(\"ExitProcess\");\n",
+  "    /* sub rsp, 96 (aligned: entry RSP is 8 mod 16 -> sub 88 -> 0 mod 16! Use push rbp; mov rbp, rsp; sub rsp, 96) */\n",
+  "    x1(0x55); x3(0x48, 0x89, 0xE5);\n",
+  "    x4(0x48, 0x83, 0xE4, 0xF0);       /* and rsp, -16 */\n",
+  "    x4(0x48, 0x83, 0xEC, 0x60);       /* sub rsp, 96: [rsp+0..31]=shadow, [rsp+32]=arg5, [rsp+48]=argc, [rsp+56]=argv, [rsp+64]=envp, [rsp+72]=si */\n",
+  "    x1(0x48); x4(0xC7, 0x44, 0x24, 0x30); xu32(0UL); /* argc=0 */\n",
+  "    x1(0x48); x4(0xC7, 0x44, 0x24, 0x38); xu32(0UL); /* argv=0 */\n",
+  "    x1(0x48); x4(0xC7, 0x44, 0x24, 0x40); xu32(0UL); /* envp=0 */\n",
+  "    x1(0x48); x4(0xC7, 0x44, 0x24, 0x48); xu32(0UL); /* si=0 */\n",
+  "    x1(0x48); x4(0x8D, 0x4C, 0x24, 0x30); /* lea rcx, [rsp+48] (&argc) */\n",
+  "    x1(0x48); x4(0x8D, 0x54, 0x24, 0x38); /* lea rdx, [rsp+56] (&argv) */\n",
+  "    x1(0x4C); x4(0x8D, 0x44, 0x24, 0x40); /* lea r8,  [rsp+64] (&envp) */\n",
+  "    x3(0x4D, 0x31, 0xC9);                 /* xor r9, r9 (dowildcard=0) */\n",
+  "    x1(0x48); x4(0x8D, 0x44, 0x24, 0x48); /* lea rax, [rsp+72] (&si) */\n",
+  "    x1(0x48); x4(0x89, 0x44, 0x24, 0x20); /* mov [rsp+32], rax */\n",
+  "    x1(0xE8);\n",
+  "    add_reloc(RSEC_TEXT, G_TEXT.len, RK_REL32, RT_GLOB, gma_gid, 0);\n",
+  "    xu32(0UL);\n",
+  "    /* Call main(argc, argv, envp) */\n",
+  "    x4(0x8B, 0x4C, 0x24, 0x30);           /* mov ecx, [rsp+48] */\n",
+  "    x1(0x48); x4(0x8B, 0x54, 0x24, 0x38); /* mov rdx, [rsp+56] */\n",
+  "    x1(0x4C); x4(0x8B, 0x44, 0x24, 0x40); /* mov r8,  [rsp+64] */\n",
+  "    x1(0xE8);\n",
+  "    add_reloc(RSEC_TEXT, G_TEXT.len, RK_REL32, RT_GLOB, main_gid, 0);\n",
+  "    xu32(0UL);\n",
+  "    /* Call msvcrt exit(ret), then ExitProcess(ret) */\n",
+  "    x2(0x89, 0xC3);                       /* mov ebx, eax */\n",
+  "    x2(0x89, 0xD9);                       /* mov ecx, ebx */\n",
+  "    x1(0xE8);\n",
+  "    add_reloc(RSEC_TEXT, G_TEXT.len, RK_REL32, RT_GLOB, ex_gid, 0);\n",
+  "    xu32(0UL);\n",
+  "    x2(0x89, 0xD9);                       /* mov ecx, ebx */\n",
+  "    x1(0xE8);\n",
+  "    add_reloc(RSEC_TEXT, G_TEXT.len, RK_REL32, RT_GLOB, ep_gid, 0);\n",
+  "    xu32(0UL);\n",
+  "    x1(0xF4);\n",
+  "  }\n",
+  "\n",
+  "  /* Emit 6-byte jump thunks for every imported external function */\n",
+  "  for (i = 0; i < G_NIMPS; i++) {\n",
+  "    if (G_IMPS[i].is_func) {\n",
+  "      G_IMPS[i].thunk_off = G_TEXT.len;\n",
+  "      x2(0xFF, 0x25); /* jmp qword ptr [rip + disp32] */\n",
+  "      add_reloc(RSEC_TEXT, G_TEXT.len, RK_RIP32, RT_GOT, i, 0);\n",
+  "      xu32(0UL);\n",
+  "    }\n",
+  "  }\n",
+  "\n",
+  "  /* Emit all defined functions */\n",
+  "  for (i = 0; i < G_NFUNCS; i++) {\n",
+  "    buf_align(&G_TEXT, 16);\n",
+  "    x_emit_func(&G_FUNCS[i]);\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* ============================================================================\n",
+  " * base/cc/stage2/s2_arm64.c — AArch64 Stack-Machine IR -> Machine Code Backend\n",
+  " *\n",
+  " * Supports BOTH:\n",
+  " *   - TGT_LINUX_ARM64 (Linux AAPCS64: x0..x7, s0/d0..s7/d7, 32B struct va_list)\n",
+  " *   - TGT_MACOS_ARM64 (Darwin AAPCS64: named in regs, all varargs on stack,\n",
+  " *                      char * va_list, direct LC_MAIN entry)\n",
+  " *\n",
+  " * Stack-machine codegen invariants:\n",
+  " *   - Value accumulator V0 = x0 (float/double carried as raw IEEE-754 bits in\n",
+  " *     w0/x0; moved to s0/d0 for FP arithmetic, casts, calls, and returns).\n",
+  " *   - Secondary operand V1 = x1.\n",
+  " *   - SP is kept 16-byte aligned at EVERY instruction:\n",
+  " *       push V0 = str x0, [sp, #-16]!\n",
+  " *       pop  V1 = ldr x1, [sp], #16\n",
+  " *   - Every function saves x29, x30 and callee-saved x19 (used to preserve SP\n",
+  " *     around IR_CALL / IR_CALL_IND without overlapping fn->frame_sz locals).\n",
+  " * ============================================================================ */\n",
+  "\n",
+  "\n",
+  "/* ---- Raw AArch64 32-bit Instruction Emitters ----------------------------- */\n",
+  "\n",
+  "static void a64_w(unsigned long insn) {\n",
+  "  buf_u32(&G_TEXT, insn & 0xFFFFFFFFUL);\n",
+  "}\n",
+  "\n",
+  "static void a64_mov_imm64(int rd, s2_u64 v) {\n",
+  "  unsigned long r = (unsigned long)(rd & 31);\n",
+  "  unsigned long w0 = (unsigned long)(v & (s2_u64)0xFFFFUL);\n",
+  "  unsigned long w1 = (unsigned long)((v >> 16) & (s2_u64)0xFFFFUL);\n",
+  "  unsigned long w2 = (unsigned long)((v >> 32) & (s2_u64)0xFFFFUL);\n",
+  "  unsigned long w3 = (unsigned long)((v >> 48) & (s2_u64)0xFFFFUL);\n",
+  "  a64_w(0xD2800000UL | (w0 << 5) | r); /* movz Xd, #w0 */\n",
+  "  if (w1 != 0UL) a64_w(0xF2A00000UL | (w1 << 5) | r); /* movk Xd, #w1, lsl #16 */\n",
+  "  if (w2 != 0UL) a64_w(0xF2C00000UL | (w2 << 5) | r); /* movk Xd, #w2, lsl #32 */\n",
+  "  if (w3 != 0UL) a64_w(0xF2E00000UL | (w3 << 5) | r); /* movk Xd, #w3, lsl #48 */\n",
+  "}\n",
+  "\n",
+  "static void a64_mov_x(int rd, int rm) {\n",
+  "  a64_w(0xAA0003E0UL | (((unsigned long)(rm & 31)) << 16) | (unsigned long)(rd & 31));\n",
+  "}\n",
+  "\n",
+  "static void a64_add_x(int rd, int rn, int rm) {\n",
+  "  a64_w(0x8B000000UL | (((unsigned long)(rm & 31)) << 16) |\n",
+  "        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rd & 31));\n",
+  "}\n",
+  "\n",
+  "static void a64_sub_x(int rd, int rn, int rm) {\n",
+  "  a64_w(0xCB000000UL | (((unsigned long)(rm & 31)) << 16) |\n",
+  "        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rd & 31));\n",
+  "}\n",
+  "\n",
+  "static void a64_add_imm(int rd, int rn, unsigned long imm12) {\n",
+  "  a64_w(0x91000000UL | ((imm12 & 0xFFFUL) << 10) |\n",
+  "        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rd & 31));\n",
+  "}\n",
+  "\n",
+  "static void a64_sub_imm(int rd, int rn, unsigned long imm12) {\n",
+  "  a64_w(0xD1000000UL | ((imm12 & 0xFFFUL) << 10) |\n",
+  "        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rd & 31));\n",
+  "}\n",
+  "\n",
+  "static void a64_mul_x(int rd, int rn, int rm) {\n",
+  "  a64_w(0x9B007C00UL | (((unsigned long)(rm & 31)) << 16) |\n",
+  "        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rd & 31));\n",
+  "}\n",
+  "\n",
+  "static void a64_and_x(int rd, int rn, int rm) {\n",
+  "  a64_w(0x8A000000UL | (((unsigned long)(rm & 31)) << 16) |\n",
+  "        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rd & 31));\n",
+  "}\n",
+  "\n",
+  "static void a64_orr_x(int rd, int rn, int rm) {\n",
+  "  a64_w(0xAA000000UL | (((unsigned long)(rm & 31)) << 16) |\n",
+  "        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rd & 31));\n",
+  "}\n",
+  "\n",
+  "static void a64_eor_x(int rd, int rn, int rm) {\n",
+  "  a64_w(0xCA000000UL | (((unsigned long)(rm & 31)) << 16) |\n",
+  "        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rd & 31));\n",
+  "}\n",
+  "\n",
+  "static void a64_ldr_x_uoff(int rt, int rn, unsigned long off) {\n",
+  "  a64_w(0xF9400000UL | (((off >> 3) & 0xFFFUL) << 10) |\n",
+  "        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rt & 31));\n",
+  "}\n",
+  "\n",
+  "static void a64_str_x_uoff(int rt, int rn, unsigned long off) {\n",
+  "  a64_w(0xF9000000UL | (((off >> 3) & 0xFFFUL) << 10) |\n",
+  "        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rt & 31));\n",
+  "}\n",
+  "\n",
+  "static void a64_ldrsw_uoff(int rt, int rn, unsigned long off) {\n",
+  "  a64_w(0xB9800000UL | (((off >> 2) & 0xFFFUL) << 10) |\n",
+  "        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rt & 31));\n",
+  "}\n",
+  "\n",
+  "static void a64_str_w_uoff(int rt, int rn, unsigned long off) {\n",
+  "  a64_w(0xB9000000UL | (((off >> 2) & 0xFFFUL) << 10) |\n",
+  "        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rt & 31));\n",
+  "}\n",
+  "\n",
+  "static void a64_ldr_s_uoff(int rt, int rn, unsigned long off) {\n",
+  "  a64_w(0xBD400000UL | (((off >> 2) & 0xFFFUL) << 10) |\n",
+  "        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rt & 31));\n",
+  "}\n",
+  "\n",
+  "static void a64_str_s_uoff(int rt, int rn, unsigned long off) {\n",
+  "  a64_w(0xBD000000UL | (((off >> 2) & 0xFFFUL) << 10) |\n",
+  "        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rt & 31));\n",
+  "}\n",
+  "\n",
+  "static void a64_ldr_d_uoff(int rt, int rn, unsigned long off) {\n",
+  "  a64_w(0xFD400000UL | (((off >> 3) & 0xFFFUL) << 10) |\n",
+  "        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rt & 31));\n",
+  "}\n",
+  "\n",
+  "static void a64_str_d_uoff(int rt, int rn, unsigned long off) {\n",
+  "  a64_w(0xFD000000UL | (((off >> 3) & 0xFFFUL) << 10) |\n",
+  "        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rt & 31));\n",
+  "}\n",
+  "\n",
+  "static void a64_str_q_uoff(int rt, int rn, unsigned long off) {\n",
+  "  a64_w(0x3D800000UL | (((off >> 4) & 0xFFFUL) << 10) |\n",
+  "        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rt & 31));\n",
+  "}\n",
+  "\n",
+  "static void a64_push_x0(void) {\n",
+  "  a64_w(0xF81F0FE0UL); /* str x0, [sp, #-16]! */\n",
+  "}\n",
+  "\n",
+  "static void a64_pop_x(int rt) {\n",
+  "  a64_w(0xF84107E0UL | (unsigned long)(rt & 31)); /* ldr Xt, [sp], #16 */\n",
+  "}\n",
+  "\n",
+  "static void a64_cmp_x(int rn, int rm) {\n",
+  "  a64_w(0xEB00001FUL | (((unsigned long)(rm & 31)) << 16) |\n",
+  "        (((unsigned long)(rn & 31)) << 5));\n",
+  "}\n",
+  "\n",
+  "static void a64_cmp_imm(int rn, unsigned long imm12) {\n",
+  "  a64_w(0xF100001FUL | ((imm12 & 0xFFFUL) << 10) |\n",
+  "        (((unsigned long)(rn & 31)) << 5));\n",
+  "}\n",
+  "\n",
+  "/* CSET Xd, cond (cond: 0=eq, 1=ne, 2=hs, 3=lo, 4=mi, 8=hi, 9=ls, A=ge, B=lt, C=gt, D=le) */\n",
+  "static void a64_cset(int rd, unsigned long cond) {\n",
+  "  a64_w(0x9A9F07E0UL | (((cond ^ 1UL) & 15UL) << 12) | (unsigned long)(rd & 31));\n",
+  "}\n",
+  "\n",
+  "/* Compute Xd = x29 + signed_off safely for arbitrary 64-bit offsets (e.g. > 64 KiB) */\n",
+  "static void a64_lea_fp_reg(int rd, s2_i64 signed_off) {\n",
+  "  if (signed_off == 0) {\n",
+  "    a64_mov_x(rd, 29);\n",
+  "  } else if (signed_off > 0 && signed_off < 4096) {\n",
+  "    a64_add_imm(rd, 29, (unsigned long)signed_off);\n",
+  "  } else if (signed_off < 0 && -signed_off < 4096) {\n",
+  "    a64_sub_imm(rd, 29, (unsigned long)(-signed_off));\n",
+  "  } else {\n",
+  "    a64_mov_imm64(rd, (s2_u64)signed_off);\n",
+  "    a64_add_x(rd, 29, rd);\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* Adjust sp -= bytes (bytes must be a non-negative multiple of 16) */\n",
+  "static void a64_sub_sp(long bytes) {\n",
+  "  if (bytes <= 0L) return;\n",
+  "  if (bytes < 4096L) {\n",
+  "    a64_sub_imm(31, 31, (unsigned long)bytes);\n",
+  "  } else {\n",
+  "    a64_mov_imm64(9, (s2_u64)bytes);\n",
+  "    a64_w(0xCB2963FFUL); /* sub sp, sp, x9, uxtx */\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* Set sp = Xn + bytes (bytes must be non-negative) */\n",
+  "static void a64_set_sp_from(int rn, long bytes) {\n",
+  "  if (bytes >= 0L && bytes < 4096L) {\n",
+  "    a64_add_imm(31, rn, (unsigned long)bytes);\n",
+  "  } else {\n",
+  "    a64_mov_imm64(9, (s2_u64)bytes);\n",
+  "    a64_add_x(9, rn, 9);\n",
+  "    a64_add_imm(31, 9, 0UL); /* mov sp, x9 */\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* Emit ADRP + ADD placeholder pair carrying rd in bits [4:0] for patcher */\n",
+  "static void a64_emit_adrp_add(int rd, int tsec, long sym_id, s2_i64 addend) {\n",
+  "  unsigned long r = (unsigned long)(rd & 31);\n",
+  "  add_reloc(RSEC_TEXT, G_TEXT.len, RK_A64_ADRP, tsec, sym_id, addend);\n",
+  "  a64_w(0x90000000UL | r);\n",
+  "  a64_w(0x91000000UL | (r << 5) | r);\n",
+  "}\n",
+  "\n",
+  "/* Emit ADRP + LDR GOT placeholder pair; addend encodes destination register rd */\n",
+  "static void a64_emit_got_ldr(int rd, long imp_idx) {\n",
+  "  unsigned long r = (unsigned long)(rd & 31);\n",
+  "  add_reloc(RSEC_TEXT, G_TEXT.len, RK_A64_GOT, RT_GOT, imp_idx, (long)rd);\n",
+  "  a64_w(0x90000000UL | r);\n",
+  "  a64_w(0xF9400000UL | (r << 5) | r);\n",
+  "}\n",
+  "\n",
+  "static void a64_patch_b26(long off, long target) {\n",
+  "  long diff = (target - off) / 4L;\n",
+  "  unsigned long orig = (unsigned long)G_TEXT.d[off + 3] << 24;\n",
+  "  patch_u32(&G_TEXT, off, (orig & 0xFC000000UL) | ((unsigned long)diff & 0x03FFFFFFUL));\n",
+  "}\n",
+  "\n",
+  "static void a64_patch_bcond19(long off, long target, unsigned long cond) {\n",
+  "  long diff = (target - off) / 4L;\n",
+  "  patch_u32(&G_TEXT, off,\n",
+  "            0x54000000UL | (((unsigned long)diff & 0x7FFFFUL) << 5) | (cond & 15UL));\n",
+  "}\n",
+  "\n",
+  "static void a64_emit_cbnz(int rt, long target_off) {\n",
+  "  long diff = (target_off - G_TEXT.len) / 4L;\n",
+  "  a64_w(0xB5000000UL | (((unsigned long)diff & 0x7FFFFUL) << 5) | (unsigned long)(rt & 31));\n",
+  "}\n",
+  "\n",
+  "/* ---- Type Classification Helpers ----------------------------------------- */\n",
+  "\n",
+  "static int a64_is_flt(int k) {\n",
+  "  return k == TY_FLOAT || k == TY_DOUBLE;\n",
+  "}\n",
+  "\n",
+  "static int a64_is_u(int k) {\n",
+  "  return k == TY_BOOL || k == TY_UCHAR || k == TY_USHORT || k == TY_UINT ||\n",
+  "         k == TY_ULONG || k == TY_PTR || k == TY_ARRAY || k == TY_FUNC;\n",
+  "}\n",
+  "\n",
+  "static int a64_is_64(int k) {\n",
+  "  return k == TY_LONG || k == TY_ULONG || k == TY_PTR || k == TY_ARRAY || k == TY_FUNC;\n",
+  "}\n",
+  "\n",
+  "/* ---- Memory Load / Store on V0=x0, V1=x1 --------------------------------- */\n",
+  "\n",
+  "static void a64_load(int tyk) {\n",
+  "  switch (tyk) {\n",
+  "  case TY_BOOL:\n",
+  "  case TY_UCHAR:  a64_w(0x39400000UL); break; /* ldrb  w0, [x0] */\n",
+  "  case TY_CHAR:   a64_w(0x39800000UL); break; /* ldrsb x0, [x0] */\n",
+  "  case TY_USHORT: a64_w(0x79400000UL); break; /* ldrh  w0, [x0] */\n",
+  "  case TY_SHORT:  a64_w(0x79800000UL); break; /* ldrsh x0, [x0] */\n",
+  "  case TY_UINT:\n",
+  "  case TY_FLOAT:  a64_w(0xB9400000UL); break; /* ldr   w0, [x0] */\n",
+  "  case TY_INT:    a64_w(0xB9800000UL); break; /* ldrsw x0, [x0] */\n",
+  "  case TY_LONG:\n",
+  "  case TY_ULONG:\n",
+  "  case TY_DOUBLE:\n",
+  "  case TY_PTR:    a64_w(0xF9400000UL); break; /* ldr   x0, [x0] */\n",
+  "  default: break;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* Store V0 (x0) into [x1]; preserves V0 (normalizes TY_BOOL to 0/1) */\n",
+  "static void a64_store(int tyk) {\n",
+  "  switch (tyk) {\n",
+  "  case TY_BOOL:\n",
+  "    a64_cmp_imm(0, 0UL);\n",
+  "    a64_cset(0, 1UL);       /* cset x0, ne */\n",
+  "    a64_w(0x39000020UL);    /* strb w0, [x1] */\n",
+  "    break;\n",
+  "  case TY_CHAR:\n",
+  "  case TY_UCHAR:  a64_w(0x39000020UL); break; /* strb w0, [x1] */\n",
+  "  case TY_SHORT:\n",
+  "  case TY_USHORT: a64_w(0x79000020UL); break; /* strh w0, [x1] */\n",
+  "  case TY_INT:\n",
+  "  case TY_UINT:\n",
+  "  case TY_FLOAT:  a64_w(0xB9000020UL); break; /* str  w0, [x1] */\n",
+  "  case TY_LONG:\n",
+  "  case TY_ULONG:\n",
+  "  case TY_DOUBLE:\n",
+  "  case TY_PTR:    a64_w(0xF9000020UL); break; /* str  x0, [x1] */\n",
+  "  default: break;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* ---- Type Cast on V0=x0 (touches ONLY x0, s0, d0!) ----------------------- */\n",
+  "\n",
+  "static void a64_cast(int from, int to) {\n",
+  "  if (to == TY_VOID || from == to) return;\n",
+  "\n",
+  "  if (to == TY_BOOL) {\n",
+  "    if (from == TY_FLOAT) {\n",
+  "      a64_w(0x1E270000UL); /* fmov s0, w0 */\n",
+  "      a64_w(0x1E202008UL); /* fcmp s0, #0.0 */\n",
+  "      a64_cset(0, 1UL);    /* cset x0, ne (NaN -> Z=0 -> 1!) */\n",
+  "    } else if (from == TY_DOUBLE) {\n",
+  "      a64_w(0x9E670000UL); /* fmov d0, x0 */\n",
+  "      a64_w(0x1E602008UL); /* fcmp d0, #0.0 */\n",
+  "      a64_cset(0, 1UL);    /* cset x0, ne */\n",
+  "    } else {\n",
+  "      a64_cmp_imm(0, 0UL);\n",
+  "      a64_cset(0, 1UL);\n",
+  "    }\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (a64_is_flt(from) && a64_is_flt(to)) {\n",
+  "    if (from == TY_FLOAT && to == TY_DOUBLE) {\n",
+  "      a64_w(0x1E270000UL); /* fmov s0, w0 */\n",
+  "      a64_w(0x1E22C000UL); /* fcvt d0, s0 */\n",
+  "      a64_w(0x9E660000UL); /* fmov x0, d0 */\n",
+  "    } else if (from == TY_DOUBLE && to == TY_FLOAT) {\n",
+  "      a64_w(0x9E670000UL); /* fmov d0, x0 */\n",
+  "      a64_w(0x1E624000UL); /* fcvt s0, d0 */\n",
+  "      a64_w(0x1E260000UL); /* fmov w0, s0 */\n",
+  "    }\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (!a64_is_flt(from) && a64_is_flt(to)) {\n",
+  "    int is_u = a64_is_u(from);\n",
+  "    if (to == TY_FLOAT) {\n",
+  "      a64_w(is_u ? 0x9E230000UL : 0x9E220000UL); /* ucvtf/scvtf s0, x0 */\n",
+  "      a64_w(0x1E260000UL);                       /* fmov w0, s0 */\n",
+  "    } else {\n",
+  "      a64_w(is_u ? 0x9E630000UL : 0x9E620000UL); /* ucvtf/scvtf d0, x0 */\n",
+  "      a64_w(0x9E660000UL);                       /* fmov x0, d0 */\n",
+  "    }\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  if (a64_is_flt(from) && !a64_is_flt(to)) {\n",
+  "    int is_u = a64_is_u(to);\n",
+  "    if (from == TY_FLOAT) {\n",
+  "      a64_w(0x1E270000UL);                       /* fmov s0, w0 */\n",
+  "      a64_w(is_u ? 0x9E390000UL : 0x9E380000UL); /* fcvtzu/fcvtzs x0, s0 */\n",
+  "    } else {\n",
+  "      a64_w(0x9E670000UL);                       /* fmov d0, x0 */\n",
+  "      a64_w(is_u ? 0x9E790000UL : 0x9E780000UL); /* fcvtzu/fcvtzs x0, d0 */\n",
+  "    }\n",
+  "  }\n",
+  "\n",
+  "  switch (to) {\n",
+  "  case TY_CHAR:   a64_w(0x93401C00UL); break; /* sxtb x0, w0 */\n",
+  "  case TY_UCHAR:  a64_w(0xD3401C00UL); break; /* uxtb x0, w0 */\n",
+  "  case TY_SHORT:  a64_w(0x93403C00UL); break; /* sxth x0, w0 */\n",
+  "  case TY_USHORT: a64_w(0xD3403C00UL); break; /* uxth x0, w0 */\n",
+  "  case TY_INT:    a64_w(0x93407C00UL); break; /* sxtw x0, w0 */\n",
+  "  case TY_UINT:   a64_w(0x2A0003E0UL); break; /* mov  w0, w0 (zero-ext 32->64) */\n",
+  "  default: break;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* ---- Binary Operations: LHS in x1, RHS in x0 -> result in x0 ------------- */\n",
+  "\n",
+  "static void a64_binop(int op, int tyk) {\n",
+  "  if (a64_is_flt(tyk)) {\n",
+  "    int is_dbl = (tyk == TY_DOUBLE);\n",
+  "    if (is_dbl) {\n",
+  "      a64_w(0x9E670021UL); /* fmov d1, x1 (LHS) */\n",
+  "      a64_w(0x9E670000UL); /* fmov d0, x0 (RHS) */\n",
+  "    } else {\n",
+  "      a64_w(0x1E270021UL); /* fmov s1, w1 (LHS) */\n",
+  "      a64_w(0x1E270000UL); /* fmov s0, w0 (RHS) */\n",
+  "    }\n",
+  "    if (op == '+' || op == '-' || op == '*' || op == '/') {\n",
+  "      unsigned long fbase = is_dbl ? 0x1E600820UL : 0x1E200820UL; /* Rn=1, Rm=0, Rd=0 */\n",
+  "      if (op == '+')      a64_w(fbase | 0x2000UL); /* fadd */\n",
+  "      else if (op == '-') a64_w(fbase | 0x3000UL); /* fsub */\n",
+  "      else if (op == '*') a64_w(fbase | 0x0000UL); /* fmul */\n",
+  "      else                a64_w(fbase | 0x1000UL); /* fdiv */\n",
+  "      a64_w(is_dbl ? 0x9E660000UL : 0x1E260000UL); /* fmov x0/w0, d0/s0 */\n",
+  "      return;\n",
+  "    }\n",
+  "    /* IEEE-754 comparison: fcmp d1/s1, d0/s0 (NaN-safe conditions!) */\n",
+  "    a64_w(is_dbl ? 0x1E602020UL : 0x1E202020UL); /* fcmp d1/s1, d0/s0 */\n",
+  "    if (op == TK_EQ)      a64_cset(0, 0x0UL); /* eq */\n",
+  "    else if (op == TK_NE) a64_cset(0, 0x1UL); /* ne (true on NaN) */\n",
+  "    else if (op == '<')   a64_cset(0, 0x4UL); /* mi (N==1, false on NaN) */\n",
+  "    else if (op == TK_LE) a64_cset(0, 0x9UL); /* ls (C==0||Z==1, false on NaN) */\n",
+  "    else if (op == '>')   a64_cset(0, 0xCUL); /* gt (false on NaN) */\n",
+  "    else if (op == TK_GE) a64_cset(0, 0xAUL); /* ge (false on NaN) */\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  {\n",
+  "    int is_u = a64_is_u(tyk);\n",
+  "    int is_64 = a64_is_64(tyk);\n",
+  "    switch (op) {\n",
+  "    case '+':\n",
+  "      a64_add_x(0, 1, 0);\n",
+  "      if (!is_64) a64_cast(TY_LONG, tyk);\n",
+  "      break;\n",
+  "    case '-':\n",
+  "      a64_sub_x(0, 1, 0);\n",
+  "      if (!is_64) a64_cast(TY_LONG, tyk);\n",
+  "      break;\n",
+  "    case '*':\n",
+  "      a64_mul_x(0, 1, 0);\n",
+  "      if (!is_64) a64_cast(TY_LONG, tyk);\n",
+  "      break;\n",
+  "    case '/':\n",
+  "      if (is_64) {\n",
+  "        a64_w(is_u ? 0x9AC00820UL : 0x9AC00C20UL); /* udiv/sdiv x0, x1, x0 */\n",
+  "      } else {\n",
+  "        a64_w(is_u ? 0x1AC00820UL : 0x1AC00C20UL); /* udiv/sdiv w0, w1, w0 */\n",
+  "        if (!is_u) a64_cast(TY_LONG, tyk);\n",
+  "      }\n",
+  "      break;\n",
+  "    case '%':\n",
+  "      if (is_64) {\n",
+  "        a64_w(is_u ? 0x9AC00829UL : 0x9AC00C29UL); /* udiv/sdiv x9, x1, x0 */\n",
+  "        a64_w(0x9B008520UL);                       /* msub x0, x9, x0, x1 */\n",
+  "      } else {\n",
+  "        a64_w(is_u ? 0x1AC00829UL : 0x1AC00C29UL); /* udiv/sdiv w9, w1, w0 */\n",
+  "        a64_w(0x1B008520UL);                       /* msub w0, w9, w0, w1 */\n",
+  "        if (!is_u) a64_cast(TY_LONG, tyk);\n",
+  "      }\n",
+  "      break;\n",
+  "    case '&':\n",
+  "      a64_and_x(0, 1, 0);\n",
+  "      if (!is_64) a64_cast(TY_LONG, tyk);\n",
+  "      break;\n",
+  "    case '|':\n",
+  "      a64_orr_x(0, 1, 0);\n",
+  "      if (!is_64) a64_cast(TY_LONG, tyk);\n",
+  "      break;\n",
+  "    case '^':\n",
+  "      a64_eor_x(0, 1, 0);\n",
+  "      if (!is_64) a64_cast(TY_LONG, tyk);\n",
+  "      break;\n",
+  "    case TK_SHL:\n",
+  "      if (is_64) {\n",
+  "        a64_w(0x9AC02020UL); /* lslv x0, x1, x0 */\n",
+  "      } else {\n",
+  "        a64_w(0x1AC02020UL); /* lslv w0, w1, w0 */\n",
+  "        if (!is_u) a64_cast(TY_LONG, tyk);\n",
+  "      }\n",
+  "      break;\n",
+  "    case TK_SHR:\n",
+  "      if (is_64) {\n",
+  "        a64_w(is_u ? 0x9AC02420UL : 0x9AC02820UL); /* lsrv/asrv x0, x1, x0 */\n",
+  "      } else {\n",
+  "        a64_w(is_u ? 0x1AC02420UL : 0x1AC02820UL); /* lsrv/asrv w0, w1, w0 */\n",
+  "        if (!is_u) a64_cast(TY_LONG, tyk);\n",
+  "      }\n",
+  "      break;\n",
+  "    case TK_EQ: a64_cmp_x(1, 0); a64_cset(0, 0x0UL); break;\n",
+  "    case TK_NE: a64_cmp_x(1, 0); a64_cset(0, 0x1UL); break;\n",
+  "    case '<':   a64_cmp_x(1, 0); a64_cset(0, is_u ? 0x3UL : 0xBUL); break;\n",
+  "    case TK_LE: a64_cmp_x(1, 0); a64_cset(0, is_u ? 0x9UL : 0xDUL); break;\n",
+  "    case '>':   a64_cmp_x(1, 0); a64_cset(0, is_u ? 0x8UL : 0xCUL); break;\n",
+  "    case TK_GE: a64_cmp_x(1, 0); a64_cset(0, is_u ? 0x2UL : 0xAUL); break;\n",
+  "    default: break;\n",
+  "    }\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* ---- Call Site Emission (Linux AAPCS64 & Darwin AAPCS64) ----------------- */\n",
+  "\n",
+  "static void a64_emit_call(int is_ind, long gid, long sig_id) {\n",
+  "  S2CallSig *cs = &G_CALL_SIGS[sig_id];\n",
+  "  int nargs = cs->nargs;\n",
+  "  int is_macos = (G_TARGET == TGT_MACOS_ARM64);\n",
+  "  int gp_idx[64], fp_idx[64], stk_idx[64];\n",
+  "  int ngp = 0, nfp = 0, nstk = 0;\n",
+  "  long stk_bytes;\n",
+  "  long pop_bytes;\n",
+  "  int i;\n",
+  "\n",
+  "  /* Preserve stack pointer holding 16-byte-spaced evaluated args in x19 */\n",
+  "  a64_add_imm(19, 31, 0UL); /* mov x19, sp */\n",
+  "\n",
+  "  for (i = 0; i < nargs; i++) {\n",
+  "    unsigned char ak = G_ARG_KINDS[cs->arg_off + i];\n",
+  "    /* Darwin AAPCS64: ALL variadic args (index >= nfixed) go on the stack! */\n",
+  "    if (is_macos && cs->is_vararg && cs->nfixed >= 0 && i >= cs->nfixed) {\n",
+  "      stk_idx[nstk++] = i;\n",
+  "    } else if (ak == ARG_GP) {\n",
+  "      if (ngp < 8) gp_idx[ngp++] = i;\n",
+  "      else stk_idx[nstk++] = i;\n",
+  "    } else {\n",
+  "      if (nfp < 8) fp_idx[nfp++] = i;\n",
+  "      else stk_idx[nstk++] = i;\n",
+  "    }\n",
+  "  }\n",
+  "\n",
+  "  /* Pack overflow / Darwin variadic args in 8-byte slots; keep SP 16B-aligned */\n",
+  "  stk_bytes = ((long)nstk * 8L + 15L) & ~15L;\n",
+  "  if (stk_bytes > 0L) {\n",
+  "    a64_sub_sp(stk_bytes);\n",
+  "    for (i = 0; i < nstk; i++) {\n",
+  "      unsigned long src_off = (unsigned long)(nargs - 1 - stk_idx[i]) * 16UL;\n",
+  "      unsigned long dst_off = (unsigned long)i * 8UL;\n",
+  "      a64_ldr_x_uoff(9, 19, src_off);\n",
+  "      a64_str_x_uoff(9, 31, dst_off);\n",
+  "    }\n",
+  "  }\n",
+  "\n",
+  "  /* Load GP register arguments x0..x7 */\n",
+  "  for (i = 0; i < ngp; i++) {\n",
+  "    unsigned long src_off = (unsigned long)(nargs - 1 - gp_idx[i]) * 16UL;\n",
+  "    a64_ldr_x_uoff(i, 19, src_off);\n",
+  "  }\n",
+  "\n",
+  "  /* Load FP register arguments s0..s7 / d0..d7 */\n",
+  "  for (i = 0; i < nfp; i++) {\n",
+  "    unsigned char ak = G_ARG_KINDS[cs->arg_off + fp_idx[i]];\n",
+  "    unsigned long src_off = (unsigned long)(nargs - 1 - fp_idx[i]) * 16UL;\n",
+  "    if (ak == ARG_DBL) a64_ldr_d_uoff(i, 19, src_off);\n",
+  "    else               a64_ldr_s_uoff(i, 19, src_off);\n",
+  "  }\n",
+  "\n",
+  "  /* Call target */\n",
+  "  if (is_ind) {\n",
+  "    unsigned long fn_off = (unsigned long)nargs * 16UL;\n",
+  "    a64_ldr_x_uoff(16, 19, fn_off);\n",
+  "    a64_w(0xD63F0200UL); /* blr x16 */\n",
+  "  } else {\n",
+  "    add_reloc(RSEC_TEXT, G_TEXT.len, RK_A64_BL26, RT_GLOB, gid, 0);\n",
+  "    a64_w(0x94000000UL); /* bl target */\n",
+  "  }\n",
+  "\n",
+  "  /* Restore SP past evaluated args (+ fn ptr slot if indirect) */\n",
+  "  pop_bytes = (long)(nargs + (is_ind ? 1 : 0)) * 16L;\n",
+  "  a64_set_sp_from(19, pop_bytes);\n",
+  "\n",
+  "  /* Carry FP return value back into V0 (w0/x0) as IEEE-754 bits */\n",
+  "  if (cs->ret_kind == TY_FLOAT) {\n",
+  "    a64_w(0x1E260000UL); /* fmov w0, s0 */\n",
+  "  } else if (cs->ret_kind == TY_DOUBLE) {\n",
+  "    a64_w(0x9E660000UL); /* fmov x0, d0 */\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* ---- Function Codegen ---------------------------------------------------- */\n",
+  "\n",
+  "typedef struct A64LblFix {\n",
+  "  long off;\n",
+  "  int  lbl;\n",
+  "} A64LblFix;\n",
+  "\n",
+  "static void a64_add_lbl_fix(A64LblFix **lfix, long *nlfix, long *clfix, long off, int lbl) {\n",
+  "  if (*nlfix >= *clfix) {\n",
+  "    *clfix = *clfix ? (*clfix) * 2L : 128L;\n",
+  "    *lfix = (A64LblFix *)s2_realloc(*lfix, (*clfix) * (long)sizeof(A64LblFix));\n",
+  "  }\n",
+  "  (*lfix)[*nlfix].off = off;\n",
+  "  (*lfix)[*nlfix].lbl = lbl;\n",
+  "  (*nlfix)++;\n",
+  "}\n",
+  "\n",
+  "static void a64_emit_func(S2Func *fn) {\n",
+  "  int is_macos = (G_TARGET == TGT_MACOS_ARM64);\n",
+  "  long locals_sz = (fn->frame_sz + 15L) & ~15L;\n",
+  "  long x19_off = locals_sz + 16L;     /* [x29 - x19_off] = saved x19 (zero overlap with locals) */\n",
+  "  long gr_top_off = x19_off;          /* Linux vararg: __gr_top = x29 - gr_top_off */\n",
+  "  long gr_base_off = gr_top_off + 64L;\n",
+  "  long vr_top_off = gr_base_off;      /* Linux vararg: __vr_top = x29 - vr_top_off */\n",
+  "  long vr_base_off = vr_top_off + 128L;\n",
+  "  long total_frame = (fn->is_vararg && !is_macos) ? vr_base_off : x19_off;\n",
+  "  long *lbl_offs = NULL;\n",
+  "  A64LblFix *lfix = NULL;\n",
+  "  long nlfix = 0, clfix = 0;\n",
+  "  int i;\n",
+  "  long opi;\n",
+  "\n",
+  "  fn->text_off = G_TEXT.len;\n",
+  "  G_GLOBS[fn->gid].off = fn->text_off;\n",
+  "\n",
+  "  if (fn->nlabels > 0) {\n",
+  "    lbl_offs = (long *)s2_alloc((long)fn->nlabels * (long)sizeof(long));\n",
+  "  }\n",
+  "\n",
+  "  /* Prologue: save x29, x30; establish frame pointer; allocate frame; save x19 */\n",
+  "  a64_w(0xA9BF7BFDUL); /* stp x29, x30, [sp, #-16]! */\n",
+  "  a64_w(0x910003FDUL); /* mov x29, sp */\n",
+  "  a64_sub_sp(total_frame);\n",
+  "  a64_lea_fp_reg(9, -x19_off);\n",
+  "  a64_str_x_uoff(19, 9, 0UL);\n",
+  "\n",
+  "  /* Linux AAPCS64 variadic prologue: save x0..x7 (64B) and q0..q7 (128B) */\n",
+  "  if (fn->is_vararg && !is_macos) {\n",
+  "    int r;\n",
+  "    a64_lea_fp_reg(9, -gr_base_off);\n",
+  "    for (r = 0; r < 8; r++) a64_str_x_uoff(r, 9, (unsigned long)r * 8UL);\n",
+  "    a64_lea_fp_reg(9, -vr_base_off);\n",
+  "    for (r = 0; r < 8; r++) a64_str_q_uoff(r, 9, (unsigned long)r * 16UL);\n",
+  "  }\n",
+  "\n",
+  "  /* Spill incoming named parameters into their local slots [x29 + slot] */\n",
+  "  {\n",
+  "    int ngp = 0, nfp = 0, nov = 0;\n",
+  "    for (i = 0; i < fn->nparams; i++) {\n",
+  "      int pk = fn->param_kinds[i];\n",
+  "      long slot = fn->param_offs[i];\n",
+  "      a64_lea_fp_reg(9, slot);\n",
+  "      if (a64_is_flt(pk)) {\n",
+  "        if (nfp < 8) {\n",
+  "          if (pk == TY_DOUBLE) a64_str_d_uoff(nfp, 9, 0UL);\n",
+  "          else                 a64_str_s_uoff(nfp, 9, 0UL);\n",
+  "          nfp++;\n",
+  "        } else {\n",
+  "          a64_lea_fp_reg(10, 16L + (long)nov * 8L);\n",
+  "          a64_ldr_x_uoff(10, 10, 0UL);\n",
+  "          a64_str_x_uoff(10, 9, 0UL);\n",
+  "          nov++;\n",
+  "        }\n",
+  "      } else {\n",
+  "        if (ngp < 8) {\n",
+  "          a64_str_x_uoff(ngp, 9, 0UL);\n",
+  "          ngp++;\n",
+  "        } else {\n",
+  "          a64_lea_fp_reg(10, 16L + (long)nov * 8L);\n",
+  "          a64_ldr_x_uoff(10, 10, 0UL);\n",
+  "          a64_str_x_uoff(10, 9, 0UL);\n",
+  "          nov++;\n",
+  "        }\n",
+  "      }\n",
+  "    }\n",
+  "  }\n",
+  "\n",
+  "  /* Translate all 28 Stack-IR opcodes */\n",
+  "  for (opi = 0; opi < fn->nops; opi++) {\n",
+  "    S2Op *o = &fn->ops[opi];\n",
+  "    switch (o->op) {\n",
+  "    case IR_NOP:\n",
+  "      break;\n",
+  "    case IR_LABEL:\n",
+  "      lbl_offs[(long)o->a] = G_TEXT.len;\n",
+  "      break;\n",
+  "    case IR_IMM:\n",
+  "      a64_mov_imm64(0, (s2_u64)o->a);\n",
+  "      break;\n",
+  "    case IR_LEA_LOCAL:\n",
+  "      a64_lea_fp_reg(0, o->a);\n",
+  "      break;\n",
+  "    case IR_LEA_RO:\n",
+  "      a64_emit_adrp_add(0, RT_RODATA, 0, o->a);\n",
+  "      break;\n",
+  "    case IR_LEA_FUNC:\n",
+  "      a64_emit_adrp_add(0, RT_GLOB, (long)o->a, 0);\n",
+  "      break;\n",
+  "    case IR_LEA_GLOBAL: {\n",
+  "      S2Global *g = &G_GLOBS[(long)o->a];\n",
+  "      if (!g->is_defined && g->imp_idx >= 0) {\n",
+  "        a64_emit_got_ldr(0, g->imp_idx);\n",
+  "        if (o->b != 0) {\n",
+  "          a64_mov_imm64(9, (s2_u64)o->b);\n",
+  "          a64_add_x(0, 0, 9);\n",
+  "        }\n",
+  "      } else {\n",
+  "        a64_emit_adrp_add(0, RT_GLOB, (long)o->a, o->b);\n",
+  "      }\n",
+  "      break;\n",
+  "    }\n",
+  "    case IR_LOAD:\n",
+  "      a64_load((int)o->a);\n",
+  "      break;\n",
+  "    case IR_STORE:\n",
+  "      a64_pop_x(1);\n",
+  "      a64_store((int)o->a);\n",
+  "      break;\n",
+  "    case IR_MEMCPY:\n",
+  "      a64_pop_x(1); /* x1 = dst, x0 = src */\n",
+  "      if (o->a > 0) {\n",
+  "        long loop_off;\n",
+  "        a64_mov_x(9, 1);  /* dst cursor */\n",
+  "        a64_mov_x(10, 0); /* src cursor */\n",
+  "        a64_mov_imm64(11, (s2_u64)o->a);\n",
+  "        loop_off = G_TEXT.len;\n",
+  "        a64_w(0x3940014CUL); /* ldrb w12, [x10] */\n",
+  "        a64_w(0x3900012CUL); /* strb w12, [x9] */\n",
+  "        a64_add_imm(10, 10, 1UL);\n",
+  "        a64_add_imm(9, 9, 1UL);\n",
+  "        a64_sub_imm(11, 11, 1UL);\n",
+  "        a64_emit_cbnz(11, loop_off);\n",
+  "      }\n",
+  "      a64_mov_x(0, 1); /* leave dst in V0 */\n",
+  "      break;\n",
+  "    case IR_ZERO:\n",
+  "      if (o->a > 0) {\n",
+  "        long loop_off;\n",
+  "        a64_mov_x(9, 0); /* cursor */\n",
+  "        a64_mov_imm64(10, (s2_u64)o->a);\n",
+  "        loop_off = G_TEXT.len;\n",
+  "        a64_w(0x3900013FUL); /* strb wzr, [x9] */\n",
+  "        a64_add_imm(9, 9, 1UL);\n",
+  "        a64_sub_imm(10, 10, 1UL);\n",
+  "        a64_emit_cbnz(10, loop_off);\n",
+  "      }\n",
+  "      break;\n",
+  "    case IR_PUSH:\n",
+  "      a64_push_x0();\n",
+  "      break;\n",
+  "    case IR_POP_V1:\n",
+  "      a64_pop_x(1);\n",
+  "      break;\n",
+  "    case IR_BINOP:\n",
+  "      /* Stack top = LHS, x0 = RHS -> pop LHS into x1 */\n",
+  "      a64_pop_x(1);\n",
+  "      if (o->a == '+' && o->c != 0) {\n",
+  "        a64_mov_imm64(9, (s2_u64)o->c);\n",
+  "        a64_mul_x(1, 1, 9);\n",
+  "      }\n",
+  "      a64_binop((int)o->a, (int)o->b);\n",
+  "      break;\n",
+  "    case IR_UNOP:\n",
+  "      if (o->a == UOP_NEG) {\n",
+  "        if (o->b == TY_FLOAT) {\n",
+  "          a64_mov_imm64(9, (s2_u64)0x80000000UL);\n",
+  "          a64_eor_x(0, 0, 9);\n",
+  "        } else if (o->b == TY_DOUBLE) {\n",
+  "          a64_mov_imm64(9, S2_U64_C(0x80000000UL, 0UL));\n",
+  "          a64_eor_x(0, 0, 9);\n",
+  "        } else {\n",
+  "          a64_w(0xCB0003E0UL); /* neg x0, x0 */\n",
+  "          if (!a64_is_64((int)o->b)) a64_cast(TY_LONG, (int)o->b);\n",
+  "        }\n",
+  "      } else if (o->a == UOP_BITNOT) {\n",
+  "        a64_w(0xAA2003E0UL); /* mvn x0, x0 */\n",
+  "        if (!a64_is_64((int)o->b)) a64_cast(TY_LONG, (int)o->b);\n",
+  "      } else if (o->a == UOP_LNOT) {\n",
+  "        if (a64_is_flt((int)o->b)) a64_cast((int)o->b, TY_BOOL);\n",
+  "        a64_cmp_imm(0, 0UL);\n",
+  "        a64_cset(0, 0UL); /* cset x0, eq */\n",
+  "      } else if (o->a == UOP_BSWAP32) {\n",
+  "        a64_w(0x5AC00800UL); /* rev w0, w0 */\n",
+  "      } else if (o->a == UOP_BSWAP64) {\n",
+  "        a64_w(0xDAC00C00UL); /* rev x0, x0 */\n",
+  "      }\n",
+  "      break;\n",
+  "    case IR_CAST:\n",
+  "      if (o->c == 1L) {\n",
+  "        /* Cast top-of-stack slot while preserving V0 (x0) in x2 */\n",
+  "        a64_mov_x(2, 0);\n",
+  "        a64_pop_x(0);\n",
+  "        a64_cast((int)o->a, (int)o->b);\n",
+  "        a64_push_x0();\n",
+  "        a64_mov_x(0, 2);\n",
+  "      } else {\n",
+  "        a64_cast((int)o->a, (int)o->b);\n",
+  "      }\n",
+  "      break;\n",
+  "    case IR_JMP:\n",
+  "      a64_add_lbl_fix(&lfix, &nlfix, &clfix, G_TEXT.len, (int)o->a);\n",
+  "      a64_w(0x14000000UL); /* b target */\n",
+  "      break;\n",
+  "    case IR_JZ:\n",
+  "    case IR_JNZ:\n",
+  "      if (o->b) a64_cast(TY_DOUBLE, TY_BOOL);\n",
+  "      /* Use +/-128 MiB unconditional B behind a 1-insn skip so huge funcs never overflow imm19 */\n",
+  "      a64_w((o->op == IR_JZ) ? 0xB5000040UL : 0xB4000040UL); /* cbnz/cbz x0, +8 */\n",
+  "      a64_add_lbl_fix(&lfix, &nlfix, &clfix, G_TEXT.len, (int)o->a);\n",
+  "      a64_w(0x14000000UL); /* b target */\n",
+  "      break;\n",
+  "    case IR_CALL:\n",
+  "      a64_emit_call(0, (long)o->a, (long)o->b);\n",
+  "      break;\n",
+  "    case IR_CALL_IND:\n",
+  "      a64_emit_call(1, 0, (long)o->a);\n",
+  "      break;\n",
+  "    case IR_RET:\n",
+  "      if (o->a == TY_FLOAT) {\n",
+  "        a64_w(0x1E270000UL); /* fmov s0, w0 */\n",
+  "      } else if (o->a == TY_DOUBLE) {\n",
+  "        a64_w(0x9E670000UL); /* fmov d0, x0 */\n",
+  "      }\n",
+  "      a64_lea_fp_reg(9, -x19_off);\n",
+  "      a64_ldr_x_uoff(19, 9, 0UL);\n",
+  "      a64_w(0x910003BFUL); /* mov sp, x29 */\n",
+  "      a64_w(0xA8C17BFDUL); /* ldp x29, x30, [sp], #16 */\n",
+  "      a64_w(0xD65F03C0UL); /* ret */\n",
+  "      break;\n",
+  "    case IR_VA_START: {\n",
+  "      s2_i64 ov_named = 0;\n",
+  "      if (o->a > 8) ov_named += (o->a - 8);\n",
+  "      if (o->b > 8) ov_named += (o->b - 8);\n",
+  "      if (!is_macos) {\n",
+  "        /* Linux AAPCS64 32-byte va_list struct at [x0]:\n",
+  "           +0: __stack, +8: __gr_top, +16: __vr_top, +24: __gr_offs, +28: __vr_offs */\n",
+  "        s2_i64 gr_offs = (o->a < 8) ? -((8 - o->a) * 8) : 0;\n",
+  "        s2_i64 vr_offs = (o->b < 8) ? -((8 - o->b) * 16) : 0;\n",
+  "        a64_lea_fp_reg(9, 16 + ov_named * 8);\n",
+  "        a64_str_x_uoff(9, 0, 0UL);\n",
+  "        a64_lea_fp_reg(9, -gr_top_off);\n",
+  "        a64_str_x_uoff(9, 0, 8UL);\n",
+  "        a64_lea_fp_reg(9, -vr_top_off);\n",
+  "        a64_str_x_uoff(9, 0, 16UL);\n",
+  "        a64_mov_imm64(9, (s2_u64)gr_offs);\n",
+  "        a64_str_w_uoff(9, 0, 24UL);\n",
+  "        a64_mov_imm64(9, (s2_u64)vr_offs);\n",
+  "        a64_str_w_uoff(9, 0, 28UL);\n",
+  "      } else {\n",
+  "        /* Darwin AAPCS64: x0 = &ap (char **); *ap = x29 + 16 + overflow_named*8 */\n",
+  "        a64_lea_fp_reg(9, 16 + ov_named * 8);\n",
+  "        a64_str_x_uoff(9, 0, 0UL);\n",
+  "      }\n",
+  "      break;\n",
+  "    }\n",
+  "    case IR_VA_COPY:\n",
+  "      a64_pop_x(1); /* x1 = dst, x0 = src */\n",
+  "      if (!is_macos) {\n",
+  "        a64_ldr_x_uoff(9, 0, 0UL);  a64_str_x_uoff(9, 1, 0UL);\n",
+  "        a64_ldr_x_uoff(9, 0, 8UL);  a64_str_x_uoff(9, 1, 8UL);\n",
+  "        a64_ldr_x_uoff(9, 0, 16UL); a64_str_x_uoff(9, 1, 16UL);\n",
+  "        a64_ldr_x_uoff(9, 0, 24UL); a64_str_x_uoff(9, 1, 24UL);\n",
+  "      } else {\n",
+  "        a64_ldr_x_uoff(9, 0, 0UL);  a64_str_x_uoff(9, 1, 0UL);\n",
+  "      }\n",
+  "      break;\n",
+  "    case IR_VA_ARG:\n",
+  "      if (!is_macos) {\n",
+  "        long jov, jdn;\n",
+  "        if (a64_is_flt((int)o->a)) {\n",
+  "          a64_ldrsw_uoff(9, 0, 28UL);   /* x9 = __vr_offs (sign-extended) */\n",
+  "          a64_cmp_imm(9, 0UL);\n",
+  "          jov = G_TEXT.len; a64_w(0x5400000AUL); /* b.ge overflow */\n",
+  "          a64_add_imm(10, 9, 16UL);\n",
+  "          a64_str_w_uoff(10, 0, 28UL);  /* __vr_offs += 16 */\n",
+  "          a64_ldr_x_uoff(10, 0, 16UL);  /* x10 = __vr_top */\n",
+  "          a64_add_x(0, 10, 9);          /* x0 = __vr_top + old_offs */\n",
+  "          jdn = G_TEXT.len; a64_w(0x14000000UL); /* b done */\n",
+  "          a64_patch_bcond19(jov, G_TEXT.len, 0xAUL);\n",
+  "          a64_ldr_x_uoff(10, 0, 0UL);   /* x10 = __stack */\n",
+  "          a64_add_imm(11, 10, 8UL);\n",
+  "          a64_str_x_uoff(11, 0, 0UL);   /* __stack += 8 */\n",
+  "          a64_mov_x(0, 10);\n",
+  "          a64_patch_b26(jdn, G_TEXT.len);\n",
+  "        } else {\n",
+  "          a64_ldrsw_uoff(9, 0, 24UL);   /* x9 = __gr_offs (sign-extended) */\n",
+  "          a64_cmp_imm(9, 0UL);\n",
+  "          jov = G_TEXT.len; a64_w(0x5400000AUL); /* b.ge overflow */\n",
+  "          a64_add_imm(10, 9, 8UL);\n",
+  "          a64_str_w_uoff(10, 0, 24UL);  /* __gr_offs += 8 */\n",
+  "          a64_ldr_x_uoff(10, 0, 8UL);   /* x10 = __gr_top */\n",
+  "          a64_add_x(0, 10, 9);          /* x0 = __gr_top + old_offs */\n",
+  "          jdn = G_TEXT.len; a64_w(0x14000000UL); /* b done */\n",
+  "          a64_patch_bcond19(jov, G_TEXT.len, 0xAUL);\n",
+  "          a64_ldr_x_uoff(10, 0, 0UL);   /* x10 = __stack */\n",
+  "          a64_add_imm(11, 10, 8UL);\n",
+  "          a64_str_x_uoff(11, 0, 0UL);   /* __stack += 8 */\n",
+  "          a64_mov_x(0, 10);\n",
+  "          a64_patch_b26(jdn, G_TEXT.len);\n",
+  "        }\n",
+  "        a64_load((int)o->a);\n",
+  "      } else {\n",
+  "        /* Darwin AAPCS64: x0 = &ap (char **); p = *ap; *ap = p + 8; load *p */\n",
+  "        a64_ldr_x_uoff(9, 0, 0UL);\n",
+  "        a64_add_imm(10, 9, 8UL);\n",
+  "        a64_str_x_uoff(10, 0, 0UL);\n",
+  "        a64_mov_x(0, 9);\n",
+  "        a64_load((int)o->a);\n",
+  "      }\n",
+  "      break;\n",
+  "    case IR_BF_LOAD:\n",
+  "      if (o->b > 0 && o->b <= 64 && o->a >= 0 && o->a + o->b <= 64) {\n",
+  "        unsigned long immr = (unsigned long)o->a & 63UL;\n",
+  "        unsigned long imms = (unsigned long)(o->a + o->b - 1) & 63UL;\n",
+  "        a64_w((o->c ? 0x93400000UL : 0xD3400000UL) | (immr << 16) | (imms << 10));\n",
+  "      }\n",
+  "      break;\n",
+  "    case IR_BF_STORE: {\n",
+  "      s2_u64 mask = (o->b >= 64) ? ~((s2_u64)0) : ((((s2_u64)1) << (int)o->b) - (s2_u64)1);\n",
+  "      s2_u64 smask = mask << (int)o->a;\n",
+  "      a64_pop_x(1);     /* x1 = addr */\n",
+  "      a64_mov_x(2, 1);  /* save addr in x2 */\n",
+  "      /* Compute normalized assigned value in x4 to leave in V0 after store */\n",
+  "      if (o->b > 0 && o->b < 64) {\n",
+  "        unsigned long imms = (unsigned long)(o->b - 1) & 63UL;\n",
+  "        a64_w((a64_is_u((int)o->c) ? 0xD3400004UL : 0x93400004UL) | (imms << 10));\n",
+  "      } else {\n",
+  "        a64_mov_x(4, 0);\n",
+  "      }\n",
+  "      a64_mov_imm64(9, mask);\n",
+  "      a64_and_x(0, 0, 9);\n",
+  "      if (o->a > 0 && o->a < 64) {\n",
+  "        unsigned long immr = (unsigned long)(64 - o->a) & 63UL;\n",
+  "        unsigned long imms = (unsigned long)(63 - o->a) & 63UL;\n",
+  "        a64_w(0xD3400000UL | (immr << 16) | (imms << 10)); /* lsl x0, x0, #bit_off */\n",
+  "      }\n",
+  "      a64_mov_x(3, 0);  /* save shifted val in x3 */\n",
+  "      a64_mov_x(0, 2);  /* addr -> x0 */\n",
+  "      a64_load((int)o->c);\n",
+  "      a64_mov_imm64(9, ~smask);\n",
+  "      a64_and_x(0, 0, 9);\n",
+  "      a64_orr_x(0, 0, 3);\n",
+  "      a64_mov_x(1, 2);  /* addr -> x1 */\n",
+  "      a64_store((o->c == TY_BOOL) ? TY_UCHAR : (int)o->c);\n",
+  "      a64_mov_x(0, 4);  /* restore assigned field value in V0 */\n",
+  "      break;\n",
+  "    }\n",
+  "    default:\n",
+  "      break;\n",
+  "    }\n",
+  "  }\n",
+  "\n",
+  "  /* Patch all intra-function branches */\n",
+  "  for (opi = 0; opi < nlfix; opi++) {\n",
+  "    a64_patch_b26(lfix[opi].off, lbl_offs[lfix[opi].lbl]);\n",
+  "  }\n",
+  "  free(lbl_offs);\n",
+  "  free(lfix);\n",
+  "}\n",
+  "\n",
+  "/* ---- Static Linux ARM64 Runtime Stubs (_s1_syscall, _s1_setjmp/longjmp) -- */\n",
+  "\n",
+  "static void a64_emit_static_linux_stubs(void) {\n",
+  "  long gid;\n",
+  "\n",
+  "  gid = find_global(\"_s1_syscall\");\n",
+  "  if (gid >= 0 && !G_GLOBS[gid].is_defined) {\n",
+  "    buf_align(&G_TEXT, 4);\n",
+  "    G_GLOBS[gid].is_func = 1;\n",
+  "    G_GLOBS[gid].is_defined = 2;\n",
+  "    G_GLOBS[gid].off = G_TEXT.len;\n",
+  "    /* Incoming AAPCS64: x0=n, x1=a1, x2=a2, x3=a3, x4=a4, x5=a5, x6=a6\n",
+  "       Linux AArch64 svc: x8=n, x0=a1, x1=a2, x2=a3, x3=a4, x4=a5, x5=a6 */\n",
+  "    a64_mov_x(8, 0);\n",
+  "    a64_mov_x(0, 1);\n",
+  "    a64_mov_x(1, 2);\n",
+  "    a64_mov_x(2, 3);\n",
+  "    a64_mov_x(3, 4);\n",
+  "    a64_mov_x(4, 5);\n",
+  "    a64_mov_x(5, 6);\n",
+  "    a64_w(0xD4000001UL); /* svc #0 */\n",
+  "    a64_w(0xD65F03C0UL); /* ret */\n",
+  "  }\n",
+  "\n",
+  "  gid = find_global(\"_s1_setjmp\");\n",
+  "  if (gid >= 0 && !G_GLOBS[gid].is_defined) {\n",
+  "    buf_align(&G_TEXT, 4);\n",
+  "    G_GLOBS[gid].is_func = 1;\n",
+  "    G_GLOBS[gid].is_defined = 2;\n",
+  "    G_GLOBS[gid].off = G_TEXT.len;\n",
+  "    /* x0 = env (8 longs = 64B): [x29, sp, x30, x19, x20, x21, x22, x23] */\n",
+  "    a64_str_x_uoff(29, 0, 0UL);\n",
+  "    a64_add_imm(9, 31, 0UL); /* mov x9, sp */\n",
+  "    a64_str_x_uoff(9,  0, 8UL);\n",
+  "    a64_str_x_uoff(30, 0, 16UL);\n",
+  "    a64_str_x_uoff(19, 0, 24UL);\n",
+  "    a64_str_x_uoff(20, 0, 32UL);\n",
+  "    a64_str_x_uoff(21, 0, 40UL);\n",
+  "    a64_str_x_uoff(22, 0, 48UL);\n",
+  "    a64_str_x_uoff(23, 0, 56UL);\n",
+  "    a64_mov_imm64(0, 0UL);\n",
+  "    a64_w(0xD65F03C0UL); /* ret */\n",
+  "  }\n",
+  "\n",
+  "  gid = find_global(\"_s1_longjmp\");\n",
+  "  if (gid >= 0 && !G_GLOBS[gid].is_defined) {\n",
+  "    buf_align(&G_TEXT, 4);\n",
+  "    G_GLOBS[gid].is_func = 1;\n",
+  "    G_GLOBS[gid].is_defined = 2;\n",
+  "    G_GLOBS[gid].off = G_TEXT.len;\n",
+  "    /* x0 = env, w1 = val (0 -> 1) */\n",
+  "    a64_w(0x93407C29UL); /* sxtw x9, w1 */\n",
+  "    a64_w(0xB5000049UL); /* cbnz x9, +8 */\n",
+  "    a64_mov_imm64(9, 1UL);\n",
+  "    a64_ldr_x_uoff(29, 0, 0UL);\n",
+  "    a64_ldr_x_uoff(10, 0, 8UL);\n",
+  "    a64_add_imm(31, 10, 0UL); /* mov sp, x10 */\n",
+  "    a64_ldr_x_uoff(30, 0, 16UL);\n",
+  "    a64_ldr_x_uoff(19, 0, 24UL);\n",
+  "    a64_ldr_x_uoff(20, 0, 32UL);\n",
+  "    a64_ldr_x_uoff(21, 0, 40UL);\n",
+  "    a64_ldr_x_uoff(22, 0, 48UL);\n",
+  "    a64_ldr_x_uoff(23, 0, 56UL);\n",
+  "    a64_mov_x(0, 9);\n",
+  "    a64_w(0xD65F03C0UL); /* ret */\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* ---- Top-Level AArch64 Backend Entry Point ------------------------------- */\n",
+  "\n",
+  "void emit_arm64_all(void) {\n",
+  "  long main_gid = find_global(\"main\");\n",
+  "  long i;\n",
+  "\n",
+  "  if (main_gid < 0 || !G_GLOBS[main_gid].is_defined) {\n",
+  "    s2_die(\"undefined reference to 'main'\");\n",
+  "  }\n",
+  "\n",
+  "  /* Register CRT / static runtime symbols BEFORE collecting imports & thunks */\n",
+  "  if (G_TARGET == TGT_LINUX_ARM64 && G_STATIC) {\n",
+  "    a64_emit_static_linux_stubs();\n",
+  "  } else if (G_TARGET == TGT_LINUX_ARM64 && !G_STATIC) {\n",
+  "    s2_ensure_extern_func(\"__libc_start_main\");\n",
+  "  }\n",
+  "\n",
+  "  collect_imports();\n",
+  "\n",
+  "  /* Emit 12-byte GOT jump thunks for every imported external function */\n",
+  "  for (i = 0; i < G_NIMPS; i++) {\n",
+  "    if (G_IMPS[i].is_func) {\n",
+  "      buf_align(&G_TEXT, 4);\n",
+  "      G_IMPS[i].thunk_off = G_TEXT.len;\n",
+  "      a64_emit_got_ldr(16, i);  /* adrp x16, got@PAGE; ldr x16, [x16, got@PAGEOFF] */\n",
+  "      a64_w(0xD61F0200UL);      /* br x16 */\n",
+  "    }\n",
+  "  }\n",
+  "\n",
+  "  /* Emit _start entry stub for Linux ARM64 (macOS LC_MAIN enters main directly) */\n",
+  "  if (G_TARGET == TGT_LINUX_ARM64) {\n",
+  "    buf_align(&G_TEXT, 16);\n",
+  "    G_ENTRY_OFF = G_TEXT.len;\n",
+  "    if (!G_STATIC) {\n",
+  "      long lsm_gid = find_global(\"__libc_start_main\");\n",
+  "      a64_mov_imm64(29, 0UL);                    /* mov x29, #0 */\n",
+  "      a64_mov_imm64(30, 0UL);                    /* mov x30, #0 */\n",
+  "      a64_emit_adrp_add(0, RT_GLOB, main_gid, 0);/* adrp+add x0, main */\n",
+  "      a64_ldr_x_uoff(1, 31, 0UL);                /* ldr x1, [sp] (argc) */\n",
+  "      a64_add_imm(2, 31, 8UL);                   /* add x2, sp, #8 (argv) */\n",
+  "      a64_mov_imm64(3, 0UL);                     /* mov x3, #0 (init) */\n",
+  "      a64_mov_imm64(4, 0UL);                     /* mov x4, #0 (fini) */\n",
+  "      a64_mov_imm64(5, 0UL);                     /* mov x5, #0 (rtld_fini) */\n",
+  "      a64_add_imm(6, 31, 0UL);                   /* mov x6, sp (stack_end) */\n",
+  "      add_reloc(RSEC_TEXT, G_TEXT.len, RK_A64_BL26, RT_GLOB, lsm_gid, 0);\n",
+  "      a64_w(0x94000000UL);                       /* bl __libc_start_main */\n",
+  "      a64_w(0xD4200000UL);                       /* brk #0 */\n",
+  "    } else {\n",
+  "      long env_gid = find_global(\"environ\");\n",
+  "      a64_mov_imm64(29, 0UL);                    /* mov x29, #0 */\n",
+  "      a64_ldr_x_uoff(0, 31, 0UL);                /* ldr x0, [sp] (argc) */\n",
+  "      a64_add_imm(1, 31, 8UL);                   /* add x1, sp, #8 (argv) */\n",
+  "      a64_add_imm(2, 0, 1UL);                    /* x2 = argc + 1 */\n",
+  "      a64_w(0xD37DF042UL);                       /* lsl x2, x2, #3 (UBFM x2,x2,#61,#60) */\n",
+  "      a64_add_x(2, 1, 2);                        /* x2 = envp */\n",
+  "      if (env_gid >= 0 && G_GLOBS[env_gid].is_defined) {\n",
+  "        a64_emit_adrp_add(9, RT_GLOB, env_gid, 0);\n",
+  "        a64_str_x_uoff(2, 9, 0UL);\n",
+  "      }\n",
+  "      add_reloc(RSEC_TEXT, G_TEXT.len, RK_A64_BL26, RT_GLOB, main_gid, 0);\n",
+  "      a64_w(0x94000000UL);                       /* bl main */\n",
+  "      a64_mov_imm64(8, 94UL);                    /* movz x8, #94 (SYS_exit_group) */\n",
+  "      a64_w(0xD4000001UL);                       /* svc #0 */\n",
+  "      a64_mov_imm64(8, 93UL);                    /* movz x8, #93 (SYS_exit) */\n",
+  "      a64_w(0xD4000001UL);                       /* svc #0 */\n",
+  "    }\n",
+  "  }\n",
+  "\n",
+  "  /* Emit all defined functions */\n",
+  "  for (i = 0; i < G_NFUNCS; i++) {\n",
+  "    buf_align(&G_TEXT, 16);\n",
+  "    a64_emit_func(&G_FUNCS[i]);\n",
+  "  }\n",
+  "\n",
+  "  /* macOS LC_MAIN enters main() directly with dyld-supplied argc/argv/envp */\n",
+  "  if (G_TARGET == TGT_MACOS_ARM64) {\n",
+  "    G_ENTRY_OFF = G_FUNCS[G_GLOBS[main_gid].fn_idx].text_off;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* ============================================================================\n",
+  " * base/cc/stage2/s2_elf.c — Direct Linux ELF64 Emitter (x86_64 & AArch64)\n",
+  " *\n",
+  " * Supports BOTH:\n",
+  " *   - Dynamic ELF64 (default): PT_PHDR + PT_INTERP + PT_LOAD(RX) + PT_LOAD(RW)\n",
+  " *     + PT_DYNAMIC with DT_NEEDED libc.so.6 (+ any -l libs), R_*_GLOB_DAT,\n",
+  " *     zero external ld / as / crt1.o!\n",
+  " *   - Static W^X ELF64 (--static): PT_LOAD(RX) + PT_LOAD(RW), 0 dynamic libs.\n",
+  " * ============================================================================ */\n",
+  "\n",
+  "\n",
+  "static s2_u64 elf_align(s2_u64 x, s2_u64 a) {\n",
+  "  return (x + a - (s2_u64)1) & ~(a - (s2_u64)1);\n",
+  "}\n",
+  "\n",
+  "static void elf_patch_a64_bl26(S2Buf *dst, long off, s2_u64 pc_va, s2_u64 target_va) {\n",
+  "  s2_i64 diff = ((s2_i64)(target_va - pc_va)) >> 2;\n",
+  "  unsigned long orig = (unsigned long)dst->d[off + 3] << 24;\n",
+  "  patch_u32(dst, off, (orig & 0xFC000000UL) | ((unsigned long)diff & 0x03FFFFFFUL));\n",
+  "}\n",
+  "\n",
+  "static void elf_patch_a64_adrp_add(S2Buf *dst, long off, s2_u64 pc_va, s2_u64 target_va, unsigned long rd) {\n",
+  "  s2_i64 dp = ((s2_i64)((target_va & ~((s2_u64)0xFFFUL)) - (pc_va & ~((s2_u64)0xFFFUL)))) >> 12;\n",
+  "  unsigned long imm21 = (unsigned long)dp & 0x1FFFFFUL;\n",
+  "  unsigned long adrp = 0x90000000UL | ((imm21 & 3UL) << 29) | (((imm21 >> 2) & 0x7FFFFUL) << 5) | (rd & 31UL);\n",
+  "  unsigned long addi = 0x91000000UL | (((unsigned long)target_va & 0xFFFUL) << 10) | ((rd & 31UL) << 5) | (rd & 31UL);\n",
+  "  patch_u32(dst, off, adrp);\n",
+  "  patch_u32(dst, off + 4, addi);\n",
+  "}\n",
+  "\n",
+  "static void elf_patch_a64_got_ldr(S2Buf *dst, long off, s2_u64 pc_va, s2_u64 got_va, unsigned long rd) {\n",
+  "  s2_i64 dp = ((s2_i64)((got_va & ~((s2_u64)0xFFFUL)) - (pc_va & ~((s2_u64)0xFFFUL)))) >> 12;\n",
+  "  unsigned long imm21 = (unsigned long)dp & 0x1FFFFFUL;\n",
+  "  unsigned long adrp = 0x90000000UL | ((imm21 & 3UL) << 29) | (((imm21 >> 2) & 0x7FFFFUL) << 5) | (rd & 31UL);\n",
+  "  unsigned long imm12 = ((unsigned long)got_va & 0xFFFUL) >> 3; /* 8-byte scaled offset for ldr Xt */\n",
+  "  unsigned long ldr = 0xF9400000UL | (imm12 << 10) | ((rd & 31UL) << 5) | (rd & 31UL);\n",
+  "  patch_u32(dst, off, adrp);\n",
+  "  patch_u32(dst, off + 4, ldr);\n",
+  "}\n",
+  "\n",
+  "static void elf_apply_relocs(s2_u64 text_va, s2_u64 ro_va,\n",
+  "                             s2_u64 data_va, s2_u64 bss_va,\n",
+  "                             s2_u64 got_va) {\n",
+  "  long i;\n",
+  "  for (i = 0; i < G_NRELS; i++) {\n",
+  "    S2Reloc *r = &G_RELS[i];\n",
+  "    s2_u64 target = 0;\n",
+  "    S2Buf *dst;\n",
+  "    s2_u64 loc_va;\n",
+  "\n",
+  "    if (r->tsec == RT_DATA)        target = data_va + (s2_u64)r->addend;\n",
+  "    else if (r->tsec == RT_RODATA) target = ro_va   + (s2_u64)r->addend;\n",
+  "    else if (r->tsec == RT_BSS)    target = bss_va  + (s2_u64)r->addend;\n",
+  "    else if (r->tsec == RT_TEXT)   target = text_va + (s2_u64)r->addend;\n",
+  "    else if (r->tsec == RT_GOT)    target = got_va  + (s2_u64)r->sym_id * (s2_u64)8;\n",
+  "    else if (r->tsec == RT_GLOB) {\n",
+  "      S2Global *g = &G_GLOBS[r->sym_id];\n",
+  "      if (!g->is_defined) {\n",
+  "        if (g->imp_idx < 0) s2_die2(\"undefined symbol: \", g->name);\n",
+  "        if (g->is_func) target = text_va + (s2_u64)G_IMPS[g->imp_idx].thunk_off;\n",
+  "        else target = got_va + (s2_u64)g->imp_idx * (s2_u64)8;\n",
+  "      } else if (g->is_func) {\n",
+  "        target = text_va + (s2_u64)g->off;\n",
+  "      } else if (g->is_bss) {\n",
+  "        target = bss_va + (s2_u64)g->off;\n",
+  "      } else {\n",
+  "        target = data_va + (s2_u64)g->off;\n",
+  "      }\n",
+  "      target += (s2_u64)r->addend;\n",
+  "    }\n",
+  "\n",
+  "    dst = (r->sec == RSEC_TEXT) ? &G_TEXT : &G_DATA;\n",
+  "    loc_va = ((r->sec == RSEC_TEXT) ? text_va : data_va) + (s2_u64)r->off;\n",
+  "\n",
+  "    if (r->kind == RK_ABS64) {\n",
+  "      patch_u64(dst, r->off, target);\n",
+  "    } else if (r->kind == RK_REL32 || r->kind == RK_RIP32) {\n",
+  "      patch_u32(dst, r->off, (unsigned long)(target - (loc_va + (s2_u64)4)));\n",
+  "    } else if (r->kind == RK_A64_BL26) {\n",
+  "      elf_patch_a64_bl26(dst, r->off, loc_va, target);\n",
+  "    } else if (r->kind == RK_A64_ADRP) {\n",
+  "      unsigned long rd = (unsigned long)(dst->d[r->off] & 31U);\n",
+  "      elf_patch_a64_adrp_add(dst, r->off, loc_va, target, rd);\n",
+  "    } else if (r->kind == RK_A64_GOT) {\n",
+  "      unsigned long rd = (unsigned long)r->addend;\n",
+  "      elf_patch_a64_got_ldr(dst, r->off, loc_va, target, rd);\n",
+  "    }\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "static void elf_put_phdr(S2Buf *e, unsigned long type, unsigned long flags,\n",
+  "                         s2_u64 off, s2_u64 va,\n",
+  "                         s2_u64 filesz, s2_u64 memsz, s2_u64 al) {\n",
+  "  buf_u32(e, type);\n",
+  "  buf_u32(e, flags);\n",
+  "  buf_u64(e, off);\n",
+  "  buf_u64(e, va);\n",
+  "  buf_u64(e, va);\n",
+  "  buf_u64(e, filesz);\n",
+  "  buf_u64(e, memsz);\n",
+  "  buf_u64(e, al);\n",
+  "}\n",
+  "\n",
+  "static void elf_put_dyn(S2Buf *e, s2_u64 tag, s2_u64 val) {\n",
+  "  buf_u64(e, tag);\n",
+  "  buf_u64(e, val);\n",
+  "}\n",
+  "\n",
+  "static void write_elf64_static(const char *out_path, unsigned long emach, s2_u64 page_sz) {\n",
+  "  s2_u64 base_va = 0x400000UL;\n",
+  "  s2_u64 text_off = 0x1000UL;\n",
+  "  s2_u64 text_va = base_va + text_off;\n",
+  "  s2_u64 ro_off = elf_align(text_off + (s2_u64)G_TEXT.len, (s2_u64)16);\n",
+  "  s2_u64 ro_va = base_va + ro_off;\n",
+  "  s2_u64 rx_filesz = ro_off + (s2_u64)G_RODATA.len;\n",
+  "  s2_u64 data_off = elf_align(rx_filesz, page_sz);\n",
+  "  s2_u64 data_va = base_va + data_off;\n",
+  "  s2_u64 data_sz = (s2_u64)G_DATA.len;\n",
+  "  s2_u64 bss_va = data_va + data_sz;\n",
+  "  s2_u64 rw_memsz = data_sz + (s2_u64)G_BSS_LEN;\n",
+  "  S2Buf elf;\n",
+  "\n",
+  "  if (rw_memsz == 0) rw_memsz = 8;\n",
+  "  elf_apply_relocs(text_va, ro_va, data_va, bss_va, (s2_u64)0);\n",
+  "\n",
+  "  buf_init(&elf);\n",
+  "  /* ELF64 header (64 bytes) */\n",
+  "  buf_b(&elf, 0x7F); buf_b(&elf, 'E'); buf_b(&elf, 'L'); buf_b(&elf, 'F');\n",
+  "  buf_b(&elf, 2); buf_b(&elf, 1); buf_b(&elf, 1); buf_b(&elf, 0);\n",
+  "  buf_zero(&elf, 8);\n",
+  "  buf_u16(&elf, 2UL);                         /* ET_EXEC */\n",
+  "  buf_u16(&elf, emach);\n",
+  "  buf_u32(&elf, 1UL);                         /* EV_CURRENT */\n",
+  "  buf_u64(&elf, text_va + (s2_u64)G_ENTRY_OFF);\n",
+  "  buf_u64(&elf, (s2_u64)64);                  /* e_phoff */\n",
+  "  buf_u64(&elf, (s2_u64)0);                   /* e_shoff */\n",
+  "  buf_u32(&elf, 0UL);\n",
+  "  buf_u16(&elf, 64UL); buf_u16(&elf, 56UL); buf_u16(&elf, 2UL);\n",
+  "  buf_u16(&elf, 0UL);  buf_u16(&elf, 0UL);  buf_u16(&elf, 0UL);\n",
+  "\n",
+  "  elf_put_phdr(&elf, 1UL, 5UL, (s2_u64)0, base_va, rx_filesz, rx_filesz, page_sz);\n",
+  "  elf_put_phdr(&elf, 1UL, 6UL, data_off, data_va, data_sz, rw_memsz, page_sz);\n",
+  "\n",
+  "  buf_zero(&elf, (long)text_off - elf.len);\n",
+  "  buf_n(&elf, G_TEXT.d, G_TEXT.len);\n",
+  "  buf_zero(&elf, (long)ro_off - elf.len);\n",
+  "  buf_n(&elf, G_RODATA.d, G_RODATA.len);\n",
+  "  buf_zero(&elf, (long)data_off - elf.len);\n",
+  "  buf_n(&elf, G_DATA.d, G_DATA.len);\n",
+  "\n",
+  "  s2_write_file(out_path, elf.d, elf.len, 1);\n",
+  "}\n",
+  "\n",
+  "void write_elf64(const char *out_path) {\n",
+  "  int is_a64 = (G_TARGET == TGT_LINUX_ARM64);\n",
+  "  unsigned long emach = is_a64 ? 183UL : 62UL;\n",
+  "  s2_u64 page_sz = is_a64 ? (s2_u64)0x10000UL : (s2_u64)0x1000UL;\n",
+  "  s2_u64 glob_dat_type = is_a64 ? (s2_u64)1025UL : (s2_u64)6UL; /* R_AARCH64_GLOB_DAT / R_X86_64_GLOB_DAT */\n",
+  "  const char *interp = is_a64 ? \"/lib/ld-linux-aarch64.so.1\" : \"/lib64/ld-linux-x86-64.so.2\";\n",
+  "\n",
+  "  if (G_STATIC) {\n",
+  "    write_elf64_static(out_path, emach, page_sz);\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
+  "  /* Dynamic ELF64: PT_PHDR, PT_INTERP, PT_LOAD(RX), PT_LOAD(RW), PT_DYNAMIC */\n",
+  "  {\n",
+  "    s2_u64 base_va = 0x400000UL;\n",
+  "    s2_u64 phnum = 5;\n",
+  "    s2_u64 interp_len = (s2_u64)strlen(interp) + (s2_u64)1;\n",
+  "    s2_u64 interp_off = (s2_u64)64 + phnum * (s2_u64)56;\n",
+  "\n",
+  "    S2Buf dynstr, dynsym, hashtab, rela, dyn;\n",
+  "    s2_u64 needed_offs[40];\n",
+  "    int n_needed = 0;\n",
+  "    long i;\n",
+  "\n",
+  "    s2_u64 hash_off, dynsym_off, dynstr_off, rela_off, ro_off, text_off;\n",
+  "    s2_u64 rx_filesz, rw_off, rw_va;\n",
+  "    s2_u64 dyn_sz, got_off_in_rw, got_va, data_off_in_rw, data_va, bss_va;\n",
+  "    s2_u64 rw_filesz, rw_memsz;\n",
+  "    S2Buf elf;\n",
+  "\n",
+  "    buf_init(&dynstr);\n",
+  "    buf_b(&dynstr, 0);\n",
+  "    /* Always need libc.so.6 */\n",
+  "    needed_offs[n_needed++] = (s2_u64)dynstr.len;\n",
+  "    buf_s(&dynstr, \"libc.so.6\"); buf_b(&dynstr, 0);\n",
+  "    for (i = 0; i < G_NLIBS && n_needed < 40; i++) {\n",
+  "      char lbuf[128];\n",
+  "      if (strcmp(G_LIBS[i], \"c\") == 0) continue;\n",
+  "      if (strcmp(G_LIBS[i], \"m\") == 0) strcpy(lbuf, \"libm.so.6\");\n",
+  "      else if (strcmp(G_LIBS[i], \"dl\") == 0) strcpy(lbuf, \"libdl.so.2\");\n",
+  "      else if (strcmp(G_LIBS[i], \"pthread\") == 0) strcpy(lbuf, \"libpthread.so.0\");\n",
+  "      else if (strcmp(G_LIBS[i], \"rt\") == 0) strcpy(lbuf, \"librt.so.1\");\n",
+  "      else snprintf(lbuf, sizeof(lbuf), \"lib%s.so\", G_LIBS[i]);\n",
+  "      needed_offs[n_needed++] = (s2_u64)dynstr.len;\n",
+  "      buf_s(&dynstr, lbuf); buf_b(&dynstr, 0);\n",
+  "    }\n",
+  "\n",
+  "    /* Build .dynsym (entry 0 = STN_UNDEF, entries 1..G_NIMPS = imports) */\n",
+  "    buf_init(&dynsym);\n",
+  "    buf_zero(&dynsym, 24);\n",
+  "    for (i = 0; i < G_NIMPS; i++) {\n",
+  "      unsigned long soff = (unsigned long)dynstr.len;\n",
+  "      int st_info = (1 << 4) | (G_IMPS[i].is_func ? 2 : 1); /* STB_GLOBAL | STT_FUNC/STT_OBJECT */\n",
+  "      buf_s(&dynstr, G_IMPS[i].name); buf_b(&dynstr, 0);\n",
+  "      buf_u32(&dynsym, soff);\n",
+  "      buf_b(&dynsym, st_info);\n",
+  "      buf_b(&dynsym, 0);\n",
+  "      buf_u16(&dynsym, 0UL);\n",
+  "      buf_u64(&dynsym, (s2_u64)0);\n",
+  "      buf_u64(&dynsym, (s2_u64)0);\n",
+  "    }\n",
+  "\n",
+  "    /* Minimal SysV DT_HASH: nbucket=1, nchain=1+G_NIMPS, bucket[0]=0, chains=0 */\n",
+  "    buf_init(&hashtab);\n",
+  "    buf_u32(&hashtab, 1UL);\n",
+  "    buf_u32(&hashtab, (unsigned long)(1L + G_NIMPS));\n",
+  "    buf_u32(&hashtab, 0UL);\n",
+  "    for (i = 0; i < 1L + G_NIMPS; i++) buf_u32(&hashtab, 0UL);\n",
+  "\n",
+  "    /* Layout RX segment (page 0..): ehdr + phdrs + interp + hash + dynsym + dynstr + rela + rodata + text */\n",
+  "    hash_off   = elf_align(interp_off + interp_len, (s2_u64)8);\n",
+  "    dynsym_off = elf_align(hash_off + (s2_u64)hashtab.len, (s2_u64)8);\n",
+  "    dynstr_off = elf_align(dynsym_off + (s2_u64)dynsym.len, (s2_u64)8);\n",
+  "    rela_off   = elf_align(dynstr_off + (s2_u64)dynstr.len, (s2_u64)8);\n",
+  "    ro_off     = elf_align(rela_off + (s2_u64)G_NIMPS * (s2_u64)24, (s2_u64)16);\n",
+  "    text_off   = elf_align(ro_off + (s2_u64)G_RODATA.len, (s2_u64)16);\n",
+  "    rx_filesz  = text_off + (s2_u64)G_TEXT.len;\n",
+  "\n",
+  "    /* Layout RW segment: _DYNAMIC + GOT + .data + .bss */\n",
+  "    rw_off = elf_align(rx_filesz, page_sz);\n",
+  "    rw_va  = base_va + rw_off;\n",
+  "    dyn_sz = (s2_u64)(n_needed + 10) * (s2_u64)16; /* n_needed + STRTAB,STRSZ,SYMTAB,SYMENT,HASH,RELA,RELASZ,RELAENT,FLAGS,NULL */\n",
+  "    got_off_in_rw  = elf_align(dyn_sz, (s2_u64)8);\n",
+  "    got_va         = rw_va + got_off_in_rw;\n",
+  "    data_off_in_rw = elf_align(got_off_in_rw + (s2_u64)G_NIMPS * (s2_u64)8, (s2_u64)16);\n",
+  "    data_va        = rw_va + data_off_in_rw;\n",
+  "    bss_va         = data_va + (s2_u64)G_DATA.len;\n",
+  "    rw_filesz      = data_off_in_rw + (s2_u64)G_DATA.len;\n",
+  "    rw_memsz       = rw_filesz + (s2_u64)G_BSS_LEN;\n",
+  "\n",
+  "    /* Build .rela.dyn: R_*_GLOB_DAT for each import into GOT[i] */\n",
+  "    buf_init(&rela);\n",
+  "    for (i = 0; i < G_NIMPS; i++) {\n",
+  "      buf_u64(&rela, got_va + (s2_u64)i * (s2_u64)8);\n",
+  "      buf_u64(&rela, (((s2_u64)(i + 1L)) << 32) | glob_dat_type);\n",
+  "      buf_u64(&rela, (s2_u64)0);\n",
+  "    }\n",
+  "\n",
+  "    /* Build _DYNAMIC */\n",
+  "    buf_init(&dyn);\n",
+  "    for (i = 0; i < n_needed; i++) elf_put_dyn(&dyn, (s2_u64)1, needed_offs[i]); /* DT_NEEDED */\n",
+  "    elf_put_dyn(&dyn, (s2_u64)5,  base_va + dynstr_off);         /* DT_STRTAB */\n",
+  "    elf_put_dyn(&dyn, (s2_u64)10, (s2_u64)dynstr.len);           /* DT_STRSZ */\n",
+  "    elf_put_dyn(&dyn, (s2_u64)6,  base_va + dynsym_off);         /* DT_SYMTAB */\n",
+  "    elf_put_dyn(&dyn, (s2_u64)11, (s2_u64)24);                   /* DT_SYMENT */\n",
+  "    elf_put_dyn(&dyn, (s2_u64)4,  base_va + hash_off);           /* DT_HASH */\n",
+  "    elf_put_dyn(&dyn, (s2_u64)7,  base_va + rela_off);           /* DT_RELA */\n",
+  "    elf_put_dyn(&dyn, (s2_u64)8,  (s2_u64)rela.len);             /* DT_RELASZ */\n",
+  "    elf_put_dyn(&dyn, (s2_u64)9,  (s2_u64)24);                   /* DT_RELAENT */\n",
+  "    elf_put_dyn(&dyn, (s2_u64)30, (s2_u64)8);                    /* DT_FLAGS = DF_BIND_NOW */\n",
+  "    elf_put_dyn(&dyn, (s2_u64)0,  (s2_u64)0);                    /* DT_NULL */\n",
+  "\n",
+  "    /* Apply all relocations */\n",
+  "    elf_apply_relocs(base_va + text_off, base_va + ro_off, data_va, bss_va, got_va);\n",
+  "\n",
+  "    /* Assemble final ELF64 file */\n",
+  "    buf_init(&elf);\n",
+  "    buf_b(&elf, 0x7F); buf_b(&elf, 'E'); buf_b(&elf, 'L'); buf_b(&elf, 'F');\n",
+  "    buf_b(&elf, 2); buf_b(&elf, 1); buf_b(&elf, 1); buf_b(&elf, 0);\n",
+  "    buf_zero(&elf, 8);\n",
+  "    buf_u16(&elf, 2UL);                         /* ET_EXEC */\n",
+  "    buf_u16(&elf, emach);\n",
+  "    buf_u32(&elf, 1UL);\n",
+  "    buf_u64(&elf, base_va + text_off + (s2_u64)G_ENTRY_OFF);\n",
+  "    buf_u64(&elf, (s2_u64)64);\n",
+  "    buf_u64(&elf, (s2_u64)0);\n",
+  "    buf_u32(&elf, 0UL);\n",
+  "    buf_u16(&elf, 64UL); buf_u16(&elf, 56UL); buf_u16(&elf, (unsigned long)phnum);\n",
+  "    buf_u16(&elf, 0UL);  buf_u16(&elf, 0UL);  buf_u16(&elf, 0UL);\n",
+  "\n",
+  "    elf_put_phdr(&elf, 6UL, 4UL, (s2_u64)64, base_va + (s2_u64)64, phnum * (s2_u64)56, phnum * (s2_u64)56, (s2_u64)8); /* PT_PHDR */\n",
+  "    elf_put_phdr(&elf, 3UL, 4UL, interp_off, base_va + interp_off, interp_len, interp_len, (s2_u64)1);                 /* PT_INTERP */\n",
+  "    elf_put_phdr(&elf, 1UL, 5UL, (s2_u64)0, base_va, rx_filesz, rx_filesz, page_sz);                                   /* PT_LOAD RX */\n",
+  "    elf_put_phdr(&elf, 1UL, 6UL, rw_off, rw_va, rw_filesz, rw_memsz, page_sz);                                         /* PT_LOAD RW */\n",
+  "    elf_put_phdr(&elf, 2UL, 6UL, rw_off, rw_va, dyn_sz, dyn_sz, (s2_u64)8);                                            /* PT_DYNAMIC */\n",
+  "\n",
+  "    buf_zero(&elf, (long)interp_off - elf.len); buf_n(&elf, interp, (long)interp_len);\n",
+  "    buf_zero(&elf, (long)hash_off   - elf.len); buf_n(&elf, hashtab.d, hashtab.len);\n",
+  "    buf_zero(&elf, (long)dynsym_off - elf.len); buf_n(&elf, dynsym.d, dynsym.len);\n",
+  "    buf_zero(&elf, (long)dynstr_off - elf.len); buf_n(&elf, dynstr.d, dynstr.len);\n",
+  "    buf_zero(&elf, (long)rela_off   - elf.len); buf_n(&elf, rela.d, rela.len);\n",
+  "    buf_zero(&elf, (long)ro_off     - elf.len); buf_n(&elf, G_RODATA.d, G_RODATA.len);\n",
+  "    buf_zero(&elf, (long)text_off   - elf.len); buf_n(&elf, G_TEXT.d, G_TEXT.len);\n",
+  "    buf_zero(&elf, (long)rw_off     - elf.len); buf_n(&elf, dyn.d, dyn.len);\n",
+  "    buf_zero(&elf, (long)(rw_off + got_off_in_rw) - elf.len);\n",
+  "    buf_zero(&elf, G_NIMPS * 8L);\n",
+  "    buf_zero(&elf, (long)(rw_off + data_off_in_rw) - elf.len);\n",
+  "    buf_n(&elf, G_DATA.d, G_DATA.len);\n",
+  "\n",
+  "    s2_write_file(out_path, elf.d, elf.len, 1);\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* ============================================================================\n",
+  " * base/cc/stage2/s2_macho.c — Direct Apple Silicon ARM64 PIE Mach-O 64 Emitter\n",
+  " *\n",
+  " * Emits a self-contained, Apple Silicon `amfid`-valid PIE Mach-O 64 executable:\n",
+  " *   - 16 KiB segment alignment (0x4000)\n",
+  " *   - Segments:\n",
+  " *       0: __PAGEZERO (0 .. 4 GiB)\n",
+  " *       1: __TEXT     (__text, __cstring) — R+X\n",
+  " *       2: __DATA     (__got, __data, __bss) — R+W\n",
+  " *       3: __LINKEDIT (LC_DYLD_INFO_ONLY rebase + bind opcodes +\n",
+  " *                      LC_CODE_SIGNATURE ad-hoc SHA-256 SuperBlob) — R\n",
+  " *   - Zero Xcode / clang / ld64 / codesign dependencies!\n",
+  " * ============================================================================ */\n",
+  "\n",
+  "\n",
+  "/* ---- Standalone FIPS 180-4 SHA-256 (Strict Portable C89) ----------------- */\n",
+  "\n",
+  "static const unsigned int MO_SHA256_K[64] = {\n",
+  "  0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U,\n",
+  "  0x3956c25bU, 0x59f111f1U, 0x923f82a4U, 0xab1c5ed5U,\n",
+  "  0xd807aa98U, 0x12835b01U, 0x243185beU, 0x550c7dc3U,\n",
+  "  0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U, 0xc19bf174U,\n",
+  "  0xe49b69c1U, 0xefbe4786U, 0x0fc19dc6U, 0x240ca1ccU,\n",
+  "  0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU,\n",
+  "  0x983e5152U, 0xa831c66dU, 0xb00327c8U, 0xbf597fc7U,\n",
+  "  0xc6e00bf3U, 0xd5a79147U, 0x06ca6351U, 0x14292967U,\n",
+  "  0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU, 0x53380d13U,\n",
+  "  0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U,\n",
+  "  0xa2bfe8a1U, 0xa81a664bU, 0xc24b8b70U, 0xc76c51a3U,\n",
+  "  0xd192e819U, 0xd6990624U, 0xf40e3585U, 0x106aa070U,\n",
+  "  0x19a4c116U, 0x1e376c08U, 0x2748774cU, 0x34b0bcb5U,\n",
+  "  0x391c0cb3U, 0x4ed8aa4aU, 0x5b9cca4fU, 0x682e6ff3U,\n",
+  "  0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U,\n",
+  "  0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U\n",
+  "};\n",
+  "\n",
+  "static unsigned int mo_rotr32(unsigned int x, unsigned int n) {\n",
+  "  x &= 0xFFFFFFFFU;\n",
+  "  return ((x >> n) | (x << (32U - n))) & 0xFFFFFFFFU;\n",
+  "}\n",
+  "\n",
+  "static void mo_sha256(const unsigned char *data, unsigned long len, unsigned char out[32]) {\n",
+  "  unsigned int h[8];\n",
+  "  unsigned long rem = len % 64UL;\n",
+  "  unsigned long pad_len = (rem < 56UL) ? (56UL - rem) : (120UL - rem);\n",
+  "  unsigned long total = len + pad_len + 8UL;\n",
+  "  unsigned char *buf = (unsigned char *)s2_alloc((long)total);\n",
+  "  s2_u64 bits = (s2_u64)len * (s2_u64)8;\n",
+  "  unsigned long off;\n",
+  "  int i;\n",
+  "\n",
+  "  h[0] = 0x6a09e667U; h[1] = 0xbb67ae85U; h[2] = 0x3c6ef372U; h[3] = 0xa54ff53aU;\n",
+  "  h[4] = 0x510e527fU; h[5] = 0x9b05688cU; h[6] = 0x1f83d9abU; h[7] = 0x5be0cd19U;\n",
+  "\n",
+  "  if (len > 0UL) memcpy(buf, data, (size_t)len);\n",
+  "  buf[len] = 0x80U;\n",
+  "  for (i = 0; i < 8; i++) {\n",
+  "    buf[total - 8UL + (unsigned long)i] = (unsigned char)((bits >> (56 - 8 * i)) & (s2_u64)0xFFUL);\n",
+  "  }\n",
+  "\n",
+  "  for (off = 0UL; off < total; off += 64UL) {\n",
+  "    unsigned int w[64];\n",
+  "    unsigned int a, b, c, d, e, f, g, hh;\n",
+  "    int t;\n",
+  "    for (t = 0; t < 16; t++) {\n",
+  "      const unsigned char *p = buf + off + (unsigned long)t * 4UL;\n",
+  "      w[t] = (((unsigned int)p[0] << 24) | ((unsigned int)p[1] << 16) |\n",
+  "              ((unsigned int)p[2] << 8)  | (unsigned int)p[3]) & 0xFFFFFFFFU;\n",
+  "    }\n",
+  "    for (t = 16; t < 64; t++) {\n",
+  "      unsigned int s0 = mo_rotr32(w[t - 15], 7U) ^ mo_rotr32(w[t - 15], 18U) ^ (w[t - 15] >> 3);\n",
+  "      unsigned int s1 = mo_rotr32(w[t - 2], 17U) ^ mo_rotr32(w[t - 2], 19U) ^ (w[t - 2] >> 10);\n",
+  "      w[t] = (w[t - 16] + s0 + w[t - 7] + s1) & 0xFFFFFFFFU;\n",
+  "    }\n",
+  "    a = h[0]; b = h[1]; c = h[2]; d = h[3];\n",
+  "    e = h[4]; f = h[5]; g = h[6]; hh = h[7];\n",
+  "    for (t = 0; t < 64; t++) {\n",
+  "      unsigned int S1 = mo_rotr32(e, 6U) ^ mo_rotr32(e, 11U) ^ mo_rotr32(e, 25U);\n",
+  "      unsigned int ch = (e & f) ^ ((~e) & g);\n",
+  "      unsigned int t1 = (hh + S1 + ch + MO_SHA256_K[t] + w[t]) & 0xFFFFFFFFU;\n",
+  "      unsigned int S0 = mo_rotr32(a, 2U) ^ mo_rotr32(a, 13U) ^ mo_rotr32(a, 22U);\n",
+  "      unsigned int maj = (a & b) ^ (a & c) ^ (b & c);\n",
+  "      unsigned int t2 = (S0 + maj) & 0xFFFFFFFFU;\n",
+  "      hh = g; g = f; f = e; e = (d + t1) & 0xFFFFFFFFU;\n",
+  "      d = c; c = b; b = a; a = (t1 + t2) & 0xFFFFFFFFU;\n",
+  "    }\n",
+  "    h[0] = (h[0] + a) & 0xFFFFFFFFU; h[1] = (h[1] + b) & 0xFFFFFFFFU;\n",
+  "    h[2] = (h[2] + c) & 0xFFFFFFFFU; h[3] = (h[3] + d) & 0xFFFFFFFFU;\n",
+  "    h[4] = (h[4] + e) & 0xFFFFFFFFU; h[5] = (h[5] + f) & 0xFFFFFFFFU;\n",
+  "    h[6] = (h[6] + g) & 0xFFFFFFFFU; h[7] = (h[7] + hh) & 0xFFFFFFFFU;\n",
+  "  }\n",
+  "  free(buf);\n",
+  "\n",
+  "  for (i = 0; i < 8; i++) {\n",
+  "    out[i * 4 + 0] = (unsigned char)((h[i] >> 24) & 0xFFU);\n",
+  "    out[i * 4 + 1] = (unsigned char)((h[i] >> 16) & 0xFFU);\n",
+  "    out[i * 4 + 2] = (unsigned char)((h[i] >> 8) & 0xFFU);\n",
+  "    out[i * 4 + 3] = (unsigned char)(h[i] & 0xFFU);\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* ---- Mach-O Encoding Helpers --------------------------------------------- */\n",
+  "\n",
+  "static s2_u64 mo_align(s2_u64 x, s2_u64 a) {\n",
+  "  return (x + a - (s2_u64)1) & ~(a - (s2_u64)1);\n",
+  "}\n",
+  "\n",
+  "static void mo_name16(S2Buf *b, const char *s) {\n",
+  "  unsigned char tmp[16];\n",
+  "  size_t n = strlen(s);\n",
+  "  if (n > 16) n = 16;\n",
+  "  memset(tmp, 0, 16);\n",
+  "  memcpy(tmp, s, n);\n",
+  "  buf_n(b, tmp, 16);\n",
+  "}\n",
+  "\n",
+  "static void mo_uleb128(S2Buf *b, s2_u64 v) {\n",
+  "  for (;;) {\n",
+  "    unsigned char byte = (unsigned char)(v & (s2_u64)0x7FUL);\n",
+  "    v >>= 7;\n",
+  "    if (v != 0) {\n",
+  "      buf_b(b, (int)(byte | 0x80U));\n",
+  "    } else {\n",
+  "      buf_b(b, (int)byte);\n",
+  "      break;\n",
+  "    }\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "static void mo_sleb128(S2Buf *b, s2_i64 v) {\n",
+  "  for (;;) {\n",
+  "    unsigned char byte = (unsigned char)((s2_u64)v & (s2_u64)0x7FUL);\n",
+  "    int sign_bit = (byte & 0x40U) != 0;\n",
+  "    if (v < 0) v = -((-v - 1) / 128) - 1;\n",
+  "    else v = v / 128;\n",
+  "    if ((v == 0 && !sign_bit) || (v == -1 && sign_bit)) {\n",
+  "      buf_b(b, (int)byte);\n",
+  "      break;\n",
+  "    }\n",
+  "    buf_b(b, (int)(byte | 0x80U));\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "static void mo_put_sect64(S2Buf *b, const char *sectname, const char *segname,\n",
+  "                          s2_u64 addr, s2_u64 size,\n",
+  "                          s2_u64 fileoff, unsigned long align_pow,\n",
+  "                          unsigned long flags) {\n",
+  "  mo_name16(b, sectname);\n",
+  "  mo_name16(b, segname);\n",
+  "  buf_u64(b, addr);\n",
+  "  buf_u64(b, size);\n",
+  "  buf_u32(b, (unsigned long)fileoff);\n",
+  "  buf_u32(b, align_pow);\n",
+  "  buf_u32(b, 0UL); /* reloff */\n",
+  "  buf_u32(b, 0UL); /* nreloc */\n",
+  "  buf_u32(b, flags);\n",
+  "  buf_u32(b, 0UL); /* reserved1 */\n",
+  "  buf_u32(b, 0UL); /* reserved2 */\n",
+  "  buf_u32(b, 0UL); /* reserved3 */\n",
+  "}\n",
+  "\n",
+  "/* ---- AArch64 Relocation Patching + PIE Rebase / Extern Data Bind --------- */\n",
+  "\n",
+  "static void mo_patch_a64_bl26(S2Buf *dst, long off, s2_u64 pc_va, s2_u64 target_va) {\n",
+  "  s2_i64 diff = ((s2_i64)(target_va - pc_va)) / (s2_i64)4;\n",
+  "  unsigned long orig = (unsigned long)dst->d[off + 3] << 24;\n",
+  "  patch_u32(dst, off, (orig & 0xFC000000UL) | ((unsigned long)diff & 0x03FFFFFFUL));\n",
+  "}\n",
+  "\n",
+  "static void mo_patch_a64_adrp_add(S2Buf *dst, long off, s2_u64 pc_va,\n",
+  "                                  s2_u64 target_va, unsigned long rd) {\n",
+  "  s2_i64 dp = ((s2_i64)((target_va & ~((s2_u64)0xFFFUL)) - (pc_va & ~((s2_u64)0xFFFUL)))) / (s2_i64)4096;\n",
+  "  unsigned long imm21 = (unsigned long)dp & 0x1FFFFFUL;\n",
+  "  unsigned long adrp = 0x90000000UL | ((imm21 & 3UL) << 29) |\n",
+  "                       (((imm21 >> 2) & 0x7FFFFUL) << 5) | (rd & 31UL);\n",
+  "  unsigned long addi = 0x91000000UL | (((unsigned long)target_va & 0xFFFUL) << 10) |\n",
+  "                       ((rd & 31UL) << 5) | (rd & 31UL);\n",
+  "  patch_u32(dst, off, adrp);\n",
+  "  patch_u32(dst, off + 4, addi);\n",
+  "}\n",
+  "\n",
+  "static void mo_patch_a64_got_ldr(S2Buf *dst, long off, s2_u64 pc_va,\n",
+  "                                 s2_u64 got_va, unsigned long rd) {\n",
+  "  s2_i64 dp = ((s2_i64)((got_va & ~((s2_u64)0xFFFUL)) - (pc_va & ~((s2_u64)0xFFFUL)))) / (s2_i64)4096;\n",
+  "  unsigned long imm21 = (unsigned long)dp & 0x1FFFFFUL;\n",
+  "  unsigned long adrp = 0x90000000UL | ((imm21 & 3UL) << 29) |\n",
+  "                       (((imm21 >> 2) & 0x7FFFFUL) << 5) | (rd & 31UL);\n",
+  "  unsigned long imm12 = ((unsigned long)got_va & 0xFFFUL) >> 3;\n",
+  "  unsigned long ldr = 0xF9400000UL | (imm12 << 10) | ((rd & 31UL) << 5) | (rd & 31UL);\n",
+  "  patch_u32(dst, off, adrp);\n",
+  "  patch_u32(dst, off + 4, ldr);\n",
+  "}\n",
+  "\n",
+  "typedef struct MoDataBind {\n",
+  "  s2_u64      seg_off;\n",
+  "  const char *name;\n",
+  "  s2_i64      addend;\n",
+  "} MoDataBind;\n",
+  "\n",
+  "static void mo_apply_relocs(s2_u64 text_va, s2_u64 ro_va,\n",
+  "                            s2_u64 data_va, s2_u64 bss_va,\n",
+  "                            s2_u64 got_va, s2_u64 data_off_in_seg,\n",
+  "                            S2Buf *rebase_out, MoDataBind **dbinds_out, long *ndbinds_out) {\n",
+  "  long i;\n",
+  "  int rebase_started = 0;\n",
+  "  MoDataBind *dbinds = NULL;\n",
+  "  long ndbinds = 0, cdbinds = 0;\n",
+  "\n",
+  "  for (i = 0; i < G_NRELS; i++) {\n",
+  "    S2Reloc *r = &G_RELS[i];\n",
+  "    s2_u64 target = 0;\n",
+  "    S2Buf *dst;\n",
+  "    s2_u64 loc_va;\n",
+  "\n",
+  "    /* Special case: static pointer in .data referencing an undefined extern data symbol */\n",
+  "    if (r->sec == RSEC_DATA && r->kind == RK_ABS64 && r->tsec == RT_GLOB) {\n",
+  "      S2Global *g = &G_GLOBS[r->sym_id];\n",
+  "      if (!g->is_defined && !g->is_func) {\n",
+  "        if (g->imp_idx < 0) s2_die2(\"undefined symbol: \", g->name);\n",
+  "        patch_u64(&G_DATA, r->off, (s2_u64)0);\n",
+  "        if (ndbinds >= cdbinds) {\n",
+  "          cdbinds = cdbinds ? cdbinds * 2L : 16L;\n",
+  "          dbinds = (MoDataBind *)s2_realloc(dbinds, cdbinds * (long)sizeof(MoDataBind));\n",
+  "        }\n",
+  "        dbinds[ndbinds].seg_off = data_off_in_seg + (s2_u64)r->off;\n",
+  "        dbinds[ndbinds].name = g->name;\n",
+  "        dbinds[ndbinds].addend = r->addend;\n",
+  "        ndbinds++;\n",
+  "        continue;\n",
+  "      }\n",
+  "    }\n",
+  "\n",
+  "    if (r->tsec == RT_DATA)        target = data_va + (s2_u64)r->addend;\n",
+  "    else if (r->tsec == RT_RODATA) target = ro_va   + (s2_u64)r->addend;\n",
+  "    else if (r->tsec == RT_BSS)    target = bss_va  + (s2_u64)r->addend;\n",
+  "    else if (r->tsec == RT_TEXT)   target = text_va + (s2_u64)r->addend;\n",
+  "    else if (r->tsec == RT_GOT)    target = got_va  + (s2_u64)r->sym_id * (s2_u64)8;\n",
+  "    else if (r->tsec == RT_GLOB) {\n",
+  "      S2Global *g = &G_GLOBS[r->sym_id];\n",
+  "      if (!g->is_defined) {\n",
+  "        if (g->imp_idx < 0) s2_die2(\"undefined symbol: \", g->name);\n",
+  "        if (g->is_func) target = text_va + (s2_u64)G_IMPS[g->imp_idx].thunk_off;\n",
+  "        else target = got_va + (s2_u64)g->imp_idx * (s2_u64)8;\n",
+  "      } else if (g->is_func) {\n",
+  "        target = text_va + (s2_u64)g->off;\n",
+  "      } else if (g->is_bss) {\n",
+  "        target = bss_va + (s2_u64)g->off;\n",
+  "      } else {\n",
+  "        target = data_va + (s2_u64)g->off;\n",
+  "      }\n",
+  "      target += (s2_u64)r->addend;\n",
+  "    }\n",
+  "\n",
+  "    dst = (r->sec == RSEC_TEXT) ? &G_TEXT : &G_DATA;\n",
+  "    loc_va = ((r->sec == RSEC_TEXT) ? text_va : data_va) + (s2_u64)r->off;\n",
+  "\n",
+  "    if (r->kind == RK_ABS64) {\n",
+  "      patch_u64(dst, r->off, target);\n",
+  "      if (r->sec == RSEC_DATA) {\n",
+  "        /* Emit PIE rebase opcode for this static pointer in __DATA (seg=2) */\n",
+  "        if (!rebase_started) {\n",
+  "          buf_b(rebase_out, 0x11); /* REBASE_OPCODE_SET_TYPE_IMM(POINTER=1) */\n",
+  "          rebase_started = 1;\n",
+  "        }\n",
+  "        buf_b(rebase_out, 0x22);   /* REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB(seg=2=__DATA) */\n",
+  "        mo_uleb128(rebase_out, data_off_in_seg + (s2_u64)r->off);\n",
+  "        buf_b(rebase_out, 0x51);   /* REBASE_OPCODE_DO_REBASE_IMM_TIMES(1) */\n",
+  "      }\n",
+  "    } else if (r->kind == RK_A64_BL26) {\n",
+  "      mo_patch_a64_bl26(dst, r->off, loc_va, target);\n",
+  "    } else if (r->kind == RK_A64_ADRP) {\n",
+  "      unsigned long rd = (unsigned long)(dst->d[r->off] & 31U);\n",
+  "      mo_patch_a64_adrp_add(dst, r->off, loc_va, target, rd);\n",
+  "    } else if (r->kind == RK_A64_GOT) {\n",
+  "      unsigned long rd = (unsigned long)r->addend;\n",
+  "      mo_patch_a64_got_ldr(dst, r->off, loc_va, target, rd);\n",
+  "    }\n",
+  "  }\n",
+  "\n",
+  "  if (rebase_started) {\n",
+  "    buf_b(rebase_out, 0x00); /* REBASE_OPCODE_DONE */\n",
+  "    buf_align(rebase_out, 8);\n",
+  "  }\n",
+  "\n",
+  "  *dbinds_out = dbinds;\n",
+  "  *ndbinds_out = ndbinds;\n",
+  "}\n",
+  "\n",
+  "/* ---- Top-Level Mach-O 64 Writer ------------------------------------------ */\n",
+  "\n",
+  "void write_macho64(const char *out_path) {\n",
+  "  s2_u64 page16 = 0x4000UL;\n",
+  "  s2_u64 base_va = S2_U64_C(1UL, 0UL);\n",
+  "  /* 12 load commands:\n",
+  "       LC_SEGMENT_64 __PAGEZERO (72) + __TEXT (232) + __DATA (312) + __LINKEDIT (72)\n",
+  "       + LC_DYLD_INFO_ONLY (48) + LC_SYMTAB (24) + LC_DYSYMTAB (80)\n",
+  "       + LC_LOAD_DYLINKER (32) + LC_BUILD_VERSION (24) + LC_MAIN (24)\n",
+  "       + LC_LOAD_DYLIB (56) + LC_CODE_SIGNATURE (16) = 992 bytes.\n",
+  "     32 (mach_header_64) + 992 = 1024 = 0x400 bytes! */\n",
+  "  unsigned long sizeofcmds = 72UL + 232UL + 312UL + 72UL + 48UL + 24UL + 80UL +\n",
+  "                             32UL + 24UL + 24UL + 56UL + 16UL;\n",
+  "  s2_u64 text_off = 0x400UL;\n",
+  "  s2_u64 text_va = base_va + text_off;\n",
+  "  s2_u64 ro_off = mo_align(text_off + (s2_u64)G_TEXT.len, (s2_u64)16);\n",
+  "  s2_u64 ro_va = base_va + ro_off;\n",
+  "  s2_u64 text_seg_sz = mo_align(ro_off + (s2_u64)G_RODATA.len, page16);\n",
+  "\n",
+  "  s2_u64 data_seg_fileoff = text_seg_sz;\n",
+  "  s2_u64 data_seg_va = base_va + text_seg_sz;\n",
+  "  s2_u64 got_sz = (s2_u64)G_NIMPS * (s2_u64)8;\n",
+  "  s2_u64 got_va = data_seg_va;\n",
+  "  s2_u64 data_off_in_seg = mo_align(got_sz, (s2_u64)16);\n",
+  "  s2_u64 data_fileoff = data_seg_fileoff + data_off_in_seg;\n",
+  "  s2_u64 data_va = data_seg_va + data_off_in_seg;\n",
+  "  s2_u64 data_sz = (s2_u64)G_DATA.len;\n",
+  "  s2_u64 bss_off_in_seg = mo_align(data_off_in_seg + data_sz, (s2_u64)16);\n",
+  "  s2_u64 bss_va = data_seg_va + bss_off_in_seg;\n",
+  "  s2_u64 bss_sz = (s2_u64)G_BSS_LEN;\n",
+  "  s2_u64 raw_data_filesz = data_off_in_seg + data_sz;\n",
+  "  s2_u64 data_seg_filesz = mo_align(raw_data_filesz > 0 ? raw_data_filesz : (s2_u64)16, page16);\n",
+  "  s2_u64 data_seg_vmsz = mo_align(bss_off_in_seg + bss_sz, page16);\n",
+  "  s2_u64 linkedit_fileoff;\n",
+  "  s2_u64 linkedit_va;\n",
+  "\n",
+  "  S2Buf rebase, bind, mo;\n",
+  "  MoDataBind *dbinds = NULL;\n",
+  "  long ndbinds = 0;\n",
+  "  long i;\n",
+  "\n",
+  "  s2_u64 rebase_off, rebase_size;\n",
+  "  s2_u64 bind_off, bind_size;\n",
+  "  s2_u64 sig_off, sig_sz;\n",
+  "  s2_u64 n_slots, cd_hdr_sz, cd_sz, ident_len;\n",
+  "  s2_u64 linkedit_filesz, linkedit_vmsz;\n",
+  "  const char *cs_ident = \"shimu-arm64\";\n",
+  "  s2_u64 s;\n",
+  "\n",
+  "  if (data_seg_vmsz < data_seg_filesz) data_seg_vmsz = data_seg_filesz;\n",
+  "  linkedit_fileoff = data_seg_fileoff + data_seg_filesz;\n",
+  "  linkedit_va = data_seg_va + data_seg_vmsz;\n",
+  "\n",
+  "  /* Apply all relocations and synthesize PIE rebase opcodes */\n",
+  "  buf_init(&rebase);\n",
+  "  buf_init(&bind);\n",
+  "  mo_apply_relocs(text_va, ro_va, data_va, bss_va, got_va, data_off_in_seg,\n",
+  "                  &rebase, &dbinds, &ndbinds);\n",
+  "\n",
+  "  /* Build LC_DYLD_INFO_ONLY non-lazy bind opcodes for GOT + any extern-data relocs */\n",
+  "  if (G_NIMPS > 0L || ndbinds > 0L) {\n",
+  "    buf_b(&bind, 0x11); /* BIND_OPCODE_SET_DYLIB_ORDINAL_IMM(1 = libSystem.B.dylib) */\n",
+  "    buf_b(&bind, 0x51); /* BIND_OPCODE_SET_TYPE_IMM(BIND_TYPE_POINTER = 1) */\n",
+  "    if (G_NIMPS > 0L) {\n",
+  "      buf_b(&bind, 0x72); /* BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB(seg=2=__DATA) */\n",
+  "      mo_uleb128(&bind, (s2_u64)0);\n",
+  "      for (i = 0; i < G_NIMPS; i++) {\n",
+  "        buf_b(&bind, 0x40); /* BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM(0) */\n",
+  "        buf_b(&bind, '_');\n",
+  "        buf_s(&bind, G_IMPS[i].name);\n",
+  "        buf_b(&bind, 0);\n",
+  "        buf_b(&bind, 0x90); /* BIND_OPCODE_DO_BIND (advances offset by 8) */\n",
+  "      }\n",
+  "    }\n",
+  "    for (i = 0; i < ndbinds; i++) {\n",
+  "      buf_b(&bind, 0x72);\n",
+  "      mo_uleb128(&bind, dbinds[i].seg_off);\n",
+  "      if (dbinds[i].addend != 0) {\n",
+  "        buf_b(&bind, 0x60); /* BIND_OPCODE_SET_ADDEND_SLEB */\n",
+  "        mo_sleb128(&bind, dbinds[i].addend);\n",
+  "      }\n",
+  "      buf_b(&bind, 0x40);\n",
+  "      buf_b(&bind, '_');\n",
+  "      buf_s(&bind, dbinds[i].name);\n",
+  "      buf_b(&bind, 0);\n",
+  "      buf_b(&bind, 0x90);\n",
+  "      if (dbinds[i].addend != 0) {\n",
+  "        buf_b(&bind, 0x60);\n",
+  "        mo_sleb128(&bind, (s2_i64)0);\n",
+  "      }\n",
+  "    }\n",
+  "    buf_b(&bind, 0x00); /* BIND_OPCODE_DONE */\n",
+  "    buf_align(&bind, 8);\n",
+  "  }\n",
+  "  free(dbinds);\n",
+  "\n",
+  "  /* Layout __LINKEDIT: rebase + bind + 16B-aligned LC_CODE_SIGNATURE */\n",
+  "  rebase_size = (s2_u64)rebase.len;\n",
+  "  rebase_off = (rebase_size > 0) ? linkedit_fileoff : (s2_u64)0;\n",
+  "  bind_size = (s2_u64)bind.len;\n",
+  "  bind_off = (bind_size > 0) ? (linkedit_fileoff + rebase_size) : (s2_u64)0;\n",
+  "  sig_off = mo_align(linkedit_fileoff + rebase_size + bind_size, (s2_u64)16);\n",
+  "\n",
+  "  /* Precompute ad-hoc SHA-256 CodeDirectory + SuperBlob dimensions */\n",
+  "  n_slots = (sig_off + (s2_u64)4095) / (s2_u64)4096;\n",
+  "  ident_len = (s2_u64)strlen(cs_ident) + (s2_u64)1; /* 12 bytes incl NUL */\n",
+  "  cd_hdr_sz = 88;\n",
+  "  cd_sz = cd_hdr_sz + ident_len + n_slots * (s2_u64)32;\n",
+  "  sig_sz = (s2_u64)20 + cd_sz;\n",
+  "  linkedit_filesz = (sig_off - linkedit_fileoff) + sig_sz;\n",
+  "  linkedit_vmsz = mo_align(linkedit_filesz, page16);\n",
+  "\n",
+  "  /* ---- Emit mach_header_64 (32 bytes) ---- */\n",
+  "  buf_init(&mo);\n",
+  "  buf_u32(&mo, 0xFEEDFACFUL); /* MH_MAGIC_64 */\n",
+  "  buf_u32(&mo, 0x0100000CUL); /* CPU_TYPE_ARM64 */\n",
+  "  buf_u32(&mo, 0UL);          /* CPU_SUBTYPE_ARM64_ALL */\n",
+  "  buf_u32(&mo, 2UL);          /* MH_EXECUTE */\n",
+  "  buf_u32(&mo, 12UL);         /* ncmds */\n",
+  "  buf_u32(&mo, sizeofcmds);\n",
+  "  buf_u32(&mo, 0x00200085UL); /* MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE */\n",
+  "  buf_u32(&mo, 0UL);          /* reserved */\n",
+  "\n",
+  "  /* 1. LC_SEGMENT_64 __PAGEZERO (72 B) */\n",
+  "  buf_u32(&mo, 0x19UL); buf_u32(&mo, 72UL);\n",
+  "  mo_name16(&mo, \"__PAGEZERO\");\n",
+  "  buf_u64(&mo, (s2_u64)0); buf_u64(&mo, base_va);\n",
+  "  buf_u64(&mo, (s2_u64)0); buf_u64(&mo, (s2_u64)0);\n",
+  "  buf_u32(&mo, 0UL); buf_u32(&mo, 0UL);\n",
+  "  buf_u32(&mo, 0UL); buf_u32(&mo, 0UL);\n",
+  "\n",
+  "  /* 2. LC_SEGMENT_64 __TEXT + __text + __cstring (232 B) */\n",
+  "  buf_u32(&mo, 0x19UL); buf_u32(&mo, 232UL);\n",
+  "  mo_name16(&mo, \"__TEXT\");\n",
+  "  buf_u64(&mo, base_va);   buf_u64(&mo, text_seg_sz);\n",
+  "  buf_u64(&mo, (s2_u64)0); buf_u64(&mo, text_seg_sz);\n",
+  "  buf_u32(&mo, 5UL);       buf_u32(&mo, 5UL); /* VM_PROT_READ | VM_PROT_EXECUTE */\n",
+  "  buf_u32(&mo, 2UL);       buf_u32(&mo, 0UL);\n",
+  "  mo_put_sect64(&mo, \"__text\", \"__TEXT\", text_va, (s2_u64)G_TEXT.len,\n",
+  "                text_off, 2UL, 0x80000400UL);\n",
+  "  mo_put_sect64(&mo, \"__cstring\", \"__TEXT\", ro_va, (s2_u64)G_RODATA.len,\n",
+  "                ro_off, 0UL, 2UL);\n",
+  "\n",
+  "  /* 3. LC_SEGMENT_64 __DATA + __got + __data + __bss (312 B) */\n",
+  "  buf_u32(&mo, 0x19UL); buf_u32(&mo, 312UL);\n",
+  "  mo_name16(&mo, \"__DATA\");\n",
+  "  buf_u64(&mo, data_seg_va);      buf_u64(&mo, data_seg_vmsz);\n",
+  "  buf_u64(&mo, data_seg_fileoff); buf_u64(&mo, data_seg_filesz);\n",
+  "  buf_u32(&mo, 3UL);              buf_u32(&mo, 3UL); /* VM_PROT_READ | VM_PROT_WRITE */\n",
+  "  buf_u32(&mo, 3UL);              buf_u32(&mo, 0UL);\n",
+  "  mo_put_sect64(&mo, \"__got\", \"__DATA\", got_va, got_sz,\n",
+  "                data_seg_fileoff, 3UL, 0UL);\n",
+  "  mo_put_sect64(&mo, \"__data\", \"__DATA\", data_va, data_sz,\n",
+  "                data_fileoff, 4UL, 0UL);\n",
+  "  mo_put_sect64(&mo, \"__bss\", \"__DATA\", bss_va, bss_sz,\n",
+  "                (s2_u64)0, 4UL, 1UL); /* S_ZEROFILL: fileoff = 0 */\n",
+  "\n",
+  "  /* 4. LC_SEGMENT_64 __LINKEDIT (72 B) */\n",
+  "  buf_u32(&mo, 0x19UL); buf_u32(&mo, 72UL);\n",
+  "  mo_name16(&mo, \"__LINKEDIT\");\n",
+  "  buf_u64(&mo, linkedit_va);      buf_u64(&mo, linkedit_vmsz);\n",
+  "  buf_u64(&mo, linkedit_fileoff); buf_u64(&mo, linkedit_filesz);\n",
+  "  buf_u32(&mo, 1UL);              buf_u32(&mo, 1UL); /* VM_PROT_READ */\n",
+  "  buf_u32(&mo, 0UL);              buf_u32(&mo, 0UL);\n",
+  "\n",
+  "  /* 5. LC_DYLD_INFO_ONLY (48 B) */\n",
+  "  buf_u32(&mo, 0x80000022UL);            buf_u32(&mo, 48UL);\n",
+  "  buf_u32(&mo, (unsigned long)rebase_off); buf_u32(&mo, (unsigned long)rebase_size);\n",
+  "  buf_u32(&mo, (unsigned long)bind_off);   buf_u32(&mo, (unsigned long)bind_size);\n",
+  "  buf_u32(&mo, 0UL);                       buf_u32(&mo, 0UL); /* weak_bind */\n",
+  "  buf_u32(&mo, 0UL);                       buf_u32(&mo, 0UL); /* lazy_bind */\n",
+  "  buf_u32(&mo, 0UL);                       buf_u32(&mo, 0UL); /* export */\n",
+  "\n",
+  "  /* 6. LC_SYMTAB (24 B) */\n",
+  "  buf_u32(&mo, 0x02UL); buf_u32(&mo, 24UL);\n",
+  "  buf_u32(&mo, 0UL);    buf_u32(&mo, 0UL);\n",
+  "  buf_u32(&mo, 0UL);    buf_u32(&mo, 0UL);\n",
+  "\n",
+  "  /* 7. LC_DYSYMTAB (80 B) */\n",
+  "  buf_u32(&mo, 0x0BUL); buf_u32(&mo, 80UL);\n",
+  "  buf_zero(&mo, 72);\n",
+  "\n",
+  "  /* 8. LC_LOAD_DYLINKER /usr/lib/dyld (32 B) */\n",
+  "  buf_u32(&mo, 0x0EUL); buf_u32(&mo, 32UL); buf_u32(&mo, 12UL);\n",
+  "  {\n",
+  "    unsigned char dy[20];\n",
+  "    memset(dy, 0, 20);\n",
+  "    memcpy(dy, \"/usr/lib/dyld\", 13);\n",
+  "    buf_n(&mo, dy, 20);\n",
+  "  }\n",
+  "\n",
+  "  /* 9. LC_BUILD_VERSION macOS 11.0 (24 B) */\n",
+  "  buf_u32(&mo, 0x32UL);       buf_u32(&mo, 24UL);\n",
+  "  buf_u32(&mo, 1UL);          /* PLATFORM_MACOS */\n",
+  "  buf_u32(&mo, 0x000B0000UL); /* minos 11.0.0 */\n",
+  "  buf_u32(&mo, 0x000B0000UL); /* sdk   11.0.0 */\n",
+  "  buf_u32(&mo, 0UL);          /* ntools */\n",
+  "\n",
+  "  /* 10. LC_MAIN (24 B) */\n",
+  "  buf_u32(&mo, 0x80000028UL); buf_u32(&mo, 24UL);\n",
+  "  buf_u64(&mo, text_off + (s2_u64)G_ENTRY_OFF);\n",
+  "  buf_u64(&mo, (s2_u64)0);\n",
+  "\n",
+  "  /* 11. LC_LOAD_DYLIB /usr/lib/libSystem.B.dylib (56 B) */\n",
+  "  buf_u32(&mo, 0x0CUL);       buf_u32(&mo, 56UL);\n",
+  "  buf_u32(&mo, 24UL);         /* name offset */\n",
+  "  buf_u32(&mo, 2UL);          /* timestamp */\n",
+  "  buf_u32(&mo, 0x05270000UL); /* current_version */\n",
+  "  buf_u32(&mo, 0x00010000UL); /* compatibility_version */\n",
+  "  {\n",
+  "    unsigned char ls[32];\n",
+  "    memset(ls, 0, 32);\n",
+  "    memcpy(ls, \"/usr/lib/libSystem.B.dylib\", 26);\n",
+  "    buf_n(&mo, ls, 32);\n",
+  "  }\n",
+  "\n",
+  "  /* 12. LC_CODE_SIGNATURE (16 B) */\n",
+  "  buf_u32(&mo, 0x1DUL);                 buf_u32(&mo, 16UL);\n",
+  "  buf_u32(&mo, (unsigned long)sig_off); buf_u32(&mo, (unsigned long)sig_sz);\n",
+  "\n",
+  "  if (mo.len != (long)(32UL + sizeofcmds)) {\n",
+  "    s2_die(\"internal Mach-O load command size mismatch\");\n",
+  "  }\n",
+  "\n",
+  "  /* ---- Emit __TEXT (__text + __cstring), __DATA (__got + __data), __LINKEDIT ---- */\n",
+  "  buf_zero(&mo, (long)text_off - mo.len);\n",
+  "  buf_n(&mo, G_TEXT.d, G_TEXT.len);\n",
+  "  buf_zero(&mo, (long)ro_off - mo.len);\n",
+  "  buf_n(&mo, G_RODATA.d, G_RODATA.len);\n",
+  "  buf_zero(&mo, (long)data_seg_fileoff - mo.len);\n",
+  "  buf_zero(&mo, (long)got_sz);\n",
+  "  buf_zero(&mo, (long)data_fileoff - mo.len);\n",
+  "  buf_n(&mo, G_DATA.d, G_DATA.len);\n",
+  "  buf_zero(&mo, (long)linkedit_fileoff - mo.len);\n",
+  "  if (rebase.len > 0) buf_n(&mo, rebase.d, rebase.len);\n",
+  "  if (bind.len > 0)   buf_n(&mo, bind.d, bind.len);\n",
+  "  buf_zero(&mo, (long)sig_off - mo.len);\n",
+  "\n",
+  "  /* ---- Emit Ad-Hoc SHA-256 LC_CODE_SIGNATURE SuperBlob + CodeDirectory ---- */\n",
+  "  buf_be32(&mo, 0xFADE0CC0UL); /* CSMAGIC_EMBEDDED_SIGNATURE */\n",
+  "  buf_be32(&mo, (unsigned long)sig_sz);\n",
+  "  buf_be32(&mo, 1UL);          /* count = 1 blob */\n",
+  "  buf_be32(&mo, 0UL);          /* CSSLOT_CODEDIRECTORY */\n",
+  "  buf_be32(&mo, 20UL);         /* offset from start of SuperBlob */\n",
+  "\n",
+  "  buf_be32(&mo, 0xFADE0C02UL); /* CSMAGIC_CODEDIRECTORY */\n",
+  "  buf_be32(&mo, (unsigned long)cd_sz);\n",
+  "  buf_be32(&mo, 0x00020400UL); /* version 2.4 */\n",
+  "  buf_be32(&mo, 0x00020002UL); /* CS_ADHOC | CS_LINKER_SIGNED */\n",
+  "  buf_be32(&mo, (unsigned long)(cd_hdr_sz + ident_len)); /* hashOffset */\n",
+  "  buf_be32(&mo, (unsigned long)cd_hdr_sz);    /* identOffset */\n",
+  "  buf_be32(&mo, 0UL);                         /* nSpecialSlots */\n",
+  "  buf_be32(&mo, (unsigned long)n_slots);      /* nCodeSlots */\n",
+  "  buf_be32(&mo, (unsigned long)sig_off);      /* codeLimit */\n",
+  "  buf_b(&mo, 32);                             /* hashSize = 32 (SHA-256) */\n",
+  "  buf_b(&mo, 2);                              /* hashType = CS_HASHTYPE_SHA256 */\n",
+  "  buf_b(&mo, 0);                              /* platform */\n",
+  "  buf_b(&mo, 12);                             /* pageSize = 2^12 (4096 bytes) */\n",
+  "  buf_be32(&mo, 0UL);                         /* spare2 */\n",
+  "  buf_be32(&mo, 0UL);                         /* scatterOffset */\n",
+  "  buf_be32(&mo, 0UL);                         /* teamOffset */\n",
+  "  buf_be32(&mo, 0UL);                         /* spare3 */\n",
+  "  buf_be64(&mo, (s2_u64)0);                   /* codeLimit64 */\n",
+  "  buf_be64(&mo, (s2_u64)0);                   /* execSegBase */\n",
+  "  buf_be64(&mo, text_seg_sz);                 /* execSegLimit */\n",
+  "  buf_be64(&mo, (s2_u64)1);                   /* CS_EXECSEG_MAIN_BINARY */\n",
+  "  buf_n(&mo, cs_ident, (long)ident_len);\n",
+  "\n",
+  "  for (s = 0; s < n_slots; s++) {\n",
+  "    s2_u64 poff = s * (s2_u64)4096;\n",
+  "    s2_u64 plen = (sig_off - poff < (s2_u64)4096) ? (sig_off - poff) : (s2_u64)4096;\n",
+  "    unsigned char dig[32];\n",
+  "    mo_sha256(mo.d + (long)poff, (unsigned long)plen, dig);\n",
+  "    buf_n(&mo, dig, 32);\n",
+  "  }\n",
+  "\n",
+  "  s2_write_file(out_path, mo.d, mo.len, 1);\n",
+  "  free(rebase.d);\n",
+  "  free(bind.d);\n",
+  "  free(mo.d);\n",
+  "}\n",
+  "\n",
+  "/* ============================================================================\n",
+  " * base/cc/stage2/s2_pe.c — Direct Windows x86_64 PE32+ (.exe) Emitter\n",
+  " *\n",
+  " * Emits a self-contained, non-ASLR PE32+ console executable (base VA\n",
+  " * 5 GiB = 1<<32 + 0x40000000, Subsystem=3 CUI, NX_COMPAT without DYNAMIC_BASE) with 3\n",
+  " * sections (.text, .rdata, .data) and a multi-DLL Import Directory Table,\n",
+  " * Import Lookup Tables (ILT), contiguous Import Address Tables (IAT), and\n",
+  " * automatic Win32/CRT DLL symbol routing — zero MSVC / MinGW / link.exe!\n",
+  " * ============================================================================ */\n",
+  "\n",
+  "\n",
+  "/* ---- Alignment & String Helpers ------------------------------------------ */\n",
+  "\n",
+  "static s2_u64 pe_align(s2_u64 x, s2_u64 a) {\n",
+  "  return (x + a - (s2_u64)1) & ~(a - (s2_u64)1);\n",
+  "}\n",
+  "\n",
+  "static int pe_tolower_ascii(int c) {\n",
+  "  if (c >= 'A' && c <= 'Z') return c + ('a' - 'A');\n",
+  "  return c;\n",
+  "}\n",
+  "\n",
+  "static int pe_strieq(const char *a, const char *b) {\n",
+  "  while (*a && *b) {\n",
+  "    if (pe_tolower_ascii((unsigned char)*a) != pe_tolower_ascii((unsigned char)*b)) {\n",
+  "      return 0;\n",
+  "    }\n",
+  "    a++;\n",
+  "    b++;\n",
+  "  }\n",
+  "  return (*a == '\\0' && *b == '\\0');\n",
+  "}\n",
+  "\n",
+  "static int pe_sym_in_list(const char *sym, const char * const *list) {\n",
+  "  long i;\n",
+  "  for (i = 0; list[i] != NULL; i++) {\n",
+  "    if (strcmp(sym, list[i]) == 0) return 1;\n",
+  "  }\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "/* ---- Automatic Windows DLL Routing Table --------------------------------- */\n",
+  "\n",
+  "static const char * const PE_KERNEL32_SYMS[] = {\n",
+  "  \"ExitProcess\",\n",
+  "  \"GetStdHandle\",\n",
+  "  \"SetConsoleMode\",\n",
+  "  \"GetConsoleMode\",\n",
+  "  \"WriteFile\",\n",
+  "  \"ReadFile\",\n",
+  "  \"CreateFileA\",\n",
+  "  \"CloseHandle\",\n",
+  "  \"VirtualAlloc\",\n",
+  "  \"VirtualFree\",\n",
+  "  \"GetCommandLineA\",\n",
+  "  \"LoadLibraryA\",\n",
+  "  \"GetProcAddress\",\n",
+  "  \"FreeLibrary\",\n",
+  "  \"Sleep\",\n",
+  "  \"GetTickCount\",\n",
+  "  \"GetTickCount64\",\n",
+  "  \"GetCurrentProcessId\",\n",
+  "  \"GetCurrentDirectoryA\",\n",
+  "  \"SetCurrentDirectoryA\",\n",
+  "  \"CreateDirectoryA\",\n",
+  "  \"RemoveDirectoryA\",\n",
+  "  \"DeleteFileA\",\n",
+  "  \"MoveFileExA\",\n",
+  "  \"GetFileAttributesA\",\n",
+  "  \"GetFileAttributesExA\",\n",
+  "  \"FindFirstFileA\",\n",
+  "  \"FindNextFileA\",\n",
+  "  \"FindClose\",\n",
+  "  \"CreateProcessA\",\n",
+  "  \"WaitForSingleObject\",\n",
+  "  \"GetExitCodeProcess\",\n",
+  "  \"TerminateProcess\",\n",
+  "  \"CreatePipe\",\n",
+  "  \"SetHandleInformation\",\n",
+  "  \"GetEnvironmentVariableA\",\n",
+  "  \"SetEnvironmentVariableA\",\n",
+  "  \"GetTempPathA\",\n",
+  "  \"GetFullPathNameA\",\n",
+  "  \"GetSystemInfo\",\n",
+  "  \"GetModuleHandleA\",\n",
+  "  \"GetLastError\",\n",
+  "  \"FormatMessageA\",\n",
+  "  \"QueryPerformanceCounter\",\n",
+  "  \"QueryPerformanceFrequency\",\n",
+  "  \"GetSystemTimeAsFileTime\",\n",
+  "  \"SetFilePointerEx\",\n",
+  "  \"GetFileSizeEx\",\n",
+  "  \"FlushFileBuffers\",\n",
+  "  \"DuplicateHandle\",\n",
+  "  \"PeekNamedPipe\",\n",
+  "  \"GetDiskFreeSpaceExA\",\n",
+  "  \"GetComputerNameA\",\n",
+  "  /* Common additional KERNEL32 APIs with zero CRT overlap */\n",
+  "  \"GetModuleFileNameA\",\n",
+  "  \"GetCurrentProcess\",\n",
+  "  \"GetCurrentThread\",\n",
+  "  \"GetCurrentThreadId\",\n",
+  "  \"SetLastError\",\n",
+  "  \"GetConsoleScreenBufferInfo\",\n",
+  "  \"SetConsoleOutputCP\",\n",
+  "  \"SetConsoleCP\",\n",
+  "  \"GlobalAlloc\",\n",
+  "  \"GlobalFree\",\n",
+  "  \"GlobalLock\",\n",
+  "  \"GlobalUnlock\",\n",
+  "  \"LocalFree\",\n",
+  "  \"GetProcessHeap\",\n",
+  "  \"HeapAlloc\",\n",
+  "  \"HeapFree\",\n",
+  "  \"HeapReAlloc\",\n",
+  "  \"CreateThread\",\n",
+  "  \"InitializeCriticalSection\",\n",
+  "  \"EnterCriticalSection\",\n",
+  "  \"LeaveCriticalSection\",\n",
+  "  \"DeleteCriticalSection\",\n",
+  "  \"MultiByteToWideChar\",\n",
+  "  \"WideCharToMultiByte\",\n",
+  "  NULL\n",
+  "};\n",
+  "\n",
+  "static const char * const PE_USER32_SYMS[] = {\n",
+  "  \"RegisterClassA\",\n",
+  "  \"RegisterClassExA\",\n",
+  "  \"CreateWindowExA\",\n",
+  "  \"DefWindowProcA\",\n",
+  "  \"DestroyWindow\",\n",
+  "  \"ShowWindow\",\n",
+  "  \"UpdateWindow\",\n",
+  "  \"AdjustWindowRect\",\n",
+  "  \"GetDC\",\n",
+  "  \"ReleaseDC\",\n",
+  "  \"SetWindowTextA\",\n",
+  "  \"PeekMessageA\",\n",
+  "  \"GetMessageA\",\n",
+  "  \"TranslateMessage\",\n",
+  "  \"DispatchMessageA\",\n",
+  "  \"PostQuitMessage\",\n",
+  "  \"InvalidateRect\",\n",
+  "  \"GetClientRect\",\n",
+  "  \"GetWindowRect\",\n",
+  "  \"GetCursorPos\",\n",
+  "  \"ScreenToClient\",\n",
+  "  \"SetCursor\",\n",
+  "  \"LoadCursorA\",\n",
+  "  \"GetAsyncKeyState\",\n",
+  "  \"OpenClipboard\",\n",
+  "  \"CloseClipboard\",\n",
+  "  \"EmptyClipboard\",\n",
+  "  \"GetClipboardData\",\n",
+  "  \"SetClipboardData\",\n",
+  "  \"MessageBoxA\",\n",
+  "  \"SetWindowLongPtrA\",\n",
+  "  \"GetWindowLongPtrA\",\n",
+  "  NULL\n",
+  "};\n",
+  "\n",
+  "static const char * const PE_GDI32_SYMS[] = {\n",
+  "  \"StretchDIBits\",\n",
+  "  \"SetDIBitsToDevice\",\n",
+  "  \"CreateDIBSection\",\n",
+  "  \"CreateCompatibleDC\",\n",
+  "  \"DeleteDC\",\n",
+  "  \"SelectObject\",\n",
+  "  \"BitBlt\",\n",
+  "  \"DeleteObject\",\n",
+  "  \"GetStockObject\",\n",
+  "  NULL\n",
+  "};\n",
+  "\n",
+  "static const char * const PE_WS2_32_SYMS[] = {\n",
+  "  \"WSAStartup\",\n",
+  "  \"WSACleanup\",\n",
+  "  \"WSAGetLastError\",\n",
+  "  \"socket\",\n",
+  "  \"closesocket\",\n",
+  "  \"bind\",\n",
+  "  \"listen\",\n",
+  "  \"accept\",\n",
+  "  \"connect\",\n",
+  "  \"send\",\n",
+  "  \"recv\",\n",
+  "  \"sendto\",\n",
+  "  \"recvfrom\",\n",
+  "  \"setsockopt\",\n",
+  "  \"getsockopt\",\n",
+  "  \"getsockname\",\n",
+  "  \"getpeername\",\n",
+  "  \"shutdown\",\n",
+  "  \"ioctlsocket\",\n",
+  "  \"select\",\n",
+  "  \"WSAPoll\",\n",
+  "  \"getaddrinfo\",\n",
+  "  \"freeaddrinfo\",\n",
+  "  \"inet_ntop\",\n",
+  "  \"inet_pton\",\n",
+  "  \"htons\",\n",
+  "  \"ntohs\",\n",
+  "  \"htonl\",\n",
+  "  \"ntohl\",\n",
+  "  \"gethostname\",\n",
+  "  NULL\n",
+  "};\n",
+  "\n",
+  "static const char * const PE_ADVAPI32_SYMS[] = {\n",
+  "  \"GetUserNameA\",\n",
+  "  \"CryptAcquireContextA\",\n",
+  "  \"CryptGenRandom\",\n",
+  "  \"CryptReleaseContext\",\n",
+  "  NULL\n",
+  "};\n",
+  "\n",
+  "static const char *pe_pick_dll(const char *sym) {\n",
+  "  if (!sym) return \"msvcrt.dll\";\n",
+  "  if (pe_sym_in_list(sym, PE_KERNEL32_SYMS)) return \"KERNEL32.dll\";\n",
+  "  if (pe_sym_in_list(sym, PE_USER32_SYMS))   return \"USER32.dll\";\n",
+  "  if (pe_sym_in_list(sym, PE_GDI32_SYMS))    return \"GDI32.dll\";\n",
+  "  if (pe_sym_in_list(sym, PE_WS2_32_SYMS))   return \"WS2_32.dll\";\n",
+  "  if (pe_sym_in_list(sym, PE_ADVAPI32_SYMS)) return \"ADVAPI32.dll\";\n",
+  "  return \"msvcrt.dll\";\n",
+  "}\n",
+  "\n",
+  "/* ---- Per-DLL Import Grouping --------------------------------------------- */\n",
+  "\n",
+  "typedef struct PeDll {\n",
+  "  const char *name;\n",
+  "  long       *imps;\n",
+  "  long        count;\n",
+  "  long        cap;\n",
+  "  s2_u64      iat_off;\n",
+  "  s2_u64      ilt_off;\n",
+  "  s2_u64      name_off;\n",
+  "} PeDll;\n",
+  "\n",
+  "static void pe_dll_add_imp(PeDll *d, long imp_idx) {\n",
+  "  if (d->count >= d->cap) {\n",
+  "    d->cap = d->cap ? (d->cap * 2L) : 16L;\n",
+  "    d->imps = (long *)s2_realloc(d->imps, d->cap * (long)sizeof(long));\n",
+  "  }\n",
+  "  d->imps[d->count++] = imp_idx;\n",
+  "}\n",
+  "\n",
+  "/* ---- Relocation Patching ------------------------------------------------- */\n",
+  "\n",
+  "static void pe_apply_relocs(s2_u64 text_va, s2_u64 ro_va,\n",
+  "                            s2_u64 data_va, s2_u64 bss_va,\n",
+  "                            const s2_u64 *imp_iat_va) {\n",
+  "  long i;\n",
+  "  for (i = 0; i < G_NRELS; i++) {\n",
+  "    S2Reloc *r = &G_RELS[i];\n",
+  "    s2_u64 target = 0;\n",
+  "    S2Buf *dst;\n",
+  "    s2_u64 loc_va;\n",
+  "\n",
+  "    if (r->tsec == RT_DATA) {\n",
+  "      target = data_va + (s2_u64)r->addend;\n",
+  "    } else if (r->tsec == RT_RODATA) {\n",
+  "      target = ro_va + (s2_u64)r->addend;\n",
+  "    } else if (r->tsec == RT_BSS) {\n",
+  "      target = bss_va + (s2_u64)r->addend;\n",
+  "    } else if (r->tsec == RT_TEXT) {\n",
+  "      target = text_va + (s2_u64)r->addend;\n",
+  "    } else if (r->tsec == RT_GOT) {\n",
+  "      if (r->sym_id < 0 || r->sym_id >= G_NIMPS || !imp_iat_va) {\n",
+  "        s2_die(\"pe64: invalid import index in RT_GOT relocation\");\n",
+  "      }\n",
+  "      target = imp_iat_va[r->sym_id] + (s2_u64)r->addend;\n",
+  "    } else if (r->tsec == RT_GLOB) {\n",
+  "      S2Global *g;\n",
+  "      if (r->sym_id < 0 || r->sym_id >= G_NGLOBS) {\n",
+  "        s2_die(\"pe64: invalid global index in RT_GLOB relocation\");\n",
+  "      }\n",
+  "      g = &G_GLOBS[r->sym_id];\n",
+  "      if (!g->is_defined) {\n",
+  "        if (g->imp_idx < 0 || g->imp_idx >= G_NIMPS) {\n",
+  "          s2_die2(\"undefined symbol: \", g->name);\n",
+  "        }\n",
+  "        if (g->is_func) {\n",
+  "          if (G_IMPS[g->imp_idx].thunk_off < 0) {\n",
+  "            s2_die2(\"pe64: missing import thunk: \", g->name);\n",
+  "          }\n",
+  "          target = text_va + (s2_u64)G_IMPS[g->imp_idx].thunk_off;\n",
+  "        } else {\n",
+  "          if (!imp_iat_va) s2_die2(\"pe64: missing IAT slot: \", g->name);\n",
+  "          target = imp_iat_va[g->imp_idx];\n",
+  "        }\n",
+  "      } else if (g->is_func) {\n",
+  "        long foff = (g->fn_idx >= 0 && g->fn_idx < G_NFUNCS)\n",
+  "                      ? G_FUNCS[g->fn_idx].text_off\n",
+  "                      : g->off;\n",
+  "        target = text_va + (s2_u64)foff;\n",
+  "      } else if (g->is_bss) {\n",
+  "        target = bss_va + (s2_u64)g->off;\n",
+  "      } else {\n",
+  "        target = data_va + (s2_u64)g->off;\n",
+  "      }\n",
+  "      target += (s2_u64)r->addend;\n",
+  "    } else {\n",
+  "      s2_die(\"pe64: unknown relocation target section\");\n",
+  "    }\n",
+  "\n",
+  "    dst = (r->sec == RSEC_TEXT) ? &G_TEXT : &G_DATA;\n",
+  "    loc_va = ((r->sec == RSEC_TEXT) ? text_va : data_va) + (s2_u64)r->off;\n",
+  "\n",
+  "    if (r->kind == RK_ABS64) {\n",
+  "      patch_u64(dst, r->off, target);\n",
+  "    } else if (r->kind == RK_REL32 || r->kind == RK_RIP32) {\n",
+  "      patch_u32(dst, r->off, (unsigned long)(target - (loc_va + (s2_u64)4)));\n",
+  "    } else {\n",
+  "      s2_die(\"pe64: unsupported relocation kind for x86_64 PE32+\");\n",
+  "    }\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* ---- PE Header Helpers --------------------------------------------------- */\n",
+  "\n",
+  "static void pe_put_name8(S2Buf *b, const char *name) {\n",
+  "  long n = (long)strlen(name);\n",
+  "  if (n > 8L) n = 8L;\n",
+  "  buf_n(b, name, n);\n",
+  "  if (n < 8L) buf_zero(b, 8L - n);\n",
+  "}\n",
+  "\n",
+  "static void pe_put_shdr(S2Buf *b, const char *name,\n",
+  "                        s2_u64 vsz, s2_u64 rva,\n",
+  "                        s2_u64 raw_sz, s2_u64 raw_off,\n",
+  "                        unsigned long chars) {\n",
+  "  pe_put_name8(b, name);\n",
+  "  buf_u32(b, (unsigned long)vsz);\n",
+  "  buf_u32(b, (unsigned long)rva);\n",
+  "  buf_u32(b, (unsigned long)raw_sz);\n",
+  "  buf_u32(b, (unsigned long)raw_off);\n",
+  "  buf_u32(b, 0UL); /* PointerToRelocations */\n",
+  "  buf_u32(b, 0UL); /* PointerToLinenumbers */\n",
+  "  buf_u16(b, 0UL); /* NumberOfRelocations */\n",
+  "  buf_u16(b, 0UL); /* NumberOfLinenumbers */\n",
+  "  buf_u32(b, chars);\n",
+  "}\n",
+  "\n",
+  "/* ---- Main PE32+ Emitter -------------------------------------------------- */\n",
+  "\n",
+  "void write_pe64(const char *out_path) {\n",
+  "  s2_u64 base_va = S2_U64_C(1UL, 0x40000000UL);\n",
+  "  s2_u64 sec_align = 4096UL;\n",
+  "  s2_u64 file_align = 512UL;\n",
+  "  s2_u64 size_of_headers = 512UL;\n",
+  "\n",
+  "  s2_u64 text_rva = 0x1000UL;\n",
+  "  s2_u64 text_vsz;\n",
+  "  s2_u64 text_raw_sz;\n",
+  "  s2_u64 rdata_rva;\n",
+  "  s2_u64 rdata_vsz;\n",
+  "  s2_u64 rdata_raw_sz;\n",
+  "  s2_u64 data_rva;\n",
+  "  s2_u64 data_len;\n",
+  "  s2_u64 bss_len;\n",
+  "  s2_u64 data_vsz;\n",
+  "  s2_u64 data_raw_sz;\n",
+  "  s2_u64 size_of_image;\n",
+  "\n",
+  "  s2_u64 text_raw_off;\n",
+  "  s2_u64 rdata_raw_off;\n",
+  "  s2_u64 data_raw_off;\n",
+  "\n",
+  "  s2_u64 text_va;\n",
+  "  s2_u64 ro_va;\n",
+  "  s2_u64 data_va;\n",
+  "  s2_u64 bss_va;\n",
+  "\n",
+  "  PeDll *dlls = NULL;\n",
+  "  long ndlls = 0;\n",
+  "  s2_u64 *imp_iat_va = NULL;\n",
+  "  s2_u64 *imp_hn_rva = NULL;\n",
+  "\n",
+  "  s2_u64 iat_start_rva = 0;\n",
+  "  s2_u64 iat_total_size = 0;\n",
+  "  s2_u64 idt_off = 0;\n",
+  "  s2_u64 idt_rva = 0;\n",
+  "  s2_u64 idt_size = 0;\n",
+  "  s2_u64 ro_off_in_rdata = 0;\n",
+  "\n",
+  "  S2Buf rdata;\n",
+  "  S2Buf pe;\n",
+  "  long i, d, k;\n",
+  "  int dd;\n",
+  "\n",
+  "  /* 1. Compute .text geometry */\n",
+  "  text_vsz = (G_TEXT.len > 0) ? (s2_u64)G_TEXT.len : (s2_u64)1;\n",
+  "  text_raw_sz = pe_align(text_vsz, file_align);\n",
+  "  rdata_rva = pe_align(text_rva + text_vsz, sec_align);\n",
+  "  text_va = base_va + text_rva;\n",
+  "\n",
+  "  /* 2. Group external imports by target Windows DLL */\n",
+  "  if (G_NIMPS > 0) {\n",
+  "    dlls = (PeDll *)s2_alloc(G_NIMPS * (long)sizeof(PeDll));\n",
+  "    imp_iat_va = (s2_u64 *)s2_alloc(G_NIMPS * (long)sizeof(s2_u64));\n",
+  "    imp_hn_rva = (s2_u64 *)s2_alloc(G_NIMPS * (long)sizeof(s2_u64));\n",
+  "\n",
+  "    for (i = 0; i < G_NIMPS; i++) {\n",
+  "      const char *dname = NULL;\n",
+  "      long gid = G_IMPS[i].gid;\n",
+  "      long found = -1;\n",
+  "\n",
+  "      if (gid >= 0 && gid < G_NGLOBS && G_GLOBS[gid].dll_hint && G_GLOBS[gid].dll_hint[0]) {\n",
+  "        dname = G_GLOBS[gid].dll_hint;\n",
+  "      } else if (G_IMPS[i].dll && G_IMPS[i].dll[0]) {\n",
+  "        dname = G_IMPS[i].dll;\n",
+  "      } else {\n",
+  "        dname = pe_pick_dll(G_IMPS[i].name);\n",
+  "      }\n",
+  "      G_IMPS[i].dll = s2_strdup(dname);\n",
+  "\n",
+  "      for (d = 0; d < ndlls; d++) {\n",
+  "        if (pe_strieq(dlls[d].name, dname)) {\n",
+  "          found = d;\n",
+  "          break;\n",
+  "        }\n",
+  "      }\n",
+  "      if (found < 0) {\n",
+  "        found = ndlls++;\n",
+  "        dlls[found].name = G_IMPS[i].dll;\n",
+  "        dlls[found].imps = NULL;\n",
+  "        dlls[found].count = 0;\n",
+  "        dlls[found].cap = 0;\n",
+  "      }\n",
+  "      pe_dll_add_imp(&dlls[found], i);\n",
+  "      G_IMPS[i].dll_idx = (int)found;\n",
+  "      G_IMPS[i].ord_in_dll = (int)(dlls[found].count - 1L);\n",
+  "    }\n",
+  "  }\n",
+  "\n",
+  "  /* 3. Pass 1: lay out .rdata (IATs + IDT + ILTs + DLL names + Hint/Names + .rodata) */\n",
+  "  if (G_NIMPS > 0) {\n",
+  "    s2_u64 cur = 0;\n",
+  "\n",
+  "    /* Contiguous IATs for all DLLs at start of .rdata (covered by DataDirectory[12]) */\n",
+  "    iat_start_rva = rdata_rva + cur;\n",
+  "    for (d = 0; d < ndlls; d++) {\n",
+  "      dlls[d].iat_off = cur;\n",
+  "      for (k = 0; k < dlls[d].count; k++) {\n",
+  "        long imp_i = dlls[d].imps[k];\n",
+  "        imp_iat_va[imp_i] = base_va + rdata_rva + cur;\n",
+  "        cur += (s2_u64)8;\n",
+  "      }\n",
+  "      cur += (s2_u64)8; /* Null terminator QWORD for DLL d's IAT */\n",
+  "    }\n",
+  "    iat_total_size = cur;\n",
+  "\n",
+  "    /* Import Directory Table (one 20-byte descriptor per DLL + 20-byte null terminator) */\n",
+  "    cur = pe_align(cur, (s2_u64)4);\n",
+  "    idt_off = cur;\n",
+  "    idt_rva = rdata_rva + idt_off;\n",
+  "    idt_size = (s2_u64)(ndlls + 1L) * (s2_u64)20;\n",
+  "    cur += idt_size;\n",
+  "\n",
+  "    /* Import Lookup Tables (8-byte aligned, exact mirror of IATs) */\n",
+  "    cur = pe_align(cur, (s2_u64)8);\n",
+  "    for (d = 0; d < ndlls; d++) {\n",
+  "      dlls[d].ilt_off = cur;\n",
+  "      cur += (s2_u64)(dlls[d].count + 1L) * (s2_u64)8;\n",
+  "    }\n",
+  "\n",
+  "    /* DLL ASCII name strings */\n",
+  "    for (d = 0; d < ndlls; d++) {\n",
+  "      dlls[d].name_off = cur;\n",
+  "      cur += (s2_u64)strlen(dlls[d].name) + (s2_u64)1;\n",
+  "    }\n",
+  "\n",
+  "    /* 2-byte aligned Hint/Name entries (uint16 Hint=0 + ASCII name + NUL + optional pad) */\n",
+  "    for (d = 0; d < ndlls; d++) {\n",
+  "      for (k = 0; k < dlls[d].count; k++) {\n",
+  "        long imp_i = dlls[d].imps[k];\n",
+  "        cur = pe_align(cur, (s2_u64)2);\n",
+  "        imp_hn_rva[imp_i] = rdata_rva + cur;\n",
+  "        cur += (s2_u64)2 + (s2_u64)strlen(G_IMPS[imp_i].name) + (s2_u64)1;\n",
+  "        cur = pe_align(cur, (s2_u64)2);\n",
+  "      }\n",
+  "    }\n",
+  "\n",
+  "    cur = pe_align(cur, (s2_u64)16);\n",
+  "    ro_off_in_rdata = cur;\n",
+  "  } else {\n",
+  "    iat_start_rva = 0;\n",
+  "    iat_total_size = 0;\n",
+  "    idt_rva = 0;\n",
+  "    idt_size = 0;\n",
+  "    ro_off_in_rdata = 0;\n",
+  "  }\n",
+  "\n",
+  "  /* 4. Pass 2: emit .rdata bytes */\n",
+  "  buf_init(&rdata);\n",
+  "  if (G_NIMPS > 0) {\n",
+  "    /* IATs */\n",
+  "    for (d = 0; d < ndlls; d++) {\n",
+  "      for (k = 0; k < dlls[d].count; k++) {\n",
+  "        buf_u64(&rdata, imp_hn_rva[dlls[d].imps[k]]);\n",
+  "      }\n",
+  "      buf_u64(&rdata, (s2_u64)0);\n",
+  "    }\n",
+  "\n",
+  "    /* Import Directory Table */\n",
+  "    buf_align(&rdata, 4L);\n",
+  "    for (d = 0; d < ndlls; d++) {\n",
+  "      buf_u32(&rdata, (unsigned long)(rdata_rva + dlls[d].ilt_off));  /* OriginalFirstThunk (ILT) */\n",
+  "      buf_u32(&rdata, 0UL);                                           /* TimeDateStamp */\n",
+  "      buf_u32(&rdata, 0UL);                                           /* ForwarderChain */\n",
+  "      buf_u32(&rdata, (unsigned long)(rdata_rva + dlls[d].name_off)); /* Name RVA */\n",
+  "      buf_u32(&rdata, (unsigned long)(rdata_rva + dlls[d].iat_off));  /* FirstThunk (IAT) */\n",
+  "    }\n",
+  "    buf_zero(&rdata, 20L); /* Null terminator IMAGE_IMPORT_DESCRIPTOR */\n",
+  "\n",
+  "    /* ILTs */\n",
+  "    buf_align(&rdata, 8L);\n",
+  "    for (d = 0; d < ndlls; d++) {\n",
+  "      for (k = 0; k < dlls[d].count; k++) {\n",
+  "        buf_u64(&rdata, imp_hn_rva[dlls[d].imps[k]]);\n",
+  "      }\n",
+  "      buf_u64(&rdata, (s2_u64)0);\n",
+  "    }\n",
+  "\n",
+  "    /* DLL ASCII names */\n",
+  "    for (d = 0; d < ndlls; d++) {\n",
+  "      buf_s(&rdata, dlls[d].name);\n",
+  "      buf_b(&rdata, 0);\n",
+  "    }\n",
+  "\n",
+  "    /* Hint/Name entries */\n",
+  "    for (d = 0; d < ndlls; d++) {\n",
+  "      for (k = 0; k < dlls[d].count; k++) {\n",
+  "        long imp_i = dlls[d].imps[k];\n",
+  "        buf_align(&rdata, 2L);\n",
+  "        buf_u16(&rdata, 0UL); /* Hint = 0 */\n",
+  "        buf_s(&rdata, G_IMPS[imp_i].name);\n",
+  "        buf_b(&rdata, 0);\n",
+  "        buf_align(&rdata, 2L);\n",
+  "      }\n",
+  "    }\n",
+  "\n",
+  "    buf_align(&rdata, 16L);\n",
+  "    if ((s2_u64)rdata.len != ro_off_in_rdata) {\n",
+  "      s2_die(\"pe64: internal .rdata layout mismatch\");\n",
+  "    }\n",
+  "  }\n",
+  "\n",
+  "  /* Append .rodata (string literals & constants) */\n",
+  "  if (G_RODATA.len > 0) {\n",
+  "    buf_n(&rdata, G_RODATA.d, G_RODATA.len);\n",
+  "  }\n",
+  "\n",
+  "  /* 5. Compute .rdata, .data/.bss, and overall image geometry */\n",
+  "  rdata_vsz = (rdata.len > 0) ? (s2_u64)rdata.len : (s2_u64)8;\n",
+  "  rdata_raw_sz = pe_align(rdata_vsz, file_align);\n",
+  "  ro_va = base_va + rdata_rva + ro_off_in_rdata;\n",
+  "\n",
+  "  /* Keep .bss 16-byte aligned after initialized .data */\n",
+  "  buf_align(&G_DATA, 16L);\n",
+  "  data_len = (s2_u64)G_DATA.len;\n",
+  "  bss_len = (G_BSS_LEN > 0) ? (s2_u64)G_BSS_LEN : (s2_u64)0;\n",
+  "\n",
+  "  data_rva = pe_align(rdata_rva + rdata_vsz, sec_align);\n",
+  "  data_vsz = data_len + bss_len;\n",
+  "  if (data_vsz < (s2_u64)8) data_vsz = 8;\n",
+  "  data_raw_sz = pe_align((data_len > 0) ? data_len : (s2_u64)8, file_align);\n",
+  "\n",
+  "  data_va = base_va + data_rva;\n",
+  "  bss_va = data_va + data_len;\n",
+  "\n",
+  "  size_of_image = pe_align(data_rva + data_vsz, sec_align);\n",
+  "\n",
+  "  text_raw_off = size_of_headers;\n",
+  "  rdata_raw_off = text_raw_off + text_raw_sz;\n",
+  "  data_raw_off = rdata_raw_off + rdata_raw_sz;\n",
+  "\n",
+  "  /* 6. Apply all relocations to G_TEXT and G_DATA */\n",
+  "  pe_apply_relocs(text_va, ro_va, data_va, bss_va, imp_iat_va);\n",
+  "\n",
+  "  /* 7. Emit PE32+ headers and 3 sections */\n",
+  "  buf_init(&pe);\n",
+  "\n",
+  "  /* 64-byte DOS Header */\n",
+  "  buf_b(&pe, 'M');\n",
+  "  buf_b(&pe, 'Z');\n",
+  "  buf_zero(&pe, 58L);\n",
+  "  buf_u32(&pe, 64UL); /* e_lfanew */\n",
+  "\n",
+  "  /* PE\\0\\0 Signature (4 bytes) */\n",
+  "  buf_b(&pe, 'P');\n",
+  "  buf_b(&pe, 'E');\n",
+  "  buf_b(&pe, 0);\n",
+  "  buf_b(&pe, 0);\n",
+  "\n",
+  "  /* COFF File Header (20 bytes) */\n",
+  "  buf_u16(&pe, 0x8664UL); /* Machine: AMD64 */\n",
+  "  buf_u16(&pe, 3UL);      /* NumberOfSections: .text, .rdata, .data */\n",
+  "  buf_u32(&pe, 0UL);      /* TimeDateStamp */\n",
+  "  buf_u32(&pe, 0UL);      /* PointerToSymbolTable */\n",
+  "  buf_u32(&pe, 0UL);      /* NumberOfSymbols */\n",
+  "  buf_u16(&pe, 240UL);    /* SizeOfOptionalHeader (PE32+) */\n",
+  "  buf_u16(&pe, 0x0023UL); /* RELOCS_STRIPPED | EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE */\n",
+  "\n",
+  "  /* Optional Header PE32+ (240 bytes) */\n",
+  "  buf_u16(&pe, 0x020BUL);                                    /* Magic: PE32+ */\n",
+  "  buf_b(&pe, 1);                                             /* MajorLinkerVersion */\n",
+  "  buf_b(&pe, 0);                                             /* MinorLinkerVersion */\n",
+  "  buf_u32(&pe, (unsigned long)text_raw_sz);                  /* SizeOfCode */\n",
+  "  buf_u32(&pe, (unsigned long)(rdata_raw_sz + data_raw_sz)); /* SizeOfInitializedData */\n",
+  "  buf_u32(&pe, (unsigned long)bss_len);                      /* SizeOfUninitializedData */\n",
+  "  buf_u32(&pe, (unsigned long)(text_rva + (s2_u64)G_ENTRY_OFF)); /* AddressOfEntryPoint */\n",
+  "  buf_u32(&pe, (unsigned long)text_rva);                     /* BaseOfCode */\n",
+  "  buf_u64(&pe, base_va);                                     /* ImageBase = 5 GiB (1<<32 + 0x40000000) */\n",
+  "  buf_u32(&pe, (unsigned long)sec_align);                    /* SectionAlignment = 4096 */\n",
+  "  buf_u32(&pe, (unsigned long)file_align);                   /* FileAlignment = 512 */\n",
+  "  buf_u16(&pe, 6UL);                                         /* MajorOperatingSystemVersion */\n",
+  "  buf_u16(&pe, 0UL);                                         /* MinorOperatingSystemVersion */\n",
+  "  buf_u16(&pe, 0UL);                                         /* MajorImageVersion */\n",
+  "  buf_u16(&pe, 0UL);                                         /* MinorImageVersion */\n",
+  "  buf_u16(&pe, 6UL);                                         /* MajorSubsystemVersion */\n",
+  "  buf_u16(&pe, 0UL);                                         /* MinorSubsystemVersion */\n",
+  "  buf_u32(&pe, 0UL);                                         /* Win32VersionValue */\n",
+  "  buf_u32(&pe, (unsigned long)size_of_image);                /* SizeOfImage */\n",
+  "  buf_u32(&pe, (unsigned long)size_of_headers);              /* SizeOfHeaders = 512 */\n",
+  "  buf_u32(&pe, 0UL);                                         /* CheckSum */\n",
+  "  buf_u16(&pe, 3UL);                                         /* Subsystem: WINDOWS_CUI (console) */\n",
+  "  buf_u16(&pe, 0x0100UL);                                    /* DllCharacteristics: NX_COMPAT (non-ASLR) */\n",
+  "  buf_u64(&pe, (s2_u64)8388608UL);                           /* SizeOfStackReserve: 8 MiB */\n",
+  "  buf_u64(&pe, (s2_u64)262144UL);                            /* SizeOfStackCommit: 256 KiB */\n",
+  "  buf_u64(&pe, (s2_u64)1048576UL);                           /* SizeOfHeapReserve: 1 MiB */\n",
+  "  buf_u64(&pe, (s2_u64)4096UL);                              /* SizeOfHeapCommit: 4 KiB */\n",
+  "  buf_u32(&pe, 0UL);                                         /* LoaderFlags */\n",
+  "  buf_u32(&pe, 16UL);                                        /* NumberOfRvaAndSizes */\n",
+  "\n",
+  "  /* 16 Data Directories (128 bytes) */\n",
+  "  for (dd = 0; dd < 16; dd++) {\n",
+  "    if (dd == 1) {\n",
+  "      buf_u32(&pe, (unsigned long)idt_rva);\n",
+  "      buf_u32(&pe, (unsigned long)idt_size);\n",
+  "    } else if (dd == 12) {\n",
+  "      buf_u32(&pe, (unsigned long)iat_start_rva);\n",
+  "      buf_u32(&pe, (unsigned long)iat_total_size);\n",
+  "    } else {\n",
+  "      buf_u32(&pe, 0UL);\n",
+  "      buf_u32(&pe, 0UL);\n",
+  "    }\n",
+  "  }\n",
+  "\n",
+  "  /* 3 Section Headers (120 bytes total; headers end at offset 448 <= 512) */\n",
+  "  pe_put_shdr(&pe, \".text\",  text_vsz,  text_rva,  text_raw_sz,  text_raw_off,  0x60000020UL);\n",
+  "  pe_put_shdr(&pe, \".rdata\", rdata_vsz, rdata_rva, rdata_raw_sz, rdata_raw_off, 0x40000040UL);\n",
+  "  pe_put_shdr(&pe, \".data\",  data_vsz,  data_rva,  data_raw_sz,  data_raw_off,  0xC0000040UL);\n",
+  "\n",
+  "  /* Pad headers to SizeOfHeaders (512) */\n",
+  "  if ((s2_u64)pe.len > text_raw_off) {\n",
+  "    s2_die(\"pe64: PE headers exceeded SizeOfHeaders\");\n",
+  "  }\n",
+  "  buf_zero(&pe, (long)text_raw_off - pe.len);\n",
+  "\n",
+  "  /* Section 1: .text */\n",
+  "  if (G_TEXT.len > 0) buf_n(&pe, G_TEXT.d, G_TEXT.len);\n",
+  "  buf_zero(&pe, (long)rdata_raw_off - pe.len);\n",
+  "\n",
+  "  /* Section 2: .rdata */\n",
+  "  if (rdata.len > 0) buf_n(&pe, rdata.d, rdata.len);\n",
+  "  buf_zero(&pe, (long)data_raw_off - pe.len);\n",
+  "\n",
+  "  /* Section 3: .data (raw bytes only; .bss is zero-filled by loader) */\n",
+  "  if (G_DATA.len > 0) buf_n(&pe, G_DATA.d, G_DATA.len);\n",
+  "  buf_zero(&pe, (long)(data_raw_off + data_raw_sz) - pe.len);\n",
+  "\n",
+  "  s2_write_file(out_path, pe.d, pe.len, 1);\n",
+  "\n",
+  "  /* Clean up temporary allocations */\n",
+  "  if (pe.d) free(pe.d);\n",
+  "  if (rdata.d) free(rdata.d);\n",
+  "  if (imp_hn_rva) free(imp_hn_rva);\n",
+  "  if (imp_iat_va) free(imp_iat_va);\n",
+  "  if (dlls) {\n",
+  "    for (d = 0; d < ndlls; d++) {\n",
+  "      if (dlls[d].imps) free(dlls[d].imps);\n",
+  "    }\n",
+  "    free(dlls);\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* ============================================================================\n",
+  " * base/cc/stage2/s2_main.c — Arena Allocator, Buffers, Relocs & CLI Driver\n",
+  " * ============================================================================ */\n",
+  "\n",
+  "#ifndef _WIN32\n",
+  "#include <sys/stat.h>\n",
+  "#endif\n",
+  "\n",
+  "/* ---- Shared Global Definitions ------------------------------------------- */\n",
+  "\n",
+  "int   G_TARGET = TGT_LINUX_X64;\n",
+  "int   G_STATIC = 0;\n",
+  "char *G_ERR_FILE = NULL;\n",
+  "long  G_ERR_LINE = 0;\n",
+  "int   G_PACK_ALIGN = 0;\n",
+  "int   G_PACK_STACK[32];\n",
+  "int   G_PACK_SP = 0;\n",
+  "\n",
+  "char *G_INC_DIRS[64];\n",
+  "int   G_NINC_DIRS = 0;\n",
+  "char *G_LIBS[32];\n",
+  "int   G_NLIBS = 0;\n",
+  "\n",
+  "S2Tok *G_TOKS = NULL;\n",
+  "long   G_NTOKS = 0;\n",
+  "long   G_CTOKS = 0;\n",
+  "long   G_POS = 0;\n",
+  "\n",
+  "S2Global *G_GLOBS = NULL;\n",
+  "long      G_NGLOBS = 0;\n",
+  "long      G_CGLOBS = 0;\n",
+  "\n",
+  "S2Func *G_FUNCS = NULL;\n",
+  "long    G_NFUNCS = 0;\n",
+  "long    G_CFUNCS = 0;\n",
+  "\n",
+  "S2CallSig *G_CALL_SIGS = NULL;\n",
+  "long       G_NCALL_SIGS = 0;\n",
+  "long       G_CCALL_SIGS = 0;\n",
+  "\n",
+  "unsigned char *G_ARG_KINDS = NULL;\n",
+  "long           G_NARG_KINDS = 0;\n",
+  "long           G_CARG_KINDS = 0;\n",
+  "\n",
+  "S2Buf  G_TEXT;\n",
+  "S2Buf  G_DATA;\n",
+  "S2Buf  G_RODATA;\n",
+  "long   G_BSS_LEN = 0;\n",
+  "\n",
+  "S2Reloc *G_RELS = NULL;\n",
+  "long     G_NRELS = 0;\n",
+  "long     G_CRELS = 0;\n",
+  "\n",
+  "S2Import *G_IMPS = NULL;\n",
+  "long      G_NIMPS = 0;\n",
+  "long      G_CIMPS = 0;\n",
+  "\n",
+  "long G_ENTRY_OFF = 0;\n",
+  "\n",
+  "/* ---- Memory & Error Helpers ---------------------------------------------- */\n",
+  "\n",
+  "void *s2_alloc(long sz) {\n",
+  "  void *p;\n",
+  "  if (sz <= 0) sz = 1;\n",
+  "  p = calloc(1, (size_t)sz);\n",
+  "  if (!p) s2_die(\"out of memory\");\n",
+  "  return p;\n",
+  "}\n",
+  "\n",
+  "void *s2_realloc(void *p, long sz) {\n",
+  "  void *q;\n",
+  "  if (sz <= 0) sz = 1;\n",
+  "  q = realloc(p, (size_t)sz);\n",
+  "  if (!q) s2_die(\"out of memory\");\n",
+  "  return q;\n",
+  "}\n",
+  "\n",
+  "char *s2_strdup(const char *s) {\n",
+  "  long n = (long)strlen(s);\n",
+  "  char *r = (char *)s2_alloc(n + 1);\n",
+  "  memcpy(r, s, (size_t)n);\n",
+  "  r[n] = '\\0';\n",
+  "  return r;\n",
+  "}\n",
+  "\n",
+  "char *s2_strndup(const char *s, long n) {\n",
+  "  char *r;\n",
+  "  if (n < 0) n = 0;\n",
+  "  r = (char *)s2_alloc(n + 1);\n",
+  "  if (n > 0) memcpy(r, s, (size_t)n);\n",
+  "  r[n] = '\\0';\n",
+  "  return r;\n",
+  "}\n",
+  "\n",
+  "void s2_die(const char *msg) {\n",
+  "  if (G_ERR_FILE && G_ERR_FILE[0]) {\n",
+  "    fprintf(stderr, \"stage2: %s:%ld: error: %s\\n\", G_ERR_FILE, G_ERR_LINE, msg);\n",
+  "  } else if (G_ERR_LINE > 0) {\n",
+  "    fprintf(stderr, \"stage2: line %ld: error: %s\\n\", G_ERR_LINE, msg);\n",
+  "  } else {\n",
+  "    fprintf(stderr, \"stage2: error: %s\\n\", msg);\n",
+  "  }\n",
+  "  exit(1);\n",
+  "}\n",
+  "\n",
+  "void s2_die2(const char *a, const char *b) {\n",
+  "  if (G_ERR_FILE && G_ERR_FILE[0]) {\n",
+  "    fprintf(stderr, \"stage2: %s:%ld: error: %s%s\\n\", G_ERR_FILE, G_ERR_LINE, a, b);\n",
+  "  } else if (G_ERR_LINE > 0) {\n",
+  "    fprintf(stderr, \"stage2: line %ld: error: %s%s\\n\", G_ERR_LINE, a, b);\n",
+  "  } else {\n",
+  "    fprintf(stderr, \"stage2: error: %s%s\\n\", a, b);\n",
+  "  }\n",
+  "  exit(1);\n",
+  "}\n",
+  "\n",
+  "void s2_die_at(const char *file, long line, const char *msg) {\n",
+  "  G_ERR_FILE = (char *)file;\n",
+  "  G_ERR_LINE = line;\n",
+  "  s2_die(msg);\n",
+  "}\n",
+  "\n",
+  "/* ---- Dynamic Buffers ----------------------------------------------------- */\n",
+  "\n",
+  "void buf_init(S2Buf *b) {\n",
+  "  b->d = NULL; b->len = 0; b->cap = 0;\n",
+  "}\n",
+  "\n",
+  "static void buf_grow(S2Buf *b, long need) {\n",
+  "  if (b->len + need <= b->cap) return;\n",
+  "  if (b->cap == 0) b->cap = 256;\n",
+  "  while (b->cap < b->len + need) b->cap = b->cap * 2;\n",
+  "  b->d = (unsigned char *)s2_realloc(b->d, b->cap);\n",
+  "}\n",
+  "\n",
+  "void buf_b(S2Buf *b, int v) {\n",
+  "  buf_grow(b, 1);\n",
+  "  b->d[b->len++] = (unsigned char)(v & 255);\n",
+  "}\n",
+  "\n",
+  "void buf_n(S2Buf *b, const void *p, long n) {\n",
+  "  if (n <= 0) return;\n",
+  "  buf_grow(b, n);\n",
+  "  memcpy(b->d + b->len, p, (size_t)n);\n",
+  "  b->len += n;\n",
+  "}\n",
+  "\n",
+  "void buf_s(S2Buf *b, const char *s) {\n",
+  "  buf_n(b, s, (long)strlen(s));\n",
+  "}\n",
+  "\n",
+  "void buf_u16(S2Buf *b, unsigned long v) {\n",
+  "  buf_b(b, (int)(v & 255UL));\n",
+  "  buf_b(b, (int)((v >> 8) & 255UL));\n",
+  "}\n",
+  "\n",
+  "void buf_u32(S2Buf *b, unsigned long v) {\n",
+  "  buf_b(b, (int)(v & 255UL));\n",
+  "  buf_b(b, (int)((v >> 8) & 255UL));\n",
+  "  buf_b(b, (int)((v >> 16) & 255UL));\n",
+  "  buf_b(b, (int)((v >> 24) & 255UL));\n",
+  "}\n",
+  "\n",
+  "void buf_u64(S2Buf *b, s2_u64 v) {\n",
+  "  buf_u32(b, (unsigned long)(v & (s2_u64)0xFFFFFFFFUL));\n",
+  "  buf_u32(b, (unsigned long)((v >> 32) & (s2_u64)0xFFFFFFFFUL));\n",
+  "}\n",
+  "\n",
+  "void buf_be32(S2Buf *b, unsigned long v) {\n",
+  "  buf_b(b, (int)((v >> 24) & 255UL));\n",
+  "  buf_b(b, (int)((v >> 16) & 255UL));\n",
+  "  buf_b(b, (int)((v >> 8) & 255UL));\n",
+  "  buf_b(b, (int)(v & 255UL));\n",
+  "}\n",
+  "\n",
+  "void buf_be64(S2Buf *b, s2_u64 v) {\n",
+  "  buf_be32(b, (unsigned long)((v >> 32) & (s2_u64)0xFFFFFFFFUL));\n",
+  "  buf_be32(b, (unsigned long)(v & (s2_u64)0xFFFFFFFFUL));\n",
+  "}\n",
+  "\n",
+  "void buf_zero(S2Buf *b, long n) {\n",
+  "  if (n <= 0) return;\n",
+  "  buf_grow(b, n);\n",
+  "  memset(b->d + b->len, 0, (size_t)n);\n",
+  "  b->len += n;\n",
+  "}\n",
+  "\n",
+  "void buf_align(S2Buf *b, long al) {\n",
+  "  if (al <= 1) return;\n",
+  "  {\n",
+  "    long rem = b->len % al;\n",
+  "    if (rem != 0) buf_zero(b, al - rem);\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "void patch_u32(S2Buf *b, long off, unsigned long v) {\n",
+  "  b->d[off + 0] = (unsigned char)(v & 255UL);\n",
+  "  b->d[off + 1] = (unsigned char)((v >> 8) & 255UL);\n",
+  "  b->d[off + 2] = (unsigned char)((v >> 16) & 255UL);\n",
+  "  b->d[off + 3] = (unsigned char)((v >> 24) & 255UL);\n",
+  "}\n",
+  "\n",
+  "void patch_u64(S2Buf *b, long off, s2_u64 v) {\n",
+  "  patch_u32(b, off, (unsigned long)(v & (s2_u64)0xFFFFFFFFUL));\n",
+  "  patch_u32(b, off + 4, (unsigned long)((v >> 32) & (s2_u64)0xFFFFFFFFUL));\n",
+  "}\n",
+  "\n",
+  "/* ---- File I/O ------------------------------------------------------------ */\n",
+  "\n",
+  "char *s2_read_file(const char *path, long *out_len) {\n",
+  "  FILE *f = fopen(path, \"rb\");\n",
+  "  long sz;\n",
+  "  char *buf;\n",
+  "  size_t got;\n",
+  "  if (!f) s2_die2(\"cannot open input file: \", path);\n",
+  "  if (fseek(f, 0, SEEK_END) != 0) { fclose(f); s2_die2(\"seek failed: \", path); }\n",
+  "  sz = ftell(f);\n",
+  "  if (sz < 0) sz = 0;\n",
+  "  fseek(f, 0, SEEK_SET);\n",
+  "  buf = (char *)s2_alloc(sz + 1);\n",
+  "  if (sz > 0) {\n",
+  "    got = fread(buf, 1, (size_t)sz, f);\n",
+  "    buf[got] = '\\0';\n",
+  "    *out_len = (long)got;\n",
+  "  } else {\n",
+  "    buf[0] = '\\0';\n",
+  "    *out_len = 0;\n",
+  "  }\n",
+  "  fclose(f);\n",
+  "  return buf;\n",
+  "}\n",
+  "\n",
+  "void s2_write_file(const char *path, const unsigned char *data, long len, int exec_mode) {\n",
+  "  FILE *f = fopen(path, \"wb\");\n",
+  "  if (!f) s2_die2(\"cannot write output file: \", path);\n",
+  "  if (len > 0 && fwrite(data, 1, (size_t)len, f) != (size_t)len) {\n",
+  "    fclose(f);\n",
+  "    s2_die2(\"write failed: \", path);\n",
+  "  }\n",
+  "  fclose(f);\n",
+  "#ifndef _WIN32\n",
+  "  if (exec_mode) chmod(path, 0755);\n",
+  "#else\n",
+  "  (void)exec_mode;\n",
+  "#endif\n",
+  "}\n",
+  "\n",
+  "/* ---- Relocations & Dynamic Imports --------------------------------------- */\n",
+  "\n",
+  "void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend) {\n",
+  "  S2Reloc *r;\n",
+  "  if (G_NRELS >= G_CRELS) {\n",
+  "    G_CRELS = G_CRELS ? G_CRELS * 2 : 1024;\n",
+  "    G_RELS = (S2Reloc *)s2_realloc(G_RELS, G_CRELS * (long)sizeof(S2Reloc));\n",
+  "  }\n",
+  "  r = &G_RELS[G_NRELS++];\n",
+  "  r->sec = sec; r->off = off; r->kind = kind;\n",
+  "  r->tsec = tsec; r->sym_id = sym_id; r->addend = addend;\n",
+  "}\n",
+  "\n",
+  "long s2_ensure_extern_func(const char *name) {\n",
+  "  long gid = find_global(name);\n",
+  "  if (gid < 0) gid = add_global(name, ty_func(T_INT), 0, 1);\n",
+  "  return get_or_add_import(gid);\n",
+  "}\n",
+  "\n",
+  "long get_or_add_import(long gid) {\n",
+  "  S2Global *g = &G_GLOBS[gid];\n",
+  "  long idx;\n",
+  "  S2Import *imp;\n",
+  "  if (g->imp_idx >= 0) return g->imp_idx;\n",
+  "  if (G_NIMPS >= G_CIMPS) {\n",
+  "    G_CIMPS = G_CIMPS ? G_CIMPS * 2 : 128;\n",
+  "    G_IMPS = (S2Import *)s2_realloc(G_IMPS, G_CIMPS * (long)sizeof(S2Import));\n",
+  "  }\n",
+  "  idx = G_NIMPS++;\n",
+  "  imp = &G_IMPS[idx];\n",
+  "  memset(imp, 0, sizeof(S2Import));\n",
+  "  imp->name = g->name;\n",
+  "  imp->is_func = g->is_func;\n",
+  "  imp->gid = gid;\n",
+  "  imp->thunk_off = -1;\n",
+  "  g->imp_idx = (int)idx;\n",
+  "  return idx;\n",
+  "}\n",
+  "\n",
+  "/* Scan all IR ops and data relocations to import ONLY referenced undefined globals! */\n",
+  "void collect_imports(void) {\n",
+  "  long fi, oi, ri;\n",
+  "  for (fi = 0; fi < G_NFUNCS; fi++) {\n",
+  "    S2Func *fn = &G_FUNCS[fi];\n",
+  "    for (oi = 0; oi < fn->nops; oi++) {\n",
+  "      S2Op *o = &fn->ops[oi];\n",
+  "      if (o->op == IR_CALL || o->op == IR_LEA_FUNC || o->op == IR_LEA_GLOBAL) {\n",
+  "        long gid = (long)o->a;\n",
+  "        if (gid >= 0 && gid < G_NGLOBS && !G_GLOBS[gid].is_defined) {\n",
+  "          if (G_STATIC) s2_die2(\"undefined symbol in static build: \", G_GLOBS[gid].name);\n",
+  "          get_or_add_import(gid);\n",
+  "        }\n",
+  "      }\n",
+  "    }\n",
+  "  }\n",
+  "  for (ri = 0; ri < G_NRELS; ri++) {\n",
+  "    if (G_RELS[ri].tsec == RT_GLOB) {\n",
+  "      long gid = G_RELS[ri].sym_id;\n",
+  "      if (gid >= 0 && gid < G_NGLOBS && !G_GLOBS[gid].is_defined) {\n",
+  "        if (G_STATIC) s2_die2(\"undefined symbol in static build: \", G_GLOBS[gid].name);\n",
+  "        get_or_add_import(gid);\n",
+  "      }\n",
+  "    }\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* ---- CLI Driver ---------------------------------------------------------- */\n",
+  "\n",
+  "static int parse_target_name(const char *s) {\n",
+  "  if (strcmp(s, \"linux-x86_64\") == 0 || strcmp(s, \"linux-x64\") == 0) return TGT_LINUX_X64;\n",
+  "  if (strcmp(s, \"linux-arm64\") == 0 || strcmp(s, \"linux-aarch64\") == 0) return TGT_LINUX_ARM64;\n",
+  "  if (strcmp(s, \"macos-arm64\") == 0 || strcmp(s, \"darwin-arm64\") == 0) return TGT_MACOS_ARM64;\n",
+  "  if (strcmp(s, \"windows-x86_64\") == 0 || strcmp(s, \"win64\") == 0) return TGT_WIN_X64;\n",
+  "  s2_die2(\"unsupported target (use linux-x86_64, linux-arm64, macos-arm64, windows-x86_64): \", s);\n",
+  "  return TGT_LINUX_X64;\n",
+  "}\n",
+  "\n",
+  "static int default_host_target(void) {\n",
+  "#if defined(_WIN32)\n",
+  "  return TGT_WIN_X64;\n",
+  "#elif defined(__APPLE__)\n",
+  "  return TGT_MACOS_ARM64;\n",
+  "#elif defined(__aarch64__)\n",
+  "  return TGT_LINUX_ARM64;\n",
+  "#else\n",
+  "  return TGT_LINUX_X64;\n",
+  "#endif\n",
+  "}\n",
+  "\n",
+  "static const char *target_name_str(int t) {\n",
+  "  if (t == TGT_LINUX_ARM64) return \"linux-arm64\";\n",
+  "  if (t == TGT_MACOS_ARM64) return \"macos-arm64\";\n",
+  "  if (t == TGT_WIN_X64)     return \"windows-x86_64\";\n",
+  "  return \"linux-x86_64\";\n",
+  "}\n",
+  "\n",
+  "int main(int argc, char **argv) {\n",
+  "  char *inputs[128];\n",
+  "  int ninputs = 0;\n",
+  "  char *defines[128];\n",
+  "  int ndefines = 0;\n",
+  "  char *undefs[64];\n",
+  "  int nundefs = 0;\n",
+  "  const char *out_path = NULL;\n",
+  "  int i;\n",
+  "\n",
+  "  G_TARGET = default_host_target();\n",
+  "  G_STATIC = 0;\n",
+  "  buf_init(&G_TEXT);\n",
+  "  buf_init(&G_DATA);\n",
+  "  buf_init(&G_RODATA);\n",
+  "\n",
+  "  for (i = 1; i < argc; i++) {\n",
+  "    const char *a = argv[i];\n",
+  "    if (strcmp(a, \"--version\") == 0 || strcmp(a, \"-v\") == 0) {\n",
+  "      printf(\"shimu-stage2 0.1.0 (clean-room C99 compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64)\\n\",\n",
+  "             target_name_str(default_host_target()));\n",
+  "      return 0;\n",
+  "    } else if (strcmp(a, \"--help\") == 0 || strcmp(a, \"-h\") == 0) {\n",
+  "      printf(\"Usage: stage2 [options] file.c ... -o out\\n\");\n",
+  "      printf(\"  --target <t>    linux-x86_64 | linux-arm64 | macos-arm64 | windows-x86_64\\n\");\n",
+  "      printf(\"  --static        Emit static syscall ELF64 (Linux only)\\n\");\n",
+  "      printf(\"  -o <file>       Output executable path\\n\");\n",
+  "      printf(\"  -I <dir>        Add header search directory\\n\");\n",
+  "      printf(\"  -D <name[=val]> Define preprocessor macro\\n\");\n",
+  "      printf(\"  -U <name>       Undefine preprocessor macro\\n\");\n",
+  "      printf(\"  -l <lib>        Add DT_NEEDED shared library (Linux)\\n\");\n",
+  "      return 0;\n",
+  "    } else if (strcmp(a, \"-o\") == 0 && i + 1 < argc) {\n",
+  "      out_path = argv[++i];\n",
+  "    } else if (strncmp(a, \"-o\", 2) == 0 && a[2]) {\n",
+  "      out_path = a + 2;\n",
+  "    } else if (strcmp(a, \"--target\") == 0 && i + 1 < argc) {\n",
+  "      G_TARGET = parse_target_name(argv[++i]);\n",
+  "    } else if (strncmp(a, \"--target=\", 9) == 0) {\n",
+  "      G_TARGET = parse_target_name(a + 9);\n",
+  "    } else if (strcmp(a, \"--static\") == 0 || strcmp(a, \"-static\") == 0) {\n",
+  "      G_STATIC = 1;\n",
+  "    } else if (strcmp(a, \"-I\") == 0 && i + 1 < argc) {\n",
+  "      if (G_NINC_DIRS < 64) G_INC_DIRS[G_NINC_DIRS++] = s2_strdup(argv[++i]);\n",
+  "    } else if (strncmp(a, \"-I\", 2) == 0 && a[2]) {\n",
+  "      if (G_NINC_DIRS < 64) G_INC_DIRS[G_NINC_DIRS++] = s2_strdup(a + 2);\n",
+  "    } else if (strcmp(a, \"-isystem\") == 0 && i + 1 < argc) {\n",
+  "      if (G_NINC_DIRS < 64) G_INC_DIRS[G_NINC_DIRS++] = s2_strdup(argv[++i]);\n",
+  "    } else if (strcmp(a, \"-D\") == 0 && i + 1 < argc) {\n",
+  "      if (ndefines < 128) defines[ndefines++] = argv[++i];\n",
+  "    } else if (strncmp(a, \"-D\", 2) == 0 && a[2]) {\n",
+  "      if (ndefines < 128) defines[ndefines++] = (char *)(a + 2);\n",
+  "    } else if (strcmp(a, \"-U\") == 0 && i + 1 < argc) {\n",
+  "      if (nundefs < 64) undefs[nundefs++] = argv[++i];\n",
+  "    } else if (strncmp(a, \"-U\", 2) == 0 && a[2]) {\n",
+  "      if (nundefs < 64) undefs[nundefs++] = (char *)(a + 2);\n",
+  "    } else if (strcmp(a, \"-l\") == 0 && i + 1 < argc) {\n",
+  "      if (G_NLIBS < 32) G_LIBS[G_NLIBS++] = s2_strdup(argv[++i]);\n",
+  "    } else if (strncmp(a, \"-l\", 2) == 0 && a[2]) {\n",
+  "      if (G_NLIBS < 32) G_LIBS[G_NLIBS++] = s2_strdup(a + 2);\n",
+  "    } else if (strcmp(a, \"-L\") == 0 && i + 1 < argc) {\n",
+  "      i++; /* ignore library search path */\n",
+  "    } else if (a[0] == '-') {\n",
+  "      /* Absorb standard GCC flags cleanly (-O*, -std=*, -W*, -f*, -g, -pipe, -pthread, etc.) */\n",
+  "      continue;\n",
+  "    } else {\n",
+  "      if (ninputs < 128) inputs[ninputs++] = argv[i];\n",
+  "    }\n",
+  "  }\n",
+  "\n",
+  "  if (ninputs == 0) s2_die(\"no input files\");\n",
+  "  if (!out_path) out_path = (G_TARGET == TGT_WIN_X64) ? \"a.exe\" : \"a.out\";\n",
+  "\n",
+  "  type_init();\n",
+  "  pp_init();\n",
+  "  pp_define_target_macros();\n",
+  "  for (i = 0; i < ndefines; i++) pp_define_cli(defines[i]);\n",
+  "  for (i = 0; i < nundefs; i++) pp_undef_cli(undefs[i]);\n",
+  "\n",
+  "  /* Preprocess, lex, and parse each input translation unit into unified IR */\n",
+  "  for (i = 0; i < ninputs; i++) {\n",
+  "    S2Buf pp_out;\n",
+  "    buf_init(&pp_out);\n",
+  "    pp_process_file(inputs[i], &pp_out);\n",
+  "    lex_reset();\n",
+  "    lex_all((const char *)pp_out.d, pp_out.len, inputs[i]);\n",
+  "    parse_translation_unit();\n",
+  "  }\n",
+  "\n",
+  "  /* Emit target machine code + executable container */\n",
+  "  if (G_TARGET == TGT_LINUX_X64 || G_TARGET == TGT_WIN_X64) {\n",
+  "    emit_x64_all();\n",
+  "  } else {\n",
+  "    emit_arm64_all();\n",
+  "  }\n",
+  "\n",
+  "  if (G_TARGET == TGT_LINUX_X64 || G_TARGET == TGT_LINUX_ARM64) {\n",
+  "    write_elf64(out_path);\n",
+  "  } else if (G_TARGET == TGT_MACOS_ARM64) {\n",
+  "    write_macho64(out_path);\n",
+  "  } else if (G_TARGET == TGT_WIN_X64) {\n",
+  "    write_pe64(out_path);\n",
+  "  }\n",
+  "\n",
+  "  return 0;\n",
+  "}\n",
+  NULL
+};
+#else
+static const char *const SHIMU_STAGE2_C_LINES[] = { NULL };
+#endif
+
+#if !defined(__wasm__)
+static const char *const SHIMU_STAGE2_SYSROOT_LINES[] = {
+  "@@@SHIMU_S2_HDR:assert.h\n",
+  "#ifndef _S2_ASSERT_H\n",
+  "#define _S2_ASSERT_H\n",
+  "#if defined(_WIN32)\n",
+  "void _assert(const char *, const char *, unsigned int);\n",
+  "#elif defined(__APPLE__)\n",
+  "void __assert_rtn(const char *, const char *, int, const char *);\n",
+  "#else\n",
+  "void __assert_fail(const char *, const char *, int, const char *);\n",
+  "#endif\n",
+  "#endif\n",
+  "#undef assert\n",
+  "#ifdef NDEBUG\n",
+  "#define assert(e) ((void)0)\n",
+  "#elif defined(_WIN32)\n",
+  "#define assert(e) ((e) ? (void)0 : _assert(#e, __FILE__, (unsigned int)__LINE__))\n",
+  "#elif defined(__APPLE__)\n",
+  "#define assert(e) ((e) ? (void)0 : __assert_rtn(\"\", __FILE__, __LINE__, #e))\n",
+  "#else\n",
+  "#define assert(e) ((e) ? (void)0 : __assert_fail(#e, __FILE__, __LINE__, \"\"))\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:ctype.h\n",
+  "#ifndef _S2_CTYPE_H\n",
+  "#define _S2_CTYPE_H\n",
+  "int isalnum(int), isalpha(int), isblank(int), iscntrl(int), isdigit(int), isgraph(int),\n",
+  "    islower(int), isprint(int), ispunct(int), isspace(int), isupper(int), isxdigit(int),\n",
+  "    tolower(int), toupper(int);\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:dirent.h\n",
+  "#ifndef _S2_DIRENT_H\n",
+  "#define _S2_DIRENT_H\n",
+  "#include <sys/types.h>\n",
+  "#define DT_UNKNOWN 0\n",
+  "#define DT_FIFO 1\n",
+  "#define DT_CHR 2\n",
+  "#define DT_DIR 4\n",
+  "#define DT_BLK 6\n",
+  "#define DT_REG 8\n",
+  "#define DT_LNK 10\n",
+  "#define DT_SOCK 12\n",
+  "#if defined(_WIN32)\n",
+  "#include <stdlib.h>\n",
+  "struct dirent { unsigned long long d_ino; unsigned char d_type; char d_name[260]; };\n",
+  "struct __s2_finddata64 { unsigned int attrib; long long tc, ta, tw, sz; char name[260]; };\n",
+  "typedef struct { long long h; int first; struct __s2_finddata64 fd; struct dirent ent; } DIR;\n",
+  "long long _findfirst64(const char *, struct __s2_finddata64 *);\n",
+  "int _findnext64(long long, struct __s2_finddata64 *), _findclose(long long);\n",
+  "static inline DIR *opendir(const char *nm) {\n",
+  "  DIR *d; char *p; size_t n = 0, i;\n",
+  "  if (!nm || !*nm) return NULL;\n",
+  "  while (nm[n]) n++;\n",
+  "  p = (char *)malloc(n + 3); if (!p) return NULL;\n",
+  "  for (i = 0; i < n; i++) p[i] = nm[i];\n",
+  "  if (n && p[n - 1] != '/' && p[n - 1] != '\\\\') p[n++] = '/';\n",
+  "  p[n++] = '*'; p[n] = '\\0';\n",
+  "  d = (DIR *)calloc(1, sizeof(DIR)); if (!d) { free(p); return NULL; }\n",
+  "  d->h = _findfirst64(p, &d->fd); free(p);\n",
+  "  if (d->h == -1LL) { free(d); return NULL; }\n",
+  "  d->first = 1; return d;\n",
+  "}\n",
+  "static inline struct dirent *readdir(DIR *d) {\n",
+  "  size_t i = 0;\n",
+  "  if (!d || d->h == -1LL) return NULL;\n",
+  "  if (d->first) d->first = 0;\n",
+  "  else if (_findnext64(d->h, &d->fd)) return NULL;\n",
+  "  d->ent.d_ino = 0; d->ent.d_type = (d->fd.attrib & 0x10U) ? DT_DIR : DT_REG;\n",
+  "  while (i < 259 && d->fd.name[i]) { d->ent.d_name[i] = d->fd.name[i]; i++; }\n",
+  "  d->ent.d_name[i] = '\\0'; return &d->ent;\n",
+  "}\n",
+  "static inline int closedir(DIR *d) { if (!d) return -1; if (d->h != -1LL) _findclose(d->h); free(d); return 0; }\n",
+  "static inline int dirfd(DIR *d) { (void)d; return -1; }\n",
+  "#else\n",
+  "#if defined(__APPLE__)\n",
+  "struct dirent { unsigned long d_ino, d_seekoff; unsigned short d_reclen, d_namlen; unsigned char d_type; char d_name[1024]; };\n",
+  "#else\n",
+  "struct dirent { ino_t d_ino; off_t d_off; unsigned short d_reclen; unsigned char d_type; char d_name[256]; };\n",
+  "#endif\n",
+  "typedef struct __s2_dir DIR;\n",
+  "DIR *opendir(const char *);\n",
+  "struct dirent *readdir(DIR *);\n",
+  "int closedir(DIR *), dirfd(DIR *);\n",
+  "void rewinddir(DIR *);\n",
+  "#endif\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:dlfcn.h\n",
+  "#ifndef _S2_DLFCN_H\n",
+  "#define _S2_DLFCN_H\n",
+  "#if defined(__APPLE__)\n",
+  "#define RTLD_LAZY 0x1\n",
+  "#define RTLD_NOW 0x2\n",
+  "#define RTLD_LOCAL 0x4\n",
+  "#define RTLD_GLOBAL 0x8\n",
+  "#define RTLD_DEFAULT ((void *)-2)\n",
+  "#else\n",
+  "#define RTLD_LAZY 1\n",
+  "#define RTLD_NOW 2\n",
+  "#define RTLD_LOCAL 0\n",
+  "#define RTLD_GLOBAL 256\n",
+  "#define RTLD_DEFAULT ((void *)0)\n",
+  "#endif\n",
+  "void *dlopen(const char *, int);\n",
+  "void *dlsym(void *, const char *);\n",
+  "int dlclose(void *);\n",
+  "char *dlerror(void);\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:errno.h\n",
+  "#ifndef _S2_ERRNO_H\n",
+  "#define _S2_ERRNO_H\n",
+  "#if defined(_WIN32)\n",
+  "extern int *_errno(void);\n",
+  "#define errno (*_errno())\n",
+  "#elif defined(__APPLE__)\n",
+  "extern int *__error(void);\n",
+  "#define errno (*__error())\n",
+  "#elif defined(__S1_STATIC__)\n",
+  "extern int *__s1_errno_loc(void);\n",
+  "#define errno (*__s1_errno_loc())\n",
+  "#else\n",
+  "extern int *__errno_location(void);\n",
+  "#define errno (*__errno_location())\n",
+  "#endif\n",
+  "#define EPERM 1\n",
+  "#define ENOENT 2\n",
+  "#define ESRCH 3\n",
+  "#define EINTR 4\n",
+  "#define EIO 5\n",
+  "#define ENXIO 6\n",
+  "#define E2BIG 7\n",
+  "#define ENOEXEC 8\n",
+  "#define EBADF 9\n",
+  "#define ECHILD 10\n",
+  "#define ENOMEM 12\n",
+  "#define EACCES 13\n",
+  "#define EFAULT 14\n",
+  "#define EBUSY 16\n",
+  "#define EEXIST 17\n",
+  "#define EXDEV 18\n",
+  "#define ENODEV 19\n",
+  "#define ENOTDIR 20\n",
+  "#define EISDIR 21\n",
+  "#define EINVAL 22\n",
+  "#define ENFILE 23\n",
+  "#define EMFILE 24\n",
+  "#define ENOTTY 25\n",
+  "#define EFBIG 27\n",
+  "#define ENOSPC 28\n",
+  "#define ESPIPE 29\n",
+  "#define EROFS 30\n",
+  "#define EMLINK 31\n",
+  "#define EPIPE 32\n",
+  "#define EDOM 33\n",
+  "#define ERANGE 34\n",
+  "#if defined(__APPLE__)\n",
+  "#define EAGAIN 35\n",
+  "#define EWOULDBLOCK EAGAIN\n",
+  "#define EINPROGRESS 36\n",
+  "#define EALREADY 37\n",
+  "#define ECONNABORTED 53\n",
+  "#define ECONNRESET 54\n",
+  "#define ENOTCONN 57\n",
+  "#define ETIMEDOUT 60\n",
+  "#define ECONNREFUSED 61\n",
+  "#define ELOOP 62\n",
+  "#define ENAMETOOLONG 63\n",
+  "#define ENOTEMPTY 66\n",
+  "#define ENOSYS 78\n",
+  "#define EPROTO 100\n",
+  "#elif defined(_WIN32)\n",
+  "#define EAGAIN 11\n",
+  "#define ENAMETOOLONG 38\n",
+  "#define ENOSYS 40\n",
+  "#define ENOTEMPTY 41\n",
+  "#define ECONNABORTED 106\n",
+  "#define ECONNREFUSED 107\n",
+  "#define ECONNRESET 108\n",
+  "#define EINPROGRESS 112\n",
+  "#define ELOOP 114\n",
+  "#define ENOTCONN 126\n",
+  "#define EPROTO 134\n",
+  "#define ETIMEDOUT 138\n",
+  "#define EWOULDBLOCK 140\n",
+  "#else\n",
+  "#define EAGAIN 11\n",
+  "#define EWOULDBLOCK EAGAIN\n",
+  "#define ENAMETOOLONG 36\n",
+  "#define ENOSYS 38\n",
+  "#define ENOTEMPTY 39\n",
+  "#define ELOOP 40\n",
+  "#define EPROTO 71\n",
+  "#define ECONNABORTED 103\n",
+  "#define ECONNRESET 104\n",
+  "#define ENOTCONN 107\n",
+  "#define ETIMEDOUT 110\n",
+  "#define ECONNREFUSED 111\n",
+  "#define EINPROGRESS 115\n",
+  "#endif\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:fcntl.h\n",
+  "#ifndef _S2_FCNTL_H\n",
+  "#define _S2_FCNTL_H\n",
+  "#include <sys/types.h>\n",
+  "#define O_RDONLY 0\n",
+  "#define O_WRONLY 1\n",
+  "#define O_RDWR 2\n",
+  "#define O_ACCMODE 3\n",
+  "#define F_DUPFD 0\n",
+  "#define F_GETFD 1\n",
+  "#define F_SETFD 2\n",
+  "#define F_GETFL 3\n",
+  "#define F_SETFL 4\n",
+  "#define FD_CLOEXEC 1\n",
+  "#if defined(__APPLE__)\n",
+  "#define O_NONBLOCK 0x0004\n",
+  "#define O_APPEND 0x0008\n",
+  "#define O_NOFOLLOW 0x0100\n",
+  "#define O_CREAT 0x0200\n",
+  "#define O_TRUNC 0x0400\n",
+  "#define O_EXCL 0x0800\n",
+  "#define O_DIRECTORY 0x100000\n",
+  "#define O_CLOEXEC 0x1000000\n",
+  "#define O_BINARY 0\n",
+  "#define F_DUPFD_CLOEXEC 67\n",
+  "#define AT_FDCWD (-2)\n",
+  "#define AT_SYMLINK_NOFOLLOW 0x0020\n",
+  "#else\n",
+  "#define F_DUPFD_CLOEXEC 1030\n",
+  "#define AT_FDCWD (-100)\n",
+  "#define AT_SYMLINK_NOFOLLOW 0x0100\n",
+  "#if defined(_WIN32)\n",
+  "#define O_APPEND 0x0008\n",
+  "#define O_CLOEXEC 0x0080\n",
+  "#define O_CREAT 0x0100\n",
+  "#define O_TRUNC 0x0200\n",
+  "#define O_EXCL 0x0400\n",
+  "#define O_BINARY 0x8000\n",
+  "#define O_NONBLOCK 0\n",
+  "#define O_DIRECTORY 0\n",
+  "#define O_NOFOLLOW 0\n",
+  "#else\n",
+  "#define O_CREAT 0100\n",
+  "#define O_EXCL 0200\n",
+  "#define O_TRUNC 01000\n",
+  "#define O_APPEND 02000\n",
+  "#define O_NONBLOCK 04000\n",
+  "#if defined(__aarch64__)\n",
+  "#define O_DIRECTORY 040000\n",
+  "#define O_NOFOLLOW 0100000\n",
+  "#else\n",
+  "#define O_DIRECTORY 0200000\n",
+  "#define O_NOFOLLOW 0400000\n",
+  "#endif\n",
+  "#define O_CLOEXEC 02000000\n",
+  "#define O_BINARY 0\n",
+  "#endif\n",
+  "#endif\n",
+  "#if defined(_WIN32)\n",
+  "#include <stdarg.h>\n",
+  "int _open(const char *, int, ...);\n",
+  "static inline int open(const char *p, int fl, ...) {\n",
+  "  if (fl & O_CREAT) { int m; va_list ap; va_start(ap, fl); m = va_arg(ap, int); va_end(ap); return _open(p, fl | O_BINARY, m & 0600); }\n",
+  "  return _open(p, fl | O_BINARY);\n",
+  "}\n",
+  "static inline int fcntl(int fd, int cmd, ...) { (void)fd; (void)cmd; return 0; }\n",
+  "#else\n",
+  "int open(const char *, int, ...), openat(int, const char *, int, ...), fcntl(int, int, ...);\n",
+  "#endif\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:float.h\n",
+  "#ifndef _S2_FLOAT_H\n",
+  "#define _S2_FLOAT_H\n",
+  "#define FLT_RADIX 2\n",
+  "#define FLT_ROUNDS 1\n",
+  "#define FLT_MANT_DIG 24\n",
+  "#define FLT_DIG 6\n",
+  "#define FLT_MIN_EXP (-125)\n",
+  "#define FLT_MAX_EXP 128\n",
+  "#define FLT_MIN_10_EXP (-37)\n",
+  "#define FLT_MAX_10_EXP 38\n",
+  "#define FLT_MAX 3.40282347e+38F\n",
+  "#define FLT_MIN 1.17549435e-38F\n",
+  "#define FLT_EPSILON 1.19209290e-07F\n",
+  "#define DBL_MANT_DIG 53\n",
+  "#define DBL_DIG 15\n",
+  "#define DBL_MIN_EXP (-1021)\n",
+  "#define DBL_MAX_EXP 1024\n",
+  "#define DBL_MIN_10_EXP (-307)\n",
+  "#define DBL_MAX_10_EXP 308\n",
+  "#define DBL_MAX 1.7976931348623157e+308\n",
+  "#define DBL_MIN 2.2250738585072014e-308\n",
+  "#define DBL_EPSILON 2.2204460492503131e-16\n",
+  "#define LDBL_MANT_DIG DBL_MANT_DIG\n",
+  "#define LDBL_DIG DBL_DIG\n",
+  "#define LDBL_MIN_EXP DBL_MIN_EXP\n",
+  "#define LDBL_MAX_EXP DBL_MAX_EXP\n",
+  "#define LDBL_MAX DBL_MAX\n",
+  "#define LDBL_MIN DBL_MIN\n",
+  "#define LDBL_EPSILON DBL_EPSILON\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:glob.h\n",
+  "#ifndef _S2_GLOB_H\n",
+  "#define _S2_GLOB_H\n",
+  "#include <stddef.h>\n",
+  "typedef struct { size_t gl_pathc; char **gl_pathv; size_t gl_offs; } glob_t;\n",
+  "#define GLOB_ERR 1\n",
+  "#define GLOB_MARK 2\n",
+  "#define GLOB_NOSORT 4\n",
+  "#define GLOB_NOCHECK 16\n",
+  "#define GLOB_APPEND 32\n",
+  "#define GLOB_NOESCAPE 64\n",
+  "#define GLOB_NOMATCH 3\n",
+  "int glob(const char *, int, int (*)(const char *, int), glob_t *);\n",
+  "void globfree(glob_t *);\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:inttypes.h\n",
+  "#ifndef _S2_INTTYPES_H\n",
+  "#define _S2_INTTYPES_H\n",
+  "#include <stdint.h>\n",
+  "#define PRId8 \"d\"\n",
+  "#define PRIu8 \"u\"\n",
+  "#define PRIx8 \"x\"\n",
+  "#define PRId16 \"d\"\n",
+  "#define PRIu16 \"u\"\n",
+  "#define PRIx16 \"x\"\n",
+  "#define PRId32 \"d\"\n",
+  "#define PRIi32 \"i\"\n",
+  "#define PRIu32 \"u\"\n",
+  "#define PRIx32 \"x\"\n",
+  "#define PRIX32 \"X\"\n",
+  "#define SCNd32 \"d\"\n",
+  "#define SCNu32 \"u\"\n",
+  "#define SCNx32 \"x\"\n",
+  "#if defined(_WIN32)\n",
+  "#define _S2_P64 \"ll\"\n",
+  "#else\n",
+  "#define _S2_P64 \"l\"\n",
+  "#endif\n",
+  "#define PRId64 _S2_P64 \"d\"\n",
+  "#define PRIi64 _S2_P64 \"i\"\n",
+  "#define PRIu64 _S2_P64 \"u\"\n",
+  "#define PRIx64 _S2_P64 \"x\"\n",
+  "#define PRIX64 _S2_P64 \"X\"\n",
+  "#define PRIdPTR _S2_P64 \"d\"\n",
+  "#define PRIuPTR _S2_P64 \"u\"\n",
+  "#define PRIxPTR _S2_P64 \"x\"\n",
+  "#define PRIdMAX _S2_P64 \"d\"\n",
+  "#define PRIuMAX _S2_P64 \"u\"\n",
+  "#define PRIxMAX _S2_P64 \"x\"\n",
+  "#define SCNd64 _S2_P64 \"d\"\n",
+  "#define SCNu64 _S2_P64 \"u\"\n",
+  "#define SCNx64 _S2_P64 \"x\"\n",
+  "intmax_t strtoimax(const char *, char **, int);\n",
+  "uintmax_t strtoumax(const char *, char **, int);\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:limits.h\n",
+  "#ifndef _S2_LIMITS_H\n",
+  "#define _S2_LIMITS_H\n",
+  "#define CHAR_BIT 8\n",
+  "#define SCHAR_MIN (-128)\n",
+  "#define SCHAR_MAX 127\n",
+  "#define UCHAR_MAX 255\n",
+  "#ifdef __CHAR_UNSIGNED__\n",
+  "#define CHAR_MIN 0\n",
+  "#define CHAR_MAX UCHAR_MAX\n",
+  "#else\n",
+  "#define CHAR_MIN SCHAR_MIN\n",
+  "#define CHAR_MAX SCHAR_MAX\n",
+  "#endif\n",
+  "#define MB_LEN_MAX 16\n",
+  "#define SHRT_MIN (-32768)\n",
+  "#define SHRT_MAX 32767\n",
+  "#define USHRT_MAX 65535\n",
+  "#define INT_MIN (-2147483647 - 1)\n",
+  "#define INT_MAX 2147483647\n",
+  "#define UINT_MAX 4294967295U\n",
+  "#if defined(_WIN32)\n",
+  "#define LONG_MIN (-2147483647L - 1L)\n",
+  "#define LONG_MAX 2147483647L\n",
+  "#define ULONG_MAX 4294967295UL\n",
+  "#else\n",
+  "#define LONG_MIN (-9223372036854775807L - 1L)\n",
+  "#define LONG_MAX 9223372036854775807L\n",
+  "#define ULONG_MAX 18446744073709551615UL\n",
+  "#endif\n",
+  "#define LLONG_MIN (-9223372036854775807LL - 1LL)\n",
+  "#define LLONG_MAX 9223372036854775807LL\n",
+  "#define ULLONG_MAX 18446744073709551615ULL\n",
+  "#if defined(__APPLE__)\n",
+  "#define PATH_MAX 1024\n",
+  "#else\n",
+  "#define PATH_MAX 4096\n",
+  "#endif\n",
+  "#define NAME_MAX 255\n",
+  "#define SSIZE_MAX 9223372036854775807LL\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:math.h\n",
+  "#ifndef _S2_MATH_H\n",
+  "#define _S2_MATH_H\n",
+  "#define HUGE_VAL (1e308 * 1e308)\n",
+  "#define INFINITY (1e308 * 1e308)\n",
+  "#define NAN (0.0 / 0.0)\n",
+  "#define M_E 2.71828182845904523536\n",
+  "#define M_LN2 0.69314718055994530942\n",
+  "#define M_PI 3.14159265358979323846\n",
+  "#define M_SQRT2 1.41421356237309504880\n",
+  "double fabs(double), floor(double), ceil(double), trunc(double), round(double), sqrt(double),\n",
+  "       pow(double, double), exp(double), log(double), log10(double), log2(double),\n",
+  "       sin(double), cos(double), tan(double), asin(double), acos(double), atan(double),\n",
+  "       atan2(double, double), sinh(double), cosh(double), tanh(double), fmod(double, double),\n",
+  "       ldexp(double, int), frexp(double, int *), modf(double, double *),\n",
+  "       hypot(double, double), copysign(double, double), fmin(double, double), fmax(double, double);\n",
+  "float fabsf(float), floorf(float), ceilf(float), sqrtf(float), powf(float, float), expf(float),\n",
+  "      logf(float), sinf(float), cosf(float), tanf(float), atan2f(float, float), fmodf(float, float);\n",
+  "long double ldexpl(long double, int);\n",
+  "int isnan(double), isinf(double);\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:netdb.h\n",
+  "#ifndef _S2_NETDB_H\n",
+  "#define _S2_NETDB_H\n",
+  "#include <sys/socket.h>\n",
+  "#include <netinet/in.h>\n",
+  "#define AI_PASSIVE 1\n",
+  "#define AI_CANONNAME 2\n",
+  "#define AI_NUMERICHOST 4\n",
+  "#if defined(__APPLE__)\n",
+  "#define AI_ADDRCONFIG 0x0400\n",
+  "#define AI_NUMERICSERV 0x1000\n",
+  "struct addrinfo {\n",
+  "  int ai_flags, ai_family, ai_socktype, ai_protocol; socklen_t ai_addrlen;\n",
+  "  char *ai_canonname; struct sockaddr *ai_addr; struct addrinfo *ai_next;\n",
+  "};\n",
+  "#else\n",
+  "#define AI_ADDRCONFIG 0x0020\n",
+  "#define AI_NUMERICSERV 0x0400\n",
+  "struct addrinfo {\n",
+  "  int ai_flags, ai_family, ai_socktype, ai_protocol; socklen_t ai_addrlen;\n",
+  "  struct sockaddr *ai_addr; char *ai_canonname; struct addrinfo *ai_next;\n",
+  "};\n",
+  "#endif\n",
+  "int getaddrinfo(const char *, const char *, const struct addrinfo *, struct addrinfo **);\n",
+  "void freeaddrinfo(struct addrinfo *);\n",
+  "const char *gai_strerror(int);\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:poll.h\n",
+  "#ifndef _S2_POLL_H\n",
+  "#define _S2_POLL_H\n",
+  "#define POLLIN 0x0001\n",
+  "#define POLLPRI 0x0002\n",
+  "#define POLLOUT 0x0004\n",
+  "#define POLLERR 0x0008\n",
+  "#define POLLHUP 0x0010\n",
+  "#define POLLNVAL 0x0020\n",
+  "#if defined(__APPLE__)\n",
+  "typedef unsigned int nfds_t;\n",
+  "#else\n",
+  "typedef unsigned long nfds_t;\n",
+  "#endif\n",
+  "struct pollfd { int fd; short events, revents; };\n",
+  "#if defined(_WIN32)\n",
+  "#include <errno.h>\n",
+  "static inline int poll(struct pollfd *f, nfds_t n, int t) { (void)f; (void)n; (void)t; errno = ENOSYS; return -1; }\n",
+  "#else\n",
+  "int poll(struct pollfd *, nfds_t, int);\n",
+  "#endif\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:pwd.h\n",
+  "#ifndef _S2_PWD_H\n",
+  "#define _S2_PWD_H\n",
+  "#include <sys/types.h>\n",
+  "#if defined(__APPLE__)\n",
+  "struct passwd {\n",
+  "  char *pw_name, *pw_passwd;\n",
+  "  uid_t pw_uid; gid_t pw_gid;\n",
+  "  time_t pw_change;\n",
+  "  char *pw_class, *pw_gecos, *pw_dir, *pw_shell;\n",
+  "  time_t pw_expire;\n",
+  "};\n",
+  "struct passwd *getpwuid(uid_t);\n",
+  "struct passwd *getpwnam(const char *);\n",
+  "#elif defined(_WIN32)\n",
+  "struct passwd { char *pw_name, *pw_passwd; uid_t pw_uid; gid_t pw_gid; char *pw_gecos, *pw_dir, *pw_shell; };\n",
+  "static inline struct passwd *getpwuid(uid_t u) { (void)u; return NULL; }\n",
+  "static inline struct passwd *getpwnam(const char *n) { (void)n; return NULL; }\n",
+  "#else\n",
+  "struct passwd { char *pw_name, *pw_passwd; uid_t pw_uid; gid_t pw_gid; char *pw_gecos, *pw_dir, *pw_shell; };\n",
+  "struct passwd *getpwuid(uid_t);\n",
+  "struct passwd *getpwnam(const char *);\n",
+  "#endif\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:regex.h\n",
+  "#ifndef _S2_REGEX_H\n",
+  "#define _S2_REGEX_H\n",
+  "#include <stddef.h>\n",
+  "#define REG_EXTENDED 1\n",
+  "#define REG_ICASE 2\n",
+  "#define REG_NOTBOL 1\n",
+  "#define REG_NOTEOL 2\n",
+  "#define REG_NOMATCH 1\n",
+  "#define REG_BADPAT 2\n",
+  "#if defined(__APPLE__)\n",
+  "#define REG_NOSUB 4\n",
+  "#define REG_NEWLINE 8\n",
+  "typedef long long regoff_t;\n",
+  "typedef struct { int re_magic; size_t re_nsub; const char *re_endp; void *re_g; } regex_t;\n",
+  "#else\n",
+  "#define REG_NEWLINE 4\n",
+  "#define REG_NOSUB 8\n",
+  "typedef int regoff_t;\n",
+  "typedef struct { unsigned long long __opaque[8]; } regex_t;\n",
+  "#endif\n",
+  "typedef struct { regoff_t rm_so, rm_eo; } regmatch_t;\n",
+  "#if defined(_WIN32)\n",
+  "static inline int regcomp(regex_t *p, const char *r, int f) { (void)p; (void)r; (void)f; return REG_BADPAT; }\n",
+  "static inline int regexec(const regex_t *p, const char *s, size_t n, regmatch_t m[], int f) { (void)p; (void)s; (void)n; (void)m; (void)f; return REG_NOMATCH; }\n",
+  "static inline size_t regerror(int e, const regex_t *p, char *b, size_t sz) {\n",
+  "  const char *s = \"regex unavailable\"; size_t i = 0; (void)e; (void)p;\n",
+  "  if (b && sz) { while (s[i] && i + 1 < sz) { b[i] = s[i]; i++; } b[i] = '\\0'; }\n",
+  "  while (s[i]) i++;\n",
+  "  return i + 1;\n",
+  "}\n",
+  "static inline void regfree(regex_t *p) { (void)p; }\n",
+  "#else\n",
+  "int regcomp(regex_t *, const char *, int), regexec(const regex_t *, const char *, size_t, regmatch_t[], int);\n",
+  "size_t regerror(int, const regex_t *, char *, size_t);\n",
+  "void regfree(regex_t *);\n",
+  "#endif\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:setjmp.h\n",
+  "#ifndef _S2_SETJMP_H\n",
+  "#define _S2_SETJMP_H\n",
+  "#if defined(__S1_STATIC__)\n",
+  "typedef long jmp_buf[8];\n",
+  "int _s1_setjmp(long *);\n",
+  "void _s1_longjmp(long *, int);\n",
+  "#define setjmp(e) _s1_setjmp(e)\n",
+  "#define _setjmp(e) _s1_setjmp(e)\n",
+  "void longjmp(jmp_buf, int);\n",
+  "#define _longjmp(e, v) _s1_longjmp(e, v)\n",
+  "#elif defined(_WIN32)\n",
+  "typedef long long jmp_buf[32];\n",
+  "int _setjmp(jmp_buf, void *);\n",
+  "#define setjmp(e) _setjmp((e), (void *)0)\n",
+  "void longjmp(jmp_buf, int);\n",
+  "#else\n",
+  "#if defined(__APPLE__)\n",
+  "typedef int jmp_buf[48];\n",
+  "#elif defined(__linux__) && defined(__aarch64__)\n",
+  "typedef long jmp_buf[40];\n",
+  "#else\n",
+  "typedef long jmp_buf[32];\n",
+  "int _s1_setjmp(long *);\n",
+  "void _s1_longjmp(long *, int);\n",
+  "#endif\n",
+  "int setjmp(jmp_buf);\n",
+  "int _setjmp(jmp_buf);\n",
+  "void longjmp(jmp_buf, int);\n",
+  "void _longjmp(jmp_buf, int);\n",
+  "#endif\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:signal.h\n",
+  "#ifndef _S2_SIGNAL_H\n",
+  "#define _S2_SIGNAL_H\n",
+  "#include <sys/types.h>\n",
+  "typedef int sig_atomic_t;\n",
+  "typedef void (*sighandler_t)(int);\n",
+  "#define SIG_DFL ((void (*)(int))0)\n",
+  "#define SIG_IGN ((void (*)(int))1)\n",
+  "#define SIG_ERR ((void (*)(int))-1)\n",
+  "#define SIGHUP 1\n",
+  "#define SIGINT 2\n",
+  "#define SIGQUIT 3\n",
+  "#define SIGILL 4\n",
+  "#define SIGTRAP 5\n",
+  "#define SIGABRT 6\n",
+  "#define SIGFPE 8\n",
+  "#define SIGKILL 9\n",
+  "#define SIGSEGV 11\n",
+  "#define SIGPIPE 13\n",
+  "#define SIGALRM 14\n",
+  "#define SIGTERM 15\n",
+  "sighandler_t signal(int, sighandler_t);\n",
+  "int raise(int);\n",
+  "#if defined(__APPLE__)\n",
+  "#define SIGBUS 10\n",
+  "#define SIGSTOP 17\n",
+  "#define SIGTSTP 18\n",
+  "#define SIGCONT 19\n",
+  "#define SIGCHLD 20\n",
+  "#define SIGUSR1 30\n",
+  "#define SIGUSR2 31\n",
+  "#define SA_RESTART 0x0002\n",
+  "#define SA_RESETHAND 0x0004\n",
+  "#define SA_NOCLDSTOP 0x0008\n",
+  "#define SA_NODEFER 0x0010\n",
+  "#define SA_SIGINFO 0x0040\n",
+  "typedef unsigned int sigset_t;\n",
+  "struct sigaction { void (*sa_handler)(int); sigset_t sa_mask; int sa_flags; };\n",
+  "static inline int sigemptyset(sigset_t *s) { if (s) *s = 0; return 0; }\n",
+  "static inline int sigfillset(sigset_t *s) { if (s) *s = ~0U; return 0; }\n",
+  "static inline int sigaddset(sigset_t *s, int g) { if (s && g > 0 && g < 32) *s |= (1U << (g - 1)); return 0; }\n",
+  "int sigaction(int, const struct sigaction *, struct sigaction *), kill(pid_t, int);\n",
+  "#else\n",
+  "#define SIGBUS 7\n",
+  "#define SIGUSR1 10\n",
+  "#define SIGUSR2 12\n",
+  "#define SIGCHLD 17\n",
+  "#define SIGCONT 18\n",
+  "#define SIGSTOP 19\n",
+  "#define SIGTSTP 20\n",
+  "#define SA_NOCLDSTOP 1\n",
+  "#define SA_SIGINFO 4\n",
+  "#define SA_RESTART 0x10000000\n",
+  "#define SA_NODEFER 0x40000000\n",
+  "#define SA_RESETHAND 0x80000000U\n",
+  "#if defined(_WIN32)\n",
+  "#include <errno.h>\n",
+  "typedef unsigned int sigset_t;\n",
+  "struct sigaction { void (*sa_handler)(int); sigset_t sa_mask; int sa_flags; };\n",
+  "static inline int sigemptyset(sigset_t *s) { if (s) *s = 0; return 0; }\n",
+  "static inline int sigaction(int g, const struct sigaction *a, struct sigaction *o) {\n",
+  "  sighandler_t p;\n",
+  "  if (o) { o->sa_handler = SIG_DFL; o->sa_mask = 0; o->sa_flags = 0; }\n",
+  "  if (!a) return 0;\n",
+  "  p = signal(g, a->sa_handler);\n",
+  "  if (o && p != SIG_ERR) o->sa_handler = p;\n",
+  "  return p == SIG_ERR ? -1 : 0;\n",
+  "}\n",
+  "static inline int kill(pid_t p, int g) { (void)p; (void)g; errno = ENOSYS; return -1; }\n",
+  "#else\n",
+  "typedef struct { unsigned long __val[16]; } sigset_t;\n",
+  "struct sigaction { void (*sa_handler)(int); sigset_t sa_mask; int sa_flags; void (*sa_restorer)(void); };\n",
+  "int sigemptyset(sigset_t *), sigfillset(sigset_t *), sigaddset(sigset_t *, int),\n",
+  "    sigdelset(sigset_t *, int), sigaction(int, const struct sigaction *, struct sigaction *), kill(pid_t, int);\n",
+  "#endif\n",
+  "#endif\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:stdarg.h\n",
+  "#ifndef _S2_STDARG_H\n",
+  "#define _S2_STDARG_H\n",
+  "#if (defined(__GNUC__) || defined(__clang__)) && !defined(__SHIMU_STAGE2__)\n",
+  "typedef __builtin_va_list va_list;\n",
+  "#elif defined(__linux__) && defined(__x86_64__)\n",
+  "typedef struct {\n",
+  "  unsigned int gp_offset, fp_offset;\n",
+  "  void *overflow_arg_area, *reg_save_area;\n",
+  "} __s2_va_elem;\n",
+  "typedef __s2_va_elem va_list[1];\n",
+  "#elif defined(__linux__) && defined(__aarch64__)\n",
+  "typedef struct {\n",
+  "  void *__stack, *__gr_top, *__vr_top;\n",
+  "  int __gr_offs, __vr_offs;\n",
+  "} __s2_va_elem;\n",
+  "typedef __s2_va_elem va_list[1];\n",
+  "#else\n",
+  "typedef char *va_list;\n",
+  "#endif\n",
+  "#define va_start(ap, last) __builtin_va_start(ap, last)\n",
+  "#define va_copy(d, s) __builtin_va_copy(d, s)\n",
+  "#define va_arg(ap, T) __builtin_va_arg(ap, T)\n",
+  "#define va_end(ap) __builtin_va_end(ap)\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:stdbool.h\n",
+  "#ifndef _S2_STDBOOL_H\n",
+  "#define _S2_STDBOOL_H\n",
+  "#define bool _Bool\n",
+  "#define true 1\n",
+  "#define false 0\n",
+  "#define __bool_true_false_are_defined 1\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:stddef.h\n",
+  "#ifndef _S2_STDDEF_H\n",
+  "#define _S2_STDDEF_H\n",
+  "#ifndef NULL\n",
+  "#define NULL ((void *)0)\n",
+  "#endif\n",
+  "#if defined(_WIN32)\n",
+  "typedef unsigned long long size_t;\n",
+  "typedef long long ptrdiff_t;\n",
+  "typedef unsigned short wchar_t;\n",
+  "#else\n",
+  "typedef unsigned long size_t;\n",
+  "typedef long ptrdiff_t;\n",
+  "typedef int wchar_t;\n",
+  "#endif\n",
+  "#define offsetof(t, m) __builtin_offsetof(t, m)\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:stdint.h\n",
+  "#ifndef _S2_STDINT_H\n",
+  "#define _S2_STDINT_H\n",
+  "typedef signed char int8_t;\n",
+  "typedef unsigned char uint8_t;\n",
+  "typedef short int16_t;\n",
+  "typedef unsigned short uint16_t;\n",
+  "typedef int int32_t;\n",
+  "typedef unsigned int uint32_t;\n",
+  "#if defined(_WIN32)\n",
+  "typedef long long int64_t, intptr_t, intmax_t;\n",
+  "typedef unsigned long long uint64_t, uintptr_t, uintmax_t;\n",
+  "#define INT64_MIN (-9223372036854775807LL - 1LL)\n",
+  "#define INT64_MAX 9223372036854775807LL\n",
+  "#define UINT64_MAX 18446744073709551615ULL\n",
+  "#define INT64_C(x) x##LL\n",
+  "#define UINT64_C(x) x##ULL\n",
+  "#else\n",
+  "typedef long int64_t, intptr_t, intmax_t;\n",
+  "typedef unsigned long uint64_t, uintptr_t, uintmax_t;\n",
+  "#define INT64_MIN (-9223372036854775807L - 1L)\n",
+  "#define INT64_MAX 9223372036854775807L\n",
+  "#define UINT64_MAX 18446744073709551615UL\n",
+  "#define INT64_C(x) x##L\n",
+  "#define UINT64_C(x) x##UL\n",
+  "#endif\n",
+  "typedef int8_t int_least8_t, int_fast8_t;\n",
+  "typedef uint8_t uint_least8_t, uint_fast8_t;\n",
+  "typedef int16_t int_least16_t;\n",
+  "typedef uint16_t uint_least16_t;\n",
+  "typedef int32_t int_least32_t;\n",
+  "typedef uint32_t uint_least32_t;\n",
+  "typedef int64_t int_least64_t, int_fast16_t, int_fast32_t, int_fast64_t;\n",
+  "typedef uint64_t uint_least64_t, uint_fast16_t, uint_fast32_t, uint_fast64_t;\n",
+  "#define INT8_MIN (-128)\n",
+  "#define INT8_MAX 127\n",
+  "#define UINT8_MAX 255U\n",
+  "#define INT16_MIN (-32768)\n",
+  "#define INT16_MAX 32767\n",
+  "#define UINT16_MAX 65535U\n",
+  "#define INT32_MIN (-2147483647 - 1)\n",
+  "#define INT32_MAX 2147483647\n",
+  "#define UINT32_MAX 4294967295U\n",
+  "#define INT8_C(x) x\n",
+  "#define UINT8_C(x) x\n",
+  "#define INT16_C(x) x\n",
+  "#define UINT16_C(x) x\n",
+  "#define INT32_C(x) x\n",
+  "#define UINT32_C(x) x##U\n",
+  "#define INTMAX_C(x) INT64_C(x)\n",
+  "#define UINTMAX_C(x) UINT64_C(x)\n",
+  "#define SIZE_MAX UINT64_MAX\n",
+  "#define PTRDIFF_MIN INT64_MIN\n",
+  "#define PTRDIFF_MAX INT64_MAX\n",
+  "#define INTPTR_MIN INT64_MIN\n",
+  "#define INTPTR_MAX INT64_MAX\n",
+  "#define UINTPTR_MAX UINT64_MAX\n",
+  "#define INTMAX_MIN INT64_MIN\n",
+  "#define INTMAX_MAX INT64_MAX\n",
+  "#define UINTMAX_MAX UINT64_MAX\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:stdio.h\n",
+  "#ifndef _S2_STDIO_H\n",
+  "#define _S2_STDIO_H\n",
+  "#include <stddef.h>\n",
+  "#include <stdarg.h>\n",
+  "#include <sys/types.h>\n",
+  "#define EOF (-1)\n",
+  "#define SEEK_SET 0\n",
+  "#define SEEK_CUR 1\n",
+  "#define SEEK_END 2\n",
+  "#define BUFSIZ 4096\n",
+  "#define FILENAME_MAX 4096\n",
+  "#define _IOFBF 0\n",
+  "#define _IOLBF 1\n",
+  "#define _IONBF 2\n",
+  "#if defined(_WIN32)\n",
+  "typedef struct _iobuf {\n",
+  "  char *_ptr; int _cnt; char *_base;\n",
+  "  int _flag, _file, _charbuf, _bufsiz; char *_tmpfname;\n",
+  "} FILE;\n",
+  "FILE *__iob_func(void);\n",
+  "#define stdin (&__iob_func()[0])\n",
+  "#define stdout (&__iob_func()[1])\n",
+  "#define stderr (&__iob_func()[2])\n",
+  "#elif defined(__APPLE__)\n",
+  "typedef struct __sFILE FILE;\n",
+  "extern FILE *__stdinp, *__stdoutp, *__stderrp;\n",
+  "#define stdin __stdinp\n",
+  "#define stdout __stdoutp\n",
+  "#define stderr __stderrp\n",
+  "#else\n",
+  "typedef struct _s2_file {\n",
+  "  int fd, flags, eof, err, has_unget, unget_ch;\n",
+  "  unsigned char buf[4096]; int pos, len;\n",
+  "} FILE;\n",
+  "extern FILE *stdin, *stdout, *stderr;\n",
+  "#endif\n",
+  "FILE *fopen(const char *, const char *), *freopen(const char *, const char *, FILE *), *tmpfile(void);\n",
+  "size_t fread(void *, size_t, size_t, FILE *), fwrite(const void *, size_t, size_t, FILE *);\n",
+  "long ftell(FILE *);\n",
+  "char *fgets(char *, int, FILE *);\n",
+  "void rewind(FILE *), clearerr(FILE *), perror(const char *);\n",
+  "int fclose(FILE *), fflush(FILE *), setvbuf(FILE *, char *, int, size_t), fseek(FILE *, long, int),\n",
+  "    feof(FILE *), ferror(FILE *), fgetc(FILE *), getc(FILE *), getchar(void), ungetc(int, FILE *),\n",
+  "    fputc(int, FILE *), putc(int, FILE *), putchar(int), fputs(const char *, FILE *), puts(const char *),\n",
+  "    remove(const char *), rename(const char *, const char *),\n",
+  "    sprintf(char *, const char *, ...), vsprintf(char *, const char *, va_list),\n",
+  "    fprintf(FILE *, const char *, ...), vfprintf(FILE *, const char *, va_list),\n",
+  "    printf(const char *, ...), vprintf(const char *, va_list),\n",
+  "    sscanf(const char *, const char *, ...), fscanf(FILE *, const char *, ...), scanf(const char *, ...);\n",
+  "#if defined(_WIN32)\n",
+  "int _vsnprintf(char *, size_t, const char *, va_list), _vscprintf(const char *, va_list),\n",
+  "    _fileno(FILE *), _pclose(FILE *), _fseeki64(FILE *, long long, int);\n",
+  "FILE *_fdopen(int, const char *), *_popen(const char *, const char *);\n",
+  "long long _ftelli64(FILE *);\n",
+  "static inline int vsnprintf(char *b, size_t sz, const char *f, va_list ap) {\n",
+  "  int n; va_list a2; va_copy(a2, ap);\n",
+  "  if (b && sz) { n = _vsnprintf(b, sz, f, ap); if (n >= 0 && (size_t)n < sz) { va_end(a2); return n; } b[sz - 1] = '\\0'; }\n",
+  "  n = _vscprintf(f, a2); va_end(a2); return n;\n",
+  "}\n",
+  "static inline int snprintf(char *b, size_t sz, const char *f, ...) {\n",
+  "  int n; va_list ap; va_start(ap, f); n = vsnprintf(b, sz, f, ap); va_end(ap); return n;\n",
+  "}\n",
+  "static inline int fileno(FILE *f) { return _fileno(f); }\n",
+  "static inline FILE *fdopen(int fd, const char *m) { return _fdopen(fd, m); }\n",
+  "static inline FILE *popen(const char *c, const char *m) { return _popen(c, m); }\n",
+  "static inline int pclose(FILE *f) { return _pclose(f); }\n",
+  "static inline int fseeko(FILE *f, off_t o, int w) { return _fseeki64(f, (long long)o, w); }\n",
+  "static inline off_t ftello(FILE *f) { return (off_t)_ftelli64(f); }\n",
+  "#else\n",
+  "int vsnprintf(char *, size_t, const char *, va_list), snprintf(char *, size_t, const char *, ...),\n",
+  "    fileno(FILE *), pclose(FILE *), fseeko(FILE *, off_t, int);\n",
+  "FILE *fdopen(int, const char *), *popen(const char *, const char *);\n",
+  "off_t ftello(FILE *);\n",
+  "#endif\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:stdlib.h\n",
+  "#ifndef _S2_STDLIB_H\n",
+  "#define _S2_STDLIB_H\n",
+  "#include <stddef.h>\n",
+  "#define EXIT_SUCCESS 0\n",
+  "#define EXIT_FAILURE 1\n",
+  "#define RAND_MAX 2147483647\n",
+  "void *malloc(size_t), *calloc(size_t, size_t), *realloc(void *, size_t), free(void *), abort(void),\n",
+  "     exit(int), _Exit(int), srand(unsigned int),\n",
+  "     qsort(void *, size_t, size_t, int (*)(const void *, const void *)),\n",
+  "     *bsearch(const void *, const void *, size_t, size_t, int (*)(const void *, const void *));\n",
+  "int atoi(const char *), abs(int), rand(void), system(const char *);\n",
+  "#if defined(__linux__) && defined(__SHIMU_STAGE2__) && !defined(__S1_STATIC__)\n",
+  "extern int __cxa_atexit(void (*)(void *), void *, void *);\n",
+  "static inline int atexit(void (*fn)(void)) { return __cxa_atexit((void (*)(void *))fn, (void *)0, (void *)0); }\n",
+  "#else\n",
+  "int atexit(void (*)(void));\n",
+  "#endif\n",
+  "long atol(const char *), strtol(const char *, char **, int), labs(long);\n",
+  "unsigned long strtoul(const char *, char **, int);\n",
+  "long long atoll(const char *), llabs(long long);\n",
+  "double atof(const char *), strtod(const char *, char **);\n",
+  "float strtof(const char *, char **);\n",
+  "long double strtold(const char *, char **);\n",
+  "char *getenv(const char *);\n",
+  "#if defined(_WIN32)\n",
+  "long long _strtoi64(const char *, char **, int);\n",
+  "unsigned long long _strtoui64(const char *, char **, int);\n",
+  "int _putenv(const char *), _open(const char *, int, ...), _mkdir(const char *), _getpid(void);\n",
+  "char *_fullpath(char *, const char *, size_t);\n",
+  "static inline long long strtoll(const char *s, char **e, int b) { return _strtoi64(s, e, b); }\n",
+  "static inline unsigned long long strtoull(const char *s, char **e, int b) { return _strtoui64(s, e, b); }\n",
+  "static inline int setenv(const char *k, const char *v, int ov) {\n",
+  "  size_t kl = 0, vl = 0, i; char *b; int r;\n",
+  "  if (!k || !*k) return -1;\n",
+  "  if (!ov && getenv(k)) return 0;\n",
+  "  while (k[kl]) kl++;\n",
+  "  if (v) while (v[vl]) vl++;\n",
+  "  b = (char *)malloc(kl + vl + 2);\n",
+  "  if (!b) return -1;\n",
+  "  for (i = 0; i < kl; i++) b[i] = k[i];\n",
+  "  b[kl] = '=';\n",
+  "  for (i = 0; i < vl; i++) b[kl + 1 + i] = v[i];\n",
+  "  b[kl + 1 + vl] = '\\0';\n",
+  "  r = _putenv(b); free(b); return r;\n",
+  "}\n",
+  "static inline int unsetenv(const char *k) { return setenv(k, \"\", 1); }\n",
+  "static inline char *realpath(const char *p, char *r) { return p ? _fullpath(r, p, r ? 4096 : 0) : NULL; }\n",
+  "static inline int __s2_wt(char *t, int dir) {\n",
+  "  static unsigned int seq = 0;\n",
+  "  size_t n = 0; int tr;\n",
+  "  if (!t) return -1;\n",
+  "  while (t[n]) n++;\n",
+  "  if (n < 6) return -1;\n",
+  "  for (tr = 0; tr < 64; tr++) {\n",
+  "    unsigned int v = (unsigned int)_getpid() * 2654435761U + (++seq) * 40503U; int i;\n",
+  "    for (i = 0; i < 6; i++) { unsigned int d = (v >> (i * 5)) & 31U; t[n - 6 + (size_t)i] = (char)(d < 10 ? ('0' + d) : ('a' + d - 10)); }\n",
+  "    if (dir) { if (_mkdir(t) == 0) return 0; }\n",
+  "    else { int fd = _open(t, 0x8502, 0600); if (fd >= 0) return fd; }\n",
+  "  }\n",
+  "  return -1;\n",
+  "}\n",
+  "static inline int mkstemp(char *t) { return __s2_wt(t, 0); }\n",
+  "static inline char *mkdtemp(char *t) { return __s2_wt(t, 1) == 0 ? t : NULL; }\n",
+  "#else\n",
+  "long long strtoll(const char *, char **, int);\n",
+  "unsigned long long strtoull(const char *, char **, int);\n",
+  "int setenv(const char *, const char *, int), unsetenv(const char *), putenv(char *), mkstemp(char *);\n",
+  "char *realpath(const char *, char *), *mkdtemp(char *);\n",
+  "#if defined(__linux__) && defined(__SHIMU_STAGE2__) && !defined(__S1_STATIC__)\n",
+  "static inline char *__s2_realpath(const char *p, char *out) {\n",
+  "  char *b = out ? out : (char *)malloc(4096);\n",
+  "  char *r;\n",
+  "  if (!b) return NULL;\n",
+  "  r = realpath(p, b);\n",
+  "  if (!r && !out) free(b);\n",
+  "  return r;\n",
+  "}\n",
+  "#define realpath(p, out) __s2_realpath((p), (out))\n",
+  "#endif\n",
+  "#endif\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:string.h\n",
+  "#ifndef _S2_STRING_H\n",
+  "#define _S2_STRING_H\n",
+  "#include <stddef.h>\n",
+  "void *memcpy(void *, const void *, size_t), *memmove(void *, const void *, size_t),\n",
+  "     *memset(void *, int, size_t), *memchr(const void *, int, size_t);\n",
+  "size_t strlen(const char *), strnlen(const char *, size_t), strspn(const char *, const char *), strcspn(const char *, const char *);\n",
+  "int memcmp(const void *, const void *, size_t), strcmp(const char *, const char *), strncmp(const char *, const char *, size_t);\n",
+  "char *strcpy(char *, const char *), *strncpy(char *, const char *, size_t),\n",
+  "     *strcat(char *, const char *), *strncat(char *, const char *, size_t),\n",
+  "     *strchr(const char *, int), *strrchr(const char *, int), *strpbrk(const char *, const char *),\n",
+  "     *strstr(const char *, const char *), *strtok(char *, const char *), *strerror(int);\n",
+  "#if defined(_WIN32)\n",
+  "char *_strdup(const char *);\n",
+  "int _stricmp(const char *, const char *), _strnicmp(const char *, const char *, size_t);\n",
+  "static inline char *strdup(const char *s) { return _strdup(s); }\n",
+  "static inline int strcasecmp(const char *a, const char *b) { return _stricmp(a, b); }\n",
+  "static inline int strncasecmp(const char *a, const char *b, size_t n) { return _strnicmp(a, b, n); }\n",
+  "#else\n",
+  "char *strdup(const char *), *strndup(const char *, size_t);\n",
+  "int strcasecmp(const char *, const char *), strncasecmp(const char *, const char *, size_t);\n",
+  "#endif\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:termios.h\n",
+  "#ifndef _S2_TERMIOS_H\n",
+  "#define _S2_TERMIOS_H\n",
+  "#define TCSANOW 0\n",
+  "#define TCSADRAIN 1\n",
+  "#define TCSAFLUSH 2\n",
+  "#if defined(__APPLE__)\n",
+  "typedef unsigned long tcflag_t, speed_t;\n",
+  "typedef unsigned char cc_t;\n",
+  "#define VMIN 16\n",
+  "#define VTIME 17\n",
+  "#define IGNBRK 0x0001UL\n",
+  "#define BRKINT 0x0002UL\n",
+  "#define PARMRK 0x0008UL\n",
+  "#define ISTRIP 0x0020UL\n",
+  "#define INLCR 0x0040UL\n",
+  "#define IGNCR 0x0080UL\n",
+  "#define ICRNL 0x0100UL\n",
+  "#define IXON 0x0200UL\n",
+  "#define OPOST 0x0001UL\n",
+  "#define CSIZE 0x0300UL\n",
+  "#define CS8 0x0300UL\n",
+  "#define PARENB 0x1000UL\n",
+  "#define ECHO 0x0008UL\n",
+  "#define ECHONL 0x0010UL\n",
+  "#define ISIG 0x0080UL\n",
+  "#define ICANON 0x0100UL\n",
+  "#define IEXTEN 0x0400UL\n",
+  "struct termios {\n",
+  "  tcflag_t c_iflag, c_oflag, c_cflag, c_lflag;\n",
+  "  cc_t c_cc[20];\n",
+  "  speed_t c_ispeed, c_ospeed;\n",
+  "};\n",
+  "#else\n",
+  "typedef unsigned int tcflag_t, speed_t;\n",
+  "typedef unsigned char cc_t;\n",
+  "#define VTIME 5\n",
+  "#define VMIN 6\n",
+  "#define IGNBRK 0000001U\n",
+  "#define BRKINT 0000002U\n",
+  "#define PARMRK 0000010U\n",
+  "#define ISTRIP 0000040U\n",
+  "#define INLCR 0000100U\n",
+  "#define IGNCR 0000200U\n",
+  "#define ICRNL 0000400U\n",
+  "#define IXON 0002000U\n",
+  "#define OPOST 0000001U\n",
+  "#define CSIZE 0000060U\n",
+  "#define CS8 0000060U\n",
+  "#define PARENB 0000400U\n",
+  "#define ISIG 0000001U\n",
+  "#define ICANON 0000002U\n",
+  "#define ECHO 0000010U\n",
+  "#define ECHONL 0000100U\n",
+  "#define IEXTEN 0100000U\n",
+  "struct termios {\n",
+  "  tcflag_t c_iflag, c_oflag, c_cflag, c_lflag;\n",
+  "  cc_t c_line, c_cc[32];\n",
+  "  speed_t c_ispeed, c_ospeed;\n",
+  "};\n",
+  "#endif\n",
+  "int tcgetattr(int, struct termios *);\n",
+  "int tcsetattr(int, int, const struct termios *);\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:time.h\n",
+  "#ifndef _S2_TIME_H\n",
+  "#define _S2_TIME_H\n",
+  "#include <stddef.h>\n",
+  "#include <sys/types.h>\n",
+  "#define CLOCKS_PER_SEC 1000000L\n",
+  "#define CLOCK_REALTIME 0\n",
+  "#if defined(__APPLE__)\n",
+  "#define CLOCK_MONOTONIC 6\n",
+  "#else\n",
+  "#define CLOCK_MONOTONIC 1\n",
+  "#endif\n",
+  "struct timespec { time_t tv_sec; long tv_nsec; };\n",
+  "struct tm {\n",
+  "  int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_wday, tm_yday, tm_isdst;\n",
+  "#if !defined(_WIN32)\n",
+  "  long tm_gmtoff; const char *tm_zone;\n",
+  "#endif\n",
+  "};\n",
+  "#if defined(_WIN32)\n",
+  "time_t _time64(time_t *), _mktime64(struct tm *);\n",
+  "struct tm *_localtime64(const time_t *), *_gmtime64(const time_t *);\n",
+  "unsigned long long GetTickCount64(void);\n",
+  "void Sleep(unsigned int);\n",
+  "static inline time_t time(time_t *t) { return _time64(t); }\n",
+  "static inline struct tm *localtime(const time_t *t) { return _localtime64(t); }\n",
+  "static inline struct tm *gmtime(const time_t *t) { return _gmtime64(t); }\n",
+  "static inline time_t mktime(struct tm *t) { return _mktime64(t); }\n",
+  "static inline int clock_gettime(clockid_t c, struct timespec *ts) {\n",
+  "  if (!ts) return -1;\n",
+  "  if (c == CLOCK_MONOTONIC) { unsigned long long m = GetTickCount64(); ts->tv_sec = (time_t)(m / 1000ULL); ts->tv_nsec = (long)((m % 1000ULL) * 1000000ULL); }\n",
+  "  else { ts->tv_sec = _time64((time_t *)0); ts->tv_nsec = 0; }\n",
+  "  return 0;\n",
+  "}\n",
+  "static inline int nanosleep(const struct timespec *rq, struct timespec *rm) {\n",
+  "  unsigned long long m; (void)rm; if (!rq) return -1;\n",
+  "  m = (unsigned long long)rq->tv_sec * 1000ULL + (unsigned long long)(rq->tv_nsec + 999999L) / 1000000ULL;\n",
+  "  if (!m && rq->tv_nsec > 0) m = 1ULL;\n",
+  "  Sleep((unsigned int)m); return 0;\n",
+  "}\n",
+  "#else\n",
+  "time_t time(time_t *), mktime(struct tm *);\n",
+  "struct tm *localtime(const time_t *), *gmtime(const time_t *), *localtime_r(const time_t *, struct tm *), *gmtime_r(const time_t *, struct tm *);\n",
+  "int clock_gettime(clockid_t, struct timespec *), nanosleep(const struct timespec *, struct timespec *);\n",
+  "#endif\n",
+  "clock_t clock(void);\n",
+  "double difftime(time_t, time_t);\n",
+  "size_t strftime(char *, size_t, const char *, const struct tm *);\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:unistd.h\n",
+  "#ifndef _S2_UNISTD_H\n",
+  "#define _S2_UNISTD_H\n",
+  "#include <stddef.h>\n",
+  "#include <sys/types.h>\n",
+  "#define STDIN_FILENO 0\n",
+  "#define STDOUT_FILENO 1\n",
+  "#define STDERR_FILENO 2\n",
+  "#define F_OK 0\n",
+  "#define X_OK 1\n",
+  "#define W_OK 2\n",
+  "#define R_OK 4\n",
+  "#ifndef SEEK_SET\n",
+  "#define SEEK_SET 0\n",
+  "#define SEEK_CUR 1\n",
+  "#define SEEK_END 2\n",
+  "#endif\n",
+  "#if defined(__APPLE__)\n",
+  "#define _SC_OPEN_MAX 5\n",
+  "#define _SC_PAGESIZE 29\n",
+  "#define _SC_PAGE_SIZE 29\n",
+  "#define _SC_NPROCESSORS_ONLN 58\n",
+  "#else\n",
+  "#define _SC_OPEN_MAX 4\n",
+  "#define _SC_PAGESIZE 30\n",
+  "#define _SC_PAGE_SIZE 30\n",
+  "#define _SC_NPROCESSORS_ONLN 84\n",
+  "#endif\n",
+  "#if defined(_WIN32)\n",
+  "#include <errno.h>\n",
+  "extern char **_environ;\n",
+  "#define environ _environ\n",
+  "int _read(int, void *, unsigned int), _write(int, const void *, unsigned int), _close(int),\n",
+  "    _unlink(const char *), _rmdir(const char *), _access(const char *, int), _isatty(int),\n",
+  "    _chdir(const char *), _dup(int), _dup2(int, int), _pipe(int *, unsigned int, int),\n",
+  "    _getpid(void), _chsize_s(int, long long);\n",
+  "long long _lseeki64(int, long long, int);\n",
+  "char *_getcwd(char *, int);\n",
+  "void _exit(int), Sleep(unsigned int);\n",
+  "static inline ssize_t read(int f, void *b, size_t n) { return (ssize_t)_read(f, b, (unsigned int)n); }\n",
+  "static inline ssize_t write(int f, const void *b, size_t n) { return (ssize_t)_write(f, b, (unsigned int)n); }\n",
+  "static inline off_t lseek(int f, off_t o, int w) { return (off_t)_lseeki64(f, (long long)o, w); }\n",
+  "static inline char *getcwd(char *b, size_t n) { return _getcwd(b, (int)n); }\n",
+  "static inline int close(int f) { return _close(f); }\n",
+  "static inline int unlink(const char *p) { return _unlink(p); }\n",
+  "static inline int rmdir(const char *p) { return _rmdir(p); }\n",
+  "static inline int access(const char *p, int m) { return _access(p, m & 6); }\n",
+  "static inline int isatty(int f) { return _isatty(f); }\n",
+  "static inline int chdir(const char *p) { return _chdir(p); }\n",
+  "static inline int dup(int f) { return _dup(f); }\n",
+  "static inline int dup2(int a, int b) { return _dup2(a, b); }\n",
+  "static inline int pipe(int f[2]) { return _pipe(f, 4096U, 0x8000); }\n",
+  "static inline int ftruncate(int f, off_t l) { return _chsize_s(f, (long long)l) == 0 ? 0 : -1; }\n",
+  "static inline int fsync(int f) { (void)f; return 0; }\n",
+  "static inline int fchmod(int f, mode_t m) { (void)f; (void)m; return 0; }\n",
+  "static inline int setpgid(pid_t p, pid_t g) { (void)p; (void)g; return 0; }\n",
+  "static inline pid_t getpid(void) { return (pid_t)_getpid(); }\n",
+  "static inline pid_t getppid(void) { return 0; }\n",
+  "static inline uid_t getuid(void) { return 0; }\n",
+  "static inline uid_t geteuid(void) { return 0; }\n",
+  "static inline gid_t getgid(void) { return 0; }\n",
+  "static inline gid_t getegid(void) { return 0; }\n",
+  "static inline pid_t fork(void) { errno = ENOSYS; return -1; }\n",
+  "static inline int execvp(const char *f, char *const a[]) { (void)f; (void)a; errno = ENOSYS; return -1; }\n",
+  "static inline int execve(const char *p, char *const a[], char *const e[]) { (void)p; (void)a; (void)e; errno = ENOSYS; return -1; }\n",
+  "static inline int execlp(const char *f, const char *a, ...) { (void)f; (void)a; errno = ENOSYS; return -1; }\n",
+  "static inline int symlink(const char *t, const char *l) { (void)t; (void)l; errno = ENOSYS; return -1; }\n",
+  "static inline ssize_t readlink(const char *p, char *b, size_t n) { (void)p; (void)b; (void)n; errno = ENOSYS; return -1; }\n",
+  "static inline unsigned int sleep(unsigned int s) { Sleep(s * 1000U); return 0; }\n",
+  "static inline int usleep(useconds_t u) { Sleep((u + 999U) / 1000U); return 0; }\n",
+  "static inline int gethostname(char *b, size_t n) {\n",
+  "  const char *h = \"windows\"; size_t i = 0;\n",
+  "  if (!b || !n) return -1;\n",
+  "  while (h[i] && i + 1 < n) { b[i] = h[i]; i++; }\n",
+  "  b[i] = '\\0'; return 0;\n",
+  "}\n",
+  "static inline long sysconf(int n) { return n == _SC_PAGESIZE ? 4096 : n == _SC_OPEN_MAX ? 512 : n == _SC_NPROCESSORS_ONLN ? 1 : -1; }\n",
+  "#else\n",
+  "extern char **environ;\n",
+  "ssize_t read(int, void *, size_t), write(int, const void *, size_t), readlink(const char *, char *, size_t);\n",
+  "off_t lseek(int, off_t, int);\n",
+  "char *getcwd(char *, size_t);\n",
+  "pid_t fork(void), getpid(void), getppid(void);\n",
+  "uid_t getuid(void), geteuid(void);\n",
+  "gid_t getgid(void), getegid(void);\n",
+  "int close(int), unlink(const char *), rmdir(const char *), access(const char *, int), isatty(int),\n",
+  "    chdir(const char *), dup(int), dup2(int, int), pipe(int[2]), setpgid(pid_t, pid_t),\n",
+  "    execvp(const char *, char *const[]), execve(const char *, char *const[], char *const[]),\n",
+  "    execlp(const char *, const char *, ...), ftruncate(int, off_t), fsync(int),\n",
+  "    symlink(const char *, const char *), gethostname(char *, size_t), usleep(useconds_t);\n",
+  "void _exit(int);\n",
+  "long sysconf(int);\n",
+  "unsigned int sleep(unsigned int);\n",
+  "#endif\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:windows.h\n",
+  "#ifndef _S2_WINDOWS_H\n",
+  "#define _S2_WINDOWS_H\n",
+  "#include <stddef.h>\n",
+  "#include <stdint.h>\n",
+  "#define WINAPI\n",
+  "#define CALLBACK\n",
+  "#define APIENTRY\n",
+  "#ifndef TRUE\n",
+  "#define TRUE 1\n",
+  "#define FALSE 0\n",
+  "#endif\n",
+  "typedef void *HANDLE, *HWND, *HDC, *HMODULE, *HINSTANCE, *HBRUSH, *HCURSOR, *HICON, *HMENU, *LPVOID;\n",
+  "typedef const void *LPCVOID;\n",
+  "typedef unsigned char BYTE;\n",
+  "typedef unsigned short WORD, ATOM;\n",
+  "typedef unsigned int DWORD, UINT, ULONG;\n",
+  "typedef int BOOL, LONG;\n",
+  "typedef unsigned long long WPARAM, ULONGLONG, ULONG_PTR, SIZE_T;\n",
+  "typedef long long LPARAM, LRESULT, (*FARPROC)(void);\n",
+  "typedef const char *LPCSTR;\n",
+  "typedef char *LPSTR;\n",
+  "typedef LRESULT (*WNDPROC)(HWND, UINT, WPARAM, LPARAM);\n",
+  "#define INVALID_HANDLE_VALUE ((HANDLE)(long long)-1)\n",
+  "#define STD_INPUT_HANDLE ((DWORD)-10)\n",
+  "#define STD_OUTPUT_HANDLE ((DWORD)-11)\n",
+  "#define STD_ERROR_HANDLE ((DWORD)-12)\n",
+  "#define ENABLE_ECHO_INPUT 0x0004U\n",
+  "#define LOWORD(l) ((WORD)((ULONG_PTR)(l) & 0xFFFFU))\n",
+  "#define HIWORD(l) ((WORD)(((ULONG_PTR)(l) >> 16) & 0xFFFFU))\n",
+  "#define WM_DESTROY 0x0002U\n",
+  "#define WM_CLOSE 0x0010U\n",
+  "#define WM_QUIT 0x0012U\n",
+  "#define WM_KEYDOWN 0x0100U\n",
+  "#define WM_KEYUP 0x0101U\n",
+  "#define WM_CHAR 0x0102U\n",
+  "#define WM_MOUSEMOVE 0x0200U\n",
+  "#define WM_LBUTTONDOWN 0x0201U\n",
+  "#define WM_LBUTTONUP 0x0202U\n",
+  "#define WM_RBUTTONDOWN 0x0204U\n",
+  "#define WM_RBUTTONUP 0x0205U\n",
+  "#define WM_MBUTTONDOWN 0x0207U\n",
+  "#define WM_MBUTTONUP 0x0208U\n",
+  "#define WM_MOUSEWHEEL 0x020AU\n",
+  "#define VK_BACK 0x08U\n",
+  "#define VK_TAB 0x09U\n",
+  "#define VK_RETURN 0x0DU\n",
+  "#define VK_SHIFT 0x10U\n",
+  "#define VK_CONTROL 0x11U\n",
+  "#define VK_MENU 0x12U\n",
+  "#define VK_ESCAPE 0x1BU\n",
+  "#define VK_SPACE 0x20U\n",
+  "#define VK_LEFT 0x25U\n",
+  "#define VK_UP 0x26U\n",
+  "#define VK_RIGHT 0x27U\n",
+  "#define VK_DOWN 0x28U\n",
+  "#define WS_VISIBLE 0x10000000U\n",
+  "#define WS_OVERLAPPEDWINDOW 0x00CF0000U\n",
+  "#define CW_USEDEFAULT ((int)0x80000000)\n",
+  "#define PM_REMOVE 0x0001U\n",
+  "#define SW_SHOW 5\n",
+  "#define BI_RGB 0U\n",
+  "#define DIB_RGB_COLORS 0U\n",
+  "#define SRCCOPY 0x00CC0020U\n",
+  "typedef struct tagRECT { LONG left, top, right, bottom; } RECT;\n",
+  "typedef struct tagPOINT { LONG x, y; } POINT;\n",
+  "typedef struct tagMSG { HWND hwnd; UINT message; WPARAM wParam; LPARAM lParam; DWORD time; POINT pt; } MSG;\n",
+  "typedef struct tagWNDCLASSA {\n",
+  "  UINT style; WNDPROC lpfnWndProc; int cbClsExtra, cbWndExtra;\n",
+  "  HINSTANCE hInstance; HICON hIcon; HCURSOR hCursor; HBRUSH hbrBackground;\n",
+  "  LPCSTR lpszMenuName, lpszClassName;\n",
+  "} WNDCLASSA;\n",
+  "typedef struct tagRGBQUAD { BYTE rgbBlue, rgbGreen, rgbRed, rgbReserved; } RGBQUAD;\n",
+  "typedef struct tagBITMAPINFOHEADER {\n",
+  "  DWORD biSize; LONG biWidth, biHeight; WORD biPlanes, biBitCount;\n",
+  "  DWORD biCompression, biSizeImage; LONG biXPelsPerMeter, biYPelsPerMeter;\n",
+  "  DWORD biClrUsed, biClrImportant;\n",
+  "} BITMAPINFOHEADER;\n",
+  "typedef struct tagBITMAPINFO { BITMAPINFOHEADER bmiHeader; RGBQUAD bmiColors[1]; } BITMAPINFO;\n",
+  "typedef struct _PROCESS_INFORMATION { HANDLE hProcess, hThread; DWORD dwProcessId, dwThreadId; } PROCESS_INFORMATION;\n",
+  "typedef struct _STARTUPINFOA {\n",
+  "  DWORD cb; LPSTR lpReserved, lpDesktop, lpTitle;\n",
+  "  DWORD dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;\n",
+  "  WORD wShowWindow, cbReserved2; BYTE *lpReserved2;\n",
+  "  HANDLE hStdInput, hStdOutput, hStdError;\n",
+  "} STARTUPINFOA;\n",
+  "HANDLE GetStdHandle(DWORD);\n",
+  "BOOL GetConsoleMode(HANDLE, DWORD *), SetConsoleMode(HANDLE, DWORD), FreeLibrary(HMODULE), CloseHandle(HANDLE),\n",
+  "     CreateProcessA(LPCSTR, LPSTR, LPVOID, LPVOID, BOOL, DWORD, LPVOID, LPCSTR, STARTUPINFOA *, PROCESS_INFORMATION *),\n",
+  "     GetExitCodeProcess(HANDLE, DWORD *), DestroyWindow(HWND), AdjustWindowRect(RECT *, DWORD, BOOL),\n",
+  "     SetWindowTextA(HWND, LPCSTR), ShowWindow(HWND, int), UpdateWindow(HWND),\n",
+  "     PeekMessageA(MSG *, HWND, UINT, UINT, UINT), GetMessageA(MSG *, HWND, UINT, UINT), TranslateMessage(const MSG *);\n",
+  "HMODULE LoadLibraryA(LPCSTR), GetModuleHandleA(LPCSTR);\n",
+  "FARPROC GetProcAddress(HMODULE, LPCSTR);\n",
+  "DWORD GetModuleFileNameA(HMODULE, LPSTR, DWORD), GetLastError(void), WaitForSingleObject(HANDLE, DWORD), GetCurrentProcessId(void);\n",
+  "void Sleep(DWORD), ExitProcess(UINT), PostQuitMessage(int);\n",
+  "ULONGLONG GetTickCount64(void);\n",
+  "ATOM RegisterClassA(const WNDCLASSA *);\n",
+  "HWND CreateWindowExA(DWORD, LPCSTR, LPCSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, LPVOID);\n",
+  "LRESULT DefWindowProcA(HWND, UINT, WPARAM, LPARAM), DispatchMessageA(const MSG *);\n",
+  "HDC GetDC(HWND);\n",
+  "int ReleaseDC(HWND, HDC),\n",
+  "    StretchDIBits(HDC, int, int, int, int, int, int, int, int, const void *, const BITMAPINFO *, UINT, DWORD);\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:arpa/inet.h\n",
+  "#ifndef _S2_ARPA_INET_H\n",
+  "#define _S2_ARPA_INET_H\n",
+  "#include <netinet/in.h>\n",
+  "const char *inet_ntop(int, const void *, char *, socklen_t);\n",
+  "int inet_pton(int, const char *, void *);\n",
+  "in_addr_t inet_addr(const char *);\n",
+  "char *inet_ntoa(struct in_addr);\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:netinet/in.h\n",
+  "#ifndef _S2_NETINET_IN_H\n",
+  "#define _S2_NETINET_IN_H\n",
+  "#include <stdint.h>\n",
+  "#include <sys/socket.h>\n",
+  "typedef uint16_t in_port_t;\n",
+  "typedef uint32_t in_addr_t;\n",
+  "#define IPPROTO_IP 0\n",
+  "#define IPPROTO_TCP 6\n",
+  "#define IPPROTO_UDP 17\n",
+  "#define IPPROTO_IPV6 41\n",
+  "#define INADDR_ANY ((in_addr_t)0x00000000U)\n",
+  "#define INADDR_LOOPBACK ((in_addr_t)0x7f000001U)\n",
+  "#define INADDR_BROADCAST ((in_addr_t)0xffffffffU)\n",
+  "#define INADDR_NONE ((in_addr_t)0xffffffffU)\n",
+  "#define INET_ADDRSTRLEN 16\n",
+  "#define INET6_ADDRSTRLEN 46\n",
+  "struct in_addr { in_addr_t s_addr; };\n",
+  "struct in6_addr { uint8_t s6_addr[16]; };\n",
+  "#if defined(__APPLE__)\n",
+  "struct sockaddr_in { uint8_t sin_len; sa_family_t sin_family; in_port_t sin_port; struct in_addr sin_addr; char sin_zero[8]; };\n",
+  "struct sockaddr_in6 { uint8_t sin6_len; sa_family_t sin6_family; in_port_t sin6_port; uint32_t sin6_flowinfo; struct in6_addr sin6_addr; uint32_t sin6_scope_id; };\n",
+  "#else\n",
+  "struct sockaddr_in { sa_family_t sin_family; in_port_t sin_port; struct in_addr sin_addr; char sin_zero[8]; };\n",
+  "struct sockaddr_in6 { sa_family_t sin6_family; in_port_t sin6_port; uint32_t sin6_flowinfo; struct in6_addr sin6_addr; uint32_t sin6_scope_id; };\n",
+  "#endif\n",
+  "static inline uint16_t htons(uint16_t x) { return (uint16_t)((x << 8) | (x >> 8)); }\n",
+  "static inline uint16_t ntohs(uint16_t x) { return htons(x); }\n",
+  "static inline uint32_t htonl(uint32_t x) { return ((x & 0xFFU) << 24) | ((x & 0xFF00U) << 8) | ((x >> 8) & 0xFF00U) | ((x >> 24) & 0xFFU); }\n",
+  "static inline uint32_t ntohl(uint32_t x) { return htonl(x); }\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:sys/ioctl.h\n",
+  "#ifndef _S2_SYS_IOCTL_H\n",
+  "#define _S2_SYS_IOCTL_H\n",
+  "#if defined(__APPLE__)\n",
+  "#define TIOCGWINSZ 0x40087468UL\n",
+  "#else\n",
+  "#define TIOCGWINSZ 0x5413UL\n",
+  "#endif\n",
+  "struct winsize { unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel; };\n",
+  "int ioctl(int, unsigned long, ...);\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:sys/mman.h\n",
+  "#ifndef _S2_SYS_MMAN_H\n",
+  "#define _S2_SYS_MMAN_H\n",
+  "#include <stddef.h>\n",
+  "#include <sys/types.h>\n",
+  "#define PROT_NONE 0\n",
+  "#define PROT_READ 1\n",
+  "#define PROT_WRITE 2\n",
+  "#define PROT_EXEC 4\n",
+  "#define MAP_SHARED 0x01\n",
+  "#define MAP_PRIVATE 0x02\n",
+  "#define MAP_FIXED 0x10\n",
+  "#if defined(__APPLE__)\n",
+  "#define MAP_ANONYMOUS 0x1000\n",
+  "#else\n",
+  "#define MAP_ANONYMOUS 0x20\n",
+  "#endif\n",
+  "#define MAP_ANON MAP_ANONYMOUS\n",
+  "#define MAP_FAILED ((void *)-1)\n",
+  "void *mmap(void *, size_t, int, int, int, off_t);\n",
+  "int munmap(void *, size_t);\n",
+  "int mprotect(void *, size_t, int);\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:sys/socket.h\n",
+  "#ifndef _S2_SYS_SOCKET_H\n",
+  "#define _S2_SYS_SOCKET_H\n",
+  "#include <stddef.h>\n",
+  "#include <stdint.h>\n",
+  "#include <sys/types.h>\n",
+  "#include <sys/uio.h>\n",
+  "typedef uint32_t socklen_t;\n",
+  "#define AF_UNSPEC 0\n",
+  "#define AF_UNIX 1\n",
+  "#define AF_LOCAL 1\n",
+  "#define AF_INET 2\n",
+  "#define PF_UNSPEC AF_UNSPEC\n",
+  "#define PF_UNIX AF_UNIX\n",
+  "#define PF_INET AF_INET\n",
+  "#define SOCK_STREAM 1\n",
+  "#define SOCK_DGRAM 2\n",
+  "#define SOCK_RAW 3\n",
+  "#define SHUT_RD 0\n",
+  "#define SHUT_WR 1\n",
+  "#define SHUT_RDWR 2\n",
+  "#define SCM_RIGHTS 1\n",
+  "#define MSG_PEEK 0x02\n",
+  "#if defined(__APPLE__)\n",
+  "typedef uint8_t sa_family_t;\n",
+  "#define AF_INET6 30\n",
+  "#define PF_INET6 30\n",
+  "#define SOL_SOCKET 0xffff\n",
+  "#define SO_REUSEADDR 0x0004\n",
+  "#define SO_KEEPALIVE 0x0008\n",
+  "#define SO_REUSEPORT 0x0200\n",
+  "#define SO_SNDTIMEO 0x1005\n",
+  "#define SO_RCVTIMEO 0x1006\n",
+  "#define SO_ERROR 0x1007\n",
+  "#define SO_TYPE 0x1008\n",
+  "#define MSG_DONTWAIT 0x0080\n",
+  "struct sockaddr { uint8_t sa_len; sa_family_t sa_family; char sa_data[14]; };\n",
+  "struct sockaddr_storage { uint8_t ss_len; sa_family_t ss_family; char __p1[6]; int64_t __al; char __p2[112]; };\n",
+  "struct msghdr { void *msg_name; socklen_t msg_namelen; struct iovec *msg_iov; int msg_iovlen; void *msg_control; socklen_t msg_controllen; int msg_flags; };\n",
+  "struct cmsghdr { socklen_t cmsg_len; int cmsg_level, cmsg_type; };\n",
+  "#define _S2_CA(n) (((size_t)(n) + 3u) & ~(size_t)3u)\n",
+  "#else\n",
+  "typedef uint16_t sa_family_t;\n",
+  "#define AF_INET6 10\n",
+  "#define PF_INET6 10\n",
+  "#define SOCK_NONBLOCK 04000\n",
+  "#define SOCK_CLOEXEC 02000000\n",
+  "#define SOL_SOCKET 1\n",
+  "#define SO_REUSEADDR 2\n",
+  "#define SO_TYPE 3\n",
+  "#define SO_ERROR 4\n",
+  "#define SO_KEEPALIVE 9\n",
+  "#define SO_REUSEPORT 15\n",
+  "#define SO_RCVTIMEO 20\n",
+  "#define SO_SNDTIMEO 21\n",
+  "#define MSG_DONTWAIT 0x40\n",
+  "#define MSG_NOSIGNAL 0x4000\n",
+  "#define MSG_CMSG_CLOEXEC 0x40000000\n",
+  "struct sockaddr { sa_family_t sa_family; char sa_data[14]; };\n",
+  "struct sockaddr_storage { sa_family_t ss_family; char __p[118]; unsigned long __al; };\n",
+  "struct msghdr { void *msg_name; socklen_t msg_namelen; struct iovec *msg_iov; size_t msg_iovlen; void *msg_control; size_t msg_controllen; int msg_flags; };\n",
+  "struct cmsghdr { size_t cmsg_len; int cmsg_level, cmsg_type; };\n",
+  "#define _S2_CA(n) (((size_t)(n) + sizeof(size_t) - 1u) & ~(sizeof(size_t) - 1u))\n",
+  "#endif\n",
+  "#define CMSG_ALIGN(n) _S2_CA(n)\n",
+  "#define CMSG_SPACE(l) (_S2_CA(sizeof(struct cmsghdr)) + _S2_CA(l))\n",
+  "#define CMSG_LEN(l) (_S2_CA(sizeof(struct cmsghdr)) + (size_t)(l))\n",
+  "#define CMSG_DATA(c) ((unsigned char *)(c) + _S2_CA(sizeof(struct cmsghdr)))\n",
+  "#define CMSG_FIRSTHDR(m) ((size_t)(m)->msg_controllen >= sizeof(struct cmsghdr) ? (struct cmsghdr *)(m)->msg_control : (struct cmsghdr *)0)\n",
+  "static inline struct cmsghdr *__s2_cnxt(struct msghdr *m, struct cmsghdr *c) {\n",
+  "  unsigned char *nx, *en;\n",
+  "  if (!c || (size_t)c->cmsg_len < sizeof(struct cmsghdr)) return (struct cmsghdr *)0;\n",
+  "  nx = (unsigned char *)c + _S2_CA(c->cmsg_len);\n",
+  "  en = (unsigned char *)m->msg_control + (size_t)m->msg_controllen;\n",
+  "  return nx + sizeof(struct cmsghdr) > en ? (struct cmsghdr *)0 : (struct cmsghdr *)nx;\n",
+  "}\n",
+  "#define CMSG_NXTHDR(m, c) __s2_cnxt((m), (c))\n",
+  "int socket(int, int, int), socketpair(int, int, int, int[2]), bind(int, const struct sockaddr *, socklen_t),\n",
+  "    listen(int, int), accept(int, struct sockaddr *, socklen_t *), connect(int, const struct sockaddr *, socklen_t),\n",
+  "    shutdown(int, int), getsockname(int, struct sockaddr *, socklen_t *), getpeername(int, struct sockaddr *, socklen_t *),\n",
+  "    setsockopt(int, int, int, const void *, socklen_t), getsockopt(int, int, int, void *, socklen_t *);\n",
+  "ssize_t send(int, const void *, size_t, int), recv(int, void *, size_t, int),\n",
+  "        sendto(int, const void *, size_t, int, const struct sockaddr *, socklen_t),\n",
+  "        recvfrom(int, void *, size_t, int, struct sockaddr *, socklen_t *),\n",
+  "        sendmsg(int, const struct msghdr *, int), recvmsg(int, struct msghdr *, int);\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:sys/stat.h\n",
+  "#ifndef _S2_SYS_STAT_H\n",
+  "#define _S2_SYS_STAT_H\n",
+  "#include <sys/types.h>\n",
+  "#include <time.h>\n",
+  "#define S_IFMT 0170000\n",
+  "#define S_IFIFO 0010000\n",
+  "#define S_IFCHR 0020000\n",
+  "#define S_IFDIR 0040000\n",
+  "#define S_IFBLK 0060000\n",
+  "#define S_IFREG 0100000\n",
+  "#define S_IFLNK 0120000\n",
+  "#define S_IFSOCK 0140000\n",
+  "#define S_ISFIFO(m) (((m) & S_IFMT) == S_IFIFO)\n",
+  "#define S_ISCHR(m) (((m) & S_IFMT) == S_IFCHR)\n",
+  "#define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)\n",
+  "#define S_ISBLK(m) (((m) & S_IFMT) == S_IFBLK)\n",
+  "#define S_ISREG(m) (((m) & S_IFMT) == S_IFREG)\n",
+  "#define S_ISLNK(m) (((m) & S_IFMT) == S_IFLNK)\n",
+  "#define S_ISSOCK(m) (((m) & S_IFMT) == S_IFSOCK)\n",
+  "#define S_IRWXU 0700\n",
+  "#define S_IRUSR 0400\n",
+  "#define S_IWUSR 0200\n",
+  "#define S_IXUSR 0100\n",
+  "#define S_IRWXG 0070\n",
+  "#define S_IRGRP 0040\n",
+  "#define S_IWGRP 0020\n",
+  "#define S_IXGRP 0010\n",
+  "#define S_IRWXO 0007\n",
+  "#define S_IROTH 0004\n",
+  "#define S_IWOTH 0002\n",
+  "#define S_IXOTH 0001\n",
+  "#if defined(__APPLE__)\n",
+  "#define UTIME_NOW (-1)\n",
+  "#define UTIME_OMIT (-2)\n",
+  "struct stat {\n",
+  "  int st_dev; unsigned short st_mode, st_nlink; unsigned long st_ino;\n",
+  "  unsigned int st_uid, st_gid; int st_rdev, __pad0;\n",
+  "  struct timespec st_atimespec, st_mtimespec, st_ctimespec, st_birthtimespec;\n",
+  "  long st_size, st_blocks; int st_blksize; unsigned int st_flags, st_gen;\n",
+  "  int st_lspare; long st_qspare[2];\n",
+  "};\n",
+  "#define st_atim st_atimespec\n",
+  "#define st_mtim st_mtimespec\n",
+  "#define st_ctim st_ctimespec\n",
+  "#else\n",
+  "#define UTIME_NOW 0x3fffffffL\n",
+  "#define UTIME_OMIT 0x3ffffffeL\n",
+  "#if defined(__linux__) && defined(__aarch64__)\n",
+  "struct stat {\n",
+  "  dev_t st_dev; ino_t st_ino; mode_t st_mode; nlink_t st_nlink;\n",
+  "  uid_t st_uid; gid_t st_gid; dev_t st_rdev; unsigned long __pad1;\n",
+  "  off_t st_size; blksize_t st_blksize; int __pad2; blkcnt_t st_blocks;\n",
+  "  struct timespec st_atim, st_mtim, st_ctim; int __unused[2];\n",
+  "};\n",
+  "#elif defined(_WIN32)\n",
+  "struct stat {\n",
+  "  dev_t st_dev; ino_t st_ino; nlink_t st_nlink; mode_t st_mode;\n",
+  "  uid_t st_uid; gid_t st_gid; dev_t st_rdev; off_t st_size;\n",
+  "  blksize_t st_blksize; blkcnt_t st_blocks; struct timespec st_atim, st_mtim, st_ctim;\n",
+  "};\n",
+  "struct __s2_win_stat64 {\n",
+  "  unsigned int st_dev; unsigned short st_ino, st_mode; short st_nlink, st_uid, st_gid;\n",
+  "  unsigned int st_rdev; long long st_size, st_atime_s, st_mtime_s, st_ctime_s;\n",
+  "};\n",
+  "int _stat64(const char *, struct __s2_win_stat64 *), _fstat64(int, struct __s2_win_stat64 *),\n",
+  "    _mkdir(const char *), _chmod(const char *, int);\n",
+  "static inline void __s2_ws(const struct __s2_win_stat64 *w, struct stat *s) {\n",
+  "  s->st_dev = w->st_dev; s->st_ino = w->st_ino; s->st_nlink = (nlink_t)w->st_nlink;\n",
+  "  s->st_mode = w->st_mode; s->st_uid = (uid_t)w->st_uid; s->st_gid = (gid_t)w->st_gid;\n",
+  "  s->st_rdev = w->st_rdev; s->st_size = w->st_size; s->st_blksize = 4096;\n",
+  "  s->st_blocks = (w->st_size + 511LL) / 512LL;\n",
+  "  s->st_atim.tv_sec = w->st_atime_s; s->st_atim.tv_nsec = 0;\n",
+  "  s->st_mtim.tv_sec = w->st_mtime_s; s->st_mtim.tv_nsec = 0;\n",
+  "  s->st_ctim.tv_sec = w->st_ctime_s; s->st_ctim.tv_nsec = 0;\n",
+  "}\n",
+  "static inline int stat(const char *p, struct stat *s) { struct __s2_win_stat64 w; if (_stat64(p, &w)) return -1; if (s) __s2_ws(&w, s); return 0; }\n",
+  "static inline int lstat(const char *p, struct stat *s) { return stat(p, s); }\n",
+  "static inline int fstat(int fd, struct stat *s) { struct __s2_win_stat64 w; if (_fstat64(fd, &w)) return -1; if (s) __s2_ws(&w, s); return 0; }\n",
+  "static inline int mkdir(const char *p, mode_t m) { (void)m; return _mkdir(p); }\n",
+  "static inline int chmod(const char *p, mode_t m) { return _chmod(p, (int)(m & 0600)); }\n",
+  "static inline int utimensat(int d, const char *p, const struct timespec t[2], int f) { (void)d; (void)p; (void)t; (void)f; return 0; }\n",
+  "#else\n",
+  "struct stat {\n",
+  "  dev_t st_dev; ino_t st_ino; nlink_t st_nlink; mode_t st_mode;\n",
+  "  uid_t st_uid; gid_t st_gid; int __pad0; dev_t st_rdev;\n",
+  "  off_t st_size; blksize_t st_blksize; blkcnt_t st_blocks;\n",
+  "  struct timespec st_atim, st_mtim, st_ctim; long __unused[3];\n",
+  "};\n",
+  "#endif\n",
+  "#endif\n",
+  "#define st_atime st_atim.tv_sec\n",
+  "#define st_mtime st_mtim.tv_sec\n",
+  "#define st_ctime st_ctim.tv_sec\n",
+  "#if !defined(_WIN32)\n",
+  "int stat(const char *, struct stat *), fstat(int, struct stat *), lstat(const char *, struct stat *),\n",
+  "    chmod(const char *, mode_t), fchmod(int, mode_t), mkdir(const char *, mode_t),\n",
+  "    utimensat(int, const char *, const struct timespec[2], int);\n",
+  "mode_t umask(mode_t);\n",
+  "#endif\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:sys/statvfs.h\n",
+  "#ifndef _S2_SYS_STATVFS_H\n",
+  "#define _S2_SYS_STATVFS_H\n",
+  "#if defined(__APPLE__)\n",
+  "struct statvfs {\n",
+  "  unsigned long f_bsize, f_frsize;\n",
+  "  unsigned int f_blocks, f_bfree, f_bavail, f_files, f_ffree, f_favail;\n",
+  "  unsigned long f_fsid, f_flag, f_namemax;\n",
+  "};\n",
+  "int statvfs(const char *, struct statvfs *);\n",
+  "int fstatvfs(int, struct statvfs *);\n",
+  "#elif defined(_WIN32)\n",
+  "#include <errno.h>\n",
+  "struct statvfs {\n",
+  "  unsigned long long f_bsize, f_frsize, f_blocks, f_bfree, f_bavail;\n",
+  "  unsigned long long f_files, f_ffree, f_favail, f_fsid, f_flag, f_namemax;\n",
+  "};\n",
+  "static inline int statvfs(const char *p, struct statvfs *b) { (void)p; (void)b; errno = ENOSYS; return -1; }\n",
+  "#else\n",
+  "struct statvfs {\n",
+  "  unsigned long f_bsize, f_frsize, f_blocks, f_bfree, f_bavail;\n",
+  "  unsigned long f_files, f_ffree, f_favail, f_fsid, f_flag, f_namemax;\n",
+  "  int __f_spare[6];\n",
+  "};\n",
+  "int statvfs(const char *, struct statvfs *);\n",
+  "int fstatvfs(int, struct statvfs *);\n",
+  "#endif\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:sys/time.h\n",
+  "#ifndef _S2_SYS_TIME_H\n",
+  "#define _S2_SYS_TIME_H\n",
+  "#include <time.h>\n",
+  "struct timeval { time_t tv_sec; suseconds_t tv_usec; };\n",
+  "struct timezone { int tz_minuteswest, tz_dsttime; };\n",
+  "#if defined(_WIN32)\n",
+  "static inline int gettimeofday(struct timeval *tv, struct timezone *tz) {\n",
+  "  (void)tz;\n",
+  "  if (tv) { tv->tv_sec = _time64((time_t *)0); tv->tv_usec = 0; }\n",
+  "  return 0;\n",
+  "}\n",
+  "#else\n",
+  "int gettimeofday(struct timeval *, struct timezone *);\n",
+  "#endif\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:sys/types.h\n",
+  "#ifndef _S2_SYS_TYPES_H\n",
+  "#define _S2_SYS_TYPES_H\n",
+  "#include <stddef.h>\n",
+  "typedef int pid_t, clockid_t;\n",
+  "typedef unsigned int uid_t, gid_t, id_t, useconds_t;\n",
+  "#if defined(_WIN32)\n",
+  "typedef long long ssize_t, off_t, blkcnt_t, time_t;\n",
+  "typedef unsigned long long ino_t;\n",
+  "typedef unsigned int mode_t, dev_t, nlink_t;\n",
+  "typedef long blksize_t, suseconds_t;\n",
+  "typedef int clock_t;\n",
+  "#elif defined(__APPLE__)\n",
+  "typedef long ssize_t, off_t, blkcnt_t, time_t, clock_t;\n",
+  "typedef unsigned long ino_t;\n",
+  "typedef unsigned short mode_t, nlink_t;\n",
+  "typedef int dev_t, blksize_t, suseconds_t;\n",
+  "#elif defined(__linux__) && defined(__aarch64__)\n",
+  "typedef long ssize_t, off_t, blkcnt_t, time_t, clock_t, suseconds_t;\n",
+  "typedef unsigned long dev_t, ino_t;\n",
+  "typedef unsigned int mode_t, nlink_t;\n",
+  "typedef int blksize_t;\n",
+  "#else\n",
+  "typedef long ssize_t, off_t, blksize_t, blkcnt_t, time_t, clock_t, suseconds_t;\n",
+  "typedef unsigned long dev_t, ino_t, nlink_t;\n",
+  "typedef unsigned int mode_t;\n",
+  "#endif\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:sys/uio.h\n",
+  "#ifndef _S2_SYS_UIO_H\n",
+  "#define _S2_SYS_UIO_H\n",
+  "#include <stddef.h>\n",
+  "#include <sys/types.h>\n",
+  "struct iovec { void *iov_base; size_t iov_len; };\n",
+  "ssize_t readv(int, const struct iovec *, int);\n",
+  "ssize_t writev(int, const struct iovec *, int);\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:sys/un.h\n",
+  "#ifndef _S2_SYS_UN_H\n",
+  "#define _S2_SYS_UN_H\n",
+  "#include <sys/socket.h>\n",
+  "#if defined(__APPLE__)\n",
+  "struct sockaddr_un { uint8_t sun_len; sa_family_t sun_family; char sun_path[104]; };\n",
+  "#else\n",
+  "struct sockaddr_un { sa_family_t sun_family; char sun_path[108]; };\n",
+  "#endif\n",
+  "#endif\n",
+  "@@@SHIMU_S2_HDR:sys/wait.h\n",
+  "#ifndef _S2_SYS_WAIT_H\n",
+  "#define _S2_SYS_WAIT_H\n",
+  "#include <sys/types.h>\n",
+  "#define WNOHANG 1\n",
+  "#define WUNTRACED 2\n",
+  "#define WIFEXITED(s) (((s) & 0x7f) == 0)\n",
+  "#define WEXITSTATUS(s) (((s) >> 8) & 0xff)\n",
+  "#define WIFSIGNALED(s) ((((s) & 0x7f) != 0) && (((s) & 0x7f) != 0x7f))\n",
+  "#define WTERMSIG(s) ((s) & 0x7f)\n",
+  "#define WIFSTOPPED(s) (((s) & 0xff) == 0x7f)\n",
+  "#define WSTOPSIG(s) (((s) >> 8) & 0xff)\n",
+  "#if defined(_WIN32)\n",
+  "#include <errno.h>\n",
+  "static inline pid_t waitpid(pid_t p, int *s, int o) { (void)p; (void)s; (void)o; errno = ENOSYS; return -1; }\n",
+  "#else\n",
+  "pid_t wait(int *);\n",
+  "pid_t waitpid(pid_t, int *, int);\n",
+  "#endif\n",
+  "#endif\n",
+  NULL
+};
+#else
+static const char *const SHIMU_STAGE2_SYSROOT_LINES[] = { NULL };
+#endif
+
 /* @doc-c-module C99 Stage-0 x86_64 ELF64 C Compiler | Zero-dependency, zero-blob self-bootstrapping Stage-0 C0 compiler emitting static W^X Linux x86_64 ELF64 executables directly from plain-text codegen (cc/compile in core; cc/exec in exec+fs-write). */
 /* ---- Batch D: Zero-Dependency Stage-0 C0 -> Linux x86_64 ELF64 Compiler -- */
 
@@ -69711,27 +80268,66 @@ static int s1_write_bin_c(cstr path, const u8 *buf, uz len, mode_t mode) {
   return 1;
 }
 
-static int s1_install_sysroot_c(cstr root_dir, cstr libc_data, uz libc_len, uz *hdr_cnt_out, uz *hdr_bytes_out) {
-  char inc_dir[PATH_MAX + 64], sys_dir[PATH_MAX + 64], lp[PATH_MAX + 64];
+static int s2_install_sysroot_c(cstr root_dir, uz *hdr_cnt_out, uz *hdr_bytes_out) {
+  char inc_dir[PATH_MAX + 64], d_sys[PATH_MAX + 80], d_arpa[PATH_MAX + 80], d_net[PATH_MAX + 80];
   int n1 = snprintf(inc_dir, sizeof(inc_dir), "%s/include", root_dir);
-  int n2 = snprintf(sys_dir, sizeof(sys_dir), "%s/include/sys", root_dir);
-  int n3 = snprintf(lp, sizeof(lp), "%s/s1_libc.c", root_dir);
-  if (n1 < 0 || (uz)n1 >= sizeof(inc_dir) || n2 < 0 || (uz)n2 >= sizeof(sys_dir) || n3 < 0 || (uz)n3 >= sizeof(lp))
-    return 0;
-  if (mkdir_p(sys_dir) != 0) return 0;
-  if (!s1_write_bin_c(lp, (const u8 *)libc_data, libc_len, 0644)) return 0;
+  int n2 = snprintf(d_sys,   sizeof(d_sys),   "%s/include/sys", root_dir);
+  int n3 = snprintf(d_arpa,  sizeof(d_arpa),  "%s/include/arpa", root_dir);
+  int n4 = snprintf(d_net,   sizeof(d_net),   "%s/include/netinet", root_dir);
+  if (n1 < 0 || (uz)n1 >= sizeof(inc_dir) || n2 < 0 || (uz)n2 >= sizeof(d_sys) ||
+      n3 < 0 || (uz)n3 >= sizeof(d_arpa)  || n4 < 0 || (uz)n4 >= sizeof(d_net)) return 0;
+  if (mkdir_p(d_sys) != 0 || mkdir_p(d_arpa) != 0 || mkdir_p(d_net) != 0) return 0;
   uz cnt = 0, bytes = 0;
+  char cur_rel[256] = "";
+  SB(cur_buf);
+  for (uz k = 0; SHIMU_STAGE2_SYSROOT_LINES[k]; k++) {
+    cstr ln = SHIMU_STAGE2_SYSROOT_LINES[k];
+    if (strncmp(ln, "@@@SHIMU_S2_HDR:", 16) == 0) {
+      if (cur_rel[0]) {
+        char hp[PATH_MAX + 320];
+        int hn = snprintf(hp, sizeof(hp), "%s/%s", inc_dir, cur_rel);
+        if (hn < 0 || (uz)hn >= sizeof(hp) || !s1_write_bin_c(hp, (const u8 *)cur_buf.data, cur_buf.len, 0644)) {
+          free(cur_buf.data); return 0;
+        }
+        bytes += cur_buf.len;
+        cur_buf.len = 0;
+      }
+      cstr rn = ln + 16;
+      uz rl = strlen(rn);
+      while (rl > 0 && (rn[rl - 1] == '\n' || rn[rl - 1] == '\r')) rl--;
+      if (rl >= sizeof(cur_rel)) { free(cur_buf.data); return 0; }
+      memcpy(cur_rel, rn, rl); cur_rel[rl] = '\0';
+      cnt++;
+    } else {
+      sb_s(&cur_buf, ln);
+    }
+  }
+  if (cur_rel[0]) {
+    char hp[PATH_MAX + 320];
+    int hn = snprintf(hp, sizeof(hp), "%s/%s", inc_dir, cur_rel);
+    if (hn < 0 || (uz)hn >= sizeof(hp) || !s1_write_bin_c(hp, (const u8 *)cur_buf.data, cur_buf.len, 0644)) {
+      free(cur_buf.data); return 0;
+    }
+    bytes += cur_buf.len;
+  }
+  free(cur_buf.data);
+  if (hdr_cnt_out) *hdr_cnt_out = cnt;
+  if (hdr_bytes_out) *hdr_bytes_out = bytes;
+  return 1;
+}
+
+static int s1_install_inc_dir_c(cstr inc_dir) {
+  char sys_dir[PATH_MAX + 80];
+  int n2 = snprintf(sys_dir, sizeof(sys_dir), "%s/sys", inc_dir);
+  if (n2 < 0 || (uz)n2 >= sizeof(sys_dir)) return 0;
+  if (mkdir_p(sys_dir) != 0) return 0;
   for (uz k = 0; SHIMU_STAGE1_SYSROOT[k].rel; k++) {
     char hp[PATH_MAX + 128];
     int hn = snprintf(hp, sizeof(hp), "%s/%s", inc_dir, SHIMU_STAGE1_SYSROOT[k].rel);
     if (hn < 0 || (uz)hn >= sizeof(hp)) return 0;
     uz dl = strlen(SHIMU_STAGE1_SYSROOT[k].data);
     if (!s1_write_bin_c(hp, (const u8 *)SHIMU_STAGE1_SYSROOT[k].data, dl, 0644)) return 0;
-    cnt++;
-    bytes += dl;
   }
-  if (hdr_cnt_out) *hdr_cnt_out = cnt;
-  if (hdr_bytes_out) *hdr_bytes_out = bytes;
   return 1;
 }
 
@@ -69745,10 +80341,10 @@ static Val *do_self_bootstrap_c(cstr out_arg, int verbose) {
   } else {
     cstr home = getenv("HOME");
     if (home && home[0]) {
-      int hn = snprintf(out_path, sizeof(out_path), "%s/.local/bin/shimu-stage1", home);
+      int hn = snprintf(out_path, sizeof(out_path), "%s/.local/bin/shimu-stage2", home);
       if (hn < 0 || (uz)hn >= sizeof(out_path) - 16) RERR("self/bootstrap: default path too long");
     } else {
-      snprintf(out_path, sizeof(out_path), "./shimu-stage1");
+      snprintf(out_path, sizeof(out_path), "./shimu-stage2");
     }
   }
   char sysroot_out[PATH_MAX + 32];
@@ -69768,224 +80364,339 @@ static Val *do_self_bootstrap_c(cstr out_arg, int verbose) {
   for (uz k = 0; SHIMU_STAGE1_C0_LINES[k]; k++) { sb_s(&c0src, SHIMU_STAGE1_C0_LINES[k]); c0_lines++; }
   SB(libcsrc); uz libc_lines = 0;
   for (uz k = 0; SHIMU_STAGE1_LIBC_LINES[k]; k++) { sb_s(&libcsrc, SHIMU_STAGE1_LIBC_LINES[k]); libc_lines++; }
-  uz hdr_cnt = 0, hdr_bytes = 0;
-  for (uz k = 0; SHIMU_STAGE1_SYSROOT[k].rel; k++) { hdr_cnt++; hdr_bytes += strlen(SHIMU_STAGE1_SYSROOT[k].data); }
+  SB(s2src); uz s2_lines = 0;
+  for (uz k = 0; SHIMU_STAGE2_C_LINES[k]; k++) { sb_s(&s2src, SHIMU_STAGE2_C_LINES[k]); s2_lines++; }
+  uz s2_hdr_cnt = 0, s2_hdr_bytes = 0;
+  for (uz k = 0; SHIMU_STAGE2_SYSROOT_LINES[k]; k++) {
+    cstr ln = SHIMU_STAGE2_SYSROOT_LINES[k];
+    if (strncmp(ln, "@@@SHIMU_S2_HDR:", 16) == 0) s2_hdr_cnt++;
+    else s2_hdr_bytes += strlen(ln);
+  }
 
   if (verbose) {
-    printf("shimu bootstrap: zero-GCC self-hosting C89 compiler (linux-x86_64)\n");
+    printf("shimu bootstrap: zero-GCC self-hosting C89 -> C99 compiler chain (linux-x86_64)\n");
     printf("  runtime   : c (host_cc: bypassed; external_tools: 0)\n");
-    printf("  embedded  : stage1.c0 (%zu lines, %zu bytes) + s1_libc.c (%zu lines, %zu bytes) + sysroot (%zu headers, %zu bytes)\n",
-           c0_lines, c0src.len, libc_lines, libcsrc.len, hdr_cnt, hdr_bytes);
+    printf("  embedded  : stage1.c0 (%zu lines, %zu B) + s1_libc.c (%zu lines, %zu B) + stage2.c (%zu lines, %zu B) + sysroot (%zu headers, %zu B)\n",
+           c0_lines, c0src.len, libc_lines, libcsrc.len, s2_lines, s2src.len, s2_hdr_cnt, s2_hdr_bytes);
     fflush(stdout);
   }
 
-  /* [1/4] Stage-0 (in-process C0) -> gen1 */
+  /* [1/6] Stage-0 (in-process C0) -> s1_gen1 */
   i64 t1 = mono_now_ms();
   uz gen1_len = 0;
   u8 *gen1 = cc_compile_to_elf64_c(c0src.data, c0src.len, 1, NULL, &gen1_len);
-  if (!gen1) { free(c0src.data); free(libcsrc.data); return V_NIL; }
+  if (!gen1) { free(c0src.data); free(libcsrc.data); free(s2src.data); return V_NIL; }
   i64 dt1 = mono_now_ms() - t1;
   char gen1_sha[65];
   s1_sha256_hex_c(gen1, gen1_len, gen1_sha);
   if (verbose) {
-    printf("  [1/4] stage0   : stage1.c0 -> gen1 (static W^X ELF64, 0 external tools)\n");
-    printf("                   %zu bytes, sha256=%s (%lld ms)\n", gen1_len, gen1_sha, (long long)dt1);
+    printf("  [1/6] stage0    : stage1.c0 -> s1_gen1 (static W^X ELF64, 0 external tools)\n");
+    printf("                    %zu bytes, sha256=%s (%lld ms)\n", gen1_len, gen1_sha, (long long)dt1);
     fflush(stdout);
   }
 
   char gen2_sha[65] = "", gen3_sha[65] = "";
   uz gen2_len = 0, gen3_len = 0;
-  int fixpoint = 0, verified = 0;
+  char s2_g1_sha[65] = "", s2_g2_sha[65] = "", s2_g3_sha[65] = "";
+  uz s2_g1_len = 0, s2_g2_len = 0, s2_g3_len = 0;
+  int s1_fixpoint = 0, s2_fixpoint = 0, verified = 0;
   char smoke_out[256] = "";
   u8 *final_elf = gen1;
   uz final_len = gen1_len;
-  u8 *gen3_buf = NULL;
+  u8 *s1_gen3_buf = NULL, *s2_gen3_buf = NULL;
 
   char tdir[PATH_MAX + 32];
-  int have_tdir = (mk_priv_tmpdir_c("shimu_s1boot_", tdir, sizeof(tdir)) == 0);
+  int have_tdir = (mk_priv_tmpdir_c("shimu_s2boot_", tdir, sizeof(tdir)) == 0);
 
 #if defined(__linux__) && defined(__x86_64__)
   if (have_tdir && get_cap_provider("exec")) {
-    char p_gen1[PATH_MAX + 64], p_gen2[PATH_MAX + 64], p_gen3[PATH_MAX + 64];
-    char p_s1c[PATH_MAX + 64], p_sr[PATH_MAX + 64], p_inc[PATH_MAX + 80], p_libc[PATH_MAX + 80];
+    char p_g1[PATH_MAX + 64], p_g2[PATH_MAX + 64], p_g3[PATH_MAX + 64];
+    char p_s1c[PATH_MAX + 64], p_s1sr[PATH_MAX + 64], p_s1inc[PATH_MAX + 80], p_libc[PATH_MAX + 80];
+    char p_s2c[PATH_MAX + 64], p_s2sr[PATH_MAX + 64], p_s2inc[PATH_MAX + 80];
+    char p_s2g1[PATH_MAX + 64], p_s2g2[PATH_MAX + 64], p_s2g3[PATH_MAX + 64];
     char p_smkc[PATH_MAX + 64], p_smkb[PATH_MAX + 64];
-    snprintf(p_gen1, sizeof(p_gen1), "%s/gen1", tdir);
-    snprintf(p_gen2, sizeof(p_gen2), "%s/gen2", tdir);
-    snprintf(p_gen3, sizeof(p_gen3), "%s/gen3", tdir);
-    snprintf(p_s1c,  sizeof(p_s1c),  "%s/stage1.c0", tdir);
-    snprintf(p_sr,   sizeof(p_sr),   "%s/sysroot", tdir);
-    snprintf(p_inc,  sizeof(p_inc),  "%s/sysroot/include", tdir);
-    snprintf(p_libc, sizeof(p_libc), "%s/sysroot/s1_libc.c", tdir);
-    snprintf(p_smkc, sizeof(p_smkc), "%s/smoke.c", tdir);
-    snprintf(p_smkb, sizeof(p_smkb), "%s/smoke", tdir);
+    snprintf(p_g1,    sizeof(p_g1),    "%s/s1_gen1", tdir);
+    snprintf(p_g2,    sizeof(p_g2),    "%s/s1_gen2", tdir);
+    snprintf(p_g3,    sizeof(p_g3),    "%s/s1_gen3", tdir);
+    snprintf(p_s1c,   sizeof(p_s1c),   "%s/stage1.c0", tdir);
+    snprintf(p_s1sr,  sizeof(p_s1sr),  "%s/s1_sysroot", tdir);
+    snprintf(p_s1inc, sizeof(p_s1inc), "%s/s1_sysroot/include", tdir);
+    snprintf(p_libc,  sizeof(p_libc),  "%s/s1_sysroot/s1_libc.c", tdir);
+    snprintf(p_s2c,   sizeof(p_s2c),   "%s/stage2.c", tdir);
+    snprintf(p_s2sr,  sizeof(p_s2sr),  "%s/s2_sysroot", tdir);
+    snprintf(p_s2inc, sizeof(p_s2inc), "%s/s2_sysroot/include", tdir);
+    snprintf(p_s2g1,  sizeof(p_s2g1),  "%s/s2_gen1", tdir);
+    snprintf(p_s2g2,  sizeof(p_s2g2),  "%s/s2_gen2", tdir);
+    snprintf(p_s2g3,  sizeof(p_s2g3),  "%s/s2_gen3", tdir);
+    snprintf(p_smkc,  sizeof(p_smkc),  "%s/smoke_c99.c", tdir);
+    snprintf(p_smkb,  sizeof(p_smkb),  "%s/smoke_c99", tdir);
 
-    if (!s1_write_bin_c(p_gen1, gen1, gen1_len, 0755) ||
+    if (!s1_write_bin_c(p_g1, gen1, gen1_len, 0755) ||
         !s1_write_bin_c(p_s1c, (const u8 *)c0src.data, c0src.len, 0644) ||
-        !s1_install_sysroot_c(p_sr, libcsrc.data, libcsrc.len, NULL, NULL)) {
-      rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data);
+        !s1_write_bin_c(p_s2c, (const u8 *)s2src.data, s2src.len, 0644) ||
+        !s1_install_inc_dir_c(p_s1inc) ||
+        !s1_write_bin_c(p_libc, (const u8 *)libcsrc.data, libcsrc.len, 0644) ||
+        !s2_install_sysroot_c(p_s2sr, NULL, NULL)) {
+      rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
       RERR("self/bootstrap: failed staging temporary workspace");
     }
 
-    /* [2/4] Self-host pass 1: gen1(stage1.c0 + s1_libc.c) -> gen2 */
+    /* [2/6] Stage-1 C89 self-host & fixpoint: s1_gen1 -> s1_gen2 -> s1_gen3 */
     i64 t2 = mono_now_ms();
-    char *av2[] = { p_gen1, "-I", p_inc, p_libc, p_s1c, "-o", p_gen2, NULL };
-    int rc2 = 0;
-    char *log2 = run_argv(av2, NULL, 0, &rc2, NULL);
-    i64 dt2 = mono_now_ms() - t2;
+    char *av2[] = { p_g1, "-I", p_s1inc, p_libc, p_s1c, "-o", p_g2, NULL };
+    int rc2 = 0; char *log2 = run_argv(av2, NULL, 0, &rc2, NULL);
     if (rc2 != 0) {
-      Val *e = rerr("self/bootstrap: stage1 self-host pass 1 (gen1 -> gen2) failed (rc=%d): %s", rc2, log2 ? log2 : "");
-      free(log2); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data);
+      Val *e = rerr("self/bootstrap: stage1 pass 1 (gen1 -> gen2) failed (rc=%d): %s", rc2, log2 ? log2 : "");
+      free(log2); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
       return e;
     }
-    free(log2);
-    chmod(p_gen2, 0755);
-    u8 *gen2_buf = s1_read_bin_c(p_gen2, &gen2_len);
-    if (!gen2_buf || gen2_len < 64) {
-      free(gen2_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data);
-      RERR("self/bootstrap: gen2 binary missing or truncated");
+    free(log2); chmod(p_g2, 0755);
+    u8 *g2_buf = s1_read_bin_c(p_g2, &gen2_len);
+    if (!g2_buf || gen2_len < 64) {
+      free(g2_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: s1_gen2 missing");
     }
-    s1_sha256_hex_c(gen2_buf, gen2_len, gen2_sha);
-    free(gen2_buf);
-    if (verbose) {
-      printf("  [2/4] selfhost : gen1(stage1.c0 + s1_libc.c) -> gen2 (0 host headers, 0 host libc)\n");
-      printf("                   %zu bytes, sha256=%s (%lld ms)\n", gen2_len, gen2_sha, (long long)dt2);
-      fflush(stdout);
-    }
+    s1_sha256_hex_c(g2_buf, gen2_len, gen2_sha); free(g2_buf);
 
-    /* [3/4] Triple-stage fixpoint proof: gen2(stage1.c0 + s1_libc.c) -> gen3 */
-    i64 t3 = mono_now_ms();
-    char *av3[] = { p_gen2, "-I", p_inc, p_libc, p_s1c, "-o", p_gen3, NULL };
-    int rc3 = 0;
-    char *log3 = run_argv(av3, NULL, 0, &rc3, NULL);
-    i64 dt3 = mono_now_ms() - t3;
+    char *av3[] = { p_g2, "-I", p_s1inc, p_libc, p_s1c, "-o", p_g3, NULL };
+    int rc3 = 0; char *log3 = run_argv(av3, NULL, 0, &rc3, NULL);
+    i64 dt23 = mono_now_ms() - t2;
     if (rc3 != 0) {
-      Val *e = rerr("self/bootstrap: stage1 fixpoint pass 2 (gen2 -> gen3) failed (rc=%d): %s", rc3, log3 ? log3 : "");
-      free(log3); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data);
+      Val *e = rerr("self/bootstrap: stage1 pass 2 (gen2 -> gen3) failed (rc=%d): %s", rc3, log3 ? log3 : "");
+      free(log3); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
       return e;
     }
-    free(log3);
-    chmod(p_gen3, 0755);
-    gen3_buf = s1_read_bin_c(p_gen3, &gen3_len);
-    if (!gen3_buf || gen3_len < 64) {
-      free(gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data);
-      RERR("self/bootstrap: gen3 binary missing or truncated");
+    free(log3); chmod(p_g3, 0755);
+    s1_gen3_buf = s1_read_bin_c(p_g3, &gen3_len);
+    if (!s1_gen3_buf || gen3_len < 64) {
+      free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: s1_gen3 missing");
     }
-    s1_sha256_hex_c(gen3_buf, gen3_len, gen3_sha);
-    fixpoint = (gen2_len == gen3_len && strcmp(gen2_sha, gen3_sha) == 0);
+    s1_sha256_hex_c(s1_gen3_buf, gen3_len, gen3_sha);
+    s1_fixpoint = (gen2_len == gen3_len && strcmp(gen2_sha, gen3_sha) == 0);
     if (verbose) {
-      printf("  [3/4] fixpoint : gen2(stage1.c0 + s1_libc.c) -> gen3\n");
-      printf("                   %zu bytes, sha256=%s (%lld ms)\n", gen3_len, gen3_sha, (long long)dt3);
-      printf("                   PROOF: sha256(gen2) %s sha256(gen3) [%s]\n",
-             fixpoint ? "==" : "!=",
-             fixpoint ? "BIT-EXACT SELF-HOSTING FIXPOINT" : "FIXPOINT MISMATCH");
+      printf("  [2/6] s1-fixpt  : s1_gen1 -> s1_gen2 -> s1_gen3 (C89, 0 host headers, 0 host libc)\n");
+      printf("                    %zu bytes, sha256=%s (%lld ms)\n", gen3_len, gen3_sha, (long long)dt23);
+      printf("                    PROOF: sha256(s1_gen2) %s sha256(s1_gen3) [%s]\n",
+             s1_fixpoint ? "==" : "!=", s1_fixpoint ? "BIT-EXACT C89 FIXPOINT" : "FIXPOINT MISMATCH");
       fflush(stdout);
     }
-    if (!fixpoint) {
-      free(gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data);
-      RERR("self/bootstrap: self-hosting fixpoint mismatch (gen2=%s != gen3=%s)", gen2_sha, gen3_sha);
+    if (!s1_fixpoint) {
+      free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: Stage-1 fixpoint mismatch (%s != %s)", gen2_sha, gen3_sha);
     }
 
-    /* [4/4] Live C89 smoke compile & execute via gen3 */
-    static const char S1_SMOKE_C[] =
+    /* [3/6] Stage-2 gen1: s1_gen3(stage2.c + s1_libc.c) -> s2_gen1 (static ELF64) */
+    i64 t_s2g1 = mono_now_ms();
+    char *av_s2g1[] = { p_g3, "-I", p_s1inc, p_libc, p_s2c, "-o", p_s2g1, NULL };
+    int rc_s2g1 = 0; char *log_s2g1 = run_argv(av_s2g1, NULL, 0, &rc_s2g1, NULL);
+    i64 dt_s2g1 = mono_now_ms() - t_s2g1;
+    if (rc_s2g1 != 0) {
+      Val *e = rerr("self/bootstrap: stage2 gen1 build failed (rc=%d): %s", rc_s2g1, log_s2g1 ? log_s2g1 : "");
+      free(log_s2g1); free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      return e;
+    }
+    free(log_s2g1); chmod(p_s2g1, 0755);
+    u8 *s2g1_buf = s1_read_bin_c(p_s2g1, &s2_g1_len);
+    if (!s2g1_buf || s2_g1_len < 64) {
+      free(s2g1_buf); free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: s2_gen1 missing");
+    }
+    s1_sha256_hex_c(s2g1_buf, s2_g1_len, s2_g1_sha); free(s2g1_buf);
+    if (verbose) {
+      printf("  [3/6] stage2-g1 : s1_gen3(stage2.c + s1_libc.c) -> s2_gen1 (static W^X ELF64, 0 host gcc/as/ld)\n");
+      printf("                    %zu bytes, sha256=%s (%lld ms)\n", s2_g1_len, s2_g1_sha, (long long)dt_s2g1);
+      fflush(stdout);
+    }
+
+    /* [4/6] Stage-2 self-host pass 1: s2_gen1(stage2.c + s2_sysroot) -> s2_gen2 (dynamic ELF64) */
+    i64 t_s2g2 = mono_now_ms();
+    char *av_s2g2[] = { p_s2g1, "-I", p_s2inc, p_s2c, "-o", p_s2g2, NULL };
+    int rc_s2g2 = 0; char *log_s2g2 = run_argv(av_s2g2, NULL, 0, &rc_s2g2, NULL);
+    i64 dt_s2g2 = mono_now_ms() - t_s2g2;
+    if (rc_s2g2 != 0) {
+      Val *e = rerr("self/bootstrap: stage2 self-host pass 1 failed (rc=%d): %s", rc_s2g2, log_s2g2 ? log_s2g2 : "");
+      free(log_s2g2); free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      return e;
+    }
+    free(log_s2g2); chmod(p_s2g2, 0755);
+    u8 *s2g2_buf = s1_read_bin_c(p_s2g2, &s2_g2_len);
+    if (!s2g2_buf || s2_g2_len < 64) {
+      free(s2g2_buf); free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: s2_gen2 missing");
+    }
+    s1_sha256_hex_c(s2g2_buf, s2_g2_len, s2_g2_sha); free(s2g2_buf);
+    if (verbose) {
+      printf("  [4/6] s2-self   : s2_gen1(stage2.c + s2_sysroot) -> s2_gen2 (dynamic ELF64, libc.so.6, 0 ld/crt1.o)\n");
+      printf("                    %zu bytes, sha256=%s (%lld ms)\n", s2_g2_len, s2_g2_sha, (long long)dt_s2g2);
+      fflush(stdout);
+    }
+
+    /* [5/6] Stage-2 fixpoint pass 2: s2_gen2(stage2.c + s2_sysroot) -> s2_gen3 */
+    i64 t_s2g3 = mono_now_ms();
+    char *av_s2g3[] = { p_s2g2, "-I", p_s2inc, p_s2c, "-o", p_s2g3, NULL };
+    int rc_s2g3 = 0; char *log_s2g3 = run_argv(av_s2g3, NULL, 0, &rc_s2g3, NULL);
+    i64 dt_s2g3 = mono_now_ms() - t_s2g3;
+    if (rc_s2g3 != 0) {
+      Val *e = rerr("self/bootstrap: stage2 fixpoint pass 2 failed (rc=%d): %s", rc_s2g3, log_s2g3 ? log_s2g3 : "");
+      free(log_s2g3); free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      return e;
+    }
+    free(log_s2g3); chmod(p_s2g3, 0755);
+    s2_gen3_buf = s1_read_bin_c(p_s2g3, &s2_g3_len);
+    if (!s2_gen3_buf || s2_g3_len < 64) {
+      free(s2_gen3_buf); free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: s2_gen3 missing");
+    }
+    s1_sha256_hex_c(s2_gen3_buf, s2_g3_len, s2_g3_sha);
+    s2_fixpoint = (s2_g2_len == s2_g3_len && strcmp(s2_g2_sha, s2_g3_sha) == 0);
+    if (verbose) {
+      printf("  [5/6] s2-fixpt  : s2_gen2(stage2.c + s2_sysroot) -> s2_gen3\n");
+      printf("                    %zu bytes, sha256=%s (%lld ms)\n", s2_g3_len, s2_g3_sha, (long long)dt_s2g3);
+      printf("                    PROOF: sha256(s2_gen2) %s sha256(s2_gen3) [%s]\n",
+             s2_fixpoint ? "==" : "!=", s2_fixpoint ? "BIT-EXACT SELF-HOSTING FIXPOINT" : "FIXPOINT MISMATCH");
+      fflush(stdout);
+    }
+    if (!s2_fixpoint) {
+      free(s2_gen3_buf); free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: Stage-2 C99 fixpoint mismatch (%s != %s)", s2_g2_sha, s2_g3_sha);
+    }
+
+    /* [6/6] Live C99 smoke compile & execute via s2_gen3 */
+    static const char S2_SMOKE_C[] =
       "#include <stdio.h>\n"
       "#include <stdlib.h>\n"
+      "#include <stdarg.h>\n"
       "#include <string.h>\n"
-      "#include <math.h>\n"
-      "#define SQR(x) ((x) * (x))\n"
-      "typedef enum { K_INT, K_DBL } Kind;\n"
-      "typedef struct { Kind k; union { int i; double d; } u; } Box;\n"
-      "static int cmp_int(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }\n"
+      "typedef struct { int a; union { int i; double d; } u; } Box;\n"
+      "typedef struct { unsigned int f1 : 3; unsigned int f2 : 5; int s3 : 4; } Bits;\n"
+      "static int cmp_i(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }\n"
+      "static void emit(const char *fmt, ...) {\n"
+      "  char b1[128], b2[128]; va_list ap, ap2;\n"
+      "  va_start(ap, fmt); va_copy(ap2, ap);\n"
+      "  vsnprintf(b1, sizeof(b1), fmt, ap); vsnprintf(b2, sizeof(b2), fmt, ap2);\n"
+      "  va_end(ap); va_end(ap2);\n"
+      "  printf(\"%s match=%d\\n\", b1, strcmp(b1, b2) == 0);\n"
+      "}\n"
       "int main(void) {\n"
-      "  int arr[5] = { 42, 7, 19, 3, 100 };\n"
-      "  Box b; b.k = K_DBL; b.u.d = sqrt(SQR(3.0) + SQR(4.0));\n"
-      "  qsort(arr, 5, sizeof(int), cmp_int);\n"
-      "  printf(\"sorted=%d,%d,%d,%d,%d hyp=%.1f\\n\", arr[0], arr[1], arr[2], arr[3], arr[4], b.u.d);\n"
+      "  int sum = 0; for (int i = 1; i <= 10; i++) sum += i;\n"
+      "  int arr[5] = { 42, 7, 19, 3, 100 }; qsort(arr, 5, sizeof(int), cmp_i);\n"
+      "  Box *p = &(Box){ .a = 9, .u = { .d = 2.5 } };\n"
+      "  Bits bf = { .f1 = 5, .f2 = 21, .s3 = -3 };\n"
+      "  unsigned int bs = __builtin_bswap32(0x12345678U);\n"
+      "  emit(\"sum=%d sorted=%d,%d,%d bf=%u,%u,%d d=%.1f bs=%x\",\n"
+      "       sum, arr[0], arr[2], arr[4], bf.f1, bf.f2, bf.s3, p->u.d * 4.0 + (double)p->a, bs);\n"
       "  return 0;\n"
       "}\n";
-    if (!s1_write_bin_c(p_smkc, (const u8 *)S1_SMOKE_C, sizeof(S1_SMOKE_C) - 1, 0644)) {
-      free(gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data);
-      RERR("self/bootstrap: failed writing C89 smoke probe");
+    if (!s1_write_bin_c(p_smkc, (const u8 *)S2_SMOKE_C, sizeof(S2_SMOKE_C) - 1, 0644)) {
+      free(s2_gen3_buf); free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: failed writing C99 smoke probe");
     }
-    i64 t4 = mono_now_ms();
-    char *av4c[] = { p_gen3, "-I", p_inc, p_libc, p_smkc, "-o", p_smkb, NULL };
-    int rc4c = 0;
-    char *log4c = run_argv(av4c, NULL, 0, &rc4c, NULL);
-    if (rc4c != 0) {
-      Val *e = rerr("self/bootstrap: C89 smoke compile failed (rc=%d): %s", rc4c, log4c ? log4c : "");
-      free(log4c); free(gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data);
+    i64 t6 = mono_now_ms();
+    char *av6c[] = { p_s2g3, "-I", p_s2inc, p_smkc, "-o", p_smkb, NULL };
+    int rc6c = 0; char *log6c = run_argv(av6c, NULL, 0, &rc6c, NULL);
+    if (rc6c != 0) {
+      Val *e = rerr("self/bootstrap: C99 smoke compile failed (rc=%d): %s", rc6c, log6c ? log6c : "");
+      free(log6c); free(s2_gen3_buf); free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
       return e;
     }
-    free(log4c);
-    chmod(p_smkb, 0755);
-    char *av4r[] = { p_smkb, NULL };
-    int rc4r = 0;
-    char *out4r = run_argv(av4r, NULL, 0, &rc4r, NULL);
-    i64 dt4 = mono_now_ms() - t4;
-    if (out4r) {
-      strip_trailing_nl(out4r);
-      snprintf(smoke_out, sizeof(smoke_out), "%s", out4r);
-      free(out4r);
+    free(log6c); chmod(p_smkb, 0755);
+    char *av6r[] = { p_smkb, NULL };
+    int rc6r = 0; char *out6r = run_argv(av6r, NULL, 0, &rc6r, NULL);
+    i64 dt6 = mono_now_ms() - t6;
+    if (out6r) {
+      strip_trailing_nl(out6r);
+      snprintf(smoke_out, sizeof(smoke_out), "%s", out6r);
+      free(out6r);
     }
-    verified = (fixpoint && rc4r == 0 && STREQ(smoke_out, "sorted=3,7,19,42,100 hyp=5.0"));
+    verified = (s1_fixpoint && s2_fixpoint && rc6r == 0 &&
+                STREQ(smoke_out, "sum=55 sorted=3,19,100 bf=5,21,-3 d=19.0 bs=78563412 match=1"));
     if (verbose) {
-      printf("  [4/4] c89-smoke: gen3(stdio/stdlib/math/union/enum/double/qsort/macros) -> ELF64 -> exec\n");
-      printf("                   rc=%d, out=\"%s\" (%lld ms)\n", rc4r, smoke_out, (long long)dt4);
+      printf("  [6/6] c99-smoke : s2_gen3(for-init/compound-lit/bitfields/va_copy/qsort/double/bswap32) -> ELF64 -> exec\n");
+      printf("                    rc=%d, out=\"%s\" (%lld ms)\n", rc6r, smoke_out, (long long)dt6);
       fflush(stdout);
     }
     if (!verified) {
-      free(gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data);
-      RERR("self/bootstrap: C89 smoke verification failed (rc=%d, out=\"%s\")", rc4r, smoke_out);
+      free(s2_gen3_buf); free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: C99 smoke verification failed (rc=%d, out=\"%s\")", rc6r, smoke_out);
     }
-    final_elf = gen3_buf;
-    final_len = gen3_len;
+    final_elf = s2_gen3_buf;
+    final_len = s2_g3_len;
   } else if (verbose) {
-    printf("  [2-4] selfhost : skipped (exec capability denied or temp workspace unavailable)\n");
+    printf("  [2-6] selfhost  : skipped (exec capability denied or temp workspace unavailable)\n");
     fflush(stdout);
   }
 #else
   if (verbose) {
-    printf("  [2-4] selfhost : skipped (cross-compiled linux-x86_64 ELF64 on non-linux-x86_64 host)\n");
+    printf("  [2-6] selfhost  : skipped (cross-compiled linux-x86_64 ELF64 on non-linux-x86_64 host)\n");
     fflush(stdout);
   }
 #endif
   if (have_tdir) rm_rf(tdir);
 
-  /* Atomic install of final binary + companion sysroot */
+  /* Atomic install of final compiler + companion sysroot (Stage-2 C99 headers + Stage-1 C89 + s1_libc.c) */
   char tpath[PATH_MAX + 32];
   snprintf(tpath, sizeof(tpath), "%s.tmp.%ld", out_path, (long)getpid());
-  if (!require_fs_root_c(tpath, 0)) { free(gen3_buf); free(gen1); free(c0src.data); free(libcsrc.data); return V_NIL; }
+  if (!require_fs_root_c(tpath, 0)) {
+    free(s2_gen3_buf); free(s1_gen3_buf); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+    return V_NIL;
+  }
   int fd = open(tpath, O_CREAT | O_WRONLY | O_EXCL | O_NOFOLLOW, 0755);
-  if (fd < 0) { free(gen3_buf); free(gen1); free(c0src.data); free(libcsrc.data); RERR("self/bootstrap: cannot write '%s'", out_path); }
+  if (fd < 0) {
+    free(s2_gen3_buf); free(s1_gen3_buf); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+    RERR("self/bootstrap: cannot write '%s'", out_path);
+  }
   uz wr = 0;
   while (wr < final_len) {
     ssize_t w = write(fd, final_elf + wr, final_len - wr);
     if (w < 0 && errno == EINTR) continue;
-    if (w <= 0) { close(fd); unlink(tpath); free(gen3_buf); free(gen1); free(c0src.data); free(libcsrc.data); RERR("self/bootstrap: write failed"); }
+    if (w <= 0) {
+      close(fd); unlink(tpath);
+      free(s2_gen3_buf); free(s1_gen3_buf); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: write failed");
+    }
     wr += (uz)w;
   }
   close(fd);
   chmod(tpath, 0755);
   if (rename(tpath, out_path) != 0) {
-    unlink(tpath); free(gen3_buf); free(gen1); free(c0src.data); free(libcsrc.data);
+    unlink(tpath);
+    free(s2_gen3_buf); free(s1_gen3_buf); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
     RERR("self/bootstrap: failed moving '%s'", out_path);
   }
-  if (!s1_install_sysroot_c(sysroot_out, libcsrc.data, libcsrc.len, NULL, NULL)) {
-    free(gen3_buf); free(gen1); free(c0src.data); free(libcsrc.data);
+
+  /* Install Stage-2 C99 sysroot + s1_libc.c + companion Stage-1 C89 compiler & headers */
+  char s1_bin_out[PATH_MAX + 64], s1_inc_out[PATH_MAX + 64], s1_lc_out[PATH_MAX + 64];
+  snprintf(s1_bin_out, sizeof(s1_bin_out), "%s/stage1", sysroot_out);
+  snprintf(s1_inc_out, sizeof(s1_inc_out), "%s/stage1_include", sysroot_out);
+  snprintf(s1_lc_out,  sizeof(s1_lc_out),  "%s/s1_libc.c", sysroot_out);
+  if (!s2_install_sysroot_c(sysroot_out, NULL, NULL) ||
+      !s1_install_inc_dir_c(s1_inc_out) ||
+      !s1_write_bin_c(s1_lc_out, (const u8 *)libcsrc.data, libcsrc.len, 0644) ||
+      !s1_write_bin_c(s1_bin_out, s1_gen3_buf ? s1_gen3_buf : gen1, s1_gen3_buf ? gen3_len : gen1_len, 0755)) {
+    free(s2_gen3_buf); free(s1_gen3_buf); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
     RERR("self/bootstrap: failed installing sysroot '%s'", sysroot_out);
   }
 
-  free(gen3_buf);
+  free(s2_gen3_buf);
+  free(s1_gen3_buf);
   free(gen1);
   free(c0src.data);
   free(libcsrc.data);
+  free(s2src.data);
 
   i64 total_ms = mono_now_ms() - t_all0;
   if (verbose) {
-    printf("  installed : %s (%zu bytes, static W^X ELF64, 0 dynamic libs, verified=%s, total=%lld ms)\n",
-           out_path, final_len, verified ? "true" : "false", (long long)total_ms);
-    printf("  sysroot   : %s (%zu headers + s1_libc.c)\n", sysroot_out, hdr_cnt);
-    printf("  invoke    : %s -I %s/include %s/s1_libc.c prog.c -o prog\n", out_path, sysroot_out, sysroot_out);
-    printf("              or: shimu --cc --stage1 prog.c -o prog\n");
+    printf("  installed : %s (%zu bytes, %s, verified=%s, total=%lld ms)\n",
+           out_path, final_len,
+           s2_fixpoint ? "Stage-2 C99 compiler: linux-x86_64|linux-arm64|macos-arm64|windows-x86_64"
+                       : "Stage-1 C89 compiler (static W^X ELF64)",
+           verified ? "true" : "false", (long long)total_ms);
+    printf("  sysroot   : %s (%zu C99/POSIX/Win32 headers + Stage-1 C89 + s1_libc.c)\n", sysroot_out, s2_hdr_cnt);
+    printf("  invoke    : %s -I %s/include prog.c -o prog\n", out_path, sysroot_out);
+    printf("              or: shimu --cc --stage2 prog.c -o prog\n");
+    printf("              cross: %s --target linux-arm64|macos-arm64|windows-x86_64 -I %s/include prog.c -o out\n",
+           out_path, sysroot_out);
     fflush(stdout);
   }
 
@@ -69993,17 +80704,27 @@ static Val *do_self_bootstrap_c(cstr out_arg, int verbose) {
   mput(m, "ok", V_TRUE);
   mputs(m, "path", out_path);
   mputs(m, "sysroot", sysroot_out);
+  mputs(m, "stage1_path", s1_bin_out);
+  mputs(m, "stage1_include", s1_inc_out);
   mputi(m, "bytes", (i64)final_len);
   mputs(m, "target", "linux-x86_64");
-  mputs(m, "compiler", "shimu-stage1");
-  mputs(m, "runtime", "stage1-c89");
+  mputs(m, "compiler", s2_fixpoint ? "shimu-stage2" : "shimu-stage1");
+  mputs(m, "runtime", s2_fixpoint ? "stage2-c99" : "stage1-c89");
   mputi(m, "gen1_bytes", (i64)gen1_len);
   mputs(m, "gen1_sha256", gen1_sha);
   mputi(m, "gen2_bytes", (i64)gen2_len);
   mputs(m, "gen2_sha256", gen2_sha);
   mputi(m, "gen3_bytes", (i64)gen3_len);
   mputs(m, "gen3_sha256", gen3_sha);
-  mput(m, "fixpoint", fixpoint ? V_TRUE : V_FALSE);
+  mput(m, "s1_fixpoint", s1_fixpoint ? V_TRUE : V_FALSE);
+  mputi(m, "s2_gen1_bytes", (i64)s2_g1_len);
+  mputs(m, "s2_gen1_sha256", s2_g1_sha);
+  mputi(m, "s2_gen2_bytes", (i64)s2_g2_len);
+  mputs(m, "s2_gen2_sha256", s2_g2_sha);
+  mputi(m, "s2_gen3_bytes", (i64)s2_g3_len);
+  mputs(m, "s2_gen3_sha256", s2_g3_sha);
+  mput(m, "s2_fixpoint", s2_fixpoint ? V_TRUE : V_FALSE);
+  mput(m, "fixpoint", (s1_fixpoint && s2_fixpoint) ? V_TRUE : V_FALSE);
   mputs(m, "smoke_out", smoke_out);
   mput(m, "verified", verified ? V_TRUE : V_FALSE);
   mputi(m, "elapsed_ms", total_ms);
@@ -76453,7 +87174,7 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "                                ((has-cmd (list \"pacman\")) \"pacman\") ((has-cmd (list \"apk\")) \"apk\") (else \"\")))))\n",
   "        (ready (list))\n",
   "        (missing (list)))\n",
-  "    (for (pair (list (list \"cc\" has-cc) (list \"zig\" has-zig) (list \"git\" has-git)\n",
+  "    (for (pair (list (list \"cc\" has-cc) (list \"ftlc\" has-ftlc) (list \"zig\" has-zig) (list \"git\" has-git)\n",
   "                     (list \"curl\" has-curl) (list \"jq\" has-jq) (list \"ffmpeg\" has-ff)))\n",
   "      (if (nth pair 1)\n",
   "        (set! ready (push ready (nth pair 0)))\n",
@@ -76676,7 +87397,7 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "                  (set! pw (assoc pw \"sealed_bootstrap_ready\" true))\n",
   "                  (set! anomalies (push anomalies\n",
   "                    (map \"code\" \"no-host-cc-sealed-bootstrap\" \"severity\" \"info\"\n",
-  "                         \"summary\" \"No host C compiler detected — embedded Stage-1 self-hosting C89 compiler can be bootstrapped offline via 'shimu --bootstrap' (zero gcc/as/ld/internet).\"))))\n",
+  "                         \"summary\" \"No host C compiler detected — embedded Stage-1 C89 -> Stage-2 C99 compiler can be bootstrapped offline via 'shimu --bootstrap' and compile shimu-native offline (zero gcc/as/ld/internet).\"))))\n",
   "                (when (not sealed-s1)\n",
   "                  (set! pw (assoc pw \"sealed_bootstrap_ready\" false)))\n",
   "\n",
@@ -76907,11 +87628,11 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "                    \"] | optional missing [\"\n",
   "                    (if (> (len pm) 0) (str/join pm \", \") \"none\") \"]\"))\n",
   "          (when (get pw \"sealed_bootstrap_ready\" false)\n",
-  "            (say \"  Offline C89    : ready (embedded Stage-1 self-hosting C89 compiler; run 'shimu --bootstrap' — zero gcc/internet)\"))\n",
+  "            (say \"  Offline C99    : ready (embedded Stage-0 -> Stage-1 C89 -> Stage-2 C99 compiler; run 'shimu --bootstrap' — zero gcc/internet)\"))\n",
   "          (when (> (len pm) 0)\n",
   "            (say (if (get pw \"sealed_bootstrap_ready\" false)\n",
   "                   \"  Powerup tip    : Run 'shimu --bootstrap' offline (zero gcc/internet) or 'shimu -x powerup' online (zig/ftlc)\"\n",
-  "                   \"  Powerup tip    : Run 'shimu -x powerup' anytime for zero-sudo zig (C99+wasm32) & OS hints\"))))))\n",
+  "                   \"  Powerup tip    : Run 'shimu -x powerup' anytime for zero-sudo ftlc (fast C23), zig (C99+wasm32) & OS hints\"))))))\n",
   "    (when (> (len shads) 0)\n",
   "      (for (s shads)\n",
   "        (say (str \"  WARNING        : \" (get s \"bin\") \" (PATH #\" (get s \"path_rank\")\n",
@@ -77001,8 +87722,8 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "              (already-boot\n",
   "               (assoc final-choice \"run_powerup\" false))\n",
   "              ((and (= (get final-choice \"action\") \"install\") can-boot)\n",
-  "               (let ((p-boot (str \"Yes — bootstrap embedded Stage-1 C89 compiler offline (zero gcc/internet -> \"\n",
-  "                                  (get final-choice \"bin_dir\") \"/shimu-stage1)\"))\n",
+  "               (let ((p-boot (str \"Yes — bootstrap embedded Stage-2 C99 compiler & compile shimu-native offline (zero gcc/internet -> \"\n",
+  "                                  (get final-choice \"bin_dir\") \"/shimu-stage2)\"))\n",
   "                     (p-pow  (str \"Yes — run 'shimu -x powerup' online (missing: \" (str/join pm \", \") \")\"))\n",
   "                     (p-no   \"No — just install shimu (you can run 'shimu --bootstrap' or 'shimu -x powerup' anytime)\"))\n",
   "                 (if to-err (eprintln \"\") (println \"\"))\n",
@@ -77129,7 +87850,7 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "\n",
   "(defn inst/remove-stale-copy (entry)\n",
   "  (let ((d (get entry \"dir\")) (removed (list)))\n",
-  "    (for (nm (list \"shimu\" \"shimu.cmd\" \"shimu-native\" \"shimu-native.id\" \"shimu-native.exe\" \"shimu-cc\" \"shimu-ftlc\" \"shimu-stage1\" \"shimu-run\" \"shimu-ces\" \"shimu-ces.cmd\"))\n",
+  "    (for (nm (list \"shimu\" \"shimu.cmd\" \"shimu-native\" \"shimu-native.id\" \"shimu-native.exe\" \"shimu-cc\" \"shimu-ftlc\" \"shimu-stage1\" \"shimu-stage2\" \"shimu-run\" \"shimu-ces\" \"shimu-ces.cmd\"))\n",
   "      (let ((fp (path/join d nm)))\n",
   "        (when (or (fs/file? fp) (fs/symlink? fp))\n",
   "          (try (do (fs/rm fp) (set! removed (push removed fp))) (catch _ nil)))))\n",
@@ -78189,20 +88910,24 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "        (when (not (nil? tmp-obj-dir))\n",
   "          (try (when (fs/exists? tmp-obj-dir) (fs/rm tmp-obj-dir)) (catch _ nil)))))))\n",
   "\n",
-  "; ---- Embedded Self-Hosting Stage-1 C89 Compiler Backend (zero host GCC) ----\n",
+  "; ---- Embedded Self-Hosting Stage-1 C89 & Stage-2 C99 Backends (zero GCC) ----\n",
   "\n",
-  "(defn ccx-ensure-stage1! (cdir)\n",
-  "  (let ((sdir (path/join cdir \"stage1_selfhost\"))\n",
-  "        (sbin (path/join sdir \"shimu-stage1\"))\n",
-  "        (sr   (str sbin \".sysroot\"))\n",
-  "        (inc  (path/join sr \"include\"))\n",
-  "        (libc (path/join sr \"s1_libc.c\")))\n",
-  "    (when (not (and (fs/file? sbin) (fs/file? libc) (fs/file? (path/join inc \"stdio.h\"))))\n",
+  "(defn ccx-ensure-stage2! (cdir)\n",
+  "  (let ((sdir (path/join cdir \"stage2_selfhost\"))\n",
+  "        (s2bin (path/join sdir \"shimu-stage2\"))\n",
+  "        (sr    (str s2bin \".sysroot\"))\n",
+  "        (s2inc (path/join sr \"include\"))\n",
+  "        (s1bin (path/join sr \"stage1\"))\n",
+  "        (s1inc (path/join sr \"stage1_include\"))\n",
+  "        (libc  (path/join sr \"s1_libc.c\")))\n",
+  "    (when (not (and (fs/file? s2bin) (fs/file? s1bin) (fs/file? libc)\n",
+  "                    (fs/file? (path/join s2inc \"stdio.h\"))\n",
+  "                    (fs/file? (path/join s1inc \"stdio.h\"))))\n",
   "      (when (not (fs/dir? sdir)) (fs/mkdir sdir))\n",
-  "      (let ((res (self/bootstrap sbin)))\n",
+  "      (let ((res (self/bootstrap s2bin)))\n",
   "        (when (not (get res \"verified\" false))\n",
-  "          (error \"shimu --cc --stage1: embedded Stage-1 bootstrap verification failed\"))))\n",
-  "    (map \"bin\" sbin \"sysroot\" sr \"inc\" inc \"libc\" libc)))\n",
+  "          (error \"shimu --cc --stage2: embedded Stage-1 -> Stage-2 bootstrap verification failed\"))))\n",
+  "    (map \"bin\" s2bin \"sysroot\" sr \"inc\" s2inc \"s1_bin\" s1bin \"s1_inc\" s1inc \"libc\" libc)))\n",
   "\n",
   "(defn ccx-compile-stage1 (files final-out o)\n",
   "  (when (or (not (= (sys/os) \"linux\")) (not (= (sys/arch) \"x86_64\")))\n",
@@ -78219,8 +88944,8 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "        (home (eg \"HOME\" (eg \"USERPROFILE\" \"\")))\n",
   "        (cdir (let ((d (get o \"cache_dir\" \"\")))\n",
   "                (if (> (str/len d) 0) d (ccx-default-cache-dir (sys/os) home eg))))\n",
-  "        (s1 (ccx-ensure-stage1! cdir))\n",
-  "        (av (list (get s1 \"bin\") \"-I\" (get s1 \"inc\")))\n",
+  "        (s2 (ccx-ensure-stage2! cdir))\n",
+  "        (av (list (get s2 \"s1_bin\") \"-I\" (get s2 \"s1_inc\")))\n",
   "        (pdir (path/dirname final-out))\n",
   "        (tmp-out (str final-out \".tmp.\" (sys/pid))))\n",
   "    (for (d (get o \"include_dirs\" (list)))\n",
@@ -78228,7 +88953,7 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "      (set! av (push av d)))\n",
   "    (for (d (ccx-norm-defines (get o \"defines\" (list))))\n",
   "      (set! av (push av (str \"-D\" d))))\n",
-  "    (set! av (push av (get s1 \"libc\")))\n",
+  "    (set! av (push av (get s2 \"libc\")))\n",
   "    (for (sf files)\n",
   "      (set! av (push av sf)))\n",
   "    (set! av (push av \"-o\"))\n",
@@ -78247,6 +88972,63 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "      (finally\n",
   "        (try (when (fs/exists? tmp-out) (fs/rm tmp-out)) (catch _ nil))))))\n",
   "\n",
+  "(defn ccx-compile-stage2 (files final-out o)\n",
+  "  (when (or (not (= (sys/os) \"linux\")) (not (= (sys/arch) \"x86_64\")))\n",
+  "    (error (str \"shimu --cc --stage2: embedded Stage-2 C99 bootstrap host requires linux/x86_64 (host: \"\n",
+  "                (sys/os) \"/\" (sys/arch) \")\")))\n",
+  "  (when (get o \"shared\" false)\n",
+  "    (error \"shimu --cc --stage2: produces standalone executables directly (no -shared)\"))\n",
+  "  (when (get o \"compile_only\" false)\n",
+  "    (error \"shimu --cc --stage2: produces standalone executables directly (no -c object mode)\"))\n",
+  "  (for (sf files)\n",
+  "    (when (not (fs/file? sf))\n",
+  "      (error (str \"shimu --cc --stage2: input file not found: \" sf))))\n",
+  "  (let ((eg (fn (k df) (try (env/get k df) (catch _ df))))\n",
+  "        (home (eg \"HOME\" (eg \"USERPROFILE\" \"\")))\n",
+  "        (cdir (let ((d (get o \"cache_dir\" \"\")))\n",
+  "                (if (> (str/len d) 0) d (ccx-default-cache-dir (sys/os) home eg))))\n",
+  "        (s2 (ccx-ensure-stage2! cdir))\n",
+  "        (tgt (get o \"target\" \"\"))\n",
+  "        (flgs (get o \"flags\" (list)))\n",
+  "        (is-stat (or (get o \"static\" false)\n",
+  "                     (list/any? (fn (f) (or (= f \"--static\") (= f \"-static\"))) flgs)))\n",
+  "        (av (list (get s2 \"bin\")))\n",
+  "        (pdir (path/dirname final-out))\n",
+  "        (tmp-out (str final-out \".tmp.\" (sys/pid))))\n",
+  "    (when (> (str/len tgt) 0)\n",
+  "      (set! av (push av \"--target\"))\n",
+  "      (set! av (push av tgt)))\n",
+  "    (when is-stat\n",
+  "      (set! av (push av \"--static\")))\n",
+  "    (for (d (get o \"include_dirs\" (list)))\n",
+  "      (set! av (push av \"-I\"))\n",
+  "      (set! av (push av d)))\n",
+  "    (set! av (push av \"-I\"))\n",
+  "    (set! av (push av (get s2 \"inc\")))\n",
+  "    (for (d (ccx-norm-defines (get o \"defines\" (list))))\n",
+  "      (set! av (push av (str \"-D\" d))))\n",
+  "    (for (lb (get o \"libs\" (list)))\n",
+  "      (set! av (push av (str \"-l\" lb))))\n",
+  "    (when is-stat\n",
+  "      (set! av (push av (get s2 \"libc\"))))\n",
+  "    (for (sf files)\n",
+  "      (set! av (push av sf)))\n",
+  "    (set! av (push av \"-o\"))\n",
+  "    (set! av (push av tmp-out))\n",
+  "    (when (and (> (str/len pdir) 0) (not (= pdir \".\")) (not (fs/dir? pdir)))\n",
+  "      (fs/mkdir pdir))\n",
+  "    (try\n",
+  "      (do\n",
+  "        (let ((r (proc/run av)))\n",
+  "          (when (not (= (get r \"code\" 1) 0))\n",
+  "            (error (str \"shimu --cc (stage2) failed (code \" (get r \"code\") \"):\\n\"\n",
+  "                        (get r \"err\" \"\") (get r \"out\" \"\")))))\n",
+  "        (try (fs/chmod tmp-out 493) (catch _ nil))\n",
+  "        (fs/mv tmp-out final-out)\n",
+  "        final-out)\n",
+  "      (finally\n",
+  "        (try (when (fs/exists? tmp-out) (fs/rm tmp-out)) (catch _ nil))))))\n",
+  "\n",
   "(defn ccx/compile (srcs out opts & recon-opt)\n",
   "  (when (not (sys/cap? \"exec\"))     (error \"capability denied: exec\"))\n",
   "  (when (not (sys/cap? \"fs-read\"))  (error \"capability denied: fs-read\"))\n",
@@ -78254,58 +89036,62 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "  (let ((o (if (map? opts) opts (map)))\n",
   "        (files (if (list? srcs) srcs (list srcs)))\n",
   "        (explicit (get o \"compiler\" \"\")))\n",
-  "    (if (or (get o \"stage1\" false) (= explicit \"stage1\"))\n",
-  "      (ccx-compile-stage1 files (ccx-slash out) o)\n",
-  "      (let ((rec (if (and (> (len recon-opt) 0) (map? (nth recon-opt 0)))\n",
-  "                   (nth recon-opt 0)\n",
-  "                   (ccx/recon (map \"compiler\" explicit))))\n",
-  "            (comp (get rec \"best\"))\n",
-  "            (ftlc-comp (get rec \"ftlc\" nil)))\n",
-  "        (when (nil? comp)\n",
-  "          (if (and (= (get rec \"os\") \"linux\") (= (get rec \"arch\") \"x86_64\")\n",
-  "                   (not (get o \"shared\" false)) (not (get o \"compile_only\" false))\n",
-  "                   (= explicit \"\"))\n",
-  "            (return (ccx-compile-stage1 files (ccx-slash out) o))\n",
-  "            (error (str \"shimu --cc: no ready C99 compiler found.\\n  \"\n",
-  "                        (str/join (get rec \"hints\" (list)) \"\\n  \")))))\n",
-  "        (for (sf files)\n",
-  "          (when (not (fs/file? sf))\n",
-  "            (error (str \"shimu --cc: input file not found: \" sf))))\n",
-  "        (let ((comp-only (get o \"compile_only\" false))\n",
-  "              (is-shared (get o \"shared\" false))\n",
-  "              (out-s (ccx-slash out))\n",
-  "              (ext (if (and (= (get rec \"os\") \"windows\") (not comp-only) (not is-shared) (not (str/ends-with? (str/lower out-s) \".exe\"))) \".exe\" \"\"))\n",
-  "              (final-out (str out-s ext))\n",
-  "              (eg (fn (k df) (try (env/get k df) (catch _ df))))\n",
-  "              (home (eg \"HOME\" (eg \"USERPROFILE\" \"\")))\n",
-  "              (ftlc-sdir (ccx-ftlc-state-dir (get rec \"os\" (sys/os)) home eg))\n",
-  "              (try-auto-ftlc (and (= explicit \"\")\n",
-  "                                  (not (get o \"no_ftlc\" false))\n",
-  "                                  (not (nil? ftlc-comp))\n",
-  "                                  (not (get comp \"is_ftlc\" false)))))\n",
-  "          (if try-auto-ftlc\n",
-  "            (let ((inc (get o \"include_dirs\" (list)))\n",
-  "                  (all-files (ccx-collect-includes files inc))\n",
-  "                  (caps (ccx-ftlc-get-caps ftlc-comp ftlc-sdir)))\n",
-  "              (ccx-ftlc-maybe-bg-upgrade! ftlc-comp ftlc-sdir)\n",
-  "              (if (ccx-ftlc-eligible? all-files o caps)\n",
-  "                (let ((o-f (assoc o \"_ftlc_caps\" caps))\n",
-  "                      (f-ok nil))\n",
-  "                  (try\n",
-  "                    (set! f-ok (ccx-compile-with ftlc-comp files final-out o-f rec))\n",
-  "                    (catch e\n",
-  "                      (ccx-ftlc-learn-failure! ftlc-comp ftlc-sdir (to-str e) (get o \"flags\" (list)) (get o \"libs\" (list)) caps)\n",
-  "                      (set! f-ok nil)))\n",
-  "                  (if (not (nil? f-ok))\n",
-  "                    f-ok\n",
-  "                    (ccx-compile-with comp files final-out o rec)))\n",
-  "                (ccx-compile-with comp files final-out o rec)))\n",
-  "            (let ((o-use (if (get comp \"is_ftlc\" false)\n",
-  "                           (let ((caps (ccx-ftlc-get-caps comp ftlc-sdir)))\n",
-  "                             (ccx-ftlc-maybe-bg-upgrade! comp ftlc-sdir)\n",
-  "                             (assoc o \"_ftlc_caps\" caps))\n",
-  "                           o)))\n",
-  "              (ccx-compile-with comp files final-out o-use rec))))))))\n",
+  "    (cond\n",
+  "      ((or (get o \"stage2\" false) (= explicit \"stage2\"))\n",
+  "       (ccx-compile-stage2 files (ccx-slash out) o))\n",
+  "      ((or (get o \"stage1\" false) (= explicit \"stage1\"))\n",
+  "       (ccx-compile-stage1 files (ccx-slash out) o))\n",
+  "      (else\n",
+  "       (let ((rec (if (and (> (len recon-opt) 0) (map? (nth recon-opt 0)))\n",
+  "                    (nth recon-opt 0)\n",
+  "                    (ccx/recon (map \"compiler\" explicit))))\n",
+  "             (comp (get rec \"best\"))\n",
+  "             (ftlc-comp (get rec \"ftlc\" nil)))\n",
+  "         (when (nil? comp)\n",
+  "           (if (and (= (get rec \"os\") \"linux\") (= (get rec \"arch\") \"x86_64\")\n",
+  "                    (not (get o \"shared\" false)) (not (get o \"compile_only\" false))\n",
+  "                    (= explicit \"\"))\n",
+  "             (return (ccx-compile-stage2 files (ccx-slash out) o))\n",
+  "             (error (str \"shimu --cc: no ready C99 compiler found.\\n  \"\n",
+  "                         (str/join (get rec \"hints\" (list)) \"\\n  \")))))\n",
+  "         (for (sf files)\n",
+  "           (when (not (fs/file? sf))\n",
+  "             (error (str \"shimu --cc: input file not found: \" sf))))\n",
+  "         (let ((comp-only (get o \"compile_only\" false))\n",
+  "               (is-shared (get o \"shared\" false))\n",
+  "               (out-s (ccx-slash out))\n",
+  "               (ext (if (and (= (get rec \"os\") \"windows\") (not comp-only) (not is-shared) (not (str/ends-with? (str/lower out-s) \".exe\"))) \".exe\" \"\"))\n",
+  "               (final-out (str out-s ext))\n",
+  "               (eg (fn (k df) (try (env/get k df) (catch _ df))))\n",
+  "               (home (eg \"HOME\" (eg \"USERPROFILE\" \"\")))\n",
+  "               (ftlc-sdir (ccx-ftlc-state-dir (get rec \"os\" (sys/os)) home eg))\n",
+  "               (try-auto-ftlc (and (= explicit \"\")\n",
+  "                                   (not (get o \"no_ftlc\" false))\n",
+  "                                   (not (nil? ftlc-comp))\n",
+  "                                   (not (get comp \"is_ftlc\" false)))))\n",
+  "           (if try-auto-ftlc\n",
+  "             (let ((inc (get o \"include_dirs\" (list)))\n",
+  "                   (all-files (ccx-collect-includes files inc))\n",
+  "                   (caps (ccx-ftlc-get-caps ftlc-comp ftlc-sdir)))\n",
+  "               (ccx-ftlc-maybe-bg-upgrade! ftlc-comp ftlc-sdir)\n",
+  "               (if (ccx-ftlc-eligible? all-files o caps)\n",
+  "                 (let ((o-f (assoc o \"_ftlc_caps\" caps))\n",
+  "                       (f-ok nil))\n",
+  "                   (try\n",
+  "                     (set! f-ok (ccx-compile-with ftlc-comp files final-out o-f rec))\n",
+  "                     (catch e\n",
+  "                       (ccx-ftlc-learn-failure! ftlc-comp ftlc-sdir (to-str e) (get o \"flags\" (list)) (get o \"libs\" (list)) caps)\n",
+  "                       (set! f-ok nil)))\n",
+  "                   (if (not (nil? f-ok))\n",
+  "                     f-ok\n",
+  "                     (ccx-compile-with comp files final-out o rec)))\n",
+  "                 (ccx-compile-with comp files final-out o rec)))\n",
+  "             (let ((o-use (if (get comp \"is_ftlc\" false)\n",
+  "                            (let ((caps (ccx-ftlc-get-caps comp ftlc-sdir)))\n",
+  "                              (ccx-ftlc-maybe-bg-upgrade! comp ftlc-sdir)\n",
+  "                              (assoc o \"_ftlc_caps\" caps))\n",
+  "                            o)))\n",
+  "               (ccx-compile-with comp files final-out o-use rec)))))))))\n",
   "\n",
   "(defn ccx-cache-bin-path (name cdir comp os-tag arch ext all-files o)\n",
   "  (let ((inc (get o \"include_dirs\" (list)))\n",
@@ -78330,30 +89116,48 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "  (let ((o (if (map? opts) opts (map)))\n",
   "        (files (if (list? srcs) srcs (list srcs)))\n",
   "        (explicit (get o \"compiler\" \"\")))\n",
-  "    (if (or (get o \"stage1\" false) (= explicit \"stage1\"))\n",
-  "      (let ((inc (get o \"include_dirs\" (list)))\n",
-  "            (watch (get o \"watch_files\" (list)))\n",
-  "            (all-files (ccx-collect-includes (concat files watch) inc))\n",
-  "            (eg (fn (k df) (try (env/get k df) (catch _ df))))\n",
-  "            (home (eg \"HOME\" (eg \"USERPROFILE\" \"\")))\n",
-  "            (cdir (let ((d (get o \"cache_dir\" \"\")))\n",
-  "                    (if (> (str/len d) 0) d (ccx-default-cache-dir (sys/os) home eg))))\n",
-  "            (s1-comp (map \"kind\" \"stage1\" \"path\" \"embedded-stage1\" \"version\" \"stage1-c89\"))\n",
-  "            (s1-bin (ccx-cache-bin-path name cdir s1-comp (sys/os) (sys/arch) \"\" all-files o)))\n",
-  "        (when (not (fs/dir? cdir)) (fs/mkdir cdir))\n",
-  "        (when (not (fs/file? s1-bin))\n",
-  "          (ccx-compile-stage1 files s1-bin o))\n",
-  "        s1-bin)\n",
-  "      (let ((rec (ccx/recon (map \"compiler\" explicit)))\n",
-  "            (comp (get rec \"best\"))\n",
-  "            (ftlc-comp (get rec \"ftlc\" nil)))\n",
-  "        (when (nil? comp)\n",
-  "          (if (and (= (get rec \"os\") \"linux\") (= (get rec \"arch\") \"x86_64\")\n",
-  "                   (not (get o \"shared\" false)) (not (get o \"compile_only\" false))\n",
-  "                   (= explicit \"\"))\n",
-  "            (return (ccx/compile-cached name srcs (assoc o \"stage1\" true)))\n",
-  "            (error (str \"shimu --cc: no ready C99 compiler found.\\n  \"\n",
-  "                        (str/join (get rec \"hints\" (list)) \"\\n  \")))))\n",
+  "    (cond\n",
+  "      ((or (get o \"stage2\" false) (= explicit \"stage2\"))\n",
+  "       (let ((inc (get o \"include_dirs\" (list)))\n",
+  "             (watch (get o \"watch_files\" (list)))\n",
+  "             (all-files (ccx-collect-includes (concat files watch) inc))\n",
+  "             (eg (fn (k df) (try (env/get k df) (catch _ df))))\n",
+  "             (home (eg \"HOME\" (eg \"USERPROFILE\" \"\")))\n",
+  "             (cdir (let ((d (get o \"cache_dir\" \"\")))\n",
+  "                     (if (> (str/len d) 0) d (ccx-default-cache-dir (sys/os) home eg))))\n",
+  "             (tgt (get o \"target\" \"\"))\n",
+  "             (ext (if (= tgt \"windows-x86_64\") \".exe\" \"\"))\n",
+  "             (s2-comp (map \"kind\" \"stage2\" \"path\" \"embedded-stage2\" \"version\" (str \"stage2-c99-\" tgt)))\n",
+  "             (s2-bin (ccx-cache-bin-path name cdir s2-comp (sys/os) (sys/arch) ext all-files o)))\n",
+  "         (when (not (fs/dir? cdir)) (fs/mkdir cdir))\n",
+  "         (when (not (fs/file? s2-bin))\n",
+  "           (ccx-compile-stage2 files s2-bin o))\n",
+  "         s2-bin))\n",
+  "      ((or (get o \"stage1\" false) (= explicit \"stage1\"))\n",
+  "       (let ((inc (get o \"include_dirs\" (list)))\n",
+  "             (watch (get o \"watch_files\" (list)))\n",
+  "             (all-files (ccx-collect-includes (concat files watch) inc))\n",
+  "             (eg (fn (k df) (try (env/get k df) (catch _ df))))\n",
+  "             (home (eg \"HOME\" (eg \"USERPROFILE\" \"\")))\n",
+  "             (cdir (let ((d (get o \"cache_dir\" \"\")))\n",
+  "                     (if (> (str/len d) 0) d (ccx-default-cache-dir (sys/os) home eg))))\n",
+  "             (s1-comp (map \"kind\" \"stage1\" \"path\" \"embedded-stage1\" \"version\" \"stage1-c89\"))\n",
+  "             (s1-bin (ccx-cache-bin-path name cdir s1-comp (sys/os) (sys/arch) \"\" all-files o)))\n",
+  "         (when (not (fs/dir? cdir)) (fs/mkdir cdir))\n",
+  "         (when (not (fs/file? s1-bin))\n",
+  "           (ccx-compile-stage1 files s1-bin o))\n",
+  "         s1-bin))\n",
+  "      (else\n",
+  "       (let ((rec (ccx/recon (map \"compiler\" explicit)))\n",
+  "             (comp (get rec \"best\"))\n",
+  "             (ftlc-comp (get rec \"ftlc\" nil)))\n",
+  "         (when (nil? comp)\n",
+  "           (if (and (= (get rec \"os\") \"linux\") (= (get rec \"arch\") \"x86_64\")\n",
+  "                    (not (get o \"shared\" false)) (not (get o \"compile_only\" false))\n",
+  "                    (= explicit \"\"))\n",
+  "             (return (ccx/compile-cached name srcs (assoc o \"stage2\" true)))\n",
+  "             (error (str \"shimu --cc: no ready C99 compiler found.\\n  \"\n",
+  "                         (str/join (get rec \"hints\" (list)) \"\\n  \")))))\n",
   "        (for (sf files)\n",
   "          (when (not (fs/file? sf))\n",
   "            (error (str \"shimu --cc: input file not found: \" sf))))\n",
@@ -78406,7 +89210,7 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "                                 (assoc (assoc o \"_is_cache\" true) \"_ftlc_caps\" caps))\n",
   "                               (assoc o \"_is_cache\" true))))\n",
   "                  (ccx-compile-with comp files cc-bin o-use rec)))\n",
-  "              cc-bin)))))))\n",
+  "              cc-bin))))))))\n",
   "\n",
   "(defn ccx/build (opts)\n",
   "  (let ((o (if (map? opts) opts (map)))\n",
@@ -78439,7 +89243,8 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "    (when (and (not (nil? ftlc)) (not (and (not (nil? best)) (get best \"is_ftlc\" false))))\n",
   "      (println (str \"  FTLC fastpath: \" (get ftlc \"detail\") \" [\" (get ftlc \"source\") \", auto try-first w/ cc fallback; --no-ftlc to bypass]\")))\n",
   "    (println \"  Built-in C0  : shimu-cc --stage0 (always available: linux-x86_64, linux-arm64, macos-arm64, windows-x86_64, wasm32)\")\n",
-  "    (println \"  Built-in C89 : shimu-cc --stage1 (embedded self-hosting C89 + freestanding libc; run 'shimu --bootstrap')\")\n",
+  "    (println \"  Built-in C89 : shimu-cc --stage1 (embedded self-hosting C89 + freestanding libc)\")\n",
+  "    (println \"  Built-in C99 : shimu-cc --stage2 (embedded self-hosting C99 + ELF64/Mach-O/PE32+ linkers; run 'shimu --bootstrap')\")\n",
   "    (when (> (len cands) 0)\n",
   "      (println (str \"  Discovered (\" (len cands) \"):\"))\n",
   "      (for (c cands)\n",
@@ -78457,7 +89262,8 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "; ---- CLI Entrypoint (invoked by `shimu --cc` / `shimu-cc`) -----------------\n",
   "\n",
   "(defn ccx/main (argv)\n",
-  "  (let ((mode \"compile\") (json-out false) (allow-c99 true) (do-run false) (no-ftlc false) (use-stage1 false)\n",
+  "  (let ((mode \"compile\") (json-out false) (allow-c99 true) (do-run false) (no-ftlc false)\n",
+  "        (use-stage1 false) (use-stage2 false) (target-ov \"\")\n",
   "        (out-path \"\") (cache-name \"\") (cache-dir \"\") (compiler-ov \"\") (fallback-lib \"\")\n",
   "        (std \"c99\") (opt \"-O2\") (comp-only false) (shared false)\n",
   "        (srcs (list)) (inc (list)) (ldir (list)) (libs (list)) (defs (list)) (flgs (list))\n",
@@ -78476,6 +89282,12 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "              ((= a \"--ftlc\")     (set! compiler-ov \"ftlc\") (set! i (+ i 1)))\n",
   "              ((= a \"--no-ftlc\")  (set! no-ftlc true) (set! i (+ i 1)))\n",
   "              ((= a \"--stage1\")   (set! use-stage1 true) (set! i (+ i 1)))\n",
+  "              ((= a \"--stage2\")   (set! use-stage2 true) (set! i (+ i 1)))\n",
+  "              ((or (= a \"--target\") (= a \"-target\"))\n",
+  "               (when (>= (+ i 1) n) (error \"shimu --cc: --target requires a target name\"))\n",
+  "               (set! target-ov (nth argv (+ i 1))) (set! i (+ i 2)))\n",
+  "              ((str/starts-with? a \"--target=\")\n",
+  "               (set! target-ov (str/slice a 9)) (set! i (+ i 1)))\n",
   "              ((= a \"--run\")      (set! do-run true) (set! i (+ i 1)))\n",
   "              ((= a \"-c\")         (set! comp-only true) (set! i (+ i 1)))\n",
   "              ((= a \"-shared\")    (set! shared true) (set! i (+ i 1)))\n",
@@ -78573,7 +89385,8 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "                   (set! eff-cdir run-tmp-cdir))))\n",
   "             (let ((copts (map \"include_dirs\" inc \"lib_dirs\" ldir \"libs\" libs \"defines\" defs\n",
   "                               \"flags\" flgs \"std\" std \"opt\" opt \"compile_only\" comp-only\n",
-  "                               \"shared\" shared \"compiler\" compiler-ov \"no_ftlc\" no-ftlc \"stage1\" use-stage1 \"cache_dir\" eff-cdir\n",
+  "                               \"shared\" shared \"compiler\" compiler-ov \"no_ftlc\" no-ftlc\n",
+  "                               \"stage1\" use-stage1 \"stage2\" use-stage2 \"target\" target-ov \"cache_dir\" eff-cdir\n",
   "                               \"fallback_lib\" fallback-lib \"_hash_labels\" stdin-labels)))\n",
   "               (cond\n",
   "                 (do-run\n",
@@ -80377,7 +91190,7 @@ static int cc_wants_expert_c(int argc, char **argv, int start_i) {
     if (STREQ(a, "--")) break;
     if (STREQ(a, "-h") || STREQ(a, "--help") || STREQ(a, "-v") || STREQ(a, "--version")) return 0;
     if (STREQ(a, "--stage0")) { force_s0 = 1; continue; }
-    if (STREQ(a, "--stage1")) { force_s1 = 1; continue; }
+    if (STREQ(a, "--stage1") || STREQ(a, "--stage2")) { force_s1 = 1; continue; }
     if (STREQ(a, "--run")) { saw_run = 1; continue; }
     if (STREQ(a, "--diagnose") || STREQ(a, "--info")) { force_diag = 1; continue; }
     if (STREQ(a, "--c99") || STREQ(a, "--host") || STREQ(a, "--ftlc") || STREQ(a, "--no-ftlc") ||
@@ -80617,6 +91430,7 @@ static int do_cli_cc_c(int argc, char **argv, int start_i) {
              "  --ftlc / --no-ftlc  Force FTLC fast static compiler, or disable auto-FTLC fast path\n"
              "  --stage0            Force built-in zero-GCC Stage-0 C0 compiler\n"
              "  --stage1            Force embedded zero-GCC self-hosting Stage-1 C89 compiler + libc\n"
+             "  --stage2            Force embedded zero-GCC self-hosting Stage-2 C99 compiler (4 targets)\n"
              "  --cache <name>      Content-hashed C99 build cache (prints binary path)\n"
              "  --compiler <bin>    Explicit C99 compiler override\n"
              "  -o <out>            Output executable path (default: a.out)\n"
@@ -81052,6 +91866,11 @@ int main(int argc, char **argv) {
         return emit_json_ok(pv);
       }
       return 0;
+    }
+    if (!g_json_out) {
+      fprintf(stderr, "shimu: compiling native binary with %s (one-time build, ~15-20s)...\n",
+              (CAP_CC && *CAP_CC) ? CAP_CC : "cc");
+      fflush(stderr);
     }
     Val *r = do_cli_install_c(install_dir);
     if (g_err) {
@@ -87942,6 +98761,10447 @@ typedef long blkcnt_t;
 __SHIMU_STAGE1_SYSROOT_EOF__
 }
 
+# ---- Embedded Zero-GCC Self-Hosting Stage-2 C99 Compiler + Cross-OS Sysroot -
+emit_stage2_c() {
+if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat; elif [ -x /usr/bin/cat ]; then /usr/bin/cat; else while IFS= read -r _el || [ -n "$_el" ]; do printf '%s
+' "$_el"; done; fi <<'__SHIMU_STAGE2_C_EOF__'
+/* ============================================================================
+ * base/cc/stage2/s2.h — Clean-Room Multi-Target C99 Compiler (Stage-2)
+ *
+ * Written in strict portable C89 so shimu's self-hosted Stage-1 C89 compiler
+ * compiles it directly with zero host gcc/clang/as/ld/internet.
+ *
+ * Architecture:
+ *   C99 Preprocessor -> Lexer -> Type System -> Parser -> 28-Opcode Stack IR
+ *     -> x86_64 Backend (SysV AMD64 + Win64 MS-ABI)
+ *     -> AArch64 Backend (Linux AAPCS64 + Darwin AAPCS64)
+ *     -> Direct Binary Emitters:
+ *          linux-x86_64   (Dynamic/Static ELF64, libc.so.6, zero ld/crt1.o)
+ *          linux-arm64    (Dynamic/Static ELF64, libc.so.6, zero ld/crt1.o)
+ *          macos-arm64    (PIE Mach-O 64 + dyld bind + SHA-256 LC_CODE_SIGNATURE)
+ *          windows-x86_64 (PE32+ .exe multi-DLL IAT, zero MSVC/MinGW/link.exe)
+ * ============================================================================ */
+
+#ifndef S2_H
+#define S2_H
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(_WIN32)
+typedef long long          s2_i64;
+typedef unsigned long long s2_u64;
+#else
+typedef long               s2_i64;
+typedef unsigned long      s2_u64;
+#endif
+#define S2_U64_C(hi, lo) ((((s2_u64)(hi)) << 32) | ((s2_u64)(lo)))
+
+/* ---- Targets ------------------------------------------------------------- */
+
+#define TGT_LINUX_X64   0
+#define TGT_LINUX_ARM64 1
+#define TGT_MACOS_ARM64 2
+#define TGT_WIN_X64     3
+
+/* ---- Arena & Dynamic Buffers --------------------------------------------- */
+
+typedef struct S2Buf {
+  unsigned char *d;
+  long len;
+  long cap;
+} S2Buf;
+
+/* ---- Preprocessor Structures --------------------------------------------- */
+
+typedef struct S2Macro {
+  char  *name;
+  char  *body;
+  char **params;
+  int    nparams;     /* -1 = object-like, >=0 = function-like */
+  int    is_vararg;   /* 1 if last param is ... */
+  int    defined;
+} S2Macro;
+
+/* ---- Token Kinds --------------------------------------------------------- */
+
+enum {
+  TK_EOF = 0,
+  TK_IDENT = 256,
+  TK_INT,
+  TK_UINT,
+  TK_LONG,
+  TK_ULONG,
+  TK_FLOAT,
+  TK_DOUBLE,
+  TK_STR,
+  /* Multi-char operators */
+  TK_EQ, TK_NE, TK_LE, TK_GE,
+  TK_AND, TK_OR,
+  TK_SHL, TK_SHR,
+  TK_INC, TK_DEC, TK_ARROW,
+  TK_ADDEQ, TK_SUBEQ, TK_MULEQ, TK_DIVEQ, TK_MODEQ,
+  TK_ANDEQ, TK_OREQ, TK_XOREQ, TK_SHLEQ, TK_SHREQ,
+  TK_ELLIPSIS,
+  /* Keywords */
+  KW_VOID, KW_CHAR, KW_SHORT, KW_INT, KW_LONG,
+  KW_SIGNED, KW_UNSIGNED, KW_FLOAT, KW_DOUBLE, KW_BOOL,
+  KW_STRUCT, KW_UNION, KW_ENUM, KW_TYPEDEF,
+  KW_EXTERN, KW_STATIC, KW_AUTO, KW_REGISTER,
+  KW_CONST, KW_VOLATILE, KW_RESTRICT, KW_INLINE,
+  KW_IF, KW_ELSE, KW_WHILE, KW_FOR, KW_DO,
+  KW_SWITCH, KW_CASE, KW_DEFAULT,
+  KW_BREAK, KW_CONTINUE, KW_RETURN, KW_GOTO,
+  KW_SIZEOF, KW_OFFSETOF,
+  KW_ATTR, KW_ASM, KW_EXTENSION,
+  KW_VA_START, KW_VA_ARG, KW_VA_COPY, KW_VA_END,
+  KW_BSWAP32, KW_BSWAP64
+};
+
+typedef struct S2Tok {
+  int     kind;
+  char   *sval;
+  long    slen;
+  s2_u64  ival;
+  s2_u64  fbits;
+  char   *file;
+  long    line;
+} S2Tok;
+
+/* ---- C99 Type System ----------------------------------------------------- */
+
+enum {
+  TY_VOID = 0,
+  TY_BOOL,
+  TY_CHAR,
+  TY_UCHAR,
+  TY_SHORT,
+  TY_USHORT,
+  TY_INT,
+  TY_UINT,
+  TY_LONG,
+  TY_ULONG,
+  TY_FLOAT,
+  TY_DOUBLE,
+  TY_PTR,
+  TY_ARRAY,
+  TY_STRUCT,
+  TY_UNION,
+  TY_FUNC
+};
+
+typedef struct S2Type S2Type;
+typedef struct S2Field S2Field;
+typedef struct S2Param S2Param;
+
+struct S2Field {
+  char    *name;
+  S2Type  *type;
+  long     off;
+  int      bit_off;    /* >= 0 if bitfield */
+  int      bit_w;      /* > 0 if bitfield */
+  S2Field *next;
+};
+
+struct S2Param {
+  char    *name;
+  S2Type  *type;
+  S2Param *next;
+};
+
+struct S2Type {
+  int      kind;
+  long     size;
+  long     align;
+  S2Type  *base;        /* PTR pointee, ARRAY elem, FUNC return */
+  long     arr_len;     /* -1 = incomplete [] */
+  char    *tag;         /* STRUCT/UNION tag name */
+  S2Field *fields;
+  int      is_complete;
+  S2Param *params;
+  int      nparams;
+  int      is_vararg;
+  int      is_oldstyle;
+};
+
+/* ---- Symbols & Globals --------------------------------------------------- */
+
+typedef struct S2Local {
+  char   *name;
+  S2Type *type;
+  long    off;        /* negative offset from FP */
+  int     scope;
+  int     is_static;
+  long    static_gid; /* if is_static, global table index */
+} S2Local;
+
+typedef struct S2Global {
+  char   *name;
+  S2Type *type;
+  int     is_func;
+  int     is_static;
+  int     is_extern;
+  int     is_defined;  /* 0=decl only, 1=tentative/bss, 2=defined */
+  int     is_bss;
+  long    off;         /* offset in text (func), data, or bss */
+  long    size;
+  int     fn_idx;      /* index in G_FUNCS if is_func && defined */
+  int     imp_idx;     /* dynamic import index if undefined extern */
+  char   *dll_hint;    /* optional Win64 DLL name */
+} S2Global;
+
+typedef struct S2Typedef {
+  char   *name;
+  S2Type *type;
+  int     scope;
+} S2Typedef;
+
+typedef struct S2EnumVal {
+  char   *name;
+  s2_i64  val;
+  int     scope;
+} S2EnumVal;
+
+typedef struct S2Tag {
+  char   *name;
+  S2Type *type;
+  int     scope;
+} S2Tag;
+
+/* ---- Stack-Machine IR ---------------------------------------------------- */
+
+enum {
+  IR_NOP = 0,
+  IR_LABEL,      /* a = label_id */
+  IR_IMM,        /* V0 = (u64)a */
+  IR_LEA_LOCAL,  /* V0 = FP + a (signed) */
+  IR_LEA_GLOBAL, /* V0 = &global[a] + b */
+  IR_LEA_RO,     /* V0 = &rodata[a] */
+  IR_LEA_FUNC,   /* V0 = &func_global[a] */
+  IR_LOAD,       /* V0 = *(tykind a *)V0 */
+  IR_STORE,      /* *(tykind a *)pop(V1) = V0 (leaves V0) */
+  IR_MEMCPY,     /* memcpy(pop(V1), V0, a bytes), leaves V1 in V0 */
+  IR_ZERO,       /* memset(V0, 0, a bytes), leaves V0 */
+  IR_PUSH,       /* push V0 */
+  IR_POP_V1,     /* pop -> V1 */
+  IR_BINOP,      /* V0 = pop(V1) (op a) V0, tykind b */
+  IR_UNOP,       /* V0 = (op a) V0, tykind b */
+  IR_CAST,       /* V0 = cast(V0, from=a, to=b) */
+  IR_JMP,        /* jmp label a */
+  IR_JZ,         /* if (!V0) jmp label a; b = is_float */
+  IR_JNZ,        /* if (V0)  jmp label a; b = is_float */
+  IR_CALL,       /* call global a, sig_id b */
+  IR_CALL_IND,   /* call *(stack fn ptr), sig_id a */
+  IR_RET,        /* return V0, ret_tykind a */
+  IR_VA_START,   /* init va_list at addr V0; a = n_gp_named, b = n_fp_named */
+  IR_VA_COPY,    /* va_copy(dst=pop(V1), src=V0) */
+  IR_VA_ARG,     /* V0 = va_arg(ap_addr=V0, tykind=a) */
+  IR_BF_LOAD,    /* V0 = extract_bf(V0, bit_off=a, bit_w=b, signed=c) */
+  IR_BF_STORE    /* insert_bf(addr=pop(V1), val=V0, bit_off=a, bit_w=b, storage_ty=c) */
+};
+
+/* IR_UNOP sub-opcodes */
+enum {
+  UOP_NEG = 1,
+  UOP_BITNOT,
+  UOP_LNOT,
+  UOP_BSWAP32,
+  UOP_BSWAP64
+};
+
+/* Call argument ABI classes */
+#define ARG_GP  0
+#define ARG_FLT 1
+#define ARG_DBL 2
+
+typedef struct S2CallSig {
+  int nargs;
+  int nfixed;     /* number of fixed params (-1 if non-vararg / unknown) */
+  int is_vararg;
+  int ret_kind;   /* TY_* */
+  int arg_off;    /* offset into G_ARG_KINDS */
+} S2CallSig;
+
+typedef struct S2Op {
+  int    op;
+  s2_i64 a;
+  s2_i64 b;
+  s2_i64 c;
+} S2Op;
+
+typedef struct S2Func {
+  long    gid;
+  char   *name;
+  S2Type *type;
+  long    frame_sz;
+  int     nparams;
+  long   *param_offs;
+  int    *param_kinds; /* TY_* */
+  int     is_vararg;
+  int     n_gp_named;
+  int     n_fp_named;
+  int     nlabels;
+  S2Op   *ops;
+  long    nops;
+  long    cops;
+  long    text_off;    /* filled by backend */
+} S2Func;
+
+/* ---- Relocations & Dynamic Imports --------------------------------------- */
+
+#define RSEC_TEXT 0
+#define RSEC_DATA 1
+
+#define RK_ABS64     0  /* x64 abs64 (or data pointer) */
+#define RK_REL32     1  /* x64 call/jmp rel32 */
+#define RK_RIP32     2  /* x64 rip-relative disp32 */
+#define RK_A64_BL26  3  /* arm64 bl imm26 */
+#define RK_A64_ADRP  4  /* arm64 adrp+add pair (8 bytes) */
+#define RK_A64_GOT   5  /* arm64 adrp+ldr pair loading GOT slot (8 bytes) */
+
+#define RT_DATA   0
+#define RT_BSS    1
+#define RT_TEXT   2
+#define RT_GLOB   3
+#define RT_RODATA 4
+#define RT_GOT    5     /* target = imp_idx * 8 in GOT/IAT */
+
+typedef struct S2Reloc {
+  int    sec;
+  long   off;
+  int    kind;
+  int    tsec;
+  long   sym_id;
+  s2_i64 addend;
+} S2Reloc;
+
+typedef struct S2Import {
+  char *name;
+  int   is_func;
+  long  gid;
+  long  thunk_off; /* offset in .text of jump stub (for functions) */
+  char *dll;       /* Win64 DLL name */
+  int   dll_idx;
+  int   ord_in_dll;
+} S2Import;
+
+/* ---- Globals Declared in s2_main.c --------------------------------------- */
+
+extern int   G_TARGET;
+extern int   G_STATIC;
+extern char *G_ERR_FILE;
+extern long  G_ERR_LINE;
+extern int   G_PACK_ALIGN;
+extern int   G_PACK_STACK[32];
+extern int   G_PACK_SP;
+
+extern char  *G_INC_DIRS[64];
+extern int    G_NINC_DIRS;
+extern char  *G_LIBS[32];
+extern int    G_NLIBS;
+
+extern S2Tok *G_TOKS;
+extern long   G_NTOKS;
+extern long   G_CTOKS;
+extern long   G_POS;
+
+extern S2Type *T_VOID, *T_BOOL, *T_CHAR, *T_UCHAR, *T_SHORT, *T_USHORT;
+extern S2Type *T_INT, *T_UINT, *T_LONG, *T_ULONG, *T_FLOAT, *T_DOUBLE;
+extern S2Type *T_CHAR_PTR, *T_VOID_PTR;
+
+extern S2Global *G_GLOBS;
+extern long      G_NGLOBS;
+extern long      G_CGLOBS;
+
+extern S2Func *G_FUNCS;
+extern long    G_NFUNCS;
+extern long    G_CFUNCS;
+
+extern S2CallSig *G_CALL_SIGS;
+extern long       G_NCALL_SIGS;
+extern long       G_CCALL_SIGS;
+
+extern unsigned char *G_ARG_KINDS;
+extern long           G_NARG_KINDS;
+extern long           G_CARG_KINDS;
+
+extern S2Buf  G_TEXT;
+extern S2Buf  G_DATA;
+extern S2Buf  G_RODATA;
+extern long   G_BSS_LEN;
+
+extern S2Reloc *G_RELS;
+extern long     G_NRELS;
+extern long     G_CRELS;
+
+extern S2Import *G_IMPS;
+extern long      G_NIMPS;
+extern long      G_CIMPS;
+
+extern long G_ENTRY_OFF;
+
+/* ---- Common Utility Prototypes (s2_main.c) ------------------------------- */
+
+void *s2_alloc(long sz);
+void *s2_realloc(void *p, long sz);
+char *s2_strdup(const char *s);
+char *s2_strndup(const char *s, long n);
+
+void s2_die(const char *msg);
+void s2_die2(const char *a, const char *b);
+void s2_die_at(const char *file, long line, const char *msg);
+
+void buf_init(S2Buf *b);
+void buf_b(S2Buf *b, int v);
+void buf_n(S2Buf *b, const void *p, long n);
+void buf_s(S2Buf *b, const char *s);
+void buf_u16(S2Buf *b, unsigned long v);
+void buf_u32(S2Buf *b, unsigned long v);
+void buf_u64(S2Buf *b, s2_u64 v);
+void buf_be32(S2Buf *b, unsigned long v);
+void buf_be64(S2Buf *b, s2_u64 v);
+void buf_zero(S2Buf *b, long n);
+void buf_align(S2Buf *b, long al);
+void patch_u32(S2Buf *b, long off, unsigned long v);
+void patch_u64(S2Buf *b, long off, s2_u64 v);
+
+char *s2_read_file(const char *path, long *out_len);
+void  s2_write_file(const char *path, const unsigned char *data, long len, int exec_mode);
+
+/* ---- Preprocessor (s2_pp.c) ---------------------------------------------- */
+
+void  pp_init(void);
+void  pp_define_cli(const char *arg);
+void  pp_undef_cli(const char *name);
+void  pp_define_target_macros(void);
+void  pp_process_file(const char *path, S2Buf *out);
+void  pp_process_string(const char *src, long len, const char *fname, S2Buf *out);
+
+/* ---- Lexer (s2_lex.c) ---------------------------------------------------- */
+
+void  lex_reset(void);
+void  lex_all(const char *src, long len, const char *fname);
+s2_u64 s2_parse_double_bits(const char *s, long len);
+s2_u64 s2_double_to_float_bits(s2_u64 dbits);
+
+/* ---- Type System & Tables (s2_type.c) ------------------------------------ */
+
+void    type_init(void);
+S2Type *ty_new(int kind);
+S2Type *ty_ptr(S2Type *base);
+S2Type *ty_array(S2Type *base, long len);
+S2Type *ty_func(S2Type *ret);
+int     ty_is_int(S2Type *t);
+int     ty_is_flt(S2Type *t);
+int     ty_is_num(S2Type *t);
+int     ty_is_ptr(S2Type *t);
+int     ty_is_scalar(S2Type *t);
+int     ty_is_unsigned(S2Type *t);
+int     ty_is_agg(S2Type *t);
+long    ty_size(S2Type *t);
+long    ty_align(S2Type *t);
+S2Type *ty_decay(S2Type *t);
+S2Type *ty_usual_arith(S2Type *a, S2Type *b);
+S2Field *ty_find_field(S2Type *t, const char *name, long *out_off);
+
+void     scope_push(void);
+void     scope_pop(void);
+int      scope_depth(void);
+void     add_typedef(const char *name, S2Type *t);
+S2Type  *find_typedef(const char *name);
+void     add_enum_val(const char *name, s2_i64 v);
+int      find_enum_val(const char *name, s2_i64 *out_v);
+void     add_tag(const char *name, S2Type *t);
+S2Type  *find_tag(const char *name);
+S2Type  *find_tag_cur(const char *name);
+S2Local *add_local(const char *name, S2Type *t, long off);
+S2Local *find_local(const char *name);
+void     reset_locals(void);
+
+long add_global(const char *name, S2Type *t, int is_static, int is_extern);
+long find_global(const char *name);
+long alloc_bss(long sz, long al);
+long intern_str(const char *s, long slen);
+
+/* ---- Parser -> IR (s2_parse.c) ------------------------------------------- */
+
+void parse_translation_unit(void);
+
+/* ---- Reloc & Import Helpers (s2_main.c) ---------------------------------- */
+
+void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend);
+long s2_ensure_extern_func(const char *name);
+long get_or_add_import(long gid);
+void collect_imports(void);
+
+/* ---- Backends ------------------------------------------------------------ */
+
+void emit_x64_all(void);
+void emit_arm64_all(void);
+
+/* ---- Binary Emitters ----------------------------------------------------- */
+
+void write_elf64(const char *out_path);
+void write_macho64(const char *out_path);
+void write_pe64(const char *out_path);
+
+#endif /* S2_H */
+
+/* ============================================================================
+ * base/cc/stage2/s2_pp.c — Full C99 Preprocessor (Strict C89 Implementation)
+ *
+ * Supports:
+ *   #include "file" / <file> (relative to current file & -I search paths)
+ *   #define (object-like, function-like, variadic ... / __VA_ARGS__)
+ *   # stringification, ## token pasting, Blue Paint hide sets
+ *   #undef, #ifdef, #ifndef, #if, #elif, #else, #endif (full C99 #if exprs)
+ *   #line, #error, #pragma pack(push, N) / #pragma pack(pop)
+ *   __FILE__, __LINE__, __COUNTER__, predefined target macros
+ * ============================================================================ */
+
+
+static S2Macro *G_MACS;
+static long     G_NMACS;
+static long     G_CMACS;
+static long     G_PP_COUNTER;
+
+/* Hide-set stack for C89/C99 Blue Paint recursion prevention */
+static char *G_HIDE[128];
+static int   G_NHIDE;
+
+static int pp_is_id0(int c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+static int pp_is_id(int c) {
+  return pp_is_id0(c) || (c >= '0' && c <= '9');
+}
+static int pp_is_sp(int c) {
+  return c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v';
+}
+
+static int pp_is_hidden(const char *name) {
+  int i;
+  for (i = 0; i < G_NHIDE; i++) {
+    if (strcmp(G_HIDE[i], name) == 0) return 1;
+  }
+  return 0;
+}
+
+static S2Macro *pp_find_macro(const char *name) {
+  long i;
+  for (i = G_NMACS - 1; i >= 0; i--) {
+    if (G_MACS[i].defined && strcmp(G_MACS[i].name, name) == 0) {
+      return &G_MACS[i];
+    }
+  }
+  return NULL;
+}
+
+static void pp_undef(const char *name) {
+  long i;
+  for (i = 0; i < G_NMACS; i++) {
+    if (G_MACS[i].defined && strcmp(G_MACS[i].name, name) == 0) {
+      G_MACS[i].defined = 0;
+    }
+  }
+}
+
+static void pp_define_raw(const char *name, const char *body, char **params, int nparams, int is_vararg) {
+  S2Macro *m;
+  long i;
+  for (i = 0; i < G_NMACS; i++) {
+    if (strcmp(G_MACS[i].name, name) == 0) {
+      m = &G_MACS[i];
+      m->body = s2_strdup(body);
+      m->params = params;
+      m->nparams = nparams;
+      m->is_vararg = is_vararg;
+      m->defined = 1;
+      return;
+    }
+  }
+  if (G_NMACS >= G_CMACS) {
+    G_CMACS = G_CMACS ? G_CMACS * 2 : 256;
+    G_MACS = (S2Macro *)s2_realloc(G_MACS, G_CMACS * (long)sizeof(S2Macro));
+  }
+  m = &G_MACS[G_NMACS++];
+  m->name = s2_strdup(name);
+  m->body = s2_strdup(body);
+  m->params = params;
+  m->nparams = nparams;
+  m->is_vararg = is_vararg;
+  m->defined = 1;
+}
+
+void pp_init(void) {
+  G_MACS = NULL;
+  G_NMACS = 0;
+  G_CMACS = 0;
+  G_PP_COUNTER = 0;
+  G_NHIDE = 0;
+}
+
+void pp_define_cli(const char *arg) {
+  const char *eq = strchr(arg, '=');
+  if (eq) {
+    char *nm = s2_strndup(arg, (long)(eq - arg));
+    pp_define_raw(nm, eq + 1, NULL, -1, 0);
+  } else {
+    pp_define_raw(arg, "1", NULL, -1, 0);
+  }
+}
+
+void pp_undef_cli(const char *name) {
+  pp_undef(name);
+}
+
+void pp_define_target_macros(void) {
+  pp_define_raw("__STDC__", "1", NULL, -1, 0);
+  pp_define_raw("__STDC_HOSTED__", "1", NULL, -1, 0);
+  pp_define_raw("__STDC_VERSION__", "199901L", NULL, -1, 0);
+  pp_define_raw("__SHIMU_STAGE2__", "1", NULL, -1, 0);
+  if (G_STATIC) pp_define_raw("__S1_STATIC__", "1", NULL, -1, 0);
+  pp_define_raw("__SIZEOF_POINTER__", "8", NULL, -1, 0);
+  pp_define_raw("__SIZEOF_LONG__", (G_TARGET == TGT_WIN_X64) ? "4" : "8", NULL, -1, 0);
+  pp_define_raw("__SIZEOF_INT__", "4", NULL, -1, 0);
+  pp_define_raw("__SIZEOF_SHORT__", "2", NULL, -1, 0);
+  pp_define_raw("__SIZEOF_LONG_LONG__", "8", NULL, -1, 0);
+  pp_define_raw("__BYTE_ORDER__", "1234", NULL, -1, 0);
+  pp_define_raw("__ORDER_LITTLE_ENDIAN__", "1234", NULL, -1, 0);
+  pp_define_raw("__ORDER_BIG_ENDIAN__", "4321", NULL, -1, 0);
+  pp_define_raw("__LITTLE_ENDIAN__", "1", NULL, -1, 0);
+
+  if (G_TARGET == TGT_LINUX_X64) {
+    pp_define_raw("__linux__", "1", NULL, -1, 0);
+    pp_define_raw("__linux", "1", NULL, -1, 0);
+    pp_define_raw("__unix__", "1", NULL, -1, 0);
+    pp_define_raw("__unix", "1", NULL, -1, 0);
+    pp_define_raw("__x86_64__", "1", NULL, -1, 0);
+    pp_define_raw("__amd64__", "1", NULL, -1, 0);
+    pp_define_raw("__LP64__", "1", NULL, -1, 0);
+    pp_define_raw("__ELF__", "1", NULL, -1, 0);
+  } else if (G_TARGET == TGT_LINUX_ARM64) {
+    pp_define_raw("__linux__", "1", NULL, -1, 0);
+    pp_define_raw("__linux", "1", NULL, -1, 0);
+    pp_define_raw("__unix__", "1", NULL, -1, 0);
+    pp_define_raw("__unix", "1", NULL, -1, 0);
+    pp_define_raw("__aarch64__", "1", NULL, -1, 0);
+    pp_define_raw("__LP64__", "1", NULL, -1, 0);
+    pp_define_raw("__ELF__", "1", NULL, -1, 0);
+  } else if (G_TARGET == TGT_MACOS_ARM64) {
+    pp_define_raw("__APPLE__", "1", NULL, -1, 0);
+    pp_define_raw("__MACH__", "1", NULL, -1, 0);
+    pp_define_raw("__unix__", "1", NULL, -1, 0);
+    pp_define_raw("__aarch64__", "1", NULL, -1, 0);
+    pp_define_raw("__arm64__", "1", NULL, -1, 0);
+    pp_define_raw("__LP64__", "1", NULL, -1, 0);
+  } else if (G_TARGET == TGT_WIN_X64) {
+    pp_define_raw("_WIN32", "1", NULL, -1, 0);
+    pp_define_raw("_WIN64", "1", NULL, -1, 0);
+    pp_define_raw("__WIN32__", "1", NULL, -1, 0);
+    pp_define_raw("__x86_64__", "1", NULL, -1, 0);
+    pp_define_raw("_M_X64", "100", NULL, -1, 0);
+    pp_define_raw("_M_AMD64", "100", NULL, -1, 0);
+  }
+}
+
+/* Strip backslash-newline splices and replace comments with single space */
+static char *pp_clean_source(const char *src, long len, long *out_len) {
+  S2Buf b;
+  long i = 0;
+  buf_init(&b);
+  while (i < len) {
+    if (src[i] == '\\' && i + 1 < len && src[i + 1] == '\n') {
+      i += 2;
+      continue;
+    }
+    if (src[i] == '\\' && i + 2 < len && src[i + 1] == '\r' && src[i + 2] == '\n') {
+      i += 3;
+      continue;
+    }
+    if (src[i] == '"' || src[i] == '\'') {
+      char q = src[i];
+      buf_b(&b, q);
+      i++;
+      while (i < len) {
+        if (src[i] == '\\' && i + 1 < len && src[i + 1] == '\n') {
+          i += 2;
+          continue;
+        }
+        if (src[i] == '\\' && i + 2 < len && src[i + 1] == '\r' && src[i + 2] == '\n') {
+          i += 3;
+          continue;
+        }
+        if (src[i] == '\\' && i + 1 < len) {
+          buf_b(&b, src[i]);
+          buf_b(&b, src[i + 1]);
+          i += 2;
+          continue;
+        }
+        buf_b(&b, src[i]);
+        if (src[i] == q) { i++; break; }
+        i++;
+      }
+      continue;
+    }
+    if (src[i] == '/' && i + 1 < len && src[i + 1] == '/') {
+      buf_b(&b, ' ');
+      i += 2;
+      while (i < len && src[i] != '\n') {
+        if (src[i] == '\\' && i + 1 < len && src[i + 1] == '\n') {
+          buf_b(&b, '\n');
+          i += 2;
+          continue;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (src[i] == '/' && i + 1 < len && src[i + 1] == '*') {
+      buf_b(&b, ' ');
+      i += 2;
+      while (i < len) {
+        if (src[i] == '*' && i + 1 < len && src[i + 1] == '/') {
+          i += 2;
+          break;
+        }
+        if (src[i] == '\n') buf_b(&b, '\n');
+        i++;
+      }
+      continue;
+    }
+    if (src[i] == '\r') { i++; continue; }
+    buf_b(&b, src[i]);
+    i++;
+  }
+  buf_b(&b, 0);
+  *out_len = b.len - 1;
+  return (char *)b.d;
+}
+
+static void pp_expand_text(const char *s, long len, const char *fname, long line, S2Buf *out);
+
+static char *pp_trim(const char *s, long len) {
+  long a = 0, e = len;
+  while (a < e && pp_is_sp((unsigned char)s[a])) a++;
+  while (e > a && pp_is_sp((unsigned char)s[e - 1])) e--;
+  return s2_strndup(s + a, e - a);
+}
+
+static void pp_stringify(const char *arg, S2Buf *out) {
+  const char *p = arg;
+  int in_str = 0;
+  char q = 0;
+  int prev_sp = 0;
+  buf_b(out, '"');
+  while (*p && pp_is_sp((unsigned char)*p)) p++;
+  while (*p) {
+    if (!in_str && (*p == '"' || *p == '\'')) {
+      in_str = 1; q = *p;
+      if (*p == '"') buf_s(out, "\\\""); else buf_b(out, *p);
+      prev_sp = 0;
+      p++;
+      continue;
+    }
+    if (in_str) {
+      if (*p == '\\' && p[1]) {
+        buf_s(out, "\\\\");
+        if (p[1] == '"') buf_s(out, "\\\"");
+        else if (p[1] == '\\') buf_s(out, "\\\\");
+        else buf_b(out, p[1]);
+        p += 2;
+        continue;
+      }
+      if (*p == q) {
+        in_str = 0;
+        if (*p == '"') buf_s(out, "\\\""); else buf_b(out, *p);
+        p++;
+        continue;
+      }
+      buf_b(out, *p);
+      p++;
+      continue;
+    }
+    if (pp_is_sp((unsigned char)*p) || *p == '\n') {
+      if (!prev_sp) { buf_b(out, ' '); prev_sp = 1; }
+      p++;
+      continue;
+    }
+    prev_sp = 0;
+    if (*p == '\\' || *p == '"') buf_b(out, '\\');
+    buf_b(out, *p);
+    p++;
+  }
+  /* Trim trailing space before closing quote */
+  if (out->len > 1 && out->d[out->len - 1] == ' ') out->len--;
+  buf_b(out, '"');
+}
+
+static int pp_find_param(S2Macro *m, const char *name) {
+  int i;
+  for (i = 0; i < m->nparams; i++) {
+    if (strcmp(m->params[i], name) == 0) return i;
+  }
+  return -1;
+}
+
+static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname, long line, S2Buf *out) {
+  S2Buf raw;
+  const char *p = m->body;
+  long blen = (long)strlen(m->body);
+  long i = 0;
+  buf_init(&raw);
+
+  while (i < blen) {
+    /* Handle stringification # param */
+    if (p[i] == '#' && (i + 1 >= blen || p[i + 1] != '#')) {
+      long j = i + 1;
+      while (j < blen && pp_is_sp((unsigned char)p[j])) j++;
+      if (j < blen && pp_is_id0((unsigned char)p[j])) {
+        long k = j;
+        char *id;
+        int pidx;
+        while (k < blen && pp_is_id((unsigned char)p[k])) k++;
+        id = s2_strndup(p + j, k - j);
+        if (m->is_vararg && strcmp(id, "__VA_ARGS__") == 0) {
+          const char *va = (nargs > m->nparams) ? args[m->nparams] : "";
+          pp_stringify(va, &raw);
+          i = k;
+          continue;
+        }
+        pidx = pp_find_param(m, id);
+        if (pidx >= 0) {
+          pp_stringify(pidx < nargs ? args[pidx] : "", &raw);
+          i = k;
+          continue;
+        }
+      }
+    }
+    /* Handle ## token paste */
+    if (p[i] == '#' && i + 1 < blen && p[i + 1] == '#') {
+      long j = i + 2;
+      /* Trim trailing whitespace from raw */
+      while (raw.len > 0 && pp_is_sp(raw.d[raw.len - 1])) raw.len--;
+      while (j < blen && pp_is_sp((unsigned char)p[j])) j++;
+      /* GNU comma-elision for , ## __VA_ARGS__ */
+      if (m->is_vararg && j + 11 <= blen && memcmp(p + j, "__VA_ARGS__", 11) == 0 &&
+          (j + 11 == blen || !pp_is_id((unsigned char)p[j + 11]))) {
+        const char *va = (nargs > m->nparams) ? args[m->nparams] : "";
+        if (!va[0] && raw.len > 0 && raw.d[raw.len - 1] == ',') {
+          raw.len--;
+        } else {
+          buf_s(&raw, va);
+        }
+        i = j + 11;
+        continue;
+      }
+      if (j < blen && pp_is_id0((unsigned char)p[j])) {
+        long k = j;
+        char *id;
+        int pidx;
+        while (k < blen && pp_is_id((unsigned char)p[k])) k++;
+        id = s2_strndup(p + j, k - j);
+        pidx = pp_find_param(m, id);
+        if (pidx >= 0) {
+          buf_s(&raw, pidx < nargs ? args[pidx] : "");
+          i = k;
+          continue;
+        }
+        buf_n(&raw, p + j, k - j);
+        i = k;
+        continue;
+      }
+      i = j;
+      continue;
+    }
+    /* Skip strings/chars verbatim */
+    if (p[i] == '"' || p[i] == '\'') {
+      char q = p[i];
+      buf_b(&raw, q); i++;
+      while (i < blen) {
+        if (p[i] == '\\' && i + 1 < blen) {
+          buf_b(&raw, p[i]); buf_b(&raw, p[i + 1]); i += 2; continue;
+        }
+        buf_b(&raw, p[i]);
+        if (p[i] == q) { i++; break; }
+        i++;
+      }
+      continue;
+    }
+    /* Identifier: check parameter substitution */
+    if (pp_is_id0((unsigned char)p[i])) {
+      long j = i;
+      char *id;
+      int pidx;
+      int next_is_paste = 0;
+      long k;
+      while (j < blen && pp_is_id((unsigned char)p[j])) j++;
+      k = j;
+      while (k < blen && pp_is_sp((unsigned char)p[k])) k++;
+      if (k + 1 < blen && p[k] == '#' && p[k + 1] == '#') next_is_paste = 1;
+      id = s2_strndup(p + i, j - i);
+      if (m->is_vararg && strcmp(id, "__VA_ARGS__") == 0) {
+        const char *va = (nargs > m->nparams) ? args[m->nparams] : "";
+        if (next_is_paste) buf_s(&raw, va);
+        else pp_expand_text(va, (long)strlen(va), fname, line, &raw);
+        i = j;
+        continue;
+      }
+      pidx = pp_find_param(m, id);
+      if (pidx >= 0) {
+        const char *av = (pidx < nargs) ? args[pidx] : "";
+        if (next_is_paste) buf_s(&raw, av);
+        else pp_expand_text(av, (long)strlen(av), fname, line, &raw);
+        i = j;
+        continue;
+      }
+      buf_n(&raw, p + i, j - i);
+      i = j;
+      continue;
+    }
+    buf_b(&raw, p[i]);
+    i++;
+  }
+
+  /* Rescan with macro name in hide set */
+  if (G_NHIDE < 128) G_HIDE[G_NHIDE++] = m->name;
+  pp_expand_text((const char *)raw.d, raw.len, fname, line, out);
+  if (G_NHIDE > 0) G_NHIDE--;
+}
+
+static void pp_expand_text(const char *s, long len, const char *fname, long line, S2Buf *out) {
+  long i = 0;
+  while (i < len) {
+    if (s[i] == '"' || s[i] == '\'') {
+      char q = s[i];
+      buf_b(out, q); i++;
+      while (i < len) {
+        if (s[i] == '\\' && i + 1 < len) {
+          buf_b(out, s[i]); buf_b(out, s[i + 1]); i += 2; continue;
+        }
+        buf_b(out, s[i]);
+        if (s[i] == q) { i++; break; }
+        i++;
+      }
+      continue;
+    }
+    if (pp_is_id0((unsigned char)s[i])) {
+      long j = i;
+      char *id;
+      S2Macro *m;
+      while (j < len && pp_is_id((unsigned char)s[j])) j++;
+      id = s2_strndup(s + i, j - i);
+      if (strcmp(id, "__LINE__") == 0) {
+        char num[32];
+        snprintf(num, sizeof(num), "%ld", line);
+        buf_s(out, num);
+        i = j;
+        continue;
+      }
+      if (strcmp(id, "__FILE__") == 0) {
+        pp_stringify(fname ? fname : "<input>", out);
+        i = j;
+        continue;
+      }
+      if (strcmp(id, "__COUNTER__") == 0) {
+        char num[32];
+        snprintf(num, sizeof(num), "%ld", G_PP_COUNTER++);
+        buf_s(out, num);
+        i = j;
+        continue;
+      }
+      m = (!pp_is_hidden(id)) ? pp_find_macro(id) : NULL;
+      if (m && m->nparams < 0) {
+        /* Object-like macro */
+        if (G_NHIDE < 128) G_HIDE[G_NHIDE++] = m->name;
+        buf_b(out, ' ');
+        pp_expand_text(m->body, (long)strlen(m->body), fname, line, out);
+        buf_b(out, ' ');
+        if (G_NHIDE > 0) G_NHIDE--;
+        i = j;
+        continue;
+      }
+      if (m && m->nparams >= 0) {
+        /* Check for '(' following optional whitespace/newlines */
+        long k = j;
+        while (k < len && (pp_is_sp((unsigned char)s[k]) || s[k] == '\n')) k++;
+        if (k < len && s[k] == '(') {
+          char *args[128];
+          int nargs = 0;
+          int depth = 1;
+          long astart = k + 1;
+          long p2 = k + 1;
+          int closed = 0;
+          while (p2 < len && depth > 0) {
+            if (s[p2] == '"' || s[p2] == '\'') {
+              char q = s[p2++];
+              while (p2 < len) {
+                if (s[p2] == '\\' && p2 + 1 < len) { p2 += 2; continue; }
+                if (s[p2] == q) { p2++; break; }
+                p2++;
+              }
+              continue;
+            }
+            if (s[p2] == '(') { depth++; p2++; continue; }
+            if (s[p2] == ')') {
+              depth--;
+              if (depth == 0) {
+                if (nargs > 0 || p2 > astart || m->nparams > 0 || m->is_vararg) {
+                  char *tr = pp_trim(s + astart, p2 - astart);
+                  if (nargs < 128) args[nargs++] = tr;
+                }
+                p2++;
+                closed = 1;
+                break;
+              }
+              p2++;
+              continue;
+            }
+            if (s[p2] == ',' && depth == 1) {
+              if (m->is_vararg && nargs >= m->nparams) {
+                /* Keep remaining commas inside __VA_ARGS__ */
+                p2++;
+                continue;
+              }
+              if (nargs < 128) args[nargs++] = pp_trim(s + astart, p2 - astart);
+              p2++;
+              astart = p2;
+              continue;
+            }
+            p2++;
+          }
+          if (closed) {
+            /* If 0-arg call F() on 0-param macro, drop empty single arg */
+            if (m->nparams == 0 && !m->is_vararg && nargs == 1 && args[0][0] == '\0') {
+              nargs = 0;
+            }
+            buf_b(out, ' ');
+            pp_subst_macro(m, args, nargs, fname, line, out);
+            buf_b(out, ' ');
+            i = p2;
+            continue;
+          }
+        }
+      }
+      buf_n(out, s + i, j - i);
+      i = j;
+      continue;
+    }
+    buf_b(out, s[i]);
+    i++;
+  }
+}
+
+/* ---- Preprocessor #if Expression Evaluator ------------------------------- */
+
+typedef struct PpEval {
+  const char *s;
+  long        len;
+  long        pos;
+} PpEval;
+
+static void pe_skip(PpEval *e) {
+  while (e->pos < e->len && pp_is_sp((unsigned char)e->s[e->pos])) e->pos++;
+}
+
+static s2_i64 pe_expr(PpEval *e);
+
+static s2_i64 pe_parse_char(PpEval *e) {
+  s2_i64 v = 0;
+  e->pos++; /* skip '\'' */
+  if (e->pos < e->len && e->s[e->pos] == '\\') {
+    e->pos++;
+    if (e->pos < e->len) {
+      char c = e->s[e->pos++];
+      if (c == 'n') v = 10;
+      else if (c == 't') v = 9;
+      else if (c == 'r') v = 13;
+      else if (c == '0') v = 0;
+      else if (c == '\\') v = '\\';
+      else if (c == '\'') v = '\'';
+      else if (c == '"') v = '"';
+      else if (c == 'x') {
+        while (e->pos < e->len) {
+          char h = e->s[e->pos];
+          if (h >= '0' && h <= '9') { v = v * 16 + (h - '0'); e->pos++; }
+          else if (h >= 'a' && h <= 'f') { v = v * 16 + (h - 'a' + 10); e->pos++; }
+          else if (h >= 'A' && h <= 'F') { v = v * 16 + (h - 'A' + 10); e->pos++; }
+          else break;
+        }
+      } else v = (unsigned char)c;
+    }
+  } else if (e->pos < e->len) {
+    v = (unsigned char)e->s[e->pos++];
+  }
+  while (e->pos < e->len && e->s[e->pos] != '\'') e->pos++;
+  if (e->pos < e->len) e->pos++;
+  return v;
+}
+
+static s2_i64 pe_primary(PpEval *e) {
+  pe_skip(e);
+  if (e->pos >= e->len) return 0;
+  if (e->s[e->pos] == '(') {
+    s2_i64 v;
+    e->pos++;
+    v = pe_expr(e);
+    pe_skip(e);
+    if (e->pos < e->len && e->s[e->pos] == ')') e->pos++;
+    return v;
+  }
+  if (e->s[e->pos] == '\'') return pe_parse_char(e);
+  if (e->s[e->pos] >= '0' && e->s[e->pos] <= '9') {
+    s2_u64 v = 0;
+    if (e->s[e->pos] == '0' && e->pos + 1 < e->len && (e->s[e->pos + 1] == 'x' || e->s[e->pos + 1] == 'X')) {
+      e->pos += 2;
+      while (e->pos < e->len) {
+        char c = e->s[e->pos];
+        if (c >= '0' && c <= '9') { v = v * (s2_u64)16 + (s2_u64)(c - '0'); e->pos++; }
+        else if (c >= 'a' && c <= 'f') { v = v * (s2_u64)16 + (s2_u64)(c - 'a' + 10); e->pos++; }
+        else if (c >= 'A' && c <= 'F') { v = v * (s2_u64)16 + (s2_u64)(c - 'A' + 10); e->pos++; }
+        else break;
+      }
+    } else if (e->s[e->pos] == '0') {
+      e->pos++;
+      while (e->pos < e->len && e->s[e->pos] >= '0' && e->s[e->pos] <= '7') {
+        v = v * (s2_u64)8 + (s2_u64)(e->s[e->pos++] - '0');
+      }
+    } else {
+      while (e->pos < e->len && e->s[e->pos] >= '0' && e->s[e->pos] <= '9') {
+        v = v * (s2_u64)10 + (s2_u64)(e->s[e->pos++] - '0');
+      }
+    }
+    while (e->pos < e->len && (e->s[e->pos] == 'u' || e->s[e->pos] == 'U' || e->s[e->pos] == 'l' || e->s[e->pos] == 'L')) {
+      e->pos++;
+    }
+    return (s2_i64)v;
+  }
+  if (pp_is_id0((unsigned char)e->s[e->pos])) {
+    long st = e->pos;
+    while (e->pos < e->len && pp_is_id((unsigned char)e->s[e->pos])) e->pos++;
+    /* Unexpanded identifier in #if evaluates to 0 (or 1 for true) */
+    if (e->pos - st == 4 && memcmp(e->s + st, "true", 4) == 0) return 1;
+    return 0;
+  }
+  return 0;
+}
+
+static s2_i64 pe_unary(PpEval *e) {
+  pe_skip(e);
+  if (e->pos < e->len) {
+    char c = e->s[e->pos];
+    if (c == '+') { e->pos++; return pe_unary(e); }
+    if (c == '-') { e->pos++; return -pe_unary(e); }
+    if (c == '!') { e->pos++; return !pe_unary(e); }
+    if (c == '~') { e->pos++; return ~pe_unary(e); }
+  }
+  return pe_primary(e);
+}
+
+static s2_i64 pe_mul(PpEval *e) {
+  s2_i64 l = pe_unary(e);
+  for (;;) {
+    pe_skip(e);
+    if (e->pos < e->len && e->s[e->pos] == '*') { e->pos++; l = l * pe_unary(e); }
+    else if (e->pos < e->len && e->s[e->pos] == '/') { s2_i64 r; e->pos++; r = pe_unary(e); l = r ? l / r : 0; }
+    else if (e->pos < e->len && e->s[e->pos] == '%') { s2_i64 r; e->pos++; r = pe_unary(e); l = r ? l % r : 0; }
+    else break;
+  }
+  return l;
+}
+
+static s2_i64 pe_add(PpEval *e) {
+  s2_i64 l = pe_mul(e);
+  for (;;) {
+    pe_skip(e);
+    if (e->pos < e->len && e->s[e->pos] == '+') { e->pos++; l = l + pe_mul(e); }
+    else if (e->pos < e->len && e->s[e->pos] == '-') { e->pos++; l = l - pe_mul(e); }
+    else break;
+  }
+  return l;
+}
+
+static s2_i64 pe_shift(PpEval *e) {
+  s2_i64 l = pe_add(e);
+  for (;;) {
+    pe_skip(e);
+    if (e->pos + 1 < e->len && e->s[e->pos] == '<' && e->s[e->pos + 1] == '<') { e->pos += 2; l = (s2_i64)((s2_u64)l << (int)pe_add(e)); }
+    else if (e->pos + 1 < e->len && e->s[e->pos] == '>' && e->s[e->pos + 1] == '>') { e->pos += 2; l = l >> (int)pe_add(e); }
+    else break;
+  }
+  return l;
+}
+
+static s2_i64 pe_rel(PpEval *e) {
+  s2_i64 l = pe_shift(e);
+  for (;;) {
+    pe_skip(e);
+    if (e->pos + 1 < e->len && e->s[e->pos] == '<' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l <= pe_shift(e)); }
+    else if (e->pos + 1 < e->len && e->s[e->pos] == '>' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l >= pe_shift(e)); }
+    else if (e->pos < e->len && e->s[e->pos] == '<' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '<')) { e->pos++; l = (l < pe_shift(e)); }
+    else if (e->pos < e->len && e->s[e->pos] == '>' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '>')) { e->pos++; l = (l > pe_shift(e)); }
+    else break;
+  }
+  return l;
+}
+
+static s2_i64 pe_eq(PpEval *e) {
+  s2_i64 l = pe_rel(e);
+  for (;;) {
+    pe_skip(e);
+    if (e->pos + 1 < e->len && e->s[e->pos] == '=' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l == pe_rel(e)); }
+    else if (e->pos + 1 < e->len && e->s[e->pos] == '!' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l != pe_rel(e)); }
+    else break;
+  }
+  return l;
+}
+
+static s2_i64 pe_band(PpEval *e) {
+  s2_i64 l = pe_eq(e);
+  for (;;) {
+    pe_skip(e);
+    if (e->pos < e->len && e->s[e->pos] == '&' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '&')) {
+      e->pos++; l = l & pe_eq(e);
+    } else break;
+  }
+  return l;
+}
+
+static s2_i64 pe_bxor(PpEval *e) {
+  s2_i64 l = pe_band(e);
+  for (;;) {
+    pe_skip(e);
+    if (e->pos < e->len && e->s[e->pos] == '^') { e->pos++; l = l ^ pe_band(e); }
+    else break;
+  }
+  return l;
+}
+
+static s2_i64 pe_bor(PpEval *e) {
+  s2_i64 l = pe_bxor(e);
+  for (;;) {
+    pe_skip(e);
+    if (e->pos < e->len && e->s[e->pos] == '|' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '|')) {
+      e->pos++; l = l | pe_bxor(e);
+    } else break;
+  }
+  return l;
+}
+
+static s2_i64 pe_land(PpEval *e) {
+  s2_i64 l = pe_bor(e);
+  for (;;) {
+    pe_skip(e);
+    if (e->pos + 1 < e->len && e->s[e->pos] == '&' && e->s[e->pos + 1] == '&') {
+      s2_i64 r; e->pos += 2; r = pe_bor(e); l = (l && r);
+    } else break;
+  }
+  return l;
+}
+
+static s2_i64 pe_lor(PpEval *e) {
+  s2_i64 l = pe_land(e);
+  for (;;) {
+    pe_skip(e);
+    if (e->pos + 1 < e->len && e->s[e->pos] == '|' && e->s[e->pos + 1] == '|') {
+      s2_i64 r; e->pos += 2; r = pe_land(e); l = (l || r);
+    } else break;
+  }
+  return l;
+}
+
+static s2_i64 pe_expr(PpEval *e) {
+  s2_i64 c = pe_lor(e);
+  pe_skip(e);
+  if (e->pos < e->len && e->s[e->pos] == '?') {
+    s2_i64 t, f;
+    e->pos++;
+    t = pe_expr(e);
+    pe_skip(e);
+    if (e->pos < e->len && e->s[e->pos] == ':') e->pos++;
+    f = pe_expr(e);
+    return c ? t : f;
+  }
+  return c;
+}
+
+static s2_i64 pp_eval_if(const char *expr, long len, const char *fname, long line) {
+  /* First resolve defined(X) / defined X BEFORE macro expansion */
+  S2Buf pre, exp;
+  PpEval ev;
+  long i = 0;
+  buf_init(&pre);
+  while (i < len) {
+    if (pp_is_id0((unsigned char)expr[i])) {
+      long j = i;
+      while (j < len && pp_is_id((unsigned char)expr[j])) j++;
+      if (j - i == 7 && memcmp(expr + i, "defined", 7) == 0) {
+        long k = j;
+        int parens = 0;
+        long ns, ne;
+        char *nm;
+        while (k < len && pp_is_sp((unsigned char)expr[k])) k++;
+        if (k < len && expr[k] == '(') { parens = 1; k++; while (k < len && pp_is_sp((unsigned char)expr[k])) k++; }
+        ns = k;
+        while (k < len && pp_is_id((unsigned char)expr[k])) k++;
+        ne = k;
+        nm = s2_strndup(expr + ns, ne - ns);
+        if (parens) {
+          while (k < len && pp_is_sp((unsigned char)expr[k])) k++;
+          if (k < len && expr[k] == ')') k++;
+        }
+        buf_b(&pre, pp_find_macro(nm) ? '1' : '0');
+        i = k;
+        continue;
+      }
+      buf_n(&pre, expr + i, j - i);
+      i = j;
+      continue;
+    }
+    buf_b(&pre, expr[i]);
+    i++;
+  }
+  buf_init(&exp);
+  pp_expand_text((const char *)pre.d, pre.len, fname, line, &exp);
+  ev.s = (const char *)exp.d;
+  ev.len = exp.len;
+  ev.pos = 0;
+  return pe_expr(&ev);
+}
+
+static char *pp_resolve_include(const char *inc, int is_angle, const char *cur_file) {
+  char cand[1024];
+  FILE *f;
+  int i;
+  if (!is_angle && cur_file) {
+    const char *sl = strrchr(cur_file, '/');
+    if (sl) {
+      long dlen = (long)(sl - cur_file);
+      if (dlen + 1 + (long)strlen(inc) < (long)sizeof(cand) - 1) {
+        memcpy(cand, cur_file, (size_t)dlen);
+        cand[dlen] = '/';
+        strcpy(cand + dlen + 1, inc);
+        f = fopen(cand, "rb");
+        if (f) { fclose(f); return s2_strdup(cand); }
+      }
+    } else {
+      f = fopen(inc, "rb");
+      if (f) { fclose(f); return s2_strdup(inc); }
+    }
+  }
+  for (i = 0; i < G_NINC_DIRS; i++) {
+    snprintf(cand, sizeof(cand), "%s/%s", G_INC_DIRS[i], inc);
+    f = fopen(cand, "rb");
+    if (f) { fclose(f); return s2_strdup(cand); }
+  }
+  if (is_angle && cur_file) {
+    const char *sl = strrchr(cur_file, '/');
+    if (sl) {
+      long dlen = (long)(sl - cur_file);
+      if (dlen + 1 + (long)strlen(inc) < (long)sizeof(cand) - 1) {
+        memcpy(cand, cur_file, (size_t)dlen);
+        cand[dlen] = '/';
+        strcpy(cand + dlen + 1, inc);
+        f = fopen(cand, "rb");
+        if (f) { fclose(f); return s2_strdup(cand); }
+      }
+    }
+  }
+  return NULL;
+}
+
+static void pp_emit_line_marker(S2Buf *out, const char *fname, long line) {
+  char buf[1200];
+  snprintf(buf, sizeof(buf), "\n#line %ld \"%s\"\n", line, fname ? fname : "<input>");
+  buf_s(out, buf);
+}
+
+void pp_process_string(const char *src, long len, const char *fname, S2Buf *out) {
+  long clen = 0;
+  char *clean = pp_clean_source(src, len, &clen);
+  long pos = 0;
+  long line = 1;
+  int cond_active[128];
+  int cond_seen_true[128];
+  int cond_sp = 0;
+
+  cond_active[0] = 1;
+  cond_seen_true[0] = 1;
+  pp_emit_line_marker(out, fname, 1);
+
+  while (pos < clen) {
+    long lstart = pos;
+    long lend = pos;
+    long p;
+    while (lend < clen && clean[lend] != '\n') lend++;
+    pos = (lend < clen) ? lend + 1 : lend;
+
+    p = lstart;
+    while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;
+
+    if (p < lend && clean[p] == '#') {
+      long d0, d1;
+      char dir[64];
+      long dlen;
+      p++;
+      while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;
+      d0 = p;
+      while (p < lend && pp_is_id((unsigned char)clean[p])) p++;
+      d1 = p;
+      dlen = d1 - d0;
+      if (dlen >= (long)sizeof(dir)) dlen = (long)sizeof(dir) - 1;
+      memcpy(dir, clean + d0, (size_t)dlen);
+      dir[dlen] = '\0';
+      while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;
+
+      if (strcmp(dir, "ifdef") == 0 || strcmp(dir, "ifndef") == 0) {
+        int is_n = (dir[2] == 'n');
+        long n0 = p;
+        char *nm;
+        int ok = 0;
+        while (p < lend && pp_is_id((unsigned char)clean[p])) p++;
+        nm = s2_strndup(clean + n0, p - n0);
+        if (cond_sp >= 127) s2_die_at(fname, line, "#if nesting too deep");
+        if (cond_active[cond_sp]) {
+          int def = (pp_find_macro(nm) != NULL);
+          ok = is_n ? !def : def;
+        }
+        cond_sp++;
+        cond_active[cond_sp] = ok;
+        cond_seen_true[cond_sp] = ok;
+        buf_b(out, '\n');
+        line++;
+        continue;
+      }
+      if (strcmp(dir, "if") == 0) {
+        int ok = 0;
+        if (cond_sp >= 127) s2_die_at(fname, line, "#if nesting too deep");
+        if (cond_active[cond_sp]) {
+          ok = (pp_eval_if(clean + p, lend - p, fname, line) != 0);
+        }
+        cond_sp++;
+        cond_active[cond_sp] = ok;
+        cond_seen_true[cond_sp] = ok;
+        buf_b(out, '\n');
+        line++;
+        continue;
+      }
+      if (strcmp(dir, "elif") == 0) {
+        if (cond_sp <= 0) s2_die_at(fname, line, "#elif without #if");
+        if (cond_active[cond_sp - 1] && !cond_seen_true[cond_sp]) {
+          int ok = (pp_eval_if(clean + p, lend - p, fname, line) != 0);
+          cond_active[cond_sp] = ok;
+          if (ok) cond_seen_true[cond_sp] = 1;
+        } else {
+          cond_active[cond_sp] = 0;
+        }
+        buf_b(out, '\n');
+        line++;
+        continue;
+      }
+      if (strcmp(dir, "else") == 0) {
+        if (cond_sp <= 0) s2_die_at(fname, line, "#else without #if");
+        if (cond_active[cond_sp - 1] && !cond_seen_true[cond_sp]) {
+          cond_active[cond_sp] = 1;
+          cond_seen_true[cond_sp] = 1;
+        } else {
+          cond_active[cond_sp] = 0;
+        }
+        buf_b(out, '\n');
+        line++;
+        continue;
+      }
+      if (strcmp(dir, "endif") == 0) {
+        if (cond_sp <= 0) s2_die_at(fname, line, "#endif without #if");
+        cond_sp--;
+        buf_b(out, '\n');
+        line++;
+        continue;
+      }
+
+      if (!cond_active[cond_sp]) {
+        buf_b(out, '\n');
+        line++;
+        continue;
+      }
+
+      if (strcmp(dir, "define") == 0) {
+        long n0 = p;
+        char *nm;
+        while (p < lend && pp_is_id((unsigned char)clean[p])) p++;
+        nm = s2_strndup(clean + n0, p - n0);
+        if (p < lend && clean[p] == '(') {
+          char **params = (char **)s2_alloc(64 * (long)sizeof(char *));
+          int np = 0;
+          int is_va = 0;
+          p++; /* skip '(' */
+          while (p < lend) {
+            while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;
+            if (p < lend && clean[p] == ')') { p++; break; }
+            if (p + 2 < lend && clean[p] == '.' && clean[p + 1] == '.' && clean[p + 2] == '.') {
+              is_va = 1;
+              p += 3;
+              while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;
+              if (p < lend && clean[p] == ')') { p++; break; }
+              break;
+            }
+            if (pp_is_id0((unsigned char)clean[p])) {
+              long ps = p;
+              while (p < lend && pp_is_id((unsigned char)clean[p])) p++;
+              if (np < 64) params[np++] = s2_strndup(clean + ps, p - ps);
+              while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;
+              if (p < lend && clean[p] == ',') p++;
+            } else {
+              break;
+            }
+          }
+          while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;
+          pp_define_raw(nm, pp_trim(clean + p, lend - p), params, np, is_va);
+        } else {
+          while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;
+          pp_define_raw(nm, pp_trim(clean + p, lend - p), NULL, -1, 0);
+        }
+      } else if (strcmp(dir, "undef") == 0) {
+        long n0 = p;
+        while (p < lend && pp_is_id((unsigned char)clean[p])) p++;
+        pp_undef(s2_strndup(clean + n0, p - n0));
+      } else if (strcmp(dir, "include") == 0) {
+        S2Buf inc_exp;
+        const char *is;
+        long ilen;
+        int is_angle = 0;
+        char endc = '"';
+        long s0, s1;
+        char *inc_name;
+        char *full_path;
+        buf_init(&inc_exp);
+        if (p < lend && (clean[p] == '"' || clean[p] == '<')) {
+          buf_n(&inc_exp, clean + p, lend - p);
+        } else {
+          pp_expand_text(clean + p, lend - p, fname, line, &inc_exp);
+        }
+        is = (const char *)inc_exp.d;
+        ilen = inc_exp.len;
+        s0 = 0;
+        while (s0 < ilen && pp_is_sp((unsigned char)is[s0])) s0++;
+        if (s0 < ilen && is[s0] == '<') { is_angle = 1; endc = '>'; s0++; }
+        else if (s0 < ilen && is[s0] == '"') { is_angle = 0; endc = '"'; s0++; }
+        else s2_die_at(fname, line, "malformed #include");
+        s1 = s0;
+        while (s1 < ilen && is[s1] != endc) s1++;
+        inc_name = s2_strndup(is + s0, s1 - s0);
+        full_path = pp_resolve_include(inc_name, is_angle, fname);
+        if (!full_path) {
+          G_ERR_FILE = (char *)fname; G_ERR_LINE = line;
+          s2_die2("include file not found: ", inc_name);
+        }
+        pp_process_file(full_path, out);
+        pp_emit_line_marker(out, fname, line + 1);
+      } else if (strcmp(dir, "pragma") == 0) {
+        /* Forward #pragma pack(...) cleanly to lexer/parser via special marker */
+        if (lend - p >= 4 && memcmp(clean + p, "pack", 4) == 0) {
+          buf_s(out, "#pragma ");
+          buf_n(out, clean + p, lend - p);
+          buf_b(out, '\n');
+          line++;
+          continue;
+        }
+      } else if (strcmp(dir, "error") == 0) {
+        char *msg = s2_strndup(clean + p, lend - p);
+        s2_die_at(fname, line, msg);
+      }
+      buf_b(out, '\n');
+      line++;
+      continue;
+    }
+
+    if (!cond_active[cond_sp]) {
+      buf_b(out, '\n');
+      line++;
+      continue;
+    }
+
+    /* Normal line: may have multi-line function-like macro invocation! */
+    /* If line has unbalanced '(' at end, pull continuation lines until balanced */
+    {
+      S2Buf chunk;
+      long start_line = line;
+      buf_init(&chunk);
+      buf_n(&chunk, clean + lstart, lend - lstart);
+      for (;;) {
+        int par = 0;
+        long ci = 0;
+        int in_s = 0;
+        char qc = 0;
+        while (ci < chunk.len) {
+          char ch = (char)chunk.d[ci];
+          if (in_s) {
+            if (ch == '\\' && ci + 1 < chunk.len) { ci += 2; continue; }
+            if (ch == qc) in_s = 0;
+            ci++; continue;
+          }
+          if (ch == '"' || ch == '\'') { in_s = 1; qc = ch; ci++; continue; }
+          if (ch == '(') par++;
+          else if (ch == ')') par--;
+          ci++;
+        }
+        if (par > 0 && pos < clen) {
+          /* Check next line is not a # directive */
+          long np = pos;
+          while (np < clen && pp_is_sp((unsigned char)clean[np])) np++;
+          if (np < clen && clean[np] == '#') break;
+          {
+            long nl_end = pos;
+            while (nl_end < clen && clean[nl_end] != '\n') nl_end++;
+            buf_b(&chunk, '\n');
+            buf_n(&chunk, clean + pos, nl_end - pos);
+            pos = (nl_end < clen) ? nl_end + 1 : nl_end;
+            line++;
+          }
+        } else {
+          break;
+        }
+      }
+      pp_expand_text((const char *)chunk.d, chunk.len, fname, start_line, out);
+      buf_b(out, '\n');
+      line++;
+    }
+  }
+}
+
+void pp_process_file(const char *path, S2Buf *out) {
+  long len = 0;
+  char *src = s2_read_file(path, &len);
+  pp_process_string(src, len, path, out);
+}
+
+/* ============================================================================
+ * base/cc/stage2/s2_lex.c — C99 Lexer & IEEE-754 Float/Double Literal Parser
+ * ============================================================================ */
+
+
+/* Software IEEE-754 double parser (exact, zero libm dependency for Stage-1!) */
+static double s2_pow10(int exp) {
+  double r = 1.0;
+  double b = 10.0;
+  int neg = 0;
+  if (exp < 0) { neg = 1; exp = -exp; }
+  while (exp > 0) {
+    if (exp & 1) r = r * b;
+    b = b * b;
+    exp >>= 1;
+  }
+  return neg ? (1.0 / r) : r;
+}
+
+s2_u64 s2_parse_double_bits(const char *s, long len) {
+  double val = 0.0;
+  double frac = 0.1;
+  int exp = 0;
+  int eneg = 0;
+  long i = 0;
+  union { double d; s2_u64 u; } u;
+  while (i < len && s[i] >= '0' && s[i] <= '9') {
+    val = val * 10.0 + (double)(s[i] - '0');
+    i++;
+  }
+  if (i < len && s[i] == '.') {
+    i++;
+    while (i < len && s[i] >= '0' && s[i] <= '9') {
+      val = val + (double)(s[i] - '0') * frac;
+      frac = frac * 0.1;
+      i++;
+    }
+  }
+  if (i < len && (s[i] == 'e' || s[i] == 'E')) {
+    i++;
+    if (i < len && s[i] == '-') { eneg = 1; i++; }
+    else if (i < len && s[i] == '+') { i++; }
+    while (i < len && s[i] >= '0' && s[i] <= '9') {
+      exp = exp * 10 + (s[i] - '0');
+      i++;
+    }
+    if (eneg) exp = -exp;
+    val = val * s2_pow10(exp);
+  }
+  u.d = val;
+  return u.u;
+}
+
+s2_u64 s2_double_to_float_bits(s2_u64 dbits) {
+  union { double d; s2_u64 u; } du;
+  union { float f; unsigned int u; } fu;
+  du.u = dbits;
+  fu.f = (float)du.d;
+  return (s2_u64)fu.u;
+}
+
+static void tok_push(int kind, char *sval, long slen, s2_u64 ival, s2_u64 fbits, char *file, long line) {
+  S2Tok *t;
+  if (G_NTOKS >= G_CTOKS) {
+    G_CTOKS = G_CTOKS ? G_CTOKS * 2 : 4096;
+    G_TOKS = (S2Tok *)s2_realloc(G_TOKS, G_CTOKS * (long)sizeof(S2Tok));
+  }
+  t = &G_TOKS[G_NTOKS++];
+  t->kind = kind;
+  t->sval = sval;
+  t->slen = slen;
+  t->ival = ival;
+  t->fbits = fbits;
+  t->file = file;
+  t->line = line;
+}
+
+static int lex_kw(const char *s, long n) {
+  if (n == 2) {
+    if (memcmp(s, "if", 2) == 0) return KW_IF;
+    if (memcmp(s, "do", 2) == 0) return KW_DO;
+  } else if (n == 3) {
+    if (memcmp(s, "int", 3) == 0) return KW_INT;
+    if (memcmp(s, "for", 3) == 0) return KW_FOR;
+    if (memcmp(s, "asm", 3) == 0) return KW_ASM;
+  } else if (n == 4) {
+    if (memcmp(s, "void", 4) == 0) return KW_VOID;
+    if (memcmp(s, "char", 4) == 0) return KW_CHAR;
+    if (memcmp(s, "long", 4) == 0) return KW_LONG;
+    if (memcmp(s, "else", 4) == 0) return KW_ELSE;
+    if (memcmp(s, "case", 4) == 0) return KW_CASE;
+    if (memcmp(s, "enum", 4) == 0) return KW_ENUM;
+    if (memcmp(s, "auto", 4) == 0) return KW_AUTO;
+    if (memcmp(s, "goto", 4) == 0) return KW_GOTO;
+  } else if (n == 5) {
+    if (memcmp(s, "short", 5) == 0) return KW_SHORT;
+    if (memcmp(s, "float", 5) == 0) return KW_FLOAT;
+    if (memcmp(s, "const", 5) == 0) return KW_CONST;
+    if (memcmp(s, "while", 5) == 0) return KW_WHILE;
+    if (memcmp(s, "break", 5) == 0) return KW_BREAK;
+    if (memcmp(s, "union", 5) == 0) return KW_UNION;
+    if (memcmp(s, "_Bool", 5) == 0) return KW_BOOL;
+  } else if (n == 6) {
+    if (memcmp(s, "return", 6) == 0) return KW_RETURN;
+    if (memcmp(s, "struct", 6) == 0) return KW_STRUCT;
+    if (memcmp(s, "sizeof", 6) == 0) return KW_SIZEOF;
+    if (memcmp(s, "static", 6) == 0) return KW_STATIC;
+    if (memcmp(s, "extern", 6) == 0) return KW_EXTERN;
+    if (memcmp(s, "signed", 6) == 0) return KW_SIGNED;
+    if (memcmp(s, "double", 6) == 0) return KW_DOUBLE;
+    if (memcmp(s, "switch", 6) == 0) return KW_SWITCH;
+    if (memcmp(s, "inline", 6) == 0) return KW_INLINE;
+  } else if (n == 7) {
+    if (memcmp(s, "typedef", 7) == 0) return KW_TYPEDEF;
+    if (memcmp(s, "default", 7) == 0) return KW_DEFAULT;
+    if (memcmp(s, "__asm__", 7) == 0) return KW_ASM;
+  } else if (n == 8) {
+    if (memcmp(s, "unsigned", 8) == 0) return KW_UNSIGNED;
+    if (memcmp(s, "continue", 8) == 0) return KW_CONTINUE;
+    if (memcmp(s, "volatile", 8) == 0) return KW_VOLATILE;
+    if (memcmp(s, "register", 8) == 0) return KW_REGISTER;
+    if (memcmp(s, "restrict", 8) == 0) return KW_RESTRICT;
+    if (memcmp(s, "__inline", 8) == 0) return KW_INLINE;
+    if (memcmp(s, "offsetof", 8) == 0) return KW_OFFSETOF;
+  } else if (n == 9) {
+    if (memcmp(s, "__const__", 9) == 0) return KW_CONST;
+  } else if (n == 10) {
+    if (memcmp(s, "__inline__", 10) == 0) return KW_INLINE;
+    if (memcmp(s, "__restrict", 10) == 0) return KW_RESTRICT;
+  } else if (n == 12) {
+    if (memcmp(s, "__restrict__", 12) == 0) return KW_RESTRICT;
+    if (memcmp(s, "__volatile__", 12) == 0) return KW_VOLATILE;
+  } else if (n == 13) {
+    if (memcmp(s, "__attribute__", 13) == 0) return KW_ATTR;
+    if (memcmp(s, "__extension__", 13) == 0) return KW_EXTENSION;
+  } else if (n == 16) {
+    if (memcmp(s, "__builtin_va_arg", 16) == 0) return KW_VA_ARG;
+    if (memcmp(s, "__builtin_va_end", 16) == 0) return KW_VA_END;
+  } else if (n == 17) {
+    if (memcmp(s, "__builtin_va_copy", 17) == 0) return KW_VA_COPY;
+    if (memcmp(s, "__builtin_bswap32", 17) == 0) return KW_BSWAP32;
+    if (memcmp(s, "__builtin_bswap64", 17) == 0) return KW_BSWAP64;
+  } else if (n == 18) {
+    if (memcmp(s, "__builtin_va_start", 18) == 0) return KW_VA_START;
+    if (memcmp(s, "__builtin_offsetof", 18) == 0) return KW_OFFSETOF;
+  }
+  return TK_IDENT;
+}
+
+static int lex_esc(const char *s, long len, long *ip) {
+  long i = *ip;
+  char c;
+  if (i >= len) return 0;
+  c = s[i++];
+  if (c == 'n') { *ip = i; return '\n'; }
+  if (c == 't') { *ip = i; return '\t'; }
+  if (c == 'r') { *ip = i; return '\r'; }
+  if (c == 'b') { *ip = i; return '\b'; }
+  if (c == 'f') { *ip = i; return '\f'; }
+  if (c == 'v') { *ip = i; return '\v'; }
+  if (c == 'a') { *ip = i; return '\a'; }
+  if (c == '\\') { *ip = i; return '\\'; }
+  if (c == '\'') { *ip = i; return '\''; }
+  if (c == '"') { *ip = i; return '"'; }
+  if (c == '?') { *ip = i; return '?'; }
+  if (c == 'x') {
+    int v = 0;
+    while (i < len) {
+      char h = s[i];
+      if (h >= '0' && h <= '9') { v = v * 16 + (h - '0'); i++; }
+      else if (h >= 'a' && h <= 'f') { v = v * 16 + (h - 'a' + 10); i++; }
+      else if (h >= 'A' && h <= 'F') { v = v * 16 + (h - 'A' + 10); i++; }
+      else break;
+    }
+    *ip = i;
+    return v & 255;
+  }
+  if (c >= '0' && c <= '7') {
+    int v = c - '0';
+    int cnt = 1;
+    while (cnt < 3 && i < len && s[i] >= '0' && s[i] <= '7') {
+      v = v * 8 + (s[i++] - '0');
+      cnt++;
+    }
+    *ip = i;
+    return v & 255;
+  }
+  *ip = i;
+  return (unsigned char)c;
+}
+
+static int lex_is_id0(int c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$';
+}
+static int lex_is_id(int c) {
+  return lex_is_id0(c) || (c >= '0' && c <= '9');
+}
+
+void lex_reset(void) {
+  G_NTOKS = 0;
+  G_POS = 0;
+}
+
+void lex_all(const char *src, long len, const char *fname) {
+  long i = 0;
+  long line = 1;
+  char *cur_file = s2_strdup(fname ? fname : "<input>");
+
+  while (i < len) {
+    unsigned char c = (unsigned char)src[i];
+    if (c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v') { i++; continue; }
+    if (c == '\n') { line++; i++; continue; }
+
+    /* Handle #line markers and #pragma pack(...) */
+    if (c == '#') {
+      long ls = i + 1;
+      long le = ls;
+      while (le < len && src[le] != '\n') le++;
+      while (ls < le && (src[ls] == ' ' || src[ls] == '\t')) ls++;
+      if (le - ls >= 4 && memcmp(src + ls, "line", 4) == 0 && (ls + 4 == le || src[ls + 4] == ' ')) {
+        long p = ls + 4;
+        long nl = 0;
+        while (p < le && (src[p] == ' ' || src[p] == '\t')) p++;
+        while (p < le && src[p] >= '0' && src[p] <= '9') { nl = nl * 10 + (src[p++] - '0'); }
+        while (p < le && (src[p] == ' ' || src[p] == '\t')) p++;
+        if (p < le && src[p] == '"') {
+          long qs = ++p;
+          while (p < le && src[p] != '"') p++;
+          cur_file = s2_strndup(src + qs, p - qs);
+        }
+        line = nl;
+        i = (le < len) ? le + 1 : le;
+        continue;
+      }
+      if (le - ls >= 6 && memcmp(src + ls, "pragma", 6) == 0) {
+        /* Emit special pragma pack token or handle at parse time via synthetic keyword?
+           Handle directly as token '#' followed by 'pack' ... wait: easier to emit special token!
+           Actually even simpler: parse #pragma pack right here if we track it at parse time?
+           No! Lexing happens BEFORE parsing, so emit a synthetic token '#' + int val! */
+        long p = ls + 6;
+        while (p < le && (src[p] == ' ' || src[p] == '\t')) p++;
+        if (le - p >= 4 && memcmp(src + p, "pack", 4) == 0) {
+          p += 4;
+          while (p < le && (src[p] == ' ' || src[p] == '\t')) p++;
+          if (p < le && src[p] == '(') {
+            p++;
+            while (p < le && (src[p] == ' ' || src[p] == '\t')) p++;
+            if (le - p >= 4 && memcmp(src + p, "push", 4) == 0) {
+              long pv = 0;
+              p += 4;
+              while (p < le && (src[p] == ' ' || src[p] == '\t' || src[p] == ',')) p++;
+              while (p < le && src[p] >= '0' && src[p] <= '9') { pv = pv * 10 + (src[p++] - '0'); }
+              tok_push('#', "push", 4, (s2_u64)pv, (s2_u64)0, cur_file, line);
+            } else if (le - p >= 3 && memcmp(src + p, "pop", 3) == 0) {
+              tok_push('#', "pop", 3, (s2_u64)0, (s2_u64)0, cur_file, line);
+            } else if (p < le && src[p] >= '0' && src[p] <= '9') {
+              long pv = 0;
+              while (p < le && src[p] >= '0' && src[p] <= '9') { pv = pv * 10 + (src[p++] - '0'); }
+              tok_push('#', "set", 3, (s2_u64)pv, (s2_u64)0, cur_file, line);
+            } else {
+              tok_push('#', "set", 3, (s2_u64)0, (s2_u64)0, cur_file, line);
+            }
+          }
+        }
+      }
+      i = (le < len) ? le + 1 : le;
+      line++;
+      continue;
+    }
+
+    /* String literal (with adjacent literal concatenation!) */
+    if (c == '"') {
+      S2Buf sb;
+      long sline = line;
+      buf_init(&sb);
+      for (;;) {
+        i++; /* skip opening '"' */
+        while (i < len && src[i] != '"') {
+          if (src[i] == '\\') { i++; buf_b(&sb, lex_esc(src, len, &i)); }
+          else { if (src[i] == '\n') line++; buf_b(&sb, (unsigned char)src[i++]); }
+        }
+        if (i < len && src[i] == '"') i++;
+        /* Peek ahead past whitespace/newlines for another string literal */
+        {
+          long j = i;
+          long nlines = 0;
+          while (j < len && (src[j] == ' ' || src[j] == '\t' || src[j] == '\r' || src[j] == '\n')) {
+            if (src[j] == '\n') nlines++;
+            j++;
+          }
+          if (j < len && src[j] == '"') {
+            i = j; line += nlines;
+            continue;
+          }
+        }
+        break;
+      }
+      buf_b(&sb, 0);
+      tok_push(TK_STR, (char *)sb.d, sb.len - 1, (s2_u64)0, (s2_u64)0, cur_file, sline);
+      continue;
+    }
+
+    /* Char literal */
+    if (c == '\'') {
+      s2_u64 v = 0;
+      long sline = line;
+      i++;
+      while (i < len && src[i] != '\'') {
+        int ch;
+        if (src[i] == '\\') { i++; ch = lex_esc(src, len, &i); }
+        else { ch = (unsigned char)src[i++]; }
+        v = (v << 8) | (s2_u64)(unsigned char)ch;
+      }
+      if (i < len && src[i] == '\'') i++;
+      tok_push(TK_INT, NULL, 0, v, (s2_u64)0, cur_file, sline);
+      continue;
+    }
+
+    /* Number literal */
+    if ((c >= '0' && c <= '9') || (c == '.' && i + 1 < len && src[i + 1] >= '0' && src[i + 1] <= '9')) {
+      long st = i;
+      int is_hex = 0;
+      int is_flt = 0;
+      int is_u = 0;
+      int is_l = 0;
+      int is_f = 0;
+      s2_u64 iv = 0;
+      if (c == '0' && i + 1 < len && (src[i + 1] == 'x' || src[i + 1] == 'X')) {
+        is_hex = 1;
+        i += 2;
+        while (i < len) {
+          char h = src[i];
+          if (h >= '0' && h <= '9') { iv = iv * (s2_u64)16 + (s2_u64)(h - '0'); i++; }
+          else if (h >= 'a' && h <= 'f') { iv = iv * (s2_u64)16 + (s2_u64)(h - 'a' + 10); i++; }
+          else if (h >= 'A' && h <= 'F') { iv = iv * (s2_u64)16 + (s2_u64)(h - 'A' + 10); i++; }
+          else break;
+        }
+      } else {
+        while (i < len && src[i] >= '0' && src[i] <= '9') i++;
+        if (i < len && src[i] == '.') {
+          is_flt = 1; i++;
+          while (i < len && src[i] >= '0' && src[i] <= '9') i++;
+        }
+        if (i < len && (src[i] == 'e' || src[i] == 'E')) {
+          is_flt = 1; i++;
+          if (i < len && (src[i] == '+' || src[i] == '-')) i++;
+          while (i < len && src[i] >= '0' && src[i] <= '9') i++;
+        }
+      }
+      if (is_flt) {
+        long flen = i - st;
+        s2_u64 db;
+        if (i < len && (src[i] == 'f' || src[i] == 'F')) { is_f = 1; i++; }
+        else if (i < len && (src[i] == 'l' || src[i] == 'L')) { i++; }
+        db = s2_parse_double_bits(src + st, flen);
+        if (is_f) tok_push(TK_FLOAT, NULL, 0, (s2_u64)0, s2_double_to_float_bits(db), cur_file, line);
+        else tok_push(TK_DOUBLE, NULL, 0, (s2_u64)0, db, cur_file, line);
+        continue;
+      }
+      if (!is_hex) {
+        long p = st;
+        if (src[st] == '0' && i - st > 1) {
+          while (p < i) { iv = iv * (s2_u64)8 + (s2_u64)(src[p++] - '0'); }
+        } else {
+          while (p < i) { iv = iv * (s2_u64)10 + (s2_u64)(src[p++] - '0'); }
+        }
+      }
+      while (i < len && (src[i] == 'u' || src[i] == 'U' || src[i] == 'l' || src[i] == 'L')) {
+        if (src[i] == 'u' || src[i] == 'U') is_u = 1;
+        else is_l++;
+        i++;
+      }
+      if (is_u) {
+        int tk = (is_l > 0 || iv > (s2_u64)0xFFFFFFFFUL) ? TK_ULONG : TK_UINT;
+        tok_push(tk, NULL, 0, iv, (s2_u64)0, cur_file, line);
+      } else {
+        int tk = TK_INT;
+        if (is_l > 0 || iv > (s2_u64)0x7FFFFFFFUL) {
+          if (iv > S2_U64_C(0x7FFFFFFFUL, 0xFFFFFFFFUL)) tk = TK_ULONG;
+          else if (is_hex && is_l == 0 && iv <= (s2_u64)0xFFFFFFFFUL) tk = TK_UINT;
+          else tk = TK_LONG;
+        }
+        tok_push(tk, NULL, 0, iv, (s2_u64)0, cur_file, line);
+      }
+      continue;
+    }
+
+    /* Identifier or keyword */
+    if (lex_is_id0(c)) {
+      long st = i;
+      int kw;
+      while (i < len && lex_is_id((unsigned char)src[i])) i++;
+      /* Wide string/char prefix L"..." or L'...' -> treat as normal string/char */
+      if (i - st == 1 && src[st] == 'L' && i < len && (src[i] == '"' || src[i] == '\'')) {
+        continue;
+      }
+      kw = lex_kw(src + st, i - st);
+      if (kw == TK_IDENT) {
+        tok_push(TK_IDENT, s2_strndup(src + st, i - st), i - st, 0UL, 0UL, cur_file, line);
+      } else {
+        tok_push(kw, NULL, 0, 0UL, 0UL, cur_file, line);
+      }
+      continue;
+    }
+
+    /* 3-char punctuators */
+    if (i + 2 < len) {
+      if (src[i] == '.' && src[i + 1] == '.' && src[i + 2] == '.') { tok_push(TK_ELLIPSIS, NULL, 0, 0, 0, cur_file, line); i += 3; continue; }
+      if (src[i] == '<' && src[i + 1] == '<' && src[i + 2] == '=') { tok_push(TK_SHLEQ, NULL, 0, 0, 0, cur_file, line); i += 3; continue; }
+      if (src[i] == '>' && src[i + 1] == '>' && src[i + 2] == '=') { tok_push(TK_SHREQ, NULL, 0, 0, 0, cur_file, line); i += 3; continue; }
+    }
+
+    /* 2-char punctuators */
+    if (i + 1 < len) {
+      char c1 = src[i], c2 = src[i + 1];
+      int mk = 0;
+      if (c1 == '=' && c2 == '=') mk = TK_EQ;
+      else if (c1 == '!' && c2 == '=') mk = TK_NE;
+      else if (c1 == '<' && c2 == '=') mk = TK_LE;
+      else if (c1 == '>' && c2 == '=') mk = TK_GE;
+      else if (c1 == '&' && c2 == '&') mk = TK_AND;
+      else if (c1 == '|' && c2 == '|') mk = TK_OR;
+      else if (c1 == '<' && c2 == '<') mk = TK_SHL;
+      else if (c1 == '>' && c2 == '>') mk = TK_SHR;
+      else if (c1 == '+' && c2 == '+') mk = TK_INC;
+      else if (c1 == '-' && c2 == '-') mk = TK_DEC;
+      else if (c1 == '-' && c2 == '>') mk = TK_ARROW;
+      else if (c1 == '+' && c2 == '=') mk = TK_ADDEQ;
+      else if (c1 == '-' && c2 == '=') mk = TK_SUBEQ;
+      else if (c1 == '*' && c2 == '=') mk = TK_MULEQ;
+      else if (c1 == '/' && c2 == '=') mk = TK_DIVEQ;
+      else if (c1 == '%' && c2 == '=') mk = TK_MODEQ;
+      else if (c1 == '&' && c2 == '=') mk = TK_ANDEQ;
+      else if (c1 == '|' && c2 == '=') mk = TK_OREQ;
+      else if (c1 == '^' && c2 == '=') mk = TK_XOREQ;
+      if (mk) {
+        tok_push(mk, NULL, 0, 0, 0, cur_file, line);
+        i += 2;
+        continue;
+      }
+    }
+
+    /* Single-char punctuator */
+    tok_push((int)c, NULL, 0, 0, 0, cur_file, line);
+    i++;
+  }
+
+  tok_push(TK_EOF, NULL, 0, 0, 0, cur_file, line);
+}
+
+/* ============================================================================
+ * base/cc/stage2/s2_type.c — C99 Type System & Scoped Symbol Tables
+ * ============================================================================ */
+
+
+S2Type *T_VOID, *T_BOOL, *T_CHAR, *T_UCHAR, *T_SHORT, *T_USHORT;
+S2Type *T_INT, *T_UINT, *T_LONG, *T_ULONG, *T_FLOAT, *T_DOUBLE;
+S2Type *T_CHAR_PTR, *T_VOID_PTR;
+
+static int G_SCOPE = 0;
+
+static S2Typedef *G_TDEFS;
+static long       G_NTDEFS, G_CTDEFS;
+
+static S2EnumVal *G_ENUMS;
+static long       G_NENUMS, G_CENUMS;
+
+static S2Tag     *G_TAGS;
+static long       G_NTAGS, G_CTAGS;
+
+static S2Local   *G_LOCS;
+static long       G_NLOCS, G_CLOCS;
+
+static S2Type *mk_prim(int kind, long sz, long al) {
+  S2Type *t = (S2Type *)s2_alloc((long)sizeof(S2Type));
+  t->kind = kind;
+  t->size = sz;
+  t->align = al;
+  t->is_complete = (kind != TY_VOID);
+  return t;
+}
+
+void type_init(void) {
+  G_SCOPE = 0;
+  G_NTDEFS = 0; G_NENUMS = 0; G_NTAGS = 0; G_NLOCS = 0;
+  T_VOID   = mk_prim(TY_VOID,   0, 1);
+  T_BOOL   = mk_prim(TY_BOOL,   1, 1);
+  T_CHAR   = mk_prim(TY_CHAR,   1, 1);
+  T_UCHAR  = mk_prim(TY_UCHAR,  1, 1);
+  T_SHORT  = mk_prim(TY_SHORT,  2, 2);
+  T_USHORT = mk_prim(TY_USHORT, 2, 2);
+  T_INT    = mk_prim(TY_INT,    4, 4);
+  T_UINT   = mk_prim(TY_UINT,   4, 4);
+  T_LONG   = mk_prim(TY_LONG,   8, 8);
+  T_ULONG  = mk_prim(TY_ULONG,  8, 8);
+  T_FLOAT  = mk_prim(TY_FLOAT,  4, 4);
+  T_DOUBLE = mk_prim(TY_DOUBLE, 8, 8);
+  T_CHAR_PTR = ty_ptr(T_CHAR);
+  T_VOID_PTR = ty_ptr(T_VOID);
+}
+
+S2Type *ty_new(int kind) {
+  S2Type *t = (S2Type *)s2_alloc((long)sizeof(S2Type));
+  t->kind = kind;
+  t->align = 1;
+  return t;
+}
+
+S2Type *ty_ptr(S2Type *base) {
+  S2Type *t = ty_new(TY_PTR);
+  t->base = base;
+  t->size = 8;
+  t->align = 8;
+  t->is_complete = 1;
+  return t;
+}
+
+S2Type *ty_array(S2Type *base, long len) {
+  S2Type *t = ty_new(TY_ARRAY);
+  t->base = base;
+  t->arr_len = len;
+  t->align = ty_align(base);
+  t->size = (len >= 0) ? (len * ty_size(base)) : 0;
+  t->is_complete = (len >= 0);
+  return t;
+}
+
+S2Type *ty_func(S2Type *ret) {
+  S2Type *t = ty_new(TY_FUNC);
+  t->base = ret;
+  t->size = 8;
+  t->align = 8;
+  t->nparams = -1;
+  t->is_complete = 1;
+  return t;
+}
+
+int ty_is_int(S2Type *t) {
+  if (!t) return 0;
+  return t->kind >= TY_BOOL && t->kind <= TY_ULONG;
+}
+
+int ty_is_flt(S2Type *t) {
+  if (!t) return 0;
+  return t->kind == TY_FLOAT || t->kind == TY_DOUBLE;
+}
+
+int ty_is_num(S2Type *t) {
+  return ty_is_int(t) || ty_is_flt(t);
+}
+
+int ty_is_ptr(S2Type *t) {
+  if (!t) return 0;
+  return t->kind == TY_PTR || t->kind == TY_ARRAY || t->kind == TY_FUNC;
+}
+
+int ty_is_scalar(S2Type *t) {
+  return ty_is_num(t) || ty_is_ptr(t);
+}
+
+int ty_is_unsigned(S2Type *t) {
+  if (!t) return 0;
+  return t->kind == TY_BOOL || t->kind == TY_UCHAR || t->kind == TY_USHORT ||
+         t->kind == TY_UINT || t->kind == TY_ULONG || t->kind == TY_PTR ||
+         t->kind == TY_ARRAY || t->kind == TY_FUNC;
+}
+
+int ty_is_agg(S2Type *t) {
+  if (!t) return 0;
+  return t->kind == TY_STRUCT || t->kind == TY_UNION;
+}
+
+long ty_size(S2Type *t) {
+  if (!t) return 0;
+  if (t->kind == TY_ARRAY) {
+    if (t->arr_len < 0) return 0;
+    return t->arr_len * ty_size(t->base);
+  }
+  return t->size;
+}
+
+long ty_align(S2Type *t) {
+  if (!t) return 1;
+  if (t->kind == TY_ARRAY) return ty_align(t->base);
+  return t->align > 0 ? t->align : 1;
+}
+
+S2Type *ty_decay(S2Type *t) {
+  if (!t) return T_VOID;
+  if (t->kind == TY_ARRAY) return ty_ptr(t->base);
+  if (t->kind == TY_FUNC) return ty_ptr(t);
+  return t;
+}
+
+S2Type *ty_usual_arith(S2Type *a, S2Type *b) {
+  if (!a || !b) return T_INT;
+  if (a->kind == TY_DOUBLE || b->kind == TY_DOUBLE) return T_DOUBLE;
+  if (a->kind == TY_FLOAT || b->kind == TY_FLOAT) return T_FLOAT;
+  /* Integer promotion */
+  if (ty_size(a) < 4) a = T_INT;
+  if (ty_size(b) < 4) b = T_INT;
+  if (a->kind == TY_ULONG || b->kind == TY_ULONG) return T_ULONG;
+  if (a->kind == TY_LONG || b->kind == TY_LONG) return T_LONG;
+  if (a->kind == TY_UINT || b->kind == TY_UINT) return T_UINT;
+  return T_INT;
+}
+
+S2Field *ty_find_field(S2Type *t, const char *name, long *out_off) {
+  S2Field *f;
+  if (!t || !ty_is_agg(t)) return NULL;
+  for (f = t->fields; f; f = f->next) {
+    if (f->name && strcmp(f->name, name) == 0) {
+      if (out_off) *out_off = f->off;
+      return f;
+    }
+    if ((!f->name || !f->name[0]) && ty_is_agg(f->type)) {
+      long sub_off = 0;
+      S2Field *sub = ty_find_field(f->type, name, &sub_off);
+      if (sub) {
+        if (out_off) *out_off = f->off + sub_off;
+        return sub;
+      }
+    }
+  }
+  return NULL;
+}
+
+/* ---- Scoped Symbol Tables ------------------------------------------------ */
+
+void scope_push(void) { G_SCOPE++; }
+
+void scope_pop(void) {
+  while (G_NTDEFS > 0 && G_TDEFS[G_NTDEFS - 1].scope == G_SCOPE) G_NTDEFS--;
+  while (G_NENUMS > 0 && G_ENUMS[G_NENUMS - 1].scope == G_SCOPE) G_NENUMS--;
+  while (G_NTAGS  > 0 && G_TAGS[G_NTAGS - 1].scope   == G_SCOPE) G_NTAGS--;
+  while (G_NLOCS  > 0 && G_LOCS[G_NLOCS - 1].scope   == G_SCOPE) G_NLOCS--;
+  G_SCOPE--;
+}
+
+int scope_depth(void) { return G_SCOPE; }
+
+void add_typedef(const char *name, S2Type *t) {
+  long i;
+  for (i = G_NTDEFS - 1; i >= 0 && G_TDEFS[i].scope == G_SCOPE; i--) {
+    if (strcmp(G_TDEFS[i].name, name) == 0) {
+      G_TDEFS[i].type = t;
+      return;
+    }
+  }
+  if (G_NTDEFS >= G_CTDEFS) {
+    G_CTDEFS = G_CTDEFS ? G_CTDEFS * 2 : 256;
+    G_TDEFS = (S2Typedef *)s2_realloc(G_TDEFS, G_CTDEFS * (long)sizeof(S2Typedef));
+  }
+  G_TDEFS[G_NTDEFS].name = s2_strdup(name);
+  G_TDEFS[G_NTDEFS].type = t;
+  G_TDEFS[G_NTDEFS].scope = G_SCOPE;
+  G_NTDEFS++;
+}
+
+S2Type *find_typedef(const char *name) {
+  long i;
+  /* A local variable in an inner scope shadows a typedef of the same name */
+  S2Local *loc = find_local(name);
+  int loc_sc = loc ? loc->scope : -1;
+  for (i = G_NTDEFS - 1; i >= 0; i--) {
+    if (G_TDEFS[i].scope < loc_sc) return NULL;
+    if (strcmp(G_TDEFS[i].name, name) == 0) return G_TDEFS[i].type;
+  }
+  return NULL;
+}
+
+void add_enum_val(const char *name, s2_i64 v) {
+  if (G_NENUMS >= G_CENUMS) {
+    G_CENUMS = G_CENUMS ? G_CENUMS * 2 : 256;
+    G_ENUMS = (S2EnumVal *)s2_realloc(G_ENUMS, G_CENUMS * (long)sizeof(S2EnumVal));
+  }
+  G_ENUMS[G_NENUMS].name = s2_strdup(name);
+  G_ENUMS[G_NENUMS].val = v;
+  G_ENUMS[G_NENUMS].scope = G_SCOPE;
+  G_NENUMS++;
+}
+
+int find_enum_val(const char *name, s2_i64 *out_v) {
+  long i;
+  for (i = G_NENUMS - 1; i >= 0; i--) {
+    if (strcmp(G_ENUMS[i].name, name) == 0) {
+      if (out_v) *out_v = G_ENUMS[i].val;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+void add_tag(const char *name, S2Type *t) {
+  if (G_NTAGS >= G_CTAGS) {
+    G_CTAGS = G_CTAGS ? G_CTAGS * 2 : 128;
+    G_TAGS = (S2Tag *)s2_realloc(G_TAGS, G_CTAGS * (long)sizeof(S2Tag));
+  }
+  G_TAGS[G_NTAGS].name = s2_strdup(name);
+  G_TAGS[G_NTAGS].type = t;
+  G_TAGS[G_NTAGS].scope = G_SCOPE;
+  G_NTAGS++;
+}
+
+S2Type *find_tag(const char *name) {
+  long i;
+  for (i = G_NTAGS - 1; i >= 0; i--) {
+    if (strcmp(G_TAGS[i].name, name) == 0) return G_TAGS[i].type;
+  }
+  return NULL;
+}
+
+S2Type *find_tag_cur(const char *name) {
+  long i;
+  for (i = G_NTAGS - 1; i >= 0 && G_TAGS[i].scope == G_SCOPE; i--) {
+    if (strcmp(G_TAGS[i].name, name) == 0) return G_TAGS[i].type;
+  }
+  return NULL;
+}
+
+S2Local *add_local(const char *name, S2Type *t, long off) {
+  S2Local *l;
+  if (G_NLOCS >= G_CLOCS) {
+    G_CLOCS = G_CLOCS ? G_CLOCS * 2 : 128;
+    G_LOCS = (S2Local *)s2_realloc(G_LOCS, G_CLOCS * (long)sizeof(S2Local));
+  }
+  l = &G_LOCS[G_NLOCS++];
+  l->name = s2_strdup(name);
+  l->type = t;
+  l->off = off;
+  l->scope = G_SCOPE;
+  l->is_static = 0;
+  l->static_gid = -1;
+  return l;
+}
+
+S2Local *find_local(const char *name) {
+  long i;
+  for (i = G_NLOCS - 1; i >= 0; i--) {
+    if (strcmp(G_LOCS[i].name, name) == 0) return &G_LOCS[i];
+  }
+  return NULL;
+}
+
+void reset_locals(void) { G_NLOCS = 0; }
+
+/* ---- Global Symbol Table & Data Allocation ------------------------------- */
+
+long find_global(const char *name) {
+  long i;
+  for (i = G_NGLOBS - 1; i >= 0; i--) {
+    if (strcmp(G_GLOBS[i].name, name) == 0) return i;
+  }
+  return -1;
+}
+
+long add_global(const char *name, S2Type *t, int is_static, int is_extern) {
+  long idx = find_global(name);
+  S2Global *g;
+  if (idx >= 0) {
+    g = &G_GLOBS[idx];
+    /* Upgrade incomplete array or unprototyped function type when refined */
+    if (t) {
+      if (g->type->kind == TY_ARRAY && g->type->arr_len < 0 && t->kind == TY_ARRAY && t->arr_len >= 0) {
+        g->type = t;
+      } else if (g->type->kind == TY_FUNC && t->kind == TY_FUNC) {
+        if (g->type->nparams < 0 && t->nparams >= 0) g->type = t;
+      }
+    }
+    if (is_static) g->is_static = 1;
+    if (!is_extern) g->is_extern = 0;
+    return idx;
+  }
+  if (G_NGLOBS >= G_CGLOBS) {
+    G_CGLOBS = G_CGLOBS ? G_CGLOBS * 2 : 512;
+    G_GLOBS = (S2Global *)s2_realloc(G_GLOBS, G_CGLOBS * (long)sizeof(S2Global));
+  }
+  idx = G_NGLOBS++;
+  g = &G_GLOBS[idx];
+  memset(g, 0, sizeof(S2Global));
+  g->name = s2_strdup(name);
+  g->type = t;
+  g->is_func = (t && t->kind == TY_FUNC);
+  g->is_static = is_static;
+  g->is_extern = is_extern;
+  g->fn_idx = -1;
+  g->imp_idx = -1;
+  return idx;
+}
+
+long alloc_bss(long sz, long al) {
+  long off;
+  if (al > 1) {
+    long rem = G_BSS_LEN % al;
+    if (rem != 0) G_BSS_LEN += (al - rem);
+  }
+  off = G_BSS_LEN;
+  if (sz < 1) sz = 1;
+  G_BSS_LEN += sz;
+  return off;
+}
+
+long intern_str(const char *s, long slen) {
+  long off = G_RODATA.len;
+  buf_n(&G_RODATA, s, slen);
+  buf_b(&G_RODATA, 0);
+  return off;
+}
+
+/* ============================================================================
+ * base/cc/stage2/s2_parse.c — Target-Independent C99 Parser -> Stack IR
+ *
+ * Parses full C99 (mixed declarations, for-init declarations, compound
+ * literals, designated field & index initializers, structs/unions/bitfields/
+ * #pragma pack, enums, switch, do/while, goto/labels, local static vars,
+ * function pointers, variadics, float/double) and emits 28-opcode Stack IR.
+ * ============================================================================ */
+
+
+/* ---- Current Function & Control-Flow State ------------------------------- */
+
+static S2Func *CUR_FN = NULL;
+static long    CUR_FRAME = 0;
+static long    G_STATIC_SEQ = 0;
+
+typedef struct S2Ctrl {
+  int     is_switch;
+  int     break_lbl;
+  int     cont_lbl;
+  long    sw_slot;     /* local FP offset of switch selector */
+  int     def_lbl;     /* -1 if none */
+  s2_i64 *case_vals;
+  int    *case_lbls;
+  long    ncases;
+  long    ccases;
+} S2Ctrl;
+
+static S2Ctrl G_CTRL[64];
+static int    G_NCTRL = 0;
+
+typedef struct S2GotoLbl {
+  char *name;
+  int   lbl;
+  int   defined;
+} S2GotoLbl;
+
+static S2GotoLbl G_GLBLS[256];
+static int       G_NGLBLS = 0;
+
+/* ---- Token Cursor Helpers ------------------------------------------------ */
+
+static S2Tok *pk_at(long off) {
+  long p = G_POS + off;
+  if (p >= G_NTOKS) p = G_NTOKS - 1;
+  return &G_TOKS[p];
+}
+static S2Tok *pk(void) { return pk_at(0); }
+static int    tk(void) { return pk()->kind; }
+
+static void sync_err_loc(void) {
+  S2Tok *t = pk();
+  G_ERR_FILE = t->file;
+  G_ERR_LINE = t->line;
+}
+
+static void handle_pragmas(void) {
+  while (G_POS < G_NTOKS && G_TOKS[G_POS].kind == '#') {
+    S2Tok *t = &G_TOKS[G_POS++];
+    if (t->sval && strcmp(t->sval, "push") == 0) {
+      if (G_PACK_SP < 32) G_PACK_STACK[G_PACK_SP++] = G_PACK_ALIGN;
+      if (t->ival > 0) G_PACK_ALIGN = (int)t->ival;
+    } else if (t->sval && strcmp(t->sval, "pop") == 0) {
+      if (G_PACK_SP > 0) G_PACK_ALIGN = G_PACK_STACK[--G_PACK_SP];
+      else G_PACK_ALIGN = 0;
+    } else {
+      G_PACK_ALIGN = (int)t->ival;
+    }
+  }
+}
+
+static S2Tok *adv(void) {
+  S2Tok *t;
+  handle_pragmas();
+  t = pk();
+  G_ERR_FILE = t->file;
+  G_ERR_LINE = t->line;
+  if (G_POS + 1 < G_NTOKS) G_POS++;
+  handle_pragmas();
+  return t;
+}
+
+static int consume(int k) {
+  handle_pragmas();
+  if (tk() == k) { adv(); return 1; }
+  return 0;
+}
+
+static void expect(int k, const char *msg) {
+  handle_pragmas();
+  sync_err_loc();
+  if (tk() != k) s2_die(msg);
+  adv();
+}
+
+static void skip_attrs(void) {
+  handle_pragmas();
+  while (tk() == KW_ATTR || tk() == KW_EXTENSION) {
+    if (tk() == KW_EXTENSION) { adv(); continue; }
+    adv();
+    if (tk() == '(') {
+      int d = 1; adv();
+      while (d > 0 && tk() != TK_EOF) {
+        if (tk() == '(') d++;
+        else if (tk() == ')') d--;
+        adv();
+      }
+    }
+  }
+}
+
+/* ---- IR Emission Helpers ------------------------------------------------- */
+
+static int new_lbl(void) {
+  return CUR_FN->nlabels++;
+}
+
+static void ir_emit(int op, s2_i64 a, s2_i64 b, s2_i64 c) {
+  S2Op *o;
+  if (!CUR_FN) return;
+  if (CUR_FN->nops >= CUR_FN->cops) {
+    CUR_FN->cops = CUR_FN->cops ? CUR_FN->cops * 2 : 256;
+    CUR_FN->ops = (S2Op *)s2_realloc(CUR_FN->ops, CUR_FN->cops * (long)sizeof(S2Op));
+  }
+  o = &CUR_FN->ops[CUR_FN->nops++];
+  o->op = op; o->a = a; o->b = b; o->c = c;
+}
+
+static void ir_lbl(int l) { ir_emit(IR_LABEL, l, 0, 0); }
+
+static long alloc_local_slot(long sz, long al) {
+  if (al < 1) al = 1;
+  if (sz < 1) sz = 1;
+  CUR_FRAME += sz;
+  if (al > 1) {
+    long rem = CUR_FRAME % al;
+    if (rem != 0) CUR_FRAME += (al - rem);
+  }
+  return -CUR_FRAME;
+}
+
+static long add_call_sig(int nargs, int nfixed, int is_vararg, int ret_kind, const unsigned char *akinds) {
+  long sid, aoff;
+  S2CallSig *cs;
+  if (G_NARG_KINDS + nargs > G_CARG_KINDS) {
+    G_CARG_KINDS = G_CARG_KINDS ? G_CARG_KINDS * 2 + nargs : 512 + nargs;
+    G_ARG_KINDS = (unsigned char *)s2_realloc(G_ARG_KINDS, G_CARG_KINDS);
+  }
+  aoff = G_NARG_KINDS;
+  if (nargs > 0) memcpy(G_ARG_KINDS + aoff, akinds, (size_t)nargs);
+  G_NARG_KINDS += nargs;
+
+  if (G_NCALL_SIGS >= G_CCALL_SIGS) {
+    G_CCALL_SIGS = G_CCALL_SIGS ? G_CCALL_SIGS * 2 : 256;
+    G_CALL_SIGS = (S2CallSig *)s2_realloc(G_CALL_SIGS, G_CCALL_SIGS * (long)sizeof(S2CallSig));
+  }
+  sid = G_NCALL_SIGS++;
+  cs = &G_CALL_SIGS[sid];
+  cs->nargs = nargs;
+  cs->nfixed = nfixed;
+  cs->is_vararg = is_vararg;
+  cs->ret_kind = ret_kind;
+  cs->arg_off = (int)aoff;
+  return sid;
+}
+
+static int find_or_add_goto_lbl(const char *name) {
+  int i;
+  for (i = 0; i < G_NGLBLS; i++) {
+    if (strcmp(G_GLBLS[i].name, name) == 0) return i;
+  }
+  if (G_NGLBLS >= 256) s2_die("too many goto labels in function");
+  G_GLBLS[G_NGLBLS].name = s2_strdup(name);
+  G_GLBLS[G_NGLBLS].lbl = new_lbl();
+  G_GLBLS[G_NGLBLS].defined = 0;
+  return G_NGLBLS++;
+}
+
+/* ---- Forward Declarations ------------------------------------------------ */
+
+static s2_i64  parse_const_expr(void);
+static S2Type *parse_type_name(void);
+static S2Type *parse_decl_specs(int *is_typedef, int *is_static, int *is_extern);
+static S2Type *parse_declarator(S2Type *base, char **out_name);
+static S2Type *parse_expr(void);
+static S2Type *parse_assign(void);
+static S2Type *parse_unary(int *is_lval, S2Field **out_bf);
+static S2Type *parse_expr_lval(int *is_lval, S2Field **out_bf);
+static void    parse_stmt(void);
+static void    parse_compound(int push_scope);
+static void    parse_local_init(S2Type *t, long base_off);
+static void    parse_global_init(S2Type *t, long base_off);
+
+static int is_type_start_tok(S2Tok *t) {
+  int k = t->kind;
+  if (k == KW_VOID || k == KW_CHAR || k == KW_SHORT || k == KW_INT ||
+      k == KW_LONG || k == KW_SIGNED || k == KW_UNSIGNED || k == KW_FLOAT ||
+      k == KW_DOUBLE || k == KW_BOOL || k == KW_STRUCT || k == KW_UNION ||
+      k == KW_ENUM || k == KW_TYPEDEF || k == KW_EXTERN || k == KW_STATIC ||
+      k == KW_AUTO || k == KW_REGISTER || k == KW_CONST || k == KW_VOLATILE ||
+      k == KW_RESTRICT || k == KW_INLINE || k == KW_ATTR || k == KW_EXTENSION) {
+    return 1;
+  }
+  if (k == TK_IDENT && find_typedef(t->sval) != NULL) return 1;
+  return 0;
+}
+
+static int is_type_start(void) {
+  handle_pragmas();
+  return is_type_start_tok(pk());
+}
+
+/* ---- Constant Expression Evaluator --------------------------------------- */
+
+static s2_i64 ce_cond(void);
+
+static s2_i64 ce_primary(void) {
+  s2_i64 v;
+  handle_pragmas();
+  sync_err_loc();
+  if (consume('(')) {
+    v = ce_cond();
+    expect(')', "expected ')' in constant expression");
+    return v;
+  }
+  if (tk() == TK_INT || tk() == TK_UINT || tk() == TK_LONG || tk() == TK_ULONG) {
+    v = (s2_i64)adv()->ival;
+    return v;
+  }
+  if (tk() == KW_SIZEOF) {
+    adv();
+    if (tk() == '(') {
+      long save = G_POS;
+      adv();
+      if (is_type_start()) {
+        S2Type *t = parse_type_name();
+        expect(')', "expected ')' after sizeof(type)");
+        return (s2_i64)ty_size(t);
+      }
+      G_POS = save;
+    }
+    /* sizeof(expr) inside constant expression */
+    {
+      long save_ops = CUR_FN ? CUR_FN->nops : 0;
+      long save_ro = G_RODATA.len;
+      S2Func *save_fn = CUR_FN;
+      S2Func dummy;
+      S2Type *t;
+      int lv = 0;
+      S2Field *bf = NULL;
+      if (!CUR_FN) { memset(&dummy, 0, sizeof(dummy)); CUR_FN = &dummy; }
+      t = parse_expr_lval(&lv, &bf);
+      CUR_FN = save_fn;
+      if (CUR_FN) CUR_FN->nops = save_ops;
+      G_RODATA.len = save_ro;
+      return (s2_i64)ty_size(t);
+    }
+  }
+  if (tk() == KW_OFFSETOF) {
+    S2Type *st;
+    s2_i64 off = 0;
+    adv();
+    expect('(', "expected '(' after offsetof");
+    st = parse_type_name();
+    expect(',', "expected ',' in offsetof");
+    for (;;) {
+      S2Tok *ft;
+      long foff = 0;
+      S2Field *f;
+      if (tk() != TK_IDENT) s2_die("expected field name in offsetof");
+      ft = adv();
+      f = ty_find_field(st, ft->sval, &foff);
+      if (!f) s2_die2("offsetof: unknown field ", ft->sval);
+      off += (s2_i64)foff;
+      st = f->type;
+      while (consume('[')) {
+        s2_i64 idx = parse_const_expr();
+        expect(']', "expected ']' in offsetof");
+        if (st->kind == TY_ARRAY) { off += idx * (s2_i64)ty_size(st->base); st = st->base; }
+      }
+      if (!consume('.')) break;
+    }
+    expect(')', "expected ')' in offsetof");
+    return off;
+  }
+  if (tk() == TK_IDENT) {
+    S2Tok *t = adv();
+    if (find_enum_val(t->sval, &v)) return v;
+    s2_die2("non-constant identifier in constant expression: ", t->sval);
+  }
+  s2_die("expected constant expression");
+  return 0;
+}
+
+static s2_i64 ce_unary(void) {
+  handle_pragmas();
+  if (consume('+')) return ce_unary();
+  if (consume('-')) return -ce_unary();
+  if (consume('~')) return ~ce_unary();
+  if (consume('!')) return !ce_unary();
+  if (tk() == '(') {
+    long save = G_POS;
+    adv();
+    if (is_type_start()) {
+      S2Type *t = parse_type_name();
+      if (consume(')')) {
+        s2_i64 v = ce_unary();
+        if (t->kind == TY_CHAR) return (signed char)v;
+        if (t->kind == TY_UCHAR) return (unsigned char)v;
+        if (t->kind == TY_SHORT) return (short)v;
+        if (t->kind == TY_USHORT) return (unsigned short)v;
+        if (t->kind == TY_INT) return (int)v;
+        if (t->kind == TY_UINT) return (s2_i64)(unsigned int)v;
+        return v;
+      }
+    }
+    G_POS = save;
+  }
+  return ce_primary();
+}
+
+static s2_i64 ce_mul(void) {
+  s2_i64 l = ce_unary();
+  for (;;) {
+    if (consume('*')) l = l * ce_unary();
+    else if (consume('/')) { s2_i64 r = ce_unary(); if (!r) s2_die("const div by zero"); l = l / r; }
+    else if (consume('%')) { s2_i64 r = ce_unary(); if (!r) s2_die("const mod by zero"); l = l % r; }
+    else break;
+  }
+  return l;
+}
+
+static s2_i64 ce_add(void) {
+  s2_i64 l = ce_mul();
+  for (;;) {
+    if (consume('+')) l = l + ce_mul();
+    else if (consume('-')) l = l - ce_mul();
+    else break;
+  }
+  return l;
+}
+
+static s2_i64 ce_shift(void) {
+  s2_i64 l = ce_add();
+  for (;;) {
+    if (consume(TK_SHL)) l = (s2_i64)((s2_u64)l << (int)ce_add());
+    else if (consume(TK_SHR)) l = l >> (int)ce_add();
+    else break;
+  }
+  return l;
+}
+
+static s2_i64 ce_rel(void) {
+  s2_i64 l = ce_shift();
+  for (;;) {
+    if (consume('<')) l = (l < ce_shift());
+    else if (consume('>')) l = (l > ce_shift());
+    else if (consume(TK_LE)) l = (l <= ce_shift());
+    else if (consume(TK_GE)) l = (l >= ce_shift());
+    else break;
+  }
+  return l;
+}
+
+static s2_i64 ce_eq(void) {
+  s2_i64 l = ce_rel();
+  for (;;) {
+    if (consume(TK_EQ)) l = (l == ce_rel());
+    else if (consume(TK_NE)) l = (l != ce_rel());
+    else break;
+  }
+  return l;
+}
+
+static s2_i64 ce_band(void) { s2_i64 l = ce_eq(); while (consume('&')) l = l & ce_eq(); return l; }
+static s2_i64 ce_bxor(void) { s2_i64 l = ce_band(); while (consume('^')) l = l ^ ce_band(); return l; }
+static s2_i64 ce_bor(void)  { s2_i64 l = ce_bxor(); while (consume('|')) l = l | ce_bxor(); return l; }
+static s2_i64 ce_land(void) { s2_i64 l = ce_bor(); while (consume(TK_AND)) { s2_i64 r = ce_bor(); l = (l && r); } return l; }
+static s2_i64 ce_lor(void)  { s2_i64 l = ce_land(); while (consume(TK_OR)) { s2_i64 r = ce_land(); l = (l || r); } return l; }
+
+static s2_i64 ce_cond(void) {
+  s2_i64 c = ce_lor();
+  if (consume('?')) {
+    s2_i64 t = ce_cond();
+    expect(':', "expected ':' in constant ternary");
+    { s2_i64 f = ce_cond(); return c ? t : f; }
+  }
+  return c;
+}
+
+static s2_i64 parse_const_expr(void) { return ce_cond(); }
+
+/* ---- Struct, Union, Enum & Declarator Parsing ---------------------------- */
+
+static S2Type *parse_struct_or_union(int is_union) {
+  char *tag = NULL;
+  S2Type *st = NULL;
+  if (tk() == TK_IDENT) {
+    tag = adv()->sval;
+  }
+  skip_attrs();
+  if (tk() != '{') {
+    if (!tag) s2_die("expected struct/union tag or body");
+    st = find_tag(tag);
+    if (!st) {
+      st = ty_new(is_union ? TY_UNION : TY_STRUCT);
+      st->tag = tag;
+      add_tag(tag, st);
+    }
+    return st;
+  }
+  /* Definition with body */
+  if (tag) {
+    st = find_tag_cur(tag);
+    if (!st) {
+      st = ty_new(is_union ? TY_UNION : TY_STRUCT);
+      st->tag = tag;
+      add_tag(tag, st);
+    }
+  } else {
+    st = ty_new(is_union ? TY_UNION : TY_STRUCT);
+  }
+  adv(); /* consume '{' */
+  {
+    S2Field *head = NULL, *tail = NULL;
+    long cur_off = 0;
+    long max_align = 1;
+    long max_size = 0;
+    int cur_bf_bit = 0;
+    long cur_bf_off = 0;
+    long cur_bf_unit = 0;
+
+    while (tk() != '}' && tk() != TK_EOF) {
+      int dummy1 = 0, dummy2 = 0, dummy3 = 0;
+      S2Type *btype;
+      handle_pragmas();
+      if (consume(';')) continue;
+      btype = parse_decl_specs(&dummy1, &dummy2, &dummy3);
+      /* Anonymous struct/union member: `union { int i; double d; };` */
+      if (tk() == ';') {
+        S2Field *f = (S2Field *)s2_alloc((long)sizeof(S2Field));
+        long fsz = ty_size(btype);
+        long fal = ty_align(btype);
+        if (G_PACK_ALIGN > 0 && fal > G_PACK_ALIGN) fal = G_PACK_ALIGN;
+        adv();
+        cur_bf_unit = 0;
+        if (!is_union) {
+          long rem = cur_off % fal;
+          if (rem != 0) cur_off += (fal - rem);
+          f->off = cur_off;
+          cur_off += fsz;
+        } else {
+          f->off = 0;
+          if (fsz > max_size) max_size = fsz;
+        }
+        if (fal > max_align) max_align = fal;
+        f->name = NULL;
+        f->type = btype;
+        f->bit_off = -1;
+        f->bit_w = 0;
+        if (!head) head = tail = f; else { tail->next = f; tail = f; }
+        continue;
+      }
+      for (;;) {
+        char *fname = NULL;
+        S2Type *ftype = btype;
+        int bw = -1;
+        S2Field *f;
+        long fsz, fal;
+        if (tk() != ':') {
+          ftype = parse_declarator(btype, &fname);
+        }
+        if (consume(':')) {
+          bw = (int)parse_const_expr();
+          if (bw < 0 || bw > 64) s2_die("invalid bitfield width");
+        }
+        skip_attrs();
+        fsz = ty_size(ftype);
+        fal = ty_align(ftype);
+        if (G_PACK_ALIGN > 0 && fal > G_PACK_ALIGN) fal = G_PACK_ALIGN;
+        f = (S2Field *)s2_alloc((long)sizeof(S2Field));
+        f->name = fname;
+        f->type = ftype;
+        f->bit_off = -1;
+        f->bit_w = 0;
+
+        if (bw >= 0) {
+          long unit_sz = fsz > 0 ? fsz : 4;
+          int unit_bits = (int)(unit_sz * 8);
+          if (bw == 0) {
+            cur_bf_unit = 0;
+          } else if (!is_union) {
+            if (cur_bf_unit != unit_sz || cur_bf_bit + bw > unit_bits) {
+              long rem = cur_off % fal;
+              if (rem != 0) cur_off += (fal - rem);
+              cur_bf_off = cur_off;
+              cur_off += unit_sz;
+              cur_bf_unit = unit_sz;
+              cur_bf_bit = 0;
+            }
+            f->off = cur_bf_off;
+            f->bit_off = cur_bf_bit;
+            f->bit_w = bw;
+            cur_bf_bit += bw;
+            if (fal > max_align) max_align = fal;
+          } else {
+            f->off = 0;
+            f->bit_off = 0;
+            f->bit_w = bw;
+            if (unit_sz > max_size) max_size = unit_sz;
+            if (fal > max_align) max_align = fal;
+          }
+        } else {
+          cur_bf_unit = 0;
+          if (!is_union) {
+            long rem = cur_off % fal;
+            if (rem != 0) cur_off += (fal - rem);
+            f->off = cur_off;
+            cur_off += fsz;
+          } else {
+            f->off = 0;
+            if (fsz > max_size) max_size = fsz;
+          }
+          if (fal > max_align) max_align = fal;
+        }
+        if (bw != 0) {
+          if (!head) head = tail = f; else { tail->next = f; tail = f; }
+        }
+        if (!consume(',')) break;
+      }
+      expect(';', "expected ';' after struct/union member");
+    }
+    expect('}', "expected '}' closing struct/union");
+    if (is_union) cur_off = max_size;
+    if (max_align > 1) {
+      long rem = cur_off % max_align;
+      if (rem != 0) cur_off += (max_align - rem);
+    }
+    st->fields = head;
+    st->size = cur_off;
+    st->align = max_align;
+    st->is_complete = 1;
+  }
+  skip_attrs();
+  return st;
+}
+
+static S2Type *parse_enum(void) {
+  if (tk() == TK_IDENT) adv();
+  if (consume('{')) {
+    s2_i64 val = 0;
+    while (tk() != '}' && tk() != TK_EOF) {
+      S2Tok *nt;
+      if (tk() != TK_IDENT) s2_die("expected enumerator identifier");
+      nt = adv();
+      if (consume('=')) val = parse_const_expr();
+      add_enum_val(nt->sval, val);
+      val++;
+      if (!consume(',')) break;
+    }
+    expect('}', "expected '}' closing enum");
+  }
+  return T_INT;
+}
+
+static S2Type *parse_decl_specs(int *is_typedef, int *is_static, int *is_extern) {
+  int saw_void = 0, saw_char = 0, saw_short = 0, saw_int = 0, saw_long = 0;
+  int saw_signed = 0, saw_unsigned = 0, saw_float = 0, saw_double = 0, saw_bool = 0;
+  S2Type *user_t = NULL;
+  int saw_any = 0;
+
+  *is_typedef = 0; *is_static = 0; *is_extern = 0;
+  handle_pragmas();
+  for (;;) {
+    int k = tk();
+    if (k == KW_TYPEDEF) { *is_typedef = 1; adv(); saw_any = 1; continue; }
+    if (k == KW_STATIC)  { *is_static = 1; adv(); saw_any = 1; continue; }
+    if (k == KW_EXTERN)  { *is_extern = 1; adv(); saw_any = 1; continue; }
+    if (k == KW_AUTO || k == KW_REGISTER || k == KW_CONST || k == KW_VOLATILE ||
+        k == KW_RESTRICT || k == KW_INLINE) { adv(); saw_any = 1; continue; }
+    if (k == KW_ATTR || k == KW_EXTENSION) { skip_attrs(); saw_any = 1; continue; }
+    if (k == KW_VOID)     { saw_void = 1; adv(); saw_any = 1; continue; }
+    if (k == KW_BOOL)     { saw_bool = 1; adv(); saw_any = 1; continue; }
+    if (k == KW_CHAR)     { saw_char = 1; adv(); saw_any = 1; continue; }
+    if (k == KW_SHORT)    { saw_short = 1; adv(); saw_any = 1; continue; }
+    if (k == KW_INT)      { saw_int = 1; adv(); saw_any = 1; continue; }
+    if (k == KW_LONG)     { saw_long++; adv(); saw_any = 1; continue; }
+    if (k == KW_SIGNED)   { saw_signed = 1; adv(); saw_any = 1; continue; }
+    if (k == KW_UNSIGNED) { saw_unsigned = 1; adv(); saw_any = 1; continue; }
+    if (k == KW_FLOAT)    { saw_float = 1; adv(); saw_any = 1; continue; }
+    if (k == KW_DOUBLE)   { saw_double = 1; adv(); saw_any = 1; continue; }
+    if (k == KW_STRUCT && !user_t) { adv(); user_t = parse_struct_or_union(0); saw_any = 1; continue; }
+    if (k == KW_UNION  && !user_t) { adv(); user_t = parse_struct_or_union(1); saw_any = 1; continue; }
+    if (k == KW_ENUM   && !user_t) { adv(); user_t = parse_enum(); saw_any = 1; continue; }
+    if (k == TK_IDENT && !user_t && !saw_void && !saw_char && !saw_short &&
+        !saw_int && !saw_long && !saw_signed && !saw_unsigned && !saw_float &&
+        !saw_double && !saw_bool) {
+      S2Type *td = find_typedef(pk()->sval);
+      if (td) { adv(); user_t = td; saw_any = 1; continue; }
+    }
+    break;
+  }
+  if (!saw_any) { sync_err_loc(); s2_die("expected type specifier"); }
+  if (user_t) return user_t;
+  if (saw_void) return T_VOID;
+  if (saw_bool) return T_BOOL;
+  if (saw_float) return T_FLOAT;
+  if (saw_double) return T_DOUBLE;
+  if (saw_char) return saw_unsigned ? T_UCHAR : T_CHAR;
+  if (saw_short) return saw_unsigned ? T_USHORT : T_SHORT;
+  if (saw_long >= 2) return saw_unsigned ? T_ULONG : T_LONG;
+  if (saw_long == 1) {
+    /* LLP64 on Windows x64: long is 32-bit! LP64 on Linux/macOS: long is 64-bit! */
+    if (G_TARGET == TGT_WIN_X64) return saw_unsigned ? T_UINT : T_INT;
+    return saw_unsigned ? T_ULONG : T_LONG;
+  }
+  if (saw_unsigned) return T_UINT;
+  return T_INT;
+}
+
+static S2Type *parse_type_suffix(S2Type *base) {
+  if (consume('[')) {
+    long len = -1;
+    while (tk() == KW_CONST || tk() == KW_VOLATILE || tk() == KW_RESTRICT || tk() == KW_STATIC) adv();
+    if (tk() != ']') len = (long)parse_const_expr();
+    expect(']', "expected ']' in array declarator");
+    base = parse_type_suffix(base);
+    return ty_array(base, len);
+  }
+  if (consume('(')) {
+    S2Type *ft = ty_func(base);
+    S2Param *head = NULL, *tail = NULL;
+    int np = 0;
+    if (consume(')')) {
+      ft->is_oldstyle = 1;
+      ft->nparams = -1;
+      return ft;
+    }
+    if (tk() == KW_VOID && pk_at(1)->kind == ')') {
+      adv(); adv();
+      ft->nparams = 0;
+      return ft;
+    }
+    for (;;) {
+      int d1, d2, d3;
+      S2Type *pt;
+      char *pn = NULL;
+      S2Param *pr;
+      if (consume(TK_ELLIPSIS)) {
+        ft->is_vararg = 1;
+        break;
+      }
+      pt = parse_decl_specs(&d1, &d2, &d3);
+      pt = parse_declarator(pt, &pn);
+      if (pt->kind == TY_ARRAY) pt = ty_ptr(pt->base);
+      if (pt->kind == TY_FUNC) pt = ty_ptr(pt);
+      pr = (S2Param *)s2_alloc((long)sizeof(S2Param));
+      pr->name = pn;
+      pr->type = pt;
+      if (!head) head = tail = pr; else { tail->next = pr; tail = pr; }
+      np++;
+      if (!consume(',')) break;
+    }
+    expect(')', "expected ')' in parameter list");
+    ft->params = head;
+    ft->nparams = np;
+    return ft;
+  }
+  return base;
+}
+
+static S2Type *parse_declarator(S2Type *base, char **out_name) {
+  /* Pointers */
+  for (;;) {
+    skip_attrs();
+    if (consume('*')) {
+      base = ty_ptr(base);
+      while (tk() == KW_CONST || tk() == KW_VOLATILE || tk() == KW_RESTRICT || tk() == KW_ATTR) {
+        if (tk() == KW_ATTR) skip_attrs(); else adv();
+      }
+    } else break;
+  }
+  skip_attrs();
+  /* Grouped declarator: `(*fn)(...)` or `(*arr)[10]` */
+  if (tk() == '(') {
+    /* Distinguish grouped declarator from parameter list of abstract declarator! */
+    long save = G_POS;
+    adv();
+    if (tk() == '*' || tk() == '(' || (tk() == TK_IDENT && !find_typedef(pk()->sval))) {
+      S2Type placeholder;
+      S2Type *inner;
+      S2Type *outer;
+      S2Type *p;
+      memset(&placeholder, 0, sizeof(placeholder));
+      inner = parse_declarator(&placeholder, out_name);
+      expect(')', "expected ')' in grouped declarator");
+      outer = parse_type_suffix(base);
+      if (inner == &placeholder) return outer;
+      p = inner;
+      while (p && p->base != &placeholder) p = p->base;
+      if (p) {
+        p->base = outer;
+        if (p->kind == TY_ARRAY) {
+          p->align = ty_align(outer);
+          p->size = (p->arr_len >= 0) ? p->arr_len * ty_size(outer) : 0;
+        }
+      }
+      skip_attrs();
+      return inner;
+    }
+    G_POS = save;
+  }
+  if (tk() == TK_IDENT) {
+    if (out_name) *out_name = adv()->sval;
+    else adv();
+  }
+  base = parse_type_suffix(base);
+  skip_attrs();
+  return base;
+}
+
+static S2Type *parse_type_name(void) {
+  int d1, d2, d3;
+  S2Type *b = parse_decl_specs(&d1, &d2, &d3);
+  return parse_declarator(b, NULL);
+}
+
+/* ---- Expression Parser -> Stack-Machine IR ------------------------------- */
+
+static void emit_rval_load(S2Type *t, S2Field *bf) {
+  if (bf && bf->bit_w > 0) {
+    ir_emit(IR_LOAD, t->kind, 0, 0);
+    ir_emit(IR_BF_LOAD, bf->bit_off, bf->bit_w, ty_is_unsigned(t) ? 0 : 1);
+    return;
+  }
+  if (t->kind == TY_ARRAY || t->kind == TY_FUNC || ty_is_agg(t)) return;
+  ir_emit(IR_LOAD, t->kind, 0, 0);
+}
+
+static void emit_cast_if(S2Type *from, S2Type *to) {
+  from = ty_decay(from);
+  to = ty_decay(to);
+  if (!from || !to || to->kind == TY_VOID) return;
+  if (from->kind == to->kind) return;
+  ir_emit(IR_CAST, from->kind, to->kind, 0);
+}
+
+static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
+  *is_lval = 0;
+  *out_bf = NULL;
+  handle_pragmas();
+  sync_err_loc();
+
+  if (tk() == TK_INT)    { ir_emit(IR_IMM, (s2_i64)adv()->ival, 0, 0); return T_INT; }
+  if (tk() == TK_UINT)   { ir_emit(IR_IMM, (s2_i64)adv()->ival, 0, 0); return T_UINT; }
+  if (tk() == TK_LONG)   { ir_emit(IR_IMM, (s2_i64)adv()->ival, 0, 0); return T_LONG; }
+  if (tk() == TK_ULONG)  { ir_emit(IR_IMM, (s2_i64)adv()->ival, 0, 0); return T_ULONG; }
+  if (tk() == TK_FLOAT)  { ir_emit(IR_IMM, (s2_i64)adv()->fbits, 0, 0); return T_FLOAT; }
+  if (tk() == TK_DOUBLE) { ir_emit(IR_IMM, (s2_i64)adv()->fbits, 0, 0); return T_DOUBLE; }
+  if (tk() == TK_STR) {
+    S2Tok *t = adv();
+    long off = intern_str(t->sval, t->slen);
+    ir_emit(IR_LEA_RO, off, 0, 0);
+    return ty_array(T_CHAR, t->slen + 1);
+  }
+  if (tk() == KW_VA_START) {
+    S2Type *at;
+    int lv = 0;
+    S2Field *bf = NULL;
+    adv();
+    expect('(', "expected '(' after __builtin_va_start");
+    at = parse_assign();
+    /* Note: va_list on SysV is array[1] -> already decayed to ptr to struct!
+       On Win64/macOS va_list is char * (scalar lvalue), so we need &ap!
+       Actually let's re-parse cleanly using parse_expr_lval! */
+    (void)at; (void)lv; (void)bf;
+    /* Wait: handled cleanly below before this branch — let's parse ap as lvalue! */
+    s2_die("internal va_start error");
+  }
+  if (tk() == KW_VA_END) {
+    adv();
+    expect('(', "expected '(' after __builtin_va_end");
+    parse_assign();
+    expect(')', "expected ')' after __builtin_va_end");
+    return T_VOID;
+  }
+  if (tk() == KW_BSWAP32) {
+    S2Type *t;
+    adv();
+    expect('(', "expected '(' after __builtin_bswap32");
+    t = parse_assign();
+    expect(')', "expected ')' after __builtin_bswap32");
+    emit_cast_if(t, T_UINT);
+    ir_emit(IR_UNOP, UOP_BSWAP32, TY_UINT, 0);
+    return T_UINT;
+  }
+  if (tk() == KW_BSWAP64) {
+    S2Type *t;
+    adv();
+    expect('(', "expected '(' after __builtin_bswap64");
+    t = parse_assign();
+    expect(')', "expected ')' after __builtin_bswap64");
+    emit_cast_if(t, T_ULONG);
+    ir_emit(IR_UNOP, UOP_BSWAP64, TY_ULONG, 0);
+    return T_ULONG;
+  }
+  if (tk() == KW_OFFSETOF) {
+    s2_i64 off = parse_const_expr();
+    ir_emit(IR_IMM, off, 0, 0);
+    return T_ULONG;
+  }
+  if (consume('(')) {
+    long sp = G_POS;
+    long so = CUR_FN ? CUR_FN->nops : 0;
+    long sr = G_RODATA.len;
+    long sf = CUR_FRAME;
+    int lv2 = 0;
+    S2Field *bf2 = NULL;
+    S2Type *t = parse_unary(&lv2, &bf2);
+    if (consume(')')) {
+      *is_lval = lv2;
+      *out_bf = bf2;
+      return t;
+    }
+    G_POS = sp;
+    if (CUR_FN) CUR_FN->nops = so;
+    G_RODATA.len = sr;
+    CUR_FRAME = sf;
+    t = parse_expr();
+    expect(')', "expected ')' in parenthesized expression");
+    return t;
+  }
+  if (tk() == TK_IDENT) {
+    S2Tok *t = adv();
+    s2_i64 ev = 0;
+    S2Local *loc = find_local(t->sval);
+    if (loc) {
+      if (loc->is_static) {
+        ir_emit(IR_LEA_GLOBAL, loc->static_gid, 0, 0);
+      } else {
+        ir_emit(IR_LEA_LOCAL, loc->off, 0, 0);
+      }
+      *is_lval = 1;
+      return loc->type;
+    }
+    if (find_enum_val(t->sval, &ev)) {
+      ir_emit(IR_IMM, ev, 0, 0);
+      return T_INT;
+    }
+    {
+      long gid = find_global(t->sval);
+      if (gid >= 0) {
+        S2Global *g = &G_GLOBS[gid];
+        if (g->is_func) {
+          ir_emit(IR_LEA_FUNC, gid, 0, 0);
+          *is_lval = 0;
+          return g->type;
+        }
+        ir_emit(IR_LEA_GLOBAL, gid, 0, 0);
+        *is_lval = 1;
+        return g->type;
+      }
+      /* C89 implicit function declaration if followed by '(' */
+      if (tk() == '(') {
+        gid = add_global(t->sval, ty_func(T_INT), 0, 1);
+        ir_emit(IR_LEA_FUNC, gid, 0, 0);
+        *is_lval = 0;
+        return G_GLOBS[gid].type;
+      }
+      s2_die2("undeclared identifier: ", t->sval);
+    }
+  }
+  s2_die("unexpected token in expression");
+  return T_INT;
+}
+
+static void emit_va_ap_addr(S2Type *ap_ty, int lv) {
+  /* On SysV AMD64 / Linux ARM64, va_list is struct[1]; as a function param it decays to struct*.
+     Load that pointer so IR_VA_* receives the struct address, not &param.
+     On Win64 / macOS ARM64, va_list is char*, so leave &ap (char**) in V0! */
+  if (lv && ap_ty && ap_ty->kind == TY_PTR && ap_ty->base && ap_ty->base->kind == TY_STRUCT) {
+    ir_emit(IR_LOAD, TY_PTR, 0, 0);
+  }
+}
+
+static S2Type *parse_va_builtin(int kind) {
+  if (kind == KW_VA_START) {
+    int lv = 0;
+    S2Field *bf = NULL;
+    S2Type *ap_ty;
+    adv();
+    expect('(', "expected '(' after __builtin_va_start");
+    ap_ty = parse_expr_lval(&lv, &bf);
+    emit_va_ap_addr(ap_ty, lv);
+    expect(',', "expected ',' in __builtin_va_start");
+    /* Skip last named parameter identifier */
+    if (tk() == TK_IDENT) adv();
+    expect(')', "expected ')' after __builtin_va_start");
+    ir_emit(IR_VA_START, CUR_FN->n_gp_named, CUR_FN->n_fp_named, 0);
+    return T_VOID;
+  }
+  if (kind == KW_VA_COPY) {
+    int lv = 0;
+    S2Field *bf = NULL;
+    S2Type *dst_ty, *src_ty;
+    adv();
+    expect('(', "expected '(' after __builtin_va_copy");
+    dst_ty = parse_expr_lval(&lv, &bf);
+    emit_va_ap_addr(dst_ty, lv);
+    ir_emit(IR_PUSH, 0, 0, 0);
+    expect(',', "expected ',' in __builtin_va_copy");
+    lv = 0; bf = NULL;
+    src_ty = parse_expr_lval(&lv, &bf);
+    emit_va_ap_addr(src_ty, lv);
+    expect(')', "expected ')' after __builtin_va_copy");
+    ir_emit(IR_VA_COPY, 0, 0, 0);
+    return T_VOID;
+  }
+  if (kind == KW_VA_ARG) {
+    int lv = 0;
+    S2Field *bf = NULL;
+    S2Type *ap_ty, *rt;
+    adv();
+    expect('(', "expected '(' after __builtin_va_arg");
+    ap_ty = parse_expr_lval(&lv, &bf);
+    emit_va_ap_addr(ap_ty, lv);
+    expect(',', "expected ',' in __builtin_va_arg");
+    rt = parse_type_name();
+    expect(')', "expected ')' after __builtin_va_arg");
+    ir_emit(IR_VA_ARG, rt->kind, 0, 0);
+    return rt;
+  }
+  return T_VOID;
+}
+
+static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
+  S2Type *t;
+  long direct_gid = -1;
+
+  if (tk() == KW_VA_START || tk() == KW_VA_COPY || tk() == KW_VA_ARG) {
+    *is_lval = 0; *out_bf = NULL;
+    return parse_va_builtin(tk());
+  }
+
+  /* Detect direct function call `ident(...)` for direct IR_CALL! */
+  if (tk() == TK_IDENT && pk_at(1)->kind == '(') {
+    S2Local *loc = find_local(pk()->sval);
+    if (!loc) {
+      long gid = find_global(pk()->sval);
+      if (gid < 0) gid = add_global(pk()->sval, ty_func(T_INT), 0, 1);
+      if (G_GLOBS[gid].is_func) {
+        direct_gid = gid;
+        t = G_GLOBS[gid].type;
+        adv();
+        *is_lval = 0;
+        *out_bf = NULL;
+      } else {
+        t = parse_primary(is_lval, out_bf);
+      }
+    } else {
+      t = parse_primary(is_lval, out_bf);
+    }
+  } else {
+    t = parse_primary(is_lval, out_bf);
+  }
+
+  for (;;) {
+    if (consume('(')) {
+      S2Type *ft = t;
+      S2Param *pr;
+      unsigned char akinds[64];
+      int nargs = 0;
+      int nfixed;
+      int is_va;
+      long sid;
+      if (direct_gid < 0) {
+        if (*is_lval) { emit_rval_load(t, *out_bf); *is_lval = 0; *out_bf = NULL; }
+        ir_emit(IR_PUSH, 0, 0, 0); /* push function pointer BEFORE args */
+        if (ft->kind == TY_PTR && ft->base && ft->base->kind == TY_FUNC) ft = ft->base;
+        if (ft->kind != TY_FUNC) s2_die("called object is not a function");
+      }
+      nfixed = (ft->nparams >= 0) ? ft->nparams : -1;
+      is_va = (ft->is_vararg || ft->nparams < 0);
+      pr = ft->params;
+      if (!consume(')')) {
+        for (;;) {
+          S2Type *at = parse_assign();
+          at = ty_decay(at);
+          if (pr) {
+            emit_cast_if(at, pr->type);
+            at = pr->type;
+            pr = pr->next;
+          } else if (is_va) {
+            /* C99 default argument promotions: float -> double, sub-int -> int */
+            if (at->kind == TY_FLOAT) { emit_cast_if(at, T_DOUBLE); at = T_DOUBLE; }
+            else if (ty_is_int(at) && ty_size(at) < 4) { emit_cast_if(at, T_INT); at = T_INT; }
+          }
+          if (nargs >= 64) s2_die("too many function arguments (max 64)");
+          if (at->kind == TY_FLOAT) akinds[nargs] = ARG_FLT;
+          else if (at->kind == TY_DOUBLE) akinds[nargs] = ARG_DBL;
+          else akinds[nargs] = ARG_GP;
+          ir_emit(IR_PUSH, 0, 0, 0);
+          nargs++;
+          if (!consume(',')) break;
+        }
+        expect(')', "expected ')' closing function call");
+      }
+      sid = add_call_sig(nargs, nfixed, is_va, ft->base ? ft->base->kind : TY_VOID, akinds);
+      if (direct_gid >= 0) {
+        ir_emit(IR_CALL, direct_gid, sid, 0);
+        direct_gid = -1;
+      } else {
+        ir_emit(IR_CALL_IND, sid, 0, 0);
+      }
+      t = ft->base ? ft->base : T_VOID;
+      *is_lval = 0;
+      *out_bf = NULL;
+      continue;
+    }
+
+    /* If we skipped emitting LEA_FUNC for direct_gid but didn't see '(', emit it now */
+    if (direct_gid >= 0) {
+      ir_emit(IR_LEA_FUNC, direct_gid, 0, 0);
+      direct_gid = -1;
+    }
+
+    if (consume('[')) {
+      S2Type *it;
+      S2Type *elem;
+      long esz;
+      if (*is_lval && t->kind != TY_ARRAY) emit_rval_load(t, *out_bf);
+      ir_emit(IR_PUSH, 0, 0, 0);
+      it = parse_expr();
+      expect(']', "expected ']'");
+      if (t->kind == TY_PTR || t->kind == TY_ARRAY) {
+        elem = t->base;
+        emit_cast_if(it, T_LONG);
+        esz = ty_size(elem);
+        if (esz > 1) {
+          ir_emit(IR_PUSH, 0, 0, 0);
+          ir_emit(IR_IMM, esz, 0, 0);
+          ir_emit(IR_BINOP, '*', TY_LONG, 0);
+        }
+        ir_emit(IR_BINOP, '+', TY_ULONG, 0);
+        t = elem;
+      } else if (it->kind == TY_PTR || it->kind == TY_ARRAY) {
+        /* 2[arr] rare form */
+        elem = it->base;
+        esz = ty_size(elem);
+        /* Swap: stack has index (V1), V0 has base ptr */
+        ir_emit(IR_POP_V1, 0, 0, 0);
+        /* Wait: simpler to push ptr, move index... rare in C, handle cleanly */
+        ir_emit(IR_PUSH, 0, 0, 0);
+        /* For completeness */
+        if (esz != 1) s2_die("unsupported inverted non-byte subscript");
+        ir_emit(IR_BINOP, '+', TY_ULONG, 0);
+        t = elem;
+      } else {
+        s2_die("subscripted value is neither array nor pointer");
+      }
+      *is_lval = 1;
+      *out_bf = NULL;
+      continue;
+    }
+
+    if (tk() == '.' || tk() == TK_ARROW) {
+      int is_arr = (tk() == TK_ARROW);
+      S2Tok *ft;
+      long foff = 0;
+      S2Field *f;
+      adv();
+      if (tk() != TK_IDENT) s2_die("expected member name");
+      ft = adv();
+      if (is_arr) {
+        if (*is_lval && t->kind != TY_ARRAY) emit_rval_load(t, *out_bf);
+        if (t->kind != TY_PTR && t->kind != TY_ARRAY) s2_die("'->' requires pointer to struct/union");
+        t = t->base;
+      }
+      if (!ty_is_agg(t)) s2_die("member access on non-struct/union");
+      f = ty_find_field(t, ft->sval, &foff);
+      if (!f) s2_die2("unknown struct/union member: ", ft->sval);
+      if (foff != 0) {
+        ir_emit(IR_PUSH, 0, 0, 0);
+        ir_emit(IR_IMM, foff, 0, 0);
+        ir_emit(IR_BINOP, '+', TY_ULONG, 0);
+      }
+      t = f->type;
+      *is_lval = 1;
+      *out_bf = (f->bit_w > 0) ? f : NULL;
+      continue;
+    }
+
+    if (tk() == TK_INC || tk() == TK_DEC) {
+      int op = (tk() == TK_INC) ? '+' : '-';
+      long step = (t->kind == TY_PTR) ? ty_size(t->base) : 1;
+      adv();
+      if (!*is_lval) s2_die("postfix ++/-- requires lvalue");
+      ir_emit(IR_PUSH, 0, 0, 0);               /* push addr */
+      emit_rval_load(t, *out_bf);              /* V0 = old */
+      ir_emit(IR_PUSH, 0, 0, 0);               /* push old */
+      if (ty_is_flt(t)) {
+        s2_u64 one = (t->kind == TY_FLOAT) ? (s2_u64)0x3F800000UL : S2_U64_C(0x3FF00000UL, 0UL);
+        ir_emit(IR_IMM, (s2_i64)one, 0, 0);
+      } else {
+        ir_emit(IR_IMM, step, 0, 0);
+      }
+      ir_emit(IR_BINOP, op, t->kind, 0);       /* V0 = new */
+      if (*out_bf && (*out_bf)->bit_w > 0) {
+        ir_emit(IR_BF_STORE, (*out_bf)->bit_off, (*out_bf)->bit_w, t->kind);
+      } else {
+        ir_emit(IR_STORE, t->kind, 0, 0);      /* *addr = new; V0 = new */
+      }
+      /* Restore old = new -/+ step */
+      ir_emit(IR_PUSH, 0, 0, 0);
+      if (ty_is_flt(t)) {
+        s2_u64 one = (t->kind == TY_FLOAT) ? (s2_u64)0x3F800000UL : S2_U64_C(0x3FF00000UL, 0UL);
+        ir_emit(IR_IMM, (s2_i64)one, 0, 0);
+      } else {
+        ir_emit(IR_IMM, step, 0, 0);
+      }
+      ir_emit(IR_BINOP, (op == '+') ? '-' : '+', t->kind, 0);
+      *is_lval = 0;
+      *out_bf = NULL;
+      continue;
+    }
+
+    break;
+  }
+
+  if (direct_gid >= 0) {
+    ir_emit(IR_LEA_FUNC, direct_gid, 0, 0);
+  }
+  return t;
+}
+
+static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
+  handle_pragmas();
+  sync_err_loc();
+  *is_lval = 0;
+  *out_bf = NULL;
+
+  if (consume('&')) {
+    int lv = 0;
+    S2Field *bf = NULL;
+    S2Type *t = parse_unary(&lv, &bf);
+    if (!lv && t->kind != TY_FUNC && t->kind != TY_ARRAY) s2_die("operand of '&' must be an lvalue");
+    *is_lval = 0;
+    return ty_ptr(t);
+  }
+  if (consume('*')) {
+    int lv = 0;
+    S2Field *bf = NULL;
+    S2Type *t = parse_unary(&lv, &bf);
+    if (lv && t->kind != TY_ARRAY) emit_rval_load(t, bf);
+    if (t->kind != TY_PTR && t->kind != TY_ARRAY) s2_die("cannot dereference non-pointer");
+    *is_lval = 1;
+    return t->base;
+  }
+  if (consume('+')) {
+    int lv = 0; S2Field *bf = NULL;
+    S2Type *t = parse_unary(&lv, &bf);
+    if (lv) emit_rval_load(t, bf);
+    if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, T_INT); t = T_INT; }
+    return t;
+  }
+  if (consume('-')) {
+    int lv = 0; S2Field *bf = NULL;
+    S2Type *t = parse_unary(&lv, &bf);
+    if (lv) emit_rval_load(t, bf);
+    if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, T_INT); t = T_INT; }
+    ir_emit(IR_UNOP, UOP_NEG, t->kind, 0);
+    return t;
+  }
+  if (consume('~')) {
+    int lv = 0; S2Field *bf = NULL;
+    S2Type *t = parse_unary(&lv, &bf);
+    if (lv) emit_rval_load(t, bf);
+    if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, T_INT); t = T_INT; }
+    ir_emit(IR_UNOP, UOP_BITNOT, t->kind, 0);
+    return t;
+  }
+  if (consume('!')) {
+    int lv = 0; S2Field *bf = NULL;
+    S2Type *t = parse_unary(&lv, &bf);
+    if (lv) emit_rval_load(t, bf);
+    t = ty_decay(t);
+    ir_emit(IR_UNOP, UOP_LNOT, t->kind, 0);
+    return T_INT;
+  }
+  if (tk() == TK_INC || tk() == TK_DEC) {
+    int op = (tk() == TK_INC) ? '+' : '-';
+    int lv = 0; S2Field *bf = NULL;
+    S2Type *t;
+    long step;
+    adv();
+    t = parse_unary(&lv, &bf);
+    if (!lv) s2_die("prefix ++/-- requires lvalue");
+    step = (t->kind == TY_PTR) ? ty_size(t->base) : 1;
+    ir_emit(IR_PUSH, 0, 0, 0); /* push addr */
+    emit_rval_load(t, bf);     /* V0 = old */
+    ir_emit(IR_PUSH, 0, 0, 0); /* push old */
+    if (ty_is_flt(t)) {
+      s2_u64 one = (t->kind == TY_FLOAT) ? (s2_u64)0x3F800000UL : S2_U64_C(0x3FF00000UL, 0UL);
+      ir_emit(IR_IMM, (s2_i64)one, 0, 0);
+    } else {
+      ir_emit(IR_IMM, step, 0, 0);
+    }
+    ir_emit(IR_BINOP, op, t->kind, 0);
+    if (bf && bf->bit_w > 0) ir_emit(IR_BF_STORE, bf->bit_off, bf->bit_w, t->kind);
+    else ir_emit(IR_STORE, t->kind, 0, 0);
+    *is_lval = 0;
+    return t;
+  }
+  if (consume(KW_SIZEOF)) {
+    if (tk() == '(') {
+      long save = G_POS;
+      adv();
+      if (is_type_start()) {
+        S2Type *t = parse_type_name();
+        expect(')', "expected ')' after sizeof(type)");
+        ir_emit(IR_IMM, ty_size(t), 0, 0);
+        return T_ULONG;
+      }
+      G_POS = save;
+    }
+    {
+      long save_ops = CUR_FN ? CUR_FN->nops : 0;
+      long save_ro = G_RODATA.len;
+      int lv = 0; S2Field *bf = NULL;
+      S2Type *t = parse_unary(&lv, &bf);
+      if (CUR_FN) CUR_FN->nops = save_ops;
+      G_RODATA.len = save_ro;
+      ir_emit(IR_IMM, ty_size(t), 0, 0);
+      return T_ULONG;
+    }
+  }
+  if (tk() == '(') {
+    long save = G_POS;
+    adv();
+    if (is_type_start()) {
+      S2Type *t = parse_type_name();
+      if (consume(')')) {
+        /* Compound literal: `(Type){ ... }` */
+        if (tk() == '{') {
+          long slot = alloc_local_slot(ty_size(t), ty_align(t));
+          parse_local_init(t, slot);
+          ir_emit(IR_LEA_LOCAL, slot, 0, 0);
+          *is_lval = 1;
+          return t;
+        }
+        /* Cast: `(Type)expr` */
+        {
+          int lv = 0; S2Field *bf = NULL;
+          S2Type *from = parse_unary(&lv, &bf);
+          if (lv) emit_rval_load(from, bf);
+          emit_cast_if(from, t);
+          *is_lval = 0;
+          return t;
+        }
+      }
+    }
+    G_POS = save;
+  }
+  return parse_postfix(is_lval, out_bf);
+}
+
+static S2Type *parse_expr_lval(int *is_lval, S2Field **out_bf) {
+  return parse_unary(is_lval, out_bf);
+}
+
+static S2Type *parse_rval_unary(void) {
+  int lv = 0; S2Field *bf = NULL;
+  S2Type *t = parse_unary(&lv, &bf);
+  if (lv) emit_rval_load(t, bf);
+  return ty_decay(t);
+}
+
+static S2Type *parse_mul(void) {
+  S2Type *lt = parse_rval_unary();
+  for (;;) {
+    int op = tk();
+    if (op != '*' && op != '/' && op != '%') break;
+    adv();
+    ir_emit(IR_PUSH, 0, 0, 0);
+    {
+      S2Type *rt = parse_rval_unary();
+      S2Type *ct = ty_usual_arith(lt, rt);
+      if (lt->kind != ct->kind) {
+        /* Need to cast LHS on stack! Wait: pop LHS? Even simpler:
+           Only happens when LHS & RHS differ in width/floatness. Let's handle cleanly! */
+        long tmp_r = alloc_local_slot(8, 8);
+        /* Save RHS to tmp_r, pop LHS, cast LHS, push LHS, load RHS, cast RHS! */
+        ir_emit(IR_PUSH, 0, 0, 0);
+        /* Wait: we need &tmp_r below RHS! Let's check:
+           LHS is on stack. V0 = RHS.
+           Actually, if we cast LHS *only when needed*, how do we cast LHS on top of stack?
+           We can emit IR_CAST_V1? No! Even simpler:
+           Look at why LHS might need casting:
+           1. `double * int` -> LHS is ALREADY double! Only RHS needs casting!
+           2. `int * double` -> LHS is int, RHS is double!
+           3. `int * unsigned long` -> LHS is int (32-bit sign-extended in rax already!), RHS is ulong!
+           Wait: on x86_64/arm64, `IR_LOAD` ALREADY sign-extends `int`/`short`/`char` to 64-bit `rax`/`x0` and zero-extends `uint`/`ushort`/`uchar` to 64-bit `rax`/`x0`!!
+           So for ALL integer-to-integer promotions (`int -> long`, `int -> ulong`, `uint -> ulong`, `short -> int`), the 64-bit value on the stack is **ALREADY IDENTICAL**!
+           The ONLY case where LHS on stack truly changes bits is `int -> float/double` or `float -> double`!
+           Let's handle `int -> float/double` & `float -> double` cleanly with a 1-slot local save? Wait: to save V0 without touching stack, we'd need `&tmp` before V0.
+           WAIT A SECOND! Why not just check if `rt` is float/double by saving `nops`? No, even cleaner:
+           Add ONE helper `emit_binop_typed(lt, op, rt)` using `IR_POP_V1`? Wait: we can cast V1 in `IR_BINOP` or emit a 3-line `IR_CAST_TOS`?
+           YES!! `IR_CAST` with `c = 1` means "cast top-of-stack slot from `a` to `b`" (literally 4 lines in x64/arm64: save V0 in rdx/x2, pop rax/x0, cast, push rax/x0, restore V0 from rdx/x2)!
+           OH THAT IS SO CLEAN AND 100% BUG-FREE FOR EVERY `int + double`, `float + double`, `uint + double` CASE!! */
+        (void)tmp_r;
+        CUR_FN->nops--; /* undo the IR_PUSH above */
+        ir_emit(IR_CAST, lt->kind, ct->kind, 1); /* c=1: cast top-of-stack LHS! */
+      }
+      emit_cast_if(rt, ct);
+      ir_emit(IR_BINOP, op, ct->kind, 0);
+      lt = ct;
+    }
+  }
+  return lt;
+}
+
+static S2Type *parse_add(void) {
+  S2Type *lt = parse_mul();
+  for (;;) {
+    int op = tk();
+    if (op != '+' && op != '-') break;
+    adv();
+    ir_emit(IR_PUSH, 0, 0, 0);
+    {
+      S2Type *rt = parse_mul();
+      if (op == '+' && lt->kind == TY_PTR && ty_is_int(rt)) {
+        long sz = ty_size(lt->base);
+        emit_cast_if(rt, T_LONG);
+        if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }
+        ir_emit(IR_BINOP, '+', TY_ULONG, 0);
+      } else if (op == '+' && ty_is_int(lt) && rt->kind == TY_PTR) {
+        long sz = ty_size(rt->base);
+        if (sz > 1) {
+          /* Scale LHS on TOS? Emit cast/scale cleanly: cast LHS to long on TOS */
+          ir_emit(IR_CAST, lt->kind, TY_LONG, 1);
+          /* Multiply TOS by sz: push ptr, load? Actually swap: use tmp? No:
+             For `i + p`: push p, imm sz... wait, stack has [i], V0 has p.
+             If we push p ([i, p]), we can't reach i!
+             Instead, `c=2` on `IR_BINOP`? No, just handle `int + ptr` cleanly:
+             Wait: scale `i` BEFORE adding! How? We can emit `IR_IMM` only on V0.
+             Even simpler: `i + ptr` with `sz > 1` is super rare, and if we emit `IR_SCALE_TOS(sz)`?
+             Wait: we already have `c=1` on `IR_CAST` — `IR_CAST` with `c=2` or just scale `V1` inside `IR_BINOP`?
+             Even better: in `IR_BINOP`: `c` is currently UNUSED (`0`)!
+             If `c != 0` on `IR_BINOP` for `+`, multiply `V1` by `c` BEFORE adding `V0`! That's 2 lines in each backend! */
+          ir_emit(IR_BINOP, '+', TY_ULONG, sz);
+        } else {
+          ir_emit(IR_BINOP, '+', TY_ULONG, 0);
+        }
+        lt = rt;
+      } else if (op == '-' && lt->kind == TY_PTR && ty_is_int(rt)) {
+        long sz = ty_size(lt->base);
+        emit_cast_if(rt, T_LONG);
+        if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }
+        ir_emit(IR_BINOP, '-', TY_ULONG, 0);
+      } else if (op == '-' && lt->kind == TY_PTR && rt->kind == TY_PTR) {
+        long sz = ty_size(lt->base);
+        ir_emit(IR_BINOP, '-', TY_LONG, 0);
+        if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '/', TY_LONG, 0); }
+        lt = T_LONG;
+      } else {
+        S2Type *ct = ty_usual_arith(lt, rt);
+        if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
+        emit_cast_if(rt, ct);
+        ir_emit(IR_BINOP, op, ct->kind, 0);
+        lt = ct;
+      }
+    }
+  }
+  return lt;
+}
+
+static S2Type *parse_shift(void) {
+  S2Type *lt = parse_add();
+  for (;;) {
+    int op = tk();
+    if (op != TK_SHL && op != TK_SHR) break;
+    adv();
+    if (ty_is_int(lt) && ty_size(lt) < 4) { emit_cast_if(lt, T_INT); lt = T_INT; }
+    ir_emit(IR_PUSH, 0, 0, 0);
+    {
+      S2Type *rt = parse_add();
+      emit_cast_if(rt, T_INT);
+      ir_emit(IR_BINOP, op, lt->kind, 0);
+    }
+  }
+  return lt;
+}
+
+static S2Type *parse_rel(void) {
+  S2Type *lt = parse_shift();
+  for (;;) {
+    int op = tk();
+    if (op != '<' && op != '>' && op != TK_LE && op != TK_GE) break;
+    adv();
+    ir_emit(IR_PUSH, 0, 0, 0);
+    {
+      S2Type *rt = parse_shift();
+      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? T_ULONG : ty_usual_arith(lt, rt);
+      if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
+      emit_cast_if(rt, ct);
+      ir_emit(IR_BINOP, op, ct->kind, 0);
+      lt = T_INT;
+    }
+  }
+  return lt;
+}
+
+static S2Type *parse_eq(void) {
+  S2Type *lt = parse_rel();
+  for (;;) {
+    int op = tk();
+    if (op != TK_EQ && op != TK_NE) break;
+    adv();
+    ir_emit(IR_PUSH, 0, 0, 0);
+    {
+      S2Type *rt = parse_rel();
+      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? T_ULONG : ty_usual_arith(lt, rt);
+      if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
+      emit_cast_if(rt, ct);
+      ir_emit(IR_BINOP, op, ct->kind, 0);
+      lt = T_INT;
+    }
+  }
+  return lt;
+}
+
+static S2Type *parse_band(void) {
+  S2Type *lt = parse_eq();
+  while (consume('&')) {
+    S2Type *rt, *ct;
+    ir_emit(IR_PUSH, 0, 0, 0);
+    rt = parse_eq();
+    ct = ty_usual_arith(lt, rt);
+    if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
+    emit_cast_if(rt, ct);
+    ir_emit(IR_BINOP, '&', ct->kind, 0);
+    lt = ct;
+  }
+  return lt;
+}
+
+static S2Type *parse_bxor(void) {
+  S2Type *lt = parse_band();
+  while (consume('^')) {
+    S2Type *rt, *ct;
+    ir_emit(IR_PUSH, 0, 0, 0);
+    rt = parse_band();
+    ct = ty_usual_arith(lt, rt);
+    if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
+    emit_cast_if(rt, ct);
+    ir_emit(IR_BINOP, '^', ct->kind, 0);
+    lt = ct;
+  }
+  return lt;
+}
+
+static S2Type *parse_bor(void) {
+  S2Type *lt = parse_bxor();
+  while (consume('|')) {
+    S2Type *rt, *ct;
+    ir_emit(IR_PUSH, 0, 0, 0);
+    rt = parse_bxor();
+    ct = ty_usual_arith(lt, rt);
+    if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
+    emit_cast_if(rt, ct);
+    ir_emit(IR_BINOP, '|', ct->kind, 0);
+    lt = ct;
+  }
+  return lt;
+}
+
+static S2Type *parse_land(void) {
+  S2Type *lt = parse_bor();
+  if (tk() != TK_AND) return lt;
+  {
+    int l_false = new_lbl();
+    int l_end = new_lbl();
+    while (consume(TK_AND)) {
+      ir_emit(IR_JZ, l_false, ty_is_flt(lt) ? 1 : 0, 0);
+      lt = parse_bor();
+    }
+    ir_emit(IR_JZ, l_false, ty_is_flt(lt) ? 1 : 0, 0);
+    ir_emit(IR_IMM, 1, 0, 0);
+    ir_emit(IR_JMP, l_end, 0, 0);
+    ir_lbl(l_false);
+    ir_emit(IR_IMM, 0, 0, 0);
+    ir_lbl(l_end);
+    return T_INT;
+  }
+}
+
+static S2Type *parse_lor(void) {
+  S2Type *lt = parse_land();
+  if (tk() != TK_OR) return lt;
+  {
+    int l_true = new_lbl();
+    int l_end = new_lbl();
+    while (consume(TK_OR)) {
+      ir_emit(IR_JNZ, l_true, ty_is_flt(lt) ? 1 : 0, 0);
+      lt = parse_land();
+    }
+    ir_emit(IR_JNZ, l_true, ty_is_flt(lt) ? 1 : 0, 0);
+    ir_emit(IR_IMM, 0, 0, 0);
+    ir_emit(IR_JMP, l_end, 0, 0);
+    ir_lbl(l_true);
+    ir_emit(IR_IMM, 1, 0, 0);
+    ir_lbl(l_end);
+    return T_INT;
+  }
+}
+
+static S2Type *parse_cond(void) {
+  S2Type *ct = parse_lor();
+  if (!consume('?')) return ct;
+  {
+    int l_else = new_lbl();
+    int l_end = new_lbl();
+    S2Type *t1, *t2, *rt;
+    long nops_t1_end;
+    ir_emit(IR_JZ, l_else, ty_is_flt(ct) ? 1 : 0, 0);
+    t1 = ty_decay(parse_expr());
+    nops_t1_end = CUR_FN->nops;
+    ir_emit(IR_JMP, l_end, 0, 0);
+    expect(':', "expected ':' in ternary expression");
+    ir_lbl(l_else);
+    t2 = ty_decay(parse_cond());
+    if (t1->kind == TY_VOID || t2->kind == TY_VOID) {
+      rt = T_VOID;
+    } else if (t1->kind == TY_PTR && t2->kind == TY_PTR) {
+      rt = (t1->base->kind == TY_VOID) ? t2 : t1;
+    } else if (t1->kind == TY_PTR) {
+      rt = t1;
+    } else if (t2->kind == TY_PTR) {
+      rt = t2;
+    } else if (ty_is_agg(t1)) {
+      rt = t1;
+    } else {
+      rt = ty_usual_arith(t1, t2);
+      emit_cast_if(t2, rt);
+      if (t1->kind != rt->kind) {
+        /* Insert cast right before the JMP at nops_t1_end! */
+        long k;
+        ir_emit(IR_NOP, 0, 0, 0);
+        for (k = CUR_FN->nops - 1; k > nops_t1_end; k--) {
+          CUR_FN->ops[k] = CUR_FN->ops[k - 1];
+        }
+        CUR_FN->ops[nops_t1_end].op = IR_CAST;
+        CUR_FN->ops[nops_t1_end].a = t1->kind;
+        CUR_FN->ops[nops_t1_end].b = rt->kind;
+        CUR_FN->ops[nops_t1_end].c = 0;
+      }
+    }
+    ir_lbl(l_end);
+    return rt;
+  }
+}
+
+static int is_assign_op(int k) {
+  return k == '=' || k == TK_ADDEQ || k == TK_SUBEQ || k == TK_MULEQ ||
+         k == TK_DIVEQ || k == TK_MODEQ || k == TK_ANDEQ || k == TK_OREQ ||
+         k == TK_XOREQ || k == TK_SHLEQ || k == TK_SHREQ;
+}
+
+static S2Type *parse_assign(void) {
+  /* Save position & nops so we can parse LHS as lvalue only if followed by assign op! */
+  long save_pos = G_POS;
+  long save_ops = CUR_FN ? CUR_FN->nops : 0;
+  long save_ro = G_RODATA.len;
+  long save_frame = CUR_FRAME;
+  int lv = 0;
+  S2Field *bf = NULL;
+  S2Type *lt = parse_unary(&lv, &bf);
+
+  if (lv && is_assign_op(tk())) {
+    int op = adv()->kind;
+    if (op == '=') {
+      S2Type *rt;
+      ir_emit(IR_PUSH, 0, 0, 0); /* push LHS addr */
+      rt = parse_assign();
+      if (ty_is_agg(lt)) {
+        ir_emit(IR_MEMCPY, ty_size(lt), 0, 0);
+      } else {
+        emit_cast_if(rt, lt);
+        if (bf && bf->bit_w > 0) ir_emit(IR_BF_STORE, bf->bit_off, bf->bit_w, lt->kind);
+        else ir_emit(IR_STORE, lt->kind, 0, 0);
+      }
+      return lt;
+    } else {
+      /* Compound assignment: `lhs op= rhs` */
+      int bop = '+';
+      S2Type *rt, *ct;
+      if (op == TK_ADDEQ) bop = '+';
+      else if (op == TK_SUBEQ) bop = '-';
+      else if (op == TK_MULEQ) bop = '*';
+      else if (op == TK_DIVEQ) bop = '/';
+      else if (op == TK_MODEQ) bop = '%';
+      else if (op == TK_ANDEQ) bop = '&';
+      else if (op == TK_OREQ)  bop = '|';
+      else if (op == TK_XOREQ) bop = '^';
+      else if (op == TK_SHLEQ) bop = TK_SHL;
+      else if (op == TK_SHREQ) bop = TK_SHR;
+
+      ir_emit(IR_PUSH, 0, 0, 0); /* push addr for final store */
+      emit_rval_load(lt, bf);    /* V0 = old lhs val */
+      ir_emit(IR_PUSH, 0, 0, 0); /* push old lhs val */
+      rt = parse_assign();
+      if ((bop == '+' || bop == '-') && lt->kind == TY_PTR) {
+        long sz = ty_size(lt->base);
+        emit_cast_if(rt, T_LONG);
+        if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }
+        ir_emit(IR_BINOP, bop, TY_ULONG, 0);
+      } else if (bop == TK_SHL || bop == TK_SHR) {
+        S2Type *pt = (ty_is_int(lt) && ty_size(lt) < 4) ? T_INT : lt;
+        if (lt->kind != pt->kind) ir_emit(IR_CAST, lt->kind, pt->kind, 1);
+        emit_cast_if(rt, T_INT);
+        ir_emit(IR_BINOP, bop, pt->kind, 0);
+        emit_cast_if(pt, lt);
+      } else {
+        ct = ty_usual_arith(lt, rt);
+        if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
+        emit_cast_if(rt, ct);
+        ir_emit(IR_BINOP, bop, ct->kind, 0);
+        emit_cast_if(ct, lt);
+      }
+      if (bf && bf->bit_w > 0) ir_emit(IR_BF_STORE, bf->bit_off, bf->bit_w, lt->kind);
+      else ir_emit(IR_STORE, lt->kind, 0, 0);
+      return lt;
+    }
+  }
+
+  /* Not an assignment: rewind cleanly and parse conditional expression */
+  G_POS = save_pos;
+  if (CUR_FN) CUR_FN->nops = save_ops;
+  G_RODATA.len = save_ro;
+  CUR_FRAME = save_frame;
+  return parse_cond();
+}
+
+static S2Type *parse_expr(void) {
+  S2Type *t = parse_assign();
+  while (consume(',')) {
+    t = parse_assign();
+  }
+  return t;
+}
+
+/* ---- Local Initializer Parsing ------------------------------------------- */
+
+static void parse_local_init_inner(S2Type *t, long base_off) {
+  /* String literal initializing char array */
+  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) && tk() == TK_STR) {
+    S2Tok *s = adv();
+    long n = s->slen + 1;
+    long maxn = (t->arr_len >= 0) ? t->arr_len : n;
+    long ro_off = intern_str(s->sval, s->slen);
+    if (n > maxn) n = maxn;
+    if (t->arr_len < 0) { t->arr_len = n; t->size = n; t->is_complete = 1; }
+    ir_emit(IR_LEA_LOCAL, base_off, 0, 0);
+    ir_emit(IR_PUSH, 0, 0, 0);
+    ir_emit(IR_LEA_RO, ro_off, 0, 0);
+    ir_emit(IR_MEMCPY, n, 0, 0);
+    return;
+  }
+
+  if (t->kind == TY_ARRAY) {
+    int braced = consume('{');
+    long idx = 0;
+    long esz = ty_size(t->base);
+    if (braced && consume('}')) return;
+    while (tk() != '}' && tk() != TK_EOF) {
+      if (consume('[')) {
+        idx = (long)parse_const_expr();
+        expect(']', "expected ']' in array designator");
+        expect('=', "expected '=' after array designator");
+      }
+      if (t->arr_len >= 0 && idx >= t->arr_len) break;
+      parse_local_init_inner(t->base, base_off + idx * esz);
+      idx++;
+      if (!consume(',')) break;
+      if (braced && tk() == '}') break;
+      if (!braced && t->arr_len >= 0 && idx >= t->arr_len) break;
+    }
+    if (braced) expect('}', "expected '}' closing array initializer");
+    return;
+  }
+
+  if (ty_is_agg(t)) {
+    if (!consume('{')) {
+      /* Struct copy init: `struct S b = a;` */
+      S2Type *rt;
+      ir_emit(IR_LEA_LOCAL, base_off, 0, 0);
+      ir_emit(IR_PUSH, 0, 0, 0);
+      rt = parse_assign();
+      (void)rt;
+      ir_emit(IR_MEMCPY, ty_size(t), 0, 0);
+      return;
+    }
+    if (consume('}')) return;
+    {
+      S2Field *f = t->fields;
+      while (tk() != '}' && tk() != TK_EOF) {
+        if (consume('.')) {
+          S2Tok *ft;
+          long foff = 0;
+          S2Field *df;
+          if (tk() != TK_IDENT) s2_die("expected field designator");
+          ft = adv();
+          df = ty_find_field(t, ft->sval, &foff);
+          if (!df) s2_die2("unknown field designator: ", ft->sval);
+          expect('=', "expected '=' after field designator");
+          if (df->bit_w > 0) {
+            S2Type *rt;
+            ir_emit(IR_LEA_LOCAL, base_off + foff, 0, 0);
+            ir_emit(IR_PUSH, 0, 0, 0);
+            rt = parse_assign();
+            emit_cast_if(rt, df->type);
+            ir_emit(IR_BF_STORE, df->bit_off, df->bit_w, df->type->kind);
+          } else {
+            parse_local_init_inner(df->type, base_off + foff);
+          }
+          f = df->next;
+        } else {
+          if (!f) break;
+          if (f->bit_w > 0) {
+            S2Type *rt;
+            ir_emit(IR_LEA_LOCAL, base_off + f->off, 0, 0);
+            ir_emit(IR_PUSH, 0, 0, 0);
+            rt = parse_assign();
+            emit_cast_if(rt, f->type);
+            ir_emit(IR_BF_STORE, f->bit_off, f->bit_w, f->type->kind);
+          } else {
+            parse_local_init_inner(f->type, base_off + f->off);
+          }
+          f = (t->kind == TY_UNION) ? NULL : f->next;
+        }
+        if (!consume(',')) break;
+        if (tk() == '}') break;
+      }
+    }
+    expect('}', "expected '}' closing struct/union initializer");
+    return;
+  }
+
+  /* Scalar */
+  {
+    int braced = consume('{');
+    S2Type *rt;
+    ir_emit(IR_LEA_LOCAL, base_off, 0, 0);
+    ir_emit(IR_PUSH, 0, 0, 0);
+    rt = parse_assign();
+    emit_cast_if(rt, t);
+    ir_emit(IR_STORE, t->kind, 0, 0);
+    if (braced) { consume(','); expect('}', "expected '}' closing scalar initializer"); }
+  }
+}
+
+static void parse_local_init(S2Type *t, long base_off) {
+  if (ty_is_agg(t) || t->kind == TY_ARRAY) {
+    ir_emit(IR_LEA_LOCAL, base_off, 0, 0);
+    ir_emit(IR_ZERO, ty_size(t), 0, 0);
+  }
+  parse_local_init_inner(t, base_off);
+}
+
+/* ---- Global Constant Initializer Parsing --------------------------------- */
+
+static void gdata_write_val(long off, S2Type *t, s2_u64 v) {
+  long sz = ty_size(t);
+  long i;
+  for (i = 0; i < sz; i++) {
+    G_DATA.d[off + i] = (unsigned char)((v >> (i * 8)) & (s2_u64)255);
+  }
+}
+
+/* Parse a single scalar constant initializer (number, float, string, &global, func, cast) */
+static void parse_global_scalar(S2Type *t, long off) {
+  int braced = consume('{');
+  int neg = 0;
+  /* Strip leading casts like (void *)0 or (char *)"abc" or (unsigned long)... */
+  while (tk() == '(') {
+    long save = G_POS;
+    adv();
+    if (is_type_start()) {
+      parse_type_name();
+      if (consume(')')) continue;
+    }
+    G_POS = save;
+    break;
+  }
+  if (tk() == TK_STR) {
+    S2Tok *s = adv();
+    long ro_off = intern_str(s->sval, s->slen);
+    add_reloc(RSEC_DATA, off, RK_ABS64, RT_RODATA, 0, ro_off);
+    if (braced) { consume(','); expect('}', "expected '}'"); }
+    return;
+  }
+  if (tk() == '-') {
+    if (pk_at(1)->kind == TK_FLOAT || pk_at(1)->kind == TK_DOUBLE) { neg = 1; adv(); }
+  }
+  if (tk() == TK_FLOAT || tk() == TK_DOUBLE) {
+    S2Tok *ft = adv();
+    s2_u64 bits = ft->fbits;
+    if (t->kind == TY_FLOAT) {
+      if (ft->kind == TK_DOUBLE) bits = s2_double_to_float_bits(bits);
+      if (neg) bits ^= (s2_u64)0x80000000UL;
+      gdata_write_val(off, t, bits);
+    } else if (t->kind == TY_DOUBLE) {
+      if (ft->kind == TK_FLOAT) {
+        union { float f; unsigned int u; } fu;
+        union { double d; s2_u64 u; } du;
+        fu.u = (unsigned int)bits;
+        du.d = (double)fu.f;
+        bits = du.u;
+      }
+      if (neg) bits ^= S2_U64_C(0x80000000UL, 0UL);
+      gdata_write_val(off, t, bits);
+    } else {
+      union { double d; s2_u64 u; } du;
+      du.u = bits;
+      gdata_write_val(off, t, (s2_u64)(s2_i64)(neg ? -du.d : du.d));
+    }
+    if (braced) { consume(','); expect('}', "expected '}'"); }
+    return;
+  }
+  if (tk() == '&') {
+    long save = G_POS;
+    adv();
+    if (tk() == TK_IDENT) {
+      long gid = find_global(pk()->sval);
+      if (gid >= 0) {
+        s2_i64 addend = 0;
+        adv();
+        if (consume('+')) addend = parse_const_expr();
+        else if (consume('-')) addend = -parse_const_expr();
+        add_reloc(RSEC_DATA, off, RK_ABS64, RT_GLOB, gid, addend);
+        if (braced) { consume(','); expect('}', "expected '}'"); }
+        return;
+      }
+    }
+    G_POS = save;
+  }
+  if (tk() == TK_IDENT) {
+    s2_i64 ev = 0;
+    if (!find_enum_val(pk()->sval, &ev)) {
+      long gid = find_global(pk()->sval);
+      if (gid >= 0) {
+        s2_i64 addend = 0;
+        adv();
+        if (consume('+')) addend = parse_const_expr();
+        else if (consume('-')) addend = -parse_const_expr();
+        add_reloc(RSEC_DATA, off, RK_ABS64, RT_GLOB, gid, addend);
+        if (braced) { consume(','); expect('}', "expected '}'"); }
+        return;
+      }
+    }
+  }
+  {
+    s2_i64 v = parse_const_expr();
+    if (ty_is_flt(t)) {
+      union { double d; s2_u64 u; } du;
+      du.d = (double)v;
+      if (t->kind == TY_FLOAT) gdata_write_val(off, t, s2_double_to_float_bits(du.u));
+      else gdata_write_val(off, t, du.u);
+    } else {
+      gdata_write_val(off, t, (s2_u64)v);
+    }
+  }
+  if (braced) { consume(','); expect('}', "expected '}'"); }
+}
+
+/* Count elements in an incomplete array initializer (e.g. `int a[] = {1,2,3};`) */
+static long count_array_init_len(S2Type *elem_ty) {
+  long save = G_POS;
+  long max_idx = 0;
+  long cur_idx = 0;
+  if (tk() == TK_STR && (elem_ty->kind == TY_CHAR || elem_ty->kind == TY_UCHAR)) {
+    return pk()->slen + 1;
+  }
+  if (!consume('{')) { G_POS = save; return 1; }
+  while (tk() != '}' && tk() != TK_EOF) {
+    int depth = 0;
+    if (consume('[')) {
+      cur_idx = (long)parse_const_expr();
+      expect(']', "expected ']'");
+      expect('=', "expected '='");
+    }
+    /* Skip one element expression or nested { ... } */
+    while (tk() != TK_EOF) {
+      if (tk() == '{' || tk() == '(' || tk() == '[') { depth++; adv(); }
+      else if (tk() == '}' || tk() == ')' || tk() == ']') {
+        if (depth == 0) break;
+        depth--; adv();
+      } else if (tk() == ',' && depth == 0) {
+        break;
+      } else {
+        adv();
+      }
+    }
+    cur_idx++;
+    if (cur_idx > max_idx) max_idx = cur_idx;
+    if (!consume(',')) break;
+    if (tk() == '}') break;
+  }
+  G_POS = save;
+  return max_idx > 0 ? max_idx : 1;
+}
+
+static void parse_global_init(S2Type *t, long base_off) {
+  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) && tk() == TK_STR) {
+    S2Tok *s = adv();
+    long n = s->slen + 1;
+    long maxn = (t->arr_len >= 0) ? t->arr_len : n;
+    if (n > maxn) n = maxn;
+    memcpy(G_DATA.d + base_off, s->sval, (size_t)(n > s->slen ? s->slen : n));
+    return;
+  }
+  if (t->kind == TY_ARRAY) {
+    int braced = consume('{');
+    long idx = 0;
+    long esz = ty_size(t->base);
+    if (braced && consume('}')) return;
+    while (tk() != '}' && tk() != TK_EOF) {
+      if (consume('[')) {
+        idx = (long)parse_const_expr();
+        expect(']', "expected ']' in global array designator");
+        expect('=', "expected '=' after global array designator");
+      }
+      if (t->arr_len >= 0 && idx >= t->arr_len) break;
+      parse_global_init(t->base, base_off + idx * esz);
+      idx++;
+      if (!consume(',')) break;
+      if (braced && tk() == '}') break;
+      if (!braced && t->arr_len >= 0 && idx >= t->arr_len) break;
+    }
+    if (braced) expect('}', "expected '}' closing global array initializer");
+    return;
+  }
+  if (ty_is_agg(t)) {
+    int braced = consume('{');
+    S2Field *f = t->fields;
+    if (braced && consume('}')) return;
+    while (tk() != '}' && tk() != TK_EOF) {
+      if (consume('.')) {
+        S2Tok *ft;
+        long foff = 0;
+        S2Field *df;
+        if (tk() != TK_IDENT) s2_die("expected field designator");
+        ft = adv();
+        df = ty_find_field(t, ft->sval, &foff);
+        if (!df) s2_die2("unknown field designator: ", ft->sval);
+        expect('=', "expected '=' after field designator");
+        parse_global_init(df->type, base_off + foff);
+        f = df->next;
+      } else {
+        if (!f) break;
+        parse_global_init(f->type, base_off + f->off);
+        f = (t->kind == TY_UNION) ? NULL : f->next;
+      }
+      if (!consume(',')) break;
+      if (braced && tk() == '}') break;
+      if (!braced && !f) break;
+    }
+    if (braced) expect('}', "expected '}' closing global struct initializer");
+    return;
+  }
+  parse_global_scalar(t, base_off);
+}
+
+/* ---- Statements, Control Flow, Local Declarations ------------------------ */
+
+static S2Ctrl *ctrl_push(int is_switch) {
+  S2Ctrl *cf;
+  if (G_NCTRL >= 64) s2_die("control flow nesting too deep");
+  cf = &G_CTRL[G_NCTRL++];
+  memset(cf, 0, sizeof(S2Ctrl));
+  cf->is_switch = is_switch;
+  cf->break_lbl = new_lbl();
+  cf->cont_lbl = is_switch ? -1 : new_lbl();
+  cf->def_lbl = -1;
+  return cf;
+}
+
+static void parse_local_decl(void) {
+  int is_td = 0, is_st = 0, is_ex = 0;
+  S2Type *btype = parse_decl_specs(&is_td, &is_st, &is_ex);
+  if (consume(';')) return;
+  for (;;) {
+    char *nm = NULL;
+    S2Type *dt = parse_declarator(btype, &nm);
+    if (is_td) {
+      if (nm) add_typedef(nm, dt);
+    } else if (is_ex || dt->kind == TY_FUNC) {
+      if (nm) add_global(nm, dt, 0, 1);
+    } else if (is_st) {
+      /* Local static variable -> unique global in .data or .bss */
+      char sname[128];
+      long gid;
+      S2Local *loc;
+      snprintf(sname, sizeof(sname), "__s2_st_%ld_%s", G_STATIC_SEQ++, nm ? nm : "anon");
+      if (dt->kind == TY_ARRAY && dt->arr_len < 0 && tk() == '=') {
+        adv();
+        {
+          long len = count_array_init_len(dt->base);
+          dt->arr_len = len; dt->size = len * ty_size(dt->base); dt->is_complete = 1;
+          gid = add_global(sname, dt, 1, 0);
+          buf_align(&G_DATA, ty_align(dt));
+          G_GLOBS[gid].off = G_DATA.len;
+          G_GLOBS[gid].size = ty_size(dt);
+          G_GLOBS[gid].is_defined = 2;
+          G_GLOBS[gid].is_bss = 0;
+          buf_zero(&G_DATA, ty_size(dt));
+          parse_global_init(dt, G_GLOBS[gid].off);
+        }
+      } else {
+        gid = add_global(sname, dt, 1, 0);
+        if (consume('=')) {
+          buf_align(&G_DATA, ty_align(dt));
+          G_GLOBS[gid].off = G_DATA.len;
+          G_GLOBS[gid].size = ty_size(dt);
+          G_GLOBS[gid].is_defined = 2;
+          G_GLOBS[gid].is_bss = 0;
+          buf_zero(&G_DATA, ty_size(dt));
+          parse_global_init(dt, G_GLOBS[gid].off);
+        } else {
+          G_GLOBS[gid].off = alloc_bss(ty_size(dt), ty_align(dt));
+          G_GLOBS[gid].size = ty_size(dt);
+          G_GLOBS[gid].is_defined = 2;
+          G_GLOBS[gid].is_bss = 1;
+        }
+      }
+      if (nm) {
+        loc = add_local(nm, dt, 0);
+        loc->is_static = 1;
+        loc->static_gid = gid;
+      }
+    } else {
+      /* Normal stack local variable */
+      int has_init = consume('=');
+      if (dt->kind == TY_ARRAY && dt->arr_len < 0) {
+        if (!has_init) s2_die("incomplete local array without initializer");
+        dt->arr_len = count_array_init_len(dt->base);
+        dt->size = dt->arr_len * ty_size(dt->base);
+        dt->is_complete = 1;
+      }
+      {
+        long slot = alloc_local_slot(ty_size(dt), ty_align(dt));
+        if (nm) add_local(nm, dt, slot);
+        if (has_init) parse_local_init(dt, slot);
+      }
+    }
+    if (!consume(',')) break;
+  }
+  expect(';', "expected ';' after local declaration");
+}
+
+static void parse_stmt(void) {
+  handle_pragmas();
+  sync_err_loc();
+
+  if (tk() == '{') { parse_compound(1); return; }
+  if (consume(';')) return;
+
+  /* Label: `ident:` */
+  if (tk() == TK_IDENT && pk_at(1)->kind == ':') {
+    char *nm = adv()->sval;
+    int gi;
+    adv(); /* consume ':' */
+    gi = find_or_add_goto_lbl(nm);
+    G_GLBLS[gi].defined = 1;
+    ir_lbl(G_GLBLS[gi].lbl);
+    parse_stmt();
+    return;
+  }
+
+  if (consume(KW_IF)) {
+    int l_else = new_lbl();
+    S2Type *ct;
+    expect('(', "expected '(' after if");
+    ct = ty_decay(parse_expr());
+    expect(')', "expected ')' after if condition");
+    ir_emit(IR_JZ, l_else, ty_is_flt(ct) ? 1 : 0, 0);
+    parse_stmt();
+    if (consume(KW_ELSE)) {
+      int l_end = new_lbl();
+      ir_emit(IR_JMP, l_end, 0, 0);
+      ir_lbl(l_else);
+      parse_stmt();
+      ir_lbl(l_end);
+    } else {
+      ir_lbl(l_else);
+    }
+    return;
+  }
+
+  if (consume(KW_WHILE)) {
+    S2Ctrl *cf = ctrl_push(0);
+    S2Type *ct;
+    ir_lbl(cf->cont_lbl);
+    expect('(', "expected '(' after while");
+    ct = ty_decay(parse_expr());
+    expect(')', "expected ')' after while condition");
+    ir_emit(IR_JZ, cf->break_lbl, ty_is_flt(ct) ? 1 : 0, 0);
+    parse_stmt();
+    ir_emit(IR_JMP, cf->cont_lbl, 0, 0);
+    ir_lbl(cf->break_lbl);
+    G_NCTRL--;
+    return;
+  }
+
+  if (consume(KW_DO)) {
+    S2Ctrl *cf = ctrl_push(0);
+    int l_top = new_lbl();
+    S2Type *ct;
+    ir_lbl(l_top);
+    parse_stmt();
+    expect(KW_WHILE, "expected 'while' after do body");
+    ir_lbl(cf->cont_lbl);
+    expect('(', "expected '(' after do-while");
+    ct = ty_decay(parse_expr());
+    expect(')', "expected ')' after do-while condition");
+    expect(';', "expected ';' after do-while");
+    ir_emit(IR_JNZ, l_top, ty_is_flt(ct) ? 1 : 0, 0);
+    ir_lbl(cf->break_lbl);
+    G_NCTRL--;
+    return;
+  }
+
+  if (consume(KW_FOR)) {
+    S2Ctrl *cf;
+    int l_cond = new_lbl();
+    int l_body = new_lbl();
+    scope_push();
+    expect('(', "expected '(' after for");
+    if (!consume(';')) {
+      if (is_type_start()) {
+        parse_local_decl(); /* consumes ';' */
+      } else {
+        parse_expr();
+        expect(';', "expected ';' in for init");
+      }
+    }
+    cf = ctrl_push(0);
+    ir_lbl(l_cond);
+    if (tk() != ';') {
+      S2Type *ct = ty_decay(parse_expr());
+      ir_emit(IR_JZ, cf->break_lbl, ty_is_flt(ct) ? 1 : 0, 0);
+    }
+    expect(';', "expected ';' after for condition");
+    ir_emit(IR_JMP, l_body, 0, 0);
+    ir_lbl(cf->cont_lbl);
+    if (tk() != ')') parse_expr();
+    expect(')', "expected ')' closing for header");
+    ir_emit(IR_JMP, l_cond, 0, 0);
+    ir_lbl(l_body);
+    parse_stmt();
+    ir_emit(IR_JMP, cf->cont_lbl, 0, 0);
+    ir_lbl(cf->break_lbl);
+    G_NCTRL--;
+    scope_pop();
+    return;
+  }
+
+  if (consume(KW_SWITCH)) {
+    S2Ctrl *cf = ctrl_push(1);
+    int l_disp = new_lbl();
+    S2Type *st;
+    long i;
+    cf->sw_slot = alloc_local_slot(8, 8);
+    expect('(', "expected '(' after switch");
+    ir_emit(IR_LEA_LOCAL, cf->sw_slot, 0, 0);
+    ir_emit(IR_PUSH, 0, 0, 0);
+    st = ty_decay(parse_expr());
+    expect(')', "expected ')' after switch expression");
+    emit_cast_if(st, T_LONG);
+    ir_emit(IR_STORE, TY_LONG, 0, 0);
+    ir_emit(IR_JMP, l_disp, 0, 0);
+    parse_stmt();
+    ir_emit(IR_JMP, cf->break_lbl, 0, 0);
+    ir_lbl(l_disp);
+    for (i = 0; i < cf->ncases; i++) {
+      ir_emit(IR_LEA_LOCAL, cf->sw_slot, 0, 0);
+      ir_emit(IR_LOAD, TY_LONG, 0, 0);
+      ir_emit(IR_PUSH, 0, 0, 0);
+      ir_emit(IR_IMM, cf->case_vals[i], 0, 0);
+      ir_emit(IR_BINOP, TK_EQ, TY_LONG, 0);
+      ir_emit(IR_JNZ, cf->case_lbls[i], 0, 0);
+    }
+    if (cf->def_lbl >= 0) ir_emit(IR_JMP, cf->def_lbl, 0, 0);
+    ir_lbl(cf->break_lbl);
+    G_NCTRL--;
+    return;
+  }
+
+  if (consume(KW_CASE)) {
+    s2_i64 v = parse_const_expr();
+    int i = G_NCTRL - 1;
+    int cl;
+    expect(':', "expected ':' after case value");
+    while (i >= 0 && !G_CTRL[i].is_switch) i--;
+    if (i < 0) s2_die("case outside switch");
+    cl = new_lbl();
+    if (G_CTRL[i].ncases >= G_CTRL[i].ccases) {
+      G_CTRL[i].ccases = G_CTRL[i].ccases ? G_CTRL[i].ccases * 2 : 32;
+      G_CTRL[i].case_vals = (s2_i64 *)s2_realloc(G_CTRL[i].case_vals, G_CTRL[i].ccases * (long)sizeof(s2_i64));
+      G_CTRL[i].case_lbls = (int *)s2_realloc(G_CTRL[i].case_lbls, G_CTRL[i].ccases * (long)sizeof(int));
+    }
+    G_CTRL[i].case_vals[G_CTRL[i].ncases] = v;
+    G_CTRL[i].case_lbls[G_CTRL[i].ncases] = cl;
+    G_CTRL[i].ncases++;
+    ir_lbl(cl);
+    parse_stmt();
+    return;
+  }
+
+  if (consume(KW_DEFAULT)) {
+    int i = G_NCTRL - 1;
+    expect(':', "expected ':' after default");
+    while (i >= 0 && !G_CTRL[i].is_switch) i--;
+    if (i < 0) s2_die("default outside switch");
+    G_CTRL[i].def_lbl = new_lbl();
+    ir_lbl(G_CTRL[i].def_lbl);
+    parse_stmt();
+    return;
+  }
+
+  if (consume(KW_BREAK)) {
+    if (G_NCTRL <= 0) s2_die("break outside loop/switch");
+    expect(';', "expected ';' after break");
+    ir_emit(IR_JMP, G_CTRL[G_NCTRL - 1].break_lbl, 0, 0);
+    return;
+  }
+
+  if (consume(KW_CONTINUE)) {
+    int i = G_NCTRL - 1;
+    while (i >= 0 && G_CTRL[i].is_switch) i--;
+    if (i < 0) s2_die("continue outside loop");
+    expect(';', "expected ';' after continue");
+    ir_emit(IR_JMP, G_CTRL[i].cont_lbl, 0, 0);
+    return;
+  }
+
+  if (consume(KW_GOTO)) {
+    S2Tok *t;
+    int gi;
+    if (tk() != TK_IDENT) s2_die("expected label after goto");
+    t = adv();
+    expect(';', "expected ';' after goto");
+    gi = find_or_add_goto_lbl(t->sval);
+    ir_emit(IR_JMP, G_GLBLS[gi].lbl, 0, 0);
+    return;
+  }
+
+  if (consume(KW_RETURN)) {
+    S2Type *rt = CUR_FN->type->base;
+    if (!consume(';')) {
+      S2Type *et = parse_expr();
+      expect(';', "expected ';' after return expression");
+      if (rt->kind != TY_VOID) emit_cast_if(et, rt);
+    }
+    ir_emit(IR_RET, rt->kind, 0, 0);
+    return;
+  }
+
+  if (consume(KW_ASM)) {
+    s2_die("inline assembly is not supported in Stage-2");
+  }
+
+  parse_expr();
+  expect(';', "expected ';' after expression");
+}
+
+static void parse_compound(int push_scope) {
+  expect('{', "expected '{'");
+  if (push_scope) scope_push();
+  while (tk() != '}' && tk() != TK_EOF) {
+    handle_pragmas();
+    if (tk() == '}') break;
+    /* Note: check `ident:` label before is_type_start in case a typedef name is used as label */
+    if (is_type_start() && !(tk() == TK_IDENT && pk_at(1)->kind == ':')) {
+      parse_local_decl();
+    } else {
+      parse_stmt();
+    }
+  }
+  expect('}', "expected '}'");
+  if (push_scope) scope_pop();
+}
+
+/* ---- Top-Level Declarations & Function Definitions ----------------------- */
+
+void parse_translation_unit(void) {
+  handle_pragmas();
+  while (tk() != TK_EOF) {
+    int is_td = 0, is_st = 0, is_ex = 0;
+    S2Type *btype;
+    if (consume(';')) { handle_pragmas(); continue; }
+    btype = parse_decl_specs(&is_td, &is_st, &is_ex);
+    if (consume(';')) { handle_pragmas(); continue; }
+
+    for (;;) {
+      char *nm = NULL;
+      S2Type *dt = parse_declarator(btype, &nm);
+
+      if (is_td) {
+        if (nm) add_typedef(nm, dt);
+        if (!consume(',')) { expect(';', "expected ';' after typedef"); break; }
+        continue;
+      }
+
+      /* Function definition */
+      if (dt->kind == TY_FUNC && tk() == '{') {
+        long gid = add_global(nm, dt, is_st, 0);
+        S2Func *fn;
+        S2Param *pr;
+        int np = 0, i = 0;
+        int ngp = 0, nfp = 0;
+        if (G_NFUNCS >= G_CFUNCS) {
+          G_CFUNCS = G_CFUNCS ? G_CFUNCS * 2 : 128;
+          G_FUNCS = (S2Func *)s2_realloc(G_FUNCS, G_CFUNCS * (long)sizeof(S2Func));
+        }
+        G_GLOBS[gid].is_func = 1;
+        G_GLOBS[gid].is_defined = 2;
+        G_GLOBS[gid].fn_idx = (int)G_NFUNCS;
+        fn = &G_FUNCS[G_NFUNCS++];
+        memset(fn, 0, sizeof(S2Func));
+        fn->gid = gid;
+        fn->name = s2_strdup(nm);
+        fn->type = dt;
+        fn->is_vararg = dt->is_vararg;
+
+        CUR_FN = fn;
+        CUR_FRAME = 0;
+        G_NCTRL = 0;
+        G_NGLBLS = 0;
+        reset_locals();
+        scope_push();
+
+        for (pr = dt->params; pr; pr = pr->next) np++;
+        fn->nparams = np;
+        if (np > 0) {
+          fn->param_offs = (long *)s2_alloc(np * (long)sizeof(long));
+          fn->param_kinds = (int *)s2_alloc(np * (long)sizeof(int));
+        }
+        for (pr = dt->params; pr; pr = pr->next) {
+          long slot = alloc_local_slot(8, 8);
+          fn->param_offs[i] = slot;
+          fn->param_kinds[i] = pr->type->kind;
+          if (pr->name) add_local(pr->name, pr->type, slot);
+          if (ty_is_flt(pr->type)) nfp++; else ngp++;
+          i++;
+        }
+        fn->n_gp_named = ngp;
+        fn->n_fp_named = nfp;
+
+        parse_compound(0);
+
+        /* Implicit return at function end (main returns 0 per C99) */
+        if (strcmp(nm, "main") == 0) {
+          ir_emit(IR_IMM, 0, 0, 0);
+          ir_emit(IR_RET, TY_INT, 0, 0);
+        } else {
+          ir_emit(IR_RET, TY_VOID, 0, 0);
+        }
+
+        /* Align frame to 16 bytes */
+        if (CUR_FRAME % 16 != 0) CUR_FRAME += (16 - (CUR_FRAME % 16));
+        fn->frame_sz = CUR_FRAME;
+
+        scope_pop();
+        reset_locals();
+        CUR_FN = NULL;
+        break;
+      }
+
+      /* Global variable or function prototype */
+      if (nm) {
+        if (dt->kind == TY_FUNC) {
+          add_global(nm, dt, is_st, 1);
+        } else if (consume('=')) {
+          long gid;
+          if (dt->kind == TY_ARRAY && dt->arr_len < 0) {
+            dt->arr_len = count_array_init_len(dt->base);
+            dt->size = dt->arr_len * ty_size(dt->base);
+            dt->is_complete = 1;
+          }
+          gid = add_global(nm, dt, is_st, 0);
+          buf_align(&G_DATA, ty_align(dt));
+          G_GLOBS[gid].off = G_DATA.len;
+          G_GLOBS[gid].size = ty_size(dt);
+          G_GLOBS[gid].is_defined = 2;
+          G_GLOBS[gid].is_bss = 0;
+          buf_zero(&G_DATA, ty_size(dt));
+          parse_global_init(dt, G_GLOBS[gid].off);
+        } else {
+          long gid = add_global(nm, dt, is_st, is_ex);
+          if (!is_ex && G_GLOBS[gid].is_defined == 0) {
+            G_GLOBS[gid].off = alloc_bss(ty_size(dt), ty_align(dt));
+            G_GLOBS[gid].size = ty_size(dt);
+            G_GLOBS[gid].is_defined = 1;
+            G_GLOBS[gid].is_bss = 1;
+          }
+        }
+      }
+
+      if (!consume(',')) { expect(';', "expected ';' after top-level declaration"); break; }
+    }
+    handle_pragmas();
+  }
+}
+
+/* ============================================================================
+ * base/cc/stage2/s2_x64.c — x86_64 Stack-Machine IR -> Machine Code Backend
+ *
+ * Supports BOTH:
+ *   - TGT_LINUX_X64 (System V AMD64 ABI: rdi,rsi,rdx,rcx,r8,r9 + xmm0..7)
+ *   - TGT_WIN_X64   (Microsoft x64 ABI:  rcx,rdx,r8,r9 + xmm0..3 + 32B shadow)
+ *
+ * Pure stack-machine codegen:
+ *   V0 = rax (float/double carried as IEEE-754 bits in eax/rax)
+ *   V1 = rcx (popped from stack)
+ *   rbx saved in function frame and used for dynamic 16-byte stack alignment
+ *   around every IR_CALL / IR_CALL_IND!
+ * ============================================================================ */
+
+
+/* ---- Raw x86_64 Emission Helpers ----------------------------------------- */
+
+static void x1(int a) { buf_b(&G_TEXT, a); }
+static void x2(int a, int b) { buf_b(&G_TEXT, a); buf_b(&G_TEXT, b); }
+static void x3(int a, int b, int c) { buf_b(&G_TEXT, a); buf_b(&G_TEXT, b); buf_b(&G_TEXT, c); }
+static void x4(int a, int b, int c, int d) { buf_b(&G_TEXT, a); buf_b(&G_TEXT, b); buf_b(&G_TEXT, c); buf_b(&G_TEXT, d); }
+static void xu32(unsigned long v) { buf_u32(&G_TEXT, v); }
+static void xu64(s2_u64 v) { buf_u64(&G_TEXT, v); }
+
+static void x_imm64_rax(s2_u64 v) { x2(0x48, 0xB8); xu64(v); }
+static void x_imm64_rcx(s2_u64 v) { x2(0x48, 0xB9); xu64(v); }
+static void x_lea_rbp(long off) { x3(0x48, 0x8D, 0x85); xu32((unsigned long)off); }
+
+static void x_load(int tyk) {
+  switch (tyk) {
+  case TY_BOOL:
+  case TY_UCHAR:  x3(0x0F, 0xB6, 0x00); break;             /* movzx eax, byte [rax] */
+  case TY_CHAR:   x4(0x48, 0x0F, 0xBE, 0x00); break;       /* movsx rax, byte [rax] */
+  case TY_USHORT: x3(0x0F, 0xB7, 0x00); break;             /* movzx eax, word [rax] */
+  case TY_SHORT:  x4(0x48, 0x0F, 0xBF, 0x00); break;       /* movsx rax, word [rax] */
+  case TY_UINT:
+  case TY_FLOAT:  x2(0x8B, 0x00); break;                   /* mov eax, dword [rax] */
+  case TY_INT:    x3(0x48, 0x63, 0x00); break;             /* movsxd rax, dword [rax] */
+  case TY_LONG:
+  case TY_ULONG:
+  case TY_DOUBLE:
+  case TY_PTR:    x3(0x48, 0x8B, 0x00); break;             /* mov rax, qword [rax] */
+  default: break;
+  }
+}
+
+/* Store V0 (rax) into [rcx] */
+static void x_store(int tyk) {
+  switch (tyk) {
+  case TY_BOOL:
+    x3(0x48, 0x85, 0xC0); x3(0x0F, 0x95, 0xC0); x3(0x0F, 0xB6, 0xC0);
+    x2(0x88, 0x01); break;
+  case TY_CHAR:
+  case TY_UCHAR:  x2(0x88, 0x01); break;
+  case TY_SHORT:
+  case TY_USHORT: x3(0x66, 0x89, 0x01); break;
+  case TY_INT:
+  case TY_UINT:
+  case TY_FLOAT:  x2(0x89, 0x01); break;
+  case TY_LONG:
+  case TY_ULONG:
+  case TY_DOUBLE:
+  case TY_PTR:    x3(0x48, 0x89, 0x01); break;
+  default: break;
+  }
+}
+
+static int x_is_flt(int k) { return k == TY_FLOAT || k == TY_DOUBLE; }
+static int x_is_u(int k) {
+  return k == TY_BOOL || k == TY_UCHAR || k == TY_USHORT || k == TY_UINT ||
+         k == TY_ULONG || k == TY_PTR || k == TY_ARRAY || k == TY_FUNC;
+}
+static int x_is_64(int k) {
+  return k == TY_LONG || k == TY_ULONG || k == TY_PTR || k == TY_ARRAY || k == TY_FUNC;
+}
+
+static void x_rax_to_xmm0_d(int from) {
+  if (from == TY_FLOAT) {
+    x4(0x66, 0x0F, 0x6E, 0xC0); /* movd xmm0, eax */
+    x4(0xF3, 0x0F, 0x5A, 0xC0); /* cvtss2sd xmm0, xmm0 */
+  } else {
+    x1(0x66); x4(0x48, 0x0F, 0x6E, 0xC0); /* movq xmm0, rax */
+  }
+}
+
+static void x_cast(int from, int to) {
+  if (to == TY_VOID || from == to) return;
+  if (to == TY_BOOL) {
+    if (x_is_flt(from)) {
+      x_rax_to_xmm0_d(from);
+      x4(0x66, 0x0F, 0xEF, 0xC9); /* pxor xmm1, xmm1 */
+      x4(0x66, 0x0F, 0x2E, 0xC1); /* ucomisd xmm0, xmm1 */
+      x3(0x0F, 0x95, 0xC0);       /* setne al */
+      x3(0x0F, 0x9A, 0xC2);       /* setp dl */
+      x2(0x08, 0xD0);             /* or al, dl */
+      x3(0x0F, 0xB6, 0xC0);       /* movzx eax, al */
+    } else {
+      x3(0x48, 0x85, 0xC0);
+      x3(0x0F, 0x95, 0xC0);
+      x3(0x0F, 0xB6, 0xC0);
+    }
+    return;
+  }
+  if (x_is_flt(from) && x_is_flt(to)) {
+    if (from == TY_FLOAT && to == TY_DOUBLE) {
+      x4(0x66, 0x0F, 0x6E, 0xC0);
+      x4(0xF3, 0x0F, 0x5A, 0xC0);
+      x1(0x66); x4(0x48, 0x0F, 0x7E, 0xC0);
+    } else if (from == TY_DOUBLE && to == TY_FLOAT) {
+      x1(0x66); x4(0x48, 0x0F, 0x6E, 0xC0);
+      x4(0xF2, 0x0F, 0x5A, 0xC0);
+      x4(0x66, 0x0F, 0x7E, 0xC0);
+    }
+    return;
+  }
+  if (!x_is_flt(from) && x_is_flt(to)) {
+    if (from == TY_ULONG || from == TY_PTR) {
+      long jbig, jdone;
+      x3(0x48, 0x85, 0xC0);
+      x2(0x0F, 0x88); jbig = G_TEXT.len; xu32(0UL);
+      x1(0xF2); x4(0x48, 0x0F, 0x2A, 0xC0);
+      x1(0xE9); jdone = G_TEXT.len; xu32(0UL);
+      patch_u32(&G_TEXT, jbig, (unsigned long)(G_TEXT.len - (jbig + 4)));
+      x3(0x48, 0x89, 0xC1);
+      x3(0x48, 0xD1, 0xE8);
+      x4(0x48, 0x83, 0xE1, 0x01);
+      x3(0x48, 0x09, 0xC8);
+      x1(0xF2); x4(0x48, 0x0F, 0x2A, 0xC0);
+      x4(0xF2, 0x0F, 0x58, 0xC0);
+      patch_u32(&G_TEXT, jdone, (unsigned long)(G_TEXT.len - (jdone + 4)));
+    } else {
+      x1(0xF2); x4(0x48, 0x0F, 0x2A, 0xC0);
+    }
+    if (to == TY_FLOAT) {
+      x4(0xF2, 0x0F, 0x5A, 0xC0);
+      x4(0x66, 0x0F, 0x7E, 0xC0);
+    } else {
+      x1(0x66); x4(0x48, 0x0F, 0x7E, 0xC0);
+    }
+    return;
+  }
+  if (x_is_flt(from) && !x_is_flt(to)) {
+    x_rax_to_xmm0_d(from);
+    if (to == TY_ULONG || to == TY_PTR) {
+      long jbig, jdone;
+      x_imm64_rcx(S2_U64_C(0x43E00000UL, 0UL));
+      x1(0x66); x4(0x48, 0x0F, 0x6E, 0xC9);
+      x4(0x66, 0x0F, 0x2E, 0xC1);
+      x2(0x0F, 0x83); jbig = G_TEXT.len; xu32(0UL);
+      x1(0xF2); x4(0x48, 0x0F, 0x2C, 0xC0);
+      x1(0xE9); jdone = G_TEXT.len; xu32(0UL);
+      patch_u32(&G_TEXT, jbig, (unsigned long)(G_TEXT.len - (jbig + 4)));
+      x4(0xF2, 0x0F, 0x5C, 0xC1);
+      x1(0xF2); x4(0x48, 0x0F, 0x2C, 0xC0);
+      x_imm64_rcx(S2_U64_C(0x80000000UL, 0UL));
+      x3(0x48, 0x31, 0xC8);
+      patch_u32(&G_TEXT, jdone, (unsigned long)(G_TEXT.len - (jdone + 4)));
+      return;
+    }
+    x1(0xF2); x4(0x48, 0x0F, 0x2C, 0xC0);
+  }
+  switch (to) {
+  case TY_CHAR:   x4(0x48, 0x0F, 0xBE, 0xC0); break;
+  case TY_UCHAR:  x3(0x0F, 0xB6, 0xC0); break;
+  case TY_SHORT:  x4(0x48, 0x0F, 0xBF, 0xC0); break;
+  case TY_USHORT: x3(0x0F, 0xB7, 0xC0); break;
+  case TY_INT:    x3(0x48, 0x63, 0xC0); break;
+  case TY_UINT:   x2(0x89, 0xC0); break;
+  default: break;
+  }
+}
+
+/* Binary op: LHS in rax, RHS in rcx */
+static void x_binop(int op, int tyk) {
+  if (x_is_flt(tyk)) {
+    if (tyk == TY_FLOAT) {
+      x4(0x66, 0x0F, 0x6E, 0xC0); x4(0xF3, 0x0F, 0x5A, 0xC0);
+      x4(0x66, 0x0F, 0x6E, 0xC9); x4(0xF3, 0x0F, 0x5A, 0xC9);
+    } else {
+      x1(0x66); x4(0x48, 0x0F, 0x6E, 0xC0);
+      x1(0x66); x4(0x48, 0x0F, 0x6E, 0xC9);
+    }
+    if (op == '+' || op == '-' || op == '*' || op == '/') {
+      if (op == '+') x4(0xF2, 0x0F, 0x58, 0xC1);
+      else if (op == '-') x4(0xF2, 0x0F, 0x5C, 0xC1);
+      else if (op == '*') x4(0xF2, 0x0F, 0x59, 0xC1);
+      else x4(0xF2, 0x0F, 0x5E, 0xC1);
+      if (tyk == TY_FLOAT) {
+        x4(0xF2, 0x0F, 0x5A, 0xC0);
+        x4(0x66, 0x0F, 0x7E, 0xC0);
+      } else {
+        x1(0x66); x4(0x48, 0x0F, 0x7E, 0xC0);
+      }
+      return;
+    }
+    if (op == TK_EQ) {
+      x4(0x66, 0x0F, 0x2E, 0xC1); x3(0x0F, 0x94, 0xC0); x3(0x0F, 0x9B, 0xC2); x2(0x20, 0xD0); x3(0x0F, 0xB6, 0xC0);
+    } else if (op == TK_NE) {
+      x4(0x66, 0x0F, 0x2E, 0xC1); x3(0x0F, 0x95, 0xC0); x3(0x0F, 0x9A, 0xC2); x2(0x08, 0xD0); x3(0x0F, 0xB6, 0xC0);
+    } else if (op == '<') {
+      x4(0x66, 0x0F, 0x2E, 0xC8); x3(0x0F, 0x97, 0xC0); x3(0x0F, 0xB6, 0xC0);
+    } else if (op == TK_LE) {
+      x4(0x66, 0x0F, 0x2E, 0xC8); x3(0x0F, 0x93, 0xC0); x3(0x0F, 0xB6, 0xC0);
+    } else if (op == '>') {
+      x4(0x66, 0x0F, 0x2E, 0xC1); x3(0x0F, 0x97, 0xC0); x3(0x0F, 0xB6, 0xC0);
+    } else if (op == TK_GE) {
+      x4(0x66, 0x0F, 0x2E, 0xC1); x3(0x0F, 0x93, 0xC0); x3(0x0F, 0xB6, 0xC0);
+    }
+    return;
+  }
+
+  {
+    int is_u = x_is_u(tyk);
+    int is_64 = x_is_64(tyk);
+    switch (op) {
+    case '+': x3(0x48, 0x01, 0xC8); if (!is_64) x_cast(TY_LONG, tyk); break;
+    case '-': x3(0x48, 0x29, 0xC8); if (!is_64) x_cast(TY_LONG, tyk); break;
+    case '*': x4(0x48, 0x0F, 0xAF, 0xC1); if (!is_64) x_cast(TY_LONG, tyk); break;
+    case '/':
+    case '%':
+      if (is_64) {
+        if (is_u) { x2(0x31, 0xD2); x3(0x48, 0xF7, 0xF1); }
+        else      { x2(0x48, 0x99); x3(0x48, 0xF7, 0xF9); }
+        if (op == '%') x3(0x48, 0x89, 0xD0);
+      } else {
+        if (is_u) { x2(0x31, 0xD2); x2(0xF7, 0xF1); if (op == '%') x2(0x89, 0xD0); }
+        else      { x1(0x99); x2(0xF7, 0xF9); if (op == '%') x3(0x48, 0x63, 0xC2); else x3(0x48, 0x63, 0xC0); }
+      }
+      break;
+    case '&': x3(0x48, 0x21, 0xC8); if (!is_64) x_cast(TY_LONG, tyk); break;
+    case '|': x3(0x48, 0x09, 0xC8); if (!is_64) x_cast(TY_LONG, tyk); break;
+    case '^': x3(0x48, 0x31, 0xC8); if (!is_64) x_cast(TY_LONG, tyk); break;
+    case TK_SHL:
+      if (is_64) x3(0x48, 0xD3, 0xE0);
+      else { x2(0xD3, 0xE0); if (!is_u) x3(0x48, 0x63, 0xC0); }
+      break;
+    case TK_SHR:
+      if (is_64) { if (is_u) x3(0x48, 0xD3, 0xE8); else x3(0x48, 0xD3, 0xF8); }
+      else { if (is_u) x2(0xD3, 0xE8); else { x2(0xD3, 0xF8); x3(0x48, 0x63, 0xC0); } }
+      break;
+    case TK_EQ: x3(0x48, 0x39, 0xC8); x3(0x0F, 0x94, 0xC0); x3(0x0F, 0xB6, 0xC0); break;
+    case TK_NE: x3(0x48, 0x39, 0xC8); x3(0x0F, 0x95, 0xC0); x3(0x0F, 0xB6, 0xC0); break;
+    case '<':   x3(0x48, 0x39, 0xC8); x3(0x0F, is_u ? 0x92 : 0x9C, 0xC0); x3(0x0F, 0xB6, 0xC0); break;
+    case TK_LE: x3(0x48, 0x39, 0xC8); x3(0x0F, is_u ? 0x96 : 0x9E, 0xC0); x3(0x0F, 0xB6, 0xC0); break;
+    case '>':   x3(0x48, 0x39, 0xC8); x3(0x0F, is_u ? 0x97 : 0x9F, 0xC0); x3(0x0F, 0xB6, 0xC0); break;
+    case TK_GE: x3(0x48, 0x39, 0xC8); x3(0x0F, is_u ? 0x93 : 0x9D, 0xC0); x3(0x0F, 0xB6, 0xC0); break;
+    default: break;
+    }
+  }
+}
+
+/* Load qword from [rbx + disp32] into GP reg (0=rdi,1=rsi,2=rdx,3=rcx,4=r8,5=r9) */
+static void x_load_sysv_gp(int idx, long disp) {
+  static const unsigned char rex[6] = { 0x48, 0x48, 0x48, 0x48, 0x4C, 0x4C };
+  static const unsigned char mod[6] = { 0xBB, 0xB3, 0x93, 0x8B, 0x83, 0x8B };
+  x3(rex[idx], 0x8B, mod[idx]); xu32((unsigned long)disp);
+}
+
+/* Load qword from [rbx + disp32] into Win64 GP reg (0=rcx,1=rdx,2=r8,3=r9) */
+static void x_load_win_gp(int idx, long disp) {
+  static const unsigned char rex[4] = { 0x48, 0x48, 0x4C, 0x4C };
+  static const unsigned char mod[4] = { 0x8B, 0x93, 0x83, 0x8B };
+  x3(rex[idx], 0x8B, mod[idx]); xu32((unsigned long)disp);
+}
+
+/* Load float/double from [rbx + disp32] into xmm0..xmm7 */
+static void x_load_xmm(int idx, int is_dbl, long disp) {
+  x4(is_dbl ? 0xF2 : 0xF3, 0x0F, 0x10, (unsigned char)(0x83 | (idx << 3)));
+  xu32((unsigned long)disp);
+}
+
+/* Store incoming GP param reg into [rbp + off] (SysV: 0=rdi..5=r9) */
+static void x_store_sysv_gp_rbp(int idx, long off) {
+  static const unsigned char rex[6] = { 0x48, 0x48, 0x48, 0x48, 0x4C, 0x4C };
+  static const unsigned char mod[6] = { 0xBD, 0xB5, 0x95, 0x8D, 0x85, 0x8D };
+  x3(rex[idx], 0x89, mod[idx]); xu32((unsigned long)off);
+}
+
+/* Store incoming Win64 GP param reg into [rbp + off] (0=rcx,1=rdx,2=r8,3=r9) */
+static void x_store_win_gp_rbp(int idx, long off) {
+  static const unsigned char rex[4] = { 0x48, 0x48, 0x4C, 0x4C };
+  static const unsigned char mod[4] = { 0x8D, 0x95, 0x85, 0x8D };
+  x3(rex[idx], 0x89, mod[idx]); xu32((unsigned long)off);
+}
+
+/* Store incoming xmm0..xmm7 into [rbp + off] (8-byte movsd or 4-byte movss) */
+static void x_store_xmm_rbp(int idx, int is_dbl, long off) {
+  x4(is_dbl ? 0xF2 : 0xF3, 0x0F, 0x11, (unsigned char)(0x85 | (idx << 3)));
+  xu32((unsigned long)off);
+}
+
+/* Store full 16-byte xmm0..xmm7 into [rbp + off] (for SysV reg_save_area) */
+static void x_store_xmm16_rbp(int idx, long off) {
+  x3(0x0F, 0x11, (unsigned char)(0x85 | (idx << 3))); /* movups [rbp+off], xmmN */
+  xu32((unsigned long)off);
+}
+
+static void x_emit_call(int is_ind, long gid, long sig_id) {
+  S2CallSig *cs = &G_CALL_SIGS[sig_id];
+  int nargs = cs->nargs;
+  int i;
+  int is_win = (G_TARGET == TGT_WIN_X64);
+
+  /* Save stack pointer holding evaluated args in rbx (preserved across call!) */
+  x3(0x48, 0x89, 0xE3); /* mov rbx, rsp */
+
+  if (!is_win) {
+    /* System V AMD64 ABI */
+    int gp_idx[64], fp_idx[64], stk_idx[64];
+    int ngp = 0, nfp = 0, nstk = 0;
+    long stk_bytes;
+    for (i = 0; i < nargs; i++) {
+      unsigned char ak = G_ARG_KINDS[cs->arg_off + i];
+      if (ak == ARG_GP) {
+        if (ngp < 6) gp_idx[ngp++] = i;
+        else stk_idx[nstk++] = i;
+      } else {
+        if (nfp < 8) fp_idx[nfp++] = i;
+        else stk_idx[nstk++] = i;
+      }
+    }
+    stk_bytes = (long)nstk * 8L;
+    if (stk_bytes % 16L != 0L) stk_bytes += 8L;
+    x4(0x48, 0x83, 0xE4, 0xF0); /* and rsp, -16 */
+    if (stk_bytes > 0) {
+      x3(0x48, 0x81, 0xEC); xu32((unsigned long)stk_bytes); /* sub rsp, stk_bytes */
+      for (i = 0; i < nstk; i++) {
+        long src_disp = (long)(nargs - 1 - stk_idx[i]) * 8L;
+        long dst_disp = (long)i * 8L;
+        x3(0x48, 0x8B, 0x83); xu32((unsigned long)src_disp); /* mov rax, [rbx+src] */
+        x4(0x48, 0x89, 0x84, 0x24); xu32((unsigned long)dst_disp); /* mov [rsp+dst], rax */
+      }
+    }
+    for (i = 0; i < ngp; i++) {
+      x_load_sysv_gp(i, (long)(nargs - 1 - gp_idx[i]) * 8L);
+    }
+    for (i = 0; i < nfp; i++) {
+      unsigned char ak = G_ARG_KINDS[cs->arg_off + fp_idx[i]];
+      x_load_xmm(i, ak == ARG_DBL, (long)(nargs - 1 - fp_idx[i]) * 8L);
+    }
+    /* AL = number of XMM args (required for SysV variadic functions!) */
+    x1(0xB8); xu32((unsigned long)nfp);
+  } else {
+    /* Microsoft x64 ABI: 4 register slots + 32-byte shadow space */
+    int total_slots = (nargs > 4) ? nargs : 4;
+    long stk_bytes = (long)total_slots * 8L;
+    if (stk_bytes % 16L != 0L) stk_bytes += 8L;
+    x4(0x48, 0x83, 0xE4, 0xF0); /* and rsp, -16 */
+    x3(0x48, 0x81, 0xEC); xu32((unsigned long)stk_bytes); /* sub rsp, stk_bytes */
+    for (i = 4; i < nargs; i++) {
+      long src_disp = (long)(nargs - 1 - i) * 8L;
+      long dst_disp = (long)i * 8L;
+      x3(0x48, 0x8B, 0x83); xu32((unsigned long)src_disp);
+      x4(0x48, 0x89, 0x84, 0x24); xu32((unsigned long)dst_disp);
+    }
+    for (i = 0; i < nargs && i < 4; i++) {
+      unsigned char ak = G_ARG_KINDS[cs->arg_off + i];
+      long src_disp = (long)(nargs - 1 - i) * 8L;
+      if (ak == ARG_GP) {
+        x_load_win_gp(i, src_disp);
+      } else {
+        x_load_xmm(i, ak == ARG_DBL, src_disp);
+        /* Win64 variadic rule: float/double args in slots 0..3 MUST also be passed in GPR! */
+        if (cs->is_vararg) x_load_win_gp(i, src_disp);
+      }
+    }
+  }
+
+  if (is_ind) {
+    long fn_disp = (long)nargs * 8L;
+    x3(0x4C, 0x8B, 0x9B); xu32((unsigned long)fn_disp); /* mov r11, [rbx + nargs*8] */
+    x3(0x41, 0xFF, 0xD3); /* call r11 */
+  } else {
+    x1(0xE8);
+    add_reloc(RSEC_TEXT, G_TEXT.len, RK_REL32, RT_GLOB, gid, 0);
+    xu32(0UL);
+  }
+
+  /* Restore rsp past all pushed args (+ fn ptr if indirect) */
+  {
+    long pop_bytes = (long)(nargs + (is_ind ? 1 : 0)) * 8L;
+    x3(0x48, 0x8D, 0xA3); xu32((unsigned long)pop_bytes); /* lea rsp, [rbx + pop_bytes] */
+  }
+
+  /* Move FP return value from xmm0 into rax */
+  if (cs->ret_kind == TY_FLOAT) {
+    x4(0x66, 0x0F, 0x7E, 0xC0); /* movd eax, xmm0 */
+  } else if (cs->ret_kind == TY_DOUBLE) {
+    x1(0x66); x4(0x48, 0x0F, 0x7E, 0xC0); /* movq rax, xmm0 */
+  }
+}
+
+typedef struct X64LblFix {
+  long off;
+  int  lbl;
+} X64LblFix;
+
+static void x_emit_func(S2Func *fn) {
+  int is_win = (G_TARGET == TGT_WIN_X64);
+  long va_sz = (fn->is_vararg && !is_win) ? 176L : 0L;
+  long va_off = fn->frame_sz + va_sz;      /* [rbp - va_off] = start of reg_save_area */
+  long rbx_off = va_off + 8L;              /* [rbp - rbx_off] = saved rbx */
+  long total_frame = rbx_off;
+  long *lbl_offs = NULL;
+  X64LblFix *lfix = NULL;
+  long nlfix = 0, clfix = 0;
+  int i;
+  long opi;
+
+  if (total_frame % 16L != 0L) total_frame += (16L - (total_frame % 16L));
+  fn->text_off = G_TEXT.len;
+  G_GLOBS[fn->gid].off = fn->text_off;
+
+  if (fn->nlabels > 0) {
+    lbl_offs = (long *)s2_alloc((long)fn->nlabels * (long)sizeof(long));
+  }
+
+  /* Prologue */
+  x1(0x55);                     /* push rbp */
+  x3(0x48, 0x89, 0xE5);         /* mov rbp, rsp */
+  x3(0x48, 0x81, 0xEC); xu32((unsigned long)total_frame); /* sub rsp, total_frame */
+  x3(0x48, 0x89, 0x9D); xu32((unsigned long)(-rbx_off));  /* mov [rbp - rbx_off], rbx */
+
+  /* Spill incoming arguments into their local parameter slots */
+  if (!is_win) {
+    int ngp = 0, nfp = 0, nov = 0;
+    if (fn->is_vararg) {
+      int r;
+      for (r = 0; r < 6; r++) x_store_sysv_gp_rbp(r, -va_off + r * 8L);
+      for (r = 0; r < 8; r++) x_store_xmm16_rbp(r, -va_off + 48L + r * 16L);
+    }
+    for (i = 0; i < fn->nparams; i++) {
+      int pk = fn->param_kinds[i];
+      long slot = fn->param_offs[i];
+      if (x_is_flt(pk)) {
+        if (nfp < 8) { x_store_xmm_rbp(nfp++, pk == TY_DOUBLE, slot); }
+        else {
+          x3(0x48, 0x8B, 0x85); xu32((unsigned long)(16L + nov * 8L));
+          x3(0x48, 0x89, 0x85); xu32((unsigned long)slot);
+          nov++;
+        }
+      } else {
+        if (ngp < 6) { x_store_sysv_gp_rbp(ngp++, slot); }
+        else {
+          x3(0x48, 0x8B, 0x85); xu32((unsigned long)(16L + nov * 8L));
+          x3(0x48, 0x89, 0x85); xu32((unsigned long)slot);
+          nov++;
+        }
+      }
+    }
+  } else {
+    /* Win64 MS-ABI */
+    if (fn->is_vararg) {
+      int r;
+      for (r = 0; r < 4; r++) x_store_win_gp_rbp(r, 16L + r * 8L);
+    }
+    for (i = 0; i < fn->nparams; i++) {
+      int pk = fn->param_kinds[i];
+      long slot = fn->param_offs[i];
+      if (i < 4) {
+        if (x_is_flt(pk)) x_store_xmm_rbp(i, pk == TY_DOUBLE, slot);
+        else x_store_win_gp_rbp(i, slot);
+      } else {
+        x3(0x48, 0x8B, 0x85); xu32((unsigned long)(16L + i * 8L));
+        x3(0x48, 0x89, 0x85); xu32((unsigned long)slot);
+      }
+    }
+  }
+
+  /* Translate every IR opcode */
+  for (opi = 0; opi < fn->nops; opi++) {
+    S2Op *o = &fn->ops[opi];
+    switch (o->op) {
+    case IR_NOP: break;
+    case IR_LABEL:
+      lbl_offs[(long)o->a] = G_TEXT.len;
+      break;
+    case IR_IMM:
+      x_imm64_rax((s2_u64)o->a);
+      break;
+    case IR_LEA_LOCAL:
+      x_lea_rbp((long)o->a);
+      break;
+    case IR_LEA_RO:
+      x3(0x48, 0x8D, 0x05);
+      add_reloc(RSEC_TEXT, G_TEXT.len, RK_RIP32, RT_RODATA, 0, o->a);
+      xu32(0UL);
+      break;
+    case IR_LEA_FUNC:
+      x3(0x48, 0x8D, 0x05);
+      add_reloc(RSEC_TEXT, G_TEXT.len, RK_RIP32, RT_GLOB, (long)o->a, 0);
+      xu32(0UL);
+      break;
+    case IR_LEA_GLOBAL: {
+      S2Global *g = &G_GLOBS[(long)o->a];
+      if (!g->is_defined && g->imp_idx >= 0) {
+        /* External data symbol: load address from GOT/IAT slot! */
+        x3(0x48, 0x8B, 0x05);
+        add_reloc(RSEC_TEXT, G_TEXT.len, RK_RIP32, RT_GOT, g->imp_idx, 0);
+        xu32(0UL);
+        if (o->b != 0) {
+          x_imm64_rcx((s2_u64)o->b);
+          x3(0x48, 0x01, 0xC8);
+        }
+      } else {
+        x3(0x48, 0x8D, 0x05);
+        add_reloc(RSEC_TEXT, G_TEXT.len, RK_RIP32, RT_GLOB, (long)o->a, o->b);
+        xu32(0UL);
+      }
+      break;
+    }
+    case IR_LOAD:
+      x_load((int)o->a);
+      break;
+    case IR_STORE:
+      x1(0x59); /* pop rcx (addr) */
+      x_store((int)o->a);
+      break;
+    case IR_MEMCPY:
+      x1(0x59); /* pop rcx (dst) */
+      x3(0x48, 0x89, 0xCA); /* mov rdx, rcx */
+      x3(0x48, 0x89, 0xCF); /* mov rdi, rcx */
+      x3(0x48, 0x89, 0xC6); /* mov rsi, rax */
+      x_imm64_rcx((s2_u64)o->a);
+      x1(0xFC); x2(0xF3, 0xA4); /* cld; rep movsb */
+      x3(0x48, 0x89, 0xD0); /* mov rax, rdx */
+      break;
+    case IR_ZERO:
+      x3(0x48, 0x89, 0xC2); /* mov rdx, rax */
+      x3(0x48, 0x89, 0xC7); /* mov rdi, rax */
+      x2(0x31, 0xC0);       /* xor eax, eax */
+      x_imm64_rcx((s2_u64)o->a);
+      x1(0xFC); x2(0xF3, 0xAA); /* cld; rep stosb */
+      x3(0x48, 0x89, 0xD0); /* mov rax, rdx */
+      break;
+    case IR_PUSH:
+      x1(0x50);
+      break;
+    case IR_POP_V1:
+      x1(0x59);
+      break;
+    case IR_BINOP:
+      /* Stack top = LHS, rax = RHS. Move RHS -> rcx, pop LHS -> rax! */
+      x3(0x48, 0x89, 0xC1); /* mov rcx, rax */
+      x1(0x58);             /* pop rax (LHS) */
+      if (o->a == '+' && o->c != 0) {
+        /* Scale LHS (rax) by o->c before adding RHS (rcx) */
+        x3(0x48, 0x89, 0xCA); /* mov rdx, rcx */
+        x_imm64_rcx((s2_u64)o->c);
+        x4(0x48, 0x0F, 0xAF, 0xC1); /* imul rax, rcx */
+        x3(0x48, 0x89, 0xD1); /* mov rcx, rdx */
+      }
+      x_binop((int)o->a, (int)o->b);
+      break;
+    case IR_UNOP:
+      if (o->a == UOP_NEG) {
+        if (o->b == TY_FLOAT) {
+          x_imm64_rcx((s2_u64)0x80000000UL); x3(0x48, 0x31, 0xC8);
+        } else if (o->b == TY_DOUBLE) {
+          x_imm64_rcx(S2_U64_C(0x80000000UL, 0UL)); x3(0x48, 0x31, 0xC8);
+        } else {
+          x3(0x48, 0xF7, 0xD8);
+          if (!x_is_64((int)o->b)) x_cast(TY_LONG, (int)o->b);
+        }
+      } else if (o->a == UOP_BITNOT) {
+        x3(0x48, 0xF7, 0xD0);
+        if (!x_is_64((int)o->b)) x_cast(TY_LONG, (int)o->b);
+      } else if (o->a == UOP_LNOT) {
+        if (x_is_flt((int)o->b)) x_cast((int)o->b, TY_BOOL);
+        x3(0x48, 0x85, 0xC0);
+        x3(0x0F, 0x94, 0xC0);
+        x3(0x0F, 0xB6, 0xC0);
+      } else if (o->a == UOP_BSWAP32) {
+        x2(0x0F, 0xC8); /* bswap eax */
+      } else if (o->a == UOP_BSWAP64) {
+        x3(0x48, 0x0F, 0xC8); /* bswap rax */
+      }
+      break;
+    case IR_CAST:
+      if (o->c == 1) {
+        /* Cast top-of-stack slot while preserving rax in rdx */
+        x3(0x48, 0x89, 0xC2); /* mov rdx, rax */
+        x1(0x58);             /* pop rax */
+        x_cast((int)o->a, (int)o->b);
+        x1(0x50);             /* push rax */
+        x3(0x48, 0x89, 0xD0); /* mov rax, rdx */
+      } else {
+        x_cast((int)o->a, (int)o->b);
+      }
+      break;
+    case IR_JMP:
+      x1(0xE9);
+      if (nlfix >= clfix) {
+        clfix = clfix ? clfix * 2 : 128;
+        lfix = (X64LblFix *)s2_realloc(lfix, clfix * (long)sizeof(X64LblFix));
+      }
+      lfix[nlfix].off = G_TEXT.len; lfix[nlfix].lbl = (int)o->a; nlfix++;
+      xu32(0UL);
+      break;
+    case IR_JZ:
+    case IR_JNZ:
+      if (o->b) x_cast(TY_DOUBLE, TY_BOOL);
+      x3(0x48, 0x85, 0xC0);
+      x2(0x0F, (o->op == IR_JZ) ? 0x84 : 0x85);
+      if (nlfix >= clfix) {
+        clfix = clfix ? clfix * 2 : 128;
+        lfix = (X64LblFix *)s2_realloc(lfix, clfix * (long)sizeof(X64LblFix));
+      }
+      lfix[nlfix].off = G_TEXT.len; lfix[nlfix].lbl = (int)o->a; nlfix++;
+      xu32(0UL);
+      break;
+    case IR_CALL:
+      x_emit_call(0, (long)o->a, (long)o->b);
+      break;
+    case IR_CALL_IND:
+      x_emit_call(1, 0, (long)o->a);
+      break;
+    case IR_RET:
+      if (o->a == TY_FLOAT) {
+        x4(0x66, 0x0F, 0x6E, 0xC0); /* movd xmm0, eax */
+      } else if (o->a == TY_DOUBLE) {
+        x1(0x66); x4(0x48, 0x0F, 0x6E, 0xC0); /* movq xmm0, rax */
+      }
+      x3(0x48, 0x8B, 0x9D); xu32((unsigned long)(-rbx_off)); /* mov rbx, [rbp - rbx_off] */
+      x3(0x48, 0x89, 0xEC); /* mov rsp, rbp */
+      x1(0x5D);             /* pop rbp */
+      x1(0xC3);             /* ret */
+      break;
+    case IR_VA_START:
+      if (!is_win) {
+        /* SysV AMD64: rax = pointer to va_list struct (24 bytes) */
+        long gp_o = (long)o->a * 8L;
+        long fp_o = 48L + (long)o->b * 16L;
+        long ov_slots = 0;
+        if (o->a > 6) { ov_slots += ((long)o->a - 6L); gp_o = 48L; }
+        if (o->b > 8) { ov_slots += ((long)o->b - 8L); fp_o = 176L; }
+        /* [rax + 0] = gp_o (u32), [rax + 4] = fp_o (u32) */
+        x2(0xC7, 0x00); xu32((unsigned long)gp_o);
+        x3(0xC7, 0x40, 0x04); xu32((unsigned long)fp_o);
+        /* [rax + 8] = rbp + 16 + ov_slots*8 (overflow_arg_area) */
+        x3(0x48, 0x8D, 0x8D); xu32((unsigned long)(16L + ov_slots * 8L)); /* lea rcx, [rbp+...] */
+        x4(0x48, 0x89, 0x48, 0x08); /* mov [rax+8], rcx */
+        /* [rax + 16] = rbp - va_off (reg_save_area) */
+        x3(0x48, 0x8D, 0x8D); xu32((unsigned long)(-va_off)); /* lea rcx, [rbp - va_off] */
+        x4(0x48, 0x89, 0x48, 0x10); /* mov [rax+16], rcx */
+      } else {
+        /* Win64: rax = &ap (char **); *ap = rbp + 16 + nparams*8 */
+        x3(0x48, 0x8D, 0x8D); xu32((unsigned long)(16L + (long)fn->nparams * 8L));
+        x3(0x48, 0x89, 0x08); /* mov [rax], rcx */
+      }
+      break;
+    case IR_VA_COPY:
+      x1(0x59); /* pop rcx (dst) */
+      if (!is_win) {
+        /* Copy 24 bytes [rax] -> [rcx] */
+        x3(0x48, 0x8B, 0x10);       x3(0x48, 0x89, 0x11);
+        x4(0x48, 0x8B, 0x50, 0x08); x4(0x48, 0x89, 0x51, 0x08);
+        x4(0x48, 0x8B, 0x50, 0x10); x4(0x48, 0x89, 0x51, 0x10);
+      } else {
+        /* Copy 8 bytes [rax] -> [rcx] */
+        x3(0x48, 0x8B, 0x10); x3(0x48, 0x89, 0x11);
+      }
+      break;
+    case IR_VA_ARG:
+      if (!is_win) {
+        /* SysV AMD64 va_arg: rax = ap (struct __s2_va_elem *) */
+        if (x_is_flt((int)o->a)) {
+          long jov, jdn;
+          x3(0x8B, 0x50, 0x04);             /* mov edx, [rax+4] (fp_offset) */
+          x3(0x81, 0xFA, 0xB0); x3(0,0,0);  /* cmp edx, 176 */
+          x2(0x0F, 0x83); jov = G_TEXT.len; xu32(0UL); /* jae overflow */
+          x4(0x48, 0x8B, 0x48, 0x10);       /* mov rcx, [rax+16] (reg_save_area) */
+          x3(0x48, 0x01, 0xD1);             /* add rcx, rdx */
+          x3(0x83, 0xC2, 0x10);             /* add edx, 16 */
+          x3(0x89, 0x50, 0x04);             /* mov [rax+4], edx */
+          x3(0x48, 0x89, 0xC8);             /* mov rax, rcx */
+          x1(0xE9); jdn = G_TEXT.len; xu32(0UL);
+          patch_u32(&G_TEXT, jov, (unsigned long)(G_TEXT.len - (jov + 4)));
+          x4(0x48, 0x8B, 0x48, 0x08);       /* mov rcx, [rax+8] (overflow_arg_area) */
+          x4(0x48, 0x8D, 0x51, 0x08);       /* lea rdx, [rcx+8] */
+          x4(0x48, 0x89, 0x50, 0x08);       /* mov [rax+8], rdx */
+          x3(0x48, 0x89, 0xC8);             /* mov rax, rcx */
+          patch_u32(&G_TEXT, jdn, (unsigned long)(G_TEXT.len - (jdn + 4)));
+          x_load((int)o->a);
+        } else {
+          long jov, jdn;
+          x2(0x8B, 0x10);                   /* mov edx, [rax] (gp_offset) */
+          x3(0x83, 0xFA, 0x30);             /* cmp edx, 48 */
+          x2(0x0F, 0x83); jov = G_TEXT.len; xu32(0UL);
+          x4(0x48, 0x8B, 0x48, 0x10);       /* mov rcx, [rax+16] */
+          x3(0x48, 0x01, 0xD1);             /* add rcx, rdx */
+          x3(0x83, 0xC2, 0x08);             /* add edx, 8 */
+          x2(0x89, 0x10);                   /* mov [rax], edx */
+          x3(0x48, 0x89, 0xC8);             /* mov rax, rcx */
+          x1(0xE9); jdn = G_TEXT.len; xu32(0UL);
+          patch_u32(&G_TEXT, jov, (unsigned long)(G_TEXT.len - (jov + 4)));
+          x4(0x48, 0x8B, 0x48, 0x08);       /* mov rcx, [rax+8] */
+          x4(0x48, 0x8D, 0x51, 0x08);       /* lea rdx, [rcx+8] */
+          x4(0x48, 0x89, 0x50, 0x08);       /* mov [rax+8], rdx */
+          x3(0x48, 0x89, 0xC8);             /* mov rax, rcx */
+          patch_u32(&G_TEXT, jdn, (unsigned long)(G_TEXT.len - (jdn + 4)));
+          x_load((int)o->a);
+        }
+      } else {
+        /* Win64: rax = &ap (char **); p = *ap; *ap = p + 8; load *p */
+        x3(0x48, 0x8B, 0x08);       /* mov rcx, [rax] */
+        x4(0x48, 0x8D, 0x51, 0x08); /* lea rdx, [rcx+8] */
+        x3(0x48, 0x89, 0x10);       /* mov [rax], rdx */
+        x3(0x48, 0x89, 0xC8);       /* mov rax, rcx */
+        x_load((int)o->a);
+      }
+      break;
+    case IR_BF_LOAD: {
+      int shl = 64 - (int)(o->a + o->b);
+      int shr = 64 - (int)o->b;
+      if (shl > 0) { x4(0x48, 0xC1, 0xE0, shl); }
+      if (shr > 0) { x4(0x48, 0xC1, o->c ? 0xF8 : 0xE8, shr); }
+      break;
+    }
+    case IR_BF_STORE: {
+      s2_u64 mask = (o->b >= 64) ? ~((s2_u64)0) : ((((s2_u64)1) << (int)o->b) - (s2_u64)1);
+      s2_u64 smask = mask << (int)o->a;
+      /* Stack top = addr, rax = val */
+      x1(0x59); /* pop rcx (addr) */
+      x3(0x48, 0x89, 0xCA); /* mov rdx, rcx (save addr) */
+      x_imm64_rcx(mask);
+      x3(0x48, 0x21, 0xC8); /* and rax, mask */
+      if (o->a > 0) { x4(0x48, 0xC1, 0xE0, (int)o->a); } /* shl rax, bit_off */
+      x1(0x50); /* push shifted_val */
+      x3(0x48, 0x89, 0xD0); /* mov rax, rdx (addr) */
+      x_load((int)o->c);    /* rax = old storage */
+      x_imm64_rcx(~smask);
+      x3(0x48, 0x21, 0xC8); /* and rax, ~smask */
+      x1(0x59); /* pop rcx (shifted_val) */
+      x3(0x48, 0x09, 0xC8); /* or rax, rcx */
+      x3(0x48, 0x89, 0xD1); /* mov rcx, rdx (addr) */
+      x_store((int)o->c);
+      break;
+    }
+    default: break;
+    }
+  }
+
+  /* Patch all intra-function jumps */
+  for (opi = 0; opi < nlfix; opi++) {
+    long target = lbl_offs[lfix[opi].lbl];
+    patch_u32(&G_TEXT, lfix[opi].off, (unsigned long)(target - (lfix[opi].off + 4L)));
+  }
+}
+
+/* Static Linux x86_64 runtime stubs (_s1_syscall, _s1_setjmp, _s1_longjmp) using SysV AMD64 ABI */
+static void x_emit_static_linux_stubs(void) {
+  long gid;
+  gid = find_global("_s1_syscall");
+  if (gid >= 0 && !G_GLOBS[gid].is_defined) {
+    G_GLOBS[gid].is_func = 1; G_GLOBS[gid].is_defined = 2; G_GLOBS[gid].off = G_TEXT.len;
+    /* SysV: rdi=n, rsi=a1, rdx=a2, rcx=a3, r8=a4, r9=a5, [rsp+8]=a6
+       Linux syscall: rax=n, rdi=a1, rsi=a2, rdx=a3, r10=a4, r8=a5, r9=a6 */
+    x3(0x48, 0x89, 0xF8);             /* mov rax, rdi */
+    x3(0x48, 0x89, 0xF7);             /* mov rdi, rsi */
+    x3(0x48, 0x89, 0xD6);             /* mov rsi, rdx */
+    x3(0x48, 0x89, 0xCA);             /* mov rdx, rcx */
+    x3(0x4D, 0x89, 0xC2);             /* mov r10, r8  */
+    x3(0x4D, 0x89, 0xC8);             /* mov r8,  r9  */
+    x1(0x4C); x4(0x8B, 0x4C, 0x24, 0x08); /* mov r9, [rsp+8] */
+    x2(0x0F, 0x05);                   /* syscall */
+    x1(0xC3);                         /* ret */
+  }
+  gid = find_global("_s1_setjmp");
+  if (gid >= 0 && !G_GLOBS[gid].is_defined) {
+    G_GLOBS[gid].is_func = 1; G_GLOBS[gid].is_defined = 2; G_GLOBS[gid].off = G_TEXT.len;
+    /* rdi = env */
+    x3(0x48, 0x89, 0x2F);                 /* mov [rdi+0], rbp */
+    x1(0x48); x4(0x8D, 0x44, 0x24, 0x08); /* lea rax, [rsp+8] */
+    x4(0x48, 0x89, 0x47, 0x08);           /* mov [rdi+8], rax */
+    x4(0x48, 0x8B, 0x04, 0x24);           /* mov rax, [rsp] */
+    x4(0x48, 0x89, 0x47, 0x10);           /* mov [rdi+16], rax */
+    x4(0x48, 0x89, 0x5F, 0x18);           /* mov [rdi+24], rbx */
+    x4(0x4C, 0x89, 0x67, 0x20);           /* mov [rdi+32], r12 */
+    x4(0x4C, 0x89, 0x6F, 0x28);           /* mov [rdi+40], r13 */
+    x4(0x4C, 0x89, 0x77, 0x30);           /* mov [rdi+48], r14 */
+    x4(0x4C, 0x89, 0x7F, 0x38);           /* mov [rdi+56], r15 */
+    x2(0x31, 0xC0); x1(0xC3);
+  }
+  gid = find_global("_s1_longjmp");
+  if (gid >= 0 && !G_GLOBS[gid].is_defined) {
+    G_GLOBS[gid].is_func = 1; G_GLOBS[gid].is_defined = 2; G_GLOBS[gid].off = G_TEXT.len;
+    /* rdi = env, esi = val */
+    x3(0x48, 0x63, 0xC6);                 /* movsxd rax, esi */
+    x2(0x85, 0xC0); x2(0x75, 0x02); x2(0xFF, 0xC0);
+    x3(0x48, 0x8B, 0x2F);                 /* mov rbp, [rdi+0] */
+    x4(0x48, 0x8B, 0x67, 0x08);           /* mov rsp, [rdi+8] */
+    x4(0x48, 0x8B, 0x4F, 0x10);           /* mov rcx, [rdi+16] */
+    x4(0x48, 0x8B, 0x5F, 0x18);           /* mov rbx, [rdi+24] */
+    x4(0x4C, 0x8B, 0x67, 0x20);           /* mov r12, [rdi+32] */
+    x4(0x4C, 0x8B, 0x6F, 0x28);           /* mov r13, [rdi+40] */
+    x4(0x4C, 0x8B, 0x77, 0x30);           /* mov r14, [rdi+48] */
+    x4(0x4C, 0x8B, 0x7F, 0x38);           /* mov r15, [rdi+56] */
+    x2(0xFF, 0xE1);                       /* jmp rcx */
+  }
+}
+
+void emit_x64_all(void) {
+  long main_gid = find_global("main");
+  long i;
+  if (main_gid < 0 || !G_GLOBS[main_gid].is_defined) {
+    s2_die("undefined reference to 'main'");
+  }
+
+  /* Register CRT entry imports before collecting imports */
+  if (G_TARGET == TGT_LINUX_X64 && G_STATIC) {
+    x_emit_static_linux_stubs();
+  } else if (G_TARGET == TGT_LINUX_X64 && !G_STATIC) {
+    s2_ensure_extern_func("__libc_start_main");
+  } else if (G_TARGET == TGT_WIN_X64) {
+    s2_ensure_extern_func("__getmainargs");
+    s2_ensure_extern_func("exit");
+    s2_ensure_extern_func("ExitProcess");
+  }
+
+  collect_imports();
+
+  /* Emit entry point _start */
+  buf_align(&G_TEXT, 16);
+  G_ENTRY_OFF = G_TEXT.len;
+
+  if (G_TARGET == TGT_LINUX_X64 && G_STATIC) {
+    long env_gid = find_global("environ");
+    x3(0x48, 0x31, 0xED);             /* xor rbp, rbp */
+    x4(0x48, 0x8B, 0x3C, 0x24);       /* mov rdi, [rsp] ; argc */
+    x1(0x48); x4(0x8D, 0x74, 0x24, 0x08); /* lea rsi, [rsp+8] ; argv */
+    x1(0x48); x4(0x8D, 0x54, 0xFE, 0x08); /* lea rdx, [rsi+rdi*8+8] ; envp */
+    if (env_gid >= 0 && G_GLOBS[env_gid].is_defined) {
+      x3(0x48, 0x8D, 0x05);
+      add_reloc(RSEC_TEXT, G_TEXT.len, RK_RIP32, RT_GLOB, env_gid, 0);
+      xu32(0UL);
+      x3(0x48, 0x89, 0x10); /* mov [rax], rdx */
+    }
+    x4(0x48, 0x83, 0xE4, 0xF0);       /* and rsp, -16 */
+    x1(0xE8);
+    add_reloc(RSEC_TEXT, G_TEXT.len, RK_REL32, RT_GLOB, main_gid, 0);
+    xu32(0UL);
+    x2(0x89, 0xC7);                   /* mov edi, eax */
+    x1(0xB8); xu32(231UL);            /* exit_group */
+    x2(0x0F, 0x05);
+    x1(0xB8); xu32(60UL);             /* exit */
+    x2(0x0F, 0x05);
+  } else if (G_TARGET == TGT_LINUX_X64) {
+    /* Dynamic ELF64: call __libc_start_main(main, argc, argv, 0, 0, 0, sp) */
+    long lsm_gid = find_global("__libc_start_main");
+    x3(0x48, 0x31, 0xED);             /* xor rbp, rbp */
+    x3(0x48, 0x8D, 0x3D);             /* lea rdi, [rip + main] */
+    add_reloc(RSEC_TEXT, G_TEXT.len, RK_RIP32, RT_GLOB, main_gid, 0);
+    xu32(0UL);
+    x4(0x48, 0x8B, 0x34, 0x24);       /* mov rsi, [rsp] */
+    x1(0x48); x4(0x8D, 0x54, 0x24, 0x08); /* lea rdx, [rsp+8] */
+    x3(0x48, 0x31, 0xC9);             /* xor rcx, rcx */
+    x3(0x4D, 0x31, 0xC0);             /* xor r8, r8 */
+    x3(0x4D, 0x31, 0xC9);             /* xor r9, r9 */
+    x3(0x49, 0x89, 0xE2);             /* mov r10, rsp */
+    x4(0x48, 0x83, 0xE4, 0xF0);       /* and rsp, -16 */
+    x1(0x50);                         /* push rax (align) */
+    x2(0x41, 0x52);                   /* push r10 (stack_end) */
+    x1(0xE8);
+    add_reloc(RSEC_TEXT, G_TEXT.len, RK_REL32, RT_GLOB, lsm_gid, 0);
+    xu32(0UL);
+    x1(0xF4);                         /* hlt */
+  } else if (G_TARGET == TGT_WIN_X64) {
+    /* Windows x64 PE32+ entry: call __getmainargs(&argc,&argv,&envp,0,&si) -> main -> exit -> ExitProcess */
+    long gma_gid = find_global("__getmainargs");
+    long ex_gid = find_global("exit");
+    long ep_gid = find_global("ExitProcess");
+    /* sub rsp, 96 (aligned: entry RSP is 8 mod 16 -> sub 88 -> 0 mod 16! Use push rbp; mov rbp, rsp; sub rsp, 96) */
+    x1(0x55); x3(0x48, 0x89, 0xE5);
+    x4(0x48, 0x83, 0xE4, 0xF0);       /* and rsp, -16 */
+    x4(0x48, 0x83, 0xEC, 0x60);       /* sub rsp, 96: [rsp+0..31]=shadow, [rsp+32]=arg5, [rsp+48]=argc, [rsp+56]=argv, [rsp+64]=envp, [rsp+72]=si */
+    x1(0x48); x4(0xC7, 0x44, 0x24, 0x30); xu32(0UL); /* argc=0 */
+    x1(0x48); x4(0xC7, 0x44, 0x24, 0x38); xu32(0UL); /* argv=0 */
+    x1(0x48); x4(0xC7, 0x44, 0x24, 0x40); xu32(0UL); /* envp=0 */
+    x1(0x48); x4(0xC7, 0x44, 0x24, 0x48); xu32(0UL); /* si=0 */
+    x1(0x48); x4(0x8D, 0x4C, 0x24, 0x30); /* lea rcx, [rsp+48] (&argc) */
+    x1(0x48); x4(0x8D, 0x54, 0x24, 0x38); /* lea rdx, [rsp+56] (&argv) */
+    x1(0x4C); x4(0x8D, 0x44, 0x24, 0x40); /* lea r8,  [rsp+64] (&envp) */
+    x3(0x4D, 0x31, 0xC9);                 /* xor r9, r9 (dowildcard=0) */
+    x1(0x48); x4(0x8D, 0x44, 0x24, 0x48); /* lea rax, [rsp+72] (&si) */
+    x1(0x48); x4(0x89, 0x44, 0x24, 0x20); /* mov [rsp+32], rax */
+    x1(0xE8);
+    add_reloc(RSEC_TEXT, G_TEXT.len, RK_REL32, RT_GLOB, gma_gid, 0);
+    xu32(0UL);
+    /* Call main(argc, argv, envp) */
+    x4(0x8B, 0x4C, 0x24, 0x30);           /* mov ecx, [rsp+48] */
+    x1(0x48); x4(0x8B, 0x54, 0x24, 0x38); /* mov rdx, [rsp+56] */
+    x1(0x4C); x4(0x8B, 0x44, 0x24, 0x40); /* mov r8,  [rsp+64] */
+    x1(0xE8);
+    add_reloc(RSEC_TEXT, G_TEXT.len, RK_REL32, RT_GLOB, main_gid, 0);
+    xu32(0UL);
+    /* Call msvcrt exit(ret), then ExitProcess(ret) */
+    x2(0x89, 0xC3);                       /* mov ebx, eax */
+    x2(0x89, 0xD9);                       /* mov ecx, ebx */
+    x1(0xE8);
+    add_reloc(RSEC_TEXT, G_TEXT.len, RK_REL32, RT_GLOB, ex_gid, 0);
+    xu32(0UL);
+    x2(0x89, 0xD9);                       /* mov ecx, ebx */
+    x1(0xE8);
+    add_reloc(RSEC_TEXT, G_TEXT.len, RK_REL32, RT_GLOB, ep_gid, 0);
+    xu32(0UL);
+    x1(0xF4);
+  }
+
+  /* Emit 6-byte jump thunks for every imported external function */
+  for (i = 0; i < G_NIMPS; i++) {
+    if (G_IMPS[i].is_func) {
+      G_IMPS[i].thunk_off = G_TEXT.len;
+      x2(0xFF, 0x25); /* jmp qword ptr [rip + disp32] */
+      add_reloc(RSEC_TEXT, G_TEXT.len, RK_RIP32, RT_GOT, i, 0);
+      xu32(0UL);
+    }
+  }
+
+  /* Emit all defined functions */
+  for (i = 0; i < G_NFUNCS; i++) {
+    buf_align(&G_TEXT, 16);
+    x_emit_func(&G_FUNCS[i]);
+  }
+}
+
+/* ============================================================================
+ * base/cc/stage2/s2_arm64.c — AArch64 Stack-Machine IR -> Machine Code Backend
+ *
+ * Supports BOTH:
+ *   - TGT_LINUX_ARM64 (Linux AAPCS64: x0..x7, s0/d0..s7/d7, 32B struct va_list)
+ *   - TGT_MACOS_ARM64 (Darwin AAPCS64: named in regs, all varargs on stack,
+ *                      char * va_list, direct LC_MAIN entry)
+ *
+ * Stack-machine codegen invariants:
+ *   - Value accumulator V0 = x0 (float/double carried as raw IEEE-754 bits in
+ *     w0/x0; moved to s0/d0 for FP arithmetic, casts, calls, and returns).
+ *   - Secondary operand V1 = x1.
+ *   - SP is kept 16-byte aligned at EVERY instruction:
+ *       push V0 = str x0, [sp, #-16]!
+ *       pop  V1 = ldr x1, [sp], #16
+ *   - Every function saves x29, x30 and callee-saved x19 (used to preserve SP
+ *     around IR_CALL / IR_CALL_IND without overlapping fn->frame_sz locals).
+ * ============================================================================ */
+
+
+/* ---- Raw AArch64 32-bit Instruction Emitters ----------------------------- */
+
+static void a64_w(unsigned long insn) {
+  buf_u32(&G_TEXT, insn & 0xFFFFFFFFUL);
+}
+
+static void a64_mov_imm64(int rd, s2_u64 v) {
+  unsigned long r = (unsigned long)(rd & 31);
+  unsigned long w0 = (unsigned long)(v & (s2_u64)0xFFFFUL);
+  unsigned long w1 = (unsigned long)((v >> 16) & (s2_u64)0xFFFFUL);
+  unsigned long w2 = (unsigned long)((v >> 32) & (s2_u64)0xFFFFUL);
+  unsigned long w3 = (unsigned long)((v >> 48) & (s2_u64)0xFFFFUL);
+  a64_w(0xD2800000UL | (w0 << 5) | r); /* movz Xd, #w0 */
+  if (w1 != 0UL) a64_w(0xF2A00000UL | (w1 << 5) | r); /* movk Xd, #w1, lsl #16 */
+  if (w2 != 0UL) a64_w(0xF2C00000UL | (w2 << 5) | r); /* movk Xd, #w2, lsl #32 */
+  if (w3 != 0UL) a64_w(0xF2E00000UL | (w3 << 5) | r); /* movk Xd, #w3, lsl #48 */
+}
+
+static void a64_mov_x(int rd, int rm) {
+  a64_w(0xAA0003E0UL | (((unsigned long)(rm & 31)) << 16) | (unsigned long)(rd & 31));
+}
+
+static void a64_add_x(int rd, int rn, int rm) {
+  a64_w(0x8B000000UL | (((unsigned long)(rm & 31)) << 16) |
+        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rd & 31));
+}
+
+static void a64_sub_x(int rd, int rn, int rm) {
+  a64_w(0xCB000000UL | (((unsigned long)(rm & 31)) << 16) |
+        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rd & 31));
+}
+
+static void a64_add_imm(int rd, int rn, unsigned long imm12) {
+  a64_w(0x91000000UL | ((imm12 & 0xFFFUL) << 10) |
+        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rd & 31));
+}
+
+static void a64_sub_imm(int rd, int rn, unsigned long imm12) {
+  a64_w(0xD1000000UL | ((imm12 & 0xFFFUL) << 10) |
+        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rd & 31));
+}
+
+static void a64_mul_x(int rd, int rn, int rm) {
+  a64_w(0x9B007C00UL | (((unsigned long)(rm & 31)) << 16) |
+        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rd & 31));
+}
+
+static void a64_and_x(int rd, int rn, int rm) {
+  a64_w(0x8A000000UL | (((unsigned long)(rm & 31)) << 16) |
+        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rd & 31));
+}
+
+static void a64_orr_x(int rd, int rn, int rm) {
+  a64_w(0xAA000000UL | (((unsigned long)(rm & 31)) << 16) |
+        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rd & 31));
+}
+
+static void a64_eor_x(int rd, int rn, int rm) {
+  a64_w(0xCA000000UL | (((unsigned long)(rm & 31)) << 16) |
+        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rd & 31));
+}
+
+static void a64_ldr_x_uoff(int rt, int rn, unsigned long off) {
+  a64_w(0xF9400000UL | (((off >> 3) & 0xFFFUL) << 10) |
+        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rt & 31));
+}
+
+static void a64_str_x_uoff(int rt, int rn, unsigned long off) {
+  a64_w(0xF9000000UL | (((off >> 3) & 0xFFFUL) << 10) |
+        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rt & 31));
+}
+
+static void a64_ldrsw_uoff(int rt, int rn, unsigned long off) {
+  a64_w(0xB9800000UL | (((off >> 2) & 0xFFFUL) << 10) |
+        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rt & 31));
+}
+
+static void a64_str_w_uoff(int rt, int rn, unsigned long off) {
+  a64_w(0xB9000000UL | (((off >> 2) & 0xFFFUL) << 10) |
+        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rt & 31));
+}
+
+static void a64_ldr_s_uoff(int rt, int rn, unsigned long off) {
+  a64_w(0xBD400000UL | (((off >> 2) & 0xFFFUL) << 10) |
+        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rt & 31));
+}
+
+static void a64_str_s_uoff(int rt, int rn, unsigned long off) {
+  a64_w(0xBD000000UL | (((off >> 2) & 0xFFFUL) << 10) |
+        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rt & 31));
+}
+
+static void a64_ldr_d_uoff(int rt, int rn, unsigned long off) {
+  a64_w(0xFD400000UL | (((off >> 3) & 0xFFFUL) << 10) |
+        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rt & 31));
+}
+
+static void a64_str_d_uoff(int rt, int rn, unsigned long off) {
+  a64_w(0xFD000000UL | (((off >> 3) & 0xFFFUL) << 10) |
+        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rt & 31));
+}
+
+static void a64_str_q_uoff(int rt, int rn, unsigned long off) {
+  a64_w(0x3D800000UL | (((off >> 4) & 0xFFFUL) << 10) |
+        (((unsigned long)(rn & 31)) << 5) | (unsigned long)(rt & 31));
+}
+
+static void a64_push_x0(void) {
+  a64_w(0xF81F0FE0UL); /* str x0, [sp, #-16]! */
+}
+
+static void a64_pop_x(int rt) {
+  a64_w(0xF84107E0UL | (unsigned long)(rt & 31)); /* ldr Xt, [sp], #16 */
+}
+
+static void a64_cmp_x(int rn, int rm) {
+  a64_w(0xEB00001FUL | (((unsigned long)(rm & 31)) << 16) |
+        (((unsigned long)(rn & 31)) << 5));
+}
+
+static void a64_cmp_imm(int rn, unsigned long imm12) {
+  a64_w(0xF100001FUL | ((imm12 & 0xFFFUL) << 10) |
+        (((unsigned long)(rn & 31)) << 5));
+}
+
+/* CSET Xd, cond (cond: 0=eq, 1=ne, 2=hs, 3=lo, 4=mi, 8=hi, 9=ls, A=ge, B=lt, C=gt, D=le) */
+static void a64_cset(int rd, unsigned long cond) {
+  a64_w(0x9A9F07E0UL | (((cond ^ 1UL) & 15UL) << 12) | (unsigned long)(rd & 31));
+}
+
+/* Compute Xd = x29 + signed_off safely for arbitrary 64-bit offsets (e.g. > 64 KiB) */
+static void a64_lea_fp_reg(int rd, s2_i64 signed_off) {
+  if (signed_off == 0) {
+    a64_mov_x(rd, 29);
+  } else if (signed_off > 0 && signed_off < 4096) {
+    a64_add_imm(rd, 29, (unsigned long)signed_off);
+  } else if (signed_off < 0 && -signed_off < 4096) {
+    a64_sub_imm(rd, 29, (unsigned long)(-signed_off));
+  } else {
+    a64_mov_imm64(rd, (s2_u64)signed_off);
+    a64_add_x(rd, 29, rd);
+  }
+}
+
+/* Adjust sp -= bytes (bytes must be a non-negative multiple of 16) */
+static void a64_sub_sp(long bytes) {
+  if (bytes <= 0L) return;
+  if (bytes < 4096L) {
+    a64_sub_imm(31, 31, (unsigned long)bytes);
+  } else {
+    a64_mov_imm64(9, (s2_u64)bytes);
+    a64_w(0xCB2963FFUL); /* sub sp, sp, x9, uxtx */
+  }
+}
+
+/* Set sp = Xn + bytes (bytes must be non-negative) */
+static void a64_set_sp_from(int rn, long bytes) {
+  if (bytes >= 0L && bytes < 4096L) {
+    a64_add_imm(31, rn, (unsigned long)bytes);
+  } else {
+    a64_mov_imm64(9, (s2_u64)bytes);
+    a64_add_x(9, rn, 9);
+    a64_add_imm(31, 9, 0UL); /* mov sp, x9 */
+  }
+}
+
+/* Emit ADRP + ADD placeholder pair carrying rd in bits [4:0] for patcher */
+static void a64_emit_adrp_add(int rd, int tsec, long sym_id, s2_i64 addend) {
+  unsigned long r = (unsigned long)(rd & 31);
+  add_reloc(RSEC_TEXT, G_TEXT.len, RK_A64_ADRP, tsec, sym_id, addend);
+  a64_w(0x90000000UL | r);
+  a64_w(0x91000000UL | (r << 5) | r);
+}
+
+/* Emit ADRP + LDR GOT placeholder pair; addend encodes destination register rd */
+static void a64_emit_got_ldr(int rd, long imp_idx) {
+  unsigned long r = (unsigned long)(rd & 31);
+  add_reloc(RSEC_TEXT, G_TEXT.len, RK_A64_GOT, RT_GOT, imp_idx, (long)rd);
+  a64_w(0x90000000UL | r);
+  a64_w(0xF9400000UL | (r << 5) | r);
+}
+
+static void a64_patch_b26(long off, long target) {
+  long diff = (target - off) / 4L;
+  unsigned long orig = (unsigned long)G_TEXT.d[off + 3] << 24;
+  patch_u32(&G_TEXT, off, (orig & 0xFC000000UL) | ((unsigned long)diff & 0x03FFFFFFUL));
+}
+
+static void a64_patch_bcond19(long off, long target, unsigned long cond) {
+  long diff = (target - off) / 4L;
+  patch_u32(&G_TEXT, off,
+            0x54000000UL | (((unsigned long)diff & 0x7FFFFUL) << 5) | (cond & 15UL));
+}
+
+static void a64_emit_cbnz(int rt, long target_off) {
+  long diff = (target_off - G_TEXT.len) / 4L;
+  a64_w(0xB5000000UL | (((unsigned long)diff & 0x7FFFFUL) << 5) | (unsigned long)(rt & 31));
+}
+
+/* ---- Type Classification Helpers ----------------------------------------- */
+
+static int a64_is_flt(int k) {
+  return k == TY_FLOAT || k == TY_DOUBLE;
+}
+
+static int a64_is_u(int k) {
+  return k == TY_BOOL || k == TY_UCHAR || k == TY_USHORT || k == TY_UINT ||
+         k == TY_ULONG || k == TY_PTR || k == TY_ARRAY || k == TY_FUNC;
+}
+
+static int a64_is_64(int k) {
+  return k == TY_LONG || k == TY_ULONG || k == TY_PTR || k == TY_ARRAY || k == TY_FUNC;
+}
+
+/* ---- Memory Load / Store on V0=x0, V1=x1 --------------------------------- */
+
+static void a64_load(int tyk) {
+  switch (tyk) {
+  case TY_BOOL:
+  case TY_UCHAR:  a64_w(0x39400000UL); break; /* ldrb  w0, [x0] */
+  case TY_CHAR:   a64_w(0x39800000UL); break; /* ldrsb x0, [x0] */
+  case TY_USHORT: a64_w(0x79400000UL); break; /* ldrh  w0, [x0] */
+  case TY_SHORT:  a64_w(0x79800000UL); break; /* ldrsh x0, [x0] */
+  case TY_UINT:
+  case TY_FLOAT:  a64_w(0xB9400000UL); break; /* ldr   w0, [x0] */
+  case TY_INT:    a64_w(0xB9800000UL); break; /* ldrsw x0, [x0] */
+  case TY_LONG:
+  case TY_ULONG:
+  case TY_DOUBLE:
+  case TY_PTR:    a64_w(0xF9400000UL); break; /* ldr   x0, [x0] */
+  default: break;
+  }
+}
+
+/* Store V0 (x0) into [x1]; preserves V0 (normalizes TY_BOOL to 0/1) */
+static void a64_store(int tyk) {
+  switch (tyk) {
+  case TY_BOOL:
+    a64_cmp_imm(0, 0UL);
+    a64_cset(0, 1UL);       /* cset x0, ne */
+    a64_w(0x39000020UL);    /* strb w0, [x1] */
+    break;
+  case TY_CHAR:
+  case TY_UCHAR:  a64_w(0x39000020UL); break; /* strb w0, [x1] */
+  case TY_SHORT:
+  case TY_USHORT: a64_w(0x79000020UL); break; /* strh w0, [x1] */
+  case TY_INT:
+  case TY_UINT:
+  case TY_FLOAT:  a64_w(0xB9000020UL); break; /* str  w0, [x1] */
+  case TY_LONG:
+  case TY_ULONG:
+  case TY_DOUBLE:
+  case TY_PTR:    a64_w(0xF9000020UL); break; /* str  x0, [x1] */
+  default: break;
+  }
+}
+
+/* ---- Type Cast on V0=x0 (touches ONLY x0, s0, d0!) ----------------------- */
+
+static void a64_cast(int from, int to) {
+  if (to == TY_VOID || from == to) return;
+
+  if (to == TY_BOOL) {
+    if (from == TY_FLOAT) {
+      a64_w(0x1E270000UL); /* fmov s0, w0 */
+      a64_w(0x1E202008UL); /* fcmp s0, #0.0 */
+      a64_cset(0, 1UL);    /* cset x0, ne (NaN -> Z=0 -> 1!) */
+    } else if (from == TY_DOUBLE) {
+      a64_w(0x9E670000UL); /* fmov d0, x0 */
+      a64_w(0x1E602008UL); /* fcmp d0, #0.0 */
+      a64_cset(0, 1UL);    /* cset x0, ne */
+    } else {
+      a64_cmp_imm(0, 0UL);
+      a64_cset(0, 1UL);
+    }
+    return;
+  }
+
+  if (a64_is_flt(from) && a64_is_flt(to)) {
+    if (from == TY_FLOAT && to == TY_DOUBLE) {
+      a64_w(0x1E270000UL); /* fmov s0, w0 */
+      a64_w(0x1E22C000UL); /* fcvt d0, s0 */
+      a64_w(0x9E660000UL); /* fmov x0, d0 */
+    } else if (from == TY_DOUBLE && to == TY_FLOAT) {
+      a64_w(0x9E670000UL); /* fmov d0, x0 */
+      a64_w(0x1E624000UL); /* fcvt s0, d0 */
+      a64_w(0x1E260000UL); /* fmov w0, s0 */
+    }
+    return;
+  }
+
+  if (!a64_is_flt(from) && a64_is_flt(to)) {
+    int is_u = a64_is_u(from);
+    if (to == TY_FLOAT) {
+      a64_w(is_u ? 0x9E230000UL : 0x9E220000UL); /* ucvtf/scvtf s0, x0 */
+      a64_w(0x1E260000UL);                       /* fmov w0, s0 */
+    } else {
+      a64_w(is_u ? 0x9E630000UL : 0x9E620000UL); /* ucvtf/scvtf d0, x0 */
+      a64_w(0x9E660000UL);                       /* fmov x0, d0 */
+    }
+    return;
+  }
+
+  if (a64_is_flt(from) && !a64_is_flt(to)) {
+    int is_u = a64_is_u(to);
+    if (from == TY_FLOAT) {
+      a64_w(0x1E270000UL);                       /* fmov s0, w0 */
+      a64_w(is_u ? 0x9E390000UL : 0x9E380000UL); /* fcvtzu/fcvtzs x0, s0 */
+    } else {
+      a64_w(0x9E670000UL);                       /* fmov d0, x0 */
+      a64_w(is_u ? 0x9E790000UL : 0x9E780000UL); /* fcvtzu/fcvtzs x0, d0 */
+    }
+  }
+
+  switch (to) {
+  case TY_CHAR:   a64_w(0x93401C00UL); break; /* sxtb x0, w0 */
+  case TY_UCHAR:  a64_w(0xD3401C00UL); break; /* uxtb x0, w0 */
+  case TY_SHORT:  a64_w(0x93403C00UL); break; /* sxth x0, w0 */
+  case TY_USHORT: a64_w(0xD3403C00UL); break; /* uxth x0, w0 */
+  case TY_INT:    a64_w(0x93407C00UL); break; /* sxtw x0, w0 */
+  case TY_UINT:   a64_w(0x2A0003E0UL); break; /* mov  w0, w0 (zero-ext 32->64) */
+  default: break;
+  }
+}
+
+/* ---- Binary Operations: LHS in x1, RHS in x0 -> result in x0 ------------- */
+
+static void a64_binop(int op, int tyk) {
+  if (a64_is_flt(tyk)) {
+    int is_dbl = (tyk == TY_DOUBLE);
+    if (is_dbl) {
+      a64_w(0x9E670021UL); /* fmov d1, x1 (LHS) */
+      a64_w(0x9E670000UL); /* fmov d0, x0 (RHS) */
+    } else {
+      a64_w(0x1E270021UL); /* fmov s1, w1 (LHS) */
+      a64_w(0x1E270000UL); /* fmov s0, w0 (RHS) */
+    }
+    if (op == '+' || op == '-' || op == '*' || op == '/') {
+      unsigned long fbase = is_dbl ? 0x1E600820UL : 0x1E200820UL; /* Rn=1, Rm=0, Rd=0 */
+      if (op == '+')      a64_w(fbase | 0x2000UL); /* fadd */
+      else if (op == '-') a64_w(fbase | 0x3000UL); /* fsub */
+      else if (op == '*') a64_w(fbase | 0x0000UL); /* fmul */
+      else                a64_w(fbase | 0x1000UL); /* fdiv */
+      a64_w(is_dbl ? 0x9E660000UL : 0x1E260000UL); /* fmov x0/w0, d0/s0 */
+      return;
+    }
+    /* IEEE-754 comparison: fcmp d1/s1, d0/s0 (NaN-safe conditions!) */
+    a64_w(is_dbl ? 0x1E602020UL : 0x1E202020UL); /* fcmp d1/s1, d0/s0 */
+    if (op == TK_EQ)      a64_cset(0, 0x0UL); /* eq */
+    else if (op == TK_NE) a64_cset(0, 0x1UL); /* ne (true on NaN) */
+    else if (op == '<')   a64_cset(0, 0x4UL); /* mi (N==1, false on NaN) */
+    else if (op == TK_LE) a64_cset(0, 0x9UL); /* ls (C==0||Z==1, false on NaN) */
+    else if (op == '>')   a64_cset(0, 0xCUL); /* gt (false on NaN) */
+    else if (op == TK_GE) a64_cset(0, 0xAUL); /* ge (false on NaN) */
+    return;
+  }
+
+  {
+    int is_u = a64_is_u(tyk);
+    int is_64 = a64_is_64(tyk);
+    switch (op) {
+    case '+':
+      a64_add_x(0, 1, 0);
+      if (!is_64) a64_cast(TY_LONG, tyk);
+      break;
+    case '-':
+      a64_sub_x(0, 1, 0);
+      if (!is_64) a64_cast(TY_LONG, tyk);
+      break;
+    case '*':
+      a64_mul_x(0, 1, 0);
+      if (!is_64) a64_cast(TY_LONG, tyk);
+      break;
+    case '/':
+      if (is_64) {
+        a64_w(is_u ? 0x9AC00820UL : 0x9AC00C20UL); /* udiv/sdiv x0, x1, x0 */
+      } else {
+        a64_w(is_u ? 0x1AC00820UL : 0x1AC00C20UL); /* udiv/sdiv w0, w1, w0 */
+        if (!is_u) a64_cast(TY_LONG, tyk);
+      }
+      break;
+    case '%':
+      if (is_64) {
+        a64_w(is_u ? 0x9AC00829UL : 0x9AC00C29UL); /* udiv/sdiv x9, x1, x0 */
+        a64_w(0x9B008520UL);                       /* msub x0, x9, x0, x1 */
+      } else {
+        a64_w(is_u ? 0x1AC00829UL : 0x1AC00C29UL); /* udiv/sdiv w9, w1, w0 */
+        a64_w(0x1B008520UL);                       /* msub w0, w9, w0, w1 */
+        if (!is_u) a64_cast(TY_LONG, tyk);
+      }
+      break;
+    case '&':
+      a64_and_x(0, 1, 0);
+      if (!is_64) a64_cast(TY_LONG, tyk);
+      break;
+    case '|':
+      a64_orr_x(0, 1, 0);
+      if (!is_64) a64_cast(TY_LONG, tyk);
+      break;
+    case '^':
+      a64_eor_x(0, 1, 0);
+      if (!is_64) a64_cast(TY_LONG, tyk);
+      break;
+    case TK_SHL:
+      if (is_64) {
+        a64_w(0x9AC02020UL); /* lslv x0, x1, x0 */
+      } else {
+        a64_w(0x1AC02020UL); /* lslv w0, w1, w0 */
+        if (!is_u) a64_cast(TY_LONG, tyk);
+      }
+      break;
+    case TK_SHR:
+      if (is_64) {
+        a64_w(is_u ? 0x9AC02420UL : 0x9AC02820UL); /* lsrv/asrv x0, x1, x0 */
+      } else {
+        a64_w(is_u ? 0x1AC02420UL : 0x1AC02820UL); /* lsrv/asrv w0, w1, w0 */
+        if (!is_u) a64_cast(TY_LONG, tyk);
+      }
+      break;
+    case TK_EQ: a64_cmp_x(1, 0); a64_cset(0, 0x0UL); break;
+    case TK_NE: a64_cmp_x(1, 0); a64_cset(0, 0x1UL); break;
+    case '<':   a64_cmp_x(1, 0); a64_cset(0, is_u ? 0x3UL : 0xBUL); break;
+    case TK_LE: a64_cmp_x(1, 0); a64_cset(0, is_u ? 0x9UL : 0xDUL); break;
+    case '>':   a64_cmp_x(1, 0); a64_cset(0, is_u ? 0x8UL : 0xCUL); break;
+    case TK_GE: a64_cmp_x(1, 0); a64_cset(0, is_u ? 0x2UL : 0xAUL); break;
+    default: break;
+    }
+  }
+}
+
+/* ---- Call Site Emission (Linux AAPCS64 & Darwin AAPCS64) ----------------- */
+
+static void a64_emit_call(int is_ind, long gid, long sig_id) {
+  S2CallSig *cs = &G_CALL_SIGS[sig_id];
+  int nargs = cs->nargs;
+  int is_macos = (G_TARGET == TGT_MACOS_ARM64);
+  int gp_idx[64], fp_idx[64], stk_idx[64];
+  int ngp = 0, nfp = 0, nstk = 0;
+  long stk_bytes;
+  long pop_bytes;
+  int i;
+
+  /* Preserve stack pointer holding 16-byte-spaced evaluated args in x19 */
+  a64_add_imm(19, 31, 0UL); /* mov x19, sp */
+
+  for (i = 0; i < nargs; i++) {
+    unsigned char ak = G_ARG_KINDS[cs->arg_off + i];
+    /* Darwin AAPCS64: ALL variadic args (index >= nfixed) go on the stack! */
+    if (is_macos && cs->is_vararg && cs->nfixed >= 0 && i >= cs->nfixed) {
+      stk_idx[nstk++] = i;
+    } else if (ak == ARG_GP) {
+      if (ngp < 8) gp_idx[ngp++] = i;
+      else stk_idx[nstk++] = i;
+    } else {
+      if (nfp < 8) fp_idx[nfp++] = i;
+      else stk_idx[nstk++] = i;
+    }
+  }
+
+  /* Pack overflow / Darwin variadic args in 8-byte slots; keep SP 16B-aligned */
+  stk_bytes = ((long)nstk * 8L + 15L) & ~15L;
+  if (stk_bytes > 0L) {
+    a64_sub_sp(stk_bytes);
+    for (i = 0; i < nstk; i++) {
+      unsigned long src_off = (unsigned long)(nargs - 1 - stk_idx[i]) * 16UL;
+      unsigned long dst_off = (unsigned long)i * 8UL;
+      a64_ldr_x_uoff(9, 19, src_off);
+      a64_str_x_uoff(9, 31, dst_off);
+    }
+  }
+
+  /* Load GP register arguments x0..x7 */
+  for (i = 0; i < ngp; i++) {
+    unsigned long src_off = (unsigned long)(nargs - 1 - gp_idx[i]) * 16UL;
+    a64_ldr_x_uoff(i, 19, src_off);
+  }
+
+  /* Load FP register arguments s0..s7 / d0..d7 */
+  for (i = 0; i < nfp; i++) {
+    unsigned char ak = G_ARG_KINDS[cs->arg_off + fp_idx[i]];
+    unsigned long src_off = (unsigned long)(nargs - 1 - fp_idx[i]) * 16UL;
+    if (ak == ARG_DBL) a64_ldr_d_uoff(i, 19, src_off);
+    else               a64_ldr_s_uoff(i, 19, src_off);
+  }
+
+  /* Call target */
+  if (is_ind) {
+    unsigned long fn_off = (unsigned long)nargs * 16UL;
+    a64_ldr_x_uoff(16, 19, fn_off);
+    a64_w(0xD63F0200UL); /* blr x16 */
+  } else {
+    add_reloc(RSEC_TEXT, G_TEXT.len, RK_A64_BL26, RT_GLOB, gid, 0);
+    a64_w(0x94000000UL); /* bl target */
+  }
+
+  /* Restore SP past evaluated args (+ fn ptr slot if indirect) */
+  pop_bytes = (long)(nargs + (is_ind ? 1 : 0)) * 16L;
+  a64_set_sp_from(19, pop_bytes);
+
+  /* Carry FP return value back into V0 (w0/x0) as IEEE-754 bits */
+  if (cs->ret_kind == TY_FLOAT) {
+    a64_w(0x1E260000UL); /* fmov w0, s0 */
+  } else if (cs->ret_kind == TY_DOUBLE) {
+    a64_w(0x9E660000UL); /* fmov x0, d0 */
+  }
+}
+
+/* ---- Function Codegen ---------------------------------------------------- */
+
+typedef struct A64LblFix {
+  long off;
+  int  lbl;
+} A64LblFix;
+
+static void a64_add_lbl_fix(A64LblFix **lfix, long *nlfix, long *clfix, long off, int lbl) {
+  if (*nlfix >= *clfix) {
+    *clfix = *clfix ? (*clfix) * 2L : 128L;
+    *lfix = (A64LblFix *)s2_realloc(*lfix, (*clfix) * (long)sizeof(A64LblFix));
+  }
+  (*lfix)[*nlfix].off = off;
+  (*lfix)[*nlfix].lbl = lbl;
+  (*nlfix)++;
+}
+
+static void a64_emit_func(S2Func *fn) {
+  int is_macos = (G_TARGET == TGT_MACOS_ARM64);
+  long locals_sz = (fn->frame_sz + 15L) & ~15L;
+  long x19_off = locals_sz + 16L;     /* [x29 - x19_off] = saved x19 (zero overlap with locals) */
+  long gr_top_off = x19_off;          /* Linux vararg: __gr_top = x29 - gr_top_off */
+  long gr_base_off = gr_top_off + 64L;
+  long vr_top_off = gr_base_off;      /* Linux vararg: __vr_top = x29 - vr_top_off */
+  long vr_base_off = vr_top_off + 128L;
+  long total_frame = (fn->is_vararg && !is_macos) ? vr_base_off : x19_off;
+  long *lbl_offs = NULL;
+  A64LblFix *lfix = NULL;
+  long nlfix = 0, clfix = 0;
+  int i;
+  long opi;
+
+  fn->text_off = G_TEXT.len;
+  G_GLOBS[fn->gid].off = fn->text_off;
+
+  if (fn->nlabels > 0) {
+    lbl_offs = (long *)s2_alloc((long)fn->nlabels * (long)sizeof(long));
+  }
+
+  /* Prologue: save x29, x30; establish frame pointer; allocate frame; save x19 */
+  a64_w(0xA9BF7BFDUL); /* stp x29, x30, [sp, #-16]! */
+  a64_w(0x910003FDUL); /* mov x29, sp */
+  a64_sub_sp(total_frame);
+  a64_lea_fp_reg(9, -x19_off);
+  a64_str_x_uoff(19, 9, 0UL);
+
+  /* Linux AAPCS64 variadic prologue: save x0..x7 (64B) and q0..q7 (128B) */
+  if (fn->is_vararg && !is_macos) {
+    int r;
+    a64_lea_fp_reg(9, -gr_base_off);
+    for (r = 0; r < 8; r++) a64_str_x_uoff(r, 9, (unsigned long)r * 8UL);
+    a64_lea_fp_reg(9, -vr_base_off);
+    for (r = 0; r < 8; r++) a64_str_q_uoff(r, 9, (unsigned long)r * 16UL);
+  }
+
+  /* Spill incoming named parameters into their local slots [x29 + slot] */
+  {
+    int ngp = 0, nfp = 0, nov = 0;
+    for (i = 0; i < fn->nparams; i++) {
+      int pk = fn->param_kinds[i];
+      long slot = fn->param_offs[i];
+      a64_lea_fp_reg(9, slot);
+      if (a64_is_flt(pk)) {
+        if (nfp < 8) {
+          if (pk == TY_DOUBLE) a64_str_d_uoff(nfp, 9, 0UL);
+          else                 a64_str_s_uoff(nfp, 9, 0UL);
+          nfp++;
+        } else {
+          a64_lea_fp_reg(10, 16L + (long)nov * 8L);
+          a64_ldr_x_uoff(10, 10, 0UL);
+          a64_str_x_uoff(10, 9, 0UL);
+          nov++;
+        }
+      } else {
+        if (ngp < 8) {
+          a64_str_x_uoff(ngp, 9, 0UL);
+          ngp++;
+        } else {
+          a64_lea_fp_reg(10, 16L + (long)nov * 8L);
+          a64_ldr_x_uoff(10, 10, 0UL);
+          a64_str_x_uoff(10, 9, 0UL);
+          nov++;
+        }
+      }
+    }
+  }
+
+  /* Translate all 28 Stack-IR opcodes */
+  for (opi = 0; opi < fn->nops; opi++) {
+    S2Op *o = &fn->ops[opi];
+    switch (o->op) {
+    case IR_NOP:
+      break;
+    case IR_LABEL:
+      lbl_offs[(long)o->a] = G_TEXT.len;
+      break;
+    case IR_IMM:
+      a64_mov_imm64(0, (s2_u64)o->a);
+      break;
+    case IR_LEA_LOCAL:
+      a64_lea_fp_reg(0, o->a);
+      break;
+    case IR_LEA_RO:
+      a64_emit_adrp_add(0, RT_RODATA, 0, o->a);
+      break;
+    case IR_LEA_FUNC:
+      a64_emit_adrp_add(0, RT_GLOB, (long)o->a, 0);
+      break;
+    case IR_LEA_GLOBAL: {
+      S2Global *g = &G_GLOBS[(long)o->a];
+      if (!g->is_defined && g->imp_idx >= 0) {
+        a64_emit_got_ldr(0, g->imp_idx);
+        if (o->b != 0) {
+          a64_mov_imm64(9, (s2_u64)o->b);
+          a64_add_x(0, 0, 9);
+        }
+      } else {
+        a64_emit_adrp_add(0, RT_GLOB, (long)o->a, o->b);
+      }
+      break;
+    }
+    case IR_LOAD:
+      a64_load((int)o->a);
+      break;
+    case IR_STORE:
+      a64_pop_x(1);
+      a64_store((int)o->a);
+      break;
+    case IR_MEMCPY:
+      a64_pop_x(1); /* x1 = dst, x0 = src */
+      if (o->a > 0) {
+        long loop_off;
+        a64_mov_x(9, 1);  /* dst cursor */
+        a64_mov_x(10, 0); /* src cursor */
+        a64_mov_imm64(11, (s2_u64)o->a);
+        loop_off = G_TEXT.len;
+        a64_w(0x3940014CUL); /* ldrb w12, [x10] */
+        a64_w(0x3900012CUL); /* strb w12, [x9] */
+        a64_add_imm(10, 10, 1UL);
+        a64_add_imm(9, 9, 1UL);
+        a64_sub_imm(11, 11, 1UL);
+        a64_emit_cbnz(11, loop_off);
+      }
+      a64_mov_x(0, 1); /* leave dst in V0 */
+      break;
+    case IR_ZERO:
+      if (o->a > 0) {
+        long loop_off;
+        a64_mov_x(9, 0); /* cursor */
+        a64_mov_imm64(10, (s2_u64)o->a);
+        loop_off = G_TEXT.len;
+        a64_w(0x3900013FUL); /* strb wzr, [x9] */
+        a64_add_imm(9, 9, 1UL);
+        a64_sub_imm(10, 10, 1UL);
+        a64_emit_cbnz(10, loop_off);
+      }
+      break;
+    case IR_PUSH:
+      a64_push_x0();
+      break;
+    case IR_POP_V1:
+      a64_pop_x(1);
+      break;
+    case IR_BINOP:
+      /* Stack top = LHS, x0 = RHS -> pop LHS into x1 */
+      a64_pop_x(1);
+      if (o->a == '+' && o->c != 0) {
+        a64_mov_imm64(9, (s2_u64)o->c);
+        a64_mul_x(1, 1, 9);
+      }
+      a64_binop((int)o->a, (int)o->b);
+      break;
+    case IR_UNOP:
+      if (o->a == UOP_NEG) {
+        if (o->b == TY_FLOAT) {
+          a64_mov_imm64(9, (s2_u64)0x80000000UL);
+          a64_eor_x(0, 0, 9);
+        } else if (o->b == TY_DOUBLE) {
+          a64_mov_imm64(9, S2_U64_C(0x80000000UL, 0UL));
+          a64_eor_x(0, 0, 9);
+        } else {
+          a64_w(0xCB0003E0UL); /* neg x0, x0 */
+          if (!a64_is_64((int)o->b)) a64_cast(TY_LONG, (int)o->b);
+        }
+      } else if (o->a == UOP_BITNOT) {
+        a64_w(0xAA2003E0UL); /* mvn x0, x0 */
+        if (!a64_is_64((int)o->b)) a64_cast(TY_LONG, (int)o->b);
+      } else if (o->a == UOP_LNOT) {
+        if (a64_is_flt((int)o->b)) a64_cast((int)o->b, TY_BOOL);
+        a64_cmp_imm(0, 0UL);
+        a64_cset(0, 0UL); /* cset x0, eq */
+      } else if (o->a == UOP_BSWAP32) {
+        a64_w(0x5AC00800UL); /* rev w0, w0 */
+      } else if (o->a == UOP_BSWAP64) {
+        a64_w(0xDAC00C00UL); /* rev x0, x0 */
+      }
+      break;
+    case IR_CAST:
+      if (o->c == 1L) {
+        /* Cast top-of-stack slot while preserving V0 (x0) in x2 */
+        a64_mov_x(2, 0);
+        a64_pop_x(0);
+        a64_cast((int)o->a, (int)o->b);
+        a64_push_x0();
+        a64_mov_x(0, 2);
+      } else {
+        a64_cast((int)o->a, (int)o->b);
+      }
+      break;
+    case IR_JMP:
+      a64_add_lbl_fix(&lfix, &nlfix, &clfix, G_TEXT.len, (int)o->a);
+      a64_w(0x14000000UL); /* b target */
+      break;
+    case IR_JZ:
+    case IR_JNZ:
+      if (o->b) a64_cast(TY_DOUBLE, TY_BOOL);
+      /* Use +/-128 MiB unconditional B behind a 1-insn skip so huge funcs never overflow imm19 */
+      a64_w((o->op == IR_JZ) ? 0xB5000040UL : 0xB4000040UL); /* cbnz/cbz x0, +8 */
+      a64_add_lbl_fix(&lfix, &nlfix, &clfix, G_TEXT.len, (int)o->a);
+      a64_w(0x14000000UL); /* b target */
+      break;
+    case IR_CALL:
+      a64_emit_call(0, (long)o->a, (long)o->b);
+      break;
+    case IR_CALL_IND:
+      a64_emit_call(1, 0, (long)o->a);
+      break;
+    case IR_RET:
+      if (o->a == TY_FLOAT) {
+        a64_w(0x1E270000UL); /* fmov s0, w0 */
+      } else if (o->a == TY_DOUBLE) {
+        a64_w(0x9E670000UL); /* fmov d0, x0 */
+      }
+      a64_lea_fp_reg(9, -x19_off);
+      a64_ldr_x_uoff(19, 9, 0UL);
+      a64_w(0x910003BFUL); /* mov sp, x29 */
+      a64_w(0xA8C17BFDUL); /* ldp x29, x30, [sp], #16 */
+      a64_w(0xD65F03C0UL); /* ret */
+      break;
+    case IR_VA_START: {
+      s2_i64 ov_named = 0;
+      if (o->a > 8) ov_named += (o->a - 8);
+      if (o->b > 8) ov_named += (o->b - 8);
+      if (!is_macos) {
+        /* Linux AAPCS64 32-byte va_list struct at [x0]:
+           +0: __stack, +8: __gr_top, +16: __vr_top, +24: __gr_offs, +28: __vr_offs */
+        s2_i64 gr_offs = (o->a < 8) ? -((8 - o->a) * 8) : 0;
+        s2_i64 vr_offs = (o->b < 8) ? -((8 - o->b) * 16) : 0;
+        a64_lea_fp_reg(9, 16 + ov_named * 8);
+        a64_str_x_uoff(9, 0, 0UL);
+        a64_lea_fp_reg(9, -gr_top_off);
+        a64_str_x_uoff(9, 0, 8UL);
+        a64_lea_fp_reg(9, -vr_top_off);
+        a64_str_x_uoff(9, 0, 16UL);
+        a64_mov_imm64(9, (s2_u64)gr_offs);
+        a64_str_w_uoff(9, 0, 24UL);
+        a64_mov_imm64(9, (s2_u64)vr_offs);
+        a64_str_w_uoff(9, 0, 28UL);
+      } else {
+        /* Darwin AAPCS64: x0 = &ap (char **); *ap = x29 + 16 + overflow_named*8 */
+        a64_lea_fp_reg(9, 16 + ov_named * 8);
+        a64_str_x_uoff(9, 0, 0UL);
+      }
+      break;
+    }
+    case IR_VA_COPY:
+      a64_pop_x(1); /* x1 = dst, x0 = src */
+      if (!is_macos) {
+        a64_ldr_x_uoff(9, 0, 0UL);  a64_str_x_uoff(9, 1, 0UL);
+        a64_ldr_x_uoff(9, 0, 8UL);  a64_str_x_uoff(9, 1, 8UL);
+        a64_ldr_x_uoff(9, 0, 16UL); a64_str_x_uoff(9, 1, 16UL);
+        a64_ldr_x_uoff(9, 0, 24UL); a64_str_x_uoff(9, 1, 24UL);
+      } else {
+        a64_ldr_x_uoff(9, 0, 0UL);  a64_str_x_uoff(9, 1, 0UL);
+      }
+      break;
+    case IR_VA_ARG:
+      if (!is_macos) {
+        long jov, jdn;
+        if (a64_is_flt((int)o->a)) {
+          a64_ldrsw_uoff(9, 0, 28UL);   /* x9 = __vr_offs (sign-extended) */
+          a64_cmp_imm(9, 0UL);
+          jov = G_TEXT.len; a64_w(0x5400000AUL); /* b.ge overflow */
+          a64_add_imm(10, 9, 16UL);
+          a64_str_w_uoff(10, 0, 28UL);  /* __vr_offs += 16 */
+          a64_ldr_x_uoff(10, 0, 16UL);  /* x10 = __vr_top */
+          a64_add_x(0, 10, 9);          /* x0 = __vr_top + old_offs */
+          jdn = G_TEXT.len; a64_w(0x14000000UL); /* b done */
+          a64_patch_bcond19(jov, G_TEXT.len, 0xAUL);
+          a64_ldr_x_uoff(10, 0, 0UL);   /* x10 = __stack */
+          a64_add_imm(11, 10, 8UL);
+          a64_str_x_uoff(11, 0, 0UL);   /* __stack += 8 */
+          a64_mov_x(0, 10);
+          a64_patch_b26(jdn, G_TEXT.len);
+        } else {
+          a64_ldrsw_uoff(9, 0, 24UL);   /* x9 = __gr_offs (sign-extended) */
+          a64_cmp_imm(9, 0UL);
+          jov = G_TEXT.len; a64_w(0x5400000AUL); /* b.ge overflow */
+          a64_add_imm(10, 9, 8UL);
+          a64_str_w_uoff(10, 0, 24UL);  /* __gr_offs += 8 */
+          a64_ldr_x_uoff(10, 0, 8UL);   /* x10 = __gr_top */
+          a64_add_x(0, 10, 9);          /* x0 = __gr_top + old_offs */
+          jdn = G_TEXT.len; a64_w(0x14000000UL); /* b done */
+          a64_patch_bcond19(jov, G_TEXT.len, 0xAUL);
+          a64_ldr_x_uoff(10, 0, 0UL);   /* x10 = __stack */
+          a64_add_imm(11, 10, 8UL);
+          a64_str_x_uoff(11, 0, 0UL);   /* __stack += 8 */
+          a64_mov_x(0, 10);
+          a64_patch_b26(jdn, G_TEXT.len);
+        }
+        a64_load((int)o->a);
+      } else {
+        /* Darwin AAPCS64: x0 = &ap (char **); p = *ap; *ap = p + 8; load *p */
+        a64_ldr_x_uoff(9, 0, 0UL);
+        a64_add_imm(10, 9, 8UL);
+        a64_str_x_uoff(10, 0, 0UL);
+        a64_mov_x(0, 9);
+        a64_load((int)o->a);
+      }
+      break;
+    case IR_BF_LOAD:
+      if (o->b > 0 && o->b <= 64 && o->a >= 0 && o->a + o->b <= 64) {
+        unsigned long immr = (unsigned long)o->a & 63UL;
+        unsigned long imms = (unsigned long)(o->a + o->b - 1) & 63UL;
+        a64_w((o->c ? 0x93400000UL : 0xD3400000UL) | (immr << 16) | (imms << 10));
+      }
+      break;
+    case IR_BF_STORE: {
+      s2_u64 mask = (o->b >= 64) ? ~((s2_u64)0) : ((((s2_u64)1) << (int)o->b) - (s2_u64)1);
+      s2_u64 smask = mask << (int)o->a;
+      a64_pop_x(1);     /* x1 = addr */
+      a64_mov_x(2, 1);  /* save addr in x2 */
+      /* Compute normalized assigned value in x4 to leave in V0 after store */
+      if (o->b > 0 && o->b < 64) {
+        unsigned long imms = (unsigned long)(o->b - 1) & 63UL;
+        a64_w((a64_is_u((int)o->c) ? 0xD3400004UL : 0x93400004UL) | (imms << 10));
+      } else {
+        a64_mov_x(4, 0);
+      }
+      a64_mov_imm64(9, mask);
+      a64_and_x(0, 0, 9);
+      if (o->a > 0 && o->a < 64) {
+        unsigned long immr = (unsigned long)(64 - o->a) & 63UL;
+        unsigned long imms = (unsigned long)(63 - o->a) & 63UL;
+        a64_w(0xD3400000UL | (immr << 16) | (imms << 10)); /* lsl x0, x0, #bit_off */
+      }
+      a64_mov_x(3, 0);  /* save shifted val in x3 */
+      a64_mov_x(0, 2);  /* addr -> x0 */
+      a64_load((int)o->c);
+      a64_mov_imm64(9, ~smask);
+      a64_and_x(0, 0, 9);
+      a64_orr_x(0, 0, 3);
+      a64_mov_x(1, 2);  /* addr -> x1 */
+      a64_store((o->c == TY_BOOL) ? TY_UCHAR : (int)o->c);
+      a64_mov_x(0, 4);  /* restore assigned field value in V0 */
+      break;
+    }
+    default:
+      break;
+    }
+  }
+
+  /* Patch all intra-function branches */
+  for (opi = 0; opi < nlfix; opi++) {
+    a64_patch_b26(lfix[opi].off, lbl_offs[lfix[opi].lbl]);
+  }
+  free(lbl_offs);
+  free(lfix);
+}
+
+/* ---- Static Linux ARM64 Runtime Stubs (_s1_syscall, _s1_setjmp/longjmp) -- */
+
+static void a64_emit_static_linux_stubs(void) {
+  long gid;
+
+  gid = find_global("_s1_syscall");
+  if (gid >= 0 && !G_GLOBS[gid].is_defined) {
+    buf_align(&G_TEXT, 4);
+    G_GLOBS[gid].is_func = 1;
+    G_GLOBS[gid].is_defined = 2;
+    G_GLOBS[gid].off = G_TEXT.len;
+    /* Incoming AAPCS64: x0=n, x1=a1, x2=a2, x3=a3, x4=a4, x5=a5, x6=a6
+       Linux AArch64 svc: x8=n, x0=a1, x1=a2, x2=a3, x3=a4, x4=a5, x5=a6 */
+    a64_mov_x(8, 0);
+    a64_mov_x(0, 1);
+    a64_mov_x(1, 2);
+    a64_mov_x(2, 3);
+    a64_mov_x(3, 4);
+    a64_mov_x(4, 5);
+    a64_mov_x(5, 6);
+    a64_w(0xD4000001UL); /* svc #0 */
+    a64_w(0xD65F03C0UL); /* ret */
+  }
+
+  gid = find_global("_s1_setjmp");
+  if (gid >= 0 && !G_GLOBS[gid].is_defined) {
+    buf_align(&G_TEXT, 4);
+    G_GLOBS[gid].is_func = 1;
+    G_GLOBS[gid].is_defined = 2;
+    G_GLOBS[gid].off = G_TEXT.len;
+    /* x0 = env (8 longs = 64B): [x29, sp, x30, x19, x20, x21, x22, x23] */
+    a64_str_x_uoff(29, 0, 0UL);
+    a64_add_imm(9, 31, 0UL); /* mov x9, sp */
+    a64_str_x_uoff(9,  0, 8UL);
+    a64_str_x_uoff(30, 0, 16UL);
+    a64_str_x_uoff(19, 0, 24UL);
+    a64_str_x_uoff(20, 0, 32UL);
+    a64_str_x_uoff(21, 0, 40UL);
+    a64_str_x_uoff(22, 0, 48UL);
+    a64_str_x_uoff(23, 0, 56UL);
+    a64_mov_imm64(0, 0UL);
+    a64_w(0xD65F03C0UL); /* ret */
+  }
+
+  gid = find_global("_s1_longjmp");
+  if (gid >= 0 && !G_GLOBS[gid].is_defined) {
+    buf_align(&G_TEXT, 4);
+    G_GLOBS[gid].is_func = 1;
+    G_GLOBS[gid].is_defined = 2;
+    G_GLOBS[gid].off = G_TEXT.len;
+    /* x0 = env, w1 = val (0 -> 1) */
+    a64_w(0x93407C29UL); /* sxtw x9, w1 */
+    a64_w(0xB5000049UL); /* cbnz x9, +8 */
+    a64_mov_imm64(9, 1UL);
+    a64_ldr_x_uoff(29, 0, 0UL);
+    a64_ldr_x_uoff(10, 0, 8UL);
+    a64_add_imm(31, 10, 0UL); /* mov sp, x10 */
+    a64_ldr_x_uoff(30, 0, 16UL);
+    a64_ldr_x_uoff(19, 0, 24UL);
+    a64_ldr_x_uoff(20, 0, 32UL);
+    a64_ldr_x_uoff(21, 0, 40UL);
+    a64_ldr_x_uoff(22, 0, 48UL);
+    a64_ldr_x_uoff(23, 0, 56UL);
+    a64_mov_x(0, 9);
+    a64_w(0xD65F03C0UL); /* ret */
+  }
+}
+
+/* ---- Top-Level AArch64 Backend Entry Point ------------------------------- */
+
+void emit_arm64_all(void) {
+  long main_gid = find_global("main");
+  long i;
+
+  if (main_gid < 0 || !G_GLOBS[main_gid].is_defined) {
+    s2_die("undefined reference to 'main'");
+  }
+
+  /* Register CRT / static runtime symbols BEFORE collecting imports & thunks */
+  if (G_TARGET == TGT_LINUX_ARM64 && G_STATIC) {
+    a64_emit_static_linux_stubs();
+  } else if (G_TARGET == TGT_LINUX_ARM64 && !G_STATIC) {
+    s2_ensure_extern_func("__libc_start_main");
+  }
+
+  collect_imports();
+
+  /* Emit 12-byte GOT jump thunks for every imported external function */
+  for (i = 0; i < G_NIMPS; i++) {
+    if (G_IMPS[i].is_func) {
+      buf_align(&G_TEXT, 4);
+      G_IMPS[i].thunk_off = G_TEXT.len;
+      a64_emit_got_ldr(16, i);  /* adrp x16, got@PAGE; ldr x16, [x16, got@PAGEOFF] */
+      a64_w(0xD61F0200UL);      /* br x16 */
+    }
+  }
+
+  /* Emit _start entry stub for Linux ARM64 (macOS LC_MAIN enters main directly) */
+  if (G_TARGET == TGT_LINUX_ARM64) {
+    buf_align(&G_TEXT, 16);
+    G_ENTRY_OFF = G_TEXT.len;
+    if (!G_STATIC) {
+      long lsm_gid = find_global("__libc_start_main");
+      a64_mov_imm64(29, 0UL);                    /* mov x29, #0 */
+      a64_mov_imm64(30, 0UL);                    /* mov x30, #0 */
+      a64_emit_adrp_add(0, RT_GLOB, main_gid, 0);/* adrp+add x0, main */
+      a64_ldr_x_uoff(1, 31, 0UL);                /* ldr x1, [sp] (argc) */
+      a64_add_imm(2, 31, 8UL);                   /* add x2, sp, #8 (argv) */
+      a64_mov_imm64(3, 0UL);                     /* mov x3, #0 (init) */
+      a64_mov_imm64(4, 0UL);                     /* mov x4, #0 (fini) */
+      a64_mov_imm64(5, 0UL);                     /* mov x5, #0 (rtld_fini) */
+      a64_add_imm(6, 31, 0UL);                   /* mov x6, sp (stack_end) */
+      add_reloc(RSEC_TEXT, G_TEXT.len, RK_A64_BL26, RT_GLOB, lsm_gid, 0);
+      a64_w(0x94000000UL);                       /* bl __libc_start_main */
+      a64_w(0xD4200000UL);                       /* brk #0 */
+    } else {
+      long env_gid = find_global("environ");
+      a64_mov_imm64(29, 0UL);                    /* mov x29, #0 */
+      a64_ldr_x_uoff(0, 31, 0UL);                /* ldr x0, [sp] (argc) */
+      a64_add_imm(1, 31, 8UL);                   /* add x1, sp, #8 (argv) */
+      a64_add_imm(2, 0, 1UL);                    /* x2 = argc + 1 */
+      a64_w(0xD37DF042UL);                       /* lsl x2, x2, #3 (UBFM x2,x2,#61,#60) */
+      a64_add_x(2, 1, 2);                        /* x2 = envp */
+      if (env_gid >= 0 && G_GLOBS[env_gid].is_defined) {
+        a64_emit_adrp_add(9, RT_GLOB, env_gid, 0);
+        a64_str_x_uoff(2, 9, 0UL);
+      }
+      add_reloc(RSEC_TEXT, G_TEXT.len, RK_A64_BL26, RT_GLOB, main_gid, 0);
+      a64_w(0x94000000UL);                       /* bl main */
+      a64_mov_imm64(8, 94UL);                    /* movz x8, #94 (SYS_exit_group) */
+      a64_w(0xD4000001UL);                       /* svc #0 */
+      a64_mov_imm64(8, 93UL);                    /* movz x8, #93 (SYS_exit) */
+      a64_w(0xD4000001UL);                       /* svc #0 */
+    }
+  }
+
+  /* Emit all defined functions */
+  for (i = 0; i < G_NFUNCS; i++) {
+    buf_align(&G_TEXT, 16);
+    a64_emit_func(&G_FUNCS[i]);
+  }
+
+  /* macOS LC_MAIN enters main() directly with dyld-supplied argc/argv/envp */
+  if (G_TARGET == TGT_MACOS_ARM64) {
+    G_ENTRY_OFF = G_FUNCS[G_GLOBS[main_gid].fn_idx].text_off;
+  }
+}
+
+/* ============================================================================
+ * base/cc/stage2/s2_elf.c — Direct Linux ELF64 Emitter (x86_64 & AArch64)
+ *
+ * Supports BOTH:
+ *   - Dynamic ELF64 (default): PT_PHDR + PT_INTERP + PT_LOAD(RX) + PT_LOAD(RW)
+ *     + PT_DYNAMIC with DT_NEEDED libc.so.6 (+ any -l libs), R_*_GLOB_DAT,
+ *     zero external ld / as / crt1.o!
+ *   - Static W^X ELF64 (--static): PT_LOAD(RX) + PT_LOAD(RW), 0 dynamic libs.
+ * ============================================================================ */
+
+
+static s2_u64 elf_align(s2_u64 x, s2_u64 a) {
+  return (x + a - (s2_u64)1) & ~(a - (s2_u64)1);
+}
+
+static void elf_patch_a64_bl26(S2Buf *dst, long off, s2_u64 pc_va, s2_u64 target_va) {
+  s2_i64 diff = ((s2_i64)(target_va - pc_va)) >> 2;
+  unsigned long orig = (unsigned long)dst->d[off + 3] << 24;
+  patch_u32(dst, off, (orig & 0xFC000000UL) | ((unsigned long)diff & 0x03FFFFFFUL));
+}
+
+static void elf_patch_a64_adrp_add(S2Buf *dst, long off, s2_u64 pc_va, s2_u64 target_va, unsigned long rd) {
+  s2_i64 dp = ((s2_i64)((target_va & ~((s2_u64)0xFFFUL)) - (pc_va & ~((s2_u64)0xFFFUL)))) >> 12;
+  unsigned long imm21 = (unsigned long)dp & 0x1FFFFFUL;
+  unsigned long adrp = 0x90000000UL | ((imm21 & 3UL) << 29) | (((imm21 >> 2) & 0x7FFFFUL) << 5) | (rd & 31UL);
+  unsigned long addi = 0x91000000UL | (((unsigned long)target_va & 0xFFFUL) << 10) | ((rd & 31UL) << 5) | (rd & 31UL);
+  patch_u32(dst, off, adrp);
+  patch_u32(dst, off + 4, addi);
+}
+
+static void elf_patch_a64_got_ldr(S2Buf *dst, long off, s2_u64 pc_va, s2_u64 got_va, unsigned long rd) {
+  s2_i64 dp = ((s2_i64)((got_va & ~((s2_u64)0xFFFUL)) - (pc_va & ~((s2_u64)0xFFFUL)))) >> 12;
+  unsigned long imm21 = (unsigned long)dp & 0x1FFFFFUL;
+  unsigned long adrp = 0x90000000UL | ((imm21 & 3UL) << 29) | (((imm21 >> 2) & 0x7FFFFUL) << 5) | (rd & 31UL);
+  unsigned long imm12 = ((unsigned long)got_va & 0xFFFUL) >> 3; /* 8-byte scaled offset for ldr Xt */
+  unsigned long ldr = 0xF9400000UL | (imm12 << 10) | ((rd & 31UL) << 5) | (rd & 31UL);
+  patch_u32(dst, off, adrp);
+  patch_u32(dst, off + 4, ldr);
+}
+
+static void elf_apply_relocs(s2_u64 text_va, s2_u64 ro_va,
+                             s2_u64 data_va, s2_u64 bss_va,
+                             s2_u64 got_va) {
+  long i;
+  for (i = 0; i < G_NRELS; i++) {
+    S2Reloc *r = &G_RELS[i];
+    s2_u64 target = 0;
+    S2Buf *dst;
+    s2_u64 loc_va;
+
+    if (r->tsec == RT_DATA)        target = data_va + (s2_u64)r->addend;
+    else if (r->tsec == RT_RODATA) target = ro_va   + (s2_u64)r->addend;
+    else if (r->tsec == RT_BSS)    target = bss_va  + (s2_u64)r->addend;
+    else if (r->tsec == RT_TEXT)   target = text_va + (s2_u64)r->addend;
+    else if (r->tsec == RT_GOT)    target = got_va  + (s2_u64)r->sym_id * (s2_u64)8;
+    else if (r->tsec == RT_GLOB) {
+      S2Global *g = &G_GLOBS[r->sym_id];
+      if (!g->is_defined) {
+        if (g->imp_idx < 0) s2_die2("undefined symbol: ", g->name);
+        if (g->is_func) target = text_va + (s2_u64)G_IMPS[g->imp_idx].thunk_off;
+        else target = got_va + (s2_u64)g->imp_idx * (s2_u64)8;
+      } else if (g->is_func) {
+        target = text_va + (s2_u64)g->off;
+      } else if (g->is_bss) {
+        target = bss_va + (s2_u64)g->off;
+      } else {
+        target = data_va + (s2_u64)g->off;
+      }
+      target += (s2_u64)r->addend;
+    }
+
+    dst = (r->sec == RSEC_TEXT) ? &G_TEXT : &G_DATA;
+    loc_va = ((r->sec == RSEC_TEXT) ? text_va : data_va) + (s2_u64)r->off;
+
+    if (r->kind == RK_ABS64) {
+      patch_u64(dst, r->off, target);
+    } else if (r->kind == RK_REL32 || r->kind == RK_RIP32) {
+      patch_u32(dst, r->off, (unsigned long)(target - (loc_va + (s2_u64)4)));
+    } else if (r->kind == RK_A64_BL26) {
+      elf_patch_a64_bl26(dst, r->off, loc_va, target);
+    } else if (r->kind == RK_A64_ADRP) {
+      unsigned long rd = (unsigned long)(dst->d[r->off] & 31U);
+      elf_patch_a64_adrp_add(dst, r->off, loc_va, target, rd);
+    } else if (r->kind == RK_A64_GOT) {
+      unsigned long rd = (unsigned long)r->addend;
+      elf_patch_a64_got_ldr(dst, r->off, loc_va, target, rd);
+    }
+  }
+}
+
+static void elf_put_phdr(S2Buf *e, unsigned long type, unsigned long flags,
+                         s2_u64 off, s2_u64 va,
+                         s2_u64 filesz, s2_u64 memsz, s2_u64 al) {
+  buf_u32(e, type);
+  buf_u32(e, flags);
+  buf_u64(e, off);
+  buf_u64(e, va);
+  buf_u64(e, va);
+  buf_u64(e, filesz);
+  buf_u64(e, memsz);
+  buf_u64(e, al);
+}
+
+static void elf_put_dyn(S2Buf *e, s2_u64 tag, s2_u64 val) {
+  buf_u64(e, tag);
+  buf_u64(e, val);
+}
+
+static void write_elf64_static(const char *out_path, unsigned long emach, s2_u64 page_sz) {
+  s2_u64 base_va = 0x400000UL;
+  s2_u64 text_off = 0x1000UL;
+  s2_u64 text_va = base_va + text_off;
+  s2_u64 ro_off = elf_align(text_off + (s2_u64)G_TEXT.len, (s2_u64)16);
+  s2_u64 ro_va = base_va + ro_off;
+  s2_u64 rx_filesz = ro_off + (s2_u64)G_RODATA.len;
+  s2_u64 data_off = elf_align(rx_filesz, page_sz);
+  s2_u64 data_va = base_va + data_off;
+  s2_u64 data_sz = (s2_u64)G_DATA.len;
+  s2_u64 bss_va = data_va + data_sz;
+  s2_u64 rw_memsz = data_sz + (s2_u64)G_BSS_LEN;
+  S2Buf elf;
+
+  if (rw_memsz == 0) rw_memsz = 8;
+  elf_apply_relocs(text_va, ro_va, data_va, bss_va, (s2_u64)0);
+
+  buf_init(&elf);
+  /* ELF64 header (64 bytes) */
+  buf_b(&elf, 0x7F); buf_b(&elf, 'E'); buf_b(&elf, 'L'); buf_b(&elf, 'F');
+  buf_b(&elf, 2); buf_b(&elf, 1); buf_b(&elf, 1); buf_b(&elf, 0);
+  buf_zero(&elf, 8);
+  buf_u16(&elf, 2UL);                         /* ET_EXEC */
+  buf_u16(&elf, emach);
+  buf_u32(&elf, 1UL);                         /* EV_CURRENT */
+  buf_u64(&elf, text_va + (s2_u64)G_ENTRY_OFF);
+  buf_u64(&elf, (s2_u64)64);                  /* e_phoff */
+  buf_u64(&elf, (s2_u64)0);                   /* e_shoff */
+  buf_u32(&elf, 0UL);
+  buf_u16(&elf, 64UL); buf_u16(&elf, 56UL); buf_u16(&elf, 2UL);
+  buf_u16(&elf, 0UL);  buf_u16(&elf, 0UL);  buf_u16(&elf, 0UL);
+
+  elf_put_phdr(&elf, 1UL, 5UL, (s2_u64)0, base_va, rx_filesz, rx_filesz, page_sz);
+  elf_put_phdr(&elf, 1UL, 6UL, data_off, data_va, data_sz, rw_memsz, page_sz);
+
+  buf_zero(&elf, (long)text_off - elf.len);
+  buf_n(&elf, G_TEXT.d, G_TEXT.len);
+  buf_zero(&elf, (long)ro_off - elf.len);
+  buf_n(&elf, G_RODATA.d, G_RODATA.len);
+  buf_zero(&elf, (long)data_off - elf.len);
+  buf_n(&elf, G_DATA.d, G_DATA.len);
+
+  s2_write_file(out_path, elf.d, elf.len, 1);
+}
+
+void write_elf64(const char *out_path) {
+  int is_a64 = (G_TARGET == TGT_LINUX_ARM64);
+  unsigned long emach = is_a64 ? 183UL : 62UL;
+  s2_u64 page_sz = is_a64 ? (s2_u64)0x10000UL : (s2_u64)0x1000UL;
+  s2_u64 glob_dat_type = is_a64 ? (s2_u64)1025UL : (s2_u64)6UL; /* R_AARCH64_GLOB_DAT / R_X86_64_GLOB_DAT */
+  const char *interp = is_a64 ? "/lib/ld-linux-aarch64.so.1" : "/lib64/ld-linux-x86-64.so.2";
+
+  if (G_STATIC) {
+    write_elf64_static(out_path, emach, page_sz);
+    return;
+  }
+
+  /* Dynamic ELF64: PT_PHDR, PT_INTERP, PT_LOAD(RX), PT_LOAD(RW), PT_DYNAMIC */
+  {
+    s2_u64 base_va = 0x400000UL;
+    s2_u64 phnum = 5;
+    s2_u64 interp_len = (s2_u64)strlen(interp) + (s2_u64)1;
+    s2_u64 interp_off = (s2_u64)64 + phnum * (s2_u64)56;
+
+    S2Buf dynstr, dynsym, hashtab, rela, dyn;
+    s2_u64 needed_offs[40];
+    int n_needed = 0;
+    long i;
+
+    s2_u64 hash_off, dynsym_off, dynstr_off, rela_off, ro_off, text_off;
+    s2_u64 rx_filesz, rw_off, rw_va;
+    s2_u64 dyn_sz, got_off_in_rw, got_va, data_off_in_rw, data_va, bss_va;
+    s2_u64 rw_filesz, rw_memsz;
+    S2Buf elf;
+
+    buf_init(&dynstr);
+    buf_b(&dynstr, 0);
+    /* Always need libc.so.6 */
+    needed_offs[n_needed++] = (s2_u64)dynstr.len;
+    buf_s(&dynstr, "libc.so.6"); buf_b(&dynstr, 0);
+    for (i = 0; i < G_NLIBS && n_needed < 40; i++) {
+      char lbuf[128];
+      if (strcmp(G_LIBS[i], "c") == 0) continue;
+      if (strcmp(G_LIBS[i], "m") == 0) strcpy(lbuf, "libm.so.6");
+      else if (strcmp(G_LIBS[i], "dl") == 0) strcpy(lbuf, "libdl.so.2");
+      else if (strcmp(G_LIBS[i], "pthread") == 0) strcpy(lbuf, "libpthread.so.0");
+      else if (strcmp(G_LIBS[i], "rt") == 0) strcpy(lbuf, "librt.so.1");
+      else snprintf(lbuf, sizeof(lbuf), "lib%s.so", G_LIBS[i]);
+      needed_offs[n_needed++] = (s2_u64)dynstr.len;
+      buf_s(&dynstr, lbuf); buf_b(&dynstr, 0);
+    }
+
+    /* Build .dynsym (entry 0 = STN_UNDEF, entries 1..G_NIMPS = imports) */
+    buf_init(&dynsym);
+    buf_zero(&dynsym, 24);
+    for (i = 0; i < G_NIMPS; i++) {
+      unsigned long soff = (unsigned long)dynstr.len;
+      int st_info = (1 << 4) | (G_IMPS[i].is_func ? 2 : 1); /* STB_GLOBAL | STT_FUNC/STT_OBJECT */
+      buf_s(&dynstr, G_IMPS[i].name); buf_b(&dynstr, 0);
+      buf_u32(&dynsym, soff);
+      buf_b(&dynsym, st_info);
+      buf_b(&dynsym, 0);
+      buf_u16(&dynsym, 0UL);
+      buf_u64(&dynsym, (s2_u64)0);
+      buf_u64(&dynsym, (s2_u64)0);
+    }
+
+    /* Minimal SysV DT_HASH: nbucket=1, nchain=1+G_NIMPS, bucket[0]=0, chains=0 */
+    buf_init(&hashtab);
+    buf_u32(&hashtab, 1UL);
+    buf_u32(&hashtab, (unsigned long)(1L + G_NIMPS));
+    buf_u32(&hashtab, 0UL);
+    for (i = 0; i < 1L + G_NIMPS; i++) buf_u32(&hashtab, 0UL);
+
+    /* Layout RX segment (page 0..): ehdr + phdrs + interp + hash + dynsym + dynstr + rela + rodata + text */
+    hash_off   = elf_align(interp_off + interp_len, (s2_u64)8);
+    dynsym_off = elf_align(hash_off + (s2_u64)hashtab.len, (s2_u64)8);
+    dynstr_off = elf_align(dynsym_off + (s2_u64)dynsym.len, (s2_u64)8);
+    rela_off   = elf_align(dynstr_off + (s2_u64)dynstr.len, (s2_u64)8);
+    ro_off     = elf_align(rela_off + (s2_u64)G_NIMPS * (s2_u64)24, (s2_u64)16);
+    text_off   = elf_align(ro_off + (s2_u64)G_RODATA.len, (s2_u64)16);
+    rx_filesz  = text_off + (s2_u64)G_TEXT.len;
+
+    /* Layout RW segment: _DYNAMIC + GOT + .data + .bss */
+    rw_off = elf_align(rx_filesz, page_sz);
+    rw_va  = base_va + rw_off;
+    dyn_sz = (s2_u64)(n_needed + 10) * (s2_u64)16; /* n_needed + STRTAB,STRSZ,SYMTAB,SYMENT,HASH,RELA,RELASZ,RELAENT,FLAGS,NULL */
+    got_off_in_rw  = elf_align(dyn_sz, (s2_u64)8);
+    got_va         = rw_va + got_off_in_rw;
+    data_off_in_rw = elf_align(got_off_in_rw + (s2_u64)G_NIMPS * (s2_u64)8, (s2_u64)16);
+    data_va        = rw_va + data_off_in_rw;
+    bss_va         = data_va + (s2_u64)G_DATA.len;
+    rw_filesz      = data_off_in_rw + (s2_u64)G_DATA.len;
+    rw_memsz       = rw_filesz + (s2_u64)G_BSS_LEN;
+
+    /* Build .rela.dyn: R_*_GLOB_DAT for each import into GOT[i] */
+    buf_init(&rela);
+    for (i = 0; i < G_NIMPS; i++) {
+      buf_u64(&rela, got_va + (s2_u64)i * (s2_u64)8);
+      buf_u64(&rela, (((s2_u64)(i + 1L)) << 32) | glob_dat_type);
+      buf_u64(&rela, (s2_u64)0);
+    }
+
+    /* Build _DYNAMIC */
+    buf_init(&dyn);
+    for (i = 0; i < n_needed; i++) elf_put_dyn(&dyn, (s2_u64)1, needed_offs[i]); /* DT_NEEDED */
+    elf_put_dyn(&dyn, (s2_u64)5,  base_va + dynstr_off);         /* DT_STRTAB */
+    elf_put_dyn(&dyn, (s2_u64)10, (s2_u64)dynstr.len);           /* DT_STRSZ */
+    elf_put_dyn(&dyn, (s2_u64)6,  base_va + dynsym_off);         /* DT_SYMTAB */
+    elf_put_dyn(&dyn, (s2_u64)11, (s2_u64)24);                   /* DT_SYMENT */
+    elf_put_dyn(&dyn, (s2_u64)4,  base_va + hash_off);           /* DT_HASH */
+    elf_put_dyn(&dyn, (s2_u64)7,  base_va + rela_off);           /* DT_RELA */
+    elf_put_dyn(&dyn, (s2_u64)8,  (s2_u64)rela.len);             /* DT_RELASZ */
+    elf_put_dyn(&dyn, (s2_u64)9,  (s2_u64)24);                   /* DT_RELAENT */
+    elf_put_dyn(&dyn, (s2_u64)30, (s2_u64)8);                    /* DT_FLAGS = DF_BIND_NOW */
+    elf_put_dyn(&dyn, (s2_u64)0,  (s2_u64)0);                    /* DT_NULL */
+
+    /* Apply all relocations */
+    elf_apply_relocs(base_va + text_off, base_va + ro_off, data_va, bss_va, got_va);
+
+    /* Assemble final ELF64 file */
+    buf_init(&elf);
+    buf_b(&elf, 0x7F); buf_b(&elf, 'E'); buf_b(&elf, 'L'); buf_b(&elf, 'F');
+    buf_b(&elf, 2); buf_b(&elf, 1); buf_b(&elf, 1); buf_b(&elf, 0);
+    buf_zero(&elf, 8);
+    buf_u16(&elf, 2UL);                         /* ET_EXEC */
+    buf_u16(&elf, emach);
+    buf_u32(&elf, 1UL);
+    buf_u64(&elf, base_va + text_off + (s2_u64)G_ENTRY_OFF);
+    buf_u64(&elf, (s2_u64)64);
+    buf_u64(&elf, (s2_u64)0);
+    buf_u32(&elf, 0UL);
+    buf_u16(&elf, 64UL); buf_u16(&elf, 56UL); buf_u16(&elf, (unsigned long)phnum);
+    buf_u16(&elf, 0UL);  buf_u16(&elf, 0UL);  buf_u16(&elf, 0UL);
+
+    elf_put_phdr(&elf, 6UL, 4UL, (s2_u64)64, base_va + (s2_u64)64, phnum * (s2_u64)56, phnum * (s2_u64)56, (s2_u64)8); /* PT_PHDR */
+    elf_put_phdr(&elf, 3UL, 4UL, interp_off, base_va + interp_off, interp_len, interp_len, (s2_u64)1);                 /* PT_INTERP */
+    elf_put_phdr(&elf, 1UL, 5UL, (s2_u64)0, base_va, rx_filesz, rx_filesz, page_sz);                                   /* PT_LOAD RX */
+    elf_put_phdr(&elf, 1UL, 6UL, rw_off, rw_va, rw_filesz, rw_memsz, page_sz);                                         /* PT_LOAD RW */
+    elf_put_phdr(&elf, 2UL, 6UL, rw_off, rw_va, dyn_sz, dyn_sz, (s2_u64)8);                                            /* PT_DYNAMIC */
+
+    buf_zero(&elf, (long)interp_off - elf.len); buf_n(&elf, interp, (long)interp_len);
+    buf_zero(&elf, (long)hash_off   - elf.len); buf_n(&elf, hashtab.d, hashtab.len);
+    buf_zero(&elf, (long)dynsym_off - elf.len); buf_n(&elf, dynsym.d, dynsym.len);
+    buf_zero(&elf, (long)dynstr_off - elf.len); buf_n(&elf, dynstr.d, dynstr.len);
+    buf_zero(&elf, (long)rela_off   - elf.len); buf_n(&elf, rela.d, rela.len);
+    buf_zero(&elf, (long)ro_off     - elf.len); buf_n(&elf, G_RODATA.d, G_RODATA.len);
+    buf_zero(&elf, (long)text_off   - elf.len); buf_n(&elf, G_TEXT.d, G_TEXT.len);
+    buf_zero(&elf, (long)rw_off     - elf.len); buf_n(&elf, dyn.d, dyn.len);
+    buf_zero(&elf, (long)(rw_off + got_off_in_rw) - elf.len);
+    buf_zero(&elf, G_NIMPS * 8L);
+    buf_zero(&elf, (long)(rw_off + data_off_in_rw) - elf.len);
+    buf_n(&elf, G_DATA.d, G_DATA.len);
+
+    s2_write_file(out_path, elf.d, elf.len, 1);
+  }
+}
+
+/* ============================================================================
+ * base/cc/stage2/s2_macho.c — Direct Apple Silicon ARM64 PIE Mach-O 64 Emitter
+ *
+ * Emits a self-contained, Apple Silicon `amfid`-valid PIE Mach-O 64 executable:
+ *   - 16 KiB segment alignment (0x4000)
+ *   - Segments:
+ *       0: __PAGEZERO (0 .. 4 GiB)
+ *       1: __TEXT     (__text, __cstring) — R+X
+ *       2: __DATA     (__got, __data, __bss) — R+W
+ *       3: __LINKEDIT (LC_DYLD_INFO_ONLY rebase + bind opcodes +
+ *                      LC_CODE_SIGNATURE ad-hoc SHA-256 SuperBlob) — R
+ *   - Zero Xcode / clang / ld64 / codesign dependencies!
+ * ============================================================================ */
+
+
+/* ---- Standalone FIPS 180-4 SHA-256 (Strict Portable C89) ----------------- */
+
+static const unsigned int MO_SHA256_K[64] = {
+  0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U,
+  0x3956c25bU, 0x59f111f1U, 0x923f82a4U, 0xab1c5ed5U,
+  0xd807aa98U, 0x12835b01U, 0x243185beU, 0x550c7dc3U,
+  0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U, 0xc19bf174U,
+  0xe49b69c1U, 0xefbe4786U, 0x0fc19dc6U, 0x240ca1ccU,
+  0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU,
+  0x983e5152U, 0xa831c66dU, 0xb00327c8U, 0xbf597fc7U,
+  0xc6e00bf3U, 0xd5a79147U, 0x06ca6351U, 0x14292967U,
+  0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU, 0x53380d13U,
+  0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U,
+  0xa2bfe8a1U, 0xa81a664bU, 0xc24b8b70U, 0xc76c51a3U,
+  0xd192e819U, 0xd6990624U, 0xf40e3585U, 0x106aa070U,
+  0x19a4c116U, 0x1e376c08U, 0x2748774cU, 0x34b0bcb5U,
+  0x391c0cb3U, 0x4ed8aa4aU, 0x5b9cca4fU, 0x682e6ff3U,
+  0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U,
+  0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U
+};
+
+static unsigned int mo_rotr32(unsigned int x, unsigned int n) {
+  x &= 0xFFFFFFFFU;
+  return ((x >> n) | (x << (32U - n))) & 0xFFFFFFFFU;
+}
+
+static void mo_sha256(const unsigned char *data, unsigned long len, unsigned char out[32]) {
+  unsigned int h[8];
+  unsigned long rem = len % 64UL;
+  unsigned long pad_len = (rem < 56UL) ? (56UL - rem) : (120UL - rem);
+  unsigned long total = len + pad_len + 8UL;
+  unsigned char *buf = (unsigned char *)s2_alloc((long)total);
+  s2_u64 bits = (s2_u64)len * (s2_u64)8;
+  unsigned long off;
+  int i;
+
+  h[0] = 0x6a09e667U; h[1] = 0xbb67ae85U; h[2] = 0x3c6ef372U; h[3] = 0xa54ff53aU;
+  h[4] = 0x510e527fU; h[5] = 0x9b05688cU; h[6] = 0x1f83d9abU; h[7] = 0x5be0cd19U;
+
+  if (len > 0UL) memcpy(buf, data, (size_t)len);
+  buf[len] = 0x80U;
+  for (i = 0; i < 8; i++) {
+    buf[total - 8UL + (unsigned long)i] = (unsigned char)((bits >> (56 - 8 * i)) & (s2_u64)0xFFUL);
+  }
+
+  for (off = 0UL; off < total; off += 64UL) {
+    unsigned int w[64];
+    unsigned int a, b, c, d, e, f, g, hh;
+    int t;
+    for (t = 0; t < 16; t++) {
+      const unsigned char *p = buf + off + (unsigned long)t * 4UL;
+      w[t] = (((unsigned int)p[0] << 24) | ((unsigned int)p[1] << 16) |
+              ((unsigned int)p[2] << 8)  | (unsigned int)p[3]) & 0xFFFFFFFFU;
+    }
+    for (t = 16; t < 64; t++) {
+      unsigned int s0 = mo_rotr32(w[t - 15], 7U) ^ mo_rotr32(w[t - 15], 18U) ^ (w[t - 15] >> 3);
+      unsigned int s1 = mo_rotr32(w[t - 2], 17U) ^ mo_rotr32(w[t - 2], 19U) ^ (w[t - 2] >> 10);
+      w[t] = (w[t - 16] + s0 + w[t - 7] + s1) & 0xFFFFFFFFU;
+    }
+    a = h[0]; b = h[1]; c = h[2]; d = h[3];
+    e = h[4]; f = h[5]; g = h[6]; hh = h[7];
+    for (t = 0; t < 64; t++) {
+      unsigned int S1 = mo_rotr32(e, 6U) ^ mo_rotr32(e, 11U) ^ mo_rotr32(e, 25U);
+      unsigned int ch = (e & f) ^ ((~e) & g);
+      unsigned int t1 = (hh + S1 + ch + MO_SHA256_K[t] + w[t]) & 0xFFFFFFFFU;
+      unsigned int S0 = mo_rotr32(a, 2U) ^ mo_rotr32(a, 13U) ^ mo_rotr32(a, 22U);
+      unsigned int maj = (a & b) ^ (a & c) ^ (b & c);
+      unsigned int t2 = (S0 + maj) & 0xFFFFFFFFU;
+      hh = g; g = f; f = e; e = (d + t1) & 0xFFFFFFFFU;
+      d = c; c = b; b = a; a = (t1 + t2) & 0xFFFFFFFFU;
+    }
+    h[0] = (h[0] + a) & 0xFFFFFFFFU; h[1] = (h[1] + b) & 0xFFFFFFFFU;
+    h[2] = (h[2] + c) & 0xFFFFFFFFU; h[3] = (h[3] + d) & 0xFFFFFFFFU;
+    h[4] = (h[4] + e) & 0xFFFFFFFFU; h[5] = (h[5] + f) & 0xFFFFFFFFU;
+    h[6] = (h[6] + g) & 0xFFFFFFFFU; h[7] = (h[7] + hh) & 0xFFFFFFFFU;
+  }
+  free(buf);
+
+  for (i = 0; i < 8; i++) {
+    out[i * 4 + 0] = (unsigned char)((h[i] >> 24) & 0xFFU);
+    out[i * 4 + 1] = (unsigned char)((h[i] >> 16) & 0xFFU);
+    out[i * 4 + 2] = (unsigned char)((h[i] >> 8) & 0xFFU);
+    out[i * 4 + 3] = (unsigned char)(h[i] & 0xFFU);
+  }
+}
+
+/* ---- Mach-O Encoding Helpers --------------------------------------------- */
+
+static s2_u64 mo_align(s2_u64 x, s2_u64 a) {
+  return (x + a - (s2_u64)1) & ~(a - (s2_u64)1);
+}
+
+static void mo_name16(S2Buf *b, const char *s) {
+  unsigned char tmp[16];
+  size_t n = strlen(s);
+  if (n > 16) n = 16;
+  memset(tmp, 0, 16);
+  memcpy(tmp, s, n);
+  buf_n(b, tmp, 16);
+}
+
+static void mo_uleb128(S2Buf *b, s2_u64 v) {
+  for (;;) {
+    unsigned char byte = (unsigned char)(v & (s2_u64)0x7FUL);
+    v >>= 7;
+    if (v != 0) {
+      buf_b(b, (int)(byte | 0x80U));
+    } else {
+      buf_b(b, (int)byte);
+      break;
+    }
+  }
+}
+
+static void mo_sleb128(S2Buf *b, s2_i64 v) {
+  for (;;) {
+    unsigned char byte = (unsigned char)((s2_u64)v & (s2_u64)0x7FUL);
+    int sign_bit = (byte & 0x40U) != 0;
+    if (v < 0) v = -((-v - 1) / 128) - 1;
+    else v = v / 128;
+    if ((v == 0 && !sign_bit) || (v == -1 && sign_bit)) {
+      buf_b(b, (int)byte);
+      break;
+    }
+    buf_b(b, (int)(byte | 0x80U));
+  }
+}
+
+static void mo_put_sect64(S2Buf *b, const char *sectname, const char *segname,
+                          s2_u64 addr, s2_u64 size,
+                          s2_u64 fileoff, unsigned long align_pow,
+                          unsigned long flags) {
+  mo_name16(b, sectname);
+  mo_name16(b, segname);
+  buf_u64(b, addr);
+  buf_u64(b, size);
+  buf_u32(b, (unsigned long)fileoff);
+  buf_u32(b, align_pow);
+  buf_u32(b, 0UL); /* reloff */
+  buf_u32(b, 0UL); /* nreloc */
+  buf_u32(b, flags);
+  buf_u32(b, 0UL); /* reserved1 */
+  buf_u32(b, 0UL); /* reserved2 */
+  buf_u32(b, 0UL); /* reserved3 */
+}
+
+/* ---- AArch64 Relocation Patching + PIE Rebase / Extern Data Bind --------- */
+
+static void mo_patch_a64_bl26(S2Buf *dst, long off, s2_u64 pc_va, s2_u64 target_va) {
+  s2_i64 diff = ((s2_i64)(target_va - pc_va)) / (s2_i64)4;
+  unsigned long orig = (unsigned long)dst->d[off + 3] << 24;
+  patch_u32(dst, off, (orig & 0xFC000000UL) | ((unsigned long)diff & 0x03FFFFFFUL));
+}
+
+static void mo_patch_a64_adrp_add(S2Buf *dst, long off, s2_u64 pc_va,
+                                  s2_u64 target_va, unsigned long rd) {
+  s2_i64 dp = ((s2_i64)((target_va & ~((s2_u64)0xFFFUL)) - (pc_va & ~((s2_u64)0xFFFUL)))) / (s2_i64)4096;
+  unsigned long imm21 = (unsigned long)dp & 0x1FFFFFUL;
+  unsigned long adrp = 0x90000000UL | ((imm21 & 3UL) << 29) |
+                       (((imm21 >> 2) & 0x7FFFFUL) << 5) | (rd & 31UL);
+  unsigned long addi = 0x91000000UL | (((unsigned long)target_va & 0xFFFUL) << 10) |
+                       ((rd & 31UL) << 5) | (rd & 31UL);
+  patch_u32(dst, off, adrp);
+  patch_u32(dst, off + 4, addi);
+}
+
+static void mo_patch_a64_got_ldr(S2Buf *dst, long off, s2_u64 pc_va,
+                                 s2_u64 got_va, unsigned long rd) {
+  s2_i64 dp = ((s2_i64)((got_va & ~((s2_u64)0xFFFUL)) - (pc_va & ~((s2_u64)0xFFFUL)))) / (s2_i64)4096;
+  unsigned long imm21 = (unsigned long)dp & 0x1FFFFFUL;
+  unsigned long adrp = 0x90000000UL | ((imm21 & 3UL) << 29) |
+                       (((imm21 >> 2) & 0x7FFFFUL) << 5) | (rd & 31UL);
+  unsigned long imm12 = ((unsigned long)got_va & 0xFFFUL) >> 3;
+  unsigned long ldr = 0xF9400000UL | (imm12 << 10) | ((rd & 31UL) << 5) | (rd & 31UL);
+  patch_u32(dst, off, adrp);
+  patch_u32(dst, off + 4, ldr);
+}
+
+typedef struct MoDataBind {
+  s2_u64      seg_off;
+  const char *name;
+  s2_i64      addend;
+} MoDataBind;
+
+static void mo_apply_relocs(s2_u64 text_va, s2_u64 ro_va,
+                            s2_u64 data_va, s2_u64 bss_va,
+                            s2_u64 got_va, s2_u64 data_off_in_seg,
+                            S2Buf *rebase_out, MoDataBind **dbinds_out, long *ndbinds_out) {
+  long i;
+  int rebase_started = 0;
+  MoDataBind *dbinds = NULL;
+  long ndbinds = 0, cdbinds = 0;
+
+  for (i = 0; i < G_NRELS; i++) {
+    S2Reloc *r = &G_RELS[i];
+    s2_u64 target = 0;
+    S2Buf *dst;
+    s2_u64 loc_va;
+
+    /* Special case: static pointer in .data referencing an undefined extern data symbol */
+    if (r->sec == RSEC_DATA && r->kind == RK_ABS64 && r->tsec == RT_GLOB) {
+      S2Global *g = &G_GLOBS[r->sym_id];
+      if (!g->is_defined && !g->is_func) {
+        if (g->imp_idx < 0) s2_die2("undefined symbol: ", g->name);
+        patch_u64(&G_DATA, r->off, (s2_u64)0);
+        if (ndbinds >= cdbinds) {
+          cdbinds = cdbinds ? cdbinds * 2L : 16L;
+          dbinds = (MoDataBind *)s2_realloc(dbinds, cdbinds * (long)sizeof(MoDataBind));
+        }
+        dbinds[ndbinds].seg_off = data_off_in_seg + (s2_u64)r->off;
+        dbinds[ndbinds].name = g->name;
+        dbinds[ndbinds].addend = r->addend;
+        ndbinds++;
+        continue;
+      }
+    }
+
+    if (r->tsec == RT_DATA)        target = data_va + (s2_u64)r->addend;
+    else if (r->tsec == RT_RODATA) target = ro_va   + (s2_u64)r->addend;
+    else if (r->tsec == RT_BSS)    target = bss_va  + (s2_u64)r->addend;
+    else if (r->tsec == RT_TEXT)   target = text_va + (s2_u64)r->addend;
+    else if (r->tsec == RT_GOT)    target = got_va  + (s2_u64)r->sym_id * (s2_u64)8;
+    else if (r->tsec == RT_GLOB) {
+      S2Global *g = &G_GLOBS[r->sym_id];
+      if (!g->is_defined) {
+        if (g->imp_idx < 0) s2_die2("undefined symbol: ", g->name);
+        if (g->is_func) target = text_va + (s2_u64)G_IMPS[g->imp_idx].thunk_off;
+        else target = got_va + (s2_u64)g->imp_idx * (s2_u64)8;
+      } else if (g->is_func) {
+        target = text_va + (s2_u64)g->off;
+      } else if (g->is_bss) {
+        target = bss_va + (s2_u64)g->off;
+      } else {
+        target = data_va + (s2_u64)g->off;
+      }
+      target += (s2_u64)r->addend;
+    }
+
+    dst = (r->sec == RSEC_TEXT) ? &G_TEXT : &G_DATA;
+    loc_va = ((r->sec == RSEC_TEXT) ? text_va : data_va) + (s2_u64)r->off;
+
+    if (r->kind == RK_ABS64) {
+      patch_u64(dst, r->off, target);
+      if (r->sec == RSEC_DATA) {
+        /* Emit PIE rebase opcode for this static pointer in __DATA (seg=2) */
+        if (!rebase_started) {
+          buf_b(rebase_out, 0x11); /* REBASE_OPCODE_SET_TYPE_IMM(POINTER=1) */
+          rebase_started = 1;
+        }
+        buf_b(rebase_out, 0x22);   /* REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB(seg=2=__DATA) */
+        mo_uleb128(rebase_out, data_off_in_seg + (s2_u64)r->off);
+        buf_b(rebase_out, 0x51);   /* REBASE_OPCODE_DO_REBASE_IMM_TIMES(1) */
+      }
+    } else if (r->kind == RK_A64_BL26) {
+      mo_patch_a64_bl26(dst, r->off, loc_va, target);
+    } else if (r->kind == RK_A64_ADRP) {
+      unsigned long rd = (unsigned long)(dst->d[r->off] & 31U);
+      mo_patch_a64_adrp_add(dst, r->off, loc_va, target, rd);
+    } else if (r->kind == RK_A64_GOT) {
+      unsigned long rd = (unsigned long)r->addend;
+      mo_patch_a64_got_ldr(dst, r->off, loc_va, target, rd);
+    }
+  }
+
+  if (rebase_started) {
+    buf_b(rebase_out, 0x00); /* REBASE_OPCODE_DONE */
+    buf_align(rebase_out, 8);
+  }
+
+  *dbinds_out = dbinds;
+  *ndbinds_out = ndbinds;
+}
+
+/* ---- Top-Level Mach-O 64 Writer ------------------------------------------ */
+
+void write_macho64(const char *out_path) {
+  s2_u64 page16 = 0x4000UL;
+  s2_u64 base_va = S2_U64_C(1UL, 0UL);
+  /* 12 load commands:
+       LC_SEGMENT_64 __PAGEZERO (72) + __TEXT (232) + __DATA (312) + __LINKEDIT (72)
+       + LC_DYLD_INFO_ONLY (48) + LC_SYMTAB (24) + LC_DYSYMTAB (80)
+       + LC_LOAD_DYLINKER (32) + LC_BUILD_VERSION (24) + LC_MAIN (24)
+       + LC_LOAD_DYLIB (56) + LC_CODE_SIGNATURE (16) = 992 bytes.
+     32 (mach_header_64) + 992 = 1024 = 0x400 bytes! */
+  unsigned long sizeofcmds = 72UL + 232UL + 312UL + 72UL + 48UL + 24UL + 80UL +
+                             32UL + 24UL + 24UL + 56UL + 16UL;
+  s2_u64 text_off = 0x400UL;
+  s2_u64 text_va = base_va + text_off;
+  s2_u64 ro_off = mo_align(text_off + (s2_u64)G_TEXT.len, (s2_u64)16);
+  s2_u64 ro_va = base_va + ro_off;
+  s2_u64 text_seg_sz = mo_align(ro_off + (s2_u64)G_RODATA.len, page16);
+
+  s2_u64 data_seg_fileoff = text_seg_sz;
+  s2_u64 data_seg_va = base_va + text_seg_sz;
+  s2_u64 got_sz = (s2_u64)G_NIMPS * (s2_u64)8;
+  s2_u64 got_va = data_seg_va;
+  s2_u64 data_off_in_seg = mo_align(got_sz, (s2_u64)16);
+  s2_u64 data_fileoff = data_seg_fileoff + data_off_in_seg;
+  s2_u64 data_va = data_seg_va + data_off_in_seg;
+  s2_u64 data_sz = (s2_u64)G_DATA.len;
+  s2_u64 bss_off_in_seg = mo_align(data_off_in_seg + data_sz, (s2_u64)16);
+  s2_u64 bss_va = data_seg_va + bss_off_in_seg;
+  s2_u64 bss_sz = (s2_u64)G_BSS_LEN;
+  s2_u64 raw_data_filesz = data_off_in_seg + data_sz;
+  s2_u64 data_seg_filesz = mo_align(raw_data_filesz > 0 ? raw_data_filesz : (s2_u64)16, page16);
+  s2_u64 data_seg_vmsz = mo_align(bss_off_in_seg + bss_sz, page16);
+  s2_u64 linkedit_fileoff;
+  s2_u64 linkedit_va;
+
+  S2Buf rebase, bind, mo;
+  MoDataBind *dbinds = NULL;
+  long ndbinds = 0;
+  long i;
+
+  s2_u64 rebase_off, rebase_size;
+  s2_u64 bind_off, bind_size;
+  s2_u64 sig_off, sig_sz;
+  s2_u64 n_slots, cd_hdr_sz, cd_sz, ident_len;
+  s2_u64 linkedit_filesz, linkedit_vmsz;
+  const char *cs_ident = "shimu-arm64";
+  s2_u64 s;
+
+  if (data_seg_vmsz < data_seg_filesz) data_seg_vmsz = data_seg_filesz;
+  linkedit_fileoff = data_seg_fileoff + data_seg_filesz;
+  linkedit_va = data_seg_va + data_seg_vmsz;
+
+  /* Apply all relocations and synthesize PIE rebase opcodes */
+  buf_init(&rebase);
+  buf_init(&bind);
+  mo_apply_relocs(text_va, ro_va, data_va, bss_va, got_va, data_off_in_seg,
+                  &rebase, &dbinds, &ndbinds);
+
+  /* Build LC_DYLD_INFO_ONLY non-lazy bind opcodes for GOT + any extern-data relocs */
+  if (G_NIMPS > 0L || ndbinds > 0L) {
+    buf_b(&bind, 0x11); /* BIND_OPCODE_SET_DYLIB_ORDINAL_IMM(1 = libSystem.B.dylib) */
+    buf_b(&bind, 0x51); /* BIND_OPCODE_SET_TYPE_IMM(BIND_TYPE_POINTER = 1) */
+    if (G_NIMPS > 0L) {
+      buf_b(&bind, 0x72); /* BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB(seg=2=__DATA) */
+      mo_uleb128(&bind, (s2_u64)0);
+      for (i = 0; i < G_NIMPS; i++) {
+        buf_b(&bind, 0x40); /* BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM(0) */
+        buf_b(&bind, '_');
+        buf_s(&bind, G_IMPS[i].name);
+        buf_b(&bind, 0);
+        buf_b(&bind, 0x90); /* BIND_OPCODE_DO_BIND (advances offset by 8) */
+      }
+    }
+    for (i = 0; i < ndbinds; i++) {
+      buf_b(&bind, 0x72);
+      mo_uleb128(&bind, dbinds[i].seg_off);
+      if (dbinds[i].addend != 0) {
+        buf_b(&bind, 0x60); /* BIND_OPCODE_SET_ADDEND_SLEB */
+        mo_sleb128(&bind, dbinds[i].addend);
+      }
+      buf_b(&bind, 0x40);
+      buf_b(&bind, '_');
+      buf_s(&bind, dbinds[i].name);
+      buf_b(&bind, 0);
+      buf_b(&bind, 0x90);
+      if (dbinds[i].addend != 0) {
+        buf_b(&bind, 0x60);
+        mo_sleb128(&bind, (s2_i64)0);
+      }
+    }
+    buf_b(&bind, 0x00); /* BIND_OPCODE_DONE */
+    buf_align(&bind, 8);
+  }
+  free(dbinds);
+
+  /* Layout __LINKEDIT: rebase + bind + 16B-aligned LC_CODE_SIGNATURE */
+  rebase_size = (s2_u64)rebase.len;
+  rebase_off = (rebase_size > 0) ? linkedit_fileoff : (s2_u64)0;
+  bind_size = (s2_u64)bind.len;
+  bind_off = (bind_size > 0) ? (linkedit_fileoff + rebase_size) : (s2_u64)0;
+  sig_off = mo_align(linkedit_fileoff + rebase_size + bind_size, (s2_u64)16);
+
+  /* Precompute ad-hoc SHA-256 CodeDirectory + SuperBlob dimensions */
+  n_slots = (sig_off + (s2_u64)4095) / (s2_u64)4096;
+  ident_len = (s2_u64)strlen(cs_ident) + (s2_u64)1; /* 12 bytes incl NUL */
+  cd_hdr_sz = 88;
+  cd_sz = cd_hdr_sz + ident_len + n_slots * (s2_u64)32;
+  sig_sz = (s2_u64)20 + cd_sz;
+  linkedit_filesz = (sig_off - linkedit_fileoff) + sig_sz;
+  linkedit_vmsz = mo_align(linkedit_filesz, page16);
+
+  /* ---- Emit mach_header_64 (32 bytes) ---- */
+  buf_init(&mo);
+  buf_u32(&mo, 0xFEEDFACFUL); /* MH_MAGIC_64 */
+  buf_u32(&mo, 0x0100000CUL); /* CPU_TYPE_ARM64 */
+  buf_u32(&mo, 0UL);          /* CPU_SUBTYPE_ARM64_ALL */
+  buf_u32(&mo, 2UL);          /* MH_EXECUTE */
+  buf_u32(&mo, 12UL);         /* ncmds */
+  buf_u32(&mo, sizeofcmds);
+  buf_u32(&mo, 0x00200085UL); /* MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE */
+  buf_u32(&mo, 0UL);          /* reserved */
+
+  /* 1. LC_SEGMENT_64 __PAGEZERO (72 B) */
+  buf_u32(&mo, 0x19UL); buf_u32(&mo, 72UL);
+  mo_name16(&mo, "__PAGEZERO");
+  buf_u64(&mo, (s2_u64)0); buf_u64(&mo, base_va);
+  buf_u64(&mo, (s2_u64)0); buf_u64(&mo, (s2_u64)0);
+  buf_u32(&mo, 0UL); buf_u32(&mo, 0UL);
+  buf_u32(&mo, 0UL); buf_u32(&mo, 0UL);
+
+  /* 2. LC_SEGMENT_64 __TEXT + __text + __cstring (232 B) */
+  buf_u32(&mo, 0x19UL); buf_u32(&mo, 232UL);
+  mo_name16(&mo, "__TEXT");
+  buf_u64(&mo, base_va);   buf_u64(&mo, text_seg_sz);
+  buf_u64(&mo, (s2_u64)0); buf_u64(&mo, text_seg_sz);
+  buf_u32(&mo, 5UL);       buf_u32(&mo, 5UL); /* VM_PROT_READ | VM_PROT_EXECUTE */
+  buf_u32(&mo, 2UL);       buf_u32(&mo, 0UL);
+  mo_put_sect64(&mo, "__text", "__TEXT", text_va, (s2_u64)G_TEXT.len,
+                text_off, 2UL, 0x80000400UL);
+  mo_put_sect64(&mo, "__cstring", "__TEXT", ro_va, (s2_u64)G_RODATA.len,
+                ro_off, 0UL, 2UL);
+
+  /* 3. LC_SEGMENT_64 __DATA + __got + __data + __bss (312 B) */
+  buf_u32(&mo, 0x19UL); buf_u32(&mo, 312UL);
+  mo_name16(&mo, "__DATA");
+  buf_u64(&mo, data_seg_va);      buf_u64(&mo, data_seg_vmsz);
+  buf_u64(&mo, data_seg_fileoff); buf_u64(&mo, data_seg_filesz);
+  buf_u32(&mo, 3UL);              buf_u32(&mo, 3UL); /* VM_PROT_READ | VM_PROT_WRITE */
+  buf_u32(&mo, 3UL);              buf_u32(&mo, 0UL);
+  mo_put_sect64(&mo, "__got", "__DATA", got_va, got_sz,
+                data_seg_fileoff, 3UL, 0UL);
+  mo_put_sect64(&mo, "__data", "__DATA", data_va, data_sz,
+                data_fileoff, 4UL, 0UL);
+  mo_put_sect64(&mo, "__bss", "__DATA", bss_va, bss_sz,
+                (s2_u64)0, 4UL, 1UL); /* S_ZEROFILL: fileoff = 0 */
+
+  /* 4. LC_SEGMENT_64 __LINKEDIT (72 B) */
+  buf_u32(&mo, 0x19UL); buf_u32(&mo, 72UL);
+  mo_name16(&mo, "__LINKEDIT");
+  buf_u64(&mo, linkedit_va);      buf_u64(&mo, linkedit_vmsz);
+  buf_u64(&mo, linkedit_fileoff); buf_u64(&mo, linkedit_filesz);
+  buf_u32(&mo, 1UL);              buf_u32(&mo, 1UL); /* VM_PROT_READ */
+  buf_u32(&mo, 0UL);              buf_u32(&mo, 0UL);
+
+  /* 5. LC_DYLD_INFO_ONLY (48 B) */
+  buf_u32(&mo, 0x80000022UL);            buf_u32(&mo, 48UL);
+  buf_u32(&mo, (unsigned long)rebase_off); buf_u32(&mo, (unsigned long)rebase_size);
+  buf_u32(&mo, (unsigned long)bind_off);   buf_u32(&mo, (unsigned long)bind_size);
+  buf_u32(&mo, 0UL);                       buf_u32(&mo, 0UL); /* weak_bind */
+  buf_u32(&mo, 0UL);                       buf_u32(&mo, 0UL); /* lazy_bind */
+  buf_u32(&mo, 0UL);                       buf_u32(&mo, 0UL); /* export */
+
+  /* 6. LC_SYMTAB (24 B) */
+  buf_u32(&mo, 0x02UL); buf_u32(&mo, 24UL);
+  buf_u32(&mo, 0UL);    buf_u32(&mo, 0UL);
+  buf_u32(&mo, 0UL);    buf_u32(&mo, 0UL);
+
+  /* 7. LC_DYSYMTAB (80 B) */
+  buf_u32(&mo, 0x0BUL); buf_u32(&mo, 80UL);
+  buf_zero(&mo, 72);
+
+  /* 8. LC_LOAD_DYLINKER /usr/lib/dyld (32 B) */
+  buf_u32(&mo, 0x0EUL); buf_u32(&mo, 32UL); buf_u32(&mo, 12UL);
+  {
+    unsigned char dy[20];
+    memset(dy, 0, 20);
+    memcpy(dy, "/usr/lib/dyld", 13);
+    buf_n(&mo, dy, 20);
+  }
+
+  /* 9. LC_BUILD_VERSION macOS 11.0 (24 B) */
+  buf_u32(&mo, 0x32UL);       buf_u32(&mo, 24UL);
+  buf_u32(&mo, 1UL);          /* PLATFORM_MACOS */
+  buf_u32(&mo, 0x000B0000UL); /* minos 11.0.0 */
+  buf_u32(&mo, 0x000B0000UL); /* sdk   11.0.0 */
+  buf_u32(&mo, 0UL);          /* ntools */
+
+  /* 10. LC_MAIN (24 B) */
+  buf_u32(&mo, 0x80000028UL); buf_u32(&mo, 24UL);
+  buf_u64(&mo, text_off + (s2_u64)G_ENTRY_OFF);
+  buf_u64(&mo, (s2_u64)0);
+
+  /* 11. LC_LOAD_DYLIB /usr/lib/libSystem.B.dylib (56 B) */
+  buf_u32(&mo, 0x0CUL);       buf_u32(&mo, 56UL);
+  buf_u32(&mo, 24UL);         /* name offset */
+  buf_u32(&mo, 2UL);          /* timestamp */
+  buf_u32(&mo, 0x05270000UL); /* current_version */
+  buf_u32(&mo, 0x00010000UL); /* compatibility_version */
+  {
+    unsigned char ls[32];
+    memset(ls, 0, 32);
+    memcpy(ls, "/usr/lib/libSystem.B.dylib", 26);
+    buf_n(&mo, ls, 32);
+  }
+
+  /* 12. LC_CODE_SIGNATURE (16 B) */
+  buf_u32(&mo, 0x1DUL);                 buf_u32(&mo, 16UL);
+  buf_u32(&mo, (unsigned long)sig_off); buf_u32(&mo, (unsigned long)sig_sz);
+
+  if (mo.len != (long)(32UL + sizeofcmds)) {
+    s2_die("internal Mach-O load command size mismatch");
+  }
+
+  /* ---- Emit __TEXT (__text + __cstring), __DATA (__got + __data), __LINKEDIT ---- */
+  buf_zero(&mo, (long)text_off - mo.len);
+  buf_n(&mo, G_TEXT.d, G_TEXT.len);
+  buf_zero(&mo, (long)ro_off - mo.len);
+  buf_n(&mo, G_RODATA.d, G_RODATA.len);
+  buf_zero(&mo, (long)data_seg_fileoff - mo.len);
+  buf_zero(&mo, (long)got_sz);
+  buf_zero(&mo, (long)data_fileoff - mo.len);
+  buf_n(&mo, G_DATA.d, G_DATA.len);
+  buf_zero(&mo, (long)linkedit_fileoff - mo.len);
+  if (rebase.len > 0) buf_n(&mo, rebase.d, rebase.len);
+  if (bind.len > 0)   buf_n(&mo, bind.d, bind.len);
+  buf_zero(&mo, (long)sig_off - mo.len);
+
+  /* ---- Emit Ad-Hoc SHA-256 LC_CODE_SIGNATURE SuperBlob + CodeDirectory ---- */
+  buf_be32(&mo, 0xFADE0CC0UL); /* CSMAGIC_EMBEDDED_SIGNATURE */
+  buf_be32(&mo, (unsigned long)sig_sz);
+  buf_be32(&mo, 1UL);          /* count = 1 blob */
+  buf_be32(&mo, 0UL);          /* CSSLOT_CODEDIRECTORY */
+  buf_be32(&mo, 20UL);         /* offset from start of SuperBlob */
+
+  buf_be32(&mo, 0xFADE0C02UL); /* CSMAGIC_CODEDIRECTORY */
+  buf_be32(&mo, (unsigned long)cd_sz);
+  buf_be32(&mo, 0x00020400UL); /* version 2.4 */
+  buf_be32(&mo, 0x00020002UL); /* CS_ADHOC | CS_LINKER_SIGNED */
+  buf_be32(&mo, (unsigned long)(cd_hdr_sz + ident_len)); /* hashOffset */
+  buf_be32(&mo, (unsigned long)cd_hdr_sz);    /* identOffset */
+  buf_be32(&mo, 0UL);                         /* nSpecialSlots */
+  buf_be32(&mo, (unsigned long)n_slots);      /* nCodeSlots */
+  buf_be32(&mo, (unsigned long)sig_off);      /* codeLimit */
+  buf_b(&mo, 32);                             /* hashSize = 32 (SHA-256) */
+  buf_b(&mo, 2);                              /* hashType = CS_HASHTYPE_SHA256 */
+  buf_b(&mo, 0);                              /* platform */
+  buf_b(&mo, 12);                             /* pageSize = 2^12 (4096 bytes) */
+  buf_be32(&mo, 0UL);                         /* spare2 */
+  buf_be32(&mo, 0UL);                         /* scatterOffset */
+  buf_be32(&mo, 0UL);                         /* teamOffset */
+  buf_be32(&mo, 0UL);                         /* spare3 */
+  buf_be64(&mo, (s2_u64)0);                   /* codeLimit64 */
+  buf_be64(&mo, (s2_u64)0);                   /* execSegBase */
+  buf_be64(&mo, text_seg_sz);                 /* execSegLimit */
+  buf_be64(&mo, (s2_u64)1);                   /* CS_EXECSEG_MAIN_BINARY */
+  buf_n(&mo, cs_ident, (long)ident_len);
+
+  for (s = 0; s < n_slots; s++) {
+    s2_u64 poff = s * (s2_u64)4096;
+    s2_u64 plen = (sig_off - poff < (s2_u64)4096) ? (sig_off - poff) : (s2_u64)4096;
+    unsigned char dig[32];
+    mo_sha256(mo.d + (long)poff, (unsigned long)plen, dig);
+    buf_n(&mo, dig, 32);
+  }
+
+  s2_write_file(out_path, mo.d, mo.len, 1);
+  free(rebase.d);
+  free(bind.d);
+  free(mo.d);
+}
+
+/* ============================================================================
+ * base/cc/stage2/s2_pe.c — Direct Windows x86_64 PE32+ (.exe) Emitter
+ *
+ * Emits a self-contained, non-ASLR PE32+ console executable (base VA
+ * 5 GiB = 1<<32 + 0x40000000, Subsystem=3 CUI, NX_COMPAT without DYNAMIC_BASE) with 3
+ * sections (.text, .rdata, .data) and a multi-DLL Import Directory Table,
+ * Import Lookup Tables (ILT), contiguous Import Address Tables (IAT), and
+ * automatic Win32/CRT DLL symbol routing — zero MSVC / MinGW / link.exe!
+ * ============================================================================ */
+
+
+/* ---- Alignment & String Helpers ------------------------------------------ */
+
+static s2_u64 pe_align(s2_u64 x, s2_u64 a) {
+  return (x + a - (s2_u64)1) & ~(a - (s2_u64)1);
+}
+
+static int pe_tolower_ascii(int c) {
+  if (c >= 'A' && c <= 'Z') return c + ('a' - 'A');
+  return c;
+}
+
+static int pe_strieq(const char *a, const char *b) {
+  while (*a && *b) {
+    if (pe_tolower_ascii((unsigned char)*a) != pe_tolower_ascii((unsigned char)*b)) {
+      return 0;
+    }
+    a++;
+    b++;
+  }
+  return (*a == '\0' && *b == '\0');
+}
+
+static int pe_sym_in_list(const char *sym, const char * const *list) {
+  long i;
+  for (i = 0; list[i] != NULL; i++) {
+    if (strcmp(sym, list[i]) == 0) return 1;
+  }
+  return 0;
+}
+
+/* ---- Automatic Windows DLL Routing Table --------------------------------- */
+
+static const char * const PE_KERNEL32_SYMS[] = {
+  "ExitProcess",
+  "GetStdHandle",
+  "SetConsoleMode",
+  "GetConsoleMode",
+  "WriteFile",
+  "ReadFile",
+  "CreateFileA",
+  "CloseHandle",
+  "VirtualAlloc",
+  "VirtualFree",
+  "GetCommandLineA",
+  "LoadLibraryA",
+  "GetProcAddress",
+  "FreeLibrary",
+  "Sleep",
+  "GetTickCount",
+  "GetTickCount64",
+  "GetCurrentProcessId",
+  "GetCurrentDirectoryA",
+  "SetCurrentDirectoryA",
+  "CreateDirectoryA",
+  "RemoveDirectoryA",
+  "DeleteFileA",
+  "MoveFileExA",
+  "GetFileAttributesA",
+  "GetFileAttributesExA",
+  "FindFirstFileA",
+  "FindNextFileA",
+  "FindClose",
+  "CreateProcessA",
+  "WaitForSingleObject",
+  "GetExitCodeProcess",
+  "TerminateProcess",
+  "CreatePipe",
+  "SetHandleInformation",
+  "GetEnvironmentVariableA",
+  "SetEnvironmentVariableA",
+  "GetTempPathA",
+  "GetFullPathNameA",
+  "GetSystemInfo",
+  "GetModuleHandleA",
+  "GetLastError",
+  "FormatMessageA",
+  "QueryPerformanceCounter",
+  "QueryPerformanceFrequency",
+  "GetSystemTimeAsFileTime",
+  "SetFilePointerEx",
+  "GetFileSizeEx",
+  "FlushFileBuffers",
+  "DuplicateHandle",
+  "PeekNamedPipe",
+  "GetDiskFreeSpaceExA",
+  "GetComputerNameA",
+  /* Common additional KERNEL32 APIs with zero CRT overlap */
+  "GetModuleFileNameA",
+  "GetCurrentProcess",
+  "GetCurrentThread",
+  "GetCurrentThreadId",
+  "SetLastError",
+  "GetConsoleScreenBufferInfo",
+  "SetConsoleOutputCP",
+  "SetConsoleCP",
+  "GlobalAlloc",
+  "GlobalFree",
+  "GlobalLock",
+  "GlobalUnlock",
+  "LocalFree",
+  "GetProcessHeap",
+  "HeapAlloc",
+  "HeapFree",
+  "HeapReAlloc",
+  "CreateThread",
+  "InitializeCriticalSection",
+  "EnterCriticalSection",
+  "LeaveCriticalSection",
+  "DeleteCriticalSection",
+  "MultiByteToWideChar",
+  "WideCharToMultiByte",
+  NULL
+};
+
+static const char * const PE_USER32_SYMS[] = {
+  "RegisterClassA",
+  "RegisterClassExA",
+  "CreateWindowExA",
+  "DefWindowProcA",
+  "DestroyWindow",
+  "ShowWindow",
+  "UpdateWindow",
+  "AdjustWindowRect",
+  "GetDC",
+  "ReleaseDC",
+  "SetWindowTextA",
+  "PeekMessageA",
+  "GetMessageA",
+  "TranslateMessage",
+  "DispatchMessageA",
+  "PostQuitMessage",
+  "InvalidateRect",
+  "GetClientRect",
+  "GetWindowRect",
+  "GetCursorPos",
+  "ScreenToClient",
+  "SetCursor",
+  "LoadCursorA",
+  "GetAsyncKeyState",
+  "OpenClipboard",
+  "CloseClipboard",
+  "EmptyClipboard",
+  "GetClipboardData",
+  "SetClipboardData",
+  "MessageBoxA",
+  "SetWindowLongPtrA",
+  "GetWindowLongPtrA",
+  NULL
+};
+
+static const char * const PE_GDI32_SYMS[] = {
+  "StretchDIBits",
+  "SetDIBitsToDevice",
+  "CreateDIBSection",
+  "CreateCompatibleDC",
+  "DeleteDC",
+  "SelectObject",
+  "BitBlt",
+  "DeleteObject",
+  "GetStockObject",
+  NULL
+};
+
+static const char * const PE_WS2_32_SYMS[] = {
+  "WSAStartup",
+  "WSACleanup",
+  "WSAGetLastError",
+  "socket",
+  "closesocket",
+  "bind",
+  "listen",
+  "accept",
+  "connect",
+  "send",
+  "recv",
+  "sendto",
+  "recvfrom",
+  "setsockopt",
+  "getsockopt",
+  "getsockname",
+  "getpeername",
+  "shutdown",
+  "ioctlsocket",
+  "select",
+  "WSAPoll",
+  "getaddrinfo",
+  "freeaddrinfo",
+  "inet_ntop",
+  "inet_pton",
+  "htons",
+  "ntohs",
+  "htonl",
+  "ntohl",
+  "gethostname",
+  NULL
+};
+
+static const char * const PE_ADVAPI32_SYMS[] = {
+  "GetUserNameA",
+  "CryptAcquireContextA",
+  "CryptGenRandom",
+  "CryptReleaseContext",
+  NULL
+};
+
+static const char *pe_pick_dll(const char *sym) {
+  if (!sym) return "msvcrt.dll";
+  if (pe_sym_in_list(sym, PE_KERNEL32_SYMS)) return "KERNEL32.dll";
+  if (pe_sym_in_list(sym, PE_USER32_SYMS))   return "USER32.dll";
+  if (pe_sym_in_list(sym, PE_GDI32_SYMS))    return "GDI32.dll";
+  if (pe_sym_in_list(sym, PE_WS2_32_SYMS))   return "WS2_32.dll";
+  if (pe_sym_in_list(sym, PE_ADVAPI32_SYMS)) return "ADVAPI32.dll";
+  return "msvcrt.dll";
+}
+
+/* ---- Per-DLL Import Grouping --------------------------------------------- */
+
+typedef struct PeDll {
+  const char *name;
+  long       *imps;
+  long        count;
+  long        cap;
+  s2_u64      iat_off;
+  s2_u64      ilt_off;
+  s2_u64      name_off;
+} PeDll;
+
+static void pe_dll_add_imp(PeDll *d, long imp_idx) {
+  if (d->count >= d->cap) {
+    d->cap = d->cap ? (d->cap * 2L) : 16L;
+    d->imps = (long *)s2_realloc(d->imps, d->cap * (long)sizeof(long));
+  }
+  d->imps[d->count++] = imp_idx;
+}
+
+/* ---- Relocation Patching ------------------------------------------------- */
+
+static void pe_apply_relocs(s2_u64 text_va, s2_u64 ro_va,
+                            s2_u64 data_va, s2_u64 bss_va,
+                            const s2_u64 *imp_iat_va) {
+  long i;
+  for (i = 0; i < G_NRELS; i++) {
+    S2Reloc *r = &G_RELS[i];
+    s2_u64 target = 0;
+    S2Buf *dst;
+    s2_u64 loc_va;
+
+    if (r->tsec == RT_DATA) {
+      target = data_va + (s2_u64)r->addend;
+    } else if (r->tsec == RT_RODATA) {
+      target = ro_va + (s2_u64)r->addend;
+    } else if (r->tsec == RT_BSS) {
+      target = bss_va + (s2_u64)r->addend;
+    } else if (r->tsec == RT_TEXT) {
+      target = text_va + (s2_u64)r->addend;
+    } else if (r->tsec == RT_GOT) {
+      if (r->sym_id < 0 || r->sym_id >= G_NIMPS || !imp_iat_va) {
+        s2_die("pe64: invalid import index in RT_GOT relocation");
+      }
+      target = imp_iat_va[r->sym_id] + (s2_u64)r->addend;
+    } else if (r->tsec == RT_GLOB) {
+      S2Global *g;
+      if (r->sym_id < 0 || r->sym_id >= G_NGLOBS) {
+        s2_die("pe64: invalid global index in RT_GLOB relocation");
+      }
+      g = &G_GLOBS[r->sym_id];
+      if (!g->is_defined) {
+        if (g->imp_idx < 0 || g->imp_idx >= G_NIMPS) {
+          s2_die2("undefined symbol: ", g->name);
+        }
+        if (g->is_func) {
+          if (G_IMPS[g->imp_idx].thunk_off < 0) {
+            s2_die2("pe64: missing import thunk: ", g->name);
+          }
+          target = text_va + (s2_u64)G_IMPS[g->imp_idx].thunk_off;
+        } else {
+          if (!imp_iat_va) s2_die2("pe64: missing IAT slot: ", g->name);
+          target = imp_iat_va[g->imp_idx];
+        }
+      } else if (g->is_func) {
+        long foff = (g->fn_idx >= 0 && g->fn_idx < G_NFUNCS)
+                      ? G_FUNCS[g->fn_idx].text_off
+                      : g->off;
+        target = text_va + (s2_u64)foff;
+      } else if (g->is_bss) {
+        target = bss_va + (s2_u64)g->off;
+      } else {
+        target = data_va + (s2_u64)g->off;
+      }
+      target += (s2_u64)r->addend;
+    } else {
+      s2_die("pe64: unknown relocation target section");
+    }
+
+    dst = (r->sec == RSEC_TEXT) ? &G_TEXT : &G_DATA;
+    loc_va = ((r->sec == RSEC_TEXT) ? text_va : data_va) + (s2_u64)r->off;
+
+    if (r->kind == RK_ABS64) {
+      patch_u64(dst, r->off, target);
+    } else if (r->kind == RK_REL32 || r->kind == RK_RIP32) {
+      patch_u32(dst, r->off, (unsigned long)(target - (loc_va + (s2_u64)4)));
+    } else {
+      s2_die("pe64: unsupported relocation kind for x86_64 PE32+");
+    }
+  }
+}
+
+/* ---- PE Header Helpers --------------------------------------------------- */
+
+static void pe_put_name8(S2Buf *b, const char *name) {
+  long n = (long)strlen(name);
+  if (n > 8L) n = 8L;
+  buf_n(b, name, n);
+  if (n < 8L) buf_zero(b, 8L - n);
+}
+
+static void pe_put_shdr(S2Buf *b, const char *name,
+                        s2_u64 vsz, s2_u64 rva,
+                        s2_u64 raw_sz, s2_u64 raw_off,
+                        unsigned long chars) {
+  pe_put_name8(b, name);
+  buf_u32(b, (unsigned long)vsz);
+  buf_u32(b, (unsigned long)rva);
+  buf_u32(b, (unsigned long)raw_sz);
+  buf_u32(b, (unsigned long)raw_off);
+  buf_u32(b, 0UL); /* PointerToRelocations */
+  buf_u32(b, 0UL); /* PointerToLinenumbers */
+  buf_u16(b, 0UL); /* NumberOfRelocations */
+  buf_u16(b, 0UL); /* NumberOfLinenumbers */
+  buf_u32(b, chars);
+}
+
+/* ---- Main PE32+ Emitter -------------------------------------------------- */
+
+void write_pe64(const char *out_path) {
+  s2_u64 base_va = S2_U64_C(1UL, 0x40000000UL);
+  s2_u64 sec_align = 4096UL;
+  s2_u64 file_align = 512UL;
+  s2_u64 size_of_headers = 512UL;
+
+  s2_u64 text_rva = 0x1000UL;
+  s2_u64 text_vsz;
+  s2_u64 text_raw_sz;
+  s2_u64 rdata_rva;
+  s2_u64 rdata_vsz;
+  s2_u64 rdata_raw_sz;
+  s2_u64 data_rva;
+  s2_u64 data_len;
+  s2_u64 bss_len;
+  s2_u64 data_vsz;
+  s2_u64 data_raw_sz;
+  s2_u64 size_of_image;
+
+  s2_u64 text_raw_off;
+  s2_u64 rdata_raw_off;
+  s2_u64 data_raw_off;
+
+  s2_u64 text_va;
+  s2_u64 ro_va;
+  s2_u64 data_va;
+  s2_u64 bss_va;
+
+  PeDll *dlls = NULL;
+  long ndlls = 0;
+  s2_u64 *imp_iat_va = NULL;
+  s2_u64 *imp_hn_rva = NULL;
+
+  s2_u64 iat_start_rva = 0;
+  s2_u64 iat_total_size = 0;
+  s2_u64 idt_off = 0;
+  s2_u64 idt_rva = 0;
+  s2_u64 idt_size = 0;
+  s2_u64 ro_off_in_rdata = 0;
+
+  S2Buf rdata;
+  S2Buf pe;
+  long i, d, k;
+  int dd;
+
+  /* 1. Compute .text geometry */
+  text_vsz = (G_TEXT.len > 0) ? (s2_u64)G_TEXT.len : (s2_u64)1;
+  text_raw_sz = pe_align(text_vsz, file_align);
+  rdata_rva = pe_align(text_rva + text_vsz, sec_align);
+  text_va = base_va + text_rva;
+
+  /* 2. Group external imports by target Windows DLL */
+  if (G_NIMPS > 0) {
+    dlls = (PeDll *)s2_alloc(G_NIMPS * (long)sizeof(PeDll));
+    imp_iat_va = (s2_u64 *)s2_alloc(G_NIMPS * (long)sizeof(s2_u64));
+    imp_hn_rva = (s2_u64 *)s2_alloc(G_NIMPS * (long)sizeof(s2_u64));
+
+    for (i = 0; i < G_NIMPS; i++) {
+      const char *dname = NULL;
+      long gid = G_IMPS[i].gid;
+      long found = -1;
+
+      if (gid >= 0 && gid < G_NGLOBS && G_GLOBS[gid].dll_hint && G_GLOBS[gid].dll_hint[0]) {
+        dname = G_GLOBS[gid].dll_hint;
+      } else if (G_IMPS[i].dll && G_IMPS[i].dll[0]) {
+        dname = G_IMPS[i].dll;
+      } else {
+        dname = pe_pick_dll(G_IMPS[i].name);
+      }
+      G_IMPS[i].dll = s2_strdup(dname);
+
+      for (d = 0; d < ndlls; d++) {
+        if (pe_strieq(dlls[d].name, dname)) {
+          found = d;
+          break;
+        }
+      }
+      if (found < 0) {
+        found = ndlls++;
+        dlls[found].name = G_IMPS[i].dll;
+        dlls[found].imps = NULL;
+        dlls[found].count = 0;
+        dlls[found].cap = 0;
+      }
+      pe_dll_add_imp(&dlls[found], i);
+      G_IMPS[i].dll_idx = (int)found;
+      G_IMPS[i].ord_in_dll = (int)(dlls[found].count - 1L);
+    }
+  }
+
+  /* 3. Pass 1: lay out .rdata (IATs + IDT + ILTs + DLL names + Hint/Names + .rodata) */
+  if (G_NIMPS > 0) {
+    s2_u64 cur = 0;
+
+    /* Contiguous IATs for all DLLs at start of .rdata (covered by DataDirectory[12]) */
+    iat_start_rva = rdata_rva + cur;
+    for (d = 0; d < ndlls; d++) {
+      dlls[d].iat_off = cur;
+      for (k = 0; k < dlls[d].count; k++) {
+        long imp_i = dlls[d].imps[k];
+        imp_iat_va[imp_i] = base_va + rdata_rva + cur;
+        cur += (s2_u64)8;
+      }
+      cur += (s2_u64)8; /* Null terminator QWORD for DLL d's IAT */
+    }
+    iat_total_size = cur;
+
+    /* Import Directory Table (one 20-byte descriptor per DLL + 20-byte null terminator) */
+    cur = pe_align(cur, (s2_u64)4);
+    idt_off = cur;
+    idt_rva = rdata_rva + idt_off;
+    idt_size = (s2_u64)(ndlls + 1L) * (s2_u64)20;
+    cur += idt_size;
+
+    /* Import Lookup Tables (8-byte aligned, exact mirror of IATs) */
+    cur = pe_align(cur, (s2_u64)8);
+    for (d = 0; d < ndlls; d++) {
+      dlls[d].ilt_off = cur;
+      cur += (s2_u64)(dlls[d].count + 1L) * (s2_u64)8;
+    }
+
+    /* DLL ASCII name strings */
+    for (d = 0; d < ndlls; d++) {
+      dlls[d].name_off = cur;
+      cur += (s2_u64)strlen(dlls[d].name) + (s2_u64)1;
+    }
+
+    /* 2-byte aligned Hint/Name entries (uint16 Hint=0 + ASCII name + NUL + optional pad) */
+    for (d = 0; d < ndlls; d++) {
+      for (k = 0; k < dlls[d].count; k++) {
+        long imp_i = dlls[d].imps[k];
+        cur = pe_align(cur, (s2_u64)2);
+        imp_hn_rva[imp_i] = rdata_rva + cur;
+        cur += (s2_u64)2 + (s2_u64)strlen(G_IMPS[imp_i].name) + (s2_u64)1;
+        cur = pe_align(cur, (s2_u64)2);
+      }
+    }
+
+    cur = pe_align(cur, (s2_u64)16);
+    ro_off_in_rdata = cur;
+  } else {
+    iat_start_rva = 0;
+    iat_total_size = 0;
+    idt_rva = 0;
+    idt_size = 0;
+    ro_off_in_rdata = 0;
+  }
+
+  /* 4. Pass 2: emit .rdata bytes */
+  buf_init(&rdata);
+  if (G_NIMPS > 0) {
+    /* IATs */
+    for (d = 0; d < ndlls; d++) {
+      for (k = 0; k < dlls[d].count; k++) {
+        buf_u64(&rdata, imp_hn_rva[dlls[d].imps[k]]);
+      }
+      buf_u64(&rdata, (s2_u64)0);
+    }
+
+    /* Import Directory Table */
+    buf_align(&rdata, 4L);
+    for (d = 0; d < ndlls; d++) {
+      buf_u32(&rdata, (unsigned long)(rdata_rva + dlls[d].ilt_off));  /* OriginalFirstThunk (ILT) */
+      buf_u32(&rdata, 0UL);                                           /* TimeDateStamp */
+      buf_u32(&rdata, 0UL);                                           /* ForwarderChain */
+      buf_u32(&rdata, (unsigned long)(rdata_rva + dlls[d].name_off)); /* Name RVA */
+      buf_u32(&rdata, (unsigned long)(rdata_rva + dlls[d].iat_off));  /* FirstThunk (IAT) */
+    }
+    buf_zero(&rdata, 20L); /* Null terminator IMAGE_IMPORT_DESCRIPTOR */
+
+    /* ILTs */
+    buf_align(&rdata, 8L);
+    for (d = 0; d < ndlls; d++) {
+      for (k = 0; k < dlls[d].count; k++) {
+        buf_u64(&rdata, imp_hn_rva[dlls[d].imps[k]]);
+      }
+      buf_u64(&rdata, (s2_u64)0);
+    }
+
+    /* DLL ASCII names */
+    for (d = 0; d < ndlls; d++) {
+      buf_s(&rdata, dlls[d].name);
+      buf_b(&rdata, 0);
+    }
+
+    /* Hint/Name entries */
+    for (d = 0; d < ndlls; d++) {
+      for (k = 0; k < dlls[d].count; k++) {
+        long imp_i = dlls[d].imps[k];
+        buf_align(&rdata, 2L);
+        buf_u16(&rdata, 0UL); /* Hint = 0 */
+        buf_s(&rdata, G_IMPS[imp_i].name);
+        buf_b(&rdata, 0);
+        buf_align(&rdata, 2L);
+      }
+    }
+
+    buf_align(&rdata, 16L);
+    if ((s2_u64)rdata.len != ro_off_in_rdata) {
+      s2_die("pe64: internal .rdata layout mismatch");
+    }
+  }
+
+  /* Append .rodata (string literals & constants) */
+  if (G_RODATA.len > 0) {
+    buf_n(&rdata, G_RODATA.d, G_RODATA.len);
+  }
+
+  /* 5. Compute .rdata, .data/.bss, and overall image geometry */
+  rdata_vsz = (rdata.len > 0) ? (s2_u64)rdata.len : (s2_u64)8;
+  rdata_raw_sz = pe_align(rdata_vsz, file_align);
+  ro_va = base_va + rdata_rva + ro_off_in_rdata;
+
+  /* Keep .bss 16-byte aligned after initialized .data */
+  buf_align(&G_DATA, 16L);
+  data_len = (s2_u64)G_DATA.len;
+  bss_len = (G_BSS_LEN > 0) ? (s2_u64)G_BSS_LEN : (s2_u64)0;
+
+  data_rva = pe_align(rdata_rva + rdata_vsz, sec_align);
+  data_vsz = data_len + bss_len;
+  if (data_vsz < (s2_u64)8) data_vsz = 8;
+  data_raw_sz = pe_align((data_len > 0) ? data_len : (s2_u64)8, file_align);
+
+  data_va = base_va + data_rva;
+  bss_va = data_va + data_len;
+
+  size_of_image = pe_align(data_rva + data_vsz, sec_align);
+
+  text_raw_off = size_of_headers;
+  rdata_raw_off = text_raw_off + text_raw_sz;
+  data_raw_off = rdata_raw_off + rdata_raw_sz;
+
+  /* 6. Apply all relocations to G_TEXT and G_DATA */
+  pe_apply_relocs(text_va, ro_va, data_va, bss_va, imp_iat_va);
+
+  /* 7. Emit PE32+ headers and 3 sections */
+  buf_init(&pe);
+
+  /* 64-byte DOS Header */
+  buf_b(&pe, 'M');
+  buf_b(&pe, 'Z');
+  buf_zero(&pe, 58L);
+  buf_u32(&pe, 64UL); /* e_lfanew */
+
+  /* PE\0\0 Signature (4 bytes) */
+  buf_b(&pe, 'P');
+  buf_b(&pe, 'E');
+  buf_b(&pe, 0);
+  buf_b(&pe, 0);
+
+  /* COFF File Header (20 bytes) */
+  buf_u16(&pe, 0x8664UL); /* Machine: AMD64 */
+  buf_u16(&pe, 3UL);      /* NumberOfSections: .text, .rdata, .data */
+  buf_u32(&pe, 0UL);      /* TimeDateStamp */
+  buf_u32(&pe, 0UL);      /* PointerToSymbolTable */
+  buf_u32(&pe, 0UL);      /* NumberOfSymbols */
+  buf_u16(&pe, 240UL);    /* SizeOfOptionalHeader (PE32+) */
+  buf_u16(&pe, 0x0023UL); /* RELOCS_STRIPPED | EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE */
+
+  /* Optional Header PE32+ (240 bytes) */
+  buf_u16(&pe, 0x020BUL);                                    /* Magic: PE32+ */
+  buf_b(&pe, 1);                                             /* MajorLinkerVersion */
+  buf_b(&pe, 0);                                             /* MinorLinkerVersion */
+  buf_u32(&pe, (unsigned long)text_raw_sz);                  /* SizeOfCode */
+  buf_u32(&pe, (unsigned long)(rdata_raw_sz + data_raw_sz)); /* SizeOfInitializedData */
+  buf_u32(&pe, (unsigned long)bss_len);                      /* SizeOfUninitializedData */
+  buf_u32(&pe, (unsigned long)(text_rva + (s2_u64)G_ENTRY_OFF)); /* AddressOfEntryPoint */
+  buf_u32(&pe, (unsigned long)text_rva);                     /* BaseOfCode */
+  buf_u64(&pe, base_va);                                     /* ImageBase = 5 GiB (1<<32 + 0x40000000) */
+  buf_u32(&pe, (unsigned long)sec_align);                    /* SectionAlignment = 4096 */
+  buf_u32(&pe, (unsigned long)file_align);                   /* FileAlignment = 512 */
+  buf_u16(&pe, 6UL);                                         /* MajorOperatingSystemVersion */
+  buf_u16(&pe, 0UL);                                         /* MinorOperatingSystemVersion */
+  buf_u16(&pe, 0UL);                                         /* MajorImageVersion */
+  buf_u16(&pe, 0UL);                                         /* MinorImageVersion */
+  buf_u16(&pe, 6UL);                                         /* MajorSubsystemVersion */
+  buf_u16(&pe, 0UL);                                         /* MinorSubsystemVersion */
+  buf_u32(&pe, 0UL);                                         /* Win32VersionValue */
+  buf_u32(&pe, (unsigned long)size_of_image);                /* SizeOfImage */
+  buf_u32(&pe, (unsigned long)size_of_headers);              /* SizeOfHeaders = 512 */
+  buf_u32(&pe, 0UL);                                         /* CheckSum */
+  buf_u16(&pe, 3UL);                                         /* Subsystem: WINDOWS_CUI (console) */
+  buf_u16(&pe, 0x0100UL);                                    /* DllCharacteristics: NX_COMPAT (non-ASLR) */
+  buf_u64(&pe, (s2_u64)8388608UL);                           /* SizeOfStackReserve: 8 MiB */
+  buf_u64(&pe, (s2_u64)262144UL);                            /* SizeOfStackCommit: 256 KiB */
+  buf_u64(&pe, (s2_u64)1048576UL);                           /* SizeOfHeapReserve: 1 MiB */
+  buf_u64(&pe, (s2_u64)4096UL);                              /* SizeOfHeapCommit: 4 KiB */
+  buf_u32(&pe, 0UL);                                         /* LoaderFlags */
+  buf_u32(&pe, 16UL);                                        /* NumberOfRvaAndSizes */
+
+  /* 16 Data Directories (128 bytes) */
+  for (dd = 0; dd < 16; dd++) {
+    if (dd == 1) {
+      buf_u32(&pe, (unsigned long)idt_rva);
+      buf_u32(&pe, (unsigned long)idt_size);
+    } else if (dd == 12) {
+      buf_u32(&pe, (unsigned long)iat_start_rva);
+      buf_u32(&pe, (unsigned long)iat_total_size);
+    } else {
+      buf_u32(&pe, 0UL);
+      buf_u32(&pe, 0UL);
+    }
+  }
+
+  /* 3 Section Headers (120 bytes total; headers end at offset 448 <= 512) */
+  pe_put_shdr(&pe, ".text",  text_vsz,  text_rva,  text_raw_sz,  text_raw_off,  0x60000020UL);
+  pe_put_shdr(&pe, ".rdata", rdata_vsz, rdata_rva, rdata_raw_sz, rdata_raw_off, 0x40000040UL);
+  pe_put_shdr(&pe, ".data",  data_vsz,  data_rva,  data_raw_sz,  data_raw_off,  0xC0000040UL);
+
+  /* Pad headers to SizeOfHeaders (512) */
+  if ((s2_u64)pe.len > text_raw_off) {
+    s2_die("pe64: PE headers exceeded SizeOfHeaders");
+  }
+  buf_zero(&pe, (long)text_raw_off - pe.len);
+
+  /* Section 1: .text */
+  if (G_TEXT.len > 0) buf_n(&pe, G_TEXT.d, G_TEXT.len);
+  buf_zero(&pe, (long)rdata_raw_off - pe.len);
+
+  /* Section 2: .rdata */
+  if (rdata.len > 0) buf_n(&pe, rdata.d, rdata.len);
+  buf_zero(&pe, (long)data_raw_off - pe.len);
+
+  /* Section 3: .data (raw bytes only; .bss is zero-filled by loader) */
+  if (G_DATA.len > 0) buf_n(&pe, G_DATA.d, G_DATA.len);
+  buf_zero(&pe, (long)(data_raw_off + data_raw_sz) - pe.len);
+
+  s2_write_file(out_path, pe.d, pe.len, 1);
+
+  /* Clean up temporary allocations */
+  if (pe.d) free(pe.d);
+  if (rdata.d) free(rdata.d);
+  if (imp_hn_rva) free(imp_hn_rva);
+  if (imp_iat_va) free(imp_iat_va);
+  if (dlls) {
+    for (d = 0; d < ndlls; d++) {
+      if (dlls[d].imps) free(dlls[d].imps);
+    }
+    free(dlls);
+  }
+}
+
+/* ============================================================================
+ * base/cc/stage2/s2_main.c — Arena Allocator, Buffers, Relocs & CLI Driver
+ * ============================================================================ */
+
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+
+/* ---- Shared Global Definitions ------------------------------------------- */
+
+int   G_TARGET = TGT_LINUX_X64;
+int   G_STATIC = 0;
+char *G_ERR_FILE = NULL;
+long  G_ERR_LINE = 0;
+int   G_PACK_ALIGN = 0;
+int   G_PACK_STACK[32];
+int   G_PACK_SP = 0;
+
+char *G_INC_DIRS[64];
+int   G_NINC_DIRS = 0;
+char *G_LIBS[32];
+int   G_NLIBS = 0;
+
+S2Tok *G_TOKS = NULL;
+long   G_NTOKS = 0;
+long   G_CTOKS = 0;
+long   G_POS = 0;
+
+S2Global *G_GLOBS = NULL;
+long      G_NGLOBS = 0;
+long      G_CGLOBS = 0;
+
+S2Func *G_FUNCS = NULL;
+long    G_NFUNCS = 0;
+long    G_CFUNCS = 0;
+
+S2CallSig *G_CALL_SIGS = NULL;
+long       G_NCALL_SIGS = 0;
+long       G_CCALL_SIGS = 0;
+
+unsigned char *G_ARG_KINDS = NULL;
+long           G_NARG_KINDS = 0;
+long           G_CARG_KINDS = 0;
+
+S2Buf  G_TEXT;
+S2Buf  G_DATA;
+S2Buf  G_RODATA;
+long   G_BSS_LEN = 0;
+
+S2Reloc *G_RELS = NULL;
+long     G_NRELS = 0;
+long     G_CRELS = 0;
+
+S2Import *G_IMPS = NULL;
+long      G_NIMPS = 0;
+long      G_CIMPS = 0;
+
+long G_ENTRY_OFF = 0;
+
+/* ---- Memory & Error Helpers ---------------------------------------------- */
+
+void *s2_alloc(long sz) {
+  void *p;
+  if (sz <= 0) sz = 1;
+  p = calloc(1, (size_t)sz);
+  if (!p) s2_die("out of memory");
+  return p;
+}
+
+void *s2_realloc(void *p, long sz) {
+  void *q;
+  if (sz <= 0) sz = 1;
+  q = realloc(p, (size_t)sz);
+  if (!q) s2_die("out of memory");
+  return q;
+}
+
+char *s2_strdup(const char *s) {
+  long n = (long)strlen(s);
+  char *r = (char *)s2_alloc(n + 1);
+  memcpy(r, s, (size_t)n);
+  r[n] = '\0';
+  return r;
+}
+
+char *s2_strndup(const char *s, long n) {
+  char *r;
+  if (n < 0) n = 0;
+  r = (char *)s2_alloc(n + 1);
+  if (n > 0) memcpy(r, s, (size_t)n);
+  r[n] = '\0';
+  return r;
+}
+
+void s2_die(const char *msg) {
+  if (G_ERR_FILE && G_ERR_FILE[0]) {
+    fprintf(stderr, "stage2: %s:%ld: error: %s\n", G_ERR_FILE, G_ERR_LINE, msg);
+  } else if (G_ERR_LINE > 0) {
+    fprintf(stderr, "stage2: line %ld: error: %s\n", G_ERR_LINE, msg);
+  } else {
+    fprintf(stderr, "stage2: error: %s\n", msg);
+  }
+  exit(1);
+}
+
+void s2_die2(const char *a, const char *b) {
+  if (G_ERR_FILE && G_ERR_FILE[0]) {
+    fprintf(stderr, "stage2: %s:%ld: error: %s%s\n", G_ERR_FILE, G_ERR_LINE, a, b);
+  } else if (G_ERR_LINE > 0) {
+    fprintf(stderr, "stage2: line %ld: error: %s%s\n", G_ERR_LINE, a, b);
+  } else {
+    fprintf(stderr, "stage2: error: %s%s\n", a, b);
+  }
+  exit(1);
+}
+
+void s2_die_at(const char *file, long line, const char *msg) {
+  G_ERR_FILE = (char *)file;
+  G_ERR_LINE = line;
+  s2_die(msg);
+}
+
+/* ---- Dynamic Buffers ----------------------------------------------------- */
+
+void buf_init(S2Buf *b) {
+  b->d = NULL; b->len = 0; b->cap = 0;
+}
+
+static void buf_grow(S2Buf *b, long need) {
+  if (b->len + need <= b->cap) return;
+  if (b->cap == 0) b->cap = 256;
+  while (b->cap < b->len + need) b->cap = b->cap * 2;
+  b->d = (unsigned char *)s2_realloc(b->d, b->cap);
+}
+
+void buf_b(S2Buf *b, int v) {
+  buf_grow(b, 1);
+  b->d[b->len++] = (unsigned char)(v & 255);
+}
+
+void buf_n(S2Buf *b, const void *p, long n) {
+  if (n <= 0) return;
+  buf_grow(b, n);
+  memcpy(b->d + b->len, p, (size_t)n);
+  b->len += n;
+}
+
+void buf_s(S2Buf *b, const char *s) {
+  buf_n(b, s, (long)strlen(s));
+}
+
+void buf_u16(S2Buf *b, unsigned long v) {
+  buf_b(b, (int)(v & 255UL));
+  buf_b(b, (int)((v >> 8) & 255UL));
+}
+
+void buf_u32(S2Buf *b, unsigned long v) {
+  buf_b(b, (int)(v & 255UL));
+  buf_b(b, (int)((v >> 8) & 255UL));
+  buf_b(b, (int)((v >> 16) & 255UL));
+  buf_b(b, (int)((v >> 24) & 255UL));
+}
+
+void buf_u64(S2Buf *b, s2_u64 v) {
+  buf_u32(b, (unsigned long)(v & (s2_u64)0xFFFFFFFFUL));
+  buf_u32(b, (unsigned long)((v >> 32) & (s2_u64)0xFFFFFFFFUL));
+}
+
+void buf_be32(S2Buf *b, unsigned long v) {
+  buf_b(b, (int)((v >> 24) & 255UL));
+  buf_b(b, (int)((v >> 16) & 255UL));
+  buf_b(b, (int)((v >> 8) & 255UL));
+  buf_b(b, (int)(v & 255UL));
+}
+
+void buf_be64(S2Buf *b, s2_u64 v) {
+  buf_be32(b, (unsigned long)((v >> 32) & (s2_u64)0xFFFFFFFFUL));
+  buf_be32(b, (unsigned long)(v & (s2_u64)0xFFFFFFFFUL));
+}
+
+void buf_zero(S2Buf *b, long n) {
+  if (n <= 0) return;
+  buf_grow(b, n);
+  memset(b->d + b->len, 0, (size_t)n);
+  b->len += n;
+}
+
+void buf_align(S2Buf *b, long al) {
+  if (al <= 1) return;
+  {
+    long rem = b->len % al;
+    if (rem != 0) buf_zero(b, al - rem);
+  }
+}
+
+void patch_u32(S2Buf *b, long off, unsigned long v) {
+  b->d[off + 0] = (unsigned char)(v & 255UL);
+  b->d[off + 1] = (unsigned char)((v >> 8) & 255UL);
+  b->d[off + 2] = (unsigned char)((v >> 16) & 255UL);
+  b->d[off + 3] = (unsigned char)((v >> 24) & 255UL);
+}
+
+void patch_u64(S2Buf *b, long off, s2_u64 v) {
+  patch_u32(b, off, (unsigned long)(v & (s2_u64)0xFFFFFFFFUL));
+  patch_u32(b, off + 4, (unsigned long)((v >> 32) & (s2_u64)0xFFFFFFFFUL));
+}
+
+/* ---- File I/O ------------------------------------------------------------ */
+
+char *s2_read_file(const char *path, long *out_len) {
+  FILE *f = fopen(path, "rb");
+  long sz;
+  char *buf;
+  size_t got;
+  if (!f) s2_die2("cannot open input file: ", path);
+  if (fseek(f, 0, SEEK_END) != 0) { fclose(f); s2_die2("seek failed: ", path); }
+  sz = ftell(f);
+  if (sz < 0) sz = 0;
+  fseek(f, 0, SEEK_SET);
+  buf = (char *)s2_alloc(sz + 1);
+  if (sz > 0) {
+    got = fread(buf, 1, (size_t)sz, f);
+    buf[got] = '\0';
+    *out_len = (long)got;
+  } else {
+    buf[0] = '\0';
+    *out_len = 0;
+  }
+  fclose(f);
+  return buf;
+}
+
+void s2_write_file(const char *path, const unsigned char *data, long len, int exec_mode) {
+  FILE *f = fopen(path, "wb");
+  if (!f) s2_die2("cannot write output file: ", path);
+  if (len > 0 && fwrite(data, 1, (size_t)len, f) != (size_t)len) {
+    fclose(f);
+    s2_die2("write failed: ", path);
+  }
+  fclose(f);
+#ifndef _WIN32
+  if (exec_mode) chmod(path, 0755);
+#else
+  (void)exec_mode;
+#endif
+}
+
+/* ---- Relocations & Dynamic Imports --------------------------------------- */
+
+void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend) {
+  S2Reloc *r;
+  if (G_NRELS >= G_CRELS) {
+    G_CRELS = G_CRELS ? G_CRELS * 2 : 1024;
+    G_RELS = (S2Reloc *)s2_realloc(G_RELS, G_CRELS * (long)sizeof(S2Reloc));
+  }
+  r = &G_RELS[G_NRELS++];
+  r->sec = sec; r->off = off; r->kind = kind;
+  r->tsec = tsec; r->sym_id = sym_id; r->addend = addend;
+}
+
+long s2_ensure_extern_func(const char *name) {
+  long gid = find_global(name);
+  if (gid < 0) gid = add_global(name, ty_func(T_INT), 0, 1);
+  return get_or_add_import(gid);
+}
+
+long get_or_add_import(long gid) {
+  S2Global *g = &G_GLOBS[gid];
+  long idx;
+  S2Import *imp;
+  if (g->imp_idx >= 0) return g->imp_idx;
+  if (G_NIMPS >= G_CIMPS) {
+    G_CIMPS = G_CIMPS ? G_CIMPS * 2 : 128;
+    G_IMPS = (S2Import *)s2_realloc(G_IMPS, G_CIMPS * (long)sizeof(S2Import));
+  }
+  idx = G_NIMPS++;
+  imp = &G_IMPS[idx];
+  memset(imp, 0, sizeof(S2Import));
+  imp->name = g->name;
+  imp->is_func = g->is_func;
+  imp->gid = gid;
+  imp->thunk_off = -1;
+  g->imp_idx = (int)idx;
+  return idx;
+}
+
+/* Scan all IR ops and data relocations to import ONLY referenced undefined globals! */
+void collect_imports(void) {
+  long fi, oi, ri;
+  for (fi = 0; fi < G_NFUNCS; fi++) {
+    S2Func *fn = &G_FUNCS[fi];
+    for (oi = 0; oi < fn->nops; oi++) {
+      S2Op *o = &fn->ops[oi];
+      if (o->op == IR_CALL || o->op == IR_LEA_FUNC || o->op == IR_LEA_GLOBAL) {
+        long gid = (long)o->a;
+        if (gid >= 0 && gid < G_NGLOBS && !G_GLOBS[gid].is_defined) {
+          if (G_STATIC) s2_die2("undefined symbol in static build: ", G_GLOBS[gid].name);
+          get_or_add_import(gid);
+        }
+      }
+    }
+  }
+  for (ri = 0; ri < G_NRELS; ri++) {
+    if (G_RELS[ri].tsec == RT_GLOB) {
+      long gid = G_RELS[ri].sym_id;
+      if (gid >= 0 && gid < G_NGLOBS && !G_GLOBS[gid].is_defined) {
+        if (G_STATIC) s2_die2("undefined symbol in static build: ", G_GLOBS[gid].name);
+        get_or_add_import(gid);
+      }
+    }
+  }
+}
+
+/* ---- CLI Driver ---------------------------------------------------------- */
+
+static int parse_target_name(const char *s) {
+  if (strcmp(s, "linux-x86_64") == 0 || strcmp(s, "linux-x64") == 0) return TGT_LINUX_X64;
+  if (strcmp(s, "linux-arm64") == 0 || strcmp(s, "linux-aarch64") == 0) return TGT_LINUX_ARM64;
+  if (strcmp(s, "macos-arm64") == 0 || strcmp(s, "darwin-arm64") == 0) return TGT_MACOS_ARM64;
+  if (strcmp(s, "windows-x86_64") == 0 || strcmp(s, "win64") == 0) return TGT_WIN_X64;
+  s2_die2("unsupported target (use linux-x86_64, linux-arm64, macos-arm64, windows-x86_64): ", s);
+  return TGT_LINUX_X64;
+}
+
+static int default_host_target(void) {
+#if defined(_WIN32)
+  return TGT_WIN_X64;
+#elif defined(__APPLE__)
+  return TGT_MACOS_ARM64;
+#elif defined(__aarch64__)
+  return TGT_LINUX_ARM64;
+#else
+  return TGT_LINUX_X64;
+#endif
+}
+
+static const char *target_name_str(int t) {
+  if (t == TGT_LINUX_ARM64) return "linux-arm64";
+  if (t == TGT_MACOS_ARM64) return "macos-arm64";
+  if (t == TGT_WIN_X64)     return "windows-x86_64";
+  return "linux-x86_64";
+}
+
+int main(int argc, char **argv) {
+  char *inputs[128];
+  int ninputs = 0;
+  char *defines[128];
+  int ndefines = 0;
+  char *undefs[64];
+  int nundefs = 0;
+  const char *out_path = NULL;
+  int i;
+
+  G_TARGET = default_host_target();
+  G_STATIC = 0;
+  buf_init(&G_TEXT);
+  buf_init(&G_DATA);
+  buf_init(&G_RODATA);
+
+  for (i = 1; i < argc; i++) {
+    const char *a = argv[i];
+    if (strcmp(a, "--version") == 0 || strcmp(a, "-v") == 0) {
+      printf("shimu-stage2 0.1.0 (clean-room C99 compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64)\n",
+             target_name_str(default_host_target()));
+      return 0;
+    } else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
+      printf("Usage: stage2 [options] file.c ... -o out\n");
+      printf("  --target <t>    linux-x86_64 | linux-arm64 | macos-arm64 | windows-x86_64\n");
+      printf("  --static        Emit static syscall ELF64 (Linux only)\n");
+      printf("  -o <file>       Output executable path\n");
+      printf("  -I <dir>        Add header search directory\n");
+      printf("  -D <name[=val]> Define preprocessor macro\n");
+      printf("  -U <name>       Undefine preprocessor macro\n");
+      printf("  -l <lib>        Add DT_NEEDED shared library (Linux)\n");
+      return 0;
+    } else if (strcmp(a, "-o") == 0 && i + 1 < argc) {
+      out_path = argv[++i];
+    } else if (strncmp(a, "-o", 2) == 0 && a[2]) {
+      out_path = a + 2;
+    } else if (strcmp(a, "--target") == 0 && i + 1 < argc) {
+      G_TARGET = parse_target_name(argv[++i]);
+    } else if (strncmp(a, "--target=", 9) == 0) {
+      G_TARGET = parse_target_name(a + 9);
+    } else if (strcmp(a, "--static") == 0 || strcmp(a, "-static") == 0) {
+      G_STATIC = 1;
+    } else if (strcmp(a, "-I") == 0 && i + 1 < argc) {
+      if (G_NINC_DIRS < 64) G_INC_DIRS[G_NINC_DIRS++] = s2_strdup(argv[++i]);
+    } else if (strncmp(a, "-I", 2) == 0 && a[2]) {
+      if (G_NINC_DIRS < 64) G_INC_DIRS[G_NINC_DIRS++] = s2_strdup(a + 2);
+    } else if (strcmp(a, "-isystem") == 0 && i + 1 < argc) {
+      if (G_NINC_DIRS < 64) G_INC_DIRS[G_NINC_DIRS++] = s2_strdup(argv[++i]);
+    } else if (strcmp(a, "-D") == 0 && i + 1 < argc) {
+      if (ndefines < 128) defines[ndefines++] = argv[++i];
+    } else if (strncmp(a, "-D", 2) == 0 && a[2]) {
+      if (ndefines < 128) defines[ndefines++] = (char *)(a + 2);
+    } else if (strcmp(a, "-U") == 0 && i + 1 < argc) {
+      if (nundefs < 64) undefs[nundefs++] = argv[++i];
+    } else if (strncmp(a, "-U", 2) == 0 && a[2]) {
+      if (nundefs < 64) undefs[nundefs++] = (char *)(a + 2);
+    } else if (strcmp(a, "-l") == 0 && i + 1 < argc) {
+      if (G_NLIBS < 32) G_LIBS[G_NLIBS++] = s2_strdup(argv[++i]);
+    } else if (strncmp(a, "-l", 2) == 0 && a[2]) {
+      if (G_NLIBS < 32) G_LIBS[G_NLIBS++] = s2_strdup(a + 2);
+    } else if (strcmp(a, "-L") == 0 && i + 1 < argc) {
+      i++; /* ignore library search path */
+    } else if (a[0] == '-') {
+      /* Absorb standard GCC flags cleanly (-O*, -std=*, -W*, -f*, -g, -pipe, -pthread, etc.) */
+      continue;
+    } else {
+      if (ninputs < 128) inputs[ninputs++] = argv[i];
+    }
+  }
+
+  if (ninputs == 0) s2_die("no input files");
+  if (!out_path) out_path = (G_TARGET == TGT_WIN_X64) ? "a.exe" : "a.out";
+
+  type_init();
+  pp_init();
+  pp_define_target_macros();
+  for (i = 0; i < ndefines; i++) pp_define_cli(defines[i]);
+  for (i = 0; i < nundefs; i++) pp_undef_cli(undefs[i]);
+
+  /* Preprocess, lex, and parse each input translation unit into unified IR */
+  for (i = 0; i < ninputs; i++) {
+    S2Buf pp_out;
+    buf_init(&pp_out);
+    pp_process_file(inputs[i], &pp_out);
+    lex_reset();
+    lex_all((const char *)pp_out.d, pp_out.len, inputs[i]);
+    parse_translation_unit();
+  }
+
+  /* Emit target machine code + executable container */
+  if (G_TARGET == TGT_LINUX_X64 || G_TARGET == TGT_WIN_X64) {
+    emit_x64_all();
+  } else {
+    emit_arm64_all();
+  }
+
+  if (G_TARGET == TGT_LINUX_X64 || G_TARGET == TGT_LINUX_ARM64) {
+    write_elf64(out_path);
+  } else if (G_TARGET == TGT_MACOS_ARM64) {
+    write_macho64(out_path);
+  } else if (G_TARGET == TGT_WIN_X64) {
+    write_pe64(out_path);
+  }
+
+  return 0;
+}
+__SHIMU_STAGE2_C_EOF__
+}
+emit_stage2_sysroot_archive() {
+if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat; elif [ -x /usr/bin/cat ]; then /usr/bin/cat; else while IFS= read -r _el || [ -n "$_el" ]; do printf '%s
+' "$_el"; done; fi <<'__SHIMU_STAGE2_SYSROOT_EOF__'
+@@@SHIMU_S2_HDR:assert.h
+#ifndef _S2_ASSERT_H
+#define _S2_ASSERT_H
+#if defined(_WIN32)
+void _assert(const char *, const char *, unsigned int);
+#elif defined(__APPLE__)
+void __assert_rtn(const char *, const char *, int, const char *);
+#else
+void __assert_fail(const char *, const char *, int, const char *);
+#endif
+#endif
+#undef assert
+#ifdef NDEBUG
+#define assert(e) ((void)0)
+#elif defined(_WIN32)
+#define assert(e) ((e) ? (void)0 : _assert(#e, __FILE__, (unsigned int)__LINE__))
+#elif defined(__APPLE__)
+#define assert(e) ((e) ? (void)0 : __assert_rtn("", __FILE__, __LINE__, #e))
+#else
+#define assert(e) ((e) ? (void)0 : __assert_fail(#e, __FILE__, __LINE__, ""))
+#endif
+@@@SHIMU_S2_HDR:ctype.h
+#ifndef _S2_CTYPE_H
+#define _S2_CTYPE_H
+int isalnum(int), isalpha(int), isblank(int), iscntrl(int), isdigit(int), isgraph(int),
+    islower(int), isprint(int), ispunct(int), isspace(int), isupper(int), isxdigit(int),
+    tolower(int), toupper(int);
+#endif
+@@@SHIMU_S2_HDR:dirent.h
+#ifndef _S2_DIRENT_H
+#define _S2_DIRENT_H
+#include <sys/types.h>
+#define DT_UNKNOWN 0
+#define DT_FIFO 1
+#define DT_CHR 2
+#define DT_DIR 4
+#define DT_BLK 6
+#define DT_REG 8
+#define DT_LNK 10
+#define DT_SOCK 12
+#if defined(_WIN32)
+#include <stdlib.h>
+struct dirent { unsigned long long d_ino; unsigned char d_type; char d_name[260]; };
+struct __s2_finddata64 { unsigned int attrib; long long tc, ta, tw, sz; char name[260]; };
+typedef struct { long long h; int first; struct __s2_finddata64 fd; struct dirent ent; } DIR;
+long long _findfirst64(const char *, struct __s2_finddata64 *);
+int _findnext64(long long, struct __s2_finddata64 *), _findclose(long long);
+static inline DIR *opendir(const char *nm) {
+  DIR *d; char *p; size_t n = 0, i;
+  if (!nm || !*nm) return NULL;
+  while (nm[n]) n++;
+  p = (char *)malloc(n + 3); if (!p) return NULL;
+  for (i = 0; i < n; i++) p[i] = nm[i];
+  if (n && p[n - 1] != '/' && p[n - 1] != '\\') p[n++] = '/';
+  p[n++] = '*'; p[n] = '\0';
+  d = (DIR *)calloc(1, sizeof(DIR)); if (!d) { free(p); return NULL; }
+  d->h = _findfirst64(p, &d->fd); free(p);
+  if (d->h == -1LL) { free(d); return NULL; }
+  d->first = 1; return d;
+}
+static inline struct dirent *readdir(DIR *d) {
+  size_t i = 0;
+  if (!d || d->h == -1LL) return NULL;
+  if (d->first) d->first = 0;
+  else if (_findnext64(d->h, &d->fd)) return NULL;
+  d->ent.d_ino = 0; d->ent.d_type = (d->fd.attrib & 0x10U) ? DT_DIR : DT_REG;
+  while (i < 259 && d->fd.name[i]) { d->ent.d_name[i] = d->fd.name[i]; i++; }
+  d->ent.d_name[i] = '\0'; return &d->ent;
+}
+static inline int closedir(DIR *d) { if (!d) return -1; if (d->h != -1LL) _findclose(d->h); free(d); return 0; }
+static inline int dirfd(DIR *d) { (void)d; return -1; }
+#else
+#if defined(__APPLE__)
+struct dirent { unsigned long d_ino, d_seekoff; unsigned short d_reclen, d_namlen; unsigned char d_type; char d_name[1024]; };
+#else
+struct dirent { ino_t d_ino; off_t d_off; unsigned short d_reclen; unsigned char d_type; char d_name[256]; };
+#endif
+typedef struct __s2_dir DIR;
+DIR *opendir(const char *);
+struct dirent *readdir(DIR *);
+int closedir(DIR *), dirfd(DIR *);
+void rewinddir(DIR *);
+#endif
+#endif
+@@@SHIMU_S2_HDR:dlfcn.h
+#ifndef _S2_DLFCN_H
+#define _S2_DLFCN_H
+#if defined(__APPLE__)
+#define RTLD_LAZY 0x1
+#define RTLD_NOW 0x2
+#define RTLD_LOCAL 0x4
+#define RTLD_GLOBAL 0x8
+#define RTLD_DEFAULT ((void *)-2)
+#else
+#define RTLD_LAZY 1
+#define RTLD_NOW 2
+#define RTLD_LOCAL 0
+#define RTLD_GLOBAL 256
+#define RTLD_DEFAULT ((void *)0)
+#endif
+void *dlopen(const char *, int);
+void *dlsym(void *, const char *);
+int dlclose(void *);
+char *dlerror(void);
+#endif
+@@@SHIMU_S2_HDR:errno.h
+#ifndef _S2_ERRNO_H
+#define _S2_ERRNO_H
+#if defined(_WIN32)
+extern int *_errno(void);
+#define errno (*_errno())
+#elif defined(__APPLE__)
+extern int *__error(void);
+#define errno (*__error())
+#elif defined(__S1_STATIC__)
+extern int *__s1_errno_loc(void);
+#define errno (*__s1_errno_loc())
+#else
+extern int *__errno_location(void);
+#define errno (*__errno_location())
+#endif
+#define EPERM 1
+#define ENOENT 2
+#define ESRCH 3
+#define EINTR 4
+#define EIO 5
+#define ENXIO 6
+#define E2BIG 7
+#define ENOEXEC 8
+#define EBADF 9
+#define ECHILD 10
+#define ENOMEM 12
+#define EACCES 13
+#define EFAULT 14
+#define EBUSY 16
+#define EEXIST 17
+#define EXDEV 18
+#define ENODEV 19
+#define ENOTDIR 20
+#define EISDIR 21
+#define EINVAL 22
+#define ENFILE 23
+#define EMFILE 24
+#define ENOTTY 25
+#define EFBIG 27
+#define ENOSPC 28
+#define ESPIPE 29
+#define EROFS 30
+#define EMLINK 31
+#define EPIPE 32
+#define EDOM 33
+#define ERANGE 34
+#if defined(__APPLE__)
+#define EAGAIN 35
+#define EWOULDBLOCK EAGAIN
+#define EINPROGRESS 36
+#define EALREADY 37
+#define ECONNABORTED 53
+#define ECONNRESET 54
+#define ENOTCONN 57
+#define ETIMEDOUT 60
+#define ECONNREFUSED 61
+#define ELOOP 62
+#define ENAMETOOLONG 63
+#define ENOTEMPTY 66
+#define ENOSYS 78
+#define EPROTO 100
+#elif defined(_WIN32)
+#define EAGAIN 11
+#define ENAMETOOLONG 38
+#define ENOSYS 40
+#define ENOTEMPTY 41
+#define ECONNABORTED 106
+#define ECONNREFUSED 107
+#define ECONNRESET 108
+#define EINPROGRESS 112
+#define ELOOP 114
+#define ENOTCONN 126
+#define EPROTO 134
+#define ETIMEDOUT 138
+#define EWOULDBLOCK 140
+#else
+#define EAGAIN 11
+#define EWOULDBLOCK EAGAIN
+#define ENAMETOOLONG 36
+#define ENOSYS 38
+#define ENOTEMPTY 39
+#define ELOOP 40
+#define EPROTO 71
+#define ECONNABORTED 103
+#define ECONNRESET 104
+#define ENOTCONN 107
+#define ETIMEDOUT 110
+#define ECONNREFUSED 111
+#define EINPROGRESS 115
+#endif
+#endif
+@@@SHIMU_S2_HDR:fcntl.h
+#ifndef _S2_FCNTL_H
+#define _S2_FCNTL_H
+#include <sys/types.h>
+#define O_RDONLY 0
+#define O_WRONLY 1
+#define O_RDWR 2
+#define O_ACCMODE 3
+#define F_DUPFD 0
+#define F_GETFD 1
+#define F_SETFD 2
+#define F_GETFL 3
+#define F_SETFL 4
+#define FD_CLOEXEC 1
+#if defined(__APPLE__)
+#define O_NONBLOCK 0x0004
+#define O_APPEND 0x0008
+#define O_NOFOLLOW 0x0100
+#define O_CREAT 0x0200
+#define O_TRUNC 0x0400
+#define O_EXCL 0x0800
+#define O_DIRECTORY 0x100000
+#define O_CLOEXEC 0x1000000
+#define O_BINARY 0
+#define F_DUPFD_CLOEXEC 67
+#define AT_FDCWD (-2)
+#define AT_SYMLINK_NOFOLLOW 0x0020
+#else
+#define F_DUPFD_CLOEXEC 1030
+#define AT_FDCWD (-100)
+#define AT_SYMLINK_NOFOLLOW 0x0100
+#if defined(_WIN32)
+#define O_APPEND 0x0008
+#define O_CLOEXEC 0x0080
+#define O_CREAT 0x0100
+#define O_TRUNC 0x0200
+#define O_EXCL 0x0400
+#define O_BINARY 0x8000
+#define O_NONBLOCK 0
+#define O_DIRECTORY 0
+#define O_NOFOLLOW 0
+#else
+#define O_CREAT 0100
+#define O_EXCL 0200
+#define O_TRUNC 01000
+#define O_APPEND 02000
+#define O_NONBLOCK 04000
+#if defined(__aarch64__)
+#define O_DIRECTORY 040000
+#define O_NOFOLLOW 0100000
+#else
+#define O_DIRECTORY 0200000
+#define O_NOFOLLOW 0400000
+#endif
+#define O_CLOEXEC 02000000
+#define O_BINARY 0
+#endif
+#endif
+#if defined(_WIN32)
+#include <stdarg.h>
+int _open(const char *, int, ...);
+static inline int open(const char *p, int fl, ...) {
+  if (fl & O_CREAT) { int m; va_list ap; va_start(ap, fl); m = va_arg(ap, int); va_end(ap); return _open(p, fl | O_BINARY, m & 0600); }
+  return _open(p, fl | O_BINARY);
+}
+static inline int fcntl(int fd, int cmd, ...) { (void)fd; (void)cmd; return 0; }
+#else
+int open(const char *, int, ...), openat(int, const char *, int, ...), fcntl(int, int, ...);
+#endif
+#endif
+@@@SHIMU_S2_HDR:float.h
+#ifndef _S2_FLOAT_H
+#define _S2_FLOAT_H
+#define FLT_RADIX 2
+#define FLT_ROUNDS 1
+#define FLT_MANT_DIG 24
+#define FLT_DIG 6
+#define FLT_MIN_EXP (-125)
+#define FLT_MAX_EXP 128
+#define FLT_MIN_10_EXP (-37)
+#define FLT_MAX_10_EXP 38
+#define FLT_MAX 3.40282347e+38F
+#define FLT_MIN 1.17549435e-38F
+#define FLT_EPSILON 1.19209290e-07F
+#define DBL_MANT_DIG 53
+#define DBL_DIG 15
+#define DBL_MIN_EXP (-1021)
+#define DBL_MAX_EXP 1024
+#define DBL_MIN_10_EXP (-307)
+#define DBL_MAX_10_EXP 308
+#define DBL_MAX 1.7976931348623157e+308
+#define DBL_MIN 2.2250738585072014e-308
+#define DBL_EPSILON 2.2204460492503131e-16
+#define LDBL_MANT_DIG DBL_MANT_DIG
+#define LDBL_DIG DBL_DIG
+#define LDBL_MIN_EXP DBL_MIN_EXP
+#define LDBL_MAX_EXP DBL_MAX_EXP
+#define LDBL_MAX DBL_MAX
+#define LDBL_MIN DBL_MIN
+#define LDBL_EPSILON DBL_EPSILON
+#endif
+@@@SHIMU_S2_HDR:glob.h
+#ifndef _S2_GLOB_H
+#define _S2_GLOB_H
+#include <stddef.h>
+typedef struct { size_t gl_pathc; char **gl_pathv; size_t gl_offs; } glob_t;
+#define GLOB_ERR 1
+#define GLOB_MARK 2
+#define GLOB_NOSORT 4
+#define GLOB_NOCHECK 16
+#define GLOB_APPEND 32
+#define GLOB_NOESCAPE 64
+#define GLOB_NOMATCH 3
+int glob(const char *, int, int (*)(const char *, int), glob_t *);
+void globfree(glob_t *);
+#endif
+@@@SHIMU_S2_HDR:inttypes.h
+#ifndef _S2_INTTYPES_H
+#define _S2_INTTYPES_H
+#include <stdint.h>
+#define PRId8 "d"
+#define PRIu8 "u"
+#define PRIx8 "x"
+#define PRId16 "d"
+#define PRIu16 "u"
+#define PRIx16 "x"
+#define PRId32 "d"
+#define PRIi32 "i"
+#define PRIu32 "u"
+#define PRIx32 "x"
+#define PRIX32 "X"
+#define SCNd32 "d"
+#define SCNu32 "u"
+#define SCNx32 "x"
+#if defined(_WIN32)
+#define _S2_P64 "ll"
+#else
+#define _S2_P64 "l"
+#endif
+#define PRId64 _S2_P64 "d"
+#define PRIi64 _S2_P64 "i"
+#define PRIu64 _S2_P64 "u"
+#define PRIx64 _S2_P64 "x"
+#define PRIX64 _S2_P64 "X"
+#define PRIdPTR _S2_P64 "d"
+#define PRIuPTR _S2_P64 "u"
+#define PRIxPTR _S2_P64 "x"
+#define PRIdMAX _S2_P64 "d"
+#define PRIuMAX _S2_P64 "u"
+#define PRIxMAX _S2_P64 "x"
+#define SCNd64 _S2_P64 "d"
+#define SCNu64 _S2_P64 "u"
+#define SCNx64 _S2_P64 "x"
+intmax_t strtoimax(const char *, char **, int);
+uintmax_t strtoumax(const char *, char **, int);
+#endif
+@@@SHIMU_S2_HDR:limits.h
+#ifndef _S2_LIMITS_H
+#define _S2_LIMITS_H
+#define CHAR_BIT 8
+#define SCHAR_MIN (-128)
+#define SCHAR_MAX 127
+#define UCHAR_MAX 255
+#ifdef __CHAR_UNSIGNED__
+#define CHAR_MIN 0
+#define CHAR_MAX UCHAR_MAX
+#else
+#define CHAR_MIN SCHAR_MIN
+#define CHAR_MAX SCHAR_MAX
+#endif
+#define MB_LEN_MAX 16
+#define SHRT_MIN (-32768)
+#define SHRT_MAX 32767
+#define USHRT_MAX 65535
+#define INT_MIN (-2147483647 - 1)
+#define INT_MAX 2147483647
+#define UINT_MAX 4294967295U
+#if defined(_WIN32)
+#define LONG_MIN (-2147483647L - 1L)
+#define LONG_MAX 2147483647L
+#define ULONG_MAX 4294967295UL
+#else
+#define LONG_MIN (-9223372036854775807L - 1L)
+#define LONG_MAX 9223372036854775807L
+#define ULONG_MAX 18446744073709551615UL
+#endif
+#define LLONG_MIN (-9223372036854775807LL - 1LL)
+#define LLONG_MAX 9223372036854775807LL
+#define ULLONG_MAX 18446744073709551615ULL
+#if defined(__APPLE__)
+#define PATH_MAX 1024
+#else
+#define PATH_MAX 4096
+#endif
+#define NAME_MAX 255
+#define SSIZE_MAX 9223372036854775807LL
+#endif
+@@@SHIMU_S2_HDR:math.h
+#ifndef _S2_MATH_H
+#define _S2_MATH_H
+#define HUGE_VAL (1e308 * 1e308)
+#define INFINITY (1e308 * 1e308)
+#define NAN (0.0 / 0.0)
+#define M_E 2.71828182845904523536
+#define M_LN2 0.69314718055994530942
+#define M_PI 3.14159265358979323846
+#define M_SQRT2 1.41421356237309504880
+double fabs(double), floor(double), ceil(double), trunc(double), round(double), sqrt(double),
+       pow(double, double), exp(double), log(double), log10(double), log2(double),
+       sin(double), cos(double), tan(double), asin(double), acos(double), atan(double),
+       atan2(double, double), sinh(double), cosh(double), tanh(double), fmod(double, double),
+       ldexp(double, int), frexp(double, int *), modf(double, double *),
+       hypot(double, double), copysign(double, double), fmin(double, double), fmax(double, double);
+float fabsf(float), floorf(float), ceilf(float), sqrtf(float), powf(float, float), expf(float),
+      logf(float), sinf(float), cosf(float), tanf(float), atan2f(float, float), fmodf(float, float);
+long double ldexpl(long double, int);
+int isnan(double), isinf(double);
+#endif
+@@@SHIMU_S2_HDR:netdb.h
+#ifndef _S2_NETDB_H
+#define _S2_NETDB_H
+#include <sys/socket.h>
+#include <netinet/in.h>
+#define AI_PASSIVE 1
+#define AI_CANONNAME 2
+#define AI_NUMERICHOST 4
+#if defined(__APPLE__)
+#define AI_ADDRCONFIG 0x0400
+#define AI_NUMERICSERV 0x1000
+struct addrinfo {
+  int ai_flags, ai_family, ai_socktype, ai_protocol; socklen_t ai_addrlen;
+  char *ai_canonname; struct sockaddr *ai_addr; struct addrinfo *ai_next;
+};
+#else
+#define AI_ADDRCONFIG 0x0020
+#define AI_NUMERICSERV 0x0400
+struct addrinfo {
+  int ai_flags, ai_family, ai_socktype, ai_protocol; socklen_t ai_addrlen;
+  struct sockaddr *ai_addr; char *ai_canonname; struct addrinfo *ai_next;
+};
+#endif
+int getaddrinfo(const char *, const char *, const struct addrinfo *, struct addrinfo **);
+void freeaddrinfo(struct addrinfo *);
+const char *gai_strerror(int);
+#endif
+@@@SHIMU_S2_HDR:poll.h
+#ifndef _S2_POLL_H
+#define _S2_POLL_H
+#define POLLIN 0x0001
+#define POLLPRI 0x0002
+#define POLLOUT 0x0004
+#define POLLERR 0x0008
+#define POLLHUP 0x0010
+#define POLLNVAL 0x0020
+#if defined(__APPLE__)
+typedef unsigned int nfds_t;
+#else
+typedef unsigned long nfds_t;
+#endif
+struct pollfd { int fd; short events, revents; };
+#if defined(_WIN32)
+#include <errno.h>
+static inline int poll(struct pollfd *f, nfds_t n, int t) { (void)f; (void)n; (void)t; errno = ENOSYS; return -1; }
+#else
+int poll(struct pollfd *, nfds_t, int);
+#endif
+#endif
+@@@SHIMU_S2_HDR:pwd.h
+#ifndef _S2_PWD_H
+#define _S2_PWD_H
+#include <sys/types.h>
+#if defined(__APPLE__)
+struct passwd {
+  char *pw_name, *pw_passwd;
+  uid_t pw_uid; gid_t pw_gid;
+  time_t pw_change;
+  char *pw_class, *pw_gecos, *pw_dir, *pw_shell;
+  time_t pw_expire;
+};
+struct passwd *getpwuid(uid_t);
+struct passwd *getpwnam(const char *);
+#elif defined(_WIN32)
+struct passwd { char *pw_name, *pw_passwd; uid_t pw_uid; gid_t pw_gid; char *pw_gecos, *pw_dir, *pw_shell; };
+static inline struct passwd *getpwuid(uid_t u) { (void)u; return NULL; }
+static inline struct passwd *getpwnam(const char *n) { (void)n; return NULL; }
+#else
+struct passwd { char *pw_name, *pw_passwd; uid_t pw_uid; gid_t pw_gid; char *pw_gecos, *pw_dir, *pw_shell; };
+struct passwd *getpwuid(uid_t);
+struct passwd *getpwnam(const char *);
+#endif
+#endif
+@@@SHIMU_S2_HDR:regex.h
+#ifndef _S2_REGEX_H
+#define _S2_REGEX_H
+#include <stddef.h>
+#define REG_EXTENDED 1
+#define REG_ICASE 2
+#define REG_NOTBOL 1
+#define REG_NOTEOL 2
+#define REG_NOMATCH 1
+#define REG_BADPAT 2
+#if defined(__APPLE__)
+#define REG_NOSUB 4
+#define REG_NEWLINE 8
+typedef long long regoff_t;
+typedef struct { int re_magic; size_t re_nsub; const char *re_endp; void *re_g; } regex_t;
+#else
+#define REG_NEWLINE 4
+#define REG_NOSUB 8
+typedef int regoff_t;
+typedef struct { unsigned long long __opaque[8]; } regex_t;
+#endif
+typedef struct { regoff_t rm_so, rm_eo; } regmatch_t;
+#if defined(_WIN32)
+static inline int regcomp(regex_t *p, const char *r, int f) { (void)p; (void)r; (void)f; return REG_BADPAT; }
+static inline int regexec(const regex_t *p, const char *s, size_t n, regmatch_t m[], int f) { (void)p; (void)s; (void)n; (void)m; (void)f; return REG_NOMATCH; }
+static inline size_t regerror(int e, const regex_t *p, char *b, size_t sz) {
+  const char *s = "regex unavailable"; size_t i = 0; (void)e; (void)p;
+  if (b && sz) { while (s[i] && i + 1 < sz) { b[i] = s[i]; i++; } b[i] = '\0'; }
+  while (s[i]) i++;
+  return i + 1;
+}
+static inline void regfree(regex_t *p) { (void)p; }
+#else
+int regcomp(regex_t *, const char *, int), regexec(const regex_t *, const char *, size_t, regmatch_t[], int);
+size_t regerror(int, const regex_t *, char *, size_t);
+void regfree(regex_t *);
+#endif
+#endif
+@@@SHIMU_S2_HDR:setjmp.h
+#ifndef _S2_SETJMP_H
+#define _S2_SETJMP_H
+#if defined(__S1_STATIC__)
+typedef long jmp_buf[8];
+int _s1_setjmp(long *);
+void _s1_longjmp(long *, int);
+#define setjmp(e) _s1_setjmp(e)
+#define _setjmp(e) _s1_setjmp(e)
+void longjmp(jmp_buf, int);
+#define _longjmp(e, v) _s1_longjmp(e, v)
+#elif defined(_WIN32)
+typedef long long jmp_buf[32];
+int _setjmp(jmp_buf, void *);
+#define setjmp(e) _setjmp((e), (void *)0)
+void longjmp(jmp_buf, int);
+#else
+#if defined(__APPLE__)
+typedef int jmp_buf[48];
+#elif defined(__linux__) && defined(__aarch64__)
+typedef long jmp_buf[40];
+#else
+typedef long jmp_buf[32];
+int _s1_setjmp(long *);
+void _s1_longjmp(long *, int);
+#endif
+int setjmp(jmp_buf);
+int _setjmp(jmp_buf);
+void longjmp(jmp_buf, int);
+void _longjmp(jmp_buf, int);
+#endif
+#endif
+@@@SHIMU_S2_HDR:signal.h
+#ifndef _S2_SIGNAL_H
+#define _S2_SIGNAL_H
+#include <sys/types.h>
+typedef int sig_atomic_t;
+typedef void (*sighandler_t)(int);
+#define SIG_DFL ((void (*)(int))0)
+#define SIG_IGN ((void (*)(int))1)
+#define SIG_ERR ((void (*)(int))-1)
+#define SIGHUP 1
+#define SIGINT 2
+#define SIGQUIT 3
+#define SIGILL 4
+#define SIGTRAP 5
+#define SIGABRT 6
+#define SIGFPE 8
+#define SIGKILL 9
+#define SIGSEGV 11
+#define SIGPIPE 13
+#define SIGALRM 14
+#define SIGTERM 15
+sighandler_t signal(int, sighandler_t);
+int raise(int);
+#if defined(__APPLE__)
+#define SIGBUS 10
+#define SIGSTOP 17
+#define SIGTSTP 18
+#define SIGCONT 19
+#define SIGCHLD 20
+#define SIGUSR1 30
+#define SIGUSR2 31
+#define SA_RESTART 0x0002
+#define SA_RESETHAND 0x0004
+#define SA_NOCLDSTOP 0x0008
+#define SA_NODEFER 0x0010
+#define SA_SIGINFO 0x0040
+typedef unsigned int sigset_t;
+struct sigaction { void (*sa_handler)(int); sigset_t sa_mask; int sa_flags; };
+static inline int sigemptyset(sigset_t *s) { if (s) *s = 0; return 0; }
+static inline int sigfillset(sigset_t *s) { if (s) *s = ~0U; return 0; }
+static inline int sigaddset(sigset_t *s, int g) { if (s && g > 0 && g < 32) *s |= (1U << (g - 1)); return 0; }
+int sigaction(int, const struct sigaction *, struct sigaction *), kill(pid_t, int);
+#else
+#define SIGBUS 7
+#define SIGUSR1 10
+#define SIGUSR2 12
+#define SIGCHLD 17
+#define SIGCONT 18
+#define SIGSTOP 19
+#define SIGTSTP 20
+#define SA_NOCLDSTOP 1
+#define SA_SIGINFO 4
+#define SA_RESTART 0x10000000
+#define SA_NODEFER 0x40000000
+#define SA_RESETHAND 0x80000000U
+#if defined(_WIN32)
+#include <errno.h>
+typedef unsigned int sigset_t;
+struct sigaction { void (*sa_handler)(int); sigset_t sa_mask; int sa_flags; };
+static inline int sigemptyset(sigset_t *s) { if (s) *s = 0; return 0; }
+static inline int sigaction(int g, const struct sigaction *a, struct sigaction *o) {
+  sighandler_t p;
+  if (o) { o->sa_handler = SIG_DFL; o->sa_mask = 0; o->sa_flags = 0; }
+  if (!a) return 0;
+  p = signal(g, a->sa_handler);
+  if (o && p != SIG_ERR) o->sa_handler = p;
+  return p == SIG_ERR ? -1 : 0;
+}
+static inline int kill(pid_t p, int g) { (void)p; (void)g; errno = ENOSYS; return -1; }
+#else
+typedef struct { unsigned long __val[16]; } sigset_t;
+struct sigaction { void (*sa_handler)(int); sigset_t sa_mask; int sa_flags; void (*sa_restorer)(void); };
+int sigemptyset(sigset_t *), sigfillset(sigset_t *), sigaddset(sigset_t *, int),
+    sigdelset(sigset_t *, int), sigaction(int, const struct sigaction *, struct sigaction *), kill(pid_t, int);
+#endif
+#endif
+#endif
+@@@SHIMU_S2_HDR:stdarg.h
+#ifndef _S2_STDARG_H
+#define _S2_STDARG_H
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(__SHIMU_STAGE2__)
+typedef __builtin_va_list va_list;
+#elif defined(__linux__) && defined(__x86_64__)
+typedef struct {
+  unsigned int gp_offset, fp_offset;
+  void *overflow_arg_area, *reg_save_area;
+} __s2_va_elem;
+typedef __s2_va_elem va_list[1];
+#elif defined(__linux__) && defined(__aarch64__)
+typedef struct {
+  void *__stack, *__gr_top, *__vr_top;
+  int __gr_offs, __vr_offs;
+} __s2_va_elem;
+typedef __s2_va_elem va_list[1];
+#else
+typedef char *va_list;
+#endif
+#define va_start(ap, last) __builtin_va_start(ap, last)
+#define va_copy(d, s) __builtin_va_copy(d, s)
+#define va_arg(ap, T) __builtin_va_arg(ap, T)
+#define va_end(ap) __builtin_va_end(ap)
+#endif
+@@@SHIMU_S2_HDR:stdbool.h
+#ifndef _S2_STDBOOL_H
+#define _S2_STDBOOL_H
+#define bool _Bool
+#define true 1
+#define false 0
+#define __bool_true_false_are_defined 1
+#endif
+@@@SHIMU_S2_HDR:stddef.h
+#ifndef _S2_STDDEF_H
+#define _S2_STDDEF_H
+#ifndef NULL
+#define NULL ((void *)0)
+#endif
+#if defined(_WIN32)
+typedef unsigned long long size_t;
+typedef long long ptrdiff_t;
+typedef unsigned short wchar_t;
+#else
+typedef unsigned long size_t;
+typedef long ptrdiff_t;
+typedef int wchar_t;
+#endif
+#define offsetof(t, m) __builtin_offsetof(t, m)
+#endif
+@@@SHIMU_S2_HDR:stdint.h
+#ifndef _S2_STDINT_H
+#define _S2_STDINT_H
+typedef signed char int8_t;
+typedef unsigned char uint8_t;
+typedef short int16_t;
+typedef unsigned short uint16_t;
+typedef int int32_t;
+typedef unsigned int uint32_t;
+#if defined(_WIN32)
+typedef long long int64_t, intptr_t, intmax_t;
+typedef unsigned long long uint64_t, uintptr_t, uintmax_t;
+#define INT64_MIN (-9223372036854775807LL - 1LL)
+#define INT64_MAX 9223372036854775807LL
+#define UINT64_MAX 18446744073709551615ULL
+#define INT64_C(x) x##LL
+#define UINT64_C(x) x##ULL
+#else
+typedef long int64_t, intptr_t, intmax_t;
+typedef unsigned long uint64_t, uintptr_t, uintmax_t;
+#define INT64_MIN (-9223372036854775807L - 1L)
+#define INT64_MAX 9223372036854775807L
+#define UINT64_MAX 18446744073709551615UL
+#define INT64_C(x) x##L
+#define UINT64_C(x) x##UL
+#endif
+typedef int8_t int_least8_t, int_fast8_t;
+typedef uint8_t uint_least8_t, uint_fast8_t;
+typedef int16_t int_least16_t;
+typedef uint16_t uint_least16_t;
+typedef int32_t int_least32_t;
+typedef uint32_t uint_least32_t;
+typedef int64_t int_least64_t, int_fast16_t, int_fast32_t, int_fast64_t;
+typedef uint64_t uint_least64_t, uint_fast16_t, uint_fast32_t, uint_fast64_t;
+#define INT8_MIN (-128)
+#define INT8_MAX 127
+#define UINT8_MAX 255U
+#define INT16_MIN (-32768)
+#define INT16_MAX 32767
+#define UINT16_MAX 65535U
+#define INT32_MIN (-2147483647 - 1)
+#define INT32_MAX 2147483647
+#define UINT32_MAX 4294967295U
+#define INT8_C(x) x
+#define UINT8_C(x) x
+#define INT16_C(x) x
+#define UINT16_C(x) x
+#define INT32_C(x) x
+#define UINT32_C(x) x##U
+#define INTMAX_C(x) INT64_C(x)
+#define UINTMAX_C(x) UINT64_C(x)
+#define SIZE_MAX UINT64_MAX
+#define PTRDIFF_MIN INT64_MIN
+#define PTRDIFF_MAX INT64_MAX
+#define INTPTR_MIN INT64_MIN
+#define INTPTR_MAX INT64_MAX
+#define UINTPTR_MAX UINT64_MAX
+#define INTMAX_MIN INT64_MIN
+#define INTMAX_MAX INT64_MAX
+#define UINTMAX_MAX UINT64_MAX
+#endif
+@@@SHIMU_S2_HDR:stdio.h
+#ifndef _S2_STDIO_H
+#define _S2_STDIO_H
+#include <stddef.h>
+#include <stdarg.h>
+#include <sys/types.h>
+#define EOF (-1)
+#define SEEK_SET 0
+#define SEEK_CUR 1
+#define SEEK_END 2
+#define BUFSIZ 4096
+#define FILENAME_MAX 4096
+#define _IOFBF 0
+#define _IOLBF 1
+#define _IONBF 2
+#if defined(_WIN32)
+typedef struct _iobuf {
+  char *_ptr; int _cnt; char *_base;
+  int _flag, _file, _charbuf, _bufsiz; char *_tmpfname;
+} FILE;
+FILE *__iob_func(void);
+#define stdin (&__iob_func()[0])
+#define stdout (&__iob_func()[1])
+#define stderr (&__iob_func()[2])
+#elif defined(__APPLE__)
+typedef struct __sFILE FILE;
+extern FILE *__stdinp, *__stdoutp, *__stderrp;
+#define stdin __stdinp
+#define stdout __stdoutp
+#define stderr __stderrp
+#else
+typedef struct _s2_file {
+  int fd, flags, eof, err, has_unget, unget_ch;
+  unsigned char buf[4096]; int pos, len;
+} FILE;
+extern FILE *stdin, *stdout, *stderr;
+#endif
+FILE *fopen(const char *, const char *), *freopen(const char *, const char *, FILE *), *tmpfile(void);
+size_t fread(void *, size_t, size_t, FILE *), fwrite(const void *, size_t, size_t, FILE *);
+long ftell(FILE *);
+char *fgets(char *, int, FILE *);
+void rewind(FILE *), clearerr(FILE *), perror(const char *);
+int fclose(FILE *), fflush(FILE *), setvbuf(FILE *, char *, int, size_t), fseek(FILE *, long, int),
+    feof(FILE *), ferror(FILE *), fgetc(FILE *), getc(FILE *), getchar(void), ungetc(int, FILE *),
+    fputc(int, FILE *), putc(int, FILE *), putchar(int), fputs(const char *, FILE *), puts(const char *),
+    remove(const char *), rename(const char *, const char *),
+    sprintf(char *, const char *, ...), vsprintf(char *, const char *, va_list),
+    fprintf(FILE *, const char *, ...), vfprintf(FILE *, const char *, va_list),
+    printf(const char *, ...), vprintf(const char *, va_list),
+    sscanf(const char *, const char *, ...), fscanf(FILE *, const char *, ...), scanf(const char *, ...);
+#if defined(_WIN32)
+int _vsnprintf(char *, size_t, const char *, va_list), _vscprintf(const char *, va_list),
+    _fileno(FILE *), _pclose(FILE *), _fseeki64(FILE *, long long, int);
+FILE *_fdopen(int, const char *), *_popen(const char *, const char *);
+long long _ftelli64(FILE *);
+static inline int vsnprintf(char *b, size_t sz, const char *f, va_list ap) {
+  int n; va_list a2; va_copy(a2, ap);
+  if (b && sz) { n = _vsnprintf(b, sz, f, ap); if (n >= 0 && (size_t)n < sz) { va_end(a2); return n; } b[sz - 1] = '\0'; }
+  n = _vscprintf(f, a2); va_end(a2); return n;
+}
+static inline int snprintf(char *b, size_t sz, const char *f, ...) {
+  int n; va_list ap; va_start(ap, f); n = vsnprintf(b, sz, f, ap); va_end(ap); return n;
+}
+static inline int fileno(FILE *f) { return _fileno(f); }
+static inline FILE *fdopen(int fd, const char *m) { return _fdopen(fd, m); }
+static inline FILE *popen(const char *c, const char *m) { return _popen(c, m); }
+static inline int pclose(FILE *f) { return _pclose(f); }
+static inline int fseeko(FILE *f, off_t o, int w) { return _fseeki64(f, (long long)o, w); }
+static inline off_t ftello(FILE *f) { return (off_t)_ftelli64(f); }
+#else
+int vsnprintf(char *, size_t, const char *, va_list), snprintf(char *, size_t, const char *, ...),
+    fileno(FILE *), pclose(FILE *), fseeko(FILE *, off_t, int);
+FILE *fdopen(int, const char *), *popen(const char *, const char *);
+off_t ftello(FILE *);
+#endif
+#endif
+@@@SHIMU_S2_HDR:stdlib.h
+#ifndef _S2_STDLIB_H
+#define _S2_STDLIB_H
+#include <stddef.h>
+#define EXIT_SUCCESS 0
+#define EXIT_FAILURE 1
+#define RAND_MAX 2147483647
+void *malloc(size_t), *calloc(size_t, size_t), *realloc(void *, size_t), free(void *), abort(void),
+     exit(int), _Exit(int), srand(unsigned int),
+     qsort(void *, size_t, size_t, int (*)(const void *, const void *)),
+     *bsearch(const void *, const void *, size_t, size_t, int (*)(const void *, const void *));
+int atoi(const char *), abs(int), rand(void), system(const char *);
+#if defined(__linux__) && defined(__SHIMU_STAGE2__) && !defined(__S1_STATIC__)
+extern int __cxa_atexit(void (*)(void *), void *, void *);
+static inline int atexit(void (*fn)(void)) { return __cxa_atexit((void (*)(void *))fn, (void *)0, (void *)0); }
+#else
+int atexit(void (*)(void));
+#endif
+long atol(const char *), strtol(const char *, char **, int), labs(long);
+unsigned long strtoul(const char *, char **, int);
+long long atoll(const char *), llabs(long long);
+double atof(const char *), strtod(const char *, char **);
+float strtof(const char *, char **);
+long double strtold(const char *, char **);
+char *getenv(const char *);
+#if defined(_WIN32)
+long long _strtoi64(const char *, char **, int);
+unsigned long long _strtoui64(const char *, char **, int);
+int _putenv(const char *), _open(const char *, int, ...), _mkdir(const char *), _getpid(void);
+char *_fullpath(char *, const char *, size_t);
+static inline long long strtoll(const char *s, char **e, int b) { return _strtoi64(s, e, b); }
+static inline unsigned long long strtoull(const char *s, char **e, int b) { return _strtoui64(s, e, b); }
+static inline int setenv(const char *k, const char *v, int ov) {
+  size_t kl = 0, vl = 0, i; char *b; int r;
+  if (!k || !*k) return -1;
+  if (!ov && getenv(k)) return 0;
+  while (k[kl]) kl++;
+  if (v) while (v[vl]) vl++;
+  b = (char *)malloc(kl + vl + 2);
+  if (!b) return -1;
+  for (i = 0; i < kl; i++) b[i] = k[i];
+  b[kl] = '=';
+  for (i = 0; i < vl; i++) b[kl + 1 + i] = v[i];
+  b[kl + 1 + vl] = '\0';
+  r = _putenv(b); free(b); return r;
+}
+static inline int unsetenv(const char *k) { return setenv(k, "", 1); }
+static inline char *realpath(const char *p, char *r) { return p ? _fullpath(r, p, r ? 4096 : 0) : NULL; }
+static inline int __s2_wt(char *t, int dir) {
+  static unsigned int seq = 0;
+  size_t n = 0; int tr;
+  if (!t) return -1;
+  while (t[n]) n++;
+  if (n < 6) return -1;
+  for (tr = 0; tr < 64; tr++) {
+    unsigned int v = (unsigned int)_getpid() * 2654435761U + (++seq) * 40503U; int i;
+    for (i = 0; i < 6; i++) { unsigned int d = (v >> (i * 5)) & 31U; t[n - 6 + (size_t)i] = (char)(d < 10 ? ('0' + d) : ('a' + d - 10)); }
+    if (dir) { if (_mkdir(t) == 0) return 0; }
+    else { int fd = _open(t, 0x8502, 0600); if (fd >= 0) return fd; }
+  }
+  return -1;
+}
+static inline int mkstemp(char *t) { return __s2_wt(t, 0); }
+static inline char *mkdtemp(char *t) { return __s2_wt(t, 1) == 0 ? t : NULL; }
+#else
+long long strtoll(const char *, char **, int);
+unsigned long long strtoull(const char *, char **, int);
+int setenv(const char *, const char *, int), unsetenv(const char *), putenv(char *), mkstemp(char *);
+char *realpath(const char *, char *), *mkdtemp(char *);
+#if defined(__linux__) && defined(__SHIMU_STAGE2__) && !defined(__S1_STATIC__)
+static inline char *__s2_realpath(const char *p, char *out) {
+  char *b = out ? out : (char *)malloc(4096);
+  char *r;
+  if (!b) return NULL;
+  r = realpath(p, b);
+  if (!r && !out) free(b);
+  return r;
+}
+#define realpath(p, out) __s2_realpath((p), (out))
+#endif
+#endif
+#endif
+@@@SHIMU_S2_HDR:string.h
+#ifndef _S2_STRING_H
+#define _S2_STRING_H
+#include <stddef.h>
+void *memcpy(void *, const void *, size_t), *memmove(void *, const void *, size_t),
+     *memset(void *, int, size_t), *memchr(const void *, int, size_t);
+size_t strlen(const char *), strnlen(const char *, size_t), strspn(const char *, const char *), strcspn(const char *, const char *);
+int memcmp(const void *, const void *, size_t), strcmp(const char *, const char *), strncmp(const char *, const char *, size_t);
+char *strcpy(char *, const char *), *strncpy(char *, const char *, size_t),
+     *strcat(char *, const char *), *strncat(char *, const char *, size_t),
+     *strchr(const char *, int), *strrchr(const char *, int), *strpbrk(const char *, const char *),
+     *strstr(const char *, const char *), *strtok(char *, const char *), *strerror(int);
+#if defined(_WIN32)
+char *_strdup(const char *);
+int _stricmp(const char *, const char *), _strnicmp(const char *, const char *, size_t);
+static inline char *strdup(const char *s) { return _strdup(s); }
+static inline int strcasecmp(const char *a, const char *b) { return _stricmp(a, b); }
+static inline int strncasecmp(const char *a, const char *b, size_t n) { return _strnicmp(a, b, n); }
+#else
+char *strdup(const char *), *strndup(const char *, size_t);
+int strcasecmp(const char *, const char *), strncasecmp(const char *, const char *, size_t);
+#endif
+#endif
+@@@SHIMU_S2_HDR:termios.h
+#ifndef _S2_TERMIOS_H
+#define _S2_TERMIOS_H
+#define TCSANOW 0
+#define TCSADRAIN 1
+#define TCSAFLUSH 2
+#if defined(__APPLE__)
+typedef unsigned long tcflag_t, speed_t;
+typedef unsigned char cc_t;
+#define VMIN 16
+#define VTIME 17
+#define IGNBRK 0x0001UL
+#define BRKINT 0x0002UL
+#define PARMRK 0x0008UL
+#define ISTRIP 0x0020UL
+#define INLCR 0x0040UL
+#define IGNCR 0x0080UL
+#define ICRNL 0x0100UL
+#define IXON 0x0200UL
+#define OPOST 0x0001UL
+#define CSIZE 0x0300UL
+#define CS8 0x0300UL
+#define PARENB 0x1000UL
+#define ECHO 0x0008UL
+#define ECHONL 0x0010UL
+#define ISIG 0x0080UL
+#define ICANON 0x0100UL
+#define IEXTEN 0x0400UL
+struct termios {
+  tcflag_t c_iflag, c_oflag, c_cflag, c_lflag;
+  cc_t c_cc[20];
+  speed_t c_ispeed, c_ospeed;
+};
+#else
+typedef unsigned int tcflag_t, speed_t;
+typedef unsigned char cc_t;
+#define VTIME 5
+#define VMIN 6
+#define IGNBRK 0000001U
+#define BRKINT 0000002U
+#define PARMRK 0000010U
+#define ISTRIP 0000040U
+#define INLCR 0000100U
+#define IGNCR 0000200U
+#define ICRNL 0000400U
+#define IXON 0002000U
+#define OPOST 0000001U
+#define CSIZE 0000060U
+#define CS8 0000060U
+#define PARENB 0000400U
+#define ISIG 0000001U
+#define ICANON 0000002U
+#define ECHO 0000010U
+#define ECHONL 0000100U
+#define IEXTEN 0100000U
+struct termios {
+  tcflag_t c_iflag, c_oflag, c_cflag, c_lflag;
+  cc_t c_line, c_cc[32];
+  speed_t c_ispeed, c_ospeed;
+};
+#endif
+int tcgetattr(int, struct termios *);
+int tcsetattr(int, int, const struct termios *);
+#endif
+@@@SHIMU_S2_HDR:time.h
+#ifndef _S2_TIME_H
+#define _S2_TIME_H
+#include <stddef.h>
+#include <sys/types.h>
+#define CLOCKS_PER_SEC 1000000L
+#define CLOCK_REALTIME 0
+#if defined(__APPLE__)
+#define CLOCK_MONOTONIC 6
+#else
+#define CLOCK_MONOTONIC 1
+#endif
+struct timespec { time_t tv_sec; long tv_nsec; };
+struct tm {
+  int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_wday, tm_yday, tm_isdst;
+#if !defined(_WIN32)
+  long tm_gmtoff; const char *tm_zone;
+#endif
+};
+#if defined(_WIN32)
+time_t _time64(time_t *), _mktime64(struct tm *);
+struct tm *_localtime64(const time_t *), *_gmtime64(const time_t *);
+unsigned long long GetTickCount64(void);
+void Sleep(unsigned int);
+static inline time_t time(time_t *t) { return _time64(t); }
+static inline struct tm *localtime(const time_t *t) { return _localtime64(t); }
+static inline struct tm *gmtime(const time_t *t) { return _gmtime64(t); }
+static inline time_t mktime(struct tm *t) { return _mktime64(t); }
+static inline int clock_gettime(clockid_t c, struct timespec *ts) {
+  if (!ts) return -1;
+  if (c == CLOCK_MONOTONIC) { unsigned long long m = GetTickCount64(); ts->tv_sec = (time_t)(m / 1000ULL); ts->tv_nsec = (long)((m % 1000ULL) * 1000000ULL); }
+  else { ts->tv_sec = _time64((time_t *)0); ts->tv_nsec = 0; }
+  return 0;
+}
+static inline int nanosleep(const struct timespec *rq, struct timespec *rm) {
+  unsigned long long m; (void)rm; if (!rq) return -1;
+  m = (unsigned long long)rq->tv_sec * 1000ULL + (unsigned long long)(rq->tv_nsec + 999999L) / 1000000ULL;
+  if (!m && rq->tv_nsec > 0) m = 1ULL;
+  Sleep((unsigned int)m); return 0;
+}
+#else
+time_t time(time_t *), mktime(struct tm *);
+struct tm *localtime(const time_t *), *gmtime(const time_t *), *localtime_r(const time_t *, struct tm *), *gmtime_r(const time_t *, struct tm *);
+int clock_gettime(clockid_t, struct timespec *), nanosleep(const struct timespec *, struct timespec *);
+#endif
+clock_t clock(void);
+double difftime(time_t, time_t);
+size_t strftime(char *, size_t, const char *, const struct tm *);
+#endif
+@@@SHIMU_S2_HDR:unistd.h
+#ifndef _S2_UNISTD_H
+#define _S2_UNISTD_H
+#include <stddef.h>
+#include <sys/types.h>
+#define STDIN_FILENO 0
+#define STDOUT_FILENO 1
+#define STDERR_FILENO 2
+#define F_OK 0
+#define X_OK 1
+#define W_OK 2
+#define R_OK 4
+#ifndef SEEK_SET
+#define SEEK_SET 0
+#define SEEK_CUR 1
+#define SEEK_END 2
+#endif
+#if defined(__APPLE__)
+#define _SC_OPEN_MAX 5
+#define _SC_PAGESIZE 29
+#define _SC_PAGE_SIZE 29
+#define _SC_NPROCESSORS_ONLN 58
+#else
+#define _SC_OPEN_MAX 4
+#define _SC_PAGESIZE 30
+#define _SC_PAGE_SIZE 30
+#define _SC_NPROCESSORS_ONLN 84
+#endif
+#if defined(_WIN32)
+#include <errno.h>
+extern char **_environ;
+#define environ _environ
+int _read(int, void *, unsigned int), _write(int, const void *, unsigned int), _close(int),
+    _unlink(const char *), _rmdir(const char *), _access(const char *, int), _isatty(int),
+    _chdir(const char *), _dup(int), _dup2(int, int), _pipe(int *, unsigned int, int),
+    _getpid(void), _chsize_s(int, long long);
+long long _lseeki64(int, long long, int);
+char *_getcwd(char *, int);
+void _exit(int), Sleep(unsigned int);
+static inline ssize_t read(int f, void *b, size_t n) { return (ssize_t)_read(f, b, (unsigned int)n); }
+static inline ssize_t write(int f, const void *b, size_t n) { return (ssize_t)_write(f, b, (unsigned int)n); }
+static inline off_t lseek(int f, off_t o, int w) { return (off_t)_lseeki64(f, (long long)o, w); }
+static inline char *getcwd(char *b, size_t n) { return _getcwd(b, (int)n); }
+static inline int close(int f) { return _close(f); }
+static inline int unlink(const char *p) { return _unlink(p); }
+static inline int rmdir(const char *p) { return _rmdir(p); }
+static inline int access(const char *p, int m) { return _access(p, m & 6); }
+static inline int isatty(int f) { return _isatty(f); }
+static inline int chdir(const char *p) { return _chdir(p); }
+static inline int dup(int f) { return _dup(f); }
+static inline int dup2(int a, int b) { return _dup2(a, b); }
+static inline int pipe(int f[2]) { return _pipe(f, 4096U, 0x8000); }
+static inline int ftruncate(int f, off_t l) { return _chsize_s(f, (long long)l) == 0 ? 0 : -1; }
+static inline int fsync(int f) { (void)f; return 0; }
+static inline int fchmod(int f, mode_t m) { (void)f; (void)m; return 0; }
+static inline int setpgid(pid_t p, pid_t g) { (void)p; (void)g; return 0; }
+static inline pid_t getpid(void) { return (pid_t)_getpid(); }
+static inline pid_t getppid(void) { return 0; }
+static inline uid_t getuid(void) { return 0; }
+static inline uid_t geteuid(void) { return 0; }
+static inline gid_t getgid(void) { return 0; }
+static inline gid_t getegid(void) { return 0; }
+static inline pid_t fork(void) { errno = ENOSYS; return -1; }
+static inline int execvp(const char *f, char *const a[]) { (void)f; (void)a; errno = ENOSYS; return -1; }
+static inline int execve(const char *p, char *const a[], char *const e[]) { (void)p; (void)a; (void)e; errno = ENOSYS; return -1; }
+static inline int execlp(const char *f, const char *a, ...) { (void)f; (void)a; errno = ENOSYS; return -1; }
+static inline int symlink(const char *t, const char *l) { (void)t; (void)l; errno = ENOSYS; return -1; }
+static inline ssize_t readlink(const char *p, char *b, size_t n) { (void)p; (void)b; (void)n; errno = ENOSYS; return -1; }
+static inline unsigned int sleep(unsigned int s) { Sleep(s * 1000U); return 0; }
+static inline int usleep(useconds_t u) { Sleep((u + 999U) / 1000U); return 0; }
+static inline int gethostname(char *b, size_t n) {
+  const char *h = "windows"; size_t i = 0;
+  if (!b || !n) return -1;
+  while (h[i] && i + 1 < n) { b[i] = h[i]; i++; }
+  b[i] = '\0'; return 0;
+}
+static inline long sysconf(int n) { return n == _SC_PAGESIZE ? 4096 : n == _SC_OPEN_MAX ? 512 : n == _SC_NPROCESSORS_ONLN ? 1 : -1; }
+#else
+extern char **environ;
+ssize_t read(int, void *, size_t), write(int, const void *, size_t), readlink(const char *, char *, size_t);
+off_t lseek(int, off_t, int);
+char *getcwd(char *, size_t);
+pid_t fork(void), getpid(void), getppid(void);
+uid_t getuid(void), geteuid(void);
+gid_t getgid(void), getegid(void);
+int close(int), unlink(const char *), rmdir(const char *), access(const char *, int), isatty(int),
+    chdir(const char *), dup(int), dup2(int, int), pipe(int[2]), setpgid(pid_t, pid_t),
+    execvp(const char *, char *const[]), execve(const char *, char *const[], char *const[]),
+    execlp(const char *, const char *, ...), ftruncate(int, off_t), fsync(int),
+    symlink(const char *, const char *), gethostname(char *, size_t), usleep(useconds_t);
+void _exit(int);
+long sysconf(int);
+unsigned int sleep(unsigned int);
+#endif
+#endif
+@@@SHIMU_S2_HDR:windows.h
+#ifndef _S2_WINDOWS_H
+#define _S2_WINDOWS_H
+#include <stddef.h>
+#include <stdint.h>
+#define WINAPI
+#define CALLBACK
+#define APIENTRY
+#ifndef TRUE
+#define TRUE 1
+#define FALSE 0
+#endif
+typedef void *HANDLE, *HWND, *HDC, *HMODULE, *HINSTANCE, *HBRUSH, *HCURSOR, *HICON, *HMENU, *LPVOID;
+typedef const void *LPCVOID;
+typedef unsigned char BYTE;
+typedef unsigned short WORD, ATOM;
+typedef unsigned int DWORD, UINT, ULONG;
+typedef int BOOL, LONG;
+typedef unsigned long long WPARAM, ULONGLONG, ULONG_PTR, SIZE_T;
+typedef long long LPARAM, LRESULT, (*FARPROC)(void);
+typedef const char *LPCSTR;
+typedef char *LPSTR;
+typedef LRESULT (*WNDPROC)(HWND, UINT, WPARAM, LPARAM);
+#define INVALID_HANDLE_VALUE ((HANDLE)(long long)-1)
+#define STD_INPUT_HANDLE ((DWORD)-10)
+#define STD_OUTPUT_HANDLE ((DWORD)-11)
+#define STD_ERROR_HANDLE ((DWORD)-12)
+#define ENABLE_ECHO_INPUT 0x0004U
+#define LOWORD(l) ((WORD)((ULONG_PTR)(l) & 0xFFFFU))
+#define HIWORD(l) ((WORD)(((ULONG_PTR)(l) >> 16) & 0xFFFFU))
+#define WM_DESTROY 0x0002U
+#define WM_CLOSE 0x0010U
+#define WM_QUIT 0x0012U
+#define WM_KEYDOWN 0x0100U
+#define WM_KEYUP 0x0101U
+#define WM_CHAR 0x0102U
+#define WM_MOUSEMOVE 0x0200U
+#define WM_LBUTTONDOWN 0x0201U
+#define WM_LBUTTONUP 0x0202U
+#define WM_RBUTTONDOWN 0x0204U
+#define WM_RBUTTONUP 0x0205U
+#define WM_MBUTTONDOWN 0x0207U
+#define WM_MBUTTONUP 0x0208U
+#define WM_MOUSEWHEEL 0x020AU
+#define VK_BACK 0x08U
+#define VK_TAB 0x09U
+#define VK_RETURN 0x0DU
+#define VK_SHIFT 0x10U
+#define VK_CONTROL 0x11U
+#define VK_MENU 0x12U
+#define VK_ESCAPE 0x1BU
+#define VK_SPACE 0x20U
+#define VK_LEFT 0x25U
+#define VK_UP 0x26U
+#define VK_RIGHT 0x27U
+#define VK_DOWN 0x28U
+#define WS_VISIBLE 0x10000000U
+#define WS_OVERLAPPEDWINDOW 0x00CF0000U
+#define CW_USEDEFAULT ((int)0x80000000)
+#define PM_REMOVE 0x0001U
+#define SW_SHOW 5
+#define BI_RGB 0U
+#define DIB_RGB_COLORS 0U
+#define SRCCOPY 0x00CC0020U
+typedef struct tagRECT { LONG left, top, right, bottom; } RECT;
+typedef struct tagPOINT { LONG x, y; } POINT;
+typedef struct tagMSG { HWND hwnd; UINT message; WPARAM wParam; LPARAM lParam; DWORD time; POINT pt; } MSG;
+typedef struct tagWNDCLASSA {
+  UINT style; WNDPROC lpfnWndProc; int cbClsExtra, cbWndExtra;
+  HINSTANCE hInstance; HICON hIcon; HCURSOR hCursor; HBRUSH hbrBackground;
+  LPCSTR lpszMenuName, lpszClassName;
+} WNDCLASSA;
+typedef struct tagRGBQUAD { BYTE rgbBlue, rgbGreen, rgbRed, rgbReserved; } RGBQUAD;
+typedef struct tagBITMAPINFOHEADER {
+  DWORD biSize; LONG biWidth, biHeight; WORD biPlanes, biBitCount;
+  DWORD biCompression, biSizeImage; LONG biXPelsPerMeter, biYPelsPerMeter;
+  DWORD biClrUsed, biClrImportant;
+} BITMAPINFOHEADER;
+typedef struct tagBITMAPINFO { BITMAPINFOHEADER bmiHeader; RGBQUAD bmiColors[1]; } BITMAPINFO;
+typedef struct _PROCESS_INFORMATION { HANDLE hProcess, hThread; DWORD dwProcessId, dwThreadId; } PROCESS_INFORMATION;
+typedef struct _STARTUPINFOA {
+  DWORD cb; LPSTR lpReserved, lpDesktop, lpTitle;
+  DWORD dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+  WORD wShowWindow, cbReserved2; BYTE *lpReserved2;
+  HANDLE hStdInput, hStdOutput, hStdError;
+} STARTUPINFOA;
+HANDLE GetStdHandle(DWORD);
+BOOL GetConsoleMode(HANDLE, DWORD *), SetConsoleMode(HANDLE, DWORD), FreeLibrary(HMODULE), CloseHandle(HANDLE),
+     CreateProcessA(LPCSTR, LPSTR, LPVOID, LPVOID, BOOL, DWORD, LPVOID, LPCSTR, STARTUPINFOA *, PROCESS_INFORMATION *),
+     GetExitCodeProcess(HANDLE, DWORD *), DestroyWindow(HWND), AdjustWindowRect(RECT *, DWORD, BOOL),
+     SetWindowTextA(HWND, LPCSTR), ShowWindow(HWND, int), UpdateWindow(HWND),
+     PeekMessageA(MSG *, HWND, UINT, UINT, UINT), GetMessageA(MSG *, HWND, UINT, UINT), TranslateMessage(const MSG *);
+HMODULE LoadLibraryA(LPCSTR), GetModuleHandleA(LPCSTR);
+FARPROC GetProcAddress(HMODULE, LPCSTR);
+DWORD GetModuleFileNameA(HMODULE, LPSTR, DWORD), GetLastError(void), WaitForSingleObject(HANDLE, DWORD), GetCurrentProcessId(void);
+void Sleep(DWORD), ExitProcess(UINT), PostQuitMessage(int);
+ULONGLONG GetTickCount64(void);
+ATOM RegisterClassA(const WNDCLASSA *);
+HWND CreateWindowExA(DWORD, LPCSTR, LPCSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, LPVOID);
+LRESULT DefWindowProcA(HWND, UINT, WPARAM, LPARAM), DispatchMessageA(const MSG *);
+HDC GetDC(HWND);
+int ReleaseDC(HWND, HDC),
+    StretchDIBits(HDC, int, int, int, int, int, int, int, int, const void *, const BITMAPINFO *, UINT, DWORD);
+#endif
+@@@SHIMU_S2_HDR:arpa/inet.h
+#ifndef _S2_ARPA_INET_H
+#define _S2_ARPA_INET_H
+#include <netinet/in.h>
+const char *inet_ntop(int, const void *, char *, socklen_t);
+int inet_pton(int, const char *, void *);
+in_addr_t inet_addr(const char *);
+char *inet_ntoa(struct in_addr);
+#endif
+@@@SHIMU_S2_HDR:netinet/in.h
+#ifndef _S2_NETINET_IN_H
+#define _S2_NETINET_IN_H
+#include <stdint.h>
+#include <sys/socket.h>
+typedef uint16_t in_port_t;
+typedef uint32_t in_addr_t;
+#define IPPROTO_IP 0
+#define IPPROTO_TCP 6
+#define IPPROTO_UDP 17
+#define IPPROTO_IPV6 41
+#define INADDR_ANY ((in_addr_t)0x00000000U)
+#define INADDR_LOOPBACK ((in_addr_t)0x7f000001U)
+#define INADDR_BROADCAST ((in_addr_t)0xffffffffU)
+#define INADDR_NONE ((in_addr_t)0xffffffffU)
+#define INET_ADDRSTRLEN 16
+#define INET6_ADDRSTRLEN 46
+struct in_addr { in_addr_t s_addr; };
+struct in6_addr { uint8_t s6_addr[16]; };
+#if defined(__APPLE__)
+struct sockaddr_in { uint8_t sin_len; sa_family_t sin_family; in_port_t sin_port; struct in_addr sin_addr; char sin_zero[8]; };
+struct sockaddr_in6 { uint8_t sin6_len; sa_family_t sin6_family; in_port_t sin6_port; uint32_t sin6_flowinfo; struct in6_addr sin6_addr; uint32_t sin6_scope_id; };
+#else
+struct sockaddr_in { sa_family_t sin_family; in_port_t sin_port; struct in_addr sin_addr; char sin_zero[8]; };
+struct sockaddr_in6 { sa_family_t sin6_family; in_port_t sin6_port; uint32_t sin6_flowinfo; struct in6_addr sin6_addr; uint32_t sin6_scope_id; };
+#endif
+static inline uint16_t htons(uint16_t x) { return (uint16_t)((x << 8) | (x >> 8)); }
+static inline uint16_t ntohs(uint16_t x) { return htons(x); }
+static inline uint32_t htonl(uint32_t x) { return ((x & 0xFFU) << 24) | ((x & 0xFF00U) << 8) | ((x >> 8) & 0xFF00U) | ((x >> 24) & 0xFFU); }
+static inline uint32_t ntohl(uint32_t x) { return htonl(x); }
+#endif
+@@@SHIMU_S2_HDR:sys/ioctl.h
+#ifndef _S2_SYS_IOCTL_H
+#define _S2_SYS_IOCTL_H
+#if defined(__APPLE__)
+#define TIOCGWINSZ 0x40087468UL
+#else
+#define TIOCGWINSZ 0x5413UL
+#endif
+struct winsize { unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel; };
+int ioctl(int, unsigned long, ...);
+#endif
+@@@SHIMU_S2_HDR:sys/mman.h
+#ifndef _S2_SYS_MMAN_H
+#define _S2_SYS_MMAN_H
+#include <stddef.h>
+#include <sys/types.h>
+#define PROT_NONE 0
+#define PROT_READ 1
+#define PROT_WRITE 2
+#define PROT_EXEC 4
+#define MAP_SHARED 0x01
+#define MAP_PRIVATE 0x02
+#define MAP_FIXED 0x10
+#if defined(__APPLE__)
+#define MAP_ANONYMOUS 0x1000
+#else
+#define MAP_ANONYMOUS 0x20
+#endif
+#define MAP_ANON MAP_ANONYMOUS
+#define MAP_FAILED ((void *)-1)
+void *mmap(void *, size_t, int, int, int, off_t);
+int munmap(void *, size_t);
+int mprotect(void *, size_t, int);
+#endif
+@@@SHIMU_S2_HDR:sys/socket.h
+#ifndef _S2_SYS_SOCKET_H
+#define _S2_SYS_SOCKET_H
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/types.h>
+#include <sys/uio.h>
+typedef uint32_t socklen_t;
+#define AF_UNSPEC 0
+#define AF_UNIX 1
+#define AF_LOCAL 1
+#define AF_INET 2
+#define PF_UNSPEC AF_UNSPEC
+#define PF_UNIX AF_UNIX
+#define PF_INET AF_INET
+#define SOCK_STREAM 1
+#define SOCK_DGRAM 2
+#define SOCK_RAW 3
+#define SHUT_RD 0
+#define SHUT_WR 1
+#define SHUT_RDWR 2
+#define SCM_RIGHTS 1
+#define MSG_PEEK 0x02
+#if defined(__APPLE__)
+typedef uint8_t sa_family_t;
+#define AF_INET6 30
+#define PF_INET6 30
+#define SOL_SOCKET 0xffff
+#define SO_REUSEADDR 0x0004
+#define SO_KEEPALIVE 0x0008
+#define SO_REUSEPORT 0x0200
+#define SO_SNDTIMEO 0x1005
+#define SO_RCVTIMEO 0x1006
+#define SO_ERROR 0x1007
+#define SO_TYPE 0x1008
+#define MSG_DONTWAIT 0x0080
+struct sockaddr { uint8_t sa_len; sa_family_t sa_family; char sa_data[14]; };
+struct sockaddr_storage { uint8_t ss_len; sa_family_t ss_family; char __p1[6]; int64_t __al; char __p2[112]; };
+struct msghdr { void *msg_name; socklen_t msg_namelen; struct iovec *msg_iov; int msg_iovlen; void *msg_control; socklen_t msg_controllen; int msg_flags; };
+struct cmsghdr { socklen_t cmsg_len; int cmsg_level, cmsg_type; };
+#define _S2_CA(n) (((size_t)(n) + 3u) & ~(size_t)3u)
+#else
+typedef uint16_t sa_family_t;
+#define AF_INET6 10
+#define PF_INET6 10
+#define SOCK_NONBLOCK 04000
+#define SOCK_CLOEXEC 02000000
+#define SOL_SOCKET 1
+#define SO_REUSEADDR 2
+#define SO_TYPE 3
+#define SO_ERROR 4
+#define SO_KEEPALIVE 9
+#define SO_REUSEPORT 15
+#define SO_RCVTIMEO 20
+#define SO_SNDTIMEO 21
+#define MSG_DONTWAIT 0x40
+#define MSG_NOSIGNAL 0x4000
+#define MSG_CMSG_CLOEXEC 0x40000000
+struct sockaddr { sa_family_t sa_family; char sa_data[14]; };
+struct sockaddr_storage { sa_family_t ss_family; char __p[118]; unsigned long __al; };
+struct msghdr { void *msg_name; socklen_t msg_namelen; struct iovec *msg_iov; size_t msg_iovlen; void *msg_control; size_t msg_controllen; int msg_flags; };
+struct cmsghdr { size_t cmsg_len; int cmsg_level, cmsg_type; };
+#define _S2_CA(n) (((size_t)(n) + sizeof(size_t) - 1u) & ~(sizeof(size_t) - 1u))
+#endif
+#define CMSG_ALIGN(n) _S2_CA(n)
+#define CMSG_SPACE(l) (_S2_CA(sizeof(struct cmsghdr)) + _S2_CA(l))
+#define CMSG_LEN(l) (_S2_CA(sizeof(struct cmsghdr)) + (size_t)(l))
+#define CMSG_DATA(c) ((unsigned char *)(c) + _S2_CA(sizeof(struct cmsghdr)))
+#define CMSG_FIRSTHDR(m) ((size_t)(m)->msg_controllen >= sizeof(struct cmsghdr) ? (struct cmsghdr *)(m)->msg_control : (struct cmsghdr *)0)
+static inline struct cmsghdr *__s2_cnxt(struct msghdr *m, struct cmsghdr *c) {
+  unsigned char *nx, *en;
+  if (!c || (size_t)c->cmsg_len < sizeof(struct cmsghdr)) return (struct cmsghdr *)0;
+  nx = (unsigned char *)c + _S2_CA(c->cmsg_len);
+  en = (unsigned char *)m->msg_control + (size_t)m->msg_controllen;
+  return nx + sizeof(struct cmsghdr) > en ? (struct cmsghdr *)0 : (struct cmsghdr *)nx;
+}
+#define CMSG_NXTHDR(m, c) __s2_cnxt((m), (c))
+int socket(int, int, int), socketpair(int, int, int, int[2]), bind(int, const struct sockaddr *, socklen_t),
+    listen(int, int), accept(int, struct sockaddr *, socklen_t *), connect(int, const struct sockaddr *, socklen_t),
+    shutdown(int, int), getsockname(int, struct sockaddr *, socklen_t *), getpeername(int, struct sockaddr *, socklen_t *),
+    setsockopt(int, int, int, const void *, socklen_t), getsockopt(int, int, int, void *, socklen_t *);
+ssize_t send(int, const void *, size_t, int), recv(int, void *, size_t, int),
+        sendto(int, const void *, size_t, int, const struct sockaddr *, socklen_t),
+        recvfrom(int, void *, size_t, int, struct sockaddr *, socklen_t *),
+        sendmsg(int, const struct msghdr *, int), recvmsg(int, struct msghdr *, int);
+#endif
+@@@SHIMU_S2_HDR:sys/stat.h
+#ifndef _S2_SYS_STAT_H
+#define _S2_SYS_STAT_H
+#include <sys/types.h>
+#include <time.h>
+#define S_IFMT 0170000
+#define S_IFIFO 0010000
+#define S_IFCHR 0020000
+#define S_IFDIR 0040000
+#define S_IFBLK 0060000
+#define S_IFREG 0100000
+#define S_IFLNK 0120000
+#define S_IFSOCK 0140000
+#define S_ISFIFO(m) (((m) & S_IFMT) == S_IFIFO)
+#define S_ISCHR(m) (((m) & S_IFMT) == S_IFCHR)
+#define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)
+#define S_ISBLK(m) (((m) & S_IFMT) == S_IFBLK)
+#define S_ISREG(m) (((m) & S_IFMT) == S_IFREG)
+#define S_ISLNK(m) (((m) & S_IFMT) == S_IFLNK)
+#define S_ISSOCK(m) (((m) & S_IFMT) == S_IFSOCK)
+#define S_IRWXU 0700
+#define S_IRUSR 0400
+#define S_IWUSR 0200
+#define S_IXUSR 0100
+#define S_IRWXG 0070
+#define S_IRGRP 0040
+#define S_IWGRP 0020
+#define S_IXGRP 0010
+#define S_IRWXO 0007
+#define S_IROTH 0004
+#define S_IWOTH 0002
+#define S_IXOTH 0001
+#if defined(__APPLE__)
+#define UTIME_NOW (-1)
+#define UTIME_OMIT (-2)
+struct stat {
+  int st_dev; unsigned short st_mode, st_nlink; unsigned long st_ino;
+  unsigned int st_uid, st_gid; int st_rdev, __pad0;
+  struct timespec st_atimespec, st_mtimespec, st_ctimespec, st_birthtimespec;
+  long st_size, st_blocks; int st_blksize; unsigned int st_flags, st_gen;
+  int st_lspare; long st_qspare[2];
+};
+#define st_atim st_atimespec
+#define st_mtim st_mtimespec
+#define st_ctim st_ctimespec
+#else
+#define UTIME_NOW 0x3fffffffL
+#define UTIME_OMIT 0x3ffffffeL
+#if defined(__linux__) && defined(__aarch64__)
+struct stat {
+  dev_t st_dev; ino_t st_ino; mode_t st_mode; nlink_t st_nlink;
+  uid_t st_uid; gid_t st_gid; dev_t st_rdev; unsigned long __pad1;
+  off_t st_size; blksize_t st_blksize; int __pad2; blkcnt_t st_blocks;
+  struct timespec st_atim, st_mtim, st_ctim; int __unused[2];
+};
+#elif defined(_WIN32)
+struct stat {
+  dev_t st_dev; ino_t st_ino; nlink_t st_nlink; mode_t st_mode;
+  uid_t st_uid; gid_t st_gid; dev_t st_rdev; off_t st_size;
+  blksize_t st_blksize; blkcnt_t st_blocks; struct timespec st_atim, st_mtim, st_ctim;
+};
+struct __s2_win_stat64 {
+  unsigned int st_dev; unsigned short st_ino, st_mode; short st_nlink, st_uid, st_gid;
+  unsigned int st_rdev; long long st_size, st_atime_s, st_mtime_s, st_ctime_s;
+};
+int _stat64(const char *, struct __s2_win_stat64 *), _fstat64(int, struct __s2_win_stat64 *),
+    _mkdir(const char *), _chmod(const char *, int);
+static inline void __s2_ws(const struct __s2_win_stat64 *w, struct stat *s) {
+  s->st_dev = w->st_dev; s->st_ino = w->st_ino; s->st_nlink = (nlink_t)w->st_nlink;
+  s->st_mode = w->st_mode; s->st_uid = (uid_t)w->st_uid; s->st_gid = (gid_t)w->st_gid;
+  s->st_rdev = w->st_rdev; s->st_size = w->st_size; s->st_blksize = 4096;
+  s->st_blocks = (w->st_size + 511LL) / 512LL;
+  s->st_atim.tv_sec = w->st_atime_s; s->st_atim.tv_nsec = 0;
+  s->st_mtim.tv_sec = w->st_mtime_s; s->st_mtim.tv_nsec = 0;
+  s->st_ctim.tv_sec = w->st_ctime_s; s->st_ctim.tv_nsec = 0;
+}
+static inline int stat(const char *p, struct stat *s) { struct __s2_win_stat64 w; if (_stat64(p, &w)) return -1; if (s) __s2_ws(&w, s); return 0; }
+static inline int lstat(const char *p, struct stat *s) { return stat(p, s); }
+static inline int fstat(int fd, struct stat *s) { struct __s2_win_stat64 w; if (_fstat64(fd, &w)) return -1; if (s) __s2_ws(&w, s); return 0; }
+static inline int mkdir(const char *p, mode_t m) { (void)m; return _mkdir(p); }
+static inline int chmod(const char *p, mode_t m) { return _chmod(p, (int)(m & 0600)); }
+static inline int utimensat(int d, const char *p, const struct timespec t[2], int f) { (void)d; (void)p; (void)t; (void)f; return 0; }
+#else
+struct stat {
+  dev_t st_dev; ino_t st_ino; nlink_t st_nlink; mode_t st_mode;
+  uid_t st_uid; gid_t st_gid; int __pad0; dev_t st_rdev;
+  off_t st_size; blksize_t st_blksize; blkcnt_t st_blocks;
+  struct timespec st_atim, st_mtim, st_ctim; long __unused[3];
+};
+#endif
+#endif
+#define st_atime st_atim.tv_sec
+#define st_mtime st_mtim.tv_sec
+#define st_ctime st_ctim.tv_sec
+#if !defined(_WIN32)
+int stat(const char *, struct stat *), fstat(int, struct stat *), lstat(const char *, struct stat *),
+    chmod(const char *, mode_t), fchmod(int, mode_t), mkdir(const char *, mode_t),
+    utimensat(int, const char *, const struct timespec[2], int);
+mode_t umask(mode_t);
+#endif
+#endif
+@@@SHIMU_S2_HDR:sys/statvfs.h
+#ifndef _S2_SYS_STATVFS_H
+#define _S2_SYS_STATVFS_H
+#if defined(__APPLE__)
+struct statvfs {
+  unsigned long f_bsize, f_frsize;
+  unsigned int f_blocks, f_bfree, f_bavail, f_files, f_ffree, f_favail;
+  unsigned long f_fsid, f_flag, f_namemax;
+};
+int statvfs(const char *, struct statvfs *);
+int fstatvfs(int, struct statvfs *);
+#elif defined(_WIN32)
+#include <errno.h>
+struct statvfs {
+  unsigned long long f_bsize, f_frsize, f_blocks, f_bfree, f_bavail;
+  unsigned long long f_files, f_ffree, f_favail, f_fsid, f_flag, f_namemax;
+};
+static inline int statvfs(const char *p, struct statvfs *b) { (void)p; (void)b; errno = ENOSYS; return -1; }
+#else
+struct statvfs {
+  unsigned long f_bsize, f_frsize, f_blocks, f_bfree, f_bavail;
+  unsigned long f_files, f_ffree, f_favail, f_fsid, f_flag, f_namemax;
+  int __f_spare[6];
+};
+int statvfs(const char *, struct statvfs *);
+int fstatvfs(int, struct statvfs *);
+#endif
+#endif
+@@@SHIMU_S2_HDR:sys/time.h
+#ifndef _S2_SYS_TIME_H
+#define _S2_SYS_TIME_H
+#include <time.h>
+struct timeval { time_t tv_sec; suseconds_t tv_usec; };
+struct timezone { int tz_minuteswest, tz_dsttime; };
+#if defined(_WIN32)
+static inline int gettimeofday(struct timeval *tv, struct timezone *tz) {
+  (void)tz;
+  if (tv) { tv->tv_sec = _time64((time_t *)0); tv->tv_usec = 0; }
+  return 0;
+}
+#else
+int gettimeofday(struct timeval *, struct timezone *);
+#endif
+#endif
+@@@SHIMU_S2_HDR:sys/types.h
+#ifndef _S2_SYS_TYPES_H
+#define _S2_SYS_TYPES_H
+#include <stddef.h>
+typedef int pid_t, clockid_t;
+typedef unsigned int uid_t, gid_t, id_t, useconds_t;
+#if defined(_WIN32)
+typedef long long ssize_t, off_t, blkcnt_t, time_t;
+typedef unsigned long long ino_t;
+typedef unsigned int mode_t, dev_t, nlink_t;
+typedef long blksize_t, suseconds_t;
+typedef int clock_t;
+#elif defined(__APPLE__)
+typedef long ssize_t, off_t, blkcnt_t, time_t, clock_t;
+typedef unsigned long ino_t;
+typedef unsigned short mode_t, nlink_t;
+typedef int dev_t, blksize_t, suseconds_t;
+#elif defined(__linux__) && defined(__aarch64__)
+typedef long ssize_t, off_t, blkcnt_t, time_t, clock_t, suseconds_t;
+typedef unsigned long dev_t, ino_t;
+typedef unsigned int mode_t, nlink_t;
+typedef int blksize_t;
+#else
+typedef long ssize_t, off_t, blksize_t, blkcnt_t, time_t, clock_t, suseconds_t;
+typedef unsigned long dev_t, ino_t, nlink_t;
+typedef unsigned int mode_t;
+#endif
+#endif
+@@@SHIMU_S2_HDR:sys/uio.h
+#ifndef _S2_SYS_UIO_H
+#define _S2_SYS_UIO_H
+#include <stddef.h>
+#include <sys/types.h>
+struct iovec { void *iov_base; size_t iov_len; };
+ssize_t readv(int, const struct iovec *, int);
+ssize_t writev(int, const struct iovec *, int);
+#endif
+@@@SHIMU_S2_HDR:sys/un.h
+#ifndef _S2_SYS_UN_H
+#define _S2_SYS_UN_H
+#include <sys/socket.h>
+#if defined(__APPLE__)
+struct sockaddr_un { uint8_t sun_len; sa_family_t sun_family; char sun_path[104]; };
+#else
+struct sockaddr_un { sa_family_t sun_family; char sun_path[108]; };
+#endif
+#endif
+@@@SHIMU_S2_HDR:sys/wait.h
+#ifndef _S2_SYS_WAIT_H
+#define _S2_SYS_WAIT_H
+#include <sys/types.h>
+#define WNOHANG 1
+#define WUNTRACED 2
+#define WIFEXITED(s) (((s) & 0x7f) == 0)
+#define WEXITSTATUS(s) (((s) >> 8) & 0xff)
+#define WIFSIGNALED(s) ((((s) & 0x7f) != 0) && (((s) & 0x7f) != 0x7f))
+#define WTERMSIG(s) ((s) & 0x7f)
+#define WIFSTOPPED(s) (((s) & 0xff) == 0x7f)
+#define WSTOPSIG(s) (((s) >> 8) & 0xff)
+#if defined(_WIN32)
+#include <errno.h>
+static inline pid_t waitpid(pid_t p, int *s, int o) { (void)p; (void)s; (void)o; errno = ENOSYS; return -1; }
+#else
+pid_t wait(int *);
+pid_t waitpid(pid_t, int *, int);
+#endif
+#endif
+__SHIMU_STAGE2_SYSROOT_EOF__
+}
+
 # ---- Embedded Platform & PATH Install Expert System ------------------------
 emit_install_expert() {
 if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat; else while IFS= read -r _el; do printf '%s
@@ -88334,7 +109594,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                                 ((has-cmd (list "pacman")) "pacman") ((has-cmd (list "apk")) "apk") (else "")))))
         (ready (list))
         (missing (list)))
-    (for (pair (list (list "cc" has-cc) (list "zig" has-zig) (list "git" has-git)
+    (for (pair (list (list "cc" has-cc) (list "ftlc" has-ftlc) (list "zig" has-zig) (list "git" has-git)
                      (list "curl" has-curl) (list "jq" has-jq) (list "ffmpeg" has-ff)))
       (if (nth pair 1)
         (set! ready (push ready (nth pair 0)))
@@ -88557,7 +109817,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                   (set! pw (assoc pw "sealed_bootstrap_ready" true))
                   (set! anomalies (push anomalies
                     (map "code" "no-host-cc-sealed-bootstrap" "severity" "info"
-                         "summary" "No host C compiler detected — embedded Stage-1 self-hosting C89 compiler can be bootstrapped offline via 'shimu --bootstrap' (zero gcc/as/ld/internet)."))))
+                         "summary" "No host C compiler detected — embedded Stage-1 C89 -> Stage-2 C99 compiler can be bootstrapped offline via 'shimu --bootstrap' and compile shimu-native offline (zero gcc/as/ld/internet)."))))
                 (when (not sealed-s1)
                   (set! pw (assoc pw "sealed_bootstrap_ready" false)))
 
@@ -88788,11 +110048,11 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                     "] | optional missing ["
                     (if (> (len pm) 0) (str/join pm ", ") "none") "]"))
           (when (get pw "sealed_bootstrap_ready" false)
-            (say "  Offline C89    : ready (embedded Stage-1 self-hosting C89 compiler; run 'shimu --bootstrap' — zero gcc/internet)"))
+            (say "  Offline C99    : ready (embedded Stage-0 -> Stage-1 C89 -> Stage-2 C99 compiler; run 'shimu --bootstrap' — zero gcc/internet)"))
           (when (> (len pm) 0)
             (say (if (get pw "sealed_bootstrap_ready" false)
                    "  Powerup tip    : Run 'shimu --bootstrap' offline (zero gcc/internet) or 'shimu -x powerup' online (zig/ftlc)"
-                   "  Powerup tip    : Run 'shimu -x powerup' anytime for zero-sudo zig (C99+wasm32) & OS hints"))))))
+                   "  Powerup tip    : Run 'shimu -x powerup' anytime for zero-sudo ftlc (fast C23), zig (C99+wasm32) & OS hints"))))))
     (when (> (len shads) 0)
       (for (s shads)
         (say (str "  WARNING        : " (get s "bin") " (PATH #" (get s "path_rank")
@@ -88882,8 +110142,8 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
               (already-boot
                (assoc final-choice "run_powerup" false))
               ((and (= (get final-choice "action") "install") can-boot)
-               (let ((p-boot (str "Yes — bootstrap embedded Stage-1 C89 compiler offline (zero gcc/internet -> "
-                                  (get final-choice "bin_dir") "/shimu-stage1)"))
+               (let ((p-boot (str "Yes — bootstrap embedded Stage-2 C99 compiler & compile shimu-native offline (zero gcc/internet -> "
+                                  (get final-choice "bin_dir") "/shimu-stage2)"))
                      (p-pow  (str "Yes — run 'shimu -x powerup' online (missing: " (str/join pm ", ") ")"))
                      (p-no   "No — just install shimu (you can run 'shimu --bootstrap' or 'shimu -x powerup' anytime)"))
                  (if to-err (eprintln "") (println ""))
@@ -89010,7 +110270,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
 
 (defn inst/remove-stale-copy (entry)
   (let ((d (get entry "dir")) (removed (list)))
-    (for (nm (list "shimu" "shimu.cmd" "shimu-native" "shimu-native.id" "shimu-native.exe" "shimu-cc" "shimu-ftlc" "shimu-stage1" "shimu-run" "shimu-ces" "shimu-ces.cmd"))
+    (for (nm (list "shimu" "shimu.cmd" "shimu-native" "shimu-native.id" "shimu-native.exe" "shimu-cc" "shimu-ftlc" "shimu-stage1" "shimu-stage2" "shimu-run" "shimu-ces" "shimu-ces.cmd"))
       (let ((fp (path/join d nm)))
         (when (or (fs/file? fp) (fs/symlink? fp))
           (try (do (fs/rm fp) (set! removed (push removed fp))) (catch _ nil)))))
@@ -90069,20 +111329,24 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
         (when (not (nil? tmp-obj-dir))
           (try (when (fs/exists? tmp-obj-dir) (fs/rm tmp-obj-dir)) (catch _ nil)))))))
 
-; ---- Embedded Self-Hosting Stage-1 C89 Compiler Backend (zero host GCC) ----
+; ---- Embedded Self-Hosting Stage-1 C89 & Stage-2 C99 Backends (zero GCC) ----
 
-(defn ccx-ensure-stage1! (cdir)
-  (let ((sdir (path/join cdir "stage1_selfhost"))
-        (sbin (path/join sdir "shimu-stage1"))
-        (sr   (str sbin ".sysroot"))
-        (inc  (path/join sr "include"))
-        (libc (path/join sr "s1_libc.c")))
-    (when (not (and (fs/file? sbin) (fs/file? libc) (fs/file? (path/join inc "stdio.h"))))
+(defn ccx-ensure-stage2! (cdir)
+  (let ((sdir (path/join cdir "stage2_selfhost"))
+        (s2bin (path/join sdir "shimu-stage2"))
+        (sr    (str s2bin ".sysroot"))
+        (s2inc (path/join sr "include"))
+        (s1bin (path/join sr "stage1"))
+        (s1inc (path/join sr "stage1_include"))
+        (libc  (path/join sr "s1_libc.c")))
+    (when (not (and (fs/file? s2bin) (fs/file? s1bin) (fs/file? libc)
+                    (fs/file? (path/join s2inc "stdio.h"))
+                    (fs/file? (path/join s1inc "stdio.h"))))
       (when (not (fs/dir? sdir)) (fs/mkdir sdir))
-      (let ((res (self/bootstrap sbin)))
+      (let ((res (self/bootstrap s2bin)))
         (when (not (get res "verified" false))
-          (error "shimu --cc --stage1: embedded Stage-1 bootstrap verification failed"))))
-    (map "bin" sbin "sysroot" sr "inc" inc "libc" libc)))
+          (error "shimu --cc --stage2: embedded Stage-1 -> Stage-2 bootstrap verification failed"))))
+    (map "bin" s2bin "sysroot" sr "inc" s2inc "s1_bin" s1bin "s1_inc" s1inc "libc" libc)))
 
 (defn ccx-compile-stage1 (files final-out o)
   (when (or (not (= (sys/os) "linux")) (not (= (sys/arch) "x86_64")))
@@ -90099,8 +111363,8 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
         (home (eg "HOME" (eg "USERPROFILE" "")))
         (cdir (let ((d (get o "cache_dir" "")))
                 (if (> (str/len d) 0) d (ccx-default-cache-dir (sys/os) home eg))))
-        (s1 (ccx-ensure-stage1! cdir))
-        (av (list (get s1 "bin") "-I" (get s1 "inc")))
+        (s2 (ccx-ensure-stage2! cdir))
+        (av (list (get s2 "s1_bin") "-I" (get s2 "s1_inc")))
         (pdir (path/dirname final-out))
         (tmp-out (str final-out ".tmp." (sys/pid))))
     (for (d (get o "include_dirs" (list)))
@@ -90108,7 +111372,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
       (set! av (push av d)))
     (for (d (ccx-norm-defines (get o "defines" (list))))
       (set! av (push av (str "-D" d))))
-    (set! av (push av (get s1 "libc")))
+    (set! av (push av (get s2 "libc")))
     (for (sf files)
       (set! av (push av sf)))
     (set! av (push av "-o"))
@@ -90127,6 +111391,63 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
       (finally
         (try (when (fs/exists? tmp-out) (fs/rm tmp-out)) (catch _ nil))))))
 
+(defn ccx-compile-stage2 (files final-out o)
+  (when (or (not (= (sys/os) "linux")) (not (= (sys/arch) "x86_64")))
+    (error (str "shimu --cc --stage2: embedded Stage-2 C99 bootstrap host requires linux/x86_64 (host: "
+                (sys/os) "/" (sys/arch) ")")))
+  (when (get o "shared" false)
+    (error "shimu --cc --stage2: produces standalone executables directly (no -shared)"))
+  (when (get o "compile_only" false)
+    (error "shimu --cc --stage2: produces standalone executables directly (no -c object mode)"))
+  (for (sf files)
+    (when (not (fs/file? sf))
+      (error (str "shimu --cc --stage2: input file not found: " sf))))
+  (let ((eg (fn (k df) (try (env/get k df) (catch _ df))))
+        (home (eg "HOME" (eg "USERPROFILE" "")))
+        (cdir (let ((d (get o "cache_dir" "")))
+                (if (> (str/len d) 0) d (ccx-default-cache-dir (sys/os) home eg))))
+        (s2 (ccx-ensure-stage2! cdir))
+        (tgt (get o "target" ""))
+        (flgs (get o "flags" (list)))
+        (is-stat (or (get o "static" false)
+                     (list/any? (fn (f) (or (= f "--static") (= f "-static"))) flgs)))
+        (av (list (get s2 "bin")))
+        (pdir (path/dirname final-out))
+        (tmp-out (str final-out ".tmp." (sys/pid))))
+    (when (> (str/len tgt) 0)
+      (set! av (push av "--target"))
+      (set! av (push av tgt)))
+    (when is-stat
+      (set! av (push av "--static")))
+    (for (d (get o "include_dirs" (list)))
+      (set! av (push av "-I"))
+      (set! av (push av d)))
+    (set! av (push av "-I"))
+    (set! av (push av (get s2 "inc")))
+    (for (d (ccx-norm-defines (get o "defines" (list))))
+      (set! av (push av (str "-D" d))))
+    (for (lb (get o "libs" (list)))
+      (set! av (push av (str "-l" lb))))
+    (when is-stat
+      (set! av (push av (get s2 "libc"))))
+    (for (sf files)
+      (set! av (push av sf)))
+    (set! av (push av "-o"))
+    (set! av (push av tmp-out))
+    (when (and (> (str/len pdir) 0) (not (= pdir ".")) (not (fs/dir? pdir)))
+      (fs/mkdir pdir))
+    (try
+      (do
+        (let ((r (proc/run av)))
+          (when (not (= (get r "code" 1) 0))
+            (error (str "shimu --cc (stage2) failed (code " (get r "code") "):\n"
+                        (get r "err" "") (get r "out" "")))))
+        (try (fs/chmod tmp-out 493) (catch _ nil))
+        (fs/mv tmp-out final-out)
+        final-out)
+      (finally
+        (try (when (fs/exists? tmp-out) (fs/rm tmp-out)) (catch _ nil))))))
+
 (defn ccx/compile (srcs out opts & recon-opt)
   (when (not (sys/cap? "exec"))     (error "capability denied: exec"))
   (when (not (sys/cap? "fs-read"))  (error "capability denied: fs-read"))
@@ -90134,58 +111455,62 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
   (let ((o (if (map? opts) opts (map)))
         (files (if (list? srcs) srcs (list srcs)))
         (explicit (get o "compiler" "")))
-    (if (or (get o "stage1" false) (= explicit "stage1"))
-      (ccx-compile-stage1 files (ccx-slash out) o)
-      (let ((rec (if (and (> (len recon-opt) 0) (map? (nth recon-opt 0)))
-                   (nth recon-opt 0)
-                   (ccx/recon (map "compiler" explicit))))
-            (comp (get rec "best"))
-            (ftlc-comp (get rec "ftlc" nil)))
-        (when (nil? comp)
-          (if (and (= (get rec "os") "linux") (= (get rec "arch") "x86_64")
-                   (not (get o "shared" false)) (not (get o "compile_only" false))
-                   (= explicit ""))
-            (return (ccx-compile-stage1 files (ccx-slash out) o))
-            (error (str "shimu --cc: no ready C99 compiler found.\n  "
-                        (str/join (get rec "hints" (list)) "\n  ")))))
-        (for (sf files)
-          (when (not (fs/file? sf))
-            (error (str "shimu --cc: input file not found: " sf))))
-        (let ((comp-only (get o "compile_only" false))
-              (is-shared (get o "shared" false))
-              (out-s (ccx-slash out))
-              (ext (if (and (= (get rec "os") "windows") (not comp-only) (not is-shared) (not (str/ends-with? (str/lower out-s) ".exe"))) ".exe" ""))
-              (final-out (str out-s ext))
-              (eg (fn (k df) (try (env/get k df) (catch _ df))))
-              (home (eg "HOME" (eg "USERPROFILE" "")))
-              (ftlc-sdir (ccx-ftlc-state-dir (get rec "os" (sys/os)) home eg))
-              (try-auto-ftlc (and (= explicit "")
-                                  (not (get o "no_ftlc" false))
-                                  (not (nil? ftlc-comp))
-                                  (not (get comp "is_ftlc" false)))))
-          (if try-auto-ftlc
-            (let ((inc (get o "include_dirs" (list)))
-                  (all-files (ccx-collect-includes files inc))
-                  (caps (ccx-ftlc-get-caps ftlc-comp ftlc-sdir)))
-              (ccx-ftlc-maybe-bg-upgrade! ftlc-comp ftlc-sdir)
-              (if (ccx-ftlc-eligible? all-files o caps)
-                (let ((o-f (assoc o "_ftlc_caps" caps))
-                      (f-ok nil))
-                  (try
-                    (set! f-ok (ccx-compile-with ftlc-comp files final-out o-f rec))
-                    (catch e
-                      (ccx-ftlc-learn-failure! ftlc-comp ftlc-sdir (to-str e) (get o "flags" (list)) (get o "libs" (list)) caps)
-                      (set! f-ok nil)))
-                  (if (not (nil? f-ok))
-                    f-ok
-                    (ccx-compile-with comp files final-out o rec)))
-                (ccx-compile-with comp files final-out o rec)))
-            (let ((o-use (if (get comp "is_ftlc" false)
-                           (let ((caps (ccx-ftlc-get-caps comp ftlc-sdir)))
-                             (ccx-ftlc-maybe-bg-upgrade! comp ftlc-sdir)
-                             (assoc o "_ftlc_caps" caps))
-                           o)))
-              (ccx-compile-with comp files final-out o-use rec))))))))
+    (cond
+      ((or (get o "stage2" false) (= explicit "stage2"))
+       (ccx-compile-stage2 files (ccx-slash out) o))
+      ((or (get o "stage1" false) (= explicit "stage1"))
+       (ccx-compile-stage1 files (ccx-slash out) o))
+      (else
+       (let ((rec (if (and (> (len recon-opt) 0) (map? (nth recon-opt 0)))
+                    (nth recon-opt 0)
+                    (ccx/recon (map "compiler" explicit))))
+             (comp (get rec "best"))
+             (ftlc-comp (get rec "ftlc" nil)))
+         (when (nil? comp)
+           (if (and (= (get rec "os") "linux") (= (get rec "arch") "x86_64")
+                    (not (get o "shared" false)) (not (get o "compile_only" false))
+                    (= explicit ""))
+             (return (ccx-compile-stage2 files (ccx-slash out) o))
+             (error (str "shimu --cc: no ready C99 compiler found.\n  "
+                         (str/join (get rec "hints" (list)) "\n  ")))))
+         (for (sf files)
+           (when (not (fs/file? sf))
+             (error (str "shimu --cc: input file not found: " sf))))
+         (let ((comp-only (get o "compile_only" false))
+               (is-shared (get o "shared" false))
+               (out-s (ccx-slash out))
+               (ext (if (and (= (get rec "os") "windows") (not comp-only) (not is-shared) (not (str/ends-with? (str/lower out-s) ".exe"))) ".exe" ""))
+               (final-out (str out-s ext))
+               (eg (fn (k df) (try (env/get k df) (catch _ df))))
+               (home (eg "HOME" (eg "USERPROFILE" "")))
+               (ftlc-sdir (ccx-ftlc-state-dir (get rec "os" (sys/os)) home eg))
+               (try-auto-ftlc (and (= explicit "")
+                                   (not (get o "no_ftlc" false))
+                                   (not (nil? ftlc-comp))
+                                   (not (get comp "is_ftlc" false)))))
+           (if try-auto-ftlc
+             (let ((inc (get o "include_dirs" (list)))
+                   (all-files (ccx-collect-includes files inc))
+                   (caps (ccx-ftlc-get-caps ftlc-comp ftlc-sdir)))
+               (ccx-ftlc-maybe-bg-upgrade! ftlc-comp ftlc-sdir)
+               (if (ccx-ftlc-eligible? all-files o caps)
+                 (let ((o-f (assoc o "_ftlc_caps" caps))
+                       (f-ok nil))
+                   (try
+                     (set! f-ok (ccx-compile-with ftlc-comp files final-out o-f rec))
+                     (catch e
+                       (ccx-ftlc-learn-failure! ftlc-comp ftlc-sdir (to-str e) (get o "flags" (list)) (get o "libs" (list)) caps)
+                       (set! f-ok nil)))
+                   (if (not (nil? f-ok))
+                     f-ok
+                     (ccx-compile-with comp files final-out o rec)))
+                 (ccx-compile-with comp files final-out o rec)))
+             (let ((o-use (if (get comp "is_ftlc" false)
+                            (let ((caps (ccx-ftlc-get-caps comp ftlc-sdir)))
+                              (ccx-ftlc-maybe-bg-upgrade! comp ftlc-sdir)
+                              (assoc o "_ftlc_caps" caps))
+                            o)))
+               (ccx-compile-with comp files final-out o-use rec)))))))))
 
 (defn ccx-cache-bin-path (name cdir comp os-tag arch ext all-files o)
   (let ((inc (get o "include_dirs" (list)))
@@ -90210,30 +111535,48 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
   (let ((o (if (map? opts) opts (map)))
         (files (if (list? srcs) srcs (list srcs)))
         (explicit (get o "compiler" "")))
-    (if (or (get o "stage1" false) (= explicit "stage1"))
-      (let ((inc (get o "include_dirs" (list)))
-            (watch (get o "watch_files" (list)))
-            (all-files (ccx-collect-includes (concat files watch) inc))
-            (eg (fn (k df) (try (env/get k df) (catch _ df))))
-            (home (eg "HOME" (eg "USERPROFILE" "")))
-            (cdir (let ((d (get o "cache_dir" "")))
-                    (if (> (str/len d) 0) d (ccx-default-cache-dir (sys/os) home eg))))
-            (s1-comp (map "kind" "stage1" "path" "embedded-stage1" "version" "stage1-c89"))
-            (s1-bin (ccx-cache-bin-path name cdir s1-comp (sys/os) (sys/arch) "" all-files o)))
-        (when (not (fs/dir? cdir)) (fs/mkdir cdir))
-        (when (not (fs/file? s1-bin))
-          (ccx-compile-stage1 files s1-bin o))
-        s1-bin)
-      (let ((rec (ccx/recon (map "compiler" explicit)))
-            (comp (get rec "best"))
-            (ftlc-comp (get rec "ftlc" nil)))
-        (when (nil? comp)
-          (if (and (= (get rec "os") "linux") (= (get rec "arch") "x86_64")
-                   (not (get o "shared" false)) (not (get o "compile_only" false))
-                   (= explicit ""))
-            (return (ccx/compile-cached name srcs (assoc o "stage1" true)))
-            (error (str "shimu --cc: no ready C99 compiler found.\n  "
-                        (str/join (get rec "hints" (list)) "\n  ")))))
+    (cond
+      ((or (get o "stage2" false) (= explicit "stage2"))
+       (let ((inc (get o "include_dirs" (list)))
+             (watch (get o "watch_files" (list)))
+             (all-files (ccx-collect-includes (concat files watch) inc))
+             (eg (fn (k df) (try (env/get k df) (catch _ df))))
+             (home (eg "HOME" (eg "USERPROFILE" "")))
+             (cdir (let ((d (get o "cache_dir" "")))
+                     (if (> (str/len d) 0) d (ccx-default-cache-dir (sys/os) home eg))))
+             (tgt (get o "target" ""))
+             (ext (if (= tgt "windows-x86_64") ".exe" ""))
+             (s2-comp (map "kind" "stage2" "path" "embedded-stage2" "version" (str "stage2-c99-" tgt)))
+             (s2-bin (ccx-cache-bin-path name cdir s2-comp (sys/os) (sys/arch) ext all-files o)))
+         (when (not (fs/dir? cdir)) (fs/mkdir cdir))
+         (when (not (fs/file? s2-bin))
+           (ccx-compile-stage2 files s2-bin o))
+         s2-bin))
+      ((or (get o "stage1" false) (= explicit "stage1"))
+       (let ((inc (get o "include_dirs" (list)))
+             (watch (get o "watch_files" (list)))
+             (all-files (ccx-collect-includes (concat files watch) inc))
+             (eg (fn (k df) (try (env/get k df) (catch _ df))))
+             (home (eg "HOME" (eg "USERPROFILE" "")))
+             (cdir (let ((d (get o "cache_dir" "")))
+                     (if (> (str/len d) 0) d (ccx-default-cache-dir (sys/os) home eg))))
+             (s1-comp (map "kind" "stage1" "path" "embedded-stage1" "version" "stage1-c89"))
+             (s1-bin (ccx-cache-bin-path name cdir s1-comp (sys/os) (sys/arch) "" all-files o)))
+         (when (not (fs/dir? cdir)) (fs/mkdir cdir))
+         (when (not (fs/file? s1-bin))
+           (ccx-compile-stage1 files s1-bin o))
+         s1-bin))
+      (else
+       (let ((rec (ccx/recon (map "compiler" explicit)))
+             (comp (get rec "best"))
+             (ftlc-comp (get rec "ftlc" nil)))
+         (when (nil? comp)
+           (if (and (= (get rec "os") "linux") (= (get rec "arch") "x86_64")
+                    (not (get o "shared" false)) (not (get o "compile_only" false))
+                    (= explicit ""))
+             (return (ccx/compile-cached name srcs (assoc o "stage2" true)))
+             (error (str "shimu --cc: no ready C99 compiler found.\n  "
+                         (str/join (get rec "hints" (list)) "\n  ")))))
         (for (sf files)
           (when (not (fs/file? sf))
             (error (str "shimu --cc: input file not found: " sf))))
@@ -90286,7 +111629,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                                  (assoc (assoc o "_is_cache" true) "_ftlc_caps" caps))
                                (assoc o "_is_cache" true))))
                   (ccx-compile-with comp files cc-bin o-use rec)))
-              cc-bin)))))))
+              cc-bin))))))))
 
 (defn ccx/build (opts)
   (let ((o (if (map? opts) opts (map)))
@@ -90319,7 +111662,8 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
     (when (and (not (nil? ftlc)) (not (and (not (nil? best)) (get best "is_ftlc" false))))
       (println (str "  FTLC fastpath: " (get ftlc "detail") " [" (get ftlc "source") ", auto try-first w/ cc fallback; --no-ftlc to bypass]")))
     (println "  Built-in C0  : shimu-cc --stage0 (always available: linux-x86_64, linux-arm64, macos-arm64, windows-x86_64, wasm32)")
-    (println "  Built-in C89 : shimu-cc --stage1 (embedded self-hosting C89 + freestanding libc; run 'shimu --bootstrap')")
+    (println "  Built-in C89 : shimu-cc --stage1 (embedded self-hosting C89 + freestanding libc)")
+    (println "  Built-in C99 : shimu-cc --stage2 (embedded self-hosting C99 + ELF64/Mach-O/PE32+ linkers; run 'shimu --bootstrap')")
     (when (> (len cands) 0)
       (println (str "  Discovered (" (len cands) "):"))
       (for (c cands)
@@ -90337,7 +111681,8 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
 ; ---- CLI Entrypoint (invoked by `shimu --cc` / `shimu-cc`) -----------------
 
 (defn ccx/main (argv)
-  (let ((mode "compile") (json-out false) (allow-c99 true) (do-run false) (no-ftlc false) (use-stage1 false)
+  (let ((mode "compile") (json-out false) (allow-c99 true) (do-run false) (no-ftlc false)
+        (use-stage1 false) (use-stage2 false) (target-ov "")
         (out-path "") (cache-name "") (cache-dir "") (compiler-ov "") (fallback-lib "")
         (std "c99") (opt "-O2") (comp-only false) (shared false)
         (srcs (list)) (inc (list)) (ldir (list)) (libs (list)) (defs (list)) (flgs (list))
@@ -90356,6 +111701,12 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
               ((= a "--ftlc")     (set! compiler-ov "ftlc") (set! i (+ i 1)))
               ((= a "--no-ftlc")  (set! no-ftlc true) (set! i (+ i 1)))
               ((= a "--stage1")   (set! use-stage1 true) (set! i (+ i 1)))
+              ((= a "--stage2")   (set! use-stage2 true) (set! i (+ i 1)))
+              ((or (= a "--target") (= a "-target"))
+               (when (>= (+ i 1) n) (error "shimu --cc: --target requires a target name"))
+               (set! target-ov (nth argv (+ i 1))) (set! i (+ i 2)))
+              ((str/starts-with? a "--target=")
+               (set! target-ov (str/slice a 9)) (set! i (+ i 1)))
               ((= a "--run")      (set! do-run true) (set! i (+ i 1)))
               ((= a "-c")         (set! comp-only true) (set! i (+ i 1)))
               ((= a "-shared")    (set! shared true) (set! i (+ i 1)))
@@ -90453,7 +111804,8 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                    (set! eff-cdir run-tmp-cdir))))
              (let ((copts (map "include_dirs" inc "lib_dirs" ldir "libs" libs "defines" defs
                                "flags" flgs "std" std "opt" opt "compile_only" comp-only
-                               "shared" shared "compiler" compiler-ov "no_ftlc" no-ftlc "stage1" use-stage1 "cache_dir" eff-cdir
+                               "shared" shared "compiler" compiler-ov "no_ftlc" no-ftlc
+                               "stage1" use-stage1 "stage2" use-stage2 "target" target-ov "cache_dir" eff-cdir
                                "fallback_lib" fallback-lib "_hash_labels" stdin-labels)))
                (cond
                  (do-run
@@ -91606,7 +112958,7 @@ if (-not $CliArgs) { $CliArgs = @() }
 $SelfPath = $env:SHIMU_SELF
 if (-not $SelfPath) { $SelfPath = Join-Path (Get-Location) "shimu.cmd" }
 $SelfDir = Split-Path -Parent $SelfPath
-$BuildId = "150138915-3450640"
+$BuildId = "2220801314-3827846"
 
 $ForceWin = $false
 $ForceWeb = $false

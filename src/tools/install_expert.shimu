@@ -609,7 +609,7 @@
                   (set! pw (assoc pw "sealed_bootstrap_ready" true))
                   (set! anomalies (push anomalies
                     (map "code" "no-host-cc-sealed-bootstrap" "severity" "info"
-                         "summary" "No host C compiler detected — embedded Stage-1 self-hosting C89 compiler can be bootstrapped offline via 'shimu --bootstrap' (zero gcc/as/ld/internet)."))))
+                         "summary" "No host C compiler detected — embedded Stage-1 C89 -> Stage-2 C99 compiler can be bootstrapped offline via 'shimu --bootstrap' and compile shimu-native offline (zero gcc/as/ld/internet)."))))
                 (when (not sealed-s1)
                   (set! pw (assoc pw "sealed_bootstrap_ready" false)))
 
@@ -840,7 +840,7 @@
                     "] | optional missing ["
                     (if (> (len pm) 0) (str/join pm ", ") "none") "]"))
           (when (get pw "sealed_bootstrap_ready" false)
-            (say "  Offline C89    : ready (embedded Stage-1 self-hosting C89 compiler; run 'shimu --bootstrap' — zero gcc/internet)"))
+            (say "  Offline C99    : ready (embedded Stage-0 -> Stage-1 C89 -> Stage-2 C99 compiler; run 'shimu --bootstrap' — zero gcc/internet)"))
           (when (> (len pm) 0)
             (say (if (get pw "sealed_bootstrap_ready" false)
                    "  Powerup tip    : Run 'shimu --bootstrap' offline (zero gcc/internet) or 'shimu -x powerup' online (zig/ftlc)"
@@ -934,8 +934,8 @@
               (already-boot
                (assoc final-choice "run_powerup" false))
               ((and (= (get final-choice "action") "install") can-boot)
-               (let ((p-boot (str "Yes — bootstrap embedded Stage-1 C89 compiler offline (zero gcc/internet -> "
-                                  (get final-choice "bin_dir") "/shimu-stage1)"))
+               (let ((p-boot (str "Yes — bootstrap embedded Stage-2 C99 compiler & compile shimu-native offline (zero gcc/internet -> "
+                                  (get final-choice "bin_dir") "/shimu-stage2)"))
                      (p-pow  (str "Yes — run 'shimu -x powerup' online (missing: " (str/join pm ", ") ")"))
                      (p-no   "No — just install shimu (you can run 'shimu --bootstrap' or 'shimu -x powerup' anytime)"))
                  (if to-err (eprintln "") (println ""))
@@ -1062,7 +1062,7 @@
 
 (defn inst/remove-stale-copy (entry)
   (let ((d (get entry "dir")) (removed (list)))
-    (for (nm (list "shimu" "shimu.cmd" "shimu-native" "shimu-native.id" "shimu-native.exe" "shimu-cc" "shimu-ftlc" "shimu-stage1" "shimu-run" "shimu-ces" "shimu-ces.cmd"))
+    (for (nm (list "shimu" "shimu.cmd" "shimu-native" "shimu-native.id" "shimu-native.exe" "shimu-cc" "shimu-ftlc" "shimu-stage1" "shimu-stage2" "shimu-run" "shimu-ces" "shimu-ces.cmd"))
       (let ((fp (path/join d nm)))
         (when (or (fs/file? fp) (fs/symlink? fp))
           (try (do (fs/rm fp) (set! removed (push removed fp))) (catch _ nil)))))

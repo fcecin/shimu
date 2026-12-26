@@ -22,6 +22,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(_WIN32)
+typedef long long          s2_i64;
+typedef unsigned long long s2_u64;
+#else
+typedef long               s2_i64;
+typedef unsigned long      s2_u64;
+#endif
+#define S2_U64_C(hi, lo) ((((s2_u64)(hi)) << 32) | ((s2_u64)(lo)))
+
 /* ---- Targets ------------------------------------------------------------- */
 
 #define TGT_LINUX_X64   0
@@ -84,13 +93,13 @@ enum {
 };
 
 typedef struct S2Tok {
-  int            kind;
-  char          *sval;
-  long           slen;
-  unsigned long  ival;
-  unsigned long  fbits;
-  char          *file;
-  long           line;
+  int     kind;
+  char   *sval;
+  long    slen;
+  s2_u64  ival;
+  s2_u64  fbits;
+  char   *file;
+  long    line;
 } S2Tok;
 
 /* ---- C99 Type System ----------------------------------------------------- */
@@ -182,9 +191,9 @@ typedef struct S2Typedef {
 } S2Typedef;
 
 typedef struct S2EnumVal {
-  char *name;
-  long  val;
-  int   scope;
+  char   *name;
+  s2_i64  val;
+  int     scope;
 } S2EnumVal;
 
 typedef struct S2Tag {
@@ -248,10 +257,10 @@ typedef struct S2CallSig {
 } S2CallSig;
 
 typedef struct S2Op {
-  int  op;
-  long a;
-  long b;
-  long c;
+  int    op;
+  s2_i64 a;
+  s2_i64 b;
+  s2_i64 c;
 } S2Op;
 
 typedef struct S2Func {
@@ -292,12 +301,12 @@ typedef struct S2Func {
 #define RT_GOT    5     /* target = imp_idx * 8 in GOT/IAT */
 
 typedef struct S2Reloc {
-  int  sec;
-  long off;
-  int  kind;
-  int  tsec;
-  long sym_id;
-  long addend;
+  int    sec;
+  long   off;
+  int    kind;
+  int    tsec;
+  long   sym_id;
+  s2_i64 addend;
 } S2Reloc;
 
 typedef struct S2Import {
@@ -382,13 +391,13 @@ void buf_n(S2Buf *b, const void *p, long n);
 void buf_s(S2Buf *b, const char *s);
 void buf_u16(S2Buf *b, unsigned long v);
 void buf_u32(S2Buf *b, unsigned long v);
-void buf_u64(S2Buf *b, unsigned long v);
+void buf_u64(S2Buf *b, s2_u64 v);
 void buf_be32(S2Buf *b, unsigned long v);
-void buf_be64(S2Buf *b, unsigned long v);
+void buf_be64(S2Buf *b, s2_u64 v);
 void buf_zero(S2Buf *b, long n);
 void buf_align(S2Buf *b, long al);
 void patch_u32(S2Buf *b, long off, unsigned long v);
-void patch_u64(S2Buf *b, long off, unsigned long v);
+void patch_u64(S2Buf *b, long off, s2_u64 v);
 
 char *s2_read_file(const char *path, long *out_len);
 void  s2_write_file(const char *path, const unsigned char *data, long len, int exec_mode);
@@ -406,8 +415,8 @@ void  pp_process_string(const char *src, long len, const char *fname, S2Buf *out
 
 void  lex_reset(void);
 void  lex_all(const char *src, long len, const char *fname);
-unsigned long s2_parse_double_bits(const char *s, long len);
-unsigned long s2_double_to_float_bits(unsigned long dbits);
+s2_u64 s2_parse_double_bits(const char *s, long len);
+s2_u64 s2_double_to_float_bits(s2_u64 dbits);
 
 /* ---- Type System & Tables (s2_type.c) ------------------------------------ */
 
@@ -434,8 +443,8 @@ void     scope_pop(void);
 int      scope_depth(void);
 void     add_typedef(const char *name, S2Type *t);
 S2Type  *find_typedef(const char *name);
-void     add_enum_val(const char *name, long v);
-int      find_enum_val(const char *name, long *out_v);
+void     add_enum_val(const char *name, s2_i64 v);
+int      find_enum_val(const char *name, s2_i64 *out_v);
 void     add_tag(const char *name, S2Type *t);
 S2Type  *find_tag(const char *name);
 S2Type  *find_tag_cur(const char *name);
@@ -454,7 +463,7 @@ void parse_translation_unit(void);
 
 /* ---- Reloc & Import Helpers (s2_main.c) ---------------------------------- */
 
-void add_reloc(int sec, long off, int kind, int tsec, long sym_id, long addend);
+void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend);
 long s2_ensure_extern_func(const char *name);
 long get_or_add_import(long gid);
 void collect_imports(void);

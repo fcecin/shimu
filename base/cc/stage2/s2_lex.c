@@ -18,13 +18,13 @@ static double s2_pow10(int exp) {
   return neg ? (1.0 / r) : r;
 }
 
-unsigned long s2_parse_double_bits(const char *s, long len) {
+s2_u64 s2_parse_double_bits(const char *s, long len) {
   double val = 0.0;
   double frac = 0.1;
   int exp = 0;
   int eneg = 0;
   long i = 0;
-  union { double d; unsigned long u; } u;
+  union { double d; s2_u64 u; } u;
   while (i < len && s[i] >= '0' && s[i] <= '9') {
     val = val * 10.0 + (double)(s[i] - '0');
     i++;
@@ -52,15 +52,15 @@ unsigned long s2_parse_double_bits(const char *s, long len) {
   return u.u;
 }
 
-unsigned long s2_double_to_float_bits(unsigned long dbits) {
-  union { double d; unsigned long u; } du;
+s2_u64 s2_double_to_float_bits(s2_u64 dbits) {
+  union { double d; s2_u64 u; } du;
   union { float f; unsigned int u; } fu;
   du.u = dbits;
   fu.f = (float)du.d;
-  return (unsigned long)fu.u;
+  return (s2_u64)fu.u;
 }
 
-static void tok_push(int kind, char *sval, long slen, unsigned long ival, unsigned long fbits, char *file, long line) {
+static void tok_push(int kind, char *sval, long slen, s2_u64 ival, s2_u64 fbits, char *file, long line) {
   S2Tok *t;
   if (G_NTOKS >= G_CTOKS) {
     G_CTOKS = G_CTOKS ? G_CTOKS * 2 : 4096;
@@ -251,15 +251,15 @@ void lex_all(const char *src, long len, const char *fname) {
               p += 4;
               while (p < le && (src[p] == ' ' || src[p] == '\t' || src[p] == ',')) p++;
               while (p < le && src[p] >= '0' && src[p] <= '9') { pv = pv * 10 + (src[p++] - '0'); }
-              tok_push('#', "push", 4, (unsigned long)pv, 0UL, cur_file, line);
+              tok_push('#', "push", 4, (s2_u64)pv, (s2_u64)0, cur_file, line);
             } else if (le - p >= 3 && memcmp(src + p, "pop", 3) == 0) {
-              tok_push('#', "pop", 3, 0UL, 0UL, cur_file, line);
+              tok_push('#', "pop", 3, (s2_u64)0, (s2_u64)0, cur_file, line);
             } else if (p < le && src[p] >= '0' && src[p] <= '9') {
               long pv = 0;
               while (p < le && src[p] >= '0' && src[p] <= '9') { pv = pv * 10 + (src[p++] - '0'); }
-              tok_push('#', "set", 3, (unsigned long)pv, 0UL, cur_file, line);
+              tok_push('#', "set", 3, (s2_u64)pv, (s2_u64)0, cur_file, line);
             } else {
-              tok_push('#', "set", 3, 0UL, 0UL, cur_file, line);
+              tok_push('#', "set", 3, (s2_u64)0, (s2_u64)0, cur_file, line);
             }
           }
         }
@@ -297,23 +297,23 @@ void lex_all(const char *src, long len, const char *fname) {
         break;
       }
       buf_b(&sb, 0);
-      tok_push(TK_STR, (char *)sb.d, sb.len - 1, 0UL, 0UL, cur_file, sline);
+      tok_push(TK_STR, (char *)sb.d, sb.len - 1, (s2_u64)0, (s2_u64)0, cur_file, sline);
       continue;
     }
 
     /* Char literal */
     if (c == '\'') {
-      long v = 0;
+      s2_u64 v = 0;
       long sline = line;
       i++;
       while (i < len && src[i] != '\'') {
         int ch;
         if (src[i] == '\\') { i++; ch = lex_esc(src, len, &i); }
         else { ch = (unsigned char)src[i++]; }
-        v = (v << 8) | (long)ch;
+        v = (v << 8) | (s2_u64)(unsigned char)ch;
       }
       if (i < len && src[i] == '\'') i++;
-      tok_push(TK_INT, NULL, 0, (unsigned long)v, 0UL, cur_file, sline);
+      tok_push(TK_INT, NULL, 0, v, (s2_u64)0, cur_file, sline);
       continue;
     }
 
@@ -325,15 +325,15 @@ void lex_all(const char *src, long len, const char *fname) {
       int is_u = 0;
       int is_l = 0;
       int is_f = 0;
-      unsigned long iv = 0;
+      s2_u64 iv = 0;
       if (c == '0' && i + 1 < len && (src[i + 1] == 'x' || src[i + 1] == 'X')) {
         is_hex = 1;
         i += 2;
         while (i < len) {
           char h = src[i];
-          if (h >= '0' && h <= '9') { iv = iv * 16UL + (unsigned long)(h - '0'); i++; }
-          else if (h >= 'a' && h <= 'f') { iv = iv * 16UL + (unsigned long)(h - 'a' + 10); i++; }
-          else if (h >= 'A' && h <= 'F') { iv = iv * 16UL + (unsigned long)(h - 'A' + 10); i++; }
+          if (h >= '0' && h <= '9') { iv = iv * (s2_u64)16 + (s2_u64)(h - '0'); i++; }
+          else if (h >= 'a' && h <= 'f') { iv = iv * (s2_u64)16 + (s2_u64)(h - 'a' + 10); i++; }
+          else if (h >= 'A' && h <= 'F') { iv = iv * (s2_u64)16 + (s2_u64)(h - 'A' + 10); i++; }
           else break;
         }
       } else {
@@ -350,20 +350,20 @@ void lex_all(const char *src, long len, const char *fname) {
       }
       if (is_flt) {
         long flen = i - st;
-        unsigned long db;
+        s2_u64 db;
         if (i < len && (src[i] == 'f' || src[i] == 'F')) { is_f = 1; i++; }
         else if (i < len && (src[i] == 'l' || src[i] == 'L')) { i++; }
         db = s2_parse_double_bits(src + st, flen);
-        if (is_f) tok_push(TK_FLOAT, NULL, 0, 0UL, s2_double_to_float_bits(db), cur_file, line);
-        else tok_push(TK_DOUBLE, NULL, 0, 0UL, db, cur_file, line);
+        if (is_f) tok_push(TK_FLOAT, NULL, 0, (s2_u64)0, s2_double_to_float_bits(db), cur_file, line);
+        else tok_push(TK_DOUBLE, NULL, 0, (s2_u64)0, db, cur_file, line);
         continue;
       }
       if (!is_hex) {
         long p = st;
         if (src[st] == '0' && i - st > 1) {
-          while (p < i) { iv = iv * 8UL + (unsigned long)(src[p++] - '0'); }
+          while (p < i) { iv = iv * (s2_u64)8 + (s2_u64)(src[p++] - '0'); }
         } else {
-          while (p < i) { iv = iv * 10UL + (unsigned long)(src[p++] - '0'); }
+          while (p < i) { iv = iv * (s2_u64)10 + (s2_u64)(src[p++] - '0'); }
         }
       }
       while (i < len && (src[i] == 'u' || src[i] == 'U' || src[i] == 'l' || src[i] == 'L')) {
@@ -372,16 +372,16 @@ void lex_all(const char *src, long len, const char *fname) {
         i++;
       }
       if (is_u) {
-        int tk = (is_l > 0 || iv > 0xFFFFFFFFUL) ? TK_ULONG : TK_UINT;
-        tok_push(tk, NULL, 0, iv, 0UL, cur_file, line);
+        int tk = (is_l > 0 || iv > (s2_u64)0xFFFFFFFFUL) ? TK_ULONG : TK_UINT;
+        tok_push(tk, NULL, 0, iv, (s2_u64)0, cur_file, line);
       } else {
         int tk = TK_INT;
-        if (is_l > 0 || iv > 0x7FFFFFFFUL) {
-          if (iv > 0x7FFFFFFFFFFFFFFFUL) tk = TK_ULONG;
-          else if (is_hex && is_l == 0 && iv <= 0xFFFFFFFFUL) tk = TK_UINT;
+        if (is_l > 0 || iv > (s2_u64)0x7FFFFFFFUL) {
+          if (iv > S2_U64_C(0x7FFFFFFFUL, 0xFFFFFFFFUL)) tk = TK_ULONG;
+          else if (is_hex && is_l == 0 && iv <= (s2_u64)0xFFFFFFFFUL) tk = TK_UINT;
           else tk = TK_LONG;
         }
-        tok_push(tk, NULL, 0, iv, 0UL, cur_file, line);
+        tok_push(tk, NULL, 0, iv, (s2_u64)0, cur_file, line);
       }
       continue;
     }

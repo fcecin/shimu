@@ -2,7 +2,7 @@
  * base/cc/stage2/s2_pe.c — Direct Windows x86_64 PE32+ (.exe) Emitter
  *
  * Emits a self-contained, non-ASLR PE32+ console executable (base VA
- * 0x140000000, Subsystem=3 CUI, NX_COMPAT without DYNAMIC_BASE) with 3
+ * 5 GiB = 1<<32 + 0x40000000, Subsystem=3 CUI, NX_COMPAT without DYNAMIC_BASE) with 3
  * sections (.text, .rdata, .data) and a multi-DLL Import Directory Table,
  * Import Lookup Tables (ILT), contiguous Import Address Tables (IAT), and
  * automatic Win32/CRT DLL symbol routing — zero MSVC / MinGW / link.exe!
@@ -12,8 +12,8 @@
 
 /* ---- Alignment & String Helpers ------------------------------------------ */
 
-static unsigned long pe_align(unsigned long x, unsigned long a) {
-  return (x + a - 1UL) & ~(a - 1UL);
+static s2_u64 pe_align(s2_u64 x, s2_u64 a) {
+  return (x + a - (s2_u64)1) & ~(a - (s2_u64)1);
 }
 
 static int pe_tolower_ascii(int c) {
@@ -228,13 +228,13 @@ static const char *pe_pick_dll(const char *sym) {
 /* ---- Per-DLL Import Grouping --------------------------------------------- */
 
 typedef struct PeDll {
-  const char   *name;
-  long         *imps;
-  long          count;
-  long          cap;
-  unsigned long iat_off;
-  unsigned long ilt_off;
-  unsigned long name_off;
+  const char *name;
+  long       *imps;
+  long        count;
+  long        cap;
+  s2_u64      iat_off;
+  s2_u64      ilt_off;
+  s2_u64      name_off;
 } PeDll;
 
 static void pe_dll_add_imp(PeDll *d, long imp_idx) {
@@ -247,29 +247,29 @@ static void pe_dll_add_imp(PeDll *d, long imp_idx) {
 
 /* ---- Relocation Patching ------------------------------------------------- */
 
-static void pe_apply_relocs(unsigned long text_va, unsigned long ro_va,
-                            unsigned long data_va, unsigned long bss_va,
-                            const unsigned long *imp_iat_va) {
+static void pe_apply_relocs(s2_u64 text_va, s2_u64 ro_va,
+                            s2_u64 data_va, s2_u64 bss_va,
+                            const s2_u64 *imp_iat_va) {
   long i;
   for (i = 0; i < G_NRELS; i++) {
     S2Reloc *r = &G_RELS[i];
-    unsigned long target = 0UL;
+    s2_u64 target = 0;
     S2Buf *dst;
-    unsigned long loc_va;
+    s2_u64 loc_va;
 
     if (r->tsec == RT_DATA) {
-      target = data_va + (unsigned long)r->addend;
+      target = data_va + (s2_u64)r->addend;
     } else if (r->tsec == RT_RODATA) {
-      target = ro_va + (unsigned long)r->addend;
+      target = ro_va + (s2_u64)r->addend;
     } else if (r->tsec == RT_BSS) {
-      target = bss_va + (unsigned long)r->addend;
+      target = bss_va + (s2_u64)r->addend;
     } else if (r->tsec == RT_TEXT) {
-      target = text_va + (unsigned long)r->addend;
+      target = text_va + (s2_u64)r->addend;
     } else if (r->tsec == RT_GOT) {
       if (r->sym_id < 0 || r->sym_id >= G_NIMPS || !imp_iat_va) {
         s2_die("pe64: invalid import index in RT_GOT relocation");
       }
-      target = imp_iat_va[r->sym_id] + (unsigned long)r->addend;
+      target = imp_iat_va[r->sym_id] + (s2_u64)r->addend;
     } else if (r->tsec == RT_GLOB) {
       S2Global *g;
       if (r->sym_id < 0 || r->sym_id >= G_NGLOBS) {
@@ -284,7 +284,7 @@ static void pe_apply_relocs(unsigned long text_va, unsigned long ro_va,
           if (G_IMPS[g->imp_idx].thunk_off < 0) {
             s2_die2("pe64: missing import thunk: ", g->name);
           }
-          target = text_va + (unsigned long)G_IMPS[g->imp_idx].thunk_off;
+          target = text_va + (s2_u64)G_IMPS[g->imp_idx].thunk_off;
         } else {
           if (!imp_iat_va) s2_die2("pe64: missing IAT slot: ", g->name);
           target = imp_iat_va[g->imp_idx];
@@ -293,24 +293,24 @@ static void pe_apply_relocs(unsigned long text_va, unsigned long ro_va,
         long foff = (g->fn_idx >= 0 && g->fn_idx < G_NFUNCS)
                       ? G_FUNCS[g->fn_idx].text_off
                       : g->off;
-        target = text_va + (unsigned long)foff;
+        target = text_va + (s2_u64)foff;
       } else if (g->is_bss) {
-        target = bss_va + (unsigned long)g->off;
+        target = bss_va + (s2_u64)g->off;
       } else {
-        target = data_va + (unsigned long)g->off;
+        target = data_va + (s2_u64)g->off;
       }
-      target += (unsigned long)r->addend;
+      target += (s2_u64)r->addend;
     } else {
       s2_die("pe64: unknown relocation target section");
     }
 
     dst = (r->sec == RSEC_TEXT) ? &G_TEXT : &G_DATA;
-    loc_va = ((r->sec == RSEC_TEXT) ? text_va : data_va) + (unsigned long)r->off;
+    loc_va = ((r->sec == RSEC_TEXT) ? text_va : data_va) + (s2_u64)r->off;
 
     if (r->kind == RK_ABS64) {
       patch_u64(dst, r->off, target);
     } else if (r->kind == RK_REL32 || r->kind == RK_RIP32) {
-      patch_u32(dst, r->off, target - (loc_va + 4UL));
+      patch_u32(dst, r->off, (unsigned long)(target - (loc_va + (s2_u64)4)));
     } else {
       s2_die("pe64: unsupported relocation kind for x86_64 PE32+");
     }
@@ -327,14 +327,14 @@ static void pe_put_name8(S2Buf *b, const char *name) {
 }
 
 static void pe_put_shdr(S2Buf *b, const char *name,
-                        unsigned long vsz, unsigned long rva,
-                        unsigned long raw_sz, unsigned long raw_off,
+                        s2_u64 vsz, s2_u64 rva,
+                        s2_u64 raw_sz, s2_u64 raw_off,
                         unsigned long chars) {
   pe_put_name8(b, name);
-  buf_u32(b, vsz);
-  buf_u32(b, rva);
-  buf_u32(b, raw_sz);
-  buf_u32(b, raw_off);
+  buf_u32(b, (unsigned long)vsz);
+  buf_u32(b, (unsigned long)rva);
+  buf_u32(b, (unsigned long)raw_sz);
+  buf_u32(b, (unsigned long)raw_off);
   buf_u32(b, 0UL); /* PointerToRelocations */
   buf_u32(b, 0UL); /* PointerToLinenumbers */
   buf_u16(b, 0UL); /* NumberOfRelocations */
@@ -345,44 +345,44 @@ static void pe_put_shdr(S2Buf *b, const char *name,
 /* ---- Main PE32+ Emitter -------------------------------------------------- */
 
 void write_pe64(const char *out_path) {
-  unsigned long base_va = 0x140000000UL;
-  unsigned long sec_align = 4096UL;
-  unsigned long file_align = 512UL;
-  unsigned long size_of_headers = 512UL;
+  s2_u64 base_va = S2_U64_C(1UL, 0x40000000UL);
+  s2_u64 sec_align = 4096UL;
+  s2_u64 file_align = 512UL;
+  s2_u64 size_of_headers = 512UL;
 
-  unsigned long text_rva = 0x1000UL;
-  unsigned long text_vsz;
-  unsigned long text_raw_sz;
-  unsigned long rdata_rva;
-  unsigned long rdata_vsz;
-  unsigned long rdata_raw_sz;
-  unsigned long data_rva;
-  unsigned long data_len;
-  unsigned long bss_len;
-  unsigned long data_vsz;
-  unsigned long data_raw_sz;
-  unsigned long size_of_image;
+  s2_u64 text_rva = 0x1000UL;
+  s2_u64 text_vsz;
+  s2_u64 text_raw_sz;
+  s2_u64 rdata_rva;
+  s2_u64 rdata_vsz;
+  s2_u64 rdata_raw_sz;
+  s2_u64 data_rva;
+  s2_u64 data_len;
+  s2_u64 bss_len;
+  s2_u64 data_vsz;
+  s2_u64 data_raw_sz;
+  s2_u64 size_of_image;
 
-  unsigned long text_raw_off;
-  unsigned long rdata_raw_off;
-  unsigned long data_raw_off;
+  s2_u64 text_raw_off;
+  s2_u64 rdata_raw_off;
+  s2_u64 data_raw_off;
 
-  unsigned long text_va;
-  unsigned long ro_va;
-  unsigned long data_va;
-  unsigned long bss_va;
+  s2_u64 text_va;
+  s2_u64 ro_va;
+  s2_u64 data_va;
+  s2_u64 bss_va;
 
   PeDll *dlls = NULL;
   long ndlls = 0;
-  unsigned long *imp_iat_va = NULL;
-  unsigned long *imp_hn_rva = NULL;
+  s2_u64 *imp_iat_va = NULL;
+  s2_u64 *imp_hn_rva = NULL;
 
-  unsigned long iat_start_rva = 0UL;
-  unsigned long iat_total_size = 0UL;
-  unsigned long idt_off = 0UL;
-  unsigned long idt_rva = 0UL;
-  unsigned long idt_size = 0UL;
-  unsigned long ro_off_in_rdata = 0UL;
+  s2_u64 iat_start_rva = 0;
+  s2_u64 iat_total_size = 0;
+  s2_u64 idt_off = 0;
+  s2_u64 idt_rva = 0;
+  s2_u64 idt_size = 0;
+  s2_u64 ro_off_in_rdata = 0;
 
   S2Buf rdata;
   S2Buf pe;
@@ -390,7 +390,7 @@ void write_pe64(const char *out_path) {
   int dd;
 
   /* 1. Compute .text geometry */
-  text_vsz = (G_TEXT.len > 0) ? (unsigned long)G_TEXT.len : 1UL;
+  text_vsz = (G_TEXT.len > 0) ? (s2_u64)G_TEXT.len : (s2_u64)1;
   text_raw_sz = pe_align(text_vsz, file_align);
   rdata_rva = pe_align(text_rva + text_vsz, sec_align);
   text_va = base_va + text_rva;
@@ -398,8 +398,8 @@ void write_pe64(const char *out_path) {
   /* 2. Group external imports by target Windows DLL */
   if (G_NIMPS > 0) {
     dlls = (PeDll *)s2_alloc(G_NIMPS * (long)sizeof(PeDll));
-    imp_iat_va = (unsigned long *)s2_alloc(G_NIMPS * (long)sizeof(unsigned long));
-    imp_hn_rva = (unsigned long *)s2_alloc(G_NIMPS * (long)sizeof(unsigned long));
+    imp_iat_va = (s2_u64 *)s2_alloc(G_NIMPS * (long)sizeof(s2_u64));
+    imp_hn_rva = (s2_u64 *)s2_alloc(G_NIMPS * (long)sizeof(s2_u64));
 
     for (i = 0; i < G_NIMPS; i++) {
       const char *dname = NULL;
@@ -436,7 +436,7 @@ void write_pe64(const char *out_path) {
 
   /* 3. Pass 1: lay out .rdata (IATs + IDT + ILTs + DLL names + Hint/Names + .rodata) */
   if (G_NIMPS > 0) {
-    unsigned long cur = 0UL;
+    s2_u64 cur = 0;
 
     /* Contiguous IATs for all DLLs at start of .rdata (covered by DataDirectory[12]) */
     iat_start_rva = rdata_rva + cur;
@@ -445,51 +445,51 @@ void write_pe64(const char *out_path) {
       for (k = 0; k < dlls[d].count; k++) {
         long imp_i = dlls[d].imps[k];
         imp_iat_va[imp_i] = base_va + rdata_rva + cur;
-        cur += 8UL;
+        cur += (s2_u64)8;
       }
-      cur += 8UL; /* Null terminator QWORD for DLL d's IAT */
+      cur += (s2_u64)8; /* Null terminator QWORD for DLL d's IAT */
     }
     iat_total_size = cur;
 
     /* Import Directory Table (one 20-byte descriptor per DLL + 20-byte null terminator) */
-    cur = pe_align(cur, 4UL);
+    cur = pe_align(cur, (s2_u64)4);
     idt_off = cur;
     idt_rva = rdata_rva + idt_off;
-    idt_size = (unsigned long)(ndlls + 1L) * 20UL;
+    idt_size = (s2_u64)(ndlls + 1L) * (s2_u64)20;
     cur += idt_size;
 
     /* Import Lookup Tables (8-byte aligned, exact mirror of IATs) */
-    cur = pe_align(cur, 8UL);
+    cur = pe_align(cur, (s2_u64)8);
     for (d = 0; d < ndlls; d++) {
       dlls[d].ilt_off = cur;
-      cur += (unsigned long)(dlls[d].count + 1L) * 8UL;
+      cur += (s2_u64)(dlls[d].count + 1L) * (s2_u64)8;
     }
 
     /* DLL ASCII name strings */
     for (d = 0; d < ndlls; d++) {
       dlls[d].name_off = cur;
-      cur += (unsigned long)strlen(dlls[d].name) + 1UL;
+      cur += (s2_u64)strlen(dlls[d].name) + (s2_u64)1;
     }
 
     /* 2-byte aligned Hint/Name entries (uint16 Hint=0 + ASCII name + NUL + optional pad) */
     for (d = 0; d < ndlls; d++) {
       for (k = 0; k < dlls[d].count; k++) {
         long imp_i = dlls[d].imps[k];
-        cur = pe_align(cur, 2UL);
+        cur = pe_align(cur, (s2_u64)2);
         imp_hn_rva[imp_i] = rdata_rva + cur;
-        cur += 2UL + (unsigned long)strlen(G_IMPS[imp_i].name) + 1UL;
-        cur = pe_align(cur, 2UL);
+        cur += (s2_u64)2 + (s2_u64)strlen(G_IMPS[imp_i].name) + (s2_u64)1;
+        cur = pe_align(cur, (s2_u64)2);
       }
     }
 
-    cur = pe_align(cur, 16UL);
+    cur = pe_align(cur, (s2_u64)16);
     ro_off_in_rdata = cur;
   } else {
-    iat_start_rva = 0UL;
-    iat_total_size = 0UL;
-    idt_rva = 0UL;
-    idt_size = 0UL;
-    ro_off_in_rdata = 0UL;
+    iat_start_rva = 0;
+    iat_total_size = 0;
+    idt_rva = 0;
+    idt_size = 0;
+    ro_off_in_rdata = 0;
   }
 
   /* 4. Pass 2: emit .rdata bytes */
@@ -500,17 +500,17 @@ void write_pe64(const char *out_path) {
       for (k = 0; k < dlls[d].count; k++) {
         buf_u64(&rdata, imp_hn_rva[dlls[d].imps[k]]);
       }
-      buf_u64(&rdata, 0UL);
+      buf_u64(&rdata, (s2_u64)0);
     }
 
     /* Import Directory Table */
     buf_align(&rdata, 4L);
     for (d = 0; d < ndlls; d++) {
-      buf_u32(&rdata, rdata_rva + dlls[d].ilt_off);  /* OriginalFirstThunk (ILT) */
-      buf_u32(&rdata, 0UL);                          /* TimeDateStamp */
-      buf_u32(&rdata, 0UL);                          /* ForwarderChain */
-      buf_u32(&rdata, rdata_rva + dlls[d].name_off); /* Name RVA */
-      buf_u32(&rdata, rdata_rva + dlls[d].iat_off);  /* FirstThunk (IAT) */
+      buf_u32(&rdata, (unsigned long)(rdata_rva + dlls[d].ilt_off));  /* OriginalFirstThunk (ILT) */
+      buf_u32(&rdata, 0UL);                                           /* TimeDateStamp */
+      buf_u32(&rdata, 0UL);                                           /* ForwarderChain */
+      buf_u32(&rdata, (unsigned long)(rdata_rva + dlls[d].name_off)); /* Name RVA */
+      buf_u32(&rdata, (unsigned long)(rdata_rva + dlls[d].iat_off));  /* FirstThunk (IAT) */
     }
     buf_zero(&rdata, 20L); /* Null terminator IMAGE_IMPORT_DESCRIPTOR */
 
@@ -520,7 +520,7 @@ void write_pe64(const char *out_path) {
       for (k = 0; k < dlls[d].count; k++) {
         buf_u64(&rdata, imp_hn_rva[dlls[d].imps[k]]);
       }
-      buf_u64(&rdata, 0UL);
+      buf_u64(&rdata, (s2_u64)0);
     }
 
     /* DLL ASCII names */
@@ -542,7 +542,7 @@ void write_pe64(const char *out_path) {
     }
 
     buf_align(&rdata, 16L);
-    if ((unsigned long)rdata.len != ro_off_in_rdata) {
+    if ((s2_u64)rdata.len != ro_off_in_rdata) {
       s2_die("pe64: internal .rdata layout mismatch");
     }
   }
@@ -553,19 +553,19 @@ void write_pe64(const char *out_path) {
   }
 
   /* 5. Compute .rdata, .data/.bss, and overall image geometry */
-  rdata_vsz = (rdata.len > 0) ? (unsigned long)rdata.len : 8UL;
+  rdata_vsz = (rdata.len > 0) ? (s2_u64)rdata.len : (s2_u64)8;
   rdata_raw_sz = pe_align(rdata_vsz, file_align);
   ro_va = base_va + rdata_rva + ro_off_in_rdata;
 
   /* Keep .bss 16-byte aligned after initialized .data */
   buf_align(&G_DATA, 16L);
-  data_len = (unsigned long)G_DATA.len;
-  bss_len = (G_BSS_LEN > 0) ? (unsigned long)G_BSS_LEN : 0UL;
+  data_len = (s2_u64)G_DATA.len;
+  bss_len = (G_BSS_LEN > 0) ? (s2_u64)G_BSS_LEN : (s2_u64)0;
 
   data_rva = pe_align(rdata_rva + rdata_vsz, sec_align);
   data_vsz = data_len + bss_len;
-  if (data_vsz < 8UL) data_vsz = 8UL;
-  data_raw_sz = pe_align((data_len > 0UL) ? data_len : 8UL, file_align);
+  if (data_vsz < (s2_u64)8) data_vsz = 8;
+  data_raw_sz = pe_align((data_len > 0) ? data_len : (s2_u64)8, file_align);
 
   data_va = base_va + data_rva;
   bss_va = data_va + data_len;
@@ -604,44 +604,44 @@ void write_pe64(const char *out_path) {
   buf_u16(&pe, 0x0023UL); /* RELOCS_STRIPPED | EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE */
 
   /* Optional Header PE32+ (240 bytes) */
-  buf_u16(&pe, 0x020BUL);                            /* Magic: PE32+ */
-  buf_b(&pe, 1);                                     /* MajorLinkerVersion */
-  buf_b(&pe, 0);                                     /* MinorLinkerVersion */
-  buf_u32(&pe, text_raw_sz);                         /* SizeOfCode */
-  buf_u32(&pe, rdata_raw_sz + data_raw_sz);          /* SizeOfInitializedData */
-  buf_u32(&pe, bss_len);                             /* SizeOfUninitializedData */
-  buf_u32(&pe, text_rva + (unsigned long)G_ENTRY_OFF); /* AddressOfEntryPoint */
-  buf_u32(&pe, text_rva);                            /* BaseOfCode */
-  buf_u64(&pe, base_va);                             /* ImageBase = 0x140000000 */
-  buf_u32(&pe, sec_align);                           /* SectionAlignment = 4096 */
-  buf_u32(&pe, file_align);                          /* FileAlignment = 512 */
-  buf_u16(&pe, 6UL);                                 /* MajorOperatingSystemVersion */
-  buf_u16(&pe, 0UL);                                 /* MinorOperatingSystemVersion */
-  buf_u16(&pe, 0UL);                                 /* MajorImageVersion */
-  buf_u16(&pe, 0UL);                                 /* MinorImageVersion */
-  buf_u16(&pe, 6UL);                                 /* MajorSubsystemVersion */
-  buf_u16(&pe, 0UL);                                 /* MinorSubsystemVersion */
-  buf_u32(&pe, 0UL);                                 /* Win32VersionValue */
-  buf_u32(&pe, size_of_image);                       /* SizeOfImage */
-  buf_u32(&pe, size_of_headers);                     /* SizeOfHeaders = 512 */
-  buf_u32(&pe, 0UL);                                 /* CheckSum */
-  buf_u16(&pe, 3UL);                                 /* Subsystem: WINDOWS_CUI (console) */
-  buf_u16(&pe, 0x0100UL);                            /* DllCharacteristics: NX_COMPAT (non-ASLR) */
-  buf_u64(&pe, 8388608UL);                           /* SizeOfStackReserve: 8 MiB */
-  buf_u64(&pe, 262144UL);                            /* SizeOfStackCommit: 256 KiB */
-  buf_u64(&pe, 1048576UL);                           /* SizeOfHeapReserve: 1 MiB */
-  buf_u64(&pe, 4096UL);                              /* SizeOfHeapCommit: 4 KiB */
-  buf_u32(&pe, 0UL);                                 /* LoaderFlags */
-  buf_u32(&pe, 16UL);                                /* NumberOfRvaAndSizes */
+  buf_u16(&pe, 0x020BUL);                                    /* Magic: PE32+ */
+  buf_b(&pe, 1);                                             /* MajorLinkerVersion */
+  buf_b(&pe, 0);                                             /* MinorLinkerVersion */
+  buf_u32(&pe, (unsigned long)text_raw_sz);                  /* SizeOfCode */
+  buf_u32(&pe, (unsigned long)(rdata_raw_sz + data_raw_sz)); /* SizeOfInitializedData */
+  buf_u32(&pe, (unsigned long)bss_len);                      /* SizeOfUninitializedData */
+  buf_u32(&pe, (unsigned long)(text_rva + (s2_u64)G_ENTRY_OFF)); /* AddressOfEntryPoint */
+  buf_u32(&pe, (unsigned long)text_rva);                     /* BaseOfCode */
+  buf_u64(&pe, base_va);                                     /* ImageBase = 5 GiB (1<<32 + 0x40000000) */
+  buf_u32(&pe, (unsigned long)sec_align);                    /* SectionAlignment = 4096 */
+  buf_u32(&pe, (unsigned long)file_align);                   /* FileAlignment = 512 */
+  buf_u16(&pe, 6UL);                                         /* MajorOperatingSystemVersion */
+  buf_u16(&pe, 0UL);                                         /* MinorOperatingSystemVersion */
+  buf_u16(&pe, 0UL);                                         /* MajorImageVersion */
+  buf_u16(&pe, 0UL);                                         /* MinorImageVersion */
+  buf_u16(&pe, 6UL);                                         /* MajorSubsystemVersion */
+  buf_u16(&pe, 0UL);                                         /* MinorSubsystemVersion */
+  buf_u32(&pe, 0UL);                                         /* Win32VersionValue */
+  buf_u32(&pe, (unsigned long)size_of_image);                /* SizeOfImage */
+  buf_u32(&pe, (unsigned long)size_of_headers);              /* SizeOfHeaders = 512 */
+  buf_u32(&pe, 0UL);                                         /* CheckSum */
+  buf_u16(&pe, 3UL);                                         /* Subsystem: WINDOWS_CUI (console) */
+  buf_u16(&pe, 0x0100UL);                                    /* DllCharacteristics: NX_COMPAT (non-ASLR) */
+  buf_u64(&pe, (s2_u64)8388608UL);                           /* SizeOfStackReserve: 8 MiB */
+  buf_u64(&pe, (s2_u64)262144UL);                            /* SizeOfStackCommit: 256 KiB */
+  buf_u64(&pe, (s2_u64)1048576UL);                           /* SizeOfHeapReserve: 1 MiB */
+  buf_u64(&pe, (s2_u64)4096UL);                              /* SizeOfHeapCommit: 4 KiB */
+  buf_u32(&pe, 0UL);                                         /* LoaderFlags */
+  buf_u32(&pe, 16UL);                                        /* NumberOfRvaAndSizes */
 
   /* 16 Data Directories (128 bytes) */
   for (dd = 0; dd < 16; dd++) {
     if (dd == 1) {
-      buf_u32(&pe, idt_rva);
-      buf_u32(&pe, idt_size);
+      buf_u32(&pe, (unsigned long)idt_rva);
+      buf_u32(&pe, (unsigned long)idt_size);
     } else if (dd == 12) {
-      buf_u32(&pe, iat_start_rva);
-      buf_u32(&pe, iat_total_size);
+      buf_u32(&pe, (unsigned long)iat_start_rva);
+      buf_u32(&pe, (unsigned long)iat_total_size);
     } else {
       buf_u32(&pe, 0UL);
       buf_u32(&pe, 0UL);
@@ -654,7 +654,7 @@ void write_pe64(const char *out_path) {
   pe_put_shdr(&pe, ".data",  data_vsz,  data_rva,  data_raw_sz,  data_raw_off,  0xC0000040UL);
 
   /* Pad headers to SizeOfHeaders (512) */
-  if ((unsigned long)pe.len > text_raw_off) {
+  if ((s2_u64)pe.len > text_raw_off) {
     s2_die("pe64: PE headers exceeded SizeOfHeaders");
   }
   buf_zero(&pe, (long)text_raw_off - pe.len);

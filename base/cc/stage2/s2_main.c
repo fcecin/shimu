@@ -162,9 +162,9 @@ void buf_u32(S2Buf *b, unsigned long v) {
   buf_b(b, (int)((v >> 24) & 255UL));
 }
 
-void buf_u64(S2Buf *b, unsigned long v) {
-  buf_u32(b, v & 0xFFFFFFFFUL);
-  buf_u32(b, (v >> 32) & 0xFFFFFFFFUL);
+void buf_u64(S2Buf *b, s2_u64 v) {
+  buf_u32(b, (unsigned long)(v & (s2_u64)0xFFFFFFFFUL));
+  buf_u32(b, (unsigned long)((v >> 32) & (s2_u64)0xFFFFFFFFUL));
 }
 
 void buf_be32(S2Buf *b, unsigned long v) {
@@ -174,9 +174,9 @@ void buf_be32(S2Buf *b, unsigned long v) {
   buf_b(b, (int)(v & 255UL));
 }
 
-void buf_be64(S2Buf *b, unsigned long v) {
-  buf_be32(b, (v >> 32) & 0xFFFFFFFFUL);
-  buf_be32(b, v & 0xFFFFFFFFUL);
+void buf_be64(S2Buf *b, s2_u64 v) {
+  buf_be32(b, (unsigned long)((v >> 32) & (s2_u64)0xFFFFFFFFUL));
+  buf_be32(b, (unsigned long)(v & (s2_u64)0xFFFFFFFFUL));
 }
 
 void buf_zero(S2Buf *b, long n) {
@@ -201,9 +201,9 @@ void patch_u32(S2Buf *b, long off, unsigned long v) {
   b->d[off + 3] = (unsigned char)((v >> 24) & 255UL);
 }
 
-void patch_u64(S2Buf *b, long off, unsigned long v) {
-  patch_u32(b, off, v & 0xFFFFFFFFUL);
-  patch_u32(b, off + 4, (v >> 32) & 0xFFFFFFFFUL);
+void patch_u64(S2Buf *b, long off, s2_u64 v) {
+  patch_u32(b, off, (unsigned long)(v & (s2_u64)0xFFFFFFFFUL));
+  patch_u32(b, off + 4, (unsigned long)((v >> 32) & (s2_u64)0xFFFFFFFFUL));
 }
 
 /* ---- File I/O ------------------------------------------------------------ */
@@ -248,7 +248,7 @@ void s2_write_file(const char *path, const unsigned char *data, long len, int ex
 
 /* ---- Relocations & Dynamic Imports --------------------------------------- */
 
-void add_reloc(int sec, long off, int kind, int tsec, long sym_id, long addend) {
+void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend) {
   S2Reloc *r;
   if (G_NRELS >= G_CRELS) {
     G_CRELS = G_CRELS ? G_CRELS * 2 : 1024;
@@ -293,7 +293,7 @@ void collect_imports(void) {
     for (oi = 0; oi < fn->nops; oi++) {
       S2Op *o = &fn->ops[oi];
       if (o->op == IR_CALL || o->op == IR_LEA_FUNC || o->op == IR_LEA_GLOBAL) {
-        long gid = o->a;
+        long gid = (long)o->a;
         if (gid >= 0 && gid < G_NGLOBS && !G_GLOBS[gid].is_defined) {
           if (G_STATIC) s2_die2("undefined symbol in static build: ", G_GLOBS[gid].name);
           get_or_add_import(gid);

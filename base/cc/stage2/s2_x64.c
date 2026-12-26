@@ -21,10 +21,10 @@ static void x2(int a, int b) { buf_b(&G_TEXT, a); buf_b(&G_TEXT, b); }
 static void x3(int a, int b, int c) { buf_b(&G_TEXT, a); buf_b(&G_TEXT, b); buf_b(&G_TEXT, c); }
 static void x4(int a, int b, int c, int d) { buf_b(&G_TEXT, a); buf_b(&G_TEXT, b); buf_b(&G_TEXT, c); buf_b(&G_TEXT, d); }
 static void xu32(unsigned long v) { buf_u32(&G_TEXT, v); }
-static void xu64(unsigned long v) { buf_u64(&G_TEXT, v); }
+static void xu64(s2_u64 v) { buf_u64(&G_TEXT, v); }
 
-static void x_imm64_rax(unsigned long v) { x2(0x48, 0xB8); xu64(v); }
-static void x_imm64_rcx(unsigned long v) { x2(0x48, 0xB9); xu64(v); }
+static void x_imm64_rax(s2_u64 v) { x2(0x48, 0xB8); xu64(v); }
+static void x_imm64_rcx(s2_u64 v) { x2(0x48, 0xB9); xu64(v); }
 static void x_lea_rbp(long off) { x3(0x48, 0x8D, 0x85); xu32((unsigned long)off); }
 
 static void x_load(int tyk) {
@@ -144,7 +144,7 @@ static void x_cast(int from, int to) {
     x_rax_to_xmm0_d(from);
     if (to == TY_ULONG || to == TY_PTR) {
       long jbig, jdone;
-      x_imm64_rcx(0x43E0000000000000UL);
+      x_imm64_rcx(S2_U64_C(0x43E00000UL, 0UL));
       x1(0x66); x4(0x48, 0x0F, 0x6E, 0xC9);
       x4(0x66, 0x0F, 0x2E, 0xC1);
       x2(0x0F, 0x83); jbig = G_TEXT.len; xu32(0UL);
@@ -153,7 +153,7 @@ static void x_cast(int from, int to) {
       patch_u32(&G_TEXT, jbig, (unsigned long)(G_TEXT.len - (jbig + 4)));
       x4(0xF2, 0x0F, 0x5C, 0xC1);
       x1(0xF2); x4(0x48, 0x0F, 0x2C, 0xC0);
-      x_imm64_rcx(0x8000000000000000UL);
+      x_imm64_rcx(S2_U64_C(0x80000000UL, 0UL));
       x3(0x48, 0x31, 0xC8);
       patch_u32(&G_TEXT, jdone, (unsigned long)(G_TEXT.len - (jdone + 4)));
       return;
@@ -474,13 +474,13 @@ static void x_emit_func(S2Func *fn) {
     switch (o->op) {
     case IR_NOP: break;
     case IR_LABEL:
-      lbl_offs[o->a] = G_TEXT.len;
+      lbl_offs[(long)o->a] = G_TEXT.len;
       break;
     case IR_IMM:
-      x_imm64_rax((unsigned long)o->a);
+      x_imm64_rax((s2_u64)o->a);
       break;
     case IR_LEA_LOCAL:
-      x_lea_rbp(o->a);
+      x_lea_rbp((long)o->a);
       break;
     case IR_LEA_RO:
       x3(0x48, 0x8D, 0x05);
@@ -489,23 +489,23 @@ static void x_emit_func(S2Func *fn) {
       break;
     case IR_LEA_FUNC:
       x3(0x48, 0x8D, 0x05);
-      add_reloc(RSEC_TEXT, G_TEXT.len, RK_RIP32, RT_GLOB, o->a, 0);
+      add_reloc(RSEC_TEXT, G_TEXT.len, RK_RIP32, RT_GLOB, (long)o->a, 0);
       xu32(0UL);
       break;
     case IR_LEA_GLOBAL: {
-      S2Global *g = &G_GLOBS[o->a];
+      S2Global *g = &G_GLOBS[(long)o->a];
       if (!g->is_defined && g->imp_idx >= 0) {
         /* External data symbol: load address from GOT/IAT slot! */
         x3(0x48, 0x8B, 0x05);
         add_reloc(RSEC_TEXT, G_TEXT.len, RK_RIP32, RT_GOT, g->imp_idx, 0);
         xu32(0UL);
         if (o->b != 0) {
-          x_imm64_rcx((unsigned long)o->b);
+          x_imm64_rcx((s2_u64)o->b);
           x3(0x48, 0x01, 0xC8);
         }
       } else {
         x3(0x48, 0x8D, 0x05);
-        add_reloc(RSEC_TEXT, G_TEXT.len, RK_RIP32, RT_GLOB, o->a, o->b);
+        add_reloc(RSEC_TEXT, G_TEXT.len, RK_RIP32, RT_GLOB, (long)o->a, o->b);
         xu32(0UL);
       }
       break;
@@ -522,7 +522,7 @@ static void x_emit_func(S2Func *fn) {
       x3(0x48, 0x89, 0xCA); /* mov rdx, rcx */
       x3(0x48, 0x89, 0xCF); /* mov rdi, rcx */
       x3(0x48, 0x89, 0xC6); /* mov rsi, rax */
-      x_imm64_rcx((unsigned long)o->a);
+      x_imm64_rcx((s2_u64)o->a);
       x1(0xFC); x2(0xF3, 0xA4); /* cld; rep movsb */
       x3(0x48, 0x89, 0xD0); /* mov rax, rdx */
       break;
@@ -530,7 +530,7 @@ static void x_emit_func(S2Func *fn) {
       x3(0x48, 0x89, 0xC2); /* mov rdx, rax */
       x3(0x48, 0x89, 0xC7); /* mov rdi, rax */
       x2(0x31, 0xC0);       /* xor eax, eax */
-      x_imm64_rcx((unsigned long)o->a);
+      x_imm64_rcx((s2_u64)o->a);
       x1(0xFC); x2(0xF3, 0xAA); /* cld; rep stosb */
       x3(0x48, 0x89, 0xD0); /* mov rax, rdx */
       break;
@@ -547,7 +547,7 @@ static void x_emit_func(S2Func *fn) {
       if (o->a == '+' && o->c != 0) {
         /* Scale LHS (rax) by o->c before adding RHS (rcx) */
         x3(0x48, 0x89, 0xCA); /* mov rdx, rcx */
-        x_imm64_rcx((unsigned long)o->c);
+        x_imm64_rcx((s2_u64)o->c);
         x4(0x48, 0x0F, 0xAF, 0xC1); /* imul rax, rcx */
         x3(0x48, 0x89, 0xD1); /* mov rcx, rdx */
       }
@@ -556,9 +556,9 @@ static void x_emit_func(S2Func *fn) {
     case IR_UNOP:
       if (o->a == UOP_NEG) {
         if (o->b == TY_FLOAT) {
-          x_imm64_rcx(0x80000000UL); x3(0x48, 0x31, 0xC8);
+          x_imm64_rcx((s2_u64)0x80000000UL); x3(0x48, 0x31, 0xC8);
         } else if (o->b == TY_DOUBLE) {
-          x_imm64_rcx(0x8000000000000000UL); x3(0x48, 0x31, 0xC8);
+          x_imm64_rcx(S2_U64_C(0x80000000UL, 0UL)); x3(0x48, 0x31, 0xC8);
         } else {
           x3(0x48, 0xF7, 0xD8);
           if (!x_is_64((int)o->b)) x_cast(TY_LONG, (int)o->b);
@@ -611,10 +611,10 @@ static void x_emit_func(S2Func *fn) {
       xu32(0UL);
       break;
     case IR_CALL:
-      x_emit_call(0, o->a, o->b);
+      x_emit_call(0, (long)o->a, (long)o->b);
       break;
     case IR_CALL_IND:
-      x_emit_call(1, 0, o->a);
+      x_emit_call(1, 0, (long)o->a);
       break;
     case IR_RET:
       if (o->a == TY_FLOAT) {
@@ -630,11 +630,11 @@ static void x_emit_func(S2Func *fn) {
     case IR_VA_START:
       if (!is_win) {
         /* SysV AMD64: rax = pointer to va_list struct (24 bytes) */
-        long gp_o = o->a * 8L;
-        long fp_o = 48L + o->b * 16L;
+        long gp_o = (long)o->a * 8L;
+        long fp_o = 48L + (long)o->b * 16L;
         long ov_slots = 0;
-        if (o->a > 6) { ov_slots += (o->a - 6); gp_o = 48L; }
-        if (o->b > 8) { ov_slots += (o->b - 8); fp_o = 176L; }
+        if (o->a > 6) { ov_slots += ((long)o->a - 6L); gp_o = 48L; }
+        if (o->b > 8) { ov_slots += ((long)o->b - 8L); fp_o = 176L; }
         /* [rax + 0] = gp_o (u32), [rax + 4] = fp_o (u32) */
         x2(0xC7, 0x00); xu32((unsigned long)gp_o);
         x3(0xC7, 0x40, 0x04); xu32((unsigned long)fp_o);
@@ -719,8 +719,8 @@ static void x_emit_func(S2Func *fn) {
       break;
     }
     case IR_BF_STORE: {
-      unsigned long mask = (o->b >= 64) ? ~0UL : ((1UL << o->b) - 1UL);
-      unsigned long smask = mask << o->a;
+      s2_u64 mask = (o->b >= 64) ? ~((s2_u64)0) : ((((s2_u64)1) << (int)o->b) - (s2_u64)1);
+      s2_u64 smask = mask << (int)o->a;
       /* Stack top = addr, rax = val */
       x1(0x59); /* pop rcx (addr) */
       x3(0x48, 0x89, 0xCA); /* mov rdx, rcx (save addr) */

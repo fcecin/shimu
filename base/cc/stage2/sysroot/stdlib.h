@@ -9,7 +9,7 @@ void *malloc(size_t), *calloc(size_t, size_t), *realloc(void *, size_t), free(vo
      qsort(void *, size_t, size_t, int (*)(const void *, const void *)),
      *bsearch(const void *, const void *, size_t, size_t, int (*)(const void *, const void *));
 int atoi(const char *), abs(int), rand(void), system(const char *);
-#if defined(__linux__) && defined(__SHIMU_STAGE2__)
+#if defined(__linux__) && defined(__SHIMU_STAGE2__) && !defined(__S1_STATIC__)
 extern int __cxa_atexit(void (*)(void *), void *, void *);
 static inline int atexit(void (*fn)(void)) { return __cxa_atexit((void (*)(void *))fn, (void *)0, (void *)0); }
 #else
@@ -66,7 +66,7 @@ long long strtoll(const char *, char **, int);
 unsigned long long strtoull(const char *, char **, int);
 int setenv(const char *, const char *, int), unsetenv(const char *), putenv(char *), mkstemp(char *);
 char *realpath(const char *, char *), *mkdtemp(char *);
-#if defined(__linux__) && defined(__SHIMU_STAGE2__)
+#if defined(__linux__) && defined(__SHIMU_STAGE2__) && !defined(__S1_STATIC__)
 static inline char *__s2_realpath(const char *p, char *out) {
   char *b = out ? out : (char *)malloc(4096);
   char *r;

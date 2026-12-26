@@ -112,6 +112,7 @@ void pp_define_target_macros(void) {
   pp_define_raw("__STDC_HOSTED__", "1", NULL, -1, 0);
   pp_define_raw("__STDC_VERSION__", "199901L", NULL, -1, 0);
   pp_define_raw("__SHIMU_STAGE2__", "1", NULL, -1, 0);
+  if (G_STATIC) pp_define_raw("__S1_STATIC__", "1", NULL, -1, 0);
   pp_define_raw("__SIZEOF_POINTER__", "8", NULL, -1, 0);
   pp_define_raw("__SIZEOF_LONG__", (G_TARGET == TGT_WIN_X64) ? "4" : "8", NULL, -1, 0);
   pp_define_raw("__SIZEOF_INT__", "4", NULL, -1, 0);
@@ -555,10 +556,10 @@ static void pe_skip(PpEval *e) {
   while (e->pos < e->len && pp_is_sp((unsigned char)e->s[e->pos])) e->pos++;
 }
 
-static long pe_expr(PpEval *e);
+static s2_i64 pe_expr(PpEval *e);
 
-static long pe_parse_char(PpEval *e) {
-  long v = 0;
+static s2_i64 pe_parse_char(PpEval *e) {
+  s2_i64 v = 0;
   e->pos++; /* skip '\'' */
   if (e->pos < e->len && e->s[e->pos] == '\\') {
     e->pos++;
@@ -589,11 +590,11 @@ static long pe_parse_char(PpEval *e) {
   return v;
 }
 
-static long pe_primary(PpEval *e) {
+static s2_i64 pe_primary(PpEval *e) {
   pe_skip(e);
   if (e->pos >= e->len) return 0;
   if (e->s[e->pos] == '(') {
-    long v;
+    s2_i64 v;
     e->pos++;
     v = pe_expr(e);
     pe_skip(e);
@@ -602,30 +603,30 @@ static long pe_primary(PpEval *e) {
   }
   if (e->s[e->pos] == '\'') return pe_parse_char(e);
   if (e->s[e->pos] >= '0' && e->s[e->pos] <= '9') {
-    unsigned long v = 0;
+    s2_u64 v = 0;
     if (e->s[e->pos] == '0' && e->pos + 1 < e->len && (e->s[e->pos + 1] == 'x' || e->s[e->pos + 1] == 'X')) {
       e->pos += 2;
       while (e->pos < e->len) {
         char c = e->s[e->pos];
-        if (c >= '0' && c <= '9') { v = v * 16UL + (unsigned long)(c - '0'); e->pos++; }
-        else if (c >= 'a' && c <= 'f') { v = v * 16UL + (unsigned long)(c - 'a' + 10); e->pos++; }
-        else if (c >= 'A' && c <= 'F') { v = v * 16UL + (unsigned long)(c - 'A' + 10); e->pos++; }
+        if (c >= '0' && c <= '9') { v = v * (s2_u64)16 + (s2_u64)(c - '0'); e->pos++; }
+        else if (c >= 'a' && c <= 'f') { v = v * (s2_u64)16 + (s2_u64)(c - 'a' + 10); e->pos++; }
+        else if (c >= 'A' && c <= 'F') { v = v * (s2_u64)16 + (s2_u64)(c - 'A' + 10); e->pos++; }
         else break;
       }
     } else if (e->s[e->pos] == '0') {
       e->pos++;
       while (e->pos < e->len && e->s[e->pos] >= '0' && e->s[e->pos] <= '7') {
-        v = v * 8UL + (unsigned long)(e->s[e->pos++] - '0');
+        v = v * (s2_u64)8 + (s2_u64)(e->s[e->pos++] - '0');
       }
     } else {
       while (e->pos < e->len && e->s[e->pos] >= '0' && e->s[e->pos] <= '9') {
-        v = v * 10UL + (unsigned long)(e->s[e->pos++] - '0');
+        v = v * (s2_u64)10 + (s2_u64)(e->s[e->pos++] - '0');
       }
     }
     while (e->pos < e->len && (e->s[e->pos] == 'u' || e->s[e->pos] == 'U' || e->s[e->pos] == 'l' || e->s[e->pos] == 'L')) {
       e->pos++;
     }
-    return (long)v;
+    return (s2_i64)v;
   }
   if (pp_is_id0((unsigned char)e->s[e->pos])) {
     long st = e->pos;
@@ -637,7 +638,7 @@ static long pe_primary(PpEval *e) {
   return 0;
 }
 
-static long pe_unary(PpEval *e) {
+static s2_i64 pe_unary(PpEval *e) {
   pe_skip(e);
   if (e->pos < e->len) {
     char c = e->s[e->pos];
@@ -649,20 +650,20 @@ static long pe_unary(PpEval *e) {
   return pe_primary(e);
 }
 
-static long pe_mul(PpEval *e) {
-  long l = pe_unary(e);
+static s2_i64 pe_mul(PpEval *e) {
+  s2_i64 l = pe_unary(e);
   for (;;) {
     pe_skip(e);
     if (e->pos < e->len && e->s[e->pos] == '*') { e->pos++; l = l * pe_unary(e); }
-    else if (e->pos < e->len && e->s[e->pos] == '/') { long r; e->pos++; r = pe_unary(e); l = r ? l / r : 0; }
-    else if (e->pos < e->len && e->s[e->pos] == '%') { long r; e->pos++; r = pe_unary(e); l = r ? l % r : 0; }
+    else if (e->pos < e->len && e->s[e->pos] == '/') { s2_i64 r; e->pos++; r = pe_unary(e); l = r ? l / r : 0; }
+    else if (e->pos < e->len && e->s[e->pos] == '%') { s2_i64 r; e->pos++; r = pe_unary(e); l = r ? l % r : 0; }
     else break;
   }
   return l;
 }
 
-static long pe_add(PpEval *e) {
-  long l = pe_mul(e);
+static s2_i64 pe_add(PpEval *e) {
+  s2_i64 l = pe_mul(e);
   for (;;) {
     pe_skip(e);
     if (e->pos < e->len && e->s[e->pos] == '+') { e->pos++; l = l + pe_mul(e); }
@@ -672,19 +673,19 @@ static long pe_add(PpEval *e) {
   return l;
 }
 
-static long pe_shift(PpEval *e) {
-  long l = pe_add(e);
+static s2_i64 pe_shift(PpEval *e) {
+  s2_i64 l = pe_add(e);
   for (;;) {
     pe_skip(e);
-    if (e->pos + 1 < e->len && e->s[e->pos] == '<' && e->s[e->pos + 1] == '<') { e->pos += 2; l = l << pe_add(e); }
-    else if (e->pos + 1 < e->len && e->s[e->pos] == '>' && e->s[e->pos + 1] == '>') { e->pos += 2; l = l >> pe_add(e); }
+    if (e->pos + 1 < e->len && e->s[e->pos] == '<' && e->s[e->pos + 1] == '<') { e->pos += 2; l = (s2_i64)((s2_u64)l << (int)pe_add(e)); }
+    else if (e->pos + 1 < e->len && e->s[e->pos] == '>' && e->s[e->pos + 1] == '>') { e->pos += 2; l = l >> (int)pe_add(e); }
     else break;
   }
   return l;
 }
 
-static long pe_rel(PpEval *e) {
-  long l = pe_shift(e);
+static s2_i64 pe_rel(PpEval *e) {
+  s2_i64 l = pe_shift(e);
   for (;;) {
     pe_skip(e);
     if (e->pos + 1 < e->len && e->s[e->pos] == '<' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l <= pe_shift(e)); }
@@ -696,8 +697,8 @@ static long pe_rel(PpEval *e) {
   return l;
 }
 
-static long pe_eq(PpEval *e) {
-  long l = pe_rel(e);
+static s2_i64 pe_eq(PpEval *e) {
+  s2_i64 l = pe_rel(e);
   for (;;) {
     pe_skip(e);
     if (e->pos + 1 < e->len && e->s[e->pos] == '=' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l == pe_rel(e)); }
@@ -707,8 +708,8 @@ static long pe_eq(PpEval *e) {
   return l;
 }
 
-static long pe_band(PpEval *e) {
-  long l = pe_eq(e);
+static s2_i64 pe_band(PpEval *e) {
+  s2_i64 l = pe_eq(e);
   for (;;) {
     pe_skip(e);
     if (e->pos < e->len && e->s[e->pos] == '&' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '&')) {
@@ -718,8 +719,8 @@ static long pe_band(PpEval *e) {
   return l;
 }
 
-static long pe_bxor(PpEval *e) {
-  long l = pe_band(e);
+static s2_i64 pe_bxor(PpEval *e) {
+  s2_i64 l = pe_band(e);
   for (;;) {
     pe_skip(e);
     if (e->pos < e->len && e->s[e->pos] == '^') { e->pos++; l = l ^ pe_band(e); }
@@ -728,8 +729,8 @@ static long pe_bxor(PpEval *e) {
   return l;
 }
 
-static long pe_bor(PpEval *e) {
-  long l = pe_bxor(e);
+static s2_i64 pe_bor(PpEval *e) {
+  s2_i64 l = pe_bxor(e);
   for (;;) {
     pe_skip(e);
     if (e->pos < e->len && e->s[e->pos] == '|' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '|')) {
@@ -739,33 +740,33 @@ static long pe_bor(PpEval *e) {
   return l;
 }
 
-static long pe_land(PpEval *e) {
-  long l = pe_bor(e);
+static s2_i64 pe_land(PpEval *e) {
+  s2_i64 l = pe_bor(e);
   for (;;) {
     pe_skip(e);
     if (e->pos + 1 < e->len && e->s[e->pos] == '&' && e->s[e->pos + 1] == '&') {
-      long r; e->pos += 2; r = pe_bor(e); l = (l && r);
+      s2_i64 r; e->pos += 2; r = pe_bor(e); l = (l && r);
     } else break;
   }
   return l;
 }
 
-static long pe_lor(PpEval *e) {
-  long l = pe_land(e);
+static s2_i64 pe_lor(PpEval *e) {
+  s2_i64 l = pe_land(e);
   for (;;) {
     pe_skip(e);
     if (e->pos + 1 < e->len && e->s[e->pos] == '|' && e->s[e->pos + 1] == '|') {
-      long r; e->pos += 2; r = pe_land(e); l = (l || r);
+      s2_i64 r; e->pos += 2; r = pe_land(e); l = (l || r);
     } else break;
   }
   return l;
 }
 
-static long pe_expr(PpEval *e) {
-  long c = pe_lor(e);
+static s2_i64 pe_expr(PpEval *e) {
+  s2_i64 c = pe_lor(e);
   pe_skip(e);
   if (e->pos < e->len && e->s[e->pos] == '?') {
-    long t, f;
+    s2_i64 t, f;
     e->pos++;
     t = pe_expr(e);
     pe_skip(e);
@@ -776,7 +777,7 @@ static long pe_expr(PpEval *e) {
   return c;
 }
 
-static long pp_eval_if(const char *expr, long len, const char *fname, long line) {
+static s2_i64 pp_eval_if(const char *expr, long len, const char *fname, long line) {
   /* First resolve defined(X) / defined X BEFORE macro expansion */
   S2Buf pre, exp;
   PpEval ev;

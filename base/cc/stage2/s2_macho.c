@@ -4,7 +4,7 @@
  * Emits a self-contained, Apple Silicon `amfid`-valid PIE Mach-O 64 executable:
  *   - 16 KiB segment alignment (0x4000)
  *   - Segments:
- *       0: __PAGEZERO (0 .. 0x100000000)
+ *       0: __PAGEZERO (0 .. 4 GiB)
  *       1: __TEXT     (__text, __cstring) — R+X
  *       2: __DATA     (__got, __data, __bss) — R+W
  *       3: __LINKEDIT (LC_DYLD_INFO_ONLY rebase + bind opcodes +
@@ -46,7 +46,7 @@ static void mo_sha256(const unsigned char *data, unsigned long len, unsigned cha
   unsigned long pad_len = (rem < 56UL) ? (56UL - rem) : (120UL - rem);
   unsigned long total = len + pad_len + 8UL;
   unsigned char *buf = (unsigned char *)s2_alloc((long)total);
-  unsigned long bits = len * 8UL;
+  s2_u64 bits = (s2_u64)len * (s2_u64)8;
   unsigned long off;
   int i;
 
@@ -56,7 +56,7 @@ static void mo_sha256(const unsigned char *data, unsigned long len, unsigned cha
   if (len > 0UL) memcpy(buf, data, (size_t)len);
   buf[len] = 0x80U;
   for (i = 0; i < 8; i++) {
-    buf[total - 8UL + (unsigned long)i] = (unsigned char)((bits >> (56 - 8 * i)) & 0xFFUL);
+    buf[total - 8UL + (unsigned long)i] = (unsigned char)((bits >> (56 - 8 * i)) & (s2_u64)0xFFUL);
   }
 
   for (off = 0UL; off < total; off += 64UL) {
@@ -102,8 +102,8 @@ static void mo_sha256(const unsigned char *data, unsigned long len, unsigned cha
 
 /* ---- Mach-O Encoding Helpers --------------------------------------------- */
 
-static unsigned long mo_align(unsigned long x, unsigned long a) {
-  return (x + a - 1UL) & ~(a - 1UL);
+static s2_u64 mo_align(s2_u64 x, s2_u64 a) {
+  return (x + a - (s2_u64)1) & ~(a - (s2_u64)1);
 }
 
 static void mo_name16(S2Buf *b, const char *s) {
@@ -115,11 +115,11 @@ static void mo_name16(S2Buf *b, const char *s) {
   buf_n(b, tmp, 16);
 }
 
-static void mo_uleb128(S2Buf *b, unsigned long v) {
+static void mo_uleb128(S2Buf *b, s2_u64 v) {
   for (;;) {
-    unsigned char byte = (unsigned char)(v & 0x7FUL);
+    unsigned char byte = (unsigned char)(v & (s2_u64)0x7FUL);
     v >>= 7;
-    if (v != 0UL) {
+    if (v != 0) {
       buf_b(b, (int)(byte | 0x80U));
     } else {
       buf_b(b, (int)byte);
@@ -128,13 +128,13 @@ static void mo_uleb128(S2Buf *b, unsigned long v) {
   }
 }
 
-static void mo_sleb128(S2Buf *b, long v) {
+static void mo_sleb128(S2Buf *b, s2_i64 v) {
   for (;;) {
-    unsigned char byte = (unsigned char)((unsigned long)v & 0x7FUL);
+    unsigned char byte = (unsigned char)((s2_u64)v & (s2_u64)0x7FUL);
     int sign_bit = (byte & 0x40U) != 0;
-    if (v < 0L) v = -((-v - 1L) / 128L) - 1L;
-    else v = v / 128L;
-    if ((v == 0L && !sign_bit) || (v == -1L && sign_bit)) {
+    if (v < 0) v = -((-v - 1) / 128) - 1;
+    else v = v / 128;
+    if ((v == 0 && !sign_bit) || (v == -1 && sign_bit)) {
       buf_b(b, (int)byte);
       break;
     }
@@ -143,14 +143,14 @@ static void mo_sleb128(S2Buf *b, long v) {
 }
 
 static void mo_put_sect64(S2Buf *b, const char *sectname, const char *segname,
-                          unsigned long addr, unsigned long size,
-                          unsigned long fileoff, unsigned long align_pow,
+                          s2_u64 addr, s2_u64 size,
+                          s2_u64 fileoff, unsigned long align_pow,
                           unsigned long flags) {
   mo_name16(b, sectname);
   mo_name16(b, segname);
   buf_u64(b, addr);
   buf_u64(b, size);
-  buf_u32(b, fileoff);
+  buf_u32(b, (unsigned long)fileoff);
   buf_u32(b, align_pow);
   buf_u32(b, 0UL); /* reloff */
   buf_u32(b, 0UL); /* nreloc */
@@ -162,45 +162,45 @@ static void mo_put_sect64(S2Buf *b, const char *sectname, const char *segname,
 
 /* ---- AArch64 Relocation Patching + PIE Rebase / Extern Data Bind --------- */
 
-static void mo_patch_a64_bl26(S2Buf *dst, long off, unsigned long pc_va, unsigned long target_va) {
-  long diff = ((long)(target_va - pc_va)) / 4L;
+static void mo_patch_a64_bl26(S2Buf *dst, long off, s2_u64 pc_va, s2_u64 target_va) {
+  s2_i64 diff = ((s2_i64)(target_va - pc_va)) / (s2_i64)4;
   unsigned long orig = (unsigned long)dst->d[off + 3] << 24;
   patch_u32(dst, off, (orig & 0xFC000000UL) | ((unsigned long)diff & 0x03FFFFFFUL));
 }
 
-static void mo_patch_a64_adrp_add(S2Buf *dst, long off, unsigned long pc_va,
-                                  unsigned long target_va, unsigned long rd) {
-  long dp = ((long)((target_va & ~0xFFFUL) - (pc_va & ~0xFFFUL))) / 4096L;
+static void mo_patch_a64_adrp_add(S2Buf *dst, long off, s2_u64 pc_va,
+                                  s2_u64 target_va, unsigned long rd) {
+  s2_i64 dp = ((s2_i64)((target_va & ~((s2_u64)0xFFFUL)) - (pc_va & ~((s2_u64)0xFFFUL)))) / (s2_i64)4096;
   unsigned long imm21 = (unsigned long)dp & 0x1FFFFFUL;
   unsigned long adrp = 0x90000000UL | ((imm21 & 3UL) << 29) |
                        (((imm21 >> 2) & 0x7FFFFUL) << 5) | (rd & 31UL);
-  unsigned long addi = 0x91000000UL | ((target_va & 0xFFFUL) << 10) |
+  unsigned long addi = 0x91000000UL | (((unsigned long)target_va & 0xFFFUL) << 10) |
                        ((rd & 31UL) << 5) | (rd & 31UL);
   patch_u32(dst, off, adrp);
   patch_u32(dst, off + 4, addi);
 }
 
-static void mo_patch_a64_got_ldr(S2Buf *dst, long off, unsigned long pc_va,
-                                 unsigned long got_va, unsigned long rd) {
-  long dp = ((long)((got_va & ~0xFFFUL) - (pc_va & ~0xFFFUL))) / 4096L;
+static void mo_patch_a64_got_ldr(S2Buf *dst, long off, s2_u64 pc_va,
+                                 s2_u64 got_va, unsigned long rd) {
+  s2_i64 dp = ((s2_i64)((got_va & ~((s2_u64)0xFFFUL)) - (pc_va & ~((s2_u64)0xFFFUL)))) / (s2_i64)4096;
   unsigned long imm21 = (unsigned long)dp & 0x1FFFFFUL;
   unsigned long adrp = 0x90000000UL | ((imm21 & 3UL) << 29) |
                        (((imm21 >> 2) & 0x7FFFFUL) << 5) | (rd & 31UL);
-  unsigned long imm12 = (got_va & 0xFFFUL) >> 3;
+  unsigned long imm12 = ((unsigned long)got_va & 0xFFFUL) >> 3;
   unsigned long ldr = 0xF9400000UL | (imm12 << 10) | ((rd & 31UL) << 5) | (rd & 31UL);
   patch_u32(dst, off, adrp);
   patch_u32(dst, off + 4, ldr);
 }
 
 typedef struct MoDataBind {
-  unsigned long seg_off;
-  const char   *name;
-  long          addend;
+  s2_u64      seg_off;
+  const char *name;
+  s2_i64      addend;
 } MoDataBind;
 
-static void mo_apply_relocs(unsigned long text_va, unsigned long ro_va,
-                            unsigned long data_va, unsigned long bss_va,
-                            unsigned long got_va, unsigned long data_off_in_seg,
+static void mo_apply_relocs(s2_u64 text_va, s2_u64 ro_va,
+                            s2_u64 data_va, s2_u64 bss_va,
+                            s2_u64 got_va, s2_u64 data_off_in_seg,
                             S2Buf *rebase_out, MoDataBind **dbinds_out, long *ndbinds_out) {
   long i;
   int rebase_started = 0;
@@ -209,21 +209,21 @@ static void mo_apply_relocs(unsigned long text_va, unsigned long ro_va,
 
   for (i = 0; i < G_NRELS; i++) {
     S2Reloc *r = &G_RELS[i];
-    unsigned long target = 0UL;
+    s2_u64 target = 0;
     S2Buf *dst;
-    unsigned long loc_va;
+    s2_u64 loc_va;
 
     /* Special case: static pointer in .data referencing an undefined extern data symbol */
     if (r->sec == RSEC_DATA && r->kind == RK_ABS64 && r->tsec == RT_GLOB) {
       S2Global *g = &G_GLOBS[r->sym_id];
       if (!g->is_defined && !g->is_func) {
         if (g->imp_idx < 0) s2_die2("undefined symbol: ", g->name);
-        patch_u64(&G_DATA, r->off, 0UL);
+        patch_u64(&G_DATA, r->off, (s2_u64)0);
         if (ndbinds >= cdbinds) {
           cdbinds = cdbinds ? cdbinds * 2L : 16L;
           dbinds = (MoDataBind *)s2_realloc(dbinds, cdbinds * (long)sizeof(MoDataBind));
         }
-        dbinds[ndbinds].seg_off = data_off_in_seg + (unsigned long)r->off;
+        dbinds[ndbinds].seg_off = data_off_in_seg + (s2_u64)r->off;
         dbinds[ndbinds].name = g->name;
         dbinds[ndbinds].addend = r->addend;
         ndbinds++;
@@ -231,29 +231,29 @@ static void mo_apply_relocs(unsigned long text_va, unsigned long ro_va,
       }
     }
 
-    if (r->tsec == RT_DATA)        target = data_va + (unsigned long)r->addend;
-    else if (r->tsec == RT_RODATA) target = ro_va   + (unsigned long)r->addend;
-    else if (r->tsec == RT_BSS)    target = bss_va  + (unsigned long)r->addend;
-    else if (r->tsec == RT_TEXT)   target = text_va + (unsigned long)r->addend;
-    else if (r->tsec == RT_GOT)    target = got_va  + (unsigned long)r->sym_id * 8UL;
+    if (r->tsec == RT_DATA)        target = data_va + (s2_u64)r->addend;
+    else if (r->tsec == RT_RODATA) target = ro_va   + (s2_u64)r->addend;
+    else if (r->tsec == RT_BSS)    target = bss_va  + (s2_u64)r->addend;
+    else if (r->tsec == RT_TEXT)   target = text_va + (s2_u64)r->addend;
+    else if (r->tsec == RT_GOT)    target = got_va  + (s2_u64)r->sym_id * (s2_u64)8;
     else if (r->tsec == RT_GLOB) {
       S2Global *g = &G_GLOBS[r->sym_id];
       if (!g->is_defined) {
         if (g->imp_idx < 0) s2_die2("undefined symbol: ", g->name);
-        if (g->is_func) target = text_va + (unsigned long)G_IMPS[g->imp_idx].thunk_off;
-        else target = got_va + (unsigned long)g->imp_idx * 8UL;
+        if (g->is_func) target = text_va + (s2_u64)G_IMPS[g->imp_idx].thunk_off;
+        else target = got_va + (s2_u64)g->imp_idx * (s2_u64)8;
       } else if (g->is_func) {
-        target = text_va + (unsigned long)g->off;
+        target = text_va + (s2_u64)g->off;
       } else if (g->is_bss) {
-        target = bss_va + (unsigned long)g->off;
+        target = bss_va + (s2_u64)g->off;
       } else {
-        target = data_va + (unsigned long)g->off;
+        target = data_va + (s2_u64)g->off;
       }
-      target += (unsigned long)r->addend;
+      target += (s2_u64)r->addend;
     }
 
     dst = (r->sec == RSEC_TEXT) ? &G_TEXT : &G_DATA;
-    loc_va = ((r->sec == RSEC_TEXT) ? text_va : data_va) + (unsigned long)r->off;
+    loc_va = ((r->sec == RSEC_TEXT) ? text_va : data_va) + (s2_u64)r->off;
 
     if (r->kind == RK_ABS64) {
       patch_u64(dst, r->off, target);
@@ -264,7 +264,7 @@ static void mo_apply_relocs(unsigned long text_va, unsigned long ro_va,
           rebase_started = 1;
         }
         buf_b(rebase_out, 0x22);   /* REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB(seg=2=__DATA) */
-        mo_uleb128(rebase_out, data_off_in_seg + (unsigned long)r->off);
+        mo_uleb128(rebase_out, data_off_in_seg + (s2_u64)r->off);
         buf_b(rebase_out, 0x51);   /* REBASE_OPCODE_DO_REBASE_IMM_TIMES(1) */
       }
     } else if (r->kind == RK_A64_BL26) {
@@ -290,8 +290,8 @@ static void mo_apply_relocs(unsigned long text_va, unsigned long ro_va,
 /* ---- Top-Level Mach-O 64 Writer ------------------------------------------ */
 
 void write_macho64(const char *out_path) {
-  unsigned long page16 = 0x4000UL;
-  unsigned long base_va = 0x100000000UL;
+  s2_u64 page16 = 0x4000UL;
+  s2_u64 base_va = S2_U64_C(1UL, 0UL);
   /* 12 load commands:
        LC_SEGMENT_64 __PAGEZERO (72) + __TEXT (232) + __DATA (312) + __LINKEDIT (72)
        + LC_DYLD_INFO_ONLY (48) + LC_SYMTAB (24) + LC_DYSYMTAB (80)
@@ -300,41 +300,41 @@ void write_macho64(const char *out_path) {
      32 (mach_header_64) + 992 = 1024 = 0x400 bytes! */
   unsigned long sizeofcmds = 72UL + 232UL + 312UL + 72UL + 48UL + 24UL + 80UL +
                              32UL + 24UL + 24UL + 56UL + 16UL;
-  unsigned long text_off = 0x400UL;
-  unsigned long text_va = base_va + text_off;
-  unsigned long ro_off = mo_align(text_off + (unsigned long)G_TEXT.len, 16UL);
-  unsigned long ro_va = base_va + ro_off;
-  unsigned long text_seg_sz = mo_align(ro_off + (unsigned long)G_RODATA.len, page16);
+  s2_u64 text_off = 0x400UL;
+  s2_u64 text_va = base_va + text_off;
+  s2_u64 ro_off = mo_align(text_off + (s2_u64)G_TEXT.len, (s2_u64)16);
+  s2_u64 ro_va = base_va + ro_off;
+  s2_u64 text_seg_sz = mo_align(ro_off + (s2_u64)G_RODATA.len, page16);
 
-  unsigned long data_seg_fileoff = text_seg_sz;
-  unsigned long data_seg_va = base_va + text_seg_sz;
-  unsigned long got_sz = (unsigned long)G_NIMPS * 8UL;
-  unsigned long got_va = data_seg_va;
-  unsigned long data_off_in_seg = mo_align(got_sz, 16UL);
-  unsigned long data_fileoff = data_seg_fileoff + data_off_in_seg;
-  unsigned long data_va = data_seg_va + data_off_in_seg;
-  unsigned long data_sz = (unsigned long)G_DATA.len;
-  unsigned long bss_off_in_seg = mo_align(data_off_in_seg + data_sz, 16UL);
-  unsigned long bss_va = data_seg_va + bss_off_in_seg;
-  unsigned long bss_sz = (unsigned long)G_BSS_LEN;
-  unsigned long raw_data_filesz = data_off_in_seg + data_sz;
-  unsigned long data_seg_filesz = mo_align(raw_data_filesz > 0UL ? raw_data_filesz : 16UL, page16);
-  unsigned long data_seg_vmsz = mo_align(bss_off_in_seg + bss_sz, page16);
-  unsigned long linkedit_fileoff;
-  unsigned long linkedit_va;
+  s2_u64 data_seg_fileoff = text_seg_sz;
+  s2_u64 data_seg_va = base_va + text_seg_sz;
+  s2_u64 got_sz = (s2_u64)G_NIMPS * (s2_u64)8;
+  s2_u64 got_va = data_seg_va;
+  s2_u64 data_off_in_seg = mo_align(got_sz, (s2_u64)16);
+  s2_u64 data_fileoff = data_seg_fileoff + data_off_in_seg;
+  s2_u64 data_va = data_seg_va + data_off_in_seg;
+  s2_u64 data_sz = (s2_u64)G_DATA.len;
+  s2_u64 bss_off_in_seg = mo_align(data_off_in_seg + data_sz, (s2_u64)16);
+  s2_u64 bss_va = data_seg_va + bss_off_in_seg;
+  s2_u64 bss_sz = (s2_u64)G_BSS_LEN;
+  s2_u64 raw_data_filesz = data_off_in_seg + data_sz;
+  s2_u64 data_seg_filesz = mo_align(raw_data_filesz > 0 ? raw_data_filesz : (s2_u64)16, page16);
+  s2_u64 data_seg_vmsz = mo_align(bss_off_in_seg + bss_sz, page16);
+  s2_u64 linkedit_fileoff;
+  s2_u64 linkedit_va;
 
   S2Buf rebase, bind, mo;
   MoDataBind *dbinds = NULL;
   long ndbinds = 0;
   long i;
 
-  unsigned long rebase_off, rebase_size;
-  unsigned long bind_off, bind_size;
-  unsigned long sig_off, sig_sz;
-  unsigned long n_slots, cd_hdr_sz, cd_sz, ident_len;
-  unsigned long linkedit_filesz, linkedit_vmsz;
+  s2_u64 rebase_off, rebase_size;
+  s2_u64 bind_off, bind_size;
+  s2_u64 sig_off, sig_sz;
+  s2_u64 n_slots, cd_hdr_sz, cd_sz, ident_len;
+  s2_u64 linkedit_filesz, linkedit_vmsz;
   const char *cs_ident = "shimu-arm64";
-  unsigned long s;
+  s2_u64 s;
 
   if (data_seg_vmsz < data_seg_filesz) data_seg_vmsz = data_seg_filesz;
   linkedit_fileoff = data_seg_fileoff + data_seg_filesz;
@@ -352,7 +352,7 @@ void write_macho64(const char *out_path) {
     buf_b(&bind, 0x51); /* BIND_OPCODE_SET_TYPE_IMM(BIND_TYPE_POINTER = 1) */
     if (G_NIMPS > 0L) {
       buf_b(&bind, 0x72); /* BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB(seg=2=__DATA) */
-      mo_uleb128(&bind, 0UL);
+      mo_uleb128(&bind, (s2_u64)0);
       for (i = 0; i < G_NIMPS; i++) {
         buf_b(&bind, 0x40); /* BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM(0) */
         buf_b(&bind, '_');
@@ -364,7 +364,7 @@ void write_macho64(const char *out_path) {
     for (i = 0; i < ndbinds; i++) {
       buf_b(&bind, 0x72);
       mo_uleb128(&bind, dbinds[i].seg_off);
-      if (dbinds[i].addend != 0L) {
+      if (dbinds[i].addend != 0) {
         buf_b(&bind, 0x60); /* BIND_OPCODE_SET_ADDEND_SLEB */
         mo_sleb128(&bind, dbinds[i].addend);
       }
@@ -373,9 +373,9 @@ void write_macho64(const char *out_path) {
       buf_s(&bind, dbinds[i].name);
       buf_b(&bind, 0);
       buf_b(&bind, 0x90);
-      if (dbinds[i].addend != 0L) {
+      if (dbinds[i].addend != 0) {
         buf_b(&bind, 0x60);
-        mo_sleb128(&bind, 0L);
+        mo_sleb128(&bind, (s2_i64)0);
       }
     }
     buf_b(&bind, 0x00); /* BIND_OPCODE_DONE */
@@ -384,18 +384,18 @@ void write_macho64(const char *out_path) {
   free(dbinds);
 
   /* Layout __LINKEDIT: rebase + bind + 16B-aligned LC_CODE_SIGNATURE */
-  rebase_size = (unsigned long)rebase.len;
-  rebase_off = (rebase_size > 0UL) ? linkedit_fileoff : 0UL;
-  bind_size = (unsigned long)bind.len;
-  bind_off = (bind_size > 0UL) ? (linkedit_fileoff + rebase_size) : 0UL;
-  sig_off = mo_align(linkedit_fileoff + rebase_size + bind_size, 16UL);
+  rebase_size = (s2_u64)rebase.len;
+  rebase_off = (rebase_size > 0) ? linkedit_fileoff : (s2_u64)0;
+  bind_size = (s2_u64)bind.len;
+  bind_off = (bind_size > 0) ? (linkedit_fileoff + rebase_size) : (s2_u64)0;
+  sig_off = mo_align(linkedit_fileoff + rebase_size + bind_size, (s2_u64)16);
 
   /* Precompute ad-hoc SHA-256 CodeDirectory + SuperBlob dimensions */
-  n_slots = (sig_off + 4095UL) / 4096UL;
-  ident_len = (unsigned long)strlen(cs_ident) + 1UL; /* 12 bytes incl NUL */
-  cd_hdr_sz = 88UL;
-  cd_sz = cd_hdr_sz + ident_len + n_slots * 32UL;
-  sig_sz = 20UL + cd_sz;
+  n_slots = (sig_off + (s2_u64)4095) / (s2_u64)4096;
+  ident_len = (s2_u64)strlen(cs_ident) + (s2_u64)1; /* 12 bytes incl NUL */
+  cd_hdr_sz = 88;
+  cd_sz = cd_hdr_sz + ident_len + n_slots * (s2_u64)32;
+  sig_sz = (s2_u64)20 + cd_sz;
   linkedit_filesz = (sig_off - linkedit_fileoff) + sig_sz;
   linkedit_vmsz = mo_align(linkedit_filesz, page16);
 
@@ -413,21 +413,21 @@ void write_macho64(const char *out_path) {
   /* 1. LC_SEGMENT_64 __PAGEZERO (72 B) */
   buf_u32(&mo, 0x19UL); buf_u32(&mo, 72UL);
   mo_name16(&mo, "__PAGEZERO");
-  buf_u64(&mo, 0UL); buf_u64(&mo, base_va);
-  buf_u64(&mo, 0UL); buf_u64(&mo, 0UL);
+  buf_u64(&mo, (s2_u64)0); buf_u64(&mo, base_va);
+  buf_u64(&mo, (s2_u64)0); buf_u64(&mo, (s2_u64)0);
   buf_u32(&mo, 0UL); buf_u32(&mo, 0UL);
   buf_u32(&mo, 0UL); buf_u32(&mo, 0UL);
 
   /* 2. LC_SEGMENT_64 __TEXT + __text + __cstring (232 B) */
   buf_u32(&mo, 0x19UL); buf_u32(&mo, 232UL);
   mo_name16(&mo, "__TEXT");
-  buf_u64(&mo, base_va); buf_u64(&mo, text_seg_sz);
-  buf_u64(&mo, 0UL);     buf_u64(&mo, text_seg_sz);
-  buf_u32(&mo, 5UL);     buf_u32(&mo, 5UL); /* VM_PROT_READ | VM_PROT_EXECUTE */
-  buf_u32(&mo, 2UL);     buf_u32(&mo, 0UL);
-  mo_put_sect64(&mo, "__text", "__TEXT", text_va, (unsigned long)G_TEXT.len,
+  buf_u64(&mo, base_va);   buf_u64(&mo, text_seg_sz);
+  buf_u64(&mo, (s2_u64)0); buf_u64(&mo, text_seg_sz);
+  buf_u32(&mo, 5UL);       buf_u32(&mo, 5UL); /* VM_PROT_READ | VM_PROT_EXECUTE */
+  buf_u32(&mo, 2UL);       buf_u32(&mo, 0UL);
+  mo_put_sect64(&mo, "__text", "__TEXT", text_va, (s2_u64)G_TEXT.len,
                 text_off, 2UL, 0x80000400UL);
-  mo_put_sect64(&mo, "__cstring", "__TEXT", ro_va, (unsigned long)G_RODATA.len,
+  mo_put_sect64(&mo, "__cstring", "__TEXT", ro_va, (s2_u64)G_RODATA.len,
                 ro_off, 0UL, 2UL);
 
   /* 3. LC_SEGMENT_64 __DATA + __got + __data + __bss (312 B) */
@@ -442,7 +442,7 @@ void write_macho64(const char *out_path) {
   mo_put_sect64(&mo, "__data", "__DATA", data_va, data_sz,
                 data_fileoff, 4UL, 0UL);
   mo_put_sect64(&mo, "__bss", "__DATA", bss_va, bss_sz,
-                0UL, 4UL, 1UL); /* S_ZEROFILL: fileoff = 0 */
+                (s2_u64)0, 4UL, 1UL); /* S_ZEROFILL: fileoff = 0 */
 
   /* 4. LC_SEGMENT_64 __LINKEDIT (72 B) */
   buf_u32(&mo, 0x19UL); buf_u32(&mo, 72UL);
@@ -453,12 +453,12 @@ void write_macho64(const char *out_path) {
   buf_u32(&mo, 0UL);              buf_u32(&mo, 0UL);
 
   /* 5. LC_DYLD_INFO_ONLY (48 B) */
-  buf_u32(&mo, 0x80000022UL); buf_u32(&mo, 48UL);
-  buf_u32(&mo, rebase_off);   buf_u32(&mo, rebase_size);
-  buf_u32(&mo, bind_off);     buf_u32(&mo, bind_size);
-  buf_u32(&mo, 0UL);          buf_u32(&mo, 0UL); /* weak_bind */
-  buf_u32(&mo, 0UL);          buf_u32(&mo, 0UL); /* lazy_bind */
-  buf_u32(&mo, 0UL);          buf_u32(&mo, 0UL); /* export */
+  buf_u32(&mo, 0x80000022UL);            buf_u32(&mo, 48UL);
+  buf_u32(&mo, (unsigned long)rebase_off); buf_u32(&mo, (unsigned long)rebase_size);
+  buf_u32(&mo, (unsigned long)bind_off);   buf_u32(&mo, (unsigned long)bind_size);
+  buf_u32(&mo, 0UL);                       buf_u32(&mo, 0UL); /* weak_bind */
+  buf_u32(&mo, 0UL);                       buf_u32(&mo, 0UL); /* lazy_bind */
+  buf_u32(&mo, 0UL);                       buf_u32(&mo, 0UL); /* export */
 
   /* 6. LC_SYMTAB (24 B) */
   buf_u32(&mo, 0x02UL); buf_u32(&mo, 24UL);
@@ -487,8 +487,8 @@ void write_macho64(const char *out_path) {
 
   /* 10. LC_MAIN (24 B) */
   buf_u32(&mo, 0x80000028UL); buf_u32(&mo, 24UL);
-  buf_u64(&mo, text_off + (unsigned long)G_ENTRY_OFF);
-  buf_u64(&mo, 0UL);
+  buf_u64(&mo, text_off + (s2_u64)G_ENTRY_OFF);
+  buf_u64(&mo, (s2_u64)0);
 
   /* 11. LC_LOAD_DYLIB /usr/lib/libSystem.B.dylib (56 B) */
   buf_u32(&mo, 0x0CUL);       buf_u32(&mo, 56UL);
@@ -504,8 +504,8 @@ void write_macho64(const char *out_path) {
   }
 
   /* 12. LC_CODE_SIGNATURE (16 B) */
-  buf_u32(&mo, 0x1DUL);   buf_u32(&mo, 16UL);
-  buf_u32(&mo, sig_off);  buf_u32(&mo, sig_sz);
+  buf_u32(&mo, 0x1DUL);                 buf_u32(&mo, 16UL);
+  buf_u32(&mo, (unsigned long)sig_off); buf_u32(&mo, (unsigned long)sig_sz);
 
   if (mo.len != (long)(32UL + sizeofcmds)) {
     s2_die("internal Mach-O load command size mismatch");
@@ -527,39 +527,39 @@ void write_macho64(const char *out_path) {
 
   /* ---- Emit Ad-Hoc SHA-256 LC_CODE_SIGNATURE SuperBlob + CodeDirectory ---- */
   buf_be32(&mo, 0xFADE0CC0UL); /* CSMAGIC_EMBEDDED_SIGNATURE */
-  buf_be32(&mo, sig_sz);
+  buf_be32(&mo, (unsigned long)sig_sz);
   buf_be32(&mo, 1UL);          /* count = 1 blob */
   buf_be32(&mo, 0UL);          /* CSSLOT_CODEDIRECTORY */
   buf_be32(&mo, 20UL);         /* offset from start of SuperBlob */
 
   buf_be32(&mo, 0xFADE0C02UL); /* CSMAGIC_CODEDIRECTORY */
-  buf_be32(&mo, cd_sz);
+  buf_be32(&mo, (unsigned long)cd_sz);
   buf_be32(&mo, 0x00020400UL); /* version 2.4 */
   buf_be32(&mo, 0x00020002UL); /* CS_ADHOC | CS_LINKER_SIGNED */
-  buf_be32(&mo, cd_hdr_sz + ident_len); /* hashOffset */
-  buf_be32(&mo, cd_hdr_sz);    /* identOffset */
-  buf_be32(&mo, 0UL);          /* nSpecialSlots */
-  buf_be32(&mo, n_slots);      /* nCodeSlots */
-  buf_be32(&mo, sig_off);      /* codeLimit */
-  buf_b(&mo, 32);              /* hashSize = 32 (SHA-256) */
-  buf_b(&mo, 2);               /* hashType = CS_HASHTYPE_SHA256 */
-  buf_b(&mo, 0);               /* platform */
-  buf_b(&mo, 12);              /* pageSize = 2^12 (4096 bytes) */
-  buf_be32(&mo, 0UL);          /* spare2 */
-  buf_be32(&mo, 0UL);          /* scatterOffset */
-  buf_be32(&mo, 0UL);          /* teamOffset */
-  buf_be32(&mo, 0UL);          /* spare3 */
-  buf_be64(&mo, 0UL);          /* codeLimit64 */
-  buf_be64(&mo, 0UL);          /* execSegBase */
-  buf_be64(&mo, text_seg_sz);  /* execSegLimit */
-  buf_be64(&mo, 1UL);          /* CS_EXECSEG_MAIN_BINARY */
+  buf_be32(&mo, (unsigned long)(cd_hdr_sz + ident_len)); /* hashOffset */
+  buf_be32(&mo, (unsigned long)cd_hdr_sz);    /* identOffset */
+  buf_be32(&mo, 0UL);                         /* nSpecialSlots */
+  buf_be32(&mo, (unsigned long)n_slots);      /* nCodeSlots */
+  buf_be32(&mo, (unsigned long)sig_off);      /* codeLimit */
+  buf_b(&mo, 32);                             /* hashSize = 32 (SHA-256) */
+  buf_b(&mo, 2);                              /* hashType = CS_HASHTYPE_SHA256 */
+  buf_b(&mo, 0);                              /* platform */
+  buf_b(&mo, 12);                             /* pageSize = 2^12 (4096 bytes) */
+  buf_be32(&mo, 0UL);                         /* spare2 */
+  buf_be32(&mo, 0UL);                         /* scatterOffset */
+  buf_be32(&mo, 0UL);                         /* teamOffset */
+  buf_be32(&mo, 0UL);                         /* spare3 */
+  buf_be64(&mo, (s2_u64)0);                   /* codeLimit64 */
+  buf_be64(&mo, (s2_u64)0);                   /* execSegBase */
+  buf_be64(&mo, text_seg_sz);                 /* execSegLimit */
+  buf_be64(&mo, (s2_u64)1);                   /* CS_EXECSEG_MAIN_BINARY */
   buf_n(&mo, cs_ident, (long)ident_len);
 
-  for (s = 0UL; s < n_slots; s++) {
-    unsigned long poff = s * 4096UL;
-    unsigned long plen = (sig_off - poff < 4096UL) ? (sig_off - poff) : 4096UL;
+  for (s = 0; s < n_slots; s++) {
+    s2_u64 poff = s * (s2_u64)4096;
+    s2_u64 plen = (sig_off - poff < (s2_u64)4096) ? (sig_off - poff) : (s2_u64)4096;
     unsigned char dig[32];
-    mo_sha256(mo.d + poff, plen, dig);
+    mo_sha256(mo.d + (long)poff, (unsigned long)plen, dig);
     buf_n(&mo, dig, 32);
   }
 

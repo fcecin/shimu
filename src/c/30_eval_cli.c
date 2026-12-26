@@ -1748,7 +1748,7 @@ static int cc_wants_expert_c(int argc, char **argv, int start_i) {
     if (STREQ(a, "--")) break;
     if (STREQ(a, "-h") || STREQ(a, "--help") || STREQ(a, "-v") || STREQ(a, "--version")) return 0;
     if (STREQ(a, "--stage0")) { force_s0 = 1; continue; }
-    if (STREQ(a, "--stage1")) { force_s1 = 1; continue; }
+    if (STREQ(a, "--stage1") || STREQ(a, "--stage2")) { force_s1 = 1; continue; }
     if (STREQ(a, "--run")) { saw_run = 1; continue; }
     if (STREQ(a, "--diagnose") || STREQ(a, "--info")) { force_diag = 1; continue; }
     if (STREQ(a, "--c99") || STREQ(a, "--host") || STREQ(a, "--ftlc") || STREQ(a, "--no-ftlc") ||
@@ -1988,6 +1988,7 @@ static int do_cli_cc_c(int argc, char **argv, int start_i) {
              "  --ftlc / --no-ftlc  Force FTLC fast static compiler, or disable auto-FTLC fast path\n"
              "  --stage0            Force built-in zero-GCC Stage-0 C0 compiler\n"
              "  --stage1            Force embedded zero-GCC self-hosting Stage-1 C89 compiler + libc\n"
+             "  --stage2            Force embedded zero-GCC self-hosting Stage-2 C99 compiler (4 targets)\n"
              "  --cache <name>      Content-hashed C99 build cache (prints binary path)\n"
              "  --compiler <bin>    Explicit C99 compiler override\n"
              "  -o <out>            Output executable path (default: a.out)\n"
@@ -2423,6 +2424,11 @@ int main(int argc, char **argv) {
         return emit_json_ok(pv);
       }
       return 0;
+    }
+    if (!g_json_out) {
+      fprintf(stderr, "shimu: compiling native binary with %s (one-time build, ~15-20s)...\n",
+              (CAP_CC && *CAP_CC) ? CAP_CC : "cc");
+      fflush(stderr);
     }
     Val *r = do_cli_install_c(install_dir);
     if (g_err) {

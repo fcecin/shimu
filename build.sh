@@ -27,10 +27,13 @@ TMP_LAUNCH="$TMPD/launch"
 trap 'rm -rf "$TMPD"' EXIT
 
 compute_build_id() {
-  # Deterministic fingerprint over all src/sh, src/c, embedded Stage-1 C89 compiler/sysroot, src/tools/*_expert, src/win, and src/web sources
+  # Deterministic fingerprint over all src/sh, src/c, embedded Stage-1/Stage-2 compilers/sysroots, src/tools/*_expert, src/win, and src/web sources
   _ck=$(cat "$DIR/src/sh/"*.sh "$DIR/src/c/"*.c \
     "$DIR/base/cc/stage1/stage1.c0" "$DIR/base/cc/stage1/s1_libc.c" \
     "$DIR/base/cc/stage1/sysroot/"*.h "$DIR/base/cc/stage1/sysroot/sys/"*.h \
+    "$DIR/base/cc/stage2/s2.h" "$DIR/base/cc/stage2/s2_"*.c \
+    "$DIR/base/cc/stage2/sysroot/"*.h "$DIR/base/cc/stage2/sysroot/arpa/"*.h \
+    "$DIR/base/cc/stage2/sysroot/netinet/"*.h "$DIR/base/cc/stage2/sysroot/sys/"*.h \
     "$DIR/src/tools/install_expert.shimu" "$DIR/src/tools/cc_expert.shimu" \
     "$DIR/src/win/"*.ps1 "$DIR/src/web/"* | cksum)
   set -- $_ck
@@ -96,6 +99,26 @@ emit_c_str_lines_array() {
   printf '#else\nstatic const char *const %s[] = { NULL };\n#endif\n' "$1"
 }
 
+emit_stage2_unity_src() {
+  cat "$DIR/base/cc/stage2/s2.h"
+  for _s2m in s2_pp.c s2_lex.c s2_type.c s2_parse.c s2_x64.c s2_arm64.c s2_elf.c s2_macho.c s2_pe.c s2_main.c; do
+    printf '\n'
+    grep -v '^#include "s2\.h"$' "$DIR/base/cc/stage2/$_s2m"
+  done
+}
+
+emit_stage2_sysroot_raw() {
+  for _hf in "$DIR/base/cc/stage2/sysroot/"*.h \
+             "$DIR/base/cc/stage2/sysroot/arpa/"*.h \
+             "$DIR/base/cc/stage2/sysroot/netinet/"*.h \
+             "$DIR/base/cc/stage2/sysroot/sys/"*.h; do
+    [ -f "$_hf" ] || continue
+    _hrel=${_hf#"$DIR/base/cc/stage2/sysroot/"}
+    printf '@@@SHIMU_S2_HDR:%s\n' "$_hrel"
+    cat "$_hf"
+  done
+}
+
 emit_stage1_c0_c_array() {
   emit_c_str_lines_array SHIMU_STAGE1_C0_LINES "$DIR/base/cc/stage1/stage1.c0"
   printf '\n'
@@ -132,6 +155,14 @@ emit_stage1_c0_c_array() {
   done
   printf '  { NULL, NULL }\n};\n'
   printf '#else\nstatic const struct { const char *rel; const char *data; } SHIMU_STAGE1_SYSROOT[] = { { NULL, NULL } };\n#endif\n'
+  _s2_unity="$TMPD/stage2_unity.c"
+  _s2_srraw="$TMPD/stage2_sysroot.txt"
+  emit_stage2_unity_src > "$_s2_unity"
+  emit_stage2_sysroot_raw > "$_s2_srraw"
+  printf '\n'
+  emit_c_str_lines_array SHIMU_STAGE2_C_LINES "$_s2_unity"
+  printf '\n'
+  emit_c_str_lines_array SHIMU_STAGE2_SYSROOT_LINES "$_s2_srraw"
 }
 
 emit_install_expert_c_array() {
@@ -176,6 +207,9 @@ check_polyglot_safety() {
   for _f in "$DIR/src/sh/"*.sh "$DIR/src/c/"*.c \
     "$DIR/base/cc/stage1/stage1.c0" "$DIR/base/cc/stage1/s1_libc.c" \
     "$DIR/base/cc/stage1/sysroot/"*.h "$DIR/base/cc/stage1/sysroot/sys/"*.h \
+    "$DIR/base/cc/stage2/s2.h" "$DIR/base/cc/stage2/s2_"*.c \
+    "$DIR/base/cc/stage2/sysroot/"*.h "$DIR/base/cc/stage2/sysroot/arpa/"*.h \
+    "$DIR/base/cc/stage2/sysroot/netinet/"*.h "$DIR/base/cc/stage2/sysroot/sys/"*.h \
     "$DIR/src/tools/install_expert.shimu" "$DIR/src/tools/cc_expert.shimu" "$DIR/src/win/"*.ps1; do
     [ -f "$_f" ] || continue
     if grep -q -- '-->' "$_f" 2>/dev/null; then
@@ -196,8 +230,10 @@ check_polyglot_safety() {
     fi
     if grep -q '^__SHIMU_STAGE1_C0_EOF__$' "$_f" 2>/dev/null || \
        grep -q '^__SHIMU_STAGE1_LIBC_EOF__$' "$_f" 2>/dev/null || \
-       grep -q '^__SHIMU_STAGE1_SYSROOT_EOF__$' "$_f" 2>/dev/null; then
-      printf 'build.sh error: %s contains reserved Stage-1 heredoc marker\n' "$_f" >&2
+       grep -q '^__SHIMU_STAGE1_SYSROOT_EOF__$' "$_f" 2>/dev/null || \
+       grep -q '^__SHIMU_STAGE2_C_EOF__$' "$_f" 2>/dev/null || \
+       grep -q '^__SHIMU_STAGE2_SYSROOT_EOF__$' "$_f" 2>/dev/null; then
+      printf 'build.sh error: %s contains reserved Stage-1/Stage-2 heredoc marker\n' "$_f" >&2
       exit 1
     fi
   done
@@ -293,6 +329,17 @@ assemble_shimu() {
       cat "$_hf"
     done
     printf '__SHIMU_STAGE1_SYSROOT_EOF__\n'
+    printf '}\n'
+    printf '\n# ---- Embedded Zero-GCC Self-Hosting Stage-2 C99 Compiler + Cross-OS Sysroot -\n'
+    printf 'emit_stage2_c() {\n'
+    printf "if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat; elif [ -x /usr/bin/cat ]; then /usr/bin/cat; else while IFS= read -r _el || [ -n \"\$_el\" ]; do printf '%%s\\n' \"\$_el\"; done; fi <<'__SHIMU_STAGE2_C_EOF__'\n"
+    emit_stage2_unity_src
+    printf '__SHIMU_STAGE2_C_EOF__\n'
+    printf '}\n'
+    printf 'emit_stage2_sysroot_archive() {\n'
+    printf "if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat; elif [ -x /usr/bin/cat ]; then /usr/bin/cat; else while IFS= read -r _el || [ -n \"\$_el\" ]; do printf '%%s\\n' \"\$_el\"; done; fi <<'__SHIMU_STAGE2_SYSROOT_EOF__'\n"
+    emit_stage2_sysroot_raw
+    printf '__SHIMU_STAGE2_SYSROOT_EOF__\n'
     printf '}\n'
     printf '\n# ---- Embedded Platform & PATH Install Expert System ------------------------\n'
     printf 'emit_install_expert() {\n'

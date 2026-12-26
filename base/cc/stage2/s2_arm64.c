@@ -25,12 +25,12 @@ static void a64_w(unsigned long insn) {
   buf_u32(&G_TEXT, insn & 0xFFFFFFFFUL);
 }
 
-static void a64_mov_imm64(int rd, unsigned long v) {
+static void a64_mov_imm64(int rd, s2_u64 v) {
   unsigned long r = (unsigned long)(rd & 31);
-  unsigned long w0 = v & 0xFFFFUL;
-  unsigned long w1 = (v >> 16) & 0xFFFFUL;
-  unsigned long w2 = (v >> 32) & 0xFFFFUL;
-  unsigned long w3 = (v >> 48) & 0xFFFFUL;
+  unsigned long w0 = (unsigned long)(v & (s2_u64)0xFFFFUL);
+  unsigned long w1 = (unsigned long)((v >> 16) & (s2_u64)0xFFFFUL);
+  unsigned long w2 = (unsigned long)((v >> 32) & (s2_u64)0xFFFFUL);
+  unsigned long w3 = (unsigned long)((v >> 48) & (s2_u64)0xFFFFUL);
   a64_w(0xD2800000UL | (w0 << 5) | r); /* movz Xd, #w0 */
   if (w1 != 0UL) a64_w(0xF2A00000UL | (w1 << 5) | r); /* movk Xd, #w1, lsl #16 */
   if (w2 != 0UL) a64_w(0xF2C00000UL | (w2 << 5) | r); /* movk Xd, #w2, lsl #32 */
@@ -150,15 +150,15 @@ static void a64_cset(int rd, unsigned long cond) {
 }
 
 /* Compute Xd = x29 + signed_off safely for arbitrary 64-bit offsets (e.g. > 64 KiB) */
-static void a64_lea_fp_reg(int rd, long signed_off) {
-  if (signed_off == 0L) {
+static void a64_lea_fp_reg(int rd, s2_i64 signed_off) {
+  if (signed_off == 0) {
     a64_mov_x(rd, 29);
-  } else if (signed_off > 0L && signed_off < 4096L) {
+  } else if (signed_off > 0 && signed_off < 4096) {
     a64_add_imm(rd, 29, (unsigned long)signed_off);
-  } else if (signed_off < 0L && -signed_off < 4096L) {
+  } else if (signed_off < 0 && -signed_off < 4096) {
     a64_sub_imm(rd, 29, (unsigned long)(-signed_off));
   } else {
-    a64_mov_imm64(rd, (unsigned long)signed_off);
+    a64_mov_imm64(rd, (s2_u64)signed_off);
     a64_add_x(rd, 29, rd);
   }
 }
@@ -169,7 +169,7 @@ static void a64_sub_sp(long bytes) {
   if (bytes < 4096L) {
     a64_sub_imm(31, 31, (unsigned long)bytes);
   } else {
-    a64_mov_imm64(9, (unsigned long)bytes);
+    a64_mov_imm64(9, (s2_u64)bytes);
     a64_w(0xCB2963FFUL); /* sub sp, sp, x9, uxtx */
   }
 }
@@ -179,14 +179,14 @@ static void a64_set_sp_from(int rn, long bytes) {
   if (bytes >= 0L && bytes < 4096L) {
     a64_add_imm(31, rn, (unsigned long)bytes);
   } else {
-    a64_mov_imm64(9, (unsigned long)bytes);
+    a64_mov_imm64(9, (s2_u64)bytes);
     a64_add_x(9, rn, 9);
     a64_add_imm(31, 9, 0UL); /* mov sp, x9 */
   }
 }
 
 /* Emit ADRP + ADD placeholder pair carrying rd in bits [4:0] for patcher */
-static void a64_emit_adrp_add(int rd, int tsec, long sym_id, long addend) {
+static void a64_emit_adrp_add(int rd, int tsec, long sym_id, s2_i64 addend) {
   unsigned long r = (unsigned long)(rd & 31);
   add_reloc(RSEC_TEXT, G_TEXT.len, RK_A64_ADRP, tsec, sym_id, addend);
   a64_w(0x90000000UL | r);
@@ -620,10 +620,10 @@ static void a64_emit_func(S2Func *fn) {
     case IR_NOP:
       break;
     case IR_LABEL:
-      lbl_offs[o->a] = G_TEXT.len;
+      lbl_offs[(long)o->a] = G_TEXT.len;
       break;
     case IR_IMM:
-      a64_mov_imm64(0, (unsigned long)o->a);
+      a64_mov_imm64(0, (s2_u64)o->a);
       break;
     case IR_LEA_LOCAL:
       a64_lea_fp_reg(0, o->a);
@@ -632,18 +632,18 @@ static void a64_emit_func(S2Func *fn) {
       a64_emit_adrp_add(0, RT_RODATA, 0, o->a);
       break;
     case IR_LEA_FUNC:
-      a64_emit_adrp_add(0, RT_GLOB, o->a, 0);
+      a64_emit_adrp_add(0, RT_GLOB, (long)o->a, 0);
       break;
     case IR_LEA_GLOBAL: {
-      S2Global *g = &G_GLOBS[o->a];
+      S2Global *g = &G_GLOBS[(long)o->a];
       if (!g->is_defined && g->imp_idx >= 0) {
         a64_emit_got_ldr(0, g->imp_idx);
-        if (o->b != 0L) {
-          a64_mov_imm64(9, (unsigned long)o->b);
+        if (o->b != 0) {
+          a64_mov_imm64(9, (s2_u64)o->b);
           a64_add_x(0, 0, 9);
         }
       } else {
-        a64_emit_adrp_add(0, RT_GLOB, o->a, o->b);
+        a64_emit_adrp_add(0, RT_GLOB, (long)o->a, o->b);
       }
       break;
     }
@@ -656,11 +656,11 @@ static void a64_emit_func(S2Func *fn) {
       break;
     case IR_MEMCPY:
       a64_pop_x(1); /* x1 = dst, x0 = src */
-      if (o->a > 0L) {
+      if (o->a > 0) {
         long loop_off;
         a64_mov_x(9, 1);  /* dst cursor */
         a64_mov_x(10, 0); /* src cursor */
-        a64_mov_imm64(11, (unsigned long)o->a);
+        a64_mov_imm64(11, (s2_u64)o->a);
         loop_off = G_TEXT.len;
         a64_w(0x3940014CUL); /* ldrb w12, [x10] */
         a64_w(0x3900012CUL); /* strb w12, [x9] */
@@ -672,10 +672,10 @@ static void a64_emit_func(S2Func *fn) {
       a64_mov_x(0, 1); /* leave dst in V0 */
       break;
     case IR_ZERO:
-      if (o->a > 0L) {
+      if (o->a > 0) {
         long loop_off;
         a64_mov_x(9, 0); /* cursor */
-        a64_mov_imm64(10, (unsigned long)o->a);
+        a64_mov_imm64(10, (s2_u64)o->a);
         loop_off = G_TEXT.len;
         a64_w(0x3900013FUL); /* strb wzr, [x9] */
         a64_add_imm(9, 9, 1UL);
@@ -692,8 +692,8 @@ static void a64_emit_func(S2Func *fn) {
     case IR_BINOP:
       /* Stack top = LHS, x0 = RHS -> pop LHS into x1 */
       a64_pop_x(1);
-      if (o->a == '+' && o->c != 0L) {
-        a64_mov_imm64(9, (unsigned long)o->c);
+      if (o->a == '+' && o->c != 0) {
+        a64_mov_imm64(9, (s2_u64)o->c);
         a64_mul_x(1, 1, 9);
       }
       a64_binop((int)o->a, (int)o->b);
@@ -701,10 +701,10 @@ static void a64_emit_func(S2Func *fn) {
     case IR_UNOP:
       if (o->a == UOP_NEG) {
         if (o->b == TY_FLOAT) {
-          a64_mov_imm64(9, 0x80000000UL);
+          a64_mov_imm64(9, (s2_u64)0x80000000UL);
           a64_eor_x(0, 0, 9);
         } else if (o->b == TY_DOUBLE) {
-          a64_mov_imm64(9, 0x8000000000000000UL);
+          a64_mov_imm64(9, S2_U64_C(0x80000000UL, 0UL));
           a64_eor_x(0, 0, 9);
         } else {
           a64_w(0xCB0003E0UL); /* neg x0, x0 */
@@ -748,10 +748,10 @@ static void a64_emit_func(S2Func *fn) {
       a64_w(0x14000000UL); /* b target */
       break;
     case IR_CALL:
-      a64_emit_call(0, o->a, o->b);
+      a64_emit_call(0, (long)o->a, (long)o->b);
       break;
     case IR_CALL_IND:
-      a64_emit_call(1, 0, o->a);
+      a64_emit_call(1, 0, (long)o->a);
       break;
     case IR_RET:
       if (o->a == TY_FLOAT) {
@@ -766,27 +766,27 @@ static void a64_emit_func(S2Func *fn) {
       a64_w(0xD65F03C0UL); /* ret */
       break;
     case IR_VA_START: {
-      long ov_named = 0L;
-      if (o->a > 8L) ov_named += (o->a - 8L);
-      if (o->b > 8L) ov_named += (o->b - 8L);
+      s2_i64 ov_named = 0;
+      if (o->a > 8) ov_named += (o->a - 8);
+      if (o->b > 8) ov_named += (o->b - 8);
       if (!is_macos) {
         /* Linux AAPCS64 32-byte va_list struct at [x0]:
            +0: __stack, +8: __gr_top, +16: __vr_top, +24: __gr_offs, +28: __vr_offs */
-        long gr_offs = (o->a < 8L) ? -((8L - o->a) * 8L) : 0L;
-        long vr_offs = (o->b < 8L) ? -((8L - o->b) * 16L) : 0L;
-        a64_lea_fp_reg(9, 16L + ov_named * 8L);
+        s2_i64 gr_offs = (o->a < 8) ? -((8 - o->a) * 8) : 0;
+        s2_i64 vr_offs = (o->b < 8) ? -((8 - o->b) * 16) : 0;
+        a64_lea_fp_reg(9, 16 + ov_named * 8);
         a64_str_x_uoff(9, 0, 0UL);
         a64_lea_fp_reg(9, -gr_top_off);
         a64_str_x_uoff(9, 0, 8UL);
         a64_lea_fp_reg(9, -vr_top_off);
         a64_str_x_uoff(9, 0, 16UL);
-        a64_mov_imm64(9, (unsigned long)gr_offs);
+        a64_mov_imm64(9, (s2_u64)gr_offs);
         a64_str_w_uoff(9, 0, 24UL);
-        a64_mov_imm64(9, (unsigned long)vr_offs);
+        a64_mov_imm64(9, (s2_u64)vr_offs);
         a64_str_w_uoff(9, 0, 28UL);
       } else {
         /* Darwin AAPCS64: x0 = &ap (char **); *ap = x29 + 16 + overflow_named*8 */
-        a64_lea_fp_reg(9, 16L + ov_named * 8L);
+        a64_lea_fp_reg(9, 16 + ov_named * 8);
         a64_str_x_uoff(9, 0, 0UL);
       }
       break;
@@ -847,29 +847,29 @@ static void a64_emit_func(S2Func *fn) {
       }
       break;
     case IR_BF_LOAD:
-      if (o->b > 0L && o->b <= 64L && o->a >= 0L && o->a + o->b <= 64L) {
+      if (o->b > 0 && o->b <= 64 && o->a >= 0 && o->a + o->b <= 64) {
         unsigned long immr = (unsigned long)o->a & 63UL;
-        unsigned long imms = (unsigned long)(o->a + o->b - 1L) & 63UL;
+        unsigned long imms = (unsigned long)(o->a + o->b - 1) & 63UL;
         a64_w((o->c ? 0x93400000UL : 0xD3400000UL) | (immr << 16) | (imms << 10));
       }
       break;
     case IR_BF_STORE: {
-      unsigned long mask = (o->b >= 64L) ? ~0UL : ((1UL << (unsigned long)o->b) - 1UL);
-      unsigned long smask = mask << (unsigned long)o->a;
+      s2_u64 mask = (o->b >= 64) ? ~((s2_u64)0) : ((((s2_u64)1) << (int)o->b) - (s2_u64)1);
+      s2_u64 smask = mask << (int)o->a;
       a64_pop_x(1);     /* x1 = addr */
       a64_mov_x(2, 1);  /* save addr in x2 */
       /* Compute normalized assigned value in x4 to leave in V0 after store */
-      if (o->b > 0L && o->b < 64L) {
-        unsigned long imms = (unsigned long)(o->b - 1L) & 63UL;
+      if (o->b > 0 && o->b < 64) {
+        unsigned long imms = (unsigned long)(o->b - 1) & 63UL;
         a64_w((a64_is_u((int)o->c) ? 0xD3400004UL : 0x93400004UL) | (imms << 10));
       } else {
         a64_mov_x(4, 0);
       }
       a64_mov_imm64(9, mask);
       a64_and_x(0, 0, 9);
-      if (o->a > 0L && o->a < 64L) {
-        unsigned long immr = (unsigned long)(64L - o->a) & 63UL;
-        unsigned long imms = (unsigned long)(63L - o->a) & 63UL;
+      if (o->a > 0 && o->a < 64) {
+        unsigned long immr = (unsigned long)(64 - o->a) & 63UL;
+        unsigned long imms = (unsigned long)(63 - o->a) & 63UL;
         a64_w(0xD3400000UL | (immr << 16) | (imms << 10)); /* lsl x0, x0, #bit_off */
       }
       a64_mov_x(3, 0);  /* save shifted val in x3 */

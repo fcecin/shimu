@@ -220,7 +220,7 @@ S2Type *find_typedef(const char *name) {
   return NULL;
 }
 
-void add_enum_val(const char *name, long v) {
+void add_enum_val(const char *name, s2_i64 v) {
   if (G_NENUMS >= G_CENUMS) {
     G_CENUMS = G_CENUMS ? G_CENUMS * 2 : 256;
     G_ENUMS = (S2EnumVal *)s2_realloc(G_ENUMS, G_CENUMS * (long)sizeof(S2EnumVal));
@@ -231,7 +231,7 @@ void add_enum_val(const char *name, long v) {
   G_NENUMS++;
 }
 
-int find_enum_val(const char *name, long *out_v) {
+int find_enum_val(const char *name, s2_i64 *out_v) {
   long i;
   for (i = G_NENUMS - 1; i >= 0; i--) {
     if (strcmp(G_ENUMS[i].name, name) == 0) {
