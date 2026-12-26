@@ -562,6 +562,7 @@
   "needs"    (list "exec" "fs-read" "fs-write" "net")
   "detect"   freedoom-detect-impl
   "install"  freedoom-install-impl
+  "preserve" (list "saves")
   "api"      (map "info" freedoom/info "play" freedoom/play)
   "exports"  (fn (ctx)
                (set! FREEDOOM_DIR (get ctx "dir" ""))

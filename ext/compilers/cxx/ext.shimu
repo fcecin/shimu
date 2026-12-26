@@ -49,17 +49,25 @@
              "detail" (str (str/join argv " ") (if (> (str/len ver) 0) (str " (" ver ")") "")))))))
 
 (defn cxx-install-impl (ctx)
-  (let ((det (cxx-detect-impl ctx)))
-    (if (get det "ready" false)
-      (map "ok" true "msg" (str "using existing " (get det "detail")))
-      (let ((zr (ext/install "compilers/zig")))
-        (if (not (get zr "ok" false))
-          (map "ok" false "err" (get (get zr "install" zr) "err" "failed to install compilers/zig for zig c++"))
-          (do
-            (set! CXX_INFO (cxx-detect-impl ctx))
-            (if (get CXX_INFO "ready" false)
-              (map "ok" true "msg" (str "installed portable zig c++ via compilers/zig (" (get CXX_INFO "detail" "") ")"))
-              (map "ok" false "err" "compilers/zig installed but zig c++ was not detected"))))))))
+  (let ((det (cxx-detect-impl ctx))
+        (force (get ctx "force" false))
+        (has-zig (fs/file? (cxx-zig-bin))))
+    (cond
+      ((and (not force) (get det "ready" false))
+       (map "ok" true "upgraded" false "msg" (str "using existing " (get det "detail"))))
+      ((and force (get det "ready" false) (not has-zig))
+       (map "ok" true "upgraded" false "msg" (str "using host " (get det "detail"))))
+      (else
+       (let ((zr (if force
+                   (ext/install "compilers/zig" (map "force" true))
+                   (ext/install "compilers/zig"))))
+         (if (not (get zr "ok" false))
+           (map "ok" false "err" (get zr "err" (get (get zr "install" zr) "err" "failed to install compilers/zig for zig c++")))
+           (do
+             (set! CXX_INFO (cxx-detect-impl ctx))
+             (if (get CXX_INFO "ready" false)
+               (map "ok" true "upgraded" true "msg" (str "installed portable zig c++ via compilers/zig (" (get CXX_INFO "detail" "") ")"))
+               (map "ok" false "err" "compilers/zig installed but zig c++ was not detected")))))))))
 
 (defn cxx/info ()
   (when (nil? CXX_INFO) (set! CXX_INFO (cxx-detect-impl (map))))

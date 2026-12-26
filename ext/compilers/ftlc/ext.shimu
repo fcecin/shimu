@@ -132,16 +132,19 @@
     (if (= (len hits) 1) (nth hits 0) "")))
 
 (defn ftlc-detect-impl (ctx)
-  (let ((p (ftlc-find-bin ctx)))
+  (let ((lb (ftlc-local-bin (ftlc-data-dir ctx)))
+        (is-managed (ftlc-external? lb))
+        (p (ftlc-find-bin ctx)))
     (if (nil? p)
-      (map "ready" false "detail" "ftlc not found (run: shimu -x ext install ftlc)")
+      (map "ready" false "managed" false "detail" "ftlc not found (run: shimu -x ext install ftlc)")
       (let ((vr (try (proc/run (list p "--version") (map "timeout_ms" 5000 "stdin" ""))
                      (catch _ (map "code" 1 "out" "" "err" ""))))
             (raw (if (> (str/len (str/trim (get vr "out" ""))) 0) (get vr "out" "") (get vr "err" "")))
             (ver (ftlc-version-of raw)))
         (if (not (= (get vr "code" 1) 0))
-          (map "ready" false "detail" (str p " failed version check"))
+          (map "ready" false "managed" false "detail" (str p " failed version check"))
           (map "ready" true
+               "managed" is-managed
                "path" p
                "version" ver
                "semver" (ftlc-semver-head ver)
@@ -429,7 +432,8 @@
 ; ctx "src_bin": explicit local release binary path (zero env vars; still SHA-256 verified!)
 (defn ftlc-install-impl (ctx)
   (let ((src-bin (get ctx "src_bin" ""))
-        (det     (if (= src-bin "") (ftlc-detect-impl ctx) (map "ready" false)))
+        (force   (get ctx "force" false))
+        (det     (if (or force (> (str/len src-bin) 0)) (map "ready" false) (ftlc-detect-impl ctx)))
         (asset   (ftlc-asset (sys/os) (sys/arch))))
     (cond
       ((get det "ready" false)
@@ -438,6 +442,8 @@
        (map "ok" false "err"
             (str "unsupported OS/arch for pinned portable ftlc: " (sys/os) "/" (sys/arch)
                  " (prebuilt binaries exist for linux-x86_64, linux-aarch64, macos-aarch64; build from source or use `shimu -x ext install zig`)")))
+      ((and (= src-bin "") (not (sys/cap? "net")))
+       (map "ok" false "err" "network capability unavailable"))
       (else
        (let ((data-dir (ftlc-data-dir ctx))
              (dst      (ftlc-local-bin data-dir))
@@ -487,14 +493,16 @@
       ((not (sys/cap? "net"))
        (map "ok" false "err" "network capability unavailable"))
       (else
-       (ftlc-stamp-check! data-dir)
        (let ((r-lat (ftlc-http-get-text (str FTLC_SITE "/latest.txt"))))
          (if (not (= (get r-lat "code" 1) 0))
-           (map "ok" false "err" (str "failed fetching latest.txt: " (str/trim (get r-lat "err" ""))))
+           (do
+             (when (get det "managed" false) (ftlc-stamp-check! data-dir))
+             (map "ok" false "err" (str "failed fetching latest.txt: " (str/trim (get r-lat "err" "")))))
            (let ((latest (str/trim (get r-lat "out" ""))))
+             (when (get det "managed" false) (ftlc-stamp-check! data-dir))
              (if (not (ftlc-valid-semver? latest))
                (map "ok" false "err" (str "invalid version in latest.txt: " latest))
-               (if (and (= latest cur-ver) (get det "ready" false))
+               (if (and (not (get o "force" false)) (= latest cur-ver) (get det "ready" false))
                  (map "ok" true "upgraded" false "current" cur-ver "latest" latest
                       "msg" (str "ftlc " cur-ver " is already up to date"))
                  (if check-only
@@ -526,6 +534,7 @@
                                             latest)))
                                  (if (get res "ok" false)
                                    (do
+                                     (ftlc-stamp-check! data-dir)
                                      (set! FTLC_INFO (ftlc-detect-impl ctx))
                                      ; Clear stale version caps for old versions? Version-keyed caps auto-invalidate by verhash!
                                      (assoc res "upgraded" true "previous" cur-ver "latest" latest))
@@ -578,6 +587,8 @@
   "needs"    (list "exec" "fs-read" "fs-write")
   "detect"   ftlc-detect-impl
   "install"  ftlc-install-impl
+  "upgrade"  ftlc/upgrade
+  "preserve" (list "no_auto_upgrade")
   "api"      (map "info"              ftlc/info
                   "build-argv"        ftlc/build-argv
                   "compile"           ftlc/compile

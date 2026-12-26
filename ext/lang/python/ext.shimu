@@ -157,6 +157,42 @@
           (error (str "python/pip failed:\n" (get r "err" "") (get r "out" ""))))
         (get r "out" "")))))
 
+(defn py-upgrade-venv! (ctx opts)
+  (let ((o (if (map? opts) opts (map)))
+        (force (get o "force" false))
+        (data-dir (get ctx "data_dir" (ext/data-dir "python")))
+        (vdir (path/join data-dir "venv"))
+        (vbin (py-venv-bin data-dir)))
+    (if (and (not force) (py-venv-healthy? vbin))
+      (map "ok" true "upgraded" false "path" vbin "msg" (str "venv healthy at " vdir " (use --force to recreate)"))
+      (let ((bak (str vdir ".__bak_" (sys/pid)))
+            (had-old (fs/exists? vdir))
+            (moved false))
+        (try
+          (do
+            (py/close-warm!)
+            (when (fs/exists? bak)
+              (fs/rm bak)
+              (when (fs/exists? bak)
+                (error (str "cannot remove stale venv backup: " bak))))
+            (when had-old
+              (fs/mv vdir bak)
+              (set! moved true))
+            (let ((r (py-ensure-venv! ctx)))
+              (if (and (map? r) (get r "ok" false))
+                (do
+                  (when (and moved (fs/exists? bak)) (try (fs/rm bak) (catch _ nil)))
+                  (set! PY_INFO (py-detect-impl ctx))
+                  (assoc r "upgraded" true))
+                (let ((restored (if moved (_ext-safe-restore-dir! bak vdir) false)))
+                  (set! PY_INFO (py-detect-impl ctx))
+                  (map "ok" false "restored" restored
+                       "err" (if (and (map? r) (str? (get r "err" nil))) (get r "err") "venv recreation failed"))))))
+          (catch e
+            (let ((restored (if moved (_ext-safe-restore-dir! bak vdir) false)))
+              (set! PY_INFO (py-detect-impl ctx))
+              (map "ok" false "restored" restored "err" (to-str e)))))))))
+
 (ext/define (map
   "name"     "python"
   "kind"     "language"
@@ -168,6 +204,8 @@
   "needs"    (list "exec" "fs-read" "fs-write" "net")
   "detect"   py-detect-impl
   "install"  py-ensure-venv!
+  "upgrade"  py-upgrade-venv!
+  "pre_wipe" py/close-warm!
   "api"      (map "info" py/info "spawn" py/spawn "eval" py/eval "exec" py/exec "run" py/run "pip" py/pip "close-warm!" py/close-warm!)
   "exports"  (fn (ctx) (set! PY_DIR (get ctx "dir" "")) (set! PY_INFO (py-detect-impl ctx)) nil)
   "run"      (fn (ctx args)

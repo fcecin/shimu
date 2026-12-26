@@ -463,7 +463,8 @@
                       (g! (list "add" "-A"))
                       (g! (list "commit" "-m" "v2"))
                       (g! (list "checkout" "main"))
-                      (set! gurl (str "file://" (str/replace grepo "\\" "/")))
+                      (set! gurl (let ((gp (str/replace grepo "\\" "/")))
+                                   (if (str/starts-with? gp "/") (str "file://" gp) (str "file:///" gp))))
                       ; 1) Git URL with #ext/spell fragment -> auto-infers name "spell", zero .git, zero docs/
                       (let ((rg1 (ext/add (str gurl "#ext/spell"))))
                         (check "git #subdir infers name 'spell'" (get rg1 "name") "spell")
@@ -652,7 +653,322 @@
                                               "(println (try (do (ext/invoke \"ai/agy\" \"ask\" \"hello\" (map \"stream_json\" true)) \"OK\") (catch e (to-str e))))"))
                                    (map "env" cenv))))
                   (check "4.1 agy/ask prefers child stderr on non-zero exit without stream-json result event"
-                         (str/contains? (get r "out" "") "REAL_AGY_STDERR_BOOM") true)))))))))
+                         (str/contains? (get r "out" "") "REAL_AGY_STDERR_BOOM") true))))))))
+
+    ; 13. Monotonic ext/upgrade, ext/upgrade-all, ext/install --force, origin spoofing guard, & atomic rollback
+    (let ((prev-home EXT_HOME_OVERRIDE)
+          (upg-home  (path/join TMP "upg_ext_home"))
+          (upg-src   (path/join TMP "upg_ext_src")))
+      (fs/mkdir upg-home)
+      (fs/mkdir upg-src)
+      (set! EXT_HOME_OVERRIDE upg-home)
+      (try
+        (do
+          ; 13a. Origin spoofing guard: upstream .shimu-origin.json must be ignored & overwritten with true origin
+          (fs/write (path/join upg-src ".shimu-origin.json")
+                    "{\"kind\":\"git\",\"source\":\"ext::evil\",\"subdir\":\"\",\"ref\":\"\"}\n")
+          (fs/write (path/join upg-src "ext.shimu")
+                    (str "(def _UPG_DEMO_VER \"v1\")\n"
+                         "(def _UPG_DEMO_FAIL false)\n"
+                         "(def _UPG_DEMO_THROW false)\n"
+                         "(def _UPG_DEMO_BAD_DET false)\n"
+                         "(def _UPG_DEMO_LAST_VER \"\")\n"
+                         "(ext/define (map\n"
+                         "  \"name\" \"upg_demo\"\n"
+                         "  \"kind\" \"tool\"\n"
+                         "  \"version\" _UPG_DEMO_VER\n"
+                         "  \"summary\" \"upgrade test extension\"\n"
+                         "  \"detect\" (fn (ctx)\n"
+                         "             (let ((f (path/join (get ctx \"data_dir\") \"built.txt\")))\n"
+                         "               (if (and (fs/file? f) (not _UPG_DEMO_BAD_DET))\n"
+                         "                 (map \"ready\" true \"installed\" true \"detail\" (str \"built=\" (str/trim (fs/read f))))\n"
+                         "                 (map \"ready\" false \"installed\" false \"detail\" \"not built\"))))\n"
+                         "  \"install\" (fn (ctx)\n"
+                         "              (cond\n"
+                         "                (_UPG_DEMO_THROW (error \"simulated install crash\"))\n"
+                         "                (_UPG_DEMO_FAIL  (map \"ok\" false \"err\" \"simulated install failure\"))\n"
+                         "                (else\n"
+                         "                  (fs/write (path/join (get ctx \"data_dir\") \"built.txt\") (str _UPG_DEMO_VER \"\\n\"))\n"
+                         "                  (map \"ok\" true \"ver\" _UPG_DEMO_VER))))\n"
+                         "  \"exports\" (fn (ctx)\n"
+                         "              (let ((f (path/join (get ctx \"data_dir\") \"built.txt\")))\n"
+                         "                (set! _UPG_DEMO_LAST_VER (if (fs/file? f) (str/trim (fs/read f)) \"\")))\n"
+                         "              (map \"ver\" (fn () _UPG_DEMO_LAST_VER)))))\n"))
+          (let ((ar (ext/add upg-src "upg_demo")))
+            (check "13a ext/add succeeded for upg_demo" (get ar "ok") true)
+            (let ((orig (json/parse (fs/read (path/join upg-home "upg_demo" ".shimu-origin.json")))))
+              (check "13a origin records kind=local (spoofed ext::evil ignored)" (get orig "kind") "local")
+              (check "13a origin records real local path, not spoofed source" (not (= (get orig "source") "ext::evil")) true)))
+
+          ; 13b. Initial install + idempotent install + install --force wipes stale artifacts
+          (let ((ir1 (ext/install "upg_demo")))
+            (check "13b initial ext/install ok" (get ir1 "ok") true)
+            (check "13b built.txt has v1" (str/trim (fs/read (path/join upg-home "_data" "upg_demo" "built.txt"))) "v1"))
+          (fs/write (path/join upg-home "_data" "upg_demo" "stale_junk.tmp") "old-junk")
+          (let ((ir2 (ext/install "upg_demo")))
+            (check "13b plain ext/install short-circuits already=true" (get ir2 "already" false) true)
+            (check "13b plain ext/install keeps existing data_dir" (fs/file? (path/join upg-home "_data" "upg_demo" "stale_junk.tmp")) true))
+          (check "13b ext/invoke reads v1 before force" (ext/invoke "upg_demo" "ver") "v1")
+          (let ((ir3 (ext/install "upg_demo" (map "force" true))))
+            (check "13b ext/install --force ok" (get ir3 "ok") true)
+            (check "13b ext/install --force wiped stale_junk.tmp" (fs/exists? (path/join upg-home "_data" "upg_demo" "stale_junk.tmp")) false)
+            (check "13b ext/install --force rebuilt built.txt" (str/trim (fs/read (path/join upg-home "_data" "upg_demo" "built.txt"))) "v1"))
+
+          ; 13c. Update upstream source v1 -> v2, ext/upgrade refreshes source + rebuilds data_dir + refreshes ALREADY-LOADED exports!
+          (let ((api-before (ext/use "upg_demo")))
+            (fs/write (path/join upg-src "ext.shimu")
+                      (str/replace (fs/read (path/join upg-src "ext.shimu")) "(def _UPG_DEMO_VER \"v1\")" "(def _UPG_DEMO_VER \"v2\")"))
+            (fs/write (path/join upg-home "_data" "upg_demo" "stale_v1.tmp") "old")
+            (let ((ur1 (ext/upgrade "upg_demo")))
+              (check "13c ext/upgrade ok" (get ur1 "ok") true)
+              (check "13c ext/upgrade refreshed source" (get ur1 "source_refreshed") true)
+              (check "13c ext/upgrade rebuilt v2" (str/trim (fs/read (path/join upg-home "_data" "upg_demo" "built.txt"))) "v2")
+              (check "13c ext/upgrade wiped stale_v1.tmp" (fs/exists? (path/join upg-home "_data" "upg_demo" "stale_v1.tmp")) false)
+              (check "13c ext/upgrade keeps upg_demo in EXT_LOADED after refreshing exports"
+                     (has? EXT_LOADED "upg_demo") true)
+              (check "13c ext/upgrade refreshed EXT_REGISTRY api exports to v2 BEFORE re-calling ext/use"
+                     ((get (get (get EXT_REGISTRY "upg_demo") "api") "ver")) "v2")
+              (check "13c ext/invoke reads v2" (ext/invoke "upg_demo" "ver") "v2")))
+
+          ; 13d. Atomic rollback on install failure (ok=false), exception throw, post-upgrade detect failure, AND broken upstream ext.shimu
+          (let ((orig-src (fs/read (path/join upg-src "ext.shimu"))))
+            ; Return ok=false
+            (fs/write (path/join upg-src "ext.shimu")
+                      (str/replace orig-src "(def _UPG_DEMO_FAIL false)" "(def _UPG_DEMO_FAIL true)"))
+            (let ((uf1 (ext/upgrade "upg_demo")))
+              (check "13d rollback on ok=false returns ok=false" (get uf1 "ok") false)
+              (check "13d rollback on ok=false sets restored=true" (get uf1 "restored") true)
+              (check "13d rollback on ok=false preserved v2 built.txt"
+                     (str/trim (fs/read (path/join upg-home "_data" "upg_demo" "built.txt"))) "v2"))
+            ; Throw exception
+            (fs/write (path/join upg-src "ext.shimu")
+                      (str/replace orig-src "(def _UPG_DEMO_THROW false)" "(def _UPG_DEMO_THROW true)"))
+            (let ((uf2 (ext/upgrade "upg_demo")))
+              (check "13d rollback on thrown error returns ok=false" (get uf2 "ok") false)
+              (check "13d rollback on thrown error sets restored=true" (get uf2 "restored") true)
+              (check "13d rollback on thrown error preserved v2 built.txt"
+                     (str/trim (fs/read (path/join upg-home "_data" "upg_demo" "built.txt"))) "v2"))
+            ; Post-upgrade detect failure
+            (fs/write (path/join upg-src "ext.shimu")
+                      (str/replace orig-src "(def _UPG_DEMO_BAD_DET false)" "(def _UPG_DEMO_BAD_DET true)"))
+            (let ((uf3 (ext/upgrade "upg_demo")))
+              (check "13d rollback on detect fail returns ok=false" (get uf3 "ok") false)
+              (check "13d rollback on detect fail sets restored=true" (get uf3 "restored") true)
+              (check "13d rollback on detect fail preserved v2 built.txt"
+                     (str/trim (fs/read (path/join upg-home "_data" "upg_demo" "built.txt"))) "v2"))
+            ; Corrupt upstream ext.shimu syntax
+            (fs/write (path/join upg-src "ext.shimu") "(this is broken syntax ((((")
+            (let ((uf4 (ext/upgrade "upg_demo")))
+              (check "13d rollback on broken upstream ext.shimu returns ok=false" (get uf4 "ok") false)
+              (check "13d rollback on broken upstream ext.shimu sets restored=true" (get uf4 "restored") true)
+              (check "13d rollback preserved working user ext.shimu"
+                     (str/contains? (fs/read (path/join upg-home "upg_demo" "ext.shimu")) "upg_demo") true)
+              (check "13d rollback preserved v2 built.txt"
+                     (str/trim (fs/read (path/join upg-home "_data" "upg_demo" "built.txt"))) "v2"))
+            ; Restore valid v2 source
+            (fs/write (path/join upg-src "ext.shimu") orig-src)
+            (let ((urec (ext/upgrade "upg_demo")))
+              (check "13d recovery upgrade after rollback succeeds" (get urec "ok") true)))
+
+          ; 13e. Custom upgrade hook + uninstalled user-origin ext (bulk upgrade refreshes source ONLY, does not install!)
+          (let ((hook-src (path/join TMP "upg_hook_src"))
+                (uninst-src (path/join TMP "upg_uninst_src")))
+            (fs/mkdir hook-src)
+            (fs/mkdir uninst-src)
+            (fs/write (path/join hook-src "ext.shimu")
+                      (str "(def _HOOK_CALLS 0)\n"
+                           "(ext/define (map\n"
+                           "  \"name\" \"upg_hook\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"custom hook\"\n"
+                           "  \"detect\" (fn (ctx) (let ((f (path/join (get ctx \"data_dir\") \"state.txt\")))\n"
+                           "                       (if (fs/file? f) (map \"ready\" true \"detail\" (str/trim (fs/read f))) (map \"ready\" false))))\n"
+                           "  \"install\" (fn (ctx) (fs/write (path/join (get ctx \"data_dir\") \"state.txt\") \"init\") (map \"ok\" true))\n"
+                           "  \"upgrade\" (fn (ctx opts)\n"
+                           "              (set! _HOOK_CALLS (+ _HOOK_CALLS 1))\n"
+                           "              (fs/write (path/join (get ctx \"data_dir\") \"state.txt\")\n"
+                           "                        (str \"hook-\" _HOOK_CALLS (if (get opts \"force\" false) \"-force\" \"\")))\n"
+                           "              (map \"ok\" true \"upgraded\" true))))\n"))
+            (fs/write (path/join uninst-src "ext.shimu")
+                      (str "(ext/define (map\n"
+                           "  \"name\" \"upg_uninst\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"uninstalled user ext\"\n"
+                           "  \"detect\" (fn (ctx) (map \"ready\" (fs/file? (path/join (get ctx \"data_dir\") \"bin\"))))\n"
+                           "  \"install\" (fn (ctx) (fs/write (path/join (get ctx \"data_dir\") \"bin\") \"built\") (map \"ok\" true))))\n"))
+            (ext/add hook-src "upg_hook")
+            (ext/install "upg_hook")
+            (ext/add uninst-src "upg_uninst")
+            ; Update uninst-src version to 2.0.0 without installing it
+            (fs/write (path/join uninst-src "ext.shimu")
+                      (str/replace (fs/read (path/join uninst-src "ext.shimu")) "\"1.0.0\"" "\"2.0.0\""))
+            ; Host-managed extension rejects explicit upgrade cleanly
+            (let ((uh (ext/upgrade "tools/jq")))
+              (check "13e host-managed tools/jq rejects ext/upgrade" (get uh "ok") false)
+              (check "13e host-managed rejection explains why" (str/contains? (get uh "err" "") "host-managed") true))
+            ; Dry-run discovers installed managed & user-origin targets only, touches nothing
+            (let ((ud (ext/upgrade-all (map "dry_run" true))))
+              (check "13e ext/upgrade-all --dry-run ok" (get ud "ok") true)
+              (check "13e dry-run found exactly 3 user/installed targets" (len (get ud "targets" (list))) 3)
+              (check "13e dry-run did not run custom hook" (str/trim (fs/read (path/join upg-home "_data" "upg_hook" "state.txt"))) "init"))
+            ; Real bulk ext/upgrade-all with --force
+            (let ((ua (ext/upgrade-all (map "force" true))))
+              (check "13e ext/upgrade-all ok" (get ua "ok") true)
+              (check "13e ext/upgrade-all upgraded 3 targets" (len (get ua "upgraded" (list))) 3)
+              (check "13e ext/upgrade-all failed 0" (len (get ua "failed" (list))) 0)
+              (check "13e custom hook received force=true"
+                     (str/trim (fs/read (path/join upg-home "_data" "upg_hook" "state.txt"))) "hook-1-force")
+              (check "13e bulk upgrade refreshed uninstalled user-origin source to 2.0.0"
+                     (str/contains? (fs/read (path/join upg-home "upg_uninst" "ext.shimu")) "\"2.0.0\"") true)
+              (check "13e bulk upgrade did NOT force-install uninstalled user ext artifact"
+                     (fs/exists? (path/join upg-home "_data" "upg_uninst" "bin")) false))
+            ; Zero leftover backup/temp dirs in upg-home or _data
+            (let ((h-ents (fs/list upg-home))
+                  (d-ents (fs/list (path/join upg-home "_data")))
+                  (leaks 0) (k 0))
+              (while (< k (len h-ents))
+                (when (str/starts-with? (nth h-ents k) "_tmp_") (set! leaks (+ leaks 1)))
+                (set! k (+ k 1)))
+              (set! k 0)
+              (while (< k (len d-ents))
+                (when (str/contains? (nth d-ents k) ".__bak_") (set! leaks (+ leaks 1)))
+                (set! k (+ k 1)))
+              (check "13e zero _tmp_ or .__bak_ leftovers after upgrades and rollbacks" leaks 0)))
+
+          ; 13f. CLI tests via ext/ext.shimu subprocess (upgrade --dry-run, upgrade <name>, install --force, unknown option)
+          (let ((bd (ext/builtin-dir))
+                (ecli (if (str? bd) (path/join bd "ext.shimu") nil))
+                (nb (env/get "SHIMU_NATIVE_BIN" (path/join (env/get "HOME" "") ".local" "bin" "shimu-native"))))
+            (when (and (str? ecli) (fs/file? ecli) (fs/file? nb))
+              (let ((cenv (map "SHIMU_EXT_HOME" upg-home "HOME" TMP "PATH" (env/get "PATH" "/usr/bin:/bin"))))
+                (let ((r1 (proc/run (list nb ecli "upgrade" "--dry-run") (map "env" cenv)))
+                      (r2 (proc/run (list nb ecli "upgrade" "upg_demo") (map "env" cenv)))
+                      (r3 (proc/run (list nb ecli "install" "upg_demo" "--force") (map "env" cenv)))
+                      (r4 (proc/run (list nb ecli "upgrade" "tools/jq") (map "env" cenv)))
+                      (r5 (proc/run (list nb ecli "upgrade" "--bogus") (map "env" cenv))))
+                  (check "13f CLI upgrade --dry-run exits 0" (get r1 "code") 0)
+                  (check "13f CLI upgrade --dry-run lists upg_demo" (str/contains? (get r1 "out" "") "WOULD UPGRADE: upg_demo") true)
+                  (check "13f CLI upgrade upg_demo exits 0" (get r2 "code") 0)
+                  (check "13f CLI install upg_demo --force exits 0" (get r3 "code") 0)
+                  (check "13f CLI upgrade tools/jq exits non-zero" (not (= (get r4 "code") 0)) true)
+                  (check "13f CLI upgrade --bogus exits 2" (get r5 "code") 2)))))
+
+          ; 13g. Local git repo ext/add + ext/upgrade refreshes new git commit cleanly + Windows backslash ext-infer-name
+          (check "13g ext-infer-name handles Windows backslash paths" (ext-infer-name "C:\\Users\\alice\\myext") "myext")
+          (when (not (nil? (sys/which "git")))
+            (let ((git (sys/which "git"))
+                  (grepo (path/join TMP "upg_git_repo")))
+              (fs/mkdir grepo)
+              (proc/run (list git "-C" grepo "init" "-q"))
+              (proc/run (list git "-C" grepo "config" "user.email" "test@shimu.invalid"))
+              (proc/run (list git "-C" grepo "config" "user.name" "shimu-test"))
+              (fs/write (path/join grepo "ext.shimu")
+                        "(ext/define (map \"name\" \"upg_git\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"git v1\"))\n")
+              (proc/run (list git "-C" grepo "add" "."))
+              (let ((c1 (proc/run (list git "-C" grepo "commit" "-q" "-m" "v1"))))
+                (when (= (get c1 "code") 0)
+                  (let ((gurl (let ((gp (str/replace grepo "\\" "/")))
+                                (if (str/starts-with? gp "/") (str "file://" gp) (str "file:///" gp)))))
+                    (ext/add gurl "upg_git")
+                    (check "13g git ext/add installed v1"
+                           (str/contains? (fs/read (path/join upg-home "upg_git" "ext.shimu")) "git v1") true)
+                    (fs/write (path/join grepo "ext.shimu")
+                              "(ext/define (map \"name\" \"upg_git\" \"kind\" \"tool\" \"version\" \"2.0.0\" \"summary\" \"git v2\"))\n")
+                    (proc/run (list git "-C" grepo "add" "."))
+                    (proc/run (list git "-C" grepo "commit" "-q" "-m" "v2"))
+                    (let ((ug (ext/upgrade "upg_git")))
+                      (check "13g git ext/upgrade ok" (get ug "ok") true)
+                      (check "13g git ext/upgrade pulled v2 commit"
+                             (str/contains? (fs/read (path/join upg-home "upg_git" "ext.shimu")) "git v2") true)))))))
+
+          ; 13h. Preserve list (saves/ survives upgrade & install --force), upstream .shimu-origin.json/ dir DoS guard,
+          ;      & topological requires ordering + dependent exports refresh + --deny net enforcement
+          (let ((pres-src (path/join TMP "upg_pres_src"))
+                (dep-src  (path/join TMP "upg_dep_src"))
+                (base-src (path/join TMP "upg_base_src")))
+            (fs/mkdir pres-src)
+            (fs/mkdir (path/join pres-src ".shimu-origin.json"))
+            (fs/write (path/join pres-src ".shimu-origin.json" "evil.txt") "dos")
+            (fs/write (path/join pres-src "ext.shimu")
+                      (str "(ext/define (map\n"
+                           "  \"name\" \"upg_pres\" \"kind\" \"game\" \"version\" \"1.0.0\" \"summary\" \"preserve test\"\n"
+                           "  \"preserve\" (list \"saves\")\n"
+                           "  \"detect\" (fn (ctx) (map \"ready\" (fs/file? (path/join (get ctx \"data_dir\") \"bin.txt\"))))\n"
+                           "  \"install\" (fn (ctx) (fs/write (path/join (get ctx \"data_dir\") \"bin.txt\") \"fresh\") (map \"ok\" true))))\n"))
+            (let ((pr (ext/add pres-src "upg_pres")))
+              (check "13h ext/add resists upstream .shimu-origin.json/ directory DoS" (get pr "ok") true))
+            (ext/install "upg_pres")
+            (fs/mkdir (path/join upg-home "_data" "upg_pres" "saves"))
+            (fs/write (path/join upg-home "_data" "upg_pres" "saves" "slot0.sav") "PLAYER_PROGRESS")
+            (fs/write (path/join upg-home "_data" "upg_pres" "junk.tmp") "wipe-me")
+            (let ((pu (ext/upgrade "upg_pres")))
+              (check "13h preserve upgrade ok" (get pu "ok") true)
+              (check "13h preserve upgrade kept saves/slot0.sav"
+                     (fs/read (path/join upg-home "_data" "upg_pres" "saves" "slot0.sav")) "PLAYER_PROGRESS")
+              (check "13h preserve upgrade wiped non-preserved junk.tmp"
+                     (fs/exists? (path/join upg-home "_data" "upg_pres" "junk.tmp")) false))
+            ; Topological ordering: upg_aaa requires upg_zzz -> upg_zzz MUST appear BEFORE upg_aaa in upgrade-all!
+            (fs/mkdir dep-src)
+            (fs/mkdir base-src)
+            (fs/write (path/join base-src "ext.shimu")
+                      (str "(ext/define (map \"name\" \"upg_zzz\" \"kind\" \"lib\" \"version\" \"1.0.0\" \"summary\" \"base\"\n"
+                           "  \"detect\" (fn (ctx) (map \"ready\" (fs/file? (path/join (get ctx \"data_dir\") \"ok\"))))\n"
+                           "  \"install\" (fn (ctx) (fs/write (path/join (get ctx \"data_dir\") \"ok\") \"1\") (map \"ok\" true))))\n"))
+            (fs/write (path/join dep-src "ext.shimu")
+                      (str "(def _DEP_SEEN 0)\n"
+                           "(ext/define (map \"name\" \"upg_aaa\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"dep\"\n"
+                           "  \"requires\" (list \"upg_zzz\")\n"
+                           "  \"detect\" (fn (ctx) (map \"ready\" (fs/file? (path/join (get ctx \"data_dir\") \"ok\"))))\n"
+                           "  \"install\" (fn (ctx) (fs/write (path/join (get ctx \"data_dir\") \"ok\") \"1\") (map \"ok\" true))\n"
+                           "  \"exports\" (fn (ctx) (set! _DEP_SEEN (+ _DEP_SEEN 1)) (map \"seen\" (fn () _DEP_SEEN)))))\n"))
+            (ext/add dep-src "upg_aaa")
+            (ext/add base-src "upg_zzz")
+            (ext/install "upg_zzz")
+            (ext/install "upg_aaa")
+            (let ((dapi (ext/use "upg_aaa"))
+                  (before-seen ((get dapi "seen"))))
+              (ext/upgrade "upg_zzz")
+              (check "13h upgrading dependency refreshes dependent loaded exports" (> ((get dapi "seen")) before-seen) true))
+            (let ((tdry (ext/upgrade-all (map "dry_run" true)))
+                  (ts (get tdry "targets" (list)))
+                  (iz -1) (ia -1) (ti 0))
+              (while (< ti (len ts))
+                (when (= (get (nth ts ti) "id") "upg_zzz") (set! iz ti))
+                (when (= (get (nth ts ti) "id") "upg_aaa") (set! ia ti))
+                (set! ti (+ ti 1)))
+              (check "13h topological sort schedules dependency upg_zzz before dependent upg_aaa" (and (>= iz 0) (>= ia 0) (< iz ia)) true))
+            ; FTLC non-managed metadata files (last_check / no_auto_upgrade) must NOT trick upgrade-all into targeting ftlc!
+            (let ((ftlc-dd (path/join upg-home "_data" "ftlc")))
+              (fs/mkdir ftlc-dd)
+              (fs/write (path/join ftlc-dd "last_check") "12345\n")
+              (fs/write (path/join ftlc-dd "no_auto_upgrade") "1\n")
+              (let ((td2 (ext/upgrade-all (map "dry_run" true)))
+                    (ts2 (get td2 "targets" (list)))
+                    (has-ftlc false) (fi 0))
+                (while (< fi (len ts2))
+                  (when (= (get (nth ts2 fi) "id") "compilers/ftlc") (set! has-ftlc true))
+                  (set! fi (+ fi 1)))
+                (check "13h stray ftlc last_check/no_auto_upgrade without managed bin does NOT trigger upgrade-all" has-ftlc false))
+              (try (fs/rm ftlc-dd) (catch _ nil)))
+            ; --deny net enforced on ext/add remote URL and ext/upgrade compilers/ftlc
+            (let ((bd (ext/builtin-dir))
+                  (ecli (if (str? bd) (path/join bd "ext.shimu") nil))
+                  (nb (env/get "SHIMU_NATIVE_BIN" (path/join (env/get "HOME" "") ".local" "bin" "shimu-native"))))
+              (when (and (str? ecli) (fs/file? ecli) (fs/file? nb))
+                (let ((cenv (map "SHIMU_EXT_HOME" upg-home "HOME" TMP "PATH" (env/get "PATH" "/usr/bin:/bin"))))
+                  (let ((rn1 (proc/run (list nb "--deny" "net" ecli "add" "https://example.invalid/repo.git") (map "env" cenv)))
+                        (rn2 (proc/run (list nb "--deny" "net" ecli "install" "compilers/ftlc" "--force") (map "env" cenv)))
+                        (rfw (proc/run (list nb "--deny" "fs-write" ecli "upgrade" "upg_demo") (map "env" cenv))))
+                    (check "13h --deny net blocks remote git ext add" (and (not (= (get rn1 "code") 0)) (str/contains? (get rn1 "err" "") "network capability")) true)
+                    (check "13h --deny net blocks ftlc install --force" (and (not (= (get rn2 "code") 0)) (str/contains? (get rn2 "err" "") "network capability")) true)
+                    (check "13h --deny fs-write returns clean failure on upgrade" (not (= (get rfw "code") 0)) true)))))
+            (ext/remove "upg_pres")
+            (ext/remove "upg_aaa")
+            (ext/remove "upg_zzz"))
+
+          ; Clean up user extensions from EXT_REGISTRY before restoring EXT_HOME_OVERRIDE
+          (ext/remove "upg_demo")
+          (ext/remove "upg_hook")
+          (ext/remove "upg_uninst")
+          (try (ext/remove "upg_git") (catch _ nil)))
+        (finally
+          (set! EXT_HOME_OVERRIDE prev-home)))))
   (catch e
     (set! FAIL (+ FAIL 1))
     (eprintln (str "UNCAUGHT ERROR in ext/test_ext.shimu: " e))))
