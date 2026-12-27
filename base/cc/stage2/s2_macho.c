@@ -90,7 +90,7 @@ static void mo_sha256(const unsigned char *data, unsigned long len, unsigned cha
     h[4] = (h[4] + e) & 0xFFFFFFFFU; h[5] = (h[5] + f) & 0xFFFFFFFFU;
     h[6] = (h[6] + g) & 0xFFFFFFFFU; h[7] = (h[7] + hh) & 0xFFFFFFFFU;
   }
-  free(buf);
+  s2_free(buf);
 
   for (i = 0; i < 8; i++) {
     out[i * 4 + 0] = (unsigned char)((h[i] >> 24) & 0xFFU);
@@ -381,7 +381,7 @@ void write_macho64(const char *out_path) {
     buf_b(&bind, 0x00); /* BIND_OPCODE_DONE */
     buf_align(&bind, 8);
   }
-  free(dbinds);
+  s2_free(dbinds);
 
   /* Layout __LINKEDIT: rebase + bind + 16B-aligned LC_CODE_SIGNATURE */
   rebase_size = (s2_u64)rebase.len;
@@ -564,7 +564,7 @@ void write_macho64(const char *out_path) {
   }
 
   s2_write_file(out_path, mo.d, mo.len, 1);
-  free(rebase.d);
-  free(bind.d);
-  free(mo.d);
+  s2_free(rebase.d);
+  s2_free(bind.d);
+  s2_free(mo.d);
 }

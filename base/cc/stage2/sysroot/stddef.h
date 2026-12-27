@@ -3,7 +3,11 @@
 #ifndef NULL
 #define NULL ((void *)0)
 #endif
-#if defined(_WIN32)
+#if defined(__wasm__)
+typedef unsigned int size_t;
+typedef int ptrdiff_t;
+typedef int wchar_t;
+#elif defined(_WIN32)
 typedef unsigned long long size_t;
 typedef long long ptrdiff_t;
 typedef unsigned short wchar_t;

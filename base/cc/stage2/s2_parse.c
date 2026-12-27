@@ -14,6 +14,15 @@
 static S2Func *CUR_FN = NULL;
 static long    CUR_FRAME = 0;
 static long    G_STATIC_SEQ = 0;
+static int     G_PARSE_DEPTH = 0;
+#define S2_MAX_PARSE_DEPTH 160
+
+void parse_reset(void) {
+  CUR_FN = NULL;
+  CUR_FRAME = 0;
+  G_STATIC_SEQ = 0;
+  G_PARSE_DEPTH = 0;
+}
 
 typedef struct S2Ctrl {
   int     is_switch;
@@ -47,7 +56,7 @@ static S2Tok *pk_at(long off) {
   return &G_TOKS[p];
 }
 static S2Tok *pk(void) { return pk_at(0); }
-static int    tk(void) { return pk()->kind; }
+static int    tk(void) { return G_HAD_ERR ? S2TK_EOF : pk()->kind; }
 
 static void sync_err_loc(void) {
   S2Tok *t = pk();
@@ -72,6 +81,7 @@ static void handle_pragmas(void) {
 
 static S2Tok *adv(void) {
   S2Tok *t;
+  if (G_HAD_ERR) return &G_TOKS[G_NTOKS > 0 ? G_NTOKS - 1 : 0];
   handle_pragmas();
   t = pk();
   G_ERR_FILE = t->file;
@@ -113,6 +123,7 @@ static void skip_attrs(void) {
 /* ---- IR Emission Helpers ------------------------------------------------- */
 
 static int new_lbl(void) {
+  if (!CUR_FN) { s2_die("control-flow expression outside function"); return 0; }
   return CUR_FN->nlabels++;
 }
 
@@ -306,12 +317,14 @@ static s2_i64 ce_unary(void) {
       S2Type *t = parse_type_name();
       if (consume(')')) {
         s2_i64 v = ce_unary();
+        if (t->kind == TY_BOOL) return v ? 1 : 0;
         if (t->kind == TY_CHAR) return (signed char)v;
         if (t->kind == TY_UCHAR) return (unsigned char)v;
         if (t->kind == TY_SHORT) return (short)v;
         if (t->kind == TY_USHORT) return (unsigned short)v;
         if (t->kind == TY_INT) return (int)v;
         if (t->kind == TY_UINT) return (s2_i64)(unsigned int)v;
+        if (t->kind == TY_PTR && s2_ptr_size() == 4) return (s2_i64)(unsigned int)v;
         return v;
       }
     }
@@ -611,8 +624,8 @@ static S2Type *parse_decl_specs(int *is_typedef, int *is_static, int *is_extern)
   if (saw_short) return saw_unsigned ? S2T_USHORT : S2T_SHORT;
   if (saw_long >= 2) return saw_unsigned ? S2T_ULONG : S2T_LONG;
   if (saw_long == 1) {
-    /* LLP64 on Windows x64: long is 32-bit! LP64 on Linux/macOS: long is 64-bit! */
-    if (G_TARGET == TGT_WIN_X64) return saw_unsigned ? S2T_UINT : S2T_INT;
+    /* LLP64 on Win64 & ILP32 on wasm32: long is 32-bit; LP64 (or wasm --long64): long is 64-bit! */
+    if (s2_long_size() == 4) return saw_unsigned ? S2T_UINT : S2T_INT;
     return saw_unsigned ? S2T_ULONG : S2T_LONG;
   }
   if (saw_unsigned) return S2T_UINT;
@@ -808,7 +821,7 @@ static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
   if (tk() == S2KW_OFFSETOF) {
     s2_i64 off = parse_const_expr();
     ir_emit(IR_IMM, off, 0, 0);
-    return S2T_ULONG;
+    return S2T_SIZE;
   }
   if (consume('(')) {
     long sp = G_POS;
@@ -1042,7 +1055,7 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
           ir_emit(IR_IMM, esz, 0, 0);
           ir_emit(IR_BINOP, '*', TY_LONG, 0);
         }
-        ir_emit(IR_BINOP, '+', TY_ULONG, 0);
+        ir_emit(IR_BINOP, '+', S2T_SIZE->kind, 0);
         t = elem;
       } else if (it->kind == TY_PTR || it->kind == TY_ARRAY) {
         /* 2[arr] rare form */
@@ -1054,7 +1067,7 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
         ir_emit(IR_PUSH, 0, 0, 0);
         /* For completeness */
         if (esz != 1) s2_die("unsupported inverted non-byte subscript");
-        ir_emit(IR_BINOP, '+', TY_ULONG, 0);
+        ir_emit(IR_BINOP, '+', S2T_SIZE->kind, 0);
         t = elem;
       } else {
         s2_die("subscripted value is neither array nor pointer");
@@ -1083,7 +1096,7 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
       if (foff != 0) {
         ir_emit(IR_PUSH, 0, 0, 0);
         ir_emit(IR_IMM, foff, 0, 0);
-        ir_emit(IR_BINOP, '+', TY_ULONG, 0);
+        ir_emit(IR_BINOP, '+', S2T_SIZE->kind, 0);
       }
       t = f->type;
       *is_lval = 1;
@@ -1220,7 +1233,7 @@ static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
         S2Type *t = parse_type_name();
         expect(')', "expected ')' after sizeof(type)");
         ir_emit(IR_IMM, ty_size(t), 0, 0);
-        return S2T_ULONG;
+        return S2T_SIZE;
       }
       G_POS = save;
     }
@@ -1232,7 +1245,7 @@ static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
       if (CUR_FN) CUR_FN->nops = save_ops;
       G_RODATA.len = save_ro;
       ir_emit(IR_IMM, ty_size(t), 0, 0);
-      return S2T_ULONG;
+      return S2T_SIZE;
     }
   }
   if (tk() == '(') {
@@ -1333,36 +1346,26 @@ static S2Type *parse_add(void) {
         long sz = ty_size(lt->base);
         emit_cast_if(rt, S2T_LONG);
         if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }
-        ir_emit(IR_BINOP, '+', TY_ULONG, 0);
+        ir_emit(IR_BINOP, '+', S2T_SIZE->kind, 0);
       } else if (op == '+' && ty_is_int(lt) && rt->kind == TY_PTR) {
         long sz = ty_size(rt->base);
         if (sz > 1) {
-          /* Scale LHS on TOS? Emit cast/scale cleanly: cast LHS to long on TOS */
           ir_emit(IR_CAST, lt->kind, TY_LONG, 1);
-          /* Multiply TOS by sz: push ptr, load? Actually swap: use tmp? No:
-             For `i + p`: push p, imm sz... wait, stack has [i], V0 has p.
-             If we push p ([i, p]), we can't reach i!
-             Instead, `c=2` on `IR_BINOP`? No, just handle `int + ptr` cleanly:
-             Wait: scale `i` BEFORE adding! How? We can emit `IR_IMM` only on V0.
-             Even simpler: `i + ptr` with `sz > 1` is super rare, and if we emit `IR_SCALE_TOS(sz)`?
-             Wait: we already have `c=1` on `IR_CAST` — `IR_CAST` with `c=2` or just scale `V1` inside `IR_BINOP`?
-             Even better: in `IR_BINOP`: `c` is currently UNUSED (`0`)!
-             If `c != 0` on `IR_BINOP` for `+`, multiply `V1` by `c` BEFORE adding `V0`! That's 2 lines in each backend! */
-          ir_emit(IR_BINOP, '+', TY_ULONG, sz);
+          ir_emit(IR_BINOP, '+', S2T_SIZE->kind, sz);
         } else {
-          ir_emit(IR_BINOP, '+', TY_ULONG, 0);
+          ir_emit(IR_BINOP, '+', S2T_SIZE->kind, 0);
         }
         lt = rt;
       } else if (op == '-' && lt->kind == TY_PTR && ty_is_int(rt)) {
         long sz = ty_size(lt->base);
         emit_cast_if(rt, S2T_LONG);
         if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }
-        ir_emit(IR_BINOP, '-', TY_ULONG, 0);
+        ir_emit(IR_BINOP, '-', S2T_SIZE->kind, 0);
       } else if (op == '-' && lt->kind == TY_PTR && rt->kind == TY_PTR) {
         long sz = ty_size(lt->base);
-        ir_emit(IR_BINOP, '-', TY_LONG, 0);
-        if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '/', TY_LONG, 0); }
-        lt = S2T_LONG;
+        ir_emit(IR_BINOP, '-', S2T_PTRDIFF->kind, 0);
+        if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '/', S2T_PTRDIFF->kind, 0); }
+        lt = S2T_PTRDIFF;
       } else {
         S2Type *ct = ty_usual_arith(lt, rt);
         if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
@@ -1401,7 +1404,7 @@ static S2Type *parse_rel(void) {
     ir_emit(IR_PUSH, 0, 0, 0);
     {
       S2Type *rt = parse_shift();
-      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? S2T_ULONG : ty_usual_arith(lt, rt);
+      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? S2T_SIZE : ty_usual_arith(lt, rt);
       if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
       emit_cast_if(rt, ct);
       ir_emit(IR_BINOP, op, ct->kind, 0);
@@ -1420,7 +1423,7 @@ static S2Type *parse_eq(void) {
     ir_emit(IR_PUSH, 0, 0, 0);
     {
       S2Type *rt = parse_rel();
-      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? S2T_ULONG : ty_usual_arith(lt, rt);
+      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? S2T_SIZE : ty_usual_arith(lt, rt);
       if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
       emit_cast_if(rt, ct);
       ir_emit(IR_BINOP, op, ct->kind, 0);
@@ -1614,7 +1617,7 @@ static S2Type *parse_assign(void) {
         long sz = ty_size(lt->base);
         emit_cast_if(rt, S2T_LONG);
         if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }
-        ir_emit(IR_BINOP, bop, TY_ULONG, 0);
+        ir_emit(IR_BINOP, bop, S2T_SIZE->kind, 0);
       } else if (bop == S2TK_SHL || bop == S2TK_SHR) {
         S2Type *pt = (ty_is_int(lt) && ty_size(lt) < 4) ? S2T_INT : lt;
         if (lt->kind != pt->kind) ir_emit(IR_CAST, lt->kind, pt->kind, 1);
@@ -1796,7 +1799,7 @@ static void parse_global_scalar(S2Type *t, long off) {
   if (tk() == S2TK_STR) {
     S2Tok *s = adv();
     long ro_off = intern_str(s->sval, s->slen);
-    add_reloc(RSEC_DATA, off, RK_ABS64, RT_RODATA, 0, ro_off);
+    add_reloc(RSEC_DATA, off, (s2_ptr_size() == 4) ? RK_ABS32 : RK_ABS64, RT_RODATA, 0, ro_off);
     if (braced) { consume(','); expect('}', "expected '}'"); }
     return;
   }
@@ -1838,7 +1841,10 @@ static void parse_global_scalar(S2Type *t, long off) {
         adv();
         if (consume('+')) addend = parse_const_expr();
         else if (consume('-')) addend = -parse_const_expr();
-        add_reloc(RSEC_DATA, off, RK_ABS64, RT_GLOB, gid, addend);
+        if (addend != 0 && G_GLOBS[gid].type && ty_size(G_GLOBS[gid].type) > 1) {
+          addend *= (s2_i64)ty_size(G_GLOBS[gid].type);
+        }
+        add_reloc(RSEC_DATA, off, (s2_ptr_size() == 4) ? RK_ABS32 : RK_ABS64, RT_GLOB, gid, addend);
         if (braced) { consume(','); expect('}', "expected '}'"); }
         return;
       }
@@ -1854,7 +1860,11 @@ static void parse_global_scalar(S2Type *t, long off) {
         adv();
         if (consume('+')) addend = parse_const_expr();
         else if (consume('-')) addend = -parse_const_expr();
-        add_reloc(RSEC_DATA, off, RK_ABS64, RT_GLOB, gid, addend);
+        if (addend != 0 && G_GLOBS[gid].type && G_GLOBS[gid].type->kind == TY_ARRAY && G_GLOBS[gid].type->base) {
+          long esz = ty_size(G_GLOBS[gid].type->base);
+          if (esz > 1) addend *= (s2_i64)esz;
+        }
+        add_reloc(RSEC_DATA, off, (s2_ptr_size() == 4) ? RK_ABS32 : RK_ABS64, RT_GLOB, gid, addend);
         if (braced) { consume(','); expect('}', "expected '}'"); }
         return;
       }
@@ -1955,11 +1965,31 @@ static void parse_global_init(S2Type *t, long base_off) {
         df = ty_find_field(t, ft->sval, &foff);
         if (!df) s2_die2("unknown field designator: ", ft->sval);
         expect('=', "expected '=' after field designator");
-        parse_global_init(df->type, base_off + foff);
+        if (df->bit_w > 0) {
+          s2_u64 bv = (s2_u64)parse_const_expr();
+          s2_u64 mask = (df->bit_w >= 64) ? ~(s2_u64)0 : ((((s2_u64)1) << df->bit_w) - 1);
+          long sz = ty_size(df->type), bi;
+          s2_u64 cur = 0;
+          for (bi = 0; bi < sz; bi++) cur |= ((s2_u64)G_DATA.d[base_off + foff + bi]) << (bi * 8);
+          cur = (cur & ~(mask << df->bit_off)) | ((bv & mask) << df->bit_off);
+          gdata_write_val(base_off + foff, df->type, cur);
+        } else {
+          parse_global_init(df->type, base_off + foff);
+        }
         f = df->next;
       } else {
         if (!f) break;
-        parse_global_init(f->type, base_off + f->off);
+        if (f->bit_w > 0) {
+          s2_u64 bv = (s2_u64)parse_const_expr();
+          s2_u64 mask = (f->bit_w >= 64) ? ~(s2_u64)0 : ((((s2_u64)1) << f->bit_w) - 1);
+          long sz = ty_size(f->type), bi;
+          s2_u64 cur = 0;
+          for (bi = 0; bi < sz; bi++) cur |= ((s2_u64)G_DATA.d[base_off + f->off + bi]) << (bi * 8);
+          cur = (cur & ~(mask << f->bit_off)) | ((bv & mask) << f->bit_off);
+          gdata_write_val(base_off + f->off, f->type, cur);
+        } else {
+          parse_global_init(f->type, base_off + f->off);
+        }
         f = (t->kind == TY_UNION) ? NULL : f->next;
       }
       if (!consume(',')) break;

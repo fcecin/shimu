@@ -22,7 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__wasm__)
 typedef long long          s2_i64;
 typedef unsigned long long s2_u64;
 #else
@@ -37,6 +37,7 @@ typedef unsigned long      s2_u64;
 #define TGT_LINUX_ARM64 1
 #define TGT_MACOS_ARM64 2
 #define TGT_WIN_X64     3
+#define TGT_WASM32      4
 
 /* ---- Arena & Dynamic Buffers --------------------------------------------- */
 
@@ -293,6 +294,7 @@ typedef struct S2Func {
 #define RK_A64_BL26  3  /* arm64 bl imm26 */
 #define RK_A64_ADRP  4  /* arm64 adrp+add pair (8 bytes) */
 #define RK_A64_GOT   5  /* arm64 adrp+ldr pair loading GOT slot (8 bytes) */
+#define RK_ABS32     6  /* wasm32 abs32 data pointer or function table index */
 
 #define RT_DATA   0
 #define RT_BSS    1
@@ -324,6 +326,11 @@ typedef struct S2Import {
 
 extern int   G_TARGET;
 extern int   G_STATIC;
+extern int   G_REACTOR;
+extern int   G_WASM_LONG64;
+extern int   G_HAD_ERR;
+extern char  G_ERR_MSG[512];
+extern int   G_INC_DEPTH;
 extern char *G_ERR_FILE;
 extern long  G_ERR_LINE;
 extern int   G_PACK_ALIGN;
@@ -343,6 +350,7 @@ extern long   G_POS;
 extern S2Type *S2T_VOID, *S2T_BOOL, *S2T_CHAR, *S2T_UCHAR, *S2T_SHORT, *S2T_USHORT;
 extern S2Type *S2T_INT, *S2T_UINT, *S2T_LONG, *S2T_ULONG, *S2T_FLOAT, *S2T_DOUBLE;
 extern S2Type *S2T_CHAR_PTR, *S2T_VOID_PTR;
+extern S2Type *S2T_SIZE, *S2T_PTRDIFF;
 
 extern S2Global *G_GLOBS;
 extern long      G_NGLOBS;
@@ -379,12 +387,20 @@ extern long G_ENTRY_OFF;
 
 void *s2_alloc(long sz);
 void *s2_realloc(void *p, long sz);
+void  s2_free(void *p);
+void  s2_free_all(void);
+void  s2_reset_state(void);
+int   s2_ptr_size(void);
+int   s2_long_size(void);
 char *s2_strdup(const char *s);
 char *s2_strndup(const char *s, long n);
 
 void s2_die(const char *msg);
 void s2_die2(const char *a, const char *b);
 void s2_die_at(const char *file, long line, const char *msg);
+#ifdef S2_EMBEDDED
+const char *s2_lookup_builtin_hdr(const char *name);
+#endif
 
 void buf_init(S2Buf *b);
 void buf_b(S2Buf *b, int v);
@@ -409,7 +425,9 @@ void  pp_init(void);
 void  pp_define_cli(const char *arg);
 void  pp_undef_cli(const char *name);
 void  pp_define_target_macros(void);
+#ifndef S2_EMBEDDED
 void  pp_process_file(const char *path, S2Buf *out);
+#endif
 void  pp_process_string(const char *src, long len, const char *fname, S2Buf *out);
 
 /* ---- Lexer (s2_lex.c) ---------------------------------------------------- */
@@ -422,6 +440,7 @@ s2_u64 s2_double_to_float_bits(s2_u64 dbits);
 /* ---- Type System & Tables (s2_type.c) ------------------------------------ */
 
 void    type_init(void);
+void    type_reset_tables(void);
 S2Type *ty_new(int kind);
 S2Type *ty_ptr(S2Type *base);
 S2Type *ty_array(S2Type *base, long len);
@@ -460,6 +479,7 @@ long intern_str(const char *s, long slen);
 
 /* ---- Parser -> IR (s2_parse.c) ------------------------------------------- */
 
+void parse_reset(void);
 void parse_translation_unit(void);
 
 /* ---- Reloc & Import Helpers (s2_main.c) ---------------------------------- */
@@ -473,11 +493,13 @@ void collect_imports(void);
 
 void emit_x64_all(void);
 void emit_arm64_all(void);
+void emit_wasm32_buf(S2Buf *out);
 
 /* ---- Binary Emitters ----------------------------------------------------- */
 
 void write_elf64(const char *out_path);
 void write_macho64(const char *out_path);
 void write_pe64(const char *out_path);
+void write_wasm32(const char *out_path);
 
 #endif /* S2_H */

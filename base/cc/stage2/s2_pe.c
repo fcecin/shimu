@@ -674,14 +674,14 @@ void write_pe64(const char *out_path) {
   s2_write_file(out_path, pe.d, pe.len, 1);
 
   /* Clean up temporary allocations */
-  if (pe.d) free(pe.d);
-  if (rdata.d) free(rdata.d);
-  if (imp_hn_rva) free(imp_hn_rva);
-  if (imp_iat_va) free(imp_iat_va);
+  if (pe.d) s2_free(pe.d);
+  if (rdata.d) s2_free(rdata.d);
+  if (imp_hn_rva) s2_free(imp_hn_rva);
+  if (imp_iat_va) s2_free(imp_iat_va);
   if (dlls) {
     for (d = 0; d < ndlls; d++) {
-      if (dlls[d].imps) free(dlls[d].imps);
+      if (dlls[d].imps) s2_free(dlls[d].imps);
     }
-    free(dlls);
+    s2_free(dlls);
   }
 }

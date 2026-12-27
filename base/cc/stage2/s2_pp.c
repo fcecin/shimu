@@ -109,12 +109,13 @@ void pp_undef_cli(const char *name) {
 
 void pp_define_target_macros(void) {
   pp_define_raw("__STDC__", "1", NULL, -1, 0);
-  pp_define_raw("__STDC_HOSTED__", "1", NULL, -1, 0);
+  pp_define_raw("__STDC_HOSTED__", (G_TARGET == TGT_WASM32 && G_REACTOR) ? "0" : "1", NULL, -1, 0);
   pp_define_raw("__STDC_VERSION__", "199901L", NULL, -1, 0);
   pp_define_raw("__SHIMU_STAGE2__", "1", NULL, -1, 0);
   if (G_STATIC) pp_define_raw("__S1_STATIC__", "1", NULL, -1, 0);
-  pp_define_raw("__SIZEOF_POINTER__", "8", NULL, -1, 0);
-  pp_define_raw("__SIZEOF_LONG__", (G_TARGET == TGT_WIN_X64) ? "4" : "8", NULL, -1, 0);
+  pp_define_raw("__SIZEOF_POINTER__", (s2_ptr_size() == 4) ? "4" : "8", NULL, -1, 0);
+  pp_define_raw("__SIZEOF_SIZE_T__", (s2_ptr_size() == 4) ? "4" : "8", NULL, -1, 0);
+  pp_define_raw("__SIZEOF_LONG__", (s2_long_size() == 4) ? "4" : "8", NULL, -1, 0);
   pp_define_raw("__SIZEOF_INT__", "4", NULL, -1, 0);
   pp_define_raw("__SIZEOF_SHORT__", "2", NULL, -1, 0);
   pp_define_raw("__SIZEOF_LONG_LONG__", "8", NULL, -1, 0);
@@ -154,6 +155,11 @@ void pp_define_target_macros(void) {
     pp_define_raw("__x86_64__", "1", NULL, -1, 0);
     pp_define_raw("_M_X64", "100", NULL, -1, 0);
     pp_define_raw("_M_AMD64", "100", NULL, -1, 0);
+  } else if (G_TARGET == TGT_WASM32) {
+    pp_define_raw("__wasm__", "1", NULL, -1, 0);
+    pp_define_raw("__wasm32__", "1", NULL, -1, 0);
+    if (s2_long_size() == 4) pp_define_raw("__ILP32__", "1", NULL, -1, 0);
+    if (!G_REACTOR) pp_define_raw("__wasi__", "1", NULL, -1, 0);
   }
 }
 
@@ -821,6 +827,7 @@ static s2_i64 pp_eval_if(const char *expr, long len, const char *fname, long lin
   return pe_expr(&ev);
 }
 
+#ifndef S2_EMBEDDED
 static char *pp_resolve_include(const char *inc, int is_angle, const char *cur_file) {
   char cand[1024];
   FILE *f;
@@ -861,6 +868,7 @@ static char *pp_resolve_include(const char *inc, int is_angle, const char *cur_f
   }
   return NULL;
 }
+#endif
 
 static void pp_emit_line_marker(S2Buf *out, const char *fname, long line) {
   char buf[1200];
@@ -1042,13 +1050,36 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         s1 = s0;
         while (s1 < ilen && is[s1] != endc) s1++;
         inc_name = s2_strndup(is + s0, s1 - s0);
+#ifdef S2_EMBEDDED
+        (void)is_angle;
+        (void)full_path;
+        {
+          const char *bh = s2_lookup_builtin_hdr(inc_name);
+          if (!bh) {
+            G_ERR_FILE = (char *)fname; G_ERR_LINE = line;
+            s2_die2("include file not found: ", inc_name);
+            return;
+          }
+          if (G_INC_DEPTH >= 32) { s2_die_at(fname, line, "include nesting too deep"); return; }
+          G_INC_DEPTH++;
+          pp_emit_line_marker(out, inc_name, 1);
+          pp_process_string(bh, (long)strlen(bh), inc_name, out);
+          G_INC_DEPTH--;
+          if (G_HAD_ERR) return;
+          pp_emit_line_marker(out, fname, line + 1);
+        }
+#else
         full_path = pp_resolve_include(inc_name, is_angle, fname);
         if (!full_path) {
           G_ERR_FILE = (char *)fname; G_ERR_LINE = line;
           s2_die2("include file not found: ", inc_name);
         }
+        if (G_INC_DEPTH >= 32) s2_die_at(fname, line, "include nesting too deep");
+        G_INC_DEPTH++;
         pp_process_file(full_path, out);
+        G_INC_DEPTH--;
         pp_emit_line_marker(out, fname, line + 1);
+#endif
       } else if (strcmp(dir, "pragma") == 0) {
         /* Forward #pragma pack(...) cleanly to lexer/parser via special marker */
         if (lend - p >= 4 && memcmp(clean + p, "pack", 4) == 0) {
@@ -1121,8 +1152,10 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
   }
 }
 
+#ifndef S2_EMBEDDED
 void pp_process_file(const char *path, S2Buf *out) {
   long len = 0;
   char *src = s2_read_file(path, &len);
   pp_process_string(src, len, path, out);
 }
+#endif

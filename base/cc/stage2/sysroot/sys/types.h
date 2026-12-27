@@ -3,7 +3,13 @@
 #include <stddef.h>
 typedef int pid_t, clockid_t;
 typedef unsigned int uid_t, gid_t, id_t, useconds_t;
-#if defined(_WIN32)
+#if defined(__wasm__)
+typedef int ssize_t;
+typedef long long off_t, blkcnt_t, time_t, clock_t, suseconds_t;
+typedef unsigned long long dev_t, ino_t, nlink_t;
+typedef unsigned int mode_t;
+typedef int blksize_t;
+#elif defined(_WIN32)
 typedef long long ssize_t, off_t, blkcnt_t, time_t;
 typedef unsigned long long ino_t;
 typedef unsigned int mode_t, dev_t, nlink_t;

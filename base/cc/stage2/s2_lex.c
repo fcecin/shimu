@@ -372,13 +372,16 @@ void lex_all(const char *src, long len, const char *fname) {
         i++;
       }
       if (is_u) {
-        int tk = (is_l > 0 || iv > (s2_u64)0xFFFFFFFFUL) ? S2TK_ULONG : S2TK_UINT;
+        int force64 = (is_l >= 2) || (is_l == 1 && (s2_long_size() == 8 || G_TARGET == TGT_WIN_X64));
+        int tk = (force64 || iv > (s2_u64)0xFFFFFFFFUL) ? S2TK_ULONG : S2TK_UINT;
         tok_push(tk, NULL, 0, iv, (s2_u64)0, cur_file, line);
       } else {
+        int is_oct = (!is_hex && src[st] == '0' && i - st > 1);
+        int force64 = (is_l >= 2) || (is_l == 1 && (s2_long_size() == 8 || G_TARGET == TGT_WIN_X64));
         int tk = S2TK_INT;
-        if (is_l > 0 || iv > (s2_u64)0x7FFFFFFFUL) {
+        if (force64 || iv > (s2_u64)0x7FFFFFFFUL) {
           if (iv > S2_U64_C(0x7FFFFFFFUL, 0xFFFFFFFFUL)) tk = S2TK_ULONG;
-          else if (is_hex && is_l == 0 && iv <= (s2_u64)0xFFFFFFFFUL) tk = S2TK_UINT;
+          else if ((is_hex || is_oct) && !force64 && iv <= (s2_u64)0xFFFFFFFFUL) tk = S2TK_UINT;
           else tk = S2TK_LONG;
         }
         tok_push(tk, NULL, 0, iv, (s2_u64)0, cur_file, line);

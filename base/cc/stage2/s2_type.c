@@ -7,6 +7,7 @@
 S2Type *S2T_VOID, *S2T_BOOL, *S2T_CHAR, *S2T_UCHAR, *S2T_SHORT, *S2T_USHORT;
 S2Type *S2T_INT, *S2T_UINT, *S2T_LONG, *S2T_ULONG, *S2T_FLOAT, *S2T_DOUBLE;
 S2Type *S2T_CHAR_PTR, *S2T_VOID_PTR;
+S2Type *S2T_SIZE, *S2T_PTRDIFF;
 
 static int G_SCOPE = 0;
 
@@ -31,6 +32,14 @@ static S2Type *mk_prim(int kind, long sz, long al) {
   return t;
 }
 
+void type_reset_tables(void) {
+  G_SCOPE = 0;
+  G_TDEFS = NULL; G_NTDEFS = 0; G_CTDEFS = 0;
+  G_ENUMS = NULL; G_NENUMS = 0; G_CENUMS = 0;
+  G_TAGS  = NULL; G_NTAGS  = 0; G_CTAGS  = 0;
+  G_LOCS  = NULL; G_NLOCS  = 0; G_CLOCS  = 0;
+}
+
 void type_init(void) {
   G_SCOPE = 0;
   G_NTDEFS = 0; G_NENUMS = 0; G_NTAGS = 0; G_NLOCS = 0;
@@ -48,6 +57,8 @@ void type_init(void) {
   S2T_DOUBLE = mk_prim(TY_DOUBLE, 8, 8);
   S2T_CHAR_PTR = ty_ptr(S2T_CHAR);
   S2T_VOID_PTR = ty_ptr(S2T_VOID);
+  S2T_SIZE    = (s2_ptr_size() == 4) ? S2T_UINT : S2T_ULONG;
+  S2T_PTRDIFF = (s2_ptr_size() == 4) ? S2T_INT  : S2T_LONG;
 }
 
 S2Type *ty_new(int kind) {
@@ -59,28 +70,40 @@ S2Type *ty_new(int kind) {
 
 S2Type *ty_ptr(S2Type *base) {
   S2Type *t = ty_new(TY_PTR);
+  long ps = (long)s2_ptr_size();
   t->base = base;
-  t->size = 8;
-  t->align = 8;
+  t->size = ps;
+  t->align = ps;
   t->is_complete = 1;
   return t;
 }
 
 S2Type *ty_array(S2Type *base, long len) {
   S2Type *t = ty_new(TY_ARRAY);
+  s2_i64 esz = (s2_i64)ty_size(base);
   t->base = base;
   t->arr_len = len;
   t->align = ty_align(base);
-  t->size = (len >= 0) ? (len * ty_size(base)) : 0;
+  if (len >= 0) {
+    s2_i64 tot = (s2_i64)len * esz;
+    if (esz > 0 && (tot / esz != (s2_i64)len || tot > (s2_i64)0x3FFFFFFFL)) {
+      s2_die("array size overflow");
+      tot = 0;
+    }
+    t->size = (long)tot;
+  } else {
+    t->size = 0;
+  }
   t->is_complete = (len >= 0);
   return t;
 }
 
 S2Type *ty_func(S2Type *ret) {
   S2Type *t = ty_new(TY_FUNC);
+  long ps = (long)s2_ptr_size();
   t->base = ret;
-  t->size = 8;
-  t->align = 8;
+  t->size = ps;
+  t->align = ps;
   t->nparams = -1;
   t->is_complete = 1;
   return t;

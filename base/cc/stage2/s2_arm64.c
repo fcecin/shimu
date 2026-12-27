@@ -892,8 +892,8 @@ static void a64_emit_func(S2Func *fn) {
   for (opi = 0; opi < nlfix; opi++) {
     a64_patch_b26(lfix[opi].off, lbl_offs[lfix[opi].lbl]);
   }
-  free(lbl_offs);
-  free(lfix);
+  s2_free(lbl_offs);
+  s2_free(lfix);
 }
 
 /* ---- Static Linux ARM64 Runtime Stubs (_s1_syscall, _s1_setjmp/longjmp) -- */
