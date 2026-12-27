@@ -872,7 +872,11 @@
                 (set! k (+ k 1)))
               (set! k 0)
               (while (< k (len d-ents))
-                (when (str/contains? (nth d-ents k) ".__bak_") (set! leaks (+ leaks 1)))
+                (when (or (str/contains? (nth d-ents k) ".__bak_")
+                          (str/contains? (nth d-ents k) "..bak_")
+                          (str/contains? (nth d-ents k) "..del_")
+                          (str/contains? (nth d-ents k) "..rec_"))
+                  (set! leaks (+ leaks 1)))
                 (set! k (+ k 1)))
               (check "13e zero _tmp_ or .__bak_ leftovers after upgrades and rollbacks" leaks 0)))
 
@@ -1853,8 +1857,8 @@
               (ext/install "upg_rec")
               (let ((rdd (ext/data-dir "upg_rec"))
                     (rdst (path/join upg-home "upg_rec"))
-                    (obak-d (str (ext/data-dir "upg_rec") ".__bak_99999_1"))
-                    (obak-s (path/join upg-home "_tmp_upg_upg_rec..bak_99999_1")))
+                    (obak-d (str (ext/data-dir "upg_rec") "..bak_1700000000000_99999"))
+                    (obak-s (path/join upg-home "_tmp_upg_upg_rec..bak_1700000000000_99999")))
                 (fs/mkdir (path/join rdd "saves"))
                 (fs/write (path/join rdd "saves" "slot.sav") "SURVIVED_SIGKILL")
                 ; Simulate SIGKILL right after dst->obak-s AND dd->obak-d!
@@ -1909,8 +1913,8 @@
                                (str/contains? (get rpf "out" "") "\"restored\":true") true)
                         (check "13o py-ensure-venv! preserved old venv on failed recreation"
                                (fs/read (path/join py-vdir "user_marker.txt")) "OLD_VENV_INTACT"))
-                      ; Simulate SIGKILL leaving venv.__bak_99999_1 with missing venv dir -> recovered automatically!
-                      (let ((vbak (str py-vdir ".__bak_99999_1")))
+                      ; Simulate SIGKILL leaving venv..bak_* with missing venv dir -> recovered automatically!
+                      (let ((vbak (str py-vdir "..bak_1700000000000_99999")))
                         (fs/mv py-vdir vbak)
                         (proc/run (list nb "-e" "(load \"ext/lib.shimu\") (let ((sp (ext/load-meta \"lang/python\"))) ((get sp \"install\") (ext/ctx sp)))")
                                   (map "env" penv "cwd" repo-root))
@@ -1959,6 +1963,253 @@
                         (check "13o live SIGINT during CLI ext upgrade restored V1_LIVE"
                                (fs/read (path/join (ext/data-dir "upg_sig") "live.txt")) "V1_LIVE")))
                     (ext/remove "upg_sig")))))
+
+            ; 13p. Round-9 regressions (12 fixes from dual-model cold audit)
+            ; 13p-1: Preserve-safe orphan recovery carries over live saves/ instead of deleting them!
+            (let ((ps-src (path/join TMP "upg_ps_src")))
+              (fs/mkdir ps-src)
+              (fs/write (path/join ps-src "ext.shimu")
+                        (str "(ext/define (map \"name\" \"upg_ps\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"ps\"\n"
+                             "  \"preserve\" (list \"saves\")\n"
+                             "  \"detect\" (fn (ctx) (let ((f (path/join (get ctx \"data_dir\") \"bin.txt\"))) (map \"ready\" (fs/file? f) \"installed\" (fs/file? f) \"managed\" (fs/file? f))))\n"
+                             "  \"install\" (fn (ctx) (fs/write (path/join (get ctx \"data_dir\") \"bin.txt\") \"new\") (map \"ok\" true))))\n"))
+              (ext/add ps-src "upg_ps")
+              (let ((pdd (ext/data-dir "upg_ps"))
+                    (pbak (str (ext/data-dir "upg_ps") "..bak_1700000000100_99999")))
+                (fs/mkdir (path/join pdd "saves"))
+                (fs/write (path/join pdd "saves" "hero.sav") "NEWER_SAVE")
+                ; Stale backup has bin.txt but NO saves/ (already moved out earlier)
+                (fs/mkdir pbak)
+                (fs/write (path/join pbak "bin.txt") "old")
+                (let ((ri (ext/install "upg_ps")))
+                  (check "13p preserve-safe orphan recovery succeeds" (get ri "ok") true)
+                  (check "13p newer live saves/hero.sav SURVIVED orphan recovery!"
+                         (fs/read (path/join pdd "saves" "hero.sav")) "NEWER_SAVE")))
+              (ext/remove "upg_ps"))
+            ; 13p-2: Signal/interrupt mid-_ext-restore-preserved! unwinds EVERY moved entry cleanly!
+            (let ((up-dd (ext/data-dir "upg_pres_sig"))
+                  (up-bak (str (ext/data-dir "upg_pres_sig") "..bak_manual")))
+              (fs/mkdir (path/join up-bak "saves"))
+              (fs/mkdir (path/join up-bak "cfg"))
+              (fs/mkdir up-dd)
+              (fs/write (path/join up-bak "saves" "s1.sav") "S1")
+              (fs/write (path/join up-bak "cfg" "c1.ini") "C1")
+              (let ((spec (map "preserve" (list "saves" "cfg")))
+                    (att (list)))
+                (let ((pr (_ext-restore-preserved! spec up-bak up-dd
+                            (fn (rel)
+                              (set! att (push att rel))
+                              ; Simulate SIGINT right after first entry moved!
+                              (when (= rel "cfg") (set! _EXT_INTERRUPTED "INT"))))))
+                  (set! _EXT_INTERRUPTED nil)
+                  (check "13p interrupted preserve returns ok=false" (get pr "ok") false)
+                  (check "13p interrupted preserve reports bak_intact=true" (get pr "bak_intact") true)
+                  (check "13p saves/ unwound back to bak after interrupt"
+                         (fs/read (path/join up-bak "saves" "s1.sav")) "S1")
+                  (check "13p cfg/ unwound back to bak after interrupt"
+                         (fs/read (path/join up-bak "cfg" "c1.ini")) "C1")))
+              (_ext-rm-tree! up-dd)
+              (_ext-rm-tree! up-bak))
+            ; 13p-3: ext-copy-tree strips group/world write (0777 -> 0755) and enforces owner-read (0111 -> 0511)
+            (when (not (ext/is-win?))
+              (let ((m-src (path/join TMP "upg_mode_src")))
+                (fs/mkdir m-src)
+                (fs/write (path/join m-src "ext.shimu")
+                          "(ext/define (map \"name\" \"upg_mode\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"mode\"))\n")
+                (fs/write (path/join m-src "open.sh") "#!/bin/sh\necho ok\n")
+                (fs/chmod (path/join m-src "open.sh") 511) ; 0777
+                (ext/add m-src "upg_mode")
+                (let ((st (fs/stat (path/join upg-home "upg_mode" "open.sh"))))
+                  (check "13p 0777 source stripped to non-world/group-writable 0755"
+                         (bit/and (get st "mode" 0) 18) 0)
+                  (check "13p 0777 source kept owner exec + read"
+                         (= (bit/and (get st "mode" 0) 320) 320) true))
+                (ext/remove "upg_mode")))
+            ; 13p-4: Live symlink to category directory refused by ext/add and ext/remove
+            (when (not (ext/is-win?))
+              (let ((real-cat (path/join TMP "upg_real_cat"))
+                    (cat-lnk  (path/join upg-home "symcat"))
+                    (col-src  (path/join TMP "upg_symcat_col")))
+                (fs/mkdir (path/join real-cat "sub"))
+                (fs/write (path/join real-cat "sub" "ext.shimu")
+                          "(ext/define (map \"name\" \"sub\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"s\"))\n")
+                (fs/mkdir col-src)
+                (fs/write (path/join col-src "ext.shimu")
+                          "(ext/define (map \"name\" \"symcat\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"c\"))\n")
+                (fs/symlink real-cat cat-lnk)
+                (let ((ea (try (do (ext/add col-src "symcat") "") (catch e (to-str e))))
+                      (er (ext/remove "symcat")))
+                  (check "13p ext/add refuses live symlinked category dir" (str/contains? ea "non-extension/category") true)
+                  (check "13p ext/remove refuses live symlinked category dir"
+                         (and (= (get er "ok") false) (str/contains? (get er "err" "") "non-extension/category")) true)
+                  (check "13p symlinked category dir survived intact" (fs/symlink? cat-lnk) true))
+                (fs/rm cat-lnk)))
+            ; 13p-5: Self-nesting copy bomb (ext/home inside src) refused cleanly
+            (let ((bomb-src (path/join TMP "upg_bomb_proj"))
+                  (bomb-home (path/join TMP "upg_bomb_proj" ".shimu" "ext")))
+              (fs/mkdir bomb-home)
+              (fs/write (path/join bomb-src "ext.shimu")
+                        "(ext/define (map \"name\" \"bomb\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"bomb\"))\n")
+              (let ((sav-h EXT_HOME_OVERRIDE))
+                (set! EXT_HOME_OVERRIDE bomb-home)
+                (try
+                  (let ((eb (try (do (ext/add bomb-src "bomb") "") (catch e (to-str e)))))
+                    (check "13p ext/add refuses ext/home inside source (copy bomb)"
+                           (str/contains? eb "inside source") true))
+                  (finally
+                    (set! EXT_HOME_OVERRIDE sav-h)))))
+            ; 13p-6: ext/remove purges leftover source/data backups so upgrade-all NEVER resurrects deleted ext!
+            (let ((rm-src (path/join TMP "upg_rmbak_src")))
+              (fs/mkdir rm-src)
+              (fs/write (path/join rm-src "ext.shimu")
+                        "(ext/define (map \"name\" \"upg_rmbak\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"rmbak\"))\n")
+              (ext/add rm-src "upg_rmbak")
+              (let ((sb (path/join upg-home "_tmp_upg_upg_rmbak..bak_1700000000100_99999"))
+                    (db (str (ext/data-dir "upg_rmbak") "..bak_1700000000100_99999")))
+                (ext-copy-tree rm-src sb)
+                (fs/mkdir db)
+                (fs/write (path/join db "x") "1")
+                (let ((rr (ext/remove "upg_rmbak")))
+                  (check "13p ext/remove succeeded and purged backups" (get rr "ok") true)
+                  (check "13p source backup purged by ext/remove" (fs/exists? sb) false)
+                  (check "13p data backup purged by ext/remove" (fs/exists? db) false))
+                (ext/upgrade-all)
+                (check "13p upgrade-all did NOT resurrect removed extension"
+                       (fs/exists? (path/join upg-home "upg_rmbak")) false)))
+            ; 13p-7: Numeric timestamp selection (PID 10000 newer than PID 9000) + dir-only match + foo.__bak_1 safety
+            (let ((droot (path/join upg-home "_data"))
+                  (b-old (str (ext/data-dir "upg_ts") "..bak_1700000001000_9000"))
+                  (b-new (str (ext/data-dir "upg_ts") "..bak_1700000001500_10000"))
+                  (b-fil (str (ext/data-dir "upg_ts") "..bak_1900000009999_99999"))
+                  (live-weird (ext/data-dir "foo.__bak_1")))
+              (fs/mkdir b-old)
+              (fs/write (path/join b-old "tag") "OLD")
+              (fs/mkdir b-new)
+              (fs/write (path/join b-new "tag") "NEW")
+              ; Stray regular file with higher timestamp must be ignored (dir-only match!)
+              (fs/write b-fil "not a dir")
+              ; Valid extension data dir named foo.__bak_1 must NOT be mistaken for a backup!
+              (fs/mkdir live-weird)
+              (fs/write (path/join live-weird "keep") "ALIVE")
+              (_ext-recover-orphan-data! (ext/data-dir "upg_ts") nil nil nil)
+              (check "13p numeric timestamp selected newer 1700000001500_10000 over 1700000001000_9000 & ignored stray file"
+                     (fs/read (path/join (ext/data-dir "upg_ts") "tag")) "NEW")
+              (_ext-recover-orphan-all!)
+              (check "13p live extension dir foo.__bak_1 untouched by _ext-recover-orphan-all!"
+                     (fs/read (path/join live-weird "keep")) "ALIVE")
+              (_ext-rm-tree! (ext/data-dir "upg_ts"))
+              (_ext-rm-tree! b-old)
+              (_ext-rm-tree! b-fil)
+              (_ext-rm-tree! live-weird))
+            ; 13p-8: Python pip timeout preserves existing venv without wiping + upgrade-all rescues nested venv..bak_*
+            (when (not (ext/is-win?))
+              (let ((bd (ext/builtin-dir))
+                    (repo-root (if (str? bd) (path/dirname bd) nil))
+                    (home-env (env/get "HOME" (env/get "USERPROFILE" "")))
+                    (nb (let ((c1 (env/get "SHIMU_NATIVE_BIN" ""))
+                              (c2 (if (> (str/len home-env) 0) (path/join home-env ".local" "bin" "shimu-native") ""))
+                              (c3 (if (str? repo-root) (path/join repo-root "shimu") "")))
+                          (cond
+                            ((and (> (str/len c1) 0) (fs/file? c1)) c1)
+                            ((and (> (str/len c2) 0) (fs/file? c2)) c2)
+                            ((and (> (str/len c3) 0) (fs/file? c3)) c3)
+                            (else nil)))))
+                (when (and (str? nb) (fs/file? nb) (str? repo-root))
+                  (let ((py-dd   (ext/data-dir "python"))
+                        (py-vdir (path/join (ext/data-dir "python") "venv"))
+                        (py-vbin (path/join (ext/data-dir "python") "venv" "bin" "python3")))
+                    (_ext-rm-tree! py-dd)
+                    (fs/mkdir (path/join py-vdir "bin"))
+                    (fs/write (path/join py-vdir "pkg_marker.txt") "MY_INSTALLED_PKG")
+                    ; Slow fake venv python that sleeps 1.5s on pip --version -> exceeds 200ms probe_timeout_ms!
+                    (fs/write py-vbin "#!/bin/sh\nsleep 2\necho 'pip 24.0'\n")
+                    (fs/chmod py-vbin 493)
+                    (let ((penv (map "SHIMU_HOME" repo-root "SHIMU_EXT_HOME" upg-home
+                                     "SHIMU_ALLOW_LOCAL_EXT" "0" "HOME" TMP "USERPROFILE" TMP
+                                     "PATH" (env/get "PATH" "/usr/bin:/bin"))))
+                      (let ((rto (proc/run (list nb "-e" "(load \"ext/lib.shimu\") (let ((sp (ext/load-meta \"lang/python\"))) (println (json/encode ((get sp \"install\") (assoc (ext/ctx sp) \"probe_timeout_ms\" 200)))))")
+                                           (map "env" penv "cwd" repo-root))))
+                        (check "13p pip timeout returns error instead of wiping venv"
+                               (and (str/contains? (get rto "out" "") "\"ok\":false")
+                                    (str/contains? (get rto "out" "") "timed out")) true)
+                        (check "13p existing venv pkg_marker.txt SURVIVED pip timeout!"
+                               (fs/read (path/join py-vdir "pkg_marker.txt")) "MY_INSTALLED_PKG"))
+                      ; Now make venv python fast/healthy, move venv -> venv..bak_*, verify _ext-recover-orphan-all! rescues it!
+                      (fs/write py-vbin "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'Python 3.11.0'; exit 0; fi\necho 'pip 24.0'\nexit 0\n")
+                      (fs/chmod py-vbin 493)
+                      (fs/mv py-vdir (str py-vdir "..bak_1700000002000_99999"))
+                      (let ((rrec (proc/run (list nb "-e" "(load \"ext/lib.shimu\") (_ext-recover-orphan-all!) (let ((inf (ext/invoke \"lang/python\" \"info\"))) (println (get inf \"venv\" false)))")
+                                            (map "env" penv "cwd" repo-root))))
+                        (check "13p _ext-recover-orphan-all! rescued nested python venv..bak_* and refreshed PY_INFO"
+                               (str/trim (get rrec "out" "")) "true")
+                        (check "13p rescued python venv still has pkg_marker.txt"
+                               (fs/read (path/join py-vdir "pkg_marker.txt")) "MY_INSTALLED_PKG")))
+                    (_ext-rm-tree! py-dd)))))
+            ; 13p-9: SIGHUP rolls back and exits 129; SIGINT stops multi-target upgrade-all immediately!
+            (when (not (ext/is-win?))
+              (let ((bd (ext/builtin-dir))
+                    (repo-root (if (str? bd) (path/dirname bd) nil))
+                    (home-env (env/get "HOME" (env/get "USERPROFILE" "")))
+                    (nb (let ((c1 (env/get "SHIMU_NATIVE_BIN" ""))
+                              (c2 (if (> (str/len home-env) 0) (path/join home-env ".local" "bin" "shimu-native") ""))
+                              (c3 (if (str? repo-root) (path/join repo-root "shimu") "")))
+                          (cond
+                            ((and (> (str/len c1) 0) (fs/file? c1)) c1)
+                            ((and (> (str/len c2) 0) (fs/file? c2)) c2)
+                            ((and (> (str/len c3) 0) (fs/file? c3)) c3)
+                            (else nil)))))
+                (when (and (str? nb) (fs/file? nb) (str? repo-root))
+                  (let ((ecli (path/join repo-root "ext" "ext.shimu"))
+                        (s-home (path/join TMP "sig_multi_home"))
+                        (s-a (path/join TMP "sig_a_src"))
+                        (s-b (path/join TMP "sig_b_src"))
+                        (rdy-a (path/join TMP "sig_a_ready"))
+                        (ran-b (path/join TMP "sig_b_ran")))
+                    (fs/mkdir s-home)
+                    (fs/mkdir s-a)
+                    (fs/mkdir s-b)
+                    (fs/write (path/join s-a "ext.shimu")
+                              (str "(ext/define (map \"name\" \"sig_a\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"a\"\n"
+                                   "  \"detect\" (fn (ctx) (map \"ready\" (fs/file? (path/join (get ctx \"data_dir\") \"v.txt\"))))\n"
+                                   "  \"install\" (fn (ctx)\n"
+                                   "    (if (get ctx \"upgrade\" false)\n"
+                                   "      (do (fs/write \"" rdy-a "\" \"1\") (sys/sleep 5000) (map \"ok\" true))\n"
+                                   "      (do (fs/write (path/join (get ctx \"data_dir\") \"v.txt\") \"A_V1\") (map \"ok\" true))))))\n"))
+                    (fs/write (path/join s-b "ext.shimu")
+                              (str "(ext/define (map \"name\" \"sig_b\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"b\"\n"
+                                   "  \"detect\" (fn (ctx) (map \"ready\" (fs/file? (path/join (get ctx \"data_dir\") \"v.txt\"))))\n"
+                                   "  \"install\" (fn (ctx)\n"
+                                   "    (when (get ctx \"upgrade\" false) (fs/write \"" ran-b "\" \"1\"))\n"
+                                   "    (fs/write (path/join (get ctx \"data_dir\") \"v.txt\") \"B_V1\") (map \"ok\" true))))\n"))
+                    (let ((senv (map "SHIMU_HOME" repo-root "SHIMU_EXT_HOME" s-home
+                                     "SHIMU_ALLOW_LOCAL_EXT" "0" "HOME" TMP "USERPROFILE" TMP
+                                     "PATH" (env/get "PATH" "/usr/bin:/bin"))))
+                      (proc/run (list nb ecli "add" s-a "sig_a") (map "env" senv "cwd" repo-root))
+                      (proc/run (list nb ecli "add" s-b "sig_b") (map "env" senv "cwd" repo-root))
+                      (proc/run (list nb ecli "install" "sig_a") (map "env" senv "cwd" repo-root))
+                      (proc/run (list nb ecli "install" "sig_b") (map "env" senv "cwd" repo-root))
+                      ; Test 1: SIGHUP during single upgrade rolls back and exits 129
+                      (let ((h1 (proc/spawn (list nb ecli "upgrade" "sig_a") (map "env" senv "cwd" repo-root))))
+                        (let ((w 0))
+                          (while (and (< w 3000) (not (fs/file? rdy-a))) (sys/sleep 25) (set! w (+ w 25))))
+                        (when (fs/file? rdy-a) (proc/kill h1 "HUP"))
+                        (let ((wr1 (proc/wait h1 5000)))
+                          (check "13p SIGHUP during CLI ext upgrade exits 129" (get wr1 "code" -1) 129)
+                          (check "13p SIGHUP restored sig_a live v.txt"
+                                 (fs/read (path/join s-home "_data" "sig_a" "v.txt")) "A_V1")))
+                      ; Test 2: SIGINT during multi-target upgrade-all halts before sig_b!
+                      (when (fs/file? rdy-a) (fs/rm rdy-a))
+                      (when (fs/file? ran-b) (fs/rm ran-b))
+                      (let ((h2 (proc/spawn (list nb ecli "upgrade") (map "env" senv "cwd" repo-root))))
+                        (let ((w 0))
+                          (while (and (< w 3000) (not (fs/file? rdy-a))) (sys/sleep 25) (set! w (+ w 25))))
+                        (when (fs/file? rdy-a) (proc/kill h2 "INT"))
+                        (let ((wr2 (proc/wait h2 5000)))
+                          (check "13p SIGINT during multi-target ext upgrade exits 130" (get wr2 "code" -1) 130)
+                          (check "13p SIGINT halted upgrade-all BEFORE starting sig_b" (fs/file? ran-b) false)
+                          (check "13p SIGINT restored sig_a live v.txt"
+                                 (fs/read (path/join s-home "_data" "sig_a" "v.txt")) "A_V1"))))
+                    (_ext-rm-tree! s-home)))))
             (ext/remove "upg_pres")
             (ext/remove "upg_aaa")
             (ext/remove "upg_zzz"))
