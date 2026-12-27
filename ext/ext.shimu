@@ -304,9 +304,14 @@
 (defn cmd-remove (args)
   (when (= (len args) 0) (eprintln "usage: remove <name>") (sys/exit 2))
   (let ((res (ext/remove (nth args 0))))
-    (if (get res "ok")
-      (println (str "Removed extension '" (get res "name") "'"))
-      (println (str "Extension '" (get res "name") "' was not installed in " (ext/home))))))
+    (cond
+      ((get res "ok" false)
+       (println (str "Removed extension '" (get res "name") "'")))
+      ((and (str? (get res "err" nil)) (> (str/len (get res "err")) 0))
+       (eprintln (str "ext remove: " (get res "err")))
+       (sys/exit 1))
+      (else
+       (println (str "Extension '" (get res "name") "' was not installed in " (ext/home)))))))
 
 (defn cmd-run (args)
   (when (= (len args) 0) (eprintln "usage: run <name> [args...]") (sys/exit 2))

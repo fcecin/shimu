@@ -77,6 +77,15 @@
     (def TEST_SRC_DIR (path/join TMP "src"))
     (fs/mkdir TEST_SRC_DIR)
 
+    ; Snapshot host _cache before Sections 3-5 so compiled throwaway test binaries are cleaned up in finally!
+    (let ((_cdir (ext/cache-dir))
+          (_pre-cache (let ((m (map)) (es (try (fs/list (ext/cache-dir)) (catch _ (list)))) (ci 0))
+                        (while (< ci (len es))
+                          (set! m (assoc m (nth es ci) true))
+                          (set! ci (+ ci 1)))
+                        m)))
+      (try
+        (do
     ; 3. compilers/cc + strict C99 shimu_ext.h IPC bridge (incl. >64KB, nested op, escapes)
     (when (get (ext/check "compilers/cc") "ready" false)
       (let ((cfile (path/join TEST_SRC_DIR "hello_ext.c")))
@@ -164,6 +173,14 @@
       (let ((gf (path/join TEST_SRC_DIR "hi.go")))
         (fs/write gf "package main\nimport \"fmt\"\nfunc main(){ fmt.Println(\"EXT_GO_OK\") }\n")
         (check "compilers/go compiled & ran Go" (str/trim (get (ext/invoke "go" "run" gf (list) (map)) "out" "")) "EXT_GO_OK")))
+        )
+        (finally
+          (let ((post (try (fs/list _cdir) (catch _ (list)))) (ci 0))
+            (while (< ci (len post))
+              (let ((nm (nth post ci)))
+                (when (not (has? _pre-cache nm))
+                  (try (fs/rm (path/join _cdir nm)) (catch _ nil))))
+              (set! ci (+ ci 1)))))))
 
     ; 6. lang/python (warm persistent worker, stdout isolation, vars in comprehension, BaseException, NaN guard)
     (when (get (ext/check "lang/python") "ready" false)
@@ -452,16 +469,18 @@
                     "(ext/define (map \"name\" \"spell\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"Git subdir ext\" \"requires\" (list) \"needs\" (list)))\n")
                   (fs/write (path/join grepo "ext" "empty_git_sub" "README.md") "no ext.shimu")
                   (let ((genv (map "GIT_AUTHOR_NAME" "Test" "GIT_AUTHOR_EMAIL" "t@example.invalid"
-                                   "GIT_COMMITTER_NAME" "Test" "GIT_COMMITTER_EMAIL" "t@example.invalid"))
-                        (g! (fn (a) (proc/run (concat (list git "-C" grepo) a) (map "env" genv)))))
+                                   "GIT_COMMITTER_NAME" "Test" "GIT_COMMITTER_EMAIL" "t@example.invalid"
+                                   "GIT_CONFIG_GLOBAL" (if (ext/is-win?) "NUL" "/dev/null")
+                                   "GIT_CONFIG_NOSYSTEM" "1"))
+                        (g! (fn (a) (proc/run (concat (list git "-C" grepo "-c" "commit.gpgsign=false") a) (map "env" genv)))))
                     (when (= (get (g! (list "init" "-b" "main")) "code" 1) 0)
                       (g! (list "add" "-A"))
-                      (g! (list "commit" "-m" "v1"))
+                      (check "10b git commit v1 exits 0 (GPG-isolated)" (get (g! (list "commit" "-m" "v1")) "code") 0)
                       (g! (list "checkout" "-b" "v2-exp"))
                       (fs/write (path/join grepo "ext" "spell" "ext.shimu")
                         "(ext/define (map \"name\" \"spell\" \"kind\" \"tool\" \"version\" \"2.0.0\" \"summary\" \"Git subdir v2\" \"requires\" (list) \"needs\" (list)))\n")
                       (g! (list "add" "-A"))
-                      (g! (list "commit" "-m" "v2"))
+                      (check "10b git commit v2 exits 0 (GPG-isolated)" (get (g! (list "commit" "-m" "v2")) "code") 0)
                       (g! (list "checkout" "main"))
                       (set! gurl (let ((gp (str/replace grepo "\\" "/")))
                                    (if (str/starts-with? gp "/") (str "file://" gp) (str "file:///" gp))))
@@ -866,29 +885,34 @@
           (check "13g ext-infer-name handles Windows backslash paths" (ext-infer-name "C:\\Users\\alice\\myext") "myext")
           (when (not (nil? (sys/which "git")))
             (let ((git (sys/which "git"))
-                  (grepo (path/join TMP "upg_git_repo")))
-              (fs/mkdir grepo)
-              (proc/run (list git "-C" grepo "init" "-q"))
-              (proc/run (list git "-C" grepo "config" "user.email" "test@shimu.invalid"))
-              (proc/run (list git "-C" grepo "config" "user.name" "shimu-test"))
-              (fs/write (path/join grepo "ext.shimu")
-                        "(ext/define (map \"name\" \"upg_git\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"git v1\"))\n")
-              (proc/run (list git "-C" grepo "add" "."))
-              (let ((c1 (proc/run (list git "-C" grepo "commit" "-q" "-m" "v1"))))
-                (when (= (get c1 "code") 0)
-                  (let ((gurl (let ((gp (str/replace grepo "\\" "/")))
-                                (if (str/starts-with? gp "/") (str "file://" gp) (str "file:///" gp)))))
-                    (ext/add gurl "upg_git")
-                    (check "13g git ext/add installed v1"
-                           (str/contains? (fs/read (path/join upg-home "upg_git" "ext.shimu")) "git v1") true)
-                    (fs/write (path/join grepo "ext.shimu")
-                              "(ext/define (map \"name\" \"upg_git\" \"kind\" \"tool\" \"version\" \"2.0.0\" \"summary\" \"git v2\"))\n")
-                    (proc/run (list git "-C" grepo "add" "."))
-                    (proc/run (list git "-C" grepo "commit" "-q" "-m" "v2"))
-                    (let ((ug (ext/upgrade "upg_git")))
-                      (check "13g git ext/upgrade ok" (get ug "ok") true)
-                      (check "13g git ext/upgrade pulled v2 commit"
-                             (str/contains? (fs/read (path/join upg-home "upg_git" "ext.shimu")) "git v2") true)))))))
+                  (grepo (path/join TMP "upg_git_repo"))
+                  (genv (map "GIT_AUTHOR_NAME" "shimu-test" "GIT_AUTHOR_EMAIL" "test@shimu.invalid"
+                             "GIT_COMMITTER_NAME" "shimu-test" "GIT_COMMITTER_EMAIL" "test@shimu.invalid"
+                             "GIT_CONFIG_GLOBAL" (if (ext/is-win?) "NUL" "/dev/null")
+                             "GIT_CONFIG_NOSYSTEM" "1")))
+              (let ((g! (fn (a) (proc/run (concat (list git "-C" grepo "-c" "commit.gpgsign=false") a) (map "env" genv)))))
+                (fs/mkdir grepo)
+                (g! (list "init" "-q"))
+                (fs/write (path/join grepo "ext.shimu")
+                          "(ext/define (map \"name\" \"upg_git\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"git v1\"))\n")
+                (g! (list "add" "."))
+                (let ((c1 (g! (list "commit" "-q" "-m" "v1"))))
+                  (check "13g git commit v1 exits 0 (GPG-isolated)" (get c1 "code") 0)
+                  (when (= (get c1 "code") 0)
+                    (let ((gurl (let ((gp (str/replace grepo "\\" "/")))
+                                  (if (str/starts-with? gp "/") (str "file://" gp) (str "file:///" gp)))))
+                      (ext/add gurl "upg_git")
+                      (check "13g git ext/add installed v1"
+                             (str/contains? (fs/read (path/join upg-home "upg_git" "ext.shimu")) "git v1") true)
+                      (fs/write (path/join grepo "ext.shimu")
+                                "(ext/define (map \"name\" \"upg_git\" \"kind\" \"tool\" \"version\" \"2.0.0\" \"summary\" \"git v2\"))\n")
+                      (g! (list "add" "."))
+                      (let ((c2 (g! (list "commit" "-q" "-m" "v2"))))
+                        (check "13g git commit v2 exits 0 (GPG-isolated)" (get c2 "code") 0))
+                      (let ((ug (ext/upgrade "upg_git")))
+                        (check "13g git ext/upgrade ok" (get ug "ok") true)
+                        (check "13g git ext/upgrade pulled v2 commit"
+                               (str/contains? (fs/read (path/join upg-home "upg_git" "ext.shimu")) "git v2") true))))))))
 
           ; 13h. Preserve list (saves/ survives upgrade & install --force), upstream .shimu-origin.json/ dir DoS guard,
           ;      & topological requires ordering + dependent exports refresh + --deny net enforcement
@@ -1093,21 +1117,33 @@
                 (check "13j victim directory outside _data untouched" (fs/read (path/join victim-dir "precious.txt")) "SAFE"))
               (set! EXT_REGISTRY (dissoc EXT_REGISTRY "tool/../../dd_victim"))
               (set! EXT_REGISTRY (dissoc EXT_REGISTRY "../../dd_victim")))
-            ; Custom upgrade hook throwing after mutating data_dir MUST NOT report restored=true!
+            ; Non-origin (builtin/inline) no-op custom upgrade MUST NOT fire pre_wipe;
+            ; user-origin source-refreshed custom upgrade MUST fire v1 pre0 to close v1's frame handles!
+            (let ((nop-pre 0))
+              (ext/define (map "name" "upg_nop_inline" "kind" "tool" "version" "1.0.0" "summary" "nop inline"
+                               "pre_wipe" (fn () (set! nop-pre (+ nop-pre 1)))
+                               "detect"   (fn (ctx) (map "ready" true))
+                               "upgrade"  (fn (ctx o) (map "ok" true "upgraded" false))))
+              (let ((unop (ext/upgrade "tool/upg_nop_inline")))
+                (check "13j non-origin no-op custom upgrade succeeds" (get unop "ok") true)
+                (check "13j non-origin no-op custom upgrade does NOT fire pre_wipe" nop-pre 0))
+              (set! EXT_REGISTRY (dissoc EXT_REGISTRY "tool/upg_nop_inline"))
+              (set! EXT_REGISTRY (dissoc EXT_REGISTRY "upg_nop_inline")))
+            ; Custom upgrade hook on user-origin ext: fires v1 pre0 on source refresh, and throwing MUST NOT report restored=true!
             (let ((throw-src (path/join TMP "upg_throw_src")))
               (fs/mkdir throw-src)
               (fs/write (path/join throw-src "ext.shimu")
-                        (str "(def _NOP_PRE 0)\n"
+                        (str "(def _V1_PRE 0)\n"
                              "(ext/define (map \"name\" \"upg_throw\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"throw\"\n"
-                             "  \"pre_wipe\" (fn () (set! _NOP_PRE (+ _NOP_PRE 1)))\n"
+                             "  \"pre_wipe\" (fn () (set! _V1_PRE (+ _V1_PRE 1)))\n"
                              "  \"detect\" (fn (ctx) (map \"ready\" true))\n"
                              "  \"upgrade\" (fn (ctx o) (map \"ok\" true \"upgraded\" false))\n"
-                             "  \"exports\" (fn (ctx) (map \"pre_cnt\" (fn () _NOP_PRE)))))\n"))
+                             "  \"exports\" (fn (ctx) (map \"pre_cnt\" (fn () _V1_PRE)))))\n"))
               (ext/add throw-src "upg_throw")
               (let ((tapi (ext/use "upg_throw"))
-                    (unop (ext/upgrade "upg_throw")))
-                (check "13j no-op custom upgrade succeeds" (get unop "ok") true)
-                (check "13j no-op custom upgrade does NOT fire pre_wipe" ((get tapi "pre_cnt")) 0))
+                    (uorig (ext/upgrade "upg_throw")))
+                (check "13j user-origin custom upgrade succeeds" (get uorig "ok") true)
+                (check "13j user-origin custom upgrade fires v1 pre0 before replacing v1 frame" ((get tapi "pre_cnt")) 1))
               (fs/write (path/join throw-src "ext.shimu")
                         (str "(ext/define (map \"name\" \"upg_throw\" \"kind\" \"tool\" \"version\" \"2.0.0\" \"summary\" \"throw v2\"\n"
                              "  \"detect\" (fn (ctx) (map \"ready\" true))\n"
@@ -1253,6 +1289,144 @@
                 (check "13j aliased user ext with spec.name='upg_zzz' does NOT hijack topo-sort of upg_zzz before upg_aaa"
                        (and (>= iz 0) (>= ia 0) (< iz ia)) true))
               (ext/remove "my_alias_00"))
+
+            ; 13k. Round-4 regressions: ext-copy-tree POSIX backslash traversal, ftlc-stamp-check! (sys/time),
+            ;      ext/remove --deny fs-write / EACCES error propagation, _ext-run-fresh-install! cache recovery
+            ;      when restored=false, plain ext/install _dir_name dependent refresh, source-only pre0, raw UNC block
+            (check "13k _ext-unc-path? detects //, \\\\, /\\, \\/ and allows normal paths"
+                   (and (_ext-unc-path? "//192.0.2.1/share/ext")
+                        (_ext-unc-path? "\\\\192.0.2.1\\share\\ext")
+                        (_ext-unc-path? "/\\192.0.2.1\\share")
+                        (not (_ext-unc-path? "/tmp/local/ext"))
+                        (not (_ext-unc-path? "C:\\Users\\a\\ext"))) true)
+            ; 13k-1: POSIX backslash filename in ext-copy-tree MUST NOT escape staging!
+            (when (not (= (sys/os) "windows"))
+              (let ((bs-src (path/join TMP "upg_bs_src"))
+                    (escape-target (path/join TMP "shimu_bs_escaped_pwn")))
+                (fs/mkdir bs-src)
+                (fs/write (path/join bs-src "ext.shimu")
+                          "(ext/define (map \"name\" \"upg_bs\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"bs\"))\n")
+                (fs/write (path/join bs-src "..\\..\\shimu_bs_escaped_pwn") "PWNED")
+                (let ((eb (try (do (ext/add bs-src "upg_bs") "") (catch e (to-str e)))))
+                  (check "13k ext/add rejects POSIX backslash filename traversal"
+                         (str/contains? eb "backslash") true)
+                  (check "13k escaped target file was NOT written" (fs/exists? escape-target) false))))
+            ; 13k-2: ftlc-stamp-check! actually writes integer Unix epoch via (sys/time)!
+            (let ((ftlc-sdir (path/join TMP "ftlc_stamp_chk"))
+                  (ftlc-file (path/join (ext/builtin-dir) "compilers" "ftlc" "ext.shimu")))
+              (fs/mkdir ftlc-sdir)
+              (when (fs/file? ftlc-file)
+                (let ()
+                  (load ftlc-file)
+                  (ftlc-stamp-check! ftlc-sdir))
+                (let ((sf (path/join ftlc-sdir "last_check")))
+                  (check "13k ftlc-stamp-check! writes last_check file" (fs/file? sf) true)
+                  (check "13k ftlc-stamp-check! records real epoch seconds (> 1700000000)"
+                         (> (try (to-int (str/trim (fs/read sf))) (catch _ 0)) 1700000000) true))))
+            ; 13k-3: _ext-run-fresh-install! with moved-old=false (host fallback) recovers poisoned *_INFO on failure!
+            (let ((hf-info (map "ready" true "mode" "host")))
+              (ext/define (map "name" "upg_hf_rec" "kind" "tool" "version" "1.0.0" "summary" "host fallback"
+                               "detect" (fn (ctx)
+                                          (if (fs/file? (path/join (get ctx "data_dir") "bad"))
+                                            (map "ready" false "managed" false "detail" "corrupt managed")
+                                            (map "ready" true "managed" false "mode" "host")))
+                               "install" (fn (ctx)
+                                           (fs/write (path/join (get ctx "data_dir") "bad") "1")
+                                           (set! hf-info (map "ready" false "mode" "poisoned"))
+                                           (map "ok" true))
+                               "exports" (fn (ctx)
+                                           (set! hf-info (map "ready" true "mode" "host"))
+                                           (map "info" (fn () hf-info)))))
+              (check "13k host fallback initially loaded" (get (ext/invoke "tool/upg_hf_rec" "info") "mode") "host")
+              (let ((fr (ext/install "tool/upg_hf_rec" (map "force" true))))
+                (check "13k failing force install returns ok=false" (get fr "ok") false)
+                (check "13k host fallback *_INFO recovered cleanly (not poisoned)"
+                       (get (ext/invoke "tool/upg_hf_rec" "info") "mode") "host"))
+              (set! EXT_REGISTRY (dissoc EXT_REGISTRY "tool/upg_hf_rec"))
+              (set! EXT_REGISTRY (dissoc EXT_REGISTRY "upg_hf_rec"))
+              (set! EXT_LOADED (dissoc EXT_LOADED "tool/upg_hf_rec")))
+            ; 13k-4: User-origin source-only refresh (no install/upgrade hook) fires v1 pre0!
+            (let ((so-src (path/join TMP "upg_so_src")))
+              (fs/mkdir so-src)
+              (fs/write (path/join so-src "ext.shimu")
+                        (str "(def _SO_PRE 0)\n"
+                             "(ext/define (map \"name\" \"upg_so\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"so v1\"\n"
+                             "  \"pre_wipe\" (fn () (set! _SO_PRE (+ _SO_PRE 1)))\n"
+                             "  \"exports\" (fn (ctx) (map \"cnt\" (fn () _SO_PRE)))))\n"))
+              (ext/add so-src "upg_so")
+              (let ((sapi (ext/use "upg_so")))
+                (fs/write (path/join so-src "ext.shimu")
+                          "(ext/define (map \"name\" \"upg_so\" \"kind\" \"tool\" \"version\" \"2.0.0\" \"summary\" \"so v2\"))\n")
+                (let ((su (ext/upgrade "upg_so")))
+                  (check "13k source-only upgrade ok" (get su "ok") true)
+                  (check "13k source-only upgrade fired v1 pre0" ((get sapi "cnt")) 1)))
+              (ext/remove "upg_so"))
+            ; 13k-5: Plain (non-force) ext/install refreshes dependent when categorized _dir_name != spec.name!
+            (let ((cat-root (path/join TMP "upg_cat_ext"))
+                  (cbase-dir (path/join TMP "upg_cat_ext" "mycat" "base_dir"))
+                  (cdep-src  (path/join TMP "upg_cdep_src")))
+              (fs/mkdir cbase-dir)
+              (fs/mkdir cdep-src)
+              (fs/write (path/join cbase-dir "ext.shimu")
+                        (str "(ext/define (map \"name\" \"internal_base\" \"kind\" \"lib\" \"version\" \"1.0.0\" \"summary\" \"cat base\"\n"
+                             "  \"detect\" (fn (ctx)\n"
+                             "             (let ((m (fs/file? (path/join (get ctx \"data_dir\") \"managed\"))))\n"
+                             "               (map \"ready\" true \"installed\" m \"managed\" m)))\n"
+                             "  \"install\" (fn (ctx) (fs/write (path/join (get ctx \"data_dir\") \"managed\") \"1\") (map \"ok\" true))\n"
+                             "  \"exports\" (fn (ctx)\n"
+                             "              (let ((m (fs/file? (path/join (get ctx \"data_dir\") \"managed\"))))\n"
+                             "                (map \"mode\" (fn () (if m \"managed\" \"host\")))))))\n"))
+              (fs/write (path/join cdep-src "ext.shimu")
+                        (str "(ext/define (map \"name\" \"upg_cdep\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"cat dep\"\n"
+                             "  \"requires\" (list \"base_dir\")\n"
+                             "  \"exports\" (fn (ctx) (let ((m (ext/invoke \"base_dir\" \"mode\"))) (map \"seen\" (fn () m))))))\n"))
+              (ext/add cdep-src "upg_cdep")
+              (let ((bd (ext/builtin-dir))
+                    (repo-root (if (str? bd) (path/dirname bd) nil))
+                    (ecli (if (str? bd) (path/join bd "ext.shimu") nil))
+                    (home-env (env/get "HOME" (env/get "USERPROFILE" "")))
+                    (nb (let ((c1 (env/get "SHIMU_NATIVE_BIN" ""))
+                              (c2 (if (> (str/len home-env) 0) (path/join home-env ".local" "bin" (str "shimu-native" (ext/exe-ext))) ""))
+                              (c3 (if (str? repo-root) (path/join repo-root (if (ext/is-win?) "shimu.cmd" "shimu")) "")))
+                          (cond
+                            ((and (> (str/len c1) 0) (fs/file? c1)) c1)
+                            ((and (> (str/len c2) 0) (fs/file? c2)) c2)
+                            ((and (> (str/len c3) 0) (fs/file? c3)) c3)
+                            (else nil)))))
+                (when (and (str? ecli) (fs/file? ecli) (str? nb) (fs/file? nb))
+                  (let ((cenv (map "SHIMU_HOME" repo-root "SHIMU_EXT_PATH" cat-root "SHIMU_ALLOW_LOCAL_EXT" "0"
+                                   "SHIMU_EXT_HOME" upg-home "HOME" TMP "USERPROFILE" TMP
+                                   "PATH" (env/get "PATH" "/usr/bin:/bin")))
+                        (code-str "(load \"ext/lib.shimu\") (let ((b (ext/invoke \"upg_cdep\" \"seen\"))) (ext/install \"mycat/base_dir\") (println (str b \"->\" (ext/invoke \"upg_cdep\" \"seen\"))))"))
+                    (let ((rc (proc/run (list nb "-e" code-str) (map "env" cenv "cwd" repo-root))))
+                      (check "13k plain ext/install refreshes categorized _dir_name dependent"
+                             (str/trim (get rc "out" "")) "host->managed"))
+                    ; 13k-6: ext/remove under --deny fs-write MUST fail non-zero and NOT claim 'was not installed'!
+                    (let ((rrm (proc/run (list nb "--deny" "fs-write" ecli "remove" "upg_cdep") (map "env" cenv)))
+                          (runc-a (proc/run (list nb "--deny" "net" ecli "add" "//192.0.2.1/share/ext" "unc_raw1") (map "env" cenv)))
+                          (runc-b (proc/run (list nb "--deny" "net" ecli "add" "\\\\192.0.2.1\\share\\ext" "unc_raw2") (map "env" cenv))))
+                      (check "13k --deny fs-write ext remove exits non-zero with fs-write error"
+                             (and (not (= (get rrm "code") 0))
+                                  (str/contains? (get rrm "err" "") "fs-write")
+                                  (not (str/contains? (get rrm "out" "") "was not installed"))) true)
+                      (check "13k --deny fs-write ext remove leaves directory intact"
+                             (fs/dir? (path/join upg-home "upg_cdep")) true)
+                      (check "13k --deny net blocks raw //host/share UNC in ext add"
+                             (and (not (= (get runc-a "code") 0)) (str/contains? (get runc-a "err" "") "network capability")) true)
+                      (check "13k --deny net blocks raw \\\\host\\share UNC in ext add"
+                             (and (not (= (get runc-b "code") 0)) (str/contains? (get runc-b "err" "") "network capability")) true)
+                      ; Also block UNC local origin in ext/upgrade under --deny net!
+                      (let ((uorig-dir (path/join upg-home "upg_unc_orig")))
+                        (fs/mkdir uorig-dir)
+                        (fs/write (path/join uorig-dir "ext.shimu")
+                                  "(ext/define (map \"name\" \"upg_unc_orig\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"unc\"))\n")
+                        (fs/write (path/join uorig-dir ".shimu-origin.json")
+                                  "{\"kind\":\"local\",\"source\":\"//192.0.2.1/share/ext\",\"subdir\":\"\",\"ref\":\"\"}\n")
+                        (let ((runc-u (proc/run (list nb "--deny" "net" ecli "upgrade" "upg_unc_orig") (map "env" cenv))))
+                          (check "13k --deny net blocks raw UNC local origin in ext upgrade"
+                                 (and (not (= (get runc-u "code") 0)) (str/contains? (get runc-u "err" "") "net")) true))
+                        (ext/remove "upg_unc_orig"))))))
+              (ext/remove "upg_cdep"))
             (ext/remove "upg_pres")
             (ext/remove "upg_aaa")
             (ext/remove "upg_zzz"))

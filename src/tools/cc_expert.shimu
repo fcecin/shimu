@@ -822,9 +822,9 @@
              (not (fs/file? (path/join state-dir "no_auto_upgrade"))))
     (try
       (let ((stamp-file (path/join state-dir "last_check"))
-            (now (time/now))
+            (now (sys/time))
             (prev (if (fs/file? stamp-file)
-                    (try (int (str/trim (fs/read stamp-file))) (catch _ 0))
+                    (try (to-int (str/trim (fs/read stamp-file))) (catch _ 0))
                     0)))
         (when (>= (- now prev) 86400)
           (when (not (fs/dir? state-dir)) (fs/mkdir state-dir))

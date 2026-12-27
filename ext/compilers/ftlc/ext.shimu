@@ -408,7 +408,7 @@
     (let ((sf (path/join data-dir "last_check"))
           (tmp (str sf ".tmp." (sys/pid))))
       (when (not (fs/dir? data-dir)) (fs/mkdir data-dir))
-      (fs/write tmp (str (time/now) "\n"))
+      (fs/write tmp (str (sys/time) "\n"))
       (fs/mv tmp sf))
     (catch _ nil)))
 
