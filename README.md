@@ -53,7 +53,7 @@ Inside the repo, [`./shimu`](shimu) simply `exec`s `/bin/sh` on `shimu.cmd` so `
 
 ### Dependency boundary
 
-- **Core `shimu.cmd` (`v0.2.1`):** zero-dependency single file (runs on stock POSIX `sh`, stock Windows `.NET`, or any browser; optional C99 native twin via `--install`).
+- **Core `shimu.cmd` (`v0.2.2`):** zero-dependency single file (runs on stock POSIX `sh`, stock Windows `.NET`, or any browser; optional C99 native twin via `--install`).
 - **Optional local web UI & CES ecosystem (`base/lib/`, `apps/`):**
   - `base/lib/websrv/`, `base/lib/webapp/`, `base/lib/wui/`, `base/lib/jsonrpc/`, and `base/lib/proc/` provide local-first loopback browser UIs (declarative zero-HTML `wui` or custom HTML/CSS/JS `webapp` over `/shimu.js` + JSON-RPC 2.0) with detached background process management (`shimu -x ps|open|stop|logs`), compiling `websrv.c` on demand with a local C compiler (`cc`/`gcc`/`clang`).
   - `base/lib/ces/`, `base/lib/lichen/`, and `apps/blog/` add a **no-signup prepaid P2P storage, messaging, wake-on-call Lua compute, MCP, and sandboxed-app layer** over [CES](https://github.com/fcecin/ces) (via `shimu -x ext install cesh`; CMake 3.28+, C++20, Boost 1.83+; early `0.x` source preview). See [**docs/CES.md**](docs/CES.md) for the end-to-end architecture and playbooks.
@@ -82,6 +82,7 @@ shimu-ftlc hello.cpp -o hello        # Direct-exec FTLC C23/C++23 static compile
 
 # Bundled commands via `shimu -x` (extensions, process manager, CES, Lichen, fortune)
 ./shimu -x ext list
+./shimu -x ext upgrade               # Force-refresh all installed extensions atomically with rollback
 ./shimu -x ps
 ./shimu -x fortune
 ./shimu -x ces --help

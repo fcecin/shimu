@@ -37,7 +37,10 @@ static void async_reset_child_signals_c(void) {
   static const int sigs[5] = { SIGINT, SIGTERM, SIGHUP, SIGUSR1, SIGUSR2 };
   for (int k = 0; k < 5; k++) {
     struct sigaction cur;
-    if (sigaction(sigs[k], NULL, &cur) == 0 && !(cur.sa_flags & SA_SIGINFO) && cur.sa_handler == SIG_IGN) {
+    if (!g_sig_user_set[k] &&
+        sigaction(sigs[k], NULL, &cur) == 0 &&
+        !(cur.sa_flags & SA_SIGINFO) &&
+        cur.sa_handler == SIG_IGN) {
       continue;
     }
     signal(sigs[k], SIG_DFL);

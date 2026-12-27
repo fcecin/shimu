@@ -3,7 +3,7 @@
 
 # shimu Reference Manual
 
-**Version:** `0.2.1` · **Builtins:** `511` · **Special Forms:** `29` · **Capabilities:** `20` · **Feature Groups:** `62` · **Source Modules:** `28` POSIX `sh` / `25` C99
+**Version:** `0.2.2` · **Builtins:** `511` · **Special Forms:** `29` · **Capabilities:** `20` · **Feature Groups:** `62` · **Source Modules:** `28` POSIX `sh` / `25` C99
 
 This reference manual is generated directly from `@doc-*` annotations in [`src/sh/`](../src/sh/) and [`src/c/`](../src/c/) plus the canonical self-specification in [`src/sh/30_caps.sh`](../src/sh/30_caps.sh) by [`src/tools/gendocs.shimu`](../src/tools/gendocs.shimu) (written in `shimu` itself). Every builtin, capability, special form, CLI flag, and code example is verified on every build.
 
