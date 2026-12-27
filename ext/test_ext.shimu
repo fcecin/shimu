@@ -2210,6 +2210,145 @@
                           (check "13p SIGINT restored sig_a live v.txt"
                                  (fs/read (path/join s-home "_data" "sig_a" "v.txt")) "A_V1"))))
                     (_ext-rm-tree! s-home)))))
+
+            ; 13q. Round-10 regressions (dual-model cold audit: commit-completion, preserve-stub safety,
+            ;      checked carry-over, post-commit interrupt coherence, indeterminate timeout skip,
+            ;      lock alias/nesting re-entrancy, ext/install recover hook, PY_INFO timeout recovery, purge error check)
+            ; 13q-1: Crash before commit (live dd ready + ..bak_ still holding saves/) completes commit cleanly!
+            (let ((kc-src (path/join TMP "upg_kc_src")))
+              (fs/mkdir kc-src)
+              (fs/write (path/join kc-src "ext.shimu")
+                        (str "(ext/define (map \"name\" \"upg_kc\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"kc\"\n"
+                             "  \"preserve\" (list \"saves\")\n"
+                             "  \"detect\" (fn (ctx) (let ((f (path/join (get ctx \"data_dir\") \"bin.txt\"))) (map \"ready\" (fs/file? f) \"installed\" (fs/file? f) \"managed\" (fs/file? f))))\n"
+                             "  \"install\" (fn (ctx) (fs/write (path/join (get ctx \"data_dir\") \"bin.txt\") \"v2\") (map \"ok\" true))))\n"))
+              (ext/add kc-src "upg_kc")
+              (let ((kdd (ext/data-dir "upg_kc"))
+                    (kbak (str (ext/data-dir "upg_kc") "..bak_1700000003000_99999")))
+                ; Live dd is already ready (v2 bin.txt), while saves/slot0 is still stranded in kbak!
+                (fs/mkdir kdd)
+                (fs/write (path/join kdd "bin.txt") "v2")
+                (fs/mkdir (path/join kbak "saves"))
+                (fs/write (path/join kbak "saves" "slot0.sav") "STRANDED_SAVE")
+                (let ((ri (ext/install "upg_kc")))
+                  (check "13q post-crash commit-completion install ok" (get ri "ok") true)
+                  (check "13q stranded saves/slot0.sav rescued into ready dd"
+                         (fs/read (path/join kdd "saves" "slot0.sav")) "STRANDED_SAVE")
+                  (check "13q disarmed backup removed after commit-completion" (fs/exists? kbak) false))
+                ; 13q-2: Broken dd with empty saves/ stub vs orphan with real saves/real.sav -> real.sav WINS!
+                (_ext-rm-tree! kdd)
+                (fs/mkdir (path/join kdd "saves"))
+                (fs/mkdir (path/join kbak "saves"))
+                (fs/write (path/join kbak "bin.txt") "v1")
+                (fs/write (path/join kbak "saves" "real.sav") "REAL_USER_SAVE")
+                (let ((ri2 (ext/install "upg_kc")))
+                  (check "13q stub-vs-real recovery preserves real.sav from orphan"
+                         (fs/read (path/join kdd "saves" "real.sav")) "REAL_USER_SAVE"))
+                ; 13q-3: Checked carry-over failure (chmod 555 dd/saves on POSIX) NEVER deletes dd/saves!
+                (when (not (ext/is-win?))
+                  (_ext-rm-tree! kdd)
+                  (fs/mkdir (path/join kdd "saves"))
+                  (fs/write (path/join kdd "saves" "locked.sav") "DO_NOT_LOSE")
+                  (fs/chmod (path/join kdd "saves") 365) ; 0555
+                  (fs/mkdir kbak)
+                  (fs/write (path/join kbak "bin.txt") "v1")
+                  (_ext-recover-orphan-data! kdd nil nil (ext/load-meta "upg_kc"))
+                  (fs/chmod (path/join kdd "saves") 493) ; 0755 so we can read & clean
+                  (check "13q failed carry-over (0555 dir) NEVER deleted live locked.sav"
+                         (fs/read (path/join kdd "saves" "locked.sav")) "DO_NOT_LOSE")
+                  (_ext-rm-tree! kbak)))
+              (ext/remove "upg_kc"))
+            ; 13q-4: Signal arriving AFTER artifact commit keeps v2 source coherently (never rolls back v1 source + v2 data)!
+            (let ((pc-src (path/join TMP "upg_pc_src")))
+              (fs/mkdir pc-src)
+              (fs/write (path/join pc-src "ext.shimu")
+                        (str "(ext/define (map \"name\" \"upg_pc\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"pc v1\"\n"
+                             "  \"detect\" (fn (ctx) (let ((f (path/join (get ctx \"data_dir\") \"v1.bin\"))) (map \"ready\" (fs/file? f) \"installed\" (fs/file? f) \"managed\" (fs/file? f))))\n"
+                             "  \"install\" (fn (ctx) (fs/write (path/join (get ctx \"data_dir\") \"v1.bin\") \"1\") (map \"ok\" true))))\n"))
+              (ext/add pc-src "upg_pc")
+              (ext/install "upg_pc")
+              (fs/write (path/join pc-src "ext.shimu")
+                        (str "(ext/define (map \"name\" \"upg_pc\" \"kind\" \"tool\" \"version\" \"2.0.0\" \"summary\" \"pc v2\"\n"
+                             "  \"detect\" (fn (ctx) (let ((f (path/join (get ctx \"data_dir\") \"v2.bin\"))) (map \"ready\" (fs/file? f) \"installed\" (fs/file? f) \"managed\" (fs/file? f))))\n"
+                             "  \"install\" (fn (ctx) (fs/write (path/join (get ctx \"data_dir\") \"v2.bin\") \"2\") (map \"ok\" true))))\n"))
+              (let ((orig-dis _ext-disarm-and-rm!))
+                ; Simulate SIGINT arriving right inside post-commit _ext-disarm-and-rm!
+                (set! _ext-disarm-and-rm! (fn (b d) (set! _EXT_INTERRUPTED "INT") (orig-dis b d)))
+                (try
+                  (let ((ru (ext/upgrade "upg_pc")))
+                    (set! _EXT_INTERRUPTED nil)
+                    (check "13q post-commit interrupt does NOT report restored=true" (get ru "restored") false)
+                    (check "13q post-commit interrupt kept v2 source coherently"
+                           (get (ext/load-meta "upg_pc") "version") "2.0.0")
+                    (check "13q post-commit interrupt kept ext/check READY (no v1/v2 split-brain)"
+                           (get (ext/check "upg_pc") "ready") true))
+                  (finally
+                    (set! _EXT_INTERRUPTED nil)
+                    (set! _ext-disarm-and-rm! orig-dis))))
+              (ext/remove "upg_pc"))
+            ; 13q-5: Generic _ext-recover-orphan-data! skips recovery when detect returns indeterminate=true!
+            (let ((ind-dd (ext/data-dir "upg_ind"))
+                  (ind-bak (str (ext/data-dir "upg_ind") "..bak_1700000003100_99999")))
+              (fs/mkdir ind-dd)
+              (fs/write (path/join ind-dd "ver.txt") "LIVE_312")
+              (fs/mkdir ind-bak)
+              (fs/write (path/join ind-bak "ver.txt") "STALE_308")
+              (let ((det-ind (fn (ctx) (map "ready" false "indeterminate" true "installed" true "managed" true))))
+                (check "13q indeterminate detect skips orphan recovery"
+                       (_ext-recover-orphan-data! ind-dd det-ind (map "data_dir" ind-dd) nil) false)
+                (check "13q live dir preserved when detect is indeterminate"
+                       (fs/read (path/join ind-dd "ver.txt")) "LIVE_312"))
+              (_ext-rm-tree! ind-dd)
+              (_ext-rm-tree! ind-bak))
+            ; 13q-6: _ext-with-home-lock alias symlink + H1->H2->H1 nesting never deadlocks!
+            (let ((h1 (path/join TMP "lock_h1"))
+                  (h2 (path/join TMP "lock_h2"))
+                  (h1-lnk (path/join TMP "lock_h1_lnk"))
+                  (sav-h EXT_HOME_OVERRIDE))
+              (fs/mkdir h1)
+              (fs/mkdir h2)
+              (when (not (ext/is-win?)) (fs/symlink h1 h1-lnk))
+              (set! EXT_HOME_OVERRIDE h1)
+              (try
+                (let ((ok-nest
+                        (_ext-with-home-lock
+                          (fn ()
+                            (when (not (ext/is-win?))
+                              (set! EXT_HOME_OVERRIDE h1-lnk)
+                              (_ext-with-home-lock (fn () true)))
+                            (set! EXT_HOME_OVERRIDE h2)
+                            (_ext-with-home-lock
+                              (fn ()
+                                (set! EXT_HOME_OVERRIDE h1)
+                                (_ext-with-home-lock (fn () "NO_DEADLOCK"))))))))
+                  (check "13q _ext-with-home-lock symlink alias + H1->H2->H1 re-entrancy succeeds"
+                         ok-nest "NO_DEADLOCK"))
+                (finally
+                  (set! EXT_HOME_OVERRIDE sav-h)))
+              (when (fs/symlink? h1-lnk) (fs/rm h1-lnk))
+              (_ext-rm-tree! h1)
+              (_ext-rm-tree! h2))
+            ; 13q-7: ext/install invokes recipe "recover" hook & ext/remove reports failed backup purge!
+            (let ((rh-ran 0))
+              (ext/define (map "name" "upg_rhook" "kind" "tool" "version" "1.0.0" "summary" "rhook"
+                               "recover" (fn (ctx) (set! rh-ran (+ rh-ran 1)))
+                               "detect" (fn (ctx) (map "ready" true "installed" true))
+                               "install" (fn (ctx) (map "ok" true))))
+              (ext/install "tool/upg_rhook")
+              (check "13q ext/install invoked recipe recover hook" rh-ran 1)
+              (set! EXT_REGISTRY (dissoc EXT_REGISTRY "tool/upg_rhook"))
+              (set! EXT_REGISTRY (dissoc EXT_REGISTRY "upg_rhook")))
+            (let ((orig-rm _ext-rm-tree!)
+                  (pbak (path/join upg-home "_tmp_upg_upg_pfail..bak_1700000003200_99999")))
+              (fs/mkdir pbak)
+              (set! _ext-rm-tree! (fn (p) (if (= p pbak) false (orig-rm p))))
+              (try
+                (let ((rpf (ext/remove "upg_pfail")))
+                  (check "13q ext/remove reports ok=false when backup purge fails"
+                         (and (= (get rpf "ok") false) (str/contains? (get rpf "err" "") "backup")) true))
+                (finally
+                  (set! _ext-rm-tree! orig-rm)))
+              (_ext-rm-tree! pbak))
             (ext/remove "upg_pres")
             (ext/remove "upg_aaa")
             (ext/remove "upg_zzz"))

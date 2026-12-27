@@ -18,9 +18,11 @@
     (if (> (len lines) 0) (str/trim (nth lines 0)) "")))
 
 (defn py-venv-bin (data-dir)
-  (if (= (sys/os) "windows")
-    (path/join data-dir "venv" "Scripts" "python.exe")
-    (path/join data-dir "venv" "bin" "python3")))
+  (if (or (not (str? data-dir)) (= data-dir ""))
+    ""
+    (if (= (sys/os) "windows")
+      (path/join data-dir "venv" "Scripts" "python.exe")
+      (path/join data-dir "venv" "bin" "python3"))))
 
 (defn py-is-py36+? (bin)
   (let ((r (try (proc/run (list bin "-c" "import sys; sys.exit(0 if sys.version_info >= (3,6) else 1)")
@@ -30,7 +32,7 @@
 
 (defn py-venv-probe (vbin & tmo-opt)
   (let ((tmo (if (and (> (len tmo-opt) 0) (int? (nth tmo-opt 0))) (nth tmo-opt 0) 10000)))
-    (if (not (fs/file? vbin))
+    (if (or (not (str? vbin)) (= vbin "") (not (fs/file? vbin)))
       "missing"
       (try
         (let ((r (proc/run (list vbin "-m" "pip" "--version")
@@ -40,11 +42,13 @@
             ((= (get r "code" 1) 0)    "ok")
             (else                      "broken")))
         (catch e
-          (when (not (nil? _EXT_INTERRUPTED)) (error e))
-          (let ((es (str/lower (to-str e))))
-            (if (or (str/contains? es "timed out") (str/contains? es "timeout"))
-              "timeout"
-              "broken")))))))
+          (let ((es (to-str e)))
+            (when (and (not (nil? _EXT_INTERRUPTED)) (str/contains? es "interrupted by SIG"))
+              (error e))
+            (let ((el (str/lower es)))
+              (if (or (str/contains? el "timed out") (str/contains? el "timeout"))
+                "timeout"
+                "broken"))))))))
 
 (defn py-venv-healthy? (vbin & tmo-opt)
   (= (if (> (len tmo-opt) 0) (py-venv-probe vbin (nth tmo-opt 0)) (py-venv-probe vbin)) "ok"))
@@ -75,6 +79,7 @@
         (pst      (py-venv-probe vbin tmo)))
     (if (= pst "timeout")
       (map "ready" false
+           "indeterminate" true
            "installed" true
            "managed" true
            "path" vbin
@@ -86,17 +91,21 @@
             (bin      (if has-venv vbin (py-find-host))))
         (if (nil? bin)
           (map "ready" false "detail" "no Python 3.6+ found on PATH")
-          (let ((vr (proc/run (list bin "--version") (map "timeout_ms" 5000 "stdin" "")))
-                (ver (py-first-line (if (> (str/len (get vr "out" "")) 0) (get vr "out") (get vr "err" "")))))
-            (map "ready" true
-                 "installed" has-venv
-                 "managed" has-venv
-                 "path" bin
-                 "venv" has-venv
-                 "venv_dir" (path/join data-dir "venv")
-                 "worker" (path/join (py-resolve-dir ctx) "worker.py")
-                 "version" ver
-                 "detail" (str bin " (" ver (if has-venv ", isolated ext venv" ", host python") ")"))))))))
+          (let ((vr (try (proc/run (list bin "--version") (map "timeout_ms" 5000 "stdin" ""))
+                         (catch _ nil))))
+            (if (not (map? vr))
+              (map "ready" false "indeterminate" has-venv "installed" has-venv "managed" has-venv
+                   "path" bin "venv" has-venv "detail" (str bin " (--version check failed/timed out)"))
+              (let ((ver (py-first-line (if (> (str/len (get vr "out" "")) 0) (get vr "out") (get vr "err" "")))))
+                (map "ready" true
+                     "installed" has-venv
+                     "managed" has-venv
+                     "path" bin
+                     "venv" has-venv
+                     "venv_dir" (if (> (str/len data-dir) 0) (path/join data-dir "venv") "")
+                     "worker" (path/join (py-resolve-dir ctx) "worker.py")
+                     "version" ver
+                     "detail" (str bin " (" ver (if has-venv ", isolated ext venv" ", host python") ")"))))))))))
 
 (defn py-refresh-info! (ctx)
   (let ((old-p (if (map? PY_INFO) (get PY_INFO "path" "") ""))
@@ -111,10 +120,10 @@
 (defn py-recover-orphan! (ctx)
   (let ((data-dir (get ctx "data_dir" (ext/data-dir "python")))
         (tmo      (get ctx "probe_timeout_ms" 10000))
-        (vdir     (path/join data-dir "venv"))
+        (vdir     (if (> (str/len data-dir) 0) (path/join data-dir "venv") ""))
         (vbin     (py-venv-bin data-dir))
         (recovered false))
-    (when (and (sys/cap? "fs-write") (fs/dir? data-dir))
+    (when (and (sys/cap? "fs-write") (> (str/len data-dir) 0) (fs/dir? data-dir))
       (_ext-purge-matching! data-dir "venv..del_")
       (let ((pst (py-venv-probe vbin tmo)))
         (when (or (= pst "missing") (= pst "broken"))
@@ -122,7 +131,7 @@
             (when (str? orphan)
               (when (_ext-with-rollback-guard (fn () (_ext-safe-restore-dir! orphan vdir)))
                 (set! recovered true)
-                (py-refresh-info! ctx)))))))
+                (try (py-refresh-info! ctx) (catch _ nil))))))))
     recovered))
 
 (defn py-ensure-venv! (ctx)
@@ -130,80 +139,92 @@
     (fn ()
       (let ((data-dir (get ctx "data_dir" (ext/data-dir "python")))
             (force    (get ctx "force" false))
-            (tmo      (get ctx "probe_timeout_ms" 10000))
-            (vdir     (path/join data-dir "venv"))
-            (vbin     (py-venv-bin data-dir)))
-        ; Rescue any interrupted previous venv backup when live venv is definitely missing or broken (never on timeout!)
-        (let ((did-rec (py-recover-orphan! ctx))
-              (pst     (py-venv-probe vbin tmo)))
-          (cond
-            ((and (not force) (= pst "timeout"))
-             (map "ok" false "data_touched" false "restored" false
-                  "err" (str "venv health check timed out at " vdir " (existing venv preserved; retry or use --force to recreate)")))
-            ((and (not force) (= pst "ok"))
-             (when (or did-rec (nil? PY_INFO) (not (= PY_HOME (ext/home))) (not (get PY_INFO "venv" false)))
-               (py-refresh-info! ctx))
-             (map "ok" true "upgraded" false "path" vbin "msg" (str "venv ready at " vdir)))
-            (else
-             (let ((host (py-find-host)))
-               (cond
-                 ((nil? host)
-                  (map "ok" false "data_touched" false "restored" false
-                       "err" "python3 (3.6+) not found on PATH"))
-                 ((not (sys/cap? "fs-write"))
-                  (map "ok" false "data_touched" false "restored" false
-                       "err" "python: cannot create venv — missing capabilities: fs-write"))
-                 (else
-                  (let ((bak (_ext-unique-bak-path (str vdir "..bak")))
-                        (had-old false)
-                        (moved false))
-                    (try
-                      (do
-                        (py/close-warm!)
-                        (fs/mkdir data-dir)
-                        (when (_ext-any-exists? bak)
-                          (error (str "cannot allocate fresh venv backup: " bak)))
-                        (when (and (fs/symlink? vdir) (not (fs/exists? vdir)))
-                          (_ext-rm-tree! vdir))
-                        (_ext-with-rollback-guard
-                          (fn ()
-                            (set! had-old (_ext-any-exists? vdir))
-                            (when had-old
-                              (fs/mv vdir bak)
-                              (set! moved true))))
-                        (println (str "Creating isolated Python venv at " vdir "..."))
-                        (let ((r (proc/run (list host "-m" "venv" vdir))))
-                          (if (or (not (nil? _EXT_INTERRUPTED))
-                                  (not (= (get r "code") 0))
-                                  (not (= (py-venv-probe vbin tmo) "ok")))
-                            (let ((restored (_ext-with-rollback-guard
-                                              (fn ()
-                                                (if moved
-                                                  (_ext-safe-restore-dir! bak vdir)
-                                                  (do (when (_ext-any-exists? vdir) (_ext-rm-tree! vdir)) false))))))
-                              (py-refresh-info! ctx)
-                              (map "ok" false "data_touched" moved "restored" restored
-                                   "err" (if (not (nil? _EXT_INTERRUPTED))
-                                           (str "interrupted by SIG" _EXT_INTERRUPTED)
-                                           (str "venv creation failed (install python3-venv if on Debian/Ubuntu): "
-                                                (get r "err") (get r "out")))))
-                            (do
-                              (_ext-with-rollback-guard
-                                (fn ()
-                                  (when moved (_ext-disarm-and-rm! bak (str vdir "..del")))))
-                              (py-refresh-info! ctx)
-                              (map "ok" true "upgraded" true "path" vbin "msg" (str "created isolated venv at " vdir))))))
-                      (catch e
-                        (let ((restored (_ext-with-rollback-guard
-                                          (fn ()
-                                            (if moved
-                                              (_ext-safe-restore-dir! bak vdir)
-                                              (do (when (_ext-any-exists? vdir) (_ext-rm-tree! vdir)) false))))))
-                          (py-refresh-info! ctx)
-                          (map "ok" false "data_touched" moved "restored" restored "err" (to-str e))))))))))))))))
+            (tmo      (get ctx "probe_timeout_ms" 10000)))
+        (if (or (not (str? data-dir)) (= data-dir ""))
+          (map "ok" false "data_touched" false "restored" false
+               "err" "python: extension data directory unavailable (HOME/USERPROFILE and SHIMU_EXT_HOME are unset)")
+          (let ((vdir (path/join data-dir "venv"))
+                (vbin (py-venv-bin data-dir)))
+            ; Rescue any interrupted previous venv backup when live venv is definitely missing or broken (never on timeout!)
+            (let ((did-rec (py-recover-orphan! ctx))
+                  (pst     (py-venv-probe vbin tmo)))
+              (cond
+                ((and (not force) (= pst "timeout"))
+                 (map "ok" false "data_touched" false "restored" false
+                      "err" (str "venv health check timed out at " vdir " (existing venv preserved; retry or use --force to recreate)")))
+                ((and (not force) (= pst "ok"))
+                 (when (or did-rec (nil? PY_INFO) (not (= PY_HOME (ext/home)))
+                           (not (get PY_INFO "ready" false))
+                           (not (get PY_INFO "venv" false))
+                           (not (= (get PY_INFO "path" "") vbin)))
+                   (try (py-refresh-info! ctx) (catch _ nil)))
+                 (map "ok" true "upgraded" false "path" vbin "msg" (str "venv ready at " vdir)))
+                (else
+                 (let ((host (py-find-host)))
+                   (cond
+                     ((nil? host)
+                      (map "ok" false "data_touched" false "restored" false
+                           "err" "python3 (3.6+) not found on PATH"))
+                     ((not (sys/cap? "fs-write"))
+                      (map "ok" false "data_touched" false "restored" false
+                           "err" "python: cannot create venv — missing capabilities: fs-write"))
+                     (else
+                      (let ((bak (_ext-unique-bak-path (str vdir "..bak")))
+                            (had-old false)
+                            (moved false)
+                            (committed false))
+                        (try
+                          (do
+                            (py/close-warm!)
+                            (fs/mkdir data-dir)
+                            (when (_ext-any-exists? bak)
+                              (error (str "cannot allocate fresh venv backup: " bak)))
+                            (when (and (fs/symlink? vdir) (not (fs/exists? vdir)))
+                              (_ext-rm-tree! vdir))
+                            (_ext-with-rollback-guard
+                              (fn ()
+                                (set! had-old (_ext-any-exists? vdir))
+                                (when had-old
+                                  (fs/mv vdir bak)
+                                  (set! moved true))))
+                            (when (not (nil? _EXT_INTERRUPTED))
+                              (error (str "interrupted by SIG" _EXT_INTERRUPTED)))
+                            (println (str "Creating isolated Python venv at " vdir "..."))
+                            (let ((r (proc/run (list host "-m" "venv" vdir))))
+                              (if (or (not (nil? _EXT_INTERRUPTED))
+                                      (not (= (get r "code") 0))
+                                      (not (= (py-venv-probe vbin tmo) "ok")))
+                                (let ((restored (_ext-with-rollback-guard
+                                                  (fn ()
+                                                    (if moved
+                                                      (_ext-safe-restore-dir! bak vdir)
+                                                      (do (when (_ext-any-exists? vdir) (_ext-rm-tree! vdir)) false))))))
+                                  (try (py-refresh-info! ctx) (catch _ nil))
+                                  (map "ok" false "data_touched" moved "restored" restored
+                                       "err" (if (not (nil? _EXT_INTERRUPTED))
+                                               (str "interrupted by SIG" _EXT_INTERRUPTED)
+                                               (str "venv creation failed (install python3-venv if on Debian/Ubuntu): "
+                                                    (get r "err") (get r "out")))))
+                                (do
+                                  (set! committed true)
+                                  (_ext-with-rollback-guard
+                                    (fn ()
+                                      (when moved (_ext-disarm-and-rm! bak (str vdir "..del")))))
+                                  (try (py-refresh-info! ctx) (catch _ nil))
+                                  (map "ok" true "committed" true "upgraded" true "path" vbin "msg" (str "created isolated venv at " vdir))))))
+                          (catch e
+                            (if committed
+                              (map "ok" false "committed" true "data_touched" moved "restored" false "err" (to-str e))
+                              (let ((restored (_ext-with-rollback-guard
+                                                (fn ()
+                                                  (if moved
+                                                    (_ext-safe-restore-dir! bak vdir)
+                                                    (do (when (_ext-any-exists? vdir) (_ext-rm-tree! vdir)) false))))))
+                                (try (py-refresh-info! ctx) (catch _ nil))
+                                (map "ok" false "data_touched" moved "restored" restored "err" (to-str e)))))))))))))))))))
 
 (defn py/info ()
-  (when (or (nil? PY_INFO) (not (= PY_HOME (ext/home))))
+  (when (or (nil? PY_INFO) (not (= PY_HOME (ext/home))) (not (get PY_INFO "ready" false)))
     (py-refresh-info! (map "dir" PY_DIR "data_dir" (ext/data-dir "python"))))
   PY_INFO)
 
