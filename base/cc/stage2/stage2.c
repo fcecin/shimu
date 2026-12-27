@@ -21,4 +21,5 @@
 #include "s2_macho.c"
 #include "s2_pe.c"
 #include "s2_wasm.c"
+#include "s2_wasi_rt.c"
 #include "s2_main.c"

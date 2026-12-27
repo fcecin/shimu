@@ -2346,6 +2346,7 @@ void parse_translation_unit(void) {
       /* Function definition */
       if (dt->kind == TY_FUNC && tk() == '{') {
         long gid = add_global(nm, dt, is_st, 0);
+        int skip_weak = (G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2);
         S2Func *fn;
         S2Param *pr;
         int np = 0, i = 0;
@@ -2354,9 +2355,11 @@ void parse_translation_unit(void) {
           G_CFUNCS = G_CFUNCS ? G_CFUNCS * 2 : 128;
           G_FUNCS = (S2Func *)s2_realloc(G_FUNCS, G_CFUNCS * (long)sizeof(S2Func));
         }
-        G_GLOBS[gid].is_func = 1;
-        G_GLOBS[gid].is_defined = 2;
-        G_GLOBS[gid].fn_idx = (int)G_NFUNCS;
+        if (!skip_weak) {
+          G_GLOBS[gid].is_func = 1;
+          G_GLOBS[gid].is_defined = 2;
+          G_GLOBS[gid].fn_idx = (int)G_NFUNCS;
+        }
         fn = &G_FUNCS[G_NFUNCS++];
         memset(fn, 0, sizeof(S2Func));
         fn->gid = gid;
@@ -2414,19 +2417,26 @@ void parse_translation_unit(void) {
           add_global(nm, dt, is_st, 1);
         } else if (consume('=')) {
           long gid;
+          int skip_weak;
+          long target_off;
           if (dt->kind == TY_ARRAY && dt->arr_len < 0) {
             dt->arr_len = count_array_init_len(dt->base);
             dt->size = dt->arr_len * ty_size(dt->base);
             dt->is_complete = 1;
           }
           gid = add_global(nm, dt, is_st, 0);
+          skip_weak = (G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 1);
           buf_align(&G_DATA, ty_align(dt));
-          G_GLOBS[gid].off = G_DATA.len;
-          G_GLOBS[gid].size = ty_size(dt);
-          G_GLOBS[gid].is_defined = 2;
-          G_GLOBS[gid].is_bss = 0;
+          target_off = G_DATA.len;
           buf_zero(&G_DATA, ty_size(dt));
-          parse_global_init(dt, G_GLOBS[gid].off);
+          if (!skip_weak) {
+            G_GLOBS[gid].off = target_off;
+            G_GLOBS[gid].size = ty_size(dt);
+            G_GLOBS[gid].is_defined = 2;
+            G_GLOBS[gid].is_bss = 0;
+          }
+          parse_global_init(dt, target_off);
+          if (skip_weak) G_DATA.len = target_off;
         } else {
           long gid = add_global(nm, dt, is_st, is_ex);
           if (!is_ex && G_GLOBS[gid].is_defined == 0) {

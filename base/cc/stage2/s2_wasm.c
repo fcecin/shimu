@@ -292,9 +292,9 @@ static void w_store_val(S2Buf *b, long loc_addr_i64, int tyk) {
   switch (tyk) {
   case TY_BOOL:
   case TY_CHAR:
-  case TY_UCHAR:  w_memop(b, 0x3A, 0); break; /* i64.store8 */
+  case TY_UCHAR:  w_memop(b, 0x3C, 0); break; /* i64.store8 */
   case TY_SHORT:
-  case TY_USHORT: w_memop(b, 0x3B, 0); break; /* i64.store16 */
+  case TY_USHORT: w_memop(b, 0x3D, 0); break; /* i64.store16 */
   case TY_INT:
   case TY_UINT:
   case TY_FLOAT:
@@ -905,9 +905,9 @@ static void w_emit_block(S2WasmFnCtx *fc, S2Buf *b, long bi, long loop_depth, in
       switch (sty) {
       case TY_BOOL:
       case TY_CHAR:
-      case TY_UCHAR:  w_memop(b, 0x3A, 0); break;
+      case TY_UCHAR:  w_memop(b, 0x3C, 0); break;
       case TY_SHORT:
-      case TY_USHORT: w_memop(b, 0x3B, 0); break;
+      case TY_USHORT: w_memop(b, 0x3D, 0); break;
       case TY_INT:
       case TY_UINT:   w_memop(b, 0x3E, 0); break;
       default:        w_memop(b, 0x37, 0); break;

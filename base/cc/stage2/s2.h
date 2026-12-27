@@ -328,6 +328,7 @@ extern int   G_TARGET;
 extern int   G_STATIC;
 extern int   G_REACTOR;
 extern int   G_WASM_LONG64;
+extern int   G_WEAK_DEFS;
 extern int   G_HAD_ERR;
 extern char  G_ERR_MSG[512];
 extern int   G_INC_DEPTH;
@@ -494,6 +495,7 @@ void collect_imports(void);
 void emit_x64_all(void);
 void emit_arm64_all(void);
 void emit_wasm32_buf(S2Buf *out);
+void s2_load_wasi_rt(void);
 
 /* ---- Binary Emitters ----------------------------------------------------- */
 

@@ -13,6 +13,7 @@ int   G_TARGET = TGT_LINUX_X64;
 int   G_STATIC = 0;
 int   G_REACTOR = 0;
 int   G_WASM_LONG64 = 0;
+int   G_WEAK_DEFS = 0;
 int   G_HAD_ERR = 0;
 char  G_ERR_MSG[512];
 int   G_INC_DEPTH = 0;
@@ -164,6 +165,7 @@ void s2_free_all(void) {
 void s2_reset_state(void) {
   s2_free_all();
   G_HAD_ERR = 0;
+  G_WEAK_DEFS = 0;
   G_ERR_MSG[0] = '\0';
   G_INC_DEPTH = 0;
   G_ERR_FILE = NULL;
@@ -650,6 +652,12 @@ int main(int argc, char **argv) {
     lex_reset();
     lex_all((const char *)pp_out.d, pp_out.len, inputs[i]);
     parse_translation_unit();
+  }
+
+  /* In WASI CLI mode on wasm32, automatically load the self-contained C99 WASI runtime
+   * with G_WEAK_DEFS=1 (dead-code eliminated by collect_imports() BFS!) */
+  if (G_TARGET == TGT_WASM32 && !G_REACTOR) {
+    s2_load_wasi_rt();
   }
 
   /* Emit target machine code + executable container */
