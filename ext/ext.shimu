@@ -73,6 +73,22 @@
 (when (fs/dir? _EXT_CLI_DIR)
   (set! EXT_ROOT_HINT _EXT_CLI_DIR))
 
+(def _EXT_CLI_SIG nil)
+
+(defn _ext-cli-arm-traps! ()
+  (let ((on-sig (fn (sig)
+                  (when (nil? _EXT_CLI_SIG)
+                    (set! _EXT_CLI_SIG sig)
+                    (error (str "interrupted by SIG" sig))))))
+    (try (sys/trap "INT"  on-sig) (catch _ nil))
+    (try (sys/trap "TERM" on-sig) (catch _ nil))))
+
+(defn _ext-cli-exit-code (default-code)
+  (cond
+    ((= _EXT_CLI_SIG "INT")  130)
+    ((= _EXT_CLI_SIG "TERM") 143)
+    (else default-code)))
+
 (defn pad-r (s n)
   (let ((out s))
     (while (< (str/len out) n) (set! out (str out " ")))
@@ -173,6 +189,7 @@
            (sys/exit 2))))
       (set! i (+ i 1)))
     (when (nil? nm) (eprintln "usage: install <name> [--force]") (sys/exit 2))
+    (_ext-cli-arm-traps!)
     (println (str (if force "Force-reinstalling" "Installing") " extension '" nm "'..."))
     (let ((res (if force (ext/install nm (map "force" true)) (ext/install nm))))
       (if (get res "ok" false)
@@ -180,7 +197,7 @@
           (println (str "OK: '" nm "' is ready — " (get det "detail" ""))))
         (do
           (eprintln (str "FAILED to install '" nm "': " (json/encode res)))
-          (sys/exit 1))))))
+          (sys/exit (_ext-cli-exit-code 1)))))))
 
 (defn cmd-upgrade (args)
   (let ((nm nil) (dry-run false) (force false) (i 0))
@@ -198,6 +215,7 @@
            (eprintln "usage: upgrade [name] [--dry-run] [--force]")
            (sys/exit 2))))
       (set! i (+ i 1)))
+    (when (not dry-run) (_ext-cli-arm-traps!))
     (let ((opts (map "dry_run" dry-run "force" force)))
       (if (not (nil? nm))
         (do
@@ -217,7 +235,7 @@
               (do
                 (eprintln (str "FAILED to upgrade '" nm "': " (get res "err" (json/encode res))
                                (if (get res "restored" false) " (previous install restored)" "")))
-                (sys/exit 1)))))
+                (sys/exit (_ext-cli-exit-code 1))))))
         (let ((res (ext/upgrade-all opts))
               (targets (get res "targets" (list)))
               (upgraded (get res "upgraded" (list)))
@@ -260,7 +278,7 @@
                                      (if (get f "restored" false) " (previous install restored)" ""))))
                     (set! k (+ k 1))))
                 (println (str "Upgrade complete: " (len upgraded) " ok, " (len failed) " failed."))
-                (when (> (len failed) 0) (sys/exit 1))))))))))
+                (when (> (len failed) 0) (sys/exit (_ext-cli-exit-code 1)))))))))))
 
 (defn cmd-add (args)
   (let ((pos (list)) (subdir "") (ref "") (i 0))
@@ -292,24 +310,30 @@
            (set! i (+ i 1))))))
     (when (or (= (len pos) 0) (> (len pos) 2))
       (eprintln "usage: add <dir|git-url[#subdir]> [name] [--subdir <path>] [--ref <ref>]") (sys/exit 2))
+    (_ext-cli-arm-traps!)
     (let ((src (nth pos 0))
           (nm  (if (> (len pos) 1) (nth pos 1) nil))
-          (opts (map "subdir" subdir "ref" ref))
-          (res (ext/add src nm opts)))
-      (println (str "Added extension '" (get res "name") "' -> " (get res "dir")
-                    (if (> (str/len (get res "subdir" "")) 0)
-                      (str " (subdir: " (get res "subdir") ")")
-                      ""))))))
+          (opts (map "subdir" subdir "ref" ref)))
+      (try
+        (let ((res (ext/add src nm opts)))
+          (println (str "Added extension '" (get res "name") "' -> " (get res "dir")
+                        (if (> (str/len (get res "subdir" "")) 0)
+                          (str " (subdir: " (get res "subdir") ")")
+                          ""))))
+        (catch e
+          (eprintln (str "ext add: " (to-str e)))
+          (sys/exit (_ext-cli-exit-code 1)))))))
 
 (defn cmd-remove (args)
   (when (= (len args) 0) (eprintln "usage: remove <name>") (sys/exit 2))
+  (_ext-cli-arm-traps!)
   (let ((res (ext/remove (nth args 0))))
     (cond
       ((get res "ok" false)
        (println (str "Removed extension '" (get res "name") "'")))
       ((and (str? (get res "err" nil)) (> (str/len (get res "err")) 0))
        (eprintln (str "ext remove: " (get res "err")))
-       (sys/exit 1))
+       (sys/exit (_ext-cli-exit-code 1)))
       (else
        (println (str "Extension '" (get res "name") "' was not installed in " (ext/home)))))))
 

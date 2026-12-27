@@ -555,6 +555,129 @@
             (and (_ext-any-exists? dst) (not (_ext-any-exists? bak))))))
       (catch _ false))))
 
+(defn _ext-is-non-ext-entry? (p)
+  (and (_ext-any-exists? p)
+       (not (fs/symlink? p))
+       (or (not (fs/dir? p))
+           (not (fs/file? (path/join p "ext.shimu"))))))
+
+(defn _ext-unique-bak-path (base)
+  (let ((p0 (str base "_" (sys/pid) "_" (sys/time-ms)))
+        (p  p0)
+        (n  1))
+    (while (_ext-any-exists? p)
+      (set! p (str p0 "_" n))
+      (set! n (+ n 1)))
+    p))
+
+(defn _ext-find-latest-matching (parent-dir prefix & req-file-opt)
+  (let ((req-file (if (> (len req-file-opt) 0) (nth req-file-opt 0) nil)))
+    (if (or (not (str? parent-dir)) (= parent-dir "") (not (fs/dir? parent-dir)))
+      nil
+      (let ((ents (list/sort (try (fs/list parent-dir) (catch _ (list)))))
+            (best nil) (best-mt -1) (i 0))
+        (while (< i (len ents))
+          (let ((e (nth ents i)))
+            (when (str/starts-with? e prefix)
+              (let ((full (path/join parent-dir e)))
+                (when (and (_ext-any-exists? full)
+                           (or (nil? req-file) (fs/file? (path/join full req-file))))
+                  (let ((st (try (fs/stat full) (catch _ nil)))
+                        (mt (if (and (map? st) (int? (get st "mtime" nil))) (get st "mtime") 0)))
+                    (when (or (nil? best) (>= mt best-mt))
+                      (set! best full)
+                      (set! best-mt mt)))))))
+          (set! i (+ i 1)))
+        best))))
+
+(defn _ext-recover-orphan-ext! (home nm)
+  ; Rescues a user extension stranded in _tmp_upg_<nm>..bak_* or _tmp_addbak_<nm>..bak_* after SIGKILL/crash.
+  (if (or (not (sys/cap? "fs-write")) (not (str? home)) (= home "") (not (ext/valid-name? nm)))
+    false
+    (let ((dst (path/join home nm)))
+      (if (_ext-any-exists? dst)
+        false
+        (let ((u1 (_ext-find-latest-matching home (str "_tmp_upg_" nm "..bak_") "ext.shimu"))
+              (u2 (_ext-find-latest-matching home (str "_tmp_addbak_" nm "..bak_") "ext.shimu"))
+              (pick (cond
+                      ((and (str? u1) (str? u2))
+                       (let ((s1 (try (fs/stat u1) (catch _ nil)))
+                             (s2 (try (fs/stat u2) (catch _ nil))))
+                         (if (>= (if (and (map? s1) (int? (get s1 "mtime" nil))) (get s1 "mtime") 0)
+                                 (if (and (map? s2) (int? (get s2 "mtime" nil))) (get s2 "mtime") 0))
+                           u1 u2)))
+                      ((str? u1) u1)
+                      ((str? u2) u2)
+                      (else nil))))
+          (if (nil? pick)
+            false
+            (_ext-safe-restore-dir! pick dst)))))))
+
+(defn _ext-recover-orphan-data! (dd det-fn ctx)
+  ; Rescues an interrupted _data/<name>.__bak_* backup when dd is missing, empty, or fails managed detect.
+  (if (or (not (sys/cap? "fs-write")) (not (str? dd)) (= dd ""))
+    false
+    (let ((par (path/dirname dd))
+          (base (path/basename dd)))
+      (let ((orphan (_ext-find-latest-matching par (str base ".__bak_"))))
+        (if (nil? orphan)
+          false
+          (let ((needs-rec
+                  (cond
+                    ((not (_ext-any-exists? dd)) true)
+                    ((not (_ext-dir-populated? dd)) true)
+                    ((not (nil? det-fn))
+                     (let ((d (try (_ext-safe-detect det-fn ctx) (catch _ (map "ready" false)))))
+                       (or (not (get d "ready" false))
+                           (not (get d "installed" true))
+                           (and (has? d "managed") (not (get d "managed"))))))
+                    (else false))))
+            (if needs-rec
+              (_ext-safe-restore-dir! orphan dd)
+              false)))))))
+
+(defn _ext-recover-orphan-all! ()
+  ; Best-effort recovery of stranded user-ext and _data backups before upgrade-all discovery.
+  (when (sys/cap? "fs-write")
+    (let ((home (ext/home)))
+      (when (and (str? home) (> (str/len home) 0) (fs/dir? home))
+        ; 1. Recover stranded user extension source dirs
+        (let ((hents (list/sort (try (fs/list home) (catch _ (list))))) (seen-u (map)) (i 0))
+          (while (< i (len hents))
+            (let ((e (nth hents i))
+                  (rest-s (cond
+                            ((str/starts-with? e "_tmp_upg_") (str/slice e 9))
+                            ((str/starts-with? e "_tmp_addbak_") (str/slice e 12))
+                            (else nil))))
+              (when (str? rest-s)
+                (let ((idx (str/index-of rest-s "..bak_")))
+                  (when (> idx 0)
+                    (let ((nm (str/slice rest-s 0 idx)))
+                      (when (and (ext/valid-name? nm) (not (has? seen-u nm)))
+                        (set! seen-u (assoc seen-u nm true))
+                        (_ext-recover-orphan-ext! home nm)))))))
+            (set! i (+ i 1))))
+        ; 2. Recover stranded _data/<name>.__bak_* dirs
+        (let ((droot (path/join home "_data")))
+          (when (fs/dir? droot)
+            (let ((dents (list/sort (try (fs/list droot) (catch _ (list))))) (seen-d (map)) (i 0))
+              (while (< i (len dents))
+                (let ((e (nth dents i))
+                      (idx (str/index-of e ".__bak_")))
+                  (when (> idx 0)
+                    (let ((nm (str/slice e 0 idx)))
+                      (when (and (ext/valid-name? nm) (not (has? seen-d nm)))
+                        (set! seen-d (assoc seen-d nm true))
+                        (let ((dd (path/join droot nm))
+                              (sp (try (ext/load-meta nm) (catch _ nil))))
+                          (if (and (map? sp)
+                                   (= (_ext-fs-key (path/norm (ext-spec-data-dir sp)))
+                                      (_ext-fs-key (path/norm dd)))
+                                   (= (len (ext/check-caps sp)) 0))
+                            (_ext-recover-orphan-data! dd (get sp "detect" nil) (ext/ctx sp))
+                            (_ext-recover-orphan-data! dd nil nil)))))))
+                (set! i (+ i 1))))))))))
+
 (defn _ext-safe-detect (det-fn ctx)
   (if (nil? det-fn)
     (map "ready" true)
@@ -699,7 +822,7 @@
                        (str? dd-key) (ext/valid-name? dd-key)
                        (= (_ext-fs-key (path/norm dd)) (_ext-fs-key (path/norm (ext/data-dir dd-key))))))
         (cd       (get ctx "cache_dir"))
-        (bak      (str dd ".__bak_" (sys/pid)))
+        (bak      (_ext-unique-bak-path (str dd ".__bak")))
         (had-old  false)
         (moved-old false)
         (created-dd false))
@@ -716,11 +839,12 @@
       (else
        (try
          (do
+           ; Rescue any interrupted previous backup before starting a fresh swap
+           (_ext-recover-orphan-data! dd det-fn ctx)
            (when (not (nil? pre0)) (try (pre0) (catch _ nil)))
            (when (and (not (nil? pre-fn)) (not (= pre-fn pre0)) (not (= pre-fn pre0-raw))) (try (pre-fn) (catch _ nil)))
-           (_ext-rm-tree! bak)
            (when (_ext-any-exists? bak)
-             (error (str "cannot remove stale backup directory: " bak)))
+             (error (str "cannot allocate fresh backup directory: " bak)))
            ; Clean dangling symlink at dd rather than backing it up as old user data
            (when (and (fs/symlink? dd) (not (fs/exists? dd)))
              (_ext-rm-tree! dd))
@@ -788,7 +912,9 @@
       (set! i (+ i 1)))))
 
 (defn ext/install (name & opt-args)
-  (ext-require-home "ext/install")
+  (let ((home (ext-require-home "ext/install")))
+    (when (ext/valid-name? name)
+      (_ext-recover-orphan-ext! home name)))
   (let ((opts  (if (and (> (len opt-args) 0) (map? (nth opt-args 0))) (nth opt-args 0) (map)))
         (force (get opts "force" false))
         (spec  (ext/load-meta name))
@@ -806,6 +932,7 @@
         (let ((ctx (ext/ctx spec))
               (det-fn (get spec "detect" nil))
               (inst-fn (get spec "install" nil)))
+          (_ext-recover-orphan-data! (get ctx "data_dir" "") det-fn ctx)
           (let ((out
                   (if force
                     (_ext-run-fresh-install! canon-id spec ctx was-loaded)
@@ -905,7 +1032,13 @@
                 (fs/mkdir dst-par)
                 (when (not (_ext-path-inside? dst-par dst-real))
                   (error (str "ext/add: refusing destination escaping staging root: '" rel "'")))
-                (fs/copy f dst))))))
+                (fs/copy f dst)
+                (when (not is-win)
+                  (let ((st (try (fs/stat f) (catch _ nil))))
+                    (when (and (map? st) (int? (get st "mode" nil)))
+                      (let ((m (bit/and (get st "mode") 511)))
+                        (when (> m 0)
+                          (try (fs/chmod dst m) (catch _ nil))))))))))))
       (set! i (+ i 1))))
   true)
 
@@ -1027,8 +1160,9 @@
         (error (str "ext/add: git clone failed: " last-err)))
       true)))
 
-(defn _ext-run-pre-wipe-for-cache! (name dst)
-  (let ((dst-k (_ext-fs-key (path/norm dst)))
+(defn _ext-run-pre-wipe-for-cache! (name dst & skip-opt)
+  (let ((skip-fn (if (> (len skip-opt) 0) (nth skip-opt 0) nil))
+        (dst-k (_ext-fs-key (path/norm dst)))
         (nm-k  (_ext-fs-key name))
         (rks (keys EXT_REGISTRY)) (ran (list)) (i 0))
     (while (< i (len rks))
@@ -1038,7 +1172,9 @@
         (when (or (= (_ext-fs-key (get v "_id" "")) nm-k)
                   (= (_ext-fs-key (path/norm (get v "_dir" ""))) dst-k))
           (let ((pw (get v "pre_wipe" nil)))
-            (when (and (fn? pw) (not (list/any? (fn (f) (= f pw)) ran)))
+            (when (and (fn? pw)
+                       (not (= pw skip-fn))
+                       (not (list/any? (fn (f) (= f pw)) ran)))
               (set! ran (push ran pw))
               (try (pw) (catch _ nil))))))
       (set! i (+ i 1)))))
@@ -1093,12 +1229,22 @@
             (when (and (_ext-unc-path? clean-src) (not (sys/cap? "net")))
               (error (str "ext/add: network capability denied (cannot access UNC path '" clean-src "')")))
             (let ((dst       (path/join home nm))
-                  (staging   (path/join home (str "_tmp_add_" nm "_" (sys/pid))))
-                  (dst-bak   (path/join home (str "_tmp_addbak_" nm "_" (sys/pid))))
-                  (clone-dir (path/join home (str "_tmp_clone_" nm "_" (sys/pid))))
+                  (keep-bak  (get opts "keep_bak" nil))
+                  (keep-bak? (and (str? keep-bak) (> (str/len keep-bak) 0)))
+                  (pre-swap  (get opts "pre_swap" nil))
+                  (pre-swap-raw (get opts "pre_swap_raw" pre-swap))
+                  (staging   (_ext-unique-bak-path (path/join home (str "_tmp_add_" nm))))
+                  (dst-bak   (if keep-bak? keep-bak (_ext-unique-bak-path (path/join home (str "_tmp_addbak_" nm "..bak")))))
+                  (clone-dir (_ext-unique-bak-path (path/join home (str "_tmp_clone_" nm))))
                   (force-git (get opts "force_git" false))
-                  (is-local  (and (not force-git) (fs/dir? clean-src))))
+                  (is-local  (and (not force-git) (fs/dir? clean-src)))
+                  (kept-bak  nil))
               (fs/mkdir home)
+              (_ext-recover-orphan-ext! home nm)
+              (when (_ext-is-non-ext-entry? dst)
+                (error (str "ext/add: refusing to overwrite non-extension/category directory '" dst "' (missing ext.shimu)")))
+              (when (and keep-bak? (_ext-any-exists? dst-bak))
+                (error (str "ext/add: backup path already exists: " dst-bak)))
               (when (and (not is-local) (str? clean-src))
                 (let ((low (str/lower (str/trim clean-src))))
                   (when (_ext-unsafe-git-url? low)
@@ -1114,14 +1260,15 @@
                     (error (str "ext/add: refusing --subdir escaping source directory: '" subdir "'")))
                   (when (not (fs/file? (path/join src-target "ext.shimu")))
                     (error (str "ext/add: '" src-target "' does not contain ext.shimu")))
-                  (let ((rsrc (_ext-fs-key (let ((c (_ext-canon-dir src-target)))
+                  (let ((dst-canon (let ((c (_ext-canon-dir dst)))
+                                     (if (str? c) c (if (ext/is-win?) (str/replace (path/norm dst) "\\" "/") (path/norm dst)))))
+                        (rsrc (_ext-fs-key (let ((c (_ext-canon-dir src-target)))
                                              (if (str? c) c (if (ext/is-win?) (str/replace (path/norm src-target) "\\" "/") (path/norm src-target))))))
                         (rdst (_ext-fs-key (let ((c (_ext-canon-dir dst)))
                                              (if (str? c) c (if (ext/is-win?) (str/replace (path/norm dst) "\\" "/") (path/norm dst)))))))
-                    (when (= rsrc rdst)
-                      (error (str "ext/add: source and destination are the same directory (" dst ")"))))))
-              (_ext-rm-tree! staging)
-              (_ext-rm-tree! clone-dir)
+                    (when (or (= rsrc rdst)
+                              (and (_ext-any-exists? dst) (_ext-path-inside? src-target dst-canon)))
+                      (error (str "ext/add: source directory is inside destination (" dst ")"))))))
               (try
                 (do
                   (if is-local
@@ -1158,9 +1305,10 @@
                                                      "subdir" subdir
                                                      "ref" ref))
                                    "\n")))
-                  (_ext-rm-tree! dst-bak)
+                  (when (_ext-is-non-ext-entry? dst)
+                    (error (str "ext/add: refusing to overwrite non-extension/category directory '" dst "' (missing ext.shimu)")))
                   (when (_ext-any-exists? dst-bak)
-                    (error (str "ext/add: cannot remove stale backup directory: " dst-bak)))
+                    (error (str "ext/add: backup path already exists: " dst-bak)))
                   (when (and (fs/symlink? dst) (not (fs/exists? dst)))
                     (_ext-rm-tree! dst))
                   (let ((had-dst (_ext-any-exists? dst))
@@ -1168,11 +1316,14 @@
                     (try
                       (do
                         (when had-dst
-                          (_ext-run-pre-wipe-for-cache! nm dst)
+                          (when (fn? pre-swap) (try (pre-swap) (catch _ nil)))
+                          (_ext-run-pre-wipe-for-cache! nm dst pre-swap-raw)
                           (fs/mv dst dst-bak)
                           (set! moved-dst true))
                         (fs/mv staging dst)
-                        (when moved-dst (_ext-rm-tree! dst-bak)))
+                        (if (and moved-dst keep-bak?)
+                          (set! kept-bak dst-bak)
+                          (when moved-dst (_ext-rm-tree! dst-bak))))
                       (catch e
                         (when moved-dst (_ext-safe-restore-dir! dst-bak dst))
                         (error e)))
@@ -1183,7 +1334,8 @@
                   (_ext-rm-tree! staging)
                   (_ext-rm-tree! clone-dir)))
               (let ((res (map "ok" true "name" nm "dir" dst)))
-                (if (> (str/len subdir) 0) (assoc res "subdir" subdir) res)))))))))
+                (let ((res2 (if (> (str/len subdir) 0) (assoc res "subdir" subdir) res)))
+                  (if (str? kept-bak) (assoc res2 "bak" kept-bak) res2))))))))))
 
 (defn ext/remove (name)
   (when (not (ext/valid-name? name))
@@ -1198,10 +1350,13 @@
            "err" (str "ext/remove: cannot remove '" name "' — missing capabilities: fs-write"))
       (do
         (when (_ext-any-exists? dst)
-          (_ext-run-pre-wipe-for-cache! name dst)
-          (if (_ext-rm-tree! dst)
-            (set! removed true)
-            (set! fail-err (str "failed to remove extension directory: " dst))))
+          (if (_ext-is-non-ext-entry? dst)
+            (set! fail-err (str "refusing to remove non-extension/category directory '" dst "' (missing ext.shimu)"))
+            (do
+              (_ext-run-pre-wipe-for-cache! name dst)
+              (if (_ext-rm-tree! dst)
+                (set! removed true)
+                (set! fail-err (str "failed to remove extension directory: " dst))))))
         ; Never delete _data/<name> if a remaining extension (e.g. builtin libs/<name>) shares that short name!
         (when (nil? fail-err)
           (let ((others (ext/discover)) (shared false) (nk (_ext-fs-key name)) (i 0))
@@ -1253,14 +1408,14 @@
         (home    (ext-require-home "ext/upgrade"))
         (dst     (get spec "_dir" ""))
         (nm      (path/basename (ext-trim-slashes (str/replace dst "\\" "/"))))
-        (bak     (path/join home (str "_tmp_upg_" nm "_" (sys/pid))))
+        (bak     (_ext-unique-bak-path (path/join home (str "_tmp_upg_" nm "..bak"))))
         (kind    (get origin "kind" ""))
         (src     (get origin "source" ""))
         (low-src (str/lower (str/trim (to-str src))))
         (subdir  (if (str? (get origin "subdir" "")) (get origin "subdir" "") ""))
         (ref     (if (str? (get origin "ref" "")) (get origin "ref" "") ""))
-        (had-dst (_ext-any-exists? dst))
-        (moved   false))
+        (did-pre false)
+        (swapped false))
     (cond
       ((not (ext/valid-name? nm))
        (map "ok" false "restored" false "err" (str "ext/upgrade: invalid user extension dir '" nm "'")))
@@ -1276,26 +1431,34 @@
        (map "ok" false "restored" false "err" (str "ext: cannot upgrade '" nm "' — missing capabilities: net")))
       (else
        (try
-         (do
-           (_ext-rm-tree! bak)
-           (when (_ext-any-exists? bak)
-             (error (str "cannot remove stale source backup: " bak)))
-           (when had-dst
-             ; Close v1's live handles/workers BEFORE moving dst away (releases Windows dir/exe locks)!
-             (when (fn? run-pre0!) (run-pre0!))
-             (fs/mv dst bak)
-             (set! moved true))
-           (ext/add src nm (map "subdir" subdir "ref" ref "force_git" (= kind "git") "skip_dep_refresh" true))
+         (let ((pre-swap (fn ()
+                           (set! did-pre true)
+                           (when (fn? run-pre0!) (run-pre0!))))
+               (ar (ext/add src nm (map "subdir" subdir "ref" ref
+                                        "force_git" (= kind "git")
+                                        "skip_dep_refresh" true
+                                        "keep_bak" bak
+                                        "pre_swap" pre-swap
+                                        "pre_swap_raw" (get spec "pre_wipe" nil)))))
+           (set! swapped (str? (get ar "bak" nil)))
            (ext-evict-cache! nm dst)
            ; Verify the refreshed ext.shimu loads cleanly before committing!
            (let ((new-spec (ext/load-meta nm)))
-             (when (and (not keep-bak) moved) (_ext-rm-tree! bak))
+             (when (and (not keep-bak) swapped) (_ext-rm-tree! bak))
              (map "ok" true "spec" new-spec "name" nm "dst" dst
-                  "bak" (if (and keep-bak moved) bak nil))))
+                  "bak" (if (and keep-bak swapped) bak nil))))
          (catch e
-           (if (not moved)
-             ; Failed before moving dst (e.g. stale bak unremovable): dst and live caches remain intact!
-             (map "ok" false "restored" false "err" (str "source refresh failed: " (to-str e)))
+           (if (not swapped)
+             ; Failed BEFORE swap committed (dst intact; if pre_swap ran right before failed rename, reconcile handles)
+             (do
+               (when did-pre
+                 (ext-evict-cache! nm dst)
+                 (let ((old-spec (try (ext/load-meta nm) (catch _ nil))))
+                   (if (map? old-spec)
+                     (_ext-reconcile-failed-load! (get old-spec "_id" nm) old-spec (ext/ctx old-spec)
+                                                  (get old-spec "detect" nil) was-loaded true false)
+                     (_ext-refresh-dependents! nm nm))))
+               (map "ok" false "restored" false "err" (str "source refresh failed: " (to-str e))))
              (let ((restored (_ext-safe-restore-dir! bak dst)))
                (when (fn? run-pre0!) (run-pre0!))
                (ext-evict-cache! nm dst)
@@ -1433,7 +1596,11 @@
     (map "targets" (_ext-topo-sort-targets targets) "errors" errors)))
 
 (defn ext/upgrade (name & opt-args)
-  (ext-require-home "ext/upgrade")
+  (let ((home (ext-require-home "ext/upgrade"))
+        (opts    (if (and (> (len opt-args) 0) (map? (nth opt-args 0))) (nth opt-args 0) (map)))
+        (dry-run (get opts "dry_run" false)))
+    (when (and (not dry-run) (ext/valid-name? name))
+      (_ext-recover-orphan-ext! home name)))
   (let ((opts    (if (and (> (len opt-args) 0) (map? (nth opt-args 0))) (nth opt-args 0) (map)))
         (force   (get opts "force" false))
         (dry-run (get opts "dry_run" false))
@@ -1443,6 +1610,8 @@
         (canon0  (get spec0 "_id" (get spec0 "name" name)))
         (cur-home (ext/home))
         (was-loaded (and (has? EXT_LOADED canon0) (= (get EXT_LOADED canon0 nil) cur-home)))
+        (rec-ok  (when (and (not dry-run) (= (len (ext/check-caps spec0)) 0))
+                   (_ext-recover-orphan-data! (ext-spec-data-dir spec0) (get spec0 "detect" nil) (ext/ctx spec0))))
         (was-managed0 (_ext-is-managed-installed? spec0)))
     (when (has? _EXT_UPGRADING canon0)
       (error (str "ext/upgrade: dependency cycle detected on '" canon0 "'")))
@@ -1594,33 +1763,35 @@
 (defn ext/upgrade-all (& opt-args)
   (ext-require-home "ext/upgrade-all")
   (let ((opts    (if (and (> (len opt-args) 0) (map? (nth opt-args 0))) (nth opt-args 0) (map)))
-        (dry-run (get opts "dry_run" false))
-        (found   (_ext-upgrade-targets))
-        (targets (get found "targets" (list)))
-        (failed  (get found "errors" (list)))
-        (upgraded (list)))
-    (cond
-      (dry-run
-       (map "ok" (= (len failed) 0) "dry_run" true
-            "targets" targets "upgraded" (list) "failed" failed))
-      ((and (> (len targets) 0) (not (sys/cap? "fs-write")))
-       (let ((f2 (push failed (map "id" "*" "err" "ext/upgrade-all: missing capabilities: fs-write"))))
-         (map "ok" false "dry_run" false
-              "targets" targets "upgraded" (list) "failed" f2)))
-      (else
-       (let ((i 0))
-         (while (< i (len targets))
-           (let ((t  (nth targets i))
-                 (id (get t "id"))
-                 (want-art (get t "artifact_refresh" false)))
-             (let ((r (try (ext/upgrade id (assoc opts "artifact_if_installed" true "skip_artifact" (not want-art)))
-                           (catch e (map "ok" false "id" id "err" (to-str e))))))
-               (if (get r "ok" false)
-                 (set! upgraded (push upgraded r))
-                 (set! failed (push failed r)))))
-           (set! i (+ i 1)))
-         (map "ok" (= (len failed) 0) "dry_run" false
-              "targets" targets "upgraded" upgraded "failed" failed))))))
+        (dry-run (get opts "dry_run" false)))
+    (when (not dry-run)
+      (_ext-recover-orphan-all!))
+    (let ((found   (_ext-upgrade-targets))
+          (targets (get found "targets" (list)))
+          (failed  (get found "errors" (list)))
+          (upgraded (list)))
+      (cond
+        (dry-run
+         (map "ok" (= (len failed) 0) "dry_run" true
+              "targets" targets "upgraded" (list) "failed" failed))
+        ((and (> (len targets) 0) (not (sys/cap? "fs-write")))
+         (let ((f2 (push failed (map "id" "*" "err" "ext/upgrade-all: missing capabilities: fs-write"))))
+           (map "ok" false "dry_run" false
+                "targets" targets "upgraded" (list) "failed" f2)))
+        (else
+         (let ((i 0))
+           (while (< i (len targets))
+             (let ((t  (nth targets i))
+                   (id (get t "id"))
+                   (want-art (get t "artifact_refresh" false)))
+               (let ((r (try (ext/upgrade id (assoc opts "artifact_if_installed" true "skip_artifact" (not want-art)))
+                             (catch e (map "ok" false "id" id "err" (to-str e))))))
+                 (if (get r "ok" false)
+                   (set! upgraded (push upgraded r))
+                   (set! failed (push failed r)))))
+             (set! i (+ i 1)))
+           (map "ok" (= (len failed) 0) "dry_run" false
+                "targets" targets "upgraded" upgraded "failed" failed)))))))
 
 ; ---- Shared SHA-256 File Hashing Helper (Fast CLI + Pure-Core Fallback) ----
 (defn ext-clean-sha256-tok (s)
