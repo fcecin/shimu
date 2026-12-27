@@ -145,7 +145,7 @@
        (let ((ur (proc/run (list unzip-bin "-o" "-q" zpath "-d" zdir) (map "timeout_ms" 120000))))
          (when (not (= (get ur "code") 0)) (error (str "freedoom unzip failed: " (get ur "err" ""))))))
       ((not (nil? py3))
-       (let ((ur (proc/run (list py3 "-m" "zipfile" "-e" zpath zdir) (map "timeout_ms" 120000))))
+       (let ((ur (proc/run (list py3 "-I" "-m" "zipfile" "-e" zpath zdir) (map "timeout_ms" 120000))))
          (when (not (= (get ur "code") 0)) (error (str "freedoom zipfile extract failed: " (get ur "err" ""))))))
       ((not (nil? tar-bin))
        ; bsdtar on stock Windows 10/11 & macOS extracts .zip archives natively

@@ -3,6 +3,7 @@
 
 /* ---- Safe Synchronous Signal Trapping (cap: core) ---- */
 static volatile sig_atomic_t g_sig_flags[5] = {0, 0, 0, 0, 0};
+static unsigned char g_sig_user_set[5] = {0, 0, 0, 0, 0};
 static int g_sig_in_dispatch = 0;
 
 static int async_sig_idx_c(cstr s, int *signum_out) {
@@ -33,8 +34,15 @@ static void async_os_sig_handler(int signo) {
 }
 
 static void async_reset_child_signals_c(void) {
-  static const int sigs[6] = { SIGINT, SIGTERM, SIGHUP, SIGUSR1, SIGUSR2, SIGPIPE };
-  for (int k = 0; k < 6; k++) signal(sigs[k], SIG_DFL);
+  static const int sigs[5] = { SIGINT, SIGTERM, SIGHUP, SIGUSR1, SIGUSR2 };
+  for (int k = 0; k < 5; k++) {
+    struct sigaction cur;
+    if (sigaction(sigs[k], NULL, &cur) == 0 && !(cur.sa_flags & SA_SIGINFO) && cur.sa_handler == SIG_IGN) {
+      continue;
+    }
+    signal(sigs[k], SIG_DFL);
+  }
+  signal(SIGPIPE, SIG_DFL);
 }
 
 static void dispatch_pending_signals_c(Env *env) {
@@ -605,8 +613,6 @@ static Val *fs_watch_snap_c(cstr path, int rec) {
   return snap;
 }
 
-static unsigned char g_sig_user_set[5];
-
 static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
   /* ---- Safe Synchronous Signal Trapping (cap: core) ---- */
   FN("sys/trap") {
@@ -615,10 +621,15 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
     int signo = 0;
     int idx = async_sig_idx_c(A0S, &signo);
     if (idx < 0) RERR("sys/trap: unsupported signal '%s' (allowed: INT TERM HUP USR1 USR2)", A0S);
+    int mode = 0; /* 1=default, 2=ignore, 3=fn */
+    if (args[1]->type == T_NIL || (args[1]->type == T_STR && STREQ(SS(args[1]), "default"))) mode = 1;
+    else if (args[1]->type == T_STR && STREQ(SS(args[1]), "ignore")) mode = 2;
+    else if (args[1]->type == T_FN || args[1]->type == T_PRIM) mode = 3;
+    else RERR("sys/trap: handler must be fn, nil, \"default\", or \"ignore\"");
     /* POSIX nohup parity: never override SIGHUP inherited as SIG_IGN at startup */
     if (signo == SIGHUP && !g_sig_user_set[idx]) {
       struct sigaction cur;
-      if (sigaction(signo, NULL, &cur) == 0 && cur.sa_handler == SIG_IGN) {
+      if (sigaction(signo, NULL, &cur) == 0 && !(cur.sa_flags & SA_SIGINFO) && cur.sa_handler == SIG_IGN) {
         return V_TRUE;
       }
     }
@@ -626,27 +637,19 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
     memset(&sa, 0, sizeof(sa));
     sigemptyset(&sa.sa_mask);
     sa.sa_flags = 0;
-    if (args[1]->type == T_NIL || (args[1]->type == T_STR && STREQ(SS(args[1]), "default"))) {
+    g_sig_flags[idx] = 0;
+    g_sig_user_set[idx] = 1;
+    if (mode == 1) {
       g_sig_handlers[idx] = NULL;
-      g_sig_flags[idx] = 0;
-      g_sig_user_set[idx] = 1;
       sa.sa_handler = SIG_DFL;
-      (void)sigaction(signo, &sa, NULL);
-    } else if (args[1]->type == T_STR && STREQ(SS(args[1]), "ignore")) {
+    } else if (mode == 2) {
       g_sig_handlers[idx] = NULL;
-      g_sig_flags[idx] = 0;
-      g_sig_user_set[idx] = 1;
       sa.sa_handler = SIG_IGN;
-      (void)sigaction(signo, &sa, NULL);
-    } else if (args[1]->type == T_FN || args[1]->type == T_PRIM) {
-      g_sig_handlers[idx] = args[1];
-      g_sig_flags[idx] = 0;
-      g_sig_user_set[idx] = 1;
-      sa.sa_handler = async_os_sig_handler;
-      (void)sigaction(signo, &sa, NULL);
     } else {
-      RERR("sys/trap: handler must be fn, nil, \"default\", or \"ignore\"");
+      g_sig_handlers[idx] = args[1];
+      sa.sa_handler = async_os_sig_handler;
     }
+    (void)sigaction(signo, &sa, NULL);
     return V_TRUE;
   }
 

@@ -2665,6 +2665,97 @@
                             (check "13s dual-signal HUP+TERM preserved saves/s.sav"
                                    (fs/read (path/join ds-home "_data" "ds_sig" "saves" "s.sav")) "DUAL_SIG_SAVE"))))
                       (_ext-rm-tree! ds-home))))))
+
+            ; 13t. Round-13 regressions (v2-preserve data-before-source rollback, ..cmt_ barrier on detect=nil,
+            ;      unreadable subdir refusal, _ext-detect-managed? fail-closed, Windows reserved names & trailing dot,
+            ;      stacked ..bak_ purge, python -I CWD isolation)
+            ; 13t-1: v1 had no preserve, v2 added preserve("saves"); crash after preserve move & before source disarm -> saves SURVIVES!
+            (let ((v1-src (path/join TMP "upg_v2p_v1"))
+                  (v2-src (path/join TMP "upg_v2p_v2")))
+              (fs/mkdir v1-src)
+              (fs/mkdir v2-src)
+              (fs/write (path/join v1-src "ext.shimu")
+                        (str "(ext/define (map \"name\" \"upg_v2p\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"v1\"\n"
+                             "  \"detect\" (fn (ctx) (map \"ready\" (fs/file? (path/join (get ctx \"data_dir\") \"bin\"))))\n"
+                             "  \"install\" (fn (ctx) (fs/write (path/join (get ctx \"data_dir\") \"bin\") \"v1\") (map \"ok\" true))))\n"))
+              (fs/write (path/join v2-src "ext.shimu")
+                        (str "(ext/define (map \"name\" \"upg_v2p\" \"kind\" \"tool\" \"version\" \"2.0.0\" \"summary\" \"v2\"\n"
+                             "  \"preserve\" (list \"saves\")\n"
+                             "  \"detect\" (fn (ctx) (map \"ready\" (fs/file? (path/join (get ctx \"data_dir\") \"bin\"))))\n"
+                             "  \"install\" (fn (ctx) (fs/write (path/join (get ctx \"data_dir\") \"bin\") \"v2\") (map \"ok\" true))))\n"))
+              (ext/add v1-src "upg_v2p")
+              (ext/install "upg_v2p")
+              (let ((dst (path/join upg-home "upg_v2p"))
+                    (sbak (path/join upg-home "_tmp_upg_upg_v2p..bak_1700000006000_99999"))
+                    (dd (ext/data-dir "upg_v2p"))
+                    (dbak (str (ext/data-dir "upg_v2p") "..bak_1700000006000_99999")))
+                ; Simulate crash right AFTER v2 moved saves/ out of dbak into dd, BEFORE source disarm!
+                (fs/mv dst sbak)
+                (ext-copy-tree v2-src dst)
+                (fs/mv dd dbak)
+                (fs/mkdir (path/join dd "saves"))
+                (fs/write (path/join dd "bin") "v2")
+                (fs/write (path/join dd "saves" "s.dat") "V2_PRESERVED_SAVE")
+                (ext-evict-cache! "upg_v2p" dst)
+                (_ext-recover-orphan-ext! upg-home "upg_v2p")
+                (check "13t data-before-source rollback restored v1 source"
+                       (get (ext/load-meta "upg_v2p") "version") "1.0.0")
+                (check "13t data-before-source rollback restored v1 bin"
+                       (fs/read (path/join dd "bin")) "v1")
+                (check "13t v2-added preserve saves/s.dat SURVIVED uncommitted rollback!"
+                       (fs/read (path/join dd "saves" "s.dat")) "V2_PRESERVED_SAVE"))
+              (ext/remove "upg_v2p"))
+            ; 13t-2: ..cmt_ barrier: when _tmp_upg_ is gone on detect=nil, ..cmt_ is swept (v2 stays committed!)
+            (let ((cm-dd (ext/data-dir "upg_cmt"))
+                  (cm-cmt (str (ext/data-dir "upg_cmt") "..cmt_1700000006100_99999")))
+              (fs/mkdir cm-dd)
+              (fs/write (path/join cm-dd "ver") "V2_COMMITTED")
+              (fs/mkdir cm-cmt)
+              (fs/write (path/join cm-cmt "ver") "V1_OLD")
+              (_ext-recover-orphan-data! cm-dd nil nil nil)
+              (check "13t committed ..cmt_ swept without reverting detect=nil v2 data"
+                     (and (= (fs/read (path/join cm-dd "ver")) "V2_COMMITTED")
+                          (not (fs/exists? cm-cmt))) true)
+              (_ext-rm-tree! cm-dd))
+            ; 13t-3: Unreadable subdirectory (chmod 000) fails ext/add loudly instead of silently dropping files!
+            (when (not (ext/is-win?))
+              (let ((ur-src (path/join TMP "upg_unread_src")))
+                (fs/mkdir (path/join ur-src "lib"))
+                (fs/write (path/join ur-src "ext.shimu")
+                          "(ext/define (map \"name\" \"upg_ur\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"ur\"))\n")
+                (fs/write (path/join ur-src "lib" "mod.shimu") "; secret\n")
+                (fs/chmod (path/join ur-src "lib") 0)
+                (let ((eu (try (do (ext/add ur-src "upg_ur") "") (catch e (to-str e)))))
+                  (fs/chmod (path/join ur-src "lib") 493)
+                  (check "13t ext/add fails loudly on unreadable chmod 000 subdir"
+                         (> (str/len eu) 0) true))
+                (_ext-rm-tree! ur-src)))
+            ; 13t-4: _ext-detect-managed? fails closed (false) when data_dir does not exist!
+            (check "13t _ext-detect-managed? fails closed when data_dir missing"
+                   (_ext-detect-managed? (map "ready" true "path" "/usr/bin/mytool") (path/join TMP "no_such_dd_42"))
+                   false)
+            ; 13t-5: ext/valid-name? rejects trailing dot & Windows reserved device names
+            (check "13t ext/valid-name? rejects trailing dot and Windows reserved device names"
+                   (and (not (ext/valid-name? "foo."))
+                        (not (ext/valid-name? "CON"))
+                        (not (ext/valid-name? "nul"))
+                        (not (ext/valid-name? "COM1.txt"))
+                        (not (ext/valid-name? "lpt9"))
+                        (ext/valid-name? "console")
+                        (ext/valid-name? "foo.bar"))
+                   true)
+            ; 13t-6: Stacked ..bak_* backups are purged after recovery!
+            (let ((st-dd (ext/data-dir "upg_stack"))
+                  (st-b1 (str (ext/data-dir "upg_stack") "..bak_1700000006100_9000"))
+                  (st-b2 (str (ext/data-dir "upg_stack") "..bak_1700000006200_10000")))
+              (fs/mkdir st-b1) (fs/write (path/join st-b1 "v") "1")
+              (fs/mkdir st-b2) (fs/write (path/join st-b2 "v") "2")
+              (_ext-recover-orphan-data! st-dd nil nil nil)
+              (check "13t stacked ..bak_ restored newest and purged older backup"
+                     (and (= (fs/read (path/join st-dd "v")) "2")
+                          (not (fs/exists? st-b1))
+                          (not (fs/exists? st-b2))) true)
+              (_ext-rm-tree! st-dd))
             (ext/remove "upg_pres")
             (ext/remove "upg_aaa")
             (ext/remove "upg_zzz"))

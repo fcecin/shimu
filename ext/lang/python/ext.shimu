@@ -25,7 +25,7 @@
       (path/join data-dir "venv" "bin" "python3"))))
 
 (defn py-is-py36+? (bin)
-  (let ((r (try (proc/run (list bin "-c" "import sys; sys.exit(0 if sys.version_info >= (3,6) else 1)")
+  (let ((r (try (proc/run (list bin "-I" "-c" "import sys; sys.exit(0 if sys.version_info >= (3,6) else 1)")
                           (map "timeout_ms" 5000 "stdin" ""))
                 (catch _ (map "code" 1)))))
     (= (get r "code" 1) 0)))
@@ -35,7 +35,7 @@
     (if (or (not (str? vbin)) (= vbin "") (not (fs/file? vbin)))
       "missing"
       (try
-        (let ((r (proc/run (list vbin "-m" "pip" "--version")
+        (let ((r (proc/run (list vbin "-I" "-m" "pip" "--version")
                            (map "timeout_ms" tmo "stdin" ""))))
           (cond
             ((get r "timed_out" false)      "timeout")
@@ -121,26 +121,41 @@
 (defn py-recover-orphan! (ctx)
   (let ((data-dir (get ctx "data_dir" (ext/data-dir "python")))
         (tmo      (get ctx "probe_timeout_ms" 10000))
+        (force-rb (get ctx "force_rollback" false))
         (vdir     (if (> (str/len data-dir) 0) (path/join data-dir "venv") ""))
         (vbin     (py-venv-bin data-dir))
         (recovered false))
     (when (and (sys/cap? "fs-write") (> (str/len data-dir) 0) (fs/dir? data-dir))
       (_ext-purge-matching! data-dir "venv..del_")
-      (let ((pst (py-venv-probe vbin tmo)))
-        (cond
-          ((= pst "ok")
-           ; Healthy committed venv: disarm/remove any leftover post-commit venv..bak_* so stale venv can never resurrect!
-           (let ((orphan (_ext-find-latest-matching data-dir "venv..bak_")))
-             (when (str? orphan)
-               (_ext-with-rollback-guard (fn () (_ext-disarm-and-rm! orphan (str vdir "..del")))))))
-          ((or (= pst "missing") (= pst "broken"))
-           (let ((orphan (_ext-find-latest-matching data-dir "venv..bak_")))
-             (when (str? orphan)
-               (py/close-warm!)
-               (when (_ext-with-rollback-guard (fn () (_ext-safe-restore-dir! orphan vdir)))
-                 (set! recovered true)
-                 (try (py-refresh-info! ctx) (catch _ nil))))))
-          (else nil))))
+      (_ext-purge-matching! data-dir "_tmp_del_venv..del_")
+      (if force-rb
+        ; Forced rollback from uncommitted user-origin upgrade: restore latest venv..bak_* unconditionally!
+        (let ((orphan (_ext-find-latest-matching data-dir "venv..bak_")))
+          (when (str? orphan)
+            (py/close-warm!)
+            (when (_ext-with-rollback-guard (fn () (_ext-safe-restore-dir! orphan vdir)))
+              (set! recovered true)
+              (_ext-purge-matching! data-dir "venv..bak_")
+              (try (py-refresh-info! ctx) (catch _ nil)))))
+        (let ((pst (py-venv-probe vbin tmo)))
+          (cond
+            ((= pst "ok")
+             ; Healthy committed venv: disarm & purge ALL leftover post-commit venv..bak_* so stale venvs never resurrect!
+             (let ((orphan (_ext-find-latest-matching data-dir "venv..bak_")))
+               (when (str? orphan)
+                 (_ext-with-rollback-guard
+                   (fn ()
+                     (_ext-disarm-and-rm! orphan (str vdir "..del"))
+                     (_ext-purge-matching! data-dir "venv..bak_"))))))
+            ((or (= pst "missing") (= pst "broken"))
+             (let ((orphan (_ext-find-latest-matching data-dir "venv..bak_")))
+               (when (str? orphan)
+                 (py/close-warm!)
+                 (when (_ext-with-rollback-guard (fn () (_ext-safe-restore-dir! orphan vdir)))
+                   (set! recovered true)
+                   (_ext-purge-matching! data-dir "venv..bak_")
+                   (try (py-refresh-info! ctx) (catch _ nil))))))
+            (else nil)))))
     recovered))
 
 (defn py-ensure-venv! (ctx)
@@ -167,7 +182,7 @@
                            (not (get PY_INFO "venv" false))
                            (not (= (get PY_INFO "path" "") vbin)))
                    (try (py-refresh-info! ctx) (catch _ nil)))
-                 (map "ok" true "upgraded" false "path" vbin "msg" (str "venv ready at " vdir)))
+                 (map "ok" true "upgraded" false "data_touched" false "path" vbin "msg" (str "venv ready at " vdir)))
                 (else
                  (let ((host (py-find-host)))
                    (cond
@@ -190,6 +205,8 @@
                               (error (str "cannot allocate fresh venv backup: " bak)))
                             (when (and (fs/symlink? vdir) (not (fs/exists? vdir)))
                               (_ext-rm-tree! vdir))
+                            ; Print BEFORE moving vdir aside so a broken stdout pipe (SIGPIPE) never strands vdir!
+                            (println (str "Creating isolated Python venv at " vdir "..."))
                             (_ext-with-rollback-guard
                               (fn ()
                                 (set! had-old (_ext-any-exists? vdir))
@@ -198,8 +215,7 @@
                                   (set! moved true))))
                             (when (not (nil? _EXT_INTERRUPTED))
                               (error (str "interrupted by SIG" _EXT_INTERRUPTED)))
-                            (println (str "Creating isolated Python venv at " vdir "..."))
-                            (let ((r (proc/run (list host "-m" "venv" vdir))))
+                            (let ((r (proc/run (list host "-I" "-m" "venv" vdir))))
                               (if (or (not (nil? _EXT_INTERRUPTED))
                                       (not (= (get r "code") 0))
                                       (not (= (py-venv-probe vbin tmo) "ok")))
@@ -292,7 +308,7 @@
         (vr  (py-ensure-venv! ctx)))
     (when (not (get vr "ok" false)) (error (get vr "err" "venv failed")))
     (let ((plist (if (list? pkgs) pkgs (list pkgs)))
-          (argv (list (get vr "path") "-m" "pip" "install" "--disable-pip-version-check"))
+          (argv (list (get vr "path") "-I" "-m" "pip" "install" "--disable-pip-version-check"))
           (i 0))
       (while (< i (len plist)) (set! argv (push argv (nth plist i))) (set! i (+ i 1)))
       (let ((r (proc/run argv)))

@@ -10,8 +10,8 @@ exit /b %ERRORLEVEL%
 <!-- '
 # __SHIMU_SH_START__
 # NOTE: Amalgamated by ./build.sh from src/{sh,c,c0,win,web}/ — edit src/ instead.
-# SHIMU_CKSUM=922641900-4669702
-# SHIMU_SHA256=c556ddb55c4b7780b0c03c82d60aaf115859b055a6ede69d050cabdac48be0a0
+# SHIMU_CKSUM=2249635454-4669852
+# SHIMU_SHA256=82e13248440488d0c5f17f26957d0e7231300352bba99816bc9720320df1fc63
 # ============================================================================
 # shimu - Portable AI-Native Scripting Language Interpreter
 #
@@ -85,12 +85,12 @@ if [ "$_shimu_f" -eq 0 ]; then
     _shimu_ok=1
     if [ -r "${_shimu_nb}.id" ]; then
       IFS= read -r _shimu_id < "${_shimu_nb}.id" || _shimu_id=""
-      if [ "$_shimu_id" != "2142113995-3831156" ]; then
+      if [ "$_shimu_id" != "3919008907-3831306" ]; then
         _shimu_ok=0
       fi
     else
       _shimu_id=$("$_shimu_nb" --build-id 2>/dev/null || true)
-      if [ "$_shimu_id" != "2142113995-3831156" ]; then
+      if [ "$_shimu_id" != "3919008907-3831306" ]; then
         _shimu_ok=0
       fi
     fi
@@ -115,7 +115,7 @@ if [ "$_shimu_f" -eq 0 ]; then
       if [ -t 0 ] && [ -t 2 ]; then
         printf 'shimu: stale native binary (build-id mismatch)\n' >&2
         printf '  binary: %s (id: %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" >&2
-        printf '  script: %s (id: %s)\n\n' "$0" "2142113995-3831156" >&2
+        printf '  script: %s (id: %s)\n\n' "$0" "3919008907-3831306" >&2
         printf '  [1] Recompile native binary now (recommended)\n' >&2
         printf '  [2] Remove stale binary & run POSIX sh\n' >&2
         printf '  [3] Run POSIX sh once (keep stale binary)\n' >&2
@@ -133,7 +133,7 @@ if [ "$_shimu_f" -eq 0 ]; then
             _shimu_self=$0
             [ -r "$_shimu_self" ] || _shimu_self=$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")
             if /bin/sh "$_shimu_self" --pure-sh -e '(let ((r (self/install (nth (sys/args) 0)))) (if (and (get r "ok") (get r "verified")) (sys/exit 0) (sys/exit 1)))' -- "$_shimu_nb" >/dev/null; then
-              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "2142113995-3831156" >&2
+              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "3919008907-3831306" >&2
               exit 0
             else
               printf 'shimu: recompile failed. Check C compiler/permissions, or re-run with --pure-sh.\n' >&2
@@ -166,7 +166,7 @@ if [ "$_shimu_f" -eq 0 ]; then
           esac
         done
       else
-        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "2142113995-3831156" >&2
+        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "3919008907-3831306" >&2
         printf 'shimu: refusing silent POSIX sh fallback. Recompile with: shimu --install --yes (or pass --pure-sh / remove stale binary).\n' >&2
         exit 2
       fi
@@ -312,7 +312,7 @@ unset _shimu_f _shimu_sk _shimu_a _shimu_nb _shimu_d _shimu_w _shimu_ok _shimu_i
       _shimu_nl _shimu_el _shimu_en _shimu_ev _shimu_set _shimu_rhs _shimu_q _shimu_r
 
 SHIMU_VERSION="0.2.1"
-SHIMU_BUILD_ID="2142113995-3831156"
+SHIMU_BUILD_ID="3919008907-3831306"
 SHIMU_SCRIPT_PATH=$0
 case $0 in
 */*) _shimu_cd0=${0%/*}; [ -z "$_shimu_cd0" ] && _shimu_cd0="/" ;;
@@ -38112,7 +38112,7 @@ extern char **environ;
 #endif
 
 #define SHIMU_VERSION  "0.2.1"
-#define SHIMU_BUILD_ID "2142113995-3831156"
+#define SHIMU_BUILD_ID "3919008907-3831306"
 
 /* ---- String Builder ------------------------------------------------------ */
 typedef unsigned char u8;
@@ -54491,6 +54491,7 @@ static Val *call_builtin_net_c(cstr name, Val **args, uz argc, Env *env) {
 
 /* ---- Safe Synchronous Signal Trapping (cap: core) ---- */
 static volatile sig_atomic_t g_sig_flags[5] = {0, 0, 0, 0, 0};
+static unsigned char g_sig_user_set[5] = {0, 0, 0, 0, 0};
 static int g_sig_in_dispatch = 0;
 
 static int async_sig_idx_c(cstr s, int *signum_out) {
@@ -54521,8 +54522,15 @@ static void async_os_sig_handler(int signo) {
 }
 
 static void async_reset_child_signals_c(void) {
-  static const int sigs[6] = { SIGINT, SIGTERM, SIGHUP, SIGUSR1, SIGUSR2, SIGPIPE };
-  for (int k = 0; k < 6; k++) signal(sigs[k], SIG_DFL);
+  static const int sigs[5] = { SIGINT, SIGTERM, SIGHUP, SIGUSR1, SIGUSR2 };
+  for (int k = 0; k < 5; k++) {
+    struct sigaction cur;
+    if (sigaction(sigs[k], NULL, &cur) == 0 && !(cur.sa_flags & SA_SIGINFO) && cur.sa_handler == SIG_IGN) {
+      continue;
+    }
+    signal(sigs[k], SIG_DFL);
+  }
+  signal(SIGPIPE, SIG_DFL);
 }
 
 static void dispatch_pending_signals_c(Env *env) {
@@ -55093,8 +55101,6 @@ static Val *fs_watch_snap_c(cstr path, int rec) {
   return snap;
 }
 
-static unsigned char g_sig_user_set[5];
-
 static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
   /* ---- Safe Synchronous Signal Trapping (cap: core) ---- */
   FN("sys/trap") {
@@ -55103,10 +55109,15 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
     int signo = 0;
     int idx = async_sig_idx_c(A0S, &signo);
     if (idx < 0) RERR("sys/trap: unsupported signal '%s' (allowed: INT TERM HUP USR1 USR2)", A0S);
+    int mode = 0; /* 1=default, 2=ignore, 3=fn */
+    if (args[1]->type == T_NIL || (args[1]->type == T_STR && STREQ(SS(args[1]), "default"))) mode = 1;
+    else if (args[1]->type == T_STR && STREQ(SS(args[1]), "ignore")) mode = 2;
+    else if (args[1]->type == T_FN || args[1]->type == T_PRIM) mode = 3;
+    else RERR("sys/trap: handler must be fn, nil, \"default\", or \"ignore\"");
     /* POSIX nohup parity: never override SIGHUP inherited as SIG_IGN at startup */
     if (signo == SIGHUP && !g_sig_user_set[idx]) {
       struct sigaction cur;
-      if (sigaction(signo, NULL, &cur) == 0 && cur.sa_handler == SIG_IGN) {
+      if (sigaction(signo, NULL, &cur) == 0 && !(cur.sa_flags & SA_SIGINFO) && cur.sa_handler == SIG_IGN) {
         return V_TRUE;
       }
     }
@@ -55114,27 +55125,19 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
     memset(&sa, 0, sizeof(sa));
     sigemptyset(&sa.sa_mask);
     sa.sa_flags = 0;
-    if (args[1]->type == T_NIL || (args[1]->type == T_STR && STREQ(SS(args[1]), "default"))) {
+    g_sig_flags[idx] = 0;
+    g_sig_user_set[idx] = 1;
+    if (mode == 1) {
       g_sig_handlers[idx] = NULL;
-      g_sig_flags[idx] = 0;
-      g_sig_user_set[idx] = 1;
       sa.sa_handler = SIG_DFL;
-      (void)sigaction(signo, &sa, NULL);
-    } else if (args[1]->type == T_STR && STREQ(SS(args[1]), "ignore")) {
+    } else if (mode == 2) {
       g_sig_handlers[idx] = NULL;
-      g_sig_flags[idx] = 0;
-      g_sig_user_set[idx] = 1;
       sa.sa_handler = SIG_IGN;
-      (void)sigaction(signo, &sa, NULL);
-    } else if (args[1]->type == T_FN || args[1]->type == T_PRIM) {
-      g_sig_handlers[idx] = args[1];
-      g_sig_flags[idx] = 0;
-      g_sig_user_set[idx] = 1;
-      sa.sa_handler = async_os_sig_handler;
-      (void)sigaction(signo, &sa, NULL);
     } else {
-      RERR("sys/trap: handler must be fn, nil, \"default\", or \"ignore\"");
+      g_sig_handlers[idx] = args[1];
+      sa.sa_handler = async_os_sig_handler;
     }
+    (void)sigaction(signo, &sa, NULL);
     return V_TRUE;
   }
 
@@ -113103,7 +113106,7 @@ if (-not $CliArgs) { $CliArgs = @() }
 $SelfPath = $env:SHIMU_SELF
 if (-not $SelfPath) { $SelfPath = Join-Path (Get-Location) "shimu.cmd" }
 $SelfDir = Split-Path -Parent $SelfPath
-$BuildId = "2142113995-3831156"
+$BuildId = "3919008907-3831306"
 
 $ForceWin = $false
 $ForceWeb = $false
