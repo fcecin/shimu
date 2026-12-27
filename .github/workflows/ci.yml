@@ -2,7 +2,7 @@ name: shimu Multi-OS Polyglot & Zero-GCC CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, 'stage2-*' ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
@@ -131,6 +131,14 @@ jobs:
       - name: Full shimu test suite (multi-shell, sandbox, parity, polyglot, ARM64, Plane 8)
         run: ./test_shimu.sh
 
+      - name: Air-gapped single-file env -i PATH="" pure /bin/sh 6-stage C99 bootstrap proof
+        run: |
+          rm -rf /tmp/shimu_ci_airgap && mkdir -p /tmp/shimu_ci_airgap
+          cp ./shimu.cmd /tmp/shimu_ci_airgap/shimu.cmd
+          env -i PATH="" /bin/sh /tmp/shimu_ci_airgap/shimu.cmd --pure-sh --bootstrap /tmp/shimu_ci_airgap/shimu-stage2
+          /tmp/shimu_ci_airgap/shimu-stage2 --version
+          rm -rf /tmp/shimu_ci_airgap
+
   linux-arm64:
     name: Linux ARM64 (Real AArch64 Hardware — Zero-GCC shimu-cc ELF64)
     runs-on: ubuntu-24.04-arm
@@ -187,6 +195,71 @@ jobs:
           EOF
           )
           [ "$out" = "ARM64 C-ACCEL OK" ]
+
+      - name: LIVE Stage-2 C99 self-hosting fixpoint + C99 torture + 43K-line shimu.c compile on real Linux ARM64 silicon
+        run: |
+          cc -std=c89 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -I base/cc/stage2 base/cc/stage2/stage2.c -o /tmp/s2_a64_g1
+          /tmp/s2_a64_g1 -I base/cc/stage2/sysroot -I base/cc/stage2 base/cc/stage2/stage2.c -o /tmp/s2_a64_g2
+          /tmp/s2_a64_g2 -I base/cc/stage2/sysroot -I base/cc/stage2 base/cc/stage2/stage2.c -o /tmp/s2_a64_g3
+          h2=$(sha256sum /tmp/s2_a64_g2 | awk '{print $1}')
+          h3=$(sha256sum /tmp/s2_a64_g3 | awk '{print $1}')
+          echo "Linux ARM64 Stage-2 fixpoint: gen2=$h2 gen3=$h3"
+          [ "$h2" = "$h3" ]
+          /tmp/s2_a64_g3 --version
+          cat > /tmp/c99_a64.c <<'EOF'
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <stdarg.h>
+          #include <string.h>
+          #pragma pack(push, 1)
+          typedef struct { char a; int b; short c; } P7;
+          #pragma pack(pop)
+          typedef struct { unsigned int f1 : 3; unsigned int f2 : 5; int s3 : 4; } Bf;
+          typedef struct { int x; union { int i; double d; } u; } Box;
+          static int cmp_i(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+          static long vsum_gp(int n, ...) {
+            va_list ap; long s = 0; va_start(ap, n);
+            for (int i = 0; i < n; i++) s += va_arg(ap, long);
+            va_end(ap); return s;
+          }
+          static double vsum_fp(int n, ...) {
+            va_list ap; double s = 0.0; va_start(ap, n);
+            for (int i = 0; i < n; i++) s += va_arg(ap, double);
+            va_end(ap); return s;
+          }
+          static void emit(const char *fmt, ...) {
+            char b1[128], b2[128]; va_list ap, ap2;
+            va_start(ap, fmt); va_copy(ap2, ap);
+            vsnprintf(b1, sizeof(b1), fmt, ap); vsnprintf(b2, sizeof(b2), fmt, ap2);
+            va_end(ap); va_end(ap2);
+            printf("%s match=%d\n", b1, strcmp(b1, b2) == 0);
+          }
+          int main(void) {
+            int s = 0; for (int i = 1; i <= 10; i++) s += i;
+            int a[5] = { 42, 3, 19, 7, 100 }; qsort(a, 5, sizeof(int), cmp_i);
+            Box *p = &(Box){ .x = 9, .u = { .d = 2.5 } };
+            Bf bf = { .f1 = 5, .f2 = 21, .s3 = -3 };
+            char *rp = realpath(".", NULL); int rpok = (rp != NULL && rp[0] == '/'); free(rp);
+            emit("p7=%lu s=%d a=%d,%d,%d bf=%u,%u,%d d=%.1f gp=%ld fp=%.1f bs=%x rp=%d",
+                 (unsigned long)sizeof(P7), s, a[0], a[2], a[4], bf.f1, bf.f2, bf.s3,
+                 p->u.d * 4.0 + (double)p->x,
+                 vsum_gp(10, 1L,2L,3L,4L,5L,6L,7L,8L,9L,10L),
+                 vsum_fp(10, 1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0,10.0),
+                 __builtin_bswap32(0x12345678U), rpok);
+            return 0;
+          }
+          EOF
+          /tmp/s2_a64_g3 -I base/cc/stage2/sysroot /tmp/c99_a64.c -o /tmp/c99_a64
+          out=$(/tmp/c99_a64)
+          echo "Linux ARM64 C99 torture: $out"
+          [ "$out" = "p7=7 s=55 a=3,19,100 bf=5,21,-3 d=19.0 gp=55 fp=55.0 bs=78563412 rp=1 match=1" ]
+          ./build.sh --emit-c /tmp/shimu_a64_s2.c
+          /tmp/s2_a64_g3 -I base/cc/stage2/sysroot /tmp/shimu_a64_s2.c -o /tmp/shimu_a64_s2
+          /tmp/shimu_a64_s2 --version
+          [ "$(/tmp/shimu_a64_s2 -p '(+ 40 2)')" = "42" ]
+          [ "$(/tmp/shimu_a64_s2 -p '(hash/sha256 "hello")')" = '"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"' ]
+          /tmp/shimu_a64_s2 src/tools/test_install_expert.shimu
+          /tmp/shimu_a64_s2 base/lib/tk/test_tk.shimu
 
   macos-arm64:
     name: macOS Apple Silicon (Zero-Xcode SHA-256 Signed Mach-O)
@@ -247,6 +320,72 @@ jobs:
           )
           [ "$out" = "MACOS SHIMU-CC RUN OK" ]
           shimu --md README.md
+
+      - name: LIVE Stage-2 C99 self-hosting fixpoint + signed Mach-O C99 torture + 43K-line shimu.c compile on real Apple Silicon
+        run: |
+          cc -std=c89 -O2 -Wall -Wextra -I base/cc/stage2 base/cc/stage2/stage2.c -o /tmp/s2_mac_g1
+          /tmp/s2_mac_g1 -I base/cc/stage2/sysroot -I base/cc/stage2 base/cc/stage2/stage2.c -o /tmp/s2_mac_g2
+          codesign -dvvv /tmp/s2_mac_g2 2>&1 || true
+          /tmp/s2_mac_g2 -I base/cc/stage2/sysroot -I base/cc/stage2 base/cc/stage2/stage2.c -o /tmp/s2_mac_g3
+          h2=$(shasum -a 256 /tmp/s2_mac_g2 | awk '{print $1}')
+          h3=$(shasum -a 256 /tmp/s2_mac_g3 | awk '{print $1}')
+          echo "macOS Apple Silicon Stage-2 fixpoint: gen2=$h2 gen3=$h3"
+          [ "$h2" = "$h3" ]
+          /tmp/s2_mac_g3 --version
+          cat > /tmp/c99_mac.c <<'EOF'
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <stdarg.h>
+          #include <string.h>
+          #pragma pack(push, 1)
+          typedef struct { char a; int b; short c; } P7;
+          #pragma pack(pop)
+          typedef struct { unsigned int f1 : 3; unsigned int f2 : 5; int s3 : 4; } Bf;
+          typedef struct { int x; union { int i; double d; } u; } Box;
+          static int cmp_i(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+          static long vsum_gp(int n, ...) {
+            va_list ap; long s = 0; va_start(ap, n);
+            for (int i = 0; i < n; i++) s += va_arg(ap, long);
+            va_end(ap); return s;
+          }
+          static double vsum_fp(int n, ...) {
+            va_list ap; double s = 0.0; va_start(ap, n);
+            for (int i = 0; i < n; i++) s += va_arg(ap, double);
+            va_end(ap); return s;
+          }
+          static void emit(const char *fmt, ...) {
+            char b1[128], b2[128]; va_list ap, ap2;
+            va_start(ap, fmt); va_copy(ap2, ap);
+            vsnprintf(b1, sizeof(b1), fmt, ap); vsnprintf(b2, sizeof(b2), fmt, ap2);
+            va_end(ap); va_end(ap2);
+            printf("%s match=%d\n", b1, strcmp(b1, b2) == 0);
+          }
+          int main(void) {
+            int s = 0; for (int i = 1; i <= 10; i++) s += i;
+            int a[5] = { 42, 3, 19, 7, 100 }; qsort(a, 5, sizeof(int), cmp_i);
+            Box *p = &(Box){ .x = 9, .u = { .d = 2.5 } };
+            Bf bf = { .f1 = 5, .f2 = 21, .s3 = -3 };
+            char *rp = realpath(".", NULL); int rpok = (rp != NULL && rp[0] == '/'); free(rp);
+            emit("p7=%lu s=%d a=%d,%d,%d bf=%u,%u,%d d=%.1f gp=%ld fp=%.1f bs=%x rp=%d",
+                 (unsigned long)sizeof(P7), s, a[0], a[2], a[4], bf.f1, bf.f2, bf.s3,
+                 p->u.d * 4.0 + (double)p->x,
+                 vsum_gp(10, 1L,2L,3L,4L,5L,6L,7L,8L,9L,10L),
+                 vsum_fp(10, 1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0,10.0),
+                 __builtin_bswap32(0x12345678U), rpok);
+            return 0;
+          }
+          EOF
+          /tmp/s2_mac_g3 -I base/cc/stage2/sysroot /tmp/c99_mac.c -o /tmp/c99_mac
+          out=$(/tmp/c99_mac)
+          echo "macOS ARM64 C99 torture: $out"
+          [ "$out" = "p7=7 s=55 a=3,19,100 bf=5,21,-3 d=19.0 gp=55 fp=55.0 bs=78563412 rp=1 match=1" ]
+          ./build.sh --emit-c /tmp/shimu_mac_s2.c
+          /tmp/s2_mac_g3 -I base/cc/stage2/sysroot /tmp/shimu_mac_s2.c -o /tmp/shimu_mac_s2
+          /tmp/shimu_mac_s2 --version
+          [ "$(/tmp/shimu_mac_s2 -p '(+ 40 2)')" = "42" ]
+          [ "$(/tmp/shimu_mac_s2 -p '(hash/sha256 "hello")')" = '"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"' ]
+          /tmp/shimu_mac_s2 src/tools/test_install_expert.shimu
+          /tmp/shimu_mac_s2 base/lib/tk/test_tk.shimu
 
   windows-x86_64:
     name: Windows x86_64 (Real cmd.exe + Stock .NET C# JIT + Zero-MSVC Native PE32+ .exe!)
@@ -361,3 +500,100 @@ jobs:
           echo "Windows websrv.exe response: $wuiout"
           echo "$wuiout" | grep -q '^READY [0-9][0-9]*$'
           echo "WINDOWS_WEBSRV_NATIVE_OK=1"
+
+      - name: LIVE Stage-2 C99 self-hosting fixpoint + PE32+ C99 torture + 43K-line shimu.c compile on real Windows x86_64
+        shell: bash
+        run: |
+          CC=$(command -v gcc || command -v clang)
+          cat > check_pe_imports.ps1 <<'PS1'
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public class K32 {
+            [DllImport("kernel32.dll", CharSet = CharSet.Ansi)]
+            public static extern IntPtr LoadLibraryA(string n);
+            [DllImport("kernel32.dll", CharSet = CharSet.Ansi)]
+            public static extern IntPtr GetProcAddress(IntPtr h, string p);
+          }
+          '@
+          $dll = ""
+          $h = [IntPtr]::Zero
+          $bad = 0
+          foreach ($line in @($input)) {
+            if ($line -match 'DLL Name:\s+(\S+)') {
+              $dll = $Matches[1]
+              $h = [K32]::LoadLibraryA($dll)
+              if ($h -eq [IntPtr]::Zero) { Write-Host "MISSING DLL: $dll"; $bad++ }
+            } elseif ($h -ne [IntPtr]::Zero -and $line -match '^\s+[0-9a-f]+\s+[0-9]+\s+([A-Za-z_][A-Za-z0-9_]*)\s*$') {
+              $sym = $Matches[1]
+              if ([K32]::GetProcAddress($h, $sym) -eq [IntPtr]::Zero) { Write-Host "MISSING IMPORT: $dll!$sym"; $bad++ }
+            }
+          }
+          if ($bad -gt 0) { exit 1 }
+          PS1
+          check_pe_imports() { objdump -p "$1" | powershell -NoProfile -File check_pe_imports.ps1; }
+          "$CC" -std=c89 -O2 -Wall -Wextra -I base/cc/stage2 base/cc/stage2/stage2.c -o s2_win_g1.exe
+          ./s2_win_g1.exe --version
+          ./s2_win_g1.exe -I base/cc/stage2/sysroot -I base/cc/stage2 base/cc/stage2/stage2.c -o s2_win_g2.exe
+          check_pe_imports s2_win_g2.exe
+          ./s2_win_g2.exe --version
+          ./s2_win_g2.exe -I base/cc/stage2/sysroot -I base/cc/stage2 base/cc/stage2/stage2.c -o s2_win_g3.exe
+          h2=$(sha256sum s2_win_g2.exe | awk '{print $1}')
+          h3=$(sha256sum s2_win_g3.exe | awk '{print $1}')
+          echo "Windows x86_64 Stage-2 fixpoint: gen2=$h2 gen3=$h3"
+          [ "$h2" = "$h3" ]
+          ./s2_win_g3.exe --version
+          cat > c99_win.c <<'EOF'
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <stdarg.h>
+          #include <string.h>
+          #pragma pack(push, 1)
+          typedef struct { char a; int b; short c; } P7;
+          #pragma pack(pop)
+          typedef struct { unsigned int f1 : 3; unsigned int f2 : 5; int s3 : 4; } Bf;
+          typedef struct { int x; union { int i; double d; } u; } Box;
+          static int cmp_i(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+          static long long vsum_gp(int n, ...) {
+            va_list ap; long long s = 0; va_start(ap, n);
+            for (int i = 0; i < n; i++) s += va_arg(ap, long long);
+            va_end(ap); return s;
+          }
+          static double vsum_fp(int n, ...) {
+            va_list ap; double s = 0.0; va_start(ap, n);
+            for (int i = 0; i < n; i++) s += va_arg(ap, double);
+            va_end(ap); return s;
+          }
+          static void emit(const char *fmt, ...) {
+            char b1[128], b2[128]; va_list ap, ap2;
+            va_start(ap, fmt); va_copy(ap2, ap);
+            vsnprintf(b1, sizeof(b1), fmt, ap); vsnprintf(b2, sizeof(b2), fmt, ap2);
+            va_end(ap); va_end(ap2);
+            printf("%s match=%d\n", b1, strcmp(b1, b2) == 0);
+          }
+          int main(void) {
+            int s = 0; for (int i = 1; i <= 10; i++) s += i;
+            int a[5] = { 42, 3, 19, 7, 100 }; qsort(a, 5, sizeof(int), cmp_i);
+            Box *p = &(Box){ .x = 9, .u = { .d = 2.5 } };
+            Bf bf = { .f1 = 5, .f2 = 21, .s3 = -3 };
+            emit("p7=%lu s=%d a=%d,%d,%d bf=%u,%u,%d d=%.1f gp=%lld fp=%.1f bs=%x sl=%lu",
+                 (unsigned long)sizeof(P7), s, a[0], a[2], a[4], bf.f1, bf.f2, bf.s3,
+                 p->u.d * 4.0 + (double)p->x,
+                 vsum_gp(10, 1LL,2LL,3LL,4LL,5LL,6LL,7LL,8LL,9LL,10LL),
+                 vsum_fp(10, 1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0,10.0),
+                 __builtin_bswap32(0x12345678U), (unsigned long)sizeof(long));
+            return 0;
+          }
+          EOF
+          ./s2_win_g3.exe -I base/cc/stage2/sysroot c99_win.c -o c99_win.exe
+          check_pe_imports c99_win.exe
+          out=$(./c99_win.exe | tr -d '\r')
+          echo "Windows x86_64 C99 torture: $out"
+          [ "$out" = "p7=7 s=55 a=3,19,100 bf=5,21,-3 d=19.0 gp=55 fp=55.0 bs=78563412 sl=4 match=1" ]
+          ./build.sh --emit-c shimu_win_s2.c
+          ./s2_win_g3.exe -I base/cc/stage2/sysroot shimu_win_s2.c -o shimu_win_s2.exe
+          check_pe_imports shimu_win_s2.exe
+          ./shimu_win_s2.exe --version
+          [ "$(./shimu_win_s2.exe -p '(+ 40 2)' | tr -d '\r')" = "42" ]
+          [ "$(./shimu_win_s2.exe -p '(hash/sha256 "hello")' | tr -d '\r')" = '"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"' ]
+          echo "WINDOWS_STAGE2_SHIMU_NATIVE_OK=1"

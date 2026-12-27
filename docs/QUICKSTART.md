@@ -89,14 +89,14 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
 
 ---
 
-## 5. Zero-GCC C Compilation, Stage-1 & WebAssembly
+## 5. Zero-GCC C Compilation, Stage-1/Stage-2 & WebAssembly
 
 - **Compile & run C code via the unified compiler CLI:**
-  `./shimu --cc file.c` (or `shimu-cc`), with `--diagnose`, `--cache`, and zero-GCC `--stage0`. Implementation: `src/tools/cc_expert.shimu`.
+  `./shimu --cc file.c` (or `shimu-cc`), with `--diagnose`, `--cache`, `--ftlc`/`--no-ftlc`, and zero-GCC `--stage0` / `--stage1` / `--stage2`. Implementation: `src/tools/cc_expert.shimu`.
 - **Compile/execute C or inspect toolchains from inside a `.shimu` script:**
   `cc/recon`, `cc/compile`, `cc/build`, `cc/exec`, `c/run`. Reference: `examples/demos/signed_c_runner.shimu`, `examples/demos/bootstrap_compiler.shimu`.
-- **Bootstrap a zero-GCC native ELF64 VM or C89 compiler:**
-  `./shimu --bootstrap [out_path]` (builds `src/c0/stage1_vm.c0`), or run `base/cc/stage1/test_stage1.shimu` (`base/cc/stage1/README.md`).
+- **Bootstrap the zero-GCC Stage-1 C89 -> Stage-2 C99 self-hosting compiler chain:**
+  `./shimu --bootstrap [out_path]` (6-stage zero-GCC proof: Stage-0 -> Stage-1 C89 fixpoint -> Stage-2 C99 + direct ELF64/Mach-O/PE32+ linkers fixpoint + live C99 smoke + 40-header cross-OS sysroot from `base/cc/stage1/` + `base/cc/stage2/`; also usable via `shimu --cc --stage2` / `--stage1`).
 - **Benchmark or target native C0 / WASM32:**
   `examples/apps/c0_native_bench.shimu`; WASM32/WASI execution in Browser Studio via `wasm/load`, `wasm/call`, `wasi/run-bytes` (`src/web/01_engine.js`).
 
@@ -107,7 +107,7 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
 - **Understand the extension system & C ABI bridge:**
   Read `ext/README.md`, `ext/ext.shimu`, and `ext/shimu_ext.h`. Self-test: `ext/test_ext.shimu`.
 - **Invoke external compilers & languages through `ext/`:**
-  - Compilers: `ext/compilers/` (`cc`, `cxx`, `tcc`, `zig`, `rust`, `go`, `fpc`, `nasm`)
+  - Compilers: `ext/compilers/` (`cc`, `cxx`, `ftlc`, `tcc`, `zig`, `rust`, `go`, `fpc`, `nasm`)
   - Languages: `ext/lang/` (`python`, `node`, `lua`, `ruby`, `perl`)
   - Native libs: `ext/libs/` (`sqlite`, `raylib`, `sdl-bgi`, `tvision`)
   - CLI tools: `ext/tools/` (`cesh`, `ffmpeg`, `git`, `graphviz`, `imagemagick`, `jq`)
@@ -152,7 +152,7 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
 ## 9. Developing `shimu` Itself
 
 - **Source layout:**
-  `src/sh/*.sh` (POSIX `sh` VM & builtins), `src/c/*.c` (C99 VM & builtins), `src/c0/stage1_vm.c0` (Stage-1 ELF64 VM), `src/win/shimu_win.ps1` (Windows `.cmd`/C#), `src/web/{01_engine.js,02_studio.html}` (Browser Studio). **Never hand-edit `shimu.cmd`** — edit `src/` and run `./build.sh`.
+  `src/sh/*.sh` (POSIX `sh` VM & builtins), `src/c/*.c` (C99 VM & builtins), `base/cc/stage1/` (embedded self-hosting Stage-1 C89 compiler + freestanding libc/sysroot), `src/win/shimu_win.ps1` (Windows `.cmd`/C#), `src/web/{01_engine.js,02_studio.html}` (Browser Studio). **Never hand-edit `shimu.cmd`** — edit `src/` and run `./build.sh`.
 - **Add or change a builtin:**
   1. Implement in both `src/c/` and `src/sh/` (and `src/web/01_engine.js` if in a Tier-1 namespace).
   2. Document identically in `src/c/10_caps.c` and `src/sh/30_caps.sh` (including all option-map keys!).

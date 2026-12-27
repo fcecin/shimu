@@ -32,15 +32,14 @@
       ((and (str? sd) (> (str/len sd) 0)) sd)
       (else ""))))
 
-(defn _pwr-load-ext-lib! ()
-  (when (not (try (fn? ext/check) (catch _ false)))
-    (let ((cands (list (path/join _PWR_SELF_DIR "lib.shimu")
-                       (path/join (try (sys/home) (catch _ "")) "ext" "lib.shimu")))
-          (loaded false))
-      (for (p cands)
-        (when (and (not loaded) (> (str/len p) 0) (fs/file? p))
-          (load p)
-          (set! loaded true))))))
+(defn _pwr-find-ext-lib ()
+  (let ((cands (list (path/join _PWR_SELF_DIR "lib.shimu")
+                     (path/join (try (sys/home) (catch _ "")) "ext" "lib.shimu")))
+        (found nil))
+    (for (p cands)
+      (when (and (nil? found) (> (str/len p) 0) (fs/file? p))
+        (set! found p)))
+    found))
 
 ; ---- Pure Platform & Package-Manager Knowledge Base ------------------------
 
@@ -54,6 +53,10 @@
          "cmds" (list "tcc")
          "unlocks" "Instant zero-sudo source-bootstrapped C compiler"
          "pkg" (map "apt" "tcc" "dnf" "tcc" "pacman" "tcc" "apk" "" "brew" "" "winget" ""))
+    (map "id" "ftlc" "tier" "portable" "ext" "ftlc" "recommended" false
+         "cmds" (list "ftlc")
+         "unlocks" "40x-faster zero-sudo C23/C++23 static compiler (auto fast-path with cc fallback; Linux x64/arm64, macOS arm64)"
+         "pkg" (map "apt" "" "dnf" "" "pacman" "" "apk" "" "brew" "" "winget" ""))
     (map "id" "cc" "tier" "system" "ext" "" "recommended" true
          "cmds" (list "gcc" "clang" "cc" "zig")
          "unlocks" "Native C99 shimu-native (~50x faster than POSIX sh)"
@@ -114,6 +117,28 @@
           ((= pkg-mgr "winget")    (str/join (list/map (fn (p) (str "winget install -e --id " p)) uniq) " && "))
           (else ""))))))
 
+(defn _pwr-ftlc-host? (os arch)
+  (let ((arm (or (= arch "arm64") (= arch "aarch64"))))
+    (cond
+      ((= os "linux") (or arm (= arch "x86_64") (= arch "amd64")))
+      ((or (= os "macos") (= os "darwin")) arm)
+      (else false))))
+
+(defn _pwr-portable-paths (id home ext-home exe)
+  (let ((bin (str id exe))
+        (roots (list))
+        (out (list)))
+    (when (> (str/len ext-home) 0)
+      (set! roots (push roots ext-home)))
+    (when (> (str/len home) 0)
+      (set! roots (push roots (path/join home ".local" "share" "shimu" "ext"))))
+    (for (r roots)
+      (set! out (push (push out (path/join r "_data" id id bin))
+                      (path/join r "_data" id "bin" bin))))
+    (when (and (= id "ftlc") (> (str/len home) 0))
+      (set! out (push out (path/join home ".ftlc" "bin" bin))))
+    out))
+
 (defn powerup/survey (& host-opt)
   ; Fully mockable read-only host survey (zero disk writes, zero sudo!)
   (let ((h (if (and (> (len host-opt) 0) (map? (nth host-opt 0))) (nth host-opt 0) (map))))
@@ -136,21 +161,18 @@
                 (tier (get spec "tier"))
                 (cmds (get spec "cmds"))
                 (found-path nil))
-            ; Check Shimu's own ext/_data/<id> portable install first for portable powerups
-            (when (and (= tier "portable") (> (str/len ext-home) 0))
-              (let ((ep1 (path/join ext-home "_data" id id (str id exe)))
-                    (ep2 (path/join home ".local" "share" "shimu" "ext" "_data" id id (str id exe))))
-                (cond
-                  ((file-fn ep1) (set! found-path ep1))
-                  ((file-fn ep2) (set! found-path ep2))
-                  (else nil))))
+            ; Check Shimu's own portable installs first for portable powerups
+            (when (= tier "portable")
+              (for (pp (_pwr-portable-paths id home ext-home exe))
+                (when (and (nil? found-path) (file-fn pp))
+                  (set! found-path pp))))
             (when (nil? found-path)
               (for (c cmds)
                 (when (nil? found-path)
                   (let ((wp (which-fn c)))
                     (when (and (str? wp) (> (str/len wp) 0))
                       (set! found-path wp))))))
-            ; If `cc` wasn't on PATH, check Shimu's portable zig/tcc too!
+            ; If `cc` wasn't on PATH, check Shimu's portable zig/tcc too (never ftlc: static executables only)
             (when (and (= id "cc") (nil? found-path) (> (str/len ext-home) 0))
               (let ((zp (path/join ext-home "_data" "zig" "zig" (str "zig" exe)))
                     (tp (path/join ext-home "_data" "tcc" "bin" (str "tcc" exe))))
@@ -161,7 +183,8 @@
             (let ((ready (not (nil? found-path)))
                   (pkg-nm (get (get spec "pkg" (map)) pkg-mgr "")))
               (when ready (set! ready-count (+ ready-count 1)))
-              (when (and (not ready) (= tier "portable"))
+              (when (and (not ready) (= tier "portable")
+                         (or (not (= id "ftlc")) (_pwr-ftlc-host? os arch)))
                 (set! missing-portable (push missing-portable id)))
               (when (and (not ready) (= tier "system") (> (str/len pkg-nm) 0))
                 (set! missing-system-pkgs (push missing-system-pkgs pkg-nm)))
@@ -216,13 +239,26 @@
       (say (str "    " oscmd)))))
 
 (defn powerup/install-portable! (name)
-  (_pwr-load-ext-lib!)
-  (when (not (try (fn? ext/install) (catch _ false)))
-    (error "powerup: ext/lib.shimu unavailable; cannot install portable powerup"))
-  (let ((res (ext/install name)))
-    (if (get res "ok" false)
-      (do (println (str "powerup: installed '" name "' — " (get res "msg" "ready"))) true)
-      (do (eprintln (str "powerup: failed installing '" name "': " (get res "err" "unknown error"))) false))))
+  (let ((run-inst
+          (fn (inst-fn)
+            (let ((res (inst-fn name)))
+              (if (get res "ok" false)
+                (do
+                  (println (str "powerup: installed '" name "' — "
+                                (get res "msg" (get (get res "detect" (map)) "detail" "ready"))))
+                  true)
+                (do
+                  (eprintln (str "powerup: failed installing '" name "': " (get res "err" "unknown error")))
+                  false))))))
+    (if (try (fn? ext/install) (catch _ false))
+      (run-inst ext/install)
+      (let ((lp (_pwr-find-ext-lib)))
+        (when (nil? lp)
+          (error "powerup: ext/lib.shimu unavailable; cannot install portable powerup"))
+        (load lp)
+        (when (not (try (fn? ext/install) (catch _ false)))
+          (error "powerup: ext/lib.shimu unavailable; cannot install portable powerup"))
+        (run-inst ext/install)))))
 
 (defn powerup/run-interactive ()
   (let ((sv (powerup/survey)))
@@ -237,6 +273,9 @@
       (when (list/contains? mp "tcc")
         (set! opts (push opts "Install TCC (zero-sudo, source-bootstrapped instant C compiler)"))
         (set! acts (push acts (list "portable" "tcc"))))
+      (when (list/contains? mp "ftlc")
+        (set! opts (push opts "Install FTLC (zero-sudo, 40x-faster C23/C++23 static compiler with cc fallback)"))
+        (set! acts (push acts (list "portable" "ftlc"))))
       (when (> (str/len oscmd) 0)
         (set! opts (push opts (str "Run OS package command now (" (get sv "pkg_manager") ", may ask for sudo password)")))
         (set! acts (push acts (list "os-cmd" oscmd))))
@@ -279,7 +318,7 @@
            (println "  shimu -x powerup                       Interactive survey & menu")
            (println "  shimu -x powerup --survey | --dry-run  Read-only survey report")
            (println "  shimu -x powerup --json                Machine-readable JSON survey")
-           (println "  shimu -x powerup --install <zig|tcc>   Install portable zero-sudo powerup")
+           (println "  shimu -x powerup --install <zig|tcc|ftlc> Install portable zero-sudo powerup")
            (println "  shimu -x powerup --recommended --yes   Install recommended missing zero-sudo powerups")
            (return 0))
           (else (set! i (+ i 1))))))

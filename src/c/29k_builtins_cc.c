@@ -3095,68 +3095,505 @@ static int cc_parse_opts_c(cstr fn, Val *optm, int *preamble_out, Val **defines_
   return 1;
 }
 
-static Val *do_self_bootstrap_c(cstr out_arg) {
+static void s1_sha256_hex_c(const u8 *buf, uz len, char out_hex[65]) {
+  u8 dig[32];
+  sha256_raw_c(buf, len, dig);
+  for (int i = 0; i < 32; i++) snprintf(out_hex + i * 2, 3, "%02x", dig[i]);
+  out_hex[64] = '\0';
+}
+
+static u8 *s1_read_bin_c(cstr path, uz *out_len) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return NULL;
+  if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
+  long sz = ftell(f);
+  if (sz < 0) { fclose(f); return NULL; }
+  rewind(f);
+  u8 *buf = (u8 *)malloc((uz)sz + 1);
+  if (!buf) { fclose(f); return NULL; }
+  uz got = sz > 0 ? fread(buf, 1, (uz)sz, f) : 0;
+  fclose(f);
+  if (got != (uz)sz) { free(buf); return NULL; }
+  buf[got] = 0;
+  *out_len = got;
+  return buf;
+}
+
+static int s1_write_bin_c(cstr path, const u8 *buf, uz len, mode_t mode) {
+  int fd = open(path, O_CREAT | O_WRONLY | O_TRUNC | O_NOFOLLOW, mode);
+  if (fd < 0) return 0;
+  uz wr = 0;
+  while (wr < len) {
+    ssize_t w = write(fd, buf + wr, len - wr);
+    if (w < 0 && errno == EINTR) continue;
+    if (w <= 0) { close(fd); unlink(path); return 0; }
+    wr += (uz)w;
+  }
+  if (close(fd) != 0) { unlink(path); return 0; }
+  chmod(path, mode);
+  return 1;
+}
+
+static int s2_install_sysroot_c(cstr root_dir, uz *hdr_cnt_out, uz *hdr_bytes_out) {
+  char inc_dir[PATH_MAX + 64], d_sys[PATH_MAX + 80], d_arpa[PATH_MAX + 80], d_net[PATH_MAX + 80];
+  int n1 = snprintf(inc_dir, sizeof(inc_dir), "%s/include", root_dir);
+  int n2 = snprintf(d_sys,   sizeof(d_sys),   "%s/include/sys", root_dir);
+  int n3 = snprintf(d_arpa,  sizeof(d_arpa),  "%s/include/arpa", root_dir);
+  int n4 = snprintf(d_net,   sizeof(d_net),   "%s/include/netinet", root_dir);
+  if (n1 < 0 || (uz)n1 >= sizeof(inc_dir) || n2 < 0 || (uz)n2 >= sizeof(d_sys) ||
+      n3 < 0 || (uz)n3 >= sizeof(d_arpa)  || n4 < 0 || (uz)n4 >= sizeof(d_net)) return 0;
+  if (mkdir_p(d_sys) != 0 || mkdir_p(d_arpa) != 0 || mkdir_p(d_net) != 0) return 0;
+  uz cnt = 0, bytes = 0;
+  char cur_rel[256] = "";
+  SB(cur_buf);
+  for (uz k = 0; SHIMU_STAGE2_SYSROOT_LINES[k]; k++) {
+    cstr ln = SHIMU_STAGE2_SYSROOT_LINES[k];
+    if (strncmp(ln, "@@@SHIMU_S2_HDR:", 16) == 0) {
+      if (cur_rel[0]) {
+        char hp[PATH_MAX + 320];
+        int hn = snprintf(hp, sizeof(hp), "%s/%s", inc_dir, cur_rel);
+        if (hn < 0 || (uz)hn >= sizeof(hp) || !s1_write_bin_c(hp, (const u8 *)cur_buf.data, cur_buf.len, 0644)) {
+          free(cur_buf.data); return 0;
+        }
+        bytes += cur_buf.len;
+        cur_buf.len = 0;
+      }
+      cstr rn = ln + 16;
+      uz rl = strlen(rn);
+      while (rl > 0 && (rn[rl - 1] == '\n' || rn[rl - 1] == '\r')) rl--;
+      if (rl >= sizeof(cur_rel)) { free(cur_buf.data); return 0; }
+      memcpy(cur_rel, rn, rl); cur_rel[rl] = '\0';
+      cnt++;
+    } else {
+      sb_s(&cur_buf, ln);
+    }
+  }
+  if (cur_rel[0]) {
+    char hp[PATH_MAX + 320];
+    int hn = snprintf(hp, sizeof(hp), "%s/%s", inc_dir, cur_rel);
+    if (hn < 0 || (uz)hn >= sizeof(hp) || !s1_write_bin_c(hp, (const u8 *)cur_buf.data, cur_buf.len, 0644)) {
+      free(cur_buf.data); return 0;
+    }
+    bytes += cur_buf.len;
+  }
+  free(cur_buf.data);
+  if (hdr_cnt_out) *hdr_cnt_out = cnt;
+  if (hdr_bytes_out) *hdr_bytes_out = bytes;
+  return 1;
+}
+
+static int s1_install_inc_dir_c(cstr inc_dir) {
+  char sys_dir[PATH_MAX + 80];
+  int n2 = snprintf(sys_dir, sizeof(sys_dir), "%s/sys", inc_dir);
+  if (n2 < 0 || (uz)n2 >= sizeof(sys_dir)) return 0;
+  if (mkdir_p(sys_dir) != 0) return 0;
+  for (uz k = 0; SHIMU_STAGE1_SYSROOT[k].rel; k++) {
+    char hp[PATH_MAX + 128];
+    int hn = snprintf(hp, sizeof(hp), "%s/%s", inc_dir, SHIMU_STAGE1_SYSROOT[k].rel);
+    if (hn < 0 || (uz)hn >= sizeof(hp)) return 0;
+    uz dl = strlen(SHIMU_STAGE1_SYSROOT[k].data);
+    if (!s1_write_bin_c(hp, (const u8 *)SHIMU_STAGE1_SYSROOT[k].data, dl, 0644)) return 0;
+  }
+  return 1;
+}
+
+static Val *do_self_bootstrap_c(cstr out_arg, int verbose) {
   if (!require_cap("fs-write")) return V_NIL;
+  i64 t_all0 = mono_now_ms();
   char out_path[PATH_MAX];
   if (out_arg && out_arg[0]) {
+    if (strlen(out_arg) >= sizeof(out_path) - 16) RERR("self/bootstrap: output path too long");
     snprintf(out_path, sizeof(out_path), "%s", out_arg);
   } else {
     cstr home = getenv("HOME");
-    if (home && home[0]) snprintf(out_path, sizeof(out_path), "%s/.local/bin/shimu-stage1", home);
-    else snprintf(out_path, sizeof(out_path), "./shimu-stage1");
+    if (home && home[0]) {
+      int hn = snprintf(out_path, sizeof(out_path), "%s/.local/bin/shimu-stage2", home);
+      if (hn < 0 || (uz)hn >= sizeof(out_path) - 16) RERR("self/bootstrap: default path too long");
+    } else {
+      snprintf(out_path, sizeof(out_path), "./shimu-stage2");
+    }
   }
+  char sysroot_out[PATH_MAX + 32];
+  int srn = snprintf(sysroot_out, sizeof(sysroot_out), "%s.sysroot", out_path);
+  if (srn < 0 || (uz)srn >= sizeof(sysroot_out)) RERR("self/bootstrap: sysroot path too long");
   if (!require_fs_root_c(out_path, 1)) return V_NIL;
+  if (!require_fs_root_c(sysroot_out, 1)) return V_NIL;
+
   char *slash = strrchr(out_path, '/');
   if (slash && slash > out_path) {
     char pdir[PATH_MAX];
     uz pl = (uz)(slash - out_path);
     if (pl < sizeof(pdir)) { memcpy(pdir, out_path, pl); pdir[pl] = 0; mkdir_p(pdir); }
   }
-  SB(c0src);
-  for (uz k = 0; SHIMU_STAGE1_C0_LINES[k]; k++) sb_s(&c0src, SHIMU_STAGE1_C0_LINES[k]);
-  uz elen = 0;
-  u8 *elf = cc_compile_to_elf64_c(c0src.data, c0src.len, 1, NULL, &elen);
-  free(c0src.data);
-  if (!elf) return V_NIL;
+
+  SB(c0src); uz c0_lines = 0;
+  for (uz k = 0; SHIMU_STAGE1_C0_LINES[k]; k++) { sb_s(&c0src, SHIMU_STAGE1_C0_LINES[k]); c0_lines++; }
+  SB(libcsrc); uz libc_lines = 0;
+  for (uz k = 0; SHIMU_STAGE1_LIBC_LINES[k]; k++) { sb_s(&libcsrc, SHIMU_STAGE1_LIBC_LINES[k]); libc_lines++; }
+  SB(s2src); uz s2_lines = 0;
+  for (uz k = 0; SHIMU_STAGE2_C_LINES[k]; k++) { sb_s(&s2src, SHIMU_STAGE2_C_LINES[k]); s2_lines++; }
+  uz s2_hdr_cnt = 0, s2_hdr_bytes = 0;
+  for (uz k = 0; SHIMU_STAGE2_SYSROOT_LINES[k]; k++) {
+    cstr ln = SHIMU_STAGE2_SYSROOT_LINES[k];
+    if (strncmp(ln, "@@@SHIMU_S2_HDR:", 16) == 0) s2_hdr_cnt++;
+    else s2_hdr_bytes += strlen(ln);
+  }
+
+  if (verbose) {
+    printf("shimu bootstrap: zero-GCC self-hosting C89 -> C99 compiler chain (linux-x86_64)\n");
+    printf("  runtime   : c (host_cc: bypassed; external_tools: 0)\n");
+    printf("  embedded  : stage1.c0 (%zu lines, %zu B) + s1_libc.c (%zu lines, %zu B) + stage2.c (%zu lines, %zu B) + sysroot (%zu headers, %zu B)\n",
+           c0_lines, c0src.len, libc_lines, libcsrc.len, s2_lines, s2src.len, s2_hdr_cnt, s2_hdr_bytes);
+    fflush(stdout);
+  }
+
+  /* [1/6] Stage-0 (in-process C0) -> s1_gen1 */
+  i64 t1 = mono_now_ms();
+  uz gen1_len = 0;
+  u8 *gen1 = cc_compile_to_elf64_c(c0src.data, c0src.len, 1, NULL, &gen1_len);
+  if (!gen1) { free(c0src.data); free(libcsrc.data); free(s2src.data); return V_NIL; }
+  i64 dt1 = mono_now_ms() - t1;
+  char gen1_sha[65];
+  s1_sha256_hex_c(gen1, gen1_len, gen1_sha);
+  if (verbose) {
+    printf("  [1/6] stage0    : stage1.c0 -> s1_gen1 (static W^X ELF64, 0 external tools)\n");
+    printf("                    %zu bytes, sha256=%s (%lld ms)\n", gen1_len, gen1_sha, (long long)dt1);
+    fflush(stdout);
+  }
+
+  char gen2_sha[65] = "", gen3_sha[65] = "";
+  uz gen2_len = 0, gen3_len = 0;
+  char s2_g1_sha[65] = "", s2_g2_sha[65] = "", s2_g3_sha[65] = "";
+  uz s2_g1_len = 0, s2_g2_len = 0, s2_g3_len = 0;
+  int s1_fixpoint = 0, s2_fixpoint = 0, verified = 0;
+  char smoke_out[256] = "";
+  u8 *final_elf = gen1;
+  uz final_len = gen1_len;
+  u8 *s1_gen3_buf = NULL, *s2_gen3_buf = NULL;
+
+  char tdir[PATH_MAX + 32];
+  int have_tdir = (mk_priv_tmpdir_c("shimu_s2boot_", tdir, sizeof(tdir)) == 0);
+
+#if defined(__linux__) && defined(__x86_64__)
+  if (have_tdir && get_cap_provider("exec")) {
+    char p_g1[PATH_MAX + 64], p_g2[PATH_MAX + 64], p_g3[PATH_MAX + 64];
+    char p_s1c[PATH_MAX + 64], p_s1sr[PATH_MAX + 64], p_s1inc[PATH_MAX + 80], p_libc[PATH_MAX + 80];
+    char p_s2c[PATH_MAX + 64], p_s2sr[PATH_MAX + 64], p_s2inc[PATH_MAX + 80];
+    char p_s2g1[PATH_MAX + 64], p_s2g2[PATH_MAX + 64], p_s2g3[PATH_MAX + 64];
+    char p_smkc[PATH_MAX + 64], p_smkb[PATH_MAX + 64];
+    snprintf(p_g1,    sizeof(p_g1),    "%s/s1_gen1", tdir);
+    snprintf(p_g2,    sizeof(p_g2),    "%s/s1_gen2", tdir);
+    snprintf(p_g3,    sizeof(p_g3),    "%s/s1_gen3", tdir);
+    snprintf(p_s1c,   sizeof(p_s1c),   "%s/stage1.c0", tdir);
+    snprintf(p_s1sr,  sizeof(p_s1sr),  "%s/s1_sysroot", tdir);
+    snprintf(p_s1inc, sizeof(p_s1inc), "%s/s1_sysroot/include", tdir);
+    snprintf(p_libc,  sizeof(p_libc),  "%s/s1_sysroot/s1_libc.c", tdir);
+    snprintf(p_s2c,   sizeof(p_s2c),   "%s/stage2.c", tdir);
+    snprintf(p_s2sr,  sizeof(p_s2sr),  "%s/s2_sysroot", tdir);
+    snprintf(p_s2inc, sizeof(p_s2inc), "%s/s2_sysroot/include", tdir);
+    snprintf(p_s2g1,  sizeof(p_s2g1),  "%s/s2_gen1", tdir);
+    snprintf(p_s2g2,  sizeof(p_s2g2),  "%s/s2_gen2", tdir);
+    snprintf(p_s2g3,  sizeof(p_s2g3),  "%s/s2_gen3", tdir);
+    snprintf(p_smkc,  sizeof(p_smkc),  "%s/smoke_c99.c", tdir);
+    snprintf(p_smkb,  sizeof(p_smkb),  "%s/smoke_c99", tdir);
+
+    if (!s1_write_bin_c(p_g1, gen1, gen1_len, 0755) ||
+        !s1_write_bin_c(p_s1c, (const u8 *)c0src.data, c0src.len, 0644) ||
+        !s1_write_bin_c(p_s2c, (const u8 *)s2src.data, s2src.len, 0644) ||
+        !s1_install_inc_dir_c(p_s1inc) ||
+        !s1_write_bin_c(p_libc, (const u8 *)libcsrc.data, libcsrc.len, 0644) ||
+        !s2_install_sysroot_c(p_s2sr, NULL, NULL)) {
+      rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: failed staging temporary workspace");
+    }
+
+    /* [2/6] Stage-1 C89 self-host & fixpoint: s1_gen1 -> s1_gen2 -> s1_gen3 */
+    i64 t2 = mono_now_ms();
+    char *av2[] = { p_g1, "-I", p_s1inc, p_libc, p_s1c, "-o", p_g2, NULL };
+    int rc2 = 0; char *log2 = run_argv(av2, NULL, 0, &rc2, NULL);
+    if (rc2 != 0) {
+      Val *e = rerr("self/bootstrap: stage1 pass 1 (gen1 -> gen2) failed (rc=%d): %s", rc2, log2 ? log2 : "");
+      free(log2); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      return e;
+    }
+    free(log2); chmod(p_g2, 0755);
+    u8 *g2_buf = s1_read_bin_c(p_g2, &gen2_len);
+    if (!g2_buf || gen2_len < 64) {
+      free(g2_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: s1_gen2 missing");
+    }
+    s1_sha256_hex_c(g2_buf, gen2_len, gen2_sha); free(g2_buf);
+
+    char *av3[] = { p_g2, "-I", p_s1inc, p_libc, p_s1c, "-o", p_g3, NULL };
+    int rc3 = 0; char *log3 = run_argv(av3, NULL, 0, &rc3, NULL);
+    i64 dt23 = mono_now_ms() - t2;
+    if (rc3 != 0) {
+      Val *e = rerr("self/bootstrap: stage1 pass 2 (gen2 -> gen3) failed (rc=%d): %s", rc3, log3 ? log3 : "");
+      free(log3); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      return e;
+    }
+    free(log3); chmod(p_g3, 0755);
+    s1_gen3_buf = s1_read_bin_c(p_g3, &gen3_len);
+    if (!s1_gen3_buf || gen3_len < 64) {
+      free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: s1_gen3 missing");
+    }
+    s1_sha256_hex_c(s1_gen3_buf, gen3_len, gen3_sha);
+    s1_fixpoint = (gen2_len == gen3_len && strcmp(gen2_sha, gen3_sha) == 0);
+    if (verbose) {
+      printf("  [2/6] s1-fixpt  : s1_gen1 -> s1_gen2 -> s1_gen3 (C89, 0 host headers, 0 host libc)\n");
+      printf("                    %zu bytes, sha256=%s (%lld ms)\n", gen3_len, gen3_sha, (long long)dt23);
+      printf("                    PROOF: sha256(s1_gen2) %s sha256(s1_gen3) [%s]\n",
+             s1_fixpoint ? "==" : "!=", s1_fixpoint ? "BIT-EXACT C89 FIXPOINT" : "FIXPOINT MISMATCH");
+      fflush(stdout);
+    }
+    if (!s1_fixpoint) {
+      free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: Stage-1 fixpoint mismatch (%s != %s)", gen2_sha, gen3_sha);
+    }
+
+    /* [3/6] Stage-2 gen1: s1_gen3(stage2.c + s1_libc.c) -> s2_gen1 (static ELF64) */
+    i64 t_s2g1 = mono_now_ms();
+    char *av_s2g1[] = { p_g3, "-I", p_s1inc, p_libc, p_s2c, "-o", p_s2g1, NULL };
+    int rc_s2g1 = 0; char *log_s2g1 = run_argv(av_s2g1, NULL, 0, &rc_s2g1, NULL);
+    i64 dt_s2g1 = mono_now_ms() - t_s2g1;
+    if (rc_s2g1 != 0) {
+      Val *e = rerr("self/bootstrap: stage2 gen1 build failed (rc=%d): %s", rc_s2g1, log_s2g1 ? log_s2g1 : "");
+      free(log_s2g1); free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      return e;
+    }
+    free(log_s2g1); chmod(p_s2g1, 0755);
+    u8 *s2g1_buf = s1_read_bin_c(p_s2g1, &s2_g1_len);
+    if (!s2g1_buf || s2_g1_len < 64) {
+      free(s2g1_buf); free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: s2_gen1 missing");
+    }
+    s1_sha256_hex_c(s2g1_buf, s2_g1_len, s2_g1_sha); free(s2g1_buf);
+    if (verbose) {
+      printf("  [3/6] stage2-g1 : s1_gen3(stage2.c + s1_libc.c) -> s2_gen1 (static W^X ELF64, 0 host gcc/as/ld)\n");
+      printf("                    %zu bytes, sha256=%s (%lld ms)\n", s2_g1_len, s2_g1_sha, (long long)dt_s2g1);
+      fflush(stdout);
+    }
+
+    /* [4/6] Stage-2 self-host pass 1: s2_gen1(stage2.c + s2_sysroot) -> s2_gen2 (dynamic ELF64) */
+    i64 t_s2g2 = mono_now_ms();
+    char *av_s2g2[] = { p_s2g1, "-I", p_s2inc, p_s2c, "-o", p_s2g2, NULL };
+    int rc_s2g2 = 0; char *log_s2g2 = run_argv(av_s2g2, NULL, 0, &rc_s2g2, NULL);
+    i64 dt_s2g2 = mono_now_ms() - t_s2g2;
+    if (rc_s2g2 != 0) {
+      Val *e = rerr("self/bootstrap: stage2 self-host pass 1 failed (rc=%d): %s", rc_s2g2, log_s2g2 ? log_s2g2 : "");
+      free(log_s2g2); free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      return e;
+    }
+    free(log_s2g2); chmod(p_s2g2, 0755);
+    u8 *s2g2_buf = s1_read_bin_c(p_s2g2, &s2_g2_len);
+    if (!s2g2_buf || s2_g2_len < 64) {
+      free(s2g2_buf); free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: s2_gen2 missing");
+    }
+    s1_sha256_hex_c(s2g2_buf, s2_g2_len, s2_g2_sha); free(s2g2_buf);
+    if (verbose) {
+      printf("  [4/6] s2-self   : s2_gen1(stage2.c + s2_sysroot) -> s2_gen2 (dynamic ELF64, libc.so.6, 0 ld/crt1.o)\n");
+      printf("                    %zu bytes, sha256=%s (%lld ms)\n", s2_g2_len, s2_g2_sha, (long long)dt_s2g2);
+      fflush(stdout);
+    }
+
+    /* [5/6] Stage-2 fixpoint pass 2: s2_gen2(stage2.c + s2_sysroot) -> s2_gen3 */
+    i64 t_s2g3 = mono_now_ms();
+    char *av_s2g3[] = { p_s2g2, "-I", p_s2inc, p_s2c, "-o", p_s2g3, NULL };
+    int rc_s2g3 = 0; char *log_s2g3 = run_argv(av_s2g3, NULL, 0, &rc_s2g3, NULL);
+    i64 dt_s2g3 = mono_now_ms() - t_s2g3;
+    if (rc_s2g3 != 0) {
+      Val *e = rerr("self/bootstrap: stage2 fixpoint pass 2 failed (rc=%d): %s", rc_s2g3, log_s2g3 ? log_s2g3 : "");
+      free(log_s2g3); free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      return e;
+    }
+    free(log_s2g3); chmod(p_s2g3, 0755);
+    s2_gen3_buf = s1_read_bin_c(p_s2g3, &s2_g3_len);
+    if (!s2_gen3_buf || s2_g3_len < 64) {
+      free(s2_gen3_buf); free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: s2_gen3 missing");
+    }
+    s1_sha256_hex_c(s2_gen3_buf, s2_g3_len, s2_g3_sha);
+    s2_fixpoint = (s2_g2_len == s2_g3_len && strcmp(s2_g2_sha, s2_g3_sha) == 0);
+    if (verbose) {
+      printf("  [5/6] s2-fixpt  : s2_gen2(stage2.c + s2_sysroot) -> s2_gen3\n");
+      printf("                    %zu bytes, sha256=%s (%lld ms)\n", s2_g3_len, s2_g3_sha, (long long)dt_s2g3);
+      printf("                    PROOF: sha256(s2_gen2) %s sha256(s2_gen3) [%s]\n",
+             s2_fixpoint ? "==" : "!=", s2_fixpoint ? "BIT-EXACT SELF-HOSTING FIXPOINT" : "FIXPOINT MISMATCH");
+      fflush(stdout);
+    }
+    if (!s2_fixpoint) {
+      free(s2_gen3_buf); free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: Stage-2 C99 fixpoint mismatch (%s != %s)", s2_g2_sha, s2_g3_sha);
+    }
+
+    /* [6/6] Live C99 smoke compile & execute via s2_gen3 */
+    static const char S2_SMOKE_C[] =
+      "#include <stdio.h>\n"
+      "#include <stdlib.h>\n"
+      "#include <stdarg.h>\n"
+      "#include <string.h>\n"
+      "typedef struct { int a; union { int i; double d; } u; } Box;\n"
+      "typedef struct { unsigned int f1 : 3; unsigned int f2 : 5; int s3 : 4; } Bits;\n"
+      "static int cmp_i(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }\n"
+      "static void emit(const char *fmt, ...) {\n"
+      "  char b1[128], b2[128]; va_list ap, ap2;\n"
+      "  va_start(ap, fmt); va_copy(ap2, ap);\n"
+      "  vsnprintf(b1, sizeof(b1), fmt, ap); vsnprintf(b2, sizeof(b2), fmt, ap2);\n"
+      "  va_end(ap); va_end(ap2);\n"
+      "  printf(\"%s match=%d\\n\", b1, strcmp(b1, b2) == 0);\n"
+      "}\n"
+      "int main(void) {\n"
+      "  int sum = 0; for (int i = 1; i <= 10; i++) sum += i;\n"
+      "  int arr[5] = { 42, 7, 19, 3, 100 }; qsort(arr, 5, sizeof(int), cmp_i);\n"
+      "  Box *p = &(Box){ .a = 9, .u = { .d = 2.5 } };\n"
+      "  Bits bf = { .f1 = 5, .f2 = 21, .s3 = -3 };\n"
+      "  unsigned int bs = __builtin_bswap32(0x12345678U);\n"
+      "  emit(\"sum=%d sorted=%d,%d,%d bf=%u,%u,%d d=%.1f bs=%x\",\n"
+      "       sum, arr[0], arr[2], arr[4], bf.f1, bf.f2, bf.s3, p->u.d * 4.0 + (double)p->a, bs);\n"
+      "  return 0;\n"
+      "}\n";
+    if (!s1_write_bin_c(p_smkc, (const u8 *)S2_SMOKE_C, sizeof(S2_SMOKE_C) - 1, 0644)) {
+      free(s2_gen3_buf); free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: failed writing C99 smoke probe");
+    }
+    i64 t6 = mono_now_ms();
+    char *av6c[] = { p_s2g3, "-I", p_s2inc, p_smkc, "-o", p_smkb, NULL };
+    int rc6c = 0; char *log6c = run_argv(av6c, NULL, 0, &rc6c, NULL);
+    if (rc6c != 0) {
+      Val *e = rerr("self/bootstrap: C99 smoke compile failed (rc=%d): %s", rc6c, log6c ? log6c : "");
+      free(log6c); free(s2_gen3_buf); free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      return e;
+    }
+    free(log6c); chmod(p_smkb, 0755);
+    char *av6r[] = { p_smkb, NULL };
+    int rc6r = 0; char *out6r = run_argv(av6r, NULL, 0, &rc6r, NULL);
+    i64 dt6 = mono_now_ms() - t6;
+    if (out6r) {
+      strip_trailing_nl(out6r);
+      snprintf(smoke_out, sizeof(smoke_out), "%s", out6r);
+      free(out6r);
+    }
+    verified = (s1_fixpoint && s2_fixpoint && rc6r == 0 &&
+                STREQ(smoke_out, "sum=55 sorted=3,19,100 bf=5,21,-3 d=19.0 bs=78563412 match=1"));
+    if (verbose) {
+      printf("  [6/6] c99-smoke : s2_gen3(for-init/compound-lit/bitfields/va_copy/qsort/double/bswap32) -> ELF64 -> exec\n");
+      printf("                    rc=%d, out=\"%s\" (%lld ms)\n", rc6r, smoke_out, (long long)dt6);
+      fflush(stdout);
+    }
+    if (!verified) {
+      free(s2_gen3_buf); free(s1_gen3_buf); rm_rf(tdir); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: C99 smoke verification failed (rc=%d, out=\"%s\")", rc6r, smoke_out);
+    }
+    final_elf = s2_gen3_buf;
+    final_len = s2_g3_len;
+  } else if (verbose) {
+    printf("  [2-6] selfhost  : skipped (exec capability denied or temp workspace unavailable)\n");
+    fflush(stdout);
+  }
+#else
+  if (verbose) {
+    printf("  [2-6] selfhost  : skipped (cross-compiled linux-x86_64 ELF64 on non-linux-x86_64 host)\n");
+    fflush(stdout);
+  }
+#endif
+  if (have_tdir) rm_rf(tdir);
+
+  /* Atomic install of final compiler + companion sysroot (Stage-2 C99 headers + Stage-1 C89 + s1_libc.c) */
   char tpath[PATH_MAX + 32];
   snprintf(tpath, sizeof(tpath), "%s.tmp.%ld", out_path, (long)getpid());
-  if (!require_fs_root_c(tpath, 0)) { free(elf); return V_NIL; }
-  int fd = open(tpath, O_CREAT | O_WRONLY | O_EXCL, 0755);
-  if (fd < 0) { free(elf); RERR("self/bootstrap: cannot write '%s'", out_path); }
+  if (!require_fs_root_c(tpath, 0)) {
+    free(s2_gen3_buf); free(s1_gen3_buf); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+    return V_NIL;
+  }
+  int fd = open(tpath, O_CREAT | O_WRONLY | O_EXCL | O_NOFOLLOW, 0755);
+  if (fd < 0) {
+    free(s2_gen3_buf); free(s1_gen3_buf); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+    RERR("self/bootstrap: cannot write '%s'", out_path);
+  }
   uz wr = 0;
-  while (wr < elen) {
-    ssize_t w = write(fd, elf + wr, elen - wr);
+  while (wr < final_len) {
+    ssize_t w = write(fd, final_elf + wr, final_len - wr);
     if (w < 0 && errno == EINTR) continue;
-    if (w <= 0) { close(fd); unlink(tpath); free(elf); RERR("self/bootstrap: write failed"); }
+    if (w <= 0) {
+      close(fd); unlink(tpath);
+      free(s2_gen3_buf); free(s1_gen3_buf); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+      RERR("self/bootstrap: write failed");
+    }
     wr += (uz)w;
   }
   close(fd);
-  free(elf);
   chmod(tpath, 0755);
-  if (rename(tpath, out_path) != 0) { unlink(tpath); RERR("self/bootstrap: failed moving '%s'", out_path); }
-  int verified = 0;
-#if defined(__linux__) && defined(__x86_64__)
-  if (get_cap_provider("exec")) {
-    char runp[PATH_MAX + 4];
-    if (strchr(out_path, '/')) snprintf(runp, sizeof(runp), "%s", out_path);
-    else snprintf(runp, sizeof(runp), "./%s", out_path);
-    Val *av = mkl(); lpush(av, mks(runp)); lpush(av, mks("-p")); lpush(av, mks("(sys/runtime)"));
-    Val *pr = run_proc_c(av, NULL);
-    if (!g_err && pr && pr->type == T_MAP) {
-      int fo = 0; Val *ov = mget(pr, "out", &fo);
-      if (fo && ov->type == T_STR && (STREQ(SS(ov), "\"stage1-elf64\"\n") || STREQ(SS(ov), "\"stage1-elf64\"")))
-        verified = 1;
-    }
-    g_err = 0; free(g_err_msg); g_err_msg = NULL;
+  if (rename(tpath, out_path) != 0) {
+    unlink(tpath);
+    free(s2_gen3_buf); free(s1_gen3_buf); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+    RERR("self/bootstrap: failed moving '%s'", out_path);
   }
-#endif
+
+  /* Install Stage-2 C99 sysroot + s1_libc.c + companion Stage-1 C89 compiler & headers */
+  char s1_bin_out[PATH_MAX + 64], s1_inc_out[PATH_MAX + 64], s1_lc_out[PATH_MAX + 64];
+  snprintf(s1_bin_out, sizeof(s1_bin_out), "%s/stage1", sysroot_out);
+  snprintf(s1_inc_out, sizeof(s1_inc_out), "%s/stage1_include", sysroot_out);
+  snprintf(s1_lc_out,  sizeof(s1_lc_out),  "%s/s1_libc.c", sysroot_out);
+  if (!s2_install_sysroot_c(sysroot_out, NULL, NULL) ||
+      !s1_install_inc_dir_c(s1_inc_out) ||
+      !s1_write_bin_c(s1_lc_out, (const u8 *)libcsrc.data, libcsrc.len, 0644) ||
+      !s1_write_bin_c(s1_bin_out, s1_gen3_buf ? s1_gen3_buf : gen1, s1_gen3_buf ? gen3_len : gen1_len, 0755)) {
+    free(s2_gen3_buf); free(s1_gen3_buf); free(gen1); free(c0src.data); free(libcsrc.data); free(s2src.data);
+    RERR("self/bootstrap: failed installing sysroot '%s'", sysroot_out);
+  }
+
+  free(s2_gen3_buf);
+  free(s1_gen3_buf);
+  free(gen1);
+  free(c0src.data);
+  free(libcsrc.data);
+  free(s2src.data);
+
+  i64 total_ms = mono_now_ms() - t_all0;
+  if (verbose) {
+    printf("  installed : %s (%zu bytes, %s, verified=%s, total=%lld ms)\n",
+           out_path, final_len,
+           s2_fixpoint ? "Stage-2 C99 compiler: linux-x86_64|linux-arm64|macos-arm64|windows-x86_64"
+                       : "Stage-1 C89 compiler (static W^X ELF64)",
+           verified ? "true" : "false", (long long)total_ms);
+    printf("  sysroot   : %s (%zu C99/POSIX/Win32 headers + Stage-1 C89 + s1_libc.c)\n", sysroot_out, s2_hdr_cnt);
+    printf("  invoke    : %s -I %s/include prog.c -o prog\n", out_path, sysroot_out);
+    printf("              or: shimu --cc --stage2 prog.c -o prog\n");
+    printf("              cross: %s --target linux-arm64|macos-arm64|windows-x86_64 -I %s/include prog.c -o out\n",
+           out_path, sysroot_out);
+    fflush(stdout);
+  }
+
   Val *m = mkm();
   mput(m, "ok", V_TRUE);
   mputs(m, "path", out_path);
-  mputi(m, "bytes", (i64)elen);
+  mputs(m, "sysroot", sysroot_out);
+  mputs(m, "stage1_path", s1_bin_out);
+  mputs(m, "stage1_include", s1_inc_out);
+  mputi(m, "bytes", (i64)final_len);
   mputs(m, "target", "linux-x86_64");
-  mputs(m, "runtime", "stage1-elf64");
+  mputs(m, "compiler", s2_fixpoint ? "shimu-stage2" : "shimu-stage1");
+  mputs(m, "runtime", s2_fixpoint ? "stage2-c99" : "stage1-c89");
+  mputi(m, "gen1_bytes", (i64)gen1_len);
+  mputs(m, "gen1_sha256", gen1_sha);
+  mputi(m, "gen2_bytes", (i64)gen2_len);
+  mputs(m, "gen2_sha256", gen2_sha);
+  mputi(m, "gen3_bytes", (i64)gen3_len);
+  mputs(m, "gen3_sha256", gen3_sha);
+  mput(m, "s1_fixpoint", s1_fixpoint ? V_TRUE : V_FALSE);
+  mputi(m, "s2_gen1_bytes", (i64)s2_g1_len);
+  mputs(m, "s2_gen1_sha256", s2_g1_sha);
+  mputi(m, "s2_gen2_bytes", (i64)s2_g2_len);
+  mputs(m, "s2_gen2_sha256", s2_g2_sha);
+  mputi(m, "s2_gen3_bytes", (i64)s2_g3_len);
+  mputs(m, "s2_gen3_sha256", s2_g3_sha);
+  mput(m, "s2_fixpoint", s2_fixpoint ? V_TRUE : V_FALSE);
+  mput(m, "fixpoint", (s1_fixpoint && s2_fixpoint) ? V_TRUE : V_FALSE);
+  mputs(m, "smoke_out", smoke_out);
   mput(m, "verified", verified ? V_TRUE : V_FALSE);
+  mputi(m, "elapsed_ms", total_ms);
   return m;
 }
 
@@ -3270,10 +3707,17 @@ static Val *call_builtin_cc_c(cstr name, Val **args, uz argc, Env *env) {
     return res;
   }
   FN("self/bootstrap") {
-    CHK_AC(0, 1);
+    CHK_AC(0, 2);
     cstr out_arg = NULL;
-    if (argc == 1) { EXP_T(0, T_STR); out_arg = A0S; }
-    return do_self_bootstrap_c(out_arg);
+    int verbose = 0;
+    if (argc >= 1 && args[0]->type != T_NIL) { EXP_T(0, T_STR); out_arg = A0S; }
+    if (argc == 2) {
+      EXP_T(1, T_MAP);
+      int fv = 0;
+      Val *vv = mget(args[1], "verbose", &fv);
+      if (fv && vv->type == T_BOOL && vv->u.b) verbose = 1;
+    }
+    return do_self_bootstrap_c(out_arg, verbose);
   }
   return V_UNHANDLED;
 }

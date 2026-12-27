@@ -45,7 +45,7 @@ Five layers inside `shimu.cmd`:
 
 1. **POSIX `sh` engine:** builtins across a sandboxed capability system (including `gfx/*` 2D pixel framebuffers, 8x8 bitmap font, BMP/PPM/ANSI, Wayland / X11 / Cocoa / Win32 / Web / TTY / Browser windowing & input, and streaming `audio/*` PCM across Linux, macOS CoreAudio, Windows `winmm.dll`, and Browser WebAudio). Runs even under `env -i PATH=""`.
 2. **Embedded C99 twin:** native accelerator built on demand via `--install` or `(self/compile)`.
-3. **Stage-0 & Stage-1 native compiler:** compiles the C0 subset directly to `linux-x86_64` ELF64, `linux-arm64` ELF64, signed `macos-arm64` Mach-O, standalone `windows-x86_64` PE32+ `.exe`, and `wasm32` WASI Preview 1 `.wasm`. `--bootstrap` compiles the embedded Stage-1 native Lisp VM on `linux-x86_64` without a host C compiler.
+3. **Stage-0 -> Stage-1 C89 -> Stage-2 C99 self-hosting compiler chain:** Stage-0 compiles C0 directly to `linux-x86_64` ELF64, `linux-arm64` ELF64, signed `macos-arm64` Mach-O, standalone `windows-x86_64` PE32+ `.exe`, and `wasm32` WASI Preview 1 `.wasm` with zero host tools. `--bootstrap` runs the full 6-stage zero-GCC chain from embedded plain-text sources (`base/cc/stage1/` + `base/cc/stage2/`): compiles Stage-1 C89 (`s1_gen2 == s1_gen3` fixpoint) -> compiles Stage-2 C99 + direct ELF64/Mach-O/PE32+ linkers (`s2_gen2 == s2_gen3` bit-exact SHA-256 fixpoint) -> smoke-tests C99 (`for`-init, compound literals, bitfields, `va_copy`, `qsort`, `double`, `bswap32`) -> installs `shimu-stage2` + 40-header cross-OS ABI sysroot (also wired into `shimu --cc --stage2` / `--stage1` and sealed-box offline `shimu-native` compilation!).
 4. **Windows stock bootstrap:** runs on stock Windows via built-in `.NET` (`Add-Type` C#), or delegates to `shimu-native.exe` / `sh.exe` if present.
 5. **Offline HTML5 + JS Studio:** rename `shimu.cmd` to `shimu.html` and run scripts or `--md` runbooks in any browser.
 
@@ -53,7 +53,7 @@ Inside the repo, [`./shimu`](shimu) simply `exec`s `/bin/sh` on `shimu.cmd` so `
 
 ### Dependency boundary
 
-- **Core `shimu.cmd` (`v0.2.1`):** zero-dependency single file (runs on stock POSIX `sh`, stock Windows `.NET`, or any browser; optional C99 native twin via `--install`).
+- **Core `shimu.cmd` (`v0.2.2`):** zero-dependency single file (runs on stock POSIX `sh`, stock Windows `.NET`, or any browser; optional C99 native twin via `--install`).
 - **Optional local web UI & CES ecosystem (`base/lib/`, `apps/`):**
   - `base/lib/websrv/`, `base/lib/webapp/`, `base/lib/wui/`, `base/lib/jsonrpc/`, and `base/lib/proc/` provide local-first loopback browser UIs (declarative zero-HTML `wui` or custom HTML/CSS/JS `webapp` over `/shimu.js` + JSON-RPC 2.0) with detached background process management (`shimu -x ps|open|stop|logs`), compiling `websrv.c` on demand with a local C compiler (`cc`/`gcc`/`clang`).
   - `base/lib/ces/`, `base/lib/lichen/`, and `apps/blog/` add a **no-signup prepaid P2P storage, messaging, wake-on-call Lua compute, MCP, and sandboxed-app layer** over [CES](https://github.com/fcecin/ces) (via `shimu -x ext install cesh`; CMake 3.28+, C++20, Boost 1.83+; early `0.x` source preview). See [**docs/CES.md**](docs/CES.md) for the end-to-end architecture and playbooks.
@@ -75,12 +75,14 @@ Inside the repo, [`./shimu`](shimu) simply `exec`s `/bin/sh` on `shimu.cmd` so `
 # Pack a script and its sandbox policy into a standalone executable
 ./shimu --allow core --bundle script.shimu ./tool
 
-# Compile C0 without a host C compiler (or pass full C through host GCC/Clang when installed)
+# Compile C0 without a host C compiler (or full C via auto-FTLC fast path with transparent GCC/Clang fallback)
 shimu-cc hello.c -o hello
 shimu-cc --target wasm32 hello.c -o hello.wasm
+shimu-ftlc hello.cpp -o hello        # Direct-exec FTLC C23/C++23 static compiler (`shimu -x ext install ftlc`)
 
 # Bundled commands via `shimu -x` (extensions, process manager, CES, Lichen, fortune)
 ./shimu -x ext list
+./shimu -x ext upgrade               # Force-refresh all installed extensions atomically with rollback
 ./shimu -x ps
 ./shimu -x fortune
 ./shimu -x ces --help

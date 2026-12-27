@@ -202,7 +202,6 @@ const versionChecks = [
   ['src/c/00_core.c', (fs.readFileSync(path.join(ROOT, 'src/c/00_core.c'), 'utf8').match(/#define SHIMU_VERSION\s+"([^"]+)"/) || [])[1]],
   ['src/sh/00_bootstrap.sh', (fs.readFileSync(path.join(ROOT, 'src/sh/00_bootstrap.sh'), 'utf8').match(/SHIMU_VERSION="([^"]+)"/) || [])[1]],
   ['src/win/shimu_win.ps1', (fs.readFileSync(path.join(ROOT, 'src/win/shimu_win.ps1'), 'utf8').match(/shimu ([0-9]+\.[0-9]+\.[0-9]+) \(runtime: windows-dotnet\)/) || [])[1]],
-  ['src/c0/stage1_vm.c0', (fs.readFileSync(path.join(ROOT, 'src/c0/stage1_vm.c0'), 'utf8').match(/shimu ([0-9]+\.[0-9]+\.[0-9]+) \(runtime: stage1-elf64\)/) || [])[1]],
   ['docs/DOCS.md', (fs.readFileSync(path.join(ROOT, 'docs/DOCS.md'), 'utf8').match(/\*\*Version:\*\*\s+`([^`]+)`/) || [])[1]],
 ];
 const badVers = versionChecks.filter(([, v]) => v !== verC).map(([k, v]) => `${k}=${v} (expected ${verC})`);

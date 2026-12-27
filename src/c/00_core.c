@@ -81,6 +81,9 @@ typedef void (*shimu_sig_fn)(int);
 #ifndef SA_RESTART
 #define SA_RESTART 0
 #endif
+#ifndef SA_SIGINFO
+#define SA_SIGINFO 0
+#endif
 struct sigaction { shimu_sig_fn sa_handler; int sa_flags; int sa_mask; };
 static inline int sigemptyset(int *s) { if (s) *s = 0; return 0; }
 static inline int sigaction(int sig, const struct sigaction *a, struct sigaction *o) { (void)sig; (void)a; if (o) memset(o, 0, sizeof(*o)); return 0; }
@@ -332,7 +335,7 @@ extern char **environ;
 #include "shimu_bundled_script.h"
 #endif
 
-#define SHIMU_VERSION  "0.2.1"
+#define SHIMU_VERSION  "0.2.2"
 #define SHIMU_BUILD_ID "@@SHIMU_BUILD_ID@@"
 
 /* ---- String Builder ------------------------------------------------------ */
@@ -1697,17 +1700,6 @@ static Val *env_get(Env *e, cstr key, int *found) {
 static inline int env_set_sym_c(Env *e, Val *sym, Val *val) {
   Env *oe = NULL; uz idx = 0;
   if (env_find_slot_interned(e, sym->u.str.s, sym->u.str.hash, &oe, &idx)) {
-    val_retain(val);
-    val_release(oe->vals[idx]);
-    oe->vals[idx] = val;
-    return 1;
-  }
-  return 0;
-}
-
-static int env_set(Env *e, cstr key, Val *val) {
-  Env *oe = NULL; uz idx = 0;
-  if (env_find_slot(e, key, &oe, &idx)) {
     val_retain(val);
     val_release(oe->vals[idx]);
     oe->vals[idx] = val;

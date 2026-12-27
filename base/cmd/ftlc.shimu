@@ -1,0 +1,11 @@
+#!/usr/bin/env shimu
+; desc: Fast AI-oriented C23/C++23 static compiler (FTLC; zero-sudo portable install)
+(def _FTLC_HOME (sys/home))
+(when (not (try (fn? ext/define) (catch _ false)))
+  (load (path/join _FTLC_HOME "ext" "lib.shimu")))
+(let ((spec (ext/spec "compilers/ftlc"))
+      (run-fn (get spec "run" nil)))
+  (if (nil? run-fn)
+    (do (eprintln "ftlc: extension not found") (sys/exit 1))
+    (let ((rc (run-fn (ext/ctx spec) (sys/args))))
+      (when (and (int? rc) (not (= rc 0))) (sys/exit rc)))))

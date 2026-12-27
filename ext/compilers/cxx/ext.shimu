@@ -12,54 +12,73 @@
 (defn cxx-zig-bin ()
   (path/join (ext/data-dir "zig") "zig" (str "zig" (ext/exe-ext))))
 
+(defn cxx-probe-cand (path argv is-msvc)
+  (let ((vargv (if is-msvc (list path) (push argv "--version")))
+        (vr (try (proc/run vargv (map "timeout_ms" 5000 "stdin" ""))
+                 (catch _ (map "code" 1 "out" "" "err" ""))))
+        (code (get vr "code" 1))
+        (out  (get vr "out" ""))
+        (err  (get vr "err" ""))
+        (both (str/lower (str out "\n" err)))
+        (ver  (cxx-first-line (if (> (str/len out) 0) out err)))
+        (is-xc-stub (or (str/contains? both "xcode-select")
+                        (str/contains? both "no developer tools were found")))
+        (ok (and (not is-xc-stub)
+                 (if is-msvc
+                   (or (= code 0) (str/contains? both "microsoft"))
+                   (= code 0)))))
+    (if ok
+      (map "ready" true
+           "path" path
+           "argv" argv
+           "is_msvc" is-msvc
+           "version" ver
+           "detail" (str (str/join argv " ") (if (> (str/len ver) 0) (str " (" ver ")") "")))
+      nil)))
+
 (defn cxx-detect-impl (ctx)
   (let ((cands (if (= (sys/os) "windows")
                  (list "g++" "clang++" "c++" "cl")
                  (list "g++" "clang++" "c++")))
-        (found nil) (argv nil) (is-msvc false) (i 0))
-    (while (and (< i (len cands)) (nil? found))
+        (hit nil) (i 0))
+    (while (and (< i (len cands)) (nil? hit))
       (let ((c (nth cands i))
             (p (sys/which c)))
         (when (not (nil? p))
-          (set! found p)
-          (set! argv (list p))
-          (set! is-msvc (= c "cl"))))
+          (set! hit (cxx-probe-cand p (list p) (= c "cl")))))
       (set! i (+ i 1)))
-    (when (nil? found)
+    (when (nil? hit)
       (let ((zb (cxx-zig-bin)))
         (when (fs/file? zb)
-          (set! found zb)
-          (set! argv (list zb "c++")))))
-    (when (nil? found)
+          (set! hit (cxx-probe-cand zb (list zb "c++") false)))))
+    (when (nil? hit)
       (let ((zp (sys/which "zig")))
         (when (not (nil? zp))
-          (set! found zp)
-          (set! argv (list zp "c++")))))
-    (if (nil? found)
+          (set! hit (cxx-probe-cand zp (list zp "c++") false)))))
+    (if (nil? hit)
       (map "ready" false "detail" "no C++ compiler found (install g++/clang++, or run: ./shimu ext/ext.shimu install cxx)")
-      (let ((vargv (if is-msvc (list found) (push argv "--version")))
-            (vr (try (proc/run vargv (map "timeout_ms" 5000 "stdin" ""))
-                     (catch _ (map "code" 1 "out" "" "err" ""))))
-            (ver (cxx-first-line (if (> (str/len (get vr "out" "")) 0) (get vr "out") (get vr "err" "")))))
-        (map "ready" true
-             "path" found
-             "argv" argv
-             "is_msvc" is-msvc
-             "version" ver
-             "detail" (str (str/join argv " ") (if (> (str/len ver) 0) (str " (" ver ")") "")))))))
+      hit)))
 
 (defn cxx-install-impl (ctx)
-  (let ((det (cxx-detect-impl ctx)))
-    (if (get det "ready" false)
-      (map "ok" true "msg" (str "using existing " (get det "detail")))
-      (let ((zr (ext/install "compilers/zig")))
-        (if (not (get zr "ok" false))
-          (map "ok" false "err" (get (get zr "install" zr) "err" "failed to install compilers/zig for zig c++"))
-          (do
-            (set! CXX_INFO (cxx-detect-impl ctx))
-            (if (get CXX_INFO "ready" false)
-              (map "ok" true "msg" (str "installed portable zig c++ via compilers/zig (" (get CXX_INFO "detail" "") ")"))
-              (map "ok" false "err" "compilers/zig installed but zig c++ was not detected"))))))))
+  (let ((det (cxx-detect-impl ctx))
+        (force (get ctx "force" false))
+        (using-zig (and (get det "ready" false) (= (get det "path" "") (cxx-zig-bin)))))
+    (cond
+      ((and (not force) (get det "ready" false))
+       (map "ok" true "upgraded" false "msg" (str "using existing " (get det "detail"))))
+      ((and force (get det "ready" false) (not using-zig))
+       (map "ok" true "upgraded" false "msg" (str "using host " (get det "detail"))))
+      (else
+       (let ((zr (if force
+                   (ext/install "compilers/zig" (map "force" true))
+                   (ext/install "compilers/zig"))))
+         (if (not (get zr "ok" false))
+           (map "ok" false "err" (get zr "err" (get (get zr "install" zr) "err" "failed to install compilers/zig for zig c++")))
+           (do
+             (set! CXX_INFO (cxx-detect-impl ctx))
+             (if (get CXX_INFO "ready" false)
+               (map "ok" true "upgraded" true "msg" (str "installed portable zig c++ via compilers/zig (" (get CXX_INFO "detail" "") ")"))
+               (map "ok" false "err" "compilers/zig installed but zig c++ was not detected")))))))))
 
 (defn cxx/info ()
   (when (nil? CXX_INFO) (set! CXX_INFO (cxx-detect-impl (map))))

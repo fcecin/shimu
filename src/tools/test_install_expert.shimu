@@ -378,5 +378,41 @@
       (chk "S15 recon powerups detects apt pkg_manager" (get pw "pkg_manager") "apt")
       (chk "S15 recon powerups lists jq as optional missing" (list/contains? (get pw "missing") "jq") true)))
 
+  ; 16. Sealed zero-GCC box pathway (embedded Stage-1 offline C89 bootstrap in Install Expert)
+  (let ((h-sealed (assoc (mk-host (map "os" "linux" "arch" "x86_64"
+                                       "dirs" (list "/home/u/.local/bin" "/usr/bin")
+                                       "writable" (list "/home/u/.local/bin")
+                                       "path" "/home/u/.local/bin:/usr/bin"))
+                         "which" (fn (c) nil)))
+        (h-mac    (assoc (mk-host (map "os" "macos" "arch" "arm64" "home" "/Users/u"
+                                       "dirs" (list "/Users/u/.local/bin" "/usr/bin")
+                                       "writable" (list "/Users/u/.local/bin")
+                                       "path" "/Users/u/.local/bin:/usr/bin"))
+                         "which" (fn (c) nil)))
+        (h-gcc    (assoc (mk-host (map "os" "linux" "arch" "x86_64"
+                                       "dirs" (list "/home/u/.local/bin" "/usr/bin")
+                                       "writable" (list "/home/u/.local/bin")
+                                       "path" "/home/u/.local/bin:/usr/bin"))
+                         "which" (fn (c) (if (= c "gcc") "/usr/bin/gcc" nil)))))
+    (let ((r-s (inst/recon h-sealed))
+          (r-m (inst/recon h-mac))
+          (r-g (inst/recon h-gcc)))
+      (let ((p-s (inst/plan r-s h-sealed))
+            (p-m (inst/plan r-m h-mac))
+            (p-g (inst/plan r-g h-gcc)))
+        (chk "S16.1 sealed linux/x86_64 has_cc=false" (get (get r-s "powerups") "has_cc") false)
+        (chk "S16.2 sealed linux/x86_64 unlocks sealed_bootstrap_ready" (get (get r-s "powerups") "sealed_bootstrap_ready") true)
+        (chk "S16.3 sealed linux/x86_64 emits no-host-cc-sealed-bootstrap finding"
+             (list/any? (fn (a) (= (get a "code") "no-host-cc-sealed-bootstrap")) (get r-s "anomalies")) true)
+        (chk "S16.4 plan exposes sealed_bootstrap_available=true" (get p-s "sealed_bootstrap_available") true)
+        (chk "S16.5 non-linux-x86_64 (macos/arm64) does NOT claim sealed_bootstrap_ready"
+             (and (= (get (get r-m "powerups") "sealed_bootstrap_ready") false)
+                  (= (get p-m "sealed_bootstrap_available") false)) true)
+        (chk "S16.6 linux/x86_64 WITH gcc does NOT emit sealed-bootstrap finding"
+             (and (= (get (get r-g "powerups") "sealed_bootstrap_ready") false)
+                  (= (list/any? (fn (a) (= (get a "code") "no-host-cc-sealed-bootstrap")) (get r-g "anomalies")) false)) true)
+        (chk "S16.7 powerups surfaces ftlc in missing list when absent"
+             (list/any? (fn (x) (= x "ftlc")) (get (get r-g "powerups") "missing")) true))))
+
   (println (str "src/tools/test_install_expert.shimu: PASSED=" pass " FAILED=" fail " (runtime=" (sys/runtime) ")"))
   (when (> fail 0) (sys/exit 1)))

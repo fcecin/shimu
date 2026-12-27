@@ -172,6 +172,49 @@ install_script_to() {
       rm -f -- "$_is_cctmp" 2>/dev/null || true
     fi
   fi
+  # Also write the FTLC launcher (`shimu-ftlc` -> direct exec of installed FTLC binary, else `shimu.cmd -x ftlc`)
+  _is_fl="${_is_dir%/}/shimu-ftlc"
+  _is_fltmp="${_is_fl}.tmp.$$"
+  req_fsr "$_is_fltmp" 0 || return 1
+  req_fsr "$_is_fltmp" 1 || return 1
+  if [ ! -e "$_is_fltmp" ] && [ ! -L "$_is_fltmp" ]; then
+    if (set -C; printf '%s\n' \
+      '#!/bin/sh' \
+      '# shimu-ftlc — zero-overhead launcher for FTLC C23/C++23 static compiler' \
+      'case ${1:-} in' \
+      '  --shimu-info|--shimu-install|--shimu-upgrade|--shimu-probe) ;;' \
+      '  *)' \
+      '    _e=${SHIMU_EXT_HOME:-${HOME:+$HOME/.shimu/ext}}' \
+      '    _s=${HOME:+$HOME/.local/share/shimu/ext}' \
+      '    for _b in "${_e:+$_e/_data/ftlc/bin/ftlc}" "${_s:+$_s/_data/ftlc/bin/ftlc}" "${HOME:+$HOME/.ftlc/bin/ftlc}"; do' \
+      '      if [ -f "$_b" ] && [ -x "$_b" ]; then exec "$_b" "$@"; fi' \
+      '    done' \
+      '    # PATH: skip any ftlc that is this launcher under another name (symlink or copy)' \
+      '    _i=$IFS; IFS=:; set -f' \
+      '    for _b in ${PATH:-}; do' \
+      '      _b=${_b:-.}/ftlc' \
+      '      if [ -f "$_b" ] && [ -x "$_b" ]; then' \
+      '        _m=; { read -r _m; read -r _m; } 2>/dev/null <"$_b" || :' \
+      '        case $_m in "# shimu-ftlc "*) ;; *) exec "$_b" "$@" ;; esac' \
+      '      fi' \
+      '    done' \
+      '    IFS=$_i; set +f ;;' \
+      'esac' \
+      '_p=$0' \
+      'case $_p in */*) ;; *) _p=./$_p ;; esac' \
+      'if [ -L "$_p" ] && command -v readlink >/dev/null 2>&1; then' \
+      '  _t=$(readlink "$_p" 2>/dev/null || true)' \
+      '  case $_t in /*) _p=$_t ;; ?*) _p="${_p%/*}/$_t" ;; esac' \
+      'fi' \
+      '_d=${_p%/*}' \
+      'exec /bin/sh "$_d/shimu.cmd" -x ftlc "$@"' > "$_is_fltmp") 2>/dev/null; then
+      case $_is_fltmp in -*) _is_cp="./$_is_fltmp" ;; *) _is_cp=$_is_fltmp ;; esac
+      chmod +x "$_is_cp" 2>/dev/null || true
+      mv -- "$_is_fltmp" "$_is_fl" 2>/dev/null || rm -f -- "$_is_fltmp" 2>/dev/null || true
+    else
+      rm -f -- "$_is_fltmp" 2>/dev/null || true
+    fi
+  fi
   RET=$_is_dest
   return 0
 }
@@ -389,7 +432,7 @@ clean_stale_dir_sh() {
   req_fsr "$_cs_d" 1 || return 1
   _cs_dp=$_cs_d; case $_cs_dp in -*) _cs_dp="./$_cs_dp" ;; esac
   _cs_n=0
-  for _cs_nm in shimu shimu.cmd shimu-native shimu-native.id shimu-native.exe shimu-cc shimu-run shimu-ces; do
+  for _cs_nm in shimu shimu.cmd shimu-native shimu-native.id shimu-native.exe shimu-cc shimu-ftlc shimu-stage1 shimu-stage2 shimu-run shimu-ces; do
     _cs_fp="${_cs_dp}/${_cs_nm}"
     if [ -f "$_cs_fp" ] || [ -L "$_cs_fp" ]; then
       if rm -f -- "$_cs_fp" 2>/dev/null; then
@@ -483,6 +526,8 @@ do_cli_install() {
   _ci_want_distro=1
   [ "$_ci_konly" -eq 1 ] && _ci_want_distro=0
   _ci_run_powerup=0
+  _ci_run_bootstrap=0
+  _ci_stage1=""
   _ci_clean_lid=""
   _ci_path_hint=""
   _ci_shadow_lid=""
@@ -510,7 +555,8 @@ do_cli_install() {
       _ci_nb=$RET
       if [ -z "$_ci_nb" ] && [ "$_ci_dry" -eq 0 ] && cap_effective "c-compiler"; then
         _ci_tmpn="${_ci_tmpd}/shimu-native"
-        if do_self_compile "$_ci_tmpn"; then
+        _ci_p=0; [ "$SHIMU_JSON_OUT" -eq 0 ] && _ci_p=1
+        if do_self_compile "$_ci_tmpn" "$_ci_p"; then
           _ci_precomp=$_ci_tmpn
           _ci_precomp_cc=$CAP_CC
           _ci_nb=$_ci_precomp
@@ -600,6 +646,13 @@ do_cli_install() {
           [ "$_ci_rpb" = "1" ] && _ci_run_powerup=1
         fi
       fi
+      if mget "$_ci_ch" "run_bootstrap"; then
+        vtype _ci_rbt "$RET"
+        if [ "$_ci_rbt" = "B" ]; then
+          vget _ci_rbb "$RET"
+          [ "$_ci_rbb" = "1" ] && _ci_run_bootstrap=1
+        fi
+      fi
     fi
     if mget "$_ci_pm" "path_hint"; then
       vtype _ci_pht "$RET"
@@ -651,7 +704,8 @@ do_cli_install() {
       }
     fi
     if [ -z "$_ci_native" ]; then
-      if do_self_compile "$_ci_npath"; then
+      _ci_p=0; [ "$SHIMU_JSON_OUT" -eq 0 ] && _ci_p=1
+      if do_self_compile "$_ci_npath" "$_ci_p"; then
         if mget "$RET" "path"; then
           vget _ci_native "$RET"
         fi
@@ -698,6 +752,30 @@ do_cli_install() {
     done
   fi
 
+  if [ "$_ci_run_bootstrap" -eq 1 ] && [ "$SHIMU_JSON_OUT" -eq 0 ]; then
+    _ci_s2_dst="${_ci_dir%/}/shimu-stage2"
+    if do_self_bootstrap_sh "$_ci_s2_dst" 1; then
+      _ci_stage1=$_ci_s2_dst
+      # On a sealed zero-GCC Linux x86_64 box, also compile shimu-native offline with Stage-2!
+      if [ -z "$_ci_native" ] && [ -x "$_ci_s2_dst" ] && [ -d "${_ci_s2_dst}.sysroot/include" ]; then
+        _ci_s2_tmpc="${_ci_dir%/}/.shimu_s2_self.$$.c"
+        _ci_s2_nat="${_ci_dir%/}/shimu-native"
+        printf 'shimu: compiling native binary offline with embedded Stage-2 C99 compiler...\n' >&2
+        if emit_c_source > "$_ci_s2_tmpc" 2>/dev/null && \
+           "$_ci_s2_dst" -I "${_ci_s2_dst}.sysroot/include" "$_ci_s2_tmpc" -o "${_ci_s2_nat}.tmp.$$" 2>/dev/null && \
+           chmod 0755 "${_ci_s2_nat}.tmp.$$" 2>/dev/null && \
+           mv -f -- "${_ci_s2_nat}.tmp.$$" "$_ci_s2_nat" 2>/dev/null; then
+          printf '%s\n' "$SHIMU_BUILD_ID" > "${_ci_s2_nat}.id" 2>/dev/null || true
+          _ci_native=$_ci_s2_nat
+          printf 'Compiled native binary (zero-GCC Stage-2 C99): %s\n' "$_ci_s2_nat"
+        fi
+        rm -f -- "$_ci_s2_tmpc" "${_ci_s2_nat}.tmp.$$" 2>/dev/null || true
+      fi
+    else
+      ERR=0; ERR_MSG=""
+    fi
+  fi
+
   if [ "$_ci_run_powerup" -eq 1 ] && [ "$SHIMU_JSON_OUT" -eq 0 ] && [ -x "${_ci_dir%/}/shimu" ]; then
     "${_ci_dir%/}/shimu" -x powerup || true
   fi
@@ -709,6 +787,7 @@ do_cli_install() {
   mk_bool 1; mput "$_ci_m" "ok" "$RET"
   mputs "$_ci_m" "script" "$_ci_script"
   mputs "$_ci_m" "cc_shim" "${_ci_dir%/}/shimu-cc"
+  mputs "$_ci_m" "ftlc_shim" "${_ci_dir%/}/shimu-ftlc"
   if [ -n "$_ci_native" ]; then
     mputs "$_ci_m" "native" "$_ci_native"
     mputs "$_ci_m" "compiler" "$_ci_cc"
@@ -725,6 +804,9 @@ do_cli_install() {
     mputs "$_ci_m" "run_shim" "$_CD_RUN_SHIM"
   else
     mput "$_ci_m" "run_shim" "$V_NIL"
+  fi
+  if [ -n "$_ci_stage1" ]; then
+    mputs "$_ci_m" "stage1" "$_ci_stage1"
   fi
   mputi "$_ci_m" "cleaned_files" "$_ci_cleaned_n"
   if [ -n "$_ci_path_hint" ]; then
@@ -919,10 +1001,11 @@ read_file_exact_env() {
 }
 
 do_self_compile() {
-  # do_self_compile <out_path> -> RET = map {ok, path, compiler, runtime, verified}
+  # do_self_compile <out_path> [show_progress:0|1] -> RET = map {ok, path, compiler, runtime, verified}
   req_cap "c-compiler" || return 1
   req_cap "fs-write" || return 1
   _sc_out=$1
+  _sc_prog=${2:-0}
   req_fsr "$_sc_out" 1 || return 1
   if ! mk_priv_tmpdir_sh "shimu_build_"; then
     rerr "self/compile: failed to create temp dir"
@@ -943,11 +1026,30 @@ do_self_compile() {
   _sc_genbin="$_sc_dir/mkembed"
   _sc_hdr="$_sc_dir/shimu_embedded_src.h"
 
+  _sc_tty=0
+  [ "$_sc_prog" -eq 1 ] && [ -t 2 ] && _sc_tty=1
+  if [ "$_sc_prog" -eq 1 ]; then
+    if [ "$_sc_tty" -eq 1 ]; then
+      printf '\rshimu: [1/3] extracting embedded C99 source...      ' >&2
+    else
+      printf 'shimu: [1/3] extracting embedded C99 source...\n' >&2
+    fi
+  fi
+
   emit_c_source > "$_sc_src" || {
+    [ "$_sc_tty" -eq 1 ] && printf '\n' >&2
     rm -rf -- "$_sc_dir" 2>/dev/null
     rerr "self/compile: failed to write C source"
     return 1
   }
+
+  if [ "$_sc_prog" -eq 1 ]; then
+    if [ "$_sc_tty" -eq 1 ]; then
+      printf '\rshimu: [2/3] preparing self-hosted C99 bundle...    ' >&2
+    else
+      printf 'shimu: [2/3] preparing self-hosted C99 bundle...\n' >&2
+    fi
+  fi
 
   # Tiny C helper to embed shimu.c as a byte array header so the compiled binary
   # is 100% self-contained and can re-emit & re-compile itself without shimu.sh!
@@ -987,18 +1089,65 @@ __MKEMBED_EOF__
     esac
   fi
 
-  if [ "${CAP_CC_IS_ZIG:-0}" -eq 1 ]; then
-    if [ "$_sc_has_emb" -eq 1 ]; then
-      _sc_log=$(TMPDIR="$_sc_dir" "$CAP_CC" cc -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -DSHIMU_HAS_EMBEDDED_SRC "-I$_sc_dir" -o "$_sc_out" "$_sc_src" 2>&1)
+  _sc_logf="$_sc_dir/cc.log"
+  if [ "$_sc_prog" -eq 1 ]; then
+    if [ "$_sc_tty" -eq 1 ]; then
+      printf '\rshimu: [3/3] compiling native binary with %s... 0s   ' "$CAP_CC" >&2
     else
-      _sc_log=$(TMPDIR="$_sc_dir" "$CAP_CC" cc -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -o "$_sc_out" "$_sc_src" 2>&1)
+      printf 'shimu: [3/3] compiling native binary with %s (one-time build, ~15-20s)' "$CAP_CC" >&2
     fi
-  elif [ "$_sc_has_emb" -eq 1 ]; then
-    _sc_log=$(TMPDIR="$_sc_dir" "$CAP_CC" -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -DSHIMU_HAS_EMBEDDED_SRC "-I$_sc_dir" -o "$_sc_out" "$_sc_src" 2>&1)
+    if [ "${CAP_CC_IS_ZIG:-0}" -eq 1 ]; then
+      if [ "$_sc_has_emb" -eq 1 ]; then
+        TMPDIR="$_sc_dir" "$CAP_CC" cc -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -DSHIMU_HAS_EMBEDDED_SRC "-I$_sc_dir" -o "$_sc_out" "$_sc_src" >"$_sc_logf" 2>&1 &
+      else
+        TMPDIR="$_sc_dir" "$CAP_CC" cc -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -o "$_sc_out" "$_sc_src" >"$_sc_logf" 2>&1 &
+      fi
+    elif [ "$_sc_has_emb" -eq 1 ]; then
+      TMPDIR="$_sc_dir" "$CAP_CC" -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -DSHIMU_HAS_EMBEDDED_SRC "-I$_sc_dir" -o "$_sc_out" "$_sc_src" >"$_sc_logf" 2>&1 &
+    else
+      TMPDIR="$_sc_dir" "$CAP_CC" -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -o "$_sc_out" "$_sc_src" >"$_sc_logf" 2>&1 &
+    fi
+    _sc_pid=$!
+    _sc_sec=0
+    while kill -0 "$_sc_pid" 2>/dev/null; do
+      sleep 1 2>/dev/null || break
+      _sc_sec=$((_sc_sec + 1))
+      if [ "$_sc_tty" -eq 1 ]; then
+        printf '\rshimu: [3/3] compiling native binary with %s... %ds   ' "$CAP_CC" "$_sc_sec" >&2
+      elif [ $((_sc_sec % 2)) -eq 0 ]; then
+        printf '.' >&2
+      fi
+    done
+    wait "$_sc_pid"
+    _sc_rc=$?
+    if [ "$_sc_tty" -eq 1 ]; then
+      if [ "$_sc_rc" -eq 0 ]; then
+        printf '\rshimu: [3/3] compiling native binary with %s... done (%ds)   \n' "$CAP_CC" "$_sc_sec" >&2
+      else
+        printf '\rshimu: [3/3] compiling native binary with %s... failed (%ds) \n' "$CAP_CC" "$_sc_sec" >&2
+      fi
+    else
+      if [ "$_sc_rc" -eq 0 ]; then
+        printf ' done (%ds)\n' "$_sc_sec" >&2
+      else
+        printf ' failed (%ds)\n' "$_sc_sec" >&2
+      fi
+    fi
+    _sc_log=$(cat "$_sc_logf" 2>/dev/null || true)
   else
-    _sc_log=$(TMPDIR="$_sc_dir" "$CAP_CC" -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -o "$_sc_out" "$_sc_src" 2>&1)
+    if [ "${CAP_CC_IS_ZIG:-0}" -eq 1 ]; then
+      if [ "$_sc_has_emb" -eq 1 ]; then
+        _sc_log=$(TMPDIR="$_sc_dir" "$CAP_CC" cc -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -DSHIMU_HAS_EMBEDDED_SRC "-I$_sc_dir" -o "$_sc_out" "$_sc_src" 2>&1)
+      else
+        _sc_log=$(TMPDIR="$_sc_dir" "$CAP_CC" cc -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -o "$_sc_out" "$_sc_src" 2>&1)
+      fi
+    elif [ "$_sc_has_emb" -eq 1 ]; then
+      _sc_log=$(TMPDIR="$_sc_dir" "$CAP_CC" -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -DSHIMU_HAS_EMBEDDED_SRC "-I$_sc_dir" -o "$_sc_out" "$_sc_src" 2>&1)
+    else
+      _sc_log=$(TMPDIR="$_sc_dir" "$CAP_CC" -O2 -std=c99 -D_XOPEN_SOURCE=700 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -o "$_sc_out" "$_sc_src" 2>&1)
+    fi
+    _sc_rc=$?
   fi
-  _sc_rc=$?
   rm -rf -- "$_sc_dir" 2>/dev/null || true
 
   if [ "$_sc_rc" -ne 0 ]; then

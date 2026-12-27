@@ -231,5 +231,124 @@
           (try (fs/rm td) (catch _ nil))
           (try (fs/rm cdir) (catch _ nil)))))))
 
+; 9. FTLC recon ranking, self-wrapper guard, version-keyed capability gating & dynamic failure learning
+(let ((ftlc-user "/home/u/.ftlc/bin/ftlc")
+      (ftlc-ext  "/home/u/.shimu/ext/_data/ftlc/bin/ftlc")
+      (ftlc-zig  "/home/u/.shimu/ext/_data/zig/zig/zig")
+      (ftlc-comp (map "path" "/home/u/.ftlc/bin/ftlc" "argv" (list "/home/u/.ftlc/bin/ftlc") "is_ftlc" true "version" "ftlc 0.4.24 (x64-linux)")))
+  (chk "9.1 kind from ftlc basename or banner"
+       (and (= (ccx-kind-from-name "/opt/bin/ftlc" "") "ftlc")
+            (= (ccx-kind-from-name "/usr/bin/cc" "ftlc 0.4.24 (x64-linux)") "ftlc")) true)
+  (let ((r-gcc-ftlc (mk-recon (map "os" "linux"
+                                   "which" (map "gcc" "/usr/bin/gcc" "ftlc" "/usr/bin/ftlc")
+                                   "runs"  (map "/usr/bin/gcc --version" (map "code" 0 "out" "gcc (Ubuntu 13.3.0) 13.3.0\n" "err" "")
+                                                "/usr/bin/ftlc --version" (map "code" 0 "out" "ftlc 0.4.24 (x64-linux)\n" "err" "")))))
+        (r-cc-is-ftlc (mk-recon (map "os" "linux"
+                                     "which" (map "cc" "/usr/bin/cc" "gcc" "/usr/bin/gcc")
+                                     "runs"  (map "/usr/bin/cc --version" (map "code" 0 "out" "ftlc 0.4.24 (x64-linux)\n" "err" "")
+                                                  "/usr/bin/gcc --version" (map "code" 0 "out" "gcc (Ubuntu 13.3.0) 13.3.0\n" "err" "")))))
+        (r-zig-ftlc (mk-recon (map "os" "linux"
+                                   "files" (map ftlc-zig true ftlc-ext true)
+                                   "runs"  (map (str ftlc-zig " version") (map "code" 0 "out" "0.13.0\n" "err" "")
+                                                (str ftlc-ext " --version") (map "code" 0 "out" "ftlc 0.4.24 (x64-linux)\n" "err" "")))))
+        (r-bare-ftlc (mk-recon (map "os" "linux"
+                                    "files" (map ftlc-ext true)
+                                    "runs"  (map (str ftlc-ext " --version") (map "code" 0 "out" "ftlc 0.4.24 (x64-linux)\n" "err" "")))))
+        (r-explicit (mk-recon (map "os" "linux"
+                                   "compiler" "ftlc"
+                                   "which" (map "gcc" "/usr/bin/gcc")
+                                   "files" (map ftlc-ext true)
+                                   "runs"  (map "/usr/bin/gcc --version" (map "code" 0 "out" "gcc (Ubuntu 13.3.0) 13.3.0\n" "err" "")
+                                                (str ftlc-ext " --version") (map "code" 0 "out" "ftlc 0.4.24 (x64-linux)\n" "err" "")))))
+        (r-self (mk-recon (map "os" "linux"
+                               "compiler" "shimu-ftlc"
+                               "which" (map "shimu-ftlc" "/home/u/.local/bin/shimu-ftlc")
+                               "runs"  (map "/home/u/.local/bin/shimu-ftlc --version" (map "code" 0 "out" "shimu-ftlc: not installed\n" "err" ""))))))
+    (chk "9.2 gcc stays best when ftlc also on PATH" (get (get r-gcc-ftlc "best") "path") "/usr/bin/gcc")
+    (chk "9.3 ftlc exposed separately as fastpath on recon" (get (get r-gcc-ftlc "ftlc") "path") "/usr/bin/ftlc")
+    (chk "9.4 FTLC installed as cc is capped below gcc" (get (get r-cc-is-ftlc "best") "path") "/usr/bin/gcc")
+    (chk "9.5 ext-zig beats ext-ftlc as best" (get (get r-zig-ftlc "best") "source") "ext-zig")
+    (chk "9.6 bare box with only ext-ftlc is ready" (and (get r-bare-ftlc "ready") (= (get (get r-bare-ftlc "best") "source") "ext-ftlc")) true)
+    (chk "9.7 explicit --compiler ftlc resolves ext-ftlc even when gcc on PATH" (get (get r-explicit "best") "path") ftlc-ext)
+    (chk "9.8 shimu-ftlc wrapper rejected (no fork bomb)" (get r-self "ready") false))
+  (let ((av (ccx-build-argv ftlc-comp (list "a.c") "a.out"
+                            (map "_os" "linux" "flags" (list "-fPIC" "-Wall") "libs" (list "m" "pthread" "stdc++")) nil))
+        (sh-err (try (do (ccx-build-argv ftlc-comp (list "a.c") "a.so" (map "_os" "linux" "shared" true) nil) "") (catch e (to-str e))))
+        (lib-err (try (do (ccx-build-argv ftlc-comp (list "a.c") "a.out" (map "_os" "linux" "libs" (list "m" "ssl")) nil) "") (catch e (to-str e))))
+        (future-caps (assoc (ccx-ftlc-default-caps "ftlc 0.9.0") "shared" true "external_libs" true))
+        (av-future (ccx-build-argv ftlc-comp (list "a.c") "a.so" (map "_os" "linux" "shared" true "libs" (list "ssl") "_ftlc_caps" future-caps) nil)))
+    (chk "9.9 ftlc argv strips -fPIC and accepts built-in libs"
+         (and (list/contains? av "-Wall") (not (list/contains? av "-fPIC")) (not (list/contains? av "-lm"))) true)
+    (chk "9.10 ftlc shared fails closed under 0.4.24 caps" (str/contains? sh-err "static executables only") true)
+    (chk "9.11 ftlc external lib fails closed under 0.4.24 caps" (str/contains? lib-err "external prebuilt library 'ssl'") true)
+    (chk "9.12 future ftlc caps unlock -shared and -lssl automatically"
+         (and (list/contains? av-future "-shared") (list/contains? av-future "-lssl")) true))
+  ; Dynamic failure extraction & version-keyed eligibility
+  (let ((rej (ccx-ftlc-extract-rejections
+               "ftlc: error: FTLC does not support '-fsanitize=address'\n-lcrypto: FTLC does not link prebuilt libraries"
+               (list "-Wall" "-fsanitize=address") (list "m" "crypto"))))
+    (chk "9.13 extract-rejections learns unsupported flag" (get rej "flags") (list "-fsanitize=address"))
+    (chk "9.14 extract-rejections learns unsupported lib" (get rej "libs") (list "crypto")))
+  ; Silent runtime-trap exemption (dlopen / getaddrinfo) gated on empirical caps
+  (let ((td (fs/mktemp "shimu_ftlc_elig_" true)))
+    (try
+      (let ((f-clean (path/join td "clean.c"))
+            (f-dl    (path/join td "dl.c"))
+            (f-dns   (path/join td "dns.c"))
+            (caps0   (ccx-ftlc-default-caps "ftlc 0.4.24"))
+            (caps1   (assoc (assoc caps0 "dlopen_live" true) "dns_live" true)))
+        (fs/write f-clean "#include <stdio.h>\nint main(void){ puts(\"ok\"); return 0; }\n")
+        (fs/write f-dl "#include <dlfcn.h>\nint main(void){ return dlopen(0, 1) != 0; }\n")
+        (fs/write f-dns "#include <netdb.h>\nint main(void){ return getaddrinfo(\"example.com\", 0, 0, 0); }\n")
+        (chk "9.15 clean C file is auto-FTLC eligible" (ccx-ftlc-eligible? (list f-clean) (map) caps0) true)
+        (chk "9.16 dlopen( file auto-exempted when dlopen_live=false" (ccx-ftlc-eligible? (list f-dl) (map) caps0) false)
+        (chk "9.17 getaddrinfo( file auto-exempted when dns_live=false" (ccx-ftlc-eligible? (list f-dns) (map) caps0) false)
+        (chk "9.18 both become eligible automatically once future FTLC caps flip true"
+             (and (ccx-ftlc-eligible? (list f-dl) (map) caps1)
+                  (ccx-ftlc-eligible? (list f-dns) (map) caps1)) true))
+      (finally (try (fs/rm td) (catch _ nil))))))
+
+; 10. Embedded zero-GCC self-hosting Stage-1 C89 backend (--stage1)
+(when (and (= (sys/os) "linux") (= (sys/arch) "x86_64"))
+  (let ((td (fs/mktemp "shimu_s1_ccx_" true))
+        (cd (fs/mktemp "shimu_s1_cache_" true)))
+    (try
+      (do
+        (let ((cf (path/join td "c89.c"))
+              (bf (path/join td "c89")))
+          (fs/write cf "#include <stdio.h>\n#include <math.h>\n#define ADD(a,b) ((a)+(b))\ntypedef struct { int x; double y; } P;\nint main(void){ P p; p.x = ADD(20, 22); p.y = sqrt(25.0); printf(\"%d:%.1f\", p.x, p.y); return 0; }\n")
+          (let ((out (ccx/compile (list cf) bf (map "stage1" true "cache_dir" cd)))
+                (sh-err (try (do (ccx/compile (list cf) (path/join td "a.so") (map "stage1" true "shared" true "cache_dir" cd)) "") (catch e (to-str e)))))
+            (chk "10.1 stage1 compiles real C89 (stdio/math/struct/double/macros)" (fs/file? out) true)
+            (chk "10.2 stage1 binary executes with exact output" (get (proc/run (list out)) "out") "42:5.0")
+            (chk "10.3 stage1 rejects -shared fail-closed" (str/contains? sh-err "static W^X ELF64") true)
+            (let ((b1 (ccx/compile-cached "s1t" (list cf) (map "stage1" true "cache_dir" cd)))
+                  (b2 (ccx/compile-cached "s1t" (list cf) (map "stage1" true "cache_dir" cd))))
+              (chk "10.4 stage1 compile-cached reuses cached binary" b1 b2)
+              (chk "10.5 stage1 cached binary executes cleanly" (get (proc/run (list b1)) "out") "42:5.0"))))
+        (let ((c99f (path/join td "c99.c"))
+              (b99  (path/join td "c99"))
+              (bmac (path/join td "c99_mac"))
+              (bwin (path/join td "c99_win.exe")))
+          (fs/write c99f "#include <stdio.h>\ntypedef struct { int a; double b; } Pair;\nint main(void){ int s = 0; for (int i = 1; i <= 6; i++) s += i; Pair *p = &(Pair){ .a = s * 2, .b = 2.5 }; printf(\"%d:%.1f\", p->a, p->b); return 0; }\n")
+          (let ((out (ccx/compile (list c99f) b99 (map "stage2" true "cache_dir" cd)))
+                (sh-err (try (do (ccx/compile (list c99f) (path/join td "a.so") (map "stage2" true "shared" true "cache_dir" cd)) "") (catch e (to-str e)))))
+            (chk "11.1 stage2 compiles real C99 (for-init/compound-lit/designated/double/libc.so.6)" (fs/file? out) true)
+            (chk "11.2 stage2 dynamic ELF64 executes with exact output" (get (proc/run (list out)) "out") "42:2.5")
+            (chk "11.3 stage2 rejects -shared fail-closed" (str/contains? sh-err "no -shared") true)
+            (let ((c1 (ccx/compile-cached "s2t" (list c99f) (map "stage2" true "cache_dir" cd)))
+                  (c2 (ccx/compile-cached "s2t" (list c99f) (map "stage2" true "cache_dir" cd))))
+              (chk "11.4 stage2 compile-cached reuses cached binary" c1 c2)
+              (chk "11.5 stage2 cached binary executes cleanly" (get (proc/run (list c1)) "out") "42:2.5"))
+            (ccx/compile (list c99f) bmac (map "stage2" true "target" "macos-arm64" "cache_dir" cd))
+            (ccx/compile (list c99f) bwin (map "stage2" true "target" "windows-x86_64" "cache_dir" cd))
+            (let ((mb (fs/read-bytes bmac))
+                  (wb (fs/read-bytes bwin)))
+              (chk "11.6 stage2 cross-emits Apple Silicon Mach-O 64" (and (>= (len mb) 64) (= (nth mb 0) 207) (= (nth mb 1) 250) (= (nth mb 2) 237) (= (nth mb 3) 254)) true)
+              (chk "11.7 stage2 cross-emits Windows PE32+ .exe" (and (>= (len wb) 64) (= (nth wb 0) 77) (= (nth wb 1) 90)) true)))))
+      (finally
+        (try (fs/rm td) (catch _ nil))
+        (try (fs/rm cd) (catch _ nil))))))
+
 (println (str "src/tools/test_cc_expert.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
 (if (> FAIL 0) (sys/exit 1) (sys/exit 0))

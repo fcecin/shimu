@@ -2976,19 +2976,48 @@ if command -v node >/dev/null 2>&1; then
   assert_eq "embedded JS engine in shimu.cmd matches native C (Ed25519 + SHA-256 + sandbox)" "$POLY_JS_GOT" "$POLY_C_WANT"
 fi
 
-# ---- Plane 3: Zero-GCC Stage-1 Bootstrap + ARM64 ELF64 & Signed Mach-O -----
-echo "--- Zero-GCC Stage-1 Bootstrap + ARM64 ELF64 / macOS Signed Mach-O ---"
+# ---- Plane 3: Zero-GCC Self-Hosting Stage-1 C89 -> Stage-2 C99 Bootstrap + ARM64 ELF64 & Signed Mach-O -----
+echo "--- Zero-GCC Stage-1 -> Stage-2 C99 Bootstrap (Bit-Exact Fixpoints) + ARM64 ELF64 / macOS Signed Mach-O ---"
 if [ "$(uname -s 2>/dev/null || true)" = "Linux" ] && [ "$(uname -m 2>/dev/null || true)" = "x86_64" ]; then
-  S1_BIN="$TMP/shimu-stage1-test"
-  S1_META=$("$C1" --deny c-compiler --json --bootstrap "$S1_BIN")
-  assert_contains "zero-GCC --bootstrap succeeds under --deny c-compiler" "$S1_META" '"runtime":"stage1-elf64"'
-  assert_contains "zero-GCC --bootstrap marks verified:true" "$S1_META" '"verified":true'
-  assert_eq "zero-GCC Stage-1 ELF64 executes recursive fib(18) natively" \
-    "$("$S1_BIN" -p '(do (defn fib (n) (if (<= n 1) n (+ (fib (- n 1)) (fib (- n 2))))) (fib 18))')" "2584"
-  assert_eq "zero-GCC Stage-1 ELF64 native SHA-256 matches FIPS 180-4" \
-    "$("$S1_BIN" -p '(hash/sha256 "hello")')" '"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"'
-  assert_contains "zero-GCC Stage-1 ELF64 enforces --deny fs-read" \
-    "$("$S1_BIN" --deny fs-read --json -e '(fs/read "/etc/hosts")' || true)" '"ok":false'
+  S2_BIN="$TMP/shimu-stage2-test"
+  S2_META=$("$C1" --deny c-compiler --json --bootstrap "$S2_BIN")
+  assert_contains "zero-GCC --bootstrap succeeds under --deny c-compiler (stage2-c99)" "$S2_META" '"runtime":"stage2-c99"'
+  assert_contains "zero-GCC --bootstrap proves bit-exact Stage-1 fixpoint" "$S2_META" '"s1_fixpoint":true'
+  assert_contains "zero-GCC --bootstrap proves bit-exact Stage-2 fixpoint" "$S2_META" '"s2_fixpoint":true'
+  assert_contains "zero-GCC --bootstrap marks fixpoint:true" "$S2_META" '"fixpoint":true'
+  assert_contains "zero-GCC --bootstrap marks verified:true" "$S2_META" '"verified":true'
+  assert_contains "zero-GCC --bootstrap passes C99 smoke test" "$S2_META" '"smoke_out":"sum=55 sorted=3,19,100 bf=5,21,-3 d=19.0 bs=78563412 match=1"'
+  assert_eq "zero-GCC --bootstrap installs companion Stage-2 + Stage-1 sysroot" \
+    "$([ -f "${S2_BIN}.sysroot/s1_libc.c" ] && [ -f "${S2_BIN}.sysroot/include/stdio.h" ] && [ -x "${S2_BIN}.sysroot/stage1" ] && echo ok)" "ok"
+  S2_DIAG=$("$C1" --deny c-compiler --bootstrap "$TMP/shimu-stage2-diag")
+  assert_contains "zero-GCC --bootstrap stdout prints triple-stage fixpoint proof" "$S2_DIAG" "BIT-EXACT SELF-HOSTING FIXPOINT"
+  cat > "$TMP/s1_real_c89.c" <<'EOF'
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+#define MUL(a,b) ((a)*(b))
+typedef struct { int x; double y; } Pt;
+int main(void) {
+  Pt p; p.x = MUL(6, 7); p.y = sqrt(16.0);
+  printf("stage1=%d,%.1f\n", p.x, p.y);
+  return 0;
+}
+EOF
+  "$C1" --deny c-compiler --cc --stage1 --cache-dir "$TMP/s1_cc_cache" "$TMP/s1_real_c89.c" -o "$TMP/s1_real_c89"
+  assert_eq "shimu --deny c-compiler --cc --stage1 compiles & runs real C89" "$("$TMP/s1_real_c89")" "stage1=42,4.0"
+  cat > "$TMP/s2_real_c99.c" <<'EOF'
+#include <stdio.h>
+typedef struct { int x; double y; } Pt2;
+int main(void) {
+  int sum = 0;
+  for (int i = 1; i <= 6; i++) sum += i;
+  Pt2 *p = &(Pt2){ .x = sum * 2, .y = 3.5 };
+  printf("stage2=%d,%.1f\n", p->x, p->y);
+  return 0;
+}
+EOF
+  "$C1" --deny c-compiler --cc --stage2 --cache-dir "$TMP/s1_cc_cache" "$TMP/s2_real_c99.c" -o "$TMP/s2_real_c99"
+  assert_eq "shimu --deny c-compiler --cc --stage2 compiles & runs real C99" "$("$TMP/s2_real_c99")" "stage2=42,3.5"
 fi
 
 if command -v python3 >/dev/null 2>&1; then
@@ -3858,6 +3887,8 @@ assert_eq "in-process (cc/recon) + (cc/build) survive SHIMU_GC_STRESS=1" \
   "$(SHIMU_GC_STRESS=1 "$C1" -p "(let ((r (cc/recon)) (b (cc/build (map \"src\" \"$TMP/cc_auto_c99.c\" \"cache\" \"gc_stress\" \"cache_dir\" \"$TMP/cc_cache\")))) (list (get r \"ready\") (fs/file? b)))")" "(true true)"
 assert_contains "base/cc/stage1 zero-GCC Stage-0 -> Stage-1 C89 bootstrap self-test" \
   "$("$C1" --deny c-compiler "$DIR/base/cc/stage1/test_stage1.shimu")" "FAILED=0"
+assert_contains "base/cc/stage2 zero-GCC Stage-1 -> Stage-2 C99 fixpoint, shimu.c compile & 4-target cross-emit" \
+  "$("$C1" --deny c-compiler "$DIR/base/cc/stage2/test_stage2.shimu")" "FAILED=0"
 
 printf '=== Dual-runtime parent<->child capability IPC pipe (--ipc-fds, proc/ipc-*, ipc/*) ===\n'
 cat > "$TMP/ipc_echo.shimu" <<'EOF'

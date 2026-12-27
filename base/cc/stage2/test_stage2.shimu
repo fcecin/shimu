@@ -1,0 +1,563 @@
+#!/usr/bin/env shimu
+; ============================================================================
+; base/cc/stage2/test_stage2.shimu — Zero-GCC Stage-2 C99 Compiler Test Suite
+;
+; Verifies the full zero-GCC bootstrap and multi-target self-hosting pipeline:
+;   1. Stage-0 (cc/compile) -> Stage-1 -> Stage-2 gen1 -> gen2 -> gen3
+;      bit-exact SHA-256 self-hosting C99 fixpoint (zero host gcc/clang/as/ld).
+;   2. 15-feature C99 torture test compiled and live-executed by s2_gen3.
+;   3. --static Linux x86_64 mode (no PT_INTERP/PT_DYNAMIC/libc.so.6, live run).
+;   4. Live 43.7K-line shimu.c self-compilation and native execution proof.
+;   5. All-4-target cross-compilation structural verification
+;      (linux-x86_64, linux-arm64, macos-arm64, windows-x86_64).
+; ============================================================================
+
+(def PASS 0)
+(def FAIL 0)
+
+(defn check (label got want)
+  (if (= got want)
+    (set! PASS (+ PASS 1))
+    (do
+      (set! FAIL (+ FAIL 1))
+      (eprintln (str "FAIL [" label "]: got=[" got "] want=[" want "]")))))
+
+(defn u16-le (bs off)
+  (bytes/unpack-le (list/slice bs off (+ off 2))))
+
+(defn u32-le (bs off)
+  (bytes/unpack-le (list/slice bs off (+ off 4))))
+
+(defn u64-le (bs off)
+  (bytes/unpack-le (list/slice bs off (+ off 8))))
+
+(defn has-bytes? (haystack needle)
+  (>= (bytes/index-of haystack needle) 0))
+
+(defn has-ascii? (haystack s)
+  (has-bytes? haystack (str/to-bytes s)))
+
+(defn elf-phdr-types (bs)
+  (let ((phoff (u64-le bs 32))
+        (phentsize (u16-le bs 54))
+        (phnum (u16-le bs 56)))
+    (list/map (fn (i) (u32-le bs (+ phoff (* i phentsize))))
+              (range phnum))))
+
+(def SELF_DIR
+  (let ((sd (sys/script-dir)))
+    (if (and (str? sd) (> (str/len sd) 0) (fs/file? (path/join sd "stage2.c")))
+      sd
+      (let ((dh (try SHIMU_HOME
+                  (catch _
+                    (let ((eh (env/get "SHIMU_HOME" "")))
+                      (if (> (str/len eh) 0) eh (sys/home)))))))
+        (if (and (str? dh) (> (str/len dh) 0) (fs/file? (path/join dh "base" "cc" "stage2" "stage2.c")))
+          (path/join dh "base" "cc" "stage2")
+          "base/cc/stage2")))))
+
+(def CC_DIR (path/dirname SELF_DIR))
+(def S1_DIR (path/join CC_DIR "stage1"))
+
+; Gracefully skip native Linux x86_64 bootstrap on non-Linux-x86_64 hosts
+(if (not (and (= (sys/os) "linux") (or (= (sys/arch) "x86_64") (= (sys/arch) "amd64"))))
+  (do
+    (println (str "test_stage2: PASSED=0 FAILED=0 (skipped on " (sys/os) "/" (sys/arch) ")"))
+    (sys/exit 0))
+  nil)
+
+(def TMP (fs/mktemp "shimu_stage2_test_" true))
+
+(def S1_SRC (path/join S1_DIR "stage1.c0"))
+(def S1_LIBC (path/join S1_DIR "s1_libc.c"))
+(def S1_SYSROOT (path/join S1_DIR "sysroot"))
+(def S2_SRC (path/join SELF_DIR "stage2.c"))
+(def S2_SYSROOT (path/join SELF_DIR "sysroot"))
+
+(def S1_BIN (path/join TMP "s1"))
+(def S2_GEN1 (path/join TMP "s2_gen1"))
+(def S2_GEN2 (path/join TMP "s2_gen2"))
+(def S2_GEN3 (path/join TMP "s2_gen3"))
+
+(try
+  (do
+    ; ========================================================================
+    ; 1. Stage-0 -> Stage-1 -> Stage-2 Zero-GCC Self-Hosting Fixpoint
+    ; ========================================================================
+    (let ((s1-bytes (cc/compile (fs/read S1_SRC) (map "target" "linux-x86_64"))))
+      (check "Stage-0 cc/compile produces Stage-1 ELF bytes" (> (len s1-bytes) 4096) true)
+      (fs/write-bytes S1_BIN s1-bytes)
+      (fs/chmod S1_BIN "0755")
+      (check "Stage-1 binary written and exists" (fs/file? S1_BIN) true))
+
+    (let ((r1 (proc/run (list S1_BIN "-I" S1_SYSROOT S1_LIBC S2_SRC "-o" S2_GEN1))))
+      (check "Stage-1 compiles stage2.c -> s2_gen1 (rc=0)" (get r1 "code") 0)
+      (when (not (= (get r1 "code") 0))
+        (eprintln (str "s1 -> s2_gen1 stderr: " (get r1 "err" ""))))
+      (check "s2_gen1 binary exists" (fs/file? S2_GEN1) true))
+
+    (let ((r2 (proc/run (list S2_GEN1 "-I" S2_SYSROOT S2_SRC "-o" S2_GEN2))))
+      (check "s2_gen1 compiles stage2.c -> s2_gen2 (rc=0)" (get r2 "code") 0)
+      (when (not (= (get r2 "code") 0))
+        (eprintln (str "s2_gen1 -> s2_gen2 stderr: " (get r2 "err" ""))))
+      (check "s2_gen2 binary exists" (fs/file? S2_GEN2) true))
+
+    (let ((r3 (proc/run (list S2_GEN2 "-I" S2_SYSROOT S2_SRC "-o" S2_GEN3))))
+      (check "s2_gen2 compiles stage2.c -> s2_gen3 (rc=0)" (get r3 "code") 0)
+      (when (not (= (get r3 "code") 0))
+        (eprintln (str "s2_gen2 -> s2_gen3 stderr: " (get r3 "err" ""))))
+      (check "s2_gen3 binary exists" (fs/file? S2_GEN3) true))
+
+    (let ((b2 (fs/read-bytes S2_GEN2))
+          (b3 (fs/read-bytes S2_GEN3)))
+      (let ((h2 (hash/sha256-bytes b2))
+            (h3 (hash/sha256-bytes b3)))
+        (check "s2_gen2 non-empty ELF" (> (len b2) 4096) true)
+        (check "s2_gen2 SHA-256 length == 64" (str/len h2) 64)
+        (check "Stage-2 self-hosting bit-exact SHA-256 fixpoint (gen2 == gen3)" h2 h3)))
+
+    (let ((rv (proc/run (list S2_GEN3 "--version"))))
+      (check "s2_gen3 --version exits 0" (get rv "code") 0)
+      (check "s2_gen3 --version prints shimu-stage2"
+             (str/contains? (get rv "out" "") "shimu-stage2") true))
+
+    ; ========================================================================
+    ; 2. 15-Feature C99 Torture Test (compiled & live-executed by s2_gen3)
+    ; ========================================================================
+    (def TORTURE_C (path/join TMP "torture_c99.c"))
+    (def TORTURE_BIN (path/join TMP "torture_c99"))
+    (fs/write TORTURE_C
+      (str "#include <stdio.h>\n"
+           "#include <stdlib.h>\n"
+           "#include <stdint.h>\n"
+           "#include <stddef.h>\n"
+           "#include <stdarg.h>\n"
+           "#include <string.h>\n"
+           "\n"
+           "/* 1. Preprocessor: #, ##, __VA_ARGS__, Blue Paint, #if/#elif/defined(), #pragma pack */\n"
+           "#define STR(x) #x\n"
+           "#define XSTR(x) STR(x)\n"
+           "#define CAT(a, b) a ## b\n"
+           "#define VER_NUM 99\n"
+           "#define FMT_VA(buf, sz, fmt, ...) snprintf((buf), (sz), (fmt), __VA_ARGS__)\n"
+           "\n"
+           "static int bp_inc(int x) { return x + 10; }\n"
+           "#define bp_inc(x) bp_inc((x) + 5)\n"
+           "\n"
+           "#define FEAT_A 2\n"
+           "#if defined(FEAT_MISSING)\n"
+           "#define COND_PICK 1\n"
+           "#elif defined(FEAT_A) && (FEAT_A * 3 == 6)\n"
+           "#define COND_PICK 42\n"
+           "#else\n"
+           "#define COND_PICK 99\n"
+           "#endif\n"
+           "\n"
+           "#pragma pack(push, 1)\n"
+           "typedef struct {\n"
+           "  char tag;\n"
+           "  int  val;\n"
+           "  char tail;\n"
+           "} Packed6;\n"
+           "#pragma pack(pop)\n"
+           "\n"
+           "typedef struct {\n"
+           "  char tag;\n"
+           "  int  val;\n"
+           "  char tail;\n"
+           "} Unpacked12;\n"
+           "\n"
+           "typedef struct {\n"
+           "  int a;\n"
+           "  int b;\n"
+           "  int c;\n"
+           "} Box;\n"
+           "\n"
+           "typedef struct {\n"
+           "  int s : 5;\n"
+           "  unsigned int u : 6;\n"
+           "  int neg : 4;\n"
+           "  unsigned int hi : 5;\n"
+           "} Bits;\n"
+           "\n"
+           "static const int g_desig[6] = { [1] = 10, [4] = 40, [5] = 50 };\n"
+           "\n"
+           "typedef int (*BinOp)(int, int);\n"
+           "static int op_add(int x, int y) { return x + y; }\n"
+           "static int op_sub(int x, int y) { return x - y; }\n"
+           "static int op_mul(int x, int y) { return x * y; }\n"
+           "static BinOp g_ops[3] = { op_add, op_sub, op_mul };\n"
+           "\n"
+           "static int box_sum(const Box *p) { return p->a + p->b + p->c; }\n"
+           "\n"
+           "static int next_seq(void) {\n"
+           "  static int seq = 100;\n"
+           "  seq += 7;\n"
+           "  return seq;\n"
+           "}\n"
+           "\n"
+           "static int cmp_int(const void *a, const void *b) {\n"
+           "  int ia = *(const int *)a;\n"
+           "  int ib = *(const int *)b;\n"
+           "  return (ia > ib) - (ia < ib);\n"
+           "}\n"
+           "\n"
+           "static int fmt_twice(char *b1, size_t n1, char *b2, size_t n2, const char *fmt, ...) {\n"
+           "  va_list ap, cp;\n"
+           "  va_start(ap, fmt);\n"
+           "  va_copy(cp, ap);\n"
+           "  int r1 = vsnprintf(b1, n1, fmt, ap);\n"
+           "  int r2 = vsnprintf(b2, n2, fmt, cp);\n"
+           "  va_end(cp);\n"
+           "  va_end(ap);\n"
+           "  return (r1 == r2 && strcmp(b1, b2) == 0) ? r1 : -1;\n"
+           "}\n"
+           "\n"
+           "static long vsum_gp(int n, va_list ap) {\n"
+           "  long tot = 0;\n"
+           "  for (int i = 0; i < n; i++) tot += va_arg(ap, long);\n"
+           "  return tot;\n"
+           "}\n"
+           "\n"
+           "static long sum10_gp(int n, ...) {\n"
+           "  va_list ap;\n"
+           "  va_start(ap, n);\n"
+           "  long tot = vsum_gp(n, ap);\n"
+           "  va_end(ap);\n"
+           "  return tot;\n"
+           "}\n"
+           "\n"
+           "static double sum10_fp(int n, ...) {\n"
+           "  va_list ap;\n"
+           "  va_start(ap, n);\n"
+           "  double tot = 0.0;\n"
+           "  for (int i = 0; i < n; i++) tot += va_arg(ap, double);\n"
+           "  va_end(ap);\n"
+           "  return tot;\n"
+           "}\n"
+           "\n"
+           "int main(void) {\n"
+           "  /* Preprocessor checks */\n"
+           "  if (strcmp(STR(stage2_tok), \"stage2_tok\") != 0) return 10;\n"
+           "  if (strcmp(XSTR(VER_NUM), \"99\") != 0) return 11;\n"
+           "  int CAT(var_, 77) = 77;\n"
+           "  if (var_77 != 77) return 12;\n"
+           "  char vabuf[32];\n"
+           "  FMT_VA(vabuf, sizeof(vabuf), \"%s=%d,%d\", \"va\", 11, 22);\n"
+           "  if (strcmp(vabuf, \"va=11,22\") != 0) return 13;\n"
+           "  if (bp_inc(7) != 22) return 14;\n"
+           "  int bp_v = 30;\n"
+           "#define bp_v (bp_v + 12)\n"
+           "  if (bp_v != 42) return 15;\n"
+           "#undef bp_v\n"
+           "  if (COND_PICK != 42) return 16;\n"
+           "\n"
+           "  /* #pragma pack + offsetof */\n"
+           "  if (sizeof(Packed6) != 6 || offsetof(Packed6, val) != 1 || offsetof(Packed6, tail) != 5) return 17;\n"
+           "  if (sizeof(Unpacked12) != 12 || offsetof(Unpacked12, val) != 4 || offsetof(Unpacked12, tail) != 8) return 18;\n"
+           "  Packed6 pk = { 'P', 0x12345678, 'Z' };\n"
+           "  if (pk.tag != 'P' || pk.val != 0x12345678 || pk.tail != 'Z') return 19;\n"
+           "\n"
+           "  /* C99 for-init decls + mixed declarations/statements */\n"
+           "  int fsum = 0;\n"
+           "  for (int i = 1; i <= 5; i++) fsum += i;\n"
+           "  int after_stmt = fsum * 2;\n"
+           "  for (int i = 0; i < 3; i++) after_stmt += i;\n"
+           "  if (fsum != 15 || after_stmt != 33) return 20;\n"
+           "\n"
+           "  /* Compound literals, designated .field & [idx] initializers, struct copy */\n"
+           "  Box b1 = (Box){ .c = 20, .a = 9, .b = 13 };\n"
+           "  Box b2;\n"
+           "  b2 = b1;\n"
+           "  b1.a = 1;\n"
+           "  if (b2.a != 9 || b2.b != 13 || b2.c != 20) return 21;\n"
+           "  if (box_sum(&(Box){ .a = 3, .b = 7, .c = 11 }) != 21) return 22;\n"
+           "  int l_desig[5] = { [2] = 25, [0] = 5, [4] = 45 };\n"
+           "  if (g_desig[0] != 0 || g_desig[1] != 10 || g_desig[3] != 0 || g_desig[4] != 40 || g_desig[5] != 50) return 23;\n"
+           "  if (l_desig[0] != 5 || l_desig[1] != 0 || l_desig[2] != 25 || l_desig[3] != 0 || l_desig[4] != 45) return 24;\n"
+           "\n"
+           "  /* Signed & unsigned bitfields */\n"
+           "  Bits bf;\n"
+           "  bf.s = -7;\n"
+           "  bf.u = 45;\n"
+           "  bf.neg = -5;\n"
+           "  bf.hi = 29;\n"
+           "  if (bf.s != -7 || bf.u != 45U || bf.neg != -5 || bf.hi != 29U) return 25;\n"
+           "  bf.s = 12;\n"
+           "  if (bf.s != 12 || bf.u != 45U) return 26;\n"
+           "\n"
+           "  /* Nested switch, do/while, goto/labels, local static */\n"
+           "  int sw_acc = 0;\n"
+           "  for (int r = 0; r < 3; r++) {\n"
+           "    switch (r) {\n"
+           "      case 0:\n"
+           "        switch (r + 1) {\n"
+           "          case 1: sw_acc += 10;\n"
+           "          case 2: sw_acc += 5; break;\n"
+           "          default: sw_acc += 99; break;\n"
+           "        }\n"
+           "        break;\n"
+           "      case 1:\n"
+           "        switch (r + 5) {\n"
+           "          case 5: sw_acc += 100; break;\n"
+           "          default: sw_acc += 20; break;\n"
+           "        }\n"
+           "        break;\n"
+           "      default:\n"
+           "        sw_acc += 7;\n"
+           "        break;\n"
+           "    }\n"
+           "  }\n"
+           "  if (sw_acc != 42) return 27;\n"
+           "\n"
+           "  int dw = 0, dcnt = 0;\n"
+           "  do { dcnt++; dw += dcnt * 3; } while (dcnt < 4);\n"
+           "  if (dcnt != 4 || dw != 30) return 28;\n"
+           "\n"
+           "  int gstep = 0;\n"
+           "goto_loop:\n"
+           "  gstep++;\n"
+           "  if (gstep < 3) goto goto_loop;\n"
+           "  goto skip_fail;\n"
+           "  return 99;\n"
+           "skip_fail:\n"
+           "  if (gstep != 3) return 29;\n"
+           "  if (next_seq() != 107 || next_seq() != 114 || next_seq() != 121) return 30;\n"
+           "\n"
+           "  /* Multi-dim arrays, pointer subtraction, sizeof(array) NOT decayed to 8 */\n"
+           "  int grid[3][4] = {\n"
+           "    { 1,  2,  3,  4 },\n"
+           "    { 5,  6,  7,  8 },\n"
+           "    { 9, 10, 11, 12 }\n"
+           "  };\n"
+           "  int *p0 = &grid[0][1];\n"
+           "  int *p1 = &grid[2][3];\n"
+           "  ptrdiff_t pdiff = p1 - p0;\n"
+           "  if (pdiff != 10 || grid[1][2] != 7) return 31;\n"
+           "  if (sizeof(grid) != 48 || sizeof(grid[0]) != 16) return 32;\n"
+           "  char fixed_buf[19];\n"
+           "  if (sizeof(fixed_buf) != 19) return 33;\n"
+           "\n"
+           "  /* Global function-pointer arrays */\n"
+           "  if (g_ops[0](10, 4) != 14 || g_ops[1](10, 4) != 6 || g_ops[2](10, 4) != 40) return 34;\n"
+           "\n"
+           "  /* float/double/unsigned-64-bit round-trip + bswap32 + bswap64 */\n"
+           "  double da = 3.25, db = 1.75;\n"
+           "  double dc = (da + db) * 4.5 - 0.5;\n"
+           "  float fc = (float)dc + 0.5f;\n"
+           "  if ((int)(fc * 2.0f) != 45) return 35;\n"
+           "  uint64_t u64 = 0xA400000000000000ULL;\n"
+           "  double du = (double)u64;\n"
+           "  uint64_t u64_rt = (uint64_t)du;\n"
+           "  if (u64_rt != u64) return 36;\n"
+           "  uint32_t bs32 = __builtin_bswap32(0x12345678U);\n"
+           "  uint64_t bs64 = __builtin_bswap64(0x0102030405060708ULL);\n"
+           "  if (bs32 != 0x78563412U || bs64 != 0x0807060504030201ULL) return 37;\n"
+           "\n"
+           "  /* qsort callback */\n"
+           "  int qarr[7] = { 42, -3, 17, 0, 99, 5, -10 };\n"
+           "  qsort(qarr, 7, sizeof(int), cmp_int);\n"
+           "  if (qarr[0] != -10 || qarr[1] != -3 || qarr[3] != 5 || qarr[6] != 99) return 38;\n"
+           "\n"
+           "  /* va_start + va_copy + vsnprintf + 10-arg GP & 10-arg FP va_arg */\n"
+           "  char vb1[64], vb2[64];\n"
+           "  if (fmt_twice(vb1, sizeof(vb1), vb2, sizeof(vb2), \"%s:%d:%d\", \"vc\", 7, 13) != 7) return 39;\n"
+           "  if (strcmp(vb1, \"vc:7:13\") != 0 || strcmp(vb2, \"vc:7:13\") != 0) return 40;\n"
+           "  long gp10 = sum10_gp(10, 1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L);\n"
+           "  if (gp10 != 55L) return 41;\n"
+           "  double fp10 = sum10_fp(10, 0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5);\n"
+           "  if (fp10 < 49.99 || fp10 > 50.01) return 42;\n"
+           "\n"
+           "  /* realpath(\".\", NULL) via Stage-2 sysroot */\n"
+           "  char *rp = realpath(\".\", NULL);\n"
+           "  int rp_ok = (rp != NULL && rp[0] == '/' && strlen(rp) > 0) ? 1 : 0;\n"
+           "  if (!rp_ok) return 43;\n"
+           "  free(rp);\n"
+           "\n"
+           "  /* stderr external data access + exact stdout */\n"
+           "  fprintf(stderr, \"STAGE2_STDERR_OK\\n\");\n"
+           "  printf(\"STAGE2_TORTURE_OK gp=%ld fp=%.1f bs32=%08x rp=%d\\n\", gp10, fp10, bs32, rp_ok);\n"
+           "  return 0;\n"
+           "}\n"))
+
+    (let ((rc (proc/run (list S2_GEN3 "-I" S2_SYSROOT TORTURE_C "-o" TORTURE_BIN))))
+      (check "s2_gen3 compiles 15-feature C99 torture test (rc=0)" (get rc "code") 0)
+      (when (not (= (get rc "code") 0))
+        (eprintln (str "torture compile stderr: " (get rc "err" ""))))
+      (when (= (get rc "code") 0)
+        (let ((rr (proc/run (list TORTURE_BIN))))
+          (check "C99 torture test exits 0" (get rr "code") 0)
+          (check "C99 torture test exact stdout"
+                 (get rr "out" "")
+                 "STAGE2_TORTURE_OK gp=55 fp=50.0 bs32=78563412 rp=1\n")
+          (check "C99 torture test exact stderr"
+                 (get rr "err" "")
+                 "STAGE2_STDERR_OK\n"))))
+
+    ; ========================================================================
+    ; 3. --static Mode Test (Linux x86_64)
+    ; ========================================================================
+    (def STATIC_C (path/join TMP "static_c99.c"))
+    (def STATIC_BIN (path/join TMP "static_c99"))
+    (fs/write STATIC_C
+      (str "#include <stdio.h>\n"
+           "#include <stdint.h>\n"
+           "typedef struct { int x; int y; } Pt;\n"
+           "int main(void) {\n"
+           "  int acc = 0;\n"
+           "  for (int i = 1; i <= 6; i++) acc += i;\n"
+           "  Pt p = (Pt){ .y = 19, .x = 23 };\n"
+           "  uint32_t swapped = __builtin_bswap32(0x11223344U);\n"
+           "  printf(\"STATIC_OK sum=%d pt=%d bs=%08x\\n\", acc, p.x + p.y, swapped);\n"
+           "  return 0;\n"
+           "}\n"))
+
+    (let ((rc (proc/run (list S2_GEN3 "--static" "-I" S2_SYSROOT S1_LIBC STATIC_C "-o" STATIC_BIN))))
+      (check "s2_gen3 --static compiles C99 + s1_libc.c (rc=0)" (get rc "code") 0)
+      (when (not (= (get rc "code") 0))
+        (eprintln (str "static compile stderr: " (get rc "err" ""))))
+      (when (= (get rc "code") 0)
+        (let ((sb (fs/read-bytes STATIC_BIN)))
+          (let ((ph-types (elf-phdr-types sb)))
+            (check "--static ELF64 magic" (bytes/starts-with? sb (list 127 69 76 70)) true)
+            (check "--static ELF64 class == 2" (nth sb 4) 2)
+            (check "--static ELF64 e_machine == 62 (x86_64)" (u16-le sb 18) 62)
+            (check "--static ELF64 has NO PT_INTERP (type 3)" (list/contains? ph-types 3) false)
+            (check "--static ELF64 has NO PT_DYNAMIC (type 2)" (list/contains? ph-types 2) false)
+            (check "--static ELF64 has NO libc.so.6 ref" (has-ascii? sb "libc.so.6") false)
+            (check "--static ELF64 has NO ld-linux ref" (has-ascii? sb "ld-linux") false)))
+        (let ((rr (proc/run (list STATIC_BIN))))
+          (check "--static binary exits 0" (get rr "code") 0)
+          (check "--static binary exact stdout"
+                 (get rr "out" "")
+                 "STATIC_OK sum=21 pt=42 bs=44332211\n"))))
+
+    ; ========================================================================
+    ; 4. Live 43.7K-Line shimu.c Self-Compilation Proof (Linux x86_64)
+    ; ========================================================================
+    (def SHIMU_C (path/join TMP "shimu.c"))
+    (def SHIMU_NATIVE (path/join TMP "shimu-native"))
+    (let ((c-src (self/emit-c)))
+      (check "self/emit-c returns full shimu.c source (>500 KiB)" (> (str/len c-src) 500000) true)
+      (fs/write SHIMU_C c-src))
+
+    (let ((rc (proc/run (list S2_GEN3 "-I" S2_SYSROOT SHIMU_C "-o" SHIMU_NATIVE))))
+      (check "s2_gen3 compiles all of shimu.c -> shimu-native (rc=0)" (get rc "code") 0)
+      (when (not (= (get rc "code") 0))
+        (eprintln (str "shimu.c compile stderr: " (get rc "err" ""))))
+      (when (= (get rc "code") 0)
+        (check "shimu-native binary exists" (fs/file? SHIMU_NATIVE) true)
+        (let ((r-ver (proc/run (list SHIMU_NATIVE "--version")))
+              (r-add (proc/run (list SHIMU_NATIVE "-p" "(+ 40 2)")))
+              (r-sha (proc/run (list SHIMU_NATIVE "-p" "(hash/sha256 \"hello\")")))
+              (r-re  (proc/run (list SHIMU_NATIVE "-p" "(re/match? \"^[a-z]+-[0-9]+$\" \"stage-2\")")))
+              (r-rp  (proc/run (list SHIMU_NATIVE "-p" "(> (str/len (fs/realpath \".\")) 0)"))))
+          (check "shimu-native --version exits 0" (get r-ver "code") 0)
+          (check "shimu-native --version prints 'shimu '"
+                 (str/contains? (get r-ver "out" "") "shimu ") true)
+          (check "shimu-native --version prints '(runtime: c)'"
+                 (str/contains? (get r-ver "out" "") "(runtime: c)") true)
+          (check "shimu-native (+ 40 2) exits 0" (get r-add "code") 0)
+          (check "shimu-native (+ 40 2) -> 42" (str/trim (get r-add "out" "")) "42")
+          (check "shimu-native hash/sha256 exits 0" (get r-sha "code") 0)
+          (check "shimu-native hash/sha256 \"hello\""
+                 (str/trim (get r-sha "out" ""))
+                 "\"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"")
+          (check "shimu-native re/match? exits 0" (get r-re "code") 0)
+          (check "shimu-native re/match? -> true" (str/trim (get r-re "out" "")) "true")
+          (check "shimu-native fs/realpath exits 0" (get r-rp "code") 0)
+          (check "shimu-native fs/realpath -> true" (str/trim (get r-rp "out" "")) "true"))))
+
+    ; ========================================================================
+    ; 5. All-4-Target Cross-Compilation Structural Verification
+    ; ========================================================================
+    (def SMOKE_C (path/join TMP "cross_smoke.c"))
+    (fs/write SMOKE_C
+      (str "#include <stdio.h>\n"
+           "#include <string.h>\n"
+           "typedef struct { int a; int b; } Pair;\n"
+           "static const char *g_tag = \"stage2-cross\";\n"
+           "int main(void) {\n"
+           "  int s = 0;\n"
+           "  for (int i = 1; i <= 5; i++) s += i;\n"
+           "  Pair p = (Pair){ .b = 27, .a = s };\n"
+           "  printf(\"%s:%d:%d\\n\", g_tag, p.a + p.b, (int)strlen(g_tag));\n"
+           "  return 0;\n"
+           "}\n"))
+
+    ; 5a. linux-x86_64
+    (def OUT_LX64 (path/join TMP "smoke_linux_x64"))
+    (let ((rc (proc/run (list S2_GEN3 "--target" "linux-x86_64" "-I" S2_SYSROOT SMOKE_C "-o" OUT_LX64))))
+      (check "cross linux-x86_64 compiles (rc=0)" (get rc "code") 0)
+      (when (= (get rc "code") 0)
+        (let ((bs (fs/read-bytes OUT_LX64)))
+          (check "linux-x86_64 ELF64 magic" (bytes/starts-with? bs (list 127 69 76 70)) true)
+          (check "linux-x86_64 ELF64 class == 2" (nth bs 4) 2)
+          (check "linux-x86_64 e_machine == 62 (EM_X86_64)" (u16-le bs 18) 62)
+          (check "linux-x86_64 interp /lib64/ld-linux-x86-64.so.2"
+                 (has-ascii? bs "/lib64/ld-linux-x86-64.so.2") true)
+          (check "linux-x86_64 imports libc.so.6" (has-ascii? bs "libc.so.6") true))
+        (let ((rr (proc/run (list OUT_LX64))))
+          (check "linux-x86_64 smoke runs (rc=0)" (get rr "code") 0)
+          (check "linux-x86_64 smoke stdout" (get rr "out" "") "stage2-cross:42:12\n"))))
+
+    ; 5b. linux-arm64
+    (def OUT_LA64 (path/join TMP "smoke_linux_arm64"))
+    (let ((rc (proc/run (list S2_GEN3 "--target" "linux-arm64" "-I" S2_SYSROOT SMOKE_C "-o" OUT_LA64))))
+      (check "cross linux-arm64 compiles (rc=0)" (get rc "code") 0)
+      (when (not (= (get rc "code") 0))
+        (eprintln (str "linux-arm64 compile stderr: " (get rc "err" ""))))
+      (when (= (get rc "code") 0)
+        (let ((bs (fs/read-bytes OUT_LA64)))
+          (check "linux-arm64 ELF64 magic" (bytes/starts-with? bs (list 127 69 76 70)) true)
+          (check "linux-arm64 ELF64 class == 2 (64-bit)" (nth bs 4) 2)
+          (check "linux-arm64 e_machine == 183 (EM_AARCH64)" (u16-le bs 18) 183)
+          (check "linux-arm64 interp /lib/ld-linux-aarch64.so.1"
+                 (has-ascii? bs "/lib/ld-linux-aarch64.so.1") true)
+          (check "linux-arm64 imports libc.so.6" (has-ascii? bs "libc.so.6") true))))
+
+    ; 5c. macos-arm64
+    (def OUT_MA64 (path/join TMP "smoke_macos_arm64"))
+    (let ((rc (proc/run (list S2_GEN3 "--target" "macos-arm64" "-I" S2_SYSROOT SMOKE_C "-o" OUT_MA64))))
+      (check "cross macos-arm64 compiles (rc=0)" (get rc "code") 0)
+      (when (not (= (get rc "code") 0))
+        (eprintln (str "macos-arm64 compile stderr: " (get rc "err" ""))))
+      (when (= (get rc "code") 0)
+        (let ((bs (fs/read-bytes OUT_MA64)))
+          (check "macos-arm64 Mach-O 64 magic CF FA ED FE"
+                 (bytes/starts-with? bs (list 207 250 237 254)) true)
+          (check "macos-arm64 CPU_TYPE_ARM64 (0C 00 00 01)"
+                 (list/slice bs 4 8) (list 12 0 0 1))
+          (check "macos-arm64 contains /usr/lib/dyld"
+                 (has-ascii? bs "/usr/lib/dyld") true)
+          (check "macos-arm64 contains /usr/lib/libSystem.B.dylib"
+                 (has-ascii? bs "/usr/lib/libSystem.B.dylib") true)
+          (check "macos-arm64 contains LC_CODE_SIGNATURE SuperBlob FA DE 0C C0"
+                 (has-bytes? bs (list 250 222 12 192)) true)
+          (check "macos-arm64 contains CodeDirectory FA DE 0C 02"
+                 (has-bytes? bs (list 250 222 12 2)) true))))
+
+    ; 5d. windows-x86_64
+    (def OUT_WX64 (path/join TMP "smoke_win_x64.exe"))
+    (let ((rc (proc/run (list S2_GEN3 "--target" "windows-x86_64" "-I" S2_SYSROOT SMOKE_C "-o" OUT_WX64))))
+      (check "cross windows-x86_64 compiles (rc=0)" (get rc "code") 0)
+      (when (not (= (get rc "code") 0))
+        (eprintln (str "windows-x86_64 compile stderr: " (get rc "err" ""))))
+      (when (= (get rc "code") 0)
+        (let ((bs (fs/read-bytes OUT_WX64)))
+          (let ((lfanew (u32-le bs 60)))
+            (check "windows-x86_64 DOS MZ magic" (bytes/starts-with? bs (list 77 90)) true)
+            (check "windows-x86_64 PE\\0\\0 signature"
+                   (list/slice bs lfanew (+ lfanew 4)) (list 80 69 0 0))
+            (check "windows-x86_64 COFF machine == 0x8664" (u16-le bs (+ lfanew 4)) 34404)
+            (check "windows-x86_64 Optional Header magic == 0x020B (PE32+)"
+                   (u16-le bs (+ lfanew 24)) 523)
+            (check "windows-x86_64 imports msvcrt.dll" (has-ascii? bs "msvcrt.dll") true)
+            (check "windows-x86_64 imports KERNEL32.dll" (has-ascii? bs "KERNEL32.dll") true))))))
+  (catch e
+    (set! FAIL (+ FAIL 1))
+    (eprintln (str "UNCAUGHT ERROR: " e))))
+
+(println (str "test_stage2: PASSED=" PASS " FAILED=" FAIL))
+(try (fs/rm TMP) (catch _ nil))
+(when (> FAIL 0) (sys/exit 1))

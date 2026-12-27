@@ -46,7 +46,8 @@ static int resolve_cmd_c(cstr name, uz nlen, char *out_path, uz out_sz, cstr *ou
   for (int i = 0; i < nd; i++) {
     char cand[PATH_MAX + 128];
     struct stat st;
-    snprintf(cand, sizeof(cand), "%s/%.*s.shimu", dirs[i], (int)nlen, name);
+    int cn = snprintf(cand, sizeof(cand), "%s/%.*s.shimu", dirs[i], (int)nlen, name);
+    if (cn < 0 || (uz)cn >= sizeof(cand)) continue;
     if (check_fs_root && g_fs_root) {
       if (!require_fs_root_c(cand, 1)) {
         g_err = 0; if (g_err_msg) g_err_msg[0] = '\0'; g_err_trace_len = 0;
@@ -1476,7 +1477,8 @@ static Val *call_builtin_codecs(cstr name, Val **args, uz argc, Env *env) {
         if (already) continue;
         char full[PATH_MAX + 128];
         struct stat st;
-        snprintf(full, sizeof(full), "%s/%s", dirs[i], fnm);
+        int fn = snprintf(full, sizeof(full), "%s/%s", dirs[i], fnm);
+        if (fn < 0 || (uz)fn >= sizeof(full)) continue;
         if (g_fs_root) {
           if (!require_fs_root_c(full, 1)) {
             g_err = 0; if (g_err_msg) g_err_msg[0] = '\0'; g_err_trace_len = 0;

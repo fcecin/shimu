@@ -31,7 +31,7 @@
               "which" (fn (c) (if (or (= c "apt-get") (= c "curl")) (str "/usr/bin/" c) nil))
               "file?" (fn (p) false)))))
     (chk "Linux apt pkg_manager" (get sv "pkg_manager") "apt")
-    (chk "Linux bare missing_portable includes zig and tcc" (get sv "missing_portable") (list "zig" "tcc"))
+    (chk "Linux bare missing_portable includes zig, tcc, and ftlc" (get sv "missing_portable") (list "zig" "tcc" "ftlc"))
     (chk "Linux apt os_install_cmd includes build-essential and git"
          (and (str/contains? (get sv "os_install_cmd") "sudo apt-get install -y")
               (str/contains? (get sv "os_install_cmd") "build-essential")
@@ -66,7 +66,40 @@
     (chk "Windows portable zig.exe detected"
          (list/contains? (get sv "missing_portable") "zig") false)
     (chk "Windows os_install_cmd uses winget install"
-         (str/contains? (get sv "os_install_cmd") "winget install -e --id Git.Git") true))
+         (str/contains? (get sv "os_install_cmd") "winget install -e --id Git.Git") true)
+    (chk "Windows does not offer unsupported ftlc binary in missing_portable"
+         (list/contains? (get sv "missing_portable") "ftlc") false))
+
+  ; 5. Portable FTLC detection (_data/ftlc/bin/ftlc and ~/.ftlc/bin/ftlc) never falsely satisfies cc
+  (let ((sv1 (powerup/survey (map
+               "os" "linux" "arch" "x86_64" "home" "/home/u" "ext_home" "/home/u/.shimu/ext"
+               "which" (fn (c) nil)
+               "file?" (fn (p) (= p "/home/u/.shimu/ext/_data/ftlc/bin/ftlc")))))
+        (sv2 (powerup/survey (map
+               "os" "macos" "arch" "arm64" "home" "/Users/m" "ext_home" "/Users/m/.shimu/ext"
+               "which" (fn (c) nil)
+               "file?" (fn (p) (= p "/Users/m/.ftlc/bin/ftlc")))))
+        (sv3 (powerup/survey (map
+               "os" "macos" "arch" "x86_64" "home" "/Users/m" "ext_home" "/Users/m/.shimu/ext"
+               "which" (fn (c) nil)
+               "file?" (fn (p) false)))))
+    (chk "ext portable ftlc detected & removed from missing_portable"
+         (list/contains? (get sv1 "missing_portable") "ftlc") false)
+    (chk "portable ftlc does not satisfy general cc powerup"
+         (list/any? (fn (it) (and (= (get it "id") "cc") (get it "ready"))) (get sv1 "items")) false)
+    (chk "user ~/.ftlc/bin/ftlc detected on macOS arm64"
+         (list/contains? (get sv2 "missing_portable") "ftlc") false)
+    (chk "macOS Intel x86_64 does not offer unsupported ftlc binary"
+         (list/contains? (get sv3 "missing_portable") "ftlc") false))
+
+  ; 6. Regression: powerup/install-portable! actually loads ext/lib.shimu into its call scope
+  ;    (does NOT lose ext/install in a nested helper frame!)
+  (let ((err-msg (try
+                   (do (powerup/install-portable! "__nonexistent_powerup_probe__") "")
+                   (catch e (to-str e)))))
+    (chk "powerup/install-portable! resolves ext/lib.shimu and delegates to ext/install"
+         (and (str/contains? err-msg "unknown extension")
+              (not (str/contains? err-msg "ext/lib.shimu unavailable"))) true))
 
   (println (str "test_powerup.shimu: PASSED=" pass " FAILED=" fail))
   (when (> fail 0) (sys/exit 1)))

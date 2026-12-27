@@ -9,7 +9,7 @@
 (def CC_INFO nil)
 
 (defn cc-detect-impl (ctx)
-  (let ((rec (try (cc/recon (map "scan_all" true)) (catch _ nil)))
+  (let ((rec (try (cc/recon (map "scan_all" true "no_cache" true "ext_home" (ext/home))) (catch _ nil)))
         (best (if (map? rec) (get rec "best" nil) nil)))
     (if (map? best)
       (map "ready" true
@@ -32,7 +32,8 @@
         (files (if (list? srcs) srcs (list srcs)))
         (res (assoc o "srcs" files
                       "std" (get o "std" "gnu11")
-                      "opt" (get o "opt" "-O2"))))
+                      "opt" (get o "opt" "-O2")
+                      "ext_home" (get o "ext_home" (ext/home)))))
     (for (k (keys extra))
       (set! res (assoc res k (get extra k))))
     res))
