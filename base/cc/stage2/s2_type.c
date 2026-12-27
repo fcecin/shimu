@@ -4,9 +4,9 @@
 
 #include "s2.h"
 
-S2Type *T_VOID, *T_BOOL, *T_CHAR, *T_UCHAR, *T_SHORT, *T_USHORT;
-S2Type *T_INT, *T_UINT, *T_LONG, *T_ULONG, *T_FLOAT, *T_DOUBLE;
-S2Type *T_CHAR_PTR, *T_VOID_PTR;
+S2Type *S2T_VOID, *S2T_BOOL, *S2T_CHAR, *S2T_UCHAR, *S2T_SHORT, *S2T_USHORT;
+S2Type *S2T_INT, *S2T_UINT, *S2T_LONG, *S2T_ULONG, *S2T_FLOAT, *S2T_DOUBLE;
+S2Type *S2T_CHAR_PTR, *S2T_VOID_PTR;
 
 static int G_SCOPE = 0;
 
@@ -34,20 +34,20 @@ static S2Type *mk_prim(int kind, long sz, long al) {
 void type_init(void) {
   G_SCOPE = 0;
   G_NTDEFS = 0; G_NENUMS = 0; G_NTAGS = 0; G_NLOCS = 0;
-  T_VOID   = mk_prim(TY_VOID,   0, 1);
-  T_BOOL   = mk_prim(TY_BOOL,   1, 1);
-  T_CHAR   = mk_prim(TY_CHAR,   1, 1);
-  T_UCHAR  = mk_prim(TY_UCHAR,  1, 1);
-  T_SHORT  = mk_prim(TY_SHORT,  2, 2);
-  T_USHORT = mk_prim(TY_USHORT, 2, 2);
-  T_INT    = mk_prim(TY_INT,    4, 4);
-  T_UINT   = mk_prim(TY_UINT,   4, 4);
-  T_LONG   = mk_prim(TY_LONG,   8, 8);
-  T_ULONG  = mk_prim(TY_ULONG,  8, 8);
-  T_FLOAT  = mk_prim(TY_FLOAT,  4, 4);
-  T_DOUBLE = mk_prim(TY_DOUBLE, 8, 8);
-  T_CHAR_PTR = ty_ptr(T_CHAR);
-  T_VOID_PTR = ty_ptr(T_VOID);
+  S2T_VOID   = mk_prim(TY_VOID,   0, 1);
+  S2T_BOOL   = mk_prim(TY_BOOL,   1, 1);
+  S2T_CHAR   = mk_prim(TY_CHAR,   1, 1);
+  S2T_UCHAR  = mk_prim(TY_UCHAR,  1, 1);
+  S2T_SHORT  = mk_prim(TY_SHORT,  2, 2);
+  S2T_USHORT = mk_prim(TY_USHORT, 2, 2);
+  S2T_INT    = mk_prim(TY_INT,    4, 4);
+  S2T_UINT   = mk_prim(TY_UINT,   4, 4);
+  S2T_LONG   = mk_prim(TY_LONG,   8, 8);
+  S2T_ULONG  = mk_prim(TY_ULONG,  8, 8);
+  S2T_FLOAT  = mk_prim(TY_FLOAT,  4, 4);
+  S2T_DOUBLE = mk_prim(TY_DOUBLE, 8, 8);
+  S2T_CHAR_PTR = ty_ptr(S2T_CHAR);
+  S2T_VOID_PTR = ty_ptr(S2T_VOID);
 }
 
 S2Type *ty_new(int kind) {
@@ -137,23 +137,23 @@ long ty_align(S2Type *t) {
 }
 
 S2Type *ty_decay(S2Type *t) {
-  if (!t) return T_VOID;
+  if (!t) return S2T_VOID;
   if (t->kind == TY_ARRAY) return ty_ptr(t->base);
   if (t->kind == TY_FUNC) return ty_ptr(t);
   return t;
 }
 
 S2Type *ty_usual_arith(S2Type *a, S2Type *b) {
-  if (!a || !b) return T_INT;
-  if (a->kind == TY_DOUBLE || b->kind == TY_DOUBLE) return T_DOUBLE;
-  if (a->kind == TY_FLOAT || b->kind == TY_FLOAT) return T_FLOAT;
+  if (!a || !b) return S2T_INT;
+  if (a->kind == TY_DOUBLE || b->kind == TY_DOUBLE) return S2T_DOUBLE;
+  if (a->kind == TY_FLOAT || b->kind == TY_FLOAT) return S2T_FLOAT;
   /* Integer promotion */
-  if (ty_size(a) < 4) a = T_INT;
-  if (ty_size(b) < 4) b = T_INT;
-  if (a->kind == TY_ULONG || b->kind == TY_ULONG) return T_ULONG;
-  if (a->kind == TY_LONG || b->kind == TY_LONG) return T_LONG;
-  if (a->kind == TY_UINT || b->kind == TY_UINT) return T_UINT;
-  return T_INT;
+  if (ty_size(a) < 4) a = S2T_INT;
+  if (ty_size(b) < 4) b = S2T_INT;
+  if (a->kind == TY_ULONG || b->kind == TY_ULONG) return S2T_ULONG;
+  if (a->kind == TY_LONG || b->kind == TY_LONG) return S2T_LONG;
+  if (a->kind == TY_UINT || b->kind == TY_UINT) return S2T_UINT;
+  return S2T_INT;
 }
 
 S2Field *ty_find_field(S2Type *t, const char *name, long *out_off) {

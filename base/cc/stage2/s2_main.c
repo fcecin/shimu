@@ -261,7 +261,7 @@ void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend
 
 long s2_ensure_extern_func(const char *name) {
   long gid = find_global(name);
-  if (gid < 0) gid = add_global(name, ty_func(T_INT), 0, 1);
+  if (gid < 0) gid = add_global(name, ty_func(S2T_INT), 0, 1);
   return get_or_add_import(gid);
 }
 

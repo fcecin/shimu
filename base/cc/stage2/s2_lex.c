@@ -78,74 +78,74 @@ static void tok_push(int kind, char *sval, long slen, s2_u64 ival, s2_u64 fbits,
 
 static int lex_kw(const char *s, long n) {
   if (n == 2) {
-    if (memcmp(s, "if", 2) == 0) return KW_IF;
-    if (memcmp(s, "do", 2) == 0) return KW_DO;
+    if (memcmp(s, "if", 2) == 0) return S2KW_IF;
+    if (memcmp(s, "do", 2) == 0) return S2KW_DO;
   } else if (n == 3) {
-    if (memcmp(s, "int", 3) == 0) return KW_INT;
-    if (memcmp(s, "for", 3) == 0) return KW_FOR;
-    if (memcmp(s, "asm", 3) == 0) return KW_ASM;
+    if (memcmp(s, "int", 3) == 0) return S2KW_INT;
+    if (memcmp(s, "for", 3) == 0) return S2KW_FOR;
+    if (memcmp(s, "asm", 3) == 0) return S2KW_ASM;
   } else if (n == 4) {
-    if (memcmp(s, "void", 4) == 0) return KW_VOID;
-    if (memcmp(s, "char", 4) == 0) return KW_CHAR;
-    if (memcmp(s, "long", 4) == 0) return KW_LONG;
-    if (memcmp(s, "else", 4) == 0) return KW_ELSE;
-    if (memcmp(s, "case", 4) == 0) return KW_CASE;
-    if (memcmp(s, "enum", 4) == 0) return KW_ENUM;
-    if (memcmp(s, "auto", 4) == 0) return KW_AUTO;
-    if (memcmp(s, "goto", 4) == 0) return KW_GOTO;
+    if (memcmp(s, "void", 4) == 0) return S2KW_VOID;
+    if (memcmp(s, "char", 4) == 0) return S2KW_CHAR;
+    if (memcmp(s, "long", 4) == 0) return S2KW_LONG;
+    if (memcmp(s, "else", 4) == 0) return S2KW_ELSE;
+    if (memcmp(s, "case", 4) == 0) return S2KW_CASE;
+    if (memcmp(s, "enum", 4) == 0) return S2KW_ENUM;
+    if (memcmp(s, "auto", 4) == 0) return S2KW_AUTO;
+    if (memcmp(s, "goto", 4) == 0) return S2KW_GOTO;
   } else if (n == 5) {
-    if (memcmp(s, "short", 5) == 0) return KW_SHORT;
-    if (memcmp(s, "float", 5) == 0) return KW_FLOAT;
-    if (memcmp(s, "const", 5) == 0) return KW_CONST;
-    if (memcmp(s, "while", 5) == 0) return KW_WHILE;
-    if (memcmp(s, "break", 5) == 0) return KW_BREAK;
-    if (memcmp(s, "union", 5) == 0) return KW_UNION;
-    if (memcmp(s, "_Bool", 5) == 0) return KW_BOOL;
+    if (memcmp(s, "short", 5) == 0) return S2KW_SHORT;
+    if (memcmp(s, "float", 5) == 0) return S2KW_FLOAT;
+    if (memcmp(s, "const", 5) == 0) return S2KW_CONST;
+    if (memcmp(s, "while", 5) == 0) return S2KW_WHILE;
+    if (memcmp(s, "break", 5) == 0) return S2KW_BREAK;
+    if (memcmp(s, "union", 5) == 0) return S2KW_UNION;
+    if (memcmp(s, "_Bool", 5) == 0) return S2KW_BOOL;
   } else if (n == 6) {
-    if (memcmp(s, "return", 6) == 0) return KW_RETURN;
-    if (memcmp(s, "struct", 6) == 0) return KW_STRUCT;
-    if (memcmp(s, "sizeof", 6) == 0) return KW_SIZEOF;
-    if (memcmp(s, "static", 6) == 0) return KW_STATIC;
-    if (memcmp(s, "extern", 6) == 0) return KW_EXTERN;
-    if (memcmp(s, "signed", 6) == 0) return KW_SIGNED;
-    if (memcmp(s, "double", 6) == 0) return KW_DOUBLE;
-    if (memcmp(s, "switch", 6) == 0) return KW_SWITCH;
-    if (memcmp(s, "inline", 6) == 0) return KW_INLINE;
+    if (memcmp(s, "return", 6) == 0) return S2KW_RETURN;
+    if (memcmp(s, "struct", 6) == 0) return S2KW_STRUCT;
+    if (memcmp(s, "sizeof", 6) == 0) return S2KW_SIZEOF;
+    if (memcmp(s, "static", 6) == 0) return S2KW_STATIC;
+    if (memcmp(s, "extern", 6) == 0) return S2KW_EXTERN;
+    if (memcmp(s, "signed", 6) == 0) return S2KW_SIGNED;
+    if (memcmp(s, "double", 6) == 0) return S2KW_DOUBLE;
+    if (memcmp(s, "switch", 6) == 0) return S2KW_SWITCH;
+    if (memcmp(s, "inline", 6) == 0) return S2KW_INLINE;
   } else if (n == 7) {
-    if (memcmp(s, "typedef", 7) == 0) return KW_TYPEDEF;
-    if (memcmp(s, "default", 7) == 0) return KW_DEFAULT;
-    if (memcmp(s, "__asm__", 7) == 0) return KW_ASM;
+    if (memcmp(s, "typedef", 7) == 0) return S2KW_TYPEDEF;
+    if (memcmp(s, "default", 7) == 0) return S2KW_DEFAULT;
+    if (memcmp(s, "__asm__", 7) == 0) return S2KW_ASM;
   } else if (n == 8) {
-    if (memcmp(s, "unsigned", 8) == 0) return KW_UNSIGNED;
-    if (memcmp(s, "continue", 8) == 0) return KW_CONTINUE;
-    if (memcmp(s, "volatile", 8) == 0) return KW_VOLATILE;
-    if (memcmp(s, "register", 8) == 0) return KW_REGISTER;
-    if (memcmp(s, "restrict", 8) == 0) return KW_RESTRICT;
-    if (memcmp(s, "__inline", 8) == 0) return KW_INLINE;
-    if (memcmp(s, "offsetof", 8) == 0) return KW_OFFSETOF;
+    if (memcmp(s, "unsigned", 8) == 0) return S2KW_UNSIGNED;
+    if (memcmp(s, "continue", 8) == 0) return S2KW_CONTINUE;
+    if (memcmp(s, "volatile", 8) == 0) return S2KW_VOLATILE;
+    if (memcmp(s, "register", 8) == 0) return S2KW_REGISTER;
+    if (memcmp(s, "restrict", 8) == 0) return S2KW_RESTRICT;
+    if (memcmp(s, "__inline", 8) == 0) return S2KW_INLINE;
+    if (memcmp(s, "offsetof", 8) == 0) return S2KW_OFFSETOF;
   } else if (n == 9) {
-    if (memcmp(s, "__const__", 9) == 0) return KW_CONST;
+    if (memcmp(s, "__const__", 9) == 0) return S2KW_CONST;
   } else if (n == 10) {
-    if (memcmp(s, "__inline__", 10) == 0) return KW_INLINE;
-    if (memcmp(s, "__restrict", 10) == 0) return KW_RESTRICT;
+    if (memcmp(s, "__inline__", 10) == 0) return S2KW_INLINE;
+    if (memcmp(s, "__restrict", 10) == 0) return S2KW_RESTRICT;
   } else if (n == 12) {
-    if (memcmp(s, "__restrict__", 12) == 0) return KW_RESTRICT;
-    if (memcmp(s, "__volatile__", 12) == 0) return KW_VOLATILE;
+    if (memcmp(s, "__restrict__", 12) == 0) return S2KW_RESTRICT;
+    if (memcmp(s, "__volatile__", 12) == 0) return S2KW_VOLATILE;
   } else if (n == 13) {
-    if (memcmp(s, "__attribute__", 13) == 0) return KW_ATTR;
-    if (memcmp(s, "__extension__", 13) == 0) return KW_EXTENSION;
+    if (memcmp(s, "__attribute__", 13) == 0) return S2KW_ATTR;
+    if (memcmp(s, "__extension__", 13) == 0) return S2KW_EXTENSION;
   } else if (n == 16) {
-    if (memcmp(s, "__builtin_va_arg", 16) == 0) return KW_VA_ARG;
-    if (memcmp(s, "__builtin_va_end", 16) == 0) return KW_VA_END;
+    if (memcmp(s, "__builtin_va_arg", 16) == 0) return S2KW_VA_ARG;
+    if (memcmp(s, "__builtin_va_end", 16) == 0) return S2KW_VA_END;
   } else if (n == 17) {
-    if (memcmp(s, "__builtin_va_copy", 17) == 0) return KW_VA_COPY;
-    if (memcmp(s, "__builtin_bswap32", 17) == 0) return KW_BSWAP32;
-    if (memcmp(s, "__builtin_bswap64", 17) == 0) return KW_BSWAP64;
+    if (memcmp(s, "__builtin_va_copy", 17) == 0) return S2KW_VA_COPY;
+    if (memcmp(s, "__builtin_bswap32", 17) == 0) return S2KW_BSWAP32;
+    if (memcmp(s, "__builtin_bswap64", 17) == 0) return S2KW_BSWAP64;
   } else if (n == 18) {
-    if (memcmp(s, "__builtin_va_start", 18) == 0) return KW_VA_START;
-    if (memcmp(s, "__builtin_offsetof", 18) == 0) return KW_OFFSETOF;
+    if (memcmp(s, "__builtin_va_start", 18) == 0) return S2KW_VA_START;
+    if (memcmp(s, "__builtin_offsetof", 18) == 0) return S2KW_OFFSETOF;
   }
-  return TK_IDENT;
+  return S2TK_IDENT;
 }
 
 static int lex_esc(const char *s, long len, long *ip) {
@@ -297,7 +297,7 @@ void lex_all(const char *src, long len, const char *fname) {
         break;
       }
       buf_b(&sb, 0);
-      tok_push(TK_STR, (char *)sb.d, sb.len - 1, (s2_u64)0, (s2_u64)0, cur_file, sline);
+      tok_push(S2TK_STR, (char *)sb.d, sb.len - 1, (s2_u64)0, (s2_u64)0, cur_file, sline);
       continue;
     }
 
@@ -313,7 +313,7 @@ void lex_all(const char *src, long len, const char *fname) {
         v = (v << 8) | (s2_u64)(unsigned char)ch;
       }
       if (i < len && src[i] == '\'') i++;
-      tok_push(TK_INT, NULL, 0, v, (s2_u64)0, cur_file, sline);
+      tok_push(S2TK_INT, NULL, 0, v, (s2_u64)0, cur_file, sline);
       continue;
     }
 
@@ -354,8 +354,8 @@ void lex_all(const char *src, long len, const char *fname) {
         if (i < len && (src[i] == 'f' || src[i] == 'F')) { is_f = 1; i++; }
         else if (i < len && (src[i] == 'l' || src[i] == 'L')) { i++; }
         db = s2_parse_double_bits(src + st, flen);
-        if (is_f) tok_push(TK_FLOAT, NULL, 0, (s2_u64)0, s2_double_to_float_bits(db), cur_file, line);
-        else tok_push(TK_DOUBLE, NULL, 0, (s2_u64)0, db, cur_file, line);
+        if (is_f) tok_push(S2TK_FLOAT, NULL, 0, (s2_u64)0, s2_double_to_float_bits(db), cur_file, line);
+        else tok_push(S2TK_DOUBLE, NULL, 0, (s2_u64)0, db, cur_file, line);
         continue;
       }
       if (!is_hex) {
@@ -372,14 +372,14 @@ void lex_all(const char *src, long len, const char *fname) {
         i++;
       }
       if (is_u) {
-        int tk = (is_l > 0 || iv > (s2_u64)0xFFFFFFFFUL) ? TK_ULONG : TK_UINT;
+        int tk = (is_l > 0 || iv > (s2_u64)0xFFFFFFFFUL) ? S2TK_ULONG : S2TK_UINT;
         tok_push(tk, NULL, 0, iv, (s2_u64)0, cur_file, line);
       } else {
-        int tk = TK_INT;
+        int tk = S2TK_INT;
         if (is_l > 0 || iv > (s2_u64)0x7FFFFFFFUL) {
-          if (iv > S2_U64_C(0x7FFFFFFFUL, 0xFFFFFFFFUL)) tk = TK_ULONG;
-          else if (is_hex && is_l == 0 && iv <= (s2_u64)0xFFFFFFFFUL) tk = TK_UINT;
-          else tk = TK_LONG;
+          if (iv > S2_U64_C(0x7FFFFFFFUL, 0xFFFFFFFFUL)) tk = S2TK_ULONG;
+          else if (is_hex && is_l == 0 && iv <= (s2_u64)0xFFFFFFFFUL) tk = S2TK_UINT;
+          else tk = S2TK_LONG;
         }
         tok_push(tk, NULL, 0, iv, (s2_u64)0, cur_file, line);
       }
@@ -396,8 +396,8 @@ void lex_all(const char *src, long len, const char *fname) {
         continue;
       }
       kw = lex_kw(src + st, i - st);
-      if (kw == TK_IDENT) {
-        tok_push(TK_IDENT, s2_strndup(src + st, i - st), i - st, 0UL, 0UL, cur_file, line);
+      if (kw == S2TK_IDENT) {
+        tok_push(S2TK_IDENT, s2_strndup(src + st, i - st), i - st, 0UL, 0UL, cur_file, line);
       } else {
         tok_push(kw, NULL, 0, 0UL, 0UL, cur_file, line);
       }
@@ -406,34 +406,34 @@ void lex_all(const char *src, long len, const char *fname) {
 
     /* 3-char punctuators */
     if (i + 2 < len) {
-      if (src[i] == '.' && src[i + 1] == '.' && src[i + 2] == '.') { tok_push(TK_ELLIPSIS, NULL, 0, 0, 0, cur_file, line); i += 3; continue; }
-      if (src[i] == '<' && src[i + 1] == '<' && src[i + 2] == '=') { tok_push(TK_SHLEQ, NULL, 0, 0, 0, cur_file, line); i += 3; continue; }
-      if (src[i] == '>' && src[i + 1] == '>' && src[i + 2] == '=') { tok_push(TK_SHREQ, NULL, 0, 0, 0, cur_file, line); i += 3; continue; }
+      if (src[i] == '.' && src[i + 1] == '.' && src[i + 2] == '.') { tok_push(S2TK_ELLIPSIS, NULL, 0, 0, 0, cur_file, line); i += 3; continue; }
+      if (src[i] == '<' && src[i + 1] == '<' && src[i + 2] == '=') { tok_push(S2TK_SHLEQ, NULL, 0, 0, 0, cur_file, line); i += 3; continue; }
+      if (src[i] == '>' && src[i + 1] == '>' && src[i + 2] == '=') { tok_push(S2TK_SHREQ, NULL, 0, 0, 0, cur_file, line); i += 3; continue; }
     }
 
     /* 2-char punctuators */
     if (i + 1 < len) {
       char c1 = src[i], c2 = src[i + 1];
       int mk = 0;
-      if (c1 == '=' && c2 == '=') mk = TK_EQ;
-      else if (c1 == '!' && c2 == '=') mk = TK_NE;
-      else if (c1 == '<' && c2 == '=') mk = TK_LE;
-      else if (c1 == '>' && c2 == '=') mk = TK_GE;
-      else if (c1 == '&' && c2 == '&') mk = TK_AND;
-      else if (c1 == '|' && c2 == '|') mk = TK_OR;
-      else if (c1 == '<' && c2 == '<') mk = TK_SHL;
-      else if (c1 == '>' && c2 == '>') mk = TK_SHR;
-      else if (c1 == '+' && c2 == '+') mk = TK_INC;
-      else if (c1 == '-' && c2 == '-') mk = TK_DEC;
-      else if (c1 == '-' && c2 == '>') mk = TK_ARROW;
-      else if (c1 == '+' && c2 == '=') mk = TK_ADDEQ;
-      else if (c1 == '-' && c2 == '=') mk = TK_SUBEQ;
-      else if (c1 == '*' && c2 == '=') mk = TK_MULEQ;
-      else if (c1 == '/' && c2 == '=') mk = TK_DIVEQ;
-      else if (c1 == '%' && c2 == '=') mk = TK_MODEQ;
-      else if (c1 == '&' && c2 == '=') mk = TK_ANDEQ;
-      else if (c1 == '|' && c2 == '=') mk = TK_OREQ;
-      else if (c1 == '^' && c2 == '=') mk = TK_XOREQ;
+      if (c1 == '=' && c2 == '=') mk = S2TK_EQ;
+      else if (c1 == '!' && c2 == '=') mk = S2TK_NE;
+      else if (c1 == '<' && c2 == '=') mk = S2TK_LE;
+      else if (c1 == '>' && c2 == '=') mk = S2TK_GE;
+      else if (c1 == '&' && c2 == '&') mk = S2TK_AND;
+      else if (c1 == '|' && c2 == '|') mk = S2TK_OR;
+      else if (c1 == '<' && c2 == '<') mk = S2TK_SHL;
+      else if (c1 == '>' && c2 == '>') mk = S2TK_SHR;
+      else if (c1 == '+' && c2 == '+') mk = S2TK_INC;
+      else if (c1 == '-' && c2 == '-') mk = S2TK_DEC;
+      else if (c1 == '-' && c2 == '>') mk = S2TK_ARROW;
+      else if (c1 == '+' && c2 == '=') mk = S2TK_ADDEQ;
+      else if (c1 == '-' && c2 == '=') mk = S2TK_SUBEQ;
+      else if (c1 == '*' && c2 == '=') mk = S2TK_MULEQ;
+      else if (c1 == '/' && c2 == '=') mk = S2TK_DIVEQ;
+      else if (c1 == '%' && c2 == '=') mk = S2TK_MODEQ;
+      else if (c1 == '&' && c2 == '=') mk = S2TK_ANDEQ;
+      else if (c1 == '|' && c2 == '=') mk = S2TK_OREQ;
+      else if (c1 == '^' && c2 == '=') mk = S2TK_XOREQ;
       if (mk) {
         tok_push(mk, NULL, 0, 0, 0, cur_file, line);
         i += 2;
@@ -446,5 +446,5 @@ void lex_all(const char *src, long len, const char *fname) {
     i++;
   }
 
-  tok_push(TK_EOF, NULL, 0, 0, 0, cur_file, line);
+  tok_push(S2TK_EOF, NULL, 0, 0, 0, cur_file, line);
 }

@@ -96,12 +96,12 @@ static void expect(int k, const char *msg) {
 
 static void skip_attrs(void) {
   handle_pragmas();
-  while (tk() == KW_ATTR || tk() == KW_EXTENSION) {
-    if (tk() == KW_EXTENSION) { adv(); continue; }
+  while (tk() == S2KW_ATTR || tk() == S2KW_EXTENSION) {
+    if (tk() == S2KW_EXTENSION) { adv(); continue; }
     adv();
     if (tk() == '(') {
       int d = 1; adv();
-      while (d > 0 && tk() != TK_EOF) {
+      while (d > 0 && tk() != S2TK_EOF) {
         if (tk() == '(') d++;
         else if (tk() == ')') d--;
         adv();
@@ -183,7 +183,7 @@ static s2_i64  parse_const_expr(void);
 static S2Type *parse_type_name(void);
 static S2Type *parse_decl_specs(int *is_typedef, int *is_static, int *is_extern);
 static S2Type *parse_declarator(S2Type *base, char **out_name);
-static S2Type *parse_expr(void);
+static S2Type *s2_parse_expr(void);
 static S2Type *parse_assign(void);
 static S2Type *parse_unary(int *is_lval, S2Field **out_bf);
 static S2Type *parse_expr_lval(int *is_lval, S2Field **out_bf);
@@ -194,15 +194,15 @@ static void    parse_global_init(S2Type *t, long base_off);
 
 static int is_type_start_tok(S2Tok *t) {
   int k = t->kind;
-  if (k == KW_VOID || k == KW_CHAR || k == KW_SHORT || k == KW_INT ||
-      k == KW_LONG || k == KW_SIGNED || k == KW_UNSIGNED || k == KW_FLOAT ||
-      k == KW_DOUBLE || k == KW_BOOL || k == KW_STRUCT || k == KW_UNION ||
-      k == KW_ENUM || k == KW_TYPEDEF || k == KW_EXTERN || k == KW_STATIC ||
-      k == KW_AUTO || k == KW_REGISTER || k == KW_CONST || k == KW_VOLATILE ||
-      k == KW_RESTRICT || k == KW_INLINE || k == KW_ATTR || k == KW_EXTENSION) {
+  if (k == S2KW_VOID || k == S2KW_CHAR || k == S2KW_SHORT || k == S2KW_INT ||
+      k == S2KW_LONG || k == S2KW_SIGNED || k == S2KW_UNSIGNED || k == S2KW_FLOAT ||
+      k == S2KW_DOUBLE || k == S2KW_BOOL || k == S2KW_STRUCT || k == S2KW_UNION ||
+      k == S2KW_ENUM || k == S2KW_TYPEDEF || k == S2KW_EXTERN || k == S2KW_STATIC ||
+      k == S2KW_AUTO || k == S2KW_REGISTER || k == S2KW_CONST || k == S2KW_VOLATILE ||
+      k == S2KW_RESTRICT || k == S2KW_INLINE || k == S2KW_ATTR || k == S2KW_EXTENSION) {
     return 1;
   }
-  if (k == TK_IDENT && find_typedef(t->sval) != NULL) return 1;
+  if (k == S2TK_IDENT && find_typedef(t->sval) != NULL) return 1;
   return 0;
 }
 
@@ -224,11 +224,11 @@ static s2_i64 ce_primary(void) {
     expect(')', "expected ')' in constant expression");
     return v;
   }
-  if (tk() == TK_INT || tk() == TK_UINT || tk() == TK_LONG || tk() == TK_ULONG) {
+  if (tk() == S2TK_INT || tk() == S2TK_UINT || tk() == S2TK_LONG || tk() == S2TK_ULONG) {
     v = (s2_i64)adv()->ival;
     return v;
   }
-  if (tk() == KW_SIZEOF) {
+  if (tk() == S2KW_SIZEOF) {
     adv();
     if (tk() == '(') {
       long save = G_POS;
@@ -257,7 +257,7 @@ static s2_i64 ce_primary(void) {
       return (s2_i64)ty_size(t);
     }
   }
-  if (tk() == KW_OFFSETOF) {
+  if (tk() == S2KW_OFFSETOF) {
     S2Type *st;
     s2_i64 off = 0;
     adv();
@@ -268,7 +268,7 @@ static s2_i64 ce_primary(void) {
       S2Tok *ft;
       long foff = 0;
       S2Field *f;
-      if (tk() != TK_IDENT) s2_die("expected field name in offsetof");
+      if (tk() != S2TK_IDENT) s2_die("expected field name in offsetof");
       ft = adv();
       f = ty_find_field(st, ft->sval, &foff);
       if (!f) s2_die2("offsetof: unknown field ", ft->sval);
@@ -284,7 +284,7 @@ static s2_i64 ce_primary(void) {
     expect(')', "expected ')' in offsetof");
     return off;
   }
-  if (tk() == TK_IDENT) {
+  if (tk() == S2TK_IDENT) {
     S2Tok *t = adv();
     if (find_enum_val(t->sval, &v)) return v;
     s2_die2("non-constant identifier in constant expression: ", t->sval);
@@ -344,8 +344,8 @@ static s2_i64 ce_add(void) {
 static s2_i64 ce_shift(void) {
   s2_i64 l = ce_add();
   for (;;) {
-    if (consume(TK_SHL)) l = (s2_i64)((s2_u64)l << (int)ce_add());
-    else if (consume(TK_SHR)) l = l >> (int)ce_add();
+    if (consume(S2TK_SHL)) l = (s2_i64)((s2_u64)l << (int)ce_add());
+    else if (consume(S2TK_SHR)) l = l >> (int)ce_add();
     else break;
   }
   return l;
@@ -356,8 +356,8 @@ static s2_i64 ce_rel(void) {
   for (;;) {
     if (consume('<')) l = (l < ce_shift());
     else if (consume('>')) l = (l > ce_shift());
-    else if (consume(TK_LE)) l = (l <= ce_shift());
-    else if (consume(TK_GE)) l = (l >= ce_shift());
+    else if (consume(S2TK_LE)) l = (l <= ce_shift());
+    else if (consume(S2TK_GE)) l = (l >= ce_shift());
     else break;
   }
   return l;
@@ -366,8 +366,8 @@ static s2_i64 ce_rel(void) {
 static s2_i64 ce_eq(void) {
   s2_i64 l = ce_rel();
   for (;;) {
-    if (consume(TK_EQ)) l = (l == ce_rel());
-    else if (consume(TK_NE)) l = (l != ce_rel());
+    if (consume(S2TK_EQ)) l = (l == ce_rel());
+    else if (consume(S2TK_NE)) l = (l != ce_rel());
     else break;
   }
   return l;
@@ -376,8 +376,8 @@ static s2_i64 ce_eq(void) {
 static s2_i64 ce_band(void) { s2_i64 l = ce_eq(); while (consume('&')) l = l & ce_eq(); return l; }
 static s2_i64 ce_bxor(void) { s2_i64 l = ce_band(); while (consume('^')) l = l ^ ce_band(); return l; }
 static s2_i64 ce_bor(void)  { s2_i64 l = ce_bxor(); while (consume('|')) l = l | ce_bxor(); return l; }
-static s2_i64 ce_land(void) { s2_i64 l = ce_bor(); while (consume(TK_AND)) { s2_i64 r = ce_bor(); l = (l && r); } return l; }
-static s2_i64 ce_lor(void)  { s2_i64 l = ce_land(); while (consume(TK_OR)) { s2_i64 r = ce_land(); l = (l || r); } return l; }
+static s2_i64 ce_land(void) { s2_i64 l = ce_bor(); while (consume(S2TK_AND)) { s2_i64 r = ce_bor(); l = (l && r); } return l; }
+static s2_i64 ce_lor(void)  { s2_i64 l = ce_land(); while (consume(S2TK_OR)) { s2_i64 r = ce_land(); l = (l || r); } return l; }
 
 static s2_i64 ce_cond(void) {
   s2_i64 c = ce_lor();
@@ -396,7 +396,7 @@ static s2_i64 parse_const_expr(void) { return ce_cond(); }
 static S2Type *parse_struct_or_union(int is_union) {
   char *tag = NULL;
   S2Type *st = NULL;
-  if (tk() == TK_IDENT) {
+  if (tk() == S2TK_IDENT) {
     tag = adv()->sval;
   }
   skip_attrs();
@@ -431,7 +431,7 @@ static S2Type *parse_struct_or_union(int is_union) {
     long cur_bf_off = 0;
     long cur_bf_unit = 0;
 
-    while (tk() != '}' && tk() != TK_EOF) {
+    while (tk() != '}' && tk() != S2TK_EOF) {
       int dummy1 = 0, dummy2 = 0, dummy3 = 0;
       S2Type *btype;
       handle_pragmas();
@@ -547,12 +547,12 @@ static S2Type *parse_struct_or_union(int is_union) {
 }
 
 static S2Type *parse_enum(void) {
-  if (tk() == TK_IDENT) adv();
+  if (tk() == S2TK_IDENT) adv();
   if (consume('{')) {
     s2_i64 val = 0;
-    while (tk() != '}' && tk() != TK_EOF) {
+    while (tk() != '}' && tk() != S2TK_EOF) {
       S2Tok *nt;
-      if (tk() != TK_IDENT) s2_die("expected enumerator identifier");
+      if (tk() != S2TK_IDENT) s2_die("expected enumerator identifier");
       nt = adv();
       if (consume('=')) val = parse_const_expr();
       add_enum_val(nt->sval, val);
@@ -561,7 +561,7 @@ static S2Type *parse_enum(void) {
     }
     expect('}', "expected '}' closing enum");
   }
-  return T_INT;
+  return S2T_INT;
 }
 
 static S2Type *parse_decl_specs(int *is_typedef, int *is_static, int *is_extern) {
@@ -574,26 +574,26 @@ static S2Type *parse_decl_specs(int *is_typedef, int *is_static, int *is_extern)
   handle_pragmas();
   for (;;) {
     int k = tk();
-    if (k == KW_TYPEDEF) { *is_typedef = 1; adv(); saw_any = 1; continue; }
-    if (k == KW_STATIC)  { *is_static = 1; adv(); saw_any = 1; continue; }
-    if (k == KW_EXTERN)  { *is_extern = 1; adv(); saw_any = 1; continue; }
-    if (k == KW_AUTO || k == KW_REGISTER || k == KW_CONST || k == KW_VOLATILE ||
-        k == KW_RESTRICT || k == KW_INLINE) { adv(); saw_any = 1; continue; }
-    if (k == KW_ATTR || k == KW_EXTENSION) { skip_attrs(); saw_any = 1; continue; }
-    if (k == KW_VOID)     { saw_void = 1; adv(); saw_any = 1; continue; }
-    if (k == KW_BOOL)     { saw_bool = 1; adv(); saw_any = 1; continue; }
-    if (k == KW_CHAR)     { saw_char = 1; adv(); saw_any = 1; continue; }
-    if (k == KW_SHORT)    { saw_short = 1; adv(); saw_any = 1; continue; }
-    if (k == KW_INT)      { saw_int = 1; adv(); saw_any = 1; continue; }
-    if (k == KW_LONG)     { saw_long++; adv(); saw_any = 1; continue; }
-    if (k == KW_SIGNED)   { saw_signed = 1; adv(); saw_any = 1; continue; }
-    if (k == KW_UNSIGNED) { saw_unsigned = 1; adv(); saw_any = 1; continue; }
-    if (k == KW_FLOAT)    { saw_float = 1; adv(); saw_any = 1; continue; }
-    if (k == KW_DOUBLE)   { saw_double = 1; adv(); saw_any = 1; continue; }
-    if (k == KW_STRUCT && !user_t) { adv(); user_t = parse_struct_or_union(0); saw_any = 1; continue; }
-    if (k == KW_UNION  && !user_t) { adv(); user_t = parse_struct_or_union(1); saw_any = 1; continue; }
-    if (k == KW_ENUM   && !user_t) { adv(); user_t = parse_enum(); saw_any = 1; continue; }
-    if (k == TK_IDENT && !user_t && !saw_void && !saw_char && !saw_short &&
+    if (k == S2KW_TYPEDEF) { *is_typedef = 1; adv(); saw_any = 1; continue; }
+    if (k == S2KW_STATIC)  { *is_static = 1; adv(); saw_any = 1; continue; }
+    if (k == S2KW_EXTERN)  { *is_extern = 1; adv(); saw_any = 1; continue; }
+    if (k == S2KW_AUTO || k == S2KW_REGISTER || k == S2KW_CONST || k == S2KW_VOLATILE ||
+        k == S2KW_RESTRICT || k == S2KW_INLINE) { adv(); saw_any = 1; continue; }
+    if (k == S2KW_ATTR || k == S2KW_EXTENSION) { skip_attrs(); saw_any = 1; continue; }
+    if (k == S2KW_VOID)     { saw_void = 1; adv(); saw_any = 1; continue; }
+    if (k == S2KW_BOOL)     { saw_bool = 1; adv(); saw_any = 1; continue; }
+    if (k == S2KW_CHAR)     { saw_char = 1; adv(); saw_any = 1; continue; }
+    if (k == S2KW_SHORT)    { saw_short = 1; adv(); saw_any = 1; continue; }
+    if (k == S2KW_INT)      { saw_int = 1; adv(); saw_any = 1; continue; }
+    if (k == S2KW_LONG)     { saw_long++; adv(); saw_any = 1; continue; }
+    if (k == S2KW_SIGNED)   { saw_signed = 1; adv(); saw_any = 1; continue; }
+    if (k == S2KW_UNSIGNED) { saw_unsigned = 1; adv(); saw_any = 1; continue; }
+    if (k == S2KW_FLOAT)    { saw_float = 1; adv(); saw_any = 1; continue; }
+    if (k == S2KW_DOUBLE)   { saw_double = 1; adv(); saw_any = 1; continue; }
+    if (k == S2KW_STRUCT && !user_t) { adv(); user_t = parse_struct_or_union(0); saw_any = 1; continue; }
+    if (k == S2KW_UNION  && !user_t) { adv(); user_t = parse_struct_or_union(1); saw_any = 1; continue; }
+    if (k == S2KW_ENUM   && !user_t) { adv(); user_t = parse_enum(); saw_any = 1; continue; }
+    if (k == S2TK_IDENT && !user_t && !saw_void && !saw_char && !saw_short &&
         !saw_int && !saw_long && !saw_signed && !saw_unsigned && !saw_float &&
         !saw_double && !saw_bool) {
       S2Type *td = find_typedef(pk()->sval);
@@ -603,26 +603,26 @@ static S2Type *parse_decl_specs(int *is_typedef, int *is_static, int *is_extern)
   }
   if (!saw_any) { sync_err_loc(); s2_die("expected type specifier"); }
   if (user_t) return user_t;
-  if (saw_void) return T_VOID;
-  if (saw_bool) return T_BOOL;
-  if (saw_float) return T_FLOAT;
-  if (saw_double) return T_DOUBLE;
-  if (saw_char) return saw_unsigned ? T_UCHAR : T_CHAR;
-  if (saw_short) return saw_unsigned ? T_USHORT : T_SHORT;
-  if (saw_long >= 2) return saw_unsigned ? T_ULONG : T_LONG;
+  if (saw_void) return S2T_VOID;
+  if (saw_bool) return S2T_BOOL;
+  if (saw_float) return S2T_FLOAT;
+  if (saw_double) return S2T_DOUBLE;
+  if (saw_char) return saw_unsigned ? S2T_UCHAR : S2T_CHAR;
+  if (saw_short) return saw_unsigned ? S2T_USHORT : S2T_SHORT;
+  if (saw_long >= 2) return saw_unsigned ? S2T_ULONG : S2T_LONG;
   if (saw_long == 1) {
     /* LLP64 on Windows x64: long is 32-bit! LP64 on Linux/macOS: long is 64-bit! */
-    if (G_TARGET == TGT_WIN_X64) return saw_unsigned ? T_UINT : T_INT;
-    return saw_unsigned ? T_ULONG : T_LONG;
+    if (G_TARGET == TGT_WIN_X64) return saw_unsigned ? S2T_UINT : S2T_INT;
+    return saw_unsigned ? S2T_ULONG : S2T_LONG;
   }
-  if (saw_unsigned) return T_UINT;
-  return T_INT;
+  if (saw_unsigned) return S2T_UINT;
+  return S2T_INT;
 }
 
 static S2Type *parse_type_suffix(S2Type *base) {
   if (consume('[')) {
     long len = -1;
-    while (tk() == KW_CONST || tk() == KW_VOLATILE || tk() == KW_RESTRICT || tk() == KW_STATIC) adv();
+    while (tk() == S2KW_CONST || tk() == S2KW_VOLATILE || tk() == S2KW_RESTRICT || tk() == S2KW_STATIC) adv();
     if (tk() != ']') len = (long)parse_const_expr();
     expect(']', "expected ']' in array declarator");
     base = parse_type_suffix(base);
@@ -637,7 +637,7 @@ static S2Type *parse_type_suffix(S2Type *base) {
       ft->nparams = -1;
       return ft;
     }
-    if (tk() == KW_VOID && pk_at(1)->kind == ')') {
+    if (tk() == S2KW_VOID && pk_at(1)->kind == ')') {
       adv(); adv();
       ft->nparams = 0;
       return ft;
@@ -647,7 +647,7 @@ static S2Type *parse_type_suffix(S2Type *base) {
       S2Type *pt;
       char *pn = NULL;
       S2Param *pr;
-      if (consume(TK_ELLIPSIS)) {
+      if (consume(S2TK_ELLIPSIS)) {
         ft->is_vararg = 1;
         break;
       }
@@ -676,8 +676,8 @@ static S2Type *parse_declarator(S2Type *base, char **out_name) {
     skip_attrs();
     if (consume('*')) {
       base = ty_ptr(base);
-      while (tk() == KW_CONST || tk() == KW_VOLATILE || tk() == KW_RESTRICT || tk() == KW_ATTR) {
-        if (tk() == KW_ATTR) skip_attrs(); else adv();
+      while (tk() == S2KW_CONST || tk() == S2KW_VOLATILE || tk() == S2KW_RESTRICT || tk() == S2KW_ATTR) {
+        if (tk() == S2KW_ATTR) skip_attrs(); else adv();
       }
     } else break;
   }
@@ -687,7 +687,7 @@ static S2Type *parse_declarator(S2Type *base, char **out_name) {
     /* Distinguish grouped declarator from parameter list of abstract declarator! */
     long save = G_POS;
     adv();
-    if (tk() == '*' || tk() == '(' || (tk() == TK_IDENT && !find_typedef(pk()->sval))) {
+    if (tk() == '*' || tk() == '(' || (tk() == S2TK_IDENT && !find_typedef(pk()->sval))) {
       S2Type placeholder;
       S2Type *inner;
       S2Type *outer;
@@ -711,7 +711,7 @@ static S2Type *parse_declarator(S2Type *base, char **out_name) {
     }
     G_POS = save;
   }
-  if (tk() == TK_IDENT) {
+  if (tk() == S2TK_IDENT) {
     if (out_name) *out_name = adv()->sval;
     else adv();
   }
@@ -752,19 +752,19 @@ static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
   handle_pragmas();
   sync_err_loc();
 
-  if (tk() == TK_INT)    { ir_emit(IR_IMM, (s2_i64)adv()->ival, 0, 0); return T_INT; }
-  if (tk() == TK_UINT)   { ir_emit(IR_IMM, (s2_i64)adv()->ival, 0, 0); return T_UINT; }
-  if (tk() == TK_LONG)   { ir_emit(IR_IMM, (s2_i64)adv()->ival, 0, 0); return T_LONG; }
-  if (tk() == TK_ULONG)  { ir_emit(IR_IMM, (s2_i64)adv()->ival, 0, 0); return T_ULONG; }
-  if (tk() == TK_FLOAT)  { ir_emit(IR_IMM, (s2_i64)adv()->fbits, 0, 0); return T_FLOAT; }
-  if (tk() == TK_DOUBLE) { ir_emit(IR_IMM, (s2_i64)adv()->fbits, 0, 0); return T_DOUBLE; }
-  if (tk() == TK_STR) {
+  if (tk() == S2TK_INT)    { ir_emit(IR_IMM, (s2_i64)adv()->ival, 0, 0); return S2T_INT; }
+  if (tk() == S2TK_UINT)   { ir_emit(IR_IMM, (s2_i64)adv()->ival, 0, 0); return S2T_UINT; }
+  if (tk() == S2TK_LONG)   { ir_emit(IR_IMM, (s2_i64)adv()->ival, 0, 0); return S2T_LONG; }
+  if (tk() == S2TK_ULONG)  { ir_emit(IR_IMM, (s2_i64)adv()->ival, 0, 0); return S2T_ULONG; }
+  if (tk() == S2TK_FLOAT)  { ir_emit(IR_IMM, (s2_i64)adv()->fbits, 0, 0); return S2T_FLOAT; }
+  if (tk() == S2TK_DOUBLE) { ir_emit(IR_IMM, (s2_i64)adv()->fbits, 0, 0); return S2T_DOUBLE; }
+  if (tk() == S2TK_STR) {
     S2Tok *t = adv();
     long off = intern_str(t->sval, t->slen);
     ir_emit(IR_LEA_RO, off, 0, 0);
-    return ty_array(T_CHAR, t->slen + 1);
+    return ty_array(S2T_CHAR, t->slen + 1);
   }
-  if (tk() == KW_VA_START) {
+  if (tk() == S2KW_VA_START) {
     S2Type *at;
     int lv = 0;
     S2Field *bf = NULL;
@@ -778,37 +778,37 @@ static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
     /* Wait: handled cleanly below before this branch — let's parse ap as lvalue! */
     s2_die("internal va_start error");
   }
-  if (tk() == KW_VA_END) {
+  if (tk() == S2KW_VA_END) {
     adv();
     expect('(', "expected '(' after __builtin_va_end");
     parse_assign();
     expect(')', "expected ')' after __builtin_va_end");
-    return T_VOID;
+    return S2T_VOID;
   }
-  if (tk() == KW_BSWAP32) {
+  if (tk() == S2KW_BSWAP32) {
     S2Type *t;
     adv();
     expect('(', "expected '(' after __builtin_bswap32");
     t = parse_assign();
     expect(')', "expected ')' after __builtin_bswap32");
-    emit_cast_if(t, T_UINT);
+    emit_cast_if(t, S2T_UINT);
     ir_emit(IR_UNOP, UOP_BSWAP32, TY_UINT, 0);
-    return T_UINT;
+    return S2T_UINT;
   }
-  if (tk() == KW_BSWAP64) {
+  if (tk() == S2KW_BSWAP64) {
     S2Type *t;
     adv();
     expect('(', "expected '(' after __builtin_bswap64");
     t = parse_assign();
     expect(')', "expected ')' after __builtin_bswap64");
-    emit_cast_if(t, T_ULONG);
+    emit_cast_if(t, S2T_ULONG);
     ir_emit(IR_UNOP, UOP_BSWAP64, TY_ULONG, 0);
-    return T_ULONG;
+    return S2T_ULONG;
   }
-  if (tk() == KW_OFFSETOF) {
+  if (tk() == S2KW_OFFSETOF) {
     s2_i64 off = parse_const_expr();
     ir_emit(IR_IMM, off, 0, 0);
-    return T_ULONG;
+    return S2T_ULONG;
   }
   if (consume('(')) {
     long sp = G_POS;
@@ -827,11 +827,11 @@ static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
     if (CUR_FN) CUR_FN->nops = so;
     G_RODATA.len = sr;
     CUR_FRAME = sf;
-    t = parse_expr();
+    t = s2_parse_expr();
     expect(')', "expected ')' in parenthesized expression");
     return t;
   }
-  if (tk() == TK_IDENT) {
+  if (tk() == S2TK_IDENT) {
     S2Tok *t = adv();
     s2_i64 ev = 0;
     S2Local *loc = find_local(t->sval);
@@ -846,7 +846,7 @@ static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
     }
     if (find_enum_val(t->sval, &ev)) {
       ir_emit(IR_IMM, ev, 0, 0);
-      return T_INT;
+      return S2T_INT;
     }
     {
       long gid = find_global(t->sval);
@@ -863,7 +863,7 @@ static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
       }
       /* C89 implicit function declaration if followed by '(' */
       if (tk() == '(') {
-        gid = add_global(t->sval, ty_func(T_INT), 0, 1);
+        gid = add_global(t->sval, ty_func(S2T_INT), 0, 1);
         ir_emit(IR_LEA_FUNC, gid, 0, 0);
         *is_lval = 0;
         return G_GLOBS[gid].type;
@@ -872,7 +872,7 @@ static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
     }
   }
   s2_die("unexpected token in expression");
-  return T_INT;
+  return S2T_INT;
 }
 
 static void emit_va_ap_addr(S2Type *ap_ty, int lv) {
@@ -885,7 +885,7 @@ static void emit_va_ap_addr(S2Type *ap_ty, int lv) {
 }
 
 static S2Type *parse_va_builtin(int kind) {
-  if (kind == KW_VA_START) {
+  if (kind == S2KW_VA_START) {
     int lv = 0;
     S2Field *bf = NULL;
     S2Type *ap_ty;
@@ -895,12 +895,12 @@ static S2Type *parse_va_builtin(int kind) {
     emit_va_ap_addr(ap_ty, lv);
     expect(',', "expected ',' in __builtin_va_start");
     /* Skip last named parameter identifier */
-    if (tk() == TK_IDENT) adv();
+    if (tk() == S2TK_IDENT) adv();
     expect(')', "expected ')' after __builtin_va_start");
     ir_emit(IR_VA_START, CUR_FN->n_gp_named, CUR_FN->n_fp_named, 0);
-    return T_VOID;
+    return S2T_VOID;
   }
-  if (kind == KW_VA_COPY) {
+  if (kind == S2KW_VA_COPY) {
     int lv = 0;
     S2Field *bf = NULL;
     S2Type *dst_ty, *src_ty;
@@ -915,9 +915,9 @@ static S2Type *parse_va_builtin(int kind) {
     emit_va_ap_addr(src_ty, lv);
     expect(')', "expected ')' after __builtin_va_copy");
     ir_emit(IR_VA_COPY, 0, 0, 0);
-    return T_VOID;
+    return S2T_VOID;
   }
-  if (kind == KW_VA_ARG) {
+  if (kind == S2KW_VA_ARG) {
     int lv = 0;
     S2Field *bf = NULL;
     S2Type *ap_ty, *rt;
@@ -931,24 +931,24 @@ static S2Type *parse_va_builtin(int kind) {
     ir_emit(IR_VA_ARG, rt->kind, 0, 0);
     return rt;
   }
-  return T_VOID;
+  return S2T_VOID;
 }
 
 static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
   S2Type *t;
   long direct_gid = -1;
 
-  if (tk() == KW_VA_START || tk() == KW_VA_COPY || tk() == KW_VA_ARG) {
+  if (tk() == S2KW_VA_START || tk() == S2KW_VA_COPY || tk() == S2KW_VA_ARG) {
     *is_lval = 0; *out_bf = NULL;
     return parse_va_builtin(tk());
   }
 
   /* Detect direct function call `ident(...)` for direct IR_CALL! */
-  if (tk() == TK_IDENT && pk_at(1)->kind == '(') {
+  if (tk() == S2TK_IDENT && pk_at(1)->kind == '(') {
     S2Local *loc = find_local(pk()->sval);
     if (!loc) {
       long gid = find_global(pk()->sval);
-      if (gid < 0) gid = add_global(pk()->sval, ty_func(T_INT), 0, 1);
+      if (gid < 0) gid = add_global(pk()->sval, ty_func(S2T_INT), 0, 1);
       if (G_GLOBS[gid].is_func) {
         direct_gid = gid;
         t = G_GLOBS[gid].type;
@@ -993,8 +993,8 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
             pr = pr->next;
           } else if (is_va) {
             /* C99 default argument promotions: float -> double, sub-int -> int */
-            if (at->kind == TY_FLOAT) { emit_cast_if(at, T_DOUBLE); at = T_DOUBLE; }
-            else if (ty_is_int(at) && ty_size(at) < 4) { emit_cast_if(at, T_INT); at = T_INT; }
+            if (at->kind == TY_FLOAT) { emit_cast_if(at, S2T_DOUBLE); at = S2T_DOUBLE; }
+            else if (ty_is_int(at) && ty_size(at) < 4) { emit_cast_if(at, S2T_INT); at = S2T_INT; }
           }
           if (nargs >= 64) s2_die("too many function arguments (max 64)");
           if (at->kind == TY_FLOAT) akinds[nargs] = ARG_FLT;
@@ -1013,7 +1013,7 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
       } else {
         ir_emit(IR_CALL_IND, sid, 0, 0);
       }
-      t = ft->base ? ft->base : T_VOID;
+      t = ft->base ? ft->base : S2T_VOID;
       *is_lval = 0;
       *out_bf = NULL;
       continue;
@@ -1031,11 +1031,11 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
       long esz;
       if (*is_lval && t->kind != TY_ARRAY) emit_rval_load(t, *out_bf);
       ir_emit(IR_PUSH, 0, 0, 0);
-      it = parse_expr();
+      it = s2_parse_expr();
       expect(']', "expected ']'");
       if (t->kind == TY_PTR || t->kind == TY_ARRAY) {
         elem = t->base;
-        emit_cast_if(it, T_LONG);
+        emit_cast_if(it, S2T_LONG);
         esz = ty_size(elem);
         if (esz > 1) {
           ir_emit(IR_PUSH, 0, 0, 0);
@@ -1064,13 +1064,13 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
       continue;
     }
 
-    if (tk() == '.' || tk() == TK_ARROW) {
-      int is_arr = (tk() == TK_ARROW);
+    if (tk() == '.' || tk() == S2TK_ARROW) {
+      int is_arr = (tk() == S2TK_ARROW);
       S2Tok *ft;
       long foff = 0;
       S2Field *f;
       adv();
-      if (tk() != TK_IDENT) s2_die("expected member name");
+      if (tk() != S2TK_IDENT) s2_die("expected member name");
       ft = adv();
       if (is_arr) {
         if (*is_lval && t->kind != TY_ARRAY) emit_rval_load(t, *out_bf);
@@ -1091,8 +1091,8 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
       continue;
     }
 
-    if (tk() == TK_INC || tk() == TK_DEC) {
-      int op = (tk() == TK_INC) ? '+' : '-';
+    if (tk() == S2TK_INC || tk() == S2TK_DEC) {
+      int op = (tk() == S2TK_INC) ? '+' : '-';
       long step = (t->kind == TY_PTR) ? ty_size(t->base) : 1;
       adv();
       if (!*is_lval) s2_die("postfix ++/-- requires lvalue");
@@ -1161,14 +1161,14 @@ static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
     int lv = 0; S2Field *bf = NULL;
     S2Type *t = parse_unary(&lv, &bf);
     if (lv) emit_rval_load(t, bf);
-    if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, T_INT); t = T_INT; }
+    if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, S2T_INT); t = S2T_INT; }
     return t;
   }
   if (consume('-')) {
     int lv = 0; S2Field *bf = NULL;
     S2Type *t = parse_unary(&lv, &bf);
     if (lv) emit_rval_load(t, bf);
-    if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, T_INT); t = T_INT; }
+    if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, S2T_INT); t = S2T_INT; }
     ir_emit(IR_UNOP, UOP_NEG, t->kind, 0);
     return t;
   }
@@ -1176,7 +1176,7 @@ static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
     int lv = 0; S2Field *bf = NULL;
     S2Type *t = parse_unary(&lv, &bf);
     if (lv) emit_rval_load(t, bf);
-    if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, T_INT); t = T_INT; }
+    if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, S2T_INT); t = S2T_INT; }
     ir_emit(IR_UNOP, UOP_BITNOT, t->kind, 0);
     return t;
   }
@@ -1186,10 +1186,10 @@ static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
     if (lv) emit_rval_load(t, bf);
     t = ty_decay(t);
     ir_emit(IR_UNOP, UOP_LNOT, t->kind, 0);
-    return T_INT;
+    return S2T_INT;
   }
-  if (tk() == TK_INC || tk() == TK_DEC) {
-    int op = (tk() == TK_INC) ? '+' : '-';
+  if (tk() == S2TK_INC || tk() == S2TK_DEC) {
+    int op = (tk() == S2TK_INC) ? '+' : '-';
     int lv = 0; S2Field *bf = NULL;
     S2Type *t;
     long step;
@@ -1212,7 +1212,7 @@ static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
     *is_lval = 0;
     return t;
   }
-  if (consume(KW_SIZEOF)) {
+  if (consume(S2KW_SIZEOF)) {
     if (tk() == '(') {
       long save = G_POS;
       adv();
@@ -1220,7 +1220,7 @@ static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
         S2Type *t = parse_type_name();
         expect(')', "expected ')' after sizeof(type)");
         ir_emit(IR_IMM, ty_size(t), 0, 0);
-        return T_ULONG;
+        return S2T_ULONG;
       }
       G_POS = save;
     }
@@ -1232,7 +1232,7 @@ static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
       if (CUR_FN) CUR_FN->nops = save_ops;
       G_RODATA.len = save_ro;
       ir_emit(IR_IMM, ty_size(t), 0, 0);
-      return T_ULONG;
+      return S2T_ULONG;
     }
   }
   if (tk() == '(') {
@@ -1331,7 +1331,7 @@ static S2Type *parse_add(void) {
       S2Type *rt = parse_mul();
       if (op == '+' && lt->kind == TY_PTR && ty_is_int(rt)) {
         long sz = ty_size(lt->base);
-        emit_cast_if(rt, T_LONG);
+        emit_cast_if(rt, S2T_LONG);
         if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }
         ir_emit(IR_BINOP, '+', TY_ULONG, 0);
       } else if (op == '+' && ty_is_int(lt) && rt->kind == TY_PTR) {
@@ -1355,14 +1355,14 @@ static S2Type *parse_add(void) {
         lt = rt;
       } else if (op == '-' && lt->kind == TY_PTR && ty_is_int(rt)) {
         long sz = ty_size(lt->base);
-        emit_cast_if(rt, T_LONG);
+        emit_cast_if(rt, S2T_LONG);
         if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }
         ir_emit(IR_BINOP, '-', TY_ULONG, 0);
       } else if (op == '-' && lt->kind == TY_PTR && rt->kind == TY_PTR) {
         long sz = ty_size(lt->base);
         ir_emit(IR_BINOP, '-', TY_LONG, 0);
         if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '/', TY_LONG, 0); }
-        lt = T_LONG;
+        lt = S2T_LONG;
       } else {
         S2Type *ct = ty_usual_arith(lt, rt);
         if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
@@ -1379,13 +1379,13 @@ static S2Type *parse_shift(void) {
   S2Type *lt = parse_add();
   for (;;) {
     int op = tk();
-    if (op != TK_SHL && op != TK_SHR) break;
+    if (op != S2TK_SHL && op != S2TK_SHR) break;
     adv();
-    if (ty_is_int(lt) && ty_size(lt) < 4) { emit_cast_if(lt, T_INT); lt = T_INT; }
+    if (ty_is_int(lt) && ty_size(lt) < 4) { emit_cast_if(lt, S2T_INT); lt = S2T_INT; }
     ir_emit(IR_PUSH, 0, 0, 0);
     {
       S2Type *rt = parse_add();
-      emit_cast_if(rt, T_INT);
+      emit_cast_if(rt, S2T_INT);
       ir_emit(IR_BINOP, op, lt->kind, 0);
     }
   }
@@ -1396,16 +1396,16 @@ static S2Type *parse_rel(void) {
   S2Type *lt = parse_shift();
   for (;;) {
     int op = tk();
-    if (op != '<' && op != '>' && op != TK_LE && op != TK_GE) break;
+    if (op != '<' && op != '>' && op != S2TK_LE && op != S2TK_GE) break;
     adv();
     ir_emit(IR_PUSH, 0, 0, 0);
     {
       S2Type *rt = parse_shift();
-      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? T_ULONG : ty_usual_arith(lt, rt);
+      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? S2T_ULONG : ty_usual_arith(lt, rt);
       if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
       emit_cast_if(rt, ct);
       ir_emit(IR_BINOP, op, ct->kind, 0);
-      lt = T_INT;
+      lt = S2T_INT;
     }
   }
   return lt;
@@ -1415,16 +1415,16 @@ static S2Type *parse_eq(void) {
   S2Type *lt = parse_rel();
   for (;;) {
     int op = tk();
-    if (op != TK_EQ && op != TK_NE) break;
+    if (op != S2TK_EQ && op != S2TK_NE) break;
     adv();
     ir_emit(IR_PUSH, 0, 0, 0);
     {
       S2Type *rt = parse_rel();
-      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? T_ULONG : ty_usual_arith(lt, rt);
+      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? S2T_ULONG : ty_usual_arith(lt, rt);
       if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
       emit_cast_if(rt, ct);
       ir_emit(IR_BINOP, op, ct->kind, 0);
-      lt = T_INT;
+      lt = S2T_INT;
     }
   }
   return lt;
@@ -1477,11 +1477,11 @@ static S2Type *parse_bor(void) {
 
 static S2Type *parse_land(void) {
   S2Type *lt = parse_bor();
-  if (tk() != TK_AND) return lt;
+  if (tk() != S2TK_AND) return lt;
   {
     int l_false = new_lbl();
     int l_end = new_lbl();
-    while (consume(TK_AND)) {
+    while (consume(S2TK_AND)) {
       ir_emit(IR_JZ, l_false, ty_is_flt(lt) ? 1 : 0, 0);
       lt = parse_bor();
     }
@@ -1491,17 +1491,17 @@ static S2Type *parse_land(void) {
     ir_lbl(l_false);
     ir_emit(IR_IMM, 0, 0, 0);
     ir_lbl(l_end);
-    return T_INT;
+    return S2T_INT;
   }
 }
 
 static S2Type *parse_lor(void) {
   S2Type *lt = parse_land();
-  if (tk() != TK_OR) return lt;
+  if (tk() != S2TK_OR) return lt;
   {
     int l_true = new_lbl();
     int l_end = new_lbl();
-    while (consume(TK_OR)) {
+    while (consume(S2TK_OR)) {
       ir_emit(IR_JNZ, l_true, ty_is_flt(lt) ? 1 : 0, 0);
       lt = parse_land();
     }
@@ -1511,7 +1511,7 @@ static S2Type *parse_lor(void) {
     ir_lbl(l_true);
     ir_emit(IR_IMM, 1, 0, 0);
     ir_lbl(l_end);
-    return T_INT;
+    return S2T_INT;
   }
 }
 
@@ -1524,14 +1524,14 @@ static S2Type *parse_cond(void) {
     S2Type *t1, *t2, *rt;
     long nops_t1_end;
     ir_emit(IR_JZ, l_else, ty_is_flt(ct) ? 1 : 0, 0);
-    t1 = ty_decay(parse_expr());
+    t1 = ty_decay(s2_parse_expr());
     nops_t1_end = CUR_FN->nops;
     ir_emit(IR_JMP, l_end, 0, 0);
     expect(':', "expected ':' in ternary expression");
     ir_lbl(l_else);
     t2 = ty_decay(parse_cond());
     if (t1->kind == TY_VOID || t2->kind == TY_VOID) {
-      rt = T_VOID;
+      rt = S2T_VOID;
     } else if (t1->kind == TY_PTR && t2->kind == TY_PTR) {
       rt = (t1->base->kind == TY_VOID) ? t2 : t1;
     } else if (t1->kind == TY_PTR) {
@@ -1562,9 +1562,9 @@ static S2Type *parse_cond(void) {
 }
 
 static int is_assign_op(int k) {
-  return k == '=' || k == TK_ADDEQ || k == TK_SUBEQ || k == TK_MULEQ ||
-         k == TK_DIVEQ || k == TK_MODEQ || k == TK_ANDEQ || k == TK_OREQ ||
-         k == TK_XOREQ || k == TK_SHLEQ || k == TK_SHREQ;
+  return k == '=' || k == S2TK_ADDEQ || k == S2TK_SUBEQ || k == S2TK_MULEQ ||
+         k == S2TK_DIVEQ || k == S2TK_MODEQ || k == S2TK_ANDEQ || k == S2TK_OREQ ||
+         k == S2TK_XOREQ || k == S2TK_SHLEQ || k == S2TK_SHREQ;
 }
 
 static S2Type *parse_assign(void) {
@@ -1595,16 +1595,16 @@ static S2Type *parse_assign(void) {
       /* Compound assignment: `lhs op= rhs` */
       int bop = '+';
       S2Type *rt, *ct;
-      if (op == TK_ADDEQ) bop = '+';
-      else if (op == TK_SUBEQ) bop = '-';
-      else if (op == TK_MULEQ) bop = '*';
-      else if (op == TK_DIVEQ) bop = '/';
-      else if (op == TK_MODEQ) bop = '%';
-      else if (op == TK_ANDEQ) bop = '&';
-      else if (op == TK_OREQ)  bop = '|';
-      else if (op == TK_XOREQ) bop = '^';
-      else if (op == TK_SHLEQ) bop = TK_SHL;
-      else if (op == TK_SHREQ) bop = TK_SHR;
+      if (op == S2TK_ADDEQ) bop = '+';
+      else if (op == S2TK_SUBEQ) bop = '-';
+      else if (op == S2TK_MULEQ) bop = '*';
+      else if (op == S2TK_DIVEQ) bop = '/';
+      else if (op == S2TK_MODEQ) bop = '%';
+      else if (op == S2TK_ANDEQ) bop = '&';
+      else if (op == S2TK_OREQ)  bop = '|';
+      else if (op == S2TK_XOREQ) bop = '^';
+      else if (op == S2TK_SHLEQ) bop = S2TK_SHL;
+      else if (op == S2TK_SHREQ) bop = S2TK_SHR;
 
       ir_emit(IR_PUSH, 0, 0, 0); /* push addr for final store */
       emit_rval_load(lt, bf);    /* V0 = old lhs val */
@@ -1612,13 +1612,13 @@ static S2Type *parse_assign(void) {
       rt = parse_assign();
       if ((bop == '+' || bop == '-') && lt->kind == TY_PTR) {
         long sz = ty_size(lt->base);
-        emit_cast_if(rt, T_LONG);
+        emit_cast_if(rt, S2T_LONG);
         if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }
         ir_emit(IR_BINOP, bop, TY_ULONG, 0);
-      } else if (bop == TK_SHL || bop == TK_SHR) {
-        S2Type *pt = (ty_is_int(lt) && ty_size(lt) < 4) ? T_INT : lt;
+      } else if (bop == S2TK_SHL || bop == S2TK_SHR) {
+        S2Type *pt = (ty_is_int(lt) && ty_size(lt) < 4) ? S2T_INT : lt;
         if (lt->kind != pt->kind) ir_emit(IR_CAST, lt->kind, pt->kind, 1);
-        emit_cast_if(rt, T_INT);
+        emit_cast_if(rt, S2T_INT);
         ir_emit(IR_BINOP, bop, pt->kind, 0);
         emit_cast_if(pt, lt);
       } else {
@@ -1642,7 +1642,7 @@ static S2Type *parse_assign(void) {
   return parse_cond();
 }
 
-static S2Type *parse_expr(void) {
+static S2Type *s2_parse_expr(void) {
   S2Type *t = parse_assign();
   while (consume(',')) {
     t = parse_assign();
@@ -1654,7 +1654,7 @@ static S2Type *parse_expr(void) {
 
 static void parse_local_init_inner(S2Type *t, long base_off) {
   /* String literal initializing char array */
-  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) && tk() == TK_STR) {
+  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) && tk() == S2TK_STR) {
     S2Tok *s = adv();
     long n = s->slen + 1;
     long maxn = (t->arr_len >= 0) ? t->arr_len : n;
@@ -1673,7 +1673,7 @@ static void parse_local_init_inner(S2Type *t, long base_off) {
     long idx = 0;
     long esz = ty_size(t->base);
     if (braced && consume('}')) return;
-    while (tk() != '}' && tk() != TK_EOF) {
+    while (tk() != '}' && tk() != S2TK_EOF) {
       if (consume('[')) {
         idx = (long)parse_const_expr();
         expect(']', "expected ']' in array designator");
@@ -1704,12 +1704,12 @@ static void parse_local_init_inner(S2Type *t, long base_off) {
     if (consume('}')) return;
     {
       S2Field *f = t->fields;
-      while (tk() != '}' && tk() != TK_EOF) {
+      while (tk() != '}' && tk() != S2TK_EOF) {
         if (consume('.')) {
           S2Tok *ft;
           long foff = 0;
           S2Field *df;
-          if (tk() != TK_IDENT) s2_die("expected field designator");
+          if (tk() != S2TK_IDENT) s2_die("expected field designator");
           ft = adv();
           df = ty_find_field(t, ft->sval, &foff);
           if (!df) s2_die2("unknown field designator: ", ft->sval);
@@ -1793,7 +1793,7 @@ static void parse_global_scalar(S2Type *t, long off) {
     G_POS = save;
     break;
   }
-  if (tk() == TK_STR) {
+  if (tk() == S2TK_STR) {
     S2Tok *s = adv();
     long ro_off = intern_str(s->sval, s->slen);
     add_reloc(RSEC_DATA, off, RK_ABS64, RT_RODATA, 0, ro_off);
@@ -1801,17 +1801,17 @@ static void parse_global_scalar(S2Type *t, long off) {
     return;
   }
   if (tk() == '-') {
-    if (pk_at(1)->kind == TK_FLOAT || pk_at(1)->kind == TK_DOUBLE) { neg = 1; adv(); }
+    if (pk_at(1)->kind == S2TK_FLOAT || pk_at(1)->kind == S2TK_DOUBLE) { neg = 1; adv(); }
   }
-  if (tk() == TK_FLOAT || tk() == TK_DOUBLE) {
+  if (tk() == S2TK_FLOAT || tk() == S2TK_DOUBLE) {
     S2Tok *ft = adv();
     s2_u64 bits = ft->fbits;
     if (t->kind == TY_FLOAT) {
-      if (ft->kind == TK_DOUBLE) bits = s2_double_to_float_bits(bits);
+      if (ft->kind == S2TK_DOUBLE) bits = s2_double_to_float_bits(bits);
       if (neg) bits ^= (s2_u64)0x80000000UL;
       gdata_write_val(off, t, bits);
     } else if (t->kind == TY_DOUBLE) {
-      if (ft->kind == TK_FLOAT) {
+      if (ft->kind == S2TK_FLOAT) {
         union { float f; unsigned int u; } fu;
         union { double d; s2_u64 u; } du;
         fu.u = (unsigned int)bits;
@@ -1831,7 +1831,7 @@ static void parse_global_scalar(S2Type *t, long off) {
   if (tk() == '&') {
     long save = G_POS;
     adv();
-    if (tk() == TK_IDENT) {
+    if (tk() == S2TK_IDENT) {
       long gid = find_global(pk()->sval);
       if (gid >= 0) {
         s2_i64 addend = 0;
@@ -1845,7 +1845,7 @@ static void parse_global_scalar(S2Type *t, long off) {
     }
     G_POS = save;
   }
-  if (tk() == TK_IDENT) {
+  if (tk() == S2TK_IDENT) {
     s2_i64 ev = 0;
     if (!find_enum_val(pk()->sval, &ev)) {
       long gid = find_global(pk()->sval);
@@ -1879,11 +1879,11 @@ static long count_array_init_len(S2Type *elem_ty) {
   long save = G_POS;
   long max_idx = 0;
   long cur_idx = 0;
-  if (tk() == TK_STR && (elem_ty->kind == TY_CHAR || elem_ty->kind == TY_UCHAR)) {
+  if (tk() == S2TK_STR && (elem_ty->kind == TY_CHAR || elem_ty->kind == TY_UCHAR)) {
     return pk()->slen + 1;
   }
   if (!consume('{')) { G_POS = save; return 1; }
-  while (tk() != '}' && tk() != TK_EOF) {
+  while (tk() != '}' && tk() != S2TK_EOF) {
     int depth = 0;
     if (consume('[')) {
       cur_idx = (long)parse_const_expr();
@@ -1891,7 +1891,7 @@ static long count_array_init_len(S2Type *elem_ty) {
       expect('=', "expected '='");
     }
     /* Skip one element expression or nested { ... } */
-    while (tk() != TK_EOF) {
+    while (tk() != S2TK_EOF) {
       if (tk() == '{' || tk() == '(' || tk() == '[') { depth++; adv(); }
       else if (tk() == '}' || tk() == ')' || tk() == ']') {
         if (depth == 0) break;
@@ -1912,7 +1912,7 @@ static long count_array_init_len(S2Type *elem_ty) {
 }
 
 static void parse_global_init(S2Type *t, long base_off) {
-  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) && tk() == TK_STR) {
+  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) && tk() == S2TK_STR) {
     S2Tok *s = adv();
     long n = s->slen + 1;
     long maxn = (t->arr_len >= 0) ? t->arr_len : n;
@@ -1925,7 +1925,7 @@ static void parse_global_init(S2Type *t, long base_off) {
     long idx = 0;
     long esz = ty_size(t->base);
     if (braced && consume('}')) return;
-    while (tk() != '}' && tk() != TK_EOF) {
+    while (tk() != '}' && tk() != S2TK_EOF) {
       if (consume('[')) {
         idx = (long)parse_const_expr();
         expect(']', "expected ']' in global array designator");
@@ -1945,12 +1945,12 @@ static void parse_global_init(S2Type *t, long base_off) {
     int braced = consume('{');
     S2Field *f = t->fields;
     if (braced && consume('}')) return;
-    while (tk() != '}' && tk() != TK_EOF) {
+    while (tk() != '}' && tk() != S2TK_EOF) {
       if (consume('.')) {
         S2Tok *ft;
         long foff = 0;
         S2Field *df;
-        if (tk() != TK_IDENT) s2_die("expected field designator");
+        if (tk() != S2TK_IDENT) s2_die("expected field designator");
         ft = adv();
         df = ty_find_field(t, ft->sval, &foff);
         if (!df) s2_die2("unknown field designator: ", ft->sval);
@@ -2067,7 +2067,7 @@ static void parse_stmt(void) {
   if (consume(';')) return;
 
   /* Label: `ident:` */
-  if (tk() == TK_IDENT && pk_at(1)->kind == ':') {
+  if (tk() == S2TK_IDENT && pk_at(1)->kind == ':') {
     char *nm = adv()->sval;
     int gi;
     adv(); /* consume ':' */
@@ -2078,15 +2078,15 @@ static void parse_stmt(void) {
     return;
   }
 
-  if (consume(KW_IF)) {
+  if (consume(S2KW_IF)) {
     int l_else = new_lbl();
     S2Type *ct;
     expect('(', "expected '(' after if");
-    ct = ty_decay(parse_expr());
+    ct = ty_decay(s2_parse_expr());
     expect(')', "expected ')' after if condition");
     ir_emit(IR_JZ, l_else, ty_is_flt(ct) ? 1 : 0, 0);
     parse_stmt();
-    if (consume(KW_ELSE)) {
+    if (consume(S2KW_ELSE)) {
       int l_end = new_lbl();
       ir_emit(IR_JMP, l_end, 0, 0);
       ir_lbl(l_else);
@@ -2098,12 +2098,12 @@ static void parse_stmt(void) {
     return;
   }
 
-  if (consume(KW_WHILE)) {
+  if (consume(S2KW_WHILE)) {
     S2Ctrl *cf = ctrl_push(0);
     S2Type *ct;
     ir_lbl(cf->cont_lbl);
     expect('(', "expected '(' after while");
-    ct = ty_decay(parse_expr());
+    ct = ty_decay(s2_parse_expr());
     expect(')', "expected ')' after while condition");
     ir_emit(IR_JZ, cf->break_lbl, ty_is_flt(ct) ? 1 : 0, 0);
     parse_stmt();
@@ -2113,16 +2113,16 @@ static void parse_stmt(void) {
     return;
   }
 
-  if (consume(KW_DO)) {
+  if (consume(S2KW_DO)) {
     S2Ctrl *cf = ctrl_push(0);
     int l_top = new_lbl();
     S2Type *ct;
     ir_lbl(l_top);
     parse_stmt();
-    expect(KW_WHILE, "expected 'while' after do body");
+    expect(S2KW_WHILE, "expected 'while' after do body");
     ir_lbl(cf->cont_lbl);
     expect('(', "expected '(' after do-while");
-    ct = ty_decay(parse_expr());
+    ct = ty_decay(s2_parse_expr());
     expect(')', "expected ')' after do-while condition");
     expect(';', "expected ';' after do-while");
     ir_emit(IR_JNZ, l_top, ty_is_flt(ct) ? 1 : 0, 0);
@@ -2131,7 +2131,7 @@ static void parse_stmt(void) {
     return;
   }
 
-  if (consume(KW_FOR)) {
+  if (consume(S2KW_FOR)) {
     S2Ctrl *cf;
     int l_cond = new_lbl();
     int l_body = new_lbl();
@@ -2141,20 +2141,20 @@ static void parse_stmt(void) {
       if (is_type_start()) {
         parse_local_decl(); /* consumes ';' */
       } else {
-        parse_expr();
+        s2_parse_expr();
         expect(';', "expected ';' in for init");
       }
     }
     cf = ctrl_push(0);
     ir_lbl(l_cond);
     if (tk() != ';') {
-      S2Type *ct = ty_decay(parse_expr());
+      S2Type *ct = ty_decay(s2_parse_expr());
       ir_emit(IR_JZ, cf->break_lbl, ty_is_flt(ct) ? 1 : 0, 0);
     }
     expect(';', "expected ';' after for condition");
     ir_emit(IR_JMP, l_body, 0, 0);
     ir_lbl(cf->cont_lbl);
-    if (tk() != ')') parse_expr();
+    if (tk() != ')') s2_parse_expr();
     expect(')', "expected ')' closing for header");
     ir_emit(IR_JMP, l_cond, 0, 0);
     ir_lbl(l_body);
@@ -2166,7 +2166,7 @@ static void parse_stmt(void) {
     return;
   }
 
-  if (consume(KW_SWITCH)) {
+  if (consume(S2KW_SWITCH)) {
     S2Ctrl *cf = ctrl_push(1);
     int l_disp = new_lbl();
     S2Type *st;
@@ -2175,9 +2175,9 @@ static void parse_stmt(void) {
     expect('(', "expected '(' after switch");
     ir_emit(IR_LEA_LOCAL, cf->sw_slot, 0, 0);
     ir_emit(IR_PUSH, 0, 0, 0);
-    st = ty_decay(parse_expr());
+    st = ty_decay(s2_parse_expr());
     expect(')', "expected ')' after switch expression");
-    emit_cast_if(st, T_LONG);
+    emit_cast_if(st, S2T_LONG);
     ir_emit(IR_STORE, TY_LONG, 0, 0);
     ir_emit(IR_JMP, l_disp, 0, 0);
     parse_stmt();
@@ -2188,7 +2188,7 @@ static void parse_stmt(void) {
       ir_emit(IR_LOAD, TY_LONG, 0, 0);
       ir_emit(IR_PUSH, 0, 0, 0);
       ir_emit(IR_IMM, cf->case_vals[i], 0, 0);
-      ir_emit(IR_BINOP, TK_EQ, TY_LONG, 0);
+      ir_emit(IR_BINOP, S2TK_EQ, TY_LONG, 0);
       ir_emit(IR_JNZ, cf->case_lbls[i], 0, 0);
     }
     if (cf->def_lbl >= 0) ir_emit(IR_JMP, cf->def_lbl, 0, 0);
@@ -2197,7 +2197,7 @@ static void parse_stmt(void) {
     return;
   }
 
-  if (consume(KW_CASE)) {
+  if (consume(S2KW_CASE)) {
     s2_i64 v = parse_const_expr();
     int i = G_NCTRL - 1;
     int cl;
@@ -2218,7 +2218,7 @@ static void parse_stmt(void) {
     return;
   }
 
-  if (consume(KW_DEFAULT)) {
+  if (consume(S2KW_DEFAULT)) {
     int i = G_NCTRL - 1;
     expect(':', "expected ':' after default");
     while (i >= 0 && !G_CTRL[i].is_switch) i--;
@@ -2229,14 +2229,14 @@ static void parse_stmt(void) {
     return;
   }
 
-  if (consume(KW_BREAK)) {
+  if (consume(S2KW_BREAK)) {
     if (G_NCTRL <= 0) s2_die("break outside loop/switch");
     expect(';', "expected ';' after break");
     ir_emit(IR_JMP, G_CTRL[G_NCTRL - 1].break_lbl, 0, 0);
     return;
   }
 
-  if (consume(KW_CONTINUE)) {
+  if (consume(S2KW_CONTINUE)) {
     int i = G_NCTRL - 1;
     while (i >= 0 && G_CTRL[i].is_switch) i--;
     if (i < 0) s2_die("continue outside loop");
@@ -2245,10 +2245,10 @@ static void parse_stmt(void) {
     return;
   }
 
-  if (consume(KW_GOTO)) {
+  if (consume(S2KW_GOTO)) {
     S2Tok *t;
     int gi;
-    if (tk() != TK_IDENT) s2_die("expected label after goto");
+    if (tk() != S2TK_IDENT) s2_die("expected label after goto");
     t = adv();
     expect(';', "expected ';' after goto");
     gi = find_or_add_goto_lbl(t->sval);
@@ -2256,10 +2256,10 @@ static void parse_stmt(void) {
     return;
   }
 
-  if (consume(KW_RETURN)) {
+  if (consume(S2KW_RETURN)) {
     S2Type *rt = CUR_FN->type->base;
     if (!consume(';')) {
-      S2Type *et = parse_expr();
+      S2Type *et = s2_parse_expr();
       expect(';', "expected ';' after return expression");
       if (rt->kind != TY_VOID) emit_cast_if(et, rt);
     }
@@ -2267,22 +2267,22 @@ static void parse_stmt(void) {
     return;
   }
 
-  if (consume(KW_ASM)) {
+  if (consume(S2KW_ASM)) {
     s2_die("inline assembly is not supported in Stage-2");
   }
 
-  parse_expr();
+  s2_parse_expr();
   expect(';', "expected ';' after expression");
 }
 
 static void parse_compound(int push_scope) {
   expect('{', "expected '{'");
   if (push_scope) scope_push();
-  while (tk() != '}' && tk() != TK_EOF) {
+  while (tk() != '}' && tk() != S2TK_EOF) {
     handle_pragmas();
     if (tk() == '}') break;
     /* Note: check `ident:` label before is_type_start in case a typedef name is used as label */
-    if (is_type_start() && !(tk() == TK_IDENT && pk_at(1)->kind == ':')) {
+    if (is_type_start() && !(tk() == S2TK_IDENT && pk_at(1)->kind == ':')) {
       parse_local_decl();
     } else {
       parse_stmt();
@@ -2296,7 +2296,7 @@ static void parse_compound(int push_scope) {
 
 void parse_translation_unit(void) {
   handle_pragmas();
-  while (tk() != TK_EOF) {
+  while (tk() != S2TK_EOF) {
     int is_td = 0, is_st = 0, is_ex = 0;
     S2Type *btype;
     if (consume(';')) { handle_pragmas(); continue; }

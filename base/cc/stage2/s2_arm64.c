@@ -367,12 +367,12 @@ static void a64_binop(int op, int tyk) {
     }
     /* IEEE-754 comparison: fcmp d1/s1, d0/s0 (NaN-safe conditions!) */
     a64_w(is_dbl ? 0x1E602020UL : 0x1E202020UL); /* fcmp d1/s1, d0/s0 */
-    if (op == TK_EQ)      a64_cset(0, 0x0UL); /* eq */
-    else if (op == TK_NE) a64_cset(0, 0x1UL); /* ne (true on NaN) */
+    if (op == S2TK_EQ)      a64_cset(0, 0x0UL); /* eq */
+    else if (op == S2TK_NE) a64_cset(0, 0x1UL); /* ne (true on NaN) */
     else if (op == '<')   a64_cset(0, 0x4UL); /* mi (N==1, false on NaN) */
-    else if (op == TK_LE) a64_cset(0, 0x9UL); /* ls (C==0||Z==1, false on NaN) */
+    else if (op == S2TK_LE) a64_cset(0, 0x9UL); /* ls (C==0||Z==1, false on NaN) */
     else if (op == '>')   a64_cset(0, 0xCUL); /* gt (false on NaN) */
-    else if (op == TK_GE) a64_cset(0, 0xAUL); /* ge (false on NaN) */
+    else if (op == S2TK_GE) a64_cset(0, 0xAUL); /* ge (false on NaN) */
     return;
   }
 
@@ -422,7 +422,7 @@ static void a64_binop(int op, int tyk) {
       a64_eor_x(0, 1, 0);
       if (!is_64) a64_cast(TY_LONG, tyk);
       break;
-    case TK_SHL:
+    case S2TK_SHL:
       if (is_64) {
         a64_w(0x9AC02020UL); /* lslv x0, x1, x0 */
       } else {
@@ -430,7 +430,7 @@ static void a64_binop(int op, int tyk) {
         if (!is_u) a64_cast(TY_LONG, tyk);
       }
       break;
-    case TK_SHR:
+    case S2TK_SHR:
       if (is_64) {
         a64_w(is_u ? 0x9AC02420UL : 0x9AC02820UL); /* lsrv/asrv x0, x1, x0 */
       } else {
@@ -438,12 +438,12 @@ static void a64_binop(int op, int tyk) {
         if (!is_u) a64_cast(TY_LONG, tyk);
       }
       break;
-    case TK_EQ: a64_cmp_x(1, 0); a64_cset(0, 0x0UL); break;
-    case TK_NE: a64_cmp_x(1, 0); a64_cset(0, 0x1UL); break;
+    case S2TK_EQ: a64_cmp_x(1, 0); a64_cset(0, 0x0UL); break;
+    case S2TK_NE: a64_cmp_x(1, 0); a64_cset(0, 0x1UL); break;
     case '<':   a64_cmp_x(1, 0); a64_cset(0, is_u ? 0x3UL : 0xBUL); break;
-    case TK_LE: a64_cmp_x(1, 0); a64_cset(0, is_u ? 0x9UL : 0xDUL); break;
+    case S2TK_LE: a64_cmp_x(1, 0); a64_cset(0, is_u ? 0x9UL : 0xDUL); break;
     case '>':   a64_cmp_x(1, 0); a64_cset(0, is_u ? 0x8UL : 0xCUL); break;
-    case TK_GE: a64_cmp_x(1, 0); a64_cset(0, is_u ? 0x2UL : 0xAUL); break;
+    case S2TK_GE: a64_cmp_x(1, 0); a64_cset(0, is_u ? 0x2UL : 0xAUL); break;
     default: break;
     }
   }
