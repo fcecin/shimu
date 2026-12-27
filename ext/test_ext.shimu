@@ -1067,8 +1067,8 @@
             ;      read-only 0555 dir rollback, lexical isolation (def prev ...), leading-dash name block,
             ;      ext-abs-dir backslash normalization, & EXT_HOME_OVERRIDE switching
             (check "13i ext/valid-name? rejects leading dash" (ext/valid-name? "--force") false)
-            (check "13i ext-abs-dir normalizes relative backslash path"
-                   (str/contains? (ext-abs-dir ".\\my_ext") "\\") false)
+            (check "13i ext-abs-dir normalizes relative path (slashes on Windows, literal backslash on POSIX)"
+                   (str/contains? (ext-abs-dir ".\\my_ext") "\\") (not (ext/is-win?)))
             (let ((ren-src (path/join TMP "upg_ren_src"))
                   (pw-file (path/join TMP "pre_wipe_called.txt"))
                   (lex-src (path/join TMP "upg_lex_src")))
@@ -2295,7 +2295,7 @@
               (fs/write (path/join ind-bak "ver.txt") "STALE_308")
               (let ((det-ind (fn (ctx) (map "ready" false "indeterminate" true "installed" true "managed" true))))
                 (check "13q indeterminate detect skips orphan recovery"
-                       (_ext-recover-orphan-data! ind-dd det-ind (map "data_dir" ind-dd) nil) false)
+                       (_ext-recover-orphan-data! ind-dd det-ind (map "data_dir" ind-dd) nil) "none")
                 (check "13q live dir preserved when detect is indeterminate"
                        (fs/read (path/join ind-dd "ver.txt")) "LIVE_312"))
               (_ext-rm-tree! ind-dd)
@@ -2408,7 +2408,7 @@
               (let ((det-tmo (fn (ctx) (error "proc/run: timed out after 5000ms")))
                     (det-sig (fn (ctx) (set! _EXT_INTERRUPTED "INT") (error "interrupted by SIGINT"))))
                 (check "13r timeout throw in detect skips orphan recovery"
-                       (_ext-recover-orphan-data! id-dd det-tmo (map "data_dir" id-dd) nil) false)
+                       (_ext-recover-orphan-data! id-dd det-tmo (map "data_dir" id-dd) nil) "none")
                 (check "13r V2_LIVE survived detect timeout throw" (fs/read (path/join id-dd "ver")) "V2_LIVE")
                 (let ((se (try (do (_ext-recover-orphan-data! id-dd det-sig (map "data_dir" id-dd) nil) "") (catch e (to-str e)))))
                   (set! _EXT_INTERRUPTED nil)
@@ -2756,6 +2756,69 @@
                           (not (fs/exists? st-b1))
                           (not (fs/exists? st-b2))) true)
               (_ext-rm-tree! st-dd))
+
+            ; 13u. Round-14 regressions (older backup with non-empty saves preserved across later recovery,
+            ;      forced rollback dual-nonempty conflict moves live aside to ..conflict_, ..cmt_ guarded by _tmp_upg_,
+            ;      POSIX backslash filename in ext/sha256-file, aliased python PY_DATA_DIR isolation)
+            ; 13u-1: Older ..bak_ containing non-empty preserve saves/ is NEVER blindly purged when recovering newer ..bak_!
+            (let ((kp-dd (ext/data-dir "upg_keepold"))
+                  (kp-b1 (str (ext/data-dir "upg_keepold") "..bak_1700000007100_9000"))
+                  (kp-b2 (str (ext/data-dir "upg_keepold") "..bak_1700000007200_10000")))
+              (fs/mkdir (path/join kp-b1 "saves"))
+              (fs/write (path/join kp-b1 "saves" "old.sav") "OLDER_PRECIOUS_SAVE")
+              (fs/mkdir kp-b2)
+              (fs/write (path/join kp-b2 "v") "2")
+              (_ext-recover-orphan-data! kp-dd nil nil (map "preserve" (list "saves")))
+              (check "13u newer backup restored into dd" (fs/read (path/join kp-dd "v")) "2")
+              (check "13u older backup holding non-empty preserved saves/ SURVIVED purge"
+                     (fs/read (path/join kp-b1 "saves" "old.sav")) "OLDER_PRECIOUS_SAVE")
+              (_ext-rm-tree! kp-dd)
+              (_ext-rm-tree! kp-b1))
+            ; 13u-2: Forced rollback dual-nonempty conflict moves live saves aside to ..conflict_ so backup wins!
+            (let ((cf-dd  (ext/data-dir "upg_conf"))
+                  (cf-bak (str (ext/data-dir "upg_conf") "..bak_1700000007300_9999")))
+              (fs/mkdir (path/join cf-dd "saves"))
+              (fs/write (path/join cf-dd "saves" "live.sav") "LIVE_DATA")
+              (fs/mkdir (path/join cf-bak "saves"))
+              (fs/write (path/join cf-bak "saves" "bak.sav") "BAK_DATA")
+              (let ((dr (_ext-recover-orphan-data! cf-dd nil nil (map "preserve" (list "saves") "_force_rollback" true)))
+                    (cpath (_ext-find-latest-matching (path/dirname cf-dd) "upg_conf..conflict_saves_")))
+                (check "13u forced rollback resolves dual-nonempty conflict with ok" dr "ok")
+                (check "13u backup saves won live dd" (fs/read (path/join cf-dd "saves" "bak.sav")) "BAK_DATA")
+                (check "13u conflicting live saves preserved in sibling ..conflict_saves_*"
+                       (and (str? cpath) (= (fs/read (path/join cpath "live.sav")) "LIVE_DATA")) true)
+                (when (str? cpath) (_ext-rm-tree! cpath)))
+              (_ext-rm-tree! cf-dd))
+            ; 13u-3: ..cmt_ is NOT swept when an uncommitted _tmp_upg_<name>..bak_* still exists!
+            (let ((gc-dd   (ext/data-dir "upg_guardcmt"))
+                  (gc-cmt  (str (ext/data-dir "upg_guardcmt") "..cmt_1700000007400_9999"))
+                  (gc-srcb (path/join upg-home "_tmp_upg_upg_guardcmt..bak_1700000007400_9999")))
+              (fs/mkdir gc-dd) (fs/write (path/join gc-dd "v") "v2")
+              (fs/mkdir gc-cmt) (fs/write (path/join gc-cmt "v") "v1")
+              (fs/mkdir gc-srcb) (fs/write (path/join gc-srcb "ext.shimu") "; v1\n")
+              (_ext-recover-orphan-data! gc-dd nil nil nil)
+              (check "13u ..cmt_ NOT prematurely swept while _tmp_upg_ exists" (fs/dir? gc-cmt) true)
+              (_ext-rm-tree! gc-srcb)
+              (_ext-recover-orphan-data! gc-dd nil nil nil)
+              (check "13u ..cmt_ IS swept once _tmp_upg_ is gone" (fs/exists? gc-cmt) false)
+              (_ext-rm-tree! gc-dd))
+            ; 13u-4: POSIX backslash filename in ext/sha256-file hashes the exact file (not mangled into subdir!)
+            (when (not (ext/is-win?))
+              (let ((bsf (path/join TMP "a\\b_sha_test.txt")))
+                (fs/write bsf "hello\n")
+                (check "13u ext/sha256-file handles POSIX backslash filename"
+                       (ext/sha256-file bsf)
+                       "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03")
+                (fs/rm bsf)))
+            ; 13u-5: Aliased python extension isolates PY_DATA_DIR to ctx.data_dir (never mutates _data/python)
+            (let ((py-spec (ext/load-meta "lang/python"))
+                  (aliased-dd (path/join TMP "alias_py312_dd"))
+                  (aliased-ctx (map "data_dir" aliased-dd))
+                  (pdet ((get py-spec "detect") aliased-ctx)))
+              (check "13u lang/python detect honors ctx.data_dir for aliased python installs"
+                     (get pdet "venv_dir" "")
+                     (path/join aliased-dd "venv")))
+
             (ext/remove "upg_pres")
             (ext/remove "upg_aaa")
             (ext/remove "upg_zzz"))

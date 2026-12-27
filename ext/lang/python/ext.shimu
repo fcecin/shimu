@@ -11,7 +11,17 @@
 (def PY_INFO nil)
 (def PY_HOME "")
 (def PY_DIR  "")
+(def PY_DATA_DIR "")
 (def PY_WARM nil)
+
+(defn py-data-dir (& ctx-opt)
+  (let ((c (if (and (> (len ctx-opt) 0) (map? (nth ctx-opt 0))) (nth ctx-opt 0) nil))
+        (cd (if (nil? c) "" (get c "data_dir" "")))
+        (cur-h (ext/home)))
+    (cond
+      ((> (str/len cd) 0) cd)
+      ((and (> (str/len PY_DATA_DIR) 0) (= PY_HOME cur-h)) PY_DATA_DIR)
+      (else (ext/data-dir "python")))))
 
 (defn py-first-line (s)
   (let ((lines (str/split (str/trim s) "\n")))
@@ -74,7 +84,7 @@
           "")))))
 
 (defn py-detect-impl (ctx)
-  (let ((data-dir (get ctx "data_dir" (ext/data-dir "python")))
+  (let ((data-dir (py-data-dir ctx))
         (tmo      (get ctx "probe_timeout_ms" 10000))
         (vbin     (py-venv-bin data-dir))
         (pst      (py-venv-probe vbin tmo)))
@@ -119,7 +129,7 @@
     ni))
 
 (defn py-recover-orphan! (ctx)
-  (let ((data-dir (get ctx "data_dir" (ext/data-dir "python")))
+  (let ((data-dir (py-data-dir ctx))
         (tmo      (get ctx "probe_timeout_ms" 10000))
         (force-rb (get ctx "force_rollback" false))
         (vdir     (if (> (str/len data-dir) 0) (path/join data-dir "venv") ""))
@@ -161,7 +171,7 @@
 (defn py-ensure-venv! (ctx)
   (_ext-with-home-lock
     (fn ()
-      (let ((data-dir (get ctx "data_dir" (ext/data-dir "python")))
+      (let ((data-dir (py-data-dir ctx))
             (force    (get ctx "force" false))
             (tmo      (get ctx "probe_timeout_ms" 10000)))
         (if (or (not (str? data-dir)) (= data-dir ""))
@@ -254,7 +264,7 @@
 
 (defn py/info ()
   (when (or (nil? PY_INFO) (not (= PY_HOME (ext/home))) (not (get PY_INFO "ready" false)))
-    (py-refresh-info! (map "dir" PY_DIR "data_dir" (ext/data-dir "python"))))
+    (py-refresh-info! (map "dir" PY_DIR "data_dir" (py-data-dir))))
   PY_INFO)
 
 (defn py/spawn ()
@@ -304,7 +314,7 @@
 (defn py/pip (pkgs)
   (when (not (sys/cap? "fs-write")) (error "python/pip: missing capability: fs-write"))
   (when (not (sys/cap? "net"))      (error "python/pip: missing capability: net"))
-  (let ((ctx (map "dir" PY_DIR "data_dir" (ext/data-dir "python")))
+  (let ((ctx (map "dir" PY_DIR "data_dir" (py-data-dir)))
         (vr  (py-ensure-venv! ctx)))
     (when (not (get vr "ok" false)) (error (get vr "err" "venv failed")))
     (let ((plist (if (list? pkgs) pkgs (list pkgs)))
@@ -319,7 +329,7 @@
 (defn py-upgrade-venv! (ctx opts)
   (let ((o (if (map? opts) opts (map)))
         (force (get o "force" false))
-        (data-dir (get ctx "data_dir" (ext/data-dir "python")))
+        (data-dir (py-data-dir ctx))
         (vdir (path/join data-dir "venv"))
         (r (py-ensure-venv! (assoc ctx "force" force))))
     (if (and (not force) (get r "ok" false) (not (get r "upgraded" false)))
@@ -341,9 +351,10 @@
   "recover"  py-recover-orphan!
   "pre_wipe" py/close-warm!
   "api"      (map "info" py/info "spawn" py/spawn "eval" py/eval "exec" py/exec "run" py/run "pip" py/pip "close-warm!" py/close-warm!)
-  "exports"  (fn (ctx) (set! PY_DIR (get ctx "dir" "")) (py-refresh-info! ctx) nil)
+  "exports"  (fn (ctx) (set! PY_DIR (get ctx "dir" "")) (set! PY_DATA_DIR (get ctx "data_dir" "")) (py-refresh-info! ctx) nil)
   "run"      (fn (ctx args)
                (set! PY_DIR (get ctx "dir" ""))
+               (set! PY_DATA_DIR (get ctx "data_dir" ""))
                (py-refresh-info! ctx)
                (cond
                  ((= (len args) 0)

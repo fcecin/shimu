@@ -113,11 +113,12 @@
 
 (defn ext-abs-dir (p)
   (if (or (not (str? p)) (= p "")) ""
-    (let ((s (str/replace p "\\" "/")))
+    (let ((is-win (ext/is-win?))
+          (s (if is-win (str/replace p "\\" "/") p)))
       (if (or (str/starts-with? s "/")
-              (and (>= (str/len s) 2) (= (str/slice s 1 2) ":")))
+              (and is-win (>= (str/len s) 2) (= (str/slice s 1 2) ":")))
         (path/norm s)
-        (path/norm (path/join (str/replace (sys/cwd) "\\" "/") s))))))
+        (path/norm (path/join (if is-win (str/replace (sys/cwd) "\\" "/") (sys/cwd)) s))))))
 
 (defn ext/home ()
   (cond
@@ -666,12 +667,52 @@
 
 (defn _ext-disarm-and-rm! (bak disarmed-base)
   ; Atomically rename a committed backup out of the ..bak_ recovery namespace before deleting it.
-  (when (_ext-any-exists? bak)
+  ; Returns true iff bak no longer exists at its original recovery path.
+  (if (not (_ext-any-exists? bak))
+    true
     (let ((disarmed (_ext-unique-bak-path disarmed-base))
           (moved-d (try (do (fs/mv bak disarmed) true) (catch _ false))))
       (if moved-d
-        (_ext-rm-tree! disarmed)
+        (do (_ext-rm-tree! disarmed) (not (_ext-any-exists? bak)))
         (_ext-rm-tree! bak)))))
+
+(defn _ext-has-uncommitted-src-upg? (nm)
+  (let ((home (ext/home)))
+    (and (str? home) (> (str/len home) 0) (ext/valid-name? nm)
+         (str? (_ext-find-latest-matching home (str "_tmp_upg_" nm "..bak_") "ext.shimu")))))
+
+(defn _ext-has-nonempty-preserve? (dir pres)
+  (if (or (not (list? pres)) (= (len pres) 0) (not (fs/dir? dir)))
+    false
+    (let ((i 0) (found false))
+      (while (and (< i (len pres)) (not found))
+        (let ((rel (nth pres i)))
+          (when (and (str? rel) (ext/valid-name? rel))
+            (let ((p (path/join dir rel)))
+              (when (and (_ext-any-exists? p)
+                         (or (not (fs/dir? p)) (_ext-dir-populated? p)))
+                (set! found true)))))
+        (set! i (+ i 1)))
+      found)))
+
+(defn _ext-purge-old-baks! (parent-dir prefix pres)
+  ; Purges older backup dirs starting with prefix while preserving any backup that still holds non-empty `preserve` user data.
+  (if (or (not (str? parent-dir)) (= parent-dir "") (not (fs/dir? parent-dir)))
+    (map "removed" false "ok" true)
+    (let ((ents (try (fs/list parent-dir) (catch _ (list))))
+          (pk (_ext-fs-key prefix))
+          (did false) (all-ok true) (i 0))
+      (while (< i (len ents))
+        (let ((e (nth ents i)))
+          (when (str/starts-with? (_ext-fs-key e) pk)
+            (let ((full (path/join parent-dir e)))
+              (if (_ext-has-nonempty-preserve? full pres)
+                nil
+                (if (_ext-rm-tree! full)
+                  (set! did true)
+                  (set! all-ok false))))))
+        (set! i (+ i 1)))
+      (map "removed" did "ok" all-ok))))
 
 (defn _ext-purge-matching! (parent-dir prefix)
   ; Removes all entries in parent-dir starting with prefix (case-aware on macOS/Windows). Returns (map "removed" bool "ok" bool).
@@ -778,44 +819,53 @@
             (fn ()
               ; Roll back uncommitted data BEFORE replacing dst so v2's preserve list is visible AND
               ; an interrupt cannot consume _tmp_upg_ while leaving v2 data uncommitted!
-              (when dst-exists
-                (let ((sp2 (_ext-load-spec-from-dir dst nm))
-                      (sp1 (_ext-load-spec-from-dir pick nm))
-                      (merged-pres (_ext-merge-preserve sp1 sp2))
-                      (dd (ext/data-dir nm)))
-                  (_ext-recover-orphan-data! dd nil nil (map "preserve" merged-pres "_force_rollback" true))
-                  ; Also force-rollback nested recipe backups (e.g. lang/python venv..bak_*) if declared
-                  (let ((rec-sp (cond
-                                  ((and (map? sp1) (fn? (get sp1 "recover" nil))) sp1)
-                                  ((and (map? sp2) (fn? (get sp2 "recover" nil))) sp2)
-                                  (else nil))))
-                    (when (and (map? rec-sp) (= (len (ext/check-caps rec-sp)) 0))
-                      (try ((get rec-sp "recover") (assoc (ext/ctx rec-sp) "force_rollback" true)) (catch _ nil))))))
-              (let ((ok (_ext-safe-restore-dir! pick dst)))
-                (when ok
-                  (ext-evict-cache! nm dst)
-                  (_ext-purge-matching! home p1)
-                  (_ext-purge-matching! home p2))
-                ok))))))))
+              (let ((data-ok true))
+                (when dst-exists
+                  (let ((sp2 (_ext-load-spec-from-dir dst nm))
+                        (sp1 (_ext-load-spec-from-dir pick nm))
+                        (merged-pres (_ext-merge-preserve sp1 sp2))
+                        (dd (ext/data-dir nm))
+                        (dr (_ext-recover-orphan-data! dd nil nil (map "preserve" merged-pres "_force_rollback" true))))
+                    (when (= dr "refused")
+                      (set! data-ok false))
+                    ; Also force-rollback nested recipe backups (e.g. lang/python venv..bak_*) if declared
+                    (when data-ok
+                      (let ((rec-sp (cond
+                                      ((and (map? sp1) (fn? (get sp1 "recover" nil))) sp1)
+                                      ((and (map? sp2) (fn? (get sp2 "recover" nil))) sp2)
+                                      (else nil))))
+                        (when (and (map? rec-sp) (sys/cap? "fs-write"))
+                          (try ((get rec-sp "recover") (assoc (ext/ctx rec-sp) "force_rollback" true)) (catch _ nil)))))))
+                (if (not data-ok)
+                  false
+                  (let ((ok (_ext-safe-restore-dir! pick dst)))
+                    (when ok
+                      (ext-evict-cache! nm dst)
+                      (_ext-purge-matching! home p1)
+                      (_ext-purge-matching! home p2))
+                    ok))))))))))
 
 (defn _ext-recover-orphan-data! (dd det-fn ctx & spec-opt)
-  ; Rescues an interrupted _data/<name>..bak_* (or uncommitted ..cmt_*) backup cleanly with zero ..rec_* temp dirs:
-  ;   - If detect is interrupted or returns "indeterminate" (e.g. probe timeout), skip recovery!
-  ;   - If NOT forced rollback, any leftover ..cmt_* means source already committed -> disarm/delete ..cmt_*!
+  ; Rescues an interrupted _data/<name>..bak_* (or uncommitted ..cmt_*) backup cleanly with zero ..rec_* temp dirs.
+  ; Returns "none" (nothing to do / indeterminate), "ok" (recovered/disarmed), or "refused" (conflict/IO error kept both intact):
+  ;   - If detect is interrupted or returns "indeterminate" (e.g. probe timeout), skip recovery ("none")!
+  ;   - If NOT forced rollback and no uncommitted _tmp_upg_<base>..bak_* exists, sweep committed ..cmt_*!
   ;   - If det-fn is present and dd is healthy & ready, complete the interrupted commit: move any
-  ;     missing (or empty-dir stub) `preserve` entries from orphan -> dd, disarm orphan, and purge older ..bak_*!
+  ;     missing (or empty-dir stub) `preserve` entries from orphan -> dd, disarm orphan, and purge safe older ..bak_*!
   ;   - If det-fn is nil (recipe has no detect or forced rollback) OR dd is missing/empty/broken,
-  ;     carry any `preserve` entries missing from orphan into orphan FIRST (checked; if both sides
-  ;     have non-empty data, keep both sides untouched!), then atomically replace dd with orphan and purge older ..bak_*!
+  ;     carry any `preserve` entries missing from orphan into orphan FIRST (on forced rollback, move
+  ;     dual-nonempty live conflicts aside to ..conflict_* so backup wins without data loss!), then
+  ;     atomically replace dd with orphan and purge safe older ..bak_*!
   (if (or (not (sys/cap? "fs-write")) (not (str? dd)) (= dd ""))
-    false
+    "none"
     (let ((spec (if (and (> (len spec-opt) 0) (map? (nth spec-opt 0))) (nth spec-opt 0) nil))
           (force-rb (and (map? spec) (get spec "_force_rollback" false)))
           (par  (path/dirname dd))
-          (base (path/basename dd)))
-      ; Sweep committed ..cmt_* when NOT called from uncommitted source rollback (source already disarmed!)
-      (when (not force-rb)
-        (_ext-purge-matching! par (str base "..cmt_")))
+          (base (path/basename dd))
+          (pres (if (map? spec) (get spec "preserve" (list)) (list))))
+      ; Sweep committed ..cmt_* ONLY when NOT called from uncommitted source rollback AND no _tmp_upg_ exists!
+      (when (and (not force-rb) (not (_ext-has-uncommitted-src-upg? base)))
+        (_ext-purge-old-baks! par (str base "..cmt_") pres))
       (let ((bak-p (str base "..bak_"))
             (cmt-p (str base "..cmt_"))
             (o1 (_ext-find-latest-matching par bak-p))
@@ -829,7 +879,7 @@
                       ((str? o2) o2)
                       (else nil))))
         (if (nil? orphan)
-          false
+          "none"
           (let ((det-res (if (and (not force-rb) (_ext-any-exists? dd) (_ext-dir-populated? dd) (not (nil? det-fn)))
                            (try
                              (_ext-safe-detect det-fn ctx)
@@ -844,7 +894,7 @@
             (when (and (not force-rb) (not (nil? _EXT_INTERRUPTED)))
               (error (str "interrupted by SIG" _EXT_INTERRUPTED)))
             (if (and (map? det-res) (get det-res "indeterminate" false))
-              false
+              "none"
               (let ((dd-healthy
                       (and (not force-rb)
                            (_ext-any-exists? dd)
@@ -853,8 +903,7 @@
                            (map? det-res)
                            (get det-res "ready" false)
                            (get det-res "installed" true)
-                           (_ext-detect-managed? det-res dd)))
-                    (pres (if (map? spec) (get spec "preserve" (list)) (list))))
+                           (_ext-detect-managed? det-res dd))))
                 (_ext-with-rollback-guard
                   (fn ()
                     (if dd-healthy
@@ -888,10 +937,10 @@
                             (set! pi (+ pi 1))))
                         (when can-disarm
                           (_ext-disarm-and-rm! orphan (str dd "..del"))
-                          (_ext-purge-matching! par bak-p))
-                        (or moved-any can-disarm))
-                      ; Broken/missing/undetectable/forced-rollback dd: move any already-relocated preserve entries (absent from orphan!) back into orphan FIRST, then swap!
-                      (let ((carried (list)) (carry-ok true))
+                          (_ext-purge-old-baks! par bak-p pres))
+                        (if can-disarm "ok" "refused"))
+                      ; Broken/missing/undetectable/forced-rollback dd: carry missing preserve entries into orphan FIRST, then swap!
+                      (let ((carried (list)) (conflicts (list)) (carry-ok true))
                         (when (and (list? pres) (> (len pres) 0) (fs/dir? dd) (not (fs/symlink? dd)))
                           (let ((pi 0))
                             (while (and (< pi (len pres)) carry-ok)
@@ -900,12 +949,23 @@
                                   (let ((dp (path/join dd rel))
                                         (op (path/join orphan rel)))
                                     (cond
-                                      ; If BOTH sides hold non-empty preserved data (e.g. user played and saved after partial crash),
-                                      ; refuse to overwrite either side — keep both dd and orphan intact!
+                                      ; Both sides hold non-empty preserved data:
                                       ((and (_ext-any-exists? op)
                                             (_ext-any-exists? dp)
                                             (or (not (fs/dir? dp)) (_ext-dir-populated? dp)))
-                                       (set! carry-ok false))
+                                       (if force-rb
+                                         ; On forced uncommitted source rollback, move conflicting live dp aside to ..conflict_
+                                         ; so orphan cleanly wins without losing live user data!
+                                         (let ((cpath (_ext-unique-bak-path (path/join par (str base "..conflict_" rel))))
+                                               (ok (try
+                                                     (do
+                                                       (fs/mv dp cpath)
+                                                       (and (_ext-any-exists? cpath) (not (_ext-any-exists? dp))))
+                                                     (catch _ false))))
+                                           (if ok
+                                             (set! conflicts (push conflicts (list dp cpath)))
+                                             (set! carry-ok false)))
+                                         (set! carry-ok false)))
                                       ; Only carry dp -> op if op is absent (meaning real saves were already moved out of orphan!).
                                       ((and (_ext-any-exists? dp) (not (_ext-any-exists? op)))
                                        (let ((ok (try
@@ -919,19 +979,24 @@
                                       (else nil)))))
                               (set! pi (+ pi 1)))))
                         (if (not carry-ok)
-                          ; Unwind any carried entries back to dd and keep BOTH dd and orphan intact!
+                          ; Unwind any carried/conflict entries back to dd and keep BOTH dd and orphan intact!
                           (do
                             (let ((j (- (len carried) 1)))
                               (while (>= j 0)
                                 (let ((rel (nth carried j)))
                                   (try (fs/mv (path/join orphan rel) (path/join dd rel)) (catch _ nil)))
                                 (set! j (- j 1))))
-                            false)
+                            (let ((cj (- (len conflicts) 1)))
+                              (while (>= cj 0)
+                                (let ((pair (nth conflicts cj)))
+                                  (try (fs/mv (nth pair 1) (nth pair 0)) (catch _ nil)))
+                                (set! cj (- cj 1))))
+                            "refused")
                           (let ((restored (_ext-safe-restore-dir! orphan dd)))
                             (when restored
-                              (_ext-purge-matching! par bak-p)
-                              (_ext-purge-matching! par cmt-p))
-                            restored))))))))))))))
+                              (_ext-purge-old-baks! par bak-p pres)
+                              (_ext-purge-old-baks! par cmt-p pres))
+                            (if restored "ok" "refused")))))))))))))))
 
 (defn _ext-recover-orphan-all! ()
   ; Best-effort recovery of stranded user-ext, _data, and custom-recipe backups before upgrade-all discovery.
@@ -969,8 +1034,13 @@
                 (let ((e (nth dents i))
                       (ek (_ext-fs-key e)))
                   (cond
-                    ((or (str/contains? ek "..del_") (str/contains? ek "..cmt_"))
+                    ((str/contains? ek "..del_")
                      (_ext-rm-tree! (path/join droot e)))
+                    ((str/contains? ek "..cmt_")
+                     (let ((cidx (str/index-of ek "..cmt_"))
+                           (cnm  (if (> cidx 0) (str/slice e 0 cidx) "")))
+                       (when (or (= cnm "") (not (_ext-has-uncommitted-src-upg? cnm)))
+                         (_ext-rm-tree! (path/join droot e)))))
                     (else
                      (let ((idx (str/index-of ek "..bak_")))
                        (when (> idx 0)
@@ -1163,6 +1233,7 @@
         (bak      (_ext-unique-bak-path (str dd "..bak")))
         (had-old  false)
         (moved-old false)
+        (had-marker false)
         (created-dd false)
         (pres-attempted (list))
         (bak-intact true)
@@ -1196,9 +1267,14 @@
            (_ext-with-rollback-guard
              (fn ()
                (set! had-old (_ext-any-exists? dd))
-               (when had-old
-                 (fs/mv dd bak)
-                 (set! moved-old true))
+               (if had-old
+                 (do
+                   (fs/mv dd bak)
+                   (set! moved-old true))
+                 (when (fn? on-comm)
+                   ; Empty marker backup so SIGKILL during first-ever upgrade rolls back partial v2 data cleanly!
+                   (fs/mkdir bak)
+                   (set! had-marker true)))
                (fs/mkdir dd)
                (when (not had-old) (set! created-dd true))
                (fs/mkdir cd)))
@@ -1222,19 +1298,26 @@
                (do
                  (_ext-with-rollback-guard
                    (fn ()
-                     (set! committed true)
                      ; Two-phase commit ordering:
-                     ;   1. Rename data bak -> ..cmt_ (restored ONLY if _tmp_upg_ still exists!)
-                     ;   2. Disarm source backup _tmp_upg_ (the atomic commit barrier!)
-                     ;   3. Delete ..cmt_ (even if SIGKILL hits between 2 & 3 on detect=nil, v2 stays committed!)
-                     (let ((cmt-bak (if (and moved-old (_ext-any-exists? bak))
+                     ;   1. Rename data bak (or empty marker) -> ..cmt_ MUST succeed before disarming source!
+                     ;   2. Disarm source backup _tmp_upg_ via on-comm (the atomic commit barrier!)
+                     ;   3. Only after on-comm returns true, mark committed and delete ..cmt_!
+                     (let ((cmt-bak (if (and (or moved-old had-marker) (_ext-any-exists? bak))
                                       (let ((cp (_ext-unique-bak-path (str dd "..cmt"))))
-                                        (if (try (do (fs/mv bak cp) true) (catch _ false)) cp bak))
+                                        (fs/mv bak cp)
+                                        cp)
                                       nil)))
-                       (when (fn? on-comm) (on-comm))
-                       (when (str? cmt-bak) (_ext-disarm-and-rm! cmt-bak (str dd "..del")))
-                       (when (and created-dd (not (_ext-dir-populated? dd)))
-                         (_ext-rm-tree! dd)))))
+                       (let ((comm-ok (if (fn? on-comm) (on-comm) true)))
+                         (if comm-ok
+                           (do
+                             (set! committed true)
+                             (when (str? cmt-bak) (_ext-disarm-and-rm! cmt-bak (str dd "..del")))
+                             (when (and created-dd (not (_ext-dir-populated? dd)))
+                               (_ext-rm-tree! dd)))
+                           (do
+                             (when (and (str? cmt-bak) (_ext-any-exists? cmt-bak) (not (_ext-any-exists? bak)))
+                               (try (fs/mv cmt-bak bak) (catch _ nil)))
+                             (error "failed to disarm source backup at commit barrier")))))))
                  (_ext-refresh-loaded-exports! canon-id spec ctx was-loaded)
                  (_ext-refresh-dependents! canon-id (get spec "_dir_name" (get spec "name" "")))
                  (map "ok" true "committed" true "data_touched" moved-old "id" canon-id
@@ -1249,8 +1332,8 @@
                                    (set! bak-intact bi)
                                    (cond
                                      ((and moved-old bi) (_ext-safe-restore-dir! bak dd))
-                                     (created-dd (do (_ext-rm-tree! dd) false))
-                                     (else false)))))
+                                     (created-dd (do (_ext-rm-tree! dd) (when had-marker (_ext-rm-tree! bak)) false))
+                                     (else (do (when had-marker (_ext-rm-tree! bak)) false))))))
                      (errmsg (cond
                                ((not (nil? _EXT_INTERRUPTED)) (str "interrupted by SIG" _EXT_INTERRUPTED))
                                ((and (map? res) (str? (get res "err" nil)) (> (str/len (get res "err")) 0))
@@ -1281,8 +1364,8 @@
                                              true)))
                                    (cond
                                      ((and moved-old bi) (_ext-safe-restore-dir! bak dd))
-                                     (created-dd (do (_ext-rm-tree! dd) false))
-                                     (else false)))))))
+                                     (created-dd (do (_ext-rm-tree! dd) (when had-marker (_ext-rm-tree! bak)) false))
+                                     (else (do (when had-marker (_ext-rm-tree! bak)) false))))))))
                (when (not defer-fr)
                  (_ext-reconcile-failed-load! canon-id spec ctx det-fn was-loaded restored moved-old))
                (map "ok" false "id" canon-id "data_touched" moved-old "restored" restored "err" (to-str e))))))))))
@@ -1317,7 +1400,11 @@
         (_ext-check-interrupted!)
         (let ((opts  (if (and (> (len opt-args) 0) (map? (nth opt-args 0))) (nth opt-args 0) (map)))
               (force (get opts "force" false))
-              (spec  (ext/load-meta name))
+              (spec0 (ext/load-meta name))
+              (ddk0  (get spec0 "_dd_key" ""))
+              (spec  (if (and (not (ext/valid-name? name)) (ext/valid-name? ddk0) (_ext-recover-orphan-ext! home ddk0))
+                       (ext/load-meta name)
+                       spec0))
               (canon-id (get spec "_id" (get spec "name" name)))
               (was-loaded (and (has? EXT_LOADED canon-id) (= (get EXT_LOADED canon-id nil) (ext/home)))))
           (when (has? _EXT_INSTALLING canon-id)
@@ -1770,25 +1857,24 @@
                         (_ext-rm-tree! dst))
                       (let ((had-dst (_ext-any-exists? dst))
                             (moved-dst false))
-                        (try
-                          (_ext-with-rollback-guard
-                            (fn ()
-                              (when had-dst
-                                (when (fn? pre-swap) (try (pre-swap) (catch _ nil)))
-                                (_ext-run-pre-wipe-for-cache! nm dst pre-swap-raw)
-                                (fs/mv dst dst-bak)
-                                (set! moved-dst true)
-                                (when (fn? on-swapped) (on-swapped)))
-                              (fs/mv staging dst)
-                              (if (and moved-dst keep-bak?)
-                                (set! kept-bak dst-bak)
-                                (when moved-dst
-                                  (_ext-disarm-and-rm! dst-bak (path/join home (str "_tmp_del_" nm "..del")))))))
-                          (catch e
-                            (_ext-with-rollback-guard
-                              (fn ()
-                                (when moved-dst (_ext-safe-restore-dir! dst-bak dst))))
-                            (error e)))
+                        (_ext-with-rollback-guard
+                          (fn ()
+                            (try
+                              (do
+                                (when had-dst
+                                  (when (fn? pre-swap) (try (pre-swap) (catch _ nil)))
+                                  (_ext-run-pre-wipe-for-cache! nm dst pre-swap-raw)
+                                  (fs/mv dst dst-bak)
+                                  (set! moved-dst true)
+                                  (when (fn? on-swapped) (on-swapped)))
+                                (fs/mv staging dst)
+                                (if (and moved-dst keep-bak?)
+                                  (set! kept-bak dst-bak)
+                                  (when moved-dst
+                                    (_ext-disarm-and-rm! dst-bak (path/join home (str "_tmp_del_" nm "..del"))))))
+                              (catch e
+                                (when moved-dst (_ext-safe-restore-dir! dst-bak dst))
+                                (error e)))))
                         (ext-evict-cache! nm dst)
                         (when (not (get opts "skip_dep_refresh" false))
                           (_ext-refresh-dependents! nm nm))))
@@ -1971,10 +2057,8 @@
     (if (not (_ext-any-exists? bak))
       false
       (if ok
-        (do
-          (_ext-with-rollback-guard
-            (fn () (_ext-disarm-and-rm! bak (path/join (path/dirname bak) (str "_tmp_del_" nm "..del")))))
-          true)
+        (_ext-with-rollback-guard
+          (fn () (_ext-disarm-and-rm! bak (path/join (path/dirname bak) (str "_tmp_del_" nm "..del")))))
         (let ((restored (_ext-with-rollback-guard (fn () (_ext-safe-restore-dir! bak dst)))))
           (when (fn? run-pre0!) (run-pre0!))
           (ext-evict-cache! nm dst)
@@ -2103,7 +2187,12 @@
             (let ((force   (get opts "force" false))
                   (skip-art (get opts "skip_artifact" false))
                   (art-if-inst (get opts "artifact_if_installed" false))
-                  (spec0   (ext/load-meta name))
+                  (spec-init (ext/load-meta name))
+                  (ddk-init (get spec-init "_dd_key" ""))
+                  (spec0   (if (and (not dry-run) (not (ext/valid-name? name)) (ext/valid-name? ddk-init)
+                                    (_ext-recover-orphan-ext! home ddk-init))
+                             (ext/load-meta name)
+                             spec-init))
                   (canon0  (get spec0 "_id" (get spec0 "name" name)))
                   (cur-home (ext/home))
                   (was-loaded (and (has? EXT_LOADED canon0) (= (get EXT_LOADED canon0 nil) cur-home)))
@@ -2210,8 +2299,9 @@
                                                        ; When user-origin source refreshed into a fresh module frame, close v1's live handles first!
                                                        (when src-touched (run-pre0!))
                                                        (let ((on-src-comm (fn ()
-                                                                            (set! upg-committed true)
-                                                                            (when src-touched (_ext-finish-origin-bak! true src-nm src-dst src-bak was-loaded))))
+                                                                            (let ((ok (if src-touched (_ext-finish-origin-bak! true src-nm src-dst src-bak was-loaded) true)))
+                                                                              (when ok (set! upg-committed true))
+                                                                              ok)))
                                                              (r (upg-fn (assoc ctx "on_commit" on-src-comm) (assoc opts "force" force "upgrade" true))))
                                                          (set! upg-committed
                                                                (or upg-committed
@@ -2279,7 +2369,9 @@
                                                            (when (not src-touched)
                                                              (_ext-reconcile-failed-load! canon-id spec ctx det-fn was-loaded false true))
                                                            (map "ok" false "id" canon-id "data_touched" true "restored" false "err" (to-str e)))))))
-                                                 (let ((on-src-comm (fn () (when src-touched (_ext-finish-origin-bak! true src-nm src-dst src-bak was-loaded))))
+                                                 (let ((on-src-comm (if src-touched
+                                                                      (fn () (_ext-finish-origin-bak! true src-nm src-dst src-bak was-loaded))
+                                                                      nil))
                                                        (r (_ext-run-fresh-install! canon-id spec ctx was-loaded
                                                                                    (map "pre0" (if (fn? pre0) run-pre0! nil)
                                                                                         "pre0_raw" pre0
@@ -2361,9 +2453,10 @@
         (if (str/starts-with? tok "\\") (str/slice tok 1) tok)))))
 
 (defn ext/sha256-file (fp)
-  (let ((s (str/replace fp "\\" "/"))
+  (let ((is-win (ext/is-win?))
+        (s (if is-win (str/replace fp "\\" "/") fp))
         (raw-dir (path/dirname s))
-        (fdir (if (and (= (str/len raw-dir) 2) (= (str/slice raw-dir 1 2) ":")) (str raw-dir "/") raw-dir))
+        (fdir (if (and is-win (= (str/len raw-dir) 2) (= (str/slice raw-dir 1 2) ":")) (str raw-dir "/") raw-dir))
         (fbase (path/basename s))
         (frel (str "./" fbase))
         (can-exec (sys/cap? "exec"))

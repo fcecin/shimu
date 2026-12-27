@@ -92,5 +92,14 @@
     (chk "macOS Intel x86_64 does not offer unsupported ftlc binary"
          (list/contains? (get sv3 "missing_portable") "ftlc") false))
 
+  ; 6. Regression: powerup/install-portable! actually loads ext/lib.shimu into its call scope
+  ;    (does NOT lose ext/install in a nested helper frame!)
+  (let ((err-msg (try
+                   (do (powerup/install-portable! "__nonexistent_powerup_probe__") "")
+                   (catch e (to-str e)))))
+    (chk "powerup/install-portable! resolves ext/lib.shimu and delegates to ext/install"
+         (and (str/contains? err-msg "unknown extension")
+              (not (str/contains? err-msg "ext/lib.shimu unavailable"))) true))
+
   (println (str "test_powerup.shimu: PASSED=" pass " FAILED=" fail))
   (when (> fail 0) (sys/exit 1)))

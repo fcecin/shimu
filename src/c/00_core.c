@@ -81,6 +81,9 @@ typedef void (*shimu_sig_fn)(int);
 #ifndef SA_RESTART
 #define SA_RESTART 0
 #endif
+#ifndef SA_SIGINFO
+#define SA_SIGINFO 0
+#endif
 struct sigaction { shimu_sig_fn sa_handler; int sa_flags; int sa_mask; };
 static inline int sigemptyset(int *s) { if (s) *s = 0; return 0; }
 static inline int sigaction(int sig, const struct sigaction *a, struct sigaction *o) { (void)sig; (void)a; if (o) memset(o, 0, sizeof(*o)); return 0; }

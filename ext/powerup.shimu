@@ -32,15 +32,14 @@
       ((and (str? sd) (> (str/len sd) 0)) sd)
       (else ""))))
 
-(defn _pwr-load-ext-lib! ()
-  (when (not (try (fn? ext/check) (catch _ false)))
-    (let ((cands (list (path/join _PWR_SELF_DIR "lib.shimu")
-                       (path/join (try (sys/home) (catch _ "")) "ext" "lib.shimu")))
-          (loaded false))
-      (for (p cands)
-        (when (and (not loaded) (> (str/len p) 0) (fs/file? p))
-          (load p)
-          (set! loaded true))))))
+(defn _pwr-find-ext-lib ()
+  (let ((cands (list (path/join _PWR_SELF_DIR "lib.shimu")
+                     (path/join (try (sys/home) (catch _ "")) "ext" "lib.shimu")))
+        (found nil))
+    (for (p cands)
+      (when (and (nil? found) (> (str/len p) 0) (fs/file? p))
+        (set! found p)))
+    found))
 
 ; ---- Pure Platform & Package-Manager Knowledge Base ------------------------
 
@@ -240,13 +239,26 @@
       (say (str "    " oscmd)))))
 
 (defn powerup/install-portable! (name)
-  (_pwr-load-ext-lib!)
-  (when (not (try (fn? ext/install) (catch _ false)))
-    (error "powerup: ext/lib.shimu unavailable; cannot install portable powerup"))
-  (let ((res (ext/install name)))
-    (if (get res "ok" false)
-      (do (println (str "powerup: installed '" name "' — " (get res "msg" "ready"))) true)
-      (do (eprintln (str "powerup: failed installing '" name "': " (get res "err" "unknown error"))) false))))
+  (let ((run-inst
+          (fn (inst-fn)
+            (let ((res (inst-fn name)))
+              (if (get res "ok" false)
+                (do
+                  (println (str "powerup: installed '" name "' — "
+                                (get res "msg" (get (get res "detect" (map)) "detail" "ready"))))
+                  true)
+                (do
+                  (eprintln (str "powerup: failed installing '" name "': " (get res "err" "unknown error")))
+                  false))))))
+    (if (try (fn? ext/install) (catch _ false))
+      (run-inst ext/install)
+      (let ((lp (_pwr-find-ext-lib)))
+        (when (nil? lp)
+          (error "powerup: ext/lib.shimu unavailable; cannot install portable powerup"))
+        (load lp)
+        (when (not (try (fn? ext/install) (catch _ false)))
+          (error "powerup: ext/lib.shimu unavailable; cannot install portable powerup"))
+        (run-inst ext/install)))))
 
 (defn powerup/run-interactive ()
   (let ((sv (powerup/survey)))
