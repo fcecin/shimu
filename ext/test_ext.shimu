@@ -77,8 +77,9 @@
     (def TEST_SRC_DIR (path/join TMP "src"))
     (fs/mkdir TEST_SRC_DIR)
 
-    ; Snapshot host _cache before Sections 3-5 so compiled throwaway test binaries are cleaned up in finally!
+    ; Snapshot host _cache before Sections 3-5 so compiled throwaway test binaries (and newly created _cache) are cleaned up!
     (let ((_cdir (ext/cache-dir))
+          (_had-cdir (fs/dir? (ext/cache-dir)))
           (_pre-cache (let ((m (map)) (es (try (fs/list (ext/cache-dir)) (catch _ (list)))) (ci 0))
                         (while (< ci (len es))
                           (set! m (assoc m (nth es ci) true))
@@ -87,54 +88,58 @@
       (try
         (do
     ; 3. compilers/cc + strict C99 shimu_ext.h IPC bridge (incl. >64KB, nested op, escapes)
-    (when (get (ext/check "compilers/cc") "ready" false)
-      (let ((cfile (path/join TEST_SRC_DIR "hello_ext.c")))
-        (fs/write cfile "#include <stdio.h>\nint main(void){ puts(\"EXT_CC_OK\"); return 0; }\n")
-        (let ((r1 (ext/invoke "cc" "run" cfile (list) (map)))
-              (b1 (ext/invoke "cc" "compile-cached" "hello_ext_c" (list cfile) (map)))
-              (b2 (ext/invoke "cc" "compile-cached" "hello_ext_c" (list cfile) (map))))
-          (check "compilers/cc compiled & ran C" (str/trim (get r1 "out" "")) "EXT_CC_OK")
-          (check "compilers/cc cache hit matches" b1 b2)))
-      (let ((svc-c (path/join TEST_SRC_DIR "echo_svc.c")))
-        (fs/write svc-c
-          (str "#include \"shimu_ext.h\"\n"
-               "static int handle(const char *op, const char *line, void *ud) {\n"
-               "  (void)ud;\n"
-               "  if (strcmp(op, \"add\") == 0) { shimu_ext_reply_ok_int(shimu_ext_json_int(line,\"a\",0)+shimu_ext_json_int(line,\"b\",0)); return 0; }\n"
-               "  if (strcmp(op, \"greet\") == 0) { char w[128], o[256]; if (!shimu_ext_json_str(line,\"name\",w,sizeof(w))) { shimu_ext_reply_err(\"bad name\"); return 0; } snprintf(o,sizeof(o),\"Hello, %s!\",w); shimu_ext_reply_ok_str(o); return 0; }\n"
-               "  if (strcmp(op, \"len\") == 0) { char *b=(char*)malloc(131072); if (!b || !shimu_ext_json_str(line,\"s\",b,131072)) { free(b); shimu_ext_reply_err(\"bad s\"); return 0; } shimu_ext_reply_ok_int((long long)strlen(b)); free(b); return 0; }\n"
-               "  shimu_ext_reply_err(\"unknown op\"); return 0;\n"
-               "}\nint main(void){ return shimu_ext_serve(handle, NULL); }\n"))
-        (let ((bin (ext/invoke "cc" "compile-cached" "echo_svc_c" (list svc-c)
-                               (map "include_dirs" (list (ext/include-dir))
-                                    "watch_files" (list (path/join (ext/include-dir) "shimu_ext.h"))
-                                    "flags" (list "-Wall" "-Wextra" "-Wpedantic" "-Werror")))))
-          (let ((svc (ext/spawn (list bin) nil)))
-            (try
-              (do
-                (check "shimu_ext.h C99 IPC add" (ext/call svc "add" (map "a" 19 "b" 23)) 42)
-                (check "shimu_ext.h C99 IPC greet" (ext/call svc "greet" (map "name" "shimu")) "Hello, shimu!")
-                (check "shimu_ext.h ignores nested op:quit"
-                       (ext/call svc "add" (map "nested" (map "op" "quit") "a" 5 "b" 7)) 12)
-                (check "shimu_ext.h >64KB JSON request"
-                       (ext/call svc "len" (map "s" (str/repeat "x" 70000))) 70000)
-                (check "shimu_ext.h decodes \\u00e9 and escapes"
-                       (ext/call svc "greet" (map "name" "café")) "Hello, café!")
-                (let ((em (try (ext/call svc "nope" nil) (catch e e))))
-                  (check "shimu_ext.h C99 IPC error" (str/contains? (to-str em) "unknown op") true))
-                ; 4.2: ext/call validates timeout-opt BEFORE try/catch so bad/nil timeout never kills healthy helper
-                (check "4.2 ext/call explicit nil timeout defaults cleanly" (ext/call svc "add" (map "a" 1 "b" 2) nil) 3)
-                (let ((et1 (try (ext/call svc "add" (map "a" 1 "b" 2) 0) (catch e (to-str e))))
-                      (et2 (try (ext/call svc "add" (map "a" 1 "b" 2) -5) (catch e (to-str e))))
-                      (et3 (try (ext/call svc "add" (map "a" 1 "b" 2) "bad") (catch e (to-str e))))
-                      (et4 (try (ext/call svc "add" (map "a" 1 "b" 2) 300001) (catch e (to-str e)))))
-                  (check "4.2 ext/call rejects bad timeouts cleanly"
-                         (and (str/contains? et1 "timeout_ms") (str/contains? et2 "timeout_ms")
-                              (str/contains? et3 "timeout_ms") (str/contains? et4 "timeout_ms")) true)
-                  (check "4.2 helper remains alive after invalid timeout-opt"
-                         (ext/call svc "add" (map "a" 20 "b" 22)) 42)))
-              (catch e (ext/close svc) (error e)))
-            (check "shimu_ext.h C99 IPC close" (ext/close svc) true)))))
+    (let ((cc-chk (ext/check "compilers/cc")))
+      (when (get cc-chk "ready" false)
+        ; Avoid spawning live-host FTLC background upgrade / writing caps_*.json into ~/.shimu/ext/_data/ftlc when host cc exists
+        (let ((cc-base-opts (if (= (get (get cc-chk "detect" (map)) "kind" "") "ftlc") (map) (map "no_ftlc" true))))
+          (let ((cfile (path/join TEST_SRC_DIR "hello_ext.c")))
+            (fs/write cfile "#include <stdio.h>\nint main(void){ puts(\"EXT_CC_OK\"); return 0; }\n")
+            (let ((r1 (ext/invoke "cc" "run" cfile (list) cc-base-opts))
+                  (b1 (ext/invoke "cc" "compile-cached" "hello_ext_c" (list cfile) cc-base-opts))
+                  (b2 (ext/invoke "cc" "compile-cached" "hello_ext_c" (list cfile) cc-base-opts)))
+              (check "compilers/cc compiled & ran C" (str/trim (get r1 "out" "")) "EXT_CC_OK")
+              (check "compilers/cc cache hit matches" b1 b2)))
+          (let ((svc-c (path/join TEST_SRC_DIR "echo_svc.c")))
+            (fs/write svc-c
+              (str "#include \"shimu_ext.h\"\n"
+                   "static int handle(const char *op, const char *line, void *ud) {\n"
+                   "  (void)ud;\n"
+                   "  if (strcmp(op, \"add\") == 0) { shimu_ext_reply_ok_int(shimu_ext_json_int(line,\"a\",0)+shimu_ext_json_int(line,\"b\",0)); return 0; }\n"
+                   "  if (strcmp(op, \"greet\") == 0) { char w[128], o[256]; if (!shimu_ext_json_str(line,\"name\",w,sizeof(w))) { shimu_ext_reply_err(\"bad name\"); return 0; } snprintf(o,sizeof(o),\"Hello, %s!\",w); shimu_ext_reply_ok_str(o); return 0; }\n"
+                   "  if (strcmp(op, \"len\") == 0) { char *b=(char*)malloc(131072); if (!b || !shimu_ext_json_str(line,\"s\",b,131072)) { free(b); shimu_ext_reply_err(\"bad s\"); return 0; } shimu_ext_reply_ok_int((long long)strlen(b)); free(b); return 0; }\n"
+                   "  shimu_ext_reply_err(\"unknown op\"); return 0;\n"
+                   "}\nint main(void){ return shimu_ext_serve(handle, NULL); }\n"))
+            (let ((bin (ext/invoke "cc" "compile-cached" "echo_svc_c" (list svc-c)
+                                   (assoc cc-base-opts
+                                          "include_dirs" (list (ext/include-dir))
+                                          "watch_files" (list (path/join (ext/include-dir) "shimu_ext.h"))
+                                          "flags" (list "-Wall" "-Wextra" "-Wpedantic" "-Werror")))))
+              (let ((svc (ext/spawn (list bin) nil)))
+                (try
+                  (do
+                    (check "shimu_ext.h C99 IPC add" (ext/call svc "add" (map "a" 19 "b" 23)) 42)
+                    (check "shimu_ext.h C99 IPC greet" (ext/call svc "greet" (map "name" "shimu")) "Hello, shimu!")
+                    (check "shimu_ext.h ignores nested op:quit"
+                           (ext/call svc "add" (map "nested" (map "op" "quit") "a" 5 "b" 7)) 12)
+                    (check "shimu_ext.h >64KB JSON request"
+                           (ext/call svc "len" (map "s" (str/repeat "x" 70000))) 70000)
+                    (check "shimu_ext.h decodes \\u00e9 and escapes"
+                           (ext/call svc "greet" (map "name" "café")) "Hello, café!")
+                    (let ((em (try (ext/call svc "nope" nil) (catch e e))))
+                      (check "shimu_ext.h C99 IPC error" (str/contains? (to-str em) "unknown op") true))
+                    ; 4.2: ext/call validates timeout-opt BEFORE try/catch so bad/nil timeout never kills healthy helper
+                    (check "4.2 ext/call explicit nil timeout defaults cleanly" (ext/call svc "add" (map "a" 1 "b" 2) nil) 3)
+                    (let ((et1 (try (ext/call svc "add" (map "a" 1 "b" 2) 0) (catch e (to-str e))))
+                          (et2 (try (ext/call svc "add" (map "a" 1 "b" 2) -5) (catch e (to-str e))))
+                          (et3 (try (ext/call svc "add" (map "a" 1 "b" 2) "bad") (catch e (to-str e))))
+                          (et4 (try (ext/call svc "add" (map "a" 1 "b" 2) 300001) (catch e (to-str e)))))
+                      (check "4.2 ext/call rejects bad timeouts cleanly"
+                             (and (str/contains? et1 "timeout_ms") (str/contains? et2 "timeout_ms")
+                                  (str/contains? et3 "timeout_ms") (str/contains? et4 "timeout_ms")) true)
+                      (check "4.2 helper remains alive after invalid timeout-opt"
+                             (ext/call svc "add" (map "a" 20 "b" 22)) 42)))
+                  (catch e (ext/close svc) (error e)))
+                (check "shimu_ext.h C99 IPC close" (ext/close svc) true)))))))
 
     ; 4. compilers/cxx + C++17 shimu_ext.h IPC bridge
     (when (get (ext/check "compilers/cxx") "ready" false)
@@ -180,7 +185,10 @@
               (let ((nm (nth post ci)))
                 (when (not (has? _pre-cache nm))
                   (try (fs/rm (path/join _cdir nm)) (catch _ nil))))
-              (set! ci (+ ci 1)))))))
+              (set! ci (+ ci 1))))
+          (when (and (not _had-cdir) (fs/dir? _cdir)
+                     (= (len (try (fs/list _cdir) (catch _ (list "x")))) 0))
+            (try (fs/rm _cdir) (catch _ nil))))))
 
     ; 6. lang/python (warm persistent worker, stdout isolation, vars in comprehension, BaseException, NaN guard)
     (when (get (ext/check "lang/python") "ready" false)
@@ -471,17 +479,25 @@
                   (let ((genv (map "GIT_AUTHOR_NAME" "Test" "GIT_AUTHOR_EMAIL" "t@example.invalid"
                                    "GIT_COMMITTER_NAME" "Test" "GIT_COMMITTER_EMAIL" "t@example.invalid"
                                    "GIT_CONFIG_GLOBAL" (if (ext/is-win?) "NUL" "/dev/null")
-                                   "GIT_CONFIG_NOSYSTEM" "1"))
+                                   "GIT_CONFIG_NOSYSTEM" "1"
+                                   "HOME" TMP "USERPROFILE" TMP "XDG_CONFIG_HOME" TMP
+                                   "GIT_DIR" nil "GIT_WORK_TREE" nil "GIT_INDEX_FILE" nil
+                                   "GIT_COMMON_DIR" nil "GIT_OBJECT_DIRECTORY" nil
+                                   "GIT_ALTERNATE_OBJECT_DIRECTORIES" nil
+                                   "GIT_CONFIG_PARAMETERS" nil "GIT_CONFIG_COUNT" nil))
                         (g! (fn (a) (proc/run (concat (list git "-C" grepo "-c" "commit.gpgsign=false") a) (map "env" genv)))))
-                    (when (= (get (g! (list "init" "-b" "main")) "code" 1) 0)
-                      (g! (list "add" "-A"))
-                      (check "10b git commit v1 exits 0 (GPG-isolated)" (get (g! (list "commit" "-m" "v1")) "code") 0)
-                      (g! (list "checkout" "-b" "v2-exp"))
-                      (fs/write (path/join grepo "ext" "spell" "ext.shimu")
-                        "(ext/define (map \"name\" \"spell\" \"kind\" \"tool\" \"version\" \"2.0.0\" \"summary\" \"Git subdir v2\" \"requires\" (list) \"needs\" (list)))\n")
-                      (g! (list "add" "-A"))
-                      (check "10b git commit v2 exits 0 (GPG-isolated)" (get (g! (list "commit" "-m" "v2")) "code") 0)
-                      (g! (list "checkout" "main"))
+                    (let ((ri (g! (list "init" "-q"))))
+                      (check "10b git init exits 0" (get ri "code") 0)
+                      (when (= (get ri "code" 1) 0)
+                        (g! (list "checkout" "-b" "main"))
+                        (g! (list "add" "-A"))
+                        (check "10b git commit v1 exits 0 (GPG-isolated)" (get (g! (list "commit" "-m" "v1")) "code") 0)
+                        (g! (list "checkout" "-b" "v2-exp"))
+                        (fs/write (path/join grepo "ext" "spell" "ext.shimu")
+                          "(ext/define (map \"name\" \"spell\" \"kind\" \"tool\" \"version\" \"2.0.0\" \"summary\" \"Git subdir v2\" \"requires\" (list) \"needs\" (list)))\n")
+                        (g! (list "add" "-A"))
+                        (check "10b git commit v2 exits 0 (GPG-isolated)" (get (g! (list "commit" "-m" "v2")) "code") 0)
+                        (g! (list "checkout" "main"))
                       (set! gurl (let ((gp (str/replace grepo "\\" "/")))
                                    (if (str/starts-with? gp "/") (str "file://" gp) (str "file:///" gp))))
                       ; 1) Git URL with #ext/spell fragment -> auto-infers name "spell", zero .git, zero docs/
@@ -508,10 +524,19 @@
                         (check "ext/add leaves zero _tmp_ staging/clone leftovers" leaks 0))
                       ; 4) Verify CLI `ext/ext.shimu add` flag parsing (--subdir, --subdir=, --ref, bad flag exit 2)
                       (let ((repo-root (path/dirname EXT_ROOT_HINT))
-                            (shimu-bin (let ((loc (path/join (path/dirname EXT_ROOT_HINT) "shimu")))
-                                         (if (fs/file? loc) loc (sys/which "shimu"))))
+                            (home-env (env/get "HOME" (env/get "USERPROFILE" "")))
+                            (shimu-bin (let ((c1 (env/get "SHIMU_NATIVE_BIN" ""))
+                                             (c2 (if (> (str/len home-env) 0) (path/join home-env ".local" "bin" (str "shimu-native" (ext/exe-ext))) ""))
+                                             (c3 (path/join (path/dirname EXT_ROOT_HINT) (if (ext/is-win?) "shimu.cmd" "shimu"))))
+                                         (cond
+                                           ((and (> (str/len c1) 0) (fs/file? c1)) c1)
+                                           ((and (> (str/len c2) 0) (fs/file? c2)) c2)
+                                           ((fs/file? c3) c3)
+                                           (else (sys/which "shimu")))))
                             (cli-path (path/join EXT_ROOT_HINT "ext.shimu"))
-                            (cli-env (map "SHIMU_EXT_HOME" iso-home "SHIMU_HOME" (path/dirname EXT_ROOT_HINT))))
+                            (cli-env (map "SHIMU_EXT_HOME" iso-home "SHIMU_HOME" (path/dirname EXT_ROOT_HINT)
+                                          "SHIMU_EXT_PATH" "" "SHIMU_ALLOW_LOCAL_EXT" "0"
+                                          "HOME" TMP "USERPROFILE" TMP "PATH" (env/get "PATH" "/usr/bin:/bin"))))
                         (when (str? shimu-bin)
                           (let ((rc-ok (proc/run (list shimu-bin cli-path "add" gurl "spell_cli" "--subdir" "ext/spell" "--ref=v2-exp")
                                                  (map "env" cli-env)))
@@ -522,7 +547,7 @@
                             (check "CLI ext add rejects unknown flag with exit 2" (get rc-bad "code") 2))))
                       (ext/remove "spell")
                       (ext/remove "spell_v2")
-                      (ext/remove "spell_cli"))))))))
+                      (ext/remove "spell_cli")))))))))
         (catch e
           (set! EXT_HOME_OVERRIDE prev-ov)
           (error e)))
@@ -889,7 +914,12 @@
                   (genv (map "GIT_AUTHOR_NAME" "shimu-test" "GIT_AUTHOR_EMAIL" "test@shimu.invalid"
                              "GIT_COMMITTER_NAME" "shimu-test" "GIT_COMMITTER_EMAIL" "test@shimu.invalid"
                              "GIT_CONFIG_GLOBAL" (if (ext/is-win?) "NUL" "/dev/null")
-                             "GIT_CONFIG_NOSYSTEM" "1")))
+                             "GIT_CONFIG_NOSYSTEM" "1"
+                             "HOME" TMP "USERPROFILE" TMP "XDG_CONFIG_HOME" TMP
+                             "GIT_DIR" nil "GIT_WORK_TREE" nil "GIT_INDEX_FILE" nil
+                             "GIT_COMMON_DIR" nil "GIT_OBJECT_DIRECTORY" nil
+                             "GIT_ALTERNATE_OBJECT_DIRECTORIES" nil
+                             "GIT_CONFIG_PARAMETERS" nil "GIT_CONFIG_COUNT" nil)))
               (let ((g! (fn (a) (proc/run (concat (list git "-C" grepo "-c" "commit.gpgsign=false") a) (map "env" genv)))))
                 (fs/mkdir grepo)
                 (g! (list "init" "-q"))
@@ -1427,6 +1457,106 @@
                                  (and (not (= (get runc-u "code") 0)) (str/contains? (get runc-u "err" "") "net")) true))
                         (ext/remove "upg_unc_orig"))))))
               (ext/remove "upg_cdep"))
+
+            ; 13l. Round-5 regressions: _ext-run-fresh-install! never wipes live dd when stale bak fails removal,
+            ;      failed/throwing custom upgrade evicts EXT_LOADED (both non-origin & user-origin),
+            ;      ext/search-dirs deduplicates ext/home against SHIMU_EXT_PATH, cxx rejects non-zero stub
+            ; 13l-1: Unremovable stale bak MUST NOT wipe un-backed-up live dd!
+            (let ((orig-rm _ext-rm-tree!)
+                  (live-dd (ext/data-dir "upg_bak_safe"))
+                  (stale-bak (str (ext/data-dir "upg_bak_safe") ".__bak_" (sys/pid))))
+              (fs/mkdir live-dd)
+              (fs/write (path/join live-dd "precious.sav") "DO_NOT_DELETE")
+              (fs/mkdir stale-bak)
+              (ext/define (map "name" "upg_bak_safe" "kind" "tool" "version" "1.0.0" "summary" "bak safe"
+                               "detect" (fn (ctx) (map "ready" (fs/file? (path/join (get ctx "data_dir") "precious.sav"))))
+                               "install" (fn (ctx) (map "ok" true))))
+              (set! _ext-rm-tree! (fn (p) (if (= p stale-bak) false (orig-rm p))))
+              (try
+                (let ((rbak (ext/install "tool/upg_bak_safe" (map "force" true))))
+                  (check "13l unremovable stale bak fails cleanly" (get rbak "ok") false)
+                  (check "13l live un-backed-up data_dir precious.sav SURVIVED stale bak error"
+                         (fs/read (path/join live-dd "precious.sav")) "DO_NOT_DELETE"))
+                (finally
+                  (set! _ext-rm-tree! orig-rm)))
+              (_ext-rm-tree! stale-bak)
+              (_ext-rm-tree! live-dd)
+              (set! EXT_REGISTRY (dissoc EXT_REGISTRY "tool/upg_bak_safe"))
+              (set! EXT_REGISTRY (dissoc EXT_REGISTRY "upg_bak_safe"))
+              (set! EXT_LOADED (dissoc EXT_LOADED "tool/upg_bak_safe")))
+            ; 13l-2: Non-origin throwing custom upgrade evicts EXT_LOADED so subsequent ext/use fails!
+            (let ((nodd (ext/data-dir "upg_no_evict")))
+              (fs/mkdir nodd)
+              (fs/write (path/join nodd "ok") "1")
+              (ext/define (map "name" "upg_no_evict" "kind" "tool" "version" "1.0.0" "summary" "no evict"
+                               "detect" (fn (ctx) (map "ready" (fs/file? (path/join (get ctx "data_dir") "ok"))))
+                               "upgrade" (fn (ctx o) (fs/rm (path/join (get ctx "data_dir") "ok")) (error "corrupt boom"))
+                               "api" (map "ping" (fn () "ok"))))
+              (check "13l non-origin initially usable" (ext/invoke "tool/upg_no_evict" "ping") "ok")
+              (let ((ru (ext/upgrade "tool/upg_no_evict")))
+                (check "13l non-origin throwing upgrade fails" (get ru "ok") false)
+                (let ((eu (try (do (ext/use "tool/upg_no_evict") "") (catch e (to-str e)))))
+                  (check "13l non-origin EXT_LOADED evicted after throwing upgrade"
+                         (str/contains? eu "not ready") true)))
+              (_ext-rm-tree! nodd)
+              (set! EXT_REGISTRY (dissoc EXT_REGISTRY "tool/upg_no_evict"))
+              (set! EXT_REGISTRY (dissoc EXT_REGISTRY "upg_no_evict"))
+              (set! EXT_LOADED (dissoc EXT_LOADED "tool/upg_no_evict")))
+            ; 13l-3: User-origin throwing custom upgrade that corrupts data_dir evicts EXT_LOADED after source rollback!
+            (let ((uo-src (path/join TMP "upg_uo_evict_src")))
+              (fs/mkdir uo-src)
+              (fs/write (path/join uo-src "ext.shimu")
+                        (str "(ext/define (map \"name\" \"upg_uo_evict\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"uo v1\"\n"
+                             "  \"detect\" (fn (ctx) (map \"ready\" (fs/file? (path/join (get ctx \"data_dir\") \"ok\"))))\n"
+                             "  \"install\" (fn (ctx) (fs/write (path/join (get ctx \"data_dir\") \"ok\") \"1\") (map \"ok\" true))\n"
+                             "  \"api\" (map \"v\" (fn () 1))))\n"))
+              (ext/add uo-src "upg_uo_evict")
+              (ext/install "upg_uo_evict")
+              (check "13l user-origin initially loaded" (ext/invoke "upg_uo_evict" "v") 1)
+              (fs/write (path/join uo-src "ext.shimu")
+                        (str "(ext/define (map \"name\" \"upg_uo_evict\" \"kind\" \"tool\" \"version\" \"2.0.0\" \"summary\" \"uo v2\"\n"
+                             "  \"detect\" (fn (ctx) (map \"ready\" (fs/file? (path/join (get ctx \"data_dir\") \"ok\"))))\n"
+                             "  \"upgrade\" (fn (ctx o) (fs/rm (path/join (get ctx \"data_dir\") \"ok\")) (error \"uo boom\"))\n"
+                             "  \"api\" (map \"v\" (fn () 2))))\n"))
+              (let ((ru2 (ext/upgrade "upg_uo_evict")))
+                (check "13l user-origin throwing upgrade fails with restored=false" (and (not (get ru2 "ok")) (not (get ru2 "restored"))) true)
+                (let ((eu2 (try (do (ext/use "upg_uo_evict") "") (catch e (to-str e)))))
+                  (check "13l user-origin EXT_LOADED evicted when data_dir un-restored"
+                         (str/contains? eu2 "not ready") true)))
+              (ext/remove "upg_uo_evict"))
+            ; 13l-4: ext/search-dirs classifies ext/home as 'user' even when SHIMU_EXT_PATH duplicates ext/home!
+            (let ((bd (ext/builtin-dir))
+                  (repo-root (if (str? bd) (path/dirname bd) nil))
+                  (home-env (env/get "HOME" (env/get "USERPROFILE" "")))
+                  (nb (let ((c1 (env/get "SHIMU_NATIVE_BIN" ""))
+                            (c2 (if (> (str/len home-env) 0) (path/join home-env ".local" "bin" (str "shimu-native" (ext/exe-ext))) ""))
+                            (c3 (if (str? repo-root) (path/join repo-root (if (ext/is-win?) "shimu.cmd" "shimu")) "")))
+                        (cond
+                          ((and (> (str/len c1) 0) (fs/file? c1)) c1)
+                          ((and (> (str/len c2) 0) (fs/file? c2)) c2)
+                          ((and (> (str/len c3) 0) (fs/file? c3)) c3)
+                          (else nil)))))
+              (when (and (str? nb) (fs/file? nb) (str? repo-root))
+                (let ((dup-env (map "SHIMU_HOME" repo-root "SHIMU_EXT_HOME" upg-home "SHIMU_EXT_PATH" upg-home
+                                    "SHIMU_ALLOW_LOCAL_EXT" "0" "HOME" TMP "USERPROFILE" TMP
+                                    "PATH" (env/get "PATH" "/usr/bin:/bin"))))
+                  (let ((rd (proc/run (list nb "-e" "(load \"ext/lib.shimu\") (println (get (ext/find \"upg_demo\") \"source\" \"\"))")
+                                      (map "env" dup-env "cwd" repo-root))))
+                    (check "13l ext/home stays source='user' even when duplicated in SHIMU_EXT_PATH"
+                           (str/trim (get rd "out" "")) "user")))
+                ; 13l-5: cxx-detect-impl rejects non-zero / xcode-select stub compiler instead of returning ready=true!
+                (when (not (= (sys/os) "windows"))
+                  (let ((fake-bin (path/join TMP "fake_cxx_bin")))
+                    (fs/mkdir fake-bin)
+                    (fs/write (path/join fake-bin "c++") "#!/bin/sh\necho 'xcode-select: note: No developer tools were found' >&2\nexit 1\n")
+                    (fs/chmod (path/join fake-bin "c++") 493)
+                    (let ((stub-env (map "SHIMU_HOME" repo-root "SHIMU_EXT_HOME" (path/join TMP "empty_cxx_home")
+                                         "SHIMU_EXT_PATH" "" "SHIMU_ALLOW_LOCAL_EXT" "0"
+                                         "HOME" TMP "PATH" fake-bin)))
+                      (let ((rcx (proc/run (list nb "-e" "(load \"ext/lib.shimu\") (println (get (ext/check \"compilers/cxx\") \"ready\" true))")
+                                           (map "env" stub-env "cwd" repo-root))))
+                        (check "13l cxx-detect-impl rejects non-zero xcode-select stub"
+                               (str/trim (get rcx "out" "")) "false")))))))
             (ext/remove "upg_pres")
             (ext/remove "upg_aaa")
             (ext/remove "upg_zzz"))

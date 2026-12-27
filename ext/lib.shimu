@@ -198,8 +198,15 @@
         (allow-local (= (env/get "SHIMU_ALLOW_LOCAL_EXT" "") "1"))
         (ep   (env/get "SHIMU_EXT_PATH" ""))
         (home (ext/home))
+        (home-k (if (and (> (str/len home) 0) (fs/dir? home))
+                  (_ext-fs-key (let ((c (_ext-canon-dir home))) (if (str? c) c (path/norm home))))
+                  ""))
+        (same-as-home? (fn (p)
+                         (and (> (str/len home-k) 0)
+                              (= (_ext-fs-key (let ((c (_ext-canon-dir p))) (if (str? c) c (path/norm p))))
+                                 home-k))))
         (bd   (ext/builtin-dir)))
-    (when (and allow-local (not (ext-unsafe-dir? cwd)) (fs/dir? proj))
+    (when (and allow-local (not (ext-unsafe-dir? cwd)) (fs/dir? proj) (not (same-as-home? proj)))
       (set! dirs (push dirs (map "dir" proj "source" "project"))))
     (when (> (str/len ep) 0)
       (let ((sep (if (ext/is-win?) ";" ":"))
@@ -207,7 +214,7 @@
             (i 0))
         (while (< i (len parts))
           (let ((p (str/trim (nth parts i))))
-            (when (and (> (str/len p) 0) (fs/dir? p))
+            (when (and (> (str/len p) 0) (fs/dir? p) (not (same-as-home? p)))
               (set! dirs (push dirs (map "dir" p "source" "env")))))
           (set! i (+ i 1)))))
     (when (and (> (str/len home) 0) (fs/dir? home))
@@ -689,7 +696,8 @@
         (cd       (get ctx "cache_dir"))
         (bak      (str dd ".__bak_" (sys/pid)))
         (had-old  false)
-        (moved-old false))
+        (moved-old false)
+        (created-dd false))
     (cond
       ((nil? inst-fn)
        (map "ok" false "id" canon-id "data_touched" false "restored" false
@@ -716,6 +724,7 @@
              (fs/mv dd bak)
              (set! moved-old true))
            (fs/mkdir dd)
+           (when (not had-old) (set! created-dd true))
            (fs/mkdir cd)
            (let ((ictx  (assoc ctx "force" true "upgrade" true))
                  (res   (inst-fn ictx))
@@ -729,14 +738,14 @@
              (if (and ok2 pres-ok)
                (do
                  (when moved-old (_ext-rm-tree! bak))
-                 (when (and (not had-old) (not (_ext-dir-populated? dd)))
+                 (when (and created-dd (not (_ext-dir-populated? dd)))
                    (_ext-rm-tree! dd))
                  (_ext-refresh-loaded-exports! canon-id spec ctx was-loaded)
                  (_ext-refresh-dependents! canon-id (get spec "_dir_name" (get spec "name" "")))
                  (map "ok" true "id" canon-id "upgraded" (get res "upgraded" true) "install" res "detect" after))
                (let ((restored (cond
                                  ((and moved-old bak-intact) (_ext-safe-restore-dir! bak dd))
-                                 ((not moved-old) (do (_ext-rm-tree! dd) false))
+                                 (created-dd (do (_ext-rm-tree! dd) false))
                                  (else false)))
                      (errmsg (cond
                                ((and (map? res) (str? (get res "err" nil)) (> (str/len (get res "err")) 0))
@@ -750,9 +759,10 @@
                  (map "ok" false "id" canon-id "data_touched" moved-old "restored" restored
                       "err" errmsg "install" res "detect" after)))))
          (catch e
-           (let ((restored (if moved-old
-                             (_ext-safe-restore-dir! bak dd)
-                             (do (when (not had-old) (_ext-rm-tree! dd)) false))))
+           (let ((restored (cond
+                             (moved-old (_ext-safe-restore-dir! bak dd))
+                             (created-dd (do (_ext-rm-tree! dd) false))
+                             (else false))))
              (when (not defer-fr)
                (_ext-reconcile-failed-load! canon-id spec ctx det-fn was-loaded restored moved-old))
              (map "ok" false "id" canon-id "data_touched" moved-old "restored" restored "err" (to-str e)))))))))
@@ -1236,30 +1246,33 @@
          (catch e
            (let ((restored (if moved (_ext-safe-restore-dir! bak dst) false)))
              (ext-evict-cache! nm dst)
-             (when restored
+             (if restored
                (let ((old-spec (try (ext/load-meta nm) (catch _ nil))))
-                 (when (map? old-spec)
-                   (let ((old-id (get old-spec "_id" nm)))
-                     (when was-loaded
-                       (_ext-refresh-loaded-exports! old-id old-spec (ext/ctx old-spec) true))
-                     (_ext-refresh-dependents! old-id (get old-spec "_dir_name" nm))))))
+                 (if (map? old-spec)
+                   (_ext-reconcile-failed-load! (get old-spec "_id" nm) old-spec (ext/ctx old-spec)
+                                                (get old-spec "detect" nil) was-loaded true false)
+                   (_ext-refresh-dependents! nm nm)))
+               (_ext-refresh-dependents! nm nm))
              (map "ok" false "restored" restored "err" (str "source refresh failed: " (to-str e))))))))))
 
-(defn _ext-finish-origin-bak! (ok nm dst bak was-loaded)
-  (if (not (_ext-any-exists? bak))
-    false
-    (if ok
-      (do (_ext-rm-tree! bak) true)
-      (let ((restored (_ext-safe-restore-dir! bak dst)))
-        (ext-evict-cache! nm dst)
-        (when restored
-          (let ((old-spec (try (ext/load-meta nm) (catch _ nil))))
-            (when (map? old-spec)
-              (let ((old-id (get old-spec "_id" nm)))
-                (when was-loaded
-                  (_ext-refresh-loaded-exports! old-id old-spec (ext/ctx old-spec) true))
-                (_ext-refresh-dependents! old-id (get old-spec "_dir_name" nm))))))
-        restored))))
+(defn _ext-finish-origin-bak! (ok nm dst bak was-loaded & d-state)
+  (let ((ds        (if (and (> (len d-state) 0) (map? (nth d-state 0))) (nth d-state 0) (map)))
+        (d-touched (get ds "data_touched" false))
+        (d-rest    (get ds "restored" false)))
+    (if (not (_ext-any-exists? bak))
+      false
+      (if ok
+        (do (_ext-rm-tree! bak) true)
+        (let ((restored (_ext-safe-restore-dir! bak dst)))
+          (ext-evict-cache! nm dst)
+          (if restored
+            (let ((old-spec (try (ext/load-meta nm) (catch _ nil))))
+              (if (map? old-spec)
+                (_ext-reconcile-failed-load! (get old-spec "_id" nm) old-spec (ext/ctx old-spec)
+                                             (get old-spec "detect" nil) was-loaded d-rest d-touched)
+                (_ext-refresh-dependents! nm nm)))
+            (_ext-refresh-dependents! nm nm))
+          restored)))))
 
 (defn _ext-is-managed-installed? (spec)
   (let ((dd (ext-spec-data-dir spec)))
@@ -1472,6 +1485,8 @@
                                                     "upgrade" r "detect" after))
                                              (let ((dt (if (and (map? r) (has? r "data_touched")) (get r "data_touched") true))
                                                    (dr (if (map? r) (get r "restored" false) false)))
+                                               (when (not src-touched)
+                                                 (_ext-reconcile-failed-load! canon-id spec ctx det-fn was-loaded dr dt))
                                                (map "ok" false "id" canon-id
                                                     "data_touched" dt
                                                     "restored" dr
@@ -1483,6 +1498,8 @@
                                                     "upgrade" r "detect" after)))))
                                        (catch e
                                          ; Fail-closed: unhandled throw inside custom upgrade hook may have mutated data_dir!
+                                         (when (not src-touched)
+                                           (_ext-reconcile-failed-load! canon-id spec ctx det-fn was-loaded false true))
                                          (map "ok" false "id" canon-id "data_touched" true "restored" false "err" (to-str e))))
                                      (let ((r (_ext-run-fresh-install! canon-id spec ctx was-loaded
                                                                        (map "pre0" pre0 "defer_fail_refresh" src-touched))))
@@ -1493,9 +1510,12 @@
                    (do
                      (_ext-finish-origin-bak! true src-nm src-dst src-bak was-loaded)
                      res)
-                   (let ((s-rest (if src-touched (_ext-finish-origin-bak! false src-nm src-dst src-bak was-loaded) true))
-                         (d-touched (get res "data_touched" false))
-                         (d-rest (get res "restored" false)))
+                   (let ((d-touched (get res "data_touched" false))
+                         (d-rest (get res "restored" false))
+                         (s-rest (if src-touched
+                                   (_ext-finish-origin-bak! false src-nm src-dst src-bak was-loaded
+                                                            (map "data_touched" d-touched "restored" d-rest))
+                                   true)))
                      (assoc res "source_refreshed" false
                                 "source_restored" (and src-touched s-rest)
                                 "restored" (and (or src-touched d-touched)
