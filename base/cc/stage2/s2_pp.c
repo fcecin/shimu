@@ -73,8 +73,11 @@ static void pp_define_raw(const char *name, const char *body, char **params, int
     }
   }
   if (G_NMACS >= G_CMACS) {
-    G_CMACS = G_CMACS ? G_CMACS * 2 : 256;
-    G_MACS = (S2Macro *)s2_realloc(G_MACS, G_CMACS * (long)sizeof(S2Macro));
+    long nc = G_CMACS ? G_CMACS * 2 : 256;
+    S2Macro *np = (S2Macro *)s2_realloc(G_MACS, nc * (long)sizeof(S2Macro));
+    if (!np) return;
+    G_MACS = np;
+    G_CMACS = nc;
   }
   m = &G_MACS[G_NMACS++];
   m->name = s2_strdup(name);
@@ -85,12 +88,21 @@ static void pp_define_raw(const char *name, const char *body, char **params, int
   m->defined = 1;
 }
 
+static int G_PP_DEPTH = 0;
+
 void pp_init(void) {
   G_MACS = NULL;
   G_NMACS = 0;
   G_CMACS = 0;
   G_PP_COUNTER = 0;
   G_NHIDE = 0;
+  G_PP_DEPTH = 0;
+}
+
+void pp_reset_macros(void) {
+  G_NMACS = 0;
+  G_NHIDE = 0;
+  G_PP_DEPTH = 0;
 }
 
 void pp_define_cli(const char *arg) {
@@ -195,6 +207,11 @@ static char *pp_clean_source(const char *src, long len, long *out_len) {
           buf_b(&b, src[i + 1]);
           i += 2;
           continue;
+        }
+        if (src[i] == '\n') {
+          buf_b(&b, '\n');
+          i++;
+          break;
         }
         buf_b(&b, src[i]);
         if (src[i] == q) { i++; break; }
@@ -303,14 +320,29 @@ static int pp_find_param(S2Macro *m, const char *name) {
   return -1;
 }
 
+static long pp_skip_number(const char *s, long len, long i) {
+  if (i < len && s[i] == '.') i++;
+  while (i < len) {
+    unsigned char ch = (unsigned char)s[i];
+    if ((ch == 'e' || ch == 'E' || ch == 'p' || ch == 'P') && i + 1 < len && (s[i + 1] == '+' || s[i + 1] == '-')) {
+      i += 2;
+      continue;
+    }
+    if (pp_is_id(ch) || ch == '.') { i++; continue; }
+    break;
+  }
+  return i;
+}
+
 static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname, long line, S2Buf *out) {
   S2Buf raw;
   const char *p = m->body;
   long blen = (long)strlen(m->body);
   long i = 0;
+  if (G_HAD_ERR) return;
   buf_init(&raw);
 
-  while (i < blen) {
+  while (i < blen && !G_HAD_ERR) {
     /* Handle stringification # param */
     if (p[i] == '#' && (i + 1 >= blen || p[i + 1] != '#')) {
       long j = i + 1;
@@ -386,6 +418,13 @@ static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname
       }
       continue;
     }
+    /* Skip pp-numbers verbatim (e.g. 2.0f, 0x10UL) so suffix letters are never macro-expanded */
+    if ((p[i] >= '0' && p[i] <= '9') || (p[i] == '.' && i + 1 < blen && p[i + 1] >= '0' && p[i + 1] <= '9')) {
+      long j = pp_skip_number(p, blen, i);
+      buf_n(&raw, p + i, j - i);
+      i = j;
+      continue;
+    }
     /* Identifier: check parameter substitution */
     if (pp_is_id0((unsigned char)p[i])) {
       long j = i;
@@ -422,14 +461,31 @@ static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname
   }
 
   /* Rescan with macro name in hide set */
-  if (G_NHIDE < 128) G_HIDE[G_NHIDE++] = m->name;
+  if (G_HAD_ERR) return;
+  if (G_NHIDE >= 128) {
+    s2_die_at(fname, line, "macro expansion nesting too deep");
+    return;
+  }
+  G_HIDE[G_NHIDE++] = m->name;
   pp_expand_text((const char *)raw.d, raw.len, fname, line, out);
-  if (G_NHIDE > 0) G_NHIDE--;
+  G_NHIDE--;
 }
 
 static void pp_expand_text(const char *s, long len, const char *fname, long line, S2Buf *out) {
   long i = 0;
-  while (i < len) {
+  if (G_HAD_ERR) return;
+  if (++G_PP_DEPTH > 128) {
+    G_PP_DEPTH--;
+    s2_die_at(fname, line, "macro expansion nesting too deep");
+    return;
+  }
+  while (i < len && !G_HAD_ERR) {
+#ifdef S2_EMBEDDED
+    if (out->len > 8388608L) {
+      s2_die_at(fname, line, "preprocessed source exceeds 8 MiB limit");
+      break;
+    }
+#endif
     if (s[i] == '"' || s[i] == '\'') {
       char q = s[i];
       buf_b(out, q); i++;
@@ -441,6 +497,12 @@ static void pp_expand_text(const char *s, long len, const char *fname, long line
         if (s[i] == q) { i++; break; }
         i++;
       }
+      continue;
+    }
+    if ((s[i] >= '0' && s[i] <= '9') || (s[i] == '.' && i + 1 < len && s[i + 1] >= '0' && s[i + 1] <= '9')) {
+      long j = pp_skip_number(s, len, i);
+      buf_n(out, s + i, j - i);
+      i = j;
       continue;
     }
     if (pp_is_id0((unsigned char)s[i])) {
@@ -471,11 +533,15 @@ static void pp_expand_text(const char *s, long len, const char *fname, long line
       m = (!pp_is_hidden(id)) ? pp_find_macro(id) : NULL;
       if (m && m->nparams < 0) {
         /* Object-like macro */
-        if (G_NHIDE < 128) G_HIDE[G_NHIDE++] = m->name;
+        if (G_NHIDE >= 128) {
+          s2_die_at(fname, line, "macro expansion nesting too deep");
+          break;
+        }
+        G_HIDE[G_NHIDE++] = m->name;
         buf_b(out, ' ');
         pp_expand_text(m->body, (long)strlen(m->body), fname, line, out);
         buf_b(out, ' ');
-        if (G_NHIDE > 0) G_NHIDE--;
+        G_NHIDE--;
         i = j;
         continue;
       }
@@ -548,6 +614,7 @@ static void pp_expand_text(const char *s, long len, const char *fname, long line
     buf_b(out, s[i]);
     i++;
   }
+  G_PP_DEPTH--;
 }
 
 /* ---- Preprocessor #if Expression Evaluator ------------------------------- */
@@ -645,15 +712,20 @@ static s2_i64 pe_primary(PpEval *e) {
 }
 
 static s2_i64 pe_unary(PpEval *e) {
+  s2_i64 r;
+  if (G_HAD_ERR) return 0;
+  if (++G_PP_DEPTH > 128) { G_PP_DEPTH--; s2_die("#if expression nesting too deep"); return 0; }
   pe_skip(e);
   if (e->pos < e->len) {
     char c = e->s[e->pos];
-    if (c == '+') { e->pos++; return pe_unary(e); }
-    if (c == '-') { e->pos++; return -pe_unary(e); }
-    if (c == '!') { e->pos++; return !pe_unary(e); }
-    if (c == '~') { e->pos++; return ~pe_unary(e); }
+    if (c == '+') { e->pos++; r = pe_unary(e); G_PP_DEPTH--; return r; }
+    if (c == '-') { e->pos++; r = -pe_unary(e); G_PP_DEPTH--; return r; }
+    if (c == '!') { e->pos++; r = !pe_unary(e); G_PP_DEPTH--; return r; }
+    if (c == '~') { e->pos++; r = ~pe_unary(e); G_PP_DEPTH--; return r; }
   }
-  return pe_primary(e);
+  r = pe_primary(e);
+  G_PP_DEPTH--;
+  return r;
 }
 
 static s2_i64 pe_mul(PpEval *e) {
@@ -661,9 +733,16 @@ static s2_i64 pe_mul(PpEval *e) {
   for (;;) {
     pe_skip(e);
     if (e->pos < e->len && e->s[e->pos] == '*') { e->pos++; l = l * pe_unary(e); }
-    else if (e->pos < e->len && e->s[e->pos] == '/') { s2_i64 r; e->pos++; r = pe_unary(e); l = r ? l / r : 0; }
-    else if (e->pos < e->len && e->s[e->pos] == '%') { s2_i64 r; e->pos++; r = pe_unary(e); l = r ? l % r : 0; }
-    else break;
+    else if (e->pos < e->len && e->s[e->pos] == '/') {
+      s2_i64 r; e->pos++; r = pe_unary(e);
+      if (!r) l = 0;
+      else if (r == -1) l = (s2_i64)((s2_u64)0 - (s2_u64)l);
+      else l = l / r;
+    } else if (e->pos < e->len && e->s[e->pos] == '%') {
+      s2_i64 r; e->pos++; r = pe_unary(e);
+      if (!r || r == -1) l = 0;
+      else l = l % r;
+    } else break;
   }
   return l;
 }
@@ -769,7 +848,10 @@ static s2_i64 pe_lor(PpEval *e) {
 }
 
 static s2_i64 pe_expr(PpEval *e) {
-  s2_i64 c = pe_lor(e);
+  s2_i64 c;
+  if (G_HAD_ERR) return 0;
+  if (++G_PP_DEPTH > 128) { G_PP_DEPTH--; s2_die("#if expression nesting too deep"); return 0; }
+  c = pe_lor(e);
   pe_skip(e);
   if (e->pos < e->len && e->s[e->pos] == '?') {
     s2_i64 t, f;
@@ -778,8 +860,10 @@ static s2_i64 pe_expr(PpEval *e) {
     pe_skip(e);
     if (e->pos < e->len && e->s[e->pos] == ':') e->pos++;
     f = pe_expr(e);
+    G_PP_DEPTH--;
     return c ? t : f;
   }
+  G_PP_DEPTH--;
   return c;
 }
 
@@ -889,7 +973,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
   cond_seen_true[0] = 1;
   pp_emit_line_marker(out, fname, 1);
 
-  while (pos < clen) {
+  while (pos < clen && !G_HAD_ERR) {
     long lstart = pos;
     long lend = pos;
     long p;
@@ -921,7 +1005,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         int ok = 0;
         while (p < lend && pp_is_id((unsigned char)clean[p])) p++;
         nm = s2_strndup(clean + n0, p - n0);
-        if (cond_sp >= 127) s2_die_at(fname, line, "#if nesting too deep");
+        if (cond_sp >= 127) { s2_die_at(fname, line, "#if nesting too deep"); return; }
         if (cond_active[cond_sp]) {
           int def = (pp_find_macro(nm) != NULL);
           ok = is_n ? !def : def;
@@ -935,7 +1019,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
       }
       if (strcmp(dir, "if") == 0) {
         int ok = 0;
-        if (cond_sp >= 127) s2_die_at(fname, line, "#if nesting too deep");
+        if (cond_sp >= 127) { s2_die_at(fname, line, "#if nesting too deep"); return; }
         if (cond_active[cond_sp]) {
           ok = (pp_eval_if(clean + p, lend - p, fname, line) != 0);
         }
@@ -947,7 +1031,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         continue;
       }
       if (strcmp(dir, "elif") == 0) {
-        if (cond_sp <= 0) s2_die_at(fname, line, "#elif without #if");
+        if (cond_sp <= 0) { s2_die_at(fname, line, "#elif without #if"); return; }
         if (cond_active[cond_sp - 1] && !cond_seen_true[cond_sp]) {
           int ok = (pp_eval_if(clean + p, lend - p, fname, line) != 0);
           cond_active[cond_sp] = ok;
@@ -960,7 +1044,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         continue;
       }
       if (strcmp(dir, "else") == 0) {
-        if (cond_sp <= 0) s2_die_at(fname, line, "#else without #if");
+        if (cond_sp <= 0) { s2_die_at(fname, line, "#else without #if"); return; }
         if (cond_active[cond_sp - 1] && !cond_seen_true[cond_sp]) {
           cond_active[cond_sp] = 1;
           cond_seen_true[cond_sp] = 1;
@@ -972,7 +1056,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         continue;
       }
       if (strcmp(dir, "endif") == 0) {
-        if (cond_sp <= 0) s2_die_at(fname, line, "#endif without #if");
+        if (cond_sp <= 0) { s2_die_at(fname, line, "#endif without #if"); return; }
         cond_sp--;
         buf_b(out, '\n');
         line++;
@@ -1046,7 +1130,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         while (s0 < ilen && pp_is_sp((unsigned char)is[s0])) s0++;
         if (s0 < ilen && is[s0] == '<') { is_angle = 1; endc = '>'; s0++; }
         else if (s0 < ilen && is[s0] == '"') { is_angle = 0; endc = '"'; s0++; }
-        else s2_die_at(fname, line, "malformed #include");
+        else { s2_die_at(fname, line, "malformed #include"); return; }
         s1 = s0;
         while (s1 < ilen && is[s1] != endc) s1++;
         inc_name = s2_strndup(is + s0, s1 - s0);
@@ -1105,22 +1189,22 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
     }
 
     /* Normal line: may have multi-line function-like macro invocation! */
-    /* If line has unbalanced '(' at end, pull continuation lines until balanced */
+    /* If line has unbalanced '(' at end, pull continuation lines until balanced (O(N) incremental scan!) */
     {
       S2Buf chunk;
       long start_line = line;
+      int par = 0;
+      long ci = 0;
+      int in_s = 0;
+      char qc = 0;
       buf_init(&chunk);
       buf_n(&chunk, clean + lstart, lend - lstart);
       for (;;) {
-        int par = 0;
-        long ci = 0;
-        int in_s = 0;
-        char qc = 0;
         while (ci < chunk.len) {
           char ch = (char)chunk.d[ci];
           if (in_s) {
             if (ch == '\\' && ci + 1 < chunk.len) { ci += 2; continue; }
-            if (ch == qc) in_s = 0;
+            if (ch == qc || ch == '\n') in_s = 0;
             ci++; continue;
           }
           if (ch == '"' || ch == '\'') { in_s = 1; qc = ch; ci++; continue; }
@@ -1128,7 +1212,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
           else if (ch == ')') par--;
           ci++;
         }
-        if (par > 0 && pos < clen) {
+        if (par > 0 && pos < clen && !G_HAD_ERR) {
           /* Check next line is not a # directive */
           long np = pos;
           while (np < clen && pp_is_sp((unsigned char)clean[np])) np++;
@@ -1149,6 +1233,9 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
       buf_b(out, '\n');
       line++;
     }
+  }
+  if (!G_HAD_ERR && cond_sp != 0) {
+    s2_die_at(fname, line, "unterminated #if");
   }
 }
 

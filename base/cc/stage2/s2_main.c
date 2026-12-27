@@ -88,15 +88,34 @@ int s2_long_size(void) {
   return 8;
 }
 
+static unsigned char S2_ERR_SCRATCH[4096];
+
 void *s2_alloc(long sz) {
   S2AllocHdr *h;
-  if (sz < 0 || sz > 0x20000000L) s2_die("allocation size overflow");
+  if (sz < 0 || sz > 0x20000000L) {
+    s2_die("allocation size overflow");
+    return NULL;
+  }
   if (sz <= 0) sz = 1;
 #ifdef S2_EMBEDDED
-  if (G_ALLOC_TOTAL + (s2_u64)sz > (s2_u64)67108864UL) s2_die("compiler memory limit exceeded");
+  if (G_HAD_ERR || G_ALLOC_TOTAL + (s2_u64)sz > (s2_u64)67108864UL) {
+    s2_die("compiler memory limit exceeded");
+    if (sz <= (long)sizeof(S2_ERR_SCRATCH)) {
+      memset(S2_ERR_SCRATCH, 0, (size_t)sz);
+      return (void *)S2_ERR_SCRATCH;
+    }
+    return NULL;
+  }
 #endif
   h = (S2AllocHdr *)calloc(1, sizeof(S2AllocHdr) + (size_t)sz);
-  if (!h) s2_die("out of memory");
+  if (!h) {
+    s2_die("out of memory");
+    if (sz <= (long)sizeof(S2_ERR_SCRATCH)) {
+      memset(S2_ERR_SCRATCH, 0, (size_t)sz);
+      return (void *)S2_ERR_SCRATCH;
+    }
+    return NULL;
+  }
   h->prev = NULL;
   h->next = G_ALLOC_HEAD;
   h->sz = (s2_u64)sz;
@@ -109,13 +128,23 @@ void *s2_alloc(long sz) {
 void *s2_realloc(void *p, long sz) {
   S2AllocHdr *oh, *nh;
   s2_u64 old_sz;
-  if (!p) return s2_alloc(sz);
-  if (sz < 0 || sz > 0x20000000L) s2_die("allocation size overflow");
+  if (p == (void *)S2_ERR_SCRATCH) return NULL;
+  if (!p) {
+    void *r = s2_alloc(sz);
+    return (r == (void *)S2_ERR_SCRATCH) ? NULL : r;
+  }
+  if (sz < 0 || sz > 0x20000000L) {
+    s2_die("allocation size overflow");
+    return NULL;
+  }
   if (sz <= 0) sz = 1;
   oh = ((S2AllocHdr *)p) - 1;
   old_sz = oh->sz;
 #ifdef S2_EMBEDDED
-  if (G_ALLOC_TOTAL - old_sz + (s2_u64)sz > (s2_u64)67108864UL) s2_die("compiler memory limit exceeded");
+  if (G_HAD_ERR || G_ALLOC_TOTAL - old_sz + (s2_u64)sz > (s2_u64)67108864UL) {
+    s2_die("compiler memory limit exceeded");
+    return NULL;
+  }
 #endif
   if (oh->prev) oh->prev->next = oh->next;
   else G_ALLOC_HEAD = oh->next;
@@ -128,7 +157,7 @@ void *s2_realloc(void *p, long sz) {
     if (G_ALLOC_HEAD) G_ALLOC_HEAD->prev = oh;
     G_ALLOC_HEAD = oh;
     s2_die("out of memory");
-    return p;
+    return NULL;
   }
   nh->prev = NULL;
   nh->next = G_ALLOC_HEAD;
@@ -141,7 +170,7 @@ void *s2_realloc(void *p, long sz) {
 
 void s2_free(void *p) {
   S2AllocHdr *h;
-  if (!p) return;
+  if (!p || p == (void *)S2_ERR_SCRATCH) return;
   h = ((S2AllocHdr *)p) - 1;
   if (h->prev) h->prev->next = h->next;
   else G_ALLOC_HEAD = h->next;
@@ -192,8 +221,12 @@ void s2_reset_state(void) {
 }
 
 char *s2_strdup(const char *s) {
-  long n = (long)strlen(s);
-  char *r = (char *)s2_alloc(n + 1);
+  long n;
+  char *r;
+  if (!s || G_HAD_ERR) return (char *)"";
+  n = (long)strlen(s);
+  r = (char *)s2_alloc(n + 1);
+  if (!r || r == (char *)S2_ERR_SCRATCH) return (char *)"";
   memcpy(r, s, (size_t)n);
   r[n] = '\0';
   return r;
@@ -201,8 +234,10 @@ char *s2_strdup(const char *s) {
 
 char *s2_strndup(const char *s, long n) {
   char *r;
+  if (!s || G_HAD_ERR) return (char *)"";
   if (n < 0) n = 0;
   r = (char *)s2_alloc(n + 1);
+  if (!r || r == (char *)S2_ERR_SCRATCH) return (char *)"";
   if (n > 0) memcpy(r, s, (size_t)n);
   r[n] = '\0';
   return r;
@@ -273,20 +308,35 @@ void buf_init(S2Buf *b) {
 }
 
 static void buf_grow(S2Buf *b, long need) {
+  long nc;
+  unsigned char *nd;
+  if (G_HAD_ERR || need <= 0) return;
+  if (need > 0x10000000L || b->len > 0x10000000L - need) {
+    s2_die("buffer size overflow");
+    return;
+  }
   if (b->len + need <= b->cap) return;
-  if (b->cap == 0) b->cap = 256;
-  while (b->cap < b->len + need) b->cap = b->cap * 2;
-  b->d = (unsigned char *)s2_realloc(b->d, b->cap);
+  nc = b->cap ? b->cap : 256;
+  while (nc < b->len + need) {
+    if (nc > 0x08000000L) { nc = b->len + need; break; }
+    nc = nc * 2;
+  }
+  nd = (unsigned char *)s2_realloc(b->d, nc);
+  if (!nd) return;
+  b->d = nd;
+  b->cap = nc;
 }
 
 void buf_b(S2Buf *b, int v) {
   buf_grow(b, 1);
+  if (G_HAD_ERR || !b->d || b->len >= b->cap) return;
   b->d[b->len++] = (unsigned char)(v & 255);
 }
 
 void buf_n(S2Buf *b, const void *p, long n) {
-  if (n <= 0) return;
+  if (n <= 0 || G_HAD_ERR) return;
   buf_grow(b, n);
+  if (G_HAD_ERR || !b->d || b->len + n > b->cap) return;
   memcpy(b->d + b->len, p, (size_t)n);
   b->len += n;
 }
@@ -329,8 +379,9 @@ void buf_be64(S2Buf *b, s2_u64 v) {
 #endif
 
 void buf_zero(S2Buf *b, long n) {
-  if (n <= 0) return;
+  if (n <= 0 || G_HAD_ERR) return;
   buf_grow(b, n);
+  if (G_HAD_ERR || !b->d || b->len + n > b->cap) return;
   memset(b->d + b->len, 0, (size_t)n);
   b->len += n;
 }
@@ -403,9 +454,13 @@ void s2_write_file(const char *path, const unsigned char *data, long len, int ex
 
 void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend) {
   S2Reloc *r;
+  if (G_HAD_ERR) return;
   if (G_NRELS >= G_CRELS) {
-    G_CRELS = G_CRELS ? G_CRELS * 2 : 1024;
-    G_RELS = (S2Reloc *)s2_realloc(G_RELS, G_CRELS * (long)sizeof(S2Reloc));
+    long nc = G_CRELS ? G_CRELS * 2 : 1024;
+    S2Reloc *np = (S2Reloc *)s2_realloc(G_RELS, nc * (long)sizeof(S2Reloc));
+    if (!np) return;
+    G_RELS = np;
+    G_CRELS = nc;
   }
   r = &G_RELS[G_NRELS++];
   r->sec = sec; r->off = off; r->kind = kind;
@@ -426,8 +481,11 @@ long get_or_add_import(long gid) {
   S2Import *imp;
   if (g->imp_idx >= 0) return g->imp_idx;
   if (G_NIMPS >= G_CIMPS) {
-    G_CIMPS = G_CIMPS ? G_CIMPS * 2 : 128;
-    G_IMPS = (S2Import *)s2_realloc(G_IMPS, G_CIMPS * (long)sizeof(S2Import));
+    long nc = G_CIMPS ? G_CIMPS * 2 : 128;
+    S2Import *np = (S2Import *)s2_realloc(G_IMPS, nc * (long)sizeof(S2Import));
+    if (!np) return 0;
+    G_IMPS = np;
+    G_CIMPS = nc;
   }
   idx = G_NIMPS++;
   imp = &G_IMPS[idx];

@@ -80,7 +80,12 @@ S2Type *ty_ptr(S2Type *base) {
 
 S2Type *ty_array(S2Type *base, long len) {
   S2Type *t = ty_new(TY_ARRAY);
-  s2_i64 esz = (s2_i64)ty_size(base);
+  s2_i64 esz;
+  if (!base || !base->is_complete) {
+    s2_die("array element has incomplete type");
+    base = S2T_INT;
+  }
+  esz = (s2_i64)ty_size(base);
   t->base = base;
   t->arr_len = len;
   t->align = ty_align(base);
@@ -222,8 +227,11 @@ void add_typedef(const char *name, S2Type *t) {
     }
   }
   if (G_NTDEFS >= G_CTDEFS) {
-    G_CTDEFS = G_CTDEFS ? G_CTDEFS * 2 : 256;
-    G_TDEFS = (S2Typedef *)s2_realloc(G_TDEFS, G_CTDEFS * (long)sizeof(S2Typedef));
+    long nc = G_CTDEFS ? G_CTDEFS * 2 : 256;
+    S2Typedef *np = (S2Typedef *)s2_realloc(G_TDEFS, nc * (long)sizeof(S2Typedef));
+    if (!np) return;
+    G_TDEFS = np;
+    G_CTDEFS = nc;
   }
   G_TDEFS[G_NTDEFS].name = s2_strdup(name);
   G_TDEFS[G_NTDEFS].type = t;
@@ -245,8 +253,11 @@ S2Type *find_typedef(const char *name) {
 
 void add_enum_val(const char *name, s2_i64 v) {
   if (G_NENUMS >= G_CENUMS) {
-    G_CENUMS = G_CENUMS ? G_CENUMS * 2 : 256;
-    G_ENUMS = (S2EnumVal *)s2_realloc(G_ENUMS, G_CENUMS * (long)sizeof(S2EnumVal));
+    long nc = G_CENUMS ? G_CENUMS * 2 : 256;
+    S2EnumVal *np = (S2EnumVal *)s2_realloc(G_ENUMS, nc * (long)sizeof(S2EnumVal));
+    if (!np) return;
+    G_ENUMS = np;
+    G_CENUMS = nc;
   }
   G_ENUMS[G_NENUMS].name = s2_strdup(name);
   G_ENUMS[G_NENUMS].val = v;
@@ -267,8 +278,11 @@ int find_enum_val(const char *name, s2_i64 *out_v) {
 
 void add_tag(const char *name, S2Type *t) {
   if (G_NTAGS >= G_CTAGS) {
-    G_CTAGS = G_CTAGS ? G_CTAGS * 2 : 128;
-    G_TAGS = (S2Tag *)s2_realloc(G_TAGS, G_CTAGS * (long)sizeof(S2Tag));
+    long nc = G_CTAGS ? G_CTAGS * 2 : 128;
+    S2Tag *np = (S2Tag *)s2_realloc(G_TAGS, nc * (long)sizeof(S2Tag));
+    if (!np) return;
+    G_TAGS = np;
+    G_CTAGS = nc;
   }
   G_TAGS[G_NTAGS].name = s2_strdup(name);
   G_TAGS[G_NTAGS].type = t;
@@ -295,8 +309,11 @@ S2Type *find_tag_cur(const char *name) {
 S2Local *add_local(const char *name, S2Type *t, long off) {
   S2Local *l;
   if (G_NLOCS >= G_CLOCS) {
-    G_CLOCS = G_CLOCS ? G_CLOCS * 2 : 128;
-    G_LOCS = (S2Local *)s2_realloc(G_LOCS, G_CLOCS * (long)sizeof(S2Local));
+    long nc = G_CLOCS ? G_CLOCS * 2 : 128;
+    S2Local *np = (S2Local *)s2_realloc(G_LOCS, nc * (long)sizeof(S2Local));
+    if (!np) return (S2Local *)s2_alloc((long)sizeof(S2Local));
+    G_LOCS = np;
+    G_CLOCS = nc;
   }
   l = &G_LOCS[G_NLOCS++];
   l->name = s2_strdup(name);
@@ -346,8 +363,11 @@ long add_global(const char *name, S2Type *t, int is_static, int is_extern) {
     return idx;
   }
   if (G_NGLOBS >= G_CGLOBS) {
-    G_CGLOBS = G_CGLOBS ? G_CGLOBS * 2 : 512;
-    G_GLOBS = (S2Global *)s2_realloc(G_GLOBS, G_CGLOBS * (long)sizeof(S2Global));
+    long nc = G_CGLOBS ? G_CGLOBS * 2 : 512;
+    S2Global *np = (S2Global *)s2_realloc(G_GLOBS, nc * (long)sizeof(S2Global));
+    if (!np) return 0;
+    G_GLOBS = np;
+    G_CGLOBS = nc;
   }
   idx = G_NGLOBS++;
   g = &G_GLOBS[idx];
@@ -363,15 +383,20 @@ long add_global(const char *name, S2Type *t, int is_static, int is_extern) {
 }
 
 long alloc_bss(long sz, long al) {
-  long off;
+  s2_u64 cur = (s2_u64)(G_BSS_LEN >= 0 ? G_BSS_LEN : 0);
+  s2_u64 off;
   if (al > 1) {
-    long rem = G_BSS_LEN % al;
-    if (rem != 0) G_BSS_LEN += (al - rem);
+    s2_u64 rem = cur % (s2_u64)al;
+    if (rem != 0) cur += ((s2_u64)al - rem);
   }
-  off = G_BSS_LEN;
+  off = cur;
   if (sz < 1) sz = 1;
-  G_BSS_LEN += sz;
-  return off;
+  if (cur + (s2_u64)sz > (s2_u64)0x7FFFFFFFUL) {
+    s2_die("BSS size overflow");
+    return 0;
+  }
+  G_BSS_LEN = (long)(cur + (s2_u64)sz);
+  return (long)off;
 }
 
 long intern_str(const char *s, long slen) {

@@ -62,9 +62,19 @@ s2_u64 s2_double_to_float_bits(s2_u64 dbits) {
 
 static void tok_push(int kind, char *sval, long slen, s2_u64 ival, s2_u64 fbits, char *file, long line) {
   S2Tok *t;
+  if (G_HAD_ERR && kind != S2TK_EOF) return;
+#ifdef S2_EMBEDDED
+  if (G_NTOKS >= 524288L && kind != S2TK_EOF) {
+    s2_die_at(file, line, "token count limit exceeded");
+    return;
+  }
+#endif
   if (G_NTOKS >= G_CTOKS) {
-    G_CTOKS = G_CTOKS ? G_CTOKS * 2 : 4096;
-    G_TOKS = (S2Tok *)s2_realloc(G_TOKS, G_CTOKS * (long)sizeof(S2Tok));
+    long nc = G_CTOKS ? G_CTOKS * 2 : 4096;
+    S2Tok *np = (S2Tok *)s2_realloc(G_TOKS, nc * (long)sizeof(S2Tok));
+    if (!np) return;
+    G_TOKS = np;
+    G_CTOKS = nc;
   }
   t = &G_TOKS[G_NTOKS++];
   t->kind = kind;
@@ -444,7 +454,11 @@ void lex_all(const char *src, long len, const char *fname) {
       }
     }
 
-    /* Single-char punctuator */
+    /* Single-char punctuator (reject embedded NUL byte) */
+    if (c == 0) {
+      s2_die_at(cur_file, line, "unexpected NUL byte in source");
+      break;
+    }
     tok_push((int)c, NULL, 0, 0, 0, cur_file, line);
     i++;
   }

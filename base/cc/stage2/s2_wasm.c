@@ -124,7 +124,12 @@ static int wasm_find_wasi_spec(const char *nm) {
 static int wasm_is_builtin_intrinsic(const char *nm) {
   return strcmp(nm, "__wasm_memory_size") == 0 ||
          strcmp(nm, "__wasm_memory_grow") == 0 ||
-         strcmp(nm, "__wasm_heap_base") == 0;
+         strcmp(nm, "__wasm_heap_base") == 0 ||
+         strcmp(nm, "__wasm_fabs") == 0 ||
+         strcmp(nm, "__wasm_ceil") == 0 ||
+         strcmp(nm, "__wasm_floor") == 0 ||
+         strcmp(nm, "__wasm_trunc") == 0 ||
+         strcmp(nm, "__wasm_sqrt") == 0;
 }
 
 /* ---- Module-Wide Layout & Symbol Context --------------------------------- */
@@ -174,8 +179,11 @@ static long wm_intern_type(S2WasmMod *m, const unsigned char *sig, long len) {
     }
   }
   if (m->ntypes >= m->ctypes) {
-    m->ctypes = m->ctypes ? m->ctypes * 2 : 32;
-    m->types = (S2Buf *)s2_realloc(m->types, m->ctypes * (long)sizeof(S2Buf));
+    long nc = m->ctypes ? m->ctypes * 2 : 32;
+    S2Buf *np = (S2Buf *)s2_realloc(m->types, nc * (long)sizeof(S2Buf));
+    if (!np) return 0;
+    m->types = np;
+    m->ctypes = nc;
   }
   buf_init(&m->types[m->ntypes]);
   buf_n(&m->types[m->ntypes], sig, len);
@@ -621,6 +629,14 @@ static void w_emit_block(S2WasmFnCtx *fc, S2Buf *b, long bi, long loop_depth, in
       s2w_lset(b, W_LOC_V0);
       break;
 
+    case IR_SAVE_LOCAL:
+      s2w_lget(b, W_LOC_FP);
+      w_i32_c(b, o->a);
+      buf_b(b, 0x6A); /* i32.add */
+      s2w_lget(b, W_LOC_V0);
+      w_memop(b, 0x37, 0); /* i64.store */
+      break;
+
     case IR_LEA_RO:
       w_i64_c(b, (s2_i64)(m->ro_base + (long)o->a));
       s2w_lset(b, W_LOC_V0);
@@ -777,6 +793,21 @@ static void w_emit_block(S2WasmFnCtx *fc, S2Buf *b, long bi, long loop_depth, in
       if (strcmp(g->name, "__wasm_heap_base") == 0) {
         s2w_gget(b, 1); /* $heap */
         buf_b(b, 0xAD);
+        s2w_lset(b, W_LOC_V0);
+        break;
+      }
+      if (strcmp(g->name, "__wasm_fabs") == 0 || strcmp(g->name, "__wasm_ceil") == 0 ||
+          strcmp(g->name, "__wasm_floor") == 0 || strcmp(g->name, "__wasm_trunc") == 0 ||
+          strcmp(g->name, "__wasm_sqrt") == 0) {
+        int mop = 0x9F;
+        if (strcmp(g->name, "__wasm_fabs") == 0) mop = 0x99;
+        else if (strcmp(g->name, "__wasm_ceil") == 0) mop = 0x9B;
+        else if (strcmp(g->name, "__wasm_floor") == 0) mop = 0x9C;
+        else if (strcmp(g->name, "__wasm_trunc") == 0) mop = 0x9D;
+        if (na >= 1) { s2w_lget(b, W_LOC_S0 + base_d); } else { w_i64_c(b, 0); }
+        buf_b(b, 0xBF); /* f64.reinterpret_i64 */
+        buf_b(b, mop);  /* hardware f64 unary op */
+        buf_b(b, 0xBD); /* i64.reinterpret_f64 */
         s2w_lset(b, W_LOC_V0);
         break;
       }
@@ -1114,9 +1145,19 @@ static void wasm_emit_func_body(S2WasmMod *m, S2Func *fn, S2Buf *out) {
   /* Emit prologue */
   frame_tot = fn->frame_sz + fc.max_out_args * 8L;
   if (frame_tot % 16L != 0) frame_tot += (16L - (frame_tot % 16L));
+  if (frame_tot > 262144L || frame_tot < 0) {
+    s2_die("function stack frame exceeds 256 KiB wasm32 shadow stack");
+  }
   s2w_gget(&code, 0);
   s2w_lset(&code, W_LOC_FP);
   if (frame_tot > 0) {
+    /* Shadow stack overflow guard: trap cleanly before touching NULL guard (0..15) */
+    s2w_lget(&code, W_LOC_FP);
+    w_i32_c(&code, 16L + frame_tot);
+    buf_b(&code, 0x49); /* i32.lt_u */
+    buf_b(&code, 0x04); buf_b(&code, 0x40); /* if (void) */
+    buf_b(&code, 0x00); /* unreachable */
+    buf_b(&code, 0x0B); /* end if */
     s2w_lget(&code, W_LOC_FP);
     w_i32_c(&code, frame_tot);
     buf_b(&code, 0x6B); /* i32.sub */
@@ -1216,6 +1257,9 @@ static void wasm_emit_export_thunk(S2WasmMod *m, S2Func *fn, long internal_widx,
       buf_b(out, 0xAD); /* i64.extend_i32_u */
     } else if (pk == TY_DOUBLE) {
       buf_b(out, 0xBD); /* i64.reinterpret_f64 */
+    } else if (pk == TY_BOOL) {
+      buf_b(out, 0xAD); /* i64.extend_i32_u */
+      w_canon_tos(out, TY_BOOL);
     } else if (w_is_u(pk)) {
       buf_b(out, 0xAD); /* i64.extend_i32_u */
     } else {
@@ -1261,17 +1305,30 @@ void emit_wasm32_buf(S2Buf *out) {
   collect_imports();
   if (G_HAD_ERR) return;
 
-  /* 1. Compute linear memory layout (stack FIRST so overflow traps at 0!) */
-  m.stack_top  = 16L + 262144L; /* 16B NULL guard + 256 KiB shadow stack */
-  m.ro_base    = (m.stack_top + 15L) & ~15L;
-  m.da_base    = (m.ro_base + G_RODATA.len + 15L) & ~15L;
-  m.bss_base   = (m.da_base + G_DATA.len + 15L) & ~15L;
-  m.heap_base  = (m.bss_base + G_BSS_LEN + 15L) & ~15L;
-  m.init_pages = (m.heap_base + 65535L) / 65536L;
-  if (m.init_pages < 5L) m.init_pages = 5L;
-  if (G_REACTOR && m.init_pages > 128L) {
-    s2_die("wasm32 reactor initial memory exceeds 128 pages (8 MiB)");
-    return;
+  /* 1. Compute linear memory layout in u64 (stack FIRST so overflow traps at 0!) */
+  {
+    s2_u64 m15 = ~(s2_u64)15;
+    s2_u64 st = (s2_u64)16 + (s2_u64)262144UL; /* 16B NULL guard + 256 KiB shadow stack */
+    s2_u64 ro = (st + (s2_u64)15) & m15;
+    s2_u64 da = (ro + (s2_u64)G_RODATA.len + (s2_u64)15) & m15;
+    s2_u64 bs = (da + (s2_u64)G_DATA.len + (s2_u64)15) & m15;
+    s2_u64 hb = (bs + (s2_u64)(G_BSS_LEN > 0 ? G_BSS_LEN : 0) + (s2_u64)15) & m15;
+    s2_u64 pg = (hb + (s2_u64)65535UL) / (s2_u64)65536UL;
+    if (pg < (s2_u64)5) pg = (s2_u64)5;
+    if (hb > (s2_u64)0x7FFFFFFFUL || pg > (s2_u64)32768UL) {
+      s2_die("wasm32 linear memory layout exceeds 2 GiB limit");
+      return;
+    }
+    if (G_REACTOR && pg > (s2_u64)128) {
+      s2_die("wasm32 reactor initial memory exceeds 128 pages (8 MiB)");
+      return;
+    }
+    m.stack_top  = (long)st;
+    m.ro_base    = (long)ro;
+    m.da_base    = (long)da;
+    m.bss_base   = (long)bs;
+    m.heap_base  = (long)hb;
+    m.init_pages = (long)pg;
   }
 
   /* 2. Register core WASM types */
@@ -1400,7 +1457,11 @@ void emit_wasm32_buf(S2Buf *out) {
         } else if (r->tsec == RT_GLOB) {
           S2Global *g = &G_GLOBS[r->sym_id];
           if (g->is_func) {
-            val = (g->is_defined && g->fn_idx >= 0) ? (unsigned long)m.fn_tslot[g->fn_idx] : 0UL;
+            if (!(g->is_defined && g->fn_idx >= 0)) {
+              s2_die2("undefined function pointer in wasm32: ", g->name);
+              break;
+            }
+            val = (unsigned long)m.fn_tslot[g->fn_idx];
           } else if (g->is_bss) {
             val = (unsigned long)(m.bss_base + g->off + (long)r->addend);
           } else {

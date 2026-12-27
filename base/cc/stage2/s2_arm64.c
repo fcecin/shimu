@@ -628,6 +628,10 @@ static void a64_emit_func(S2Func *fn) {
     case IR_LEA_LOCAL:
       a64_lea_fp_reg(0, o->a);
       break;
+    case IR_SAVE_LOCAL:
+      a64_lea_fp_reg(9, o->a);
+      a64_w(0xF9000120UL); /* str x0, [x9] */
+      break;
     case IR_LEA_RO:
       a64_emit_adrp_add(0, RT_RODATA, 0, o->a);
       break;

@@ -10,8 +10,8 @@ exit /b %ERRORLEVEL%
 <!-- '
 # __SHIMU_SH_START__
 # NOTE: Amalgamated by ./build.sh from src/{sh,c,c0,win,web}/ — edit src/ instead.
-# SHIMU_CKSUM=1458139048-5179540
-# SHIMU_SHA256=aa12c1381556a67585e54b5683306091b0af556a21fb00b13cd6631953ef89ec
+# SHIMU_CKSUM=2624131093-5246036
+# SHIMU_SHA256=3fb8f8579a9ff9dbaf1c7b8d61bbdfa719a60af56a3dddf4ece7cd30ef0adace
 # ============================================================================
 # shimu - Portable AI-Native Scripting Language Interpreter
 #
@@ -85,12 +85,12 @@ if [ "$_shimu_f" -eq 0 ]; then
     _shimu_ok=1
     if [ -r "${_shimu_nb}.id" ]; then
       IFS= read -r _shimu_id < "${_shimu_nb}.id" || _shimu_id=""
-      if [ "$_shimu_id" != "3222177034-3941523" ]; then
+      if [ "$_shimu_id" != "134550554-3962657" ]; then
         _shimu_ok=0
       fi
     else
       _shimu_id=$("$_shimu_nb" --build-id 2>/dev/null || true)
-      if [ "$_shimu_id" != "3222177034-3941523" ]; then
+      if [ "$_shimu_id" != "134550554-3962657" ]; then
         _shimu_ok=0
       fi
     fi
@@ -115,7 +115,7 @@ if [ "$_shimu_f" -eq 0 ]; then
       if [ -t 0 ] && [ -t 2 ]; then
         printf 'shimu: stale native binary (build-id mismatch)\n' >&2
         printf '  binary: %s (id: %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" >&2
-        printf '  script: %s (id: %s)\n\n' "$0" "3222177034-3941523" >&2
+        printf '  script: %s (id: %s)\n\n' "$0" "134550554-3962657" >&2
         printf '  [1] Recompile native binary now (recommended)\n' >&2
         printf '  [2] Remove stale binary & run POSIX sh\n' >&2
         printf '  [3] Run POSIX sh once (keep stale binary)\n' >&2
@@ -133,7 +133,7 @@ if [ "$_shimu_f" -eq 0 ]; then
             _shimu_self=$0
             [ -r "$_shimu_self" ] || _shimu_self=$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")
             if /bin/sh "$_shimu_self" --pure-sh -e '(let ((r (self/install (nth (sys/args) 0)))) (if (and (get r "ok") (get r "verified")) (sys/exit 0) (sys/exit 1)))' -- "$_shimu_nb" >/dev/null; then
-              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "3222177034-3941523" >&2
+              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "134550554-3962657" >&2
               exit 0
             else
               printf 'shimu: recompile failed. Check C compiler/permissions, or re-run with --pure-sh.\n' >&2
@@ -166,7 +166,7 @@ if [ "$_shimu_f" -eq 0 ]; then
           esac
         done
       else
-        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "3222177034-3941523" >&2
+        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "134550554-3962657" >&2
         printf 'shimu: refusing silent POSIX sh fallback. Recompile with: shimu --install --yes (or pass --pure-sh / remove stale binary).\n' >&2
         exit 2
       fi
@@ -312,7 +312,7 @@ unset _shimu_f _shimu_sk _shimu_a _shimu_nb _shimu_d _shimu_w _shimu_ok _shimu_i
       _shimu_nl _shimu_el _shimu_en _shimu_ev _shimu_set _shimu_rhs _shimu_q _shimu_r
 
 SHIMU_VERSION="0.2.2"
-SHIMU_BUILD_ID="3222177034-3941523"
+SHIMU_BUILD_ID="134550554-3962657"
 SHIMU_SCRIPT_PATH=$0
 case $0 in
 */*) _shimu_cd0=${0%/*}; [ -z "$_shimu_cd0" ] && _shimu_cd0="/" ;;
@@ -38127,7 +38127,7 @@ extern char **environ;
 #endif
 
 #define SHIMU_VERSION  "0.2.2"
-#define SHIMU_BUILD_ID "3222177034-3941523"
+#define SHIMU_BUILD_ID "134550554-3962657"
 
 /* ---- String Builder ------------------------------------------------------ */
 typedef unsigned char u8;
@@ -66939,6 +66939,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  IR_LABEL,      /* a = label_id */\n",
   "  IR_IMM,        /* V0 = (u64)a */\n",
   "  IR_LEA_LOCAL,  /* V0 = FP + a (signed) */\n",
+  "  IR_SAVE_LOCAL, /* *(i64*)(FP + a) = V0 (preserves V0, stack untouched) */\n",
   "  IR_LEA_GLOBAL, /* V0 = &global[a] + b */\n",
   "  IR_LEA_RO,     /* V0 = &rodata[a] */\n",
   "  IR_LEA_FUNC,   /* V0 = &func_global[a] */\n",
@@ -67153,6 +67154,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "/* ---- Preprocessor (s2_pp.c) ---------------------------------------------- */\n",
   "\n",
   "void  pp_init(void);\n",
+  "void  pp_reset_macros(void);\n",
   "void  pp_define_cli(const char *arg);\n",
   "void  pp_undef_cli(const char *name);\n",
   "void  pp_define_target_macros(void);\n",
@@ -67317,8 +67319,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    }\n",
   "  }\n",
   "  if (G_NMACS >= G_CMACS) {\n",
-  "    G_CMACS = G_CMACS ? G_CMACS * 2 : 256;\n",
-  "    G_MACS = (S2Macro *)s2_realloc(G_MACS, G_CMACS * (long)sizeof(S2Macro));\n",
+  "    long nc = G_CMACS ? G_CMACS * 2 : 256;\n",
+  "    S2Macro *np = (S2Macro *)s2_realloc(G_MACS, nc * (long)sizeof(S2Macro));\n",
+  "    if (!np) return;\n",
+  "    G_MACS = np;\n",
+  "    G_CMACS = nc;\n",
   "  }\n",
   "  m = &G_MACS[G_NMACS++];\n",
   "  m->name = s2_strdup(name);\n",
@@ -67329,12 +67334,21 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  m->defined = 1;\n",
   "}\n",
   "\n",
+  "static int G_PP_DEPTH = 0;\n",
+  "\n",
   "void pp_init(void) {\n",
   "  G_MACS = NULL;\n",
   "  G_NMACS = 0;\n",
   "  G_CMACS = 0;\n",
   "  G_PP_COUNTER = 0;\n",
   "  G_NHIDE = 0;\n",
+  "  G_PP_DEPTH = 0;\n",
+  "}\n",
+  "\n",
+  "void pp_reset_macros(void) {\n",
+  "  G_NMACS = 0;\n",
+  "  G_NHIDE = 0;\n",
+  "  G_PP_DEPTH = 0;\n",
   "}\n",
   "\n",
   "void pp_define_cli(const char *arg) {\n",
@@ -67439,6 +67453,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "          buf_b(&b, src[i + 1]);\n",
   "          i += 2;\n",
   "          continue;\n",
+  "        }\n",
+  "        if (src[i] == '\\n') {\n",
+  "          buf_b(&b, '\\n');\n",
+  "          i++;\n",
+  "          break;\n",
   "        }\n",
   "        buf_b(&b, src[i]);\n",
   "        if (src[i] == q) { i++; break; }\n",
@@ -67547,14 +67566,29 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  return -1;\n",
   "}\n",
   "\n",
+  "static long pp_skip_number(const char *s, long len, long i) {\n",
+  "  if (i < len && s[i] == '.') i++;\n",
+  "  while (i < len) {\n",
+  "    unsigned char ch = (unsigned char)s[i];\n",
+  "    if ((ch == 'e' || ch == 'E' || ch == 'p' || ch == 'P') && i + 1 < len && (s[i + 1] == '+' || s[i + 1] == '-')) {\n",
+  "      i += 2;\n",
+  "      continue;\n",
+  "    }\n",
+  "    if (pp_is_id(ch) || ch == '.') { i++; continue; }\n",
+  "    break;\n",
+  "  }\n",
+  "  return i;\n",
+  "}\n",
+  "\n",
   "static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname, long line, S2Buf *out) {\n",
   "  S2Buf raw;\n",
   "  const char *p = m->body;\n",
   "  long blen = (long)strlen(m->body);\n",
   "  long i = 0;\n",
+  "  if (G_HAD_ERR) return;\n",
   "  buf_init(&raw);\n",
   "\n",
-  "  while (i < blen) {\n",
+  "  while (i < blen && !G_HAD_ERR) {\n",
   "    /* Handle stringification # param */\n",
   "    if (p[i] == '#' && (i + 1 >= blen || p[i + 1] != '#')) {\n",
   "      long j = i + 1;\n",
@@ -67630,6 +67664,13 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      }\n",
   "      continue;\n",
   "    }\n",
+  "    /* Skip pp-numbers verbatim (e.g. 2.0f, 0x10UL) so suffix letters are never macro-expanded */\n",
+  "    if ((p[i] >= '0' && p[i] <= '9') || (p[i] == '.' && i + 1 < blen && p[i + 1] >= '0' && p[i + 1] <= '9')) {\n",
+  "      long j = pp_skip_number(p, blen, i);\n",
+  "      buf_n(&raw, p + i, j - i);\n",
+  "      i = j;\n",
+  "      continue;\n",
+  "    }\n",
   "    /* Identifier: check parameter substitution */\n",
   "    if (pp_is_id0((unsigned char)p[i])) {\n",
   "      long j = i;\n",
@@ -67666,14 +67707,31 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  }\n",
   "\n",
   "  /* Rescan with macro name in hide set */\n",
-  "  if (G_NHIDE < 128) G_HIDE[G_NHIDE++] = m->name;\n",
+  "  if (G_HAD_ERR) return;\n",
+  "  if (G_NHIDE >= 128) {\n",
+  "    s2_die_at(fname, line, \"macro expansion nesting too deep\");\n",
+  "    return;\n",
+  "  }\n",
+  "  G_HIDE[G_NHIDE++] = m->name;\n",
   "  pp_expand_text((const char *)raw.d, raw.len, fname, line, out);\n",
-  "  if (G_NHIDE > 0) G_NHIDE--;\n",
+  "  G_NHIDE--;\n",
   "}\n",
   "\n",
   "static void pp_expand_text(const char *s, long len, const char *fname, long line, S2Buf *out) {\n",
   "  long i = 0;\n",
-  "  while (i < len) {\n",
+  "  if (G_HAD_ERR) return;\n",
+  "  if (++G_PP_DEPTH > 128) {\n",
+  "    G_PP_DEPTH--;\n",
+  "    s2_die_at(fname, line, \"macro expansion nesting too deep\");\n",
+  "    return;\n",
+  "  }\n",
+  "  while (i < len && !G_HAD_ERR) {\n",
+  "#ifdef S2_EMBEDDED\n",
+  "    if (out->len > 8388608L) {\n",
+  "      s2_die_at(fname, line, \"preprocessed source exceeds 8 MiB limit\");\n",
+  "      break;\n",
+  "    }\n",
+  "#endif\n",
   "    if (s[i] == '\"' || s[i] == '\\'') {\n",
   "      char q = s[i];\n",
   "      buf_b(out, q); i++;\n",
@@ -67685,6 +67743,12 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        if (s[i] == q) { i++; break; }\n",
   "        i++;\n",
   "      }\n",
+  "      continue;\n",
+  "    }\n",
+  "    if ((s[i] >= '0' && s[i] <= '9') || (s[i] == '.' && i + 1 < len && s[i + 1] >= '0' && s[i + 1] <= '9')) {\n",
+  "      long j = pp_skip_number(s, len, i);\n",
+  "      buf_n(out, s + i, j - i);\n",
+  "      i = j;\n",
   "      continue;\n",
   "    }\n",
   "    if (pp_is_id0((unsigned char)s[i])) {\n",
@@ -67715,11 +67779,15 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      m = (!pp_is_hidden(id)) ? pp_find_macro(id) : NULL;\n",
   "      if (m && m->nparams < 0) {\n",
   "        /* Object-like macro */\n",
-  "        if (G_NHIDE < 128) G_HIDE[G_NHIDE++] = m->name;\n",
+  "        if (G_NHIDE >= 128) {\n",
+  "          s2_die_at(fname, line, \"macro expansion nesting too deep\");\n",
+  "          break;\n",
+  "        }\n",
+  "        G_HIDE[G_NHIDE++] = m->name;\n",
   "        buf_b(out, ' ');\n",
   "        pp_expand_text(m->body, (long)strlen(m->body), fname, line, out);\n",
   "        buf_b(out, ' ');\n",
-  "        if (G_NHIDE > 0) G_NHIDE--;\n",
+  "        G_NHIDE--;\n",
   "        i = j;\n",
   "        continue;\n",
   "      }\n",
@@ -67792,6 +67860,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    buf_b(out, s[i]);\n",
   "    i++;\n",
   "  }\n",
+  "  G_PP_DEPTH--;\n",
   "}\n",
   "\n",
   "/* ---- Preprocessor #if Expression Evaluator ------------------------------- */\n",
@@ -67889,15 +67958,20 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "}\n",
   "\n",
   "static s2_i64 pe_unary(PpEval *e) {\n",
+  "  s2_i64 r;\n",
+  "  if (G_HAD_ERR) return 0;\n",
+  "  if (++G_PP_DEPTH > 128) { G_PP_DEPTH--; s2_die(\"#if expression nesting too deep\"); return 0; }\n",
   "  pe_skip(e);\n",
   "  if (e->pos < e->len) {\n",
   "    char c = e->s[e->pos];\n",
-  "    if (c == '+') { e->pos++; return pe_unary(e); }\n",
-  "    if (c == '-') { e->pos++; return -pe_unary(e); }\n",
-  "    if (c == '!') { e->pos++; return !pe_unary(e); }\n",
-  "    if (c == '~') { e->pos++; return ~pe_unary(e); }\n",
+  "    if (c == '+') { e->pos++; r = pe_unary(e); G_PP_DEPTH--; return r; }\n",
+  "    if (c == '-') { e->pos++; r = -pe_unary(e); G_PP_DEPTH--; return r; }\n",
+  "    if (c == '!') { e->pos++; r = !pe_unary(e); G_PP_DEPTH--; return r; }\n",
+  "    if (c == '~') { e->pos++; r = ~pe_unary(e); G_PP_DEPTH--; return r; }\n",
   "  }\n",
-  "  return pe_primary(e);\n",
+  "  r = pe_primary(e);\n",
+  "  G_PP_DEPTH--;\n",
+  "  return r;\n",
   "}\n",
   "\n",
   "static s2_i64 pe_mul(PpEval *e) {\n",
@@ -67905,9 +67979,16 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  for (;;) {\n",
   "    pe_skip(e);\n",
   "    if (e->pos < e->len && e->s[e->pos] == '*') { e->pos++; l = l * pe_unary(e); }\n",
-  "    else if (e->pos < e->len && e->s[e->pos] == '/') { s2_i64 r; e->pos++; r = pe_unary(e); l = r ? l / r : 0; }\n",
-  "    else if (e->pos < e->len && e->s[e->pos] == '%') { s2_i64 r; e->pos++; r = pe_unary(e); l = r ? l % r : 0; }\n",
-  "    else break;\n",
+  "    else if (e->pos < e->len && e->s[e->pos] == '/') {\n",
+  "      s2_i64 r; e->pos++; r = pe_unary(e);\n",
+  "      if (!r) l = 0;\n",
+  "      else if (r == -1) l = (s2_i64)((s2_u64)0 - (s2_u64)l);\n",
+  "      else l = l / r;\n",
+  "    } else if (e->pos < e->len && e->s[e->pos] == '%') {\n",
+  "      s2_i64 r; e->pos++; r = pe_unary(e);\n",
+  "      if (!r || r == -1) l = 0;\n",
+  "      else l = l % r;\n",
+  "    } else break;\n",
   "  }\n",
   "  return l;\n",
   "}\n",
@@ -68013,7 +68094,10 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "}\n",
   "\n",
   "static s2_i64 pe_expr(PpEval *e) {\n",
-  "  s2_i64 c = pe_lor(e);\n",
+  "  s2_i64 c;\n",
+  "  if (G_HAD_ERR) return 0;\n",
+  "  if (++G_PP_DEPTH > 128) { G_PP_DEPTH--; s2_die(\"#if expression nesting too deep\"); return 0; }\n",
+  "  c = pe_lor(e);\n",
   "  pe_skip(e);\n",
   "  if (e->pos < e->len && e->s[e->pos] == '?') {\n",
   "    s2_i64 t, f;\n",
@@ -68022,8 +68106,10 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    pe_skip(e);\n",
   "    if (e->pos < e->len && e->s[e->pos] == ':') e->pos++;\n",
   "    f = pe_expr(e);\n",
+  "    G_PP_DEPTH--;\n",
   "    return c ? t : f;\n",
   "  }\n",
+  "  G_PP_DEPTH--;\n",
   "  return c;\n",
   "}\n",
   "\n",
@@ -68133,7 +68219,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  cond_seen_true[0] = 1;\n",
   "  pp_emit_line_marker(out, fname, 1);\n",
   "\n",
-  "  while (pos < clen) {\n",
+  "  while (pos < clen && !G_HAD_ERR) {\n",
   "    long lstart = pos;\n",
   "    long lend = pos;\n",
   "    long p;\n",
@@ -68165,7 +68251,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        int ok = 0;\n",
   "        while (p < lend && pp_is_id((unsigned char)clean[p])) p++;\n",
   "        nm = s2_strndup(clean + n0, p - n0);\n",
-  "        if (cond_sp >= 127) s2_die_at(fname, line, \"#if nesting too deep\");\n",
+  "        if (cond_sp >= 127) { s2_die_at(fname, line, \"#if nesting too deep\"); return; }\n",
   "        if (cond_active[cond_sp]) {\n",
   "          int def = (pp_find_macro(nm) != NULL);\n",
   "          ok = is_n ? !def : def;\n",
@@ -68179,7 +68265,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      }\n",
   "      if (strcmp(dir, \"if\") == 0) {\n",
   "        int ok = 0;\n",
-  "        if (cond_sp >= 127) s2_die_at(fname, line, \"#if nesting too deep\");\n",
+  "        if (cond_sp >= 127) { s2_die_at(fname, line, \"#if nesting too deep\"); return; }\n",
   "        if (cond_active[cond_sp]) {\n",
   "          ok = (pp_eval_if(clean + p, lend - p, fname, line) != 0);\n",
   "        }\n",
@@ -68191,7 +68277,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        continue;\n",
   "      }\n",
   "      if (strcmp(dir, \"elif\") == 0) {\n",
-  "        if (cond_sp <= 0) s2_die_at(fname, line, \"#elif without #if\");\n",
+  "        if (cond_sp <= 0) { s2_die_at(fname, line, \"#elif without #if\"); return; }\n",
   "        if (cond_active[cond_sp - 1] && !cond_seen_true[cond_sp]) {\n",
   "          int ok = (pp_eval_if(clean + p, lend - p, fname, line) != 0);\n",
   "          cond_active[cond_sp] = ok;\n",
@@ -68204,7 +68290,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        continue;\n",
   "      }\n",
   "      if (strcmp(dir, \"else\") == 0) {\n",
-  "        if (cond_sp <= 0) s2_die_at(fname, line, \"#else without #if\");\n",
+  "        if (cond_sp <= 0) { s2_die_at(fname, line, \"#else without #if\"); return; }\n",
   "        if (cond_active[cond_sp - 1] && !cond_seen_true[cond_sp]) {\n",
   "          cond_active[cond_sp] = 1;\n",
   "          cond_seen_true[cond_sp] = 1;\n",
@@ -68216,7 +68302,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        continue;\n",
   "      }\n",
   "      if (strcmp(dir, \"endif\") == 0) {\n",
-  "        if (cond_sp <= 0) s2_die_at(fname, line, \"#endif without #if\");\n",
+  "        if (cond_sp <= 0) { s2_die_at(fname, line, \"#endif without #if\"); return; }\n",
   "        cond_sp--;\n",
   "        buf_b(out, '\\n');\n",
   "        line++;\n",
@@ -68290,7 +68376,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        while (s0 < ilen && pp_is_sp((unsigned char)is[s0])) s0++;\n",
   "        if (s0 < ilen && is[s0] == '<') { is_angle = 1; endc = '>'; s0++; }\n",
   "        else if (s0 < ilen && is[s0] == '\"') { is_angle = 0; endc = '\"'; s0++; }\n",
-  "        else s2_die_at(fname, line, \"malformed #include\");\n",
+  "        else { s2_die_at(fname, line, \"malformed #include\"); return; }\n",
   "        s1 = s0;\n",
   "        while (s1 < ilen && is[s1] != endc) s1++;\n",
   "        inc_name = s2_strndup(is + s0, s1 - s0);\n",
@@ -68349,22 +68435,22 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    }\n",
   "\n",
   "    /* Normal line: may have multi-line function-like macro invocation! */\n",
-  "    /* If line has unbalanced '(' at end, pull continuation lines until balanced */\n",
+  "    /* If line has unbalanced '(' at end, pull continuation lines until balanced (O(N) incremental scan!) */\n",
   "    {\n",
   "      S2Buf chunk;\n",
   "      long start_line = line;\n",
+  "      int par = 0;\n",
+  "      long ci = 0;\n",
+  "      int in_s = 0;\n",
+  "      char qc = 0;\n",
   "      buf_init(&chunk);\n",
   "      buf_n(&chunk, clean + lstart, lend - lstart);\n",
   "      for (;;) {\n",
-  "        int par = 0;\n",
-  "        long ci = 0;\n",
-  "        int in_s = 0;\n",
-  "        char qc = 0;\n",
   "        while (ci < chunk.len) {\n",
   "          char ch = (char)chunk.d[ci];\n",
   "          if (in_s) {\n",
   "            if (ch == '\\\\' && ci + 1 < chunk.len) { ci += 2; continue; }\n",
-  "            if (ch == qc) in_s = 0;\n",
+  "            if (ch == qc || ch == '\\n') in_s = 0;\n",
   "            ci++; continue;\n",
   "          }\n",
   "          if (ch == '\"' || ch == '\\'') { in_s = 1; qc = ch; ci++; continue; }\n",
@@ -68372,7 +68458,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "          else if (ch == ')') par--;\n",
   "          ci++;\n",
   "        }\n",
-  "        if (par > 0 && pos < clen) {\n",
+  "        if (par > 0 && pos < clen && !G_HAD_ERR) {\n",
   "          /* Check next line is not a # directive */\n",
   "          long np = pos;\n",
   "          while (np < clen && pp_is_sp((unsigned char)clean[np])) np++;\n",
@@ -68393,6 +68479,9 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      buf_b(out, '\\n');\n",
   "      line++;\n",
   "    }\n",
+  "  }\n",
+  "  if (!G_HAD_ERR && cond_sp != 0) {\n",
+  "    s2_die_at(fname, line, \"unterminated #if\");\n",
   "  }\n",
   "}\n",
   "\n",
@@ -68467,9 +68556,19 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "static void tok_push(int kind, char *sval, long slen, s2_u64 ival, s2_u64 fbits, char *file, long line) {\n",
   "  S2Tok *t;\n",
+  "  if (G_HAD_ERR && kind != S2TK_EOF) return;\n",
+  "#ifdef S2_EMBEDDED\n",
+  "  if (G_NTOKS >= 524288L && kind != S2TK_EOF) {\n",
+  "    s2_die_at(file, line, \"token count limit exceeded\");\n",
+  "    return;\n",
+  "  }\n",
+  "#endif\n",
   "  if (G_NTOKS >= G_CTOKS) {\n",
-  "    G_CTOKS = G_CTOKS ? G_CTOKS * 2 : 4096;\n",
-  "    G_TOKS = (S2Tok *)s2_realloc(G_TOKS, G_CTOKS * (long)sizeof(S2Tok));\n",
+  "    long nc = G_CTOKS ? G_CTOKS * 2 : 4096;\n",
+  "    S2Tok *np = (S2Tok *)s2_realloc(G_TOKS, nc * (long)sizeof(S2Tok));\n",
+  "    if (!np) return;\n",
+  "    G_TOKS = np;\n",
+  "    G_CTOKS = nc;\n",
   "  }\n",
   "  t = &G_TOKS[G_NTOKS++];\n",
   "  t->kind = kind;\n",
@@ -68849,7 +68948,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      }\n",
   "    }\n",
   "\n",
-  "    /* Single-char punctuator */\n",
+  "    /* Single-char punctuator (reject embedded NUL byte) */\n",
+  "    if (c == 0) {\n",
+  "      s2_die_at(cur_file, line, \"unexpected NUL byte in source\");\n",
+  "      break;\n",
+  "    }\n",
   "    tok_push((int)c, NULL, 0, 0, 0, cur_file, line);\n",
   "    i++;\n",
   "  }\n",
@@ -68938,7 +69041,12 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "S2Type *ty_array(S2Type *base, long len) {\n",
   "  S2Type *t = ty_new(TY_ARRAY);\n",
-  "  s2_i64 esz = (s2_i64)ty_size(base);\n",
+  "  s2_i64 esz;\n",
+  "  if (!base || !base->is_complete) {\n",
+  "    s2_die(\"array element has incomplete type\");\n",
+  "    base = S2T_INT;\n",
+  "  }\n",
+  "  esz = (s2_i64)ty_size(base);\n",
   "  t->base = base;\n",
   "  t->arr_len = len;\n",
   "  t->align = ty_align(base);\n",
@@ -69080,8 +69188,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    }\n",
   "  }\n",
   "  if (G_NTDEFS >= G_CTDEFS) {\n",
-  "    G_CTDEFS = G_CTDEFS ? G_CTDEFS * 2 : 256;\n",
-  "    G_TDEFS = (S2Typedef *)s2_realloc(G_TDEFS, G_CTDEFS * (long)sizeof(S2Typedef));\n",
+  "    long nc = G_CTDEFS ? G_CTDEFS * 2 : 256;\n",
+  "    S2Typedef *np = (S2Typedef *)s2_realloc(G_TDEFS, nc * (long)sizeof(S2Typedef));\n",
+  "    if (!np) return;\n",
+  "    G_TDEFS = np;\n",
+  "    G_CTDEFS = nc;\n",
   "  }\n",
   "  G_TDEFS[G_NTDEFS].name = s2_strdup(name);\n",
   "  G_TDEFS[G_NTDEFS].type = t;\n",
@@ -69103,8 +69214,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "void add_enum_val(const char *name, s2_i64 v) {\n",
   "  if (G_NENUMS >= G_CENUMS) {\n",
-  "    G_CENUMS = G_CENUMS ? G_CENUMS * 2 : 256;\n",
-  "    G_ENUMS = (S2EnumVal *)s2_realloc(G_ENUMS, G_CENUMS * (long)sizeof(S2EnumVal));\n",
+  "    long nc = G_CENUMS ? G_CENUMS * 2 : 256;\n",
+  "    S2EnumVal *np = (S2EnumVal *)s2_realloc(G_ENUMS, nc * (long)sizeof(S2EnumVal));\n",
+  "    if (!np) return;\n",
+  "    G_ENUMS = np;\n",
+  "    G_CENUMS = nc;\n",
   "  }\n",
   "  G_ENUMS[G_NENUMS].name = s2_strdup(name);\n",
   "  G_ENUMS[G_NENUMS].val = v;\n",
@@ -69125,8 +69239,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "void add_tag(const char *name, S2Type *t) {\n",
   "  if (G_NTAGS >= G_CTAGS) {\n",
-  "    G_CTAGS = G_CTAGS ? G_CTAGS * 2 : 128;\n",
-  "    G_TAGS = (S2Tag *)s2_realloc(G_TAGS, G_CTAGS * (long)sizeof(S2Tag));\n",
+  "    long nc = G_CTAGS ? G_CTAGS * 2 : 128;\n",
+  "    S2Tag *np = (S2Tag *)s2_realloc(G_TAGS, nc * (long)sizeof(S2Tag));\n",
+  "    if (!np) return;\n",
+  "    G_TAGS = np;\n",
+  "    G_CTAGS = nc;\n",
   "  }\n",
   "  G_TAGS[G_NTAGS].name = s2_strdup(name);\n",
   "  G_TAGS[G_NTAGS].type = t;\n",
@@ -69153,8 +69270,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "S2Local *add_local(const char *name, S2Type *t, long off) {\n",
   "  S2Local *l;\n",
   "  if (G_NLOCS >= G_CLOCS) {\n",
-  "    G_CLOCS = G_CLOCS ? G_CLOCS * 2 : 128;\n",
-  "    G_LOCS = (S2Local *)s2_realloc(G_LOCS, G_CLOCS * (long)sizeof(S2Local));\n",
+  "    long nc = G_CLOCS ? G_CLOCS * 2 : 128;\n",
+  "    S2Local *np = (S2Local *)s2_realloc(G_LOCS, nc * (long)sizeof(S2Local));\n",
+  "    if (!np) return (S2Local *)s2_alloc((long)sizeof(S2Local));\n",
+  "    G_LOCS = np;\n",
+  "    G_CLOCS = nc;\n",
   "  }\n",
   "  l = &G_LOCS[G_NLOCS++];\n",
   "  l->name = s2_strdup(name);\n",
@@ -69204,8 +69324,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    return idx;\n",
   "  }\n",
   "  if (G_NGLOBS >= G_CGLOBS) {\n",
-  "    G_CGLOBS = G_CGLOBS ? G_CGLOBS * 2 : 512;\n",
-  "    G_GLOBS = (S2Global *)s2_realloc(G_GLOBS, G_CGLOBS * (long)sizeof(S2Global));\n",
+  "    long nc = G_CGLOBS ? G_CGLOBS * 2 : 512;\n",
+  "    S2Global *np = (S2Global *)s2_realloc(G_GLOBS, nc * (long)sizeof(S2Global));\n",
+  "    if (!np) return 0;\n",
+  "    G_GLOBS = np;\n",
+  "    G_CGLOBS = nc;\n",
   "  }\n",
   "  idx = G_NGLOBS++;\n",
   "  g = &G_GLOBS[idx];\n",
@@ -69221,15 +69344,20 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "}\n",
   "\n",
   "long alloc_bss(long sz, long al) {\n",
-  "  long off;\n",
+  "  s2_u64 cur = (s2_u64)(G_BSS_LEN >= 0 ? G_BSS_LEN : 0);\n",
+  "  s2_u64 off;\n",
   "  if (al > 1) {\n",
-  "    long rem = G_BSS_LEN % al;\n",
-  "    if (rem != 0) G_BSS_LEN += (al - rem);\n",
+  "    s2_u64 rem = cur % (s2_u64)al;\n",
+  "    if (rem != 0) cur += ((s2_u64)al - rem);\n",
   "  }\n",
-  "  off = G_BSS_LEN;\n",
+  "  off = cur;\n",
   "  if (sz < 1) sz = 1;\n",
-  "  G_BSS_LEN += sz;\n",
-  "  return off;\n",
+  "  if (cur + (s2_u64)sz > (s2_u64)0x7FFFFFFFUL) {\n",
+  "    s2_die(\"BSS size overflow\");\n",
+  "    return 0;\n",
+  "  }\n",
+  "  G_BSS_LEN = (long)(cur + (s2_u64)sz);\n",
+  "  return (long)off;\n",
   "}\n",
   "\n",
   "long intern_str(const char *s, long slen) {\n",
@@ -69257,13 +69385,6 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "static int     G_PARSE_DEPTH = 0;\n",
   "#define S2_MAX_PARSE_DEPTH 160\n",
   "\n",
-  "void parse_reset(void) {\n",
-  "  CUR_FN = NULL;\n",
-  "  CUR_FRAME = 0;\n",
-  "  G_STATIC_SEQ = 0;\n",
-  "  G_PARSE_DEPTH = 0;\n",
-  "}\n",
-  "\n",
   "typedef struct S2Ctrl {\n",
   "  int     is_switch;\n",
   "  int     break_lbl;\n",
@@ -69277,6 +69398,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "} S2Ctrl;\n",
   "\n",
   "static S2Ctrl G_CTRL[64];\n",
+  "static S2Ctrl G_CTRL_DUMMY;\n",
   "static int    G_NCTRL = 0;\n",
   "\n",
   "typedef struct S2GotoLbl {\n",
@@ -69287,6 +69409,15 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "static S2GotoLbl G_GLBLS[256];\n",
   "static int       G_NGLBLS = 0;\n",
+  "\n",
+  "void parse_reset(void) {\n",
+  "  CUR_FN = NULL;\n",
+  "  CUR_FRAME = 0;\n",
+  "  G_STATIC_SEQ = 0;\n",
+  "  G_PARSE_DEPTH = 0;\n",
+  "  G_NCTRL = 0;\n",
+  "  G_NGLBLS = 0;\n",
+  "}\n",
   "\n",
   "/* ---- Token Cursor Helpers ------------------------------------------------ */\n",
   "\n",
@@ -69369,10 +69500,19 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "static void ir_emit(int op, s2_i64 a, s2_i64 b, s2_i64 c) {\n",
   "  S2Op *o;\n",
-  "  if (!CUR_FN) return;\n",
+  "  if (!CUR_FN || G_HAD_ERR) return;\n",
+  "#ifdef S2_EMBEDDED\n",
+  "  if (CUR_FN->nops >= 262144L) {\n",
+  "    s2_die(\"function IR size limit exceeded\");\n",
+  "    return;\n",
+  "  }\n",
+  "#endif\n",
   "  if (CUR_FN->nops >= CUR_FN->cops) {\n",
-  "    CUR_FN->cops = CUR_FN->cops ? CUR_FN->cops * 2 : 256;\n",
-  "    CUR_FN->ops = (S2Op *)s2_realloc(CUR_FN->ops, CUR_FN->cops * (long)sizeof(S2Op));\n",
+  "    long nc = CUR_FN->cops ? CUR_FN->cops * 2 : 256;\n",
+  "    S2Op *np = (S2Op *)s2_realloc(CUR_FN->ops, nc * (long)sizeof(S2Op));\n",
+  "    if (!np) return;\n",
+  "    CUR_FN->ops = np;\n",
+  "    CUR_FN->cops = nc;\n",
   "  }\n",
   "  o = &CUR_FN->ops[CUR_FN->nops++];\n",
   "  o->op = op; o->a = a; o->b = b; o->c = c;\n",
@@ -69394,17 +69534,24 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "static long add_call_sig(int nargs, int nfixed, int is_vararg, int ret_kind, const unsigned char *akinds) {\n",
   "  long sid, aoff;\n",
   "  S2CallSig *cs;\n",
+  "  if (G_HAD_ERR) return 0;\n",
   "  if (G_NARG_KINDS + nargs > G_CARG_KINDS) {\n",
-  "    G_CARG_KINDS = G_CARG_KINDS ? G_CARG_KINDS * 2 + nargs : 512 + nargs;\n",
-  "    G_ARG_KINDS = (unsigned char *)s2_realloc(G_ARG_KINDS, G_CARG_KINDS);\n",
+  "    long nc = G_CARG_KINDS ? G_CARG_KINDS * 2 + nargs : 512 + nargs;\n",
+  "    unsigned char *np = (unsigned char *)s2_realloc(G_ARG_KINDS, nc);\n",
+  "    if (!np) return 0;\n",
+  "    G_ARG_KINDS = np;\n",
+  "    G_CARG_KINDS = nc;\n",
   "  }\n",
   "  aoff = G_NARG_KINDS;\n",
   "  if (nargs > 0) memcpy(G_ARG_KINDS + aoff, akinds, (size_t)nargs);\n",
   "  G_NARG_KINDS += nargs;\n",
   "\n",
   "  if (G_NCALL_SIGS >= G_CCALL_SIGS) {\n",
-  "    G_CCALL_SIGS = G_CCALL_SIGS ? G_CCALL_SIGS * 2 : 256;\n",
-  "    G_CALL_SIGS = (S2CallSig *)s2_realloc(G_CALL_SIGS, G_CCALL_SIGS * (long)sizeof(S2CallSig));\n",
+  "    long nc = G_CCALL_SIGS ? G_CCALL_SIGS * 2 : 256;\n",
+  "    S2CallSig *np = (S2CallSig *)s2_realloc(G_CALL_SIGS, nc * (long)sizeof(S2CallSig));\n",
+  "    if (!np) return 0;\n",
+  "    G_CALL_SIGS = np;\n",
+  "    G_CCALL_SIGS = nc;\n",
   "  }\n",
   "  sid = G_NCALL_SIGS++;\n",
   "  cs = &G_CALL_SIGS[sid];\n",
@@ -69421,7 +69568,10 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  for (i = 0; i < G_NGLBLS; i++) {\n",
   "    if (strcmp(G_GLBLS[i].name, name) == 0) return i;\n",
   "  }\n",
-  "  if (G_NGLBLS >= 256) s2_die(\"too many goto labels in function\");\n",
+  "  if (G_NGLBLS >= 256) {\n",
+  "    s2_die(\"too many goto labels in function\");\n",
+  "    return 0;\n",
+  "  }\n",
   "  G_GLBLS[G_NGLBLS].name = s2_strdup(name);\n",
   "  G_GLBLS[G_NGLBLS].lbl = new_lbl();\n",
   "  G_GLBLS[G_NGLBLS].defined = 0;\n",
@@ -69444,6 +69594,8 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "static void    parse_compound(int push_scope);\n",
   "static void    parse_local_init(S2Type *t, long base_off);\n",
   "static void    parse_global_init(S2Type *t, long base_off);\n",
+  "static long    count_array_init_len(S2Type *elem_ty);\n",
+  "static S2Type *parse_struct_or_union(int is_union);\n",
   "\n",
   "static int is_type_start_tok(S2Tok *t) {\n",
   "  int k = t->kind;\n",
@@ -69521,10 +69673,10 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      S2Tok *ft;\n",
   "      long foff = 0;\n",
   "      S2Field *f;\n",
-  "      if (tk() != S2TK_IDENT) s2_die(\"expected field name in offsetof\");\n",
+  "      if (tk() != S2TK_IDENT) { s2_die(\"expected field name in offsetof\"); return 0; }\n",
   "      ft = adv();\n",
   "      f = ty_find_field(st, ft->sval, &foff);\n",
-  "      if (!f) s2_die2(\"offsetof: unknown field \", ft->sval);\n",
+  "      if (!f) { s2_die2(\"offsetof: unknown field \", ft->sval); return 0; }\n",
   "      off += (s2_i64)foff;\n",
   "      st = f->type;\n",
   "      while (consume('[')) {\n",
@@ -69546,7 +69698,9 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  return 0;\n",
   "}\n",
   "\n",
-  "static s2_i64 ce_unary(void) {\n",
+  "static s2_i64 ce_unary(void);\n",
+  "\n",
+  "static s2_i64 ce_unary_inner(void) {\n",
   "  handle_pragmas();\n",
   "  if (consume('+')) return ce_unary();\n",
   "  if (consume('-')) return -ce_unary();\n",
@@ -69575,13 +69729,32 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  return ce_primary();\n",
   "}\n",
   "\n",
+  "static s2_i64 ce_unary(void) {\n",
+  "  s2_i64 r;\n",
+  "  if (G_HAD_ERR) return 0;\n",
+  "  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {\n",
+  "    G_PARSE_DEPTH--;\n",
+  "    s2_die(\"constant expression nesting too deep\");\n",
+  "    return 0;\n",
+  "  }\n",
+  "  r = ce_unary_inner();\n",
+  "  G_PARSE_DEPTH--;\n",
+  "  return r;\n",
+  "}\n",
+  "\n",
   "static s2_i64 ce_mul(void) {\n",
   "  s2_i64 l = ce_unary();\n",
   "  for (;;) {\n",
   "    if (consume('*')) l = l * ce_unary();\n",
-  "    else if (consume('/')) { s2_i64 r = ce_unary(); if (!r) s2_die(\"const div by zero\"); l = l / r; }\n",
-  "    else if (consume('%')) { s2_i64 r = ce_unary(); if (!r) s2_die(\"const mod by zero\"); l = l % r; }\n",
-  "    else break;\n",
+  "    else if (consume('/')) {\n",
+  "      s2_i64 r = ce_unary();\n",
+  "      if (!r) { s2_die(\"const div by zero\"); return 0; }\n",
+  "      l = (r == -1) ? (s2_i64)((s2_u64)0 - (s2_u64)l) : (l / r);\n",
+  "    } else if (consume('%')) {\n",
+  "      s2_i64 r = ce_unary();\n",
+  "      if (!r) { s2_die(\"const mod by zero\"); return 0; }\n",
+  "      l = (r == -1) ? 0 : (l % r);\n",
+  "    } else break;\n",
   "  }\n",
   "  return l;\n",
   "}\n",
@@ -69648,7 +69821,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "/* ---- Struct, Union, Enum & Declarator Parsing ---------------------------- */\n",
   "\n",
-  "static S2Type *parse_struct_or_union(int is_union) {\n",
+  "static S2Type *parse_struct_or_union_inner(int is_union) {\n",
   "  char *tag = NULL;\n",
   "  S2Type *st = NULL;\n",
   "  if (tk() == S2TK_IDENT) {\n",
@@ -69656,7 +69829,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  }\n",
   "  skip_attrs();\n",
   "  if (tk() != '{') {\n",
-  "    if (!tag) s2_die(\"expected struct/union tag or body\");\n",
+  "    if (!tag) { s2_die(\"expected struct/union tag or body\"); return S2T_INT; }\n",
   "    st = find_tag(tag);\n",
   "    if (!st) {\n",
   "      st = ty_new(is_union ? TY_UNION : TY_STRUCT);\n",
@@ -69694,11 +69867,17 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      btype = parse_decl_specs(&dummy1, &dummy2, &dummy3);\n",
   "      /* Anonymous struct/union member: `union { int i; double d; };` */\n",
   "      if (tk() == ';') {\n",
-  "        S2Field *f = (S2Field *)s2_alloc((long)sizeof(S2Field));\n",
-  "        long fsz = ty_size(btype);\n",
-  "        long fal = ty_align(btype);\n",
-  "        if (G_PACK_ALIGN > 0 && fal > G_PACK_ALIGN) fal = G_PACK_ALIGN;\n",
+  "        S2Field *f;\n",
+  "        long fsz, fal;\n",
   "        adv();\n",
+  "        if (!btype || !btype->is_complete) {\n",
+  "          s2_die(\"incomplete anonymous member in struct/union\");\n",
+  "          continue;\n",
+  "        }\n",
+  "        f = (S2Field *)s2_alloc((long)sizeof(S2Field));\n",
+  "        fsz = ty_size(btype);\n",
+  "        fal = ty_align(btype);\n",
+  "        if (G_PACK_ALIGN > 0 && fal > G_PACK_ALIGN) fal = G_PACK_ALIGN;\n",
   "        cur_bf_unit = 0;\n",
   "        if (!is_union) {\n",
   "          long rem = cur_off % fal;\n",
@@ -69728,11 +69907,19 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        }\n",
   "        if (consume(':')) {\n",
   "          bw = (int)parse_const_expr();\n",
-  "          if (bw < 0 || bw > 64) s2_die(\"invalid bitfield width\");\n",
+  "          if (bw < 0 || bw > 64) { s2_die(\"invalid bitfield width\"); bw = 1; }\n",
   "        }\n",
   "        skip_attrs();\n",
+  "        if (!ftype || (!ftype->is_complete && !(ftype->kind == TY_ARRAY && ftype->arr_len < 0))) {\n",
+  "          s2_die(\"incomplete member type in struct/union\");\n",
+  "          ftype = S2T_INT;\n",
+  "        }\n",
   "        fsz = ty_size(ftype);\n",
   "        fal = ty_align(ftype);\n",
+  "        if (bw >= 0 && fsz > 0 && bw > (int)(fsz * 8)) {\n",
+  "          s2_die(\"bitfield width exceeds type size\");\n",
+  "          bw = (int)(fsz * 8);\n",
+  "        }\n",
   "        if (G_PACK_ALIGN > 0 && fal > G_PACK_ALIGN) fal = G_PACK_ALIGN;\n",
   "        f = (S2Field *)s2_alloc((long)sizeof(S2Field));\n",
   "        f->name = fname;\n",
@@ -69799,6 +69986,19 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  }\n",
   "  skip_attrs();\n",
   "  return st;\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_struct_or_union(int is_union) {\n",
+  "  S2Type *r;\n",
+  "  if (G_HAD_ERR) return S2T_INT;\n",
+  "  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {\n",
+  "    G_PARSE_DEPTH--;\n",
+  "    s2_die(\"struct/union nesting too deep\");\n",
+  "    return S2T_INT;\n",
+  "  }\n",
+  "  r = parse_struct_or_union_inner(is_union);\n",
+  "  G_PARSE_DEPTH--;\n",
+  "  return r;\n",
   "}\n",
   "\n",
   "static S2Type *parse_enum(void) {\n",
@@ -69878,7 +70078,10 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  if (consume('[')) {\n",
   "    long len = -1;\n",
   "    while (tk() == S2KW_CONST || tk() == S2KW_VOLATILE || tk() == S2KW_RESTRICT || tk() == S2KW_STATIC) adv();\n",
-  "    if (tk() != ']') len = (long)parse_const_expr();\n",
+  "    if (tk() != ']') {\n",
+  "      len = (long)parse_const_expr();\n",
+  "      if (len < 0) { s2_die(\"negative array size\"); len = 0; }\n",
+  "    }\n",
   "    expect(']', \"expected ']' in array declarator\");\n",
   "    base = parse_type_suffix(base);\n",
   "    return ty_array(base, len);\n",
@@ -69925,7 +70128,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  return base;\n",
   "}\n",
   "\n",
-  "static S2Type *parse_declarator(S2Type *base, char **out_name) {\n",
+  "static S2Type *parse_declarator_inner(S2Type *base, char **out_name) {\n",
   "  /* Pointers */\n",
   "  for (;;) {\n",
   "    skip_attrs();\n",
@@ -69973,6 +70176,19 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  base = parse_type_suffix(base);\n",
   "  skip_attrs();\n",
   "  return base;\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_declarator(S2Type *base, char **out_name) {\n",
+  "  S2Type *r;\n",
+  "  if (G_HAD_ERR) return base ? base : S2T_INT;\n",
+  "  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {\n",
+  "    G_PARSE_DEPTH--;\n",
+  "    s2_die(\"declarator nesting too deep\");\n",
+  "    return base ? base : S2T_INT;\n",
+  "  }\n",
+  "  r = parse_declarator_inner(base, out_name);\n",
+  "  G_PARSE_DEPTH--;\n",
+  "  return r;\n",
   "}\n",
   "\n",
   "static S2Type *parse_type_name(void) {\n",
@@ -70061,23 +70277,45 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    return S2T_ULONG;\n",
   "  }\n",
   "  if (tk() == S2KW_OFFSETOF) {\n",
-  "    s2_i64 off = parse_const_expr();\n",
+  "    s2_i64 off = ce_primary();\n",
   "    ir_emit(IR_IMM, off, 0, 0);\n",
   "    return S2T_SIZE;\n",
   "  }\n",
-  "  if (consume('(')) {\n",
-  "    int lv2 = 0;\n",
-  "    S2Field *bf2 = NULL;\n",
-  "    S2Type *t = parse_unary(&lv2, &bf2);\n",
-  "    if (consume(')')) {\n",
-  "      *is_lval = lv2;\n",
-  "      *out_bf = bf2;\n",
+  "  if (tk() == '(') {\n",
+  "    long save = G_POS;\n",
+  "    adv();\n",
+  "    if (is_type_start()) {\n",
+  "      S2Type *ct = parse_type_name();\n",
+  "      if (consume(')') && tk() == '{') {\n",
+  "        /* C99 Compound literal in primary position so postfix . -> [] ++ -- work! */\n",
+  "        long slot;\n",
+  "        if (ct->kind == TY_ARRAY && ct->arr_len < 0) {\n",
+  "          ct->arr_len = count_array_init_len(ct->base);\n",
+  "          ct->size = ct->arr_len * ty_size(ct->base);\n",
+  "          ct->is_complete = 1;\n",
+  "        }\n",
+  "        slot = alloc_local_slot(ty_size(ct), ty_align(ct));\n",
+  "        parse_local_init(ct, slot);\n",
+  "        ir_emit(IR_LEA_LOCAL, slot, 0, 0);\n",
+  "        *is_lval = 1;\n",
+  "        return ct;\n",
+  "      }\n",
+  "      G_POS = save + 1;\n",
+  "    }\n",
+  "    {\n",
+  "      int lv2 = 0;\n",
+  "      S2Field *bf2 = NULL;\n",
+  "      S2Type *t = parse_unary(&lv2, &bf2);\n",
+  "      if (consume(')')) {\n",
+  "        *is_lval = lv2;\n",
+  "        *out_bf = bf2;\n",
+  "        return t;\n",
+  "      }\n",
+  "      t = parse_assign_from(t, lv2, bf2);\n",
+  "      while (consume(',')) t = parse_assign();\n",
+  "      expect(')', \"expected ')' in parenthesized expression\");\n",
   "      return t;\n",
   "    }\n",
-  "    t = parse_assign_from(t, lv2, bf2);\n",
-  "    while (consume(',')) t = parse_assign();\n",
-  "    expect(')', \"expected ')' in parenthesized expression\");\n",
-  "    return t;\n",
   "  }\n",
   "  if (tk() == S2TK_IDENT) {\n",
   "    S2Tok *t = adv();\n",
@@ -70176,6 +70414,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    expect(',', \"expected ',' in __builtin_va_arg\");\n",
   "    rt = parse_type_name();\n",
   "    expect(')', \"expected ')' after __builtin_va_arg\");\n",
+  "    if (ty_is_agg(rt)) { s2_die(\"va_arg with struct/union type is not supported\"); return S2T_INT; }\n",
   "    ir_emit(IR_VA_ARG, rt->kind, 0, 0);\n",
   "    return rt;\n",
   "  }\n",
@@ -70188,15 +70427,13 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "  if (tk() == S2KW_VA_START || tk() == S2KW_VA_COPY || tk() == S2KW_VA_ARG) {\n",
   "    *is_lval = 0; *out_bf = NULL;\n",
-  "    return parse_va_builtin(tk());\n",
-  "  }\n",
-  "\n",
-  "  /* Detect direct function call `ident(...)` for direct IR_CALL! */\n",
-  "  if (tk() == S2TK_IDENT && pk_at(1)->kind == '(') {\n",
+  "    t = parse_va_builtin(tk());\n",
+  "  } else if (tk() == S2TK_IDENT && pk_at(1)->kind == '(') {\n",
   "    S2Local *loc = find_local(pk()->sval);\n",
   "    if (!loc) {\n",
   "      long gid = find_global(pk()->sval);\n",
   "      if (gid < 0) gid = add_global(pk()->sval, ty_func(S2T_INT), 0, 1);\n",
+  "      if (G_HAD_ERR || !G_GLOBS) return S2T_INT;\n",
   "      if (G_GLOBS[gid].is_func) {\n",
   "        direct_gid = gid;\n",
   "        t = G_GLOBS[gid].type;\n",
@@ -70226,7 +70463,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        if (*is_lval) { emit_rval_load(t, *out_bf); *is_lval = 0; *out_bf = NULL; }\n",
   "        ir_emit(IR_PUSH, 0, 0, 0); /* push function pointer BEFORE args */\n",
   "        if (ft->kind == TY_PTR && ft->base && ft->base->kind == TY_FUNC) ft = ft->base;\n",
-  "        if (ft->kind != TY_FUNC) s2_die(\"called object is not a function\");\n",
+  "        if (ft->kind != TY_FUNC) { s2_die(\"called object is not a function\"); return S2T_INT; }\n",
   "      }\n",
   "      nfixed = (ft->nparams >= 0) ? ft->nparams : -1;\n",
   "      is_va = (ft->is_vararg || ft->nparams < 0);\n",
@@ -70235,6 +70472,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        for (;;) {\n",
   "          S2Type *at = parse_assign();\n",
   "          at = ty_decay(at);\n",
+  "          if (ty_is_agg(at)) { s2_die(\"passing structs/unions by value is not supported\"); break; }\n",
   "          if (pr) {\n",
   "            emit_cast_if(at, pr->type);\n",
   "            at = pr->type;\n",
@@ -70244,7 +70482,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "            if (at->kind == TY_FLOAT) { emit_cast_if(at, S2T_DOUBLE); at = S2T_DOUBLE; }\n",
   "            else if (ty_is_int(at) && ty_size(at) < 4) { emit_cast_if(at, S2T_INT); at = S2T_INT; }\n",
   "          }\n",
-  "          if (nargs >= 64) s2_die(\"too many function arguments (max 64)\");\n",
+  "          if (nargs >= 64) { s2_die(\"too many function arguments (max 64)\"); break; }\n",
   "          if (at->kind == TY_FLOAT) akinds[nargs] = ARG_FLT;\n",
   "          else if (at->kind == TY_DOUBLE) akinds[nargs] = ARG_DBL;\n",
   "          else akinds[nargs] = ARG_GP;\n",
@@ -70293,19 +70531,19 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        ir_emit(IR_BINOP, '+', S2T_SIZE->kind, 0);\n",
   "        t = elem;\n",
   "      } else if (it->kind == TY_PTR || it->kind == TY_ARRAY) {\n",
-  "        /* 2[arr] rare form */\n",
+  "        /* 2[arr] rare form: stack has index (V1), V0 has base ptr */\n",
   "        elem = it->base;\n",
   "        esz = ty_size(elem);\n",
-  "        /* Swap: stack has index (V1), V0 has base ptr */\n",
-  "        ir_emit(IR_POP_V1, 0, 0, 0);\n",
-  "        /* Wait: simpler to push ptr, move index... rare in C, handle cleanly */\n",
-  "        ir_emit(IR_PUSH, 0, 0, 0);\n",
-  "        /* For completeness */\n",
-  "        if (esz != 1) s2_die(\"unsupported inverted non-byte subscript\");\n",
-  "        ir_emit(IR_BINOP, '+', S2T_SIZE->kind, 0);\n",
+  "        if (t->kind != TY_LONG) ir_emit(IR_CAST, t->kind, TY_LONG, 1);\n",
+  "        if (esz != 1 && G_TARGET != TGT_WASM32) {\n",
+  "          s2_die(\"unsupported inverted non-byte subscript\");\n",
+  "          return S2T_INT;\n",
+  "        }\n",
+  "        ir_emit(IR_BINOP, '+', S2T_SIZE->kind, (esz > 1) ? esz : 0);\n",
   "        t = elem;\n",
   "      } else {\n",
   "        s2_die(\"subscripted value is neither array nor pointer\");\n",
+  "        return S2T_INT;\n",
   "      }\n",
   "      *is_lval = 1;\n",
   "      *out_bf = NULL;\n",
@@ -70318,16 +70556,16 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      long foff = 0;\n",
   "      S2Field *f;\n",
   "      adv();\n",
-  "      if (tk() != S2TK_IDENT) s2_die(\"expected member name\");\n",
+  "      if (tk() != S2TK_IDENT) { s2_die(\"expected member name\"); return S2T_INT; }\n",
   "      ft = adv();\n",
   "      if (is_arr) {\n",
   "        if (*is_lval && t->kind != TY_ARRAY) emit_rval_load(t, *out_bf);\n",
-  "        if (t->kind != TY_PTR && t->kind != TY_ARRAY) s2_die(\"'->' requires pointer to struct/union\");\n",
+  "        if (t->kind != TY_PTR && t->kind != TY_ARRAY) { s2_die(\"'->' requires pointer to struct/union\"); return S2T_INT; }\n",
   "        t = t->base;\n",
   "      }\n",
-  "      if (!ty_is_agg(t)) s2_die(\"member access on non-struct/union\");\n",
+  "      if (!ty_is_agg(t)) { s2_die(\"member access on non-struct/union\"); return S2T_INT; }\n",
   "      f = ty_find_field(t, ft->sval, &foff);\n",
-  "      if (!f) s2_die2(\"unknown struct/union member: \", ft->sval);\n",
+  "      if (!f) { s2_die2(\"unknown struct/union member: \", ft->sval); return S2T_INT; }\n",
   "      if (foff != 0) {\n",
   "        ir_emit(IR_PUSH, 0, 0, 0);\n",
   "        ir_emit(IR_IMM, foff, 0, 0);\n",
@@ -70341,11 +70579,15 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "    if (tk() == S2TK_INC || tk() == S2TK_DEC) {\n",
   "      int op = (tk() == S2TK_INC) ? '+' : '-';\n",
-  "      long step = (t->kind == TY_PTR) ? ty_size(t->base) : 1;\n",
+  "      long esz = (t->kind == TY_PTR) ? ty_size(t->base) : 1;\n",
+  "      long step = (esz > 0) ? esz : 1;\n",
+  "      long old_slot;\n",
   "      adv();\n",
-  "      if (!*is_lval) s2_die(\"postfix ++/-- requires lvalue\");\n",
+  "      if (!*is_lval) { s2_die(\"postfix ++/-- requires lvalue\"); return S2T_INT; }\n",
+  "      old_slot = alloc_local_slot(8, 8);\n",
   "      ir_emit(IR_PUSH, 0, 0, 0);               /* push addr */\n",
   "      emit_rval_load(t, *out_bf);              /* V0 = old */\n",
+  "      ir_emit(IR_SAVE_LOCAL, old_slot, 0, 0);  /* save exact lossless old */\n",
   "      ir_emit(IR_PUSH, 0, 0, 0);               /* push old */\n",
   "      if (ty_is_flt(t)) {\n",
   "        s2_u64 one = (t->kind == TY_FLOAT) ? (s2_u64)0x3F800000UL : S2_U64_C(0x3FF00000UL, 0UL);\n",
@@ -70357,17 +70599,10 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      if (*out_bf && (*out_bf)->bit_w > 0) {\n",
   "        ir_emit(IR_BF_STORE, (*out_bf)->bit_off, (*out_bf)->bit_w, t->kind);\n",
   "      } else {\n",
-  "        ir_emit(IR_STORE, t->kind, 0, 0);      /* *addr = new; V0 = new */\n",
+  "        ir_emit(IR_STORE, t->kind, 0, 0);      /* *addr = new */\n",
   "      }\n",
-  "      /* Restore old = new -/+ step */\n",
-  "      ir_emit(IR_PUSH, 0, 0, 0);\n",
-  "      if (ty_is_flt(t)) {\n",
-  "        s2_u64 one = (t->kind == TY_FLOAT) ? (s2_u64)0x3F800000UL : S2_U64_C(0x3FF00000UL, 0UL);\n",
-  "        ir_emit(IR_IMM, (s2_i64)one, 0, 0);\n",
-  "      } else {\n",
-  "        ir_emit(IR_IMM, step, 0, 0);\n",
-  "      }\n",
-  "      ir_emit(IR_BINOP, (op == '+') ? '-' : '+', t->kind, 0);\n",
+  "      ir_emit(IR_LEA_LOCAL, old_slot, 0, 0);\n",
+  "      ir_emit(IR_LOAD, TY_LONG, 0, 0);         /* V0 = exact lossless old! */\n",
   "      *is_lval = 0;\n",
   "      *out_bf = NULL;\n",
   "      continue;\n",
@@ -70382,7 +70617,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  return t;\n",
   "}\n",
   "\n",
-  "static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {\n",
+  "static S2Type *parse_unary_inner(int *is_lval, S2Field **out_bf) {\n",
   "  handle_pragmas();\n",
   "  sync_err_loc();\n",
   "  *is_lval = 0;\n",
@@ -70392,7 +70627,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    int lv = 0;\n",
   "    S2Field *bf = NULL;\n",
   "    S2Type *t = parse_unary(&lv, &bf);\n",
-  "    if (!lv && t->kind != TY_FUNC && t->kind != TY_ARRAY) s2_die(\"operand of '&' must be an lvalue\");\n",
+  "    if (!lv && t->kind != TY_FUNC && t->kind != TY_ARRAY) { s2_die(\"operand of '&' must be an lvalue\"); return ty_ptr(S2T_INT); }\n",
   "    *is_lval = 0;\n",
   "    return ty_ptr(t);\n",
   "  }\n",
@@ -70401,7 +70636,8 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    S2Field *bf = NULL;\n",
   "    S2Type *t = parse_unary(&lv, &bf);\n",
   "    if (lv && t->kind != TY_ARRAY) emit_rval_load(t, bf);\n",
-  "    if (t->kind != TY_PTR && t->kind != TY_ARRAY) s2_die(\"cannot dereference non-pointer\");\n",
+  "    if (t->kind == TY_FUNC) { *is_lval = 0; return t; }\n",
+  "    if (t->kind != TY_PTR && t->kind != TY_ARRAY) { s2_die(\"cannot dereference non-pointer\"); return S2T_INT; }\n",
   "    *is_lval = 1;\n",
   "    return t->base;\n",
   "  }\n",
@@ -70440,11 +70676,12 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    int op = (tk() == S2TK_INC) ? '+' : '-';\n",
   "    int lv = 0; S2Field *bf = NULL;\n",
   "    S2Type *t;\n",
-  "    long step;\n",
+  "    long esz, step;\n",
   "    adv();\n",
   "    t = parse_unary(&lv, &bf);\n",
-  "    if (!lv) s2_die(\"prefix ++/-- requires lvalue\");\n",
-  "    step = (t->kind == TY_PTR) ? ty_size(t->base) : 1;\n",
+  "    if (!lv) { s2_die(\"prefix ++/-- requires lvalue\"); return S2T_INT; }\n",
+  "    esz = (t->kind == TY_PTR) ? ty_size(t->base) : 1;\n",
+  "    step = (esz > 0) ? esz : 1;\n",
   "    ir_emit(IR_PUSH, 0, 0, 0); /* push addr */\n",
   "    emit_rval_load(t, bf);     /* V0 = old */\n",
   "    ir_emit(IR_PUSH, 0, 0, 0); /* push old */\n",
@@ -70467,18 +70704,22 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      if (is_type_start()) {\n",
   "        S2Type *t = parse_type_name();\n",
   "        expect(')', \"expected ')' after sizeof(type)\");\n",
-  "        ir_emit(IR_IMM, ty_size(t), 0, 0);\n",
-  "        return S2T_SIZE;\n",
+  "        if (tk() != '{') {\n",
+  "          ir_emit(IR_IMM, ty_size(t), 0, 0);\n",
+  "          return S2T_SIZE;\n",
+  "        }\n",
   "      }\n",
   "      G_POS = save;\n",
   "    }\n",
   "    {\n",
   "      long save_ops = CUR_FN ? CUR_FN->nops : 0;\n",
   "      long save_ro = G_RODATA.len;\n",
+  "      long save_fr = CUR_FRAME;\n",
   "      int lv = 0; S2Field *bf = NULL;\n",
   "      S2Type *t = parse_unary(&lv, &bf);\n",
   "      if (CUR_FN) CUR_FN->nops = save_ops;\n",
   "      G_RODATA.len = save_ro;\n",
+  "      CUR_FRAME = save_fr;\n",
   "      ir_emit(IR_IMM, ty_size(t), 0, 0);\n",
   "      return S2T_SIZE;\n",
   "    }\n",
@@ -70489,16 +70730,8 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    if (is_type_start()) {\n",
   "      S2Type *t = parse_type_name();\n",
   "      if (consume(')')) {\n",
-  "        /* Compound literal: `(Type){ ... }` */\n",
-  "        if (tk() == '{') {\n",
-  "          long slot = alloc_local_slot(ty_size(t), ty_align(t));\n",
-  "          parse_local_init(t, slot);\n",
-  "          ir_emit(IR_LEA_LOCAL, slot, 0, 0);\n",
-  "          *is_lval = 1;\n",
-  "          return t;\n",
-  "        }\n",
-  "        /* Cast: `(Type)expr` */\n",
-  "        {\n",
+  "        if (tk() != '{') {\n",
+  "          /* Cast: `(Type)expr` (compound literals `(Type){...}` handled in parse_primary!) */\n",
   "          int lv = 0; S2Field *bf = NULL;\n",
   "          S2Type *from = parse_unary(&lv, &bf);\n",
   "          if (lv) emit_rval_load(from, bf);\n",
@@ -70511,6 +70744,20 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    G_POS = save;\n",
   "  }\n",
   "  return parse_postfix(is_lval, out_bf);\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {\n",
+  "  S2Type *r;\n",
+  "  if (G_HAD_ERR) { *is_lval = 0; *out_bf = NULL; return S2T_INT; }\n",
+  "  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {\n",
+  "    G_PARSE_DEPTH--;\n",
+  "    s2_die(\"expression nesting too deep\");\n",
+  "    *is_lval = 0; *out_bf = NULL;\n",
+  "    return S2T_INT;\n",
+  "  }\n",
+  "  r = parse_unary_inner(is_lval, out_bf);\n",
+  "  G_PARSE_DEPTH--;\n",
+  "  return r;\n",
   "}\n",
   "\n",
   "static S2Type *parse_expr_lval(int *is_lval, S2Field **out_bf) {\n",
@@ -70817,7 +71064,16 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "}\n",
   "\n",
   "static S2Type *parse_cond(void) {\n",
-  "  return parse_cond_from(parse_rval_unary());\n",
+  "  S2Type *r;\n",
+  "  if (G_HAD_ERR) return S2T_INT;\n",
+  "  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {\n",
+  "    G_PARSE_DEPTH--;\n",
+  "    s2_die(\"expression nesting too deep\");\n",
+  "    return S2T_INT;\n",
+  "  }\n",
+  "  r = parse_cond_from(parse_rval_unary());\n",
+  "  G_PARSE_DEPTH--;\n",
+  "  return r;\n",
   "}\n",
   "\n",
   "static int is_assign_op(int k) {\n",
@@ -70914,8 +71170,10 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "/* ---- Local Initializer Parsing ------------------------------------------- */\n",
   "\n",
   "static void parse_local_init_inner(S2Type *t, long base_off) {\n",
-  "  /* String literal initializing char array */\n",
-  "  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) && tk() == S2TK_STR) {\n",
+  "  /* String literal initializing char array (bare or `{ \"str\" }`) */\n",
+  "  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) &&\n",
+  "      (tk() == S2TK_STR || (tk() == '{' && pk_at(1)->kind == S2TK_STR))) {\n",
+  "    int br = consume('{');\n",
   "    S2Tok *s = adv();\n",
   "    long n = s->slen + 1;\n",
   "    long maxn = (t->arr_len >= 0) ? t->arr_len : n;\n",
@@ -70926,6 +71184,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    ir_emit(IR_PUSH, 0, 0, 0);\n",
   "    ir_emit(IR_LEA_RO, ro_off, 0, 0);\n",
   "    ir_emit(IR_MEMCPY, n, 0, 0);\n",
+  "    if (br) { consume(','); expect('}', \"expected '}' closing string initializer\"); }\n",
   "    return;\n",
   "  }\n",
   "\n",
@@ -70933,12 +71192,14 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    int braced = consume('{');\n",
   "    long idx = 0;\n",
   "    long esz = ty_size(t->base);\n",
+  "    if (t->arr_len < 0) { s2_die(\"cannot initialize incomplete array\"); return; }\n",
   "    if (braced && consume('}')) return;\n",
-  "    while (tk() != '}' && tk() != S2TK_EOF) {\n",
+  "    while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {\n",
   "      if (consume('[')) {\n",
   "        idx = (long)parse_const_expr();\n",
   "        expect(']', \"expected ']' in array designator\");\n",
   "        expect('=', \"expected '=' after array designator\");\n",
+  "        if (idx < 0) { s2_die(\"negative array designator index\"); return; }\n",
   "      }\n",
   "      if (t->arr_len >= 0 && idx >= t->arr_len) break;\n",
   "      parse_local_init_inner(t->base, base_off + idx * esz);\n",
@@ -70970,10 +71231,10 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "          S2Tok *ft;\n",
   "          long foff = 0;\n",
   "          S2Field *df;\n",
-  "          if (tk() != S2TK_IDENT) s2_die(\"expected field designator\");\n",
+  "          if (tk() != S2TK_IDENT) { s2_die(\"expected field designator\"); return; }\n",
   "          ft = adv();\n",
   "          df = ty_find_field(t, ft->sval, &foff);\n",
-  "          if (!df) s2_die2(\"unknown field designator: \", ft->sval);\n",
+  "          if (!df) { s2_die2(\"unknown field designator: \", ft->sval); return; }\n",
   "          expect('=', \"expected '=' after field designator\");\n",
   "          if (df->bit_w > 0) {\n",
   "            S2Type *rt;\n",
@@ -71034,6 +71295,8 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "static void gdata_write_val(long off, S2Type *t, s2_u64 v) {\n",
   "  long sz = ty_size(t);\n",
   "  long i;\n",
+  "  if (G_HAD_ERR || !G_DATA.d || off < 0 || sz < 0 || off + sz > G_DATA.len) return;\n",
+  "  if (t->kind == TY_BOOL) v = v ? (s2_u64)1 : (s2_u64)0;\n",
   "  for (i = 0; i < sz; i++) {\n",
   "    G_DATA.d[off + i] = (unsigned char)((v >> (i * 8)) & (s2_u64)255);\n",
   "  }\n",
@@ -71043,13 +71306,13 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "static void parse_global_scalar(S2Type *t, long off) {\n",
   "  int braced = consume('{');\n",
   "  int neg = 0;\n",
-  "  /* Strip leading casts like (void *)0 or (char *)\"abc\" or (unsigned long)... */\n",
+  "  /* Strip leading pointer casts like (void *)0 or (char *)\"abc\"; leave scalar casts for ce_unary! */\n",
   "  while (tk() == '(') {\n",
   "    long save = G_POS;\n",
   "    adv();\n",
   "    if (is_type_start()) {\n",
-  "      parse_type_name();\n",
-  "      if (consume(')')) continue;\n",
+  "      S2Type *ct = parse_type_name();\n",
+  "      if (consume(')') && ct->kind == TY_PTR) continue;\n",
   "    }\n",
   "    G_POS = save;\n",
   "    break;\n",
@@ -71150,13 +71413,17 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  if (tk() == S2TK_STR && (elem_ty->kind == TY_CHAR || elem_ty->kind == TY_UCHAR)) {\n",
   "    return pk()->slen + 1;\n",
   "  }\n",
+  "  if (tk() == '{' && pk_at(1)->kind == S2TK_STR && (elem_ty->kind == TY_CHAR || elem_ty->kind == TY_UCHAR)) {\n",
+  "    return pk_at(1)->slen + 1;\n",
+  "  }\n",
   "  if (!consume('{')) { G_POS = save; return 1; }\n",
-  "  while (tk() != '}' && tk() != S2TK_EOF) {\n",
+  "  while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {\n",
   "    int depth = 0;\n",
   "    if (consume('[')) {\n",
   "      cur_idx = (long)parse_const_expr();\n",
   "      expect(']', \"expected ']'\");\n",
   "      expect('=', \"expected '='\");\n",
+  "      if (cur_idx < 0) { s2_die(\"negative array designator index\"); G_POS = save; return 1; }\n",
   "    }\n",
   "    /* Skip one element expression or nested { ... } */\n",
   "    while (tk() != S2TK_EOF) {\n",
@@ -71180,24 +71447,34 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "}\n",
   "\n",
   "static void parse_global_init(S2Type *t, long base_off) {\n",
-  "  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) && tk() == S2TK_STR) {\n",
+  "  if (G_HAD_ERR) return;\n",
+  "  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) &&\n",
+  "      (tk() == S2TK_STR || (tk() == '{' && pk_at(1)->kind == S2TK_STR))) {\n",
+  "    int br = consume('{');\n",
   "    S2Tok *s = adv();\n",
   "    long n = s->slen + 1;\n",
-  "    long maxn = (t->arr_len >= 0) ? t->arr_len : n;\n",
+  "    long maxn;\n",
+  "    if (t->arr_len < 0) { s2_die(\"cannot initialize incomplete array\"); return; }\n",
+  "    maxn = t->arr_len;\n",
   "    if (n > maxn) n = maxn;\n",
-  "    memcpy(G_DATA.d + base_off, s->sval, (size_t)(n > s->slen ? s->slen : n));\n",
+  "    if (!G_HAD_ERR && G_DATA.d && base_off >= 0 && base_off + (n > s->slen ? s->slen : n) <= G_DATA.len) {\n",
+  "      memcpy(G_DATA.d + base_off, s->sval, (size_t)(n > s->slen ? s->slen : n));\n",
+  "    }\n",
+  "    if (br) { consume(','); expect('}', \"expected '}' closing global string initializer\"); }\n",
   "    return;\n",
   "  }\n",
   "  if (t->kind == TY_ARRAY) {\n",
   "    int braced = consume('{');\n",
   "    long idx = 0;\n",
   "    long esz = ty_size(t->base);\n",
+  "    if (t->arr_len < 0) { s2_die(\"cannot initialize incomplete array\"); return; }\n",
   "    if (braced && consume('}')) return;\n",
-  "    while (tk() != '}' && tk() != S2TK_EOF) {\n",
+  "    while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {\n",
   "      if (consume('[')) {\n",
   "        idx = (long)parse_const_expr();\n",
   "        expect(']', \"expected ']' in global array designator\");\n",
   "        expect('=', \"expected '=' after global array designator\");\n",
+  "        if (idx < 0) { s2_die(\"negative array designator index\"); return; }\n",
   "      }\n",
   "      if (t->arr_len >= 0 && idx >= t->arr_len) break;\n",
   "      parse_global_init(t->base, base_off + idx * esz);\n",
@@ -71213,15 +71490,15 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    int braced = consume('{');\n",
   "    S2Field *f = t->fields;\n",
   "    if (braced && consume('}')) return;\n",
-  "    while (tk() != '}' && tk() != S2TK_EOF) {\n",
+  "    while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {\n",
   "      if (consume('.')) {\n",
   "        S2Tok *ft;\n",
   "        long foff = 0;\n",
   "        S2Field *df;\n",
-  "        if (tk() != S2TK_IDENT) s2_die(\"expected field designator\");\n",
+  "        if (tk() != S2TK_IDENT) { s2_die(\"expected field designator\"); return; }\n",
   "        ft = adv();\n",
   "        df = ty_find_field(t, ft->sval, &foff);\n",
-  "        if (!df) s2_die2(\"unknown field designator: \", ft->sval);\n",
+  "        if (!df) { s2_die2(\"unknown field designator: \", ft->sval); return; }\n",
   "        expect('=', \"expected '=' after field designator\");\n",
   "        if (df->bit_w > 0) {\n",
   "          s2_u64 bv = (s2_u64)parse_const_expr();\n",
@@ -71264,7 +71541,12 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "static S2Ctrl *ctrl_push(int is_switch) {\n",
   "  S2Ctrl *cf;\n",
-  "  if (G_NCTRL >= 64) s2_die(\"control flow nesting too deep\");\n",
+  "  if (G_NCTRL >= 64) {\n",
+  "    s2_die(\"control flow nesting too deep\");\n",
+  "    memset(&G_CTRL_DUMMY, 0, sizeof(S2Ctrl));\n",
+  "    G_CTRL_DUMMY.def_lbl = -1;\n",
+  "    return &G_CTRL_DUMMY;\n",
+  "  }\n",
   "  cf = &G_CTRL[G_NCTRL++];\n",
   "  memset(cf, 0, sizeof(S2Ctrl));\n",
   "  cf->is_switch = is_switch;\n",
@@ -71272,6 +71554,10 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  cf->cont_lbl = is_switch ? -1 : new_lbl();\n",
   "  cf->def_lbl = -1;\n",
   "  return cf;\n",
+  "}\n",
+  "\n",
+  "static void ctrl_pop(S2Ctrl *cf) {\n",
+  "  if (cf != &G_CTRL_DUMMY && G_NCTRL > 0) G_NCTRL--;\n",
   "}\n",
   "\n",
   "static void parse_local_decl(void) {\n",
@@ -71347,7 +71633,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  expect(';', \"expected ';' after local declaration\");\n",
   "}\n",
   "\n",
-  "static void parse_stmt(void) {\n",
+  "static void parse_stmt_inner(void) {\n",
   "  handle_pragmas();\n",
   "  sync_err_loc();\n",
   "\n",
@@ -71360,6 +71646,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    int gi;\n",
   "    adv(); /* consume ':' */\n",
   "    gi = find_or_add_goto_lbl(nm);\n",
+  "    if (G_HAD_ERR) return;\n",
   "    G_GLBLS[gi].defined = 1;\n",
   "    ir_lbl(G_GLBLS[gi].lbl);\n",
   "    parse_stmt();\n",
@@ -71372,7 +71659,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    expect('(', \"expected '(' after if\");\n",
   "    ct = ty_decay(s2_parse_expr());\n",
   "    expect(')', \"expected ')' after if condition\");\n",
-  "    ir_emit(IR_JZ, l_else, ty_is_flt(ct) ? 1 : 0, 0);\n",
+  "    ir_emit(IR_JZ, l_else, ty_is_flt(ct) ? ct->kind : 0, 0);\n",
   "    parse_stmt();\n",
   "    if (consume(S2KW_ELSE)) {\n",
   "      int l_end = new_lbl();\n",
@@ -71393,11 +71680,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    expect('(', \"expected '(' after while\");\n",
   "    ct = ty_decay(s2_parse_expr());\n",
   "    expect(')', \"expected ')' after while condition\");\n",
-  "    ir_emit(IR_JZ, cf->break_lbl, ty_is_flt(ct) ? 1 : 0, 0);\n",
+  "    ir_emit(IR_JZ, cf->break_lbl, ty_is_flt(ct) ? ct->kind : 0, 0);\n",
   "    parse_stmt();\n",
   "    ir_emit(IR_JMP, cf->cont_lbl, 0, 0);\n",
   "    ir_lbl(cf->break_lbl);\n",
-  "    G_NCTRL--;\n",
+  "    ctrl_pop(cf);\n",
   "    return;\n",
   "  }\n",
   "\n",
@@ -71413,9 +71700,9 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    ct = ty_decay(s2_parse_expr());\n",
   "    expect(')', \"expected ')' after do-while condition\");\n",
   "    expect(';', \"expected ';' after do-while\");\n",
-  "    ir_emit(IR_JNZ, l_top, ty_is_flt(ct) ? 1 : 0, 0);\n",
+  "    ir_emit(IR_JNZ, l_top, ty_is_flt(ct) ? ct->kind : 0, 0);\n",
   "    ir_lbl(cf->break_lbl);\n",
-  "    G_NCTRL--;\n",
+  "    ctrl_pop(cf);\n",
   "    return;\n",
   "  }\n",
   "\n",
@@ -71437,7 +71724,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    ir_lbl(l_cond);\n",
   "    if (tk() != ';') {\n",
   "      S2Type *ct = ty_decay(s2_parse_expr());\n",
-  "      ir_emit(IR_JZ, cf->break_lbl, ty_is_flt(ct) ? 1 : 0, 0);\n",
+  "      ir_emit(IR_JZ, cf->break_lbl, ty_is_flt(ct) ? ct->kind : 0, 0);\n",
   "    }\n",
   "    expect(';', \"expected ';' after for condition\");\n",
   "    ir_emit(IR_JMP, l_body, 0, 0);\n",
@@ -71449,7 +71736,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    parse_stmt();\n",
   "    ir_emit(IR_JMP, cf->cont_lbl, 0, 0);\n",
   "    ir_lbl(cf->break_lbl);\n",
-  "    G_NCTRL--;\n",
+  "    ctrl_pop(cf);\n",
   "    scope_pop();\n",
   "    return;\n",
   "  }\n",
@@ -71481,7 +71768,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    }\n",
   "    if (cf->def_lbl >= 0) ir_emit(IR_JMP, cf->def_lbl, 0, 0);\n",
   "    ir_lbl(cf->break_lbl);\n",
-  "    G_NCTRL--;\n",
+  "    ctrl_pop(cf);\n",
   "    return;\n",
   "  }\n",
   "\n",
@@ -71491,12 +71778,16 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    int cl;\n",
   "    expect(':', \"expected ':' after case value\");\n",
   "    while (i >= 0 && !G_CTRL[i].is_switch) i--;\n",
-  "    if (i < 0) s2_die(\"case outside switch\");\n",
+  "    if (i < 0) { s2_die(\"case outside switch\"); return; }\n",
   "    cl = new_lbl();\n",
   "    if (G_CTRL[i].ncases >= G_CTRL[i].ccases) {\n",
-  "      G_CTRL[i].ccases = G_CTRL[i].ccases ? G_CTRL[i].ccases * 2 : 32;\n",
-  "      G_CTRL[i].case_vals = (s2_i64 *)s2_realloc(G_CTRL[i].case_vals, G_CTRL[i].ccases * (long)sizeof(s2_i64));\n",
-  "      G_CTRL[i].case_lbls = (int *)s2_realloc(G_CTRL[i].case_lbls, G_CTRL[i].ccases * (long)sizeof(int));\n",
+  "      long nc = G_CTRL[i].ccases ? G_CTRL[i].ccases * 2 : 32;\n",
+  "      s2_i64 *nv = (s2_i64 *)s2_realloc(G_CTRL[i].case_vals, nc * (long)sizeof(s2_i64));\n",
+  "      int *nl = nv ? (int *)s2_realloc(G_CTRL[i].case_lbls, nc * (long)sizeof(int)) : NULL;\n",
+  "      if (!nv || !nl) return;\n",
+  "      G_CTRL[i].case_vals = nv;\n",
+  "      G_CTRL[i].case_lbls = nl;\n",
+  "      G_CTRL[i].ccases = nc;\n",
   "    }\n",
   "    G_CTRL[i].case_vals[G_CTRL[i].ncases] = v;\n",
   "    G_CTRL[i].case_lbls[G_CTRL[i].ncases] = cl;\n",
@@ -71510,7 +71801,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    int i = G_NCTRL - 1;\n",
   "    expect(':', \"expected ':' after default\");\n",
   "    while (i >= 0 && !G_CTRL[i].is_switch) i--;\n",
-  "    if (i < 0) s2_die(\"default outside switch\");\n",
+  "    if (i < 0) { s2_die(\"default outside switch\"); return; }\n",
   "    G_CTRL[i].def_lbl = new_lbl();\n",
   "    ir_lbl(G_CTRL[i].def_lbl);\n",
   "    parse_stmt();\n",
@@ -71518,7 +71809,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  }\n",
   "\n",
   "  if (consume(S2KW_BREAK)) {\n",
-  "    if (G_NCTRL <= 0) s2_die(\"break outside loop/switch\");\n",
+  "    if (G_NCTRL <= 0) { s2_die(\"break outside loop/switch\"); return; }\n",
   "    expect(';', \"expected ';' after break\");\n",
   "    ir_emit(IR_JMP, G_CTRL[G_NCTRL - 1].break_lbl, 0, 0);\n",
   "    return;\n",
@@ -71527,7 +71818,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  if (consume(S2KW_CONTINUE)) {\n",
   "    int i = G_NCTRL - 1;\n",
   "    while (i >= 0 && G_CTRL[i].is_switch) i--;\n",
-  "    if (i < 0) s2_die(\"continue outside loop\");\n",
+  "    if (i < 0) { s2_die(\"continue outside loop\"); return; }\n",
   "    expect(';', \"expected ';' after continue\");\n",
   "    ir_emit(IR_JMP, G_CTRL[i].cont_lbl, 0, 0);\n",
   "    return;\n",
@@ -71536,10 +71827,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  if (consume(S2KW_GOTO)) {\n",
   "    S2Tok *t;\n",
   "    int gi;\n",
-  "    if (tk() != S2TK_IDENT) s2_die(\"expected label after goto\");\n",
+  "    if (tk() != S2TK_IDENT) { s2_die(\"expected label after goto\"); return; }\n",
   "    t = adv();\n",
   "    expect(';', \"expected ';' after goto\");\n",
   "    gi = find_or_add_goto_lbl(t->sval);\n",
+  "    if (G_HAD_ERR) return;\n",
   "    ir_emit(IR_JMP, G_GLBLS[gi].lbl, 0, 0);\n",
   "    return;\n",
   "  }\n",
@@ -71557,16 +71849,28 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "  if (consume(S2KW_ASM)) {\n",
   "    s2_die(\"inline assembly is not supported in Stage-2\");\n",
+  "    return;\n",
   "  }\n",
   "\n",
   "  s2_parse_expr();\n",
   "  expect(';', \"expected ';' after expression\");\n",
   "}\n",
   "\n",
+  "static void parse_stmt(void) {\n",
+  "  if (G_HAD_ERR) return;\n",
+  "  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {\n",
+  "    G_PARSE_DEPTH--;\n",
+  "    s2_die(\"statement nesting too deep\");\n",
+  "    return;\n",
+  "  }\n",
+  "  parse_stmt_inner();\n",
+  "  G_PARSE_DEPTH--;\n",
+  "}\n",
+  "\n",
   "static void parse_compound(int push_scope) {\n",
   "  expect('{', \"expected '{'\");\n",
   "  if (push_scope) scope_push();\n",
-  "  while (tk() != '}' && tk() != S2TK_EOF) {\n",
+  "  while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {\n",
   "    handle_pragmas();\n",
   "    if (tk() == '}') break;\n",
   "    /* Note: check `ident:` label before is_type_start in case a typedef name is used as label */\n",
@@ -71584,7 +71888,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "void parse_translation_unit(void) {\n",
   "  handle_pragmas();\n",
-  "  while (tk() != S2TK_EOF) {\n",
+  "  while (tk() != S2TK_EOF && !G_HAD_ERR) {\n",
   "    int is_td = 0, is_st = 0, is_ex = 0;\n",
   "    S2Type *btype;\n",
   "    if (consume(';')) { handle_pragmas(); continue; }\n",
@@ -71603,15 +71907,27 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "      /* Function definition */\n",
   "      if (dt->kind == TY_FUNC && tk() == '{') {\n",
-  "        long gid = add_global(nm, dt, is_st, 0);\n",
-  "        int skip_weak = (G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2);\n",
+  "        long gid;\n",
+  "        int skip_weak;\n",
   "        S2Func *fn;\n",
   "        S2Param *pr;\n",
   "        int np = 0, i = 0;\n",
   "        int ngp = 0, nfp = 0;\n",
+  "        if (!nm) { s2_die(\"expected function name\"); break; }\n",
+  "        if (ty_is_agg(dt->base)) { s2_die(\"returning structs/unions by value is not supported\"); break; }\n",
+  "        gid = add_global(nm, dt, is_st, 0);\n",
+  "        if (G_HAD_ERR) break;\n",
+  "        if (!G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2) {\n",
+  "          s2_die2(\"duplicate function definition: \", nm);\n",
+  "          break;\n",
+  "        }\n",
+  "        skip_weak = (G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2);\n",
   "        if (G_NFUNCS >= G_CFUNCS) {\n",
-  "          G_CFUNCS = G_CFUNCS ? G_CFUNCS * 2 : 128;\n",
-  "          G_FUNCS = (S2Func *)s2_realloc(G_FUNCS, G_CFUNCS * (long)sizeof(S2Func));\n",
+  "          long nc = G_CFUNCS ? G_CFUNCS * 2 : 128;\n",
+  "          S2Func *npf = (S2Func *)s2_realloc(G_FUNCS, nc * (long)sizeof(S2Func));\n",
+  "          if (!npf) break;\n",
+  "          G_FUNCS = npf;\n",
+  "          G_CFUNCS = nc;\n",
   "        }\n",
   "        if (!skip_weak) {\n",
   "          G_GLOBS[gid].is_func = 1;\n",
@@ -71633,7 +71949,10 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        reset_locals();\n",
   "        scope_push();\n",
   "\n",
-  "        for (pr = dt->params; pr; pr = pr->next) np++;\n",
+  "        for (pr = dt->params; pr; pr = pr->next) {\n",
+  "          if (ty_is_agg(pr->type)) s2_die(\"passing structs/unions by value is not supported\");\n",
+  "          np++;\n",
+  "        }\n",
   "        fn->nparams = np;\n",
   "        if (np > 0) {\n",
   "          fn->param_offs = (long *)s2_alloc(np * (long)sizeof(long));\n",
@@ -71651,6 +71970,16 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        fn->n_fp_named = nfp;\n",
   "\n",
   "        parse_compound(0);\n",
+  "\n",
+  "        if (!G_HAD_ERR) {\n",
+  "          int gi;\n",
+  "          for (gi = 0; gi < G_NGLBLS; gi++) {\n",
+  "            if (!G_GLBLS[gi].defined) {\n",
+  "              s2_die2(\"undefined goto label: \", G_GLBLS[gi].name);\n",
+  "              break;\n",
+  "            }\n",
+  "          }\n",
+  "        }\n",
   "\n",
   "        /* Implicit return at function end (main returns 0 per C99) */\n",
   "        if (strcmp(nm, \"main\") == 0) {\n",
@@ -71671,7 +72000,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      }\n",
   "\n",
   "      /* Global variable or function prototype */\n",
-  "      if (nm) {\n",
+  "      if (nm && !G_HAD_ERR) {\n",
   "        if (dt->kind == TY_FUNC) {\n",
   "          add_global(nm, dt, is_st, 1);\n",
   "        } else if (consume('=')) {\n",
@@ -71684,6 +72013,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "            dt->is_complete = 1;\n",
   "          }\n",
   "          gid = add_global(nm, dt, is_st, 0);\n",
+  "          if (G_HAD_ERR || !G_GLOBS) break;\n",
   "          skip_weak = (G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 1);\n",
   "          buf_align(&G_DATA, ty_align(dt));\n",
   "          target_off = G_DATA.len;\n",
@@ -71698,6 +72028,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "          if (skip_weak) G_DATA.len = target_off;\n",
   "        } else {\n",
   "          long gid = add_global(nm, dt, is_st, is_ex);\n",
+  "          if (G_HAD_ERR || !G_GLOBS) break;\n",
   "          if (!is_ex && G_GLOBS[gid].is_defined == 0) {\n",
   "            G_GLOBS[gid].off = alloc_bss(ty_size(dt), ty_align(dt));\n",
   "            G_GLOBS[gid].size = ty_size(dt);\n",
@@ -71707,7 +72038,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        }\n",
   "      }\n",
   "\n",
-  "      if (!consume(',')) { expect(';', \"expected ';' after top-level declaration\"); break; }\n",
+  "      if (G_HAD_ERR || !consume(',')) { if (!G_HAD_ERR) expect(';', \"expected ';' after top-level declaration\"); break; }\n",
   "    }\n",
   "    handle_pragmas();\n",
   "  }\n",
@@ -72211,6 +72542,12 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      break;\n",
   "    case IR_LEA_LOCAL:\n",
   "      x_lea_rbp((long)o->a);\n",
+  "      break;\n",
+  "    case IR_SAVE_LOCAL:\n",
+  "      x3(0x48, 0x89, 0xC2); /* mov rdx, rax */\n",
+  "      x_lea_rbp((long)o->a);\n",
+  "      x3(0x48, 0x89, 0x10); /* mov [rax], rdx */\n",
+  "      x3(0x48, 0x89, 0xD0); /* mov rax, rdx */\n",
   "      break;\n",
   "    case IR_LEA_RO:\n",
   "      x3(0x48, 0x8D, 0x05);\n",
@@ -73288,6 +73625,10 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      break;\n",
   "    case IR_LEA_LOCAL:\n",
   "      a64_lea_fp_reg(0, o->a);\n",
+  "      break;\n",
+  "    case IR_SAVE_LOCAL:\n",
+  "      a64_lea_fp_reg(9, o->a);\n",
+  "      a64_w(0xF9000120UL); /* str x0, [x9] */\n",
   "      break;\n",
   "    case IR_LEA_RO:\n",
   "      a64_emit_adrp_add(0, RT_RODATA, 0, o->a);\n",
@@ -75394,7 +75735,12 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "static int wasm_is_builtin_intrinsic(const char *nm) {\n",
   "  return strcmp(nm, \"__wasm_memory_size\") == 0 ||\n",
   "         strcmp(nm, \"__wasm_memory_grow\") == 0 ||\n",
-  "         strcmp(nm, \"__wasm_heap_base\") == 0;\n",
+  "         strcmp(nm, \"__wasm_heap_base\") == 0 ||\n",
+  "         strcmp(nm, \"__wasm_fabs\") == 0 ||\n",
+  "         strcmp(nm, \"__wasm_ceil\") == 0 ||\n",
+  "         strcmp(nm, \"__wasm_floor\") == 0 ||\n",
+  "         strcmp(nm, \"__wasm_trunc\") == 0 ||\n",
+  "         strcmp(nm, \"__wasm_sqrt\") == 0;\n",
   "}\n",
   "\n",
   "/* ---- Module-Wide Layout & Symbol Context --------------------------------- */\n",
@@ -75444,8 +75790,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    }\n",
   "  }\n",
   "  if (m->ntypes >= m->ctypes) {\n",
-  "    m->ctypes = m->ctypes ? m->ctypes * 2 : 32;\n",
-  "    m->types = (S2Buf *)s2_realloc(m->types, m->ctypes * (long)sizeof(S2Buf));\n",
+  "    long nc = m->ctypes ? m->ctypes * 2 : 32;\n",
+  "    S2Buf *np = (S2Buf *)s2_realloc(m->types, nc * (long)sizeof(S2Buf));\n",
+  "    if (!np) return 0;\n",
+  "    m->types = np;\n",
+  "    m->ctypes = nc;\n",
   "  }\n",
   "  buf_init(&m->types[m->ntypes]);\n",
   "  buf_n(&m->types[m->ntypes], sig, len);\n",
@@ -75891,6 +76240,14 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      s2w_lset(b, W_LOC_V0);\n",
   "      break;\n",
   "\n",
+  "    case IR_SAVE_LOCAL:\n",
+  "      s2w_lget(b, W_LOC_FP);\n",
+  "      w_i32_c(b, o->a);\n",
+  "      buf_b(b, 0x6A); /* i32.add */\n",
+  "      s2w_lget(b, W_LOC_V0);\n",
+  "      w_memop(b, 0x37, 0); /* i64.store */\n",
+  "      break;\n",
+  "\n",
   "    case IR_LEA_RO:\n",
   "      w_i64_c(b, (s2_i64)(m->ro_base + (long)o->a));\n",
   "      s2w_lset(b, W_LOC_V0);\n",
@@ -76047,6 +76404,21 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      if (strcmp(g->name, \"__wasm_heap_base\") == 0) {\n",
   "        s2w_gget(b, 1); /* $heap */\n",
   "        buf_b(b, 0xAD);\n",
+  "        s2w_lset(b, W_LOC_V0);\n",
+  "        break;\n",
+  "      }\n",
+  "      if (strcmp(g->name, \"__wasm_fabs\") == 0 || strcmp(g->name, \"__wasm_ceil\") == 0 ||\n",
+  "          strcmp(g->name, \"__wasm_floor\") == 0 || strcmp(g->name, \"__wasm_trunc\") == 0 ||\n",
+  "          strcmp(g->name, \"__wasm_sqrt\") == 0) {\n",
+  "        int mop = 0x9F;\n",
+  "        if (strcmp(g->name, \"__wasm_fabs\") == 0) mop = 0x99;\n",
+  "        else if (strcmp(g->name, \"__wasm_ceil\") == 0) mop = 0x9B;\n",
+  "        else if (strcmp(g->name, \"__wasm_floor\") == 0) mop = 0x9C;\n",
+  "        else if (strcmp(g->name, \"__wasm_trunc\") == 0) mop = 0x9D;\n",
+  "        if (na >= 1) { s2w_lget(b, W_LOC_S0 + base_d); } else { w_i64_c(b, 0); }\n",
+  "        buf_b(b, 0xBF); /* f64.reinterpret_i64 */\n",
+  "        buf_b(b, mop);  /* hardware f64 unary op */\n",
+  "        buf_b(b, 0xBD); /* i64.reinterpret_f64 */\n",
   "        s2w_lset(b, W_LOC_V0);\n",
   "        break;\n",
   "      }\n",
@@ -76384,9 +76756,19 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  /* Emit prologue */\n",
   "  frame_tot = fn->frame_sz + fc.max_out_args * 8L;\n",
   "  if (frame_tot % 16L != 0) frame_tot += (16L - (frame_tot % 16L));\n",
+  "  if (frame_tot > 262144L || frame_tot < 0) {\n",
+  "    s2_die(\"function stack frame exceeds 256 KiB wasm32 shadow stack\");\n",
+  "  }\n",
   "  s2w_gget(&code, 0);\n",
   "  s2w_lset(&code, W_LOC_FP);\n",
   "  if (frame_tot > 0) {\n",
+  "    /* Shadow stack overflow guard: trap cleanly before touching NULL guard (0..15) */\n",
+  "    s2w_lget(&code, W_LOC_FP);\n",
+  "    w_i32_c(&code, 16L + frame_tot);\n",
+  "    buf_b(&code, 0x49); /* i32.lt_u */\n",
+  "    buf_b(&code, 0x04); buf_b(&code, 0x40); /* if (void) */\n",
+  "    buf_b(&code, 0x00); /* unreachable */\n",
+  "    buf_b(&code, 0x0B); /* end if */\n",
   "    s2w_lget(&code, W_LOC_FP);\n",
   "    w_i32_c(&code, frame_tot);\n",
   "    buf_b(&code, 0x6B); /* i32.sub */\n",
@@ -76486,6 +76868,9 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      buf_b(out, 0xAD); /* i64.extend_i32_u */\n",
   "    } else if (pk == TY_DOUBLE) {\n",
   "      buf_b(out, 0xBD); /* i64.reinterpret_f64 */\n",
+  "    } else if (pk == TY_BOOL) {\n",
+  "      buf_b(out, 0xAD); /* i64.extend_i32_u */\n",
+  "      w_canon_tos(out, TY_BOOL);\n",
   "    } else if (w_is_u(pk)) {\n",
   "      buf_b(out, 0xAD); /* i64.extend_i32_u */\n",
   "    } else {\n",
@@ -76531,17 +76916,30 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  collect_imports();\n",
   "  if (G_HAD_ERR) return;\n",
   "\n",
-  "  /* 1. Compute linear memory layout (stack FIRST so overflow traps at 0!) */\n",
-  "  m.stack_top  = 16L + 262144L; /* 16B NULL guard + 256 KiB shadow stack */\n",
-  "  m.ro_base    = (m.stack_top + 15L) & ~15L;\n",
-  "  m.da_base    = (m.ro_base + G_RODATA.len + 15L) & ~15L;\n",
-  "  m.bss_base   = (m.da_base + G_DATA.len + 15L) & ~15L;\n",
-  "  m.heap_base  = (m.bss_base + G_BSS_LEN + 15L) & ~15L;\n",
-  "  m.init_pages = (m.heap_base + 65535L) / 65536L;\n",
-  "  if (m.init_pages < 5L) m.init_pages = 5L;\n",
-  "  if (G_REACTOR && m.init_pages > 128L) {\n",
-  "    s2_die(\"wasm32 reactor initial memory exceeds 128 pages (8 MiB)\");\n",
-  "    return;\n",
+  "  /* 1. Compute linear memory layout in u64 (stack FIRST so overflow traps at 0!) */\n",
+  "  {\n",
+  "    s2_u64 m15 = ~(s2_u64)15;\n",
+  "    s2_u64 st = (s2_u64)16 + (s2_u64)262144UL; /* 16B NULL guard + 256 KiB shadow stack */\n",
+  "    s2_u64 ro = (st + (s2_u64)15) & m15;\n",
+  "    s2_u64 da = (ro + (s2_u64)G_RODATA.len + (s2_u64)15) & m15;\n",
+  "    s2_u64 bs = (da + (s2_u64)G_DATA.len + (s2_u64)15) & m15;\n",
+  "    s2_u64 hb = (bs + (s2_u64)(G_BSS_LEN > 0 ? G_BSS_LEN : 0) + (s2_u64)15) & m15;\n",
+  "    s2_u64 pg = (hb + (s2_u64)65535UL) / (s2_u64)65536UL;\n",
+  "    if (pg < (s2_u64)5) pg = (s2_u64)5;\n",
+  "    if (hb > (s2_u64)0x7FFFFFFFUL || pg > (s2_u64)32768UL) {\n",
+  "      s2_die(\"wasm32 linear memory layout exceeds 2 GiB limit\");\n",
+  "      return;\n",
+  "    }\n",
+  "    if (G_REACTOR && pg > (s2_u64)128) {\n",
+  "      s2_die(\"wasm32 reactor initial memory exceeds 128 pages (8 MiB)\");\n",
+  "      return;\n",
+  "    }\n",
+  "    m.stack_top  = (long)st;\n",
+  "    m.ro_base    = (long)ro;\n",
+  "    m.da_base    = (long)da;\n",
+  "    m.bss_base   = (long)bs;\n",
+  "    m.heap_base  = (long)hb;\n",
+  "    m.init_pages = (long)pg;\n",
   "  }\n",
   "\n",
   "  /* 2. Register core WASM types */\n",
@@ -76670,7 +77068,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        } else if (r->tsec == RT_GLOB) {\n",
   "          S2Global *g = &G_GLOBS[r->sym_id];\n",
   "          if (g->is_func) {\n",
-  "            val = (g->is_defined && g->fn_idx >= 0) ? (unsigned long)m.fn_tslot[g->fn_idx] : 0UL;\n",
+  "            if (!(g->is_defined && g->fn_idx >= 0)) {\n",
+  "              s2_die2(\"undefined function pointer in wasm32: \", g->name);\n",
+  "              break;\n",
+  "            }\n",
+  "            val = (unsigned long)m.fn_tslot[g->fn_idx];\n",
   "          } else if (g->is_bss) {\n",
   "            val = (unsigned long)(m.bss_base + g->off + (long)r->addend);\n",
   "          } else {\n",
@@ -76915,11 +77317,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   " *   - Power-of-2 free-list malloc / calloc / realloc / free over memory.grow\n",
   " *   - memcpy / memmove / memset / memcmp / strlen / strcmp / strncmp / strcpy /\n",
   " *     strncpy / strcat / strchr / strrchr / strstr / atoi / atol / strtol /\n",
-  " *     strtoll / strtoul / strtoull / strtod / qsort\n",
+  " *     strtoll / strtoul / strtoull / qsort (O(n log n) heapsort)\n",
   " *   - vsnprintf / snprintf / sprintf / vfprintf / fprintf / printf / puts /\n",
   " *     putchar / fputs / fputc\n",
   " *   - WASI Preview 1 preopen-aware fopen / fclose / fread / fwrite / fseek /\n",
-  " *     ftell / fflush / fgetc / fgets / stdin / stdout / stderr\n",
+  " *     ftell / fflush / stdin / stdout / stderr\n",
   " *   - __s2_wasi_start (args_sizes_get + args_get + preopen scan + main + proc_exit)\n",
   " * ============================================================================ */\n",
   "\n",
@@ -76997,6 +77399,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  \"static unsigned int _w_sbrk(unsigned int n) {\\n\",\n",
   "  \"  unsigned int base, end, cur_bytes, need_pages;\\n\",\n",
   "  \"  if (!_w_heap_cur) _w_heap_cur = __wasm_heap_base();\\n\",\n",
+  "  \"  if (_w_heap_cur > 0xFFFFFFF0U) return 0U;\\n\",\n",
   "  \"  base = (_w_heap_cur + 15U) & ~15U;\\n\",\n",
   "  \"  end = base + n;\\n\",\n",
   "  \"  if (end < base) return 0U;\\n\",\n",
@@ -77011,6 +77414,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  \"}\\n\",\n",
   "  \"void *malloc(unsigned int n) {\\n\",\n",
   "  \"  int c; unsigned int bsz, p;\\n\",\n",
+  "  \"  if (n > 0x7FFFFFF0U) return (void *)0;\\n\",\n",
   "  \"  if (n == 0U) n = 1U;\\n\",\n",
   "  \"  c = _w_sz_class(n);\\n\",\n",
   "  \"  bsz = 16U << c;\\n\",\n",
@@ -77109,7 +77513,8 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  \"  return (int)sent;\\n\",\n",
   "  \"}\\n\",\n",
   "  \"struct _s2_file *fopen(const char *path, const char *mode) {\\n\",\n",
-  "  \"  int best_fd = -1, best_len = -1, i, ofl = 0, fdfl = 0, out_fd = -1;\\n\",\n",
+  "  \"  int best_fd = -1, best_len = -1, i, ofl = 0, fdfl = 0, out_fd = -1, is_wr = 0;\\n\",\n",
+  "  \"  long long rights;\\n\",\n",
   "  \"  const char *rel = path;\\n\",\n",
   "  \"  struct _s2_file *f;\\n\",\n",
   "  \"  if (!path || !*path || !mode) return (struct _s2_file *)0;\\n\",\n",
@@ -77126,16 +77531,20 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  \"    } else {\\n\",\n",
   "  \"      if ((pl == 1 && pp[0] == '.') || pl == 0) {\\n\",\n",
   "  \"        if (pl > best_len) { best_len = pl; best_fd = _w_pre_fd[i]; rel = path; }\\n\",\n",
+  "  \"      } else if (pp[0] != '/' && strncmp(path, pp, (unsigned int)pl) == 0 && (path[pl] == '/' || path[pl] == 0)) {\\n\",\n",
+  "  \"        if (pl > best_len) { best_len = pl; best_fd = _w_pre_fd[i]; rel = path + pl; if (*rel == '/') rel++; }\\n\",\n",
   "  \"      }\\n\",\n",
   "  \"    }\\n\",\n",
   "  \"  }\\n\",\n",
   "  \"  if (best_fd < 0 && _w_npre > 0) { best_fd = _w_pre_fd[0]; rel = path; }\\n\",\n",
   "  \"  if (best_fd < 0) return (struct _s2_file *)0;\\n\",\n",
   "  \"  while (rel[0] == '.' && rel[1] == '/') rel += 2;\\n\",\n",
-  "  \"  if (mode[0] == 'w') { ofl = 1 | 8; }\\n\",\n",
-  "  \"  else if (mode[0] == 'a') { ofl = 1; fdfl = 1; }\\n\",\n",
+  "  \"  if (mode[0] == 'w') { ofl = 1 | 8; is_wr = 1; }\\n\",\n",
+  "  \"  else if (mode[0] == 'a') { ofl = 1; fdfl = 1; is_wr = 1; }\\n\",\n",
+  "  \"  for (i = 0; mode[i]; i++) if (mode[i] == '+') is_wr = 1;\\n\",\n",
+  "  \"  rights = is_wr ? 0x0FFFFFFFLL : (2LL | 4LL | 32LL | 0x00200000LL);\\n\",\n",
   "  \"  if (__wasi_path_open(best_fd, 1, (int)rel, (int)strlen(rel), ofl,\\n\",\n",
-  "  \"                       0x0FFFFFFFLL, 0x0FFFFFFFLL, fdfl, (int)&out_fd) != 0) {\\n\",\n",
+  "  \"                       rights, rights, fdfl, (int)&out_fd) != 0) {\\n\",\n",
   "  \"    return (struct _s2_file *)0;\\n\",\n",
   "  \"  }\\n\",\n",
   "  \"  f = (struct _s2_file *)calloc(1U, sizeof(struct _s2_file));\\n\",\n",
@@ -77164,8 +77573,9 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  \"  return (long)noff;\\n\",\n",
   "  \"}\\n\",\n",
   "  \"unsigned int fread(void *ptr, unsigned int sz, unsigned int nm, struct _s2_file *f) {\\n\",\n",
-  "  \"  unsigned int tot = sz * nm, got = 0U;\\n\",\n",
-  "  \"  if (!f || tot == 0U) return 0U;\\n\",\n",
+  "  \"  unsigned int tot, got = 0U;\\n\",\n",
+  "  \"  if (!f || sz == 0U || nm == 0U || nm > 0x7FFFFFFFU / sz) return 0U;\\n\",\n",
+  "  \"  tot = sz * nm;\\n\",\n",
   "  \"  while (got < tot) {\\n\",\n",
   "  \"    unsigned int iov[2]; unsigned int nr = 0U;\\n\",\n",
   "  \"    iov[0] = (unsigned int)ptr + got; iov[1] = tot - got;\\n\",\n",
@@ -77173,14 +77583,15 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  \"    if (nr == 0U) { f->eof = 1; break; }\\n\",\n",
   "  \"    got += nr;\\n\",\n",
   "  \"  }\\n\",\n",
-  "  \"  return sz ? (got / sz) : 0U;\\n\",\n",
+  "  \"  return got / sz;\\n\",\n",
   "  \"}\\n\",\n",
   "  \"unsigned int fwrite(const void *ptr, unsigned int sz, unsigned int nm, struct _s2_file *f) {\\n\",\n",
-  "  \"  unsigned int tot = sz * nm; int wr;\\n\",\n",
-  "  \"  if (!f || tot == 0U) return 0U;\\n\",\n",
+  "  \"  unsigned int tot; int wr;\\n\",\n",
+  "  \"  if (!f || sz == 0U || nm == 0U || nm > 0x7FFFFFFFU / sz) return 0U;\\n\",\n",
+  "  \"  tot = sz * nm;\\n\",\n",
   "  \"  wr = _w_fd_write_all(f->fd, ptr, tot);\\n\",\n",
   "  \"  if (wr < 0) { f->err = 1; return 0U; }\\n\",\n",
-  "  \"  return sz ? ((unsigned int)wr / sz) : 0U;\\n\",\n",
+  "  \"  return (unsigned int)wr / sz;\\n\",\n",
   "  \"}\\n\",\n",
   "  \"int fputc(int c, struct _s2_file *f) { unsigned char b = (unsigned char)c; return fwrite(&b, 1U, 1U, f) == 1U ? (int)b : -1; }\\n\",\n",
   "  \"int putchar(int c) { return fputc(c, stdout); }\\n\",\n",
@@ -77189,7 +77600,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "  /* Chunk 3: Full C99 vsnprintf / snprintf / sprintf / vfprintf / fprintf / printf */\n",
   "  \"static void _w_putch(char *b, unsigned int sz, unsigned int *pos, int ch) {\\n\",\n",
-  "  \"  if (b && sz > 0U && *pos + 1U < sz) b[*pos] = (char)ch;\\n\",\n",
+  "  \"  if (b && sz > 0U && *pos < sz - 1U) b[*pos] = (char)ch;\\n\",\n",
   "  \"  (*pos)++;\\n\",\n",
   "  \"}\\n\",\n",
   "  \"static void _w_putstr(char *b, unsigned int sz, unsigned int *pos, const char *s, int n, int w, int left, int padc) {\\n\",\n",
@@ -77198,83 +77609,125 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  \"  for (i = 0; i < n; i++) _w_putch(b, sz, pos, (unsigned char)s[i]);\\n\",\n",
   "  \"  if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\\n\",\n",
   "  \"}\\n\",\n",
-  "  \"static void _w_fmtu(char *b, unsigned int sz, unsigned int *pos, unsigned long long v, unsigned int base, const char *digs, int neg, int w, int left, int zpad) {\\n\",\n",
-  "  \"  char tmp[64]; int n = 0, i, tot, pad;\\n\",\n",
-  "  \"  if (v == 0ULL) tmp[n++] = '0';\\n\",\n",
+  "  \"static void _w_fmtu(char *b, unsigned int sz, unsigned int *pos, unsigned long long v, unsigned int base, const char *digs, int signch, int w, int left, int zpad, int prec, const char *pfx) {\\n\",\n",
+  "  \"  char tmp[64]; int n = 0, i, zprec, pfxlen = 0, tot, pad;\\n\",\n",
+  "  \"  if (pfx) while (pfx[pfxlen]) pfxlen++;\\n\",\n",
+  "  \"  if (v == 0ULL) { if (prec != 0) tmp[n++] = '0'; }\\n\",\n",
   "  \"  else { while (v > 0ULL) { tmp[n++] = digs[v % (unsigned long long)base]; v /= (unsigned long long)base; } }\\n\",\n",
-  "  \"  tot = n + (neg ? 1 : 0); pad = w > tot ? w - tot : 0;\\n\",\n",
+  "  \"  zprec = (prec > n) ? (prec - n) : 0;\\n\",\n",
+  "  \"  if (prec >= 0) zpad = 0;\\n\",\n",
+  "  \"  tot = n + zprec + pfxlen + (signch ? 1 : 0); pad = w > tot ? w - tot : 0;\\n\",\n",
   "  \"  if (!left && !zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\\n\",\n",
-  "  \"  if (neg) _w_putch(b, sz, pos, '-');\\n\",\n",
+  "  \"  if (signch) _w_putch(b, sz, pos, signch);\\n\",\n",
+  "  \"  for (i = 0; i < pfxlen; i++) _w_putch(b, sz, pos, pfx[i]);\\n\",\n",
   "  \"  if (!left && zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, '0');\\n\",\n",
+  "  \"  for (i = 0; i < zprec; i++) _w_putch(b, sz, pos, '0');\\n\",\n",
   "  \"  for (i = n - 1; i >= 0; i--) _w_putch(b, sz, pos, tmp[i]);\\n\",\n",
   "  \"  if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\\n\",\n",
   "  \"}\\n\",\n",
-  "  \"static void _w_fmtf(char *b, unsigned int sz, unsigned int *pos, double d, int prec, int w, int left, int zpad) {\\n\",\n",
-  "  \"  char tmp[96]; int neg = 0, n = 0, i;\\n\",\n",
-  "  \"  unsigned long long ip, fp, mult = 1ULL;\\n\",\n",
-  "  \"  if (prec < 0) prec = 6;\\n\",\n",
-  "  \"  if (prec > 9) prec = 9;\\n\",\n",
+  "  \"static void _w_fmtf(char *b, unsigned int sz, unsigned int *pos, double d, int prec, int w, int left, int zpad, int signch) {\\n\",\n",
+  "  \"  char tmp[128]; int neg = 0, n = 0, i, pfx = 0;\\n\",\n",
+  "  \"  if (d != d) { _w_putstr(b, sz, pos, \\\"nan\\\", 3, w, left, ' '); return; }\\n\",\n",
   "  \"  if (d < 0.0) { neg = 1; d = -d; }\\n\",\n",
-  "  \"  for (i = 0; i < prec; i++) mult *= 10ULL;\\n\",\n",
-  "  \"  d += 0.5 / (double)mult;\\n\",\n",
-  "  \"  ip = (unsigned long long)d;\\n\",\n",
-  "  \"  fp = (unsigned long long)((d - (double)ip) * (double)mult);\\n\",\n",
-  "  \"  { char ib[32]; int in = 0;\\n\",\n",
-  "  \"    if (ip == 0ULL) ib[in++] = '0'; else { while (ip > 0ULL) { ib[in++] = (char)('0' + (ip % 10ULL)); ip /= 10ULL; } }\\n\",\n",
-  "  \"    if (neg) tmp[n++] = '-';\\n\",\n",
-  "  \"    for (i = in - 1; i >= 0; i--) tmp[n++] = ib[i];\\n\",\n",
+  "  \"  if ((d - d) != 0.0) {\\n\",\n",
+  "  \"    if (neg) { tmp[0] = '-'; tmp[1] = 'i'; tmp[2] = 'n'; tmp[3] = 'f'; _w_putstr(b, sz, pos, tmp, 4, w, left, ' '); }\\n\",\n",
+  "  \"    else if (signch) { tmp[0] = (char)signch; tmp[1] = 'i'; tmp[2] = 'n'; tmp[3] = 'f'; _w_putstr(b, sz, pos, tmp, 4, w, left, ' '); }\\n\",\n",
+  "  \"    else _w_putstr(b, sz, pos, \\\"inf\\\", 3, w, left, ' ');\\n\",\n",
+  "  \"    return;\\n\",\n",
   "  \"  }\\n\",\n",
-  "  \"  if (prec > 0) {\\n\",\n",
-  "  \"    char fb[16];\\n\",\n",
-  "  \"    tmp[n++] = '.';\\n\",\n",
-  "  \"    for (i = prec - 1; i >= 0; i--) { fb[i] = (char)('0' + (fp % 10ULL)); fp /= 10ULL; }\\n\",\n",
-  "  \"    for (i = 0; i < prec; i++) tmp[n++] = fb[i];\\n\",\n",
+  "  \"  if (prec < 0) prec = 6;\\n\",\n",
+  "  \"  if (prec > 18) prec = 18;\\n\",\n",
+  "  \"  if (neg) signch = '-';\\n\",\n",
+  "  \"  if (d >= 1.0e18) {\\n\",\n",
+  "  \"    int exp10 = 0; double m = d;\\n\",\n",
+  "  \"    while (m >= 10.0) { m *= 0.1; exp10++; }\\n\",\n",
+  "  \"    _w_fmtf(b, sz, pos, neg ? -m : m, prec > 6 ? 6 : prec, 0, 0, 0, signch);\\n\",\n",
+  "  \"    _w_putch(b, sz, pos, 'e'); _w_putch(b, sz, pos, '+');\\n\",\n",
+  "  \"    _w_fmtu(b, sz, pos, (unsigned long long)exp10, 10U, \\\"0123456789\\\", 0, 2, 0, 1, -1, (const char *)0);\\n\",\n",
+  "  \"    return;\\n\",\n",
   "  \"  }\\n\",\n",
-  "  \"  _w_putstr(b, sz, pos, tmp, n, w, left, zpad ? '0' : ' ');\\n\",\n",
+  "  \"  { double frac, half = 0.5; unsigned long long ip;\\n\",\n",
+  "  \"    for (i = 0; i < prec; i++) half *= 0.1;\\n\",\n",
+  "  \"    d += half;\\n\",\n",
+  "  \"    ip = (unsigned long long)d;\\n\",\n",
+  "  \"    frac = d - (double)ip;\\n\",\n",
+  "  \"    { char ib[32]; int in = 0;\\n\",\n",
+  "  \"      if (ip == 0ULL) ib[in++] = '0'; else { while (ip > 0ULL) { ib[in++] = (char)('0' + (ip % 10ULL)); ip /= 10ULL; } }\\n\",\n",
+  "  \"      for (i = in - 1; i >= 0; i--) tmp[n++] = ib[i];\\n\",\n",
+  "  \"    }\\n\",\n",
+  "  \"    if (prec > 0) {\\n\",\n",
+  "  \"      tmp[n++] = '.';\\n\",\n",
+  "  \"      for (i = 0; i < prec; i++) {\\n\",\n",
+  "  \"        int dig;\\n\",\n",
+  "  \"        frac *= 10.0;\\n\",\n",
+  "  \"        dig = (int)frac; if (dig < 0) dig = 0; if (dig > 9) dig = 9;\\n\",\n",
+  "  \"        tmp[n++] = (char)('0' + dig);\\n\",\n",
+  "  \"        frac -= (double)dig;\\n\",\n",
+  "  \"      }\\n\",\n",
+  "  \"    }\\n\",\n",
+  "  \"  }\\n\",\n",
+  "  \"  pfx = signch ? 1 : 0;\\n\",\n",
+  "  \"  { int pad = w > (n + pfx) ? w - (n + pfx) : 0;\\n\",\n",
+  "  \"    if (!left && !zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\\n\",\n",
+  "  \"    if (signch) _w_putch(b, sz, pos, signch);\\n\",\n",
+  "  \"    if (!left && zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, '0');\\n\",\n",
+  "  \"    for (i = 0; i < n; i++) _w_putch(b, sz, pos, (unsigned char)tmp[i]);\\n\",\n",
+  "  \"    if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\\n\",\n",
+  "  \"  }\\n\",\n",
   "  \"}\\n\",\n",
   "  \"int vsnprintf(char *buf, unsigned int sz, const char *fmt, char *ap) {\\n\",\n",
   "  \"  unsigned int pos = 0U;\\n\",\n",
   "  \"  while (*fmt) {\\n\",\n",
-  "  \"    int left = 0, zpad = 0, w = 0, prec = -1, lcnt = 0;\\n\",\n",
+  "  \"    int left = 0, zpad = 0, plus = 0, sp = 0, alt = 0, w = 0, prec = -1, lcnt = 0, hcnt = 0;\\n\",\n",
   "  \"    if (*fmt != '%') { _w_putch(buf, sz, &pos, (unsigned char)*fmt++); continue; }\\n\",\n",
   "  \"    fmt++;\\n\",\n",
   "  \"    while (*fmt == '-' || *fmt == '+' || *fmt == ' ' || *fmt == '#' || *fmt == '0') {\\n\",\n",
-  "  \"      if (*fmt == '-') left = 1; else if (*fmt == '0') zpad = 1; fmt++;\\n\",\n",
+  "  \"      if (*fmt == '-') left = 1; else if (*fmt == '0') zpad = 1;\\n\",\n",
+  "  \"      else if (*fmt == '+') plus = 1; else if (*fmt == ' ') sp = 1; else if (*fmt == '#') alt = 1;\\n\",\n",
+  "  \"      fmt++;\\n\",\n",
   "  \"    }\\n\",\n",
-  "  \"    if (*fmt == '*') { w = __builtin_va_arg(ap, int); fmt++; }\\n\",\n",
+  "  \"    if (*fmt == '*') { w = __builtin_va_arg(ap, int); if (w < 0) { left = 1; w = -w; } fmt++; }\\n\",\n",
   "  \"    else { while (*fmt >= '0' && *fmt <= '9') { w = w * 10 + (*fmt - '0'); fmt++; } }\\n\",\n",
   "  \"    if (*fmt == '.') {\\n\",\n",
   "  \"      fmt++; prec = 0;\\n\",\n",
-  "  \"      if (*fmt == '*') { prec = __builtin_va_arg(ap, int); fmt++; }\\n\",\n",
+  "  \"      if (*fmt == '*') { prec = __builtin_va_arg(ap, int); if (prec < 0) prec = -1; fmt++; }\\n\",\n",
   "  \"      else { while (*fmt >= '0' && *fmt <= '9') { prec = prec * 10 + (*fmt - '0'); fmt++; } }\\n\",\n",
   "  \"    }\\n\",\n",
-  "  \"    while (*fmt == 'l' || *fmt == 'z' || *fmt == 'h') { if (*fmt == 'l') lcnt++; fmt++; }\\n\",\n",
+  "  \"    while (*fmt == 'l' || *fmt == 'z' || *fmt == 'h' || *fmt == 'j' || *fmt == 't' || *fmt == 'L') {\\n\",\n",
+  "  \"      if (*fmt == 'l') lcnt++; else if (*fmt == 'j') lcnt = 2; else if (*fmt == 'h') hcnt++;\\n\",\n",
+  "  \"      fmt++;\\n\",\n",
+  "  \"    }\\n\",\n",
   "  \"    if (!*fmt) break;\\n\",\n",
   "  \"    if (*fmt == '%') { _w_putch(buf, sz, &pos, '%'); }\\n\",\n",
   "  \"    else if (*fmt == 'c') { char c = (char)__builtin_va_arg(ap, int); _w_putstr(buf, sz, &pos, &c, 1, w, left, ' '); }\\n\",\n",
   "  \"    else if (*fmt == 's') {\\n\",\n",
-  "  \"      const char *s = __builtin_va_arg(ap, const char *); int sl;\\n\",\n",
+  "  \"      const char *s = __builtin_va_arg(ap, const char *); int sl = 0;\\n\",\n",
   "  \"      if (!s) s = \\\"(null)\\\";\\n\",\n",
-  "  \"      sl = (int)strlen(s); if (prec >= 0 && prec < sl) sl = prec;\\n\",\n",
+  "  \"      while (s[sl] && (prec < 0 || sl < prec)) sl++;\\n\",\n",
   "  \"      _w_putstr(buf, sz, &pos, s, sl, w, left, ' ');\\n\",\n",
   "  \"    } else if (*fmt == 'd' || *fmt == 'i') {\\n\",\n",
   "  \"      long long v = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, long long) : (long long)__builtin_va_arg(ap, int);\\n\",\n",
-  "  \"      unsigned long long uv = (v < 0LL) ? (unsigned long long)(0LL - v) : (unsigned long long)v;\\n\",\n",
-  "  \"      _w_fmtu(buf, sz, &pos, uv, 10U, \\\"0123456789\\\", v < 0LL, w, left, zpad);\\n\",\n",
+  "  \"      unsigned long long uv; int sch;\\n\",\n",
+  "  \"      if (hcnt >= 2) v = (long long)(signed char)v; else if (hcnt == 1) v = (long long)(short)v;\\n\",\n",
+  "  \"      uv = (v < 0LL) ? (unsigned long long)(0LL - v) : (unsigned long long)v;\\n\",\n",
+  "  \"      sch = (v < 0LL) ? '-' : (plus ? '+' : (sp ? ' ' : 0));\\n\",\n",
+  "  \"      _w_fmtu(buf, sz, &pos, uv, 10U, \\\"0123456789\\\", sch, w, left, zpad, prec, (const char *)0);\\n\",\n",
   "  \"    } else if (*fmt == 'u') {\\n\",\n",
   "  \"      unsigned long long uv = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, unsigned long long) : (unsigned long long)__builtin_va_arg(ap, unsigned int);\\n\",\n",
-  "  \"      _w_fmtu(buf, sz, &pos, uv, 10U, \\\"0123456789\\\", 0, w, left, zpad);\\n\",\n",
+  "  \"      if (hcnt >= 2) uv = (unsigned long long)(unsigned char)uv; else if (hcnt == 1) uv = (unsigned long long)(unsigned short)uv;\\n\",\n",
+  "  \"      _w_fmtu(buf, sz, &pos, uv, 10U, \\\"0123456789\\\", 0, w, left, zpad, prec, (const char *)0);\\n\",\n",
   "  \"    } else if (*fmt == 'x' || *fmt == 'X' || *fmt == 'o') {\\n\",\n",
   "  \"      unsigned long long uv = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, unsigned long long) : (unsigned long long)__builtin_va_arg(ap, unsigned int);\\n\",\n",
   "  \"      unsigned int bs = (*fmt == 'o') ? 8U : 16U;\\n\",\n",
-  "  \"      _w_fmtu(buf, sz, &pos, uv, bs, (*fmt == 'X') ? \\\"0123456789ABCDEF\\\" : \\\"0123456789abcdef\\\", 0, w, left, zpad);\\n\",\n",
+  "  \"      const char *pfx = (alt && uv != 0ULL) ? (*fmt == 'X' ? \\\"0X\\\" : (*fmt == 'x' ? \\\"0x\\\" : \\\"0\\\")) : (const char *)0;\\n\",\n",
+  "  \"      if (hcnt >= 2) uv = (unsigned long long)(unsigned char)uv; else if (hcnt == 1) uv = (unsigned long long)(unsigned short)uv;\\n\",\n",
+  "  \"      _w_fmtu(buf, sz, &pos, uv, bs, (*fmt == 'X') ? \\\"0123456789ABCDEF\\\" : \\\"0123456789abcdef\\\", 0, w, left, zpad, prec, pfx);\\n\",\n",
   "  \"    } else if (*fmt == 'p') {\\n\",\n",
   "  \"      unsigned long long uv = (unsigned long long)__builtin_va_arg(ap, unsigned int);\\n\",\n",
-  "  \"      _w_putch(buf, sz, &pos, '0'); _w_putch(buf, sz, &pos, 'x');\\n\",\n",
-  "  \"      _w_fmtu(buf, sz, &pos, uv, 16U, \\\"0123456789abcdef\\\", 0, 0, 0, 0);\\n\",\n",
-  "  \"    } else if (*fmt == 'f' || *fmt == 'g' || *fmt == 'F') {\\n\",\n",
+  "  \"      _w_fmtu(buf, sz, &pos, uv, 16U, \\\"0123456789abcdef\\\", 0, w, left, 0, -1, \\\"0x\\\");\\n\",\n",
+  "  \"    } else if (*fmt == 'f' || *fmt == 'F' || *fmt == 'g' || *fmt == 'G' || *fmt == 'e' || *fmt == 'E') {\\n\",\n",
   "  \"      double dv = __builtin_va_arg(ap, double);\\n\",\n",
-  "  \"      _w_fmtf(buf, sz, &pos, dv, prec, w, left, zpad);\\n\",\n",
+  "  \"      _w_fmtf(buf, sz, &pos, dv, prec, w, left, zpad, plus ? '+' : (sp ? ' ' : 0));\\n\",\n",
   "  \"    } else { _w_putch(buf, sz, &pos, '%'); _w_putch(buf, sz, &pos, (unsigned char)*fmt); }\\n\",\n",
   "  \"    fmt++;\\n\",\n",
   "  \"  }\\n\",\n",
@@ -77305,27 +77758,32 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  \"  char *ap; int n; __builtin_va_start(ap, fmt); n = vfprintf(stdout, fmt, ap); return n;\\n\",\n",
   "  \"}\\n\",\n",
   "\n",
-  "  /* Chunk 4: qsort, strto*, atoi, and __s2_wasi_start */\n",
+  "  /* Chunk 4: qsort (O(n log n) heapsort), strto*, atoi, and __s2_wasi_start */\n",
   "  \"static void _w_swap(unsigned char *a, unsigned char *b, unsigned int sz) {\\n\",\n",
   "  \"  unsigned int i; for (i = 0U; i < sz; i++) { unsigned char t = a[i]; a[i] = b[i]; b[i] = t; }\\n\",\n",
   "  \"}\\n\",\n",
-  "  \"void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\\n\",\n",
-  "  \"  unsigned char *p = (unsigned char *)base; unsigned int i, j;\\n\",\n",
-  "  \"  if (nm < 2U || sz == 0U) return;\\n\",\n",
-  "  \"  for (i = 1U; i < nm; i++) {\\n\",\n",
-  "  \"    j = i;\\n\",\n",
-  "  \"    while (j > 0U && cmp(p + (j - 1U) * sz, p + j * sz) > 0) {\\n\",\n",
-  "  \"      _w_swap(p + (j - 1U) * sz, p + j * sz, sz); j--;\\n\",\n",
-  "  \"    }\\n\",\n",
+  "  \"static void _w_sift(unsigned char *p, unsigned int root, unsigned int end, unsigned int sz, int (*cmp)(const void *, const void *)) {\\n\",\n",
+  "  \"  while (root * 2U + 1U < end) {\\n\",\n",
+  "  \"    unsigned int ch = root * 2U + 1U, sw = root;\\n\",\n",
+  "  \"    if (cmp(p + sw * sz, p + ch * sz) < 0) sw = ch;\\n\",\n",
+  "  \"    if (ch + 1U < end && cmp(p + sw * sz, p + (ch + 1U) * sz) < 0) sw = ch + 1U;\\n\",\n",
+  "  \"    if (sw == root) return;\\n\",\n",
+  "  \"    _w_swap(p + root * sz, p + sw * sz, sz); root = sw;\\n\",\n",
   "  \"  }\\n\",\n",
   "  \"}\\n\",\n",
+  "  \"void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\\n\",\n",
+  "  \"  unsigned char *p = (unsigned char *)base; unsigned int i;\\n\",\n",
+  "  \"  if (nm < 2U || sz == 0U) return;\\n\",\n",
+  "  \"  for (i = nm / 2U; i > 0U; i--) _w_sift(p, i - 1U, nm, sz, cmp);\\n\",\n",
+  "  \"  for (i = nm - 1U; i > 0U; i--) { _w_swap(p, p + i * sz, sz); _w_sift(p, 0U, i, sz, cmp); }\\n\",\n",
+  "  \"}\\n\",\n",
   "  \"long long strtoll(const char *s, char **ep, int base) {\\n\",\n",
-  "  \"  int neg = 0; unsigned long long acc = 0ULL;\\n\",\n",
+  "  \"  const char *orig = s; int neg = 0, any = 0; unsigned long long acc = 0ULL;\\n\",\n",
   "  \"  while (*s == ' ' || *s == '\\\\t' || *s == '\\\\n' || *s == '\\\\r') s++;\\n\",\n",
   "  \"  if (*s == '-') { neg = 1; s++; } else if (*s == '+') s++;\\n\",\n",
   "  \"  if (base == 0) {\\n\",\n",
   "  \"    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; }\\n\",\n",
-  "  \"    else if (s[0] == '0') { base = 8; s++; } else base = 10;\\n\",\n",
+  "  \"    else if (s[0] == '0') { base = 8; s++; any = 1; } else base = 10;\\n\",\n",
   "  \"  } else if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;\\n\",\n",
   "  \"  while (*s) {\\n\",\n",
   "  \"    int d = -1;\\n\",\n",
@@ -77333,9 +77791,9 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  \"    else if (*s >= 'a' && *s <= 'z') d = *s - 'a' + 10;\\n\",\n",
   "  \"    else if (*s >= 'A' && *s <= 'Z') d = *s - 'A' + 10;\\n\",\n",
   "  \"    if (d < 0 || d >= base) break;\\n\",\n",
-  "  \"    acc = acc * (unsigned long long)base + (unsigned long long)d; s++;\\n\",\n",
+  "  \"    acc = acc * (unsigned long long)base + (unsigned long long)d; any = 1; s++;\\n\",\n",
   "  \"  }\\n\",\n",
-  "  \"  if (ep) *ep = (char *)s;\\n\",\n",
+  "  \"  if (ep) *ep = (char *)(any ? s : orig);\\n\",\n",
   "  \"  return neg ? -(long long)acc : (long long)acc;\\n\",\n",
   "  \"}\\n\",\n",
   "  \"long strtol(const char *s, char **ep, int b) { return (long)strtoll(s, ep, b); }\\n\",\n",
@@ -77347,11 +77805,16 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  \"void __s2_wasi_start(void) {\\n\",\n",
   "  \"  unsigned int argc = 0U, bsz = 0U; char **argv = (char **)0; char *abuf = (char *)0; int rc;\\n\",\n",
   "  \"  _w_init_preopens();\\n\",\n",
-  "  \"  if (__wasi_args_sizes_get((int)&argc, (int)&bsz) == 0 && argc > 0U) {\\n\",\n",
-  "  \"    argv = (char **)calloc(argc + 1U, sizeof(char *));\\n\",\n",
-  "  \"    abuf = (char *)malloc(bsz + 1U);\\n\",\n",
-  "  \"    if (argv && abuf) { __wasi_args_get((int)argv, (int)abuf); argv[argc] = (char *)0; }\\n\",\n",
+  "  \"  if (__wasi_args_sizes_get((int)&argc, (int)&bsz) != 0 || argc > 0x0FFFFFFFU || bsz > 0x7FFFFFF0U) {\\n\",\n",
+  "  \"    argc = 0U; bsz = 0U;\\n\",\n",
   "  \"  }\\n\",\n",
+  "  \"  argv = (char **)calloc(argc + 1U, sizeof(char *));\\n\",\n",
+  "  \"  if (!argv) __wasi_proc_exit(127);\\n\",\n",
+  "  \"  if (argc > 0U) {\\n\",\n",
+  "  \"    abuf = (char *)malloc(bsz + 1U);\\n\",\n",
+  "  \"    if (!abuf || __wasi_args_get((int)argv, (int)abuf) != 0) __wasi_proc_exit(127);\\n\",\n",
+  "  \"  }\\n\",\n",
+  "  \"  argv[argc] = (char *)0;\\n\",\n",
   "  \"  rc = main((int)argc, argv);\\n\",\n",
   "  \"  __wasi_proc_exit(rc);\\n\",\n",
   "  \"}\\n\",\n",
@@ -77409,23 +77872,28 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    \"static void _r_swap(unsigned char *a, unsigned char *b, unsigned int sz) {\\n\",\n",
   "    \"  unsigned int i; for (i = 0U; i < sz; i++) { unsigned char t = a[i]; a[i] = b[i]; b[i] = t; }\\n\",\n",
   "    \"}\\n\",\n",
-  "    \"void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\\n\",\n",
-  "    \"  unsigned char *p = (unsigned char *)base; unsigned int i, j;\\n\",\n",
-  "    \"  if (nm < 2U || sz == 0U) return;\\n\",\n",
-  "    \"  for (i = 1U; i < nm; i++) {\\n\",\n",
-  "    \"    j = i;\\n\",\n",
-  "    \"    while (j > 0U && cmp(p + (j - 1U) * sz, p + j * sz) > 0) {\\n\",\n",
-  "    \"      _r_swap(p + (j - 1U) * sz, p + j * sz, sz); j--;\\n\",\n",
-  "    \"    }\\n\",\n",
+  "    \"static void _r_sift(unsigned char *p, unsigned int root, unsigned int end, unsigned int sz, int (*cmp)(const void *, const void *)) {\\n\",\n",
+  "    \"  while (root * 2U + 1U < end) {\\n\",\n",
+  "    \"    unsigned int ch = root * 2U + 1U, sw = root;\\n\",\n",
+  "    \"    if (cmp(p + sw * sz, p + ch * sz) < 0) sw = ch;\\n\",\n",
+  "    \"    if (ch + 1U < end && cmp(p + sw * sz, p + (ch + 1U) * sz) < 0) sw = ch + 1U;\\n\",\n",
+  "    \"    if (sw == root) return;\\n\",\n",
+  "    \"    _r_swap(p + root * sz, p + sw * sz, sz); root = sw;\\n\",\n",
   "    \"  }\\n\",\n",
   "    \"}\\n\",\n",
+  "    \"void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\\n\",\n",
+  "    \"  unsigned char *p = (unsigned char *)base; unsigned int i;\\n\",\n",
+  "    \"  if (nm < 2U || sz == 0U) return;\\n\",\n",
+  "    \"  for (i = nm / 2U; i > 0U; i--) _r_sift(p, i - 1U, nm, sz, cmp);\\n\",\n",
+  "    \"  for (i = nm - 1U; i > 0U; i--) { _r_swap(p, p + i * sz, sz); _r_sift(p, 0U, i, sz, cmp); }\\n\",\n",
+  "    \"}\\n\",\n",
   "    \"long long strtoll(const char *s, char **ep, int base) {\\n\",\n",
-  "    \"  int neg = 0; unsigned long long acc = 0ULL;\\n\",\n",
+  "    \"  const char *orig = s; int neg = 0, any = 0; unsigned long long acc = 0ULL;\\n\",\n",
   "    \"  while (*s == ' ' || *s == '\\\\t' || *s == '\\\\n' || *s == '\\\\r') s++;\\n\",\n",
   "    \"  if (*s == '-') { neg = 1; s++; } else if (*s == '+') s++;\\n\",\n",
   "    \"  if (base == 0) {\\n\",\n",
   "    \"    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; }\\n\",\n",
-  "    \"    else if (s[0] == '0') { base = 8; s++; } else base = 10;\\n\",\n",
+  "    \"    else if (s[0] == '0') { base = 8; s++; any = 1; } else base = 10;\\n\",\n",
   "    \"  } else if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;\\n\",\n",
   "    \"  while (*s) {\\n\",\n",
   "    \"    int d = -1;\\n\",\n",
@@ -77433,9 +77901,9 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    \"    else if (*s >= 'a' && *s <= 'z') d = *s - 'a' + 10;\\n\",\n",
   "    \"    else if (*s >= 'A' && *s <= 'Z') d = *s - 'A' + 10;\\n\",\n",
   "    \"    if (d < 0 || d >= base) break;\\n\",\n",
-  "    \"    acc = acc * (unsigned long long)base + (unsigned long long)d; s++;\\n\",\n",
+  "    \"    acc = acc * (unsigned long long)base + (unsigned long long)d; any = 1; s++;\\n\",\n",
   "    \"  }\\n\",\n",
-  "    \"  if (ep) *ep = (char *)s;\\n\",\n",
+  "    \"  if (ep) *ep = (char *)(any ? s : orig);\\n\",\n",
   "    \"  return neg ? -(long long)acc : (long long)acc;\\n\",\n",
   "    \"}\\n\",\n",
   "    \"long strtol(const char *s, char **ep, int b) { return (long)strtoll(s, ep, b); }\\n\",\n",
@@ -77447,6 +77915,8 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  };\n",
   "  S2Buf src, pp_out;\n",
   "  int i;\n",
+  "  pp_reset_macros();\n",
+  "  G_PACK_ALIGN = 0; G_PACK_SP = 0;\n",
   "  buf_init(&src);\n",
   "  for (i = 0; REACTOR_RT[i] != NULL; i++) buf_s(&src, REACTOR_RT[i]);\n",
   "  buf_init(&pp_out);\n",
@@ -77463,6 +77933,10 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "void s2_load_wasi_rt(void) {\n",
   "  S2Buf src, pp_out;\n",
   "  int i;\n",
+  "  int had_stdio = (find_tag(\"_s2_file\") != NULL);\n",
+  "  pp_reset_macros();\n",
+  "  G_PACK_ALIGN = 0; G_PACK_SP = 0;\n",
+  "  if (had_stdio) pp_define_cli(\"_S2_STDIO_H=1\");\n",
   "  buf_init(&src);\n",
   "  for (i = 0; S2_WASI_RT_CHUNKS[i] != NULL; i++) {\n",
   "    buf_s(&src, S2_WASI_RT_CHUNKS[i]);\n",
@@ -77500,8 +77974,8 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    \"typedef int16_t int_least16_t, int_fast16_t; typedef uint16_t uint_least16_t, uint_fast16_t;\\n\",\n",
   "    \"typedef int32_t int_least32_t, int_fast32_t; typedef uint32_t uint_least32_t, uint_fast32_t;\\n\",\n",
   "    \"typedef int64_t int_least64_t, int_fast64_t; typedef uint64_t uint_least64_t, uint_fast64_t;\\n\",\n",
-  "    \"#define INT8_MIN (-128)\\n#define INT8_MAX 127\\n#define UINT8_MAX 255U\\n\",\n",
-  "    \"#define INT16_MIN (-32768)\\n#define INT16_MAX 32767\\n#define UINT16_MAX 65535U\\n\",\n",
+  "    \"#define INT8_MIN (-128)\\n#define INT8_MAX 127\\n#define UINT8_MAX 255\\n\",\n",
+  "    \"#define INT16_MIN (-32768)\\n#define INT16_MAX 32767\\n#define UINT16_MAX 65535\\n\",\n",
   "    \"#define INT32_MIN (-2147483647 - 1)\\n#define INT32_MAX 2147483647\\n#define UINT32_MAX 4294967295U\\n\",\n",
   "    \"#define INT64_MIN (-9223372036854775807LL - 1LL)\\n#define INT64_MAX 9223372036854775807LL\\n\",\n",
   "    \"#define UINT64_MAX 18446744073709551615ULL\\n\",\n",
@@ -77587,27 +78061,41 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  static const char *const H_MATH[] = {\n",
   "    \"#ifndef _S2_MATH_H\\n#define _S2_MATH_H\\n\",\n",
   "    \"#define M_PI 3.14159265358979323846\\n#define M_E 2.71828182845904523536\\n\",\n",
-  "    \"static inline double fabs(double x) { return x < 0.0 ? -x : x; }\\n\",\n",
-  "    \"static inline float fabsf(float x) { return x < 0.0f ? -x : x; }\\n\",\n",
-  "    \"static inline double fmin(double a, double b) { return a < b ? a : b; }\\n\",\n",
-  "    \"static inline double fmax(double a, double b) { return a > b ? a : b; }\\n\",\n",
-  "    \"static inline double trunc(double x) { return (double)(long long)x; }\\n\",\n",
-  "    \"static inline double floor(double x) { double t = (double)(long long)x; return (x < t) ? (t - 1.0) : t; }\\n\",\n",
-  "    \"static inline double ceil(double x) { double t = (double)(long long)x; return (x > t) ? (t + 1.0) : t; }\\n\",\n",
-  "    \"static inline double fmod(double a, double b) { return a - trunc(a / b) * b; }\\n\",\n",
-  "    \"static inline double sqrt(double x) {\\n\",\n",
-  "    \"  double g; int i; if (x <= 0.0) return 0.0;\\n\",\n",
-  "    \"  g = x > 1.0 ? x * 0.5 : 1.0;\\n\",\n",
-  "    \"  for (i = 0; i < 24; i++) g = 0.5 * (g + x / g);\\n\",\n",
-  "    \"  return g;\\n}\\n\",\n",
-  "    \"static inline float sqrtf(float x) { return (float)sqrt((double)x); }\\n\",\n",
+  "    \"double __wasm_fabs(double); double __wasm_ceil(double); double __wasm_floor(double);\\n\",\n",
+  "    \"double __wasm_trunc(double); double __wasm_sqrt(double);\\n\",\n",
+  "    \"static inline double fabs(double x) { return __wasm_fabs(x); }\\n\",\n",
+  "    \"static inline float fabsf(float x) { return (float)__wasm_fabs((double)x); }\\n\",\n",
+  "    \"static inline double ceil(double x) { return __wasm_ceil(x); }\\n\",\n",
+  "    \"static inline double floor(double x) { return __wasm_floor(x); }\\n\",\n",
+  "    \"static inline double trunc(double x) { return __wasm_trunc(x); }\\n\",\n",
+  "    \"static inline double sqrt(double x) { return __wasm_sqrt(x); }\\n\",\n",
+  "    \"static inline float sqrtf(float x) { return (float)__wasm_sqrt((double)x); }\\n\",\n",
+  "    \"static inline double fmin(double a, double b) { if (a != a) return b; if (b != b) return a; return a < b ? a : b; }\\n\",\n",
+  "    \"static inline double fmax(double a, double b) { if (a != a) return b; if (b != b) return a; return a > b ? a : b; }\\n\",\n",
+  "    \"static inline double fmod(double a, double b) {\\n\",\n",
+  "    \"  int neg; double r, s;\\n\",\n",
+  "    \"  if (a != a || b != b || b == 0.0) return 0.0 / 0.0;\\n\",\n",
+  "    \"  if ((a - a) != 0.0) return 0.0 / 0.0;\\n\",\n",
+  "    \"  if ((b - b) != 0.0) return a;\\n\",\n",
+  "    \"  neg = (a < 0.0); r = __wasm_fabs(a); b = __wasm_fabs(b);\\n\",\n",
+  "    \"  if (r < b) return a;\\n\",\n",
+  "    \"  if (r / b < 4503599627370496.0) { r = r - __wasm_trunc(r / b) * b; return neg ? -r : r; }\\n\",\n",
+  "    \"  while (r >= b) {\\n\",\n",
+  "    \"    s = b;\\n\",\n",
+  "    \"    while (s <= r * 0.5 && s < 1.0e300) s = s + s;\\n\",\n",
+  "    \"    r = r - s;\\n\",\n",
+  "    \"  }\\n\",\n",
+  "    \"  return neg ? -r : r;\\n}\\n\",\n",
   "    \"static inline double sin(double x) {\\n\",\n",
   "    \"  double t, s, x2; int n;\\n\",\n",
+  "    \"  if (x != x || (x - x) != 0.0) return 0.0 / 0.0;\\n\",\n",
   "    \"  x = fmod(x, 6.28318530717958647692);\\n\",\n",
   "    \"  if (x > 3.14159265358979323846) x -= 6.28318530717958647692;\\n\",\n",
   "    \"  if (x < -3.14159265358979323846) x += 6.28318530717958647692;\\n\",\n",
+  "    \"  if (x > 1.57079632679489661923) x = 3.14159265358979323846 - x;\\n\",\n",
+  "    \"  if (x < -1.57079632679489661923) x = -3.14159265358979323846 - x;\\n\",\n",
   "    \"  x2 = x * x; t = x; s = x;\\n\",\n",
-  "    \"  for (n = 1; n <= 9; n++) { t = -t * x2 / (double)((2 * n) * (2 * n + 1)); s += t; }\\n\",\n",
+  "    \"  for (n = 1; n <= 11; n++) { t = -t * x2 / (double)((2 * n) * (2 * n + 1)); s += t; }\\n\",\n",
   "    \"  return s;\\n}\\n\",\n",
   "    \"static inline double cos(double x) { return sin(x + 1.57079632679489661923); }\\n\",\n",
   "    \"static inline float sinf(float x) { return (float)sin((double)x); }\\n\",\n",
@@ -77615,15 +78103,22 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    \"static inline double tan(double x) { return sin(x) / cos(x); }\\n\",\n",
   "    \"static inline double atan(double x) {\\n\",\n",
   "    \"  int neg = 0, inv = 0; double x2, t, s; int n;\\n\",\n",
+  "    \"  if (x != x) return x;\\n\",\n",
   "    \"  if (x < 0.0) { neg = 1; x = -x; }\\n\",\n",
+  "    \"  if ((x - x) != 0.0) return neg ? -1.57079632679489661923 : 1.57079632679489661923;\\n\",\n",
   "    \"  if (x > 1.0) { inv = 1; x = 1.0 / x; }\\n\",\n",
-  "    \"  x = x / (1.0 + sqrt(1.0 + x * x));\\n\",\n",
+  "    \"  x = x / (1.0 + __wasm_sqrt(1.0 + x * x));\\n\",\n",
   "    \"  x2 = x * x; t = x; s = x;\\n\",\n",
-  "    \"  for (n = 1; n <= 9; n++) { t = -t * x2; s += t / (double)(2 * n + 1); }\\n\",\n",
+  "    \"  for (n = 1; n <= 11; n++) { t = -t * x2; s += t / (double)(2 * n + 1); }\\n\",\n",
   "    \"  s *= 2.0;\\n\",\n",
   "    \"  if (inv) s = 1.57079632679489661923 - s;\\n\",\n",
   "    \"  return neg ? -s : s;\\n}\\n\",\n",
   "    \"static inline double atan2(double y, double x) {\\n\",\n",
+  "    \"  if (y != y || x != x) return 0.0 / 0.0;\\n\",\n",
+  "    \"  if ((y - y) != 0.0 && (x - x) != 0.0) {\\n\",\n",
+  "    \"    double q = (x < 0.0) ? 2.35619449019234492885 : 0.78539816339744830962;\\n\",\n",
+  "    \"    return (y < 0.0) ? -q : q;\\n\",\n",
+  "    \"  }\\n\",\n",
   "    \"  if (x > 0.0) return atan(y / x);\\n\",\n",
   "    \"  if (x < 0.0 && y >= 0.0) return atan(y / x) + 3.14159265358979323846;\\n\",\n",
   "    \"  if (x < 0.0 && y < 0.0) return atan(y / x) - 3.14159265358979323846;\\n\",\n",
@@ -77822,15 +78317,34 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  return 8;\n",
   "}\n",
   "\n",
+  "static unsigned char S2_ERR_SCRATCH[4096];\n",
+  "\n",
   "void *s2_alloc(long sz) {\n",
   "  S2AllocHdr *h;\n",
-  "  if (sz < 0 || sz > 0x20000000L) s2_die(\"allocation size overflow\");\n",
+  "  if (sz < 0 || sz > 0x20000000L) {\n",
+  "    s2_die(\"allocation size overflow\");\n",
+  "    return NULL;\n",
+  "  }\n",
   "  if (sz <= 0) sz = 1;\n",
   "#ifdef S2_EMBEDDED\n",
-  "  if (G_ALLOC_TOTAL + (s2_u64)sz > (s2_u64)67108864UL) s2_die(\"compiler memory limit exceeded\");\n",
+  "  if (G_HAD_ERR || G_ALLOC_TOTAL + (s2_u64)sz > (s2_u64)67108864UL) {\n",
+  "    s2_die(\"compiler memory limit exceeded\");\n",
+  "    if (sz <= (long)sizeof(S2_ERR_SCRATCH)) {\n",
+  "      memset(S2_ERR_SCRATCH, 0, (size_t)sz);\n",
+  "      return (void *)S2_ERR_SCRATCH;\n",
+  "    }\n",
+  "    return NULL;\n",
+  "  }\n",
   "#endif\n",
   "  h = (S2AllocHdr *)calloc(1, sizeof(S2AllocHdr) + (size_t)sz);\n",
-  "  if (!h) s2_die(\"out of memory\");\n",
+  "  if (!h) {\n",
+  "    s2_die(\"out of memory\");\n",
+  "    if (sz <= (long)sizeof(S2_ERR_SCRATCH)) {\n",
+  "      memset(S2_ERR_SCRATCH, 0, (size_t)sz);\n",
+  "      return (void *)S2_ERR_SCRATCH;\n",
+  "    }\n",
+  "    return NULL;\n",
+  "  }\n",
   "  h->prev = NULL;\n",
   "  h->next = G_ALLOC_HEAD;\n",
   "  h->sz = (s2_u64)sz;\n",
@@ -77843,13 +78357,23 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "void *s2_realloc(void *p, long sz) {\n",
   "  S2AllocHdr *oh, *nh;\n",
   "  s2_u64 old_sz;\n",
-  "  if (!p) return s2_alloc(sz);\n",
-  "  if (sz < 0 || sz > 0x20000000L) s2_die(\"allocation size overflow\");\n",
+  "  if (p == (void *)S2_ERR_SCRATCH) return NULL;\n",
+  "  if (!p) {\n",
+  "    void *r = s2_alloc(sz);\n",
+  "    return (r == (void *)S2_ERR_SCRATCH) ? NULL : r;\n",
+  "  }\n",
+  "  if (sz < 0 || sz > 0x20000000L) {\n",
+  "    s2_die(\"allocation size overflow\");\n",
+  "    return NULL;\n",
+  "  }\n",
   "  if (sz <= 0) sz = 1;\n",
   "  oh = ((S2AllocHdr *)p) - 1;\n",
   "  old_sz = oh->sz;\n",
   "#ifdef S2_EMBEDDED\n",
-  "  if (G_ALLOC_TOTAL - old_sz + (s2_u64)sz > (s2_u64)67108864UL) s2_die(\"compiler memory limit exceeded\");\n",
+  "  if (G_HAD_ERR || G_ALLOC_TOTAL - old_sz + (s2_u64)sz > (s2_u64)67108864UL) {\n",
+  "    s2_die(\"compiler memory limit exceeded\");\n",
+  "    return NULL;\n",
+  "  }\n",
   "#endif\n",
   "  if (oh->prev) oh->prev->next = oh->next;\n",
   "  else G_ALLOC_HEAD = oh->next;\n",
@@ -77862,7 +78386,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    if (G_ALLOC_HEAD) G_ALLOC_HEAD->prev = oh;\n",
   "    G_ALLOC_HEAD = oh;\n",
   "    s2_die(\"out of memory\");\n",
-  "    return p;\n",
+  "    return NULL;\n",
   "  }\n",
   "  nh->prev = NULL;\n",
   "  nh->next = G_ALLOC_HEAD;\n",
@@ -77875,7 +78399,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "void s2_free(void *p) {\n",
   "  S2AllocHdr *h;\n",
-  "  if (!p) return;\n",
+  "  if (!p || p == (void *)S2_ERR_SCRATCH) return;\n",
   "  h = ((S2AllocHdr *)p) - 1;\n",
   "  if (h->prev) h->prev->next = h->next;\n",
   "  else G_ALLOC_HEAD = h->next;\n",
@@ -77926,8 +78450,12 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "}\n",
   "\n",
   "char *s2_strdup(const char *s) {\n",
-  "  long n = (long)strlen(s);\n",
-  "  char *r = (char *)s2_alloc(n + 1);\n",
+  "  long n;\n",
+  "  char *r;\n",
+  "  if (!s || G_HAD_ERR) return (char *)\"\";\n",
+  "  n = (long)strlen(s);\n",
+  "  r = (char *)s2_alloc(n + 1);\n",
+  "  if (!r || r == (char *)S2_ERR_SCRATCH) return (char *)\"\";\n",
   "  memcpy(r, s, (size_t)n);\n",
   "  r[n] = '\\0';\n",
   "  return r;\n",
@@ -77935,8 +78463,10 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "char *s2_strndup(const char *s, long n) {\n",
   "  char *r;\n",
+  "  if (!s || G_HAD_ERR) return (char *)\"\";\n",
   "  if (n < 0) n = 0;\n",
   "  r = (char *)s2_alloc(n + 1);\n",
+  "  if (!r || r == (char *)S2_ERR_SCRATCH) return (char *)\"\";\n",
   "  if (n > 0) memcpy(r, s, (size_t)n);\n",
   "  r[n] = '\\0';\n",
   "  return r;\n",
@@ -78007,20 +78537,35 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "}\n",
   "\n",
   "static void buf_grow(S2Buf *b, long need) {\n",
+  "  long nc;\n",
+  "  unsigned char *nd;\n",
+  "  if (G_HAD_ERR || need <= 0) return;\n",
+  "  if (need > 0x10000000L || b->len > 0x10000000L - need) {\n",
+  "    s2_die(\"buffer size overflow\");\n",
+  "    return;\n",
+  "  }\n",
   "  if (b->len + need <= b->cap) return;\n",
-  "  if (b->cap == 0) b->cap = 256;\n",
-  "  while (b->cap < b->len + need) b->cap = b->cap * 2;\n",
-  "  b->d = (unsigned char *)s2_realloc(b->d, b->cap);\n",
+  "  nc = b->cap ? b->cap : 256;\n",
+  "  while (nc < b->len + need) {\n",
+  "    if (nc > 0x08000000L) { nc = b->len + need; break; }\n",
+  "    nc = nc * 2;\n",
+  "  }\n",
+  "  nd = (unsigned char *)s2_realloc(b->d, nc);\n",
+  "  if (!nd) return;\n",
+  "  b->d = nd;\n",
+  "  b->cap = nc;\n",
   "}\n",
   "\n",
   "void buf_b(S2Buf *b, int v) {\n",
   "  buf_grow(b, 1);\n",
+  "  if (G_HAD_ERR || !b->d || b->len >= b->cap) return;\n",
   "  b->d[b->len++] = (unsigned char)(v & 255);\n",
   "}\n",
   "\n",
   "void buf_n(S2Buf *b, const void *p, long n) {\n",
-  "  if (n <= 0) return;\n",
+  "  if (n <= 0 || G_HAD_ERR) return;\n",
   "  buf_grow(b, n);\n",
+  "  if (G_HAD_ERR || !b->d || b->len + n > b->cap) return;\n",
   "  memcpy(b->d + b->len, p, (size_t)n);\n",
   "  b->len += n;\n",
   "}\n",
@@ -78063,8 +78608,9 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "#endif\n",
   "\n",
   "void buf_zero(S2Buf *b, long n) {\n",
-  "  if (n <= 0) return;\n",
+  "  if (n <= 0 || G_HAD_ERR) return;\n",
   "  buf_grow(b, n);\n",
+  "  if (G_HAD_ERR || !b->d || b->len + n > b->cap) return;\n",
   "  memset(b->d + b->len, 0, (size_t)n);\n",
   "  b->len += n;\n",
   "}\n",
@@ -78137,9 +78683,13 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend) {\n",
   "  S2Reloc *r;\n",
+  "  if (G_HAD_ERR) return;\n",
   "  if (G_NRELS >= G_CRELS) {\n",
-  "    G_CRELS = G_CRELS ? G_CRELS * 2 : 1024;\n",
-  "    G_RELS = (S2Reloc *)s2_realloc(G_RELS, G_CRELS * (long)sizeof(S2Reloc));\n",
+  "    long nc = G_CRELS ? G_CRELS * 2 : 1024;\n",
+  "    S2Reloc *np = (S2Reloc *)s2_realloc(G_RELS, nc * (long)sizeof(S2Reloc));\n",
+  "    if (!np) return;\n",
+  "    G_RELS = np;\n",
+  "    G_CRELS = nc;\n",
   "  }\n",
   "  r = &G_RELS[G_NRELS++];\n",
   "  r->sec = sec; r->off = off; r->kind = kind;\n",
@@ -78160,8 +78710,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  S2Import *imp;\n",
   "  if (g->imp_idx >= 0) return g->imp_idx;\n",
   "  if (G_NIMPS >= G_CIMPS) {\n",
-  "    G_CIMPS = G_CIMPS ? G_CIMPS * 2 : 128;\n",
-  "    G_IMPS = (S2Import *)s2_realloc(G_IMPS, G_CIMPS * (long)sizeof(S2Import));\n",
+  "    long nc = G_CIMPS ? G_CIMPS * 2 : 128;\n",
+  "    S2Import *np = (S2Import *)s2_realloc(G_IMPS, nc * (long)sizeof(S2Import));\n",
+  "    if (!np) return 0;\n",
+  "    G_IMPS = np;\n",
+  "    G_CIMPS = nc;\n",
   "  }\n",
   "  idx = G_NIMPS++;\n",
   "  imp = &G_IMPS[idx];\n",
@@ -80308,6 +80861,7 @@ enum {
   IR_LABEL,      /* a = label_id */
   IR_IMM,        /* V0 = (u64)a */
   IR_LEA_LOCAL,  /* V0 = FP + a (signed) */
+  IR_SAVE_LOCAL, /* *(i64*)(FP + a) = V0 (preserves V0, stack untouched) */
   IR_LEA_GLOBAL, /* V0 = &global[a] + b */
   IR_LEA_RO,     /* V0 = &rodata[a] */
   IR_LEA_FUNC,   /* V0 = &func_global[a] */
@@ -80522,6 +81076,7 @@ void  s2_write_file(const char *path, const unsigned char *data, long len, int e
 /* ---- Preprocessor (s2_pp.c) ---------------------------------------------- */
 
 void  pp_init(void);
+void  pp_reset_macros(void);
 void  pp_define_cli(const char *arg);
 void  pp_undef_cli(const char *name);
 void  pp_define_target_macros(void);
@@ -80686,8 +81241,11 @@ static void pp_define_raw(const char *name, const char *body, char **params, int
     }
   }
   if (G_NMACS >= G_CMACS) {
-    G_CMACS = G_CMACS ? G_CMACS * 2 : 256;
-    G_MACS = (S2Macro *)s2_realloc(G_MACS, G_CMACS * (long)sizeof(S2Macro));
+    long nc = G_CMACS ? G_CMACS * 2 : 256;
+    S2Macro *np = (S2Macro *)s2_realloc(G_MACS, nc * (long)sizeof(S2Macro));
+    if (!np) return;
+    G_MACS = np;
+    G_CMACS = nc;
   }
   m = &G_MACS[G_NMACS++];
   m->name = s2_strdup(name);
@@ -80698,12 +81256,21 @@ static void pp_define_raw(const char *name, const char *body, char **params, int
   m->defined = 1;
 }
 
+static int G_PP_DEPTH = 0;
+
 void pp_init(void) {
   G_MACS = NULL;
   G_NMACS = 0;
   G_CMACS = 0;
   G_PP_COUNTER = 0;
   G_NHIDE = 0;
+  G_PP_DEPTH = 0;
+}
+
+void pp_reset_macros(void) {
+  G_NMACS = 0;
+  G_NHIDE = 0;
+  G_PP_DEPTH = 0;
 }
 
 void pp_define_cli(const char *arg) {
@@ -80808,6 +81375,11 @@ static char *pp_clean_source(const char *src, long len, long *out_len) {
           buf_b(&b, src[i + 1]);
           i += 2;
           continue;
+        }
+        if (src[i] == '\n') {
+          buf_b(&b, '\n');
+          i++;
+          break;
         }
         buf_b(&b, src[i]);
         if (src[i] == q) { i++; break; }
@@ -80916,14 +81488,29 @@ static int pp_find_param(S2Macro *m, const char *name) {
   return -1;
 }
 
+static long pp_skip_number(const char *s, long len, long i) {
+  if (i < len && s[i] == '.') i++;
+  while (i < len) {
+    unsigned char ch = (unsigned char)s[i];
+    if ((ch == 'e' || ch == 'E' || ch == 'p' || ch == 'P') && i + 1 < len && (s[i + 1] == '+' || s[i + 1] == '-')) {
+      i += 2;
+      continue;
+    }
+    if (pp_is_id(ch) || ch == '.') { i++; continue; }
+    break;
+  }
+  return i;
+}
+
 static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname, long line, S2Buf *out) {
   S2Buf raw;
   const char *p = m->body;
   long blen = (long)strlen(m->body);
   long i = 0;
+  if (G_HAD_ERR) return;
   buf_init(&raw);
 
-  while (i < blen) {
+  while (i < blen && !G_HAD_ERR) {
     /* Handle stringification # param */
     if (p[i] == '#' && (i + 1 >= blen || p[i + 1] != '#')) {
       long j = i + 1;
@@ -80999,6 +81586,13 @@ static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname
       }
       continue;
     }
+    /* Skip pp-numbers verbatim (e.g. 2.0f, 0x10UL) so suffix letters are never macro-expanded */
+    if ((p[i] >= '0' && p[i] <= '9') || (p[i] == '.' && i + 1 < blen && p[i + 1] >= '0' && p[i + 1] <= '9')) {
+      long j = pp_skip_number(p, blen, i);
+      buf_n(&raw, p + i, j - i);
+      i = j;
+      continue;
+    }
     /* Identifier: check parameter substitution */
     if (pp_is_id0((unsigned char)p[i])) {
       long j = i;
@@ -81035,14 +81629,31 @@ static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname
   }
 
   /* Rescan with macro name in hide set */
-  if (G_NHIDE < 128) G_HIDE[G_NHIDE++] = m->name;
+  if (G_HAD_ERR) return;
+  if (G_NHIDE >= 128) {
+    s2_die_at(fname, line, "macro expansion nesting too deep");
+    return;
+  }
+  G_HIDE[G_NHIDE++] = m->name;
   pp_expand_text((const char *)raw.d, raw.len, fname, line, out);
-  if (G_NHIDE > 0) G_NHIDE--;
+  G_NHIDE--;
 }
 
 static void pp_expand_text(const char *s, long len, const char *fname, long line, S2Buf *out) {
   long i = 0;
-  while (i < len) {
+  if (G_HAD_ERR) return;
+  if (++G_PP_DEPTH > 128) {
+    G_PP_DEPTH--;
+    s2_die_at(fname, line, "macro expansion nesting too deep");
+    return;
+  }
+  while (i < len && !G_HAD_ERR) {
+#ifdef S2_EMBEDDED
+    if (out->len > 8388608L) {
+      s2_die_at(fname, line, "preprocessed source exceeds 8 MiB limit");
+      break;
+    }
+#endif
     if (s[i] == '"' || s[i] == '\'') {
       char q = s[i];
       buf_b(out, q); i++;
@@ -81054,6 +81665,12 @@ static void pp_expand_text(const char *s, long len, const char *fname, long line
         if (s[i] == q) { i++; break; }
         i++;
       }
+      continue;
+    }
+    if ((s[i] >= '0' && s[i] <= '9') || (s[i] == '.' && i + 1 < len && s[i + 1] >= '0' && s[i + 1] <= '9')) {
+      long j = pp_skip_number(s, len, i);
+      buf_n(out, s + i, j - i);
+      i = j;
       continue;
     }
     if (pp_is_id0((unsigned char)s[i])) {
@@ -81084,11 +81701,15 @@ static void pp_expand_text(const char *s, long len, const char *fname, long line
       m = (!pp_is_hidden(id)) ? pp_find_macro(id) : NULL;
       if (m && m->nparams < 0) {
         /* Object-like macro */
-        if (G_NHIDE < 128) G_HIDE[G_NHIDE++] = m->name;
+        if (G_NHIDE >= 128) {
+          s2_die_at(fname, line, "macro expansion nesting too deep");
+          break;
+        }
+        G_HIDE[G_NHIDE++] = m->name;
         buf_b(out, ' ');
         pp_expand_text(m->body, (long)strlen(m->body), fname, line, out);
         buf_b(out, ' ');
-        if (G_NHIDE > 0) G_NHIDE--;
+        G_NHIDE--;
         i = j;
         continue;
       }
@@ -81161,6 +81782,7 @@ static void pp_expand_text(const char *s, long len, const char *fname, long line
     buf_b(out, s[i]);
     i++;
   }
+  G_PP_DEPTH--;
 }
 
 /* ---- Preprocessor #if Expression Evaluator ------------------------------- */
@@ -81258,15 +81880,20 @@ static s2_i64 pe_primary(PpEval *e) {
 }
 
 static s2_i64 pe_unary(PpEval *e) {
+  s2_i64 r;
+  if (G_HAD_ERR) return 0;
+  if (++G_PP_DEPTH > 128) { G_PP_DEPTH--; s2_die("#if expression nesting too deep"); return 0; }
   pe_skip(e);
   if (e->pos < e->len) {
     char c = e->s[e->pos];
-    if (c == '+') { e->pos++; return pe_unary(e); }
-    if (c == '-') { e->pos++; return -pe_unary(e); }
-    if (c == '!') { e->pos++; return !pe_unary(e); }
-    if (c == '~') { e->pos++; return ~pe_unary(e); }
+    if (c == '+') { e->pos++; r = pe_unary(e); G_PP_DEPTH--; return r; }
+    if (c == '-') { e->pos++; r = -pe_unary(e); G_PP_DEPTH--; return r; }
+    if (c == '!') { e->pos++; r = !pe_unary(e); G_PP_DEPTH--; return r; }
+    if (c == '~') { e->pos++; r = ~pe_unary(e); G_PP_DEPTH--; return r; }
   }
-  return pe_primary(e);
+  r = pe_primary(e);
+  G_PP_DEPTH--;
+  return r;
 }
 
 static s2_i64 pe_mul(PpEval *e) {
@@ -81274,9 +81901,16 @@ static s2_i64 pe_mul(PpEval *e) {
   for (;;) {
     pe_skip(e);
     if (e->pos < e->len && e->s[e->pos] == '*') { e->pos++; l = l * pe_unary(e); }
-    else if (e->pos < e->len && e->s[e->pos] == '/') { s2_i64 r; e->pos++; r = pe_unary(e); l = r ? l / r : 0; }
-    else if (e->pos < e->len && e->s[e->pos] == '%') { s2_i64 r; e->pos++; r = pe_unary(e); l = r ? l % r : 0; }
-    else break;
+    else if (e->pos < e->len && e->s[e->pos] == '/') {
+      s2_i64 r; e->pos++; r = pe_unary(e);
+      if (!r) l = 0;
+      else if (r == -1) l = (s2_i64)((s2_u64)0 - (s2_u64)l);
+      else l = l / r;
+    } else if (e->pos < e->len && e->s[e->pos] == '%') {
+      s2_i64 r; e->pos++; r = pe_unary(e);
+      if (!r || r == -1) l = 0;
+      else l = l % r;
+    } else break;
   }
   return l;
 }
@@ -81382,7 +82016,10 @@ static s2_i64 pe_lor(PpEval *e) {
 }
 
 static s2_i64 pe_expr(PpEval *e) {
-  s2_i64 c = pe_lor(e);
+  s2_i64 c;
+  if (G_HAD_ERR) return 0;
+  if (++G_PP_DEPTH > 128) { G_PP_DEPTH--; s2_die("#if expression nesting too deep"); return 0; }
+  c = pe_lor(e);
   pe_skip(e);
   if (e->pos < e->len && e->s[e->pos] == '?') {
     s2_i64 t, f;
@@ -81391,8 +82028,10 @@ static s2_i64 pe_expr(PpEval *e) {
     pe_skip(e);
     if (e->pos < e->len && e->s[e->pos] == ':') e->pos++;
     f = pe_expr(e);
+    G_PP_DEPTH--;
     return c ? t : f;
   }
+  G_PP_DEPTH--;
   return c;
 }
 
@@ -81502,7 +82141,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
   cond_seen_true[0] = 1;
   pp_emit_line_marker(out, fname, 1);
 
-  while (pos < clen) {
+  while (pos < clen && !G_HAD_ERR) {
     long lstart = pos;
     long lend = pos;
     long p;
@@ -81534,7 +82173,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         int ok = 0;
         while (p < lend && pp_is_id((unsigned char)clean[p])) p++;
         nm = s2_strndup(clean + n0, p - n0);
-        if (cond_sp >= 127) s2_die_at(fname, line, "#if nesting too deep");
+        if (cond_sp >= 127) { s2_die_at(fname, line, "#if nesting too deep"); return; }
         if (cond_active[cond_sp]) {
           int def = (pp_find_macro(nm) != NULL);
           ok = is_n ? !def : def;
@@ -81548,7 +82187,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
       }
       if (strcmp(dir, "if") == 0) {
         int ok = 0;
-        if (cond_sp >= 127) s2_die_at(fname, line, "#if nesting too deep");
+        if (cond_sp >= 127) { s2_die_at(fname, line, "#if nesting too deep"); return; }
         if (cond_active[cond_sp]) {
           ok = (pp_eval_if(clean + p, lend - p, fname, line) != 0);
         }
@@ -81560,7 +82199,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         continue;
       }
       if (strcmp(dir, "elif") == 0) {
-        if (cond_sp <= 0) s2_die_at(fname, line, "#elif without #if");
+        if (cond_sp <= 0) { s2_die_at(fname, line, "#elif without #if"); return; }
         if (cond_active[cond_sp - 1] && !cond_seen_true[cond_sp]) {
           int ok = (pp_eval_if(clean + p, lend - p, fname, line) != 0);
           cond_active[cond_sp] = ok;
@@ -81573,7 +82212,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         continue;
       }
       if (strcmp(dir, "else") == 0) {
-        if (cond_sp <= 0) s2_die_at(fname, line, "#else without #if");
+        if (cond_sp <= 0) { s2_die_at(fname, line, "#else without #if"); return; }
         if (cond_active[cond_sp - 1] && !cond_seen_true[cond_sp]) {
           cond_active[cond_sp] = 1;
           cond_seen_true[cond_sp] = 1;
@@ -81585,7 +82224,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         continue;
       }
       if (strcmp(dir, "endif") == 0) {
-        if (cond_sp <= 0) s2_die_at(fname, line, "#endif without #if");
+        if (cond_sp <= 0) { s2_die_at(fname, line, "#endif without #if"); return; }
         cond_sp--;
         buf_b(out, '\n');
         line++;
@@ -81659,7 +82298,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         while (s0 < ilen && pp_is_sp((unsigned char)is[s0])) s0++;
         if (s0 < ilen && is[s0] == '<') { is_angle = 1; endc = '>'; s0++; }
         else if (s0 < ilen && is[s0] == '"') { is_angle = 0; endc = '"'; s0++; }
-        else s2_die_at(fname, line, "malformed #include");
+        else { s2_die_at(fname, line, "malformed #include"); return; }
         s1 = s0;
         while (s1 < ilen && is[s1] != endc) s1++;
         inc_name = s2_strndup(is + s0, s1 - s0);
@@ -81718,22 +82357,22 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
     }
 
     /* Normal line: may have multi-line function-like macro invocation! */
-    /* If line has unbalanced '(' at end, pull continuation lines until balanced */
+    /* If line has unbalanced '(' at end, pull continuation lines until balanced (O(N) incremental scan!) */
     {
       S2Buf chunk;
       long start_line = line;
+      int par = 0;
+      long ci = 0;
+      int in_s = 0;
+      char qc = 0;
       buf_init(&chunk);
       buf_n(&chunk, clean + lstart, lend - lstart);
       for (;;) {
-        int par = 0;
-        long ci = 0;
-        int in_s = 0;
-        char qc = 0;
         while (ci < chunk.len) {
           char ch = (char)chunk.d[ci];
           if (in_s) {
             if (ch == '\\' && ci + 1 < chunk.len) { ci += 2; continue; }
-            if (ch == qc) in_s = 0;
+            if (ch == qc || ch == '\n') in_s = 0;
             ci++; continue;
           }
           if (ch == '"' || ch == '\'') { in_s = 1; qc = ch; ci++; continue; }
@@ -81741,7 +82380,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
           else if (ch == ')') par--;
           ci++;
         }
-        if (par > 0 && pos < clen) {
+        if (par > 0 && pos < clen && !G_HAD_ERR) {
           /* Check next line is not a # directive */
           long np = pos;
           while (np < clen && pp_is_sp((unsigned char)clean[np])) np++;
@@ -81762,6 +82401,9 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
       buf_b(out, '\n');
       line++;
     }
+  }
+  if (!G_HAD_ERR && cond_sp != 0) {
+    s2_die_at(fname, line, "unterminated #if");
   }
 }
 
@@ -81836,9 +82478,19 @@ s2_u64 s2_double_to_float_bits(s2_u64 dbits) {
 
 static void tok_push(int kind, char *sval, long slen, s2_u64 ival, s2_u64 fbits, char *file, long line) {
   S2Tok *t;
+  if (G_HAD_ERR && kind != S2TK_EOF) return;
+#ifdef S2_EMBEDDED
+  if (G_NTOKS >= 524288L && kind != S2TK_EOF) {
+    s2_die_at(file, line, "token count limit exceeded");
+    return;
+  }
+#endif
   if (G_NTOKS >= G_CTOKS) {
-    G_CTOKS = G_CTOKS ? G_CTOKS * 2 : 4096;
-    G_TOKS = (S2Tok *)s2_realloc(G_TOKS, G_CTOKS * (long)sizeof(S2Tok));
+    long nc = G_CTOKS ? G_CTOKS * 2 : 4096;
+    S2Tok *np = (S2Tok *)s2_realloc(G_TOKS, nc * (long)sizeof(S2Tok));
+    if (!np) return;
+    G_TOKS = np;
+    G_CTOKS = nc;
   }
   t = &G_TOKS[G_NTOKS++];
   t->kind = kind;
@@ -82218,7 +82870,11 @@ void lex_all(const char *src, long len, const char *fname) {
       }
     }
 
-    /* Single-char punctuator */
+    /* Single-char punctuator (reject embedded NUL byte) */
+    if (c == 0) {
+      s2_die_at(cur_file, line, "unexpected NUL byte in source");
+      break;
+    }
     tok_push((int)c, NULL, 0, 0, 0, cur_file, line);
     i++;
   }
@@ -82307,7 +82963,12 @@ S2Type *ty_ptr(S2Type *base) {
 
 S2Type *ty_array(S2Type *base, long len) {
   S2Type *t = ty_new(TY_ARRAY);
-  s2_i64 esz = (s2_i64)ty_size(base);
+  s2_i64 esz;
+  if (!base || !base->is_complete) {
+    s2_die("array element has incomplete type");
+    base = S2T_INT;
+  }
+  esz = (s2_i64)ty_size(base);
   t->base = base;
   t->arr_len = len;
   t->align = ty_align(base);
@@ -82449,8 +83110,11 @@ void add_typedef(const char *name, S2Type *t) {
     }
   }
   if (G_NTDEFS >= G_CTDEFS) {
-    G_CTDEFS = G_CTDEFS ? G_CTDEFS * 2 : 256;
-    G_TDEFS = (S2Typedef *)s2_realloc(G_TDEFS, G_CTDEFS * (long)sizeof(S2Typedef));
+    long nc = G_CTDEFS ? G_CTDEFS * 2 : 256;
+    S2Typedef *np = (S2Typedef *)s2_realloc(G_TDEFS, nc * (long)sizeof(S2Typedef));
+    if (!np) return;
+    G_TDEFS = np;
+    G_CTDEFS = nc;
   }
   G_TDEFS[G_NTDEFS].name = s2_strdup(name);
   G_TDEFS[G_NTDEFS].type = t;
@@ -82472,8 +83136,11 @@ S2Type *find_typedef(const char *name) {
 
 void add_enum_val(const char *name, s2_i64 v) {
   if (G_NENUMS >= G_CENUMS) {
-    G_CENUMS = G_CENUMS ? G_CENUMS * 2 : 256;
-    G_ENUMS = (S2EnumVal *)s2_realloc(G_ENUMS, G_CENUMS * (long)sizeof(S2EnumVal));
+    long nc = G_CENUMS ? G_CENUMS * 2 : 256;
+    S2EnumVal *np = (S2EnumVal *)s2_realloc(G_ENUMS, nc * (long)sizeof(S2EnumVal));
+    if (!np) return;
+    G_ENUMS = np;
+    G_CENUMS = nc;
   }
   G_ENUMS[G_NENUMS].name = s2_strdup(name);
   G_ENUMS[G_NENUMS].val = v;
@@ -82494,8 +83161,11 @@ int find_enum_val(const char *name, s2_i64 *out_v) {
 
 void add_tag(const char *name, S2Type *t) {
   if (G_NTAGS >= G_CTAGS) {
-    G_CTAGS = G_CTAGS ? G_CTAGS * 2 : 128;
-    G_TAGS = (S2Tag *)s2_realloc(G_TAGS, G_CTAGS * (long)sizeof(S2Tag));
+    long nc = G_CTAGS ? G_CTAGS * 2 : 128;
+    S2Tag *np = (S2Tag *)s2_realloc(G_TAGS, nc * (long)sizeof(S2Tag));
+    if (!np) return;
+    G_TAGS = np;
+    G_CTAGS = nc;
   }
   G_TAGS[G_NTAGS].name = s2_strdup(name);
   G_TAGS[G_NTAGS].type = t;
@@ -82522,8 +83192,11 @@ S2Type *find_tag_cur(const char *name) {
 S2Local *add_local(const char *name, S2Type *t, long off) {
   S2Local *l;
   if (G_NLOCS >= G_CLOCS) {
-    G_CLOCS = G_CLOCS ? G_CLOCS * 2 : 128;
-    G_LOCS = (S2Local *)s2_realloc(G_LOCS, G_CLOCS * (long)sizeof(S2Local));
+    long nc = G_CLOCS ? G_CLOCS * 2 : 128;
+    S2Local *np = (S2Local *)s2_realloc(G_LOCS, nc * (long)sizeof(S2Local));
+    if (!np) return (S2Local *)s2_alloc((long)sizeof(S2Local));
+    G_LOCS = np;
+    G_CLOCS = nc;
   }
   l = &G_LOCS[G_NLOCS++];
   l->name = s2_strdup(name);
@@ -82573,8 +83246,11 @@ long add_global(const char *name, S2Type *t, int is_static, int is_extern) {
     return idx;
   }
   if (G_NGLOBS >= G_CGLOBS) {
-    G_CGLOBS = G_CGLOBS ? G_CGLOBS * 2 : 512;
-    G_GLOBS = (S2Global *)s2_realloc(G_GLOBS, G_CGLOBS * (long)sizeof(S2Global));
+    long nc = G_CGLOBS ? G_CGLOBS * 2 : 512;
+    S2Global *np = (S2Global *)s2_realloc(G_GLOBS, nc * (long)sizeof(S2Global));
+    if (!np) return 0;
+    G_GLOBS = np;
+    G_CGLOBS = nc;
   }
   idx = G_NGLOBS++;
   g = &G_GLOBS[idx];
@@ -82590,15 +83266,20 @@ long add_global(const char *name, S2Type *t, int is_static, int is_extern) {
 }
 
 long alloc_bss(long sz, long al) {
-  long off;
+  s2_u64 cur = (s2_u64)(G_BSS_LEN >= 0 ? G_BSS_LEN : 0);
+  s2_u64 off;
   if (al > 1) {
-    long rem = G_BSS_LEN % al;
-    if (rem != 0) G_BSS_LEN += (al - rem);
+    s2_u64 rem = cur % (s2_u64)al;
+    if (rem != 0) cur += ((s2_u64)al - rem);
   }
-  off = G_BSS_LEN;
+  off = cur;
   if (sz < 1) sz = 1;
-  G_BSS_LEN += sz;
-  return off;
+  if (cur + (s2_u64)sz > (s2_u64)0x7FFFFFFFUL) {
+    s2_die("BSS size overflow");
+    return 0;
+  }
+  G_BSS_LEN = (long)(cur + (s2_u64)sz);
+  return (long)off;
 }
 
 long intern_str(const char *s, long slen) {
@@ -82626,13 +83307,6 @@ static long    G_STATIC_SEQ = 0;
 static int     G_PARSE_DEPTH = 0;
 #define S2_MAX_PARSE_DEPTH 160
 
-void parse_reset(void) {
-  CUR_FN = NULL;
-  CUR_FRAME = 0;
-  G_STATIC_SEQ = 0;
-  G_PARSE_DEPTH = 0;
-}
-
 typedef struct S2Ctrl {
   int     is_switch;
   int     break_lbl;
@@ -82646,6 +83320,7 @@ typedef struct S2Ctrl {
 } S2Ctrl;
 
 static S2Ctrl G_CTRL[64];
+static S2Ctrl G_CTRL_DUMMY;
 static int    G_NCTRL = 0;
 
 typedef struct S2GotoLbl {
@@ -82656,6 +83331,15 @@ typedef struct S2GotoLbl {
 
 static S2GotoLbl G_GLBLS[256];
 static int       G_NGLBLS = 0;
+
+void parse_reset(void) {
+  CUR_FN = NULL;
+  CUR_FRAME = 0;
+  G_STATIC_SEQ = 0;
+  G_PARSE_DEPTH = 0;
+  G_NCTRL = 0;
+  G_NGLBLS = 0;
+}
 
 /* ---- Token Cursor Helpers ------------------------------------------------ */
 
@@ -82738,10 +83422,19 @@ static int new_lbl(void) {
 
 static void ir_emit(int op, s2_i64 a, s2_i64 b, s2_i64 c) {
   S2Op *o;
-  if (!CUR_FN) return;
+  if (!CUR_FN || G_HAD_ERR) return;
+#ifdef S2_EMBEDDED
+  if (CUR_FN->nops >= 262144L) {
+    s2_die("function IR size limit exceeded");
+    return;
+  }
+#endif
   if (CUR_FN->nops >= CUR_FN->cops) {
-    CUR_FN->cops = CUR_FN->cops ? CUR_FN->cops * 2 : 256;
-    CUR_FN->ops = (S2Op *)s2_realloc(CUR_FN->ops, CUR_FN->cops * (long)sizeof(S2Op));
+    long nc = CUR_FN->cops ? CUR_FN->cops * 2 : 256;
+    S2Op *np = (S2Op *)s2_realloc(CUR_FN->ops, nc * (long)sizeof(S2Op));
+    if (!np) return;
+    CUR_FN->ops = np;
+    CUR_FN->cops = nc;
   }
   o = &CUR_FN->ops[CUR_FN->nops++];
   o->op = op; o->a = a; o->b = b; o->c = c;
@@ -82763,17 +83456,24 @@ static long alloc_local_slot(long sz, long al) {
 static long add_call_sig(int nargs, int nfixed, int is_vararg, int ret_kind, const unsigned char *akinds) {
   long sid, aoff;
   S2CallSig *cs;
+  if (G_HAD_ERR) return 0;
   if (G_NARG_KINDS + nargs > G_CARG_KINDS) {
-    G_CARG_KINDS = G_CARG_KINDS ? G_CARG_KINDS * 2 + nargs : 512 + nargs;
-    G_ARG_KINDS = (unsigned char *)s2_realloc(G_ARG_KINDS, G_CARG_KINDS);
+    long nc = G_CARG_KINDS ? G_CARG_KINDS * 2 + nargs : 512 + nargs;
+    unsigned char *np = (unsigned char *)s2_realloc(G_ARG_KINDS, nc);
+    if (!np) return 0;
+    G_ARG_KINDS = np;
+    G_CARG_KINDS = nc;
   }
   aoff = G_NARG_KINDS;
   if (nargs > 0) memcpy(G_ARG_KINDS + aoff, akinds, (size_t)nargs);
   G_NARG_KINDS += nargs;
 
   if (G_NCALL_SIGS >= G_CCALL_SIGS) {
-    G_CCALL_SIGS = G_CCALL_SIGS ? G_CCALL_SIGS * 2 : 256;
-    G_CALL_SIGS = (S2CallSig *)s2_realloc(G_CALL_SIGS, G_CCALL_SIGS * (long)sizeof(S2CallSig));
+    long nc = G_CCALL_SIGS ? G_CCALL_SIGS * 2 : 256;
+    S2CallSig *np = (S2CallSig *)s2_realloc(G_CALL_SIGS, nc * (long)sizeof(S2CallSig));
+    if (!np) return 0;
+    G_CALL_SIGS = np;
+    G_CCALL_SIGS = nc;
   }
   sid = G_NCALL_SIGS++;
   cs = &G_CALL_SIGS[sid];
@@ -82790,7 +83490,10 @@ static int find_or_add_goto_lbl(const char *name) {
   for (i = 0; i < G_NGLBLS; i++) {
     if (strcmp(G_GLBLS[i].name, name) == 0) return i;
   }
-  if (G_NGLBLS >= 256) s2_die("too many goto labels in function");
+  if (G_NGLBLS >= 256) {
+    s2_die("too many goto labels in function");
+    return 0;
+  }
   G_GLBLS[G_NGLBLS].name = s2_strdup(name);
   G_GLBLS[G_NGLBLS].lbl = new_lbl();
   G_GLBLS[G_NGLBLS].defined = 0;
@@ -82813,6 +83516,8 @@ static void    parse_stmt(void);
 static void    parse_compound(int push_scope);
 static void    parse_local_init(S2Type *t, long base_off);
 static void    parse_global_init(S2Type *t, long base_off);
+static long    count_array_init_len(S2Type *elem_ty);
+static S2Type *parse_struct_or_union(int is_union);
 
 static int is_type_start_tok(S2Tok *t) {
   int k = t->kind;
@@ -82890,10 +83595,10 @@ static s2_i64 ce_primary(void) {
       S2Tok *ft;
       long foff = 0;
       S2Field *f;
-      if (tk() != S2TK_IDENT) s2_die("expected field name in offsetof");
+      if (tk() != S2TK_IDENT) { s2_die("expected field name in offsetof"); return 0; }
       ft = adv();
       f = ty_find_field(st, ft->sval, &foff);
-      if (!f) s2_die2("offsetof: unknown field ", ft->sval);
+      if (!f) { s2_die2("offsetof: unknown field ", ft->sval); return 0; }
       off += (s2_i64)foff;
       st = f->type;
       while (consume('[')) {
@@ -82915,7 +83620,9 @@ static s2_i64 ce_primary(void) {
   return 0;
 }
 
-static s2_i64 ce_unary(void) {
+static s2_i64 ce_unary(void);
+
+static s2_i64 ce_unary_inner(void) {
   handle_pragmas();
   if (consume('+')) return ce_unary();
   if (consume('-')) return -ce_unary();
@@ -82944,13 +83651,32 @@ static s2_i64 ce_unary(void) {
   return ce_primary();
 }
 
+static s2_i64 ce_unary(void) {
+  s2_i64 r;
+  if (G_HAD_ERR) return 0;
+  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {
+    G_PARSE_DEPTH--;
+    s2_die("constant expression nesting too deep");
+    return 0;
+  }
+  r = ce_unary_inner();
+  G_PARSE_DEPTH--;
+  return r;
+}
+
 static s2_i64 ce_mul(void) {
   s2_i64 l = ce_unary();
   for (;;) {
     if (consume('*')) l = l * ce_unary();
-    else if (consume('/')) { s2_i64 r = ce_unary(); if (!r) s2_die("const div by zero"); l = l / r; }
-    else if (consume('%')) { s2_i64 r = ce_unary(); if (!r) s2_die("const mod by zero"); l = l % r; }
-    else break;
+    else if (consume('/')) {
+      s2_i64 r = ce_unary();
+      if (!r) { s2_die("const div by zero"); return 0; }
+      l = (r == -1) ? (s2_i64)((s2_u64)0 - (s2_u64)l) : (l / r);
+    } else if (consume('%')) {
+      s2_i64 r = ce_unary();
+      if (!r) { s2_die("const mod by zero"); return 0; }
+      l = (r == -1) ? 0 : (l % r);
+    } else break;
   }
   return l;
 }
@@ -83017,7 +83743,7 @@ static s2_i64 parse_const_expr(void) { return ce_cond(); }
 
 /* ---- Struct, Union, Enum & Declarator Parsing ---------------------------- */
 
-static S2Type *parse_struct_or_union(int is_union) {
+static S2Type *parse_struct_or_union_inner(int is_union) {
   char *tag = NULL;
   S2Type *st = NULL;
   if (tk() == S2TK_IDENT) {
@@ -83025,7 +83751,7 @@ static S2Type *parse_struct_or_union(int is_union) {
   }
   skip_attrs();
   if (tk() != '{') {
-    if (!tag) s2_die("expected struct/union tag or body");
+    if (!tag) { s2_die("expected struct/union tag or body"); return S2T_INT; }
     st = find_tag(tag);
     if (!st) {
       st = ty_new(is_union ? TY_UNION : TY_STRUCT);
@@ -83063,11 +83789,17 @@ static S2Type *parse_struct_or_union(int is_union) {
       btype = parse_decl_specs(&dummy1, &dummy2, &dummy3);
       /* Anonymous struct/union member: `union { int i; double d; };` */
       if (tk() == ';') {
-        S2Field *f = (S2Field *)s2_alloc((long)sizeof(S2Field));
-        long fsz = ty_size(btype);
-        long fal = ty_align(btype);
-        if (G_PACK_ALIGN > 0 && fal > G_PACK_ALIGN) fal = G_PACK_ALIGN;
+        S2Field *f;
+        long fsz, fal;
         adv();
+        if (!btype || !btype->is_complete) {
+          s2_die("incomplete anonymous member in struct/union");
+          continue;
+        }
+        f = (S2Field *)s2_alloc((long)sizeof(S2Field));
+        fsz = ty_size(btype);
+        fal = ty_align(btype);
+        if (G_PACK_ALIGN > 0 && fal > G_PACK_ALIGN) fal = G_PACK_ALIGN;
         cur_bf_unit = 0;
         if (!is_union) {
           long rem = cur_off % fal;
@@ -83097,11 +83829,19 @@ static S2Type *parse_struct_or_union(int is_union) {
         }
         if (consume(':')) {
           bw = (int)parse_const_expr();
-          if (bw < 0 || bw > 64) s2_die("invalid bitfield width");
+          if (bw < 0 || bw > 64) { s2_die("invalid bitfield width"); bw = 1; }
         }
         skip_attrs();
+        if (!ftype || (!ftype->is_complete && !(ftype->kind == TY_ARRAY && ftype->arr_len < 0))) {
+          s2_die("incomplete member type in struct/union");
+          ftype = S2T_INT;
+        }
         fsz = ty_size(ftype);
         fal = ty_align(ftype);
+        if (bw >= 0 && fsz > 0 && bw > (int)(fsz * 8)) {
+          s2_die("bitfield width exceeds type size");
+          bw = (int)(fsz * 8);
+        }
         if (G_PACK_ALIGN > 0 && fal > G_PACK_ALIGN) fal = G_PACK_ALIGN;
         f = (S2Field *)s2_alloc((long)sizeof(S2Field));
         f->name = fname;
@@ -83168,6 +83908,19 @@ static S2Type *parse_struct_or_union(int is_union) {
   }
   skip_attrs();
   return st;
+}
+
+static S2Type *parse_struct_or_union(int is_union) {
+  S2Type *r;
+  if (G_HAD_ERR) return S2T_INT;
+  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {
+    G_PARSE_DEPTH--;
+    s2_die("struct/union nesting too deep");
+    return S2T_INT;
+  }
+  r = parse_struct_or_union_inner(is_union);
+  G_PARSE_DEPTH--;
+  return r;
 }
 
 static S2Type *parse_enum(void) {
@@ -83247,7 +84000,10 @@ static S2Type *parse_type_suffix(S2Type *base) {
   if (consume('[')) {
     long len = -1;
     while (tk() == S2KW_CONST || tk() == S2KW_VOLATILE || tk() == S2KW_RESTRICT || tk() == S2KW_STATIC) adv();
-    if (tk() != ']') len = (long)parse_const_expr();
+    if (tk() != ']') {
+      len = (long)parse_const_expr();
+      if (len < 0) { s2_die("negative array size"); len = 0; }
+    }
     expect(']', "expected ']' in array declarator");
     base = parse_type_suffix(base);
     return ty_array(base, len);
@@ -83294,7 +84050,7 @@ static S2Type *parse_type_suffix(S2Type *base) {
   return base;
 }
 
-static S2Type *parse_declarator(S2Type *base, char **out_name) {
+static S2Type *parse_declarator_inner(S2Type *base, char **out_name) {
   /* Pointers */
   for (;;) {
     skip_attrs();
@@ -83342,6 +84098,19 @@ static S2Type *parse_declarator(S2Type *base, char **out_name) {
   base = parse_type_suffix(base);
   skip_attrs();
   return base;
+}
+
+static S2Type *parse_declarator(S2Type *base, char **out_name) {
+  S2Type *r;
+  if (G_HAD_ERR) return base ? base : S2T_INT;
+  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {
+    G_PARSE_DEPTH--;
+    s2_die("declarator nesting too deep");
+    return base ? base : S2T_INT;
+  }
+  r = parse_declarator_inner(base, out_name);
+  G_PARSE_DEPTH--;
+  return r;
 }
 
 static S2Type *parse_type_name(void) {
@@ -83430,23 +84199,45 @@ static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
     return S2T_ULONG;
   }
   if (tk() == S2KW_OFFSETOF) {
-    s2_i64 off = parse_const_expr();
+    s2_i64 off = ce_primary();
     ir_emit(IR_IMM, off, 0, 0);
     return S2T_SIZE;
   }
-  if (consume('(')) {
-    int lv2 = 0;
-    S2Field *bf2 = NULL;
-    S2Type *t = parse_unary(&lv2, &bf2);
-    if (consume(')')) {
-      *is_lval = lv2;
-      *out_bf = bf2;
+  if (tk() == '(') {
+    long save = G_POS;
+    adv();
+    if (is_type_start()) {
+      S2Type *ct = parse_type_name();
+      if (consume(')') && tk() == '{') {
+        /* C99 Compound literal in primary position so postfix . -> [] ++ -- work! */
+        long slot;
+        if (ct->kind == TY_ARRAY && ct->arr_len < 0) {
+          ct->arr_len = count_array_init_len(ct->base);
+          ct->size = ct->arr_len * ty_size(ct->base);
+          ct->is_complete = 1;
+        }
+        slot = alloc_local_slot(ty_size(ct), ty_align(ct));
+        parse_local_init(ct, slot);
+        ir_emit(IR_LEA_LOCAL, slot, 0, 0);
+        *is_lval = 1;
+        return ct;
+      }
+      G_POS = save + 1;
+    }
+    {
+      int lv2 = 0;
+      S2Field *bf2 = NULL;
+      S2Type *t = parse_unary(&lv2, &bf2);
+      if (consume(')')) {
+        *is_lval = lv2;
+        *out_bf = bf2;
+        return t;
+      }
+      t = parse_assign_from(t, lv2, bf2);
+      while (consume(',')) t = parse_assign();
+      expect(')', "expected ')' in parenthesized expression");
       return t;
     }
-    t = parse_assign_from(t, lv2, bf2);
-    while (consume(',')) t = parse_assign();
-    expect(')', "expected ')' in parenthesized expression");
-    return t;
   }
   if (tk() == S2TK_IDENT) {
     S2Tok *t = adv();
@@ -83545,6 +84336,7 @@ static S2Type *parse_va_builtin(int kind) {
     expect(',', "expected ',' in __builtin_va_arg");
     rt = parse_type_name();
     expect(')', "expected ')' after __builtin_va_arg");
+    if (ty_is_agg(rt)) { s2_die("va_arg with struct/union type is not supported"); return S2T_INT; }
     ir_emit(IR_VA_ARG, rt->kind, 0, 0);
     return rt;
   }
@@ -83557,15 +84349,13 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
 
   if (tk() == S2KW_VA_START || tk() == S2KW_VA_COPY || tk() == S2KW_VA_ARG) {
     *is_lval = 0; *out_bf = NULL;
-    return parse_va_builtin(tk());
-  }
-
-  /* Detect direct function call `ident(...)` for direct IR_CALL! */
-  if (tk() == S2TK_IDENT && pk_at(1)->kind == '(') {
+    t = parse_va_builtin(tk());
+  } else if (tk() == S2TK_IDENT && pk_at(1)->kind == '(') {
     S2Local *loc = find_local(pk()->sval);
     if (!loc) {
       long gid = find_global(pk()->sval);
       if (gid < 0) gid = add_global(pk()->sval, ty_func(S2T_INT), 0, 1);
+      if (G_HAD_ERR || !G_GLOBS) return S2T_INT;
       if (G_GLOBS[gid].is_func) {
         direct_gid = gid;
         t = G_GLOBS[gid].type;
@@ -83595,7 +84385,7 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
         if (*is_lval) { emit_rval_load(t, *out_bf); *is_lval = 0; *out_bf = NULL; }
         ir_emit(IR_PUSH, 0, 0, 0); /* push function pointer BEFORE args */
         if (ft->kind == TY_PTR && ft->base && ft->base->kind == TY_FUNC) ft = ft->base;
-        if (ft->kind != TY_FUNC) s2_die("called object is not a function");
+        if (ft->kind != TY_FUNC) { s2_die("called object is not a function"); return S2T_INT; }
       }
       nfixed = (ft->nparams >= 0) ? ft->nparams : -1;
       is_va = (ft->is_vararg || ft->nparams < 0);
@@ -83604,6 +84394,7 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
         for (;;) {
           S2Type *at = parse_assign();
           at = ty_decay(at);
+          if (ty_is_agg(at)) { s2_die("passing structs/unions by value is not supported"); break; }
           if (pr) {
             emit_cast_if(at, pr->type);
             at = pr->type;
@@ -83613,7 +84404,7 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
             if (at->kind == TY_FLOAT) { emit_cast_if(at, S2T_DOUBLE); at = S2T_DOUBLE; }
             else if (ty_is_int(at) && ty_size(at) < 4) { emit_cast_if(at, S2T_INT); at = S2T_INT; }
           }
-          if (nargs >= 64) s2_die("too many function arguments (max 64)");
+          if (nargs >= 64) { s2_die("too many function arguments (max 64)"); break; }
           if (at->kind == TY_FLOAT) akinds[nargs] = ARG_FLT;
           else if (at->kind == TY_DOUBLE) akinds[nargs] = ARG_DBL;
           else akinds[nargs] = ARG_GP;
@@ -83662,19 +84453,19 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
         ir_emit(IR_BINOP, '+', S2T_SIZE->kind, 0);
         t = elem;
       } else if (it->kind == TY_PTR || it->kind == TY_ARRAY) {
-        /* 2[arr] rare form */
+        /* 2[arr] rare form: stack has index (V1), V0 has base ptr */
         elem = it->base;
         esz = ty_size(elem);
-        /* Swap: stack has index (V1), V0 has base ptr */
-        ir_emit(IR_POP_V1, 0, 0, 0);
-        /* Wait: simpler to push ptr, move index... rare in C, handle cleanly */
-        ir_emit(IR_PUSH, 0, 0, 0);
-        /* For completeness */
-        if (esz != 1) s2_die("unsupported inverted non-byte subscript");
-        ir_emit(IR_BINOP, '+', S2T_SIZE->kind, 0);
+        if (t->kind != TY_LONG) ir_emit(IR_CAST, t->kind, TY_LONG, 1);
+        if (esz != 1 && G_TARGET != TGT_WASM32) {
+          s2_die("unsupported inverted non-byte subscript");
+          return S2T_INT;
+        }
+        ir_emit(IR_BINOP, '+', S2T_SIZE->kind, (esz > 1) ? esz : 0);
         t = elem;
       } else {
         s2_die("subscripted value is neither array nor pointer");
+        return S2T_INT;
       }
       *is_lval = 1;
       *out_bf = NULL;
@@ -83687,16 +84478,16 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
       long foff = 0;
       S2Field *f;
       adv();
-      if (tk() != S2TK_IDENT) s2_die("expected member name");
+      if (tk() != S2TK_IDENT) { s2_die("expected member name"); return S2T_INT; }
       ft = adv();
       if (is_arr) {
         if (*is_lval && t->kind != TY_ARRAY) emit_rval_load(t, *out_bf);
-        if (t->kind != TY_PTR && t->kind != TY_ARRAY) s2_die("'->' requires pointer to struct/union");
+        if (t->kind != TY_PTR && t->kind != TY_ARRAY) { s2_die("'->' requires pointer to struct/union"); return S2T_INT; }
         t = t->base;
       }
-      if (!ty_is_agg(t)) s2_die("member access on non-struct/union");
+      if (!ty_is_agg(t)) { s2_die("member access on non-struct/union"); return S2T_INT; }
       f = ty_find_field(t, ft->sval, &foff);
-      if (!f) s2_die2("unknown struct/union member: ", ft->sval);
+      if (!f) { s2_die2("unknown struct/union member: ", ft->sval); return S2T_INT; }
       if (foff != 0) {
         ir_emit(IR_PUSH, 0, 0, 0);
         ir_emit(IR_IMM, foff, 0, 0);
@@ -83710,11 +84501,15 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
 
     if (tk() == S2TK_INC || tk() == S2TK_DEC) {
       int op = (tk() == S2TK_INC) ? '+' : '-';
-      long step = (t->kind == TY_PTR) ? ty_size(t->base) : 1;
+      long esz = (t->kind == TY_PTR) ? ty_size(t->base) : 1;
+      long step = (esz > 0) ? esz : 1;
+      long old_slot;
       adv();
-      if (!*is_lval) s2_die("postfix ++/-- requires lvalue");
+      if (!*is_lval) { s2_die("postfix ++/-- requires lvalue"); return S2T_INT; }
+      old_slot = alloc_local_slot(8, 8);
       ir_emit(IR_PUSH, 0, 0, 0);               /* push addr */
       emit_rval_load(t, *out_bf);              /* V0 = old */
+      ir_emit(IR_SAVE_LOCAL, old_slot, 0, 0);  /* save exact lossless old */
       ir_emit(IR_PUSH, 0, 0, 0);               /* push old */
       if (ty_is_flt(t)) {
         s2_u64 one = (t->kind == TY_FLOAT) ? (s2_u64)0x3F800000UL : S2_U64_C(0x3FF00000UL, 0UL);
@@ -83726,17 +84521,10 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
       if (*out_bf && (*out_bf)->bit_w > 0) {
         ir_emit(IR_BF_STORE, (*out_bf)->bit_off, (*out_bf)->bit_w, t->kind);
       } else {
-        ir_emit(IR_STORE, t->kind, 0, 0);      /* *addr = new; V0 = new */
+        ir_emit(IR_STORE, t->kind, 0, 0);      /* *addr = new */
       }
-      /* Restore old = new -/+ step */
-      ir_emit(IR_PUSH, 0, 0, 0);
-      if (ty_is_flt(t)) {
-        s2_u64 one = (t->kind == TY_FLOAT) ? (s2_u64)0x3F800000UL : S2_U64_C(0x3FF00000UL, 0UL);
-        ir_emit(IR_IMM, (s2_i64)one, 0, 0);
-      } else {
-        ir_emit(IR_IMM, step, 0, 0);
-      }
-      ir_emit(IR_BINOP, (op == '+') ? '-' : '+', t->kind, 0);
+      ir_emit(IR_LEA_LOCAL, old_slot, 0, 0);
+      ir_emit(IR_LOAD, TY_LONG, 0, 0);         /* V0 = exact lossless old! */
       *is_lval = 0;
       *out_bf = NULL;
       continue;
@@ -83751,7 +84539,7 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
   return t;
 }
 
-static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
+static S2Type *parse_unary_inner(int *is_lval, S2Field **out_bf) {
   handle_pragmas();
   sync_err_loc();
   *is_lval = 0;
@@ -83761,7 +84549,7 @@ static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
     int lv = 0;
     S2Field *bf = NULL;
     S2Type *t = parse_unary(&lv, &bf);
-    if (!lv && t->kind != TY_FUNC && t->kind != TY_ARRAY) s2_die("operand of '&' must be an lvalue");
+    if (!lv && t->kind != TY_FUNC && t->kind != TY_ARRAY) { s2_die("operand of '&' must be an lvalue"); return ty_ptr(S2T_INT); }
     *is_lval = 0;
     return ty_ptr(t);
   }
@@ -83770,7 +84558,8 @@ static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
     S2Field *bf = NULL;
     S2Type *t = parse_unary(&lv, &bf);
     if (lv && t->kind != TY_ARRAY) emit_rval_load(t, bf);
-    if (t->kind != TY_PTR && t->kind != TY_ARRAY) s2_die("cannot dereference non-pointer");
+    if (t->kind == TY_FUNC) { *is_lval = 0; return t; }
+    if (t->kind != TY_PTR && t->kind != TY_ARRAY) { s2_die("cannot dereference non-pointer"); return S2T_INT; }
     *is_lval = 1;
     return t->base;
   }
@@ -83809,11 +84598,12 @@ static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
     int op = (tk() == S2TK_INC) ? '+' : '-';
     int lv = 0; S2Field *bf = NULL;
     S2Type *t;
-    long step;
+    long esz, step;
     adv();
     t = parse_unary(&lv, &bf);
-    if (!lv) s2_die("prefix ++/-- requires lvalue");
-    step = (t->kind == TY_PTR) ? ty_size(t->base) : 1;
+    if (!lv) { s2_die("prefix ++/-- requires lvalue"); return S2T_INT; }
+    esz = (t->kind == TY_PTR) ? ty_size(t->base) : 1;
+    step = (esz > 0) ? esz : 1;
     ir_emit(IR_PUSH, 0, 0, 0); /* push addr */
     emit_rval_load(t, bf);     /* V0 = old */
     ir_emit(IR_PUSH, 0, 0, 0); /* push old */
@@ -83836,18 +84626,22 @@ static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
       if (is_type_start()) {
         S2Type *t = parse_type_name();
         expect(')', "expected ')' after sizeof(type)");
-        ir_emit(IR_IMM, ty_size(t), 0, 0);
-        return S2T_SIZE;
+        if (tk() != '{') {
+          ir_emit(IR_IMM, ty_size(t), 0, 0);
+          return S2T_SIZE;
+        }
       }
       G_POS = save;
     }
     {
       long save_ops = CUR_FN ? CUR_FN->nops : 0;
       long save_ro = G_RODATA.len;
+      long save_fr = CUR_FRAME;
       int lv = 0; S2Field *bf = NULL;
       S2Type *t = parse_unary(&lv, &bf);
       if (CUR_FN) CUR_FN->nops = save_ops;
       G_RODATA.len = save_ro;
+      CUR_FRAME = save_fr;
       ir_emit(IR_IMM, ty_size(t), 0, 0);
       return S2T_SIZE;
     }
@@ -83858,16 +84652,8 @@ static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
     if (is_type_start()) {
       S2Type *t = parse_type_name();
       if (consume(')')) {
-        /* Compound literal: `(Type){ ... }` */
-        if (tk() == '{') {
-          long slot = alloc_local_slot(ty_size(t), ty_align(t));
-          parse_local_init(t, slot);
-          ir_emit(IR_LEA_LOCAL, slot, 0, 0);
-          *is_lval = 1;
-          return t;
-        }
-        /* Cast: `(Type)expr` */
-        {
+        if (tk() != '{') {
+          /* Cast: `(Type)expr` (compound literals `(Type){...}` handled in parse_primary!) */
           int lv = 0; S2Field *bf = NULL;
           S2Type *from = parse_unary(&lv, &bf);
           if (lv) emit_rval_load(from, bf);
@@ -83880,6 +84666,20 @@ static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
     G_POS = save;
   }
   return parse_postfix(is_lval, out_bf);
+}
+
+static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
+  S2Type *r;
+  if (G_HAD_ERR) { *is_lval = 0; *out_bf = NULL; return S2T_INT; }
+  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {
+    G_PARSE_DEPTH--;
+    s2_die("expression nesting too deep");
+    *is_lval = 0; *out_bf = NULL;
+    return S2T_INT;
+  }
+  r = parse_unary_inner(is_lval, out_bf);
+  G_PARSE_DEPTH--;
+  return r;
 }
 
 static S2Type *parse_expr_lval(int *is_lval, S2Field **out_bf) {
@@ -84186,7 +84986,16 @@ static S2Type *parse_cond_from(S2Type *ct) {
 }
 
 static S2Type *parse_cond(void) {
-  return parse_cond_from(parse_rval_unary());
+  S2Type *r;
+  if (G_HAD_ERR) return S2T_INT;
+  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {
+    G_PARSE_DEPTH--;
+    s2_die("expression nesting too deep");
+    return S2T_INT;
+  }
+  r = parse_cond_from(parse_rval_unary());
+  G_PARSE_DEPTH--;
+  return r;
 }
 
 static int is_assign_op(int k) {
@@ -84283,8 +85092,10 @@ static S2Type *s2_parse_expr(void) {
 /* ---- Local Initializer Parsing ------------------------------------------- */
 
 static void parse_local_init_inner(S2Type *t, long base_off) {
-  /* String literal initializing char array */
-  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) && tk() == S2TK_STR) {
+  /* String literal initializing char array (bare or `{ "str" }`) */
+  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) &&
+      (tk() == S2TK_STR || (tk() == '{' && pk_at(1)->kind == S2TK_STR))) {
+    int br = consume('{');
     S2Tok *s = adv();
     long n = s->slen + 1;
     long maxn = (t->arr_len >= 0) ? t->arr_len : n;
@@ -84295,6 +85106,7 @@ static void parse_local_init_inner(S2Type *t, long base_off) {
     ir_emit(IR_PUSH, 0, 0, 0);
     ir_emit(IR_LEA_RO, ro_off, 0, 0);
     ir_emit(IR_MEMCPY, n, 0, 0);
+    if (br) { consume(','); expect('}', "expected '}' closing string initializer"); }
     return;
   }
 
@@ -84302,12 +85114,14 @@ static void parse_local_init_inner(S2Type *t, long base_off) {
     int braced = consume('{');
     long idx = 0;
     long esz = ty_size(t->base);
+    if (t->arr_len < 0) { s2_die("cannot initialize incomplete array"); return; }
     if (braced && consume('}')) return;
-    while (tk() != '}' && tk() != S2TK_EOF) {
+    while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {
       if (consume('[')) {
         idx = (long)parse_const_expr();
         expect(']', "expected ']' in array designator");
         expect('=', "expected '=' after array designator");
+        if (idx < 0) { s2_die("negative array designator index"); return; }
       }
       if (t->arr_len >= 0 && idx >= t->arr_len) break;
       parse_local_init_inner(t->base, base_off + idx * esz);
@@ -84339,10 +85153,10 @@ static void parse_local_init_inner(S2Type *t, long base_off) {
           S2Tok *ft;
           long foff = 0;
           S2Field *df;
-          if (tk() != S2TK_IDENT) s2_die("expected field designator");
+          if (tk() != S2TK_IDENT) { s2_die("expected field designator"); return; }
           ft = adv();
           df = ty_find_field(t, ft->sval, &foff);
-          if (!df) s2_die2("unknown field designator: ", ft->sval);
+          if (!df) { s2_die2("unknown field designator: ", ft->sval); return; }
           expect('=', "expected '=' after field designator");
           if (df->bit_w > 0) {
             S2Type *rt;
@@ -84403,6 +85217,8 @@ static void parse_local_init(S2Type *t, long base_off) {
 static void gdata_write_val(long off, S2Type *t, s2_u64 v) {
   long sz = ty_size(t);
   long i;
+  if (G_HAD_ERR || !G_DATA.d || off < 0 || sz < 0 || off + sz > G_DATA.len) return;
+  if (t->kind == TY_BOOL) v = v ? (s2_u64)1 : (s2_u64)0;
   for (i = 0; i < sz; i++) {
     G_DATA.d[off + i] = (unsigned char)((v >> (i * 8)) & (s2_u64)255);
   }
@@ -84412,13 +85228,13 @@ static void gdata_write_val(long off, S2Type *t, s2_u64 v) {
 static void parse_global_scalar(S2Type *t, long off) {
   int braced = consume('{');
   int neg = 0;
-  /* Strip leading casts like (void *)0 or (char *)"abc" or (unsigned long)... */
+  /* Strip leading pointer casts like (void *)0 or (char *)"abc"; leave scalar casts for ce_unary! */
   while (tk() == '(') {
     long save = G_POS;
     adv();
     if (is_type_start()) {
-      parse_type_name();
-      if (consume(')')) continue;
+      S2Type *ct = parse_type_name();
+      if (consume(')') && ct->kind == TY_PTR) continue;
     }
     G_POS = save;
     break;
@@ -84519,13 +85335,17 @@ static long count_array_init_len(S2Type *elem_ty) {
   if (tk() == S2TK_STR && (elem_ty->kind == TY_CHAR || elem_ty->kind == TY_UCHAR)) {
     return pk()->slen + 1;
   }
+  if (tk() == '{' && pk_at(1)->kind == S2TK_STR && (elem_ty->kind == TY_CHAR || elem_ty->kind == TY_UCHAR)) {
+    return pk_at(1)->slen + 1;
+  }
   if (!consume('{')) { G_POS = save; return 1; }
-  while (tk() != '}' && tk() != S2TK_EOF) {
+  while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {
     int depth = 0;
     if (consume('[')) {
       cur_idx = (long)parse_const_expr();
       expect(']', "expected ']'");
       expect('=', "expected '='");
+      if (cur_idx < 0) { s2_die("negative array designator index"); G_POS = save; return 1; }
     }
     /* Skip one element expression or nested { ... } */
     while (tk() != S2TK_EOF) {
@@ -84549,24 +85369,34 @@ static long count_array_init_len(S2Type *elem_ty) {
 }
 
 static void parse_global_init(S2Type *t, long base_off) {
-  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) && tk() == S2TK_STR) {
+  if (G_HAD_ERR) return;
+  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) &&
+      (tk() == S2TK_STR || (tk() == '{' && pk_at(1)->kind == S2TK_STR))) {
+    int br = consume('{');
     S2Tok *s = adv();
     long n = s->slen + 1;
-    long maxn = (t->arr_len >= 0) ? t->arr_len : n;
+    long maxn;
+    if (t->arr_len < 0) { s2_die("cannot initialize incomplete array"); return; }
+    maxn = t->arr_len;
     if (n > maxn) n = maxn;
-    memcpy(G_DATA.d + base_off, s->sval, (size_t)(n > s->slen ? s->slen : n));
+    if (!G_HAD_ERR && G_DATA.d && base_off >= 0 && base_off + (n > s->slen ? s->slen : n) <= G_DATA.len) {
+      memcpy(G_DATA.d + base_off, s->sval, (size_t)(n > s->slen ? s->slen : n));
+    }
+    if (br) { consume(','); expect('}', "expected '}' closing global string initializer"); }
     return;
   }
   if (t->kind == TY_ARRAY) {
     int braced = consume('{');
     long idx = 0;
     long esz = ty_size(t->base);
+    if (t->arr_len < 0) { s2_die("cannot initialize incomplete array"); return; }
     if (braced && consume('}')) return;
-    while (tk() != '}' && tk() != S2TK_EOF) {
+    while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {
       if (consume('[')) {
         idx = (long)parse_const_expr();
         expect(']', "expected ']' in global array designator");
         expect('=', "expected '=' after global array designator");
+        if (idx < 0) { s2_die("negative array designator index"); return; }
       }
       if (t->arr_len >= 0 && idx >= t->arr_len) break;
       parse_global_init(t->base, base_off + idx * esz);
@@ -84582,15 +85412,15 @@ static void parse_global_init(S2Type *t, long base_off) {
     int braced = consume('{');
     S2Field *f = t->fields;
     if (braced && consume('}')) return;
-    while (tk() != '}' && tk() != S2TK_EOF) {
+    while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {
       if (consume('.')) {
         S2Tok *ft;
         long foff = 0;
         S2Field *df;
-        if (tk() != S2TK_IDENT) s2_die("expected field designator");
+        if (tk() != S2TK_IDENT) { s2_die("expected field designator"); return; }
         ft = adv();
         df = ty_find_field(t, ft->sval, &foff);
-        if (!df) s2_die2("unknown field designator: ", ft->sval);
+        if (!df) { s2_die2("unknown field designator: ", ft->sval); return; }
         expect('=', "expected '=' after field designator");
         if (df->bit_w > 0) {
           s2_u64 bv = (s2_u64)parse_const_expr();
@@ -84633,7 +85463,12 @@ static void parse_global_init(S2Type *t, long base_off) {
 
 static S2Ctrl *ctrl_push(int is_switch) {
   S2Ctrl *cf;
-  if (G_NCTRL >= 64) s2_die("control flow nesting too deep");
+  if (G_NCTRL >= 64) {
+    s2_die("control flow nesting too deep");
+    memset(&G_CTRL_DUMMY, 0, sizeof(S2Ctrl));
+    G_CTRL_DUMMY.def_lbl = -1;
+    return &G_CTRL_DUMMY;
+  }
   cf = &G_CTRL[G_NCTRL++];
   memset(cf, 0, sizeof(S2Ctrl));
   cf->is_switch = is_switch;
@@ -84641,6 +85476,10 @@ static S2Ctrl *ctrl_push(int is_switch) {
   cf->cont_lbl = is_switch ? -1 : new_lbl();
   cf->def_lbl = -1;
   return cf;
+}
+
+static void ctrl_pop(S2Ctrl *cf) {
+  if (cf != &G_CTRL_DUMMY && G_NCTRL > 0) G_NCTRL--;
 }
 
 static void parse_local_decl(void) {
@@ -84716,7 +85555,7 @@ static void parse_local_decl(void) {
   expect(';', "expected ';' after local declaration");
 }
 
-static void parse_stmt(void) {
+static void parse_stmt_inner(void) {
   handle_pragmas();
   sync_err_loc();
 
@@ -84729,6 +85568,7 @@ static void parse_stmt(void) {
     int gi;
     adv(); /* consume ':' */
     gi = find_or_add_goto_lbl(nm);
+    if (G_HAD_ERR) return;
     G_GLBLS[gi].defined = 1;
     ir_lbl(G_GLBLS[gi].lbl);
     parse_stmt();
@@ -84741,7 +85581,7 @@ static void parse_stmt(void) {
     expect('(', "expected '(' after if");
     ct = ty_decay(s2_parse_expr());
     expect(')', "expected ')' after if condition");
-    ir_emit(IR_JZ, l_else, ty_is_flt(ct) ? 1 : 0, 0);
+    ir_emit(IR_JZ, l_else, ty_is_flt(ct) ? ct->kind : 0, 0);
     parse_stmt();
     if (consume(S2KW_ELSE)) {
       int l_end = new_lbl();
@@ -84762,11 +85602,11 @@ static void parse_stmt(void) {
     expect('(', "expected '(' after while");
     ct = ty_decay(s2_parse_expr());
     expect(')', "expected ')' after while condition");
-    ir_emit(IR_JZ, cf->break_lbl, ty_is_flt(ct) ? 1 : 0, 0);
+    ir_emit(IR_JZ, cf->break_lbl, ty_is_flt(ct) ? ct->kind : 0, 0);
     parse_stmt();
     ir_emit(IR_JMP, cf->cont_lbl, 0, 0);
     ir_lbl(cf->break_lbl);
-    G_NCTRL--;
+    ctrl_pop(cf);
     return;
   }
 
@@ -84782,9 +85622,9 @@ static void parse_stmt(void) {
     ct = ty_decay(s2_parse_expr());
     expect(')', "expected ')' after do-while condition");
     expect(';', "expected ';' after do-while");
-    ir_emit(IR_JNZ, l_top, ty_is_flt(ct) ? 1 : 0, 0);
+    ir_emit(IR_JNZ, l_top, ty_is_flt(ct) ? ct->kind : 0, 0);
     ir_lbl(cf->break_lbl);
-    G_NCTRL--;
+    ctrl_pop(cf);
     return;
   }
 
@@ -84806,7 +85646,7 @@ static void parse_stmt(void) {
     ir_lbl(l_cond);
     if (tk() != ';') {
       S2Type *ct = ty_decay(s2_parse_expr());
-      ir_emit(IR_JZ, cf->break_lbl, ty_is_flt(ct) ? 1 : 0, 0);
+      ir_emit(IR_JZ, cf->break_lbl, ty_is_flt(ct) ? ct->kind : 0, 0);
     }
     expect(';', "expected ';' after for condition");
     ir_emit(IR_JMP, l_body, 0, 0);
@@ -84818,7 +85658,7 @@ static void parse_stmt(void) {
     parse_stmt();
     ir_emit(IR_JMP, cf->cont_lbl, 0, 0);
     ir_lbl(cf->break_lbl);
-    G_NCTRL--;
+    ctrl_pop(cf);
     scope_pop();
     return;
   }
@@ -84850,7 +85690,7 @@ static void parse_stmt(void) {
     }
     if (cf->def_lbl >= 0) ir_emit(IR_JMP, cf->def_lbl, 0, 0);
     ir_lbl(cf->break_lbl);
-    G_NCTRL--;
+    ctrl_pop(cf);
     return;
   }
 
@@ -84860,12 +85700,16 @@ static void parse_stmt(void) {
     int cl;
     expect(':', "expected ':' after case value");
     while (i >= 0 && !G_CTRL[i].is_switch) i--;
-    if (i < 0) s2_die("case outside switch");
+    if (i < 0) { s2_die("case outside switch"); return; }
     cl = new_lbl();
     if (G_CTRL[i].ncases >= G_CTRL[i].ccases) {
-      G_CTRL[i].ccases = G_CTRL[i].ccases ? G_CTRL[i].ccases * 2 : 32;
-      G_CTRL[i].case_vals = (s2_i64 *)s2_realloc(G_CTRL[i].case_vals, G_CTRL[i].ccases * (long)sizeof(s2_i64));
-      G_CTRL[i].case_lbls = (int *)s2_realloc(G_CTRL[i].case_lbls, G_CTRL[i].ccases * (long)sizeof(int));
+      long nc = G_CTRL[i].ccases ? G_CTRL[i].ccases * 2 : 32;
+      s2_i64 *nv = (s2_i64 *)s2_realloc(G_CTRL[i].case_vals, nc * (long)sizeof(s2_i64));
+      int *nl = nv ? (int *)s2_realloc(G_CTRL[i].case_lbls, nc * (long)sizeof(int)) : NULL;
+      if (!nv || !nl) return;
+      G_CTRL[i].case_vals = nv;
+      G_CTRL[i].case_lbls = nl;
+      G_CTRL[i].ccases = nc;
     }
     G_CTRL[i].case_vals[G_CTRL[i].ncases] = v;
     G_CTRL[i].case_lbls[G_CTRL[i].ncases] = cl;
@@ -84879,7 +85723,7 @@ static void parse_stmt(void) {
     int i = G_NCTRL - 1;
     expect(':', "expected ':' after default");
     while (i >= 0 && !G_CTRL[i].is_switch) i--;
-    if (i < 0) s2_die("default outside switch");
+    if (i < 0) { s2_die("default outside switch"); return; }
     G_CTRL[i].def_lbl = new_lbl();
     ir_lbl(G_CTRL[i].def_lbl);
     parse_stmt();
@@ -84887,7 +85731,7 @@ static void parse_stmt(void) {
   }
 
   if (consume(S2KW_BREAK)) {
-    if (G_NCTRL <= 0) s2_die("break outside loop/switch");
+    if (G_NCTRL <= 0) { s2_die("break outside loop/switch"); return; }
     expect(';', "expected ';' after break");
     ir_emit(IR_JMP, G_CTRL[G_NCTRL - 1].break_lbl, 0, 0);
     return;
@@ -84896,7 +85740,7 @@ static void parse_stmt(void) {
   if (consume(S2KW_CONTINUE)) {
     int i = G_NCTRL - 1;
     while (i >= 0 && G_CTRL[i].is_switch) i--;
-    if (i < 0) s2_die("continue outside loop");
+    if (i < 0) { s2_die("continue outside loop"); return; }
     expect(';', "expected ';' after continue");
     ir_emit(IR_JMP, G_CTRL[i].cont_lbl, 0, 0);
     return;
@@ -84905,10 +85749,11 @@ static void parse_stmt(void) {
   if (consume(S2KW_GOTO)) {
     S2Tok *t;
     int gi;
-    if (tk() != S2TK_IDENT) s2_die("expected label after goto");
+    if (tk() != S2TK_IDENT) { s2_die("expected label after goto"); return; }
     t = adv();
     expect(';', "expected ';' after goto");
     gi = find_or_add_goto_lbl(t->sval);
+    if (G_HAD_ERR) return;
     ir_emit(IR_JMP, G_GLBLS[gi].lbl, 0, 0);
     return;
   }
@@ -84926,16 +85771,28 @@ static void parse_stmt(void) {
 
   if (consume(S2KW_ASM)) {
     s2_die("inline assembly is not supported in Stage-2");
+    return;
   }
 
   s2_parse_expr();
   expect(';', "expected ';' after expression");
 }
 
+static void parse_stmt(void) {
+  if (G_HAD_ERR) return;
+  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {
+    G_PARSE_DEPTH--;
+    s2_die("statement nesting too deep");
+    return;
+  }
+  parse_stmt_inner();
+  G_PARSE_DEPTH--;
+}
+
 static void parse_compound(int push_scope) {
   expect('{', "expected '{'");
   if (push_scope) scope_push();
-  while (tk() != '}' && tk() != S2TK_EOF) {
+  while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {
     handle_pragmas();
     if (tk() == '}') break;
     /* Note: check `ident:` label before is_type_start in case a typedef name is used as label */
@@ -84953,7 +85810,7 @@ static void parse_compound(int push_scope) {
 
 void parse_translation_unit(void) {
   handle_pragmas();
-  while (tk() != S2TK_EOF) {
+  while (tk() != S2TK_EOF && !G_HAD_ERR) {
     int is_td = 0, is_st = 0, is_ex = 0;
     S2Type *btype;
     if (consume(';')) { handle_pragmas(); continue; }
@@ -84972,15 +85829,27 @@ void parse_translation_unit(void) {
 
       /* Function definition */
       if (dt->kind == TY_FUNC && tk() == '{') {
-        long gid = add_global(nm, dt, is_st, 0);
-        int skip_weak = (G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2);
+        long gid;
+        int skip_weak;
         S2Func *fn;
         S2Param *pr;
         int np = 0, i = 0;
         int ngp = 0, nfp = 0;
+        if (!nm) { s2_die("expected function name"); break; }
+        if (ty_is_agg(dt->base)) { s2_die("returning structs/unions by value is not supported"); break; }
+        gid = add_global(nm, dt, is_st, 0);
+        if (G_HAD_ERR) break;
+        if (!G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2) {
+          s2_die2("duplicate function definition: ", nm);
+          break;
+        }
+        skip_weak = (G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2);
         if (G_NFUNCS >= G_CFUNCS) {
-          G_CFUNCS = G_CFUNCS ? G_CFUNCS * 2 : 128;
-          G_FUNCS = (S2Func *)s2_realloc(G_FUNCS, G_CFUNCS * (long)sizeof(S2Func));
+          long nc = G_CFUNCS ? G_CFUNCS * 2 : 128;
+          S2Func *npf = (S2Func *)s2_realloc(G_FUNCS, nc * (long)sizeof(S2Func));
+          if (!npf) break;
+          G_FUNCS = npf;
+          G_CFUNCS = nc;
         }
         if (!skip_weak) {
           G_GLOBS[gid].is_func = 1;
@@ -85002,7 +85871,10 @@ void parse_translation_unit(void) {
         reset_locals();
         scope_push();
 
-        for (pr = dt->params; pr; pr = pr->next) np++;
+        for (pr = dt->params; pr; pr = pr->next) {
+          if (ty_is_agg(pr->type)) s2_die("passing structs/unions by value is not supported");
+          np++;
+        }
         fn->nparams = np;
         if (np > 0) {
           fn->param_offs = (long *)s2_alloc(np * (long)sizeof(long));
@@ -85020,6 +85892,16 @@ void parse_translation_unit(void) {
         fn->n_fp_named = nfp;
 
         parse_compound(0);
+
+        if (!G_HAD_ERR) {
+          int gi;
+          for (gi = 0; gi < G_NGLBLS; gi++) {
+            if (!G_GLBLS[gi].defined) {
+              s2_die2("undefined goto label: ", G_GLBLS[gi].name);
+              break;
+            }
+          }
+        }
 
         /* Implicit return at function end (main returns 0 per C99) */
         if (strcmp(nm, "main") == 0) {
@@ -85040,7 +85922,7 @@ void parse_translation_unit(void) {
       }
 
       /* Global variable or function prototype */
-      if (nm) {
+      if (nm && !G_HAD_ERR) {
         if (dt->kind == TY_FUNC) {
           add_global(nm, dt, is_st, 1);
         } else if (consume('=')) {
@@ -85053,6 +85935,7 @@ void parse_translation_unit(void) {
             dt->is_complete = 1;
           }
           gid = add_global(nm, dt, is_st, 0);
+          if (G_HAD_ERR || !G_GLOBS) break;
           skip_weak = (G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 1);
           buf_align(&G_DATA, ty_align(dt));
           target_off = G_DATA.len;
@@ -85067,6 +85950,7 @@ void parse_translation_unit(void) {
           if (skip_weak) G_DATA.len = target_off;
         } else {
           long gid = add_global(nm, dt, is_st, is_ex);
+          if (G_HAD_ERR || !G_GLOBS) break;
           if (!is_ex && G_GLOBS[gid].is_defined == 0) {
             G_GLOBS[gid].off = alloc_bss(ty_size(dt), ty_align(dt));
             G_GLOBS[gid].size = ty_size(dt);
@@ -85076,7 +85960,7 @@ void parse_translation_unit(void) {
         }
       }
 
-      if (!consume(',')) { expect(';', "expected ';' after top-level declaration"); break; }
+      if (G_HAD_ERR || !consume(',')) { if (!G_HAD_ERR) expect(';', "expected ';' after top-level declaration"); break; }
     }
     handle_pragmas();
   }
@@ -85207,7 +86091,12 @@ static int wasm_find_wasi_spec(const char *nm) {
 static int wasm_is_builtin_intrinsic(const char *nm) {
   return strcmp(nm, "__wasm_memory_size") == 0 ||
          strcmp(nm, "__wasm_memory_grow") == 0 ||
-         strcmp(nm, "__wasm_heap_base") == 0;
+         strcmp(nm, "__wasm_heap_base") == 0 ||
+         strcmp(nm, "__wasm_fabs") == 0 ||
+         strcmp(nm, "__wasm_ceil") == 0 ||
+         strcmp(nm, "__wasm_floor") == 0 ||
+         strcmp(nm, "__wasm_trunc") == 0 ||
+         strcmp(nm, "__wasm_sqrt") == 0;
 }
 
 /* ---- Module-Wide Layout & Symbol Context --------------------------------- */
@@ -85257,8 +86146,11 @@ static long wm_intern_type(S2WasmMod *m, const unsigned char *sig, long len) {
     }
   }
   if (m->ntypes >= m->ctypes) {
-    m->ctypes = m->ctypes ? m->ctypes * 2 : 32;
-    m->types = (S2Buf *)s2_realloc(m->types, m->ctypes * (long)sizeof(S2Buf));
+    long nc = m->ctypes ? m->ctypes * 2 : 32;
+    S2Buf *np = (S2Buf *)s2_realloc(m->types, nc * (long)sizeof(S2Buf));
+    if (!np) return 0;
+    m->types = np;
+    m->ctypes = nc;
   }
   buf_init(&m->types[m->ntypes]);
   buf_n(&m->types[m->ntypes], sig, len);
@@ -85704,6 +86596,14 @@ static void w_emit_block(S2WasmFnCtx *fc, S2Buf *b, long bi, long loop_depth, in
       s2w_lset(b, W_LOC_V0);
       break;
 
+    case IR_SAVE_LOCAL:
+      s2w_lget(b, W_LOC_FP);
+      w_i32_c(b, o->a);
+      buf_b(b, 0x6A); /* i32.add */
+      s2w_lget(b, W_LOC_V0);
+      w_memop(b, 0x37, 0); /* i64.store */
+      break;
+
     case IR_LEA_RO:
       w_i64_c(b, (s2_i64)(m->ro_base + (long)o->a));
       s2w_lset(b, W_LOC_V0);
@@ -85860,6 +86760,21 @@ static void w_emit_block(S2WasmFnCtx *fc, S2Buf *b, long bi, long loop_depth, in
       if (strcmp(g->name, "__wasm_heap_base") == 0) {
         s2w_gget(b, 1); /* $heap */
         buf_b(b, 0xAD);
+        s2w_lset(b, W_LOC_V0);
+        break;
+      }
+      if (strcmp(g->name, "__wasm_fabs") == 0 || strcmp(g->name, "__wasm_ceil") == 0 ||
+          strcmp(g->name, "__wasm_floor") == 0 || strcmp(g->name, "__wasm_trunc") == 0 ||
+          strcmp(g->name, "__wasm_sqrt") == 0) {
+        int mop = 0x9F;
+        if (strcmp(g->name, "__wasm_fabs") == 0) mop = 0x99;
+        else if (strcmp(g->name, "__wasm_ceil") == 0) mop = 0x9B;
+        else if (strcmp(g->name, "__wasm_floor") == 0) mop = 0x9C;
+        else if (strcmp(g->name, "__wasm_trunc") == 0) mop = 0x9D;
+        if (na >= 1) { s2w_lget(b, W_LOC_S0 + base_d); } else { w_i64_c(b, 0); }
+        buf_b(b, 0xBF); /* f64.reinterpret_i64 */
+        buf_b(b, mop);  /* hardware f64 unary op */
+        buf_b(b, 0xBD); /* i64.reinterpret_f64 */
         s2w_lset(b, W_LOC_V0);
         break;
       }
@@ -86197,9 +87112,19 @@ static void wasm_emit_func_body(S2WasmMod *m, S2Func *fn, S2Buf *out) {
   /* Emit prologue */
   frame_tot = fn->frame_sz + fc.max_out_args * 8L;
   if (frame_tot % 16L != 0) frame_tot += (16L - (frame_tot % 16L));
+  if (frame_tot > 262144L || frame_tot < 0) {
+    s2_die("function stack frame exceeds 256 KiB wasm32 shadow stack");
+  }
   s2w_gget(&code, 0);
   s2w_lset(&code, W_LOC_FP);
   if (frame_tot > 0) {
+    /* Shadow stack overflow guard: trap cleanly before touching NULL guard (0..15) */
+    s2w_lget(&code, W_LOC_FP);
+    w_i32_c(&code, 16L + frame_tot);
+    buf_b(&code, 0x49); /* i32.lt_u */
+    buf_b(&code, 0x04); buf_b(&code, 0x40); /* if (void) */
+    buf_b(&code, 0x00); /* unreachable */
+    buf_b(&code, 0x0B); /* end if */
     s2w_lget(&code, W_LOC_FP);
     w_i32_c(&code, frame_tot);
     buf_b(&code, 0x6B); /* i32.sub */
@@ -86299,6 +87224,9 @@ static void wasm_emit_export_thunk(S2WasmMod *m, S2Func *fn, long internal_widx,
       buf_b(out, 0xAD); /* i64.extend_i32_u */
     } else if (pk == TY_DOUBLE) {
       buf_b(out, 0xBD); /* i64.reinterpret_f64 */
+    } else if (pk == TY_BOOL) {
+      buf_b(out, 0xAD); /* i64.extend_i32_u */
+      w_canon_tos(out, TY_BOOL);
     } else if (w_is_u(pk)) {
       buf_b(out, 0xAD); /* i64.extend_i32_u */
     } else {
@@ -86344,17 +87272,30 @@ void emit_wasm32_buf(S2Buf *out) {
   collect_imports();
   if (G_HAD_ERR) return;
 
-  /* 1. Compute linear memory layout (stack FIRST so overflow traps at 0!) */
-  m.stack_top  = 16L + 262144L; /* 16B NULL guard + 256 KiB shadow stack */
-  m.ro_base    = (m.stack_top + 15L) & ~15L;
-  m.da_base    = (m.ro_base + G_RODATA.len + 15L) & ~15L;
-  m.bss_base   = (m.da_base + G_DATA.len + 15L) & ~15L;
-  m.heap_base  = (m.bss_base + G_BSS_LEN + 15L) & ~15L;
-  m.init_pages = (m.heap_base + 65535L) / 65536L;
-  if (m.init_pages < 5L) m.init_pages = 5L;
-  if (G_REACTOR && m.init_pages > 128L) {
-    s2_die("wasm32 reactor initial memory exceeds 128 pages (8 MiB)");
-    return;
+  /* 1. Compute linear memory layout in u64 (stack FIRST so overflow traps at 0!) */
+  {
+    s2_u64 m15 = ~(s2_u64)15;
+    s2_u64 st = (s2_u64)16 + (s2_u64)262144UL; /* 16B NULL guard + 256 KiB shadow stack */
+    s2_u64 ro = (st + (s2_u64)15) & m15;
+    s2_u64 da = (ro + (s2_u64)G_RODATA.len + (s2_u64)15) & m15;
+    s2_u64 bs = (da + (s2_u64)G_DATA.len + (s2_u64)15) & m15;
+    s2_u64 hb = (bs + (s2_u64)(G_BSS_LEN > 0 ? G_BSS_LEN : 0) + (s2_u64)15) & m15;
+    s2_u64 pg = (hb + (s2_u64)65535UL) / (s2_u64)65536UL;
+    if (pg < (s2_u64)5) pg = (s2_u64)5;
+    if (hb > (s2_u64)0x7FFFFFFFUL || pg > (s2_u64)32768UL) {
+      s2_die("wasm32 linear memory layout exceeds 2 GiB limit");
+      return;
+    }
+    if (G_REACTOR && pg > (s2_u64)128) {
+      s2_die("wasm32 reactor initial memory exceeds 128 pages (8 MiB)");
+      return;
+    }
+    m.stack_top  = (long)st;
+    m.ro_base    = (long)ro;
+    m.da_base    = (long)da;
+    m.bss_base   = (long)bs;
+    m.heap_base  = (long)hb;
+    m.init_pages = (long)pg;
   }
 
   /* 2. Register core WASM types */
@@ -86483,7 +87424,11 @@ void emit_wasm32_buf(S2Buf *out) {
         } else if (r->tsec == RT_GLOB) {
           S2Global *g = &G_GLOBS[r->sym_id];
           if (g->is_func) {
-            val = (g->is_defined && g->fn_idx >= 0) ? (unsigned long)m.fn_tslot[g->fn_idx] : 0UL;
+            if (!(g->is_defined && g->fn_idx >= 0)) {
+              s2_die2("undefined function pointer in wasm32: ", g->name);
+              break;
+            }
+            val = (unsigned long)m.fn_tslot[g->fn_idx];
           } else if (g->is_bss) {
             val = (unsigned long)(m.bss_base + g->off + (long)r->addend);
           } else {
@@ -86728,11 +87673,11 @@ void write_wasm32(const char *out_path) {
  *   - Power-of-2 free-list malloc / calloc / realloc / free over memory.grow
  *   - memcpy / memmove / memset / memcmp / strlen / strcmp / strncmp / strcpy /
  *     strncpy / strcat / strchr / strrchr / strstr / atoi / atol / strtol /
- *     strtoll / strtoul / strtoull / strtod / qsort
+ *     strtoll / strtoul / strtoull / qsort (O(n log n) heapsort)
  *   - vsnprintf / snprintf / sprintf / vfprintf / fprintf / printf / puts /
  *     putchar / fputs / fputc
  *   - WASI Preview 1 preopen-aware fopen / fclose / fread / fwrite / fseek /
- *     ftell / fflush / fgetc / fgets / stdin / stdout / stderr
+ *     ftell / fflush / stdin / stdout / stderr
  *   - __s2_wasi_start (args_sizes_get + args_get + preopen scan + main + proc_exit)
  * ============================================================================ */
 
@@ -86810,6 +87755,7 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "static unsigned int _w_sbrk(unsigned int n) {\n",
   "  unsigned int base, end, cur_bytes, need_pages;\n",
   "  if (!_w_heap_cur) _w_heap_cur = __wasm_heap_base();\n",
+  "  if (_w_heap_cur > 0xFFFFFFF0U) return 0U;\n",
   "  base = (_w_heap_cur + 15U) & ~15U;\n",
   "  end = base + n;\n",
   "  if (end < base) return 0U;\n",
@@ -86824,6 +87770,7 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "}\n",
   "void *malloc(unsigned int n) {\n",
   "  int c; unsigned int bsz, p;\n",
+  "  if (n > 0x7FFFFFF0U) return (void *)0;\n",
   "  if (n == 0U) n = 1U;\n",
   "  c = _w_sz_class(n);\n",
   "  bsz = 16U << c;\n",
@@ -86922,7 +87869,8 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  return (int)sent;\n",
   "}\n",
   "struct _s2_file *fopen(const char *path, const char *mode) {\n",
-  "  int best_fd = -1, best_len = -1, i, ofl = 0, fdfl = 0, out_fd = -1;\n",
+  "  int best_fd = -1, best_len = -1, i, ofl = 0, fdfl = 0, out_fd = -1, is_wr = 0;\n",
+  "  long long rights;\n",
   "  const char *rel = path;\n",
   "  struct _s2_file *f;\n",
   "  if (!path || !*path || !mode) return (struct _s2_file *)0;\n",
@@ -86939,16 +87887,20 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "    } else {\n",
   "      if ((pl == 1 && pp[0] == '.') || pl == 0) {\n",
   "        if (pl > best_len) { best_len = pl; best_fd = _w_pre_fd[i]; rel = path; }\n",
+  "      } else if (pp[0] != '/' && strncmp(path, pp, (unsigned int)pl) == 0 && (path[pl] == '/' || path[pl] == 0)) {\n",
+  "        if (pl > best_len) { best_len = pl; best_fd = _w_pre_fd[i]; rel = path + pl; if (*rel == '/') rel++; }\n",
   "      }\n",
   "    }\n",
   "  }\n",
   "  if (best_fd < 0 && _w_npre > 0) { best_fd = _w_pre_fd[0]; rel = path; }\n",
   "  if (best_fd < 0) return (struct _s2_file *)0;\n",
   "  while (rel[0] == '.' && rel[1] == '/') rel += 2;\n",
-  "  if (mode[0] == 'w') { ofl = 1 | 8; }\n",
-  "  else if (mode[0] == 'a') { ofl = 1; fdfl = 1; }\n",
+  "  if (mode[0] == 'w') { ofl = 1 | 8; is_wr = 1; }\n",
+  "  else if (mode[0] == 'a') { ofl = 1; fdfl = 1; is_wr = 1; }\n",
+  "  for (i = 0; mode[i]; i++) if (mode[i] == '+') is_wr = 1;\n",
+  "  rights = is_wr ? 0x0FFFFFFFLL : (2LL | 4LL | 32LL | 0x00200000LL);\n",
   "  if (__wasi_path_open(best_fd, 1, (int)rel, (int)strlen(rel), ofl,\n",
-  "                       0x0FFFFFFFLL, 0x0FFFFFFFLL, fdfl, (int)&out_fd) != 0) {\n",
+  "                       rights, rights, fdfl, (int)&out_fd) != 0) {\n",
   "    return (struct _s2_file *)0;\n",
   "  }\n",
   "  f = (struct _s2_file *)calloc(1U, sizeof(struct _s2_file));\n",
@@ -86977,8 +87929,9 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  return (long)noff;\n",
   "}\n",
   "unsigned int fread(void *ptr, unsigned int sz, unsigned int nm, struct _s2_file *f) {\n",
-  "  unsigned int tot = sz * nm, got = 0U;\n",
-  "  if (!f || tot == 0U) return 0U;\n",
+  "  unsigned int tot, got = 0U;\n",
+  "  if (!f || sz == 0U || nm == 0U || nm > 0x7FFFFFFFU / sz) return 0U;\n",
+  "  tot = sz * nm;\n",
   "  while (got < tot) {\n",
   "    unsigned int iov[2]; unsigned int nr = 0U;\n",
   "    iov[0] = (unsigned int)ptr + got; iov[1] = tot - got;\n",
@@ -86986,14 +87939,15 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "    if (nr == 0U) { f->eof = 1; break; }\n",
   "    got += nr;\n",
   "  }\n",
-  "  return sz ? (got / sz) : 0U;\n",
+  "  return got / sz;\n",
   "}\n",
   "unsigned int fwrite(const void *ptr, unsigned int sz, unsigned int nm, struct _s2_file *f) {\n",
-  "  unsigned int tot = sz * nm; int wr;\n",
-  "  if (!f || tot == 0U) return 0U;\n",
+  "  unsigned int tot; int wr;\n",
+  "  if (!f || sz == 0U || nm == 0U || nm > 0x7FFFFFFFU / sz) return 0U;\n",
+  "  tot = sz * nm;\n",
   "  wr = _w_fd_write_all(f->fd, ptr, tot);\n",
   "  if (wr < 0) { f->err = 1; return 0U; }\n",
-  "  return sz ? ((unsigned int)wr / sz) : 0U;\n",
+  "  return (unsigned int)wr / sz;\n",
   "}\n",
   "int fputc(int c, struct _s2_file *f) { unsigned char b = (unsigned char)c; return fwrite(&b, 1U, 1U, f) == 1U ? (int)b : -1; }\n",
   "int putchar(int c) { return fputc(c, stdout); }\n",
@@ -87002,7 +87956,7 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
 
   /* Chunk 3: Full C99 vsnprintf / snprintf / sprintf / vfprintf / fprintf / printf */
   "static void _w_putch(char *b, unsigned int sz, unsigned int *pos, int ch) {\n",
-  "  if (b && sz > 0U && *pos + 1U < sz) b[*pos] = (char)ch;\n",
+  "  if (b && sz > 0U && *pos < sz - 1U) b[*pos] = (char)ch;\n",
   "  (*pos)++;\n",
   "}\n",
   "static void _w_putstr(char *b, unsigned int sz, unsigned int *pos, const char *s, int n, int w, int left, int padc) {\n",
@@ -87011,83 +87965,125 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  for (i = 0; i < n; i++) _w_putch(b, sz, pos, (unsigned char)s[i]);\n",
   "  if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
   "}\n",
-  "static void _w_fmtu(char *b, unsigned int sz, unsigned int *pos, unsigned long long v, unsigned int base, const char *digs, int neg, int w, int left, int zpad) {\n",
-  "  char tmp[64]; int n = 0, i, tot, pad;\n",
-  "  if (v == 0ULL) tmp[n++] = '0';\n",
+  "static void _w_fmtu(char *b, unsigned int sz, unsigned int *pos, unsigned long long v, unsigned int base, const char *digs, int signch, int w, int left, int zpad, int prec, const char *pfx) {\n",
+  "  char tmp[64]; int n = 0, i, zprec, pfxlen = 0, tot, pad;\n",
+  "  if (pfx) while (pfx[pfxlen]) pfxlen++;\n",
+  "  if (v == 0ULL) { if (prec != 0) tmp[n++] = '0'; }\n",
   "  else { while (v > 0ULL) { tmp[n++] = digs[v % (unsigned long long)base]; v /= (unsigned long long)base; } }\n",
-  "  tot = n + (neg ? 1 : 0); pad = w > tot ? w - tot : 0;\n",
+  "  zprec = (prec > n) ? (prec - n) : 0;\n",
+  "  if (prec >= 0) zpad = 0;\n",
+  "  tot = n + zprec + pfxlen + (signch ? 1 : 0); pad = w > tot ? w - tot : 0;\n",
   "  if (!left && !zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
-  "  if (neg) _w_putch(b, sz, pos, '-');\n",
+  "  if (signch) _w_putch(b, sz, pos, signch);\n",
+  "  for (i = 0; i < pfxlen; i++) _w_putch(b, sz, pos, pfx[i]);\n",
   "  if (!left && zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, '0');\n",
+  "  for (i = 0; i < zprec; i++) _w_putch(b, sz, pos, '0');\n",
   "  for (i = n - 1; i >= 0; i--) _w_putch(b, sz, pos, tmp[i]);\n",
   "  if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
   "}\n",
-  "static void _w_fmtf(char *b, unsigned int sz, unsigned int *pos, double d, int prec, int w, int left, int zpad) {\n",
-  "  char tmp[96]; int neg = 0, n = 0, i;\n",
-  "  unsigned long long ip, fp, mult = 1ULL;\n",
-  "  if (prec < 0) prec = 6;\n",
-  "  if (prec > 9) prec = 9;\n",
+  "static void _w_fmtf(char *b, unsigned int sz, unsigned int *pos, double d, int prec, int w, int left, int zpad, int signch) {\n",
+  "  char tmp[128]; int neg = 0, n = 0, i, pfx = 0;\n",
+  "  if (d != d) { _w_putstr(b, sz, pos, \"nan\", 3, w, left, ' '); return; }\n",
   "  if (d < 0.0) { neg = 1; d = -d; }\n",
-  "  for (i = 0; i < prec; i++) mult *= 10ULL;\n",
-  "  d += 0.5 / (double)mult;\n",
-  "  ip = (unsigned long long)d;\n",
-  "  fp = (unsigned long long)((d - (double)ip) * (double)mult);\n",
-  "  { char ib[32]; int in = 0;\n",
-  "    if (ip == 0ULL) ib[in++] = '0'; else { while (ip > 0ULL) { ib[in++] = (char)('0' + (ip % 10ULL)); ip /= 10ULL; } }\n",
-  "    if (neg) tmp[n++] = '-';\n",
-  "    for (i = in - 1; i >= 0; i--) tmp[n++] = ib[i];\n",
+  "  if ((d - d) != 0.0) {\n",
+  "    if (neg) { tmp[0] = '-'; tmp[1] = 'i'; tmp[2] = 'n'; tmp[3] = 'f'; _w_putstr(b, sz, pos, tmp, 4, w, left, ' '); }\n",
+  "    else if (signch) { tmp[0] = (char)signch; tmp[1] = 'i'; tmp[2] = 'n'; tmp[3] = 'f'; _w_putstr(b, sz, pos, tmp, 4, w, left, ' '); }\n",
+  "    else _w_putstr(b, sz, pos, \"inf\", 3, w, left, ' ');\n",
+  "    return;\n",
   "  }\n",
-  "  if (prec > 0) {\n",
-  "    char fb[16];\n",
-  "    tmp[n++] = '.';\n",
-  "    for (i = prec - 1; i >= 0; i--) { fb[i] = (char)('0' + (fp % 10ULL)); fp /= 10ULL; }\n",
-  "    for (i = 0; i < prec; i++) tmp[n++] = fb[i];\n",
+  "  if (prec < 0) prec = 6;\n",
+  "  if (prec > 18) prec = 18;\n",
+  "  if (neg) signch = '-';\n",
+  "  if (d >= 1.0e18) {\n",
+  "    int exp10 = 0; double m = d;\n",
+  "    while (m >= 10.0) { m *= 0.1; exp10++; }\n",
+  "    _w_fmtf(b, sz, pos, neg ? -m : m, prec > 6 ? 6 : prec, 0, 0, 0, signch);\n",
+  "    _w_putch(b, sz, pos, 'e'); _w_putch(b, sz, pos, '+');\n",
+  "    _w_fmtu(b, sz, pos, (unsigned long long)exp10, 10U, \"0123456789\", 0, 2, 0, 1, -1, (const char *)0);\n",
+  "    return;\n",
   "  }\n",
-  "  _w_putstr(b, sz, pos, tmp, n, w, left, zpad ? '0' : ' ');\n",
+  "  { double frac, half = 0.5; unsigned long long ip;\n",
+  "    for (i = 0; i < prec; i++) half *= 0.1;\n",
+  "    d += half;\n",
+  "    ip = (unsigned long long)d;\n",
+  "    frac = d - (double)ip;\n",
+  "    { char ib[32]; int in = 0;\n",
+  "      if (ip == 0ULL) ib[in++] = '0'; else { while (ip > 0ULL) { ib[in++] = (char)('0' + (ip % 10ULL)); ip /= 10ULL; } }\n",
+  "      for (i = in - 1; i >= 0; i--) tmp[n++] = ib[i];\n",
+  "    }\n",
+  "    if (prec > 0) {\n",
+  "      tmp[n++] = '.';\n",
+  "      for (i = 0; i < prec; i++) {\n",
+  "        int dig;\n",
+  "        frac *= 10.0;\n",
+  "        dig = (int)frac; if (dig < 0) dig = 0; if (dig > 9) dig = 9;\n",
+  "        tmp[n++] = (char)('0' + dig);\n",
+  "        frac -= (double)dig;\n",
+  "      }\n",
+  "    }\n",
+  "  }\n",
+  "  pfx = signch ? 1 : 0;\n",
+  "  { int pad = w > (n + pfx) ? w - (n + pfx) : 0;\n",
+  "    if (!left && !zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
+  "    if (signch) _w_putch(b, sz, pos, signch);\n",
+  "    if (!left && zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, '0');\n",
+  "    for (i = 0; i < n; i++) _w_putch(b, sz, pos, (unsigned char)tmp[i]);\n",
+  "    if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
+  "  }\n",
   "}\n",
   "int vsnprintf(char *buf, unsigned int sz, const char *fmt, char *ap) {\n",
   "  unsigned int pos = 0U;\n",
   "  while (*fmt) {\n",
-  "    int left = 0, zpad = 0, w = 0, prec = -1, lcnt = 0;\n",
+  "    int left = 0, zpad = 0, plus = 0, sp = 0, alt = 0, w = 0, prec = -1, lcnt = 0, hcnt = 0;\n",
   "    if (*fmt != '%') { _w_putch(buf, sz, &pos, (unsigned char)*fmt++); continue; }\n",
   "    fmt++;\n",
   "    while (*fmt == '-' || *fmt == '+' || *fmt == ' ' || *fmt == '#' || *fmt == '0') {\n",
-  "      if (*fmt == '-') left = 1; else if (*fmt == '0') zpad = 1; fmt++;\n",
+  "      if (*fmt == '-') left = 1; else if (*fmt == '0') zpad = 1;\n",
+  "      else if (*fmt == '+') plus = 1; else if (*fmt == ' ') sp = 1; else if (*fmt == '#') alt = 1;\n",
+  "      fmt++;\n",
   "    }\n",
-  "    if (*fmt == '*') { w = __builtin_va_arg(ap, int); fmt++; }\n",
+  "    if (*fmt == '*') { w = __builtin_va_arg(ap, int); if (w < 0) { left = 1; w = -w; } fmt++; }\n",
   "    else { while (*fmt >= '0' && *fmt <= '9') { w = w * 10 + (*fmt - '0'); fmt++; } }\n",
   "    if (*fmt == '.') {\n",
   "      fmt++; prec = 0;\n",
-  "      if (*fmt == '*') { prec = __builtin_va_arg(ap, int); fmt++; }\n",
+  "      if (*fmt == '*') { prec = __builtin_va_arg(ap, int); if (prec < 0) prec = -1; fmt++; }\n",
   "      else { while (*fmt >= '0' && *fmt <= '9') { prec = prec * 10 + (*fmt - '0'); fmt++; } }\n",
   "    }\n",
-  "    while (*fmt == 'l' || *fmt == 'z' || *fmt == 'h') { if (*fmt == 'l') lcnt++; fmt++; }\n",
+  "    while (*fmt == 'l' || *fmt == 'z' || *fmt == 'h' || *fmt == 'j' || *fmt == 't' || *fmt == 'L') {\n",
+  "      if (*fmt == 'l') lcnt++; else if (*fmt == 'j') lcnt = 2; else if (*fmt == 'h') hcnt++;\n",
+  "      fmt++;\n",
+  "    }\n",
   "    if (!*fmt) break;\n",
   "    if (*fmt == '%') { _w_putch(buf, sz, &pos, '%'); }\n",
   "    else if (*fmt == 'c') { char c = (char)__builtin_va_arg(ap, int); _w_putstr(buf, sz, &pos, &c, 1, w, left, ' '); }\n",
   "    else if (*fmt == 's') {\n",
-  "      const char *s = __builtin_va_arg(ap, const char *); int sl;\n",
+  "      const char *s = __builtin_va_arg(ap, const char *); int sl = 0;\n",
   "      if (!s) s = \"(null)\";\n",
-  "      sl = (int)strlen(s); if (prec >= 0 && prec < sl) sl = prec;\n",
+  "      while (s[sl] && (prec < 0 || sl < prec)) sl++;\n",
   "      _w_putstr(buf, sz, &pos, s, sl, w, left, ' ');\n",
   "    } else if (*fmt == 'd' || *fmt == 'i') {\n",
   "      long long v = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, long long) : (long long)__builtin_va_arg(ap, int);\n",
-  "      unsigned long long uv = (v < 0LL) ? (unsigned long long)(0LL - v) : (unsigned long long)v;\n",
-  "      _w_fmtu(buf, sz, &pos, uv, 10U, \"0123456789\", v < 0LL, w, left, zpad);\n",
+  "      unsigned long long uv; int sch;\n",
+  "      if (hcnt >= 2) v = (long long)(signed char)v; else if (hcnt == 1) v = (long long)(short)v;\n",
+  "      uv = (v < 0LL) ? (unsigned long long)(0LL - v) : (unsigned long long)v;\n",
+  "      sch = (v < 0LL) ? '-' : (plus ? '+' : (sp ? ' ' : 0));\n",
+  "      _w_fmtu(buf, sz, &pos, uv, 10U, \"0123456789\", sch, w, left, zpad, prec, (const char *)0);\n",
   "    } else if (*fmt == 'u') {\n",
   "      unsigned long long uv = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, unsigned long long) : (unsigned long long)__builtin_va_arg(ap, unsigned int);\n",
-  "      _w_fmtu(buf, sz, &pos, uv, 10U, \"0123456789\", 0, w, left, zpad);\n",
+  "      if (hcnt >= 2) uv = (unsigned long long)(unsigned char)uv; else if (hcnt == 1) uv = (unsigned long long)(unsigned short)uv;\n",
+  "      _w_fmtu(buf, sz, &pos, uv, 10U, \"0123456789\", 0, w, left, zpad, prec, (const char *)0);\n",
   "    } else if (*fmt == 'x' || *fmt == 'X' || *fmt == 'o') {\n",
   "      unsigned long long uv = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, unsigned long long) : (unsigned long long)__builtin_va_arg(ap, unsigned int);\n",
   "      unsigned int bs = (*fmt == 'o') ? 8U : 16U;\n",
-  "      _w_fmtu(buf, sz, &pos, uv, bs, (*fmt == 'X') ? \"0123456789ABCDEF\" : \"0123456789abcdef\", 0, w, left, zpad);\n",
+  "      const char *pfx = (alt && uv != 0ULL) ? (*fmt == 'X' ? \"0X\" : (*fmt == 'x' ? \"0x\" : \"0\")) : (const char *)0;\n",
+  "      if (hcnt >= 2) uv = (unsigned long long)(unsigned char)uv; else if (hcnt == 1) uv = (unsigned long long)(unsigned short)uv;\n",
+  "      _w_fmtu(buf, sz, &pos, uv, bs, (*fmt == 'X') ? \"0123456789ABCDEF\" : \"0123456789abcdef\", 0, w, left, zpad, prec, pfx);\n",
   "    } else if (*fmt == 'p') {\n",
   "      unsigned long long uv = (unsigned long long)__builtin_va_arg(ap, unsigned int);\n",
-  "      _w_putch(buf, sz, &pos, '0'); _w_putch(buf, sz, &pos, 'x');\n",
-  "      _w_fmtu(buf, sz, &pos, uv, 16U, \"0123456789abcdef\", 0, 0, 0, 0);\n",
-  "    } else if (*fmt == 'f' || *fmt == 'g' || *fmt == 'F') {\n",
+  "      _w_fmtu(buf, sz, &pos, uv, 16U, \"0123456789abcdef\", 0, w, left, 0, -1, \"0x\");\n",
+  "    } else if (*fmt == 'f' || *fmt == 'F' || *fmt == 'g' || *fmt == 'G' || *fmt == 'e' || *fmt == 'E') {\n",
   "      double dv = __builtin_va_arg(ap, double);\n",
-  "      _w_fmtf(buf, sz, &pos, dv, prec, w, left, zpad);\n",
+  "      _w_fmtf(buf, sz, &pos, dv, prec, w, left, zpad, plus ? '+' : (sp ? ' ' : 0));\n",
   "    } else { _w_putch(buf, sz, &pos, '%'); _w_putch(buf, sz, &pos, (unsigned char)*fmt); }\n",
   "    fmt++;\n",
   "  }\n",
@@ -87118,27 +88114,32 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  char *ap; int n; __builtin_va_start(ap, fmt); n = vfprintf(stdout, fmt, ap); return n;\n",
   "}\n",
 
-  /* Chunk 4: qsort, strto*, atoi, and __s2_wasi_start */
+  /* Chunk 4: qsort (O(n log n) heapsort), strto*, atoi, and __s2_wasi_start */
   "static void _w_swap(unsigned char *a, unsigned char *b, unsigned int sz) {\n",
   "  unsigned int i; for (i = 0U; i < sz; i++) { unsigned char t = a[i]; a[i] = b[i]; b[i] = t; }\n",
   "}\n",
-  "void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
-  "  unsigned char *p = (unsigned char *)base; unsigned int i, j;\n",
-  "  if (nm < 2U || sz == 0U) return;\n",
-  "  for (i = 1U; i < nm; i++) {\n",
-  "    j = i;\n",
-  "    while (j > 0U && cmp(p + (j - 1U) * sz, p + j * sz) > 0) {\n",
-  "      _w_swap(p + (j - 1U) * sz, p + j * sz, sz); j--;\n",
-  "    }\n",
+  "static void _w_sift(unsigned char *p, unsigned int root, unsigned int end, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
+  "  while (root * 2U + 1U < end) {\n",
+  "    unsigned int ch = root * 2U + 1U, sw = root;\n",
+  "    if (cmp(p + sw * sz, p + ch * sz) < 0) sw = ch;\n",
+  "    if (ch + 1U < end && cmp(p + sw * sz, p + (ch + 1U) * sz) < 0) sw = ch + 1U;\n",
+  "    if (sw == root) return;\n",
+  "    _w_swap(p + root * sz, p + sw * sz, sz); root = sw;\n",
   "  }\n",
   "}\n",
+  "void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
+  "  unsigned char *p = (unsigned char *)base; unsigned int i;\n",
+  "  if (nm < 2U || sz == 0U) return;\n",
+  "  for (i = nm / 2U; i > 0U; i--) _w_sift(p, i - 1U, nm, sz, cmp);\n",
+  "  for (i = nm - 1U; i > 0U; i--) { _w_swap(p, p + i * sz, sz); _w_sift(p, 0U, i, sz, cmp); }\n",
+  "}\n",
   "long long strtoll(const char *s, char **ep, int base) {\n",
-  "  int neg = 0; unsigned long long acc = 0ULL;\n",
+  "  const char *orig = s; int neg = 0, any = 0; unsigned long long acc = 0ULL;\n",
   "  while (*s == ' ' || *s == '\\t' || *s == '\\n' || *s == '\\r') s++;\n",
   "  if (*s == '-') { neg = 1; s++; } else if (*s == '+') s++;\n",
   "  if (base == 0) {\n",
   "    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; }\n",
-  "    else if (s[0] == '0') { base = 8; s++; } else base = 10;\n",
+  "    else if (s[0] == '0') { base = 8; s++; any = 1; } else base = 10;\n",
   "  } else if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;\n",
   "  while (*s) {\n",
   "    int d = -1;\n",
@@ -87146,9 +88147,9 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "    else if (*s >= 'a' && *s <= 'z') d = *s - 'a' + 10;\n",
   "    else if (*s >= 'A' && *s <= 'Z') d = *s - 'A' + 10;\n",
   "    if (d < 0 || d >= base) break;\n",
-  "    acc = acc * (unsigned long long)base + (unsigned long long)d; s++;\n",
+  "    acc = acc * (unsigned long long)base + (unsigned long long)d; any = 1; s++;\n",
   "  }\n",
-  "  if (ep) *ep = (char *)s;\n",
+  "  if (ep) *ep = (char *)(any ? s : orig);\n",
   "  return neg ? -(long long)acc : (long long)acc;\n",
   "}\n",
   "long strtol(const char *s, char **ep, int b) { return (long)strtoll(s, ep, b); }\n",
@@ -87160,11 +88161,16 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "void __s2_wasi_start(void) {\n",
   "  unsigned int argc = 0U, bsz = 0U; char **argv = (char **)0; char *abuf = (char *)0; int rc;\n",
   "  _w_init_preopens();\n",
-  "  if (__wasi_args_sizes_get((int)&argc, (int)&bsz) == 0 && argc > 0U) {\n",
-  "    argv = (char **)calloc(argc + 1U, sizeof(char *));\n",
-  "    abuf = (char *)malloc(bsz + 1U);\n",
-  "    if (argv && abuf) { __wasi_args_get((int)argv, (int)abuf); argv[argc] = (char *)0; }\n",
+  "  if (__wasi_args_sizes_get((int)&argc, (int)&bsz) != 0 || argc > 0x0FFFFFFFU || bsz > 0x7FFFFFF0U) {\n",
+  "    argc = 0U; bsz = 0U;\n",
   "  }\n",
+  "  argv = (char **)calloc(argc + 1U, sizeof(char *));\n",
+  "  if (!argv) __wasi_proc_exit(127);\n",
+  "  if (argc > 0U) {\n",
+  "    abuf = (char *)malloc(bsz + 1U);\n",
+  "    if (!abuf || __wasi_args_get((int)argv, (int)abuf) != 0) __wasi_proc_exit(127);\n",
+  "  }\n",
+  "  argv[argc] = (char *)0;\n",
   "  rc = main((int)argc, argv);\n",
   "  __wasi_proc_exit(rc);\n",
   "}\n",
@@ -87222,23 +88228,28 @@ void s2_load_reactor_rt(void) {
     "static void _r_swap(unsigned char *a, unsigned char *b, unsigned int sz) {\n",
     "  unsigned int i; for (i = 0U; i < sz; i++) { unsigned char t = a[i]; a[i] = b[i]; b[i] = t; }\n",
     "}\n",
-    "void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
-    "  unsigned char *p = (unsigned char *)base; unsigned int i, j;\n",
-    "  if (nm < 2U || sz == 0U) return;\n",
-    "  for (i = 1U; i < nm; i++) {\n",
-    "    j = i;\n",
-    "    while (j > 0U && cmp(p + (j - 1U) * sz, p + j * sz) > 0) {\n",
-    "      _r_swap(p + (j - 1U) * sz, p + j * sz, sz); j--;\n",
-    "    }\n",
+    "static void _r_sift(unsigned char *p, unsigned int root, unsigned int end, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
+    "  while (root * 2U + 1U < end) {\n",
+    "    unsigned int ch = root * 2U + 1U, sw = root;\n",
+    "    if (cmp(p + sw * sz, p + ch * sz) < 0) sw = ch;\n",
+    "    if (ch + 1U < end && cmp(p + sw * sz, p + (ch + 1U) * sz) < 0) sw = ch + 1U;\n",
+    "    if (sw == root) return;\n",
+    "    _r_swap(p + root * sz, p + sw * sz, sz); root = sw;\n",
     "  }\n",
     "}\n",
+    "void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
+    "  unsigned char *p = (unsigned char *)base; unsigned int i;\n",
+    "  if (nm < 2U || sz == 0U) return;\n",
+    "  for (i = nm / 2U; i > 0U; i--) _r_sift(p, i - 1U, nm, sz, cmp);\n",
+    "  for (i = nm - 1U; i > 0U; i--) { _r_swap(p, p + i * sz, sz); _r_sift(p, 0U, i, sz, cmp); }\n",
+    "}\n",
     "long long strtoll(const char *s, char **ep, int base) {\n",
-    "  int neg = 0; unsigned long long acc = 0ULL;\n",
+    "  const char *orig = s; int neg = 0, any = 0; unsigned long long acc = 0ULL;\n",
     "  while (*s == ' ' || *s == '\\t' || *s == '\\n' || *s == '\\r') s++;\n",
     "  if (*s == '-') { neg = 1; s++; } else if (*s == '+') s++;\n",
     "  if (base == 0) {\n",
     "    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; }\n",
-    "    else if (s[0] == '0') { base = 8; s++; } else base = 10;\n",
+    "    else if (s[0] == '0') { base = 8; s++; any = 1; } else base = 10;\n",
     "  } else if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;\n",
     "  while (*s) {\n",
     "    int d = -1;\n",
@@ -87246,9 +88257,9 @@ void s2_load_reactor_rt(void) {
     "    else if (*s >= 'a' && *s <= 'z') d = *s - 'a' + 10;\n",
     "    else if (*s >= 'A' && *s <= 'Z') d = *s - 'A' + 10;\n",
     "    if (d < 0 || d >= base) break;\n",
-    "    acc = acc * (unsigned long long)base + (unsigned long long)d; s++;\n",
+    "    acc = acc * (unsigned long long)base + (unsigned long long)d; any = 1; s++;\n",
     "  }\n",
-    "  if (ep) *ep = (char *)s;\n",
+    "  if (ep) *ep = (char *)(any ? s : orig);\n",
     "  return neg ? -(long long)acc : (long long)acc;\n",
     "}\n",
     "long strtol(const char *s, char **ep, int b) { return (long)strtoll(s, ep, b); }\n",
@@ -87260,6 +88271,8 @@ void s2_load_reactor_rt(void) {
   };
   S2Buf src, pp_out;
   int i;
+  pp_reset_macros();
+  G_PACK_ALIGN = 0; G_PACK_SP = 0;
   buf_init(&src);
   for (i = 0; REACTOR_RT[i] != NULL; i++) buf_s(&src, REACTOR_RT[i]);
   buf_init(&pp_out);
@@ -87276,6 +88289,10 @@ void s2_load_reactor_rt(void) {
 void s2_load_wasi_rt(void) {
   S2Buf src, pp_out;
   int i;
+  int had_stdio = (find_tag("_s2_file") != NULL);
+  pp_reset_macros();
+  G_PACK_ALIGN = 0; G_PACK_SP = 0;
+  if (had_stdio) pp_define_cli("_S2_STDIO_H=1");
   buf_init(&src);
   for (i = 0; S2_WASI_RT_CHUNKS[i] != NULL; i++) {
     buf_s(&src, S2_WASI_RT_CHUNKS[i]);
@@ -87313,8 +88330,8 @@ const char *s2_lookup_builtin_hdr(const char *name) {
     "typedef int16_t int_least16_t, int_fast16_t; typedef uint16_t uint_least16_t, uint_fast16_t;\n",
     "typedef int32_t int_least32_t, int_fast32_t; typedef uint32_t uint_least32_t, uint_fast32_t;\n",
     "typedef int64_t int_least64_t, int_fast64_t; typedef uint64_t uint_least64_t, uint_fast64_t;\n",
-    "#define INT8_MIN (-128)\n#define INT8_MAX 127\n#define UINT8_MAX 255U\n",
-    "#define INT16_MIN (-32768)\n#define INT16_MAX 32767\n#define UINT16_MAX 65535U\n",
+    "#define INT8_MIN (-128)\n#define INT8_MAX 127\n#define UINT8_MAX 255\n",
+    "#define INT16_MIN (-32768)\n#define INT16_MAX 32767\n#define UINT16_MAX 65535\n",
     "#define INT32_MIN (-2147483647 - 1)\n#define INT32_MAX 2147483647\n#define UINT32_MAX 4294967295U\n",
     "#define INT64_MIN (-9223372036854775807LL - 1LL)\n#define INT64_MAX 9223372036854775807LL\n",
     "#define UINT64_MAX 18446744073709551615ULL\n",
@@ -87400,27 +88417,41 @@ const char *s2_lookup_builtin_hdr(const char *name) {
   static const char *const H_MATH[] = {
     "#ifndef _S2_MATH_H\n#define _S2_MATH_H\n",
     "#define M_PI 3.14159265358979323846\n#define M_E 2.71828182845904523536\n",
-    "static inline double fabs(double x) { return x < 0.0 ? -x : x; }\n",
-    "static inline float fabsf(float x) { return x < 0.0f ? -x : x; }\n",
-    "static inline double fmin(double a, double b) { return a < b ? a : b; }\n",
-    "static inline double fmax(double a, double b) { return a > b ? a : b; }\n",
-    "static inline double trunc(double x) { return (double)(long long)x; }\n",
-    "static inline double floor(double x) { double t = (double)(long long)x; return (x < t) ? (t - 1.0) : t; }\n",
-    "static inline double ceil(double x) { double t = (double)(long long)x; return (x > t) ? (t + 1.0) : t; }\n",
-    "static inline double fmod(double a, double b) { return a - trunc(a / b) * b; }\n",
-    "static inline double sqrt(double x) {\n",
-    "  double g; int i; if (x <= 0.0) return 0.0;\n",
-    "  g = x > 1.0 ? x * 0.5 : 1.0;\n",
-    "  for (i = 0; i < 24; i++) g = 0.5 * (g + x / g);\n",
-    "  return g;\n}\n",
-    "static inline float sqrtf(float x) { return (float)sqrt((double)x); }\n",
+    "double __wasm_fabs(double); double __wasm_ceil(double); double __wasm_floor(double);\n",
+    "double __wasm_trunc(double); double __wasm_sqrt(double);\n",
+    "static inline double fabs(double x) { return __wasm_fabs(x); }\n",
+    "static inline float fabsf(float x) { return (float)__wasm_fabs((double)x); }\n",
+    "static inline double ceil(double x) { return __wasm_ceil(x); }\n",
+    "static inline double floor(double x) { return __wasm_floor(x); }\n",
+    "static inline double trunc(double x) { return __wasm_trunc(x); }\n",
+    "static inline double sqrt(double x) { return __wasm_sqrt(x); }\n",
+    "static inline float sqrtf(float x) { return (float)__wasm_sqrt((double)x); }\n",
+    "static inline double fmin(double a, double b) { if (a != a) return b; if (b != b) return a; return a < b ? a : b; }\n",
+    "static inline double fmax(double a, double b) { if (a != a) return b; if (b != b) return a; return a > b ? a : b; }\n",
+    "static inline double fmod(double a, double b) {\n",
+    "  int neg; double r, s;\n",
+    "  if (a != a || b != b || b == 0.0) return 0.0 / 0.0;\n",
+    "  if ((a - a) != 0.0) return 0.0 / 0.0;\n",
+    "  if ((b - b) != 0.0) return a;\n",
+    "  neg = (a < 0.0); r = __wasm_fabs(a); b = __wasm_fabs(b);\n",
+    "  if (r < b) return a;\n",
+    "  if (r / b < 4503599627370496.0) { r = r - __wasm_trunc(r / b) * b; return neg ? -r : r; }\n",
+    "  while (r >= b) {\n",
+    "    s = b;\n",
+    "    while (s <= r * 0.5 && s < 1.0e300) s = s + s;\n",
+    "    r = r - s;\n",
+    "  }\n",
+    "  return neg ? -r : r;\n}\n",
     "static inline double sin(double x) {\n",
     "  double t, s, x2; int n;\n",
+    "  if (x != x || (x - x) != 0.0) return 0.0 / 0.0;\n",
     "  x = fmod(x, 6.28318530717958647692);\n",
     "  if (x > 3.14159265358979323846) x -= 6.28318530717958647692;\n",
     "  if (x < -3.14159265358979323846) x += 6.28318530717958647692;\n",
+    "  if (x > 1.57079632679489661923) x = 3.14159265358979323846 - x;\n",
+    "  if (x < -1.57079632679489661923) x = -3.14159265358979323846 - x;\n",
     "  x2 = x * x; t = x; s = x;\n",
-    "  for (n = 1; n <= 9; n++) { t = -t * x2 / (double)((2 * n) * (2 * n + 1)); s += t; }\n",
+    "  for (n = 1; n <= 11; n++) { t = -t * x2 / (double)((2 * n) * (2 * n + 1)); s += t; }\n",
     "  return s;\n}\n",
     "static inline double cos(double x) { return sin(x + 1.57079632679489661923); }\n",
     "static inline float sinf(float x) { return (float)sin((double)x); }\n",
@@ -87428,15 +88459,22 @@ const char *s2_lookup_builtin_hdr(const char *name) {
     "static inline double tan(double x) { return sin(x) / cos(x); }\n",
     "static inline double atan(double x) {\n",
     "  int neg = 0, inv = 0; double x2, t, s; int n;\n",
+    "  if (x != x) return x;\n",
     "  if (x < 0.0) { neg = 1; x = -x; }\n",
+    "  if ((x - x) != 0.0) return neg ? -1.57079632679489661923 : 1.57079632679489661923;\n",
     "  if (x > 1.0) { inv = 1; x = 1.0 / x; }\n",
-    "  x = x / (1.0 + sqrt(1.0 + x * x));\n",
+    "  x = x / (1.0 + __wasm_sqrt(1.0 + x * x));\n",
     "  x2 = x * x; t = x; s = x;\n",
-    "  for (n = 1; n <= 9; n++) { t = -t * x2; s += t / (double)(2 * n + 1); }\n",
+    "  for (n = 1; n <= 11; n++) { t = -t * x2; s += t / (double)(2 * n + 1); }\n",
     "  s *= 2.0;\n",
     "  if (inv) s = 1.57079632679489661923 - s;\n",
     "  return neg ? -s : s;\n}\n",
     "static inline double atan2(double y, double x) {\n",
+    "  if (y != y || x != x) return 0.0 / 0.0;\n",
+    "  if ((y - y) != 0.0 && (x - x) != 0.0) {\n",
+    "    double q = (x < 0.0) ? 2.35619449019234492885 : 0.78539816339744830962;\n",
+    "    return (y < 0.0) ? -q : q;\n",
+    "  }\n",
     "  if (x > 0.0) return atan(y / x);\n",
     "  if (x < 0.0 && y >= 0.0) return atan(y / x) + 3.14159265358979323846;\n",
     "  if (x < 0.0 && y < 0.0) return atan(y / x) - 3.14159265358979323846;\n",
@@ -87635,15 +88673,34 @@ int s2_long_size(void) {
   return 8;
 }
 
+static unsigned char S2_ERR_SCRATCH[4096];
+
 void *s2_alloc(long sz) {
   S2AllocHdr *h;
-  if (sz < 0 || sz > 0x20000000L) s2_die("allocation size overflow");
+  if (sz < 0 || sz > 0x20000000L) {
+    s2_die("allocation size overflow");
+    return NULL;
+  }
   if (sz <= 0) sz = 1;
 #ifdef S2_EMBEDDED
-  if (G_ALLOC_TOTAL + (s2_u64)sz > (s2_u64)67108864UL) s2_die("compiler memory limit exceeded");
+  if (G_HAD_ERR || G_ALLOC_TOTAL + (s2_u64)sz > (s2_u64)67108864UL) {
+    s2_die("compiler memory limit exceeded");
+    if (sz <= (long)sizeof(S2_ERR_SCRATCH)) {
+      memset(S2_ERR_SCRATCH, 0, (size_t)sz);
+      return (void *)S2_ERR_SCRATCH;
+    }
+    return NULL;
+  }
 #endif
   h = (S2AllocHdr *)calloc(1, sizeof(S2AllocHdr) + (size_t)sz);
-  if (!h) s2_die("out of memory");
+  if (!h) {
+    s2_die("out of memory");
+    if (sz <= (long)sizeof(S2_ERR_SCRATCH)) {
+      memset(S2_ERR_SCRATCH, 0, (size_t)sz);
+      return (void *)S2_ERR_SCRATCH;
+    }
+    return NULL;
+  }
   h->prev = NULL;
   h->next = G_ALLOC_HEAD;
   h->sz = (s2_u64)sz;
@@ -87656,13 +88713,23 @@ void *s2_alloc(long sz) {
 void *s2_realloc(void *p, long sz) {
   S2AllocHdr *oh, *nh;
   s2_u64 old_sz;
-  if (!p) return s2_alloc(sz);
-  if (sz < 0 || sz > 0x20000000L) s2_die("allocation size overflow");
+  if (p == (void *)S2_ERR_SCRATCH) return NULL;
+  if (!p) {
+    void *r = s2_alloc(sz);
+    return (r == (void *)S2_ERR_SCRATCH) ? NULL : r;
+  }
+  if (sz < 0 || sz > 0x20000000L) {
+    s2_die("allocation size overflow");
+    return NULL;
+  }
   if (sz <= 0) sz = 1;
   oh = ((S2AllocHdr *)p) - 1;
   old_sz = oh->sz;
 #ifdef S2_EMBEDDED
-  if (G_ALLOC_TOTAL - old_sz + (s2_u64)sz > (s2_u64)67108864UL) s2_die("compiler memory limit exceeded");
+  if (G_HAD_ERR || G_ALLOC_TOTAL - old_sz + (s2_u64)sz > (s2_u64)67108864UL) {
+    s2_die("compiler memory limit exceeded");
+    return NULL;
+  }
 #endif
   if (oh->prev) oh->prev->next = oh->next;
   else G_ALLOC_HEAD = oh->next;
@@ -87675,7 +88742,7 @@ void *s2_realloc(void *p, long sz) {
     if (G_ALLOC_HEAD) G_ALLOC_HEAD->prev = oh;
     G_ALLOC_HEAD = oh;
     s2_die("out of memory");
-    return p;
+    return NULL;
   }
   nh->prev = NULL;
   nh->next = G_ALLOC_HEAD;
@@ -87688,7 +88755,7 @@ void *s2_realloc(void *p, long sz) {
 
 void s2_free(void *p) {
   S2AllocHdr *h;
-  if (!p) return;
+  if (!p || p == (void *)S2_ERR_SCRATCH) return;
   h = ((S2AllocHdr *)p) - 1;
   if (h->prev) h->prev->next = h->next;
   else G_ALLOC_HEAD = h->next;
@@ -87739,8 +88806,12 @@ void s2_reset_state(void) {
 }
 
 char *s2_strdup(const char *s) {
-  long n = (long)strlen(s);
-  char *r = (char *)s2_alloc(n + 1);
+  long n;
+  char *r;
+  if (!s || G_HAD_ERR) return (char *)"";
+  n = (long)strlen(s);
+  r = (char *)s2_alloc(n + 1);
+  if (!r || r == (char *)S2_ERR_SCRATCH) return (char *)"";
   memcpy(r, s, (size_t)n);
   r[n] = '\0';
   return r;
@@ -87748,8 +88819,10 @@ char *s2_strdup(const char *s) {
 
 char *s2_strndup(const char *s, long n) {
   char *r;
+  if (!s || G_HAD_ERR) return (char *)"";
   if (n < 0) n = 0;
   r = (char *)s2_alloc(n + 1);
+  if (!r || r == (char *)S2_ERR_SCRATCH) return (char *)"";
   if (n > 0) memcpy(r, s, (size_t)n);
   r[n] = '\0';
   return r;
@@ -87820,20 +88893,35 @@ void buf_init(S2Buf *b) {
 }
 
 static void buf_grow(S2Buf *b, long need) {
+  long nc;
+  unsigned char *nd;
+  if (G_HAD_ERR || need <= 0) return;
+  if (need > 0x10000000L || b->len > 0x10000000L - need) {
+    s2_die("buffer size overflow");
+    return;
+  }
   if (b->len + need <= b->cap) return;
-  if (b->cap == 0) b->cap = 256;
-  while (b->cap < b->len + need) b->cap = b->cap * 2;
-  b->d = (unsigned char *)s2_realloc(b->d, b->cap);
+  nc = b->cap ? b->cap : 256;
+  while (nc < b->len + need) {
+    if (nc > 0x08000000L) { nc = b->len + need; break; }
+    nc = nc * 2;
+  }
+  nd = (unsigned char *)s2_realloc(b->d, nc);
+  if (!nd) return;
+  b->d = nd;
+  b->cap = nc;
 }
 
 void buf_b(S2Buf *b, int v) {
   buf_grow(b, 1);
+  if (G_HAD_ERR || !b->d || b->len >= b->cap) return;
   b->d[b->len++] = (unsigned char)(v & 255);
 }
 
 void buf_n(S2Buf *b, const void *p, long n) {
-  if (n <= 0) return;
+  if (n <= 0 || G_HAD_ERR) return;
   buf_grow(b, n);
+  if (G_HAD_ERR || !b->d || b->len + n > b->cap) return;
   memcpy(b->d + b->len, p, (size_t)n);
   b->len += n;
 }
@@ -87876,8 +88964,9 @@ void buf_be64(S2Buf *b, s2_u64 v) {
 #endif
 
 void buf_zero(S2Buf *b, long n) {
-  if (n <= 0) return;
+  if (n <= 0 || G_HAD_ERR) return;
   buf_grow(b, n);
+  if (G_HAD_ERR || !b->d || b->len + n > b->cap) return;
   memset(b->d + b->len, 0, (size_t)n);
   b->len += n;
 }
@@ -87950,9 +89039,13 @@ void s2_write_file(const char *path, const unsigned char *data, long len, int ex
 
 void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend) {
   S2Reloc *r;
+  if (G_HAD_ERR) return;
   if (G_NRELS >= G_CRELS) {
-    G_CRELS = G_CRELS ? G_CRELS * 2 : 1024;
-    G_RELS = (S2Reloc *)s2_realloc(G_RELS, G_CRELS * (long)sizeof(S2Reloc));
+    long nc = G_CRELS ? G_CRELS * 2 : 1024;
+    S2Reloc *np = (S2Reloc *)s2_realloc(G_RELS, nc * (long)sizeof(S2Reloc));
+    if (!np) return;
+    G_RELS = np;
+    G_CRELS = nc;
   }
   r = &G_RELS[G_NRELS++];
   r->sec = sec; r->off = off; r->kind = kind;
@@ -87973,8 +89066,11 @@ long get_or_add_import(long gid) {
   S2Import *imp;
   if (g->imp_idx >= 0) return g->imp_idx;
   if (G_NIMPS >= G_CIMPS) {
-    G_CIMPS = G_CIMPS ? G_CIMPS * 2 : 128;
-    G_IMPS = (S2Import *)s2_realloc(G_IMPS, G_CIMPS * (long)sizeof(S2Import));
+    long nc = G_CIMPS ? G_CIMPS * 2 : 128;
+    S2Import *np = (S2Import *)s2_realloc(G_IMPS, nc * (long)sizeof(S2Import));
+    if (!np) return 0;
+    G_IMPS = np;
+    G_CIMPS = nc;
   }
   idx = G_NIMPS++;
   imp = &G_IMPS[idx];
@@ -91850,8 +92946,12 @@ static Val *do_self_bootstrap_c(cstr out_arg, int verbose) {
 }
 
 static u8 *cc_compile_stage2_wasm32_c(cstr user_src, uz user_len, int use_preamble, int use_long64, Val *defines_map, uz *wasm_len_out) {
-  if (user_len > CC_MAX_SRC_BYTES) { rerr("cc/compile: source exceeds 512 KiB limit"); return NULL; }
+  uz total_len = user_len;
   int ndefs = defines_map ? (int)ML(defines_map) : 0;
+  for (int i = 0; i < ndefs; i++) {
+    total_len += strlen(MK(defines_map, (uz)i)) + MV(defines_map, (uz)i)->u.str.len + 16;
+  }
+  if (total_len > CC_MAX_SRC_BYTES) { rerr("cc/compile: source + defines exceeds 512 KiB limit"); return NULL; }
   const char **dkeys = NULL, **dvals = NULL;
   if (ndefs > 0) {
     dkeys = (const char **)xcalloc((uz)ndefs, sizeof(const char *));
@@ -91892,6 +92992,9 @@ static Val *call_builtin_cc_c(cstr name, Val **args, uz argc, Env *env) {
     if (!cc_parse_opts_c("cc/compile", optm, &preamble, &defines, &target, &use_c99, &use_long64)) return V_NIL;
     if (use_c99 && target != CC_TGT_WASM32) {
       RERR("cc/compile: c99 in-process mode is supported for target \"wasm32\" (use shimu-cc --stage2 for native C99)");
+    }
+    if (use_long64 && !(target == CC_TGT_WASM32 && use_c99)) {
+      RERR("cc/compile: long64 option requires target \"wasm32\" with c99 true");
     }
     uz elen = 0;
     u8 *elf = (target == CC_TGT_WASM32 && use_c99)
@@ -91937,7 +93040,9 @@ static Val *call_builtin_cc_c(cstr name, Val **args, uz argc, Env *env) {
     }
     int preamble = 1, target = CC_TGT_X86_64, use_c99 = 0, use_long64 = 0; Val *defines = NULL;
     if (!cc_parse_opts_c("cc/exec", optm, &preamble, &defines, &target, &use_c99, &use_long64)) return V_NIL;
-    (void)use_c99; (void)use_long64;
+    if (use_c99 || use_long64) {
+      RERR("cc/exec: c99/long64 in-process options are only supported on cc/compile with target \"wasm32\"");
+    }
     int host_tgt = -1;
 #if defined(__linux__) && defined(__x86_64__)
     host_tgt = CC_TGT_X86_64;
@@ -110168,6 +111273,7 @@ enum {
   IR_LABEL,      /* a = label_id */
   IR_IMM,        /* V0 = (u64)a */
   IR_LEA_LOCAL,  /* V0 = FP + a (signed) */
+  IR_SAVE_LOCAL, /* *(i64*)(FP + a) = V0 (preserves V0, stack untouched) */
   IR_LEA_GLOBAL, /* V0 = &global[a] + b */
   IR_LEA_RO,     /* V0 = &rodata[a] */
   IR_LEA_FUNC,   /* V0 = &func_global[a] */
@@ -110382,6 +111488,7 @@ void  s2_write_file(const char *path, const unsigned char *data, long len, int e
 /* ---- Preprocessor (s2_pp.c) ---------------------------------------------- */
 
 void  pp_init(void);
+void  pp_reset_macros(void);
 void  pp_define_cli(const char *arg);
 void  pp_undef_cli(const char *name);
 void  pp_define_target_macros(void);
@@ -110546,8 +111653,11 @@ static void pp_define_raw(const char *name, const char *body, char **params, int
     }
   }
   if (G_NMACS >= G_CMACS) {
-    G_CMACS = G_CMACS ? G_CMACS * 2 : 256;
-    G_MACS = (S2Macro *)s2_realloc(G_MACS, G_CMACS * (long)sizeof(S2Macro));
+    long nc = G_CMACS ? G_CMACS * 2 : 256;
+    S2Macro *np = (S2Macro *)s2_realloc(G_MACS, nc * (long)sizeof(S2Macro));
+    if (!np) return;
+    G_MACS = np;
+    G_CMACS = nc;
   }
   m = &G_MACS[G_NMACS++];
   m->name = s2_strdup(name);
@@ -110558,12 +111668,21 @@ static void pp_define_raw(const char *name, const char *body, char **params, int
   m->defined = 1;
 }
 
+static int G_PP_DEPTH = 0;
+
 void pp_init(void) {
   G_MACS = NULL;
   G_NMACS = 0;
   G_CMACS = 0;
   G_PP_COUNTER = 0;
   G_NHIDE = 0;
+  G_PP_DEPTH = 0;
+}
+
+void pp_reset_macros(void) {
+  G_NMACS = 0;
+  G_NHIDE = 0;
+  G_PP_DEPTH = 0;
 }
 
 void pp_define_cli(const char *arg) {
@@ -110668,6 +111787,11 @@ static char *pp_clean_source(const char *src, long len, long *out_len) {
           buf_b(&b, src[i + 1]);
           i += 2;
           continue;
+        }
+        if (src[i] == '\n') {
+          buf_b(&b, '\n');
+          i++;
+          break;
         }
         buf_b(&b, src[i]);
         if (src[i] == q) { i++; break; }
@@ -110776,14 +111900,29 @@ static int pp_find_param(S2Macro *m, const char *name) {
   return -1;
 }
 
+static long pp_skip_number(const char *s, long len, long i) {
+  if (i < len && s[i] == '.') i++;
+  while (i < len) {
+    unsigned char ch = (unsigned char)s[i];
+    if ((ch == 'e' || ch == 'E' || ch == 'p' || ch == 'P') && i + 1 < len && (s[i + 1] == '+' || s[i + 1] == '-')) {
+      i += 2;
+      continue;
+    }
+    if (pp_is_id(ch) || ch == '.') { i++; continue; }
+    break;
+  }
+  return i;
+}
+
 static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname, long line, S2Buf *out) {
   S2Buf raw;
   const char *p = m->body;
   long blen = (long)strlen(m->body);
   long i = 0;
+  if (G_HAD_ERR) return;
   buf_init(&raw);
 
-  while (i < blen) {
+  while (i < blen && !G_HAD_ERR) {
     /* Handle stringification # param */
     if (p[i] == '#' && (i + 1 >= blen || p[i + 1] != '#')) {
       long j = i + 1;
@@ -110859,6 +111998,13 @@ static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname
       }
       continue;
     }
+    /* Skip pp-numbers verbatim (e.g. 2.0f, 0x10UL) so suffix letters are never macro-expanded */
+    if ((p[i] >= '0' && p[i] <= '9') || (p[i] == '.' && i + 1 < blen && p[i + 1] >= '0' && p[i + 1] <= '9')) {
+      long j = pp_skip_number(p, blen, i);
+      buf_n(&raw, p + i, j - i);
+      i = j;
+      continue;
+    }
     /* Identifier: check parameter substitution */
     if (pp_is_id0((unsigned char)p[i])) {
       long j = i;
@@ -110895,14 +112041,31 @@ static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname
   }
 
   /* Rescan with macro name in hide set */
-  if (G_NHIDE < 128) G_HIDE[G_NHIDE++] = m->name;
+  if (G_HAD_ERR) return;
+  if (G_NHIDE >= 128) {
+    s2_die_at(fname, line, "macro expansion nesting too deep");
+    return;
+  }
+  G_HIDE[G_NHIDE++] = m->name;
   pp_expand_text((const char *)raw.d, raw.len, fname, line, out);
-  if (G_NHIDE > 0) G_NHIDE--;
+  G_NHIDE--;
 }
 
 static void pp_expand_text(const char *s, long len, const char *fname, long line, S2Buf *out) {
   long i = 0;
-  while (i < len) {
+  if (G_HAD_ERR) return;
+  if (++G_PP_DEPTH > 128) {
+    G_PP_DEPTH--;
+    s2_die_at(fname, line, "macro expansion nesting too deep");
+    return;
+  }
+  while (i < len && !G_HAD_ERR) {
+#ifdef S2_EMBEDDED
+    if (out->len > 8388608L) {
+      s2_die_at(fname, line, "preprocessed source exceeds 8 MiB limit");
+      break;
+    }
+#endif
     if (s[i] == '"' || s[i] == '\'') {
       char q = s[i];
       buf_b(out, q); i++;
@@ -110914,6 +112077,12 @@ static void pp_expand_text(const char *s, long len, const char *fname, long line
         if (s[i] == q) { i++; break; }
         i++;
       }
+      continue;
+    }
+    if ((s[i] >= '0' && s[i] <= '9') || (s[i] == '.' && i + 1 < len && s[i + 1] >= '0' && s[i + 1] <= '9')) {
+      long j = pp_skip_number(s, len, i);
+      buf_n(out, s + i, j - i);
+      i = j;
       continue;
     }
     if (pp_is_id0((unsigned char)s[i])) {
@@ -110944,11 +112113,15 @@ static void pp_expand_text(const char *s, long len, const char *fname, long line
       m = (!pp_is_hidden(id)) ? pp_find_macro(id) : NULL;
       if (m && m->nparams < 0) {
         /* Object-like macro */
-        if (G_NHIDE < 128) G_HIDE[G_NHIDE++] = m->name;
+        if (G_NHIDE >= 128) {
+          s2_die_at(fname, line, "macro expansion nesting too deep");
+          break;
+        }
+        G_HIDE[G_NHIDE++] = m->name;
         buf_b(out, ' ');
         pp_expand_text(m->body, (long)strlen(m->body), fname, line, out);
         buf_b(out, ' ');
-        if (G_NHIDE > 0) G_NHIDE--;
+        G_NHIDE--;
         i = j;
         continue;
       }
@@ -111021,6 +112194,7 @@ static void pp_expand_text(const char *s, long len, const char *fname, long line
     buf_b(out, s[i]);
     i++;
   }
+  G_PP_DEPTH--;
 }
 
 /* ---- Preprocessor #if Expression Evaluator ------------------------------- */
@@ -111118,15 +112292,20 @@ static s2_i64 pe_primary(PpEval *e) {
 }
 
 static s2_i64 pe_unary(PpEval *e) {
+  s2_i64 r;
+  if (G_HAD_ERR) return 0;
+  if (++G_PP_DEPTH > 128) { G_PP_DEPTH--; s2_die("#if expression nesting too deep"); return 0; }
   pe_skip(e);
   if (e->pos < e->len) {
     char c = e->s[e->pos];
-    if (c == '+') { e->pos++; return pe_unary(e); }
-    if (c == '-') { e->pos++; return -pe_unary(e); }
-    if (c == '!') { e->pos++; return !pe_unary(e); }
-    if (c == '~') { e->pos++; return ~pe_unary(e); }
+    if (c == '+') { e->pos++; r = pe_unary(e); G_PP_DEPTH--; return r; }
+    if (c == '-') { e->pos++; r = -pe_unary(e); G_PP_DEPTH--; return r; }
+    if (c == '!') { e->pos++; r = !pe_unary(e); G_PP_DEPTH--; return r; }
+    if (c == '~') { e->pos++; r = ~pe_unary(e); G_PP_DEPTH--; return r; }
   }
-  return pe_primary(e);
+  r = pe_primary(e);
+  G_PP_DEPTH--;
+  return r;
 }
 
 static s2_i64 pe_mul(PpEval *e) {
@@ -111134,9 +112313,16 @@ static s2_i64 pe_mul(PpEval *e) {
   for (;;) {
     pe_skip(e);
     if (e->pos < e->len && e->s[e->pos] == '*') { e->pos++; l = l * pe_unary(e); }
-    else if (e->pos < e->len && e->s[e->pos] == '/') { s2_i64 r; e->pos++; r = pe_unary(e); l = r ? l / r : 0; }
-    else if (e->pos < e->len && e->s[e->pos] == '%') { s2_i64 r; e->pos++; r = pe_unary(e); l = r ? l % r : 0; }
-    else break;
+    else if (e->pos < e->len && e->s[e->pos] == '/') {
+      s2_i64 r; e->pos++; r = pe_unary(e);
+      if (!r) l = 0;
+      else if (r == -1) l = (s2_i64)((s2_u64)0 - (s2_u64)l);
+      else l = l / r;
+    } else if (e->pos < e->len && e->s[e->pos] == '%') {
+      s2_i64 r; e->pos++; r = pe_unary(e);
+      if (!r || r == -1) l = 0;
+      else l = l % r;
+    } else break;
   }
   return l;
 }
@@ -111242,7 +112428,10 @@ static s2_i64 pe_lor(PpEval *e) {
 }
 
 static s2_i64 pe_expr(PpEval *e) {
-  s2_i64 c = pe_lor(e);
+  s2_i64 c;
+  if (G_HAD_ERR) return 0;
+  if (++G_PP_DEPTH > 128) { G_PP_DEPTH--; s2_die("#if expression nesting too deep"); return 0; }
+  c = pe_lor(e);
   pe_skip(e);
   if (e->pos < e->len && e->s[e->pos] == '?') {
     s2_i64 t, f;
@@ -111251,8 +112440,10 @@ static s2_i64 pe_expr(PpEval *e) {
     pe_skip(e);
     if (e->pos < e->len && e->s[e->pos] == ':') e->pos++;
     f = pe_expr(e);
+    G_PP_DEPTH--;
     return c ? t : f;
   }
+  G_PP_DEPTH--;
   return c;
 }
 
@@ -111362,7 +112553,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
   cond_seen_true[0] = 1;
   pp_emit_line_marker(out, fname, 1);
 
-  while (pos < clen) {
+  while (pos < clen && !G_HAD_ERR) {
     long lstart = pos;
     long lend = pos;
     long p;
@@ -111394,7 +112585,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         int ok = 0;
         while (p < lend && pp_is_id((unsigned char)clean[p])) p++;
         nm = s2_strndup(clean + n0, p - n0);
-        if (cond_sp >= 127) s2_die_at(fname, line, "#if nesting too deep");
+        if (cond_sp >= 127) { s2_die_at(fname, line, "#if nesting too deep"); return; }
         if (cond_active[cond_sp]) {
           int def = (pp_find_macro(nm) != NULL);
           ok = is_n ? !def : def;
@@ -111408,7 +112599,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
       }
       if (strcmp(dir, "if") == 0) {
         int ok = 0;
-        if (cond_sp >= 127) s2_die_at(fname, line, "#if nesting too deep");
+        if (cond_sp >= 127) { s2_die_at(fname, line, "#if nesting too deep"); return; }
         if (cond_active[cond_sp]) {
           ok = (pp_eval_if(clean + p, lend - p, fname, line) != 0);
         }
@@ -111420,7 +112611,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         continue;
       }
       if (strcmp(dir, "elif") == 0) {
-        if (cond_sp <= 0) s2_die_at(fname, line, "#elif without #if");
+        if (cond_sp <= 0) { s2_die_at(fname, line, "#elif without #if"); return; }
         if (cond_active[cond_sp - 1] && !cond_seen_true[cond_sp]) {
           int ok = (pp_eval_if(clean + p, lend - p, fname, line) != 0);
           cond_active[cond_sp] = ok;
@@ -111433,7 +112624,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         continue;
       }
       if (strcmp(dir, "else") == 0) {
-        if (cond_sp <= 0) s2_die_at(fname, line, "#else without #if");
+        if (cond_sp <= 0) { s2_die_at(fname, line, "#else without #if"); return; }
         if (cond_active[cond_sp - 1] && !cond_seen_true[cond_sp]) {
           cond_active[cond_sp] = 1;
           cond_seen_true[cond_sp] = 1;
@@ -111445,7 +112636,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         continue;
       }
       if (strcmp(dir, "endif") == 0) {
-        if (cond_sp <= 0) s2_die_at(fname, line, "#endif without #if");
+        if (cond_sp <= 0) { s2_die_at(fname, line, "#endif without #if"); return; }
         cond_sp--;
         buf_b(out, '\n');
         line++;
@@ -111519,7 +112710,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         while (s0 < ilen && pp_is_sp((unsigned char)is[s0])) s0++;
         if (s0 < ilen && is[s0] == '<') { is_angle = 1; endc = '>'; s0++; }
         else if (s0 < ilen && is[s0] == '"') { is_angle = 0; endc = '"'; s0++; }
-        else s2_die_at(fname, line, "malformed #include");
+        else { s2_die_at(fname, line, "malformed #include"); return; }
         s1 = s0;
         while (s1 < ilen && is[s1] != endc) s1++;
         inc_name = s2_strndup(is + s0, s1 - s0);
@@ -111578,22 +112769,22 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
     }
 
     /* Normal line: may have multi-line function-like macro invocation! */
-    /* If line has unbalanced '(' at end, pull continuation lines until balanced */
+    /* If line has unbalanced '(' at end, pull continuation lines until balanced (O(N) incremental scan!) */
     {
       S2Buf chunk;
       long start_line = line;
+      int par = 0;
+      long ci = 0;
+      int in_s = 0;
+      char qc = 0;
       buf_init(&chunk);
       buf_n(&chunk, clean + lstart, lend - lstart);
       for (;;) {
-        int par = 0;
-        long ci = 0;
-        int in_s = 0;
-        char qc = 0;
         while (ci < chunk.len) {
           char ch = (char)chunk.d[ci];
           if (in_s) {
             if (ch == '\\' && ci + 1 < chunk.len) { ci += 2; continue; }
-            if (ch == qc) in_s = 0;
+            if (ch == qc || ch == '\n') in_s = 0;
             ci++; continue;
           }
           if (ch == '"' || ch == '\'') { in_s = 1; qc = ch; ci++; continue; }
@@ -111601,7 +112792,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
           else if (ch == ')') par--;
           ci++;
         }
-        if (par > 0 && pos < clen) {
+        if (par > 0 && pos < clen && !G_HAD_ERR) {
           /* Check next line is not a # directive */
           long np = pos;
           while (np < clen && pp_is_sp((unsigned char)clean[np])) np++;
@@ -111622,6 +112813,9 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
       buf_b(out, '\n');
       line++;
     }
+  }
+  if (!G_HAD_ERR && cond_sp != 0) {
+    s2_die_at(fname, line, "unterminated #if");
   }
 }
 
@@ -111696,9 +112890,19 @@ s2_u64 s2_double_to_float_bits(s2_u64 dbits) {
 
 static void tok_push(int kind, char *sval, long slen, s2_u64 ival, s2_u64 fbits, char *file, long line) {
   S2Tok *t;
+  if (G_HAD_ERR && kind != S2TK_EOF) return;
+#ifdef S2_EMBEDDED
+  if (G_NTOKS >= 524288L && kind != S2TK_EOF) {
+    s2_die_at(file, line, "token count limit exceeded");
+    return;
+  }
+#endif
   if (G_NTOKS >= G_CTOKS) {
-    G_CTOKS = G_CTOKS ? G_CTOKS * 2 : 4096;
-    G_TOKS = (S2Tok *)s2_realloc(G_TOKS, G_CTOKS * (long)sizeof(S2Tok));
+    long nc = G_CTOKS ? G_CTOKS * 2 : 4096;
+    S2Tok *np = (S2Tok *)s2_realloc(G_TOKS, nc * (long)sizeof(S2Tok));
+    if (!np) return;
+    G_TOKS = np;
+    G_CTOKS = nc;
   }
   t = &G_TOKS[G_NTOKS++];
   t->kind = kind;
@@ -112078,7 +113282,11 @@ void lex_all(const char *src, long len, const char *fname) {
       }
     }
 
-    /* Single-char punctuator */
+    /* Single-char punctuator (reject embedded NUL byte) */
+    if (c == 0) {
+      s2_die_at(cur_file, line, "unexpected NUL byte in source");
+      break;
+    }
     tok_push((int)c, NULL, 0, 0, 0, cur_file, line);
     i++;
   }
@@ -112167,7 +113375,12 @@ S2Type *ty_ptr(S2Type *base) {
 
 S2Type *ty_array(S2Type *base, long len) {
   S2Type *t = ty_new(TY_ARRAY);
-  s2_i64 esz = (s2_i64)ty_size(base);
+  s2_i64 esz;
+  if (!base || !base->is_complete) {
+    s2_die("array element has incomplete type");
+    base = S2T_INT;
+  }
+  esz = (s2_i64)ty_size(base);
   t->base = base;
   t->arr_len = len;
   t->align = ty_align(base);
@@ -112309,8 +113522,11 @@ void add_typedef(const char *name, S2Type *t) {
     }
   }
   if (G_NTDEFS >= G_CTDEFS) {
-    G_CTDEFS = G_CTDEFS ? G_CTDEFS * 2 : 256;
-    G_TDEFS = (S2Typedef *)s2_realloc(G_TDEFS, G_CTDEFS * (long)sizeof(S2Typedef));
+    long nc = G_CTDEFS ? G_CTDEFS * 2 : 256;
+    S2Typedef *np = (S2Typedef *)s2_realloc(G_TDEFS, nc * (long)sizeof(S2Typedef));
+    if (!np) return;
+    G_TDEFS = np;
+    G_CTDEFS = nc;
   }
   G_TDEFS[G_NTDEFS].name = s2_strdup(name);
   G_TDEFS[G_NTDEFS].type = t;
@@ -112332,8 +113548,11 @@ S2Type *find_typedef(const char *name) {
 
 void add_enum_val(const char *name, s2_i64 v) {
   if (G_NENUMS >= G_CENUMS) {
-    G_CENUMS = G_CENUMS ? G_CENUMS * 2 : 256;
-    G_ENUMS = (S2EnumVal *)s2_realloc(G_ENUMS, G_CENUMS * (long)sizeof(S2EnumVal));
+    long nc = G_CENUMS ? G_CENUMS * 2 : 256;
+    S2EnumVal *np = (S2EnumVal *)s2_realloc(G_ENUMS, nc * (long)sizeof(S2EnumVal));
+    if (!np) return;
+    G_ENUMS = np;
+    G_CENUMS = nc;
   }
   G_ENUMS[G_NENUMS].name = s2_strdup(name);
   G_ENUMS[G_NENUMS].val = v;
@@ -112354,8 +113573,11 @@ int find_enum_val(const char *name, s2_i64 *out_v) {
 
 void add_tag(const char *name, S2Type *t) {
   if (G_NTAGS >= G_CTAGS) {
-    G_CTAGS = G_CTAGS ? G_CTAGS * 2 : 128;
-    G_TAGS = (S2Tag *)s2_realloc(G_TAGS, G_CTAGS * (long)sizeof(S2Tag));
+    long nc = G_CTAGS ? G_CTAGS * 2 : 128;
+    S2Tag *np = (S2Tag *)s2_realloc(G_TAGS, nc * (long)sizeof(S2Tag));
+    if (!np) return;
+    G_TAGS = np;
+    G_CTAGS = nc;
   }
   G_TAGS[G_NTAGS].name = s2_strdup(name);
   G_TAGS[G_NTAGS].type = t;
@@ -112382,8 +113604,11 @@ S2Type *find_tag_cur(const char *name) {
 S2Local *add_local(const char *name, S2Type *t, long off) {
   S2Local *l;
   if (G_NLOCS >= G_CLOCS) {
-    G_CLOCS = G_CLOCS ? G_CLOCS * 2 : 128;
-    G_LOCS = (S2Local *)s2_realloc(G_LOCS, G_CLOCS * (long)sizeof(S2Local));
+    long nc = G_CLOCS ? G_CLOCS * 2 : 128;
+    S2Local *np = (S2Local *)s2_realloc(G_LOCS, nc * (long)sizeof(S2Local));
+    if (!np) return (S2Local *)s2_alloc((long)sizeof(S2Local));
+    G_LOCS = np;
+    G_CLOCS = nc;
   }
   l = &G_LOCS[G_NLOCS++];
   l->name = s2_strdup(name);
@@ -112433,8 +113658,11 @@ long add_global(const char *name, S2Type *t, int is_static, int is_extern) {
     return idx;
   }
   if (G_NGLOBS >= G_CGLOBS) {
-    G_CGLOBS = G_CGLOBS ? G_CGLOBS * 2 : 512;
-    G_GLOBS = (S2Global *)s2_realloc(G_GLOBS, G_CGLOBS * (long)sizeof(S2Global));
+    long nc = G_CGLOBS ? G_CGLOBS * 2 : 512;
+    S2Global *np = (S2Global *)s2_realloc(G_GLOBS, nc * (long)sizeof(S2Global));
+    if (!np) return 0;
+    G_GLOBS = np;
+    G_CGLOBS = nc;
   }
   idx = G_NGLOBS++;
   g = &G_GLOBS[idx];
@@ -112450,15 +113678,20 @@ long add_global(const char *name, S2Type *t, int is_static, int is_extern) {
 }
 
 long alloc_bss(long sz, long al) {
-  long off;
+  s2_u64 cur = (s2_u64)(G_BSS_LEN >= 0 ? G_BSS_LEN : 0);
+  s2_u64 off;
   if (al > 1) {
-    long rem = G_BSS_LEN % al;
-    if (rem != 0) G_BSS_LEN += (al - rem);
+    s2_u64 rem = cur % (s2_u64)al;
+    if (rem != 0) cur += ((s2_u64)al - rem);
   }
-  off = G_BSS_LEN;
+  off = cur;
   if (sz < 1) sz = 1;
-  G_BSS_LEN += sz;
-  return off;
+  if (cur + (s2_u64)sz > (s2_u64)0x7FFFFFFFUL) {
+    s2_die("BSS size overflow");
+    return 0;
+  }
+  G_BSS_LEN = (long)(cur + (s2_u64)sz);
+  return (long)off;
 }
 
 long intern_str(const char *s, long slen) {
@@ -112486,13 +113719,6 @@ static long    G_STATIC_SEQ = 0;
 static int     G_PARSE_DEPTH = 0;
 #define S2_MAX_PARSE_DEPTH 160
 
-void parse_reset(void) {
-  CUR_FN = NULL;
-  CUR_FRAME = 0;
-  G_STATIC_SEQ = 0;
-  G_PARSE_DEPTH = 0;
-}
-
 typedef struct S2Ctrl {
   int     is_switch;
   int     break_lbl;
@@ -112506,6 +113732,7 @@ typedef struct S2Ctrl {
 } S2Ctrl;
 
 static S2Ctrl G_CTRL[64];
+static S2Ctrl G_CTRL_DUMMY;
 static int    G_NCTRL = 0;
 
 typedef struct S2GotoLbl {
@@ -112516,6 +113743,15 @@ typedef struct S2GotoLbl {
 
 static S2GotoLbl G_GLBLS[256];
 static int       G_NGLBLS = 0;
+
+void parse_reset(void) {
+  CUR_FN = NULL;
+  CUR_FRAME = 0;
+  G_STATIC_SEQ = 0;
+  G_PARSE_DEPTH = 0;
+  G_NCTRL = 0;
+  G_NGLBLS = 0;
+}
 
 /* ---- Token Cursor Helpers ------------------------------------------------ */
 
@@ -112598,10 +113834,19 @@ static int new_lbl(void) {
 
 static void ir_emit(int op, s2_i64 a, s2_i64 b, s2_i64 c) {
   S2Op *o;
-  if (!CUR_FN) return;
+  if (!CUR_FN || G_HAD_ERR) return;
+#ifdef S2_EMBEDDED
+  if (CUR_FN->nops >= 262144L) {
+    s2_die("function IR size limit exceeded");
+    return;
+  }
+#endif
   if (CUR_FN->nops >= CUR_FN->cops) {
-    CUR_FN->cops = CUR_FN->cops ? CUR_FN->cops * 2 : 256;
-    CUR_FN->ops = (S2Op *)s2_realloc(CUR_FN->ops, CUR_FN->cops * (long)sizeof(S2Op));
+    long nc = CUR_FN->cops ? CUR_FN->cops * 2 : 256;
+    S2Op *np = (S2Op *)s2_realloc(CUR_FN->ops, nc * (long)sizeof(S2Op));
+    if (!np) return;
+    CUR_FN->ops = np;
+    CUR_FN->cops = nc;
   }
   o = &CUR_FN->ops[CUR_FN->nops++];
   o->op = op; o->a = a; o->b = b; o->c = c;
@@ -112623,17 +113868,24 @@ static long alloc_local_slot(long sz, long al) {
 static long add_call_sig(int nargs, int nfixed, int is_vararg, int ret_kind, const unsigned char *akinds) {
   long sid, aoff;
   S2CallSig *cs;
+  if (G_HAD_ERR) return 0;
   if (G_NARG_KINDS + nargs > G_CARG_KINDS) {
-    G_CARG_KINDS = G_CARG_KINDS ? G_CARG_KINDS * 2 + nargs : 512 + nargs;
-    G_ARG_KINDS = (unsigned char *)s2_realloc(G_ARG_KINDS, G_CARG_KINDS);
+    long nc = G_CARG_KINDS ? G_CARG_KINDS * 2 + nargs : 512 + nargs;
+    unsigned char *np = (unsigned char *)s2_realloc(G_ARG_KINDS, nc);
+    if (!np) return 0;
+    G_ARG_KINDS = np;
+    G_CARG_KINDS = nc;
   }
   aoff = G_NARG_KINDS;
   if (nargs > 0) memcpy(G_ARG_KINDS + aoff, akinds, (size_t)nargs);
   G_NARG_KINDS += nargs;
 
   if (G_NCALL_SIGS >= G_CCALL_SIGS) {
-    G_CCALL_SIGS = G_CCALL_SIGS ? G_CCALL_SIGS * 2 : 256;
-    G_CALL_SIGS = (S2CallSig *)s2_realloc(G_CALL_SIGS, G_CCALL_SIGS * (long)sizeof(S2CallSig));
+    long nc = G_CCALL_SIGS ? G_CCALL_SIGS * 2 : 256;
+    S2CallSig *np = (S2CallSig *)s2_realloc(G_CALL_SIGS, nc * (long)sizeof(S2CallSig));
+    if (!np) return 0;
+    G_CALL_SIGS = np;
+    G_CCALL_SIGS = nc;
   }
   sid = G_NCALL_SIGS++;
   cs = &G_CALL_SIGS[sid];
@@ -112650,7 +113902,10 @@ static int find_or_add_goto_lbl(const char *name) {
   for (i = 0; i < G_NGLBLS; i++) {
     if (strcmp(G_GLBLS[i].name, name) == 0) return i;
   }
-  if (G_NGLBLS >= 256) s2_die("too many goto labels in function");
+  if (G_NGLBLS >= 256) {
+    s2_die("too many goto labels in function");
+    return 0;
+  }
   G_GLBLS[G_NGLBLS].name = s2_strdup(name);
   G_GLBLS[G_NGLBLS].lbl = new_lbl();
   G_GLBLS[G_NGLBLS].defined = 0;
@@ -112673,6 +113928,8 @@ static void    parse_stmt(void);
 static void    parse_compound(int push_scope);
 static void    parse_local_init(S2Type *t, long base_off);
 static void    parse_global_init(S2Type *t, long base_off);
+static long    count_array_init_len(S2Type *elem_ty);
+static S2Type *parse_struct_or_union(int is_union);
 
 static int is_type_start_tok(S2Tok *t) {
   int k = t->kind;
@@ -112750,10 +114007,10 @@ static s2_i64 ce_primary(void) {
       S2Tok *ft;
       long foff = 0;
       S2Field *f;
-      if (tk() != S2TK_IDENT) s2_die("expected field name in offsetof");
+      if (tk() != S2TK_IDENT) { s2_die("expected field name in offsetof"); return 0; }
       ft = adv();
       f = ty_find_field(st, ft->sval, &foff);
-      if (!f) s2_die2("offsetof: unknown field ", ft->sval);
+      if (!f) { s2_die2("offsetof: unknown field ", ft->sval); return 0; }
       off += (s2_i64)foff;
       st = f->type;
       while (consume('[')) {
@@ -112775,7 +114032,9 @@ static s2_i64 ce_primary(void) {
   return 0;
 }
 
-static s2_i64 ce_unary(void) {
+static s2_i64 ce_unary(void);
+
+static s2_i64 ce_unary_inner(void) {
   handle_pragmas();
   if (consume('+')) return ce_unary();
   if (consume('-')) return -ce_unary();
@@ -112804,13 +114063,32 @@ static s2_i64 ce_unary(void) {
   return ce_primary();
 }
 
+static s2_i64 ce_unary(void) {
+  s2_i64 r;
+  if (G_HAD_ERR) return 0;
+  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {
+    G_PARSE_DEPTH--;
+    s2_die("constant expression nesting too deep");
+    return 0;
+  }
+  r = ce_unary_inner();
+  G_PARSE_DEPTH--;
+  return r;
+}
+
 static s2_i64 ce_mul(void) {
   s2_i64 l = ce_unary();
   for (;;) {
     if (consume('*')) l = l * ce_unary();
-    else if (consume('/')) { s2_i64 r = ce_unary(); if (!r) s2_die("const div by zero"); l = l / r; }
-    else if (consume('%')) { s2_i64 r = ce_unary(); if (!r) s2_die("const mod by zero"); l = l % r; }
-    else break;
+    else if (consume('/')) {
+      s2_i64 r = ce_unary();
+      if (!r) { s2_die("const div by zero"); return 0; }
+      l = (r == -1) ? (s2_i64)((s2_u64)0 - (s2_u64)l) : (l / r);
+    } else if (consume('%')) {
+      s2_i64 r = ce_unary();
+      if (!r) { s2_die("const mod by zero"); return 0; }
+      l = (r == -1) ? 0 : (l % r);
+    } else break;
   }
   return l;
 }
@@ -112877,7 +114155,7 @@ static s2_i64 parse_const_expr(void) { return ce_cond(); }
 
 /* ---- Struct, Union, Enum & Declarator Parsing ---------------------------- */
 
-static S2Type *parse_struct_or_union(int is_union) {
+static S2Type *parse_struct_or_union_inner(int is_union) {
   char *tag = NULL;
   S2Type *st = NULL;
   if (tk() == S2TK_IDENT) {
@@ -112885,7 +114163,7 @@ static S2Type *parse_struct_or_union(int is_union) {
   }
   skip_attrs();
   if (tk() != '{') {
-    if (!tag) s2_die("expected struct/union tag or body");
+    if (!tag) { s2_die("expected struct/union tag or body"); return S2T_INT; }
     st = find_tag(tag);
     if (!st) {
       st = ty_new(is_union ? TY_UNION : TY_STRUCT);
@@ -112923,11 +114201,17 @@ static S2Type *parse_struct_or_union(int is_union) {
       btype = parse_decl_specs(&dummy1, &dummy2, &dummy3);
       /* Anonymous struct/union member: `union { int i; double d; };` */
       if (tk() == ';') {
-        S2Field *f = (S2Field *)s2_alloc((long)sizeof(S2Field));
-        long fsz = ty_size(btype);
-        long fal = ty_align(btype);
-        if (G_PACK_ALIGN > 0 && fal > G_PACK_ALIGN) fal = G_PACK_ALIGN;
+        S2Field *f;
+        long fsz, fal;
         adv();
+        if (!btype || !btype->is_complete) {
+          s2_die("incomplete anonymous member in struct/union");
+          continue;
+        }
+        f = (S2Field *)s2_alloc((long)sizeof(S2Field));
+        fsz = ty_size(btype);
+        fal = ty_align(btype);
+        if (G_PACK_ALIGN > 0 && fal > G_PACK_ALIGN) fal = G_PACK_ALIGN;
         cur_bf_unit = 0;
         if (!is_union) {
           long rem = cur_off % fal;
@@ -112957,11 +114241,19 @@ static S2Type *parse_struct_or_union(int is_union) {
         }
         if (consume(':')) {
           bw = (int)parse_const_expr();
-          if (bw < 0 || bw > 64) s2_die("invalid bitfield width");
+          if (bw < 0 || bw > 64) { s2_die("invalid bitfield width"); bw = 1; }
         }
         skip_attrs();
+        if (!ftype || (!ftype->is_complete && !(ftype->kind == TY_ARRAY && ftype->arr_len < 0))) {
+          s2_die("incomplete member type in struct/union");
+          ftype = S2T_INT;
+        }
         fsz = ty_size(ftype);
         fal = ty_align(ftype);
+        if (bw >= 0 && fsz > 0 && bw > (int)(fsz * 8)) {
+          s2_die("bitfield width exceeds type size");
+          bw = (int)(fsz * 8);
+        }
         if (G_PACK_ALIGN > 0 && fal > G_PACK_ALIGN) fal = G_PACK_ALIGN;
         f = (S2Field *)s2_alloc((long)sizeof(S2Field));
         f->name = fname;
@@ -113028,6 +114320,19 @@ static S2Type *parse_struct_or_union(int is_union) {
   }
   skip_attrs();
   return st;
+}
+
+static S2Type *parse_struct_or_union(int is_union) {
+  S2Type *r;
+  if (G_HAD_ERR) return S2T_INT;
+  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {
+    G_PARSE_DEPTH--;
+    s2_die("struct/union nesting too deep");
+    return S2T_INT;
+  }
+  r = parse_struct_or_union_inner(is_union);
+  G_PARSE_DEPTH--;
+  return r;
 }
 
 static S2Type *parse_enum(void) {
@@ -113107,7 +114412,10 @@ static S2Type *parse_type_suffix(S2Type *base) {
   if (consume('[')) {
     long len = -1;
     while (tk() == S2KW_CONST || tk() == S2KW_VOLATILE || tk() == S2KW_RESTRICT || tk() == S2KW_STATIC) adv();
-    if (tk() != ']') len = (long)parse_const_expr();
+    if (tk() != ']') {
+      len = (long)parse_const_expr();
+      if (len < 0) { s2_die("negative array size"); len = 0; }
+    }
     expect(']', "expected ']' in array declarator");
     base = parse_type_suffix(base);
     return ty_array(base, len);
@@ -113154,7 +114462,7 @@ static S2Type *parse_type_suffix(S2Type *base) {
   return base;
 }
 
-static S2Type *parse_declarator(S2Type *base, char **out_name) {
+static S2Type *parse_declarator_inner(S2Type *base, char **out_name) {
   /* Pointers */
   for (;;) {
     skip_attrs();
@@ -113202,6 +114510,19 @@ static S2Type *parse_declarator(S2Type *base, char **out_name) {
   base = parse_type_suffix(base);
   skip_attrs();
   return base;
+}
+
+static S2Type *parse_declarator(S2Type *base, char **out_name) {
+  S2Type *r;
+  if (G_HAD_ERR) return base ? base : S2T_INT;
+  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {
+    G_PARSE_DEPTH--;
+    s2_die("declarator nesting too deep");
+    return base ? base : S2T_INT;
+  }
+  r = parse_declarator_inner(base, out_name);
+  G_PARSE_DEPTH--;
+  return r;
 }
 
 static S2Type *parse_type_name(void) {
@@ -113290,23 +114611,45 @@ static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
     return S2T_ULONG;
   }
   if (tk() == S2KW_OFFSETOF) {
-    s2_i64 off = parse_const_expr();
+    s2_i64 off = ce_primary();
     ir_emit(IR_IMM, off, 0, 0);
     return S2T_SIZE;
   }
-  if (consume('(')) {
-    int lv2 = 0;
-    S2Field *bf2 = NULL;
-    S2Type *t = parse_unary(&lv2, &bf2);
-    if (consume(')')) {
-      *is_lval = lv2;
-      *out_bf = bf2;
+  if (tk() == '(') {
+    long save = G_POS;
+    adv();
+    if (is_type_start()) {
+      S2Type *ct = parse_type_name();
+      if (consume(')') && tk() == '{') {
+        /* C99 Compound literal in primary position so postfix . -> [] ++ -- work! */
+        long slot;
+        if (ct->kind == TY_ARRAY && ct->arr_len < 0) {
+          ct->arr_len = count_array_init_len(ct->base);
+          ct->size = ct->arr_len * ty_size(ct->base);
+          ct->is_complete = 1;
+        }
+        slot = alloc_local_slot(ty_size(ct), ty_align(ct));
+        parse_local_init(ct, slot);
+        ir_emit(IR_LEA_LOCAL, slot, 0, 0);
+        *is_lval = 1;
+        return ct;
+      }
+      G_POS = save + 1;
+    }
+    {
+      int lv2 = 0;
+      S2Field *bf2 = NULL;
+      S2Type *t = parse_unary(&lv2, &bf2);
+      if (consume(')')) {
+        *is_lval = lv2;
+        *out_bf = bf2;
+        return t;
+      }
+      t = parse_assign_from(t, lv2, bf2);
+      while (consume(',')) t = parse_assign();
+      expect(')', "expected ')' in parenthesized expression");
       return t;
     }
-    t = parse_assign_from(t, lv2, bf2);
-    while (consume(',')) t = parse_assign();
-    expect(')', "expected ')' in parenthesized expression");
-    return t;
   }
   if (tk() == S2TK_IDENT) {
     S2Tok *t = adv();
@@ -113405,6 +114748,7 @@ static S2Type *parse_va_builtin(int kind) {
     expect(',', "expected ',' in __builtin_va_arg");
     rt = parse_type_name();
     expect(')', "expected ')' after __builtin_va_arg");
+    if (ty_is_agg(rt)) { s2_die("va_arg with struct/union type is not supported"); return S2T_INT; }
     ir_emit(IR_VA_ARG, rt->kind, 0, 0);
     return rt;
   }
@@ -113417,15 +114761,13 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
 
   if (tk() == S2KW_VA_START || tk() == S2KW_VA_COPY || tk() == S2KW_VA_ARG) {
     *is_lval = 0; *out_bf = NULL;
-    return parse_va_builtin(tk());
-  }
-
-  /* Detect direct function call `ident(...)` for direct IR_CALL! */
-  if (tk() == S2TK_IDENT && pk_at(1)->kind == '(') {
+    t = parse_va_builtin(tk());
+  } else if (tk() == S2TK_IDENT && pk_at(1)->kind == '(') {
     S2Local *loc = find_local(pk()->sval);
     if (!loc) {
       long gid = find_global(pk()->sval);
       if (gid < 0) gid = add_global(pk()->sval, ty_func(S2T_INT), 0, 1);
+      if (G_HAD_ERR || !G_GLOBS) return S2T_INT;
       if (G_GLOBS[gid].is_func) {
         direct_gid = gid;
         t = G_GLOBS[gid].type;
@@ -113455,7 +114797,7 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
         if (*is_lval) { emit_rval_load(t, *out_bf); *is_lval = 0; *out_bf = NULL; }
         ir_emit(IR_PUSH, 0, 0, 0); /* push function pointer BEFORE args */
         if (ft->kind == TY_PTR && ft->base && ft->base->kind == TY_FUNC) ft = ft->base;
-        if (ft->kind != TY_FUNC) s2_die("called object is not a function");
+        if (ft->kind != TY_FUNC) { s2_die("called object is not a function"); return S2T_INT; }
       }
       nfixed = (ft->nparams >= 0) ? ft->nparams : -1;
       is_va = (ft->is_vararg || ft->nparams < 0);
@@ -113464,6 +114806,7 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
         for (;;) {
           S2Type *at = parse_assign();
           at = ty_decay(at);
+          if (ty_is_agg(at)) { s2_die("passing structs/unions by value is not supported"); break; }
           if (pr) {
             emit_cast_if(at, pr->type);
             at = pr->type;
@@ -113473,7 +114816,7 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
             if (at->kind == TY_FLOAT) { emit_cast_if(at, S2T_DOUBLE); at = S2T_DOUBLE; }
             else if (ty_is_int(at) && ty_size(at) < 4) { emit_cast_if(at, S2T_INT); at = S2T_INT; }
           }
-          if (nargs >= 64) s2_die("too many function arguments (max 64)");
+          if (nargs >= 64) { s2_die("too many function arguments (max 64)"); break; }
           if (at->kind == TY_FLOAT) akinds[nargs] = ARG_FLT;
           else if (at->kind == TY_DOUBLE) akinds[nargs] = ARG_DBL;
           else akinds[nargs] = ARG_GP;
@@ -113522,19 +114865,19 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
         ir_emit(IR_BINOP, '+', S2T_SIZE->kind, 0);
         t = elem;
       } else if (it->kind == TY_PTR || it->kind == TY_ARRAY) {
-        /* 2[arr] rare form */
+        /* 2[arr] rare form: stack has index (V1), V0 has base ptr */
         elem = it->base;
         esz = ty_size(elem);
-        /* Swap: stack has index (V1), V0 has base ptr */
-        ir_emit(IR_POP_V1, 0, 0, 0);
-        /* Wait: simpler to push ptr, move index... rare in C, handle cleanly */
-        ir_emit(IR_PUSH, 0, 0, 0);
-        /* For completeness */
-        if (esz != 1) s2_die("unsupported inverted non-byte subscript");
-        ir_emit(IR_BINOP, '+', S2T_SIZE->kind, 0);
+        if (t->kind != TY_LONG) ir_emit(IR_CAST, t->kind, TY_LONG, 1);
+        if (esz != 1 && G_TARGET != TGT_WASM32) {
+          s2_die("unsupported inverted non-byte subscript");
+          return S2T_INT;
+        }
+        ir_emit(IR_BINOP, '+', S2T_SIZE->kind, (esz > 1) ? esz : 0);
         t = elem;
       } else {
         s2_die("subscripted value is neither array nor pointer");
+        return S2T_INT;
       }
       *is_lval = 1;
       *out_bf = NULL;
@@ -113547,16 +114890,16 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
       long foff = 0;
       S2Field *f;
       adv();
-      if (tk() != S2TK_IDENT) s2_die("expected member name");
+      if (tk() != S2TK_IDENT) { s2_die("expected member name"); return S2T_INT; }
       ft = adv();
       if (is_arr) {
         if (*is_lval && t->kind != TY_ARRAY) emit_rval_load(t, *out_bf);
-        if (t->kind != TY_PTR && t->kind != TY_ARRAY) s2_die("'->' requires pointer to struct/union");
+        if (t->kind != TY_PTR && t->kind != TY_ARRAY) { s2_die("'->' requires pointer to struct/union"); return S2T_INT; }
         t = t->base;
       }
-      if (!ty_is_agg(t)) s2_die("member access on non-struct/union");
+      if (!ty_is_agg(t)) { s2_die("member access on non-struct/union"); return S2T_INT; }
       f = ty_find_field(t, ft->sval, &foff);
-      if (!f) s2_die2("unknown struct/union member: ", ft->sval);
+      if (!f) { s2_die2("unknown struct/union member: ", ft->sval); return S2T_INT; }
       if (foff != 0) {
         ir_emit(IR_PUSH, 0, 0, 0);
         ir_emit(IR_IMM, foff, 0, 0);
@@ -113570,11 +114913,15 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
 
     if (tk() == S2TK_INC || tk() == S2TK_DEC) {
       int op = (tk() == S2TK_INC) ? '+' : '-';
-      long step = (t->kind == TY_PTR) ? ty_size(t->base) : 1;
+      long esz = (t->kind == TY_PTR) ? ty_size(t->base) : 1;
+      long step = (esz > 0) ? esz : 1;
+      long old_slot;
       adv();
-      if (!*is_lval) s2_die("postfix ++/-- requires lvalue");
+      if (!*is_lval) { s2_die("postfix ++/-- requires lvalue"); return S2T_INT; }
+      old_slot = alloc_local_slot(8, 8);
       ir_emit(IR_PUSH, 0, 0, 0);               /* push addr */
       emit_rval_load(t, *out_bf);              /* V0 = old */
+      ir_emit(IR_SAVE_LOCAL, old_slot, 0, 0);  /* save exact lossless old */
       ir_emit(IR_PUSH, 0, 0, 0);               /* push old */
       if (ty_is_flt(t)) {
         s2_u64 one = (t->kind == TY_FLOAT) ? (s2_u64)0x3F800000UL : S2_U64_C(0x3FF00000UL, 0UL);
@@ -113586,17 +114933,10 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
       if (*out_bf && (*out_bf)->bit_w > 0) {
         ir_emit(IR_BF_STORE, (*out_bf)->bit_off, (*out_bf)->bit_w, t->kind);
       } else {
-        ir_emit(IR_STORE, t->kind, 0, 0);      /* *addr = new; V0 = new */
+        ir_emit(IR_STORE, t->kind, 0, 0);      /* *addr = new */
       }
-      /* Restore old = new -/+ step */
-      ir_emit(IR_PUSH, 0, 0, 0);
-      if (ty_is_flt(t)) {
-        s2_u64 one = (t->kind == TY_FLOAT) ? (s2_u64)0x3F800000UL : S2_U64_C(0x3FF00000UL, 0UL);
-        ir_emit(IR_IMM, (s2_i64)one, 0, 0);
-      } else {
-        ir_emit(IR_IMM, step, 0, 0);
-      }
-      ir_emit(IR_BINOP, (op == '+') ? '-' : '+', t->kind, 0);
+      ir_emit(IR_LEA_LOCAL, old_slot, 0, 0);
+      ir_emit(IR_LOAD, TY_LONG, 0, 0);         /* V0 = exact lossless old! */
       *is_lval = 0;
       *out_bf = NULL;
       continue;
@@ -113611,7 +114951,7 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
   return t;
 }
 
-static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
+static S2Type *parse_unary_inner(int *is_lval, S2Field **out_bf) {
   handle_pragmas();
   sync_err_loc();
   *is_lval = 0;
@@ -113621,7 +114961,7 @@ static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
     int lv = 0;
     S2Field *bf = NULL;
     S2Type *t = parse_unary(&lv, &bf);
-    if (!lv && t->kind != TY_FUNC && t->kind != TY_ARRAY) s2_die("operand of '&' must be an lvalue");
+    if (!lv && t->kind != TY_FUNC && t->kind != TY_ARRAY) { s2_die("operand of '&' must be an lvalue"); return ty_ptr(S2T_INT); }
     *is_lval = 0;
     return ty_ptr(t);
   }
@@ -113630,7 +114970,8 @@ static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
     S2Field *bf = NULL;
     S2Type *t = parse_unary(&lv, &bf);
     if (lv && t->kind != TY_ARRAY) emit_rval_load(t, bf);
-    if (t->kind != TY_PTR && t->kind != TY_ARRAY) s2_die("cannot dereference non-pointer");
+    if (t->kind == TY_FUNC) { *is_lval = 0; return t; }
+    if (t->kind != TY_PTR && t->kind != TY_ARRAY) { s2_die("cannot dereference non-pointer"); return S2T_INT; }
     *is_lval = 1;
     return t->base;
   }
@@ -113669,11 +115010,12 @@ static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
     int op = (tk() == S2TK_INC) ? '+' : '-';
     int lv = 0; S2Field *bf = NULL;
     S2Type *t;
-    long step;
+    long esz, step;
     adv();
     t = parse_unary(&lv, &bf);
-    if (!lv) s2_die("prefix ++/-- requires lvalue");
-    step = (t->kind == TY_PTR) ? ty_size(t->base) : 1;
+    if (!lv) { s2_die("prefix ++/-- requires lvalue"); return S2T_INT; }
+    esz = (t->kind == TY_PTR) ? ty_size(t->base) : 1;
+    step = (esz > 0) ? esz : 1;
     ir_emit(IR_PUSH, 0, 0, 0); /* push addr */
     emit_rval_load(t, bf);     /* V0 = old */
     ir_emit(IR_PUSH, 0, 0, 0); /* push old */
@@ -113696,18 +115038,22 @@ static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
       if (is_type_start()) {
         S2Type *t = parse_type_name();
         expect(')', "expected ')' after sizeof(type)");
-        ir_emit(IR_IMM, ty_size(t), 0, 0);
-        return S2T_SIZE;
+        if (tk() != '{') {
+          ir_emit(IR_IMM, ty_size(t), 0, 0);
+          return S2T_SIZE;
+        }
       }
       G_POS = save;
     }
     {
       long save_ops = CUR_FN ? CUR_FN->nops : 0;
       long save_ro = G_RODATA.len;
+      long save_fr = CUR_FRAME;
       int lv = 0; S2Field *bf = NULL;
       S2Type *t = parse_unary(&lv, &bf);
       if (CUR_FN) CUR_FN->nops = save_ops;
       G_RODATA.len = save_ro;
+      CUR_FRAME = save_fr;
       ir_emit(IR_IMM, ty_size(t), 0, 0);
       return S2T_SIZE;
     }
@@ -113718,16 +115064,8 @@ static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
     if (is_type_start()) {
       S2Type *t = parse_type_name();
       if (consume(')')) {
-        /* Compound literal: `(Type){ ... }` */
-        if (tk() == '{') {
-          long slot = alloc_local_slot(ty_size(t), ty_align(t));
-          parse_local_init(t, slot);
-          ir_emit(IR_LEA_LOCAL, slot, 0, 0);
-          *is_lval = 1;
-          return t;
-        }
-        /* Cast: `(Type)expr` */
-        {
+        if (tk() != '{') {
+          /* Cast: `(Type)expr` (compound literals `(Type){...}` handled in parse_primary!) */
           int lv = 0; S2Field *bf = NULL;
           S2Type *from = parse_unary(&lv, &bf);
           if (lv) emit_rval_load(from, bf);
@@ -113740,6 +115078,20 @@ static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
     G_POS = save;
   }
   return parse_postfix(is_lval, out_bf);
+}
+
+static S2Type *parse_unary(int *is_lval, S2Field **out_bf) {
+  S2Type *r;
+  if (G_HAD_ERR) { *is_lval = 0; *out_bf = NULL; return S2T_INT; }
+  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {
+    G_PARSE_DEPTH--;
+    s2_die("expression nesting too deep");
+    *is_lval = 0; *out_bf = NULL;
+    return S2T_INT;
+  }
+  r = parse_unary_inner(is_lval, out_bf);
+  G_PARSE_DEPTH--;
+  return r;
 }
 
 static S2Type *parse_expr_lval(int *is_lval, S2Field **out_bf) {
@@ -114046,7 +115398,16 @@ static S2Type *parse_cond_from(S2Type *ct) {
 }
 
 static S2Type *parse_cond(void) {
-  return parse_cond_from(parse_rval_unary());
+  S2Type *r;
+  if (G_HAD_ERR) return S2T_INT;
+  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {
+    G_PARSE_DEPTH--;
+    s2_die("expression nesting too deep");
+    return S2T_INT;
+  }
+  r = parse_cond_from(parse_rval_unary());
+  G_PARSE_DEPTH--;
+  return r;
 }
 
 static int is_assign_op(int k) {
@@ -114143,8 +115504,10 @@ static S2Type *s2_parse_expr(void) {
 /* ---- Local Initializer Parsing ------------------------------------------- */
 
 static void parse_local_init_inner(S2Type *t, long base_off) {
-  /* String literal initializing char array */
-  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) && tk() == S2TK_STR) {
+  /* String literal initializing char array (bare or `{ "str" }`) */
+  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) &&
+      (tk() == S2TK_STR || (tk() == '{' && pk_at(1)->kind == S2TK_STR))) {
+    int br = consume('{');
     S2Tok *s = adv();
     long n = s->slen + 1;
     long maxn = (t->arr_len >= 0) ? t->arr_len : n;
@@ -114155,6 +115518,7 @@ static void parse_local_init_inner(S2Type *t, long base_off) {
     ir_emit(IR_PUSH, 0, 0, 0);
     ir_emit(IR_LEA_RO, ro_off, 0, 0);
     ir_emit(IR_MEMCPY, n, 0, 0);
+    if (br) { consume(','); expect('}', "expected '}' closing string initializer"); }
     return;
   }
 
@@ -114162,12 +115526,14 @@ static void parse_local_init_inner(S2Type *t, long base_off) {
     int braced = consume('{');
     long idx = 0;
     long esz = ty_size(t->base);
+    if (t->arr_len < 0) { s2_die("cannot initialize incomplete array"); return; }
     if (braced && consume('}')) return;
-    while (tk() != '}' && tk() != S2TK_EOF) {
+    while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {
       if (consume('[')) {
         idx = (long)parse_const_expr();
         expect(']', "expected ']' in array designator");
         expect('=', "expected '=' after array designator");
+        if (idx < 0) { s2_die("negative array designator index"); return; }
       }
       if (t->arr_len >= 0 && idx >= t->arr_len) break;
       parse_local_init_inner(t->base, base_off + idx * esz);
@@ -114199,10 +115565,10 @@ static void parse_local_init_inner(S2Type *t, long base_off) {
           S2Tok *ft;
           long foff = 0;
           S2Field *df;
-          if (tk() != S2TK_IDENT) s2_die("expected field designator");
+          if (tk() != S2TK_IDENT) { s2_die("expected field designator"); return; }
           ft = adv();
           df = ty_find_field(t, ft->sval, &foff);
-          if (!df) s2_die2("unknown field designator: ", ft->sval);
+          if (!df) { s2_die2("unknown field designator: ", ft->sval); return; }
           expect('=', "expected '=' after field designator");
           if (df->bit_w > 0) {
             S2Type *rt;
@@ -114263,6 +115629,8 @@ static void parse_local_init(S2Type *t, long base_off) {
 static void gdata_write_val(long off, S2Type *t, s2_u64 v) {
   long sz = ty_size(t);
   long i;
+  if (G_HAD_ERR || !G_DATA.d || off < 0 || sz < 0 || off + sz > G_DATA.len) return;
+  if (t->kind == TY_BOOL) v = v ? (s2_u64)1 : (s2_u64)0;
   for (i = 0; i < sz; i++) {
     G_DATA.d[off + i] = (unsigned char)((v >> (i * 8)) & (s2_u64)255);
   }
@@ -114272,13 +115640,13 @@ static void gdata_write_val(long off, S2Type *t, s2_u64 v) {
 static void parse_global_scalar(S2Type *t, long off) {
   int braced = consume('{');
   int neg = 0;
-  /* Strip leading casts like (void *)0 or (char *)"abc" or (unsigned long)... */
+  /* Strip leading pointer casts like (void *)0 or (char *)"abc"; leave scalar casts for ce_unary! */
   while (tk() == '(') {
     long save = G_POS;
     adv();
     if (is_type_start()) {
-      parse_type_name();
-      if (consume(')')) continue;
+      S2Type *ct = parse_type_name();
+      if (consume(')') && ct->kind == TY_PTR) continue;
     }
     G_POS = save;
     break;
@@ -114379,13 +115747,17 @@ static long count_array_init_len(S2Type *elem_ty) {
   if (tk() == S2TK_STR && (elem_ty->kind == TY_CHAR || elem_ty->kind == TY_UCHAR)) {
     return pk()->slen + 1;
   }
+  if (tk() == '{' && pk_at(1)->kind == S2TK_STR && (elem_ty->kind == TY_CHAR || elem_ty->kind == TY_UCHAR)) {
+    return pk_at(1)->slen + 1;
+  }
   if (!consume('{')) { G_POS = save; return 1; }
-  while (tk() != '}' && tk() != S2TK_EOF) {
+  while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {
     int depth = 0;
     if (consume('[')) {
       cur_idx = (long)parse_const_expr();
       expect(']', "expected ']'");
       expect('=', "expected '='");
+      if (cur_idx < 0) { s2_die("negative array designator index"); G_POS = save; return 1; }
     }
     /* Skip one element expression or nested { ... } */
     while (tk() != S2TK_EOF) {
@@ -114409,24 +115781,34 @@ static long count_array_init_len(S2Type *elem_ty) {
 }
 
 static void parse_global_init(S2Type *t, long base_off) {
-  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) && tk() == S2TK_STR) {
+  if (G_HAD_ERR) return;
+  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) &&
+      (tk() == S2TK_STR || (tk() == '{' && pk_at(1)->kind == S2TK_STR))) {
+    int br = consume('{');
     S2Tok *s = adv();
     long n = s->slen + 1;
-    long maxn = (t->arr_len >= 0) ? t->arr_len : n;
+    long maxn;
+    if (t->arr_len < 0) { s2_die("cannot initialize incomplete array"); return; }
+    maxn = t->arr_len;
     if (n > maxn) n = maxn;
-    memcpy(G_DATA.d + base_off, s->sval, (size_t)(n > s->slen ? s->slen : n));
+    if (!G_HAD_ERR && G_DATA.d && base_off >= 0 && base_off + (n > s->slen ? s->slen : n) <= G_DATA.len) {
+      memcpy(G_DATA.d + base_off, s->sval, (size_t)(n > s->slen ? s->slen : n));
+    }
+    if (br) { consume(','); expect('}', "expected '}' closing global string initializer"); }
     return;
   }
   if (t->kind == TY_ARRAY) {
     int braced = consume('{');
     long idx = 0;
     long esz = ty_size(t->base);
+    if (t->arr_len < 0) { s2_die("cannot initialize incomplete array"); return; }
     if (braced && consume('}')) return;
-    while (tk() != '}' && tk() != S2TK_EOF) {
+    while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {
       if (consume('[')) {
         idx = (long)parse_const_expr();
         expect(']', "expected ']' in global array designator");
         expect('=', "expected '=' after global array designator");
+        if (idx < 0) { s2_die("negative array designator index"); return; }
       }
       if (t->arr_len >= 0 && idx >= t->arr_len) break;
       parse_global_init(t->base, base_off + idx * esz);
@@ -114442,15 +115824,15 @@ static void parse_global_init(S2Type *t, long base_off) {
     int braced = consume('{');
     S2Field *f = t->fields;
     if (braced && consume('}')) return;
-    while (tk() != '}' && tk() != S2TK_EOF) {
+    while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {
       if (consume('.')) {
         S2Tok *ft;
         long foff = 0;
         S2Field *df;
-        if (tk() != S2TK_IDENT) s2_die("expected field designator");
+        if (tk() != S2TK_IDENT) { s2_die("expected field designator"); return; }
         ft = adv();
         df = ty_find_field(t, ft->sval, &foff);
-        if (!df) s2_die2("unknown field designator: ", ft->sval);
+        if (!df) { s2_die2("unknown field designator: ", ft->sval); return; }
         expect('=', "expected '=' after field designator");
         if (df->bit_w > 0) {
           s2_u64 bv = (s2_u64)parse_const_expr();
@@ -114493,7 +115875,12 @@ static void parse_global_init(S2Type *t, long base_off) {
 
 static S2Ctrl *ctrl_push(int is_switch) {
   S2Ctrl *cf;
-  if (G_NCTRL >= 64) s2_die("control flow nesting too deep");
+  if (G_NCTRL >= 64) {
+    s2_die("control flow nesting too deep");
+    memset(&G_CTRL_DUMMY, 0, sizeof(S2Ctrl));
+    G_CTRL_DUMMY.def_lbl = -1;
+    return &G_CTRL_DUMMY;
+  }
   cf = &G_CTRL[G_NCTRL++];
   memset(cf, 0, sizeof(S2Ctrl));
   cf->is_switch = is_switch;
@@ -114501,6 +115888,10 @@ static S2Ctrl *ctrl_push(int is_switch) {
   cf->cont_lbl = is_switch ? -1 : new_lbl();
   cf->def_lbl = -1;
   return cf;
+}
+
+static void ctrl_pop(S2Ctrl *cf) {
+  if (cf != &G_CTRL_DUMMY && G_NCTRL > 0) G_NCTRL--;
 }
 
 static void parse_local_decl(void) {
@@ -114576,7 +115967,7 @@ static void parse_local_decl(void) {
   expect(';', "expected ';' after local declaration");
 }
 
-static void parse_stmt(void) {
+static void parse_stmt_inner(void) {
   handle_pragmas();
   sync_err_loc();
 
@@ -114589,6 +115980,7 @@ static void parse_stmt(void) {
     int gi;
     adv(); /* consume ':' */
     gi = find_or_add_goto_lbl(nm);
+    if (G_HAD_ERR) return;
     G_GLBLS[gi].defined = 1;
     ir_lbl(G_GLBLS[gi].lbl);
     parse_stmt();
@@ -114601,7 +115993,7 @@ static void parse_stmt(void) {
     expect('(', "expected '(' after if");
     ct = ty_decay(s2_parse_expr());
     expect(')', "expected ')' after if condition");
-    ir_emit(IR_JZ, l_else, ty_is_flt(ct) ? 1 : 0, 0);
+    ir_emit(IR_JZ, l_else, ty_is_flt(ct) ? ct->kind : 0, 0);
     parse_stmt();
     if (consume(S2KW_ELSE)) {
       int l_end = new_lbl();
@@ -114622,11 +116014,11 @@ static void parse_stmt(void) {
     expect('(', "expected '(' after while");
     ct = ty_decay(s2_parse_expr());
     expect(')', "expected ')' after while condition");
-    ir_emit(IR_JZ, cf->break_lbl, ty_is_flt(ct) ? 1 : 0, 0);
+    ir_emit(IR_JZ, cf->break_lbl, ty_is_flt(ct) ? ct->kind : 0, 0);
     parse_stmt();
     ir_emit(IR_JMP, cf->cont_lbl, 0, 0);
     ir_lbl(cf->break_lbl);
-    G_NCTRL--;
+    ctrl_pop(cf);
     return;
   }
 
@@ -114642,9 +116034,9 @@ static void parse_stmt(void) {
     ct = ty_decay(s2_parse_expr());
     expect(')', "expected ')' after do-while condition");
     expect(';', "expected ';' after do-while");
-    ir_emit(IR_JNZ, l_top, ty_is_flt(ct) ? 1 : 0, 0);
+    ir_emit(IR_JNZ, l_top, ty_is_flt(ct) ? ct->kind : 0, 0);
     ir_lbl(cf->break_lbl);
-    G_NCTRL--;
+    ctrl_pop(cf);
     return;
   }
 
@@ -114666,7 +116058,7 @@ static void parse_stmt(void) {
     ir_lbl(l_cond);
     if (tk() != ';') {
       S2Type *ct = ty_decay(s2_parse_expr());
-      ir_emit(IR_JZ, cf->break_lbl, ty_is_flt(ct) ? 1 : 0, 0);
+      ir_emit(IR_JZ, cf->break_lbl, ty_is_flt(ct) ? ct->kind : 0, 0);
     }
     expect(';', "expected ';' after for condition");
     ir_emit(IR_JMP, l_body, 0, 0);
@@ -114678,7 +116070,7 @@ static void parse_stmt(void) {
     parse_stmt();
     ir_emit(IR_JMP, cf->cont_lbl, 0, 0);
     ir_lbl(cf->break_lbl);
-    G_NCTRL--;
+    ctrl_pop(cf);
     scope_pop();
     return;
   }
@@ -114710,7 +116102,7 @@ static void parse_stmt(void) {
     }
     if (cf->def_lbl >= 0) ir_emit(IR_JMP, cf->def_lbl, 0, 0);
     ir_lbl(cf->break_lbl);
-    G_NCTRL--;
+    ctrl_pop(cf);
     return;
   }
 
@@ -114720,12 +116112,16 @@ static void parse_stmt(void) {
     int cl;
     expect(':', "expected ':' after case value");
     while (i >= 0 && !G_CTRL[i].is_switch) i--;
-    if (i < 0) s2_die("case outside switch");
+    if (i < 0) { s2_die("case outside switch"); return; }
     cl = new_lbl();
     if (G_CTRL[i].ncases >= G_CTRL[i].ccases) {
-      G_CTRL[i].ccases = G_CTRL[i].ccases ? G_CTRL[i].ccases * 2 : 32;
-      G_CTRL[i].case_vals = (s2_i64 *)s2_realloc(G_CTRL[i].case_vals, G_CTRL[i].ccases * (long)sizeof(s2_i64));
-      G_CTRL[i].case_lbls = (int *)s2_realloc(G_CTRL[i].case_lbls, G_CTRL[i].ccases * (long)sizeof(int));
+      long nc = G_CTRL[i].ccases ? G_CTRL[i].ccases * 2 : 32;
+      s2_i64 *nv = (s2_i64 *)s2_realloc(G_CTRL[i].case_vals, nc * (long)sizeof(s2_i64));
+      int *nl = nv ? (int *)s2_realloc(G_CTRL[i].case_lbls, nc * (long)sizeof(int)) : NULL;
+      if (!nv || !nl) return;
+      G_CTRL[i].case_vals = nv;
+      G_CTRL[i].case_lbls = nl;
+      G_CTRL[i].ccases = nc;
     }
     G_CTRL[i].case_vals[G_CTRL[i].ncases] = v;
     G_CTRL[i].case_lbls[G_CTRL[i].ncases] = cl;
@@ -114739,7 +116135,7 @@ static void parse_stmt(void) {
     int i = G_NCTRL - 1;
     expect(':', "expected ':' after default");
     while (i >= 0 && !G_CTRL[i].is_switch) i--;
-    if (i < 0) s2_die("default outside switch");
+    if (i < 0) { s2_die("default outside switch"); return; }
     G_CTRL[i].def_lbl = new_lbl();
     ir_lbl(G_CTRL[i].def_lbl);
     parse_stmt();
@@ -114747,7 +116143,7 @@ static void parse_stmt(void) {
   }
 
   if (consume(S2KW_BREAK)) {
-    if (G_NCTRL <= 0) s2_die("break outside loop/switch");
+    if (G_NCTRL <= 0) { s2_die("break outside loop/switch"); return; }
     expect(';', "expected ';' after break");
     ir_emit(IR_JMP, G_CTRL[G_NCTRL - 1].break_lbl, 0, 0);
     return;
@@ -114756,7 +116152,7 @@ static void parse_stmt(void) {
   if (consume(S2KW_CONTINUE)) {
     int i = G_NCTRL - 1;
     while (i >= 0 && G_CTRL[i].is_switch) i--;
-    if (i < 0) s2_die("continue outside loop");
+    if (i < 0) { s2_die("continue outside loop"); return; }
     expect(';', "expected ';' after continue");
     ir_emit(IR_JMP, G_CTRL[i].cont_lbl, 0, 0);
     return;
@@ -114765,10 +116161,11 @@ static void parse_stmt(void) {
   if (consume(S2KW_GOTO)) {
     S2Tok *t;
     int gi;
-    if (tk() != S2TK_IDENT) s2_die("expected label after goto");
+    if (tk() != S2TK_IDENT) { s2_die("expected label after goto"); return; }
     t = adv();
     expect(';', "expected ';' after goto");
     gi = find_or_add_goto_lbl(t->sval);
+    if (G_HAD_ERR) return;
     ir_emit(IR_JMP, G_GLBLS[gi].lbl, 0, 0);
     return;
   }
@@ -114786,16 +116183,28 @@ static void parse_stmt(void) {
 
   if (consume(S2KW_ASM)) {
     s2_die("inline assembly is not supported in Stage-2");
+    return;
   }
 
   s2_parse_expr();
   expect(';', "expected ';' after expression");
 }
 
+static void parse_stmt(void) {
+  if (G_HAD_ERR) return;
+  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {
+    G_PARSE_DEPTH--;
+    s2_die("statement nesting too deep");
+    return;
+  }
+  parse_stmt_inner();
+  G_PARSE_DEPTH--;
+}
+
 static void parse_compound(int push_scope) {
   expect('{', "expected '{'");
   if (push_scope) scope_push();
-  while (tk() != '}' && tk() != S2TK_EOF) {
+  while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {
     handle_pragmas();
     if (tk() == '}') break;
     /* Note: check `ident:` label before is_type_start in case a typedef name is used as label */
@@ -114813,7 +116222,7 @@ static void parse_compound(int push_scope) {
 
 void parse_translation_unit(void) {
   handle_pragmas();
-  while (tk() != S2TK_EOF) {
+  while (tk() != S2TK_EOF && !G_HAD_ERR) {
     int is_td = 0, is_st = 0, is_ex = 0;
     S2Type *btype;
     if (consume(';')) { handle_pragmas(); continue; }
@@ -114832,15 +116241,27 @@ void parse_translation_unit(void) {
 
       /* Function definition */
       if (dt->kind == TY_FUNC && tk() == '{') {
-        long gid = add_global(nm, dt, is_st, 0);
-        int skip_weak = (G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2);
+        long gid;
+        int skip_weak;
         S2Func *fn;
         S2Param *pr;
         int np = 0, i = 0;
         int ngp = 0, nfp = 0;
+        if (!nm) { s2_die("expected function name"); break; }
+        if (ty_is_agg(dt->base)) { s2_die("returning structs/unions by value is not supported"); break; }
+        gid = add_global(nm, dt, is_st, 0);
+        if (G_HAD_ERR) break;
+        if (!G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2) {
+          s2_die2("duplicate function definition: ", nm);
+          break;
+        }
+        skip_weak = (G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2);
         if (G_NFUNCS >= G_CFUNCS) {
-          G_CFUNCS = G_CFUNCS ? G_CFUNCS * 2 : 128;
-          G_FUNCS = (S2Func *)s2_realloc(G_FUNCS, G_CFUNCS * (long)sizeof(S2Func));
+          long nc = G_CFUNCS ? G_CFUNCS * 2 : 128;
+          S2Func *npf = (S2Func *)s2_realloc(G_FUNCS, nc * (long)sizeof(S2Func));
+          if (!npf) break;
+          G_FUNCS = npf;
+          G_CFUNCS = nc;
         }
         if (!skip_weak) {
           G_GLOBS[gid].is_func = 1;
@@ -114862,7 +116283,10 @@ void parse_translation_unit(void) {
         reset_locals();
         scope_push();
 
-        for (pr = dt->params; pr; pr = pr->next) np++;
+        for (pr = dt->params; pr; pr = pr->next) {
+          if (ty_is_agg(pr->type)) s2_die("passing structs/unions by value is not supported");
+          np++;
+        }
         fn->nparams = np;
         if (np > 0) {
           fn->param_offs = (long *)s2_alloc(np * (long)sizeof(long));
@@ -114880,6 +116304,16 @@ void parse_translation_unit(void) {
         fn->n_fp_named = nfp;
 
         parse_compound(0);
+
+        if (!G_HAD_ERR) {
+          int gi;
+          for (gi = 0; gi < G_NGLBLS; gi++) {
+            if (!G_GLBLS[gi].defined) {
+              s2_die2("undefined goto label: ", G_GLBLS[gi].name);
+              break;
+            }
+          }
+        }
 
         /* Implicit return at function end (main returns 0 per C99) */
         if (strcmp(nm, "main") == 0) {
@@ -114900,7 +116334,7 @@ void parse_translation_unit(void) {
       }
 
       /* Global variable or function prototype */
-      if (nm) {
+      if (nm && !G_HAD_ERR) {
         if (dt->kind == TY_FUNC) {
           add_global(nm, dt, is_st, 1);
         } else if (consume('=')) {
@@ -114913,6 +116347,7 @@ void parse_translation_unit(void) {
             dt->is_complete = 1;
           }
           gid = add_global(nm, dt, is_st, 0);
+          if (G_HAD_ERR || !G_GLOBS) break;
           skip_weak = (G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 1);
           buf_align(&G_DATA, ty_align(dt));
           target_off = G_DATA.len;
@@ -114927,6 +116362,7 @@ void parse_translation_unit(void) {
           if (skip_weak) G_DATA.len = target_off;
         } else {
           long gid = add_global(nm, dt, is_st, is_ex);
+          if (G_HAD_ERR || !G_GLOBS) break;
           if (!is_ex && G_GLOBS[gid].is_defined == 0) {
             G_GLOBS[gid].off = alloc_bss(ty_size(dt), ty_align(dt));
             G_GLOBS[gid].size = ty_size(dt);
@@ -114936,7 +116372,7 @@ void parse_translation_unit(void) {
         }
       }
 
-      if (!consume(',')) { expect(';', "expected ';' after top-level declaration"); break; }
+      if (G_HAD_ERR || !consume(',')) { if (!G_HAD_ERR) expect(';', "expected ';' after top-level declaration"); break; }
     }
     handle_pragmas();
   }
@@ -115440,6 +116876,12 @@ static void x_emit_func(S2Func *fn) {
       break;
     case IR_LEA_LOCAL:
       x_lea_rbp((long)o->a);
+      break;
+    case IR_SAVE_LOCAL:
+      x3(0x48, 0x89, 0xC2); /* mov rdx, rax */
+      x_lea_rbp((long)o->a);
+      x3(0x48, 0x89, 0x10); /* mov [rax], rdx */
+      x3(0x48, 0x89, 0xD0); /* mov rax, rdx */
       break;
     case IR_LEA_RO:
       x3(0x48, 0x8D, 0x05);
@@ -116517,6 +117959,10 @@ static void a64_emit_func(S2Func *fn) {
       break;
     case IR_LEA_LOCAL:
       a64_lea_fp_reg(0, o->a);
+      break;
+    case IR_SAVE_LOCAL:
+      a64_lea_fp_reg(9, o->a);
+      a64_w(0xF9000120UL); /* str x0, [x9] */
       break;
     case IR_LEA_RO:
       a64_emit_adrp_add(0, RT_RODATA, 0, o->a);
@@ -118623,7 +120069,12 @@ static int wasm_find_wasi_spec(const char *nm) {
 static int wasm_is_builtin_intrinsic(const char *nm) {
   return strcmp(nm, "__wasm_memory_size") == 0 ||
          strcmp(nm, "__wasm_memory_grow") == 0 ||
-         strcmp(nm, "__wasm_heap_base") == 0;
+         strcmp(nm, "__wasm_heap_base") == 0 ||
+         strcmp(nm, "__wasm_fabs") == 0 ||
+         strcmp(nm, "__wasm_ceil") == 0 ||
+         strcmp(nm, "__wasm_floor") == 0 ||
+         strcmp(nm, "__wasm_trunc") == 0 ||
+         strcmp(nm, "__wasm_sqrt") == 0;
 }
 
 /* ---- Module-Wide Layout & Symbol Context --------------------------------- */
@@ -118673,8 +120124,11 @@ static long wm_intern_type(S2WasmMod *m, const unsigned char *sig, long len) {
     }
   }
   if (m->ntypes >= m->ctypes) {
-    m->ctypes = m->ctypes ? m->ctypes * 2 : 32;
-    m->types = (S2Buf *)s2_realloc(m->types, m->ctypes * (long)sizeof(S2Buf));
+    long nc = m->ctypes ? m->ctypes * 2 : 32;
+    S2Buf *np = (S2Buf *)s2_realloc(m->types, nc * (long)sizeof(S2Buf));
+    if (!np) return 0;
+    m->types = np;
+    m->ctypes = nc;
   }
   buf_init(&m->types[m->ntypes]);
   buf_n(&m->types[m->ntypes], sig, len);
@@ -119120,6 +120574,14 @@ static void w_emit_block(S2WasmFnCtx *fc, S2Buf *b, long bi, long loop_depth, in
       s2w_lset(b, W_LOC_V0);
       break;
 
+    case IR_SAVE_LOCAL:
+      s2w_lget(b, W_LOC_FP);
+      w_i32_c(b, o->a);
+      buf_b(b, 0x6A); /* i32.add */
+      s2w_lget(b, W_LOC_V0);
+      w_memop(b, 0x37, 0); /* i64.store */
+      break;
+
     case IR_LEA_RO:
       w_i64_c(b, (s2_i64)(m->ro_base + (long)o->a));
       s2w_lset(b, W_LOC_V0);
@@ -119276,6 +120738,21 @@ static void w_emit_block(S2WasmFnCtx *fc, S2Buf *b, long bi, long loop_depth, in
       if (strcmp(g->name, "__wasm_heap_base") == 0) {
         s2w_gget(b, 1); /* $heap */
         buf_b(b, 0xAD);
+        s2w_lset(b, W_LOC_V0);
+        break;
+      }
+      if (strcmp(g->name, "__wasm_fabs") == 0 || strcmp(g->name, "__wasm_ceil") == 0 ||
+          strcmp(g->name, "__wasm_floor") == 0 || strcmp(g->name, "__wasm_trunc") == 0 ||
+          strcmp(g->name, "__wasm_sqrt") == 0) {
+        int mop = 0x9F;
+        if (strcmp(g->name, "__wasm_fabs") == 0) mop = 0x99;
+        else if (strcmp(g->name, "__wasm_ceil") == 0) mop = 0x9B;
+        else if (strcmp(g->name, "__wasm_floor") == 0) mop = 0x9C;
+        else if (strcmp(g->name, "__wasm_trunc") == 0) mop = 0x9D;
+        if (na >= 1) { s2w_lget(b, W_LOC_S0 + base_d); } else { w_i64_c(b, 0); }
+        buf_b(b, 0xBF); /* f64.reinterpret_i64 */
+        buf_b(b, mop);  /* hardware f64 unary op */
+        buf_b(b, 0xBD); /* i64.reinterpret_f64 */
         s2w_lset(b, W_LOC_V0);
         break;
       }
@@ -119613,9 +121090,19 @@ static void wasm_emit_func_body(S2WasmMod *m, S2Func *fn, S2Buf *out) {
   /* Emit prologue */
   frame_tot = fn->frame_sz + fc.max_out_args * 8L;
   if (frame_tot % 16L != 0) frame_tot += (16L - (frame_tot % 16L));
+  if (frame_tot > 262144L || frame_tot < 0) {
+    s2_die("function stack frame exceeds 256 KiB wasm32 shadow stack");
+  }
   s2w_gget(&code, 0);
   s2w_lset(&code, W_LOC_FP);
   if (frame_tot > 0) {
+    /* Shadow stack overflow guard: trap cleanly before touching NULL guard (0..15) */
+    s2w_lget(&code, W_LOC_FP);
+    w_i32_c(&code, 16L + frame_tot);
+    buf_b(&code, 0x49); /* i32.lt_u */
+    buf_b(&code, 0x04); buf_b(&code, 0x40); /* if (void) */
+    buf_b(&code, 0x00); /* unreachable */
+    buf_b(&code, 0x0B); /* end if */
     s2w_lget(&code, W_LOC_FP);
     w_i32_c(&code, frame_tot);
     buf_b(&code, 0x6B); /* i32.sub */
@@ -119715,6 +121202,9 @@ static void wasm_emit_export_thunk(S2WasmMod *m, S2Func *fn, long internal_widx,
       buf_b(out, 0xAD); /* i64.extend_i32_u */
     } else if (pk == TY_DOUBLE) {
       buf_b(out, 0xBD); /* i64.reinterpret_f64 */
+    } else if (pk == TY_BOOL) {
+      buf_b(out, 0xAD); /* i64.extend_i32_u */
+      w_canon_tos(out, TY_BOOL);
     } else if (w_is_u(pk)) {
       buf_b(out, 0xAD); /* i64.extend_i32_u */
     } else {
@@ -119760,17 +121250,30 @@ void emit_wasm32_buf(S2Buf *out) {
   collect_imports();
   if (G_HAD_ERR) return;
 
-  /* 1. Compute linear memory layout (stack FIRST so overflow traps at 0!) */
-  m.stack_top  = 16L + 262144L; /* 16B NULL guard + 256 KiB shadow stack */
-  m.ro_base    = (m.stack_top + 15L) & ~15L;
-  m.da_base    = (m.ro_base + G_RODATA.len + 15L) & ~15L;
-  m.bss_base   = (m.da_base + G_DATA.len + 15L) & ~15L;
-  m.heap_base  = (m.bss_base + G_BSS_LEN + 15L) & ~15L;
-  m.init_pages = (m.heap_base + 65535L) / 65536L;
-  if (m.init_pages < 5L) m.init_pages = 5L;
-  if (G_REACTOR && m.init_pages > 128L) {
-    s2_die("wasm32 reactor initial memory exceeds 128 pages (8 MiB)");
-    return;
+  /* 1. Compute linear memory layout in u64 (stack FIRST so overflow traps at 0!) */
+  {
+    s2_u64 m15 = ~(s2_u64)15;
+    s2_u64 st = (s2_u64)16 + (s2_u64)262144UL; /* 16B NULL guard + 256 KiB shadow stack */
+    s2_u64 ro = (st + (s2_u64)15) & m15;
+    s2_u64 da = (ro + (s2_u64)G_RODATA.len + (s2_u64)15) & m15;
+    s2_u64 bs = (da + (s2_u64)G_DATA.len + (s2_u64)15) & m15;
+    s2_u64 hb = (bs + (s2_u64)(G_BSS_LEN > 0 ? G_BSS_LEN : 0) + (s2_u64)15) & m15;
+    s2_u64 pg = (hb + (s2_u64)65535UL) / (s2_u64)65536UL;
+    if (pg < (s2_u64)5) pg = (s2_u64)5;
+    if (hb > (s2_u64)0x7FFFFFFFUL || pg > (s2_u64)32768UL) {
+      s2_die("wasm32 linear memory layout exceeds 2 GiB limit");
+      return;
+    }
+    if (G_REACTOR && pg > (s2_u64)128) {
+      s2_die("wasm32 reactor initial memory exceeds 128 pages (8 MiB)");
+      return;
+    }
+    m.stack_top  = (long)st;
+    m.ro_base    = (long)ro;
+    m.da_base    = (long)da;
+    m.bss_base   = (long)bs;
+    m.heap_base  = (long)hb;
+    m.init_pages = (long)pg;
   }
 
   /* 2. Register core WASM types */
@@ -119899,7 +121402,11 @@ void emit_wasm32_buf(S2Buf *out) {
         } else if (r->tsec == RT_GLOB) {
           S2Global *g = &G_GLOBS[r->sym_id];
           if (g->is_func) {
-            val = (g->is_defined && g->fn_idx >= 0) ? (unsigned long)m.fn_tslot[g->fn_idx] : 0UL;
+            if (!(g->is_defined && g->fn_idx >= 0)) {
+              s2_die2("undefined function pointer in wasm32: ", g->name);
+              break;
+            }
+            val = (unsigned long)m.fn_tslot[g->fn_idx];
           } else if (g->is_bss) {
             val = (unsigned long)(m.bss_base + g->off + (long)r->addend);
           } else {
@@ -120144,11 +121651,11 @@ void write_wasm32(const char *out_path) {
  *   - Power-of-2 free-list malloc / calloc / realloc / free over memory.grow
  *   - memcpy / memmove / memset / memcmp / strlen / strcmp / strncmp / strcpy /
  *     strncpy / strcat / strchr / strrchr / strstr / atoi / atol / strtol /
- *     strtoll / strtoul / strtoull / strtod / qsort
+ *     strtoll / strtoul / strtoull / qsort (O(n log n) heapsort)
  *   - vsnprintf / snprintf / sprintf / vfprintf / fprintf / printf / puts /
  *     putchar / fputs / fputc
  *   - WASI Preview 1 preopen-aware fopen / fclose / fread / fwrite / fseek /
- *     ftell / fflush / fgetc / fgets / stdin / stdout / stderr
+ *     ftell / fflush / stdin / stdout / stderr
  *   - __s2_wasi_start (args_sizes_get + args_get + preopen scan + main + proc_exit)
  * ============================================================================ */
 
@@ -120226,6 +121733,7 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "static unsigned int _w_sbrk(unsigned int n) {\n",
   "  unsigned int base, end, cur_bytes, need_pages;\n",
   "  if (!_w_heap_cur) _w_heap_cur = __wasm_heap_base();\n",
+  "  if (_w_heap_cur > 0xFFFFFFF0U) return 0U;\n",
   "  base = (_w_heap_cur + 15U) & ~15U;\n",
   "  end = base + n;\n",
   "  if (end < base) return 0U;\n",
@@ -120240,6 +121748,7 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "}\n",
   "void *malloc(unsigned int n) {\n",
   "  int c; unsigned int bsz, p;\n",
+  "  if (n > 0x7FFFFFF0U) return (void *)0;\n",
   "  if (n == 0U) n = 1U;\n",
   "  c = _w_sz_class(n);\n",
   "  bsz = 16U << c;\n",
@@ -120338,7 +121847,8 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  return (int)sent;\n",
   "}\n",
   "struct _s2_file *fopen(const char *path, const char *mode) {\n",
-  "  int best_fd = -1, best_len = -1, i, ofl = 0, fdfl = 0, out_fd = -1;\n",
+  "  int best_fd = -1, best_len = -1, i, ofl = 0, fdfl = 0, out_fd = -1, is_wr = 0;\n",
+  "  long long rights;\n",
   "  const char *rel = path;\n",
   "  struct _s2_file *f;\n",
   "  if (!path || !*path || !mode) return (struct _s2_file *)0;\n",
@@ -120355,16 +121865,20 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "    } else {\n",
   "      if ((pl == 1 && pp[0] == '.') || pl == 0) {\n",
   "        if (pl > best_len) { best_len = pl; best_fd = _w_pre_fd[i]; rel = path; }\n",
+  "      } else if (pp[0] != '/' && strncmp(path, pp, (unsigned int)pl) == 0 && (path[pl] == '/' || path[pl] == 0)) {\n",
+  "        if (pl > best_len) { best_len = pl; best_fd = _w_pre_fd[i]; rel = path + pl; if (*rel == '/') rel++; }\n",
   "      }\n",
   "    }\n",
   "  }\n",
   "  if (best_fd < 0 && _w_npre > 0) { best_fd = _w_pre_fd[0]; rel = path; }\n",
   "  if (best_fd < 0) return (struct _s2_file *)0;\n",
   "  while (rel[0] == '.' && rel[1] == '/') rel += 2;\n",
-  "  if (mode[0] == 'w') { ofl = 1 | 8; }\n",
-  "  else if (mode[0] == 'a') { ofl = 1; fdfl = 1; }\n",
+  "  if (mode[0] == 'w') { ofl = 1 | 8; is_wr = 1; }\n",
+  "  else if (mode[0] == 'a') { ofl = 1; fdfl = 1; is_wr = 1; }\n",
+  "  for (i = 0; mode[i]; i++) if (mode[i] == '+') is_wr = 1;\n",
+  "  rights = is_wr ? 0x0FFFFFFFLL : (2LL | 4LL | 32LL | 0x00200000LL);\n",
   "  if (__wasi_path_open(best_fd, 1, (int)rel, (int)strlen(rel), ofl,\n",
-  "                       0x0FFFFFFFLL, 0x0FFFFFFFLL, fdfl, (int)&out_fd) != 0) {\n",
+  "                       rights, rights, fdfl, (int)&out_fd) != 0) {\n",
   "    return (struct _s2_file *)0;\n",
   "  }\n",
   "  f = (struct _s2_file *)calloc(1U, sizeof(struct _s2_file));\n",
@@ -120393,8 +121907,9 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  return (long)noff;\n",
   "}\n",
   "unsigned int fread(void *ptr, unsigned int sz, unsigned int nm, struct _s2_file *f) {\n",
-  "  unsigned int tot = sz * nm, got = 0U;\n",
-  "  if (!f || tot == 0U) return 0U;\n",
+  "  unsigned int tot, got = 0U;\n",
+  "  if (!f || sz == 0U || nm == 0U || nm > 0x7FFFFFFFU / sz) return 0U;\n",
+  "  tot = sz * nm;\n",
   "  while (got < tot) {\n",
   "    unsigned int iov[2]; unsigned int nr = 0U;\n",
   "    iov[0] = (unsigned int)ptr + got; iov[1] = tot - got;\n",
@@ -120402,14 +121917,15 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "    if (nr == 0U) { f->eof = 1; break; }\n",
   "    got += nr;\n",
   "  }\n",
-  "  return sz ? (got / sz) : 0U;\n",
+  "  return got / sz;\n",
   "}\n",
   "unsigned int fwrite(const void *ptr, unsigned int sz, unsigned int nm, struct _s2_file *f) {\n",
-  "  unsigned int tot = sz * nm; int wr;\n",
-  "  if (!f || tot == 0U) return 0U;\n",
+  "  unsigned int tot; int wr;\n",
+  "  if (!f || sz == 0U || nm == 0U || nm > 0x7FFFFFFFU / sz) return 0U;\n",
+  "  tot = sz * nm;\n",
   "  wr = _w_fd_write_all(f->fd, ptr, tot);\n",
   "  if (wr < 0) { f->err = 1; return 0U; }\n",
-  "  return sz ? ((unsigned int)wr / sz) : 0U;\n",
+  "  return (unsigned int)wr / sz;\n",
   "}\n",
   "int fputc(int c, struct _s2_file *f) { unsigned char b = (unsigned char)c; return fwrite(&b, 1U, 1U, f) == 1U ? (int)b : -1; }\n",
   "int putchar(int c) { return fputc(c, stdout); }\n",
@@ -120418,7 +121934,7 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
 
   /* Chunk 3: Full C99 vsnprintf / snprintf / sprintf / vfprintf / fprintf / printf */
   "static void _w_putch(char *b, unsigned int sz, unsigned int *pos, int ch) {\n",
-  "  if (b && sz > 0U && *pos + 1U < sz) b[*pos] = (char)ch;\n",
+  "  if (b && sz > 0U && *pos < sz - 1U) b[*pos] = (char)ch;\n",
   "  (*pos)++;\n",
   "}\n",
   "static void _w_putstr(char *b, unsigned int sz, unsigned int *pos, const char *s, int n, int w, int left, int padc) {\n",
@@ -120427,83 +121943,125 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  for (i = 0; i < n; i++) _w_putch(b, sz, pos, (unsigned char)s[i]);\n",
   "  if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
   "}\n",
-  "static void _w_fmtu(char *b, unsigned int sz, unsigned int *pos, unsigned long long v, unsigned int base, const char *digs, int neg, int w, int left, int zpad) {\n",
-  "  char tmp[64]; int n = 0, i, tot, pad;\n",
-  "  if (v == 0ULL) tmp[n++] = '0';\n",
+  "static void _w_fmtu(char *b, unsigned int sz, unsigned int *pos, unsigned long long v, unsigned int base, const char *digs, int signch, int w, int left, int zpad, int prec, const char *pfx) {\n",
+  "  char tmp[64]; int n = 0, i, zprec, pfxlen = 0, tot, pad;\n",
+  "  if (pfx) while (pfx[pfxlen]) pfxlen++;\n",
+  "  if (v == 0ULL) { if (prec != 0) tmp[n++] = '0'; }\n",
   "  else { while (v > 0ULL) { tmp[n++] = digs[v % (unsigned long long)base]; v /= (unsigned long long)base; } }\n",
-  "  tot = n + (neg ? 1 : 0); pad = w > tot ? w - tot : 0;\n",
+  "  zprec = (prec > n) ? (prec - n) : 0;\n",
+  "  if (prec >= 0) zpad = 0;\n",
+  "  tot = n + zprec + pfxlen + (signch ? 1 : 0); pad = w > tot ? w - tot : 0;\n",
   "  if (!left && !zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
-  "  if (neg) _w_putch(b, sz, pos, '-');\n",
+  "  if (signch) _w_putch(b, sz, pos, signch);\n",
+  "  for (i = 0; i < pfxlen; i++) _w_putch(b, sz, pos, pfx[i]);\n",
   "  if (!left && zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, '0');\n",
+  "  for (i = 0; i < zprec; i++) _w_putch(b, sz, pos, '0');\n",
   "  for (i = n - 1; i >= 0; i--) _w_putch(b, sz, pos, tmp[i]);\n",
   "  if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
   "}\n",
-  "static void _w_fmtf(char *b, unsigned int sz, unsigned int *pos, double d, int prec, int w, int left, int zpad) {\n",
-  "  char tmp[96]; int neg = 0, n = 0, i;\n",
-  "  unsigned long long ip, fp, mult = 1ULL;\n",
-  "  if (prec < 0) prec = 6;\n",
-  "  if (prec > 9) prec = 9;\n",
+  "static void _w_fmtf(char *b, unsigned int sz, unsigned int *pos, double d, int prec, int w, int left, int zpad, int signch) {\n",
+  "  char tmp[128]; int neg = 0, n = 0, i, pfx = 0;\n",
+  "  if (d != d) { _w_putstr(b, sz, pos, \"nan\", 3, w, left, ' '); return; }\n",
   "  if (d < 0.0) { neg = 1; d = -d; }\n",
-  "  for (i = 0; i < prec; i++) mult *= 10ULL;\n",
-  "  d += 0.5 / (double)mult;\n",
-  "  ip = (unsigned long long)d;\n",
-  "  fp = (unsigned long long)((d - (double)ip) * (double)mult);\n",
-  "  { char ib[32]; int in = 0;\n",
-  "    if (ip == 0ULL) ib[in++] = '0'; else { while (ip > 0ULL) { ib[in++] = (char)('0' + (ip % 10ULL)); ip /= 10ULL; } }\n",
-  "    if (neg) tmp[n++] = '-';\n",
-  "    for (i = in - 1; i >= 0; i--) tmp[n++] = ib[i];\n",
+  "  if ((d - d) != 0.0) {\n",
+  "    if (neg) { tmp[0] = '-'; tmp[1] = 'i'; tmp[2] = 'n'; tmp[3] = 'f'; _w_putstr(b, sz, pos, tmp, 4, w, left, ' '); }\n",
+  "    else if (signch) { tmp[0] = (char)signch; tmp[1] = 'i'; tmp[2] = 'n'; tmp[3] = 'f'; _w_putstr(b, sz, pos, tmp, 4, w, left, ' '); }\n",
+  "    else _w_putstr(b, sz, pos, \"inf\", 3, w, left, ' ');\n",
+  "    return;\n",
   "  }\n",
-  "  if (prec > 0) {\n",
-  "    char fb[16];\n",
-  "    tmp[n++] = '.';\n",
-  "    for (i = prec - 1; i >= 0; i--) { fb[i] = (char)('0' + (fp % 10ULL)); fp /= 10ULL; }\n",
-  "    for (i = 0; i < prec; i++) tmp[n++] = fb[i];\n",
+  "  if (prec < 0) prec = 6;\n",
+  "  if (prec > 18) prec = 18;\n",
+  "  if (neg) signch = '-';\n",
+  "  if (d >= 1.0e18) {\n",
+  "    int exp10 = 0; double m = d;\n",
+  "    while (m >= 10.0) { m *= 0.1; exp10++; }\n",
+  "    _w_fmtf(b, sz, pos, neg ? -m : m, prec > 6 ? 6 : prec, 0, 0, 0, signch);\n",
+  "    _w_putch(b, sz, pos, 'e'); _w_putch(b, sz, pos, '+');\n",
+  "    _w_fmtu(b, sz, pos, (unsigned long long)exp10, 10U, \"0123456789\", 0, 2, 0, 1, -1, (const char *)0);\n",
+  "    return;\n",
   "  }\n",
-  "  _w_putstr(b, sz, pos, tmp, n, w, left, zpad ? '0' : ' ');\n",
+  "  { double frac, half = 0.5; unsigned long long ip;\n",
+  "    for (i = 0; i < prec; i++) half *= 0.1;\n",
+  "    d += half;\n",
+  "    ip = (unsigned long long)d;\n",
+  "    frac = d - (double)ip;\n",
+  "    { char ib[32]; int in = 0;\n",
+  "      if (ip == 0ULL) ib[in++] = '0'; else { while (ip > 0ULL) { ib[in++] = (char)('0' + (ip % 10ULL)); ip /= 10ULL; } }\n",
+  "      for (i = in - 1; i >= 0; i--) tmp[n++] = ib[i];\n",
+  "    }\n",
+  "    if (prec > 0) {\n",
+  "      tmp[n++] = '.';\n",
+  "      for (i = 0; i < prec; i++) {\n",
+  "        int dig;\n",
+  "        frac *= 10.0;\n",
+  "        dig = (int)frac; if (dig < 0) dig = 0; if (dig > 9) dig = 9;\n",
+  "        tmp[n++] = (char)('0' + dig);\n",
+  "        frac -= (double)dig;\n",
+  "      }\n",
+  "    }\n",
+  "  }\n",
+  "  pfx = signch ? 1 : 0;\n",
+  "  { int pad = w > (n + pfx) ? w - (n + pfx) : 0;\n",
+  "    if (!left && !zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
+  "    if (signch) _w_putch(b, sz, pos, signch);\n",
+  "    if (!left && zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, '0');\n",
+  "    for (i = 0; i < n; i++) _w_putch(b, sz, pos, (unsigned char)tmp[i]);\n",
+  "    if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
+  "  }\n",
   "}\n",
   "int vsnprintf(char *buf, unsigned int sz, const char *fmt, char *ap) {\n",
   "  unsigned int pos = 0U;\n",
   "  while (*fmt) {\n",
-  "    int left = 0, zpad = 0, w = 0, prec = -1, lcnt = 0;\n",
+  "    int left = 0, zpad = 0, plus = 0, sp = 0, alt = 0, w = 0, prec = -1, lcnt = 0, hcnt = 0;\n",
   "    if (*fmt != '%') { _w_putch(buf, sz, &pos, (unsigned char)*fmt++); continue; }\n",
   "    fmt++;\n",
   "    while (*fmt == '-' || *fmt == '+' || *fmt == ' ' || *fmt == '#' || *fmt == '0') {\n",
-  "      if (*fmt == '-') left = 1; else if (*fmt == '0') zpad = 1; fmt++;\n",
+  "      if (*fmt == '-') left = 1; else if (*fmt == '0') zpad = 1;\n",
+  "      else if (*fmt == '+') plus = 1; else if (*fmt == ' ') sp = 1; else if (*fmt == '#') alt = 1;\n",
+  "      fmt++;\n",
   "    }\n",
-  "    if (*fmt == '*') { w = __builtin_va_arg(ap, int); fmt++; }\n",
+  "    if (*fmt == '*') { w = __builtin_va_arg(ap, int); if (w < 0) { left = 1; w = -w; } fmt++; }\n",
   "    else { while (*fmt >= '0' && *fmt <= '9') { w = w * 10 + (*fmt - '0'); fmt++; } }\n",
   "    if (*fmt == '.') {\n",
   "      fmt++; prec = 0;\n",
-  "      if (*fmt == '*') { prec = __builtin_va_arg(ap, int); fmt++; }\n",
+  "      if (*fmt == '*') { prec = __builtin_va_arg(ap, int); if (prec < 0) prec = -1; fmt++; }\n",
   "      else { while (*fmt >= '0' && *fmt <= '9') { prec = prec * 10 + (*fmt - '0'); fmt++; } }\n",
   "    }\n",
-  "    while (*fmt == 'l' || *fmt == 'z' || *fmt == 'h') { if (*fmt == 'l') lcnt++; fmt++; }\n",
+  "    while (*fmt == 'l' || *fmt == 'z' || *fmt == 'h' || *fmt == 'j' || *fmt == 't' || *fmt == 'L') {\n",
+  "      if (*fmt == 'l') lcnt++; else if (*fmt == 'j') lcnt = 2; else if (*fmt == 'h') hcnt++;\n",
+  "      fmt++;\n",
+  "    }\n",
   "    if (!*fmt) break;\n",
   "    if (*fmt == '%') { _w_putch(buf, sz, &pos, '%'); }\n",
   "    else if (*fmt == 'c') { char c = (char)__builtin_va_arg(ap, int); _w_putstr(buf, sz, &pos, &c, 1, w, left, ' '); }\n",
   "    else if (*fmt == 's') {\n",
-  "      const char *s = __builtin_va_arg(ap, const char *); int sl;\n",
+  "      const char *s = __builtin_va_arg(ap, const char *); int sl = 0;\n",
   "      if (!s) s = \"(null)\";\n",
-  "      sl = (int)strlen(s); if (prec >= 0 && prec < sl) sl = prec;\n",
+  "      while (s[sl] && (prec < 0 || sl < prec)) sl++;\n",
   "      _w_putstr(buf, sz, &pos, s, sl, w, left, ' ');\n",
   "    } else if (*fmt == 'd' || *fmt == 'i') {\n",
   "      long long v = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, long long) : (long long)__builtin_va_arg(ap, int);\n",
-  "      unsigned long long uv = (v < 0LL) ? (unsigned long long)(0LL - v) : (unsigned long long)v;\n",
-  "      _w_fmtu(buf, sz, &pos, uv, 10U, \"0123456789\", v < 0LL, w, left, zpad);\n",
+  "      unsigned long long uv; int sch;\n",
+  "      if (hcnt >= 2) v = (long long)(signed char)v; else if (hcnt == 1) v = (long long)(short)v;\n",
+  "      uv = (v < 0LL) ? (unsigned long long)(0LL - v) : (unsigned long long)v;\n",
+  "      sch = (v < 0LL) ? '-' : (plus ? '+' : (sp ? ' ' : 0));\n",
+  "      _w_fmtu(buf, sz, &pos, uv, 10U, \"0123456789\", sch, w, left, zpad, prec, (const char *)0);\n",
   "    } else if (*fmt == 'u') {\n",
   "      unsigned long long uv = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, unsigned long long) : (unsigned long long)__builtin_va_arg(ap, unsigned int);\n",
-  "      _w_fmtu(buf, sz, &pos, uv, 10U, \"0123456789\", 0, w, left, zpad);\n",
+  "      if (hcnt >= 2) uv = (unsigned long long)(unsigned char)uv; else if (hcnt == 1) uv = (unsigned long long)(unsigned short)uv;\n",
+  "      _w_fmtu(buf, sz, &pos, uv, 10U, \"0123456789\", 0, w, left, zpad, prec, (const char *)0);\n",
   "    } else if (*fmt == 'x' || *fmt == 'X' || *fmt == 'o') {\n",
   "      unsigned long long uv = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, unsigned long long) : (unsigned long long)__builtin_va_arg(ap, unsigned int);\n",
   "      unsigned int bs = (*fmt == 'o') ? 8U : 16U;\n",
-  "      _w_fmtu(buf, sz, &pos, uv, bs, (*fmt == 'X') ? \"0123456789ABCDEF\" : \"0123456789abcdef\", 0, w, left, zpad);\n",
+  "      const char *pfx = (alt && uv != 0ULL) ? (*fmt == 'X' ? \"0X\" : (*fmt == 'x' ? \"0x\" : \"0\")) : (const char *)0;\n",
+  "      if (hcnt >= 2) uv = (unsigned long long)(unsigned char)uv; else if (hcnt == 1) uv = (unsigned long long)(unsigned short)uv;\n",
+  "      _w_fmtu(buf, sz, &pos, uv, bs, (*fmt == 'X') ? \"0123456789ABCDEF\" : \"0123456789abcdef\", 0, w, left, zpad, prec, pfx);\n",
   "    } else if (*fmt == 'p') {\n",
   "      unsigned long long uv = (unsigned long long)__builtin_va_arg(ap, unsigned int);\n",
-  "      _w_putch(buf, sz, &pos, '0'); _w_putch(buf, sz, &pos, 'x');\n",
-  "      _w_fmtu(buf, sz, &pos, uv, 16U, \"0123456789abcdef\", 0, 0, 0, 0);\n",
-  "    } else if (*fmt == 'f' || *fmt == 'g' || *fmt == 'F') {\n",
+  "      _w_fmtu(buf, sz, &pos, uv, 16U, \"0123456789abcdef\", 0, w, left, 0, -1, \"0x\");\n",
+  "    } else if (*fmt == 'f' || *fmt == 'F' || *fmt == 'g' || *fmt == 'G' || *fmt == 'e' || *fmt == 'E') {\n",
   "      double dv = __builtin_va_arg(ap, double);\n",
-  "      _w_fmtf(buf, sz, &pos, dv, prec, w, left, zpad);\n",
+  "      _w_fmtf(buf, sz, &pos, dv, prec, w, left, zpad, plus ? '+' : (sp ? ' ' : 0));\n",
   "    } else { _w_putch(buf, sz, &pos, '%'); _w_putch(buf, sz, &pos, (unsigned char)*fmt); }\n",
   "    fmt++;\n",
   "  }\n",
@@ -120534,27 +122092,32 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  char *ap; int n; __builtin_va_start(ap, fmt); n = vfprintf(stdout, fmt, ap); return n;\n",
   "}\n",
 
-  /* Chunk 4: qsort, strto*, atoi, and __s2_wasi_start */
+  /* Chunk 4: qsort (O(n log n) heapsort), strto*, atoi, and __s2_wasi_start */
   "static void _w_swap(unsigned char *a, unsigned char *b, unsigned int sz) {\n",
   "  unsigned int i; for (i = 0U; i < sz; i++) { unsigned char t = a[i]; a[i] = b[i]; b[i] = t; }\n",
   "}\n",
-  "void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
-  "  unsigned char *p = (unsigned char *)base; unsigned int i, j;\n",
-  "  if (nm < 2U || sz == 0U) return;\n",
-  "  for (i = 1U; i < nm; i++) {\n",
-  "    j = i;\n",
-  "    while (j > 0U && cmp(p + (j - 1U) * sz, p + j * sz) > 0) {\n",
-  "      _w_swap(p + (j - 1U) * sz, p + j * sz, sz); j--;\n",
-  "    }\n",
+  "static void _w_sift(unsigned char *p, unsigned int root, unsigned int end, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
+  "  while (root * 2U + 1U < end) {\n",
+  "    unsigned int ch = root * 2U + 1U, sw = root;\n",
+  "    if (cmp(p + sw * sz, p + ch * sz) < 0) sw = ch;\n",
+  "    if (ch + 1U < end && cmp(p + sw * sz, p + (ch + 1U) * sz) < 0) sw = ch + 1U;\n",
+  "    if (sw == root) return;\n",
+  "    _w_swap(p + root * sz, p + sw * sz, sz); root = sw;\n",
   "  }\n",
   "}\n",
+  "void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
+  "  unsigned char *p = (unsigned char *)base; unsigned int i;\n",
+  "  if (nm < 2U || sz == 0U) return;\n",
+  "  for (i = nm / 2U; i > 0U; i--) _w_sift(p, i - 1U, nm, sz, cmp);\n",
+  "  for (i = nm - 1U; i > 0U; i--) { _w_swap(p, p + i * sz, sz); _w_sift(p, 0U, i, sz, cmp); }\n",
+  "}\n",
   "long long strtoll(const char *s, char **ep, int base) {\n",
-  "  int neg = 0; unsigned long long acc = 0ULL;\n",
+  "  const char *orig = s; int neg = 0, any = 0; unsigned long long acc = 0ULL;\n",
   "  while (*s == ' ' || *s == '\\t' || *s == '\\n' || *s == '\\r') s++;\n",
   "  if (*s == '-') { neg = 1; s++; } else if (*s == '+') s++;\n",
   "  if (base == 0) {\n",
   "    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; }\n",
-  "    else if (s[0] == '0') { base = 8; s++; } else base = 10;\n",
+  "    else if (s[0] == '0') { base = 8; s++; any = 1; } else base = 10;\n",
   "  } else if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;\n",
   "  while (*s) {\n",
   "    int d = -1;\n",
@@ -120562,9 +122125,9 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "    else if (*s >= 'a' && *s <= 'z') d = *s - 'a' + 10;\n",
   "    else if (*s >= 'A' && *s <= 'Z') d = *s - 'A' + 10;\n",
   "    if (d < 0 || d >= base) break;\n",
-  "    acc = acc * (unsigned long long)base + (unsigned long long)d; s++;\n",
+  "    acc = acc * (unsigned long long)base + (unsigned long long)d; any = 1; s++;\n",
   "  }\n",
-  "  if (ep) *ep = (char *)s;\n",
+  "  if (ep) *ep = (char *)(any ? s : orig);\n",
   "  return neg ? -(long long)acc : (long long)acc;\n",
   "}\n",
   "long strtol(const char *s, char **ep, int b) { return (long)strtoll(s, ep, b); }\n",
@@ -120576,11 +122139,16 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "void __s2_wasi_start(void) {\n",
   "  unsigned int argc = 0U, bsz = 0U; char **argv = (char **)0; char *abuf = (char *)0; int rc;\n",
   "  _w_init_preopens();\n",
-  "  if (__wasi_args_sizes_get((int)&argc, (int)&bsz) == 0 && argc > 0U) {\n",
-  "    argv = (char **)calloc(argc + 1U, sizeof(char *));\n",
-  "    abuf = (char *)malloc(bsz + 1U);\n",
-  "    if (argv && abuf) { __wasi_args_get((int)argv, (int)abuf); argv[argc] = (char *)0; }\n",
+  "  if (__wasi_args_sizes_get((int)&argc, (int)&bsz) != 0 || argc > 0x0FFFFFFFU || bsz > 0x7FFFFFF0U) {\n",
+  "    argc = 0U; bsz = 0U;\n",
   "  }\n",
+  "  argv = (char **)calloc(argc + 1U, sizeof(char *));\n",
+  "  if (!argv) __wasi_proc_exit(127);\n",
+  "  if (argc > 0U) {\n",
+  "    abuf = (char *)malloc(bsz + 1U);\n",
+  "    if (!abuf || __wasi_args_get((int)argv, (int)abuf) != 0) __wasi_proc_exit(127);\n",
+  "  }\n",
+  "  argv[argc] = (char *)0;\n",
   "  rc = main((int)argc, argv);\n",
   "  __wasi_proc_exit(rc);\n",
   "}\n",
@@ -120638,23 +122206,28 @@ void s2_load_reactor_rt(void) {
     "static void _r_swap(unsigned char *a, unsigned char *b, unsigned int sz) {\n",
     "  unsigned int i; for (i = 0U; i < sz; i++) { unsigned char t = a[i]; a[i] = b[i]; b[i] = t; }\n",
     "}\n",
-    "void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
-    "  unsigned char *p = (unsigned char *)base; unsigned int i, j;\n",
-    "  if (nm < 2U || sz == 0U) return;\n",
-    "  for (i = 1U; i < nm; i++) {\n",
-    "    j = i;\n",
-    "    while (j > 0U && cmp(p + (j - 1U) * sz, p + j * sz) > 0) {\n",
-    "      _r_swap(p + (j - 1U) * sz, p + j * sz, sz); j--;\n",
-    "    }\n",
+    "static void _r_sift(unsigned char *p, unsigned int root, unsigned int end, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
+    "  while (root * 2U + 1U < end) {\n",
+    "    unsigned int ch = root * 2U + 1U, sw = root;\n",
+    "    if (cmp(p + sw * sz, p + ch * sz) < 0) sw = ch;\n",
+    "    if (ch + 1U < end && cmp(p + sw * sz, p + (ch + 1U) * sz) < 0) sw = ch + 1U;\n",
+    "    if (sw == root) return;\n",
+    "    _r_swap(p + root * sz, p + sw * sz, sz); root = sw;\n",
     "  }\n",
     "}\n",
+    "void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
+    "  unsigned char *p = (unsigned char *)base; unsigned int i;\n",
+    "  if (nm < 2U || sz == 0U) return;\n",
+    "  for (i = nm / 2U; i > 0U; i--) _r_sift(p, i - 1U, nm, sz, cmp);\n",
+    "  for (i = nm - 1U; i > 0U; i--) { _r_swap(p, p + i * sz, sz); _r_sift(p, 0U, i, sz, cmp); }\n",
+    "}\n",
     "long long strtoll(const char *s, char **ep, int base) {\n",
-    "  int neg = 0; unsigned long long acc = 0ULL;\n",
+    "  const char *orig = s; int neg = 0, any = 0; unsigned long long acc = 0ULL;\n",
     "  while (*s == ' ' || *s == '\\t' || *s == '\\n' || *s == '\\r') s++;\n",
     "  if (*s == '-') { neg = 1; s++; } else if (*s == '+') s++;\n",
     "  if (base == 0) {\n",
     "    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; }\n",
-    "    else if (s[0] == '0') { base = 8; s++; } else base = 10;\n",
+    "    else if (s[0] == '0') { base = 8; s++; any = 1; } else base = 10;\n",
     "  } else if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;\n",
     "  while (*s) {\n",
     "    int d = -1;\n",
@@ -120662,9 +122235,9 @@ void s2_load_reactor_rt(void) {
     "    else if (*s >= 'a' && *s <= 'z') d = *s - 'a' + 10;\n",
     "    else if (*s >= 'A' && *s <= 'Z') d = *s - 'A' + 10;\n",
     "    if (d < 0 || d >= base) break;\n",
-    "    acc = acc * (unsigned long long)base + (unsigned long long)d; s++;\n",
+    "    acc = acc * (unsigned long long)base + (unsigned long long)d; any = 1; s++;\n",
     "  }\n",
-    "  if (ep) *ep = (char *)s;\n",
+    "  if (ep) *ep = (char *)(any ? s : orig);\n",
     "  return neg ? -(long long)acc : (long long)acc;\n",
     "}\n",
     "long strtol(const char *s, char **ep, int b) { return (long)strtoll(s, ep, b); }\n",
@@ -120676,6 +122249,8 @@ void s2_load_reactor_rt(void) {
   };
   S2Buf src, pp_out;
   int i;
+  pp_reset_macros();
+  G_PACK_ALIGN = 0; G_PACK_SP = 0;
   buf_init(&src);
   for (i = 0; REACTOR_RT[i] != NULL; i++) buf_s(&src, REACTOR_RT[i]);
   buf_init(&pp_out);
@@ -120692,6 +122267,10 @@ void s2_load_reactor_rt(void) {
 void s2_load_wasi_rt(void) {
   S2Buf src, pp_out;
   int i;
+  int had_stdio = (find_tag("_s2_file") != NULL);
+  pp_reset_macros();
+  G_PACK_ALIGN = 0; G_PACK_SP = 0;
+  if (had_stdio) pp_define_cli("_S2_STDIO_H=1");
   buf_init(&src);
   for (i = 0; S2_WASI_RT_CHUNKS[i] != NULL; i++) {
     buf_s(&src, S2_WASI_RT_CHUNKS[i]);
@@ -120729,8 +122308,8 @@ const char *s2_lookup_builtin_hdr(const char *name) {
     "typedef int16_t int_least16_t, int_fast16_t; typedef uint16_t uint_least16_t, uint_fast16_t;\n",
     "typedef int32_t int_least32_t, int_fast32_t; typedef uint32_t uint_least32_t, uint_fast32_t;\n",
     "typedef int64_t int_least64_t, int_fast64_t; typedef uint64_t uint_least64_t, uint_fast64_t;\n",
-    "#define INT8_MIN (-128)\n#define INT8_MAX 127\n#define UINT8_MAX 255U\n",
-    "#define INT16_MIN (-32768)\n#define INT16_MAX 32767\n#define UINT16_MAX 65535U\n",
+    "#define INT8_MIN (-128)\n#define INT8_MAX 127\n#define UINT8_MAX 255\n",
+    "#define INT16_MIN (-32768)\n#define INT16_MAX 32767\n#define UINT16_MAX 65535\n",
     "#define INT32_MIN (-2147483647 - 1)\n#define INT32_MAX 2147483647\n#define UINT32_MAX 4294967295U\n",
     "#define INT64_MIN (-9223372036854775807LL - 1LL)\n#define INT64_MAX 9223372036854775807LL\n",
     "#define UINT64_MAX 18446744073709551615ULL\n",
@@ -120816,27 +122395,41 @@ const char *s2_lookup_builtin_hdr(const char *name) {
   static const char *const H_MATH[] = {
     "#ifndef _S2_MATH_H\n#define _S2_MATH_H\n",
     "#define M_PI 3.14159265358979323846\n#define M_E 2.71828182845904523536\n",
-    "static inline double fabs(double x) { return x < 0.0 ? -x : x; }\n",
-    "static inline float fabsf(float x) { return x < 0.0f ? -x : x; }\n",
-    "static inline double fmin(double a, double b) { return a < b ? a : b; }\n",
-    "static inline double fmax(double a, double b) { return a > b ? a : b; }\n",
-    "static inline double trunc(double x) { return (double)(long long)x; }\n",
-    "static inline double floor(double x) { double t = (double)(long long)x; return (x < t) ? (t - 1.0) : t; }\n",
-    "static inline double ceil(double x) { double t = (double)(long long)x; return (x > t) ? (t + 1.0) : t; }\n",
-    "static inline double fmod(double a, double b) { return a - trunc(a / b) * b; }\n",
-    "static inline double sqrt(double x) {\n",
-    "  double g; int i; if (x <= 0.0) return 0.0;\n",
-    "  g = x > 1.0 ? x * 0.5 : 1.0;\n",
-    "  for (i = 0; i < 24; i++) g = 0.5 * (g + x / g);\n",
-    "  return g;\n}\n",
-    "static inline float sqrtf(float x) { return (float)sqrt((double)x); }\n",
+    "double __wasm_fabs(double); double __wasm_ceil(double); double __wasm_floor(double);\n",
+    "double __wasm_trunc(double); double __wasm_sqrt(double);\n",
+    "static inline double fabs(double x) { return __wasm_fabs(x); }\n",
+    "static inline float fabsf(float x) { return (float)__wasm_fabs((double)x); }\n",
+    "static inline double ceil(double x) { return __wasm_ceil(x); }\n",
+    "static inline double floor(double x) { return __wasm_floor(x); }\n",
+    "static inline double trunc(double x) { return __wasm_trunc(x); }\n",
+    "static inline double sqrt(double x) { return __wasm_sqrt(x); }\n",
+    "static inline float sqrtf(float x) { return (float)__wasm_sqrt((double)x); }\n",
+    "static inline double fmin(double a, double b) { if (a != a) return b; if (b != b) return a; return a < b ? a : b; }\n",
+    "static inline double fmax(double a, double b) { if (a != a) return b; if (b != b) return a; return a > b ? a : b; }\n",
+    "static inline double fmod(double a, double b) {\n",
+    "  int neg; double r, s;\n",
+    "  if (a != a || b != b || b == 0.0) return 0.0 / 0.0;\n",
+    "  if ((a - a) != 0.0) return 0.0 / 0.0;\n",
+    "  if ((b - b) != 0.0) return a;\n",
+    "  neg = (a < 0.0); r = __wasm_fabs(a); b = __wasm_fabs(b);\n",
+    "  if (r < b) return a;\n",
+    "  if (r / b < 4503599627370496.0) { r = r - __wasm_trunc(r / b) * b; return neg ? -r : r; }\n",
+    "  while (r >= b) {\n",
+    "    s = b;\n",
+    "    while (s <= r * 0.5 && s < 1.0e300) s = s + s;\n",
+    "    r = r - s;\n",
+    "  }\n",
+    "  return neg ? -r : r;\n}\n",
     "static inline double sin(double x) {\n",
     "  double t, s, x2; int n;\n",
+    "  if (x != x || (x - x) != 0.0) return 0.0 / 0.0;\n",
     "  x = fmod(x, 6.28318530717958647692);\n",
     "  if (x > 3.14159265358979323846) x -= 6.28318530717958647692;\n",
     "  if (x < -3.14159265358979323846) x += 6.28318530717958647692;\n",
+    "  if (x > 1.57079632679489661923) x = 3.14159265358979323846 - x;\n",
+    "  if (x < -1.57079632679489661923) x = -3.14159265358979323846 - x;\n",
     "  x2 = x * x; t = x; s = x;\n",
-    "  for (n = 1; n <= 9; n++) { t = -t * x2 / (double)((2 * n) * (2 * n + 1)); s += t; }\n",
+    "  for (n = 1; n <= 11; n++) { t = -t * x2 / (double)((2 * n) * (2 * n + 1)); s += t; }\n",
     "  return s;\n}\n",
     "static inline double cos(double x) { return sin(x + 1.57079632679489661923); }\n",
     "static inline float sinf(float x) { return (float)sin((double)x); }\n",
@@ -120844,15 +122437,22 @@ const char *s2_lookup_builtin_hdr(const char *name) {
     "static inline double tan(double x) { return sin(x) / cos(x); }\n",
     "static inline double atan(double x) {\n",
     "  int neg = 0, inv = 0; double x2, t, s; int n;\n",
+    "  if (x != x) return x;\n",
     "  if (x < 0.0) { neg = 1; x = -x; }\n",
+    "  if ((x - x) != 0.0) return neg ? -1.57079632679489661923 : 1.57079632679489661923;\n",
     "  if (x > 1.0) { inv = 1; x = 1.0 / x; }\n",
-    "  x = x / (1.0 + sqrt(1.0 + x * x));\n",
+    "  x = x / (1.0 + __wasm_sqrt(1.0 + x * x));\n",
     "  x2 = x * x; t = x; s = x;\n",
-    "  for (n = 1; n <= 9; n++) { t = -t * x2; s += t / (double)(2 * n + 1); }\n",
+    "  for (n = 1; n <= 11; n++) { t = -t * x2; s += t / (double)(2 * n + 1); }\n",
     "  s *= 2.0;\n",
     "  if (inv) s = 1.57079632679489661923 - s;\n",
     "  return neg ? -s : s;\n}\n",
     "static inline double atan2(double y, double x) {\n",
+    "  if (y != y || x != x) return 0.0 / 0.0;\n",
+    "  if ((y - y) != 0.0 && (x - x) != 0.0) {\n",
+    "    double q = (x < 0.0) ? 2.35619449019234492885 : 0.78539816339744830962;\n",
+    "    return (y < 0.0) ? -q : q;\n",
+    "  }\n",
     "  if (x > 0.0) return atan(y / x);\n",
     "  if (x < 0.0 && y >= 0.0) return atan(y / x) + 3.14159265358979323846;\n",
     "  if (x < 0.0 && y < 0.0) return atan(y / x) - 3.14159265358979323846;\n",
@@ -121051,15 +122651,34 @@ int s2_long_size(void) {
   return 8;
 }
 
+static unsigned char S2_ERR_SCRATCH[4096];
+
 void *s2_alloc(long sz) {
   S2AllocHdr *h;
-  if (sz < 0 || sz > 0x20000000L) s2_die("allocation size overflow");
+  if (sz < 0 || sz > 0x20000000L) {
+    s2_die("allocation size overflow");
+    return NULL;
+  }
   if (sz <= 0) sz = 1;
 #ifdef S2_EMBEDDED
-  if (G_ALLOC_TOTAL + (s2_u64)sz > (s2_u64)67108864UL) s2_die("compiler memory limit exceeded");
+  if (G_HAD_ERR || G_ALLOC_TOTAL + (s2_u64)sz > (s2_u64)67108864UL) {
+    s2_die("compiler memory limit exceeded");
+    if (sz <= (long)sizeof(S2_ERR_SCRATCH)) {
+      memset(S2_ERR_SCRATCH, 0, (size_t)sz);
+      return (void *)S2_ERR_SCRATCH;
+    }
+    return NULL;
+  }
 #endif
   h = (S2AllocHdr *)calloc(1, sizeof(S2AllocHdr) + (size_t)sz);
-  if (!h) s2_die("out of memory");
+  if (!h) {
+    s2_die("out of memory");
+    if (sz <= (long)sizeof(S2_ERR_SCRATCH)) {
+      memset(S2_ERR_SCRATCH, 0, (size_t)sz);
+      return (void *)S2_ERR_SCRATCH;
+    }
+    return NULL;
+  }
   h->prev = NULL;
   h->next = G_ALLOC_HEAD;
   h->sz = (s2_u64)sz;
@@ -121072,13 +122691,23 @@ void *s2_alloc(long sz) {
 void *s2_realloc(void *p, long sz) {
   S2AllocHdr *oh, *nh;
   s2_u64 old_sz;
-  if (!p) return s2_alloc(sz);
-  if (sz < 0 || sz > 0x20000000L) s2_die("allocation size overflow");
+  if (p == (void *)S2_ERR_SCRATCH) return NULL;
+  if (!p) {
+    void *r = s2_alloc(sz);
+    return (r == (void *)S2_ERR_SCRATCH) ? NULL : r;
+  }
+  if (sz < 0 || sz > 0x20000000L) {
+    s2_die("allocation size overflow");
+    return NULL;
+  }
   if (sz <= 0) sz = 1;
   oh = ((S2AllocHdr *)p) - 1;
   old_sz = oh->sz;
 #ifdef S2_EMBEDDED
-  if (G_ALLOC_TOTAL - old_sz + (s2_u64)sz > (s2_u64)67108864UL) s2_die("compiler memory limit exceeded");
+  if (G_HAD_ERR || G_ALLOC_TOTAL - old_sz + (s2_u64)sz > (s2_u64)67108864UL) {
+    s2_die("compiler memory limit exceeded");
+    return NULL;
+  }
 #endif
   if (oh->prev) oh->prev->next = oh->next;
   else G_ALLOC_HEAD = oh->next;
@@ -121091,7 +122720,7 @@ void *s2_realloc(void *p, long sz) {
     if (G_ALLOC_HEAD) G_ALLOC_HEAD->prev = oh;
     G_ALLOC_HEAD = oh;
     s2_die("out of memory");
-    return p;
+    return NULL;
   }
   nh->prev = NULL;
   nh->next = G_ALLOC_HEAD;
@@ -121104,7 +122733,7 @@ void *s2_realloc(void *p, long sz) {
 
 void s2_free(void *p) {
   S2AllocHdr *h;
-  if (!p) return;
+  if (!p || p == (void *)S2_ERR_SCRATCH) return;
   h = ((S2AllocHdr *)p) - 1;
   if (h->prev) h->prev->next = h->next;
   else G_ALLOC_HEAD = h->next;
@@ -121155,8 +122784,12 @@ void s2_reset_state(void) {
 }
 
 char *s2_strdup(const char *s) {
-  long n = (long)strlen(s);
-  char *r = (char *)s2_alloc(n + 1);
+  long n;
+  char *r;
+  if (!s || G_HAD_ERR) return (char *)"";
+  n = (long)strlen(s);
+  r = (char *)s2_alloc(n + 1);
+  if (!r || r == (char *)S2_ERR_SCRATCH) return (char *)"";
   memcpy(r, s, (size_t)n);
   r[n] = '\0';
   return r;
@@ -121164,8 +122797,10 @@ char *s2_strdup(const char *s) {
 
 char *s2_strndup(const char *s, long n) {
   char *r;
+  if (!s || G_HAD_ERR) return (char *)"";
   if (n < 0) n = 0;
   r = (char *)s2_alloc(n + 1);
+  if (!r || r == (char *)S2_ERR_SCRATCH) return (char *)"";
   if (n > 0) memcpy(r, s, (size_t)n);
   r[n] = '\0';
   return r;
@@ -121236,20 +122871,35 @@ void buf_init(S2Buf *b) {
 }
 
 static void buf_grow(S2Buf *b, long need) {
+  long nc;
+  unsigned char *nd;
+  if (G_HAD_ERR || need <= 0) return;
+  if (need > 0x10000000L || b->len > 0x10000000L - need) {
+    s2_die("buffer size overflow");
+    return;
+  }
   if (b->len + need <= b->cap) return;
-  if (b->cap == 0) b->cap = 256;
-  while (b->cap < b->len + need) b->cap = b->cap * 2;
-  b->d = (unsigned char *)s2_realloc(b->d, b->cap);
+  nc = b->cap ? b->cap : 256;
+  while (nc < b->len + need) {
+    if (nc > 0x08000000L) { nc = b->len + need; break; }
+    nc = nc * 2;
+  }
+  nd = (unsigned char *)s2_realloc(b->d, nc);
+  if (!nd) return;
+  b->d = nd;
+  b->cap = nc;
 }
 
 void buf_b(S2Buf *b, int v) {
   buf_grow(b, 1);
+  if (G_HAD_ERR || !b->d || b->len >= b->cap) return;
   b->d[b->len++] = (unsigned char)(v & 255);
 }
 
 void buf_n(S2Buf *b, const void *p, long n) {
-  if (n <= 0) return;
+  if (n <= 0 || G_HAD_ERR) return;
   buf_grow(b, n);
+  if (G_HAD_ERR || !b->d || b->len + n > b->cap) return;
   memcpy(b->d + b->len, p, (size_t)n);
   b->len += n;
 }
@@ -121292,8 +122942,9 @@ void buf_be64(S2Buf *b, s2_u64 v) {
 #endif
 
 void buf_zero(S2Buf *b, long n) {
-  if (n <= 0) return;
+  if (n <= 0 || G_HAD_ERR) return;
   buf_grow(b, n);
+  if (G_HAD_ERR || !b->d || b->len + n > b->cap) return;
   memset(b->d + b->len, 0, (size_t)n);
   b->len += n;
 }
@@ -121366,9 +123017,13 @@ void s2_write_file(const char *path, const unsigned char *data, long len, int ex
 
 void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend) {
   S2Reloc *r;
+  if (G_HAD_ERR) return;
   if (G_NRELS >= G_CRELS) {
-    G_CRELS = G_CRELS ? G_CRELS * 2 : 1024;
-    G_RELS = (S2Reloc *)s2_realloc(G_RELS, G_CRELS * (long)sizeof(S2Reloc));
+    long nc = G_CRELS ? G_CRELS * 2 : 1024;
+    S2Reloc *np = (S2Reloc *)s2_realloc(G_RELS, nc * (long)sizeof(S2Reloc));
+    if (!np) return;
+    G_RELS = np;
+    G_CRELS = nc;
   }
   r = &G_RELS[G_NRELS++];
   r->sec = sec; r->off = off; r->kind = kind;
@@ -121389,8 +123044,11 @@ long get_or_add_import(long gid) {
   S2Import *imp;
   if (g->imp_idx >= 0) return g->imp_idx;
   if (G_NIMPS >= G_CIMPS) {
-    G_CIMPS = G_CIMPS ? G_CIMPS * 2 : 128;
-    G_IMPS = (S2Import *)s2_realloc(G_IMPS, G_CIMPS * (long)sizeof(S2Import));
+    long nc = G_CIMPS ? G_CIMPS * 2 : 128;
+    S2Import *np = (S2Import *)s2_realloc(G_IMPS, nc * (long)sizeof(S2Import));
+    if (!np) return 0;
+    G_IMPS = np;
+    G_CIMPS = nc;
   }
   idx = G_NIMPS++;
   imp = &G_IMPS[idx];
@@ -127106,7 +128764,7 @@ if (-not $CliArgs) { $CliArgs = @() }
 $SelfPath = $env:SHIMU_SELF
 if (-not $SelfPath) { $SelfPath = Join-Path (Get-Location) "shimu.cmd" }
 $SelfDir = Split-Path -Parent $SelfPath
-$BuildId = "3222177034-3941523"
+$BuildId = "134550554-3962657"
 
 $ForceWin = $false
 $ForceWeb = $false

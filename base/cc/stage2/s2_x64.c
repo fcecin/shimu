@@ -498,6 +498,12 @@ static void x_emit_func(S2Func *fn) {
     case IR_LEA_LOCAL:
       x_lea_rbp((long)o->a);
       break;
+    case IR_SAVE_LOCAL:
+      x3(0x48, 0x89, 0xC2); /* mov rdx, rax */
+      x_lea_rbp((long)o->a);
+      x3(0x48, 0x89, 0x10); /* mov [rax], rdx */
+      x3(0x48, 0x89, 0xD0); /* mov rax, rdx */
+      break;
     case IR_LEA_RO:
       x3(0x48, 0x8D, 0x05);
       add_reloc(RSEC_TEXT, G_TEXT.len, RK_RIP32, RT_RODATA, 0, o->a);

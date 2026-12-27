@@ -2,6 +2,7 @@
 // Verification suite for Shimu Tier-1 WebAssembly runtime (dist/shimu.wasm + src/web/03_wasm_host.js)
 import fs from 'node:fs';
 import path from 'node:path';
+import { WASI } from 'node:wasi';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
@@ -98,8 +99,6 @@ for (let k = 0; k < 60; k++) {
 }
 check('shimu_wasm_eval preserves unrooted return value across GC (60x stress)', gcReturnOk, true);
 
-check('shimu_wasm_eval preserves unrooted return value across GC (60x stress)', gcReturnOk, true);
-
 // 4. Built-in Stage-2 C99 -> WASM32 compiler running IN-PROCESS inside dist/shimu.wasm!
 const c99ReactorSrc = `
 #include <stdint.h>
@@ -165,6 +164,146 @@ for (let s = 0; s < 40; s++) {
   }
 }
 check('in-process shimu.wasm C99 survives 40x alternating valid/error compiles with zero leaks', stressOk, true);
+
+// 5. Dual-Model Audit Regression Matrix: Correctness (<math.h>, compound literals, postfix++, -0.0f, pp-numbers, qsort, strtol, vsnprintf, malloc overflow)
+const c99AuditSrc = `
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+#include <string.h>
+#include <stdlib.h>
+#include <math.h>
+#define n 10
+#define SCALE(f) (2.0f * (f))
+typedef struct { int a; int b; } Pair;
+typedef struct { unsigned int bf : 3; int sbf : 3; } Bits3;
+static uint64_t g_cast_mask = (uint32_t)-1;
+static char g_bstr[] = {"abc"};
+static int add5(int x) { return x + 5; }
+static int cmp_i(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+int test_audit_correctness(void) {
+  int a = 99, b = 88;
+  int *arr = (int[]){ 10, 20, 30 };
+  if (a != 99 || b != 88 || arr[0] != 10 || arr[2] != 30) return 1;
+  if ((Pair){ .a = 42, .b = 7 }.a != 42) return 2;
+  if (sizeof(Pair){ .a = 1 } != 8) return 3;
+  if (2["abcd"] != 'c' || 1[arr] != 20) return 4;
+  float nz = -0.0f;
+  if (nz) return 5;
+  Bits3 bs = { .bf = 7, .sbf = 3 };
+  unsigned int old_u = bs.bf++;
+  int old_s = bs.sbf++;
+  if (old_u != 7U || bs.bf != 0U || old_s != 3 || bs.sbf != -4) return 6;
+  bool fl = true;
+  if (!fl++ || !fl) return 7;
+  double dv = 0.1;
+  if (dv++ != 0.1) return 8;
+  if (SCALE(3.0f) != 6.0f) return 9;
+  if (2 * offsetof(Pair, b) + 1 != 9) return 10;
+  if ((*add5)(7) != 12) return 11;
+  if (g_cast_mask != 0xFFFFFFFFULL) return 12;
+  if (sizeof(g_bstr) != 4 || strcmp(g_bstr, "abc") != 0) return 13;
+  char mb[8]; memcpy(mb, "hello", 6);
+  if (strlen(mb) != 5) return 14;
+  int qs[64]; for (int i = 0; i < 64; i++) qs[i] = 64 - i;
+  qsort(qs, 64, sizeof(int), cmp_i);
+  if (qs[0] != 1 || qs[63] != 64) return 15;
+  char *ep = NULL;
+  const char *dash = "-";
+  long sv = strtol(dash, &ep, 10);
+  if (sv != 0 || ep != dash) return 16;
+  double sq1 = sqrt(1e30), sq2 = sqrt(1e-20), sqn = sqrt(-1.0);
+  if (fabs(sq1 - 1e15) > 1e5 || fabs(sq2 - 1e-10) > 1e-18 || sqn == sqn) return 17;
+  if (trunc(1e20) != 1e20 || floor(1e20) != 1e20 || ceil(-1e20) != -1e20) return 18;
+  double fm0 = fmod(1.0, 0.0), fm1 = fmod(1e20, 3.0);
+  if (fm0 == fm0 || fm1 < 0.0 || fm1 >= 3.0) return 19;
+  double sn_big = sin(1e20);
+  if (sn_big != sn_big || sn_big < -1.0 || sn_big > 1.0) return 20;
+  double an = atan2(0.0 / 0.0, 1.0);
+  if (an == an || fmin(1.0, 0.0 / 0.0) != 1.0) return 21;
+  if (-1 >= UINT8_MAX) return 22;
+  return 0;
+}
+`;
+const auditModBytes = Uint8Array.from(sealed.run(`(cc/compile ${JSON.stringify(c99AuditSrc)} (map "target" "wasm32" "preamble" false "c99" true))`));
+const auditInst = new WebAssembly.Instance(new WebAssembly.Module(auditModBytes), {});
+check('in-process shimu.wasm C99 audit correctness suite (22 checks: math/compound-lit/postfix++/pp-num/qsort/strtol)',
+  auditInst.exports.test_audit_correctness(), 0);
+
+// WASI malloc overflow + vsnprintf NaN/Inf/width/prec/hhd/%.3s regression
+const c99WasiAuditSrc = `
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+int main(void) {
+  char buf[128];
+  void *bad = malloc(0xFFFFFFF8U);
+  if (bad != NULL) return 10;
+  snprintf(buf, sizeof(buf), "%f|%f|%*d|%.4d|%06.1f|%hhd|%.3s",
+           0.0 / 0.0, 1.0 / 0.0, -5, 42, 7, -1.5, 257, "abcdef");
+  if (strcmp(buf, "nan|inf|42   |0007|-001.5|1|abc") != 0) return 11;
+  return 0;
+}
+`;
+const wasiAuditBytes = Uint8Array.from(sealed.run(`(cc/compile ${JSON.stringify(c99WasiAuditSrc)} (map "target" "wasm32" "preamble" true "c99" true))`));
+const wasiAudit = new WASI({ version: 'preview1', args: ['audit'] });
+const wasiAuditInst = new WebAssembly.Instance(new WebAssembly.Module(wasiAuditBytes), wasiAudit.getImportObject());
+check('in-process shimu.wasm WASI malloc overflow & vsnprintf regression (exit 0)', wasiAudit.start(wasiAuditInst), 0);
+
+// Adversarial OOB/crash/DoS inputs MUST fail cleanly inside shimu.wasm with ZERO trap/corruption
+const advInputs = [
+  ['case outside switch', 'int f(void){ case 1: return 0; }'],
+  ['default outside switch', 'int f(void){ default: return 0; }'],
+  ['break outside loop', 'int f(void){ break; }'],
+  ['continue outside loop', 'int f(void){ continue; }'],
+  ['#endif underflow', '#endif\nint f(void){return 0;}'],
+  ['200 nested #if', '#if 1\n'.repeat(200) + 'int x;\n' + '#endif\n'.repeat(200)],
+  ['missing #endif', '#if 1\nint x;\n'],
+  ['negative global designator', 'int a[4] = { [-100000] = 1 };'],
+  ['negative local designator', 'int f(void){ int a[4] = { [-5] = 1 }; return a[0]; }'],
+  ['nested incomplete array init', 'struct S { int n; char d[]; }; struct S s = { 1, "hello" };'],
+  ['65 nested while loops', 'int f(void){ ' + 'while(1){'.repeat(65) + 'break;' + '}'.repeat(65) + ' return 0; }'],
+  ['65-arg call', 'int g(int x,...); int f(void){ return g(' + Array(65).fill('1').join(',') + '); }'],
+  ['260 goto labels', 'int f(void){ ' + Array.from({length:260}, (_,i)=>`L${i}:;`).join(' ') + ' return 0; }'],
+  ['unknown member p->b', 'struct S{int a;}; int f(struct S *p){ return p->b; }'],
+  ['deref non-pointer', 'int f(int a){ return *a; }'],
+  ['unknown designator', 'struct S{int a;} s = { .b = 1 };'],
+  ['offsetof bad field', 'int x[__builtin_offsetof(int, q)];'],
+  ['bare struct;', 'struct;'],
+  ['goto non-ident', 'void f(void){ goto 5; }'],
+  ['unnamed func def', 'int(){ return 0; }'],
+  ['deep parens DoS', 'int f(void){ return ' + '('.repeat(400) + '1' + ')'.repeat(400) + '; }'],
+  ['deep unary DoS', 'int f(void){ return ' + '-'.repeat(400) + '1; }'],
+  ['deep blocks DoS', 'int f(void){ ' + '{'.repeat(400) + '}'.repeat(400) + ' return 0; }'],
+  ['macro expansion bomb', Array.from({length:26}, (_,i)=>`#define A${i} A${i+1} A${i+1}`).join('\n') + '\n#define A26 1\nint x = A0;\n'],
+  ['hide-set saturation', Array.from({length:131}, (_,i)=>`#define M${i} M${i+1}`).join('\n') + '\n#define M131 M130\nint x = M0;\n'],
+  ['self-containing anon struct', 'struct S { struct S; int x; }; int f(struct S *p){ return p->x; }'],
+  ['INT64_MIN / -1 const', 'enum { X = (-9223372036854775807LL - 1) / -1 }; int f(void){ return (int)X; }'],
+  ['negative array size', 'typedef char chk[-1];'],
+  ['undefined goto label', 'int f(void){ goto nope; }'],
+  ['duplicate func def', 'int f(void){return 1;} int f(void){return 2;}'],
+  ['struct by value param', 'struct P{int x,y;}; int f(struct P p){ return p.x; }'],
+  ['struct by value ret', 'struct P{int x,y;}; struct P f(void){ struct P p={1,2}; return p; }'],
+  ['huge global 64MiB cap', 'char a[0x3fffffff] = { 1 };'],
+];
+let advOk = true;
+for (const [lbl, src] of advInputs) {
+  const r = sealed.runRaw(`(cc/compile ${JSON.stringify(src)} (map "target" "wasm32" "preamble" false "c99" true))`);
+  if (lbl === 'INT64_MIN / -1 const') {
+    if (!r.ok) { advOk = false; console.error(`FAIL adv [${lbl}]: expected safe compile, got ${r.error}`); break; }
+  } else if (r.ok) {
+    advOk = false; console.error(`FAIL adv [${lbl}]: unexpectedly succeeded`); break;
+  }
+}
+check(`in-process shimu.wasm C99 rejects all ${advInputs.length} adversarial OOB/DoS inputs cleanly`, advOk, true);
+// Verify compiler still produces valid executing WASM right after all 33 adversarial inputs!
+const postAdvBytes = Uint8Array.from(sealed.run('(cc/compile "int ok(int x){ return x * 6; }" (map "target" "wasm32" "preamble" false "c99" true))'));
+check('in-process shimu.wasm C99 still compiles cleanly after 33 adversarial failures',
+  new WebAssembly.Instance(new WebAssembly.Module(postAdvBytes), {}).exports.ok(7), 42);
+// Verify option validation: long64 without c99 fails closed
+const badLong64 = sealed.runRaw('(cc/compile "int f(void){return 0;}" (map "target" "wasm32" "long64" true))');
+check('cc/compile rejects long64=true without c99=true', badLong64.ok, false);
+
 console.log(`  in-process shimu.wasm C99->WASM32: ${c99Bytes.length} B compiled in ${ccMs} ms`);
 
 console.log(`shimu/test_wasm.mjs: PASSED=${pass} FAILED=${fail} (wasm=${(wasmBytes.length / 1024).toFixed(1)} KiB)`);

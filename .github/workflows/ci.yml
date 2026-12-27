@@ -131,6 +131,12 @@ jobs:
       - name: Full shimu test suite (multi-shell, sandbox, parity, polyglot, ARM64, Plane 8)
         run: ./test_shimu.sh
 
+      - name: Stage-2 C99->WASM32 suite (W1==W2==W3 fixpoint + in-process cc/compile + cc_expert)
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          shimu base/cc/stage2/test_stage2.shimu
+          shimu src/tools/test_cc_expert.shimu
+
       - name: Air-gapped single-file env -i PATH="" pure /bin/sh 6-stage C99 bootstrap proof
         run: |
           rm -rf /tmp/shimu_ci_airgap && mkdir -p /tmp/shimu_ci_airgap
@@ -260,6 +266,7 @@ jobs:
           [ "$(/tmp/shimu_a64_s2 -p '(hash/sha256 "hello")')" = '"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"' ]
           /tmp/shimu_a64_s2 src/tools/test_install_expert.shimu
           /tmp/shimu_a64_s2 base/lib/tk/test_tk.shimu
+          /tmp/shimu_a64_s2 src/tools/test_cc_expert.shimu
 
   macos-arm64:
     name: macOS Apple Silicon (Zero-Xcode SHA-256 Signed Mach-O)
@@ -386,6 +393,7 @@ jobs:
           [ "$(/tmp/shimu_mac_s2 -p '(hash/sha256 "hello")')" = '"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"' ]
           /tmp/shimu_mac_s2 src/tools/test_install_expert.shimu
           /tmp/shimu_mac_s2 base/lib/tk/test_tk.shimu
+          /tmp/shimu_mac_s2 src/tools/test_cc_expert.shimu
 
   windows-x86_64:
     name: Windows x86_64 (Real cmd.exe + Stock .NET C# JIT + Zero-MSVC Native PE32+ .exe!)
@@ -596,4 +604,6 @@ jobs:
           ./shimu_win_s2.exe --version
           [ "$(./shimu_win_s2.exe -p '(+ 40 2)' | tr -d '\r')" = "42" ]
           [ "$(./shimu_win_s2.exe -p '(hash/sha256 "hello")' | tr -d '\r')" = '"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"' ]
+          ./shimu_win_s2.exe -e '(let ((wb (cc/compile "#include <math.h>\ntypedef struct { int a; double b; } P;\nint f(void){ P p = (P){ .a = 21, .b = sqrt(4.0) }; return (int)(p.a * p.b); }" (map "target" "wasm32" "preamble" false "c99" true)))) (when (or (< (len wb) 64) (!= (nth wb 0) 0) (!= (nth wb 1) 97) (!= (nth wb 2) 115) (!= (nth wb 3) 109)) (error "bad wasm32")) (fs/write-bytes "win_c99_react.wasm" wb))'
+          node -e 'const fs=require("fs"); const inst=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync("win_c99_react.wasm")),{}); if(inst.exports.f()!==42) process.exit(1); console.log("WIN_INPROC_STAGE2_WASM32_OK=42");'
           echo "WINDOWS_STAGE2_SHIMU_NATIVE_OK=1"

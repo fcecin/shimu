@@ -3610,8 +3610,12 @@ static Val *do_self_bootstrap_c(cstr out_arg, int verbose) {
 }
 
 static u8 *cc_compile_stage2_wasm32_c(cstr user_src, uz user_len, int use_preamble, int use_long64, Val *defines_map, uz *wasm_len_out) {
-  if (user_len > CC_MAX_SRC_BYTES) { rerr("cc/compile: source exceeds 512 KiB limit"); return NULL; }
+  uz total_len = user_len;
   int ndefs = defines_map ? (int)ML(defines_map) : 0;
+  for (int i = 0; i < ndefs; i++) {
+    total_len += strlen(MK(defines_map, (uz)i)) + MV(defines_map, (uz)i)->u.str.len + 16;
+  }
+  if (total_len > CC_MAX_SRC_BYTES) { rerr("cc/compile: source + defines exceeds 512 KiB limit"); return NULL; }
   const char **dkeys = NULL, **dvals = NULL;
   if (ndefs > 0) {
     dkeys = (const char **)xcalloc((uz)ndefs, sizeof(const char *));
@@ -3652,6 +3656,9 @@ static Val *call_builtin_cc_c(cstr name, Val **args, uz argc, Env *env) {
     if (!cc_parse_opts_c("cc/compile", optm, &preamble, &defines, &target, &use_c99, &use_long64)) return V_NIL;
     if (use_c99 && target != CC_TGT_WASM32) {
       RERR("cc/compile: c99 in-process mode is supported for target \"wasm32\" (use shimu-cc --stage2 for native C99)");
+    }
+    if (use_long64 && !(target == CC_TGT_WASM32 && use_c99)) {
+      RERR("cc/compile: long64 option requires target \"wasm32\" with c99 true");
     }
     uz elen = 0;
     u8 *elf = (target == CC_TGT_WASM32 && use_c99)
@@ -3697,7 +3704,9 @@ static Val *call_builtin_cc_c(cstr name, Val **args, uz argc, Env *env) {
     }
     int preamble = 1, target = CC_TGT_X86_64, use_c99 = 0, use_long64 = 0; Val *defines = NULL;
     if (!cc_parse_opts_c("cc/exec", optm, &preamble, &defines, &target, &use_c99, &use_long64)) return V_NIL;
-    (void)use_c99; (void)use_long64;
+    if (use_c99 || use_long64) {
+      RERR("cc/exec: c99/long64 in-process options are only supported on cc/compile with target \"wasm32\"");
+    }
     int host_tgt = -1;
 #if defined(__linux__) && defined(__x86_64__)
     host_tgt = CC_TGT_X86_64;

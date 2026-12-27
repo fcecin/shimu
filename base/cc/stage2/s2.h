@@ -210,6 +210,7 @@ enum {
   IR_LABEL,      /* a = label_id */
   IR_IMM,        /* V0 = (u64)a */
   IR_LEA_LOCAL,  /* V0 = FP + a (signed) */
+  IR_SAVE_LOCAL, /* *(i64*)(FP + a) = V0 (preserves V0, stack untouched) */
   IR_LEA_GLOBAL, /* V0 = &global[a] + b */
   IR_LEA_RO,     /* V0 = &rodata[a] */
   IR_LEA_FUNC,   /* V0 = &func_global[a] */
@@ -424,6 +425,7 @@ void  s2_write_file(const char *path, const unsigned char *data, long len, int e
 /* ---- Preprocessor (s2_pp.c) ---------------------------------------------- */
 
 void  pp_init(void);
+void  pp_reset_macros(void);
 void  pp_define_cli(const char *arg);
 void  pp_undef_cli(const char *name);
 void  pp_define_target_macros(void);
