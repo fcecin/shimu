@@ -96,7 +96,7 @@
                   (when (not (nil? PY_WARM))
                     (try (ext/close PY_WARM) (catch _ nil))
                     (set! PY_WARM nil))
-                  (set! PY_INFO (py-detect-impl ctx))
+                  (py-refresh-info! ctx)
                   (map "ok" true "path" vbin "msg" (str "created isolated venv at " vdir)))))))))))
 
 (defn py-refresh-info! (ctx)
@@ -198,15 +198,15 @@
               (if (and (map? r) (get r "ok" false))
                 (do
                   (when moved (_ext-rm-tree! bak))
-                  (set! PY_INFO (py-detect-impl ctx))
+                  (py-refresh-info! ctx)
                   (assoc r "upgraded" true))
                 (let ((restored (if moved (_ext-safe-restore-dir! bak vdir) false)))
-                  (set! PY_INFO (py-detect-impl ctx))
+                  (py-refresh-info! ctx)
                   (map "ok" false "data_touched" moved "restored" restored
                        "err" (if (and (map? r) (str? (get r "err" nil))) (get r "err") "venv recreation failed"))))))
           (catch e
             (let ((restored (if moved (_ext-safe-restore-dir! bak vdir) false)))
-              (set! PY_INFO (py-detect-impl ctx))
+              (py-refresh-info! ctx)
               (map "ok" false "data_touched" moved "restored" restored "err" (to-str e)))))))))
 
 (ext/define (map

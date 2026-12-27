@@ -1649,6 +1649,116 @@
                                       (map "env" s-env "cwd" repo-root))))
                     (check "13m ext/load-meta cache invalidates when _source changes env->user"
                            (str/trim (get rs "out" "")) "env->user")))))
+            ; 13n. Round-7 regressions: no-op ext/remove never kills/evicts unrelated builtin via short-name alias,
+            ;      non-origin pre_wipe runs ONCE (not twice), pre_wipe runs BEFORE source swap,
+            ;      pre-move failure keeps EXT_LOADED intact, first-time shadowing ext/add refreshes dependents,
+            ;      --deny fs-write enforced on custom upgrade hook even if 'needs' omits fs-write
+            ; 13n-1: no-op ext/remove on builtin short-name alias MUST NOT evict builtin from EXT_LOADED!
+            (when (get (ext/check "compilers/cc") "ready" false)
+              (ext/use "compilers/cc")
+              (let ((rm-cc (ext/remove "cc")))
+                (check "13n no-op ext/remove 'cc' returns ok=false" (get rm-cc "ok") false)
+                (check "13n no-op ext/remove 'cc' leaves compilers/cc loaded in EXT_LOADED"
+                       (= (get EXT_LOADED "compilers/cc" "") upg-home) true)))
+            ; 13n-2: non-origin ext/upgrade with pre_wipe + install invokes pre_wipe EXACTLY once (not twice)!
+            (let ((pw1-cnt 0))
+              (ext/define (map "name" "upg_pw1_once" "kind" "tool" "version" "1.0.0" "summary" "pw1 once"
+                               "pre_wipe" (fn () (set! pw1-cnt (+ pw1-cnt 1)))
+                               "detect" (fn (ctx) (map "ready" true))
+                               "install" (fn (ctx) (map "ok" true))))
+              (let ((rpw1 (ext/upgrade "tool/upg_pw1_once")))
+                (check "13n non-origin pre_wipe+install upgrade succeeds" (get rpw1 "ok") true)
+                (check "13n non-origin pre_wipe called exactly ONCE (not twice)" pw1-cnt 1))
+              (_ext-rm-tree! (ext/data-dir "upg_pw1_once"))
+              (set! EXT_REGISTRY (dissoc EXT_REGISTRY "tool/upg_pw1_once"))
+              (set! EXT_REGISTRY (dissoc EXT_REGISTRY "upg_pw1_once"))
+              (set! EXT_LOADED (dissoc EXT_LOADED "tool/upg_pw1_once")))
+            ; 13n-3: pre_wipe runs BEFORE dst is moved/replaced by v2 during user-origin ext/upgrade!
+            (let ((ord-src (path/join TMP "upg_ord_src"))
+                  (ord-log (path/join TMP "ord_trace.txt")))
+              (fs/mkdir ord-src)
+              (fs/write (path/join ord-src "ver.txt") "v1")
+              (fs/write (path/join ord-src "ext.shimu")
+                        (str "(def _O_DIR \"\")\n"
+                             "(ext/define (map \"name\" \"upg_ord\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"ord v1\"\n"
+                             "  \"pre_wipe\" (fn () (fs/write \"" (str/replace ord-log "\\" "/") "\" (str \"pre:\" (fs/read (path/join _O_DIR \"ver.txt\")))))\n"
+                             "  \"exports\" (fn (ctx) (set! _O_DIR (get ctx \"dir\")) (map \"ok\" (fn () true)))))\n"))
+              (ext/add ord-src "upg_ord")
+              (ext/use "upg_ord")
+              (fs/write (path/join ord-src "ver.txt") "v2")
+              (fs/write (path/join ord-src "ext.shimu")
+                        "(ext/define (map \"name\" \"upg_ord\" \"kind\" \"tool\" \"version\" \"2.0.0\" \"summary\" \"ord v2\"))\n")
+              (ext/upgrade "upg_ord")
+              (check "13n v1 pre_wipe saw v1 ver.txt BEFORE source swap replaced dst"
+                     (fs/read ord-log) "pre:v1")
+              ; Also verify pre-move stale bak failure leaves EXT_LOADED intact!
+              (ext/use "upg_ord")
+              (let ((orig-rm _ext-rm-tree!)
+                    (stale-sb (path/join upg-home (str "_tmp_upg_upg_ord_" (sys/pid)))))
+                (fs/mkdir stale-sb)
+                (set! _ext-rm-tree! (fn (p) (if (= p stale-sb) false (orig-rm p))))
+                (try
+                  (let ((rsb (ext/upgrade "upg_ord")))
+                    (check "13n pre-move stale source bak fails cleanly" (get rsb "ok") false)
+                    (check "13n pre-move stale source bak leaves EXT_LOADED intact"
+                           (= (get EXT_LOADED "upg_ord" "") upg-home) true))
+                  (finally
+                    (set! _ext-rm-tree! orig-rm)))
+                (_ext-rm-tree! stale-sb))
+              (ext/remove "upg_ord"))
+            ; 13n-4: First-time shadowing ext/add (had-dst=false) over a builtin refreshes loaded dependent!
+            (let ((sh-base (path/join TMP "upg_sh_base_src"))
+                  (sh-app  (path/join TMP "upg_sh_app_src"))
+                  (sh-bi-root (path/join TMP "upg_sh_builtin"))
+                  (sh-bi-base (path/join TMP "upg_sh_builtin" "libs" "sh_target"))
+                  (sh-env-root (path/join TMP "upg_sh_env")))
+              (fs/mkdir sh-base)
+              (fs/mkdir sh-app)
+              (fs/mkdir sh-bi-base)
+              (fs/mkdir sh-env-root)
+              (fs/write (path/join sh-bi-root "lib.shimu") "; marker\n")
+              (fs/write (path/join sh-bi-base "ext.shimu")
+                        "(ext/define (map \"name\" \"sh_target\" \"kind\" \"lib\" \"version\" \"1.0.0\" \"summary\" \"builtin v1\" \"api\" (map \"v\" (fn () 1))))\n")
+              (fs/write (path/join sh-base "ext.shimu")
+                        "(ext/define (map \"name\" \"sh_target\" \"kind\" \"lib\" \"version\" \"2.0.0\" \"summary\" \"user v2\" \"api\" (map \"v\" (fn () 2))))\n")
+              (fs/write (path/join sh-app "ext.shimu")
+                        (str "(ext/define (map \"name\" \"sh_app\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"app\"\n"
+                             "  \"requires\" (list \"sh_target\")\n"
+                             "  \"exports\" (fn (ctx) (let ((v (ext/invoke \"sh_target\" \"v\"))) (map \"seen\" (fn () v))))))\n"))
+              (ext/add sh-app "sh_app")
+              (let ((bd (ext/builtin-dir))
+                    (repo-root (if (str? bd) (path/dirname bd) nil))
+                    (home-env (env/get "HOME" (env/get "USERPROFILE" "")))
+                    (nb (let ((c1 (env/get "SHIMU_NATIVE_BIN" ""))
+                              (c2 (if (> (str/len home-env) 0) (path/join home-env ".local" "bin" (str "shimu-native" (ext/exe-ext))) ""))
+                              (c3 (if (str? repo-root) (path/join repo-root (if (ext/is-win?) "shimu.cmd" "shimu")) "")))
+                          (cond
+                            ((and (> (str/len c1) 0) (fs/file? c1)) c1)
+                            ((and (> (str/len c2) 0) (fs/file? c2)) c2)
+                            ((and (> (str/len c3) 0) (fs/file? c3)) c3)
+                            (else nil)))))
+                (when (and (str? nb) (fs/file? nb) (str? repo-root))
+                  (let ((sh-env (map "SHIMU_HOME" repo-root "SHIMU_EXT_HOME" upg-home "SHIMU_EXT_PATH" sh-env-root
+                                     "SHIMU_ALLOW_LOCAL_EXT" "0" "HOME" TMP "USERPROFILE" TMP
+                                     "PATH" (env/get "PATH" "/usr/bin:/bin"))))
+                    (let ((rsh (proc/run (list nb "-e" (str "(load \"ext/lib.shimu\") (set! EXT_ROOT_HINT \"" (str/replace sh-bi-root "\\" "/") "\") (let ((v1 (ext/invoke \"sh_app\" \"seen\"))) (ext/add \"" (str/replace sh-base "\\" "/") "\" \"sh_target\") (println (str v1 \"->\" (ext/invoke \"sh_app\" \"seen\"))))"))
+                                         (map "env" sh-env "cwd" repo-root))))
+                      (check "13n first-time shadowing ext/add refreshes loaded dependent (1->2)"
+                             (str/trim (get rsh "out" "")) "1->2"))
+                    (ext/remove "sh_target")
+                    ; 13n-5: --deny fs-write blocks custom upgrade hook even when spec 'needs' omits 'fs-write'!
+                    (let ((nf-dir (path/join sh-env-root "nf_upg")))
+                      (fs/mkdir nf-dir)
+                      (fs/write (path/join nf-dir "ext.shimu")
+                                (str "(ext/define (map \"name\" \"nf_upg\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"no fs-write needs\"\n"
+                                     "  \"needs\" (list \"exec\") \"detect\" (fn (ctx) (map \"ready\" true))\n"
+                                     "  \"upgrade\" (fn (ctx o) (map \"ok\" true))))\n"))
+                      (let ((rnf (proc/run (list nb "--deny" "fs-write" "-e" "(load \"ext/lib.shimu\") (println (json/encode (ext/upgrade \"nf_upg\")))")
+                                           (map "env" sh-env "cwd" repo-root))))
+                        (check "13n --deny fs-write blocks custom upgrade hook even if needs omits fs-write"
+                               (and (str/contains? (get rnf "out" "") "\"ok\":false")
+                                    (str/contains? (get rnf "out" "") "fs-write")) true))))))
+              (ext/remove "sh_app"))
             (ext/remove "upg_pres")
             (ext/remove "upg_aaa")
             (ext/remove "upg_zzz"))

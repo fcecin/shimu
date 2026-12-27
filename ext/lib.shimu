@@ -688,6 +688,7 @@
 (defn _ext-run-fresh-install! (canon-id spec ctx was-loaded & extra-args)
   (let ((extra    (if (and (> (len extra-args) 0) (map? (nth extra-args 0))) (nth extra-args 0) (map)))
         (pre0     (get extra "pre0" nil))
+        (pre0-raw (get extra "pre0_raw" pre0))
         (defer-fr (get extra "defer_fail_refresh" false))
         (det-fn   (get spec "detect" nil))
         (inst-fn  (get spec "install" nil))
@@ -716,7 +717,7 @@
        (try
          (do
            (when (not (nil? pre0)) (try (pre0) (catch _ nil)))
-           (when (and (not (nil? pre-fn)) (not (= pre-fn pre0))) (try (pre-fn) (catch _ nil)))
+           (when (and (not (nil? pre-fn)) (not (= pre-fn pre0)) (not (= pre-fn pre0-raw))) (try (pre-fn) (catch _ nil)))
            (_ext-rm-tree! bak)
            (when (_ext-any-exists? bak)
              (error (str "cannot remove stale backup directory: " bak)))
@@ -858,9 +859,12 @@
 
 (defn _ext-path-inside? (child-path root-canon)
   (let ((c (_ext-canon-dir child-path)))
-    (and (str? c) (str? root-canon)
-         (or (= c root-canon)
-             (str/starts-with? c (str root-canon "/"))))))
+    (if (and (str? c) (str? root-canon))
+      (let ((ck (_ext-fs-key c))
+            (rk (_ext-fs-key root-canon)))
+        (or (= ck rk)
+            (str/starts-with? ck (str rk "/"))))
+      false)))
 
 (defn ext-copy-tree (src-dir dst-dir)
   (fs/mkdir dst-dir)
@@ -1030,8 +1034,8 @@
     (while (< i (len rks))
       (let ((k (nth rks i))
             (v (get EXT_REGISTRY k (map))))
-        (when (or (= (_ext-fs-key k) nm-k)
-                  (= (_ext-fs-key (get v "_id" "")) nm-k)
+        ; Match only entries that actually own this extension (_id or _dir), never short-name aliases to unrelated builtins!
+        (when (or (= (_ext-fs-key (get v "_id" "")) nm-k)
                   (= (_ext-fs-key (path/norm (get v "_dir" ""))) dst-k))
           (let ((pw (get v "pre_wipe" nil)))
             (when (and (fn? pw) (not (list/any? (fn (f) (= f pw)) ran)))
@@ -1045,14 +1049,19 @@
         (rks (keys EXT_REGISTRY)) (i 0))
     (while (< i (len rks))
       (let ((k (nth rks i))
-            (v (get EXT_REGISTRY k (map))))
-        (when (or (= (_ext-fs-key k) nm-k)
-                  (= (_ext-fs-key (get v "_id" "")) nm-k)
-                  (= (_ext-fs-key (path/norm (get v "_dir" ""))) dst-k))
-          (set! EXT_REGISTRY (dissoc EXT_REGISTRY k))
-          (set! EXT_LOADED (dissoc EXT_LOADED k))
-          (when (> (str/len (get v "_id" "")) 0)
-            (set! EXT_LOADED (dissoc EXT_LOADED (get v "_id"))))))
+            (v (get EXT_REGISTRY k (map)))
+            (owns (or (= (_ext-fs-key (get v "_id" "")) nm-k)
+                      (= (_ext-fs-key (path/norm (get v "_dir" ""))) dst-k))))
+        (cond
+          (owns
+           (set! EXT_REGISTRY (dissoc EXT_REGISTRY k))
+           (set! EXT_LOADED (dissoc EXT_LOADED k))
+           (when (> (str/len (get v "_id" "")) 0)
+             (set! EXT_LOADED (dissoc EXT_LOADED (get v "_id")))))
+          ((= (_ext-fs-key k) nm-k)
+           ; Drop stale short-name alias in EXT_REGISTRY without evicting the unrelated builtin's EXT_LOADED state!
+           (set! EXT_REGISTRY (dissoc EXT_REGISTRY k)))
+          (else nil)))
       (set! i (+ i 1))))
   (set! EXT_LOADED (dissoc EXT_LOADED name)))
 
@@ -1105,8 +1114,10 @@
                     (error (str "ext/add: refusing --subdir escaping source directory: '" subdir "'")))
                   (when (not (fs/file? (path/join src-target "ext.shimu")))
                     (error (str "ext/add: '" src-target "' does not contain ext.shimu")))
-                  (let ((rsrc (try (fs/realpath src-target) (catch _ (path/norm src-target))))
-                        (rdst (try (fs/realpath dst) (catch _ (path/norm dst)))))
+                  (let ((rsrc (_ext-fs-key (let ((c (_ext-canon-dir src-target)))
+                                             (if (str? c) c (if (ext/is-win?) (str/replace (path/norm src-target) "\\" "/") (path/norm src-target))))))
+                        (rdst (_ext-fs-key (let ((c (_ext-canon-dir dst)))
+                                             (if (str? c) c (if (ext/is-win?) (str/replace (path/norm dst) "\\" "/") (path/norm dst)))))))
                     (when (= rsrc rdst)
                       (error (str "ext/add: source and destination are the same directory (" dst ")"))))))
               (_ext-rm-tree! staging)
@@ -1166,7 +1177,7 @@
                         (when moved-dst (_ext-safe-restore-dir! dst-bak dst))
                         (error e)))
                     (ext-evict-cache! nm dst)
-                    (when had-dst
+                    (when (not (get opts "skip_dep_refresh" false))
                       (_ext-refresh-dependents! nm nm))))
                 (finally
                   (_ext-rm-tree! staging)
@@ -1186,9 +1197,8 @@
       (map "ok" false "name" name "dir" dst
            "err" (str "ext/remove: cannot remove '" name "' — missing capabilities: fs-write"))
       (do
-        (when (or (_ext-any-exists? dst) (_ext-any-exists? dat))
-          (_ext-run-pre-wipe-for-cache! name dst))
         (when (_ext-any-exists? dst)
+          (_ext-run-pre-wipe-for-cache! name dst)
           (if (_ext-rm-tree! dst)
             (set! removed true)
             (set! fail-err (str "failed to remove extension directory: " dst))))
@@ -1203,7 +1213,7 @@
               (if (_ext-rm-tree! dat)
                 (set! removed true)
                 (set! fail-err (str "failed to remove extension data directory: " dat))))))
-        (when (not (_ext-any-exists? dst))
+        (when (and removed (not (_ext-any-exists? dst)))
           (ext-evict-cache! name dst)
           (_ext-refresh-dependents! name name))
         (if (not (nil? fail-err))
@@ -1271,9 +1281,11 @@
            (when (_ext-any-exists? bak)
              (error (str "cannot remove stale source backup: " bak)))
            (when had-dst
+             ; Close v1's live handles/workers BEFORE moving dst away (releases Windows dir/exe locks)!
+             (when (fn? run-pre0!) (run-pre0!))
              (fs/mv dst bak)
              (set! moved true))
-           (ext/add src nm (map "subdir" subdir "ref" ref "force_git" (= kind "git")))
+           (ext/add src nm (map "subdir" subdir "ref" ref "force_git" (= kind "git") "skip_dep_refresh" true))
            (ext-evict-cache! nm dst)
            ; Verify the refreshed ext.shimu loads cleanly before committing!
            (let ((new-spec (ext/load-meta nm)))
@@ -1281,17 +1293,20 @@
              (map "ok" true "spec" new-spec "name" nm "dst" dst
                   "bak" (if (and keep-bak moved) bak nil))))
          (catch e
-           (let ((restored (if moved (_ext-safe-restore-dir! bak dst) false)))
-             (when (fn? run-pre0!) (run-pre0!))
-             (ext-evict-cache! nm dst)
-             (if restored
-               (let ((old-spec (try (ext/load-meta nm) (catch _ nil))))
-                 (if (map? old-spec)
-                   (_ext-reconcile-failed-load! (get old-spec "_id" nm) old-spec (ext/ctx old-spec)
-                                                (get old-spec "detect" nil) was-loaded true false)
-                   (_ext-refresh-dependents! nm nm)))
-               (_ext-refresh-dependents! nm nm))
-             (map "ok" false "restored" restored "err" (str "source refresh failed: " (to-str e))))))))))
+           (if (not moved)
+             ; Failed before moving dst (e.g. stale bak unremovable): dst and live caches remain intact!
+             (map "ok" false "restored" false "err" (str "source refresh failed: " (to-str e)))
+             (let ((restored (_ext-safe-restore-dir! bak dst)))
+               (when (fn? run-pre0!) (run-pre0!))
+               (ext-evict-cache! nm dst)
+               (if restored
+                 (let ((old-spec (try (ext/load-meta nm) (catch _ nil))))
+                   (if (map? old-spec)
+                     (_ext-reconcile-failed-load! (get old-spec "_id" nm) old-spec (ext/ctx old-spec)
+                                                  (get old-spec "detect" nil) was-loaded true false)
+                     (_ext-refresh-dependents! nm nm)))
+                 (_ext-refresh-dependents! nm nm))
+               (map "ok" false "restored" restored "err" (str "source refresh failed: " (to-str e)))))))))))
 
 (defn _ext-finish-origin-bak! (ok nm dst bak was-loaded & d-state)
   (let ((ds        (if (and (> (len d-state) 0) (map? (nth d-state 0))) (nth d-state 0) (map)))
@@ -1505,7 +1520,11 @@
                                           "source_refreshed" src-refreshed "detect" ddet))
                                    (map "ok" false "id" canon-id "data_touched" false "restored" false
                                         "err" (get det-r "err" "detect failed")))))
-                             (let ((mc (ext/check-caps spec)))
+                             (let ((mc (let ((c (ext/check-caps spec)))
+                                         (if (and (not (sys/cap? "fs-write"))
+                                                  (not (list/any? (fn (x) (= x "fs-write")) c)))
+                                           (push c "fs-write")
+                                           c))))
                                (if (> (len mc) 0)
                                  (map "ok" false "id" canon-id "data_touched" false "restored" false
                                       "err" (str "ext: cannot upgrade '" canon-id "' — missing capabilities: " (str/join mc ", ")))
@@ -1548,6 +1567,7 @@
                                          (map "ok" false "id" canon-id "data_touched" true "restored" false "err" (to-str e))))
                                      (let ((r (_ext-run-fresh-install! canon-id spec ctx was-loaded
                                                                        (map "pre0" (if (fn? pre0) run-pre0! nil)
+                                                                            "pre0_raw" pre0
                                                                             "defer_fail_refresh" src-touched))))
                                        (assoc r "source_refreshed" src-refreshed))))))))
                          (catch e
