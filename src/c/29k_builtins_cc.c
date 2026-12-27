@@ -3053,8 +3053,10 @@ static u8 *cc_compile_to_wasm32_c(cstr user_src, uz user_len, int use_preamble, 
 
 enum { CC_TGT_X86_64 = 0, CC_TGT_LINUX_ARM64 = 1, CC_TGT_MACOS_ARM64 = 2, CC_TGT_WINDOWS_X64 = 3, CC_TGT_WASM32 = 4 };
 
-static int cc_parse_opts_c(cstr fn, Val *optm, int *preamble_out, Val **defines_out, int *target_out) {
+static int cc_parse_opts_c(cstr fn, Val *optm, int *preamble_out, Val **defines_out, int *target_out, int *c99_out, int *long64_out) {
   *preamble_out = 1; *defines_out = NULL; *target_out = CC_TGT_X86_64;
+  if (c99_out) *c99_out = 0;
+  if (long64_out) *long64_out = 0;
   if (!optm) return 1;
   int f = 0;
   Val *v = mget(optm, "target", &f);
@@ -3074,6 +3076,16 @@ static int cc_parse_opts_c(cstr fn, Val *optm, int *preamble_out, Val **defines_
   if (f) {
     if (!expect_t(fn, v, T_BOOL)) return 0;
     *preamble_out = v->u.b ? 1 : 0;
+  }
+  v = mget(optm, "c99", &f);
+  if (f) {
+    if (!expect_t(fn, v, T_BOOL)) return 0;
+    if (c99_out) *c99_out = v->u.b ? 1 : 0;
+  }
+  v = mget(optm, "long64", &f);
+  if (f) {
+    if (!expect_t(fn, v, T_BOOL)) return 0;
+    if (long64_out) *long64_out = v->u.b ? 1 : 0;
   }
   v = mget(optm, "defines", &f);
   if (f) {
@@ -3597,22 +3609,60 @@ static Val *do_self_bootstrap_c(cstr out_arg, int verbose) {
   return m;
 }
 
+static u8 *cc_compile_stage2_wasm32_c(cstr user_src, uz user_len, int use_preamble, int use_long64, Val *defines_map, uz *wasm_len_out) {
+  if (user_len > CC_MAX_SRC_BYTES) { rerr("cc/compile: source exceeds 512 KiB limit"); return NULL; }
+  int ndefs = defines_map ? (int)ML(defines_map) : 0;
+  const char **dkeys = NULL, **dvals = NULL;
+  if (ndefs > 0) {
+    dkeys = (const char **)xcalloc((uz)ndefs, sizeof(const char *));
+    dvals = (const char **)xcalloc((uz)ndefs, sizeof(const char *));
+    for (int i = 0; i < ndefs; i++) {
+      dkeys[i] = MK(defines_map, (uz)i);
+      dvals[i] = SS(MV(defines_map, (uz)i));
+    }
+  }
+  unsigned char *wbuf = NULL;
+  long wlen = 0;
+  char errbuf[512];
+  int ok = s2_compile_wasm32_inproc(user_src, (long)user_len, use_preamble ? 0 : 1, use_long64 ? 1 : 0,
+                                    dkeys, dvals, ndefs, &wbuf, &wlen, errbuf, (long)sizeof(errbuf));
+  free(dkeys);
+  free(dvals);
+  if (!ok || !wbuf || wlen <= 0) {
+    free(wbuf);
+    rerr("cc/compile: %s", errbuf[0] ? errbuf : "stage2 wasm32 compilation failed");
+    return NULL;
+  }
+  if ((uz)wlen > CC_MAX_ELF_BYTES) {
+    free(wbuf);
+    rerr("cc/compile: wasm32 output exceeds 4 MiB limit");
+    return NULL;
+  }
+  *wasm_len_out = (uz)wlen;
+  return (u8 *)wbuf;
+}
+
 static Val *call_builtin_cc_c(cstr name, Val **args, uz argc, Env *env) {
   (void)env;
   FN("cc/compile") {
     CHK_AC(1, 2); EXP_T(0, T_STR);
     Val *optm = NULL;
     if (argc == 2) { EXP_T(1, T_MAP); optm = args[1]; }
-    int preamble = 1, target = CC_TGT_X86_64; Val *defines = NULL;
-    if (!cc_parse_opts_c("cc/compile", optm, &preamble, &defines, &target)) return V_NIL;
+    int preamble = 1, target = CC_TGT_X86_64, use_c99 = 0, use_long64 = 0; Val *defines = NULL;
+    if (!cc_parse_opts_c("cc/compile", optm, &preamble, &defines, &target, &use_c99, &use_long64)) return V_NIL;
+    if (use_c99 && target != CC_TGT_WASM32) {
+      RERR("cc/compile: c99 in-process mode is supported for target \"wasm32\" (use shimu-cc --stage2 for native C99)");
+    }
     uz elen = 0;
-    u8 *elf = (target == CC_TGT_X86_64)
-      ? cc_compile_to_elf64_c(A0S, A0SL, preamble, defines, &elen)
-      : (target == CC_TGT_WINDOWS_X64)
-        ? cc_compile_to_win64_pe_c(A0S, A0SL, preamble, defines, &elen)
-        : (target == CC_TGT_WASM32)
-          ? cc_compile_to_wasm32_c(A0S, A0SL, preamble, defines, &elen)
-          : cc_compile_arm64_c(A0S, A0SL, preamble, defines, target == CC_TGT_MACOS_ARM64 ? 1 : 0, &elen);
+    u8 *elf = (target == CC_TGT_WASM32 && use_c99)
+      ? cc_compile_stage2_wasm32_c(A0S, A0SL, preamble, use_long64, defines, &elen)
+      : (target == CC_TGT_X86_64)
+        ? cc_compile_to_elf64_c(A0S, A0SL, preamble, defines, &elen)
+        : (target == CC_TGT_WINDOWS_X64)
+          ? cc_compile_to_win64_pe_c(A0S, A0SL, preamble, defines, &elen)
+          : (target == CC_TGT_WASM32)
+            ? cc_compile_to_wasm32_c(A0S, A0SL, preamble, defines, &elen)
+            : cc_compile_arm64_c(A0S, A0SL, preamble, defines, target == CC_TGT_MACOS_ARM64 ? 1 : 0, &elen);
     if (!elf) return V_NIL;
     Val *res = bytes_to_val_list_c(elf, elen);
     free(elf);
@@ -3645,8 +3695,9 @@ static Val *call_builtin_cc_c(cstr name, Val **args, uz argc, Env *env) {
         }
       }
     }
-    int preamble = 1, target = CC_TGT_X86_64; Val *defines = NULL;
-    if (!cc_parse_opts_c("cc/exec", optm, &preamble, &defines, &target)) return V_NIL;
+    int preamble = 1, target = CC_TGT_X86_64, use_c99 = 0, use_long64 = 0; Val *defines = NULL;
+    if (!cc_parse_opts_c("cc/exec", optm, &preamble, &defines, &target, &use_c99, &use_long64)) return V_NIL;
+    (void)use_c99; (void)use_long64;
     int host_tgt = -1;
 #if defined(__linux__) && defined(__x86_64__)
     host_tgt = CC_TGT_X86_64;

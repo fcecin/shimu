@@ -2832,7 +2832,7 @@ cc_compile_to_win64_pe_sh() {
 cc_parse_opts_sh() {
   # cc_parse_opts_sh <fn_name> <optm_or_0> -> CC_OPT_PRE=0|1, CC_OPT_DEF=mid|0, CC_OPT_TGT=linux-x86_64|linux-arm64|macos-arm64, CC_OPT_HAS_TGT=0|1
   _cpo_fn=$1; _cpo_m=$2
-  CC_OPT_PRE=1; CC_OPT_DEF=0; CC_OPT_TGT="linux-x86_64"; CC_OPT_HAS_TGT=0
+  CC_OPT_PRE=1; CC_OPT_DEF=0; CC_OPT_TGT="linux-x86_64"; CC_OPT_HAS_TGT=0; CC_OPT_C99=0; CC_OPT_L64=0
   [ "$_cpo_m" -eq 0 ] && return 0
   if mget "$_cpo_m" "target"; then
     req_t "$_cpo_fn" "$RET" "S" || return 1
@@ -2845,6 +2845,14 @@ cc_parse_opts_sh() {
   if mget "$_cpo_m" "preamble"; then
     req_t "$_cpo_fn" "$RET" "B" || return 1
     vget CC_OPT_PRE "$RET"
+  fi
+  if mget "$_cpo_m" "c99"; then
+    req_t "$_cpo_fn" "$RET" "B" || return 1
+    vget CC_OPT_C99 "$RET"
+  fi
+  if mget "$_cpo_m" "long64"; then
+    req_t "$_cpo_fn" "$RET" "B" || return 1
+    vget CC_OPT_L64 "$RET"
   fi
   if mget "$_cpo_m" "defines"; then
     req_t "$_cpo_fn" "$RET" "M" || return 1
@@ -3060,6 +3068,10 @@ call_builtin_cc() {
     _cc_om=0
     if [ "$_ac" -eq 2 ]; then lget _v2 "$_al" 1; rt "$_v2" M || return 1; _cc_om=$_v2; fi
     cc_parse_opts_sh "cc/compile" "$_cc_om" || return 1
+    if [ "$CC_OPT_C99" -eq 1 ]; then
+      rerr "cc/compile: c99 in-process wasm32 mode requires native C99 or shimu.wasm runtime"
+      return 1
+    fi
     case $CC_OPT_TGT in
     linux-arm64)    cc_compile_arm64_sh "$_cc_src" "$CC_OPT_PRE" "$CC_OPT_DEF" 0 ;;
     macos-arm64)    cc_compile_arm64_sh "$_cc_src" "$CC_OPT_PRE" "$CC_OPT_DEF" 1 ;;

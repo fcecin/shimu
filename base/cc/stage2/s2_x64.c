@@ -620,7 +620,7 @@ static void x_emit_func(S2Func *fn) {
       break;
     case IR_JZ:
     case IR_JNZ:
-      if (o->b) x_cast(TY_DOUBLE, TY_BOOL);
+      if (o->b) x_cast((o->b == TY_FLOAT) ? TY_FLOAT : TY_DOUBLE, TY_BOOL);
       x3(0x48, 0x85, 0xC0);
       x2(0x0F, (o->op == IR_JZ) ? 0x84 : 0x85);
       if (nlfix >= clfix) {

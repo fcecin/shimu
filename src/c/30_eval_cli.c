@@ -1883,21 +1883,23 @@ static Val *call_builtin_cc_expert_c(cstr name, Val **args, uz argc, Env *env) {
           mput(optm, "defines", vdef);
         }
       }
-      int pre = 1, tgt = CC_TGT_X86_64; Val *dmap = NULL;
-      if (!cc_parse_opts_c("cc/build", optm, &pre, &dmap, &tgt)) return V_NIL;
+      int pre = 1, tgt = CC_TGT_X86_64, use_c99 = 0, use_long64 = 0; Val *dmap = NULL;
+      if (!cc_parse_opts_c("cc/build", optm, &pre, &dmap, &tgt, &use_c99, &use_long64)) return V_NIL;
       struct stat st;
       FILE *f = (stat(in_path, &st) == 0 && !S_ISDIR(st.st_mode)) ? fopen(in_path, "rb") : NULL;
       if (!f) RERR("cc/build: cannot read '%s'", in_path);
       char *src = read_stream_all(f);
       fclose(f);
       uz elen = 0;
-      u8 *bin = (tgt == CC_TGT_X86_64)
-        ? cc_compile_to_elf64_c(src, strlen(src), pre, dmap, &elen)
-        : (tgt == CC_TGT_WINDOWS_X64)
-          ? cc_compile_to_win64_pe_c(src, strlen(src), pre, dmap, &elen)
-          : (tgt == CC_TGT_WASM32)
-            ? cc_compile_to_wasm32_c(src, strlen(src), pre, dmap, &elen)
-            : cc_compile_arm64_c(src, strlen(src), pre, dmap, tgt == CC_TGT_MACOS_ARM64 ? 1 : 0, &elen);
+      u8 *bin = (tgt == CC_TGT_WASM32 && use_c99)
+        ? cc_compile_stage2_wasm32_c(src, strlen(src), pre, use_long64, dmap, &elen)
+        : (tgt == CC_TGT_X86_64)
+          ? cc_compile_to_elf64_c(src, strlen(src), pre, dmap, &elen)
+          : (tgt == CC_TGT_WINDOWS_X64)
+            ? cc_compile_to_win64_pe_c(src, strlen(src), pre, dmap, &elen)
+            : (tgt == CC_TGT_WASM32)
+              ? cc_compile_to_wasm32_c(src, strlen(src), pre, dmap, &elen)
+              : cc_compile_arm64_c(src, strlen(src), pre, dmap, tgt == CC_TGT_MACOS_ARM64 ? 1 : 0, &elen);
       free(src);
       if (!bin) return V_NIL;
       char tpath[PATH_MAX + 64];
@@ -1988,7 +1990,7 @@ static int do_cli_cc_c(int argc, char **argv, int start_i) {
              "  --ftlc / --no-ftlc  Force FTLC fast static compiler, or disable auto-FTLC fast path\n"
              "  --stage0            Force built-in zero-GCC Stage-0 C0 compiler\n"
              "  --stage1            Force embedded zero-GCC self-hosting Stage-1 C89 compiler + libc\n"
-             "  --stage2            Force embedded zero-GCC self-hosting Stage-2 C99 compiler (4 targets)\n"
+             "  --stage2            Force embedded zero-GCC self-hosting Stage-2 C99 compiler (5 targets incl. wasm32)\n"
              "  --cache <name>      Content-hashed C99 build cache (prints binary path)\n"
              "  --compiler <bin>    Explicit C99 compiler override\n"
              "  -o <out>            Output executable path (default: a.out)\n"
@@ -2065,7 +2067,7 @@ static int do_cli_cc_c(int argc, char **argv, int start_i) {
   mput(optm, "preamble", preamble ? V_TRUE : V_FALSE);
   if (ML(defs) > 0) mput(optm, "defines", defs);
   int pre = 1, tgt = CC_TGT_X86_64; Val *dmap = NULL;
-  if (!cc_parse_opts_c("shimu-cc", optm, &pre, &dmap, &tgt)) return cli_fail_c(g_err_msg, 0);
+  if (!cc_parse_opts_c("shimu-cc", optm, &pre, &dmap, &tgt, NULL, NULL)) return cli_fail_c(g_err_msg, 0);
 
   char *src = NULL;
   if (STREQ(in_path, "-")) {

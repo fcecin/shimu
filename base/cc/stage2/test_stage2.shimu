@@ -553,7 +553,85 @@
             (check "windows-x86_64 Optional Header magic == 0x020B (PE32+)"
                    (u16-le bs (+ lfanew 24)) 523)
             (check "windows-x86_64 imports msvcrt.dll" (has-ascii? bs "msvcrt.dll") true)
-            (check "windows-x86_64 imports KERNEL32.dll" (has-ascii? bs "KERNEL32.dll") true))))))
+            (check "windows-x86_64 imports KERNEL32.dll" (has-ascii? bs "KERNEL32.dll") true)))))
+
+    ; 5e. wasm32 (WASI CLI + zero-import reactor + bit-exact W1==W2==W3 self-hosting fixpoint)
+    (def HAS_NODE (= (get (proc/run (list "sh" "-c" "command -v node >/dev/null 2>&1")) "code") 0))
+    (def WASI_RUN_MJS (path/join TMP "run_wasi.mjs"))
+    (when HAS_NODE
+      (fs/write WASI_RUN_MJS
+        (str "import fs from 'node:fs';\n"
+             "import { WASI } from 'node:wasi';\n"
+             "const [wasmPath, preopenDir, ...rest] = process.argv.slice(2);\n"
+             "const wasi = new WASI({ version: 'preview1', args: ['prog', ...rest], preopens: preopenDir ? { '/': preopenDir } : {} });\n"
+             "const mod = await WebAssembly.compile(fs.readFileSync(wasmPath));\n"
+             "const inst = await WebAssembly.instantiate(mod, wasi.getImportObject());\n"
+             "const code = wasi.start(inst);\n"
+             "process.exit(code || 0);\n")))
+
+    (def OUT_WASM_WASI (path/join TMP "smoke_wasm32.wasm"))
+    (let ((rc (proc/run (list S2_GEN3 "--target" "wasm32" "-I" S2_SYSROOT SMOKE_C "-o" OUT_WASM_WASI))))
+      (check "cross wasm32 WASI compiles (rc=0)" (get rc "code") 0)
+      (when (= (get rc "code") 0)
+        (let ((bs (fs/read-bytes OUT_WASM_WASI)))
+          (check "wasm32 magic \\0asm\\x01\\0\\0\\0"
+                 (bytes/starts-with? bs (list 0 97 115 109 1 0 0 0)) true)
+          (check "wasm32 exports _start" (has-ascii? bs "_start") true)
+          (check "wasm32 exports memory" (has-ascii? bs "memory") true)
+          (check "wasm32 imports wasi_snapshot_preview1" (has-ascii? bs "wasi_snapshot_preview1") true))
+        (when HAS_NODE
+          (let ((wr (proc/run (list "node" WASI_RUN_MJS OUT_WASM_WASI ""))))
+            (check "wasm32 WASI runs in Node WASI (code=0)" (get wr "code") 0)
+            (check "wasm32 WASI stdout" (get wr "out" "") "stage2-cross:42:12\n")))))
+
+    ; 5f. In-process embedded Stage-2 C99 -> WASM32 via (cc/compile ... (map "c99" true ...))
+    (let ((w-wasi (cc/compile
+                    (str "#include <stdio.h>\n"
+                         "#include <math.h>\n"
+                         "typedef struct { int a; double b; } Pair;\n"
+                         "int main(void) {\n"
+                         "  Pair p = (Pair){ .a = 21, .b = sqrt(4.0) };\n"
+                         "  printf(\"inproc=%d\\n\", (int)(p.a * p.b));\n"
+                         "  return 0;\n"
+                         "}\n")
+                    (map "target" "wasm32" "preamble" true "c99" true)))
+          (w-react (cc/compile
+                     (str "#include <stdint.h>\n"
+                          "#include <math.h>\n"
+                          "int fb[1048576];\n"
+                          "int check_long(void) { return (int)sizeof(long); }\n"
+                          "int calc(int x) { return (int)sqrt((double)(x * x)) + (int)sizeof(void *); }\n")
+                     (map "target" "wasm32" "preamble" false "c99" true "long64" true))))
+      (check "in-process cc/compile c99 WASI magic" (bytes/starts-with? w-wasi (list 0 97 115 109 1 0 0 0)) true)
+      (check "in-process cc/compile c99 reactor magic" (bytes/starts-with? w-react (list 0 97 115 109 1 0 0 0)) true)
+      (check "in-process reactor has zero WASI imports" (has-ascii? w-react "wasi_snapshot_preview1") false)
+      (check "in-process reactor has zero-byte BSS (< 16 KiB despite 4 MiB fb[])" (< (len w-react) 16384) true)
+      (when HAS_NODE
+        (let ((ip (path/join TMP "inproc_wasi.wasm")))
+          (fs/write-bytes ip w-wasi)
+          (let ((wr (proc/run (list "node" WASI_RUN_MJS ip ""))))
+            (check "in-process cc/compile c99 WASI runs (code=0)" (get wr "code") 0)
+            (check "in-process cc/compile c99 WASI stdout" (get wr "out" "") "inproc=42\n")))))
+
+    ; 5g. Bit-exact 3-generation W1==W2==W3 self-hosting stage2.wasm fixpoint (when node is available)
+    (when HAS_NODE
+      (let ((w1 (path/join TMP "s2_g1.wasm"))
+            (w2 (path/join TMP "s2_g2.wasm"))
+            (w3 (path/join TMP "s2_g3.wasm")))
+        (let ((r1 (proc/run (list S2_GEN3 "--target" "wasm32" "-I" S2_SYSROOT S2_SRC "-o" w1))))
+          (check "stage2 native emits s2_g1.wasm (rc=0)" (get r1 "code") 0)
+          (when (= (get r1 "code") 0)
+            (let ((r2 (proc/run (list "node" WASI_RUN_MJS w1 "/" "--target" "wasm32" "-I" S2_SYSROOT S2_SRC "-o" w2))))
+              (check "s2_g1.wasm self-compiles stage2.c -> s2_g2.wasm (rc=0)" (get r2 "code") 0)
+              (when (= (get r2 "code") 0)
+                (let ((r3 (proc/run (list "node" WASI_RUN_MJS w2 "/" "--target" "wasm32" "-I" S2_SYSROOT S2_SRC "-o" w3))))
+                  (check "s2_g2.wasm self-compiles stage2.c -> s2_g3.wasm (rc=0)" (get r3 "code") 0)
+                  (when (= (get r3 "code") 0)
+                    (let ((h1 (hash/sha256-bytes (fs/read-bytes w1)))
+                          (h2 (hash/sha256-bytes (fs/read-bytes w2)))
+                          (h3 (hash/sha256-bytes (fs/read-bytes w3))))
+                      (check "W1 == W2 bit-exact stage2.wasm fixpoint" h1 h2)
+                      (check "W2 == W3 bit-exact stage2.wasm fixpoint" h2 h3)))))))))))
   (catch e
     (set! FAIL (+ FAIL 1))
     (eprintln (str "UNCAUGHT ERROR: " e))))

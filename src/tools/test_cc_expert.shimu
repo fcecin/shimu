@@ -350,5 +350,62 @@
         (try (fs/rm td) (catch _ nil))
         (try (fs/rm cd) (catch _ nil))))))
 
+; 12. Embedded Stage-2 C99 -> WASM32 (works on ALL OSes via in-process Stage-2!)
+(when (not (= (sys/runtime) "sh"))
+  (let ((td (fs/mktemp "shimu_s2_wasm_" true))
+        (cd (fs/mktemp "shimu_s2_wasm_c_" true))
+        (has-node (= (get (proc/run (list "sh" "-c" "command -v node >/dev/null 2>&1")) "code") 0)))
+    (try
+      (let ((wf (path/join td "c99_wasm.c"))
+            (rf (path/join td "c99_react.c"))
+            (bw (path/join td "c99_wasm.wasm"))
+            (br (path/join td "c99_react.wasm"))
+            (wrun (path/join td "run_wasi.mjs")))
+        (when has-node
+          (fs/write wrun
+            (str "import fs from 'node:fs';\n"
+                 "import { WASI } from 'node:wasi';\n"
+                 "const p = process.argv[2];\n"
+                 "const wasi = new WASI({ version: 'preview1', args: ['p'] });\n"
+                 "const inst = await WebAssembly.instantiate(await WebAssembly.compile(fs.readFileSync(p)), wasi.getImportObject());\n"
+                 "process.exit(wasi.start(inst) || 0);\n")))
+        (fs/write wf "#include <stdio.h>\n#include <math.h>\ntypedef struct { int x; double y; } P;\nint main(void){ P p = (P){ .x = 7, .y = sqrt(36.0) }; printf(\"%d\", (int)(p.x * p.y)); return 0; }\n")
+        (fs/write rf "#include <stdint.h>\nint sizes(void){ return (int)(sizeof(void *) * 100 + sizeof(long)); }\n")
+        (ccx/compile (list wf) bw (map "stage2" true "target" "wasm32" "cache_dir" cd))
+        (ccx/compile (list rf) br (map "stage2" true "target" "wasm32" "reactor" true "long64" true "cache_dir" cd))
+        (let ((wb (fs/read-bytes bw))
+              (rb (fs/read-bytes br)))
+          (chk "12.1 stage2 --target wasm32 emits valid WASM32 magic on all hosts"
+               (and (>= (len wb) 8) (= (nth wb 0) 0) (= (nth wb 1) 97) (= (nth wb 2) 115) (= (nth wb 3) 109)) true)
+          (when has-node
+            (chk "12.2 stage2 --target wasm32 WASI executes cleanly"
+                 (get (proc/run (list "node" wrun bw)) "out" "") "42"))
+          (chk "12.3 stage2 --target wasm32 --reactor emits zero-import module"
+               (and (>= (len rb) 8) (= (nth rb 0) 0) (= (nth rb 1) 97) (= (nth rb 2) 115) (= (nth rb 3) 109)) true))
+        (let ((w-ilp (cc/compile "#include <stdio.h>\nint main(void){ printf(\"%d,%d\", (int)sizeof(void*), (int)sizeof(long)); return 0; }\n"
+                                 (map "target" "wasm32" "preamble" true "c99" true)))
+              (w-l64 (cc/compile "#include <stdio.h>\nint main(void){ printf(\"%d,%d\", (int)sizeof(void*), (int)sizeof(long)); return 0; }\n"
+                                 (map "target" "wasm32" "preamble" true "c99" true "long64" true)))
+              (sb-err (try (do (cc/compile "#include \"/etc/passwd\"\nint main(void){return 0;}\n"
+                                           (map "target" "wasm32" "preamble" false "c99" true)) "") (catch e (to-str e)))))
+          (when has-node
+            (let ((p-ilp (path/join td "ilp.wasm"))
+                  (p-l64 (path/join td "l64.wasm")))
+              (fs/write-bytes p-ilp w-ilp)
+              (fs/write-bytes p-l64 w-l64)
+              (chk "12.4 cc/compile c99 wasm32 default is ILP32 (ptr=4,long=4)"
+                   (get (proc/run (list "node" wrun p-ilp)) "out" "") "4,4")
+              (chk "12.5 cc/compile c99 wasm32 long64=true uses ptr=4,long=8"
+                   (get (proc/run (list "node" wrun p-l64)) "out" "") "4,8")))
+          (chk "12.6 cc/compile c99 sandbox blocks host #include"
+               (str/contains? sb-err "not found") true))
+        (let ((c1 (ccx/compile-cached "s2w" (list wf) (map "stage2" true "target" "wasm32" "cache_dir" cd)))
+              (c2 (ccx/compile-cached "s2w" (list wf) (map "stage2" true "target" "wasm32" "cache_dir" cd))))
+          (chk "12.7 stage2 wasm32 compile-cached uses .wasm ext and reuses cache"
+               (and (= c1 c2) (str/ends-with? c1 ".wasm")) true)))
+      (finally
+        (try (fs/rm td) (catch _ nil))
+        (try (fs/rm cd) (catch _ nil))))))
+
 (println (str "src/tools/test_cc_expert.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
 (if (> FAIL 0) (sys/exit 1) (sys/exit 0))

@@ -741,7 +741,7 @@ static void a64_emit_func(S2Func *fn) {
       break;
     case IR_JZ:
     case IR_JNZ:
-      if (o->b) a64_cast(TY_DOUBLE, TY_BOOL);
+      if (o->b) a64_cast((o->b == TY_FLOAT) ? TY_FLOAT : TY_DOUBLE, TY_BOOL);
       /* Use +/-128 MiB unconditional B behind a 1-insn skip so huge funcs never overflow imm19 */
       a64_w((o->op == IR_JZ) ? 0xB5000040UL : 0xB4000040UL); /* cbnz/cbz x0, +8 */
       a64_add_lbl_fix(&lfix, &nlfix, &clfix, G_TEXT.len, (int)o->a);

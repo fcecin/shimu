@@ -295,10 +295,12 @@ void buf_s(S2Buf *b, const char *s) {
   buf_n(b, s, (long)strlen(s));
 }
 
+#ifndef S2_EMBEDDED
 void buf_u16(S2Buf *b, unsigned long v) {
   buf_b(b, (int)(v & 255UL));
   buf_b(b, (int)((v >> 8) & 255UL));
 }
+#endif
 
 void buf_u32(S2Buf *b, unsigned long v) {
   buf_b(b, (int)(v & 255UL));
@@ -312,6 +314,7 @@ void buf_u64(S2Buf *b, s2_u64 v) {
   buf_u32(b, (unsigned long)((v >> 32) & (s2_u64)0xFFFFFFFFUL));
 }
 
+#ifndef S2_EMBEDDED
 void buf_be32(S2Buf *b, unsigned long v) {
   buf_b(b, (int)((v >> 24) & 255UL));
   buf_b(b, (int)((v >> 16) & 255UL));
@@ -323,6 +326,7 @@ void buf_be64(S2Buf *b, s2_u64 v) {
   buf_be32(b, (unsigned long)((v >> 32) & (s2_u64)0xFFFFFFFFUL));
   buf_be32(b, (unsigned long)(v & (s2_u64)0xFFFFFFFFUL));
 }
+#endif
 
 void buf_zero(S2Buf *b, long n) {
   if (n <= 0) return;
@@ -339,6 +343,7 @@ void buf_align(S2Buf *b, long al) {
   }
 }
 
+#ifndef S2_EMBEDDED
 void patch_u32(S2Buf *b, long off, unsigned long v) {
   b->d[off + 0] = (unsigned char)(v & 255UL);
   b->d[off + 1] = (unsigned char)((v >> 8) & 255UL);
@@ -350,6 +355,7 @@ void patch_u64(S2Buf *b, long off, s2_u64 v) {
   patch_u32(b, off, (unsigned long)(v & (s2_u64)0xFFFFFFFFUL));
   patch_u32(b, off + 4, (unsigned long)((v >> 32) & (s2_u64)0xFFFFFFFFUL));
 }
+#endif
 
 /* ---- File I/O ------------------------------------------------------------ */
 
@@ -406,11 +412,13 @@ void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend
   r->tsec = tsec; r->sym_id = sym_id; r->addend = addend;
 }
 
+#ifndef S2_EMBEDDED
 long s2_ensure_extern_func(const char *name) {
   long gid = find_global(name);
   if (gid < 0) gid = add_global(name, ty_func(S2T_INT), 0, 1);
   return get_or_add_import(gid);
 }
+#endif
 
 long get_or_add_import(long gid) {
   S2Global *g = &G_GLOBS[gid];
@@ -456,7 +464,7 @@ void collect_imports(void) {
       /* Reactor exports all defined non-static C functions with <= 8 params (no leading '_' / 'memory') */
       for (fi = 0; fi < G_NFUNCS; fi++) {
         S2Global *g = &G_GLOBS[G_FUNCS[fi].gid];
-        if (!g->is_static && !G_FUNCS[fi].is_vararg &&
+        if (!G_FUNCS[fi].is_rt && !g->is_static && !G_FUNCS[fi].is_vararg &&
             G_FUNCS[fi].nparams >= 0 && G_FUNCS[fi].nparams <= 8 &&
             G_FUNCS[fi].name && G_FUNCS[fi].name[0] != '_' &&
             strcmp(G_FUNCS[fi].name, "memory") != 0 &&
@@ -655,9 +663,11 @@ int main(int argc, char **argv) {
   }
 
   /* In WASI CLI mode on wasm32, automatically load the self-contained C99 WASI runtime
-   * with G_WEAK_DEFS=1 (dead-code eliminated by collect_imports() BFS!) */
-  if (G_TARGET == TGT_WASM32 && !G_REACTOR) {
-    s2_load_wasi_rt();
+   * with G_WEAK_DEFS=1 (dead-code eliminated by collect_imports() BFS!); in reactor mode,
+   * load only zero-import pure-C mem/string/qsort helpers so #include <string.h> works! */
+  if (G_TARGET == TGT_WASM32) {
+    if (G_REACTOR) s2_load_reactor_rt();
+    else s2_load_wasi_rt();
   }
 
   /* Emit target machine code + executable container */

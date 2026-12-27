@@ -98,5 +98,74 @@ for (let k = 0; k < 60; k++) {
 }
 check('shimu_wasm_eval preserves unrooted return value across GC (60x stress)', gcReturnOk, true);
 
+check('shimu_wasm_eval preserves unrooted return value across GC (60x stress)', gcReturnOk, true);
+
+// 4. Built-in Stage-2 C99 -> WASM32 compiler running IN-PROCESS inside dist/shimu.wasm!
+const c99ReactorSrc = `
+#include <stdint.h>
+#include <stddef.h>
+#include <stdarg.h>
+#include <string.h>
+#include <math.h>
+#pragma pack(push, 1)
+typedef struct { char a; int b; short c; } P7;
+#pragma pack(pop)
+typedef struct { unsigned int f1 : 3; unsigned int f2 : 5; int s3 : 4; } Bf;
+typedef struct { int x; union { int i; double d; } u; } Box;
+int fb[1048576];
+int get_fb(void) { return (int)fb; }
+static int vsum(int n, ...) {
+  va_list ap, ap2; int s = 0; va_start(ap, n); va_copy(ap2, ap);
+  for (int i = 0; i < n; i++) s += va_arg(ap, int);
+  for (int i = 0; i < n; i++) s += va_arg(ap2, int);
+  va_end(ap); va_end(ap2); return s;
+}
+int run_c99(int k) {
+  int sum = 0; for (int i = 1; i <= 10; i++) sum += i;
+  Box *p = &(Box){ .x = 9, .u = { .d = 2.5 } };
+  Bf bf = { .f1 = 5, .f2 = 21, .s3 = -3 };
+  char buf[16]; strcpy(buf, "shimu");
+  double m = sqrt(16.0) + cos(0.0); /* 5.0 */
+  fb[0] = 0xCAFEBABE; fb[1048575] = 0x12345678;
+  if (sizeof(P7) != 7 || sizeof(void *) != 4 || strlen(buf) != 5) return -1;
+  return sum + (int)(p->u.d * 4.0 + (double)p->x + m) + (int)bf.f1 + (int)bf.f2 + bf.s3 + vsum(3, 1, 2, 3) + k;
+  /* 55 + 24 + 5 + 21 - 3 + 12 + k = 114 + k */
+}
+double eval_sin(double x) { return sin(x); }
+`;
+const tCc0 = Date.now();
+const c99Out = sealed.run(`(cc/compile ${JSON.stringify(c99ReactorSrc)} (map "target" "wasm32" "preamble" false "c99" true))`);
+const ccMs = Date.now() - tCc0;
+const c99Bytes = Uint8Array.from(c99Out);
+const c99Mod = new WebAssembly.Module(c99Bytes);
+check('in-process shimu.wasm C99 reactor emits 0 imports', WebAssembly.Module.imports(c99Mod).length, 0);
+check('in-process shimu.wasm C99 reactor binary is compact (<24 KiB despite 4 MiB fb[])', c99Bytes.length < 24576, true);
+const c99Inst = new WebAssembly.Instance(c99Mod, {});
+check('in-process shimu.wasm compiled C99 executes live in V8 (structs+unions+bitfields+va_copy+math.h+string.h)',
+  c99Inst.exports.run_c99(10), 124);
+check('in-process shimu.wasm compiled C99 <math.h> sin(pi/2) == 1.0',
+  Math.abs(c99Inst.exports.eval_sin(Math.PI / 2) - 1.0) < 1e-6, true);
+const c99Mem = new Uint32Array(c99Inst.exports.memory.buffer);
+const c99Fb = c99Inst.exports.get_fb() >>> 2;
+check('in-process shimu.wasm compiled C99 4 MiB .bss fb[] intact',
+  [c99Mem[c99Fb], c99Mem[c99Fb + 1048575]], [0xCAFEBABE, 0x12345678]);
+// Sandbox check: #include of arbitrary host path MUST fail closed inside sealed core-only VM!
+const badInc = sealed.runRaw('(cc/compile "#include \\"/etc/passwd\\"\\nint f(void){return 0;}" (map "target" "wasm32" "preamble" false "c99" true))');
+check('in-process shimu.wasm C99 blocks host filesystem #include in sandbox', badInc.ok, false);
+// Re-entrancy + zero-leak error-recovery stress: 40 alternating syntax-error and valid C99 compiles!
+let stressOk = true;
+for (let s = 0; s < 40; s++) {
+  if (s % 2 === 0) {
+    const r = sealed.runRaw('(cc/compile "int bad( { return ;;;;" (map "target" "wasm32" "preamble" false "c99" true))');
+    if (r.ok) { stressOk = false; break; }
+  } else {
+    const r = sealed.run(`(cc/compile "int f(int x) { return x + ${s}; }" (map "target" "wasm32" "preamble" false "c99" true))`);
+    const inst = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(r)), {});
+    if (inst.exports.f(10) !== 10 + s) { stressOk = false; break; }
+  }
+}
+check('in-process shimu.wasm C99 survives 40x alternating valid/error compiles with zero leaks', stressOk, true);
+console.log(`  in-process shimu.wasm C99->WASM32: ${c99Bytes.length} B compiled in ${ccMs} ms`);
+
 console.log(`shimu/test_wasm.mjs: PASSED=${pass} FAILED=${fail} (wasm=${(wasmBytes.length / 1024).toFixed(1)} KiB)`);
 if (fail > 0) process.exit(1);

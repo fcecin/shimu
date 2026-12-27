@@ -281,6 +281,7 @@ typedef struct S2Func {
   long    cops;
   long    text_off;    /* filled by backend */
   int     reachable;   /* marked by collect_imports() reachability BFS */
+  int     is_rt;       /* 1 if defined by built-in weak runtime (never exported!) */
 } S2Func;
 
 /* ---- Relocations & Dynamic Imports --------------------------------------- */
@@ -496,6 +497,13 @@ void emit_x64_all(void);
 void emit_arm64_all(void);
 void emit_wasm32_buf(S2Buf *out);
 void s2_load_wasi_rt(void);
+void s2_load_reactor_rt(void);
+#ifdef S2_EMBEDDED
+int  s2_compile_wasm32_inproc(const char *src, long slen, int reactor, int long64,
+                              const char **def_keys, const char **def_vals, int ndefs,
+                              unsigned char **out_buf, long *out_len,
+                              char *err_buf, long err_cap);
+#endif
 
 /* ---- Binary Emitters ----------------------------------------------------- */
 

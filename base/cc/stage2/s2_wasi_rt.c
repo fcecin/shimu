@@ -453,6 +453,108 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   NULL
 };
 
+void s2_load_reactor_rt(void) {
+  static const char *const REACTOR_RT[] = {
+    "void *memcpy(void *d, const void *s, unsigned int n) {\n",
+    "  unsigned char *a = (unsigned char *)d; const unsigned char *b = (const unsigned char *)s;\n",
+    "  unsigned int i; for (i = 0U; i < n; i++) a[i] = b[i]; return d;\n",
+    "}\n",
+    "void *memmove(void *d, const void *s, unsigned int n) {\n",
+    "  unsigned char *a = (unsigned char *)d; const unsigned char *b = (const unsigned char *)s;\n",
+    "  unsigned int i;\n",
+    "  if (a < b) { for (i = 0U; i < n; i++) a[i] = b[i]; }\n",
+    "  else if (a > b) { for (i = n; i > 0U; i--) a[i - 1U] = b[i - 1U]; }\n",
+    "  return d;\n",
+    "}\n",
+    "void *memset(void *d, int c, unsigned int n) {\n",
+    "  unsigned char *a = (unsigned char *)d; unsigned int i;\n",
+    "  for (i = 0U; i < n; i++) a[i] = (unsigned char)c; return d;\n",
+    "}\n",
+    "int memcmp(const void *a, const void *b, unsigned int n) {\n",
+    "  const unsigned char *p = (const unsigned char *)a, *q = (const unsigned char *)b;\n",
+    "  unsigned int i; for (i = 0U; i < n; i++) if (p[i] != q[i]) return (int)p[i] - (int)q[i];\n",
+    "  return 0;\n",
+    "}\n",
+    "unsigned int strlen(const char *s) { unsigned int n = 0U; while (s[n]) n++; return n; }\n",
+    "int strcmp(const char *a, const char *b) {\n",
+    "  while (*a && *a == *b) { a++; b++; } return (int)(unsigned char)*a - (int)(unsigned char)*b;\n",
+    "}\n",
+    "int strncmp(const char *a, const char *b, unsigned int n) {\n",
+    "  while (n > 0U && *a && *a == *b) { a++; b++; n--; }\n",
+    "  if (n == 0U) return 0; return (int)(unsigned char)*a - (int)(unsigned char)*b;\n",
+    "}\n",
+    "char *strcpy(char *d, const char *s) { char *r = d; while ((*d++ = *s++) != 0) {} return r; }\n",
+    "char *strncpy(char *d, const char *s, unsigned int n) {\n",
+    "  unsigned int i = 0U; while (i < n && s[i]) { d[i] = s[i]; i++; }\n",
+    "  while (i < n) { d[i] = 0; i++; } return d;\n",
+    "}\n",
+    "char *strcat(char *d, const char *s) { char *r = d; while (*d) d++; while ((*d++ = *s++) != 0) {} return r; }\n",
+    "char *strchr(const char *s, int c) {\n",
+    "  for (; ; s++) { if ((unsigned char)*s == (unsigned char)c) return (char *)s; if (!*s) return (char *)0; }\n",
+    "}\n",
+    "char *strrchr(const char *s, int c) {\n",
+    "  const char *last = (const char *)0;\n",
+    "  for (; ; s++) { if ((unsigned char)*s == (unsigned char)c) last = s; if (!*s) return (char *)last; }\n",
+    "}\n",
+    "char *strstr(const char *h, const char *n) {\n",
+    "  unsigned int nl = strlen(n); if (!nl) return (char *)h;\n",
+    "  for (; *h; h++) { if (*h == *n && strncmp(h, n, nl) == 0) return (char *)h; }\n",
+    "  return (char *)0;\n",
+    "}\n",
+    "static void _r_swap(unsigned char *a, unsigned char *b, unsigned int sz) {\n",
+    "  unsigned int i; for (i = 0U; i < sz; i++) { unsigned char t = a[i]; a[i] = b[i]; b[i] = t; }\n",
+    "}\n",
+    "void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
+    "  unsigned char *p = (unsigned char *)base; unsigned int i, j;\n",
+    "  if (nm < 2U || sz == 0U) return;\n",
+    "  for (i = 1U; i < nm; i++) {\n",
+    "    j = i;\n",
+    "    while (j > 0U && cmp(p + (j - 1U) * sz, p + j * sz) > 0) {\n",
+    "      _r_swap(p + (j - 1U) * sz, p + j * sz, sz); j--;\n",
+    "    }\n",
+    "  }\n",
+    "}\n",
+    "long long strtoll(const char *s, char **ep, int base) {\n",
+    "  int neg = 0; unsigned long long acc = 0ULL;\n",
+    "  while (*s == ' ' || *s == '\\t' || *s == '\\n' || *s == '\\r') s++;\n",
+    "  if (*s == '-') { neg = 1; s++; } else if (*s == '+') s++;\n",
+    "  if (base == 0) {\n",
+    "    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; }\n",
+    "    else if (s[0] == '0') { base = 8; s++; } else base = 10;\n",
+    "  } else if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;\n",
+    "  while (*s) {\n",
+    "    int d = -1;\n",
+    "    if (*s >= '0' && *s <= '9') d = *s - '0';\n",
+    "    else if (*s >= 'a' && *s <= 'z') d = *s - 'a' + 10;\n",
+    "    else if (*s >= 'A' && *s <= 'Z') d = *s - 'A' + 10;\n",
+    "    if (d < 0 || d >= base) break;\n",
+    "    acc = acc * (unsigned long long)base + (unsigned long long)d; s++;\n",
+    "  }\n",
+    "  if (ep) *ep = (char *)s;\n",
+    "  return neg ? -(long long)acc : (long long)acc;\n",
+    "}\n",
+    "long strtol(const char *s, char **ep, int b) { return (long)strtoll(s, ep, b); }\n",
+    "unsigned long strtoul(const char *s, char **ep, int b) { return (unsigned long)strtoll(s, ep, b); }\n",
+    "unsigned long long strtoull(const char *s, char **ep, int b) { return (unsigned long long)strtoll(s, ep, b); }\n",
+    "int atoi(const char *s) { return (int)strtoll(s, (char **)0, 10); }\n",
+    "long atol(const char *s) { return (long)strtoll(s, (char **)0, 10); }\n",
+    NULL
+  };
+  S2Buf src, pp_out;
+  int i;
+  buf_init(&src);
+  for (i = 0; REACTOR_RT[i] != NULL; i++) buf_s(&src, REACTOR_RT[i]);
+  buf_init(&pp_out);
+  pp_process_string((const char *)src.d, src.len, "<reactor_rt>", &pp_out);
+  lex_reset();
+  lex_all((const char *)pp_out.d, pp_out.len, "<reactor_rt>");
+  G_WEAK_DEFS = 1;
+  parse_translation_unit();
+  G_WEAK_DEFS = 0;
+  s2_free(pp_out.d);
+  s2_free(src.d);
+}
+
 void s2_load_wasi_rt(void) {
   S2Buf src, pp_out;
   int i;
@@ -470,3 +572,258 @@ void s2_load_wasi_rt(void) {
   s2_free(pp_out.d);
   s2_free(src.d);
 }
+
+#ifdef S2_EMBEDDED
+static const char *s2_join_lines_arena(const char *const *lines) {
+  S2Buf b;
+  int i;
+  buf_init(&b);
+  for (i = 0; lines[i] != NULL; i++) buf_s(&b, lines[i]);
+  buf_b(&b, 0);
+  return (const char *)b.d;
+}
+
+const char *s2_lookup_builtin_hdr(const char *name) {
+  static const char *const H_STDINT[] = {
+    "#ifndef _S2_STDINT_H\n#define _S2_STDINT_H\n",
+    "typedef signed char int8_t; typedef unsigned char uint8_t;\n",
+    "typedef short int16_t; typedef unsigned short uint16_t;\n",
+    "typedef int int32_t; typedef unsigned int uint32_t;\n",
+    "typedef long long int64_t, intmax_t; typedef unsigned long long uint64_t, uintmax_t;\n",
+    "typedef int intptr_t; typedef unsigned int uintptr_t;\n",
+    "typedef int8_t int_least8_t, int_fast8_t; typedef uint8_t uint_least8_t, uint_fast8_t;\n",
+    "typedef int16_t int_least16_t, int_fast16_t; typedef uint16_t uint_least16_t, uint_fast16_t;\n",
+    "typedef int32_t int_least32_t, int_fast32_t; typedef uint32_t uint_least32_t, uint_fast32_t;\n",
+    "typedef int64_t int_least64_t, int_fast64_t; typedef uint64_t uint_least64_t, uint_fast64_t;\n",
+    "#define INT8_MIN (-128)\n#define INT8_MAX 127\n#define UINT8_MAX 255U\n",
+    "#define INT16_MIN (-32768)\n#define INT16_MAX 32767\n#define UINT16_MAX 65535U\n",
+    "#define INT32_MIN (-2147483647 - 1)\n#define INT32_MAX 2147483647\n#define UINT32_MAX 4294967295U\n",
+    "#define INT64_MIN (-9223372036854775807LL - 1LL)\n#define INT64_MAX 9223372036854775807LL\n",
+    "#define UINT64_MAX 18446744073709551615ULL\n",
+    "#define INT64_C(x) x##LL\n#define UINT64_C(x) x##ULL\n",
+    "#define SIZE_MAX UINT32_MAX\n#define PTRDIFF_MIN INT32_MIN\n#define PTRDIFF_MAX INT32_MAX\n",
+    "#define INTPTR_MIN INT32_MIN\n#define INTPTR_MAX INT32_MAX\n#define UINTPTR_MAX UINT32_MAX\n",
+    "#endif\n", NULL
+  };
+  static const char *const H_STDDEF[] = {
+    "#ifndef _S2_STDDEF_H\n#define _S2_STDDEF_H\n",
+    "#ifndef NULL\n#define NULL ((void *)0)\n#endif\n",
+    "typedef unsigned int size_t; typedef int ptrdiff_t; typedef int wchar_t;\n",
+    "#define offsetof(t, m) __builtin_offsetof(t, m)\n#endif\n", NULL
+  };
+  static const char *const H_STDBOOL[] = {
+    "#ifndef _S2_STDBOOL_H\n#define _S2_STDBOOL_H\n",
+    "#define bool _Bool\n#define true 1\n#define false 0\n",
+    "#define __bool_true_false_are_defined 1\n#endif\n", NULL
+  };
+  static const char *const H_STDARG[] = {
+    "#ifndef _S2_STDARG_H\n#define _S2_STDARG_H\n",
+    "typedef char *va_list;\n",
+    "#define va_start(ap, last) __builtin_va_start(ap, last)\n",
+    "#define va_arg(ap, type) __builtin_va_arg(ap, type)\n",
+    "#define va_copy(dst, src) __builtin_va_copy(dst, src)\n",
+    "#define va_end(ap) __builtin_va_end(ap)\n#endif\n", NULL
+  };
+  static const char *const H_LIMITS[] = {
+    "#ifndef _S2_LIMITS_H\n#define _S2_LIMITS_H\n",
+    "#define CHAR_BIT 8\n#define SCHAR_MIN (-128)\n#define SCHAR_MAX 127\n#define UCHAR_MAX 255\n",
+    "#define CHAR_MIN (-128)\n#define CHAR_MAX 127\n",
+    "#define SHRT_MIN (-32768)\n#define SHRT_MAX 32767\n#define USHRT_MAX 65535\n",
+    "#define INT_MIN (-2147483647 - 1)\n#define INT_MAX 2147483647\n#define UINT_MAX 4294967295U\n",
+    "#if __SIZEOF_LONG__ == 4\n#define LONG_MIN INT_MIN\n#define LONG_MAX INT_MAX\n#define ULONG_MAX UINT_MAX\n",
+    "#else\n#define LONG_MIN (-9223372036854775807L - 1L)\n#define LONG_MAX 9223372036854775807L\n#define ULONG_MAX 18446744073709551615UL\n#endif\n",
+    "#define LLONG_MIN (-9223372036854775807LL - 1LL)\n#define LLONG_MAX 9223372036854775807LL\n#define ULLONG_MAX 18446744073709551615ULL\n",
+    "#endif\n", NULL
+  };
+  static const char *const H_INTTYPES[] = {
+    "#ifndef _S2_INTTYPES_H\n#define _S2_INTTYPES_H\n#include <stdint.h>\n",
+    "#define PRId32 \"d\"\n#define PRIu32 \"u\"\n#define PRIx32 \"x\"\n",
+    "#define PRId64 \"lld\"\n#define PRIu64 \"llu\"\n#define PRIx64 \"llx\"\n",
+    "#define PRIdPTR \"d\"\n#define PRIuPTR \"u\"\n#define PRIxPTR \"x\"\n#endif\n", NULL
+  };
+  static const char *const H_STRING[] = {
+    "#ifndef _S2_STRING_H\n#define _S2_STRING_H\n#include <stddef.h>\n",
+    "void *memcpy(void *, const void *, size_t);\n",
+    "void *memmove(void *, const void *, size_t);\n",
+    "void *memset(void *, int, size_t);\n",
+    "int memcmp(const void *, const void *, size_t);\n",
+    "size_t strlen(const char *);\n",
+    "int strcmp(const char *, const char *);\n",
+    "int strncmp(const char *, const char *, size_t);\n",
+    "char *strcpy(char *, const char *);\n",
+    "char *strncpy(char *, const char *, size_t);\n",
+    "char *strcat(char *, const char *);\n",
+    "char *strchr(const char *, int);\n",
+    "char *strrchr(const char *, int);\n",
+    "char *strstr(const char *, const char *);\n#endif\n", NULL
+  };
+  static const char *const H_STDLIB[] = {
+    "#ifndef _S2_STDLIB_H\n#define _S2_STDLIB_H\n#include <stddef.h>\n",
+    "void *malloc(size_t); void *calloc(size_t, size_t); void *realloc(void *, size_t); void free(void *);\n",
+    "void qsort(void *, size_t, size_t, int (*)(const void *, const void *));\n",
+    "int atoi(const char *); long atol(const char *);\n",
+    "long strtol(const char *, char **, int); long long strtoll(const char *, char **, int);\n",
+    "unsigned long strtoul(const char *, char **, int); unsigned long long strtoull(const char *, char **, int);\n",
+    "void exit(int); void abort(void);\n#endif\n", NULL
+  };
+  static const char *const H_STDIO[] = {
+    "#ifndef _S2_STDIO_H\n#define _S2_STDIO_H\n#include <stddef.h>\n#include <stdarg.h>\n",
+    "#define EOF (-1)\n#define SEEK_SET 0\n#define SEEK_CUR 1\n#define SEEK_END 2\n",
+    "typedef struct _s2_file { int fd, flags, eof, err, has_unget, unget_ch; unsigned char buf[4096]; int pos, len; } FILE;\n",
+    "extern FILE *stdin, *stdout, *stderr;\n",
+    "FILE *fopen(const char *, const char *); int fclose(FILE *); int fflush(FILE *);\n",
+    "size_t fread(void *, size_t, size_t, FILE *); size_t fwrite(const void *, size_t, size_t, FILE *);\n",
+    "int fseek(FILE *, long, int); long ftell(FILE *);\n",
+    "int putchar(int); int puts(const char *); int fputc(int, FILE *); int fputs(const char *, FILE *);\n",
+    "int printf(const char *, ...); int fprintf(FILE *, const char *, ...);\n",
+    "int sprintf(char *, const char *, ...); int snprintf(char *, size_t, const char *, ...);\n",
+    "int vsnprintf(char *, size_t, const char *, va_list); int vfprintf(FILE *, const char *, va_list);\n#endif\n", NULL
+  };
+  static const char *const H_MATH[] = {
+    "#ifndef _S2_MATH_H\n#define _S2_MATH_H\n",
+    "#define M_PI 3.14159265358979323846\n#define M_E 2.71828182845904523536\n",
+    "static inline double fabs(double x) { return x < 0.0 ? -x : x; }\n",
+    "static inline float fabsf(float x) { return x < 0.0f ? -x : x; }\n",
+    "static inline double fmin(double a, double b) { return a < b ? a : b; }\n",
+    "static inline double fmax(double a, double b) { return a > b ? a : b; }\n",
+    "static inline double trunc(double x) { return (double)(long long)x; }\n",
+    "static inline double floor(double x) { double t = (double)(long long)x; return (x < t) ? (t - 1.0) : t; }\n",
+    "static inline double ceil(double x) { double t = (double)(long long)x; return (x > t) ? (t + 1.0) : t; }\n",
+    "static inline double fmod(double a, double b) { return a - trunc(a / b) * b; }\n",
+    "static inline double sqrt(double x) {\n",
+    "  double g; int i; if (x <= 0.0) return 0.0;\n",
+    "  g = x > 1.0 ? x * 0.5 : 1.0;\n",
+    "  for (i = 0; i < 24; i++) g = 0.5 * (g + x / g);\n",
+    "  return g;\n}\n",
+    "static inline float sqrtf(float x) { return (float)sqrt((double)x); }\n",
+    "static inline double sin(double x) {\n",
+    "  double t, s, x2; int n;\n",
+    "  x = fmod(x, 6.28318530717958647692);\n",
+    "  if (x > 3.14159265358979323846) x -= 6.28318530717958647692;\n",
+    "  if (x < -3.14159265358979323846) x += 6.28318530717958647692;\n",
+    "  x2 = x * x; t = x; s = x;\n",
+    "  for (n = 1; n <= 9; n++) { t = -t * x2 / (double)((2 * n) * (2 * n + 1)); s += t; }\n",
+    "  return s;\n}\n",
+    "static inline double cos(double x) { return sin(x + 1.57079632679489661923); }\n",
+    "static inline float sinf(float x) { return (float)sin((double)x); }\n",
+    "static inline float cosf(float x) { return (float)cos((double)x); }\n",
+    "static inline double tan(double x) { return sin(x) / cos(x); }\n",
+    "static inline double atan(double x) {\n",
+    "  int neg = 0, inv = 0; double x2, t, s; int n;\n",
+    "  if (x < 0.0) { neg = 1; x = -x; }\n",
+    "  if (x > 1.0) { inv = 1; x = 1.0 / x; }\n",
+    "  x = x / (1.0 + sqrt(1.0 + x * x));\n",
+    "  x2 = x * x; t = x; s = x;\n",
+    "  for (n = 1; n <= 9; n++) { t = -t * x2; s += t / (double)(2 * n + 1); }\n",
+    "  s *= 2.0;\n",
+    "  if (inv) s = 1.57079632679489661923 - s;\n",
+    "  return neg ? -s : s;\n}\n",
+    "static inline double atan2(double y, double x) {\n",
+    "  if (x > 0.0) return atan(y / x);\n",
+    "  if (x < 0.0 && y >= 0.0) return atan(y / x) + 3.14159265358979323846;\n",
+    "  if (x < 0.0 && y < 0.0) return atan(y / x) - 3.14159265358979323846;\n",
+    "  if (y > 0.0) return 1.57079632679489661923;\n",
+    "  if (y < 0.0) return -1.57079632679489661923;\n",
+    "  return 0.0;\n}\n",
+    "#endif\n", NULL
+  };
+  if (strcmp(name, "stdint.h") == 0)   return s2_join_lines_arena(H_STDINT);
+  if (strcmp(name, "stddef.h") == 0)   return s2_join_lines_arena(H_STDDEF);
+  if (strcmp(name, "stdbool.h") == 0)  return s2_join_lines_arena(H_STDBOOL);
+  if (strcmp(name, "stdarg.h") == 0)   return s2_join_lines_arena(H_STDARG);
+  if (strcmp(name, "limits.h") == 0)   return s2_join_lines_arena(H_LIMITS);
+  if (strcmp(name, "inttypes.h") == 0) return s2_join_lines_arena(H_INTTYPES);
+  if (strcmp(name, "string.h") == 0)   return s2_join_lines_arena(H_STRING);
+  if (strcmp(name, "stdlib.h") == 0)   return s2_join_lines_arena(H_STDLIB);
+  if (strcmp(name, "stdio.h") == 0)    return s2_join_lines_arena(H_STDIO);
+  if (strcmp(name, "math.h") == 0)     return s2_join_lines_arena(H_MATH);
+  return NULL;
+}
+
+int s2_compile_wasm32_inproc(const char *src, long slen, int reactor, int long64,
+                             const char **def_keys, const char **def_vals, int ndefs,
+                             unsigned char **out_buf, long *out_len,
+                             char *err_buf, long err_cap) {
+  static int s2_busy = 0;
+  S2Buf pp_out, mod;
+  int i;
+  if (out_buf) *out_buf = NULL;
+  if (out_len) *out_len = 0;
+  if (err_buf && err_cap > 0) err_buf[0] = '\0';
+  if (s2_busy) {
+    if (err_buf && err_cap > 0) snprintf(err_buf, (size_t)err_cap, "stage2: re-entrant compile call rejected");
+    return 0;
+  }
+  s2_busy = 1;
+  s2_reset_state();
+  G_TARGET = TGT_WASM32;
+  G_STATIC = 0;
+  G_REACTOR = reactor ? 1 : 0;
+  G_WASM_LONG64 = long64 ? 1 : 0;
+
+  type_init();
+  /* Predeclare Stage-0 compatibility fixed-width typedefs (idempotently overwritten by #include <stdint.h>) */
+  add_typedef("size_t", S2T_SIZE);
+  add_typedef("ssize_t", S2T_PTRDIFF);
+  add_typedef("int64_t", S2T_LONG);
+  add_typedef("uint64_t", S2T_ULONG);
+  add_typedef("int32_t", S2T_INT);
+  add_typedef("uint32_t", S2T_UINT);
+  add_typedef("int16_t", S2T_SHORT);
+  add_typedef("uint16_t", S2T_USHORT);
+  add_typedef("int8_t", S2T_CHAR);
+  add_typedef("uint8_t", S2T_UCHAR);
+
+  pp_init();
+  pp_define_target_macros();
+  for (i = 0; i < ndefs; i++) {
+    S2Buf db;
+    buf_init(&db);
+    buf_s(&db, def_keys[i]);
+    buf_b(&db, '=');
+    buf_s(&db, def_vals[i] ? def_vals[i] : "");
+    buf_b(&db, 0);
+    pp_define_cli((const char *)db.d);
+  }
+
+  buf_init(&pp_out);
+  pp_process_string(src, slen, "<input>", &pp_out);
+  if (!G_HAD_ERR) {
+    lex_reset();
+    lex_all((const char *)pp_out.d, pp_out.len, "<input>");
+  }
+  if (!G_HAD_ERR) parse_translation_unit();
+  if (!G_HAD_ERR) {
+    if (G_REACTOR) s2_load_reactor_rt();
+    else s2_load_wasi_rt();
+  }
+  buf_init(&mod);
+  if (!G_HAD_ERR) emit_wasm32_buf(&mod);
+
+  if (G_HAD_ERR || mod.len <= 0) {
+    if (err_buf && err_cap > 0) {
+      snprintf(err_buf, (size_t)err_cap, "%s", G_ERR_MSG[0] ? G_ERR_MSG : "stage2: wasm32 compilation failed");
+    }
+    s2_reset_state();
+    s2_busy = 0;
+    return 0;
+  }
+
+  {
+    unsigned char *copy = (unsigned char *)malloc((size_t)mod.len);
+    if (!copy) {
+      if (err_buf && err_cap > 0) snprintf(err_buf, (size_t)err_cap, "stage2: out of memory copying wasm output");
+      s2_reset_state();
+      s2_busy = 0;
+      return 0;
+    }
+    memcpy(copy, mod.d, (size_t)mod.len);
+    if (out_buf) *out_buf = copy;
+    if (out_len) *out_len = mod.len;
+  }
+
+  s2_reset_state();
+  s2_busy = 0;
+  return 1;
+}
+#endif

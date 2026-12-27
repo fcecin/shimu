@@ -195,6 +195,8 @@ static S2Type *parse_type_name(void);
 static S2Type *parse_decl_specs(int *is_typedef, int *is_static, int *is_extern);
 static S2Type *parse_declarator(S2Type *base, char **out_name);
 static S2Type *s2_parse_expr(void);
+static S2Type *parse_assign_from(S2Type *lt, int lv, S2Field *bf);
+static S2Type *parse_cond_from(S2Type *lt);
 static S2Type *parse_assign(void);
 static S2Type *parse_unary(int *is_lval, S2Field **out_bf);
 static S2Type *parse_expr_lval(int *is_lval, S2Field **out_bf);
@@ -824,10 +826,6 @@ static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
     return S2T_SIZE;
   }
   if (consume('(')) {
-    long sp = G_POS;
-    long so = CUR_FN ? CUR_FN->nops : 0;
-    long sr = G_RODATA.len;
-    long sf = CUR_FRAME;
     int lv2 = 0;
     S2Field *bf2 = NULL;
     S2Type *t = parse_unary(&lv2, &bf2);
@@ -836,11 +834,8 @@ static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
       *out_bf = bf2;
       return t;
     }
-    G_POS = sp;
-    if (CUR_FN) CUR_FN->nops = so;
-    G_RODATA.len = sr;
-    CUR_FRAME = sf;
-    t = s2_parse_expr();
+    t = parse_assign_from(t, lv2, bf2);
+    while (consume(',')) t = parse_assign();
     expect(')', "expected ')' in parenthesized expression");
     return t;
   }
@@ -1289,8 +1284,7 @@ static S2Type *parse_rval_unary(void) {
   return ty_decay(t);
 }
 
-static S2Type *parse_mul(void) {
-  S2Type *lt = parse_rval_unary();
+static S2Type *parse_mul_from(S2Type *lt) {
   for (;;) {
     int op = tk();
     if (op != '*' && op != '/' && op != '%') break;
@@ -1300,29 +1294,6 @@ static S2Type *parse_mul(void) {
       S2Type *rt = parse_rval_unary();
       S2Type *ct = ty_usual_arith(lt, rt);
       if (lt->kind != ct->kind) {
-        /* Need to cast LHS on stack! Wait: pop LHS? Even simpler:
-           Only happens when LHS & RHS differ in width/floatness. Let's handle cleanly! */
-        long tmp_r = alloc_local_slot(8, 8);
-        /* Save RHS to tmp_r, pop LHS, cast LHS, push LHS, load RHS, cast RHS! */
-        ir_emit(IR_PUSH, 0, 0, 0);
-        /* Wait: we need &tmp_r below RHS! Let's check:
-           LHS is on stack. V0 = RHS.
-           Actually, if we cast LHS *only when needed*, how do we cast LHS on top of stack?
-           We can emit IR_CAST_V1? No! Even simpler:
-           Look at why LHS might need casting:
-           1. `double * int` -> LHS is ALREADY double! Only RHS needs casting!
-           2. `int * double` -> LHS is int, RHS is double!
-           3. `int * unsigned long` -> LHS is int (32-bit sign-extended in rax already!), RHS is ulong!
-           Wait: on x86_64/arm64, `IR_LOAD` ALREADY sign-extends `int`/`short`/`char` to 64-bit `rax`/`x0` and zero-extends `uint`/`ushort`/`uchar` to 64-bit `rax`/`x0`!!
-           So for ALL integer-to-integer promotions (`int -> long`, `int -> ulong`, `uint -> ulong`, `short -> int`), the 64-bit value on the stack is **ALREADY IDENTICAL**!
-           The ONLY case where LHS on stack truly changes bits is `int -> float/double` or `float -> double`!
-           Let's handle `int -> float/double` & `float -> double` cleanly with a 1-slot local save? Wait: to save V0 without touching stack, we'd need `&tmp` before V0.
-           WAIT A SECOND! Why not just check if `rt` is float/double by saving `nops`? No, even cleaner:
-           Add ONE helper `emit_binop_typed(lt, op, rt)` using `IR_POP_V1`? Wait: we can cast V1 in `IR_BINOP` or emit a 3-line `IR_CAST_TOS`?
-           YES!! `IR_CAST` with `c = 1` means "cast top-of-stack slot from `a` to `b`" (literally 4 lines in x64/arm64: save V0 in rdx/x2, pop rax/x0, cast, push rax/x0, restore V0 from rdx/x2)!
-           OH THAT IS SO CLEAN AND 100% BUG-FREE FOR EVERY `int + double`, `float + double`, `uint + double` CASE!! */
-        (void)tmp_r;
-        CUR_FN->nops--; /* undo the IR_PUSH above */
         ir_emit(IR_CAST, lt->kind, ct->kind, 1); /* c=1: cast top-of-stack LHS! */
       }
       emit_cast_if(rt, ct);
@@ -1333,8 +1304,12 @@ static S2Type *parse_mul(void) {
   return lt;
 }
 
-static S2Type *parse_add(void) {
-  S2Type *lt = parse_mul();
+static S2Type *parse_mul(void) {
+  return parse_mul_from(parse_rval_unary());
+}
+
+static S2Type *parse_add_from(S2Type *lt) {
+  lt = parse_mul_from(lt);
   for (;;) {
     int op = tk();
     if (op != '+' && op != '-') break;
@@ -1378,8 +1353,12 @@ static S2Type *parse_add(void) {
   return lt;
 }
 
-static S2Type *parse_shift(void) {
-  S2Type *lt = parse_add();
+static S2Type *parse_add(void) {
+  return parse_add_from(parse_rval_unary());
+}
+
+static S2Type *parse_shift_from(S2Type *lt) {
+  lt = parse_add_from(lt);
   for (;;) {
     int op = tk();
     if (op != S2TK_SHL && op != S2TK_SHR) break;
@@ -1395,8 +1374,12 @@ static S2Type *parse_shift(void) {
   return lt;
 }
 
-static S2Type *parse_rel(void) {
-  S2Type *lt = parse_shift();
+static S2Type *parse_shift(void) {
+  return parse_shift_from(parse_rval_unary());
+}
+
+static S2Type *parse_rel_from(S2Type *lt) {
+  lt = parse_shift_from(lt);
   for (;;) {
     int op = tk();
     if (op != '<' && op != '>' && op != S2TK_LE && op != S2TK_GE) break;
@@ -1414,8 +1397,12 @@ static S2Type *parse_rel(void) {
   return lt;
 }
 
-static S2Type *parse_eq(void) {
-  S2Type *lt = parse_rel();
+static S2Type *parse_rel(void) {
+  return parse_rel_from(parse_rval_unary());
+}
+
+static S2Type *parse_eq_from(S2Type *lt) {
+  lt = parse_rel_from(lt);
   for (;;) {
     int op = tk();
     if (op != S2TK_EQ && op != S2TK_NE) break;
@@ -1433,8 +1420,12 @@ static S2Type *parse_eq(void) {
   return lt;
 }
 
-static S2Type *parse_band(void) {
-  S2Type *lt = parse_eq();
+static S2Type *parse_eq(void) {
+  return parse_eq_from(parse_rval_unary());
+}
+
+static S2Type *parse_band_from(S2Type *lt) {
+  lt = parse_eq_from(lt);
   while (consume('&')) {
     S2Type *rt, *ct;
     ir_emit(IR_PUSH, 0, 0, 0);
@@ -1448,8 +1439,12 @@ static S2Type *parse_band(void) {
   return lt;
 }
 
-static S2Type *parse_bxor(void) {
-  S2Type *lt = parse_band();
+static S2Type *parse_band(void) {
+  return parse_band_from(parse_rval_unary());
+}
+
+static S2Type *parse_bxor_from(S2Type *lt) {
+  lt = parse_band_from(lt);
   while (consume('^')) {
     S2Type *rt, *ct;
     ir_emit(IR_PUSH, 0, 0, 0);
@@ -1463,8 +1458,12 @@ static S2Type *parse_bxor(void) {
   return lt;
 }
 
-static S2Type *parse_bor(void) {
-  S2Type *lt = parse_bxor();
+static S2Type *parse_bxor(void) {
+  return parse_bxor_from(parse_rval_unary());
+}
+
+static S2Type *parse_bor_from(S2Type *lt) {
+  lt = parse_bxor_from(lt);
   while (consume('|')) {
     S2Type *rt, *ct;
     ir_emit(IR_PUSH, 0, 0, 0);
@@ -1478,17 +1477,21 @@ static S2Type *parse_bor(void) {
   return lt;
 }
 
-static S2Type *parse_land(void) {
-  S2Type *lt = parse_bor();
+static S2Type *parse_bor(void) {
+  return parse_bor_from(parse_rval_unary());
+}
+
+static S2Type *parse_land_from(S2Type *lt) {
+  lt = parse_bor_from(lt);
   if (tk() != S2TK_AND) return lt;
   {
     int l_false = new_lbl();
     int l_end = new_lbl();
     while (consume(S2TK_AND)) {
-      ir_emit(IR_JZ, l_false, ty_is_flt(lt) ? 1 : 0, 0);
+      ir_emit(IR_JZ, l_false, ty_is_flt(lt) ? lt->kind : 0, 0);
       lt = parse_bor();
     }
-    ir_emit(IR_JZ, l_false, ty_is_flt(lt) ? 1 : 0, 0);
+    ir_emit(IR_JZ, l_false, ty_is_flt(lt) ? lt->kind : 0, 0);
     ir_emit(IR_IMM, 1, 0, 0);
     ir_emit(IR_JMP, l_end, 0, 0);
     ir_lbl(l_false);
@@ -1498,17 +1501,21 @@ static S2Type *parse_land(void) {
   }
 }
 
-static S2Type *parse_lor(void) {
-  S2Type *lt = parse_land();
+static S2Type *parse_land(void) {
+  return parse_land_from(parse_rval_unary());
+}
+
+static S2Type *parse_lor_from(S2Type *lt) {
+  lt = parse_land_from(lt);
   if (tk() != S2TK_OR) return lt;
   {
     int l_true = new_lbl();
     int l_end = new_lbl();
     while (consume(S2TK_OR)) {
-      ir_emit(IR_JNZ, l_true, ty_is_flt(lt) ? 1 : 0, 0);
+      ir_emit(IR_JNZ, l_true, ty_is_flt(lt) ? lt->kind : 0, 0);
       lt = parse_land();
     }
-    ir_emit(IR_JNZ, l_true, ty_is_flt(lt) ? 1 : 0, 0);
+    ir_emit(IR_JNZ, l_true, ty_is_flt(lt) ? lt->kind : 0, 0);
     ir_emit(IR_IMM, 0, 0, 0);
     ir_emit(IR_JMP, l_end, 0, 0);
     ir_lbl(l_true);
@@ -1518,17 +1525,23 @@ static S2Type *parse_lor(void) {
   }
 }
 
-static S2Type *parse_cond(void) {
-  S2Type *ct = parse_lor();
+static S2Type *parse_lor(void) {
+  return parse_lor_from(parse_rval_unary());
+}
+
+static S2Type *parse_cond(void);
+
+static S2Type *parse_cond_from(S2Type *ct) {
+  ct = parse_lor_from(ct);
   if (!consume('?')) return ct;
   {
     int l_else = new_lbl();
     int l_end = new_lbl();
     S2Type *t1, *t2, *rt;
     long nops_t1_end;
-    ir_emit(IR_JZ, l_else, ty_is_flt(ct) ? 1 : 0, 0);
+    ir_emit(IR_JZ, l_else, ty_is_flt(ct) ? ct->kind : 0, 0);
     t1 = ty_decay(s2_parse_expr());
-    nops_t1_end = CUR_FN->nops;
+    nops_t1_end = CUR_FN ? CUR_FN->nops : 0;
     ir_emit(IR_JMP, l_end, 0, 0);
     expect(':', "expected ':' in ternary expression");
     ir_lbl(l_else);
@@ -1546,8 +1559,7 @@ static S2Type *parse_cond(void) {
     } else {
       rt = ty_usual_arith(t1, t2);
       emit_cast_if(t2, rt);
-      if (t1->kind != rt->kind) {
-        /* Insert cast right before the JMP at nops_t1_end! */
+      if (t1->kind != rt->kind && CUR_FN) {
         long k;
         ir_emit(IR_NOP, 0, 0, 0);
         for (k = CUR_FN->nops - 1; k > nops_t1_end; k--) {
@@ -1564,22 +1576,17 @@ static S2Type *parse_cond(void) {
   }
 }
 
+static S2Type *parse_cond(void) {
+  return parse_cond_from(parse_rval_unary());
+}
+
 static int is_assign_op(int k) {
   return k == '=' || k == S2TK_ADDEQ || k == S2TK_SUBEQ || k == S2TK_MULEQ ||
          k == S2TK_DIVEQ || k == S2TK_MODEQ || k == S2TK_ANDEQ || k == S2TK_OREQ ||
          k == S2TK_XOREQ || k == S2TK_SHLEQ || k == S2TK_SHREQ;
 }
 
-static S2Type *parse_assign(void) {
-  /* Save position & nops so we can parse LHS as lvalue only if followed by assign op! */
-  long save_pos = G_POS;
-  long save_ops = CUR_FN ? CUR_FN->nops : 0;
-  long save_ro = G_RODATA.len;
-  long save_frame = CUR_FRAME;
-  int lv = 0;
-  S2Field *bf = NULL;
-  S2Type *lt = parse_unary(&lv, &bf);
-
+static S2Type *parse_assign_from(S2Type *lt, int lv, S2Field *bf) {
   if (lv && is_assign_op(tk())) {
     int op = adv()->kind;
     if (op == '=') {
@@ -1595,7 +1602,6 @@ static S2Type *parse_assign(void) {
       }
       return lt;
     } else {
-      /* Compound assignment: `lhs op= rhs` */
       int bop = '+';
       S2Type *rt, *ct;
       if (op == S2TK_ADDEQ) bop = '+';
@@ -1609,9 +1615,9 @@ static S2Type *parse_assign(void) {
       else if (op == S2TK_SHLEQ) bop = S2TK_SHL;
       else if (op == S2TK_SHREQ) bop = S2TK_SHR;
 
-      ir_emit(IR_PUSH, 0, 0, 0); /* push addr for final store */
-      emit_rval_load(lt, bf);    /* V0 = old lhs val */
-      ir_emit(IR_PUSH, 0, 0, 0); /* push old lhs val */
+      ir_emit(IR_PUSH, 0, 0, 0);
+      emit_rval_load(lt, bf);
+      ir_emit(IR_PUSH, 0, 0, 0);
       rt = parse_assign();
       if ((bop == '+' || bop == '-') && lt->kind == TY_PTR) {
         long sz = ty_size(lt->base);
@@ -1637,12 +1643,24 @@ static S2Type *parse_assign(void) {
     }
   }
 
-  /* Not an assignment: rewind cleanly and parse conditional expression */
-  G_POS = save_pos;
-  if (CUR_FN) CUR_FN->nops = save_ops;
-  G_RODATA.len = save_ro;
-  CUR_FRAME = save_frame;
-  return parse_cond();
+  /* Not an assignment: convert already-parsed unary LHS to rval with ZERO backtracking! */
+  if (lv) emit_rval_load(lt, bf);
+  return parse_cond_from(ty_decay(lt));
+}
+
+static S2Type *parse_assign(void) {
+  int lv = 0;
+  S2Field *bf = NULL;
+  S2Type *lt;
+  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {
+    s2_die("expression nesting too deep");
+    G_PARSE_DEPTH--;
+    return S2T_INT;
+  }
+  lt = parse_unary(&lv, &bf);
+  lt = parse_assign_from(lt, lv, bf);
+  G_PARSE_DEPTH--;
+  return lt;
 }
 
 static S2Type *s2_parse_expr(void) {
@@ -2366,6 +2384,7 @@ void parse_translation_unit(void) {
         fn->name = s2_strdup(nm);
         fn->type = dt;
         fn->is_vararg = dt->is_vararg;
+        fn->is_rt = G_WEAK_DEFS ? 1 : 0;
 
         CUR_FN = fn;
         CUR_FRAME = 0;

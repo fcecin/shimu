@@ -69,10 +69,10 @@ static void w_i64_c(S2Buf *b, s2_i64 v) {
   w_sleb(b, v);
 }
 
-static void w_lget(S2Buf *b, long idx) { buf_b(b, 0x20); w_uleb(b, (s2_u64)idx); }
-static void w_lset(S2Buf *b, long idx) { buf_b(b, 0x21); w_uleb(b, (s2_u64)idx); }
-static void w_gget(S2Buf *b, long idx) { buf_b(b, 0x23); w_uleb(b, (s2_u64)idx); }
-static void w_gset(S2Buf *b, long idx) { buf_b(b, 0x24); w_uleb(b, (s2_u64)idx); }
+static void s2w_lget(S2Buf *b, long idx) { buf_b(b, 0x20); w_uleb(b, (s2_u64)idx); }
+static void s2w_lset(S2Buf *b, long idx) { buf_b(b, 0x21); w_uleb(b, (s2_u64)idx); }
+static void s2w_gget(S2Buf *b, long idx) { buf_b(b, 0x23); w_uleb(b, (s2_u64)idx); }
+static void s2w_gset(S2Buf *b, long idx) { buf_b(b, 0x24); w_uleb(b, (s2_u64)idx); }
 
 static void w_memop(S2Buf *b, int op, long off) {
   buf_b(b, op);
@@ -282,13 +282,13 @@ static void w_load_tos(S2Buf *b, int tyk) {
 /* Emit store of i64 value in loc_val into i32 address on stack (does NOT alter loc_val except TY_BOOL norm) */
 static void w_store_val(S2Buf *b, long loc_addr_i64, int tyk) {
   if (tyk == TY_BOOL) {
-    w_lget(b, W_LOC_V0);
+    s2w_lget(b, W_LOC_V0);
     w_canon_tos(b, TY_BOOL);
-    w_lset(b, W_LOC_V0);
+    s2w_lset(b, W_LOC_V0);
   }
-  w_lget(b, loc_addr_i64);
+  s2w_lget(b, loc_addr_i64);
   buf_b(b, 0xA7); /* i32.wrap_i64 */
-  w_lget(b, W_LOC_V0);
+  s2w_lget(b, W_LOC_V0);
   switch (tyk) {
   case TY_BOOL:
   case TY_CHAR:
@@ -312,7 +312,7 @@ static void w_store_val(S2Buf *b, long loc_addr_i64, int tyk) {
 static void w_cast_loc(S2Buf *b, long loc, int from, int to) {
   if (to == TY_VOID || from == to) return;
   if (to == TY_BOOL) {
-    w_lget(b, loc);
+    s2w_lget(b, loc);
     if (from == TY_FLOAT) {
       buf_b(b, 0xA7); /* i32.wrap_i64 */
       buf_b(b, 0xBE); /* f32.reinterpret_i32 */
@@ -327,11 +327,11 @@ static void w_cast_loc(S2Buf *b, long loc, int from, int to) {
     } else {
       w_canon_tos(b, TY_BOOL);
     }
-    w_lset(b, loc);
+    s2w_lset(b, loc);
     return;
   }
   if (w_is_flt(from) && w_is_flt(to)) {
-    w_lget(b, loc);
+    s2w_lget(b, loc);
     if (from == TY_FLOAT && to == TY_DOUBLE) {
       buf_b(b, 0xA7); /* i32.wrap_i64 */
       buf_b(b, 0xBE); /* f32.reinterpret_i32 */
@@ -343,12 +343,12 @@ static void w_cast_loc(S2Buf *b, long loc, int from, int to) {
       buf_b(b, 0xBC); /* i32.reinterpret_f32 */
       buf_b(b, 0xAD); /* i64.extend_i32_u */
     }
-    w_lset(b, loc);
+    s2w_lset(b, loc);
     return;
   }
   if (!w_is_flt(from) && w_is_flt(to)) {
     int isu = w_is_u(from);
-    w_lget(b, loc);
+    s2w_lget(b, loc);
     if (to == TY_FLOAT) {
       buf_b(b, isu ? 0xB5 : 0xB4); /* f32.convert_i64_u / _s */
       buf_b(b, 0xBC); /* i32.reinterpret_f32 */
@@ -357,12 +357,12 @@ static void w_cast_loc(S2Buf *b, long loc, int from, int to) {
       buf_b(b, isu ? 0xBA : 0xB9); /* f64.convert_i64_u / _s */
       buf_b(b, 0xBD); /* i64.reinterpret_f64 */
     }
-    w_lset(b, loc);
+    s2w_lset(b, loc);
     return;
   }
   if (w_is_flt(from) && !w_is_flt(to)) {
     int isu = (to == TY_ULONG);
-    w_lget(b, loc);
+    s2w_lget(b, loc);
     if (from == TY_FLOAT) {
       buf_b(b, 0xA7); /* i32.wrap_i64 */
       buf_b(b, 0xBE); /* f32.reinterpret_i32 */
@@ -372,28 +372,28 @@ static void w_cast_loc(S2Buf *b, long loc, int from, int to) {
       buf_b(b, 0xFC); buf_b(b, isu ? 0x07 : 0x06); /* i64.trunc_sat_f64_u / _s */
     }
     w_canon_tos(b, to);
-    w_lset(b, loc);
+    s2w_lset(b, loc);
     return;
   }
   /* Int/Ptr -> Int/Ptr */
-  w_lget(b, loc);
+  s2w_lget(b, loc);
   w_canon_tos(b, to);
-  w_lset(b, loc);
+  s2w_lset(b, loc);
 }
 
 /* Emit binary op: LHS in W_LOC_V1, RHS in W_LOC_V0 -> result in W_LOC_V0 */
 static void w_binop(S2Buf *b, int op, int tyk, s2_i64 scale_lhs) {
   if (scale_lhs != 0 && op == '+') {
-    w_lget(b, W_LOC_V1);
+    s2w_lget(b, W_LOC_V1);
     w_i64_c(b, scale_lhs);
     buf_b(b, 0x7E); /* i64.mul */
-    w_lset(b, W_LOC_V1);
+    s2w_lset(b, W_LOC_V1);
   }
   if (w_is_flt(tyk)) {
     int isf = (tyk == TY_FLOAT);
-    w_lget(b, W_LOC_V1);
+    s2w_lget(b, W_LOC_V1);
     if (isf) { buf_b(b, 0xA7); buf_b(b, 0xBE); } else { buf_b(b, 0xBF); }
-    w_lget(b, W_LOC_V0);
+    s2w_lget(b, W_LOC_V0);
     if (isf) { buf_b(b, 0xA7); buf_b(b, 0xBE); } else { buf_b(b, 0xBF); }
     if (op == '+' || op == '-' || op == '*' || op == '/') {
       if (isf) {
@@ -410,7 +410,7 @@ static void w_binop(S2Buf *b, int op, int tyk, s2_i64 scale_lhs) {
         else buf_b(b, 0xA3);
         buf_b(b, 0xBD); /* i64.reinterpret_f64 */
       }
-      w_lset(b, W_LOC_V0);
+      s2w_lset(b, W_LOC_V0);
       return;
     }
     /* Float/Double comparisons -> i32 -> i64 */
@@ -430,7 +430,7 @@ static void w_binop(S2Buf *b, int op, int tyk, s2_i64 scale_lhs) {
       else if (op == S2TK_GE) buf_b(b, 0x66);
     }
     buf_b(b, 0xAD); /* i64.extend_i32_u */
-    w_lset(b, W_LOC_V0);
+    s2w_lset(b, W_LOC_V0);
     return;
   }
 
@@ -439,25 +439,25 @@ static void w_binop(S2Buf *b, int op, int tyk, s2_i64 scale_lhs) {
     int is64 = w_is_64(tyk);
     if (op == S2TK_SHL || op == S2TK_SHR) {
       if (is64) {
-        w_lget(b, W_LOC_V1);
-        w_lget(b, W_LOC_V0);
+        s2w_lget(b, W_LOC_V1);
+        s2w_lget(b, W_LOC_V0);
         if (op == S2TK_SHL) buf_b(b, 0x86);
         else buf_b(b, isu ? 0x88 : 0x87);
       } else {
         /* 32-bit shifts use i32 ops so shift count masks by 31 (matches x64/arm64) */
-        w_lget(b, W_LOC_V1); buf_b(b, 0xA7);
-        w_lget(b, W_LOC_V0); buf_b(b, 0xA7);
+        s2w_lget(b, W_LOC_V1); buf_b(b, 0xA7);
+        s2w_lget(b, W_LOC_V0); buf_b(b, 0xA7);
         if (op == S2TK_SHL) buf_b(b, 0x74);
         else buf_b(b, isu ? 0x76 : 0x75);
         buf_b(b, isu ? 0xAD : 0xAC);
         w_canon_tos(b, tyk);
       }
-      w_lset(b, W_LOC_V0);
+      s2w_lset(b, W_LOC_V0);
       return;
     }
 
-    w_lget(b, W_LOC_V1);
-    w_lget(b, W_LOC_V0);
+    s2w_lget(b, W_LOC_V1);
+    s2w_lget(b, W_LOC_V0);
     switch (op) {
     case '+': buf_b(b, 0x7C); if (!is64) w_canon_tos(b, tyk); break;
     case '-': buf_b(b, 0x7D); if (!is64) w_canon_tos(b, tyk); break;
@@ -481,7 +481,7 @@ static void w_binop(S2Buf *b, int op, int tyk, s2_i64 scale_lhs) {
     case S2TK_GE: buf_b(b, isu ? 0x5A : 0x59); buf_b(b, 0xAD); break;
     default:      buf_b(b, 0x1A); buf_b(b, 0x1A); w_i64_c(b, 0); break;
     }
-    w_lset(b, W_LOC_V0);
+    s2w_lset(b, W_LOC_V0);
   }
 }
 
@@ -489,67 +489,67 @@ static void w_binop(S2Buf *b, int op, int tyk, s2_i64 scale_lhs) {
 static void w_unop(S2Buf *b, int uop, int tyk) {
   if (uop == UOP_NEG) {
     if (tyk == TY_FLOAT) {
-      w_lget(b, W_LOC_V0);
+      s2w_lget(b, W_LOC_V0);
       w_i64_c(b, (s2_i64)0x80000000UL);
       buf_b(b, 0x85); /* i64.xor */
-      w_lset(b, W_LOC_V0);
+      s2w_lset(b, W_LOC_V0);
     } else if (tyk == TY_DOUBLE) {
-      w_lget(b, W_LOC_V0);
+      s2w_lget(b, W_LOC_V0);
       w_i64_c(b, (s2_i64)S2_U64_C(0x80000000UL, 0UL));
       buf_b(b, 0x85); /* i64.xor */
-      w_lset(b, W_LOC_V0);
+      s2w_lset(b, W_LOC_V0);
     } else {
       w_i64_c(b, 0);
-      w_lget(b, W_LOC_V0);
+      s2w_lget(b, W_LOC_V0);
       buf_b(b, 0x7D); /* i64.sub */
       w_canon_tos(b, tyk);
-      w_lset(b, W_LOC_V0);
+      s2w_lset(b, W_LOC_V0);
     }
   } else if (uop == UOP_BITNOT) {
-    w_lget(b, W_LOC_V0);
+    s2w_lget(b, W_LOC_V0);
     w_i64_c(b, -1);
     buf_b(b, 0x85); /* i64.xor */
     w_canon_tos(b, tyk);
-    w_lset(b, W_LOC_V0);
+    s2w_lset(b, W_LOC_V0);
   } else if (uop == UOP_LNOT) {
     if (tyk == TY_FLOAT) {
-      w_lget(b, W_LOC_V0); buf_b(b, 0xA7); buf_b(b, 0xBE);
+      s2w_lget(b, W_LOC_V0); buf_b(b, 0xA7); buf_b(b, 0xBE);
       buf_b(b, 0x43); buf_u32(b, 0UL);
       buf_b(b, 0x5B); /* f32.eq 0.0 */
       buf_b(b, 0xAD);
     } else if (tyk == TY_DOUBLE) {
-      w_lget(b, W_LOC_V0); buf_b(b, 0xBF);
+      s2w_lget(b, W_LOC_V0); buf_b(b, 0xBF);
       buf_b(b, 0x44); buf_u64(b, (s2_u64)0);
       buf_b(b, 0x61); /* f64.eq 0.0 */
       buf_b(b, 0xAD);
     } else {
-      w_lget(b, W_LOC_V0);
+      s2w_lget(b, W_LOC_V0);
       buf_b(b, 0x50); /* i64.eqz */
       buf_b(b, 0xAD);
     }
-    w_lset(b, W_LOC_V0);
+    s2w_lset(b, W_LOC_V0);
   } else if (uop == UOP_BSWAP32) {
     /* ((x & 0xFF)<<24) | ((x & 0xFF00)<<8) | ((x>>8)&0xFF00) | ((x>>24)&0xFF) */
-    w_lget(b, W_LOC_V0); w_i64_c(b, 0xFFL); buf_b(b, 0x83); w_i64_c(b, 24); buf_b(b, 0x86);
-    w_lget(b, W_LOC_V0); w_i64_c(b, 0xFF00L); buf_b(b, 0x83); w_i64_c(b, 8); buf_b(b, 0x86);
+    s2w_lget(b, W_LOC_V0); w_i64_c(b, 0xFFL); buf_b(b, 0x83); w_i64_c(b, 24); buf_b(b, 0x86);
+    s2w_lget(b, W_LOC_V0); w_i64_c(b, 0xFF00L); buf_b(b, 0x83); w_i64_c(b, 8); buf_b(b, 0x86);
     buf_b(b, 0x84);
-    w_lget(b, W_LOC_V0); w_i64_c(b, 8); buf_b(b, 0x88); w_i64_c(b, 0xFF00L); buf_b(b, 0x83);
+    s2w_lget(b, W_LOC_V0); w_i64_c(b, 8); buf_b(b, 0x88); w_i64_c(b, 0xFF00L); buf_b(b, 0x83);
     buf_b(b, 0x84);
-    w_lget(b, W_LOC_V0); w_i64_c(b, 24); buf_b(b, 0x88); w_i64_c(b, 0xFFL); buf_b(b, 0x83);
+    s2w_lget(b, W_LOC_V0); w_i64_c(b, 24); buf_b(b, 0x88); w_i64_c(b, 0xFFL); buf_b(b, 0x83);
     buf_b(b, 0x84);
     w_canon_tos(b, TY_UINT);
-    w_lset(b, W_LOC_V0);
+    s2w_lset(b, W_LOC_V0);
   } else if (uop == UOP_BSWAP64) {
     int bi;
     w_i64_c(b, 0);
     for (bi = 0; bi < 8; bi++) {
-      w_lget(b, W_LOC_V0);
+      s2w_lget(b, W_LOC_V0);
       if (bi > 0) { w_i64_c(b, bi * 8); buf_b(b, 0x88); }
       w_i64_c(b, 0xFFL); buf_b(b, 0x83);
       if (7 - bi > 0) { w_i64_c(b, (7 - bi) * 8); buf_b(b, 0x86); }
       buf_b(b, 0x84);
     }
-    w_lset(b, W_LOC_V0);
+    s2w_lset(b, W_LOC_V0);
   }
 }
 
@@ -573,16 +573,16 @@ static void w_emit_truthy(S2Buf *b, int is_flt) {
     /* Both float (-0.0f = 0x80000000) and double (-0.0 = 0x8000000000000000):
      * check (is_flt == TY_FLOAT) vs double cleanly! */
     if (is_flt == TY_FLOAT) {
-      w_lget(b, W_LOC_V0); buf_b(b, 0xA7); buf_b(b, 0xBE);
+      s2w_lget(b, W_LOC_V0); buf_b(b, 0xA7); buf_b(b, 0xBE);
       buf_b(b, 0x43); buf_u32(b, 0UL);
       buf_b(b, 0x5C); /* f32.ne */
     } else {
-      w_lget(b, W_LOC_V0); buf_b(b, 0xBF);
+      s2w_lget(b, W_LOC_V0); buf_b(b, 0xBF);
       buf_b(b, 0x44); buf_u64(b, (s2_u64)0);
       buf_b(b, 0x62); /* f64.ne */
     }
   } else {
-    w_lget(b, W_LOC_V0);
+    s2w_lget(b, W_LOC_V0);
     w_i64_c(b, 0);
     buf_b(b, 0x52); /* i64.ne */
   }
@@ -610,20 +610,20 @@ static void w_emit_block(S2WasmFnCtx *fc, S2Buf *b, long bi, long loop_depth, in
 
     case IR_IMM:
       w_i64_c(b, o->a);
-      w_lset(b, W_LOC_V0);
+      s2w_lset(b, W_LOC_V0);
       break;
 
     case IR_LEA_LOCAL:
-      w_lget(b, W_LOC_FP);
+      s2w_lget(b, W_LOC_FP);
       w_i32_c(b, o->a);
       buf_b(b, 0x6A); /* i32.add */
       buf_b(b, 0xAD); /* i64.extend_i32_u */
-      w_lset(b, W_LOC_V0);
+      s2w_lset(b, W_LOC_V0);
       break;
 
     case IR_LEA_RO:
       w_i64_c(b, (s2_i64)(m->ro_base + (long)o->a));
-      w_lset(b, W_LOC_V0);
+      s2w_lset(b, W_LOC_V0);
       break;
 
     case IR_LEA_GLOBAL: {
@@ -639,7 +639,7 @@ static void w_emit_block(S2WasmFnCtx *fc, S2Buf *b, long bi, long loop_depth, in
         addr = m->da_base + g->off + (long)o->b;
       }
       w_i64_c(b, (s2_i64)addr);
-      w_lset(b, W_LOC_V0);
+      s2w_lset(b, W_LOC_V0);
       break;
     }
 
@@ -653,15 +653,15 @@ static void w_emit_block(S2WasmFnCtx *fc, S2Buf *b, long bi, long loop_depth, in
         s2_die2("undefined function pointer in wasm32: ", g->name);
       }
       w_i64_c(b, (s2_i64)slot);
-      w_lset(b, W_LOC_V0);
+      s2w_lset(b, W_LOC_V0);
       break;
     }
 
     case IR_LOAD:
-      w_lget(b, W_LOC_V0);
+      s2w_lget(b, W_LOC_V0);
       buf_b(b, 0xA7); /* i32.wrap_i64 */
       w_load_tos(b, (int)o->a);
-      w_lset(b, W_LOC_V0);
+      s2w_lset(b, W_LOC_V0);
       break;
 
     case IR_STORE:
@@ -671,23 +671,23 @@ static void w_emit_block(S2WasmFnCtx *fc, S2Buf *b, long bi, long loop_depth, in
 
     case IR_MEMCPY:
       d--;
-      w_lget(b, W_LOC_S0 + d);
+      s2w_lget(b, W_LOC_S0 + d);
       buf_b(b, 0xA7);
-      w_lset(b, W_LOC_TMPI);
+      s2w_lset(b, W_LOC_TMPI);
       if (o->a > 0) {
-        w_lget(b, W_LOC_TMPI);
-        w_lget(b, W_LOC_V0); buf_b(b, 0xA7);
+        s2w_lget(b, W_LOC_TMPI);
+        s2w_lget(b, W_LOC_V0); buf_b(b, 0xA7);
         w_i32_c(b, o->a);
         buf_b(b, 0xFC); buf_b(b, 0x0A); buf_b(b, 0x00); buf_b(b, 0x00); /* memory.copy */
       }
-      w_lget(b, W_LOC_TMPI);
+      s2w_lget(b, W_LOC_TMPI);
       buf_b(b, 0xAD);
-      w_lset(b, W_LOC_V0);
+      s2w_lset(b, W_LOC_V0);
       break;
 
     case IR_ZERO:
       if (o->a > 0) {
-        w_lget(b, W_LOC_V0); buf_b(b, 0xA7);
+        s2w_lget(b, W_LOC_V0); buf_b(b, 0xA7);
         w_i32_c(b, 0);
         w_i32_c(b, o->a);
         buf_b(b, 0xFC); buf_b(b, 0x0B); buf_b(b, 0x00); /* memory.fill */
@@ -695,21 +695,21 @@ static void w_emit_block(S2WasmFnCtx *fc, S2Buf *b, long bi, long loop_depth, in
       break;
 
     case IR_PUSH:
-      w_lget(b, W_LOC_V0);
-      w_lset(b, W_LOC_S0 + d);
+      s2w_lget(b, W_LOC_V0);
+      s2w_lset(b, W_LOC_S0 + d);
       d++;
       break;
 
     case IR_POP_V1:
       d--;
-      w_lget(b, W_LOC_S0 + d);
-      w_lset(b, W_LOC_V1);
+      s2w_lget(b, W_LOC_S0 + d);
+      s2w_lset(b, W_LOC_V1);
       break;
 
     case IR_BINOP:
       d--;
-      w_lget(b, W_LOC_S0 + d);
-      w_lset(b, W_LOC_V1);
+      s2w_lget(b, W_LOC_S0 + d);
+      s2w_lset(b, W_LOC_V1);
       w_binop(b, (int)o->a, (int)o->b, o->c);
       break;
 
@@ -727,7 +727,7 @@ static void w_emit_block(S2WasmFnCtx *fc, S2Buf *b, long bi, long loop_depth, in
       long tgt = fc->lbl_blk[o->a];
       if (tgt < 0) { buf_b(b, 0x00); terminated = 1; break; }
       w_i32_c(b, tgt);
-      w_lset(b, W_LOC_PC);
+      s2w_lset(b, W_LOC_PC);
       buf_b(b, 0x0C); w_uleb(b, (s2_u64)loop_depth);
       terminated = 1;
       break;
@@ -746,7 +746,7 @@ static void w_emit_block(S2WasmFnCtx *fc, S2Buf *b, long bi, long loop_depth, in
       w_i32_c(b, (o->op == IR_JNZ) ? fall : tgt);
       w_emit_truthy(b, (int)o->b);
       buf_b(b, 0x1B); /* select */
-      w_lset(b, W_LOC_PC);
+      s2w_lset(b, W_LOC_PC);
       buf_b(b, 0x0C); w_uleb(b, (s2_u64)loop_depth);
       terminated = 1;
       break;
@@ -763,27 +763,27 @@ static void w_emit_block(S2WasmFnCtx *fc, S2Buf *b, long bi, long loop_depth, in
       if (strcmp(g->name, "__wasm_memory_size") == 0) {
         buf_b(b, 0x3F); buf_b(b, 0x00); /* memory.size 0 */
         buf_b(b, 0xAD);
-        w_lset(b, W_LOC_V0);
+        s2w_lset(b, W_LOC_V0);
         break;
       }
       if (strcmp(g->name, "__wasm_memory_grow") == 0) {
-        if (na >= 1) { w_lget(b, W_LOC_S0 + base_d); buf_b(b, 0xA7); }
+        if (na >= 1) { s2w_lget(b, W_LOC_S0 + base_d); buf_b(b, 0xA7); }
         else { w_i32_c(b, 0); }
         buf_b(b, 0x40); buf_b(b, 0x00); /* memory.grow 0 */
         buf_b(b, 0xAC); /* i64.extend_i32_s (-1 on failure!) */
-        w_lset(b, W_LOC_V0);
+        s2w_lset(b, W_LOC_V0);
         break;
       }
       if (strcmp(g->name, "__wasm_heap_base") == 0) {
-        w_gget(b, 1); /* $heap */
+        s2w_gget(b, 1); /* $heap */
         buf_b(b, 0xAD);
-        w_lset(b, W_LOC_V0);
+        s2w_lset(b, W_LOC_V0);
         break;
       }
       /* Store arguments into outgoing shadow stack [$sp + 8*k] */
       for (k = 0; k < na; k++) {
-        w_gget(b, 0); /* $sp */
-        w_lget(b, W_LOC_S0 + base_d + k);
+        s2w_gget(b, 0); /* $sp */
+        s2w_lget(b, W_LOC_S0 + base_d + k);
         w_memop(b, 0x37, (long)k * 8L); /* i64.store offset=8*k */
       }
       if (g->is_defined && g->fn_idx >= 0) {
@@ -798,11 +798,11 @@ static void w_emit_block(S2WasmFnCtx *fc, S2Buf *b, long bi, long loop_depth, in
           w_i64_c(b, 0);
         }
       }
-      w_lset(b, W_LOC_V0);
+      s2w_lset(b, W_LOC_V0);
       if (cs->ret_kind != TY_VOID && cs->ret_kind != TY_FLOAT && cs->ret_kind != TY_DOUBLE) {
-        w_lget(b, W_LOC_V0);
+        s2w_lget(b, W_LOC_V0);
         w_canon_tos(b, cs->ret_kind);
-        w_lset(b, W_LOC_V0);
+        s2w_lset(b, W_LOC_V0);
       }
       break;
     }
@@ -814,68 +814,68 @@ static void w_emit_block(S2WasmFnCtx *fc, S2Buf *b, long bi, long loop_depth, in
       int k;
       d = fp_slot;
       for (k = 0; k < na; k++) {
-        w_gget(b, 0);
-        w_lget(b, W_LOC_S0 + fp_slot + 1 + k);
+        s2w_gget(b, 0);
+        s2w_lget(b, W_LOC_S0 + fp_slot + 1 + k);
         w_memop(b, 0x37, (long)k * 8L);
       }
-      w_lget(b, W_LOC_S0 + fp_slot);
+      s2w_lget(b, W_LOC_S0 + fp_slot);
       buf_b(b, 0xA7); /* i32 table index */
       buf_b(b, 0x11); w_uleb(b, (s2_u64)m->type_internal); buf_b(b, 0x00); /* call_indirect */
-      w_lset(b, W_LOC_V0);
+      s2w_lset(b, W_LOC_V0);
       if (cs->ret_kind != TY_VOID && cs->ret_kind != TY_FLOAT && cs->ret_kind != TY_DOUBLE) {
-        w_lget(b, W_LOC_V0);
+        s2w_lget(b, W_LOC_V0);
         w_canon_tos(b, cs->ret_kind);
-        w_lset(b, W_LOC_V0);
+        s2w_lset(b, W_LOC_V0);
       }
       break;
     }
 
     case IR_RET:
-      w_lget(b, W_LOC_FP);
-      w_gset(b, 0); /* restore $sp */
-      w_lget(b, W_LOC_V0);
+      s2w_lget(b, W_LOC_FP);
+      s2w_gset(b, 0); /* restore $sp */
+      s2w_lget(b, W_LOC_V0);
       buf_b(b, 0x0F); /* return */
       terminated = 1;
       break;
 
     case IR_VA_START:
       /* *(i32*)V0 = $fp + 8 * fn->nparams */
-      w_lget(b, W_LOC_V0); buf_b(b, 0xA7);
-      w_lget(b, W_LOC_FP);
+      s2w_lget(b, W_LOC_V0); buf_b(b, 0xA7);
+      s2w_lget(b, W_LOC_FP);
       if (fn->nparams > 0) { w_i32_c(b, (s2_i64)fn->nparams * 8); buf_b(b, 0x6A); }
       w_memop(b, 0x36, 0); /* i32.store */
       break;
 
     case IR_VA_COPY:
       d--;
-      w_lget(b, W_LOC_S0 + d); buf_b(b, 0xA7);
-      w_lget(b, W_LOC_V0); buf_b(b, 0xA7);
+      s2w_lget(b, W_LOC_S0 + d); buf_b(b, 0xA7);
+      s2w_lget(b, W_LOC_V0); buf_b(b, 0xA7);
       w_memop(b, 0x28, 0); /* i32.load */
       w_memop(b, 0x36, 0); /* i32.store */
       break;
 
     case IR_VA_ARG:
       /* ap_addr = (i32)V0; p = *(i32*)ap_addr; *(i32*)ap_addr = p + 8; V0 = load(p, a) */
-      w_lget(b, W_LOC_V0); buf_b(b, 0xA7);
+      s2w_lget(b, W_LOC_V0); buf_b(b, 0xA7);
       w_memop(b, 0x28, 0); /* i32.load -> p */
-      w_lset(b, W_LOC_TMPI);
-      w_lget(b, W_LOC_V0); buf_b(b, 0xA7);
-      w_lget(b, W_LOC_TMPI);
+      s2w_lset(b, W_LOC_TMPI);
+      s2w_lget(b, W_LOC_V0); buf_b(b, 0xA7);
+      s2w_lget(b, W_LOC_TMPI);
       w_i32_c(b, 8);
       buf_b(b, 0x6A);
       w_memop(b, 0x36, 0); /* i32.store */
-      w_lget(b, W_LOC_TMPI);
+      s2w_lget(b, W_LOC_TMPI);
       w_load_tos(b, (int)o->a);
-      w_lset(b, W_LOC_V0);
+      s2w_lset(b, W_LOC_V0);
       break;
 
     case IR_BF_LOAD: {
       long shl_n = 64L - (long)o->a - (long)o->b;
       long shr_n = 64L - (long)o->b;
-      w_lget(b, W_LOC_V0);
+      s2w_lget(b, W_LOC_V0);
       if (shl_n > 0) { w_i64_c(b, shl_n); buf_b(b, 0x86); }
       if (shr_n > 0) { w_i64_c(b, shr_n); buf_b(b, o->c ? 0x87 : 0x88); }
-      w_lset(b, W_LOC_V0);
+      s2w_lset(b, W_LOC_V0);
       break;
     }
 
@@ -886,22 +886,22 @@ static void w_emit_block(S2WasmFnCtx *fc, S2Buf *b, long bi, long loop_depth, in
       s2_u64 mask = (bit_w >= 64) ? ~(s2_u64)0 : ((((s2_u64)1) << bit_w) - (s2_u64)1);
       d--;
       /* Load existing storage unit into W_LOC_V1 */
-      w_lget(b, W_LOC_S0 + d); buf_b(b, 0xA7);
-      w_lset(b, W_LOC_TMPI);
-      w_lget(b, W_LOC_TMPI);
+      s2w_lget(b, W_LOC_S0 + d); buf_b(b, 0xA7);
+      s2w_lset(b, W_LOC_TMPI);
+      s2w_lget(b, W_LOC_TMPI);
       w_load_tos(b, sty);
       w_i64_c(b, (s2_i64)(~(mask << bit_off)));
       buf_b(b, 0x83); /* i64.and */
       /* Insert masked V0 */
-      w_lget(b, W_LOC_V0);
+      s2w_lget(b, W_LOC_V0);
       w_i64_c(b, (s2_i64)mask);
       buf_b(b, 0x83);
       if (bit_off > 0) { w_i64_c(b, bit_off); buf_b(b, 0x86); }
       buf_b(b, 0x84); /* i64.or */
-      w_lset(b, W_LOC_T64);
+      s2w_lset(b, W_LOC_T64);
       /* Store merged storage unit back */
-      w_lget(b, W_LOC_TMPI);
-      w_lget(b, W_LOC_T64);
+      s2w_lget(b, W_LOC_TMPI);
+      s2w_lget(b, W_LOC_T64);
       switch (sty) {
       case TY_BOOL:
       case TY_CHAR:
@@ -913,12 +913,12 @@ static void w_emit_block(S2WasmFnCtx *fc, S2Buf *b, long bi, long loop_depth, in
       default:        w_memop(b, 0x37, 0); break;
       }
       /* Leave canonicalized field value in V0 */
-      w_lget(b, W_LOC_V0);
+      s2w_lget(b, W_LOC_V0);
       if (64 - bit_w > 0) {
         w_i64_c(b, 64 - bit_w); buf_b(b, 0x86);
         w_i64_c(b, 64 - bit_w); buf_b(b, w_is_u(sty) ? 0x88 : 0x87);
       }
-      w_lset(b, W_LOC_V0);
+      s2w_lset(b, W_LOC_V0);
       break;
     }
 
@@ -931,18 +931,18 @@ static void w_emit_block(S2WasmFnCtx *fc, S2Buf *b, long bi, long loop_depth, in
     if (in_loop) {
       if (bi + 1 < fc->nb) {
         w_i32_c(b, bi + 1);
-        w_lset(b, W_LOC_PC);
+        s2w_lset(b, W_LOC_PC);
         buf_b(b, 0x0C); w_uleb(b, (s2_u64)loop_depth);
       } else {
-        w_lget(b, W_LOC_FP);
-        w_gset(b, 0);
-        w_lget(b, W_LOC_V0);
+        s2w_lget(b, W_LOC_FP);
+        s2w_gset(b, 0);
+        s2w_lget(b, W_LOC_V0);
         buf_b(b, 0x0F);
       }
     } else {
-      w_lget(b, W_LOC_FP);
-      w_gset(b, 0);
-      w_lget(b, W_LOC_V0);
+      s2w_lget(b, W_LOC_FP);
+      s2w_gset(b, 0);
+      s2w_lget(b, W_LOC_V0);
       buf_b(b, 0x0F);
     }
   }
@@ -965,7 +965,7 @@ static void w_emit_cfg_range(S2WasmFnCtx *fc, S2Buf *b, long lo, long hi, long l
     for (k = 0; k < cnt; k++) {
       buf_b(b, 0x02); buf_b(b, 0x40); /* block (void) */
     }
-    w_lget(b, W_LOC_PC);
+    s2w_lget(b, W_LOC_PC);
     if (lo > 0) { w_i32_c(b, lo); buf_b(b, 0x6B); /* i32.sub */ }
     buf_b(b, 0x0E); /* br_table */
     w_uleb(b, (s2_u64)cnt);
@@ -979,7 +979,7 @@ static void w_emit_cfg_range(S2WasmFnCtx *fc, S2Buf *b, long lo, long hi, long l
   }
   {
     long mid = lo + cnt / 2;
-    w_lget(b, W_LOC_PC);
+    s2w_lget(b, W_LOC_PC);
     w_i32_c(b, mid);
     buf_b(b, 0x49); /* i32.lt_u */
     buf_b(b, 0x04); buf_b(b, 0x40); /* if (void) */
@@ -1114,19 +1114,19 @@ static void wasm_emit_func_body(S2WasmMod *m, S2Func *fn, S2Buf *out) {
   /* Emit prologue */
   frame_tot = fn->frame_sz + fc.max_out_args * 8L;
   if (frame_tot % 16L != 0) frame_tot += (16L - (frame_tot % 16L));
-  w_gget(&code, 0);
-  w_lset(&code, W_LOC_FP);
+  s2w_gget(&code, 0);
+  s2w_lset(&code, W_LOC_FP);
   if (frame_tot > 0) {
-    w_lget(&code, W_LOC_FP);
+    s2w_lget(&code, W_LOC_FP);
     w_i32_c(&code, frame_tot);
     buf_b(&code, 0x6B); /* i32.sub */
-    w_gset(&code, 0);
+    s2w_gset(&code, 0);
   }
   for (i = 0; i < fn->nparams; i++) {
-    w_lget(&code, W_LOC_FP);
+    s2w_lget(&code, W_LOC_FP);
     w_i32_c(&code, fn->param_offs[i]);
     buf_b(&code, 0x6A); /* i32.add */
-    w_lget(&code, W_LOC_FP);
+    s2w_lget(&code, W_LOC_FP);
     w_memop(&code, 0x29, i * 8L); /* i64.load offset=8*i */
     w_memop(&code, 0x37, 0);      /* i64.store */
   }
@@ -1136,7 +1136,7 @@ static void wasm_emit_func_body(S2WasmMod *m, S2Func *fn, S2Buf *out) {
     w_emit_block(&fc, &code, 0, 0, 0);
   } else {
     w_i32_c(&code, 0);
-    w_lset(&code, W_LOC_PC);
+    s2w_lset(&code, W_LOC_PC);
     buf_b(&code, 0x03); buf_b(&code, 0x40); /* loop (void) */
     w_emit_cfg_range(&fc, &code, 0, nb, 0);
     buf_b(&code, 0x0B); /* end loop */
@@ -1177,7 +1177,7 @@ static void wasm_emit_wasi_bridge(S2Buf *out, int raw_fidx, const S2WasiSpec *sp
   int i;
   buf_b(out, 0); /* 0 extra locals */
   for (i = 0; i < sp->nparams; i++) {
-    w_gget(out, 0); /* $sp */
+    s2w_gget(out, 0); /* $sp */
     w_memop(out, 0x29, (long)i * 8L); /* i64.load offset=8*i */
     if (sp->ptypes[i] == 'i') buf_b(out, 0xA7); /* i32.wrap_i64 */
   }
@@ -1200,17 +1200,17 @@ static void wasm_emit_export_thunk(S2WasmMod *m, S2Func *fn, long internal_widx,
   if (G_REACTOR) {
     /* Zero-import reactor: reset $sp on every entry so traps self-heal! */
     w_i32_c(out, m->stack_top - arg_frame);
-    w_gset(out, 0);
+    s2w_gset(out, 0);
   } else if (arg_frame > 0) {
-    w_gget(out, 0);
+    s2w_gget(out, 0);
     w_i32_c(out, arg_frame);
     buf_b(out, 0x6B);
-    w_gset(out, 0);
+    s2w_gset(out, 0);
   }
   for (p = 0; p < np; p++) {
     int pk = fn->param_kinds[p];
-    w_gget(out, 0);
-    w_lget(out, p);
+    s2w_gget(out, 0);
+    s2w_lget(out, p);
     if (pk == TY_FLOAT) {
       buf_b(out, 0xBC); /* i32.reinterpret_f32 */
       buf_b(out, 0xAD); /* i64.extend_i32_u */
@@ -1226,12 +1226,12 @@ static void wasm_emit_export_thunk(S2WasmMod *m, S2Func *fn, long internal_widx,
   buf_b(out, 0x10); w_uleb(out, (s2_u64)internal_widx);
   if (G_REACTOR) {
     w_i32_c(out, m->stack_top);
-    w_gset(out, 0);
+    s2w_gset(out, 0);
   } else if (arg_frame > 0) {
-    w_gget(out, 0);
+    s2w_gget(out, 0);
     w_i32_c(out, arg_frame);
     buf_b(out, 0x6A);
-    w_gset(out, 0);
+    s2w_gset(out, 0);
   }
   if (ret_k == TY_FLOAT) {
     buf_b(out, 0xA7); buf_b(out, 0xBE);
@@ -1350,18 +1350,23 @@ void emit_wasm32_buf(S2Buf *out) {
   m.exp_tidx = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));
   for (fi = 0; fi < G_NFUNCS; fi++) {
     S2Global *g = &G_GLOBS[G_FUNCS[fi].gid];
-    if (G_FUNCS[fi].reachable && !g->is_static && !G_FUNCS[fi].is_vararg &&
+    if (G_FUNCS[fi].reachable && !G_FUNCS[fi].is_rt && !g->is_static && !G_FUNCS[fi].is_vararg &&
         G_FUNCS[fi].nparams >= 0 && G_FUNCS[fi].nparams <= 8 &&
         G_FUNCS[fi].name && G_FUNCS[fi].name[0] != '_' &&
         strcmp(G_FUNCS[fi].name, "memory") != 0 &&
         strcmp(G_FUNCS[fi].name, "_start") != 0) {
       char pstr[16];
-      int p, rvt;
+      int p, rvt, ok_exp = 1;
       int rk = (G_FUNCS[fi].type && G_FUNCS[fi].type->base) ? G_FUNCS[fi].type->base->kind : TY_INT;
+      if (rk == TY_STRUCT || rk == TY_UNION) ok_exp = 0;
       for (p = 0; p < G_FUNCS[fi].nparams; p++) {
-        int vt = wasm_param_valtype(G_FUNCS[fi].param_kinds[p]);
+        int pk = G_FUNCS[fi].param_kinds[p];
+        int vt;
+        if (pk == TY_STRUCT || pk == TY_UNION) { ok_exp = 0; break; }
+        vt = wasm_param_valtype(pk);
         pstr[p] = (vt == 0x7D) ? 'f' : ((vt == 0x7C) ? 'd' : 'i');
       }
+      if (!ok_exp) continue;
       rvt = wasm_ret_valtype(rk);
       m.exp_fn[m.nexp] = fi;
       m.exp_widx[m.nexp] = cur_widx++;
@@ -1544,9 +1549,9 @@ void emit_wasm32_buf(S2Buf *out) {
           buf_b(&fb, 0x1A); /* drop i64 */
         } else if (main_fn >= 0 && m.fn_widx[main_fn] >= 0) {
           /* Allocate 16 bytes for (argc=0, argv=0), call main, proc_exit(rc) */
-          w_gget(&fb, 0); w_i32_c(&fb, 16); buf_b(&fb, 0x6B); w_gset(&fb, 0);
-          w_gget(&fb, 0); w_i64_c(&fb, 0); w_memop(&fb, 0x37, 0);
-          w_gget(&fb, 0); w_i64_c(&fb, 0); w_memop(&fb, 0x37, 8);
+          s2w_gget(&fb, 0); w_i32_c(&fb, 16); buf_b(&fb, 0x6B); s2w_gset(&fb, 0);
+          s2w_gget(&fb, 0); w_i64_c(&fb, 0); w_memop(&fb, 0x37, 0);
+          s2w_gget(&fb, 0); w_i64_c(&fb, 0); w_memop(&fb, 0x37, 8);
           buf_b(&fb, 0x10); w_uleb(&fb, (s2_u64)m.fn_widx[main_fn]);
           buf_b(&fb, 0xA7); /* i32.wrap_i64 */
           buf_b(&fb, 0x10); w_uleb(&fb, (s2_u64)m.wasi_raw_fidx[0]); /* proc_exit */

@@ -23,7 +23,7 @@ static long       G_NTAGS, G_CTAGS;
 static S2Local   *G_LOCS;
 static long       G_NLOCS, G_CLOCS;
 
-static S2Type *mk_prim(int kind, long sz, long al) {
+static S2Type *s2_mk_prim(int kind, long sz, long al) {
   S2Type *t = (S2Type *)s2_alloc((long)sizeof(S2Type));
   t->kind = kind;
   t->size = sz;
@@ -43,18 +43,18 @@ void type_reset_tables(void) {
 void type_init(void) {
   G_SCOPE = 0;
   G_NTDEFS = 0; G_NENUMS = 0; G_NTAGS = 0; G_NLOCS = 0;
-  S2T_VOID   = mk_prim(TY_VOID,   0, 1);
-  S2T_BOOL   = mk_prim(TY_BOOL,   1, 1);
-  S2T_CHAR   = mk_prim(TY_CHAR,   1, 1);
-  S2T_UCHAR  = mk_prim(TY_UCHAR,  1, 1);
-  S2T_SHORT  = mk_prim(TY_SHORT,  2, 2);
-  S2T_USHORT = mk_prim(TY_USHORT, 2, 2);
-  S2T_INT    = mk_prim(TY_INT,    4, 4);
-  S2T_UINT   = mk_prim(TY_UINT,   4, 4);
-  S2T_LONG   = mk_prim(TY_LONG,   8, 8);
-  S2T_ULONG  = mk_prim(TY_ULONG,  8, 8);
-  S2T_FLOAT  = mk_prim(TY_FLOAT,  4, 4);
-  S2T_DOUBLE = mk_prim(TY_DOUBLE, 8, 8);
+  S2T_VOID   = s2_mk_prim(TY_VOID,   0, 1);
+  S2T_BOOL   = s2_mk_prim(TY_BOOL,   1, 1);
+  S2T_CHAR   = s2_mk_prim(TY_CHAR,   1, 1);
+  S2T_UCHAR  = s2_mk_prim(TY_UCHAR,  1, 1);
+  S2T_SHORT  = s2_mk_prim(TY_SHORT,  2, 2);
+  S2T_USHORT = s2_mk_prim(TY_USHORT, 2, 2);
+  S2T_INT    = s2_mk_prim(TY_INT,    4, 4);
+  S2T_UINT   = s2_mk_prim(TY_UINT,   4, 4);
+  S2T_LONG   = s2_mk_prim(TY_LONG,   8, 8);
+  S2T_ULONG  = s2_mk_prim(TY_ULONG,  8, 8);
+  S2T_FLOAT  = s2_mk_prim(TY_FLOAT,  4, 4);
+  S2T_DOUBLE = s2_mk_prim(TY_DOUBLE, 8, 8);
   S2T_CHAR_PTR = ty_ptr(S2T_CHAR);
   S2T_VOID_PTR = ty_ptr(S2T_VOID);
   S2T_SIZE    = (s2_ptr_size() == 4) ? S2T_UINT : S2T_ULONG;
