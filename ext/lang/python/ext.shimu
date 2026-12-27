@@ -38,9 +38,10 @@
         (let ((r (proc/run (list vbin "-m" "pip" "--version")
                            (map "timeout_ms" tmo "stdin" ""))))
           (cond
-            ((get r "timed_out" false) "timeout")
-            ((= (get r "code" 1) 0)    "ok")
-            (else                      "broken")))
+            ((get r "timed_out" false)      "timeout")
+            ((= (get r "code" 1) 0)         "ok")
+            ((not (nil? _EXT_INTERRUPTED))  (error (str "interrupted by SIG" _EXT_INTERRUPTED)))
+            (else                           "broken")))
         (catch e
           (let ((es (to-str e)))
             (when (and (not (nil? _EXT_INTERRUPTED)) (str/contains? es "interrupted by SIG"))
@@ -206,15 +207,17 @@
                                                (str "venv creation failed (install python3-venv if on Debian/Ubuntu): "
                                                     (get r "err") (get r "out")))))
                                 (do
-                                  (set! committed true)
                                   (_ext-with-rollback-guard
                                     (fn ()
+                                      (set! committed true)
                                       (when moved (_ext-disarm-and-rm! bak (str vdir "..del")))))
                                   (try (py-refresh-info! ctx) (catch _ nil))
                                   (map "ok" true "committed" true "upgraded" true "path" vbin "msg" (str "created isolated venv at " vdir))))))
                           (catch e
                             (if committed
-                              (map "ok" false "committed" true "data_touched" moved "restored" false "err" (to-str e))
+                              (do
+                                (set! PY_INFO nil)
+                                (map "ok" false "committed" true "data_touched" moved "restored" false "err" (to-str e)))
                               (let ((restored (_ext-with-rollback-guard
                                                 (fn ()
                                                   (if moved

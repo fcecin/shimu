@@ -46,17 +46,44 @@
 
 (defn freedoom-bin-path (& ctx-opt)
   (let ((dd (if (> (len ctx-opt) 0) (freedoom-data-dir (nth ctx-opt 0)) (freedoom-data-dir))))
-    (path/join dd (str "doomgeneric_shimu" (ext/exe-ext)))))
+    (if (or (not (str? dd)) (= dd ""))
+      ""
+      (path/join dd (str "doomgeneric_shimu" (ext/exe-ext))))))
 
 (defn freedoom-default-wad (& ctx-opt)
-  (let ((dd (if (> (len ctx-opt) 0) (freedoom-data-dir (nth ctx-opt 0)) (freedoom-data-dir)))
-        (cands (list (path/join dd "freedoom1.wad")
-                     (path/join dd "freedoom2.wad")))
-        (i 0) (found nil))
-    (while (and (< i (len cands)) (nil? found))
-      (when (fs/file? (nth cands i)) (set! found (nth cands i)))
-      (set! i (+ i 1)))
-    found))
+  (let ((dd (if (> (len ctx-opt) 0) (freedoom-data-dir (nth ctx-opt 0)) (freedoom-data-dir))))
+    (if (or (not (str? dd)) (= dd ""))
+      nil
+      (let ((cands (list (path/join dd "freedoom1.wad")
+                         (path/join dd "freedoom2.wad")))
+            (i 0) (found nil))
+        (while (and (< i (len cands)) (nil? found))
+          (when (fs/file? (nth cands i)) (set! found (nth cands i)))
+          (set! i (+ i 1)))
+        found))))
+
+(defn freedoom-atomic-install-file! (src dst)
+  ; Atomic rename on POSIX; Windows rename() returns EEXIST when dst exists, so swap via .old backup!
+  (if (or (not (ext/is-win?)) (not (fs/exists? dst)))
+    (try
+      (fs/mv src dst)
+      (catch e
+        (when (fs/exists? src) (try (fs/rm src) (catch _ nil)))
+        (error e)))
+    (let ((old (str dst ".old." (sys/pid))))
+      (when (fs/exists? old) (try (fs/rm old) (catch _ nil)))
+      (let ((moved-old false))
+        (try
+          (do
+            (fs/mv dst old)
+            (set! moved-old true)
+            (fs/mv src dst)
+            (try (fs/rm old) (catch _ nil)))
+          (catch e
+            (when (and moved-old (fs/exists? old) (not (fs/exists? dst)))
+              (try (fs/mv old dst) (catch _ nil)))
+            (when (fs/exists? src) (try (fs/rm src) (catch _ nil)))
+            (error e)))))))
 
 (defn freedoom-abs-path (p)
   (if (or (nil? p) (= p "")) ""
@@ -70,7 +97,7 @@
 (defn freedoom-detect-impl (ctx)
   (let ((bin (freedoom-bin-path ctx))
         (wad (freedoom-default-wad ctx)))
-    (if (fs/file? bin)
+    (if (and (> (str/len bin) 0) (fs/file? bin))
       (map "ready" true
            "installed" (not (nil? wad))
            "bin" bin
@@ -195,7 +222,7 @@
               (when (not (= (get lr "code") 0))
                 (when (fs/exists? bin-tmp) (try (fs/rm bin-tmp) (catch _ nil)))
                 (error (str "freedoom link failed:\n" (get lr "err" "") (get lr "out" ""))))
-              (fs/mv bin-tmp bin))))))
+              (freedoom-atomic-install-file! bin-tmp bin))))))
     ; 2. Fetch Freedoom v0.13.0 (BSD-3-Clause open-source IWADs)
     (when (nil? (freedoom-default-wad ctx))
       (let ((zpath (path/join dd (str "freedoom-" FREEDOOM_VER ".zip")))
@@ -210,8 +237,8 @@
                   (w2 (path/join zdir (str "freedoom-" FREEDOOM_VER) "freedoom2.wad"))
                   (copied 0))
               ; Atomic rename from zdir (same filesystem) so a partial/truncated WAD is never left at freedoomN.wad!
-              (when (fs/file? w1) (fs/mv w1 (path/join dd "freedoom1.wad")) (set! copied (+ copied 1)))
-              (when (fs/file? w2) (fs/mv w2 (path/join dd "freedoom2.wad")) (set! copied (+ copied 1)))
+              (when (fs/file? w1) (freedoom-atomic-install-file! w1 (path/join dd "freedoom1.wad")) (set! copied (+ copied 1)))
+              (when (fs/file? w2) (freedoom-atomic-install-file! w2 (path/join dd "freedoom2.wad")) (set! copied (+ copied 1)))
               (when (= copied 0)
                 (error "freedoom install: zip extracted but contained neither freedoom1.wad nor freedoom2.wad"))))
           (catch e

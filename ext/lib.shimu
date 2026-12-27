@@ -408,49 +408,47 @@
            "missing_caps" (list) "caps_ok" true "requires" (list) "reqs_ok" false
            "detect" (map "ready" false "detail" (str "dependency cycle detected on '" canon-id "'"))
            "ready" false)
-      (let ((entered false))
-        (try
-          (do
-            (set! _EXT_CHECKING (assoc _EXT_CHECKING canon-id true))
-            (set! entered true)
-            (let ((ctx  (ext/ctx spec))
-                  (reqs (get spec "requires" (list)))
-                  (req-res (list))
-                  (reqs-ok true)
-                  (i 0))
-              (while (< i (len reqs))
-                (let ((rc (ext/check (nth reqs i))))
-                  (when (not (get rc "ready" false)) (set! reqs-ok false))
-                  (set! req-res (push req-res rc)))
-                (set! i (+ i 1)))
-              (let ((missing-caps (ext/check-caps spec))
-                    (det-fn (get spec "detect" nil))
-                    (det (if (nil? det-fn)
-                           (map "ready" true "detail" "pure shimu")
-                           (if (> (len missing-caps) 0)
-                             (map "ready" false "detail" (str "missing capabilities: " (str/join missing-caps ", ")))
-                             (det-fn ctx)))))
-                (map
-                  "name"         (get spec "name" name)
-                  "id"           canon-id
-                  "category"     (get spec "_category" (get spec "kind" "library"))
-                  "kind"         (get spec "kind" "library")
-                  "version"      (get spec "version" "0.0.0")
-                  "summary"      (get spec "summary" "")
-                  "license"      (get spec "license" "")
-                  "source"       (get spec "_source" "")
-                  "dir"          (get spec "_dir" "")
-                  "data_dir"     (ext-spec-data-dir spec)
-                  "upstream"     (get spec "upstream" nil)
-                  "needs"        (get spec "needs" (list))
-                  "missing_caps" missing-caps
-                  "caps_ok"      (= (len missing-caps) 0)
-                  "requires"     req-res
-                  "reqs_ok"      reqs-ok
-                  "detect"       det
-                  "ready"        (and (= (len missing-caps) 0) reqs-ok (get det "ready" false))))))
-          (finally
-            (when entered (set! _EXT_CHECKING (dissoc _EXT_CHECKING canon-id)))))))))
+      (try
+        (do
+          (set! _EXT_CHECKING (assoc _EXT_CHECKING canon-id true))
+          (let ((ctx  (ext/ctx spec))
+                (reqs (get spec "requires" (list)))
+                (req-res (list))
+                (reqs-ok true)
+                (i 0))
+            (while (< i (len reqs))
+              (let ((rc (ext/check (nth reqs i))))
+                (when (not (get rc "ready" false)) (set! reqs-ok false))
+                (set! req-res (push req-res rc)))
+              (set! i (+ i 1)))
+            (let ((missing-caps (ext/check-caps spec))
+                  (det-fn (get spec "detect" nil))
+                  (det (if (nil? det-fn)
+                         (map "ready" true "detail" "pure shimu")
+                         (if (> (len missing-caps) 0)
+                           (map "ready" false "detail" (str "missing capabilities: " (str/join missing-caps ", ")))
+                           (det-fn ctx)))))
+              (map
+                "name"         (get spec "name" name)
+                "id"           canon-id
+                "category"     (get spec "_category" (get spec "kind" "library"))
+                "kind"         (get spec "kind" "library")
+                "version"      (get spec "version" "0.0.0")
+                "summary"      (get spec "summary" "")
+                "license"      (get spec "license" "")
+                "source"       (get spec "_source" "")
+                "dir"          (get spec "_dir" "")
+                "data_dir"     (ext-spec-data-dir spec)
+                "upstream"     (get spec "upstream" nil)
+                "needs"        (get spec "needs" (list))
+                "missing_caps" missing-caps
+                "caps_ok"      (= (len missing-caps) 0)
+                "requires"     req-res
+                "reqs_ok"      reqs-ok
+                "detect"       det
+                "ready"        (and (= (len missing-caps) 0) reqs-ok (get det "ready" false))))))
+        (finally
+          (set! _EXT_CHECKING (dissoc _EXT_CHECKING canon-id)))))))
 
 (defn ext/spec (name)
   (let ((meta (ext/load-meta name))
@@ -468,40 +466,38 @@
       (do
         (when (has? EXT_LOADING canon-id)
           (error (str "ext: dependency cycle detected on '" canon-id "'")))
-        (let ((entered false))
-          (try
-            (do
-              (set! EXT_LOADING (assoc EXT_LOADING canon-id true))
-              (set! entered true)
-              (let ((spec meta)
-                    (reqs (get spec "requires" (list)))
-                    (i 0))
-                (while (< i (len reqs))
-                  (ext/use (nth reqs i))
-                  (set! i (+ i 1)))
-                (let ((mc (ext/check-caps spec)))
-                  (when (> (len mc) 0)
-                    (error (str "ext: '" canon-id "' requires capabilities: " (str/join mc ", ")))))
-                (let ((ctx (ext/ctx spec))
-                      (det-fn (get spec "detect" nil))
-                      (det (if (nil? det-fn) (map "ready" true) (det-fn ctx))))
-                  (when (not (get det "ready" false))
-                    (error (str "ext: '" canon-id "' is not ready (" (get det "detail" "not installed")
-                                "). Run: ./shimu ext/ext.shimu install " canon-id)))
-                  (let ((exp-fn (get spec "exports" nil)))
-                    (when (not (nil? exp-fn))
-                      (let ((res (exp-fn ctx)))
-                        (when (map? res)
-                          (set! spec (assoc spec "api" res))
-                          (set! EXT_REGISTRY (assoc EXT_REGISTRY canon-id spec))
-                          (let ((snm (get spec "name" "")))
-                            (when (and (> (str/len snm) 0)
-                                       (= (get (get EXT_REGISTRY snm (map)) "_id" "") canon-id))
-                              (set! EXT_REGISTRY (assoc EXT_REGISTRY snm spec))))))))
-                  (set! EXT_LOADED (assoc EXT_LOADED canon-id cur-home))
-                  (get spec "api" (map)))))
-            (finally
-              (when entered (set! EXT_LOADING (dissoc EXT_LOADING canon-id))))))))))
+        (try
+          (do
+            (set! EXT_LOADING (assoc EXT_LOADING canon-id true))
+            (let ((spec meta)
+                  (reqs (get spec "requires" (list)))
+                  (i 0))
+              (while (< i (len reqs))
+                (ext/use (nth reqs i))
+                (set! i (+ i 1)))
+              (let ((mc (ext/check-caps spec)))
+                (when (> (len mc) 0)
+                  (error (str "ext: '" canon-id "' requires capabilities: " (str/join mc ", ")))))
+              (let ((ctx (ext/ctx spec))
+                    (det-fn (get spec "detect" nil))
+                    (det (if (nil? det-fn) (map "ready" true) (det-fn ctx))))
+                (when (not (get det "ready" false))
+                  (error (str "ext: '" canon-id "' is not ready (" (get det "detail" "not installed")
+                              "). Run: ./shimu ext/ext.shimu install " canon-id)))
+                (let ((exp-fn (get spec "exports" nil)))
+                  (when (not (nil? exp-fn))
+                    (let ((res (exp-fn ctx)))
+                      (when (map? res)
+                        (set! spec (assoc spec "api" res))
+                        (set! EXT_REGISTRY (assoc EXT_REGISTRY canon-id spec))
+                        (let ((snm (get spec "name" "")))
+                          (when (and (> (str/len snm) 0)
+                                     (= (get (get EXT_REGISTRY snm (map)) "_id" "") canon-id))
+                            (set! EXT_REGISTRY (assoc EXT_REGISTRY snm spec))))))))
+                (set! EXT_LOADED (assoc EXT_LOADED canon-id cur-home))
+                (get spec "api" (map)))))
+          (finally
+            (set! EXT_LOADING (dissoc EXT_LOADING canon-id))))))))
 
 (defn ext/invoke (name method & args)
   (let ((api (ext/use name))
@@ -561,14 +557,13 @@
       (catch _ false))))
 
 (defn _ext-with-rollback-guard (body-fn)
-  (let ((entered false))
+  (let ((prev _EXT_IN_ROLLBACK))
     (try
       (do
-        (set! _EXT_IN_ROLLBACK (+ _EXT_IN_ROLLBACK 1))
-        (set! entered true)
+        (set! _EXT_IN_ROLLBACK (+ prev 1))
         (body-fn))
       (finally
-        (when entered (set! _EXT_IN_ROLLBACK (- _EXT_IN_ROLLBACK 1)))))))
+        (set! _EXT_IN_ROLLBACK prev)))))
 
 (defn _ext-with-home-lock (body-fn)
   (let ((h (ext/home)))
@@ -582,14 +577,12 @@
             (let ((lp (path/join h "_ext.lock")))
               (fs/with-lock lp
                 (fn ()
-                  (let ((entered false))
-                    (try
-                      (do
-                        (set! _EXT_LOCK_HELD_HOMES (assoc _EXT_LOCK_HELD_HOMES hk true))
-                        (set! entered true)
-                        (body-fn))
-                      (finally
-                        (when entered (set! _EXT_LOCK_HELD_HOMES (dissoc _EXT_LOCK_HELD_HOMES hk)))))))
+                  (try
+                    (do
+                      (set! _EXT_LOCK_HELD_HOMES (assoc _EXT_LOCK_HELD_HOMES hk true))
+                      (body-fn))
+                    (finally
+                      (set! _EXT_LOCK_HELD_HOMES (dissoc _EXT_LOCK_HELD_HOMES hk)))))
                 30000))))))))
 
 (defn _ext-is-non-ext-entry? (p)
@@ -683,35 +676,46 @@
 
 (defn _ext-recover-orphan-ext! (home nm)
   ; Rescues a user extension stranded in _tmp_upg_<nm>..bak_* or _tmp_addbak_<nm>..bak_* after SIGKILL/crash.
+  ; Also rolls back live v2 dst -> v1 source backup if BOTH _tmp_upg_<nm>..bak_* AND _data/<nm>..bak_* exist
+  ; (SIGKILL mid-upgrade during artifact build -> prevents v2 source / v1 data split-brain!).
   (if (or (not (sys/cap? "fs-write")) (not (str? home)) (= home "") (not (ext/valid-name? nm)))
     false
-    (let ((dst (path/join home nm)))
-      (if (_ext-any-exists? dst)
-        false
-        (let ((p1 (str "_tmp_upg_" nm "..bak_"))
-              (p2 (str "_tmp_addbak_" nm "..bak_"))
-              (u1 (_ext-find-latest-matching home p1 "ext.shimu"))
-              (u2 (_ext-find-latest-matching home p2 "ext.shimu"))
-              (pick (cond
-                      ((and (str? u1) (str? u2))
-                       (if (_ext-stamp-newer? (_ext-entry-stamp u1 (path/basename u1) p1)
-                                              (_ext-entry-stamp u2 (path/basename u2) p2))
-                         u1 u2))
-                      ((str? u1) u1)
-                      ((str? u2) u2)
-                      (else nil))))
-          (if (nil? pick)
-            false
-            (_ext-with-rollback-guard (fn () (_ext-safe-restore-dir! pick dst)))))))))
+    (let ((dst (path/join home nm))
+          (p1  (str "_tmp_upg_" nm "..bak_"))
+          (p2  (str "_tmp_addbak_" nm "..bak_"))
+          (u1  (_ext-find-latest-matching home p1 "ext.shimu"))
+          (u2  (_ext-find-latest-matching home p2 "ext.shimu"))
+          (dst-exists (_ext-any-exists? dst)))
+      (let ((pick
+              (cond
+                ((not dst-exists)
+                 (cond
+                   ((and (str? u1) (str? u2))
+                    (if (_ext-stamp-newer? (_ext-entry-stamp u1 (path/basename u1) p1)
+                                           (_ext-entry-stamp u2 (path/basename u2) p2))
+                      u1 u2))
+                   ((str? u1) u1)
+                   ((str? u2) u2)
+                   (else nil)))
+                ((and (not (_ext-is-non-ext-entry? dst))
+                      (str? u1)
+                      (str? (_ext-find-latest-matching (path/join home "_data") (str nm "..bak_"))))
+                 u1)
+                (else nil))))
+        (if (nil? pick)
+          false
+          (let ((ok (_ext-with-rollback-guard (fn () (_ext-safe-restore-dir! pick dst)))))
+            (when ok (ext-evict-cache! nm dst))
+            ok))))))
 
 (defn _ext-recover-orphan-data! (dd det-fn ctx & spec-opt)
   ; Rescues an interrupted _data/<name>..bak_* backup cleanly with zero ..rec_* temp dirs:
-  ;   - If detect reports "indeterminate" (e.g. probe timeout), skip recovery completely!
-  ;   - If dd is healthy & ready, complete the interrupted commit: move any missing `preserve`
-  ;     entries from orphan -> dd and disarm orphan (never clobbering existing dd entries!).
-  ;   - If dd is missing/empty/broken, carry any `preserve` entries that are missing from orphan
-  ;     (already moved out of orphan prior to crash) into orphan FIRST (checked, with unwind on
-  ;     failure!), then atomically replace dd with orphan.
+  ;   - If detect is interrupted or returns "indeterminate" (e.g. probe timeout), skip recovery!
+  ;   - If det-fn is present and dd is healthy & ready, complete the interrupted commit: move any
+  ;     missing `preserve` entries from orphan -> dd and disarm orphan (never clobbering dd entries!).
+  ;   - If det-fn is nil (recipe has no detect) OR dd is missing/empty/broken, carry any `preserve`
+  ;     entries missing from orphan into orphan FIRST (checked; if both sides have non-empty data,
+  ;     keep both sides untouched!), then atomically replace dd with orphan.
   (if (or (not (sys/cap? "fs-write")) (not (str? dd)) (= dd ""))
     false
     (let ((spec (if (and (> (len spec-opt) 0) (map? (nth spec-opt 0))) (nth spec-opt 0) nil))
@@ -721,18 +725,28 @@
         (if (nil? orphan)
           false
           (let ((det-res (if (and (_ext-any-exists? dd) (_ext-dir-populated? dd) (not (nil? det-fn)))
-                           (try (_ext-safe-detect det-fn ctx) (catch _ (map "ready" false)))
+                           (try
+                             (_ext-safe-detect det-fn ctx)
+                             (catch e
+                               (let ((el (str/lower (to-str e))))
+                                 (if (or (not (nil? _EXT_INTERRUPTED))
+                                         (str/contains? el "timed out")
+                                         (str/contains? el "timeout"))
+                                   (map "ready" false "indeterminate" true)
+                                   (map "ready" false)))))
                            nil)))
+            (when (not (nil? _EXT_INTERRUPTED))
+              (error (str "interrupted by SIG" _EXT_INTERRUPTED)))
             (if (and (map? det-res) (get det-res "indeterminate" false))
               false
               (let ((dd-healthy
                       (and (_ext-any-exists? dd)
                            (_ext-dir-populated? dd)
-                           (or (nil? det-fn)
-                               (and (map? det-res)
-                                    (get det-res "ready" false)
-                                    (get det-res "installed" true)
-                                    (if (has? det-res "managed") (get det-res "managed") true)))))
+                           (not (nil? det-fn))
+                           (map? det-res)
+                           (get det-res "ready" false)
+                           (get det-res "installed" true)
+                           (if (has? det-res "managed") (get det-res "managed") true)))
                     (pres (if (map? spec) (get spec "preserve" (list)) (list))))
                 (_ext-with-rollback-guard
                   (fn ()
@@ -761,7 +775,7 @@
                         (when can-disarm
                           (_ext-disarm-and-rm! orphan (str dd "..del")))
                         (or moved-any can-disarm))
-                      ; Broken/missing dd: move any already-relocated preserve entries (absent from orphan!) back into orphan FIRST, then swap!
+                      ; Broken/missing/undetectable dd: move any already-relocated preserve entries (absent from orphan!) back into orphan FIRST, then swap!
                       (let ((carried (list)) (carry-ok true))
                         (when (and (list? pres) (> (len pres) 0) (fs/dir? dd) (not (fs/symlink? dd)))
                           (let ((pi 0))
@@ -770,17 +784,24 @@
                                 (when (and (str? rel) (ext/valid-name? rel))
                                   (let ((dp (path/join dd rel))
                                         (op (path/join orphan rel)))
-                                    ; Only carry dp -> op if op is absent (meaning real saves were already moved out of orphan!).
-                                    ; If op still exists, op holds the real saves and dp is only a stub created by the aborted installer!
-                                    (when (and (_ext-any-exists? dp) (not (_ext-any-exists? op)))
-                                      (let ((ok (try
-                                                  (do
-                                                    (fs/mv dp op)
-                                                    (and (_ext-any-exists? op) (not (_ext-any-exists? dp))))
-                                                  (catch _ false))))
-                                        (if ok
-                                          (set! carried (push carried rel))
-                                          (set! carry-ok false)))))))
+                                    (cond
+                                      ; If BOTH sides hold non-empty preserved data (e.g. user played and saved after partial crash),
+                                      ; refuse to overwrite either side — keep both dd and orphan intact!
+                                      ((and (_ext-any-exists? op)
+                                            (_ext-any-exists? dp)
+                                            (or (not (fs/dir? dp)) (_ext-dir-populated? dp)))
+                                       (set! carry-ok false))
+                                      ; Only carry dp -> op if op is absent (meaning real saves were already moved out of orphan!).
+                                      ((and (_ext-any-exists? dp) (not (_ext-any-exists? op)))
+                                       (let ((ok (try
+                                                   (do
+                                                     (fs/mv dp op)
+                                                     (and (_ext-any-exists? op) (not (_ext-any-exists? dp))))
+                                                   (catch _ false))))
+                                         (if ok
+                                           (set! carried (push carried rel))
+                                           (set! carry-ok false))))
+                                      (else nil)))))
                               (set! pi (+ pi 1)))))
                         (if (not carry-ok)
                           ; Unwind any carried entries back to dd and keep BOTH dd and orphan intact!
@@ -845,7 +866,8 @@
                                            (_ext-fs-key (path/norm dd)))
                                         (= (len (ext/check-caps sp)) 0))
                                  (_ext-recover-orphan-data! dd (get sp "detect" nil) (ext/ctx sp) sp)
-                                 (_ext-recover-orphan-data! dd nil nil nil))))))))))
+                                 (when (not (_ext-dir-populated? dd))
+                                   (_ext-recover-orphan-data! dd nil nil nil)))))))))))
                 (set! i (+ i 1))))))
         ; 3. Invoke optional recipe-level "recover" hooks (e.g. lang/python nested venv..bak_*)
         (let ((items (ext/discover)) (i 0))
@@ -1077,9 +1099,9 @@
                  (pres-ok (and (get pres-r "ok" false) (nil? _EXT_INTERRUPTED))))
              (if (and ok2 pres-ok)
                (do
-                 (set! committed true)
                  (_ext-with-rollback-guard
                    (fn ()
+                     (set! committed true)
                      (when moved-old (_ext-disarm-and-rm! bak (str dd "..del")))
                      (when (and created-dd (not (_ext-dir-populated? dd)))
                        (_ext-rm-tree! dd))))
@@ -1113,8 +1135,15 @@
                       "err" errmsg "install" res "detect" after)))))
          (catch e
            (if committed
-             ; Already committed and bak emptied/disarmed: NEVER overwrite committed dd with emptied bak!
-             (map "ok" false "committed" true "id" canon-id "data_touched" moved-old "restored" false "err" (to-str e))
+             ; Already committed and bak emptied/disarmed: NEVER overwrite committed dd with emptied bak; refresh caches!
+             (do
+               (_ext-with-rollback-guard
+                 (fn ()
+                   (try (_ext-refresh-loaded-exports! canon-id spec ctx was-loaded)
+                        (catch _ (set! EXT_LOADED (dissoc EXT_LOADED canon-id))))
+                   (try (_ext-refresh-dependents! canon-id (get spec "_dir_name" (get spec "name" "")))
+                        (catch _ nil))))
+               (map "ok" false "committed" true "id" canon-id "data_touched" moved-old "restored" false "err" (to-str e)))
              (let ((restored (_ext-with-rollback-guard
                                (fn ()
                                  (let ((bi (if (and moved-old (or (not bak-intact) (> (len pres-attempted) 0)))
@@ -1156,54 +1185,54 @@
               (was-loaded (and (has? EXT_LOADED canon-id) (= (get EXT_LOADED canon-id nil) (ext/home)))))
           (when (has? _EXT_INSTALLING canon-id)
             (error (str "ext/install: dependency cycle detected on '" canon-id "'")))
-          (let ((entered false))
-            (try
-              (do
-                (set! _EXT_INSTALLING (assoc _EXT_INSTALLING canon-id true))
-                (set! entered true)
-                (let ((mc (ext/check-caps spec)))
-                  (when (> (len mc) 0)
-                    (error (str "ext: cannot install '" canon-id "' — missing capabilities: " (str/join mc ", ")))))
-                (_ext-ensure-requires! spec "ext/install")
-                (let ((ctx (ext/ctx spec))
-                      (det-fn (get spec "detect" nil))
-                      (inst-fn (get spec "install" nil)))
-                  (_ext-recover-orphan-data! (get ctx "data_dir" "") det-fn ctx spec)
-                  (let ((rec-fn (get spec "recover" nil)))
-                    (when (fn? rec-fn) (try (rec-fn ctx) (catch _ nil))))
-                  (if force
-                    (_ext-run-fresh-install! canon-id spec ctx was-loaded)
-                    (let ((det0 (if (nil? det-fn) nil (_ext-safe-detect det-fn ctx)))
-                          (already-ok (and (map? det0)
-                                           (get det0 "ready" false)
-                                           (get det0 "installed" true))))
-                      (cond
-                        (already-ok
-                         (map "ok" true "id" canon-id "already" true "detect" det0))
-                        ((nil? inst-fn)
-                         (map "ok" false "id" canon-id "err" (str "extension '" canon-id "' has no install recipe")))
-                        (else
-                         (fs/mkdir (get ctx "data_dir"))
-                         (fs/mkdir (get ctx "cache_dir"))
-                         (let ((res   (inst-fn ctx))
-                               (ok1   (and (nil? _EXT_INTERRUPTED) (map? res) (get res "ok" false)))
-                               (after (if ok1 (_ext-safe-detect det-fn ctx) (map "ready" false)))
-                               (ok2   (and ok1 (nil? _EXT_INTERRUPTED) (get after "ready" false) (get after "installed" true))))
-                           (when ok2
-                             (_ext-refresh-loaded-exports! canon-id spec ctx was-loaded)
-                             (_ext-refresh-dependents! canon-id (get spec "_dir_name" (get spec "name" ""))))
-                           (if ok2
-                             (map "ok" true "id" canon-id "install" res "detect" after)
-                             (map "ok" false "id" canon-id
-                                  "err" (cond
-                                          ((not (nil? _EXT_INTERRUPTED)) (str "interrupted by SIG" _EXT_INTERRUPTED))
-                                          ((and (map? res) (str? (get res "err" nil)) (> (str/len (get res "err")) 0))
-                                           (get res "err"))
-                                          (ok1 (str "post-install detect failed: " (get after "detail" "not ready")))
-                                          (else "install recipe returned ok=false"))
-                                  "install" res "detect" after)))))))))
-              (finally
-                (when entered (set! _EXT_INSTALLING (dissoc _EXT_INSTALLING canon-id)))))))))))
+          (try
+            (do
+              (set! _EXT_INSTALLING (assoc _EXT_INSTALLING canon-id true))
+              (let ((mc (ext/check-caps spec)))
+                (when (> (len mc) 0)
+                  (error (str "ext: cannot install '" canon-id "' — missing capabilities: " (str/join mc ", ")))))
+              (_ext-ensure-requires! spec "ext/install")
+              (let ((ctx (ext/ctx spec))
+                    (det-fn (get spec "detect" nil))
+                    (inst-fn (get spec "install" nil)))
+                (_ext-recover-orphan-data! (get ctx "data_dir" "") det-fn ctx spec)
+                (let ((rec-fn (get spec "recover" nil)))
+                  (when (fn? rec-fn) (try (rec-fn ctx) (catch _ nil))))
+                (when (not (nil? _EXT_INTERRUPTED))
+                  (error (str "interrupted by SIG" _EXT_INTERRUPTED)))
+                (if force
+                  (_ext-run-fresh-install! canon-id spec ctx was-loaded)
+                  (let ((det0 (if (nil? det-fn) nil (_ext-safe-detect det-fn ctx)))
+                        (already-ok (and (map? det0)
+                                         (get det0 "ready" false)
+                                         (get det0 "installed" true))))
+                    (cond
+                      (already-ok
+                       (map "ok" true "id" canon-id "already" true "detect" det0))
+                      ((nil? inst-fn)
+                       (map "ok" false "id" canon-id "err" (str "extension '" canon-id "' has no install recipe")))
+                      (else
+                       (fs/mkdir (get ctx "data_dir"))
+                       (fs/mkdir (get ctx "cache_dir"))
+                       (let ((res   (inst-fn ctx))
+                             (ok1   (and (nil? _EXT_INTERRUPTED) (map? res) (get res "ok" false)))
+                             (after (if ok1 (_ext-safe-detect det-fn ctx) (map "ready" false)))
+                             (ok2   (and ok1 (nil? _EXT_INTERRUPTED) (get after "ready" false) (get after "installed" true))))
+                         (when ok2
+                           (_ext-refresh-loaded-exports! canon-id spec ctx was-loaded)
+                           (_ext-refresh-dependents! canon-id (get spec "_dir_name" (get spec "name" ""))))
+                         (if ok2
+                           (map "ok" true "id" canon-id "install" res "detect" after)
+                           (map "ok" false "id" canon-id
+                                "err" (cond
+                                        ((not (nil? _EXT_INTERRUPTED)) (str "interrupted by SIG" _EXT_INTERRUPTED))
+                                        ((and (map? res) (str? (get res "err" nil)) (> (str/len (get res "err")) 0))
+                                         (get res "err"))
+                                        (ok1 (str "post-install detect failed: " (get after "detail" "not ready")))
+                                        (else "install recipe returned ok=false"))
+                                "install" res "detect" after)))))))))
+            (finally
+              (set! _EXT_INSTALLING (dissoc _EXT_INSTALLING canon-id)))))))))
 
 ; ---- Decentralized Extension Installation (Local Dir or Git URL) ----
 (defn ext-trim-slashes (s)
@@ -1263,17 +1292,19 @@
               (when (fs/dir? f)
                 (error (str "ext/add: refusing directory symlink in extension tree: '" rel "'")))
               (let ((dst (path/join dst-dir rel))
-                    (dst-par (path/dirname (path/join dst-dir rel))))
+                    (dst-par (path/dirname (path/join dst-dir rel)))
+                    (fst (try (fs/stat f) (catch _ nil))))
+                ; Reject FIFOs, device nodes, sockets, etc. BEFORE fs/copy (opening a FIFO would block holding _ext.lock!)
+                (when (not (and (map? fst) (= (get fst "type" nil) "file")))
+                  (error (str "ext/add: refusing non-regular file in extension tree: '" rel "'")))
                 (fs/mkdir dst-par)
                 (when (not (_ext-path-inside? dst-par dst-real))
                   (error (str "ext/add: refusing destination escaping staging root: '" rel "'")))
                 (fs/copy f dst)
-                (when (not is-win)
-                  (let ((st (try (fs/stat f) (catch _ nil))))
-                    (when (and (map? st) (int? (get st "mode" nil)))
-                      ; Preserve execute & owner/group/other read bits while stripping group/world write (0022) and ensuring owner-read (0400)!
-                      (let ((m (bit/or (bit/and (get st "mode") 493) 256)))
-                        (try (fs/chmod dst m) (catch _ nil)))))))))))
+                (when (and (not is-win) (int? (get fst "mode" nil)))
+                  ; Preserve execute & owner/group/other read bits while stripping group/world write (0022) and ensuring owner-read (0400)!
+                  (let ((m (bit/or (bit/and (get fst "mode") 493) 256)))
+                    (try (fs/chmod dst m) (catch _ nil)))))))))
       (set! i (+ i 1))))
   true)
 
@@ -1892,178 +1923,201 @@
                   (rec-ok  (when (and (not dry-run) (= (len (ext/check-caps spec0)) 0))
                              (_ext-recover-orphan-data! (ext-spec-data-dir spec0) (get spec0 "detect" nil) (ext/ctx spec0) spec0)
                              (let ((rec-fn (get spec0 "recover" nil)))
-                               (when (fn? rec-fn) (try (rec-fn (ext/ctx spec0)) (catch _ nil))))))
+                               (when (fn? rec-fn) (try (rec-fn (ext/ctx spec0)) (catch _ nil))))
+                             (when (not (nil? _EXT_INTERRUPTED))
+                               (error (str "interrupted by SIG" _EXT_INTERRUPTED)))))
                   (was-managed0 (_ext-is-managed-installed? spec0)))
               (when (has? _EXT_UPGRADING canon0)
                 (error (str "ext/upgrade: dependency cycle detected on '" canon0 "'")))
-              (let ((entered-upg false))
-                (try
-                  (do
-                    (set! _EXT_UPGRADING (assoc _EXT_UPGRADING canon0 true))
-                    (set! entered-upg true)
-                    (let ((origin0 (_ext-read-user-origin spec0))
-                          (has-orig (not (nil? origin0)))
-                          (upg0    (get spec0 "upgrade" nil))
-                          (inst0   (get spec0 "install" nil))
-                          (pre0    (get spec0 "pre_wipe" nil))
-                          (has-art0 (or (not (nil? upg0)) (not (nil? inst0)))))
-                      (cond
-                        ((and (not has-orig) (not has-art0))
-                         (map "ok" false "id" canon0
-                              "err" (str "cannot upgrade '" canon0 "': host-managed extension (no install/upgrade recipe)")))
-                        (dry-run
-                         (map "ok" true "dry_run" true "id" canon0
-                              "source_refresh" has-orig
-                              "artifact_refresh" (and (not skip-art) has-art0
-                                                      (or (not art-if-inst) was-managed0))))
-                        (else
-                         (let ((spec spec0)
-                               (canon-id canon0)
-                               (src-refreshed false)
-                               (src-err nil)
-                               (src-nm "")
-                               (src-dst "")
-                               (src-bak nil)
-                               (pre0-ran false)
-                               (run-pre0! (fn ()
-                                            (when (and (not pre0-ran) (fn? pre0))
-                                              (set! pre0-ran true)
-                                              (try (pre0) (catch _ nil))))))
-                           (when has-orig
-                             (let ((sr (_ext-refresh-user-origin! spec0 origin0 true was-loaded run-pre0!)))
-                               (if (get sr "ok" false)
-                                 (do
-                                   (set! spec (get sr "spec"))
-                                   (set! canon-id (get spec "_id" (get spec "name" canon0)))
-                                   (set! src-refreshed true)
-                                   (set! src-nm (get sr "name" ""))
-                                   (set! src-dst (get sr "dst" ""))
-                                   (set! src-bak (get sr "bak" nil)))
-                                 (set! src-err sr))))
-                           (if (not (nil? src-err))
-                             (assoc src-err "id" canon0)
-                             (let ((src-touched (not (nil? src-bak)))
-                                   (res
-                                     (try
-                                       (let ((upg-fn  (get spec "upgrade" nil))
-                                             (inst-fn (get spec "install" nil))
-                                             (det-fn  (get spec "detect" nil))
-                                             (ctx     (ext/ctx spec))
-                                             (do-art  (and (not skip-art)
-                                                           (or (not (nil? upg-fn)) (not (nil? inst-fn)))
-                                                           (or (not art-if-inst) was-managed0))))
-                                         (if (not do-art)
-                                           (let ((mc (ext/check-caps spec)))
-                                             (let ((det-r (try
-                                                            (if (> (len mc) 0)
-                                                              (map "ok" true "detect" (map "ready" false "detail" (str "missing capabilities: " (str/join mc ", "))))
-                                                              (let ((d (if (nil? det-fn) (map "ready" true) (det-fn ctx))))
-                                                                (if (map? d)
-                                                                  (map "ok" true "detect" d)
-                                                                  (map "ok" false "err" "post-upgrade detect returned non-map"))))
-                                                            (catch e (map "ok" false "err" (str "post-upgrade detect failed: " (to-str e)))))))
-                                               (if (and (get det-r "ok" false) (nil? _EXT_INTERRUPTED))
-                                                 (let ((ddet (get det-r "detect")))
-                                                   (when src-touched (run-pre0!))
-                                                   (if (get ddet "ready" false)
-                                                     (_ext-refresh-loaded-exports! canon-id spec ctx was-loaded)
-                                                     (set! EXT_LOADED (dissoc EXT_LOADED canon-id)))
-                                                   (_ext-refresh-dependents! canon-id (get spec "_dir_name" (get spec "name" "")))
-                                                   (map "ok" true "id" canon-id "upgraded" src-refreshed
-                                                        "source_refreshed" src-refreshed "detect" ddet))
-                                                 (map "ok" false "id" canon-id "data_touched" false "restored" false
-                                                      "err" (if (not (nil? _EXT_INTERRUPTED))
-                                                              (str "interrupted by SIG" _EXT_INTERRUPTED)
-                                                              (get det-r "err" "detect failed"))))))
-                                           (let ((mc (let ((c (ext/check-caps spec)))
-                                                       (if (and (not (sys/cap? "fs-write"))
-                                                                (not (list/any? (fn (x) (= x "fs-write")) c)))
-                                                         (push c "fs-write")
-                                                         c))))
-                                             (if (> (len mc) 0)
+              (try
+                (do
+                  (set! _EXT_UPGRADING (assoc _EXT_UPGRADING canon0 true))
+                  (let ((origin0 (_ext-read-user-origin spec0))
+                        (has-orig (not (nil? origin0)))
+                        (upg0    (get spec0 "upgrade" nil))
+                        (inst0   (get spec0 "install" nil))
+                        (pre0    (get spec0 "pre_wipe" nil))
+                        (has-art0 (or (not (nil? upg0)) (not (nil? inst0)))))
+                    (cond
+                      ((and (not has-orig) (not has-art0))
+                       (map "ok" false "id" canon0
+                            "err" (str "cannot upgrade '" canon0 "': host-managed extension (no install/upgrade recipe)")))
+                      (dry-run
+                       (map "ok" true "dry_run" true "id" canon0
+                            "source_refresh" has-orig
+                            "artifact_refresh" (and (not skip-art) has-art0
+                                                    (or (not art-if-inst) was-managed0))))
+                      (else
+                       (let ((spec spec0)
+                             (canon-id canon0)
+                             (src-refreshed false)
+                             (src-err nil)
+                             (src-nm "")
+                             (src-dst "")
+                             (src-bak nil)
+                             (pre0-ran false)
+                             (run-pre0! (fn ()
+                                          (when (and (not pre0-ran) (fn? pre0))
+                                            (set! pre0-ran true)
+                                            (try (pre0) (catch _ nil))))))
+                         (when has-orig
+                           (let ((sr (_ext-refresh-user-origin! spec0 origin0 true was-loaded run-pre0!)))
+                             (if (get sr "ok" false)
+                               (do
+                                 (set! spec (get sr "spec"))
+                                 (set! canon-id (get spec "_id" (get spec "name" canon0)))
+                                 (set! src-refreshed true)
+                                 (set! src-nm (get sr "name" ""))
+                                 (set! src-dst (get sr "dst" ""))
+                                 (set! src-bak (get sr "bak" nil)))
+                               (set! src-err sr))))
+                         (if (not (nil? src-err))
+                           (assoc src-err "id" canon0)
+                           (let ((src-touched (not (nil? src-bak)))
+                                 (res
+                                   (try
+                                     (let ((upg-fn  (get spec "upgrade" nil))
+                                           (inst-fn (get spec "install" nil))
+                                           (det-fn  (get spec "detect" nil))
+                                           (ctx     (ext/ctx spec))
+                                           (do-art  (and (not skip-art)
+                                                         (or (not (nil? upg-fn)) (not (nil? inst-fn)))
+                                                         (or (not art-if-inst) was-managed0))))
+                                       (if (not do-art)
+                                         (let ((mc (ext/check-caps spec)))
+                                           (let ((det-r (try
+                                                          (if (> (len mc) 0)
+                                                            (map "ok" true "detect" (map "ready" false "detail" (str "missing capabilities: " (str/join mc ", "))))
+                                                            (let ((d (if (nil? det-fn) (map "ready" true) (det-fn ctx))))
+                                                              (if (map? d)
+                                                                (map "ok" true "detect" d)
+                                                                (map "ok" false "err" "post-upgrade detect returned non-map"))))
+                                                          (catch e (map "ok" false "err" (str "post-upgrade detect failed: " (to-str e)))))))
+                                             (if (and (get det-r "ok" false) (nil? _EXT_INTERRUPTED))
+                                               (let ((ddet (get det-r "detect")))
+                                                 (when src-touched (run-pre0!))
+                                                 (if (get ddet "ready" false)
+                                                   (_ext-refresh-loaded-exports! canon-id spec ctx was-loaded)
+                                                   (set! EXT_LOADED (dissoc EXT_LOADED canon-id)))
+                                                 (_ext-refresh-dependents! canon-id (get spec "_dir_name" (get spec "name" "")))
+                                                 (map "ok" true "id" canon-id "upgraded" src-refreshed
+                                                      "source_refreshed" src-refreshed "detect" ddet))
                                                (map "ok" false "id" canon-id "data_touched" false "restored" false
-                                                    "err" (str "ext: cannot upgrade '" canon-id "' — missing capabilities: " (str/join mc ", ")))
-                                               (do
-                                                 (_ext-ensure-requires! spec "ext/upgrade")
-                                                 (if (not (nil? upg-fn))
+                                                    "err" (if (not (nil? _EXT_INTERRUPTED))
+                                                            (str "interrupted by SIG" _EXT_INTERRUPTED)
+                                                            (get det-r "err" "detect failed"))))))
+                                         (let ((mc (let ((c (ext/check-caps spec)))
+                                                     (if (and (not (sys/cap? "fs-write"))
+                                                              (not (list/any? (fn (x) (= x "fs-write")) c)))
+                                                       (push c "fs-write")
+                                                       c))))
+                                           (if (> (len mc) 0)
+                                             (map "ok" false "id" canon-id "data_touched" false "restored" false
+                                                  "err" (str "ext: cannot upgrade '" canon-id "' — missing capabilities: " (str/join mc ", ")))
+                                             (do
+                                               (_ext-ensure-requires! spec "ext/upgrade")
+                                               (if (not (nil? upg-fn))
+                                                 (let ((upg-committed false))
                                                    (try
                                                      (do
                                                        ; When user-origin source refreshed into a fresh module frame, close v1's live handles first!
                                                        (when src-touched (run-pre0!))
-                                                       (let ((r     (upg-fn ctx (assoc opts "force" force "upgrade" true)))
-                                                             (r-comm (and (map? r) (or (get r "committed" false) (get r "ok" false))))
-                                                             (ok1   (and (map? r) (get r "ok" false)))
-                                                             (after (if ok1 (_ext-safe-detect det-fn ctx) (map "ready" false)))
-                                                             (ok2   (and ok1 (get after "ready" false) (get after "installed" true))))
-                                                         (if (and ok2 (nil? _EXT_INTERRUPTED))
-                                                           (do
-                                                             (_ext-refresh-loaded-exports! canon-id spec ctx was-loaded)
-                                                             (_ext-refresh-dependents! canon-id (get spec "_dir_name" (get spec "name" "")))
-                                                             (map "ok" true "committed" true "id" canon-id
-                                                                  "upgraded" (or src-refreshed (get r "upgraded" true))
-                                                                  "source_refreshed" src-refreshed
-                                                                  "upgrade" r "detect" after))
-                                                           (if (and r-comm (not (nil? _EXT_INTERRUPTED)))
-                                                             ; Custom upgrade hook already committed new data before signal arrived: keep coherent v2!
+                                                       (let ((r (upg-fn ctx (assoc opts "force" force "upgrade" true))))
+                                                         (set! upg-committed
+                                                               (and (map? r)
+                                                                    (or (get r "committed" false)
+                                                                        (and (get r "ok" false) (get r "upgraded" true)))))
+                                                         (let ((ok1   (and (map? r) (get r "ok" false)))
+                                                               (after (if ok1 (_ext-safe-detect det-fn ctx) (map "ready" false)))
+                                                               (ok2   (and ok1 (get after "ready" false) (get after "installed" true))))
+                                                           (if (and ok2 (nil? _EXT_INTERRUPTED))
                                                              (do
                                                                (_ext-refresh-loaded-exports! canon-id spec ctx was-loaded)
                                                                (_ext-refresh-dependents! canon-id (get spec "_dir_name" (get spec "name" "")))
-                                                               (map "ok" false "committed" true "id" canon-id
-                                                                    "data_touched" true "restored" false
-                                                                    "err" (str "interrupted by SIG" _EXT_INTERRUPTED " after commit (upgraded state kept)")
+                                                               (map "ok" true "committed" upg-committed "id" canon-id
+                                                                    "upgraded" (or src-refreshed (get r "upgraded" true))
+                                                                    "source_refreshed" src-refreshed
                                                                     "upgrade" r "detect" after))
-                                                             (let ((dt (if (and (map? r) (has? r "data_touched")) (get r "data_touched") true))
-                                                                   (dr (if (map? r) (get r "restored" false) false)))
-                                                               (when (not src-touched)
-                                                                 (_ext-reconcile-failed-load! canon-id spec ctx det-fn was-loaded dr dt))
-                                                               (map "ok" false "id" canon-id
-                                                                    "data_touched" dt
-                                                                    "restored" dr
-                                                                    "err" (cond
-                                                                            ((not (nil? _EXT_INTERRUPTED)) (str "interrupted by SIG" _EXT_INTERRUPTED))
-                                                                            ((and (map? r) (str? (get r "err" nil)) (> (str/len (get r "err")) 0))
-                                                                             (get r "err"))
-                                                                            ((not ok1) "upgrade recipe returned ok=false")
-                                                                            (else (str "post-upgrade detect failed: " (get after "detail" "not ready"))))
-                                                                    "upgrade" r "detect" after))))))
+                                                             (if upg-committed
+                                                               ; Custom upgrade hook already committed new data: keep coherent v2 source+data!
+                                                               (do
+                                                                 (_ext-with-rollback-guard
+                                                                   (fn ()
+                                                                     (try (_ext-refresh-loaded-exports! canon-id spec ctx was-loaded)
+                                                                          (catch _ (set! EXT_LOADED (dissoc EXT_LOADED canon-id))))
+                                                                     (try (_ext-refresh-dependents! canon-id (get spec "_dir_name" (get spec "name" "")))
+                                                                          (catch _ nil))))
+                                                                 (map "ok" false "committed" true "id" canon-id
+                                                                      "data_touched" true "restored" false
+                                                                      "err" (cond
+                                                                              ((not (nil? _EXT_INTERRUPTED))
+                                                                               (str "interrupted by SIG" _EXT_INTERRUPTED " after commit (upgraded state kept)"))
+                                                                              ((and (map? r) (str? (get r "err" nil)) (> (str/len (get r "err")) 0))
+                                                                               (get r "err"))
+                                                                              (else (str "post-upgrade detect failed after commit: " (get after "detail" "not ready"))))
+                                                                      "upgrade" r "detect" after))
+                                                               (let ((dt (if (and (map? r) (has? r "data_touched")) (get r "data_touched") true))
+                                                                     (dr (if (map? r) (get r "restored" false) false)))
+                                                                 (when (not src-touched)
+                                                                   (_ext-reconcile-failed-load! canon-id spec ctx det-fn was-loaded dr dt))
+                                                                 (map "ok" false "id" canon-id
+                                                                      "data_touched" dt
+                                                                      "restored" dr
+                                                                      "err" (cond
+                                                                              ((not (nil? _EXT_INTERRUPTED)) (str "interrupted by SIG" _EXT_INTERRUPTED))
+                                                                              ((and (map? r) (str? (get r "err" nil)) (> (str/len (get r "err")) 0))
+                                                                               (get r "err"))
+                                                                              ((not ok1) "upgrade recipe returned ok=false")
+                                                                              (else (str "post-upgrade detect failed: " (get after "detail" "not ready"))))
+                                                                      "upgrade" r "detect" after)))))))
                                                      (catch e
-                                                       ; Fail-closed: unhandled throw inside custom upgrade hook may have mutated data_dir!
-                                                       (when (not src-touched)
-                                                         (_ext-reconcile-failed-load! canon-id spec ctx det-fn was-loaded false true))
-                                                       (map "ok" false "id" canon-id "data_touched" true "restored" false "err" (to-str e))))
-                                                   (let ((r (_ext-run-fresh-install! canon-id spec ctx was-loaded
-                                                                                     (map "pre0" (if (fn? pre0) run-pre0! nil)
-                                                                                          "pre0_raw" pre0
-                                                                                          "defer_fail_refresh" src-touched))))
-                                                     (assoc r "source_refreshed" src-refreshed))))))))
-                                       (catch e
-                                         (map "ok" false "id" canon-id "data_touched" false "restored" false "err" (to-str e))))))
-                               (if (or (get res "committed" false)
-                                       (and (get res "ok" false) (nil? _EXT_INTERRUPTED)))
-                                 (do
-                                   ; Once artifact data has committed, NEVER roll user-origin source back to v1!
-                                   (_ext-finish-origin-bak! true src-nm src-dst src-bak was-loaded)
-                                   (if (nil? _EXT_INTERRUPTED)
-                                     res
-                                     (assoc res "ok" false "restored" false
-                                                "err" (if (and (str? (get res "err" nil)) (> (str/len (get res "err")) 0))
-                                                        (get res "err")
-                                                        (str "interrupted by SIG" _EXT_INTERRUPTED " after commit (upgraded state kept)")))))
-                                 (let ((d-touched (get res "data_touched" false))
-                                       (d-rest (get res "restored" false))
-                                       (s-rest (if src-touched
-                                                 (_ext-finish-origin-bak! false src-nm src-dst src-bak was-loaded
-                                                                          (map "data_touched" d-touched "restored" d-rest
-                                                                               "run_pre0" run-pre0!))
-                                                 true)))
-                                   (assoc res "ok" false
-                                              "source_refreshed" false
-                                              "source_restored" (and src-touched s-rest)
-                                              "restored" (and (or src-touched d-touched)
-                                                              (or (not src-touched) s-rest)
-                                                              (or (not d-touched) d-rest))))))))))))
-                  (finally
-                    (when entered-upg (set! _EXT_UPGRADING (dissoc _EXT_UPGRADING canon0))))))))))
+                                                       (if upg-committed
+                                                         (do
+                                                           (_ext-with-rollback-guard
+                                                             (fn ()
+                                                               (try (_ext-refresh-loaded-exports! canon-id spec ctx was-loaded)
+                                                                    (catch _ (set! EXT_LOADED (dissoc EXT_LOADED canon-id))))
+                                                               (try (_ext-refresh-dependents! canon-id (get spec "_dir_name" (get spec "name" "")))
+                                                                    (catch _ nil))))
+                                                           (map "ok" false "committed" true "id" canon-id "data_touched" true "restored" false "err" (to-str e)))
+                                                         (do
+                                                           ; Fail-closed: unhandled throw inside custom upgrade hook may have mutated data_dir!
+                                                           (when (not src-touched)
+                                                             (_ext-reconcile-failed-load! canon-id spec ctx det-fn was-loaded false true))
+                                                           (map "ok" false "id" canon-id "data_touched" true "restored" false "err" (to-str e)))))))
+                                                 (let ((r (_ext-run-fresh-install! canon-id spec ctx was-loaded
+                                                                                   (map "pre0" (if (fn? pre0) run-pre0! nil)
+                                                                                        "pre0_raw" pre0
+                                                                                        "defer_fail_refresh" src-touched))))
+                                                   (assoc r "source_refreshed" src-refreshed))))))))
+                                     (catch e
+                                       (map "ok" false "id" canon-id "data_touched" false "restored" false "err" (to-str e))))))
+                             (if (or (get res "committed" false)
+                                     (and (get res "ok" false) (nil? _EXT_INTERRUPTED)))
+                               (do
+                                 ; Once artifact data has committed, NEVER roll user-origin source back to v1!
+                                 (_ext-finish-origin-bak! true src-nm src-dst src-bak was-loaded)
+                                 (if (nil? _EXT_INTERRUPTED)
+                                   res
+                                   (assoc res "ok" false "restored" false
+                                              "err" (if (and (str? (get res "err" nil)) (> (str/len (get res "err")) 0))
+                                                      (get res "err")
+                                                      (str "interrupted by SIG" _EXT_INTERRUPTED " after commit (upgraded state kept)")))))
+                               (let ((d-touched (get res "data_touched" false))
+                                     (d-rest (get res "restored" false))
+                                     (s-rest (if src-touched
+                                               (_ext-finish-origin-bak! false src-nm src-dst src-bak was-loaded
+                                                                        (map "data_touched" d-touched "restored" d-rest
+                                                                             "run_pre0" run-pre0!))
+                                               true)))
+                                 (assoc res "ok" false
+                                            "source_refreshed" false
+                                            "source_restored" (and src-touched s-rest)
+                                            "restored" (and (or src-touched d-touched)
+                                                            (or (not src-touched) s-rest)
+                                                            (or (not d-touched) d-rest))))))))))))
+                (finally
+                  (set! _EXT_UPGRADING (dissoc _EXT_UPGRADING canon0))))))))
     (if dry-run (run-upg) (_ext-with-home-lock run-upg))))
 
 (defn ext/upgrade-all (& opt-args)

@@ -2349,6 +2349,171 @@
                 (finally
                   (set! _ext-rm-tree! orig-rm)))
               (_ext-rm-tree! pbak))
+
+            ; 13r. Round-11 regressions (dual-model cold audit: deny-net backup survival, dual-nonempty preserve safety,
+            ;      interrupt-during-detect safety, split-brain source+data SIGKILL recovery, FIFO refusal, detect=nil backup survival,
+            ;      custom upgrade committed/no-op coherence, freedoom empty data_dir CWD isolation)
+            ; 13r-1: --deny net upgrade-all does NOT delete populated _data/freedoom..bak_*!
+            (when (not (ext/is-win?))
+              (let ((bd (ext/builtin-dir))
+                    (repo-root (if (str? bd) (path/dirname bd) nil))
+                    (home-env (env/get "HOME" (env/get "USERPROFILE" "")))
+                    (nb (let ((c1 (env/get "SHIMU_NATIVE_BIN" ""))
+                              (c2 (if (> (str/len home-env) 0) (path/join home-env ".local" "bin" "shimu-native") ""))
+                              (c3 (if (str? repo-root) (path/join repo-root "shimu") "")))
+                          (cond
+                            ((and (> (str/len c1) 0) (fs/file? c1)) c1)
+                            ((and (> (str/len c2) 0) (fs/file? c2)) c2)
+                            ((and (> (str/len c3) 0) (fs/file? c3)) c3)
+                            (else nil)))))
+                (when (and (str? nb) (fs/file? nb) (str? repo-root))
+                  (let ((dn-home (path/join TMP "deny_net_home"))
+                        (ecli    (path/join repo-root "ext" "ext.shimu")))
+                    (fs/mkdir (path/join dn-home "_data" "freedoom" "obj"))
+                    (fs/write (path/join dn-home "_data" "freedoom" "obj" "half.o") "part")
+                    (fs/mkdir (path/join dn-home "_data" "freedoom..bak_1700000004000_99999" "saves"))
+                    (fs/write (path/join dn-home "_data" "freedoom..bak_1700000004000_99999" "saves" "a.dsg") "KEEP_SAVE")
+                    (let ((denv (map "SHIMU_HOME" repo-root "SHIMU_EXT_HOME" dn-home
+                                     "SHIMU_ALLOW_LOCAL_EXT" "0" "HOME" TMP "USERPROFILE" TMP
+                                     "PATH" (env/get "PATH" "/usr/bin:/bin"))))
+                      (proc/run (list nb "--deny" "net" ecli "upgrade") (map "env" denv "cwd" repo-root))
+                      (check "13r --deny net upgrade-all preserved freedoom..bak_* saves!"
+                             (fs/read (path/join dn-home "_data" "freedoom..bak_1700000004000_99999" "saves" "a.dsg"))
+                             "KEEP_SAVE"))
+                    (_ext-rm-tree! dn-home)))))
+            ; 13r-2: Dual non-empty preserve dirs (both dd/saves/b.dsg and orphan/saves/a.dsg) keep BOTH intact!
+            (let ((dn-dd (ext/data-dir "upg_dual_pres"))
+                  (dn-bak (str (ext/data-dir "upg_dual_pres") "..bak_1700000004100_99999")))
+              (fs/mkdir (path/join dn-dd "saves"))
+              (fs/write (path/join dn-dd "saves" "b.dsg") "NEW_B")
+              (fs/mkdir (path/join dn-bak "saves"))
+              (fs/write (path/join dn-bak "saves" "a.dsg") "OLD_A")
+              (fs/write (path/join dn-bak "bin") "1")
+              (let ((sp (map "preserve" (list "saves")))
+                    (det (fn (ctx) (map "ready" (fs/file? (path/join (get ctx "data_dir") "bin"))))))
+                (_ext-recover-orphan-data! dn-dd det (map "data_dir" dn-dd) sp)
+                (check "13r dual non-empty preserve kept live b.dsg intact"
+                       (fs/read (path/join dn-dd "saves" "b.dsg")) "NEW_B")
+                (check "13r dual non-empty preserve kept backup a.dsg intact"
+                       (fs/read (path/join dn-bak "saves" "a.dsg")) "OLD_A"))
+              (_ext-rm-tree! dn-dd)
+              (_ext-rm-tree! dn-bak))
+            ; 13r-3: Interrupt/timeout thrown by det-fn inside _ext-recover-orphan-data! does NOT overwrite live dd!
+            (let ((id-dd (ext/data-dir "upg_int_det"))
+                  (id-bak (str (ext/data-dir "upg_int_det") "..bak_1700000004200_99999")))
+              (fs/mkdir id-dd)
+              (fs/write (path/join id-dd "ver") "V2_LIVE")
+              (fs/mkdir id-bak)
+              (fs/write (path/join id-bak "ver") "V1_STALE")
+              (let ((det-tmo (fn (ctx) (error "proc/run: timed out after 5000ms")))
+                    (det-sig (fn (ctx) (set! _EXT_INTERRUPTED "INT") (error "interrupted by SIGINT"))))
+                (check "13r timeout throw in detect skips orphan recovery"
+                       (_ext-recover-orphan-data! id-dd det-tmo (map "data_dir" id-dd) nil) false)
+                (check "13r V2_LIVE survived detect timeout throw" (fs/read (path/join id-dd "ver")) "V2_LIVE")
+                (let ((se (try (do (_ext-recover-orphan-data! id-dd det-sig (map "data_dir" id-dd) nil) "") (catch e (to-str e)))))
+                  (set! _EXT_INTERRUPTED nil)
+                  (check "13r signal throw in detect aborts recovery instead of reverting"
+                         (str/contains? se "interrupted by SIGINT") true)
+                  (check "13r V2_LIVE survived detect signal throw" (fs/read (path/join id-dd "ver")) "V2_LIVE")))
+              (_ext-rm-tree! id-dd)
+              (_ext-rm-tree! id-bak))
+            ; 13r-4: Split-brain SIGKILL mid-upgrade (both _tmp_upg_sb..bak_* and _data/sb..bak_* exist) recovers coherently to v2 READY!
+            (let ((sb-src (path/join TMP "upg_sb_src")))
+              (fs/mkdir sb-src)
+              (fs/write (path/join sb-src "ext.shimu")
+                        (str "(ext/define (map \"name\" \"upg_sb\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"sb v1\"\n"
+                             "  \"detect\" (fn (ctx) (let ((f (path/join (get ctx \"data_dir\") \"v1.bin\"))) (map \"ready\" (fs/file? f) \"installed\" (fs/file? f) \"managed\" (fs/file? f))))\n"
+                             "  \"install\" (fn (ctx) (fs/write (path/join (get ctx \"data_dir\") \"v1.bin\") \"1\") (map \"ok\" true))))\n"))
+              (ext/add sb-src "upg_sb")
+              (ext/install "upg_sb")
+              (fs/write (path/join sb-src "ext.shimu")
+                        (str "(ext/define (map \"name\" \"upg_sb\" \"kind\" \"tool\" \"version\" \"2.0.0\" \"summary\" \"sb v2\"\n"
+                             "  \"detect\" (fn (ctx) (let ((f (path/join (get ctx \"data_dir\") \"v2.bin\"))) (map \"ready\" (fs/file? f) \"installed\" (fs/file? f) \"managed\" (fs/file? f))))\n"
+                             "  \"install\" (fn (ctx) (fs/write (path/join (get ctx \"data_dir\") \"v2.bin\") \"2\") (map \"ok\" true))))\n"))
+              ; Simulate SIGKILL right in the middle of v2 artifact build: dst=v2, _tmp_upg=v1, dd=empty, _data..bak_=v1!
+              (let ((s-dst (path/join upg-home "upg_sb"))
+                    (s-bak (path/join upg-home "_tmp_upg_upg_sb..bak_1700000004300_99999"))
+                    (d-dd  (ext/data-dir "upg_sb"))
+                    (d-bak (str (ext/data-dir "upg_sb") "..bak_1700000004300_99999")))
+                (fs/mv s-dst s-bak)
+                (ext-copy-tree sb-src s-dst)
+                (fs/write (path/join s-dst ".shimu-origin.json") (fs/read (path/join s-bak ".shimu-origin.json")))
+                (fs/mv d-dd d-bak)
+                (fs/mkdir d-dd)
+                (ext-evict-cache! "upg_sb" s-dst)
+                (let ((ru (ext/upgrade-all)))
+                  (check "13r split-brain SIGKILL recovery + upgrade-all succeeds" (get ru "ok") true)
+                  (check "13r split-brain recovered extension reaches v2 READY"
+                         (and (= (get (ext/load-meta "upg_sb") "version") "2.0.0")
+                              (get (ext/check "upg_sb") "ready")) true)))
+              (ext/remove "upg_sb"))
+            ; 13r-5: FIFO inside extension tree rejected cleanly without hanging!
+            (when (and (not (ext/is-win?)) (not (nil? (sys/which "mkfifo"))))
+              (let ((ff-src (path/join TMP "upg_fifo_src")))
+                (fs/mkdir ff-src)
+                (fs/write (path/join ff-src "ext.shimu")
+                          "(ext/define (map \"name\" \"upg_ff\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"ff\"))\n")
+                (proc/run (list "mkfifo" (path/join ff-src "pipe")))
+                (let ((ef (try (do (ext/add ff-src "upg_ff") "") (catch e (to-str e)))))
+                  (check "13r ext/add rejects FIFO non-regular file without hanging"
+                         (str/contains? ef "non-regular file") true))
+                (_ext-rm-tree! ff-src)))
+            ; 13r-6: Recipe with detect=nil + partial dd + intact backup restores backup instead of deleting it!
+            (let ((nd-dd (ext/data-dir "upg_nodet"))
+                  (nd-bak (str (ext/data-dir "upg_nodet") "..bak_1700000004400_99999")))
+              (fs/mkdir nd-dd)
+              (fs/write (path/join nd-dd "partial") "half")
+              (fs/mkdir nd-bak)
+              (fs/write (path/join nd-bak "complete") "FULL_V1")
+              (_ext-recover-orphan-data! nd-dd nil nil nil)
+              (check "13r detect=nil recipe restores uncommitted backup instead of deleting it"
+                     (fs/read (path/join nd-dd "complete")) "FULL_V1")
+              (_ext-rm-tree! nd-dd))
+            ; 13r-7: Custom upgrade hook post-commit throw keeps v2 source coherently!
+            (let ((cu-src (path/join TMP "upg_cu_src")))
+              (fs/mkdir cu-src)
+              (fs/write (path/join cu-src "ext.shimu")
+                        (str "(ext/define (map \"name\" \"upg_cu\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"cu v1\"\n"
+                             "  \"detect\" (fn (ctx) (map \"ready\" true \"installed\" true \"managed\" true))\n"
+                             "  \"upgrade\" (fn (ctx o) (map \"ok\" true \"committed\" true))))\n"))
+              (ext/add cu-src "upg_cu")
+              (fs/mkdir (ext/data-dir "upg_cu"))
+              (fs/write (path/join (ext/data-dir "upg_cu") "m") "1")
+              (fs/write (path/join cu-src "ext.shimu")
+                        (str "(ext/define (map \"name\" \"upg_cu\" \"kind\" \"tool\" \"version\" \"2.0.0\" \"summary\" \"cu v2\"\n"
+                             "  \"detect\" (fn (ctx) (error \"post-commit detect throw\"))\n"
+                             "  \"upgrade\" (fn (ctx o) (map \"ok\" true \"committed\" true))))\n"))
+              (let ((rcu (ext/upgrade "upg_cu")))
+                (check "13r custom upgrade post-commit detect throw kept committed=true"
+                       (get rcu "committed" false) true)
+                (check "13r custom upgrade post-commit detect throw kept v2 source (no split-brain)"
+                       (get (ext/load-meta "upg_cu") "version") "2.0.0"))
+              (ext/remove "upg_cu"))
+            ; 13r-8: freedoom with HOME/USERPROFILE/SHIMU_EXT_HOME unset does NOT match ./doomgeneric_shimu in CWD!
+            (when (not (ext/is-win?))
+              (let ((bd (ext/builtin-dir))
+                    (repo-root (if (str? bd) (path/dirname bd) nil))
+                    (home-env (env/get "HOME" (env/get "USERPROFILE" "")))
+                    (nb (let ((c1 (env/get "SHIMU_NATIVE_BIN" ""))
+                              (c2 (if (> (str/len home-env) 0) (path/join home-env ".local" "bin" "shimu-native") ""))
+                              (c3 (if (str? repo-root) (path/join repo-root "shimu") "")))
+                          (cond
+                            ((and (> (str/len c1) 0) (fs/file? c1)) c1)
+                            ((and (> (str/len c2) 0) (fs/file? c2)) c2)
+                            ((and (> (str/len c3) 0) (fs/file? c3)) c3)
+                            (else nil)))))
+                (when (and (str? nb) (fs/file? nb) (str? repo-root))
+                  (let ((cwd-trap (path/join TMP "fd_cwd_trap")))
+                    (fs/mkdir cwd-trap)
+                    (fs/write (path/join cwd-trap "doomgeneric_shimu") "#!/bin/sh\necho PWN\n")
+                    (let ((fenv (map "SHIMU_HOME" repo-root "SHIMU_EXT_HOME" "" "HOME" "" "USERPROFILE" ""
+                                     "SHIMU_ALLOW_LOCAL_EXT" "0" "PATH" (env/get "PATH" "/usr/bin:/bin"))))
+                      (let ((rfd (proc/run (list nb "-e" (str "(load \"" (path/join repo-root "ext" "lib.shimu") "\") (println (json/encode ((get (ext/load-meta \"games/freedoom\") \"detect\") (map))))"))
+                                           (map "env" fenv "cwd" cwd-trap))))
+                        (check "13r freedoom detect with unset HOME/SHIMU_EXT_HOME does NOT match ./doomgeneric_shimu in CWD"
+                               (and (str/contains? (get rfd "out" "") "\"ready\":false")
+                                    (str/contains? (get rfd "out" "") "\"bin\":\"\"")) true)))
+                    (_ext-rm-tree! cwd-trap)))))
             (ext/remove "upg_pres")
             (ext/remove "upg_aaa")
             (ext/remove "upg_zzz"))
