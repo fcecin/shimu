@@ -2514,6 +2514,157 @@
                                (and (str/contains? (get rfd "out" "") "\"ready\":false")
                                     (str/contains? (get rfd "out" "") "\"bin\":\"\"")) true)))
                     (_ext-rm-tree! cwd-trap)))))
+
+            ; 13s. Round-12 regressions (two-phase commit source-before-data disarm, HUP+TERM dual-signal rollback,
+            ;      symlinked _data recovery, empty saves/ commit-completion, dependency orphan recovery,
+            ;      symlink .git/config & fan-out copy-bomb refusal, _ext-detect-managed? path check,
+            ;      ext/sha256-file --deny exec fallback, ext/load-meta throw eviction, py/pip cap check)
+            ; 13s-1: Symlinked _data/<name>..bak_* recovered cleanly on POSIX
+            (when (not (ext/is-win?))
+              (let ((ext-disk (path/join TMP "sym_ext_disk"))
+                    (sym-dd   (ext/data-dir "upg_symdd"))
+                    (sym-bak  (str (ext/data-dir "upg_symdd") "..bak_1700000005000_99999")))
+                (fs/mkdir ext-disk)
+                (fs/write (path/join ext-disk "save.dat") "ON_OTHER_DISK")
+                (fs/symlink ext-disk sym-bak)
+                (_ext-recover-orphan-data! sym-dd nil nil nil)
+                (check "13s symlinked _data backup recovered cleanly"
+                       (and (fs/symlink? sym-dd)
+                            (= (fs/read (path/join sym-dd "save.dat")) "ON_OTHER_DISK")) true)
+                (fs/rm sym-dd)
+                (_ext-rm-tree! ext-disk)))
+            ; 13s-2: Empty live saves/ dir does NOT block commit-completion from orphan!
+            (let ((es-dd (ext/data-dir "upg_empty_saves"))
+                  (es-bak (str (ext/data-dir "upg_empty_saves") "..bak_1700000005100_99999")))
+              (fs/mkdir (path/join es-dd "saves"))
+              (fs/write (path/join es-dd "bin") "1")
+              (fs/mkdir (path/join es-bak "saves"))
+              (fs/write (path/join es-bak "saves" "real.dsg") "SAVED_GAME")
+              (let ((sp (map "preserve" (list "saves")))
+                    (det (fn (ctx) (map "ready" (fs/file? (path/join (get ctx "data_dir") "bin")) "installed" true))))
+                (_ext-recover-orphan-data! es-dd det (map "data_dir" es-dd) sp)
+                (check "13s empty live saves/ replaced by orphan's real saves/"
+                       (fs/read (path/join es-dd "saves" "real.dsg")) "SAVED_GAME")
+                (check "13s orphan disarmed & removed after empty-dir commit-completion"
+                       (fs/exists? es-bak) false))
+              (_ext-rm-tree! es-dd))
+            ; 13s-3: Stranded dependency recovered automatically through dependent ext/install!
+            (let ((dep-src (path/join TMP "upg_dep_rec_src"))
+                  (app-src (path/join TMP "upg_app_rec_src")))
+              (fs/mkdir dep-src)
+              (fs/mkdir app-src)
+              (fs/write (path/join dep-src "ext.shimu")
+                        "(ext/define (map \"name\" \"dep_rec\" \"kind\" \"lib\" \"version\" \"1.0.0\" \"summary\" \"dep\"))\n")
+              (fs/write (path/join app-src "ext.shimu")
+                        "(ext/define (map \"name\" \"app_rec\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"app\" \"requires\" (list \"dep_rec\") \"install\" (fn (ctx) (map \"ok\" true))))\n")
+              (ext/add dep-src "dep_rec")
+              (ext/add app-src "app_rec")
+              (fs/mv (path/join upg-home "dep_rec") (path/join upg-home "_tmp_upg_dep_rec..bak_1700000005200_99999"))
+              (ext-evict-cache! "dep_rec" (path/join upg-home "dep_rec"))
+              (let ((ra (ext/install "app_rec")))
+                (check "13s installing dependent recovered stranded dependency dep_rec"
+                       (and (get ra "ok") (fs/file? (path/join upg-home "dep_rec" "ext.shimu"))) true))
+              (ext/remove "app_rec")
+              (ext/remove "dep_rec"))
+            ; 13s-4: ext-copy-tree blocks symlink to .git/config AND symlink fan-out copy-bomb!
+            (when (not (ext/is-win?))
+              (let ((sg-src (path/join TMP "upg_symgit_src"))
+                    (sf-src (path/join TMP "upg_symfan_src")))
+                (fs/mkdir (path/join sg-src ".git"))
+                (fs/write (path/join sg-src ".git" "config") "[secret]\ntoken=xyz\n")
+                (fs/write (path/join sg-src "ext.shimu")
+                          "(ext/define (map \"name\" \"sg\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"sg\"))\n")
+                (fs/symlink (path/join sg-src ".git" "config") (path/join sg-src "leak.txt"))
+                (let ((eg (try (do (ext/add sg-src "sg") "") (catch e (to-str e)))))
+                  (check "13s ext-copy-tree refuses symlink targeting .git/config"
+                         (str/contains? eg "private metadata") true))
+                (fs/mkdir sf-src)
+                (fs/write (path/join sf-src "ext.shimu")
+                          "(ext/define (map \"name\" \"sf\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"sf\"))\n")
+                (fs/write (path/join sf-src "blob.dat") "BIGDATA")
+                (fs/symlink (path/join sf-src "blob.dat") (path/join sf-src "s1.dat"))
+                (fs/symlink (path/join sf-src "blob.dat") (path/join sf-src "s2.dat"))
+                (let ((ef (try (do (ext/add sf-src "sf") "") (catch e (to-str e)))))
+                  (check "13s ext-copy-tree refuses duplicate symlink fan-out copy-bomb"
+                         (str/contains? ef "fan-out") true))
+                (_ext-rm-tree! sg-src)
+                (_ext-rm-tree! sf-src)))
+            ; 13s-5: _ext-detect-managed? rejects host-fallback path outside data_dir!
+            (let ((mg-dd (ext/data-dir "upg_mg")))
+              (fs/mkdir mg-dd)
+              (fs/write (path/join mg-dd "mytool") "bin")
+              (check "13s _ext-detect-managed? false for path outside data_dir"
+                     (_ext-detect-managed? (map "ready" true "path" "/usr/bin/mytool") mg-dd) false)
+              (check "13s _ext-detect-managed? true for path inside data_dir"
+                     (_ext-detect-managed? (map "ready" true "path" (path/join mg-dd "mytool")) mg-dd) true)
+              (_ext-rm-tree! mg-dd))
+            ; 13s-6: ext/load-meta evicts partial EXT_REGISTRY entry when recipe throws after ext/define!
+            (let ((bad-src (path/join upg-home "upg_bad_meta")))
+              (fs/mkdir bad-src)
+              (fs/write (path/join bad-src "ext.shimu")
+                        "(ext/define (map \"name\" \"upg_bad_meta\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"bad\"))\n(error \"boom after define\")\n")
+              (let ((e1 (try (do (ext/load-meta "upg_bad_meta") "") (catch e (to-str e))))
+                    (e2 (try (do (ext/load-meta "upg_bad_meta") "") (catch e (to-str e)))))
+                (check "13s ext/load-meta first load threw" (str/contains? e1 "boom after define") true)
+                (check "13s ext/load-meta evicted partial cache so second load ALSO throws"
+                       (str/contains? e2 "boom after define") true))
+              (_ext-rm-tree! bad-src))
+            ; 13s-7: ext/sha256-file works under --deny exec (pure-core fallback) + py/pip enforces fs-write/net!
+            (when (not (ext/is-win?))
+              (let ((bd (ext/builtin-dir))
+                    (repo-root (if (str? bd) (path/dirname bd) nil))
+                    (home-env (env/get "HOME" (env/get "USERPROFILE" "")))
+                    (nb (let ((c1 (env/get "SHIMU_NATIVE_BIN" ""))
+                              (c2 (if (> (str/len home-env) 0) (path/join home-env ".local" "bin" "shimu-native") ""))
+                              (c3 (if (str? repo-root) (path/join repo-root "shimu") "")))
+                          (cond
+                            ((and (> (str/len c1) 0) (fs/file? c1)) c1)
+                            ((and (> (str/len c2) 0) (fs/file? c2)) c2)
+                            ((and (> (str/len c3) 0) (fs/file? c3)) c3)
+                            (else nil)))))
+                (when (and (str? nb) (fs/file? nb) (str? repo-root))
+                  (let ((tf (path/join TMP "sha_deny_exec.txt")))
+                    (fs/write tf "hello\n")
+                    (let ((rs (proc/run (list nb "--deny" "exec" "-e"
+                                              (str "(load \"" (path/join repo-root "ext" "lib.shimu") "\") (println (ext/sha256-file \"" tf "\"))"))
+                                        (map "cwd" repo-root))))
+                      (check "13s ext/sha256-file succeeds under --deny exec via pure-core fallback"
+                             (str/trim (get rs "out" ""))
+                             "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"))
+                    ; Also verify live dual-signal (HUP + TERM) during CLI ext upgrade STILL rolls back cleanly!
+                    (let ((ds-home (path/join TMP "ds_sig_home"))
+                          (ds-src  (path/join TMP "ds_sig_src"))
+                          (ds-rdy  (path/join TMP "ds_sig_rdy"))
+                          (ecli    (path/join repo-root "ext" "ext.shimu")))
+                      (fs/mkdir ds-home)
+                      (fs/mkdir ds-src)
+                      (fs/write (path/join ds-src "ext.shimu")
+                                (str "(ext/define (map \"name\" \"ds_sig\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"ds\"\n"
+                                     "  \"preserve\" (list \"saves\")\n"
+                                     "  \"detect\" (fn (ctx) (map \"ready\" (fs/file? (path/join (get ctx \"data_dir\") \"v.txt\"))))\n"
+                                     "  \"install\" (fn (ctx)\n"
+                                     "    (if (get ctx \"upgrade\" false)\n"
+                                     "      (do (fs/write \"" ds-rdy "\" \"1\") (proc/run (list \"sleep\" \"1\")) (map \"ok\" true))\n"
+                                     "      (do (fs/write (path/join (get ctx \"data_dir\") \"v.txt\") \"V1_OK\") (map \"ok\" true))))))\n"))
+                      (let ((denv (map "SHIMU_HOME" repo-root "SHIMU_EXT_HOME" ds-home
+                                       "SHIMU_ALLOW_LOCAL_EXT" "0" "HOME" TMP "USERPROFILE" TMP
+                                       "PATH" (env/get "PATH" "/usr/bin:/bin"))))
+                        (proc/run (list nb ecli "add" ds-src "ds_sig") (map "env" denv "cwd" repo-root))
+                        (proc/run (list nb ecli "install" "ds_sig") (map "env" denv "cwd" repo-root))
+                        (fs/mkdir (path/join ds-home "_data" "ds_sig" "saves"))
+                        (fs/write (path/join ds-home "_data" "ds_sig" "saves" "s.sav") "DUAL_SIG_SAVE")
+                        (let ((h (proc/spawn (list nb ecli "upgrade" "ds_sig") (map "env" denv "cwd" repo-root))))
+                          (let ((w 0))
+                            (while (and (< w 3000) (not (fs/file? ds-rdy))) (sys/sleep 25) (set! w (+ w 25))))
+                          (when (fs/file? ds-rdy)
+                            (proc/kill h "HUP")
+                            (proc/kill h "TERM"))
+                          (let ((wr (proc/wait h 5000)))
+                            (check "13s dual-signal HUP+TERM rolled back live V1_OK"
+                                   (fs/read (path/join ds-home "_data" "ds_sig" "v.txt")) "V1_OK")
+                            (check "13s dual-signal HUP+TERM preserved saves/s.sav"
+                                   (fs/read (path/join ds-home "_data" "ds_sig" "saves" "s.sav")) "DUAL_SIG_SAVE"))))
+                      (_ext-rm-tree! ds-home))))))
             (ext/remove "upg_pres")
             (ext/remove "upg_aaa")
             (ext/remove "upg_zzz"))

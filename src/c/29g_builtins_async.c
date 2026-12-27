@@ -605,6 +605,8 @@ static Val *fs_watch_snap_c(cstr path, int rec) {
   return snap;
 }
 
+static unsigned char g_sig_user_set[5];
+
 static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
   /* ---- Safe Synchronous Signal Trapping (cap: core) ---- */
   FN("sys/trap") {
@@ -613,6 +615,13 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
     int signo = 0;
     int idx = async_sig_idx_c(A0S, &signo);
     if (idx < 0) RERR("sys/trap: unsupported signal '%s' (allowed: INT TERM HUP USR1 USR2)", A0S);
+    /* POSIX nohup parity: never override SIGHUP inherited as SIG_IGN at startup */
+    if (signo == SIGHUP && !g_sig_user_set[idx]) {
+      struct sigaction cur;
+      if (sigaction(signo, NULL, &cur) == 0 && cur.sa_handler == SIG_IGN) {
+        return V_TRUE;
+      }
+    }
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sigemptyset(&sa.sa_mask);
@@ -620,16 +629,19 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
     if (args[1]->type == T_NIL || (args[1]->type == T_STR && STREQ(SS(args[1]), "default"))) {
       g_sig_handlers[idx] = NULL;
       g_sig_flags[idx] = 0;
+      g_sig_user_set[idx] = 1;
       sa.sa_handler = SIG_DFL;
       (void)sigaction(signo, &sa, NULL);
     } else if (args[1]->type == T_STR && STREQ(SS(args[1]), "ignore")) {
       g_sig_handlers[idx] = NULL;
       g_sig_flags[idx] = 0;
+      g_sig_user_set[idx] = 1;
       sa.sa_handler = SIG_IGN;
       (void)sigaction(signo, &sa, NULL);
     } else if (args[1]->type == T_FN || args[1]->type == T_PRIM) {
       g_sig_handlers[idx] = args[1];
       g_sig_flags[idx] = 0;
+      g_sig_user_set[idx] = 1;
       sa.sa_handler = async_os_sig_handler;
       (void)sigaction(signo, &sa, NULL);
     } else {
