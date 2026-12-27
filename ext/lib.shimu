@@ -335,6 +335,7 @@
             (has? EXT_REGISTRY (get entry "id"))
             (let ((cached (get EXT_REGISTRY (get entry "id"))))
               (and (= (get cached "_id" "") (get entry "id"))
+                   (= (get cached "_source" "") (get entry "source" ""))
                    (= (_ext-fs-key (path/norm (get cached "_dir" "")))
                       (_ext-fs-key (path/norm (get entry "dir" "")))))))
        (get EXT_REGISTRY (get entry "id")))
@@ -619,7 +620,10 @@
                       (set! match true))
                     (when match
                       (set! seen (assoc seen lid true))
-                      (_ext-refresh-loaded-exports! lid dspec (ext/ctx dspec) true)
+                      (let ((lready (try (get (ext/check lid) "ready" false) (catch _ false))))
+                        (if lready
+                          (_ext-refresh-loaded-exports! lid dspec (ext/ctx dspec) true)
+                          (set! EXT_LOADED (dissoc EXT_LOADED lid))))
                       (set! queue (push queue (map "id" lid
                                                    "name" (get dspec "_dir_name" (get dspec "name" "")))))))))))
           (set! i (+ i 1))))
@@ -890,6 +894,8 @@
                            (str/starts-with? low ".shimu-origin.json/")))
               (when (not (_ext-path-inside? f src-real))
                 (error (str "ext/add: refusing symlink escaping extension root: '" rel "'")))
+              (when (fs/dir? f)
+                (error (str "ext/add: refusing directory symlink in extension tree: '" rel "'")))
               (let ((dst (path/join dst-dir rel))
                     (dst-par (path/dirname (path/join dst-dir rel))))
                 (fs/mkdir dst-par)
@@ -971,10 +977,17 @@
           (str/slice base 0 (- (str/len base) 4))
           base)))))
 
+(defn _ext-git-env ()
+  (map "GIT_DIR" nil "GIT_WORK_TREE" nil "GIT_INDEX_FILE" nil
+       "GIT_COMMON_DIR" nil "GIT_OBJECT_DIRECTORY" nil
+       "GIT_ALTERNATE_OBJECT_DIRECTORIES" nil
+       "GIT_CONFIG_PARAMETERS" nil "GIT_CONFIG_COUNT" nil))
+
 (defn _ext-git-sparse-clone! (git repo-url clone-dir subdir ref)
   ; True partial + sparse checkout so installing `<repo>#ext/spell` NEVER downloads
   ; 200 MB of unrelated docs/lab/history blobs; gracefully falls back on dumb/older servers.
   (let ((bargs (if (> (str/len ref) 0) (list "--branch" ref) (list)))
+        (gopts (map "env" (_ext-git-env)))
         (ok false)
         (last-err ""))
     (let ((try-sparse (fn (use-filter)
@@ -984,15 +997,15 @@
                                              (list "--no-checkout")
                                              bargs
                                              (list "--" repo-url clone-dir)))
-                              (r1 (proc/run cargs)))
+                              (r1 (proc/run cargs gopts)))
                           (if (not (= (get r1 "code") 0))
                             (do (set! last-err (get r1 "err" "")) false)
-                            (let ((r2 (proc/run (list git "-C" clone-dir "sparse-checkout" "init" "--cone")))
+                            (let ((r2 (proc/run (list git "-C" clone-dir "sparse-checkout" "init" "--cone") gopts))
                                   (r3 (if (= (get r2 "code") 0)
-                                        (proc/run (list git "-C" clone-dir "sparse-checkout" "set" "--" subdir))
+                                        (proc/run (list git "-C" clone-dir "sparse-checkout" "set" "--" subdir) gopts)
                                         r2))
                                   (r4 (if (= (get r3 "code") 0)
-                                        (proc/run (list git "-C" clone-dir "checkout"))
+                                        (proc/run (list git "-C" clone-dir "checkout") gopts)
                                         r3)))
                               (if (= (get r4 "code") 0)
                                 true
@@ -1002,13 +1015,29 @@
         (set! ok (try-sparse false)))
       (when (not ok)
         (when (_ext-any-exists? clone-dir) (_ext-rm-tree! clone-dir))
-        (let ((r (proc/run (concat (list git "clone" "--depth" "1") bargs (list "--" repo-url clone-dir)))))
+        (let ((r (proc/run (concat (list git "clone" "--depth" "1") bargs (list "--" repo-url clone-dir)) gopts)))
           (if (= (get r "code") 0)
             (set! ok true)
             (set! last-err (get r "err" "")))))
       (when (not ok)
         (error (str "ext/add: git clone failed: " last-err)))
       true)))
+
+(defn _ext-run-pre-wipe-for-cache! (name dst)
+  (let ((dst-k (_ext-fs-key (path/norm dst)))
+        (nm-k  (_ext-fs-key name))
+        (rks (keys EXT_REGISTRY)) (ran (list)) (i 0))
+    (while (< i (len rks))
+      (let ((k (nth rks i))
+            (v (get EXT_REGISTRY k (map))))
+        (when (or (= (_ext-fs-key k) nm-k)
+                  (= (_ext-fs-key (get v "_id" "")) nm-k)
+                  (= (_ext-fs-key (path/norm (get v "_dir" ""))) dst-k))
+          (let ((pw (get v "pre_wipe" nil)))
+            (when (and (fn? pw) (not (list/any? (fn (f) (= f pw)) ran)))
+              (set! ran (push ran pw))
+              (try (pw) (catch _ nil))))))
+      (set! i (+ i 1)))))
 
 (defn ext-evict-cache! (name dst)
   (let ((dst-k (_ext-fs-key (path/norm dst)))
@@ -1102,7 +1131,8 @@
                               (error (str "ext/add: cloned repo '" clean-src "' subdir '" subdir "' does not contain ext.shimu")))
                             (ext-copy-tree src-sub staging)))
                         (let ((bargs (if (> (str/len ref) 0) (list "--branch" ref) (list)))
-                              (r (proc/run (concat (list git "clone" "--depth" "1") bargs (list "--" clean-src clone-dir)))))
+                              (r (proc/run (concat (list git "clone" "--depth" "1") bargs (list "--" clean-src clone-dir))
+                                           (map "env" (_ext-git-env)))))
                           (when (not (= (get r "code") 0))
                             (error (str "ext/add: git clone failed: " (get r "err"))))
                           (when (not (fs/file? (path/join clone-dir "ext.shimu")))
@@ -1127,17 +1157,20 @@
                     (try
                       (do
                         (when had-dst
+                          (_ext-run-pre-wipe-for-cache! nm dst)
                           (fs/mv dst dst-bak)
                           (set! moved-dst true))
                         (fs/mv staging dst)
                         (when moved-dst (_ext-rm-tree! dst-bak)))
                       (catch e
                         (when moved-dst (_ext-safe-restore-dir! dst-bak dst))
-                        (error e)))))
+                        (error e)))
+                    (ext-evict-cache! nm dst)
+                    (when had-dst
+                      (_ext-refresh-dependents! nm nm))))
                 (finally
                   (_ext-rm-tree! staging)
                   (_ext-rm-tree! clone-dir)))
-              (ext-evict-cache! nm dst)
               (let ((res (map "ok" true "name" nm "dir" dst)))
                 (if (> (str/len subdir) 0) (assoc res "subdir" subdir) res)))))))))
 
@@ -1153,6 +1186,8 @@
       (map "ok" false "name" name "dir" dst
            "err" (str "ext/remove: cannot remove '" name "' — missing capabilities: fs-write"))
       (do
+        (when (or (_ext-any-exists? dst) (_ext-any-exists? dat))
+          (_ext-run-pre-wipe-for-cache! name dst))
         (when (_ext-any-exists? dst)
           (if (_ext-rm-tree! dst)
             (set! removed true)
@@ -1169,7 +1204,8 @@
                 (set! removed true)
                 (set! fail-err (str "failed to remove extension data directory: " dat))))))
         (when (not (_ext-any-exists? dst))
-          (ext-evict-cache! name dst))
+          (ext-evict-cache! name dst)
+          (_ext-refresh-dependents! name name))
         (if (not (nil? fail-err))
           (map "ok" false "name" name "dir" dst "err" fail-err)
           (map "ok" removed "name" name "dir" dst))))))
@@ -1202,8 +1238,9 @@
           nil))
       nil)))
 
-(defn _ext-refresh-user-origin! (spec origin keep-bak was-loaded)
-  (let ((home    (ext-require-home "ext/upgrade"))
+(defn _ext-refresh-user-origin! (spec origin keep-bak was-loaded & pre-opt)
+  (let ((run-pre0! (if (and (> (len pre-opt) 0) (fn? (nth pre-opt 0))) (nth pre-opt 0) nil))
+        (home    (ext-require-home "ext/upgrade"))
         (dst     (get spec "_dir" ""))
         (nm      (path/basename (ext-trim-slashes (str/replace dst "\\" "/"))))
         (bak     (path/join home (str "_tmp_upg_" nm "_" (sys/pid))))
@@ -1245,6 +1282,7 @@
                   "bak" (if (and keep-bak moved) bak nil))))
          (catch e
            (let ((restored (if moved (_ext-safe-restore-dir! bak dst) false)))
+             (when (fn? run-pre0!) (run-pre0!))
              (ext-evict-cache! nm dst)
              (if restored
                (let ((old-spec (try (ext/load-meta nm) (catch _ nil))))
@@ -1258,12 +1296,14 @@
 (defn _ext-finish-origin-bak! (ok nm dst bak was-loaded & d-state)
   (let ((ds        (if (and (> (len d-state) 0) (map? (nth d-state 0))) (nth d-state 0) (map)))
         (d-touched (get ds "data_touched" false))
-        (d-rest    (get ds "restored" false)))
+        (d-rest    (get ds "restored" false))
+        (run-pre0! (get ds "run_pre0" nil)))
     (if (not (_ext-any-exists? bak))
       false
       (if ok
         (do (_ext-rm-tree! bak) true)
         (let ((restored (_ext-safe-restore-dir! bak dst)))
+          (when (fn? run-pre0!) (run-pre0!))
           (ext-evict-cache! nm dst)
           (if restored
             (let ((old-spec (try (ext/load-meta nm) (catch _ nil))))
@@ -1415,9 +1455,14 @@
                  (src-err nil)
                  (src-nm "")
                  (src-dst "")
-                 (src-bak nil))
+                 (src-bak nil)
+                 (pre0-ran false)
+                 (run-pre0! (fn ()
+                              (when (and (not pre0-ran) (fn? pre0))
+                                (set! pre0-ran true)
+                                (try (pre0) (catch _ nil))))))
              (when has-orig
-               (let ((sr (_ext-refresh-user-origin! spec0 origin0 true was-loaded)))
+               (let ((sr (_ext-refresh-user-origin! spec0 origin0 true was-loaded run-pre0!)))
                  (if (get sr "ok" false)
                    (do
                      (set! spec (get sr "spec"))
@@ -1451,7 +1496,7 @@
                                               (catch e (map "ok" false "err" (str "post-upgrade detect failed: " (to-str e)))))))
                                  (if (get det-r "ok" false)
                                    (let ((ddet (get det-r "detect")))
-                                     (when (and src-touched (not (nil? pre0))) (try (pre0) (catch _ nil)))
+                                     (when src-touched (run-pre0!))
                                      (if (get ddet "ready" false)
                                        (_ext-refresh-loaded-exports! canon-id spec ctx was-loaded)
                                        (set! EXT_LOADED (dissoc EXT_LOADED canon-id)))
@@ -1470,7 +1515,7 @@
                                      (try
                                        (do
                                          ; When user-origin source refreshed into a fresh module frame, close v1's live handles first!
-                                         (when (and src-touched (not (nil? pre0))) (try (pre0) (catch _ nil)))
+                                         (when src-touched (run-pre0!))
                                          (let ((r     (upg-fn ctx (assoc opts "force" force "upgrade" true)))
                                                (ok1   (and (map? r) (get r "ok" false)))
                                                (after (if ok1 (_ext-safe-detect det-fn ctx) (map "ready" false)))
@@ -1502,7 +1547,8 @@
                                            (_ext-reconcile-failed-load! canon-id spec ctx det-fn was-loaded false true))
                                          (map "ok" false "id" canon-id "data_touched" true "restored" false "err" (to-str e))))
                                      (let ((r (_ext-run-fresh-install! canon-id spec ctx was-loaded
-                                                                       (map "pre0" pre0 "defer_fail_refresh" src-touched))))
+                                                                       (map "pre0" (if (fn? pre0) run-pre0! nil)
+                                                                            "defer_fail_refresh" src-touched))))
                                        (assoc r "source_refreshed" src-refreshed))))))))
                          (catch e
                            (map "ok" false "id" canon-id "data_touched" false "restored" false "err" (to-str e))))))
@@ -1514,7 +1560,8 @@
                          (d-rest (get res "restored" false))
                          (s-rest (if src-touched
                                    (_ext-finish-origin-bak! false src-nm src-dst src-bak was-loaded
-                                                            (map "data_touched" d-touched "restored" d-rest))
+                                                            (map "data_touched" d-touched "restored" d-rest
+                                                                 "run_pre0" run-pre0!))
                                    true)))
                      (assoc res "source_refreshed" false
                                 "source_restored" (and src-touched s-rest)

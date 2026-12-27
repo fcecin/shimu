@@ -9,6 +9,7 @@
 ; ============================================================================
 
 (def PY_INFO nil)
+(def PY_HOME "")
 (def PY_DIR  "")
 (def PY_WARM nil)
 
@@ -98,8 +99,19 @@
                   (set! PY_INFO (py-detect-impl ctx))
                   (map "ok" true "path" vbin "msg" (str "created isolated venv at " vdir)))))))))))
 
+(defn py-refresh-info! (ctx)
+  (let ((old-p (if (map? PY_INFO) (get PY_INFO "path" "") ""))
+        (ni    (py-detect-impl ctx))
+        (new-p (get ni "path" "")))
+    (when (and (> (str/len old-p) 0) (not (= old-p new-p)))
+      (py/close-warm!))
+    (set! PY_INFO ni)
+    (set! PY_HOME (ext/home))
+    ni))
+
 (defn py/info ()
-  (when (nil? PY_INFO) (set! PY_INFO (py-detect-impl (map "dir" PY_DIR "data_dir" (ext/data-dir "python")))))
+  (when (or (nil? PY_INFO) (not (= PY_HOME (ext/home))))
+    (py-refresh-info! (map "dir" PY_DIR "data_dir" (ext/data-dir "python"))))
   PY_INFO)
 
 (defn py/spawn ()
@@ -108,6 +120,7 @@
     (ext/spawn (list (get info "path") "-X" "utf8" "-u" (get info "worker")) nil)))
 
 (defn py-warm-worker ()
+  (py/info)
   (when (nil? PY_WARM) (set! PY_WARM (py/spawn)))
   PY_WARM)
 
@@ -210,10 +223,10 @@
   "upgrade"  py-upgrade-venv!
   "pre_wipe" py/close-warm!
   "api"      (map "info" py/info "spawn" py/spawn "eval" py/eval "exec" py/exec "run" py/run "pip" py/pip "close-warm!" py/close-warm!)
-  "exports"  (fn (ctx) (set! PY_DIR (get ctx "dir" "")) (set! PY_INFO (py-detect-impl ctx)) nil)
+  "exports"  (fn (ctx) (set! PY_DIR (get ctx "dir" "")) (py-refresh-info! ctx) nil)
   "run"      (fn (ctx args)
                (set! PY_DIR (get ctx "dir" ""))
-               (set! PY_INFO (py-detect-impl ctx))
+               (py-refresh-info! ctx)
                (cond
                  ((= (len args) 0)
                   (println (json/encode (py/info))) 0)

@@ -1545,18 +1545,110 @@
                     (check "13l ext/home stays source='user' even when duplicated in SHIMU_EXT_PATH"
                            (str/trim (get rd "out" "")) "user")))
                 ; 13l-5: cxx-detect-impl rejects non-zero / xcode-select stub compiler instead of returning ready=true!
+                ; Prepend fake-bin ahead of host PATH with stubs for all cxx candidates so POSIX sh keeps mkdir/rm/ls!
                 (when (not (= (sys/os) "windows"))
-                  (let ((fake-bin (path/join TMP "fake_cxx_bin")))
+                  (let ((fake-bin (path/join TMP "fake_cxx_bin"))
+                        (stub-sh "#!/bin/sh\necho 'xcode-select: note: No developer tools were found' >&2\nexit 1\n")
+                        (stub-nms (list "g++" "clang++" "c++" "zig")) (si 0))
                     (fs/mkdir fake-bin)
-                    (fs/write (path/join fake-bin "c++") "#!/bin/sh\necho 'xcode-select: note: No developer tools were found' >&2\nexit 1\n")
-                    (fs/chmod (path/join fake-bin "c++") 493)
+                    (while (< si (len stub-nms))
+                      (let ((sp (path/join fake-bin (nth stub-nms si))))
+                        (fs/write sp stub-sh)
+                        (fs/chmod sp 493))
+                      (set! si (+ si 1)))
                     (let ((stub-env (map "SHIMU_HOME" repo-root "SHIMU_EXT_HOME" (path/join TMP "empty_cxx_home")
                                          "SHIMU_EXT_PATH" "" "SHIMU_ALLOW_LOCAL_EXT" "0"
-                                         "HOME" TMP "PATH" fake-bin)))
+                                         "HOME" TMP "PATH" (str fake-bin ":" (env/get "PATH" "/usr/bin:/bin")))))
                       (let ((rcx (proc/run (list nb "-e" "(load \"ext/lib.shimu\") (println (get (ext/check \"compilers/cxx\") \"ready\" true))")
                                            (map "env" stub-env "cwd" repo-root))))
                         (check "13l cxx-detect-impl rejects non-zero xcode-select stub"
                                (str/trim (get rcx "out" "")) "false")))))))
+
+            ; 13m. Round-6 regressions: ext-copy-tree directory symlink refusal, dependent eviction on unready/removed dep,
+            ;      pre_wipe on ext/remove + failed upgrade rollback, ext/load-meta _source cache key, GIT_DIR isolation
+            ; 13m-1: ext-copy-tree refuses internal directory symlinks with clear policy error (no fs/copy crash)
+            (when (not (= (sys/os) "windows"))
+              (let ((ds-src (path/join TMP "upg_dirsym_src")))
+                (fs/mkdir (path/join ds-src "v1"))
+                (fs/write (path/join ds-src "ext.shimu")
+                          "(ext/define (map \"name\" \"upg_dirsym\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"ds\"))\n")
+                (fs/write (path/join ds-src "v1" "data.txt") "hello")
+                (fs/symlink "v1" (path/join ds-src "latest"))
+                (let ((eds (try (do (ext/add ds-src "upg_dirsym") "") (catch e (to-str e)))))
+                  (check "13m ext/add refuses internal directory symlink cleanly"
+                         (str/contains? eds "directory symlink") true))))
+            ; 13m-2: Dependent evicted from EXT_LOADED when base dep becomes unready or removed
+            (let ((d6-base (path/join TMP "upg_d6b_src"))
+                  (d6-app  (path/join TMP "upg_d6a_src")))
+              (fs/mkdir d6-base)
+              (fs/mkdir d6-app)
+              (fs/write (path/join d6-base "ext.shimu")
+                        "(ext/define (map \"name\" \"upg_d6b\" \"kind\" \"lib\" \"version\" \"1.0.0\" \"summary\" \"d6b\"))\n")
+              (fs/write (path/join d6-app "ext.shimu")
+                        (str "(ext/define (map \"name\" \"upg_d6a\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"d6a\"\n"
+                             "  \"requires\" (list \"upg_d6b\") \"api\" (map \"ok\" (fn () true))))\n"))
+              (ext/add d6-base "upg_d6b")
+              (ext/add d6-app "upg_d6a")
+              (check "13m dependent app initially usable" (ext/invoke "upg_d6a" "ok") true)
+              (fs/write (path/join d6-base "ext.shimu")
+                        (str "(ext/define (map \"name\" \"upg_d6b\" \"kind\" \"lib\" \"version\" \"2.0.0\" \"summary\" \"d6b unready\"\n"
+                             "  \"detect\" (fn (ctx) (map \"ready\" false \"detail\" \"missing v2\"))\n"
+                             "  \"install\" (fn (ctx) (map \"ok\" true))))\n"))
+              (ext/upgrade "upg_d6b" (map "skip_artifact" true))
+              (let ((ea1 (try (do (ext/use "upg_d6a") "") (catch e (to-str e)))))
+                (check "13m dependent evicted from EXT_LOADED when base becomes unready"
+                       (str/contains? ea1 "not ready") true))
+              ; Restore base to ready, load app again, then ext/remove base -> app MUST be evicted!
+              (fs/write (path/join d6-base "ext.shimu")
+                        "(ext/define (map \"name\" \"upg_d6b\" \"kind\" \"lib\" \"version\" \"1.0.0\" \"summary\" \"d6b\"))\n")
+              (ext/add d6-base "upg_d6b")
+              (check "13m dependent usable again after base restored" (ext/invoke "upg_d6a" "ok") true)
+              (ext/remove "upg_d6b")
+              (let ((ea2 (try (do (ext/use "upg_d6a") "") (catch e (to-str e)))))
+                (check "13m dependent evicted from EXT_LOADED when base removed"
+                       (str/contains? ea2 "unknown extension") true))
+              (ext/remove "upg_d6a"))
+            ; 13m-3: pre_wipe runs on failed upgrade rollback AND on ext/remove!
+            (let ((pw6-src (path/join TMP "upg_pw6_src"))
+                  (pw6-log (path/join TMP "pw6_log.txt")))
+              (fs/mkdir pw6-src)
+              (fs/write (path/join pw6-src "ext.shimu")
+                        (str "(ext/define (map \"name\" \"upg_pw6\" \"kind\" \"tool\" \"version\" \"1.0.0\" \"summary\" \"pw6\"\n"
+                             "  \"pre_wipe\" (fn () (fs/write \"" (str/replace pw6-log "\\" "/") "\" \"CALLED\"))))\n"))
+              (ext/add pw6-src "upg_pw6")
+              (ext/use "upg_pw6")
+              (fs/write (path/join pw6-src "ext.shimu") "(broken syntax (((\n")
+              (let ((ru6 (ext/upgrade "upg_pw6")))
+                (check "13m broken v2 upgrade fails with rollback" (and (not (get ru6 "ok")) (get ru6 "restored")) true)
+                (check "13m failed upgrade rollback invoked v1 pre_wipe before frame reload"
+                       (and (fs/file? pw6-log) (= (fs/read pw6-log) "CALLED")) true))
+              (try (fs/rm pw6-log) (catch _ nil))
+              (ext/use "upg_pw6")
+              (ext/remove "upg_pw6")
+              (check "13m ext/remove invoked pre_wipe before removing extension"
+                     (and (fs/file? pw6-log) (= (fs/read pw6-log) "CALLED")) true))
+            ; 13m-4: ext/load-meta invalidates cache when entry.source changes ('env' -> 'user')!
+            (let ((bd (ext/builtin-dir))
+                  (repo-root (if (str? bd) (path/dirname bd) nil))
+                  (home-env (env/get "HOME" (env/get "USERPROFILE" "")))
+                  (nb (let ((c1 (env/get "SHIMU_NATIVE_BIN" ""))
+                            (c2 (if (> (str/len home-env) 0) (path/join home-env ".local" "bin" (str "shimu-native" (ext/exe-ext))) ""))
+                            (c3 (if (str? repo-root) (path/join repo-root (if (ext/is-win?) "shimu.cmd" "shimu")) "")))
+                        (cond
+                          ((and (> (str/len c1) 0) (fs/file? c1)) c1)
+                          ((and (> (str/len c2) 0) (fs/file? c2)) c2)
+                          ((and (> (str/len c3) 0) (fs/file? c3)) c3)
+                          (else nil)))))
+              (when (and (str? nb) (fs/file? nb) (str? repo-root))
+                (let ((other-h (path/join TMP "upg_other_h"))
+                      (s-env (map "SHIMU_HOME" repo-root "SHIMU_EXT_HOME" (path/join TMP "upg_other_h")
+                                  "SHIMU_EXT_PATH" upg-home "SHIMU_ALLOW_LOCAL_EXT" "0"
+                                  "HOME" TMP "USERPROFILE" TMP "PATH" (env/get "PATH" "/usr/bin:/bin"))))
+                  (fs/mkdir other-h)
+                  (let ((rs (proc/run (list nb "-e" (str "(load \"ext/lib.shimu\") (let ((s1 (get (ext/load-meta \"upg_demo\") \"_source\"))) (set! EXT_HOME_OVERRIDE \"" (str/replace upg-home "\\" "/") "\") (println (str s1 \"->\" (get (ext/load-meta \"upg_demo\") \"_source\"))))"))
+                                      (map "env" s-env "cwd" repo-root))))
+                    (check "13m ext/load-meta cache invalidates when _source changes env->user"
+                           (str/trim (get rs "out" "")) "env->user")))))
             (ext/remove "upg_pres")
             (ext/remove "upg_aaa")
             (ext/remove "upg_zzz"))
