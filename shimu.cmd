@@ -10,8 +10,8 @@ exit /b %ERRORLEVEL%
 <!-- '
 # __SHIMU_SH_START__
 # NOTE: Amalgamated by ./build.sh from src/{sh,c,c0,win,web}/ — edit src/ instead.
-# SHIMU_CKSUM=838145680-5376818
-# SHIMU_SHA256=8a1c71060dcd9740c76252acc0ccecb8244f05c18756112deccfb88c97a131bb
+# SHIMU_CKSUM=853988226-5377346
+# SHIMU_SHA256=e6ec8359f7aaf88c5671ed3d109ae5a75e66233d5a368ae29603050bb37ea6c4
 # ============================================================================
 # shimu - Portable AI-Native Scripting Language Interpreter
 #
@@ -85,12 +85,12 @@ if [ "$_shimu_f" -eq 0 ]; then
     _shimu_ok=1
     if [ -r "${_shimu_nb}.id" ]; then
       IFS= read -r _shimu_id < "${_shimu_nb}.id" || _shimu_id=""
-      if [ "$_shimu_id" != "2619009207-4012253" ]; then
+      if [ "$_shimu_id" != "2529126318-4012781" ]; then
         _shimu_ok=0
       fi
     else
       _shimu_id=$("$_shimu_nb" --build-id 2>/dev/null || true)
-      if [ "$_shimu_id" != "2619009207-4012253" ]; then
+      if [ "$_shimu_id" != "2529126318-4012781" ]; then
         _shimu_ok=0
       fi
     fi
@@ -115,7 +115,7 @@ if [ "$_shimu_f" -eq 0 ]; then
       if [ -t 0 ] && [ -t 2 ]; then
         printf 'shimu: stale native binary (build-id mismatch)\n' >&2
         printf '  binary: %s (id: %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" >&2
-        printf '  script: %s (id: %s)\n\n' "$0" "2619009207-4012253" >&2
+        printf '  script: %s (id: %s)\n\n' "$0" "2529126318-4012781" >&2
         printf '  [1] Recompile native binary now (recommended)\n' >&2
         printf '  [2] Remove stale binary & run POSIX sh\n' >&2
         printf '  [3] Run POSIX sh once (keep stale binary)\n' >&2
@@ -133,7 +133,7 @@ if [ "$_shimu_f" -eq 0 ]; then
             _shimu_self=$0
             [ -r "$_shimu_self" ] || _shimu_self=$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")
             if /bin/sh "$_shimu_self" --pure-sh -e '(let ((r (self/install (nth (sys/args) 0)))) (if (and (get r "ok") (get r "verified")) (sys/exit 0) (sys/exit 1)))' -- "$_shimu_nb" >/dev/null; then
-              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "2619009207-4012253" >&2
+              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "2529126318-4012781" >&2
               exit 0
             else
               printf 'shimu: recompile failed. Check C compiler/permissions, or re-run with --pure-sh.\n' >&2
@@ -166,7 +166,7 @@ if [ "$_shimu_f" -eq 0 ]; then
           esac
         done
       else
-        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "2619009207-4012253" >&2
+        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "2529126318-4012781" >&2
         printf 'shimu: refusing silent POSIX sh fallback. Recompile with: shimu --install --yes (or pass --pure-sh / remove stale binary).\n' >&2
         exit 2
       fi
@@ -312,7 +312,7 @@ unset _shimu_f _shimu_sk _shimu_a _shimu_nb _shimu_d _shimu_w _shimu_ok _shimu_i
       _shimu_nl _shimu_el _shimu_en _shimu_ev _shimu_set _shimu_rhs _shimu_q _shimu_r
 
 SHIMU_VERSION="0.2.3"
-SHIMU_BUILD_ID="2619009207-4012253"
+SHIMU_BUILD_ID="2529126318-4012781"
 SHIMU_SCRIPT_PATH=$0
 case $0 in
 */*) _shimu_cd0=${0%/*}; [ -z "$_shimu_cd0" ] && _shimu_cd0="/" ;;
@@ -38171,7 +38171,7 @@ extern char **environ;
 #endif
 
 #define SHIMU_VERSION  "0.2.3"
-#define SHIMU_BUILD_ID "2619009207-4012253"
+#define SHIMU_BUILD_ID "2529126318-4012781"
 
 /* ---- String Builder ------------------------------------------------------ */
 typedef unsigned char u8;
@@ -99426,7 +99426,7 @@ static void gfx_web_close_c(GfxWin *win) {
 /* ==========================================================================
  * 4. macOS Cocoa / AppKit (Pure C99 dlopen + objc_msgSend, ZERO -framework!)
  * ========================================================================== */
-#if defined(__APPLE__)
+#if defined(__APPLE__) && !defined(__SHIMU_STAGE2__)
 typedef struct { double x; double y; } MacPt;
 typedef struct { double w; double h; } MacSz;
 typedef struct { MacPt origin; MacSz size; } MacRect;
@@ -99642,6 +99642,13 @@ static void gfx_cocoa_close_c(GfxWin *win) {
   }
   if (win->mac_cs && g_mac_gfx.cf_rel) { g_mac_gfx.cf_rel(win->mac_cs); win->mac_cs = NULL; }
 }
+#elif defined(__APPLE__)
+/* Stage-2 C99 subset does not pass/return Objective-C structs (NSRect/CGPoint) by value. */
+static int gfx_cocoa_available_c(void) { return 0; }
+static int gfx_cocoa_open_c(GfxWin *win) { (void)win; return 0; }
+static void gfx_cocoa_present_c(GfxWin *win, GfxFb *fb) { (void)win; (void)fb; }
+static void gfx_cocoa_drain_c(GfxWin *win, int timeout_ms) { (void)win; (void)timeout_ms; }
+static void gfx_cocoa_close_c(GfxWin *win) { (void)win; }
 #endif /* defined(__APPLE__) */
 
 /* ==========================================================================
@@ -100621,7 +100628,7 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
       x11_change_prop_str(win->x11_fd, win->x11_wid, 39u, 31u, win->title);
     }
 #endif
-#if defined(__APPLE__)
+#if defined(__APPLE__) && !defined(__SHIMU_STAGE2__)
     if (win->backend == GFX_BK_COCOA && win->mac_win) {
       MacMsg1Fn m1; memcpy(&m1, &g_mac_gfx.msg_sym, sizeof(m1));
       m1(win->mac_win, g_mac_gfx.sel("setTitle:"), mac_nsstr(win->title));
@@ -102830,7 +102837,7 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "; ---- Target & Backend Selection --------------------------------------------\n",
   "\n",
   "; `build.sh` writes the build id of the amalgam here. A source checkout keeps the placeholder.\n",
-  "(def CCX_BUILD_ID \"2619009207-4012253\")\n",
+  "(def CCX_BUILD_ID \"2529126318-4012781\")\n",
   "(def CCX_TARGETS (list \"linux-x86_64\" \"linux-arm64\" \"macos-arm64\" \"windows-x86_64\" \"wasm32\"))\n",
   "(def CCX_STAGE2_FLAGS (list \"--reactor\" \"--no-preamble\" \"--long64\" \"--static\"))\n",
   "\n",
@@ -129732,7 +129739,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
 ; ---- Target & Backend Selection --------------------------------------------
 
 ; `build.sh` writes the build id of the amalgam here. A source checkout keeps the placeholder.
-(def CCX_BUILD_ID "2619009207-4012253")
+(def CCX_BUILD_ID "2529126318-4012781")
 (def CCX_TARGETS (list "linux-x86_64" "linux-arm64" "macos-arm64" "windows-x86_64" "wasm32"))
 (def CCX_STAGE2_FLAGS (list "--reactor" "--no-preamble" "--long64" "--static"))
 
@@ -131484,7 +131491,7 @@ if (-not $CliArgs) { $CliArgs = @() }
 $SelfPath = $env:SHIMU_SELF
 if (-not $SelfPath) { $SelfPath = Join-Path (Get-Location) "shimu.cmd" }
 $SelfDir = Split-Path -Parent $SelfPath
-$BuildId = "2619009207-4012253"
+$BuildId = "2529126318-4012781"
 
 $ForceWin = $false
 $ForceWeb = $false

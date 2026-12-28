@@ -1374,7 +1374,7 @@ static void gfx_web_close_c(GfxWin *win) {
 /* ==========================================================================
  * 4. macOS Cocoa / AppKit (Pure C99 dlopen + objc_msgSend, ZERO -framework!)
  * ========================================================================== */
-#if defined(__APPLE__)
+#if defined(__APPLE__) && !defined(__SHIMU_STAGE2__)
 typedef struct { double x; double y; } MacPt;
 typedef struct { double w; double h; } MacSz;
 typedef struct { MacPt origin; MacSz size; } MacRect;
@@ -1590,6 +1590,13 @@ static void gfx_cocoa_close_c(GfxWin *win) {
   }
   if (win->mac_cs && g_mac_gfx.cf_rel) { g_mac_gfx.cf_rel(win->mac_cs); win->mac_cs = NULL; }
 }
+#elif defined(__APPLE__)
+/* Stage-2 C99 subset does not pass/return Objective-C structs (NSRect/CGPoint) by value. */
+static int gfx_cocoa_available_c(void) { return 0; }
+static int gfx_cocoa_open_c(GfxWin *win) { (void)win; return 0; }
+static void gfx_cocoa_present_c(GfxWin *win, GfxFb *fb) { (void)win; (void)fb; }
+static void gfx_cocoa_drain_c(GfxWin *win, int timeout_ms) { (void)win; (void)timeout_ms; }
+static void gfx_cocoa_close_c(GfxWin *win) { (void)win; }
 #endif /* defined(__APPLE__) */
 
 /* ==========================================================================
@@ -2569,7 +2576,7 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
       x11_change_prop_str(win->x11_fd, win->x11_wid, 39u, 31u, win->title);
     }
 #endif
-#if defined(__APPLE__)
+#if defined(__APPLE__) && !defined(__SHIMU_STAGE2__)
     if (win->backend == GFX_BK_COCOA && win->mac_win) {
       MacMsg1Fn m1; memcpy(&m1, &g_mac_gfx.msg_sym, sizeof(m1));
       m1(win->mac_win, g_mac_gfx.sel("setTitle:"), mac_nsstr(win->title));
