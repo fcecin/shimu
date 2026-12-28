@@ -8,11 +8,13 @@
  *   C99 Preprocessor -> Lexer -> Type System -> Parser -> 28-Opcode Stack IR
  *     -> x86_64 Backend (SysV AMD64 + Win64 MS-ABI)
  *     -> AArch64 Backend (Linux AAPCS64 + Darwin AAPCS64)
+ *     -> WASM32 Backend (ILP32, or 64-bit long with --long64)
  *     -> Direct Binary Emitters:
  *          linux-x86_64   (Dynamic/Static ELF64, libc.so.6, zero ld/crt1.o)
  *          linux-arm64    (Dynamic/Static ELF64, libc.so.6, zero ld/crt1.o)
  *          macos-arm64    (PIE Mach-O 64 + dyld bind + SHA-256 LC_CODE_SIGNATURE)
  *          windows-x86_64 (PE32+ .exe multi-DLL IAT, zero MSVC/MinGW/link.exe)
+ *          wasm32         (WASI Preview 1 command, or zero-import reactor)
  * ============================================================================ */
 
 #ifndef S2_H
@@ -22,7 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__wasm__)
 typedef long long          s2_i64;
 typedef unsigned long long s2_u64;
 #else
@@ -37,6 +39,7 @@ typedef unsigned long      s2_u64;
 #define TGT_LINUX_ARM64 1
 #define TGT_MACOS_ARM64 2
 #define TGT_WIN_X64     3
+#define TGT_WASM32      4
 
 /* ---- Arena & Dynamic Buffers --------------------------------------------- */
 
@@ -47,6 +50,10 @@ typedef struct S2Buf {
 } S2Buf;
 
 /* ---- Preprocessor Structures --------------------------------------------- */
+
+/* The preprocessor puts this byte before a macro name that C99 6.10.3.4p2 does not
+ * expand again. The lexer skips the byte. */
+#define S2_PP_PAINT 1
 
 typedef struct S2Macro {
   char  *name;
@@ -60,36 +67,36 @@ typedef struct S2Macro {
 /* ---- Token Kinds --------------------------------------------------------- */
 
 enum {
-  TK_EOF = 0,
-  TK_IDENT = 256,
-  TK_INT,
-  TK_UINT,
-  TK_LONG,
-  TK_ULONG,
-  TK_FLOAT,
-  TK_DOUBLE,
-  TK_STR,
+  S2TK_EOF = 0,
+  S2TK_IDENT = 256,
+  S2TK_INT,
+  S2TK_UINT,
+  S2TK_LONG,
+  S2TK_ULONG,
+  S2TK_FLOAT,
+  S2TK_DOUBLE,
+  S2TK_STR,
   /* Multi-char operators */
-  TK_EQ, TK_NE, TK_LE, TK_GE,
-  TK_AND, TK_OR,
-  TK_SHL, TK_SHR,
-  TK_INC, TK_DEC, TK_ARROW,
-  TK_ADDEQ, TK_SUBEQ, TK_MULEQ, TK_DIVEQ, TK_MODEQ,
-  TK_ANDEQ, TK_OREQ, TK_XOREQ, TK_SHLEQ, TK_SHREQ,
-  TK_ELLIPSIS,
+  S2TK_EQ, S2TK_NE, S2TK_LE, S2TK_GE,
+  S2TK_AND, S2TK_OR,
+  S2TK_SHL, S2TK_SHR,
+  S2TK_INC, S2TK_DEC, S2TK_ARROW,
+  S2TK_ADDEQ, S2TK_SUBEQ, S2TK_MULEQ, S2TK_DIVEQ, S2TK_MODEQ,
+  S2TK_ANDEQ, S2TK_OREQ, S2TK_XOREQ, S2TK_SHLEQ, S2TK_SHREQ,
+  S2TK_ELLIPSIS,
   /* Keywords */
-  KW_VOID, KW_CHAR, KW_SHORT, KW_INT, KW_LONG,
-  KW_SIGNED, KW_UNSIGNED, KW_FLOAT, KW_DOUBLE, KW_BOOL,
-  KW_STRUCT, KW_UNION, KW_ENUM, KW_TYPEDEF,
-  KW_EXTERN, KW_STATIC, KW_AUTO, KW_REGISTER,
-  KW_CONST, KW_VOLATILE, KW_RESTRICT, KW_INLINE,
-  KW_IF, KW_ELSE, KW_WHILE, KW_FOR, KW_DO,
-  KW_SWITCH, KW_CASE, KW_DEFAULT,
-  KW_BREAK, KW_CONTINUE, KW_RETURN, KW_GOTO,
-  KW_SIZEOF, KW_OFFSETOF,
-  KW_ATTR, KW_ASM, KW_EXTENSION,
-  KW_VA_START, KW_VA_ARG, KW_VA_COPY, KW_VA_END,
-  KW_BSWAP32, KW_BSWAP64
+  S2KW_VOID, S2KW_CHAR, S2KW_SHORT, S2KW_INT, S2KW_LONG,
+  S2KW_SIGNED, S2KW_UNSIGNED, S2KW_FLOAT, S2KW_DOUBLE, S2KW_BOOL,
+  S2KW_STRUCT, S2KW_UNION, S2KW_ENUM, S2KW_TYPEDEF,
+  S2KW_EXTERN, S2KW_STATIC, S2KW_AUTO, S2KW_REGISTER,
+  S2KW_CONST, S2KW_VOLATILE, S2KW_RESTRICT, S2KW_INLINE,
+  S2KW_IF, S2KW_ELSE, S2KW_WHILE, S2KW_FOR, S2KW_DO,
+  S2KW_SWITCH, S2KW_CASE, S2KW_DEFAULT,
+  S2KW_BREAK, S2KW_CONTINUE, S2KW_RETURN, S2KW_GOTO,
+  S2KW_SIZEOF, S2KW_OFFSETOF,
+  S2KW_ATTR, S2KW_ASM, S2KW_EXTENSION,
+  S2KW_VA_START, S2KW_VA_ARG, S2KW_VA_COPY, S2KW_VA_END,
+  S2KW_BSWAP32, S2KW_BSWAP64
 };
 
 typedef struct S2Tok {
@@ -152,6 +159,7 @@ struct S2Type {
   char    *tag;         /* STRUCT/UNION tag name */
   S2Field *fields;
   int      is_complete;
+  int      is_defining; /* 1 while the parser reads the { member list } */
   S2Param *params;
   int      nparams;
   int      is_vararg;
@@ -175,6 +183,8 @@ typedef struct S2Global {
   int     is_func;
   int     is_static;
   int     is_extern;
+  int     is_implicit; /* 1 = only calls without a prototype know this function */
+  int     tu_ended;    /* 1 = the translation unit that made this entry has ended */
   int     is_defined;  /* 0=decl only, 1=tentative/bss, 2=defined */
   int     is_bss;
   long    off;         /* offset in text (func), data, or bss */
@@ -209,6 +219,7 @@ enum {
   IR_LABEL,      /* a = label_id */
   IR_IMM,        /* V0 = (u64)a */
   IR_LEA_LOCAL,  /* V0 = FP + a (signed) */
+  IR_SAVE_LOCAL, /* *(i64*)(FP + a) = V0 (preserves V0, stack untouched) */
   IR_LEA_GLOBAL, /* V0 = &global[a] + b */
   IR_LEA_RO,     /* V0 = &rodata[a] */
   IR_LEA_FUNC,   /* V0 = &func_global[a] */
@@ -280,6 +291,7 @@ typedef struct S2Func {
   long    cops;
   long    text_off;    /* filled by backend */
   int     reachable;   /* marked by collect_imports() reachability BFS */
+  int     is_rt;       /* 1 if defined by built-in weak runtime (never exported!) */
 } S2Func;
 
 /* ---- Relocations & Dynamic Imports --------------------------------------- */
@@ -293,6 +305,7 @@ typedef struct S2Func {
 #define RK_A64_BL26  3  /* arm64 bl imm26 */
 #define RK_A64_ADRP  4  /* arm64 adrp+add pair (8 bytes) */
 #define RK_A64_GOT   5  /* arm64 adrp+ldr pair loading GOT slot (8 bytes) */
+#define RK_ABS32     6  /* wasm32 abs32 data pointer or function table index */
 
 #define RT_DATA   0
 #define RT_BSS    1
@@ -324,6 +337,12 @@ typedef struct S2Import {
 
 extern int   G_TARGET;
 extern int   G_STATIC;
+extern int   G_REACTOR;
+extern int   G_WASM_LONG64;
+extern int   G_WEAK_DEFS;
+extern int   G_HAD_ERR;
+extern char  G_ERR_MSG[512];
+extern int   G_INC_DEPTH;
 extern char *G_ERR_FILE;
 extern long  G_ERR_LINE;
 extern int   G_PACK_ALIGN;
@@ -340,9 +359,10 @@ extern long   G_NTOKS;
 extern long   G_CTOKS;
 extern long   G_POS;
 
-extern S2Type *T_VOID, *T_BOOL, *T_CHAR, *T_UCHAR, *T_SHORT, *T_USHORT;
-extern S2Type *T_INT, *T_UINT, *T_LONG, *T_ULONG, *T_FLOAT, *T_DOUBLE;
-extern S2Type *T_CHAR_PTR, *T_VOID_PTR;
+extern S2Type *S2T_VOID, *S2T_BOOL, *S2T_CHAR, *S2T_UCHAR, *S2T_SHORT, *S2T_USHORT;
+extern S2Type *S2T_INT, *S2T_UINT, *S2T_LONG, *S2T_ULONG, *S2T_FLOAT, *S2T_DOUBLE;
+extern S2Type *S2T_CHAR_PTR, *S2T_VOID_PTR;
+extern S2Type *S2T_SIZE, *S2T_PTRDIFF;
 
 extern S2Global *G_GLOBS;
 extern long      G_NGLOBS;
@@ -379,12 +399,20 @@ extern long G_ENTRY_OFF;
 
 void *s2_alloc(long sz);
 void *s2_realloc(void *p, long sz);
+void  s2_free(void *p);
+void  s2_free_all(void);
+void  s2_reset_state(void);
+int   s2_ptr_size(void);
+int   s2_long_size(void);
 char *s2_strdup(const char *s);
 char *s2_strndup(const char *s, long n);
 
 void s2_die(const char *msg);
 void s2_die2(const char *a, const char *b);
 void s2_die_at(const char *file, long line, const char *msg);
+#ifdef S2_EMBEDDED
+const char *s2_lookup_builtin_hdr(const char *name);
+#endif
 
 void buf_init(S2Buf *b);
 void buf_b(S2Buf *b, int v);
@@ -406,22 +434,28 @@ void  s2_write_file(const char *path, const unsigned char *data, long len, int e
 /* ---- Preprocessor (s2_pp.c) ---------------------------------------------- */
 
 void  pp_init(void);
+void  pp_reset_macros(void);
 void  pp_define_cli(const char *arg);
 void  pp_undef_cli(const char *name);
 void  pp_define_target_macros(void);
+#ifndef S2_EMBEDDED
 void  pp_process_file(const char *path, S2Buf *out);
+#endif
 void  pp_process_string(const char *src, long len, const char *fname, S2Buf *out);
 
 /* ---- Lexer (s2_lex.c) ---------------------------------------------------- */
 
 void  lex_reset(void);
 void  lex_all(const char *src, long len, const char *fname);
+s2_u64 s2_char_const(const char *s, long len, long *ip, int is_wide);
 s2_u64 s2_parse_double_bits(const char *s, long len);
 s2_u64 s2_double_to_float_bits(s2_u64 dbits);
 
 /* ---- Type System & Tables (s2_type.c) ------------------------------------ */
 
 void    type_init(void);
+void    type_reset_tables(void);
+void    type_reset_tu(void);
 S2Type *ty_new(int kind);
 S2Type *ty_ptr(S2Type *base);
 S2Type *ty_array(S2Type *base, long len);
@@ -454,16 +488,20 @@ S2Local *find_local(const char *name);
 void     reset_locals(void);
 
 long add_global(const char *name, S2Type *t, int is_static, int is_extern);
+long declare_func(const char *name, S2Type *t, int is_static, int is_extern);
+long declare_implicit_func(const char *name);
 long find_global(const char *name);
 long alloc_bss(long sz, long al);
 long intern_str(const char *s, long slen);
 
 /* ---- Parser -> IR (s2_parse.c) ------------------------------------------- */
 
+void parse_reset(void);
 void parse_translation_unit(void);
 
 /* ---- Reloc & Import Helpers (s2_main.c) ---------------------------------- */
 
+void s2_hide_tu_statics(void);
 void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend);
 long s2_ensure_extern_func(const char *name);
 long get_or_add_import(long gid);
@@ -473,11 +511,20 @@ void collect_imports(void);
 
 void emit_x64_all(void);
 void emit_arm64_all(void);
+void emit_wasm32_buf(S2Buf *out);
+void s2_load_wasm_rt(void);
+#ifdef S2_EMBEDDED
+int  s2_compile_wasm32_inproc(const char *src, long slen, int reactor, int long64,
+                              const char **def_keys, const char **def_vals, int ndefs,
+                              unsigned char **out_buf, long *out_len,
+                              char *err_buf, long err_cap);
+#endif
 
 /* ---- Binary Emitters ----------------------------------------------------- */
 
 void write_elf64(const char *out_path);
 void write_macho64(const char *out_path);
 void write_pe64(const char *out_path);
+void write_wasm32(const char *out_path);
 
 #endif /* S2_H */

@@ -6,7 +6,17 @@ typedef short int16_t;
 typedef unsigned short uint16_t;
 typedef int int32_t;
 typedef unsigned int uint32_t;
-#if defined(_WIN32)
+#if defined(__wasm__)
+typedef long long int64_t, intmax_t;
+typedef unsigned long long uint64_t, uintmax_t;
+typedef int intptr_t;
+typedef unsigned int uintptr_t;
+#define INT64_MIN (-9223372036854775807LL - 1LL)
+#define INT64_MAX 9223372036854775807LL
+#define UINT64_MAX 18446744073709551615ULL
+#define INT64_C(x) x##LL
+#define UINT64_C(x) x##ULL
+#elif defined(_WIN32)
 typedef long long int64_t, intptr_t, intmax_t;
 typedef unsigned long long uint64_t, uintptr_t, uintmax_t;
 #define INT64_MIN (-9223372036854775807LL - 1LL)
@@ -33,10 +43,10 @@ typedef int64_t int_least64_t, int_fast16_t, int_fast32_t, int_fast64_t;
 typedef uint64_t uint_least64_t, uint_fast16_t, uint_fast32_t, uint_fast64_t;
 #define INT8_MIN (-128)
 #define INT8_MAX 127
-#define UINT8_MAX 255U
+#define UINT8_MAX 255
 #define INT16_MIN (-32768)
 #define INT16_MAX 32767
-#define UINT16_MAX 65535U
+#define UINT16_MAX 65535
 #define INT32_MIN (-2147483647 - 1)
 #define INT32_MAX 2147483647
 #define UINT32_MAX 4294967295U
@@ -48,12 +58,21 @@ typedef uint64_t uint_least64_t, uint_fast16_t, uint_fast32_t, uint_fast64_t;
 #define UINT32_C(x) x##U
 #define INTMAX_C(x) INT64_C(x)
 #define UINTMAX_C(x) UINT64_C(x)
+#if defined(__wasm__)
+#define SIZE_MAX UINT32_MAX
+#define PTRDIFF_MIN INT32_MIN
+#define PTRDIFF_MAX INT32_MAX
+#define INTPTR_MIN INT32_MIN
+#define INTPTR_MAX INT32_MAX
+#define UINTPTR_MAX UINT32_MAX
+#else
 #define SIZE_MAX UINT64_MAX
 #define PTRDIFF_MIN INT64_MIN
 #define PTRDIFF_MAX INT64_MAX
 #define INTPTR_MIN INT64_MIN
 #define INTPTR_MAX INT64_MAX
 #define UINTPTR_MAX UINT64_MAX
+#endif
 #define INTMAX_MIN INT64_MIN
 #define INTMAX_MAX INT64_MAX
 #define UINTMAX_MAX UINT64_MAX

@@ -367,12 +367,12 @@ static void a64_binop(int op, int tyk) {
     }
     /* IEEE-754 comparison: fcmp d1/s1, d0/s0 (NaN-safe conditions!) */
     a64_w(is_dbl ? 0x1E602020UL : 0x1E202020UL); /* fcmp d1/s1, d0/s0 */
-    if (op == TK_EQ)      a64_cset(0, 0x0UL); /* eq */
-    else if (op == TK_NE) a64_cset(0, 0x1UL); /* ne (true on NaN) */
+    if (op == S2TK_EQ)      a64_cset(0, 0x0UL); /* eq */
+    else if (op == S2TK_NE) a64_cset(0, 0x1UL); /* ne (true on NaN) */
     else if (op == '<')   a64_cset(0, 0x4UL); /* mi (N==1, false on NaN) */
-    else if (op == TK_LE) a64_cset(0, 0x9UL); /* ls (C==0||Z==1, false on NaN) */
+    else if (op == S2TK_LE) a64_cset(0, 0x9UL); /* ls (C==0||Z==1, false on NaN) */
     else if (op == '>')   a64_cset(0, 0xCUL); /* gt (false on NaN) */
-    else if (op == TK_GE) a64_cset(0, 0xAUL); /* ge (false on NaN) */
+    else if (op == S2TK_GE) a64_cset(0, 0xAUL); /* ge (false on NaN) */
     return;
   }
 
@@ -422,7 +422,7 @@ static void a64_binop(int op, int tyk) {
       a64_eor_x(0, 1, 0);
       if (!is_64) a64_cast(TY_LONG, tyk);
       break;
-    case TK_SHL:
+    case S2TK_SHL:
       if (is_64) {
         a64_w(0x9AC02020UL); /* lslv x0, x1, x0 */
       } else {
@@ -430,7 +430,7 @@ static void a64_binop(int op, int tyk) {
         if (!is_u) a64_cast(TY_LONG, tyk);
       }
       break;
-    case TK_SHR:
+    case S2TK_SHR:
       if (is_64) {
         a64_w(is_u ? 0x9AC02420UL : 0x9AC02820UL); /* lsrv/asrv x0, x1, x0 */
       } else {
@@ -438,12 +438,12 @@ static void a64_binop(int op, int tyk) {
         if (!is_u) a64_cast(TY_LONG, tyk);
       }
       break;
-    case TK_EQ: a64_cmp_x(1, 0); a64_cset(0, 0x0UL); break;
-    case TK_NE: a64_cmp_x(1, 0); a64_cset(0, 0x1UL); break;
+    case S2TK_EQ: a64_cmp_x(1, 0); a64_cset(0, 0x0UL); break;
+    case S2TK_NE: a64_cmp_x(1, 0); a64_cset(0, 0x1UL); break;
     case '<':   a64_cmp_x(1, 0); a64_cset(0, is_u ? 0x3UL : 0xBUL); break;
-    case TK_LE: a64_cmp_x(1, 0); a64_cset(0, is_u ? 0x9UL : 0xDUL); break;
+    case S2TK_LE: a64_cmp_x(1, 0); a64_cset(0, is_u ? 0x9UL : 0xDUL); break;
     case '>':   a64_cmp_x(1, 0); a64_cset(0, is_u ? 0x8UL : 0xCUL); break;
-    case TK_GE: a64_cmp_x(1, 0); a64_cset(0, is_u ? 0x2UL : 0xAUL); break;
+    case S2TK_GE: a64_cmp_x(1, 0); a64_cset(0, is_u ? 0x2UL : 0xAUL); break;
     default: break;
     }
   }
@@ -518,11 +518,15 @@ static void a64_emit_call(int is_ind, long gid, long sig_id) {
   pop_bytes = (long)(nargs + (is_ind ? 1 : 0)) * 16L;
   a64_set_sp_from(19, pop_bytes);
 
-  /* Carry FP return value back into V0 (w0/x0) as IEEE-754 bits */
+  /* Move the return value into V0. FP values become IEEE-754 bits. AAPCS64 leaves the
+   * upper bits of a small integer undefined, so a libc `int` (`strcmp`, `fgetc`)
+   * needs a sign extension here. */
   if (cs->ret_kind == TY_FLOAT) {
     a64_w(0x1E260000UL); /* fmov w0, s0 */
   } else if (cs->ret_kind == TY_DOUBLE) {
     a64_w(0x9E660000UL); /* fmov x0, d0 */
+  } else if (cs->ret_kind != TY_VOID) {
+    a64_cast(TY_LONG, cs->ret_kind == TY_BOOL ? TY_UCHAR : cs->ret_kind);
   }
 }
 
@@ -627,6 +631,10 @@ static void a64_emit_func(S2Func *fn) {
       break;
     case IR_LEA_LOCAL:
       a64_lea_fp_reg(0, o->a);
+      break;
+    case IR_SAVE_LOCAL:
+      a64_lea_fp_reg(9, o->a);
+      a64_w(0xF9000120UL); /* str x0, [x9] */
       break;
     case IR_LEA_RO:
       a64_emit_adrp_add(0, RT_RODATA, 0, o->a);
@@ -741,7 +749,7 @@ static void a64_emit_func(S2Func *fn) {
       break;
     case IR_JZ:
     case IR_JNZ:
-      if (o->b) a64_cast(TY_DOUBLE, TY_BOOL);
+      if (o->b) a64_cast((o->b == TY_FLOAT) ? TY_FLOAT : TY_DOUBLE, TY_BOOL);
       /* Use +/-128 MiB unconditional B behind a 1-insn skip so huge funcs never overflow imm19 */
       a64_w((o->op == IR_JZ) ? 0xB5000040UL : 0xB4000040UL); /* cbnz/cbz x0, +8 */
       a64_add_lbl_fix(&lfix, &nlfix, &clfix, G_TEXT.len, (int)o->a);
@@ -892,8 +900,8 @@ static void a64_emit_func(S2Func *fn) {
   for (opi = 0; opi < nlfix; opi++) {
     a64_patch_b26(lfix[opi].off, lbl_offs[lfix[opi].lbl]);
   }
-  free(lbl_offs);
-  free(lfix);
+  s2_free(lbl_offs);
+  s2_free(lfix);
 }
 
 /* ---- Static Linux ARM64 Runtime Stubs (_s1_syscall, _s1_setjmp/longjmp) -- */

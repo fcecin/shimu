@@ -335,7 +335,7 @@ extern char **environ;
 #include "shimu_bundled_script.h"
 #endif
 
-#define SHIMU_VERSION  "0.2.2"
+#define SHIMU_VERSION  "0.2.3"
 #define SHIMU_BUILD_ID "@@SHIMU_BUILD_ID@@"
 
 /* ---- String Builder ------------------------------------------------------ */

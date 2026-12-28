@@ -5,11 +5,14 @@
 ; Verifies the full zero-GCC bootstrap and multi-target self-hosting pipeline:
 ;   1. Stage-0 (cc/compile) -> Stage-1 -> Stage-2 gen1 -> gen2 -> gen3
 ;      bit-exact SHA-256 self-hosting C99 fixpoint (zero host gcc/clang/as/ld).
-;   2. 15-feature C99 torture test compiled and live-executed by s2_gen3.
+;   2. s2_gen3 compiles a C99 torture test, a native ABI test, a C99 rule test and
+;      programs with two or more files. Each one runs live. Invalid C gives a
+;      clean error.
 ;   3. --static Linux x86_64 mode (no PT_INTERP/PT_DYNAMIC/libc.so.6, live run).
-;   4. Live 43.7K-line shimu.c self-compilation and native execution proof.
-;   5. All-4-target cross-compilation structural verification
-;      (linux-x86_64, linux-arm64, macos-arm64, windows-x86_64).
+;   4. s2_gen3 compiles all of shimu.c, and the new binary runs.
+;   5. Output for all 5 targets (linux-x86_64, linux-arm64, macos-arm64,
+;      windows-x86_64, wasm32). The wasm32 programs run in Node WASI, and
+;      stage2.wasm compiles itself to a bit-exact W1 == W2 == W3 fixpoint.
 ; ============================================================================
 
 (def PASS 0)
@@ -79,6 +82,44 @@
 (def S2_GEN2 (path/join TMP "s2_gen2"))
 (def S2_GEN3 (path/join TMP "s2_gen3"))
 
+(def HAS_NODE (= (get (proc/run (list "sh" "-c" "command -v node >/dev/null 2>&1")) "code") 0))
+(def WASI_RUN_MJS (path/join TMP "run_wasi.mjs"))
+
+; Compile `args` with s2_gen3 and its sysroot to `out`. true if the exit code is 0.
+(defn check-cc (label args out)
+  (let ((rc (proc/run (concat (list S2_GEN3 "-I" S2_SYSROOT) args (list "-o" out)))))
+    (check (str label " compiles (rc=0)") (get rc "code") 0)
+    (when (not (= (get rc "code") 0))
+      (eprintln (str label " compile stderr: " (get rc "err" ""))))
+    (= (get rc "code") 0)))
+
+; Compile for the host and run. The program gets an empty stdin.
+(defn check-run (label args out want)
+  (when (check-cc label args out)
+    (let ((rr (proc/run (list out) (map "stdin" ""))))
+      (check (str label " stdout") (get rr "out" "") want)
+      (check (str label " exits 0") (get rr "code") 0))))
+
+; Compile for wasm32 and run in Node WASI, if `node` is available
+(defn check-wasi (label args out want)
+  (when (check-cc label (concat (list "--target" "wasm32") args) out)
+    (when HAS_NODE
+      (let ((rr (proc/run (list "node" WASI_RUN_MJS out "") (map "stdin" ""))))
+        (check (str label " stdout") (get rr "out" "") want)
+        (check (str label " exits 0") (get rr "code") 0)))))
+
+; Invalid C must stop with exit code 1 and the message `want`
+(defn check-refused-for (target label src want)
+  (let ((path (path/join TMP "refused.c")))
+    (fs/write path src)
+    (let ((rc (proc/run (list S2_GEN3 "--target" target "-I" S2_SYSROOT path "-o" (path/join TMP "refused")))))
+      (check (str label " is refused (rc=1)") (get rc "code") 1)
+      (when (not (str/contains? (get rc "err" "") want))
+        (check (str label " message") (get rc "err" "") want)))))
+
+(defn check-refused (label src want)
+  (check-refused-for "linux-x86_64" label src want))
+
 (try
   (do
     ; ========================================================================
@@ -118,8 +159,8 @@
 
     (let ((rv (proc/run (list S2_GEN3 "--version"))))
       (check "s2_gen3 --version exits 0" (get rv "code") 0)
-      (check "s2_gen3 --version prints shimu-stage2"
-             (str/contains? (get rv "out" "") "shimu-stage2") true))
+      (check "s2_gen3 --version prints the shimu version"
+             (str/starts-with? (get rv "out" "") (str "shimu-stage2 " (sys/version) " ")) true))
 
     ; ========================================================================
     ; 2. 15-Feature C99 Torture Test (compiled & live-executed by s2_gen3)
@@ -395,6 +436,317 @@
                  "STAGE2_STDERR_OK\n"))))
 
     ; ========================================================================
+    ; 2b. Native ABI: Bitfield Stores and libc `int` Results
+    ; ========================================================================
+    ; A store to a `_Bool` bitfield leaves its neighbors alone. The value of an
+    ; assignment is the value of the field. A negative `int` from libc stays
+    ; negative. `ci.yml` runs the same program on both arm64 targets.
+    (def ABI_C (path/join TMP "abi_c99.c"))
+    (def ABI_BIN (path/join TMP "abi_c99"))
+    (fs/write ABI_C
+      (str "#include <stdio.h>\n"
+           "#include <string.h>\n"
+           "typedef struct { _Bool f : 1; _Bool h : 1; _Bool k : 1; unsigned int u : 5; int s : 4; unsigned int g : 7; } B;\n"
+           "int main(void) {\n"
+           "  B b; int r1, r2, r3;\n"
+           "  memset(&b, 0, sizeof b);\n"
+           "  b.u = 21; b.g = 100;\n"
+           "  r1 = (b.f = 4); b.k = 8; r2 = (b.s = 9);\n"
+           "  b.u = b.g = 37; r3 = ++b.u;\n"
+           "  printf(\"%d %d %d|%d%d%d %d %d %d|%d %d\\n\", r1, r2, r3, b.f, b.h, b.k, (int)b.u, b.s, (int)b.g,\n"
+           "         strcmp(\"a\", \"b\") < 0, getchar() == EOF);\n"
+           "  return 0;\n"
+           "}\n"))
+    (check-run "ABI program" (list ABI_C) ABI_BIN "1 -7 6|101 6 -7 37|1 1\n")
+    (for (tgt (list "linux-arm64" "macos-arm64" "windows-x86_64"))
+      (check-cc (str "ABI program for " tgt) (list "--target" tgt ABI_C) (str ABI_BIN "." tgt)))
+
+    ; ========================================================================
+    ; 2c. C99 Rules (LP64 here, ILP32 in section 5e)
+    ; ========================================================================
+    ; The program prints the number of the first rule that fails
+    (def RULES_C (path/join TMP "rules_c99.c"))
+    (fs/write RULES_C
+      (str "#include <stdio.h>\n"
+           "#include <stdlib.h>\n"
+           "#include <stdint.h>\n"
+           "#include <string.h>\n"
+           "#include <limits.h>\n"
+           "#define T(n, c) do { if (!(c)) { printf(\"rule %d fails\\n\", n); return n; } } while (0)\n"
+           "#define STR(x) #x\n"
+           "#define TWO /* a comment\n"
+           " on two lines */ 2\n"
+           "#define ADD1(x) ((x) + 1)\n"
+           "#define ALIAS ADD1\n"
+           "#define SUM1(a) (a)\n"
+           "#define SUM2(a, b) ((a) + (b))\n"
+           "#define PICK(a, b, name, ...) name\n"
+           "#define SUM(...) PICK(__VA_ARGS__, SUM2, SUM1, 0)(__VA_ARGS__)\n"
+           "#define ID(x) x\n"
+           "#define NONE\n"
+           "#define LATER(name) name NONE\n"
+           "#define GLUE a ## 1\n"
+           "#define VAR(pre, name) static int pre ## name\n"
+           "#define HAS_ID defined(ID)\n"
+           "#if !HAS_ID || defined NOT_A_MACRO\n"
+           "#error wrong value of a defined operator that is in a macro\n"
+           "#endif\n"
+           "VAR(, bare) = 35;\n"
+           "static int neg(int x) { return -x; }\n"
+           "#define neg(x) (x)\n"
+           "typedef struct { int x, y; } P;\n"
+           "typedef struct { P p; int z; } O;\n"
+           "typedef struct { struct { int x, y; }; int z; } AN;\n"
+           "typedef struct { int a : 3; int : 5; unsigned int b : 4; } BF;\n"
+           "typedef struct { _Bool f : 1, h : 1; unsigned int u : 5; int s : 4; } CB;\n"
+           "typedef int A[];\n"
+           "enum { OUTER = 3, HI = 1 << 31, S28 = ~0u >> 28, UCMP = (-1 > 0u), FC = (int)(float)640 };\n"
+           "static char c_div[UINT64_MAX / 10 == 1844674407370955161ULL ? 3 : 5];\n"
+           "static int arr[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };\n"
+           "static const char *mid = (const char *)arr + 4;\n"
+           "static int *back = arr + 6 - 2 + 1;\n"
+           "static int m2[][2] = { 1, 2, 3, 4, 5 };\n"
+           "static P ps[] = { 1, 2, 3 };\n"
+           "static O o0 = { 0 };\n"
+           "static AN an = { .x = 1, 2, 3 };\n"
+           "static BF gb = { 3, 9 };\n"
+           "static int from_f = 2.5f;\n"
+           "static uint64_t big = 1e19;\n"
+           "static double signs[2] = { +1.5, -1.5 };\n"
+           "int late[];\n"
+           "int late_next;\n"
+           "int late[10];\n"
+           "#if -1 > 0u\n"
+           "#define PP_U 1\n"
+           "#else\n"
+           "#define PP_U 0\n"
+           "#endif\n"
+           "#if UINTPTR_MAX > 0xFFFFFFFFu\n"
+           "#define PP_LP64 1\n"
+           "#else\n"
+           "#define PP_LP64 0\n"
+           "#endif\n"
+           "static int sw_u(unsigned v) { switch (v) { case -1: return 1; case 5: return 2; default: return 0; } }\n"
+           "static int sw_i(int v) { switch (v) { case 0xFFFF0000: return 1; default: return 0; } }\n"
+           "static int scopes(void) {\n"
+           "  int K = 7;\n"
+           "  { enum { K = 1 }; if (K != 1) return 0; }\n"
+           "  { int OUTER = 5; if (OUTER != 5) return 0; }\n"
+           "  return K == 7 && OUTER == 3;\n"
+           "}\n"
+           "int main(void) {\n"
+           "  union { double d; uint64_t u; } du;\n"
+           "  P q = { 7, 8 };\n"
+           "  P a[2] = { 1, 2 };\n"
+           "  O o = { 0 };\n"
+           "  O r = { q, 9 };\n"
+           "  A a1 = { 1, 2, 3 };\n"
+           "  A b1 = { 1 };\n"
+           "  BF b = { 3, 9 };\n"
+           "  CB c;\n"
+           "  _Bool t = 0;\n"
+           "  double d;\n"
+           "  int i;\n"
+           "  T(1, sw_u(0xFFFFFFFFu) == 1 && sw_u(5) == 2 && sw_u(4) == 0);\n"
+           "  T(2, sw_i(-65536) == 1 && sw_i(0) == 0);\n"
+           "  T(3, S28 == 15 && HI < 0 && HI == INT_MIN && UCMP == 1 && FC == 640);\n"
+           "  T(4, sizeof c_div == 3);\n"
+           "  T(5, from_f == 2 && big == 10000000000000000000ULL && signs[0] == 1.5 && signs[1] == -1.5);\n"
+           "  T(6, a[0].x == 1 && a[0].y == 2 && a[1].x == 0 && a[1].y == 0);\n"
+           "  T(7, o.p.x == 0 && o.p.y == 0 && o.z == 0 && o0.p.x == 0 && o0.z == 0);\n"
+           "  T(8, r.p.x == 7 && r.p.y == 8 && r.z == 9);\n"
+           "  T(9, sizeof a1 == 12 && sizeof b1 == 4 && a1[2] == 3 && b1[0] == 1);\n"
+           "  T(10, *(const int *)mid == 1 && *back == 5);\n"
+           "  T(11, sizeof m2 == 24 && m2[1][1] == 4 && m2[2][0] == 5 && m2[2][1] == 0);\n"
+           "  T(12, sizeof ps == 16 && ps[1].x == 3 && ps[1].y == 0);\n"
+           "  T(13, an.x == 1 && an.y == 2 && an.z == 3);\n"
+           "  T(14, b.a == 3 && b.b == 9 && gb.a == 3 && gb.b == 9);\n"
+           "  T(15, b.b - 10 < 0);\n"
+           "  T(16, '\\xff' == -1 && (unsigned char)'\\xff' == 255);\n"
+           "  T(17, PP_U == 1 && PP_LP64 == (sizeof(void *) == 8));\n"
+           "  T(18, scopes());\n"
+           "  t++; t++;\n"
+           "  T(19, t == 1);\n"
+           "  late_next = 99;\n"
+           "  for (i = 0; i < 10; i++) late[i] = i;\n"
+           "  T(20, late_next == 99 && late[9] == 9);\n"
+           "  du.d = 0.3; T(21, du.u == 0x3FD3333333333333ULL);\n"
+           "  du.d = 1.7976931348623157e308; T(22, du.u == 0x7FEFFFFFFFFFFFFFULL);\n"
+           "  du.d = 4.9406564584124654e-324; T(23, du.u == 1);\n"
+           "  i = 2; d = i ? i : 2.5;\n"
+           "  T(24, d == 2.0 && 2[arr] == 2);\n"
+           "  T(25, strtol(\"99999999999\", NULL, 10) == (sizeof(long) == 8 ? 99999999999LL : 2147483647LL));\n"
+           "  T(26, strcmp(\"a\", \"b\") < 0);\n"
+           "  memset(&c, 0, sizeof c);\n"
+           "  T(27, (c.f = 4) == 1 && (c.s = 9) == -7 && (c.u = 37) == 5 && ++c.u == 6 && c.f == 1 && c.h == 0);\n"
+           "  T(28, TWO == 2 && strcmp(STR(\n"
+           "    a  b), \"a b\") == 0);\n"
+           "  T(29, ALIAS(4) == 5 && SUM(7) == 7 && SUM(3, 4) == 7);\n"
+           "  i = LATER(neg)(5); /* calls the function. Inside T() a second scan would expand the macro. */\n"
+           "  T(30, neg(5) == 5 && i == -5);\n"
+           "  T(31, GLUE[2] == 3 && bare == 35);\n"
+           "  i = 10;\n"
+           "#define i (i + 1)\n"
+           "  T(32, ID(i) == 11);\n"
+           "#undef i\n"
+           "  i = (__LINE__\n"
+           "    - __LINE__);\n"
+           "  T(33, i == -1);\n"
+           "  i = ALIAS\n"
+           "    (6);\n"
+           "  T(34, i == 7);\n"
+           "  puts(\"RULES_OK\");\n"
+           "  return 0;\n"
+           "}\n"))
+    (check-run "C99 rules (LP64)" (list RULES_C) (path/join TMP "rules_c99") "RULES_OK\n")
+
+    ; ========================================================================
+    ; 2d. Two or More Translation Units, and Declarations That Agree
+    ; ========================================================================
+    ; Macros, pack state, tags, enumerators and `static` names end with their file.
+    ; `-D` applies to each file.
+    (def UNIT_A_C (path/join TMP "unit_a.c"))
+    (def UNIT_B_C (path/join TMP "unit_b.c"))
+    (fs/write UNIT_A_C
+      (str "#define K 3\n"
+           "#pragma pack(push, 1)\n"
+           "struct T { char c; int i; };\n"
+           "enum { E = 10 };\n"
+           "static int n = 1;\n"
+           "int a_get(void) { return n + K + (int)sizeof(struct T) + E + FROM_CLI; }\n"))
+    (fs/write UNIT_B_C
+      (str "#include <stdio.h>\n"
+           "#ifdef K\n"
+           "#define LEAK 1\n"
+           "#else\n"
+           "#define LEAK 0\n"
+           "#endif\n"
+           "struct T { char c; int i; };\n"
+           "enum { E = 20 };\n"
+           "static int n = 2;\n"
+           "int a_get(void);\n"
+           "int main(void) {\n"
+           "  printf(\"%d %d %d %d %d\\n\", a_get(), n, (int)sizeof(struct T), E, LEAK);\n"
+           "  return 0;\n"
+           "}\n"))
+    (check-run "two translation units" (list "-DFROM_CLI=4" UNIT_A_C UNIT_B_C) (path/join TMP "units") "23 2 8 20 0\n")
+
+    ; A `static` name has no effect on another file that uses the same name with another
+    ; type. This includes a `static` prototype that has no definition.
+    (def STATICS_C (list/map (fn (n) (path/join TMP n)) (list "statics_a.c" "statics_b.c" "statics_c.c")))
+    (fs/write (nth STATICS_C 0)
+      (str "#include <stdio.h>\n"
+           "int helper(int x);\n"
+           "extern int count;\n"
+           "static void spare(char *p);\n"
+           "int other(void);\n"
+           "int main(void) {\n"
+           "  printf(\"%d %d %d\\n\", helper(1), count, other());\n"
+           "  return 0;\n"
+           "}\n"))
+    (fs/write (nth STATICS_C 1)
+      (str "static double helper(const char *s) { return s[0] == 'a' ? 2.5 : 0.0; }\n"
+           "static int count = 7;\n"
+           "int spare(int x) { return x + 1; }\n"
+           "int other(void) { return (int)(helper(\"a\") * 2.0) + count + spare(20); }\n"))
+    (fs/write (nth STATICS_C 2)
+      (str "int count = 3;\n"
+           "int helper(int x) { return x + 40; }\n"))
+    (check-run "`static` names in three files" STATICS_C (path/join TMP "statics") "41 3 33\n")
+
+    ; Legal pairs of declarations. The program has no `#include`, so `printf`, `free` and
+    ; `exit` are calls without a prototype.
+    (def AGREE_C (path/join TMP "agree_c99.c"))
+    (fs/write AGREE_C
+      (str "extern void *malloc(unsigned long);\n"
+           "struct P;\n"
+           "int get_x(const struct P *p);\n"
+           "struct P { int x; };\n"
+           "int minus();\n"
+           "int total(int a[], int n);\n"
+           "int main(void) {\n"
+           "  struct P p = { 5 };\n"
+           "  int a[2] = { 1, 2 };\n"
+           "  int *q = malloc(sizeof(int));\n"
+           "  *q = product(4, 5);\n"
+           "  printf(\"%d %d %d %d\\n\", minus(3, 4), *q, get_x(&p), total(a, 2));\n"
+           "  free(q);\n"
+           "  exit(0);\n"
+           "}\n"
+           "int minus(int a, int b) { return a - b; }\n"
+           "int product(int a, int b) { return a * b; }\n"
+           "int get_x(const struct P *p) { return p->x; }\n"
+           "int total(int *a, int n) { return n ? a[n - 1] + total(a, n - 1) : 0; }\n"))
+    (check-run "declarations that agree" (list AGREE_C) (path/join TMP "agree") "-1 20 5 3\n")
+
+    ; ========================================================================
+    ; 2e. Invalid C Stops With a Clean Error
+    ; ========================================================================
+    (check-refused "a struct that contains itself"
+      "struct S { struct S { int x; }; };\nint main(void) { return 0; }\n"
+      "redefinition of struct/union: S")
+    (check-refused "the address of a bitfield"
+      "struct B { int b : 3; } s;\nint main(void) { return *(&s.b); }\n"
+      "cannot take the address of a bitfield")
+    (check-refused "a variable with the name of a function"
+      "int f(void);\nint f = 3;\nint main(void) { return f(); }\n"
+      "variable name is already a function: f")
+    (check-refused "a call that returns a struct"
+      "struct P { int x; };\nstruct P g(void);\nint main(void) { return g().x; }\n"
+      "calling a function that returns struct/union by value is not supported")
+    (check-refused "a scalar assigned to a struct"
+      "struct P { int x; };\nint main(void) { struct P s; s = 0; return s.x; }\n"
+      "incompatible types in struct/union copy")
+    (check-refused "the remainder of a double"
+      "int main(void) { double d = 5.5; return (int)(d % 2); }\n"
+      "the operator needs integer operands")
+    (check-refused "a const variable as a static initializer"
+      "static const int N = 5;\nint b = N;\nint main(void) { return b; }\n"
+      "static initializer is not a constant: N")
+    (check-refused "an open macro call"
+      "#define F(x) x\nint main(void) { return F(1; }\n"
+      "unterminated macro invocation: F")
+    (check-refused "a variable that has two definitions"
+      "int x = 1;\nint x = 2;\nint main(void) { return x; }\n"
+      "duplicate variable definition: x")
+    ; An earlier call has wrong code if two declarations of one function do not agree
+    (check-refused "a call before a function that returns a double"
+      "int main(void) { return (int)area(2.0); }\ndouble area(double r) { return 3.0 * r * r; }\n"
+      "refused.c:2: error: conflicting types for function: area")
+    (check-refused "a call before a function that returns a pointer"
+      "int main(void) { char *p = (char *)name(); return p[0]; }\nchar *name(void) { return \"x\"; }\n"
+      "conflicting types for function: name")
+    (check-refused "a function that has two result types"
+      "int g(int x);\ndouble g(int x) { return x; }\nint main(void) { return (int)g(1); }\n"
+      "conflicting types for function: g")
+    ; Without a prototype each argument goes into a register. For a function with `...`,
+    ; `va_arg` reads the stack on macOS.
+    (check-refused-for "macos-arm64" "a call before a function with `...` for macOS"
+      "int main(void) { return first(2, 3); }\nint first(int n, ...) { return n; }\n"
+      "conflicting types for function: first")
+    (check-refused "a packed struct"
+      "struct S { char a; int b; } __attribute__((packed));\nint main(void) { return 0; }\n"
+      "unsupported __attribute__ layout modifier (use #pragma pack)")
+    (check-refused "a wide string literal"
+      "int main(void) { return L\"wide\"[0]; }\n"
+      "refused.c:1: error: wide string literals are not supported")
+    ; The message has the correct line after an `#include`, a macro with splices, a
+    ; comment in a directive and a macro call on two lines
+    (check-refused "an unknown type on line 11"
+      (str "#include <stddef.h>\n"
+           "#define A(x, y) \\\n"
+           "  ((x) + \\\n"
+           "   (y))\n"
+           "#define B /* two\n"
+           " lines */ 2\n"
+           "int f(void) {\n"
+           "  return A(1,\n"
+           "    B);\n"
+           "}\n"
+           "nope x;\n")
+      "refused.c:11: error: expected type specifier")
+
+    ; ========================================================================
     ; 3. --static Mode Test (Linux x86_64)
     ; ========================================================================
     (def STATIC_C (path/join TMP "static_c99.c"))
@@ -433,7 +785,7 @@
                  "STATIC_OK sum=21 pt=42 bs=44332211\n"))))
 
     ; ========================================================================
-    ; 4. Live 43.7K-Line shimu.c Self-Compilation Proof (Linux x86_64)
+    ; 4. s2_gen3 Compiles All of shimu.c, and the Result Runs (Linux x86_64)
     ; ========================================================================
     (def SHIMU_C (path/join TMP "shimu.c"))
     (def SHIMU_NATIVE (path/join TMP "shimu-native"))
@@ -469,7 +821,7 @@
           (check "shimu-native fs/realpath -> true" (str/trim (get r-rp "out" "")) "true"))))
 
     ; ========================================================================
-    ; 5. All-4-Target Cross-Compilation Structural Verification
+    ; 5. Structure of the Output for All 5 Targets
     ; ========================================================================
     (def SMOKE_C (path/join TMP "cross_smoke.c"))
     (fs/write SMOKE_C
@@ -553,7 +905,122 @@
             (check "windows-x86_64 Optional Header magic == 0x020B (PE32+)"
                    (u16-le bs (+ lfanew 24)) 523)
             (check "windows-x86_64 imports msvcrt.dll" (has-ascii? bs "msvcrt.dll") true)
-            (check "windows-x86_64 imports KERNEL32.dll" (has-ascii? bs "KERNEL32.dll") true))))))
+            (check "windows-x86_64 imports KERNEL32.dll" (has-ascii? bs "KERNEL32.dll") true)))))
+
+    ; 5e. wasm32 (WASI CLI + zero-import reactor + bit-exact W1==W2==W3 self-hosting fixpoint)
+    (when HAS_NODE
+      (fs/write WASI_RUN_MJS
+        (str "import fs from 'node:fs';\n"
+             "import { WASI } from 'node:wasi';\n"
+             "const [wasmPath, preopenDir, ...rest] = process.argv.slice(2);\n"
+             "const wasi = new WASI({ version: 'preview1', args: ['prog', ...rest], preopens: preopenDir ? { '/': preopenDir } : {} });\n"
+             "const mod = await WebAssembly.compile(fs.readFileSync(wasmPath));\n"
+             "const inst = await WebAssembly.instantiate(mod, wasi.getImportObject());\n"
+             "const code = wasi.start(inst);\n"
+             "process.exit(code || 0);\n")))
+
+    (def OUT_WASM_WASI (path/join TMP "smoke_wasm32.wasm"))
+    (let ((rc (proc/run (list S2_GEN3 "--target" "wasm32" "-I" S2_SYSROOT SMOKE_C "-o" OUT_WASM_WASI))))
+      (check "cross wasm32 WASI compiles (rc=0)" (get rc "code") 0)
+      (when (= (get rc "code") 0)
+        (let ((bs (fs/read-bytes OUT_WASM_WASI)))
+          (check "wasm32 magic \\0asm\\x01\\0\\0\\0"
+                 (bytes/starts-with? bs (list 0 97 115 109 1 0 0 0)) true)
+          (check "wasm32 exports _start" (has-ascii? bs "_start") true)
+          (check "wasm32 exports memory" (has-ascii? bs "memory") true)
+          (check "wasm32 imports wasi_snapshot_preview1" (has-ascii? bs "wasi_snapshot_preview1") true))
+        (when HAS_NODE
+          (let ((wr (proc/run (list "node" WASI_RUN_MJS OUT_WASM_WASI ""))))
+            (check "wasm32 WASI runs in Node WASI (code=0)" (get wr "code") 0)
+            (check "wasm32 WASI stdout" (get wr "out" "") "stage2-cross:42:12\n")))))
+
+    (check-wasi "C99 rules (ILP32)" (list RULES_C) (path/join TMP "rules_c99.wasm") "RULES_OK\n")
+    (check-wasi "two translation units for wasm32" (list "-DFROM_CLI=4" UNIT_A_C UNIT_B_C)
+                (path/join TMP "units.wasm") "23 2 8 20 0\n")
+    (check-wasi "`static` names in three files for wasm32" STATICS_C (path/join TMP "statics.wasm") "41 3 33\n")
+    (check-wasi "declarations that agree for wasm32" (list AGREE_C) (path/join TMP "agree.wasm") "-1 20 5 3\n")
+
+    ; `-I sysroot` finds the math.h of the sysroot and not the built-in one
+    (def MATH_C (path/join TMP "math_c99.c"))
+    (fs/write MATH_C
+      (str "#include <stdio.h>\n"
+           "#include <math.h>\n"
+           "int main(void) {\n"
+           "  double r = fmod(1.0, 0.1), z = atan2(-0.0, -1.0);\n"
+           "  printf(\"%d %d %d %d %d\\n\", r > 0.0999999 && r < 0.1, (int)fmod(1.7e308, 1.0),\n"
+           "         z < -3.14159 && z > -3.1416, (int)(sqrt(81.0) + fabs(-1.5) * 2.0), 1.0 / sin(-0.0) < 0.0);\n"
+           "  return 0;\n"
+           "}\n"))
+    (check-wasi "sysroot math.h for wasm32" (list MATH_C) (path/join TMP "math_c99.wasm") "1 0 1 12 1\n")
+
+    ; A reactor exports a 64-bit integer as an `i64` (126) and each other integer as an `i32` (127)
+    (def WIDE_C (path/join TMP "wide_export.c"))
+    (def WIDE_WASM (path/join TMP "wide_export.wasm"))
+    (fs/write WIDE_C
+      (str "unsigned long long fact(int n) { return n < 2 ? 1 : n * fact(n - 1); }\n"
+           "long long add64(long long a, long long b) { return a + b; }\n"
+           "long add32(long a, long b) { return a + b; }\n"))
+    (when (check-cc "64-bit exports for wasm32" (list "--target" "wasm32" "--reactor" WIDE_C) WIDE_WASM)
+      (let ((bs (fs/read-bytes WIDE_WASM)))
+        (check "wasm32 has the type (i32) -> i64" (has-bytes? bs (list 96 1 127 1 126)) true)
+        (check "wasm32 has the type (i64, i64) -> i64" (has-bytes? bs (list 96 2 126 126 1 126)) true)
+        (check "wasm32 has the type (i32, i32) -> i32" (has-bytes? bs (list 96 2 127 127 1 127)) true))
+      (when HAS_NODE
+        (let ((nr (proc/run (list "node" "-e"
+                              (str "const m = new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));\n"
+                                   "const e = new WebAssembly.Instance(m, {}).exports;\n"
+                                   "console.log(String(e.fact(13)), String(e.add64(0x100000000n, 42n)), String(e.add32(-5, 3)));\n")
+                              WIDE_WASM))))
+          (check "wasm32 64-bit exports run in Node" (get nr "out" "") "6227020800 4294967338 -2\n"))))
+
+    ; 5f. In-process embedded Stage-2 C99 -> WASM32 via (cc/compile ... (map "c99" true ...))
+    (let ((w-wasi (cc/compile
+                    (str "#include <stdio.h>\n"
+                         "#include <math.h>\n"
+                         "typedef struct { int a; double b; } Pair;\n"
+                         "int main(void) {\n"
+                         "  Pair p = (Pair){ .a = 21, .b = sqrt(4.0) };\n"
+                         "  printf(\"inproc=%d\\n\", (int)(p.a * p.b));\n"
+                         "  return 0;\n"
+                         "}\n")
+                    (map "target" "wasm32" "preamble" true "c99" true)))
+          (w-react (cc/compile
+                     (str "#include <stdint.h>\n"
+                          "#include <math.h>\n"
+                          "int fb[1048576];\n"
+                          "int check_long(void) { return (int)sizeof(long); }\n"
+                          "int calc(int x) { return (int)sqrt((double)(x * x)) + (int)sizeof(void *); }\n")
+                     (map "target" "wasm32" "preamble" false "c99" true "long64" true))))
+      (check "in-process cc/compile c99 WASI magic" (bytes/starts-with? w-wasi (list 0 97 115 109 1 0 0 0)) true)
+      (check "in-process cc/compile c99 reactor magic" (bytes/starts-with? w-react (list 0 97 115 109 1 0 0 0)) true)
+      (check "in-process reactor has zero WASI imports" (has-ascii? w-react "wasi_snapshot_preview1") false)
+      (check "in-process reactor has zero-byte BSS (< 16 KiB despite 4 MiB fb[])" (< (len w-react) 16384) true)
+      (when HAS_NODE
+        (let ((ip (path/join TMP "inproc_wasi.wasm")))
+          (fs/write-bytes ip w-wasi)
+          (let ((wr (proc/run (list "node" WASI_RUN_MJS ip ""))))
+            (check "in-process cc/compile c99 WASI runs (code=0)" (get wr "code") 0)
+            (check "in-process cc/compile c99 WASI stdout" (get wr "out" "") "inproc=42\n")))))
+
+    ; 5g. Bit-exact 3-generation W1==W2==W3 self-hosting stage2.wasm fixpoint (when node is available)
+    (when HAS_NODE
+      (let ((w1 (path/join TMP "s2_g1.wasm"))
+            (w2 (path/join TMP "s2_g2.wasm"))
+            (w3 (path/join TMP "s2_g3.wasm")))
+        (let ((r1 (proc/run (list S2_GEN3 "--target" "wasm32" "-I" S2_SYSROOT S2_SRC "-o" w1))))
+          (check "stage2 native emits s2_g1.wasm (rc=0)" (get r1 "code") 0)
+          (when (= (get r1 "code") 0)
+            (let ((r2 (proc/run (list "node" WASI_RUN_MJS w1 "/" "--target" "wasm32" "-I" S2_SYSROOT S2_SRC "-o" w2))))
+              (check "s2_g1.wasm self-compiles stage2.c -> s2_g2.wasm (rc=0)" (get r2 "code") 0)
+              (when (= (get r2 "code") 0)
+                (let ((r3 (proc/run (list "node" WASI_RUN_MJS w2 "/" "--target" "wasm32" "-I" S2_SYSROOT S2_SRC "-o" w3))))
+                  (check "s2_g2.wasm self-compiles stage2.c -> s2_g3.wasm (rc=0)" (get r3 "code") 0)
+                  (when (= (get r3 "code") 0)
+                    (let ((h1 (hash/sha256-bytes (fs/read-bytes w1)))
+                          (h2 (hash/sha256-bytes (fs/read-bytes w2)))
+                          (h3 (hash/sha256-bytes (fs/read-bytes w3))))
+                      (check "W1 == W2 bit-exact stage2.wasm fixpoint" h1 h2)
+                      (check "W2 == W3 bit-exact stage2.wasm fixpoint" h2 h3)))))))))))
   (catch e
     (set! FAIL (+ FAIL 1))
     (eprintln (str "UNCAUGHT ERROR: " e))))

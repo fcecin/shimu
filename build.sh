@@ -101,10 +101,20 @@ emit_c_str_lines_array() {
 
 emit_stage2_unity_src() {
   cat "$DIR/base/cc/stage2/s2.h"
-  for _s2m in s2_pp.c s2_lex.c s2_type.c s2_parse.c s2_x64.c s2_arm64.c s2_elf.c s2_macho.c s2_pe.c s2_main.c; do
+  for _s2m in s2_pp.c s2_lex.c s2_type.c s2_parse.c s2_x64.c s2_arm64.c s2_elf.c s2_macho.c s2_pe.c s2_wasm.c s2_wasi_rt.c s2_main.c; do
     printf '\n'
     grep -v '^#include "s2\.h"$' "$DIR/base/cc/stage2/$_s2m"
   done
+}
+
+emit_stage2_wasm_inproc_c() {
+  printf '#define S2_EMBEDDED 1\n'
+  cat "$DIR/base/cc/stage2/s2.h"
+  for _s2m in s2_pp.c s2_lex.c s2_type.c s2_parse.c s2_wasm.c s2_wasi_rt.c s2_main.c; do
+    printf '\n'
+    grep -v '^#include "s2\.h"$' "$DIR/base/cc/stage2/$_s2m"
+  done
+  printf '\n#undef S2_EMBEDDED\n'
 }
 
 emit_stage2_sysroot_raw() {
@@ -169,15 +179,21 @@ emit_install_expert_c_array() {
   emit_c_str_lines_array SHIMU_INSTALL_EXPERT_LINES "$DIR/src/tools/install_expert.shimu"
 }
 
+emit_cc_expert_src() {
+  # The expert puts the build id in its cache paths. Thus a new build does not use an old Stage-2.
+  subst_build_id < "$DIR/src/tools/cc_expert.shimu"
+}
+
 emit_cc_expert_c_array() {
-  emit_c_str_lines_array SHIMU_CC_EXPERT_LINES "$DIR/src/tools/cc_expert.shimu"
+  emit_cc_expert_src > "$TMPD/cc_expert.shimu"
+  emit_c_str_lines_array SHIMU_CC_EXPERT_LINES "$TMPD/cc_expert.shimu"
 }
 
 emit_amalgamated_c() {
   for _cf in "$DIR/src/c/"*.c; do
     [ -f "$_cf" ] || continue
     case $_cf in
-      */29k_builtins_cc.c) emit_stage1_c0_c_array; printf '\n' ;;
+      */29k_builtins_cc.c) emit_stage1_c0_c_array; printf '\n'; emit_stage2_wasm_inproc_c; printf '\n' ;;
       */30_eval_cli.c) emit_install_expert_c_array; printf '\n'; emit_cc_expert_c_array; printf '\n' ;;
     esac
     if grep -q '^__SHIMU_C_EOF__$' "$_cf" 2>/dev/null; then
@@ -350,7 +366,7 @@ assemble_shimu() {
     printf '\n# ---- Embedded C99 Compiler Recon & Unified Frontend Expert -----------------\n'
     printf 'emit_cc_expert() {\n'
     printf "if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat; else while IFS= read -r _el; do printf '%%s\\n' \"\$_el\"; done; fi <<'__SHIMU_CC_EXPERT_EOF__'\n"
-    cat "$DIR/src/tools/cc_expert.shimu"
+    emit_cc_expert_src
     printf '__SHIMU_CC_EXPERT_EOF__\n'
     printf '}\n'
 

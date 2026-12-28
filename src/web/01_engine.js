@@ -7,7 +7,7 @@
 (function (root) {
   'use strict';
 
-  const SHIMU_VERSION = '0.2.2';
+  const SHIMU_VERSION = '0.2.3';
   const I64_MASK = (1n << 64n) - 1n;
   const I64_SIGN = 1n << 63n;
   const I64_MIN = -9223372036854775808n;
@@ -2056,9 +2056,10 @@
       const fnName = reqT('wasm/call', xs[1], 'str').v;
       const fn = rec.inst.exports[fnName];
       if (typeof fn !== 'function') throw new ShimuError('wasm/call: missing export: ' + fnName);
-      const callArgs = xs.slice(2).map((a) => (a.t === 'int' ? Number(a.v) : 0));
+      // A decimal string converts to each WASM number type. An `i64` parameter refuses a Number, and an `i32` refuses a BigInt.
+      const callArgs = xs.slice(2).map((a) => (a.t === 'int' ? String(a.v) : '0'));
       const rv = fn(...callArgs);
-      return rv === undefined ? NIL : mkInt(Math.trunc(rv));
+      return rv === undefined ? NIL : mkInt(typeof rv === 'bigint' ? rv : Math.trunc(rv));
     });
     defB('wasm/mem-read', '(wasm/mem-read inst offset len) -> byte-list', (xs) => {
       const idv = reqT('wasm/mem-read', xs[0], 'map').v.get('id');

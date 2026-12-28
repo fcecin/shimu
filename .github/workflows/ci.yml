@@ -131,6 +131,23 @@ jobs:
       - name: Full shimu test suite (multi-shell, sandbox, parity, polyglot, ARM64, Plane 8)
         run: ./test_shimu.sh
 
+      - name: Stage-2 C99->WASM32 suite (W1==W2==W3 fixpoint + in-process cc/compile + cc_expert)
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          shimu base/cc/stage2/test_stage2.shimu
+          shimu src/tools/test_cc_expert.shimu
+
+      - name: dist/shimu.wasm build (zig cc) + in-process C99->WASM32 compiler suite, live in Node
+        run: |
+          # The recipe compares the zig archive with a pinned SHA-256. The loop is for a failed download.
+          for attempt in 1 2 3; do
+            ./shimu -x powerup --install zig && break
+            sleep 10
+          done
+          ./build.sh --wasm
+          node --version
+          node src/tools/test_wasm.mjs
+
       - name: Air-gapped single-file env -i PATH="" pure /bin/sh 6-stage C99 bootstrap proof
         run: |
           rm -rf /tmp/shimu_ci_airgap && mkdir -p /tmp/shimu_ci_airgap
@@ -253,6 +270,26 @@ jobs:
           out=$(/tmp/c99_a64)
           echo "Linux ARM64 C99 torture: $out"
           [ "$out" = "p7=7 s=55 a=3,19,100 bf=5,21,-3 d=19.0 gp=55 fp=55.0 bs=78563412 rp=1 match=1" ]
+          # The ABI program of section 2b in base/cc/stage2/test_stage2.shimu (bitfield stores, libc `int` results)
+          cat > /tmp/abi_a64.c <<'EOF'
+          #include <stdio.h>
+          #include <string.h>
+          typedef struct { _Bool f : 1; _Bool h : 1; _Bool k : 1; unsigned int u : 5; int s : 4; unsigned int g : 7; } B;
+          int main(void) {
+            B b; int r1, r2, r3;
+            memset(&b, 0, sizeof b);
+            b.u = 21; b.g = 100;
+            r1 = (b.f = 4); b.k = 8; r2 = (b.s = 9);
+            b.u = b.g = 37; r3 = ++b.u;
+            printf("%d %d %d|%d%d%d %d %d %d|%d %d\n", r1, r2, r3, b.f, b.h, b.k, (int)b.u, b.s, (int)b.g,
+                   strcmp("a", "b") < 0, getchar() == EOF);
+            return 0;
+          }
+          EOF
+          /tmp/s2_a64_g3 -I base/cc/stage2/sysroot /tmp/abi_a64.c -o /tmp/abi_a64
+          out=$(/tmp/abi_a64 </dev/null)
+          echo "Linux ARM64 ABI program: $out"
+          [ "$out" = "1 -7 6|101 6 -7 37|1 1" ]
           ./build.sh --emit-c /tmp/shimu_a64_s2.c
           /tmp/s2_a64_g3 -I base/cc/stage2/sysroot /tmp/shimu_a64_s2.c -o /tmp/shimu_a64_s2
           /tmp/shimu_a64_s2 --version
@@ -260,6 +297,7 @@ jobs:
           [ "$(/tmp/shimu_a64_s2 -p '(hash/sha256 "hello")')" = '"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"' ]
           /tmp/shimu_a64_s2 src/tools/test_install_expert.shimu
           /tmp/shimu_a64_s2 base/lib/tk/test_tk.shimu
+          /tmp/shimu_a64_s2 src/tools/test_cc_expert.shimu
 
   macos-arm64:
     name: macOS Apple Silicon (Zero-Xcode SHA-256 Signed Mach-O)
@@ -379,6 +417,26 @@ jobs:
           out=$(/tmp/c99_mac)
           echo "macOS ARM64 C99 torture: $out"
           [ "$out" = "p7=7 s=55 a=3,19,100 bf=5,21,-3 d=19.0 gp=55 fp=55.0 bs=78563412 rp=1 match=1" ]
+          # The ABI program of section 2b in base/cc/stage2/test_stage2.shimu (bitfield stores, libc `int` results)
+          cat > /tmp/abi_mac.c <<'EOF'
+          #include <stdio.h>
+          #include <string.h>
+          typedef struct { _Bool f : 1; _Bool h : 1; _Bool k : 1; unsigned int u : 5; int s : 4; unsigned int g : 7; } B;
+          int main(void) {
+            B b; int r1, r2, r3;
+            memset(&b, 0, sizeof b);
+            b.u = 21; b.g = 100;
+            r1 = (b.f = 4); b.k = 8; r2 = (b.s = 9);
+            b.u = b.g = 37; r3 = ++b.u;
+            printf("%d %d %d|%d%d%d %d %d %d|%d %d\n", r1, r2, r3, b.f, b.h, b.k, (int)b.u, b.s, (int)b.g,
+                   strcmp("a", "b") < 0, getchar() == EOF);
+            return 0;
+          }
+          EOF
+          /tmp/s2_mac_g3 -I base/cc/stage2/sysroot /tmp/abi_mac.c -o /tmp/abi_mac
+          out=$(/tmp/abi_mac </dev/null)
+          echo "macOS ARM64 ABI program: $out"
+          [ "$out" = "1 -7 6|101 6 -7 37|1 1" ]
           ./build.sh --emit-c /tmp/shimu_mac_s2.c
           /tmp/s2_mac_g3 -I base/cc/stage2/sysroot /tmp/shimu_mac_s2.c -o /tmp/shimu_mac_s2
           /tmp/shimu_mac_s2 --version
@@ -386,6 +444,7 @@ jobs:
           [ "$(/tmp/shimu_mac_s2 -p '(hash/sha256 "hello")')" = '"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"' ]
           /tmp/shimu_mac_s2 src/tools/test_install_expert.shimu
           /tmp/shimu_mac_s2 base/lib/tk/test_tk.shimu
+          /tmp/shimu_mac_s2 src/tools/test_cc_expert.shimu
 
   windows-x86_64:
     name: Windows x86_64 (Real cmd.exe + Stock .NET C# JIT + Zero-MSVC Native PE32+ .exe!)
@@ -596,4 +655,6 @@ jobs:
           ./shimu_win_s2.exe --version
           [ "$(./shimu_win_s2.exe -p '(+ 40 2)' | tr -d '\r')" = "42" ]
           [ "$(./shimu_win_s2.exe -p '(hash/sha256 "hello")' | tr -d '\r')" = '"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"' ]
+          ./shimu_win_s2.exe -e '(let ((wb (cc/compile "#include <math.h>\ntypedef struct { int a; double b; } P;\nint f(void){ P p = (P){ .a = 21, .b = sqrt(4.0) }; return (int)(p.a * p.b); }" (map "target" "wasm32" "preamble" false "c99" true)))) (when (or (< (len wb) 64) (!= (nth wb 0) 0) (!= (nth wb 1) 97) (!= (nth wb 2) 115) (!= (nth wb 3) 109)) (error "bad wasm32")) (fs/write-bytes "win_c99_react.wasm" wb))'
+          node -e 'const fs=require("fs"); const inst=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync("win_c99_react.wasm")),{}); if(inst.exports.f()!==42) process.exit(1); console.log("WIN_INPROC_STAGE2_WASM32_OK=42");'
           echo "WINDOWS_STAGE2_SHIMU_NATIVE_OK=1"

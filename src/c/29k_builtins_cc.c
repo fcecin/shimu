@@ -1,5 +1,5 @@
-/* @doc-c-module C99 Stage-0 x86_64 ELF64 C Compiler | Zero-dependency, zero-blob self-bootstrapping Stage-0 C0 compiler emitting static W^X Linux x86_64 ELF64 executables directly from plain-text codegen (cc/compile in core; cc/exec in exec+fs-write). */
-/* ---- Batch D: Zero-Dependency Stage-0 C0 -> Linux x86_64 ELF64 Compiler -- */
+/* @doc-c-module C99 Stage-0 C0 Compiler, Stage-2 WASM32 Bridge & Self-Bootstrap | Zero-dependency, zero-blob Stage-0 C0 compiler emitting Linux x86_64/arm64 ELF64, macOS arm64 Mach-O, Windows x86_64 PE32+, and WASM32 executables directly from plain-text codegen (cc/compile in core; cc/exec in exec+fs-write), the in-process Stage-2 C99-subset compiler for cc/compile with c99 true and target wasm32, and the Stage-0 -> Stage-1 -> Stage-2 bootstrap on a Linux x86_64 host (self/bootstrap in fs-write). */
+/* ---- Batch D: Zero-Dependency Stage-0 C0 Compiler (5 targets) ------------ */
 
 #define CC_MAX_SRC_BYTES  524288u
 #define CC_MAX_PP_BYTES   1048576u
@@ -3053,9 +3053,28 @@ static u8 *cc_compile_to_wasm32_c(cstr user_src, uz user_len, int use_preamble, 
 
 enum { CC_TGT_X86_64 = 0, CC_TGT_LINUX_ARM64 = 1, CC_TGT_MACOS_ARM64 = 2, CC_TGT_WINDOWS_X64 = 3, CC_TGT_WASM32 = 4 };
 
-static int cc_parse_opts_c(cstr fn, Val *optm, int *preamble_out, Val **defines_out, int *target_out) {
+/* Reject the first key of `optm` that `fn` does not know. Without this check a misspelled key such
+   as "C99" selects a different compiler and gives no error. `cc_known_opts_sh` is the sh peer. */
+static int cc_known_opts_c(cstr fn, Val *optm) {
+  static cstr all_keys[]  = {"target", "preamble", "defines", "c99", "long64", NULL};
+  static cstr exec_keys[] = {"args", "stdin", "stdin_bytes", "cwd", "env", "timeout_ms", NULL};
+  int is_exec = STREQ(fn, "cc/exec");
+  FOR(i, ML(optm)) {
+    cstr k = MK(optm, i) ? MK(optm, i) : "";
+    int known = 0;
+    for (int j = 0; all_keys[j] && !known; j++) known = STREQ(k, all_keys[j]);
+    for (int j = 0; is_exec && exec_keys[j] && !known; j++) known = STREQ(k, exec_keys[j]);
+    if (!known) { rerr("%s: unknown option '%s'", fn, k); return 0; }
+  }
+  return 1;
+}
+
+static int cc_parse_opts_c(cstr fn, Val *optm, int *preamble_out, Val **defines_out, int *target_out, int *c99_out, int *long64_out) {
   *preamble_out = 1; *defines_out = NULL; *target_out = CC_TGT_X86_64;
+  if (c99_out) *c99_out = 0;
+  if (long64_out) *long64_out = 0;
   if (!optm) return 1;
+  if (!cc_known_opts_c(fn, optm)) return 0;
   int f = 0;
   Val *v = mget(optm, "target", &f);
   if (f) {
@@ -3074,6 +3093,16 @@ static int cc_parse_opts_c(cstr fn, Val *optm, int *preamble_out, Val **defines_
   if (f) {
     if (!expect_t(fn, v, T_BOOL)) return 0;
     *preamble_out = v->u.b ? 1 : 0;
+  }
+  v = mget(optm, "c99", &f);
+  if (f) {
+    if (!expect_t(fn, v, T_BOOL)) return 0;
+    if (c99_out) *c99_out = v->u.b ? 1 : 0;
+  }
+  v = mget(optm, "long64", &f);
+  if (f) {
+    if (!expect_t(fn, v, T_BOOL)) return 0;
+    if (long64_out) *long64_out = v->u.b ? 1 : 0;
   }
   v = mget(optm, "defines", &f);
   if (f) {
@@ -3555,13 +3584,13 @@ static Val *do_self_bootstrap_c(cstr out_arg, int verbose) {
   if (verbose) {
     printf("  installed : %s (%zu bytes, %s, verified=%s, total=%lld ms)\n",
            out_path, final_len,
-           s2_fixpoint ? "Stage-2 C99 compiler: linux-x86_64|linux-arm64|macos-arm64|windows-x86_64"
+           s2_fixpoint ? "Stage-2 C99-subset compiler: linux-x86_64|linux-arm64|macos-arm64|windows-x86_64|wasm32"
                        : "Stage-1 C89 compiler (static W^X ELF64)",
            verified ? "true" : "false", (long long)total_ms);
     printf("  sysroot   : %s (%zu C99/POSIX/Win32 headers + Stage-1 C89 + s1_libc.c)\n", sysroot_out, s2_hdr_cnt);
     printf("  invoke    : %s -I %s/include prog.c -o prog\n", out_path, sysroot_out);
     printf("              or: shimu --cc --stage2 prog.c -o prog\n");
-    printf("              cross: %s --target linux-arm64|macos-arm64|windows-x86_64 -I %s/include prog.c -o out\n",
+    printf("              cross: %s --target linux-arm64|macos-arm64|windows-x86_64|wasm32 -I %s/include prog.c -o out\n",
            out_path, sysroot_out);
     fflush(stdout);
   }
@@ -3597,22 +3626,67 @@ static Val *do_self_bootstrap_c(cstr out_arg, int verbose) {
   return m;
 }
 
+static u8 *cc_compile_stage2_wasm32_c(cstr user_src, uz user_len, int use_preamble, int use_long64, Val *defines_map, uz *wasm_len_out) {
+  uz total_len = user_len;
+  int ndefs = defines_map ? (int)ML(defines_map) : 0;
+  for (int i = 0; i < ndefs; i++) {
+    total_len += strlen(MK(defines_map, (uz)i)) + MV(defines_map, (uz)i)->u.str.len + 16;
+  }
+  if (total_len > CC_MAX_SRC_BYTES) { rerr("cc/compile: source + defines exceeds 512 KiB limit"); return NULL; }
+  const char **dkeys = NULL, **dvals = NULL;
+  if (ndefs > 0) {
+    dkeys = (const char **)xcalloc((uz)ndefs, sizeof(const char *));
+    dvals = (const char **)xcalloc((uz)ndefs, sizeof(const char *));
+    for (int i = 0; i < ndefs; i++) {
+      dkeys[i] = MK(defines_map, (uz)i);
+      dvals[i] = SS(MV(defines_map, (uz)i));
+    }
+  }
+  unsigned char *wbuf = NULL;
+  long wlen = 0;
+  char errbuf[512];
+  int ok = s2_compile_wasm32_inproc(user_src, (long)user_len, use_preamble ? 0 : 1, use_long64 ? 1 : 0,
+                                    dkeys, dvals, ndefs, &wbuf, &wlen, errbuf, (long)sizeof(errbuf));
+  free(dkeys);
+  free(dvals);
+  if (!ok || !wbuf || wlen <= 0) {
+    free(wbuf);
+    rerr("cc/compile: %s", errbuf[0] ? errbuf : "stage2 wasm32 compilation failed");
+    return NULL;
+  }
+  if ((uz)wlen > CC_MAX_ELF_BYTES) {
+    free(wbuf);
+    rerr("cc/compile: wasm32 output exceeds 4 MiB limit");
+    return NULL;
+  }
+  *wasm_len_out = (uz)wlen;
+  return (u8 *)wbuf;
+}
+
 static Val *call_builtin_cc_c(cstr name, Val **args, uz argc, Env *env) {
   (void)env;
   FN("cc/compile") {
     CHK_AC(1, 2); EXP_T(0, T_STR);
     Val *optm = NULL;
     if (argc == 2) { EXP_T(1, T_MAP); optm = args[1]; }
-    int preamble = 1, target = CC_TGT_X86_64; Val *defines = NULL;
-    if (!cc_parse_opts_c("cc/compile", optm, &preamble, &defines, &target)) return V_NIL;
+    int preamble = 1, target = CC_TGT_X86_64, use_c99 = 0, use_long64 = 0; Val *defines = NULL;
+    if (!cc_parse_opts_c("cc/compile", optm, &preamble, &defines, &target, &use_c99, &use_long64)) return V_NIL;
+    if (use_c99 && target != CC_TGT_WASM32) {
+      RERR("cc/compile: c99 in-process mode is supported for target \"wasm32\" (use shimu-cc --stage2 for native C99)");
+    }
+    if (use_long64 && !(target == CC_TGT_WASM32 && use_c99)) {
+      RERR("cc/compile: long64 option requires target \"wasm32\" with c99 true");
+    }
     uz elen = 0;
-    u8 *elf = (target == CC_TGT_X86_64)
-      ? cc_compile_to_elf64_c(A0S, A0SL, preamble, defines, &elen)
-      : (target == CC_TGT_WINDOWS_X64)
-        ? cc_compile_to_win64_pe_c(A0S, A0SL, preamble, defines, &elen)
-        : (target == CC_TGT_WASM32)
-          ? cc_compile_to_wasm32_c(A0S, A0SL, preamble, defines, &elen)
-          : cc_compile_arm64_c(A0S, A0SL, preamble, defines, target == CC_TGT_MACOS_ARM64 ? 1 : 0, &elen);
+    u8 *elf = (target == CC_TGT_WASM32 && use_c99)
+      ? cc_compile_stage2_wasm32_c(A0S, A0SL, preamble, use_long64, defines, &elen)
+      : (target == CC_TGT_X86_64)
+        ? cc_compile_to_elf64_c(A0S, A0SL, preamble, defines, &elen)
+        : (target == CC_TGT_WINDOWS_X64)
+          ? cc_compile_to_win64_pe_c(A0S, A0SL, preamble, defines, &elen)
+          : (target == CC_TGT_WASM32)
+            ? cc_compile_to_wasm32_c(A0S, A0SL, preamble, defines, &elen)
+            : cc_compile_arm64_c(A0S, A0SL, preamble, defines, target == CC_TGT_MACOS_ARM64 ? 1 : 0, &elen);
     if (!elf) return V_NIL;
     Val *res = bytes_to_val_list_c(elf, elen);
     free(elf);
@@ -3645,8 +3719,11 @@ static Val *call_builtin_cc_c(cstr name, Val **args, uz argc, Env *env) {
         }
       }
     }
-    int preamble = 1, target = CC_TGT_X86_64; Val *defines = NULL;
-    if (!cc_parse_opts_c("cc/exec", optm, &preamble, &defines, &target)) return V_NIL;
+    int preamble = 1, target = CC_TGT_X86_64, use_c99 = 0, use_long64 = 0; Val *defines = NULL;
+    if (!cc_parse_opts_c("cc/exec", optm, &preamble, &defines, &target, &use_c99, &use_long64)) return V_NIL;
+    if (use_c99 || use_long64) {
+      RERR("cc/exec: c99/long64 in-process options are only supported on cc/compile with target \"wasm32\"");
+    }
     int host_tgt = -1;
 #if defined(__linux__) && defined(__x86_64__)
     host_tgt = CC_TGT_X86_64;

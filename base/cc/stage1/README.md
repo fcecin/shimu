@@ -11,10 +11,11 @@ directly into a static W^X Linux x86_64 ELF64 binary with zero host `gcc`,
 shimu (Stage-0 built-in C0 compiler, zero host toolchain)
   └── compiles base/cc/stage1/stage1.c0
         └── stage1 (static W^X ELF64)
-              + base/cc/stage1/sysroot/ (21 freestanding C89/POSIX headers)
+              + base/cc/stage1/sysroot/ (24 freestanding C89/POSIX headers)
               + base/cc/stage1/s1_libc.c (raw Linux x86_64 syscall C runtime)
-              └── compiles full C89 programs — including upstream TinyCC
-                  via ext/compilers/tcc/ext.shimu — with zero host GCC
+              └── compiles full C89 programs with zero host GCC, for example
+                  our Stage-2 C99-subset compiler (base/cc/stage2/) and
+                  upstream TinyCC (ext/compilers/tcc/ext.shimu)
 ```
 
 ## Files
@@ -52,5 +53,7 @@ shimu base/cc/stage1/test_stage1.shimu
 
 - `base/cc/stage1/` contains **only** our own clean-room code; no third-party
   compilers or libraries are vendored here.
-- Upstream TinyCC source fetching and Stage-2 self-hosting live strictly in
+- Our own Stage-2 compiler lives in [`base/cc/stage2/`](../stage2/README.md).
+  `shimu --bootstrap` builds it with this Stage-1 compiler.
+- Upstream TinyCC source fetching and the self-host build of TinyCC live strictly in
   [`ext/compilers/tcc/`](../../../ext/compilers/tcc/README.md) (`ext/ -> base/ -> core`).

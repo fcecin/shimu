@@ -2777,6 +2777,30 @@ assert_contains "BUG-251 cc/exec --fs-root blocks cwd escape (sh)" \
 assert_contains "BUG-251 cc/exec --fs-root blocks cwd escape (c)" \
   "$("$C1" --fs-root "$TMP/c70_jail" -e '(cc/exec "int main(){return 0;}" (map "preamble" false "cwd" "/tmp"))' 2>&1 || true)" \
   "fs-root"
+# An option that would have no effect is an error, and the text is the same in both runtimes.
+# A misspelled key such as "C99" selected a different compiler before.
+CC_OPT_ERRS='(let ((src "int main(){return 0;}"))
+  (list
+    (try (cc/compile src (map "target" "wasm32" "C99" true)) (catch e e))
+    (try (cc/compile src (map "args" (list "x"))) (catch e e))
+    (try (cc/compile src (map "c99" true)) (catch e e))
+    (try (cc/compile src (map "target" "wasm32" "long64" true)) (catch e e))
+    (try (cc/compile src (map "c99" 1)) (catch e e))
+    (try (cc/exec src (map "timeout" 5)) (catch e e))
+    (try (cc/exec src (map "c99" true)) (catch e e))
+    (try (cc/exec src (map "long64" true)) (catch e e))
+    (try (cc/build (map "stage0" true "src" "none.c" "c99" true)) (catch e e))
+    (try (cc/build (map "stage0" true "src" "none.c" "long64" true)) (catch e e))
+    (try (cc/build (map "stage0" true "src" "none.c" "reactor" true)) (catch e e))))'
+CC_OPT_ERRS_C=$("$C1" -p "$CC_OPT_ERRS")
+assert_eq "cc/compile, cc/exec & cc/build option error parity (sh == c)" \
+  "$("$SHIMU" --pure-sh -p "$CC_OPT_ERRS")" "$CC_OPT_ERRS_C"
+assert_contains "cc/compile rejects an unknown option key" \
+  "$CC_OPT_ERRS_C" "cc/compile: unknown option 'C99'"
+assert_contains "cc/exec rejects an unknown option key" \
+  "$CC_OPT_ERRS_C" "cc/exec: unknown option 'timeout'"
+assert_contains "cc/build stage0:true rejects a Stage-2 option" \
+  "$CC_OPT_ERRS_C" "cc/build (stage0): option 'reactor' needs Stage-2, but stage0 is true"
 
 # Cycle 71 (Release 071 — BUG-270..276 convergence hardening)
 C71_LIVE='
@@ -3018,6 +3042,26 @@ int main(void) {
 EOF
   "$C1" --deny c-compiler --cc --stage2 --cache-dir "$TMP/s1_cc_cache" "$TMP/s2_real_c99.c" -o "$TMP/s2_real_c99"
   assert_eq "shimu --deny c-compiler --cc --stage2 compiles & runs real C99" "$("$TMP/s2_real_c99")" "stage2=42,3.5"
+
+  # A target that is not the host goes to the embedded Stage-2. A host compiler ignores the target
+  # and writes a program for the host. The fake compilers here record each call.
+  mkdir -p "$TMP/fake_cc" "$TMP/route_inc"
+  for fcc in cc c99 gcc clang tcc zig ftlc; do
+    printf '#!/bin/sh\necho "%s" >> "%s"\nexit 1\n' "$fcc" "$TMP/fake_cc/calls" > "$TMP/fake_cc/$fcc"
+    chmod +x "$TMP/fake_cc/$fcc"
+  done
+  printf '#define VAL 42\n' > "$TMP/route_inc/val.h"
+  printf '#include "val.h"\nint main(void) { return VAL - 42; }\n' > "$TMP/cc_route.c"
+  for rt in wasm32 wasm32-wasi linux-arm64; do
+    rt_err=$(PATH="$TMP/fake_cc:$PATH" "$C1" --cc --target "$rt" -I "$TMP/route_inc" --cache-dir "$TMP/s1_cc_cache" \
+      "$TMP/cc_route.c" -o "$TMP/cc_route.$rt" 2>&1) || true
+    assert_eq "shimu --cc --target $rt -I writes an output file" \
+      "$([ -s "$TMP/cc_route.$rt" ] && echo ok || echo "$rt_err")" "ok"
+  done
+  assert_eq "shimu --cc --target wasm32 -I writes a WebAssembly module" \
+    "$(od -An -tx1 -N4 "$TMP/cc_route.wasm32" 2>/dev/null | tr -d ' \n')" "0061736d"
+  assert_eq "shimu --cc starts no host compiler for a cross target" \
+    "$(cat "$TMP/fake_cc/calls" 2>/dev/null || true)" ""
 fi
 
 if command -v python3 >/dev/null 2>&1; then
@@ -3802,7 +3846,11 @@ assert_eq "Round 2 higher-order CTRL propagation parity (sh)" \
   "$("$SHIMU" --pure-sh -p '(while true (list/sort-by eval (quote ((break 99) 1))))')" "99"
 
 # ---- Unified shimu --cc Compiler Expert, In-Process cc/recon & cc/build, Zero-GCC Stage-1 ----
-assert_contains "cc_expert 42-case unit test suite" "$("$C1" "$DIR/src/tools/test_cc_expert.shimu")" "FAILED=0"
+assert_contains "cc_expert unit test suite" "$("$C1" "$DIR/src/tools/test_cc_expert.shimu")" "FAILED=0"
+assert_eq "shimu --cc --help parity (sh == c)" \
+  "$("$SHIMU" --pure-sh --cc --help | tail -n +2)" "$("$C1" --cc --help | tail -n +2)"
+assert_contains "shimu --cc --help documents --reactor" "$("$C1" --cc --help)" "--reactor "
+assert_contains "shimu --cc --help documents --long64" "$("$C1" --cc --help)" "--long64 "
 assert_contains "shimu --cc --diagnose works (c)" "$("$C1" --cc --diagnose)" "shimu --cc compiler expert"
 assert_contains "shimu --cc --diagnose works (sh)" "$("$SHIMU" --pure-sh --cc --diagnose)" "shimu --cc compiler expert"
 assert_contains "shimu --cc --info returns JSON (c)" "$("$C1" --cc --info)" '"stage0"'
@@ -3825,6 +3873,13 @@ assert_contains "shimu --deny c-compiler --cc --c99 is blocked (c)" \
   "$("$C1" --deny c-compiler --cc --c99 "$TMP/cc_auto_c99.c" 2>&1 || true)" "capability denied: c-compiler"
 assert_contains "shimu --deny c-compiler --cc --c99 is blocked (sh)" \
   "$("$SHIMU" --pure-sh --deny c-compiler --cc --c99 "$TMP/cc_auto_c99.c" 2>&1 || true)" "capability denied: c-compiler"
+# The last --target is the one in effect. A first `wasm32-wasi` must not start a denied host compiler.
+assert_contains "shimu --deny c-compiler --cc judges the last --target (c)" \
+  "$("$C1" --deny c-compiler --cc --target wasm32-wasi --target linux-x86_64 -I "$TMP" "$TMP/cc_auto_c99.c" -o "$TMP/no_write_t" 2>&1 || true)" \
+  "capability denied: c-compiler"
+assert_contains "shimu --deny c-compiler --cc judges the last --target (sh)" \
+  "$("$SHIMU" --pure-sh --deny c-compiler --cc --target wasm32-wasi --target linux-x86_64 -I "$TMP" "$TMP/cc_auto_c99.c" -o "$TMP/no_write_t" 2>&1 || true)" \
+  "capability denied: c-compiler"
 cc_sh_deny_rc=0; "$SHIMU" --pure-sh --deny c-compiler --cc --c99 "$TMP/cc_auto_c99.c" >/dev/null 2>&1 || cc_sh_deny_rc=$?
 assert_eq "shimu --pure-sh --deny c-compiler --cc --c99 exits non-zero" "$cc_sh_deny_rc" "1"
 cc_sh_jrc=0; cc_sh_jerr=$("$SHIMU" --pure-sh --json --cc --c99 "$TMP/nonexistent_ccx.c" 2>/dev/null) || cc_sh_jrc=$?
@@ -3887,7 +3942,7 @@ assert_eq "in-process (cc/recon) + (cc/build) survive SHIMU_GC_STRESS=1" \
   "$(SHIMU_GC_STRESS=1 "$C1" -p "(let ((r (cc/recon)) (b (cc/build (map \"src\" \"$TMP/cc_auto_c99.c\" \"cache\" \"gc_stress\" \"cache_dir\" \"$TMP/cc_cache\")))) (list (get r \"ready\") (fs/file? b)))")" "(true true)"
 assert_contains "base/cc/stage1 zero-GCC Stage-0 -> Stage-1 C89 bootstrap self-test" \
   "$("$C1" --deny c-compiler "$DIR/base/cc/stage1/test_stage1.shimu")" "FAILED=0"
-assert_contains "base/cc/stage2 zero-GCC Stage-1 -> Stage-2 C99 fixpoint, shimu.c compile & 4-target cross-emit" \
+assert_contains "base/cc/stage2 zero-GCC Stage-1 -> Stage-2 C99 fixpoint, shimu.c compile & 5-target output" \
   "$("$C1" --deny c-compiler "$DIR/base/cc/stage2/test_stage2.shimu")" "FAILED=0"
 
 printf '=== Dual-runtime parent<->child capability IPC pipe (--ipc-fds, proc/ipc-*, ipc/*) ===\n'

@@ -39,6 +39,16 @@
                       (let ((k (str/join argv " ")))
                         (get runs k (map "code" 1 "out" "" "err" ""))))))))
 
+; The error text of `(f)`, or "" when it raises no error
+(defn err-of (f)
+  (try (do (f) "") (catch e (to-str e))))
+
+; true if the bytes `bs` are a wasm module that imports nothing from WASI
+(defn reactor-module? (bs)
+  (and (>= (len bs) 8)
+       (= (list/slice bs 0 4) (list 0 97 115 109))
+       (< (bytes/index-of bs (str/to-bytes "wasi_snapshot_preview1")) 0)))
+
 ; 1. Linux standard host gcc on PATH
 (let ((r (mk-recon (map
            "os" "linux"
@@ -345,10 +355,202 @@
             (let ((mb (fs/read-bytes bmac))
                   (wb (fs/read-bytes bwin)))
               (chk "11.6 stage2 cross-emits Apple Silicon Mach-O 64" (and (>= (len mb) 64) (= (nth mb 0) 207) (= (nth mb 1) 250) (= (nth mb 2) 237) (= (nth mb 3) 254)) true)
-              (chk "11.7 stage2 cross-emits Windows PE32+ .exe" (and (>= (len wb) 64) (= (nth wb 0) 77) (= (nth wb 1) 90)) true)))))
+              (chk "11.7 stage2 cross-emits Windows PE32+ .exe" (and (>= (len wb) 64) (= (nth wb 0) 77) (= (nth wb 1) 90)) true))
+            ; Same program as in base/cc/stage2/test_stage2.shimu, section 2b
+            (let ((af (path/join td "abi.c"))
+                  (ab (path/join td "abi")))
+              (fs/write af
+                (str "#include <stdio.h>\n"
+                     "#include <string.h>\n"
+                     "typedef struct { _Bool f : 1; _Bool h : 1; _Bool k : 1; unsigned int u : 5; int s : 4; unsigned int g : 7; } B;\n"
+                     "int main(void) {\n"
+                     "  B b; int r1, r2, r3;\n"
+                     "  memset(&b, 0, sizeof b);\n"
+                     "  b.u = 21; b.g = 100;\n"
+                     "  r1 = (b.f = 4); b.k = 8; r2 = (b.s = 9);\n"
+                     "  b.u = b.g = 37; r3 = ++b.u;\n"
+                     "  printf(\"%d %d %d|%d%d%d %d %d %d|%d %d\", r1, r2, r3, b.f, b.h, b.k, (int)b.u, b.s, (int)b.g,\n"
+                     "         strcmp(\"a\", \"b\") < 0, getchar() == EOF);\n"
+                     "  return 0;\n"
+                     "}\n"))
+              (ccx/compile (list af) ab (map "stage2" true "cache_dir" cd))
+              (chk "11.8 stage2 _Bool and chained bitfields, and negative int results of libc"
+                   (get (proc/run (list ab) (map "stdin" "")) "out" "") "1 -7 6|101 6 -7 37|1 1"))
+            ; `-I` and a local header need the bootstrapped Stage-2 and not the in-process one
+            (let ((hf (path/join td "inc.c"))
+                  (ho (path/join td "inc.wasm")))
+              (fs/write (path/join td "val.h") "#define VAL 41\n")
+              (fs/write hf "#include \"val.h\"\nint get(void){ return VAL + 1; }\n")
+              (chk "11.9 --target wasm32 -I compiles with no --stage2 option"
+                   (err-of (fn () (ccx/main (list "--target" "wasm32" "--reactor" "-I" td "--cache-dir" cd hf "-o" ho)))) "")
+              (chk "11.10 --target wasm32 -I writes a reactor module"
+                   (and (fs/file? ho) (reactor-module? (fs/read-bytes ho))) true)))))
       (finally
         (try (fs/rm td) (catch _ nil))
         (try (fs/rm cd) (catch _ nil))))))
+
+; 12. Embedded Stage-2 C99 -> WASM32 (works on ALL OSes via in-process Stage-2!)
+(when (not (= (sys/runtime) "sh"))
+  (let ((td (fs/mktemp "shimu_s2_wasm_" true))
+        (cd (fs/mktemp "shimu_s2_wasm_c_" true))
+        (has-node (= (get (proc/run (list "sh" "-c" "command -v node >/dev/null 2>&1")) "code") 0)))
+    (try
+      (let ((wf (path/join td "c99_wasm.c"))
+            (rf (path/join td "c99_react.c"))
+            (bw (path/join td "c99_wasm.wasm"))
+            (br (path/join td "c99_react.wasm"))
+            (wrun (path/join td "run_wasi.mjs")))
+        (when has-node
+          (fs/write wrun
+            (str "import fs from 'node:fs';\n"
+                 "import { WASI } from 'node:wasi';\n"
+                 "const p = process.argv[2];\n"
+                 "const wasi = new WASI({ version: 'preview1', args: ['p'] });\n"
+                 "const inst = await WebAssembly.instantiate(await WebAssembly.compile(fs.readFileSync(p)), wasi.getImportObject());\n"
+                 "process.exit(wasi.start(inst) || 0);\n")))
+        (fs/write wf "#include <stdio.h>\n#include <math.h>\ntypedef struct { int x; double y; } P;\nint main(void){ P p = (P){ .x = 7, .y = sqrt(36.0) }; printf(\"%d\", (int)(p.x * p.y)); return 0; }\n")
+        (fs/write rf "#include <stdint.h>\nint sizes(void){ return (int)(sizeof(void *) * 100 + sizeof(long)); }\n")
+        (ccx/compile (list wf) bw (map "stage2" true "target" "wasm32" "cache_dir" cd))
+        (ccx/compile (list rf) br (map "stage2" true "target" "wasm32" "reactor" true "long64" true "cache_dir" cd))
+        (let ((wb (fs/read-bytes bw))
+              (rb (fs/read-bytes br)))
+          (chk "12.1 stage2 --target wasm32 emits valid WASM32 magic on all hosts"
+               (and (>= (len wb) 8) (= (nth wb 0) 0) (= (nth wb 1) 97) (= (nth wb 2) 115) (= (nth wb 3) 109)) true)
+          (when has-node
+            (chk "12.2 stage2 --target wasm32 WASI executes cleanly"
+                 (get (proc/run (list "node" wrun bw)) "out" "") "42"))
+          (chk "12.3 stage2 --target wasm32 --reactor emits zero-import module" (reactor-module? rb) true))
+        (let ((w-ilp (cc/compile "#include <stdio.h>\nint main(void){ printf(\"%d,%d\", (int)sizeof(void*), (int)sizeof(long)); return 0; }\n"
+                                 (map "target" "wasm32" "preamble" true "c99" true)))
+              (w-l64 (cc/compile "#include <stdio.h>\nint main(void){ printf(\"%d,%d\", (int)sizeof(void*), (int)sizeof(long)); return 0; }\n"
+                                 (map "target" "wasm32" "preamble" true "c99" true "long64" true)))
+              (sb-err (try (do (cc/compile "#include \"/etc/passwd\"\nint main(void){return 0;}\n"
+                                           (map "target" "wasm32" "preamble" false "c99" true)) "") (catch e (to-str e)))))
+          (when has-node
+            (let ((p-ilp (path/join td "ilp.wasm"))
+                  (p-l64 (path/join td "l64.wasm")))
+              (fs/write-bytes p-ilp w-ilp)
+              (fs/write-bytes p-l64 w-l64)
+              (chk "12.4 cc/compile c99 wasm32 default is ILP32 (ptr=4,long=4)"
+                   (get (proc/run (list "node" wrun p-ilp)) "out" "") "4,4")
+              (chk "12.5 cc/compile c99 wasm32 long64=true uses ptr=4,long=8"
+                   (get (proc/run (list "node" wrun p-l64)) "out" "") "4,8")))
+          (chk "12.6 cc/compile c99 sandbox blocks host #include"
+               (str/contains? sb-err "not found") true))
+        (let ((c1 (ccx/compile-cached "s2w" (list wf) (map "stage2" true "target" "wasm32" "cache_dir" cd)))
+              (c2 (ccx/compile-cached "s2w" (list wf) (map "stage2" true "target" "wasm32" "cache_dir" cd))))
+          (chk "12.7 stage2 wasm32 compile-cached uses .wasm ext and reuses cache"
+               (and (= c1 c2) (str/ends-with? c1 ".wasm")) true)))
+      (finally
+        (try (fs/rm td) (catch _ nil))
+        (try (fs/rm cd) (catch _ nil)))))
+
+  ; The in-process compiler stops cleanly after an error and does not write out of bounds.
+  ; `test_wasm.mjs` has the same sources. Here a native build runs them, so a build with
+  ; AddressSanitizer can examine each access.
+  (let ((refuse (fn (src) (err-of (fn () (cc/compile src (map "target" "wasm32" "preamble" false "c99" true))))))
+        (params (str/join (list/map (fn (i) (str "int p" i)) (range 1200)) ", "))
+        (levels (str/join (list/map (fn (i) (str "union U" (+ i 1) "{union U" i "; union U" i ";};")) (range 40)) " ")))
+    (for (c (concat
+              ; Each `d=a?a:2.5;` gives 13 operations, so the limit falls on each of them one time
+              (list/map (fn (k)
+                          (list (str "operation limit inside ?: at offset " k)
+                                (str "int f(int a){ double d; " (str/repeat "0;" k) (str/repeat "d=a?a:2.5;" 21000) "return (int)d; }")
+                                "function IR size limit exceeded"))
+                        (range 13))
+              (list
+                (list "a big frame in a large function"
+                      (str "int f(void){ char a[400000]; a[0] = 1; " (str/repeat "a[1] = a[0]; " 3000) "return a[1]; }")
+                      "function stack frame exceeds 256 KiB")
+                (list "a struct defined inside itself" "struct S{struct S{int x;};};" "redefinition of struct/union: S")
+                (list "1200 parameters after an error" (str "struct P{int x;}; int f(struct P p, " params "){ return p0; }")
+                      "passing structs/unions by value is not supported")
+                (list "170000 array dimensions" (str "int a" (str/repeat "[1]" 170000) ";")
+                      "array declarator nesting too deep")
+                (list "1000 nested ?: in an enumerator" (str "enum{A=" (str/repeat "1?" 1000) "1" (str/repeat ":1" 1000) "};")
+                      "constant expression nesting too deep")
+                (list "2^40 anonymous member lookups" (str "union U0{int x;}; " levels " int f(union U40 *p){ return p->nope; }")
+                      "struct nesting/lookup limit exceeded")
+                (list "5000 open macro calls" (str "#define F(x) x\n" (str/repeat "F(\n" 5000))
+                      "unterminated macro invocation: F")
+                (list "a call before a function that returns a double"
+                      "int f(void){return (int)area(2.0);} double area(double r){return 3.0*r*r;}"
+                      "conflicting types for function: area")
+                (list "a packed struct" "struct S{char a; int b;} __attribute__((packed));"
+                      "unsupported __attribute__ layout modifier (use #pragma pack)")
+                (list "a wide string literal" "int f(void){ return L\"wide\"[0]; }"
+                      "wide string literals are not supported"))))
+      (let ((got (refuse (nth c 1)))
+            (want (nth c 2)))
+        (chk (str "12.8 " (nth c 0)) (if (str/contains? got want) want got) want)))
+    (chk "12.9 the compiler works after these errors"
+         (reactor-module? (cc/compile "int ok(void){ return 42; }" (map "target" "wasm32" "preamble" false "c99" true))) true)))
+
+; 13. Backend selection and cache keys. A host compiler never sees a target that it cannot emit.
+(let ((be (fn (o) (ccx-backend o "linux-x86_64")))
+      (key (fn (o) (ccx-cache-bin-path "t" "/c" (map "kind" "stage2" "path" "p" "version" "v")
+                                       "linux" "x86_64" ".wasm" (list) o)))
+      (w (map "target" "wasm32"))
+      (saved-id CCX_BUILD_ID))
+  (chk "13.1 the host target goes to the host compiler"
+       (list (be (map)) (be (map "target" "linux-x86_64"))) (list "host" "host"))
+  (chk "13.2 each other target goes to Stage-2"
+       (list/map (fn (t) (be (map "target" t))) (list "wasm32" "wasm32-wasi" "linux-arm64" "macos-arm64" "windows-x86_64"))
+       (list "stage2" "stage2" "stage2" "stage2" "stage2"))
+  (chk "13.3 a host compiler option is refused for wasm32"
+       (str/contains? (err-of (fn () (be (map "target" "wasm32" "compiler" "gcc")))) "'gcc' cannot emit the target 'wasm32'") true)
+  (chk "13.4 the ftlc option is refused for wasm32-wasi"
+       (str/contains? (err-of (fn () (be (map "target" "wasm32-wasi" "compiler" "ftlc")))) "'ftlc' cannot emit the target 'wasm32'") true)
+  (chk "13.5 stage1 is refused for wasm32"
+       (str/contains? (err-of (fn () (be (map "target" "wasm32" "stage1" true)))) "use --stage2") true)
+  (chk "13.6 an unknown target is refused"
+       (str/contains? (err-of (fn () (be (map "target" "sparc")))) "unsupported target 'sparc'") true)
+  (chk "13.7 a reactor needs wasm32"
+       (str/contains? (err-of (fn () (be (map "reactor" true)))) "need --target wasm32") true)
+  (chk "13.8 host target names"
+       (list (ccx-host-target "linux" "x86_64") (ccx-host-target "linux" "arm64") (ccx-host-target "macos" "arm64")
+             (ccx-host-target "windows" "x86_64") (ccx-host-target "macos" "x86_64"))
+       (list "linux-x86_64" "linux-arm64" "macos-arm64" "windows-x86_64" ""))
+  (chk "13.9 default output names"
+       (list (ccx-default-out "wasm32") (ccx-default-out "windows-x86_64") (ccx-default-out "linux-arm64"))
+       (list "a.wasm" "a.exe" "a.out"))
+  (chk "13.10 target, reactor, long64 and static each change the cache key"
+       (len (list/unique (list (key (map)) (key w) (key (assoc w "reactor" true)) (key (assoc w "long64" true))
+                               (key (map "static" true))))) 5)
+  (chk "13.11 two names for one output have one cache key"
+       (list (key (assoc w "preamble" false)) (key (map "target" "wasm32-wasi")))
+       (list (key (assoc w "reactor" true)) (key w)))
+  (let ((key-src (key w)))
+    (set! CCX_BUILD_ID "111-222")
+    (let ((key-id (key w))
+          (tag-id (ccx-build-tag)))
+      (set! CCX_BUILD_ID saved-id)
+      (chk "13.12 the build id changes the cache key" (= key-src key-id) false)
+      (chk "13.13 the build tag has the version and the build id" tag-id (str (sys/version) "-111-222"))
+      (chk "13.14 a source checkout has its own build tag" (ccx-build-tag) (str (sys/version) "-src")))))
+
+; 14. `shimu --cc --target wasm32` on the command line
+(let ((td (fs/mktemp "shimu_ccx_cli_" true))
+      (cli (fn (args) (err-of (fn () (ccx/main (concat (list "--target" "wasm32") args)))))))
+  (try
+    (let ((cf (path/join td "m.c"))
+          (wo (path/join td "m.wasm")))
+      (fs/write cf "int get(void){ return 42; }\n")
+      (chk "14.1 --run is refused for wasm32"
+           (str/contains? (cli (list "--run" cf)) "--run cannot run the target 'wasm32'") true)
+      (chk "14.2 --compiler cc is refused for wasm32"
+           (str/contains? (cli (list "--compiler" "cc" cf "-o" wo)) "'cc' cannot emit the target 'wasm32'") true)
+      (chk "14.3 a misspelled option is refused"
+           (str/contains? (cli (list "--reactr" cf "-o" wo)) "unknown option '--reactr'") true)
+      (when (not (and (= (sys/os) "linux") (= (sys/arch) "x86_64")))
+        (chk "14.4 -I needs the bootstrap host"
+             (str/contains? (cli (list "-I" td cf "-o" wo)) "requires linux/x86_64") true))
+      (chk "14.5 a refused command writes no output" (fs/exists? wo) false)
+      (when (not (= (sys/runtime) "sh"))
+        (chk "14.6 --reactor --long64 needs no host compiler" (cli (list "--reactor" "--long64" cf "-o" wo)) "")
+        (chk "14.7 --reactor writes a module with no imports"
+             (and (fs/file? wo) (reactor-module? (fs/read-bytes wo))) true)))
+    (finally (try (fs/rm td) (catch _ nil)))))
 
 (println (str "src/tools/test_cc_expert.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
 (if (> FAIL 0) (sys/exit 1) (sys/exit 0))

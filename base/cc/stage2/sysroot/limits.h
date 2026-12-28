@@ -18,7 +18,7 @@
 #define INT_MIN (-2147483647 - 1)
 #define INT_MAX 2147483647
 #define UINT_MAX 4294967295U
-#if defined(_WIN32)
+#if defined(_WIN32) || (defined(__wasm__) && __SIZEOF_LONG__ == 4)
 #define LONG_MIN (-2147483647L - 1L)
 #define LONG_MAX 2147483647L
 #define ULONG_MAX 4294967295UL
@@ -36,5 +36,9 @@
 #define PATH_MAX 4096
 #endif
 #define NAME_MAX 255
+#if defined(__wasm__)
+#define SSIZE_MAX 2147483647
+#else
 #define SSIZE_MAX 9223372036854775807LL
+#endif
 #endif
