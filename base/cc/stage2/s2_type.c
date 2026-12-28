@@ -357,13 +357,23 @@ void reset_locals(void) { G_NLOCS = 0; }
 
 /* ---- Global Symbol Table & Data Allocation ------------------------------- */
 
+/* A `static` name is not visible after its translation unit */
 long find_global(const char *name) {
   long i;
   if (!name || !name[0]) return -1; /* s2_hide_tu_statics() gives hidden names no text */
   for (i = G_NGLOBS - 1; i >= 0; i--) {
+    if (G_GLOBS[i].is_static && G_GLOBS[i].tu_ended) continue;
     if (strcmp(G_GLOBS[i].name, name) == 0) return i;
   }
   return -1;
+}
+
+/* The entry that a declaration of `name` continues, or -1 if it makes a new one. A
+ * `static` declaration does not continue an entry of an earlier translation unit. */
+static long find_declared(const char *name, int is_static) {
+  long idx = find_global(name);
+  if (idx >= 0 && is_static && G_GLOBS[idx].tu_ended) return -1;
+  return idx;
 }
 
 /* 1 if declaration type `n` replaces the known type `o` of the same global. A
@@ -378,7 +388,7 @@ static int ty_refines(S2Type *o, S2Type *n) {
 }
 
 long add_global(const char *name, S2Type *t, int is_static, int is_extern) {
-  long idx = find_global(name);
+  long idx = find_declared(name, is_static);
   S2Global *g;
   if (idx >= 0) {
     g = &G_GLOBS[idx];
@@ -405,6 +415,78 @@ long add_global(const char *name, S2Type *t, int is_static, int is_extern) {
   g->fn_idx = -1;
   g->imp_idx = -1;
   return idx;
+}
+
+/* 1 if `a` and `b` are the same type. A type has no qualifiers here. Two structs
+ * without a tag pass, because each translation unit makes its own copy of one. */
+static int ty_same(S2Type *a, S2Type *b) {
+  while (a != b) {
+    if (!a || !b || a->kind != b->kind) return 0;
+    if (ty_is_agg(a)) return !a->tag || !b->tag || strcmp(a->tag, b->tag) == 0;
+    if (a->kind != TY_PTR && a->kind != TY_ARRAY) return 1;
+    a = a->base;
+    b = b->base;
+  }
+  return 1;
+}
+
+/* 1 if a new declaration of type `n` agrees with the known function `g`. The code of
+ * each earlier call depends on the known type. */
+static int func_decl_agrees(S2Global *g, S2Type *n) {
+  S2Type *o = g->type;
+  S2Param *p, *q;
+  if (g->is_implicit) {
+    /* The call reads an `int` result. A program without a header can also call a
+     * `void` function of the runtime, for example `free`. */
+    int is_rt_void = (G_WEAK_DEFS && n->base->kind == TY_VOID);
+    if (!is_rt_void && (ty_is_flt(n->base) || ty_is_agg(n->base) || ty_size(n->base) != 4)) return 0;
+  } else if (G_WEAK_DEFS) {
+    return 1; /* the declaration in the program wins */
+  } else if (!ty_same(o->base, n->base)) {
+    return 0;
+  }
+  if (o->nparams < 0 || n->nparams < 0) {
+    /* A call without a prototype passes a `float` as a `double` and does not make a
+     * `_Bool` 0 or 1. On macOS it uses registers, but `va_arg` reads the stack. */
+    if (o->nparams < 0) o = n;
+    for (p = o->params; p; p = p->next) {
+      S2Type *t = p->type;
+      if (t->kind == TY_FLOAT || t->kind == TY_BOOL) return 0;
+      if (g->is_implicit && (t->kind == TY_DOUBLE || ty_is_agg(t) || (ty_is_int(t) && ty_size(t) == 8))) return 0;
+    }
+    return !(o->is_vararg && G_TARGET == TGT_MACOS_ARM64);
+  }
+  if (o->nparams != n->nparams || o->is_vararg != n->is_vararg) return 0;
+  p = o->params;
+  q = n->params;
+  while (p && q) {
+    if (!ty_same(p->type, q->type)) return 0;
+    p = p->next;
+    q = q->next;
+  }
+  return 1;
+}
+
+/* Declare or define the function `name`. All declarations of one function must
+ * agree, or an earlier call has wrong code. */
+long declare_func(const char *name, S2Type *t, int is_static, int is_extern) {
+  long gid = find_declared(name, is_static);
+  if (gid >= 0 && !G_HAD_ERR && G_GLOBS[gid].is_func) {
+    if (!func_decl_agrees(&G_GLOBS[gid], t)) {
+      if (G_WEAK_DEFS) { G_ERR_FILE = NULL; G_ERR_LINE = 0; } /* not a line of the program */
+      s2_die2("conflicting types for function: ", name);
+      return gid;
+    }
+    if (t->nparams >= 0) G_GLOBS[gid].is_implicit = 0;
+  }
+  return add_global(name, t, is_static, is_extern);
+}
+
+/* In C89 a call to an unknown function declares it as `int name()` */
+long declare_implicit_func(const char *name) {
+  long gid = add_global(name, ty_func(S2T_INT), 0, 1);
+  if (!G_HAD_ERR && G_GLOBS) G_GLOBS[gid].is_implicit = 1;
+  return gid;
 }
 
 long alloc_bss(long sz, long al) {

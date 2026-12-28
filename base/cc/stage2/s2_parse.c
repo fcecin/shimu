@@ -113,6 +113,13 @@ static void expect(int k, const char *msg) {
   adv();
 }
 
+/* 1 if the attribute `s` changes the layout of a struct or of a variable */
+static int is_layout_attr(const char *s) {
+  return strcmp(s, "packed") == 0 || strcmp(s, "__packed__") == 0 ||
+         strcmp(s, "aligned") == 0 || strcmp(s, "__aligned__") == 0;
+}
+
+/* Skip each attribute that has no effect on the layout */
 static void skip_attrs(void) {
   handle_pragmas();
   while (tk() == S2KW_ATTR || tk() == S2KW_EXTENSION) {
@@ -121,6 +128,12 @@ static void skip_attrs(void) {
     if (tk() == '(') {
       int d = 1; adv();
       while (d > 0 && tk() != S2TK_EOF) {
+        /* In `((name(args)))` the attribute name is at depth 2 */
+        if (d == 2 && tk() == S2TK_IDENT && is_layout_attr(pk()->sval)) {
+          sync_err_loc();
+          s2_die("unsupported __attribute__ layout modifier (use #pragma pack)");
+          return;
+        }
         if (tk() == '(') d++;
         else if (tk() == ')') d--;
         adv();
@@ -1214,7 +1227,7 @@ static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
       }
       /* C89 implicit function declaration if followed by '(' */
       if (tk() == '(') {
-        gid = add_global(t->sval, ty_func(S2T_INT), 0, 1);
+        gid = declare_implicit_func(t->sval);
         if (G_HAD_ERR || !G_GLOBS) return S2T_INT;
         ir_emit(IR_LEA_FUNC, gid, 0, 0);
         *is_lval = 0;
@@ -1484,7 +1497,7 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
     S2Local *loc = find_local(pk()->sval);
     if (!loc) {
       long gid = find_global(pk()->sval);
-      if (gid < 0) gid = add_global(pk()->sval, ty_func(S2T_INT), 0, 1);
+      if (gid < 0) gid = declare_implicit_func(pk()->sval);
       if (G_HAD_ERR || !G_GLOBS) return S2T_INT;
       if (G_GLOBS[gid].is_func) {
         direct_gid = gid;
@@ -2512,7 +2525,9 @@ static void parse_local_decl(void) {
     S2Type *dt = parse_declarator(btype, &nm);
     if (is_td) {
       if (nm) add_typedef(nm, dt);
-    } else if (is_ex || dt->kind == TY_FUNC) {
+    } else if (dt->kind == TY_FUNC) {
+      if (nm) declare_func(nm, dt, 0, 1);
+    } else if (is_ex) {
       if (nm) add_global(nm, dt, 0, 1);
     } else if (is_st) {
       /* Local static variable -> unique global in .data or .bss */
@@ -2867,7 +2882,7 @@ void parse_translation_unit(void) {
         int ngp = 0, nfp = 0;
         if (!nm) { s2_die("expected function name"); break; }
         if (ty_is_agg(dt->base)) { s2_die("returning structs/unions by value is not supported"); break; }
-        gid = add_global(nm, dt, is_st, 0);
+        gid = declare_func(nm, dt, is_st, 0);
         if (G_HAD_ERR || !G_GLOBS) break;
         if (!G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2) {
           s2_die2("duplicate function definition: ", nm);
@@ -2965,7 +2980,7 @@ void parse_translation_unit(void) {
       /* Global variable or function prototype */
       if (nm && !G_HAD_ERR) {
         if (dt->kind == TY_FUNC) {
-          add_global(nm, dt, is_st, 1);
+          declare_func(nm, dt, is_st, 1);
         } else if (consume('=')) {
           long gid;
           int skip_weak;

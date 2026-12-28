@@ -530,9 +530,12 @@ void lex_all(const char *src, long len, const char *fname) {
       long st = i;
       int kw;
       while (i < len && lex_is_id((unsigned char)src[i])) i++;
-      /* Wide string/char prefix L"..." or L'...' -> treat as normal string/char */
-      if (i - st == 1 && src[st] == 'L' && i < len && (src[i] == '"' || src[i] == '\'')) {
-        continue;
+      if (i - st == 1 && src[st] == 'L' && i < len) {
+        if (src[i] == '\'') continue; /* the char literal code reads this prefix again */
+        if (src[i] == '"') {
+          s2_die_at(cur_file, line, "wide string literals are not supported");
+          break;
+        }
       }
       kw = lex_kw(src + st, i - st);
       if (kw == S2TK_IDENT) {

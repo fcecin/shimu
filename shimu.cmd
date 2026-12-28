@@ -10,8 +10,8 @@ exit /b %ERRORLEVEL%
 <!-- '
 # __SHIMU_SH_START__
 # NOTE: Amalgamated by ./build.sh from src/{sh,c,c0,win,web}/ — edit src/ instead.
-# SHIMU_CKSUM=1952925740-5361007
-# SHIMU_SHA256=98dc9a63d09487f4bb87b9832b9fff5ba1425306f052df925dd2abfbb3ec5f5f
+# SHIMU_CKSUM=838145680-5376818
+# SHIMU_SHA256=8a1c71060dcd9740c76252acc0ccecb8244f05c18756112deccfb88c97a131bb
 # ============================================================================
 # shimu - Portable AI-Native Scripting Language Interpreter
 #
@@ -85,12 +85,12 @@ if [ "$_shimu_f" -eq 0 ]; then
     _shimu_ok=1
     if [ -r "${_shimu_nb}.id" ]; then
       IFS= read -r _shimu_id < "${_shimu_nb}.id" || _shimu_id=""
-      if [ "$_shimu_id" != "1891990579-4007129" ]; then
+      if [ "$_shimu_id" != "2619009207-4012253" ]; then
         _shimu_ok=0
       fi
     else
       _shimu_id=$("$_shimu_nb" --build-id 2>/dev/null || true)
-      if [ "$_shimu_id" != "1891990579-4007129" ]; then
+      if [ "$_shimu_id" != "2619009207-4012253" ]; then
         _shimu_ok=0
       fi
     fi
@@ -115,7 +115,7 @@ if [ "$_shimu_f" -eq 0 ]; then
       if [ -t 0 ] && [ -t 2 ]; then
         printf 'shimu: stale native binary (build-id mismatch)\n' >&2
         printf '  binary: %s (id: %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" >&2
-        printf '  script: %s (id: %s)\n\n' "$0" "1891990579-4007129" >&2
+        printf '  script: %s (id: %s)\n\n' "$0" "2619009207-4012253" >&2
         printf '  [1] Recompile native binary now (recommended)\n' >&2
         printf '  [2] Remove stale binary & run POSIX sh\n' >&2
         printf '  [3] Run POSIX sh once (keep stale binary)\n' >&2
@@ -133,7 +133,7 @@ if [ "$_shimu_f" -eq 0 ]; then
             _shimu_self=$0
             [ -r "$_shimu_self" ] || _shimu_self=$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")
             if /bin/sh "$_shimu_self" --pure-sh -e '(let ((r (self/install (nth (sys/args) 0)))) (if (and (get r "ok") (get r "verified")) (sys/exit 0) (sys/exit 1)))' -- "$_shimu_nb" >/dev/null; then
-              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "1891990579-4007129" >&2
+              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "2619009207-4012253" >&2
               exit 0
             else
               printf 'shimu: recompile failed. Check C compiler/permissions, or re-run with --pure-sh.\n' >&2
@@ -166,7 +166,7 @@ if [ "$_shimu_f" -eq 0 ]; then
           esac
         done
       else
-        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "1891990579-4007129" >&2
+        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "2619009207-4012253" >&2
         printf 'shimu: refusing silent POSIX sh fallback. Recompile with: shimu --install --yes (or pass --pure-sh / remove stale binary).\n' >&2
         exit 2
       fi
@@ -312,7 +312,7 @@ unset _shimu_f _shimu_sk _shimu_a _shimu_nb _shimu_d _shimu_w _shimu_ok _shimu_i
       _shimu_nl _shimu_el _shimu_en _shimu_ev _shimu_set _shimu_rhs _shimu_q _shimu_r
 
 SHIMU_VERSION="0.2.3"
-SHIMU_BUILD_ID="1891990579-4007129"
+SHIMU_BUILD_ID="2619009207-4012253"
 SHIMU_SCRIPT_PATH=$0
 case $0 in
 */*) _shimu_cd0=${0%/*}; [ -z "$_shimu_cd0" ] && _shimu_cd0="/" ;;
@@ -38171,7 +38171,7 @@ extern char **environ;
 #endif
 
 #define SHIMU_VERSION  "0.2.3"
-#define SHIMU_BUILD_ID "1891990579-4007129"
+#define SHIMU_BUILD_ID "2619009207-4012253"
 
 /* ---- String Builder ------------------------------------------------------ */
 typedef unsigned char u8;
@@ -66956,6 +66956,8 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  int     is_func;\n",
   "  int     is_static;\n",
   "  int     is_extern;\n",
+  "  int     is_implicit; /* 1 = only calls without a prototype know this function */\n",
+  "  int     tu_ended;    /* 1 = the translation unit that made this entry has ended */\n",
   "  int     is_defined;  /* 0=decl only, 1=tentative/bss, 2=defined */\n",
   "  int     is_bss;\n",
   "  long    off;         /* offset in text (func), data, or bss */\n",
@@ -67259,6 +67261,8 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "void     reset_locals(void);\n",
   "\n",
   "long add_global(const char *name, S2Type *t, int is_static, int is_extern);\n",
+  "long declare_func(const char *name, S2Type *t, int is_static, int is_extern);\n",
+  "long declare_implicit_func(const char *name);\n",
   "long find_global(const char *name);\n",
   "long alloc_bss(long sz, long al);\n",
   "long intern_str(const char *s, long slen);\n",
@@ -69133,9 +69137,12 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      long st = i;\n",
   "      int kw;\n",
   "      while (i < len && lex_is_id((unsigned char)src[i])) i++;\n",
-  "      /* Wide string/char prefix L\"...\" or L'...' -> treat as normal string/char */\n",
-  "      if (i - st == 1 && src[st] == 'L' && i < len && (src[i] == '\"' || src[i] == '\\'')) {\n",
-  "        continue;\n",
+  "      if (i - st == 1 && src[st] == 'L' && i < len) {\n",
+  "        if (src[i] == '\\'') continue; /* the char literal code reads this prefix again */\n",
+  "        if (src[i] == '\"') {\n",
+  "          s2_die_at(cur_file, line, \"wide string literals are not supported\");\n",
+  "          break;\n",
+  "        }\n",
   "      }\n",
   "      kw = lex_kw(src + st, i - st);\n",
   "      if (kw == S2TK_IDENT) {\n",
@@ -69553,13 +69560,23 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "/* ---- Global Symbol Table & Data Allocation ------------------------------- */\n",
   "\n",
+  "/* A `static` name is not visible after its translation unit */\n",
   "long find_global(const char *name) {\n",
   "  long i;\n",
   "  if (!name || !name[0]) return -1; /* s2_hide_tu_statics() gives hidden names no text */\n",
   "  for (i = G_NGLOBS - 1; i >= 0; i--) {\n",
+  "    if (G_GLOBS[i].is_static && G_GLOBS[i].tu_ended) continue;\n",
   "    if (strcmp(G_GLOBS[i].name, name) == 0) return i;\n",
   "  }\n",
   "  return -1;\n",
+  "}\n",
+  "\n",
+  "/* The entry that a declaration of `name` continues, or -1 if it makes a new one. A\n",
+  " * `static` declaration does not continue an entry of an earlier translation unit. */\n",
+  "static long find_declared(const char *name, int is_static) {\n",
+  "  long idx = find_global(name);\n",
+  "  if (idx >= 0 && is_static && G_GLOBS[idx].tu_ended) return -1;\n",
+  "  return idx;\n",
   "}\n",
   "\n",
   "/* 1 if declaration type `n` replaces the known type `o` of the same global. A\n",
@@ -69574,7 +69591,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "}\n",
   "\n",
   "long add_global(const char *name, S2Type *t, int is_static, int is_extern) {\n",
-  "  long idx = find_global(name);\n",
+  "  long idx = find_declared(name, is_static);\n",
   "  S2Global *g;\n",
   "  if (idx >= 0) {\n",
   "    g = &G_GLOBS[idx];\n",
@@ -69601,6 +69618,78 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  g->fn_idx = -1;\n",
   "  g->imp_idx = -1;\n",
   "  return idx;\n",
+  "}\n",
+  "\n",
+  "/* 1 if `a` and `b` are the same type. A type has no qualifiers here. Two structs\n",
+  " * without a tag pass, because each translation unit makes its own copy of one. */\n",
+  "static int ty_same(S2Type *a, S2Type *b) {\n",
+  "  while (a != b) {\n",
+  "    if (!a || !b || a->kind != b->kind) return 0;\n",
+  "    if (ty_is_agg(a)) return !a->tag || !b->tag || strcmp(a->tag, b->tag) == 0;\n",
+  "    if (a->kind != TY_PTR && a->kind != TY_ARRAY) return 1;\n",
+  "    a = a->base;\n",
+  "    b = b->base;\n",
+  "  }\n",
+  "  return 1;\n",
+  "}\n",
+  "\n",
+  "/* 1 if a new declaration of type `n` agrees with the known function `g`. The code of\n",
+  " * each earlier call depends on the known type. */\n",
+  "static int func_decl_agrees(S2Global *g, S2Type *n) {\n",
+  "  S2Type *o = g->type;\n",
+  "  S2Param *p, *q;\n",
+  "  if (g->is_implicit) {\n",
+  "    /* The call reads an `int` result. A program without a header can also call a\n",
+  "     * `void` function of the runtime, for example `free`. */\n",
+  "    int is_rt_void = (G_WEAK_DEFS && n->base->kind == TY_VOID);\n",
+  "    if (!is_rt_void && (ty_is_flt(n->base) || ty_is_agg(n->base) || ty_size(n->base) != 4)) return 0;\n",
+  "  } else if (G_WEAK_DEFS) {\n",
+  "    return 1; /* the declaration in the program wins */\n",
+  "  } else if (!ty_same(o->base, n->base)) {\n",
+  "    return 0;\n",
+  "  }\n",
+  "  if (o->nparams < 0 || n->nparams < 0) {\n",
+  "    /* A call without a prototype passes a `float` as a `double` and does not make a\n",
+  "     * `_Bool` 0 or 1. On macOS it uses registers, but `va_arg` reads the stack. */\n",
+  "    if (o->nparams < 0) o = n;\n",
+  "    for (p = o->params; p; p = p->next) {\n",
+  "      S2Type *t = p->type;\n",
+  "      if (t->kind == TY_FLOAT || t->kind == TY_BOOL) return 0;\n",
+  "      if (g->is_implicit && (t->kind == TY_DOUBLE || ty_is_agg(t) || (ty_is_int(t) && ty_size(t) == 8))) return 0;\n",
+  "    }\n",
+  "    return !(o->is_vararg && G_TARGET == TGT_MACOS_ARM64);\n",
+  "  }\n",
+  "  if (o->nparams != n->nparams || o->is_vararg != n->is_vararg) return 0;\n",
+  "  p = o->params;\n",
+  "  q = n->params;\n",
+  "  while (p && q) {\n",
+  "    if (!ty_same(p->type, q->type)) return 0;\n",
+  "    p = p->next;\n",
+  "    q = q->next;\n",
+  "  }\n",
+  "  return 1;\n",
+  "}\n",
+  "\n",
+  "/* Declare or define the function `name`. All declarations of one function must\n",
+  " * agree, or an earlier call has wrong code. */\n",
+  "long declare_func(const char *name, S2Type *t, int is_static, int is_extern) {\n",
+  "  long gid = find_declared(name, is_static);\n",
+  "  if (gid >= 0 && !G_HAD_ERR && G_GLOBS[gid].is_func) {\n",
+  "    if (!func_decl_agrees(&G_GLOBS[gid], t)) {\n",
+  "      if (G_WEAK_DEFS) { G_ERR_FILE = NULL; G_ERR_LINE = 0; } /* not a line of the program */\n",
+  "      s2_die2(\"conflicting types for function: \", name);\n",
+  "      return gid;\n",
+  "    }\n",
+  "    if (t->nparams >= 0) G_GLOBS[gid].is_implicit = 0;\n",
+  "  }\n",
+  "  return add_global(name, t, is_static, is_extern);\n",
+  "}\n",
+  "\n",
+  "/* In C89 a call to an unknown function declares it as `int name()` */\n",
+  "long declare_implicit_func(const char *name) {\n",
+  "  long gid = add_global(name, ty_func(S2T_INT), 0, 1);\n",
+  "  if (!G_HAD_ERR && G_GLOBS) G_GLOBS[gid].is_implicit = 1;\n",
+  "  return gid;\n",
   "}\n",
   "\n",
   "long alloc_bss(long sz, long al) {\n",
@@ -69741,6 +69830,13 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  adv();\n",
   "}\n",
   "\n",
+  "/* 1 if the attribute `s` changes the layout of a struct or of a variable */\n",
+  "static int is_layout_attr(const char *s) {\n",
+  "  return strcmp(s, \"packed\") == 0 || strcmp(s, \"__packed__\") == 0 ||\n",
+  "         strcmp(s, \"aligned\") == 0 || strcmp(s, \"__aligned__\") == 0;\n",
+  "}\n",
+  "\n",
+  "/* Skip each attribute that has no effect on the layout */\n",
   "static void skip_attrs(void) {\n",
   "  handle_pragmas();\n",
   "  while (tk() == S2KW_ATTR || tk() == S2KW_EXTENSION) {\n",
@@ -69749,6 +69845,12 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    if (tk() == '(') {\n",
   "      int d = 1; adv();\n",
   "      while (d > 0 && tk() != S2TK_EOF) {\n",
+  "        /* In `((name(args)))` the attribute name is at depth 2 */\n",
+  "        if (d == 2 && tk() == S2TK_IDENT && is_layout_attr(pk()->sval)) {\n",
+  "          sync_err_loc();\n",
+  "          s2_die(\"unsupported __attribute__ layout modifier (use #pragma pack)\");\n",
+  "          return;\n",
+  "        }\n",
   "        if (tk() == '(') d++;\n",
   "        else if (tk() == ')') d--;\n",
   "        adv();\n",
@@ -70842,7 +70944,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      }\n",
   "      /* C89 implicit function declaration if followed by '(' */\n",
   "      if (tk() == '(') {\n",
-  "        gid = add_global(t->sval, ty_func(S2T_INT), 0, 1);\n",
+  "        gid = declare_implicit_func(t->sval);\n",
   "        if (G_HAD_ERR || !G_GLOBS) return S2T_INT;\n",
   "        ir_emit(IR_LEA_FUNC, gid, 0, 0);\n",
   "        *is_lval = 0;\n",
@@ -71112,7 +71214,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    S2Local *loc = find_local(pk()->sval);\n",
   "    if (!loc) {\n",
   "      long gid = find_global(pk()->sval);\n",
-  "      if (gid < 0) gid = add_global(pk()->sval, ty_func(S2T_INT), 0, 1);\n",
+  "      if (gid < 0) gid = declare_implicit_func(pk()->sval);\n",
   "      if (G_HAD_ERR || !G_GLOBS) return S2T_INT;\n",
   "      if (G_GLOBS[gid].is_func) {\n",
   "        direct_gid = gid;\n",
@@ -72140,7 +72242,9 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    S2Type *dt = parse_declarator(btype, &nm);\n",
   "    if (is_td) {\n",
   "      if (nm) add_typedef(nm, dt);\n",
-  "    } else if (is_ex || dt->kind == TY_FUNC) {\n",
+  "    } else if (dt->kind == TY_FUNC) {\n",
+  "      if (nm) declare_func(nm, dt, 0, 1);\n",
+  "    } else if (is_ex) {\n",
   "      if (nm) add_global(nm, dt, 0, 1);\n",
   "    } else if (is_st) {\n",
   "      /* Local static variable -> unique global in .data or .bss */\n",
@@ -72495,7 +72599,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        int ngp = 0, nfp = 0;\n",
   "        if (!nm) { s2_die(\"expected function name\"); break; }\n",
   "        if (ty_is_agg(dt->base)) { s2_die(\"returning structs/unions by value is not supported\"); break; }\n",
-  "        gid = add_global(nm, dt, is_st, 0);\n",
+  "        gid = declare_func(nm, dt, is_st, 0);\n",
   "        if (G_HAD_ERR || !G_GLOBS) break;\n",
   "        if (!G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2) {\n",
   "          s2_die2(\"duplicate function definition: \", nm);\n",
@@ -72593,7 +72697,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      /* Global variable or function prototype */\n",
   "      if (nm && !G_HAD_ERR) {\n",
   "        if (dt->kind == TY_FUNC) {\n",
-  "          add_global(nm, dt, is_st, 1);\n",
+  "          declare_func(nm, dt, is_st, 1);\n",
   "        } else if (consume('=')) {\n",
   "          long gid;\n",
   "          int skip_weak;\n",
@@ -76243,12 +76347,13 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   " *   1. Freestanding Zero-Import Reactor (--target wasm32 --reactor):\n",
   " *      - ZERO imports (100% compatible with ~/spell c-wasm.spell & wasm_vm.c)\n",
   " *      - Exports `memory` (max 256 pages / 16 MiB) + all defined non-static\n",
-  " *        C functions with natural WASM ABI wrappers (i32/f32/f64)\n",
+  " *        C functions with natural WASM ABI wrappers (i32/i64/f32/f64)\n",
   " *      - Zero-byte .bss (e.g. `int fb[1048576]` costs 0 bytes in the .wasm!)\n",
   " *\n",
   " *   2. WASI Preview 1 CLI Executable (--target wasm32 / wasm32-wasi):\n",
   " *      - Imports only used `wasi_snapshot_preview1` primitives\n",
-  " *      - Exports `memory` + `_start` (invokes `__s2_wasi_start` or `main`)\n",
+  " *      - Exports `memory`, `_start` (invokes `__s2_wasi_start` or `main`) and\n",
+  " *        the non-static C functions that the program can reach\n",
   " *      - Unbounded linear memory growth for self-hosting `stage2.wasm`\n",
   " *\n",
   " * Strict portable C89 (zero literal double-dash-gt sequences for HTML5 safety).\n",
@@ -77444,15 +77549,20 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "/* ---- Module Assembly (Reactor + WASI Preview 1) -------------------------- */\n",
   "\n",
+  "/* The WASM type of an exported parameter or result. A 64-bit integer is an `i64`,\n",
+  " * so no bits are lost. JavaScript uses a `BigInt` for it. Each other integer and\n",
+  " * each pointer is an `i32`. */\n",
   "static int wasm_param_valtype(int k) {\n",
   "  if (k == TY_FLOAT) return 0x7D;\n",
   "  if (k == TY_DOUBLE) return 0x7C;\n",
+  "  if (w_is_64(k)) return 0x7E;\n",
   "  return 0x7F; /* i32 (safe for JS Number|0 & Spell wasm_vm.c!) */\n",
   "}\n",
   "\n",
   "static int wasm_ret_valtype(int k) {\n",
   "  if (k == TY_FLOAT) return 0x7D;\n",
   "  if (k == TY_DOUBLE) return 0x7C;\n",
+  "  if (w_is_64(k)) return 0x7E;\n",
   "  return 0x7F; /* i32 (void returns 0, matching Stage-0 c-wasm.spell!) */\n",
   "}\n",
   "\n",
@@ -77504,10 +77614,9 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "       * holds the same bits as after a call from C. */\n",
   "      buf_b(out, 0xAD); /* i64.extend_i32_u */\n",
   "      w_canon_tos(out, pk);\n",
-  "    } else if (w_is_u(pk)) {\n",
-  "      buf_b(out, 0xAD); /* i64.extend_i32_u */\n",
-  "    } else {\n",
-  "      buf_b(out, 0xAC); /* i64.extend_i32_s */\n",
+  "    } else if (!w_is_64(pk)) {\n",
+  "      /* A 64-bit integer is already an `i64`, the type of the 8-byte slot */\n",
+  "      buf_b(out, w_is_u(pk) ? 0xAD : 0xAC); /* i64.extend_i32_u or i64.extend_i32_s */\n",
   "    }\n",
   "    w_memop(out, 0x37, (long)p * 8L);\n",
   "  }\n",
@@ -77527,8 +77636,8 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    buf_b(out, 0xBF);\n",
   "  } else if (ret_k == TY_VOID) {\n",
   "    buf_b(out, 0x1A); w_i32_c(out, 0);\n",
-  "  } else {\n",
-  "    buf_b(out, 0xA7);\n",
+  "  } else if (!w_is_64(ret_k)) {\n",
+  "    buf_b(out, 0xA7); /* i32.wrap_i64 */\n",
   "  }\n",
   "  buf_b(out, 0x0B);\n",
   "}\n",
@@ -77671,7 +77780,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        int vt;\n",
   "        if (pk == TY_STRUCT || pk == TY_UNION) { ok_exp = 0; break; }\n",
   "        vt = wasm_param_valtype(pk);\n",
-  "        pstr[p] = (vt == 0x7D) ? 'f' : ((vt == 0x7C) ? 'd' : 'i');\n",
+  "        pstr[p] = (vt == 0x7D) ? 'f' : ((vt == 0x7C) ? 'd' : ((vt == 0x7E) ? 'I' : 'i'));\n",
   "      }\n",
   "      if (!ok_exp) continue;\n",
   "      rvt = wasm_ret_valtype(rk);\n",
@@ -79346,11 +79455,13 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "/* A `static` name ends with its translation unit. Code already refers to the\n",
   " * global by index, so an empty name hides it from the next translation unit\n",
-  " * and from the built-in runtime. */\n",
+  " * and from the built-in runtime. A `static` prototype without a definition keeps\n",
+  " * its name for an error message, and `tu_ended` hides it. */\n",
   "void s2_hide_tu_statics(void) {\n",
   "  long g;\n",
   "  for (g = 0; g < G_NGLOBS; g++) {\n",
   "    if (G_GLOBS[g].is_static && G_GLOBS[g].is_defined) G_GLOBS[g].name = S2_ERR_EMPTY;\n",
+  "    G_GLOBS[g].tu_ended = 1;\n",
   "  }\n",
   "}\n",
   "\n",
@@ -79548,7 +79659,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  for (i = 1; i < argc; i++) {\n",
   "    const char *a = argv[i];\n",
   "    if (strcmp(a, \"--version\") == 0 || strcmp(a, \"-v\") == 0) {\n",
-  "      printf(\"shimu-stage2 0.2.3 (clean-room C99 compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\\n\",\n",
+  "      printf(\"shimu-stage2 0.2.3 (clean-room C99 subset compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\\n\",\n",
   "             target_name_str(default_host_target()));\n",
   "      return 0;\n",
   "    } else if (strcmp(a, \"--help\") == 0 || strcmp(a, \"-h\") == 0) {\n",
@@ -81625,6 +81736,8 @@ typedef struct S2Global {
   int     is_func;
   int     is_static;
   int     is_extern;
+  int     is_implicit; /* 1 = only calls without a prototype know this function */
+  int     tu_ended;    /* 1 = the translation unit that made this entry has ended */
   int     is_defined;  /* 0=decl only, 1=tentative/bss, 2=defined */
   int     is_bss;
   long    off;         /* offset in text (func), data, or bss */
@@ -81928,6 +82041,8 @@ S2Local *find_local(const char *name);
 void     reset_locals(void);
 
 long add_global(const char *name, S2Type *t, int is_static, int is_extern);
+long declare_func(const char *name, S2Type *t, int is_static, int is_extern);
+long declare_implicit_func(const char *name);
 long find_global(const char *name);
 long alloc_bss(long sz, long al);
 long intern_str(const char *s, long slen);
@@ -83802,9 +83917,12 @@ void lex_all(const char *src, long len, const char *fname) {
       long st = i;
       int kw;
       while (i < len && lex_is_id((unsigned char)src[i])) i++;
-      /* Wide string/char prefix L"..." or L'...' -> treat as normal string/char */
-      if (i - st == 1 && src[st] == 'L' && i < len && (src[i] == '"' || src[i] == '\'')) {
-        continue;
+      if (i - st == 1 && src[st] == 'L' && i < len) {
+        if (src[i] == '\'') continue; /* the char literal code reads this prefix again */
+        if (src[i] == '"') {
+          s2_die_at(cur_file, line, "wide string literals are not supported");
+          break;
+        }
       }
       kw = lex_kw(src + st, i - st);
       if (kw == S2TK_IDENT) {
@@ -84222,13 +84340,23 @@ void reset_locals(void) { G_NLOCS = 0; }
 
 /* ---- Global Symbol Table & Data Allocation ------------------------------- */
 
+/* A `static` name is not visible after its translation unit */
 long find_global(const char *name) {
   long i;
   if (!name || !name[0]) return -1; /* s2_hide_tu_statics() gives hidden names no text */
   for (i = G_NGLOBS - 1; i >= 0; i--) {
+    if (G_GLOBS[i].is_static && G_GLOBS[i].tu_ended) continue;
     if (strcmp(G_GLOBS[i].name, name) == 0) return i;
   }
   return -1;
+}
+
+/* The entry that a declaration of `name` continues, or -1 if it makes a new one. A
+ * `static` declaration does not continue an entry of an earlier translation unit. */
+static long find_declared(const char *name, int is_static) {
+  long idx = find_global(name);
+  if (idx >= 0 && is_static && G_GLOBS[idx].tu_ended) return -1;
+  return idx;
 }
 
 /* 1 if declaration type `n` replaces the known type `o` of the same global. A
@@ -84243,7 +84371,7 @@ static int ty_refines(S2Type *o, S2Type *n) {
 }
 
 long add_global(const char *name, S2Type *t, int is_static, int is_extern) {
-  long idx = find_global(name);
+  long idx = find_declared(name, is_static);
   S2Global *g;
   if (idx >= 0) {
     g = &G_GLOBS[idx];
@@ -84270,6 +84398,78 @@ long add_global(const char *name, S2Type *t, int is_static, int is_extern) {
   g->fn_idx = -1;
   g->imp_idx = -1;
   return idx;
+}
+
+/* 1 if `a` and `b` are the same type. A type has no qualifiers here. Two structs
+ * without a tag pass, because each translation unit makes its own copy of one. */
+static int ty_same(S2Type *a, S2Type *b) {
+  while (a != b) {
+    if (!a || !b || a->kind != b->kind) return 0;
+    if (ty_is_agg(a)) return !a->tag || !b->tag || strcmp(a->tag, b->tag) == 0;
+    if (a->kind != TY_PTR && a->kind != TY_ARRAY) return 1;
+    a = a->base;
+    b = b->base;
+  }
+  return 1;
+}
+
+/* 1 if a new declaration of type `n` agrees with the known function `g`. The code of
+ * each earlier call depends on the known type. */
+static int func_decl_agrees(S2Global *g, S2Type *n) {
+  S2Type *o = g->type;
+  S2Param *p, *q;
+  if (g->is_implicit) {
+    /* The call reads an `int` result. A program without a header can also call a
+     * `void` function of the runtime, for example `free`. */
+    int is_rt_void = (G_WEAK_DEFS && n->base->kind == TY_VOID);
+    if (!is_rt_void && (ty_is_flt(n->base) || ty_is_agg(n->base) || ty_size(n->base) != 4)) return 0;
+  } else if (G_WEAK_DEFS) {
+    return 1; /* the declaration in the program wins */
+  } else if (!ty_same(o->base, n->base)) {
+    return 0;
+  }
+  if (o->nparams < 0 || n->nparams < 0) {
+    /* A call without a prototype passes a `float` as a `double` and does not make a
+     * `_Bool` 0 or 1. On macOS it uses registers, but `va_arg` reads the stack. */
+    if (o->nparams < 0) o = n;
+    for (p = o->params; p; p = p->next) {
+      S2Type *t = p->type;
+      if (t->kind == TY_FLOAT || t->kind == TY_BOOL) return 0;
+      if (g->is_implicit && (t->kind == TY_DOUBLE || ty_is_agg(t) || (ty_is_int(t) && ty_size(t) == 8))) return 0;
+    }
+    return !(o->is_vararg && G_TARGET == TGT_MACOS_ARM64);
+  }
+  if (o->nparams != n->nparams || o->is_vararg != n->is_vararg) return 0;
+  p = o->params;
+  q = n->params;
+  while (p && q) {
+    if (!ty_same(p->type, q->type)) return 0;
+    p = p->next;
+    q = q->next;
+  }
+  return 1;
+}
+
+/* Declare or define the function `name`. All declarations of one function must
+ * agree, or an earlier call has wrong code. */
+long declare_func(const char *name, S2Type *t, int is_static, int is_extern) {
+  long gid = find_declared(name, is_static);
+  if (gid >= 0 && !G_HAD_ERR && G_GLOBS[gid].is_func) {
+    if (!func_decl_agrees(&G_GLOBS[gid], t)) {
+      if (G_WEAK_DEFS) { G_ERR_FILE = NULL; G_ERR_LINE = 0; } /* not a line of the program */
+      s2_die2("conflicting types for function: ", name);
+      return gid;
+    }
+    if (t->nparams >= 0) G_GLOBS[gid].is_implicit = 0;
+  }
+  return add_global(name, t, is_static, is_extern);
+}
+
+/* In C89 a call to an unknown function declares it as `int name()` */
+long declare_implicit_func(const char *name) {
+  long gid = add_global(name, ty_func(S2T_INT), 0, 1);
+  if (!G_HAD_ERR && G_GLOBS) G_GLOBS[gid].is_implicit = 1;
+  return gid;
 }
 
 long alloc_bss(long sz, long al) {
@@ -84410,6 +84610,13 @@ static void expect(int k, const char *msg) {
   adv();
 }
 
+/* 1 if the attribute `s` changes the layout of a struct or of a variable */
+static int is_layout_attr(const char *s) {
+  return strcmp(s, "packed") == 0 || strcmp(s, "__packed__") == 0 ||
+         strcmp(s, "aligned") == 0 || strcmp(s, "__aligned__") == 0;
+}
+
+/* Skip each attribute that has no effect on the layout */
 static void skip_attrs(void) {
   handle_pragmas();
   while (tk() == S2KW_ATTR || tk() == S2KW_EXTENSION) {
@@ -84418,6 +84625,12 @@ static void skip_attrs(void) {
     if (tk() == '(') {
       int d = 1; adv();
       while (d > 0 && tk() != S2TK_EOF) {
+        /* In `((name(args)))` the attribute name is at depth 2 */
+        if (d == 2 && tk() == S2TK_IDENT && is_layout_attr(pk()->sval)) {
+          sync_err_loc();
+          s2_die("unsupported __attribute__ layout modifier (use #pragma pack)");
+          return;
+        }
         if (tk() == '(') d++;
         else if (tk() == ')') d--;
         adv();
@@ -85511,7 +85724,7 @@ static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
       }
       /* C89 implicit function declaration if followed by '(' */
       if (tk() == '(') {
-        gid = add_global(t->sval, ty_func(S2T_INT), 0, 1);
+        gid = declare_implicit_func(t->sval);
         if (G_HAD_ERR || !G_GLOBS) return S2T_INT;
         ir_emit(IR_LEA_FUNC, gid, 0, 0);
         *is_lval = 0;
@@ -85781,7 +85994,7 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
     S2Local *loc = find_local(pk()->sval);
     if (!loc) {
       long gid = find_global(pk()->sval);
-      if (gid < 0) gid = add_global(pk()->sval, ty_func(S2T_INT), 0, 1);
+      if (gid < 0) gid = declare_implicit_func(pk()->sval);
       if (G_HAD_ERR || !G_GLOBS) return S2T_INT;
       if (G_GLOBS[gid].is_func) {
         direct_gid = gid;
@@ -86809,7 +87022,9 @@ static void parse_local_decl(void) {
     S2Type *dt = parse_declarator(btype, &nm);
     if (is_td) {
       if (nm) add_typedef(nm, dt);
-    } else if (is_ex || dt->kind == TY_FUNC) {
+    } else if (dt->kind == TY_FUNC) {
+      if (nm) declare_func(nm, dt, 0, 1);
+    } else if (is_ex) {
       if (nm) add_global(nm, dt, 0, 1);
     } else if (is_st) {
       /* Local static variable -> unique global in .data or .bss */
@@ -87164,7 +87379,7 @@ void parse_translation_unit(void) {
         int ngp = 0, nfp = 0;
         if (!nm) { s2_die("expected function name"); break; }
         if (ty_is_agg(dt->base)) { s2_die("returning structs/unions by value is not supported"); break; }
-        gid = add_global(nm, dt, is_st, 0);
+        gid = declare_func(nm, dt, is_st, 0);
         if (G_HAD_ERR || !G_GLOBS) break;
         if (!G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2) {
           s2_die2("duplicate function definition: ", nm);
@@ -87262,7 +87477,7 @@ void parse_translation_unit(void) {
       /* Global variable or function prototype */
       if (nm && !G_HAD_ERR) {
         if (dt->kind == TY_FUNC) {
-          add_global(nm, dt, is_st, 1);
+          declare_func(nm, dt, is_st, 1);
         } else if (consume('=')) {
           long gid;
           int skip_weak;
@@ -87330,12 +87545,13 @@ void parse_translation_unit(void) {
  *   1. Freestanding Zero-Import Reactor (--target wasm32 --reactor):
  *      - ZERO imports (100% compatible with ~/spell c-wasm.spell & wasm_vm.c)
  *      - Exports `memory` (max 256 pages / 16 MiB) + all defined non-static
- *        C functions with natural WASM ABI wrappers (i32/f32/f64)
+ *        C functions with natural WASM ABI wrappers (i32/i64/f32/f64)
  *      - Zero-byte .bss (e.g. `int fb[1048576]` costs 0 bytes in the .wasm!)
  *
  *   2. WASI Preview 1 CLI Executable (--target wasm32 / wasm32-wasi):
  *      - Imports only used `wasi_snapshot_preview1` primitives
- *      - Exports `memory` + `_start` (invokes `__s2_wasi_start` or `main`)
+ *      - Exports `memory`, `_start` (invokes `__s2_wasi_start` or `main`) and
+ *        the non-static C functions that the program can reach
  *      - Unbounded linear memory growth for self-hosting `stage2.wasm`
  *
  * Strict portable C89 (zero literal double-dash-gt sequences for HTML5 safety).
@@ -88531,15 +88747,20 @@ static void wasm_emit_func_body(S2WasmMod *m, S2Func *fn, S2Buf *out) {
 
 /* ---- Module Assembly (Reactor + WASI Preview 1) -------------------------- */
 
+/* The WASM type of an exported parameter or result. A 64-bit integer is an `i64`,
+ * so no bits are lost. JavaScript uses a `BigInt` for it. Each other integer and
+ * each pointer is an `i32`. */
 static int wasm_param_valtype(int k) {
   if (k == TY_FLOAT) return 0x7D;
   if (k == TY_DOUBLE) return 0x7C;
+  if (w_is_64(k)) return 0x7E;
   return 0x7F; /* i32 (safe for JS Number|0 & Spell wasm_vm.c!) */
 }
 
 static int wasm_ret_valtype(int k) {
   if (k == TY_FLOAT) return 0x7D;
   if (k == TY_DOUBLE) return 0x7C;
+  if (w_is_64(k)) return 0x7E;
   return 0x7F; /* i32 (void returns 0, matching Stage-0 c-wasm.spell!) */
 }
 
@@ -88591,10 +88812,9 @@ static void wasm_emit_export_thunk(S2WasmMod *m, S2Func *fn, long internal_widx,
        * holds the same bits as after a call from C. */
       buf_b(out, 0xAD); /* i64.extend_i32_u */
       w_canon_tos(out, pk);
-    } else if (w_is_u(pk)) {
-      buf_b(out, 0xAD); /* i64.extend_i32_u */
-    } else {
-      buf_b(out, 0xAC); /* i64.extend_i32_s */
+    } else if (!w_is_64(pk)) {
+      /* A 64-bit integer is already an `i64`, the type of the 8-byte slot */
+      buf_b(out, w_is_u(pk) ? 0xAD : 0xAC); /* i64.extend_i32_u or i64.extend_i32_s */
     }
     w_memop(out, 0x37, (long)p * 8L);
   }
@@ -88614,8 +88834,8 @@ static void wasm_emit_export_thunk(S2WasmMod *m, S2Func *fn, long internal_widx,
     buf_b(out, 0xBF);
   } else if (ret_k == TY_VOID) {
     buf_b(out, 0x1A); w_i32_c(out, 0);
-  } else {
-    buf_b(out, 0xA7);
+  } else if (!w_is_64(ret_k)) {
+    buf_b(out, 0xA7); /* i32.wrap_i64 */
   }
   buf_b(out, 0x0B);
 }
@@ -88758,7 +88978,7 @@ void emit_wasm32_buf(S2Buf *out) {
         int vt;
         if (pk == TY_STRUCT || pk == TY_UNION) { ok_exp = 0; break; }
         vt = wasm_param_valtype(pk);
-        pstr[p] = (vt == 0x7D) ? 'f' : ((vt == 0x7C) ? 'd' : 'i');
+        pstr[p] = (vt == 0x7D) ? 'f' : ((vt == 0x7C) ? 'd' : ((vt == 0x7E) ? 'I' : 'i'));
       }
       if (!ok_exp) continue;
       rvt = wasm_ret_valtype(rk);
@@ -90433,11 +90653,13 @@ void s2_write_file(const char *path, const unsigned char *data, long len, int ex
 
 /* A `static` name ends with its translation unit. Code already refers to the
  * global by index, so an empty name hides it from the next translation unit
- * and from the built-in runtime. */
+ * and from the built-in runtime. A `static` prototype without a definition keeps
+ * its name for an error message, and `tu_ended` hides it. */
 void s2_hide_tu_statics(void) {
   long g;
   for (g = 0; g < G_NGLOBS; g++) {
     if (G_GLOBS[g].is_static && G_GLOBS[g].is_defined) G_GLOBS[g].name = S2_ERR_EMPTY;
+    G_GLOBS[g].tu_ended = 1;
   }
 }
 
@@ -90635,7 +90857,7 @@ int main(int argc, char **argv) {
   for (i = 1; i < argc; i++) {
     const char *a = argv[i];
     if (strcmp(a, "--version") == 0 || strcmp(a, "-v") == 0) {
-      printf("shimu-stage2 0.2.3 (clean-room C99 compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\n",
+      printf("shimu-stage2 0.2.3 (clean-room C99 subset compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\n",
              target_name_str(default_host_target()));
       return 0;
     } else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
@@ -102608,7 +102830,7 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "; ---- Target & Backend Selection --------------------------------------------\n",
   "\n",
   "; `build.sh` writes the build id of the amalgam here. A source checkout keeps the placeholder.\n",
-  "(def CCX_BUILD_ID \"1891990579-4007129\")\n",
+  "(def CCX_BUILD_ID \"2619009207-4012253\")\n",
   "(def CCX_TARGETS (list \"linux-x86_64\" \"linux-arm64\" \"macos-arm64\" \"windows-x86_64\" \"wasm32\"))\n",
   "(def CCX_STAGE2_FLAGS (list \"--reactor\" \"--no-preamble\" \"--long64\" \"--static\"))\n",
   "\n",
@@ -104886,7 +105108,7 @@ static void print_usage(void) {
        "  --bundle <script> <out>   Bundle script + runtime into standalone exe (bakes --allow/--deny/--fs-root/--md; --pure-sh for sh bundle)\n"
        "  --mcp <script> [--] [args...]  Run <script> (returning tools map or {tools,name,version}) as JSON-RPC 2.0 MCP stdio server\n"
        "  --cc [opts] <file.c|->  Unified C compiler expert (auto C99 + --diagnose/--cache + zero-GCC --stage0/--stage2)\n"
-       "  --bootstrap [path] Zero-GCC self-bootstrap (linux-x86_64): build & fixpoint-verify embedded Stage-1 C89 + Stage-2 C99\n"
+       "  --bootstrap [path] Zero-GCC self-bootstrap (linux-x86_64): build & fixpoint-verify embedded Stage-1 C89 + Stage-2 C99 subset\n"
        "  --install [--dry-run|--yes|--simple|--kernel-only] [dir]\n"
        "                  Install shimu (+ native C binary + base/ext distro) onto PATH\n"
        "                  (default: ~/.local/bin or /usr/local/bin; enables #!/usr/bin/env shimu)\n"
@@ -112790,6 +113012,8 @@ typedef struct S2Global {
   int     is_func;
   int     is_static;
   int     is_extern;
+  int     is_implicit; /* 1 = only calls without a prototype know this function */
+  int     tu_ended;    /* 1 = the translation unit that made this entry has ended */
   int     is_defined;  /* 0=decl only, 1=tentative/bss, 2=defined */
   int     is_bss;
   long    off;         /* offset in text (func), data, or bss */
@@ -113093,6 +113317,8 @@ S2Local *find_local(const char *name);
 void     reset_locals(void);
 
 long add_global(const char *name, S2Type *t, int is_static, int is_extern);
+long declare_func(const char *name, S2Type *t, int is_static, int is_extern);
+long declare_implicit_func(const char *name);
 long find_global(const char *name);
 long alloc_bss(long sz, long al);
 long intern_str(const char *s, long slen);
@@ -114967,9 +115193,12 @@ void lex_all(const char *src, long len, const char *fname) {
       long st = i;
       int kw;
       while (i < len && lex_is_id((unsigned char)src[i])) i++;
-      /* Wide string/char prefix L"..." or L'...' -> treat as normal string/char */
-      if (i - st == 1 && src[st] == 'L' && i < len && (src[i] == '"' || src[i] == '\'')) {
-        continue;
+      if (i - st == 1 && src[st] == 'L' && i < len) {
+        if (src[i] == '\'') continue; /* the char literal code reads this prefix again */
+        if (src[i] == '"') {
+          s2_die_at(cur_file, line, "wide string literals are not supported");
+          break;
+        }
       }
       kw = lex_kw(src + st, i - st);
       if (kw == S2TK_IDENT) {
@@ -115387,13 +115616,23 @@ void reset_locals(void) { G_NLOCS = 0; }
 
 /* ---- Global Symbol Table & Data Allocation ------------------------------- */
 
+/* A `static` name is not visible after its translation unit */
 long find_global(const char *name) {
   long i;
   if (!name || !name[0]) return -1; /* s2_hide_tu_statics() gives hidden names no text */
   for (i = G_NGLOBS - 1; i >= 0; i--) {
+    if (G_GLOBS[i].is_static && G_GLOBS[i].tu_ended) continue;
     if (strcmp(G_GLOBS[i].name, name) == 0) return i;
   }
   return -1;
+}
+
+/* The entry that a declaration of `name` continues, or -1 if it makes a new one. A
+ * `static` declaration does not continue an entry of an earlier translation unit. */
+static long find_declared(const char *name, int is_static) {
+  long idx = find_global(name);
+  if (idx >= 0 && is_static && G_GLOBS[idx].tu_ended) return -1;
+  return idx;
 }
 
 /* 1 if declaration type `n` replaces the known type `o` of the same global. A
@@ -115408,7 +115647,7 @@ static int ty_refines(S2Type *o, S2Type *n) {
 }
 
 long add_global(const char *name, S2Type *t, int is_static, int is_extern) {
-  long idx = find_global(name);
+  long idx = find_declared(name, is_static);
   S2Global *g;
   if (idx >= 0) {
     g = &G_GLOBS[idx];
@@ -115435,6 +115674,78 @@ long add_global(const char *name, S2Type *t, int is_static, int is_extern) {
   g->fn_idx = -1;
   g->imp_idx = -1;
   return idx;
+}
+
+/* 1 if `a` and `b` are the same type. A type has no qualifiers here. Two structs
+ * without a tag pass, because each translation unit makes its own copy of one. */
+static int ty_same(S2Type *a, S2Type *b) {
+  while (a != b) {
+    if (!a || !b || a->kind != b->kind) return 0;
+    if (ty_is_agg(a)) return !a->tag || !b->tag || strcmp(a->tag, b->tag) == 0;
+    if (a->kind != TY_PTR && a->kind != TY_ARRAY) return 1;
+    a = a->base;
+    b = b->base;
+  }
+  return 1;
+}
+
+/* 1 if a new declaration of type `n` agrees with the known function `g`. The code of
+ * each earlier call depends on the known type. */
+static int func_decl_agrees(S2Global *g, S2Type *n) {
+  S2Type *o = g->type;
+  S2Param *p, *q;
+  if (g->is_implicit) {
+    /* The call reads an `int` result. A program without a header can also call a
+     * `void` function of the runtime, for example `free`. */
+    int is_rt_void = (G_WEAK_DEFS && n->base->kind == TY_VOID);
+    if (!is_rt_void && (ty_is_flt(n->base) || ty_is_agg(n->base) || ty_size(n->base) != 4)) return 0;
+  } else if (G_WEAK_DEFS) {
+    return 1; /* the declaration in the program wins */
+  } else if (!ty_same(o->base, n->base)) {
+    return 0;
+  }
+  if (o->nparams < 0 || n->nparams < 0) {
+    /* A call without a prototype passes a `float` as a `double` and does not make a
+     * `_Bool` 0 or 1. On macOS it uses registers, but `va_arg` reads the stack. */
+    if (o->nparams < 0) o = n;
+    for (p = o->params; p; p = p->next) {
+      S2Type *t = p->type;
+      if (t->kind == TY_FLOAT || t->kind == TY_BOOL) return 0;
+      if (g->is_implicit && (t->kind == TY_DOUBLE || ty_is_agg(t) || (ty_is_int(t) && ty_size(t) == 8))) return 0;
+    }
+    return !(o->is_vararg && G_TARGET == TGT_MACOS_ARM64);
+  }
+  if (o->nparams != n->nparams || o->is_vararg != n->is_vararg) return 0;
+  p = o->params;
+  q = n->params;
+  while (p && q) {
+    if (!ty_same(p->type, q->type)) return 0;
+    p = p->next;
+    q = q->next;
+  }
+  return 1;
+}
+
+/* Declare or define the function `name`. All declarations of one function must
+ * agree, or an earlier call has wrong code. */
+long declare_func(const char *name, S2Type *t, int is_static, int is_extern) {
+  long gid = find_declared(name, is_static);
+  if (gid >= 0 && !G_HAD_ERR && G_GLOBS[gid].is_func) {
+    if (!func_decl_agrees(&G_GLOBS[gid], t)) {
+      if (G_WEAK_DEFS) { G_ERR_FILE = NULL; G_ERR_LINE = 0; } /* not a line of the program */
+      s2_die2("conflicting types for function: ", name);
+      return gid;
+    }
+    if (t->nparams >= 0) G_GLOBS[gid].is_implicit = 0;
+  }
+  return add_global(name, t, is_static, is_extern);
+}
+
+/* In C89 a call to an unknown function declares it as `int name()` */
+long declare_implicit_func(const char *name) {
+  long gid = add_global(name, ty_func(S2T_INT), 0, 1);
+  if (!G_HAD_ERR && G_GLOBS) G_GLOBS[gid].is_implicit = 1;
+  return gid;
 }
 
 long alloc_bss(long sz, long al) {
@@ -115575,6 +115886,13 @@ static void expect(int k, const char *msg) {
   adv();
 }
 
+/* 1 if the attribute `s` changes the layout of a struct or of a variable */
+static int is_layout_attr(const char *s) {
+  return strcmp(s, "packed") == 0 || strcmp(s, "__packed__") == 0 ||
+         strcmp(s, "aligned") == 0 || strcmp(s, "__aligned__") == 0;
+}
+
+/* Skip each attribute that has no effect on the layout */
 static void skip_attrs(void) {
   handle_pragmas();
   while (tk() == S2KW_ATTR || tk() == S2KW_EXTENSION) {
@@ -115583,6 +115901,12 @@ static void skip_attrs(void) {
     if (tk() == '(') {
       int d = 1; adv();
       while (d > 0 && tk() != S2TK_EOF) {
+        /* In `((name(args)))` the attribute name is at depth 2 */
+        if (d == 2 && tk() == S2TK_IDENT && is_layout_attr(pk()->sval)) {
+          sync_err_loc();
+          s2_die("unsupported __attribute__ layout modifier (use #pragma pack)");
+          return;
+        }
         if (tk() == '(') d++;
         else if (tk() == ')') d--;
         adv();
@@ -116676,7 +117000,7 @@ static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
       }
       /* C89 implicit function declaration if followed by '(' */
       if (tk() == '(') {
-        gid = add_global(t->sval, ty_func(S2T_INT), 0, 1);
+        gid = declare_implicit_func(t->sval);
         if (G_HAD_ERR || !G_GLOBS) return S2T_INT;
         ir_emit(IR_LEA_FUNC, gid, 0, 0);
         *is_lval = 0;
@@ -116946,7 +117270,7 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
     S2Local *loc = find_local(pk()->sval);
     if (!loc) {
       long gid = find_global(pk()->sval);
-      if (gid < 0) gid = add_global(pk()->sval, ty_func(S2T_INT), 0, 1);
+      if (gid < 0) gid = declare_implicit_func(pk()->sval);
       if (G_HAD_ERR || !G_GLOBS) return S2T_INT;
       if (G_GLOBS[gid].is_func) {
         direct_gid = gid;
@@ -117974,7 +118298,9 @@ static void parse_local_decl(void) {
     S2Type *dt = parse_declarator(btype, &nm);
     if (is_td) {
       if (nm) add_typedef(nm, dt);
-    } else if (is_ex || dt->kind == TY_FUNC) {
+    } else if (dt->kind == TY_FUNC) {
+      if (nm) declare_func(nm, dt, 0, 1);
+    } else if (is_ex) {
       if (nm) add_global(nm, dt, 0, 1);
     } else if (is_st) {
       /* Local static variable -> unique global in .data or .bss */
@@ -118329,7 +118655,7 @@ void parse_translation_unit(void) {
         int ngp = 0, nfp = 0;
         if (!nm) { s2_die("expected function name"); break; }
         if (ty_is_agg(dt->base)) { s2_die("returning structs/unions by value is not supported"); break; }
-        gid = add_global(nm, dt, is_st, 0);
+        gid = declare_func(nm, dt, is_st, 0);
         if (G_HAD_ERR || !G_GLOBS) break;
         if (!G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2) {
           s2_die2("duplicate function definition: ", nm);
@@ -118427,7 +118753,7 @@ void parse_translation_unit(void) {
       /* Global variable or function prototype */
       if (nm && !G_HAD_ERR) {
         if (dt->kind == TY_FUNC) {
-          add_global(nm, dt, is_st, 1);
+          declare_func(nm, dt, is_st, 1);
         } else if (consume('=')) {
           long gid;
           int skip_weak;
@@ -122077,12 +122403,13 @@ void write_pe64(const char *out_path) {
  *   1. Freestanding Zero-Import Reactor (--target wasm32 --reactor):
  *      - ZERO imports (100% compatible with ~/spell c-wasm.spell & wasm_vm.c)
  *      - Exports `memory` (max 256 pages / 16 MiB) + all defined non-static
- *        C functions with natural WASM ABI wrappers (i32/f32/f64)
+ *        C functions with natural WASM ABI wrappers (i32/i64/f32/f64)
  *      - Zero-byte .bss (e.g. `int fb[1048576]` costs 0 bytes in the .wasm!)
  *
  *   2. WASI Preview 1 CLI Executable (--target wasm32 / wasm32-wasi):
  *      - Imports only used `wasi_snapshot_preview1` primitives
- *      - Exports `memory` + `_start` (invokes `__s2_wasi_start` or `main`)
+ *      - Exports `memory`, `_start` (invokes `__s2_wasi_start` or `main`) and
+ *        the non-static C functions that the program can reach
  *      - Unbounded linear memory growth for self-hosting `stage2.wasm`
  *
  * Strict portable C89 (zero literal double-dash-gt sequences for HTML5 safety).
@@ -123278,15 +123605,20 @@ static void wasm_emit_func_body(S2WasmMod *m, S2Func *fn, S2Buf *out) {
 
 /* ---- Module Assembly (Reactor + WASI Preview 1) -------------------------- */
 
+/* The WASM type of an exported parameter or result. A 64-bit integer is an `i64`,
+ * so no bits are lost. JavaScript uses a `BigInt` for it. Each other integer and
+ * each pointer is an `i32`. */
 static int wasm_param_valtype(int k) {
   if (k == TY_FLOAT) return 0x7D;
   if (k == TY_DOUBLE) return 0x7C;
+  if (w_is_64(k)) return 0x7E;
   return 0x7F; /* i32 (safe for JS Number|0 & Spell wasm_vm.c!) */
 }
 
 static int wasm_ret_valtype(int k) {
   if (k == TY_FLOAT) return 0x7D;
   if (k == TY_DOUBLE) return 0x7C;
+  if (w_is_64(k)) return 0x7E;
   return 0x7F; /* i32 (void returns 0, matching Stage-0 c-wasm.spell!) */
 }
 
@@ -123338,10 +123670,9 @@ static void wasm_emit_export_thunk(S2WasmMod *m, S2Func *fn, long internal_widx,
        * holds the same bits as after a call from C. */
       buf_b(out, 0xAD); /* i64.extend_i32_u */
       w_canon_tos(out, pk);
-    } else if (w_is_u(pk)) {
-      buf_b(out, 0xAD); /* i64.extend_i32_u */
-    } else {
-      buf_b(out, 0xAC); /* i64.extend_i32_s */
+    } else if (!w_is_64(pk)) {
+      /* A 64-bit integer is already an `i64`, the type of the 8-byte slot */
+      buf_b(out, w_is_u(pk) ? 0xAD : 0xAC); /* i64.extend_i32_u or i64.extend_i32_s */
     }
     w_memop(out, 0x37, (long)p * 8L);
   }
@@ -123361,8 +123692,8 @@ static void wasm_emit_export_thunk(S2WasmMod *m, S2Func *fn, long internal_widx,
     buf_b(out, 0xBF);
   } else if (ret_k == TY_VOID) {
     buf_b(out, 0x1A); w_i32_c(out, 0);
-  } else {
-    buf_b(out, 0xA7);
+  } else if (!w_is_64(ret_k)) {
+    buf_b(out, 0xA7); /* i32.wrap_i64 */
   }
   buf_b(out, 0x0B);
 }
@@ -123505,7 +123836,7 @@ void emit_wasm32_buf(S2Buf *out) {
         int vt;
         if (pk == TY_STRUCT || pk == TY_UNION) { ok_exp = 0; break; }
         vt = wasm_param_valtype(pk);
-        pstr[p] = (vt == 0x7D) ? 'f' : ((vt == 0x7C) ? 'd' : 'i');
+        pstr[p] = (vt == 0x7D) ? 'f' : ((vt == 0x7C) ? 'd' : ((vt == 0x7E) ? 'I' : 'i'));
       }
       if (!ok_exp) continue;
       rvt = wasm_ret_valtype(rk);
@@ -125180,11 +125511,13 @@ void s2_write_file(const char *path, const unsigned char *data, long len, int ex
 
 /* A `static` name ends with its translation unit. Code already refers to the
  * global by index, so an empty name hides it from the next translation unit
- * and from the built-in runtime. */
+ * and from the built-in runtime. A `static` prototype without a definition keeps
+ * its name for an error message, and `tu_ended` hides it. */
 void s2_hide_tu_statics(void) {
   long g;
   for (g = 0; g < G_NGLOBS; g++) {
     if (G_GLOBS[g].is_static && G_GLOBS[g].is_defined) G_GLOBS[g].name = S2_ERR_EMPTY;
+    G_GLOBS[g].tu_ended = 1;
   }
 }
 
@@ -125382,7 +125715,7 @@ int main(int argc, char **argv) {
   for (i = 1; i < argc; i++) {
     const char *a = argv[i];
     if (strcmp(a, "--version") == 0 || strcmp(a, "-v") == 0) {
-      printf("shimu-stage2 0.2.3 (clean-room C99 compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\n",
+      printf("shimu-stage2 0.2.3 (clean-room C99 subset compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\n",
              target_name_str(default_host_target()));
       return 0;
     } else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
@@ -129399,7 +129732,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
 ; ---- Target & Backend Selection --------------------------------------------
 
 ; `build.sh` writes the build id of the amalgam here. A source checkout keeps the placeholder.
-(def CCX_BUILD_ID "1891990579-4007129")
+(def CCX_BUILD_ID "2619009207-4012253")
 (def CCX_TARGETS (list "linux-x86_64" "linux-arm64" "macos-arm64" "windows-x86_64" "wasm32"))
 (def CCX_STAGE2_FLAGS (list "--reactor" "--no-preamble" "--long64" "--static"))
 
@@ -130144,7 +130477,7 @@ print_usage() {
     "  --bundle <script> <out>   Bundle script + runtime into standalone exe (bakes --allow/--deny/--fs-root/--md; --pure-sh for sh bundle)" \
     "  --mcp <script> [--] [args...]  Run <script> (returning tools map or {tools,name,version}) as JSON-RPC 2.0 MCP stdio server" \
     "  --cc [opts] <file.c|->  Unified C compiler expert (auto C99 + --diagnose/--cache + zero-GCC --stage0/--stage2)" \
-    "  --bootstrap [path] Zero-GCC self-bootstrap (linux-x86_64): build & fixpoint-verify embedded Stage-1 C89 + Stage-2 C99" \
+    "  --bootstrap [path] Zero-GCC self-bootstrap (linux-x86_64): build & fixpoint-verify embedded Stage-1 C89 + Stage-2 C99 subset" \
     "  --install [--dry-run|--yes|--simple|--kernel-only] [dir]" \
     "                  Install shimu (+ native C binary + base/ext distro, copy-only)" \
     "  --verify        Verify self-integrity checksum of the shimu script and exit" \
@@ -131151,7 +131484,7 @@ if (-not $CliArgs) { $CliArgs = @() }
 $SelfPath = $env:SHIMU_SELF
 if (-not $SelfPath) { $SelfPath = Join-Path (Get-Location) "shimu.cmd" }
 $SelfDir = Split-Path -Parent $SelfPath
-$BuildId = "1891990579-4007129"
+$BuildId = "2619009207-4012253"
 
 $ForceWin = $false
 $ForceWeb = $false
@@ -134603,9 +134936,10 @@ SHIMU_WIN_PS1_END
       const fnName = reqT('wasm/call', xs[1], 'str').v;
       const fn = rec.inst.exports[fnName];
       if (typeof fn !== 'function') throw new ShimuError('wasm/call: missing export: ' + fnName);
-      const callArgs = xs.slice(2).map((a) => (a.t === 'int' ? Number(a.v) : 0));
+      // A decimal string converts to each WASM number type. An `i64` parameter refuses a Number, and an `i32` refuses a BigInt.
+      const callArgs = xs.slice(2).map((a) => (a.t === 'int' ? String(a.v) : '0'));
       const rv = fn(...callArgs);
-      return rv === undefined ? NIL : mkInt(Math.trunc(rv));
+      return rv === undefined ? NIL : mkInt(typeof rv === 'bigint' ? rv : Math.trunc(rv));
     });
     defB('wasm/mem-read', '(wasm/mem-read inst offset len) -> byte-list', (xs) => {
       const idv = reqT('wasm/mem-read', xs[0], 'map').v.get('id');

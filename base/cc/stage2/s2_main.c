@@ -470,11 +470,13 @@ void s2_write_file(const char *path, const unsigned char *data, long len, int ex
 
 /* A `static` name ends with its translation unit. Code already refers to the
  * global by index, so an empty name hides it from the next translation unit
- * and from the built-in runtime. */
+ * and from the built-in runtime. A `static` prototype without a definition keeps
+ * its name for an error message, and `tu_ended` hides it. */
 void s2_hide_tu_statics(void) {
   long g;
   for (g = 0; g < G_NGLOBS; g++) {
     if (G_GLOBS[g].is_static && G_GLOBS[g].is_defined) G_GLOBS[g].name = S2_ERR_EMPTY;
+    G_GLOBS[g].tu_ended = 1;
   }
 }
 
@@ -672,7 +674,7 @@ int main(int argc, char **argv) {
   for (i = 1; i < argc; i++) {
     const char *a = argv[i];
     if (strcmp(a, "--version") == 0 || strcmp(a, "-v") == 0) {
-      printf("shimu-stage2 0.2.3 (clean-room C99 compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\n",
+      printf("shimu-stage2 0.2.3 (clean-room C99 subset compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\n",
              target_name_str(default_host_target()));
       return 0;
     } else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {

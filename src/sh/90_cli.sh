@@ -93,7 +93,7 @@ print_usage() {
     "  --bundle <script> <out>   Bundle script + runtime into standalone exe (bakes --allow/--deny/--fs-root/--md; --pure-sh for sh bundle)" \
     "  --mcp <script> [--] [args...]  Run <script> (returning tools map or {tools,name,version}) as JSON-RPC 2.0 MCP stdio server" \
     "  --cc [opts] <file.c|->  Unified C compiler expert (auto C99 + --diagnose/--cache + zero-GCC --stage0/--stage2)" \
-    "  --bootstrap [path] Zero-GCC self-bootstrap (linux-x86_64): build & fixpoint-verify embedded Stage-1 C89 + Stage-2 C99" \
+    "  --bootstrap [path] Zero-GCC self-bootstrap (linux-x86_64): build & fixpoint-verify embedded Stage-1 C89 + Stage-2 C99 subset" \
     "  --install [--dry-run|--yes|--simple|--kernel-only] [dir]" \
     "                  Install shimu (+ native C binary + base/ext distro, copy-only)" \
     "  --verify        Verify self-integrity checksum of the shimu script and exit" \

@@ -27,11 +27,25 @@ Stage-2 does not have:
 - a `long double` that is larger than `double`.
 - float arithmetic or the address of an element or a member (`&a[3]`, `&s.f`) in
   a static initializer, and nested designators (`.a.b = 1`).
+- the attributes `packed` and `aligned`. They are an error, so use `#pragma pack`.
+  Each other `__attribute__` has no effect. This includes the ones that change
+  the program, such as `mode`, `vector_size`, `cleanup` and `constructor`.
+- wide string literals (`L"..."`), which are an error. A wide character (`L'a'`)
+  works.
+- `__func__`, `__DATE__` and `__TIME__`.
+- `#pragma once`. It has no effect, so put an include guard in each header.
 - the `#line` directive. The preprocessor ignores it, and also each unknown
   directive.
 
 The compiler stops at the first error and prints the file, the line and a
 message. It does not check the number of arguments in a call.
+
+All declarations of one function must agree, also when they are in two files of
+the program. If not, the compiler stops with `conflicting types for function`.
+A call to a function that has no declaration uses `int` for the result, as in
+C89. If a later declaration does not fit that call, the compiler also stops.
+Include the header of each library function. Without `<stdlib.h>`, `malloc` on a
+64-bit target gives only 32 bits of the pointer, and there is no error.
 
 `long` has 64 bits on Linux and macOS, and 32 bits on Windows and `wasm32`. The
 option `--long64` gives `wasm32` a 64-bit `long`.
@@ -61,26 +75,37 @@ result:
 
 `--target wasm32` writes one of two kinds of module.
 
-- **WASI Preview 1 command (default):** it exports `_start` and `memory`, and it
-  imports only the `wasi_snapshot_preview1` functions that it uses. The runtime
-  has `printf`, files, `malloc` and `exit`.
+- **WASI Preview 1 command (default):** it exports `_start`, `memory` and the C
+  functions that `main` can reach. It imports only the `wasi_snapshot_preview1`
+  functions that it uses. The runtime has `printf`, files, `malloc` and `exit`.
 - **Reactor (`--reactor`, or `"preamble" false` in `cc/compile`):** a library
-  module with zero imports. It exports `memory` and the C functions. A function
-  that is `static` or variadic, has more than 8 parameters or has a name with a
-  leading `_` is not in the exports. The runtime has the memory and string
-  functions, `malloc`, `qsort`, `strtol` and `snprintf`, and no files.
+  module with zero imports. It exports `memory` and all C functions. The runtime
+  has the memory and string functions, `malloc`, `qsort`, `strtol` and
+  `snprintf`, and no files.
 
-The static data and the 256 KiB stack of a reactor must fit in 8 MiB, and its
-memory stops at 16 MiB. `malloc` can grow the memory, so a JavaScript host must
-read `memory.buffer` again after a call.
+In both kinds of module, a function that is `static` or variadic, has more than 8
+parameters or has a name with a leading `_` is not in the exports.
+
+An export uses `i64` for a 64-bit integer, `f32` for `float`, `f64` for `double`
+and `i32` for each other type. In JavaScript an `i64` is a `BigInt`, as in
+`add64(1n, 2n)`, and the result of a `void` function is 0. An integer result is
+always signed. `v >>> 0` gives the value of an `unsigned int`, and
+`BigInt.asUintN(64, v)` gives the value of an `unsigned long long`.
+
+Both kinds of module have a stack of 256 KiB for the local variables. A program
+that needs more stops with a trap. The static data and the stack of a reactor
+must fit in 8 MiB, and its memory stops at 16 MiB. `malloc` can grow the memory,
+so a JavaScript host must read `memory.buffer` again after a call.
 
 In `printf` and `snprintf` of this runtime, `%e` and `%g` print the same text as
 `%f`. A value of 1e18 or more prints with an exponent.
 
-`fabs`, `ceil`, `floor`, `trunc` and `sqrt` compile to the hardware opcodes
-`f64.abs`, `f64.ceil`, `f64.floor`, `f64.trunc` and `f64.sqrt`. `fmod`, `sin`,
-`cos`, `tan`, `atan` and `atan2` are software. The other functions of `<math.h>`,
-such as `pow` and `exp`, have no `wasm32` version, and a call to one is an error.
+In `<math.h>`, `fabs`, `ceil`, `floor`, `trunc` and `sqrt` are small C helpers
+around the hardware opcodes `f64.abs`, `f64.ceil`, `f64.floor`, `f64.trunc` and
+`f64.sqrt`. The compiler does not put them inline, so each use is a function call.
+`fmod`, `sin`, `cos`, `tan`, `atan` and `atan2` are software. The other functions
+of `<math.h>`, such as `pow` and `exp`, have no `wasm32` version, and a call to
+one is an error.
 
 `build.sh` puts this backend into `shimu.c` too, so `shimu-native` and
 `dist/shimu.wasm` compile C99 in the process:
@@ -121,7 +146,7 @@ source, 4 MiB of output and 64 MiB of memory for the compiler.
   `GDI32.dll`, `WS2_32.dll`, `ADVAPI32.dll` — zero MSVC/MinGW/link.exe).
 - **`s2_wasm.c`**: `wasm32` backend and module writer. Each C function has the
   type `() -> (i64)` inside the module, with its arguments on a stack in linear
-  memory. An exported function gets a wrapper with `i32`, `f32` and `f64`.
+  memory. An exported function gets a wrapper with `i32`, `i64`, `f32` and `f64`.
 - **`s2_wasi_rt.c`**: Built-in headers and C runtime for `wasm32`, as C source
   text. The core part has zero imports and serves both kinds of module. The WASI
   part (files, `printf`, start code) is only for a command.

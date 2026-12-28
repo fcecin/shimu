@@ -252,10 +252,10 @@ check('in-process shimu.wasm WASI malloc overflow & vsnprintf regression (exit 0
 
 // Helpers for the checks below. exportsOf() instantiates with no imports, so a reactor that
 // needs an import fails there.
-const cc99 = (src, preamble = false) =>
-  `(cc/compile ${JSON.stringify(src)} (map "target" "wasm32" "preamble" ${preamble} "c99" true))`;
-const moduleOf = (src, preamble) => new WebAssembly.Module(Uint8Array.from(sealed.run(cc99(src, preamble))));
-const exportsOf = (src) => new WebAssembly.Instance(moduleOf(src), {}).exports;
+const cc99 = (src, preamble = false, long64 = false) =>
+  `(cc/compile ${JSON.stringify(src)} (map "target" "wasm32" "preamble" ${preamble} "c99" true "long64" ${long64}))`;
+const moduleOf = (src, preamble, long64) => new WebAssembly.Module(Uint8Array.from(sealed.run(cc99(src, preamble, long64))));
+const exportsOf = (src, long64) => new WebAssembly.Instance(moduleOf(src, false, long64), {}).exports;
 function runWasi(src) {
   const wasi = new WASI({ version: 'preview1', args: ['prog'] });
   return wasi.start(new WebAssembly.Instance(moduleOf(src, true), wasi.getImportObject()));
@@ -363,6 +363,29 @@ const advInputs = [
   ['defined without a name', '#if defined\nint x;\n#endif\n', '`defined` needs a macro name'],
   ['stray #', 'int f(void){ return 1 # 2; }', "stray '#' in the source"],
   ['printf in a reactor', '#include <stdio.h>\nint f(void){ return printf("x"); }', 'undefined symbol for wasm32: printf'],
+
+  // Two declarations of one function do not agree, so an earlier call has wrong code
+  ['call before a function that returns a double', 'int f(void){return (int)area(2.0);} double area(double r){return 3.0*r*r;}',
+    'conflicting types for function: area'],
+  ['call before a function with a double parameter', 'int f(void){ return half(3); } int half(double x){ return (int)(x / 2.0); }',
+    'conflicting types for function: half'],
+  ['call before a function with a 64-bit parameter', 'int f(void){ return low(3); } int low(long long x){ return (int)x; }',
+    'conflicting types for function: low'],
+  ['call before a function with a _Bool parameter', 'int f(void){ return flag(2); } int flag(_Bool b){ return b; }',
+    'conflicting types for function: flag'],
+  ['64-bit library function without its header', 'int f(void){ return (int)strtoll("1", 0, 10); }',
+    'conflicting types for function: strtoll'],
+  ['two result types', 'int g(int x); double g(int x){ return x; }', 'conflicting types for function: g'],
+  ['two parameter types', 'int g(int x); int g(double x){ return (int)x; }', 'conflicting types for function: g'],
+  ['two parameter counts', 'int g(int x); int g(int x, int y){ return x + y; }', 'conflicting types for function: g'],
+  ['prototypes with and without `...`', 'int g(int x); int g(int x, ...);', 'conflicting types for function: g'],
+  ['float parameter after an empty list', 'int g(); int g(float x){ return (int)x; }', 'conflicting types for function: g'],
+  ['prototype in a block', 'double g(int x); int f(void){ int g(int x); return g(1); }', 'conflicting types for function: g'],
+
+  // C that the compiler accepted with a wrong layout or a wrong array type
+  ['packed struct', 'struct S{char a; int b;} __attribute__((packed));', 'unsupported __attribute__ layout modifier (use #pragma pack)'],
+  ['aligned variable', 'int x __attribute__((unused, __aligned__(16)));', 'unsupported __attribute__ layout modifier (use #pragma pack)'],
+  ['wide string literal', 'int f(void){ return L"wide"[0]; }', 'wide string literals are not supported'],
 ];
 const advFailures = [];
 for (const [lbl, src, want = ''] of advInputs) {
@@ -544,6 +567,57 @@ attempt('an export converts its argument to the C type', () => {
   const ex = exportsOf('int u8(unsigned char v) { return *(int *)&v; } int s16(short v) { return *(int *)&v; } int b1(_Bool v) { return *(int *)&v; }');
   return [ex.u8(0x1ff), ex.s16(0x18000), ex.b1(2)];
 }, [255, -32768, 1]);
+
+// JavaScript uses a BigInt for an `i64`. check() cannot print a BigInt, so `is` compares it here
+// and gives a text only if the two values are different.
+const is = (got, want) => got === want || `${typeof got} ${got}`;
+attempt('an export has an `i64` for each 64-bit integer', () => {
+  const ex = exportsOf(`
+unsigned long long fact(int n) { return n < 2 ? 1 : n * fact(n - 1); }
+long long add64(long long a, long long b) { return a + b; }
+long long mix(int a, long long b, float c, unsigned char d, double e) { return a + b + (int)c + d + (int)e; }
+int high(unsigned long long v) { return (int)(v >> 32); }
+long same(long v) { return v; }
+`);
+  return [is(ex.fact(13), 6227020800n), is(ex.add64(0x100000000n, 42n), 0x10000002an), is(ex.add64(-1n, -1n), -2n),
+    is(ex.mix(1, 0x200000000n, 2.5, 0x1ff, 3.75), 0x200000105n), is(ex.high(0x700000001n), 7), is(ex.same(-5), -5)];
+}, Array(6).fill(true));
+
+attempt('"long64" gives a 64-bit `long` and 32-bit pointers', () => {
+  const ex = exportsOf('long mul_l(long a, long b){ return a * b; } int sizes(void){ return sizeof(long) == 8 && sizeof(void*) == 4; }', true);
+  return [is(ex.mul_l(3000000000n, 5n), 15000000000n), ex.sizes()];
+}, [true, 1]);
+
+// The JavaScript engine of the browser Studio has 64-bit integers of its own
+attempt('wasm/call passes 64-bit integers', () => {
+  const Shimu = require(path.join(ROOT, 'src', 'web', '01_engine.js'));
+  const bytes = Uint8Array.from(sealed.run(cc99('long long add64(long long a, long long b){ return a + b; } int neg(int x){ return -x; }')));
+  const js = Shimu.createVM({ vfs: new Map([['m.wasm', bytes]]) });
+  return Shimu.valToJson(js.run('(def M (wasm/load (fs/read-bytes "m.wasm"))) (list (wasm/call M "add64" 4294967296 42) (wasm/call M "neg" 7))'));
+}, '[4294967338,-7]');
+
+// The program has no #include, so printf, free and exit are calls without a prototype
+attempt('declarations that agree are legal', () => runWasi(`
+extern void *malloc(unsigned long);
+struct P;
+int get_x(const struct P *p);
+struct P { int x; };
+int minus();
+int total(int a[], int n);
+int main(void) {
+  struct P p = { 5 };
+  int a[2] = { 1, 2 };
+  int *q = malloc(sizeof(int));
+  *q = product(4, 5);
+  if (minus(3, 4) != -1 || *q != 20 || get_x(&p) != 5 || total(a, 2) != 3) return 1;
+  free(q);
+  exit(printf("") == 0 ? 0 : 2);
+}
+int minus(int a, int b) { return a - b; }
+int product(int a, int b) { return a * b; }
+int get_x(const struct P *p) { return p->x; }
+int total(int *a, int n) { return n ? a[n - 1] + total(a, n - 1) : 0; }
+`), 0);
 
 // 7. Built-in runtime: the same pure C core serves a reactor and a WASI command
 attempt('a program variable can have the name of a runtime function',

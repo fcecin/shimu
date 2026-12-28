@@ -472,7 +472,14 @@
                 (list "2^40 anonymous member lookups" (str "union U0{int x;}; " levels " int f(union U40 *p){ return p->nope; }")
                       "struct nesting/lookup limit exceeded")
                 (list "5000 open macro calls" (str "#define F(x) x\n" (str/repeat "F(\n" 5000))
-                      "unterminated macro invocation: F"))))
+                      "unterminated macro invocation: F")
+                (list "a call before a function that returns a double"
+                      "int f(void){return (int)area(2.0);} double area(double r){return 3.0*r*r;}"
+                      "conflicting types for function: area")
+                (list "a packed struct" "struct S{char a; int b;} __attribute__((packed));"
+                      "unsupported __attribute__ layout modifier (use #pragma pack)")
+                (list "a wide string literal" "int f(void){ return L\"wide\"[0]; }"
+                      "wide string literals are not supported"))))
       (let ((got (refuse (nth c 1)))
             (want (nth c 2)))
         (chk (str "12.8 " (nth c 0)) (if (str/contains? got want) want got) want)))

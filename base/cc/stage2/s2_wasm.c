@@ -7,12 +7,13 @@
  *   1. Freestanding Zero-Import Reactor (--target wasm32 --reactor):
  *      - ZERO imports (100% compatible with ~/spell c-wasm.spell & wasm_vm.c)
  *      - Exports `memory` (max 256 pages / 16 MiB) + all defined non-static
- *        C functions with natural WASM ABI wrappers (i32/f32/f64)
+ *        C functions with natural WASM ABI wrappers (i32/i64/f32/f64)
  *      - Zero-byte .bss (e.g. `int fb[1048576]` costs 0 bytes in the .wasm!)
  *
  *   2. WASI Preview 1 CLI Executable (--target wasm32 / wasm32-wasi):
  *      - Imports only used `wasi_snapshot_preview1` primitives
- *      - Exports `memory` + `_start` (invokes `__s2_wasi_start` or `main`)
+ *      - Exports `memory`, `_start` (invokes `__s2_wasi_start` or `main`) and
+ *        the non-static C functions that the program can reach
  *      - Unbounded linear memory growth for self-hosting `stage2.wasm`
  *
  * Strict portable C89 (zero literal double-dash-gt sequences for HTML5 safety).
@@ -1209,15 +1210,20 @@ static void wasm_emit_func_body(S2WasmMod *m, S2Func *fn, S2Buf *out) {
 
 /* ---- Module Assembly (Reactor + WASI Preview 1) -------------------------- */
 
+/* The WASM type of an exported parameter or result. A 64-bit integer is an `i64`,
+ * so no bits are lost. JavaScript uses a `BigInt` for it. Each other integer and
+ * each pointer is an `i32`. */
 static int wasm_param_valtype(int k) {
   if (k == TY_FLOAT) return 0x7D;
   if (k == TY_DOUBLE) return 0x7C;
+  if (w_is_64(k)) return 0x7E;
   return 0x7F; /* i32 (safe for JS Number|0 & Spell wasm_vm.c!) */
 }
 
 static int wasm_ret_valtype(int k) {
   if (k == TY_FLOAT) return 0x7D;
   if (k == TY_DOUBLE) return 0x7C;
+  if (w_is_64(k)) return 0x7E;
   return 0x7F; /* i32 (void returns 0, matching Stage-0 c-wasm.spell!) */
 }
 
@@ -1269,10 +1275,9 @@ static void wasm_emit_export_thunk(S2WasmMod *m, S2Func *fn, long internal_widx,
        * holds the same bits as after a call from C. */
       buf_b(out, 0xAD); /* i64.extend_i32_u */
       w_canon_tos(out, pk);
-    } else if (w_is_u(pk)) {
-      buf_b(out, 0xAD); /* i64.extend_i32_u */
-    } else {
-      buf_b(out, 0xAC); /* i64.extend_i32_s */
+    } else if (!w_is_64(pk)) {
+      /* A 64-bit integer is already an `i64`, the type of the 8-byte slot */
+      buf_b(out, w_is_u(pk) ? 0xAD : 0xAC); /* i64.extend_i32_u or i64.extend_i32_s */
     }
     w_memop(out, 0x37, (long)p * 8L);
   }
@@ -1292,8 +1297,8 @@ static void wasm_emit_export_thunk(S2WasmMod *m, S2Func *fn, long internal_widx,
     buf_b(out, 0xBF);
   } else if (ret_k == TY_VOID) {
     buf_b(out, 0x1A); w_i32_c(out, 0);
-  } else {
-    buf_b(out, 0xA7);
+  } else if (!w_is_64(ret_k)) {
+    buf_b(out, 0xA7); /* i32.wrap_i64 */
   }
   buf_b(out, 0x0B);
 }
@@ -1436,7 +1441,7 @@ void emit_wasm32_buf(S2Buf *out) {
         int vt;
         if (pk == TY_STRUCT || pk == TY_UNION) { ok_exp = 0; break; }
         vt = wasm_param_valtype(pk);
-        pstr[p] = (vt == 0x7D) ? 'f' : ((vt == 0x7C) ? 'd' : 'i');
+        pstr[p] = (vt == 0x7D) ? 'f' : ((vt == 0x7C) ? 'd' : ((vt == 0x7E) ? 'I' : 'i'));
       }
       if (!ok_exp) continue;
       rvt = wasm_ret_valtype(rk);

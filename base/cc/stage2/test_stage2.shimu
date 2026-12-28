@@ -6,7 +6,8 @@
 ;   1. Stage-0 (cc/compile) -> Stage-1 -> Stage-2 gen1 -> gen2 -> gen3
 ;      bit-exact SHA-256 self-hosting C99 fixpoint (zero host gcc/clang/as/ld).
 ;   2. s2_gen3 compiles a C99 torture test, a native ABI test, a C99 rule test and
-;      a two-file program, and each one runs live. Invalid C gives a clean error.
+;      programs with two or more files. Each one runs live. Invalid C gives a
+;      clean error.
 ;   3. --static Linux x86_64 mode (no PT_INTERP/PT_DYNAMIC/libc.so.6, live run).
 ;   4. s2_gen3 compiles all of shimu.c, and the new binary runs.
 ;   5. Output for all 5 targets (linux-x86_64, linux-arm64, macos-arm64,
@@ -108,13 +109,16 @@
         (check (str label " exits 0") (get rr "code") 0)))))
 
 ; Invalid C must stop with exit code 1 and the message `want`
-(defn check-refused (label src want)
+(defn check-refused-for (target label src want)
   (let ((path (path/join TMP "refused.c")))
     (fs/write path src)
-    (let ((rc (proc/run (list S2_GEN3 "-I" S2_SYSROOT path "-o" (path/join TMP "refused")))))
+    (let ((rc (proc/run (list S2_GEN3 "--target" target "-I" S2_SYSROOT path "-o" (path/join TMP "refused")))))
       (check (str label " is refused (rc=1)") (get rc "code") 1)
       (when (not (str/contains? (get rc "err" "") want))
         (check (str label " message") (get rc "err" "") want)))))
+
+(defn check-refused (label src want)
+  (check-refused-for "linux-x86_64" label src want))
 
 (try
   (do
@@ -597,7 +601,7 @@
     (check-run "C99 rules (LP64)" (list RULES_C) (path/join TMP "rules_c99") "RULES_OK\n")
 
     ; ========================================================================
-    ; 2d. Two Translation Units
+    ; 2d. Two or More Translation Units, and Declarations That Agree
     ; ========================================================================
     ; Macros, pack state, tags, enumerators and `static` names end with their file.
     ; `-D` applies to each file.
@@ -626,6 +630,54 @@
            "  return 0;\n"
            "}\n"))
     (check-run "two translation units" (list "-DFROM_CLI=4" UNIT_A_C UNIT_B_C) (path/join TMP "units") "23 2 8 20 0\n")
+
+    ; A `static` name has no effect on another file that uses the same name with another
+    ; type. This includes a `static` prototype that has no definition.
+    (def STATICS_C (list/map (fn (n) (path/join TMP n)) (list "statics_a.c" "statics_b.c" "statics_c.c")))
+    (fs/write (nth STATICS_C 0)
+      (str "#include <stdio.h>\n"
+           "int helper(int x);\n"
+           "extern int count;\n"
+           "static void spare(char *p);\n"
+           "int other(void);\n"
+           "int main(void) {\n"
+           "  printf(\"%d %d %d\\n\", helper(1), count, other());\n"
+           "  return 0;\n"
+           "}\n"))
+    (fs/write (nth STATICS_C 1)
+      (str "static double helper(const char *s) { return s[0] == 'a' ? 2.5 : 0.0; }\n"
+           "static int count = 7;\n"
+           "int spare(int x) { return x + 1; }\n"
+           "int other(void) { return (int)(helper(\"a\") * 2.0) + count + spare(20); }\n"))
+    (fs/write (nth STATICS_C 2)
+      (str "int count = 3;\n"
+           "int helper(int x) { return x + 40; }\n"))
+    (check-run "`static` names in three files" STATICS_C (path/join TMP "statics") "41 3 33\n")
+
+    ; Legal pairs of declarations. The program has no `#include`, so `printf`, `free` and
+    ; `exit` are calls without a prototype.
+    (def AGREE_C (path/join TMP "agree_c99.c"))
+    (fs/write AGREE_C
+      (str "extern void *malloc(unsigned long);\n"
+           "struct P;\n"
+           "int get_x(const struct P *p);\n"
+           "struct P { int x; };\n"
+           "int minus();\n"
+           "int total(int a[], int n);\n"
+           "int main(void) {\n"
+           "  struct P p = { 5 };\n"
+           "  int a[2] = { 1, 2 };\n"
+           "  int *q = malloc(sizeof(int));\n"
+           "  *q = product(4, 5);\n"
+           "  printf(\"%d %d %d %d\\n\", minus(3, 4), *q, get_x(&p), total(a, 2));\n"
+           "  free(q);\n"
+           "  exit(0);\n"
+           "}\n"
+           "int minus(int a, int b) { return a - b; }\n"
+           "int product(int a, int b) { return a * b; }\n"
+           "int get_x(const struct P *p) { return p->x; }\n"
+           "int total(int *a, int n) { return n ? a[n - 1] + total(a, n - 1) : 0; }\n"))
+    (check-run "declarations that agree" (list AGREE_C) (path/join TMP "agree") "-1 20 5 3\n")
 
     ; ========================================================================
     ; 2e. Invalid C Stops With a Clean Error
@@ -657,6 +709,27 @@
     (check-refused "a variable that has two definitions"
       "int x = 1;\nint x = 2;\nint main(void) { return x; }\n"
       "duplicate variable definition: x")
+    ; An earlier call has wrong code if two declarations of one function do not agree
+    (check-refused "a call before a function that returns a double"
+      "int main(void) { return (int)area(2.0); }\ndouble area(double r) { return 3.0 * r * r; }\n"
+      "refused.c:2: error: conflicting types for function: area")
+    (check-refused "a call before a function that returns a pointer"
+      "int main(void) { char *p = (char *)name(); return p[0]; }\nchar *name(void) { return \"x\"; }\n"
+      "conflicting types for function: name")
+    (check-refused "a function that has two result types"
+      "int g(int x);\ndouble g(int x) { return x; }\nint main(void) { return (int)g(1); }\n"
+      "conflicting types for function: g")
+    ; Without a prototype each argument goes into a register. For a function with `...`,
+    ; `va_arg` reads the stack on macOS.
+    (check-refused-for "macos-arm64" "a call before a function with `...` for macOS"
+      "int main(void) { return first(2, 3); }\nint first(int n, ...) { return n; }\n"
+      "conflicting types for function: first")
+    (check-refused "a packed struct"
+      "struct S { char a; int b; } __attribute__((packed));\nint main(void) { return 0; }\n"
+      "unsupported __attribute__ layout modifier (use #pragma pack)")
+    (check-refused "a wide string literal"
+      "int main(void) { return L\"wide\"[0]; }\n"
+      "refused.c:1: error: wide string literals are not supported")
     ; The message has the correct line after an `#include`, a macro with splices, a
     ; comment in a directive and a macro call on two lines
     (check-refused "an unknown type on line 11"
@@ -864,6 +937,8 @@
     (check-wasi "C99 rules (ILP32)" (list RULES_C) (path/join TMP "rules_c99.wasm") "RULES_OK\n")
     (check-wasi "two translation units for wasm32" (list "-DFROM_CLI=4" UNIT_A_C UNIT_B_C)
                 (path/join TMP "units.wasm") "23 2 8 20 0\n")
+    (check-wasi "`static` names in three files for wasm32" STATICS_C (path/join TMP "statics.wasm") "41 3 33\n")
+    (check-wasi "declarations that agree for wasm32" (list AGREE_C) (path/join TMP "agree.wasm") "-1 20 5 3\n")
 
     ; `-I sysroot` finds the math.h of the sysroot and not the built-in one
     (def MATH_C (path/join TMP "math_c99.c"))
@@ -877,6 +952,26 @@
            "  return 0;\n"
            "}\n"))
     (check-wasi "sysroot math.h for wasm32" (list MATH_C) (path/join TMP "math_c99.wasm") "1 0 1 12 1\n")
+
+    ; A reactor exports a 64-bit integer as an `i64` (126) and each other integer as an `i32` (127)
+    (def WIDE_C (path/join TMP "wide_export.c"))
+    (def WIDE_WASM (path/join TMP "wide_export.wasm"))
+    (fs/write WIDE_C
+      (str "unsigned long long fact(int n) { return n < 2 ? 1 : n * fact(n - 1); }\n"
+           "long long add64(long long a, long long b) { return a + b; }\n"
+           "long add32(long a, long b) { return a + b; }\n"))
+    (when (check-cc "64-bit exports for wasm32" (list "--target" "wasm32" "--reactor" WIDE_C) WIDE_WASM)
+      (let ((bs (fs/read-bytes WIDE_WASM)))
+        (check "wasm32 has the type (i32) -> i64" (has-bytes? bs (list 96 1 127 1 126)) true)
+        (check "wasm32 has the type (i64, i64) -> i64" (has-bytes? bs (list 96 2 126 126 1 126)) true)
+        (check "wasm32 has the type (i32, i32) -> i32" (has-bytes? bs (list 96 2 127 127 1 127)) true))
+      (when HAS_NODE
+        (let ((nr (proc/run (list "node" "-e"
+                              (str "const m = new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));\n"
+                                   "const e = new WebAssembly.Instance(m, {}).exports;\n"
+                                   "console.log(String(e.fact(13)), String(e.add64(0x100000000n, 42n)), String(e.add32(-5, 3)));\n")
+                              WIDE_WASM))))
+          (check "wasm32 64-bit exports run in Node" (get nr "out" "") "6227020800 4294967338 -2\n"))))
 
     ; 5f. In-process embedded Stage-2 C99 -> WASM32 via (cc/compile ... (map "c99" true ...))
     (let ((w-wasi (cc/compile

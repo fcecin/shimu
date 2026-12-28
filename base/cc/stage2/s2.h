@@ -183,6 +183,8 @@ typedef struct S2Global {
   int     is_func;
   int     is_static;
   int     is_extern;
+  int     is_implicit; /* 1 = only calls without a prototype know this function */
+  int     tu_ended;    /* 1 = the translation unit that made this entry has ended */
   int     is_defined;  /* 0=decl only, 1=tentative/bss, 2=defined */
   int     is_bss;
   long    off;         /* offset in text (func), data, or bss */
@@ -486,6 +488,8 @@ S2Local *find_local(const char *name);
 void     reset_locals(void);
 
 long add_global(const char *name, S2Type *t, int is_static, int is_extern);
+long declare_func(const char *name, S2Type *t, int is_static, int is_extern);
+long declare_implicit_func(const char *name);
 long find_global(const char *name);
 long alloc_bss(long sz, long al);
 long intern_str(const char *s, long slen);
