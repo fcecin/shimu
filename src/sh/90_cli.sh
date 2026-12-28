@@ -61,8 +61,8 @@ vm_init() {
 # @doc-cli --bundle <script> <out> | Package script + runtime + active sandbox policy (--allow/--deny/--fs-root/--md) into a standalone executable.
 # @doc-cli -x <cmd> [args...] | Resolve and execute an installed Shimu command via cmd/resolve (base/cmd > ext/cmd > ~/.shimu/cmd).
 # @doc-cli --mcp <script> [--] [args...] | Evaluate script returning a tools map (or {tools,name,version}) and serve it as a JSON-RPC 2.0 MCP stdio server.
-# @doc-cli --cc [opts] <file.c|-> | Unified C compiler expert (auto C99 with --diagnose/--info/--cache + zero-GCC Stage-0 C0 compiler via --stage0/--target); installed as shimu-cc by --install.
-# @doc-cli --bootstrap [path] | Zero-GCC self-bootstrap: compile embedded Stage-1 C89 compiler via Stage-0, prove bit-exact triple-stage self-hosting fixpoint (gen2 == gen3), run live C89 smoke test, and install binary + freestanding sysroot.
+# @doc-cli --cc [opts] <file.c|-> | Unified C compiler expert (auto C99 with --diagnose/--info/--cache + zero-GCC embedded compilers: Stage-0 C0 via --stage0/--target, Stage-2 C99 subset via --stage2, and --stage2 --target wasm32 [--reactor] [--long64]); installed as shimu-cc by --install.
+# @doc-cli --bootstrap [path] | Zero-GCC self-bootstrap on a linux-x86_64 host: compile embedded Stage-1 C89 compiler via Stage-0 and embedded Stage-2 C99-subset compiler via Stage-1, prove the bit-exact self-hosting fixpoint of each (gen2 == gen3), run live C99 smoke test, and install shimu-stage2 + C99 sysroot (a different host gets only the linux-x86_64 Stage-1 compiler).
 # @doc-cli --install [--dry-run|--yes|--simple|--kernel-only] [dir] | Install shimu (+ native C99 binary + base/ext distro, copy-only, zero symlinks) via the embedded platform install expert.
 # @doc-cli --verify | Verify the built-in self-integrity checksum (cksum + SHA-256) of ./shimu and exit.
 # @doc-cli --spec [--brief|<ns>|--search <q>] | Emit the machine-readable self-describing JSON manifest (full, compact --brief index, scoped namespace, or substring --search).
@@ -92,8 +92,8 @@ print_usage() {
     "  --ipc-fds <r,w> Attach pre-opened parent-brokered IPC pipe fds (rfd,wfd >= 3) for core ipc/*" \
     "  --bundle <script> <out>   Bundle script + runtime into standalone exe (bakes --allow/--deny/--fs-root/--md; --pure-sh for sh bundle)" \
     "  --mcp <script> [--] [args...]  Run <script> (returning tools map or {tools,name,version}) as JSON-RPC 2.0 MCP stdio server" \
-    "  --cc [opts] <file.c|->  Unified C compiler expert (auto C99 + --diagnose/--cache + zero-GCC --stage0)" \
-    "  --bootstrap [path] Zero-GCC self-bootstrap: build & fixpoint-verify embedded Stage-1 C89 compiler + libc" \
+    "  --cc [opts] <file.c|->  Unified C compiler expert (auto C99 + --diagnose/--cache + zero-GCC --stage0/--stage2)" \
+    "  --bootstrap [path] Zero-GCC self-bootstrap (linux-x86_64): build & fixpoint-verify embedded Stage-1 C89 + Stage-2 C99" \
     "  --install [--dry-run|--yes|--simple|--kernel-only] [dir]" \
     "                  Install shimu (+ native C binary + base/ext distro, copy-only)" \
     "  --verify        Verify self-integrity checksum of the shimu script and exit" \

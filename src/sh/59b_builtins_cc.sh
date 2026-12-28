@@ -1,9 +1,9 @@
-# @doc-module Stage-0 Self-Bootstrapping C0 Compiler & Unified C99 Compiler Expert
-# @doc-desc Zero-dependency, zero-blob plain-text Stage-0 C0 compiler emitting static executables from pure core (cc/compile, cc/exec, self/bootstrap) plus unified in-process C99 compiler expert discovery and build frontend (cc/recon, cc/build).
+# @doc-module Stage-0 C0 Compiler, Zero-GCC Self-Bootstrap & Unified C99 Compiler Expert
+# @doc-desc Zero-dependency, zero-blob plain-text Stage-0 C0 compiler emitting static executables from pure core (cc/compile, cc/exec), the Stage-0 -> Stage-1 C89 -> Stage-2 C99-subset bootstrap on a Linux x86_64 host (self/bootstrap), plus unified in-process C99 compiler expert discovery and build frontend (cc/recon, cc/build).
 # @doc-c-peer src/c/29k_builtins_cc.c
 
-# @doc-group Zero-Dependency Stage-0 C Compiler & Unified C99 Expert
-# @doc-note Plain-text Stage-0 C0 compiler targeting static W^X Linux x86_64/arm64 ELF64, macOS arm64 Mach-O, Windows x86_64 PE, and WASM32 (cc/compile: core; cc/exec: exec+fs-write), plus unified in-process C99 Compiler Expert (cc/recon: core; cc/build: C99 with atomic recursive-#include cache or stage0:true zero-GCC build).
+# @doc-group Zero-Dependency C Compilers & Unified C99 Expert
+# @doc-note Plain-text Stage-0 C0 compiler targeting static W^X Linux x86_64/arm64 ELF64, macOS arm64 Mach-O, Windows x86_64 PE, and WASM32 (cc/compile: core; cc/exec: exec+fs-write). In the C and shimu.wasm runtimes, cc/compile with c99 true and target wasm32 selects the built-in Stage-2 compiler for a C99 subset: WASI Preview 1 commands, or zero-import reactors with preamble false. self/bootstrap (fs-write) builds and fixpoint-verifies the Stage-1 C89 and Stage-2 C99-subset compilers on a Linux x86_64 host. Unified in-process C99 Compiler Expert (cc/recon: core; cc/build: C99 with atomic recursive-#include cache, or stage0:true zero-GCC build).
 # @doc-fns cc/compile cc/exec cc/recon cc/build self/bootstrap
 # @doc-example (get (cc/exec "int main() { puts(\"hello from stage-0\"); return 0; }") "out")
 
@@ -2829,11 +2829,29 @@ cc_compile_to_win64_pe_sh() {
   RET=$_pe; return 0
 }
 
+cc_known_opts_sh() {
+  # cc_known_opts_sh <fn_name> <optm> : reject the first key that <fn_name> does not know.
+  # `cc_known_opts_c` is the C peer. The two key lists and the error text must be the same.
+  eval "_cko_n=\$VM_$2"; _cko_i=0
+  while [ "$_cko_i" -lt "$_cko_n" ]; do
+    eval "_cko_k=\$VMK_${2}_${_cko_i}"
+    case $_cko_k in
+    target|preamble|defines|c99|long64) ;;
+    args|stdin|stdin_bytes|cwd|env|timeout_ms)
+      if [ "$1" != "cc/exec" ]; then rerr "${1}: unknown option '${_cko_k}'"; return 1; fi ;;
+    *) rerr "${1}: unknown option '${_cko_k}'"; return 1 ;;
+    esac
+    _cko_i=$((_cko_i + 1))
+  done
+  return 0
+}
+
 cc_parse_opts_sh() {
-  # cc_parse_opts_sh <fn_name> <optm_or_0> -> CC_OPT_PRE=0|1, CC_OPT_DEF=mid|0, CC_OPT_TGT=linux-x86_64|linux-arm64|macos-arm64, CC_OPT_HAS_TGT=0|1
+  # cc_parse_opts_sh <fn_name> <optm_or_0> -> CC_OPT_PRE=0|1, CC_OPT_DEF=mid|0, CC_OPT_TGT=linux-x86_64|linux-arm64|macos-arm64|windows-x86_64|wasm32, CC_OPT_HAS_TGT=0|1, CC_OPT_C99=0|1, CC_OPT_L64=0|1
   _cpo_fn=$1; _cpo_m=$2
   CC_OPT_PRE=1; CC_OPT_DEF=0; CC_OPT_TGT="linux-x86_64"; CC_OPT_HAS_TGT=0; CC_OPT_C99=0; CC_OPT_L64=0
   [ "$_cpo_m" -eq 0 ] && return 0
+  cc_known_opts_sh "$_cpo_fn" "$_cpo_m" || return 1
   if mget "$_cpo_m" "target"; then
     req_t "$_cpo_fn" "$RET" "S" || return 1
     vget _cpo_tg "$RET"
@@ -2942,6 +2960,12 @@ call_builtin_cc() {
     if mget "$_v1" "stage0" && is_truthy "$RET"; then
       req_cap "fs-read" || return 1
       req_cap "fs-write" || return 1
+      # Stage-0 cannot do what these options ask for. Do not ignore them.
+      for _s0_k in c99 long64 reactor; do
+        if mget "$_v1" "$_s0_k" && is_truthy "$RET"; then
+          rerr "cc/build (stage0): option '${_s0_k}' needs Stage-2, but stage0 is true"; return 1
+        fi
+      done
       _s0_in=""
       if mget "$_v1" "src"; then
         vtype _s0_st "$RET"
@@ -3068,6 +3092,15 @@ call_builtin_cc() {
     _cc_om=0
     if [ "$_ac" -eq 2 ]; then lget _v2 "$_al" 1; rt "$_v2" M || return 1; _cc_om=$_v2; fi
     cc_parse_opts_sh "cc/compile" "$_cc_om" || return 1
+    # The first two errors are the same as in `src/c/29k_builtins_cc.c`. Only the third is for sh.
+    if [ "$CC_OPT_C99" -eq 1 ] && [ "$CC_OPT_TGT" != "wasm32" ]; then
+      rerr "cc/compile: c99 in-process mode is supported for target \"wasm32\" (use shimu-cc --stage2 for native C99)"
+      return 1
+    fi
+    if [ "$CC_OPT_L64" -eq 1 ] && [ "$CC_OPT_C99" -ne 1 ]; then
+      rerr "cc/compile: long64 option requires target \"wasm32\" with c99 true"
+      return 1
+    fi
     if [ "$CC_OPT_C99" -eq 1 ]; then
       rerr "cc/compile: c99 in-process wasm32 mode requires native C99 or shimu.wasm runtime"
       return 1
@@ -3113,6 +3146,10 @@ call_builtin_cc() {
       done
     fi
     cc_parse_opts_sh "cc/exec" "$_cc_om" || return 1
+    if [ "$CC_OPT_C99" -eq 1 ] || [ "$CC_OPT_L64" -eq 1 ]; then
+      rerr "cc/exec: c99/long64 in-process options are only supported on cc/compile with target \"wasm32\""
+      return 1
+    fi
     _cc_arch=""
     if command -v uname >/dev/null 2>&1; then _cc_arch=$(uname -m 2>/dev/null || true); fi
     _cc_htgt=""
@@ -3543,12 +3580,12 @@ do_self_bootstrap_sh() {
   if [ "$_bs_verb" -eq 1 ]; then
     _bs_vs="false"; [ "$_bs_ver" -eq 1 ] && _bs_vs="true"
     _bs_desc="Stage-1 C89 compiler (static W^X ELF64)"
-    [ "$_bs_s2fix" -eq 1 ] && _bs_desc="Stage-2 C99 compiler: linux-x86_64|linux-arm64|macos-arm64|windows-x86_64"
+    [ "$_bs_s2fix" -eq 1 ] && _bs_desc="Stage-2 C99-subset compiler: linux-x86_64|linux-arm64|macos-arm64|windows-x86_64|wasm32"
     printf '  installed : %s (%s bytes, %s, verified=%s, total=%s ms)\n' "$_bs_out" "$_bs_final_len" "$_bs_desc" "$_bs_vs" "$_bs_tot"
     printf '  sysroot   : %s (%s C99/POSIX/Win32 headers + Stage-1 C89 + s1_libc.c)\n' "$_bs_srout" "$_S2_HDR_N"
     printf '  invoke    : %s -I %s/include prog.c -o prog\n' "$_bs_out" "$_bs_srout"
     printf '              or: shimu --cc --stage2 prog.c -o prog\n'
-    printf '              cross: %s --target linux-arm64|macos-arm64|windows-x86_64 -I %s/include prog.c -o out\n' "$_bs_out" "$_bs_srout"
+    printf '              cross: %s --target linux-arm64|macos-arm64|windows-x86_64|wasm32 -I %s/include prog.c -o out\n' "$_bs_out" "$_bs_srout"
   fi
 
   mkm; _bs_m=$RET
@@ -3625,13 +3662,15 @@ cc_file_has_include_sh() {
 cc_wants_expert_sh() {
   # Sets RET: 0=Stage-0, 1=Expert C99/Stage-1 compile, 2=Expert diag (--no-c99), 3=Expert diag (c99), -1=C99 denied
   _cwe_s0=0; _cwe_s1=0; _cwe_diag=0; _cwe_exp=0; _cwe_tgt=0; _cwe_nopre=0; _cwe_stdin=0; _cwe_run=0
-  _cwe_nin=0; _cwe_fin=""
+  _cwe_nin=0; _cwe_fin=""; _cwe_tnm=""
   while [ $# -gt 0 ]; do
     case $1 in
     --) break ;;
     -h|--help|-v|--version) RET=0; return 0 ;;
     --stage0) _cwe_s0=1; shift ;;
-    --stage1|--stage2) _cwe_s1=1; shift ;;
+    # Only the embedded Stage-2 compiler has `--reactor` and `--long64`. The expert never sends them
+    # to a host compiler, so they do not need the c-compiler capability.
+    --stage1|--stage2|--reactor|--long64) _cwe_s1=1; shift ;;
     --run) _cwe_run=1; shift ;;
     --diagnose|--info) _cwe_diag=1; shift ;;
     --c99|--host|--ftlc|--no-ftlc|--cache=*|--cache-dir=*|--compiler=*|--fallback-lib=*|-c|-shared|-I?*|-L?*|-l?*)
@@ -3639,8 +3678,8 @@ cc_wants_expert_sh() {
     --cache|--cache-dir|--compiler|--fallback-lib|-I|-L|-l)
       _cwe_exp=1; shift; [ $# -gt 0 ] && shift ;;
     --target|-target)
-      _cwe_tgt=1; shift; [ $# -gt 0 ] && shift ;;
-    --target=*) _cwe_tgt=1; shift ;;
+      _cwe_tgt=1; shift; _cwe_tnm=${1-}; [ $# -gt 0 ] && shift ;;
+    --target=*) _cwe_tgt=1; _cwe_tnm=${1#--target=}; shift ;;
     --no-preamble|-nostdlib|-ffreestanding) _cwe_nopre=1; shift ;;
     -o|-D) shift; [ $# -gt 0 ] && shift ;;
     -) _cwe_stdin=1; _cwe_nin=$((_cwe_nin + 1)); shift ;;
@@ -3651,6 +3690,9 @@ cc_wants_expert_sh() {
       _cwe_nin=$((_cwe_nin + 1)); shift ;;
     esac
   done
+  # Only Stage-2 has the `wasm32-wasi` target. Examine the last `--target`, because the expert uses
+  # that one. A test of each `--target` lets a second one start a denied host compiler.
+  [ "$_cwe_tnm" = "wasm32-wasi" ] && _cwe_s1=1
   if [ "$_cwe_s0" -eq 1 ]; then RET=0; return 0; fi
   if [ "$_cwe_s1" -eq 1 ]; then RET=1; return 0; fi
   if [ "$_cwe_diag" -eq 1 ]; then
@@ -3721,12 +3763,14 @@ do_cli_cc_sh() {
         "  --ftlc / --no-ftlc  Force FTLC fast static compiler, or disable auto-FTLC fast path" \
         "  --stage0            Force built-in zero-GCC Stage-0 C0 compiler" \
         "  --stage1            Force embedded zero-GCC self-hosting Stage-1 C89 compiler + libc" \
-        "  --stage2            Force embedded zero-GCC self-hosting Stage-2 C99 compiler (4 targets)" \
+        "  --stage2            Force embedded zero-GCC self-hosting Stage-2 C99-subset compiler (5 targets incl. wasm32)" \
+        "  --reactor           Stage-2 wasm32: library module with zero imports (default: WASI Preview 1 command)" \
+        "  --long64            Stage-2 wasm32: 64-bit long (default: 32-bit long, ILP32)" \
         "  --cache <name>      Content-hashed C99 build cache (prints binary path)" \
         "  --compiler <bin>    Explicit C99 compiler override" \
         "  -o <out>            Output executable path (default: a.out)" \
         "  -I/-L/-l/-D/-O/-std Standard C99 include, library, define, opt, and standard flags" \
-        "  --target <target>   Stage-0: linux-x86_64 | linux-arm64 | macos-arm64 | windows-x86_64 | wasm32" \
+        "  --target <target>   linux-x86_64 | linux-arm64 | macos-arm64 | windows-x86_64 | wasm32 (built-in Stage-0 or Stage-2)" \
         "  --no-preamble       Stage-0: omit built-in zero-libc runtime (-nostdlib/-ffreestanding)" \
         "  --run               Compile and immediately execute on matching host" \
         "  -v, --version       Print compiler version and supported targets" \

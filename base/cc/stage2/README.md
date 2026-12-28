@@ -1,18 +1,99 @@
-# `base/cc/stage2` — Clean-Room Multi-Target Self-Hosting C99 Compiler
+# `base/cc/stage2` — Clean-Room Self-Hosting Compiler for a C99 Subset
 
-Our clean-room Stage-2 C99 compiler and direct native executable linker, written
-in strict portable C89 so `shimu`'s embedded Stage-1 C89 compiler compiles it
-with zero host `gcc`, `clang`, `as`, `ld`, `crt1.o`, `/usr/include`, or internet.
+Stage-2 compiles a C99 subset and links the result itself, for four native
+targets and for WebAssembly. Its own source is strict portable C89, so the
+embedded Stage-1 C89 compiler of `shimu` can compile it with no host `gcc`,
+`clang`, `as`, `ld`, `crt1.o`, `/usr/include` or internet.
+
+## The C99 Subset
+
+- **Types:** `_Bool`, `char` to `long long`, `float`, `double`, pointers,
+  multi-dimensional arrays, function pointers, enums, typedefs, structs, unions,
+  anonymous members, bitfields and `#pragma pack`.
+- **Declarations:** declarations between statements and in `for (...)`, local
+  `static`, compound literals, designated initializers (`.field`, `[index]`) and
+  initializers without the inner braces.
+- **Statements:** all statements of C99, with `goto` and nested `switch`.
+- **Functions:** variadic functions with `va_start`, `va_arg`, `va_copy` and
+  `va_end`.
+- **Preprocessor:** `#include`, `#define` with parameters, `__VA_ARGS__`, `#`,
+  `##` and `#if` with 64-bit arithmetic.
+
+Stage-2 does not have:
+
+- a function that takes or returns a struct or a union by value. Use a pointer.
+  An assignment between two structs works.
+- variable-length arrays and `_Complex`.
+- a `long double` that is larger than `double`.
+- float arithmetic or the address of an element or a member (`&a[3]`, `&s.f`) in
+  a static initializer, and nested designators (`.a.b = 1`).
+- the `#line` directive. The preprocessor ignores it, and also each unknown
+  directive.
+
+The compiler stops at the first error and prints the file, the line and a
+message. It does not check the number of arguments in a call.
+
+`long` has 64 bits on Linux and macOS, and 32 bits on Windows and `wasm32`. The
+option `--long64` gives `wasm32` a 64-bit `long`.
 
 ## Bootstrap Chain
 
 ```text
 shimu (Stage-0 C0 compiler, pure POSIX sh or C)
-  -> Stage-1 C89 compiler (base/cc/stage1/, bit-exact SHA-256 fixpoint)
-    -> Stage-2 C99 compiler (base/cc/stage2/, bit-exact SHA-256 fixpoint)
-      -> compiles 34,680-line shimu.c -> native shimu-native (dynamic libc.so.6)
-      -> cross-emits linux-x86_64, linux-arm64, macos-arm64, windows-x86_64
+  -> Stage-1 C89 compiler (base/cc/stage1/, s1_gen2 == s1_gen3)
+    -> Stage-2 (base/cc/stage2/, s2_gen2 == s2_gen3)
+      -> native output: linux-x86_64, linux-arm64, macos-arm64, windows-x86_64
+      -> wasm32 output: WASI Preview 1 command or zero-import reactor
 ```
+
+`shimu --bootstrap` runs this chain on Linux x86_64 and installs `shimu-stage2`.
+A host `cc` can also compile `stage2.c`. CI does that on Linux arm64, macOS arm64
+and Windows x86_64, and there Stage-2 compiles itself two times to the same bytes.
+
+[`test_stage2.shimu`](test_stage2.shimu) runs on Linux x86_64 and tests the
+result:
+
+- Stage-2 compiles all of `shimu.c`, and the new `shimu-native` runs.
+- Stage-2 compiles itself to a module `W1`. In Node, `W1` compiles the same source
+  to `W2`, and `W2` compiles it to `W3`. The three modules have the same bytes.
+
+## WebAssembly
+
+`--target wasm32` writes one of two kinds of module.
+
+- **WASI Preview 1 command (default):** it exports `_start` and `memory`, and it
+  imports only the `wasi_snapshot_preview1` functions that it uses. The runtime
+  has `printf`, files, `malloc` and `exit`.
+- **Reactor (`--reactor`, or `"preamble" false` in `cc/compile`):** a library
+  module with zero imports. It exports `memory` and the C functions. A function
+  that is `static` or variadic, has more than 8 parameters or has a name with a
+  leading `_` is not in the exports. The runtime has the memory and string
+  functions, `malloc`, `qsort`, `strtol` and `snprintf`, and no files.
+
+The static data and the 256 KiB stack of a reactor must fit in 8 MiB, and its
+memory stops at 16 MiB. `malloc` can grow the memory, so a JavaScript host must
+read `memory.buffer` again after a call.
+
+In `printf` and `snprintf` of this runtime, `%e` and `%g` print the same text as
+`%f`. A value of 1e18 or more prints with an exponent.
+
+`fabs`, `ceil`, `floor`, `trunc` and `sqrt` compile to the hardware opcodes
+`f64.abs`, `f64.ceil`, `f64.floor`, `f64.trunc` and `f64.sqrt`. `fmod`, `sin`,
+`cos`, `tan`, `atan` and `atan2` are software. The other functions of `<math.h>`,
+such as `pow` and `exp`, have no `wasm32` version, and a call to one is an error.
+
+`build.sh` puts this backend into `shimu.c` too, so `shimu-native` and
+`dist/shimu.wasm` compile C99 in the process:
+
+```text
+(cc/compile src (map "target" "wasm32" "c99" true))                     WASI command
+(cc/compile src (map "target" "wasm32" "c99" true "preamble" false))    reactor
+```
+
+Here the compiler cannot open files. It has only its built-in headers, which are
+`inttypes.h`, `limits.h`, `math.h`, `stdarg.h`, `stdbool.h`, `stddef.h`,
+`stdint.h`, `stdio.h`, `stdlib.h` and `string.h`. The limits are 512 KiB of
+source, 4 MiB of output and 64 MiB of memory for the compiler.
 
 ## Architecture
 
@@ -23,7 +104,7 @@ shimu (Stage-0 C0 compiler, pure POSIX sh or C)
 - **`s2_lex.c`**: C99 lexer + software IEEE-754 float/double literal parser.
 - **`s2_type.c`**: C99 type system (structs, unions, anonymous nested aggregates,
   bitfields, `#pragma pack`, enums, typedefs, multi-dim arrays, function pointers,
-  LP64 for Linux/macOS and LLP64 for Windows x64).
+  LP64 for Linux/macOS, LLP64 for Windows x64 and ILP32 for `wasm32`).
 - **`s2_parse.c`**: Recursive-descent C99 parser -> stack-machine IR (`for (type ...)`,
   mixed decls, compound literals, designated `.field` and `[idx]` initializers,
   `switch`, `do/while`, `goto`, local `static`, `sizeof`, `offsetof`, variadics).
@@ -38,6 +119,14 @@ shimu (Stage-0 C0 compiler, pure POSIX sh or C)
 - **`s2_pe.c`**: Direct Windows `windows-x86_64` PE32+ `.exe` emitter with
   automatic multi-DLL Import Directory (`KERNEL32.dll`, `msvcrt.dll`, `USER32.dll`,
   `GDI32.dll`, `WS2_32.dll`, `ADVAPI32.dll` — zero MSVC/MinGW/link.exe).
-- **`sysroot/`**: Compact, ABI-exact clean C99/POSIX/Win32 headers (zero GNU
+- **`s2_wasm.c`**: `wasm32` backend and module writer. Each C function has the
+  type `() -> (i64)` inside the module, with its arguments on a stack in linear
+  memory. An exported function gets a wrapper with `i32`, `f32` and `f64`.
+- **`s2_wasi_rt.c`**: Built-in headers and C runtime for `wasm32`, as C source
+  text. The core part has zero imports and serves both kinds of module. The WASI
+  part (files, `printf`, start code) is only for a command.
+- **`s2_main.c`**: Command line, memory limits, relocations, and the search for the
+  functions that the program can reach.
+- **`sysroot/`**: 40 compact, ABI-exact clean C99/POSIX/Win32 headers (zero GNU
   header extensions; lets Stage-2 compile `shimu.c` even without `/usr/include`).
 - **`stage2.c`**: Unity entry point compiling in one shot under Stage-1, Stage-2, or `cc`.

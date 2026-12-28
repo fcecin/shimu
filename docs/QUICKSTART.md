@@ -95,8 +95,10 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
   `./shimu --cc file.c` (or `shimu-cc`), with `--diagnose`, `--cache`, `--ftlc`/`--no-ftlc`, and zero-GCC `--stage0` / `--stage1` / `--stage2`. Implementation: `src/tools/cc_expert.shimu`.
 - **Compile/execute C or inspect toolchains from inside a `.shimu` script:**
   `cc/recon`, `cc/compile`, `cc/build`, `cc/exec`, `c/run`. Reference: `examples/demos/signed_c_runner.shimu`, `examples/demos/bootstrap_compiler.shimu`.
-- **Bootstrap the zero-GCC Stage-1 C89 -> Stage-2 C99 self-hosting compiler chain:**
-  `./shimu --bootstrap [out_path]` (6-stage zero-GCC proof: Stage-0 -> Stage-1 C89 fixpoint -> Stage-2 C99 + direct ELF64/Mach-O/PE32+ linkers fixpoint + live C99 smoke + 40-header cross-OS sysroot from `base/cc/stage1/` + `base/cc/stage2/`; also usable via `shimu --cc --stage2` / `--stage1`).
+- **Bootstrap the zero-GCC Stage-1 C89 -> Stage-2 C99-subset self-hosting compiler chain:**
+  `./shimu --bootstrap [out_path]` on Linux x86_64 (6-stage zero-GCC proof: Stage-0 -> Stage-1 C89 fixpoint -> Stage-2 fixpoint, with direct ELF64/Mach-O/PE32+/WASM32 linkers + live C99 smoke + 40-header cross-OS sysroot from `base/cc/stage1/` + `base/cc/stage2/`; also usable via `shimu --cc --stage2` / `--stage1`). A different host gets only the Linux x86_64 Stage-1 compiler. The C99 subset has no structs by value and no variable-length arrays (`base/cc/stage2/README.md`).
+- **Compile C to WebAssembly without Emscripten:**
+  `./shimu --cc --stage2 --target wasm32 prog.c -o prog.wasm` (WASI Preview 1 command) or add `--reactor` for a library module with zero imports. From a script in the native C or `dist/shimu.wasm` runtime: `(cc/compile src (map "target" "wasm32" "c99" true "preamble" false))` returns the bytes of a zero-import module.
 - **Benchmark or target native C0 / WASM32:**
   `examples/apps/c0_native_bench.shimu`; WASM32/WASI execution in Browser Studio via `wasm/load`, `wasm/call`, `wasi/run-bytes` (`src/web/01_engine.js`).
 
@@ -152,7 +154,7 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
 ## 9. Developing `shimu` Itself
 
 - **Source layout:**
-  `src/sh/*.sh` (POSIX `sh` VM & builtins), `src/c/*.c` (C99 VM & builtins), `base/cc/stage1/` (embedded self-hosting Stage-1 C89 compiler + freestanding libc/sysroot), `src/win/shimu_win.ps1` (Windows `.cmd`/C#), `src/web/{01_engine.js,02_studio.html}` (Browser Studio). **Never hand-edit `shimu.cmd`** — edit `src/` and run `./build.sh`.
+  `src/sh/*.sh` (POSIX `sh` VM & builtins), `src/c/*.c` (C99 VM & builtins), `base/cc/stage1/` (embedded self-hosting Stage-1 C89 compiler + freestanding libc/sysroot), `base/cc/stage2/` (embedded Stage-2 C99-subset compiler + sysroot), `src/win/shimu_win.ps1` (Windows `.cmd`/C#), `src/web/{01_engine.js,02_studio.html}` (Browser Studio). **Never hand-edit `shimu.cmd`** — edit `src/` and run `./build.sh`.
 - **Add or change a builtin:**
   1. Implement in both `src/c/` and `src/sh/` (and `src/web/01_engine.js` if in a Tier-1 namespace).
   2. Document identically in `src/c/10_caps.c` and `src/sh/30_caps.sh` (including all option-map keys!).

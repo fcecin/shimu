@@ -14,6 +14,8 @@
 ;     already-installed ext/ compilers (source-bootstrapped tcc > zig cc).
 ;   - Unified flag translation across GCC/Clang/TCC/Zig-CC/MSVC + atomic
 ;     recursive-#include content-hashed build cache (`--cache <name>`).
+;   - A host compiler emits code only for the host. Each other `--target`
+;     (wasm32 is always one) goes to the embedded Stage-2 compiler.
 ; ============================================================================
 
 (defn ccx-slash (p)
@@ -970,10 +972,84 @@
         (when (not (nil? tmp-obj-dir))
           (try (when (fs/exists? tmp-obj-dir) (fs/rm tmp-obj-dir)) (catch _ nil)))))))
 
+; ---- Target & Backend Selection --------------------------------------------
+
+; `build.sh` writes the build id of the amalgam here. A source checkout keeps the placeholder.
+(def CCX_BUILD_ID "@@SHIMU_BUILD_ID@@")
+(def CCX_TARGETS (list "linux-x86_64" "linux-arm64" "macos-arm64" "windows-x86_64" "wasm32"))
+(def CCX_STAGE2_FLAGS (list "--reactor" "--no-preamble" "--long64" "--static"))
+
+; The version and the build id of this shimu. Each cache path uses them, because a different build
+; of shimu can contain a different Stage-2 compiler.
+(defn ccx-build-tag ()
+  (ccx-safe-name (str (sys/version) "-" (if (str/starts-with? CCX_BUILD_ID "@") "src" CCX_BUILD_ID))))
+
+; The target name of a host, or "" when the embedded compilers cannot emit code for it.
+(defn ccx-host-target (os arch)
+  (cond
+    ((and (= os "linux") (= arch "x86_64"))   "linux-x86_64")
+    ((and (= os "linux") (= arch "arm64"))    "linux-arm64")
+    ((and (= os "macos") (= arch "arm64"))    "macos-arm64")
+    ((and (= os "windows") (= arch "x86_64")) "windows-x86_64")
+    (else "")))
+
+; The target of `o`: "" for the host, or a name from CCX_TARGETS. `wasm32-wasi` is a second name for
+; `wasm32`, because a wasm32 output is a WASI command unless `o` asks for a reactor.
+(defn ccx-target (o)
+  (let ((tg (get o "target" "")))
+    (cond
+      ((or (nil? tg) (= tg "")) "")
+      ((= tg "wasm32-wasi") "wasm32")
+      ((list/contains? CCX_TARGETS tg) tg)
+      (else (error (str "shimu --cc: unsupported target '" tg "' (supported: " (str/join CCX_TARGETS ", ") ")"))))))
+
+(defn ccx-flag? (o names)
+  (list/any? (fn (f) (list/contains? names f)) (get o "flags" (list))))
+
+; True when a wasm32 output is a library module with no start code and no imports.
+(defn ccx-reactor? (o)
+  (if (or (get o "reactor" false)
+          (= (get o "preamble" true) false)
+          (ccx-flag? o (list "--reactor" "--no-preamble" "-nostdlib" "-ffreestanding")))
+    true false))
+
+(defn ccx-long64? (o)
+  (if (or (get o "long64" false) (ccx-flag? o (list "--long64"))) true false))
+
+(defn ccx-static? (o)
+  (if (or (get o "static" false) (ccx-flag? o (list "--static" "-static"))) true false))
+
+; Select the compiler for `o`: "stage2", "stage1" or "host". A host compiler never sees `target`, so
+; its output is correct only for the target of the host. Each other target goes to Stage-2.
+(defn ccx-backend (o host-tgt)
+  (let ((explicit (get o "compiler" ""))
+        (tgt (ccx-target o))
+        (cross (not (or (= tgt "") (= tgt host-tgt)))))
+    (when (and (not (= tgt "wasm32"))
+               (or (get o "reactor" false) (ccx-long64? o) (ccx-flag? o (list "--reactor"))))
+      (error "shimu --cc: --reactor and --long64 need --target wasm32"))
+    (cond
+      ((or (get o "stage2" false) (= explicit "stage2")) "stage2")
+      ((or (get o "stage1" false) (= explicit "stage1"))
+       (when (not (or (= tgt "") (= tgt "linux-x86_64")))
+         (error (str "shimu --cc --stage1: emits only linux-x86_64 (target: " tgt "); use --stage2")))
+       "stage1")
+      ((not cross) "host")
+      ((= explicit "") "stage2")
+      (else
+       (error (str "shimu --cc: the host compiler '" explicit "' cannot emit the target '" tgt
+                   "'; remove the compiler option to use the embedded Stage-2 compiler"))))))
+
+(defn ccx-default-out (tgt)
+  (cond
+    ((= tgt "wasm32") "a.wasm")
+    ((or (= tgt "windows-x86_64") (and (= tgt "") (= (sys/os) "windows"))) "a.exe")
+    (else "a.out")))
+
 ; ---- Embedded Self-Hosting Stage-1 C89 & Stage-2 C99 Backends (zero GCC) ----
 
 (defn ccx-ensure-stage2! (cdir)
-  (let ((sdir (path/join cdir "stage2_selfhost"))
+  (let ((sdir (path/join cdir (str "stage2_selfhost_" (ccx-build-tag))))
         (s2bin (path/join sdir "shimu-stage2"))
         (sr    (str s2bin ".sysroot"))
         (s2inc (path/join sr "include"))
@@ -1037,20 +1113,23 @@
     (error "shimu --cc --stage2: produces standalone executables directly (no -shared)"))
   (when (get o "compile_only" false)
     (error "shimu --cc --stage2: produces standalone executables directly (no -c object mode)"))
+  ; Stage-2 has no use for flags such as `-Wall`. But a misspelled `--` option must not be silent.
+  (for (fl (get o "flags" (list)))
+    (when (and (str? fl) (str/starts-with? fl "--") (not (list/contains? CCX_STAGE2_FLAGS fl)))
+      (error (str "shimu --cc --stage2: unknown option '" fl "'"))))
   (for (sf files)
     (when (not (fs/file? sf))
       (error (str "shimu --cc --stage2: input file not found: " sf))))
-  (let ((tgt (get o "target" ""))
-        (flgs (get o "flags" (list)))
+  (let ((tgt (ccx-target o))
         (inc-dirs (get o "include_dirs" (list)))
-        (is-reactor (or (get o "reactor" false)
-                        (list/any? (fn (f) (or (= f "--reactor") (= f "--no-preamble")
-                                               (= f "-nostdlib") (= f "-ffreestanding"))) flgs)))
-        (is-long64 (or (get o "long64" false)
-                       (list/any? (fn (f) (= f "--long64")) flgs)))
+        (is-reactor (ccx-reactor? o))
+        (is-long64 (ccx-long64? o))
         (pdir (path/dirname final-out))
         (tmp-out (str final-out ".tmp." (sys/pid))))
-    (when (and (= tgt "wasm32") (= (len files) 1) (= (len inc-dirs) 0) (not (= (sys/runtime) "sh")))
+    ; The in-process compiler cannot open files. Use it only for one source file with no `-I`
+    ; directory and no local `#include` file.
+    (when (and (= tgt "wasm32") (= (len files) 1) (= (len inc-dirs) 0) (not (= (sys/runtime) "sh"))
+               (= (len (ccx-collect-includes files inc-dirs)) 1))
       (let ((dmap (map)))
         (for (d (ccx-norm-defines (get o "defines" (list))))
           (let ((eq (str/index-of d "=")))
@@ -1073,14 +1152,14 @@
               (try (when (fs/exists? tmp-out) (fs/rm tmp-out)) (catch _ nil)))))))
     (when (or (not (= (sys/os) "linux")) (not (= (sys/arch) "x86_64")))
       (error (str "shimu --cc --stage2: embedded Stage-2 C99 bootstrap host requires linux/x86_64 (host: "
-                  (sys/os) "/" (sys/arch) "; single-file --target wasm32 works on all hosts)")))
+                  (sys/os) "/" (sys/arch) "; the native shimu runtime compiles --target wasm32 on each host when the program is one file with no -I and no local #include)")))
     (let ((eg (fn (k df) (try (env/get k df) (catch _ df))))
           (home (eg "HOME" (eg "USERPROFILE" "")))
           (cdir (let ((d (get o "cache_dir" "")))
                   (if (> (str/len d) 0) d (ccx-default-cache-dir (sys/os) home eg))))
           (s2 (ccx-ensure-stage2! cdir))
-          (is-stat (or (get o "static" false)
-                       (list/any? (fn (f) (or (= f "--static") (= f "-static"))) flgs)))
+          ; A wasm32 module is always static, and `s1_libc.c` is only for Linux.
+          (is-stat (and (not (= tgt "wasm32")) (ccx-static? o)))
           (av (list (get s2 "bin"))))
       (when (> (str/len tgt) 0)
         (set! av (push av "--target"))
@@ -1124,13 +1203,15 @@
   (when (not (sys/cap? "exec"))     (error "capability denied: exec"))
   (when (not (sys/cap? "fs-read"))  (error "capability denied: fs-read"))
   (when (not (sys/cap? "fs-write")) (error "capability denied: fs-write"))
-  (let ((o (if (map? opts) opts (map)))
+  (let ((o0 (if (map? opts) opts (map)))
+        (o (assoc o0 "target" (ccx-target o0)))
         (files (if (list? srcs) srcs (list srcs)))
-        (explicit (get o "compiler" "")))
+        (explicit (get o "compiler" ""))
+        (backend (ccx-backend o (ccx-host-target (sys/os) (sys/arch)))))
     (cond
-      ((or (get o "stage2" false) (= explicit "stage2"))
+      ((= backend "stage2")
        (ccx-compile-stage2 files (ccx-slash out) o))
-      ((or (get o "stage1" false) (= explicit "stage1"))
+      ((= backend "stage1")
        (ccx-compile-stage1 files (ccx-slash out) o))
       (else
        (let ((rec (if (and (> (len recon-opt) 0) (map? (nth recon-opt 0)))
@@ -1189,9 +1270,14 @@
         (comp-only (get o "compile_only" false))
         (is-shared (get o "shared" false))
         (hlabels (get o "_hash_labels" (map)))
-        (hparts (list (get comp "kind") (get comp "path") (get comp "version" "")
+        ; Each option that changes the output must be in this key. The build tag is in it because a
+        ; new shimu can have a new Stage-2 compiler or a new translation of the flags.
+        (hparts (list (ccx-build-tag)
+                      (get comp "kind") (get comp "path") (get comp "version" "")
                       os-tag arch
                       (json/encode (map "std" (get o "std" "c99") "opt" (get o "opt" "-O2")
+                                        "target" (ccx-target o) "reactor" (ccx-reactor? o)
+                                        "long64" (ccx-long64? o) "static" (ccx-static? o)
                                         "include_dirs" inc "lib_dirs" (get o "lib_dirs" (list))
                                         "compile_only" comp-only "shared" is-shared
                                         "defs" (ccx-norm-defines (get o "defines" (list))) "libs" (get o "libs" (list))
@@ -1204,11 +1290,17 @@
       (path/join cdir (str safe-nm "_" os-tag "_" (get comp "kind") "_" h ext)))))
 
 (defn ccx/compile-cached (name srcs opts)
-  (let ((o (if (map? opts) opts (map)))
+  (let ((o0 (if (map? opts) opts (map)))
+        (o (assoc o0 "target" (ccx-target o0)))
         (files (if (list? srcs) srcs (list srcs)))
-        (explicit (get o "compiler" "")))
+        (explicit (get o "compiler" ""))
+        (backend (ccx-backend o (ccx-host-target (sys/os) (sys/arch)))))
+    ; The cache key has no entry for a missing file, so an old binary can hide it. Examine it here.
+    (for (sf files)
+      (when (not (fs/file? sf))
+        (error (str "shimu --cc: input file not found: " sf))))
     (cond
-      ((or (get o "stage2" false) (= explicit "stage2"))
+      ((= backend "stage2")
        (let ((inc (get o "include_dirs" (list)))
              (watch (get o "watch_files" (list)))
              (all-files (ccx-collect-includes (concat files watch) inc))
@@ -1224,7 +1316,7 @@
          (when (not (fs/file? s2-bin))
            (ccx-compile-stage2 files s2-bin o))
          s2-bin))
-      ((or (get o "stage1" false) (= explicit "stage1"))
+      ((= backend "stage1")
        (let ((inc (get o "include_dirs" (list)))
              (watch (get o "watch_files" (list)))
              (all-files (ccx-collect-includes (concat files watch) inc))
@@ -1249,9 +1341,6 @@
              (return (ccx/compile-cached name srcs (assoc o "stage2" true)))
              (error (str "shimu --cc: no ready C99 compiler found.\n  "
                          (str/join (get rec "hints" (list)) "\n  ")))))
-        (for (sf files)
-          (when (not (fs/file? sf))
-            (error (str "shimu --cc: input file not found: " sf))))
         (let ((inc (get o "include_dirs" (list)))
               (watch (get o "watch_files" (list)))
               (all-files (ccx-collect-includes (concat files watch) inc))
@@ -1316,7 +1405,7 @@
       (ccx/compile-cached cache-nm srcs o)
       (let ((target (if (> (str/len out-p) 0) out-p
                       (if (get o "compile_only" false) (str (path/stem (nth srcs 0)) ".o")
-                        (if (= (sys/os) "windows") "a.exe" "a.out")))))
+                        (ccx-default-out (ccx-target o))))))
         (ccx/compile srcs target o)))))
 
 ; ---- Human Report Printer --------------------------------------------------
@@ -1335,7 +1424,8 @@
       (println (str "  FTLC fastpath: " (get ftlc "detail") " [" (get ftlc "source") ", auto try-first w/ cc fallback; --no-ftlc to bypass]")))
     (println "  Built-in C0  : shimu-cc --stage0 (always available: linux-x86_64, linux-arm64, macos-arm64, windows-x86_64, wasm32)")
     (println "  Built-in C89 : shimu-cc --stage1 (embedded self-hosting C89 + freestanding libc)")
-    (println "  Built-in C99 : shimu-cc --stage2 (embedded self-hosting C99 + ELF64/Mach-O/PE32+/WASM32 linkers; run 'shimu --bootstrap')")
+    (println "  Built-in C99 : shimu-cc --stage2 (embedded self-hosting C99-subset compiler + ELF64/Mach-O/PE32+/WASM32 linkers; run 'shimu --bootstrap')")
+    (println "  WASM32       : shimu-cc --stage2 --target wasm32 (WASI Preview 1 command; --reactor: library module with zero imports; --long64: 64-bit long)")
     (when (> (len cands) 0)
       (println (str "  Discovered (" (len cands) "):"))
       (for (c cands)
@@ -1354,7 +1444,7 @@
 
 (defn ccx/main (argv)
   (let ((mode "compile") (json-out false) (allow-c99 true) (do-run false) (no-ftlc false)
-        (use-stage1 false) (use-stage2 false) (target-ov "")
+        (use-stage1 false) (use-stage2 false) (target-ov "") (reactor false) (long64 false)
         (out-path "") (cache-name "") (cache-dir "") (compiler-ov "") (fallback-lib "")
         (std "c99") (opt "-O2") (comp-only false) (shared false)
         (srcs (list)) (inc (list)) (ldir (list)) (libs (list)) (defs (list)) (flgs (list))
@@ -1374,6 +1464,8 @@
               ((= a "--no-ftlc")  (set! no-ftlc true) (set! i (+ i 1)))
               ((= a "--stage1")   (set! use-stage1 true) (set! i (+ i 1)))
               ((= a "--stage2")   (set! use-stage2 true) (set! i (+ i 1)))
+              ((= a "--reactor")  (set! reactor true) (set! i (+ i 1)))
+              ((= a "--long64")   (set! long64 true) (set! i (+ i 1)))
               ((or (= a "--target") (= a "-target"))
                (when (>= (+ i 1) n) (error "shimu --cc: --target requires a target name"))
                (set! target-ov (nth argv (+ i 1))) (set! i (+ i 2)))
@@ -1466,7 +1558,11 @@
            (when (= (len srcs) 0)
              (error "shimu --cc: no input files"))
            (let ((ephemeral-stdin (and (> (len stdin-tmps) 0) (= cache-name "")))
+                 (tgt (ccx-target (map "target" target-ov)))
                  (eff-cdir cache-dir))
+             (when (and do-run (not (= tgt "")) (not (= tgt (ccx-host-target (sys/os) (sys/arch)))))
+               (error (str "shimu --cc: --run cannot run the target '" tgt "' on this host"
+                           (if (= tgt "wasm32") "; compile it with -o and use a WASI host, for example node or wasmtime" ""))))
              (when (and do-run (= eff-cdir "") (not ephemeral-stdin))
                (let ((eg (fn (k df) (try (env/get k df) (catch _ df))))
                      (xdg (eg "XDG_CACHE_HOME" ""))
@@ -1477,7 +1573,8 @@
              (let ((copts (map "include_dirs" inc "lib_dirs" ldir "libs" libs "defines" defs
                                "flags" flgs "std" std "opt" opt "compile_only" comp-only
                                "shared" shared "compiler" compiler-ov "no_ftlc" no-ftlc
-                               "stage1" use-stage1 "stage2" use-stage2 "target" target-ov "cache_dir" eff-cdir
+                               "stage1" use-stage1 "stage2" use-stage2 "target" tgt "cache_dir" eff-cdir
+                               "reactor" reactor "long64" long64
                                "fallback_lib" fallback-lib "_hash_labels" stdin-labels)))
                (cond
                  (do-run
@@ -1505,8 +1602,7 @@
                  (else
                   (let ((target-out (if (> (str/len out-path) 0) out-path
                                       (if comp-only (str (path/stem (nth srcs 0)) ".o")
-                                        (if (= target-ov "wasm32") "a.wasm"
-                                          (if (= (sys/os) "windows") "a.exe" "a.out")))))
+                                        (ccx-default-out tgt))))
                         (final-out (ccx/compile srcs target-out copts)))
                     (when json-out
                       (println (json/encode (map "ok" true "path" final-out))))

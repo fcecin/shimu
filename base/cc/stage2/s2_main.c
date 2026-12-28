@@ -89,6 +89,19 @@ int s2_long_size(void) {
 }
 
 static unsigned char S2_ERR_SCRATCH[4096];
+static char          S2_ERR_EMPTY[1];
+
+#ifdef S2_EMBEDDED
+/* One in-process compile gets 64 MiB, block headers included. The last 1 MiB is
+ * for the error path. A parser that unwinds after an error then still gets real
+ * blocks, and not the shared scratch block. */
+#define S2_MEM_CAP     ((s2_u64)67108864UL)
+#define S2_MEM_RESERVE ((s2_u64)1048576UL)
+
+static int s2_over_cap(s2_u64 total) {
+  return total > (G_HAD_ERR ? S2_MEM_CAP : S2_MEM_CAP - S2_MEM_RESERVE);
+}
+#endif
 
 void *s2_alloc(long sz) {
   S2AllocHdr *h;
@@ -98,7 +111,7 @@ void *s2_alloc(long sz) {
   }
   if (sz <= 0) sz = 1;
 #ifdef S2_EMBEDDED
-  if (G_HAD_ERR || G_ALLOC_TOTAL + (s2_u64)sz > (s2_u64)67108864UL) {
+  if (s2_over_cap(G_ALLOC_TOTAL + (s2_u64)sizeof(S2AllocHdr) + (s2_u64)sz)) {
     s2_die("compiler memory limit exceeded");
     if (sz <= (long)sizeof(S2_ERR_SCRATCH)) {
       memset(S2_ERR_SCRATCH, 0, (size_t)sz);
@@ -121,14 +134,14 @@ void *s2_alloc(long sz) {
   h->sz = (s2_u64)sz;
   if (G_ALLOC_HEAD) G_ALLOC_HEAD->prev = h;
   G_ALLOC_HEAD = h;
-  G_ALLOC_TOTAL += (s2_u64)sz;
+  G_ALLOC_TOTAL += (s2_u64)sizeof(S2AllocHdr) + (s2_u64)sz;
   return (void *)(h + 1);
 }
 
 void *s2_realloc(void *p, long sz) {
   S2AllocHdr *oh, *nh;
   s2_u64 old_sz;
-  if (p == (void *)S2_ERR_SCRATCH) return NULL;
+  if (p == (void *)S2_ERR_SCRATCH || p == (void *)S2_ERR_EMPTY) return NULL;
   if (!p) {
     void *r = s2_alloc(sz);
     return (r == (void *)S2_ERR_SCRATCH) ? NULL : r;
@@ -141,7 +154,7 @@ void *s2_realloc(void *p, long sz) {
   oh = ((S2AllocHdr *)p) - 1;
   old_sz = oh->sz;
 #ifdef S2_EMBEDDED
-  if (G_HAD_ERR || G_ALLOC_TOTAL - old_sz + (s2_u64)sz > (s2_u64)67108864UL) {
+  if (s2_over_cap(G_ALLOC_TOTAL - old_sz + (s2_u64)sz)) {
     s2_die("compiler memory limit exceeded");
     return NULL;
   }
@@ -170,12 +183,14 @@ void *s2_realloc(void *p, long sz) {
 
 void s2_free(void *p) {
   S2AllocHdr *h;
-  if (!p || p == (void *)S2_ERR_SCRATCH) return;
+  s2_u64 used;
+  if (!p || p == (void *)S2_ERR_SCRATCH || p == (void *)S2_ERR_EMPTY) return;
   h = ((S2AllocHdr *)p) - 1;
   if (h->prev) h->prev->next = h->next;
   else G_ALLOC_HEAD = h->next;
   if (h->next) h->next->prev = h->prev;
-  if (G_ALLOC_TOTAL >= h->sz) G_ALLOC_TOTAL -= h->sz;
+  used = (s2_u64)sizeof(S2AllocHdr) + h->sz;
+  if (G_ALLOC_TOTAL >= used) G_ALLOC_TOTAL -= used;
   else G_ALLOC_TOTAL = 0;
   free(h);
 }
@@ -220,13 +235,14 @@ void s2_reset_state(void) {
   pp_init();
 }
 
+/* On failure both copies give `S2_ERR_EMPTY`, which s2_free() ignores. */
 char *s2_strdup(const char *s) {
   long n;
   char *r;
-  if (!s || G_HAD_ERR) return (char *)"";
+  if (!s) return S2_ERR_EMPTY;
   n = (long)strlen(s);
   r = (char *)s2_alloc(n + 1);
-  if (!r || r == (char *)S2_ERR_SCRATCH) return (char *)"";
+  if (!r || r == (char *)S2_ERR_SCRATCH) return S2_ERR_EMPTY;
   memcpy(r, s, (size_t)n);
   r[n] = '\0';
   return r;
@@ -234,10 +250,10 @@ char *s2_strdup(const char *s) {
 
 char *s2_strndup(const char *s, long n) {
   char *r;
-  if (!s || G_HAD_ERR) return (char *)"";
+  if (!s) return S2_ERR_EMPTY;
   if (n < 0) n = 0;
   r = (char *)s2_alloc(n + 1);
-  if (!r || r == (char *)S2_ERR_SCRATCH) return (char *)"";
+  if (!r || r == (char *)S2_ERR_SCRATCH) return S2_ERR_EMPTY;
   if (n > 0) memcpy(r, s, (size_t)n);
   r[n] = '\0';
   return r;
@@ -452,6 +468,16 @@ void s2_write_file(const char *path, const unsigned char *data, long len, int ex
 
 /* ---- Relocations & Dynamic Imports --------------------------------------- */
 
+/* A `static` name ends with its translation unit. Code already refers to the
+ * global by index, so an empty name hides it from the next translation unit
+ * and from the built-in runtime. */
+void s2_hide_tu_statics(void) {
+  long g;
+  for (g = 0; g < G_NGLOBS; g++) {
+    if (G_GLOBS[g].is_static && G_GLOBS[g].is_defined) G_GLOBS[g].name = S2_ERR_EMPTY;
+  }
+}
+
 void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend) {
   S2Reloc *r;
   if (G_HAD_ERR) return;
@@ -508,7 +534,13 @@ void collect_imports(void) {
   for (fi = 0; fi < G_NFUNCS; fi++) {
     G_FUNCS[fi].reachable = 0;
   }
+  /* A module with data only has no functions. It still needs the imports of its
+   * data relocations, so an empty queue is an error only when functions exist. */
   queue = (G_NFUNCS > 0) ? (long *)s2_alloc(G_NFUNCS * (long)sizeof(long)) : NULL;
+  if (G_HAD_ERR || (G_NFUNCS > 0 && !queue)) {
+    s2_free(queue);
+    return;
+  }
 
   main_gid = find_global("main");
   if (main_gid >= 0 && G_GLOBS[main_gid].is_defined &&
@@ -640,7 +672,7 @@ int main(int argc, char **argv) {
   for (i = 1; i < argc; i++) {
     const char *a = argv[i];
     if (strcmp(a, "--version") == 0 || strcmp(a, "-v") == 0) {
-      printf("shimu-stage2 0.2.0 (clean-room C99 compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\n",
+      printf("shimu-stage2 0.2.3 (clean-room C99 compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\n",
              target_name_str(default_host_target()));
       return 0;
     } else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
@@ -706,27 +738,31 @@ int main(int argc, char **argv) {
 
   type_init();
   pp_init();
-  pp_define_target_macros();
-  for (i = 0; i < ndefines; i++) pp_define_cli(defines[i]);
-  for (i = 0; i < nundefs; i++) pp_undef_cli(undefs[i]);
 
-  /* Preprocess, lex, and parse each input translation unit into unified IR */
+  /* Preprocess, lex, and parse each input translation unit into unified IR.
+   * Each unit starts with the target macros, -D and -U only. Macros, pack state,
+   * tags, typedefs and `static` names of one unit are not visible in the next. */
   for (i = 0; i < ninputs; i++) {
     S2Buf pp_out;
+    int j;
+    if (i > 0) {
+      pp_reset_macros();
+      type_reset_tu();
+      G_PACK_ALIGN = 0;
+      G_PACK_SP = 0;
+    }
+    pp_define_target_macros();
+    for (j = 0; j < ndefines; j++) pp_define_cli(defines[j]);
+    for (j = 0; j < nundefs; j++) pp_undef_cli(undefs[j]);
     buf_init(&pp_out);
     pp_process_file(inputs[i], &pp_out);
     lex_reset();
     lex_all((const char *)pp_out.d, pp_out.len, inputs[i]);
     parse_translation_unit();
+    s2_hide_tu_statics();
   }
 
-  /* In WASI CLI mode on wasm32, automatically load the self-contained C99 WASI runtime
-   * with G_WEAK_DEFS=1 (dead-code eliminated by collect_imports() BFS!); in reactor mode,
-   * load only zero-import pure-C mem/string/qsort helpers so #include <string.h> works! */
-  if (G_TARGET == TGT_WASM32) {
-    if (G_REACTOR) s2_load_reactor_rt();
-    else s2_load_wasi_rt();
-  }
+  if (G_TARGET == TGT_WASM32) s2_load_wasm_rt();
 
   /* Emit target machine code + executable container */
   if (G_TARGET == TGT_WASM32) {

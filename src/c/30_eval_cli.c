@@ -1622,8 +1622,8 @@ static void print_usage(void) {
        "  --ipc-fds <r,w> Attach pre-opened parent-brokered IPC pipe fds (rfd,wfd >= 3) for core ipc/*\n"
        "  --bundle <script> <out>   Bundle script + runtime into standalone exe (bakes --allow/--deny/--fs-root/--md; --pure-sh for sh bundle)\n"
        "  --mcp <script> [--] [args...]  Run <script> (returning tools map or {tools,name,version}) as JSON-RPC 2.0 MCP stdio server\n"
-       "  --cc [opts] <file.c|->  Unified C compiler expert (auto C99 + --diagnose/--cache + zero-GCC --stage0)\n"
-       "  --bootstrap [path] Zero-GCC self-bootstrap: build & fixpoint-verify embedded Stage-1 C89 compiler + libc\n"
+       "  --cc [opts] <file.c|->  Unified C compiler expert (auto C99 + --diagnose/--cache + zero-GCC --stage0/--stage2)\n"
+       "  --bootstrap [path] Zero-GCC self-bootstrap (linux-x86_64): build & fixpoint-verify embedded Stage-1 C89 + Stage-2 C99\n"
        "  --install [--dry-run|--yes|--simple|--kernel-only] [dir]\n"
        "                  Install shimu (+ native C binary + base/ext distro) onto PATH\n"
        "                  (default: ~/.local/bin or /usr/local/bin; enables #!/usr/bin/env shimu)\n"
@@ -1742,13 +1742,17 @@ static int cc_file_has_include_c(cstr path) {
 static int cc_wants_expert_c(int argc, char **argv, int start_i) {
   int force_s0 = 0, force_s1 = 0, force_diag = 0, force_exp = 0, saw_target = 0, saw_nopre = 0, saw_stdin = 0, saw_run = 0;
   int n_in = 0;
-  cstr first_in = NULL;
+  cstr first_in = NULL, tgt = NULL;
   for (int i = start_i; i < argc; i++) {
     cstr a = argv[i];
     if (STREQ(a, "--")) break;
     if (STREQ(a, "-h") || STREQ(a, "--help") || STREQ(a, "-v") || STREQ(a, "--version")) return 0;
     if (STREQ(a, "--stage0")) { force_s0 = 1; continue; }
-    if (STREQ(a, "--stage1") || STREQ(a, "--stage2")) { force_s1 = 1; continue; }
+    /* Only the embedded Stage-2 compiler has `--reactor` and `--long64`. The expert never sends them
+       to a host compiler, so they do not need the c-compiler capability. */
+    if (STREQ(a, "--stage1") || STREQ(a, "--stage2") || STREQ(a, "--reactor") || STREQ(a, "--long64")) {
+      force_s1 = 1; continue;
+    }
     if (STREQ(a, "--run")) { saw_run = 1; continue; }
     if (STREQ(a, "--diagnose") || STREQ(a, "--info")) { force_diag = 1; continue; }
     if (STREQ(a, "--c99") || STREQ(a, "--host") || STREQ(a, "--ftlc") || STREQ(a, "--no-ftlc") ||
@@ -1763,8 +1767,12 @@ static int cc_wants_expert_c(int argc, char **argv, int start_i) {
           STREQ(a, "--fallback-lib") || STREQ(a, "-I") || STREQ(a, "-L") || STREQ(a, "-l")) i++;
       continue;
     }
-    if (STREQ(a, "--target") || STREQ(a, "-target")) { saw_target = 1; i++; continue; }
-    if (strncmp(a, "--target=", 9) == 0) { saw_target = 1; continue; }
+    if (STREQ(a, "--target") || STREQ(a, "-target")) {
+      saw_target = 1; i++;
+      tgt = i < argc ? argv[i] : NULL;
+      continue;
+    }
+    if (strncmp(a, "--target=", 9) == 0) { saw_target = 1; tgt = a + 9; continue; }
     if (STREQ(a, "--no-preamble") || STREQ(a, "-nostdlib") || STREQ(a, "-ffreestanding")) { saw_nopre = 1; continue; }
     if (STREQ(a, "-o") || STREQ(a, "-D")) { i++; continue; }
     if (STREQ(a, "-")) { saw_stdin = 1; n_in++; continue; }
@@ -1773,6 +1781,9 @@ static int cc_wants_expert_c(int argc, char **argv, int start_i) {
     if (!first_in) first_in = a;
     n_in++;
   }
+  /* Only Stage-2 has the `wasm32-wasi` target. Examine the last `--target`, because the expert uses
+     that one. A test of each `--target` lets a second one start a denied host compiler. */
+  if (tgt && STREQ(tgt, "wasm32-wasi")) force_s1 = 1;
   if (force_s0) return 0;
   if (force_s1) return 1;
   if (force_diag) {
@@ -1843,6 +1854,12 @@ static Val *call_builtin_cc_expert_c(cstr name, Val **args, uz argc, Env *env) {
     int fs0 = 0; Val *vs0 = mget(args[0], "stage0", &fs0);
     if (fs0 && is_truthy(vs0)) {
       if (!require_cap("fs-read") || !require_cap("fs-write")) return V_NIL;
+      /* Stage-0 cannot do what these options ask for. Do not ignore them. */
+      static cstr s2_keys[] = {"c99", "long64", "reactor", NULL};
+      for (int k = 0; s2_keys[k]; k++) {
+        int fk = 0; Val *vk = mget(args[0], s2_keys[k], &fk);
+        if (fk && is_truthy(vk)) RERR("cc/build (stage0): option '%s' needs Stage-2, but stage0 is true", s2_keys[k]);
+      }
       int fs1 = 0; Val *vsrc = mget(args[0], "src", &fs1);
       if (!fs1 || vsrc->type != T_STR || SS(vsrc)[0] == '\0') {
         Val *vsrcs = mget(args[0], "srcs", &fs1);
@@ -1883,23 +1900,21 @@ static Val *call_builtin_cc_expert_c(cstr name, Val **args, uz argc, Env *env) {
           mput(optm, "defines", vdef);
         }
       }
-      int pre = 1, tgt = CC_TGT_X86_64, use_c99 = 0, use_long64 = 0; Val *dmap = NULL;
-      if (!cc_parse_opts_c("cc/build", optm, &pre, &dmap, &tgt, &use_c99, &use_long64)) return V_NIL;
+      int pre = 1, tgt = CC_TGT_X86_64; Val *dmap = NULL;
+      if (!cc_parse_opts_c("cc/build", optm, &pre, &dmap, &tgt, NULL, NULL)) return V_NIL;
       struct stat st;
       FILE *f = (stat(in_path, &st) == 0 && !S_ISDIR(st.st_mode)) ? fopen(in_path, "rb") : NULL;
       if (!f) RERR("cc/build: cannot read '%s'", in_path);
       char *src = read_stream_all(f);
       fclose(f);
       uz elen = 0;
-      u8 *bin = (tgt == CC_TGT_WASM32 && use_c99)
-        ? cc_compile_stage2_wasm32_c(src, strlen(src), pre, use_long64, dmap, &elen)
-        : (tgt == CC_TGT_X86_64)
-          ? cc_compile_to_elf64_c(src, strlen(src), pre, dmap, &elen)
-          : (tgt == CC_TGT_WINDOWS_X64)
-            ? cc_compile_to_win64_pe_c(src, strlen(src), pre, dmap, &elen)
-            : (tgt == CC_TGT_WASM32)
-              ? cc_compile_to_wasm32_c(src, strlen(src), pre, dmap, &elen)
-              : cc_compile_arm64_c(src, strlen(src), pre, dmap, tgt == CC_TGT_MACOS_ARM64 ? 1 : 0, &elen);
+      u8 *bin = (tgt == CC_TGT_X86_64)
+        ? cc_compile_to_elf64_c(src, strlen(src), pre, dmap, &elen)
+        : (tgt == CC_TGT_WINDOWS_X64)
+          ? cc_compile_to_win64_pe_c(src, strlen(src), pre, dmap, &elen)
+          : (tgt == CC_TGT_WASM32)
+            ? cc_compile_to_wasm32_c(src, strlen(src), pre, dmap, &elen)
+            : cc_compile_arm64_c(src, strlen(src), pre, dmap, tgt == CC_TGT_MACOS_ARM64 ? 1 : 0, &elen);
       free(src);
       if (!bin) return V_NIL;
       char tpath[PATH_MAX + 64];
@@ -1990,12 +2005,14 @@ static int do_cli_cc_c(int argc, char **argv, int start_i) {
              "  --ftlc / --no-ftlc  Force FTLC fast static compiler, or disable auto-FTLC fast path\n"
              "  --stage0            Force built-in zero-GCC Stage-0 C0 compiler\n"
              "  --stage1            Force embedded zero-GCC self-hosting Stage-1 C89 compiler + libc\n"
-             "  --stage2            Force embedded zero-GCC self-hosting Stage-2 C99 compiler (5 targets incl. wasm32)\n"
+             "  --stage2            Force embedded zero-GCC self-hosting Stage-2 C99-subset compiler (5 targets incl. wasm32)\n"
+             "  --reactor           Stage-2 wasm32: library module with zero imports (default: WASI Preview 1 command)\n"
+             "  --long64            Stage-2 wasm32: 64-bit long (default: 32-bit long, ILP32)\n"
              "  --cache <name>      Content-hashed C99 build cache (prints binary path)\n"
              "  --compiler <bin>    Explicit C99 compiler override\n"
              "  -o <out>            Output executable path (default: a.out)\n"
              "  -I/-L/-l/-D/-O/-std Standard C99 include, library, define, opt, and standard flags\n"
-             "  --target <target>   Stage-0: linux-x86_64 | linux-arm64 | macos-arm64 | windows-x86_64 | wasm32\n"
+             "  --target <target>   linux-x86_64 | linux-arm64 | macos-arm64 | windows-x86_64 | wasm32 (built-in Stage-0 or Stage-2)\n"
              "  --no-preamble       Stage-0: omit built-in zero-libc runtime (-nostdlib/-ffreestanding)\n"
              "  --run               Compile and immediately execute on matching host\n"
              "  -v, --version       Print compiler version and supported targets\n"

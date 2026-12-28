@@ -40,6 +40,13 @@ void type_reset_tables(void) {
   G_LOCS  = NULL; G_NLOCS  = 0; G_CLOCS  = 0;
 }
 
+/* Forget the typedefs, enumerators and tags of the previous translation unit.
+ * Globals stay, because all units link into one image. */
+void type_reset_tu(void) {
+  G_SCOPE = 0;
+  G_NTDEFS = 0; G_NENUMS = 0; G_NTAGS = 0; G_NLOCS = 0;
+}
+
 void type_init(void) {
   G_SCOPE = 0;
   G_NTDEFS = 0; G_NENUMS = 0; G_NTAGS = 0; G_NLOCS = 0;
@@ -149,18 +156,15 @@ int ty_is_agg(S2Type *t) {
   return t->kind == TY_STRUCT || t->kind == TY_UNION;
 }
 
+/* ty_array() stores the total size and the element alignment, so a long chain of
+ * array typedefs needs no recursion here. An incomplete array has size 0. */
 long ty_size(S2Type *t) {
   if (!t) return 0;
-  if (t->kind == TY_ARRAY) {
-    if (t->arr_len < 0) return 0;
-    return t->arr_len * ty_size(t->base);
-  }
   return t->size;
 }
 
 long ty_align(S2Type *t) {
   if (!t) return 1;
-  if (t->kind == TY_ARRAY) return ty_align(t->base);
   return t->align > 0 ? t->align : 1;
 }
 
@@ -184,9 +188,16 @@ S2Type *ty_usual_arith(S2Type *a, S2Type *b) {
   return S2T_INT;
 }
 
-S2Field *ty_find_field(S2Type *t, const char *name, long *out_off) {
+/* One anonymous member type can occur twice at each level, so a plain recursive
+ * lookup takes 2^N steps for N levels. `visits` counts each struct searched. */
+static S2Field *ty_find_field_in(S2Type *t, const char *name, long *out_off, int depth, int *visits) {
   S2Field *f;
-  if (!t || !ty_is_agg(t)) return NULL;
+  if (!t || !ty_is_agg(t) || G_HAD_ERR) return NULL;
+  *visits = *visits + 1;
+  if (*visits > 4096 || depth > 160) {
+    s2_die("struct nesting/lookup limit exceeded");
+    return NULL;
+  }
   for (f = t->fields; f; f = f->next) {
     if (f->name && strcmp(f->name, name) == 0) {
       if (out_off) *out_off = f->off;
@@ -194,7 +205,7 @@ S2Field *ty_find_field(S2Type *t, const char *name, long *out_off) {
     }
     if ((!f->name || !f->name[0]) && ty_is_agg(f->type)) {
       long sub_off = 0;
-      S2Field *sub = ty_find_field(f->type, name, &sub_off);
+      S2Field *sub = ty_find_field_in(f->type, name, &sub_off, depth + 1, visits);
       if (sub) {
         if (out_off) *out_off = f->off + sub_off;
         return sub;
@@ -202,6 +213,11 @@ S2Field *ty_find_field(S2Type *t, const char *name, long *out_off) {
     }
   }
   return NULL;
+}
+
+S2Field *ty_find_field(S2Type *t, const char *name, long *out_off) {
+  int visits = 0;
+  return ty_find_field_in(t, name, out_off, 0, &visits);
 }
 
 /* ---- Scoped Symbol Tables ------------------------------------------------ */
@@ -265,9 +281,13 @@ void add_enum_val(const char *name, s2_i64 v) {
   G_NENUMS++;
 }
 
+/* The newest enumerator `name`. A variable in the same scope or in an inner scope
+ * hides it. The table is in scope order, so the search stops at that scope. */
 int find_enum_val(const char *name, s2_i64 *out_v) {
   long i;
-  for (i = G_NENUMS - 1; i >= 0; i--) {
+  S2Local *loc = find_local(name);
+  int loc_sc = loc ? loc->scope : -1;
+  for (i = G_NENUMS - 1; i >= 0 && G_ENUMS[i].scope > loc_sc; i--) {
     if (strcmp(G_ENUMS[i].name, name) == 0) {
       if (out_v) *out_v = G_ENUMS[i].val;
       return 1;
@@ -339,10 +359,22 @@ void reset_locals(void) { G_NLOCS = 0; }
 
 long find_global(const char *name) {
   long i;
+  if (!name || !name[0]) return -1; /* s2_hide_tu_statics() gives hidden names no text */
   for (i = G_NGLOBS - 1; i >= 0; i--) {
     if (strcmp(G_GLOBS[i].name, name) == 0) return i;
   }
   return -1;
+}
+
+/* 1 if declaration type `n` replaces the known type `o` of the same global. A
+ * known array length and a known prototype always stay. Between two equal shapes
+ * the later one wins, because its translation unit can complete a struct that is
+ * incomplete in `o`. The built-in runtime (`G_WEAK_DEFS`) only fills gaps. */
+static int ty_refines(S2Type *o, S2Type *n) {
+  if (o->kind != n->kind) return 0;
+  if (o->kind == TY_ARRAY && (o->arr_len < 0) != (n->arr_len < 0)) return o->arr_len < 0;
+  if (o->kind == TY_FUNC && (o->nparams < 0) != (n->nparams < 0)) return o->nparams < 0;
+  return !G_WEAK_DEFS && o->size == n->size;
 }
 
 long add_global(const char *name, S2Type *t, int is_static, int is_extern) {
@@ -350,14 +382,7 @@ long add_global(const char *name, S2Type *t, int is_static, int is_extern) {
   S2Global *g;
   if (idx >= 0) {
     g = &G_GLOBS[idx];
-    /* Upgrade incomplete array or unprototyped function type when refined */
-    if (t) {
-      if (g->type->kind == TY_ARRAY && g->type->arr_len < 0 && t->kind == TY_ARRAY && t->arr_len >= 0) {
-        g->type = t;
-      } else if (g->type->kind == TY_FUNC && t->kind == TY_FUNC) {
-        if (g->type->nparams < 0 && t->nparams >= 0) g->type = t;
-      }
-    }
+    if (t && g->type && ty_refines(g->type, t)) g->type = t;
     if (is_static) g->is_static = 1;
     if (!is_extern) g->is_extern = 0;
     return idx;

@@ -2,7 +2,7 @@
  * base/cc/stage2/s2_wasm.c — Clean-Room Stage-2 C99 -> WebAssembly (wasm32)
  *
  * Emits standalone WebAssembly 1.0 + saturating-trunc/bulk-memory (.wasm)
- * directly from Stage-2's 27-opcode stack-machine IR with zero LLVM/Zig/ld:
+ * directly from Stage-2's 28-opcode stack-machine IR with zero LLVM/Zig/ld:
  *
  *   1. Freestanding Zero-Import Reactor (--target wasm32 --reactor):
  *      - ZERO imports (100% compatible with ~/spell c-wasm.spell & wasm_vm.c)
@@ -173,6 +173,7 @@ typedef struct S2WasmMod {
 
 static long wm_intern_type(S2WasmMod *m, const unsigned char *sig, long len) {
   long i;
+  if (G_HAD_ERR) return 0; /* `sig` and an entry can have no bytes after an error */
   for (i = 0; i < m->ntypes; i++) {
     if (m->types[i].len == len && memcmp(m->types[i].d, sig, (size_t)len) == 0) {
       return i;
@@ -1041,8 +1042,12 @@ static void wasm_emit_func_body(S2WasmMod *m, S2Func *fn, S2Buf *out) {
     return;
   }
 
+  /* After an error the caller drops the module. An early return here leaves its
+   * blocks to s2_free_all(). */
+  if (G_HAD_ERR) return;
   is_start = (unsigned char *)s2_alloc(fn->nops + 1);
   fc.lbl_blk = (long *)s2_alloc((fn->nlabels > 0 ? fn->nlabels : 1) * (long)sizeof(long));
+  if (G_HAD_ERR || !is_start || !fc.lbl_blk) return;
   for (i = 0; i < fn->nlabels; i++) fc.lbl_blk[i] = -1;
 
   is_start[0] = 1;
@@ -1061,6 +1066,8 @@ static void wasm_emit_func_body(S2WasmMod *m, S2Func *fn, S2Buf *out) {
   fc.b_start = (long *)s2_alloc(nb * (long)sizeof(long));
   fc.b_end   = (long *)s2_alloc(nb * (long)sizeof(long));
   fc.b_depth = (long *)s2_alloc(nb * (long)sizeof(long));
+  q          = (long *)s2_alloc(nb * (long)sizeof(long));
+  if (G_HAD_ERR || !fc.b_start || !fc.b_end || !fc.b_depth || !q) return;
 
   {
     long bi = 0;
@@ -1079,7 +1086,6 @@ static void wasm_emit_func_body(S2WasmMod *m, S2Func *fn, S2Buf *out) {
   }
 
   /* BFS depth propagation from block 0 */
-  q = (long *)s2_alloc(nb * (long)sizeof(long));
   fc.b_depth[0] = 0;
   q[qt++] = 0;
   while (qh < qt) {
@@ -1147,6 +1153,7 @@ static void wasm_emit_func_body(S2WasmMod *m, S2Func *fn, S2Buf *out) {
   if (frame_tot % 16L != 0) frame_tot += (16L - (frame_tot % 16L));
   if (frame_tot > 262144L || frame_tot < 0) {
     s2_die("function stack frame exceeds 256 KiB wasm32 shadow stack");
+    return;
   }
   s2w_gget(&code, 0);
   s2w_lset(&code, W_LOC_FP);
@@ -1257,9 +1264,11 @@ static void wasm_emit_export_thunk(S2WasmMod *m, S2Func *fn, long internal_widx,
       buf_b(out, 0xAD); /* i64.extend_i32_u */
     } else if (pk == TY_DOUBLE) {
       buf_b(out, 0xBD); /* i64.reinterpret_f64 */
-    } else if (pk == TY_BOOL) {
+    } else if (pk == TY_BOOL || pk == TY_CHAR || pk == TY_UCHAR || pk == TY_SHORT || pk == TY_USHORT) {
+      /* The host can pass any i32. Convert it to the C type, so the 8-byte slot
+       * holds the same bits as after a call from C. */
       buf_b(out, 0xAD); /* i64.extend_i32_u */
-      w_canon_tos(out, TY_BOOL);
+      w_canon_tos(out, pk);
     } else if (w_is_u(pk)) {
       buf_b(out, 0xAD); /* i64.extend_i32_u */
     } else {
@@ -1301,6 +1310,10 @@ void emit_wasm32_buf(S2Buf *out) {
 
   memset(&m, 0, sizeof(m));
   for (i = 0; i < 16; i++) { m.wasi_raw_fidx[i] = -1; m.wasi_bridge_fidx[i] = -1; }
+
+  /* An error from here on belongs to the module and not to the last token */
+  G_ERR_FILE = NULL;
+  G_ERR_LINE = 0;
 
   collect_imports();
   if (G_HAD_ERR) return;
@@ -1390,6 +1403,7 @@ void emit_wasm32_buf(S2Buf *out) {
   m.fn_widx  = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));
   m.fn_tslot = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));
   m.tab_widx = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));
+  if (G_HAD_ERR || !m.fn_widx || !m.fn_tslot || !m.tab_widx) return;
   for (fi = 0; fi < G_NFUNCS; fi++) {
     if (G_FUNCS[fi].reachable) {
       m.fn_widx[fi] = cur_widx++;
@@ -1405,6 +1419,7 @@ void emit_wasm32_buf(S2Buf *out) {
   m.exp_fn   = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));
   m.exp_widx = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));
   m.exp_tidx = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));
+  if (G_HAD_ERR || !m.exp_fn || !m.exp_widx || !m.exp_tidx) return;
   for (fi = 0; fi < G_NFUNCS; fi++) {
     S2Global *g = &G_GLOBS[G_FUNCS[fi].gid];
     if (G_FUNCS[fi].reachable && !G_FUNCS[fi].is_rt && !g->is_static && !G_FUNCS[fi].is_vararg &&
@@ -1443,6 +1458,7 @@ void emit_wasm32_buf(S2Buf *out) {
     /* 5. Patch .data copy with RK_ABS32 relocations */
     if (G_DATA.len > 0) {
       data_copy = (unsigned char *)s2_alloc(G_DATA.len);
+      if (!data_copy || G_HAD_ERR) return;
       memcpy(data_copy, G_DATA.d, (size_t)G_DATA.len);
       for (ri = 0; ri < G_NRELS; ri++) {
         S2Reloc *r = &G_RELS[ri];
@@ -1628,7 +1644,7 @@ void emit_wasm32_buf(S2Buf *out) {
       }
 
       /* Reachable C functions */
-      for (fi = 0; fi < G_NFUNCS; fi++) {
+      for (fi = 0; fi < G_NFUNCS && !G_HAD_ERR; fi++) {
         if (G_FUNCS[fi].reachable) {
           S2Buf fb; buf_init(&fb);
           wasm_emit_func_body(&m, &G_FUNCS[fi], &fb);
@@ -1638,7 +1654,7 @@ void emit_wasm32_buf(S2Buf *out) {
       }
 
       /* Export wrapper thunks */
-      for (i = 0; i < m.nexp; i++) {
+      for (i = 0; i < m.nexp && !G_HAD_ERR; i++) {
         S2Buf fb;
         long efi = m.exp_fn[i];
         buf_init(&fb);

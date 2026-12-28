@@ -4,52 +4,151 @@
 
 #include "s2.h"
 
-/* Software IEEE-754 double parser (exact, zero libm dependency for Stage-1!) */
-static double s2_pow10(int exp) {
-  double r = 1.0;
-  double b = 10.0;
-  int neg = 0;
-  if (exp < 0) { neg = 1; exp = -exp; }
-  while (exp > 0) {
-    if (exp & 1) r = r * b;
-    b = b * b;
-    exp >>= 1;
+/* ---- Exact Decimal to IEEE-754 Double Conversion --------------------------
+ * A literal is M * 10^e10. This code keeps the numerator and the denominator as
+ * big integers, so the result is the nearest double (ties to even). It uses no
+ * host floating point, so each host and each bootstrap stage gets equal bits. */
+
+/* 800 digits of M and 10^1126 need less than 3800 bits */
+#define S2_BIG_LIMBS  128
+#define S2_BIG_DIGITS 800
+
+typedef struct S2Big {
+  unsigned int w[S2_BIG_LIMBS]; /* little-endian 32-bit limbs, no leading zero limb */
+  int n;
+} S2Big;
+
+/* b = b * m + a */
+static void s2_big_mul_add(S2Big *b, unsigned int m, unsigned int a) {
+  s2_u64 c = (s2_u64)a;
+  int i;
+  for (i = 0; i < b->n; i++) {
+    c += (s2_u64)b->w[i] * (s2_u64)m;
+    b->w[i] = (unsigned int)(c & (s2_u64)0xFFFFFFFFUL);
+    c >>= 32;
   }
-  return neg ? (1.0 / r) : r;
+  if (c != 0 && b->n < S2_BIG_LIMBS) b->w[b->n++] = (unsigned int)c;
+}
+
+static void s2_big_pow10(S2Big *b, long e) {
+  while (e >= 9) { s2_big_mul_add(b, 1000000000U, 0U); e -= 9; }
+  while (e > 0)  { s2_big_mul_add(b, 10U, 0U); e--; }
+}
+
+static void s2_big_shl(S2Big *b, long s) {
+  while (s > 0) {
+    int k = (s > 16) ? 16 : (int)s;
+    s2_big_mul_add(b, 1U << k, 0U);
+    s -= k;
+  }
+}
+
+static long s2_big_bits(const S2Big *b) {
+  unsigned int top;
+  long n;
+  if (b->n <= 0) return 0;
+  top = b->w[b->n - 1];
+  n = (long)(b->n - 1) * 32;
+  while (top) { n++; top >>= 1; }
+  return n;
+}
+
+static int s2_big_cmp(const S2Big *a, const S2Big *b) {
+  int i;
+  if (a->n != b->n) return (a->n < b->n) ? -1 : 1;
+  for (i = a->n - 1; i >= 0; i--) {
+    if (a->w[i] != b->w[i]) return (a->w[i] < b->w[i]) ? -1 : 1;
+  }
+  return 0;
+}
+
+/* a = a - b, for a >= b */
+static void s2_big_sub(S2Big *a, const S2Big *b) {
+  s2_u64 borrow = 0;
+  int i;
+  for (i = 0; i < a->n; i++) {
+    s2_u64 x = (s2_u64)a->w[i];
+    s2_u64 y = borrow;
+    if (i < b->n) y += (s2_u64)b->w[i];
+    borrow = (x < y) ? (s2_u64)1 : (s2_u64)0;
+    a->w[i] = (unsigned int)((x - y) & (s2_u64)0xFFFFFFFFUL);
+  }
+  while (a->n > 0 && a->w[a->n - 1] == 0) a->n--;
 }
 
 s2_u64 s2_parse_double_bits(const char *s, long len) {
-  double val = 0.0;
-  double frac = 0.1;
-  int exp = 0;
+  S2Big num, den;
+  s2_u64 q = 0;
+  long i, e2;
+  long nd = 0;      /* significant digits in `num` */
+  long e10 = 0;
+  long ex = 0;
+  int seen_dot = 0;
   int eneg = 0;
-  long i = 0;
-  union { double d; s2_u64 u; } u;
-  while (i < len && s[i] >= '0' && s[i] <= '9') {
-    val = val * 10.0 + (double)(s[i] - '0');
-    i++;
-  }
-  if (i < len && s[i] == '.') {
-    i++;
-    while (i < len && s[i] >= '0' && s[i] <= '9') {
-      val = val + (double)(s[i] - '0') * frac;
-      frac = frac * 0.1;
-      i++;
+  int half = 0;     /* first bit below the result */
+  int sticky = 0;   /* 1 if a lower bit is not zero */
+
+  memset(&num, 0, sizeof(num));
+  memset(&den, 0, sizeof(den));
+  den.n = 1;
+  den.w[0] = 1U;
+  for (i = 0; i < len; i++) {
+    int c = s[i];
+    if (c == '.' && !seen_dot) { seen_dot = 1; continue; }
+    if (c < '0' || c > '9') break;
+    if (seen_dot) e10--;
+    if (c == '0' && num.n == 0) continue;
+    if (nd < S2_BIG_DIGITS) {
+      s2_big_mul_add(&num, 10U, (unsigned int)(c - '0'));
+      nd++;
+    } else {
+      if (c != '0') sticky = 1;
+      e10++;
     }
   }
   if (i < len && (s[i] == 'e' || s[i] == 'E')) {
     i++;
-    if (i < len && s[i] == '-') { eneg = 1; i++; }
-    else if (i < len && s[i] == '+') { i++; }
+    if (i < len && (s[i] == '-' || s[i] == '+')) { eneg = (s[i] == '-'); i++; }
     while (i < len && s[i] >= '0' && s[i] <= '9') {
-      exp = exp * 10 + (s[i] - '0');
+      if (ex < 100000L) ex = ex * 10 + (long)(s[i] - '0');
       i++;
     }
-    if (eneg) exp = -exp;
-    val = val * s2_pow10(exp);
+    if (eneg) e10 -= ex;
+    else e10 += ex;
   }
-  u.d = val;
-  return u.u;
+  if (num.n == 0) return (s2_u64)0;
+  /* 10^(nd+e10-1) <= value < 10^(nd+e10) */
+  if (nd + e10 > 310) return S2_U64_C(0x7FF00000UL, 0UL);
+  if (nd + e10 < -326) return (s2_u64)0;
+  if (e10 >= 0) s2_big_pow10(&num, e10);
+  else s2_big_pow10(&den, -e10);
+
+  /* Scale by 2^-e2 so that the integer quotient `q` has 55 or 56 bits. A value
+   * near or below the subnormal range gets fewer bits. */
+  e2 = s2_big_bits(&num) - s2_big_bits(&den) - 55;
+  if (e2 < -1076) e2 = -1076;
+  if (e2 > 0) s2_big_shl(&den, e2);
+  else s2_big_shl(&num, -e2);
+  s2_big_shl(&den, 55);
+  for (i = 0; i < 56; i++) {
+    q <<= 1;
+    if (s2_big_cmp(&num, &den) >= 0) { s2_big_sub(&num, &den); q |= (s2_u64)1; }
+    s2_big_shl(&num, 1);
+  }
+  if (num.n > 0) sticky = 1;
+
+  /* Keep 53 bits (fewer for a subnormal), then round to nearest even */
+  while (q >= S2_U64_C(0x00200000UL, 0UL) || e2 < -1074) {
+    if (half) sticky = 1;
+    half = (int)(q & (s2_u64)1);
+    q >>= 1;
+    e2++;
+  }
+  if (half && (sticky || (q & (s2_u64)1) != 0)) q += (s2_u64)1;
+  if (q >= S2_U64_C(0x00200000UL, 0UL)) { q >>= 1; e2++; }
+  if (q < S2_U64_C(0x00100000UL, 0UL)) return q;
+  if (e2 + 1075 >= 2047) return S2_U64_C(0x7FF00000UL, 0UL);
+  return ((s2_u64)(e2 + 1075) << 52) | (q & S2_U64_C(0x000FFFFFUL, 0xFFFFFFFFUL));
 }
 
 s2_u64 s2_double_to_float_bits(s2_u64 dbits) {
@@ -178,13 +277,13 @@ static int lex_esc(const char *s, long len, long *ip) {
     int v = 0;
     while (i < len) {
       char h = s[i];
-      if (h >= '0' && h <= '9') { v = v * 16 + (h - '0'); i++; }
-      else if (h >= 'a' && h <= 'f') { v = v * 16 + (h - 'a' + 10); i++; }
-      else if (h >= 'A' && h <= 'F') { v = v * 16 + (h - 'A' + 10); i++; }
+      if (h >= '0' && h <= '9') { v = (v * 16 + (h - '0')) & 255; i++; }
+      else if (h >= 'a' && h <= 'f') { v = (v * 16 + (h - 'a' + 10)) & 255; i++; }
+      else if (h >= 'A' && h <= 'F') { v = (v * 16 + (h - 'A' + 10)) & 255; i++; }
       else break;
     }
     *ip = i;
-    return v & 255;
+    return v;
   }
   if (c >= '0' && c <= '7') {
     int v = c - '0';
@@ -198,6 +297,40 @@ static int lex_esc(const char *s, long len, long *ip) {
   }
   *ip = i;
   return (unsigned char)c;
+}
+
+/* Decode the character constant whose opening quote is at s[*ip]. 'x' has the
+ * value of a signed `char` converted to `int` (C99 6.4.4.4). A wide constant
+ * keeps the byte value. `#if` and the lexer both use this function, so a constant
+ * has the same value in both places. */
+s2_u64 s2_char_const(const char *s, long len, long *ip, int is_wide) {
+  s2_u64 v = 0;
+  long nch = 0;
+  long i = *ip + 1;
+  while (i < len && s[i] != '\'') {
+    int ch;
+    if (s[i] == '\\') { i++; ch = lex_esc(s, len, &i); }
+    else { ch = (unsigned char)s[i++]; }
+    v = (v << 8) | (s2_u64)(unsigned char)ch;
+    nch++;
+  }
+  if (i < len) i++;
+  *ip = i;
+  if (nch != 1) return (s2_u64)(s2_i64)(int)(unsigned int)(v & (s2_u64)0xFFFFFFFFUL);
+  if (is_wide) return v;
+  return (s2_u64)(s2_i64)(signed char)(v & (s2_u64)255);
+}
+
+/* Read decimal digits. The result stops at 999999999. */
+static long lex_dec(const char *s, long end, long *ip) {
+  long i = *ip;
+  long v = 0;
+  while (i < end && s[i] >= '0' && s[i] <= '9') {
+    if (v < 100000000L) v = v * 10 + (long)(s[i] - '0');
+    i++;
+  }
+  *ip = i;
+  return v;
 }
 
 static int lex_is_id0(int c) {
@@ -219,7 +352,7 @@ void lex_all(const char *src, long len, const char *fname) {
 
   while (i < len) {
     unsigned char c = (unsigned char)src[i];
-    if (c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v') { i++; continue; }
+    if (c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v' || c == S2_PP_PAINT) { i++; continue; }
     if (c == '\n') { line++; i++; continue; }
 
     /* Handle #line markers and #pragma pack(...) */
@@ -230,9 +363,9 @@ void lex_all(const char *src, long len, const char *fname) {
       while (ls < le && (src[ls] == ' ' || src[ls] == '\t')) ls++;
       if (le - ls >= 4 && memcmp(src + ls, "line", 4) == 0 && (ls + 4 == le || src[ls + 4] == ' ')) {
         long p = ls + 4;
-        long nl = 0;
+        long nl;
         while (p < le && (src[p] == ' ' || src[p] == '\t')) p++;
-        while (p < le && src[p] >= '0' && src[p] <= '9') { nl = nl * 10 + (src[p++] - '0'); }
+        nl = lex_dec(src, le, &p);
         while (p < le && (src[p] == ' ' || src[p] == '\t')) p++;
         if (p < le && src[p] == '"') {
           long qs = ++p;
@@ -257,22 +390,23 @@ void lex_all(const char *src, long len, const char *fname) {
             p++;
             while (p < le && (src[p] == ' ' || src[p] == '\t')) p++;
             if (le - p >= 4 && memcmp(src + p, "push", 4) == 0) {
-              long pv = 0;
+              long pv;
               p += 4;
               while (p < le && (src[p] == ' ' || src[p] == '\t' || src[p] == ',')) p++;
-              while (p < le && src[p] >= '0' && src[p] <= '9') { pv = pv * 10 + (src[p++] - '0'); }
+              pv = lex_dec(src, le, &p);
               tok_push('#', "push", 4, (s2_u64)pv, (s2_u64)0, cur_file, line);
             } else if (le - p >= 3 && memcmp(src + p, "pop", 3) == 0) {
               tok_push('#', "pop", 3, (s2_u64)0, (s2_u64)0, cur_file, line);
-            } else if (p < le && src[p] >= '0' && src[p] <= '9') {
-              long pv = 0;
-              while (p < le && src[p] >= '0' && src[p] <= '9') { pv = pv * 10 + (src[p++] - '0'); }
-              tok_push('#', "set", 3, (s2_u64)pv, (s2_u64)0, cur_file, line);
             } else {
-              tok_push('#', "set", 3, (s2_u64)0, (s2_u64)0, cur_file, line);
+              /* `#pragma pack()` has no digits and restores the default */
+              long pv = lex_dec(src, le, &p);
+              tok_push('#', "set", 3, (s2_u64)pv, (s2_u64)0, cur_file, line);
             }
           }
         }
+      } else {
+        s2_die_at(cur_file, line, "stray '#' in the source");
+        break;
       }
       i = (le < len) ? le + 1 : le;
       line++;
@@ -313,17 +447,9 @@ void lex_all(const char *src, long len, const char *fname) {
 
     /* Char literal */
     if (c == '\'') {
-      s2_u64 v = 0;
-      long sline = line;
-      i++;
-      while (i < len && src[i] != '\'') {
-        int ch;
-        if (src[i] == '\\') { i++; ch = lex_esc(src, len, &i); }
-        else { ch = (unsigned char)src[i++]; }
-        v = (v << 8) | (s2_u64)(unsigned char)ch;
-      }
-      if (i < len && src[i] == '\'') i++;
-      tok_push(S2TK_INT, NULL, 0, v, (s2_u64)0, cur_file, sline);
+      int is_wide = (i > 0 && src[i - 1] == 'L');
+      s2_u64 v = s2_char_const(src, len, &i, is_wide);
+      tok_push(S2TK_INT, NULL, 0, v, (s2_u64)0, cur_file, line);
       continue;
     }
 

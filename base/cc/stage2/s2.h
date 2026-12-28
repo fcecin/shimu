@@ -8,11 +8,13 @@
  *   C99 Preprocessor -> Lexer -> Type System -> Parser -> 28-Opcode Stack IR
  *     -> x86_64 Backend (SysV AMD64 + Win64 MS-ABI)
  *     -> AArch64 Backend (Linux AAPCS64 + Darwin AAPCS64)
+ *     -> WASM32 Backend (ILP32, or 64-bit long with --long64)
  *     -> Direct Binary Emitters:
  *          linux-x86_64   (Dynamic/Static ELF64, libc.so.6, zero ld/crt1.o)
  *          linux-arm64    (Dynamic/Static ELF64, libc.so.6, zero ld/crt1.o)
  *          macos-arm64    (PIE Mach-O 64 + dyld bind + SHA-256 LC_CODE_SIGNATURE)
  *          windows-x86_64 (PE32+ .exe multi-DLL IAT, zero MSVC/MinGW/link.exe)
+ *          wasm32         (WASI Preview 1 command, or zero-import reactor)
  * ============================================================================ */
 
 #ifndef S2_H
@@ -48,6 +50,10 @@ typedef struct S2Buf {
 } S2Buf;
 
 /* ---- Preprocessor Structures --------------------------------------------- */
+
+/* The preprocessor puts this byte before a macro name that C99 6.10.3.4p2 does not
+ * expand again. The lexer skips the byte. */
+#define S2_PP_PAINT 1
 
 typedef struct S2Macro {
   char  *name;
@@ -153,6 +159,7 @@ struct S2Type {
   char    *tag;         /* STRUCT/UNION tag name */
   S2Field *fields;
   int      is_complete;
+  int      is_defining; /* 1 while the parser reads the { member list } */
   S2Param *params;
   int      nparams;
   int      is_vararg;
@@ -438,6 +445,7 @@ void  pp_process_string(const char *src, long len, const char *fname, S2Buf *out
 
 void  lex_reset(void);
 void  lex_all(const char *src, long len, const char *fname);
+s2_u64 s2_char_const(const char *s, long len, long *ip, int is_wide);
 s2_u64 s2_parse_double_bits(const char *s, long len);
 s2_u64 s2_double_to_float_bits(s2_u64 dbits);
 
@@ -445,6 +453,7 @@ s2_u64 s2_double_to_float_bits(s2_u64 dbits);
 
 void    type_init(void);
 void    type_reset_tables(void);
+void    type_reset_tu(void);
 S2Type *ty_new(int kind);
 S2Type *ty_ptr(S2Type *base);
 S2Type *ty_array(S2Type *base, long len);
@@ -488,6 +497,7 @@ void parse_translation_unit(void);
 
 /* ---- Reloc & Import Helpers (s2_main.c) ---------------------------------- */
 
+void s2_hide_tu_statics(void);
 void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend);
 long s2_ensure_extern_func(const char *name);
 long get_or_add_import(long gid);
@@ -498,8 +508,7 @@ void collect_imports(void);
 void emit_x64_all(void);
 void emit_arm64_all(void);
 void emit_wasm32_buf(S2Buf *out);
-void s2_load_wasi_rt(void);
-void s2_load_reactor_rt(void);
+void s2_load_wasm_rt(void);
 #ifdef S2_EMBEDDED
 int  s2_compile_wasm32_inproc(const char *src, long slen, int reactor, int long64,
                               const char **def_keys, const char **def_vals, int ndefs,

@@ -383,11 +383,14 @@ static void x_emit_call(int is_ind, long gid, long sig_id) {
     x3(0x48, 0x8D, 0xA3); xu32((unsigned long)pop_bytes); /* lea rsp, [rbx + pop_bytes] */
   }
 
-  /* Move FP return value from xmm0 into rax */
+  /* Move the return value into V0. Both ABIs leave the upper bits of a small integer
+   * undefined, so a libc `int` (`strcmp`, `fgetc`) needs a sign extension here. */
   if (cs->ret_kind == TY_FLOAT) {
     x4(0x66, 0x0F, 0x7E, 0xC0); /* movd eax, xmm0 */
   } else if (cs->ret_kind == TY_DOUBLE) {
     x1(0x66); x4(0x48, 0x0F, 0x7E, 0xC0); /* movq rax, xmm0 */
+  } else if (cs->ret_kind != TY_VOID) {
+    x_cast(TY_LONG, cs->ret_kind == TY_BOOL ? TY_UCHAR : cs->ret_kind);
   }
 }
 
@@ -747,9 +750,11 @@ static void x_emit_func(S2Func *fn) {
     case IR_BF_STORE: {
       s2_u64 mask = (o->b >= 64) ? ~((s2_u64)0) : ((((s2_u64)1) << (int)o->b) - (s2_u64)1);
       s2_u64 smask = mask << (int)o->a;
+      int ext = 64 - (int)o->b;
       /* Stack top = addr, rax = val */
       x1(0x59); /* pop rcx (addr) */
       x3(0x48, 0x89, 0xCA); /* mov rdx, rcx (save addr) */
+      x1(0x50); /* push val */
       x_imm64_rcx(mask);
       x3(0x48, 0x21, 0xC8); /* and rax, mask */
       if (o->a > 0) { x4(0x48, 0xC1, 0xE0, (int)o->a); } /* shl rax, bit_off */
@@ -761,7 +766,14 @@ static void x_emit_func(S2Func *fn) {
       x1(0x59); /* pop rcx (shifted_val) */
       x3(0x48, 0x09, 0xC8); /* or rax, rcx */
       x3(0x48, 0x89, 0xD1); /* mov rcx, rdx (addr) */
-      x_store((int)o->c);
+      /* The unit of a `_Bool` field also holds its neighbours, so store a plain byte */
+      x_store(o->c == TY_BOOL ? TY_UCHAR : (int)o->c);
+      /* V0 = the value that the field now holds, for `a = s.b = 2` and `++s.b` */
+      x1(0x58); /* pop rax (val) */
+      if (ext > 0) {
+        x4(0x48, 0xC1, 0xE0, ext); /* shl rax, ext */
+        x4(0x48, 0xC1, x_is_u((int)o->c) ? 0xE8 : 0xF8, ext); /* shr / sar rax, ext */
+      }
       break;
     }
     default: break;

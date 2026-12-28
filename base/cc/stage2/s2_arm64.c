@@ -518,11 +518,15 @@ static void a64_emit_call(int is_ind, long gid, long sig_id) {
   pop_bytes = (long)(nargs + (is_ind ? 1 : 0)) * 16L;
   a64_set_sp_from(19, pop_bytes);
 
-  /* Carry FP return value back into V0 (w0/x0) as IEEE-754 bits */
+  /* Move the return value into V0. FP values become IEEE-754 bits. AAPCS64 leaves the
+   * upper bits of a small integer undefined, so a libc `int` (`strcmp`, `fgetc`)
+   * needs a sign extension here. */
   if (cs->ret_kind == TY_FLOAT) {
     a64_w(0x1E260000UL); /* fmov w0, s0 */
   } else if (cs->ret_kind == TY_DOUBLE) {
     a64_w(0x9E660000UL); /* fmov x0, d0 */
+  } else if (cs->ret_kind != TY_VOID) {
+    a64_cast(TY_LONG, cs->ret_kind == TY_BOOL ? TY_UCHAR : cs->ret_kind);
   }
 }
 

@@ -179,8 +179,14 @@ emit_install_expert_c_array() {
   emit_c_str_lines_array SHIMU_INSTALL_EXPERT_LINES "$DIR/src/tools/install_expert.shimu"
 }
 
+emit_cc_expert_src() {
+  # The expert puts the build id in its cache paths. Thus a new build does not use an old Stage-2.
+  subst_build_id < "$DIR/src/tools/cc_expert.shimu"
+}
+
 emit_cc_expert_c_array() {
-  emit_c_str_lines_array SHIMU_CC_EXPERT_LINES "$DIR/src/tools/cc_expert.shimu"
+  emit_cc_expert_src > "$TMPD/cc_expert.shimu"
+  emit_c_str_lines_array SHIMU_CC_EXPERT_LINES "$TMPD/cc_expert.shimu"
 }
 
 emit_amalgamated_c() {
@@ -360,7 +366,7 @@ assemble_shimu() {
     printf '\n# ---- Embedded C99 Compiler Recon & Unified Frontend Expert -----------------\n'
     printf 'emit_cc_expert() {\n'
     printf "if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat; else while IFS= read -r _el; do printf '%%s\\n' \"\$_el\"; done; fi <<'__SHIMU_CC_EXPERT_EOF__'\n"
-    cat "$DIR/src/tools/cc_expert.shimu"
+    emit_cc_expert_src
     printf '__SHIMU_CC_EXPERT_EOF__\n'
     printf '}\n'
 

@@ -760,7 +760,7 @@ do_cli_install() {
       if [ -z "$_ci_native" ] && [ -x "$_ci_s2_dst" ] && [ -d "${_ci_s2_dst}.sysroot/include" ]; then
         _ci_s2_tmpc="${_ci_dir%/}/.shimu_s2_self.$$.c"
         _ci_s2_nat="${_ci_dir%/}/shimu-native"
-        printf 'shimu: compiling native binary offline with embedded Stage-2 C99 compiler...\n' >&2
+        printf 'shimu: compiling native binary offline with embedded Stage-2 C99-subset compiler...\n' >&2
         if emit_c_source > "$_ci_s2_tmpc" 2>/dev/null && \
            "$_ci_s2_dst" -I "${_ci_s2_dst}.sysroot/include" "$_ci_s2_tmpc" -o "${_ci_s2_nat}.tmp.$$" 2>/dev/null && \
            chmod 0755 "${_ci_s2_nat}.tmp.$$" 2>/dev/null && \

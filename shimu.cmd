@@ -10,8 +10,8 @@ exit /b %ERRORLEVEL%
 <!-- '
 # __SHIMU_SH_START__
 # NOTE: Amalgamated by ./build.sh from src/{sh,c,c0,win,web}/ — edit src/ instead.
-# SHIMU_CKSUM=2624131093-5246036
-# SHIMU_SHA256=3fb8f8579a9ff9dbaf1c7b8d61bbdfa719a60af56a3dddf4ece7cd30ef0adace
+# SHIMU_CKSUM=1952925740-5361007
+# SHIMU_SHA256=98dc9a63d09487f4bb87b9832b9fff5ba1425306f052df925dd2abfbb3ec5f5f
 # ============================================================================
 # shimu - Portable AI-Native Scripting Language Interpreter
 #
@@ -85,12 +85,12 @@ if [ "$_shimu_f" -eq 0 ]; then
     _shimu_ok=1
     if [ -r "${_shimu_nb}.id" ]; then
       IFS= read -r _shimu_id < "${_shimu_nb}.id" || _shimu_id=""
-      if [ "$_shimu_id" != "134550554-3962657" ]; then
+      if [ "$_shimu_id" != "1891990579-4007129" ]; then
         _shimu_ok=0
       fi
     else
       _shimu_id=$("$_shimu_nb" --build-id 2>/dev/null || true)
-      if [ "$_shimu_id" != "134550554-3962657" ]; then
+      if [ "$_shimu_id" != "1891990579-4007129" ]; then
         _shimu_ok=0
       fi
     fi
@@ -115,7 +115,7 @@ if [ "$_shimu_f" -eq 0 ]; then
       if [ -t 0 ] && [ -t 2 ]; then
         printf 'shimu: stale native binary (build-id mismatch)\n' >&2
         printf '  binary: %s (id: %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" >&2
-        printf '  script: %s (id: %s)\n\n' "$0" "134550554-3962657" >&2
+        printf '  script: %s (id: %s)\n\n' "$0" "1891990579-4007129" >&2
         printf '  [1] Recompile native binary now (recommended)\n' >&2
         printf '  [2] Remove stale binary & run POSIX sh\n' >&2
         printf '  [3] Run POSIX sh once (keep stale binary)\n' >&2
@@ -133,7 +133,7 @@ if [ "$_shimu_f" -eq 0 ]; then
             _shimu_self=$0
             [ -r "$_shimu_self" ] || _shimu_self=$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")
             if /bin/sh "$_shimu_self" --pure-sh -e '(let ((r (self/install (nth (sys/args) 0)))) (if (and (get r "ok") (get r "verified")) (sys/exit 0) (sys/exit 1)))' -- "$_shimu_nb" >/dev/null; then
-              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "134550554-3962657" >&2
+              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "1891990579-4007129" >&2
               exit 0
             else
               printf 'shimu: recompile failed. Check C compiler/permissions, or re-run with --pure-sh.\n' >&2
@@ -166,7 +166,7 @@ if [ "$_shimu_f" -eq 0 ]; then
           esac
         done
       else
-        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "134550554-3962657" >&2
+        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "1891990579-4007129" >&2
         printf 'shimu: refusing silent POSIX sh fallback. Recompile with: shimu --install --yes (or pass --pure-sh / remove stale binary).\n' >&2
         exit 2
       fi
@@ -311,8 +311,8 @@ unset _shimu_f _shimu_sk _shimu_a _shimu_nb _shimu_d _shimu_w _shimu_ok _shimu_i
       _shimu_exp _shimu_m _shimu_names _shimu_snap _shimu_unsets _shimu_rest \
       _shimu_nl _shimu_el _shimu_en _shimu_ev _shimu_set _shimu_rhs _shimu_q _shimu_r
 
-SHIMU_VERSION="0.2.2"
-SHIMU_BUILD_ID="134550554-3962657"
+SHIMU_VERSION="0.2.3"
+SHIMU_BUILD_ID="1891990579-4007129"
 SHIMU_SCRIPT_PATH=$0
 case $0 in
 */*) _shimu_cd0=${0%/*}; [ -z "$_shimu_cd0" ] && _shimu_cd0="/" ;;
@@ -3690,7 +3690,7 @@ emit_core_specs() {
   sfn "toml/parse" " text) -> map (pure-core TOML 1.0 parser: strict UTF-8, bare/quoted/dotted keys, [table], [[array]], basic/literal/multiline strings, hex/oct/bin/dec ints, bools, floats & RFC 3339 datetimes as str, arrays, closed inline tables; <=4 MiB, depth <=64)"
   sfn "toml/encode" " map) -> canonical TOML 1.0 str (sorted keys, scalars before [table]/[[array]]; strings incl parsed floats/datetimes emit as quoted TOML strings; rejects nil/fn values, depth <=64)"
   sfn "xml/parse" " text) -> Hiccup (tag attrs-map child...) symmetric with svg/render (strict UTF-8; attrs-map always {} when empty; strips comments/PIs/DOCTYPE; merges adjacent text/CDATA/entities; preserves whitespace text; rejects NUL/surrogates/mismatched tags; <=4 MiB, depth <=128)"
-  sfn "cc/compile" " c-src [opts]) -> static executable byte list 0..255 (pure-core zero-dependency Stage-0 C0 compiler + built-in Stage-2 full-C99 wasm32 compiler; targets: \"linux-x86_64\" static W^X ELF64, \"linux-arm64\" static W^X AArch64 ELF64, \"macos-arm64\" PIE Apple Silicon Mach-O 64 with pure-core SHA-256 ad-hoc LC_CODE_SIGNATURE, \"windows-x86_64\" standalone PE32+ .exe importing kernel32.dll, \"wasm32\" WebAssembly 1.0 + WASI Preview 1 or zero-import reactor .wasm — zero gcc, zero Xcode, zero Visual Studio, zero Emscripten; opts: {\"target\" \"linux-x86_64\"|\"linux-arm64\"|\"macos-arm64\"|\"windows-x86_64\"|\"wasm32\" \"preamble\" bool def true \"c99\" bool def false \"long64\" bool def false \"defines\" map-of-ident-to-str}; <=512 KiB src, <=4 MiB output)"
+  sfn "cc/compile" " c-src [opts]) -> static executable byte list 0..255 (pure-core zero-dependency Stage-0 C0 compiler; \"c99\" true with \"target\" \"wasm32\" selects the built-in Stage-2 compiler for a C99 subset in the C and shimu.wasm runtimes; targets: \"linux-x86_64\" static W^X ELF64, \"linux-arm64\" static W^X AArch64 ELF64, \"macos-arm64\" PIE Apple Silicon Mach-O 64 with pure-core SHA-256 ad-hoc LC_CODE_SIGNATURE, \"windows-x86_64\" standalone PE32+ .exe importing kernel32.dll, \"wasm32\" WebAssembly 1.0 + WASI Preview 1 .wasm, or a zero-import reactor .wasm with \"c99\" true and \"preamble\" false — zero gcc, zero Xcode, zero Visual Studio, zero Emscripten; opts: {\"target\" \"linux-x86_64\"|\"linux-arm64\"|\"macos-arm64\"|\"windows-x86_64\"|\"wasm32\" \"preamble\" bool def true \"c99\" bool def false \"long64\" bool def false (64-bit long for c99) \"defines\" map-of-ident-to-str}; an unknown option is an error; <=512 KiB src, <=4 MiB output)"
   sfn "cc/recon" " [opts]) -> {os,arch,ready,best,candidates,stage0,anomalies,hints} (in-process C99 compiler expert discovery across host PATH, platform toolchains, and ext/ cache; skips macOS CLT stubs and headerless Linux ext-tcc; respects --deny c-compiler/exec/fs-read; opts: {\"compiler\" str \"scan_all\" bool \"no_cache\" bool})"
   sfn "str/slugify" " s) -> lowercase ASCII hyphen-slug"
   sfn "str/snake-case" " s) -> ASCII snake_case str (splits separators & camelCase/acronyms)"
@@ -3968,12 +3968,12 @@ build_spec_map() {
     sfnc "fs/symlink" " target linkpath) -> true (creates symlink; jailed under --fs-root)"
     sfnc "fs/touch" " path [mtime]) -> true (create if absent or update mtime epoch)"
     sfnc "fs/with-lock" " path fn [timeout-ms]) -> result of (fn) under atomic lockdir (default 5000ms)"
-    sfnc "self/bootstrap" " [path [opts]]) -> {ok,path,sysroot,bytes,target,compiler,runtime,gen1_bytes,gen1_sha256,gen2_bytes,gen2_sha256,gen3_bytes,gen3_sha256,fixpoint,smoke_out,verified,elapsed_ms} (zero-GCC Stage-0 -> self-hosting Stage-1 C89 compiler + triple-stage fixpoint proof + C89 smoke test + freestanding sysroot; opts: {\"verbose\" bool})"
+    sfnc "self/bootstrap" " [path [opts]]) -> {ok,path,sysroot,stage1_path,stage1_include,bytes,target,compiler,runtime,gen1_bytes,gen1_sha256,gen2_bytes,gen2_sha256,gen3_bytes,gen3_sha256,s1_fixpoint,s2_gen1_bytes,s2_gen1_sha256,s2_gen2_bytes,s2_gen2_sha256,s2_gen3_bytes,s2_gen3_sha256,s2_fixpoint,fixpoint,smoke_out,verified,elapsed_ms} (zero-GCC Stage-0 -> Stage-1 C89 -> Stage-2 C99-subset compiler on a linux-x86_64 host with exec: bit-exact fixpoint of Stage-1 and Stage-2 + C99 smoke test + C99 sysroot; a different host gets only the linux-x86_64 Stage-1 compiler and verified false; opts: {\"verbose\" bool})"
     if cap_effective "fs-read"; then
       _sc="fs-read,fs-write"
       sfnc "fs/copy" " src dst) -> true (binary-safe file copy)"
       sfnc "self/bundle" " script out [{\"target\" \"c\"|\"sh\" \"allow\" str \"deny\" str \"fs_root\" str \"md\" bool \"assets\" map}]) -> {ok,path,target,compiler} (default target \"c\" also needs c-compiler; \"sh\" requires --pure-sh; assets:{name:path|bytes})"
-      sfnc "cc/build" " opts) -> out-path-str (unified in-process C build frontend: default C99 mode uses compiler expert across GCC/Clang/TCC/Zig-CC/MSVC with recursive-#include atomic cache and also needs c-compiler+exec; \"stage0\" true compiles single C0 file zero-GCC with fs-read+fs-write only; opts: {\"srcs\" list-or-str \"src\" str \"out\" str \"cache\" str \"cache_dir\" str \"watch_files\" list \"include_dirs\" list \"lib_dirs\" list \"libs\" list \"defines\" list-or-map \"flags\" list \"std\" str \"opt\" str \"compile_only\" bool \"shared\" bool \"compiler\" str \"fallback_lib\" str \"stage0\" bool \"target\" str \"preamble\" bool})"
+      sfnc "cc/build" " opts) -> out-path-str (unified in-process C build frontend: default C99 mode uses compiler expert across GCC/Clang/TCC/Zig-CC/MSVC with recursive-#include atomic cache and also needs c-compiler+exec; a \"target\" that is not the host uses the embedded Stage-2 C99-subset compiler; \"stage0\" true compiles single C0 file zero-GCC with fs-read+fs-write only; opts: {\"srcs\" list-or-str \"src\" str \"out\" str \"cache\" str \"cache_dir\" str \"watch_files\" list \"include_dirs\" list \"lib_dirs\" list \"libs\" list \"defines\" list-or-map \"flags\" list \"std\" str \"opt\" str \"compile_only\" bool \"shared\" bool \"compiler\" str \"fallback_lib\" str \"no_ftlc\" bool \"stage0\" bool \"stage1\" bool \"stage2\" bool \"target\" str \"preamble\" bool \"reactor\" bool \"long64\" bool \"static\" bool})"
     fi
     if cap_effective "fs-rich"; then
       _sc="fs-write"
@@ -4000,7 +4000,7 @@ build_spec_map() {
     sfnc "proc/kill" " handle [sig]) -> true (send TERM|KILL|INT|HUP|USR1|USR2 to spawned child; default TERM)"
     if cap_effective "fs-write"; then
       _sc="exec,fs-write"
-      sfnc "cc/exec" " c-src [opts]) -> {code,out,err,elf_bytes:int} (compiles via zero-dep Stage-0 cc/compile and executes natively on matching host linux-x86_64/linux-arm64/macos-arm64/windows-x86_64 without host C compiler, Xcode, or Visual Studio; caps: exec,fs-write; opts: {\"args\" list-of-str \"stdin\" str \"stdin_bytes\" bytes \"cwd\" str \"env\" map \"timeout_ms\" int \"preamble\" bool def true \"defines\" map \"target\" \"linux-x86_64\"|\"linux-arm64\"|\"macos-arm64\"|\"windows-x86_64\"})"
+      sfnc "cc/exec" " c-src [opts]) -> {code,out,err,elf_bytes:int} (compiles via zero-dep Stage-0 cc/compile and executes natively on matching host linux-x86_64/linux-arm64/macos-arm64/windows-x86_64 without host C compiler, Xcode, or Visual Studio; caps: exec,fs-write; opts: {\"args\" list-of-str \"stdin\" str \"stdin_bytes\" bytes \"cwd\" str \"env\" map \"timeout_ms\" int \"preamble\" bool def true \"defines\" map \"target\" \"linux-x86_64\"|\"linux-arm64\"|\"macos-arm64\"|\"windows-x86_64\"}; an unknown option is an error)"
     fi
   fi
   if cap_effective "c-compiler" && cap_effective "fs-write"; then
@@ -14314,7 +14314,7 @@ do_cli_install() {
       if [ -z "$_ci_native" ] && [ -x "$_ci_s2_dst" ] && [ -d "${_ci_s2_dst}.sysroot/include" ]; then
         _ci_s2_tmpc="${_ci_dir%/}/.shimu_s2_self.$$.c"
         _ci_s2_nat="${_ci_dir%/}/shimu-native"
-        printf 'shimu: compiling native binary offline with embedded Stage-2 C99 compiler...\n' >&2
+        printf 'shimu: compiling native binary offline with embedded Stage-2 C99-subset compiler...\n' >&2
         if emit_c_source > "$_ci_s2_tmpc" 2>/dev/null && \
            "$_ci_s2_dst" -I "${_ci_s2_dst}.sysroot/include" "$_ci_s2_tmpc" -o "${_ci_s2_nat}.tmp.$$" 2>/dev/null && \
            chmod 0755 "${_ci_s2_nat}.tmp.$$" 2>/dev/null && \
@@ -28672,12 +28672,12 @@ call_builtin_formats() {
   esac
 }
 
-# @doc-module Stage-0 Self-Bootstrapping C0 Compiler & Unified C99 Compiler Expert
-# @doc-desc Zero-dependency, zero-blob plain-text Stage-0 C0 compiler emitting static executables from pure core (cc/compile, cc/exec, self/bootstrap) plus unified in-process C99 compiler expert discovery and build frontend (cc/recon, cc/build).
+# @doc-module Stage-0 C0 Compiler, Zero-GCC Self-Bootstrap & Unified C99 Compiler Expert
+# @doc-desc Zero-dependency, zero-blob plain-text Stage-0 C0 compiler emitting static executables from pure core (cc/compile, cc/exec), the Stage-0 -> Stage-1 C89 -> Stage-2 C99-subset bootstrap on a Linux x86_64 host (self/bootstrap), plus unified in-process C99 compiler expert discovery and build frontend (cc/recon, cc/build).
 # @doc-c-peer src/c/29k_builtins_cc.c
 
-# @doc-group Zero-Dependency Stage-0 C Compiler & Unified C99 Expert
-# @doc-note Plain-text Stage-0 C0 compiler targeting static W^X Linux x86_64/arm64 ELF64, macOS arm64 Mach-O, Windows x86_64 PE, and WASM32 (cc/compile: core; cc/exec: exec+fs-write), plus unified in-process C99 Compiler Expert (cc/recon: core; cc/build: C99 with atomic recursive-#include cache or stage0:true zero-GCC build).
+# @doc-group Zero-Dependency C Compilers & Unified C99 Expert
+# @doc-note Plain-text Stage-0 C0 compiler targeting static W^X Linux x86_64/arm64 ELF64, macOS arm64 Mach-O, Windows x86_64 PE, and WASM32 (cc/compile: core; cc/exec: exec+fs-write). In the C and shimu.wasm runtimes, cc/compile with c99 true and target wasm32 selects the built-in Stage-2 compiler for a C99 subset: WASI Preview 1 commands, or zero-import reactors with preamble false. self/bootstrap (fs-write) builds and fixpoint-verifies the Stage-1 C89 and Stage-2 C99-subset compilers on a Linux x86_64 host. Unified in-process C99 Compiler Expert (cc/recon: core; cc/build: C99 with atomic recursive-#include cache, or stage0:true zero-GCC build).
 # @doc-fns cc/compile cc/exec cc/recon cc/build self/bootstrap
 # @doc-example (get (cc/exec "int main() { puts(\"hello from stage-0\"); return 0; }") "out")
 
@@ -31503,11 +31503,29 @@ cc_compile_to_win64_pe_sh() {
   RET=$_pe; return 0
 }
 
+cc_known_opts_sh() {
+  # cc_known_opts_sh <fn_name> <optm> : reject the first key that <fn_name> does not know.
+  # `cc_known_opts_c` is the C peer. The two key lists and the error text must be the same.
+  eval "_cko_n=\$VM_$2"; _cko_i=0
+  while [ "$_cko_i" -lt "$_cko_n" ]; do
+    eval "_cko_k=\$VMK_${2}_${_cko_i}"
+    case $_cko_k in
+    target|preamble|defines|c99|long64) ;;
+    args|stdin|stdin_bytes|cwd|env|timeout_ms)
+      if [ "$1" != "cc/exec" ]; then rerr "${1}: unknown option '${_cko_k}'"; return 1; fi ;;
+    *) rerr "${1}: unknown option '${_cko_k}'"; return 1 ;;
+    esac
+    _cko_i=$((_cko_i + 1))
+  done
+  return 0
+}
+
 cc_parse_opts_sh() {
-  # cc_parse_opts_sh <fn_name> <optm_or_0> -> CC_OPT_PRE=0|1, CC_OPT_DEF=mid|0, CC_OPT_TGT=linux-x86_64|linux-arm64|macos-arm64, CC_OPT_HAS_TGT=0|1
+  # cc_parse_opts_sh <fn_name> <optm_or_0> -> CC_OPT_PRE=0|1, CC_OPT_DEF=mid|0, CC_OPT_TGT=linux-x86_64|linux-arm64|macos-arm64|windows-x86_64|wasm32, CC_OPT_HAS_TGT=0|1, CC_OPT_C99=0|1, CC_OPT_L64=0|1
   _cpo_fn=$1; _cpo_m=$2
   CC_OPT_PRE=1; CC_OPT_DEF=0; CC_OPT_TGT="linux-x86_64"; CC_OPT_HAS_TGT=0; CC_OPT_C99=0; CC_OPT_L64=0
   [ "$_cpo_m" -eq 0 ] && return 0
+  cc_known_opts_sh "$_cpo_fn" "$_cpo_m" || return 1
   if mget "$_cpo_m" "target"; then
     req_t "$_cpo_fn" "$RET" "S" || return 1
     vget _cpo_tg "$RET"
@@ -31616,6 +31634,12 @@ call_builtin_cc() {
     if mget "$_v1" "stage0" && is_truthy "$RET"; then
       req_cap "fs-read" || return 1
       req_cap "fs-write" || return 1
+      # Stage-0 cannot do what these options ask for. Do not ignore them.
+      for _s0_k in c99 long64 reactor; do
+        if mget "$_v1" "$_s0_k" && is_truthy "$RET"; then
+          rerr "cc/build (stage0): option '${_s0_k}' needs Stage-2, but stage0 is true"; return 1
+        fi
+      done
       _s0_in=""
       if mget "$_v1" "src"; then
         vtype _s0_st "$RET"
@@ -31742,6 +31766,15 @@ call_builtin_cc() {
     _cc_om=0
     if [ "$_ac" -eq 2 ]; then lget _v2 "$_al" 1; rt "$_v2" M || return 1; _cc_om=$_v2; fi
     cc_parse_opts_sh "cc/compile" "$_cc_om" || return 1
+    # The first two errors are the same as in `src/c/29k_builtins_cc.c`. Only the third is for sh.
+    if [ "$CC_OPT_C99" -eq 1 ] && [ "$CC_OPT_TGT" != "wasm32" ]; then
+      rerr "cc/compile: c99 in-process mode is supported for target \"wasm32\" (use shimu-cc --stage2 for native C99)"
+      return 1
+    fi
+    if [ "$CC_OPT_L64" -eq 1 ] && [ "$CC_OPT_C99" -ne 1 ]; then
+      rerr "cc/compile: long64 option requires target \"wasm32\" with c99 true"
+      return 1
+    fi
     if [ "$CC_OPT_C99" -eq 1 ]; then
       rerr "cc/compile: c99 in-process wasm32 mode requires native C99 or shimu.wasm runtime"
       return 1
@@ -31787,6 +31820,10 @@ call_builtin_cc() {
       done
     fi
     cc_parse_opts_sh "cc/exec" "$_cc_om" || return 1
+    if [ "$CC_OPT_C99" -eq 1 ] || [ "$CC_OPT_L64" -eq 1 ]; then
+      rerr "cc/exec: c99/long64 in-process options are only supported on cc/compile with target \"wasm32\""
+      return 1
+    fi
     _cc_arch=""
     if command -v uname >/dev/null 2>&1; then _cc_arch=$(uname -m 2>/dev/null || true); fi
     _cc_htgt=""
@@ -32217,12 +32254,12 @@ do_self_bootstrap_sh() {
   if [ "$_bs_verb" -eq 1 ]; then
     _bs_vs="false"; [ "$_bs_ver" -eq 1 ] && _bs_vs="true"
     _bs_desc="Stage-1 C89 compiler (static W^X ELF64)"
-    [ "$_bs_s2fix" -eq 1 ] && _bs_desc="Stage-2 C99 compiler: linux-x86_64|linux-arm64|macos-arm64|windows-x86_64"
+    [ "$_bs_s2fix" -eq 1 ] && _bs_desc="Stage-2 C99-subset compiler: linux-x86_64|linux-arm64|macos-arm64|windows-x86_64|wasm32"
     printf '  installed : %s (%s bytes, %s, verified=%s, total=%s ms)\n' "$_bs_out" "$_bs_final_len" "$_bs_desc" "$_bs_vs" "$_bs_tot"
     printf '  sysroot   : %s (%s C99/POSIX/Win32 headers + Stage-1 C89 + s1_libc.c)\n' "$_bs_srout" "$_S2_HDR_N"
     printf '  invoke    : %s -I %s/include prog.c -o prog\n' "$_bs_out" "$_bs_srout"
     printf '              or: shimu --cc --stage2 prog.c -o prog\n'
-    printf '              cross: %s --target linux-arm64|macos-arm64|windows-x86_64 -I %s/include prog.c -o out\n' "$_bs_out" "$_bs_srout"
+    printf '              cross: %s --target linux-arm64|macos-arm64|windows-x86_64|wasm32 -I %s/include prog.c -o out\n' "$_bs_out" "$_bs_srout"
   fi
 
   mkm; _bs_m=$RET
@@ -32299,13 +32336,15 @@ cc_file_has_include_sh() {
 cc_wants_expert_sh() {
   # Sets RET: 0=Stage-0, 1=Expert C99/Stage-1 compile, 2=Expert diag (--no-c99), 3=Expert diag (c99), -1=C99 denied
   _cwe_s0=0; _cwe_s1=0; _cwe_diag=0; _cwe_exp=0; _cwe_tgt=0; _cwe_nopre=0; _cwe_stdin=0; _cwe_run=0
-  _cwe_nin=0; _cwe_fin=""
+  _cwe_nin=0; _cwe_fin=""; _cwe_tnm=""
   while [ $# -gt 0 ]; do
     case $1 in
     --) break ;;
     -h|--help|-v|--version) RET=0; return 0 ;;
     --stage0) _cwe_s0=1; shift ;;
-    --stage1|--stage2) _cwe_s1=1; shift ;;
+    # Only the embedded Stage-2 compiler has `--reactor` and `--long64`. The expert never sends them
+    # to a host compiler, so they do not need the c-compiler capability.
+    --stage1|--stage2|--reactor|--long64) _cwe_s1=1; shift ;;
     --run) _cwe_run=1; shift ;;
     --diagnose|--info) _cwe_diag=1; shift ;;
     --c99|--host|--ftlc|--no-ftlc|--cache=*|--cache-dir=*|--compiler=*|--fallback-lib=*|-c|-shared|-I?*|-L?*|-l?*)
@@ -32313,8 +32352,8 @@ cc_wants_expert_sh() {
     --cache|--cache-dir|--compiler|--fallback-lib|-I|-L|-l)
       _cwe_exp=1; shift; [ $# -gt 0 ] && shift ;;
     --target|-target)
-      _cwe_tgt=1; shift; [ $# -gt 0 ] && shift ;;
-    --target=*) _cwe_tgt=1; shift ;;
+      _cwe_tgt=1; shift; _cwe_tnm=${1-}; [ $# -gt 0 ] && shift ;;
+    --target=*) _cwe_tgt=1; _cwe_tnm=${1#--target=}; shift ;;
     --no-preamble|-nostdlib|-ffreestanding) _cwe_nopre=1; shift ;;
     -o|-D) shift; [ $# -gt 0 ] && shift ;;
     -) _cwe_stdin=1; _cwe_nin=$((_cwe_nin + 1)); shift ;;
@@ -32325,6 +32364,9 @@ cc_wants_expert_sh() {
       _cwe_nin=$((_cwe_nin + 1)); shift ;;
     esac
   done
+  # Only Stage-2 has the `wasm32-wasi` target. Examine the last `--target`, because the expert uses
+  # that one. A test of each `--target` lets a second one start a denied host compiler.
+  [ "$_cwe_tnm" = "wasm32-wasi" ] && _cwe_s1=1
   if [ "$_cwe_s0" -eq 1 ]; then RET=0; return 0; fi
   if [ "$_cwe_s1" -eq 1 ]; then RET=1; return 0; fi
   if [ "$_cwe_diag" -eq 1 ]; then
@@ -32395,12 +32437,14 @@ do_cli_cc_sh() {
         "  --ftlc / --no-ftlc  Force FTLC fast static compiler, or disable auto-FTLC fast path" \
         "  --stage0            Force built-in zero-GCC Stage-0 C0 compiler" \
         "  --stage1            Force embedded zero-GCC self-hosting Stage-1 C89 compiler + libc" \
-        "  --stage2            Force embedded zero-GCC self-hosting Stage-2 C99 compiler (4 targets)" \
+        "  --stage2            Force embedded zero-GCC self-hosting Stage-2 C99-subset compiler (5 targets incl. wasm32)" \
+        "  --reactor           Stage-2 wasm32: library module with zero imports (default: WASI Preview 1 command)" \
+        "  --long64            Stage-2 wasm32: 64-bit long (default: 32-bit long, ILP32)" \
         "  --cache <name>      Content-hashed C99 build cache (prints binary path)" \
         "  --compiler <bin>    Explicit C99 compiler override" \
         "  -o <out>            Output executable path (default: a.out)" \
         "  -I/-L/-l/-D/-O/-std Standard C99 include, library, define, opt, and standard flags" \
-        "  --target <target>   Stage-0: linux-x86_64 | linux-arm64 | macos-arm64 | windows-x86_64 | wasm32" \
+        "  --target <target>   linux-x86_64 | linux-arm64 | macos-arm64 | windows-x86_64 | wasm32 (built-in Stage-0 or Stage-2)" \
         "  --no-preamble       Stage-0: omit built-in zero-libc runtime (-nostdlib/-ffreestanding)" \
         "  --run               Compile and immediately execute on matching host" \
         "  -v, --version       Print compiler version and supported targets" \
@@ -38126,8 +38170,8 @@ extern char **environ;
 #include "shimu_bundled_script.h"
 #endif
 
-#define SHIMU_VERSION  "0.2.2"
-#define SHIMU_BUILD_ID "134550554-3962657"
+#define SHIMU_VERSION  "0.2.3"
+#define SHIMU_BUILD_ID "1891990579-4007129"
 
 /* ---- String Builder ------------------------------------------------------ */
 typedef unsigned char u8;
@@ -41432,7 +41476,7 @@ static const char *const CORE_SPECS[][2] = {
   {"toml/parse", " text) -> map (pure-core TOML 1.0 parser: strict UTF-8, bare/quoted/dotted keys, [table], [[array]], basic/literal/multiline strings, hex/oct/bin/dec ints, bools, floats & RFC 3339 datetimes as str, arrays, closed inline tables; <=4 MiB, depth <=64)"},
   {"toml/encode", " map) -> canonical TOML 1.0 str (sorted keys, scalars before [table]/[[array]]; strings incl parsed floats/datetimes emit as quoted TOML strings; rejects nil/fn values, depth <=64)"},
   {"xml/parse", " text) -> Hiccup (tag attrs-map child...) symmetric with svg/render (strict UTF-8; attrs-map always {} when empty; strips comments/PIs/DOCTYPE; merges adjacent text/CDATA/entities; preserves whitespace text; rejects NUL/surrogates/mismatched tags; <=4 MiB, depth <=128)"},
-  {"cc/compile", " c-src [opts]) -> static executable byte list 0..255 (pure-core zero-dependency Stage-0 C0 compiler + built-in Stage-2 full-C99 wasm32 compiler; targets: \"linux-x86_64\" static W^X ELF64, \"linux-arm64\" static W^X AArch64 ELF64, \"macos-arm64\" PIE Apple Silicon Mach-O 64 with pure-core SHA-256 ad-hoc LC_CODE_SIGNATURE, \"windows-x86_64\" standalone PE32+ .exe importing kernel32.dll, \"wasm32\" WebAssembly 1.0 + WASI Preview 1 or zero-import reactor .wasm — zero gcc, zero Xcode, zero Visual Studio, zero Emscripten; opts: {\"target\" \"linux-x86_64\"|\"linux-arm64\"|\"macos-arm64\"|\"windows-x86_64\"|\"wasm32\" \"preamble\" bool def true \"c99\" bool def false \"long64\" bool def false \"defines\" map-of-ident-to-str}; <=512 KiB src, <=4 MiB output)"},
+  {"cc/compile", " c-src [opts]) -> static executable byte list 0..255 (pure-core zero-dependency Stage-0 C0 compiler; \"c99\" true with \"target\" \"wasm32\" selects the built-in Stage-2 compiler for a C99 subset in the C and shimu.wasm runtimes; targets: \"linux-x86_64\" static W^X ELF64, \"linux-arm64\" static W^X AArch64 ELF64, \"macos-arm64\" PIE Apple Silicon Mach-O 64 with pure-core SHA-256 ad-hoc LC_CODE_SIGNATURE, \"windows-x86_64\" standalone PE32+ .exe importing kernel32.dll, \"wasm32\" WebAssembly 1.0 + WASI Preview 1 .wasm, or a zero-import reactor .wasm with \"c99\" true and \"preamble\" false — zero gcc, zero Xcode, zero Visual Studio, zero Emscripten; opts: {\"target\" \"linux-x86_64\"|\"linux-arm64\"|\"macos-arm64\"|\"windows-x86_64\"|\"wasm32\" \"preamble\" bool def true \"c99\" bool def false \"long64\" bool def false (64-bit long for c99) \"defines\" map-of-ident-to-str}; an unknown option is an error; <=512 KiB src, <=4 MiB output)"},
   {"cc/recon", " [opts]) -> {os,arch,ready,best,candidates,stage0,anomalies,hints} (in-process C99 compiler expert discovery across host PATH, platform toolchains, and ext/ cache; skips macOS CLT stubs and headerless Linux ext-tcc; respects --deny c-compiler/exec/fs-read; opts: {\"compiler\" str \"scan_all\" bool \"no_cache\" bool})"},
   {"str/slugify", " s) -> lowercase ASCII hyphen-slug"},
   {"str/snake-case", " s) -> ASCII snake_case str (splits separators & camelCase/acronyms)"},
@@ -41764,12 +41808,12 @@ static Val *build_spec_map(void) {
     SFNC("fs/symlink", " target linkpath) -> true (creates symlink; jailed under --fs-root)");
     SFNC("fs/touch", " path [mtime]) -> true (create if absent or update mtime epoch)");
     SFNC("fs/with-lock", " path fn [timeout-ms]) -> result of (fn) under atomic lockdir (default 5000ms)");
-    SFNC("self/bootstrap", " [path [opts]]) -> {ok,path,sysroot,bytes,target,compiler,runtime,gen1_bytes,gen1_sha256,gen2_bytes,gen2_sha256,gen3_bytes,gen3_sha256,fixpoint,smoke_out,verified,elapsed_ms} (zero-GCC Stage-0 -> self-hosting Stage-1 C89 compiler + triple-stage fixpoint proof + C89 smoke test + freestanding sysroot; opts: {\"verbose\" bool})");
+    SFNC("self/bootstrap", " [path [opts]]) -> {ok,path,sysroot,stage1_path,stage1_include,bytes,target,compiler,runtime,gen1_bytes,gen1_sha256,gen2_bytes,gen2_sha256,gen3_bytes,gen3_sha256,s1_fixpoint,s2_gen1_bytes,s2_gen1_sha256,s2_gen2_bytes,s2_gen2_sha256,s2_gen3_bytes,s2_gen3_sha256,s2_fixpoint,fixpoint,smoke_out,verified,elapsed_ms} (zero-GCC Stage-0 -> Stage-1 C89 -> Stage-2 C99-subset compiler on a linux-x86_64 host with exec: bit-exact fixpoint of Stage-1 and Stage-2 + C99 smoke test + C99 sysroot; a different host gets only the linux-x86_64 Stage-1 compiler and verified false; opts: {\"verbose\" bool})");
     if (get_cap_provider("fs-read")) {
       c = "fs-read,fs-write";
       SFNC("fs/copy", " src dst) -> true (binary-safe file copy)");
       SFNC("self/bundle", " script out [{\"target\" \"c\"|\"sh\" \"allow\" str \"deny\" str \"fs_root\" str \"md\" bool \"assets\" map}]) -> {ok,path,target,compiler} (default target \"c\" also needs c-compiler; \"sh\" requires --pure-sh; assets:{name:path|bytes})");
-      SFNC("cc/build", " opts) -> out-path-str (unified in-process C build frontend: default C99 mode uses compiler expert across GCC/Clang/TCC/Zig-CC/MSVC with recursive-#include atomic cache and also needs c-compiler+exec; \"stage0\" true compiles single C0 file zero-GCC with fs-read+fs-write only; opts: {\"srcs\" list-or-str \"src\" str \"out\" str \"cache\" str \"cache_dir\" str \"watch_files\" list \"include_dirs\" list \"lib_dirs\" list \"libs\" list \"defines\" list-or-map \"flags\" list \"std\" str \"opt\" str \"compile_only\" bool \"shared\" bool \"compiler\" str \"fallback_lib\" str \"stage0\" bool \"target\" str \"preamble\" bool})");
+      SFNC("cc/build", " opts) -> out-path-str (unified in-process C build frontend: default C99 mode uses compiler expert across GCC/Clang/TCC/Zig-CC/MSVC with recursive-#include atomic cache and also needs c-compiler+exec; a \"target\" that is not the host uses the embedded Stage-2 C99-subset compiler; \"stage0\" true compiles single C0 file zero-GCC with fs-read+fs-write only; opts: {\"srcs\" list-or-str \"src\" str \"out\" str \"cache\" str \"cache_dir\" str \"watch_files\" list \"include_dirs\" list \"lib_dirs\" list \"libs\" list \"defines\" list-or-map \"flags\" list \"std\" str \"opt\" str \"compile_only\" bool \"shared\" bool \"compiler\" str \"fallback_lib\" str \"no_ftlc\" bool \"stage0\" bool \"stage1\" bool \"stage2\" bool \"target\" str \"preamble\" bool \"reactor\" bool \"long64\" bool \"static\" bool})");
     }
     if (get_cap_provider("fs-rich")) {
       c = "fs-write";
@@ -41796,7 +41840,7 @@ static Val *build_spec_map(void) {
     SFNC("proc/kill", " handle [sig]) -> true (send TERM|KILL|INT|HUP|USR1|USR2 to spawned child; default TERM)");
     if (get_cap_provider("fs-write")) {
       c = "exec,fs-write";
-      SFNC("cc/exec", " c-src [opts]) -> {code,out,err,elf_bytes:int} (compiles via zero-dep Stage-0 cc/compile and executes natively on matching host linux-x86_64/linux-arm64/macos-arm64/windows-x86_64 without host C compiler, Xcode, or Visual Studio; caps: exec,fs-write; opts: {\"args\" list-of-str \"stdin\" str \"stdin_bytes\" bytes \"cwd\" str \"env\" map \"timeout_ms\" int \"preamble\" bool def true \"defines\" map \"target\" \"linux-x86_64\"|\"linux-arm64\"|\"macos-arm64\"|\"windows-x86_64\"})");
+      SFNC("cc/exec", " c-src [opts]) -> {code,out,err,elf_bytes:int} (compiles via zero-dep Stage-0 cc/compile and executes natively on matching host linux-x86_64/linux-arm64/macos-arm64/windows-x86_64 without host C compiler, Xcode, or Visual Studio; caps: exec,fs-write; opts: {\"args\" list-of-str \"stdin\" str \"stdin_bytes\" bytes \"cwd\" str \"env\" map \"timeout_ms\" int \"preamble\" bool def true \"defines\" map \"target\" \"linux-x86_64\"|\"linux-arm64\"|\"macos-arm64\"|\"windows-x86_64\"}; an unknown option is an error)");
     }
   }
   if (get_cap_provider("c-compiler") && get_cap_provider("fs-write")) {
@@ -66737,11 +66781,13 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   " *   C99 Preprocessor -> Lexer -> Type System -> Parser -> 28-Opcode Stack IR\n",
   " *     -> x86_64 Backend (SysV AMD64 + Win64 MS-ABI)\n",
   " *     -> AArch64 Backend (Linux AAPCS64 + Darwin AAPCS64)\n",
+  " *     -> WASM32 Backend (ILP32, or 64-bit long with --long64)\n",
   " *     -> Direct Binary Emitters:\n",
   " *          linux-x86_64   (Dynamic/Static ELF64, libc.so.6, zero ld/crt1.o)\n",
   " *          linux-arm64    (Dynamic/Static ELF64, libc.so.6, zero ld/crt1.o)\n",
   " *          macos-arm64    (PIE Mach-O 64 + dyld bind + SHA-256 LC_CODE_SIGNATURE)\n",
   " *          windows-x86_64 (PE32+ .exe multi-DLL IAT, zero MSVC/MinGW/link.exe)\n",
+  " *          wasm32         (WASI Preview 1 command, or zero-import reactor)\n",
   " * ============================================================================ */\n",
   "\n",
   "#ifndef S2_H\n",
@@ -66777,6 +66823,10 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "} S2Buf;\n",
   "\n",
   "/* ---- Preprocessor Structures --------------------------------------------- */\n",
+  "\n",
+  "/* The preprocessor puts this byte before a macro name that C99 6.10.3.4p2 does not\n",
+  " * expand again. The lexer skips the byte. */\n",
+  "#define S2_PP_PAINT 1\n",
   "\n",
   "typedef struct S2Macro {\n",
   "  char  *name;\n",
@@ -66882,6 +66932,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  char    *tag;         /* STRUCT/UNION tag name */\n",
   "  S2Field *fields;\n",
   "  int      is_complete;\n",
+  "  int      is_defining; /* 1 while the parser reads the { member list } */\n",
   "  S2Param *params;\n",
   "  int      nparams;\n",
   "  int      is_vararg;\n",
@@ -67167,6 +67218,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "void  lex_reset(void);\n",
   "void  lex_all(const char *src, long len, const char *fname);\n",
+  "s2_u64 s2_char_const(const char *s, long len, long *ip, int is_wide);\n",
   "s2_u64 s2_parse_double_bits(const char *s, long len);\n",
   "s2_u64 s2_double_to_float_bits(s2_u64 dbits);\n",
   "\n",
@@ -67174,6 +67226,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "void    type_init(void);\n",
   "void    type_reset_tables(void);\n",
+  "void    type_reset_tu(void);\n",
   "S2Type *ty_new(int kind);\n",
   "S2Type *ty_ptr(S2Type *base);\n",
   "S2Type *ty_array(S2Type *base, long len);\n",
@@ -67217,6 +67270,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "/* ---- Reloc & Import Helpers (s2_main.c) ---------------------------------- */\n",
   "\n",
+  "void s2_hide_tu_statics(void);\n",
   "void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend);\n",
   "long s2_ensure_extern_func(const char *name);\n",
   "long get_or_add_import(long gid);\n",
@@ -67227,8 +67281,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "void emit_x64_all(void);\n",
   "void emit_arm64_all(void);\n",
   "void emit_wasm32_buf(S2Buf *out);\n",
-  "void s2_load_wasi_rt(void);\n",
-  "void s2_load_reactor_rt(void);\n",
+  "void s2_load_wasm_rt(void);\n",
   "#ifdef S2_EMBEDDED\n",
   "int  s2_compile_wasm32_inproc(const char *src, long slen, int reactor, int long64,\n",
   "                              const char **def_keys, const char **def_vals, int ndefs,\n",
@@ -67246,15 +67299,19 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "#endif /* S2_H */\n",
   "\n",
   "/* ============================================================================\n",
-  " * base/cc/stage2/s2_pp.c — Full C99 Preprocessor (Strict C89 Implementation)\n",
+  " * base/cc/stage2/s2_pp.c — C99 Preprocessor (Strict C89 Implementation)\n",
   " *\n",
   " * Supports:\n",
   " *   #include \"file\" / <file> (relative to current file & -I search paths)\n",
   " *   #define (object-like, function-like, variadic ... / __VA_ARGS__)\n",
   " *   # stringification, ## token pasting, Blue Paint hide sets\n",
-  " *   #undef, #ifdef, #ifndef, #if, #elif, #else, #endif (full C99 #if exprs)\n",
-  " *   #line, #error, #pragma pack(push, N) / #pragma pack(pop)\n",
+  " *   #undef, #ifdef, #ifndef, #if, #elif, #else, #endif\n",
+  " *     (#if with intmax_t / uintmax_t arithmetic, as C99 6.10.1p4 requires)\n",
+  " *   #error, #pragma pack(push, N) / #pragma pack(pop)\n",
   " *   __FILE__, __LINE__, __COUNTER__, predefined target macros\n",
+  " *\n",
+  " * Limits: a #line directive is ignored, and an expansion that has the `(` of a macro\n",
+  " * call must have its `)` too.\n",
   " * ============================================================================ */\n",
   "\n",
   "\n",
@@ -67266,6 +67323,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "/* Hide-set stack for C89/C99 Blue Paint recursion prevention */\n",
   "static char *G_HIDE[128];\n",
   "static int   G_NHIDE;\n",
+  "\n",
+  "/* The function-like macro whose name, without a `(`, ended the text of the last\n",
+  " * pp_expand_text(), or NULL. The name is at G_TAIL_POS in the output buffer. */\n",
+  "static S2Macro *G_TAIL_MAC;\n",
+  "static long     G_TAIL_POS;\n",
   "\n",
   "static int pp_is_id0(int c) {\n",
   "  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';\n",
@@ -67335,6 +67397,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "}\n",
   "\n",
   "static int G_PP_DEPTH = 0;\n",
+  "static int G_PP_IN_IF = 0; /* 1 while the text of an `#if` expands */\n",
   "\n",
   "void pp_init(void) {\n",
   "  G_MACS = NULL;\n",
@@ -67343,12 +67406,14 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  G_PP_COUNTER = 0;\n",
   "  G_NHIDE = 0;\n",
   "  G_PP_DEPTH = 0;\n",
+  "  G_PP_IN_IF = 0;\n",
   "}\n",
   "\n",
   "void pp_reset_macros(void) {\n",
   "  G_NMACS = 0;\n",
   "  G_NHIDE = 0;\n",
   "  G_PP_DEPTH = 0;\n",
+  "  G_PP_IN_IF = 0;\n",
   "}\n",
   "\n",
   "void pp_define_cli(const char *arg) {\n",
@@ -67421,48 +67486,64 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  }\n",
   "}\n",
   "\n",
-  "/* Strip backslash-newline splices and replace comments with single space */\n",
-  "static char *pp_clean_source(const char *src, long len, long *out_len) {\n",
-  "  S2Buf b;\n",
+  "/* Give the source one form of line end. CRLF and a lone CR both become LF. A CR\n",
+  " * that is only deleted would join two tokens. */\n",
+  "static const char *pp_unify_newlines(const char *src, long len, long *out_len) {\n",
+  "  char *r;\n",
   "  long i = 0;\n",
+  "  long n = 0;\n",
+  "  *out_len = len;\n",
+  "  while (i < len && src[i] != '\\r') i++;\n",
+  "  if (i >= len) return src;\n",
+  "  r = (char *)s2_alloc(len);\n",
+  "  if (!r) {\n",
+  "    *out_len = 0;\n",
+  "    return src;\n",
+  "  }\n",
+  "  for (i = 0; i < len; i++) {\n",
+  "    if (src[i] != '\\r') {\n",
+  "      r[n++] = src[i];\n",
+  "      continue;\n",
+  "    }\n",
+  "    r[n++] = '\\n';\n",
+  "    if (i + 1 < len && src[i + 1] == '\\n') i++;\n",
+  "  }\n",
+  "  *out_len = n;\n",
+  "  return r;\n",
+  "}\n",
+  "\n",
+  "/* End a line in `b`. `*held` counts the line ends that are inside the line (a\n",
+  " * splice, or a comment in a directive). They follow here as empty lines, so that\n",
+  " * each later line keeps its number. */\n",
+  "static void pp_end_line(S2Buf *b, long *held) {\n",
+  "  buf_b(b, '\\n');\n",
+  "  while (*held > 0) {\n",
+  "    buf_b(b, '\\n');\n",
+  "    (*held)--;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* Strip backslash-newline splices and replace comments with single space */\n",
+  "static char *pp_clean_source(const char *raw, long raw_len, long *out_len) {\n",
+  "  S2Buf b;\n",
+  "  long len = 0;\n",
+  "  const char *src = pp_unify_newlines(raw, raw_len, &len);\n",
+  "  long i = 0;\n",
+  "  long held = 0;\n",
+  "  int at_start = 1; /* 1 while the line has only blanks and comments */\n",
+  "  int in_dir = 0;   /* 1 in a line that starts with `#` */\n",
   "  buf_init(&b);\n",
   "  while (i < len) {\n",
-  "    if (src[i] == '\\\\' && i + 1 < len && src[i + 1] == '\\n') {\n",
-  "      i += 2;\n",
-  "      continue;\n",
-  "    }\n",
-  "    if (src[i] == '\\\\' && i + 2 < len && src[i + 1] == '\\r' && src[i + 2] == '\\n') {\n",
-  "      i += 3;\n",
-  "      continue;\n",
-  "    }\n",
-  "    if (src[i] == '\"' || src[i] == '\\'') {\n",
-  "      char q = src[i];\n",
-  "      buf_b(&b, q);\n",
+  "    if (src[i] == '\\n') {\n",
+  "      pp_end_line(&b, &held);\n",
+  "      at_start = 1;\n",
+  "      in_dir = 0;\n",
   "      i++;\n",
-  "      while (i < len) {\n",
-  "        if (src[i] == '\\\\' && i + 1 < len && src[i + 1] == '\\n') {\n",
-  "          i += 2;\n",
-  "          continue;\n",
-  "        }\n",
-  "        if (src[i] == '\\\\' && i + 2 < len && src[i + 1] == '\\r' && src[i + 2] == '\\n') {\n",
-  "          i += 3;\n",
-  "          continue;\n",
-  "        }\n",
-  "        if (src[i] == '\\\\' && i + 1 < len) {\n",
-  "          buf_b(&b, src[i]);\n",
-  "          buf_b(&b, src[i + 1]);\n",
-  "          i += 2;\n",
-  "          continue;\n",
-  "        }\n",
-  "        if (src[i] == '\\n') {\n",
-  "          buf_b(&b, '\\n');\n",
-  "          i++;\n",
-  "          break;\n",
-  "        }\n",
-  "        buf_b(&b, src[i]);\n",
-  "        if (src[i] == q) { i++; break; }\n",
-  "        i++;\n",
-  "      }\n",
+  "      continue;\n",
+  "    }\n",
+  "    if (src[i] == '\\\\' && i + 1 < len && src[i + 1] == '\\n') {\n",
+  "      held++;\n",
+  "      i += 2;\n",
   "      continue;\n",
   "    }\n",
   "    if (src[i] == '/' && i + 1 < len && src[i + 1] == '/') {\n",
@@ -67470,7 +67551,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      i += 2;\n",
   "      while (i < len && src[i] != '\\n') {\n",
   "        if (src[i] == '\\\\' && i + 1 < len && src[i + 1] == '\\n') {\n",
-  "          buf_b(&b, '\\n');\n",
+  "          held++;\n",
   "          i += 2;\n",
   "          continue;\n",
   "        }\n",
@@ -67486,12 +67567,46 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "          i += 2;\n",
   "          break;\n",
   "        }\n",
-  "        if (src[i] == '\\n') buf_b(&b, '\\n');\n",
+  "        if (src[i] == '\\n') {\n",
+  "          /* A comment does not end a directive (C99 5.1.1.2, phases 3 and 4) */\n",
+  "          if (in_dir) {\n",
+  "            held++;\n",
+  "          } else {\n",
+  "            pp_end_line(&b, &held);\n",
+  "            at_start = 1;\n",
+  "          }\n",
+  "        }\n",
   "        i++;\n",
   "      }\n",
   "      continue;\n",
   "    }\n",
-  "    if (src[i] == '\\r') { i++; continue; }\n",
+  "    if (at_start && !pp_is_sp((unsigned char)src[i])) {\n",
+  "      in_dir = (src[i] == '#');\n",
+  "      at_start = 0;\n",
+  "    }\n",
+  "    if (src[i] == '\"' || src[i] == '\\'') {\n",
+  "      char q = src[i];\n",
+  "      buf_b(&b, q);\n",
+  "      i++;\n",
+  "      /* A line end stops a literal that has no closing quote */\n",
+  "      while (i < len && src[i] != '\\n') {\n",
+  "        if (src[i] == '\\\\' && i + 1 < len && src[i + 1] == '\\n') {\n",
+  "          held++;\n",
+  "          i += 2;\n",
+  "          continue;\n",
+  "        }\n",
+  "        if (src[i] == '\\\\' && i + 1 < len) {\n",
+  "          buf_b(&b, src[i]);\n",
+  "          buf_b(&b, src[i + 1]);\n",
+  "          i += 2;\n",
+  "          continue;\n",
+  "        }\n",
+  "        buf_b(&b, src[i]);\n",
+  "        if (src[i] == q) { i++; break; }\n",
+  "        i++;\n",
+  "      }\n",
+  "      continue;\n",
+  "    }\n",
   "    buf_b(&b, src[i]);\n",
   "    i++;\n",
   "  }\n",
@@ -67502,11 +67617,19 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "static void pp_expand_text(const char *s, long len, const char *fname, long line, S2Buf *out);\n",
   "\n",
+  "/* Copy `s` without the blanks at its ends. A line end is a blank too, and one in\n",
+  " * the middle becomes a space, so `STR(` with its argument on the next line gives\n",
+  " * the same string as a call on one line. */\n",
   "static char *pp_trim(const char *s, long len) {\n",
-  "  long a = 0, e = len;\n",
-  "  while (a < e && pp_is_sp((unsigned char)s[a])) a++;\n",
-  "  while (e > a && pp_is_sp((unsigned char)s[e - 1])) e--;\n",
-  "  return s2_strndup(s + a, e - a);\n",
+  "  long a = 0, e = len, i;\n",
+  "  char *r;\n",
+  "  while (a < e && (pp_is_sp((unsigned char)s[a]) || s[a] == '\\n')) a++;\n",
+  "  while (e > a && (pp_is_sp((unsigned char)s[e - 1]) || s[e - 1] == '\\n')) e--;\n",
+  "  r = s2_strndup(s + a, e - a);\n",
+  "  for (i = 0; r[i]; i++) {\n",
+  "    if (r[i] == '\\n') r[i] = ' ';\n",
+  "  }\n",
+  "  return r;\n",
   "}\n",
   "\n",
   "static void pp_stringify(const char *arg, S2Buf *out) {\n",
@@ -67543,6 +67666,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      p++;\n",
   "      continue;\n",
   "    }\n",
+  "    if (*p == S2_PP_PAINT) { p++; continue; }\n",
   "    if (pp_is_sp((unsigned char)*p) || *p == '\\n') {\n",
   "      if (!prev_sp) { buf_b(out, ' '); prev_sp = 1; }\n",
   "      p++;\n",
@@ -67558,12 +67682,19 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  buf_b(out, '\"');\n",
   "}\n",
   "\n",
-  "static int pp_find_param(S2Macro *m, const char *name) {\n",
+  "/* The argument for the parameter s[0..n-1] of `m`. An argument that the call does not\n",
+  " * give is empty. Returns NULL if the name is not a parameter. */\n",
+  "static const char *pp_find_arg(S2Macro *m, char **args, int nargs, const char *s, long n) {\n",
   "  int i;\n",
   "  for (i = 0; i < m->nparams; i++) {\n",
-  "    if (strcmp(m->params[i], name) == 0) return i;\n",
+  "    if ((long)strlen(m->params[i]) == n && memcmp(m->params[i], s, (size_t)n) == 0) {\n",
+  "      return (i < nargs) ? args[i] : \"\";\n",
+  "    }\n",
   "  }\n",
-  "  return -1;\n",
+  "  if (m->is_vararg && n == 11 && memcmp(s, \"__VA_ARGS__\", 11) == 0) {\n",
+  "    return (i < nargs) ? args[i] : \"\";\n",
+  "  }\n",
+  "  return NULL;\n",
   "}\n",
   "\n",
   "static long pp_skip_number(const char *s, long len, long i) {\n",
@@ -67580,75 +67711,76 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  return i;\n",
   "}\n",
   "\n",
+  "/* Position after the name that starts at `pos` */\n",
+  "static long pp_skip_name(const char *s, long len, long pos) {\n",
+  "  while (pos < len && pp_is_id((unsigned char)s[pos])) pos++;\n",
+  "  return pos;\n",
+  "}\n",
+  "\n",
+  "/* Position of the first character from `pos` on that is not a blank or a line end */\n",
+  "static long pp_skip_blank(const char *s, long len, long pos) {\n",
+  "  while (pos < len && (pp_is_sp((unsigned char)s[pos]) || s[pos] == '\\n')) pos++;\n",
+  "  return pos;\n",
+  "}\n",
+  "\n",
+  "/* Append an operand of `##`. The result of `##` is a new name, so the operand loses\n",
+  " * its S2_PP_PAINT marks. */\n",
+  "static void pp_paste_arg(S2Buf *b, const char *arg) {\n",
+  "  for (; *arg; arg++) {\n",
+  "    if (*arg != S2_PP_PAINT) buf_b(b, *arg);\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "/* Write the expansion of `m` with the arguments `args`. A macro without parameters\n",
+  " * has no arguments, but `##` works in its body too (C99 6.10.3.3). */\n",
   "static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname, long line, S2Buf *out) {\n",
   "  S2Buf raw;\n",
   "  const char *p = m->body;\n",
   "  long blen = (long)strlen(m->body);\n",
   "  long i = 0;\n",
+  "  long left = 0; /* start of the last token in `raw`, the left operand of a `##` */\n",
   "  if (G_HAD_ERR) return;\n",
   "  buf_init(&raw);\n",
   "\n",
   "  while (i < blen && !G_HAD_ERR) {\n",
-  "    /* Handle stringification # param */\n",
-  "    if (p[i] == '#' && (i + 1 >= blen || p[i + 1] != '#')) {\n",
-  "      long j = i + 1;\n",
-  "      while (j < blen && pp_is_sp((unsigned char)p[j])) j++;\n",
-  "      if (j < blen && pp_is_id0((unsigned char)p[j])) {\n",
-  "        long k = j;\n",
-  "        char *id;\n",
-  "        int pidx;\n",
-  "        while (k < blen && pp_is_id((unsigned char)p[k])) k++;\n",
-  "        id = s2_strndup(p + j, k - j);\n",
-  "        if (m->is_vararg && strcmp(id, \"__VA_ARGS__\") == 0) {\n",
-  "          const char *va = (nargs > m->nparams) ? args[m->nparams] : \"\";\n",
-  "          pp_stringify(va, &raw);\n",
-  "          i = k;\n",
-  "          continue;\n",
-  "        }\n",
-  "        pidx = pp_find_param(m, id);\n",
-  "        if (pidx >= 0) {\n",
-  "          pp_stringify(pidx < nargs ? args[pidx] : \"\", &raw);\n",
-  "          i = k;\n",
-  "          continue;\n",
-  "        }\n",
-  "      }\n",
+  "    if (pp_is_sp((unsigned char)p[i])) {\n",
+  "      buf_b(&raw, p[i]);\n",
+  "      i++;\n",
+  "      continue;\n",
   "    }\n",
   "    /* Handle ## token paste */\n",
   "    if (p[i] == '#' && i + 1 < blen && p[i + 1] == '#') {\n",
-  "      long j = i + 2;\n",
-  "      /* Trim trailing whitespace from raw */\n",
-  "      while (raw.len > 0 && pp_is_sp(raw.d[raw.len - 1])) raw.len--;\n",
-  "      while (j < blen && pp_is_sp((unsigned char)p[j])) j++;\n",
-  "      /* GNU comma-elision for , ## __VA_ARGS__ */\n",
-  "      if (m->is_vararg && j + 11 <= blen && memcmp(p + j, \"__VA_ARGS__\", 11) == 0 &&\n",
-  "          (j + 11 == blen || !pp_is_id((unsigned char)p[j + 11]))) {\n",
-  "        const char *va = (nargs > m->nparams) ? args[m->nparams] : \"\";\n",
-  "        if (!va[0] && raw.len > 0 && raw.d[raw.len - 1] == ',') {\n",
-  "          raw.len--;\n",
-  "        } else {\n",
-  "          buf_s(&raw, va);\n",
-  "        }\n",
-  "        i = j + 11;\n",
-  "        continue;\n",
-  "      }\n",
-  "      if (j < blen && pp_is_id0((unsigned char)p[j])) {\n",
-  "        long k = j;\n",
-  "        char *id;\n",
-  "        int pidx;\n",
-  "        while (k < blen && pp_is_id((unsigned char)p[k])) k++;\n",
-  "        id = s2_strndup(p + j, k - j);\n",
-  "        pidx = pp_find_param(m, id);\n",
-  "        if (pidx >= 0) {\n",
-  "          buf_s(&raw, pidx < nargs ? args[pidx] : \"\");\n",
-  "          i = k;\n",
-  "          continue;\n",
-  "        }\n",
+  "      long j = pp_skip_blank(p, blen, i + 2);\n",
+  "      long k = pp_skip_name(p, blen, j);\n",
+  "      const char *arg = pp_find_arg(m, args, nargs, p + j, k - j);\n",
+  "      int is_va = (m->is_vararg && k - j == 11 && memcmp(p + j, \"__VA_ARGS__\", 11) == 0);\n",
+  "      /* Trim the blanks after the left operand. If it is an empty argument, the blanks\n",
+  "       * before it must stay. */\n",
+  "      while (raw.len > left && pp_is_sp(raw.d[raw.len - 1])) raw.len--;\n",
+  "      if (!arg) {\n",
   "        buf_n(&raw, p + j, k - j);\n",
+  "      } else if (is_va && raw.len > 0 && raw.d[raw.len - 1] == ',') {\n",
+  "        /* GNU `, ## __VA_ARGS__` makes no new name. It drops the comma if there are\n",
+  "         * no arguments. */\n",
+  "        if (arg[0]) buf_s(&raw, arg);\n",
+  "        else raw.len--;\n",
+  "      } else {\n",
+  "        pp_paste_arg(&raw, arg);\n",
+  "      }\n",
+  "      i = k;\n",
+  "      continue;\n",
+  "    }\n",
+  "    left = raw.len;\n",
+  "    /* Handle stringification # param */\n",
+  "    if (p[i] == '#') {\n",
+  "      long j = pp_skip_blank(p, blen, i + 1);\n",
+  "      long k = pp_skip_name(p, blen, j);\n",
+  "      const char *arg = pp_find_arg(m, args, nargs, p + j, k - j);\n",
+  "      if (arg) {\n",
+  "        pp_stringify(arg, &raw);\n",
   "        i = k;\n",
   "        continue;\n",
   "      }\n",
-  "      i = j;\n",
-  "      continue;\n",
   "    }\n",
   "    /* Skip strings/chars verbatim */\n",
   "    if (p[i] == '\"' || p[i] == '\\'') {\n",
@@ -67673,32 +67805,12 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    }\n",
   "    /* Identifier: check parameter substitution */\n",
   "    if (pp_is_id0((unsigned char)p[i])) {\n",
-  "      long j = i;\n",
-  "      char *id;\n",
-  "      int pidx;\n",
-  "      int next_is_paste = 0;\n",
-  "      long k;\n",
-  "      while (j < blen && pp_is_id((unsigned char)p[j])) j++;\n",
-  "      k = j;\n",
-  "      while (k < blen && pp_is_sp((unsigned char)p[k])) k++;\n",
-  "      if (k + 1 < blen && p[k] == '#' && p[k + 1] == '#') next_is_paste = 1;\n",
-  "      id = s2_strndup(p + i, j - i);\n",
-  "      if (m->is_vararg && strcmp(id, \"__VA_ARGS__\") == 0) {\n",
-  "        const char *va = (nargs > m->nparams) ? args[m->nparams] : \"\";\n",
-  "        if (next_is_paste) buf_s(&raw, va);\n",
-  "        else pp_expand_text(va, (long)strlen(va), fname, line, &raw);\n",
-  "        i = j;\n",
-  "        continue;\n",
-  "      }\n",
-  "      pidx = pp_find_param(m, id);\n",
-  "      if (pidx >= 0) {\n",
-  "        const char *av = (pidx < nargs) ? args[pidx] : \"\";\n",
-  "        if (next_is_paste) buf_s(&raw, av);\n",
-  "        else pp_expand_text(av, (long)strlen(av), fname, line, &raw);\n",
-  "        i = j;\n",
-  "        continue;\n",
-  "      }\n",
-  "      buf_n(&raw, p + i, j - i);\n",
+  "      long j = pp_skip_name(p, blen, i);\n",
+  "      long k = pp_skip_blank(p, blen, j);\n",
+  "      const char *arg = pp_find_arg(m, args, nargs, p + i, j - i);\n",
+  "      if (!arg) buf_n(&raw, p + i, j - i);\n",
+  "      else if (k + 1 < blen && p[k] == '#' && p[k + 1] == '#') pp_paste_arg(&raw, arg);\n",
+  "      else pp_expand_text(arg, (long)strlen(arg), fname, line, &raw);\n",
   "      i = j;\n",
   "      continue;\n",
   "    }\n",
@@ -67715,10 +67827,117 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  G_HIDE[G_NHIDE++] = m->name;\n",
   "  pp_expand_text((const char *)raw.d, raw.len, fname, line, out);\n",
   "  G_NHIDE--;\n",
+  "  s2_free(raw.d);\n",
+  "}\n",
+  "\n",
+  "/* Read the arguments of a call of `m`. `pos` is after the `(`. Returns the position\n",
+  " * after the `)`, or -1 if the text ends before it. */\n",
+  "static long pp_read_args(S2Macro *m, const char *s, long len, long pos, char **args, int *nargs) {\n",
+  "  int n = 0;\n",
+  "  int depth = 1;\n",
+  "  long astart = pos;\n",
+  "  while (pos < len) {\n",
+  "    char c = s[pos++];\n",
+  "    if (c == '\"' || c == '\\'') {\n",
+  "      while (pos < len && s[pos] != c) {\n",
+  "        if (s[pos] == '\\\\' && pos + 1 < len) pos++;\n",
+  "        pos++;\n",
+  "      }\n",
+  "      if (pos < len) pos++;\n",
+  "      continue;\n",
+  "    }\n",
+  "    if (c == '(') depth++;\n",
+  "    else if (c == ')') depth--;\n",
+  "    /* The commas in the text for `...` belong to __VA_ARGS__ */\n",
+  "    if (depth == 0 || (depth == 1 && c == ',' && !(m->is_vararg && n >= m->nparams))) {\n",
+  "      if (n < 128) args[n++] = pp_trim(s + astart, pos - 1 - astart);\n",
+  "      astart = pos;\n",
+  "    }\n",
+  "    if (depth == 0) {\n",
+  "      /* `F()` has no argument if `F` has no parameters */\n",
+  "      if (m->nparams == 0 && !m->is_vararg && n == 1 && args[0][0] == '\\0') n = 0;\n",
+  "      *nargs = n;\n",
+  "      return pos;\n",
+  "    }\n",
+  "  }\n",
+  "  return -1;\n",
+  "}\n",
+  "\n",
+  "/* C99 6.10.3.4p1 scans an expansion together with the text after it. So if the name of\n",
+  " * a function-like macro ends an expansion, a `(` at s[pos] makes a call. This function\n",
+  " * takes the name out of `out` and returns its macro, or returns NULL if there is no\n",
+  " * such call. At the end of `s`, the text around `s` can still have the `(`. */\n",
+  "static S2Macro *pp_tail_call(S2Buf *out, const char *s, long len, long pos) {\n",
+  "  S2Macro *m = G_TAIL_MAC;\n",
+  "  pos = pp_skip_blank(s, len, pos);\n",
+  "  if (!m || pos >= len || G_HAD_ERR) return NULL;\n",
+  "  G_TAIL_MAC = NULL;\n",
+  "  if (s[pos] != '(') return NULL;\n",
+  "  out->len = G_TAIL_POS;\n",
+  "  return m;\n",
+  "}\n",
+  "\n",
+  "/* Expand the macro `m`, whose name ends at s[pos], into `out`. Returns the position\n",
+  " * after the name, and after the arguments if it is a call. */\n",
+  "static long pp_expand_macro(S2Macro *m, const char *s, long len, long pos,\n",
+  "                            const char *fname, long line, S2Buf *out) {\n",
+  "  while (m) {\n",
+  "    char *args[128];\n",
+  "    int nargs = 0;\n",
+  "    if (m->nparams >= 0) {\n",
+  "      long k = pp_skip_blank(s, len, pos);\n",
+  "      if (k >= len || s[k] != '(') {\n",
+  "        /* Not a call here. See pp_tail_call() for a name at the end of the text. */\n",
+  "        G_TAIL_MAC = (k >= len) ? m : NULL;\n",
+  "        G_TAIL_POS = out->len;\n",
+  "        buf_s(out, m->name);\n",
+  "        break;\n",
+  "      }\n",
+  "      pos = pp_read_args(m, s, len, k + 1, args, &nargs);\n",
+  "      if (pos < 0) {\n",
+  "        /* A rescan of the rest for each open `F(` would take quadratic time */\n",
+  "        G_ERR_FILE = (char *)fname;\n",
+  "        G_ERR_LINE = line;\n",
+  "        s2_die2(\"unterminated macro invocation: \", m->name);\n",
+  "        return len;\n",
+  "      }\n",
+  "    }\n",
+  "    buf_b(out, ' ');\n",
+  "    pp_subst_macro(m, args, nargs, fname, line, out);\n",
+  "    buf_b(out, ' ');\n",
+  "    m = pp_tail_call(out, s, len, pos);\n",
+  "  }\n",
+  "  return pos;\n",
+  "}\n",
+  "\n",
+  "/* Write the value of `defined NAME` or `defined(NAME)`, where `defined` ends at\n",
+  " * s[pos]. Returns the position after the operand. */\n",
+  "static long pp_expand_defined(const char *s, long len, long pos, const char *fname, long line, S2Buf *out) {\n",
+  "  int has_paren;\n",
+  "  long end;\n",
+  "  char *id;\n",
+  "  pos = pp_skip_blank(s, len, pos);\n",
+  "  has_paren = (pos < len && s[pos] == '(');\n",
+  "  if (has_paren) pos = pp_skip_blank(s, len, pos + 1);\n",
+  "  if (pos < len && s[pos] == S2_PP_PAINT) pos++;\n",
+  "  if (pos >= len || !pp_is_id0((unsigned char)s[pos])) {\n",
+  "    s2_die_at(fname, line, \"`defined` needs a macro name\");\n",
+  "    return len;\n",
+  "  }\n",
+  "  end = pp_skip_name(s, len, pos);\n",
+  "  id = s2_strndup(s + pos, end - pos);\n",
+  "  buf_b(out, pp_find_macro(id) ? '1' : '0');\n",
+  "  s2_free(id);\n",
+  "  if (has_paren) {\n",
+  "    end = pp_skip_blank(s, len, end);\n",
+  "    if (end < len && s[end] == ')') end++;\n",
+  "  }\n",
+  "  return end;\n",
   "}\n",
   "\n",
   "static void pp_expand_text(const char *s, long len, const char *fname, long line, S2Buf *out) {\n",
   "  long i = 0;\n",
+  "  G_TAIL_MAC = NULL;\n",
   "  if (G_HAD_ERR) return;\n",
   "  if (++G_PP_DEPTH > 128) {\n",
   "    G_PP_DEPTH--;\n",
@@ -67751,166 +67970,71 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      i = j;\n",
   "      continue;\n",
   "    }\n",
-  "    if (pp_is_id0((unsigned char)s[i])) {\n",
-  "      long j = i;\n",
-  "      char *id;\n",
-  "      S2Macro *m;\n",
-  "      while (j < len && pp_is_id((unsigned char)s[j])) j++;\n",
-  "      id = s2_strndup(s + i, j - i);\n",
-  "      if (strcmp(id, \"__LINE__\") == 0) {\n",
-  "        char num[32];\n",
-  "        snprintf(num, sizeof(num), \"%ld\", line);\n",
-  "        buf_s(out, num);\n",
-  "        i = j;\n",
-  "        continue;\n",
-  "      }\n",
-  "      if (strcmp(id, \"__FILE__\") == 0) {\n",
-  "        pp_stringify(fname ? fname : \"<input>\", out);\n",
-  "        i = j;\n",
-  "        continue;\n",
-  "      }\n",
-  "      if (strcmp(id, \"__COUNTER__\") == 0) {\n",
-  "        char num[32];\n",
-  "        snprintf(num, sizeof(num), \"%ld\", G_PP_COUNTER++);\n",
-  "        buf_s(out, num);\n",
-  "        i = j;\n",
-  "        continue;\n",
-  "      }\n",
-  "      m = (!pp_is_hidden(id)) ? pp_find_macro(id) : NULL;\n",
-  "      if (m && m->nparams < 0) {\n",
-  "        /* Object-like macro */\n",
-  "        if (G_NHIDE >= 128) {\n",
-  "          s2_die_at(fname, line, \"macro expansion nesting too deep\");\n",
-  "          break;\n",
-  "        }\n",
-  "        G_HIDE[G_NHIDE++] = m->name;\n",
-  "        buf_b(out, ' ');\n",
-  "        pp_expand_text(m->body, (long)strlen(m->body), fname, line, out);\n",
-  "        buf_b(out, ' ');\n",
-  "        G_NHIDE--;\n",
-  "        i = j;\n",
-  "        continue;\n",
-  "      }\n",
-  "      if (m && m->nparams >= 0) {\n",
-  "        /* Check for '(' following optional whitespace/newlines */\n",
-  "        long k = j;\n",
-  "        while (k < len && (pp_is_sp((unsigned char)s[k]) || s[k] == '\\n')) k++;\n",
-  "        if (k < len && s[k] == '(') {\n",
-  "          char *args[128];\n",
-  "          int nargs = 0;\n",
-  "          int depth = 1;\n",
-  "          long astart = k + 1;\n",
-  "          long p2 = k + 1;\n",
-  "          int closed = 0;\n",
-  "          while (p2 < len && depth > 0) {\n",
-  "            if (s[p2] == '\"' || s[p2] == '\\'') {\n",
-  "              char q = s[p2++];\n",
-  "              while (p2 < len) {\n",
-  "                if (s[p2] == '\\\\' && p2 + 1 < len) { p2 += 2; continue; }\n",
-  "                if (s[p2] == q) { p2++; break; }\n",
-  "                p2++;\n",
-  "              }\n",
-  "              continue;\n",
-  "            }\n",
-  "            if (s[p2] == '(') { depth++; p2++; continue; }\n",
-  "            if (s[p2] == ')') {\n",
-  "              depth--;\n",
-  "              if (depth == 0) {\n",
-  "                if (nargs > 0 || p2 > astart || m->nparams > 0 || m->is_vararg) {\n",
-  "                  char *tr = pp_trim(s + astart, p2 - astart);\n",
-  "                  if (nargs < 128) args[nargs++] = tr;\n",
-  "                }\n",
-  "                p2++;\n",
-  "                closed = 1;\n",
-  "                break;\n",
-  "              }\n",
-  "              p2++;\n",
-  "              continue;\n",
-  "            }\n",
-  "            if (s[p2] == ',' && depth == 1) {\n",
-  "              if (m->is_vararg && nargs >= m->nparams) {\n",
-  "                /* Keep remaining commas inside __VA_ARGS__ */\n",
-  "                p2++;\n",
-  "                continue;\n",
-  "              }\n",
-  "              if (nargs < 128) args[nargs++] = pp_trim(s + astart, p2 - astart);\n",
-  "              p2++;\n",
-  "              astart = p2;\n",
-  "              continue;\n",
-  "            }\n",
-  "            p2++;\n",
-  "          }\n",
-  "          if (closed) {\n",
-  "            /* If 0-arg call F() on 0-param macro, drop empty single arg */\n",
-  "            if (m->nparams == 0 && !m->is_vararg && nargs == 1 && args[0][0] == '\\0') {\n",
-  "              nargs = 0;\n",
-  "            }\n",
-  "            buf_b(out, ' ');\n",
-  "            pp_subst_macro(m, args, nargs, fname, line, out);\n",
-  "            buf_b(out, ' ');\n",
-  "            i = p2;\n",
-  "            continue;\n",
-  "          }\n",
-  "        }\n",
-  "      }\n",
+  "    if (s[i] == S2_PP_PAINT) {\n",
+  "      long j = pp_skip_name(s, len, i + 1);\n",
   "      buf_n(out, s + i, j - i);\n",
   "      i = j;\n",
   "      continue;\n",
   "    }\n",
+  "    if (pp_is_id0((unsigned char)s[i])) {\n",
+  "      long j = pp_skip_name(s, len, i);\n",
+  "      char *id = s2_strndup(s + i, j - i);\n",
+  "      S2Macro *m = pp_find_macro(id);\n",
+  "      char num[32];\n",
+  "      if (strcmp(id, \"__LINE__\") == 0) {\n",
+  "        snprintf(num, sizeof(num), \"%ld\", line);\n",
+  "        buf_s(out, num);\n",
+  "      } else if (strcmp(id, \"__FILE__\") == 0) {\n",
+  "        pp_stringify(fname ? fname : \"<input>\", out);\n",
+  "      } else if (strcmp(id, \"__COUNTER__\") == 0) {\n",
+  "        snprintf(num, sizeof(num), \"%ld\", G_PP_COUNTER++);\n",
+  "        buf_s(out, num);\n",
+  "      } else if (G_PP_IN_IF && strcmp(id, \"defined\") == 0) {\n",
+  "        j = pp_expand_defined(s, len, j, fname, line, out);\n",
+  "      } else if (!m) {\n",
+  "        buf_n(out, s + i, j - i);\n",
+  "      } else if (pp_is_hidden(id)) {\n",
+  "        buf_b(out, S2_PP_PAINT);\n",
+  "        buf_n(out, s + i, j - i);\n",
+  "      } else {\n",
+  "        j = pp_expand_macro(m, s, len, j, fname, line, out);\n",
+  "      }\n",
+  "      s2_free(id);\n",
+  "      /* The expansion has no line ends. Write those of the call here, so that each\n",
+  "       * later line keeps its number. */\n",
+  "      for (; i < j; i++) {\n",
+  "        if (s[i] == '\\n') { buf_b(out, '\\n'); line++; }\n",
+  "      }\n",
+  "      continue;\n",
+  "    }\n",
+  "    if (s[i] == '\\n') line++;\n",
   "    buf_b(out, s[i]);\n",
   "    i++;\n",
   "  }\n",
   "  G_PP_DEPTH--;\n",
   "}\n",
   "\n",
-  "/* ---- Preprocessor #if Expression Evaluator ------------------------------- */\n",
+  "/* ---- Preprocessor #if Expression Evaluator --------------------------------\n",
+  " * Each operand has the type intmax_t or uintmax_t (C99 6.10.1p4). `is_u` is 1\n",
+  " * when the last value that a pe_*() function returned is unsigned. */\n",
   "\n",
   "typedef struct PpEval {\n",
   "  const char *s;\n",
   "  long        len;\n",
   "  long        pos;\n",
+  "  int         is_u;\n",
+  "  int         dead;  /* > 0 inside an operand that C does not evaluate */\n",
   "} PpEval;\n",
   "\n",
   "static void pe_skip(PpEval *e) {\n",
-  "  while (e->pos < e->len && pp_is_sp((unsigned char)e->s[e->pos])) e->pos++;\n",
+  "  while (e->pos < e->len && (pp_is_sp((unsigned char)e->s[e->pos]) || e->s[e->pos] == S2_PP_PAINT)) e->pos++;\n",
   "}\n",
   "\n",
   "static s2_i64 pe_expr(PpEval *e);\n",
   "\n",
-  "static s2_i64 pe_parse_char(PpEval *e) {\n",
-  "  s2_i64 v = 0;\n",
-  "  e->pos++; /* skip '\\'' */\n",
-  "  if (e->pos < e->len && e->s[e->pos] == '\\\\') {\n",
-  "    e->pos++;\n",
-  "    if (e->pos < e->len) {\n",
-  "      char c = e->s[e->pos++];\n",
-  "      if (c == 'n') v = 10;\n",
-  "      else if (c == 't') v = 9;\n",
-  "      else if (c == 'r') v = 13;\n",
-  "      else if (c == '0') v = 0;\n",
-  "      else if (c == '\\\\') v = '\\\\';\n",
-  "      else if (c == '\\'') v = '\\'';\n",
-  "      else if (c == '\"') v = '\"';\n",
-  "      else if (c == 'x') {\n",
-  "        while (e->pos < e->len) {\n",
-  "          char h = e->s[e->pos];\n",
-  "          if (h >= '0' && h <= '9') { v = v * 16 + (h - '0'); e->pos++; }\n",
-  "          else if (h >= 'a' && h <= 'f') { v = v * 16 + (h - 'a' + 10); e->pos++; }\n",
-  "          else if (h >= 'A' && h <= 'F') { v = v * 16 + (h - 'A' + 10); e->pos++; }\n",
-  "          else break;\n",
-  "        }\n",
-  "      } else v = (unsigned char)c;\n",
-  "    }\n",
-  "  } else if (e->pos < e->len) {\n",
-  "    v = (unsigned char)e->s[e->pos++];\n",
-  "  }\n",
-  "  while (e->pos < e->len && e->s[e->pos] != '\\'') e->pos++;\n",
-  "  if (e->pos < e->len) e->pos++;\n",
-  "  return v;\n",
-  "}\n",
-  "\n",
   "static s2_i64 pe_primary(PpEval *e) {\n",
   "  pe_skip(e);\n",
+  "  e->is_u = 0;\n",
   "  if (e->pos >= e->len) return 0;\n",
   "  if (e->s[e->pos] == '(') {\n",
   "    s2_i64 v;\n",
@@ -67920,7 +68044,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    if (e->pos < e->len && e->s[e->pos] == ')') e->pos++;\n",
   "    return v;\n",
   "  }\n",
-  "  if (e->s[e->pos] == '\\'') return pe_parse_char(e);\n",
+  "  if (e->s[e->pos] == '\\'') return (s2_i64)s2_char_const(e->s, e->len, &e->pos, 0);\n",
+  "  if (e->s[e->pos] == 'L' && e->pos + 1 < e->len && e->s[e->pos + 1] == '\\'') {\n",
+  "    e->pos++;\n",
+  "    return (s2_i64)s2_char_const(e->s, e->len, &e->pos, 1);\n",
+  "  }\n",
   "  if (e->s[e->pos] >= '0' && e->s[e->pos] <= '9') {\n",
   "    s2_u64 v = 0;\n",
   "    if (e->s[e->pos] == '0' && e->pos + 1 < e->len && (e->s[e->pos + 1] == 'x' || e->s[e->pos + 1] == 'X')) {\n",
@@ -67943,8 +68071,10 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      }\n",
   "    }\n",
   "    while (e->pos < e->len && (e->s[e->pos] == 'u' || e->s[e->pos] == 'U' || e->s[e->pos] == 'l' || e->s[e->pos] == 'L')) {\n",
+  "      if (e->s[e->pos] == 'u' || e->s[e->pos] == 'U') e->is_u = 1;\n",
   "      e->pos++;\n",
   "    }\n",
+  "    if (v > S2_U64_C(0x7FFFFFFFUL, 0xFFFFFFFFUL)) e->is_u = 1;\n",
   "    return (s2_i64)v;\n",
   "  }\n",
   "  if (pp_is_id0((unsigned char)e->s[e->pos])) {\n",
@@ -67959,136 +68089,112 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "static s2_i64 pe_unary(PpEval *e) {\n",
   "  s2_i64 r;\n",
+  "  int c;\n",
   "  if (G_HAD_ERR) return 0;\n",
   "  if (++G_PP_DEPTH > 128) { G_PP_DEPTH--; s2_die(\"#if expression nesting too deep\"); return 0; }\n",
   "  pe_skip(e);\n",
-  "  if (e->pos < e->len) {\n",
-  "    char c = e->s[e->pos];\n",
-  "    if (c == '+') { e->pos++; r = pe_unary(e); G_PP_DEPTH--; return r; }\n",
-  "    if (c == '-') { e->pos++; r = -pe_unary(e); G_PP_DEPTH--; return r; }\n",
-  "    if (c == '!') { e->pos++; r = !pe_unary(e); G_PP_DEPTH--; return r; }\n",
-  "    if (c == '~') { e->pos++; r = ~pe_unary(e); G_PP_DEPTH--; return r; }\n",
+  "  c = (e->pos < e->len) ? e->s[e->pos] : 0;\n",
+  "  if (c == '+' || c == '-' || c == '~' || c == '!') {\n",
+  "    e->pos++;\n",
+  "    r = pe_unary(e);\n",
+  "    if (c == '-') r = (s2_i64)((s2_u64)0 - (s2_u64)r);\n",
+  "    else if (c == '~') r = (s2_i64)(~(s2_u64)r);\n",
+  "    else if (c == '!') { r = (r == 0); e->is_u = 0; }\n",
+  "  } else {\n",
+  "    r = pe_primary(e);\n",
   "  }\n",
-  "  r = pe_primary(e);\n",
   "  G_PP_DEPTH--;\n",
   "  return r;\n",
   "}\n",
   "\n",
-  "static s2_i64 pe_mul(PpEval *e) {\n",
+  "/* Look at the binary operator at the cursor. `op` gets its S2TK_* code or its\n",
+  " * character, and `n` gets its length. The result is its precedence, or 0 when\n",
+  " * there is no operator. */\n",
+  "static int pe_peek_op(PpEval *e, int *op, int *n) {\n",
+  "  int c, d;\n",
+  "  pe_skip(e);\n",
+  "  if (e->pos >= e->len) return 0;\n",
+  "  c = e->s[e->pos];\n",
+  "  d = (e->pos + 1 < e->len) ? e->s[e->pos + 1] : 0;\n",
+  "  *op = c;\n",
+  "  *n = 1;\n",
+  "  if (c == '*' || c == '/' || c == '%') return 10;\n",
+  "  if (c == '+' || c == '-') return 9;\n",
+  "  if ((c == '<' || c == '>') && d != c && d != '=') return 7;\n",
+  "  if (c == '&' && d != '&') return 5;\n",
+  "  if (c == '^') return 4;\n",
+  "  if (c == '|' && d != '|') return 3;\n",
+  "  *n = 2;\n",
+  "  if (c == '<' && d == '<') { *op = S2TK_SHL; return 8; }\n",
+  "  if (c == '>' && d == '>') { *op = S2TK_SHR; return 8; }\n",
+  "  if (c == '<') { *op = S2TK_LE; return 7; }\n",
+  "  if (c == '>') { *op = S2TK_GE; return 7; }\n",
+  "  if (c == '=' && d == '=') { *op = S2TK_EQ; return 6; }\n",
+  "  if (c == '!' && d == '=') { *op = S2TK_NE; return 6; }\n",
+  "  if (c == '&') { *op = S2TK_AND; return 2; }\n",
+  "  if (c == '|') { *op = S2TK_OR; return 1; }\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "/* Compute `l op r`. `lu` is 1 when `l` is unsigned, and `e->is_u` is 1 when `r`\n",
+  " * is unsigned. If one operand is unsigned, the operation is unsigned. */\n",
+  "static s2_i64 pe_apply(PpEval *e, int op, s2_i64 l, int lu, s2_i64 r) {\n",
+  "  s2_u64 a = (s2_u64)l;\n",
+  "  s2_u64 b = (s2_u64)r;\n",
+  "  int is_u = lu || e->is_u;\n",
+  "\n",
+  "  if (op == S2TK_SHL || op == S2TK_SHR) {\n",
+  "    /* The result has the type of the left operand. C does not define a count\n",
+  "     * below 0 or above 63. Here such a count moves all the bits out. */\n",
+  "    e->is_u = lu;\n",
+  "    if (r < 0 || r > 63) return (op == S2TK_SHR && !lu && l < 0) ? (s2_i64)-1 : (s2_i64)0;\n",
+  "    if (op == S2TK_SHL) return (s2_i64)(a << (int)r);\n",
+  "    return lu ? (s2_i64)(a >> (int)r) : (l >> (int)r);\n",
+  "  }\n",
+  "\n",
+  "  e->is_u = 0;\n",
+  "  if (op == S2TK_OR) return (l != 0 || r != 0);\n",
+  "  if (op == S2TK_AND) return (l != 0 && r != 0);\n",
+  "  if (op == S2TK_EQ) return (a == b);\n",
+  "  if (op == S2TK_NE) return (a != b);\n",
+  "  if (op == '<') return is_u ? (a < b) : (l < r);\n",
+  "  if (op == '>') return is_u ? (a > b) : (l > r);\n",
+  "  if (op == S2TK_LE) return is_u ? (a <= b) : (l <= r);\n",
+  "  if (op == S2TK_GE) return is_u ? (a >= b) : (l >= r);\n",
+  "\n",
+  "  e->is_u = is_u;\n",
+  "  if (op == '+') return (s2_i64)(a + b);\n",
+  "  if (op == '-') return (s2_i64)(a - b);\n",
+  "  if (op == '*') return (s2_i64)(a * b);\n",
+  "  if (op == '&') return (s2_i64)(a & b);\n",
+  "  if (op == '^') return (s2_i64)(a ^ b);\n",
+  "  if (op == '|') return (s2_i64)(a | b);\n",
+  "  if (r == 0) {\n",
+  "    if (e->dead == 0) s2_die(\"division by zero in #if\");\n",
+  "    return 0;\n",
+  "  }\n",
+  "  if (is_u) return (op == '/') ? (s2_i64)(a / b) : (s2_i64)(a % b);\n",
+  "  if (r == -1) return (op == '/') ? (s2_i64)((s2_u64)0 - a) : (s2_i64)0;\n",
+  "  return (op == '/') ? (l / r) : (l % r);\n",
+  "}\n",
+  "\n",
+  "/* Read operands and operators with a precedence of `min` or more */\n",
+  "static s2_i64 pe_binary(PpEval *e, int min) {\n",
   "  s2_i64 l = pe_unary(e);\n",
   "  for (;;) {\n",
-  "    pe_skip(e);\n",
-  "    if (e->pos < e->len && e->s[e->pos] == '*') { e->pos++; l = l * pe_unary(e); }\n",
-  "    else if (e->pos < e->len && e->s[e->pos] == '/') {\n",
-  "      s2_i64 r; e->pos++; r = pe_unary(e);\n",
-  "      if (!r) l = 0;\n",
-  "      else if (r == -1) l = (s2_i64)((s2_u64)0 - (s2_u64)l);\n",
-  "      else l = l / r;\n",
-  "    } else if (e->pos < e->len && e->s[e->pos] == '%') {\n",
-  "      s2_i64 r; e->pos++; r = pe_unary(e);\n",
-  "      if (!r || r == -1) l = 0;\n",
-  "      else l = l % r;\n",
-  "    } else break;\n",
-  "  }\n",
-  "  return l;\n",
-  "}\n",
-  "\n",
-  "static s2_i64 pe_add(PpEval *e) {\n",
-  "  s2_i64 l = pe_mul(e);\n",
-  "  for (;;) {\n",
-  "    pe_skip(e);\n",
-  "    if (e->pos < e->len && e->s[e->pos] == '+') { e->pos++; l = l + pe_mul(e); }\n",
-  "    else if (e->pos < e->len && e->s[e->pos] == '-') { e->pos++; l = l - pe_mul(e); }\n",
-  "    else break;\n",
-  "  }\n",
-  "  return l;\n",
-  "}\n",
-  "\n",
-  "static s2_i64 pe_shift(PpEval *e) {\n",
-  "  s2_i64 l = pe_add(e);\n",
-  "  for (;;) {\n",
-  "    pe_skip(e);\n",
-  "    if (e->pos + 1 < e->len && e->s[e->pos] == '<' && e->s[e->pos + 1] == '<') { e->pos += 2; l = (s2_i64)((s2_u64)l << (int)pe_add(e)); }\n",
-  "    else if (e->pos + 1 < e->len && e->s[e->pos] == '>' && e->s[e->pos + 1] == '>') { e->pos += 2; l = l >> (int)pe_add(e); }\n",
-  "    else break;\n",
-  "  }\n",
-  "  return l;\n",
-  "}\n",
-  "\n",
-  "static s2_i64 pe_rel(PpEval *e) {\n",
-  "  s2_i64 l = pe_shift(e);\n",
-  "  for (;;) {\n",
-  "    pe_skip(e);\n",
-  "    if (e->pos + 1 < e->len && e->s[e->pos] == '<' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l <= pe_shift(e)); }\n",
-  "    else if (e->pos + 1 < e->len && e->s[e->pos] == '>' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l >= pe_shift(e)); }\n",
-  "    else if (e->pos < e->len && e->s[e->pos] == '<' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '<')) { e->pos++; l = (l < pe_shift(e)); }\n",
-  "    else if (e->pos < e->len && e->s[e->pos] == '>' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '>')) { e->pos++; l = (l > pe_shift(e)); }\n",
-  "    else break;\n",
-  "  }\n",
-  "  return l;\n",
-  "}\n",
-  "\n",
-  "static s2_i64 pe_eq(PpEval *e) {\n",
-  "  s2_i64 l = pe_rel(e);\n",
-  "  for (;;) {\n",
-  "    pe_skip(e);\n",
-  "    if (e->pos + 1 < e->len && e->s[e->pos] == '=' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l == pe_rel(e)); }\n",
-  "    else if (e->pos + 1 < e->len && e->s[e->pos] == '!' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l != pe_rel(e)); }\n",
-  "    else break;\n",
-  "  }\n",
-  "  return l;\n",
-  "}\n",
-  "\n",
-  "static s2_i64 pe_band(PpEval *e) {\n",
-  "  s2_i64 l = pe_eq(e);\n",
-  "  for (;;) {\n",
-  "    pe_skip(e);\n",
-  "    if (e->pos < e->len && e->s[e->pos] == '&' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '&')) {\n",
-  "      e->pos++; l = l & pe_eq(e);\n",
-  "    } else break;\n",
-  "  }\n",
-  "  return l;\n",
-  "}\n",
-  "\n",
-  "static s2_i64 pe_bxor(PpEval *e) {\n",
-  "  s2_i64 l = pe_band(e);\n",
-  "  for (;;) {\n",
-  "    pe_skip(e);\n",
-  "    if (e->pos < e->len && e->s[e->pos] == '^') { e->pos++; l = l ^ pe_band(e); }\n",
-  "    else break;\n",
-  "  }\n",
-  "  return l;\n",
-  "}\n",
-  "\n",
-  "static s2_i64 pe_bor(PpEval *e) {\n",
-  "  s2_i64 l = pe_bxor(e);\n",
-  "  for (;;) {\n",
-  "    pe_skip(e);\n",
-  "    if (e->pos < e->len && e->s[e->pos] == '|' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '|')) {\n",
-  "      e->pos++; l = l | pe_bxor(e);\n",
-  "    } else break;\n",
-  "  }\n",
-  "  return l;\n",
-  "}\n",
-  "\n",
-  "static s2_i64 pe_land(PpEval *e) {\n",
-  "  s2_i64 l = pe_bor(e);\n",
-  "  for (;;) {\n",
-  "    pe_skip(e);\n",
-  "    if (e->pos + 1 < e->len && e->s[e->pos] == '&' && e->s[e->pos + 1] == '&') {\n",
-  "      s2_i64 r; e->pos += 2; r = pe_bor(e); l = (l && r);\n",
-  "    } else break;\n",
-  "  }\n",
-  "  return l;\n",
-  "}\n",
-  "\n",
-  "static s2_i64 pe_lor(PpEval *e) {\n",
-  "  s2_i64 l = pe_land(e);\n",
-  "  for (;;) {\n",
-  "    pe_skip(e);\n",
-  "    if (e->pos + 1 < e->len && e->s[e->pos] == '|' && e->s[e->pos + 1] == '|') {\n",
-  "      s2_i64 r; e->pos += 2; r = pe_land(e); l = (l || r);\n",
-  "    } else break;\n",
+  "    int op = 0;\n",
+  "    int n = 0;\n",
+  "    int lu = e->is_u;\n",
+  "    int skip;\n",
+  "    s2_i64 r;\n",
+  "    int prec = pe_peek_op(e, &op, &n);\n",
+  "    if (prec == 0 || prec < min) break;\n",
+  "    e->pos += n;\n",
+  "    skip = (op == S2TK_AND && l == 0) || (op == S2TK_OR && l != 0);\n",
+  "    e->dead += skip;\n",
+  "    r = pe_binary(e, prec + 1);\n",
+  "    e->dead -= skip;\n",
+  "    l = pe_apply(e, op, l, lu, r);\n",
   "  }\n",
   "  return l;\n",
   "}\n",
@@ -68097,63 +68203,43 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  s2_i64 c;\n",
   "  if (G_HAD_ERR) return 0;\n",
   "  if (++G_PP_DEPTH > 128) { G_PP_DEPTH--; s2_die(\"#if expression nesting too deep\"); return 0; }\n",
-  "  c = pe_lor(e);\n",
+  "  c = pe_binary(e, 1);\n",
   "  pe_skip(e);\n",
   "  if (e->pos < e->len && e->s[e->pos] == '?') {\n",
+  "    int skip = (c == 0);\n",
+  "    int tu;\n",
   "    s2_i64 t, f;\n",
   "    e->pos++;\n",
+  "    e->dead += skip;\n",
   "    t = pe_expr(e);\n",
+  "    e->dead -= skip;\n",
+  "    tu = e->is_u;\n",
   "    pe_skip(e);\n",
   "    if (e->pos < e->len && e->s[e->pos] == ':') e->pos++;\n",
+  "    e->dead += !skip;\n",
   "    f = pe_expr(e);\n",
-  "    G_PP_DEPTH--;\n",
-  "    return c ? t : f;\n",
+  "    e->dead -= !skip;\n",
+  "    e->is_u = tu || e->is_u;\n",
+  "    c = skip ? f : t;\n",
   "  }\n",
   "  G_PP_DEPTH--;\n",
   "  return c;\n",
   "}\n",
   "\n",
   "static s2_i64 pp_eval_if(const char *expr, long len, const char *fname, long line) {\n",
-  "  /* First resolve defined(X) / defined X BEFORE macro expansion */\n",
-  "  S2Buf pre, exp;\n",
+  "  S2Buf exp;\n",
   "  PpEval ev;\n",
-  "  long i = 0;\n",
-  "  buf_init(&pre);\n",
-  "  while (i < len) {\n",
-  "    if (pp_is_id0((unsigned char)expr[i])) {\n",
-  "      long j = i;\n",
-  "      while (j < len && pp_is_id((unsigned char)expr[j])) j++;\n",
-  "      if (j - i == 7 && memcmp(expr + i, \"defined\", 7) == 0) {\n",
-  "        long k = j;\n",
-  "        int parens = 0;\n",
-  "        long ns, ne;\n",
-  "        char *nm;\n",
-  "        while (k < len && pp_is_sp((unsigned char)expr[k])) k++;\n",
-  "        if (k < len && expr[k] == '(') { parens = 1; k++; while (k < len && pp_is_sp((unsigned char)expr[k])) k++; }\n",
-  "        ns = k;\n",
-  "        while (k < len && pp_is_id((unsigned char)expr[k])) k++;\n",
-  "        ne = k;\n",
-  "        nm = s2_strndup(expr + ns, ne - ns);\n",
-  "        if (parens) {\n",
-  "          while (k < len && pp_is_sp((unsigned char)expr[k])) k++;\n",
-  "          if (k < len && expr[k] == ')') k++;\n",
-  "        }\n",
-  "        buf_b(&pre, pp_find_macro(nm) ? '1' : '0');\n",
-  "        i = k;\n",
-  "        continue;\n",
-  "      }\n",
-  "      buf_n(&pre, expr + i, j - i);\n",
-  "      i = j;\n",
-  "      continue;\n",
-  "    }\n",
-  "    buf_b(&pre, expr[i]);\n",
-  "    i++;\n",
-  "  }\n",
   "  buf_init(&exp);\n",
-  "  pp_expand_text((const char *)pre.d, pre.len, fname, line, &exp);\n",
+  "  G_PP_IN_IF = 1; /* the operand of `defined` must not expand */\n",
+  "  pp_expand_text(expr, len, fname, line, &exp);\n",
+  "  G_PP_IN_IF = 0;\n",
   "  ev.s = (const char *)exp.d;\n",
   "  ev.len = exp.len;\n",
   "  ev.pos = 0;\n",
+  "  ev.is_u = 0;\n",
+  "  ev.dead = 0;\n",
+  "  G_ERR_FILE = (char *)fname;\n",
+  "  G_ERR_LINE = line;\n",
   "  return pe_expr(&ev);\n",
   "}\n",
   "\n",
@@ -68200,10 +68286,25 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "}\n",
   "#endif\n",
   "\n",
+  "/* Position of a `(` that can complete a macro call, or -1. C99 permits a line end\n",
+  " * between the name of the macro and the `(`. The name, or a call that gives the name,\n",
+  " * is then at the end of `chunk`, and the next line starts at clean[pos]. */\n",
+  "static long pp_next_paren(S2Buf *chunk, const char *clean, long clen, long pos) {\n",
+  "  long end = chunk->len;\n",
+  "  while (end > 0 && pp_is_sp(chunk->d[end - 1])) end--;\n",
+  "  if (end == 0 || !(pp_is_id(chunk->d[end - 1]) || chunk->d[end - 1] == ')')) return -1;\n",
+  "  pos = pp_skip_blank(clean, clen, pos);\n",
+  "  return (pos < clen && clean[pos] == '(') ? pos : -1;\n",
+  "}\n",
+  "\n",
+  "/* The name can have any length. A marker that is cut off has no line end, and the\n",
+  " * lexer would then skip the first line of the source. */\n",
   "static void pp_emit_line_marker(S2Buf *out, const char *fname, long line) {\n",
-  "  char buf[1200];\n",
-  "  snprintf(buf, sizeof(buf), \"\\n#line %ld \\\"%s\\\"\\n\", line, fname ? fname : \"<input>\");\n",
-  "  buf_s(out, buf);\n",
+  "  char head[40];\n",
+  "  snprintf(head, sizeof(head), \"\\n#line %ld \\\"\", line);\n",
+  "  buf_s(out, head);\n",
+  "  buf_s(out, fname ? fname : \"<input>\");\n",
+  "  buf_s(out, \"\\\"\\n\");\n",
   "}\n",
   "\n",
   "void pp_process_string(const char *src, long len, const char *fname, S2Buf *out) {\n",
@@ -68324,6 +68425,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "          char **params = (char **)s2_alloc(64 * (long)sizeof(char *));\n",
   "          int np = 0;\n",
   "          int is_va = 0;\n",
+  "          if (!params) return;\n",
   "          p++; /* skip '(' */\n",
   "          while (p < lend) {\n",
   "            while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;\n",
@@ -68338,7 +68440,8 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "            if (pp_is_id0((unsigned char)clean[p])) {\n",
   "              long ps = p;\n",
   "              while (p < lend && pp_is_id((unsigned char)clean[p])) p++;\n",
-  "              if (np < 64) params[np++] = s2_strndup(clean + ps, p - ps);\n",
+  "              if (np >= 64) { s2_die_at(fname, line, \"too many macro parameters (max 64)\"); return; }\n",
+  "              params[np++] = s2_strndup(clean + ps, p - ps);\n",
   "              while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;\n",
   "              if (p < lend && clean[p] == ',') p++;\n",
   "            } else {\n",
@@ -68396,7 +68499,8 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "          pp_process_string(bh, (long)strlen(bh), inc_name, out);\n",
   "          G_INC_DEPTH--;\n",
   "          if (G_HAD_ERR) return;\n",
-  "          pp_emit_line_marker(out, fname, line + 1);\n",
+  "          /* The line end after the marker moves the lexer to the next line */\n",
+  "          pp_emit_line_marker(out, fname, line);\n",
   "        }\n",
   "#else\n",
   "        full_path = pp_resolve_include(inc_name, is_angle, fname);\n",
@@ -68408,7 +68512,8 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        G_INC_DEPTH++;\n",
   "        pp_process_file(full_path, out);\n",
   "        G_INC_DEPTH--;\n",
-  "        pp_emit_line_marker(out, fname, line + 1);\n",
+  "        /* The line end after the marker moves the lexer to the next line */\n",
+  "        pp_emit_line_marker(out, fname, line);\n",
   "#endif\n",
   "      } else if (strcmp(dir, \"pragma\") == 0) {\n",
   "        /* Forward #pragma pack(...) cleanly to lexer/parser via special marker */\n",
@@ -68439,6 +68544,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    {\n",
   "      S2Buf chunk;\n",
   "      long start_line = line;\n",
+  "      long call_at = -1; /* a `(` on a later line that can complete a macro call */\n",
   "      int par = 0;\n",
   "      long ci = 0;\n",
   "      int in_s = 0;\n",
@@ -68454,11 +68560,13 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "            ci++; continue;\n",
   "          }\n",
   "          if (ch == '\"' || ch == '\\'') { in_s = 1; qc = ch; ci++; continue; }\n",
+  "          /* A `)` whose `(` is before this chunk must not hide a later open `(` */\n",
   "          if (ch == '(') par++;\n",
-  "          else if (ch == ')') par--;\n",
+  "          else if (ch == ')' && par > 0) par--;\n",
   "          ci++;\n",
   "        }\n",
-  "        if (par > 0 && pos < clen && !G_HAD_ERR) {\n",
+  "        if (par == 0 && pos > call_at) call_at = pp_next_paren(&chunk, clean, clen, pos);\n",
+  "        if ((par > 0 || pos <= call_at) && pos < clen && !G_HAD_ERR) {\n",
   "          /* Check next line is not a # directive */\n",
   "          long np = pos;\n",
   "          while (np < clen && pp_is_sp((unsigned char)clean[np])) np++;\n",
@@ -68476,6 +68584,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        }\n",
   "      }\n",
   "      pp_expand_text((const char *)chunk.d, chunk.len, fname, start_line, out);\n",
+  "      s2_free(chunk.d);\n",
   "      buf_b(out, '\\n');\n",
   "      line++;\n",
   "    }\n",
@@ -68498,52 +68607,151 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   " * ============================================================================ */\n",
   "\n",
   "\n",
-  "/* Software IEEE-754 double parser (exact, zero libm dependency for Stage-1!) */\n",
-  "static double s2_pow10(int exp) {\n",
-  "  double r = 1.0;\n",
-  "  double b = 10.0;\n",
-  "  int neg = 0;\n",
-  "  if (exp < 0) { neg = 1; exp = -exp; }\n",
-  "  while (exp > 0) {\n",
-  "    if (exp & 1) r = r * b;\n",
-  "    b = b * b;\n",
-  "    exp >>= 1;\n",
+  "/* ---- Exact Decimal to IEEE-754 Double Conversion --------------------------\n",
+  " * A literal is M * 10^e10. This code keeps the numerator and the denominator as\n",
+  " * big integers, so the result is the nearest double (ties to even). It uses no\n",
+  " * host floating point, so each host and each bootstrap stage gets equal bits. */\n",
+  "\n",
+  "/* 800 digits of M and 10^1126 need less than 3800 bits */\n",
+  "#define S2_BIG_LIMBS  128\n",
+  "#define S2_BIG_DIGITS 800\n",
+  "\n",
+  "typedef struct S2Big {\n",
+  "  unsigned int w[S2_BIG_LIMBS]; /* little-endian 32-bit limbs, no leading zero limb */\n",
+  "  int n;\n",
+  "} S2Big;\n",
+  "\n",
+  "/* b = b * m + a */\n",
+  "static void s2_big_mul_add(S2Big *b, unsigned int m, unsigned int a) {\n",
+  "  s2_u64 c = (s2_u64)a;\n",
+  "  int i;\n",
+  "  for (i = 0; i < b->n; i++) {\n",
+  "    c += (s2_u64)b->w[i] * (s2_u64)m;\n",
+  "    b->w[i] = (unsigned int)(c & (s2_u64)0xFFFFFFFFUL);\n",
+  "    c >>= 32;\n",
   "  }\n",
-  "  return neg ? (1.0 / r) : r;\n",
+  "  if (c != 0 && b->n < S2_BIG_LIMBS) b->w[b->n++] = (unsigned int)c;\n",
+  "}\n",
+  "\n",
+  "static void s2_big_pow10(S2Big *b, long e) {\n",
+  "  while (e >= 9) { s2_big_mul_add(b, 1000000000U, 0U); e -= 9; }\n",
+  "  while (e > 0)  { s2_big_mul_add(b, 10U, 0U); e--; }\n",
+  "}\n",
+  "\n",
+  "static void s2_big_shl(S2Big *b, long s) {\n",
+  "  while (s > 0) {\n",
+  "    int k = (s > 16) ? 16 : (int)s;\n",
+  "    s2_big_mul_add(b, 1U << k, 0U);\n",
+  "    s -= k;\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "static long s2_big_bits(const S2Big *b) {\n",
+  "  unsigned int top;\n",
+  "  long n;\n",
+  "  if (b->n <= 0) return 0;\n",
+  "  top = b->w[b->n - 1];\n",
+  "  n = (long)(b->n - 1) * 32;\n",
+  "  while (top) { n++; top >>= 1; }\n",
+  "  return n;\n",
+  "}\n",
+  "\n",
+  "static int s2_big_cmp(const S2Big *a, const S2Big *b) {\n",
+  "  int i;\n",
+  "  if (a->n != b->n) return (a->n < b->n) ? -1 : 1;\n",
+  "  for (i = a->n - 1; i >= 0; i--) {\n",
+  "    if (a->w[i] != b->w[i]) return (a->w[i] < b->w[i]) ? -1 : 1;\n",
+  "  }\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "/* a = a - b, for a >= b */\n",
+  "static void s2_big_sub(S2Big *a, const S2Big *b) {\n",
+  "  s2_u64 borrow = 0;\n",
+  "  int i;\n",
+  "  for (i = 0; i < a->n; i++) {\n",
+  "    s2_u64 x = (s2_u64)a->w[i];\n",
+  "    s2_u64 y = borrow;\n",
+  "    if (i < b->n) y += (s2_u64)b->w[i];\n",
+  "    borrow = (x < y) ? (s2_u64)1 : (s2_u64)0;\n",
+  "    a->w[i] = (unsigned int)((x - y) & (s2_u64)0xFFFFFFFFUL);\n",
+  "  }\n",
+  "  while (a->n > 0 && a->w[a->n - 1] == 0) a->n--;\n",
   "}\n",
   "\n",
   "s2_u64 s2_parse_double_bits(const char *s, long len) {\n",
-  "  double val = 0.0;\n",
-  "  double frac = 0.1;\n",
-  "  int exp = 0;\n",
+  "  S2Big num, den;\n",
+  "  s2_u64 q = 0;\n",
+  "  long i, e2;\n",
+  "  long nd = 0;      /* significant digits in `num` */\n",
+  "  long e10 = 0;\n",
+  "  long ex = 0;\n",
+  "  int seen_dot = 0;\n",
   "  int eneg = 0;\n",
-  "  long i = 0;\n",
-  "  union { double d; s2_u64 u; } u;\n",
-  "  while (i < len && s[i] >= '0' && s[i] <= '9') {\n",
-  "    val = val * 10.0 + (double)(s[i] - '0');\n",
-  "    i++;\n",
-  "  }\n",
-  "  if (i < len && s[i] == '.') {\n",
-  "    i++;\n",
-  "    while (i < len && s[i] >= '0' && s[i] <= '9') {\n",
-  "      val = val + (double)(s[i] - '0') * frac;\n",
-  "      frac = frac * 0.1;\n",
-  "      i++;\n",
+  "  int half = 0;     /* first bit below the result */\n",
+  "  int sticky = 0;   /* 1 if a lower bit is not zero */\n",
+  "\n",
+  "  memset(&num, 0, sizeof(num));\n",
+  "  memset(&den, 0, sizeof(den));\n",
+  "  den.n = 1;\n",
+  "  den.w[0] = 1U;\n",
+  "  for (i = 0; i < len; i++) {\n",
+  "    int c = s[i];\n",
+  "    if (c == '.' && !seen_dot) { seen_dot = 1; continue; }\n",
+  "    if (c < '0' || c > '9') break;\n",
+  "    if (seen_dot) e10--;\n",
+  "    if (c == '0' && num.n == 0) continue;\n",
+  "    if (nd < S2_BIG_DIGITS) {\n",
+  "      s2_big_mul_add(&num, 10U, (unsigned int)(c - '0'));\n",
+  "      nd++;\n",
+  "    } else {\n",
+  "      if (c != '0') sticky = 1;\n",
+  "      e10++;\n",
   "    }\n",
   "  }\n",
   "  if (i < len && (s[i] == 'e' || s[i] == 'E')) {\n",
   "    i++;\n",
-  "    if (i < len && s[i] == '-') { eneg = 1; i++; }\n",
-  "    else if (i < len && s[i] == '+') { i++; }\n",
+  "    if (i < len && (s[i] == '-' || s[i] == '+')) { eneg = (s[i] == '-'); i++; }\n",
   "    while (i < len && s[i] >= '0' && s[i] <= '9') {\n",
-  "      exp = exp * 10 + (s[i] - '0');\n",
+  "      if (ex < 100000L) ex = ex * 10 + (long)(s[i] - '0');\n",
   "      i++;\n",
   "    }\n",
-  "    if (eneg) exp = -exp;\n",
-  "    val = val * s2_pow10(exp);\n",
+  "    if (eneg) e10 -= ex;\n",
+  "    else e10 += ex;\n",
   "  }\n",
-  "  u.d = val;\n",
-  "  return u.u;\n",
+  "  if (num.n == 0) return (s2_u64)0;\n",
+  "  /* 10^(nd+e10-1) <= value < 10^(nd+e10) */\n",
+  "  if (nd + e10 > 310) return S2_U64_C(0x7FF00000UL, 0UL);\n",
+  "  if (nd + e10 < -326) return (s2_u64)0;\n",
+  "  if (e10 >= 0) s2_big_pow10(&num, e10);\n",
+  "  else s2_big_pow10(&den, -e10);\n",
+  "\n",
+  "  /* Scale by 2^-e2 so that the integer quotient `q` has 55 or 56 bits. A value\n",
+  "   * near or below the subnormal range gets fewer bits. */\n",
+  "  e2 = s2_big_bits(&num) - s2_big_bits(&den) - 55;\n",
+  "  if (e2 < -1076) e2 = -1076;\n",
+  "  if (e2 > 0) s2_big_shl(&den, e2);\n",
+  "  else s2_big_shl(&num, -e2);\n",
+  "  s2_big_shl(&den, 55);\n",
+  "  for (i = 0; i < 56; i++) {\n",
+  "    q <<= 1;\n",
+  "    if (s2_big_cmp(&num, &den) >= 0) { s2_big_sub(&num, &den); q |= (s2_u64)1; }\n",
+  "    s2_big_shl(&num, 1);\n",
+  "  }\n",
+  "  if (num.n > 0) sticky = 1;\n",
+  "\n",
+  "  /* Keep 53 bits (fewer for a subnormal), then round to nearest even */\n",
+  "  while (q >= S2_U64_C(0x00200000UL, 0UL) || e2 < -1074) {\n",
+  "    if (half) sticky = 1;\n",
+  "    half = (int)(q & (s2_u64)1);\n",
+  "    q >>= 1;\n",
+  "    e2++;\n",
+  "  }\n",
+  "  if (half && (sticky || (q & (s2_u64)1) != 0)) q += (s2_u64)1;\n",
+  "  if (q >= S2_U64_C(0x00200000UL, 0UL)) { q >>= 1; e2++; }\n",
+  "  if (q < S2_U64_C(0x00100000UL, 0UL)) return q;\n",
+  "  if (e2 + 1075 >= 2047) return S2_U64_C(0x7FF00000UL, 0UL);\n",
+  "  return ((s2_u64)(e2 + 1075) << 52) | (q & S2_U64_C(0x000FFFFFUL, 0xFFFFFFFFUL));\n",
   "}\n",
   "\n",
   "s2_u64 s2_double_to_float_bits(s2_u64 dbits) {\n",
@@ -68672,13 +68880,13 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    int v = 0;\n",
   "    while (i < len) {\n",
   "      char h = s[i];\n",
-  "      if (h >= '0' && h <= '9') { v = v * 16 + (h - '0'); i++; }\n",
-  "      else if (h >= 'a' && h <= 'f') { v = v * 16 + (h - 'a' + 10); i++; }\n",
-  "      else if (h >= 'A' && h <= 'F') { v = v * 16 + (h - 'A' + 10); i++; }\n",
+  "      if (h >= '0' && h <= '9') { v = (v * 16 + (h - '0')) & 255; i++; }\n",
+  "      else if (h >= 'a' && h <= 'f') { v = (v * 16 + (h - 'a' + 10)) & 255; i++; }\n",
+  "      else if (h >= 'A' && h <= 'F') { v = (v * 16 + (h - 'A' + 10)) & 255; i++; }\n",
   "      else break;\n",
   "    }\n",
   "    *ip = i;\n",
-  "    return v & 255;\n",
+  "    return v;\n",
   "  }\n",
   "  if (c >= '0' && c <= '7') {\n",
   "    int v = c - '0';\n",
@@ -68692,6 +68900,40 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  }\n",
   "  *ip = i;\n",
   "  return (unsigned char)c;\n",
+  "}\n",
+  "\n",
+  "/* Decode the character constant whose opening quote is at s[*ip]. 'x' has the\n",
+  " * value of a signed `char` converted to `int` (C99 6.4.4.4). A wide constant\n",
+  " * keeps the byte value. `#if` and the lexer both use this function, so a constant\n",
+  " * has the same value in both places. */\n",
+  "s2_u64 s2_char_const(const char *s, long len, long *ip, int is_wide) {\n",
+  "  s2_u64 v = 0;\n",
+  "  long nch = 0;\n",
+  "  long i = *ip + 1;\n",
+  "  while (i < len && s[i] != '\\'') {\n",
+  "    int ch;\n",
+  "    if (s[i] == '\\\\') { i++; ch = lex_esc(s, len, &i); }\n",
+  "    else { ch = (unsigned char)s[i++]; }\n",
+  "    v = (v << 8) | (s2_u64)(unsigned char)ch;\n",
+  "    nch++;\n",
+  "  }\n",
+  "  if (i < len) i++;\n",
+  "  *ip = i;\n",
+  "  if (nch != 1) return (s2_u64)(s2_i64)(int)(unsigned int)(v & (s2_u64)0xFFFFFFFFUL);\n",
+  "  if (is_wide) return v;\n",
+  "  return (s2_u64)(s2_i64)(signed char)(v & (s2_u64)255);\n",
+  "}\n",
+  "\n",
+  "/* Read decimal digits. The result stops at 999999999. */\n",
+  "static long lex_dec(const char *s, long end, long *ip) {\n",
+  "  long i = *ip;\n",
+  "  long v = 0;\n",
+  "  while (i < end && s[i] >= '0' && s[i] <= '9') {\n",
+  "    if (v < 100000000L) v = v * 10 + (long)(s[i] - '0');\n",
+  "    i++;\n",
+  "  }\n",
+  "  *ip = i;\n",
+  "  return v;\n",
   "}\n",
   "\n",
   "static int lex_is_id0(int c) {\n",
@@ -68713,7 +68955,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "  while (i < len) {\n",
   "    unsigned char c = (unsigned char)src[i];\n",
-  "    if (c == ' ' || c == '\\t' || c == '\\r' || c == '\\f' || c == '\\v') { i++; continue; }\n",
+  "    if (c == ' ' || c == '\\t' || c == '\\r' || c == '\\f' || c == '\\v' || c == S2_PP_PAINT) { i++; continue; }\n",
   "    if (c == '\\n') { line++; i++; continue; }\n",
   "\n",
   "    /* Handle #line markers and #pragma pack(...) */\n",
@@ -68724,9 +68966,9 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      while (ls < le && (src[ls] == ' ' || src[ls] == '\\t')) ls++;\n",
   "      if (le - ls >= 4 && memcmp(src + ls, \"line\", 4) == 0 && (ls + 4 == le || src[ls + 4] == ' ')) {\n",
   "        long p = ls + 4;\n",
-  "        long nl = 0;\n",
+  "        long nl;\n",
   "        while (p < le && (src[p] == ' ' || src[p] == '\\t')) p++;\n",
-  "        while (p < le && src[p] >= '0' && src[p] <= '9') { nl = nl * 10 + (src[p++] - '0'); }\n",
+  "        nl = lex_dec(src, le, &p);\n",
   "        while (p < le && (src[p] == ' ' || src[p] == '\\t')) p++;\n",
   "        if (p < le && src[p] == '\"') {\n",
   "          long qs = ++p;\n",
@@ -68751,22 +68993,23 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "            p++;\n",
   "            while (p < le && (src[p] == ' ' || src[p] == '\\t')) p++;\n",
   "            if (le - p >= 4 && memcmp(src + p, \"push\", 4) == 0) {\n",
-  "              long pv = 0;\n",
+  "              long pv;\n",
   "              p += 4;\n",
   "              while (p < le && (src[p] == ' ' || src[p] == '\\t' || src[p] == ',')) p++;\n",
-  "              while (p < le && src[p] >= '0' && src[p] <= '9') { pv = pv * 10 + (src[p++] - '0'); }\n",
+  "              pv = lex_dec(src, le, &p);\n",
   "              tok_push('#', \"push\", 4, (s2_u64)pv, (s2_u64)0, cur_file, line);\n",
   "            } else if (le - p >= 3 && memcmp(src + p, \"pop\", 3) == 0) {\n",
   "              tok_push('#', \"pop\", 3, (s2_u64)0, (s2_u64)0, cur_file, line);\n",
-  "            } else if (p < le && src[p] >= '0' && src[p] <= '9') {\n",
-  "              long pv = 0;\n",
-  "              while (p < le && src[p] >= '0' && src[p] <= '9') { pv = pv * 10 + (src[p++] - '0'); }\n",
-  "              tok_push('#', \"set\", 3, (s2_u64)pv, (s2_u64)0, cur_file, line);\n",
   "            } else {\n",
-  "              tok_push('#', \"set\", 3, (s2_u64)0, (s2_u64)0, cur_file, line);\n",
+  "              /* `#pragma pack()` has no digits and restores the default */\n",
+  "              long pv = lex_dec(src, le, &p);\n",
+  "              tok_push('#', \"set\", 3, (s2_u64)pv, (s2_u64)0, cur_file, line);\n",
   "            }\n",
   "          }\n",
   "        }\n",
+  "      } else {\n",
+  "        s2_die_at(cur_file, line, \"stray '#' in the source\");\n",
+  "        break;\n",
   "      }\n",
   "      i = (le < len) ? le + 1 : le;\n",
   "      line++;\n",
@@ -68807,17 +69050,9 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "    /* Char literal */\n",
   "    if (c == '\\'') {\n",
-  "      s2_u64 v = 0;\n",
-  "      long sline = line;\n",
-  "      i++;\n",
-  "      while (i < len && src[i] != '\\'') {\n",
-  "        int ch;\n",
-  "        if (src[i] == '\\\\') { i++; ch = lex_esc(src, len, &i); }\n",
-  "        else { ch = (unsigned char)src[i++]; }\n",
-  "        v = (v << 8) | (s2_u64)(unsigned char)ch;\n",
-  "      }\n",
-  "      if (i < len && src[i] == '\\'') i++;\n",
-  "      tok_push(S2TK_INT, NULL, 0, v, (s2_u64)0, cur_file, sline);\n",
+  "      int is_wide = (i > 0 && src[i - 1] == 'L');\n",
+  "      s2_u64 v = s2_char_const(src, len, &i, is_wide);\n",
+  "      tok_push(S2TK_INT, NULL, 0, v, (s2_u64)0, cur_file, line);\n",
   "      continue;\n",
   "    }\n",
   "\n",
@@ -69001,6 +69236,13 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  G_LOCS  = NULL; G_NLOCS  = 0; G_CLOCS  = 0;\n",
   "}\n",
   "\n",
+  "/* Forget the typedefs, enumerators and tags of the previous translation unit.\n",
+  " * Globals stay, because all units link into one image. */\n",
+  "void type_reset_tu(void) {\n",
+  "  G_SCOPE = 0;\n",
+  "  G_NTDEFS = 0; G_NENUMS = 0; G_NTAGS = 0; G_NLOCS = 0;\n",
+  "}\n",
+  "\n",
   "void type_init(void) {\n",
   "  G_SCOPE = 0;\n",
   "  G_NTDEFS = 0; G_NENUMS = 0; G_NTAGS = 0; G_NLOCS = 0;\n",
@@ -69110,18 +69352,15 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  return t->kind == TY_STRUCT || t->kind == TY_UNION;\n",
   "}\n",
   "\n",
+  "/* ty_array() stores the total size and the element alignment, so a long chain of\n",
+  " * array typedefs needs no recursion here. An incomplete array has size 0. */\n",
   "long ty_size(S2Type *t) {\n",
   "  if (!t) return 0;\n",
-  "  if (t->kind == TY_ARRAY) {\n",
-  "    if (t->arr_len < 0) return 0;\n",
-  "    return t->arr_len * ty_size(t->base);\n",
-  "  }\n",
   "  return t->size;\n",
   "}\n",
   "\n",
   "long ty_align(S2Type *t) {\n",
   "  if (!t) return 1;\n",
-  "  if (t->kind == TY_ARRAY) return ty_align(t->base);\n",
   "  return t->align > 0 ? t->align : 1;\n",
   "}\n",
   "\n",
@@ -69145,9 +69384,16 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  return S2T_INT;\n",
   "}\n",
   "\n",
-  "S2Field *ty_find_field(S2Type *t, const char *name, long *out_off) {\n",
+  "/* One anonymous member type can occur twice at each level, so a plain recursive\n",
+  " * lookup takes 2^N steps for N levels. `visits` counts each struct searched. */\n",
+  "static S2Field *ty_find_field_in(S2Type *t, const char *name, long *out_off, int depth, int *visits) {\n",
   "  S2Field *f;\n",
-  "  if (!t || !ty_is_agg(t)) return NULL;\n",
+  "  if (!t || !ty_is_agg(t) || G_HAD_ERR) return NULL;\n",
+  "  *visits = *visits + 1;\n",
+  "  if (*visits > 4096 || depth > 160) {\n",
+  "    s2_die(\"struct nesting/lookup limit exceeded\");\n",
+  "    return NULL;\n",
+  "  }\n",
   "  for (f = t->fields; f; f = f->next) {\n",
   "    if (f->name && strcmp(f->name, name) == 0) {\n",
   "      if (out_off) *out_off = f->off;\n",
@@ -69155,7 +69401,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    }\n",
   "    if ((!f->name || !f->name[0]) && ty_is_agg(f->type)) {\n",
   "      long sub_off = 0;\n",
-  "      S2Field *sub = ty_find_field(f->type, name, &sub_off);\n",
+  "      S2Field *sub = ty_find_field_in(f->type, name, &sub_off, depth + 1, visits);\n",
   "      if (sub) {\n",
   "        if (out_off) *out_off = f->off + sub_off;\n",
   "        return sub;\n",
@@ -69163,6 +69409,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    }\n",
   "  }\n",
   "  return NULL;\n",
+  "}\n",
+  "\n",
+  "S2Field *ty_find_field(S2Type *t, const char *name, long *out_off) {\n",
+  "  int visits = 0;\n",
+  "  return ty_find_field_in(t, name, out_off, 0, &visits);\n",
   "}\n",
   "\n",
   "/* ---- Scoped Symbol Tables ------------------------------------------------ */\n",
@@ -69226,9 +69477,13 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  G_NENUMS++;\n",
   "}\n",
   "\n",
+  "/* The newest enumerator `name`. A variable in the same scope or in an inner scope\n",
+  " * hides it. The table is in scope order, so the search stops at that scope. */\n",
   "int find_enum_val(const char *name, s2_i64 *out_v) {\n",
   "  long i;\n",
-  "  for (i = G_NENUMS - 1; i >= 0; i--) {\n",
+  "  S2Local *loc = find_local(name);\n",
+  "  int loc_sc = loc ? loc->scope : -1;\n",
+  "  for (i = G_NENUMS - 1; i >= 0 && G_ENUMS[i].scope > loc_sc; i--) {\n",
   "    if (strcmp(G_ENUMS[i].name, name) == 0) {\n",
   "      if (out_v) *out_v = G_ENUMS[i].val;\n",
   "      return 1;\n",
@@ -69300,10 +69555,22 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "long find_global(const char *name) {\n",
   "  long i;\n",
+  "  if (!name || !name[0]) return -1; /* s2_hide_tu_statics() gives hidden names no text */\n",
   "  for (i = G_NGLOBS - 1; i >= 0; i--) {\n",
   "    if (strcmp(G_GLOBS[i].name, name) == 0) return i;\n",
   "  }\n",
   "  return -1;\n",
+  "}\n",
+  "\n",
+  "/* 1 if declaration type `n` replaces the known type `o` of the same global. A\n",
+  " * known array length and a known prototype always stay. Between two equal shapes\n",
+  " * the later one wins, because its translation unit can complete a struct that is\n",
+  " * incomplete in `o`. The built-in runtime (`G_WEAK_DEFS`) only fills gaps. */\n",
+  "static int ty_refines(S2Type *o, S2Type *n) {\n",
+  "  if (o->kind != n->kind) return 0;\n",
+  "  if (o->kind == TY_ARRAY && (o->arr_len < 0) != (n->arr_len < 0)) return o->arr_len < 0;\n",
+  "  if (o->kind == TY_FUNC && (o->nparams < 0) != (n->nparams < 0)) return o->nparams < 0;\n",
+  "  return !G_WEAK_DEFS && o->size == n->size;\n",
   "}\n",
   "\n",
   "long add_global(const char *name, S2Type *t, int is_static, int is_extern) {\n",
@@ -69311,14 +69578,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  S2Global *g;\n",
   "  if (idx >= 0) {\n",
   "    g = &G_GLOBS[idx];\n",
-  "    /* Upgrade incomplete array or unprototyped function type when refined */\n",
-  "    if (t) {\n",
-  "      if (g->type->kind == TY_ARRAY && g->type->arr_len < 0 && t->kind == TY_ARRAY && t->arr_len >= 0) {\n",
-  "        g->type = t;\n",
-  "      } else if (g->type->kind == TY_FUNC && t->kind == TY_FUNC) {\n",
-  "        if (g->type->nparams < 0 && t->nparams >= 0) g->type = t;\n",
-  "      }\n",
-  "    }\n",
+  "    if (t && g->type && ty_refines(g->type, t)) g->type = t;\n",
   "    if (is_static) g->is_static = 1;\n",
   "    if (!is_extern) g->is_extern = 0;\n",
   "    return idx;\n",
@@ -69370,10 +69630,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "/* ============================================================================\n",
   " * base/cc/stage2/s2_parse.c — Target-Independent C99 Parser -> Stack IR\n",
   " *\n",
-  " * Parses full C99 (mixed declarations, for-init declarations, compound\n",
+  " * Parses a C99 subset (mixed declarations, for-init declarations, compound\n",
   " * literals, designated field & index initializers, structs/unions/bitfields/\n",
   " * #pragma pack, enums, switch, do/while, goto/labels, local static vars,\n",
   " * function pointers, variadics, float/double) and emits 28-opcode Stack IR.\n",
+  " * It refuses structs by value and variable-length arrays.\n",
   " * ============================================================================ */\n",
   "\n",
   "\n",
@@ -69383,7 +69644,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "static long    CUR_FRAME = 0;\n",
   "static long    G_STATIC_SEQ = 0;\n",
   "static int     G_PARSE_DEPTH = 0;\n",
+  "static int     G_INIT_PROBE = 0;\n",
   "#define S2_MAX_PARSE_DEPTH 160\n",
+  "#define S2_MAX_INIT_PROBE  4\n",
+  "#define S2_MAX_FRAME       0x20000000L\n",
+  "#define S2_MAX_AGG_SIZE    268435456L\n",
   "\n",
   "typedef struct S2Ctrl {\n",
   "  int     is_switch;\n",
@@ -69415,6 +69680,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  CUR_FRAME = 0;\n",
   "  G_STATIC_SEQ = 0;\n",
   "  G_PARSE_DEPTH = 0;\n",
+  "  G_INIT_PROBE = 0;\n",
   "  G_NCTRL = 0;\n",
   "  G_NGLBLS = 0;\n",
   "}\n",
@@ -69523,6 +69789,10 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "static long alloc_local_slot(long sz, long al) {\n",
   "  if (al < 1) al = 1;\n",
   "  if (sz < 1) sz = 1;\n",
+  "  if (CUR_FRAME > S2_MAX_FRAME - sz - al) {\n",
+  "    s2_die(\"function stack frame is too large\");\n",
+  "    return -CUR_FRAME;\n",
+  "  }\n",
   "  CUR_FRAME += sz;\n",
   "  if (al > 1) {\n",
   "    long rem = CUR_FRAME % al;\n",
@@ -69594,7 +69864,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "static void    parse_compound(int push_scope);\n",
   "static void    parse_local_init(S2Type *t, long base_off);\n",
   "static void    parse_global_init(S2Type *t, long base_off);\n",
-  "static long    count_array_init_len(S2Type *elem_ty);\n",
+  "static S2Type *complete_array_type(S2Type *t, int is_static);\n",
   "static S2Type *parse_struct_or_union(int is_union);\n",
   "\n",
   "static int is_type_start_tok(S2Tok *t) {\n",
@@ -69618,53 +69888,109 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "/* ---- Constant Expression Evaluator --------------------------------------- */\n",
   "\n",
-  "static s2_i64 ce_cond(void);\n",
+  "/* Value of an integer constant expression and its C99 type. The integer\n",
+  " * promotions leave four types, which are `int`, `unsigned int` and the two\n",
+  " * 64-bit types. */\n",
+  "typedef struct S2ConstVal {\n",
+  "  s2_i64 v;      /* sign-extended if signed, zero-extended if unsigned */\n",
+  "  int    is_u;   /* 1 for an unsigned type */\n",
+  "  int    is_32;  /* 1 for a 32-bit type */\n",
+  "  int    is_f;   /* 1 after a cast to `float` or `double`, as in `(float)640` */\n",
+  "} S2ConstVal;\n",
   "\n",
-  "static s2_i64 ce_primary(void) {\n",
-  "  s2_i64 v;\n",
+  "static void ce_cond(S2ConstVal *out);\n",
+  "static void ce_unary(S2ConstVal *out);\n",
+  "\n",
+  "static void ce_set(S2ConstVal *r, s2_u64 v, int is_u, int is_32) {\n",
+  "  if (is_32) {\n",
+  "    v &= (s2_u64)0xFFFFFFFFUL;\n",
+  "    if (!is_u && v > (s2_u64)0x7FFFFFFFUL) v |= S2_U64_C(0xFFFFFFFFUL, 0UL);\n",
+  "  }\n",
+  "  r->v = (s2_i64)v;\n",
+  "  r->is_u = is_u;\n",
+  "  r->is_32 = is_32;\n",
+  "  r->is_f = 0;\n",
+  "}\n",
+  "\n",
+  "static void ce_need_int(const S2ConstVal *r) {\n",
+  "  if (r->is_f) s2_die(\"floating-point arithmetic in a constant expression is not supported\");\n",
+  "}\n",
+  "\n",
+  "/* C99 gives each enumerator the type `int`. A value that does not fit takes\n",
+  " * `unsigned int` or a 64-bit type, as in GCC. */\n",
+  "static S2Type *enum_val_type(s2_i64 v) {\n",
+  "  if (v >= -(s2_i64)2147483647L - 1 && v <= (s2_i64)2147483647L) return S2T_INT;\n",
+  "  if (v >= 0 && v <= (s2_i64)0xFFFFFFFFUL) return S2T_UINT;\n",
+  "  return S2T_LONG;\n",
+  "}\n",
+  "\n",
+  "/* Read an expression for its type only, as `sizeof` does, and drop its code.\n",
+  " * `is_full` is 1 for an assignment expression and 0 for a unary expression. */\n",
+  "static S2Type *parse_for_type(int is_full) {\n",
+  "  S2Func *save_fn = CUR_FN;\n",
+  "  long save_ops = CUR_FN ? CUR_FN->nops : 0;\n",
+  "  long save_ro = G_RODATA.len;\n",
+  "  long save_fr = CUR_FRAME;\n",
+  "  S2Func dummy;\n",
+  "  S2Type *t;\n",
+  "  int lv = 0;\n",
+  "  S2Field *bf = NULL;\n",
+  "  memset(&dummy, 0, sizeof(dummy));\n",
+  "  if (!CUR_FN) CUR_FN = &dummy;\n",
+  "  t = is_full ? parse_assign() : parse_unary(&lv, &bf);\n",
+  "  CUR_FN = save_fn;\n",
+  "  if (CUR_FN) CUR_FN->nops = save_ops;\n",
+  "  G_RODATA.len = save_ro;\n",
+  "  CUR_FRAME = save_fr;\n",
+  "  s2_free(dummy.ops);\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "/* Read the operand after the `sizeof` keyword and return its size */\n",
+  "static long parse_sizeof(void) {\n",
+  "  S2Type *t = NULL;\n",
+  "  if (tk() == '(') {\n",
+  "    long save = G_POS;\n",
+  "    adv();\n",
+  "    if (is_type_start()) {\n",
+  "      t = parse_type_name();\n",
+  "      expect(')', \"expected ')' after sizeof(type)\");\n",
+  "      if (tk() == '{') t = NULL; /* compound literal */\n",
+  "    }\n",
+  "    if (!t) G_POS = save;\n",
+  "  }\n",
+  "  if (!t) t = parse_for_type(0);\n",
+  "  if (t->kind == TY_VOID) return 1; /* as in GNU C */\n",
+  "  if (!t->is_complete) { s2_die(\"sizeof needs a complete type\"); return 0; }\n",
+  "  return ty_size(t);\n",
+  "}\n",
+  "\n",
+  "static void ce_primary(S2ConstVal *out) {\n",
+  "  int sz_32 = (s2_ptr_size() == 4);\n",
+  "  int k;\n",
+  "  ce_set(out, (s2_u64)0, 0, 1);\n",
   "  handle_pragmas();\n",
   "  sync_err_loc();\n",
-  "  if (consume('(')) {\n",
-  "    v = ce_cond();\n",
-  "    expect(')', \"expected ')' in constant expression\");\n",
-  "    return v;\n",
-  "  }\n",
-  "  if (tk() == S2TK_INT || tk() == S2TK_UINT || tk() == S2TK_LONG || tk() == S2TK_ULONG) {\n",
-  "    v = (s2_i64)adv()->ival;\n",
-  "    return v;\n",
-  "  }\n",
-  "  if (tk() == S2KW_SIZEOF) {\n",
+  "  k = tk();\n",
+  "  if (k == '(') {\n",
   "    adv();\n",
-  "    if (tk() == '(') {\n",
-  "      long save = G_POS;\n",
-  "      adv();\n",
-  "      if (is_type_start()) {\n",
-  "        S2Type *t = parse_type_name();\n",
-  "        expect(')', \"expected ')' after sizeof(type)\");\n",
-  "        return (s2_i64)ty_size(t);\n",
-  "      }\n",
-  "      G_POS = save;\n",
-  "    }\n",
-  "    /* sizeof(expr) inside constant expression */\n",
-  "    {\n",
-  "      long save_ops = CUR_FN ? CUR_FN->nops : 0;\n",
-  "      long save_ro = G_RODATA.len;\n",
-  "      S2Func *save_fn = CUR_FN;\n",
-  "      S2Func dummy;\n",
-  "      S2Type *t;\n",
-  "      int lv = 0;\n",
-  "      S2Field *bf = NULL;\n",
-  "      if (!CUR_FN) { memset(&dummy, 0, sizeof(dummy)); CUR_FN = &dummy; }\n",
-  "      t = parse_expr_lval(&lv, &bf);\n",
-  "      CUR_FN = save_fn;\n",
-  "      if (CUR_FN) CUR_FN->nops = save_ops;\n",
-  "      G_RODATA.len = save_ro;\n",
-  "      return (s2_i64)ty_size(t);\n",
-  "    }\n",
+  "    ce_cond(out);\n",
+  "    expect(')', \"expected ')' in constant expression\");\n",
+  "    return;\n",
   "  }\n",
-  "  if (tk() == S2KW_OFFSETOF) {\n",
+  "  if (k == S2TK_INT || k == S2TK_UINT || k == S2TK_LONG || k == S2TK_ULONG) {\n",
+  "    s2_u64 v = adv()->ival;\n",
+  "    ce_set(out, v, k == S2TK_UINT || k == S2TK_ULONG, k == S2TK_INT || k == S2TK_UINT);\n",
+  "    return;\n",
+  "  }\n",
+  "  if (k == S2KW_SIZEOF) {\n",
+  "    adv();\n",
+  "    ce_set(out, (s2_u64)parse_sizeof(), 1, sz_32);\n",
+  "    return;\n",
+  "  }\n",
+  "  if (k == S2KW_OFFSETOF) {\n",
   "    S2Type *st;\n",
-  "    s2_i64 off = 0;\n",
+  "    s2_u64 off = 0;\n",
   "    adv();\n",
   "    expect('(', \"expected '(' after offsetof\");\n",
   "    st = parse_type_name();\n",
@@ -69673,151 +69999,241 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      S2Tok *ft;\n",
   "      long foff = 0;\n",
   "      S2Field *f;\n",
-  "      if (tk() != S2TK_IDENT) { s2_die(\"expected field name in offsetof\"); return 0; }\n",
+  "      if (tk() != S2TK_IDENT) { s2_die(\"expected field name in offsetof\"); return; }\n",
   "      ft = adv();\n",
   "      f = ty_find_field(st, ft->sval, &foff);\n",
-  "      if (!f) { s2_die2(\"offsetof: unknown field \", ft->sval); return 0; }\n",
-  "      off += (s2_i64)foff;\n",
+  "      if (!f) { s2_die2(\"offsetof: unknown field \", ft->sval); return; }\n",
+  "      if (f->bit_w > 0) { s2_die2(\"offsetof: field is a bitfield: \", ft->sval); return; }\n",
+  "      off += (s2_u64)foff;\n",
   "      st = f->type;\n",
   "      while (consume('[')) {\n",
   "        s2_i64 idx = parse_const_expr();\n",
   "        expect(']', \"expected ']' in offsetof\");\n",
-  "        if (st->kind == TY_ARRAY) { off += idx * (s2_i64)ty_size(st->base); st = st->base; }\n",
+  "        if (st->kind != TY_ARRAY) { s2_die(\"offsetof: subscript of a field that is not an array\"); return; }\n",
+  "        off += (s2_u64)idx * (s2_u64)ty_size(st->base);\n",
+  "        st = st->base;\n",
   "      }\n",
   "      if (!consume('.')) break;\n",
   "    }\n",
   "    expect(')', \"expected ')' in offsetof\");\n",
-  "    return off;\n",
+  "    ce_set(out, off, 1, sz_32);\n",
+  "    return;\n",
   "  }\n",
-  "  if (tk() == S2TK_IDENT) {\n",
+  "  if (k == S2TK_IDENT) {\n",
   "    S2Tok *t = adv();\n",
-  "    if (find_enum_val(t->sval, &v)) return v;\n",
-  "    s2_die2(\"non-constant identifier in constant expression: \", t->sval);\n",
+  "    s2_i64 ev = 0;\n",
+  "    if (find_enum_val(t->sval, &ev)) {\n",
+  "      S2Type *et = enum_val_type(ev);\n",
+  "      ce_set(out, (s2_u64)ev, et == S2T_UINT, et != S2T_LONG);\n",
+  "    } else {\n",
+  "      s2_die2(\"non-constant identifier in constant expression: \", t->sval);\n",
+  "    }\n",
+  "    return;\n",
   "  }\n",
   "  s2_die(\"expected constant expression\");\n",
-  "  return 0;\n",
   "}\n",
   "\n",
-  "static s2_i64 ce_unary(void);\n",
+  "static void ce_cast(S2ConstVal *r, S2Type *t) {\n",
+  "  int k = t->kind;\n",
+  "  if (k == TY_FLOAT || k == TY_DOUBLE) { r->is_f = 1; return; }\n",
+  "  if (k == TY_BOOL) ce_set(r, r->v ? (s2_u64)1 : (s2_u64)0, 0, 1);\n",
+  "  else if (k == TY_CHAR) ce_set(r, (s2_u64)(s2_i64)(signed char)r->v, 0, 1);\n",
+  "  else if (k == TY_UCHAR) ce_set(r, (s2_u64)r->v & (s2_u64)255, 0, 1);\n",
+  "  else if (k == TY_SHORT) ce_set(r, (s2_u64)(s2_i64)(short)r->v, 0, 1);\n",
+  "  else if (k == TY_USHORT) ce_set(r, (s2_u64)r->v & (s2_u64)65535UL, 0, 1);\n",
+  "  else if (k == TY_INT || k == TY_UINT) ce_set(r, (s2_u64)r->v, k == TY_UINT, 1);\n",
+  "  else if (k == TY_LONG || k == TY_ULONG) ce_set(r, (s2_u64)r->v, k == TY_ULONG, 0);\n",
+  "  else if (k == TY_PTR) ce_set(r, (s2_u64)r->v, 1, s2_ptr_size() == 4);\n",
+  "  else s2_die(\"cast to a non-scalar type in a constant expression\");\n",
+  "}\n",
   "\n",
-  "static s2_i64 ce_unary_inner(void) {\n",
+  "static void ce_unary_inner(S2ConstVal *out) {\n",
   "  handle_pragmas();\n",
-  "  if (consume('+')) return ce_unary();\n",
-  "  if (consume('-')) return -ce_unary();\n",
-  "  if (consume('~')) return ~ce_unary();\n",
-  "  if (consume('!')) return !ce_unary();\n",
+  "  if (consume('+')) { ce_unary(out); return; }\n",
+  "  if (consume('-')) {\n",
+  "    ce_unary(out);\n",
+  "    if (out->is_f) {\n",
+  "      if (out->is_u && out->v < 0) ce_need_int(out);\n",
+  "      ce_set(out, (s2_u64)0 - (s2_u64)out->v, 0, 0);\n",
+  "      out->is_f = 1;\n",
+  "    } else {\n",
+  "      ce_set(out, (s2_u64)0 - (s2_u64)out->v, out->is_u, out->is_32);\n",
+  "    }\n",
+  "    return;\n",
+  "  }\n",
+  "  if (consume('~')) {\n",
+  "    ce_unary(out);\n",
+  "    ce_need_int(out);\n",
+  "    ce_set(out, ~(s2_u64)out->v, out->is_u, out->is_32);\n",
+  "    return;\n",
+  "  }\n",
+  "  if (consume('!')) {\n",
+  "    ce_unary(out);\n",
+  "    ce_set(out, out->v ? (s2_u64)0 : (s2_u64)1, 0, 1);\n",
+  "    return;\n",
+  "  }\n",
   "  if (tk() == '(') {\n",
   "    long save = G_POS;\n",
   "    adv();\n",
   "    if (is_type_start()) {\n",
   "      S2Type *t = parse_type_name();\n",
   "      if (consume(')')) {\n",
-  "        s2_i64 v = ce_unary();\n",
-  "        if (t->kind == TY_BOOL) return v ? 1 : 0;\n",
-  "        if (t->kind == TY_CHAR) return (signed char)v;\n",
-  "        if (t->kind == TY_UCHAR) return (unsigned char)v;\n",
-  "        if (t->kind == TY_SHORT) return (short)v;\n",
-  "        if (t->kind == TY_USHORT) return (unsigned short)v;\n",
-  "        if (t->kind == TY_INT) return (int)v;\n",
-  "        if (t->kind == TY_UINT) return (s2_i64)(unsigned int)v;\n",
-  "        if (t->kind == TY_PTR && s2_ptr_size() == 4) return (s2_i64)(unsigned int)v;\n",
-  "        return v;\n",
+  "        ce_unary(out);\n",
+  "        ce_cast(out, t);\n",
+  "        return;\n",
   "      }\n",
   "    }\n",
   "    G_POS = save;\n",
   "  }\n",
-  "  return ce_primary();\n",
+  "  ce_primary(out);\n",
   "}\n",
   "\n",
-  "static s2_i64 ce_unary(void) {\n",
-  "  s2_i64 r;\n",
-  "  if (G_HAD_ERR) return 0;\n",
+  "static void ce_unary(S2ConstVal *out) {\n",
+  "  ce_set(out, (s2_u64)0, 0, 1);\n",
+  "  if (G_HAD_ERR) return;\n",
   "  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {\n",
   "    G_PARSE_DEPTH--;\n",
   "    s2_die(\"constant expression nesting too deep\");\n",
-  "    return 0;\n",
+  "    return;\n",
   "  }\n",
-  "  r = ce_unary_inner();\n",
+  "  ce_unary_inner(out);\n",
   "  G_PARSE_DEPTH--;\n",
-  "  return r;\n",
   "}\n",
   "\n",
-  "static s2_i64 ce_mul(void) {\n",
-  "  s2_i64 l = ce_unary();\n",
-  "  for (;;) {\n",
-  "    if (consume('*')) l = l * ce_unary();\n",
-  "    else if (consume('/')) {\n",
-  "      s2_i64 r = ce_unary();\n",
-  "      if (!r) { s2_die(\"const div by zero\"); return 0; }\n",
-  "      l = (r == -1) ? (s2_i64)((s2_u64)0 - (s2_u64)l) : (l / r);\n",
-  "    } else if (consume('%')) {\n",
-  "      s2_i64 r = ce_unary();\n",
-  "      if (!r) { s2_die(\"const mod by zero\"); return 0; }\n",
-  "      l = (r == -1) ? 0 : (l % r);\n",
-  "    } else break;\n",
+  "/* Usual arithmetic conversions. The wider operand gives the type. At equal\n",
+  " * width, an unsigned operand gives the type. */\n",
+  "static void ce_usual(S2ConstVal *a, S2ConstVal *b) {\n",
+  "  int is_32 = a->is_32 && b->is_32;\n",
+  "  int is_u = (a->is_u && a->is_32 == is_32) || (b->is_u && b->is_32 == is_32);\n",
+  "  ce_need_int(a);\n",
+  "  ce_need_int(b);\n",
+  "  ce_set(a, (s2_u64)a->v, is_u, is_32);\n",
+  "  ce_set(b, (s2_u64)b->v, is_u, is_32);\n",
+  "}\n",
+  "\n",
+  "/* l = l << r or l >> r. The type of `l` is the type of the result. A count that\n",
+  " * is out of range gives 0, or the sign bits for a signed `>>`. */\n",
+  "static void ce_shift(int op, S2ConstVal *l, const S2ConstVal *r) {\n",
+  "  s2_u64 v = (s2_u64)l->v;\n",
+  "  int is_big = (r->v < 0 || r->v >= 64);\n",
+  "  int is_neg = (op == S2TK_SHR && !l->is_u && l->v < 0);\n",
+  "  int n = is_big ? 0 : (int)r->v;\n",
+  "  ce_need_int(l);\n",
+  "  ce_need_int(r);\n",
+  "  if (is_neg) v = ~v;\n",
+  "  if (is_big) v = (s2_u64)0;\n",
+  "  else if (op == S2TK_SHL) v = v << n;\n",
+  "  else v = v >> n;\n",
+  "  if (is_neg) v = ~v;\n",
+  "  ce_set(l, v, l->is_u, l->is_32);\n",
+  "}\n",
+  "\n",
+  "/* l = l op r for each binary operator */\n",
+  "static void ce_binop(int op, S2ConstVal *l, S2ConstVal *r) {\n",
+  "  s2_u64 a, b;\n",
+  "  if (op == S2TK_AND || op == S2TK_OR) {\n",
+  "    int is_true = (op == S2TK_AND) ? (l->v != 0 && r->v != 0) : (l->v != 0 || r->v != 0);\n",
+  "    ce_set(l, (s2_u64)is_true, 0, 1);\n",
+  "    return;\n",
   "  }\n",
-  "  return l;\n",
-  "}\n",
-  "\n",
-  "static s2_i64 ce_add(void) {\n",
-  "  s2_i64 l = ce_mul();\n",
-  "  for (;;) {\n",
-  "    if (consume('+')) l = l + ce_mul();\n",
-  "    else if (consume('-')) l = l - ce_mul();\n",
-  "    else break;\n",
+  "  if (op == S2TK_SHL || op == S2TK_SHR) { ce_shift(op, l, r); return; }\n",
+  "  ce_usual(l, r);\n",
+  "  a = (s2_u64)l->v;\n",
+  "  b = (s2_u64)r->v;\n",
+  "  if (op == '*') a = a * b;\n",
+  "  else if (op == '+') a = a + b;\n",
+  "  else if (op == '-') a = a - b;\n",
+  "  else if (op == '&') a = a & b;\n",
+  "  else if (op == '^') a = a ^ b;\n",
+  "  else if (op == '|') a = a | b;\n",
+  "  else if (op == '/') {\n",
+  "    if (b == 0) { s2_die(\"const div by zero\"); return; }\n",
+  "    if (l->is_u) a = a / b;\n",
+  "    else if (r->v == -1) a = (s2_u64)0 - a;\n",
+  "    else a = (s2_u64)(l->v / r->v);\n",
+  "  } else if (op == '%') {\n",
+  "    if (b == 0) { s2_die(\"const mod by zero\"); return; }\n",
+  "    if (l->is_u) a = a % b;\n",
+  "    else if (r->v == -1) a = (s2_u64)0;\n",
+  "    else a = (s2_u64)(l->v % r->v);\n",
+  "  } else {\n",
+  "    int is_lt = l->is_u ? (a < b) : (l->v < r->v);\n",
+  "    int is_eq = (a == b);\n",
+  "    int res;\n",
+  "    if (op == '<') res = is_lt;\n",
+  "    else if (op == '>') res = !is_lt && !is_eq;\n",
+  "    else if (op == S2TK_LE) res = is_lt || is_eq;\n",
+  "    else if (op == S2TK_GE) res = !is_lt;\n",
+  "    else if (op == S2TK_EQ) res = is_eq;\n",
+  "    else res = !is_eq;\n",
+  "    ce_set(l, (s2_u64)res, 0, 1);\n",
+  "    return;\n",
   "  }\n",
-  "  return l;\n",
+  "  ce_set(l, a, l->is_u, l->is_32);\n",
   "}\n",
   "\n",
-  "static s2_i64 ce_shift(void) {\n",
-  "  s2_i64 l = ce_add();\n",
+  "/* Precedence of a binary operator, or 0 for another token */\n",
+  "#define S2_PREC_MUL 10\n",
+  "static int ce_prec(int op) {\n",
+  "  if (op == '*' || op == '/' || op == '%') return S2_PREC_MUL;\n",
+  "  if (op == '+' || op == '-') return 9;\n",
+  "  if (op == S2TK_SHL || op == S2TK_SHR) return 8;\n",
+  "  if (op == '<' || op == '>' || op == S2TK_LE || op == S2TK_GE) return 7;\n",
+  "  if (op == S2TK_EQ || op == S2TK_NE) return 6;\n",
+  "  if (op == '&') return 5;\n",
+  "  if (op == '^') return 4;\n",
+  "  if (op == '|') return 3;\n",
+  "  if (op == S2TK_AND) return 2;\n",
+  "  if (op == S2TK_OR) return 1;\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "/* Read operands and the operators of precedence `min` or higher */\n",
+  "static void ce_binary(S2ConstVal *l, int min) {\n",
+  "  ce_unary(l);\n",
   "  for (;;) {\n",
-  "    if (consume(S2TK_SHL)) l = (s2_i64)((s2_u64)l << (int)ce_add());\n",
-  "    else if (consume(S2TK_SHR)) l = l >> (int)ce_add();\n",
-  "    else break;\n",
+  "    S2ConstVal r;\n",
+  "    int op = tk();\n",
+  "    int p = ce_prec(op);\n",
+  "    if (p == 0 || p < min) return;\n",
+  "    adv();\n",
+  "    ce_binary(&r, p + 1);\n",
+  "    ce_binop(op, l, &r);\n",
   "  }\n",
-  "  return l;\n",
   "}\n",
   "\n",
-  "static s2_i64 ce_rel(void) {\n",
-  "  s2_i64 l = ce_shift();\n",
-  "  for (;;) {\n",
-  "    if (consume('<')) l = (l < ce_shift());\n",
-  "    else if (consume('>')) l = (l > ce_shift());\n",
-  "    else if (consume(S2TK_LE)) l = (l <= ce_shift());\n",
-  "    else if (consume(S2TK_GE)) l = (l >= ce_shift());\n",
-  "    else break;\n",
-  "  }\n",
-  "  return l;\n",
-  "}\n",
-  "\n",
-  "static s2_i64 ce_eq(void) {\n",
-  "  s2_i64 l = ce_rel();\n",
-  "  for (;;) {\n",
-  "    if (consume(S2TK_EQ)) l = (l == ce_rel());\n",
-  "    else if (consume(S2TK_NE)) l = (l != ce_rel());\n",
-  "    else break;\n",
-  "  }\n",
-  "  return l;\n",
-  "}\n",
-  "\n",
-  "static s2_i64 ce_band(void) { s2_i64 l = ce_eq(); while (consume('&')) l = l & ce_eq(); return l; }\n",
-  "static s2_i64 ce_bxor(void) { s2_i64 l = ce_band(); while (consume('^')) l = l ^ ce_band(); return l; }\n",
-  "static s2_i64 ce_bor(void)  { s2_i64 l = ce_bxor(); while (consume('|')) l = l | ce_bxor(); return l; }\n",
-  "static s2_i64 ce_land(void) { s2_i64 l = ce_bor(); while (consume(S2TK_AND)) { s2_i64 r = ce_bor(); l = (l && r); } return l; }\n",
-  "static s2_i64 ce_lor(void)  { s2_i64 l = ce_land(); while (consume(S2TK_OR)) { s2_i64 r = ce_land(); l = (l || r); } return l; }\n",
-  "\n",
-  "static s2_i64 ce_cond(void) {\n",
-  "  s2_i64 c = ce_lor();\n",
+  "static void ce_cond(S2ConstVal *out) {\n",
+  "  ce_binary(out, 1);\n",
   "  if (consume('?')) {\n",
-  "    s2_i64 t = ce_cond();\n",
+  "    S2ConstVal t, f;\n",
+  "    int is_true = (out->v != 0);\n",
+  "    if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {\n",
+  "      G_PARSE_DEPTH--;\n",
+  "      s2_die(\"constant expression nesting too deep\");\n",
+  "      return;\n",
+  "    }\n",
+  "    ce_cond(&t);\n",
   "    expect(':', \"expected ':' in constant ternary\");\n",
-  "    { s2_i64 f = ce_cond(); return c ? t : f; }\n",
+  "    ce_cond(&f);\n",
+  "    G_PARSE_DEPTH--;\n",
+  "    if (t.is_f || f.is_f) {\n",
+  "      if (is_true) *out = t;\n",
+  "      else *out = f;\n",
+  "      out->is_f = 1;\n",
+  "      return;\n",
+  "    }\n",
+  "    ce_usual(&t, &f);\n",
+  "    if (is_true) *out = t;\n",
+  "    else *out = f;\n",
   "  }\n",
-  "  return c;\n",
   "}\n",
   "\n",
-  "static s2_i64 parse_const_expr(void) { return ce_cond(); }\n",
+  "static s2_i64 parse_const_expr(void) {\n",
+  "  S2ConstVal r;\n",
+  "  ce_cond(&r);\n",
+  "  if (r.is_f) { s2_die(\"expected an integer constant expression\"); return 0; }\n",
+  "  return r.v;\n",
+  "}\n",
   "\n",
   "/* ---- Struct, Union, Enum & Declarator Parsing ---------------------------- */\n",
   "\n",
@@ -69838,9 +70254,14 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    }\n",
   "    return st;\n",
   "  }\n",
-  "  /* Definition with body */\n",
+  "  /* Definition with body. A second body for the same tag, also one inside the\n",
+  "   * first body, would make a struct that contains itself. */\n",
   "  if (tag) {\n",
   "    st = find_tag_cur(tag);\n",
+  "    if (st && (st->is_complete || st->is_defining)) {\n",
+  "      s2_die2(\"redefinition of struct/union: \", tag);\n",
+  "      return st;\n",
+  "    }\n",
   "    if (!st) {\n",
   "      st = ty_new(is_union ? TY_UNION : TY_STRUCT);\n",
   "      st->tag = tag;\n",
@@ -69850,6 +70271,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    st = ty_new(is_union ? TY_UNION : TY_STRUCT);\n",
   "  }\n",
   "  adv(); /* consume '{' */\n",
+  "  st->is_defining = 1;\n",
   "  {\n",
   "    S2Field *head = NULL, *tail = NULL;\n",
   "    long cur_off = 0;\n",
@@ -69874,6 +70296,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "          s2_die(\"incomplete anonymous member in struct/union\");\n",
   "          continue;\n",
   "        }\n",
+  "        if (!ty_is_agg(btype)) continue; /* `enum { A, B };` declares constants and no member */\n",
   "        f = (S2Field *)s2_alloc((long)sizeof(S2Field));\n",
   "        fsz = ty_size(btype);\n",
   "        fal = ty_align(btype);\n",
@@ -69894,6 +70317,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        f->bit_off = -1;\n",
   "        f->bit_w = 0;\n",
   "        if (!head) head = tail = f; else { tail->next = f; tail = f; }\n",
+  "        if (cur_off > S2_MAX_AGG_SIZE || max_size > S2_MAX_AGG_SIZE) s2_die(\"struct/union is larger than 256 MiB\");\n",
   "        continue;\n",
   "      }\n",
   "      for (;;) {\n",
@@ -69906,14 +70330,17 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "          ftype = parse_declarator(btype, &fname);\n",
   "        }\n",
   "        if (consume(':')) {\n",
-  "          bw = (int)parse_const_expr();\n",
-  "          if (bw < 0 || bw > 64) { s2_die(\"invalid bitfield width\"); bw = 1; }\n",
+  "          s2_i64 w = parse_const_expr();\n",
+  "          if (w < 0 || w > 64 || (w == 0 && fname)) { s2_die(\"invalid bitfield width\"); w = 1; }\n",
+  "          bw = (int)w;\n",
   "        }\n",
   "        skip_attrs();\n",
   "        if (!ftype || (!ftype->is_complete && !(ftype->kind == TY_ARRAY && ftype->arr_len < 0))) {\n",
   "          s2_die(\"incomplete member type in struct/union\");\n",
   "          ftype = S2T_INT;\n",
   "        }\n",
+  "        if (bw >= 0 && !ty_is_int(ftype)) { s2_die(\"bitfield needs an integer type\"); ftype = S2T_INT; }\n",
+  "        if (bw < 0 && !fname) s2_die(\"expected a member name in struct/union\");\n",
   "        fsz = ty_size(ftype);\n",
   "        fal = ty_align(ftype);\n",
   "        if (bw >= 0 && fsz > 0 && bw > (int)(fsz * 8)) {\n",
@@ -69966,9 +70393,12 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "          }\n",
   "          if (fal > max_align) max_align = fal;\n",
   "        }\n",
-  "        if (bw != 0) {\n",
+  "        /* An unnamed bitfield is only padding. It is not in the list, so member\n",
+  "         * lookup and initializers do not see it (C99 6.7.8). */\n",
+  "        if (bw < 0 || fname) {\n",
   "          if (!head) head = tail = f; else { tail->next = f; tail = f; }\n",
   "        }\n",
+  "        if (cur_off > S2_MAX_AGG_SIZE || max_size > S2_MAX_AGG_SIZE) s2_die(\"struct/union is larger than 256 MiB\");\n",
   "        if (!consume(',')) break;\n",
   "      }\n",
   "      expect(';', \"expected ';' after struct/union member\");\n",
@@ -69983,6 +70413,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    st->size = cur_off;\n",
   "    st->align = max_align;\n",
   "    st->is_complete = 1;\n",
+  "    st->is_defining = 0;\n",
   "  }\n",
   "  skip_attrs();\n",
   "  return st;\n",
@@ -70007,11 +70438,18 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    s2_i64 val = 0;\n",
   "    while (tk() != '}' && tk() != S2TK_EOF) {\n",
   "      S2Tok *nt;\n",
-  "      if (tk() != S2TK_IDENT) s2_die(\"expected enumerator identifier\");\n",
+  "      if (tk() != S2TK_IDENT) { s2_die(\"expected enumerator identifier\"); break; }\n",
   "      nt = adv();\n",
-  "      if (consume('=')) val = parse_const_expr();\n",
+  "      if (consume('=')) {\n",
+  "        S2ConstVal cv;\n",
+  "        ce_cond(&cv);\n",
+  "        ce_need_int(&cv);\n",
+  "        if (cv.is_u && cv.v < 0) s2_die2(\"enumerator value is too large: \", nt->sval);\n",
+  "        if (G_HAD_ERR) break;\n",
+  "        val = cv.v;\n",
+  "      }\n",
   "      add_enum_val(nt->sval, val);\n",
-  "      val++;\n",
+  "      val = (s2_i64)((s2_u64)val + (s2_u64)1);\n",
   "      if (!consume(',')) break;\n",
   "    }\n",
   "    expect('}', \"expected '}' closing enum\");\n",
@@ -70074,17 +70512,20 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  return S2T_INT;\n",
   "}\n",
   "\n",
-  "static S2Type *parse_type_suffix(S2Type *base) {\n",
+  "static S2Type *parse_type_suffix(S2Type *base);\n",
+  "\n",
+  "static S2Type *parse_type_suffix_inner(S2Type *base) {\n",
   "  if (consume('[')) {\n",
-  "    long len = -1;\n",
+  "    s2_i64 len = -1;\n",
   "    while (tk() == S2KW_CONST || tk() == S2KW_VOLATILE || tk() == S2KW_RESTRICT || tk() == S2KW_STATIC) adv();\n",
   "    if (tk() != ']') {\n",
-  "      len = (long)parse_const_expr();\n",
+  "      len = parse_const_expr();\n",
   "      if (len < 0) { s2_die(\"negative array size\"); len = 0; }\n",
+  "      if (len > (s2_i64)0x3FFFFFFFL) { s2_die(\"array size overflow\"); len = 0; }\n",
   "    }\n",
   "    expect(']', \"expected ']' in array declarator\");\n",
   "    base = parse_type_suffix(base);\n",
-  "    return ty_array(base, len);\n",
+  "    return ty_array(base, (long)len);\n",
   "  }\n",
   "  if (consume('(')) {\n",
   "    S2Type *ft = ty_func(base);\n",
@@ -70126,6 +70567,19 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    return ft;\n",
   "  }\n",
   "  return base;\n",
+  "}\n",
+  "\n",
+  "static S2Type *parse_type_suffix(S2Type *base) {\n",
+  "  S2Type *r;\n",
+  "  if (G_HAD_ERR) return base ? base : S2T_INT;\n",
+  "  if (++G_PARSE_DEPTH >= S2_MAX_PARSE_DEPTH) {\n",
+  "    G_PARSE_DEPTH--;\n",
+  "    s2_die(\"array declarator nesting too deep\");\n",
+  "    return base ? base : S2T_INT;\n",
+  "  }\n",
+  "  r = parse_type_suffix_inner(base);\n",
+  "  G_PARSE_DEPTH--;\n",
+  "  return r;\n",
   "}\n",
   "\n",
   "static S2Type *parse_declarator_inner(S2Type *base, char **out_name) {\n",
@@ -70199,22 +70653,78 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "/* ---- Expression Parser -> Stack-Machine IR ------------------------------- */\n",
   "\n",
-  "static void emit_rval_load(S2Type *t, S2Field *bf) {\n",
+  "/* Type of the value of an lvalue. A bitfield whose values all fit `int` has the\n",
+  " * value type `int`, also for an `unsigned` member (C99 6.3.1.1). */\n",
+  "static S2Type *value_type(S2Type *t, S2Field *bf) {\n",
+  "  if (!bf || bf->bit_w <= 0 || bf->bit_w > 32) return t;\n",
+  "  if (bf->bit_w == 32 && ty_is_unsigned(t)) return S2T_UINT;\n",
+  "  return S2T_INT;\n",
+  "}\n",
+  "\n",
+  "/* V0 = value at the address V0. Returns the type of the value. */\n",
+  "static S2Type *emit_rval_load(S2Type *t, S2Field *bf) {\n",
   "  if (bf && bf->bit_w > 0) {\n",
   "    ir_emit(IR_LOAD, t->kind, 0, 0);\n",
   "    ir_emit(IR_BF_LOAD, bf->bit_off, bf->bit_w, ty_is_unsigned(t) ? 0 : 1);\n",
+  "    return value_type(t, bf);\n",
+  "  }\n",
+  "  if (t->kind != TY_ARRAY && t->kind != TY_FUNC && !ty_is_agg(t)) ir_emit(IR_LOAD, t->kind, 0, 0);\n",
+  "  return t;\n",
+  "}\n",
+  "\n",
+  "/* Store V0 at the address on top of the stack. V0 becomes the stored value. */\n",
+  "static void emit_store(S2Type *t, S2Field *bf) {\n",
+  "  if (bf && bf->bit_w > 0) ir_emit(IR_BF_STORE, bf->bit_off, bf->bit_w, t->kind);\n",
+  "  else ir_emit(IR_STORE, t->kind, 0, 0);\n",
+  "}\n",
+  "\n",
+  "/* Copy the struct at the address V0 to the address on top of the stack */\n",
+  "static void emit_agg_copy(S2Type *to, S2Type *from) {\n",
+  "  if (!to->is_complete) { s2_die(\"copy of an incomplete struct/union\"); return; }\n",
+  "  if (from->kind != to->kind || ty_size(from) != ty_size(to)) {\n",
+  "    s2_die(\"incompatible types in struct/union copy\");\n",
   "    return;\n",
   "  }\n",
-  "  if (t->kind == TY_ARRAY || t->kind == TY_FUNC || ty_is_agg(t)) return;\n",
-  "  ir_emit(IR_LOAD, t->kind, 0, 0);\n",
+  "  ir_emit(IR_MEMCPY, ty_size(to), 0, 0);\n",
   "}\n",
   "\n",
   "static void emit_cast_if(S2Type *from, S2Type *to) {\n",
   "  from = ty_decay(from);\n",
   "  to = ty_decay(to);\n",
   "  if (!from || !to || to->kind == TY_VOID) return;\n",
+  "  if (ty_is_agg(from) || ty_is_agg(to)) {\n",
+  "    if (from != to) s2_die(\"invalid conversion of a struct/union value\");\n",
+  "    return;\n",
+  "  }\n",
   "  if (from->kind == to->kind) return;\n",
   "  ir_emit(IR_CAST, from->kind, to->kind, 0);\n",
+  "}\n",
+  "\n",
+  "/* Usual arithmetic conversions for a binary operator. `need_int` is 1 for the\n",
+  " * operators that C99 defines only for integers. */\n",
+  "static S2Type *arith_type(S2Type *a, S2Type *b, int need_int) {\n",
+  "  S2Type *ct;\n",
+  "  if (!ty_is_num(a) || !ty_is_num(b)) {\n",
+  "    s2_die(\"invalid operands to a binary operator\");\n",
+  "    return S2T_INT;\n",
+  "  }\n",
+  "  ct = ty_usual_arith(a, b);\n",
+  "  if (need_int && ty_is_flt(ct)) {\n",
+  "    s2_die(\"the operator needs integer operands\");\n",
+  "    return S2T_INT;\n",
+  "  }\n",
+  "  return ct;\n",
+  "}\n",
+  "\n",
+  "/* Bytes in one step of a pointer to `t`. The step is 1 for `void` and for functions,\n",
+  " * as in GNU C. */\n",
+  "static long ptr_step(S2Type *t) {\n",
+  "  if (!t || t->kind == TY_VOID || t->kind == TY_FUNC) return 1;\n",
+  "  if (!t->is_complete) {\n",
+  "    s2_die(\"arithmetic on a pointer to an incomplete type\");\n",
+  "    return 1;\n",
+  "  }\n",
+  "  return ty_size(t) > 0 ? ty_size(t) : 1;\n",
   "}\n",
   "\n",
   "static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {\n",
@@ -70277,50 +70787,37 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    return S2T_ULONG;\n",
   "  }\n",
   "  if (tk() == S2KW_OFFSETOF) {\n",
-  "    s2_i64 off = ce_primary();\n",
-  "    ir_emit(IR_IMM, off, 0, 0);\n",
+  "    S2ConstVal cv;\n",
+  "    ce_primary(&cv);\n",
+  "    ir_emit(IR_IMM, cv.v, 0, 0);\n",
   "    return S2T_SIZE;\n",
   "  }\n",
   "  if (tk() == '(') {\n",
-  "    long save = G_POS;\n",
+  "    /* parse_unary_inner() already took `(type)`, so this is `(expression)` */\n",
+  "    int lv2 = 0;\n",
+  "    S2Field *bf2 = NULL;\n",
+  "    S2Type *t;\n",
   "    adv();\n",
-  "    if (is_type_start()) {\n",
-  "      S2Type *ct = parse_type_name();\n",
-  "      if (consume(')') && tk() == '{') {\n",
-  "        /* C99 Compound literal in primary position so postfix . -> [] ++ -- work! */\n",
-  "        long slot;\n",
-  "        if (ct->kind == TY_ARRAY && ct->arr_len < 0) {\n",
-  "          ct->arr_len = count_array_init_len(ct->base);\n",
-  "          ct->size = ct->arr_len * ty_size(ct->base);\n",
-  "          ct->is_complete = 1;\n",
-  "        }\n",
-  "        slot = alloc_local_slot(ty_size(ct), ty_align(ct));\n",
-  "        parse_local_init(ct, slot);\n",
-  "        ir_emit(IR_LEA_LOCAL, slot, 0, 0);\n",
-  "        *is_lval = 1;\n",
-  "        return ct;\n",
-  "      }\n",
-  "      G_POS = save + 1;\n",
-  "    }\n",
-  "    {\n",
-  "      int lv2 = 0;\n",
-  "      S2Field *bf2 = NULL;\n",
-  "      S2Type *t = parse_unary(&lv2, &bf2);\n",
-  "      if (consume(')')) {\n",
-  "        *is_lval = lv2;\n",
-  "        *out_bf = bf2;\n",
-  "        return t;\n",
-  "      }\n",
-  "      t = parse_assign_from(t, lv2, bf2);\n",
-  "      while (consume(',')) t = parse_assign();\n",
-  "      expect(')', \"expected ')' in parenthesized expression\");\n",
+  "    t = parse_unary(&lv2, &bf2);\n",
+  "    if (consume(')')) {\n",
+  "      *is_lval = lv2;\n",
+  "      *out_bf = bf2;\n",
   "      return t;\n",
   "    }\n",
+  "    t = parse_assign_from(t, lv2, bf2);\n",
+  "    while (consume(',')) t = parse_assign();\n",
+  "    expect(')', \"expected ')' in parenthesized expression\");\n",
+  "    return t;\n",
   "  }\n",
   "  if (tk() == S2TK_IDENT) {\n",
   "    S2Tok *t = adv();\n",
   "    s2_i64 ev = 0;\n",
-  "    S2Local *loc = find_local(t->sval);\n",
+  "    S2Local *loc;\n",
+  "    if (find_enum_val(t->sval, &ev)) { /* false if a local variable hides the name */\n",
+  "      ir_emit(IR_IMM, ev, 0, 0);\n",
+  "      return enum_val_type(ev);\n",
+  "    }\n",
+  "    loc = find_local(t->sval);\n",
   "    if (loc) {\n",
   "      if (loc->is_static) {\n",
   "        ir_emit(IR_LEA_GLOBAL, loc->static_gid, 0, 0);\n",
@@ -70329,10 +70826,6 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      }\n",
   "      *is_lval = 1;\n",
   "      return loc->type;\n",
-  "    }\n",
-  "    if (find_enum_val(t->sval, &ev)) {\n",
-  "      ir_emit(IR_IMM, ev, 0, 0);\n",
-  "      return S2T_INT;\n",
   "    }\n",
   "    {\n",
   "      long gid = find_global(t->sval);\n",
@@ -70350,6 +70843,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      /* C89 implicit function declaration if followed by '(' */\n",
   "      if (tk() == '(') {\n",
   "        gid = add_global(t->sval, ty_func(S2T_INT), 0, 1);\n",
+  "        if (G_HAD_ERR || !G_GLOBS) return S2T_INT;\n",
   "        ir_emit(IR_LEA_FUNC, gid, 0, 0);\n",
   "        *is_lval = 0;\n",
   "        return G_GLOBS[gid].type;\n",
@@ -70421,35 +70915,37 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  return S2T_VOID;\n",
   "}\n",
   "\n",
-  "static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {\n",
-  "  S2Type *t;\n",
-  "  long direct_gid = -1;\n",
+  "/* C99 compound literal, with the cursor at the `{` after `(type)`. V0 = address\n",
+  " * of the new object. Returns the type, which is an lvalue. */\n",
+  "static S2Type *parse_compound_literal(S2Type *t) {\n",
+  "  long slot;\n",
+  "  if (t->kind == TY_ARRAY && t->arr_len < 0) t = complete_array_type(t, 0);\n",
+  "  if (!t->is_complete) { s2_die(\"compound literal has an incomplete type\"); return S2T_INT; }\n",
+  "  slot = alloc_local_slot(ty_size(t), ty_align(t));\n",
+  "  parse_local_init(t, slot);\n",
+  "  ir_emit(IR_LEA_LOCAL, slot, 0, 0);\n",
+  "  return t;\n",
+  "}\n",
   "\n",
-  "  if (tk() == S2KW_VA_START || tk() == S2KW_VA_COPY || tk() == S2KW_VA_ARG) {\n",
-  "    *is_lval = 0; *out_bf = NULL;\n",
-  "    t = parse_va_builtin(tk());\n",
-  "  } else if (tk() == S2TK_IDENT && pk_at(1)->kind == '(') {\n",
-  "    S2Local *loc = find_local(pk()->sval);\n",
-  "    if (!loc) {\n",
-  "      long gid = find_global(pk()->sval);\n",
-  "      if (gid < 0) gid = add_global(pk()->sval, ty_func(S2T_INT), 0, 1);\n",
-  "      if (G_HAD_ERR || !G_GLOBS) return S2T_INT;\n",
-  "      if (G_GLOBS[gid].is_func) {\n",
-  "        direct_gid = gid;\n",
-  "        t = G_GLOBS[gid].type;\n",
-  "        adv();\n",
-  "        *is_lval = 0;\n",
-  "        *out_bf = NULL;\n",
-  "      } else {\n",
-  "        t = parse_primary(is_lval, out_bf);\n",
-  "      }\n",
-  "    } else {\n",
-  "      t = parse_primary(is_lval, out_bf);\n",
-  "    }\n",
-  "  } else {\n",
-  "    t = parse_primary(is_lval, out_bf);\n",
-  "  }\n",
+  "/* V0 = old value and top of the stack = address of an lvalue of type `t`. Add or\n",
+  " * subtract one step and store. V0 = new value. `vt` is the type of the old value. */\n",
+  "static void emit_inc_dec(int op, S2Type *t, S2Field *bf, S2Type *vt) {\n",
+  "  s2_i64 step = 1;\n",
+  "  if (!ty_is_num(t) && t->kind != TY_PTR) { s2_die(\"++/-- needs a number or a pointer\"); return; }\n",
+  "  if (t->kind == TY_FLOAT) step = (s2_i64)0x3F800000L;\n",
+  "  else if (t->kind == TY_DOUBLE) step = (s2_i64)S2_U64_C(0x3FF00000UL, 0UL);\n",
+  "  else if (t->kind == TY_PTR) step = (s2_i64)ptr_step(t->base);\n",
+  "  if (t->kind == TY_BOOL) vt = S2T_INT; /* the cast back to `_Bool` gives 0 or 1 */\n",
+  "  ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "  ir_emit(IR_IMM, step, 0, 0);\n",
+  "  ir_emit(IR_BINOP, op, vt->kind, 0);\n",
+  "  emit_cast_if(vt, t);\n",
+  "  emit_store(t, bf);\n",
+  "}\n",
   "\n",
+  "/* Read the postfix operators after a primary expression of type `t`. If\n",
+  " * `direct_gid` is not -1, `t` names that function and V0 has no address yet. */\n",
+  "static S2Type *parse_postfix_ops(S2Type *t, long direct_gid, int *is_lval, S2Field **out_bf) {\n",
   "  for (;;) {\n",
   "    if (consume('(')) {\n",
   "      S2Type *ft = t;\n",
@@ -70502,6 +70998,10 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      t = ft->base ? ft->base : S2T_VOID;\n",
   "      *is_lval = 0;\n",
   "      *out_bf = NULL;\n",
+  "      if (ty_is_agg(t)) {\n",
+  "        s2_die(\"calling a function that returns struct/union by value is not supported\");\n",
+  "        return S2T_INT;\n",
+  "      }\n",
   "      continue;\n",
   "    }\n",
   "\n",
@@ -70515,14 +71015,14 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      S2Type *it;\n",
   "      S2Type *elem;\n",
   "      long esz;\n",
-  "      if (*is_lval && t->kind != TY_ARRAY) emit_rval_load(t, *out_bf);\n",
+  "      if (*is_lval && t->kind != TY_ARRAY) t = emit_rval_load(t, *out_bf);\n",
   "      ir_emit(IR_PUSH, 0, 0, 0);\n",
   "      it = s2_parse_expr();\n",
   "      expect(']', \"expected ']'\");\n",
   "      if (t->kind == TY_PTR || t->kind == TY_ARRAY) {\n",
   "        elem = t->base;\n",
   "        emit_cast_if(it, S2T_LONG);\n",
-  "        esz = ty_size(elem);\n",
+  "        esz = ptr_step(elem);\n",
   "        if (esz > 1) {\n",
   "          ir_emit(IR_PUSH, 0, 0, 0);\n",
   "          ir_emit(IR_IMM, esz, 0, 0);\n",
@@ -70530,15 +71030,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        }\n",
   "        ir_emit(IR_BINOP, '+', S2T_SIZE->kind, 0);\n",
   "        t = elem;\n",
-  "      } else if (it->kind == TY_PTR || it->kind == TY_ARRAY) {\n",
-  "        /* 2[arr] rare form: stack has index (V1), V0 has base ptr */\n",
+  "      } else if (ty_is_int(t) && (it->kind == TY_PTR || it->kind == TY_ARRAY)) {\n",
+  "        /* 2[arr] rare form. The stack has the index (V1) and V0 has the pointer. */\n",
   "        elem = it->base;\n",
-  "        esz = ty_size(elem);\n",
+  "        esz = ptr_step(elem);\n",
   "        if (t->kind != TY_LONG) ir_emit(IR_CAST, t->kind, TY_LONG, 1);\n",
-  "        if (esz != 1 && G_TARGET != TGT_WASM32) {\n",
-  "          s2_die(\"unsupported inverted non-byte subscript\");\n",
-  "          return S2T_INT;\n",
-  "        }\n",
   "        ir_emit(IR_BINOP, '+', S2T_SIZE->kind, (esz > 1) ? esz : 0);\n",
   "        t = elem;\n",
   "      } else {\n",
@@ -70579,30 +71075,18 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "    if (tk() == S2TK_INC || tk() == S2TK_DEC) {\n",
   "      int op = (tk() == S2TK_INC) ? '+' : '-';\n",
-  "      long esz = (t->kind == TY_PTR) ? ty_size(t->base) : 1;\n",
-  "      long step = (esz > 0) ? esz : 1;\n",
   "      long old_slot;\n",
+  "      S2Type *vt;\n",
   "      adv();\n",
   "      if (!*is_lval) { s2_die(\"postfix ++/-- requires lvalue\"); return S2T_INT; }\n",
   "      old_slot = alloc_local_slot(8, 8);\n",
   "      ir_emit(IR_PUSH, 0, 0, 0);               /* push addr */\n",
-  "      emit_rval_load(t, *out_bf);              /* V0 = old */\n",
+  "      vt = emit_rval_load(t, *out_bf);         /* V0 = old */\n",
   "      ir_emit(IR_SAVE_LOCAL, old_slot, 0, 0);  /* save exact lossless old */\n",
-  "      ir_emit(IR_PUSH, 0, 0, 0);               /* push old */\n",
-  "      if (ty_is_flt(t)) {\n",
-  "        s2_u64 one = (t->kind == TY_FLOAT) ? (s2_u64)0x3F800000UL : S2_U64_C(0x3FF00000UL, 0UL);\n",
-  "        ir_emit(IR_IMM, (s2_i64)one, 0, 0);\n",
-  "      } else {\n",
-  "        ir_emit(IR_IMM, step, 0, 0);\n",
-  "      }\n",
-  "      ir_emit(IR_BINOP, op, t->kind, 0);       /* V0 = new */\n",
-  "      if (*out_bf && (*out_bf)->bit_w > 0) {\n",
-  "        ir_emit(IR_BF_STORE, (*out_bf)->bit_off, (*out_bf)->bit_w, t->kind);\n",
-  "      } else {\n",
-  "        ir_emit(IR_STORE, t->kind, 0, 0);      /* *addr = new */\n",
-  "      }\n",
+  "      emit_inc_dec(op, t, *out_bf, vt);        /* *addr = new */\n",
   "      ir_emit(IR_LEA_LOCAL, old_slot, 0, 0);\n",
   "      ir_emit(IR_LOAD, TY_LONG, 0, 0);         /* V0 = exact lossless old! */\n",
+  "      t = vt;\n",
   "      *is_lval = 0;\n",
   "      *out_bf = NULL;\n",
   "      continue;\n",
@@ -70617,6 +71101,37 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  return t;\n",
   "}\n",
   "\n",
+  "static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {\n",
+  "  S2Type *t;\n",
+  "  long direct_gid = -1;\n",
+  "\n",
+  "  if (tk() == S2KW_VA_START || tk() == S2KW_VA_COPY || tk() == S2KW_VA_ARG) {\n",
+  "    *is_lval = 0; *out_bf = NULL;\n",
+  "    t = parse_va_builtin(tk());\n",
+  "  } else if (tk() == S2TK_IDENT && pk_at(1)->kind == '(') {\n",
+  "    S2Local *loc = find_local(pk()->sval);\n",
+  "    if (!loc) {\n",
+  "      long gid = find_global(pk()->sval);\n",
+  "      if (gid < 0) gid = add_global(pk()->sval, ty_func(S2T_INT), 0, 1);\n",
+  "      if (G_HAD_ERR || !G_GLOBS) return S2T_INT;\n",
+  "      if (G_GLOBS[gid].is_func) {\n",
+  "        direct_gid = gid;\n",
+  "        t = G_GLOBS[gid].type;\n",
+  "        adv();\n",
+  "        *is_lval = 0;\n",
+  "        *out_bf = NULL;\n",
+  "      } else {\n",
+  "        t = parse_primary(is_lval, out_bf);\n",
+  "      }\n",
+  "    } else {\n",
+  "      t = parse_primary(is_lval, out_bf);\n",
+  "    }\n",
+  "  } else {\n",
+  "    t = parse_primary(is_lval, out_bf);\n",
+  "  }\n",
+  "  return parse_postfix_ops(t, direct_gid, is_lval, out_bf);\n",
+  "}\n",
+  "\n",
   "static S2Type *parse_unary_inner(int *is_lval, S2Field **out_bf) {\n",
   "  handle_pragmas();\n",
   "  sync_err_loc();\n",
@@ -70628,6 +71143,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    S2Field *bf = NULL;\n",
   "    S2Type *t = parse_unary(&lv, &bf);\n",
   "    if (!lv && t->kind != TY_FUNC && t->kind != TY_ARRAY) { s2_die(\"operand of '&' must be an lvalue\"); return ty_ptr(S2T_INT); }\n",
+  "    if (bf && bf->bit_w > 0) { s2_die(\"cannot take the address of a bitfield\"); return ty_ptr(S2T_INT); }\n",
   "    *is_lval = 0;\n",
   "    return ty_ptr(t);\n",
   "  }\n",
@@ -70641,33 +71157,26 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    *is_lval = 1;\n",
   "    return t->base;\n",
   "  }\n",
-  "  if (consume('+')) {\n",
+  "  if (tk() == '+' || tk() == '-' || tk() == '~') {\n",
+  "    int op = tk();\n",
   "    int lv = 0; S2Field *bf = NULL;\n",
-  "    S2Type *t = parse_unary(&lv, &bf);\n",
-  "    if (lv) emit_rval_load(t, bf);\n",
+  "    S2Type *t;\n",
+  "    adv();\n",
+  "    t = parse_unary(&lv, &bf);\n",
+  "    if (lv) t = emit_rval_load(t, bf);\n",
+  "    if (!ty_is_num(t) || (op == '~' && ty_is_flt(t))) {\n",
+  "      s2_die(\"invalid operand to a unary operator\");\n",
+  "      return S2T_INT;\n",
+  "    }\n",
   "    if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, S2T_INT); t = S2T_INT; }\n",
-  "    return t;\n",
-  "  }\n",
-  "  if (consume('-')) {\n",
-  "    int lv = 0; S2Field *bf = NULL;\n",
-  "    S2Type *t = parse_unary(&lv, &bf);\n",
-  "    if (lv) emit_rval_load(t, bf);\n",
-  "    if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, S2T_INT); t = S2T_INT; }\n",
-  "    ir_emit(IR_UNOP, UOP_NEG, t->kind, 0);\n",
-  "    return t;\n",
-  "  }\n",
-  "  if (consume('~')) {\n",
-  "    int lv = 0; S2Field *bf = NULL;\n",
-  "    S2Type *t = parse_unary(&lv, &bf);\n",
-  "    if (lv) emit_rval_load(t, bf);\n",
-  "    if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, S2T_INT); t = S2T_INT; }\n",
-  "    ir_emit(IR_UNOP, UOP_BITNOT, t->kind, 0);\n",
+  "    if (op == '-') ir_emit(IR_UNOP, UOP_NEG, t->kind, 0);\n",
+  "    else if (op == '~') ir_emit(IR_UNOP, UOP_BITNOT, t->kind, 0);\n",
   "    return t;\n",
   "  }\n",
   "  if (consume('!')) {\n",
   "    int lv = 0; S2Field *bf = NULL;\n",
   "    S2Type *t = parse_unary(&lv, &bf);\n",
-  "    if (lv) emit_rval_load(t, bf);\n",
+  "    if (lv) t = emit_rval_load(t, bf);\n",
   "    t = ty_decay(t);\n",
   "    ir_emit(IR_UNOP, UOP_LNOT, t->kind, 0);\n",
   "    return S2T_INT;\n",
@@ -70675,71 +71184,37 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  if (tk() == S2TK_INC || tk() == S2TK_DEC) {\n",
   "    int op = (tk() == S2TK_INC) ? '+' : '-';\n",
   "    int lv = 0; S2Field *bf = NULL;\n",
-  "    S2Type *t;\n",
-  "    long esz, step;\n",
+  "    S2Type *t, *vt;\n",
   "    adv();\n",
   "    t = parse_unary(&lv, &bf);\n",
   "    if (!lv) { s2_die(\"prefix ++/-- requires lvalue\"); return S2T_INT; }\n",
-  "    esz = (t->kind == TY_PTR) ? ty_size(t->base) : 1;\n",
-  "    step = (esz > 0) ? esz : 1;\n",
   "    ir_emit(IR_PUSH, 0, 0, 0); /* push addr */\n",
-  "    emit_rval_load(t, bf);     /* V0 = old */\n",
-  "    ir_emit(IR_PUSH, 0, 0, 0); /* push old */\n",
-  "    if (ty_is_flt(t)) {\n",
-  "      s2_u64 one = (t->kind == TY_FLOAT) ? (s2_u64)0x3F800000UL : S2_U64_C(0x3FF00000UL, 0UL);\n",
-  "      ir_emit(IR_IMM, (s2_i64)one, 0, 0);\n",
-  "    } else {\n",
-  "      ir_emit(IR_IMM, step, 0, 0);\n",
-  "    }\n",
-  "    ir_emit(IR_BINOP, op, t->kind, 0);\n",
-  "    if (bf && bf->bit_w > 0) ir_emit(IR_BF_STORE, bf->bit_off, bf->bit_w, t->kind);\n",
-  "    else ir_emit(IR_STORE, t->kind, 0, 0);\n",
-  "    *is_lval = 0;\n",
-  "    return t;\n",
+  "    vt = emit_rval_load(t, bf); /* V0 = old */\n",
+  "    emit_inc_dec(op, t, bf, vt); /* V0 = new */\n",
+  "    return vt;\n",
   "  }\n",
   "  if (consume(S2KW_SIZEOF)) {\n",
-  "    if (tk() == '(') {\n",
-  "      long save = G_POS;\n",
-  "      adv();\n",
-  "      if (is_type_start()) {\n",
-  "        S2Type *t = parse_type_name();\n",
-  "        expect(')', \"expected ')' after sizeof(type)\");\n",
-  "        if (tk() != '{') {\n",
-  "          ir_emit(IR_IMM, ty_size(t), 0, 0);\n",
-  "          return S2T_SIZE;\n",
-  "        }\n",
-  "      }\n",
-  "      G_POS = save;\n",
-  "    }\n",
-  "    {\n",
-  "      long save_ops = CUR_FN ? CUR_FN->nops : 0;\n",
-  "      long save_ro = G_RODATA.len;\n",
-  "      long save_fr = CUR_FRAME;\n",
-  "      int lv = 0; S2Field *bf = NULL;\n",
-  "      S2Type *t = parse_unary(&lv, &bf);\n",
-  "      if (CUR_FN) CUR_FN->nops = save_ops;\n",
-  "      G_RODATA.len = save_ro;\n",
-  "      CUR_FRAME = save_fr;\n",
-  "      ir_emit(IR_IMM, ty_size(t), 0, 0);\n",
-  "      return S2T_SIZE;\n",
-  "    }\n",
+  "    ir_emit(IR_IMM, parse_sizeof(), 0, 0);\n",
+  "    return S2T_SIZE;\n",
   "  }\n",
   "  if (tk() == '(') {\n",
   "    long save = G_POS;\n",
   "    adv();\n",
   "    if (is_type_start()) {\n",
   "      S2Type *t = parse_type_name();\n",
-  "      if (consume(')')) {\n",
-  "        if (tk() != '{') {\n",
-  "          /* Cast: `(Type)expr` (compound literals `(Type){...}` handled in parse_primary!) */\n",
-  "          int lv = 0; S2Field *bf = NULL;\n",
-  "          S2Type *from = parse_unary(&lv, &bf);\n",
-  "          if (lv) emit_rval_load(from, bf);\n",
-  "          emit_cast_if(from, t);\n",
-  "          *is_lval = 0;\n",
-  "          return t;\n",
-  "        }\n",
+  "      S2Type *from;\n",
+  "      int lv = 0; S2Field *bf = NULL;\n",
+  "      expect(')', \"expected ')' after type name\");\n",
+  "      if (tk() == '{') {\n",
+  "        /* Read the type name one time only. A second read would define its struct again. */\n",
+  "        t = parse_compound_literal(t);\n",
+  "        *is_lval = 1;\n",
+  "        return parse_postfix_ops(t, -1, is_lval, out_bf);\n",
   "      }\n",
+  "      from = parse_unary(&lv, &bf);\n",
+  "      if (lv) from = emit_rval_load(from, bf);\n",
+  "      emit_cast_if(from, t);\n",
+  "      return t;\n",
   "    }\n",
   "    G_POS = save;\n",
   "  }\n",
@@ -70767,7 +71242,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "static S2Type *parse_rval_unary(void) {\n",
   "  int lv = 0; S2Field *bf = NULL;\n",
   "  S2Type *t = parse_unary(&lv, &bf);\n",
-  "  if (lv) emit_rval_load(t, bf);\n",
+  "  if (lv) t = emit_rval_load(t, bf);\n",
   "  return ty_decay(t);\n",
   "}\n",
   "\n",
@@ -70779,7 +71254,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    ir_emit(IR_PUSH, 0, 0, 0);\n",
   "    {\n",
   "      S2Type *rt = parse_rval_unary();\n",
-  "      S2Type *ct = ty_usual_arith(lt, rt);\n",
+  "      S2Type *ct = arith_type(lt, rt, op == '%');\n",
   "      if (lt->kind != ct->kind) {\n",
   "        ir_emit(IR_CAST, lt->kind, ct->kind, 1); /* c=1: cast top-of-stack LHS! */\n",
   "      }\n",
@@ -70805,12 +71280,12 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    {\n",
   "      S2Type *rt = parse_mul();\n",
   "      if (op == '+' && lt->kind == TY_PTR && ty_is_int(rt)) {\n",
-  "        long sz = ty_size(lt->base);\n",
+  "        long sz = ptr_step(lt->base);\n",
   "        emit_cast_if(rt, S2T_LONG);\n",
   "        if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }\n",
   "        ir_emit(IR_BINOP, '+', S2T_SIZE->kind, 0);\n",
   "      } else if (op == '+' && ty_is_int(lt) && rt->kind == TY_PTR) {\n",
-  "        long sz = ty_size(rt->base);\n",
+  "        long sz = ptr_step(rt->base);\n",
   "        if (sz > 1) {\n",
   "          ir_emit(IR_CAST, lt->kind, TY_LONG, 1);\n",
   "          ir_emit(IR_BINOP, '+', S2T_SIZE->kind, sz);\n",
@@ -70819,17 +71294,17 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        }\n",
   "        lt = rt;\n",
   "      } else if (op == '-' && lt->kind == TY_PTR && ty_is_int(rt)) {\n",
-  "        long sz = ty_size(lt->base);\n",
+  "        long sz = ptr_step(lt->base);\n",
   "        emit_cast_if(rt, S2T_LONG);\n",
   "        if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }\n",
   "        ir_emit(IR_BINOP, '-', S2T_SIZE->kind, 0);\n",
   "      } else if (op == '-' && lt->kind == TY_PTR && rt->kind == TY_PTR) {\n",
-  "        long sz = ty_size(lt->base);\n",
+  "        long sz = ptr_step(lt->base);\n",
   "        ir_emit(IR_BINOP, '-', S2T_PTRDIFF->kind, 0);\n",
   "        if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '/', S2T_PTRDIFF->kind, 0); }\n",
   "        lt = S2T_PTRDIFF;\n",
   "      } else {\n",
-  "        S2Type *ct = ty_usual_arith(lt, rt);\n",
+  "        S2Type *ct = arith_type(lt, rt, 0);\n",
   "        if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);\n",
   "        emit_cast_if(rt, ct);\n",
   "        ir_emit(IR_BINOP, op, ct->kind, 0);\n",
@@ -70854,6 +71329,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    ir_emit(IR_PUSH, 0, 0, 0);\n",
   "    {\n",
   "      S2Type *rt = parse_add();\n",
+  "      arith_type(lt, rt, 1); /* checks the operands. The left type is the result type. */\n",
   "      emit_cast_if(rt, S2T_INT);\n",
   "      ir_emit(IR_BINOP, op, lt->kind, 0);\n",
   "    }\n",
@@ -70874,7 +71350,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    ir_emit(IR_PUSH, 0, 0, 0);\n",
   "    {\n",
   "      S2Type *rt = parse_shift();\n",
-  "      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? S2T_SIZE : ty_usual_arith(lt, rt);\n",
+  "      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? S2T_SIZE : arith_type(lt, rt, 0);\n",
   "      if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);\n",
   "      emit_cast_if(rt, ct);\n",
   "      ir_emit(IR_BINOP, op, ct->kind, 0);\n",
@@ -70897,7 +71373,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    ir_emit(IR_PUSH, 0, 0, 0);\n",
   "    {\n",
   "      S2Type *rt = parse_rel();\n",
-  "      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? S2T_SIZE : ty_usual_arith(lt, rt);\n",
+  "      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? S2T_SIZE : arith_type(lt, rt, 0);\n",
   "      if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);\n",
   "      emit_cast_if(rt, ct);\n",
   "      ir_emit(IR_BINOP, op, ct->kind, 0);\n",
@@ -70917,7 +71393,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    S2Type *rt, *ct;\n",
   "    ir_emit(IR_PUSH, 0, 0, 0);\n",
   "    rt = parse_eq();\n",
-  "    ct = ty_usual_arith(lt, rt);\n",
+  "    ct = arith_type(lt, rt, 1);\n",
   "    if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);\n",
   "    emit_cast_if(rt, ct);\n",
   "    ir_emit(IR_BINOP, '&', ct->kind, 0);\n",
@@ -70936,7 +71412,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    S2Type *rt, *ct;\n",
   "    ir_emit(IR_PUSH, 0, 0, 0);\n",
   "    rt = parse_band();\n",
-  "    ct = ty_usual_arith(lt, rt);\n",
+  "    ct = arith_type(lt, rt, 1);\n",
   "    if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);\n",
   "    emit_cast_if(rt, ct);\n",
   "    ir_emit(IR_BINOP, '^', ct->kind, 0);\n",
@@ -70955,7 +71431,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    S2Type *rt, *ct;\n",
   "    ir_emit(IR_PUSH, 0, 0, 0);\n",
   "    rt = parse_bxor();\n",
-  "    ct = ty_usual_arith(lt, rt);\n",
+  "    ct = arith_type(lt, rt, 1);\n",
   "    if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);\n",
   "    emit_cast_if(rt, ct);\n",
   "    ir_emit(IR_BINOP, '|', ct->kind, 0);\n",
@@ -71012,10 +71488,6 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  }\n",
   "}\n",
   "\n",
-  "static S2Type *parse_lor(void) {\n",
-  "  return parse_lor_from(parse_rval_unary());\n",
-  "}\n",
-  "\n",
   "static S2Type *parse_cond(void);\n",
   "\n",
   "static S2Type *parse_cond_from(S2Type *ct) {\n",
@@ -71041,21 +71513,26 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      rt = t1;\n",
   "    } else if (t2->kind == TY_PTR) {\n",
   "      rt = t2;\n",
-  "    } else if (ty_is_agg(t1)) {\n",
+  "    } else if (ty_is_agg(t1) && ty_is_agg(t2)) {\n",
+  "      if (t1 != t2) s2_die(\"the operands of ?: have different struct/union types\");\n",
   "      rt = t1;\n",
   "    } else {\n",
-  "      rt = ty_usual_arith(t1, t2);\n",
+  "      rt = arith_type(t1, t2, 0);\n",
   "      emit_cast_if(t2, rt);\n",
-  "      if (t1->kind != rt->kind && CUR_FN) {\n",
-  "        long k;\n",
+  "      if (!G_HAD_ERR && t1->kind != rt->kind && CUR_FN) {\n",
+  "        /* The type of the result was not known at the end of the first arm. Insert\n",
+  "         * the cast there. ir_emit() adds no operation when it reaches a limit. */\n",
+  "        long k, prev_nops = CUR_FN->nops;\n",
   "        ir_emit(IR_NOP, 0, 0, 0);\n",
-  "        for (k = CUR_FN->nops - 1; k > nops_t1_end; k--) {\n",
-  "          CUR_FN->ops[k] = CUR_FN->ops[k - 1];\n",
+  "        if (!G_HAD_ERR && CUR_FN->nops > prev_nops && nops_t1_end < CUR_FN->nops) {\n",
+  "          for (k = CUR_FN->nops - 1; k > nops_t1_end; k--) {\n",
+  "            CUR_FN->ops[k] = CUR_FN->ops[k - 1];\n",
+  "          }\n",
+  "          CUR_FN->ops[nops_t1_end].op = IR_CAST;\n",
+  "          CUR_FN->ops[nops_t1_end].a = t1->kind;\n",
+  "          CUR_FN->ops[nops_t1_end].b = rt->kind;\n",
+  "          CUR_FN->ops[nops_t1_end].c = 0;\n",
   "        }\n",
-  "        CUR_FN->ops[nops_t1_end].op = IR_CAST;\n",
-  "        CUR_FN->ops[nops_t1_end].a = t1->kind;\n",
-  "        CUR_FN->ops[nops_t1_end].b = rt->kind;\n",
-  "        CUR_FN->ops[nops_t1_end].c = 0;\n",
   "      }\n",
   "    }\n",
   "    ir_lbl(l_end);\n",
@@ -71085,21 +71562,24 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "static S2Type *parse_assign_from(S2Type *lt, int lv, S2Field *bf) {\n",
   "  if (lv && is_assign_op(tk())) {\n",
   "    int op = adv()->kind;\n",
+  "    if (lt->kind == TY_ARRAY || lt->kind == TY_FUNC) {\n",
+  "      s2_die(\"cannot assign to an array or a function\");\n",
+  "      return S2T_INT;\n",
+  "    }\n",
   "    if (op == '=') {\n",
   "      S2Type *rt;\n",
   "      ir_emit(IR_PUSH, 0, 0, 0); /* push LHS addr */\n",
   "      rt = parse_assign();\n",
   "      if (ty_is_agg(lt)) {\n",
-  "        ir_emit(IR_MEMCPY, ty_size(lt), 0, 0);\n",
-  "      } else {\n",
-  "        emit_cast_if(rt, lt);\n",
-  "        if (bf && bf->bit_w > 0) ir_emit(IR_BF_STORE, bf->bit_off, bf->bit_w, lt->kind);\n",
-  "        else ir_emit(IR_STORE, lt->kind, 0, 0);\n",
+  "        emit_agg_copy(lt, rt);\n",
+  "        return lt;\n",
   "      }\n",
-  "      return lt;\n",
+  "      emit_cast_if(rt, lt);\n",
+  "      emit_store(lt, bf);\n",
+  "      return value_type(lt, bf);\n",
   "    } else {\n",
   "      int bop = '+';\n",
-  "      S2Type *rt, *ct;\n",
+  "      S2Type *rt, *ct, *vt;\n",
   "      if (op == S2TK_ADDEQ) bop = '+';\n",
   "      else if (op == S2TK_SUBEQ) bop = '-';\n",
   "      else if (op == S2TK_MULEQ) bop = '*';\n",
@@ -71112,35 +71592,35 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      else if (op == S2TK_SHREQ) bop = S2TK_SHR;\n",
   "\n",
   "      ir_emit(IR_PUSH, 0, 0, 0);\n",
-  "      emit_rval_load(lt, bf);\n",
+  "      vt = emit_rval_load(lt, bf);\n",
   "      ir_emit(IR_PUSH, 0, 0, 0);\n",
   "      rt = parse_assign();\n",
-  "      if ((bop == '+' || bop == '-') && lt->kind == TY_PTR) {\n",
-  "        long sz = ty_size(lt->base);\n",
+  "      if ((bop == '+' || bop == '-') && lt->kind == TY_PTR && ty_is_int(rt)) {\n",
+  "        long sz = ptr_step(lt->base);\n",
   "        emit_cast_if(rt, S2T_LONG);\n",
   "        if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }\n",
   "        ir_emit(IR_BINOP, bop, S2T_SIZE->kind, 0);\n",
   "      } else if (bop == S2TK_SHL || bop == S2TK_SHR) {\n",
-  "        S2Type *pt = (ty_is_int(lt) && ty_size(lt) < 4) ? S2T_INT : lt;\n",
-  "        if (lt->kind != pt->kind) ir_emit(IR_CAST, lt->kind, pt->kind, 1);\n",
+  "        S2Type *pt = (ty_is_int(vt) && ty_size(vt) < 4) ? S2T_INT : vt;\n",
+  "        arith_type(vt, rt, 1); /* checks the operands */\n",
+  "        if (vt->kind != pt->kind) ir_emit(IR_CAST, vt->kind, pt->kind, 1);\n",
   "        emit_cast_if(rt, S2T_INT);\n",
   "        ir_emit(IR_BINOP, bop, pt->kind, 0);\n",
   "        emit_cast_if(pt, lt);\n",
   "      } else {\n",
-  "        ct = ty_usual_arith(lt, rt);\n",
-  "        if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);\n",
+  "        ct = arith_type(vt, rt, bop != '+' && bop != '-' && bop != '*' && bop != '/');\n",
+  "        if (vt->kind != ct->kind) ir_emit(IR_CAST, vt->kind, ct->kind, 1);\n",
   "        emit_cast_if(rt, ct);\n",
   "        ir_emit(IR_BINOP, bop, ct->kind, 0);\n",
   "        emit_cast_if(ct, lt);\n",
   "      }\n",
-  "      if (bf && bf->bit_w > 0) ir_emit(IR_BF_STORE, bf->bit_off, bf->bit_w, lt->kind);\n",
-  "      else ir_emit(IR_STORE, lt->kind, 0, 0);\n",
-  "      return lt;\n",
+  "      emit_store(lt, bf);\n",
+  "      return value_type(lt, bf);\n",
   "    }\n",
   "  }\n",
   "\n",
   "  /* Not an assignment: convert already-parsed unary LHS to rval with ZERO backtracking! */\n",
-  "  if (lv) emit_rval_load(lt, bf);\n",
+  "  if (lv) lt = emit_rval_load(lt, bf);\n",
   "  return parse_cond_from(ty_decay(lt));\n",
   "}\n",
   "\n",
@@ -71167,374 +71647,465 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  return t;\n",
   "}\n",
   "\n",
-  "/* ---- Local Initializer Parsing ------------------------------------------- */\n",
+  "/* ---- Static Data --------------------------------------------------------- */\n",
   "\n",
-  "static void parse_local_init_inner(S2Type *t, long base_off) {\n",
-  "  /* String literal initializing char array (bare or `{ \"str\" }`) */\n",
-  "  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) &&\n",
-  "      (tk() == S2TK_STR || (tk() == '{' && pk_at(1)->kind == S2TK_STR))) {\n",
-  "    int br = consume('{');\n",
-  "    S2Tok *s = adv();\n",
-  "    long n = s->slen + 1;\n",
-  "    long maxn = (t->arr_len >= 0) ? t->arr_len : n;\n",
-  "    long ro_off = intern_str(s->sval, s->slen);\n",
-  "    if (n > maxn) n = maxn;\n",
-  "    if (t->arr_len < 0) { t->arr_len = n; t->size = n; t->is_complete = 1; }\n",
-  "    ir_emit(IR_LEA_LOCAL, base_off, 0, 0);\n",
-  "    ir_emit(IR_PUSH, 0, 0, 0);\n",
-  "    ir_emit(IR_LEA_RO, ro_off, 0, 0);\n",
-  "    ir_emit(IR_MEMCPY, n, 0, 0);\n",
-  "    if (br) { consume(','); expect('}', \"expected '}' closing string initializer\"); }\n",
-  "    return;\n",
-  "  }\n",
-  "\n",
-  "  if (t->kind == TY_ARRAY) {\n",
-  "    int braced = consume('{');\n",
-  "    long idx = 0;\n",
-  "    long esz = ty_size(t->base);\n",
-  "    if (t->arr_len < 0) { s2_die(\"cannot initialize incomplete array\"); return; }\n",
-  "    if (braced && consume('}')) return;\n",
-  "    while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {\n",
-  "      if (consume('[')) {\n",
-  "        idx = (long)parse_const_expr();\n",
-  "        expect(']', \"expected ']' in array designator\");\n",
-  "        expect('=', \"expected '=' after array designator\");\n",
-  "        if (idx < 0) { s2_die(\"negative array designator index\"); return; }\n",
-  "      }\n",
-  "      if (t->arr_len >= 0 && idx >= t->arr_len) break;\n",
-  "      parse_local_init_inner(t->base, base_off + idx * esz);\n",
-  "      idx++;\n",
-  "      if (!consume(',')) break;\n",
-  "      if (braced && tk() == '}') break;\n",
-  "      if (!braced && t->arr_len >= 0 && idx >= t->arr_len) break;\n",
-  "    }\n",
-  "    if (braced) expect('}', \"expected '}' closing array initializer\");\n",
-  "    return;\n",
-  "  }\n",
-  "\n",
-  "  if (ty_is_agg(t)) {\n",
-  "    if (!consume('{')) {\n",
-  "      /* Struct copy init: `struct S b = a;` */\n",
-  "      S2Type *rt;\n",
-  "      ir_emit(IR_LEA_LOCAL, base_off, 0, 0);\n",
-  "      ir_emit(IR_PUSH, 0, 0, 0);\n",
-  "      rt = parse_assign();\n",
-  "      (void)rt;\n",
-  "      ir_emit(IR_MEMCPY, ty_size(t), 0, 0);\n",
-  "      return;\n",
-  "    }\n",
-  "    if (consume('}')) return;\n",
-  "    {\n",
-  "      S2Field *f = t->fields;\n",
-  "      while (tk() != '}' && tk() != S2TK_EOF) {\n",
-  "        if (consume('.')) {\n",
-  "          S2Tok *ft;\n",
-  "          long foff = 0;\n",
-  "          S2Field *df;\n",
-  "          if (tk() != S2TK_IDENT) { s2_die(\"expected field designator\"); return; }\n",
-  "          ft = adv();\n",
-  "          df = ty_find_field(t, ft->sval, &foff);\n",
-  "          if (!df) { s2_die2(\"unknown field designator: \", ft->sval); return; }\n",
-  "          expect('=', \"expected '=' after field designator\");\n",
-  "          if (df->bit_w > 0) {\n",
-  "            S2Type *rt;\n",
-  "            ir_emit(IR_LEA_LOCAL, base_off + foff, 0, 0);\n",
-  "            ir_emit(IR_PUSH, 0, 0, 0);\n",
-  "            rt = parse_assign();\n",
-  "            emit_cast_if(rt, df->type);\n",
-  "            ir_emit(IR_BF_STORE, df->bit_off, df->bit_w, df->type->kind);\n",
-  "          } else {\n",
-  "            parse_local_init_inner(df->type, base_off + foff);\n",
-  "          }\n",
-  "          f = df->next;\n",
-  "        } else {\n",
-  "          if (!f) break;\n",
-  "          if (f->bit_w > 0) {\n",
-  "            S2Type *rt;\n",
-  "            ir_emit(IR_LEA_LOCAL, base_off + f->off, 0, 0);\n",
-  "            ir_emit(IR_PUSH, 0, 0, 0);\n",
-  "            rt = parse_assign();\n",
-  "            emit_cast_if(rt, f->type);\n",
-  "            ir_emit(IR_BF_STORE, f->bit_off, f->bit_w, f->type->kind);\n",
-  "          } else {\n",
-  "            parse_local_init_inner(f->type, base_off + f->off);\n",
-  "          }\n",
-  "          f = (t->kind == TY_UNION) ? NULL : f->next;\n",
-  "        }\n",
-  "        if (!consume(',')) break;\n",
-  "        if (tk() == '}') break;\n",
-  "      }\n",
-  "    }\n",
-  "    expect('}', \"expected '}' closing struct/union initializer\");\n",
-  "    return;\n",
-  "  }\n",
-  "\n",
-  "  /* Scalar */\n",
-  "  {\n",
-  "    int braced = consume('{');\n",
-  "    S2Type *rt;\n",
-  "    ir_emit(IR_LEA_LOCAL, base_off, 0, 0);\n",
-  "    ir_emit(IR_PUSH, 0, 0, 0);\n",
-  "    rt = parse_assign();\n",
-  "    emit_cast_if(rt, t);\n",
-  "    ir_emit(IR_STORE, t->kind, 0, 0);\n",
-  "    if (braced) { consume(','); expect('}', \"expected '}' closing scalar initializer\"); }\n",
-  "  }\n",
-  "}\n",
-  "\n",
-  "static void parse_local_init(S2Type *t, long base_off) {\n",
-  "  if (ty_is_agg(t) || t->kind == TY_ARRAY) {\n",
-  "    ir_emit(IR_LEA_LOCAL, base_off, 0, 0);\n",
-  "    ir_emit(IR_ZERO, ty_size(t), 0, 0);\n",
-  "  }\n",
-  "  parse_local_init_inner(t, base_off);\n",
-  "}\n",
-  "\n",
-  "/* ---- Global Constant Initializer Parsing --------------------------------- */\n",
-  "\n",
-  "static void gdata_write_val(long off, S2Type *t, s2_u64 v) {\n",
+  "/* Write the value `v`, or the bits of a float, to the static object at `off`. A\n",
+  " * bitfield keeps the other bits of its storage unit. */\n",
+  "static void gdata_store(long off, S2Type *t, S2Field *bf, s2_u64 v) {\n",
   "  long sz = ty_size(t);\n",
   "  long i;\n",
-  "  if (G_HAD_ERR || !G_DATA.d || off < 0 || sz < 0 || off + sz > G_DATA.len) return;\n",
+  "  if (G_HAD_ERR || !G_DATA.d || off < 0 || sz < 0 || sz > G_DATA.len || off > G_DATA.len - sz) return;\n",
   "  if (t->kind == TY_BOOL) v = v ? (s2_u64)1 : (s2_u64)0;\n",
+  "  if (bf && bf->bit_w > 0) {\n",
+  "    s2_u64 mask = (bf->bit_w >= 64) ? ~(s2_u64)0 : (((s2_u64)1 << bf->bit_w) - (s2_u64)1);\n",
+  "    s2_u64 unit = 0;\n",
+  "    for (i = 0; i < sz; i++) unit |= ((s2_u64)G_DATA.d[off + i]) << (i * 8);\n",
+  "    v = (unit & ~(mask << bf->bit_off)) | ((v & mask) << bf->bit_off);\n",
+  "  }\n",
   "  for (i = 0; i < sz; i++) {\n",
   "    G_DATA.d[off + i] = (unsigned char)((v >> (i * 8)) & (s2_u64)255);\n",
   "  }\n",
   "}\n",
   "\n",
-  "/* Parse a single scalar constant initializer (number, float, string, &global, func, cast) */\n",
-  "static void parse_global_scalar(S2Type *t, long off) {\n",
-  "  int braced = consume('{');\n",
-  "  int neg = 0;\n",
-  "  /* Strip leading pointer casts like (void *)0 or (char *)\"abc\"; leave scalar casts for ce_unary! */\n",
+  "/* Put a constant address in the static object at `off` */\n",
+  "static void gdata_store_addr(long off, S2Type *t, S2Field *bf, int tsec, long sym_id, s2_i64 addend) {\n",
+  "  int is_word = (t->kind == TY_PTR || ty_is_int(t)) && ty_size(t) == (long)s2_ptr_size();\n",
+  "  if (!is_word || (bf && bf->bit_w > 0)) {\n",
+  "    s2_die(\"a constant address needs a pointer-size static object\");\n",
+  "    return;\n",
+  "  }\n",
+  "  if (tk() == '[' || tk() == '.') {\n",
+  "    s2_die(\"a static initializer cannot take the address of an element or a member (use `arr + N`)\");\n",
+  "    return;\n",
+  "  }\n",
+  "  add_reloc(RSEC_DATA, off, (s2_ptr_size() == 4) ? RK_ABS32 : RK_ABS64, tsec, sym_id, addend);\n",
+  "}\n",
+  "\n",
+  "/* IEEE double bits of a floating literal. The lexer keeps a `float` literal as the\n",
+  " * 32 bits of a float, so it needs a conversion here. */\n",
+  "static s2_u64 float_tok_dbits(const S2Tok *t) {\n",
+  "  union { float f; unsigned int u; } fu;\n",
+  "  union { double d; s2_u64 u; } du;\n",
+  "  if (t->kind == S2TK_DOUBLE) return t->fbits;\n",
+  "  fu.u = (unsigned int)t->fbits;\n",
+  "  du.d = (double)fu.f;\n",
+  "  return du.u;\n",
+  "}\n",
+  "\n",
+  "/* IEEE double bits of an integer constant */\n",
+  "static s2_u64 const_dbits(const S2ConstVal *c) {\n",
+  "  union { double d; s2_u64 u; } du;\n",
+  "  s2_u64 v = (s2_u64)c->v;\n",
+  "  if (c->is_u && c->v < 0) {\n",
+  "    /* 2^63 or more does not fit the signed type. Convert one half of the value. */\n",
+  "    du.d = (double)(s2_i64)((v >> 1) | (v & (s2_u64)1));\n",
+  "    du.d = du.d + du.d;\n",
+  "  } else {\n",
+  "    du.d = (double)c->v;\n",
+  "  }\n",
+  "  return du.u;\n",
+  "}\n",
+  "\n",
+  "/* Convert a double, given as IEEE bits, to the bits of an object of type `t` */\n",
+  "static s2_u64 dbits_to_type(s2_u64 bits, S2Type *t) {\n",
+  "  union { double d; s2_u64 u; } du;\n",
+  "  if (t->kind == TY_DOUBLE) return bits;\n",
+  "  if (t->kind == TY_FLOAT) return s2_double_to_float_bits(bits);\n",
+  "  if (t->kind == TY_BOOL) return (bits & S2_U64_C(0x7FFFFFFFUL, 0xFFFFFFFFUL)) ? (s2_u64)1 : (s2_u64)0;\n",
+  "  /* The exponent field 1086 is 2^63. The host conversion is undefined from there on.\n",
+  "   * Below 2^64, the 53 bits of the mantissa are the top bits of an unsigned value. */\n",
+  "  if (t->kind == TY_ULONG && (bits >> 52) == (s2_u64)1086) return (bits << 11) | S2_U64_C(0x80000000UL, 0UL);\n",
+  "  if (!ty_is_int(t) || ((bits >> 52) & (s2_u64)2047) >= (s2_u64)1086) {\n",
+  "    s2_die(\"floating constant does not fit the type of the static object\");\n",
+  "    return (s2_u64)0;\n",
+  "  }\n",
+  "  du.u = bits;\n",
+  "  return (s2_u64)(s2_i64)du.d;\n",
+  "}\n",
+  "\n",
+  "/* Read the `+ N` and `- N` terms after a constant pointer to `pointee`. Returns the\n",
+  " * byte offset. */\n",
+  "static s2_i64 parse_ptr_offset(S2Type *pointee) {\n",
+  "  s2_u64 sum = 0;\n",
+  "  while (tk() == '+' || tk() == '-') {\n",
+  "    int op = tk();\n",
+  "    s2_u64 step = (s2_u64)ptr_step(pointee);\n",
+  "    S2ConstVal n;\n",
+  "    adv();\n",
+  "    ce_binary(&n, S2_PREC_MUL);\n",
+  "    ce_need_int(&n);\n",
+  "    if (op == '+') sum = sum + (s2_u64)n.v * step;\n",
+  "    else sum = sum - (s2_u64)n.v * step;\n",
+  "  }\n",
+  "  return (s2_i64)sum;\n",
+  "}\n",
+  "\n",
+  "/* Global index of the static object or function `name`, or -1. A local `static`\n",
+  " * hides a global of the same name. */\n",
+  "static long find_static_object(const char *name) {\n",
+  "  S2Local *loc = find_local(name);\n",
+  "  if (loc) return loc->is_static ? loc->static_gid : -1;\n",
+  "  return find_global(name);\n",
+  "}\n",
+  "\n",
+  "/* Read one constant initializer for the scalar `t`, or for the bitfield `bf` in\n",
+  " * it. C99 permits a number, a string literal, and the address of a static object\n",
+  " * or a function plus a constant. */\n",
+  "static void parse_static_scalar(S2Type *t, S2Field *bf, long off) {\n",
+  "  S2Type *cast_t = NULL; /* outermost pointer cast, which gives the step of `+ N` */\n",
+  "  S2ConstVal cv;\n",
+  "  s2_u64 bits;\n",
+  "  int is_neg = 0;\n",
+  "\n",
+  "  /* Read pointer casts as in `(void *)0` or `(char *)arr + 4`. ce_unary() reads\n",
+  "   * casts to other types. */\n",
   "  while (tk() == '(') {\n",
   "    long save = G_POS;\n",
   "    adv();\n",
   "    if (is_type_start()) {\n",
   "      S2Type *ct = parse_type_name();\n",
-  "      if (consume(')') && ct->kind == TY_PTR) continue;\n",
+  "      if (ct->kind == TY_PTR && consume(')')) {\n",
+  "        if (!cast_t) cast_t = ct;\n",
+  "        continue;\n",
+  "      }\n",
   "    }\n",
   "    G_POS = save;\n",
   "    break;\n",
   "  }\n",
+  "\n",
+  "  if ((tk() == '-' || tk() == '+') && (pk_at(1)->kind == S2TK_FLOAT || pk_at(1)->kind == S2TK_DOUBLE)) {\n",
+  "    is_neg = (adv()->kind == '-');\n",
+  "  }\n",
+  "  if (tk() == S2TK_FLOAT || tk() == S2TK_DOUBLE) {\n",
+  "    bits = float_tok_dbits(adv());\n",
+  "    if (is_neg) bits ^= S2_U64_C(0x80000000UL, 0UL);\n",
+  "    gdata_store(off, t, bf, dbits_to_type(bits, t));\n",
+  "    return;\n",
+  "  }\n",
+  "\n",
   "  if (tk() == S2TK_STR) {\n",
   "    S2Tok *s = adv();\n",
   "    long ro_off = intern_str(s->sval, s->slen);\n",
-  "    add_reloc(RSEC_DATA, off, (s2_ptr_size() == 4) ? RK_ABS32 : RK_ABS64, RT_RODATA, 0, ro_off);\n",
-  "    if (braced) { consume(','); expect('}', \"expected '}'\"); }\n",
+  "    s2_i64 addend = parse_ptr_offset(cast_t ? cast_t->base : S2T_CHAR);\n",
+  "    gdata_store_addr(off, t, bf, RT_RODATA, 0, (s2_i64)ro_off + addend);\n",
   "    return;\n",
   "  }\n",
-  "  if (tk() == '-') {\n",
-  "    if (pk_at(1)->kind == S2TK_FLOAT || pk_at(1)->kind == S2TK_DOUBLE) { neg = 1; adv(); }\n",
-  "  }\n",
-  "  if (tk() == S2TK_FLOAT || tk() == S2TK_DOUBLE) {\n",
-  "    S2Tok *ft = adv();\n",
-  "    s2_u64 bits = ft->fbits;\n",
-  "    if (t->kind == TY_FLOAT) {\n",
-  "      if (ft->kind == S2TK_DOUBLE) bits = s2_double_to_float_bits(bits);\n",
-  "      if (neg) bits ^= (s2_u64)0x80000000UL;\n",
-  "      gdata_write_val(off, t, bits);\n",
-  "    } else if (t->kind == TY_DOUBLE) {\n",
-  "      if (ft->kind == S2TK_FLOAT) {\n",
-  "        union { float f; unsigned int u; } fu;\n",
-  "        union { double d; s2_u64 u; } du;\n",
-  "        fu.u = (unsigned int)bits;\n",
-  "        du.d = (double)fu.f;\n",
-  "        bits = du.u;\n",
-  "      }\n",
-  "      if (neg) bits ^= S2_U64_C(0x80000000UL, 0UL);\n",
-  "      gdata_write_val(off, t, bits);\n",
-  "    } else {\n",
-  "      union { double d; s2_u64 u; } du;\n",
-  "      du.u = bits;\n",
-  "      gdata_write_val(off, t, (s2_u64)(s2_i64)(neg ? -du.d : du.d));\n",
-  "    }\n",
-  "    if (braced) { consume(','); expect('}', \"expected '}'\"); }\n",
-  "    return;\n",
-  "  }\n",
-  "  if (tk() == '&') {\n",
-  "    long save = G_POS;\n",
-  "    adv();\n",
-  "    if (tk() == S2TK_IDENT) {\n",
-  "      long gid = find_global(pk()->sval);\n",
-  "      if (gid >= 0) {\n",
-  "        s2_i64 addend = 0;\n",
-  "        adv();\n",
-  "        if (consume('+')) addend = parse_const_expr();\n",
-  "        else if (consume('-')) addend = -parse_const_expr();\n",
-  "        if (addend != 0 && G_GLOBS[gid].type && ty_size(G_GLOBS[gid].type) > 1) {\n",
-  "          addend *= (s2_i64)ty_size(G_GLOBS[gid].type);\n",
-  "        }\n",
-  "        add_reloc(RSEC_DATA, off, (s2_ptr_size() == 4) ? RK_ABS32 : RK_ABS64, RT_GLOB, gid, addend);\n",
-  "        if (braced) { consume(','); expect('}', \"expected '}'\"); }\n",
+  "\n",
+  "  if (tk() == S2TK_IDENT || (tk() == '&' && pk_at(1)->kind == S2TK_IDENT)) {\n",
+  "    int is_addr = (tk() == '&');\n",
+  "    char *nm = pk_at(is_addr ? 1 : 0)->sval;\n",
+  "    if (is_addr || !find_enum_val(nm, NULL)) {\n",
+  "      long gid = find_static_object(nm);\n",
+  "      S2Type *gt = (gid >= 0) ? G_GLOBS[gid].type : NULL;\n",
+  "      /* Without `&`, only an array or a function name is an address. The value of\n",
+  "       * a variable, also of a `const` one, is not a constant in C. */\n",
+  "      if (!gt || (!is_addr && gt->kind != TY_ARRAY && gt->kind != TY_FUNC)) {\n",
+  "        s2_die2(\"static initializer is not a constant: \", nm);\n",
   "        return;\n",
   "      }\n",
-  "    }\n",
-  "    G_POS = save;\n",
-  "  }\n",
-  "  if (tk() == S2TK_IDENT) {\n",
-  "    s2_i64 ev = 0;\n",
-  "    if (!find_enum_val(pk()->sval, &ev)) {\n",
-  "      long gid = find_global(pk()->sval);\n",
-  "      if (gid >= 0) {\n",
-  "        s2_i64 addend = 0;\n",
-  "        adv();\n",
-  "        if (consume('+')) addend = parse_const_expr();\n",
-  "        else if (consume('-')) addend = -parse_const_expr();\n",
-  "        if (addend != 0 && G_GLOBS[gid].type && G_GLOBS[gid].type->kind == TY_ARRAY && G_GLOBS[gid].type->base) {\n",
-  "          long esz = ty_size(G_GLOBS[gid].type->base);\n",
-  "          if (esz > 1) addend *= (s2_i64)esz;\n",
-  "        }\n",
-  "        add_reloc(RSEC_DATA, off, (s2_ptr_size() == 4) ? RK_ABS32 : RK_ABS64, RT_GLOB, gid, addend);\n",
-  "        if (braced) { consume(','); expect('}', \"expected '}'\"); }\n",
-  "        return;\n",
-  "      }\n",
+  "      if (is_addr) adv();\n",
+  "      adv();\n",
+  "      if (!is_addr && gt->kind == TY_ARRAY) gt = gt->base;\n",
+  "      gdata_store_addr(off, t, bf, RT_GLOB, gid, parse_ptr_offset(cast_t ? cast_t->base : gt));\n",
+  "      return;\n",
   "    }\n",
   "  }\n",
-  "  {\n",
-  "    s2_i64 v = parse_const_expr();\n",
-  "    if (ty_is_flt(t)) {\n",
-  "      union { double d; s2_u64 u; } du;\n",
-  "      du.d = (double)v;\n",
-  "      if (t->kind == TY_FLOAT) gdata_write_val(off, t, s2_double_to_float_bits(du.u));\n",
-  "      else gdata_write_val(off, t, du.u);\n",
-  "    } else {\n",
-  "      gdata_write_val(off, t, (s2_u64)v);\n",
-  "    }\n",
+  "\n",
+  "  if (cast_t) {\n",
+  "    ce_unary(&cv);\n",
+  "    ce_need_int(&cv);\n",
+  "    cv.v = (s2_i64)((s2_u64)cv.v + (s2_u64)parse_ptr_offset(cast_t->base));\n",
+  "  } else {\n",
+  "    ce_cond(&cv);\n",
   "  }\n",
-  "  if (braced) { consume(','); expect('}', \"expected '}'\"); }\n",
+  "  bits = ty_is_flt(t) ? dbits_to_type(const_dbits(&cv), t) : (s2_u64)cv.v;\n",
+  "  gdata_store(off, t, bf, bits);\n",
   "}\n",
   "\n",
-  "/* Count elements in an incomplete array initializer (e.g. `int a[] = {1,2,3};`) */\n",
-  "static long count_array_init_len(S2Type *elem_ty) {\n",
-  "  long save = G_POS;\n",
-  "  long max_idx = 0;\n",
-  "  long cur_idx = 0;\n",
-  "  if (tk() == S2TK_STR && (elem_ty->kind == TY_CHAR || elem_ty->kind == TY_UCHAR)) {\n",
-  "    return pk()->slen + 1;\n",
+  "/* ---- Initializers -------------------------------------------------------- */\n",
+  "\n",
+  "/* State of one initializer. One traversal handles local objects (it emits IR),\n",
+  " * static objects (it writes `G_DATA`) and the length of `T a[] = ...` (it only\n",
+  " * moves the token cursor).\n",
+  " *\n",
+  " * C99 lets an initializer omit inner braces, as in `struct P a[2] = {1, 2}`. The\n",
+  " * first expression for a nested local struct is then a complete struct or the\n",
+  " * value of its first scalar. The parser reads that expression one time, keeps the\n",
+  " * value in the frame at `slot`, and gives it to the part with a matching type. */\n",
+  "typedef struct S2Init {\n",
+  "  int     is_static;\n",
+  "  S2Type *open_t;    /* array type whose elements are counted, or NULL */\n",
+  "  s2_i64  open_len;  /* length of `open_t` so far */\n",
+  "  S2Type *val_t;     /* type of the value that waits in `slot`, or NULL */\n",
+  "  long    slot;      /* 8-byte frame slot, or 0 */\n",
+  "} S2Init;\n",
+  "\n",
+  "static void parse_init(S2Init *in, S2Type *t, long off);\n",
+  "static void parse_init_members(S2Init *in, S2Type *t, S2Field *f, long off, int braced);\n",
+  "\n",
+  "static int is_char_array(S2Type *t) {\n",
+  "  return t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR);\n",
+  "}\n",
+  "\n",
+  "/* 1 if the first scalar of `t` is an element of a `char` array. A string literal\n",
+  " * then gives the characters of that array and is not a pointer value. */\n",
+  "static int starts_with_char_array(S2Type *t) {\n",
+  "  int n;\n",
+  "  for (n = 0; n < S2_MAX_PARSE_DEPTH; n++) {\n",
+  "    if (is_char_array(t)) return 1;\n",
+  "    if (t->kind == TY_ARRAY) t = t->base;\n",
+  "    else if (ty_is_agg(t) && t->fields) t = t->fields->type;\n",
+  "    else return 0;\n",
   "  }\n",
-  "  if (tk() == '{' && pk_at(1)->kind == S2TK_STR && (elem_ty->kind == TY_CHAR || elem_ty->kind == TY_UCHAR)) {\n",
-  "    return pk_at(1)->slen + 1;\n",
+  "  return 0;\n",
+  "}\n",
+  "\n",
+  "/* 1 if the next value goes to the same aggregate without braces. A closing brace\n",
+  " * or a designator after the comma belongs to the enclosing list. */\n",
+  "static int init_has_more(void) {\n",
+  "  int k;\n",
+  "  if (tk() != ',') return 0;\n",
+  "  k = pk_at(1)->kind;\n",
+  "  return k != '}' && k != '[' && k != '.' && k != S2TK_EOF;\n",
+  "}\n",
+  "\n",
+  "/* Move the cursor to the end of one initializer expression */\n",
+  "static void skip_init_expr(void) {\n",
+  "  int depth = 0;\n",
+  "  while (tk() != S2TK_EOF) {\n",
+  "    int k = tk();\n",
+  "    if (depth == 0 && (k == ',' || k == '}' || k == ')' || k == ']')) return;\n",
+  "    if (k == '(' || k == '[' || k == '{') depth++;\n",
+  "    else if (k == ')' || k == ']' || k == '}') depth--;\n",
+  "    adv();\n",
   "  }\n",
-  "  if (!consume('{')) { G_POS = save; return 1; }\n",
-  "  while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {\n",
-  "    int depth = 0;\n",
-  "    if (consume('[')) {\n",
-  "      cur_idx = (long)parse_const_expr();\n",
-  "      expect(']', \"expected ']'\");\n",
-  "      expect('=', \"expected '='\");\n",
-  "      if (cur_idx < 0) { s2_die(\"negative array designator index\"); G_POS = save; return 1; }\n",
+  "}\n",
+  "\n",
+  "/* Read a value for a nested local struct before the part that gets it is known */\n",
+  "static void init_read_value(S2Init *in) {\n",
+  "  if (in->open_t) {\n",
+  "    long save = G_POS;\n",
+  "    if (G_INIT_PROBE >= S2_MAX_INIT_PROBE) { s2_die(\"initializer nesting too deep\"); return; }\n",
+  "    G_INIT_PROBE++;\n",
+  "    in->val_t = parse_for_type(1);\n",
+  "    G_INIT_PROBE--;\n",
+  "    G_POS = save;\n",
+  "    return;\n",
+  "  }\n",
+  "  in->val_t = parse_assign();\n",
+  "  if (!in->slot) in->slot = alloc_local_slot(8, 8);\n",
+  "  ir_emit(IR_SAVE_LOCAL, in->slot, 0, 0);\n",
+  "}\n",
+  "\n",
+  "/* Give one value to `t` at `off`, or to the bitfield `bf` in it. `t` is a scalar,\n",
+  " * or a local struct that gets a complete struct value. */\n",
+  "static void init_value(S2Init *in, S2Type *t, S2Field *bf, long off) {\n",
+  "  S2Type *vt = in->val_t;\n",
+  "  in->val_t = NULL;\n",
+  "  if (in->open_t) { skip_init_expr(); return; }\n",
+  "  if (in->is_static) { parse_static_scalar(t, bf, off); return; }\n",
+  "  ir_emit(IR_LEA_LOCAL, off, 0, 0);\n",
+  "  ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "  if (vt) {\n",
+  "    ir_emit(IR_LEA_LOCAL, in->slot, 0, 0);\n",
+  "    ir_emit(IR_LOAD, TY_LONG, 0, 0); /* all 64 bits of the saved V0 */\n",
+  "  } else {\n",
+  "    vt = parse_assign();\n",
+  "  }\n",
+  "  if (ty_is_agg(t)) { emit_agg_copy(t, vt); return; }\n",
+  "  emit_cast_if(vt, t);\n",
+  "  emit_store(t, bf);\n",
+  "}\n",
+  "\n",
+  "/* `char s[4] = \"abc\"` or `char s[4] = { \"abc\" }` */\n",
+  "static void init_string(S2Init *in, S2Type *t, long off) {\n",
+  "  int braced = consume('{');\n",
+  "  S2Tok *s = adv();\n",
+  "  long n = s->slen + 1;\n",
+  "  if (in->open_t == t) in->open_len = (s2_i64)n;\n",
+  "  else if (n > t->arr_len) n = t->arr_len; /* C99 drops the NUL if there is no room */\n",
+  "  if (in->open_t) {\n",
+  "    /* only counting */\n",
+  "  } else if (in->is_static) {\n",
+  "    if (!G_HAD_ERR && G_DATA.d && n > 0 && off >= 0 && n <= G_DATA.len && off <= G_DATA.len - n) {\n",
+  "      memcpy(G_DATA.d + off, s->sval, (size_t)n);\n",
   "    }\n",
-  "    /* Skip one element expression or nested { ... } */\n",
-  "    while (tk() != S2TK_EOF) {\n",
-  "      if (tk() == '{' || tk() == '(' || tk() == '[') { depth++; adv(); }\n",
-  "      else if (tk() == '}' || tk() == ')' || tk() == ']') {\n",
-  "        if (depth == 0) break;\n",
-  "        depth--; adv();\n",
-  "      } else if (tk() == ',' && depth == 0) {\n",
-  "        break;\n",
-  "      } else {\n",
-  "        adv();\n",
-  "      }\n",
-  "    }\n",
-  "    cur_idx++;\n",
-  "    if (cur_idx > max_idx) max_idx = cur_idx;\n",
-  "    if (!consume(',')) break;\n",
-  "    if (tk() == '}') break;\n",
+  "  } else {\n",
+  "    long ro_off = intern_str(s->sval, s->slen);\n",
+  "    ir_emit(IR_LEA_LOCAL, off, 0, 0);\n",
+  "    ir_emit(IR_PUSH, 0, 0, 0);\n",
+  "    ir_emit(IR_LEA_RO, ro_off, 0, 0);\n",
+  "    ir_emit(IR_MEMCPY, n, 0, 0);\n",
   "  }\n",
-  "  G_POS = save;\n",
-  "  return max_idx > 0 ? max_idx : 1;\n",
+  "  if (braced) { consume(','); expect('}', \"expected '}' closing string initializer\"); }\n",
+  "}\n",
+  "\n",
+  "static void parse_init_array(S2Init *in, S2Type *t, long off, int braced) {\n",
+  "  int is_open = (in->open_t == t);\n",
+  "  long esz = ty_size(t->base);\n",
+  "  s2_i64 idx = 0;\n",
+  "  while (!G_HAD_ERR) {\n",
+  "    if (braced && consume('[')) {\n",
+  "      idx = parse_const_expr();\n",
+  "      expect(']', \"expected ']' in array designator\");\n",
+  "      expect('=', \"expected '=' after array designator\");\n",
+  "      if (idx < 0) { s2_die(\"negative array designator index\"); return; }\n",
+  "    }\n",
+  "    if (is_open ? (idx > (s2_i64)0x3FFFFFFFL) : (idx >= (s2_i64)t->arr_len)) {\n",
+  "      s2_die(\"too many initializers for the array\");\n",
+  "      return;\n",
+  "    }\n",
+  "    parse_init(in, t->base, is_open ? 0L : off + (long)idx * esz);\n",
+  "    idx++;\n",
+  "    if (is_open && idx > in->open_len) in->open_len = idx;\n",
+  "    if (braced) {\n",
+  "      if (!consume(',') || tk() == '}') return;\n",
+  "    } else {\n",
+  "      if (idx >= (s2_i64)t->arr_len || !init_has_more()) return;\n",
+  "      adv();\n",
+  "    }\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "static void parse_init_member(S2Init *in, S2Field *f, long off) {\n",
+  "  if (f->bit_w > 0) init_value(in, f->type, f, off + f->off);\n",
+  "  else parse_init(in, f->type, off + f->off);\n",
+  "}\n",
+  "\n",
+  "/* Initialize the member `name` of the aggregate `t` at `off`. The member can be\n",
+  " * inside an anonymous struct or union. The values that follow then go to the next\n",
+  " * members of that anonymous aggregate. Returns the direct member of `t`. */\n",
+  "static S2Field *parse_init_named(S2Init *in, S2Type *t, const char *name, long off) {\n",
+  "  S2Field *m, *sub;\n",
+  "  for (m = t->fields; m; m = m->next) {\n",
+  "    if (m->name) {\n",
+  "      if (strcmp(m->name, name) != 0) continue;\n",
+  "      parse_init_member(in, m, off);\n",
+  "      return m;\n",
+  "    }\n",
+  "    if (!ty_find_field(m->type, name, NULL)) continue;\n",
+  "    sub = parse_init_named(in, m->type, name, off + m->off);\n",
+  "    if (sub && sub->next && m->type->kind != TY_UNION && init_has_more()) {\n",
+  "      adv();\n",
+  "      parse_init_members(in, m->type, sub->next, off + m->off, 0);\n",
+  "    }\n",
+  "    return m;\n",
+  "  }\n",
+  "  s2_die2(\"unknown field designator: \", name);\n",
+  "  return NULL;\n",
+  "}\n",
+  "\n",
+  "/* Initialize the members of `t` from the member `f` on */\n",
+  "static void parse_init_members(S2Init *in, S2Type *t, S2Field *f, long off, int braced) {\n",
+  "  while (!G_HAD_ERR) {\n",
+  "    if (braced && consume('.')) {\n",
+  "      S2Tok *ft;\n",
+  "      if (tk() != S2TK_IDENT) { s2_die(\"expected field designator\"); return; }\n",
+  "      ft = adv();\n",
+  "      expect('=', \"expected '=' after field designator\");\n",
+  "      f = parse_init_named(in, t, ft->sval, off);\n",
+  "    } else {\n",
+  "      if (!f) { s2_die(\"too many initializers for the struct/union\"); return; }\n",
+  "      parse_init_member(in, f, off);\n",
+  "    }\n",
+  "    f = (f && t->kind != TY_UNION) ? f->next : NULL;\n",
+  "    if (braced) {\n",
+  "      if (!consume(',') || tk() == '}') return;\n",
+  "    } else {\n",
+  "      if (!f || !init_has_more()) return;\n",
+  "      adv();\n",
+  "    }\n",
+  "  }\n",
+  "}\n",
+  "\n",
+  "static void parse_init_inner(S2Init *in, S2Type *t, long off) {\n",
+  "  int braced;\n",
+  "  if (t->kind == TY_ARRAY && t->arr_len < 0 && in->open_t != t) {\n",
+  "    s2_die(\"cannot initialize incomplete array\");\n",
+  "    return;\n",
+  "  }\n",
+  "  if (!in->val_t && is_char_array(t) &&\n",
+  "      (tk() == S2TK_STR || (tk() == '{' && pk_at(1)->kind == S2TK_STR))) {\n",
+  "    init_string(in, t, off);\n",
+  "    return;\n",
+  "  }\n",
+  "  braced = !in->val_t && consume('{');\n",
+  "  if (t->kind != TY_ARRAY && !ty_is_agg(t)) {\n",
+  "    init_value(in, t, NULL, off);\n",
+  "    if (braced) { consume(','); expect('}', \"expected '}' closing scalar initializer\"); }\n",
+  "    return;\n",
+  "  }\n",
+  "  if (braced && consume('}')) return; /* `{}` leaves zeros */\n",
+  "  if (t->kind == TY_ARRAY) {\n",
+  "    parse_init_array(in, t, off, braced);\n",
+  "  } else {\n",
+  "    if (!braced && !in->is_static) {\n",
+  "      if (!in->val_t && !(tk() == S2TK_STR && starts_with_char_array(t))) init_read_value(in);\n",
+  "      if (in->val_t == t) { init_value(in, t, NULL, off); return; }\n",
+  "    }\n",
+  "    parse_init_members(in, t, t->fields, off, braced);\n",
+  "  }\n",
+  "  if (braced) expect('}', \"expected '}' closing initializer list\");\n",
+  "}\n",
+  "\n",
+  "static void parse_init(S2Init *in, S2Type *t, long off) {\n",
+  "  if (G_HAD_ERR) return;\n",
+  "  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {\n",
+  "    G_PARSE_DEPTH--;\n",
+  "    s2_die(\"initializer nesting too deep\");\n",
+  "    return;\n",
+  "  }\n",
+  "  parse_init_inner(in, t, off);\n",
+  "  G_PARSE_DEPTH--;\n",
+  "}\n",
+  "\n",
+  "/* 1 if the cursor is at a list or a string that can initialize the array or the\n",
+  " * aggregate `t`. Inner braces are optional in C99, but the outer ones are not. */\n",
+  "static int is_init_list(S2Type *t) {\n",
+  "  return tk() == '{' || (is_char_array(t) && tk() == S2TK_STR);\n",
+  "}\n",
+  "\n",
+  "static void parse_local_init(S2Type *t, long base_off) {\n",
+  "  S2Init in;\n",
+  "  memset(&in, 0, sizeof(in));\n",
+  "  if (ty_is_agg(t) && tk() != '{') {\n",
+  "    init_value(&in, t, NULL, base_off); /* `struct S b = a;` */\n",
+  "    return;\n",
+  "  }\n",
+  "  if (t->kind == TY_ARRAY || ty_is_agg(t)) {\n",
+  "    if (!is_init_list(t)) { s2_die(\"array initializer must be a brace-enclosed list or a string literal\"); return; }\n",
+  "    ir_emit(IR_LEA_LOCAL, base_off, 0, 0);\n",
+  "    ir_emit(IR_ZERO, ty_size(t), 0, 0);\n",
+  "  }\n",
+  "  parse_init(&in, t, base_off);\n",
   "}\n",
   "\n",
   "static void parse_global_init(S2Type *t, long base_off) {\n",
-  "  if (G_HAD_ERR) return;\n",
-  "  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) &&\n",
-  "      (tk() == S2TK_STR || (tk() == '{' && pk_at(1)->kind == S2TK_STR))) {\n",
-  "    int br = consume('{');\n",
-  "    S2Tok *s = adv();\n",
-  "    long n = s->slen + 1;\n",
-  "    long maxn;\n",
-  "    if (t->arr_len < 0) { s2_die(\"cannot initialize incomplete array\"); return; }\n",
-  "    maxn = t->arr_len;\n",
-  "    if (n > maxn) n = maxn;\n",
-  "    if (!G_HAD_ERR && G_DATA.d && base_off >= 0 && base_off + (n > s->slen ? s->slen : n) <= G_DATA.len) {\n",
-  "      memcpy(G_DATA.d + base_off, s->sval, (size_t)(n > s->slen ? s->slen : n));\n",
-  "    }\n",
-  "    if (br) { consume(','); expect('}', \"expected '}' closing global string initializer\"); }\n",
+  "  S2Init in;\n",
+  "  if ((t->kind == TY_ARRAY || ty_is_agg(t)) && !is_init_list(t)) {\n",
+  "    s2_die(\"static initializer must be a brace-enclosed list or a string literal\");\n",
   "    return;\n",
   "  }\n",
-  "  if (t->kind == TY_ARRAY) {\n",
-  "    int braced = consume('{');\n",
-  "    long idx = 0;\n",
-  "    long esz = ty_size(t->base);\n",
-  "    if (t->arr_len < 0) { s2_die(\"cannot initialize incomplete array\"); return; }\n",
-  "    if (braced && consume('}')) return;\n",
-  "    while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {\n",
-  "      if (consume('[')) {\n",
-  "        idx = (long)parse_const_expr();\n",
-  "        expect(']', \"expected ']' in global array designator\");\n",
-  "        expect('=', \"expected '=' after global array designator\");\n",
-  "        if (idx < 0) { s2_die(\"negative array designator index\"); return; }\n",
-  "      }\n",
-  "      if (t->arr_len >= 0 && idx >= t->arr_len) break;\n",
-  "      parse_global_init(t->base, base_off + idx * esz);\n",
-  "      idx++;\n",
-  "      if (!consume(',')) break;\n",
-  "      if (braced && tk() == '}') break;\n",
-  "      if (!braced && t->arr_len >= 0 && idx >= t->arr_len) break;\n",
-  "    }\n",
-  "    if (braced) expect('}', \"expected '}' closing global array initializer\");\n",
-  "    return;\n",
-  "  }\n",
-  "  if (ty_is_agg(t)) {\n",
-  "    int braced = consume('{');\n",
-  "    S2Field *f = t->fields;\n",
-  "    if (braced && consume('}')) return;\n",
-  "    while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {\n",
-  "      if (consume('.')) {\n",
-  "        S2Tok *ft;\n",
-  "        long foff = 0;\n",
-  "        S2Field *df;\n",
-  "        if (tk() != S2TK_IDENT) { s2_die(\"expected field designator\"); return; }\n",
-  "        ft = adv();\n",
-  "        df = ty_find_field(t, ft->sval, &foff);\n",
-  "        if (!df) { s2_die2(\"unknown field designator: \", ft->sval); return; }\n",
-  "        expect('=', \"expected '=' after field designator\");\n",
-  "        if (df->bit_w > 0) {\n",
-  "          s2_u64 bv = (s2_u64)parse_const_expr();\n",
-  "          s2_u64 mask = (df->bit_w >= 64) ? ~(s2_u64)0 : ((((s2_u64)1) << df->bit_w) - 1);\n",
-  "          long sz = ty_size(df->type), bi;\n",
-  "          s2_u64 cur = 0;\n",
-  "          for (bi = 0; bi < sz; bi++) cur |= ((s2_u64)G_DATA.d[base_off + foff + bi]) << (bi * 8);\n",
-  "          cur = (cur & ~(mask << df->bit_off)) | ((bv & mask) << df->bit_off);\n",
-  "          gdata_write_val(base_off + foff, df->type, cur);\n",
-  "        } else {\n",
-  "          parse_global_init(df->type, base_off + foff);\n",
-  "        }\n",
-  "        f = df->next;\n",
-  "      } else {\n",
-  "        if (!f) break;\n",
-  "        if (f->bit_w > 0) {\n",
-  "          s2_u64 bv = (s2_u64)parse_const_expr();\n",
-  "          s2_u64 mask = (f->bit_w >= 64) ? ~(s2_u64)0 : ((((s2_u64)1) << f->bit_w) - 1);\n",
-  "          long sz = ty_size(f->type), bi;\n",
-  "          s2_u64 cur = 0;\n",
-  "          for (bi = 0; bi < sz; bi++) cur |= ((s2_u64)G_DATA.d[base_off + f->off + bi]) << (bi * 8);\n",
-  "          cur = (cur & ~(mask << f->bit_off)) | ((bv & mask) << f->bit_off);\n",
-  "          gdata_write_val(base_off + f->off, f->type, cur);\n",
-  "        } else {\n",
-  "          parse_global_init(f->type, base_off + f->off);\n",
-  "        }\n",
-  "        f = (t->kind == TY_UNION) ? NULL : f->next;\n",
-  "      }\n",
-  "      if (!consume(',')) break;\n",
-  "      if (braced && tk() == '}') break;\n",
-  "      if (!braced && !f) break;\n",
-  "    }\n",
-  "    if (braced) expect('}', \"expected '}' closing global struct initializer\");\n",
-  "    return;\n",
-  "  }\n",
-  "  parse_global_scalar(t, base_off);\n",
+  "  memset(&in, 0, sizeof(in));\n",
+  "  in.is_static = 1;\n",
+  "  parse_init(&in, t, base_off);\n",
+  "}\n",
+  "\n",
+  "/* Give `T a[]` the length of its initializer. The cursor is at the initializer and\n",
+  " * stays there. The result is a new type, because `typedef int A[];` shares the\n",
+  " * incomplete type between all objects that use it. */\n",
+  "static S2Type *complete_array_type(S2Type *t, int is_static) {\n",
+  "  S2Init in;\n",
+  "  long save = G_POS;\n",
+  "  if (G_HAD_ERR) return t;\n",
+  "  if (!is_init_list(t)) { s2_die(\"array initializer must be a brace-enclosed list or a string literal\"); return t; }\n",
+  "  memset(&in, 0, sizeof(in));\n",
+  "  in.is_static = is_static;\n",
+  "  in.open_t = t;\n",
+  "  parse_init(&in, t, 0);\n",
+  "  if (G_HAD_ERR) return t;\n",
+  "  G_POS = save;\n",
+  "  return ty_array(t->base, (long)in.open_len);\n",
   "}\n",
   "\n",
   "/* ---- Statements, Control Flow, Local Declarations ------------------------ */\n",
@@ -71575,101 +72146,129 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      /* Local static variable -> unique global in .data or .bss */\n",
   "      char sname[128];\n",
   "      long gid;\n",
-  "      S2Local *loc;\n",
+  "      int has_init = consume('=');\n",
+  "      if (has_init && dt->kind == TY_ARRAY && dt->arr_len < 0) dt = complete_array_type(dt, 1);\n",
+  "      if (!dt->is_complete) { s2_die2(\"static variable has an incomplete type: \", nm ? nm : \"\"); return; }\n",
   "      snprintf(sname, sizeof(sname), \"__s2_st_%ld_%s\", G_STATIC_SEQ++, nm ? nm : \"anon\");\n",
-  "      if (dt->kind == TY_ARRAY && dt->arr_len < 0 && tk() == '=') {\n",
-  "        adv();\n",
-  "        {\n",
-  "          long len = count_array_init_len(dt->base);\n",
-  "          dt->arr_len = len; dt->size = len * ty_size(dt->base); dt->is_complete = 1;\n",
-  "          gid = add_global(sname, dt, 1, 0);\n",
-  "          buf_align(&G_DATA, ty_align(dt));\n",
-  "          G_GLOBS[gid].off = G_DATA.len;\n",
-  "          G_GLOBS[gid].size = ty_size(dt);\n",
-  "          G_GLOBS[gid].is_defined = 2;\n",
-  "          G_GLOBS[gid].is_bss = 0;\n",
-  "          buf_zero(&G_DATA, ty_size(dt));\n",
-  "          parse_global_init(dt, G_GLOBS[gid].off);\n",
-  "        }\n",
-  "      } else {\n",
-  "        gid = add_global(sname, dt, 1, 0);\n",
-  "        if (consume('=')) {\n",
-  "          buf_align(&G_DATA, ty_align(dt));\n",
-  "          G_GLOBS[gid].off = G_DATA.len;\n",
-  "          G_GLOBS[gid].size = ty_size(dt);\n",
-  "          G_GLOBS[gid].is_defined = 2;\n",
-  "          G_GLOBS[gid].is_bss = 0;\n",
-  "          buf_zero(&G_DATA, ty_size(dt));\n",
-  "          parse_global_init(dt, G_GLOBS[gid].off);\n",
-  "        } else {\n",
-  "          G_GLOBS[gid].off = alloc_bss(ty_size(dt), ty_align(dt));\n",
-  "          G_GLOBS[gid].size = ty_size(dt);\n",
-  "          G_GLOBS[gid].is_defined = 2;\n",
-  "          G_GLOBS[gid].is_bss = 1;\n",
-  "        }\n",
-  "      }\n",
+  "      gid = add_global(sname, dt, 1, 0);\n",
+  "      if (G_HAD_ERR || !G_GLOBS) return;\n",
   "      if (nm) {\n",
-  "        loc = add_local(nm, dt, 0);\n",
+  "        /* The name is visible in its own initializer, as in `static struct N n = { &n };` */\n",
+  "        S2Local *loc = add_local(nm, dt, 0);\n",
   "        loc->is_static = 1;\n",
   "        loc->static_gid = gid;\n",
   "      }\n",
+  "      G_GLOBS[gid].size = ty_size(dt);\n",
+  "      G_GLOBS[gid].is_defined = 2;\n",
+  "      G_GLOBS[gid].is_bss = !has_init;\n",
+  "      if (has_init) {\n",
+  "        buf_align(&G_DATA, ty_align(dt));\n",
+  "        G_GLOBS[gid].off = G_DATA.len;\n",
+  "        buf_zero(&G_DATA, ty_size(dt));\n",
+  "        parse_global_init(dt, G_GLOBS[gid].off);\n",
+  "      } else {\n",
+  "        G_GLOBS[gid].off = alloc_bss(ty_size(dt), ty_align(dt));\n",
+  "      }\n",
   "    } else {\n",
   "      /* Normal stack local variable */\n",
+  "      long slot;\n",
   "      int has_init = consume('=');\n",
   "      if (dt->kind == TY_ARRAY && dt->arr_len < 0) {\n",
-  "        if (!has_init) s2_die(\"incomplete local array without initializer\");\n",
-  "        dt->arr_len = count_array_init_len(dt->base);\n",
-  "        dt->size = dt->arr_len * ty_size(dt->base);\n",
-  "        dt->is_complete = 1;\n",
+  "        if (!has_init) { s2_die(\"incomplete local array without initializer\"); return; }\n",
+  "        dt = complete_array_type(dt, 0);\n",
   "      }\n",
-  "      {\n",
-  "        long slot = alloc_local_slot(ty_size(dt), ty_align(dt));\n",
-  "        if (nm) add_local(nm, dt, slot);\n",
-  "        if (has_init) parse_local_init(dt, slot);\n",
-  "      }\n",
+  "      if (!dt->is_complete) { s2_die2(\"local variable has an incomplete type: \", nm ? nm : \"\"); return; }\n",
+  "      slot = alloc_local_slot(ty_size(dt), ty_align(dt));\n",
+  "      if (nm) add_local(nm, dt, slot);\n",
+  "      if (has_init) parse_local_init(dt, slot);\n",
   "    }\n",
   "    if (!consume(',')) break;\n",
   "  }\n",
   "  expect(';', \"expected ';' after local declaration\");\n",
   "}\n",
   "\n",
+  "/* `case V:`, with the cursor after `case`. The label goes to the innermost switch. */\n",
+  "static void parse_case_label(void) {\n",
+  "  s2_i64 v = parse_const_expr();\n",
+  "  S2Ctrl *cf;\n",
+  "  int i = G_NCTRL - 1;\n",
+  "  int cl;\n",
+  "  expect(':', \"expected ':' after case value\");\n",
+  "  while (i >= 0 && !G_CTRL[i].is_switch) i--;\n",
+  "  if (i < 0) { s2_die(\"case outside switch\"); return; }\n",
+  "  cf = &G_CTRL[i];\n",
+  "  cl = new_lbl();\n",
+  "  if (cf->ncases >= cf->ccases) {\n",
+  "    long nc = cf->ccases ? cf->ccases * 2 : 32;\n",
+  "    s2_i64 *nv = (s2_i64 *)s2_realloc(cf->case_vals, nc * (long)sizeof(s2_i64));\n",
+  "    int *nl;\n",
+  "    if (!nv) return;\n",
+  "    cf->case_vals = nv; /* the old block is gone, also if the next call fails */\n",
+  "    nl = (int *)s2_realloc(cf->case_lbls, nc * (long)sizeof(int));\n",
+  "    if (!nl) return;\n",
+  "    cf->case_lbls = nl;\n",
+  "    cf->ccases = nc;\n",
+  "  }\n",
+  "  cf->case_vals[cf->ncases] = v;\n",
+  "  cf->case_lbls[cf->ncases] = cl;\n",
+  "  cf->ncases++;\n",
+  "  ir_lbl(cl);\n",
+  "}\n",
+  "\n",
+  "/* `default:`, with the cursor after `default` */\n",
+  "static void parse_default_label(void) {\n",
+  "  int i = G_NCTRL - 1;\n",
+  "  expect(':', \"expected ':' after default\");\n",
+  "  while (i >= 0 && !G_CTRL[i].is_switch) i--;\n",
+  "  if (i < 0) { s2_die(\"default outside switch\"); return; }\n",
+  "  G_CTRL[i].def_lbl = new_lbl();\n",
+  "  ir_lbl(G_CTRL[i].def_lbl);\n",
+  "}\n",
+  "\n",
+  "/* `ident:` */\n",
+  "static void parse_goto_label(void) {\n",
+  "  char *nm = adv()->sval;\n",
+  "  int gi;\n",
+  "  adv(); /* consume ':' */\n",
+  "  gi = find_or_add_goto_lbl(nm);\n",
+  "  if (G_HAD_ERR) return;\n",
+  "  G_GLBLS[gi].defined = 1;\n",
+  "  ir_lbl(G_GLBLS[gi].lbl);\n",
+  "}\n",
+  "\n",
   "static void parse_stmt_inner(void) {\n",
-  "  handle_pragmas();\n",
-  "  sync_err_loc();\n",
+  "  /* All labels of one statement. A loop reads them, because a long list of `case`\n",
+  "   * labels is not nesting and must not use the depth limit. */\n",
+  "  for (;;) {\n",
+  "    handle_pragmas();\n",
+  "    sync_err_loc();\n",
+  "    if (tk() == S2TK_IDENT && pk_at(1)->kind == ':') parse_goto_label();\n",
+  "    else if (consume(S2KW_CASE)) parse_case_label();\n",
+  "    else if (consume(S2KW_DEFAULT)) parse_default_label();\n",
+  "    else break;\n",
+  "  }\n",
   "\n",
   "  if (tk() == '{') { parse_compound(1); return; }\n",
   "  if (consume(';')) return;\n",
   "\n",
-  "  /* Label: `ident:` */\n",
-  "  if (tk() == S2TK_IDENT && pk_at(1)->kind == ':') {\n",
-  "    char *nm = adv()->sval;\n",
-  "    int gi;\n",
-  "    adv(); /* consume ':' */\n",
-  "    gi = find_or_add_goto_lbl(nm);\n",
-  "    if (G_HAD_ERR) return;\n",
-  "    G_GLBLS[gi].defined = 1;\n",
-  "    ir_lbl(G_GLBLS[gi].lbl);\n",
-  "    parse_stmt();\n",
-  "    return;\n",
-  "  }\n",
-  "\n",
   "  if (consume(S2KW_IF)) {\n",
-  "    int l_else = new_lbl();\n",
-  "    S2Type *ct;\n",
-  "    expect('(', \"expected '(' after if\");\n",
-  "    ct = ty_decay(s2_parse_expr());\n",
-  "    expect(')', \"expected ')' after if condition\");\n",
-  "    ir_emit(IR_JZ, l_else, ty_is_flt(ct) ? ct->kind : 0, 0);\n",
-  "    parse_stmt();\n",
-  "    if (consume(S2KW_ELSE)) {\n",
-  "      int l_end = new_lbl();\n",
+  "    /* A loop reads an `else if` chain, so its length does not use the depth limit */\n",
+  "    int l_end = -1;\n",
+  "    for (;;) {\n",
+  "      int l_else = new_lbl();\n",
+  "      S2Type *ct;\n",
+  "      expect('(', \"expected '(' after if\");\n",
+  "      ct = ty_decay(s2_parse_expr());\n",
+  "      expect(')', \"expected ')' after if condition\");\n",
+  "      ir_emit(IR_JZ, l_else, ty_is_flt(ct) ? ct->kind : 0, 0);\n",
+  "      parse_stmt();\n",
+  "      if (!consume(S2KW_ELSE)) { ir_lbl(l_else); break; }\n",
+  "      if (l_end < 0) l_end = new_lbl();\n",
   "      ir_emit(IR_JMP, l_end, 0, 0);\n",
   "      ir_lbl(l_else);\n",
-  "      parse_stmt();\n",
-  "      ir_lbl(l_end);\n",
-  "    } else {\n",
-  "      ir_lbl(l_else);\n",
+  "      if (!consume(S2KW_IF)) { parse_stmt(); break; }\n",
   "    }\n",
+  "    if (l_end >= 0) ir_lbl(l_end);\n",
   "    return;\n",
   "  }\n",
   "\n",
@@ -71752,6 +72351,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    ir_emit(IR_PUSH, 0, 0, 0);\n",
   "    st = ty_decay(s2_parse_expr());\n",
   "    expect(')', \"expected ')' after switch expression\");\n",
+  "    if (!ty_is_int(st)) s2_die(\"switch needs an integer expression\");\n",
   "    emit_cast_if(st, S2T_LONG);\n",
   "    ir_emit(IR_STORE, TY_LONG, 0, 0);\n",
   "    ir_emit(IR_JMP, l_disp, 0, 0);\n",
@@ -71759,52 +72359,21 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    ir_emit(IR_JMP, cf->break_lbl, 0, 0);\n",
   "    ir_lbl(l_disp);\n",
   "    for (i = 0; i < cf->ncases; i++) {\n",
+  "      s2_i64 cv = cf->case_vals[i];\n",
+  "      /* A label converts to the promoted type of the selector (C99 6.8.4.2), so\n",
+  "       * `case -1:` matches 0xFFFFFFFF for an `unsigned` selector */\n",
+  "      if (st->kind == TY_UINT) cv = (s2_i64)((s2_u64)cv & (s2_u64)0xFFFFFFFFUL);\n",
+  "      else if (ty_size(st) <= 4) cv = (s2_i64)(int)(unsigned int)((s2_u64)cv & (s2_u64)0xFFFFFFFFUL);\n",
   "      ir_emit(IR_LEA_LOCAL, cf->sw_slot, 0, 0);\n",
   "      ir_emit(IR_LOAD, TY_LONG, 0, 0);\n",
   "      ir_emit(IR_PUSH, 0, 0, 0);\n",
-  "      ir_emit(IR_IMM, cf->case_vals[i], 0, 0);\n",
+  "      ir_emit(IR_IMM, cv, 0, 0);\n",
   "      ir_emit(IR_BINOP, S2TK_EQ, TY_LONG, 0);\n",
   "      ir_emit(IR_JNZ, cf->case_lbls[i], 0, 0);\n",
   "    }\n",
   "    if (cf->def_lbl >= 0) ir_emit(IR_JMP, cf->def_lbl, 0, 0);\n",
   "    ir_lbl(cf->break_lbl);\n",
   "    ctrl_pop(cf);\n",
-  "    return;\n",
-  "  }\n",
-  "\n",
-  "  if (consume(S2KW_CASE)) {\n",
-  "    s2_i64 v = parse_const_expr();\n",
-  "    int i = G_NCTRL - 1;\n",
-  "    int cl;\n",
-  "    expect(':', \"expected ':' after case value\");\n",
-  "    while (i >= 0 && !G_CTRL[i].is_switch) i--;\n",
-  "    if (i < 0) { s2_die(\"case outside switch\"); return; }\n",
-  "    cl = new_lbl();\n",
-  "    if (G_CTRL[i].ncases >= G_CTRL[i].ccases) {\n",
-  "      long nc = G_CTRL[i].ccases ? G_CTRL[i].ccases * 2 : 32;\n",
-  "      s2_i64 *nv = (s2_i64 *)s2_realloc(G_CTRL[i].case_vals, nc * (long)sizeof(s2_i64));\n",
-  "      int *nl = nv ? (int *)s2_realloc(G_CTRL[i].case_lbls, nc * (long)sizeof(int)) : NULL;\n",
-  "      if (!nv || !nl) return;\n",
-  "      G_CTRL[i].case_vals = nv;\n",
-  "      G_CTRL[i].case_lbls = nl;\n",
-  "      G_CTRL[i].ccases = nc;\n",
-  "    }\n",
-  "    G_CTRL[i].case_vals[G_CTRL[i].ncases] = v;\n",
-  "    G_CTRL[i].case_lbls[G_CTRL[i].ncases] = cl;\n",
-  "    G_CTRL[i].ncases++;\n",
-  "    ir_lbl(cl);\n",
-  "    parse_stmt();\n",
-  "    return;\n",
-  "  }\n",
-  "\n",
-  "  if (consume(S2KW_DEFAULT)) {\n",
-  "    int i = G_NCTRL - 1;\n",
-  "    expect(':', \"expected ':' after default\");\n",
-  "    while (i >= 0 && !G_CTRL[i].is_switch) i--;\n",
-  "    if (i < 0) { s2_die(\"default outside switch\"); return; }\n",
-  "    G_CTRL[i].def_lbl = new_lbl();\n",
-  "    ir_lbl(G_CTRL[i].def_lbl);\n",
-  "    parse_stmt();\n",
   "    return;\n",
   "  }\n",
   "\n",
@@ -71886,6 +72455,17 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "/* ---- Top-Level Declarations & Function Definitions ----------------------- */\n",
   "\n",
+  "/* 1 if the global `gid` can hold an object. A prototype of the same name comes\n",
+  " * from invalid C, and a later call would jump to the bytes of the variable. */\n",
+  "static int check_global_var(long gid, const char *nm) {\n",
+  "  if (G_HAD_ERR || !G_GLOBS) return 0;\n",
+  "  if (!G_WEAK_DEFS && G_GLOBS[gid].is_func) {\n",
+  "    s2_die2(\"variable name is already a function: \", nm);\n",
+  "    return 0;\n",
+  "  }\n",
+  "  return 1;\n",
+  "}\n",
+  "\n",
   "void parse_translation_unit(void) {\n",
   "  handle_pragmas();\n",
   "  while (tk() != S2TK_EOF && !G_HAD_ERR) {\n",
@@ -71916,12 +72496,18 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        if (!nm) { s2_die(\"expected function name\"); break; }\n",
   "        if (ty_is_agg(dt->base)) { s2_die(\"returning structs/unions by value is not supported\"); break; }\n",
   "        gid = add_global(nm, dt, is_st, 0);\n",
-  "        if (G_HAD_ERR) break;\n",
+  "        if (G_HAD_ERR || !G_GLOBS) break;\n",
   "        if (!G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2) {\n",
   "          s2_die2(\"duplicate function definition: \", nm);\n",
   "          break;\n",
   "        }\n",
-  "        skip_weak = (G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2);\n",
+  "        if (!G_WEAK_DEFS && !G_GLOBS[gid].is_func) {\n",
+  "          s2_die2(\"function name is already a variable: \", nm);\n",
+  "          break;\n",
+  "        }\n",
+  "        /* The program owns a name that it declares as a variable (`int qsort;`) or\n",
+  "         * defines. The runtime function then stays out of the symbol table. */\n",
+  "        skip_weak = (G_WEAK_DEFS && (G_GLOBS[gid].is_defined >= 1 || !G_GLOBS[gid].is_func));\n",
   "        if (G_NFUNCS >= G_CFUNCS) {\n",
   "          long nc = G_CFUNCS ? G_CFUNCS * 2 : 128;\n",
   "          S2Func *npf = (S2Func *)s2_realloc(G_FUNCS, nc * (long)sizeof(S2Func));\n",
@@ -71957,6 +72543,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "        if (np > 0) {\n",
   "          fn->param_offs = (long *)s2_alloc(np * (long)sizeof(long));\n",
   "          fn->param_kinds = (int *)s2_alloc(np * (long)sizeof(int));\n",
+  "        }\n",
+  "        if (G_HAD_ERR || (np > 0 && (!fn->param_offs || !fn->param_kinds))) {\n",
+  "          fn->nparams = 0;\n",
+  "          CUR_FN = NULL;\n",
+  "          break;\n",
   "        }\n",
   "        for (pr = dt->params; pr; pr = pr->next) {\n",
   "          long slot = alloc_local_slot(8, 8);\n",
@@ -72007,16 +72598,19 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "          long gid;\n",
   "          int skip_weak;\n",
   "          long target_off;\n",
-  "          if (dt->kind == TY_ARRAY && dt->arr_len < 0) {\n",
-  "            dt->arr_len = count_array_init_len(dt->base);\n",
-  "            dt->size = dt->arr_len * ty_size(dt->base);\n",
-  "            dt->is_complete = 1;\n",
-  "          }\n",
+  "          long save_rels;\n",
+  "          if (dt->kind == TY_ARRAY && dt->arr_len < 0) dt = complete_array_type(dt, 1);\n",
+  "          if (!dt->is_complete) { s2_die2(\"variable has an incomplete type: \", nm); break; }\n",
   "          gid = add_global(nm, dt, is_st, 0);\n",
-  "          if (G_HAD_ERR || !G_GLOBS) break;\n",
+  "          if (!check_global_var(gid, nm)) break;\n",
+  "          if (!G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2) {\n",
+  "            s2_die2(\"duplicate variable definition: \", nm);\n",
+  "            break;\n",
+  "          }\n",
   "          skip_weak = (G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 1);\n",
   "          buf_align(&G_DATA, ty_align(dt));\n",
   "          target_off = G_DATA.len;\n",
+  "          save_rels = G_NRELS;\n",
   "          buf_zero(&G_DATA, ty_size(dt));\n",
   "          if (!skip_weak) {\n",
   "            G_GLOBS[gid].off = target_off;\n",
@@ -72025,13 +72619,27 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "            G_GLOBS[gid].is_bss = 0;\n",
   "          }\n",
   "          parse_global_init(dt, target_off);\n",
-  "          if (skip_weak) G_DATA.len = target_off;\n",
+  "          if (skip_weak) {\n",
+  "            /* The next object reuses these bytes, so their relocations must go too */\n",
+  "            G_DATA.len = target_off;\n",
+  "            G_NRELS = save_rels;\n",
+  "          }\n",
   "        } else {\n",
-  "          long gid = add_global(nm, dt, is_st, is_ex);\n",
-  "          if (G_HAD_ERR || !G_GLOBS) break;\n",
-  "          if (!is_ex && G_GLOBS[gid].is_defined == 0) {\n",
-  "            G_GLOBS[gid].off = alloc_bss(ty_size(dt), ty_align(dt));\n",
-  "            G_GLOBS[gid].size = ty_size(dt);\n",
+  "          /* A tentative `T a[];` has one element until a later declaration gives\n",
+  "           * the length (C99 6.9.2). The larger size then gets a new place. */\n",
+  "          int is_open = (dt->kind == TY_ARRAY && dt->arr_len < 0);\n",
+  "          long sz = is_open ? ty_size(dt->base) : ty_size(dt);\n",
+  "          long gid;\n",
+  "          if (!is_ex && !is_open && !dt->is_complete) {\n",
+  "            s2_die2(\"variable has an incomplete type: \", nm);\n",
+  "            break;\n",
+  "          }\n",
+  "          gid = add_global(nm, dt, is_st, is_ex);\n",
+  "          if (!check_global_var(gid, nm)) break;\n",
+  "          if (!is_ex && (G_GLOBS[gid].is_defined == 0 ||\n",
+  "                         (G_GLOBS[gid].is_defined == 1 && !G_WEAK_DEFS && G_GLOBS[gid].size < sz))) {\n",
+  "            G_GLOBS[gid].off = alloc_bss(sz, ty_align(dt));\n",
+  "            G_GLOBS[gid].size = sz;\n",
   "            G_GLOBS[gid].is_defined = 1;\n",
   "            G_GLOBS[gid].is_bss = 1;\n",
   "          }\n",
@@ -72428,11 +73036,14 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    x3(0x48, 0x8D, 0xA3); xu32((unsigned long)pop_bytes); /* lea rsp, [rbx + pop_bytes] */\n",
   "  }\n",
   "\n",
-  "  /* Move FP return value from xmm0 into rax */\n",
+  "  /* Move the return value into V0. Both ABIs leave the upper bits of a small integer\n",
+  "   * undefined, so a libc `int` (`strcmp`, `fgetc`) needs a sign extension here. */\n",
   "  if (cs->ret_kind == TY_FLOAT) {\n",
   "    x4(0x66, 0x0F, 0x7E, 0xC0); /* movd eax, xmm0 */\n",
   "  } else if (cs->ret_kind == TY_DOUBLE) {\n",
   "    x1(0x66); x4(0x48, 0x0F, 0x7E, 0xC0); /* movq rax, xmm0 */\n",
+  "  } else if (cs->ret_kind != TY_VOID) {\n",
+  "    x_cast(TY_LONG, cs->ret_kind == TY_BOOL ? TY_UCHAR : cs->ret_kind);\n",
   "  }\n",
   "}\n",
   "\n",
@@ -72792,9 +73403,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    case IR_BF_STORE: {\n",
   "      s2_u64 mask = (o->b >= 64) ? ~((s2_u64)0) : ((((s2_u64)1) << (int)o->b) - (s2_u64)1);\n",
   "      s2_u64 smask = mask << (int)o->a;\n",
+  "      int ext = 64 - (int)o->b;\n",
   "      /* Stack top = addr, rax = val */\n",
   "      x1(0x59); /* pop rcx (addr) */\n",
   "      x3(0x48, 0x89, 0xCA); /* mov rdx, rcx (save addr) */\n",
+  "      x1(0x50); /* push val */\n",
   "      x_imm64_rcx(mask);\n",
   "      x3(0x48, 0x21, 0xC8); /* and rax, mask */\n",
   "      if (o->a > 0) { x4(0x48, 0xC1, 0xE0, (int)o->a); } /* shl rax, bit_off */\n",
@@ -72806,7 +73419,14 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      x1(0x59); /* pop rcx (shifted_val) */\n",
   "      x3(0x48, 0x09, 0xC8); /* or rax, rcx */\n",
   "      x3(0x48, 0x89, 0xD1); /* mov rcx, rdx (addr) */\n",
-  "      x_store((int)o->c);\n",
+  "      /* The unit of a `_Bool` field also holds its neighbours, so store a plain byte */\n",
+  "      x_store(o->c == TY_BOOL ? TY_UCHAR : (int)o->c);\n",
+  "      /* V0 = the value that the field now holds, for `a = s.b = 2` and `++s.b` */\n",
+  "      x1(0x58); /* pop rax (val) */\n",
+  "      if (ext > 0) {\n",
+  "        x4(0x48, 0xC1, 0xE0, ext); /* shl rax, ext */\n",
+  "        x4(0x48, 0xC1, x_is_u((int)o->c) ? 0xE8 : 0xF8, ext); /* shr / sar rax, ext */\n",
+  "      }\n",
   "      break;\n",
   "    }\n",
   "    default: break;\n",
@@ -73516,11 +74136,15 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  pop_bytes = (long)(nargs + (is_ind ? 1 : 0)) * 16L;\n",
   "  a64_set_sp_from(19, pop_bytes);\n",
   "\n",
-  "  /* Carry FP return value back into V0 (w0/x0) as IEEE-754 bits */\n",
+  "  /* Move the return value into V0. FP values become IEEE-754 bits. AAPCS64 leaves the\n",
+  "   * upper bits of a small integer undefined, so a libc `int` (`strcmp`, `fgetc`)\n",
+  "   * needs a sign extension here. */\n",
   "  if (cs->ret_kind == TY_FLOAT) {\n",
   "    a64_w(0x1E260000UL); /* fmov w0, s0 */\n",
   "  } else if (cs->ret_kind == TY_DOUBLE) {\n",
   "    a64_w(0x9E660000UL); /* fmov x0, d0 */\n",
+  "  } else if (cs->ret_kind != TY_VOID) {\n",
+  "    a64_cast(TY_LONG, cs->ret_kind == TY_BOOL ? TY_UCHAR : cs->ret_kind);\n",
   "  }\n",
   "}\n",
   "\n",
@@ -75614,7 +76238,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   " * base/cc/stage2/s2_wasm.c — Clean-Room Stage-2 C99 -> WebAssembly (wasm32)\n",
   " *\n",
   " * Emits standalone WebAssembly 1.0 + saturating-trunc/bulk-memory (.wasm)\n",
-  " * directly from Stage-2's 27-opcode stack-machine IR with zero LLVM/Zig/ld:\n",
+  " * directly from Stage-2's 28-opcode stack-machine IR with zero LLVM/Zig/ld:\n",
   " *\n",
   " *   1. Freestanding Zero-Import Reactor (--target wasm32 --reactor):\n",
   " *      - ZERO imports (100% compatible with ~/spell c-wasm.spell & wasm_vm.c)\n",
@@ -75784,6 +76408,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "static long wm_intern_type(S2WasmMod *m, const unsigned char *sig, long len) {\n",
   "  long i;\n",
+  "  if (G_HAD_ERR) return 0; /* `sig` and an entry can have no bytes after an error */\n",
   "  for (i = 0; i < m->ntypes; i++) {\n",
   "    if (m->types[i].len == len && memcmp(m->types[i].d, sig, (size_t)len) == 0) {\n",
   "      return i;\n",
@@ -76652,8 +77277,12 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    return;\n",
   "  }\n",
   "\n",
+  "  /* After an error the caller drops the module. An early return here leaves its\n",
+  "   * blocks to s2_free_all(). */\n",
+  "  if (G_HAD_ERR) return;\n",
   "  is_start = (unsigned char *)s2_alloc(fn->nops + 1);\n",
   "  fc.lbl_blk = (long *)s2_alloc((fn->nlabels > 0 ? fn->nlabels : 1) * (long)sizeof(long));\n",
+  "  if (G_HAD_ERR || !is_start || !fc.lbl_blk) return;\n",
   "  for (i = 0; i < fn->nlabels; i++) fc.lbl_blk[i] = -1;\n",
   "\n",
   "  is_start[0] = 1;\n",
@@ -76672,6 +77301,8 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  fc.b_start = (long *)s2_alloc(nb * (long)sizeof(long));\n",
   "  fc.b_end   = (long *)s2_alloc(nb * (long)sizeof(long));\n",
   "  fc.b_depth = (long *)s2_alloc(nb * (long)sizeof(long));\n",
+  "  q          = (long *)s2_alloc(nb * (long)sizeof(long));\n",
+  "  if (G_HAD_ERR || !fc.b_start || !fc.b_end || !fc.b_depth || !q) return;\n",
   "\n",
   "  {\n",
   "    long bi = 0;\n",
@@ -76690,7 +77321,6 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  }\n",
   "\n",
   "  /* BFS depth propagation from block 0 */\n",
-  "  q = (long *)s2_alloc(nb * (long)sizeof(long));\n",
   "  fc.b_depth[0] = 0;\n",
   "  q[qt++] = 0;\n",
   "  while (qh < qt) {\n",
@@ -76758,6 +77388,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  if (frame_tot % 16L != 0) frame_tot += (16L - (frame_tot % 16L));\n",
   "  if (frame_tot > 262144L || frame_tot < 0) {\n",
   "    s2_die(\"function stack frame exceeds 256 KiB wasm32 shadow stack\");\n",
+  "    return;\n",
   "  }\n",
   "  s2w_gget(&code, 0);\n",
   "  s2w_lset(&code, W_LOC_FP);\n",
@@ -76868,9 +77499,11 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      buf_b(out, 0xAD); /* i64.extend_i32_u */\n",
   "    } else if (pk == TY_DOUBLE) {\n",
   "      buf_b(out, 0xBD); /* i64.reinterpret_f64 */\n",
-  "    } else if (pk == TY_BOOL) {\n",
+  "    } else if (pk == TY_BOOL || pk == TY_CHAR || pk == TY_UCHAR || pk == TY_SHORT || pk == TY_USHORT) {\n",
+  "      /* The host can pass any i32. Convert it to the C type, so the 8-byte slot\n",
+  "       * holds the same bits as after a call from C. */\n",
   "      buf_b(out, 0xAD); /* i64.extend_i32_u */\n",
-  "      w_canon_tos(out, TY_BOOL);\n",
+  "      w_canon_tos(out, pk);\n",
   "    } else if (w_is_u(pk)) {\n",
   "      buf_b(out, 0xAD); /* i64.extend_i32_u */\n",
   "    } else {\n",
@@ -76912,6 +77545,10 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "  memset(&m, 0, sizeof(m));\n",
   "  for (i = 0; i < 16; i++) { m.wasi_raw_fidx[i] = -1; m.wasi_bridge_fidx[i] = -1; }\n",
+  "\n",
+  "  /* An error from here on belongs to the module and not to the last token */\n",
+  "  G_ERR_FILE = NULL;\n",
+  "  G_ERR_LINE = 0;\n",
   "\n",
   "  collect_imports();\n",
   "  if (G_HAD_ERR) return;\n",
@@ -77001,6 +77638,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  m.fn_widx  = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));\n",
   "  m.fn_tslot = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));\n",
   "  m.tab_widx = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));\n",
+  "  if (G_HAD_ERR || !m.fn_widx || !m.fn_tslot || !m.tab_widx) return;\n",
   "  for (fi = 0; fi < G_NFUNCS; fi++) {\n",
   "    if (G_FUNCS[fi].reachable) {\n",
   "      m.fn_widx[fi] = cur_widx++;\n",
@@ -77016,6 +77654,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  m.exp_fn   = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));\n",
   "  m.exp_widx = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));\n",
   "  m.exp_tidx = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));\n",
+  "  if (G_HAD_ERR || !m.exp_fn || !m.exp_widx || !m.exp_tidx) return;\n",
   "  for (fi = 0; fi < G_NFUNCS; fi++) {\n",
   "    S2Global *g = &G_GLOBS[G_FUNCS[fi].gid];\n",
   "    if (G_FUNCS[fi].reachable && !G_FUNCS[fi].is_rt && !g->is_static && !G_FUNCS[fi].is_vararg &&\n",
@@ -77054,6 +77693,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    /* 5. Patch .data copy with RK_ABS32 relocations */\n",
   "    if (G_DATA.len > 0) {\n",
   "      data_copy = (unsigned char *)s2_alloc(G_DATA.len);\n",
+  "      if (!data_copy || G_HAD_ERR) return;\n",
   "      memcpy(data_copy, G_DATA.d, (size_t)G_DATA.len);\n",
   "      for (ri = 0; ri < G_NRELS; ri++) {\n",
   "        S2Reloc *r = &G_RELS[ri];\n",
@@ -77239,7 +77879,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      }\n",
   "\n",
   "      /* Reachable C functions */\n",
-  "      for (fi = 0; fi < G_NFUNCS; fi++) {\n",
+  "      for (fi = 0; fi < G_NFUNCS && !G_HAD_ERR; fi++) {\n",
   "        if (G_FUNCS[fi].reachable) {\n",
   "          S2Buf fb; buf_init(&fb);\n",
   "          wasm_emit_func_body(&m, &G_FUNCS[fi], &fb);\n",
@@ -77249,7 +77889,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "      }\n",
   "\n",
   "      /* Export wrapper thunks */\n",
-  "      for (i = 0; i < m.nexp; i++) {\n",
+  "      for (i = 0; i < m.nexp && !G_HAD_ERR; i++) {\n",
   "        S2Buf fb;\n",
   "        long efi = m.exp_fn[i];\n",
   "        buf_init(&fb);\n",
@@ -77307,40 +77947,41 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "#endif\n",
   "\n",
   "/* ============================================================================\n",
-  " * base/cc/stage2/s2_wasi_rt.c — Self-Contained C99 WASI Preview 1 Runtime\n",
+  " * base/cc/stage2/s2_wasi_rt.c — Built-in C Runtime for wasm32\n",
   " *\n",
-  " * Embedded as C89 string chunks (<2500 bytes each for -Wpedantic & Stage-1 C89)\n",
-  " * and parsed with G_WEAK_DEFS=1 automatically on `--target wasm32` (non-reactor).\n",
-  " * Dead-code eliminated by collect_imports() BFS so unused functions emit 0 bytes!\n",
+  " * The runtime is C source text in C89 string literals. The compiler parses it\n",
+  " * after the program with `G_WEAK_DEFS=1`, so a definition in the program wins.\n",
+  " * collect_imports() drops each function that the program does not use.\n",
   " *\n",
-  " * Provides:\n",
-  " *   - Power-of-2 free-list malloc / calloc / realloc / free over memory.grow\n",
+  " * `S2_CORE_RT` is pure C with zero imports. A reactor and a WASI command load it.\n",
+  " *   - malloc / calloc / realloc / free (power-of-2 free lists over memory.grow)\n",
   " *   - memcpy / memmove / memset / memcmp / strlen / strcmp / strncmp / strcpy /\n",
-  " *     strncpy / strcat / strchr / strrchr / strstr / atoi / atol / strtol /\n",
-  " *     strtoll / strtoul / strtoull / qsort (O(n log n) heapsort)\n",
-  " *   - vsnprintf / snprintf / sprintf / vfprintf / fprintf / printf / puts /\n",
-  " *     putchar / fputs / fputc\n",
-  " *   - WASI Preview 1 preopen-aware fopen / fclose / fread / fwrite / fseek /\n",
-  " *     ftell / fflush / stdin / stdout / stderr\n",
-  " *   - __s2_wasi_start (args_sizes_get + args_get + preopen scan + main + proc_exit)\n",
+  " *     strncpy / strcat / strchr / strrchr / strstr\n",
+  " *   - vsnprintf / snprintf / sprintf\n",
+  " *   - qsort (O(n log n) heapsort) / atoi / atol / strtol / strtoll / strtoul /\n",
+  " *     strtoull\n",
+  " *\n",
+  " * `S2_WASI_RT` needs WASI Preview 1 imports. Only a WASI command loads it.\n",
+  " *   - exit / abort\n",
+  " *   - fopen (preopen-aware) / fclose / fread / fwrite / fseek / ftell / fflush /\n",
+  " *     fputc / fputs / putchar / puts / stdin / stdout / stderr\n",
+  " *   - vfprintf / fprintf / printf\n",
+  " *   - __s2_wasi_start (arguments, preopen scan, main, proc_exit)\n",
   " * ============================================================================ */\n",
   "\n",
   "\n",
-  "static const char *const S2_WASI_RT_CHUNKS[] = {\n",
-  "  /* Chunk 0: WASI & WASM intrinsic decls + memory/string primitives */\n",
-  "  \"void __wasi_proc_exit(int c);\\n\",\n",
-  "  \"int __wasi_fd_write(int fd, int iovs, int n, int nwr);\\n\",\n",
-  "  \"int __wasi_fd_read(int fd, int iovs, int n, int nrd);\\n\",\n",
-  "  \"int __wasi_fd_close(int fd);\\n\",\n",
-  "  \"int __wasi_fd_seek(int fd, long long off, int w, int noff);\\n\",\n",
-  "  \"int __wasi_path_open(int dfd, int dfl, int p, int pl, int ofl, long long rb, long long ri, int fdfl, int ofd);\\n\",\n",
-  "  \"int __wasi_args_sizes_get(int ac, int bsz);\\n\",\n",
-  "  \"int __wasi_args_get(int av, int buf);\\n\",\n",
-  "  \"int __wasi_fd_prestat_get(int fd, int buf);\\n\",\n",
-  "  \"int __wasi_fd_prestat_dir_name(int fd, int p, int pl);\\n\",\n",
+  "/* Two rules keep the core free of cost and of name conflicts.\n",
+  " *   - The core has no string literal and no initialized object. An unused function\n",
+  " *     goes away, but bytes in `.rodata` and `.data` always reach the module.\n",
+  " *   - A core function calls only `static` helpers with the prefix `_w_`. A program\n",
+  " *     can then define a variable such as `int free;`. */\n",
+  "static const char *const S2_CORE_RT[] = {\n",
+  "  /* The backend gives one opcode for each of these calls */\n",
   "  \"unsigned int __wasm_memory_size(void);\\n\",\n",
   "  \"int __wasm_memory_grow(int d);\\n\",\n",
   "  \"unsigned int __wasm_heap_base(void);\\n\",\n",
+  "\n",
+  "  /* Memory and strings */\n",
   "  \"void *memcpy(void *d, const void *s, unsigned int n) {\\n\",\n",
   "  \"  unsigned char *a = (unsigned char *)d; const unsigned char *b = (const unsigned char *)s;\\n\",\n",
   "  \"  unsigned int i; for (i = 0; i < n; i++) a[i] = b[i]; return d;\\n\",\n",
@@ -77361,14 +78002,16 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  \"  unsigned int i; for (i = 0; i < n; i++) if (p[i] != q[i]) return (int)p[i] - (int)q[i];\\n\",\n",
   "  \"  return 0;\\n\",\n",
   "  \"}\\n\",\n",
-  "  \"unsigned int strlen(const char *s) { unsigned int n = 0; while (s[n]) n++; return n; }\\n\",\n",
+  "  \"static unsigned int _w_slen(const char *s) { unsigned int n = 0U; while (s[n]) n++; return n; }\\n\",\n",
+  "  \"static int _w_sncmp(const char *a, const char *b, unsigned int n) {\\n\",\n",
+  "  \"  while (n > 0U && *a && *a == *b) { a++; b++; n--; }\\n\",\n",
+  "  \"  if (n == 0U) return 0; return (int)(unsigned char)*a - (int)(unsigned char)*b;\\n\",\n",
+  "  \"}\\n\",\n",
+  "  \"unsigned int strlen(const char *s) { return _w_slen(s); }\\n\",\n",
   "  \"int strcmp(const char *a, const char *b) {\\n\",\n",
   "  \"  while (*a && *a == *b) { a++; b++; } return (int)(unsigned char)*a - (int)(unsigned char)*b;\\n\",\n",
   "  \"}\\n\",\n",
-  "  \"int strncmp(const char *a, const char *b, unsigned int n) {\\n\",\n",
-  "  \"  while (n > 0 && *a && *a == *b) { a++; b++; n--; }\\n\",\n",
-  "  \"  if (n == 0) return 0; return (int)(unsigned char)*a - (int)(unsigned char)*b;\\n\",\n",
-  "  \"}\\n\",\n",
+  "  \"int strncmp(const char *a, const char *b, unsigned int n) { return _w_sncmp(a, b, n); }\\n\",\n",
   "  \"char *strcpy(char *d, const char *s) { char *r = d; while ((*d++ = *s++) != 0) {} return r; }\\n\",\n",
   "  \"char *strncpy(char *d, const char *s, unsigned int n) {\\n\",\n",
   "  \"  unsigned int i = 0; while (i < n && s[i]) { d[i] = s[i]; i++; }\\n\",\n",
@@ -77383,21 +78026,34 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  \"  for (; ; s++) { if ((unsigned char)*s == (unsigned char)c) last = s; if (!*s) return (char *)last; }\\n\",\n",
   "  \"}\\n\",\n",
   "  \"char *strstr(const char *h, const char *n) {\\n\",\n",
-  "  \"  unsigned int nl = strlen(n); if (!nl) return (char *)h;\\n\",\n",
-  "  \"  for (; *h; h++) { if (*h == *n && strncmp(h, n, nl) == 0) return (char *)h; }\\n\",\n",
+  "  \"  unsigned int nl = _w_slen(n); if (!nl) return (char *)h;\\n\",\n",
+  "  \"  for (; *h; h++) { if (*h == *n && _w_sncmp(h, n, nl) == 0) return (char *)h; }\\n\",\n",
   "  \"  return (char *)0;\\n\",\n",
   "  \"}\\n\",\n",
   "\n",
-  "  /* Chunk 1: Power-of-2 free-list allocator over memory.grow */\n",
-  "  \"static unsigned int _w_heap_cur = 0;\\n\",\n",
+  "  /* Heap. A program that defines `malloc` owns the heap. The runtime then takes\n",
+  "   * memory from that `malloc` only. It gives no `free` and no `realloc`, because\n",
+  "   * they read the block header of the runtime allocator. */\n",
+  "  \"#ifdef _S2_PROG_MALLOC\\n\",\n",
+  "  \"void *malloc(unsigned int n);\\n\",\n",
+  "  \"static void *_w_malloc(unsigned int n) { return malloc(n); }\\n\",\n",
+  "  \"#ifdef _S2_PROG_FREE\\n\",\n",
+  "  \"void free(void *ptr);\\n\",\n",
+  "  \"static void _w_free(void *ptr) { free(ptr); }\\n\",\n",
+  "  \"#else\\n\",\n",
+  "  \"static void _w_free(void *ptr) { (void)ptr; }\\n\",\n",
+  "  \"#endif\\n\",\n",
+  "  \"#else\\n\",\n",
+  "  \"static unsigned int _w_heap_cur;\\n\",\n",
   "  \"static unsigned int _w_flist[28];\\n\",\n",
   "  \"static int _w_sz_class(unsigned int n) {\\n\",\n",
   "  \"  int c = 0; unsigned int b = 16U;\\n\",\n",
   "  \"  while (c < 27 && b < n) { b <<= 1; c++; }\\n\",\n",
   "  \"  return c;\\n\",\n",
   "  \"}\\n\",\n",
+  "  /* Grow by 16 pages, or by the exact need when the memory limit is near */\n",
   "  \"static unsigned int _w_sbrk(unsigned int n) {\\n\",\n",
-  "  \"  unsigned int base, end, cur_bytes, need_pages;\\n\",\n",
+  "  \"  unsigned int base, end, cur_bytes, need;\\n\",\n",
   "  \"  if (!_w_heap_cur) _w_heap_cur = __wasm_heap_base();\\n\",\n",
   "  \"  if (_w_heap_cur > 0xFFFFFFF0U) return 0U;\\n\",\n",
   "  \"  base = (_w_heap_cur + 15U) & ~15U;\\n\",\n",
@@ -77405,14 +78061,13 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  \"  if (end < base) return 0U;\\n\",\n",
   "  \"  cur_bytes = __wasm_memory_size() << 16;\\n\",\n",
   "  \"  if (end > cur_bytes) {\\n\",\n",
-  "  \"    need_pages = ((end - cur_bytes) + 65535U) >> 16;\\n\",\n",
-  "  \"    if (need_pages < 16U) need_pages = 16U;\\n\",\n",
-  "  \"    if (__wasm_memory_grow((int)need_pages) < 0) return 0U;\\n\",\n",
+  "  \"    need = ((end - cur_bytes) + 65535U) >> 16;\\n\",\n",
+  "  \"    if ((need >= 16U || __wasm_memory_grow(16) < 0) && __wasm_memory_grow((int)need) < 0) return 0U;\\n\",\n",
   "  \"  }\\n\",\n",
   "  \"  _w_heap_cur = end;\\n\",\n",
   "  \"  return base;\\n\",\n",
   "  \"}\\n\",\n",
-  "  \"void *malloc(unsigned int n) {\\n\",\n",
+  "  \"static void *_w_malloc(unsigned int n) {\\n\",\n",
   "  \"  int c; unsigned int bsz, p;\\n\",\n",
   "  \"  if (n > 0x7FFFFFF0U) return (void *)0;\\n\",\n",
   "  \"  if (n == 0U) n = 1U;\\n\",\n",
@@ -77432,7 +78087,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  \"  *(unsigned int *)(p + 8U) = (unsigned int)c;\\n\",\n",
   "  \"  return (void *)(p + 16U);\\n\",\n",
   "  \"}\\n\",\n",
-  "  \"void free(void *ptr) {\\n\",\n",
+  "  \"static void _w_free(void *ptr) {\\n\",\n",
   "  \"  unsigned int p, c;\\n\",\n",
   "  \"  if (!ptr) return;\\n\",\n",
   "  \"  p = (unsigned int)ptr - 16U;\\n\",\n",
@@ -77442,38 +78097,261 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  \"    _w_flist[c] = p;\\n\",\n",
   "  \"  }\\n\",\n",
   "  \"}\\n\",\n",
-  "  \"void *calloc(unsigned int cnt, unsigned int sz) {\\n\",\n",
-  "  \"  unsigned int tot; void *p;\\n\",\n",
-  "  \"  if (cnt > 0U && sz > 0x7FFFFFFFU / cnt) return (void *)0;\\n\",\n",
-  "  \"  tot = cnt * sz;\\n\",\n",
-  "  \"  p = malloc(tot);\\n\",\n",
-  "  \"  if (p && tot > 0U) memset(p, 0, tot);\\n\",\n",
-  "  \"  return p;\\n\",\n",
-  "  \"}\\n\",\n",
+  "  \"void *malloc(unsigned int n) { return _w_malloc(n); }\\n\",\n",
+  "  \"void free(void *ptr) { _w_free(ptr); }\\n\",\n",
   "  \"void *realloc(void *ptr, unsigned int n) {\\n\",\n",
-  "  \"  unsigned int p, cap, old; void *q;\\n\",\n",
-  "  \"  if (!ptr) return malloc(n);\\n\",\n",
-  "  \"  if (n == 0U) { free(ptr); return (void *)0; }\\n\",\n",
+  "  \"  unsigned int p, cap, old, i; unsigned char *q;\\n\",\n",
+  "  \"  if (!ptr) return _w_malloc(n);\\n\",\n",
+  "  \"  if (n == 0U) { _w_free(ptr); return (void *)0; }\\n\",\n",
   "  \"  p = (unsigned int)ptr - 16U;\\n\",\n",
   "  \"  cap = *(unsigned int *)p;\\n\",\n",
   "  \"  old = *(unsigned int *)(p + 4U);\\n\",\n",
   "  \"  if (n <= cap) { *(unsigned int *)(p + 4U) = n; return ptr; }\\n\",\n",
-  "  \"  q = malloc(n);\\n\",\n",
+  "  \"  q = (unsigned char *)_w_malloc(n);\\n\",\n",
   "  \"  if (!q) return (void *)0;\\n\",\n",
-  "  \"  memcpy(q, ptr, old < n ? old : n);\\n\",\n",
-  "  \"  free(ptr);\\n\",\n",
+  "  \"  for (i = 0U; i < old; i++) q[i] = ((unsigned char *)ptr)[i];\\n\",\n",
+  "  \"  _w_free(ptr);\\n\",\n",
   "  \"  return q;\\n\",\n",
   "  \"}\\n\",\n",
+  "  \"#endif\\n\",\n",
+  "  \"static void *_w_zalloc(unsigned int n) {\\n\",\n",
+  "  \"  unsigned char *p = (unsigned char *)_w_malloc(n); unsigned int i;\\n\",\n",
+  "  \"  if (p) for (i = 0U; i < n; i++) p[i] = 0;\\n\",\n",
+  "  \"  return p;\\n\",\n",
+  "  \"}\\n\",\n",
+  "  \"void *calloc(unsigned int cnt, unsigned int sz) {\\n\",\n",
+  "  \"  if (cnt > 0U && sz > 0x7FFFFFFFU / cnt) return (void *)0;\\n\",\n",
+  "  \"  return _w_zalloc(cnt * sz);\\n\",\n",
+  "  \"}\\n\",\n",
+  "\n",
+  "  /* Format output. `%e` and `%g` print like `%f`. A value of 1e18 or more prints with\n",
+  "   * an exponent. Digits come from double arithmetic, so a long precision is inexact. */\n",
+  "  \"static void _w_putch(char *b, unsigned int sz, unsigned int *pos, int ch) {\\n\",\n",
+  "  \"  if (b && sz > 0U && *pos < sz - 1U) b[*pos] = (char)ch;\\n\",\n",
+  "  \"  (*pos)++;\\n\",\n",
+  "  \"}\\n\",\n",
+  "  \"static void _w_putstr(char *b, unsigned int sz, unsigned int *pos, const char *s, int n, int w, int left, int padc) {\\n\",\n",
+  "  \"  int pad = w > n ? w - n : 0, i;\\n\",\n",
+  "  \"  if (!left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, padc);\\n\",\n",
+  "  \"  for (i = 0; i < n; i++) _w_putch(b, sz, pos, (unsigned char)s[i]);\\n\",\n",
+  "  \"  if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\\n\",\n",
+  "  \"}\\n\",\n",
+  "  /* `pfx` is 0, or 'x' or 'X' for a hex prefix, or '0' for a leading octal zero */\n",
+  "  \"static void _w_fmtu(char *b, unsigned int sz, unsigned int *pos, unsigned long long v, unsigned int base, int up, int signch, int w, int left, int zpad, int prec, int pfx) {\\n\",\n",
+  "  \"  char tmp[64]; int n = 0, i, zprec, tot, pad;\\n\",\n",
+  "  \"  if (v == 0ULL) { if (prec != 0) tmp[n++] = '0'; }\\n\",\n",
+  "  \"  while (v > 0ULL) {\\n\",\n",
+  "  \"    int d = (int)(v % (unsigned long long)base);\\n\",\n",
+  "  \"    tmp[n++] = (char)(d < 10 ? '0' + d : (up ? 'A' : 'a') + d - 10);\\n\",\n",
+  "  \"    v /= (unsigned long long)base;\\n\",\n",
+  "  \"  }\\n\",\n",
+  "  \"  zprec = (prec > n) ? (prec - n) : 0;\\n\",\n",
+  "  \"  if (pfx == '0') { if (zprec == 0 && (n == 0 || tmp[n - 1] != '0')) zprec = 1; pfx = 0; }\\n\",\n",
+  "  \"  if (prec >= 0) zpad = 0;\\n\",\n",
+  "  \"  tot = n + zprec + (pfx ? 2 : 0) + (signch ? 1 : 0); pad = w > tot ? w - tot : 0;\\n\",\n",
+  "  \"  if (!left && !zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\\n\",\n",
+  "  \"  if (signch) _w_putch(b, sz, pos, signch);\\n\",\n",
+  "  \"  if (pfx) { _w_putch(b, sz, pos, '0'); _w_putch(b, sz, pos, pfx); }\\n\",\n",
+  "  \"  if (!left && zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, '0');\\n\",\n",
+  "  \"  for (i = 0; i < zprec; i++) _w_putch(b, sz, pos, '0');\\n\",\n",
+  "  \"  for (i = n - 1; i >= 0; i--) _w_putch(b, sz, pos, tmp[i]);\\n\",\n",
+  "  \"  if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\\n\",\n",
+  "  \"}\\n\",\n",
+  "  \"static void _w_fmtf(char *b, unsigned int sz, unsigned int *pos, double d, int prec, int w, int left, int zpad, int signch) {\\n\",\n",
+  "  \"  char tmp[128]; int neg = 0, n = 0, i, pfx = 0;\\n\",\n",
+  "  \"  if (d != d) { tmp[0] = 'n'; tmp[1] = 'a'; tmp[2] = 'n'; _w_putstr(b, sz, pos, tmp, 3, w, left, ' '); return; }\\n\",\n",
+  "  \"  if (d < 0.0 || (d == 0.0 && 1.0 / d < 0.0)) { neg = 1; d = -d; signch = '-'; }\\n\",\n",
+  "  \"  if ((d - d) != 0.0) {\\n\",\n",
+  "  \"    if (signch) tmp[n++] = (char)signch;\\n\",\n",
+  "  \"    tmp[n++] = 'i'; tmp[n++] = 'n'; tmp[n++] = 'f';\\n\",\n",
+  "  \"    _w_putstr(b, sz, pos, tmp, n, w, left, ' ');\\n\",\n",
+  "  \"    return;\\n\",\n",
+  "  \"  }\\n\",\n",
+  "  \"  if (prec < 0) prec = 6;\\n\",\n",
+  "  \"  if (prec > 18) prec = 18;\\n\",\n",
+  "  \"  if (d >= 1.0e18) {\\n\",\n",
+  "  \"    int exp10 = 0; double m = d;\\n\",\n",
+  "  \"    while (m >= 10.0) { m *= 0.1; exp10++; }\\n\",\n",
+  "  \"    _w_fmtf(b, sz, pos, neg ? -m : m, prec > 6 ? 6 : prec, 0, 0, 0, signch);\\n\",\n",
+  "  \"    _w_putch(b, sz, pos, 'e'); _w_putch(b, sz, pos, '+');\\n\",\n",
+  "  \"    _w_fmtu(b, sz, pos, (unsigned long long)exp10, 10U, 0, 0, 2, 0, 1, -1, 0);\\n\",\n",
+  "  \"    return;\\n\",\n",
+  "  \"  }\\n\",\n",
+  "  \"  { double frac, half = 0.5; unsigned long long ip;\\n\",\n",
+  "  \"    for (i = 0; i < prec; i++) half *= 0.1;\\n\",\n",
+  "  \"    d += half;\\n\",\n",
+  "  \"    ip = (unsigned long long)d;\\n\",\n",
+  "  \"    frac = d - (double)ip;\\n\",\n",
+  "  \"    { char ib[32]; int in = 0;\\n\",\n",
+  "  \"      if (ip == 0ULL) ib[in++] = '0'; else { while (ip > 0ULL) { ib[in++] = (char)('0' + (ip % 10ULL)); ip /= 10ULL; } }\\n\",\n",
+  "  \"      for (i = in - 1; i >= 0; i--) tmp[n++] = ib[i];\\n\",\n",
+  "  \"    }\\n\",\n",
+  "  \"    if (prec > 0) {\\n\",\n",
+  "  \"      tmp[n++] = '.';\\n\",\n",
+  "  \"      for (i = 0; i < prec; i++) {\\n\",\n",
+  "  \"        int dig;\\n\",\n",
+  "  \"        frac *= 10.0;\\n\",\n",
+  "  \"        dig = (int)frac; if (dig < 0) dig = 0; if (dig > 9) dig = 9;\\n\",\n",
+  "  \"        tmp[n++] = (char)('0' + dig);\\n\",\n",
+  "  \"        frac -= (double)dig;\\n\",\n",
+  "  \"      }\\n\",\n",
+  "  \"    }\\n\",\n",
+  "  \"  }\\n\",\n",
+  "  \"  pfx = signch ? 1 : 0;\\n\",\n",
+  "  \"  { int pad = w > (n + pfx) ? w - (n + pfx) : 0;\\n\",\n",
+  "  \"    if (!left && !zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\\n\",\n",
+  "  \"    if (signch) _w_putch(b, sz, pos, signch);\\n\",\n",
+  "  \"    if (!left && zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, '0');\\n\",\n",
+  "  \"    for (i = 0; i < n; i++) _w_putch(b, sz, pos, (unsigned char)tmp[i]);\\n\",\n",
+  "  \"    if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\\n\",\n",
+  "  \"  }\\n\",\n",
+  "  \"}\\n\",\n",
+  "  \"static int _w_vfmt(char *buf, unsigned int sz, const char *fmt, char *ap) {\\n\",\n",
+  "  \"  unsigned int pos = 0U;\\n\",\n",
+  "  \"  while (*fmt) {\\n\",\n",
+  "  \"    int left = 0, zpad = 0, plus = 0, sp = 0, alt = 0, w = 0, prec = -1, lcnt = 0, hcnt = 0;\\n\",\n",
+  "  \"    if (*fmt != '%') { _w_putch(buf, sz, &pos, (unsigned char)*fmt++); continue; }\\n\",\n",
+  "  \"    fmt++;\\n\",\n",
+  "  \"    while (*fmt == '-' || *fmt == '+' || *fmt == ' ' || *fmt == '#' || *fmt == '0') {\\n\",\n",
+  "  \"      if (*fmt == '-') left = 1; else if (*fmt == '0') zpad = 1;\\n\",\n",
+  "  \"      else if (*fmt == '+') plus = 1; else if (*fmt == ' ') sp = 1; else if (*fmt == '#') alt = 1;\\n\",\n",
+  "  \"      fmt++;\\n\",\n",
+  "  \"    }\\n\",\n",
+  "  \"    if (*fmt == '*') { w = __builtin_va_arg(ap, int); if (w < 0) { left = 1; w = -w; } fmt++; }\\n\",\n",
+  "  \"    else { while (*fmt >= '0' && *fmt <= '9') { w = w * 10 + (*fmt - '0'); fmt++; } }\\n\",\n",
+  "  \"    if (*fmt == '.') {\\n\",\n",
+  "  \"      fmt++; prec = 0;\\n\",\n",
+  "  \"      if (*fmt == '*') { prec = __builtin_va_arg(ap, int); if (prec < 0) prec = -1; fmt++; }\\n\",\n",
+  "  \"      else { while (*fmt >= '0' && *fmt <= '9') { prec = prec * 10 + (*fmt - '0'); fmt++; } }\\n\",\n",
+  "  \"    }\\n\",\n",
+  "  \"    while (*fmt == 'l' || *fmt == 'z' || *fmt == 'h' || *fmt == 'j' || *fmt == 't' || *fmt == 'L') {\\n\",\n",
+  "  \"      if (*fmt == 'l') lcnt++; else if (*fmt == 'j') lcnt = 2; else if (*fmt == 'h') hcnt++;\\n\",\n",
+  "  \"      fmt++;\\n\",\n",
+  "  \"    }\\n\",\n",
+  "  \"    if (!*fmt) break;\\n\",\n",
+  "  \"    if (*fmt == '%') { _w_putch(buf, sz, &pos, '%'); }\\n\",\n",
+  "  \"    else if (*fmt == 'c') { char c = (char)__builtin_va_arg(ap, int); _w_putstr(buf, sz, &pos, &c, 1, w, left, ' '); }\\n\",\n",
+  "  \"    else if (*fmt == 's') {\\n\",\n",
+  "  \"      const char *s = __builtin_va_arg(ap, const char *); int sl = 0; char nb[8];\\n\",\n",
+  "  \"      if (!s) { nb[0] = '('; nb[1] = 'n'; nb[2] = 'u'; nb[3] = 'l'; nb[4] = 'l'; nb[5] = ')'; nb[6] = 0; s = nb; }\\n\",\n",
+  "  \"      while (s[sl] && (prec < 0 || sl < prec)) sl++;\\n\",\n",
+  "  \"      _w_putstr(buf, sz, &pos, s, sl, w, left, ' ');\\n\",\n",
+  "  \"    } else if (*fmt == 'd' || *fmt == 'i') {\\n\",\n",
+  "  \"      long long v = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, long long) : (long long)__builtin_va_arg(ap, int);\\n\",\n",
+  "  \"      unsigned long long uv; int sch;\\n\",\n",
+  "  \"      if (hcnt >= 2) v = (long long)(signed char)v; else if (hcnt == 1) v = (long long)(short)v;\\n\",\n",
+  "  \"      uv = (v < 0LL) ? (unsigned long long)(0LL - v) : (unsigned long long)v;\\n\",\n",
+  "  \"      sch = (v < 0LL) ? '-' : (plus ? '+' : (sp ? ' ' : 0));\\n\",\n",
+  "  \"      _w_fmtu(buf, sz, &pos, uv, 10U, 0, sch, w, left, zpad, prec, 0);\\n\",\n",
+  "  \"    } else if (*fmt == 'u' || *fmt == 'x' || *fmt == 'X' || *fmt == 'o') {\\n\",\n",
+  "  \"      unsigned long long uv = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, unsigned long long) : (unsigned long long)__builtin_va_arg(ap, unsigned int);\\n\",\n",
+  "  \"      unsigned int bs = (*fmt == 'u') ? 10U : (*fmt == 'o' ? 8U : 16U); int pfx = 0;\\n\",\n",
+  "  \"      if (hcnt >= 2) uv = (unsigned long long)(unsigned char)uv; else if (hcnt == 1) uv = (unsigned long long)(unsigned short)uv;\\n\",\n",
+  "  \"      if (alt && bs == 8U) pfx = '0'; else if (alt && bs == 16U && uv != 0ULL) pfx = *fmt;\\n\",\n",
+  "  \"      _w_fmtu(buf, sz, &pos, uv, bs, *fmt == 'X', 0, w, left, zpad, prec, pfx);\\n\",\n",
+  "  \"    } else if (*fmt == 'p') {\\n\",\n",
+  "  \"      unsigned long long uv = (unsigned long long)__builtin_va_arg(ap, unsigned int);\\n\",\n",
+  "  \"      _w_fmtu(buf, sz, &pos, uv, 16U, 0, 0, w, left, 0, -1, 'x');\\n\",\n",
+  "  \"    } else if (*fmt == 'f' || *fmt == 'F' || *fmt == 'g' || *fmt == 'G' || *fmt == 'e' || *fmt == 'E') {\\n\",\n",
+  "  \"      double dv = __builtin_va_arg(ap, double);\\n\",\n",
+  "  \"      _w_fmtf(buf, sz, &pos, dv, prec, w, left, zpad, plus ? '+' : (sp ? ' ' : 0));\\n\",\n",
+  "  \"    } else { _w_putch(buf, sz, &pos, '%'); _w_putch(buf, sz, &pos, (unsigned char)*fmt); }\\n\",\n",
+  "  \"    fmt++;\\n\",\n",
+  "  \"  }\\n\",\n",
+  "  \"  if (buf && sz > 0U) buf[pos < sz ? pos : sz - 1U] = 0;\\n\",\n",
+  "  \"  return (int)pos;\\n\",\n",
+  "  \"}\\n\",\n",
+  "  \"int vsnprintf(char *b, unsigned int sz, const char *fmt, char *ap) { return _w_vfmt(b, sz, fmt, ap); }\\n\",\n",
+  "  \"int snprintf(char *b, unsigned int sz, const char *fmt, ...) {\\n\",\n",
+  "  \"  char *ap; int n; __builtin_va_start(ap, fmt); n = _w_vfmt(b, sz, fmt, ap); return n;\\n\",\n",
+  "  \"}\\n\",\n",
+  "  \"int sprintf(char *b, const char *fmt, ...) {\\n\",\n",
+  "  \"  char *ap; int n; __builtin_va_start(ap, fmt); n = _w_vfmt(b, 0x7FFFFFFFU, fmt, ap); return n;\\n\",\n",
+  "  \"}\\n\",\n",
+  "\n",
+  "  /* Sort and numbers */\n",
+  "  \"static void _w_swap(unsigned char *a, unsigned char *b, unsigned int sz) {\\n\",\n",
+  "  \"  unsigned int i; for (i = 0U; i < sz; i++) { unsigned char t = a[i]; a[i] = b[i]; b[i] = t; }\\n\",\n",
+  "  \"}\\n\",\n",
+  "  \"static void _w_sift(unsigned char *p, unsigned int root, unsigned int end, unsigned int sz, int (*cmp)(const void *, const void *)) {\\n\",\n",
+  "  \"  while (root * 2U + 1U < end) {\\n\",\n",
+  "  \"    unsigned int ch = root * 2U + 1U, sw = root;\\n\",\n",
+  "  \"    if (cmp(p + sw * sz, p + ch * sz) < 0) sw = ch;\\n\",\n",
+  "  \"    if (ch + 1U < end && cmp(p + sw * sz, p + (ch + 1U) * sz) < 0) sw = ch + 1U;\\n\",\n",
+  "  \"    if (sw == root) return;\\n\",\n",
+  "  \"    _w_swap(p + root * sz, p + sw * sz, sz); root = sw;\\n\",\n",
+  "  \"  }\\n\",\n",
+  "  \"}\\n\",\n",
+  "  \"void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\\n\",\n",
+  "  \"  unsigned char *p = (unsigned char *)base; unsigned int i;\\n\",\n",
+  "  \"  if (nm < 2U || sz == 0U) return;\\n\",\n",
+  "  \"  for (i = nm / 2U; i > 0U; i--) _w_sift(p, i - 1U, nm, sz, cmp);\\n\",\n",
+  "  \"  for (i = nm - 1U; i > 0U; i--) { _w_swap(p, p + i * sz, sz); _w_sift(p, 0U, i, sz, cmp); }\\n\",\n",
+  "  \"}\\n\",\n",
+  "  \"static int _w_digit(int c) {\\n\",\n",
+  "  \"  if (c >= '0' && c <= '9') return c - '0';\\n\",\n",
+  "  \"  if (c >= 'a' && c <= 'z') return c - 'a' + 10;\\n\",\n",
+  "  \"  if (c >= 'A' && c <= 'Z') return c - 'A' + 10;\\n\",\n",
+  "  \"  return 99;\\n\",\n",
+  "  \"}\\n\",\n",
+  "  /* Magnitude of the number at `s`. `*neg` is its sign, `*ovf` is 1 above 64 bits. */\n",
+  "  \"static unsigned long long _w_strtou(const char *s, char **ep, int base, int *neg, int *ovf) {\\n\",\n",
+  "  \"  const char *orig = s; int any = 0, d; unsigned long long acc = 0ULL;\\n\",\n",
+  "  \"  *neg = 0; *ovf = 0;\\n\",\n",
+  "  \"  if (base < 0 || base == 1 || base > 36) { if (ep) *ep = (char *)orig; return 0ULL; }\\n\",\n",
+  "  \"  while (*s == ' ' || (*s >= '\\\\t' && *s <= '\\\\r')) s++;\\n\",\n",
+  "  \"  if (*s == '-') { *neg = 1; s++; } else if (*s == '+') s++;\\n\",\n",
+  "  \"  if ((base == 0 || base == 16) && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') && _w_digit(s[2]) < 16) { base = 16; s += 2; }\\n\",\n",
+  "  \"  if (base == 0) base = (s[0] == '0') ? 8 : 10;\\n\",\n",
+  "  \"  for (; (d = _w_digit(*s)) < base; s++) {\\n\",\n",
+  "  \"    if (acc > (0xFFFFFFFFFFFFFFFFULL - (unsigned long long)d) / (unsigned long long)base) *ovf = 1;\\n\",\n",
+  "  \"    else acc = acc * (unsigned long long)base + (unsigned long long)d;\\n\",\n",
+  "  \"    any = 1;\\n\",\n",
+  "  \"  }\\n\",\n",
+  "  \"  if (ep) *ep = (char *)(any ? s : orig);\\n\",\n",
+  "  \"  return acc;\\n\",\n",
+  "  \"}\\n\",\n",
+  "  /* An out-of-range number gives the nearest limit of the result type (C99 7.20.1.4) */\n",
+  "  \"static long long _w_strtos(const char *s, char **ep, int base, unsigned long long max) {\\n\",\n",
+  "  \"  int neg, ovf; unsigned long long v = _w_strtou(s, ep, base, &neg, &ovf);\\n\",\n",
+  "  \"  if (ovf || v > max) return neg ? -(long long)max - 1LL : (long long)max;\\n\",\n",
+  "  \"  return neg ? -(long long)v : (long long)v;\\n\",\n",
+  "  \"}\\n\",\n",
+  "  \"static unsigned long long _w_strtoz(const char *s, char **ep, int base, unsigned long long max) {\\n\",\n",
+  "  \"  int neg, ovf; unsigned long long v = _w_strtou(s, ep, base, &neg, &ovf);\\n\",\n",
+  "  \"  if (ovf || v > max) return max;\\n\",\n",
+  "  \"  return neg ? 0ULL - v : v;\\n\",\n",
+  "  \"}\\n\",\n",
+  "  \"#define _W_LMAX (sizeof(long) == 4 ? 0x7FFFFFFFULL : 0x7FFFFFFFFFFFFFFFULL)\\n\",\n",
+  "  \"long long strtoll(const char *s, char **ep, int b) { return _w_strtos(s, ep, b, 0x7FFFFFFFFFFFFFFFULL); }\\n\",\n",
+  "  \"long strtol(const char *s, char **ep, int b) { return (long)_w_strtos(s, ep, b, _W_LMAX); }\\n\",\n",
+  "  \"unsigned long long strtoull(const char *s, char **ep, int b) { return _w_strtoz(s, ep, b, 0xFFFFFFFFFFFFFFFFULL); }\\n\",\n",
+  "  \"unsigned long strtoul(const char *s, char **ep, int b) { return (unsigned long)_w_strtoz(s, ep, b, _W_LMAX * 2ULL + 1ULL); }\\n\",\n",
+  "  \"int atoi(const char *s) { return (int)_w_strtos(s, (char **)0, 10, 0x7FFFFFFFULL); }\\n\",\n",
+  "  \"long atol(const char *s) { return (long)_w_strtos(s, (char **)0, 10, _W_LMAX); }\\n\",\n",
+  "  NULL\n",
+  "};\n",
+  "\n",
+  "static const char *const S2_WASI_RT[] = {\n",
+  "  /* WASI Preview 1 imports. A pointer travels as an `int`. */\n",
+  "  \"void __wasi_proc_exit(int c);\\n\",\n",
+  "  \"int __wasi_fd_write(int fd, int iovs, int n, int nwr);\\n\",\n",
+  "  \"int __wasi_fd_read(int fd, int iovs, int n, int nrd);\\n\",\n",
+  "  \"int __wasi_fd_close(int fd);\\n\",\n",
+  "  \"int __wasi_fd_seek(int fd, long long off, int w, int noff);\\n\",\n",
+  "  \"int __wasi_path_open(int dfd, int dfl, int p, int pl, int ofl, long long rb, long long ri, int fdfl, int ofd);\\n\",\n",
+  "  \"int __wasi_args_sizes_get(int ac, int bsz);\\n\",\n",
+  "  \"int __wasi_args_get(int av, int buf);\\n\",\n",
+  "  \"int __wasi_fd_prestat_get(int fd, int buf);\\n\",\n",
+  "  \"int __wasi_fd_prestat_dir_name(int fd, int p, int pl);\\n\",\n",
   "  \"void exit(int c) { __wasi_proc_exit(c); }\\n\",\n",
   "  \"void abort(void) { __wasi_proc_exit(134); }\\n\",\n",
   "\n",
-  "  /* Chunk 2: WASI file I/O (preopen scan + fopen/fread/fwrite/fseek/ftell/fclose) */\n",
-  "  \"#ifndef _S2_STDIO_H\\n\",\n",
+  "  /* Files. This layout is the same as `FILE` in <stdio.h>. */\n",
   "  \"struct _s2_file {\\n\",\n",
   "  \"  int fd, flags, eof, err, has_unget, unget_ch;\\n\",\n",
   "  \"  unsigned char buf[4096]; int pos, len;\\n\",\n",
   "  \"};\\n\",\n",
-  "  \"#endif\\n\",\n",
   "  \"static struct _s2_file _w_f0 = { 0, 1, 0, 0, 0, 0, {0}, 0, 0 };\\n\",\n",
   "  \"static struct _s2_file _w_f1 = { 1, 2, 0, 0, 0, 0, {0}, 0, 0 };\\n\",\n",
   "  \"static struct _s2_file _w_f2 = { 2, 2, 0, 0, 0, 0, {0}, 0, 0 };\\n\",\n",
@@ -77521,17 +78399,17 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  \"  _w_init_preopens();\\n\",\n",
   "  \"  for (i = 0; i < _w_npre; i++) {\\n\",\n",
   "  \"    const char *pp = _w_pre_path[i];\\n\",\n",
-  "  \"    int pl = (int)strlen(pp);\\n\",\n",
+  "  \"    int pl = (int)_w_slen(pp);\\n\",\n",
   "  \"    if (path[0] == '/') {\\n\",\n",
   "  \"      if (pl == 1 && pp[0] == '/') {\\n\",\n",
   "  \"        if (pl > best_len) { best_len = pl; best_fd = _w_pre_fd[i]; rel = path + 1; }\\n\",\n",
-  "  \"      } else if (strncmp(path, pp, (unsigned int)pl) == 0 && (path[pl] == '/' || path[pl] == 0)) {\\n\",\n",
+  "  \"      } else if (_w_sncmp(path, pp, (unsigned int)pl) == 0 && (path[pl] == '/' || path[pl] == 0)) {\\n\",\n",
   "  \"        if (pl > best_len) { best_len = pl; best_fd = _w_pre_fd[i]; rel = path + pl; if (*rel == '/') rel++; }\\n\",\n",
   "  \"      }\\n\",\n",
   "  \"    } else {\\n\",\n",
   "  \"      if ((pl == 1 && pp[0] == '.') || pl == 0) {\\n\",\n",
   "  \"        if (pl > best_len) { best_len = pl; best_fd = _w_pre_fd[i]; rel = path; }\\n\",\n",
-  "  \"      } else if (pp[0] != '/' && strncmp(path, pp, (unsigned int)pl) == 0 && (path[pl] == '/' || path[pl] == 0)) {\\n\",\n",
+  "  \"      } else if (pp[0] != '/' && _w_sncmp(path, pp, (unsigned int)pl) == 0 && (path[pl] == '/' || path[pl] == 0)) {\\n\",\n",
   "  \"        if (pl > best_len) { best_len = pl; best_fd = _w_pre_fd[i]; rel = path + pl; if (*rel == '/') rel++; }\\n\",\n",
   "  \"      }\\n\",\n",
   "  \"    }\\n\",\n",
@@ -77542,12 +78420,14 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  \"  if (mode[0] == 'w') { ofl = 1 | 8; is_wr = 1; }\\n\",\n",
   "  \"  else if (mode[0] == 'a') { ofl = 1; fdfl = 1; is_wr = 1; }\\n\",\n",
   "  \"  for (i = 0; mode[i]; i++) if (mode[i] == '+') is_wr = 1;\\n\",\n",
-  "  \"  rights = is_wr ? 0x0FFFFFFFLL : (2LL | 4LL | 32LL | 0x00200000LL);\\n\",\n",
-  "  \"  if (__wasi_path_open(best_fd, 1, (int)rel, (int)strlen(rel), ofl,\\n\",\n",
-  "  \"                       rights, rights, fdfl, (int)&out_fd) != 0) {\\n\",\n",
+  "  /* `FD_READ`, `FD_SEEK`, `FD_TELL` and `FD_FILESTAT_GET`, plus `FD_WRITE` for a write\n",
+  "   * mode. A regular file passes no rights on, so its inheriting rights are 0. */\n",
+  "  \"  rights = is_wr ? 0x200066LL : 0x200026LL;\\n\",\n",
+  "  \"  if (__wasi_path_open(best_fd, 1, (int)rel, (int)_w_slen(rel), ofl,\\n\",\n",
+  "  \"                       rights, 0LL, fdfl, (int)&out_fd) != 0) {\\n\",\n",
   "  \"    return (struct _s2_file *)0;\\n\",\n",
   "  \"  }\\n\",\n",
-  "  \"  f = (struct _s2_file *)calloc(1U, sizeof(struct _s2_file));\\n\",\n",
+  "  \"  f = (struct _s2_file *)_w_zalloc(sizeof(struct _s2_file));\\n\",\n",
   "  \"  if (!f) { __wasi_fd_close(out_fd); return (struct _s2_file *)0; }\\n\",\n",
   "  \"  f->fd = out_fd; f->flags = (mode[0] == 'r') ? 1 : 2;\\n\",\n",
   "  \"  return f;\\n\",\n",
@@ -77556,7 +78436,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  \"  int rc;\\n\",\n",
   "  \"  if (!f) return -1;\\n\",\n",
   "  \"  rc = __wasi_fd_close(f->fd);\\n\",\n",
-  "  \"  if (f != &_w_f0 && f != &_w_f1 && f != &_w_f2) free(f);\\n\",\n",
+  "  \"  if (f != &_w_f0 && f != &_w_f1 && f != &_w_f2) _w_free(f);\\n\",\n",
   "  \"  return rc == 0 ? 0 : -1;\\n\",\n",
   "  \"}\\n\",\n",
   "  \"int fflush(struct _s2_file *f) { (void)f; return 0; }\\n\",\n",
@@ -77585,222 +78465,49 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  \"  }\\n\",\n",
   "  \"  return got / sz;\\n\",\n",
   "  \"}\\n\",\n",
-  "  \"unsigned int fwrite(const void *ptr, unsigned int sz, unsigned int nm, struct _s2_file *f) {\\n\",\n",
-  "  \"  unsigned int tot; int wr;\\n\",\n",
-  "  \"  if (!f || sz == 0U || nm == 0U || nm > 0x7FFFFFFFU / sz) return 0U;\\n\",\n",
-  "  \"  tot = sz * nm;\\n\",\n",
-  "  \"  wr = _w_fd_write_all(f->fd, ptr, tot);\\n\",\n",
+  "  \"static unsigned int _w_fput(struct _s2_file *f, const void *p, unsigned int n) {\\n\",\n",
+  "  \"  int wr;\\n\",\n",
+  "  \"  if (!f || n == 0U) return 0U;\\n\",\n",
+  "  \"  wr = _w_fd_write_all(f->fd, p, n);\\n\",\n",
   "  \"  if (wr < 0) { f->err = 1; return 0U; }\\n\",\n",
-  "  \"  return (unsigned int)wr / sz;\\n\",\n",
+  "  \"  return (unsigned int)wr;\\n\",\n",
   "  \"}\\n\",\n",
-  "  \"int fputc(int c, struct _s2_file *f) { unsigned char b = (unsigned char)c; return fwrite(&b, 1U, 1U, f) == 1U ? (int)b : -1; }\\n\",\n",
-  "  \"int putchar(int c) { return fputc(c, stdout); }\\n\",\n",
-  "  \"int fputs(const char *s, struct _s2_file *f) { unsigned int n = strlen(s); return fwrite(s, 1U, n, f) == n ? 0 : -1; }\\n\",\n",
-  "  \"int puts(const char *s) { fputs(s, stdout); fputc(10, stdout); return 0; }\\n\",\n",
-  "\n",
-  "  /* Chunk 3: Full C99 vsnprintf / snprintf / sprintf / vfprintf / fprintf / printf */\n",
-  "  \"static void _w_putch(char *b, unsigned int sz, unsigned int *pos, int ch) {\\n\",\n",
-  "  \"  if (b && sz > 0U && *pos < sz - 1U) b[*pos] = (char)ch;\\n\",\n",
-  "  \"  (*pos)++;\\n\",\n",
+  "  \"static int _w_fputc(int c, struct _s2_file *f) {\\n\",\n",
+  "  \"  unsigned char b = (unsigned char)c; return _w_fput(f, &b, 1U) == 1U ? (int)b : -1;\\n\",\n",
   "  \"}\\n\",\n",
-  "  \"static void _w_putstr(char *b, unsigned int sz, unsigned int *pos, const char *s, int n, int w, int left, int padc) {\\n\",\n",
-  "  \"  int pad = w > n ? w - n : 0, i;\\n\",\n",
-  "  \"  if (!left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, padc);\\n\",\n",
-  "  \"  for (i = 0; i < n; i++) _w_putch(b, sz, pos, (unsigned char)s[i]);\\n\",\n",
-  "  \"  if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\\n\",\n",
+  "  \"static int _w_fputs(const char *s, struct _s2_file *f) {\\n\",\n",
+  "  \"  unsigned int n = _w_slen(s); return _w_fput(f, s, n) == n ? 0 : -1;\\n\",\n",
   "  \"}\\n\",\n",
-  "  \"static void _w_fmtu(char *b, unsigned int sz, unsigned int *pos, unsigned long long v, unsigned int base, const char *digs, int signch, int w, int left, int zpad, int prec, const char *pfx) {\\n\",\n",
-  "  \"  char tmp[64]; int n = 0, i, zprec, pfxlen = 0, tot, pad;\\n\",\n",
-  "  \"  if (pfx) while (pfx[pfxlen]) pfxlen++;\\n\",\n",
-  "  \"  if (v == 0ULL) { if (prec != 0) tmp[n++] = '0'; }\\n\",\n",
-  "  \"  else { while (v > 0ULL) { tmp[n++] = digs[v % (unsigned long long)base]; v /= (unsigned long long)base; } }\\n\",\n",
-  "  \"  zprec = (prec > n) ? (prec - n) : 0;\\n\",\n",
-  "  \"  if (prec >= 0) zpad = 0;\\n\",\n",
-  "  \"  tot = n + zprec + pfxlen + (signch ? 1 : 0); pad = w > tot ? w - tot : 0;\\n\",\n",
-  "  \"  if (!left && !zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\\n\",\n",
-  "  \"  if (signch) _w_putch(b, sz, pos, signch);\\n\",\n",
-  "  \"  for (i = 0; i < pfxlen; i++) _w_putch(b, sz, pos, pfx[i]);\\n\",\n",
-  "  \"  if (!left && zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, '0');\\n\",\n",
-  "  \"  for (i = 0; i < zprec; i++) _w_putch(b, sz, pos, '0');\\n\",\n",
-  "  \"  for (i = n - 1; i >= 0; i--) _w_putch(b, sz, pos, tmp[i]);\\n\",\n",
-  "  \"  if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\\n\",\n",
+  "  \"unsigned int fwrite(const void *ptr, unsigned int sz, unsigned int nm, struct _s2_file *f) {\\n\",\n",
+  "  \"  if (sz == 0U || nm == 0U || nm > 0x7FFFFFFFU / sz) return 0U;\\n\",\n",
+  "  \"  return _w_fput(f, ptr, sz * nm) / sz;\\n\",\n",
   "  \"}\\n\",\n",
-  "  \"static void _w_fmtf(char *b, unsigned int sz, unsigned int *pos, double d, int prec, int w, int left, int zpad, int signch) {\\n\",\n",
-  "  \"  char tmp[128]; int neg = 0, n = 0, i, pfx = 0;\\n\",\n",
-  "  \"  if (d != d) { _w_putstr(b, sz, pos, \\\"nan\\\", 3, w, left, ' '); return; }\\n\",\n",
-  "  \"  if (d < 0.0) { neg = 1; d = -d; }\\n\",\n",
-  "  \"  if ((d - d) != 0.0) {\\n\",\n",
-  "  \"    if (neg) { tmp[0] = '-'; tmp[1] = 'i'; tmp[2] = 'n'; tmp[3] = 'f'; _w_putstr(b, sz, pos, tmp, 4, w, left, ' '); }\\n\",\n",
-  "  \"    else if (signch) { tmp[0] = (char)signch; tmp[1] = 'i'; tmp[2] = 'n'; tmp[3] = 'f'; _w_putstr(b, sz, pos, tmp, 4, w, left, ' '); }\\n\",\n",
-  "  \"    else _w_putstr(b, sz, pos, \\\"inf\\\", 3, w, left, ' ');\\n\",\n",
-  "  \"    return;\\n\",\n",
-  "  \"  }\\n\",\n",
-  "  \"  if (prec < 0) prec = 6;\\n\",\n",
-  "  \"  if (prec > 18) prec = 18;\\n\",\n",
-  "  \"  if (neg) signch = '-';\\n\",\n",
-  "  \"  if (d >= 1.0e18) {\\n\",\n",
-  "  \"    int exp10 = 0; double m = d;\\n\",\n",
-  "  \"    while (m >= 10.0) { m *= 0.1; exp10++; }\\n\",\n",
-  "  \"    _w_fmtf(b, sz, pos, neg ? -m : m, prec > 6 ? 6 : prec, 0, 0, 0, signch);\\n\",\n",
-  "  \"    _w_putch(b, sz, pos, 'e'); _w_putch(b, sz, pos, '+');\\n\",\n",
-  "  \"    _w_fmtu(b, sz, pos, (unsigned long long)exp10, 10U, \\\"0123456789\\\", 0, 2, 0, 1, -1, (const char *)0);\\n\",\n",
-  "  \"    return;\\n\",\n",
-  "  \"  }\\n\",\n",
-  "  \"  { double frac, half = 0.5; unsigned long long ip;\\n\",\n",
-  "  \"    for (i = 0; i < prec; i++) half *= 0.1;\\n\",\n",
-  "  \"    d += half;\\n\",\n",
-  "  \"    ip = (unsigned long long)d;\\n\",\n",
-  "  \"    frac = d - (double)ip;\\n\",\n",
-  "  \"    { char ib[32]; int in = 0;\\n\",\n",
-  "  \"      if (ip == 0ULL) ib[in++] = '0'; else { while (ip > 0ULL) { ib[in++] = (char)('0' + (ip % 10ULL)); ip /= 10ULL; } }\\n\",\n",
-  "  \"      for (i = in - 1; i >= 0; i--) tmp[n++] = ib[i];\\n\",\n",
-  "  \"    }\\n\",\n",
-  "  \"    if (prec > 0) {\\n\",\n",
-  "  \"      tmp[n++] = '.';\\n\",\n",
-  "  \"      for (i = 0; i < prec; i++) {\\n\",\n",
-  "  \"        int dig;\\n\",\n",
-  "  \"        frac *= 10.0;\\n\",\n",
-  "  \"        dig = (int)frac; if (dig < 0) dig = 0; if (dig > 9) dig = 9;\\n\",\n",
-  "  \"        tmp[n++] = (char)('0' + dig);\\n\",\n",
-  "  \"        frac -= (double)dig;\\n\",\n",
-  "  \"      }\\n\",\n",
-  "  \"    }\\n\",\n",
-  "  \"  }\\n\",\n",
-  "  \"  pfx = signch ? 1 : 0;\\n\",\n",
-  "  \"  { int pad = w > (n + pfx) ? w - (n + pfx) : 0;\\n\",\n",
-  "  \"    if (!left && !zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\\n\",\n",
-  "  \"    if (signch) _w_putch(b, sz, pos, signch);\\n\",\n",
-  "  \"    if (!left && zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, '0');\\n\",\n",
-  "  \"    for (i = 0; i < n; i++) _w_putch(b, sz, pos, (unsigned char)tmp[i]);\\n\",\n",
-  "  \"    if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\\n\",\n",
-  "  \"  }\\n\",\n",
-  "  \"}\\n\",\n",
-  "  \"int vsnprintf(char *buf, unsigned int sz, const char *fmt, char *ap) {\\n\",\n",
-  "  \"  unsigned int pos = 0U;\\n\",\n",
-  "  \"  while (*fmt) {\\n\",\n",
-  "  \"    int left = 0, zpad = 0, plus = 0, sp = 0, alt = 0, w = 0, prec = -1, lcnt = 0, hcnt = 0;\\n\",\n",
-  "  \"    if (*fmt != '%') { _w_putch(buf, sz, &pos, (unsigned char)*fmt++); continue; }\\n\",\n",
-  "  \"    fmt++;\\n\",\n",
-  "  \"    while (*fmt == '-' || *fmt == '+' || *fmt == ' ' || *fmt == '#' || *fmt == '0') {\\n\",\n",
-  "  \"      if (*fmt == '-') left = 1; else if (*fmt == '0') zpad = 1;\\n\",\n",
-  "  \"      else if (*fmt == '+') plus = 1; else if (*fmt == ' ') sp = 1; else if (*fmt == '#') alt = 1;\\n\",\n",
-  "  \"      fmt++;\\n\",\n",
-  "  \"    }\\n\",\n",
-  "  \"    if (*fmt == '*') { w = __builtin_va_arg(ap, int); if (w < 0) { left = 1; w = -w; } fmt++; }\\n\",\n",
-  "  \"    else { while (*fmt >= '0' && *fmt <= '9') { w = w * 10 + (*fmt - '0'); fmt++; } }\\n\",\n",
-  "  \"    if (*fmt == '.') {\\n\",\n",
-  "  \"      fmt++; prec = 0;\\n\",\n",
-  "  \"      if (*fmt == '*') { prec = __builtin_va_arg(ap, int); if (prec < 0) prec = -1; fmt++; }\\n\",\n",
-  "  \"      else { while (*fmt >= '0' && *fmt <= '9') { prec = prec * 10 + (*fmt - '0'); fmt++; } }\\n\",\n",
-  "  \"    }\\n\",\n",
-  "  \"    while (*fmt == 'l' || *fmt == 'z' || *fmt == 'h' || *fmt == 'j' || *fmt == 't' || *fmt == 'L') {\\n\",\n",
-  "  \"      if (*fmt == 'l') lcnt++; else if (*fmt == 'j') lcnt = 2; else if (*fmt == 'h') hcnt++;\\n\",\n",
-  "  \"      fmt++;\\n\",\n",
-  "  \"    }\\n\",\n",
-  "  \"    if (!*fmt) break;\\n\",\n",
-  "  \"    if (*fmt == '%') { _w_putch(buf, sz, &pos, '%'); }\\n\",\n",
-  "  \"    else if (*fmt == 'c') { char c = (char)__builtin_va_arg(ap, int); _w_putstr(buf, sz, &pos, &c, 1, w, left, ' '); }\\n\",\n",
-  "  \"    else if (*fmt == 's') {\\n\",\n",
-  "  \"      const char *s = __builtin_va_arg(ap, const char *); int sl = 0;\\n\",\n",
-  "  \"      if (!s) s = \\\"(null)\\\";\\n\",\n",
-  "  \"      while (s[sl] && (prec < 0 || sl < prec)) sl++;\\n\",\n",
-  "  \"      _w_putstr(buf, sz, &pos, s, sl, w, left, ' ');\\n\",\n",
-  "  \"    } else if (*fmt == 'd' || *fmt == 'i') {\\n\",\n",
-  "  \"      long long v = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, long long) : (long long)__builtin_va_arg(ap, int);\\n\",\n",
-  "  \"      unsigned long long uv; int sch;\\n\",\n",
-  "  \"      if (hcnt >= 2) v = (long long)(signed char)v; else if (hcnt == 1) v = (long long)(short)v;\\n\",\n",
-  "  \"      uv = (v < 0LL) ? (unsigned long long)(0LL - v) : (unsigned long long)v;\\n\",\n",
-  "  \"      sch = (v < 0LL) ? '-' : (plus ? '+' : (sp ? ' ' : 0));\\n\",\n",
-  "  \"      _w_fmtu(buf, sz, &pos, uv, 10U, \\\"0123456789\\\", sch, w, left, zpad, prec, (const char *)0);\\n\",\n",
-  "  \"    } else if (*fmt == 'u') {\\n\",\n",
-  "  \"      unsigned long long uv = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, unsigned long long) : (unsigned long long)__builtin_va_arg(ap, unsigned int);\\n\",\n",
-  "  \"      if (hcnt >= 2) uv = (unsigned long long)(unsigned char)uv; else if (hcnt == 1) uv = (unsigned long long)(unsigned short)uv;\\n\",\n",
-  "  \"      _w_fmtu(buf, sz, &pos, uv, 10U, \\\"0123456789\\\", 0, w, left, zpad, prec, (const char *)0);\\n\",\n",
-  "  \"    } else if (*fmt == 'x' || *fmt == 'X' || *fmt == 'o') {\\n\",\n",
-  "  \"      unsigned long long uv = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, unsigned long long) : (unsigned long long)__builtin_va_arg(ap, unsigned int);\\n\",\n",
-  "  \"      unsigned int bs = (*fmt == 'o') ? 8U : 16U;\\n\",\n",
-  "  \"      const char *pfx = (alt && uv != 0ULL) ? (*fmt == 'X' ? \\\"0X\\\" : (*fmt == 'x' ? \\\"0x\\\" : \\\"0\\\")) : (const char *)0;\\n\",\n",
-  "  \"      if (hcnt >= 2) uv = (unsigned long long)(unsigned char)uv; else if (hcnt == 1) uv = (unsigned long long)(unsigned short)uv;\\n\",\n",
-  "  \"      _w_fmtu(buf, sz, &pos, uv, bs, (*fmt == 'X') ? \\\"0123456789ABCDEF\\\" : \\\"0123456789abcdef\\\", 0, w, left, zpad, prec, pfx);\\n\",\n",
-  "  \"    } else if (*fmt == 'p') {\\n\",\n",
-  "  \"      unsigned long long uv = (unsigned long long)__builtin_va_arg(ap, unsigned int);\\n\",\n",
-  "  \"      _w_fmtu(buf, sz, &pos, uv, 16U, \\\"0123456789abcdef\\\", 0, w, left, 0, -1, \\\"0x\\\");\\n\",\n",
-  "  \"    } else if (*fmt == 'f' || *fmt == 'F' || *fmt == 'g' || *fmt == 'G' || *fmt == 'e' || *fmt == 'E') {\\n\",\n",
-  "  \"      double dv = __builtin_va_arg(ap, double);\\n\",\n",
-  "  \"      _w_fmtf(buf, sz, &pos, dv, prec, w, left, zpad, plus ? '+' : (sp ? ' ' : 0));\\n\",\n",
-  "  \"    } else { _w_putch(buf, sz, &pos, '%'); _w_putch(buf, sz, &pos, (unsigned char)*fmt); }\\n\",\n",
-  "  \"    fmt++;\\n\",\n",
-  "  \"  }\\n\",\n",
-  "  \"  if (buf && sz > 0U) buf[pos < sz ? pos : sz - 1U] = 0;\\n\",\n",
-  "  \"  return (int)pos;\\n\",\n",
-  "  \"}\\n\",\n",
-  "  \"int snprintf(char *b, unsigned int sz, const char *fmt, ...) {\\n\",\n",
-  "  \"  char *ap; int n; __builtin_va_start(ap, fmt); n = vsnprintf(b, sz, fmt, ap); return n;\\n\",\n",
-  "  \"}\\n\",\n",
-  "  \"int sprintf(char *b, const char *fmt, ...) {\\n\",\n",
-  "  \"  char *ap; int n; __builtin_va_start(ap, fmt); n = vsnprintf(b, 0x7FFFFFFFU, fmt, ap); return n;\\n\",\n",
-  "  \"}\\n\",\n",
-  "  \"int vfprintf(struct _s2_file *f, const char *fmt, char *ap) {\\n\",\n",
-  "  \"  char sbuf[1024]; char *ap2; int n;\\n\",\n",
+  "  \"int fputc(int c, struct _s2_file *f) { return _w_fputc(c, f); }\\n\",\n",
+  "  \"int putchar(int c) { return _w_fputc(c, stdout); }\\n\",\n",
+  "  \"int fputs(const char *s, struct _s2_file *f) { return _w_fputs(s, f); }\\n\",\n",
+  "  \"int puts(const char *s) { return (_w_fputs(s, stdout) == 0 && _w_fputc(10, stdout) == 10) ? 0 : -1; }\\n\",\n",
+  "  \"static int _w_vfpr(struct _s2_file *f, const char *fmt, char *ap) {\\n\",\n",
+  "  \"  char sbuf[1024]; char *ap2, *hb; int n;\\n\",\n",
   "  \"  __builtin_va_copy(ap2, ap);\\n\",\n",
-  "  \"  n = vsnprintf(sbuf, sizeof(sbuf), fmt, ap);\\n\",\n",
-  "  \"  if (n < (int)sizeof(sbuf)) { if (n > 0) fwrite(sbuf, 1U, (unsigned int)n, f); return n; }\\n\",\n",
-  "  \"  { char *hb = (char *)malloc((unsigned int)n + 1U);\\n\",\n",
-  "  \"    if (!hb) return -1;\\n\",\n",
-  "  \"    vsnprintf(hb, (unsigned int)n + 1U, fmt, ap2);\\n\",\n",
-  "  \"    fwrite(hb, 1U, (unsigned int)n, f); free(hb); return n;\\n\",\n",
-  "  \"  }\\n\",\n",
+  "  \"  n = _w_vfmt(sbuf, sizeof(sbuf), fmt, ap);\\n\",\n",
+  "  \"  if (n < 0) return -1;\\n\",\n",
+  "  \"  if (n < (int)sizeof(sbuf)) return _w_fput(f, sbuf, (unsigned int)n) == (unsigned int)n ? n : -1;\\n\",\n",
+  "  \"  hb = (char *)_w_malloc((unsigned int)n + 1U);\\n\",\n",
+  "  \"  if (!hb) return -1;\\n\",\n",
+  "  \"  _w_vfmt(hb, (unsigned int)n + 1U, fmt, ap2);\\n\",\n",
+  "  \"  if (_w_fput(f, hb, (unsigned int)n) != (unsigned int)n) n = -1;\\n\",\n",
+  "  \"  _w_free(hb);\\n\",\n",
+  "  \"  return n;\\n\",\n",
   "  \"}\\n\",\n",
+  "  \"int vfprintf(struct _s2_file *f, const char *fmt, char *ap) { return _w_vfpr(f, fmt, ap); }\\n\",\n",
   "  \"int fprintf(struct _s2_file *f, const char *fmt, ...) {\\n\",\n",
-  "  \"  char *ap; int n; __builtin_va_start(ap, fmt); n = vfprintf(f, fmt, ap); return n;\\n\",\n",
+  "  \"  char *ap; int n; __builtin_va_start(ap, fmt); n = _w_vfpr(f, fmt, ap); return n;\\n\",\n",
   "  \"}\\n\",\n",
   "  \"int printf(const char *fmt, ...) {\\n\",\n",
-  "  \"  char *ap; int n; __builtin_va_start(ap, fmt); n = vfprintf(stdout, fmt, ap); return n;\\n\",\n",
+  "  \"  char *ap; int n; __builtin_va_start(ap, fmt); n = _w_vfpr(stdout, fmt, ap); return n;\\n\",\n",
   "  \"}\\n\",\n",
   "\n",
-  "  /* Chunk 4: qsort (O(n log n) heapsort), strto*, atoi, and __s2_wasi_start */\n",
-  "  \"static void _w_swap(unsigned char *a, unsigned char *b, unsigned int sz) {\\n\",\n",
-  "  \"  unsigned int i; for (i = 0U; i < sz; i++) { unsigned char t = a[i]; a[i] = b[i]; b[i] = t; }\\n\",\n",
-  "  \"}\\n\",\n",
-  "  \"static void _w_sift(unsigned char *p, unsigned int root, unsigned int end, unsigned int sz, int (*cmp)(const void *, const void *)) {\\n\",\n",
-  "  \"  while (root * 2U + 1U < end) {\\n\",\n",
-  "  \"    unsigned int ch = root * 2U + 1U, sw = root;\\n\",\n",
-  "  \"    if (cmp(p + sw * sz, p + ch * sz) < 0) sw = ch;\\n\",\n",
-  "  \"    if (ch + 1U < end && cmp(p + sw * sz, p + (ch + 1U) * sz) < 0) sw = ch + 1U;\\n\",\n",
-  "  \"    if (sw == root) return;\\n\",\n",
-  "  \"    _w_swap(p + root * sz, p + sw * sz, sz); root = sw;\\n\",\n",
-  "  \"  }\\n\",\n",
-  "  \"}\\n\",\n",
-  "  \"void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\\n\",\n",
-  "  \"  unsigned char *p = (unsigned char *)base; unsigned int i;\\n\",\n",
-  "  \"  if (nm < 2U || sz == 0U) return;\\n\",\n",
-  "  \"  for (i = nm / 2U; i > 0U; i--) _w_sift(p, i - 1U, nm, sz, cmp);\\n\",\n",
-  "  \"  for (i = nm - 1U; i > 0U; i--) { _w_swap(p, p + i * sz, sz); _w_sift(p, 0U, i, sz, cmp); }\\n\",\n",
-  "  \"}\\n\",\n",
-  "  \"long long strtoll(const char *s, char **ep, int base) {\\n\",\n",
-  "  \"  const char *orig = s; int neg = 0, any = 0; unsigned long long acc = 0ULL;\\n\",\n",
-  "  \"  while (*s == ' ' || *s == '\\\\t' || *s == '\\\\n' || *s == '\\\\r') s++;\\n\",\n",
-  "  \"  if (*s == '-') { neg = 1; s++; } else if (*s == '+') s++;\\n\",\n",
-  "  \"  if (base == 0) {\\n\",\n",
-  "  \"    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; }\\n\",\n",
-  "  \"    else if (s[0] == '0') { base = 8; s++; any = 1; } else base = 10;\\n\",\n",
-  "  \"  } else if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;\\n\",\n",
-  "  \"  while (*s) {\\n\",\n",
-  "  \"    int d = -1;\\n\",\n",
-  "  \"    if (*s >= '0' && *s <= '9') d = *s - '0';\\n\",\n",
-  "  \"    else if (*s >= 'a' && *s <= 'z') d = *s - 'a' + 10;\\n\",\n",
-  "  \"    else if (*s >= 'A' && *s <= 'Z') d = *s - 'A' + 10;\\n\",\n",
-  "  \"    if (d < 0 || d >= base) break;\\n\",\n",
-  "  \"    acc = acc * (unsigned long long)base + (unsigned long long)d; any = 1; s++;\\n\",\n",
-  "  \"  }\\n\",\n",
-  "  \"  if (ep) *ep = (char *)(any ? s : orig);\\n\",\n",
-  "  \"  return neg ? -(long long)acc : (long long)acc;\\n\",\n",
-  "  \"}\\n\",\n",
-  "  \"long strtol(const char *s, char **ep, int b) { return (long)strtoll(s, ep, b); }\\n\",\n",
-  "  \"unsigned long strtoul(const char *s, char **ep, int b) { return (unsigned long)strtoll(s, ep, b); }\\n\",\n",
-  "  \"unsigned long long strtoull(const char *s, char **ep, int b) { return (unsigned long long)strtoll(s, ep, b); }\\n\",\n",
-  "  \"int atoi(const char *s) { return (int)strtoll(s, (char **)0, 10); }\\n\",\n",
-  "  \"long atol(const char *s) { return (long)strtoll(s, (char **)0, 10); }\\n\",\n",
+  "  /* Program start */\n",
   "  \"int main(int argc, char **argv);\\n\",\n",
   "  \"void __s2_wasi_start(void) {\\n\",\n",
   "  \"  unsigned int argc = 0U, bsz = 0U; char **argv = (char **)0; char *abuf = (char *)0; int rc;\\n\",\n",
@@ -77808,10 +78515,10 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  \"  if (__wasi_args_sizes_get((int)&argc, (int)&bsz) != 0 || argc > 0x0FFFFFFFU || bsz > 0x7FFFFFF0U) {\\n\",\n",
   "  \"    argc = 0U; bsz = 0U;\\n\",\n",
   "  \"  }\\n\",\n",
-  "  \"  argv = (char **)calloc(argc + 1U, sizeof(char *));\\n\",\n",
+  "  \"  argv = (char **)_w_zalloc((argc + 1U) * (unsigned int)sizeof(char *));\\n\",\n",
   "  \"  if (!argv) __wasi_proc_exit(127);\\n\",\n",
   "  \"  if (argc > 0U) {\\n\",\n",
-  "  \"    abuf = (char *)malloc(bsz + 1U);\\n\",\n",
+  "  \"    abuf = (char *)_w_malloc(bsz + 1U);\\n\",\n",
   "  \"    if (!abuf || __wasi_args_get((int)argv, (int)abuf) != 0) __wasi_proc_exit(127);\\n\",\n",
   "  \"  }\\n\",\n",
   "  \"  argv[argc] = (char *)0;\\n\",\n",
@@ -77821,133 +78528,40 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  NULL\n",
   "};\n",
   "\n",
-  "void s2_load_reactor_rt(void) {\n",
-  "  static const char *const REACTOR_RT[] = {\n",
-  "    \"void *memcpy(void *d, const void *s, unsigned int n) {\\n\",\n",
-  "    \"  unsigned char *a = (unsigned char *)d; const unsigned char *b = (const unsigned char *)s;\\n\",\n",
-  "    \"  unsigned int i; for (i = 0U; i < n; i++) a[i] = b[i]; return d;\\n\",\n",
-  "    \"}\\n\",\n",
-  "    \"void *memmove(void *d, const void *s, unsigned int n) {\\n\",\n",
-  "    \"  unsigned char *a = (unsigned char *)d; const unsigned char *b = (const unsigned char *)s;\\n\",\n",
-  "    \"  unsigned int i;\\n\",\n",
-  "    \"  if (a < b) { for (i = 0U; i < n; i++) a[i] = b[i]; }\\n\",\n",
-  "    \"  else if (a > b) { for (i = n; i > 0U; i--) a[i - 1U] = b[i - 1U]; }\\n\",\n",
-  "    \"  return d;\\n\",\n",
-  "    \"}\\n\",\n",
-  "    \"void *memset(void *d, int c, unsigned int n) {\\n\",\n",
-  "    \"  unsigned char *a = (unsigned char *)d; unsigned int i;\\n\",\n",
-  "    \"  for (i = 0U; i < n; i++) a[i] = (unsigned char)c; return d;\\n\",\n",
-  "    \"}\\n\",\n",
-  "    \"int memcmp(const void *a, const void *b, unsigned int n) {\\n\",\n",
-  "    \"  const unsigned char *p = (const unsigned char *)a, *q = (const unsigned char *)b;\\n\",\n",
-  "    \"  unsigned int i; for (i = 0U; i < n; i++) if (p[i] != q[i]) return (int)p[i] - (int)q[i];\\n\",\n",
-  "    \"  return 0;\\n\",\n",
-  "    \"}\\n\",\n",
-  "    \"unsigned int strlen(const char *s) { unsigned int n = 0U; while (s[n]) n++; return n; }\\n\",\n",
-  "    \"int strcmp(const char *a, const char *b) {\\n\",\n",
-  "    \"  while (*a && *a == *b) { a++; b++; } return (int)(unsigned char)*a - (int)(unsigned char)*b;\\n\",\n",
-  "    \"}\\n\",\n",
-  "    \"int strncmp(const char *a, const char *b, unsigned int n) {\\n\",\n",
-  "    \"  while (n > 0U && *a && *a == *b) { a++; b++; n--; }\\n\",\n",
-  "    \"  if (n == 0U) return 0; return (int)(unsigned char)*a - (int)(unsigned char)*b;\\n\",\n",
-  "    \"}\\n\",\n",
-  "    \"char *strcpy(char *d, const char *s) { char *r = d; while ((*d++ = *s++) != 0) {} return r; }\\n\",\n",
-  "    \"char *strncpy(char *d, const char *s, unsigned int n) {\\n\",\n",
-  "    \"  unsigned int i = 0U; while (i < n && s[i]) { d[i] = s[i]; i++; }\\n\",\n",
-  "    \"  while (i < n) { d[i] = 0; i++; } return d;\\n\",\n",
-  "    \"}\\n\",\n",
-  "    \"char *strcat(char *d, const char *s) { char *r = d; while (*d) d++; while ((*d++ = *s++) != 0) {} return r; }\\n\",\n",
-  "    \"char *strchr(const char *s, int c) {\\n\",\n",
-  "    \"  for (; ; s++) { if ((unsigned char)*s == (unsigned char)c) return (char *)s; if (!*s) return (char *)0; }\\n\",\n",
-  "    \"}\\n\",\n",
-  "    \"char *strrchr(const char *s, int c) {\\n\",\n",
-  "    \"  const char *last = (const char *)0;\\n\",\n",
-  "    \"  for (; ; s++) { if ((unsigned char)*s == (unsigned char)c) last = s; if (!*s) return (char *)last; }\\n\",\n",
-  "    \"}\\n\",\n",
-  "    \"char *strstr(const char *h, const char *n) {\\n\",\n",
-  "    \"  unsigned int nl = strlen(n); if (!nl) return (char *)h;\\n\",\n",
-  "    \"  for (; *h; h++) { if (*h == *n && strncmp(h, n, nl) == 0) return (char *)h; }\\n\",\n",
-  "    \"  return (char *)0;\\n\",\n",
-  "    \"}\\n\",\n",
-  "    \"static void _r_swap(unsigned char *a, unsigned char *b, unsigned int sz) {\\n\",\n",
-  "    \"  unsigned int i; for (i = 0U; i < sz; i++) { unsigned char t = a[i]; a[i] = b[i]; b[i] = t; }\\n\",\n",
-  "    \"}\\n\",\n",
-  "    \"static void _r_sift(unsigned char *p, unsigned int root, unsigned int end, unsigned int sz, int (*cmp)(const void *, const void *)) {\\n\",\n",
-  "    \"  while (root * 2U + 1U < end) {\\n\",\n",
-  "    \"    unsigned int ch = root * 2U + 1U, sw = root;\\n\",\n",
-  "    \"    if (cmp(p + sw * sz, p + ch * sz) < 0) sw = ch;\\n\",\n",
-  "    \"    if (ch + 1U < end && cmp(p + sw * sz, p + (ch + 1U) * sz) < 0) sw = ch + 1U;\\n\",\n",
-  "    \"    if (sw == root) return;\\n\",\n",
-  "    \"    _r_swap(p + root * sz, p + sw * sz, sz); root = sw;\\n\",\n",
-  "    \"  }\\n\",\n",
-  "    \"}\\n\",\n",
-  "    \"void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\\n\",\n",
-  "    \"  unsigned char *p = (unsigned char *)base; unsigned int i;\\n\",\n",
-  "    \"  if (nm < 2U || sz == 0U) return;\\n\",\n",
-  "    \"  for (i = nm / 2U; i > 0U; i--) _r_sift(p, i - 1U, nm, sz, cmp);\\n\",\n",
-  "    \"  for (i = nm - 1U; i > 0U; i--) { _r_swap(p, p + i * sz, sz); _r_sift(p, 0U, i, sz, cmp); }\\n\",\n",
-  "    \"}\\n\",\n",
-  "    \"long long strtoll(const char *s, char **ep, int base) {\\n\",\n",
-  "    \"  const char *orig = s; int neg = 0, any = 0; unsigned long long acc = 0ULL;\\n\",\n",
-  "    \"  while (*s == ' ' || *s == '\\\\t' || *s == '\\\\n' || *s == '\\\\r') s++;\\n\",\n",
-  "    \"  if (*s == '-') { neg = 1; s++; } else if (*s == '+') s++;\\n\",\n",
-  "    \"  if (base == 0) {\\n\",\n",
-  "    \"    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; }\\n\",\n",
-  "    \"    else if (s[0] == '0') { base = 8; s++; any = 1; } else base = 10;\\n\",\n",
-  "    \"  } else if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;\\n\",\n",
-  "    \"  while (*s) {\\n\",\n",
-  "    \"    int d = -1;\\n\",\n",
-  "    \"    if (*s >= '0' && *s <= '9') d = *s - '0';\\n\",\n",
-  "    \"    else if (*s >= 'a' && *s <= 'z') d = *s - 'a' + 10;\\n\",\n",
-  "    \"    else if (*s >= 'A' && *s <= 'Z') d = *s - 'A' + 10;\\n\",\n",
-  "    \"    if (d < 0 || d >= base) break;\\n\",\n",
-  "    \"    acc = acc * (unsigned long long)base + (unsigned long long)d; any = 1; s++;\\n\",\n",
-  "    \"  }\\n\",\n",
-  "    \"  if (ep) *ep = (char *)(any ? s : orig);\\n\",\n",
-  "    \"  return neg ? -(long long)acc : (long long)acc;\\n\",\n",
-  "    \"}\\n\",\n",
-  "    \"long strtol(const char *s, char **ep, int b) { return (long)strtoll(s, ep, b); }\\n\",\n",
-  "    \"unsigned long strtoul(const char *s, char **ep, int b) { return (unsigned long)strtoll(s, ep, b); }\\n\",\n",
-  "    \"unsigned long long strtoull(const char *s, char **ep, int b) { return (unsigned long long)strtoll(s, ep, b); }\\n\",\n",
-  "    \"int atoi(const char *s) { return (int)strtoll(s, (char **)0, 10); }\\n\",\n",
-  "    \"long atol(const char *s) { return (long)strtoll(s, (char **)0, 10); }\\n\",\n",
-  "    NULL\n",
-  "  };\n",
-  "  S2Buf src, pp_out;\n",
-  "  int i;\n",
-  "  pp_reset_macros();\n",
-  "  G_PACK_ALIGN = 0; G_PACK_SP = 0;\n",
-  "  buf_init(&src);\n",
-  "  for (i = 0; REACTOR_RT[i] != NULL; i++) buf_s(&src, REACTOR_RT[i]);\n",
-  "  buf_init(&pp_out);\n",
-  "  pp_process_string((const char *)src.d, src.len, \"<reactor_rt>\", &pp_out);\n",
-  "  lex_reset();\n",
-  "  lex_all((const char *)pp_out.d, pp_out.len, \"<reactor_rt>\");\n",
-  "  G_WEAK_DEFS = 1;\n",
-  "  parse_translation_unit();\n",
-  "  G_WEAK_DEFS = 0;\n",
-  "  s2_free(pp_out.d);\n",
-  "  s2_free(src.d);\n",
+  "/* 1 if the program defines the function `name`. A variable does not count. */\n",
+  "static int s2_prog_defines(const char *name) {\n",
+  "  long gid = find_global(name);\n",
+  "  return gid >= 0 && G_GLOBS[gid].is_func && G_GLOBS[gid].is_defined;\n",
   "}\n",
   "\n",
-  "void s2_load_wasi_rt(void) {\n",
+  "/* Compile the runtime as one more translation unit after the program. No macro,\n",
+  " * typedef, enumerator or tag of the program is visible in it. */\n",
+  "void s2_load_wasm_rt(void) {\n",
+  "  const char *fname = \"<wasm32_rt>\";\n",
   "  S2Buf src, pp_out;\n",
   "  int i;\n",
-  "  int had_stdio = (find_tag(\"_s2_file\") != NULL);\n",
+  "  if (G_HAD_ERR) return;\n",
   "  pp_reset_macros();\n",
+  "  type_reset_tu();\n",
   "  G_PACK_ALIGN = 0; G_PACK_SP = 0;\n",
-  "  if (had_stdio) pp_define_cli(\"_S2_STDIO_H=1\");\n",
+  "  if (s2_prog_defines(\"malloc\")) pp_define_cli(\"_S2_PROG_MALLOC=1\");\n",
+  "  if (s2_prog_defines(\"free\"))   pp_define_cli(\"_S2_PROG_FREE=1\");\n",
   "  buf_init(&src);\n",
-  "  for (i = 0; S2_WASI_RT_CHUNKS[i] != NULL; i++) {\n",
-  "    buf_s(&src, S2_WASI_RT_CHUNKS[i]);\n",
+  "  for (i = 0; S2_CORE_RT[i] != NULL; i++) buf_s(&src, S2_CORE_RT[i]);\n",
+  "  if (!G_REACTOR) {\n",
+  "    for (i = 0; S2_WASI_RT[i] != NULL; i++) buf_s(&src, S2_WASI_RT[i]);\n",
   "  }\n",
   "  buf_init(&pp_out);\n",
-  "  pp_process_string((const char *)src.d, src.len, \"<wasi_rt>\", &pp_out);\n",
-  "  lex_reset();\n",
-  "  lex_all((const char *)pp_out.d, pp_out.len, \"<wasi_rt>\");\n",
-  "  G_WEAK_DEFS = 1;\n",
-  "  parse_translation_unit();\n",
-  "  G_WEAK_DEFS = 0;\n",
+  "  if (!G_HAD_ERR) pp_process_string((const char *)src.d, src.len, fname, &pp_out);\n",
+  "  if (!G_HAD_ERR) {\n",
+  "    lex_reset();\n",
+  "    lex_all((const char *)pp_out.d, pp_out.len, fname);\n",
+  "  }\n",
+  "  if (!G_HAD_ERR) {\n",
+  "    G_WEAK_DEFS = 1;\n",
+  "    parse_translation_unit();\n",
+  "    G_WEAK_DEFS = 0;\n",
+  "  }\n",
   "  s2_free(pp_out.d);\n",
   "  s2_free(src.d);\n",
   "}\n",
@@ -77959,7 +78573,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  buf_init(&b);\n",
   "  for (i = 0; lines[i] != NULL; i++) buf_s(&b, lines[i]);\n",
   "  buf_b(&b, 0);\n",
-  "  return (const char *)b.d;\n",
+  "  return G_HAD_ERR ? NULL : (const char *)b.d; /* no text without its NUL */\n",
   "}\n",
   "\n",
   "const char *s2_lookup_builtin_hdr(const char *name) {\n",
@@ -78058,73 +78672,104 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    \"int sprintf(char *, const char *, ...); int snprintf(char *, size_t, const char *, ...);\\n\",\n",
   "    \"int vsnprintf(char *, size_t, const char *, va_list); int vfprintf(FILE *, const char *, va_list);\\n#endif\\n\", NULL\n",
   "  };\n",
+  "  /* `sysroot/math.h` has the same wasm32 functions. Change both files together. */\n",
   "  static const char *const H_MATH[] = {\n",
   "    \"#ifndef _S2_MATH_H\\n#define _S2_MATH_H\\n\",\n",
-  "    \"#define M_PI 3.14159265358979323846\\n#define M_E 2.71828182845904523536\\n\",\n",
+  "    \"#define HUGE_VAL (1e308 * 1e308)\\n#define INFINITY (1e308 * 1e308)\\n#define NAN (0.0 / 0.0)\\n\",\n",
+  "    \"#define M_E 2.71828182845904523536\\n#define M_LN2 0.69314718055994530942\\n\",\n",
+  "    \"#define M_PI 3.14159265358979323846\\n#define M_SQRT2 1.41421356237309504880\\n\",\n",
   "    \"double __wasm_fabs(double); double __wasm_ceil(double); double __wasm_floor(double);\\n\",\n",
   "    \"double __wasm_trunc(double); double __wasm_sqrt(double);\\n\",\n",
   "    \"static inline double fabs(double x) { return __wasm_fabs(x); }\\n\",\n",
-  "    \"static inline float fabsf(float x) { return (float)__wasm_fabs((double)x); }\\n\",\n",
   "    \"static inline double ceil(double x) { return __wasm_ceil(x); }\\n\",\n",
   "    \"static inline double floor(double x) { return __wasm_floor(x); }\\n\",\n",
   "    \"static inline double trunc(double x) { return __wasm_trunc(x); }\\n\",\n",
   "    \"static inline double sqrt(double x) { return __wasm_sqrt(x); }\\n\",\n",
-  "    \"static inline float sqrtf(float x) { return (float)__wasm_sqrt((double)x); }\\n\",\n",
+  "    \"static inline int isnan(double x) { return x != x; }\\n\",\n",
+  "    \"static inline int isinf(double x) { return x == x && (x - x) != 0.0; }\\n\",\n",
   "    \"static inline double fmin(double a, double b) { if (a != a) return b; if (b != b) return a; return a < b ? a : b; }\\n\",\n",
   "    \"static inline double fmax(double a, double b) { if (a != a) return b; if (b != b) return a; return a > b ? a : b; }\\n\",\n",
+  "    /* Exact. `s` goes up to the largest b * 2^k in `r`, then down again. */\n",
   "    \"static inline double fmod(double a, double b) {\\n\",\n",
-  "    \"  int neg; double r, s;\\n\",\n",
-  "    \"  if (a != a || b != b || b == 0.0) return 0.0 / 0.0;\\n\",\n",
-  "    \"  if ((a - a) != 0.0) return 0.0 / 0.0;\\n\",\n",
+  "    \"  double r, s; int neg;\\n\",\n",
+  "    \"  if (a != a || b != b || b == 0.0 || (a - a) != 0.0) return 0.0 / 0.0;\\n\",\n",
   "    \"  if ((b - b) != 0.0) return a;\\n\",\n",
   "    \"  neg = (a < 0.0); r = __wasm_fabs(a); b = __wasm_fabs(b);\\n\",\n",
   "    \"  if (r < b) return a;\\n\",\n",
-  "    \"  if (r / b < 4503599627370496.0) { r = r - __wasm_trunc(r / b) * b; return neg ? -r : r; }\\n\",\n",
-  "    \"  while (r >= b) {\\n\",\n",
-  "    \"    s = b;\\n\",\n",
-  "    \"    while (s <= r * 0.5 && s < 1.0e300) s = s + s;\\n\",\n",
-  "    \"    r = r - s;\\n\",\n",
-  "    \"  }\\n\",\n",
+  "    \"  s = b;\\n\",\n",
+  "    \"  while (s + s <= r) s = s + s;\\n\",\n",
+  "    \"  while (s >= b) { if (r >= s) r = r - s; s = s * 0.5; }\\n\",\n",
   "    \"  return neg ? -r : r;\\n}\\n\",\n",
-  "    \"static inline double sin(double x) {\\n\",\n",
-  "    \"  double t, s, x2; int n;\\n\",\n",
-  "    \"  if (x != x || (x - x) != 0.0) return 0.0 / 0.0;\\n\",\n",
-  "    \"  x = fmod(x, 6.28318530717958647692);\\n\",\n",
-  "    \"  if (x > 3.14159265358979323846) x -= 6.28318530717958647692;\\n\",\n",
-  "    \"  if (x < -3.14159265358979323846) x += 6.28318530717958647692;\\n\",\n",
-  "    \"  if (x > 1.57079632679489661923) x = 3.14159265358979323846 - x;\\n\",\n",
-  "    \"  if (x < -1.57079632679489661923) x = -3.14159265358979323846 - x;\\n\",\n",
-  "    \"  x2 = x * x; t = x; s = x;\\n\",\n",
-  "    \"  for (n = 1; n <= 11; n++) { t = -t * x2 / (double)((2 * n) * (2 * n + 1)); s += t; }\\n\",\n",
+  "    /* `x` minus a multiple of 2 pi, in [-pi, pi]. Two doubles hold 2 pi. The second\n",
+  "     * round reduces the low part, which is large for a large `x`. */\n",
+  "    \"static inline double __s2_rem_2pi(double x) {\\n\",\n",
+  "    \"  double r; int i;\\n\",\n",
+  "    \"  for (i = 0; i < 2; i++) {\\n\",\n",
+  "    \"    r = fmod(x, 6.283185307179586);\\n\",\n",
+  "    \"    x = r - __wasm_floor((x - r) / 6.283185307179586 + 0.5) * 2.4492935982947064e-16;\\n\",\n",
+  "    \"  }\\n\",\n",
+  "    \"  if (x > 3.141592653589793) return (x - 6.283185307179586) - 2.4492935982947064e-16;\\n\",\n",
+  "    \"  if (x < -3.141592653589793) return (x + 6.283185307179586) + 2.4492935982947064e-16;\\n\",\n",
+  "    \"  return x;\\n}\\n\",\n",
+  "    /* Taylor series for |x| <= pi/4 */\n",
+  "    \"static inline double __s2_sin_k(double x) {\\n\",\n",
+  "    \"  double q = x * x, s = 1.0; int n;\\n\",\n",
+  "    \"  for (n = 9; n > 0; n--) s = 1.0 - s * q / (double)(2 * n * (2 * n + 1));\\n\",\n",
+  "    \"  return x * s;\\n}\\n\",\n",
+  "    \"static inline double __s2_cos_k(double x) {\\n\",\n",
+  "    \"  double q = x * x, s = 1.0; int n;\\n\",\n",
+  "    \"  for (n = 9; n > 0; n--) s = 1.0 - s * q / (double)(2 * n * (2 * n - 1));\\n\",\n",
   "    \"  return s;\\n}\\n\",\n",
-  "    \"static inline double cos(double x) { return sin(x + 1.57079632679489661923); }\\n\",\n",
-  "    \"static inline float sinf(float x) { return (float)sin((double)x); }\\n\",\n",
-  "    \"static inline float cosf(float x) { return (float)cos((double)x); }\\n\",\n",
+  "    \"static inline double sin(double x) {\\n\",\n",
+  "    \"  double a, r;\\n\",\n",
+  "    \"  if (x == 0.0) return x;\\n\",\n",
+  "    \"  if ((x - x) != 0.0) return 0.0 / 0.0;\\n\",\n",
+  "    \"  x = __s2_rem_2pi(x); a = __wasm_fabs(x);\\n\",\n",
+  "    \"  if (a > 2.356194490192345) r = __s2_sin_k((3.141592653589793 - a) + 1.2246467991473532e-16);\\n\",\n",
+  "    \"  else if (a > 0.7853981633974483) r = __s2_cos_k((a - 1.5707963267948966) - 6.123233995736766e-17);\\n\",\n",
+  "    \"  else r = __s2_sin_k(a);\\n\",\n",
+  "    \"  return x < 0.0 ? -r : r;\\n}\\n\",\n",
+  "    \"static inline double cos(double x) {\\n\",\n",
+  "    \"  double a;\\n\",\n",
+  "    \"  if ((x - x) != 0.0) return 0.0 / 0.0;\\n\",\n",
+  "    \"  a = __wasm_fabs(__s2_rem_2pi(x));\\n\",\n",
+  "    \"  if (a > 2.356194490192345) return -__s2_cos_k((3.141592653589793 - a) + 1.2246467991473532e-16);\\n\",\n",
+  "    \"  if (a > 0.7853981633974483) return __s2_sin_k((1.5707963267948966 - a) + 6.123233995736766e-17);\\n\",\n",
+  "    \"  return __s2_cos_k(a);\\n}\\n\",\n",
   "    \"static inline double tan(double x) { return sin(x) / cos(x); }\\n\",\n",
   "    \"static inline double atan(double x) {\\n\",\n",
-  "    \"  int neg = 0, inv = 0; double x2, t, s; int n;\\n\",\n",
-  "    \"  if (x != x) return x;\\n\",\n",
+  "    \"  double q, t, s; int n, inv = 0, neg = 0;\\n\",\n",
+  "    \"  if (x != x || __wasm_fabs(x) < 1.0e-8) return x;\\n\",\n",
   "    \"  if (x < 0.0) { neg = 1; x = -x; }\\n\",\n",
-  "    \"  if ((x - x) != 0.0) return neg ? -1.57079632679489661923 : 1.57079632679489661923;\\n\",\n",
   "    \"  if (x > 1.0) { inv = 1; x = 1.0 / x; }\\n\",\n",
   "    \"  x = x / (1.0 + __wasm_sqrt(1.0 + x * x));\\n\",\n",
-  "    \"  x2 = x * x; t = x; s = x;\\n\",\n",
-  "    \"  for (n = 1; n <= 11; n++) { t = -t * x2; s += t / (double)(2 * n + 1); }\\n\",\n",
-  "    \"  s *= 2.0;\\n\",\n",
-  "    \"  if (inv) s = 1.57079632679489661923 - s;\\n\",\n",
+  "    \"  q = x * x; t = x; s = x;\\n\",\n",
+  "    \"  for (n = 1; n <= 22; n++) { t = -t * q; s += t / (double)(2 * n + 1); }\\n\",\n",
+  "    \"  s = s + s;\\n\",\n",
+  "    \"  if (inv) s = (1.5707963267948966 - s) + 6.123233995736766e-17;\\n\",\n",
   "    \"  return neg ? -s : s;\\n}\\n\",\n",
   "    \"static inline double atan2(double y, double x) {\\n\",\n",
+  "    \"  union { double d; unsigned long long u; } by, bx; int ny, nx; double r;\\n\",\n",
   "    \"  if (y != y || x != x) return 0.0 / 0.0;\\n\",\n",
-  "    \"  if ((y - y) != 0.0 && (x - x) != 0.0) {\\n\",\n",
-  "    \"    double q = (x < 0.0) ? 2.35619449019234492885 : 0.78539816339744830962;\\n\",\n",
-  "    \"    return (y < 0.0) ? -q : q;\\n\",\n",
+  "    \"  by.d = y; bx.d = x; ny = (int)(by.u >> 63); nx = (int)(bx.u >> 63);\\n\",\n",
+  "    \"  y = __wasm_fabs(y); x = __wasm_fabs(x);\\n\",\n",
+  "    \"  if (y == 0.0) r = nx ? 3.141592653589793 : 0.0;\\n\",\n",
+  "    \"  else if (x == 0.0) r = 1.5707963267948966;\\n\",\n",
+  "    \"  else if ((y - y) != 0.0 && (x - x) != 0.0) r = nx ? 2.356194490192345 : 0.7853981633974483;\\n\",\n",
+  "    \"  else {\\n\",\n",
+  "    \"    r = atan(y / x);\\n\",\n",
+  "    \"    if (nx) r = (3.141592653589793 - r) + 1.2246467991473532e-16;\\n\",\n",
   "    \"  }\\n\",\n",
-  "    \"  if (x > 0.0) return atan(y / x);\\n\",\n",
-  "    \"  if (x < 0.0 && y >= 0.0) return atan(y / x) + 3.14159265358979323846;\\n\",\n",
-  "    \"  if (x < 0.0 && y < 0.0) return atan(y / x) - 3.14159265358979323846;\\n\",\n",
-  "    \"  if (y > 0.0) return 1.57079632679489661923;\\n\",\n",
-  "    \"  if (y < 0.0) return -1.57079632679489661923;\\n\",\n",
-  "    \"  return 0.0;\\n}\\n\",\n",
+  "    \"  return ny ? -r : r;\\n}\\n\",\n",
+  "    \"static inline float fabsf(float x) { return (float)__wasm_fabs((double)x); }\\n\",\n",
+  "    \"static inline float floorf(float x) { return (float)__wasm_floor((double)x); }\\n\",\n",
+  "    \"static inline float ceilf(float x) { return (float)__wasm_ceil((double)x); }\\n\",\n",
+  "    \"static inline float sqrtf(float x) { return (float)__wasm_sqrt((double)x); }\\n\",\n",
+  "    \"static inline float fmodf(float a, float b) { return (float)fmod((double)a, (double)b); }\\n\",\n",
+  "    \"static inline float sinf(float x) { return (float)sin((double)x); }\\n\",\n",
+  "    \"static inline float cosf(float x) { return (float)cos((double)x); }\\n\",\n",
+  "    \"static inline float tanf(float x) { return (float)tan((double)x); }\\n\",\n",
+  "    \"static inline float atan2f(float y, float x) { return (float)atan2((double)y, (double)x); }\\n\",\n",
   "    \"#endif\\n\", NULL\n",
   "  };\n",
   "  if (strcmp(name, \"stdint.h\") == 0)   return s2_join_lines_arena(H_STDINT);\n",
@@ -78183,19 +78828,21 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "    buf_b(&db, '=');\n",
   "    buf_s(&db, def_vals[i] ? def_vals[i] : \"\");\n",
   "    buf_b(&db, 0);\n",
+  "    if (G_HAD_ERR || !db.d) break;\n",
   "    pp_define_cli((const char *)db.d);\n",
+  "    s2_free(db.d);\n",
   "  }\n",
   "\n",
   "  buf_init(&pp_out);\n",
-  "  pp_process_string(src, slen, \"<input>\", &pp_out);\n",
+  "  if (!G_HAD_ERR) pp_process_string(src, slen, \"<input>\", &pp_out);\n",
   "  if (!G_HAD_ERR) {\n",
   "    lex_reset();\n",
   "    lex_all((const char *)pp_out.d, pp_out.len, \"<input>\");\n",
   "  }\n",
   "  if (!G_HAD_ERR) parse_translation_unit();\n",
   "  if (!G_HAD_ERR) {\n",
-  "    if (G_REACTOR) s2_load_reactor_rt();\n",
-  "    else s2_load_wasi_rt();\n",
+  "    s2_hide_tu_statics();\n",
+  "    s2_load_wasm_rt();\n",
   "  }\n",
   "  buf_init(&mod);\n",
   "  if (!G_HAD_ERR) emit_wasm32_buf(&mod);\n",
@@ -78318,6 +78965,19 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "}\n",
   "\n",
   "static unsigned char S2_ERR_SCRATCH[4096];\n",
+  "static char          S2_ERR_EMPTY[1];\n",
+  "\n",
+  "#ifdef S2_EMBEDDED\n",
+  "/* One in-process compile gets 64 MiB, block headers included. The last 1 MiB is\n",
+  " * for the error path. A parser that unwinds after an error then still gets real\n",
+  " * blocks, and not the shared scratch block. */\n",
+  "#define S2_MEM_CAP     ((s2_u64)67108864UL)\n",
+  "#define S2_MEM_RESERVE ((s2_u64)1048576UL)\n",
+  "\n",
+  "static int s2_over_cap(s2_u64 total) {\n",
+  "  return total > (G_HAD_ERR ? S2_MEM_CAP : S2_MEM_CAP - S2_MEM_RESERVE);\n",
+  "}\n",
+  "#endif\n",
   "\n",
   "void *s2_alloc(long sz) {\n",
   "  S2AllocHdr *h;\n",
@@ -78327,7 +78987,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  }\n",
   "  if (sz <= 0) sz = 1;\n",
   "#ifdef S2_EMBEDDED\n",
-  "  if (G_HAD_ERR || G_ALLOC_TOTAL + (s2_u64)sz > (s2_u64)67108864UL) {\n",
+  "  if (s2_over_cap(G_ALLOC_TOTAL + (s2_u64)sizeof(S2AllocHdr) + (s2_u64)sz)) {\n",
   "    s2_die(\"compiler memory limit exceeded\");\n",
   "    if (sz <= (long)sizeof(S2_ERR_SCRATCH)) {\n",
   "      memset(S2_ERR_SCRATCH, 0, (size_t)sz);\n",
@@ -78350,14 +79010,14 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  h->sz = (s2_u64)sz;\n",
   "  if (G_ALLOC_HEAD) G_ALLOC_HEAD->prev = h;\n",
   "  G_ALLOC_HEAD = h;\n",
-  "  G_ALLOC_TOTAL += (s2_u64)sz;\n",
+  "  G_ALLOC_TOTAL += (s2_u64)sizeof(S2AllocHdr) + (s2_u64)sz;\n",
   "  return (void *)(h + 1);\n",
   "}\n",
   "\n",
   "void *s2_realloc(void *p, long sz) {\n",
   "  S2AllocHdr *oh, *nh;\n",
   "  s2_u64 old_sz;\n",
-  "  if (p == (void *)S2_ERR_SCRATCH) return NULL;\n",
+  "  if (p == (void *)S2_ERR_SCRATCH || p == (void *)S2_ERR_EMPTY) return NULL;\n",
   "  if (!p) {\n",
   "    void *r = s2_alloc(sz);\n",
   "    return (r == (void *)S2_ERR_SCRATCH) ? NULL : r;\n",
@@ -78370,7 +79030,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  oh = ((S2AllocHdr *)p) - 1;\n",
   "  old_sz = oh->sz;\n",
   "#ifdef S2_EMBEDDED\n",
-  "  if (G_HAD_ERR || G_ALLOC_TOTAL - old_sz + (s2_u64)sz > (s2_u64)67108864UL) {\n",
+  "  if (s2_over_cap(G_ALLOC_TOTAL - old_sz + (s2_u64)sz)) {\n",
   "    s2_die(\"compiler memory limit exceeded\");\n",
   "    return NULL;\n",
   "  }\n",
@@ -78399,12 +79059,14 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "void s2_free(void *p) {\n",
   "  S2AllocHdr *h;\n",
-  "  if (!p || p == (void *)S2_ERR_SCRATCH) return;\n",
+  "  s2_u64 used;\n",
+  "  if (!p || p == (void *)S2_ERR_SCRATCH || p == (void *)S2_ERR_EMPTY) return;\n",
   "  h = ((S2AllocHdr *)p) - 1;\n",
   "  if (h->prev) h->prev->next = h->next;\n",
   "  else G_ALLOC_HEAD = h->next;\n",
   "  if (h->next) h->next->prev = h->prev;\n",
-  "  if (G_ALLOC_TOTAL >= h->sz) G_ALLOC_TOTAL -= h->sz;\n",
+  "  used = (s2_u64)sizeof(S2AllocHdr) + h->sz;\n",
+  "  if (G_ALLOC_TOTAL >= used) G_ALLOC_TOTAL -= used;\n",
   "  else G_ALLOC_TOTAL = 0;\n",
   "  free(h);\n",
   "}\n",
@@ -78449,13 +79111,14 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  pp_init();\n",
   "}\n",
   "\n",
+  "/* On failure both copies give `S2_ERR_EMPTY`, which s2_free() ignores. */\n",
   "char *s2_strdup(const char *s) {\n",
   "  long n;\n",
   "  char *r;\n",
-  "  if (!s || G_HAD_ERR) return (char *)\"\";\n",
+  "  if (!s) return S2_ERR_EMPTY;\n",
   "  n = (long)strlen(s);\n",
   "  r = (char *)s2_alloc(n + 1);\n",
-  "  if (!r || r == (char *)S2_ERR_SCRATCH) return (char *)\"\";\n",
+  "  if (!r || r == (char *)S2_ERR_SCRATCH) return S2_ERR_EMPTY;\n",
   "  memcpy(r, s, (size_t)n);\n",
   "  r[n] = '\\0';\n",
   "  return r;\n",
@@ -78463,10 +79126,10 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "char *s2_strndup(const char *s, long n) {\n",
   "  char *r;\n",
-  "  if (!s || G_HAD_ERR) return (char *)\"\";\n",
+  "  if (!s) return S2_ERR_EMPTY;\n",
   "  if (n < 0) n = 0;\n",
   "  r = (char *)s2_alloc(n + 1);\n",
-  "  if (!r || r == (char *)S2_ERR_SCRATCH) return (char *)\"\";\n",
+  "  if (!r || r == (char *)S2_ERR_SCRATCH) return S2_ERR_EMPTY;\n",
   "  if (n > 0) memcpy(r, s, (size_t)n);\n",
   "  r[n] = '\\0';\n",
   "  return r;\n",
@@ -78681,6 +79344,16 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "/* ---- Relocations & Dynamic Imports --------------------------------------- */\n",
   "\n",
+  "/* A `static` name ends with its translation unit. Code already refers to the\n",
+  " * global by index, so an empty name hides it from the next translation unit\n",
+  " * and from the built-in runtime. */\n",
+  "void s2_hide_tu_statics(void) {\n",
+  "  long g;\n",
+  "  for (g = 0; g < G_NGLOBS; g++) {\n",
+  "    if (G_GLOBS[g].is_static && G_GLOBS[g].is_defined) G_GLOBS[g].name = S2_ERR_EMPTY;\n",
+  "  }\n",
+  "}\n",
+  "\n",
   "void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend) {\n",
   "  S2Reloc *r;\n",
   "  if (G_HAD_ERR) return;\n",
@@ -78737,7 +79410,13 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  for (fi = 0; fi < G_NFUNCS; fi++) {\n",
   "    G_FUNCS[fi].reachable = 0;\n",
   "  }\n",
+  "  /* A module with data only has no functions. It still needs the imports of its\n",
+  "   * data relocations, so an empty queue is an error only when functions exist. */\n",
   "  queue = (G_NFUNCS > 0) ? (long *)s2_alloc(G_NFUNCS * (long)sizeof(long)) : NULL;\n",
+  "  if (G_HAD_ERR || (G_NFUNCS > 0 && !queue)) {\n",
+  "    s2_free(queue);\n",
+  "    return;\n",
+  "  }\n",
   "\n",
   "  main_gid = find_global(\"main\");\n",
   "  if (main_gid >= 0 && G_GLOBS[main_gid].is_defined &&\n",
@@ -78869,7 +79548,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  for (i = 1; i < argc; i++) {\n",
   "    const char *a = argv[i];\n",
   "    if (strcmp(a, \"--version\") == 0 || strcmp(a, \"-v\") == 0) {\n",
-  "      printf(\"shimu-stage2 0.2.0 (clean-room C99 compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\\n\",\n",
+  "      printf(\"shimu-stage2 0.2.3 (clean-room C99 compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\\n\",\n",
   "             target_name_str(default_host_target()));\n",
   "      return 0;\n",
   "    } else if (strcmp(a, \"--help\") == 0 || strcmp(a, \"-h\") == 0) {\n",
@@ -78935,27 +79614,31 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "\n",
   "  type_init();\n",
   "  pp_init();\n",
-  "  pp_define_target_macros();\n",
-  "  for (i = 0; i < ndefines; i++) pp_define_cli(defines[i]);\n",
-  "  for (i = 0; i < nundefs; i++) pp_undef_cli(undefs[i]);\n",
   "\n",
-  "  /* Preprocess, lex, and parse each input translation unit into unified IR */\n",
+  "  /* Preprocess, lex, and parse each input translation unit into unified IR.\n",
+  "   * Each unit starts with the target macros, -D and -U only. Macros, pack state,\n",
+  "   * tags, typedefs and `static` names of one unit are not visible in the next. */\n",
   "  for (i = 0; i < ninputs; i++) {\n",
   "    S2Buf pp_out;\n",
+  "    int j;\n",
+  "    if (i > 0) {\n",
+  "      pp_reset_macros();\n",
+  "      type_reset_tu();\n",
+  "      G_PACK_ALIGN = 0;\n",
+  "      G_PACK_SP = 0;\n",
+  "    }\n",
+  "    pp_define_target_macros();\n",
+  "    for (j = 0; j < ndefines; j++) pp_define_cli(defines[j]);\n",
+  "    for (j = 0; j < nundefs; j++) pp_undef_cli(undefs[j]);\n",
   "    buf_init(&pp_out);\n",
   "    pp_process_file(inputs[i], &pp_out);\n",
   "    lex_reset();\n",
   "    lex_all((const char *)pp_out.d, pp_out.len, inputs[i]);\n",
   "    parse_translation_unit();\n",
+  "    s2_hide_tu_statics();\n",
   "  }\n",
   "\n",
-  "  /* In WASI CLI mode on wasm32, automatically load the self-contained C99 WASI runtime\n",
-  "   * with G_WEAK_DEFS=1 (dead-code eliminated by collect_imports() BFS!); in reactor mode,\n",
-  "   * load only zero-import pure-C mem/string/qsort helpers so #include <string.h> works! */\n",
-  "  if (G_TARGET == TGT_WASM32) {\n",
-  "    if (G_REACTOR) s2_load_reactor_rt();\n",
-  "    else s2_load_wasi_rt();\n",
-  "  }\n",
+  "  if (G_TARGET == TGT_WASM32) s2_load_wasm_rt();\n",
   "\n",
   "  /* Emit target machine code + executable container */\n",
   "  if (G_TARGET == TGT_WASM32) {\n",
@@ -79397,16 +80080,124 @@ static const char *const SHIMU_STAGE2_SYSROOT_LINES[] = {
   "#define M_LN2 0.69314718055994530942\n",
   "#define M_PI 3.14159265358979323846\n",
   "#define M_SQRT2 1.41421356237309504880\n",
-  "double fabs(double), floor(double), ceil(double), trunc(double), round(double), sqrt(double),\n",
-  "       pow(double, double), exp(double), log(double), log10(double), log2(double),\n",
-  "       sin(double), cos(double), tan(double), asin(double), acos(double), atan(double),\n",
-  "       atan2(double, double), sinh(double), cosh(double), tanh(double), fmod(double, double),\n",
-  "       ldexp(double, int), frexp(double, int *), modf(double, double *),\n",
-  "       hypot(double, double), copysign(double, double), fmin(double, double), fmax(double, double);\n",
-  "float fabsf(float), floorf(float), ceilf(float), sqrtf(float), powf(float, float), expf(float),\n",
-  "      logf(float), sinf(float), cosf(float), tanf(float), atan2f(float, float), fmodf(float, float);\n",
-  "long double ldexpl(long double, int);\n",
+  "#if defined(__wasm__)\n",
+  "/* wasm32 has no libm. Five functions are one opcode each. The others are C code.\n",
+  " * `H_MATH` in `s2_wasi_rt.c` has the same functions. Change both files together. */\n",
+  "double __wasm_fabs(double), __wasm_ceil(double), __wasm_floor(double), __wasm_trunc(double),\n",
+  "       __wasm_sqrt(double);\n",
+  "static inline double fabs(double x) { return __wasm_fabs(x); }\n",
+  "static inline double ceil(double x) { return __wasm_ceil(x); }\n",
+  "static inline double floor(double x) { return __wasm_floor(x); }\n",
+  "static inline double trunc(double x) { return __wasm_trunc(x); }\n",
+  "static inline double sqrt(double x) { return __wasm_sqrt(x); }\n",
+  "static inline int isnan(double x) { return x != x; }\n",
+  "static inline int isinf(double x) { return x == x && (x - x) != 0.0; }\n",
+  "static inline double fmin(double a, double b) { if (a != a) return b; if (b != b) return a; return a < b ? a : b; }\n",
+  "static inline double fmax(double a, double b) { if (a != a) return b; if (b != b) return a; return a > b ? a : b; }\n",
+  "/* Exact. `s` goes up to the largest b * 2^k in `r`, then down again. */\n",
+  "static inline double fmod(double a, double b) {\n",
+  "  double r, s; int neg;\n",
+  "  if (a != a || b != b || b == 0.0 || (a - a) != 0.0) return 0.0 / 0.0;\n",
+  "  if ((b - b) != 0.0) return a;\n",
+  "  neg = (a < 0.0); r = __wasm_fabs(a); b = __wasm_fabs(b);\n",
+  "  if (r < b) return a;\n",
+  "  s = b;\n",
+  "  while (s + s <= r) s = s + s;\n",
+  "  while (s >= b) { if (r >= s) r = r - s; s = s * 0.5; }\n",
+  "  return neg ? -r : r;\n",
+  "}\n",
+  "/* `x` minus a multiple of 2 pi, in [-pi, pi]. Two doubles hold 2 pi. The second\n",
+  " * round reduces the low part, which is large for a large `x`. */\n",
+  "static inline double __s2_rem_2pi(double x) {\n",
+  "  double r; int i;\n",
+  "  for (i = 0; i < 2; i++) {\n",
+  "    r = fmod(x, 6.283185307179586);\n",
+  "    x = r - __wasm_floor((x - r) / 6.283185307179586 + 0.5) * 2.4492935982947064e-16;\n",
+  "  }\n",
+  "  if (x > 3.141592653589793) return (x - 6.283185307179586) - 2.4492935982947064e-16;\n",
+  "  if (x < -3.141592653589793) return (x + 6.283185307179586) + 2.4492935982947064e-16;\n",
+  "  return x;\n",
+  "}\n",
+  "/* Taylor series for |x| <= pi/4 */\n",
+  "static inline double __s2_sin_k(double x) {\n",
+  "  double q = x * x, s = 1.0; int n;\n",
+  "  for (n = 9; n > 0; n--) s = 1.0 - s * q / (double)(2 * n * (2 * n + 1));\n",
+  "  return x * s;\n",
+  "}\n",
+  "static inline double __s2_cos_k(double x) {\n",
+  "  double q = x * x, s = 1.0; int n;\n",
+  "  for (n = 9; n > 0; n--) s = 1.0 - s * q / (double)(2 * n * (2 * n - 1));\n",
+  "  return s;\n",
+  "}\n",
+  "static inline double sin(double x) {\n",
+  "  double a, r;\n",
+  "  if (x == 0.0) return x;\n",
+  "  if ((x - x) != 0.0) return 0.0 / 0.0;\n",
+  "  x = __s2_rem_2pi(x); a = __wasm_fabs(x);\n",
+  "  if (a > 2.356194490192345) r = __s2_sin_k((3.141592653589793 - a) + 1.2246467991473532e-16);\n",
+  "  else if (a > 0.7853981633974483) r = __s2_cos_k((a - 1.5707963267948966) - 6.123233995736766e-17);\n",
+  "  else r = __s2_sin_k(a);\n",
+  "  return x < 0.0 ? -r : r;\n",
+  "}\n",
+  "static inline double cos(double x) {\n",
+  "  double a;\n",
+  "  if ((x - x) != 0.0) return 0.0 / 0.0;\n",
+  "  a = __wasm_fabs(__s2_rem_2pi(x));\n",
+  "  if (a > 2.356194490192345) return -__s2_cos_k((3.141592653589793 - a) + 1.2246467991473532e-16);\n",
+  "  if (a > 0.7853981633974483) return __s2_sin_k((1.5707963267948966 - a) + 6.123233995736766e-17);\n",
+  "  return __s2_cos_k(a);\n",
+  "}\n",
+  "static inline double tan(double x) { return sin(x) / cos(x); }\n",
+  "static inline double atan(double x) {\n",
+  "  double q, t, s; int n, inv = 0, neg = 0;\n",
+  "  if (x != x || __wasm_fabs(x) < 1.0e-8) return x;\n",
+  "  if (x < 0.0) { neg = 1; x = -x; }\n",
+  "  if (x > 1.0) { inv = 1; x = 1.0 / x; }\n",
+  "  x = x / (1.0 + __wasm_sqrt(1.0 + x * x));\n",
+  "  q = x * x; t = x; s = x;\n",
+  "  for (n = 1; n <= 22; n++) { t = -t * q; s += t / (double)(2 * n + 1); }\n",
+  "  s = s + s;\n",
+  "  if (inv) s = (1.5707963267948966 - s) + 6.123233995736766e-17;\n",
+  "  return neg ? -s : s;\n",
+  "}\n",
+  "static inline double atan2(double y, double x) {\n",
+  "  union { double d; unsigned long long u; } by, bx; int ny, nx; double r;\n",
+  "  if (y != y || x != x) return 0.0 / 0.0;\n",
+  "  by.d = y; bx.d = x; ny = (int)(by.u >> 63); nx = (int)(bx.u >> 63);\n",
+  "  y = __wasm_fabs(y); x = __wasm_fabs(x);\n",
+  "  if (y == 0.0) r = nx ? 3.141592653589793 : 0.0;\n",
+  "  else if (x == 0.0) r = 1.5707963267948966;\n",
+  "  else if ((y - y) != 0.0 && (x - x) != 0.0) r = nx ? 2.356194490192345 : 0.7853981633974483;\n",
+  "  else {\n",
+  "    r = atan(y / x);\n",
+  "    if (nx) r = (3.141592653589793 - r) + 1.2246467991473532e-16;\n",
+  "  }\n",
+  "  return ny ? -r : r;\n",
+  "}\n",
+  "static inline float fabsf(float x) { return (float)__wasm_fabs((double)x); }\n",
+  "static inline float floorf(float x) { return (float)__wasm_floor((double)x); }\n",
+  "static inline float ceilf(float x) { return (float)__wasm_ceil((double)x); }\n",
+  "static inline float sqrtf(float x) { return (float)__wasm_sqrt((double)x); }\n",
+  "static inline float fmodf(float a, float b) { return (float)fmod((double)a, (double)b); }\n",
+  "static inline float sinf(float x) { return (float)sin((double)x); }\n",
+  "static inline float cosf(float x) { return (float)cos((double)x); }\n",
+  "static inline float tanf(float x) { return (float)tan((double)x); }\n",
+  "static inline float atan2f(float y, float x) { return (float)atan2((double)y, (double)x); }\n",
+  "#else\n",
+  "double fabs(double), floor(double), ceil(double), trunc(double), sqrt(double),\n",
+  "       sin(double), cos(double), tan(double), atan(double), atan2(double, double),\n",
+  "       fmod(double, double), fmin(double, double), fmax(double, double);\n",
+  "float fabsf(float), floorf(float), ceilf(float), sqrtf(float), sinf(float), cosf(float),\n",
+  "      tanf(float), atan2f(float, float), fmodf(float, float);\n",
   "int isnan(double), isinf(double);\n",
+  "#endif\n",
+  "/* A wasm32 program that calls one of these functions must define it */\n",
+  "double round(double), pow(double, double), exp(double), log(double), log10(double), log2(double),\n",
+  "       asin(double), acos(double), sinh(double), cosh(double), tanh(double),\n",
+  "       ldexp(double, int), frexp(double, int *), modf(double, double *),\n",
+  "       hypot(double, double), copysign(double, double);\n",
+  "float powf(float, float), expf(float), logf(float);\n",
+  "long double ldexpl(long double, int);\n",
   "#endif\n",
   "@@@SHIMU_S2_HDR:netdb.h\n",
   "#ifndef _S2_NETDB_H\n",
@@ -79730,10 +80521,10 @@ static const char *const SHIMU_STAGE2_SYSROOT_LINES[] = {
   "typedef uint64_t uint_least64_t, uint_fast16_t, uint_fast32_t, uint_fast64_t;\n",
   "#define INT8_MIN (-128)\n",
   "#define INT8_MAX 127\n",
-  "#define UINT8_MAX 255U\n",
+  "#define UINT8_MAX 255\n",
   "#define INT16_MIN (-32768)\n",
   "#define INT16_MAX 32767\n",
-  "#define UINT16_MAX 65535U\n",
+  "#define UINT16_MAX 65535\n",
   "#define INT32_MIN (-2147483647 - 1)\n",
   "#define INT32_MAX 2147483647\n",
   "#define UINT32_MAX 4294967295U\n",
@@ -80659,11 +81450,13 @@ static const char *const SHIMU_STAGE2_SYSROOT_LINES[] = { NULL };
  *   C99 Preprocessor -> Lexer -> Type System -> Parser -> 28-Opcode Stack IR
  *     -> x86_64 Backend (SysV AMD64 + Win64 MS-ABI)
  *     -> AArch64 Backend (Linux AAPCS64 + Darwin AAPCS64)
+ *     -> WASM32 Backend (ILP32, or 64-bit long with --long64)
  *     -> Direct Binary Emitters:
  *          linux-x86_64   (Dynamic/Static ELF64, libc.so.6, zero ld/crt1.o)
  *          linux-arm64    (Dynamic/Static ELF64, libc.so.6, zero ld/crt1.o)
  *          macos-arm64    (PIE Mach-O 64 + dyld bind + SHA-256 LC_CODE_SIGNATURE)
  *          windows-x86_64 (PE32+ .exe multi-DLL IAT, zero MSVC/MinGW/link.exe)
+ *          wasm32         (WASI Preview 1 command, or zero-import reactor)
  * ============================================================================ */
 
 #ifndef S2_H
@@ -80699,6 +81492,10 @@ typedef struct S2Buf {
 } S2Buf;
 
 /* ---- Preprocessor Structures --------------------------------------------- */
+
+/* The preprocessor puts this byte before a macro name that C99 6.10.3.4p2 does not
+ * expand again. The lexer skips the byte. */
+#define S2_PP_PAINT 1
 
 typedef struct S2Macro {
   char  *name;
@@ -80804,6 +81601,7 @@ struct S2Type {
   char    *tag;         /* STRUCT/UNION tag name */
   S2Field *fields;
   int      is_complete;
+  int      is_defining; /* 1 while the parser reads the { member list } */
   S2Param *params;
   int      nparams;
   int      is_vararg;
@@ -81089,6 +81887,7 @@ void  pp_process_string(const char *src, long len, const char *fname, S2Buf *out
 
 void  lex_reset(void);
 void  lex_all(const char *src, long len, const char *fname);
+s2_u64 s2_char_const(const char *s, long len, long *ip, int is_wide);
 s2_u64 s2_parse_double_bits(const char *s, long len);
 s2_u64 s2_double_to_float_bits(s2_u64 dbits);
 
@@ -81096,6 +81895,7 @@ s2_u64 s2_double_to_float_bits(s2_u64 dbits);
 
 void    type_init(void);
 void    type_reset_tables(void);
+void    type_reset_tu(void);
 S2Type *ty_new(int kind);
 S2Type *ty_ptr(S2Type *base);
 S2Type *ty_array(S2Type *base, long len);
@@ -81139,6 +81939,7 @@ void parse_translation_unit(void);
 
 /* ---- Reloc & Import Helpers (s2_main.c) ---------------------------------- */
 
+void s2_hide_tu_statics(void);
 void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend);
 long s2_ensure_extern_func(const char *name);
 long get_or_add_import(long gid);
@@ -81149,8 +81950,7 @@ void collect_imports(void);
 void emit_x64_all(void);
 void emit_arm64_all(void);
 void emit_wasm32_buf(S2Buf *out);
-void s2_load_wasi_rt(void);
-void s2_load_reactor_rt(void);
+void s2_load_wasm_rt(void);
 #ifdef S2_EMBEDDED
 int  s2_compile_wasm32_inproc(const char *src, long slen, int reactor, int long64,
                               const char **def_keys, const char **def_vals, int ndefs,
@@ -81168,15 +81968,19 @@ void write_wasm32(const char *out_path);
 #endif /* S2_H */
 
 /* ============================================================================
- * base/cc/stage2/s2_pp.c — Full C99 Preprocessor (Strict C89 Implementation)
+ * base/cc/stage2/s2_pp.c — C99 Preprocessor (Strict C89 Implementation)
  *
  * Supports:
  *   #include "file" / <file> (relative to current file & -I search paths)
  *   #define (object-like, function-like, variadic ... / __VA_ARGS__)
  *   # stringification, ## token pasting, Blue Paint hide sets
- *   #undef, #ifdef, #ifndef, #if, #elif, #else, #endif (full C99 #if exprs)
- *   #line, #error, #pragma pack(push, N) / #pragma pack(pop)
+ *   #undef, #ifdef, #ifndef, #if, #elif, #else, #endif
+ *     (#if with intmax_t / uintmax_t arithmetic, as C99 6.10.1p4 requires)
+ *   #error, #pragma pack(push, N) / #pragma pack(pop)
  *   __FILE__, __LINE__, __COUNTER__, predefined target macros
+ *
+ * Limits: a #line directive is ignored, and an expansion that has the `(` of a macro
+ * call must have its `)` too.
  * ============================================================================ */
 
 
@@ -81188,6 +81992,11 @@ static long     G_PP_COUNTER;
 /* Hide-set stack for C89/C99 Blue Paint recursion prevention */
 static char *G_HIDE[128];
 static int   G_NHIDE;
+
+/* The function-like macro whose name, without a `(`, ended the text of the last
+ * pp_expand_text(), or NULL. The name is at G_TAIL_POS in the output buffer. */
+static S2Macro *G_TAIL_MAC;
+static long     G_TAIL_POS;
 
 static int pp_is_id0(int c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
@@ -81257,6 +82066,7 @@ static void pp_define_raw(const char *name, const char *body, char **params, int
 }
 
 static int G_PP_DEPTH = 0;
+static int G_PP_IN_IF = 0; /* 1 while the text of an `#if` expands */
 
 void pp_init(void) {
   G_MACS = NULL;
@@ -81265,12 +82075,14 @@ void pp_init(void) {
   G_PP_COUNTER = 0;
   G_NHIDE = 0;
   G_PP_DEPTH = 0;
+  G_PP_IN_IF = 0;
 }
 
 void pp_reset_macros(void) {
   G_NMACS = 0;
   G_NHIDE = 0;
   G_PP_DEPTH = 0;
+  G_PP_IN_IF = 0;
 }
 
 void pp_define_cli(const char *arg) {
@@ -81343,48 +82155,64 @@ void pp_define_target_macros(void) {
   }
 }
 
-/* Strip backslash-newline splices and replace comments with single space */
-static char *pp_clean_source(const char *src, long len, long *out_len) {
-  S2Buf b;
+/* Give the source one form of line end. CRLF and a lone CR both become LF. A CR
+ * that is only deleted would join two tokens. */
+static const char *pp_unify_newlines(const char *src, long len, long *out_len) {
+  char *r;
   long i = 0;
+  long n = 0;
+  *out_len = len;
+  while (i < len && src[i] != '\r') i++;
+  if (i >= len) return src;
+  r = (char *)s2_alloc(len);
+  if (!r) {
+    *out_len = 0;
+    return src;
+  }
+  for (i = 0; i < len; i++) {
+    if (src[i] != '\r') {
+      r[n++] = src[i];
+      continue;
+    }
+    r[n++] = '\n';
+    if (i + 1 < len && src[i + 1] == '\n') i++;
+  }
+  *out_len = n;
+  return r;
+}
+
+/* End a line in `b`. `*held` counts the line ends that are inside the line (a
+ * splice, or a comment in a directive). They follow here as empty lines, so that
+ * each later line keeps its number. */
+static void pp_end_line(S2Buf *b, long *held) {
+  buf_b(b, '\n');
+  while (*held > 0) {
+    buf_b(b, '\n');
+    (*held)--;
+  }
+}
+
+/* Strip backslash-newline splices and replace comments with single space */
+static char *pp_clean_source(const char *raw, long raw_len, long *out_len) {
+  S2Buf b;
+  long len = 0;
+  const char *src = pp_unify_newlines(raw, raw_len, &len);
+  long i = 0;
+  long held = 0;
+  int at_start = 1; /* 1 while the line has only blanks and comments */
+  int in_dir = 0;   /* 1 in a line that starts with `#` */
   buf_init(&b);
   while (i < len) {
-    if (src[i] == '\\' && i + 1 < len && src[i + 1] == '\n') {
-      i += 2;
-      continue;
-    }
-    if (src[i] == '\\' && i + 2 < len && src[i + 1] == '\r' && src[i + 2] == '\n') {
-      i += 3;
-      continue;
-    }
-    if (src[i] == '"' || src[i] == '\'') {
-      char q = src[i];
-      buf_b(&b, q);
+    if (src[i] == '\n') {
+      pp_end_line(&b, &held);
+      at_start = 1;
+      in_dir = 0;
       i++;
-      while (i < len) {
-        if (src[i] == '\\' && i + 1 < len && src[i + 1] == '\n') {
-          i += 2;
-          continue;
-        }
-        if (src[i] == '\\' && i + 2 < len && src[i + 1] == '\r' && src[i + 2] == '\n') {
-          i += 3;
-          continue;
-        }
-        if (src[i] == '\\' && i + 1 < len) {
-          buf_b(&b, src[i]);
-          buf_b(&b, src[i + 1]);
-          i += 2;
-          continue;
-        }
-        if (src[i] == '\n') {
-          buf_b(&b, '\n');
-          i++;
-          break;
-        }
-        buf_b(&b, src[i]);
-        if (src[i] == q) { i++; break; }
-        i++;
-      }
+      continue;
+    }
+    if (src[i] == '\\' && i + 1 < len && src[i + 1] == '\n') {
+      held++;
+      i += 2;
       continue;
     }
     if (src[i] == '/' && i + 1 < len && src[i + 1] == '/') {
@@ -81392,7 +82220,7 @@ static char *pp_clean_source(const char *src, long len, long *out_len) {
       i += 2;
       while (i < len && src[i] != '\n') {
         if (src[i] == '\\' && i + 1 < len && src[i + 1] == '\n') {
-          buf_b(&b, '\n');
+          held++;
           i += 2;
           continue;
         }
@@ -81408,12 +82236,46 @@ static char *pp_clean_source(const char *src, long len, long *out_len) {
           i += 2;
           break;
         }
-        if (src[i] == '\n') buf_b(&b, '\n');
+        if (src[i] == '\n') {
+          /* A comment does not end a directive (C99 5.1.1.2, phases 3 and 4) */
+          if (in_dir) {
+            held++;
+          } else {
+            pp_end_line(&b, &held);
+            at_start = 1;
+          }
+        }
         i++;
       }
       continue;
     }
-    if (src[i] == '\r') { i++; continue; }
+    if (at_start && !pp_is_sp((unsigned char)src[i])) {
+      in_dir = (src[i] == '#');
+      at_start = 0;
+    }
+    if (src[i] == '"' || src[i] == '\'') {
+      char q = src[i];
+      buf_b(&b, q);
+      i++;
+      /* A line end stops a literal that has no closing quote */
+      while (i < len && src[i] != '\n') {
+        if (src[i] == '\\' && i + 1 < len && src[i + 1] == '\n') {
+          held++;
+          i += 2;
+          continue;
+        }
+        if (src[i] == '\\' && i + 1 < len) {
+          buf_b(&b, src[i]);
+          buf_b(&b, src[i + 1]);
+          i += 2;
+          continue;
+        }
+        buf_b(&b, src[i]);
+        if (src[i] == q) { i++; break; }
+        i++;
+      }
+      continue;
+    }
     buf_b(&b, src[i]);
     i++;
   }
@@ -81424,11 +82286,19 @@ static char *pp_clean_source(const char *src, long len, long *out_len) {
 
 static void pp_expand_text(const char *s, long len, const char *fname, long line, S2Buf *out);
 
+/* Copy `s` without the blanks at its ends. A line end is a blank too, and one in
+ * the middle becomes a space, so `STR(` with its argument on the next line gives
+ * the same string as a call on one line. */
 static char *pp_trim(const char *s, long len) {
-  long a = 0, e = len;
-  while (a < e && pp_is_sp((unsigned char)s[a])) a++;
-  while (e > a && pp_is_sp((unsigned char)s[e - 1])) e--;
-  return s2_strndup(s + a, e - a);
+  long a = 0, e = len, i;
+  char *r;
+  while (a < e && (pp_is_sp((unsigned char)s[a]) || s[a] == '\n')) a++;
+  while (e > a && (pp_is_sp((unsigned char)s[e - 1]) || s[e - 1] == '\n')) e--;
+  r = s2_strndup(s + a, e - a);
+  for (i = 0; r[i]; i++) {
+    if (r[i] == '\n') r[i] = ' ';
+  }
+  return r;
 }
 
 static void pp_stringify(const char *arg, S2Buf *out) {
@@ -81465,6 +82335,7 @@ static void pp_stringify(const char *arg, S2Buf *out) {
       p++;
       continue;
     }
+    if (*p == S2_PP_PAINT) { p++; continue; }
     if (pp_is_sp((unsigned char)*p) || *p == '\n') {
       if (!prev_sp) { buf_b(out, ' '); prev_sp = 1; }
       p++;
@@ -81480,12 +82351,19 @@ static void pp_stringify(const char *arg, S2Buf *out) {
   buf_b(out, '"');
 }
 
-static int pp_find_param(S2Macro *m, const char *name) {
+/* The argument for the parameter s[0..n-1] of `m`. An argument that the call does not
+ * give is empty. Returns NULL if the name is not a parameter. */
+static const char *pp_find_arg(S2Macro *m, char **args, int nargs, const char *s, long n) {
   int i;
   for (i = 0; i < m->nparams; i++) {
-    if (strcmp(m->params[i], name) == 0) return i;
+    if ((long)strlen(m->params[i]) == n && memcmp(m->params[i], s, (size_t)n) == 0) {
+      return (i < nargs) ? args[i] : "";
+    }
   }
-  return -1;
+  if (m->is_vararg && n == 11 && memcmp(s, "__VA_ARGS__", 11) == 0) {
+    return (i < nargs) ? args[i] : "";
+  }
+  return NULL;
 }
 
 static long pp_skip_number(const char *s, long len, long i) {
@@ -81502,75 +82380,76 @@ static long pp_skip_number(const char *s, long len, long i) {
   return i;
 }
 
+/* Position after the name that starts at `pos` */
+static long pp_skip_name(const char *s, long len, long pos) {
+  while (pos < len && pp_is_id((unsigned char)s[pos])) pos++;
+  return pos;
+}
+
+/* Position of the first character from `pos` on that is not a blank or a line end */
+static long pp_skip_blank(const char *s, long len, long pos) {
+  while (pos < len && (pp_is_sp((unsigned char)s[pos]) || s[pos] == '\n')) pos++;
+  return pos;
+}
+
+/* Append an operand of `##`. The result of `##` is a new name, so the operand loses
+ * its S2_PP_PAINT marks. */
+static void pp_paste_arg(S2Buf *b, const char *arg) {
+  for (; *arg; arg++) {
+    if (*arg != S2_PP_PAINT) buf_b(b, *arg);
+  }
+}
+
+/* Write the expansion of `m` with the arguments `args`. A macro without parameters
+ * has no arguments, but `##` works in its body too (C99 6.10.3.3). */
 static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname, long line, S2Buf *out) {
   S2Buf raw;
   const char *p = m->body;
   long blen = (long)strlen(m->body);
   long i = 0;
+  long left = 0; /* start of the last token in `raw`, the left operand of a `##` */
   if (G_HAD_ERR) return;
   buf_init(&raw);
 
   while (i < blen && !G_HAD_ERR) {
-    /* Handle stringification # param */
-    if (p[i] == '#' && (i + 1 >= blen || p[i + 1] != '#')) {
-      long j = i + 1;
-      while (j < blen && pp_is_sp((unsigned char)p[j])) j++;
-      if (j < blen && pp_is_id0((unsigned char)p[j])) {
-        long k = j;
-        char *id;
-        int pidx;
-        while (k < blen && pp_is_id((unsigned char)p[k])) k++;
-        id = s2_strndup(p + j, k - j);
-        if (m->is_vararg && strcmp(id, "__VA_ARGS__") == 0) {
-          const char *va = (nargs > m->nparams) ? args[m->nparams] : "";
-          pp_stringify(va, &raw);
-          i = k;
-          continue;
-        }
-        pidx = pp_find_param(m, id);
-        if (pidx >= 0) {
-          pp_stringify(pidx < nargs ? args[pidx] : "", &raw);
-          i = k;
-          continue;
-        }
-      }
+    if (pp_is_sp((unsigned char)p[i])) {
+      buf_b(&raw, p[i]);
+      i++;
+      continue;
     }
     /* Handle ## token paste */
     if (p[i] == '#' && i + 1 < blen && p[i + 1] == '#') {
-      long j = i + 2;
-      /* Trim trailing whitespace from raw */
-      while (raw.len > 0 && pp_is_sp(raw.d[raw.len - 1])) raw.len--;
-      while (j < blen && pp_is_sp((unsigned char)p[j])) j++;
-      /* GNU comma-elision for , ## __VA_ARGS__ */
-      if (m->is_vararg && j + 11 <= blen && memcmp(p + j, "__VA_ARGS__", 11) == 0 &&
-          (j + 11 == blen || !pp_is_id((unsigned char)p[j + 11]))) {
-        const char *va = (nargs > m->nparams) ? args[m->nparams] : "";
-        if (!va[0] && raw.len > 0 && raw.d[raw.len - 1] == ',') {
-          raw.len--;
-        } else {
-          buf_s(&raw, va);
-        }
-        i = j + 11;
-        continue;
-      }
-      if (j < blen && pp_is_id0((unsigned char)p[j])) {
-        long k = j;
-        char *id;
-        int pidx;
-        while (k < blen && pp_is_id((unsigned char)p[k])) k++;
-        id = s2_strndup(p + j, k - j);
-        pidx = pp_find_param(m, id);
-        if (pidx >= 0) {
-          buf_s(&raw, pidx < nargs ? args[pidx] : "");
-          i = k;
-          continue;
-        }
+      long j = pp_skip_blank(p, blen, i + 2);
+      long k = pp_skip_name(p, blen, j);
+      const char *arg = pp_find_arg(m, args, nargs, p + j, k - j);
+      int is_va = (m->is_vararg && k - j == 11 && memcmp(p + j, "__VA_ARGS__", 11) == 0);
+      /* Trim the blanks after the left operand. If it is an empty argument, the blanks
+       * before it must stay. */
+      while (raw.len > left && pp_is_sp(raw.d[raw.len - 1])) raw.len--;
+      if (!arg) {
         buf_n(&raw, p + j, k - j);
+      } else if (is_va && raw.len > 0 && raw.d[raw.len - 1] == ',') {
+        /* GNU `, ## __VA_ARGS__` makes no new name. It drops the comma if there are
+         * no arguments. */
+        if (arg[0]) buf_s(&raw, arg);
+        else raw.len--;
+      } else {
+        pp_paste_arg(&raw, arg);
+      }
+      i = k;
+      continue;
+    }
+    left = raw.len;
+    /* Handle stringification # param */
+    if (p[i] == '#') {
+      long j = pp_skip_blank(p, blen, i + 1);
+      long k = pp_skip_name(p, blen, j);
+      const char *arg = pp_find_arg(m, args, nargs, p + j, k - j);
+      if (arg) {
+        pp_stringify(arg, &raw);
         i = k;
         continue;
       }
-      i = j;
-      continue;
     }
     /* Skip strings/chars verbatim */
     if (p[i] == '"' || p[i] == '\'') {
@@ -81595,32 +82474,12 @@ static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname
     }
     /* Identifier: check parameter substitution */
     if (pp_is_id0((unsigned char)p[i])) {
-      long j = i;
-      char *id;
-      int pidx;
-      int next_is_paste = 0;
-      long k;
-      while (j < blen && pp_is_id((unsigned char)p[j])) j++;
-      k = j;
-      while (k < blen && pp_is_sp((unsigned char)p[k])) k++;
-      if (k + 1 < blen && p[k] == '#' && p[k + 1] == '#') next_is_paste = 1;
-      id = s2_strndup(p + i, j - i);
-      if (m->is_vararg && strcmp(id, "__VA_ARGS__") == 0) {
-        const char *va = (nargs > m->nparams) ? args[m->nparams] : "";
-        if (next_is_paste) buf_s(&raw, va);
-        else pp_expand_text(va, (long)strlen(va), fname, line, &raw);
-        i = j;
-        continue;
-      }
-      pidx = pp_find_param(m, id);
-      if (pidx >= 0) {
-        const char *av = (pidx < nargs) ? args[pidx] : "";
-        if (next_is_paste) buf_s(&raw, av);
-        else pp_expand_text(av, (long)strlen(av), fname, line, &raw);
-        i = j;
-        continue;
-      }
-      buf_n(&raw, p + i, j - i);
+      long j = pp_skip_name(p, blen, i);
+      long k = pp_skip_blank(p, blen, j);
+      const char *arg = pp_find_arg(m, args, nargs, p + i, j - i);
+      if (!arg) buf_n(&raw, p + i, j - i);
+      else if (k + 1 < blen && p[k] == '#' && p[k + 1] == '#') pp_paste_arg(&raw, arg);
+      else pp_expand_text(arg, (long)strlen(arg), fname, line, &raw);
       i = j;
       continue;
     }
@@ -81637,10 +82496,117 @@ static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname
   G_HIDE[G_NHIDE++] = m->name;
   pp_expand_text((const char *)raw.d, raw.len, fname, line, out);
   G_NHIDE--;
+  s2_free(raw.d);
+}
+
+/* Read the arguments of a call of `m`. `pos` is after the `(`. Returns the position
+ * after the `)`, or -1 if the text ends before it. */
+static long pp_read_args(S2Macro *m, const char *s, long len, long pos, char **args, int *nargs) {
+  int n = 0;
+  int depth = 1;
+  long astart = pos;
+  while (pos < len) {
+    char c = s[pos++];
+    if (c == '"' || c == '\'') {
+      while (pos < len && s[pos] != c) {
+        if (s[pos] == '\\' && pos + 1 < len) pos++;
+        pos++;
+      }
+      if (pos < len) pos++;
+      continue;
+    }
+    if (c == '(') depth++;
+    else if (c == ')') depth--;
+    /* The commas in the text for `...` belong to __VA_ARGS__ */
+    if (depth == 0 || (depth == 1 && c == ',' && !(m->is_vararg && n >= m->nparams))) {
+      if (n < 128) args[n++] = pp_trim(s + astart, pos - 1 - astart);
+      astart = pos;
+    }
+    if (depth == 0) {
+      /* `F()` has no argument if `F` has no parameters */
+      if (m->nparams == 0 && !m->is_vararg && n == 1 && args[0][0] == '\0') n = 0;
+      *nargs = n;
+      return pos;
+    }
+  }
+  return -1;
+}
+
+/* C99 6.10.3.4p1 scans an expansion together with the text after it. So if the name of
+ * a function-like macro ends an expansion, a `(` at s[pos] makes a call. This function
+ * takes the name out of `out` and returns its macro, or returns NULL if there is no
+ * such call. At the end of `s`, the text around `s` can still have the `(`. */
+static S2Macro *pp_tail_call(S2Buf *out, const char *s, long len, long pos) {
+  S2Macro *m = G_TAIL_MAC;
+  pos = pp_skip_blank(s, len, pos);
+  if (!m || pos >= len || G_HAD_ERR) return NULL;
+  G_TAIL_MAC = NULL;
+  if (s[pos] != '(') return NULL;
+  out->len = G_TAIL_POS;
+  return m;
+}
+
+/* Expand the macro `m`, whose name ends at s[pos], into `out`. Returns the position
+ * after the name, and after the arguments if it is a call. */
+static long pp_expand_macro(S2Macro *m, const char *s, long len, long pos,
+                            const char *fname, long line, S2Buf *out) {
+  while (m) {
+    char *args[128];
+    int nargs = 0;
+    if (m->nparams >= 0) {
+      long k = pp_skip_blank(s, len, pos);
+      if (k >= len || s[k] != '(') {
+        /* Not a call here. See pp_tail_call() for a name at the end of the text. */
+        G_TAIL_MAC = (k >= len) ? m : NULL;
+        G_TAIL_POS = out->len;
+        buf_s(out, m->name);
+        break;
+      }
+      pos = pp_read_args(m, s, len, k + 1, args, &nargs);
+      if (pos < 0) {
+        /* A rescan of the rest for each open `F(` would take quadratic time */
+        G_ERR_FILE = (char *)fname;
+        G_ERR_LINE = line;
+        s2_die2("unterminated macro invocation: ", m->name);
+        return len;
+      }
+    }
+    buf_b(out, ' ');
+    pp_subst_macro(m, args, nargs, fname, line, out);
+    buf_b(out, ' ');
+    m = pp_tail_call(out, s, len, pos);
+  }
+  return pos;
+}
+
+/* Write the value of `defined NAME` or `defined(NAME)`, where `defined` ends at
+ * s[pos]. Returns the position after the operand. */
+static long pp_expand_defined(const char *s, long len, long pos, const char *fname, long line, S2Buf *out) {
+  int has_paren;
+  long end;
+  char *id;
+  pos = pp_skip_blank(s, len, pos);
+  has_paren = (pos < len && s[pos] == '(');
+  if (has_paren) pos = pp_skip_blank(s, len, pos + 1);
+  if (pos < len && s[pos] == S2_PP_PAINT) pos++;
+  if (pos >= len || !pp_is_id0((unsigned char)s[pos])) {
+    s2_die_at(fname, line, "`defined` needs a macro name");
+    return len;
+  }
+  end = pp_skip_name(s, len, pos);
+  id = s2_strndup(s + pos, end - pos);
+  buf_b(out, pp_find_macro(id) ? '1' : '0');
+  s2_free(id);
+  if (has_paren) {
+    end = pp_skip_blank(s, len, end);
+    if (end < len && s[end] == ')') end++;
+  }
+  return end;
 }
 
 static void pp_expand_text(const char *s, long len, const char *fname, long line, S2Buf *out) {
   long i = 0;
+  G_TAIL_MAC = NULL;
   if (G_HAD_ERR) return;
   if (++G_PP_DEPTH > 128) {
     G_PP_DEPTH--;
@@ -81673,166 +82639,71 @@ static void pp_expand_text(const char *s, long len, const char *fname, long line
       i = j;
       continue;
     }
-    if (pp_is_id0((unsigned char)s[i])) {
-      long j = i;
-      char *id;
-      S2Macro *m;
-      while (j < len && pp_is_id((unsigned char)s[j])) j++;
-      id = s2_strndup(s + i, j - i);
-      if (strcmp(id, "__LINE__") == 0) {
-        char num[32];
-        snprintf(num, sizeof(num), "%ld", line);
-        buf_s(out, num);
-        i = j;
-        continue;
-      }
-      if (strcmp(id, "__FILE__") == 0) {
-        pp_stringify(fname ? fname : "<input>", out);
-        i = j;
-        continue;
-      }
-      if (strcmp(id, "__COUNTER__") == 0) {
-        char num[32];
-        snprintf(num, sizeof(num), "%ld", G_PP_COUNTER++);
-        buf_s(out, num);
-        i = j;
-        continue;
-      }
-      m = (!pp_is_hidden(id)) ? pp_find_macro(id) : NULL;
-      if (m && m->nparams < 0) {
-        /* Object-like macro */
-        if (G_NHIDE >= 128) {
-          s2_die_at(fname, line, "macro expansion nesting too deep");
-          break;
-        }
-        G_HIDE[G_NHIDE++] = m->name;
-        buf_b(out, ' ');
-        pp_expand_text(m->body, (long)strlen(m->body), fname, line, out);
-        buf_b(out, ' ');
-        G_NHIDE--;
-        i = j;
-        continue;
-      }
-      if (m && m->nparams >= 0) {
-        /* Check for '(' following optional whitespace/newlines */
-        long k = j;
-        while (k < len && (pp_is_sp((unsigned char)s[k]) || s[k] == '\n')) k++;
-        if (k < len && s[k] == '(') {
-          char *args[128];
-          int nargs = 0;
-          int depth = 1;
-          long astart = k + 1;
-          long p2 = k + 1;
-          int closed = 0;
-          while (p2 < len && depth > 0) {
-            if (s[p2] == '"' || s[p2] == '\'') {
-              char q = s[p2++];
-              while (p2 < len) {
-                if (s[p2] == '\\' && p2 + 1 < len) { p2 += 2; continue; }
-                if (s[p2] == q) { p2++; break; }
-                p2++;
-              }
-              continue;
-            }
-            if (s[p2] == '(') { depth++; p2++; continue; }
-            if (s[p2] == ')') {
-              depth--;
-              if (depth == 0) {
-                if (nargs > 0 || p2 > astart || m->nparams > 0 || m->is_vararg) {
-                  char *tr = pp_trim(s + astart, p2 - astart);
-                  if (nargs < 128) args[nargs++] = tr;
-                }
-                p2++;
-                closed = 1;
-                break;
-              }
-              p2++;
-              continue;
-            }
-            if (s[p2] == ',' && depth == 1) {
-              if (m->is_vararg && nargs >= m->nparams) {
-                /* Keep remaining commas inside __VA_ARGS__ */
-                p2++;
-                continue;
-              }
-              if (nargs < 128) args[nargs++] = pp_trim(s + astart, p2 - astart);
-              p2++;
-              astart = p2;
-              continue;
-            }
-            p2++;
-          }
-          if (closed) {
-            /* If 0-arg call F() on 0-param macro, drop empty single arg */
-            if (m->nparams == 0 && !m->is_vararg && nargs == 1 && args[0][0] == '\0') {
-              nargs = 0;
-            }
-            buf_b(out, ' ');
-            pp_subst_macro(m, args, nargs, fname, line, out);
-            buf_b(out, ' ');
-            i = p2;
-            continue;
-          }
-        }
-      }
+    if (s[i] == S2_PP_PAINT) {
+      long j = pp_skip_name(s, len, i + 1);
       buf_n(out, s + i, j - i);
       i = j;
       continue;
     }
+    if (pp_is_id0((unsigned char)s[i])) {
+      long j = pp_skip_name(s, len, i);
+      char *id = s2_strndup(s + i, j - i);
+      S2Macro *m = pp_find_macro(id);
+      char num[32];
+      if (strcmp(id, "__LINE__") == 0) {
+        snprintf(num, sizeof(num), "%ld", line);
+        buf_s(out, num);
+      } else if (strcmp(id, "__FILE__") == 0) {
+        pp_stringify(fname ? fname : "<input>", out);
+      } else if (strcmp(id, "__COUNTER__") == 0) {
+        snprintf(num, sizeof(num), "%ld", G_PP_COUNTER++);
+        buf_s(out, num);
+      } else if (G_PP_IN_IF && strcmp(id, "defined") == 0) {
+        j = pp_expand_defined(s, len, j, fname, line, out);
+      } else if (!m) {
+        buf_n(out, s + i, j - i);
+      } else if (pp_is_hidden(id)) {
+        buf_b(out, S2_PP_PAINT);
+        buf_n(out, s + i, j - i);
+      } else {
+        j = pp_expand_macro(m, s, len, j, fname, line, out);
+      }
+      s2_free(id);
+      /* The expansion has no line ends. Write those of the call here, so that each
+       * later line keeps its number. */
+      for (; i < j; i++) {
+        if (s[i] == '\n') { buf_b(out, '\n'); line++; }
+      }
+      continue;
+    }
+    if (s[i] == '\n') line++;
     buf_b(out, s[i]);
     i++;
   }
   G_PP_DEPTH--;
 }
 
-/* ---- Preprocessor #if Expression Evaluator ------------------------------- */
+/* ---- Preprocessor #if Expression Evaluator --------------------------------
+ * Each operand has the type intmax_t or uintmax_t (C99 6.10.1p4). `is_u` is 1
+ * when the last value that a pe_*() function returned is unsigned. */
 
 typedef struct PpEval {
   const char *s;
   long        len;
   long        pos;
+  int         is_u;
+  int         dead;  /* > 0 inside an operand that C does not evaluate */
 } PpEval;
 
 static void pe_skip(PpEval *e) {
-  while (e->pos < e->len && pp_is_sp((unsigned char)e->s[e->pos])) e->pos++;
+  while (e->pos < e->len && (pp_is_sp((unsigned char)e->s[e->pos]) || e->s[e->pos] == S2_PP_PAINT)) e->pos++;
 }
 
 static s2_i64 pe_expr(PpEval *e);
 
-static s2_i64 pe_parse_char(PpEval *e) {
-  s2_i64 v = 0;
-  e->pos++; /* skip '\'' */
-  if (e->pos < e->len && e->s[e->pos] == '\\') {
-    e->pos++;
-    if (e->pos < e->len) {
-      char c = e->s[e->pos++];
-      if (c == 'n') v = 10;
-      else if (c == 't') v = 9;
-      else if (c == 'r') v = 13;
-      else if (c == '0') v = 0;
-      else if (c == '\\') v = '\\';
-      else if (c == '\'') v = '\'';
-      else if (c == '"') v = '"';
-      else if (c == 'x') {
-        while (e->pos < e->len) {
-          char h = e->s[e->pos];
-          if (h >= '0' && h <= '9') { v = v * 16 + (h - '0'); e->pos++; }
-          else if (h >= 'a' && h <= 'f') { v = v * 16 + (h - 'a' + 10); e->pos++; }
-          else if (h >= 'A' && h <= 'F') { v = v * 16 + (h - 'A' + 10); e->pos++; }
-          else break;
-        }
-      } else v = (unsigned char)c;
-    }
-  } else if (e->pos < e->len) {
-    v = (unsigned char)e->s[e->pos++];
-  }
-  while (e->pos < e->len && e->s[e->pos] != '\'') e->pos++;
-  if (e->pos < e->len) e->pos++;
-  return v;
-}
-
 static s2_i64 pe_primary(PpEval *e) {
   pe_skip(e);
+  e->is_u = 0;
   if (e->pos >= e->len) return 0;
   if (e->s[e->pos] == '(') {
     s2_i64 v;
@@ -81842,7 +82713,11 @@ static s2_i64 pe_primary(PpEval *e) {
     if (e->pos < e->len && e->s[e->pos] == ')') e->pos++;
     return v;
   }
-  if (e->s[e->pos] == '\'') return pe_parse_char(e);
+  if (e->s[e->pos] == '\'') return (s2_i64)s2_char_const(e->s, e->len, &e->pos, 0);
+  if (e->s[e->pos] == 'L' && e->pos + 1 < e->len && e->s[e->pos + 1] == '\'') {
+    e->pos++;
+    return (s2_i64)s2_char_const(e->s, e->len, &e->pos, 1);
+  }
   if (e->s[e->pos] >= '0' && e->s[e->pos] <= '9') {
     s2_u64 v = 0;
     if (e->s[e->pos] == '0' && e->pos + 1 < e->len && (e->s[e->pos + 1] == 'x' || e->s[e->pos + 1] == 'X')) {
@@ -81865,8 +82740,10 @@ static s2_i64 pe_primary(PpEval *e) {
       }
     }
     while (e->pos < e->len && (e->s[e->pos] == 'u' || e->s[e->pos] == 'U' || e->s[e->pos] == 'l' || e->s[e->pos] == 'L')) {
+      if (e->s[e->pos] == 'u' || e->s[e->pos] == 'U') e->is_u = 1;
       e->pos++;
     }
+    if (v > S2_U64_C(0x7FFFFFFFUL, 0xFFFFFFFFUL)) e->is_u = 1;
     return (s2_i64)v;
   }
   if (pp_is_id0((unsigned char)e->s[e->pos])) {
@@ -81881,136 +82758,112 @@ static s2_i64 pe_primary(PpEval *e) {
 
 static s2_i64 pe_unary(PpEval *e) {
   s2_i64 r;
+  int c;
   if (G_HAD_ERR) return 0;
   if (++G_PP_DEPTH > 128) { G_PP_DEPTH--; s2_die("#if expression nesting too deep"); return 0; }
   pe_skip(e);
-  if (e->pos < e->len) {
-    char c = e->s[e->pos];
-    if (c == '+') { e->pos++; r = pe_unary(e); G_PP_DEPTH--; return r; }
-    if (c == '-') { e->pos++; r = -pe_unary(e); G_PP_DEPTH--; return r; }
-    if (c == '!') { e->pos++; r = !pe_unary(e); G_PP_DEPTH--; return r; }
-    if (c == '~') { e->pos++; r = ~pe_unary(e); G_PP_DEPTH--; return r; }
+  c = (e->pos < e->len) ? e->s[e->pos] : 0;
+  if (c == '+' || c == '-' || c == '~' || c == '!') {
+    e->pos++;
+    r = pe_unary(e);
+    if (c == '-') r = (s2_i64)((s2_u64)0 - (s2_u64)r);
+    else if (c == '~') r = (s2_i64)(~(s2_u64)r);
+    else if (c == '!') { r = (r == 0); e->is_u = 0; }
+  } else {
+    r = pe_primary(e);
   }
-  r = pe_primary(e);
   G_PP_DEPTH--;
   return r;
 }
 
-static s2_i64 pe_mul(PpEval *e) {
+/* Look at the binary operator at the cursor. `op` gets its S2TK_* code or its
+ * character, and `n` gets its length. The result is its precedence, or 0 when
+ * there is no operator. */
+static int pe_peek_op(PpEval *e, int *op, int *n) {
+  int c, d;
+  pe_skip(e);
+  if (e->pos >= e->len) return 0;
+  c = e->s[e->pos];
+  d = (e->pos + 1 < e->len) ? e->s[e->pos + 1] : 0;
+  *op = c;
+  *n = 1;
+  if (c == '*' || c == '/' || c == '%') return 10;
+  if (c == '+' || c == '-') return 9;
+  if ((c == '<' || c == '>') && d != c && d != '=') return 7;
+  if (c == '&' && d != '&') return 5;
+  if (c == '^') return 4;
+  if (c == '|' && d != '|') return 3;
+  *n = 2;
+  if (c == '<' && d == '<') { *op = S2TK_SHL; return 8; }
+  if (c == '>' && d == '>') { *op = S2TK_SHR; return 8; }
+  if (c == '<') { *op = S2TK_LE; return 7; }
+  if (c == '>') { *op = S2TK_GE; return 7; }
+  if (c == '=' && d == '=') { *op = S2TK_EQ; return 6; }
+  if (c == '!' && d == '=') { *op = S2TK_NE; return 6; }
+  if (c == '&') { *op = S2TK_AND; return 2; }
+  if (c == '|') { *op = S2TK_OR; return 1; }
+  return 0;
+}
+
+/* Compute `l op r`. `lu` is 1 when `l` is unsigned, and `e->is_u` is 1 when `r`
+ * is unsigned. If one operand is unsigned, the operation is unsigned. */
+static s2_i64 pe_apply(PpEval *e, int op, s2_i64 l, int lu, s2_i64 r) {
+  s2_u64 a = (s2_u64)l;
+  s2_u64 b = (s2_u64)r;
+  int is_u = lu || e->is_u;
+
+  if (op == S2TK_SHL || op == S2TK_SHR) {
+    /* The result has the type of the left operand. C does not define a count
+     * below 0 or above 63. Here such a count moves all the bits out. */
+    e->is_u = lu;
+    if (r < 0 || r > 63) return (op == S2TK_SHR && !lu && l < 0) ? (s2_i64)-1 : (s2_i64)0;
+    if (op == S2TK_SHL) return (s2_i64)(a << (int)r);
+    return lu ? (s2_i64)(a >> (int)r) : (l >> (int)r);
+  }
+
+  e->is_u = 0;
+  if (op == S2TK_OR) return (l != 0 || r != 0);
+  if (op == S2TK_AND) return (l != 0 && r != 0);
+  if (op == S2TK_EQ) return (a == b);
+  if (op == S2TK_NE) return (a != b);
+  if (op == '<') return is_u ? (a < b) : (l < r);
+  if (op == '>') return is_u ? (a > b) : (l > r);
+  if (op == S2TK_LE) return is_u ? (a <= b) : (l <= r);
+  if (op == S2TK_GE) return is_u ? (a >= b) : (l >= r);
+
+  e->is_u = is_u;
+  if (op == '+') return (s2_i64)(a + b);
+  if (op == '-') return (s2_i64)(a - b);
+  if (op == '*') return (s2_i64)(a * b);
+  if (op == '&') return (s2_i64)(a & b);
+  if (op == '^') return (s2_i64)(a ^ b);
+  if (op == '|') return (s2_i64)(a | b);
+  if (r == 0) {
+    if (e->dead == 0) s2_die("division by zero in #if");
+    return 0;
+  }
+  if (is_u) return (op == '/') ? (s2_i64)(a / b) : (s2_i64)(a % b);
+  if (r == -1) return (op == '/') ? (s2_i64)((s2_u64)0 - a) : (s2_i64)0;
+  return (op == '/') ? (l / r) : (l % r);
+}
+
+/* Read operands and operators with a precedence of `min` or more */
+static s2_i64 pe_binary(PpEval *e, int min) {
   s2_i64 l = pe_unary(e);
   for (;;) {
-    pe_skip(e);
-    if (e->pos < e->len && e->s[e->pos] == '*') { e->pos++; l = l * pe_unary(e); }
-    else if (e->pos < e->len && e->s[e->pos] == '/') {
-      s2_i64 r; e->pos++; r = pe_unary(e);
-      if (!r) l = 0;
-      else if (r == -1) l = (s2_i64)((s2_u64)0 - (s2_u64)l);
-      else l = l / r;
-    } else if (e->pos < e->len && e->s[e->pos] == '%') {
-      s2_i64 r; e->pos++; r = pe_unary(e);
-      if (!r || r == -1) l = 0;
-      else l = l % r;
-    } else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_add(PpEval *e) {
-  s2_i64 l = pe_mul(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos < e->len && e->s[e->pos] == '+') { e->pos++; l = l + pe_mul(e); }
-    else if (e->pos < e->len && e->s[e->pos] == '-') { e->pos++; l = l - pe_mul(e); }
-    else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_shift(PpEval *e) {
-  s2_i64 l = pe_add(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos + 1 < e->len && e->s[e->pos] == '<' && e->s[e->pos + 1] == '<') { e->pos += 2; l = (s2_i64)((s2_u64)l << (int)pe_add(e)); }
-    else if (e->pos + 1 < e->len && e->s[e->pos] == '>' && e->s[e->pos + 1] == '>') { e->pos += 2; l = l >> (int)pe_add(e); }
-    else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_rel(PpEval *e) {
-  s2_i64 l = pe_shift(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos + 1 < e->len && e->s[e->pos] == '<' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l <= pe_shift(e)); }
-    else if (e->pos + 1 < e->len && e->s[e->pos] == '>' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l >= pe_shift(e)); }
-    else if (e->pos < e->len && e->s[e->pos] == '<' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '<')) { e->pos++; l = (l < pe_shift(e)); }
-    else if (e->pos < e->len && e->s[e->pos] == '>' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '>')) { e->pos++; l = (l > pe_shift(e)); }
-    else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_eq(PpEval *e) {
-  s2_i64 l = pe_rel(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos + 1 < e->len && e->s[e->pos] == '=' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l == pe_rel(e)); }
-    else if (e->pos + 1 < e->len && e->s[e->pos] == '!' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l != pe_rel(e)); }
-    else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_band(PpEval *e) {
-  s2_i64 l = pe_eq(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos < e->len && e->s[e->pos] == '&' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '&')) {
-      e->pos++; l = l & pe_eq(e);
-    } else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_bxor(PpEval *e) {
-  s2_i64 l = pe_band(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos < e->len && e->s[e->pos] == '^') { e->pos++; l = l ^ pe_band(e); }
-    else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_bor(PpEval *e) {
-  s2_i64 l = pe_bxor(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos < e->len && e->s[e->pos] == '|' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '|')) {
-      e->pos++; l = l | pe_bxor(e);
-    } else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_land(PpEval *e) {
-  s2_i64 l = pe_bor(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos + 1 < e->len && e->s[e->pos] == '&' && e->s[e->pos + 1] == '&') {
-      s2_i64 r; e->pos += 2; r = pe_bor(e); l = (l && r);
-    } else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_lor(PpEval *e) {
-  s2_i64 l = pe_land(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos + 1 < e->len && e->s[e->pos] == '|' && e->s[e->pos + 1] == '|') {
-      s2_i64 r; e->pos += 2; r = pe_land(e); l = (l || r);
-    } else break;
+    int op = 0;
+    int n = 0;
+    int lu = e->is_u;
+    int skip;
+    s2_i64 r;
+    int prec = pe_peek_op(e, &op, &n);
+    if (prec == 0 || prec < min) break;
+    e->pos += n;
+    skip = (op == S2TK_AND && l == 0) || (op == S2TK_OR && l != 0);
+    e->dead += skip;
+    r = pe_binary(e, prec + 1);
+    e->dead -= skip;
+    l = pe_apply(e, op, l, lu, r);
   }
   return l;
 }
@@ -82019,63 +82872,43 @@ static s2_i64 pe_expr(PpEval *e) {
   s2_i64 c;
   if (G_HAD_ERR) return 0;
   if (++G_PP_DEPTH > 128) { G_PP_DEPTH--; s2_die("#if expression nesting too deep"); return 0; }
-  c = pe_lor(e);
+  c = pe_binary(e, 1);
   pe_skip(e);
   if (e->pos < e->len && e->s[e->pos] == '?') {
+    int skip = (c == 0);
+    int tu;
     s2_i64 t, f;
     e->pos++;
+    e->dead += skip;
     t = pe_expr(e);
+    e->dead -= skip;
+    tu = e->is_u;
     pe_skip(e);
     if (e->pos < e->len && e->s[e->pos] == ':') e->pos++;
+    e->dead += !skip;
     f = pe_expr(e);
-    G_PP_DEPTH--;
-    return c ? t : f;
+    e->dead -= !skip;
+    e->is_u = tu || e->is_u;
+    c = skip ? f : t;
   }
   G_PP_DEPTH--;
   return c;
 }
 
 static s2_i64 pp_eval_if(const char *expr, long len, const char *fname, long line) {
-  /* First resolve defined(X) / defined X BEFORE macro expansion */
-  S2Buf pre, exp;
+  S2Buf exp;
   PpEval ev;
-  long i = 0;
-  buf_init(&pre);
-  while (i < len) {
-    if (pp_is_id0((unsigned char)expr[i])) {
-      long j = i;
-      while (j < len && pp_is_id((unsigned char)expr[j])) j++;
-      if (j - i == 7 && memcmp(expr + i, "defined", 7) == 0) {
-        long k = j;
-        int parens = 0;
-        long ns, ne;
-        char *nm;
-        while (k < len && pp_is_sp((unsigned char)expr[k])) k++;
-        if (k < len && expr[k] == '(') { parens = 1; k++; while (k < len && pp_is_sp((unsigned char)expr[k])) k++; }
-        ns = k;
-        while (k < len && pp_is_id((unsigned char)expr[k])) k++;
-        ne = k;
-        nm = s2_strndup(expr + ns, ne - ns);
-        if (parens) {
-          while (k < len && pp_is_sp((unsigned char)expr[k])) k++;
-          if (k < len && expr[k] == ')') k++;
-        }
-        buf_b(&pre, pp_find_macro(nm) ? '1' : '0');
-        i = k;
-        continue;
-      }
-      buf_n(&pre, expr + i, j - i);
-      i = j;
-      continue;
-    }
-    buf_b(&pre, expr[i]);
-    i++;
-  }
   buf_init(&exp);
-  pp_expand_text((const char *)pre.d, pre.len, fname, line, &exp);
+  G_PP_IN_IF = 1; /* the operand of `defined` must not expand */
+  pp_expand_text(expr, len, fname, line, &exp);
+  G_PP_IN_IF = 0;
   ev.s = (const char *)exp.d;
   ev.len = exp.len;
   ev.pos = 0;
+  ev.is_u = 0;
+  ev.dead = 0;
+  G_ERR_FILE = (char *)fname;
+  G_ERR_LINE = line;
   return pe_expr(&ev);
 }
 
@@ -82122,10 +82955,25 @@ static char *pp_resolve_include(const char *inc, int is_angle, const char *cur_f
 }
 #endif
 
+/* Position of a `(` that can complete a macro call, or -1. C99 permits a line end
+ * between the name of the macro and the `(`. The name, or a call that gives the name,
+ * is then at the end of `chunk`, and the next line starts at clean[pos]. */
+static long pp_next_paren(S2Buf *chunk, const char *clean, long clen, long pos) {
+  long end = chunk->len;
+  while (end > 0 && pp_is_sp(chunk->d[end - 1])) end--;
+  if (end == 0 || !(pp_is_id(chunk->d[end - 1]) || chunk->d[end - 1] == ')')) return -1;
+  pos = pp_skip_blank(clean, clen, pos);
+  return (pos < clen && clean[pos] == '(') ? pos : -1;
+}
+
+/* The name can have any length. A marker that is cut off has no line end, and the
+ * lexer would then skip the first line of the source. */
 static void pp_emit_line_marker(S2Buf *out, const char *fname, long line) {
-  char buf[1200];
-  snprintf(buf, sizeof(buf), "\n#line %ld \"%s\"\n", line, fname ? fname : "<input>");
-  buf_s(out, buf);
+  char head[40];
+  snprintf(head, sizeof(head), "\n#line %ld \"", line);
+  buf_s(out, head);
+  buf_s(out, fname ? fname : "<input>");
+  buf_s(out, "\"\n");
 }
 
 void pp_process_string(const char *src, long len, const char *fname, S2Buf *out) {
@@ -82246,6 +83094,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
           char **params = (char **)s2_alloc(64 * (long)sizeof(char *));
           int np = 0;
           int is_va = 0;
+          if (!params) return;
           p++; /* skip '(' */
           while (p < lend) {
             while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;
@@ -82260,7 +83109,8 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
             if (pp_is_id0((unsigned char)clean[p])) {
               long ps = p;
               while (p < lend && pp_is_id((unsigned char)clean[p])) p++;
-              if (np < 64) params[np++] = s2_strndup(clean + ps, p - ps);
+              if (np >= 64) { s2_die_at(fname, line, "too many macro parameters (max 64)"); return; }
+              params[np++] = s2_strndup(clean + ps, p - ps);
               while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;
               if (p < lend && clean[p] == ',') p++;
             } else {
@@ -82318,7 +83168,8 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
           pp_process_string(bh, (long)strlen(bh), inc_name, out);
           G_INC_DEPTH--;
           if (G_HAD_ERR) return;
-          pp_emit_line_marker(out, fname, line + 1);
+          /* The line end after the marker moves the lexer to the next line */
+          pp_emit_line_marker(out, fname, line);
         }
 #else
         full_path = pp_resolve_include(inc_name, is_angle, fname);
@@ -82330,7 +83181,8 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         G_INC_DEPTH++;
         pp_process_file(full_path, out);
         G_INC_DEPTH--;
-        pp_emit_line_marker(out, fname, line + 1);
+        /* The line end after the marker moves the lexer to the next line */
+        pp_emit_line_marker(out, fname, line);
 #endif
       } else if (strcmp(dir, "pragma") == 0) {
         /* Forward #pragma pack(...) cleanly to lexer/parser via special marker */
@@ -82361,6 +83213,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
     {
       S2Buf chunk;
       long start_line = line;
+      long call_at = -1; /* a `(` on a later line that can complete a macro call */
       int par = 0;
       long ci = 0;
       int in_s = 0;
@@ -82376,11 +83229,13 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
             ci++; continue;
           }
           if (ch == '"' || ch == '\'') { in_s = 1; qc = ch; ci++; continue; }
+          /* A `)` whose `(` is before this chunk must not hide a later open `(` */
           if (ch == '(') par++;
-          else if (ch == ')') par--;
+          else if (ch == ')' && par > 0) par--;
           ci++;
         }
-        if (par > 0 && pos < clen && !G_HAD_ERR) {
+        if (par == 0 && pos > call_at) call_at = pp_next_paren(&chunk, clean, clen, pos);
+        if ((par > 0 || pos <= call_at) && pos < clen && !G_HAD_ERR) {
           /* Check next line is not a # directive */
           long np = pos;
           while (np < clen && pp_is_sp((unsigned char)clean[np])) np++;
@@ -82398,6 +83253,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         }
       }
       pp_expand_text((const char *)chunk.d, chunk.len, fname, start_line, out);
+      s2_free(chunk.d);
       buf_b(out, '\n');
       line++;
     }
@@ -82420,52 +83276,151 @@ void pp_process_file(const char *path, S2Buf *out) {
  * ============================================================================ */
 
 
-/* Software IEEE-754 double parser (exact, zero libm dependency for Stage-1!) */
-static double s2_pow10(int exp) {
-  double r = 1.0;
-  double b = 10.0;
-  int neg = 0;
-  if (exp < 0) { neg = 1; exp = -exp; }
-  while (exp > 0) {
-    if (exp & 1) r = r * b;
-    b = b * b;
-    exp >>= 1;
+/* ---- Exact Decimal to IEEE-754 Double Conversion --------------------------
+ * A literal is M * 10^e10. This code keeps the numerator and the denominator as
+ * big integers, so the result is the nearest double (ties to even). It uses no
+ * host floating point, so each host and each bootstrap stage gets equal bits. */
+
+/* 800 digits of M and 10^1126 need less than 3800 bits */
+#define S2_BIG_LIMBS  128
+#define S2_BIG_DIGITS 800
+
+typedef struct S2Big {
+  unsigned int w[S2_BIG_LIMBS]; /* little-endian 32-bit limbs, no leading zero limb */
+  int n;
+} S2Big;
+
+/* b = b * m + a */
+static void s2_big_mul_add(S2Big *b, unsigned int m, unsigned int a) {
+  s2_u64 c = (s2_u64)a;
+  int i;
+  for (i = 0; i < b->n; i++) {
+    c += (s2_u64)b->w[i] * (s2_u64)m;
+    b->w[i] = (unsigned int)(c & (s2_u64)0xFFFFFFFFUL);
+    c >>= 32;
   }
-  return neg ? (1.0 / r) : r;
+  if (c != 0 && b->n < S2_BIG_LIMBS) b->w[b->n++] = (unsigned int)c;
+}
+
+static void s2_big_pow10(S2Big *b, long e) {
+  while (e >= 9) { s2_big_mul_add(b, 1000000000U, 0U); e -= 9; }
+  while (e > 0)  { s2_big_mul_add(b, 10U, 0U); e--; }
+}
+
+static void s2_big_shl(S2Big *b, long s) {
+  while (s > 0) {
+    int k = (s > 16) ? 16 : (int)s;
+    s2_big_mul_add(b, 1U << k, 0U);
+    s -= k;
+  }
+}
+
+static long s2_big_bits(const S2Big *b) {
+  unsigned int top;
+  long n;
+  if (b->n <= 0) return 0;
+  top = b->w[b->n - 1];
+  n = (long)(b->n - 1) * 32;
+  while (top) { n++; top >>= 1; }
+  return n;
+}
+
+static int s2_big_cmp(const S2Big *a, const S2Big *b) {
+  int i;
+  if (a->n != b->n) return (a->n < b->n) ? -1 : 1;
+  for (i = a->n - 1; i >= 0; i--) {
+    if (a->w[i] != b->w[i]) return (a->w[i] < b->w[i]) ? -1 : 1;
+  }
+  return 0;
+}
+
+/* a = a - b, for a >= b */
+static void s2_big_sub(S2Big *a, const S2Big *b) {
+  s2_u64 borrow = 0;
+  int i;
+  for (i = 0; i < a->n; i++) {
+    s2_u64 x = (s2_u64)a->w[i];
+    s2_u64 y = borrow;
+    if (i < b->n) y += (s2_u64)b->w[i];
+    borrow = (x < y) ? (s2_u64)1 : (s2_u64)0;
+    a->w[i] = (unsigned int)((x - y) & (s2_u64)0xFFFFFFFFUL);
+  }
+  while (a->n > 0 && a->w[a->n - 1] == 0) a->n--;
 }
 
 s2_u64 s2_parse_double_bits(const char *s, long len) {
-  double val = 0.0;
-  double frac = 0.1;
-  int exp = 0;
+  S2Big num, den;
+  s2_u64 q = 0;
+  long i, e2;
+  long nd = 0;      /* significant digits in `num` */
+  long e10 = 0;
+  long ex = 0;
+  int seen_dot = 0;
   int eneg = 0;
-  long i = 0;
-  union { double d; s2_u64 u; } u;
-  while (i < len && s[i] >= '0' && s[i] <= '9') {
-    val = val * 10.0 + (double)(s[i] - '0');
-    i++;
-  }
-  if (i < len && s[i] == '.') {
-    i++;
-    while (i < len && s[i] >= '0' && s[i] <= '9') {
-      val = val + (double)(s[i] - '0') * frac;
-      frac = frac * 0.1;
-      i++;
+  int half = 0;     /* first bit below the result */
+  int sticky = 0;   /* 1 if a lower bit is not zero */
+
+  memset(&num, 0, sizeof(num));
+  memset(&den, 0, sizeof(den));
+  den.n = 1;
+  den.w[0] = 1U;
+  for (i = 0; i < len; i++) {
+    int c = s[i];
+    if (c == '.' && !seen_dot) { seen_dot = 1; continue; }
+    if (c < '0' || c > '9') break;
+    if (seen_dot) e10--;
+    if (c == '0' && num.n == 0) continue;
+    if (nd < S2_BIG_DIGITS) {
+      s2_big_mul_add(&num, 10U, (unsigned int)(c - '0'));
+      nd++;
+    } else {
+      if (c != '0') sticky = 1;
+      e10++;
     }
   }
   if (i < len && (s[i] == 'e' || s[i] == 'E')) {
     i++;
-    if (i < len && s[i] == '-') { eneg = 1; i++; }
-    else if (i < len && s[i] == '+') { i++; }
+    if (i < len && (s[i] == '-' || s[i] == '+')) { eneg = (s[i] == '-'); i++; }
     while (i < len && s[i] >= '0' && s[i] <= '9') {
-      exp = exp * 10 + (s[i] - '0');
+      if (ex < 100000L) ex = ex * 10 + (long)(s[i] - '0');
       i++;
     }
-    if (eneg) exp = -exp;
-    val = val * s2_pow10(exp);
+    if (eneg) e10 -= ex;
+    else e10 += ex;
   }
-  u.d = val;
-  return u.u;
+  if (num.n == 0) return (s2_u64)0;
+  /* 10^(nd+e10-1) <= value < 10^(nd+e10) */
+  if (nd + e10 > 310) return S2_U64_C(0x7FF00000UL, 0UL);
+  if (nd + e10 < -326) return (s2_u64)0;
+  if (e10 >= 0) s2_big_pow10(&num, e10);
+  else s2_big_pow10(&den, -e10);
+
+  /* Scale by 2^-e2 so that the integer quotient `q` has 55 or 56 bits. A value
+   * near or below the subnormal range gets fewer bits. */
+  e2 = s2_big_bits(&num) - s2_big_bits(&den) - 55;
+  if (e2 < -1076) e2 = -1076;
+  if (e2 > 0) s2_big_shl(&den, e2);
+  else s2_big_shl(&num, -e2);
+  s2_big_shl(&den, 55);
+  for (i = 0; i < 56; i++) {
+    q <<= 1;
+    if (s2_big_cmp(&num, &den) >= 0) { s2_big_sub(&num, &den); q |= (s2_u64)1; }
+    s2_big_shl(&num, 1);
+  }
+  if (num.n > 0) sticky = 1;
+
+  /* Keep 53 bits (fewer for a subnormal), then round to nearest even */
+  while (q >= S2_U64_C(0x00200000UL, 0UL) || e2 < -1074) {
+    if (half) sticky = 1;
+    half = (int)(q & (s2_u64)1);
+    q >>= 1;
+    e2++;
+  }
+  if (half && (sticky || (q & (s2_u64)1) != 0)) q += (s2_u64)1;
+  if (q >= S2_U64_C(0x00200000UL, 0UL)) { q >>= 1; e2++; }
+  if (q < S2_U64_C(0x00100000UL, 0UL)) return q;
+  if (e2 + 1075 >= 2047) return S2_U64_C(0x7FF00000UL, 0UL);
+  return ((s2_u64)(e2 + 1075) << 52) | (q & S2_U64_C(0x000FFFFFUL, 0xFFFFFFFFUL));
 }
 
 s2_u64 s2_double_to_float_bits(s2_u64 dbits) {
@@ -82594,13 +83549,13 @@ static int lex_esc(const char *s, long len, long *ip) {
     int v = 0;
     while (i < len) {
       char h = s[i];
-      if (h >= '0' && h <= '9') { v = v * 16 + (h - '0'); i++; }
-      else if (h >= 'a' && h <= 'f') { v = v * 16 + (h - 'a' + 10); i++; }
-      else if (h >= 'A' && h <= 'F') { v = v * 16 + (h - 'A' + 10); i++; }
+      if (h >= '0' && h <= '9') { v = (v * 16 + (h - '0')) & 255; i++; }
+      else if (h >= 'a' && h <= 'f') { v = (v * 16 + (h - 'a' + 10)) & 255; i++; }
+      else if (h >= 'A' && h <= 'F') { v = (v * 16 + (h - 'A' + 10)) & 255; i++; }
       else break;
     }
     *ip = i;
-    return v & 255;
+    return v;
   }
   if (c >= '0' && c <= '7') {
     int v = c - '0';
@@ -82614,6 +83569,40 @@ static int lex_esc(const char *s, long len, long *ip) {
   }
   *ip = i;
   return (unsigned char)c;
+}
+
+/* Decode the character constant whose opening quote is at s[*ip]. 'x' has the
+ * value of a signed `char` converted to `int` (C99 6.4.4.4). A wide constant
+ * keeps the byte value. `#if` and the lexer both use this function, so a constant
+ * has the same value in both places. */
+s2_u64 s2_char_const(const char *s, long len, long *ip, int is_wide) {
+  s2_u64 v = 0;
+  long nch = 0;
+  long i = *ip + 1;
+  while (i < len && s[i] != '\'') {
+    int ch;
+    if (s[i] == '\\') { i++; ch = lex_esc(s, len, &i); }
+    else { ch = (unsigned char)s[i++]; }
+    v = (v << 8) | (s2_u64)(unsigned char)ch;
+    nch++;
+  }
+  if (i < len) i++;
+  *ip = i;
+  if (nch != 1) return (s2_u64)(s2_i64)(int)(unsigned int)(v & (s2_u64)0xFFFFFFFFUL);
+  if (is_wide) return v;
+  return (s2_u64)(s2_i64)(signed char)(v & (s2_u64)255);
+}
+
+/* Read decimal digits. The result stops at 999999999. */
+static long lex_dec(const char *s, long end, long *ip) {
+  long i = *ip;
+  long v = 0;
+  while (i < end && s[i] >= '0' && s[i] <= '9') {
+    if (v < 100000000L) v = v * 10 + (long)(s[i] - '0');
+    i++;
+  }
+  *ip = i;
+  return v;
 }
 
 static int lex_is_id0(int c) {
@@ -82635,7 +83624,7 @@ void lex_all(const char *src, long len, const char *fname) {
 
   while (i < len) {
     unsigned char c = (unsigned char)src[i];
-    if (c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v') { i++; continue; }
+    if (c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v' || c == S2_PP_PAINT) { i++; continue; }
     if (c == '\n') { line++; i++; continue; }
 
     /* Handle #line markers and #pragma pack(...) */
@@ -82646,9 +83635,9 @@ void lex_all(const char *src, long len, const char *fname) {
       while (ls < le && (src[ls] == ' ' || src[ls] == '\t')) ls++;
       if (le - ls >= 4 && memcmp(src + ls, "line", 4) == 0 && (ls + 4 == le || src[ls + 4] == ' ')) {
         long p = ls + 4;
-        long nl = 0;
+        long nl;
         while (p < le && (src[p] == ' ' || src[p] == '\t')) p++;
-        while (p < le && src[p] >= '0' && src[p] <= '9') { nl = nl * 10 + (src[p++] - '0'); }
+        nl = lex_dec(src, le, &p);
         while (p < le && (src[p] == ' ' || src[p] == '\t')) p++;
         if (p < le && src[p] == '"') {
           long qs = ++p;
@@ -82673,22 +83662,23 @@ void lex_all(const char *src, long len, const char *fname) {
             p++;
             while (p < le && (src[p] == ' ' || src[p] == '\t')) p++;
             if (le - p >= 4 && memcmp(src + p, "push", 4) == 0) {
-              long pv = 0;
+              long pv;
               p += 4;
               while (p < le && (src[p] == ' ' || src[p] == '\t' || src[p] == ',')) p++;
-              while (p < le && src[p] >= '0' && src[p] <= '9') { pv = pv * 10 + (src[p++] - '0'); }
+              pv = lex_dec(src, le, &p);
               tok_push('#', "push", 4, (s2_u64)pv, (s2_u64)0, cur_file, line);
             } else if (le - p >= 3 && memcmp(src + p, "pop", 3) == 0) {
               tok_push('#', "pop", 3, (s2_u64)0, (s2_u64)0, cur_file, line);
-            } else if (p < le && src[p] >= '0' && src[p] <= '9') {
-              long pv = 0;
-              while (p < le && src[p] >= '0' && src[p] <= '9') { pv = pv * 10 + (src[p++] - '0'); }
-              tok_push('#', "set", 3, (s2_u64)pv, (s2_u64)0, cur_file, line);
             } else {
-              tok_push('#', "set", 3, (s2_u64)0, (s2_u64)0, cur_file, line);
+              /* `#pragma pack()` has no digits and restores the default */
+              long pv = lex_dec(src, le, &p);
+              tok_push('#', "set", 3, (s2_u64)pv, (s2_u64)0, cur_file, line);
             }
           }
         }
+      } else {
+        s2_die_at(cur_file, line, "stray '#' in the source");
+        break;
       }
       i = (le < len) ? le + 1 : le;
       line++;
@@ -82729,17 +83719,9 @@ void lex_all(const char *src, long len, const char *fname) {
 
     /* Char literal */
     if (c == '\'') {
-      s2_u64 v = 0;
-      long sline = line;
-      i++;
-      while (i < len && src[i] != '\'') {
-        int ch;
-        if (src[i] == '\\') { i++; ch = lex_esc(src, len, &i); }
-        else { ch = (unsigned char)src[i++]; }
-        v = (v << 8) | (s2_u64)(unsigned char)ch;
-      }
-      if (i < len && src[i] == '\'') i++;
-      tok_push(S2TK_INT, NULL, 0, v, (s2_u64)0, cur_file, sline);
+      int is_wide = (i > 0 && src[i - 1] == 'L');
+      s2_u64 v = s2_char_const(src, len, &i, is_wide);
+      tok_push(S2TK_INT, NULL, 0, v, (s2_u64)0, cur_file, line);
       continue;
     }
 
@@ -82923,6 +83905,13 @@ void type_reset_tables(void) {
   G_LOCS  = NULL; G_NLOCS  = 0; G_CLOCS  = 0;
 }
 
+/* Forget the typedefs, enumerators and tags of the previous translation unit.
+ * Globals stay, because all units link into one image. */
+void type_reset_tu(void) {
+  G_SCOPE = 0;
+  G_NTDEFS = 0; G_NENUMS = 0; G_NTAGS = 0; G_NLOCS = 0;
+}
+
 void type_init(void) {
   G_SCOPE = 0;
   G_NTDEFS = 0; G_NENUMS = 0; G_NTAGS = 0; G_NLOCS = 0;
@@ -83032,18 +84021,15 @@ int ty_is_agg(S2Type *t) {
   return t->kind == TY_STRUCT || t->kind == TY_UNION;
 }
 
+/* ty_array() stores the total size and the element alignment, so a long chain of
+ * array typedefs needs no recursion here. An incomplete array has size 0. */
 long ty_size(S2Type *t) {
   if (!t) return 0;
-  if (t->kind == TY_ARRAY) {
-    if (t->arr_len < 0) return 0;
-    return t->arr_len * ty_size(t->base);
-  }
   return t->size;
 }
 
 long ty_align(S2Type *t) {
   if (!t) return 1;
-  if (t->kind == TY_ARRAY) return ty_align(t->base);
   return t->align > 0 ? t->align : 1;
 }
 
@@ -83067,9 +84053,16 @@ S2Type *ty_usual_arith(S2Type *a, S2Type *b) {
   return S2T_INT;
 }
 
-S2Field *ty_find_field(S2Type *t, const char *name, long *out_off) {
+/* One anonymous member type can occur twice at each level, so a plain recursive
+ * lookup takes 2^N steps for N levels. `visits` counts each struct searched. */
+static S2Field *ty_find_field_in(S2Type *t, const char *name, long *out_off, int depth, int *visits) {
   S2Field *f;
-  if (!t || !ty_is_agg(t)) return NULL;
+  if (!t || !ty_is_agg(t) || G_HAD_ERR) return NULL;
+  *visits = *visits + 1;
+  if (*visits > 4096 || depth > 160) {
+    s2_die("struct nesting/lookup limit exceeded");
+    return NULL;
+  }
   for (f = t->fields; f; f = f->next) {
     if (f->name && strcmp(f->name, name) == 0) {
       if (out_off) *out_off = f->off;
@@ -83077,7 +84070,7 @@ S2Field *ty_find_field(S2Type *t, const char *name, long *out_off) {
     }
     if ((!f->name || !f->name[0]) && ty_is_agg(f->type)) {
       long sub_off = 0;
-      S2Field *sub = ty_find_field(f->type, name, &sub_off);
+      S2Field *sub = ty_find_field_in(f->type, name, &sub_off, depth + 1, visits);
       if (sub) {
         if (out_off) *out_off = f->off + sub_off;
         return sub;
@@ -83085,6 +84078,11 @@ S2Field *ty_find_field(S2Type *t, const char *name, long *out_off) {
     }
   }
   return NULL;
+}
+
+S2Field *ty_find_field(S2Type *t, const char *name, long *out_off) {
+  int visits = 0;
+  return ty_find_field_in(t, name, out_off, 0, &visits);
 }
 
 /* ---- Scoped Symbol Tables ------------------------------------------------ */
@@ -83148,9 +84146,13 @@ void add_enum_val(const char *name, s2_i64 v) {
   G_NENUMS++;
 }
 
+/* The newest enumerator `name`. A variable in the same scope or in an inner scope
+ * hides it. The table is in scope order, so the search stops at that scope. */
 int find_enum_val(const char *name, s2_i64 *out_v) {
   long i;
-  for (i = G_NENUMS - 1; i >= 0; i--) {
+  S2Local *loc = find_local(name);
+  int loc_sc = loc ? loc->scope : -1;
+  for (i = G_NENUMS - 1; i >= 0 && G_ENUMS[i].scope > loc_sc; i--) {
     if (strcmp(G_ENUMS[i].name, name) == 0) {
       if (out_v) *out_v = G_ENUMS[i].val;
       return 1;
@@ -83222,10 +84224,22 @@ void reset_locals(void) { G_NLOCS = 0; }
 
 long find_global(const char *name) {
   long i;
+  if (!name || !name[0]) return -1; /* s2_hide_tu_statics() gives hidden names no text */
   for (i = G_NGLOBS - 1; i >= 0; i--) {
     if (strcmp(G_GLOBS[i].name, name) == 0) return i;
   }
   return -1;
+}
+
+/* 1 if declaration type `n` replaces the known type `o` of the same global. A
+ * known array length and a known prototype always stay. Between two equal shapes
+ * the later one wins, because its translation unit can complete a struct that is
+ * incomplete in `o`. The built-in runtime (`G_WEAK_DEFS`) only fills gaps. */
+static int ty_refines(S2Type *o, S2Type *n) {
+  if (o->kind != n->kind) return 0;
+  if (o->kind == TY_ARRAY && (o->arr_len < 0) != (n->arr_len < 0)) return o->arr_len < 0;
+  if (o->kind == TY_FUNC && (o->nparams < 0) != (n->nparams < 0)) return o->nparams < 0;
+  return !G_WEAK_DEFS && o->size == n->size;
 }
 
 long add_global(const char *name, S2Type *t, int is_static, int is_extern) {
@@ -83233,14 +84247,7 @@ long add_global(const char *name, S2Type *t, int is_static, int is_extern) {
   S2Global *g;
   if (idx >= 0) {
     g = &G_GLOBS[idx];
-    /* Upgrade incomplete array or unprototyped function type when refined */
-    if (t) {
-      if (g->type->kind == TY_ARRAY && g->type->arr_len < 0 && t->kind == TY_ARRAY && t->arr_len >= 0) {
-        g->type = t;
-      } else if (g->type->kind == TY_FUNC && t->kind == TY_FUNC) {
-        if (g->type->nparams < 0 && t->nparams >= 0) g->type = t;
-      }
-    }
+    if (t && g->type && ty_refines(g->type, t)) g->type = t;
     if (is_static) g->is_static = 1;
     if (!is_extern) g->is_extern = 0;
     return idx;
@@ -83292,10 +84299,11 @@ long intern_str(const char *s, long slen) {
 /* ============================================================================
  * base/cc/stage2/s2_parse.c — Target-Independent C99 Parser -> Stack IR
  *
- * Parses full C99 (mixed declarations, for-init declarations, compound
+ * Parses a C99 subset (mixed declarations, for-init declarations, compound
  * literals, designated field & index initializers, structs/unions/bitfields/
  * #pragma pack, enums, switch, do/while, goto/labels, local static vars,
  * function pointers, variadics, float/double) and emits 28-opcode Stack IR.
+ * It refuses structs by value and variable-length arrays.
  * ============================================================================ */
 
 
@@ -83305,7 +84313,11 @@ static S2Func *CUR_FN = NULL;
 static long    CUR_FRAME = 0;
 static long    G_STATIC_SEQ = 0;
 static int     G_PARSE_DEPTH = 0;
+static int     G_INIT_PROBE = 0;
 #define S2_MAX_PARSE_DEPTH 160
+#define S2_MAX_INIT_PROBE  4
+#define S2_MAX_FRAME       0x20000000L
+#define S2_MAX_AGG_SIZE    268435456L
 
 typedef struct S2Ctrl {
   int     is_switch;
@@ -83337,6 +84349,7 @@ void parse_reset(void) {
   CUR_FRAME = 0;
   G_STATIC_SEQ = 0;
   G_PARSE_DEPTH = 0;
+  G_INIT_PROBE = 0;
   G_NCTRL = 0;
   G_NGLBLS = 0;
 }
@@ -83445,6 +84458,10 @@ static void ir_lbl(int l) { ir_emit(IR_LABEL, l, 0, 0); }
 static long alloc_local_slot(long sz, long al) {
   if (al < 1) al = 1;
   if (sz < 1) sz = 1;
+  if (CUR_FRAME > S2_MAX_FRAME - sz - al) {
+    s2_die("function stack frame is too large");
+    return -CUR_FRAME;
+  }
   CUR_FRAME += sz;
   if (al > 1) {
     long rem = CUR_FRAME % al;
@@ -83516,7 +84533,7 @@ static void    parse_stmt(void);
 static void    parse_compound(int push_scope);
 static void    parse_local_init(S2Type *t, long base_off);
 static void    parse_global_init(S2Type *t, long base_off);
-static long    count_array_init_len(S2Type *elem_ty);
+static S2Type *complete_array_type(S2Type *t, int is_static);
 static S2Type *parse_struct_or_union(int is_union);
 
 static int is_type_start_tok(S2Tok *t) {
@@ -83540,53 +84557,109 @@ static int is_type_start(void) {
 
 /* ---- Constant Expression Evaluator --------------------------------------- */
 
-static s2_i64 ce_cond(void);
+/* Value of an integer constant expression and its C99 type. The integer
+ * promotions leave four types, which are `int`, `unsigned int` and the two
+ * 64-bit types. */
+typedef struct S2ConstVal {
+  s2_i64 v;      /* sign-extended if signed, zero-extended if unsigned */
+  int    is_u;   /* 1 for an unsigned type */
+  int    is_32;  /* 1 for a 32-bit type */
+  int    is_f;   /* 1 after a cast to `float` or `double`, as in `(float)640` */
+} S2ConstVal;
 
-static s2_i64 ce_primary(void) {
-  s2_i64 v;
+static void ce_cond(S2ConstVal *out);
+static void ce_unary(S2ConstVal *out);
+
+static void ce_set(S2ConstVal *r, s2_u64 v, int is_u, int is_32) {
+  if (is_32) {
+    v &= (s2_u64)0xFFFFFFFFUL;
+    if (!is_u && v > (s2_u64)0x7FFFFFFFUL) v |= S2_U64_C(0xFFFFFFFFUL, 0UL);
+  }
+  r->v = (s2_i64)v;
+  r->is_u = is_u;
+  r->is_32 = is_32;
+  r->is_f = 0;
+}
+
+static void ce_need_int(const S2ConstVal *r) {
+  if (r->is_f) s2_die("floating-point arithmetic in a constant expression is not supported");
+}
+
+/* C99 gives each enumerator the type `int`. A value that does not fit takes
+ * `unsigned int` or a 64-bit type, as in GCC. */
+static S2Type *enum_val_type(s2_i64 v) {
+  if (v >= -(s2_i64)2147483647L - 1 && v <= (s2_i64)2147483647L) return S2T_INT;
+  if (v >= 0 && v <= (s2_i64)0xFFFFFFFFUL) return S2T_UINT;
+  return S2T_LONG;
+}
+
+/* Read an expression for its type only, as `sizeof` does, and drop its code.
+ * `is_full` is 1 for an assignment expression and 0 for a unary expression. */
+static S2Type *parse_for_type(int is_full) {
+  S2Func *save_fn = CUR_FN;
+  long save_ops = CUR_FN ? CUR_FN->nops : 0;
+  long save_ro = G_RODATA.len;
+  long save_fr = CUR_FRAME;
+  S2Func dummy;
+  S2Type *t;
+  int lv = 0;
+  S2Field *bf = NULL;
+  memset(&dummy, 0, sizeof(dummy));
+  if (!CUR_FN) CUR_FN = &dummy;
+  t = is_full ? parse_assign() : parse_unary(&lv, &bf);
+  CUR_FN = save_fn;
+  if (CUR_FN) CUR_FN->nops = save_ops;
+  G_RODATA.len = save_ro;
+  CUR_FRAME = save_fr;
+  s2_free(dummy.ops);
+  return t;
+}
+
+/* Read the operand after the `sizeof` keyword and return its size */
+static long parse_sizeof(void) {
+  S2Type *t = NULL;
+  if (tk() == '(') {
+    long save = G_POS;
+    adv();
+    if (is_type_start()) {
+      t = parse_type_name();
+      expect(')', "expected ')' after sizeof(type)");
+      if (tk() == '{') t = NULL; /* compound literal */
+    }
+    if (!t) G_POS = save;
+  }
+  if (!t) t = parse_for_type(0);
+  if (t->kind == TY_VOID) return 1; /* as in GNU C */
+  if (!t->is_complete) { s2_die("sizeof needs a complete type"); return 0; }
+  return ty_size(t);
+}
+
+static void ce_primary(S2ConstVal *out) {
+  int sz_32 = (s2_ptr_size() == 4);
+  int k;
+  ce_set(out, (s2_u64)0, 0, 1);
   handle_pragmas();
   sync_err_loc();
-  if (consume('(')) {
-    v = ce_cond();
-    expect(')', "expected ')' in constant expression");
-    return v;
-  }
-  if (tk() == S2TK_INT || tk() == S2TK_UINT || tk() == S2TK_LONG || tk() == S2TK_ULONG) {
-    v = (s2_i64)adv()->ival;
-    return v;
-  }
-  if (tk() == S2KW_SIZEOF) {
+  k = tk();
+  if (k == '(') {
     adv();
-    if (tk() == '(') {
-      long save = G_POS;
-      adv();
-      if (is_type_start()) {
-        S2Type *t = parse_type_name();
-        expect(')', "expected ')' after sizeof(type)");
-        return (s2_i64)ty_size(t);
-      }
-      G_POS = save;
-    }
-    /* sizeof(expr) inside constant expression */
-    {
-      long save_ops = CUR_FN ? CUR_FN->nops : 0;
-      long save_ro = G_RODATA.len;
-      S2Func *save_fn = CUR_FN;
-      S2Func dummy;
-      S2Type *t;
-      int lv = 0;
-      S2Field *bf = NULL;
-      if (!CUR_FN) { memset(&dummy, 0, sizeof(dummy)); CUR_FN = &dummy; }
-      t = parse_expr_lval(&lv, &bf);
-      CUR_FN = save_fn;
-      if (CUR_FN) CUR_FN->nops = save_ops;
-      G_RODATA.len = save_ro;
-      return (s2_i64)ty_size(t);
-    }
+    ce_cond(out);
+    expect(')', "expected ')' in constant expression");
+    return;
   }
-  if (tk() == S2KW_OFFSETOF) {
+  if (k == S2TK_INT || k == S2TK_UINT || k == S2TK_LONG || k == S2TK_ULONG) {
+    s2_u64 v = adv()->ival;
+    ce_set(out, v, k == S2TK_UINT || k == S2TK_ULONG, k == S2TK_INT || k == S2TK_UINT);
+    return;
+  }
+  if (k == S2KW_SIZEOF) {
+    adv();
+    ce_set(out, (s2_u64)parse_sizeof(), 1, sz_32);
+    return;
+  }
+  if (k == S2KW_OFFSETOF) {
     S2Type *st;
-    s2_i64 off = 0;
+    s2_u64 off = 0;
     adv();
     expect('(', "expected '(' after offsetof");
     st = parse_type_name();
@@ -83595,151 +84668,241 @@ static s2_i64 ce_primary(void) {
       S2Tok *ft;
       long foff = 0;
       S2Field *f;
-      if (tk() != S2TK_IDENT) { s2_die("expected field name in offsetof"); return 0; }
+      if (tk() != S2TK_IDENT) { s2_die("expected field name in offsetof"); return; }
       ft = adv();
       f = ty_find_field(st, ft->sval, &foff);
-      if (!f) { s2_die2("offsetof: unknown field ", ft->sval); return 0; }
-      off += (s2_i64)foff;
+      if (!f) { s2_die2("offsetof: unknown field ", ft->sval); return; }
+      if (f->bit_w > 0) { s2_die2("offsetof: field is a bitfield: ", ft->sval); return; }
+      off += (s2_u64)foff;
       st = f->type;
       while (consume('[')) {
         s2_i64 idx = parse_const_expr();
         expect(']', "expected ']' in offsetof");
-        if (st->kind == TY_ARRAY) { off += idx * (s2_i64)ty_size(st->base); st = st->base; }
+        if (st->kind != TY_ARRAY) { s2_die("offsetof: subscript of a field that is not an array"); return; }
+        off += (s2_u64)idx * (s2_u64)ty_size(st->base);
+        st = st->base;
       }
       if (!consume('.')) break;
     }
     expect(')', "expected ')' in offsetof");
-    return off;
+    ce_set(out, off, 1, sz_32);
+    return;
   }
-  if (tk() == S2TK_IDENT) {
+  if (k == S2TK_IDENT) {
     S2Tok *t = adv();
-    if (find_enum_val(t->sval, &v)) return v;
-    s2_die2("non-constant identifier in constant expression: ", t->sval);
+    s2_i64 ev = 0;
+    if (find_enum_val(t->sval, &ev)) {
+      S2Type *et = enum_val_type(ev);
+      ce_set(out, (s2_u64)ev, et == S2T_UINT, et != S2T_LONG);
+    } else {
+      s2_die2("non-constant identifier in constant expression: ", t->sval);
+    }
+    return;
   }
   s2_die("expected constant expression");
-  return 0;
 }
 
-static s2_i64 ce_unary(void);
+static void ce_cast(S2ConstVal *r, S2Type *t) {
+  int k = t->kind;
+  if (k == TY_FLOAT || k == TY_DOUBLE) { r->is_f = 1; return; }
+  if (k == TY_BOOL) ce_set(r, r->v ? (s2_u64)1 : (s2_u64)0, 0, 1);
+  else if (k == TY_CHAR) ce_set(r, (s2_u64)(s2_i64)(signed char)r->v, 0, 1);
+  else if (k == TY_UCHAR) ce_set(r, (s2_u64)r->v & (s2_u64)255, 0, 1);
+  else if (k == TY_SHORT) ce_set(r, (s2_u64)(s2_i64)(short)r->v, 0, 1);
+  else if (k == TY_USHORT) ce_set(r, (s2_u64)r->v & (s2_u64)65535UL, 0, 1);
+  else if (k == TY_INT || k == TY_UINT) ce_set(r, (s2_u64)r->v, k == TY_UINT, 1);
+  else if (k == TY_LONG || k == TY_ULONG) ce_set(r, (s2_u64)r->v, k == TY_ULONG, 0);
+  else if (k == TY_PTR) ce_set(r, (s2_u64)r->v, 1, s2_ptr_size() == 4);
+  else s2_die("cast to a non-scalar type in a constant expression");
+}
 
-static s2_i64 ce_unary_inner(void) {
+static void ce_unary_inner(S2ConstVal *out) {
   handle_pragmas();
-  if (consume('+')) return ce_unary();
-  if (consume('-')) return -ce_unary();
-  if (consume('~')) return ~ce_unary();
-  if (consume('!')) return !ce_unary();
+  if (consume('+')) { ce_unary(out); return; }
+  if (consume('-')) {
+    ce_unary(out);
+    if (out->is_f) {
+      if (out->is_u && out->v < 0) ce_need_int(out);
+      ce_set(out, (s2_u64)0 - (s2_u64)out->v, 0, 0);
+      out->is_f = 1;
+    } else {
+      ce_set(out, (s2_u64)0 - (s2_u64)out->v, out->is_u, out->is_32);
+    }
+    return;
+  }
+  if (consume('~')) {
+    ce_unary(out);
+    ce_need_int(out);
+    ce_set(out, ~(s2_u64)out->v, out->is_u, out->is_32);
+    return;
+  }
+  if (consume('!')) {
+    ce_unary(out);
+    ce_set(out, out->v ? (s2_u64)0 : (s2_u64)1, 0, 1);
+    return;
+  }
   if (tk() == '(') {
     long save = G_POS;
     adv();
     if (is_type_start()) {
       S2Type *t = parse_type_name();
       if (consume(')')) {
-        s2_i64 v = ce_unary();
-        if (t->kind == TY_BOOL) return v ? 1 : 0;
-        if (t->kind == TY_CHAR) return (signed char)v;
-        if (t->kind == TY_UCHAR) return (unsigned char)v;
-        if (t->kind == TY_SHORT) return (short)v;
-        if (t->kind == TY_USHORT) return (unsigned short)v;
-        if (t->kind == TY_INT) return (int)v;
-        if (t->kind == TY_UINT) return (s2_i64)(unsigned int)v;
-        if (t->kind == TY_PTR && s2_ptr_size() == 4) return (s2_i64)(unsigned int)v;
-        return v;
+        ce_unary(out);
+        ce_cast(out, t);
+        return;
       }
     }
     G_POS = save;
   }
-  return ce_primary();
+  ce_primary(out);
 }
 
-static s2_i64 ce_unary(void) {
-  s2_i64 r;
-  if (G_HAD_ERR) return 0;
+static void ce_unary(S2ConstVal *out) {
+  ce_set(out, (s2_u64)0, 0, 1);
+  if (G_HAD_ERR) return;
   if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {
     G_PARSE_DEPTH--;
     s2_die("constant expression nesting too deep");
-    return 0;
+    return;
   }
-  r = ce_unary_inner();
+  ce_unary_inner(out);
   G_PARSE_DEPTH--;
-  return r;
 }
 
-static s2_i64 ce_mul(void) {
-  s2_i64 l = ce_unary();
-  for (;;) {
-    if (consume('*')) l = l * ce_unary();
-    else if (consume('/')) {
-      s2_i64 r = ce_unary();
-      if (!r) { s2_die("const div by zero"); return 0; }
-      l = (r == -1) ? (s2_i64)((s2_u64)0 - (s2_u64)l) : (l / r);
-    } else if (consume('%')) {
-      s2_i64 r = ce_unary();
-      if (!r) { s2_die("const mod by zero"); return 0; }
-      l = (r == -1) ? 0 : (l % r);
-    } else break;
+/* Usual arithmetic conversions. The wider operand gives the type. At equal
+ * width, an unsigned operand gives the type. */
+static void ce_usual(S2ConstVal *a, S2ConstVal *b) {
+  int is_32 = a->is_32 && b->is_32;
+  int is_u = (a->is_u && a->is_32 == is_32) || (b->is_u && b->is_32 == is_32);
+  ce_need_int(a);
+  ce_need_int(b);
+  ce_set(a, (s2_u64)a->v, is_u, is_32);
+  ce_set(b, (s2_u64)b->v, is_u, is_32);
+}
+
+/* l = l << r or l >> r. The type of `l` is the type of the result. A count that
+ * is out of range gives 0, or the sign bits for a signed `>>`. */
+static void ce_shift(int op, S2ConstVal *l, const S2ConstVal *r) {
+  s2_u64 v = (s2_u64)l->v;
+  int is_big = (r->v < 0 || r->v >= 64);
+  int is_neg = (op == S2TK_SHR && !l->is_u && l->v < 0);
+  int n = is_big ? 0 : (int)r->v;
+  ce_need_int(l);
+  ce_need_int(r);
+  if (is_neg) v = ~v;
+  if (is_big) v = (s2_u64)0;
+  else if (op == S2TK_SHL) v = v << n;
+  else v = v >> n;
+  if (is_neg) v = ~v;
+  ce_set(l, v, l->is_u, l->is_32);
+}
+
+/* l = l op r for each binary operator */
+static void ce_binop(int op, S2ConstVal *l, S2ConstVal *r) {
+  s2_u64 a, b;
+  if (op == S2TK_AND || op == S2TK_OR) {
+    int is_true = (op == S2TK_AND) ? (l->v != 0 && r->v != 0) : (l->v != 0 || r->v != 0);
+    ce_set(l, (s2_u64)is_true, 0, 1);
+    return;
   }
-  return l;
-}
-
-static s2_i64 ce_add(void) {
-  s2_i64 l = ce_mul();
-  for (;;) {
-    if (consume('+')) l = l + ce_mul();
-    else if (consume('-')) l = l - ce_mul();
-    else break;
+  if (op == S2TK_SHL || op == S2TK_SHR) { ce_shift(op, l, r); return; }
+  ce_usual(l, r);
+  a = (s2_u64)l->v;
+  b = (s2_u64)r->v;
+  if (op == '*') a = a * b;
+  else if (op == '+') a = a + b;
+  else if (op == '-') a = a - b;
+  else if (op == '&') a = a & b;
+  else if (op == '^') a = a ^ b;
+  else if (op == '|') a = a | b;
+  else if (op == '/') {
+    if (b == 0) { s2_die("const div by zero"); return; }
+    if (l->is_u) a = a / b;
+    else if (r->v == -1) a = (s2_u64)0 - a;
+    else a = (s2_u64)(l->v / r->v);
+  } else if (op == '%') {
+    if (b == 0) { s2_die("const mod by zero"); return; }
+    if (l->is_u) a = a % b;
+    else if (r->v == -1) a = (s2_u64)0;
+    else a = (s2_u64)(l->v % r->v);
+  } else {
+    int is_lt = l->is_u ? (a < b) : (l->v < r->v);
+    int is_eq = (a == b);
+    int res;
+    if (op == '<') res = is_lt;
+    else if (op == '>') res = !is_lt && !is_eq;
+    else if (op == S2TK_LE) res = is_lt || is_eq;
+    else if (op == S2TK_GE) res = !is_lt;
+    else if (op == S2TK_EQ) res = is_eq;
+    else res = !is_eq;
+    ce_set(l, (s2_u64)res, 0, 1);
+    return;
   }
-  return l;
+  ce_set(l, a, l->is_u, l->is_32);
 }
 
-static s2_i64 ce_shift(void) {
-  s2_i64 l = ce_add();
+/* Precedence of a binary operator, or 0 for another token */
+#define S2_PREC_MUL 10
+static int ce_prec(int op) {
+  if (op == '*' || op == '/' || op == '%') return S2_PREC_MUL;
+  if (op == '+' || op == '-') return 9;
+  if (op == S2TK_SHL || op == S2TK_SHR) return 8;
+  if (op == '<' || op == '>' || op == S2TK_LE || op == S2TK_GE) return 7;
+  if (op == S2TK_EQ || op == S2TK_NE) return 6;
+  if (op == '&') return 5;
+  if (op == '^') return 4;
+  if (op == '|') return 3;
+  if (op == S2TK_AND) return 2;
+  if (op == S2TK_OR) return 1;
+  return 0;
+}
+
+/* Read operands and the operators of precedence `min` or higher */
+static void ce_binary(S2ConstVal *l, int min) {
+  ce_unary(l);
   for (;;) {
-    if (consume(S2TK_SHL)) l = (s2_i64)((s2_u64)l << (int)ce_add());
-    else if (consume(S2TK_SHR)) l = l >> (int)ce_add();
-    else break;
+    S2ConstVal r;
+    int op = tk();
+    int p = ce_prec(op);
+    if (p == 0 || p < min) return;
+    adv();
+    ce_binary(&r, p + 1);
+    ce_binop(op, l, &r);
   }
-  return l;
 }
 
-static s2_i64 ce_rel(void) {
-  s2_i64 l = ce_shift();
-  for (;;) {
-    if (consume('<')) l = (l < ce_shift());
-    else if (consume('>')) l = (l > ce_shift());
-    else if (consume(S2TK_LE)) l = (l <= ce_shift());
-    else if (consume(S2TK_GE)) l = (l >= ce_shift());
-    else break;
-  }
-  return l;
-}
-
-static s2_i64 ce_eq(void) {
-  s2_i64 l = ce_rel();
-  for (;;) {
-    if (consume(S2TK_EQ)) l = (l == ce_rel());
-    else if (consume(S2TK_NE)) l = (l != ce_rel());
-    else break;
-  }
-  return l;
-}
-
-static s2_i64 ce_band(void) { s2_i64 l = ce_eq(); while (consume('&')) l = l & ce_eq(); return l; }
-static s2_i64 ce_bxor(void) { s2_i64 l = ce_band(); while (consume('^')) l = l ^ ce_band(); return l; }
-static s2_i64 ce_bor(void)  { s2_i64 l = ce_bxor(); while (consume('|')) l = l | ce_bxor(); return l; }
-static s2_i64 ce_land(void) { s2_i64 l = ce_bor(); while (consume(S2TK_AND)) { s2_i64 r = ce_bor(); l = (l && r); } return l; }
-static s2_i64 ce_lor(void)  { s2_i64 l = ce_land(); while (consume(S2TK_OR)) { s2_i64 r = ce_land(); l = (l || r); } return l; }
-
-static s2_i64 ce_cond(void) {
-  s2_i64 c = ce_lor();
+static void ce_cond(S2ConstVal *out) {
+  ce_binary(out, 1);
   if (consume('?')) {
-    s2_i64 t = ce_cond();
+    S2ConstVal t, f;
+    int is_true = (out->v != 0);
+    if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {
+      G_PARSE_DEPTH--;
+      s2_die("constant expression nesting too deep");
+      return;
+    }
+    ce_cond(&t);
     expect(':', "expected ':' in constant ternary");
-    { s2_i64 f = ce_cond(); return c ? t : f; }
+    ce_cond(&f);
+    G_PARSE_DEPTH--;
+    if (t.is_f || f.is_f) {
+      if (is_true) *out = t;
+      else *out = f;
+      out->is_f = 1;
+      return;
+    }
+    ce_usual(&t, &f);
+    if (is_true) *out = t;
+    else *out = f;
   }
-  return c;
 }
 
-static s2_i64 parse_const_expr(void) { return ce_cond(); }
+static s2_i64 parse_const_expr(void) {
+  S2ConstVal r;
+  ce_cond(&r);
+  if (r.is_f) { s2_die("expected an integer constant expression"); return 0; }
+  return r.v;
+}
 
 /* ---- Struct, Union, Enum & Declarator Parsing ---------------------------- */
 
@@ -83760,9 +84923,14 @@ static S2Type *parse_struct_or_union_inner(int is_union) {
     }
     return st;
   }
-  /* Definition with body */
+  /* Definition with body. A second body for the same tag, also one inside the
+   * first body, would make a struct that contains itself. */
   if (tag) {
     st = find_tag_cur(tag);
+    if (st && (st->is_complete || st->is_defining)) {
+      s2_die2("redefinition of struct/union: ", tag);
+      return st;
+    }
     if (!st) {
       st = ty_new(is_union ? TY_UNION : TY_STRUCT);
       st->tag = tag;
@@ -83772,6 +84940,7 @@ static S2Type *parse_struct_or_union_inner(int is_union) {
     st = ty_new(is_union ? TY_UNION : TY_STRUCT);
   }
   adv(); /* consume '{' */
+  st->is_defining = 1;
   {
     S2Field *head = NULL, *tail = NULL;
     long cur_off = 0;
@@ -83796,6 +84965,7 @@ static S2Type *parse_struct_or_union_inner(int is_union) {
           s2_die("incomplete anonymous member in struct/union");
           continue;
         }
+        if (!ty_is_agg(btype)) continue; /* `enum { A, B };` declares constants and no member */
         f = (S2Field *)s2_alloc((long)sizeof(S2Field));
         fsz = ty_size(btype);
         fal = ty_align(btype);
@@ -83816,6 +84986,7 @@ static S2Type *parse_struct_or_union_inner(int is_union) {
         f->bit_off = -1;
         f->bit_w = 0;
         if (!head) head = tail = f; else { tail->next = f; tail = f; }
+        if (cur_off > S2_MAX_AGG_SIZE || max_size > S2_MAX_AGG_SIZE) s2_die("struct/union is larger than 256 MiB");
         continue;
       }
       for (;;) {
@@ -83828,14 +84999,17 @@ static S2Type *parse_struct_or_union_inner(int is_union) {
           ftype = parse_declarator(btype, &fname);
         }
         if (consume(':')) {
-          bw = (int)parse_const_expr();
-          if (bw < 0 || bw > 64) { s2_die("invalid bitfield width"); bw = 1; }
+          s2_i64 w = parse_const_expr();
+          if (w < 0 || w > 64 || (w == 0 && fname)) { s2_die("invalid bitfield width"); w = 1; }
+          bw = (int)w;
         }
         skip_attrs();
         if (!ftype || (!ftype->is_complete && !(ftype->kind == TY_ARRAY && ftype->arr_len < 0))) {
           s2_die("incomplete member type in struct/union");
           ftype = S2T_INT;
         }
+        if (bw >= 0 && !ty_is_int(ftype)) { s2_die("bitfield needs an integer type"); ftype = S2T_INT; }
+        if (bw < 0 && !fname) s2_die("expected a member name in struct/union");
         fsz = ty_size(ftype);
         fal = ty_align(ftype);
         if (bw >= 0 && fsz > 0 && bw > (int)(fsz * 8)) {
@@ -83888,9 +85062,12 @@ static S2Type *parse_struct_or_union_inner(int is_union) {
           }
           if (fal > max_align) max_align = fal;
         }
-        if (bw != 0) {
+        /* An unnamed bitfield is only padding. It is not in the list, so member
+         * lookup and initializers do not see it (C99 6.7.8). */
+        if (bw < 0 || fname) {
           if (!head) head = tail = f; else { tail->next = f; tail = f; }
         }
+        if (cur_off > S2_MAX_AGG_SIZE || max_size > S2_MAX_AGG_SIZE) s2_die("struct/union is larger than 256 MiB");
         if (!consume(',')) break;
       }
       expect(';', "expected ';' after struct/union member");
@@ -83905,6 +85082,7 @@ static S2Type *parse_struct_or_union_inner(int is_union) {
     st->size = cur_off;
     st->align = max_align;
     st->is_complete = 1;
+    st->is_defining = 0;
   }
   skip_attrs();
   return st;
@@ -83929,11 +85107,18 @@ static S2Type *parse_enum(void) {
     s2_i64 val = 0;
     while (tk() != '}' && tk() != S2TK_EOF) {
       S2Tok *nt;
-      if (tk() != S2TK_IDENT) s2_die("expected enumerator identifier");
+      if (tk() != S2TK_IDENT) { s2_die("expected enumerator identifier"); break; }
       nt = adv();
-      if (consume('=')) val = parse_const_expr();
+      if (consume('=')) {
+        S2ConstVal cv;
+        ce_cond(&cv);
+        ce_need_int(&cv);
+        if (cv.is_u && cv.v < 0) s2_die2("enumerator value is too large: ", nt->sval);
+        if (G_HAD_ERR) break;
+        val = cv.v;
+      }
       add_enum_val(nt->sval, val);
-      val++;
+      val = (s2_i64)((s2_u64)val + (s2_u64)1);
       if (!consume(',')) break;
     }
     expect('}', "expected '}' closing enum");
@@ -83996,17 +85181,20 @@ static S2Type *parse_decl_specs(int *is_typedef, int *is_static, int *is_extern)
   return S2T_INT;
 }
 
-static S2Type *parse_type_suffix(S2Type *base) {
+static S2Type *parse_type_suffix(S2Type *base);
+
+static S2Type *parse_type_suffix_inner(S2Type *base) {
   if (consume('[')) {
-    long len = -1;
+    s2_i64 len = -1;
     while (tk() == S2KW_CONST || tk() == S2KW_VOLATILE || tk() == S2KW_RESTRICT || tk() == S2KW_STATIC) adv();
     if (tk() != ']') {
-      len = (long)parse_const_expr();
+      len = parse_const_expr();
       if (len < 0) { s2_die("negative array size"); len = 0; }
+      if (len > (s2_i64)0x3FFFFFFFL) { s2_die("array size overflow"); len = 0; }
     }
     expect(']', "expected ']' in array declarator");
     base = parse_type_suffix(base);
-    return ty_array(base, len);
+    return ty_array(base, (long)len);
   }
   if (consume('(')) {
     S2Type *ft = ty_func(base);
@@ -84048,6 +85236,19 @@ static S2Type *parse_type_suffix(S2Type *base) {
     return ft;
   }
   return base;
+}
+
+static S2Type *parse_type_suffix(S2Type *base) {
+  S2Type *r;
+  if (G_HAD_ERR) return base ? base : S2T_INT;
+  if (++G_PARSE_DEPTH >= S2_MAX_PARSE_DEPTH) {
+    G_PARSE_DEPTH--;
+    s2_die("array declarator nesting too deep");
+    return base ? base : S2T_INT;
+  }
+  r = parse_type_suffix_inner(base);
+  G_PARSE_DEPTH--;
+  return r;
 }
 
 static S2Type *parse_declarator_inner(S2Type *base, char **out_name) {
@@ -84121,22 +85322,78 @@ static S2Type *parse_type_name(void) {
 
 /* ---- Expression Parser -> Stack-Machine IR ------------------------------- */
 
-static void emit_rval_load(S2Type *t, S2Field *bf) {
+/* Type of the value of an lvalue. A bitfield whose values all fit `int` has the
+ * value type `int`, also for an `unsigned` member (C99 6.3.1.1). */
+static S2Type *value_type(S2Type *t, S2Field *bf) {
+  if (!bf || bf->bit_w <= 0 || bf->bit_w > 32) return t;
+  if (bf->bit_w == 32 && ty_is_unsigned(t)) return S2T_UINT;
+  return S2T_INT;
+}
+
+/* V0 = value at the address V0. Returns the type of the value. */
+static S2Type *emit_rval_load(S2Type *t, S2Field *bf) {
   if (bf && bf->bit_w > 0) {
     ir_emit(IR_LOAD, t->kind, 0, 0);
     ir_emit(IR_BF_LOAD, bf->bit_off, bf->bit_w, ty_is_unsigned(t) ? 0 : 1);
+    return value_type(t, bf);
+  }
+  if (t->kind != TY_ARRAY && t->kind != TY_FUNC && !ty_is_agg(t)) ir_emit(IR_LOAD, t->kind, 0, 0);
+  return t;
+}
+
+/* Store V0 at the address on top of the stack. V0 becomes the stored value. */
+static void emit_store(S2Type *t, S2Field *bf) {
+  if (bf && bf->bit_w > 0) ir_emit(IR_BF_STORE, bf->bit_off, bf->bit_w, t->kind);
+  else ir_emit(IR_STORE, t->kind, 0, 0);
+}
+
+/* Copy the struct at the address V0 to the address on top of the stack */
+static void emit_agg_copy(S2Type *to, S2Type *from) {
+  if (!to->is_complete) { s2_die("copy of an incomplete struct/union"); return; }
+  if (from->kind != to->kind || ty_size(from) != ty_size(to)) {
+    s2_die("incompatible types in struct/union copy");
     return;
   }
-  if (t->kind == TY_ARRAY || t->kind == TY_FUNC || ty_is_agg(t)) return;
-  ir_emit(IR_LOAD, t->kind, 0, 0);
+  ir_emit(IR_MEMCPY, ty_size(to), 0, 0);
 }
 
 static void emit_cast_if(S2Type *from, S2Type *to) {
   from = ty_decay(from);
   to = ty_decay(to);
   if (!from || !to || to->kind == TY_VOID) return;
+  if (ty_is_agg(from) || ty_is_agg(to)) {
+    if (from != to) s2_die("invalid conversion of a struct/union value");
+    return;
+  }
   if (from->kind == to->kind) return;
   ir_emit(IR_CAST, from->kind, to->kind, 0);
+}
+
+/* Usual arithmetic conversions for a binary operator. `need_int` is 1 for the
+ * operators that C99 defines only for integers. */
+static S2Type *arith_type(S2Type *a, S2Type *b, int need_int) {
+  S2Type *ct;
+  if (!ty_is_num(a) || !ty_is_num(b)) {
+    s2_die("invalid operands to a binary operator");
+    return S2T_INT;
+  }
+  ct = ty_usual_arith(a, b);
+  if (need_int && ty_is_flt(ct)) {
+    s2_die("the operator needs integer operands");
+    return S2T_INT;
+  }
+  return ct;
+}
+
+/* Bytes in one step of a pointer to `t`. The step is 1 for `void` and for functions,
+ * as in GNU C. */
+static long ptr_step(S2Type *t) {
+  if (!t || t->kind == TY_VOID || t->kind == TY_FUNC) return 1;
+  if (!t->is_complete) {
+    s2_die("arithmetic on a pointer to an incomplete type");
+    return 1;
+  }
+  return ty_size(t) > 0 ? ty_size(t) : 1;
 }
 
 static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
@@ -84199,50 +85456,37 @@ static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
     return S2T_ULONG;
   }
   if (tk() == S2KW_OFFSETOF) {
-    s2_i64 off = ce_primary();
-    ir_emit(IR_IMM, off, 0, 0);
+    S2ConstVal cv;
+    ce_primary(&cv);
+    ir_emit(IR_IMM, cv.v, 0, 0);
     return S2T_SIZE;
   }
   if (tk() == '(') {
-    long save = G_POS;
+    /* parse_unary_inner() already took `(type)`, so this is `(expression)` */
+    int lv2 = 0;
+    S2Field *bf2 = NULL;
+    S2Type *t;
     adv();
-    if (is_type_start()) {
-      S2Type *ct = parse_type_name();
-      if (consume(')') && tk() == '{') {
-        /* C99 Compound literal in primary position so postfix . -> [] ++ -- work! */
-        long slot;
-        if (ct->kind == TY_ARRAY && ct->arr_len < 0) {
-          ct->arr_len = count_array_init_len(ct->base);
-          ct->size = ct->arr_len * ty_size(ct->base);
-          ct->is_complete = 1;
-        }
-        slot = alloc_local_slot(ty_size(ct), ty_align(ct));
-        parse_local_init(ct, slot);
-        ir_emit(IR_LEA_LOCAL, slot, 0, 0);
-        *is_lval = 1;
-        return ct;
-      }
-      G_POS = save + 1;
-    }
-    {
-      int lv2 = 0;
-      S2Field *bf2 = NULL;
-      S2Type *t = parse_unary(&lv2, &bf2);
-      if (consume(')')) {
-        *is_lval = lv2;
-        *out_bf = bf2;
-        return t;
-      }
-      t = parse_assign_from(t, lv2, bf2);
-      while (consume(',')) t = parse_assign();
-      expect(')', "expected ')' in parenthesized expression");
+    t = parse_unary(&lv2, &bf2);
+    if (consume(')')) {
+      *is_lval = lv2;
+      *out_bf = bf2;
       return t;
     }
+    t = parse_assign_from(t, lv2, bf2);
+    while (consume(',')) t = parse_assign();
+    expect(')', "expected ')' in parenthesized expression");
+    return t;
   }
   if (tk() == S2TK_IDENT) {
     S2Tok *t = adv();
     s2_i64 ev = 0;
-    S2Local *loc = find_local(t->sval);
+    S2Local *loc;
+    if (find_enum_val(t->sval, &ev)) { /* false if a local variable hides the name */
+      ir_emit(IR_IMM, ev, 0, 0);
+      return enum_val_type(ev);
+    }
+    loc = find_local(t->sval);
     if (loc) {
       if (loc->is_static) {
         ir_emit(IR_LEA_GLOBAL, loc->static_gid, 0, 0);
@@ -84251,10 +85495,6 @@ static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
       }
       *is_lval = 1;
       return loc->type;
-    }
-    if (find_enum_val(t->sval, &ev)) {
-      ir_emit(IR_IMM, ev, 0, 0);
-      return S2T_INT;
     }
     {
       long gid = find_global(t->sval);
@@ -84272,6 +85512,7 @@ static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
       /* C89 implicit function declaration if followed by '(' */
       if (tk() == '(') {
         gid = add_global(t->sval, ty_func(S2T_INT), 0, 1);
+        if (G_HAD_ERR || !G_GLOBS) return S2T_INT;
         ir_emit(IR_LEA_FUNC, gid, 0, 0);
         *is_lval = 0;
         return G_GLOBS[gid].type;
@@ -84343,35 +85584,37 @@ static S2Type *parse_va_builtin(int kind) {
   return S2T_VOID;
 }
 
-static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
-  S2Type *t;
-  long direct_gid = -1;
+/* C99 compound literal, with the cursor at the `{` after `(type)`. V0 = address
+ * of the new object. Returns the type, which is an lvalue. */
+static S2Type *parse_compound_literal(S2Type *t) {
+  long slot;
+  if (t->kind == TY_ARRAY && t->arr_len < 0) t = complete_array_type(t, 0);
+  if (!t->is_complete) { s2_die("compound literal has an incomplete type"); return S2T_INT; }
+  slot = alloc_local_slot(ty_size(t), ty_align(t));
+  parse_local_init(t, slot);
+  ir_emit(IR_LEA_LOCAL, slot, 0, 0);
+  return t;
+}
 
-  if (tk() == S2KW_VA_START || tk() == S2KW_VA_COPY || tk() == S2KW_VA_ARG) {
-    *is_lval = 0; *out_bf = NULL;
-    t = parse_va_builtin(tk());
-  } else if (tk() == S2TK_IDENT && pk_at(1)->kind == '(') {
-    S2Local *loc = find_local(pk()->sval);
-    if (!loc) {
-      long gid = find_global(pk()->sval);
-      if (gid < 0) gid = add_global(pk()->sval, ty_func(S2T_INT), 0, 1);
-      if (G_HAD_ERR || !G_GLOBS) return S2T_INT;
-      if (G_GLOBS[gid].is_func) {
-        direct_gid = gid;
-        t = G_GLOBS[gid].type;
-        adv();
-        *is_lval = 0;
-        *out_bf = NULL;
-      } else {
-        t = parse_primary(is_lval, out_bf);
-      }
-    } else {
-      t = parse_primary(is_lval, out_bf);
-    }
-  } else {
-    t = parse_primary(is_lval, out_bf);
-  }
+/* V0 = old value and top of the stack = address of an lvalue of type `t`. Add or
+ * subtract one step and store. V0 = new value. `vt` is the type of the old value. */
+static void emit_inc_dec(int op, S2Type *t, S2Field *bf, S2Type *vt) {
+  s2_i64 step = 1;
+  if (!ty_is_num(t) && t->kind != TY_PTR) { s2_die("++/-- needs a number or a pointer"); return; }
+  if (t->kind == TY_FLOAT) step = (s2_i64)0x3F800000L;
+  else if (t->kind == TY_DOUBLE) step = (s2_i64)S2_U64_C(0x3FF00000UL, 0UL);
+  else if (t->kind == TY_PTR) step = (s2_i64)ptr_step(t->base);
+  if (t->kind == TY_BOOL) vt = S2T_INT; /* the cast back to `_Bool` gives 0 or 1 */
+  ir_emit(IR_PUSH, 0, 0, 0);
+  ir_emit(IR_IMM, step, 0, 0);
+  ir_emit(IR_BINOP, op, vt->kind, 0);
+  emit_cast_if(vt, t);
+  emit_store(t, bf);
+}
 
+/* Read the postfix operators after a primary expression of type `t`. If
+ * `direct_gid` is not -1, `t` names that function and V0 has no address yet. */
+static S2Type *parse_postfix_ops(S2Type *t, long direct_gid, int *is_lval, S2Field **out_bf) {
   for (;;) {
     if (consume('(')) {
       S2Type *ft = t;
@@ -84424,6 +85667,10 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
       t = ft->base ? ft->base : S2T_VOID;
       *is_lval = 0;
       *out_bf = NULL;
+      if (ty_is_agg(t)) {
+        s2_die("calling a function that returns struct/union by value is not supported");
+        return S2T_INT;
+      }
       continue;
     }
 
@@ -84437,14 +85684,14 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
       S2Type *it;
       S2Type *elem;
       long esz;
-      if (*is_lval && t->kind != TY_ARRAY) emit_rval_load(t, *out_bf);
+      if (*is_lval && t->kind != TY_ARRAY) t = emit_rval_load(t, *out_bf);
       ir_emit(IR_PUSH, 0, 0, 0);
       it = s2_parse_expr();
       expect(']', "expected ']'");
       if (t->kind == TY_PTR || t->kind == TY_ARRAY) {
         elem = t->base;
         emit_cast_if(it, S2T_LONG);
-        esz = ty_size(elem);
+        esz = ptr_step(elem);
         if (esz > 1) {
           ir_emit(IR_PUSH, 0, 0, 0);
           ir_emit(IR_IMM, esz, 0, 0);
@@ -84452,15 +85699,11 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
         }
         ir_emit(IR_BINOP, '+', S2T_SIZE->kind, 0);
         t = elem;
-      } else if (it->kind == TY_PTR || it->kind == TY_ARRAY) {
-        /* 2[arr] rare form: stack has index (V1), V0 has base ptr */
+      } else if (ty_is_int(t) && (it->kind == TY_PTR || it->kind == TY_ARRAY)) {
+        /* 2[arr] rare form. The stack has the index (V1) and V0 has the pointer. */
         elem = it->base;
-        esz = ty_size(elem);
+        esz = ptr_step(elem);
         if (t->kind != TY_LONG) ir_emit(IR_CAST, t->kind, TY_LONG, 1);
-        if (esz != 1 && G_TARGET != TGT_WASM32) {
-          s2_die("unsupported inverted non-byte subscript");
-          return S2T_INT;
-        }
         ir_emit(IR_BINOP, '+', S2T_SIZE->kind, (esz > 1) ? esz : 0);
         t = elem;
       } else {
@@ -84501,30 +85744,18 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
 
     if (tk() == S2TK_INC || tk() == S2TK_DEC) {
       int op = (tk() == S2TK_INC) ? '+' : '-';
-      long esz = (t->kind == TY_PTR) ? ty_size(t->base) : 1;
-      long step = (esz > 0) ? esz : 1;
       long old_slot;
+      S2Type *vt;
       adv();
       if (!*is_lval) { s2_die("postfix ++/-- requires lvalue"); return S2T_INT; }
       old_slot = alloc_local_slot(8, 8);
       ir_emit(IR_PUSH, 0, 0, 0);               /* push addr */
-      emit_rval_load(t, *out_bf);              /* V0 = old */
+      vt = emit_rval_load(t, *out_bf);         /* V0 = old */
       ir_emit(IR_SAVE_LOCAL, old_slot, 0, 0);  /* save exact lossless old */
-      ir_emit(IR_PUSH, 0, 0, 0);               /* push old */
-      if (ty_is_flt(t)) {
-        s2_u64 one = (t->kind == TY_FLOAT) ? (s2_u64)0x3F800000UL : S2_U64_C(0x3FF00000UL, 0UL);
-        ir_emit(IR_IMM, (s2_i64)one, 0, 0);
-      } else {
-        ir_emit(IR_IMM, step, 0, 0);
-      }
-      ir_emit(IR_BINOP, op, t->kind, 0);       /* V0 = new */
-      if (*out_bf && (*out_bf)->bit_w > 0) {
-        ir_emit(IR_BF_STORE, (*out_bf)->bit_off, (*out_bf)->bit_w, t->kind);
-      } else {
-        ir_emit(IR_STORE, t->kind, 0, 0);      /* *addr = new */
-      }
+      emit_inc_dec(op, t, *out_bf, vt);        /* *addr = new */
       ir_emit(IR_LEA_LOCAL, old_slot, 0, 0);
       ir_emit(IR_LOAD, TY_LONG, 0, 0);         /* V0 = exact lossless old! */
+      t = vt;
       *is_lval = 0;
       *out_bf = NULL;
       continue;
@@ -84539,6 +85770,37 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
   return t;
 }
 
+static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
+  S2Type *t;
+  long direct_gid = -1;
+
+  if (tk() == S2KW_VA_START || tk() == S2KW_VA_COPY || tk() == S2KW_VA_ARG) {
+    *is_lval = 0; *out_bf = NULL;
+    t = parse_va_builtin(tk());
+  } else if (tk() == S2TK_IDENT && pk_at(1)->kind == '(') {
+    S2Local *loc = find_local(pk()->sval);
+    if (!loc) {
+      long gid = find_global(pk()->sval);
+      if (gid < 0) gid = add_global(pk()->sval, ty_func(S2T_INT), 0, 1);
+      if (G_HAD_ERR || !G_GLOBS) return S2T_INT;
+      if (G_GLOBS[gid].is_func) {
+        direct_gid = gid;
+        t = G_GLOBS[gid].type;
+        adv();
+        *is_lval = 0;
+        *out_bf = NULL;
+      } else {
+        t = parse_primary(is_lval, out_bf);
+      }
+    } else {
+      t = parse_primary(is_lval, out_bf);
+    }
+  } else {
+    t = parse_primary(is_lval, out_bf);
+  }
+  return parse_postfix_ops(t, direct_gid, is_lval, out_bf);
+}
+
 static S2Type *parse_unary_inner(int *is_lval, S2Field **out_bf) {
   handle_pragmas();
   sync_err_loc();
@@ -84550,6 +85812,7 @@ static S2Type *parse_unary_inner(int *is_lval, S2Field **out_bf) {
     S2Field *bf = NULL;
     S2Type *t = parse_unary(&lv, &bf);
     if (!lv && t->kind != TY_FUNC && t->kind != TY_ARRAY) { s2_die("operand of '&' must be an lvalue"); return ty_ptr(S2T_INT); }
+    if (bf && bf->bit_w > 0) { s2_die("cannot take the address of a bitfield"); return ty_ptr(S2T_INT); }
     *is_lval = 0;
     return ty_ptr(t);
   }
@@ -84563,33 +85826,26 @@ static S2Type *parse_unary_inner(int *is_lval, S2Field **out_bf) {
     *is_lval = 1;
     return t->base;
   }
-  if (consume('+')) {
+  if (tk() == '+' || tk() == '-' || tk() == '~') {
+    int op = tk();
     int lv = 0; S2Field *bf = NULL;
-    S2Type *t = parse_unary(&lv, &bf);
-    if (lv) emit_rval_load(t, bf);
+    S2Type *t;
+    adv();
+    t = parse_unary(&lv, &bf);
+    if (lv) t = emit_rval_load(t, bf);
+    if (!ty_is_num(t) || (op == '~' && ty_is_flt(t))) {
+      s2_die("invalid operand to a unary operator");
+      return S2T_INT;
+    }
     if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, S2T_INT); t = S2T_INT; }
-    return t;
-  }
-  if (consume('-')) {
-    int lv = 0; S2Field *bf = NULL;
-    S2Type *t = parse_unary(&lv, &bf);
-    if (lv) emit_rval_load(t, bf);
-    if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, S2T_INT); t = S2T_INT; }
-    ir_emit(IR_UNOP, UOP_NEG, t->kind, 0);
-    return t;
-  }
-  if (consume('~')) {
-    int lv = 0; S2Field *bf = NULL;
-    S2Type *t = parse_unary(&lv, &bf);
-    if (lv) emit_rval_load(t, bf);
-    if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, S2T_INT); t = S2T_INT; }
-    ir_emit(IR_UNOP, UOP_BITNOT, t->kind, 0);
+    if (op == '-') ir_emit(IR_UNOP, UOP_NEG, t->kind, 0);
+    else if (op == '~') ir_emit(IR_UNOP, UOP_BITNOT, t->kind, 0);
     return t;
   }
   if (consume('!')) {
     int lv = 0; S2Field *bf = NULL;
     S2Type *t = parse_unary(&lv, &bf);
-    if (lv) emit_rval_load(t, bf);
+    if (lv) t = emit_rval_load(t, bf);
     t = ty_decay(t);
     ir_emit(IR_UNOP, UOP_LNOT, t->kind, 0);
     return S2T_INT;
@@ -84597,71 +85853,37 @@ static S2Type *parse_unary_inner(int *is_lval, S2Field **out_bf) {
   if (tk() == S2TK_INC || tk() == S2TK_DEC) {
     int op = (tk() == S2TK_INC) ? '+' : '-';
     int lv = 0; S2Field *bf = NULL;
-    S2Type *t;
-    long esz, step;
+    S2Type *t, *vt;
     adv();
     t = parse_unary(&lv, &bf);
     if (!lv) { s2_die("prefix ++/-- requires lvalue"); return S2T_INT; }
-    esz = (t->kind == TY_PTR) ? ty_size(t->base) : 1;
-    step = (esz > 0) ? esz : 1;
     ir_emit(IR_PUSH, 0, 0, 0); /* push addr */
-    emit_rval_load(t, bf);     /* V0 = old */
-    ir_emit(IR_PUSH, 0, 0, 0); /* push old */
-    if (ty_is_flt(t)) {
-      s2_u64 one = (t->kind == TY_FLOAT) ? (s2_u64)0x3F800000UL : S2_U64_C(0x3FF00000UL, 0UL);
-      ir_emit(IR_IMM, (s2_i64)one, 0, 0);
-    } else {
-      ir_emit(IR_IMM, step, 0, 0);
-    }
-    ir_emit(IR_BINOP, op, t->kind, 0);
-    if (bf && bf->bit_w > 0) ir_emit(IR_BF_STORE, bf->bit_off, bf->bit_w, t->kind);
-    else ir_emit(IR_STORE, t->kind, 0, 0);
-    *is_lval = 0;
-    return t;
+    vt = emit_rval_load(t, bf); /* V0 = old */
+    emit_inc_dec(op, t, bf, vt); /* V0 = new */
+    return vt;
   }
   if (consume(S2KW_SIZEOF)) {
-    if (tk() == '(') {
-      long save = G_POS;
-      adv();
-      if (is_type_start()) {
-        S2Type *t = parse_type_name();
-        expect(')', "expected ')' after sizeof(type)");
-        if (tk() != '{') {
-          ir_emit(IR_IMM, ty_size(t), 0, 0);
-          return S2T_SIZE;
-        }
-      }
-      G_POS = save;
-    }
-    {
-      long save_ops = CUR_FN ? CUR_FN->nops : 0;
-      long save_ro = G_RODATA.len;
-      long save_fr = CUR_FRAME;
-      int lv = 0; S2Field *bf = NULL;
-      S2Type *t = parse_unary(&lv, &bf);
-      if (CUR_FN) CUR_FN->nops = save_ops;
-      G_RODATA.len = save_ro;
-      CUR_FRAME = save_fr;
-      ir_emit(IR_IMM, ty_size(t), 0, 0);
-      return S2T_SIZE;
-    }
+    ir_emit(IR_IMM, parse_sizeof(), 0, 0);
+    return S2T_SIZE;
   }
   if (tk() == '(') {
     long save = G_POS;
     adv();
     if (is_type_start()) {
       S2Type *t = parse_type_name();
-      if (consume(')')) {
-        if (tk() != '{') {
-          /* Cast: `(Type)expr` (compound literals `(Type){...}` handled in parse_primary!) */
-          int lv = 0; S2Field *bf = NULL;
-          S2Type *from = parse_unary(&lv, &bf);
-          if (lv) emit_rval_load(from, bf);
-          emit_cast_if(from, t);
-          *is_lval = 0;
-          return t;
-        }
+      S2Type *from;
+      int lv = 0; S2Field *bf = NULL;
+      expect(')', "expected ')' after type name");
+      if (tk() == '{') {
+        /* Read the type name one time only. A second read would define its struct again. */
+        t = parse_compound_literal(t);
+        *is_lval = 1;
+        return parse_postfix_ops(t, -1, is_lval, out_bf);
       }
+      from = parse_unary(&lv, &bf);
+      if (lv) from = emit_rval_load(from, bf);
+      emit_cast_if(from, t);
+      return t;
     }
     G_POS = save;
   }
@@ -84689,7 +85911,7 @@ static S2Type *parse_expr_lval(int *is_lval, S2Field **out_bf) {
 static S2Type *parse_rval_unary(void) {
   int lv = 0; S2Field *bf = NULL;
   S2Type *t = parse_unary(&lv, &bf);
-  if (lv) emit_rval_load(t, bf);
+  if (lv) t = emit_rval_load(t, bf);
   return ty_decay(t);
 }
 
@@ -84701,7 +85923,7 @@ static S2Type *parse_mul_from(S2Type *lt) {
     ir_emit(IR_PUSH, 0, 0, 0);
     {
       S2Type *rt = parse_rval_unary();
-      S2Type *ct = ty_usual_arith(lt, rt);
+      S2Type *ct = arith_type(lt, rt, op == '%');
       if (lt->kind != ct->kind) {
         ir_emit(IR_CAST, lt->kind, ct->kind, 1); /* c=1: cast top-of-stack LHS! */
       }
@@ -84727,12 +85949,12 @@ static S2Type *parse_add_from(S2Type *lt) {
     {
       S2Type *rt = parse_mul();
       if (op == '+' && lt->kind == TY_PTR && ty_is_int(rt)) {
-        long sz = ty_size(lt->base);
+        long sz = ptr_step(lt->base);
         emit_cast_if(rt, S2T_LONG);
         if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }
         ir_emit(IR_BINOP, '+', S2T_SIZE->kind, 0);
       } else if (op == '+' && ty_is_int(lt) && rt->kind == TY_PTR) {
-        long sz = ty_size(rt->base);
+        long sz = ptr_step(rt->base);
         if (sz > 1) {
           ir_emit(IR_CAST, lt->kind, TY_LONG, 1);
           ir_emit(IR_BINOP, '+', S2T_SIZE->kind, sz);
@@ -84741,17 +85963,17 @@ static S2Type *parse_add_from(S2Type *lt) {
         }
         lt = rt;
       } else if (op == '-' && lt->kind == TY_PTR && ty_is_int(rt)) {
-        long sz = ty_size(lt->base);
+        long sz = ptr_step(lt->base);
         emit_cast_if(rt, S2T_LONG);
         if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }
         ir_emit(IR_BINOP, '-', S2T_SIZE->kind, 0);
       } else if (op == '-' && lt->kind == TY_PTR && rt->kind == TY_PTR) {
-        long sz = ty_size(lt->base);
+        long sz = ptr_step(lt->base);
         ir_emit(IR_BINOP, '-', S2T_PTRDIFF->kind, 0);
         if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '/', S2T_PTRDIFF->kind, 0); }
         lt = S2T_PTRDIFF;
       } else {
-        S2Type *ct = ty_usual_arith(lt, rt);
+        S2Type *ct = arith_type(lt, rt, 0);
         if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
         emit_cast_if(rt, ct);
         ir_emit(IR_BINOP, op, ct->kind, 0);
@@ -84776,6 +85998,7 @@ static S2Type *parse_shift_from(S2Type *lt) {
     ir_emit(IR_PUSH, 0, 0, 0);
     {
       S2Type *rt = parse_add();
+      arith_type(lt, rt, 1); /* checks the operands. The left type is the result type. */
       emit_cast_if(rt, S2T_INT);
       ir_emit(IR_BINOP, op, lt->kind, 0);
     }
@@ -84796,7 +86019,7 @@ static S2Type *parse_rel_from(S2Type *lt) {
     ir_emit(IR_PUSH, 0, 0, 0);
     {
       S2Type *rt = parse_shift();
-      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? S2T_SIZE : ty_usual_arith(lt, rt);
+      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? S2T_SIZE : arith_type(lt, rt, 0);
       if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
       emit_cast_if(rt, ct);
       ir_emit(IR_BINOP, op, ct->kind, 0);
@@ -84819,7 +86042,7 @@ static S2Type *parse_eq_from(S2Type *lt) {
     ir_emit(IR_PUSH, 0, 0, 0);
     {
       S2Type *rt = parse_rel();
-      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? S2T_SIZE : ty_usual_arith(lt, rt);
+      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? S2T_SIZE : arith_type(lt, rt, 0);
       if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
       emit_cast_if(rt, ct);
       ir_emit(IR_BINOP, op, ct->kind, 0);
@@ -84839,7 +86062,7 @@ static S2Type *parse_band_from(S2Type *lt) {
     S2Type *rt, *ct;
     ir_emit(IR_PUSH, 0, 0, 0);
     rt = parse_eq();
-    ct = ty_usual_arith(lt, rt);
+    ct = arith_type(lt, rt, 1);
     if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
     emit_cast_if(rt, ct);
     ir_emit(IR_BINOP, '&', ct->kind, 0);
@@ -84858,7 +86081,7 @@ static S2Type *parse_bxor_from(S2Type *lt) {
     S2Type *rt, *ct;
     ir_emit(IR_PUSH, 0, 0, 0);
     rt = parse_band();
-    ct = ty_usual_arith(lt, rt);
+    ct = arith_type(lt, rt, 1);
     if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
     emit_cast_if(rt, ct);
     ir_emit(IR_BINOP, '^', ct->kind, 0);
@@ -84877,7 +86100,7 @@ static S2Type *parse_bor_from(S2Type *lt) {
     S2Type *rt, *ct;
     ir_emit(IR_PUSH, 0, 0, 0);
     rt = parse_bxor();
-    ct = ty_usual_arith(lt, rt);
+    ct = arith_type(lt, rt, 1);
     if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
     emit_cast_if(rt, ct);
     ir_emit(IR_BINOP, '|', ct->kind, 0);
@@ -84934,10 +86157,6 @@ static S2Type *parse_lor_from(S2Type *lt) {
   }
 }
 
-static S2Type *parse_lor(void) {
-  return parse_lor_from(parse_rval_unary());
-}
-
 static S2Type *parse_cond(void);
 
 static S2Type *parse_cond_from(S2Type *ct) {
@@ -84963,21 +86182,26 @@ static S2Type *parse_cond_from(S2Type *ct) {
       rt = t1;
     } else if (t2->kind == TY_PTR) {
       rt = t2;
-    } else if (ty_is_agg(t1)) {
+    } else if (ty_is_agg(t1) && ty_is_agg(t2)) {
+      if (t1 != t2) s2_die("the operands of ?: have different struct/union types");
       rt = t1;
     } else {
-      rt = ty_usual_arith(t1, t2);
+      rt = arith_type(t1, t2, 0);
       emit_cast_if(t2, rt);
-      if (t1->kind != rt->kind && CUR_FN) {
-        long k;
+      if (!G_HAD_ERR && t1->kind != rt->kind && CUR_FN) {
+        /* The type of the result was not known at the end of the first arm. Insert
+         * the cast there. ir_emit() adds no operation when it reaches a limit. */
+        long k, prev_nops = CUR_FN->nops;
         ir_emit(IR_NOP, 0, 0, 0);
-        for (k = CUR_FN->nops - 1; k > nops_t1_end; k--) {
-          CUR_FN->ops[k] = CUR_FN->ops[k - 1];
+        if (!G_HAD_ERR && CUR_FN->nops > prev_nops && nops_t1_end < CUR_FN->nops) {
+          for (k = CUR_FN->nops - 1; k > nops_t1_end; k--) {
+            CUR_FN->ops[k] = CUR_FN->ops[k - 1];
+          }
+          CUR_FN->ops[nops_t1_end].op = IR_CAST;
+          CUR_FN->ops[nops_t1_end].a = t1->kind;
+          CUR_FN->ops[nops_t1_end].b = rt->kind;
+          CUR_FN->ops[nops_t1_end].c = 0;
         }
-        CUR_FN->ops[nops_t1_end].op = IR_CAST;
-        CUR_FN->ops[nops_t1_end].a = t1->kind;
-        CUR_FN->ops[nops_t1_end].b = rt->kind;
-        CUR_FN->ops[nops_t1_end].c = 0;
       }
     }
     ir_lbl(l_end);
@@ -85007,21 +86231,24 @@ static int is_assign_op(int k) {
 static S2Type *parse_assign_from(S2Type *lt, int lv, S2Field *bf) {
   if (lv && is_assign_op(tk())) {
     int op = adv()->kind;
+    if (lt->kind == TY_ARRAY || lt->kind == TY_FUNC) {
+      s2_die("cannot assign to an array or a function");
+      return S2T_INT;
+    }
     if (op == '=') {
       S2Type *rt;
       ir_emit(IR_PUSH, 0, 0, 0); /* push LHS addr */
       rt = parse_assign();
       if (ty_is_agg(lt)) {
-        ir_emit(IR_MEMCPY, ty_size(lt), 0, 0);
-      } else {
-        emit_cast_if(rt, lt);
-        if (bf && bf->bit_w > 0) ir_emit(IR_BF_STORE, bf->bit_off, bf->bit_w, lt->kind);
-        else ir_emit(IR_STORE, lt->kind, 0, 0);
+        emit_agg_copy(lt, rt);
+        return lt;
       }
-      return lt;
+      emit_cast_if(rt, lt);
+      emit_store(lt, bf);
+      return value_type(lt, bf);
     } else {
       int bop = '+';
-      S2Type *rt, *ct;
+      S2Type *rt, *ct, *vt;
       if (op == S2TK_ADDEQ) bop = '+';
       else if (op == S2TK_SUBEQ) bop = '-';
       else if (op == S2TK_MULEQ) bop = '*';
@@ -85034,35 +86261,35 @@ static S2Type *parse_assign_from(S2Type *lt, int lv, S2Field *bf) {
       else if (op == S2TK_SHREQ) bop = S2TK_SHR;
 
       ir_emit(IR_PUSH, 0, 0, 0);
-      emit_rval_load(lt, bf);
+      vt = emit_rval_load(lt, bf);
       ir_emit(IR_PUSH, 0, 0, 0);
       rt = parse_assign();
-      if ((bop == '+' || bop == '-') && lt->kind == TY_PTR) {
-        long sz = ty_size(lt->base);
+      if ((bop == '+' || bop == '-') && lt->kind == TY_PTR && ty_is_int(rt)) {
+        long sz = ptr_step(lt->base);
         emit_cast_if(rt, S2T_LONG);
         if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }
         ir_emit(IR_BINOP, bop, S2T_SIZE->kind, 0);
       } else if (bop == S2TK_SHL || bop == S2TK_SHR) {
-        S2Type *pt = (ty_is_int(lt) && ty_size(lt) < 4) ? S2T_INT : lt;
-        if (lt->kind != pt->kind) ir_emit(IR_CAST, lt->kind, pt->kind, 1);
+        S2Type *pt = (ty_is_int(vt) && ty_size(vt) < 4) ? S2T_INT : vt;
+        arith_type(vt, rt, 1); /* checks the operands */
+        if (vt->kind != pt->kind) ir_emit(IR_CAST, vt->kind, pt->kind, 1);
         emit_cast_if(rt, S2T_INT);
         ir_emit(IR_BINOP, bop, pt->kind, 0);
         emit_cast_if(pt, lt);
       } else {
-        ct = ty_usual_arith(lt, rt);
-        if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
+        ct = arith_type(vt, rt, bop != '+' && bop != '-' && bop != '*' && bop != '/');
+        if (vt->kind != ct->kind) ir_emit(IR_CAST, vt->kind, ct->kind, 1);
         emit_cast_if(rt, ct);
         ir_emit(IR_BINOP, bop, ct->kind, 0);
         emit_cast_if(ct, lt);
       }
-      if (bf && bf->bit_w > 0) ir_emit(IR_BF_STORE, bf->bit_off, bf->bit_w, lt->kind);
-      else ir_emit(IR_STORE, lt->kind, 0, 0);
-      return lt;
+      emit_store(lt, bf);
+      return value_type(lt, bf);
     }
   }
 
   /* Not an assignment: convert already-parsed unary LHS to rval with ZERO backtracking! */
-  if (lv) emit_rval_load(lt, bf);
+  if (lv) lt = emit_rval_load(lt, bf);
   return parse_cond_from(ty_decay(lt));
 }
 
@@ -85089,374 +86316,465 @@ static S2Type *s2_parse_expr(void) {
   return t;
 }
 
-/* ---- Local Initializer Parsing ------------------------------------------- */
+/* ---- Static Data --------------------------------------------------------- */
 
-static void parse_local_init_inner(S2Type *t, long base_off) {
-  /* String literal initializing char array (bare or `{ "str" }`) */
-  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) &&
-      (tk() == S2TK_STR || (tk() == '{' && pk_at(1)->kind == S2TK_STR))) {
-    int br = consume('{');
-    S2Tok *s = adv();
-    long n = s->slen + 1;
-    long maxn = (t->arr_len >= 0) ? t->arr_len : n;
-    long ro_off = intern_str(s->sval, s->slen);
-    if (n > maxn) n = maxn;
-    if (t->arr_len < 0) { t->arr_len = n; t->size = n; t->is_complete = 1; }
-    ir_emit(IR_LEA_LOCAL, base_off, 0, 0);
-    ir_emit(IR_PUSH, 0, 0, 0);
-    ir_emit(IR_LEA_RO, ro_off, 0, 0);
-    ir_emit(IR_MEMCPY, n, 0, 0);
-    if (br) { consume(','); expect('}', "expected '}' closing string initializer"); }
-    return;
-  }
-
-  if (t->kind == TY_ARRAY) {
-    int braced = consume('{');
-    long idx = 0;
-    long esz = ty_size(t->base);
-    if (t->arr_len < 0) { s2_die("cannot initialize incomplete array"); return; }
-    if (braced && consume('}')) return;
-    while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {
-      if (consume('[')) {
-        idx = (long)parse_const_expr();
-        expect(']', "expected ']' in array designator");
-        expect('=', "expected '=' after array designator");
-        if (idx < 0) { s2_die("negative array designator index"); return; }
-      }
-      if (t->arr_len >= 0 && idx >= t->arr_len) break;
-      parse_local_init_inner(t->base, base_off + idx * esz);
-      idx++;
-      if (!consume(',')) break;
-      if (braced && tk() == '}') break;
-      if (!braced && t->arr_len >= 0 && idx >= t->arr_len) break;
-    }
-    if (braced) expect('}', "expected '}' closing array initializer");
-    return;
-  }
-
-  if (ty_is_agg(t)) {
-    if (!consume('{')) {
-      /* Struct copy init: `struct S b = a;` */
-      S2Type *rt;
-      ir_emit(IR_LEA_LOCAL, base_off, 0, 0);
-      ir_emit(IR_PUSH, 0, 0, 0);
-      rt = parse_assign();
-      (void)rt;
-      ir_emit(IR_MEMCPY, ty_size(t), 0, 0);
-      return;
-    }
-    if (consume('}')) return;
-    {
-      S2Field *f = t->fields;
-      while (tk() != '}' && tk() != S2TK_EOF) {
-        if (consume('.')) {
-          S2Tok *ft;
-          long foff = 0;
-          S2Field *df;
-          if (tk() != S2TK_IDENT) { s2_die("expected field designator"); return; }
-          ft = adv();
-          df = ty_find_field(t, ft->sval, &foff);
-          if (!df) { s2_die2("unknown field designator: ", ft->sval); return; }
-          expect('=', "expected '=' after field designator");
-          if (df->bit_w > 0) {
-            S2Type *rt;
-            ir_emit(IR_LEA_LOCAL, base_off + foff, 0, 0);
-            ir_emit(IR_PUSH, 0, 0, 0);
-            rt = parse_assign();
-            emit_cast_if(rt, df->type);
-            ir_emit(IR_BF_STORE, df->bit_off, df->bit_w, df->type->kind);
-          } else {
-            parse_local_init_inner(df->type, base_off + foff);
-          }
-          f = df->next;
-        } else {
-          if (!f) break;
-          if (f->bit_w > 0) {
-            S2Type *rt;
-            ir_emit(IR_LEA_LOCAL, base_off + f->off, 0, 0);
-            ir_emit(IR_PUSH, 0, 0, 0);
-            rt = parse_assign();
-            emit_cast_if(rt, f->type);
-            ir_emit(IR_BF_STORE, f->bit_off, f->bit_w, f->type->kind);
-          } else {
-            parse_local_init_inner(f->type, base_off + f->off);
-          }
-          f = (t->kind == TY_UNION) ? NULL : f->next;
-        }
-        if (!consume(',')) break;
-        if (tk() == '}') break;
-      }
-    }
-    expect('}', "expected '}' closing struct/union initializer");
-    return;
-  }
-
-  /* Scalar */
-  {
-    int braced = consume('{');
-    S2Type *rt;
-    ir_emit(IR_LEA_LOCAL, base_off, 0, 0);
-    ir_emit(IR_PUSH, 0, 0, 0);
-    rt = parse_assign();
-    emit_cast_if(rt, t);
-    ir_emit(IR_STORE, t->kind, 0, 0);
-    if (braced) { consume(','); expect('}', "expected '}' closing scalar initializer"); }
-  }
-}
-
-static void parse_local_init(S2Type *t, long base_off) {
-  if (ty_is_agg(t) || t->kind == TY_ARRAY) {
-    ir_emit(IR_LEA_LOCAL, base_off, 0, 0);
-    ir_emit(IR_ZERO, ty_size(t), 0, 0);
-  }
-  parse_local_init_inner(t, base_off);
-}
-
-/* ---- Global Constant Initializer Parsing --------------------------------- */
-
-static void gdata_write_val(long off, S2Type *t, s2_u64 v) {
+/* Write the value `v`, or the bits of a float, to the static object at `off`. A
+ * bitfield keeps the other bits of its storage unit. */
+static void gdata_store(long off, S2Type *t, S2Field *bf, s2_u64 v) {
   long sz = ty_size(t);
   long i;
-  if (G_HAD_ERR || !G_DATA.d || off < 0 || sz < 0 || off + sz > G_DATA.len) return;
+  if (G_HAD_ERR || !G_DATA.d || off < 0 || sz < 0 || sz > G_DATA.len || off > G_DATA.len - sz) return;
   if (t->kind == TY_BOOL) v = v ? (s2_u64)1 : (s2_u64)0;
+  if (bf && bf->bit_w > 0) {
+    s2_u64 mask = (bf->bit_w >= 64) ? ~(s2_u64)0 : (((s2_u64)1 << bf->bit_w) - (s2_u64)1);
+    s2_u64 unit = 0;
+    for (i = 0; i < sz; i++) unit |= ((s2_u64)G_DATA.d[off + i]) << (i * 8);
+    v = (unit & ~(mask << bf->bit_off)) | ((v & mask) << bf->bit_off);
+  }
   for (i = 0; i < sz; i++) {
     G_DATA.d[off + i] = (unsigned char)((v >> (i * 8)) & (s2_u64)255);
   }
 }
 
-/* Parse a single scalar constant initializer (number, float, string, &global, func, cast) */
-static void parse_global_scalar(S2Type *t, long off) {
-  int braced = consume('{');
-  int neg = 0;
-  /* Strip leading pointer casts like (void *)0 or (char *)"abc"; leave scalar casts for ce_unary! */
+/* Put a constant address in the static object at `off` */
+static void gdata_store_addr(long off, S2Type *t, S2Field *bf, int tsec, long sym_id, s2_i64 addend) {
+  int is_word = (t->kind == TY_PTR || ty_is_int(t)) && ty_size(t) == (long)s2_ptr_size();
+  if (!is_word || (bf && bf->bit_w > 0)) {
+    s2_die("a constant address needs a pointer-size static object");
+    return;
+  }
+  if (tk() == '[' || tk() == '.') {
+    s2_die("a static initializer cannot take the address of an element or a member (use `arr + N`)");
+    return;
+  }
+  add_reloc(RSEC_DATA, off, (s2_ptr_size() == 4) ? RK_ABS32 : RK_ABS64, tsec, sym_id, addend);
+}
+
+/* IEEE double bits of a floating literal. The lexer keeps a `float` literal as the
+ * 32 bits of a float, so it needs a conversion here. */
+static s2_u64 float_tok_dbits(const S2Tok *t) {
+  union { float f; unsigned int u; } fu;
+  union { double d; s2_u64 u; } du;
+  if (t->kind == S2TK_DOUBLE) return t->fbits;
+  fu.u = (unsigned int)t->fbits;
+  du.d = (double)fu.f;
+  return du.u;
+}
+
+/* IEEE double bits of an integer constant */
+static s2_u64 const_dbits(const S2ConstVal *c) {
+  union { double d; s2_u64 u; } du;
+  s2_u64 v = (s2_u64)c->v;
+  if (c->is_u && c->v < 0) {
+    /* 2^63 or more does not fit the signed type. Convert one half of the value. */
+    du.d = (double)(s2_i64)((v >> 1) | (v & (s2_u64)1));
+    du.d = du.d + du.d;
+  } else {
+    du.d = (double)c->v;
+  }
+  return du.u;
+}
+
+/* Convert a double, given as IEEE bits, to the bits of an object of type `t` */
+static s2_u64 dbits_to_type(s2_u64 bits, S2Type *t) {
+  union { double d; s2_u64 u; } du;
+  if (t->kind == TY_DOUBLE) return bits;
+  if (t->kind == TY_FLOAT) return s2_double_to_float_bits(bits);
+  if (t->kind == TY_BOOL) return (bits & S2_U64_C(0x7FFFFFFFUL, 0xFFFFFFFFUL)) ? (s2_u64)1 : (s2_u64)0;
+  /* The exponent field 1086 is 2^63. The host conversion is undefined from there on.
+   * Below 2^64, the 53 bits of the mantissa are the top bits of an unsigned value. */
+  if (t->kind == TY_ULONG && (bits >> 52) == (s2_u64)1086) return (bits << 11) | S2_U64_C(0x80000000UL, 0UL);
+  if (!ty_is_int(t) || ((bits >> 52) & (s2_u64)2047) >= (s2_u64)1086) {
+    s2_die("floating constant does not fit the type of the static object");
+    return (s2_u64)0;
+  }
+  du.u = bits;
+  return (s2_u64)(s2_i64)du.d;
+}
+
+/* Read the `+ N` and `- N` terms after a constant pointer to `pointee`. Returns the
+ * byte offset. */
+static s2_i64 parse_ptr_offset(S2Type *pointee) {
+  s2_u64 sum = 0;
+  while (tk() == '+' || tk() == '-') {
+    int op = tk();
+    s2_u64 step = (s2_u64)ptr_step(pointee);
+    S2ConstVal n;
+    adv();
+    ce_binary(&n, S2_PREC_MUL);
+    ce_need_int(&n);
+    if (op == '+') sum = sum + (s2_u64)n.v * step;
+    else sum = sum - (s2_u64)n.v * step;
+  }
+  return (s2_i64)sum;
+}
+
+/* Global index of the static object or function `name`, or -1. A local `static`
+ * hides a global of the same name. */
+static long find_static_object(const char *name) {
+  S2Local *loc = find_local(name);
+  if (loc) return loc->is_static ? loc->static_gid : -1;
+  return find_global(name);
+}
+
+/* Read one constant initializer for the scalar `t`, or for the bitfield `bf` in
+ * it. C99 permits a number, a string literal, and the address of a static object
+ * or a function plus a constant. */
+static void parse_static_scalar(S2Type *t, S2Field *bf, long off) {
+  S2Type *cast_t = NULL; /* outermost pointer cast, which gives the step of `+ N` */
+  S2ConstVal cv;
+  s2_u64 bits;
+  int is_neg = 0;
+
+  /* Read pointer casts as in `(void *)0` or `(char *)arr + 4`. ce_unary() reads
+   * casts to other types. */
   while (tk() == '(') {
     long save = G_POS;
     adv();
     if (is_type_start()) {
       S2Type *ct = parse_type_name();
-      if (consume(')') && ct->kind == TY_PTR) continue;
+      if (ct->kind == TY_PTR && consume(')')) {
+        if (!cast_t) cast_t = ct;
+        continue;
+      }
     }
     G_POS = save;
     break;
   }
+
+  if ((tk() == '-' || tk() == '+') && (pk_at(1)->kind == S2TK_FLOAT || pk_at(1)->kind == S2TK_DOUBLE)) {
+    is_neg = (adv()->kind == '-');
+  }
+  if (tk() == S2TK_FLOAT || tk() == S2TK_DOUBLE) {
+    bits = float_tok_dbits(adv());
+    if (is_neg) bits ^= S2_U64_C(0x80000000UL, 0UL);
+    gdata_store(off, t, bf, dbits_to_type(bits, t));
+    return;
+  }
+
   if (tk() == S2TK_STR) {
     S2Tok *s = adv();
     long ro_off = intern_str(s->sval, s->slen);
-    add_reloc(RSEC_DATA, off, (s2_ptr_size() == 4) ? RK_ABS32 : RK_ABS64, RT_RODATA, 0, ro_off);
-    if (braced) { consume(','); expect('}', "expected '}'"); }
+    s2_i64 addend = parse_ptr_offset(cast_t ? cast_t->base : S2T_CHAR);
+    gdata_store_addr(off, t, bf, RT_RODATA, 0, (s2_i64)ro_off + addend);
     return;
   }
-  if (tk() == '-') {
-    if (pk_at(1)->kind == S2TK_FLOAT || pk_at(1)->kind == S2TK_DOUBLE) { neg = 1; adv(); }
-  }
-  if (tk() == S2TK_FLOAT || tk() == S2TK_DOUBLE) {
-    S2Tok *ft = adv();
-    s2_u64 bits = ft->fbits;
-    if (t->kind == TY_FLOAT) {
-      if (ft->kind == S2TK_DOUBLE) bits = s2_double_to_float_bits(bits);
-      if (neg) bits ^= (s2_u64)0x80000000UL;
-      gdata_write_val(off, t, bits);
-    } else if (t->kind == TY_DOUBLE) {
-      if (ft->kind == S2TK_FLOAT) {
-        union { float f; unsigned int u; } fu;
-        union { double d; s2_u64 u; } du;
-        fu.u = (unsigned int)bits;
-        du.d = (double)fu.f;
-        bits = du.u;
-      }
-      if (neg) bits ^= S2_U64_C(0x80000000UL, 0UL);
-      gdata_write_val(off, t, bits);
-    } else {
-      union { double d; s2_u64 u; } du;
-      du.u = bits;
-      gdata_write_val(off, t, (s2_u64)(s2_i64)(neg ? -du.d : du.d));
-    }
-    if (braced) { consume(','); expect('}', "expected '}'"); }
-    return;
-  }
-  if (tk() == '&') {
-    long save = G_POS;
-    adv();
-    if (tk() == S2TK_IDENT) {
-      long gid = find_global(pk()->sval);
-      if (gid >= 0) {
-        s2_i64 addend = 0;
-        adv();
-        if (consume('+')) addend = parse_const_expr();
-        else if (consume('-')) addend = -parse_const_expr();
-        if (addend != 0 && G_GLOBS[gid].type && ty_size(G_GLOBS[gid].type) > 1) {
-          addend *= (s2_i64)ty_size(G_GLOBS[gid].type);
-        }
-        add_reloc(RSEC_DATA, off, (s2_ptr_size() == 4) ? RK_ABS32 : RK_ABS64, RT_GLOB, gid, addend);
-        if (braced) { consume(','); expect('}', "expected '}'"); }
+
+  if (tk() == S2TK_IDENT || (tk() == '&' && pk_at(1)->kind == S2TK_IDENT)) {
+    int is_addr = (tk() == '&');
+    char *nm = pk_at(is_addr ? 1 : 0)->sval;
+    if (is_addr || !find_enum_val(nm, NULL)) {
+      long gid = find_static_object(nm);
+      S2Type *gt = (gid >= 0) ? G_GLOBS[gid].type : NULL;
+      /* Without `&`, only an array or a function name is an address. The value of
+       * a variable, also of a `const` one, is not a constant in C. */
+      if (!gt || (!is_addr && gt->kind != TY_ARRAY && gt->kind != TY_FUNC)) {
+        s2_die2("static initializer is not a constant: ", nm);
         return;
       }
-    }
-    G_POS = save;
-  }
-  if (tk() == S2TK_IDENT) {
-    s2_i64 ev = 0;
-    if (!find_enum_val(pk()->sval, &ev)) {
-      long gid = find_global(pk()->sval);
-      if (gid >= 0) {
-        s2_i64 addend = 0;
-        adv();
-        if (consume('+')) addend = parse_const_expr();
-        else if (consume('-')) addend = -parse_const_expr();
-        if (addend != 0 && G_GLOBS[gid].type && G_GLOBS[gid].type->kind == TY_ARRAY && G_GLOBS[gid].type->base) {
-          long esz = ty_size(G_GLOBS[gid].type->base);
-          if (esz > 1) addend *= (s2_i64)esz;
-        }
-        add_reloc(RSEC_DATA, off, (s2_ptr_size() == 4) ? RK_ABS32 : RK_ABS64, RT_GLOB, gid, addend);
-        if (braced) { consume(','); expect('}', "expected '}'"); }
-        return;
-      }
+      if (is_addr) adv();
+      adv();
+      if (!is_addr && gt->kind == TY_ARRAY) gt = gt->base;
+      gdata_store_addr(off, t, bf, RT_GLOB, gid, parse_ptr_offset(cast_t ? cast_t->base : gt));
+      return;
     }
   }
-  {
-    s2_i64 v = parse_const_expr();
-    if (ty_is_flt(t)) {
-      union { double d; s2_u64 u; } du;
-      du.d = (double)v;
-      if (t->kind == TY_FLOAT) gdata_write_val(off, t, s2_double_to_float_bits(du.u));
-      else gdata_write_val(off, t, du.u);
-    } else {
-      gdata_write_val(off, t, (s2_u64)v);
-    }
+
+  if (cast_t) {
+    ce_unary(&cv);
+    ce_need_int(&cv);
+    cv.v = (s2_i64)((s2_u64)cv.v + (s2_u64)parse_ptr_offset(cast_t->base));
+  } else {
+    ce_cond(&cv);
   }
-  if (braced) { consume(','); expect('}', "expected '}'"); }
+  bits = ty_is_flt(t) ? dbits_to_type(const_dbits(&cv), t) : (s2_u64)cv.v;
+  gdata_store(off, t, bf, bits);
 }
 
-/* Count elements in an incomplete array initializer (e.g. `int a[] = {1,2,3};`) */
-static long count_array_init_len(S2Type *elem_ty) {
-  long save = G_POS;
-  long max_idx = 0;
-  long cur_idx = 0;
-  if (tk() == S2TK_STR && (elem_ty->kind == TY_CHAR || elem_ty->kind == TY_UCHAR)) {
-    return pk()->slen + 1;
+/* ---- Initializers -------------------------------------------------------- */
+
+/* State of one initializer. One traversal handles local objects (it emits IR),
+ * static objects (it writes `G_DATA`) and the length of `T a[] = ...` (it only
+ * moves the token cursor).
+ *
+ * C99 lets an initializer omit inner braces, as in `struct P a[2] = {1, 2}`. The
+ * first expression for a nested local struct is then a complete struct or the
+ * value of its first scalar. The parser reads that expression one time, keeps the
+ * value in the frame at `slot`, and gives it to the part with a matching type. */
+typedef struct S2Init {
+  int     is_static;
+  S2Type *open_t;    /* array type whose elements are counted, or NULL */
+  s2_i64  open_len;  /* length of `open_t` so far */
+  S2Type *val_t;     /* type of the value that waits in `slot`, or NULL */
+  long    slot;      /* 8-byte frame slot, or 0 */
+} S2Init;
+
+static void parse_init(S2Init *in, S2Type *t, long off);
+static void parse_init_members(S2Init *in, S2Type *t, S2Field *f, long off, int braced);
+
+static int is_char_array(S2Type *t) {
+  return t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR);
+}
+
+/* 1 if the first scalar of `t` is an element of a `char` array. A string literal
+ * then gives the characters of that array and is not a pointer value. */
+static int starts_with_char_array(S2Type *t) {
+  int n;
+  for (n = 0; n < S2_MAX_PARSE_DEPTH; n++) {
+    if (is_char_array(t)) return 1;
+    if (t->kind == TY_ARRAY) t = t->base;
+    else if (ty_is_agg(t) && t->fields) t = t->fields->type;
+    else return 0;
   }
-  if (tk() == '{' && pk_at(1)->kind == S2TK_STR && (elem_ty->kind == TY_CHAR || elem_ty->kind == TY_UCHAR)) {
-    return pk_at(1)->slen + 1;
+  return 0;
+}
+
+/* 1 if the next value goes to the same aggregate without braces. A closing brace
+ * or a designator after the comma belongs to the enclosing list. */
+static int init_has_more(void) {
+  int k;
+  if (tk() != ',') return 0;
+  k = pk_at(1)->kind;
+  return k != '}' && k != '[' && k != '.' && k != S2TK_EOF;
+}
+
+/* Move the cursor to the end of one initializer expression */
+static void skip_init_expr(void) {
+  int depth = 0;
+  while (tk() != S2TK_EOF) {
+    int k = tk();
+    if (depth == 0 && (k == ',' || k == '}' || k == ')' || k == ']')) return;
+    if (k == '(' || k == '[' || k == '{') depth++;
+    else if (k == ')' || k == ']' || k == '}') depth--;
+    adv();
   }
-  if (!consume('{')) { G_POS = save; return 1; }
-  while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {
-    int depth = 0;
-    if (consume('[')) {
-      cur_idx = (long)parse_const_expr();
-      expect(']', "expected ']'");
-      expect('=', "expected '='");
-      if (cur_idx < 0) { s2_die("negative array designator index"); G_POS = save; return 1; }
+}
+
+/* Read a value for a nested local struct before the part that gets it is known */
+static void init_read_value(S2Init *in) {
+  if (in->open_t) {
+    long save = G_POS;
+    if (G_INIT_PROBE >= S2_MAX_INIT_PROBE) { s2_die("initializer nesting too deep"); return; }
+    G_INIT_PROBE++;
+    in->val_t = parse_for_type(1);
+    G_INIT_PROBE--;
+    G_POS = save;
+    return;
+  }
+  in->val_t = parse_assign();
+  if (!in->slot) in->slot = alloc_local_slot(8, 8);
+  ir_emit(IR_SAVE_LOCAL, in->slot, 0, 0);
+}
+
+/* Give one value to `t` at `off`, or to the bitfield `bf` in it. `t` is a scalar,
+ * or a local struct that gets a complete struct value. */
+static void init_value(S2Init *in, S2Type *t, S2Field *bf, long off) {
+  S2Type *vt = in->val_t;
+  in->val_t = NULL;
+  if (in->open_t) { skip_init_expr(); return; }
+  if (in->is_static) { parse_static_scalar(t, bf, off); return; }
+  ir_emit(IR_LEA_LOCAL, off, 0, 0);
+  ir_emit(IR_PUSH, 0, 0, 0);
+  if (vt) {
+    ir_emit(IR_LEA_LOCAL, in->slot, 0, 0);
+    ir_emit(IR_LOAD, TY_LONG, 0, 0); /* all 64 bits of the saved V0 */
+  } else {
+    vt = parse_assign();
+  }
+  if (ty_is_agg(t)) { emit_agg_copy(t, vt); return; }
+  emit_cast_if(vt, t);
+  emit_store(t, bf);
+}
+
+/* `char s[4] = "abc"` or `char s[4] = { "abc" }` */
+static void init_string(S2Init *in, S2Type *t, long off) {
+  int braced = consume('{');
+  S2Tok *s = adv();
+  long n = s->slen + 1;
+  if (in->open_t == t) in->open_len = (s2_i64)n;
+  else if (n > t->arr_len) n = t->arr_len; /* C99 drops the NUL if there is no room */
+  if (in->open_t) {
+    /* only counting */
+  } else if (in->is_static) {
+    if (!G_HAD_ERR && G_DATA.d && n > 0 && off >= 0 && n <= G_DATA.len && off <= G_DATA.len - n) {
+      memcpy(G_DATA.d + off, s->sval, (size_t)n);
     }
-    /* Skip one element expression or nested { ... } */
-    while (tk() != S2TK_EOF) {
-      if (tk() == '{' || tk() == '(' || tk() == '[') { depth++; adv(); }
-      else if (tk() == '}' || tk() == ')' || tk() == ']') {
-        if (depth == 0) break;
-        depth--; adv();
-      } else if (tk() == ',' && depth == 0) {
-        break;
-      } else {
-        adv();
-      }
-    }
-    cur_idx++;
-    if (cur_idx > max_idx) max_idx = cur_idx;
-    if (!consume(',')) break;
-    if (tk() == '}') break;
+  } else {
+    long ro_off = intern_str(s->sval, s->slen);
+    ir_emit(IR_LEA_LOCAL, off, 0, 0);
+    ir_emit(IR_PUSH, 0, 0, 0);
+    ir_emit(IR_LEA_RO, ro_off, 0, 0);
+    ir_emit(IR_MEMCPY, n, 0, 0);
   }
-  G_POS = save;
-  return max_idx > 0 ? max_idx : 1;
+  if (braced) { consume(','); expect('}', "expected '}' closing string initializer"); }
+}
+
+static void parse_init_array(S2Init *in, S2Type *t, long off, int braced) {
+  int is_open = (in->open_t == t);
+  long esz = ty_size(t->base);
+  s2_i64 idx = 0;
+  while (!G_HAD_ERR) {
+    if (braced && consume('[')) {
+      idx = parse_const_expr();
+      expect(']', "expected ']' in array designator");
+      expect('=', "expected '=' after array designator");
+      if (idx < 0) { s2_die("negative array designator index"); return; }
+    }
+    if (is_open ? (idx > (s2_i64)0x3FFFFFFFL) : (idx >= (s2_i64)t->arr_len)) {
+      s2_die("too many initializers for the array");
+      return;
+    }
+    parse_init(in, t->base, is_open ? 0L : off + (long)idx * esz);
+    idx++;
+    if (is_open && idx > in->open_len) in->open_len = idx;
+    if (braced) {
+      if (!consume(',') || tk() == '}') return;
+    } else {
+      if (idx >= (s2_i64)t->arr_len || !init_has_more()) return;
+      adv();
+    }
+  }
+}
+
+static void parse_init_member(S2Init *in, S2Field *f, long off) {
+  if (f->bit_w > 0) init_value(in, f->type, f, off + f->off);
+  else parse_init(in, f->type, off + f->off);
+}
+
+/* Initialize the member `name` of the aggregate `t` at `off`. The member can be
+ * inside an anonymous struct or union. The values that follow then go to the next
+ * members of that anonymous aggregate. Returns the direct member of `t`. */
+static S2Field *parse_init_named(S2Init *in, S2Type *t, const char *name, long off) {
+  S2Field *m, *sub;
+  for (m = t->fields; m; m = m->next) {
+    if (m->name) {
+      if (strcmp(m->name, name) != 0) continue;
+      parse_init_member(in, m, off);
+      return m;
+    }
+    if (!ty_find_field(m->type, name, NULL)) continue;
+    sub = parse_init_named(in, m->type, name, off + m->off);
+    if (sub && sub->next && m->type->kind != TY_UNION && init_has_more()) {
+      adv();
+      parse_init_members(in, m->type, sub->next, off + m->off, 0);
+    }
+    return m;
+  }
+  s2_die2("unknown field designator: ", name);
+  return NULL;
+}
+
+/* Initialize the members of `t` from the member `f` on */
+static void parse_init_members(S2Init *in, S2Type *t, S2Field *f, long off, int braced) {
+  while (!G_HAD_ERR) {
+    if (braced && consume('.')) {
+      S2Tok *ft;
+      if (tk() != S2TK_IDENT) { s2_die("expected field designator"); return; }
+      ft = adv();
+      expect('=', "expected '=' after field designator");
+      f = parse_init_named(in, t, ft->sval, off);
+    } else {
+      if (!f) { s2_die("too many initializers for the struct/union"); return; }
+      parse_init_member(in, f, off);
+    }
+    f = (f && t->kind != TY_UNION) ? f->next : NULL;
+    if (braced) {
+      if (!consume(',') || tk() == '}') return;
+    } else {
+      if (!f || !init_has_more()) return;
+      adv();
+    }
+  }
+}
+
+static void parse_init_inner(S2Init *in, S2Type *t, long off) {
+  int braced;
+  if (t->kind == TY_ARRAY && t->arr_len < 0 && in->open_t != t) {
+    s2_die("cannot initialize incomplete array");
+    return;
+  }
+  if (!in->val_t && is_char_array(t) &&
+      (tk() == S2TK_STR || (tk() == '{' && pk_at(1)->kind == S2TK_STR))) {
+    init_string(in, t, off);
+    return;
+  }
+  braced = !in->val_t && consume('{');
+  if (t->kind != TY_ARRAY && !ty_is_agg(t)) {
+    init_value(in, t, NULL, off);
+    if (braced) { consume(','); expect('}', "expected '}' closing scalar initializer"); }
+    return;
+  }
+  if (braced && consume('}')) return; /* `{}` leaves zeros */
+  if (t->kind == TY_ARRAY) {
+    parse_init_array(in, t, off, braced);
+  } else {
+    if (!braced && !in->is_static) {
+      if (!in->val_t && !(tk() == S2TK_STR && starts_with_char_array(t))) init_read_value(in);
+      if (in->val_t == t) { init_value(in, t, NULL, off); return; }
+    }
+    parse_init_members(in, t, t->fields, off, braced);
+  }
+  if (braced) expect('}', "expected '}' closing initializer list");
+}
+
+static void parse_init(S2Init *in, S2Type *t, long off) {
+  if (G_HAD_ERR) return;
+  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {
+    G_PARSE_DEPTH--;
+    s2_die("initializer nesting too deep");
+    return;
+  }
+  parse_init_inner(in, t, off);
+  G_PARSE_DEPTH--;
+}
+
+/* 1 if the cursor is at a list or a string that can initialize the array or the
+ * aggregate `t`. Inner braces are optional in C99, but the outer ones are not. */
+static int is_init_list(S2Type *t) {
+  return tk() == '{' || (is_char_array(t) && tk() == S2TK_STR);
+}
+
+static void parse_local_init(S2Type *t, long base_off) {
+  S2Init in;
+  memset(&in, 0, sizeof(in));
+  if (ty_is_agg(t) && tk() != '{') {
+    init_value(&in, t, NULL, base_off); /* `struct S b = a;` */
+    return;
+  }
+  if (t->kind == TY_ARRAY || ty_is_agg(t)) {
+    if (!is_init_list(t)) { s2_die("array initializer must be a brace-enclosed list or a string literal"); return; }
+    ir_emit(IR_LEA_LOCAL, base_off, 0, 0);
+    ir_emit(IR_ZERO, ty_size(t), 0, 0);
+  }
+  parse_init(&in, t, base_off);
 }
 
 static void parse_global_init(S2Type *t, long base_off) {
-  if (G_HAD_ERR) return;
-  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) &&
-      (tk() == S2TK_STR || (tk() == '{' && pk_at(1)->kind == S2TK_STR))) {
-    int br = consume('{');
-    S2Tok *s = adv();
-    long n = s->slen + 1;
-    long maxn;
-    if (t->arr_len < 0) { s2_die("cannot initialize incomplete array"); return; }
-    maxn = t->arr_len;
-    if (n > maxn) n = maxn;
-    if (!G_HAD_ERR && G_DATA.d && base_off >= 0 && base_off + (n > s->slen ? s->slen : n) <= G_DATA.len) {
-      memcpy(G_DATA.d + base_off, s->sval, (size_t)(n > s->slen ? s->slen : n));
-    }
-    if (br) { consume(','); expect('}', "expected '}' closing global string initializer"); }
+  S2Init in;
+  if ((t->kind == TY_ARRAY || ty_is_agg(t)) && !is_init_list(t)) {
+    s2_die("static initializer must be a brace-enclosed list or a string literal");
     return;
   }
-  if (t->kind == TY_ARRAY) {
-    int braced = consume('{');
-    long idx = 0;
-    long esz = ty_size(t->base);
-    if (t->arr_len < 0) { s2_die("cannot initialize incomplete array"); return; }
-    if (braced && consume('}')) return;
-    while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {
-      if (consume('[')) {
-        idx = (long)parse_const_expr();
-        expect(']', "expected ']' in global array designator");
-        expect('=', "expected '=' after global array designator");
-        if (idx < 0) { s2_die("negative array designator index"); return; }
-      }
-      if (t->arr_len >= 0 && idx >= t->arr_len) break;
-      parse_global_init(t->base, base_off + idx * esz);
-      idx++;
-      if (!consume(',')) break;
-      if (braced && tk() == '}') break;
-      if (!braced && t->arr_len >= 0 && idx >= t->arr_len) break;
-    }
-    if (braced) expect('}', "expected '}' closing global array initializer");
-    return;
-  }
-  if (ty_is_agg(t)) {
-    int braced = consume('{');
-    S2Field *f = t->fields;
-    if (braced && consume('}')) return;
-    while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {
-      if (consume('.')) {
-        S2Tok *ft;
-        long foff = 0;
-        S2Field *df;
-        if (tk() != S2TK_IDENT) { s2_die("expected field designator"); return; }
-        ft = adv();
-        df = ty_find_field(t, ft->sval, &foff);
-        if (!df) { s2_die2("unknown field designator: ", ft->sval); return; }
-        expect('=', "expected '=' after field designator");
-        if (df->bit_w > 0) {
-          s2_u64 bv = (s2_u64)parse_const_expr();
-          s2_u64 mask = (df->bit_w >= 64) ? ~(s2_u64)0 : ((((s2_u64)1) << df->bit_w) - 1);
-          long sz = ty_size(df->type), bi;
-          s2_u64 cur = 0;
-          for (bi = 0; bi < sz; bi++) cur |= ((s2_u64)G_DATA.d[base_off + foff + bi]) << (bi * 8);
-          cur = (cur & ~(mask << df->bit_off)) | ((bv & mask) << df->bit_off);
-          gdata_write_val(base_off + foff, df->type, cur);
-        } else {
-          parse_global_init(df->type, base_off + foff);
-        }
-        f = df->next;
-      } else {
-        if (!f) break;
-        if (f->bit_w > 0) {
-          s2_u64 bv = (s2_u64)parse_const_expr();
-          s2_u64 mask = (f->bit_w >= 64) ? ~(s2_u64)0 : ((((s2_u64)1) << f->bit_w) - 1);
-          long sz = ty_size(f->type), bi;
-          s2_u64 cur = 0;
-          for (bi = 0; bi < sz; bi++) cur |= ((s2_u64)G_DATA.d[base_off + f->off + bi]) << (bi * 8);
-          cur = (cur & ~(mask << f->bit_off)) | ((bv & mask) << f->bit_off);
-          gdata_write_val(base_off + f->off, f->type, cur);
-        } else {
-          parse_global_init(f->type, base_off + f->off);
-        }
-        f = (t->kind == TY_UNION) ? NULL : f->next;
-      }
-      if (!consume(',')) break;
-      if (braced && tk() == '}') break;
-      if (!braced && !f) break;
-    }
-    if (braced) expect('}', "expected '}' closing global struct initializer");
-    return;
-  }
-  parse_global_scalar(t, base_off);
+  memset(&in, 0, sizeof(in));
+  in.is_static = 1;
+  parse_init(&in, t, base_off);
+}
+
+/* Give `T a[]` the length of its initializer. The cursor is at the initializer and
+ * stays there. The result is a new type, because `typedef int A[];` shares the
+ * incomplete type between all objects that use it. */
+static S2Type *complete_array_type(S2Type *t, int is_static) {
+  S2Init in;
+  long save = G_POS;
+  if (G_HAD_ERR) return t;
+  if (!is_init_list(t)) { s2_die("array initializer must be a brace-enclosed list or a string literal"); return t; }
+  memset(&in, 0, sizeof(in));
+  in.is_static = is_static;
+  in.open_t = t;
+  parse_init(&in, t, 0);
+  if (G_HAD_ERR) return t;
+  G_POS = save;
+  return ty_array(t->base, (long)in.open_len);
 }
 
 /* ---- Statements, Control Flow, Local Declarations ------------------------ */
@@ -85497,101 +86815,129 @@ static void parse_local_decl(void) {
       /* Local static variable -> unique global in .data or .bss */
       char sname[128];
       long gid;
-      S2Local *loc;
+      int has_init = consume('=');
+      if (has_init && dt->kind == TY_ARRAY && dt->arr_len < 0) dt = complete_array_type(dt, 1);
+      if (!dt->is_complete) { s2_die2("static variable has an incomplete type: ", nm ? nm : ""); return; }
       snprintf(sname, sizeof(sname), "__s2_st_%ld_%s", G_STATIC_SEQ++, nm ? nm : "anon");
-      if (dt->kind == TY_ARRAY && dt->arr_len < 0 && tk() == '=') {
-        adv();
-        {
-          long len = count_array_init_len(dt->base);
-          dt->arr_len = len; dt->size = len * ty_size(dt->base); dt->is_complete = 1;
-          gid = add_global(sname, dt, 1, 0);
-          buf_align(&G_DATA, ty_align(dt));
-          G_GLOBS[gid].off = G_DATA.len;
-          G_GLOBS[gid].size = ty_size(dt);
-          G_GLOBS[gid].is_defined = 2;
-          G_GLOBS[gid].is_bss = 0;
-          buf_zero(&G_DATA, ty_size(dt));
-          parse_global_init(dt, G_GLOBS[gid].off);
-        }
-      } else {
-        gid = add_global(sname, dt, 1, 0);
-        if (consume('=')) {
-          buf_align(&G_DATA, ty_align(dt));
-          G_GLOBS[gid].off = G_DATA.len;
-          G_GLOBS[gid].size = ty_size(dt);
-          G_GLOBS[gid].is_defined = 2;
-          G_GLOBS[gid].is_bss = 0;
-          buf_zero(&G_DATA, ty_size(dt));
-          parse_global_init(dt, G_GLOBS[gid].off);
-        } else {
-          G_GLOBS[gid].off = alloc_bss(ty_size(dt), ty_align(dt));
-          G_GLOBS[gid].size = ty_size(dt);
-          G_GLOBS[gid].is_defined = 2;
-          G_GLOBS[gid].is_bss = 1;
-        }
-      }
+      gid = add_global(sname, dt, 1, 0);
+      if (G_HAD_ERR || !G_GLOBS) return;
       if (nm) {
-        loc = add_local(nm, dt, 0);
+        /* The name is visible in its own initializer, as in `static struct N n = { &n };` */
+        S2Local *loc = add_local(nm, dt, 0);
         loc->is_static = 1;
         loc->static_gid = gid;
       }
+      G_GLOBS[gid].size = ty_size(dt);
+      G_GLOBS[gid].is_defined = 2;
+      G_GLOBS[gid].is_bss = !has_init;
+      if (has_init) {
+        buf_align(&G_DATA, ty_align(dt));
+        G_GLOBS[gid].off = G_DATA.len;
+        buf_zero(&G_DATA, ty_size(dt));
+        parse_global_init(dt, G_GLOBS[gid].off);
+      } else {
+        G_GLOBS[gid].off = alloc_bss(ty_size(dt), ty_align(dt));
+      }
     } else {
       /* Normal stack local variable */
+      long slot;
       int has_init = consume('=');
       if (dt->kind == TY_ARRAY && dt->arr_len < 0) {
-        if (!has_init) s2_die("incomplete local array without initializer");
-        dt->arr_len = count_array_init_len(dt->base);
-        dt->size = dt->arr_len * ty_size(dt->base);
-        dt->is_complete = 1;
+        if (!has_init) { s2_die("incomplete local array without initializer"); return; }
+        dt = complete_array_type(dt, 0);
       }
-      {
-        long slot = alloc_local_slot(ty_size(dt), ty_align(dt));
-        if (nm) add_local(nm, dt, slot);
-        if (has_init) parse_local_init(dt, slot);
-      }
+      if (!dt->is_complete) { s2_die2("local variable has an incomplete type: ", nm ? nm : ""); return; }
+      slot = alloc_local_slot(ty_size(dt), ty_align(dt));
+      if (nm) add_local(nm, dt, slot);
+      if (has_init) parse_local_init(dt, slot);
     }
     if (!consume(',')) break;
   }
   expect(';', "expected ';' after local declaration");
 }
 
+/* `case V:`, with the cursor after `case`. The label goes to the innermost switch. */
+static void parse_case_label(void) {
+  s2_i64 v = parse_const_expr();
+  S2Ctrl *cf;
+  int i = G_NCTRL - 1;
+  int cl;
+  expect(':', "expected ':' after case value");
+  while (i >= 0 && !G_CTRL[i].is_switch) i--;
+  if (i < 0) { s2_die("case outside switch"); return; }
+  cf = &G_CTRL[i];
+  cl = new_lbl();
+  if (cf->ncases >= cf->ccases) {
+    long nc = cf->ccases ? cf->ccases * 2 : 32;
+    s2_i64 *nv = (s2_i64 *)s2_realloc(cf->case_vals, nc * (long)sizeof(s2_i64));
+    int *nl;
+    if (!nv) return;
+    cf->case_vals = nv; /* the old block is gone, also if the next call fails */
+    nl = (int *)s2_realloc(cf->case_lbls, nc * (long)sizeof(int));
+    if (!nl) return;
+    cf->case_lbls = nl;
+    cf->ccases = nc;
+  }
+  cf->case_vals[cf->ncases] = v;
+  cf->case_lbls[cf->ncases] = cl;
+  cf->ncases++;
+  ir_lbl(cl);
+}
+
+/* `default:`, with the cursor after `default` */
+static void parse_default_label(void) {
+  int i = G_NCTRL - 1;
+  expect(':', "expected ':' after default");
+  while (i >= 0 && !G_CTRL[i].is_switch) i--;
+  if (i < 0) { s2_die("default outside switch"); return; }
+  G_CTRL[i].def_lbl = new_lbl();
+  ir_lbl(G_CTRL[i].def_lbl);
+}
+
+/* `ident:` */
+static void parse_goto_label(void) {
+  char *nm = adv()->sval;
+  int gi;
+  adv(); /* consume ':' */
+  gi = find_or_add_goto_lbl(nm);
+  if (G_HAD_ERR) return;
+  G_GLBLS[gi].defined = 1;
+  ir_lbl(G_GLBLS[gi].lbl);
+}
+
 static void parse_stmt_inner(void) {
-  handle_pragmas();
-  sync_err_loc();
+  /* All labels of one statement. A loop reads them, because a long list of `case`
+   * labels is not nesting and must not use the depth limit. */
+  for (;;) {
+    handle_pragmas();
+    sync_err_loc();
+    if (tk() == S2TK_IDENT && pk_at(1)->kind == ':') parse_goto_label();
+    else if (consume(S2KW_CASE)) parse_case_label();
+    else if (consume(S2KW_DEFAULT)) parse_default_label();
+    else break;
+  }
 
   if (tk() == '{') { parse_compound(1); return; }
   if (consume(';')) return;
 
-  /* Label: `ident:` */
-  if (tk() == S2TK_IDENT && pk_at(1)->kind == ':') {
-    char *nm = adv()->sval;
-    int gi;
-    adv(); /* consume ':' */
-    gi = find_or_add_goto_lbl(nm);
-    if (G_HAD_ERR) return;
-    G_GLBLS[gi].defined = 1;
-    ir_lbl(G_GLBLS[gi].lbl);
-    parse_stmt();
-    return;
-  }
-
   if (consume(S2KW_IF)) {
-    int l_else = new_lbl();
-    S2Type *ct;
-    expect('(', "expected '(' after if");
-    ct = ty_decay(s2_parse_expr());
-    expect(')', "expected ')' after if condition");
-    ir_emit(IR_JZ, l_else, ty_is_flt(ct) ? ct->kind : 0, 0);
-    parse_stmt();
-    if (consume(S2KW_ELSE)) {
-      int l_end = new_lbl();
+    /* A loop reads an `else if` chain, so its length does not use the depth limit */
+    int l_end = -1;
+    for (;;) {
+      int l_else = new_lbl();
+      S2Type *ct;
+      expect('(', "expected '(' after if");
+      ct = ty_decay(s2_parse_expr());
+      expect(')', "expected ')' after if condition");
+      ir_emit(IR_JZ, l_else, ty_is_flt(ct) ? ct->kind : 0, 0);
+      parse_stmt();
+      if (!consume(S2KW_ELSE)) { ir_lbl(l_else); break; }
+      if (l_end < 0) l_end = new_lbl();
       ir_emit(IR_JMP, l_end, 0, 0);
       ir_lbl(l_else);
-      parse_stmt();
-      ir_lbl(l_end);
-    } else {
-      ir_lbl(l_else);
+      if (!consume(S2KW_IF)) { parse_stmt(); break; }
     }
+    if (l_end >= 0) ir_lbl(l_end);
     return;
   }
 
@@ -85674,6 +87020,7 @@ static void parse_stmt_inner(void) {
     ir_emit(IR_PUSH, 0, 0, 0);
     st = ty_decay(s2_parse_expr());
     expect(')', "expected ')' after switch expression");
+    if (!ty_is_int(st)) s2_die("switch needs an integer expression");
     emit_cast_if(st, S2T_LONG);
     ir_emit(IR_STORE, TY_LONG, 0, 0);
     ir_emit(IR_JMP, l_disp, 0, 0);
@@ -85681,52 +87028,21 @@ static void parse_stmt_inner(void) {
     ir_emit(IR_JMP, cf->break_lbl, 0, 0);
     ir_lbl(l_disp);
     for (i = 0; i < cf->ncases; i++) {
+      s2_i64 cv = cf->case_vals[i];
+      /* A label converts to the promoted type of the selector (C99 6.8.4.2), so
+       * `case -1:` matches 0xFFFFFFFF for an `unsigned` selector */
+      if (st->kind == TY_UINT) cv = (s2_i64)((s2_u64)cv & (s2_u64)0xFFFFFFFFUL);
+      else if (ty_size(st) <= 4) cv = (s2_i64)(int)(unsigned int)((s2_u64)cv & (s2_u64)0xFFFFFFFFUL);
       ir_emit(IR_LEA_LOCAL, cf->sw_slot, 0, 0);
       ir_emit(IR_LOAD, TY_LONG, 0, 0);
       ir_emit(IR_PUSH, 0, 0, 0);
-      ir_emit(IR_IMM, cf->case_vals[i], 0, 0);
+      ir_emit(IR_IMM, cv, 0, 0);
       ir_emit(IR_BINOP, S2TK_EQ, TY_LONG, 0);
       ir_emit(IR_JNZ, cf->case_lbls[i], 0, 0);
     }
     if (cf->def_lbl >= 0) ir_emit(IR_JMP, cf->def_lbl, 0, 0);
     ir_lbl(cf->break_lbl);
     ctrl_pop(cf);
-    return;
-  }
-
-  if (consume(S2KW_CASE)) {
-    s2_i64 v = parse_const_expr();
-    int i = G_NCTRL - 1;
-    int cl;
-    expect(':', "expected ':' after case value");
-    while (i >= 0 && !G_CTRL[i].is_switch) i--;
-    if (i < 0) { s2_die("case outside switch"); return; }
-    cl = new_lbl();
-    if (G_CTRL[i].ncases >= G_CTRL[i].ccases) {
-      long nc = G_CTRL[i].ccases ? G_CTRL[i].ccases * 2 : 32;
-      s2_i64 *nv = (s2_i64 *)s2_realloc(G_CTRL[i].case_vals, nc * (long)sizeof(s2_i64));
-      int *nl = nv ? (int *)s2_realloc(G_CTRL[i].case_lbls, nc * (long)sizeof(int)) : NULL;
-      if (!nv || !nl) return;
-      G_CTRL[i].case_vals = nv;
-      G_CTRL[i].case_lbls = nl;
-      G_CTRL[i].ccases = nc;
-    }
-    G_CTRL[i].case_vals[G_CTRL[i].ncases] = v;
-    G_CTRL[i].case_lbls[G_CTRL[i].ncases] = cl;
-    G_CTRL[i].ncases++;
-    ir_lbl(cl);
-    parse_stmt();
-    return;
-  }
-
-  if (consume(S2KW_DEFAULT)) {
-    int i = G_NCTRL - 1;
-    expect(':', "expected ':' after default");
-    while (i >= 0 && !G_CTRL[i].is_switch) i--;
-    if (i < 0) { s2_die("default outside switch"); return; }
-    G_CTRL[i].def_lbl = new_lbl();
-    ir_lbl(G_CTRL[i].def_lbl);
-    parse_stmt();
     return;
   }
 
@@ -85808,6 +87124,17 @@ static void parse_compound(int push_scope) {
 
 /* ---- Top-Level Declarations & Function Definitions ----------------------- */
 
+/* 1 if the global `gid` can hold an object. A prototype of the same name comes
+ * from invalid C, and a later call would jump to the bytes of the variable. */
+static int check_global_var(long gid, const char *nm) {
+  if (G_HAD_ERR || !G_GLOBS) return 0;
+  if (!G_WEAK_DEFS && G_GLOBS[gid].is_func) {
+    s2_die2("variable name is already a function: ", nm);
+    return 0;
+  }
+  return 1;
+}
+
 void parse_translation_unit(void) {
   handle_pragmas();
   while (tk() != S2TK_EOF && !G_HAD_ERR) {
@@ -85838,12 +87165,18 @@ void parse_translation_unit(void) {
         if (!nm) { s2_die("expected function name"); break; }
         if (ty_is_agg(dt->base)) { s2_die("returning structs/unions by value is not supported"); break; }
         gid = add_global(nm, dt, is_st, 0);
-        if (G_HAD_ERR) break;
+        if (G_HAD_ERR || !G_GLOBS) break;
         if (!G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2) {
           s2_die2("duplicate function definition: ", nm);
           break;
         }
-        skip_weak = (G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2);
+        if (!G_WEAK_DEFS && !G_GLOBS[gid].is_func) {
+          s2_die2("function name is already a variable: ", nm);
+          break;
+        }
+        /* The program owns a name that it declares as a variable (`int qsort;`) or
+         * defines. The runtime function then stays out of the symbol table. */
+        skip_weak = (G_WEAK_DEFS && (G_GLOBS[gid].is_defined >= 1 || !G_GLOBS[gid].is_func));
         if (G_NFUNCS >= G_CFUNCS) {
           long nc = G_CFUNCS ? G_CFUNCS * 2 : 128;
           S2Func *npf = (S2Func *)s2_realloc(G_FUNCS, nc * (long)sizeof(S2Func));
@@ -85879,6 +87212,11 @@ void parse_translation_unit(void) {
         if (np > 0) {
           fn->param_offs = (long *)s2_alloc(np * (long)sizeof(long));
           fn->param_kinds = (int *)s2_alloc(np * (long)sizeof(int));
+        }
+        if (G_HAD_ERR || (np > 0 && (!fn->param_offs || !fn->param_kinds))) {
+          fn->nparams = 0;
+          CUR_FN = NULL;
+          break;
         }
         for (pr = dt->params; pr; pr = pr->next) {
           long slot = alloc_local_slot(8, 8);
@@ -85929,16 +87267,19 @@ void parse_translation_unit(void) {
           long gid;
           int skip_weak;
           long target_off;
-          if (dt->kind == TY_ARRAY && dt->arr_len < 0) {
-            dt->arr_len = count_array_init_len(dt->base);
-            dt->size = dt->arr_len * ty_size(dt->base);
-            dt->is_complete = 1;
-          }
+          long save_rels;
+          if (dt->kind == TY_ARRAY && dt->arr_len < 0) dt = complete_array_type(dt, 1);
+          if (!dt->is_complete) { s2_die2("variable has an incomplete type: ", nm); break; }
           gid = add_global(nm, dt, is_st, 0);
-          if (G_HAD_ERR || !G_GLOBS) break;
+          if (!check_global_var(gid, nm)) break;
+          if (!G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2) {
+            s2_die2("duplicate variable definition: ", nm);
+            break;
+          }
           skip_weak = (G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 1);
           buf_align(&G_DATA, ty_align(dt));
           target_off = G_DATA.len;
+          save_rels = G_NRELS;
           buf_zero(&G_DATA, ty_size(dt));
           if (!skip_weak) {
             G_GLOBS[gid].off = target_off;
@@ -85947,13 +87288,27 @@ void parse_translation_unit(void) {
             G_GLOBS[gid].is_bss = 0;
           }
           parse_global_init(dt, target_off);
-          if (skip_weak) G_DATA.len = target_off;
+          if (skip_weak) {
+            /* The next object reuses these bytes, so their relocations must go too */
+            G_DATA.len = target_off;
+            G_NRELS = save_rels;
+          }
         } else {
-          long gid = add_global(nm, dt, is_st, is_ex);
-          if (G_HAD_ERR || !G_GLOBS) break;
-          if (!is_ex && G_GLOBS[gid].is_defined == 0) {
-            G_GLOBS[gid].off = alloc_bss(ty_size(dt), ty_align(dt));
-            G_GLOBS[gid].size = ty_size(dt);
+          /* A tentative `T a[];` has one element until a later declaration gives
+           * the length (C99 6.9.2). The larger size then gets a new place. */
+          int is_open = (dt->kind == TY_ARRAY && dt->arr_len < 0);
+          long sz = is_open ? ty_size(dt->base) : ty_size(dt);
+          long gid;
+          if (!is_ex && !is_open && !dt->is_complete) {
+            s2_die2("variable has an incomplete type: ", nm);
+            break;
+          }
+          gid = add_global(nm, dt, is_st, is_ex);
+          if (!check_global_var(gid, nm)) break;
+          if (!is_ex && (G_GLOBS[gid].is_defined == 0 ||
+                         (G_GLOBS[gid].is_defined == 1 && !G_WEAK_DEFS && G_GLOBS[gid].size < sz))) {
+            G_GLOBS[gid].off = alloc_bss(sz, ty_align(dt));
+            G_GLOBS[gid].size = sz;
             G_GLOBS[gid].is_defined = 1;
             G_GLOBS[gid].is_bss = 1;
           }
@@ -85970,7 +87325,7 @@ void parse_translation_unit(void) {
  * base/cc/stage2/s2_wasm.c — Clean-Room Stage-2 C99 -> WebAssembly (wasm32)
  *
  * Emits standalone WebAssembly 1.0 + saturating-trunc/bulk-memory (.wasm)
- * directly from Stage-2's 27-opcode stack-machine IR with zero LLVM/Zig/ld:
+ * directly from Stage-2's 28-opcode stack-machine IR with zero LLVM/Zig/ld:
  *
  *   1. Freestanding Zero-Import Reactor (--target wasm32 --reactor):
  *      - ZERO imports (100% compatible with ~/spell c-wasm.spell & wasm_vm.c)
@@ -86140,6 +87495,7 @@ typedef struct S2WasmMod {
 
 static long wm_intern_type(S2WasmMod *m, const unsigned char *sig, long len) {
   long i;
+  if (G_HAD_ERR) return 0; /* `sig` and an entry can have no bytes after an error */
   for (i = 0; i < m->ntypes; i++) {
     if (m->types[i].len == len && memcmp(m->types[i].d, sig, (size_t)len) == 0) {
       return i;
@@ -87008,8 +88364,12 @@ static void wasm_emit_func_body(S2WasmMod *m, S2Func *fn, S2Buf *out) {
     return;
   }
 
+  /* After an error the caller drops the module. An early return here leaves its
+   * blocks to s2_free_all(). */
+  if (G_HAD_ERR) return;
   is_start = (unsigned char *)s2_alloc(fn->nops + 1);
   fc.lbl_blk = (long *)s2_alloc((fn->nlabels > 0 ? fn->nlabels : 1) * (long)sizeof(long));
+  if (G_HAD_ERR || !is_start || !fc.lbl_blk) return;
   for (i = 0; i < fn->nlabels; i++) fc.lbl_blk[i] = -1;
 
   is_start[0] = 1;
@@ -87028,6 +88388,8 @@ static void wasm_emit_func_body(S2WasmMod *m, S2Func *fn, S2Buf *out) {
   fc.b_start = (long *)s2_alloc(nb * (long)sizeof(long));
   fc.b_end   = (long *)s2_alloc(nb * (long)sizeof(long));
   fc.b_depth = (long *)s2_alloc(nb * (long)sizeof(long));
+  q          = (long *)s2_alloc(nb * (long)sizeof(long));
+  if (G_HAD_ERR || !fc.b_start || !fc.b_end || !fc.b_depth || !q) return;
 
   {
     long bi = 0;
@@ -87046,7 +88408,6 @@ static void wasm_emit_func_body(S2WasmMod *m, S2Func *fn, S2Buf *out) {
   }
 
   /* BFS depth propagation from block 0 */
-  q = (long *)s2_alloc(nb * (long)sizeof(long));
   fc.b_depth[0] = 0;
   q[qt++] = 0;
   while (qh < qt) {
@@ -87114,6 +88475,7 @@ static void wasm_emit_func_body(S2WasmMod *m, S2Func *fn, S2Buf *out) {
   if (frame_tot % 16L != 0) frame_tot += (16L - (frame_tot % 16L));
   if (frame_tot > 262144L || frame_tot < 0) {
     s2_die("function stack frame exceeds 256 KiB wasm32 shadow stack");
+    return;
   }
   s2w_gget(&code, 0);
   s2w_lset(&code, W_LOC_FP);
@@ -87224,9 +88586,11 @@ static void wasm_emit_export_thunk(S2WasmMod *m, S2Func *fn, long internal_widx,
       buf_b(out, 0xAD); /* i64.extend_i32_u */
     } else if (pk == TY_DOUBLE) {
       buf_b(out, 0xBD); /* i64.reinterpret_f64 */
-    } else if (pk == TY_BOOL) {
+    } else if (pk == TY_BOOL || pk == TY_CHAR || pk == TY_UCHAR || pk == TY_SHORT || pk == TY_USHORT) {
+      /* The host can pass any i32. Convert it to the C type, so the 8-byte slot
+       * holds the same bits as after a call from C. */
       buf_b(out, 0xAD); /* i64.extend_i32_u */
-      w_canon_tos(out, TY_BOOL);
+      w_canon_tos(out, pk);
     } else if (w_is_u(pk)) {
       buf_b(out, 0xAD); /* i64.extend_i32_u */
     } else {
@@ -87268,6 +88632,10 @@ void emit_wasm32_buf(S2Buf *out) {
 
   memset(&m, 0, sizeof(m));
   for (i = 0; i < 16; i++) { m.wasi_raw_fidx[i] = -1; m.wasi_bridge_fidx[i] = -1; }
+
+  /* An error from here on belongs to the module and not to the last token */
+  G_ERR_FILE = NULL;
+  G_ERR_LINE = 0;
 
   collect_imports();
   if (G_HAD_ERR) return;
@@ -87357,6 +88725,7 @@ void emit_wasm32_buf(S2Buf *out) {
   m.fn_widx  = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));
   m.fn_tslot = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));
   m.tab_widx = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));
+  if (G_HAD_ERR || !m.fn_widx || !m.fn_tslot || !m.tab_widx) return;
   for (fi = 0; fi < G_NFUNCS; fi++) {
     if (G_FUNCS[fi].reachable) {
       m.fn_widx[fi] = cur_widx++;
@@ -87372,6 +88741,7 @@ void emit_wasm32_buf(S2Buf *out) {
   m.exp_fn   = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));
   m.exp_widx = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));
   m.exp_tidx = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));
+  if (G_HAD_ERR || !m.exp_fn || !m.exp_widx || !m.exp_tidx) return;
   for (fi = 0; fi < G_NFUNCS; fi++) {
     S2Global *g = &G_GLOBS[G_FUNCS[fi].gid];
     if (G_FUNCS[fi].reachable && !G_FUNCS[fi].is_rt && !g->is_static && !G_FUNCS[fi].is_vararg &&
@@ -87410,6 +88780,7 @@ void emit_wasm32_buf(S2Buf *out) {
     /* 5. Patch .data copy with RK_ABS32 relocations */
     if (G_DATA.len > 0) {
       data_copy = (unsigned char *)s2_alloc(G_DATA.len);
+      if (!data_copy || G_HAD_ERR) return;
       memcpy(data_copy, G_DATA.d, (size_t)G_DATA.len);
       for (ri = 0; ri < G_NRELS; ri++) {
         S2Reloc *r = &G_RELS[ri];
@@ -87595,7 +88966,7 @@ void emit_wasm32_buf(S2Buf *out) {
       }
 
       /* Reachable C functions */
-      for (fi = 0; fi < G_NFUNCS; fi++) {
+      for (fi = 0; fi < G_NFUNCS && !G_HAD_ERR; fi++) {
         if (G_FUNCS[fi].reachable) {
           S2Buf fb; buf_init(&fb);
           wasm_emit_func_body(&m, &G_FUNCS[fi], &fb);
@@ -87605,7 +88976,7 @@ void emit_wasm32_buf(S2Buf *out) {
       }
 
       /* Export wrapper thunks */
-      for (i = 0; i < m.nexp; i++) {
+      for (i = 0; i < m.nexp && !G_HAD_ERR; i++) {
         S2Buf fb;
         long efi = m.exp_fn[i];
         buf_init(&fb);
@@ -87663,40 +89034,41 @@ void write_wasm32(const char *out_path) {
 #endif
 
 /* ============================================================================
- * base/cc/stage2/s2_wasi_rt.c — Self-Contained C99 WASI Preview 1 Runtime
+ * base/cc/stage2/s2_wasi_rt.c — Built-in C Runtime for wasm32
  *
- * Embedded as C89 string chunks (<2500 bytes each for -Wpedantic & Stage-1 C89)
- * and parsed with G_WEAK_DEFS=1 automatically on `--target wasm32` (non-reactor).
- * Dead-code eliminated by collect_imports() BFS so unused functions emit 0 bytes!
+ * The runtime is C source text in C89 string literals. The compiler parses it
+ * after the program with `G_WEAK_DEFS=1`, so a definition in the program wins.
+ * collect_imports() drops each function that the program does not use.
  *
- * Provides:
- *   - Power-of-2 free-list malloc / calloc / realloc / free over memory.grow
+ * `S2_CORE_RT` is pure C with zero imports. A reactor and a WASI command load it.
+ *   - malloc / calloc / realloc / free (power-of-2 free lists over memory.grow)
  *   - memcpy / memmove / memset / memcmp / strlen / strcmp / strncmp / strcpy /
- *     strncpy / strcat / strchr / strrchr / strstr / atoi / atol / strtol /
- *     strtoll / strtoul / strtoull / qsort (O(n log n) heapsort)
- *   - vsnprintf / snprintf / sprintf / vfprintf / fprintf / printf / puts /
- *     putchar / fputs / fputc
- *   - WASI Preview 1 preopen-aware fopen / fclose / fread / fwrite / fseek /
- *     ftell / fflush / stdin / stdout / stderr
- *   - __s2_wasi_start (args_sizes_get + args_get + preopen scan + main + proc_exit)
+ *     strncpy / strcat / strchr / strrchr / strstr
+ *   - vsnprintf / snprintf / sprintf
+ *   - qsort (O(n log n) heapsort) / atoi / atol / strtol / strtoll / strtoul /
+ *     strtoull
+ *
+ * `S2_WASI_RT` needs WASI Preview 1 imports. Only a WASI command loads it.
+ *   - exit / abort
+ *   - fopen (preopen-aware) / fclose / fread / fwrite / fseek / ftell / fflush /
+ *     fputc / fputs / putchar / puts / stdin / stdout / stderr
+ *   - vfprintf / fprintf / printf
+ *   - __s2_wasi_start (arguments, preopen scan, main, proc_exit)
  * ============================================================================ */
 
 
-static const char *const S2_WASI_RT_CHUNKS[] = {
-  /* Chunk 0: WASI & WASM intrinsic decls + memory/string primitives */
-  "void __wasi_proc_exit(int c);\n",
-  "int __wasi_fd_write(int fd, int iovs, int n, int nwr);\n",
-  "int __wasi_fd_read(int fd, int iovs, int n, int nrd);\n",
-  "int __wasi_fd_close(int fd);\n",
-  "int __wasi_fd_seek(int fd, long long off, int w, int noff);\n",
-  "int __wasi_path_open(int dfd, int dfl, int p, int pl, int ofl, long long rb, long long ri, int fdfl, int ofd);\n",
-  "int __wasi_args_sizes_get(int ac, int bsz);\n",
-  "int __wasi_args_get(int av, int buf);\n",
-  "int __wasi_fd_prestat_get(int fd, int buf);\n",
-  "int __wasi_fd_prestat_dir_name(int fd, int p, int pl);\n",
+/* Two rules keep the core free of cost and of name conflicts.
+ *   - The core has no string literal and no initialized object. An unused function
+ *     goes away, but bytes in `.rodata` and `.data` always reach the module.
+ *   - A core function calls only `static` helpers with the prefix `_w_`. A program
+ *     can then define a variable such as `int free;`. */
+static const char *const S2_CORE_RT[] = {
+  /* The backend gives one opcode for each of these calls */
   "unsigned int __wasm_memory_size(void);\n",
   "int __wasm_memory_grow(int d);\n",
   "unsigned int __wasm_heap_base(void);\n",
+
+  /* Memory and strings */
   "void *memcpy(void *d, const void *s, unsigned int n) {\n",
   "  unsigned char *a = (unsigned char *)d; const unsigned char *b = (const unsigned char *)s;\n",
   "  unsigned int i; for (i = 0; i < n; i++) a[i] = b[i]; return d;\n",
@@ -87717,14 +89089,16 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  unsigned int i; for (i = 0; i < n; i++) if (p[i] != q[i]) return (int)p[i] - (int)q[i];\n",
   "  return 0;\n",
   "}\n",
-  "unsigned int strlen(const char *s) { unsigned int n = 0; while (s[n]) n++; return n; }\n",
+  "static unsigned int _w_slen(const char *s) { unsigned int n = 0U; while (s[n]) n++; return n; }\n",
+  "static int _w_sncmp(const char *a, const char *b, unsigned int n) {\n",
+  "  while (n > 0U && *a && *a == *b) { a++; b++; n--; }\n",
+  "  if (n == 0U) return 0; return (int)(unsigned char)*a - (int)(unsigned char)*b;\n",
+  "}\n",
+  "unsigned int strlen(const char *s) { return _w_slen(s); }\n",
   "int strcmp(const char *a, const char *b) {\n",
   "  while (*a && *a == *b) { a++; b++; } return (int)(unsigned char)*a - (int)(unsigned char)*b;\n",
   "}\n",
-  "int strncmp(const char *a, const char *b, unsigned int n) {\n",
-  "  while (n > 0 && *a && *a == *b) { a++; b++; n--; }\n",
-  "  if (n == 0) return 0; return (int)(unsigned char)*a - (int)(unsigned char)*b;\n",
-  "}\n",
+  "int strncmp(const char *a, const char *b, unsigned int n) { return _w_sncmp(a, b, n); }\n",
   "char *strcpy(char *d, const char *s) { char *r = d; while ((*d++ = *s++) != 0) {} return r; }\n",
   "char *strncpy(char *d, const char *s, unsigned int n) {\n",
   "  unsigned int i = 0; while (i < n && s[i]) { d[i] = s[i]; i++; }\n",
@@ -87739,21 +89113,34 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  for (; ; s++) { if ((unsigned char)*s == (unsigned char)c) last = s; if (!*s) return (char *)last; }\n",
   "}\n",
   "char *strstr(const char *h, const char *n) {\n",
-  "  unsigned int nl = strlen(n); if (!nl) return (char *)h;\n",
-  "  for (; *h; h++) { if (*h == *n && strncmp(h, n, nl) == 0) return (char *)h; }\n",
+  "  unsigned int nl = _w_slen(n); if (!nl) return (char *)h;\n",
+  "  for (; *h; h++) { if (*h == *n && _w_sncmp(h, n, nl) == 0) return (char *)h; }\n",
   "  return (char *)0;\n",
   "}\n",
 
-  /* Chunk 1: Power-of-2 free-list allocator over memory.grow */
-  "static unsigned int _w_heap_cur = 0;\n",
+  /* Heap. A program that defines `malloc` owns the heap. The runtime then takes
+   * memory from that `malloc` only. It gives no `free` and no `realloc`, because
+   * they read the block header of the runtime allocator. */
+  "#ifdef _S2_PROG_MALLOC\n",
+  "void *malloc(unsigned int n);\n",
+  "static void *_w_malloc(unsigned int n) { return malloc(n); }\n",
+  "#ifdef _S2_PROG_FREE\n",
+  "void free(void *ptr);\n",
+  "static void _w_free(void *ptr) { free(ptr); }\n",
+  "#else\n",
+  "static void _w_free(void *ptr) { (void)ptr; }\n",
+  "#endif\n",
+  "#else\n",
+  "static unsigned int _w_heap_cur;\n",
   "static unsigned int _w_flist[28];\n",
   "static int _w_sz_class(unsigned int n) {\n",
   "  int c = 0; unsigned int b = 16U;\n",
   "  while (c < 27 && b < n) { b <<= 1; c++; }\n",
   "  return c;\n",
   "}\n",
+  /* Grow by 16 pages, or by the exact need when the memory limit is near */
   "static unsigned int _w_sbrk(unsigned int n) {\n",
-  "  unsigned int base, end, cur_bytes, need_pages;\n",
+  "  unsigned int base, end, cur_bytes, need;\n",
   "  if (!_w_heap_cur) _w_heap_cur = __wasm_heap_base();\n",
   "  if (_w_heap_cur > 0xFFFFFFF0U) return 0U;\n",
   "  base = (_w_heap_cur + 15U) & ~15U;\n",
@@ -87761,14 +89148,13 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  if (end < base) return 0U;\n",
   "  cur_bytes = __wasm_memory_size() << 16;\n",
   "  if (end > cur_bytes) {\n",
-  "    need_pages = ((end - cur_bytes) + 65535U) >> 16;\n",
-  "    if (need_pages < 16U) need_pages = 16U;\n",
-  "    if (__wasm_memory_grow((int)need_pages) < 0) return 0U;\n",
+  "    need = ((end - cur_bytes) + 65535U) >> 16;\n",
+  "    if ((need >= 16U || __wasm_memory_grow(16) < 0) && __wasm_memory_grow((int)need) < 0) return 0U;\n",
   "  }\n",
   "  _w_heap_cur = end;\n",
   "  return base;\n",
   "}\n",
-  "void *malloc(unsigned int n) {\n",
+  "static void *_w_malloc(unsigned int n) {\n",
   "  int c; unsigned int bsz, p;\n",
   "  if (n > 0x7FFFFFF0U) return (void *)0;\n",
   "  if (n == 0U) n = 1U;\n",
@@ -87788,7 +89174,7 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  *(unsigned int *)(p + 8U) = (unsigned int)c;\n",
   "  return (void *)(p + 16U);\n",
   "}\n",
-  "void free(void *ptr) {\n",
+  "static void _w_free(void *ptr) {\n",
   "  unsigned int p, c;\n",
   "  if (!ptr) return;\n",
   "  p = (unsigned int)ptr - 16U;\n",
@@ -87798,38 +89184,261 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "    _w_flist[c] = p;\n",
   "  }\n",
   "}\n",
-  "void *calloc(unsigned int cnt, unsigned int sz) {\n",
-  "  unsigned int tot; void *p;\n",
-  "  if (cnt > 0U && sz > 0x7FFFFFFFU / cnt) return (void *)0;\n",
-  "  tot = cnt * sz;\n",
-  "  p = malloc(tot);\n",
-  "  if (p && tot > 0U) memset(p, 0, tot);\n",
-  "  return p;\n",
-  "}\n",
+  "void *malloc(unsigned int n) { return _w_malloc(n); }\n",
+  "void free(void *ptr) { _w_free(ptr); }\n",
   "void *realloc(void *ptr, unsigned int n) {\n",
-  "  unsigned int p, cap, old; void *q;\n",
-  "  if (!ptr) return malloc(n);\n",
-  "  if (n == 0U) { free(ptr); return (void *)0; }\n",
+  "  unsigned int p, cap, old, i; unsigned char *q;\n",
+  "  if (!ptr) return _w_malloc(n);\n",
+  "  if (n == 0U) { _w_free(ptr); return (void *)0; }\n",
   "  p = (unsigned int)ptr - 16U;\n",
   "  cap = *(unsigned int *)p;\n",
   "  old = *(unsigned int *)(p + 4U);\n",
   "  if (n <= cap) { *(unsigned int *)(p + 4U) = n; return ptr; }\n",
-  "  q = malloc(n);\n",
+  "  q = (unsigned char *)_w_malloc(n);\n",
   "  if (!q) return (void *)0;\n",
-  "  memcpy(q, ptr, old < n ? old : n);\n",
-  "  free(ptr);\n",
+  "  for (i = 0U; i < old; i++) q[i] = ((unsigned char *)ptr)[i];\n",
+  "  _w_free(ptr);\n",
   "  return q;\n",
   "}\n",
+  "#endif\n",
+  "static void *_w_zalloc(unsigned int n) {\n",
+  "  unsigned char *p = (unsigned char *)_w_malloc(n); unsigned int i;\n",
+  "  if (p) for (i = 0U; i < n; i++) p[i] = 0;\n",
+  "  return p;\n",
+  "}\n",
+  "void *calloc(unsigned int cnt, unsigned int sz) {\n",
+  "  if (cnt > 0U && sz > 0x7FFFFFFFU / cnt) return (void *)0;\n",
+  "  return _w_zalloc(cnt * sz);\n",
+  "}\n",
+
+  /* Format output. `%e` and `%g` print like `%f`. A value of 1e18 or more prints with
+   * an exponent. Digits come from double arithmetic, so a long precision is inexact. */
+  "static void _w_putch(char *b, unsigned int sz, unsigned int *pos, int ch) {\n",
+  "  if (b && sz > 0U && *pos < sz - 1U) b[*pos] = (char)ch;\n",
+  "  (*pos)++;\n",
+  "}\n",
+  "static void _w_putstr(char *b, unsigned int sz, unsigned int *pos, const char *s, int n, int w, int left, int padc) {\n",
+  "  int pad = w > n ? w - n : 0, i;\n",
+  "  if (!left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, padc);\n",
+  "  for (i = 0; i < n; i++) _w_putch(b, sz, pos, (unsigned char)s[i]);\n",
+  "  if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
+  "}\n",
+  /* `pfx` is 0, or 'x' or 'X' for a hex prefix, or '0' for a leading octal zero */
+  "static void _w_fmtu(char *b, unsigned int sz, unsigned int *pos, unsigned long long v, unsigned int base, int up, int signch, int w, int left, int zpad, int prec, int pfx) {\n",
+  "  char tmp[64]; int n = 0, i, zprec, tot, pad;\n",
+  "  if (v == 0ULL) { if (prec != 0) tmp[n++] = '0'; }\n",
+  "  while (v > 0ULL) {\n",
+  "    int d = (int)(v % (unsigned long long)base);\n",
+  "    tmp[n++] = (char)(d < 10 ? '0' + d : (up ? 'A' : 'a') + d - 10);\n",
+  "    v /= (unsigned long long)base;\n",
+  "  }\n",
+  "  zprec = (prec > n) ? (prec - n) : 0;\n",
+  "  if (pfx == '0') { if (zprec == 0 && (n == 0 || tmp[n - 1] != '0')) zprec = 1; pfx = 0; }\n",
+  "  if (prec >= 0) zpad = 0;\n",
+  "  tot = n + zprec + (pfx ? 2 : 0) + (signch ? 1 : 0); pad = w > tot ? w - tot : 0;\n",
+  "  if (!left && !zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
+  "  if (signch) _w_putch(b, sz, pos, signch);\n",
+  "  if (pfx) { _w_putch(b, sz, pos, '0'); _w_putch(b, sz, pos, pfx); }\n",
+  "  if (!left && zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, '0');\n",
+  "  for (i = 0; i < zprec; i++) _w_putch(b, sz, pos, '0');\n",
+  "  for (i = n - 1; i >= 0; i--) _w_putch(b, sz, pos, tmp[i]);\n",
+  "  if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
+  "}\n",
+  "static void _w_fmtf(char *b, unsigned int sz, unsigned int *pos, double d, int prec, int w, int left, int zpad, int signch) {\n",
+  "  char tmp[128]; int neg = 0, n = 0, i, pfx = 0;\n",
+  "  if (d != d) { tmp[0] = 'n'; tmp[1] = 'a'; tmp[2] = 'n'; _w_putstr(b, sz, pos, tmp, 3, w, left, ' '); return; }\n",
+  "  if (d < 0.0 || (d == 0.0 && 1.0 / d < 0.0)) { neg = 1; d = -d; signch = '-'; }\n",
+  "  if ((d - d) != 0.0) {\n",
+  "    if (signch) tmp[n++] = (char)signch;\n",
+  "    tmp[n++] = 'i'; tmp[n++] = 'n'; tmp[n++] = 'f';\n",
+  "    _w_putstr(b, sz, pos, tmp, n, w, left, ' ');\n",
+  "    return;\n",
+  "  }\n",
+  "  if (prec < 0) prec = 6;\n",
+  "  if (prec > 18) prec = 18;\n",
+  "  if (d >= 1.0e18) {\n",
+  "    int exp10 = 0; double m = d;\n",
+  "    while (m >= 10.0) { m *= 0.1; exp10++; }\n",
+  "    _w_fmtf(b, sz, pos, neg ? -m : m, prec > 6 ? 6 : prec, 0, 0, 0, signch);\n",
+  "    _w_putch(b, sz, pos, 'e'); _w_putch(b, sz, pos, '+');\n",
+  "    _w_fmtu(b, sz, pos, (unsigned long long)exp10, 10U, 0, 0, 2, 0, 1, -1, 0);\n",
+  "    return;\n",
+  "  }\n",
+  "  { double frac, half = 0.5; unsigned long long ip;\n",
+  "    for (i = 0; i < prec; i++) half *= 0.1;\n",
+  "    d += half;\n",
+  "    ip = (unsigned long long)d;\n",
+  "    frac = d - (double)ip;\n",
+  "    { char ib[32]; int in = 0;\n",
+  "      if (ip == 0ULL) ib[in++] = '0'; else { while (ip > 0ULL) { ib[in++] = (char)('0' + (ip % 10ULL)); ip /= 10ULL; } }\n",
+  "      for (i = in - 1; i >= 0; i--) tmp[n++] = ib[i];\n",
+  "    }\n",
+  "    if (prec > 0) {\n",
+  "      tmp[n++] = '.';\n",
+  "      for (i = 0; i < prec; i++) {\n",
+  "        int dig;\n",
+  "        frac *= 10.0;\n",
+  "        dig = (int)frac; if (dig < 0) dig = 0; if (dig > 9) dig = 9;\n",
+  "        tmp[n++] = (char)('0' + dig);\n",
+  "        frac -= (double)dig;\n",
+  "      }\n",
+  "    }\n",
+  "  }\n",
+  "  pfx = signch ? 1 : 0;\n",
+  "  { int pad = w > (n + pfx) ? w - (n + pfx) : 0;\n",
+  "    if (!left && !zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
+  "    if (signch) _w_putch(b, sz, pos, signch);\n",
+  "    if (!left && zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, '0');\n",
+  "    for (i = 0; i < n; i++) _w_putch(b, sz, pos, (unsigned char)tmp[i]);\n",
+  "    if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
+  "  }\n",
+  "}\n",
+  "static int _w_vfmt(char *buf, unsigned int sz, const char *fmt, char *ap) {\n",
+  "  unsigned int pos = 0U;\n",
+  "  while (*fmt) {\n",
+  "    int left = 0, zpad = 0, plus = 0, sp = 0, alt = 0, w = 0, prec = -1, lcnt = 0, hcnt = 0;\n",
+  "    if (*fmt != '%') { _w_putch(buf, sz, &pos, (unsigned char)*fmt++); continue; }\n",
+  "    fmt++;\n",
+  "    while (*fmt == '-' || *fmt == '+' || *fmt == ' ' || *fmt == '#' || *fmt == '0') {\n",
+  "      if (*fmt == '-') left = 1; else if (*fmt == '0') zpad = 1;\n",
+  "      else if (*fmt == '+') plus = 1; else if (*fmt == ' ') sp = 1; else if (*fmt == '#') alt = 1;\n",
+  "      fmt++;\n",
+  "    }\n",
+  "    if (*fmt == '*') { w = __builtin_va_arg(ap, int); if (w < 0) { left = 1; w = -w; } fmt++; }\n",
+  "    else { while (*fmt >= '0' && *fmt <= '9') { w = w * 10 + (*fmt - '0'); fmt++; } }\n",
+  "    if (*fmt == '.') {\n",
+  "      fmt++; prec = 0;\n",
+  "      if (*fmt == '*') { prec = __builtin_va_arg(ap, int); if (prec < 0) prec = -1; fmt++; }\n",
+  "      else { while (*fmt >= '0' && *fmt <= '9') { prec = prec * 10 + (*fmt - '0'); fmt++; } }\n",
+  "    }\n",
+  "    while (*fmt == 'l' || *fmt == 'z' || *fmt == 'h' || *fmt == 'j' || *fmt == 't' || *fmt == 'L') {\n",
+  "      if (*fmt == 'l') lcnt++; else if (*fmt == 'j') lcnt = 2; else if (*fmt == 'h') hcnt++;\n",
+  "      fmt++;\n",
+  "    }\n",
+  "    if (!*fmt) break;\n",
+  "    if (*fmt == '%') { _w_putch(buf, sz, &pos, '%'); }\n",
+  "    else if (*fmt == 'c') { char c = (char)__builtin_va_arg(ap, int); _w_putstr(buf, sz, &pos, &c, 1, w, left, ' '); }\n",
+  "    else if (*fmt == 's') {\n",
+  "      const char *s = __builtin_va_arg(ap, const char *); int sl = 0; char nb[8];\n",
+  "      if (!s) { nb[0] = '('; nb[1] = 'n'; nb[2] = 'u'; nb[3] = 'l'; nb[4] = 'l'; nb[5] = ')'; nb[6] = 0; s = nb; }\n",
+  "      while (s[sl] && (prec < 0 || sl < prec)) sl++;\n",
+  "      _w_putstr(buf, sz, &pos, s, sl, w, left, ' ');\n",
+  "    } else if (*fmt == 'd' || *fmt == 'i') {\n",
+  "      long long v = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, long long) : (long long)__builtin_va_arg(ap, int);\n",
+  "      unsigned long long uv; int sch;\n",
+  "      if (hcnt >= 2) v = (long long)(signed char)v; else if (hcnt == 1) v = (long long)(short)v;\n",
+  "      uv = (v < 0LL) ? (unsigned long long)(0LL - v) : (unsigned long long)v;\n",
+  "      sch = (v < 0LL) ? '-' : (plus ? '+' : (sp ? ' ' : 0));\n",
+  "      _w_fmtu(buf, sz, &pos, uv, 10U, 0, sch, w, left, zpad, prec, 0);\n",
+  "    } else if (*fmt == 'u' || *fmt == 'x' || *fmt == 'X' || *fmt == 'o') {\n",
+  "      unsigned long long uv = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, unsigned long long) : (unsigned long long)__builtin_va_arg(ap, unsigned int);\n",
+  "      unsigned int bs = (*fmt == 'u') ? 10U : (*fmt == 'o' ? 8U : 16U); int pfx = 0;\n",
+  "      if (hcnt >= 2) uv = (unsigned long long)(unsigned char)uv; else if (hcnt == 1) uv = (unsigned long long)(unsigned short)uv;\n",
+  "      if (alt && bs == 8U) pfx = '0'; else if (alt && bs == 16U && uv != 0ULL) pfx = *fmt;\n",
+  "      _w_fmtu(buf, sz, &pos, uv, bs, *fmt == 'X', 0, w, left, zpad, prec, pfx);\n",
+  "    } else if (*fmt == 'p') {\n",
+  "      unsigned long long uv = (unsigned long long)__builtin_va_arg(ap, unsigned int);\n",
+  "      _w_fmtu(buf, sz, &pos, uv, 16U, 0, 0, w, left, 0, -1, 'x');\n",
+  "    } else if (*fmt == 'f' || *fmt == 'F' || *fmt == 'g' || *fmt == 'G' || *fmt == 'e' || *fmt == 'E') {\n",
+  "      double dv = __builtin_va_arg(ap, double);\n",
+  "      _w_fmtf(buf, sz, &pos, dv, prec, w, left, zpad, plus ? '+' : (sp ? ' ' : 0));\n",
+  "    } else { _w_putch(buf, sz, &pos, '%'); _w_putch(buf, sz, &pos, (unsigned char)*fmt); }\n",
+  "    fmt++;\n",
+  "  }\n",
+  "  if (buf && sz > 0U) buf[pos < sz ? pos : sz - 1U] = 0;\n",
+  "  return (int)pos;\n",
+  "}\n",
+  "int vsnprintf(char *b, unsigned int sz, const char *fmt, char *ap) { return _w_vfmt(b, sz, fmt, ap); }\n",
+  "int snprintf(char *b, unsigned int sz, const char *fmt, ...) {\n",
+  "  char *ap; int n; __builtin_va_start(ap, fmt); n = _w_vfmt(b, sz, fmt, ap); return n;\n",
+  "}\n",
+  "int sprintf(char *b, const char *fmt, ...) {\n",
+  "  char *ap; int n; __builtin_va_start(ap, fmt); n = _w_vfmt(b, 0x7FFFFFFFU, fmt, ap); return n;\n",
+  "}\n",
+
+  /* Sort and numbers */
+  "static void _w_swap(unsigned char *a, unsigned char *b, unsigned int sz) {\n",
+  "  unsigned int i; for (i = 0U; i < sz; i++) { unsigned char t = a[i]; a[i] = b[i]; b[i] = t; }\n",
+  "}\n",
+  "static void _w_sift(unsigned char *p, unsigned int root, unsigned int end, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
+  "  while (root * 2U + 1U < end) {\n",
+  "    unsigned int ch = root * 2U + 1U, sw = root;\n",
+  "    if (cmp(p + sw * sz, p + ch * sz) < 0) sw = ch;\n",
+  "    if (ch + 1U < end && cmp(p + sw * sz, p + (ch + 1U) * sz) < 0) sw = ch + 1U;\n",
+  "    if (sw == root) return;\n",
+  "    _w_swap(p + root * sz, p + sw * sz, sz); root = sw;\n",
+  "  }\n",
+  "}\n",
+  "void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
+  "  unsigned char *p = (unsigned char *)base; unsigned int i;\n",
+  "  if (nm < 2U || sz == 0U) return;\n",
+  "  for (i = nm / 2U; i > 0U; i--) _w_sift(p, i - 1U, nm, sz, cmp);\n",
+  "  for (i = nm - 1U; i > 0U; i--) { _w_swap(p, p + i * sz, sz); _w_sift(p, 0U, i, sz, cmp); }\n",
+  "}\n",
+  "static int _w_digit(int c) {\n",
+  "  if (c >= '0' && c <= '9') return c - '0';\n",
+  "  if (c >= 'a' && c <= 'z') return c - 'a' + 10;\n",
+  "  if (c >= 'A' && c <= 'Z') return c - 'A' + 10;\n",
+  "  return 99;\n",
+  "}\n",
+  /* Magnitude of the number at `s`. `*neg` is its sign, `*ovf` is 1 above 64 bits. */
+  "static unsigned long long _w_strtou(const char *s, char **ep, int base, int *neg, int *ovf) {\n",
+  "  const char *orig = s; int any = 0, d; unsigned long long acc = 0ULL;\n",
+  "  *neg = 0; *ovf = 0;\n",
+  "  if (base < 0 || base == 1 || base > 36) { if (ep) *ep = (char *)orig; return 0ULL; }\n",
+  "  while (*s == ' ' || (*s >= '\\t' && *s <= '\\r')) s++;\n",
+  "  if (*s == '-') { *neg = 1; s++; } else if (*s == '+') s++;\n",
+  "  if ((base == 0 || base == 16) && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') && _w_digit(s[2]) < 16) { base = 16; s += 2; }\n",
+  "  if (base == 0) base = (s[0] == '0') ? 8 : 10;\n",
+  "  for (; (d = _w_digit(*s)) < base; s++) {\n",
+  "    if (acc > (0xFFFFFFFFFFFFFFFFULL - (unsigned long long)d) / (unsigned long long)base) *ovf = 1;\n",
+  "    else acc = acc * (unsigned long long)base + (unsigned long long)d;\n",
+  "    any = 1;\n",
+  "  }\n",
+  "  if (ep) *ep = (char *)(any ? s : orig);\n",
+  "  return acc;\n",
+  "}\n",
+  /* An out-of-range number gives the nearest limit of the result type (C99 7.20.1.4) */
+  "static long long _w_strtos(const char *s, char **ep, int base, unsigned long long max) {\n",
+  "  int neg, ovf; unsigned long long v = _w_strtou(s, ep, base, &neg, &ovf);\n",
+  "  if (ovf || v > max) return neg ? -(long long)max - 1LL : (long long)max;\n",
+  "  return neg ? -(long long)v : (long long)v;\n",
+  "}\n",
+  "static unsigned long long _w_strtoz(const char *s, char **ep, int base, unsigned long long max) {\n",
+  "  int neg, ovf; unsigned long long v = _w_strtou(s, ep, base, &neg, &ovf);\n",
+  "  if (ovf || v > max) return max;\n",
+  "  return neg ? 0ULL - v : v;\n",
+  "}\n",
+  "#define _W_LMAX (sizeof(long) == 4 ? 0x7FFFFFFFULL : 0x7FFFFFFFFFFFFFFFULL)\n",
+  "long long strtoll(const char *s, char **ep, int b) { return _w_strtos(s, ep, b, 0x7FFFFFFFFFFFFFFFULL); }\n",
+  "long strtol(const char *s, char **ep, int b) { return (long)_w_strtos(s, ep, b, _W_LMAX); }\n",
+  "unsigned long long strtoull(const char *s, char **ep, int b) { return _w_strtoz(s, ep, b, 0xFFFFFFFFFFFFFFFFULL); }\n",
+  "unsigned long strtoul(const char *s, char **ep, int b) { return (unsigned long)_w_strtoz(s, ep, b, _W_LMAX * 2ULL + 1ULL); }\n",
+  "int atoi(const char *s) { return (int)_w_strtos(s, (char **)0, 10, 0x7FFFFFFFULL); }\n",
+  "long atol(const char *s) { return (long)_w_strtos(s, (char **)0, 10, _W_LMAX); }\n",
+  NULL
+};
+
+static const char *const S2_WASI_RT[] = {
+  /* WASI Preview 1 imports. A pointer travels as an `int`. */
+  "void __wasi_proc_exit(int c);\n",
+  "int __wasi_fd_write(int fd, int iovs, int n, int nwr);\n",
+  "int __wasi_fd_read(int fd, int iovs, int n, int nrd);\n",
+  "int __wasi_fd_close(int fd);\n",
+  "int __wasi_fd_seek(int fd, long long off, int w, int noff);\n",
+  "int __wasi_path_open(int dfd, int dfl, int p, int pl, int ofl, long long rb, long long ri, int fdfl, int ofd);\n",
+  "int __wasi_args_sizes_get(int ac, int bsz);\n",
+  "int __wasi_args_get(int av, int buf);\n",
+  "int __wasi_fd_prestat_get(int fd, int buf);\n",
+  "int __wasi_fd_prestat_dir_name(int fd, int p, int pl);\n",
   "void exit(int c) { __wasi_proc_exit(c); }\n",
   "void abort(void) { __wasi_proc_exit(134); }\n",
 
-  /* Chunk 2: WASI file I/O (preopen scan + fopen/fread/fwrite/fseek/ftell/fclose) */
-  "#ifndef _S2_STDIO_H\n",
+  /* Files. This layout is the same as `FILE` in <stdio.h>. */
   "struct _s2_file {\n",
   "  int fd, flags, eof, err, has_unget, unget_ch;\n",
   "  unsigned char buf[4096]; int pos, len;\n",
   "};\n",
-  "#endif\n",
   "static struct _s2_file _w_f0 = { 0, 1, 0, 0, 0, 0, {0}, 0, 0 };\n",
   "static struct _s2_file _w_f1 = { 1, 2, 0, 0, 0, 0, {0}, 0, 0 };\n",
   "static struct _s2_file _w_f2 = { 2, 2, 0, 0, 0, 0, {0}, 0, 0 };\n",
@@ -87877,17 +89486,17 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  _w_init_preopens();\n",
   "  for (i = 0; i < _w_npre; i++) {\n",
   "    const char *pp = _w_pre_path[i];\n",
-  "    int pl = (int)strlen(pp);\n",
+  "    int pl = (int)_w_slen(pp);\n",
   "    if (path[0] == '/') {\n",
   "      if (pl == 1 && pp[0] == '/') {\n",
   "        if (pl > best_len) { best_len = pl; best_fd = _w_pre_fd[i]; rel = path + 1; }\n",
-  "      } else if (strncmp(path, pp, (unsigned int)pl) == 0 && (path[pl] == '/' || path[pl] == 0)) {\n",
+  "      } else if (_w_sncmp(path, pp, (unsigned int)pl) == 0 && (path[pl] == '/' || path[pl] == 0)) {\n",
   "        if (pl > best_len) { best_len = pl; best_fd = _w_pre_fd[i]; rel = path + pl; if (*rel == '/') rel++; }\n",
   "      }\n",
   "    } else {\n",
   "      if ((pl == 1 && pp[0] == '.') || pl == 0) {\n",
   "        if (pl > best_len) { best_len = pl; best_fd = _w_pre_fd[i]; rel = path; }\n",
-  "      } else if (pp[0] != '/' && strncmp(path, pp, (unsigned int)pl) == 0 && (path[pl] == '/' || path[pl] == 0)) {\n",
+  "      } else if (pp[0] != '/' && _w_sncmp(path, pp, (unsigned int)pl) == 0 && (path[pl] == '/' || path[pl] == 0)) {\n",
   "        if (pl > best_len) { best_len = pl; best_fd = _w_pre_fd[i]; rel = path + pl; if (*rel == '/') rel++; }\n",
   "      }\n",
   "    }\n",
@@ -87898,12 +89507,14 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  if (mode[0] == 'w') { ofl = 1 | 8; is_wr = 1; }\n",
   "  else if (mode[0] == 'a') { ofl = 1; fdfl = 1; is_wr = 1; }\n",
   "  for (i = 0; mode[i]; i++) if (mode[i] == '+') is_wr = 1;\n",
-  "  rights = is_wr ? 0x0FFFFFFFLL : (2LL | 4LL | 32LL | 0x00200000LL);\n",
-  "  if (__wasi_path_open(best_fd, 1, (int)rel, (int)strlen(rel), ofl,\n",
-  "                       rights, rights, fdfl, (int)&out_fd) != 0) {\n",
+  /* `FD_READ`, `FD_SEEK`, `FD_TELL` and `FD_FILESTAT_GET`, plus `FD_WRITE` for a write
+   * mode. A regular file passes no rights on, so its inheriting rights are 0. */
+  "  rights = is_wr ? 0x200066LL : 0x200026LL;\n",
+  "  if (__wasi_path_open(best_fd, 1, (int)rel, (int)_w_slen(rel), ofl,\n",
+  "                       rights, 0LL, fdfl, (int)&out_fd) != 0) {\n",
   "    return (struct _s2_file *)0;\n",
   "  }\n",
-  "  f = (struct _s2_file *)calloc(1U, sizeof(struct _s2_file));\n",
+  "  f = (struct _s2_file *)_w_zalloc(sizeof(struct _s2_file));\n",
   "  if (!f) { __wasi_fd_close(out_fd); return (struct _s2_file *)0; }\n",
   "  f->fd = out_fd; f->flags = (mode[0] == 'r') ? 1 : 2;\n",
   "  return f;\n",
@@ -87912,7 +89523,7 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  int rc;\n",
   "  if (!f) return -1;\n",
   "  rc = __wasi_fd_close(f->fd);\n",
-  "  if (f != &_w_f0 && f != &_w_f1 && f != &_w_f2) free(f);\n",
+  "  if (f != &_w_f0 && f != &_w_f1 && f != &_w_f2) _w_free(f);\n",
   "  return rc == 0 ? 0 : -1;\n",
   "}\n",
   "int fflush(struct _s2_file *f) { (void)f; return 0; }\n",
@@ -87941,222 +89552,49 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  }\n",
   "  return got / sz;\n",
   "}\n",
-  "unsigned int fwrite(const void *ptr, unsigned int sz, unsigned int nm, struct _s2_file *f) {\n",
-  "  unsigned int tot; int wr;\n",
-  "  if (!f || sz == 0U || nm == 0U || nm > 0x7FFFFFFFU / sz) return 0U;\n",
-  "  tot = sz * nm;\n",
-  "  wr = _w_fd_write_all(f->fd, ptr, tot);\n",
+  "static unsigned int _w_fput(struct _s2_file *f, const void *p, unsigned int n) {\n",
+  "  int wr;\n",
+  "  if (!f || n == 0U) return 0U;\n",
+  "  wr = _w_fd_write_all(f->fd, p, n);\n",
   "  if (wr < 0) { f->err = 1; return 0U; }\n",
-  "  return (unsigned int)wr / sz;\n",
+  "  return (unsigned int)wr;\n",
   "}\n",
-  "int fputc(int c, struct _s2_file *f) { unsigned char b = (unsigned char)c; return fwrite(&b, 1U, 1U, f) == 1U ? (int)b : -1; }\n",
-  "int putchar(int c) { return fputc(c, stdout); }\n",
-  "int fputs(const char *s, struct _s2_file *f) { unsigned int n = strlen(s); return fwrite(s, 1U, n, f) == n ? 0 : -1; }\n",
-  "int puts(const char *s) { fputs(s, stdout); fputc(10, stdout); return 0; }\n",
-
-  /* Chunk 3: Full C99 vsnprintf / snprintf / sprintf / vfprintf / fprintf / printf */
-  "static void _w_putch(char *b, unsigned int sz, unsigned int *pos, int ch) {\n",
-  "  if (b && sz > 0U && *pos < sz - 1U) b[*pos] = (char)ch;\n",
-  "  (*pos)++;\n",
+  "static int _w_fputc(int c, struct _s2_file *f) {\n",
+  "  unsigned char b = (unsigned char)c; return _w_fput(f, &b, 1U) == 1U ? (int)b : -1;\n",
   "}\n",
-  "static void _w_putstr(char *b, unsigned int sz, unsigned int *pos, const char *s, int n, int w, int left, int padc) {\n",
-  "  int pad = w > n ? w - n : 0, i;\n",
-  "  if (!left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, padc);\n",
-  "  for (i = 0; i < n; i++) _w_putch(b, sz, pos, (unsigned char)s[i]);\n",
-  "  if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
+  "static int _w_fputs(const char *s, struct _s2_file *f) {\n",
+  "  unsigned int n = _w_slen(s); return _w_fput(f, s, n) == n ? 0 : -1;\n",
   "}\n",
-  "static void _w_fmtu(char *b, unsigned int sz, unsigned int *pos, unsigned long long v, unsigned int base, const char *digs, int signch, int w, int left, int zpad, int prec, const char *pfx) {\n",
-  "  char tmp[64]; int n = 0, i, zprec, pfxlen = 0, tot, pad;\n",
-  "  if (pfx) while (pfx[pfxlen]) pfxlen++;\n",
-  "  if (v == 0ULL) { if (prec != 0) tmp[n++] = '0'; }\n",
-  "  else { while (v > 0ULL) { tmp[n++] = digs[v % (unsigned long long)base]; v /= (unsigned long long)base; } }\n",
-  "  zprec = (prec > n) ? (prec - n) : 0;\n",
-  "  if (prec >= 0) zpad = 0;\n",
-  "  tot = n + zprec + pfxlen + (signch ? 1 : 0); pad = w > tot ? w - tot : 0;\n",
-  "  if (!left && !zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
-  "  if (signch) _w_putch(b, sz, pos, signch);\n",
-  "  for (i = 0; i < pfxlen; i++) _w_putch(b, sz, pos, pfx[i]);\n",
-  "  if (!left && zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, '0');\n",
-  "  for (i = 0; i < zprec; i++) _w_putch(b, sz, pos, '0');\n",
-  "  for (i = n - 1; i >= 0; i--) _w_putch(b, sz, pos, tmp[i]);\n",
-  "  if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
+  "unsigned int fwrite(const void *ptr, unsigned int sz, unsigned int nm, struct _s2_file *f) {\n",
+  "  if (sz == 0U || nm == 0U || nm > 0x7FFFFFFFU / sz) return 0U;\n",
+  "  return _w_fput(f, ptr, sz * nm) / sz;\n",
   "}\n",
-  "static void _w_fmtf(char *b, unsigned int sz, unsigned int *pos, double d, int prec, int w, int left, int zpad, int signch) {\n",
-  "  char tmp[128]; int neg = 0, n = 0, i, pfx = 0;\n",
-  "  if (d != d) { _w_putstr(b, sz, pos, \"nan\", 3, w, left, ' '); return; }\n",
-  "  if (d < 0.0) { neg = 1; d = -d; }\n",
-  "  if ((d - d) != 0.0) {\n",
-  "    if (neg) { tmp[0] = '-'; tmp[1] = 'i'; tmp[2] = 'n'; tmp[3] = 'f'; _w_putstr(b, sz, pos, tmp, 4, w, left, ' '); }\n",
-  "    else if (signch) { tmp[0] = (char)signch; tmp[1] = 'i'; tmp[2] = 'n'; tmp[3] = 'f'; _w_putstr(b, sz, pos, tmp, 4, w, left, ' '); }\n",
-  "    else _w_putstr(b, sz, pos, \"inf\", 3, w, left, ' ');\n",
-  "    return;\n",
-  "  }\n",
-  "  if (prec < 0) prec = 6;\n",
-  "  if (prec > 18) prec = 18;\n",
-  "  if (neg) signch = '-';\n",
-  "  if (d >= 1.0e18) {\n",
-  "    int exp10 = 0; double m = d;\n",
-  "    while (m >= 10.0) { m *= 0.1; exp10++; }\n",
-  "    _w_fmtf(b, sz, pos, neg ? -m : m, prec > 6 ? 6 : prec, 0, 0, 0, signch);\n",
-  "    _w_putch(b, sz, pos, 'e'); _w_putch(b, sz, pos, '+');\n",
-  "    _w_fmtu(b, sz, pos, (unsigned long long)exp10, 10U, \"0123456789\", 0, 2, 0, 1, -1, (const char *)0);\n",
-  "    return;\n",
-  "  }\n",
-  "  { double frac, half = 0.5; unsigned long long ip;\n",
-  "    for (i = 0; i < prec; i++) half *= 0.1;\n",
-  "    d += half;\n",
-  "    ip = (unsigned long long)d;\n",
-  "    frac = d - (double)ip;\n",
-  "    { char ib[32]; int in = 0;\n",
-  "      if (ip == 0ULL) ib[in++] = '0'; else { while (ip > 0ULL) { ib[in++] = (char)('0' + (ip % 10ULL)); ip /= 10ULL; } }\n",
-  "      for (i = in - 1; i >= 0; i--) tmp[n++] = ib[i];\n",
-  "    }\n",
-  "    if (prec > 0) {\n",
-  "      tmp[n++] = '.';\n",
-  "      for (i = 0; i < prec; i++) {\n",
-  "        int dig;\n",
-  "        frac *= 10.0;\n",
-  "        dig = (int)frac; if (dig < 0) dig = 0; if (dig > 9) dig = 9;\n",
-  "        tmp[n++] = (char)('0' + dig);\n",
-  "        frac -= (double)dig;\n",
-  "      }\n",
-  "    }\n",
-  "  }\n",
-  "  pfx = signch ? 1 : 0;\n",
-  "  { int pad = w > (n + pfx) ? w - (n + pfx) : 0;\n",
-  "    if (!left && !zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
-  "    if (signch) _w_putch(b, sz, pos, signch);\n",
-  "    if (!left && zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, '0');\n",
-  "    for (i = 0; i < n; i++) _w_putch(b, sz, pos, (unsigned char)tmp[i]);\n",
-  "    if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
-  "  }\n",
-  "}\n",
-  "int vsnprintf(char *buf, unsigned int sz, const char *fmt, char *ap) {\n",
-  "  unsigned int pos = 0U;\n",
-  "  while (*fmt) {\n",
-  "    int left = 0, zpad = 0, plus = 0, sp = 0, alt = 0, w = 0, prec = -1, lcnt = 0, hcnt = 0;\n",
-  "    if (*fmt != '%') { _w_putch(buf, sz, &pos, (unsigned char)*fmt++); continue; }\n",
-  "    fmt++;\n",
-  "    while (*fmt == '-' || *fmt == '+' || *fmt == ' ' || *fmt == '#' || *fmt == '0') {\n",
-  "      if (*fmt == '-') left = 1; else if (*fmt == '0') zpad = 1;\n",
-  "      else if (*fmt == '+') plus = 1; else if (*fmt == ' ') sp = 1; else if (*fmt == '#') alt = 1;\n",
-  "      fmt++;\n",
-  "    }\n",
-  "    if (*fmt == '*') { w = __builtin_va_arg(ap, int); if (w < 0) { left = 1; w = -w; } fmt++; }\n",
-  "    else { while (*fmt >= '0' && *fmt <= '9') { w = w * 10 + (*fmt - '0'); fmt++; } }\n",
-  "    if (*fmt == '.') {\n",
-  "      fmt++; prec = 0;\n",
-  "      if (*fmt == '*') { prec = __builtin_va_arg(ap, int); if (prec < 0) prec = -1; fmt++; }\n",
-  "      else { while (*fmt >= '0' && *fmt <= '9') { prec = prec * 10 + (*fmt - '0'); fmt++; } }\n",
-  "    }\n",
-  "    while (*fmt == 'l' || *fmt == 'z' || *fmt == 'h' || *fmt == 'j' || *fmt == 't' || *fmt == 'L') {\n",
-  "      if (*fmt == 'l') lcnt++; else if (*fmt == 'j') lcnt = 2; else if (*fmt == 'h') hcnt++;\n",
-  "      fmt++;\n",
-  "    }\n",
-  "    if (!*fmt) break;\n",
-  "    if (*fmt == '%') { _w_putch(buf, sz, &pos, '%'); }\n",
-  "    else if (*fmt == 'c') { char c = (char)__builtin_va_arg(ap, int); _w_putstr(buf, sz, &pos, &c, 1, w, left, ' '); }\n",
-  "    else if (*fmt == 's') {\n",
-  "      const char *s = __builtin_va_arg(ap, const char *); int sl = 0;\n",
-  "      if (!s) s = \"(null)\";\n",
-  "      while (s[sl] && (prec < 0 || sl < prec)) sl++;\n",
-  "      _w_putstr(buf, sz, &pos, s, sl, w, left, ' ');\n",
-  "    } else if (*fmt == 'd' || *fmt == 'i') {\n",
-  "      long long v = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, long long) : (long long)__builtin_va_arg(ap, int);\n",
-  "      unsigned long long uv; int sch;\n",
-  "      if (hcnt >= 2) v = (long long)(signed char)v; else if (hcnt == 1) v = (long long)(short)v;\n",
-  "      uv = (v < 0LL) ? (unsigned long long)(0LL - v) : (unsigned long long)v;\n",
-  "      sch = (v < 0LL) ? '-' : (plus ? '+' : (sp ? ' ' : 0));\n",
-  "      _w_fmtu(buf, sz, &pos, uv, 10U, \"0123456789\", sch, w, left, zpad, prec, (const char *)0);\n",
-  "    } else if (*fmt == 'u') {\n",
-  "      unsigned long long uv = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, unsigned long long) : (unsigned long long)__builtin_va_arg(ap, unsigned int);\n",
-  "      if (hcnt >= 2) uv = (unsigned long long)(unsigned char)uv; else if (hcnt == 1) uv = (unsigned long long)(unsigned short)uv;\n",
-  "      _w_fmtu(buf, sz, &pos, uv, 10U, \"0123456789\", 0, w, left, zpad, prec, (const char *)0);\n",
-  "    } else if (*fmt == 'x' || *fmt == 'X' || *fmt == 'o') {\n",
-  "      unsigned long long uv = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, unsigned long long) : (unsigned long long)__builtin_va_arg(ap, unsigned int);\n",
-  "      unsigned int bs = (*fmt == 'o') ? 8U : 16U;\n",
-  "      const char *pfx = (alt && uv != 0ULL) ? (*fmt == 'X' ? \"0X\" : (*fmt == 'x' ? \"0x\" : \"0\")) : (const char *)0;\n",
-  "      if (hcnt >= 2) uv = (unsigned long long)(unsigned char)uv; else if (hcnt == 1) uv = (unsigned long long)(unsigned short)uv;\n",
-  "      _w_fmtu(buf, sz, &pos, uv, bs, (*fmt == 'X') ? \"0123456789ABCDEF\" : \"0123456789abcdef\", 0, w, left, zpad, prec, pfx);\n",
-  "    } else if (*fmt == 'p') {\n",
-  "      unsigned long long uv = (unsigned long long)__builtin_va_arg(ap, unsigned int);\n",
-  "      _w_fmtu(buf, sz, &pos, uv, 16U, \"0123456789abcdef\", 0, w, left, 0, -1, \"0x\");\n",
-  "    } else if (*fmt == 'f' || *fmt == 'F' || *fmt == 'g' || *fmt == 'G' || *fmt == 'e' || *fmt == 'E') {\n",
-  "      double dv = __builtin_va_arg(ap, double);\n",
-  "      _w_fmtf(buf, sz, &pos, dv, prec, w, left, zpad, plus ? '+' : (sp ? ' ' : 0));\n",
-  "    } else { _w_putch(buf, sz, &pos, '%'); _w_putch(buf, sz, &pos, (unsigned char)*fmt); }\n",
-  "    fmt++;\n",
-  "  }\n",
-  "  if (buf && sz > 0U) buf[pos < sz ? pos : sz - 1U] = 0;\n",
-  "  return (int)pos;\n",
-  "}\n",
-  "int snprintf(char *b, unsigned int sz, const char *fmt, ...) {\n",
-  "  char *ap; int n; __builtin_va_start(ap, fmt); n = vsnprintf(b, sz, fmt, ap); return n;\n",
-  "}\n",
-  "int sprintf(char *b, const char *fmt, ...) {\n",
-  "  char *ap; int n; __builtin_va_start(ap, fmt); n = vsnprintf(b, 0x7FFFFFFFU, fmt, ap); return n;\n",
-  "}\n",
-  "int vfprintf(struct _s2_file *f, const char *fmt, char *ap) {\n",
-  "  char sbuf[1024]; char *ap2; int n;\n",
+  "int fputc(int c, struct _s2_file *f) { return _w_fputc(c, f); }\n",
+  "int putchar(int c) { return _w_fputc(c, stdout); }\n",
+  "int fputs(const char *s, struct _s2_file *f) { return _w_fputs(s, f); }\n",
+  "int puts(const char *s) { return (_w_fputs(s, stdout) == 0 && _w_fputc(10, stdout) == 10) ? 0 : -1; }\n",
+  "static int _w_vfpr(struct _s2_file *f, const char *fmt, char *ap) {\n",
+  "  char sbuf[1024]; char *ap2, *hb; int n;\n",
   "  __builtin_va_copy(ap2, ap);\n",
-  "  n = vsnprintf(sbuf, sizeof(sbuf), fmt, ap);\n",
-  "  if (n < (int)sizeof(sbuf)) { if (n > 0) fwrite(sbuf, 1U, (unsigned int)n, f); return n; }\n",
-  "  { char *hb = (char *)malloc((unsigned int)n + 1U);\n",
-  "    if (!hb) return -1;\n",
-  "    vsnprintf(hb, (unsigned int)n + 1U, fmt, ap2);\n",
-  "    fwrite(hb, 1U, (unsigned int)n, f); free(hb); return n;\n",
-  "  }\n",
+  "  n = _w_vfmt(sbuf, sizeof(sbuf), fmt, ap);\n",
+  "  if (n < 0) return -1;\n",
+  "  if (n < (int)sizeof(sbuf)) return _w_fput(f, sbuf, (unsigned int)n) == (unsigned int)n ? n : -1;\n",
+  "  hb = (char *)_w_malloc((unsigned int)n + 1U);\n",
+  "  if (!hb) return -1;\n",
+  "  _w_vfmt(hb, (unsigned int)n + 1U, fmt, ap2);\n",
+  "  if (_w_fput(f, hb, (unsigned int)n) != (unsigned int)n) n = -1;\n",
+  "  _w_free(hb);\n",
+  "  return n;\n",
   "}\n",
+  "int vfprintf(struct _s2_file *f, const char *fmt, char *ap) { return _w_vfpr(f, fmt, ap); }\n",
   "int fprintf(struct _s2_file *f, const char *fmt, ...) {\n",
-  "  char *ap; int n; __builtin_va_start(ap, fmt); n = vfprintf(f, fmt, ap); return n;\n",
+  "  char *ap; int n; __builtin_va_start(ap, fmt); n = _w_vfpr(f, fmt, ap); return n;\n",
   "}\n",
   "int printf(const char *fmt, ...) {\n",
-  "  char *ap; int n; __builtin_va_start(ap, fmt); n = vfprintf(stdout, fmt, ap); return n;\n",
+  "  char *ap; int n; __builtin_va_start(ap, fmt); n = _w_vfpr(stdout, fmt, ap); return n;\n",
   "}\n",
 
-  /* Chunk 4: qsort (O(n log n) heapsort), strto*, atoi, and __s2_wasi_start */
-  "static void _w_swap(unsigned char *a, unsigned char *b, unsigned int sz) {\n",
-  "  unsigned int i; for (i = 0U; i < sz; i++) { unsigned char t = a[i]; a[i] = b[i]; b[i] = t; }\n",
-  "}\n",
-  "static void _w_sift(unsigned char *p, unsigned int root, unsigned int end, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
-  "  while (root * 2U + 1U < end) {\n",
-  "    unsigned int ch = root * 2U + 1U, sw = root;\n",
-  "    if (cmp(p + sw * sz, p + ch * sz) < 0) sw = ch;\n",
-  "    if (ch + 1U < end && cmp(p + sw * sz, p + (ch + 1U) * sz) < 0) sw = ch + 1U;\n",
-  "    if (sw == root) return;\n",
-  "    _w_swap(p + root * sz, p + sw * sz, sz); root = sw;\n",
-  "  }\n",
-  "}\n",
-  "void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
-  "  unsigned char *p = (unsigned char *)base; unsigned int i;\n",
-  "  if (nm < 2U || sz == 0U) return;\n",
-  "  for (i = nm / 2U; i > 0U; i--) _w_sift(p, i - 1U, nm, sz, cmp);\n",
-  "  for (i = nm - 1U; i > 0U; i--) { _w_swap(p, p + i * sz, sz); _w_sift(p, 0U, i, sz, cmp); }\n",
-  "}\n",
-  "long long strtoll(const char *s, char **ep, int base) {\n",
-  "  const char *orig = s; int neg = 0, any = 0; unsigned long long acc = 0ULL;\n",
-  "  while (*s == ' ' || *s == '\\t' || *s == '\\n' || *s == '\\r') s++;\n",
-  "  if (*s == '-') { neg = 1; s++; } else if (*s == '+') s++;\n",
-  "  if (base == 0) {\n",
-  "    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; }\n",
-  "    else if (s[0] == '0') { base = 8; s++; any = 1; } else base = 10;\n",
-  "  } else if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;\n",
-  "  while (*s) {\n",
-  "    int d = -1;\n",
-  "    if (*s >= '0' && *s <= '9') d = *s - '0';\n",
-  "    else if (*s >= 'a' && *s <= 'z') d = *s - 'a' + 10;\n",
-  "    else if (*s >= 'A' && *s <= 'Z') d = *s - 'A' + 10;\n",
-  "    if (d < 0 || d >= base) break;\n",
-  "    acc = acc * (unsigned long long)base + (unsigned long long)d; any = 1; s++;\n",
-  "  }\n",
-  "  if (ep) *ep = (char *)(any ? s : orig);\n",
-  "  return neg ? -(long long)acc : (long long)acc;\n",
-  "}\n",
-  "long strtol(const char *s, char **ep, int b) { return (long)strtoll(s, ep, b); }\n",
-  "unsigned long strtoul(const char *s, char **ep, int b) { return (unsigned long)strtoll(s, ep, b); }\n",
-  "unsigned long long strtoull(const char *s, char **ep, int b) { return (unsigned long long)strtoll(s, ep, b); }\n",
-  "int atoi(const char *s) { return (int)strtoll(s, (char **)0, 10); }\n",
-  "long atol(const char *s) { return (long)strtoll(s, (char **)0, 10); }\n",
+  /* Program start */
   "int main(int argc, char **argv);\n",
   "void __s2_wasi_start(void) {\n",
   "  unsigned int argc = 0U, bsz = 0U; char **argv = (char **)0; char *abuf = (char *)0; int rc;\n",
@@ -88164,10 +89602,10 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  if (__wasi_args_sizes_get((int)&argc, (int)&bsz) != 0 || argc > 0x0FFFFFFFU || bsz > 0x7FFFFFF0U) {\n",
   "    argc = 0U; bsz = 0U;\n",
   "  }\n",
-  "  argv = (char **)calloc(argc + 1U, sizeof(char *));\n",
+  "  argv = (char **)_w_zalloc((argc + 1U) * (unsigned int)sizeof(char *));\n",
   "  if (!argv) __wasi_proc_exit(127);\n",
   "  if (argc > 0U) {\n",
-  "    abuf = (char *)malloc(bsz + 1U);\n",
+  "    abuf = (char *)_w_malloc(bsz + 1U);\n",
   "    if (!abuf || __wasi_args_get((int)argv, (int)abuf) != 0) __wasi_proc_exit(127);\n",
   "  }\n",
   "  argv[argc] = (char *)0;\n",
@@ -88177,133 +89615,40 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   NULL
 };
 
-void s2_load_reactor_rt(void) {
-  static const char *const REACTOR_RT[] = {
-    "void *memcpy(void *d, const void *s, unsigned int n) {\n",
-    "  unsigned char *a = (unsigned char *)d; const unsigned char *b = (const unsigned char *)s;\n",
-    "  unsigned int i; for (i = 0U; i < n; i++) a[i] = b[i]; return d;\n",
-    "}\n",
-    "void *memmove(void *d, const void *s, unsigned int n) {\n",
-    "  unsigned char *a = (unsigned char *)d; const unsigned char *b = (const unsigned char *)s;\n",
-    "  unsigned int i;\n",
-    "  if (a < b) { for (i = 0U; i < n; i++) a[i] = b[i]; }\n",
-    "  else if (a > b) { for (i = n; i > 0U; i--) a[i - 1U] = b[i - 1U]; }\n",
-    "  return d;\n",
-    "}\n",
-    "void *memset(void *d, int c, unsigned int n) {\n",
-    "  unsigned char *a = (unsigned char *)d; unsigned int i;\n",
-    "  for (i = 0U; i < n; i++) a[i] = (unsigned char)c; return d;\n",
-    "}\n",
-    "int memcmp(const void *a, const void *b, unsigned int n) {\n",
-    "  const unsigned char *p = (const unsigned char *)a, *q = (const unsigned char *)b;\n",
-    "  unsigned int i; for (i = 0U; i < n; i++) if (p[i] != q[i]) return (int)p[i] - (int)q[i];\n",
-    "  return 0;\n",
-    "}\n",
-    "unsigned int strlen(const char *s) { unsigned int n = 0U; while (s[n]) n++; return n; }\n",
-    "int strcmp(const char *a, const char *b) {\n",
-    "  while (*a && *a == *b) { a++; b++; } return (int)(unsigned char)*a - (int)(unsigned char)*b;\n",
-    "}\n",
-    "int strncmp(const char *a, const char *b, unsigned int n) {\n",
-    "  while (n > 0U && *a && *a == *b) { a++; b++; n--; }\n",
-    "  if (n == 0U) return 0; return (int)(unsigned char)*a - (int)(unsigned char)*b;\n",
-    "}\n",
-    "char *strcpy(char *d, const char *s) { char *r = d; while ((*d++ = *s++) != 0) {} return r; }\n",
-    "char *strncpy(char *d, const char *s, unsigned int n) {\n",
-    "  unsigned int i = 0U; while (i < n && s[i]) { d[i] = s[i]; i++; }\n",
-    "  while (i < n) { d[i] = 0; i++; } return d;\n",
-    "}\n",
-    "char *strcat(char *d, const char *s) { char *r = d; while (*d) d++; while ((*d++ = *s++) != 0) {} return r; }\n",
-    "char *strchr(const char *s, int c) {\n",
-    "  for (; ; s++) { if ((unsigned char)*s == (unsigned char)c) return (char *)s; if (!*s) return (char *)0; }\n",
-    "}\n",
-    "char *strrchr(const char *s, int c) {\n",
-    "  const char *last = (const char *)0;\n",
-    "  for (; ; s++) { if ((unsigned char)*s == (unsigned char)c) last = s; if (!*s) return (char *)last; }\n",
-    "}\n",
-    "char *strstr(const char *h, const char *n) {\n",
-    "  unsigned int nl = strlen(n); if (!nl) return (char *)h;\n",
-    "  for (; *h; h++) { if (*h == *n && strncmp(h, n, nl) == 0) return (char *)h; }\n",
-    "  return (char *)0;\n",
-    "}\n",
-    "static void _r_swap(unsigned char *a, unsigned char *b, unsigned int sz) {\n",
-    "  unsigned int i; for (i = 0U; i < sz; i++) { unsigned char t = a[i]; a[i] = b[i]; b[i] = t; }\n",
-    "}\n",
-    "static void _r_sift(unsigned char *p, unsigned int root, unsigned int end, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
-    "  while (root * 2U + 1U < end) {\n",
-    "    unsigned int ch = root * 2U + 1U, sw = root;\n",
-    "    if (cmp(p + sw * sz, p + ch * sz) < 0) sw = ch;\n",
-    "    if (ch + 1U < end && cmp(p + sw * sz, p + (ch + 1U) * sz) < 0) sw = ch + 1U;\n",
-    "    if (sw == root) return;\n",
-    "    _r_swap(p + root * sz, p + sw * sz, sz); root = sw;\n",
-    "  }\n",
-    "}\n",
-    "void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
-    "  unsigned char *p = (unsigned char *)base; unsigned int i;\n",
-    "  if (nm < 2U || sz == 0U) return;\n",
-    "  for (i = nm / 2U; i > 0U; i--) _r_sift(p, i - 1U, nm, sz, cmp);\n",
-    "  for (i = nm - 1U; i > 0U; i--) { _r_swap(p, p + i * sz, sz); _r_sift(p, 0U, i, sz, cmp); }\n",
-    "}\n",
-    "long long strtoll(const char *s, char **ep, int base) {\n",
-    "  const char *orig = s; int neg = 0, any = 0; unsigned long long acc = 0ULL;\n",
-    "  while (*s == ' ' || *s == '\\t' || *s == '\\n' || *s == '\\r') s++;\n",
-    "  if (*s == '-') { neg = 1; s++; } else if (*s == '+') s++;\n",
-    "  if (base == 0) {\n",
-    "    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; }\n",
-    "    else if (s[0] == '0') { base = 8; s++; any = 1; } else base = 10;\n",
-    "  } else if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;\n",
-    "  while (*s) {\n",
-    "    int d = -1;\n",
-    "    if (*s >= '0' && *s <= '9') d = *s - '0';\n",
-    "    else if (*s >= 'a' && *s <= 'z') d = *s - 'a' + 10;\n",
-    "    else if (*s >= 'A' && *s <= 'Z') d = *s - 'A' + 10;\n",
-    "    if (d < 0 || d >= base) break;\n",
-    "    acc = acc * (unsigned long long)base + (unsigned long long)d; any = 1; s++;\n",
-    "  }\n",
-    "  if (ep) *ep = (char *)(any ? s : orig);\n",
-    "  return neg ? -(long long)acc : (long long)acc;\n",
-    "}\n",
-    "long strtol(const char *s, char **ep, int b) { return (long)strtoll(s, ep, b); }\n",
-    "unsigned long strtoul(const char *s, char **ep, int b) { return (unsigned long)strtoll(s, ep, b); }\n",
-    "unsigned long long strtoull(const char *s, char **ep, int b) { return (unsigned long long)strtoll(s, ep, b); }\n",
-    "int atoi(const char *s) { return (int)strtoll(s, (char **)0, 10); }\n",
-    "long atol(const char *s) { return (long)strtoll(s, (char **)0, 10); }\n",
-    NULL
-  };
-  S2Buf src, pp_out;
-  int i;
-  pp_reset_macros();
-  G_PACK_ALIGN = 0; G_PACK_SP = 0;
-  buf_init(&src);
-  for (i = 0; REACTOR_RT[i] != NULL; i++) buf_s(&src, REACTOR_RT[i]);
-  buf_init(&pp_out);
-  pp_process_string((const char *)src.d, src.len, "<reactor_rt>", &pp_out);
-  lex_reset();
-  lex_all((const char *)pp_out.d, pp_out.len, "<reactor_rt>");
-  G_WEAK_DEFS = 1;
-  parse_translation_unit();
-  G_WEAK_DEFS = 0;
-  s2_free(pp_out.d);
-  s2_free(src.d);
+/* 1 if the program defines the function `name`. A variable does not count. */
+static int s2_prog_defines(const char *name) {
+  long gid = find_global(name);
+  return gid >= 0 && G_GLOBS[gid].is_func && G_GLOBS[gid].is_defined;
 }
 
-void s2_load_wasi_rt(void) {
+/* Compile the runtime as one more translation unit after the program. No macro,
+ * typedef, enumerator or tag of the program is visible in it. */
+void s2_load_wasm_rt(void) {
+  const char *fname = "<wasm32_rt>";
   S2Buf src, pp_out;
   int i;
-  int had_stdio = (find_tag("_s2_file") != NULL);
+  if (G_HAD_ERR) return;
   pp_reset_macros();
+  type_reset_tu();
   G_PACK_ALIGN = 0; G_PACK_SP = 0;
-  if (had_stdio) pp_define_cli("_S2_STDIO_H=1");
+  if (s2_prog_defines("malloc")) pp_define_cli("_S2_PROG_MALLOC=1");
+  if (s2_prog_defines("free"))   pp_define_cli("_S2_PROG_FREE=1");
   buf_init(&src);
-  for (i = 0; S2_WASI_RT_CHUNKS[i] != NULL; i++) {
-    buf_s(&src, S2_WASI_RT_CHUNKS[i]);
+  for (i = 0; S2_CORE_RT[i] != NULL; i++) buf_s(&src, S2_CORE_RT[i]);
+  if (!G_REACTOR) {
+    for (i = 0; S2_WASI_RT[i] != NULL; i++) buf_s(&src, S2_WASI_RT[i]);
   }
   buf_init(&pp_out);
-  pp_process_string((const char *)src.d, src.len, "<wasi_rt>", &pp_out);
-  lex_reset();
-  lex_all((const char *)pp_out.d, pp_out.len, "<wasi_rt>");
-  G_WEAK_DEFS = 1;
-  parse_translation_unit();
-  G_WEAK_DEFS = 0;
+  if (!G_HAD_ERR) pp_process_string((const char *)src.d, src.len, fname, &pp_out);
+  if (!G_HAD_ERR) {
+    lex_reset();
+    lex_all((const char *)pp_out.d, pp_out.len, fname);
+  }
+  if (!G_HAD_ERR) {
+    G_WEAK_DEFS = 1;
+    parse_translation_unit();
+    G_WEAK_DEFS = 0;
+  }
   s2_free(pp_out.d);
   s2_free(src.d);
 }
@@ -88315,7 +89660,7 @@ static const char *s2_join_lines_arena(const char *const *lines) {
   buf_init(&b);
   for (i = 0; lines[i] != NULL; i++) buf_s(&b, lines[i]);
   buf_b(&b, 0);
-  return (const char *)b.d;
+  return G_HAD_ERR ? NULL : (const char *)b.d; /* no text without its NUL */
 }
 
 const char *s2_lookup_builtin_hdr(const char *name) {
@@ -88414,73 +89759,104 @@ const char *s2_lookup_builtin_hdr(const char *name) {
     "int sprintf(char *, const char *, ...); int snprintf(char *, size_t, const char *, ...);\n",
     "int vsnprintf(char *, size_t, const char *, va_list); int vfprintf(FILE *, const char *, va_list);\n#endif\n", NULL
   };
+  /* `sysroot/math.h` has the same wasm32 functions. Change both files together. */
   static const char *const H_MATH[] = {
     "#ifndef _S2_MATH_H\n#define _S2_MATH_H\n",
-    "#define M_PI 3.14159265358979323846\n#define M_E 2.71828182845904523536\n",
+    "#define HUGE_VAL (1e308 * 1e308)\n#define INFINITY (1e308 * 1e308)\n#define NAN (0.0 / 0.0)\n",
+    "#define M_E 2.71828182845904523536\n#define M_LN2 0.69314718055994530942\n",
+    "#define M_PI 3.14159265358979323846\n#define M_SQRT2 1.41421356237309504880\n",
     "double __wasm_fabs(double); double __wasm_ceil(double); double __wasm_floor(double);\n",
     "double __wasm_trunc(double); double __wasm_sqrt(double);\n",
     "static inline double fabs(double x) { return __wasm_fabs(x); }\n",
-    "static inline float fabsf(float x) { return (float)__wasm_fabs((double)x); }\n",
     "static inline double ceil(double x) { return __wasm_ceil(x); }\n",
     "static inline double floor(double x) { return __wasm_floor(x); }\n",
     "static inline double trunc(double x) { return __wasm_trunc(x); }\n",
     "static inline double sqrt(double x) { return __wasm_sqrt(x); }\n",
-    "static inline float sqrtf(float x) { return (float)__wasm_sqrt((double)x); }\n",
+    "static inline int isnan(double x) { return x != x; }\n",
+    "static inline int isinf(double x) { return x == x && (x - x) != 0.0; }\n",
     "static inline double fmin(double a, double b) { if (a != a) return b; if (b != b) return a; return a < b ? a : b; }\n",
     "static inline double fmax(double a, double b) { if (a != a) return b; if (b != b) return a; return a > b ? a : b; }\n",
+    /* Exact. `s` goes up to the largest b * 2^k in `r`, then down again. */
     "static inline double fmod(double a, double b) {\n",
-    "  int neg; double r, s;\n",
-    "  if (a != a || b != b || b == 0.0) return 0.0 / 0.0;\n",
-    "  if ((a - a) != 0.0) return 0.0 / 0.0;\n",
+    "  double r, s; int neg;\n",
+    "  if (a != a || b != b || b == 0.0 || (a - a) != 0.0) return 0.0 / 0.0;\n",
     "  if ((b - b) != 0.0) return a;\n",
     "  neg = (a < 0.0); r = __wasm_fabs(a); b = __wasm_fabs(b);\n",
     "  if (r < b) return a;\n",
-    "  if (r / b < 4503599627370496.0) { r = r - __wasm_trunc(r / b) * b; return neg ? -r : r; }\n",
-    "  while (r >= b) {\n",
-    "    s = b;\n",
-    "    while (s <= r * 0.5 && s < 1.0e300) s = s + s;\n",
-    "    r = r - s;\n",
-    "  }\n",
+    "  s = b;\n",
+    "  while (s + s <= r) s = s + s;\n",
+    "  while (s >= b) { if (r >= s) r = r - s; s = s * 0.5; }\n",
     "  return neg ? -r : r;\n}\n",
-    "static inline double sin(double x) {\n",
-    "  double t, s, x2; int n;\n",
-    "  if (x != x || (x - x) != 0.0) return 0.0 / 0.0;\n",
-    "  x = fmod(x, 6.28318530717958647692);\n",
-    "  if (x > 3.14159265358979323846) x -= 6.28318530717958647692;\n",
-    "  if (x < -3.14159265358979323846) x += 6.28318530717958647692;\n",
-    "  if (x > 1.57079632679489661923) x = 3.14159265358979323846 - x;\n",
-    "  if (x < -1.57079632679489661923) x = -3.14159265358979323846 - x;\n",
-    "  x2 = x * x; t = x; s = x;\n",
-    "  for (n = 1; n <= 11; n++) { t = -t * x2 / (double)((2 * n) * (2 * n + 1)); s += t; }\n",
+    /* `x` minus a multiple of 2 pi, in [-pi, pi]. Two doubles hold 2 pi. The second
+     * round reduces the low part, which is large for a large `x`. */
+    "static inline double __s2_rem_2pi(double x) {\n",
+    "  double r; int i;\n",
+    "  for (i = 0; i < 2; i++) {\n",
+    "    r = fmod(x, 6.283185307179586);\n",
+    "    x = r - __wasm_floor((x - r) / 6.283185307179586 + 0.5) * 2.4492935982947064e-16;\n",
+    "  }\n",
+    "  if (x > 3.141592653589793) return (x - 6.283185307179586) - 2.4492935982947064e-16;\n",
+    "  if (x < -3.141592653589793) return (x + 6.283185307179586) + 2.4492935982947064e-16;\n",
+    "  return x;\n}\n",
+    /* Taylor series for |x| <= pi/4 */
+    "static inline double __s2_sin_k(double x) {\n",
+    "  double q = x * x, s = 1.0; int n;\n",
+    "  for (n = 9; n > 0; n--) s = 1.0 - s * q / (double)(2 * n * (2 * n + 1));\n",
+    "  return x * s;\n}\n",
+    "static inline double __s2_cos_k(double x) {\n",
+    "  double q = x * x, s = 1.0; int n;\n",
+    "  for (n = 9; n > 0; n--) s = 1.0 - s * q / (double)(2 * n * (2 * n - 1));\n",
     "  return s;\n}\n",
-    "static inline double cos(double x) { return sin(x + 1.57079632679489661923); }\n",
-    "static inline float sinf(float x) { return (float)sin((double)x); }\n",
-    "static inline float cosf(float x) { return (float)cos((double)x); }\n",
+    "static inline double sin(double x) {\n",
+    "  double a, r;\n",
+    "  if (x == 0.0) return x;\n",
+    "  if ((x - x) != 0.0) return 0.0 / 0.0;\n",
+    "  x = __s2_rem_2pi(x); a = __wasm_fabs(x);\n",
+    "  if (a > 2.356194490192345) r = __s2_sin_k((3.141592653589793 - a) + 1.2246467991473532e-16);\n",
+    "  else if (a > 0.7853981633974483) r = __s2_cos_k((a - 1.5707963267948966) - 6.123233995736766e-17);\n",
+    "  else r = __s2_sin_k(a);\n",
+    "  return x < 0.0 ? -r : r;\n}\n",
+    "static inline double cos(double x) {\n",
+    "  double a;\n",
+    "  if ((x - x) != 0.0) return 0.0 / 0.0;\n",
+    "  a = __wasm_fabs(__s2_rem_2pi(x));\n",
+    "  if (a > 2.356194490192345) return -__s2_cos_k((3.141592653589793 - a) + 1.2246467991473532e-16);\n",
+    "  if (a > 0.7853981633974483) return __s2_sin_k((1.5707963267948966 - a) + 6.123233995736766e-17);\n",
+    "  return __s2_cos_k(a);\n}\n",
     "static inline double tan(double x) { return sin(x) / cos(x); }\n",
     "static inline double atan(double x) {\n",
-    "  int neg = 0, inv = 0; double x2, t, s; int n;\n",
-    "  if (x != x) return x;\n",
+    "  double q, t, s; int n, inv = 0, neg = 0;\n",
+    "  if (x != x || __wasm_fabs(x) < 1.0e-8) return x;\n",
     "  if (x < 0.0) { neg = 1; x = -x; }\n",
-    "  if ((x - x) != 0.0) return neg ? -1.57079632679489661923 : 1.57079632679489661923;\n",
     "  if (x > 1.0) { inv = 1; x = 1.0 / x; }\n",
     "  x = x / (1.0 + __wasm_sqrt(1.0 + x * x));\n",
-    "  x2 = x * x; t = x; s = x;\n",
-    "  for (n = 1; n <= 11; n++) { t = -t * x2; s += t / (double)(2 * n + 1); }\n",
-    "  s *= 2.0;\n",
-    "  if (inv) s = 1.57079632679489661923 - s;\n",
+    "  q = x * x; t = x; s = x;\n",
+    "  for (n = 1; n <= 22; n++) { t = -t * q; s += t / (double)(2 * n + 1); }\n",
+    "  s = s + s;\n",
+    "  if (inv) s = (1.5707963267948966 - s) + 6.123233995736766e-17;\n",
     "  return neg ? -s : s;\n}\n",
     "static inline double atan2(double y, double x) {\n",
+    "  union { double d; unsigned long long u; } by, bx; int ny, nx; double r;\n",
     "  if (y != y || x != x) return 0.0 / 0.0;\n",
-    "  if ((y - y) != 0.0 && (x - x) != 0.0) {\n",
-    "    double q = (x < 0.0) ? 2.35619449019234492885 : 0.78539816339744830962;\n",
-    "    return (y < 0.0) ? -q : q;\n",
+    "  by.d = y; bx.d = x; ny = (int)(by.u >> 63); nx = (int)(bx.u >> 63);\n",
+    "  y = __wasm_fabs(y); x = __wasm_fabs(x);\n",
+    "  if (y == 0.0) r = nx ? 3.141592653589793 : 0.0;\n",
+    "  else if (x == 0.0) r = 1.5707963267948966;\n",
+    "  else if ((y - y) != 0.0 && (x - x) != 0.0) r = nx ? 2.356194490192345 : 0.7853981633974483;\n",
+    "  else {\n",
+    "    r = atan(y / x);\n",
+    "    if (nx) r = (3.141592653589793 - r) + 1.2246467991473532e-16;\n",
     "  }\n",
-    "  if (x > 0.0) return atan(y / x);\n",
-    "  if (x < 0.0 && y >= 0.0) return atan(y / x) + 3.14159265358979323846;\n",
-    "  if (x < 0.0 && y < 0.0) return atan(y / x) - 3.14159265358979323846;\n",
-    "  if (y > 0.0) return 1.57079632679489661923;\n",
-    "  if (y < 0.0) return -1.57079632679489661923;\n",
-    "  return 0.0;\n}\n",
+    "  return ny ? -r : r;\n}\n",
+    "static inline float fabsf(float x) { return (float)__wasm_fabs((double)x); }\n",
+    "static inline float floorf(float x) { return (float)__wasm_floor((double)x); }\n",
+    "static inline float ceilf(float x) { return (float)__wasm_ceil((double)x); }\n",
+    "static inline float sqrtf(float x) { return (float)__wasm_sqrt((double)x); }\n",
+    "static inline float fmodf(float a, float b) { return (float)fmod((double)a, (double)b); }\n",
+    "static inline float sinf(float x) { return (float)sin((double)x); }\n",
+    "static inline float cosf(float x) { return (float)cos((double)x); }\n",
+    "static inline float tanf(float x) { return (float)tan((double)x); }\n",
+    "static inline float atan2f(float y, float x) { return (float)atan2((double)y, (double)x); }\n",
     "#endif\n", NULL
   };
   if (strcmp(name, "stdint.h") == 0)   return s2_join_lines_arena(H_STDINT);
@@ -88539,19 +89915,21 @@ int s2_compile_wasm32_inproc(const char *src, long slen, int reactor, int long64
     buf_b(&db, '=');
     buf_s(&db, def_vals[i] ? def_vals[i] : "");
     buf_b(&db, 0);
+    if (G_HAD_ERR || !db.d) break;
     pp_define_cli((const char *)db.d);
+    s2_free(db.d);
   }
 
   buf_init(&pp_out);
-  pp_process_string(src, slen, "<input>", &pp_out);
+  if (!G_HAD_ERR) pp_process_string(src, slen, "<input>", &pp_out);
   if (!G_HAD_ERR) {
     lex_reset();
     lex_all((const char *)pp_out.d, pp_out.len, "<input>");
   }
   if (!G_HAD_ERR) parse_translation_unit();
   if (!G_HAD_ERR) {
-    if (G_REACTOR) s2_load_reactor_rt();
-    else s2_load_wasi_rt();
+    s2_hide_tu_statics();
+    s2_load_wasm_rt();
   }
   buf_init(&mod);
   if (!G_HAD_ERR) emit_wasm32_buf(&mod);
@@ -88674,6 +90052,19 @@ int s2_long_size(void) {
 }
 
 static unsigned char S2_ERR_SCRATCH[4096];
+static char          S2_ERR_EMPTY[1];
+
+#ifdef S2_EMBEDDED
+/* One in-process compile gets 64 MiB, block headers included. The last 1 MiB is
+ * for the error path. A parser that unwinds after an error then still gets real
+ * blocks, and not the shared scratch block. */
+#define S2_MEM_CAP     ((s2_u64)67108864UL)
+#define S2_MEM_RESERVE ((s2_u64)1048576UL)
+
+static int s2_over_cap(s2_u64 total) {
+  return total > (G_HAD_ERR ? S2_MEM_CAP : S2_MEM_CAP - S2_MEM_RESERVE);
+}
+#endif
 
 void *s2_alloc(long sz) {
   S2AllocHdr *h;
@@ -88683,7 +90074,7 @@ void *s2_alloc(long sz) {
   }
   if (sz <= 0) sz = 1;
 #ifdef S2_EMBEDDED
-  if (G_HAD_ERR || G_ALLOC_TOTAL + (s2_u64)sz > (s2_u64)67108864UL) {
+  if (s2_over_cap(G_ALLOC_TOTAL + (s2_u64)sizeof(S2AllocHdr) + (s2_u64)sz)) {
     s2_die("compiler memory limit exceeded");
     if (sz <= (long)sizeof(S2_ERR_SCRATCH)) {
       memset(S2_ERR_SCRATCH, 0, (size_t)sz);
@@ -88706,14 +90097,14 @@ void *s2_alloc(long sz) {
   h->sz = (s2_u64)sz;
   if (G_ALLOC_HEAD) G_ALLOC_HEAD->prev = h;
   G_ALLOC_HEAD = h;
-  G_ALLOC_TOTAL += (s2_u64)sz;
+  G_ALLOC_TOTAL += (s2_u64)sizeof(S2AllocHdr) + (s2_u64)sz;
   return (void *)(h + 1);
 }
 
 void *s2_realloc(void *p, long sz) {
   S2AllocHdr *oh, *nh;
   s2_u64 old_sz;
-  if (p == (void *)S2_ERR_SCRATCH) return NULL;
+  if (p == (void *)S2_ERR_SCRATCH || p == (void *)S2_ERR_EMPTY) return NULL;
   if (!p) {
     void *r = s2_alloc(sz);
     return (r == (void *)S2_ERR_SCRATCH) ? NULL : r;
@@ -88726,7 +90117,7 @@ void *s2_realloc(void *p, long sz) {
   oh = ((S2AllocHdr *)p) - 1;
   old_sz = oh->sz;
 #ifdef S2_EMBEDDED
-  if (G_HAD_ERR || G_ALLOC_TOTAL - old_sz + (s2_u64)sz > (s2_u64)67108864UL) {
+  if (s2_over_cap(G_ALLOC_TOTAL - old_sz + (s2_u64)sz)) {
     s2_die("compiler memory limit exceeded");
     return NULL;
   }
@@ -88755,12 +90146,14 @@ void *s2_realloc(void *p, long sz) {
 
 void s2_free(void *p) {
   S2AllocHdr *h;
-  if (!p || p == (void *)S2_ERR_SCRATCH) return;
+  s2_u64 used;
+  if (!p || p == (void *)S2_ERR_SCRATCH || p == (void *)S2_ERR_EMPTY) return;
   h = ((S2AllocHdr *)p) - 1;
   if (h->prev) h->prev->next = h->next;
   else G_ALLOC_HEAD = h->next;
   if (h->next) h->next->prev = h->prev;
-  if (G_ALLOC_TOTAL >= h->sz) G_ALLOC_TOTAL -= h->sz;
+  used = (s2_u64)sizeof(S2AllocHdr) + h->sz;
+  if (G_ALLOC_TOTAL >= used) G_ALLOC_TOTAL -= used;
   else G_ALLOC_TOTAL = 0;
   free(h);
 }
@@ -88805,13 +90198,14 @@ void s2_reset_state(void) {
   pp_init();
 }
 
+/* On failure both copies give `S2_ERR_EMPTY`, which s2_free() ignores. */
 char *s2_strdup(const char *s) {
   long n;
   char *r;
-  if (!s || G_HAD_ERR) return (char *)"";
+  if (!s) return S2_ERR_EMPTY;
   n = (long)strlen(s);
   r = (char *)s2_alloc(n + 1);
-  if (!r || r == (char *)S2_ERR_SCRATCH) return (char *)"";
+  if (!r || r == (char *)S2_ERR_SCRATCH) return S2_ERR_EMPTY;
   memcpy(r, s, (size_t)n);
   r[n] = '\0';
   return r;
@@ -88819,10 +90213,10 @@ char *s2_strdup(const char *s) {
 
 char *s2_strndup(const char *s, long n) {
   char *r;
-  if (!s || G_HAD_ERR) return (char *)"";
+  if (!s) return S2_ERR_EMPTY;
   if (n < 0) n = 0;
   r = (char *)s2_alloc(n + 1);
-  if (!r || r == (char *)S2_ERR_SCRATCH) return (char *)"";
+  if (!r || r == (char *)S2_ERR_SCRATCH) return S2_ERR_EMPTY;
   if (n > 0) memcpy(r, s, (size_t)n);
   r[n] = '\0';
   return r;
@@ -89037,6 +90431,16 @@ void s2_write_file(const char *path, const unsigned char *data, long len, int ex
 
 /* ---- Relocations & Dynamic Imports --------------------------------------- */
 
+/* A `static` name ends with its translation unit. Code already refers to the
+ * global by index, so an empty name hides it from the next translation unit
+ * and from the built-in runtime. */
+void s2_hide_tu_statics(void) {
+  long g;
+  for (g = 0; g < G_NGLOBS; g++) {
+    if (G_GLOBS[g].is_static && G_GLOBS[g].is_defined) G_GLOBS[g].name = S2_ERR_EMPTY;
+  }
+}
+
 void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend) {
   S2Reloc *r;
   if (G_HAD_ERR) return;
@@ -89093,7 +90497,13 @@ void collect_imports(void) {
   for (fi = 0; fi < G_NFUNCS; fi++) {
     G_FUNCS[fi].reachable = 0;
   }
+  /* A module with data only has no functions. It still needs the imports of its
+   * data relocations, so an empty queue is an error only when functions exist. */
   queue = (G_NFUNCS > 0) ? (long *)s2_alloc(G_NFUNCS * (long)sizeof(long)) : NULL;
+  if (G_HAD_ERR || (G_NFUNCS > 0 && !queue)) {
+    s2_free(queue);
+    return;
+  }
 
   main_gid = find_global("main");
   if (main_gid >= 0 && G_GLOBS[main_gid].is_defined &&
@@ -89225,7 +90635,7 @@ int main(int argc, char **argv) {
   for (i = 1; i < argc; i++) {
     const char *a = argv[i];
     if (strcmp(a, "--version") == 0 || strcmp(a, "-v") == 0) {
-      printf("shimu-stage2 0.2.0 (clean-room C99 compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\n",
+      printf("shimu-stage2 0.2.3 (clean-room C99 compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\n",
              target_name_str(default_host_target()));
       return 0;
     } else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
@@ -89291,27 +90701,31 @@ int main(int argc, char **argv) {
 
   type_init();
   pp_init();
-  pp_define_target_macros();
-  for (i = 0; i < ndefines; i++) pp_define_cli(defines[i]);
-  for (i = 0; i < nundefs; i++) pp_undef_cli(undefs[i]);
 
-  /* Preprocess, lex, and parse each input translation unit into unified IR */
+  /* Preprocess, lex, and parse each input translation unit into unified IR.
+   * Each unit starts with the target macros, -D and -U only. Macros, pack state,
+   * tags, typedefs and `static` names of one unit are not visible in the next. */
   for (i = 0; i < ninputs; i++) {
     S2Buf pp_out;
+    int j;
+    if (i > 0) {
+      pp_reset_macros();
+      type_reset_tu();
+      G_PACK_ALIGN = 0;
+      G_PACK_SP = 0;
+    }
+    pp_define_target_macros();
+    for (j = 0; j < ndefines; j++) pp_define_cli(defines[j]);
+    for (j = 0; j < nundefs; j++) pp_undef_cli(undefs[j]);
     buf_init(&pp_out);
     pp_process_file(inputs[i], &pp_out);
     lex_reset();
     lex_all((const char *)pp_out.d, pp_out.len, inputs[i]);
     parse_translation_unit();
+    s2_hide_tu_statics();
   }
 
-  /* In WASI CLI mode on wasm32, automatically load the self-contained C99 WASI runtime
-   * with G_WEAK_DEFS=1 (dead-code eliminated by collect_imports() BFS!); in reactor mode,
-   * load only zero-import pure-C mem/string/qsort helpers so #include <string.h> works! */
-  if (G_TARGET == TGT_WASM32) {
-    if (G_REACTOR) s2_load_reactor_rt();
-    else s2_load_wasi_rt();
-  }
+  if (G_TARGET == TGT_WASM32) s2_load_wasm_rt();
 
   /* Emit target machine code + executable container */
   if (G_TARGET == TGT_WASM32) {
@@ -89334,8 +90748,8 @@ int main(int argc, char **argv) {
 
 #undef S2_EMBEDDED
 
-/* @doc-c-module C99 Stage-0 x86_64 ELF64 C Compiler | Zero-dependency, zero-blob self-bootstrapping Stage-0 C0 compiler emitting static W^X Linux x86_64 ELF64 executables directly from plain-text codegen (cc/compile in core; cc/exec in exec+fs-write). */
-/* ---- Batch D: Zero-Dependency Stage-0 C0 -> Linux x86_64 ELF64 Compiler -- */
+/* @doc-c-module C99 Stage-0 C0 Compiler, Stage-2 WASM32 Bridge & Self-Bootstrap | Zero-dependency, zero-blob Stage-0 C0 compiler emitting Linux x86_64/arm64 ELF64, macOS arm64 Mach-O, Windows x86_64 PE32+, and WASM32 executables directly from plain-text codegen (cc/compile in core; cc/exec in exec+fs-write), the in-process Stage-2 C99-subset compiler for cc/compile with c99 true and target wasm32, and the Stage-0 -> Stage-1 -> Stage-2 bootstrap on a Linux x86_64 host (self/bootstrap in fs-write). */
+/* ---- Batch D: Zero-Dependency Stage-0 C0 Compiler (5 targets) ------------ */
 
 #define CC_MAX_SRC_BYTES  524288u
 #define CC_MAX_PP_BYTES   1048576u
@@ -92389,11 +93803,28 @@ static u8 *cc_compile_to_wasm32_c(cstr user_src, uz user_len, int use_preamble, 
 
 enum { CC_TGT_X86_64 = 0, CC_TGT_LINUX_ARM64 = 1, CC_TGT_MACOS_ARM64 = 2, CC_TGT_WINDOWS_X64 = 3, CC_TGT_WASM32 = 4 };
 
+/* Reject the first key of `optm` that `fn` does not know. Without this check a misspelled key such
+   as "C99" selects a different compiler and gives no error. `cc_known_opts_sh` is the sh peer. */
+static int cc_known_opts_c(cstr fn, Val *optm) {
+  static cstr all_keys[]  = {"target", "preamble", "defines", "c99", "long64", NULL};
+  static cstr exec_keys[] = {"args", "stdin", "stdin_bytes", "cwd", "env", "timeout_ms", NULL};
+  int is_exec = STREQ(fn, "cc/exec");
+  FOR(i, ML(optm)) {
+    cstr k = MK(optm, i) ? MK(optm, i) : "";
+    int known = 0;
+    for (int j = 0; all_keys[j] && !known; j++) known = STREQ(k, all_keys[j]);
+    for (int j = 0; is_exec && exec_keys[j] && !known; j++) known = STREQ(k, exec_keys[j]);
+    if (!known) { rerr("%s: unknown option '%s'", fn, k); return 0; }
+  }
+  return 1;
+}
+
 static int cc_parse_opts_c(cstr fn, Val *optm, int *preamble_out, Val **defines_out, int *target_out, int *c99_out, int *long64_out) {
   *preamble_out = 1; *defines_out = NULL; *target_out = CC_TGT_X86_64;
   if (c99_out) *c99_out = 0;
   if (long64_out) *long64_out = 0;
   if (!optm) return 1;
+  if (!cc_known_opts_c(fn, optm)) return 0;
   int f = 0;
   Val *v = mget(optm, "target", &f);
   if (f) {
@@ -92903,13 +94334,13 @@ static Val *do_self_bootstrap_c(cstr out_arg, int verbose) {
   if (verbose) {
     printf("  installed : %s (%zu bytes, %s, verified=%s, total=%lld ms)\n",
            out_path, final_len,
-           s2_fixpoint ? "Stage-2 C99 compiler: linux-x86_64|linux-arm64|macos-arm64|windows-x86_64"
+           s2_fixpoint ? "Stage-2 C99-subset compiler: linux-x86_64|linux-arm64|macos-arm64|windows-x86_64|wasm32"
                        : "Stage-1 C89 compiler (static W^X ELF64)",
            verified ? "true" : "false", (long long)total_ms);
     printf("  sysroot   : %s (%zu C99/POSIX/Win32 headers + Stage-1 C89 + s1_libc.c)\n", sysroot_out, s2_hdr_cnt);
     printf("  invoke    : %s -I %s/include prog.c -o prog\n", out_path, sysroot_out);
     printf("              or: shimu --cc --stage2 prog.c -o prog\n");
-    printf("              cross: %s --target linux-arm64|macos-arm64|windows-x86_64 -I %s/include prog.c -o out\n",
+    printf("              cross: %s --target linux-arm64|macos-arm64|windows-x86_64|wasm32 -I %s/include prog.c -o out\n",
            out_path, sysroot_out);
     fflush(stdout);
   }
@@ -99659,7 +101090,7 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "                  (set! pw (assoc pw \"sealed_bootstrap_ready\" true))\n",
   "                  (set! anomalies (push anomalies\n",
   "                    (map \"code\" \"no-host-cc-sealed-bootstrap\" \"severity\" \"info\"\n",
-  "                         \"summary\" \"No host C compiler detected — embedded Stage-1 C89 -> Stage-2 C99 compiler can be bootstrapped offline via 'shimu --bootstrap' and compile shimu-native offline (zero gcc/as/ld/internet).\"))))\n",
+  "                         \"summary\" \"No host C compiler detected — embedded Stage-1 C89 -> Stage-2 C99-subset compiler can be bootstrapped offline via 'shimu --bootstrap' and compile shimu-native offline (zero gcc/as/ld/internet).\"))))\n",
   "                (when (not sealed-s1)\n",
   "                  (set! pw (assoc pw \"sealed_bootstrap_ready\" false)))\n",
   "\n",
@@ -99890,7 +101321,7 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "                    \"] | optional missing [\"\n",
   "                    (if (> (len pm) 0) (str/join pm \", \") \"none\") \"]\"))\n",
   "          (when (get pw \"sealed_bootstrap_ready\" false)\n",
-  "            (say \"  Offline C99    : ready (embedded Stage-0 -> Stage-1 C89 -> Stage-2 C99 compiler; run 'shimu --bootstrap' — zero gcc/internet)\"))\n",
+  "            (say \"  Offline C99    : ready (embedded Stage-0 -> Stage-1 C89 -> Stage-2 C99-subset compiler; run 'shimu --bootstrap' — zero gcc/internet)\"))\n",
   "          (when (> (len pm) 0)\n",
   "            (say (if (get pw \"sealed_bootstrap_ready\" false)\n",
   "                   \"  Powerup tip    : Run 'shimu --bootstrap' offline (zero gcc/internet) or 'shimu -x powerup' online (zig/ftlc)\"\n",
@@ -99984,7 +101415,7 @@ static const char *const SHIMU_INSTALL_EXPERT_LINES[] = {
   "              (already-boot\n",
   "               (assoc final-choice \"run_powerup\" false))\n",
   "              ((and (= (get final-choice \"action\") \"install\") can-boot)\n",
-  "               (let ((p-boot (str \"Yes — bootstrap embedded Stage-2 C99 compiler & compile shimu-native offline (zero gcc/internet -> \"\n",
+  "               (let ((p-boot (str \"Yes — bootstrap embedded Stage-2 C99-subset compiler & compile shimu-native offline (zero gcc/internet -> \"\n",
   "                                  (get final-choice \"bin_dir\") \"/shimu-stage2)\"))\n",
   "                     (p-pow  (str \"Yes — run 'shimu -x powerup' online (missing: \" (str/join pm \", \") \")\"))\n",
   "                     (p-no   \"No — just install shimu (you can run 'shimu --bootstrap' or 'shimu -x powerup' anytime)\"))\n",
@@ -100216,6 +101647,8 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   ";     already-installed ext/ compilers (source-bootstrapped tcc > zig cc).\n",
   ";   - Unified flag translation across GCC/Clang/TCC/Zig-CC/MSVC + atomic\n",
   ";     recursive-#include content-hashed build cache (`--cache <name>`).\n",
+  ";   - A host compiler emits code only for the host. Each other `--target`\n",
+  ";     (wasm32 is always one) goes to the embedded Stage-2 compiler.\n",
   "; ============================================================================\n",
   "\n",
   "(defn ccx-slash (p)\n",
@@ -101172,10 +102605,84 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "        (when (not (nil? tmp-obj-dir))\n",
   "          (try (when (fs/exists? tmp-obj-dir) (fs/rm tmp-obj-dir)) (catch _ nil)))))))\n",
   "\n",
+  "; ---- Target & Backend Selection --------------------------------------------\n",
+  "\n",
+  "; `build.sh` writes the build id of the amalgam here. A source checkout keeps the placeholder.\n",
+  "(def CCX_BUILD_ID \"1891990579-4007129\")\n",
+  "(def CCX_TARGETS (list \"linux-x86_64\" \"linux-arm64\" \"macos-arm64\" \"windows-x86_64\" \"wasm32\"))\n",
+  "(def CCX_STAGE2_FLAGS (list \"--reactor\" \"--no-preamble\" \"--long64\" \"--static\"))\n",
+  "\n",
+  "; The version and the build id of this shimu. Each cache path uses them, because a different build\n",
+  "; of shimu can contain a different Stage-2 compiler.\n",
+  "(defn ccx-build-tag ()\n",
+  "  (ccx-safe-name (str (sys/version) \"-\" (if (str/starts-with? CCX_BUILD_ID \"@\") \"src\" CCX_BUILD_ID))))\n",
+  "\n",
+  "; The target name of a host, or \"\" when the embedded compilers cannot emit code for it.\n",
+  "(defn ccx-host-target (os arch)\n",
+  "  (cond\n",
+  "    ((and (= os \"linux\") (= arch \"x86_64\"))   \"linux-x86_64\")\n",
+  "    ((and (= os \"linux\") (= arch \"arm64\"))    \"linux-arm64\")\n",
+  "    ((and (= os \"macos\") (= arch \"arm64\"))    \"macos-arm64\")\n",
+  "    ((and (= os \"windows\") (= arch \"x86_64\")) \"windows-x86_64\")\n",
+  "    (else \"\")))\n",
+  "\n",
+  "; The target of `o`: \"\" for the host, or a name from CCX_TARGETS. `wasm32-wasi` is a second name for\n",
+  "; `wasm32`, because a wasm32 output is a WASI command unless `o` asks for a reactor.\n",
+  "(defn ccx-target (o)\n",
+  "  (let ((tg (get o \"target\" \"\")))\n",
+  "    (cond\n",
+  "      ((or (nil? tg) (= tg \"\")) \"\")\n",
+  "      ((= tg \"wasm32-wasi\") \"wasm32\")\n",
+  "      ((list/contains? CCX_TARGETS tg) tg)\n",
+  "      (else (error (str \"shimu --cc: unsupported target '\" tg \"' (supported: \" (str/join CCX_TARGETS \", \") \")\"))))))\n",
+  "\n",
+  "(defn ccx-flag? (o names)\n",
+  "  (list/any? (fn (f) (list/contains? names f)) (get o \"flags\" (list))))\n",
+  "\n",
+  "; True when a wasm32 output is a library module with no start code and no imports.\n",
+  "(defn ccx-reactor? (o)\n",
+  "  (if (or (get o \"reactor\" false)\n",
+  "          (= (get o \"preamble\" true) false)\n",
+  "          (ccx-flag? o (list \"--reactor\" \"--no-preamble\" \"-nostdlib\" \"-ffreestanding\")))\n",
+  "    true false))\n",
+  "\n",
+  "(defn ccx-long64? (o)\n",
+  "  (if (or (get o \"long64\" false) (ccx-flag? o (list \"--long64\"))) true false))\n",
+  "\n",
+  "(defn ccx-static? (o)\n",
+  "  (if (or (get o \"static\" false) (ccx-flag? o (list \"--static\" \"-static\"))) true false))\n",
+  "\n",
+  "; Select the compiler for `o`: \"stage2\", \"stage1\" or \"host\". A host compiler never sees `target`, so\n",
+  "; its output is correct only for the target of the host. Each other target goes to Stage-2.\n",
+  "(defn ccx-backend (o host-tgt)\n",
+  "  (let ((explicit (get o \"compiler\" \"\"))\n",
+  "        (tgt (ccx-target o))\n",
+  "        (cross (not (or (= tgt \"\") (= tgt host-tgt)))))\n",
+  "    (when (and (not (= tgt \"wasm32\"))\n",
+  "               (or (get o \"reactor\" false) (ccx-long64? o) (ccx-flag? o (list \"--reactor\"))))\n",
+  "      (error \"shimu --cc: --reactor and --long64 need --target wasm32\"))\n",
+  "    (cond\n",
+  "      ((or (get o \"stage2\" false) (= explicit \"stage2\")) \"stage2\")\n",
+  "      ((or (get o \"stage1\" false) (= explicit \"stage1\"))\n",
+  "       (when (not (or (= tgt \"\") (= tgt \"linux-x86_64\")))\n",
+  "         (error (str \"shimu --cc --stage1: emits only linux-x86_64 (target: \" tgt \"); use --stage2\")))\n",
+  "       \"stage1\")\n",
+  "      ((not cross) \"host\")\n",
+  "      ((= explicit \"\") \"stage2\")\n",
+  "      (else\n",
+  "       (error (str \"shimu --cc: the host compiler '\" explicit \"' cannot emit the target '\" tgt\n",
+  "                   \"'; remove the compiler option to use the embedded Stage-2 compiler\"))))))\n",
+  "\n",
+  "(defn ccx-default-out (tgt)\n",
+  "  (cond\n",
+  "    ((= tgt \"wasm32\") \"a.wasm\")\n",
+  "    ((or (= tgt \"windows-x86_64\") (and (= tgt \"\") (= (sys/os) \"windows\"))) \"a.exe\")\n",
+  "    (else \"a.out\")))\n",
+  "\n",
   "; ---- Embedded Self-Hosting Stage-1 C89 & Stage-2 C99 Backends (zero GCC) ----\n",
   "\n",
   "(defn ccx-ensure-stage2! (cdir)\n",
-  "  (let ((sdir (path/join cdir \"stage2_selfhost\"))\n",
+  "  (let ((sdir (path/join cdir (str \"stage2_selfhost_\" (ccx-build-tag))))\n",
   "        (s2bin (path/join sdir \"shimu-stage2\"))\n",
   "        (sr    (str s2bin \".sysroot\"))\n",
   "        (s2inc (path/join sr \"include\"))\n",
@@ -101239,20 +102746,23 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "    (error \"shimu --cc --stage2: produces standalone executables directly (no -shared)\"))\n",
   "  (when (get o \"compile_only\" false)\n",
   "    (error \"shimu --cc --stage2: produces standalone executables directly (no -c object mode)\"))\n",
+  "  ; Stage-2 has no use for flags such as `-Wall`. But a misspelled `--` option must not be silent.\n",
+  "  (for (fl (get o \"flags\" (list)))\n",
+  "    (when (and (str? fl) (str/starts-with? fl \"--\") (not (list/contains? CCX_STAGE2_FLAGS fl)))\n",
+  "      (error (str \"shimu --cc --stage2: unknown option '\" fl \"'\"))))\n",
   "  (for (sf files)\n",
   "    (when (not (fs/file? sf))\n",
   "      (error (str \"shimu --cc --stage2: input file not found: \" sf))))\n",
-  "  (let ((tgt (get o \"target\" \"\"))\n",
-  "        (flgs (get o \"flags\" (list)))\n",
+  "  (let ((tgt (ccx-target o))\n",
   "        (inc-dirs (get o \"include_dirs\" (list)))\n",
-  "        (is-reactor (or (get o \"reactor\" false)\n",
-  "                        (list/any? (fn (f) (or (= f \"--reactor\") (= f \"--no-preamble\")\n",
-  "                                               (= f \"-nostdlib\") (= f \"-ffreestanding\"))) flgs)))\n",
-  "        (is-long64 (or (get o \"long64\" false)\n",
-  "                       (list/any? (fn (f) (= f \"--long64\")) flgs)))\n",
+  "        (is-reactor (ccx-reactor? o))\n",
+  "        (is-long64 (ccx-long64? o))\n",
   "        (pdir (path/dirname final-out))\n",
   "        (tmp-out (str final-out \".tmp.\" (sys/pid))))\n",
-  "    (when (and (= tgt \"wasm32\") (= (len files) 1) (= (len inc-dirs) 0) (not (= (sys/runtime) \"sh\")))\n",
+  "    ; The in-process compiler cannot open files. Use it only for one source file with no `-I`\n",
+  "    ; directory and no local `#include` file.\n",
+  "    (when (and (= tgt \"wasm32\") (= (len files) 1) (= (len inc-dirs) 0) (not (= (sys/runtime) \"sh\"))\n",
+  "               (= (len (ccx-collect-includes files inc-dirs)) 1))\n",
   "      (let ((dmap (map)))\n",
   "        (for (d (ccx-norm-defines (get o \"defines\" (list))))\n",
   "          (let ((eq (str/index-of d \"=\")))\n",
@@ -101275,14 +102785,14 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "              (try (when (fs/exists? tmp-out) (fs/rm tmp-out)) (catch _ nil)))))))\n",
   "    (when (or (not (= (sys/os) \"linux\")) (not (= (sys/arch) \"x86_64\")))\n",
   "      (error (str \"shimu --cc --stage2: embedded Stage-2 C99 bootstrap host requires linux/x86_64 (host: \"\n",
-  "                  (sys/os) \"/\" (sys/arch) \"; single-file --target wasm32 works on all hosts)\")))\n",
+  "                  (sys/os) \"/\" (sys/arch) \"; the native shimu runtime compiles --target wasm32 on each host when the program is one file with no -I and no local #include)\")))\n",
   "    (let ((eg (fn (k df) (try (env/get k df) (catch _ df))))\n",
   "          (home (eg \"HOME\" (eg \"USERPROFILE\" \"\")))\n",
   "          (cdir (let ((d (get o \"cache_dir\" \"\")))\n",
   "                  (if (> (str/len d) 0) d (ccx-default-cache-dir (sys/os) home eg))))\n",
   "          (s2 (ccx-ensure-stage2! cdir))\n",
-  "          (is-stat (or (get o \"static\" false)\n",
-  "                       (list/any? (fn (f) (or (= f \"--static\") (= f \"-static\"))) flgs)))\n",
+  "          ; A wasm32 module is always static, and `s1_libc.c` is only for Linux.\n",
+  "          (is-stat (and (not (= tgt \"wasm32\")) (ccx-static? o)))\n",
   "          (av (list (get s2 \"bin\"))))\n",
   "      (when (> (str/len tgt) 0)\n",
   "        (set! av (push av \"--target\"))\n",
@@ -101326,13 +102836,15 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "  (when (not (sys/cap? \"exec\"))     (error \"capability denied: exec\"))\n",
   "  (when (not (sys/cap? \"fs-read\"))  (error \"capability denied: fs-read\"))\n",
   "  (when (not (sys/cap? \"fs-write\")) (error \"capability denied: fs-write\"))\n",
-  "  (let ((o (if (map? opts) opts (map)))\n",
+  "  (let ((o0 (if (map? opts) opts (map)))\n",
+  "        (o (assoc o0 \"target\" (ccx-target o0)))\n",
   "        (files (if (list? srcs) srcs (list srcs)))\n",
-  "        (explicit (get o \"compiler\" \"\")))\n",
+  "        (explicit (get o \"compiler\" \"\"))\n",
+  "        (backend (ccx-backend o (ccx-host-target (sys/os) (sys/arch)))))\n",
   "    (cond\n",
-  "      ((or (get o \"stage2\" false) (= explicit \"stage2\"))\n",
+  "      ((= backend \"stage2\")\n",
   "       (ccx-compile-stage2 files (ccx-slash out) o))\n",
-  "      ((or (get o \"stage1\" false) (= explicit \"stage1\"))\n",
+  "      ((= backend \"stage1\")\n",
   "       (ccx-compile-stage1 files (ccx-slash out) o))\n",
   "      (else\n",
   "       (let ((rec (if (and (> (len recon-opt) 0) (map? (nth recon-opt 0)))\n",
@@ -101391,9 +102903,14 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "        (comp-only (get o \"compile_only\" false))\n",
   "        (is-shared (get o \"shared\" false))\n",
   "        (hlabels (get o \"_hash_labels\" (map)))\n",
-  "        (hparts (list (get comp \"kind\") (get comp \"path\") (get comp \"version\" \"\")\n",
+  "        ; Each option that changes the output must be in this key. The build tag is in it because a\n",
+  "        ; new shimu can have a new Stage-2 compiler or a new translation of the flags.\n",
+  "        (hparts (list (ccx-build-tag)\n",
+  "                      (get comp \"kind\") (get comp \"path\") (get comp \"version\" \"\")\n",
   "                      os-tag arch\n",
   "                      (json/encode (map \"std\" (get o \"std\" \"c99\") \"opt\" (get o \"opt\" \"-O2\")\n",
+  "                                        \"target\" (ccx-target o) \"reactor\" (ccx-reactor? o)\n",
+  "                                        \"long64\" (ccx-long64? o) \"static\" (ccx-static? o)\n",
   "                                        \"include_dirs\" inc \"lib_dirs\" (get o \"lib_dirs\" (list))\n",
   "                                        \"compile_only\" comp-only \"shared\" is-shared\n",
   "                                        \"defs\" (ccx-norm-defines (get o \"defines\" (list))) \"libs\" (get o \"libs\" (list))\n",
@@ -101406,11 +102923,17 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "      (path/join cdir (str safe-nm \"_\" os-tag \"_\" (get comp \"kind\") \"_\" h ext)))))\n",
   "\n",
   "(defn ccx/compile-cached (name srcs opts)\n",
-  "  (let ((o (if (map? opts) opts (map)))\n",
+  "  (let ((o0 (if (map? opts) opts (map)))\n",
+  "        (o (assoc o0 \"target\" (ccx-target o0)))\n",
   "        (files (if (list? srcs) srcs (list srcs)))\n",
-  "        (explicit (get o \"compiler\" \"\")))\n",
+  "        (explicit (get o \"compiler\" \"\"))\n",
+  "        (backend (ccx-backend o (ccx-host-target (sys/os) (sys/arch)))))\n",
+  "    ; The cache key has no entry for a missing file, so an old binary can hide it. Examine it here.\n",
+  "    (for (sf files)\n",
+  "      (when (not (fs/file? sf))\n",
+  "        (error (str \"shimu --cc: input file not found: \" sf))))\n",
   "    (cond\n",
-  "      ((or (get o \"stage2\" false) (= explicit \"stage2\"))\n",
+  "      ((= backend \"stage2\")\n",
   "       (let ((inc (get o \"include_dirs\" (list)))\n",
   "             (watch (get o \"watch_files\" (list)))\n",
   "             (all-files (ccx-collect-includes (concat files watch) inc))\n",
@@ -101426,7 +102949,7 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "         (when (not (fs/file? s2-bin))\n",
   "           (ccx-compile-stage2 files s2-bin o))\n",
   "         s2-bin))\n",
-  "      ((or (get o \"stage1\" false) (= explicit \"stage1\"))\n",
+  "      ((= backend \"stage1\")\n",
   "       (let ((inc (get o \"include_dirs\" (list)))\n",
   "             (watch (get o \"watch_files\" (list)))\n",
   "             (all-files (ccx-collect-includes (concat files watch) inc))\n",
@@ -101451,9 +102974,6 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "             (return (ccx/compile-cached name srcs (assoc o \"stage2\" true)))\n",
   "             (error (str \"shimu --cc: no ready C99 compiler found.\\n  \"\n",
   "                         (str/join (get rec \"hints\" (list)) \"\\n  \")))))\n",
-  "        (for (sf files)\n",
-  "          (when (not (fs/file? sf))\n",
-  "            (error (str \"shimu --cc: input file not found: \" sf))))\n",
   "        (let ((inc (get o \"include_dirs\" (list)))\n",
   "              (watch (get o \"watch_files\" (list)))\n",
   "              (all-files (ccx-collect-includes (concat files watch) inc))\n",
@@ -101518,7 +103038,7 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "      (ccx/compile-cached cache-nm srcs o)\n",
   "      (let ((target (if (> (str/len out-p) 0) out-p\n",
   "                      (if (get o \"compile_only\" false) (str (path/stem (nth srcs 0)) \".o\")\n",
-  "                        (if (= (sys/os) \"windows\") \"a.exe\" \"a.out\")))))\n",
+  "                        (ccx-default-out (ccx-target o))))))\n",
   "        (ccx/compile srcs target o)))))\n",
   "\n",
   "; ---- Human Report Printer --------------------------------------------------\n",
@@ -101537,7 +103057,8 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "      (println (str \"  FTLC fastpath: \" (get ftlc \"detail\") \" [\" (get ftlc \"source\") \", auto try-first w/ cc fallback; --no-ftlc to bypass]\")))\n",
   "    (println \"  Built-in C0  : shimu-cc --stage0 (always available: linux-x86_64, linux-arm64, macos-arm64, windows-x86_64, wasm32)\")\n",
   "    (println \"  Built-in C89 : shimu-cc --stage1 (embedded self-hosting C89 + freestanding libc)\")\n",
-  "    (println \"  Built-in C99 : shimu-cc --stage2 (embedded self-hosting C99 + ELF64/Mach-O/PE32+/WASM32 linkers; run 'shimu --bootstrap')\")\n",
+  "    (println \"  Built-in C99 : shimu-cc --stage2 (embedded self-hosting C99-subset compiler + ELF64/Mach-O/PE32+/WASM32 linkers; run 'shimu --bootstrap')\")\n",
+  "    (println \"  WASM32       : shimu-cc --stage2 --target wasm32 (WASI Preview 1 command; --reactor: library module with zero imports; --long64: 64-bit long)\")\n",
   "    (when (> (len cands) 0)\n",
   "      (println (str \"  Discovered (\" (len cands) \"):\"))\n",
   "      (for (c cands)\n",
@@ -101556,7 +103077,7 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "\n",
   "(defn ccx/main (argv)\n",
   "  (let ((mode \"compile\") (json-out false) (allow-c99 true) (do-run false) (no-ftlc false)\n",
-  "        (use-stage1 false) (use-stage2 false) (target-ov \"\")\n",
+  "        (use-stage1 false) (use-stage2 false) (target-ov \"\") (reactor false) (long64 false)\n",
   "        (out-path \"\") (cache-name \"\") (cache-dir \"\") (compiler-ov \"\") (fallback-lib \"\")\n",
   "        (std \"c99\") (opt \"-O2\") (comp-only false) (shared false)\n",
   "        (srcs (list)) (inc (list)) (ldir (list)) (libs (list)) (defs (list)) (flgs (list))\n",
@@ -101576,6 +103097,8 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "              ((= a \"--no-ftlc\")  (set! no-ftlc true) (set! i (+ i 1)))\n",
   "              ((= a \"--stage1\")   (set! use-stage1 true) (set! i (+ i 1)))\n",
   "              ((= a \"--stage2\")   (set! use-stage2 true) (set! i (+ i 1)))\n",
+  "              ((= a \"--reactor\")  (set! reactor true) (set! i (+ i 1)))\n",
+  "              ((= a \"--long64\")   (set! long64 true) (set! i (+ i 1)))\n",
   "              ((or (= a \"--target\") (= a \"-target\"))\n",
   "               (when (>= (+ i 1) n) (error \"shimu --cc: --target requires a target name\"))\n",
   "               (set! target-ov (nth argv (+ i 1))) (set! i (+ i 2)))\n",
@@ -101668,7 +103191,11 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "           (when (= (len srcs) 0)\n",
   "             (error \"shimu --cc: no input files\"))\n",
   "           (let ((ephemeral-stdin (and (> (len stdin-tmps) 0) (= cache-name \"\")))\n",
+  "                 (tgt (ccx-target (map \"target\" target-ov)))\n",
   "                 (eff-cdir cache-dir))\n",
+  "             (when (and do-run (not (= tgt \"\")) (not (= tgt (ccx-host-target (sys/os) (sys/arch)))))\n",
+  "               (error (str \"shimu --cc: --run cannot run the target '\" tgt \"' on this host\"\n",
+  "                           (if (= tgt \"wasm32\") \"; compile it with -o and use a WASI host, for example node or wasmtime\" \"\"))))\n",
   "             (when (and do-run (= eff-cdir \"\") (not ephemeral-stdin))\n",
   "               (let ((eg (fn (k df) (try (env/get k df) (catch _ df))))\n",
   "                     (xdg (eg \"XDG_CACHE_HOME\" \"\"))\n",
@@ -101679,7 +103206,8 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "             (let ((copts (map \"include_dirs\" inc \"lib_dirs\" ldir \"libs\" libs \"defines\" defs\n",
   "                               \"flags\" flgs \"std\" std \"opt\" opt \"compile_only\" comp-only\n",
   "                               \"shared\" shared \"compiler\" compiler-ov \"no_ftlc\" no-ftlc\n",
-  "                               \"stage1\" use-stage1 \"stage2\" use-stage2 \"target\" target-ov \"cache_dir\" eff-cdir\n",
+  "                               \"stage1\" use-stage1 \"stage2\" use-stage2 \"target\" tgt \"cache_dir\" eff-cdir\n",
+  "                               \"reactor\" reactor \"long64\" long64\n",
   "                               \"fallback_lib\" fallback-lib \"_hash_labels\" stdin-labels)))\n",
   "               (cond\n",
   "                 (do-run\n",
@@ -101707,8 +103235,7 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "                 (else\n",
   "                  (let ((target-out (if (> (str/len out-path) 0) out-path\n",
   "                                      (if comp-only (str (path/stem (nth srcs 0)) \".o\")\n",
-  "                                        (if (= target-ov \"wasm32\") \"a.wasm\"\n",
-  "                                          (if (= (sys/os) \"windows\") \"a.exe\" \"a.out\")))))\n",
+  "                                        (ccx-default-out tgt))))\n",
   "                        (final-out (ccx/compile srcs target-out copts)))\n",
   "                    (when json-out\n",
   "                      (println (json/encode (map \"ok\" true \"path\" final-out))))\n",
@@ -103358,8 +104885,8 @@ static void print_usage(void) {
        "  --ipc-fds <r,w> Attach pre-opened parent-brokered IPC pipe fds (rfd,wfd >= 3) for core ipc/*\n"
        "  --bundle <script> <out>   Bundle script + runtime into standalone exe (bakes --allow/--deny/--fs-root/--md; --pure-sh for sh bundle)\n"
        "  --mcp <script> [--] [args...]  Run <script> (returning tools map or {tools,name,version}) as JSON-RPC 2.0 MCP stdio server\n"
-       "  --cc [opts] <file.c|->  Unified C compiler expert (auto C99 + --diagnose/--cache + zero-GCC --stage0)\n"
-       "  --bootstrap [path] Zero-GCC self-bootstrap: build & fixpoint-verify embedded Stage-1 C89 compiler + libc\n"
+       "  --cc [opts] <file.c|->  Unified C compiler expert (auto C99 + --diagnose/--cache + zero-GCC --stage0/--stage2)\n"
+       "  --bootstrap [path] Zero-GCC self-bootstrap (linux-x86_64): build & fixpoint-verify embedded Stage-1 C89 + Stage-2 C99\n"
        "  --install [--dry-run|--yes|--simple|--kernel-only] [dir]\n"
        "                  Install shimu (+ native C binary + base/ext distro) onto PATH\n"
        "                  (default: ~/.local/bin or /usr/local/bin; enables #!/usr/bin/env shimu)\n"
@@ -103478,13 +105005,17 @@ static int cc_file_has_include_c(cstr path) {
 static int cc_wants_expert_c(int argc, char **argv, int start_i) {
   int force_s0 = 0, force_s1 = 0, force_diag = 0, force_exp = 0, saw_target = 0, saw_nopre = 0, saw_stdin = 0, saw_run = 0;
   int n_in = 0;
-  cstr first_in = NULL;
+  cstr first_in = NULL, tgt = NULL;
   for (int i = start_i; i < argc; i++) {
     cstr a = argv[i];
     if (STREQ(a, "--")) break;
     if (STREQ(a, "-h") || STREQ(a, "--help") || STREQ(a, "-v") || STREQ(a, "--version")) return 0;
     if (STREQ(a, "--stage0")) { force_s0 = 1; continue; }
-    if (STREQ(a, "--stage1") || STREQ(a, "--stage2")) { force_s1 = 1; continue; }
+    /* Only the embedded Stage-2 compiler has `--reactor` and `--long64`. The expert never sends them
+       to a host compiler, so they do not need the c-compiler capability. */
+    if (STREQ(a, "--stage1") || STREQ(a, "--stage2") || STREQ(a, "--reactor") || STREQ(a, "--long64")) {
+      force_s1 = 1; continue;
+    }
     if (STREQ(a, "--run")) { saw_run = 1; continue; }
     if (STREQ(a, "--diagnose") || STREQ(a, "--info")) { force_diag = 1; continue; }
     if (STREQ(a, "--c99") || STREQ(a, "--host") || STREQ(a, "--ftlc") || STREQ(a, "--no-ftlc") ||
@@ -103499,8 +105030,12 @@ static int cc_wants_expert_c(int argc, char **argv, int start_i) {
           STREQ(a, "--fallback-lib") || STREQ(a, "-I") || STREQ(a, "-L") || STREQ(a, "-l")) i++;
       continue;
     }
-    if (STREQ(a, "--target") || STREQ(a, "-target")) { saw_target = 1; i++; continue; }
-    if (strncmp(a, "--target=", 9) == 0) { saw_target = 1; continue; }
+    if (STREQ(a, "--target") || STREQ(a, "-target")) {
+      saw_target = 1; i++;
+      tgt = i < argc ? argv[i] : NULL;
+      continue;
+    }
+    if (strncmp(a, "--target=", 9) == 0) { saw_target = 1; tgt = a + 9; continue; }
     if (STREQ(a, "--no-preamble") || STREQ(a, "-nostdlib") || STREQ(a, "-ffreestanding")) { saw_nopre = 1; continue; }
     if (STREQ(a, "-o") || STREQ(a, "-D")) { i++; continue; }
     if (STREQ(a, "-")) { saw_stdin = 1; n_in++; continue; }
@@ -103509,6 +105044,9 @@ static int cc_wants_expert_c(int argc, char **argv, int start_i) {
     if (!first_in) first_in = a;
     n_in++;
   }
+  /* Only Stage-2 has the `wasm32-wasi` target. Examine the last `--target`, because the expert uses
+     that one. A test of each `--target` lets a second one start a denied host compiler. */
+  if (tgt && STREQ(tgt, "wasm32-wasi")) force_s1 = 1;
   if (force_s0) return 0;
   if (force_s1) return 1;
   if (force_diag) {
@@ -103579,6 +105117,12 @@ static Val *call_builtin_cc_expert_c(cstr name, Val **args, uz argc, Env *env) {
     int fs0 = 0; Val *vs0 = mget(args[0], "stage0", &fs0);
     if (fs0 && is_truthy(vs0)) {
       if (!require_cap("fs-read") || !require_cap("fs-write")) return V_NIL;
+      /* Stage-0 cannot do what these options ask for. Do not ignore them. */
+      static cstr s2_keys[] = {"c99", "long64", "reactor", NULL};
+      for (int k = 0; s2_keys[k]; k++) {
+        int fk = 0; Val *vk = mget(args[0], s2_keys[k], &fk);
+        if (fk && is_truthy(vk)) RERR("cc/build (stage0): option '%s' needs Stage-2, but stage0 is true", s2_keys[k]);
+      }
       int fs1 = 0; Val *vsrc = mget(args[0], "src", &fs1);
       if (!fs1 || vsrc->type != T_STR || SS(vsrc)[0] == '\0') {
         Val *vsrcs = mget(args[0], "srcs", &fs1);
@@ -103619,23 +105163,21 @@ static Val *call_builtin_cc_expert_c(cstr name, Val **args, uz argc, Env *env) {
           mput(optm, "defines", vdef);
         }
       }
-      int pre = 1, tgt = CC_TGT_X86_64, use_c99 = 0, use_long64 = 0; Val *dmap = NULL;
-      if (!cc_parse_opts_c("cc/build", optm, &pre, &dmap, &tgt, &use_c99, &use_long64)) return V_NIL;
+      int pre = 1, tgt = CC_TGT_X86_64; Val *dmap = NULL;
+      if (!cc_parse_opts_c("cc/build", optm, &pre, &dmap, &tgt, NULL, NULL)) return V_NIL;
       struct stat st;
       FILE *f = (stat(in_path, &st) == 0 && !S_ISDIR(st.st_mode)) ? fopen(in_path, "rb") : NULL;
       if (!f) RERR("cc/build: cannot read '%s'", in_path);
       char *src = read_stream_all(f);
       fclose(f);
       uz elen = 0;
-      u8 *bin = (tgt == CC_TGT_WASM32 && use_c99)
-        ? cc_compile_stage2_wasm32_c(src, strlen(src), pre, use_long64, dmap, &elen)
-        : (tgt == CC_TGT_X86_64)
-          ? cc_compile_to_elf64_c(src, strlen(src), pre, dmap, &elen)
-          : (tgt == CC_TGT_WINDOWS_X64)
-            ? cc_compile_to_win64_pe_c(src, strlen(src), pre, dmap, &elen)
-            : (tgt == CC_TGT_WASM32)
-              ? cc_compile_to_wasm32_c(src, strlen(src), pre, dmap, &elen)
-              : cc_compile_arm64_c(src, strlen(src), pre, dmap, tgt == CC_TGT_MACOS_ARM64 ? 1 : 0, &elen);
+      u8 *bin = (tgt == CC_TGT_X86_64)
+        ? cc_compile_to_elf64_c(src, strlen(src), pre, dmap, &elen)
+        : (tgt == CC_TGT_WINDOWS_X64)
+          ? cc_compile_to_win64_pe_c(src, strlen(src), pre, dmap, &elen)
+          : (tgt == CC_TGT_WASM32)
+            ? cc_compile_to_wasm32_c(src, strlen(src), pre, dmap, &elen)
+            : cc_compile_arm64_c(src, strlen(src), pre, dmap, tgt == CC_TGT_MACOS_ARM64 ? 1 : 0, &elen);
       free(src);
       if (!bin) return V_NIL;
       char tpath[PATH_MAX + 64];
@@ -103726,12 +105268,14 @@ static int do_cli_cc_c(int argc, char **argv, int start_i) {
              "  --ftlc / --no-ftlc  Force FTLC fast static compiler, or disable auto-FTLC fast path\n"
              "  --stage0            Force built-in zero-GCC Stage-0 C0 compiler\n"
              "  --stage1            Force embedded zero-GCC self-hosting Stage-1 C89 compiler + libc\n"
-             "  --stage2            Force embedded zero-GCC self-hosting Stage-2 C99 compiler (5 targets incl. wasm32)\n"
+             "  --stage2            Force embedded zero-GCC self-hosting Stage-2 C99-subset compiler (5 targets incl. wasm32)\n"
+             "  --reactor           Stage-2 wasm32: library module with zero imports (default: WASI Preview 1 command)\n"
+             "  --long64            Stage-2 wasm32: 64-bit long (default: 32-bit long, ILP32)\n"
              "  --cache <name>      Content-hashed C99 build cache (prints binary path)\n"
              "  --compiler <bin>    Explicit C99 compiler override\n"
              "  -o <out>            Output executable path (default: a.out)\n"
              "  -I/-L/-l/-D/-O/-std Standard C99 include, library, define, opt, and standard flags\n"
-             "  --target <target>   Stage-0: linux-x86_64 | linux-arm64 | macos-arm64 | windows-x86_64 | wasm32\n"
+             "  --target <target>   linux-x86_64 | linux-arm64 | macos-arm64 | windows-x86_64 | wasm32 (built-in Stage-0 or Stage-2)\n"
              "  --no-preamble       Stage-0: omit built-in zero-libc runtime (-nostdlib/-ffreestanding)\n"
              "  --run               Compile and immediately execute on matching host\n"
              "  -v, --version       Print compiler version and supported targets\n"
@@ -111071,11 +112615,13 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
  *   C99 Preprocessor -> Lexer -> Type System -> Parser -> 28-Opcode Stack IR
  *     -> x86_64 Backend (SysV AMD64 + Win64 MS-ABI)
  *     -> AArch64 Backend (Linux AAPCS64 + Darwin AAPCS64)
+ *     -> WASM32 Backend (ILP32, or 64-bit long with --long64)
  *     -> Direct Binary Emitters:
  *          linux-x86_64   (Dynamic/Static ELF64, libc.so.6, zero ld/crt1.o)
  *          linux-arm64    (Dynamic/Static ELF64, libc.so.6, zero ld/crt1.o)
  *          macos-arm64    (PIE Mach-O 64 + dyld bind + SHA-256 LC_CODE_SIGNATURE)
  *          windows-x86_64 (PE32+ .exe multi-DLL IAT, zero MSVC/MinGW/link.exe)
+ *          wasm32         (WASI Preview 1 command, or zero-import reactor)
  * ============================================================================ */
 
 #ifndef S2_H
@@ -111111,6 +112657,10 @@ typedef struct S2Buf {
 } S2Buf;
 
 /* ---- Preprocessor Structures --------------------------------------------- */
+
+/* The preprocessor puts this byte before a macro name that C99 6.10.3.4p2 does not
+ * expand again. The lexer skips the byte. */
+#define S2_PP_PAINT 1
 
 typedef struct S2Macro {
   char  *name;
@@ -111216,6 +112766,7 @@ struct S2Type {
   char    *tag;         /* STRUCT/UNION tag name */
   S2Field *fields;
   int      is_complete;
+  int      is_defining; /* 1 while the parser reads the { member list } */
   S2Param *params;
   int      nparams;
   int      is_vararg;
@@ -111501,6 +113052,7 @@ void  pp_process_string(const char *src, long len, const char *fname, S2Buf *out
 
 void  lex_reset(void);
 void  lex_all(const char *src, long len, const char *fname);
+s2_u64 s2_char_const(const char *s, long len, long *ip, int is_wide);
 s2_u64 s2_parse_double_bits(const char *s, long len);
 s2_u64 s2_double_to_float_bits(s2_u64 dbits);
 
@@ -111508,6 +113060,7 @@ s2_u64 s2_double_to_float_bits(s2_u64 dbits);
 
 void    type_init(void);
 void    type_reset_tables(void);
+void    type_reset_tu(void);
 S2Type *ty_new(int kind);
 S2Type *ty_ptr(S2Type *base);
 S2Type *ty_array(S2Type *base, long len);
@@ -111551,6 +113104,7 @@ void parse_translation_unit(void);
 
 /* ---- Reloc & Import Helpers (s2_main.c) ---------------------------------- */
 
+void s2_hide_tu_statics(void);
 void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend);
 long s2_ensure_extern_func(const char *name);
 long get_or_add_import(long gid);
@@ -111561,8 +113115,7 @@ void collect_imports(void);
 void emit_x64_all(void);
 void emit_arm64_all(void);
 void emit_wasm32_buf(S2Buf *out);
-void s2_load_wasi_rt(void);
-void s2_load_reactor_rt(void);
+void s2_load_wasm_rt(void);
 #ifdef S2_EMBEDDED
 int  s2_compile_wasm32_inproc(const char *src, long slen, int reactor, int long64,
                               const char **def_keys, const char **def_vals, int ndefs,
@@ -111580,15 +113133,19 @@ void write_wasm32(const char *out_path);
 #endif /* S2_H */
 
 /* ============================================================================
- * base/cc/stage2/s2_pp.c — Full C99 Preprocessor (Strict C89 Implementation)
+ * base/cc/stage2/s2_pp.c — C99 Preprocessor (Strict C89 Implementation)
  *
  * Supports:
  *   #include "file" / <file> (relative to current file & -I search paths)
  *   #define (object-like, function-like, variadic ... / __VA_ARGS__)
  *   # stringification, ## token pasting, Blue Paint hide sets
- *   #undef, #ifdef, #ifndef, #if, #elif, #else, #endif (full C99 #if exprs)
- *   #line, #error, #pragma pack(push, N) / #pragma pack(pop)
+ *   #undef, #ifdef, #ifndef, #if, #elif, #else, #endif
+ *     (#if with intmax_t / uintmax_t arithmetic, as C99 6.10.1p4 requires)
+ *   #error, #pragma pack(push, N) / #pragma pack(pop)
  *   __FILE__, __LINE__, __COUNTER__, predefined target macros
+ *
+ * Limits: a #line directive is ignored, and an expansion that has the `(` of a macro
+ * call must have its `)` too.
  * ============================================================================ */
 
 
@@ -111600,6 +113157,11 @@ static long     G_PP_COUNTER;
 /* Hide-set stack for C89/C99 Blue Paint recursion prevention */
 static char *G_HIDE[128];
 static int   G_NHIDE;
+
+/* The function-like macro whose name, without a `(`, ended the text of the last
+ * pp_expand_text(), or NULL. The name is at G_TAIL_POS in the output buffer. */
+static S2Macro *G_TAIL_MAC;
+static long     G_TAIL_POS;
 
 static int pp_is_id0(int c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
@@ -111669,6 +113231,7 @@ static void pp_define_raw(const char *name, const char *body, char **params, int
 }
 
 static int G_PP_DEPTH = 0;
+static int G_PP_IN_IF = 0; /* 1 while the text of an `#if` expands */
 
 void pp_init(void) {
   G_MACS = NULL;
@@ -111677,12 +113240,14 @@ void pp_init(void) {
   G_PP_COUNTER = 0;
   G_NHIDE = 0;
   G_PP_DEPTH = 0;
+  G_PP_IN_IF = 0;
 }
 
 void pp_reset_macros(void) {
   G_NMACS = 0;
   G_NHIDE = 0;
   G_PP_DEPTH = 0;
+  G_PP_IN_IF = 0;
 }
 
 void pp_define_cli(const char *arg) {
@@ -111755,48 +113320,64 @@ void pp_define_target_macros(void) {
   }
 }
 
-/* Strip backslash-newline splices and replace comments with single space */
-static char *pp_clean_source(const char *src, long len, long *out_len) {
-  S2Buf b;
+/* Give the source one form of line end. CRLF and a lone CR both become LF. A CR
+ * that is only deleted would join two tokens. */
+static const char *pp_unify_newlines(const char *src, long len, long *out_len) {
+  char *r;
   long i = 0;
+  long n = 0;
+  *out_len = len;
+  while (i < len && src[i] != '\r') i++;
+  if (i >= len) return src;
+  r = (char *)s2_alloc(len);
+  if (!r) {
+    *out_len = 0;
+    return src;
+  }
+  for (i = 0; i < len; i++) {
+    if (src[i] != '\r') {
+      r[n++] = src[i];
+      continue;
+    }
+    r[n++] = '\n';
+    if (i + 1 < len && src[i + 1] == '\n') i++;
+  }
+  *out_len = n;
+  return r;
+}
+
+/* End a line in `b`. `*held` counts the line ends that are inside the line (a
+ * splice, or a comment in a directive). They follow here as empty lines, so that
+ * each later line keeps its number. */
+static void pp_end_line(S2Buf *b, long *held) {
+  buf_b(b, '\n');
+  while (*held > 0) {
+    buf_b(b, '\n');
+    (*held)--;
+  }
+}
+
+/* Strip backslash-newline splices and replace comments with single space */
+static char *pp_clean_source(const char *raw, long raw_len, long *out_len) {
+  S2Buf b;
+  long len = 0;
+  const char *src = pp_unify_newlines(raw, raw_len, &len);
+  long i = 0;
+  long held = 0;
+  int at_start = 1; /* 1 while the line has only blanks and comments */
+  int in_dir = 0;   /* 1 in a line that starts with `#` */
   buf_init(&b);
   while (i < len) {
-    if (src[i] == '\\' && i + 1 < len && src[i + 1] == '\n') {
-      i += 2;
-      continue;
-    }
-    if (src[i] == '\\' && i + 2 < len && src[i + 1] == '\r' && src[i + 2] == '\n') {
-      i += 3;
-      continue;
-    }
-    if (src[i] == '"' || src[i] == '\'') {
-      char q = src[i];
-      buf_b(&b, q);
+    if (src[i] == '\n') {
+      pp_end_line(&b, &held);
+      at_start = 1;
+      in_dir = 0;
       i++;
-      while (i < len) {
-        if (src[i] == '\\' && i + 1 < len && src[i + 1] == '\n') {
-          i += 2;
-          continue;
-        }
-        if (src[i] == '\\' && i + 2 < len && src[i + 1] == '\r' && src[i + 2] == '\n') {
-          i += 3;
-          continue;
-        }
-        if (src[i] == '\\' && i + 1 < len) {
-          buf_b(&b, src[i]);
-          buf_b(&b, src[i + 1]);
-          i += 2;
-          continue;
-        }
-        if (src[i] == '\n') {
-          buf_b(&b, '\n');
-          i++;
-          break;
-        }
-        buf_b(&b, src[i]);
-        if (src[i] == q) { i++; break; }
-        i++;
-      }
+      continue;
+    }
+    if (src[i] == '\\' && i + 1 < len && src[i + 1] == '\n') {
+      held++;
+      i += 2;
       continue;
     }
     if (src[i] == '/' && i + 1 < len && src[i + 1] == '/') {
@@ -111804,7 +113385,7 @@ static char *pp_clean_source(const char *src, long len, long *out_len) {
       i += 2;
       while (i < len && src[i] != '\n') {
         if (src[i] == '\\' && i + 1 < len && src[i + 1] == '\n') {
-          buf_b(&b, '\n');
+          held++;
           i += 2;
           continue;
         }
@@ -111820,12 +113401,46 @@ static char *pp_clean_source(const char *src, long len, long *out_len) {
           i += 2;
           break;
         }
-        if (src[i] == '\n') buf_b(&b, '\n');
+        if (src[i] == '\n') {
+          /* A comment does not end a directive (C99 5.1.1.2, phases 3 and 4) */
+          if (in_dir) {
+            held++;
+          } else {
+            pp_end_line(&b, &held);
+            at_start = 1;
+          }
+        }
         i++;
       }
       continue;
     }
-    if (src[i] == '\r') { i++; continue; }
+    if (at_start && !pp_is_sp((unsigned char)src[i])) {
+      in_dir = (src[i] == '#');
+      at_start = 0;
+    }
+    if (src[i] == '"' || src[i] == '\'') {
+      char q = src[i];
+      buf_b(&b, q);
+      i++;
+      /* A line end stops a literal that has no closing quote */
+      while (i < len && src[i] != '\n') {
+        if (src[i] == '\\' && i + 1 < len && src[i + 1] == '\n') {
+          held++;
+          i += 2;
+          continue;
+        }
+        if (src[i] == '\\' && i + 1 < len) {
+          buf_b(&b, src[i]);
+          buf_b(&b, src[i + 1]);
+          i += 2;
+          continue;
+        }
+        buf_b(&b, src[i]);
+        if (src[i] == q) { i++; break; }
+        i++;
+      }
+      continue;
+    }
     buf_b(&b, src[i]);
     i++;
   }
@@ -111836,11 +113451,19 @@ static char *pp_clean_source(const char *src, long len, long *out_len) {
 
 static void pp_expand_text(const char *s, long len, const char *fname, long line, S2Buf *out);
 
+/* Copy `s` without the blanks at its ends. A line end is a blank too, and one in
+ * the middle becomes a space, so `STR(` with its argument on the next line gives
+ * the same string as a call on one line. */
 static char *pp_trim(const char *s, long len) {
-  long a = 0, e = len;
-  while (a < e && pp_is_sp((unsigned char)s[a])) a++;
-  while (e > a && pp_is_sp((unsigned char)s[e - 1])) e--;
-  return s2_strndup(s + a, e - a);
+  long a = 0, e = len, i;
+  char *r;
+  while (a < e && (pp_is_sp((unsigned char)s[a]) || s[a] == '\n')) a++;
+  while (e > a && (pp_is_sp((unsigned char)s[e - 1]) || s[e - 1] == '\n')) e--;
+  r = s2_strndup(s + a, e - a);
+  for (i = 0; r[i]; i++) {
+    if (r[i] == '\n') r[i] = ' ';
+  }
+  return r;
 }
 
 static void pp_stringify(const char *arg, S2Buf *out) {
@@ -111877,6 +113500,7 @@ static void pp_stringify(const char *arg, S2Buf *out) {
       p++;
       continue;
     }
+    if (*p == S2_PP_PAINT) { p++; continue; }
     if (pp_is_sp((unsigned char)*p) || *p == '\n') {
       if (!prev_sp) { buf_b(out, ' '); prev_sp = 1; }
       p++;
@@ -111892,12 +113516,19 @@ static void pp_stringify(const char *arg, S2Buf *out) {
   buf_b(out, '"');
 }
 
-static int pp_find_param(S2Macro *m, const char *name) {
+/* The argument for the parameter s[0..n-1] of `m`. An argument that the call does not
+ * give is empty. Returns NULL if the name is not a parameter. */
+static const char *pp_find_arg(S2Macro *m, char **args, int nargs, const char *s, long n) {
   int i;
   for (i = 0; i < m->nparams; i++) {
-    if (strcmp(m->params[i], name) == 0) return i;
+    if ((long)strlen(m->params[i]) == n && memcmp(m->params[i], s, (size_t)n) == 0) {
+      return (i < nargs) ? args[i] : "";
+    }
   }
-  return -1;
+  if (m->is_vararg && n == 11 && memcmp(s, "__VA_ARGS__", 11) == 0) {
+    return (i < nargs) ? args[i] : "";
+  }
+  return NULL;
 }
 
 static long pp_skip_number(const char *s, long len, long i) {
@@ -111914,75 +113545,76 @@ static long pp_skip_number(const char *s, long len, long i) {
   return i;
 }
 
+/* Position after the name that starts at `pos` */
+static long pp_skip_name(const char *s, long len, long pos) {
+  while (pos < len && pp_is_id((unsigned char)s[pos])) pos++;
+  return pos;
+}
+
+/* Position of the first character from `pos` on that is not a blank or a line end */
+static long pp_skip_blank(const char *s, long len, long pos) {
+  while (pos < len && (pp_is_sp((unsigned char)s[pos]) || s[pos] == '\n')) pos++;
+  return pos;
+}
+
+/* Append an operand of `##`. The result of `##` is a new name, so the operand loses
+ * its S2_PP_PAINT marks. */
+static void pp_paste_arg(S2Buf *b, const char *arg) {
+  for (; *arg; arg++) {
+    if (*arg != S2_PP_PAINT) buf_b(b, *arg);
+  }
+}
+
+/* Write the expansion of `m` with the arguments `args`. A macro without parameters
+ * has no arguments, but `##` works in its body too (C99 6.10.3.3). */
 static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname, long line, S2Buf *out) {
   S2Buf raw;
   const char *p = m->body;
   long blen = (long)strlen(m->body);
   long i = 0;
+  long left = 0; /* start of the last token in `raw`, the left operand of a `##` */
   if (G_HAD_ERR) return;
   buf_init(&raw);
 
   while (i < blen && !G_HAD_ERR) {
-    /* Handle stringification # param */
-    if (p[i] == '#' && (i + 1 >= blen || p[i + 1] != '#')) {
-      long j = i + 1;
-      while (j < blen && pp_is_sp((unsigned char)p[j])) j++;
-      if (j < blen && pp_is_id0((unsigned char)p[j])) {
-        long k = j;
-        char *id;
-        int pidx;
-        while (k < blen && pp_is_id((unsigned char)p[k])) k++;
-        id = s2_strndup(p + j, k - j);
-        if (m->is_vararg && strcmp(id, "__VA_ARGS__") == 0) {
-          const char *va = (nargs > m->nparams) ? args[m->nparams] : "";
-          pp_stringify(va, &raw);
-          i = k;
-          continue;
-        }
-        pidx = pp_find_param(m, id);
-        if (pidx >= 0) {
-          pp_stringify(pidx < nargs ? args[pidx] : "", &raw);
-          i = k;
-          continue;
-        }
-      }
+    if (pp_is_sp((unsigned char)p[i])) {
+      buf_b(&raw, p[i]);
+      i++;
+      continue;
     }
     /* Handle ## token paste */
     if (p[i] == '#' && i + 1 < blen && p[i + 1] == '#') {
-      long j = i + 2;
-      /* Trim trailing whitespace from raw */
-      while (raw.len > 0 && pp_is_sp(raw.d[raw.len - 1])) raw.len--;
-      while (j < blen && pp_is_sp((unsigned char)p[j])) j++;
-      /* GNU comma-elision for , ## __VA_ARGS__ */
-      if (m->is_vararg && j + 11 <= blen && memcmp(p + j, "__VA_ARGS__", 11) == 0 &&
-          (j + 11 == blen || !pp_is_id((unsigned char)p[j + 11]))) {
-        const char *va = (nargs > m->nparams) ? args[m->nparams] : "";
-        if (!va[0] && raw.len > 0 && raw.d[raw.len - 1] == ',') {
-          raw.len--;
-        } else {
-          buf_s(&raw, va);
-        }
-        i = j + 11;
-        continue;
-      }
-      if (j < blen && pp_is_id0((unsigned char)p[j])) {
-        long k = j;
-        char *id;
-        int pidx;
-        while (k < blen && pp_is_id((unsigned char)p[k])) k++;
-        id = s2_strndup(p + j, k - j);
-        pidx = pp_find_param(m, id);
-        if (pidx >= 0) {
-          buf_s(&raw, pidx < nargs ? args[pidx] : "");
-          i = k;
-          continue;
-        }
+      long j = pp_skip_blank(p, blen, i + 2);
+      long k = pp_skip_name(p, blen, j);
+      const char *arg = pp_find_arg(m, args, nargs, p + j, k - j);
+      int is_va = (m->is_vararg && k - j == 11 && memcmp(p + j, "__VA_ARGS__", 11) == 0);
+      /* Trim the blanks after the left operand. If it is an empty argument, the blanks
+       * before it must stay. */
+      while (raw.len > left && pp_is_sp(raw.d[raw.len - 1])) raw.len--;
+      if (!arg) {
         buf_n(&raw, p + j, k - j);
+      } else if (is_va && raw.len > 0 && raw.d[raw.len - 1] == ',') {
+        /* GNU `, ## __VA_ARGS__` makes no new name. It drops the comma if there are
+         * no arguments. */
+        if (arg[0]) buf_s(&raw, arg);
+        else raw.len--;
+      } else {
+        pp_paste_arg(&raw, arg);
+      }
+      i = k;
+      continue;
+    }
+    left = raw.len;
+    /* Handle stringification # param */
+    if (p[i] == '#') {
+      long j = pp_skip_blank(p, blen, i + 1);
+      long k = pp_skip_name(p, blen, j);
+      const char *arg = pp_find_arg(m, args, nargs, p + j, k - j);
+      if (arg) {
+        pp_stringify(arg, &raw);
         i = k;
         continue;
       }
-      i = j;
-      continue;
     }
     /* Skip strings/chars verbatim */
     if (p[i] == '"' || p[i] == '\'') {
@@ -112007,32 +113639,12 @@ static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname
     }
     /* Identifier: check parameter substitution */
     if (pp_is_id0((unsigned char)p[i])) {
-      long j = i;
-      char *id;
-      int pidx;
-      int next_is_paste = 0;
-      long k;
-      while (j < blen && pp_is_id((unsigned char)p[j])) j++;
-      k = j;
-      while (k < blen && pp_is_sp((unsigned char)p[k])) k++;
-      if (k + 1 < blen && p[k] == '#' && p[k + 1] == '#') next_is_paste = 1;
-      id = s2_strndup(p + i, j - i);
-      if (m->is_vararg && strcmp(id, "__VA_ARGS__") == 0) {
-        const char *va = (nargs > m->nparams) ? args[m->nparams] : "";
-        if (next_is_paste) buf_s(&raw, va);
-        else pp_expand_text(va, (long)strlen(va), fname, line, &raw);
-        i = j;
-        continue;
-      }
-      pidx = pp_find_param(m, id);
-      if (pidx >= 0) {
-        const char *av = (pidx < nargs) ? args[pidx] : "";
-        if (next_is_paste) buf_s(&raw, av);
-        else pp_expand_text(av, (long)strlen(av), fname, line, &raw);
-        i = j;
-        continue;
-      }
-      buf_n(&raw, p + i, j - i);
+      long j = pp_skip_name(p, blen, i);
+      long k = pp_skip_blank(p, blen, j);
+      const char *arg = pp_find_arg(m, args, nargs, p + i, j - i);
+      if (!arg) buf_n(&raw, p + i, j - i);
+      else if (k + 1 < blen && p[k] == '#' && p[k + 1] == '#') pp_paste_arg(&raw, arg);
+      else pp_expand_text(arg, (long)strlen(arg), fname, line, &raw);
       i = j;
       continue;
     }
@@ -112049,10 +113661,117 @@ static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname
   G_HIDE[G_NHIDE++] = m->name;
   pp_expand_text((const char *)raw.d, raw.len, fname, line, out);
   G_NHIDE--;
+  s2_free(raw.d);
+}
+
+/* Read the arguments of a call of `m`. `pos` is after the `(`. Returns the position
+ * after the `)`, or -1 if the text ends before it. */
+static long pp_read_args(S2Macro *m, const char *s, long len, long pos, char **args, int *nargs) {
+  int n = 0;
+  int depth = 1;
+  long astart = pos;
+  while (pos < len) {
+    char c = s[pos++];
+    if (c == '"' || c == '\'') {
+      while (pos < len && s[pos] != c) {
+        if (s[pos] == '\\' && pos + 1 < len) pos++;
+        pos++;
+      }
+      if (pos < len) pos++;
+      continue;
+    }
+    if (c == '(') depth++;
+    else if (c == ')') depth--;
+    /* The commas in the text for `...` belong to __VA_ARGS__ */
+    if (depth == 0 || (depth == 1 && c == ',' && !(m->is_vararg && n >= m->nparams))) {
+      if (n < 128) args[n++] = pp_trim(s + astart, pos - 1 - astart);
+      astart = pos;
+    }
+    if (depth == 0) {
+      /* `F()` has no argument if `F` has no parameters */
+      if (m->nparams == 0 && !m->is_vararg && n == 1 && args[0][0] == '\0') n = 0;
+      *nargs = n;
+      return pos;
+    }
+  }
+  return -1;
+}
+
+/* C99 6.10.3.4p1 scans an expansion together with the text after it. So if the name of
+ * a function-like macro ends an expansion, a `(` at s[pos] makes a call. This function
+ * takes the name out of `out` and returns its macro, or returns NULL if there is no
+ * such call. At the end of `s`, the text around `s` can still have the `(`. */
+static S2Macro *pp_tail_call(S2Buf *out, const char *s, long len, long pos) {
+  S2Macro *m = G_TAIL_MAC;
+  pos = pp_skip_blank(s, len, pos);
+  if (!m || pos >= len || G_HAD_ERR) return NULL;
+  G_TAIL_MAC = NULL;
+  if (s[pos] != '(') return NULL;
+  out->len = G_TAIL_POS;
+  return m;
+}
+
+/* Expand the macro `m`, whose name ends at s[pos], into `out`. Returns the position
+ * after the name, and after the arguments if it is a call. */
+static long pp_expand_macro(S2Macro *m, const char *s, long len, long pos,
+                            const char *fname, long line, S2Buf *out) {
+  while (m) {
+    char *args[128];
+    int nargs = 0;
+    if (m->nparams >= 0) {
+      long k = pp_skip_blank(s, len, pos);
+      if (k >= len || s[k] != '(') {
+        /* Not a call here. See pp_tail_call() for a name at the end of the text. */
+        G_TAIL_MAC = (k >= len) ? m : NULL;
+        G_TAIL_POS = out->len;
+        buf_s(out, m->name);
+        break;
+      }
+      pos = pp_read_args(m, s, len, k + 1, args, &nargs);
+      if (pos < 0) {
+        /* A rescan of the rest for each open `F(` would take quadratic time */
+        G_ERR_FILE = (char *)fname;
+        G_ERR_LINE = line;
+        s2_die2("unterminated macro invocation: ", m->name);
+        return len;
+      }
+    }
+    buf_b(out, ' ');
+    pp_subst_macro(m, args, nargs, fname, line, out);
+    buf_b(out, ' ');
+    m = pp_tail_call(out, s, len, pos);
+  }
+  return pos;
+}
+
+/* Write the value of `defined NAME` or `defined(NAME)`, where `defined` ends at
+ * s[pos]. Returns the position after the operand. */
+static long pp_expand_defined(const char *s, long len, long pos, const char *fname, long line, S2Buf *out) {
+  int has_paren;
+  long end;
+  char *id;
+  pos = pp_skip_blank(s, len, pos);
+  has_paren = (pos < len && s[pos] == '(');
+  if (has_paren) pos = pp_skip_blank(s, len, pos + 1);
+  if (pos < len && s[pos] == S2_PP_PAINT) pos++;
+  if (pos >= len || !pp_is_id0((unsigned char)s[pos])) {
+    s2_die_at(fname, line, "`defined` needs a macro name");
+    return len;
+  }
+  end = pp_skip_name(s, len, pos);
+  id = s2_strndup(s + pos, end - pos);
+  buf_b(out, pp_find_macro(id) ? '1' : '0');
+  s2_free(id);
+  if (has_paren) {
+    end = pp_skip_blank(s, len, end);
+    if (end < len && s[end] == ')') end++;
+  }
+  return end;
 }
 
 static void pp_expand_text(const char *s, long len, const char *fname, long line, S2Buf *out) {
   long i = 0;
+  G_TAIL_MAC = NULL;
   if (G_HAD_ERR) return;
   if (++G_PP_DEPTH > 128) {
     G_PP_DEPTH--;
@@ -112085,166 +113804,71 @@ static void pp_expand_text(const char *s, long len, const char *fname, long line
       i = j;
       continue;
     }
-    if (pp_is_id0((unsigned char)s[i])) {
-      long j = i;
-      char *id;
-      S2Macro *m;
-      while (j < len && pp_is_id((unsigned char)s[j])) j++;
-      id = s2_strndup(s + i, j - i);
-      if (strcmp(id, "__LINE__") == 0) {
-        char num[32];
-        snprintf(num, sizeof(num), "%ld", line);
-        buf_s(out, num);
-        i = j;
-        continue;
-      }
-      if (strcmp(id, "__FILE__") == 0) {
-        pp_stringify(fname ? fname : "<input>", out);
-        i = j;
-        continue;
-      }
-      if (strcmp(id, "__COUNTER__") == 0) {
-        char num[32];
-        snprintf(num, sizeof(num), "%ld", G_PP_COUNTER++);
-        buf_s(out, num);
-        i = j;
-        continue;
-      }
-      m = (!pp_is_hidden(id)) ? pp_find_macro(id) : NULL;
-      if (m && m->nparams < 0) {
-        /* Object-like macro */
-        if (G_NHIDE >= 128) {
-          s2_die_at(fname, line, "macro expansion nesting too deep");
-          break;
-        }
-        G_HIDE[G_NHIDE++] = m->name;
-        buf_b(out, ' ');
-        pp_expand_text(m->body, (long)strlen(m->body), fname, line, out);
-        buf_b(out, ' ');
-        G_NHIDE--;
-        i = j;
-        continue;
-      }
-      if (m && m->nparams >= 0) {
-        /* Check for '(' following optional whitespace/newlines */
-        long k = j;
-        while (k < len && (pp_is_sp((unsigned char)s[k]) || s[k] == '\n')) k++;
-        if (k < len && s[k] == '(') {
-          char *args[128];
-          int nargs = 0;
-          int depth = 1;
-          long astart = k + 1;
-          long p2 = k + 1;
-          int closed = 0;
-          while (p2 < len && depth > 0) {
-            if (s[p2] == '"' || s[p2] == '\'') {
-              char q = s[p2++];
-              while (p2 < len) {
-                if (s[p2] == '\\' && p2 + 1 < len) { p2 += 2; continue; }
-                if (s[p2] == q) { p2++; break; }
-                p2++;
-              }
-              continue;
-            }
-            if (s[p2] == '(') { depth++; p2++; continue; }
-            if (s[p2] == ')') {
-              depth--;
-              if (depth == 0) {
-                if (nargs > 0 || p2 > astart || m->nparams > 0 || m->is_vararg) {
-                  char *tr = pp_trim(s + astart, p2 - astart);
-                  if (nargs < 128) args[nargs++] = tr;
-                }
-                p2++;
-                closed = 1;
-                break;
-              }
-              p2++;
-              continue;
-            }
-            if (s[p2] == ',' && depth == 1) {
-              if (m->is_vararg && nargs >= m->nparams) {
-                /* Keep remaining commas inside __VA_ARGS__ */
-                p2++;
-                continue;
-              }
-              if (nargs < 128) args[nargs++] = pp_trim(s + astart, p2 - astart);
-              p2++;
-              astart = p2;
-              continue;
-            }
-            p2++;
-          }
-          if (closed) {
-            /* If 0-arg call F() on 0-param macro, drop empty single arg */
-            if (m->nparams == 0 && !m->is_vararg && nargs == 1 && args[0][0] == '\0') {
-              nargs = 0;
-            }
-            buf_b(out, ' ');
-            pp_subst_macro(m, args, nargs, fname, line, out);
-            buf_b(out, ' ');
-            i = p2;
-            continue;
-          }
-        }
-      }
+    if (s[i] == S2_PP_PAINT) {
+      long j = pp_skip_name(s, len, i + 1);
       buf_n(out, s + i, j - i);
       i = j;
       continue;
     }
+    if (pp_is_id0((unsigned char)s[i])) {
+      long j = pp_skip_name(s, len, i);
+      char *id = s2_strndup(s + i, j - i);
+      S2Macro *m = pp_find_macro(id);
+      char num[32];
+      if (strcmp(id, "__LINE__") == 0) {
+        snprintf(num, sizeof(num), "%ld", line);
+        buf_s(out, num);
+      } else if (strcmp(id, "__FILE__") == 0) {
+        pp_stringify(fname ? fname : "<input>", out);
+      } else if (strcmp(id, "__COUNTER__") == 0) {
+        snprintf(num, sizeof(num), "%ld", G_PP_COUNTER++);
+        buf_s(out, num);
+      } else if (G_PP_IN_IF && strcmp(id, "defined") == 0) {
+        j = pp_expand_defined(s, len, j, fname, line, out);
+      } else if (!m) {
+        buf_n(out, s + i, j - i);
+      } else if (pp_is_hidden(id)) {
+        buf_b(out, S2_PP_PAINT);
+        buf_n(out, s + i, j - i);
+      } else {
+        j = pp_expand_macro(m, s, len, j, fname, line, out);
+      }
+      s2_free(id);
+      /* The expansion has no line ends. Write those of the call here, so that each
+       * later line keeps its number. */
+      for (; i < j; i++) {
+        if (s[i] == '\n') { buf_b(out, '\n'); line++; }
+      }
+      continue;
+    }
+    if (s[i] == '\n') line++;
     buf_b(out, s[i]);
     i++;
   }
   G_PP_DEPTH--;
 }
 
-/* ---- Preprocessor #if Expression Evaluator ------------------------------- */
+/* ---- Preprocessor #if Expression Evaluator --------------------------------
+ * Each operand has the type intmax_t or uintmax_t (C99 6.10.1p4). `is_u` is 1
+ * when the last value that a pe_*() function returned is unsigned. */
 
 typedef struct PpEval {
   const char *s;
   long        len;
   long        pos;
+  int         is_u;
+  int         dead;  /* > 0 inside an operand that C does not evaluate */
 } PpEval;
 
 static void pe_skip(PpEval *e) {
-  while (e->pos < e->len && pp_is_sp((unsigned char)e->s[e->pos])) e->pos++;
+  while (e->pos < e->len && (pp_is_sp((unsigned char)e->s[e->pos]) || e->s[e->pos] == S2_PP_PAINT)) e->pos++;
 }
 
 static s2_i64 pe_expr(PpEval *e);
 
-static s2_i64 pe_parse_char(PpEval *e) {
-  s2_i64 v = 0;
-  e->pos++; /* skip '\'' */
-  if (e->pos < e->len && e->s[e->pos] == '\\') {
-    e->pos++;
-    if (e->pos < e->len) {
-      char c = e->s[e->pos++];
-      if (c == 'n') v = 10;
-      else if (c == 't') v = 9;
-      else if (c == 'r') v = 13;
-      else if (c == '0') v = 0;
-      else if (c == '\\') v = '\\';
-      else if (c == '\'') v = '\'';
-      else if (c == '"') v = '"';
-      else if (c == 'x') {
-        while (e->pos < e->len) {
-          char h = e->s[e->pos];
-          if (h >= '0' && h <= '9') { v = v * 16 + (h - '0'); e->pos++; }
-          else if (h >= 'a' && h <= 'f') { v = v * 16 + (h - 'a' + 10); e->pos++; }
-          else if (h >= 'A' && h <= 'F') { v = v * 16 + (h - 'A' + 10); e->pos++; }
-          else break;
-        }
-      } else v = (unsigned char)c;
-    }
-  } else if (e->pos < e->len) {
-    v = (unsigned char)e->s[e->pos++];
-  }
-  while (e->pos < e->len && e->s[e->pos] != '\'') e->pos++;
-  if (e->pos < e->len) e->pos++;
-  return v;
-}
-
 static s2_i64 pe_primary(PpEval *e) {
   pe_skip(e);
+  e->is_u = 0;
   if (e->pos >= e->len) return 0;
   if (e->s[e->pos] == '(') {
     s2_i64 v;
@@ -112254,7 +113878,11 @@ static s2_i64 pe_primary(PpEval *e) {
     if (e->pos < e->len && e->s[e->pos] == ')') e->pos++;
     return v;
   }
-  if (e->s[e->pos] == '\'') return pe_parse_char(e);
+  if (e->s[e->pos] == '\'') return (s2_i64)s2_char_const(e->s, e->len, &e->pos, 0);
+  if (e->s[e->pos] == 'L' && e->pos + 1 < e->len && e->s[e->pos + 1] == '\'') {
+    e->pos++;
+    return (s2_i64)s2_char_const(e->s, e->len, &e->pos, 1);
+  }
   if (e->s[e->pos] >= '0' && e->s[e->pos] <= '9') {
     s2_u64 v = 0;
     if (e->s[e->pos] == '0' && e->pos + 1 < e->len && (e->s[e->pos + 1] == 'x' || e->s[e->pos + 1] == 'X')) {
@@ -112277,8 +113905,10 @@ static s2_i64 pe_primary(PpEval *e) {
       }
     }
     while (e->pos < e->len && (e->s[e->pos] == 'u' || e->s[e->pos] == 'U' || e->s[e->pos] == 'l' || e->s[e->pos] == 'L')) {
+      if (e->s[e->pos] == 'u' || e->s[e->pos] == 'U') e->is_u = 1;
       e->pos++;
     }
+    if (v > S2_U64_C(0x7FFFFFFFUL, 0xFFFFFFFFUL)) e->is_u = 1;
     return (s2_i64)v;
   }
   if (pp_is_id0((unsigned char)e->s[e->pos])) {
@@ -112293,136 +113923,112 @@ static s2_i64 pe_primary(PpEval *e) {
 
 static s2_i64 pe_unary(PpEval *e) {
   s2_i64 r;
+  int c;
   if (G_HAD_ERR) return 0;
   if (++G_PP_DEPTH > 128) { G_PP_DEPTH--; s2_die("#if expression nesting too deep"); return 0; }
   pe_skip(e);
-  if (e->pos < e->len) {
-    char c = e->s[e->pos];
-    if (c == '+') { e->pos++; r = pe_unary(e); G_PP_DEPTH--; return r; }
-    if (c == '-') { e->pos++; r = -pe_unary(e); G_PP_DEPTH--; return r; }
-    if (c == '!') { e->pos++; r = !pe_unary(e); G_PP_DEPTH--; return r; }
-    if (c == '~') { e->pos++; r = ~pe_unary(e); G_PP_DEPTH--; return r; }
+  c = (e->pos < e->len) ? e->s[e->pos] : 0;
+  if (c == '+' || c == '-' || c == '~' || c == '!') {
+    e->pos++;
+    r = pe_unary(e);
+    if (c == '-') r = (s2_i64)((s2_u64)0 - (s2_u64)r);
+    else if (c == '~') r = (s2_i64)(~(s2_u64)r);
+    else if (c == '!') { r = (r == 0); e->is_u = 0; }
+  } else {
+    r = pe_primary(e);
   }
-  r = pe_primary(e);
   G_PP_DEPTH--;
   return r;
 }
 
-static s2_i64 pe_mul(PpEval *e) {
+/* Look at the binary operator at the cursor. `op` gets its S2TK_* code or its
+ * character, and `n` gets its length. The result is its precedence, or 0 when
+ * there is no operator. */
+static int pe_peek_op(PpEval *e, int *op, int *n) {
+  int c, d;
+  pe_skip(e);
+  if (e->pos >= e->len) return 0;
+  c = e->s[e->pos];
+  d = (e->pos + 1 < e->len) ? e->s[e->pos + 1] : 0;
+  *op = c;
+  *n = 1;
+  if (c == '*' || c == '/' || c == '%') return 10;
+  if (c == '+' || c == '-') return 9;
+  if ((c == '<' || c == '>') && d != c && d != '=') return 7;
+  if (c == '&' && d != '&') return 5;
+  if (c == '^') return 4;
+  if (c == '|' && d != '|') return 3;
+  *n = 2;
+  if (c == '<' && d == '<') { *op = S2TK_SHL; return 8; }
+  if (c == '>' && d == '>') { *op = S2TK_SHR; return 8; }
+  if (c == '<') { *op = S2TK_LE; return 7; }
+  if (c == '>') { *op = S2TK_GE; return 7; }
+  if (c == '=' && d == '=') { *op = S2TK_EQ; return 6; }
+  if (c == '!' && d == '=') { *op = S2TK_NE; return 6; }
+  if (c == '&') { *op = S2TK_AND; return 2; }
+  if (c == '|') { *op = S2TK_OR; return 1; }
+  return 0;
+}
+
+/* Compute `l op r`. `lu` is 1 when `l` is unsigned, and `e->is_u` is 1 when `r`
+ * is unsigned. If one operand is unsigned, the operation is unsigned. */
+static s2_i64 pe_apply(PpEval *e, int op, s2_i64 l, int lu, s2_i64 r) {
+  s2_u64 a = (s2_u64)l;
+  s2_u64 b = (s2_u64)r;
+  int is_u = lu || e->is_u;
+
+  if (op == S2TK_SHL || op == S2TK_SHR) {
+    /* The result has the type of the left operand. C does not define a count
+     * below 0 or above 63. Here such a count moves all the bits out. */
+    e->is_u = lu;
+    if (r < 0 || r > 63) return (op == S2TK_SHR && !lu && l < 0) ? (s2_i64)-1 : (s2_i64)0;
+    if (op == S2TK_SHL) return (s2_i64)(a << (int)r);
+    return lu ? (s2_i64)(a >> (int)r) : (l >> (int)r);
+  }
+
+  e->is_u = 0;
+  if (op == S2TK_OR) return (l != 0 || r != 0);
+  if (op == S2TK_AND) return (l != 0 && r != 0);
+  if (op == S2TK_EQ) return (a == b);
+  if (op == S2TK_NE) return (a != b);
+  if (op == '<') return is_u ? (a < b) : (l < r);
+  if (op == '>') return is_u ? (a > b) : (l > r);
+  if (op == S2TK_LE) return is_u ? (a <= b) : (l <= r);
+  if (op == S2TK_GE) return is_u ? (a >= b) : (l >= r);
+
+  e->is_u = is_u;
+  if (op == '+') return (s2_i64)(a + b);
+  if (op == '-') return (s2_i64)(a - b);
+  if (op == '*') return (s2_i64)(a * b);
+  if (op == '&') return (s2_i64)(a & b);
+  if (op == '^') return (s2_i64)(a ^ b);
+  if (op == '|') return (s2_i64)(a | b);
+  if (r == 0) {
+    if (e->dead == 0) s2_die("division by zero in #if");
+    return 0;
+  }
+  if (is_u) return (op == '/') ? (s2_i64)(a / b) : (s2_i64)(a % b);
+  if (r == -1) return (op == '/') ? (s2_i64)((s2_u64)0 - a) : (s2_i64)0;
+  return (op == '/') ? (l / r) : (l % r);
+}
+
+/* Read operands and operators with a precedence of `min` or more */
+static s2_i64 pe_binary(PpEval *e, int min) {
   s2_i64 l = pe_unary(e);
   for (;;) {
-    pe_skip(e);
-    if (e->pos < e->len && e->s[e->pos] == '*') { e->pos++; l = l * pe_unary(e); }
-    else if (e->pos < e->len && e->s[e->pos] == '/') {
-      s2_i64 r; e->pos++; r = pe_unary(e);
-      if (!r) l = 0;
-      else if (r == -1) l = (s2_i64)((s2_u64)0 - (s2_u64)l);
-      else l = l / r;
-    } else if (e->pos < e->len && e->s[e->pos] == '%') {
-      s2_i64 r; e->pos++; r = pe_unary(e);
-      if (!r || r == -1) l = 0;
-      else l = l % r;
-    } else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_add(PpEval *e) {
-  s2_i64 l = pe_mul(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos < e->len && e->s[e->pos] == '+') { e->pos++; l = l + pe_mul(e); }
-    else if (e->pos < e->len && e->s[e->pos] == '-') { e->pos++; l = l - pe_mul(e); }
-    else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_shift(PpEval *e) {
-  s2_i64 l = pe_add(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos + 1 < e->len && e->s[e->pos] == '<' && e->s[e->pos + 1] == '<') { e->pos += 2; l = (s2_i64)((s2_u64)l << (int)pe_add(e)); }
-    else if (e->pos + 1 < e->len && e->s[e->pos] == '>' && e->s[e->pos + 1] == '>') { e->pos += 2; l = l >> (int)pe_add(e); }
-    else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_rel(PpEval *e) {
-  s2_i64 l = pe_shift(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos + 1 < e->len && e->s[e->pos] == '<' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l <= pe_shift(e)); }
-    else if (e->pos + 1 < e->len && e->s[e->pos] == '>' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l >= pe_shift(e)); }
-    else if (e->pos < e->len && e->s[e->pos] == '<' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '<')) { e->pos++; l = (l < pe_shift(e)); }
-    else if (e->pos < e->len && e->s[e->pos] == '>' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '>')) { e->pos++; l = (l > pe_shift(e)); }
-    else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_eq(PpEval *e) {
-  s2_i64 l = pe_rel(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos + 1 < e->len && e->s[e->pos] == '=' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l == pe_rel(e)); }
-    else if (e->pos + 1 < e->len && e->s[e->pos] == '!' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l != pe_rel(e)); }
-    else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_band(PpEval *e) {
-  s2_i64 l = pe_eq(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos < e->len && e->s[e->pos] == '&' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '&')) {
-      e->pos++; l = l & pe_eq(e);
-    } else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_bxor(PpEval *e) {
-  s2_i64 l = pe_band(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos < e->len && e->s[e->pos] == '^') { e->pos++; l = l ^ pe_band(e); }
-    else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_bor(PpEval *e) {
-  s2_i64 l = pe_bxor(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos < e->len && e->s[e->pos] == '|' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '|')) {
-      e->pos++; l = l | pe_bxor(e);
-    } else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_land(PpEval *e) {
-  s2_i64 l = pe_bor(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos + 1 < e->len && e->s[e->pos] == '&' && e->s[e->pos + 1] == '&') {
-      s2_i64 r; e->pos += 2; r = pe_bor(e); l = (l && r);
-    } else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_lor(PpEval *e) {
-  s2_i64 l = pe_land(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos + 1 < e->len && e->s[e->pos] == '|' && e->s[e->pos + 1] == '|') {
-      s2_i64 r; e->pos += 2; r = pe_land(e); l = (l || r);
-    } else break;
+    int op = 0;
+    int n = 0;
+    int lu = e->is_u;
+    int skip;
+    s2_i64 r;
+    int prec = pe_peek_op(e, &op, &n);
+    if (prec == 0 || prec < min) break;
+    e->pos += n;
+    skip = (op == S2TK_AND && l == 0) || (op == S2TK_OR && l != 0);
+    e->dead += skip;
+    r = pe_binary(e, prec + 1);
+    e->dead -= skip;
+    l = pe_apply(e, op, l, lu, r);
   }
   return l;
 }
@@ -112431,63 +114037,43 @@ static s2_i64 pe_expr(PpEval *e) {
   s2_i64 c;
   if (G_HAD_ERR) return 0;
   if (++G_PP_DEPTH > 128) { G_PP_DEPTH--; s2_die("#if expression nesting too deep"); return 0; }
-  c = pe_lor(e);
+  c = pe_binary(e, 1);
   pe_skip(e);
   if (e->pos < e->len && e->s[e->pos] == '?') {
+    int skip = (c == 0);
+    int tu;
     s2_i64 t, f;
     e->pos++;
+    e->dead += skip;
     t = pe_expr(e);
+    e->dead -= skip;
+    tu = e->is_u;
     pe_skip(e);
     if (e->pos < e->len && e->s[e->pos] == ':') e->pos++;
+    e->dead += !skip;
     f = pe_expr(e);
-    G_PP_DEPTH--;
-    return c ? t : f;
+    e->dead -= !skip;
+    e->is_u = tu || e->is_u;
+    c = skip ? f : t;
   }
   G_PP_DEPTH--;
   return c;
 }
 
 static s2_i64 pp_eval_if(const char *expr, long len, const char *fname, long line) {
-  /* First resolve defined(X) / defined X BEFORE macro expansion */
-  S2Buf pre, exp;
+  S2Buf exp;
   PpEval ev;
-  long i = 0;
-  buf_init(&pre);
-  while (i < len) {
-    if (pp_is_id0((unsigned char)expr[i])) {
-      long j = i;
-      while (j < len && pp_is_id((unsigned char)expr[j])) j++;
-      if (j - i == 7 && memcmp(expr + i, "defined", 7) == 0) {
-        long k = j;
-        int parens = 0;
-        long ns, ne;
-        char *nm;
-        while (k < len && pp_is_sp((unsigned char)expr[k])) k++;
-        if (k < len && expr[k] == '(') { parens = 1; k++; while (k < len && pp_is_sp((unsigned char)expr[k])) k++; }
-        ns = k;
-        while (k < len && pp_is_id((unsigned char)expr[k])) k++;
-        ne = k;
-        nm = s2_strndup(expr + ns, ne - ns);
-        if (parens) {
-          while (k < len && pp_is_sp((unsigned char)expr[k])) k++;
-          if (k < len && expr[k] == ')') k++;
-        }
-        buf_b(&pre, pp_find_macro(nm) ? '1' : '0');
-        i = k;
-        continue;
-      }
-      buf_n(&pre, expr + i, j - i);
-      i = j;
-      continue;
-    }
-    buf_b(&pre, expr[i]);
-    i++;
-  }
   buf_init(&exp);
-  pp_expand_text((const char *)pre.d, pre.len, fname, line, &exp);
+  G_PP_IN_IF = 1; /* the operand of `defined` must not expand */
+  pp_expand_text(expr, len, fname, line, &exp);
+  G_PP_IN_IF = 0;
   ev.s = (const char *)exp.d;
   ev.len = exp.len;
   ev.pos = 0;
+  ev.is_u = 0;
+  ev.dead = 0;
+  G_ERR_FILE = (char *)fname;
+  G_ERR_LINE = line;
   return pe_expr(&ev);
 }
 
@@ -112534,10 +114120,25 @@ static char *pp_resolve_include(const char *inc, int is_angle, const char *cur_f
 }
 #endif
 
+/* Position of a `(` that can complete a macro call, or -1. C99 permits a line end
+ * between the name of the macro and the `(`. The name, or a call that gives the name,
+ * is then at the end of `chunk`, and the next line starts at clean[pos]. */
+static long pp_next_paren(S2Buf *chunk, const char *clean, long clen, long pos) {
+  long end = chunk->len;
+  while (end > 0 && pp_is_sp(chunk->d[end - 1])) end--;
+  if (end == 0 || !(pp_is_id(chunk->d[end - 1]) || chunk->d[end - 1] == ')')) return -1;
+  pos = pp_skip_blank(clean, clen, pos);
+  return (pos < clen && clean[pos] == '(') ? pos : -1;
+}
+
+/* The name can have any length. A marker that is cut off has no line end, and the
+ * lexer would then skip the first line of the source. */
 static void pp_emit_line_marker(S2Buf *out, const char *fname, long line) {
-  char buf[1200];
-  snprintf(buf, sizeof(buf), "\n#line %ld \"%s\"\n", line, fname ? fname : "<input>");
-  buf_s(out, buf);
+  char head[40];
+  snprintf(head, sizeof(head), "\n#line %ld \"", line);
+  buf_s(out, head);
+  buf_s(out, fname ? fname : "<input>");
+  buf_s(out, "\"\n");
 }
 
 void pp_process_string(const char *src, long len, const char *fname, S2Buf *out) {
@@ -112658,6 +114259,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
           char **params = (char **)s2_alloc(64 * (long)sizeof(char *));
           int np = 0;
           int is_va = 0;
+          if (!params) return;
           p++; /* skip '(' */
           while (p < lend) {
             while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;
@@ -112672,7 +114274,8 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
             if (pp_is_id0((unsigned char)clean[p])) {
               long ps = p;
               while (p < lend && pp_is_id((unsigned char)clean[p])) p++;
-              if (np < 64) params[np++] = s2_strndup(clean + ps, p - ps);
+              if (np >= 64) { s2_die_at(fname, line, "too many macro parameters (max 64)"); return; }
+              params[np++] = s2_strndup(clean + ps, p - ps);
               while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;
               if (p < lend && clean[p] == ',') p++;
             } else {
@@ -112730,7 +114333,8 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
           pp_process_string(bh, (long)strlen(bh), inc_name, out);
           G_INC_DEPTH--;
           if (G_HAD_ERR) return;
-          pp_emit_line_marker(out, fname, line + 1);
+          /* The line end after the marker moves the lexer to the next line */
+          pp_emit_line_marker(out, fname, line);
         }
 #else
         full_path = pp_resolve_include(inc_name, is_angle, fname);
@@ -112742,7 +114346,8 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         G_INC_DEPTH++;
         pp_process_file(full_path, out);
         G_INC_DEPTH--;
-        pp_emit_line_marker(out, fname, line + 1);
+        /* The line end after the marker moves the lexer to the next line */
+        pp_emit_line_marker(out, fname, line);
 #endif
       } else if (strcmp(dir, "pragma") == 0) {
         /* Forward #pragma pack(...) cleanly to lexer/parser via special marker */
@@ -112773,6 +114378,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
     {
       S2Buf chunk;
       long start_line = line;
+      long call_at = -1; /* a `(` on a later line that can complete a macro call */
       int par = 0;
       long ci = 0;
       int in_s = 0;
@@ -112788,11 +114394,13 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
             ci++; continue;
           }
           if (ch == '"' || ch == '\'') { in_s = 1; qc = ch; ci++; continue; }
+          /* A `)` whose `(` is before this chunk must not hide a later open `(` */
           if (ch == '(') par++;
-          else if (ch == ')') par--;
+          else if (ch == ')' && par > 0) par--;
           ci++;
         }
-        if (par > 0 && pos < clen && !G_HAD_ERR) {
+        if (par == 0 && pos > call_at) call_at = pp_next_paren(&chunk, clean, clen, pos);
+        if ((par > 0 || pos <= call_at) && pos < clen && !G_HAD_ERR) {
           /* Check next line is not a # directive */
           long np = pos;
           while (np < clen && pp_is_sp((unsigned char)clean[np])) np++;
@@ -112810,6 +114418,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         }
       }
       pp_expand_text((const char *)chunk.d, chunk.len, fname, start_line, out);
+      s2_free(chunk.d);
       buf_b(out, '\n');
       line++;
     }
@@ -112832,52 +114441,151 @@ void pp_process_file(const char *path, S2Buf *out) {
  * ============================================================================ */
 
 
-/* Software IEEE-754 double parser (exact, zero libm dependency for Stage-1!) */
-static double s2_pow10(int exp) {
-  double r = 1.0;
-  double b = 10.0;
-  int neg = 0;
-  if (exp < 0) { neg = 1; exp = -exp; }
-  while (exp > 0) {
-    if (exp & 1) r = r * b;
-    b = b * b;
-    exp >>= 1;
+/* ---- Exact Decimal to IEEE-754 Double Conversion --------------------------
+ * A literal is M * 10^e10. This code keeps the numerator and the denominator as
+ * big integers, so the result is the nearest double (ties to even). It uses no
+ * host floating point, so each host and each bootstrap stage gets equal bits. */
+
+/* 800 digits of M and 10^1126 need less than 3800 bits */
+#define S2_BIG_LIMBS  128
+#define S2_BIG_DIGITS 800
+
+typedef struct S2Big {
+  unsigned int w[S2_BIG_LIMBS]; /* little-endian 32-bit limbs, no leading zero limb */
+  int n;
+} S2Big;
+
+/* b = b * m + a */
+static void s2_big_mul_add(S2Big *b, unsigned int m, unsigned int a) {
+  s2_u64 c = (s2_u64)a;
+  int i;
+  for (i = 0; i < b->n; i++) {
+    c += (s2_u64)b->w[i] * (s2_u64)m;
+    b->w[i] = (unsigned int)(c & (s2_u64)0xFFFFFFFFUL);
+    c >>= 32;
   }
-  return neg ? (1.0 / r) : r;
+  if (c != 0 && b->n < S2_BIG_LIMBS) b->w[b->n++] = (unsigned int)c;
+}
+
+static void s2_big_pow10(S2Big *b, long e) {
+  while (e >= 9) { s2_big_mul_add(b, 1000000000U, 0U); e -= 9; }
+  while (e > 0)  { s2_big_mul_add(b, 10U, 0U); e--; }
+}
+
+static void s2_big_shl(S2Big *b, long s) {
+  while (s > 0) {
+    int k = (s > 16) ? 16 : (int)s;
+    s2_big_mul_add(b, 1U << k, 0U);
+    s -= k;
+  }
+}
+
+static long s2_big_bits(const S2Big *b) {
+  unsigned int top;
+  long n;
+  if (b->n <= 0) return 0;
+  top = b->w[b->n - 1];
+  n = (long)(b->n - 1) * 32;
+  while (top) { n++; top >>= 1; }
+  return n;
+}
+
+static int s2_big_cmp(const S2Big *a, const S2Big *b) {
+  int i;
+  if (a->n != b->n) return (a->n < b->n) ? -1 : 1;
+  for (i = a->n - 1; i >= 0; i--) {
+    if (a->w[i] != b->w[i]) return (a->w[i] < b->w[i]) ? -1 : 1;
+  }
+  return 0;
+}
+
+/* a = a - b, for a >= b */
+static void s2_big_sub(S2Big *a, const S2Big *b) {
+  s2_u64 borrow = 0;
+  int i;
+  for (i = 0; i < a->n; i++) {
+    s2_u64 x = (s2_u64)a->w[i];
+    s2_u64 y = borrow;
+    if (i < b->n) y += (s2_u64)b->w[i];
+    borrow = (x < y) ? (s2_u64)1 : (s2_u64)0;
+    a->w[i] = (unsigned int)((x - y) & (s2_u64)0xFFFFFFFFUL);
+  }
+  while (a->n > 0 && a->w[a->n - 1] == 0) a->n--;
 }
 
 s2_u64 s2_parse_double_bits(const char *s, long len) {
-  double val = 0.0;
-  double frac = 0.1;
-  int exp = 0;
+  S2Big num, den;
+  s2_u64 q = 0;
+  long i, e2;
+  long nd = 0;      /* significant digits in `num` */
+  long e10 = 0;
+  long ex = 0;
+  int seen_dot = 0;
   int eneg = 0;
-  long i = 0;
-  union { double d; s2_u64 u; } u;
-  while (i < len && s[i] >= '0' && s[i] <= '9') {
-    val = val * 10.0 + (double)(s[i] - '0');
-    i++;
-  }
-  if (i < len && s[i] == '.') {
-    i++;
-    while (i < len && s[i] >= '0' && s[i] <= '9') {
-      val = val + (double)(s[i] - '0') * frac;
-      frac = frac * 0.1;
-      i++;
+  int half = 0;     /* first bit below the result */
+  int sticky = 0;   /* 1 if a lower bit is not zero */
+
+  memset(&num, 0, sizeof(num));
+  memset(&den, 0, sizeof(den));
+  den.n = 1;
+  den.w[0] = 1U;
+  for (i = 0; i < len; i++) {
+    int c = s[i];
+    if (c == '.' && !seen_dot) { seen_dot = 1; continue; }
+    if (c < '0' || c > '9') break;
+    if (seen_dot) e10--;
+    if (c == '0' && num.n == 0) continue;
+    if (nd < S2_BIG_DIGITS) {
+      s2_big_mul_add(&num, 10U, (unsigned int)(c - '0'));
+      nd++;
+    } else {
+      if (c != '0') sticky = 1;
+      e10++;
     }
   }
   if (i < len && (s[i] == 'e' || s[i] == 'E')) {
     i++;
-    if (i < len && s[i] == '-') { eneg = 1; i++; }
-    else if (i < len && s[i] == '+') { i++; }
+    if (i < len && (s[i] == '-' || s[i] == '+')) { eneg = (s[i] == '-'); i++; }
     while (i < len && s[i] >= '0' && s[i] <= '9') {
-      exp = exp * 10 + (s[i] - '0');
+      if (ex < 100000L) ex = ex * 10 + (long)(s[i] - '0');
       i++;
     }
-    if (eneg) exp = -exp;
-    val = val * s2_pow10(exp);
+    if (eneg) e10 -= ex;
+    else e10 += ex;
   }
-  u.d = val;
-  return u.u;
+  if (num.n == 0) return (s2_u64)0;
+  /* 10^(nd+e10-1) <= value < 10^(nd+e10) */
+  if (nd + e10 > 310) return S2_U64_C(0x7FF00000UL, 0UL);
+  if (nd + e10 < -326) return (s2_u64)0;
+  if (e10 >= 0) s2_big_pow10(&num, e10);
+  else s2_big_pow10(&den, -e10);
+
+  /* Scale by 2^-e2 so that the integer quotient `q` has 55 or 56 bits. A value
+   * near or below the subnormal range gets fewer bits. */
+  e2 = s2_big_bits(&num) - s2_big_bits(&den) - 55;
+  if (e2 < -1076) e2 = -1076;
+  if (e2 > 0) s2_big_shl(&den, e2);
+  else s2_big_shl(&num, -e2);
+  s2_big_shl(&den, 55);
+  for (i = 0; i < 56; i++) {
+    q <<= 1;
+    if (s2_big_cmp(&num, &den) >= 0) { s2_big_sub(&num, &den); q |= (s2_u64)1; }
+    s2_big_shl(&num, 1);
+  }
+  if (num.n > 0) sticky = 1;
+
+  /* Keep 53 bits (fewer for a subnormal), then round to nearest even */
+  while (q >= S2_U64_C(0x00200000UL, 0UL) || e2 < -1074) {
+    if (half) sticky = 1;
+    half = (int)(q & (s2_u64)1);
+    q >>= 1;
+    e2++;
+  }
+  if (half && (sticky || (q & (s2_u64)1) != 0)) q += (s2_u64)1;
+  if (q >= S2_U64_C(0x00200000UL, 0UL)) { q >>= 1; e2++; }
+  if (q < S2_U64_C(0x00100000UL, 0UL)) return q;
+  if (e2 + 1075 >= 2047) return S2_U64_C(0x7FF00000UL, 0UL);
+  return ((s2_u64)(e2 + 1075) << 52) | (q & S2_U64_C(0x000FFFFFUL, 0xFFFFFFFFUL));
 }
 
 s2_u64 s2_double_to_float_bits(s2_u64 dbits) {
@@ -113006,13 +114714,13 @@ static int lex_esc(const char *s, long len, long *ip) {
     int v = 0;
     while (i < len) {
       char h = s[i];
-      if (h >= '0' && h <= '9') { v = v * 16 + (h - '0'); i++; }
-      else if (h >= 'a' && h <= 'f') { v = v * 16 + (h - 'a' + 10); i++; }
-      else if (h >= 'A' && h <= 'F') { v = v * 16 + (h - 'A' + 10); i++; }
+      if (h >= '0' && h <= '9') { v = (v * 16 + (h - '0')) & 255; i++; }
+      else if (h >= 'a' && h <= 'f') { v = (v * 16 + (h - 'a' + 10)) & 255; i++; }
+      else if (h >= 'A' && h <= 'F') { v = (v * 16 + (h - 'A' + 10)) & 255; i++; }
       else break;
     }
     *ip = i;
-    return v & 255;
+    return v;
   }
   if (c >= '0' && c <= '7') {
     int v = c - '0';
@@ -113026,6 +114734,40 @@ static int lex_esc(const char *s, long len, long *ip) {
   }
   *ip = i;
   return (unsigned char)c;
+}
+
+/* Decode the character constant whose opening quote is at s[*ip]. 'x' has the
+ * value of a signed `char` converted to `int` (C99 6.4.4.4). A wide constant
+ * keeps the byte value. `#if` and the lexer both use this function, so a constant
+ * has the same value in both places. */
+s2_u64 s2_char_const(const char *s, long len, long *ip, int is_wide) {
+  s2_u64 v = 0;
+  long nch = 0;
+  long i = *ip + 1;
+  while (i < len && s[i] != '\'') {
+    int ch;
+    if (s[i] == '\\') { i++; ch = lex_esc(s, len, &i); }
+    else { ch = (unsigned char)s[i++]; }
+    v = (v << 8) | (s2_u64)(unsigned char)ch;
+    nch++;
+  }
+  if (i < len) i++;
+  *ip = i;
+  if (nch != 1) return (s2_u64)(s2_i64)(int)(unsigned int)(v & (s2_u64)0xFFFFFFFFUL);
+  if (is_wide) return v;
+  return (s2_u64)(s2_i64)(signed char)(v & (s2_u64)255);
+}
+
+/* Read decimal digits. The result stops at 999999999. */
+static long lex_dec(const char *s, long end, long *ip) {
+  long i = *ip;
+  long v = 0;
+  while (i < end && s[i] >= '0' && s[i] <= '9') {
+    if (v < 100000000L) v = v * 10 + (long)(s[i] - '0');
+    i++;
+  }
+  *ip = i;
+  return v;
 }
 
 static int lex_is_id0(int c) {
@@ -113047,7 +114789,7 @@ void lex_all(const char *src, long len, const char *fname) {
 
   while (i < len) {
     unsigned char c = (unsigned char)src[i];
-    if (c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v') { i++; continue; }
+    if (c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v' || c == S2_PP_PAINT) { i++; continue; }
     if (c == '\n') { line++; i++; continue; }
 
     /* Handle #line markers and #pragma pack(...) */
@@ -113058,9 +114800,9 @@ void lex_all(const char *src, long len, const char *fname) {
       while (ls < le && (src[ls] == ' ' || src[ls] == '\t')) ls++;
       if (le - ls >= 4 && memcmp(src + ls, "line", 4) == 0 && (ls + 4 == le || src[ls + 4] == ' ')) {
         long p = ls + 4;
-        long nl = 0;
+        long nl;
         while (p < le && (src[p] == ' ' || src[p] == '\t')) p++;
-        while (p < le && src[p] >= '0' && src[p] <= '9') { nl = nl * 10 + (src[p++] - '0'); }
+        nl = lex_dec(src, le, &p);
         while (p < le && (src[p] == ' ' || src[p] == '\t')) p++;
         if (p < le && src[p] == '"') {
           long qs = ++p;
@@ -113085,22 +114827,23 @@ void lex_all(const char *src, long len, const char *fname) {
             p++;
             while (p < le && (src[p] == ' ' || src[p] == '\t')) p++;
             if (le - p >= 4 && memcmp(src + p, "push", 4) == 0) {
-              long pv = 0;
+              long pv;
               p += 4;
               while (p < le && (src[p] == ' ' || src[p] == '\t' || src[p] == ',')) p++;
-              while (p < le && src[p] >= '0' && src[p] <= '9') { pv = pv * 10 + (src[p++] - '0'); }
+              pv = lex_dec(src, le, &p);
               tok_push('#', "push", 4, (s2_u64)pv, (s2_u64)0, cur_file, line);
             } else if (le - p >= 3 && memcmp(src + p, "pop", 3) == 0) {
               tok_push('#', "pop", 3, (s2_u64)0, (s2_u64)0, cur_file, line);
-            } else if (p < le && src[p] >= '0' && src[p] <= '9') {
-              long pv = 0;
-              while (p < le && src[p] >= '0' && src[p] <= '9') { pv = pv * 10 + (src[p++] - '0'); }
-              tok_push('#', "set", 3, (s2_u64)pv, (s2_u64)0, cur_file, line);
             } else {
-              tok_push('#', "set", 3, (s2_u64)0, (s2_u64)0, cur_file, line);
+              /* `#pragma pack()` has no digits and restores the default */
+              long pv = lex_dec(src, le, &p);
+              tok_push('#', "set", 3, (s2_u64)pv, (s2_u64)0, cur_file, line);
             }
           }
         }
+      } else {
+        s2_die_at(cur_file, line, "stray '#' in the source");
+        break;
       }
       i = (le < len) ? le + 1 : le;
       line++;
@@ -113141,17 +114884,9 @@ void lex_all(const char *src, long len, const char *fname) {
 
     /* Char literal */
     if (c == '\'') {
-      s2_u64 v = 0;
-      long sline = line;
-      i++;
-      while (i < len && src[i] != '\'') {
-        int ch;
-        if (src[i] == '\\') { i++; ch = lex_esc(src, len, &i); }
-        else { ch = (unsigned char)src[i++]; }
-        v = (v << 8) | (s2_u64)(unsigned char)ch;
-      }
-      if (i < len && src[i] == '\'') i++;
-      tok_push(S2TK_INT, NULL, 0, v, (s2_u64)0, cur_file, sline);
+      int is_wide = (i > 0 && src[i - 1] == 'L');
+      s2_u64 v = s2_char_const(src, len, &i, is_wide);
+      tok_push(S2TK_INT, NULL, 0, v, (s2_u64)0, cur_file, line);
       continue;
     }
 
@@ -113335,6 +115070,13 @@ void type_reset_tables(void) {
   G_LOCS  = NULL; G_NLOCS  = 0; G_CLOCS  = 0;
 }
 
+/* Forget the typedefs, enumerators and tags of the previous translation unit.
+ * Globals stay, because all units link into one image. */
+void type_reset_tu(void) {
+  G_SCOPE = 0;
+  G_NTDEFS = 0; G_NENUMS = 0; G_NTAGS = 0; G_NLOCS = 0;
+}
+
 void type_init(void) {
   G_SCOPE = 0;
   G_NTDEFS = 0; G_NENUMS = 0; G_NTAGS = 0; G_NLOCS = 0;
@@ -113444,18 +115186,15 @@ int ty_is_agg(S2Type *t) {
   return t->kind == TY_STRUCT || t->kind == TY_UNION;
 }
 
+/* ty_array() stores the total size and the element alignment, so a long chain of
+ * array typedefs needs no recursion here. An incomplete array has size 0. */
 long ty_size(S2Type *t) {
   if (!t) return 0;
-  if (t->kind == TY_ARRAY) {
-    if (t->arr_len < 0) return 0;
-    return t->arr_len * ty_size(t->base);
-  }
   return t->size;
 }
 
 long ty_align(S2Type *t) {
   if (!t) return 1;
-  if (t->kind == TY_ARRAY) return ty_align(t->base);
   return t->align > 0 ? t->align : 1;
 }
 
@@ -113479,9 +115218,16 @@ S2Type *ty_usual_arith(S2Type *a, S2Type *b) {
   return S2T_INT;
 }
 
-S2Field *ty_find_field(S2Type *t, const char *name, long *out_off) {
+/* One anonymous member type can occur twice at each level, so a plain recursive
+ * lookup takes 2^N steps for N levels. `visits` counts each struct searched. */
+static S2Field *ty_find_field_in(S2Type *t, const char *name, long *out_off, int depth, int *visits) {
   S2Field *f;
-  if (!t || !ty_is_agg(t)) return NULL;
+  if (!t || !ty_is_agg(t) || G_HAD_ERR) return NULL;
+  *visits = *visits + 1;
+  if (*visits > 4096 || depth > 160) {
+    s2_die("struct nesting/lookup limit exceeded");
+    return NULL;
+  }
   for (f = t->fields; f; f = f->next) {
     if (f->name && strcmp(f->name, name) == 0) {
       if (out_off) *out_off = f->off;
@@ -113489,7 +115235,7 @@ S2Field *ty_find_field(S2Type *t, const char *name, long *out_off) {
     }
     if ((!f->name || !f->name[0]) && ty_is_agg(f->type)) {
       long sub_off = 0;
-      S2Field *sub = ty_find_field(f->type, name, &sub_off);
+      S2Field *sub = ty_find_field_in(f->type, name, &sub_off, depth + 1, visits);
       if (sub) {
         if (out_off) *out_off = f->off + sub_off;
         return sub;
@@ -113497,6 +115243,11 @@ S2Field *ty_find_field(S2Type *t, const char *name, long *out_off) {
     }
   }
   return NULL;
+}
+
+S2Field *ty_find_field(S2Type *t, const char *name, long *out_off) {
+  int visits = 0;
+  return ty_find_field_in(t, name, out_off, 0, &visits);
 }
 
 /* ---- Scoped Symbol Tables ------------------------------------------------ */
@@ -113560,9 +115311,13 @@ void add_enum_val(const char *name, s2_i64 v) {
   G_NENUMS++;
 }
 
+/* The newest enumerator `name`. A variable in the same scope or in an inner scope
+ * hides it. The table is in scope order, so the search stops at that scope. */
 int find_enum_val(const char *name, s2_i64 *out_v) {
   long i;
-  for (i = G_NENUMS - 1; i >= 0; i--) {
+  S2Local *loc = find_local(name);
+  int loc_sc = loc ? loc->scope : -1;
+  for (i = G_NENUMS - 1; i >= 0 && G_ENUMS[i].scope > loc_sc; i--) {
     if (strcmp(G_ENUMS[i].name, name) == 0) {
       if (out_v) *out_v = G_ENUMS[i].val;
       return 1;
@@ -113634,10 +115389,22 @@ void reset_locals(void) { G_NLOCS = 0; }
 
 long find_global(const char *name) {
   long i;
+  if (!name || !name[0]) return -1; /* s2_hide_tu_statics() gives hidden names no text */
   for (i = G_NGLOBS - 1; i >= 0; i--) {
     if (strcmp(G_GLOBS[i].name, name) == 0) return i;
   }
   return -1;
+}
+
+/* 1 if declaration type `n` replaces the known type `o` of the same global. A
+ * known array length and a known prototype always stay. Between two equal shapes
+ * the later one wins, because its translation unit can complete a struct that is
+ * incomplete in `o`. The built-in runtime (`G_WEAK_DEFS`) only fills gaps. */
+static int ty_refines(S2Type *o, S2Type *n) {
+  if (o->kind != n->kind) return 0;
+  if (o->kind == TY_ARRAY && (o->arr_len < 0) != (n->arr_len < 0)) return o->arr_len < 0;
+  if (o->kind == TY_FUNC && (o->nparams < 0) != (n->nparams < 0)) return o->nparams < 0;
+  return !G_WEAK_DEFS && o->size == n->size;
 }
 
 long add_global(const char *name, S2Type *t, int is_static, int is_extern) {
@@ -113645,14 +115412,7 @@ long add_global(const char *name, S2Type *t, int is_static, int is_extern) {
   S2Global *g;
   if (idx >= 0) {
     g = &G_GLOBS[idx];
-    /* Upgrade incomplete array or unprototyped function type when refined */
-    if (t) {
-      if (g->type->kind == TY_ARRAY && g->type->arr_len < 0 && t->kind == TY_ARRAY && t->arr_len >= 0) {
-        g->type = t;
-      } else if (g->type->kind == TY_FUNC && t->kind == TY_FUNC) {
-        if (g->type->nparams < 0 && t->nparams >= 0) g->type = t;
-      }
-    }
+    if (t && g->type && ty_refines(g->type, t)) g->type = t;
     if (is_static) g->is_static = 1;
     if (!is_extern) g->is_extern = 0;
     return idx;
@@ -113704,10 +115464,11 @@ long intern_str(const char *s, long slen) {
 /* ============================================================================
  * base/cc/stage2/s2_parse.c — Target-Independent C99 Parser -> Stack IR
  *
- * Parses full C99 (mixed declarations, for-init declarations, compound
+ * Parses a C99 subset (mixed declarations, for-init declarations, compound
  * literals, designated field & index initializers, structs/unions/bitfields/
  * #pragma pack, enums, switch, do/while, goto/labels, local static vars,
  * function pointers, variadics, float/double) and emits 28-opcode Stack IR.
+ * It refuses structs by value and variable-length arrays.
  * ============================================================================ */
 
 
@@ -113717,7 +115478,11 @@ static S2Func *CUR_FN = NULL;
 static long    CUR_FRAME = 0;
 static long    G_STATIC_SEQ = 0;
 static int     G_PARSE_DEPTH = 0;
+static int     G_INIT_PROBE = 0;
 #define S2_MAX_PARSE_DEPTH 160
+#define S2_MAX_INIT_PROBE  4
+#define S2_MAX_FRAME       0x20000000L
+#define S2_MAX_AGG_SIZE    268435456L
 
 typedef struct S2Ctrl {
   int     is_switch;
@@ -113749,6 +115514,7 @@ void parse_reset(void) {
   CUR_FRAME = 0;
   G_STATIC_SEQ = 0;
   G_PARSE_DEPTH = 0;
+  G_INIT_PROBE = 0;
   G_NCTRL = 0;
   G_NGLBLS = 0;
 }
@@ -113857,6 +115623,10 @@ static void ir_lbl(int l) { ir_emit(IR_LABEL, l, 0, 0); }
 static long alloc_local_slot(long sz, long al) {
   if (al < 1) al = 1;
   if (sz < 1) sz = 1;
+  if (CUR_FRAME > S2_MAX_FRAME - sz - al) {
+    s2_die("function stack frame is too large");
+    return -CUR_FRAME;
+  }
   CUR_FRAME += sz;
   if (al > 1) {
     long rem = CUR_FRAME % al;
@@ -113928,7 +115698,7 @@ static void    parse_stmt(void);
 static void    parse_compound(int push_scope);
 static void    parse_local_init(S2Type *t, long base_off);
 static void    parse_global_init(S2Type *t, long base_off);
-static long    count_array_init_len(S2Type *elem_ty);
+static S2Type *complete_array_type(S2Type *t, int is_static);
 static S2Type *parse_struct_or_union(int is_union);
 
 static int is_type_start_tok(S2Tok *t) {
@@ -113952,53 +115722,109 @@ static int is_type_start(void) {
 
 /* ---- Constant Expression Evaluator --------------------------------------- */
 
-static s2_i64 ce_cond(void);
+/* Value of an integer constant expression and its C99 type. The integer
+ * promotions leave four types, which are `int`, `unsigned int` and the two
+ * 64-bit types. */
+typedef struct S2ConstVal {
+  s2_i64 v;      /* sign-extended if signed, zero-extended if unsigned */
+  int    is_u;   /* 1 for an unsigned type */
+  int    is_32;  /* 1 for a 32-bit type */
+  int    is_f;   /* 1 after a cast to `float` or `double`, as in `(float)640` */
+} S2ConstVal;
 
-static s2_i64 ce_primary(void) {
-  s2_i64 v;
+static void ce_cond(S2ConstVal *out);
+static void ce_unary(S2ConstVal *out);
+
+static void ce_set(S2ConstVal *r, s2_u64 v, int is_u, int is_32) {
+  if (is_32) {
+    v &= (s2_u64)0xFFFFFFFFUL;
+    if (!is_u && v > (s2_u64)0x7FFFFFFFUL) v |= S2_U64_C(0xFFFFFFFFUL, 0UL);
+  }
+  r->v = (s2_i64)v;
+  r->is_u = is_u;
+  r->is_32 = is_32;
+  r->is_f = 0;
+}
+
+static void ce_need_int(const S2ConstVal *r) {
+  if (r->is_f) s2_die("floating-point arithmetic in a constant expression is not supported");
+}
+
+/* C99 gives each enumerator the type `int`. A value that does not fit takes
+ * `unsigned int` or a 64-bit type, as in GCC. */
+static S2Type *enum_val_type(s2_i64 v) {
+  if (v >= -(s2_i64)2147483647L - 1 && v <= (s2_i64)2147483647L) return S2T_INT;
+  if (v >= 0 && v <= (s2_i64)0xFFFFFFFFUL) return S2T_UINT;
+  return S2T_LONG;
+}
+
+/* Read an expression for its type only, as `sizeof` does, and drop its code.
+ * `is_full` is 1 for an assignment expression and 0 for a unary expression. */
+static S2Type *parse_for_type(int is_full) {
+  S2Func *save_fn = CUR_FN;
+  long save_ops = CUR_FN ? CUR_FN->nops : 0;
+  long save_ro = G_RODATA.len;
+  long save_fr = CUR_FRAME;
+  S2Func dummy;
+  S2Type *t;
+  int lv = 0;
+  S2Field *bf = NULL;
+  memset(&dummy, 0, sizeof(dummy));
+  if (!CUR_FN) CUR_FN = &dummy;
+  t = is_full ? parse_assign() : parse_unary(&lv, &bf);
+  CUR_FN = save_fn;
+  if (CUR_FN) CUR_FN->nops = save_ops;
+  G_RODATA.len = save_ro;
+  CUR_FRAME = save_fr;
+  s2_free(dummy.ops);
+  return t;
+}
+
+/* Read the operand after the `sizeof` keyword and return its size */
+static long parse_sizeof(void) {
+  S2Type *t = NULL;
+  if (tk() == '(') {
+    long save = G_POS;
+    adv();
+    if (is_type_start()) {
+      t = parse_type_name();
+      expect(')', "expected ')' after sizeof(type)");
+      if (tk() == '{') t = NULL; /* compound literal */
+    }
+    if (!t) G_POS = save;
+  }
+  if (!t) t = parse_for_type(0);
+  if (t->kind == TY_VOID) return 1; /* as in GNU C */
+  if (!t->is_complete) { s2_die("sizeof needs a complete type"); return 0; }
+  return ty_size(t);
+}
+
+static void ce_primary(S2ConstVal *out) {
+  int sz_32 = (s2_ptr_size() == 4);
+  int k;
+  ce_set(out, (s2_u64)0, 0, 1);
   handle_pragmas();
   sync_err_loc();
-  if (consume('(')) {
-    v = ce_cond();
-    expect(')', "expected ')' in constant expression");
-    return v;
-  }
-  if (tk() == S2TK_INT || tk() == S2TK_UINT || tk() == S2TK_LONG || tk() == S2TK_ULONG) {
-    v = (s2_i64)adv()->ival;
-    return v;
-  }
-  if (tk() == S2KW_SIZEOF) {
+  k = tk();
+  if (k == '(') {
     adv();
-    if (tk() == '(') {
-      long save = G_POS;
-      adv();
-      if (is_type_start()) {
-        S2Type *t = parse_type_name();
-        expect(')', "expected ')' after sizeof(type)");
-        return (s2_i64)ty_size(t);
-      }
-      G_POS = save;
-    }
-    /* sizeof(expr) inside constant expression */
-    {
-      long save_ops = CUR_FN ? CUR_FN->nops : 0;
-      long save_ro = G_RODATA.len;
-      S2Func *save_fn = CUR_FN;
-      S2Func dummy;
-      S2Type *t;
-      int lv = 0;
-      S2Field *bf = NULL;
-      if (!CUR_FN) { memset(&dummy, 0, sizeof(dummy)); CUR_FN = &dummy; }
-      t = parse_expr_lval(&lv, &bf);
-      CUR_FN = save_fn;
-      if (CUR_FN) CUR_FN->nops = save_ops;
-      G_RODATA.len = save_ro;
-      return (s2_i64)ty_size(t);
-    }
+    ce_cond(out);
+    expect(')', "expected ')' in constant expression");
+    return;
   }
-  if (tk() == S2KW_OFFSETOF) {
+  if (k == S2TK_INT || k == S2TK_UINT || k == S2TK_LONG || k == S2TK_ULONG) {
+    s2_u64 v = adv()->ival;
+    ce_set(out, v, k == S2TK_UINT || k == S2TK_ULONG, k == S2TK_INT || k == S2TK_UINT);
+    return;
+  }
+  if (k == S2KW_SIZEOF) {
+    adv();
+    ce_set(out, (s2_u64)parse_sizeof(), 1, sz_32);
+    return;
+  }
+  if (k == S2KW_OFFSETOF) {
     S2Type *st;
-    s2_i64 off = 0;
+    s2_u64 off = 0;
     adv();
     expect('(', "expected '(' after offsetof");
     st = parse_type_name();
@@ -114007,151 +115833,241 @@ static s2_i64 ce_primary(void) {
       S2Tok *ft;
       long foff = 0;
       S2Field *f;
-      if (tk() != S2TK_IDENT) { s2_die("expected field name in offsetof"); return 0; }
+      if (tk() != S2TK_IDENT) { s2_die("expected field name in offsetof"); return; }
       ft = adv();
       f = ty_find_field(st, ft->sval, &foff);
-      if (!f) { s2_die2("offsetof: unknown field ", ft->sval); return 0; }
-      off += (s2_i64)foff;
+      if (!f) { s2_die2("offsetof: unknown field ", ft->sval); return; }
+      if (f->bit_w > 0) { s2_die2("offsetof: field is a bitfield: ", ft->sval); return; }
+      off += (s2_u64)foff;
       st = f->type;
       while (consume('[')) {
         s2_i64 idx = parse_const_expr();
         expect(']', "expected ']' in offsetof");
-        if (st->kind == TY_ARRAY) { off += idx * (s2_i64)ty_size(st->base); st = st->base; }
+        if (st->kind != TY_ARRAY) { s2_die("offsetof: subscript of a field that is not an array"); return; }
+        off += (s2_u64)idx * (s2_u64)ty_size(st->base);
+        st = st->base;
       }
       if (!consume('.')) break;
     }
     expect(')', "expected ')' in offsetof");
-    return off;
+    ce_set(out, off, 1, sz_32);
+    return;
   }
-  if (tk() == S2TK_IDENT) {
+  if (k == S2TK_IDENT) {
     S2Tok *t = adv();
-    if (find_enum_val(t->sval, &v)) return v;
-    s2_die2("non-constant identifier in constant expression: ", t->sval);
+    s2_i64 ev = 0;
+    if (find_enum_val(t->sval, &ev)) {
+      S2Type *et = enum_val_type(ev);
+      ce_set(out, (s2_u64)ev, et == S2T_UINT, et != S2T_LONG);
+    } else {
+      s2_die2("non-constant identifier in constant expression: ", t->sval);
+    }
+    return;
   }
   s2_die("expected constant expression");
-  return 0;
 }
 
-static s2_i64 ce_unary(void);
+static void ce_cast(S2ConstVal *r, S2Type *t) {
+  int k = t->kind;
+  if (k == TY_FLOAT || k == TY_DOUBLE) { r->is_f = 1; return; }
+  if (k == TY_BOOL) ce_set(r, r->v ? (s2_u64)1 : (s2_u64)0, 0, 1);
+  else if (k == TY_CHAR) ce_set(r, (s2_u64)(s2_i64)(signed char)r->v, 0, 1);
+  else if (k == TY_UCHAR) ce_set(r, (s2_u64)r->v & (s2_u64)255, 0, 1);
+  else if (k == TY_SHORT) ce_set(r, (s2_u64)(s2_i64)(short)r->v, 0, 1);
+  else if (k == TY_USHORT) ce_set(r, (s2_u64)r->v & (s2_u64)65535UL, 0, 1);
+  else if (k == TY_INT || k == TY_UINT) ce_set(r, (s2_u64)r->v, k == TY_UINT, 1);
+  else if (k == TY_LONG || k == TY_ULONG) ce_set(r, (s2_u64)r->v, k == TY_ULONG, 0);
+  else if (k == TY_PTR) ce_set(r, (s2_u64)r->v, 1, s2_ptr_size() == 4);
+  else s2_die("cast to a non-scalar type in a constant expression");
+}
 
-static s2_i64 ce_unary_inner(void) {
+static void ce_unary_inner(S2ConstVal *out) {
   handle_pragmas();
-  if (consume('+')) return ce_unary();
-  if (consume('-')) return -ce_unary();
-  if (consume('~')) return ~ce_unary();
-  if (consume('!')) return !ce_unary();
+  if (consume('+')) { ce_unary(out); return; }
+  if (consume('-')) {
+    ce_unary(out);
+    if (out->is_f) {
+      if (out->is_u && out->v < 0) ce_need_int(out);
+      ce_set(out, (s2_u64)0 - (s2_u64)out->v, 0, 0);
+      out->is_f = 1;
+    } else {
+      ce_set(out, (s2_u64)0 - (s2_u64)out->v, out->is_u, out->is_32);
+    }
+    return;
+  }
+  if (consume('~')) {
+    ce_unary(out);
+    ce_need_int(out);
+    ce_set(out, ~(s2_u64)out->v, out->is_u, out->is_32);
+    return;
+  }
+  if (consume('!')) {
+    ce_unary(out);
+    ce_set(out, out->v ? (s2_u64)0 : (s2_u64)1, 0, 1);
+    return;
+  }
   if (tk() == '(') {
     long save = G_POS;
     adv();
     if (is_type_start()) {
       S2Type *t = parse_type_name();
       if (consume(')')) {
-        s2_i64 v = ce_unary();
-        if (t->kind == TY_BOOL) return v ? 1 : 0;
-        if (t->kind == TY_CHAR) return (signed char)v;
-        if (t->kind == TY_UCHAR) return (unsigned char)v;
-        if (t->kind == TY_SHORT) return (short)v;
-        if (t->kind == TY_USHORT) return (unsigned short)v;
-        if (t->kind == TY_INT) return (int)v;
-        if (t->kind == TY_UINT) return (s2_i64)(unsigned int)v;
-        if (t->kind == TY_PTR && s2_ptr_size() == 4) return (s2_i64)(unsigned int)v;
-        return v;
+        ce_unary(out);
+        ce_cast(out, t);
+        return;
       }
     }
     G_POS = save;
   }
-  return ce_primary();
+  ce_primary(out);
 }
 
-static s2_i64 ce_unary(void) {
-  s2_i64 r;
-  if (G_HAD_ERR) return 0;
+static void ce_unary(S2ConstVal *out) {
+  ce_set(out, (s2_u64)0, 0, 1);
+  if (G_HAD_ERR) return;
   if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {
     G_PARSE_DEPTH--;
     s2_die("constant expression nesting too deep");
-    return 0;
+    return;
   }
-  r = ce_unary_inner();
+  ce_unary_inner(out);
   G_PARSE_DEPTH--;
-  return r;
 }
 
-static s2_i64 ce_mul(void) {
-  s2_i64 l = ce_unary();
-  for (;;) {
-    if (consume('*')) l = l * ce_unary();
-    else if (consume('/')) {
-      s2_i64 r = ce_unary();
-      if (!r) { s2_die("const div by zero"); return 0; }
-      l = (r == -1) ? (s2_i64)((s2_u64)0 - (s2_u64)l) : (l / r);
-    } else if (consume('%')) {
-      s2_i64 r = ce_unary();
-      if (!r) { s2_die("const mod by zero"); return 0; }
-      l = (r == -1) ? 0 : (l % r);
-    } else break;
+/* Usual arithmetic conversions. The wider operand gives the type. At equal
+ * width, an unsigned operand gives the type. */
+static void ce_usual(S2ConstVal *a, S2ConstVal *b) {
+  int is_32 = a->is_32 && b->is_32;
+  int is_u = (a->is_u && a->is_32 == is_32) || (b->is_u && b->is_32 == is_32);
+  ce_need_int(a);
+  ce_need_int(b);
+  ce_set(a, (s2_u64)a->v, is_u, is_32);
+  ce_set(b, (s2_u64)b->v, is_u, is_32);
+}
+
+/* l = l << r or l >> r. The type of `l` is the type of the result. A count that
+ * is out of range gives 0, or the sign bits for a signed `>>`. */
+static void ce_shift(int op, S2ConstVal *l, const S2ConstVal *r) {
+  s2_u64 v = (s2_u64)l->v;
+  int is_big = (r->v < 0 || r->v >= 64);
+  int is_neg = (op == S2TK_SHR && !l->is_u && l->v < 0);
+  int n = is_big ? 0 : (int)r->v;
+  ce_need_int(l);
+  ce_need_int(r);
+  if (is_neg) v = ~v;
+  if (is_big) v = (s2_u64)0;
+  else if (op == S2TK_SHL) v = v << n;
+  else v = v >> n;
+  if (is_neg) v = ~v;
+  ce_set(l, v, l->is_u, l->is_32);
+}
+
+/* l = l op r for each binary operator */
+static void ce_binop(int op, S2ConstVal *l, S2ConstVal *r) {
+  s2_u64 a, b;
+  if (op == S2TK_AND || op == S2TK_OR) {
+    int is_true = (op == S2TK_AND) ? (l->v != 0 && r->v != 0) : (l->v != 0 || r->v != 0);
+    ce_set(l, (s2_u64)is_true, 0, 1);
+    return;
   }
-  return l;
-}
-
-static s2_i64 ce_add(void) {
-  s2_i64 l = ce_mul();
-  for (;;) {
-    if (consume('+')) l = l + ce_mul();
-    else if (consume('-')) l = l - ce_mul();
-    else break;
+  if (op == S2TK_SHL || op == S2TK_SHR) { ce_shift(op, l, r); return; }
+  ce_usual(l, r);
+  a = (s2_u64)l->v;
+  b = (s2_u64)r->v;
+  if (op == '*') a = a * b;
+  else if (op == '+') a = a + b;
+  else if (op == '-') a = a - b;
+  else if (op == '&') a = a & b;
+  else if (op == '^') a = a ^ b;
+  else if (op == '|') a = a | b;
+  else if (op == '/') {
+    if (b == 0) { s2_die("const div by zero"); return; }
+    if (l->is_u) a = a / b;
+    else if (r->v == -1) a = (s2_u64)0 - a;
+    else a = (s2_u64)(l->v / r->v);
+  } else if (op == '%') {
+    if (b == 0) { s2_die("const mod by zero"); return; }
+    if (l->is_u) a = a % b;
+    else if (r->v == -1) a = (s2_u64)0;
+    else a = (s2_u64)(l->v % r->v);
+  } else {
+    int is_lt = l->is_u ? (a < b) : (l->v < r->v);
+    int is_eq = (a == b);
+    int res;
+    if (op == '<') res = is_lt;
+    else if (op == '>') res = !is_lt && !is_eq;
+    else if (op == S2TK_LE) res = is_lt || is_eq;
+    else if (op == S2TK_GE) res = !is_lt;
+    else if (op == S2TK_EQ) res = is_eq;
+    else res = !is_eq;
+    ce_set(l, (s2_u64)res, 0, 1);
+    return;
   }
-  return l;
+  ce_set(l, a, l->is_u, l->is_32);
 }
 
-static s2_i64 ce_shift(void) {
-  s2_i64 l = ce_add();
+/* Precedence of a binary operator, or 0 for another token */
+#define S2_PREC_MUL 10
+static int ce_prec(int op) {
+  if (op == '*' || op == '/' || op == '%') return S2_PREC_MUL;
+  if (op == '+' || op == '-') return 9;
+  if (op == S2TK_SHL || op == S2TK_SHR) return 8;
+  if (op == '<' || op == '>' || op == S2TK_LE || op == S2TK_GE) return 7;
+  if (op == S2TK_EQ || op == S2TK_NE) return 6;
+  if (op == '&') return 5;
+  if (op == '^') return 4;
+  if (op == '|') return 3;
+  if (op == S2TK_AND) return 2;
+  if (op == S2TK_OR) return 1;
+  return 0;
+}
+
+/* Read operands and the operators of precedence `min` or higher */
+static void ce_binary(S2ConstVal *l, int min) {
+  ce_unary(l);
   for (;;) {
-    if (consume(S2TK_SHL)) l = (s2_i64)((s2_u64)l << (int)ce_add());
-    else if (consume(S2TK_SHR)) l = l >> (int)ce_add();
-    else break;
+    S2ConstVal r;
+    int op = tk();
+    int p = ce_prec(op);
+    if (p == 0 || p < min) return;
+    adv();
+    ce_binary(&r, p + 1);
+    ce_binop(op, l, &r);
   }
-  return l;
 }
 
-static s2_i64 ce_rel(void) {
-  s2_i64 l = ce_shift();
-  for (;;) {
-    if (consume('<')) l = (l < ce_shift());
-    else if (consume('>')) l = (l > ce_shift());
-    else if (consume(S2TK_LE)) l = (l <= ce_shift());
-    else if (consume(S2TK_GE)) l = (l >= ce_shift());
-    else break;
-  }
-  return l;
-}
-
-static s2_i64 ce_eq(void) {
-  s2_i64 l = ce_rel();
-  for (;;) {
-    if (consume(S2TK_EQ)) l = (l == ce_rel());
-    else if (consume(S2TK_NE)) l = (l != ce_rel());
-    else break;
-  }
-  return l;
-}
-
-static s2_i64 ce_band(void) { s2_i64 l = ce_eq(); while (consume('&')) l = l & ce_eq(); return l; }
-static s2_i64 ce_bxor(void) { s2_i64 l = ce_band(); while (consume('^')) l = l ^ ce_band(); return l; }
-static s2_i64 ce_bor(void)  { s2_i64 l = ce_bxor(); while (consume('|')) l = l | ce_bxor(); return l; }
-static s2_i64 ce_land(void) { s2_i64 l = ce_bor(); while (consume(S2TK_AND)) { s2_i64 r = ce_bor(); l = (l && r); } return l; }
-static s2_i64 ce_lor(void)  { s2_i64 l = ce_land(); while (consume(S2TK_OR)) { s2_i64 r = ce_land(); l = (l || r); } return l; }
-
-static s2_i64 ce_cond(void) {
-  s2_i64 c = ce_lor();
+static void ce_cond(S2ConstVal *out) {
+  ce_binary(out, 1);
   if (consume('?')) {
-    s2_i64 t = ce_cond();
+    S2ConstVal t, f;
+    int is_true = (out->v != 0);
+    if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {
+      G_PARSE_DEPTH--;
+      s2_die("constant expression nesting too deep");
+      return;
+    }
+    ce_cond(&t);
     expect(':', "expected ':' in constant ternary");
-    { s2_i64 f = ce_cond(); return c ? t : f; }
+    ce_cond(&f);
+    G_PARSE_DEPTH--;
+    if (t.is_f || f.is_f) {
+      if (is_true) *out = t;
+      else *out = f;
+      out->is_f = 1;
+      return;
+    }
+    ce_usual(&t, &f);
+    if (is_true) *out = t;
+    else *out = f;
   }
-  return c;
 }
 
-static s2_i64 parse_const_expr(void) { return ce_cond(); }
+static s2_i64 parse_const_expr(void) {
+  S2ConstVal r;
+  ce_cond(&r);
+  if (r.is_f) { s2_die("expected an integer constant expression"); return 0; }
+  return r.v;
+}
 
 /* ---- Struct, Union, Enum & Declarator Parsing ---------------------------- */
 
@@ -114172,9 +116088,14 @@ static S2Type *parse_struct_or_union_inner(int is_union) {
     }
     return st;
   }
-  /* Definition with body */
+  /* Definition with body. A second body for the same tag, also one inside the
+   * first body, would make a struct that contains itself. */
   if (tag) {
     st = find_tag_cur(tag);
+    if (st && (st->is_complete || st->is_defining)) {
+      s2_die2("redefinition of struct/union: ", tag);
+      return st;
+    }
     if (!st) {
       st = ty_new(is_union ? TY_UNION : TY_STRUCT);
       st->tag = tag;
@@ -114184,6 +116105,7 @@ static S2Type *parse_struct_or_union_inner(int is_union) {
     st = ty_new(is_union ? TY_UNION : TY_STRUCT);
   }
   adv(); /* consume '{' */
+  st->is_defining = 1;
   {
     S2Field *head = NULL, *tail = NULL;
     long cur_off = 0;
@@ -114208,6 +116130,7 @@ static S2Type *parse_struct_or_union_inner(int is_union) {
           s2_die("incomplete anonymous member in struct/union");
           continue;
         }
+        if (!ty_is_agg(btype)) continue; /* `enum { A, B };` declares constants and no member */
         f = (S2Field *)s2_alloc((long)sizeof(S2Field));
         fsz = ty_size(btype);
         fal = ty_align(btype);
@@ -114228,6 +116151,7 @@ static S2Type *parse_struct_or_union_inner(int is_union) {
         f->bit_off = -1;
         f->bit_w = 0;
         if (!head) head = tail = f; else { tail->next = f; tail = f; }
+        if (cur_off > S2_MAX_AGG_SIZE || max_size > S2_MAX_AGG_SIZE) s2_die("struct/union is larger than 256 MiB");
         continue;
       }
       for (;;) {
@@ -114240,14 +116164,17 @@ static S2Type *parse_struct_or_union_inner(int is_union) {
           ftype = parse_declarator(btype, &fname);
         }
         if (consume(':')) {
-          bw = (int)parse_const_expr();
-          if (bw < 0 || bw > 64) { s2_die("invalid bitfield width"); bw = 1; }
+          s2_i64 w = parse_const_expr();
+          if (w < 0 || w > 64 || (w == 0 && fname)) { s2_die("invalid bitfield width"); w = 1; }
+          bw = (int)w;
         }
         skip_attrs();
         if (!ftype || (!ftype->is_complete && !(ftype->kind == TY_ARRAY && ftype->arr_len < 0))) {
           s2_die("incomplete member type in struct/union");
           ftype = S2T_INT;
         }
+        if (bw >= 0 && !ty_is_int(ftype)) { s2_die("bitfield needs an integer type"); ftype = S2T_INT; }
+        if (bw < 0 && !fname) s2_die("expected a member name in struct/union");
         fsz = ty_size(ftype);
         fal = ty_align(ftype);
         if (bw >= 0 && fsz > 0 && bw > (int)(fsz * 8)) {
@@ -114300,9 +116227,12 @@ static S2Type *parse_struct_or_union_inner(int is_union) {
           }
           if (fal > max_align) max_align = fal;
         }
-        if (bw != 0) {
+        /* An unnamed bitfield is only padding. It is not in the list, so member
+         * lookup and initializers do not see it (C99 6.7.8). */
+        if (bw < 0 || fname) {
           if (!head) head = tail = f; else { tail->next = f; tail = f; }
         }
+        if (cur_off > S2_MAX_AGG_SIZE || max_size > S2_MAX_AGG_SIZE) s2_die("struct/union is larger than 256 MiB");
         if (!consume(',')) break;
       }
       expect(';', "expected ';' after struct/union member");
@@ -114317,6 +116247,7 @@ static S2Type *parse_struct_or_union_inner(int is_union) {
     st->size = cur_off;
     st->align = max_align;
     st->is_complete = 1;
+    st->is_defining = 0;
   }
   skip_attrs();
   return st;
@@ -114341,11 +116272,18 @@ static S2Type *parse_enum(void) {
     s2_i64 val = 0;
     while (tk() != '}' && tk() != S2TK_EOF) {
       S2Tok *nt;
-      if (tk() != S2TK_IDENT) s2_die("expected enumerator identifier");
+      if (tk() != S2TK_IDENT) { s2_die("expected enumerator identifier"); break; }
       nt = adv();
-      if (consume('=')) val = parse_const_expr();
+      if (consume('=')) {
+        S2ConstVal cv;
+        ce_cond(&cv);
+        ce_need_int(&cv);
+        if (cv.is_u && cv.v < 0) s2_die2("enumerator value is too large: ", nt->sval);
+        if (G_HAD_ERR) break;
+        val = cv.v;
+      }
       add_enum_val(nt->sval, val);
-      val++;
+      val = (s2_i64)((s2_u64)val + (s2_u64)1);
       if (!consume(',')) break;
     }
     expect('}', "expected '}' closing enum");
@@ -114408,17 +116346,20 @@ static S2Type *parse_decl_specs(int *is_typedef, int *is_static, int *is_extern)
   return S2T_INT;
 }
 
-static S2Type *parse_type_suffix(S2Type *base) {
+static S2Type *parse_type_suffix(S2Type *base);
+
+static S2Type *parse_type_suffix_inner(S2Type *base) {
   if (consume('[')) {
-    long len = -1;
+    s2_i64 len = -1;
     while (tk() == S2KW_CONST || tk() == S2KW_VOLATILE || tk() == S2KW_RESTRICT || tk() == S2KW_STATIC) adv();
     if (tk() != ']') {
-      len = (long)parse_const_expr();
+      len = parse_const_expr();
       if (len < 0) { s2_die("negative array size"); len = 0; }
+      if (len > (s2_i64)0x3FFFFFFFL) { s2_die("array size overflow"); len = 0; }
     }
     expect(']', "expected ']' in array declarator");
     base = parse_type_suffix(base);
-    return ty_array(base, len);
+    return ty_array(base, (long)len);
   }
   if (consume('(')) {
     S2Type *ft = ty_func(base);
@@ -114460,6 +116401,19 @@ static S2Type *parse_type_suffix(S2Type *base) {
     return ft;
   }
   return base;
+}
+
+static S2Type *parse_type_suffix(S2Type *base) {
+  S2Type *r;
+  if (G_HAD_ERR) return base ? base : S2T_INT;
+  if (++G_PARSE_DEPTH >= S2_MAX_PARSE_DEPTH) {
+    G_PARSE_DEPTH--;
+    s2_die("array declarator nesting too deep");
+    return base ? base : S2T_INT;
+  }
+  r = parse_type_suffix_inner(base);
+  G_PARSE_DEPTH--;
+  return r;
 }
 
 static S2Type *parse_declarator_inner(S2Type *base, char **out_name) {
@@ -114533,22 +116487,78 @@ static S2Type *parse_type_name(void) {
 
 /* ---- Expression Parser -> Stack-Machine IR ------------------------------- */
 
-static void emit_rval_load(S2Type *t, S2Field *bf) {
+/* Type of the value of an lvalue. A bitfield whose values all fit `int` has the
+ * value type `int`, also for an `unsigned` member (C99 6.3.1.1). */
+static S2Type *value_type(S2Type *t, S2Field *bf) {
+  if (!bf || bf->bit_w <= 0 || bf->bit_w > 32) return t;
+  if (bf->bit_w == 32 && ty_is_unsigned(t)) return S2T_UINT;
+  return S2T_INT;
+}
+
+/* V0 = value at the address V0. Returns the type of the value. */
+static S2Type *emit_rval_load(S2Type *t, S2Field *bf) {
   if (bf && bf->bit_w > 0) {
     ir_emit(IR_LOAD, t->kind, 0, 0);
     ir_emit(IR_BF_LOAD, bf->bit_off, bf->bit_w, ty_is_unsigned(t) ? 0 : 1);
+    return value_type(t, bf);
+  }
+  if (t->kind != TY_ARRAY && t->kind != TY_FUNC && !ty_is_agg(t)) ir_emit(IR_LOAD, t->kind, 0, 0);
+  return t;
+}
+
+/* Store V0 at the address on top of the stack. V0 becomes the stored value. */
+static void emit_store(S2Type *t, S2Field *bf) {
+  if (bf && bf->bit_w > 0) ir_emit(IR_BF_STORE, bf->bit_off, bf->bit_w, t->kind);
+  else ir_emit(IR_STORE, t->kind, 0, 0);
+}
+
+/* Copy the struct at the address V0 to the address on top of the stack */
+static void emit_agg_copy(S2Type *to, S2Type *from) {
+  if (!to->is_complete) { s2_die("copy of an incomplete struct/union"); return; }
+  if (from->kind != to->kind || ty_size(from) != ty_size(to)) {
+    s2_die("incompatible types in struct/union copy");
     return;
   }
-  if (t->kind == TY_ARRAY || t->kind == TY_FUNC || ty_is_agg(t)) return;
-  ir_emit(IR_LOAD, t->kind, 0, 0);
+  ir_emit(IR_MEMCPY, ty_size(to), 0, 0);
 }
 
 static void emit_cast_if(S2Type *from, S2Type *to) {
   from = ty_decay(from);
   to = ty_decay(to);
   if (!from || !to || to->kind == TY_VOID) return;
+  if (ty_is_agg(from) || ty_is_agg(to)) {
+    if (from != to) s2_die("invalid conversion of a struct/union value");
+    return;
+  }
   if (from->kind == to->kind) return;
   ir_emit(IR_CAST, from->kind, to->kind, 0);
+}
+
+/* Usual arithmetic conversions for a binary operator. `need_int` is 1 for the
+ * operators that C99 defines only for integers. */
+static S2Type *arith_type(S2Type *a, S2Type *b, int need_int) {
+  S2Type *ct;
+  if (!ty_is_num(a) || !ty_is_num(b)) {
+    s2_die("invalid operands to a binary operator");
+    return S2T_INT;
+  }
+  ct = ty_usual_arith(a, b);
+  if (need_int && ty_is_flt(ct)) {
+    s2_die("the operator needs integer operands");
+    return S2T_INT;
+  }
+  return ct;
+}
+
+/* Bytes in one step of a pointer to `t`. The step is 1 for `void` and for functions,
+ * as in GNU C. */
+static long ptr_step(S2Type *t) {
+  if (!t || t->kind == TY_VOID || t->kind == TY_FUNC) return 1;
+  if (!t->is_complete) {
+    s2_die("arithmetic on a pointer to an incomplete type");
+    return 1;
+  }
+  return ty_size(t) > 0 ? ty_size(t) : 1;
 }
 
 static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
@@ -114611,50 +116621,37 @@ static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
     return S2T_ULONG;
   }
   if (tk() == S2KW_OFFSETOF) {
-    s2_i64 off = ce_primary();
-    ir_emit(IR_IMM, off, 0, 0);
+    S2ConstVal cv;
+    ce_primary(&cv);
+    ir_emit(IR_IMM, cv.v, 0, 0);
     return S2T_SIZE;
   }
   if (tk() == '(') {
-    long save = G_POS;
+    /* parse_unary_inner() already took `(type)`, so this is `(expression)` */
+    int lv2 = 0;
+    S2Field *bf2 = NULL;
+    S2Type *t;
     adv();
-    if (is_type_start()) {
-      S2Type *ct = parse_type_name();
-      if (consume(')') && tk() == '{') {
-        /* C99 Compound literal in primary position so postfix . -> [] ++ -- work! */
-        long slot;
-        if (ct->kind == TY_ARRAY && ct->arr_len < 0) {
-          ct->arr_len = count_array_init_len(ct->base);
-          ct->size = ct->arr_len * ty_size(ct->base);
-          ct->is_complete = 1;
-        }
-        slot = alloc_local_slot(ty_size(ct), ty_align(ct));
-        parse_local_init(ct, slot);
-        ir_emit(IR_LEA_LOCAL, slot, 0, 0);
-        *is_lval = 1;
-        return ct;
-      }
-      G_POS = save + 1;
-    }
-    {
-      int lv2 = 0;
-      S2Field *bf2 = NULL;
-      S2Type *t = parse_unary(&lv2, &bf2);
-      if (consume(')')) {
-        *is_lval = lv2;
-        *out_bf = bf2;
-        return t;
-      }
-      t = parse_assign_from(t, lv2, bf2);
-      while (consume(',')) t = parse_assign();
-      expect(')', "expected ')' in parenthesized expression");
+    t = parse_unary(&lv2, &bf2);
+    if (consume(')')) {
+      *is_lval = lv2;
+      *out_bf = bf2;
       return t;
     }
+    t = parse_assign_from(t, lv2, bf2);
+    while (consume(',')) t = parse_assign();
+    expect(')', "expected ')' in parenthesized expression");
+    return t;
   }
   if (tk() == S2TK_IDENT) {
     S2Tok *t = adv();
     s2_i64 ev = 0;
-    S2Local *loc = find_local(t->sval);
+    S2Local *loc;
+    if (find_enum_val(t->sval, &ev)) { /* false if a local variable hides the name */
+      ir_emit(IR_IMM, ev, 0, 0);
+      return enum_val_type(ev);
+    }
+    loc = find_local(t->sval);
     if (loc) {
       if (loc->is_static) {
         ir_emit(IR_LEA_GLOBAL, loc->static_gid, 0, 0);
@@ -114663,10 +116660,6 @@ static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
       }
       *is_lval = 1;
       return loc->type;
-    }
-    if (find_enum_val(t->sval, &ev)) {
-      ir_emit(IR_IMM, ev, 0, 0);
-      return S2T_INT;
     }
     {
       long gid = find_global(t->sval);
@@ -114684,6 +116677,7 @@ static S2Type *parse_primary(int *is_lval, S2Field **out_bf) {
       /* C89 implicit function declaration if followed by '(' */
       if (tk() == '(') {
         gid = add_global(t->sval, ty_func(S2T_INT), 0, 1);
+        if (G_HAD_ERR || !G_GLOBS) return S2T_INT;
         ir_emit(IR_LEA_FUNC, gid, 0, 0);
         *is_lval = 0;
         return G_GLOBS[gid].type;
@@ -114755,35 +116749,37 @@ static S2Type *parse_va_builtin(int kind) {
   return S2T_VOID;
 }
 
-static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
-  S2Type *t;
-  long direct_gid = -1;
+/* C99 compound literal, with the cursor at the `{` after `(type)`. V0 = address
+ * of the new object. Returns the type, which is an lvalue. */
+static S2Type *parse_compound_literal(S2Type *t) {
+  long slot;
+  if (t->kind == TY_ARRAY && t->arr_len < 0) t = complete_array_type(t, 0);
+  if (!t->is_complete) { s2_die("compound literal has an incomplete type"); return S2T_INT; }
+  slot = alloc_local_slot(ty_size(t), ty_align(t));
+  parse_local_init(t, slot);
+  ir_emit(IR_LEA_LOCAL, slot, 0, 0);
+  return t;
+}
 
-  if (tk() == S2KW_VA_START || tk() == S2KW_VA_COPY || tk() == S2KW_VA_ARG) {
-    *is_lval = 0; *out_bf = NULL;
-    t = parse_va_builtin(tk());
-  } else if (tk() == S2TK_IDENT && pk_at(1)->kind == '(') {
-    S2Local *loc = find_local(pk()->sval);
-    if (!loc) {
-      long gid = find_global(pk()->sval);
-      if (gid < 0) gid = add_global(pk()->sval, ty_func(S2T_INT), 0, 1);
-      if (G_HAD_ERR || !G_GLOBS) return S2T_INT;
-      if (G_GLOBS[gid].is_func) {
-        direct_gid = gid;
-        t = G_GLOBS[gid].type;
-        adv();
-        *is_lval = 0;
-        *out_bf = NULL;
-      } else {
-        t = parse_primary(is_lval, out_bf);
-      }
-    } else {
-      t = parse_primary(is_lval, out_bf);
-    }
-  } else {
-    t = parse_primary(is_lval, out_bf);
-  }
+/* V0 = old value and top of the stack = address of an lvalue of type `t`. Add or
+ * subtract one step and store. V0 = new value. `vt` is the type of the old value. */
+static void emit_inc_dec(int op, S2Type *t, S2Field *bf, S2Type *vt) {
+  s2_i64 step = 1;
+  if (!ty_is_num(t) && t->kind != TY_PTR) { s2_die("++/-- needs a number or a pointer"); return; }
+  if (t->kind == TY_FLOAT) step = (s2_i64)0x3F800000L;
+  else if (t->kind == TY_DOUBLE) step = (s2_i64)S2_U64_C(0x3FF00000UL, 0UL);
+  else if (t->kind == TY_PTR) step = (s2_i64)ptr_step(t->base);
+  if (t->kind == TY_BOOL) vt = S2T_INT; /* the cast back to `_Bool` gives 0 or 1 */
+  ir_emit(IR_PUSH, 0, 0, 0);
+  ir_emit(IR_IMM, step, 0, 0);
+  ir_emit(IR_BINOP, op, vt->kind, 0);
+  emit_cast_if(vt, t);
+  emit_store(t, bf);
+}
 
+/* Read the postfix operators after a primary expression of type `t`. If
+ * `direct_gid` is not -1, `t` names that function and V0 has no address yet. */
+static S2Type *parse_postfix_ops(S2Type *t, long direct_gid, int *is_lval, S2Field **out_bf) {
   for (;;) {
     if (consume('(')) {
       S2Type *ft = t;
@@ -114836,6 +116832,10 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
       t = ft->base ? ft->base : S2T_VOID;
       *is_lval = 0;
       *out_bf = NULL;
+      if (ty_is_agg(t)) {
+        s2_die("calling a function that returns struct/union by value is not supported");
+        return S2T_INT;
+      }
       continue;
     }
 
@@ -114849,14 +116849,14 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
       S2Type *it;
       S2Type *elem;
       long esz;
-      if (*is_lval && t->kind != TY_ARRAY) emit_rval_load(t, *out_bf);
+      if (*is_lval && t->kind != TY_ARRAY) t = emit_rval_load(t, *out_bf);
       ir_emit(IR_PUSH, 0, 0, 0);
       it = s2_parse_expr();
       expect(']', "expected ']'");
       if (t->kind == TY_PTR || t->kind == TY_ARRAY) {
         elem = t->base;
         emit_cast_if(it, S2T_LONG);
-        esz = ty_size(elem);
+        esz = ptr_step(elem);
         if (esz > 1) {
           ir_emit(IR_PUSH, 0, 0, 0);
           ir_emit(IR_IMM, esz, 0, 0);
@@ -114864,15 +116864,11 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
         }
         ir_emit(IR_BINOP, '+', S2T_SIZE->kind, 0);
         t = elem;
-      } else if (it->kind == TY_PTR || it->kind == TY_ARRAY) {
-        /* 2[arr] rare form: stack has index (V1), V0 has base ptr */
+      } else if (ty_is_int(t) && (it->kind == TY_PTR || it->kind == TY_ARRAY)) {
+        /* 2[arr] rare form. The stack has the index (V1) and V0 has the pointer. */
         elem = it->base;
-        esz = ty_size(elem);
+        esz = ptr_step(elem);
         if (t->kind != TY_LONG) ir_emit(IR_CAST, t->kind, TY_LONG, 1);
-        if (esz != 1 && G_TARGET != TGT_WASM32) {
-          s2_die("unsupported inverted non-byte subscript");
-          return S2T_INT;
-        }
         ir_emit(IR_BINOP, '+', S2T_SIZE->kind, (esz > 1) ? esz : 0);
         t = elem;
       } else {
@@ -114913,30 +116909,18 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
 
     if (tk() == S2TK_INC || tk() == S2TK_DEC) {
       int op = (tk() == S2TK_INC) ? '+' : '-';
-      long esz = (t->kind == TY_PTR) ? ty_size(t->base) : 1;
-      long step = (esz > 0) ? esz : 1;
       long old_slot;
+      S2Type *vt;
       adv();
       if (!*is_lval) { s2_die("postfix ++/-- requires lvalue"); return S2T_INT; }
       old_slot = alloc_local_slot(8, 8);
       ir_emit(IR_PUSH, 0, 0, 0);               /* push addr */
-      emit_rval_load(t, *out_bf);              /* V0 = old */
+      vt = emit_rval_load(t, *out_bf);         /* V0 = old */
       ir_emit(IR_SAVE_LOCAL, old_slot, 0, 0);  /* save exact lossless old */
-      ir_emit(IR_PUSH, 0, 0, 0);               /* push old */
-      if (ty_is_flt(t)) {
-        s2_u64 one = (t->kind == TY_FLOAT) ? (s2_u64)0x3F800000UL : S2_U64_C(0x3FF00000UL, 0UL);
-        ir_emit(IR_IMM, (s2_i64)one, 0, 0);
-      } else {
-        ir_emit(IR_IMM, step, 0, 0);
-      }
-      ir_emit(IR_BINOP, op, t->kind, 0);       /* V0 = new */
-      if (*out_bf && (*out_bf)->bit_w > 0) {
-        ir_emit(IR_BF_STORE, (*out_bf)->bit_off, (*out_bf)->bit_w, t->kind);
-      } else {
-        ir_emit(IR_STORE, t->kind, 0, 0);      /* *addr = new */
-      }
+      emit_inc_dec(op, t, *out_bf, vt);        /* *addr = new */
       ir_emit(IR_LEA_LOCAL, old_slot, 0, 0);
       ir_emit(IR_LOAD, TY_LONG, 0, 0);         /* V0 = exact lossless old! */
+      t = vt;
       *is_lval = 0;
       *out_bf = NULL;
       continue;
@@ -114951,6 +116935,37 @@ static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
   return t;
 }
 
+static S2Type *parse_postfix(int *is_lval, S2Field **out_bf) {
+  S2Type *t;
+  long direct_gid = -1;
+
+  if (tk() == S2KW_VA_START || tk() == S2KW_VA_COPY || tk() == S2KW_VA_ARG) {
+    *is_lval = 0; *out_bf = NULL;
+    t = parse_va_builtin(tk());
+  } else if (tk() == S2TK_IDENT && pk_at(1)->kind == '(') {
+    S2Local *loc = find_local(pk()->sval);
+    if (!loc) {
+      long gid = find_global(pk()->sval);
+      if (gid < 0) gid = add_global(pk()->sval, ty_func(S2T_INT), 0, 1);
+      if (G_HAD_ERR || !G_GLOBS) return S2T_INT;
+      if (G_GLOBS[gid].is_func) {
+        direct_gid = gid;
+        t = G_GLOBS[gid].type;
+        adv();
+        *is_lval = 0;
+        *out_bf = NULL;
+      } else {
+        t = parse_primary(is_lval, out_bf);
+      }
+    } else {
+      t = parse_primary(is_lval, out_bf);
+    }
+  } else {
+    t = parse_primary(is_lval, out_bf);
+  }
+  return parse_postfix_ops(t, direct_gid, is_lval, out_bf);
+}
+
 static S2Type *parse_unary_inner(int *is_lval, S2Field **out_bf) {
   handle_pragmas();
   sync_err_loc();
@@ -114962,6 +116977,7 @@ static S2Type *parse_unary_inner(int *is_lval, S2Field **out_bf) {
     S2Field *bf = NULL;
     S2Type *t = parse_unary(&lv, &bf);
     if (!lv && t->kind != TY_FUNC && t->kind != TY_ARRAY) { s2_die("operand of '&' must be an lvalue"); return ty_ptr(S2T_INT); }
+    if (bf && bf->bit_w > 0) { s2_die("cannot take the address of a bitfield"); return ty_ptr(S2T_INT); }
     *is_lval = 0;
     return ty_ptr(t);
   }
@@ -114975,33 +116991,26 @@ static S2Type *parse_unary_inner(int *is_lval, S2Field **out_bf) {
     *is_lval = 1;
     return t->base;
   }
-  if (consume('+')) {
+  if (tk() == '+' || tk() == '-' || tk() == '~') {
+    int op = tk();
     int lv = 0; S2Field *bf = NULL;
-    S2Type *t = parse_unary(&lv, &bf);
-    if (lv) emit_rval_load(t, bf);
+    S2Type *t;
+    adv();
+    t = parse_unary(&lv, &bf);
+    if (lv) t = emit_rval_load(t, bf);
+    if (!ty_is_num(t) || (op == '~' && ty_is_flt(t))) {
+      s2_die("invalid operand to a unary operator");
+      return S2T_INT;
+    }
     if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, S2T_INT); t = S2T_INT; }
-    return t;
-  }
-  if (consume('-')) {
-    int lv = 0; S2Field *bf = NULL;
-    S2Type *t = parse_unary(&lv, &bf);
-    if (lv) emit_rval_load(t, bf);
-    if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, S2T_INT); t = S2T_INT; }
-    ir_emit(IR_UNOP, UOP_NEG, t->kind, 0);
-    return t;
-  }
-  if (consume('~')) {
-    int lv = 0; S2Field *bf = NULL;
-    S2Type *t = parse_unary(&lv, &bf);
-    if (lv) emit_rval_load(t, bf);
-    if (ty_is_int(t) && ty_size(t) < 4) { emit_cast_if(t, S2T_INT); t = S2T_INT; }
-    ir_emit(IR_UNOP, UOP_BITNOT, t->kind, 0);
+    if (op == '-') ir_emit(IR_UNOP, UOP_NEG, t->kind, 0);
+    else if (op == '~') ir_emit(IR_UNOP, UOP_BITNOT, t->kind, 0);
     return t;
   }
   if (consume('!')) {
     int lv = 0; S2Field *bf = NULL;
     S2Type *t = parse_unary(&lv, &bf);
-    if (lv) emit_rval_load(t, bf);
+    if (lv) t = emit_rval_load(t, bf);
     t = ty_decay(t);
     ir_emit(IR_UNOP, UOP_LNOT, t->kind, 0);
     return S2T_INT;
@@ -115009,71 +117018,37 @@ static S2Type *parse_unary_inner(int *is_lval, S2Field **out_bf) {
   if (tk() == S2TK_INC || tk() == S2TK_DEC) {
     int op = (tk() == S2TK_INC) ? '+' : '-';
     int lv = 0; S2Field *bf = NULL;
-    S2Type *t;
-    long esz, step;
+    S2Type *t, *vt;
     adv();
     t = parse_unary(&lv, &bf);
     if (!lv) { s2_die("prefix ++/-- requires lvalue"); return S2T_INT; }
-    esz = (t->kind == TY_PTR) ? ty_size(t->base) : 1;
-    step = (esz > 0) ? esz : 1;
     ir_emit(IR_PUSH, 0, 0, 0); /* push addr */
-    emit_rval_load(t, bf);     /* V0 = old */
-    ir_emit(IR_PUSH, 0, 0, 0); /* push old */
-    if (ty_is_flt(t)) {
-      s2_u64 one = (t->kind == TY_FLOAT) ? (s2_u64)0x3F800000UL : S2_U64_C(0x3FF00000UL, 0UL);
-      ir_emit(IR_IMM, (s2_i64)one, 0, 0);
-    } else {
-      ir_emit(IR_IMM, step, 0, 0);
-    }
-    ir_emit(IR_BINOP, op, t->kind, 0);
-    if (bf && bf->bit_w > 0) ir_emit(IR_BF_STORE, bf->bit_off, bf->bit_w, t->kind);
-    else ir_emit(IR_STORE, t->kind, 0, 0);
-    *is_lval = 0;
-    return t;
+    vt = emit_rval_load(t, bf); /* V0 = old */
+    emit_inc_dec(op, t, bf, vt); /* V0 = new */
+    return vt;
   }
   if (consume(S2KW_SIZEOF)) {
-    if (tk() == '(') {
-      long save = G_POS;
-      adv();
-      if (is_type_start()) {
-        S2Type *t = parse_type_name();
-        expect(')', "expected ')' after sizeof(type)");
-        if (tk() != '{') {
-          ir_emit(IR_IMM, ty_size(t), 0, 0);
-          return S2T_SIZE;
-        }
-      }
-      G_POS = save;
-    }
-    {
-      long save_ops = CUR_FN ? CUR_FN->nops : 0;
-      long save_ro = G_RODATA.len;
-      long save_fr = CUR_FRAME;
-      int lv = 0; S2Field *bf = NULL;
-      S2Type *t = parse_unary(&lv, &bf);
-      if (CUR_FN) CUR_FN->nops = save_ops;
-      G_RODATA.len = save_ro;
-      CUR_FRAME = save_fr;
-      ir_emit(IR_IMM, ty_size(t), 0, 0);
-      return S2T_SIZE;
-    }
+    ir_emit(IR_IMM, parse_sizeof(), 0, 0);
+    return S2T_SIZE;
   }
   if (tk() == '(') {
     long save = G_POS;
     adv();
     if (is_type_start()) {
       S2Type *t = parse_type_name();
-      if (consume(')')) {
-        if (tk() != '{') {
-          /* Cast: `(Type)expr` (compound literals `(Type){...}` handled in parse_primary!) */
-          int lv = 0; S2Field *bf = NULL;
-          S2Type *from = parse_unary(&lv, &bf);
-          if (lv) emit_rval_load(from, bf);
-          emit_cast_if(from, t);
-          *is_lval = 0;
-          return t;
-        }
+      S2Type *from;
+      int lv = 0; S2Field *bf = NULL;
+      expect(')', "expected ')' after type name");
+      if (tk() == '{') {
+        /* Read the type name one time only. A second read would define its struct again. */
+        t = parse_compound_literal(t);
+        *is_lval = 1;
+        return parse_postfix_ops(t, -1, is_lval, out_bf);
       }
+      from = parse_unary(&lv, &bf);
+      if (lv) from = emit_rval_load(from, bf);
+      emit_cast_if(from, t);
+      return t;
     }
     G_POS = save;
   }
@@ -115101,7 +117076,7 @@ static S2Type *parse_expr_lval(int *is_lval, S2Field **out_bf) {
 static S2Type *parse_rval_unary(void) {
   int lv = 0; S2Field *bf = NULL;
   S2Type *t = parse_unary(&lv, &bf);
-  if (lv) emit_rval_load(t, bf);
+  if (lv) t = emit_rval_load(t, bf);
   return ty_decay(t);
 }
 
@@ -115113,7 +117088,7 @@ static S2Type *parse_mul_from(S2Type *lt) {
     ir_emit(IR_PUSH, 0, 0, 0);
     {
       S2Type *rt = parse_rval_unary();
-      S2Type *ct = ty_usual_arith(lt, rt);
+      S2Type *ct = arith_type(lt, rt, op == '%');
       if (lt->kind != ct->kind) {
         ir_emit(IR_CAST, lt->kind, ct->kind, 1); /* c=1: cast top-of-stack LHS! */
       }
@@ -115139,12 +117114,12 @@ static S2Type *parse_add_from(S2Type *lt) {
     {
       S2Type *rt = parse_mul();
       if (op == '+' && lt->kind == TY_PTR && ty_is_int(rt)) {
-        long sz = ty_size(lt->base);
+        long sz = ptr_step(lt->base);
         emit_cast_if(rt, S2T_LONG);
         if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }
         ir_emit(IR_BINOP, '+', S2T_SIZE->kind, 0);
       } else if (op == '+' && ty_is_int(lt) && rt->kind == TY_PTR) {
-        long sz = ty_size(rt->base);
+        long sz = ptr_step(rt->base);
         if (sz > 1) {
           ir_emit(IR_CAST, lt->kind, TY_LONG, 1);
           ir_emit(IR_BINOP, '+', S2T_SIZE->kind, sz);
@@ -115153,17 +117128,17 @@ static S2Type *parse_add_from(S2Type *lt) {
         }
         lt = rt;
       } else if (op == '-' && lt->kind == TY_PTR && ty_is_int(rt)) {
-        long sz = ty_size(lt->base);
+        long sz = ptr_step(lt->base);
         emit_cast_if(rt, S2T_LONG);
         if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }
         ir_emit(IR_BINOP, '-', S2T_SIZE->kind, 0);
       } else if (op == '-' && lt->kind == TY_PTR && rt->kind == TY_PTR) {
-        long sz = ty_size(lt->base);
+        long sz = ptr_step(lt->base);
         ir_emit(IR_BINOP, '-', S2T_PTRDIFF->kind, 0);
         if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '/', S2T_PTRDIFF->kind, 0); }
         lt = S2T_PTRDIFF;
       } else {
-        S2Type *ct = ty_usual_arith(lt, rt);
+        S2Type *ct = arith_type(lt, rt, 0);
         if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
         emit_cast_if(rt, ct);
         ir_emit(IR_BINOP, op, ct->kind, 0);
@@ -115188,6 +117163,7 @@ static S2Type *parse_shift_from(S2Type *lt) {
     ir_emit(IR_PUSH, 0, 0, 0);
     {
       S2Type *rt = parse_add();
+      arith_type(lt, rt, 1); /* checks the operands. The left type is the result type. */
       emit_cast_if(rt, S2T_INT);
       ir_emit(IR_BINOP, op, lt->kind, 0);
     }
@@ -115208,7 +117184,7 @@ static S2Type *parse_rel_from(S2Type *lt) {
     ir_emit(IR_PUSH, 0, 0, 0);
     {
       S2Type *rt = parse_shift();
-      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? S2T_SIZE : ty_usual_arith(lt, rt);
+      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? S2T_SIZE : arith_type(lt, rt, 0);
       if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
       emit_cast_if(rt, ct);
       ir_emit(IR_BINOP, op, ct->kind, 0);
@@ -115231,7 +117207,7 @@ static S2Type *parse_eq_from(S2Type *lt) {
     ir_emit(IR_PUSH, 0, 0, 0);
     {
       S2Type *rt = parse_rel();
-      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? S2T_SIZE : ty_usual_arith(lt, rt);
+      S2Type *ct = (ty_is_ptr(lt) || ty_is_ptr(rt)) ? S2T_SIZE : arith_type(lt, rt, 0);
       if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
       emit_cast_if(rt, ct);
       ir_emit(IR_BINOP, op, ct->kind, 0);
@@ -115251,7 +117227,7 @@ static S2Type *parse_band_from(S2Type *lt) {
     S2Type *rt, *ct;
     ir_emit(IR_PUSH, 0, 0, 0);
     rt = parse_eq();
-    ct = ty_usual_arith(lt, rt);
+    ct = arith_type(lt, rt, 1);
     if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
     emit_cast_if(rt, ct);
     ir_emit(IR_BINOP, '&', ct->kind, 0);
@@ -115270,7 +117246,7 @@ static S2Type *parse_bxor_from(S2Type *lt) {
     S2Type *rt, *ct;
     ir_emit(IR_PUSH, 0, 0, 0);
     rt = parse_band();
-    ct = ty_usual_arith(lt, rt);
+    ct = arith_type(lt, rt, 1);
     if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
     emit_cast_if(rt, ct);
     ir_emit(IR_BINOP, '^', ct->kind, 0);
@@ -115289,7 +117265,7 @@ static S2Type *parse_bor_from(S2Type *lt) {
     S2Type *rt, *ct;
     ir_emit(IR_PUSH, 0, 0, 0);
     rt = parse_bxor();
-    ct = ty_usual_arith(lt, rt);
+    ct = arith_type(lt, rt, 1);
     if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
     emit_cast_if(rt, ct);
     ir_emit(IR_BINOP, '|', ct->kind, 0);
@@ -115346,10 +117322,6 @@ static S2Type *parse_lor_from(S2Type *lt) {
   }
 }
 
-static S2Type *parse_lor(void) {
-  return parse_lor_from(parse_rval_unary());
-}
-
 static S2Type *parse_cond(void);
 
 static S2Type *parse_cond_from(S2Type *ct) {
@@ -115375,21 +117347,26 @@ static S2Type *parse_cond_from(S2Type *ct) {
       rt = t1;
     } else if (t2->kind == TY_PTR) {
       rt = t2;
-    } else if (ty_is_agg(t1)) {
+    } else if (ty_is_agg(t1) && ty_is_agg(t2)) {
+      if (t1 != t2) s2_die("the operands of ?: have different struct/union types");
       rt = t1;
     } else {
-      rt = ty_usual_arith(t1, t2);
+      rt = arith_type(t1, t2, 0);
       emit_cast_if(t2, rt);
-      if (t1->kind != rt->kind && CUR_FN) {
-        long k;
+      if (!G_HAD_ERR && t1->kind != rt->kind && CUR_FN) {
+        /* The type of the result was not known at the end of the first arm. Insert
+         * the cast there. ir_emit() adds no operation when it reaches a limit. */
+        long k, prev_nops = CUR_FN->nops;
         ir_emit(IR_NOP, 0, 0, 0);
-        for (k = CUR_FN->nops - 1; k > nops_t1_end; k--) {
-          CUR_FN->ops[k] = CUR_FN->ops[k - 1];
+        if (!G_HAD_ERR && CUR_FN->nops > prev_nops && nops_t1_end < CUR_FN->nops) {
+          for (k = CUR_FN->nops - 1; k > nops_t1_end; k--) {
+            CUR_FN->ops[k] = CUR_FN->ops[k - 1];
+          }
+          CUR_FN->ops[nops_t1_end].op = IR_CAST;
+          CUR_FN->ops[nops_t1_end].a = t1->kind;
+          CUR_FN->ops[nops_t1_end].b = rt->kind;
+          CUR_FN->ops[nops_t1_end].c = 0;
         }
-        CUR_FN->ops[nops_t1_end].op = IR_CAST;
-        CUR_FN->ops[nops_t1_end].a = t1->kind;
-        CUR_FN->ops[nops_t1_end].b = rt->kind;
-        CUR_FN->ops[nops_t1_end].c = 0;
       }
     }
     ir_lbl(l_end);
@@ -115419,21 +117396,24 @@ static int is_assign_op(int k) {
 static S2Type *parse_assign_from(S2Type *lt, int lv, S2Field *bf) {
   if (lv && is_assign_op(tk())) {
     int op = adv()->kind;
+    if (lt->kind == TY_ARRAY || lt->kind == TY_FUNC) {
+      s2_die("cannot assign to an array or a function");
+      return S2T_INT;
+    }
     if (op == '=') {
       S2Type *rt;
       ir_emit(IR_PUSH, 0, 0, 0); /* push LHS addr */
       rt = parse_assign();
       if (ty_is_agg(lt)) {
-        ir_emit(IR_MEMCPY, ty_size(lt), 0, 0);
-      } else {
-        emit_cast_if(rt, lt);
-        if (bf && bf->bit_w > 0) ir_emit(IR_BF_STORE, bf->bit_off, bf->bit_w, lt->kind);
-        else ir_emit(IR_STORE, lt->kind, 0, 0);
+        emit_agg_copy(lt, rt);
+        return lt;
       }
-      return lt;
+      emit_cast_if(rt, lt);
+      emit_store(lt, bf);
+      return value_type(lt, bf);
     } else {
       int bop = '+';
-      S2Type *rt, *ct;
+      S2Type *rt, *ct, *vt;
       if (op == S2TK_ADDEQ) bop = '+';
       else if (op == S2TK_SUBEQ) bop = '-';
       else if (op == S2TK_MULEQ) bop = '*';
@@ -115446,35 +117426,35 @@ static S2Type *parse_assign_from(S2Type *lt, int lv, S2Field *bf) {
       else if (op == S2TK_SHREQ) bop = S2TK_SHR;
 
       ir_emit(IR_PUSH, 0, 0, 0);
-      emit_rval_load(lt, bf);
+      vt = emit_rval_load(lt, bf);
       ir_emit(IR_PUSH, 0, 0, 0);
       rt = parse_assign();
-      if ((bop == '+' || bop == '-') && lt->kind == TY_PTR) {
-        long sz = ty_size(lt->base);
+      if ((bop == '+' || bop == '-') && lt->kind == TY_PTR && ty_is_int(rt)) {
+        long sz = ptr_step(lt->base);
         emit_cast_if(rt, S2T_LONG);
         if (sz > 1) { ir_emit(IR_PUSH, 0, 0, 0); ir_emit(IR_IMM, sz, 0, 0); ir_emit(IR_BINOP, '*', TY_LONG, 0); }
         ir_emit(IR_BINOP, bop, S2T_SIZE->kind, 0);
       } else if (bop == S2TK_SHL || bop == S2TK_SHR) {
-        S2Type *pt = (ty_is_int(lt) && ty_size(lt) < 4) ? S2T_INT : lt;
-        if (lt->kind != pt->kind) ir_emit(IR_CAST, lt->kind, pt->kind, 1);
+        S2Type *pt = (ty_is_int(vt) && ty_size(vt) < 4) ? S2T_INT : vt;
+        arith_type(vt, rt, 1); /* checks the operands */
+        if (vt->kind != pt->kind) ir_emit(IR_CAST, vt->kind, pt->kind, 1);
         emit_cast_if(rt, S2T_INT);
         ir_emit(IR_BINOP, bop, pt->kind, 0);
         emit_cast_if(pt, lt);
       } else {
-        ct = ty_usual_arith(lt, rt);
-        if (lt->kind != ct->kind) ir_emit(IR_CAST, lt->kind, ct->kind, 1);
+        ct = arith_type(vt, rt, bop != '+' && bop != '-' && bop != '*' && bop != '/');
+        if (vt->kind != ct->kind) ir_emit(IR_CAST, vt->kind, ct->kind, 1);
         emit_cast_if(rt, ct);
         ir_emit(IR_BINOP, bop, ct->kind, 0);
         emit_cast_if(ct, lt);
       }
-      if (bf && bf->bit_w > 0) ir_emit(IR_BF_STORE, bf->bit_off, bf->bit_w, lt->kind);
-      else ir_emit(IR_STORE, lt->kind, 0, 0);
-      return lt;
+      emit_store(lt, bf);
+      return value_type(lt, bf);
     }
   }
 
   /* Not an assignment: convert already-parsed unary LHS to rval with ZERO backtracking! */
-  if (lv) emit_rval_load(lt, bf);
+  if (lv) lt = emit_rval_load(lt, bf);
   return parse_cond_from(ty_decay(lt));
 }
 
@@ -115501,374 +117481,465 @@ static S2Type *s2_parse_expr(void) {
   return t;
 }
 
-/* ---- Local Initializer Parsing ------------------------------------------- */
+/* ---- Static Data --------------------------------------------------------- */
 
-static void parse_local_init_inner(S2Type *t, long base_off) {
-  /* String literal initializing char array (bare or `{ "str" }`) */
-  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) &&
-      (tk() == S2TK_STR || (tk() == '{' && pk_at(1)->kind == S2TK_STR))) {
-    int br = consume('{');
-    S2Tok *s = adv();
-    long n = s->slen + 1;
-    long maxn = (t->arr_len >= 0) ? t->arr_len : n;
-    long ro_off = intern_str(s->sval, s->slen);
-    if (n > maxn) n = maxn;
-    if (t->arr_len < 0) { t->arr_len = n; t->size = n; t->is_complete = 1; }
-    ir_emit(IR_LEA_LOCAL, base_off, 0, 0);
-    ir_emit(IR_PUSH, 0, 0, 0);
-    ir_emit(IR_LEA_RO, ro_off, 0, 0);
-    ir_emit(IR_MEMCPY, n, 0, 0);
-    if (br) { consume(','); expect('}', "expected '}' closing string initializer"); }
-    return;
-  }
-
-  if (t->kind == TY_ARRAY) {
-    int braced = consume('{');
-    long idx = 0;
-    long esz = ty_size(t->base);
-    if (t->arr_len < 0) { s2_die("cannot initialize incomplete array"); return; }
-    if (braced && consume('}')) return;
-    while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {
-      if (consume('[')) {
-        idx = (long)parse_const_expr();
-        expect(']', "expected ']' in array designator");
-        expect('=', "expected '=' after array designator");
-        if (idx < 0) { s2_die("negative array designator index"); return; }
-      }
-      if (t->arr_len >= 0 && idx >= t->arr_len) break;
-      parse_local_init_inner(t->base, base_off + idx * esz);
-      idx++;
-      if (!consume(',')) break;
-      if (braced && tk() == '}') break;
-      if (!braced && t->arr_len >= 0 && idx >= t->arr_len) break;
-    }
-    if (braced) expect('}', "expected '}' closing array initializer");
-    return;
-  }
-
-  if (ty_is_agg(t)) {
-    if (!consume('{')) {
-      /* Struct copy init: `struct S b = a;` */
-      S2Type *rt;
-      ir_emit(IR_LEA_LOCAL, base_off, 0, 0);
-      ir_emit(IR_PUSH, 0, 0, 0);
-      rt = parse_assign();
-      (void)rt;
-      ir_emit(IR_MEMCPY, ty_size(t), 0, 0);
-      return;
-    }
-    if (consume('}')) return;
-    {
-      S2Field *f = t->fields;
-      while (tk() != '}' && tk() != S2TK_EOF) {
-        if (consume('.')) {
-          S2Tok *ft;
-          long foff = 0;
-          S2Field *df;
-          if (tk() != S2TK_IDENT) { s2_die("expected field designator"); return; }
-          ft = adv();
-          df = ty_find_field(t, ft->sval, &foff);
-          if (!df) { s2_die2("unknown field designator: ", ft->sval); return; }
-          expect('=', "expected '=' after field designator");
-          if (df->bit_w > 0) {
-            S2Type *rt;
-            ir_emit(IR_LEA_LOCAL, base_off + foff, 0, 0);
-            ir_emit(IR_PUSH, 0, 0, 0);
-            rt = parse_assign();
-            emit_cast_if(rt, df->type);
-            ir_emit(IR_BF_STORE, df->bit_off, df->bit_w, df->type->kind);
-          } else {
-            parse_local_init_inner(df->type, base_off + foff);
-          }
-          f = df->next;
-        } else {
-          if (!f) break;
-          if (f->bit_w > 0) {
-            S2Type *rt;
-            ir_emit(IR_LEA_LOCAL, base_off + f->off, 0, 0);
-            ir_emit(IR_PUSH, 0, 0, 0);
-            rt = parse_assign();
-            emit_cast_if(rt, f->type);
-            ir_emit(IR_BF_STORE, f->bit_off, f->bit_w, f->type->kind);
-          } else {
-            parse_local_init_inner(f->type, base_off + f->off);
-          }
-          f = (t->kind == TY_UNION) ? NULL : f->next;
-        }
-        if (!consume(',')) break;
-        if (tk() == '}') break;
-      }
-    }
-    expect('}', "expected '}' closing struct/union initializer");
-    return;
-  }
-
-  /* Scalar */
-  {
-    int braced = consume('{');
-    S2Type *rt;
-    ir_emit(IR_LEA_LOCAL, base_off, 0, 0);
-    ir_emit(IR_PUSH, 0, 0, 0);
-    rt = parse_assign();
-    emit_cast_if(rt, t);
-    ir_emit(IR_STORE, t->kind, 0, 0);
-    if (braced) { consume(','); expect('}', "expected '}' closing scalar initializer"); }
-  }
-}
-
-static void parse_local_init(S2Type *t, long base_off) {
-  if (ty_is_agg(t) || t->kind == TY_ARRAY) {
-    ir_emit(IR_LEA_LOCAL, base_off, 0, 0);
-    ir_emit(IR_ZERO, ty_size(t), 0, 0);
-  }
-  parse_local_init_inner(t, base_off);
-}
-
-/* ---- Global Constant Initializer Parsing --------------------------------- */
-
-static void gdata_write_val(long off, S2Type *t, s2_u64 v) {
+/* Write the value `v`, or the bits of a float, to the static object at `off`. A
+ * bitfield keeps the other bits of its storage unit. */
+static void gdata_store(long off, S2Type *t, S2Field *bf, s2_u64 v) {
   long sz = ty_size(t);
   long i;
-  if (G_HAD_ERR || !G_DATA.d || off < 0 || sz < 0 || off + sz > G_DATA.len) return;
+  if (G_HAD_ERR || !G_DATA.d || off < 0 || sz < 0 || sz > G_DATA.len || off > G_DATA.len - sz) return;
   if (t->kind == TY_BOOL) v = v ? (s2_u64)1 : (s2_u64)0;
+  if (bf && bf->bit_w > 0) {
+    s2_u64 mask = (bf->bit_w >= 64) ? ~(s2_u64)0 : (((s2_u64)1 << bf->bit_w) - (s2_u64)1);
+    s2_u64 unit = 0;
+    for (i = 0; i < sz; i++) unit |= ((s2_u64)G_DATA.d[off + i]) << (i * 8);
+    v = (unit & ~(mask << bf->bit_off)) | ((v & mask) << bf->bit_off);
+  }
   for (i = 0; i < sz; i++) {
     G_DATA.d[off + i] = (unsigned char)((v >> (i * 8)) & (s2_u64)255);
   }
 }
 
-/* Parse a single scalar constant initializer (number, float, string, &global, func, cast) */
-static void parse_global_scalar(S2Type *t, long off) {
-  int braced = consume('{');
-  int neg = 0;
-  /* Strip leading pointer casts like (void *)0 or (char *)"abc"; leave scalar casts for ce_unary! */
+/* Put a constant address in the static object at `off` */
+static void gdata_store_addr(long off, S2Type *t, S2Field *bf, int tsec, long sym_id, s2_i64 addend) {
+  int is_word = (t->kind == TY_PTR || ty_is_int(t)) && ty_size(t) == (long)s2_ptr_size();
+  if (!is_word || (bf && bf->bit_w > 0)) {
+    s2_die("a constant address needs a pointer-size static object");
+    return;
+  }
+  if (tk() == '[' || tk() == '.') {
+    s2_die("a static initializer cannot take the address of an element or a member (use `arr + N`)");
+    return;
+  }
+  add_reloc(RSEC_DATA, off, (s2_ptr_size() == 4) ? RK_ABS32 : RK_ABS64, tsec, sym_id, addend);
+}
+
+/* IEEE double bits of a floating literal. The lexer keeps a `float` literal as the
+ * 32 bits of a float, so it needs a conversion here. */
+static s2_u64 float_tok_dbits(const S2Tok *t) {
+  union { float f; unsigned int u; } fu;
+  union { double d; s2_u64 u; } du;
+  if (t->kind == S2TK_DOUBLE) return t->fbits;
+  fu.u = (unsigned int)t->fbits;
+  du.d = (double)fu.f;
+  return du.u;
+}
+
+/* IEEE double bits of an integer constant */
+static s2_u64 const_dbits(const S2ConstVal *c) {
+  union { double d; s2_u64 u; } du;
+  s2_u64 v = (s2_u64)c->v;
+  if (c->is_u && c->v < 0) {
+    /* 2^63 or more does not fit the signed type. Convert one half of the value. */
+    du.d = (double)(s2_i64)((v >> 1) | (v & (s2_u64)1));
+    du.d = du.d + du.d;
+  } else {
+    du.d = (double)c->v;
+  }
+  return du.u;
+}
+
+/* Convert a double, given as IEEE bits, to the bits of an object of type `t` */
+static s2_u64 dbits_to_type(s2_u64 bits, S2Type *t) {
+  union { double d; s2_u64 u; } du;
+  if (t->kind == TY_DOUBLE) return bits;
+  if (t->kind == TY_FLOAT) return s2_double_to_float_bits(bits);
+  if (t->kind == TY_BOOL) return (bits & S2_U64_C(0x7FFFFFFFUL, 0xFFFFFFFFUL)) ? (s2_u64)1 : (s2_u64)0;
+  /* The exponent field 1086 is 2^63. The host conversion is undefined from there on.
+   * Below 2^64, the 53 bits of the mantissa are the top bits of an unsigned value. */
+  if (t->kind == TY_ULONG && (bits >> 52) == (s2_u64)1086) return (bits << 11) | S2_U64_C(0x80000000UL, 0UL);
+  if (!ty_is_int(t) || ((bits >> 52) & (s2_u64)2047) >= (s2_u64)1086) {
+    s2_die("floating constant does not fit the type of the static object");
+    return (s2_u64)0;
+  }
+  du.u = bits;
+  return (s2_u64)(s2_i64)du.d;
+}
+
+/* Read the `+ N` and `- N` terms after a constant pointer to `pointee`. Returns the
+ * byte offset. */
+static s2_i64 parse_ptr_offset(S2Type *pointee) {
+  s2_u64 sum = 0;
+  while (tk() == '+' || tk() == '-') {
+    int op = tk();
+    s2_u64 step = (s2_u64)ptr_step(pointee);
+    S2ConstVal n;
+    adv();
+    ce_binary(&n, S2_PREC_MUL);
+    ce_need_int(&n);
+    if (op == '+') sum = sum + (s2_u64)n.v * step;
+    else sum = sum - (s2_u64)n.v * step;
+  }
+  return (s2_i64)sum;
+}
+
+/* Global index of the static object or function `name`, or -1. A local `static`
+ * hides a global of the same name. */
+static long find_static_object(const char *name) {
+  S2Local *loc = find_local(name);
+  if (loc) return loc->is_static ? loc->static_gid : -1;
+  return find_global(name);
+}
+
+/* Read one constant initializer for the scalar `t`, or for the bitfield `bf` in
+ * it. C99 permits a number, a string literal, and the address of a static object
+ * or a function plus a constant. */
+static void parse_static_scalar(S2Type *t, S2Field *bf, long off) {
+  S2Type *cast_t = NULL; /* outermost pointer cast, which gives the step of `+ N` */
+  S2ConstVal cv;
+  s2_u64 bits;
+  int is_neg = 0;
+
+  /* Read pointer casts as in `(void *)0` or `(char *)arr + 4`. ce_unary() reads
+   * casts to other types. */
   while (tk() == '(') {
     long save = G_POS;
     adv();
     if (is_type_start()) {
       S2Type *ct = parse_type_name();
-      if (consume(')') && ct->kind == TY_PTR) continue;
+      if (ct->kind == TY_PTR && consume(')')) {
+        if (!cast_t) cast_t = ct;
+        continue;
+      }
     }
     G_POS = save;
     break;
   }
+
+  if ((tk() == '-' || tk() == '+') && (pk_at(1)->kind == S2TK_FLOAT || pk_at(1)->kind == S2TK_DOUBLE)) {
+    is_neg = (adv()->kind == '-');
+  }
+  if (tk() == S2TK_FLOAT || tk() == S2TK_DOUBLE) {
+    bits = float_tok_dbits(adv());
+    if (is_neg) bits ^= S2_U64_C(0x80000000UL, 0UL);
+    gdata_store(off, t, bf, dbits_to_type(bits, t));
+    return;
+  }
+
   if (tk() == S2TK_STR) {
     S2Tok *s = adv();
     long ro_off = intern_str(s->sval, s->slen);
-    add_reloc(RSEC_DATA, off, (s2_ptr_size() == 4) ? RK_ABS32 : RK_ABS64, RT_RODATA, 0, ro_off);
-    if (braced) { consume(','); expect('}', "expected '}'"); }
+    s2_i64 addend = parse_ptr_offset(cast_t ? cast_t->base : S2T_CHAR);
+    gdata_store_addr(off, t, bf, RT_RODATA, 0, (s2_i64)ro_off + addend);
     return;
   }
-  if (tk() == '-') {
-    if (pk_at(1)->kind == S2TK_FLOAT || pk_at(1)->kind == S2TK_DOUBLE) { neg = 1; adv(); }
-  }
-  if (tk() == S2TK_FLOAT || tk() == S2TK_DOUBLE) {
-    S2Tok *ft = adv();
-    s2_u64 bits = ft->fbits;
-    if (t->kind == TY_FLOAT) {
-      if (ft->kind == S2TK_DOUBLE) bits = s2_double_to_float_bits(bits);
-      if (neg) bits ^= (s2_u64)0x80000000UL;
-      gdata_write_val(off, t, bits);
-    } else if (t->kind == TY_DOUBLE) {
-      if (ft->kind == S2TK_FLOAT) {
-        union { float f; unsigned int u; } fu;
-        union { double d; s2_u64 u; } du;
-        fu.u = (unsigned int)bits;
-        du.d = (double)fu.f;
-        bits = du.u;
-      }
-      if (neg) bits ^= S2_U64_C(0x80000000UL, 0UL);
-      gdata_write_val(off, t, bits);
-    } else {
-      union { double d; s2_u64 u; } du;
-      du.u = bits;
-      gdata_write_val(off, t, (s2_u64)(s2_i64)(neg ? -du.d : du.d));
-    }
-    if (braced) { consume(','); expect('}', "expected '}'"); }
-    return;
-  }
-  if (tk() == '&') {
-    long save = G_POS;
-    adv();
-    if (tk() == S2TK_IDENT) {
-      long gid = find_global(pk()->sval);
-      if (gid >= 0) {
-        s2_i64 addend = 0;
-        adv();
-        if (consume('+')) addend = parse_const_expr();
-        else if (consume('-')) addend = -parse_const_expr();
-        if (addend != 0 && G_GLOBS[gid].type && ty_size(G_GLOBS[gid].type) > 1) {
-          addend *= (s2_i64)ty_size(G_GLOBS[gid].type);
-        }
-        add_reloc(RSEC_DATA, off, (s2_ptr_size() == 4) ? RK_ABS32 : RK_ABS64, RT_GLOB, gid, addend);
-        if (braced) { consume(','); expect('}', "expected '}'"); }
+
+  if (tk() == S2TK_IDENT || (tk() == '&' && pk_at(1)->kind == S2TK_IDENT)) {
+    int is_addr = (tk() == '&');
+    char *nm = pk_at(is_addr ? 1 : 0)->sval;
+    if (is_addr || !find_enum_val(nm, NULL)) {
+      long gid = find_static_object(nm);
+      S2Type *gt = (gid >= 0) ? G_GLOBS[gid].type : NULL;
+      /* Without `&`, only an array or a function name is an address. The value of
+       * a variable, also of a `const` one, is not a constant in C. */
+      if (!gt || (!is_addr && gt->kind != TY_ARRAY && gt->kind != TY_FUNC)) {
+        s2_die2("static initializer is not a constant: ", nm);
         return;
       }
-    }
-    G_POS = save;
-  }
-  if (tk() == S2TK_IDENT) {
-    s2_i64 ev = 0;
-    if (!find_enum_val(pk()->sval, &ev)) {
-      long gid = find_global(pk()->sval);
-      if (gid >= 0) {
-        s2_i64 addend = 0;
-        adv();
-        if (consume('+')) addend = parse_const_expr();
-        else if (consume('-')) addend = -parse_const_expr();
-        if (addend != 0 && G_GLOBS[gid].type && G_GLOBS[gid].type->kind == TY_ARRAY && G_GLOBS[gid].type->base) {
-          long esz = ty_size(G_GLOBS[gid].type->base);
-          if (esz > 1) addend *= (s2_i64)esz;
-        }
-        add_reloc(RSEC_DATA, off, (s2_ptr_size() == 4) ? RK_ABS32 : RK_ABS64, RT_GLOB, gid, addend);
-        if (braced) { consume(','); expect('}', "expected '}'"); }
-        return;
-      }
+      if (is_addr) adv();
+      adv();
+      if (!is_addr && gt->kind == TY_ARRAY) gt = gt->base;
+      gdata_store_addr(off, t, bf, RT_GLOB, gid, parse_ptr_offset(cast_t ? cast_t->base : gt));
+      return;
     }
   }
-  {
-    s2_i64 v = parse_const_expr();
-    if (ty_is_flt(t)) {
-      union { double d; s2_u64 u; } du;
-      du.d = (double)v;
-      if (t->kind == TY_FLOAT) gdata_write_val(off, t, s2_double_to_float_bits(du.u));
-      else gdata_write_val(off, t, du.u);
-    } else {
-      gdata_write_val(off, t, (s2_u64)v);
-    }
+
+  if (cast_t) {
+    ce_unary(&cv);
+    ce_need_int(&cv);
+    cv.v = (s2_i64)((s2_u64)cv.v + (s2_u64)parse_ptr_offset(cast_t->base));
+  } else {
+    ce_cond(&cv);
   }
-  if (braced) { consume(','); expect('}', "expected '}'"); }
+  bits = ty_is_flt(t) ? dbits_to_type(const_dbits(&cv), t) : (s2_u64)cv.v;
+  gdata_store(off, t, bf, bits);
 }
 
-/* Count elements in an incomplete array initializer (e.g. `int a[] = {1,2,3};`) */
-static long count_array_init_len(S2Type *elem_ty) {
-  long save = G_POS;
-  long max_idx = 0;
-  long cur_idx = 0;
-  if (tk() == S2TK_STR && (elem_ty->kind == TY_CHAR || elem_ty->kind == TY_UCHAR)) {
-    return pk()->slen + 1;
+/* ---- Initializers -------------------------------------------------------- */
+
+/* State of one initializer. One traversal handles local objects (it emits IR),
+ * static objects (it writes `G_DATA`) and the length of `T a[] = ...` (it only
+ * moves the token cursor).
+ *
+ * C99 lets an initializer omit inner braces, as in `struct P a[2] = {1, 2}`. The
+ * first expression for a nested local struct is then a complete struct or the
+ * value of its first scalar. The parser reads that expression one time, keeps the
+ * value in the frame at `slot`, and gives it to the part with a matching type. */
+typedef struct S2Init {
+  int     is_static;
+  S2Type *open_t;    /* array type whose elements are counted, or NULL */
+  s2_i64  open_len;  /* length of `open_t` so far */
+  S2Type *val_t;     /* type of the value that waits in `slot`, or NULL */
+  long    slot;      /* 8-byte frame slot, or 0 */
+} S2Init;
+
+static void parse_init(S2Init *in, S2Type *t, long off);
+static void parse_init_members(S2Init *in, S2Type *t, S2Field *f, long off, int braced);
+
+static int is_char_array(S2Type *t) {
+  return t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR);
+}
+
+/* 1 if the first scalar of `t` is an element of a `char` array. A string literal
+ * then gives the characters of that array and is not a pointer value. */
+static int starts_with_char_array(S2Type *t) {
+  int n;
+  for (n = 0; n < S2_MAX_PARSE_DEPTH; n++) {
+    if (is_char_array(t)) return 1;
+    if (t->kind == TY_ARRAY) t = t->base;
+    else if (ty_is_agg(t) && t->fields) t = t->fields->type;
+    else return 0;
   }
-  if (tk() == '{' && pk_at(1)->kind == S2TK_STR && (elem_ty->kind == TY_CHAR || elem_ty->kind == TY_UCHAR)) {
-    return pk_at(1)->slen + 1;
+  return 0;
+}
+
+/* 1 if the next value goes to the same aggregate without braces. A closing brace
+ * or a designator after the comma belongs to the enclosing list. */
+static int init_has_more(void) {
+  int k;
+  if (tk() != ',') return 0;
+  k = pk_at(1)->kind;
+  return k != '}' && k != '[' && k != '.' && k != S2TK_EOF;
+}
+
+/* Move the cursor to the end of one initializer expression */
+static void skip_init_expr(void) {
+  int depth = 0;
+  while (tk() != S2TK_EOF) {
+    int k = tk();
+    if (depth == 0 && (k == ',' || k == '}' || k == ')' || k == ']')) return;
+    if (k == '(' || k == '[' || k == '{') depth++;
+    else if (k == ')' || k == ']' || k == '}') depth--;
+    adv();
   }
-  if (!consume('{')) { G_POS = save; return 1; }
-  while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {
-    int depth = 0;
-    if (consume('[')) {
-      cur_idx = (long)parse_const_expr();
-      expect(']', "expected ']'");
-      expect('=', "expected '='");
-      if (cur_idx < 0) { s2_die("negative array designator index"); G_POS = save; return 1; }
+}
+
+/* Read a value for a nested local struct before the part that gets it is known */
+static void init_read_value(S2Init *in) {
+  if (in->open_t) {
+    long save = G_POS;
+    if (G_INIT_PROBE >= S2_MAX_INIT_PROBE) { s2_die("initializer nesting too deep"); return; }
+    G_INIT_PROBE++;
+    in->val_t = parse_for_type(1);
+    G_INIT_PROBE--;
+    G_POS = save;
+    return;
+  }
+  in->val_t = parse_assign();
+  if (!in->slot) in->slot = alloc_local_slot(8, 8);
+  ir_emit(IR_SAVE_LOCAL, in->slot, 0, 0);
+}
+
+/* Give one value to `t` at `off`, or to the bitfield `bf` in it. `t` is a scalar,
+ * or a local struct that gets a complete struct value. */
+static void init_value(S2Init *in, S2Type *t, S2Field *bf, long off) {
+  S2Type *vt = in->val_t;
+  in->val_t = NULL;
+  if (in->open_t) { skip_init_expr(); return; }
+  if (in->is_static) { parse_static_scalar(t, bf, off); return; }
+  ir_emit(IR_LEA_LOCAL, off, 0, 0);
+  ir_emit(IR_PUSH, 0, 0, 0);
+  if (vt) {
+    ir_emit(IR_LEA_LOCAL, in->slot, 0, 0);
+    ir_emit(IR_LOAD, TY_LONG, 0, 0); /* all 64 bits of the saved V0 */
+  } else {
+    vt = parse_assign();
+  }
+  if (ty_is_agg(t)) { emit_agg_copy(t, vt); return; }
+  emit_cast_if(vt, t);
+  emit_store(t, bf);
+}
+
+/* `char s[4] = "abc"` or `char s[4] = { "abc" }` */
+static void init_string(S2Init *in, S2Type *t, long off) {
+  int braced = consume('{');
+  S2Tok *s = adv();
+  long n = s->slen + 1;
+  if (in->open_t == t) in->open_len = (s2_i64)n;
+  else if (n > t->arr_len) n = t->arr_len; /* C99 drops the NUL if there is no room */
+  if (in->open_t) {
+    /* only counting */
+  } else if (in->is_static) {
+    if (!G_HAD_ERR && G_DATA.d && n > 0 && off >= 0 && n <= G_DATA.len && off <= G_DATA.len - n) {
+      memcpy(G_DATA.d + off, s->sval, (size_t)n);
     }
-    /* Skip one element expression or nested { ... } */
-    while (tk() != S2TK_EOF) {
-      if (tk() == '{' || tk() == '(' || tk() == '[') { depth++; adv(); }
-      else if (tk() == '}' || tk() == ')' || tk() == ']') {
-        if (depth == 0) break;
-        depth--; adv();
-      } else if (tk() == ',' && depth == 0) {
-        break;
-      } else {
-        adv();
-      }
-    }
-    cur_idx++;
-    if (cur_idx > max_idx) max_idx = cur_idx;
-    if (!consume(',')) break;
-    if (tk() == '}') break;
+  } else {
+    long ro_off = intern_str(s->sval, s->slen);
+    ir_emit(IR_LEA_LOCAL, off, 0, 0);
+    ir_emit(IR_PUSH, 0, 0, 0);
+    ir_emit(IR_LEA_RO, ro_off, 0, 0);
+    ir_emit(IR_MEMCPY, n, 0, 0);
   }
-  G_POS = save;
-  return max_idx > 0 ? max_idx : 1;
+  if (braced) { consume(','); expect('}', "expected '}' closing string initializer"); }
+}
+
+static void parse_init_array(S2Init *in, S2Type *t, long off, int braced) {
+  int is_open = (in->open_t == t);
+  long esz = ty_size(t->base);
+  s2_i64 idx = 0;
+  while (!G_HAD_ERR) {
+    if (braced && consume('[')) {
+      idx = parse_const_expr();
+      expect(']', "expected ']' in array designator");
+      expect('=', "expected '=' after array designator");
+      if (idx < 0) { s2_die("negative array designator index"); return; }
+    }
+    if (is_open ? (idx > (s2_i64)0x3FFFFFFFL) : (idx >= (s2_i64)t->arr_len)) {
+      s2_die("too many initializers for the array");
+      return;
+    }
+    parse_init(in, t->base, is_open ? 0L : off + (long)idx * esz);
+    idx++;
+    if (is_open && idx > in->open_len) in->open_len = idx;
+    if (braced) {
+      if (!consume(',') || tk() == '}') return;
+    } else {
+      if (idx >= (s2_i64)t->arr_len || !init_has_more()) return;
+      adv();
+    }
+  }
+}
+
+static void parse_init_member(S2Init *in, S2Field *f, long off) {
+  if (f->bit_w > 0) init_value(in, f->type, f, off + f->off);
+  else parse_init(in, f->type, off + f->off);
+}
+
+/* Initialize the member `name` of the aggregate `t` at `off`. The member can be
+ * inside an anonymous struct or union. The values that follow then go to the next
+ * members of that anonymous aggregate. Returns the direct member of `t`. */
+static S2Field *parse_init_named(S2Init *in, S2Type *t, const char *name, long off) {
+  S2Field *m, *sub;
+  for (m = t->fields; m; m = m->next) {
+    if (m->name) {
+      if (strcmp(m->name, name) != 0) continue;
+      parse_init_member(in, m, off);
+      return m;
+    }
+    if (!ty_find_field(m->type, name, NULL)) continue;
+    sub = parse_init_named(in, m->type, name, off + m->off);
+    if (sub && sub->next && m->type->kind != TY_UNION && init_has_more()) {
+      adv();
+      parse_init_members(in, m->type, sub->next, off + m->off, 0);
+    }
+    return m;
+  }
+  s2_die2("unknown field designator: ", name);
+  return NULL;
+}
+
+/* Initialize the members of `t` from the member `f` on */
+static void parse_init_members(S2Init *in, S2Type *t, S2Field *f, long off, int braced) {
+  while (!G_HAD_ERR) {
+    if (braced && consume('.')) {
+      S2Tok *ft;
+      if (tk() != S2TK_IDENT) { s2_die("expected field designator"); return; }
+      ft = adv();
+      expect('=', "expected '=' after field designator");
+      f = parse_init_named(in, t, ft->sval, off);
+    } else {
+      if (!f) { s2_die("too many initializers for the struct/union"); return; }
+      parse_init_member(in, f, off);
+    }
+    f = (f && t->kind != TY_UNION) ? f->next : NULL;
+    if (braced) {
+      if (!consume(',') || tk() == '}') return;
+    } else {
+      if (!f || !init_has_more()) return;
+      adv();
+    }
+  }
+}
+
+static void parse_init_inner(S2Init *in, S2Type *t, long off) {
+  int braced;
+  if (t->kind == TY_ARRAY && t->arr_len < 0 && in->open_t != t) {
+    s2_die("cannot initialize incomplete array");
+    return;
+  }
+  if (!in->val_t && is_char_array(t) &&
+      (tk() == S2TK_STR || (tk() == '{' && pk_at(1)->kind == S2TK_STR))) {
+    init_string(in, t, off);
+    return;
+  }
+  braced = !in->val_t && consume('{');
+  if (t->kind != TY_ARRAY && !ty_is_agg(t)) {
+    init_value(in, t, NULL, off);
+    if (braced) { consume(','); expect('}', "expected '}' closing scalar initializer"); }
+    return;
+  }
+  if (braced && consume('}')) return; /* `{}` leaves zeros */
+  if (t->kind == TY_ARRAY) {
+    parse_init_array(in, t, off, braced);
+  } else {
+    if (!braced && !in->is_static) {
+      if (!in->val_t && !(tk() == S2TK_STR && starts_with_char_array(t))) init_read_value(in);
+      if (in->val_t == t) { init_value(in, t, NULL, off); return; }
+    }
+    parse_init_members(in, t, t->fields, off, braced);
+  }
+  if (braced) expect('}', "expected '}' closing initializer list");
+}
+
+static void parse_init(S2Init *in, S2Type *t, long off) {
+  if (G_HAD_ERR) return;
+  if (++G_PARSE_DEPTH > S2_MAX_PARSE_DEPTH) {
+    G_PARSE_DEPTH--;
+    s2_die("initializer nesting too deep");
+    return;
+  }
+  parse_init_inner(in, t, off);
+  G_PARSE_DEPTH--;
+}
+
+/* 1 if the cursor is at a list or a string that can initialize the array or the
+ * aggregate `t`. Inner braces are optional in C99, but the outer ones are not. */
+static int is_init_list(S2Type *t) {
+  return tk() == '{' || (is_char_array(t) && tk() == S2TK_STR);
+}
+
+static void parse_local_init(S2Type *t, long base_off) {
+  S2Init in;
+  memset(&in, 0, sizeof(in));
+  if (ty_is_agg(t) && tk() != '{') {
+    init_value(&in, t, NULL, base_off); /* `struct S b = a;` */
+    return;
+  }
+  if (t->kind == TY_ARRAY || ty_is_agg(t)) {
+    if (!is_init_list(t)) { s2_die("array initializer must be a brace-enclosed list or a string literal"); return; }
+    ir_emit(IR_LEA_LOCAL, base_off, 0, 0);
+    ir_emit(IR_ZERO, ty_size(t), 0, 0);
+  }
+  parse_init(&in, t, base_off);
 }
 
 static void parse_global_init(S2Type *t, long base_off) {
-  if (G_HAD_ERR) return;
-  if (t->kind == TY_ARRAY && (t->base->kind == TY_CHAR || t->base->kind == TY_UCHAR) &&
-      (tk() == S2TK_STR || (tk() == '{' && pk_at(1)->kind == S2TK_STR))) {
-    int br = consume('{');
-    S2Tok *s = adv();
-    long n = s->slen + 1;
-    long maxn;
-    if (t->arr_len < 0) { s2_die("cannot initialize incomplete array"); return; }
-    maxn = t->arr_len;
-    if (n > maxn) n = maxn;
-    if (!G_HAD_ERR && G_DATA.d && base_off >= 0 && base_off + (n > s->slen ? s->slen : n) <= G_DATA.len) {
-      memcpy(G_DATA.d + base_off, s->sval, (size_t)(n > s->slen ? s->slen : n));
-    }
-    if (br) { consume(','); expect('}', "expected '}' closing global string initializer"); }
+  S2Init in;
+  if ((t->kind == TY_ARRAY || ty_is_agg(t)) && !is_init_list(t)) {
+    s2_die("static initializer must be a brace-enclosed list or a string literal");
     return;
   }
-  if (t->kind == TY_ARRAY) {
-    int braced = consume('{');
-    long idx = 0;
-    long esz = ty_size(t->base);
-    if (t->arr_len < 0) { s2_die("cannot initialize incomplete array"); return; }
-    if (braced && consume('}')) return;
-    while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {
-      if (consume('[')) {
-        idx = (long)parse_const_expr();
-        expect(']', "expected ']' in global array designator");
-        expect('=', "expected '=' after global array designator");
-        if (idx < 0) { s2_die("negative array designator index"); return; }
-      }
-      if (t->arr_len >= 0 && idx >= t->arr_len) break;
-      parse_global_init(t->base, base_off + idx * esz);
-      idx++;
-      if (!consume(',')) break;
-      if (braced && tk() == '}') break;
-      if (!braced && t->arr_len >= 0 && idx >= t->arr_len) break;
-    }
-    if (braced) expect('}', "expected '}' closing global array initializer");
-    return;
-  }
-  if (ty_is_agg(t)) {
-    int braced = consume('{');
-    S2Field *f = t->fields;
-    if (braced && consume('}')) return;
-    while (tk() != '}' && tk() != S2TK_EOF && !G_HAD_ERR) {
-      if (consume('.')) {
-        S2Tok *ft;
-        long foff = 0;
-        S2Field *df;
-        if (tk() != S2TK_IDENT) { s2_die("expected field designator"); return; }
-        ft = adv();
-        df = ty_find_field(t, ft->sval, &foff);
-        if (!df) { s2_die2("unknown field designator: ", ft->sval); return; }
-        expect('=', "expected '=' after field designator");
-        if (df->bit_w > 0) {
-          s2_u64 bv = (s2_u64)parse_const_expr();
-          s2_u64 mask = (df->bit_w >= 64) ? ~(s2_u64)0 : ((((s2_u64)1) << df->bit_w) - 1);
-          long sz = ty_size(df->type), bi;
-          s2_u64 cur = 0;
-          for (bi = 0; bi < sz; bi++) cur |= ((s2_u64)G_DATA.d[base_off + foff + bi]) << (bi * 8);
-          cur = (cur & ~(mask << df->bit_off)) | ((bv & mask) << df->bit_off);
-          gdata_write_val(base_off + foff, df->type, cur);
-        } else {
-          parse_global_init(df->type, base_off + foff);
-        }
-        f = df->next;
-      } else {
-        if (!f) break;
-        if (f->bit_w > 0) {
-          s2_u64 bv = (s2_u64)parse_const_expr();
-          s2_u64 mask = (f->bit_w >= 64) ? ~(s2_u64)0 : ((((s2_u64)1) << f->bit_w) - 1);
-          long sz = ty_size(f->type), bi;
-          s2_u64 cur = 0;
-          for (bi = 0; bi < sz; bi++) cur |= ((s2_u64)G_DATA.d[base_off + f->off + bi]) << (bi * 8);
-          cur = (cur & ~(mask << f->bit_off)) | ((bv & mask) << f->bit_off);
-          gdata_write_val(base_off + f->off, f->type, cur);
-        } else {
-          parse_global_init(f->type, base_off + f->off);
-        }
-        f = (t->kind == TY_UNION) ? NULL : f->next;
-      }
-      if (!consume(',')) break;
-      if (braced && tk() == '}') break;
-      if (!braced && !f) break;
-    }
-    if (braced) expect('}', "expected '}' closing global struct initializer");
-    return;
-  }
-  parse_global_scalar(t, base_off);
+  memset(&in, 0, sizeof(in));
+  in.is_static = 1;
+  parse_init(&in, t, base_off);
+}
+
+/* Give `T a[]` the length of its initializer. The cursor is at the initializer and
+ * stays there. The result is a new type, because `typedef int A[];` shares the
+ * incomplete type between all objects that use it. */
+static S2Type *complete_array_type(S2Type *t, int is_static) {
+  S2Init in;
+  long save = G_POS;
+  if (G_HAD_ERR) return t;
+  if (!is_init_list(t)) { s2_die("array initializer must be a brace-enclosed list or a string literal"); return t; }
+  memset(&in, 0, sizeof(in));
+  in.is_static = is_static;
+  in.open_t = t;
+  parse_init(&in, t, 0);
+  if (G_HAD_ERR) return t;
+  G_POS = save;
+  return ty_array(t->base, (long)in.open_len);
 }
 
 /* ---- Statements, Control Flow, Local Declarations ------------------------ */
@@ -115909,101 +117980,129 @@ static void parse_local_decl(void) {
       /* Local static variable -> unique global in .data or .bss */
       char sname[128];
       long gid;
-      S2Local *loc;
+      int has_init = consume('=');
+      if (has_init && dt->kind == TY_ARRAY && dt->arr_len < 0) dt = complete_array_type(dt, 1);
+      if (!dt->is_complete) { s2_die2("static variable has an incomplete type: ", nm ? nm : ""); return; }
       snprintf(sname, sizeof(sname), "__s2_st_%ld_%s", G_STATIC_SEQ++, nm ? nm : "anon");
-      if (dt->kind == TY_ARRAY && dt->arr_len < 0 && tk() == '=') {
-        adv();
-        {
-          long len = count_array_init_len(dt->base);
-          dt->arr_len = len; dt->size = len * ty_size(dt->base); dt->is_complete = 1;
-          gid = add_global(sname, dt, 1, 0);
-          buf_align(&G_DATA, ty_align(dt));
-          G_GLOBS[gid].off = G_DATA.len;
-          G_GLOBS[gid].size = ty_size(dt);
-          G_GLOBS[gid].is_defined = 2;
-          G_GLOBS[gid].is_bss = 0;
-          buf_zero(&G_DATA, ty_size(dt));
-          parse_global_init(dt, G_GLOBS[gid].off);
-        }
-      } else {
-        gid = add_global(sname, dt, 1, 0);
-        if (consume('=')) {
-          buf_align(&G_DATA, ty_align(dt));
-          G_GLOBS[gid].off = G_DATA.len;
-          G_GLOBS[gid].size = ty_size(dt);
-          G_GLOBS[gid].is_defined = 2;
-          G_GLOBS[gid].is_bss = 0;
-          buf_zero(&G_DATA, ty_size(dt));
-          parse_global_init(dt, G_GLOBS[gid].off);
-        } else {
-          G_GLOBS[gid].off = alloc_bss(ty_size(dt), ty_align(dt));
-          G_GLOBS[gid].size = ty_size(dt);
-          G_GLOBS[gid].is_defined = 2;
-          G_GLOBS[gid].is_bss = 1;
-        }
-      }
+      gid = add_global(sname, dt, 1, 0);
+      if (G_HAD_ERR || !G_GLOBS) return;
       if (nm) {
-        loc = add_local(nm, dt, 0);
+        /* The name is visible in its own initializer, as in `static struct N n = { &n };` */
+        S2Local *loc = add_local(nm, dt, 0);
         loc->is_static = 1;
         loc->static_gid = gid;
       }
+      G_GLOBS[gid].size = ty_size(dt);
+      G_GLOBS[gid].is_defined = 2;
+      G_GLOBS[gid].is_bss = !has_init;
+      if (has_init) {
+        buf_align(&G_DATA, ty_align(dt));
+        G_GLOBS[gid].off = G_DATA.len;
+        buf_zero(&G_DATA, ty_size(dt));
+        parse_global_init(dt, G_GLOBS[gid].off);
+      } else {
+        G_GLOBS[gid].off = alloc_bss(ty_size(dt), ty_align(dt));
+      }
     } else {
       /* Normal stack local variable */
+      long slot;
       int has_init = consume('=');
       if (dt->kind == TY_ARRAY && dt->arr_len < 0) {
-        if (!has_init) s2_die("incomplete local array without initializer");
-        dt->arr_len = count_array_init_len(dt->base);
-        dt->size = dt->arr_len * ty_size(dt->base);
-        dt->is_complete = 1;
+        if (!has_init) { s2_die("incomplete local array without initializer"); return; }
+        dt = complete_array_type(dt, 0);
       }
-      {
-        long slot = alloc_local_slot(ty_size(dt), ty_align(dt));
-        if (nm) add_local(nm, dt, slot);
-        if (has_init) parse_local_init(dt, slot);
-      }
+      if (!dt->is_complete) { s2_die2("local variable has an incomplete type: ", nm ? nm : ""); return; }
+      slot = alloc_local_slot(ty_size(dt), ty_align(dt));
+      if (nm) add_local(nm, dt, slot);
+      if (has_init) parse_local_init(dt, slot);
     }
     if (!consume(',')) break;
   }
   expect(';', "expected ';' after local declaration");
 }
 
+/* `case V:`, with the cursor after `case`. The label goes to the innermost switch. */
+static void parse_case_label(void) {
+  s2_i64 v = parse_const_expr();
+  S2Ctrl *cf;
+  int i = G_NCTRL - 1;
+  int cl;
+  expect(':', "expected ':' after case value");
+  while (i >= 0 && !G_CTRL[i].is_switch) i--;
+  if (i < 0) { s2_die("case outside switch"); return; }
+  cf = &G_CTRL[i];
+  cl = new_lbl();
+  if (cf->ncases >= cf->ccases) {
+    long nc = cf->ccases ? cf->ccases * 2 : 32;
+    s2_i64 *nv = (s2_i64 *)s2_realloc(cf->case_vals, nc * (long)sizeof(s2_i64));
+    int *nl;
+    if (!nv) return;
+    cf->case_vals = nv; /* the old block is gone, also if the next call fails */
+    nl = (int *)s2_realloc(cf->case_lbls, nc * (long)sizeof(int));
+    if (!nl) return;
+    cf->case_lbls = nl;
+    cf->ccases = nc;
+  }
+  cf->case_vals[cf->ncases] = v;
+  cf->case_lbls[cf->ncases] = cl;
+  cf->ncases++;
+  ir_lbl(cl);
+}
+
+/* `default:`, with the cursor after `default` */
+static void parse_default_label(void) {
+  int i = G_NCTRL - 1;
+  expect(':', "expected ':' after default");
+  while (i >= 0 && !G_CTRL[i].is_switch) i--;
+  if (i < 0) { s2_die("default outside switch"); return; }
+  G_CTRL[i].def_lbl = new_lbl();
+  ir_lbl(G_CTRL[i].def_lbl);
+}
+
+/* `ident:` */
+static void parse_goto_label(void) {
+  char *nm = adv()->sval;
+  int gi;
+  adv(); /* consume ':' */
+  gi = find_or_add_goto_lbl(nm);
+  if (G_HAD_ERR) return;
+  G_GLBLS[gi].defined = 1;
+  ir_lbl(G_GLBLS[gi].lbl);
+}
+
 static void parse_stmt_inner(void) {
-  handle_pragmas();
-  sync_err_loc();
+  /* All labels of one statement. A loop reads them, because a long list of `case`
+   * labels is not nesting and must not use the depth limit. */
+  for (;;) {
+    handle_pragmas();
+    sync_err_loc();
+    if (tk() == S2TK_IDENT && pk_at(1)->kind == ':') parse_goto_label();
+    else if (consume(S2KW_CASE)) parse_case_label();
+    else if (consume(S2KW_DEFAULT)) parse_default_label();
+    else break;
+  }
 
   if (tk() == '{') { parse_compound(1); return; }
   if (consume(';')) return;
 
-  /* Label: `ident:` */
-  if (tk() == S2TK_IDENT && pk_at(1)->kind == ':') {
-    char *nm = adv()->sval;
-    int gi;
-    adv(); /* consume ':' */
-    gi = find_or_add_goto_lbl(nm);
-    if (G_HAD_ERR) return;
-    G_GLBLS[gi].defined = 1;
-    ir_lbl(G_GLBLS[gi].lbl);
-    parse_stmt();
-    return;
-  }
-
   if (consume(S2KW_IF)) {
-    int l_else = new_lbl();
-    S2Type *ct;
-    expect('(', "expected '(' after if");
-    ct = ty_decay(s2_parse_expr());
-    expect(')', "expected ')' after if condition");
-    ir_emit(IR_JZ, l_else, ty_is_flt(ct) ? ct->kind : 0, 0);
-    parse_stmt();
-    if (consume(S2KW_ELSE)) {
-      int l_end = new_lbl();
+    /* A loop reads an `else if` chain, so its length does not use the depth limit */
+    int l_end = -1;
+    for (;;) {
+      int l_else = new_lbl();
+      S2Type *ct;
+      expect('(', "expected '(' after if");
+      ct = ty_decay(s2_parse_expr());
+      expect(')', "expected ')' after if condition");
+      ir_emit(IR_JZ, l_else, ty_is_flt(ct) ? ct->kind : 0, 0);
+      parse_stmt();
+      if (!consume(S2KW_ELSE)) { ir_lbl(l_else); break; }
+      if (l_end < 0) l_end = new_lbl();
       ir_emit(IR_JMP, l_end, 0, 0);
       ir_lbl(l_else);
-      parse_stmt();
-      ir_lbl(l_end);
-    } else {
-      ir_lbl(l_else);
+      if (!consume(S2KW_IF)) { parse_stmt(); break; }
     }
+    if (l_end >= 0) ir_lbl(l_end);
     return;
   }
 
@@ -116086,6 +118185,7 @@ static void parse_stmt_inner(void) {
     ir_emit(IR_PUSH, 0, 0, 0);
     st = ty_decay(s2_parse_expr());
     expect(')', "expected ')' after switch expression");
+    if (!ty_is_int(st)) s2_die("switch needs an integer expression");
     emit_cast_if(st, S2T_LONG);
     ir_emit(IR_STORE, TY_LONG, 0, 0);
     ir_emit(IR_JMP, l_disp, 0, 0);
@@ -116093,52 +118193,21 @@ static void parse_stmt_inner(void) {
     ir_emit(IR_JMP, cf->break_lbl, 0, 0);
     ir_lbl(l_disp);
     for (i = 0; i < cf->ncases; i++) {
+      s2_i64 cv = cf->case_vals[i];
+      /* A label converts to the promoted type of the selector (C99 6.8.4.2), so
+       * `case -1:` matches 0xFFFFFFFF for an `unsigned` selector */
+      if (st->kind == TY_UINT) cv = (s2_i64)((s2_u64)cv & (s2_u64)0xFFFFFFFFUL);
+      else if (ty_size(st) <= 4) cv = (s2_i64)(int)(unsigned int)((s2_u64)cv & (s2_u64)0xFFFFFFFFUL);
       ir_emit(IR_LEA_LOCAL, cf->sw_slot, 0, 0);
       ir_emit(IR_LOAD, TY_LONG, 0, 0);
       ir_emit(IR_PUSH, 0, 0, 0);
-      ir_emit(IR_IMM, cf->case_vals[i], 0, 0);
+      ir_emit(IR_IMM, cv, 0, 0);
       ir_emit(IR_BINOP, S2TK_EQ, TY_LONG, 0);
       ir_emit(IR_JNZ, cf->case_lbls[i], 0, 0);
     }
     if (cf->def_lbl >= 0) ir_emit(IR_JMP, cf->def_lbl, 0, 0);
     ir_lbl(cf->break_lbl);
     ctrl_pop(cf);
-    return;
-  }
-
-  if (consume(S2KW_CASE)) {
-    s2_i64 v = parse_const_expr();
-    int i = G_NCTRL - 1;
-    int cl;
-    expect(':', "expected ':' after case value");
-    while (i >= 0 && !G_CTRL[i].is_switch) i--;
-    if (i < 0) { s2_die("case outside switch"); return; }
-    cl = new_lbl();
-    if (G_CTRL[i].ncases >= G_CTRL[i].ccases) {
-      long nc = G_CTRL[i].ccases ? G_CTRL[i].ccases * 2 : 32;
-      s2_i64 *nv = (s2_i64 *)s2_realloc(G_CTRL[i].case_vals, nc * (long)sizeof(s2_i64));
-      int *nl = nv ? (int *)s2_realloc(G_CTRL[i].case_lbls, nc * (long)sizeof(int)) : NULL;
-      if (!nv || !nl) return;
-      G_CTRL[i].case_vals = nv;
-      G_CTRL[i].case_lbls = nl;
-      G_CTRL[i].ccases = nc;
-    }
-    G_CTRL[i].case_vals[G_CTRL[i].ncases] = v;
-    G_CTRL[i].case_lbls[G_CTRL[i].ncases] = cl;
-    G_CTRL[i].ncases++;
-    ir_lbl(cl);
-    parse_stmt();
-    return;
-  }
-
-  if (consume(S2KW_DEFAULT)) {
-    int i = G_NCTRL - 1;
-    expect(':', "expected ':' after default");
-    while (i >= 0 && !G_CTRL[i].is_switch) i--;
-    if (i < 0) { s2_die("default outside switch"); return; }
-    G_CTRL[i].def_lbl = new_lbl();
-    ir_lbl(G_CTRL[i].def_lbl);
-    parse_stmt();
     return;
   }
 
@@ -116220,6 +118289,17 @@ static void parse_compound(int push_scope) {
 
 /* ---- Top-Level Declarations & Function Definitions ----------------------- */
 
+/* 1 if the global `gid` can hold an object. A prototype of the same name comes
+ * from invalid C, and a later call would jump to the bytes of the variable. */
+static int check_global_var(long gid, const char *nm) {
+  if (G_HAD_ERR || !G_GLOBS) return 0;
+  if (!G_WEAK_DEFS && G_GLOBS[gid].is_func) {
+    s2_die2("variable name is already a function: ", nm);
+    return 0;
+  }
+  return 1;
+}
+
 void parse_translation_unit(void) {
   handle_pragmas();
   while (tk() != S2TK_EOF && !G_HAD_ERR) {
@@ -116250,12 +118330,18 @@ void parse_translation_unit(void) {
         if (!nm) { s2_die("expected function name"); break; }
         if (ty_is_agg(dt->base)) { s2_die("returning structs/unions by value is not supported"); break; }
         gid = add_global(nm, dt, is_st, 0);
-        if (G_HAD_ERR) break;
+        if (G_HAD_ERR || !G_GLOBS) break;
         if (!G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2) {
           s2_die2("duplicate function definition: ", nm);
           break;
         }
-        skip_weak = (G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2);
+        if (!G_WEAK_DEFS && !G_GLOBS[gid].is_func) {
+          s2_die2("function name is already a variable: ", nm);
+          break;
+        }
+        /* The program owns a name that it declares as a variable (`int qsort;`) or
+         * defines. The runtime function then stays out of the symbol table. */
+        skip_weak = (G_WEAK_DEFS && (G_GLOBS[gid].is_defined >= 1 || !G_GLOBS[gid].is_func));
         if (G_NFUNCS >= G_CFUNCS) {
           long nc = G_CFUNCS ? G_CFUNCS * 2 : 128;
           S2Func *npf = (S2Func *)s2_realloc(G_FUNCS, nc * (long)sizeof(S2Func));
@@ -116291,6 +118377,11 @@ void parse_translation_unit(void) {
         if (np > 0) {
           fn->param_offs = (long *)s2_alloc(np * (long)sizeof(long));
           fn->param_kinds = (int *)s2_alloc(np * (long)sizeof(int));
+        }
+        if (G_HAD_ERR || (np > 0 && (!fn->param_offs || !fn->param_kinds))) {
+          fn->nparams = 0;
+          CUR_FN = NULL;
+          break;
         }
         for (pr = dt->params; pr; pr = pr->next) {
           long slot = alloc_local_slot(8, 8);
@@ -116341,16 +118432,19 @@ void parse_translation_unit(void) {
           long gid;
           int skip_weak;
           long target_off;
-          if (dt->kind == TY_ARRAY && dt->arr_len < 0) {
-            dt->arr_len = count_array_init_len(dt->base);
-            dt->size = dt->arr_len * ty_size(dt->base);
-            dt->is_complete = 1;
-          }
+          long save_rels;
+          if (dt->kind == TY_ARRAY && dt->arr_len < 0) dt = complete_array_type(dt, 1);
+          if (!dt->is_complete) { s2_die2("variable has an incomplete type: ", nm); break; }
           gid = add_global(nm, dt, is_st, 0);
-          if (G_HAD_ERR || !G_GLOBS) break;
+          if (!check_global_var(gid, nm)) break;
+          if (!G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 2) {
+            s2_die2("duplicate variable definition: ", nm);
+            break;
+          }
           skip_weak = (G_WEAK_DEFS && G_GLOBS[gid].is_defined >= 1);
           buf_align(&G_DATA, ty_align(dt));
           target_off = G_DATA.len;
+          save_rels = G_NRELS;
           buf_zero(&G_DATA, ty_size(dt));
           if (!skip_weak) {
             G_GLOBS[gid].off = target_off;
@@ -116359,13 +118453,27 @@ void parse_translation_unit(void) {
             G_GLOBS[gid].is_bss = 0;
           }
           parse_global_init(dt, target_off);
-          if (skip_weak) G_DATA.len = target_off;
+          if (skip_weak) {
+            /* The next object reuses these bytes, so their relocations must go too */
+            G_DATA.len = target_off;
+            G_NRELS = save_rels;
+          }
         } else {
-          long gid = add_global(nm, dt, is_st, is_ex);
-          if (G_HAD_ERR || !G_GLOBS) break;
-          if (!is_ex && G_GLOBS[gid].is_defined == 0) {
-            G_GLOBS[gid].off = alloc_bss(ty_size(dt), ty_align(dt));
-            G_GLOBS[gid].size = ty_size(dt);
+          /* A tentative `T a[];` has one element until a later declaration gives
+           * the length (C99 6.9.2). The larger size then gets a new place. */
+          int is_open = (dt->kind == TY_ARRAY && dt->arr_len < 0);
+          long sz = is_open ? ty_size(dt->base) : ty_size(dt);
+          long gid;
+          if (!is_ex && !is_open && !dt->is_complete) {
+            s2_die2("variable has an incomplete type: ", nm);
+            break;
+          }
+          gid = add_global(nm, dt, is_st, is_ex);
+          if (!check_global_var(gid, nm)) break;
+          if (!is_ex && (G_GLOBS[gid].is_defined == 0 ||
+                         (G_GLOBS[gid].is_defined == 1 && !G_WEAK_DEFS && G_GLOBS[gid].size < sz))) {
+            G_GLOBS[gid].off = alloc_bss(sz, ty_align(dt));
+            G_GLOBS[gid].size = sz;
             G_GLOBS[gid].is_defined = 1;
             G_GLOBS[gid].is_bss = 1;
           }
@@ -116762,11 +118870,14 @@ static void x_emit_call(int is_ind, long gid, long sig_id) {
     x3(0x48, 0x8D, 0xA3); xu32((unsigned long)pop_bytes); /* lea rsp, [rbx + pop_bytes] */
   }
 
-  /* Move FP return value from xmm0 into rax */
+  /* Move the return value into V0. Both ABIs leave the upper bits of a small integer
+   * undefined, so a libc `int` (`strcmp`, `fgetc`) needs a sign extension here. */
   if (cs->ret_kind == TY_FLOAT) {
     x4(0x66, 0x0F, 0x7E, 0xC0); /* movd eax, xmm0 */
   } else if (cs->ret_kind == TY_DOUBLE) {
     x1(0x66); x4(0x48, 0x0F, 0x7E, 0xC0); /* movq rax, xmm0 */
+  } else if (cs->ret_kind != TY_VOID) {
+    x_cast(TY_LONG, cs->ret_kind == TY_BOOL ? TY_UCHAR : cs->ret_kind);
   }
 }
 
@@ -117126,9 +119237,11 @@ static void x_emit_func(S2Func *fn) {
     case IR_BF_STORE: {
       s2_u64 mask = (o->b >= 64) ? ~((s2_u64)0) : ((((s2_u64)1) << (int)o->b) - (s2_u64)1);
       s2_u64 smask = mask << (int)o->a;
+      int ext = 64 - (int)o->b;
       /* Stack top = addr, rax = val */
       x1(0x59); /* pop rcx (addr) */
       x3(0x48, 0x89, 0xCA); /* mov rdx, rcx (save addr) */
+      x1(0x50); /* push val */
       x_imm64_rcx(mask);
       x3(0x48, 0x21, 0xC8); /* and rax, mask */
       if (o->a > 0) { x4(0x48, 0xC1, 0xE0, (int)o->a); } /* shl rax, bit_off */
@@ -117140,7 +119253,14 @@ static void x_emit_func(S2Func *fn) {
       x1(0x59); /* pop rcx (shifted_val) */
       x3(0x48, 0x09, 0xC8); /* or rax, rcx */
       x3(0x48, 0x89, 0xD1); /* mov rcx, rdx (addr) */
-      x_store((int)o->c);
+      /* The unit of a `_Bool` field also holds its neighbours, so store a plain byte */
+      x_store(o->c == TY_BOOL ? TY_UCHAR : (int)o->c);
+      /* V0 = the value that the field now holds, for `a = s.b = 2` and `++s.b` */
+      x1(0x58); /* pop rax (val) */
+      if (ext > 0) {
+        x4(0x48, 0xC1, 0xE0, ext); /* shl rax, ext */
+        x4(0x48, 0xC1, x_is_u((int)o->c) ? 0xE8 : 0xF8, ext); /* shr / sar rax, ext */
+      }
       break;
     }
     default: break;
@@ -117850,11 +119970,15 @@ static void a64_emit_call(int is_ind, long gid, long sig_id) {
   pop_bytes = (long)(nargs + (is_ind ? 1 : 0)) * 16L;
   a64_set_sp_from(19, pop_bytes);
 
-  /* Carry FP return value back into V0 (w0/x0) as IEEE-754 bits */
+  /* Move the return value into V0. FP values become IEEE-754 bits. AAPCS64 leaves the
+   * upper bits of a small integer undefined, so a libc `int` (`strcmp`, `fgetc`)
+   * needs a sign extension here. */
   if (cs->ret_kind == TY_FLOAT) {
     a64_w(0x1E260000UL); /* fmov w0, s0 */
   } else if (cs->ret_kind == TY_DOUBLE) {
     a64_w(0x9E660000UL); /* fmov x0, d0 */
+  } else if (cs->ret_kind != TY_VOID) {
+    a64_cast(TY_LONG, cs->ret_kind == TY_BOOL ? TY_UCHAR : cs->ret_kind);
   }
 }
 
@@ -119948,7 +122072,7 @@ void write_pe64(const char *out_path) {
  * base/cc/stage2/s2_wasm.c — Clean-Room Stage-2 C99 -> WebAssembly (wasm32)
  *
  * Emits standalone WebAssembly 1.0 + saturating-trunc/bulk-memory (.wasm)
- * directly from Stage-2's 27-opcode stack-machine IR with zero LLVM/Zig/ld:
+ * directly from Stage-2's 28-opcode stack-machine IR with zero LLVM/Zig/ld:
  *
  *   1. Freestanding Zero-Import Reactor (--target wasm32 --reactor):
  *      - ZERO imports (100% compatible with ~/spell c-wasm.spell & wasm_vm.c)
@@ -120118,6 +122242,7 @@ typedef struct S2WasmMod {
 
 static long wm_intern_type(S2WasmMod *m, const unsigned char *sig, long len) {
   long i;
+  if (G_HAD_ERR) return 0; /* `sig` and an entry can have no bytes after an error */
   for (i = 0; i < m->ntypes; i++) {
     if (m->types[i].len == len && memcmp(m->types[i].d, sig, (size_t)len) == 0) {
       return i;
@@ -120986,8 +123111,12 @@ static void wasm_emit_func_body(S2WasmMod *m, S2Func *fn, S2Buf *out) {
     return;
   }
 
+  /* After an error the caller drops the module. An early return here leaves its
+   * blocks to s2_free_all(). */
+  if (G_HAD_ERR) return;
   is_start = (unsigned char *)s2_alloc(fn->nops + 1);
   fc.lbl_blk = (long *)s2_alloc((fn->nlabels > 0 ? fn->nlabels : 1) * (long)sizeof(long));
+  if (G_HAD_ERR || !is_start || !fc.lbl_blk) return;
   for (i = 0; i < fn->nlabels; i++) fc.lbl_blk[i] = -1;
 
   is_start[0] = 1;
@@ -121006,6 +123135,8 @@ static void wasm_emit_func_body(S2WasmMod *m, S2Func *fn, S2Buf *out) {
   fc.b_start = (long *)s2_alloc(nb * (long)sizeof(long));
   fc.b_end   = (long *)s2_alloc(nb * (long)sizeof(long));
   fc.b_depth = (long *)s2_alloc(nb * (long)sizeof(long));
+  q          = (long *)s2_alloc(nb * (long)sizeof(long));
+  if (G_HAD_ERR || !fc.b_start || !fc.b_end || !fc.b_depth || !q) return;
 
   {
     long bi = 0;
@@ -121024,7 +123155,6 @@ static void wasm_emit_func_body(S2WasmMod *m, S2Func *fn, S2Buf *out) {
   }
 
   /* BFS depth propagation from block 0 */
-  q = (long *)s2_alloc(nb * (long)sizeof(long));
   fc.b_depth[0] = 0;
   q[qt++] = 0;
   while (qh < qt) {
@@ -121092,6 +123222,7 @@ static void wasm_emit_func_body(S2WasmMod *m, S2Func *fn, S2Buf *out) {
   if (frame_tot % 16L != 0) frame_tot += (16L - (frame_tot % 16L));
   if (frame_tot > 262144L || frame_tot < 0) {
     s2_die("function stack frame exceeds 256 KiB wasm32 shadow stack");
+    return;
   }
   s2w_gget(&code, 0);
   s2w_lset(&code, W_LOC_FP);
@@ -121202,9 +123333,11 @@ static void wasm_emit_export_thunk(S2WasmMod *m, S2Func *fn, long internal_widx,
       buf_b(out, 0xAD); /* i64.extend_i32_u */
     } else if (pk == TY_DOUBLE) {
       buf_b(out, 0xBD); /* i64.reinterpret_f64 */
-    } else if (pk == TY_BOOL) {
+    } else if (pk == TY_BOOL || pk == TY_CHAR || pk == TY_UCHAR || pk == TY_SHORT || pk == TY_USHORT) {
+      /* The host can pass any i32. Convert it to the C type, so the 8-byte slot
+       * holds the same bits as after a call from C. */
       buf_b(out, 0xAD); /* i64.extend_i32_u */
-      w_canon_tos(out, TY_BOOL);
+      w_canon_tos(out, pk);
     } else if (w_is_u(pk)) {
       buf_b(out, 0xAD); /* i64.extend_i32_u */
     } else {
@@ -121246,6 +123379,10 @@ void emit_wasm32_buf(S2Buf *out) {
 
   memset(&m, 0, sizeof(m));
   for (i = 0; i < 16; i++) { m.wasi_raw_fidx[i] = -1; m.wasi_bridge_fidx[i] = -1; }
+
+  /* An error from here on belongs to the module and not to the last token */
+  G_ERR_FILE = NULL;
+  G_ERR_LINE = 0;
 
   collect_imports();
   if (G_HAD_ERR) return;
@@ -121335,6 +123472,7 @@ void emit_wasm32_buf(S2Buf *out) {
   m.fn_widx  = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));
   m.fn_tslot = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));
   m.tab_widx = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));
+  if (G_HAD_ERR || !m.fn_widx || !m.fn_tslot || !m.tab_widx) return;
   for (fi = 0; fi < G_NFUNCS; fi++) {
     if (G_FUNCS[fi].reachable) {
       m.fn_widx[fi] = cur_widx++;
@@ -121350,6 +123488,7 @@ void emit_wasm32_buf(S2Buf *out) {
   m.exp_fn   = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));
   m.exp_widx = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));
   m.exp_tidx = (long *)s2_alloc((G_NFUNCS > 0 ? G_NFUNCS : 1) * (long)sizeof(long));
+  if (G_HAD_ERR || !m.exp_fn || !m.exp_widx || !m.exp_tidx) return;
   for (fi = 0; fi < G_NFUNCS; fi++) {
     S2Global *g = &G_GLOBS[G_FUNCS[fi].gid];
     if (G_FUNCS[fi].reachable && !G_FUNCS[fi].is_rt && !g->is_static && !G_FUNCS[fi].is_vararg &&
@@ -121388,6 +123527,7 @@ void emit_wasm32_buf(S2Buf *out) {
     /* 5. Patch .data copy with RK_ABS32 relocations */
     if (G_DATA.len > 0) {
       data_copy = (unsigned char *)s2_alloc(G_DATA.len);
+      if (!data_copy || G_HAD_ERR) return;
       memcpy(data_copy, G_DATA.d, (size_t)G_DATA.len);
       for (ri = 0; ri < G_NRELS; ri++) {
         S2Reloc *r = &G_RELS[ri];
@@ -121573,7 +123713,7 @@ void emit_wasm32_buf(S2Buf *out) {
       }
 
       /* Reachable C functions */
-      for (fi = 0; fi < G_NFUNCS; fi++) {
+      for (fi = 0; fi < G_NFUNCS && !G_HAD_ERR; fi++) {
         if (G_FUNCS[fi].reachable) {
           S2Buf fb; buf_init(&fb);
           wasm_emit_func_body(&m, &G_FUNCS[fi], &fb);
@@ -121583,7 +123723,7 @@ void emit_wasm32_buf(S2Buf *out) {
       }
 
       /* Export wrapper thunks */
-      for (i = 0; i < m.nexp; i++) {
+      for (i = 0; i < m.nexp && !G_HAD_ERR; i++) {
         S2Buf fb;
         long efi = m.exp_fn[i];
         buf_init(&fb);
@@ -121641,40 +123781,41 @@ void write_wasm32(const char *out_path) {
 #endif
 
 /* ============================================================================
- * base/cc/stage2/s2_wasi_rt.c — Self-Contained C99 WASI Preview 1 Runtime
+ * base/cc/stage2/s2_wasi_rt.c — Built-in C Runtime for wasm32
  *
- * Embedded as C89 string chunks (<2500 bytes each for -Wpedantic & Stage-1 C89)
- * and parsed with G_WEAK_DEFS=1 automatically on `--target wasm32` (non-reactor).
- * Dead-code eliminated by collect_imports() BFS so unused functions emit 0 bytes!
+ * The runtime is C source text in C89 string literals. The compiler parses it
+ * after the program with `G_WEAK_DEFS=1`, so a definition in the program wins.
+ * collect_imports() drops each function that the program does not use.
  *
- * Provides:
- *   - Power-of-2 free-list malloc / calloc / realloc / free over memory.grow
+ * `S2_CORE_RT` is pure C with zero imports. A reactor and a WASI command load it.
+ *   - malloc / calloc / realloc / free (power-of-2 free lists over memory.grow)
  *   - memcpy / memmove / memset / memcmp / strlen / strcmp / strncmp / strcpy /
- *     strncpy / strcat / strchr / strrchr / strstr / atoi / atol / strtol /
- *     strtoll / strtoul / strtoull / qsort (O(n log n) heapsort)
- *   - vsnprintf / snprintf / sprintf / vfprintf / fprintf / printf / puts /
- *     putchar / fputs / fputc
- *   - WASI Preview 1 preopen-aware fopen / fclose / fread / fwrite / fseek /
- *     ftell / fflush / stdin / stdout / stderr
- *   - __s2_wasi_start (args_sizes_get + args_get + preopen scan + main + proc_exit)
+ *     strncpy / strcat / strchr / strrchr / strstr
+ *   - vsnprintf / snprintf / sprintf
+ *   - qsort (O(n log n) heapsort) / atoi / atol / strtol / strtoll / strtoul /
+ *     strtoull
+ *
+ * `S2_WASI_RT` needs WASI Preview 1 imports. Only a WASI command loads it.
+ *   - exit / abort
+ *   - fopen (preopen-aware) / fclose / fread / fwrite / fseek / ftell / fflush /
+ *     fputc / fputs / putchar / puts / stdin / stdout / stderr
+ *   - vfprintf / fprintf / printf
+ *   - __s2_wasi_start (arguments, preopen scan, main, proc_exit)
  * ============================================================================ */
 
 
-static const char *const S2_WASI_RT_CHUNKS[] = {
-  /* Chunk 0: WASI & WASM intrinsic decls + memory/string primitives */
-  "void __wasi_proc_exit(int c);\n",
-  "int __wasi_fd_write(int fd, int iovs, int n, int nwr);\n",
-  "int __wasi_fd_read(int fd, int iovs, int n, int nrd);\n",
-  "int __wasi_fd_close(int fd);\n",
-  "int __wasi_fd_seek(int fd, long long off, int w, int noff);\n",
-  "int __wasi_path_open(int dfd, int dfl, int p, int pl, int ofl, long long rb, long long ri, int fdfl, int ofd);\n",
-  "int __wasi_args_sizes_get(int ac, int bsz);\n",
-  "int __wasi_args_get(int av, int buf);\n",
-  "int __wasi_fd_prestat_get(int fd, int buf);\n",
-  "int __wasi_fd_prestat_dir_name(int fd, int p, int pl);\n",
+/* Two rules keep the core free of cost and of name conflicts.
+ *   - The core has no string literal and no initialized object. An unused function
+ *     goes away, but bytes in `.rodata` and `.data` always reach the module.
+ *   - A core function calls only `static` helpers with the prefix `_w_`. A program
+ *     can then define a variable such as `int free;`. */
+static const char *const S2_CORE_RT[] = {
+  /* The backend gives one opcode for each of these calls */
   "unsigned int __wasm_memory_size(void);\n",
   "int __wasm_memory_grow(int d);\n",
   "unsigned int __wasm_heap_base(void);\n",
+
+  /* Memory and strings */
   "void *memcpy(void *d, const void *s, unsigned int n) {\n",
   "  unsigned char *a = (unsigned char *)d; const unsigned char *b = (const unsigned char *)s;\n",
   "  unsigned int i; for (i = 0; i < n; i++) a[i] = b[i]; return d;\n",
@@ -121695,14 +123836,16 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  unsigned int i; for (i = 0; i < n; i++) if (p[i] != q[i]) return (int)p[i] - (int)q[i];\n",
   "  return 0;\n",
   "}\n",
-  "unsigned int strlen(const char *s) { unsigned int n = 0; while (s[n]) n++; return n; }\n",
+  "static unsigned int _w_slen(const char *s) { unsigned int n = 0U; while (s[n]) n++; return n; }\n",
+  "static int _w_sncmp(const char *a, const char *b, unsigned int n) {\n",
+  "  while (n > 0U && *a && *a == *b) { a++; b++; n--; }\n",
+  "  if (n == 0U) return 0; return (int)(unsigned char)*a - (int)(unsigned char)*b;\n",
+  "}\n",
+  "unsigned int strlen(const char *s) { return _w_slen(s); }\n",
   "int strcmp(const char *a, const char *b) {\n",
   "  while (*a && *a == *b) { a++; b++; } return (int)(unsigned char)*a - (int)(unsigned char)*b;\n",
   "}\n",
-  "int strncmp(const char *a, const char *b, unsigned int n) {\n",
-  "  while (n > 0 && *a && *a == *b) { a++; b++; n--; }\n",
-  "  if (n == 0) return 0; return (int)(unsigned char)*a - (int)(unsigned char)*b;\n",
-  "}\n",
+  "int strncmp(const char *a, const char *b, unsigned int n) { return _w_sncmp(a, b, n); }\n",
   "char *strcpy(char *d, const char *s) { char *r = d; while ((*d++ = *s++) != 0) {} return r; }\n",
   "char *strncpy(char *d, const char *s, unsigned int n) {\n",
   "  unsigned int i = 0; while (i < n && s[i]) { d[i] = s[i]; i++; }\n",
@@ -121717,21 +123860,34 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  for (; ; s++) { if ((unsigned char)*s == (unsigned char)c) last = s; if (!*s) return (char *)last; }\n",
   "}\n",
   "char *strstr(const char *h, const char *n) {\n",
-  "  unsigned int nl = strlen(n); if (!nl) return (char *)h;\n",
-  "  for (; *h; h++) { if (*h == *n && strncmp(h, n, nl) == 0) return (char *)h; }\n",
+  "  unsigned int nl = _w_slen(n); if (!nl) return (char *)h;\n",
+  "  for (; *h; h++) { if (*h == *n && _w_sncmp(h, n, nl) == 0) return (char *)h; }\n",
   "  return (char *)0;\n",
   "}\n",
 
-  /* Chunk 1: Power-of-2 free-list allocator over memory.grow */
-  "static unsigned int _w_heap_cur = 0;\n",
+  /* Heap. A program that defines `malloc` owns the heap. The runtime then takes
+   * memory from that `malloc` only. It gives no `free` and no `realloc`, because
+   * they read the block header of the runtime allocator. */
+  "#ifdef _S2_PROG_MALLOC\n",
+  "void *malloc(unsigned int n);\n",
+  "static void *_w_malloc(unsigned int n) { return malloc(n); }\n",
+  "#ifdef _S2_PROG_FREE\n",
+  "void free(void *ptr);\n",
+  "static void _w_free(void *ptr) { free(ptr); }\n",
+  "#else\n",
+  "static void _w_free(void *ptr) { (void)ptr; }\n",
+  "#endif\n",
+  "#else\n",
+  "static unsigned int _w_heap_cur;\n",
   "static unsigned int _w_flist[28];\n",
   "static int _w_sz_class(unsigned int n) {\n",
   "  int c = 0; unsigned int b = 16U;\n",
   "  while (c < 27 && b < n) { b <<= 1; c++; }\n",
   "  return c;\n",
   "}\n",
+  /* Grow by 16 pages, or by the exact need when the memory limit is near */
   "static unsigned int _w_sbrk(unsigned int n) {\n",
-  "  unsigned int base, end, cur_bytes, need_pages;\n",
+  "  unsigned int base, end, cur_bytes, need;\n",
   "  if (!_w_heap_cur) _w_heap_cur = __wasm_heap_base();\n",
   "  if (_w_heap_cur > 0xFFFFFFF0U) return 0U;\n",
   "  base = (_w_heap_cur + 15U) & ~15U;\n",
@@ -121739,14 +123895,13 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  if (end < base) return 0U;\n",
   "  cur_bytes = __wasm_memory_size() << 16;\n",
   "  if (end > cur_bytes) {\n",
-  "    need_pages = ((end - cur_bytes) + 65535U) >> 16;\n",
-  "    if (need_pages < 16U) need_pages = 16U;\n",
-  "    if (__wasm_memory_grow((int)need_pages) < 0) return 0U;\n",
+  "    need = ((end - cur_bytes) + 65535U) >> 16;\n",
+  "    if ((need >= 16U || __wasm_memory_grow(16) < 0) && __wasm_memory_grow((int)need) < 0) return 0U;\n",
   "  }\n",
   "  _w_heap_cur = end;\n",
   "  return base;\n",
   "}\n",
-  "void *malloc(unsigned int n) {\n",
+  "static void *_w_malloc(unsigned int n) {\n",
   "  int c; unsigned int bsz, p;\n",
   "  if (n > 0x7FFFFFF0U) return (void *)0;\n",
   "  if (n == 0U) n = 1U;\n",
@@ -121766,7 +123921,7 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  *(unsigned int *)(p + 8U) = (unsigned int)c;\n",
   "  return (void *)(p + 16U);\n",
   "}\n",
-  "void free(void *ptr) {\n",
+  "static void _w_free(void *ptr) {\n",
   "  unsigned int p, c;\n",
   "  if (!ptr) return;\n",
   "  p = (unsigned int)ptr - 16U;\n",
@@ -121776,38 +123931,261 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "    _w_flist[c] = p;\n",
   "  }\n",
   "}\n",
-  "void *calloc(unsigned int cnt, unsigned int sz) {\n",
-  "  unsigned int tot; void *p;\n",
-  "  if (cnt > 0U && sz > 0x7FFFFFFFU / cnt) return (void *)0;\n",
-  "  tot = cnt * sz;\n",
-  "  p = malloc(tot);\n",
-  "  if (p && tot > 0U) memset(p, 0, tot);\n",
-  "  return p;\n",
-  "}\n",
+  "void *malloc(unsigned int n) { return _w_malloc(n); }\n",
+  "void free(void *ptr) { _w_free(ptr); }\n",
   "void *realloc(void *ptr, unsigned int n) {\n",
-  "  unsigned int p, cap, old; void *q;\n",
-  "  if (!ptr) return malloc(n);\n",
-  "  if (n == 0U) { free(ptr); return (void *)0; }\n",
+  "  unsigned int p, cap, old, i; unsigned char *q;\n",
+  "  if (!ptr) return _w_malloc(n);\n",
+  "  if (n == 0U) { _w_free(ptr); return (void *)0; }\n",
   "  p = (unsigned int)ptr - 16U;\n",
   "  cap = *(unsigned int *)p;\n",
   "  old = *(unsigned int *)(p + 4U);\n",
   "  if (n <= cap) { *(unsigned int *)(p + 4U) = n; return ptr; }\n",
-  "  q = malloc(n);\n",
+  "  q = (unsigned char *)_w_malloc(n);\n",
   "  if (!q) return (void *)0;\n",
-  "  memcpy(q, ptr, old < n ? old : n);\n",
-  "  free(ptr);\n",
+  "  for (i = 0U; i < old; i++) q[i] = ((unsigned char *)ptr)[i];\n",
+  "  _w_free(ptr);\n",
   "  return q;\n",
   "}\n",
+  "#endif\n",
+  "static void *_w_zalloc(unsigned int n) {\n",
+  "  unsigned char *p = (unsigned char *)_w_malloc(n); unsigned int i;\n",
+  "  if (p) for (i = 0U; i < n; i++) p[i] = 0;\n",
+  "  return p;\n",
+  "}\n",
+  "void *calloc(unsigned int cnt, unsigned int sz) {\n",
+  "  if (cnt > 0U && sz > 0x7FFFFFFFU / cnt) return (void *)0;\n",
+  "  return _w_zalloc(cnt * sz);\n",
+  "}\n",
+
+  /* Format output. `%e` and `%g` print like `%f`. A value of 1e18 or more prints with
+   * an exponent. Digits come from double arithmetic, so a long precision is inexact. */
+  "static void _w_putch(char *b, unsigned int sz, unsigned int *pos, int ch) {\n",
+  "  if (b && sz > 0U && *pos < sz - 1U) b[*pos] = (char)ch;\n",
+  "  (*pos)++;\n",
+  "}\n",
+  "static void _w_putstr(char *b, unsigned int sz, unsigned int *pos, const char *s, int n, int w, int left, int padc) {\n",
+  "  int pad = w > n ? w - n : 0, i;\n",
+  "  if (!left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, padc);\n",
+  "  for (i = 0; i < n; i++) _w_putch(b, sz, pos, (unsigned char)s[i]);\n",
+  "  if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
+  "}\n",
+  /* `pfx` is 0, or 'x' or 'X' for a hex prefix, or '0' for a leading octal zero */
+  "static void _w_fmtu(char *b, unsigned int sz, unsigned int *pos, unsigned long long v, unsigned int base, int up, int signch, int w, int left, int zpad, int prec, int pfx) {\n",
+  "  char tmp[64]; int n = 0, i, zprec, tot, pad;\n",
+  "  if (v == 0ULL) { if (prec != 0) tmp[n++] = '0'; }\n",
+  "  while (v > 0ULL) {\n",
+  "    int d = (int)(v % (unsigned long long)base);\n",
+  "    tmp[n++] = (char)(d < 10 ? '0' + d : (up ? 'A' : 'a') + d - 10);\n",
+  "    v /= (unsigned long long)base;\n",
+  "  }\n",
+  "  zprec = (prec > n) ? (prec - n) : 0;\n",
+  "  if (pfx == '0') { if (zprec == 0 && (n == 0 || tmp[n - 1] != '0')) zprec = 1; pfx = 0; }\n",
+  "  if (prec >= 0) zpad = 0;\n",
+  "  tot = n + zprec + (pfx ? 2 : 0) + (signch ? 1 : 0); pad = w > tot ? w - tot : 0;\n",
+  "  if (!left && !zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
+  "  if (signch) _w_putch(b, sz, pos, signch);\n",
+  "  if (pfx) { _w_putch(b, sz, pos, '0'); _w_putch(b, sz, pos, pfx); }\n",
+  "  if (!left && zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, '0');\n",
+  "  for (i = 0; i < zprec; i++) _w_putch(b, sz, pos, '0');\n",
+  "  for (i = n - 1; i >= 0; i--) _w_putch(b, sz, pos, tmp[i]);\n",
+  "  if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
+  "}\n",
+  "static void _w_fmtf(char *b, unsigned int sz, unsigned int *pos, double d, int prec, int w, int left, int zpad, int signch) {\n",
+  "  char tmp[128]; int neg = 0, n = 0, i, pfx = 0;\n",
+  "  if (d != d) { tmp[0] = 'n'; tmp[1] = 'a'; tmp[2] = 'n'; _w_putstr(b, sz, pos, tmp, 3, w, left, ' '); return; }\n",
+  "  if (d < 0.0 || (d == 0.0 && 1.0 / d < 0.0)) { neg = 1; d = -d; signch = '-'; }\n",
+  "  if ((d - d) != 0.0) {\n",
+  "    if (signch) tmp[n++] = (char)signch;\n",
+  "    tmp[n++] = 'i'; tmp[n++] = 'n'; tmp[n++] = 'f';\n",
+  "    _w_putstr(b, sz, pos, tmp, n, w, left, ' ');\n",
+  "    return;\n",
+  "  }\n",
+  "  if (prec < 0) prec = 6;\n",
+  "  if (prec > 18) prec = 18;\n",
+  "  if (d >= 1.0e18) {\n",
+  "    int exp10 = 0; double m = d;\n",
+  "    while (m >= 10.0) { m *= 0.1; exp10++; }\n",
+  "    _w_fmtf(b, sz, pos, neg ? -m : m, prec > 6 ? 6 : prec, 0, 0, 0, signch);\n",
+  "    _w_putch(b, sz, pos, 'e'); _w_putch(b, sz, pos, '+');\n",
+  "    _w_fmtu(b, sz, pos, (unsigned long long)exp10, 10U, 0, 0, 2, 0, 1, -1, 0);\n",
+  "    return;\n",
+  "  }\n",
+  "  { double frac, half = 0.5; unsigned long long ip;\n",
+  "    for (i = 0; i < prec; i++) half *= 0.1;\n",
+  "    d += half;\n",
+  "    ip = (unsigned long long)d;\n",
+  "    frac = d - (double)ip;\n",
+  "    { char ib[32]; int in = 0;\n",
+  "      if (ip == 0ULL) ib[in++] = '0'; else { while (ip > 0ULL) { ib[in++] = (char)('0' + (ip % 10ULL)); ip /= 10ULL; } }\n",
+  "      for (i = in - 1; i >= 0; i--) tmp[n++] = ib[i];\n",
+  "    }\n",
+  "    if (prec > 0) {\n",
+  "      tmp[n++] = '.';\n",
+  "      for (i = 0; i < prec; i++) {\n",
+  "        int dig;\n",
+  "        frac *= 10.0;\n",
+  "        dig = (int)frac; if (dig < 0) dig = 0; if (dig > 9) dig = 9;\n",
+  "        tmp[n++] = (char)('0' + dig);\n",
+  "        frac -= (double)dig;\n",
+  "      }\n",
+  "    }\n",
+  "  }\n",
+  "  pfx = signch ? 1 : 0;\n",
+  "  { int pad = w > (n + pfx) ? w - (n + pfx) : 0;\n",
+  "    if (!left && !zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
+  "    if (signch) _w_putch(b, sz, pos, signch);\n",
+  "    if (!left && zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, '0');\n",
+  "    for (i = 0; i < n; i++) _w_putch(b, sz, pos, (unsigned char)tmp[i]);\n",
+  "    if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
+  "  }\n",
+  "}\n",
+  "static int _w_vfmt(char *buf, unsigned int sz, const char *fmt, char *ap) {\n",
+  "  unsigned int pos = 0U;\n",
+  "  while (*fmt) {\n",
+  "    int left = 0, zpad = 0, plus = 0, sp = 0, alt = 0, w = 0, prec = -1, lcnt = 0, hcnt = 0;\n",
+  "    if (*fmt != '%') { _w_putch(buf, sz, &pos, (unsigned char)*fmt++); continue; }\n",
+  "    fmt++;\n",
+  "    while (*fmt == '-' || *fmt == '+' || *fmt == ' ' || *fmt == '#' || *fmt == '0') {\n",
+  "      if (*fmt == '-') left = 1; else if (*fmt == '0') zpad = 1;\n",
+  "      else if (*fmt == '+') plus = 1; else if (*fmt == ' ') sp = 1; else if (*fmt == '#') alt = 1;\n",
+  "      fmt++;\n",
+  "    }\n",
+  "    if (*fmt == '*') { w = __builtin_va_arg(ap, int); if (w < 0) { left = 1; w = -w; } fmt++; }\n",
+  "    else { while (*fmt >= '0' && *fmt <= '9') { w = w * 10 + (*fmt - '0'); fmt++; } }\n",
+  "    if (*fmt == '.') {\n",
+  "      fmt++; prec = 0;\n",
+  "      if (*fmt == '*') { prec = __builtin_va_arg(ap, int); if (prec < 0) prec = -1; fmt++; }\n",
+  "      else { while (*fmt >= '0' && *fmt <= '9') { prec = prec * 10 + (*fmt - '0'); fmt++; } }\n",
+  "    }\n",
+  "    while (*fmt == 'l' || *fmt == 'z' || *fmt == 'h' || *fmt == 'j' || *fmt == 't' || *fmt == 'L') {\n",
+  "      if (*fmt == 'l') lcnt++; else if (*fmt == 'j') lcnt = 2; else if (*fmt == 'h') hcnt++;\n",
+  "      fmt++;\n",
+  "    }\n",
+  "    if (!*fmt) break;\n",
+  "    if (*fmt == '%') { _w_putch(buf, sz, &pos, '%'); }\n",
+  "    else if (*fmt == 'c') { char c = (char)__builtin_va_arg(ap, int); _w_putstr(buf, sz, &pos, &c, 1, w, left, ' '); }\n",
+  "    else if (*fmt == 's') {\n",
+  "      const char *s = __builtin_va_arg(ap, const char *); int sl = 0; char nb[8];\n",
+  "      if (!s) { nb[0] = '('; nb[1] = 'n'; nb[2] = 'u'; nb[3] = 'l'; nb[4] = 'l'; nb[5] = ')'; nb[6] = 0; s = nb; }\n",
+  "      while (s[sl] && (prec < 0 || sl < prec)) sl++;\n",
+  "      _w_putstr(buf, sz, &pos, s, sl, w, left, ' ');\n",
+  "    } else if (*fmt == 'd' || *fmt == 'i') {\n",
+  "      long long v = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, long long) : (long long)__builtin_va_arg(ap, int);\n",
+  "      unsigned long long uv; int sch;\n",
+  "      if (hcnt >= 2) v = (long long)(signed char)v; else if (hcnt == 1) v = (long long)(short)v;\n",
+  "      uv = (v < 0LL) ? (unsigned long long)(0LL - v) : (unsigned long long)v;\n",
+  "      sch = (v < 0LL) ? '-' : (plus ? '+' : (sp ? ' ' : 0));\n",
+  "      _w_fmtu(buf, sz, &pos, uv, 10U, 0, sch, w, left, zpad, prec, 0);\n",
+  "    } else if (*fmt == 'u' || *fmt == 'x' || *fmt == 'X' || *fmt == 'o') {\n",
+  "      unsigned long long uv = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, unsigned long long) : (unsigned long long)__builtin_va_arg(ap, unsigned int);\n",
+  "      unsigned int bs = (*fmt == 'u') ? 10U : (*fmt == 'o' ? 8U : 16U); int pfx = 0;\n",
+  "      if (hcnt >= 2) uv = (unsigned long long)(unsigned char)uv; else if (hcnt == 1) uv = (unsigned long long)(unsigned short)uv;\n",
+  "      if (alt && bs == 8U) pfx = '0'; else if (alt && bs == 16U && uv != 0ULL) pfx = *fmt;\n",
+  "      _w_fmtu(buf, sz, &pos, uv, bs, *fmt == 'X', 0, w, left, zpad, prec, pfx);\n",
+  "    } else if (*fmt == 'p') {\n",
+  "      unsigned long long uv = (unsigned long long)__builtin_va_arg(ap, unsigned int);\n",
+  "      _w_fmtu(buf, sz, &pos, uv, 16U, 0, 0, w, left, 0, -1, 'x');\n",
+  "    } else if (*fmt == 'f' || *fmt == 'F' || *fmt == 'g' || *fmt == 'G' || *fmt == 'e' || *fmt == 'E') {\n",
+  "      double dv = __builtin_va_arg(ap, double);\n",
+  "      _w_fmtf(buf, sz, &pos, dv, prec, w, left, zpad, plus ? '+' : (sp ? ' ' : 0));\n",
+  "    } else { _w_putch(buf, sz, &pos, '%'); _w_putch(buf, sz, &pos, (unsigned char)*fmt); }\n",
+  "    fmt++;\n",
+  "  }\n",
+  "  if (buf && sz > 0U) buf[pos < sz ? pos : sz - 1U] = 0;\n",
+  "  return (int)pos;\n",
+  "}\n",
+  "int vsnprintf(char *b, unsigned int sz, const char *fmt, char *ap) { return _w_vfmt(b, sz, fmt, ap); }\n",
+  "int snprintf(char *b, unsigned int sz, const char *fmt, ...) {\n",
+  "  char *ap; int n; __builtin_va_start(ap, fmt); n = _w_vfmt(b, sz, fmt, ap); return n;\n",
+  "}\n",
+  "int sprintf(char *b, const char *fmt, ...) {\n",
+  "  char *ap; int n; __builtin_va_start(ap, fmt); n = _w_vfmt(b, 0x7FFFFFFFU, fmt, ap); return n;\n",
+  "}\n",
+
+  /* Sort and numbers */
+  "static void _w_swap(unsigned char *a, unsigned char *b, unsigned int sz) {\n",
+  "  unsigned int i; for (i = 0U; i < sz; i++) { unsigned char t = a[i]; a[i] = b[i]; b[i] = t; }\n",
+  "}\n",
+  "static void _w_sift(unsigned char *p, unsigned int root, unsigned int end, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
+  "  while (root * 2U + 1U < end) {\n",
+  "    unsigned int ch = root * 2U + 1U, sw = root;\n",
+  "    if (cmp(p + sw * sz, p + ch * sz) < 0) sw = ch;\n",
+  "    if (ch + 1U < end && cmp(p + sw * sz, p + (ch + 1U) * sz) < 0) sw = ch + 1U;\n",
+  "    if (sw == root) return;\n",
+  "    _w_swap(p + root * sz, p + sw * sz, sz); root = sw;\n",
+  "  }\n",
+  "}\n",
+  "void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
+  "  unsigned char *p = (unsigned char *)base; unsigned int i;\n",
+  "  if (nm < 2U || sz == 0U) return;\n",
+  "  for (i = nm / 2U; i > 0U; i--) _w_sift(p, i - 1U, nm, sz, cmp);\n",
+  "  for (i = nm - 1U; i > 0U; i--) { _w_swap(p, p + i * sz, sz); _w_sift(p, 0U, i, sz, cmp); }\n",
+  "}\n",
+  "static int _w_digit(int c) {\n",
+  "  if (c >= '0' && c <= '9') return c - '0';\n",
+  "  if (c >= 'a' && c <= 'z') return c - 'a' + 10;\n",
+  "  if (c >= 'A' && c <= 'Z') return c - 'A' + 10;\n",
+  "  return 99;\n",
+  "}\n",
+  /* Magnitude of the number at `s`. `*neg` is its sign, `*ovf` is 1 above 64 bits. */
+  "static unsigned long long _w_strtou(const char *s, char **ep, int base, int *neg, int *ovf) {\n",
+  "  const char *orig = s; int any = 0, d; unsigned long long acc = 0ULL;\n",
+  "  *neg = 0; *ovf = 0;\n",
+  "  if (base < 0 || base == 1 || base > 36) { if (ep) *ep = (char *)orig; return 0ULL; }\n",
+  "  while (*s == ' ' || (*s >= '\\t' && *s <= '\\r')) s++;\n",
+  "  if (*s == '-') { *neg = 1; s++; } else if (*s == '+') s++;\n",
+  "  if ((base == 0 || base == 16) && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') && _w_digit(s[2]) < 16) { base = 16; s += 2; }\n",
+  "  if (base == 0) base = (s[0] == '0') ? 8 : 10;\n",
+  "  for (; (d = _w_digit(*s)) < base; s++) {\n",
+  "    if (acc > (0xFFFFFFFFFFFFFFFFULL - (unsigned long long)d) / (unsigned long long)base) *ovf = 1;\n",
+  "    else acc = acc * (unsigned long long)base + (unsigned long long)d;\n",
+  "    any = 1;\n",
+  "  }\n",
+  "  if (ep) *ep = (char *)(any ? s : orig);\n",
+  "  return acc;\n",
+  "}\n",
+  /* An out-of-range number gives the nearest limit of the result type (C99 7.20.1.4) */
+  "static long long _w_strtos(const char *s, char **ep, int base, unsigned long long max) {\n",
+  "  int neg, ovf; unsigned long long v = _w_strtou(s, ep, base, &neg, &ovf);\n",
+  "  if (ovf || v > max) return neg ? -(long long)max - 1LL : (long long)max;\n",
+  "  return neg ? -(long long)v : (long long)v;\n",
+  "}\n",
+  "static unsigned long long _w_strtoz(const char *s, char **ep, int base, unsigned long long max) {\n",
+  "  int neg, ovf; unsigned long long v = _w_strtou(s, ep, base, &neg, &ovf);\n",
+  "  if (ovf || v > max) return max;\n",
+  "  return neg ? 0ULL - v : v;\n",
+  "}\n",
+  "#define _W_LMAX (sizeof(long) == 4 ? 0x7FFFFFFFULL : 0x7FFFFFFFFFFFFFFFULL)\n",
+  "long long strtoll(const char *s, char **ep, int b) { return _w_strtos(s, ep, b, 0x7FFFFFFFFFFFFFFFULL); }\n",
+  "long strtol(const char *s, char **ep, int b) { return (long)_w_strtos(s, ep, b, _W_LMAX); }\n",
+  "unsigned long long strtoull(const char *s, char **ep, int b) { return _w_strtoz(s, ep, b, 0xFFFFFFFFFFFFFFFFULL); }\n",
+  "unsigned long strtoul(const char *s, char **ep, int b) { return (unsigned long)_w_strtoz(s, ep, b, _W_LMAX * 2ULL + 1ULL); }\n",
+  "int atoi(const char *s) { return (int)_w_strtos(s, (char **)0, 10, 0x7FFFFFFFULL); }\n",
+  "long atol(const char *s) { return (long)_w_strtos(s, (char **)0, 10, _W_LMAX); }\n",
+  NULL
+};
+
+static const char *const S2_WASI_RT[] = {
+  /* WASI Preview 1 imports. A pointer travels as an `int`. */
+  "void __wasi_proc_exit(int c);\n",
+  "int __wasi_fd_write(int fd, int iovs, int n, int nwr);\n",
+  "int __wasi_fd_read(int fd, int iovs, int n, int nrd);\n",
+  "int __wasi_fd_close(int fd);\n",
+  "int __wasi_fd_seek(int fd, long long off, int w, int noff);\n",
+  "int __wasi_path_open(int dfd, int dfl, int p, int pl, int ofl, long long rb, long long ri, int fdfl, int ofd);\n",
+  "int __wasi_args_sizes_get(int ac, int bsz);\n",
+  "int __wasi_args_get(int av, int buf);\n",
+  "int __wasi_fd_prestat_get(int fd, int buf);\n",
+  "int __wasi_fd_prestat_dir_name(int fd, int p, int pl);\n",
   "void exit(int c) { __wasi_proc_exit(c); }\n",
   "void abort(void) { __wasi_proc_exit(134); }\n",
 
-  /* Chunk 2: WASI file I/O (preopen scan + fopen/fread/fwrite/fseek/ftell/fclose) */
-  "#ifndef _S2_STDIO_H\n",
+  /* Files. This layout is the same as `FILE` in <stdio.h>. */
   "struct _s2_file {\n",
   "  int fd, flags, eof, err, has_unget, unget_ch;\n",
   "  unsigned char buf[4096]; int pos, len;\n",
   "};\n",
-  "#endif\n",
   "static struct _s2_file _w_f0 = { 0, 1, 0, 0, 0, 0, {0}, 0, 0 };\n",
   "static struct _s2_file _w_f1 = { 1, 2, 0, 0, 0, 0, {0}, 0, 0 };\n",
   "static struct _s2_file _w_f2 = { 2, 2, 0, 0, 0, 0, {0}, 0, 0 };\n",
@@ -121855,17 +124233,17 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  _w_init_preopens();\n",
   "  for (i = 0; i < _w_npre; i++) {\n",
   "    const char *pp = _w_pre_path[i];\n",
-  "    int pl = (int)strlen(pp);\n",
+  "    int pl = (int)_w_slen(pp);\n",
   "    if (path[0] == '/') {\n",
   "      if (pl == 1 && pp[0] == '/') {\n",
   "        if (pl > best_len) { best_len = pl; best_fd = _w_pre_fd[i]; rel = path + 1; }\n",
-  "      } else if (strncmp(path, pp, (unsigned int)pl) == 0 && (path[pl] == '/' || path[pl] == 0)) {\n",
+  "      } else if (_w_sncmp(path, pp, (unsigned int)pl) == 0 && (path[pl] == '/' || path[pl] == 0)) {\n",
   "        if (pl > best_len) { best_len = pl; best_fd = _w_pre_fd[i]; rel = path + pl; if (*rel == '/') rel++; }\n",
   "      }\n",
   "    } else {\n",
   "      if ((pl == 1 && pp[0] == '.') || pl == 0) {\n",
   "        if (pl > best_len) { best_len = pl; best_fd = _w_pre_fd[i]; rel = path; }\n",
-  "      } else if (pp[0] != '/' && strncmp(path, pp, (unsigned int)pl) == 0 && (path[pl] == '/' || path[pl] == 0)) {\n",
+  "      } else if (pp[0] != '/' && _w_sncmp(path, pp, (unsigned int)pl) == 0 && (path[pl] == '/' || path[pl] == 0)) {\n",
   "        if (pl > best_len) { best_len = pl; best_fd = _w_pre_fd[i]; rel = path + pl; if (*rel == '/') rel++; }\n",
   "      }\n",
   "    }\n",
@@ -121876,12 +124254,14 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  if (mode[0] == 'w') { ofl = 1 | 8; is_wr = 1; }\n",
   "  else if (mode[0] == 'a') { ofl = 1; fdfl = 1; is_wr = 1; }\n",
   "  for (i = 0; mode[i]; i++) if (mode[i] == '+') is_wr = 1;\n",
-  "  rights = is_wr ? 0x0FFFFFFFLL : (2LL | 4LL | 32LL | 0x00200000LL);\n",
-  "  if (__wasi_path_open(best_fd, 1, (int)rel, (int)strlen(rel), ofl,\n",
-  "                       rights, rights, fdfl, (int)&out_fd) != 0) {\n",
+  /* `FD_READ`, `FD_SEEK`, `FD_TELL` and `FD_FILESTAT_GET`, plus `FD_WRITE` for a write
+   * mode. A regular file passes no rights on, so its inheriting rights are 0. */
+  "  rights = is_wr ? 0x200066LL : 0x200026LL;\n",
+  "  if (__wasi_path_open(best_fd, 1, (int)rel, (int)_w_slen(rel), ofl,\n",
+  "                       rights, 0LL, fdfl, (int)&out_fd) != 0) {\n",
   "    return (struct _s2_file *)0;\n",
   "  }\n",
-  "  f = (struct _s2_file *)calloc(1U, sizeof(struct _s2_file));\n",
+  "  f = (struct _s2_file *)_w_zalloc(sizeof(struct _s2_file));\n",
   "  if (!f) { __wasi_fd_close(out_fd); return (struct _s2_file *)0; }\n",
   "  f->fd = out_fd; f->flags = (mode[0] == 'r') ? 1 : 2;\n",
   "  return f;\n",
@@ -121890,7 +124270,7 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  int rc;\n",
   "  if (!f) return -1;\n",
   "  rc = __wasi_fd_close(f->fd);\n",
-  "  if (f != &_w_f0 && f != &_w_f1 && f != &_w_f2) free(f);\n",
+  "  if (f != &_w_f0 && f != &_w_f1 && f != &_w_f2) _w_free(f);\n",
   "  return rc == 0 ? 0 : -1;\n",
   "}\n",
   "int fflush(struct _s2_file *f) { (void)f; return 0; }\n",
@@ -121919,222 +124299,49 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  }\n",
   "  return got / sz;\n",
   "}\n",
-  "unsigned int fwrite(const void *ptr, unsigned int sz, unsigned int nm, struct _s2_file *f) {\n",
-  "  unsigned int tot; int wr;\n",
-  "  if (!f || sz == 0U || nm == 0U || nm > 0x7FFFFFFFU / sz) return 0U;\n",
-  "  tot = sz * nm;\n",
-  "  wr = _w_fd_write_all(f->fd, ptr, tot);\n",
+  "static unsigned int _w_fput(struct _s2_file *f, const void *p, unsigned int n) {\n",
+  "  int wr;\n",
+  "  if (!f || n == 0U) return 0U;\n",
+  "  wr = _w_fd_write_all(f->fd, p, n);\n",
   "  if (wr < 0) { f->err = 1; return 0U; }\n",
-  "  return (unsigned int)wr / sz;\n",
+  "  return (unsigned int)wr;\n",
   "}\n",
-  "int fputc(int c, struct _s2_file *f) { unsigned char b = (unsigned char)c; return fwrite(&b, 1U, 1U, f) == 1U ? (int)b : -1; }\n",
-  "int putchar(int c) { return fputc(c, stdout); }\n",
-  "int fputs(const char *s, struct _s2_file *f) { unsigned int n = strlen(s); return fwrite(s, 1U, n, f) == n ? 0 : -1; }\n",
-  "int puts(const char *s) { fputs(s, stdout); fputc(10, stdout); return 0; }\n",
-
-  /* Chunk 3: Full C99 vsnprintf / snprintf / sprintf / vfprintf / fprintf / printf */
-  "static void _w_putch(char *b, unsigned int sz, unsigned int *pos, int ch) {\n",
-  "  if (b && sz > 0U && *pos < sz - 1U) b[*pos] = (char)ch;\n",
-  "  (*pos)++;\n",
+  "static int _w_fputc(int c, struct _s2_file *f) {\n",
+  "  unsigned char b = (unsigned char)c; return _w_fput(f, &b, 1U) == 1U ? (int)b : -1;\n",
   "}\n",
-  "static void _w_putstr(char *b, unsigned int sz, unsigned int *pos, const char *s, int n, int w, int left, int padc) {\n",
-  "  int pad = w > n ? w - n : 0, i;\n",
-  "  if (!left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, padc);\n",
-  "  for (i = 0; i < n; i++) _w_putch(b, sz, pos, (unsigned char)s[i]);\n",
-  "  if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
+  "static int _w_fputs(const char *s, struct _s2_file *f) {\n",
+  "  unsigned int n = _w_slen(s); return _w_fput(f, s, n) == n ? 0 : -1;\n",
   "}\n",
-  "static void _w_fmtu(char *b, unsigned int sz, unsigned int *pos, unsigned long long v, unsigned int base, const char *digs, int signch, int w, int left, int zpad, int prec, const char *pfx) {\n",
-  "  char tmp[64]; int n = 0, i, zprec, pfxlen = 0, tot, pad;\n",
-  "  if (pfx) while (pfx[pfxlen]) pfxlen++;\n",
-  "  if (v == 0ULL) { if (prec != 0) tmp[n++] = '0'; }\n",
-  "  else { while (v > 0ULL) { tmp[n++] = digs[v % (unsigned long long)base]; v /= (unsigned long long)base; } }\n",
-  "  zprec = (prec > n) ? (prec - n) : 0;\n",
-  "  if (prec >= 0) zpad = 0;\n",
-  "  tot = n + zprec + pfxlen + (signch ? 1 : 0); pad = w > tot ? w - tot : 0;\n",
-  "  if (!left && !zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
-  "  if (signch) _w_putch(b, sz, pos, signch);\n",
-  "  for (i = 0; i < pfxlen; i++) _w_putch(b, sz, pos, pfx[i]);\n",
-  "  if (!left && zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, '0');\n",
-  "  for (i = 0; i < zprec; i++) _w_putch(b, sz, pos, '0');\n",
-  "  for (i = n - 1; i >= 0; i--) _w_putch(b, sz, pos, tmp[i]);\n",
-  "  if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
+  "unsigned int fwrite(const void *ptr, unsigned int sz, unsigned int nm, struct _s2_file *f) {\n",
+  "  if (sz == 0U || nm == 0U || nm > 0x7FFFFFFFU / sz) return 0U;\n",
+  "  return _w_fput(f, ptr, sz * nm) / sz;\n",
   "}\n",
-  "static void _w_fmtf(char *b, unsigned int sz, unsigned int *pos, double d, int prec, int w, int left, int zpad, int signch) {\n",
-  "  char tmp[128]; int neg = 0, n = 0, i, pfx = 0;\n",
-  "  if (d != d) { _w_putstr(b, sz, pos, \"nan\", 3, w, left, ' '); return; }\n",
-  "  if (d < 0.0) { neg = 1; d = -d; }\n",
-  "  if ((d - d) != 0.0) {\n",
-  "    if (neg) { tmp[0] = '-'; tmp[1] = 'i'; tmp[2] = 'n'; tmp[3] = 'f'; _w_putstr(b, sz, pos, tmp, 4, w, left, ' '); }\n",
-  "    else if (signch) { tmp[0] = (char)signch; tmp[1] = 'i'; tmp[2] = 'n'; tmp[3] = 'f'; _w_putstr(b, sz, pos, tmp, 4, w, left, ' '); }\n",
-  "    else _w_putstr(b, sz, pos, \"inf\", 3, w, left, ' ');\n",
-  "    return;\n",
-  "  }\n",
-  "  if (prec < 0) prec = 6;\n",
-  "  if (prec > 18) prec = 18;\n",
-  "  if (neg) signch = '-';\n",
-  "  if (d >= 1.0e18) {\n",
-  "    int exp10 = 0; double m = d;\n",
-  "    while (m >= 10.0) { m *= 0.1; exp10++; }\n",
-  "    _w_fmtf(b, sz, pos, neg ? -m : m, prec > 6 ? 6 : prec, 0, 0, 0, signch);\n",
-  "    _w_putch(b, sz, pos, 'e'); _w_putch(b, sz, pos, '+');\n",
-  "    _w_fmtu(b, sz, pos, (unsigned long long)exp10, 10U, \"0123456789\", 0, 2, 0, 1, -1, (const char *)0);\n",
-  "    return;\n",
-  "  }\n",
-  "  { double frac, half = 0.5; unsigned long long ip;\n",
-  "    for (i = 0; i < prec; i++) half *= 0.1;\n",
-  "    d += half;\n",
-  "    ip = (unsigned long long)d;\n",
-  "    frac = d - (double)ip;\n",
-  "    { char ib[32]; int in = 0;\n",
-  "      if (ip == 0ULL) ib[in++] = '0'; else { while (ip > 0ULL) { ib[in++] = (char)('0' + (ip % 10ULL)); ip /= 10ULL; } }\n",
-  "      for (i = in - 1; i >= 0; i--) tmp[n++] = ib[i];\n",
-  "    }\n",
-  "    if (prec > 0) {\n",
-  "      tmp[n++] = '.';\n",
-  "      for (i = 0; i < prec; i++) {\n",
-  "        int dig;\n",
-  "        frac *= 10.0;\n",
-  "        dig = (int)frac; if (dig < 0) dig = 0; if (dig > 9) dig = 9;\n",
-  "        tmp[n++] = (char)('0' + dig);\n",
-  "        frac -= (double)dig;\n",
-  "      }\n",
-  "    }\n",
-  "  }\n",
-  "  pfx = signch ? 1 : 0;\n",
-  "  { int pad = w > (n + pfx) ? w - (n + pfx) : 0;\n",
-  "    if (!left && !zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
-  "    if (signch) _w_putch(b, sz, pos, signch);\n",
-  "    if (!left && zpad) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, '0');\n",
-  "    for (i = 0; i < n; i++) _w_putch(b, sz, pos, (unsigned char)tmp[i]);\n",
-  "    if (left) for (i = 0; i < pad; i++) _w_putch(b, sz, pos, ' ');\n",
-  "  }\n",
-  "}\n",
-  "int vsnprintf(char *buf, unsigned int sz, const char *fmt, char *ap) {\n",
-  "  unsigned int pos = 0U;\n",
-  "  while (*fmt) {\n",
-  "    int left = 0, zpad = 0, plus = 0, sp = 0, alt = 0, w = 0, prec = -1, lcnt = 0, hcnt = 0;\n",
-  "    if (*fmt != '%') { _w_putch(buf, sz, &pos, (unsigned char)*fmt++); continue; }\n",
-  "    fmt++;\n",
-  "    while (*fmt == '-' || *fmt == '+' || *fmt == ' ' || *fmt == '#' || *fmt == '0') {\n",
-  "      if (*fmt == '-') left = 1; else if (*fmt == '0') zpad = 1;\n",
-  "      else if (*fmt == '+') plus = 1; else if (*fmt == ' ') sp = 1; else if (*fmt == '#') alt = 1;\n",
-  "      fmt++;\n",
-  "    }\n",
-  "    if (*fmt == '*') { w = __builtin_va_arg(ap, int); if (w < 0) { left = 1; w = -w; } fmt++; }\n",
-  "    else { while (*fmt >= '0' && *fmt <= '9') { w = w * 10 + (*fmt - '0'); fmt++; } }\n",
-  "    if (*fmt == '.') {\n",
-  "      fmt++; prec = 0;\n",
-  "      if (*fmt == '*') { prec = __builtin_va_arg(ap, int); if (prec < 0) prec = -1; fmt++; }\n",
-  "      else { while (*fmt >= '0' && *fmt <= '9') { prec = prec * 10 + (*fmt - '0'); fmt++; } }\n",
-  "    }\n",
-  "    while (*fmt == 'l' || *fmt == 'z' || *fmt == 'h' || *fmt == 'j' || *fmt == 't' || *fmt == 'L') {\n",
-  "      if (*fmt == 'l') lcnt++; else if (*fmt == 'j') lcnt = 2; else if (*fmt == 'h') hcnt++;\n",
-  "      fmt++;\n",
-  "    }\n",
-  "    if (!*fmt) break;\n",
-  "    if (*fmt == '%') { _w_putch(buf, sz, &pos, '%'); }\n",
-  "    else if (*fmt == 'c') { char c = (char)__builtin_va_arg(ap, int); _w_putstr(buf, sz, &pos, &c, 1, w, left, ' '); }\n",
-  "    else if (*fmt == 's') {\n",
-  "      const char *s = __builtin_va_arg(ap, const char *); int sl = 0;\n",
-  "      if (!s) s = \"(null)\";\n",
-  "      while (s[sl] && (prec < 0 || sl < prec)) sl++;\n",
-  "      _w_putstr(buf, sz, &pos, s, sl, w, left, ' ');\n",
-  "    } else if (*fmt == 'd' || *fmt == 'i') {\n",
-  "      long long v = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, long long) : (long long)__builtin_va_arg(ap, int);\n",
-  "      unsigned long long uv; int sch;\n",
-  "      if (hcnt >= 2) v = (long long)(signed char)v; else if (hcnt == 1) v = (long long)(short)v;\n",
-  "      uv = (v < 0LL) ? (unsigned long long)(0LL - v) : (unsigned long long)v;\n",
-  "      sch = (v < 0LL) ? '-' : (plus ? '+' : (sp ? ' ' : 0));\n",
-  "      _w_fmtu(buf, sz, &pos, uv, 10U, \"0123456789\", sch, w, left, zpad, prec, (const char *)0);\n",
-  "    } else if (*fmt == 'u') {\n",
-  "      unsigned long long uv = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, unsigned long long) : (unsigned long long)__builtin_va_arg(ap, unsigned int);\n",
-  "      if (hcnt >= 2) uv = (unsigned long long)(unsigned char)uv; else if (hcnt == 1) uv = (unsigned long long)(unsigned short)uv;\n",
-  "      _w_fmtu(buf, sz, &pos, uv, 10U, \"0123456789\", 0, w, left, zpad, prec, (const char *)0);\n",
-  "    } else if (*fmt == 'x' || *fmt == 'X' || *fmt == 'o') {\n",
-  "      unsigned long long uv = (lcnt >= 2 || (lcnt == 1 && sizeof(long) == 8)) ? __builtin_va_arg(ap, unsigned long long) : (unsigned long long)__builtin_va_arg(ap, unsigned int);\n",
-  "      unsigned int bs = (*fmt == 'o') ? 8U : 16U;\n",
-  "      const char *pfx = (alt && uv != 0ULL) ? (*fmt == 'X' ? \"0X\" : (*fmt == 'x' ? \"0x\" : \"0\")) : (const char *)0;\n",
-  "      if (hcnt >= 2) uv = (unsigned long long)(unsigned char)uv; else if (hcnt == 1) uv = (unsigned long long)(unsigned short)uv;\n",
-  "      _w_fmtu(buf, sz, &pos, uv, bs, (*fmt == 'X') ? \"0123456789ABCDEF\" : \"0123456789abcdef\", 0, w, left, zpad, prec, pfx);\n",
-  "    } else if (*fmt == 'p') {\n",
-  "      unsigned long long uv = (unsigned long long)__builtin_va_arg(ap, unsigned int);\n",
-  "      _w_fmtu(buf, sz, &pos, uv, 16U, \"0123456789abcdef\", 0, w, left, 0, -1, \"0x\");\n",
-  "    } else if (*fmt == 'f' || *fmt == 'F' || *fmt == 'g' || *fmt == 'G' || *fmt == 'e' || *fmt == 'E') {\n",
-  "      double dv = __builtin_va_arg(ap, double);\n",
-  "      _w_fmtf(buf, sz, &pos, dv, prec, w, left, zpad, plus ? '+' : (sp ? ' ' : 0));\n",
-  "    } else { _w_putch(buf, sz, &pos, '%'); _w_putch(buf, sz, &pos, (unsigned char)*fmt); }\n",
-  "    fmt++;\n",
-  "  }\n",
-  "  if (buf && sz > 0U) buf[pos < sz ? pos : sz - 1U] = 0;\n",
-  "  return (int)pos;\n",
-  "}\n",
-  "int snprintf(char *b, unsigned int sz, const char *fmt, ...) {\n",
-  "  char *ap; int n; __builtin_va_start(ap, fmt); n = vsnprintf(b, sz, fmt, ap); return n;\n",
-  "}\n",
-  "int sprintf(char *b, const char *fmt, ...) {\n",
-  "  char *ap; int n; __builtin_va_start(ap, fmt); n = vsnprintf(b, 0x7FFFFFFFU, fmt, ap); return n;\n",
-  "}\n",
-  "int vfprintf(struct _s2_file *f, const char *fmt, char *ap) {\n",
-  "  char sbuf[1024]; char *ap2; int n;\n",
+  "int fputc(int c, struct _s2_file *f) { return _w_fputc(c, f); }\n",
+  "int putchar(int c) { return _w_fputc(c, stdout); }\n",
+  "int fputs(const char *s, struct _s2_file *f) { return _w_fputs(s, f); }\n",
+  "int puts(const char *s) { return (_w_fputs(s, stdout) == 0 && _w_fputc(10, stdout) == 10) ? 0 : -1; }\n",
+  "static int _w_vfpr(struct _s2_file *f, const char *fmt, char *ap) {\n",
+  "  char sbuf[1024]; char *ap2, *hb; int n;\n",
   "  __builtin_va_copy(ap2, ap);\n",
-  "  n = vsnprintf(sbuf, sizeof(sbuf), fmt, ap);\n",
-  "  if (n < (int)sizeof(sbuf)) { if (n > 0) fwrite(sbuf, 1U, (unsigned int)n, f); return n; }\n",
-  "  { char *hb = (char *)malloc((unsigned int)n + 1U);\n",
-  "    if (!hb) return -1;\n",
-  "    vsnprintf(hb, (unsigned int)n + 1U, fmt, ap2);\n",
-  "    fwrite(hb, 1U, (unsigned int)n, f); free(hb); return n;\n",
-  "  }\n",
+  "  n = _w_vfmt(sbuf, sizeof(sbuf), fmt, ap);\n",
+  "  if (n < 0) return -1;\n",
+  "  if (n < (int)sizeof(sbuf)) return _w_fput(f, sbuf, (unsigned int)n) == (unsigned int)n ? n : -1;\n",
+  "  hb = (char *)_w_malloc((unsigned int)n + 1U);\n",
+  "  if (!hb) return -1;\n",
+  "  _w_vfmt(hb, (unsigned int)n + 1U, fmt, ap2);\n",
+  "  if (_w_fput(f, hb, (unsigned int)n) != (unsigned int)n) n = -1;\n",
+  "  _w_free(hb);\n",
+  "  return n;\n",
   "}\n",
+  "int vfprintf(struct _s2_file *f, const char *fmt, char *ap) { return _w_vfpr(f, fmt, ap); }\n",
   "int fprintf(struct _s2_file *f, const char *fmt, ...) {\n",
-  "  char *ap; int n; __builtin_va_start(ap, fmt); n = vfprintf(f, fmt, ap); return n;\n",
+  "  char *ap; int n; __builtin_va_start(ap, fmt); n = _w_vfpr(f, fmt, ap); return n;\n",
   "}\n",
   "int printf(const char *fmt, ...) {\n",
-  "  char *ap; int n; __builtin_va_start(ap, fmt); n = vfprintf(stdout, fmt, ap); return n;\n",
+  "  char *ap; int n; __builtin_va_start(ap, fmt); n = _w_vfpr(stdout, fmt, ap); return n;\n",
   "}\n",
 
-  /* Chunk 4: qsort (O(n log n) heapsort), strto*, atoi, and __s2_wasi_start */
-  "static void _w_swap(unsigned char *a, unsigned char *b, unsigned int sz) {\n",
-  "  unsigned int i; for (i = 0U; i < sz; i++) { unsigned char t = a[i]; a[i] = b[i]; b[i] = t; }\n",
-  "}\n",
-  "static void _w_sift(unsigned char *p, unsigned int root, unsigned int end, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
-  "  while (root * 2U + 1U < end) {\n",
-  "    unsigned int ch = root * 2U + 1U, sw = root;\n",
-  "    if (cmp(p + sw * sz, p + ch * sz) < 0) sw = ch;\n",
-  "    if (ch + 1U < end && cmp(p + sw * sz, p + (ch + 1U) * sz) < 0) sw = ch + 1U;\n",
-  "    if (sw == root) return;\n",
-  "    _w_swap(p + root * sz, p + sw * sz, sz); root = sw;\n",
-  "  }\n",
-  "}\n",
-  "void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
-  "  unsigned char *p = (unsigned char *)base; unsigned int i;\n",
-  "  if (nm < 2U || sz == 0U) return;\n",
-  "  for (i = nm / 2U; i > 0U; i--) _w_sift(p, i - 1U, nm, sz, cmp);\n",
-  "  for (i = nm - 1U; i > 0U; i--) { _w_swap(p, p + i * sz, sz); _w_sift(p, 0U, i, sz, cmp); }\n",
-  "}\n",
-  "long long strtoll(const char *s, char **ep, int base) {\n",
-  "  const char *orig = s; int neg = 0, any = 0; unsigned long long acc = 0ULL;\n",
-  "  while (*s == ' ' || *s == '\\t' || *s == '\\n' || *s == '\\r') s++;\n",
-  "  if (*s == '-') { neg = 1; s++; } else if (*s == '+') s++;\n",
-  "  if (base == 0) {\n",
-  "    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; }\n",
-  "    else if (s[0] == '0') { base = 8; s++; any = 1; } else base = 10;\n",
-  "  } else if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;\n",
-  "  while (*s) {\n",
-  "    int d = -1;\n",
-  "    if (*s >= '0' && *s <= '9') d = *s - '0';\n",
-  "    else if (*s >= 'a' && *s <= 'z') d = *s - 'a' + 10;\n",
-  "    else if (*s >= 'A' && *s <= 'Z') d = *s - 'A' + 10;\n",
-  "    if (d < 0 || d >= base) break;\n",
-  "    acc = acc * (unsigned long long)base + (unsigned long long)d; any = 1; s++;\n",
-  "  }\n",
-  "  if (ep) *ep = (char *)(any ? s : orig);\n",
-  "  return neg ? -(long long)acc : (long long)acc;\n",
-  "}\n",
-  "long strtol(const char *s, char **ep, int b) { return (long)strtoll(s, ep, b); }\n",
-  "unsigned long strtoul(const char *s, char **ep, int b) { return (unsigned long)strtoll(s, ep, b); }\n",
-  "unsigned long long strtoull(const char *s, char **ep, int b) { return (unsigned long long)strtoll(s, ep, b); }\n",
-  "int atoi(const char *s) { return (int)strtoll(s, (char **)0, 10); }\n",
-  "long atol(const char *s) { return (long)strtoll(s, (char **)0, 10); }\n",
+  /* Program start */
   "int main(int argc, char **argv);\n",
   "void __s2_wasi_start(void) {\n",
   "  unsigned int argc = 0U, bsz = 0U; char **argv = (char **)0; char *abuf = (char *)0; int rc;\n",
@@ -122142,10 +124349,10 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   "  if (__wasi_args_sizes_get((int)&argc, (int)&bsz) != 0 || argc > 0x0FFFFFFFU || bsz > 0x7FFFFFF0U) {\n",
   "    argc = 0U; bsz = 0U;\n",
   "  }\n",
-  "  argv = (char **)calloc(argc + 1U, sizeof(char *));\n",
+  "  argv = (char **)_w_zalloc((argc + 1U) * (unsigned int)sizeof(char *));\n",
   "  if (!argv) __wasi_proc_exit(127);\n",
   "  if (argc > 0U) {\n",
-  "    abuf = (char *)malloc(bsz + 1U);\n",
+  "    abuf = (char *)_w_malloc(bsz + 1U);\n",
   "    if (!abuf || __wasi_args_get((int)argv, (int)abuf) != 0) __wasi_proc_exit(127);\n",
   "  }\n",
   "  argv[argc] = (char *)0;\n",
@@ -122155,133 +124362,40 @@ static const char *const S2_WASI_RT_CHUNKS[] = {
   NULL
 };
 
-void s2_load_reactor_rt(void) {
-  static const char *const REACTOR_RT[] = {
-    "void *memcpy(void *d, const void *s, unsigned int n) {\n",
-    "  unsigned char *a = (unsigned char *)d; const unsigned char *b = (const unsigned char *)s;\n",
-    "  unsigned int i; for (i = 0U; i < n; i++) a[i] = b[i]; return d;\n",
-    "}\n",
-    "void *memmove(void *d, const void *s, unsigned int n) {\n",
-    "  unsigned char *a = (unsigned char *)d; const unsigned char *b = (const unsigned char *)s;\n",
-    "  unsigned int i;\n",
-    "  if (a < b) { for (i = 0U; i < n; i++) a[i] = b[i]; }\n",
-    "  else if (a > b) { for (i = n; i > 0U; i--) a[i - 1U] = b[i - 1U]; }\n",
-    "  return d;\n",
-    "}\n",
-    "void *memset(void *d, int c, unsigned int n) {\n",
-    "  unsigned char *a = (unsigned char *)d; unsigned int i;\n",
-    "  for (i = 0U; i < n; i++) a[i] = (unsigned char)c; return d;\n",
-    "}\n",
-    "int memcmp(const void *a, const void *b, unsigned int n) {\n",
-    "  const unsigned char *p = (const unsigned char *)a, *q = (const unsigned char *)b;\n",
-    "  unsigned int i; for (i = 0U; i < n; i++) if (p[i] != q[i]) return (int)p[i] - (int)q[i];\n",
-    "  return 0;\n",
-    "}\n",
-    "unsigned int strlen(const char *s) { unsigned int n = 0U; while (s[n]) n++; return n; }\n",
-    "int strcmp(const char *a, const char *b) {\n",
-    "  while (*a && *a == *b) { a++; b++; } return (int)(unsigned char)*a - (int)(unsigned char)*b;\n",
-    "}\n",
-    "int strncmp(const char *a, const char *b, unsigned int n) {\n",
-    "  while (n > 0U && *a && *a == *b) { a++; b++; n--; }\n",
-    "  if (n == 0U) return 0; return (int)(unsigned char)*a - (int)(unsigned char)*b;\n",
-    "}\n",
-    "char *strcpy(char *d, const char *s) { char *r = d; while ((*d++ = *s++) != 0) {} return r; }\n",
-    "char *strncpy(char *d, const char *s, unsigned int n) {\n",
-    "  unsigned int i = 0U; while (i < n && s[i]) { d[i] = s[i]; i++; }\n",
-    "  while (i < n) { d[i] = 0; i++; } return d;\n",
-    "}\n",
-    "char *strcat(char *d, const char *s) { char *r = d; while (*d) d++; while ((*d++ = *s++) != 0) {} return r; }\n",
-    "char *strchr(const char *s, int c) {\n",
-    "  for (; ; s++) { if ((unsigned char)*s == (unsigned char)c) return (char *)s; if (!*s) return (char *)0; }\n",
-    "}\n",
-    "char *strrchr(const char *s, int c) {\n",
-    "  const char *last = (const char *)0;\n",
-    "  for (; ; s++) { if ((unsigned char)*s == (unsigned char)c) last = s; if (!*s) return (char *)last; }\n",
-    "}\n",
-    "char *strstr(const char *h, const char *n) {\n",
-    "  unsigned int nl = strlen(n); if (!nl) return (char *)h;\n",
-    "  for (; *h; h++) { if (*h == *n && strncmp(h, n, nl) == 0) return (char *)h; }\n",
-    "  return (char *)0;\n",
-    "}\n",
-    "static void _r_swap(unsigned char *a, unsigned char *b, unsigned int sz) {\n",
-    "  unsigned int i; for (i = 0U; i < sz; i++) { unsigned char t = a[i]; a[i] = b[i]; b[i] = t; }\n",
-    "}\n",
-    "static void _r_sift(unsigned char *p, unsigned int root, unsigned int end, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
-    "  while (root * 2U + 1U < end) {\n",
-    "    unsigned int ch = root * 2U + 1U, sw = root;\n",
-    "    if (cmp(p + sw * sz, p + ch * sz) < 0) sw = ch;\n",
-    "    if (ch + 1U < end && cmp(p + sw * sz, p + (ch + 1U) * sz) < 0) sw = ch + 1U;\n",
-    "    if (sw == root) return;\n",
-    "    _r_swap(p + root * sz, p + sw * sz, sz); root = sw;\n",
-    "  }\n",
-    "}\n",
-    "void qsort(void *base, unsigned int nm, unsigned int sz, int (*cmp)(const void *, const void *)) {\n",
-    "  unsigned char *p = (unsigned char *)base; unsigned int i;\n",
-    "  if (nm < 2U || sz == 0U) return;\n",
-    "  for (i = nm / 2U; i > 0U; i--) _r_sift(p, i - 1U, nm, sz, cmp);\n",
-    "  for (i = nm - 1U; i > 0U; i--) { _r_swap(p, p + i * sz, sz); _r_sift(p, 0U, i, sz, cmp); }\n",
-    "}\n",
-    "long long strtoll(const char *s, char **ep, int base) {\n",
-    "  const char *orig = s; int neg = 0, any = 0; unsigned long long acc = 0ULL;\n",
-    "  while (*s == ' ' || *s == '\\t' || *s == '\\n' || *s == '\\r') s++;\n",
-    "  if (*s == '-') { neg = 1; s++; } else if (*s == '+') s++;\n",
-    "  if (base == 0) {\n",
-    "    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; }\n",
-    "    else if (s[0] == '0') { base = 8; s++; any = 1; } else base = 10;\n",
-    "  } else if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;\n",
-    "  while (*s) {\n",
-    "    int d = -1;\n",
-    "    if (*s >= '0' && *s <= '9') d = *s - '0';\n",
-    "    else if (*s >= 'a' && *s <= 'z') d = *s - 'a' + 10;\n",
-    "    else if (*s >= 'A' && *s <= 'Z') d = *s - 'A' + 10;\n",
-    "    if (d < 0 || d >= base) break;\n",
-    "    acc = acc * (unsigned long long)base + (unsigned long long)d; any = 1; s++;\n",
-    "  }\n",
-    "  if (ep) *ep = (char *)(any ? s : orig);\n",
-    "  return neg ? -(long long)acc : (long long)acc;\n",
-    "}\n",
-    "long strtol(const char *s, char **ep, int b) { return (long)strtoll(s, ep, b); }\n",
-    "unsigned long strtoul(const char *s, char **ep, int b) { return (unsigned long)strtoll(s, ep, b); }\n",
-    "unsigned long long strtoull(const char *s, char **ep, int b) { return (unsigned long long)strtoll(s, ep, b); }\n",
-    "int atoi(const char *s) { return (int)strtoll(s, (char **)0, 10); }\n",
-    "long atol(const char *s) { return (long)strtoll(s, (char **)0, 10); }\n",
-    NULL
-  };
-  S2Buf src, pp_out;
-  int i;
-  pp_reset_macros();
-  G_PACK_ALIGN = 0; G_PACK_SP = 0;
-  buf_init(&src);
-  for (i = 0; REACTOR_RT[i] != NULL; i++) buf_s(&src, REACTOR_RT[i]);
-  buf_init(&pp_out);
-  pp_process_string((const char *)src.d, src.len, "<reactor_rt>", &pp_out);
-  lex_reset();
-  lex_all((const char *)pp_out.d, pp_out.len, "<reactor_rt>");
-  G_WEAK_DEFS = 1;
-  parse_translation_unit();
-  G_WEAK_DEFS = 0;
-  s2_free(pp_out.d);
-  s2_free(src.d);
+/* 1 if the program defines the function `name`. A variable does not count. */
+static int s2_prog_defines(const char *name) {
+  long gid = find_global(name);
+  return gid >= 0 && G_GLOBS[gid].is_func && G_GLOBS[gid].is_defined;
 }
 
-void s2_load_wasi_rt(void) {
+/* Compile the runtime as one more translation unit after the program. No macro,
+ * typedef, enumerator or tag of the program is visible in it. */
+void s2_load_wasm_rt(void) {
+  const char *fname = "<wasm32_rt>";
   S2Buf src, pp_out;
   int i;
-  int had_stdio = (find_tag("_s2_file") != NULL);
+  if (G_HAD_ERR) return;
   pp_reset_macros();
+  type_reset_tu();
   G_PACK_ALIGN = 0; G_PACK_SP = 0;
-  if (had_stdio) pp_define_cli("_S2_STDIO_H=1");
+  if (s2_prog_defines("malloc")) pp_define_cli("_S2_PROG_MALLOC=1");
+  if (s2_prog_defines("free"))   pp_define_cli("_S2_PROG_FREE=1");
   buf_init(&src);
-  for (i = 0; S2_WASI_RT_CHUNKS[i] != NULL; i++) {
-    buf_s(&src, S2_WASI_RT_CHUNKS[i]);
+  for (i = 0; S2_CORE_RT[i] != NULL; i++) buf_s(&src, S2_CORE_RT[i]);
+  if (!G_REACTOR) {
+    for (i = 0; S2_WASI_RT[i] != NULL; i++) buf_s(&src, S2_WASI_RT[i]);
   }
   buf_init(&pp_out);
-  pp_process_string((const char *)src.d, src.len, "<wasi_rt>", &pp_out);
-  lex_reset();
-  lex_all((const char *)pp_out.d, pp_out.len, "<wasi_rt>");
-  G_WEAK_DEFS = 1;
-  parse_translation_unit();
-  G_WEAK_DEFS = 0;
+  if (!G_HAD_ERR) pp_process_string((const char *)src.d, src.len, fname, &pp_out);
+  if (!G_HAD_ERR) {
+    lex_reset();
+    lex_all((const char *)pp_out.d, pp_out.len, fname);
+  }
+  if (!G_HAD_ERR) {
+    G_WEAK_DEFS = 1;
+    parse_translation_unit();
+    G_WEAK_DEFS = 0;
+  }
   s2_free(pp_out.d);
   s2_free(src.d);
 }
@@ -122293,7 +124407,7 @@ static const char *s2_join_lines_arena(const char *const *lines) {
   buf_init(&b);
   for (i = 0; lines[i] != NULL; i++) buf_s(&b, lines[i]);
   buf_b(&b, 0);
-  return (const char *)b.d;
+  return G_HAD_ERR ? NULL : (const char *)b.d; /* no text without its NUL */
 }
 
 const char *s2_lookup_builtin_hdr(const char *name) {
@@ -122392,73 +124506,104 @@ const char *s2_lookup_builtin_hdr(const char *name) {
     "int sprintf(char *, const char *, ...); int snprintf(char *, size_t, const char *, ...);\n",
     "int vsnprintf(char *, size_t, const char *, va_list); int vfprintf(FILE *, const char *, va_list);\n#endif\n", NULL
   };
+  /* `sysroot/math.h` has the same wasm32 functions. Change both files together. */
   static const char *const H_MATH[] = {
     "#ifndef _S2_MATH_H\n#define _S2_MATH_H\n",
-    "#define M_PI 3.14159265358979323846\n#define M_E 2.71828182845904523536\n",
+    "#define HUGE_VAL (1e308 * 1e308)\n#define INFINITY (1e308 * 1e308)\n#define NAN (0.0 / 0.0)\n",
+    "#define M_E 2.71828182845904523536\n#define M_LN2 0.69314718055994530942\n",
+    "#define M_PI 3.14159265358979323846\n#define M_SQRT2 1.41421356237309504880\n",
     "double __wasm_fabs(double); double __wasm_ceil(double); double __wasm_floor(double);\n",
     "double __wasm_trunc(double); double __wasm_sqrt(double);\n",
     "static inline double fabs(double x) { return __wasm_fabs(x); }\n",
-    "static inline float fabsf(float x) { return (float)__wasm_fabs((double)x); }\n",
     "static inline double ceil(double x) { return __wasm_ceil(x); }\n",
     "static inline double floor(double x) { return __wasm_floor(x); }\n",
     "static inline double trunc(double x) { return __wasm_trunc(x); }\n",
     "static inline double sqrt(double x) { return __wasm_sqrt(x); }\n",
-    "static inline float sqrtf(float x) { return (float)__wasm_sqrt((double)x); }\n",
+    "static inline int isnan(double x) { return x != x; }\n",
+    "static inline int isinf(double x) { return x == x && (x - x) != 0.0; }\n",
     "static inline double fmin(double a, double b) { if (a != a) return b; if (b != b) return a; return a < b ? a : b; }\n",
     "static inline double fmax(double a, double b) { if (a != a) return b; if (b != b) return a; return a > b ? a : b; }\n",
+    /* Exact. `s` goes up to the largest b * 2^k in `r`, then down again. */
     "static inline double fmod(double a, double b) {\n",
-    "  int neg; double r, s;\n",
-    "  if (a != a || b != b || b == 0.0) return 0.0 / 0.0;\n",
-    "  if ((a - a) != 0.0) return 0.0 / 0.0;\n",
+    "  double r, s; int neg;\n",
+    "  if (a != a || b != b || b == 0.0 || (a - a) != 0.0) return 0.0 / 0.0;\n",
     "  if ((b - b) != 0.0) return a;\n",
     "  neg = (a < 0.0); r = __wasm_fabs(a); b = __wasm_fabs(b);\n",
     "  if (r < b) return a;\n",
-    "  if (r / b < 4503599627370496.0) { r = r - __wasm_trunc(r / b) * b; return neg ? -r : r; }\n",
-    "  while (r >= b) {\n",
-    "    s = b;\n",
-    "    while (s <= r * 0.5 && s < 1.0e300) s = s + s;\n",
-    "    r = r - s;\n",
-    "  }\n",
+    "  s = b;\n",
+    "  while (s + s <= r) s = s + s;\n",
+    "  while (s >= b) { if (r >= s) r = r - s; s = s * 0.5; }\n",
     "  return neg ? -r : r;\n}\n",
-    "static inline double sin(double x) {\n",
-    "  double t, s, x2; int n;\n",
-    "  if (x != x || (x - x) != 0.0) return 0.0 / 0.0;\n",
-    "  x = fmod(x, 6.28318530717958647692);\n",
-    "  if (x > 3.14159265358979323846) x -= 6.28318530717958647692;\n",
-    "  if (x < -3.14159265358979323846) x += 6.28318530717958647692;\n",
-    "  if (x > 1.57079632679489661923) x = 3.14159265358979323846 - x;\n",
-    "  if (x < -1.57079632679489661923) x = -3.14159265358979323846 - x;\n",
-    "  x2 = x * x; t = x; s = x;\n",
-    "  for (n = 1; n <= 11; n++) { t = -t * x2 / (double)((2 * n) * (2 * n + 1)); s += t; }\n",
+    /* `x` minus a multiple of 2 pi, in [-pi, pi]. Two doubles hold 2 pi. The second
+     * round reduces the low part, which is large for a large `x`. */
+    "static inline double __s2_rem_2pi(double x) {\n",
+    "  double r; int i;\n",
+    "  for (i = 0; i < 2; i++) {\n",
+    "    r = fmod(x, 6.283185307179586);\n",
+    "    x = r - __wasm_floor((x - r) / 6.283185307179586 + 0.5) * 2.4492935982947064e-16;\n",
+    "  }\n",
+    "  if (x > 3.141592653589793) return (x - 6.283185307179586) - 2.4492935982947064e-16;\n",
+    "  if (x < -3.141592653589793) return (x + 6.283185307179586) + 2.4492935982947064e-16;\n",
+    "  return x;\n}\n",
+    /* Taylor series for |x| <= pi/4 */
+    "static inline double __s2_sin_k(double x) {\n",
+    "  double q = x * x, s = 1.0; int n;\n",
+    "  for (n = 9; n > 0; n--) s = 1.0 - s * q / (double)(2 * n * (2 * n + 1));\n",
+    "  return x * s;\n}\n",
+    "static inline double __s2_cos_k(double x) {\n",
+    "  double q = x * x, s = 1.0; int n;\n",
+    "  for (n = 9; n > 0; n--) s = 1.0 - s * q / (double)(2 * n * (2 * n - 1));\n",
     "  return s;\n}\n",
-    "static inline double cos(double x) { return sin(x + 1.57079632679489661923); }\n",
-    "static inline float sinf(float x) { return (float)sin((double)x); }\n",
-    "static inline float cosf(float x) { return (float)cos((double)x); }\n",
+    "static inline double sin(double x) {\n",
+    "  double a, r;\n",
+    "  if (x == 0.0) return x;\n",
+    "  if ((x - x) != 0.0) return 0.0 / 0.0;\n",
+    "  x = __s2_rem_2pi(x); a = __wasm_fabs(x);\n",
+    "  if (a > 2.356194490192345) r = __s2_sin_k((3.141592653589793 - a) + 1.2246467991473532e-16);\n",
+    "  else if (a > 0.7853981633974483) r = __s2_cos_k((a - 1.5707963267948966) - 6.123233995736766e-17);\n",
+    "  else r = __s2_sin_k(a);\n",
+    "  return x < 0.0 ? -r : r;\n}\n",
+    "static inline double cos(double x) {\n",
+    "  double a;\n",
+    "  if ((x - x) != 0.0) return 0.0 / 0.0;\n",
+    "  a = __wasm_fabs(__s2_rem_2pi(x));\n",
+    "  if (a > 2.356194490192345) return -__s2_cos_k((3.141592653589793 - a) + 1.2246467991473532e-16);\n",
+    "  if (a > 0.7853981633974483) return __s2_sin_k((1.5707963267948966 - a) + 6.123233995736766e-17);\n",
+    "  return __s2_cos_k(a);\n}\n",
     "static inline double tan(double x) { return sin(x) / cos(x); }\n",
     "static inline double atan(double x) {\n",
-    "  int neg = 0, inv = 0; double x2, t, s; int n;\n",
-    "  if (x != x) return x;\n",
+    "  double q, t, s; int n, inv = 0, neg = 0;\n",
+    "  if (x != x || __wasm_fabs(x) < 1.0e-8) return x;\n",
     "  if (x < 0.0) { neg = 1; x = -x; }\n",
-    "  if ((x - x) != 0.0) return neg ? -1.57079632679489661923 : 1.57079632679489661923;\n",
     "  if (x > 1.0) { inv = 1; x = 1.0 / x; }\n",
     "  x = x / (1.0 + __wasm_sqrt(1.0 + x * x));\n",
-    "  x2 = x * x; t = x; s = x;\n",
-    "  for (n = 1; n <= 11; n++) { t = -t * x2; s += t / (double)(2 * n + 1); }\n",
-    "  s *= 2.0;\n",
-    "  if (inv) s = 1.57079632679489661923 - s;\n",
+    "  q = x * x; t = x; s = x;\n",
+    "  for (n = 1; n <= 22; n++) { t = -t * q; s += t / (double)(2 * n + 1); }\n",
+    "  s = s + s;\n",
+    "  if (inv) s = (1.5707963267948966 - s) + 6.123233995736766e-17;\n",
     "  return neg ? -s : s;\n}\n",
     "static inline double atan2(double y, double x) {\n",
+    "  union { double d; unsigned long long u; } by, bx; int ny, nx; double r;\n",
     "  if (y != y || x != x) return 0.0 / 0.0;\n",
-    "  if ((y - y) != 0.0 && (x - x) != 0.0) {\n",
-    "    double q = (x < 0.0) ? 2.35619449019234492885 : 0.78539816339744830962;\n",
-    "    return (y < 0.0) ? -q : q;\n",
+    "  by.d = y; bx.d = x; ny = (int)(by.u >> 63); nx = (int)(bx.u >> 63);\n",
+    "  y = __wasm_fabs(y); x = __wasm_fabs(x);\n",
+    "  if (y == 0.0) r = nx ? 3.141592653589793 : 0.0;\n",
+    "  else if (x == 0.0) r = 1.5707963267948966;\n",
+    "  else if ((y - y) != 0.0 && (x - x) != 0.0) r = nx ? 2.356194490192345 : 0.7853981633974483;\n",
+    "  else {\n",
+    "    r = atan(y / x);\n",
+    "    if (nx) r = (3.141592653589793 - r) + 1.2246467991473532e-16;\n",
     "  }\n",
-    "  if (x > 0.0) return atan(y / x);\n",
-    "  if (x < 0.0 && y >= 0.0) return atan(y / x) + 3.14159265358979323846;\n",
-    "  if (x < 0.0 && y < 0.0) return atan(y / x) - 3.14159265358979323846;\n",
-    "  if (y > 0.0) return 1.57079632679489661923;\n",
-    "  if (y < 0.0) return -1.57079632679489661923;\n",
-    "  return 0.0;\n}\n",
+    "  return ny ? -r : r;\n}\n",
+    "static inline float fabsf(float x) { return (float)__wasm_fabs((double)x); }\n",
+    "static inline float floorf(float x) { return (float)__wasm_floor((double)x); }\n",
+    "static inline float ceilf(float x) { return (float)__wasm_ceil((double)x); }\n",
+    "static inline float sqrtf(float x) { return (float)__wasm_sqrt((double)x); }\n",
+    "static inline float fmodf(float a, float b) { return (float)fmod((double)a, (double)b); }\n",
+    "static inline float sinf(float x) { return (float)sin((double)x); }\n",
+    "static inline float cosf(float x) { return (float)cos((double)x); }\n",
+    "static inline float tanf(float x) { return (float)tan((double)x); }\n",
+    "static inline float atan2f(float y, float x) { return (float)atan2((double)y, (double)x); }\n",
     "#endif\n", NULL
   };
   if (strcmp(name, "stdint.h") == 0)   return s2_join_lines_arena(H_STDINT);
@@ -122517,19 +124662,21 @@ int s2_compile_wasm32_inproc(const char *src, long slen, int reactor, int long64
     buf_b(&db, '=');
     buf_s(&db, def_vals[i] ? def_vals[i] : "");
     buf_b(&db, 0);
+    if (G_HAD_ERR || !db.d) break;
     pp_define_cli((const char *)db.d);
+    s2_free(db.d);
   }
 
   buf_init(&pp_out);
-  pp_process_string(src, slen, "<input>", &pp_out);
+  if (!G_HAD_ERR) pp_process_string(src, slen, "<input>", &pp_out);
   if (!G_HAD_ERR) {
     lex_reset();
     lex_all((const char *)pp_out.d, pp_out.len, "<input>");
   }
   if (!G_HAD_ERR) parse_translation_unit();
   if (!G_HAD_ERR) {
-    if (G_REACTOR) s2_load_reactor_rt();
-    else s2_load_wasi_rt();
+    s2_hide_tu_statics();
+    s2_load_wasm_rt();
   }
   buf_init(&mod);
   if (!G_HAD_ERR) emit_wasm32_buf(&mod);
@@ -122652,6 +124799,19 @@ int s2_long_size(void) {
 }
 
 static unsigned char S2_ERR_SCRATCH[4096];
+static char          S2_ERR_EMPTY[1];
+
+#ifdef S2_EMBEDDED
+/* One in-process compile gets 64 MiB, block headers included. The last 1 MiB is
+ * for the error path. A parser that unwinds after an error then still gets real
+ * blocks, and not the shared scratch block. */
+#define S2_MEM_CAP     ((s2_u64)67108864UL)
+#define S2_MEM_RESERVE ((s2_u64)1048576UL)
+
+static int s2_over_cap(s2_u64 total) {
+  return total > (G_HAD_ERR ? S2_MEM_CAP : S2_MEM_CAP - S2_MEM_RESERVE);
+}
+#endif
 
 void *s2_alloc(long sz) {
   S2AllocHdr *h;
@@ -122661,7 +124821,7 @@ void *s2_alloc(long sz) {
   }
   if (sz <= 0) sz = 1;
 #ifdef S2_EMBEDDED
-  if (G_HAD_ERR || G_ALLOC_TOTAL + (s2_u64)sz > (s2_u64)67108864UL) {
+  if (s2_over_cap(G_ALLOC_TOTAL + (s2_u64)sizeof(S2AllocHdr) + (s2_u64)sz)) {
     s2_die("compiler memory limit exceeded");
     if (sz <= (long)sizeof(S2_ERR_SCRATCH)) {
       memset(S2_ERR_SCRATCH, 0, (size_t)sz);
@@ -122684,14 +124844,14 @@ void *s2_alloc(long sz) {
   h->sz = (s2_u64)sz;
   if (G_ALLOC_HEAD) G_ALLOC_HEAD->prev = h;
   G_ALLOC_HEAD = h;
-  G_ALLOC_TOTAL += (s2_u64)sz;
+  G_ALLOC_TOTAL += (s2_u64)sizeof(S2AllocHdr) + (s2_u64)sz;
   return (void *)(h + 1);
 }
 
 void *s2_realloc(void *p, long sz) {
   S2AllocHdr *oh, *nh;
   s2_u64 old_sz;
-  if (p == (void *)S2_ERR_SCRATCH) return NULL;
+  if (p == (void *)S2_ERR_SCRATCH || p == (void *)S2_ERR_EMPTY) return NULL;
   if (!p) {
     void *r = s2_alloc(sz);
     return (r == (void *)S2_ERR_SCRATCH) ? NULL : r;
@@ -122704,7 +124864,7 @@ void *s2_realloc(void *p, long sz) {
   oh = ((S2AllocHdr *)p) - 1;
   old_sz = oh->sz;
 #ifdef S2_EMBEDDED
-  if (G_HAD_ERR || G_ALLOC_TOTAL - old_sz + (s2_u64)sz > (s2_u64)67108864UL) {
+  if (s2_over_cap(G_ALLOC_TOTAL - old_sz + (s2_u64)sz)) {
     s2_die("compiler memory limit exceeded");
     return NULL;
   }
@@ -122733,12 +124893,14 @@ void *s2_realloc(void *p, long sz) {
 
 void s2_free(void *p) {
   S2AllocHdr *h;
-  if (!p || p == (void *)S2_ERR_SCRATCH) return;
+  s2_u64 used;
+  if (!p || p == (void *)S2_ERR_SCRATCH || p == (void *)S2_ERR_EMPTY) return;
   h = ((S2AllocHdr *)p) - 1;
   if (h->prev) h->prev->next = h->next;
   else G_ALLOC_HEAD = h->next;
   if (h->next) h->next->prev = h->prev;
-  if (G_ALLOC_TOTAL >= h->sz) G_ALLOC_TOTAL -= h->sz;
+  used = (s2_u64)sizeof(S2AllocHdr) + h->sz;
+  if (G_ALLOC_TOTAL >= used) G_ALLOC_TOTAL -= used;
   else G_ALLOC_TOTAL = 0;
   free(h);
 }
@@ -122783,13 +124945,14 @@ void s2_reset_state(void) {
   pp_init();
 }
 
+/* On failure both copies give `S2_ERR_EMPTY`, which s2_free() ignores. */
 char *s2_strdup(const char *s) {
   long n;
   char *r;
-  if (!s || G_HAD_ERR) return (char *)"";
+  if (!s) return S2_ERR_EMPTY;
   n = (long)strlen(s);
   r = (char *)s2_alloc(n + 1);
-  if (!r || r == (char *)S2_ERR_SCRATCH) return (char *)"";
+  if (!r || r == (char *)S2_ERR_SCRATCH) return S2_ERR_EMPTY;
   memcpy(r, s, (size_t)n);
   r[n] = '\0';
   return r;
@@ -122797,10 +124960,10 @@ char *s2_strdup(const char *s) {
 
 char *s2_strndup(const char *s, long n) {
   char *r;
-  if (!s || G_HAD_ERR) return (char *)"";
+  if (!s) return S2_ERR_EMPTY;
   if (n < 0) n = 0;
   r = (char *)s2_alloc(n + 1);
-  if (!r || r == (char *)S2_ERR_SCRATCH) return (char *)"";
+  if (!r || r == (char *)S2_ERR_SCRATCH) return S2_ERR_EMPTY;
   if (n > 0) memcpy(r, s, (size_t)n);
   r[n] = '\0';
   return r;
@@ -123015,6 +125178,16 @@ void s2_write_file(const char *path, const unsigned char *data, long len, int ex
 
 /* ---- Relocations & Dynamic Imports --------------------------------------- */
 
+/* A `static` name ends with its translation unit. Code already refers to the
+ * global by index, so an empty name hides it from the next translation unit
+ * and from the built-in runtime. */
+void s2_hide_tu_statics(void) {
+  long g;
+  for (g = 0; g < G_NGLOBS; g++) {
+    if (G_GLOBS[g].is_static && G_GLOBS[g].is_defined) G_GLOBS[g].name = S2_ERR_EMPTY;
+  }
+}
+
 void add_reloc(int sec, long off, int kind, int tsec, long sym_id, s2_i64 addend) {
   S2Reloc *r;
   if (G_HAD_ERR) return;
@@ -123071,7 +125244,13 @@ void collect_imports(void) {
   for (fi = 0; fi < G_NFUNCS; fi++) {
     G_FUNCS[fi].reachable = 0;
   }
+  /* A module with data only has no functions. It still needs the imports of its
+   * data relocations, so an empty queue is an error only when functions exist. */
   queue = (G_NFUNCS > 0) ? (long *)s2_alloc(G_NFUNCS * (long)sizeof(long)) : NULL;
+  if (G_HAD_ERR || (G_NFUNCS > 0 && !queue)) {
+    s2_free(queue);
+    return;
+  }
 
   main_gid = find_global("main");
   if (main_gid >= 0 && G_GLOBS[main_gid].is_defined &&
@@ -123203,7 +125382,7 @@ int main(int argc, char **argv) {
   for (i = 1; i < argc; i++) {
     const char *a = argv[i];
     if (strcmp(a, "--version") == 0 || strcmp(a, "-v") == 0) {
-      printf("shimu-stage2 0.2.0 (clean-room C99 compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\n",
+      printf("shimu-stage2 0.2.3 (clean-room C99 compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\n",
              target_name_str(default_host_target()));
       return 0;
     } else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
@@ -123269,27 +125448,31 @@ int main(int argc, char **argv) {
 
   type_init();
   pp_init();
-  pp_define_target_macros();
-  for (i = 0; i < ndefines; i++) pp_define_cli(defines[i]);
-  for (i = 0; i < nundefs; i++) pp_undef_cli(undefs[i]);
 
-  /* Preprocess, lex, and parse each input translation unit into unified IR */
+  /* Preprocess, lex, and parse each input translation unit into unified IR.
+   * Each unit starts with the target macros, -D and -U only. Macros, pack state,
+   * tags, typedefs and `static` names of one unit are not visible in the next. */
   for (i = 0; i < ninputs; i++) {
     S2Buf pp_out;
+    int j;
+    if (i > 0) {
+      pp_reset_macros();
+      type_reset_tu();
+      G_PACK_ALIGN = 0;
+      G_PACK_SP = 0;
+    }
+    pp_define_target_macros();
+    for (j = 0; j < ndefines; j++) pp_define_cli(defines[j]);
+    for (j = 0; j < nundefs; j++) pp_undef_cli(undefs[j]);
     buf_init(&pp_out);
     pp_process_file(inputs[i], &pp_out);
     lex_reset();
     lex_all((const char *)pp_out.d, pp_out.len, inputs[i]);
     parse_translation_unit();
+    s2_hide_tu_statics();
   }
 
-  /* In WASI CLI mode on wasm32, automatically load the self-contained C99 WASI runtime
-   * with G_WEAK_DEFS=1 (dead-code eliminated by collect_imports() BFS!); in reactor mode,
-   * load only zero-import pure-C mem/string/qsort helpers so #include <string.h> works! */
-  if (G_TARGET == TGT_WASM32) {
-    if (G_REACTOR) s2_load_reactor_rt();
-    else s2_load_wasi_rt();
-  }
+  if (G_TARGET == TGT_WASM32) s2_load_wasm_rt();
 
   /* Emit target machine code + executable container */
   if (G_TARGET == TGT_WASM32) {
@@ -123728,16 +125911,124 @@ uintmax_t strtoumax(const char *, char **, int);
 #define M_LN2 0.69314718055994530942
 #define M_PI 3.14159265358979323846
 #define M_SQRT2 1.41421356237309504880
-double fabs(double), floor(double), ceil(double), trunc(double), round(double), sqrt(double),
-       pow(double, double), exp(double), log(double), log10(double), log2(double),
-       sin(double), cos(double), tan(double), asin(double), acos(double), atan(double),
-       atan2(double, double), sinh(double), cosh(double), tanh(double), fmod(double, double),
-       ldexp(double, int), frexp(double, int *), modf(double, double *),
-       hypot(double, double), copysign(double, double), fmin(double, double), fmax(double, double);
-float fabsf(float), floorf(float), ceilf(float), sqrtf(float), powf(float, float), expf(float),
-      logf(float), sinf(float), cosf(float), tanf(float), atan2f(float, float), fmodf(float, float);
-long double ldexpl(long double, int);
+#if defined(__wasm__)
+/* wasm32 has no libm. Five functions are one opcode each. The others are C code.
+ * `H_MATH` in `s2_wasi_rt.c` has the same functions. Change both files together. */
+double __wasm_fabs(double), __wasm_ceil(double), __wasm_floor(double), __wasm_trunc(double),
+       __wasm_sqrt(double);
+static inline double fabs(double x) { return __wasm_fabs(x); }
+static inline double ceil(double x) { return __wasm_ceil(x); }
+static inline double floor(double x) { return __wasm_floor(x); }
+static inline double trunc(double x) { return __wasm_trunc(x); }
+static inline double sqrt(double x) { return __wasm_sqrt(x); }
+static inline int isnan(double x) { return x != x; }
+static inline int isinf(double x) { return x == x && (x - x) != 0.0; }
+static inline double fmin(double a, double b) { if (a != a) return b; if (b != b) return a; return a < b ? a : b; }
+static inline double fmax(double a, double b) { if (a != a) return b; if (b != b) return a; return a > b ? a : b; }
+/* Exact. `s` goes up to the largest b * 2^k in `r`, then down again. */
+static inline double fmod(double a, double b) {
+  double r, s; int neg;
+  if (a != a || b != b || b == 0.0 || (a - a) != 0.0) return 0.0 / 0.0;
+  if ((b - b) != 0.0) return a;
+  neg = (a < 0.0); r = __wasm_fabs(a); b = __wasm_fabs(b);
+  if (r < b) return a;
+  s = b;
+  while (s + s <= r) s = s + s;
+  while (s >= b) { if (r >= s) r = r - s; s = s * 0.5; }
+  return neg ? -r : r;
+}
+/* `x` minus a multiple of 2 pi, in [-pi, pi]. Two doubles hold 2 pi. The second
+ * round reduces the low part, which is large for a large `x`. */
+static inline double __s2_rem_2pi(double x) {
+  double r; int i;
+  for (i = 0; i < 2; i++) {
+    r = fmod(x, 6.283185307179586);
+    x = r - __wasm_floor((x - r) / 6.283185307179586 + 0.5) * 2.4492935982947064e-16;
+  }
+  if (x > 3.141592653589793) return (x - 6.283185307179586) - 2.4492935982947064e-16;
+  if (x < -3.141592653589793) return (x + 6.283185307179586) + 2.4492935982947064e-16;
+  return x;
+}
+/* Taylor series for |x| <= pi/4 */
+static inline double __s2_sin_k(double x) {
+  double q = x * x, s = 1.0; int n;
+  for (n = 9; n > 0; n--) s = 1.0 - s * q / (double)(2 * n * (2 * n + 1));
+  return x * s;
+}
+static inline double __s2_cos_k(double x) {
+  double q = x * x, s = 1.0; int n;
+  for (n = 9; n > 0; n--) s = 1.0 - s * q / (double)(2 * n * (2 * n - 1));
+  return s;
+}
+static inline double sin(double x) {
+  double a, r;
+  if (x == 0.0) return x;
+  if ((x - x) != 0.0) return 0.0 / 0.0;
+  x = __s2_rem_2pi(x); a = __wasm_fabs(x);
+  if (a > 2.356194490192345) r = __s2_sin_k((3.141592653589793 - a) + 1.2246467991473532e-16);
+  else if (a > 0.7853981633974483) r = __s2_cos_k((a - 1.5707963267948966) - 6.123233995736766e-17);
+  else r = __s2_sin_k(a);
+  return x < 0.0 ? -r : r;
+}
+static inline double cos(double x) {
+  double a;
+  if ((x - x) != 0.0) return 0.0 / 0.0;
+  a = __wasm_fabs(__s2_rem_2pi(x));
+  if (a > 2.356194490192345) return -__s2_cos_k((3.141592653589793 - a) + 1.2246467991473532e-16);
+  if (a > 0.7853981633974483) return __s2_sin_k((1.5707963267948966 - a) + 6.123233995736766e-17);
+  return __s2_cos_k(a);
+}
+static inline double tan(double x) { return sin(x) / cos(x); }
+static inline double atan(double x) {
+  double q, t, s; int n, inv = 0, neg = 0;
+  if (x != x || __wasm_fabs(x) < 1.0e-8) return x;
+  if (x < 0.0) { neg = 1; x = -x; }
+  if (x > 1.0) { inv = 1; x = 1.0 / x; }
+  x = x / (1.0 + __wasm_sqrt(1.0 + x * x));
+  q = x * x; t = x; s = x;
+  for (n = 1; n <= 22; n++) { t = -t * q; s += t / (double)(2 * n + 1); }
+  s = s + s;
+  if (inv) s = (1.5707963267948966 - s) + 6.123233995736766e-17;
+  return neg ? -s : s;
+}
+static inline double atan2(double y, double x) {
+  union { double d; unsigned long long u; } by, bx; int ny, nx; double r;
+  if (y != y || x != x) return 0.0 / 0.0;
+  by.d = y; bx.d = x; ny = (int)(by.u >> 63); nx = (int)(bx.u >> 63);
+  y = __wasm_fabs(y); x = __wasm_fabs(x);
+  if (y == 0.0) r = nx ? 3.141592653589793 : 0.0;
+  else if (x == 0.0) r = 1.5707963267948966;
+  else if ((y - y) != 0.0 && (x - x) != 0.0) r = nx ? 2.356194490192345 : 0.7853981633974483;
+  else {
+    r = atan(y / x);
+    if (nx) r = (3.141592653589793 - r) + 1.2246467991473532e-16;
+  }
+  return ny ? -r : r;
+}
+static inline float fabsf(float x) { return (float)__wasm_fabs((double)x); }
+static inline float floorf(float x) { return (float)__wasm_floor((double)x); }
+static inline float ceilf(float x) { return (float)__wasm_ceil((double)x); }
+static inline float sqrtf(float x) { return (float)__wasm_sqrt((double)x); }
+static inline float fmodf(float a, float b) { return (float)fmod((double)a, (double)b); }
+static inline float sinf(float x) { return (float)sin((double)x); }
+static inline float cosf(float x) { return (float)cos((double)x); }
+static inline float tanf(float x) { return (float)tan((double)x); }
+static inline float atan2f(float y, float x) { return (float)atan2((double)y, (double)x); }
+#else
+double fabs(double), floor(double), ceil(double), trunc(double), sqrt(double),
+       sin(double), cos(double), tan(double), atan(double), atan2(double, double),
+       fmod(double, double), fmin(double, double), fmax(double, double);
+float fabsf(float), floorf(float), ceilf(float), sqrtf(float), sinf(float), cosf(float),
+      tanf(float), atan2f(float, float), fmodf(float, float);
 int isnan(double), isinf(double);
+#endif
+/* A wasm32 program that calls one of these functions must define it */
+double round(double), pow(double, double), exp(double), log(double), log10(double), log2(double),
+       asin(double), acos(double), sinh(double), cosh(double), tanh(double),
+       ldexp(double, int), frexp(double, int *), modf(double, double *),
+       hypot(double, double), copysign(double, double);
+float powf(float, float), expf(float), logf(float);
+long double ldexpl(long double, int);
 #endif
 @@@SHIMU_S2_HDR:netdb.h
 #ifndef _S2_NETDB_H
@@ -124061,10 +126352,10 @@ typedef int64_t int_least64_t, int_fast16_t, int_fast32_t, int_fast64_t;
 typedef uint64_t uint_least64_t, uint_fast16_t, uint_fast32_t, uint_fast64_t;
 #define INT8_MIN (-128)
 #define INT8_MAX 127
-#define UINT8_MAX 255U
+#define UINT8_MAX 255
 #define INT16_MIN (-32768)
 #define INT16_MAX 32767
-#define UINT16_MAX 65535U
+#define UINT16_MAX 65535
 #define INT32_MIN (-2147483647 - 1)
 #define INT32_MAX 2147483647
 #define UINT32_MAX 4294967295U
@@ -125591,7 +127882,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                   (set! pw (assoc pw "sealed_bootstrap_ready" true))
                   (set! anomalies (push anomalies
                     (map "code" "no-host-cc-sealed-bootstrap" "severity" "info"
-                         "summary" "No host C compiler detected — embedded Stage-1 C89 -> Stage-2 C99 compiler can be bootstrapped offline via 'shimu --bootstrap' and compile shimu-native offline (zero gcc/as/ld/internet)."))))
+                         "summary" "No host C compiler detected — embedded Stage-1 C89 -> Stage-2 C99-subset compiler can be bootstrapped offline via 'shimu --bootstrap' and compile shimu-native offline (zero gcc/as/ld/internet)."))))
                 (when (not sealed-s1)
                   (set! pw (assoc pw "sealed_bootstrap_ready" false)))
 
@@ -125822,7 +128113,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                     "] | optional missing ["
                     (if (> (len pm) 0) (str/join pm ", ") "none") "]"))
           (when (get pw "sealed_bootstrap_ready" false)
-            (say "  Offline C99    : ready (embedded Stage-0 -> Stage-1 C89 -> Stage-2 C99 compiler; run 'shimu --bootstrap' — zero gcc/internet)"))
+            (say "  Offline C99    : ready (embedded Stage-0 -> Stage-1 C89 -> Stage-2 C99-subset compiler; run 'shimu --bootstrap' — zero gcc/internet)"))
           (when (> (len pm) 0)
             (say (if (get pw "sealed_bootstrap_ready" false)
                    "  Powerup tip    : Run 'shimu --bootstrap' offline (zero gcc/internet) or 'shimu -x powerup' online (zig/ftlc)"
@@ -125916,7 +128207,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
               (already-boot
                (assoc final-choice "run_powerup" false))
               ((and (= (get final-choice "action") "install") can-boot)
-               (let ((p-boot (str "Yes — bootstrap embedded Stage-2 C99 compiler & compile shimu-native offline (zero gcc/internet -> "
+               (let ((p-boot (str "Yes — bootstrap embedded Stage-2 C99-subset compiler & compile shimu-native offline (zero gcc/internet -> "
                                   (get final-choice "bin_dir") "/shimu-stage2)"))
                      (p-pow  (str "Yes — run 'shimu -x powerup' online (missing: " (str/join pm ", ") ")"))
                      (p-no   "No — just install shimu (you can run 'shimu --bootstrap' or 'shimu -x powerup' anytime)"))
@@ -126147,6 +128438,8 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
 ;     already-installed ext/ compilers (source-bootstrapped tcc > zig cc).
 ;   - Unified flag translation across GCC/Clang/TCC/Zig-CC/MSVC + atomic
 ;     recursive-#include content-hashed build cache (`--cache <name>`).
+;   - A host compiler emits code only for the host. Each other `--target`
+;     (wasm32 is always one) goes to the embedded Stage-2 compiler.
 ; ============================================================================
 
 (defn ccx-slash (p)
@@ -127103,10 +129396,84 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
         (when (not (nil? tmp-obj-dir))
           (try (when (fs/exists? tmp-obj-dir) (fs/rm tmp-obj-dir)) (catch _ nil)))))))
 
+; ---- Target & Backend Selection --------------------------------------------
+
+; `build.sh` writes the build id of the amalgam here. A source checkout keeps the placeholder.
+(def CCX_BUILD_ID "1891990579-4007129")
+(def CCX_TARGETS (list "linux-x86_64" "linux-arm64" "macos-arm64" "windows-x86_64" "wasm32"))
+(def CCX_STAGE2_FLAGS (list "--reactor" "--no-preamble" "--long64" "--static"))
+
+; The version and the build id of this shimu. Each cache path uses them, because a different build
+; of shimu can contain a different Stage-2 compiler.
+(defn ccx-build-tag ()
+  (ccx-safe-name (str (sys/version) "-" (if (str/starts-with? CCX_BUILD_ID "@") "src" CCX_BUILD_ID))))
+
+; The target name of a host, or "" when the embedded compilers cannot emit code for it.
+(defn ccx-host-target (os arch)
+  (cond
+    ((and (= os "linux") (= arch "x86_64"))   "linux-x86_64")
+    ((and (= os "linux") (= arch "arm64"))    "linux-arm64")
+    ((and (= os "macos") (= arch "arm64"))    "macos-arm64")
+    ((and (= os "windows") (= arch "x86_64")) "windows-x86_64")
+    (else "")))
+
+; The target of `o`: "" for the host, or a name from CCX_TARGETS. `wasm32-wasi` is a second name for
+; `wasm32`, because a wasm32 output is a WASI command unless `o` asks for a reactor.
+(defn ccx-target (o)
+  (let ((tg (get o "target" "")))
+    (cond
+      ((or (nil? tg) (= tg "")) "")
+      ((= tg "wasm32-wasi") "wasm32")
+      ((list/contains? CCX_TARGETS tg) tg)
+      (else (error (str "shimu --cc: unsupported target '" tg "' (supported: " (str/join CCX_TARGETS ", ") ")"))))))
+
+(defn ccx-flag? (o names)
+  (list/any? (fn (f) (list/contains? names f)) (get o "flags" (list))))
+
+; True when a wasm32 output is a library module with no start code and no imports.
+(defn ccx-reactor? (o)
+  (if (or (get o "reactor" false)
+          (= (get o "preamble" true) false)
+          (ccx-flag? o (list "--reactor" "--no-preamble" "-nostdlib" "-ffreestanding")))
+    true false))
+
+(defn ccx-long64? (o)
+  (if (or (get o "long64" false) (ccx-flag? o (list "--long64"))) true false))
+
+(defn ccx-static? (o)
+  (if (or (get o "static" false) (ccx-flag? o (list "--static" "-static"))) true false))
+
+; Select the compiler for `o`: "stage2", "stage1" or "host". A host compiler never sees `target`, so
+; its output is correct only for the target of the host. Each other target goes to Stage-2.
+(defn ccx-backend (o host-tgt)
+  (let ((explicit (get o "compiler" ""))
+        (tgt (ccx-target o))
+        (cross (not (or (= tgt "") (= tgt host-tgt)))))
+    (when (and (not (= tgt "wasm32"))
+               (or (get o "reactor" false) (ccx-long64? o) (ccx-flag? o (list "--reactor"))))
+      (error "shimu --cc: --reactor and --long64 need --target wasm32"))
+    (cond
+      ((or (get o "stage2" false) (= explicit "stage2")) "stage2")
+      ((or (get o "stage1" false) (= explicit "stage1"))
+       (when (not (or (= tgt "") (= tgt "linux-x86_64")))
+         (error (str "shimu --cc --stage1: emits only linux-x86_64 (target: " tgt "); use --stage2")))
+       "stage1")
+      ((not cross) "host")
+      ((= explicit "") "stage2")
+      (else
+       (error (str "shimu --cc: the host compiler '" explicit "' cannot emit the target '" tgt
+                   "'; remove the compiler option to use the embedded Stage-2 compiler"))))))
+
+(defn ccx-default-out (tgt)
+  (cond
+    ((= tgt "wasm32") "a.wasm")
+    ((or (= tgt "windows-x86_64") (and (= tgt "") (= (sys/os) "windows"))) "a.exe")
+    (else "a.out")))
+
 ; ---- Embedded Self-Hosting Stage-1 C89 & Stage-2 C99 Backends (zero GCC) ----
 
 (defn ccx-ensure-stage2! (cdir)
-  (let ((sdir (path/join cdir "stage2_selfhost"))
+  (let ((sdir (path/join cdir (str "stage2_selfhost_" (ccx-build-tag))))
         (s2bin (path/join sdir "shimu-stage2"))
         (sr    (str s2bin ".sysroot"))
         (s2inc (path/join sr "include"))
@@ -127170,20 +129537,23 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
     (error "shimu --cc --stage2: produces standalone executables directly (no -shared)"))
   (when (get o "compile_only" false)
     (error "shimu --cc --stage2: produces standalone executables directly (no -c object mode)"))
+  ; Stage-2 has no use for flags such as `-Wall`. But a misspelled `--` option must not be silent.
+  (for (fl (get o "flags" (list)))
+    (when (and (str? fl) (str/starts-with? fl "--") (not (list/contains? CCX_STAGE2_FLAGS fl)))
+      (error (str "shimu --cc --stage2: unknown option '" fl "'"))))
   (for (sf files)
     (when (not (fs/file? sf))
       (error (str "shimu --cc --stage2: input file not found: " sf))))
-  (let ((tgt (get o "target" ""))
-        (flgs (get o "flags" (list)))
+  (let ((tgt (ccx-target o))
         (inc-dirs (get o "include_dirs" (list)))
-        (is-reactor (or (get o "reactor" false)
-                        (list/any? (fn (f) (or (= f "--reactor") (= f "--no-preamble")
-                                               (= f "-nostdlib") (= f "-ffreestanding"))) flgs)))
-        (is-long64 (or (get o "long64" false)
-                       (list/any? (fn (f) (= f "--long64")) flgs)))
+        (is-reactor (ccx-reactor? o))
+        (is-long64 (ccx-long64? o))
         (pdir (path/dirname final-out))
         (tmp-out (str final-out ".tmp." (sys/pid))))
-    (when (and (= tgt "wasm32") (= (len files) 1) (= (len inc-dirs) 0) (not (= (sys/runtime) "sh")))
+    ; The in-process compiler cannot open files. Use it only for one source file with no `-I`
+    ; directory and no local `#include` file.
+    (when (and (= tgt "wasm32") (= (len files) 1) (= (len inc-dirs) 0) (not (= (sys/runtime) "sh"))
+               (= (len (ccx-collect-includes files inc-dirs)) 1))
       (let ((dmap (map)))
         (for (d (ccx-norm-defines (get o "defines" (list))))
           (let ((eq (str/index-of d "=")))
@@ -127206,14 +129576,14 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
               (try (when (fs/exists? tmp-out) (fs/rm tmp-out)) (catch _ nil)))))))
     (when (or (not (= (sys/os) "linux")) (not (= (sys/arch) "x86_64")))
       (error (str "shimu --cc --stage2: embedded Stage-2 C99 bootstrap host requires linux/x86_64 (host: "
-                  (sys/os) "/" (sys/arch) "; single-file --target wasm32 works on all hosts)")))
+                  (sys/os) "/" (sys/arch) "; the native shimu runtime compiles --target wasm32 on each host when the program is one file with no -I and no local #include)")))
     (let ((eg (fn (k df) (try (env/get k df) (catch _ df))))
           (home (eg "HOME" (eg "USERPROFILE" "")))
           (cdir (let ((d (get o "cache_dir" "")))
                   (if (> (str/len d) 0) d (ccx-default-cache-dir (sys/os) home eg))))
           (s2 (ccx-ensure-stage2! cdir))
-          (is-stat (or (get o "static" false)
-                       (list/any? (fn (f) (or (= f "--static") (= f "-static"))) flgs)))
+          ; A wasm32 module is always static, and `s1_libc.c` is only for Linux.
+          (is-stat (and (not (= tgt "wasm32")) (ccx-static? o)))
           (av (list (get s2 "bin"))))
       (when (> (str/len tgt) 0)
         (set! av (push av "--target"))
@@ -127257,13 +129627,15 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
   (when (not (sys/cap? "exec"))     (error "capability denied: exec"))
   (when (not (sys/cap? "fs-read"))  (error "capability denied: fs-read"))
   (when (not (sys/cap? "fs-write")) (error "capability denied: fs-write"))
-  (let ((o (if (map? opts) opts (map)))
+  (let ((o0 (if (map? opts) opts (map)))
+        (o (assoc o0 "target" (ccx-target o0)))
         (files (if (list? srcs) srcs (list srcs)))
-        (explicit (get o "compiler" "")))
+        (explicit (get o "compiler" ""))
+        (backend (ccx-backend o (ccx-host-target (sys/os) (sys/arch)))))
     (cond
-      ((or (get o "stage2" false) (= explicit "stage2"))
+      ((= backend "stage2")
        (ccx-compile-stage2 files (ccx-slash out) o))
-      ((or (get o "stage1" false) (= explicit "stage1"))
+      ((= backend "stage1")
        (ccx-compile-stage1 files (ccx-slash out) o))
       (else
        (let ((rec (if (and (> (len recon-opt) 0) (map? (nth recon-opt 0)))
@@ -127322,9 +129694,14 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
         (comp-only (get o "compile_only" false))
         (is-shared (get o "shared" false))
         (hlabels (get o "_hash_labels" (map)))
-        (hparts (list (get comp "kind") (get comp "path") (get comp "version" "")
+        ; Each option that changes the output must be in this key. The build tag is in it because a
+        ; new shimu can have a new Stage-2 compiler or a new translation of the flags.
+        (hparts (list (ccx-build-tag)
+                      (get comp "kind") (get comp "path") (get comp "version" "")
                       os-tag arch
                       (json/encode (map "std" (get o "std" "c99") "opt" (get o "opt" "-O2")
+                                        "target" (ccx-target o) "reactor" (ccx-reactor? o)
+                                        "long64" (ccx-long64? o) "static" (ccx-static? o)
                                         "include_dirs" inc "lib_dirs" (get o "lib_dirs" (list))
                                         "compile_only" comp-only "shared" is-shared
                                         "defs" (ccx-norm-defines (get o "defines" (list))) "libs" (get o "libs" (list))
@@ -127337,11 +129714,17 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
       (path/join cdir (str safe-nm "_" os-tag "_" (get comp "kind") "_" h ext)))))
 
 (defn ccx/compile-cached (name srcs opts)
-  (let ((o (if (map? opts) opts (map)))
+  (let ((o0 (if (map? opts) opts (map)))
+        (o (assoc o0 "target" (ccx-target o0)))
         (files (if (list? srcs) srcs (list srcs)))
-        (explicit (get o "compiler" "")))
+        (explicit (get o "compiler" ""))
+        (backend (ccx-backend o (ccx-host-target (sys/os) (sys/arch)))))
+    ; The cache key has no entry for a missing file, so an old binary can hide it. Examine it here.
+    (for (sf files)
+      (when (not (fs/file? sf))
+        (error (str "shimu --cc: input file not found: " sf))))
     (cond
-      ((or (get o "stage2" false) (= explicit "stage2"))
+      ((= backend "stage2")
        (let ((inc (get o "include_dirs" (list)))
              (watch (get o "watch_files" (list)))
              (all-files (ccx-collect-includes (concat files watch) inc))
@@ -127357,7 +129740,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
          (when (not (fs/file? s2-bin))
            (ccx-compile-stage2 files s2-bin o))
          s2-bin))
-      ((or (get o "stage1" false) (= explicit "stage1"))
+      ((= backend "stage1")
        (let ((inc (get o "include_dirs" (list)))
              (watch (get o "watch_files" (list)))
              (all-files (ccx-collect-includes (concat files watch) inc))
@@ -127382,9 +129765,6 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
              (return (ccx/compile-cached name srcs (assoc o "stage2" true)))
              (error (str "shimu --cc: no ready C99 compiler found.\n  "
                          (str/join (get rec "hints" (list)) "\n  ")))))
-        (for (sf files)
-          (when (not (fs/file? sf))
-            (error (str "shimu --cc: input file not found: " sf))))
         (let ((inc (get o "include_dirs" (list)))
               (watch (get o "watch_files" (list)))
               (all-files (ccx-collect-includes (concat files watch) inc))
@@ -127449,7 +129829,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
       (ccx/compile-cached cache-nm srcs o)
       (let ((target (if (> (str/len out-p) 0) out-p
                       (if (get o "compile_only" false) (str (path/stem (nth srcs 0)) ".o")
-                        (if (= (sys/os) "windows") "a.exe" "a.out")))))
+                        (ccx-default-out (ccx-target o))))))
         (ccx/compile srcs target o)))))
 
 ; ---- Human Report Printer --------------------------------------------------
@@ -127468,7 +129848,8 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
       (println (str "  FTLC fastpath: " (get ftlc "detail") " [" (get ftlc "source") ", auto try-first w/ cc fallback; --no-ftlc to bypass]")))
     (println "  Built-in C0  : shimu-cc --stage0 (always available: linux-x86_64, linux-arm64, macos-arm64, windows-x86_64, wasm32)")
     (println "  Built-in C89 : shimu-cc --stage1 (embedded self-hosting C89 + freestanding libc)")
-    (println "  Built-in C99 : shimu-cc --stage2 (embedded self-hosting C99 + ELF64/Mach-O/PE32+/WASM32 linkers; run 'shimu --bootstrap')")
+    (println "  Built-in C99 : shimu-cc --stage2 (embedded self-hosting C99-subset compiler + ELF64/Mach-O/PE32+/WASM32 linkers; run 'shimu --bootstrap')")
+    (println "  WASM32       : shimu-cc --stage2 --target wasm32 (WASI Preview 1 command; --reactor: library module with zero imports; --long64: 64-bit long)")
     (when (> (len cands) 0)
       (println (str "  Discovered (" (len cands) "):"))
       (for (c cands)
@@ -127487,7 +129868,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
 
 (defn ccx/main (argv)
   (let ((mode "compile") (json-out false) (allow-c99 true) (do-run false) (no-ftlc false)
-        (use-stage1 false) (use-stage2 false) (target-ov "")
+        (use-stage1 false) (use-stage2 false) (target-ov "") (reactor false) (long64 false)
         (out-path "") (cache-name "") (cache-dir "") (compiler-ov "") (fallback-lib "")
         (std "c99") (opt "-O2") (comp-only false) (shared false)
         (srcs (list)) (inc (list)) (ldir (list)) (libs (list)) (defs (list)) (flgs (list))
@@ -127507,6 +129888,8 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
               ((= a "--no-ftlc")  (set! no-ftlc true) (set! i (+ i 1)))
               ((= a "--stage1")   (set! use-stage1 true) (set! i (+ i 1)))
               ((= a "--stage2")   (set! use-stage2 true) (set! i (+ i 1)))
+              ((= a "--reactor")  (set! reactor true) (set! i (+ i 1)))
+              ((= a "--long64")   (set! long64 true) (set! i (+ i 1)))
               ((or (= a "--target") (= a "-target"))
                (when (>= (+ i 1) n) (error "shimu --cc: --target requires a target name"))
                (set! target-ov (nth argv (+ i 1))) (set! i (+ i 2)))
@@ -127599,7 +129982,11 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
            (when (= (len srcs) 0)
              (error "shimu --cc: no input files"))
            (let ((ephemeral-stdin (and (> (len stdin-tmps) 0) (= cache-name "")))
+                 (tgt (ccx-target (map "target" target-ov)))
                  (eff-cdir cache-dir))
+             (when (and do-run (not (= tgt "")) (not (= tgt (ccx-host-target (sys/os) (sys/arch)))))
+               (error (str "shimu --cc: --run cannot run the target '" tgt "' on this host"
+                           (if (= tgt "wasm32") "; compile it with -o and use a WASI host, for example node or wasmtime" ""))))
              (when (and do-run (= eff-cdir "") (not ephemeral-stdin))
                (let ((eg (fn (k df) (try (env/get k df) (catch _ df))))
                      (xdg (eg "XDG_CACHE_HOME" ""))
@@ -127610,7 +129997,8 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
              (let ((copts (map "include_dirs" inc "lib_dirs" ldir "libs" libs "defines" defs
                                "flags" flgs "std" std "opt" opt "compile_only" comp-only
                                "shared" shared "compiler" compiler-ov "no_ftlc" no-ftlc
-                               "stage1" use-stage1 "stage2" use-stage2 "target" target-ov "cache_dir" eff-cdir
+                               "stage1" use-stage1 "stage2" use-stage2 "target" tgt "cache_dir" eff-cdir
+                               "reactor" reactor "long64" long64
                                "fallback_lib" fallback-lib "_hash_labels" stdin-labels)))
                (cond
                  (do-run
@@ -127638,8 +130026,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
                  (else
                   (let ((target-out (if (> (str/len out-path) 0) out-path
                                       (if comp-only (str (path/stem (nth srcs 0)) ".o")
-                                        (if (= target-ov "wasm32") "a.wasm"
-                                          (if (= (sys/os) "windows") "a.exe" "a.out")))))
+                                        (ccx-default-out tgt))))
                         (final-out (ccx/compile srcs target-out copts)))
                     (when json-out
                       (println (json/encode (map "ok" true "path" final-out))))
@@ -127725,8 +130112,8 @@ vm_init() {
 # @doc-cli --bundle <script> <out> | Package script + runtime + active sandbox policy (--allow/--deny/--fs-root/--md) into a standalone executable.
 # @doc-cli -x <cmd> [args...] | Resolve and execute an installed Shimu command via cmd/resolve (base/cmd > ext/cmd > ~/.shimu/cmd).
 # @doc-cli --mcp <script> [--] [args...] | Evaluate script returning a tools map (or {tools,name,version}) and serve it as a JSON-RPC 2.0 MCP stdio server.
-# @doc-cli --cc [opts] <file.c|-> | Unified C compiler expert (auto C99 with --diagnose/--info/--cache + zero-GCC Stage-0 C0 compiler via --stage0/--target); installed as shimu-cc by --install.
-# @doc-cli --bootstrap [path] | Zero-GCC self-bootstrap: compile embedded Stage-1 C89 compiler via Stage-0, prove bit-exact triple-stage self-hosting fixpoint (gen2 == gen3), run live C89 smoke test, and install binary + freestanding sysroot.
+# @doc-cli --cc [opts] <file.c|-> | Unified C compiler expert (auto C99 with --diagnose/--info/--cache + zero-GCC embedded compilers: Stage-0 C0 via --stage0/--target, Stage-2 C99 subset via --stage2, and --stage2 --target wasm32 [--reactor] [--long64]); installed as shimu-cc by --install.
+# @doc-cli --bootstrap [path] | Zero-GCC self-bootstrap on a linux-x86_64 host: compile embedded Stage-1 C89 compiler via Stage-0 and embedded Stage-2 C99-subset compiler via Stage-1, prove the bit-exact self-hosting fixpoint of each (gen2 == gen3), run live C99 smoke test, and install shimu-stage2 + C99 sysroot (a different host gets only the linux-x86_64 Stage-1 compiler).
 # @doc-cli --install [--dry-run|--yes|--simple|--kernel-only] [dir] | Install shimu (+ native C99 binary + base/ext distro, copy-only, zero symlinks) via the embedded platform install expert.
 # @doc-cli --verify | Verify the built-in self-integrity checksum (cksum + SHA-256) of ./shimu and exit.
 # @doc-cli --spec [--brief|<ns>|--search <q>] | Emit the machine-readable self-describing JSON manifest (full, compact --brief index, scoped namespace, or substring --search).
@@ -127756,8 +130143,8 @@ print_usage() {
     "  --ipc-fds <r,w> Attach pre-opened parent-brokered IPC pipe fds (rfd,wfd >= 3) for core ipc/*" \
     "  --bundle <script> <out>   Bundle script + runtime into standalone exe (bakes --allow/--deny/--fs-root/--md; --pure-sh for sh bundle)" \
     "  --mcp <script> [--] [args...]  Run <script> (returning tools map or {tools,name,version}) as JSON-RPC 2.0 MCP stdio server" \
-    "  --cc [opts] <file.c|->  Unified C compiler expert (auto C99 + --diagnose/--cache + zero-GCC --stage0)" \
-    "  --bootstrap [path] Zero-GCC self-bootstrap: build & fixpoint-verify embedded Stage-1 C89 compiler + libc" \
+    "  --cc [opts] <file.c|->  Unified C compiler expert (auto C99 + --diagnose/--cache + zero-GCC --stage0/--stage2)" \
+    "  --bootstrap [path] Zero-GCC self-bootstrap (linux-x86_64): build & fixpoint-verify embedded Stage-1 C89 + Stage-2 C99" \
     "  --install [--dry-run|--yes|--simple|--kernel-only] [dir]" \
     "                  Install shimu (+ native C binary + base/ext distro, copy-only)" \
     "  --verify        Verify self-integrity checksum of the shimu script and exit" \
@@ -128764,7 +131151,7 @@ if (-not $CliArgs) { $CliArgs = @() }
 $SelfPath = $env:SHIMU_SELF
 if (-not $SelfPath) { $SelfPath = Join-Path (Get-Location) "shimu.cmd" }
 $SelfDir = Split-Path -Parent $SelfPath
-$BuildId = "134550554-3962657"
+$BuildId = "1891990579-4007129"
 
 $ForceWin = $false
 $ForceWeb = $false
@@ -129268,10 +131655,10 @@ public static class ShimuWinRt {
       if (a == "--json") jsonOut = true;
       else if (a == "--check") checkOnly = true;
       else if (a == "--md") isMd = true;
-      else if (a == "--version") { Console.WriteLine("shimu 0.2.2 (runtime: windows-dotnet)"); return 0; }
+      else if (a == "--version") { Console.WriteLine("shimu 0.2.3 (runtime: windows-dotnet)"); return 0; }
       else if (a == "--build-id") { Console.WriteLine(buildId); return 0; }
       else if (a == "-h" || a == "--help") {
-        Console.WriteLine("shimu 0.2.2 (runtime: windows-dotnet — stock Windows, zero Git Bash)");
+        Console.WriteLine("shimu 0.2.3 (runtime: windows-dotnet — stock Windows, zero Git Bash)");
         Console.WriteLine("Usage: shimu.cmd [options] [file.shimu | -] [args...]");
         Console.WriteLine("       shimu.cmd [options] -e|-p <code> [args...]");
         Console.WriteLine("       shimu.cmd --web   (launch offline Browser Studio)");
@@ -130167,7 +132554,7 @@ SHIMU_WIN_PS1_END
 (function (root) {
   'use strict';
 
-  const SHIMU_VERSION = '0.2.2';
+  const SHIMU_VERSION = '0.2.3';
   const I64_MASK = (1n << 64n) - 1n;
   const I64_SIGN = 1n << 63n;
   const I64_MIN = -9223372036854775808n;

@@ -7,7 +7,7 @@
 (function (root) {
   'use strict';
 
-  const SHIMU_VERSION = '0.2.2';
+  const SHIMU_VERSION = '0.2.3';
   const I64_MASK = (1n << 64n) - 1n;
   const I64_SIGN = 1n << 63n;
   const I64_MIN = -9223372036854775808n;

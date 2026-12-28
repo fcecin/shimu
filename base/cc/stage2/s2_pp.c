@@ -1,13 +1,17 @@
 /* ============================================================================
- * base/cc/stage2/s2_pp.c — Full C99 Preprocessor (Strict C89 Implementation)
+ * base/cc/stage2/s2_pp.c — C99 Preprocessor (Strict C89 Implementation)
  *
  * Supports:
  *   #include "file" / <file> (relative to current file & -I search paths)
  *   #define (object-like, function-like, variadic ... / __VA_ARGS__)
  *   # stringification, ## token pasting, Blue Paint hide sets
- *   #undef, #ifdef, #ifndef, #if, #elif, #else, #endif (full C99 #if exprs)
- *   #line, #error, #pragma pack(push, N) / #pragma pack(pop)
+ *   #undef, #ifdef, #ifndef, #if, #elif, #else, #endif
+ *     (#if with intmax_t / uintmax_t arithmetic, as C99 6.10.1p4 requires)
+ *   #error, #pragma pack(push, N) / #pragma pack(pop)
  *   __FILE__, __LINE__, __COUNTER__, predefined target macros
+ *
+ * Limits: a #line directive is ignored, and an expansion that has the `(` of a macro
+ * call must have its `)` too.
  * ============================================================================ */
 
 #include "s2.h"
@@ -20,6 +24,11 @@ static long     G_PP_COUNTER;
 /* Hide-set stack for C89/C99 Blue Paint recursion prevention */
 static char *G_HIDE[128];
 static int   G_NHIDE;
+
+/* The function-like macro whose name, without a `(`, ended the text of the last
+ * pp_expand_text(), or NULL. The name is at G_TAIL_POS in the output buffer. */
+static S2Macro *G_TAIL_MAC;
+static long     G_TAIL_POS;
 
 static int pp_is_id0(int c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
@@ -89,6 +98,7 @@ static void pp_define_raw(const char *name, const char *body, char **params, int
 }
 
 static int G_PP_DEPTH = 0;
+static int G_PP_IN_IF = 0; /* 1 while the text of an `#if` expands */
 
 void pp_init(void) {
   G_MACS = NULL;
@@ -97,12 +107,14 @@ void pp_init(void) {
   G_PP_COUNTER = 0;
   G_NHIDE = 0;
   G_PP_DEPTH = 0;
+  G_PP_IN_IF = 0;
 }
 
 void pp_reset_macros(void) {
   G_NMACS = 0;
   G_NHIDE = 0;
   G_PP_DEPTH = 0;
+  G_PP_IN_IF = 0;
 }
 
 void pp_define_cli(const char *arg) {
@@ -175,48 +187,64 @@ void pp_define_target_macros(void) {
   }
 }
 
-/* Strip backslash-newline splices and replace comments with single space */
-static char *pp_clean_source(const char *src, long len, long *out_len) {
-  S2Buf b;
+/* Give the source one form of line end. CRLF and a lone CR both become LF. A CR
+ * that is only deleted would join two tokens. */
+static const char *pp_unify_newlines(const char *src, long len, long *out_len) {
+  char *r;
   long i = 0;
+  long n = 0;
+  *out_len = len;
+  while (i < len && src[i] != '\r') i++;
+  if (i >= len) return src;
+  r = (char *)s2_alloc(len);
+  if (!r) {
+    *out_len = 0;
+    return src;
+  }
+  for (i = 0; i < len; i++) {
+    if (src[i] != '\r') {
+      r[n++] = src[i];
+      continue;
+    }
+    r[n++] = '\n';
+    if (i + 1 < len && src[i + 1] == '\n') i++;
+  }
+  *out_len = n;
+  return r;
+}
+
+/* End a line in `b`. `*held` counts the line ends that are inside the line (a
+ * splice, or a comment in a directive). They follow here as empty lines, so that
+ * each later line keeps its number. */
+static void pp_end_line(S2Buf *b, long *held) {
+  buf_b(b, '\n');
+  while (*held > 0) {
+    buf_b(b, '\n');
+    (*held)--;
+  }
+}
+
+/* Strip backslash-newline splices and replace comments with single space */
+static char *pp_clean_source(const char *raw, long raw_len, long *out_len) {
+  S2Buf b;
+  long len = 0;
+  const char *src = pp_unify_newlines(raw, raw_len, &len);
+  long i = 0;
+  long held = 0;
+  int at_start = 1; /* 1 while the line has only blanks and comments */
+  int in_dir = 0;   /* 1 in a line that starts with `#` */
   buf_init(&b);
   while (i < len) {
-    if (src[i] == '\\' && i + 1 < len && src[i + 1] == '\n') {
-      i += 2;
-      continue;
-    }
-    if (src[i] == '\\' && i + 2 < len && src[i + 1] == '\r' && src[i + 2] == '\n') {
-      i += 3;
-      continue;
-    }
-    if (src[i] == '"' || src[i] == '\'') {
-      char q = src[i];
-      buf_b(&b, q);
+    if (src[i] == '\n') {
+      pp_end_line(&b, &held);
+      at_start = 1;
+      in_dir = 0;
       i++;
-      while (i < len) {
-        if (src[i] == '\\' && i + 1 < len && src[i + 1] == '\n') {
-          i += 2;
-          continue;
-        }
-        if (src[i] == '\\' && i + 2 < len && src[i + 1] == '\r' && src[i + 2] == '\n') {
-          i += 3;
-          continue;
-        }
-        if (src[i] == '\\' && i + 1 < len) {
-          buf_b(&b, src[i]);
-          buf_b(&b, src[i + 1]);
-          i += 2;
-          continue;
-        }
-        if (src[i] == '\n') {
-          buf_b(&b, '\n');
-          i++;
-          break;
-        }
-        buf_b(&b, src[i]);
-        if (src[i] == q) { i++; break; }
-        i++;
-      }
+      continue;
+    }
+    if (src[i] == '\\' && i + 1 < len && src[i + 1] == '\n') {
+      held++;
+      i += 2;
       continue;
     }
     if (src[i] == '/' && i + 1 < len && src[i + 1] == '/') {
@@ -224,7 +252,7 @@ static char *pp_clean_source(const char *src, long len, long *out_len) {
       i += 2;
       while (i < len && src[i] != '\n') {
         if (src[i] == '\\' && i + 1 < len && src[i + 1] == '\n') {
-          buf_b(&b, '\n');
+          held++;
           i += 2;
           continue;
         }
@@ -240,12 +268,46 @@ static char *pp_clean_source(const char *src, long len, long *out_len) {
           i += 2;
           break;
         }
-        if (src[i] == '\n') buf_b(&b, '\n');
+        if (src[i] == '\n') {
+          /* A comment does not end a directive (C99 5.1.1.2, phases 3 and 4) */
+          if (in_dir) {
+            held++;
+          } else {
+            pp_end_line(&b, &held);
+            at_start = 1;
+          }
+        }
         i++;
       }
       continue;
     }
-    if (src[i] == '\r') { i++; continue; }
+    if (at_start && !pp_is_sp((unsigned char)src[i])) {
+      in_dir = (src[i] == '#');
+      at_start = 0;
+    }
+    if (src[i] == '"' || src[i] == '\'') {
+      char q = src[i];
+      buf_b(&b, q);
+      i++;
+      /* A line end stops a literal that has no closing quote */
+      while (i < len && src[i] != '\n') {
+        if (src[i] == '\\' && i + 1 < len && src[i + 1] == '\n') {
+          held++;
+          i += 2;
+          continue;
+        }
+        if (src[i] == '\\' && i + 1 < len) {
+          buf_b(&b, src[i]);
+          buf_b(&b, src[i + 1]);
+          i += 2;
+          continue;
+        }
+        buf_b(&b, src[i]);
+        if (src[i] == q) { i++; break; }
+        i++;
+      }
+      continue;
+    }
     buf_b(&b, src[i]);
     i++;
   }
@@ -256,11 +318,19 @@ static char *pp_clean_source(const char *src, long len, long *out_len) {
 
 static void pp_expand_text(const char *s, long len, const char *fname, long line, S2Buf *out);
 
+/* Copy `s` without the blanks at its ends. A line end is a blank too, and one in
+ * the middle becomes a space, so `STR(` with its argument on the next line gives
+ * the same string as a call on one line. */
 static char *pp_trim(const char *s, long len) {
-  long a = 0, e = len;
-  while (a < e && pp_is_sp((unsigned char)s[a])) a++;
-  while (e > a && pp_is_sp((unsigned char)s[e - 1])) e--;
-  return s2_strndup(s + a, e - a);
+  long a = 0, e = len, i;
+  char *r;
+  while (a < e && (pp_is_sp((unsigned char)s[a]) || s[a] == '\n')) a++;
+  while (e > a && (pp_is_sp((unsigned char)s[e - 1]) || s[e - 1] == '\n')) e--;
+  r = s2_strndup(s + a, e - a);
+  for (i = 0; r[i]; i++) {
+    if (r[i] == '\n') r[i] = ' ';
+  }
+  return r;
 }
 
 static void pp_stringify(const char *arg, S2Buf *out) {
@@ -297,6 +367,7 @@ static void pp_stringify(const char *arg, S2Buf *out) {
       p++;
       continue;
     }
+    if (*p == S2_PP_PAINT) { p++; continue; }
     if (pp_is_sp((unsigned char)*p) || *p == '\n') {
       if (!prev_sp) { buf_b(out, ' '); prev_sp = 1; }
       p++;
@@ -312,12 +383,19 @@ static void pp_stringify(const char *arg, S2Buf *out) {
   buf_b(out, '"');
 }
 
-static int pp_find_param(S2Macro *m, const char *name) {
+/* The argument for the parameter s[0..n-1] of `m`. An argument that the call does not
+ * give is empty. Returns NULL if the name is not a parameter. */
+static const char *pp_find_arg(S2Macro *m, char **args, int nargs, const char *s, long n) {
   int i;
   for (i = 0; i < m->nparams; i++) {
-    if (strcmp(m->params[i], name) == 0) return i;
+    if ((long)strlen(m->params[i]) == n && memcmp(m->params[i], s, (size_t)n) == 0) {
+      return (i < nargs) ? args[i] : "";
+    }
   }
-  return -1;
+  if (m->is_vararg && n == 11 && memcmp(s, "__VA_ARGS__", 11) == 0) {
+    return (i < nargs) ? args[i] : "";
+  }
+  return NULL;
 }
 
 static long pp_skip_number(const char *s, long len, long i) {
@@ -334,75 +412,76 @@ static long pp_skip_number(const char *s, long len, long i) {
   return i;
 }
 
+/* Position after the name that starts at `pos` */
+static long pp_skip_name(const char *s, long len, long pos) {
+  while (pos < len && pp_is_id((unsigned char)s[pos])) pos++;
+  return pos;
+}
+
+/* Position of the first character from `pos` on that is not a blank or a line end */
+static long pp_skip_blank(const char *s, long len, long pos) {
+  while (pos < len && (pp_is_sp((unsigned char)s[pos]) || s[pos] == '\n')) pos++;
+  return pos;
+}
+
+/* Append an operand of `##`. The result of `##` is a new name, so the operand loses
+ * its S2_PP_PAINT marks. */
+static void pp_paste_arg(S2Buf *b, const char *arg) {
+  for (; *arg; arg++) {
+    if (*arg != S2_PP_PAINT) buf_b(b, *arg);
+  }
+}
+
+/* Write the expansion of `m` with the arguments `args`. A macro without parameters
+ * has no arguments, but `##` works in its body too (C99 6.10.3.3). */
 static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname, long line, S2Buf *out) {
   S2Buf raw;
   const char *p = m->body;
   long blen = (long)strlen(m->body);
   long i = 0;
+  long left = 0; /* start of the last token in `raw`, the left operand of a `##` */
   if (G_HAD_ERR) return;
   buf_init(&raw);
 
   while (i < blen && !G_HAD_ERR) {
-    /* Handle stringification # param */
-    if (p[i] == '#' && (i + 1 >= blen || p[i + 1] != '#')) {
-      long j = i + 1;
-      while (j < blen && pp_is_sp((unsigned char)p[j])) j++;
-      if (j < blen && pp_is_id0((unsigned char)p[j])) {
-        long k = j;
-        char *id;
-        int pidx;
-        while (k < blen && pp_is_id((unsigned char)p[k])) k++;
-        id = s2_strndup(p + j, k - j);
-        if (m->is_vararg && strcmp(id, "__VA_ARGS__") == 0) {
-          const char *va = (nargs > m->nparams) ? args[m->nparams] : "";
-          pp_stringify(va, &raw);
-          i = k;
-          continue;
-        }
-        pidx = pp_find_param(m, id);
-        if (pidx >= 0) {
-          pp_stringify(pidx < nargs ? args[pidx] : "", &raw);
-          i = k;
-          continue;
-        }
-      }
+    if (pp_is_sp((unsigned char)p[i])) {
+      buf_b(&raw, p[i]);
+      i++;
+      continue;
     }
     /* Handle ## token paste */
     if (p[i] == '#' && i + 1 < blen && p[i + 1] == '#') {
-      long j = i + 2;
-      /* Trim trailing whitespace from raw */
-      while (raw.len > 0 && pp_is_sp(raw.d[raw.len - 1])) raw.len--;
-      while (j < blen && pp_is_sp((unsigned char)p[j])) j++;
-      /* GNU comma-elision for , ## __VA_ARGS__ */
-      if (m->is_vararg && j + 11 <= blen && memcmp(p + j, "__VA_ARGS__", 11) == 0 &&
-          (j + 11 == blen || !pp_is_id((unsigned char)p[j + 11]))) {
-        const char *va = (nargs > m->nparams) ? args[m->nparams] : "";
-        if (!va[0] && raw.len > 0 && raw.d[raw.len - 1] == ',') {
-          raw.len--;
-        } else {
-          buf_s(&raw, va);
-        }
-        i = j + 11;
-        continue;
-      }
-      if (j < blen && pp_is_id0((unsigned char)p[j])) {
-        long k = j;
-        char *id;
-        int pidx;
-        while (k < blen && pp_is_id((unsigned char)p[k])) k++;
-        id = s2_strndup(p + j, k - j);
-        pidx = pp_find_param(m, id);
-        if (pidx >= 0) {
-          buf_s(&raw, pidx < nargs ? args[pidx] : "");
-          i = k;
-          continue;
-        }
+      long j = pp_skip_blank(p, blen, i + 2);
+      long k = pp_skip_name(p, blen, j);
+      const char *arg = pp_find_arg(m, args, nargs, p + j, k - j);
+      int is_va = (m->is_vararg && k - j == 11 && memcmp(p + j, "__VA_ARGS__", 11) == 0);
+      /* Trim the blanks after the left operand. If it is an empty argument, the blanks
+       * before it must stay. */
+      while (raw.len > left && pp_is_sp(raw.d[raw.len - 1])) raw.len--;
+      if (!arg) {
         buf_n(&raw, p + j, k - j);
+      } else if (is_va && raw.len > 0 && raw.d[raw.len - 1] == ',') {
+        /* GNU `, ## __VA_ARGS__` makes no new name. It drops the comma if there are
+         * no arguments. */
+        if (arg[0]) buf_s(&raw, arg);
+        else raw.len--;
+      } else {
+        pp_paste_arg(&raw, arg);
+      }
+      i = k;
+      continue;
+    }
+    left = raw.len;
+    /* Handle stringification # param */
+    if (p[i] == '#') {
+      long j = pp_skip_blank(p, blen, i + 1);
+      long k = pp_skip_name(p, blen, j);
+      const char *arg = pp_find_arg(m, args, nargs, p + j, k - j);
+      if (arg) {
+        pp_stringify(arg, &raw);
         i = k;
         continue;
       }
-      i = j;
-      continue;
     }
     /* Skip strings/chars verbatim */
     if (p[i] == '"' || p[i] == '\'') {
@@ -427,32 +506,12 @@ static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname
     }
     /* Identifier: check parameter substitution */
     if (pp_is_id0((unsigned char)p[i])) {
-      long j = i;
-      char *id;
-      int pidx;
-      int next_is_paste = 0;
-      long k;
-      while (j < blen && pp_is_id((unsigned char)p[j])) j++;
-      k = j;
-      while (k < blen && pp_is_sp((unsigned char)p[k])) k++;
-      if (k + 1 < blen && p[k] == '#' && p[k + 1] == '#') next_is_paste = 1;
-      id = s2_strndup(p + i, j - i);
-      if (m->is_vararg && strcmp(id, "__VA_ARGS__") == 0) {
-        const char *va = (nargs > m->nparams) ? args[m->nparams] : "";
-        if (next_is_paste) buf_s(&raw, va);
-        else pp_expand_text(va, (long)strlen(va), fname, line, &raw);
-        i = j;
-        continue;
-      }
-      pidx = pp_find_param(m, id);
-      if (pidx >= 0) {
-        const char *av = (pidx < nargs) ? args[pidx] : "";
-        if (next_is_paste) buf_s(&raw, av);
-        else pp_expand_text(av, (long)strlen(av), fname, line, &raw);
-        i = j;
-        continue;
-      }
-      buf_n(&raw, p + i, j - i);
+      long j = pp_skip_name(p, blen, i);
+      long k = pp_skip_blank(p, blen, j);
+      const char *arg = pp_find_arg(m, args, nargs, p + i, j - i);
+      if (!arg) buf_n(&raw, p + i, j - i);
+      else if (k + 1 < blen && p[k] == '#' && p[k + 1] == '#') pp_paste_arg(&raw, arg);
+      else pp_expand_text(arg, (long)strlen(arg), fname, line, &raw);
       i = j;
       continue;
     }
@@ -469,10 +528,117 @@ static void pp_subst_macro(S2Macro *m, char **args, int nargs, const char *fname
   G_HIDE[G_NHIDE++] = m->name;
   pp_expand_text((const char *)raw.d, raw.len, fname, line, out);
   G_NHIDE--;
+  s2_free(raw.d);
+}
+
+/* Read the arguments of a call of `m`. `pos` is after the `(`. Returns the position
+ * after the `)`, or -1 if the text ends before it. */
+static long pp_read_args(S2Macro *m, const char *s, long len, long pos, char **args, int *nargs) {
+  int n = 0;
+  int depth = 1;
+  long astart = pos;
+  while (pos < len) {
+    char c = s[pos++];
+    if (c == '"' || c == '\'') {
+      while (pos < len && s[pos] != c) {
+        if (s[pos] == '\\' && pos + 1 < len) pos++;
+        pos++;
+      }
+      if (pos < len) pos++;
+      continue;
+    }
+    if (c == '(') depth++;
+    else if (c == ')') depth--;
+    /* The commas in the text for `...` belong to __VA_ARGS__ */
+    if (depth == 0 || (depth == 1 && c == ',' && !(m->is_vararg && n >= m->nparams))) {
+      if (n < 128) args[n++] = pp_trim(s + astart, pos - 1 - astart);
+      astart = pos;
+    }
+    if (depth == 0) {
+      /* `F()` has no argument if `F` has no parameters */
+      if (m->nparams == 0 && !m->is_vararg && n == 1 && args[0][0] == '\0') n = 0;
+      *nargs = n;
+      return pos;
+    }
+  }
+  return -1;
+}
+
+/* C99 6.10.3.4p1 scans an expansion together with the text after it. So if the name of
+ * a function-like macro ends an expansion, a `(` at s[pos] makes a call. This function
+ * takes the name out of `out` and returns its macro, or returns NULL if there is no
+ * such call. At the end of `s`, the text around `s` can still have the `(`. */
+static S2Macro *pp_tail_call(S2Buf *out, const char *s, long len, long pos) {
+  S2Macro *m = G_TAIL_MAC;
+  pos = pp_skip_blank(s, len, pos);
+  if (!m || pos >= len || G_HAD_ERR) return NULL;
+  G_TAIL_MAC = NULL;
+  if (s[pos] != '(') return NULL;
+  out->len = G_TAIL_POS;
+  return m;
+}
+
+/* Expand the macro `m`, whose name ends at s[pos], into `out`. Returns the position
+ * after the name, and after the arguments if it is a call. */
+static long pp_expand_macro(S2Macro *m, const char *s, long len, long pos,
+                            const char *fname, long line, S2Buf *out) {
+  while (m) {
+    char *args[128];
+    int nargs = 0;
+    if (m->nparams >= 0) {
+      long k = pp_skip_blank(s, len, pos);
+      if (k >= len || s[k] != '(') {
+        /* Not a call here. See pp_tail_call() for a name at the end of the text. */
+        G_TAIL_MAC = (k >= len) ? m : NULL;
+        G_TAIL_POS = out->len;
+        buf_s(out, m->name);
+        break;
+      }
+      pos = pp_read_args(m, s, len, k + 1, args, &nargs);
+      if (pos < 0) {
+        /* A rescan of the rest for each open `F(` would take quadratic time */
+        G_ERR_FILE = (char *)fname;
+        G_ERR_LINE = line;
+        s2_die2("unterminated macro invocation: ", m->name);
+        return len;
+      }
+    }
+    buf_b(out, ' ');
+    pp_subst_macro(m, args, nargs, fname, line, out);
+    buf_b(out, ' ');
+    m = pp_tail_call(out, s, len, pos);
+  }
+  return pos;
+}
+
+/* Write the value of `defined NAME` or `defined(NAME)`, where `defined` ends at
+ * s[pos]. Returns the position after the operand. */
+static long pp_expand_defined(const char *s, long len, long pos, const char *fname, long line, S2Buf *out) {
+  int has_paren;
+  long end;
+  char *id;
+  pos = pp_skip_blank(s, len, pos);
+  has_paren = (pos < len && s[pos] == '(');
+  if (has_paren) pos = pp_skip_blank(s, len, pos + 1);
+  if (pos < len && s[pos] == S2_PP_PAINT) pos++;
+  if (pos >= len || !pp_is_id0((unsigned char)s[pos])) {
+    s2_die_at(fname, line, "`defined` needs a macro name");
+    return len;
+  }
+  end = pp_skip_name(s, len, pos);
+  id = s2_strndup(s + pos, end - pos);
+  buf_b(out, pp_find_macro(id) ? '1' : '0');
+  s2_free(id);
+  if (has_paren) {
+    end = pp_skip_blank(s, len, end);
+    if (end < len && s[end] == ')') end++;
+  }
+  return end;
 }
 
 static void pp_expand_text(const char *s, long len, const char *fname, long line, S2Buf *out) {
   long i = 0;
+  G_TAIL_MAC = NULL;
   if (G_HAD_ERR) return;
   if (++G_PP_DEPTH > 128) {
     G_PP_DEPTH--;
@@ -505,166 +671,71 @@ static void pp_expand_text(const char *s, long len, const char *fname, long line
       i = j;
       continue;
     }
-    if (pp_is_id0((unsigned char)s[i])) {
-      long j = i;
-      char *id;
-      S2Macro *m;
-      while (j < len && pp_is_id((unsigned char)s[j])) j++;
-      id = s2_strndup(s + i, j - i);
-      if (strcmp(id, "__LINE__") == 0) {
-        char num[32];
-        snprintf(num, sizeof(num), "%ld", line);
-        buf_s(out, num);
-        i = j;
-        continue;
-      }
-      if (strcmp(id, "__FILE__") == 0) {
-        pp_stringify(fname ? fname : "<input>", out);
-        i = j;
-        continue;
-      }
-      if (strcmp(id, "__COUNTER__") == 0) {
-        char num[32];
-        snprintf(num, sizeof(num), "%ld", G_PP_COUNTER++);
-        buf_s(out, num);
-        i = j;
-        continue;
-      }
-      m = (!pp_is_hidden(id)) ? pp_find_macro(id) : NULL;
-      if (m && m->nparams < 0) {
-        /* Object-like macro */
-        if (G_NHIDE >= 128) {
-          s2_die_at(fname, line, "macro expansion nesting too deep");
-          break;
-        }
-        G_HIDE[G_NHIDE++] = m->name;
-        buf_b(out, ' ');
-        pp_expand_text(m->body, (long)strlen(m->body), fname, line, out);
-        buf_b(out, ' ');
-        G_NHIDE--;
-        i = j;
-        continue;
-      }
-      if (m && m->nparams >= 0) {
-        /* Check for '(' following optional whitespace/newlines */
-        long k = j;
-        while (k < len && (pp_is_sp((unsigned char)s[k]) || s[k] == '\n')) k++;
-        if (k < len && s[k] == '(') {
-          char *args[128];
-          int nargs = 0;
-          int depth = 1;
-          long astart = k + 1;
-          long p2 = k + 1;
-          int closed = 0;
-          while (p2 < len && depth > 0) {
-            if (s[p2] == '"' || s[p2] == '\'') {
-              char q = s[p2++];
-              while (p2 < len) {
-                if (s[p2] == '\\' && p2 + 1 < len) { p2 += 2; continue; }
-                if (s[p2] == q) { p2++; break; }
-                p2++;
-              }
-              continue;
-            }
-            if (s[p2] == '(') { depth++; p2++; continue; }
-            if (s[p2] == ')') {
-              depth--;
-              if (depth == 0) {
-                if (nargs > 0 || p2 > astart || m->nparams > 0 || m->is_vararg) {
-                  char *tr = pp_trim(s + astart, p2 - astart);
-                  if (nargs < 128) args[nargs++] = tr;
-                }
-                p2++;
-                closed = 1;
-                break;
-              }
-              p2++;
-              continue;
-            }
-            if (s[p2] == ',' && depth == 1) {
-              if (m->is_vararg && nargs >= m->nparams) {
-                /* Keep remaining commas inside __VA_ARGS__ */
-                p2++;
-                continue;
-              }
-              if (nargs < 128) args[nargs++] = pp_trim(s + astart, p2 - astart);
-              p2++;
-              astart = p2;
-              continue;
-            }
-            p2++;
-          }
-          if (closed) {
-            /* If 0-arg call F() on 0-param macro, drop empty single arg */
-            if (m->nparams == 0 && !m->is_vararg && nargs == 1 && args[0][0] == '\0') {
-              nargs = 0;
-            }
-            buf_b(out, ' ');
-            pp_subst_macro(m, args, nargs, fname, line, out);
-            buf_b(out, ' ');
-            i = p2;
-            continue;
-          }
-        }
-      }
+    if (s[i] == S2_PP_PAINT) {
+      long j = pp_skip_name(s, len, i + 1);
       buf_n(out, s + i, j - i);
       i = j;
       continue;
     }
+    if (pp_is_id0((unsigned char)s[i])) {
+      long j = pp_skip_name(s, len, i);
+      char *id = s2_strndup(s + i, j - i);
+      S2Macro *m = pp_find_macro(id);
+      char num[32];
+      if (strcmp(id, "__LINE__") == 0) {
+        snprintf(num, sizeof(num), "%ld", line);
+        buf_s(out, num);
+      } else if (strcmp(id, "__FILE__") == 0) {
+        pp_stringify(fname ? fname : "<input>", out);
+      } else if (strcmp(id, "__COUNTER__") == 0) {
+        snprintf(num, sizeof(num), "%ld", G_PP_COUNTER++);
+        buf_s(out, num);
+      } else if (G_PP_IN_IF && strcmp(id, "defined") == 0) {
+        j = pp_expand_defined(s, len, j, fname, line, out);
+      } else if (!m) {
+        buf_n(out, s + i, j - i);
+      } else if (pp_is_hidden(id)) {
+        buf_b(out, S2_PP_PAINT);
+        buf_n(out, s + i, j - i);
+      } else {
+        j = pp_expand_macro(m, s, len, j, fname, line, out);
+      }
+      s2_free(id);
+      /* The expansion has no line ends. Write those of the call here, so that each
+       * later line keeps its number. */
+      for (; i < j; i++) {
+        if (s[i] == '\n') { buf_b(out, '\n'); line++; }
+      }
+      continue;
+    }
+    if (s[i] == '\n') line++;
     buf_b(out, s[i]);
     i++;
   }
   G_PP_DEPTH--;
 }
 
-/* ---- Preprocessor #if Expression Evaluator ------------------------------- */
+/* ---- Preprocessor #if Expression Evaluator --------------------------------
+ * Each operand has the type intmax_t or uintmax_t (C99 6.10.1p4). `is_u` is 1
+ * when the last value that a pe_*() function returned is unsigned. */
 
 typedef struct PpEval {
   const char *s;
   long        len;
   long        pos;
+  int         is_u;
+  int         dead;  /* > 0 inside an operand that C does not evaluate */
 } PpEval;
 
 static void pe_skip(PpEval *e) {
-  while (e->pos < e->len && pp_is_sp((unsigned char)e->s[e->pos])) e->pos++;
+  while (e->pos < e->len && (pp_is_sp((unsigned char)e->s[e->pos]) || e->s[e->pos] == S2_PP_PAINT)) e->pos++;
 }
 
 static s2_i64 pe_expr(PpEval *e);
 
-static s2_i64 pe_parse_char(PpEval *e) {
-  s2_i64 v = 0;
-  e->pos++; /* skip '\'' */
-  if (e->pos < e->len && e->s[e->pos] == '\\') {
-    e->pos++;
-    if (e->pos < e->len) {
-      char c = e->s[e->pos++];
-      if (c == 'n') v = 10;
-      else if (c == 't') v = 9;
-      else if (c == 'r') v = 13;
-      else if (c == '0') v = 0;
-      else if (c == '\\') v = '\\';
-      else if (c == '\'') v = '\'';
-      else if (c == '"') v = '"';
-      else if (c == 'x') {
-        while (e->pos < e->len) {
-          char h = e->s[e->pos];
-          if (h >= '0' && h <= '9') { v = v * 16 + (h - '0'); e->pos++; }
-          else if (h >= 'a' && h <= 'f') { v = v * 16 + (h - 'a' + 10); e->pos++; }
-          else if (h >= 'A' && h <= 'F') { v = v * 16 + (h - 'A' + 10); e->pos++; }
-          else break;
-        }
-      } else v = (unsigned char)c;
-    }
-  } else if (e->pos < e->len) {
-    v = (unsigned char)e->s[e->pos++];
-  }
-  while (e->pos < e->len && e->s[e->pos] != '\'') e->pos++;
-  if (e->pos < e->len) e->pos++;
-  return v;
-}
-
 static s2_i64 pe_primary(PpEval *e) {
   pe_skip(e);
+  e->is_u = 0;
   if (e->pos >= e->len) return 0;
   if (e->s[e->pos] == '(') {
     s2_i64 v;
@@ -674,7 +745,11 @@ static s2_i64 pe_primary(PpEval *e) {
     if (e->pos < e->len && e->s[e->pos] == ')') e->pos++;
     return v;
   }
-  if (e->s[e->pos] == '\'') return pe_parse_char(e);
+  if (e->s[e->pos] == '\'') return (s2_i64)s2_char_const(e->s, e->len, &e->pos, 0);
+  if (e->s[e->pos] == 'L' && e->pos + 1 < e->len && e->s[e->pos + 1] == '\'') {
+    e->pos++;
+    return (s2_i64)s2_char_const(e->s, e->len, &e->pos, 1);
+  }
   if (e->s[e->pos] >= '0' && e->s[e->pos] <= '9') {
     s2_u64 v = 0;
     if (e->s[e->pos] == '0' && e->pos + 1 < e->len && (e->s[e->pos + 1] == 'x' || e->s[e->pos + 1] == 'X')) {
@@ -697,8 +772,10 @@ static s2_i64 pe_primary(PpEval *e) {
       }
     }
     while (e->pos < e->len && (e->s[e->pos] == 'u' || e->s[e->pos] == 'U' || e->s[e->pos] == 'l' || e->s[e->pos] == 'L')) {
+      if (e->s[e->pos] == 'u' || e->s[e->pos] == 'U') e->is_u = 1;
       e->pos++;
     }
+    if (v > S2_U64_C(0x7FFFFFFFUL, 0xFFFFFFFFUL)) e->is_u = 1;
     return (s2_i64)v;
   }
   if (pp_is_id0((unsigned char)e->s[e->pos])) {
@@ -713,136 +790,112 @@ static s2_i64 pe_primary(PpEval *e) {
 
 static s2_i64 pe_unary(PpEval *e) {
   s2_i64 r;
+  int c;
   if (G_HAD_ERR) return 0;
   if (++G_PP_DEPTH > 128) { G_PP_DEPTH--; s2_die("#if expression nesting too deep"); return 0; }
   pe_skip(e);
-  if (e->pos < e->len) {
-    char c = e->s[e->pos];
-    if (c == '+') { e->pos++; r = pe_unary(e); G_PP_DEPTH--; return r; }
-    if (c == '-') { e->pos++; r = -pe_unary(e); G_PP_DEPTH--; return r; }
-    if (c == '!') { e->pos++; r = !pe_unary(e); G_PP_DEPTH--; return r; }
-    if (c == '~') { e->pos++; r = ~pe_unary(e); G_PP_DEPTH--; return r; }
+  c = (e->pos < e->len) ? e->s[e->pos] : 0;
+  if (c == '+' || c == '-' || c == '~' || c == '!') {
+    e->pos++;
+    r = pe_unary(e);
+    if (c == '-') r = (s2_i64)((s2_u64)0 - (s2_u64)r);
+    else if (c == '~') r = (s2_i64)(~(s2_u64)r);
+    else if (c == '!') { r = (r == 0); e->is_u = 0; }
+  } else {
+    r = pe_primary(e);
   }
-  r = pe_primary(e);
   G_PP_DEPTH--;
   return r;
 }
 
-static s2_i64 pe_mul(PpEval *e) {
+/* Look at the binary operator at the cursor. `op` gets its S2TK_* code or its
+ * character, and `n` gets its length. The result is its precedence, or 0 when
+ * there is no operator. */
+static int pe_peek_op(PpEval *e, int *op, int *n) {
+  int c, d;
+  pe_skip(e);
+  if (e->pos >= e->len) return 0;
+  c = e->s[e->pos];
+  d = (e->pos + 1 < e->len) ? e->s[e->pos + 1] : 0;
+  *op = c;
+  *n = 1;
+  if (c == '*' || c == '/' || c == '%') return 10;
+  if (c == '+' || c == '-') return 9;
+  if ((c == '<' || c == '>') && d != c && d != '=') return 7;
+  if (c == '&' && d != '&') return 5;
+  if (c == '^') return 4;
+  if (c == '|' && d != '|') return 3;
+  *n = 2;
+  if (c == '<' && d == '<') { *op = S2TK_SHL; return 8; }
+  if (c == '>' && d == '>') { *op = S2TK_SHR; return 8; }
+  if (c == '<') { *op = S2TK_LE; return 7; }
+  if (c == '>') { *op = S2TK_GE; return 7; }
+  if (c == '=' && d == '=') { *op = S2TK_EQ; return 6; }
+  if (c == '!' && d == '=') { *op = S2TK_NE; return 6; }
+  if (c == '&') { *op = S2TK_AND; return 2; }
+  if (c == '|') { *op = S2TK_OR; return 1; }
+  return 0;
+}
+
+/* Compute `l op r`. `lu` is 1 when `l` is unsigned, and `e->is_u` is 1 when `r`
+ * is unsigned. If one operand is unsigned, the operation is unsigned. */
+static s2_i64 pe_apply(PpEval *e, int op, s2_i64 l, int lu, s2_i64 r) {
+  s2_u64 a = (s2_u64)l;
+  s2_u64 b = (s2_u64)r;
+  int is_u = lu || e->is_u;
+
+  if (op == S2TK_SHL || op == S2TK_SHR) {
+    /* The result has the type of the left operand. C does not define a count
+     * below 0 or above 63. Here such a count moves all the bits out. */
+    e->is_u = lu;
+    if (r < 0 || r > 63) return (op == S2TK_SHR && !lu && l < 0) ? (s2_i64)-1 : (s2_i64)0;
+    if (op == S2TK_SHL) return (s2_i64)(a << (int)r);
+    return lu ? (s2_i64)(a >> (int)r) : (l >> (int)r);
+  }
+
+  e->is_u = 0;
+  if (op == S2TK_OR) return (l != 0 || r != 0);
+  if (op == S2TK_AND) return (l != 0 && r != 0);
+  if (op == S2TK_EQ) return (a == b);
+  if (op == S2TK_NE) return (a != b);
+  if (op == '<') return is_u ? (a < b) : (l < r);
+  if (op == '>') return is_u ? (a > b) : (l > r);
+  if (op == S2TK_LE) return is_u ? (a <= b) : (l <= r);
+  if (op == S2TK_GE) return is_u ? (a >= b) : (l >= r);
+
+  e->is_u = is_u;
+  if (op == '+') return (s2_i64)(a + b);
+  if (op == '-') return (s2_i64)(a - b);
+  if (op == '*') return (s2_i64)(a * b);
+  if (op == '&') return (s2_i64)(a & b);
+  if (op == '^') return (s2_i64)(a ^ b);
+  if (op == '|') return (s2_i64)(a | b);
+  if (r == 0) {
+    if (e->dead == 0) s2_die("division by zero in #if");
+    return 0;
+  }
+  if (is_u) return (op == '/') ? (s2_i64)(a / b) : (s2_i64)(a % b);
+  if (r == -1) return (op == '/') ? (s2_i64)((s2_u64)0 - a) : (s2_i64)0;
+  return (op == '/') ? (l / r) : (l % r);
+}
+
+/* Read operands and operators with a precedence of `min` or more */
+static s2_i64 pe_binary(PpEval *e, int min) {
   s2_i64 l = pe_unary(e);
   for (;;) {
-    pe_skip(e);
-    if (e->pos < e->len && e->s[e->pos] == '*') { e->pos++; l = l * pe_unary(e); }
-    else if (e->pos < e->len && e->s[e->pos] == '/') {
-      s2_i64 r; e->pos++; r = pe_unary(e);
-      if (!r) l = 0;
-      else if (r == -1) l = (s2_i64)((s2_u64)0 - (s2_u64)l);
-      else l = l / r;
-    } else if (e->pos < e->len && e->s[e->pos] == '%') {
-      s2_i64 r; e->pos++; r = pe_unary(e);
-      if (!r || r == -1) l = 0;
-      else l = l % r;
-    } else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_add(PpEval *e) {
-  s2_i64 l = pe_mul(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos < e->len && e->s[e->pos] == '+') { e->pos++; l = l + pe_mul(e); }
-    else if (e->pos < e->len && e->s[e->pos] == '-') { e->pos++; l = l - pe_mul(e); }
-    else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_shift(PpEval *e) {
-  s2_i64 l = pe_add(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos + 1 < e->len && e->s[e->pos] == '<' && e->s[e->pos + 1] == '<') { e->pos += 2; l = (s2_i64)((s2_u64)l << (int)pe_add(e)); }
-    else if (e->pos + 1 < e->len && e->s[e->pos] == '>' && e->s[e->pos + 1] == '>') { e->pos += 2; l = l >> (int)pe_add(e); }
-    else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_rel(PpEval *e) {
-  s2_i64 l = pe_shift(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos + 1 < e->len && e->s[e->pos] == '<' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l <= pe_shift(e)); }
-    else if (e->pos + 1 < e->len && e->s[e->pos] == '>' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l >= pe_shift(e)); }
-    else if (e->pos < e->len && e->s[e->pos] == '<' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '<')) { e->pos++; l = (l < pe_shift(e)); }
-    else if (e->pos < e->len && e->s[e->pos] == '>' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '>')) { e->pos++; l = (l > pe_shift(e)); }
-    else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_eq(PpEval *e) {
-  s2_i64 l = pe_rel(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos + 1 < e->len && e->s[e->pos] == '=' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l == pe_rel(e)); }
-    else if (e->pos + 1 < e->len && e->s[e->pos] == '!' && e->s[e->pos + 1] == '=') { e->pos += 2; l = (l != pe_rel(e)); }
-    else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_band(PpEval *e) {
-  s2_i64 l = pe_eq(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos < e->len && e->s[e->pos] == '&' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '&')) {
-      e->pos++; l = l & pe_eq(e);
-    } else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_bxor(PpEval *e) {
-  s2_i64 l = pe_band(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos < e->len && e->s[e->pos] == '^') { e->pos++; l = l ^ pe_band(e); }
-    else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_bor(PpEval *e) {
-  s2_i64 l = pe_bxor(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos < e->len && e->s[e->pos] == '|' && (e->pos + 1 >= e->len || e->s[e->pos + 1] != '|')) {
-      e->pos++; l = l | pe_bxor(e);
-    } else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_land(PpEval *e) {
-  s2_i64 l = pe_bor(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos + 1 < e->len && e->s[e->pos] == '&' && e->s[e->pos + 1] == '&') {
-      s2_i64 r; e->pos += 2; r = pe_bor(e); l = (l && r);
-    } else break;
-  }
-  return l;
-}
-
-static s2_i64 pe_lor(PpEval *e) {
-  s2_i64 l = pe_land(e);
-  for (;;) {
-    pe_skip(e);
-    if (e->pos + 1 < e->len && e->s[e->pos] == '|' && e->s[e->pos + 1] == '|') {
-      s2_i64 r; e->pos += 2; r = pe_land(e); l = (l || r);
-    } else break;
+    int op = 0;
+    int n = 0;
+    int lu = e->is_u;
+    int skip;
+    s2_i64 r;
+    int prec = pe_peek_op(e, &op, &n);
+    if (prec == 0 || prec < min) break;
+    e->pos += n;
+    skip = (op == S2TK_AND && l == 0) || (op == S2TK_OR && l != 0);
+    e->dead += skip;
+    r = pe_binary(e, prec + 1);
+    e->dead -= skip;
+    l = pe_apply(e, op, l, lu, r);
   }
   return l;
 }
@@ -851,63 +904,43 @@ static s2_i64 pe_expr(PpEval *e) {
   s2_i64 c;
   if (G_HAD_ERR) return 0;
   if (++G_PP_DEPTH > 128) { G_PP_DEPTH--; s2_die("#if expression nesting too deep"); return 0; }
-  c = pe_lor(e);
+  c = pe_binary(e, 1);
   pe_skip(e);
   if (e->pos < e->len && e->s[e->pos] == '?') {
+    int skip = (c == 0);
+    int tu;
     s2_i64 t, f;
     e->pos++;
+    e->dead += skip;
     t = pe_expr(e);
+    e->dead -= skip;
+    tu = e->is_u;
     pe_skip(e);
     if (e->pos < e->len && e->s[e->pos] == ':') e->pos++;
+    e->dead += !skip;
     f = pe_expr(e);
-    G_PP_DEPTH--;
-    return c ? t : f;
+    e->dead -= !skip;
+    e->is_u = tu || e->is_u;
+    c = skip ? f : t;
   }
   G_PP_DEPTH--;
   return c;
 }
 
 static s2_i64 pp_eval_if(const char *expr, long len, const char *fname, long line) {
-  /* First resolve defined(X) / defined X BEFORE macro expansion */
-  S2Buf pre, exp;
+  S2Buf exp;
   PpEval ev;
-  long i = 0;
-  buf_init(&pre);
-  while (i < len) {
-    if (pp_is_id0((unsigned char)expr[i])) {
-      long j = i;
-      while (j < len && pp_is_id((unsigned char)expr[j])) j++;
-      if (j - i == 7 && memcmp(expr + i, "defined", 7) == 0) {
-        long k = j;
-        int parens = 0;
-        long ns, ne;
-        char *nm;
-        while (k < len && pp_is_sp((unsigned char)expr[k])) k++;
-        if (k < len && expr[k] == '(') { parens = 1; k++; while (k < len && pp_is_sp((unsigned char)expr[k])) k++; }
-        ns = k;
-        while (k < len && pp_is_id((unsigned char)expr[k])) k++;
-        ne = k;
-        nm = s2_strndup(expr + ns, ne - ns);
-        if (parens) {
-          while (k < len && pp_is_sp((unsigned char)expr[k])) k++;
-          if (k < len && expr[k] == ')') k++;
-        }
-        buf_b(&pre, pp_find_macro(nm) ? '1' : '0');
-        i = k;
-        continue;
-      }
-      buf_n(&pre, expr + i, j - i);
-      i = j;
-      continue;
-    }
-    buf_b(&pre, expr[i]);
-    i++;
-  }
   buf_init(&exp);
-  pp_expand_text((const char *)pre.d, pre.len, fname, line, &exp);
+  G_PP_IN_IF = 1; /* the operand of `defined` must not expand */
+  pp_expand_text(expr, len, fname, line, &exp);
+  G_PP_IN_IF = 0;
   ev.s = (const char *)exp.d;
   ev.len = exp.len;
   ev.pos = 0;
+  ev.is_u = 0;
+  ev.dead = 0;
+  G_ERR_FILE = (char *)fname;
+  G_ERR_LINE = line;
   return pe_expr(&ev);
 }
 
@@ -954,10 +987,25 @@ static char *pp_resolve_include(const char *inc, int is_angle, const char *cur_f
 }
 #endif
 
+/* Position of a `(` that can complete a macro call, or -1. C99 permits a line end
+ * between the name of the macro and the `(`. The name, or a call that gives the name,
+ * is then at the end of `chunk`, and the next line starts at clean[pos]. */
+static long pp_next_paren(S2Buf *chunk, const char *clean, long clen, long pos) {
+  long end = chunk->len;
+  while (end > 0 && pp_is_sp(chunk->d[end - 1])) end--;
+  if (end == 0 || !(pp_is_id(chunk->d[end - 1]) || chunk->d[end - 1] == ')')) return -1;
+  pos = pp_skip_blank(clean, clen, pos);
+  return (pos < clen && clean[pos] == '(') ? pos : -1;
+}
+
+/* The name can have any length. A marker that is cut off has no line end, and the
+ * lexer would then skip the first line of the source. */
 static void pp_emit_line_marker(S2Buf *out, const char *fname, long line) {
-  char buf[1200];
-  snprintf(buf, sizeof(buf), "\n#line %ld \"%s\"\n", line, fname ? fname : "<input>");
-  buf_s(out, buf);
+  char head[40];
+  snprintf(head, sizeof(head), "\n#line %ld \"", line);
+  buf_s(out, head);
+  buf_s(out, fname ? fname : "<input>");
+  buf_s(out, "\"\n");
 }
 
 void pp_process_string(const char *src, long len, const char *fname, S2Buf *out) {
@@ -1078,6 +1126,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
           char **params = (char **)s2_alloc(64 * (long)sizeof(char *));
           int np = 0;
           int is_va = 0;
+          if (!params) return;
           p++; /* skip '(' */
           while (p < lend) {
             while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;
@@ -1092,7 +1141,8 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
             if (pp_is_id0((unsigned char)clean[p])) {
               long ps = p;
               while (p < lend && pp_is_id((unsigned char)clean[p])) p++;
-              if (np < 64) params[np++] = s2_strndup(clean + ps, p - ps);
+              if (np >= 64) { s2_die_at(fname, line, "too many macro parameters (max 64)"); return; }
+              params[np++] = s2_strndup(clean + ps, p - ps);
               while (p < lend && pp_is_sp((unsigned char)clean[p])) p++;
               if (p < lend && clean[p] == ',') p++;
             } else {
@@ -1150,7 +1200,8 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
           pp_process_string(bh, (long)strlen(bh), inc_name, out);
           G_INC_DEPTH--;
           if (G_HAD_ERR) return;
-          pp_emit_line_marker(out, fname, line + 1);
+          /* The line end after the marker moves the lexer to the next line */
+          pp_emit_line_marker(out, fname, line);
         }
 #else
         full_path = pp_resolve_include(inc_name, is_angle, fname);
@@ -1162,7 +1213,8 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         G_INC_DEPTH++;
         pp_process_file(full_path, out);
         G_INC_DEPTH--;
-        pp_emit_line_marker(out, fname, line + 1);
+        /* The line end after the marker moves the lexer to the next line */
+        pp_emit_line_marker(out, fname, line);
 #endif
       } else if (strcmp(dir, "pragma") == 0) {
         /* Forward #pragma pack(...) cleanly to lexer/parser via special marker */
@@ -1193,6 +1245,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
     {
       S2Buf chunk;
       long start_line = line;
+      long call_at = -1; /* a `(` on a later line that can complete a macro call */
       int par = 0;
       long ci = 0;
       int in_s = 0;
@@ -1208,11 +1261,13 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
             ci++; continue;
           }
           if (ch == '"' || ch == '\'') { in_s = 1; qc = ch; ci++; continue; }
+          /* A `)` whose `(` is before this chunk must not hide a later open `(` */
           if (ch == '(') par++;
-          else if (ch == ')') par--;
+          else if (ch == ')' && par > 0) par--;
           ci++;
         }
-        if (par > 0 && pos < clen && !G_HAD_ERR) {
+        if (par == 0 && pos > call_at) call_at = pp_next_paren(&chunk, clean, clen, pos);
+        if ((par > 0 || pos <= call_at) && pos < clen && !G_HAD_ERR) {
           /* Check next line is not a # directive */
           long np = pos;
           while (np < clen && pp_is_sp((unsigned char)clean[np])) np++;
@@ -1230,6 +1285,7 @@ void pp_process_string(const char *src, long len, const char *fname, S2Buf *out)
         }
       }
       pp_expand_text((const char *)chunk.d, chunk.len, fname, start_line, out);
+      s2_free(chunk.d);
       buf_b(out, '\n');
       line++;
     }

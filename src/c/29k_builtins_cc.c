@@ -1,5 +1,5 @@
-/* @doc-c-module C99 Stage-0 x86_64 ELF64 C Compiler | Zero-dependency, zero-blob self-bootstrapping Stage-0 C0 compiler emitting static W^X Linux x86_64 ELF64 executables directly from plain-text codegen (cc/compile in core; cc/exec in exec+fs-write). */
-/* ---- Batch D: Zero-Dependency Stage-0 C0 -> Linux x86_64 ELF64 Compiler -- */
+/* @doc-c-module C99 Stage-0 C0 Compiler, Stage-2 WASM32 Bridge & Self-Bootstrap | Zero-dependency, zero-blob Stage-0 C0 compiler emitting Linux x86_64/arm64 ELF64, macOS arm64 Mach-O, Windows x86_64 PE32+, and WASM32 executables directly from plain-text codegen (cc/compile in core; cc/exec in exec+fs-write), the in-process Stage-2 C99-subset compiler for cc/compile with c99 true and target wasm32, and the Stage-0 -> Stage-1 -> Stage-2 bootstrap on a Linux x86_64 host (self/bootstrap in fs-write). */
+/* ---- Batch D: Zero-Dependency Stage-0 C0 Compiler (5 targets) ------------ */
 
 #define CC_MAX_SRC_BYTES  524288u
 #define CC_MAX_PP_BYTES   1048576u
@@ -3053,11 +3053,28 @@ static u8 *cc_compile_to_wasm32_c(cstr user_src, uz user_len, int use_preamble, 
 
 enum { CC_TGT_X86_64 = 0, CC_TGT_LINUX_ARM64 = 1, CC_TGT_MACOS_ARM64 = 2, CC_TGT_WINDOWS_X64 = 3, CC_TGT_WASM32 = 4 };
 
+/* Reject the first key of `optm` that `fn` does not know. Without this check a misspelled key such
+   as "C99" selects a different compiler and gives no error. `cc_known_opts_sh` is the sh peer. */
+static int cc_known_opts_c(cstr fn, Val *optm) {
+  static cstr all_keys[]  = {"target", "preamble", "defines", "c99", "long64", NULL};
+  static cstr exec_keys[] = {"args", "stdin", "stdin_bytes", "cwd", "env", "timeout_ms", NULL};
+  int is_exec = STREQ(fn, "cc/exec");
+  FOR(i, ML(optm)) {
+    cstr k = MK(optm, i) ? MK(optm, i) : "";
+    int known = 0;
+    for (int j = 0; all_keys[j] && !known; j++) known = STREQ(k, all_keys[j]);
+    for (int j = 0; is_exec && exec_keys[j] && !known; j++) known = STREQ(k, exec_keys[j]);
+    if (!known) { rerr("%s: unknown option '%s'", fn, k); return 0; }
+  }
+  return 1;
+}
+
 static int cc_parse_opts_c(cstr fn, Val *optm, int *preamble_out, Val **defines_out, int *target_out, int *c99_out, int *long64_out) {
   *preamble_out = 1; *defines_out = NULL; *target_out = CC_TGT_X86_64;
   if (c99_out) *c99_out = 0;
   if (long64_out) *long64_out = 0;
   if (!optm) return 1;
+  if (!cc_known_opts_c(fn, optm)) return 0;
   int f = 0;
   Val *v = mget(optm, "target", &f);
   if (f) {
@@ -3567,13 +3584,13 @@ static Val *do_self_bootstrap_c(cstr out_arg, int verbose) {
   if (verbose) {
     printf("  installed : %s (%zu bytes, %s, verified=%s, total=%lld ms)\n",
            out_path, final_len,
-           s2_fixpoint ? "Stage-2 C99 compiler: linux-x86_64|linux-arm64|macos-arm64|windows-x86_64"
+           s2_fixpoint ? "Stage-2 C99-subset compiler: linux-x86_64|linux-arm64|macos-arm64|windows-x86_64|wasm32"
                        : "Stage-1 C89 compiler (static W^X ELF64)",
            verified ? "true" : "false", (long long)total_ms);
     printf("  sysroot   : %s (%zu C99/POSIX/Win32 headers + Stage-1 C89 + s1_libc.c)\n", sysroot_out, s2_hdr_cnt);
     printf("  invoke    : %s -I %s/include prog.c -o prog\n", out_path, sysroot_out);
     printf("              or: shimu --cc --stage2 prog.c -o prog\n");
-    printf("              cross: %s --target linux-arm64|macos-arm64|windows-x86_64 -I %s/include prog.c -o out\n",
+    printf("              cross: %s --target linux-arm64|macos-arm64|windows-x86_64|wasm32 -I %s/include prog.c -o out\n",
            out_path, sysroot_out);
     fflush(stdout);
   }
