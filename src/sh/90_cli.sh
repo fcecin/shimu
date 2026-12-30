@@ -768,7 +768,7 @@ main() {
         fi
       fi
       if [ "$_has_nat" -eq 0 ] && [ "$_pure_flag" -eq 0 ]; then
-        printf 'Tip: no host cc found — use CC=shimu-cc for Stage-0 C0, or `shimu ext/ext.shimu install tcc` (Linux x86_64) / `install zig` for full C99.\n'
+        printf 'Tip: there is no native binary (no C compiler, or the compile failed) — use CC=shimu-cc for Stage-0 C0, or `shimu ext/ext.shimu install tcc` (Linux x86_64) / `install zig` for full C99.\n'
       fi
       if mget "$_im" "on_path"; then
         vget _iop "$RET"

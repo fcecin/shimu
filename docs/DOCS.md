@@ -3,7 +3,7 @@
 
 # shimu Reference Manual
 
-**Version:** `0.2.3` · **Builtins:** `511` · **Special Forms:** `29` · **Capabilities:** `20` · **Feature Groups:** `62` · **Source Modules:** `28` POSIX `sh` / `25` C99
+**Version:** `0.3.0` · **Builtins:** `513` · **Special Forms:** `29` · **Capabilities:** `20` · **Feature Groups:** `62` · **Source Modules:** `28` POSIX `sh` / `25` C99
 
 This reference manual is generated directly from `@doc-*` annotations in [`src/sh/`](../src/sh/) and [`src/c/`](../src/c/) plus the canonical self-specification in [`src/sh/30_caps.sh`](../src/sh/30_caps.sh) by [`src/tools/gendocs.shimu`](../src/tools/gendocs.shimu) (written in `shimu` itself). Every builtin, capability, special form, CLI flag, and code example is verified on every build.
 
@@ -158,7 +158,7 @@ At startup, `shimu` scans `PATH` with zero forks and progressively unlocks host 
 
 | Capability | Policy | Builtins | Description |
 | --- | --- | ---: | --- |
-| `core` | `always-on` | 398 | Pure computation, data structures, codecs, PEG, Datalog, tar/gzip, Ed25519, ANSI/SVG/TTY, sys/trap, and MCP stdio server; cannot be denied. |
+| `core` | `always-on` | 400 | Pure computation, data structures, codecs, PEG, Datalog, tar/gzip, Ed25519, ANSI/SVG/TTY, sys/trap, and MCP stdio server; cannot be denied. |
 | `env` | `builtin` | 2 | Read inherited host environment variables via env/get and env/all. |
 | `fs-read` | `builtin` | 21 | Read files, binary bytes, metadata, symlinks, watch paths, load scripts, and look up executables (jailed under --fs-root). |
 | `fs-write` | `builtin` | 22 | Create, write, append, chmod, symlink, touch, lock, copy files, and build standalone bundles (jailed under --fs-root). |
@@ -166,7 +166,7 @@ At startup, `shimu` scans `PATH` with zero forks and progressively unlocks host 
 | `c-compiler` | `host-discovered` | 3 | Host C99 compiler (cc, gcc, clang, tcc); unlocks self/compile, self/install, native C self/bundle, and cached c/run. |
 | `math-float` | `host-discovered` | 1 | Host floating-point expression evaluator (gawk, mawk, python3, awk, bc) for math/eval. |
 | `json-query` | `host-discovered` | 1 | Host JSON query engine (jq or python3) for json/query. |
-| `regex` | `host-discovered` | 3 | POSIX Extended Regular Expressions (native zero-fork libc regex.h in C; gawk/python3/awk/grep in sh) for re/match?, re/replace, re/find-all. |
+| `regex` | `host-discovered` | 3 | POSIX Extended Regular Expressions (native zero-fork libc regex.h in C; a matcher in awk in sh, with the same results) for re/match?, re/replace, re/find-all. |
 | `crypto-hash` | `builtin-pure` | 13 | Built-in FIPS 180-4 SHA-1/SHA-256/SHA-512 and HMAC-SHA1/SHA256 (stays enabled under --allow unless explicitly listed in --deny). |
 | `http` | `host-discovered` | 5 | Outbound HTTP/HTTPS client (curl, wget, or python3) for http/get, http/post, http/req, and http/parallel. |
 | `base64` | `builtin-pure` | 8 | Built-in RFC 4648 Base64 and Base64URL string/byte codecs (stays enabled under --allow unless explicitly listed in --deny). |
@@ -231,6 +231,7 @@ Runtime type inspection predicates, string/integer conversions (including option
 | `map?` | `core` | `(map? x) -> bool` |
 | `fn?` | `core` | `(fn? x) -> bool` |
 | `fn/arity` | `core` | `(fn/arity f) -> {min,max,variadic,builtin} (exact arity for closures; max:nil if variadic)` |
+| `identity` | `core` | `(identity x) -> x` |
 | `to-str` | `core` | `(to-str x) -> str` |
 | `to-int` | `core` | `(to-int x [radix]) -> int (optional radix 2..36 for str)` |
 | `repr` | `core` | `(repr x) -> str` |
@@ -289,6 +290,7 @@ Immutable list construction, indexing, slicing, sorting, higher-order map/filter
 | --- | --- | --- |
 | `list` | `core` | `(list x...) -> list` |
 | `len` | `core` | `(len list\|map\|str) -> int` |
+| `empty?` | `core` | `(empty? list\|map\|str) -> bool` |
 | `nth` | `core` | `(nth xs idx) -> val (neg idx ok, errors if OOB)` |
 | `first` | `core` | `(first xs) -> val\|nil` |
 | `rest` | `core` | `(rest xs) -> list` |
@@ -1509,7 +1511,7 @@ Zero-library native windowing and normalized mouse/keyboard/resize/close event l
 | [`src/sh/00_bootstrap.sh`](../src/sh/00_bootstrap.sh) | Bootstrap & Native Auto-Delegation | [`src/c/00_core.c`](../src/c/00_core.c) | Entrypoint preamble: detects and delegates to a matching compiled native C99 binary unless --pure-sh, sanitizes colliding environment variables, and initializes POSIX sh portability state. |
 | [`src/sh/10_vm.sh`](../src/sh/10_vm.sh) | POSIX sh Tagged Heap & Data Structures | [`src/c/00_core.c`](../src/c/00_core.c) | Global VM value representation (nil, bool, int, str, sym, list, map, closure, macro, builtin), lexical environment frames, deep structural equality, and O(N) JSON serialization. |
 | [`src/sh/20_parser.sh`](../src/sh/20_parser.sh) | S-Expression Lexer & Parser | [`src/c/00_core.c`](../src/c/00_core.c) | Pure POSIX sh recursive-descent lexer and parser supporting S-expressions, ';' comments, shebangs, string escapes, quote/quasiquote/unquote/unquote-splicing, and Markdown fenced block extraction. |
-| [`src/sh/25_json.sh`](../src/sh/25_json.sh) | Pure-Core RFC 8259 JSON Parser | [`src/c/05_json.c`](../src/c/05_json.c) | Zero-dependency POSIX sh RFC 8259 JSON parser with 512-level nesting guard, strict validation, UTF-16 surrogate pair decoding, and O(N) string unescaping. |
+| [`src/sh/25_json.sh`](../src/sh/25_json.sh) | Pure-Core RFC 8259 JSON Parser | [`src/c/05_json.c`](../src/c/05_json.c) | Zero-dependency POSIX sh RFC 8259 JSON parser with 256-level nesting guard, strict validation, UTF-16 surrogate pair decoding, and O(N) string unescaping. |
 | [`src/sh/30_caps.sh`](../src/sh/30_caps.sh) | Capability Scanner, Sandbox & Self-Spec | [`src/c/10_caps.c`](../src/c/10_caps.c) | Zero-fork host capability discovery, monotonic --allow/--deny/--fs-root sandbox enforcement, JSONL effect tracing, and canonical --spec / --caps / --api generation. |
 | [`src/sh/40_builtins_core.sh`](../src/sh/40_builtins_core.sh) | Core Language Builtins & Host I/O | [`src/c/20_builtins.c`](../src/c/20_builtins.c) | Fundamental arithmetic, comparisons, type predicates, immutable strings/lists/maps, lexical paths, JSON/Markdown, runtime introspection, and core env/filesystem primitives. |
 | [`src/sh/45_builtins_ext.sh`](../src/sh/45_builtins_ext.sh) | Extended Pure-Core Builtins | [`src/c/25_builtins_ext.c`](../src/c/25_builtins_ext.c) | 64-bit bitwise operations, glob matching, extended list/map/string transforms, deep nested data accessors, RFC 6901 JSON Pointer, assertions, and macro expansion. |
@@ -1660,6 +1662,7 @@ Zero-library native windowing and normalized mouse/keyboard/resize/close event l
 | `dissoc` | `core` | [Core Maps & Lexical Paths](#core-maps--lexical-paths) | [`src/sh/40_builtins_core.sh`](../src/sh/40_builtins_core.sh) |
 | `dotenv/encode` | `core` | [Dotenv, Base32, Base64URL, JWT & UUIDv5](#dotenv-base32-base64url-jwt--uuidv5) | [`src/sh/49_builtins_batch5.sh`](../src/sh/49_builtins_batch5.sh) |
 | `dotenv/parse` | `core` | [Dotenv, Base32, Base64URL, JWT & UUIDv5](#dotenv-base32-base64url-jwt--uuidv5) | [`src/sh/49_builtins_batch5.sh`](../src/sh/49_builtins_batch5.sh) |
+| `empty?` | `core` | [Core Lists & Functional Operations](#core-lists--functional-operations) | [`src/sh/40_builtins_core.sh`](../src/sh/40_builtins_core.sh) |
 | `entries` | `core` | [Core Maps & Lexical Paths](#core-maps--lexical-paths) | [`src/sh/40_builtins_core.sh`](../src/sh/40_builtins_core.sh) |
 | `env/all` | `env` | [Full Environment, Symlink Inspection, Atomic Write & Regex Find](#full-environment-symlink-inspection-atomic-write--regex-find) | [`src/sh/48_builtins_batch4.sh`](../src/sh/48_builtins_batch4.sh) |
 | `env/get` | `env` | [Core Environment & Filesystem](#core-environment--filesystem) | [`src/sh/40_builtins_core.sh`](../src/sh/40_builtins_core.sh) |
@@ -1760,6 +1763,7 @@ Zero-library native windowing and normalized mouse/keyboard/resize/close event l
 | `http/post` | `http` | [HTTP Client & Built-in SHA-256 / Base64 Strings](#http-client--built-in-sha-256--base64-strings) | [`src/sh/50_builtins_caps.sh`](../src/sh/50_builtins_caps.sh) |
 | `http/req` | `http` | [HTTP Client & Built-in SHA-256 / Base64 Strings](#http-client--built-in-sha-256--base64-strings) | [`src/sh/50_builtins_caps.sh`](../src/sh/50_builtins_caps.sh) |
 | `http/serve` | `net-listen` | [Raw TCP/Unix Sockets & Inbound HTTP Server](#raw-tcpunix-sockets--inbound-http-server) | [`src/sh/55_builtins_net.sh`](../src/sh/55_builtins_net.sh) |
+| `identity` | `core` | [Types, Predicates & Conversions](#types-predicates--conversions) | [`src/sh/40_builtins_core.sh`](../src/sh/40_builtins_core.sh) |
 | `import` | `fs-read` | [Core Environment & Filesystem](#core-environment--filesystem) | [`src/sh/40_builtins_core.sh`](../src/sh/40_builtins_core.sh) |
 | `ini/encode` | `core` | [Structured Formats & Line Diff](#structured-formats--line-diff) | [`src/sh/46_builtins_codecs.sh`](../src/sh/46_builtins_codecs.sh) |
 | `ini/parse` | `core` | [Structured Formats & Line Diff](#structured-formats--line-diff) | [`src/sh/46_builtins_codecs.sh`](../src/sh/46_builtins_codecs.sh) |

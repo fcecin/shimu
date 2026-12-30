@@ -1,9 +1,10 @@
 # @doc-module Pure-Core RFC 8259 JSON Parser
-# @doc-desc Zero-dependency POSIX sh RFC 8259 JSON parser with 512-level nesting guard, strict validation, UTF-16 surrogate pair decoding, and O(N) string unescaping.
+# @doc-desc Zero-dependency POSIX sh RFC 8259 JSON parser with 256-level nesting guard, strict validation, UTF-16 surrogate pair decoding, and O(N) string unescaping.
 # @doc-c-peer src/c/05_json.c
 # ---- Pure-Core JSON Parser (zero external tools, POSIX sh) -----------------
 JSON_SRC=""
 JSON_DEPTH=0
+JSON_BAD_UTF8=0
 
 json_skip_ws() {
   JSON_SRC=${JSON_SRC#"${JSON_SRC%%[!"$WS"]*}"}
@@ -49,6 +50,29 @@ json_hex4_val() {
   esac
 }
 
+json_rerr_escape() {
+  # json_rerr_escape <char>: one byte of a UTF-8 character is not valid text, so the message shows only printable ASCII
+  case $1 in
+  [\ -~]) rerr "json/parse: invalid escape \\$1" ;;
+  *) rerr "json/parse: invalid escape" ;;
+  esac
+}
+
+json_check_chunk() {
+  # json_check_chunk <text>: a part of a string without `"` and `\`. The first error in the text gives the message.
+  case $1 in
+  *["$CTRL_CHARS"]*) _jcc_head=${1%%["$CTRL_CHARS"]*}; _jcc_ctrl=1 ;;
+  *) _jcc_head=$1; _jcc_ctrl=0 ;;
+  esac
+  if [ "$JSON_BAD_UTF8" -eq 1 ] && ! utf8_valid_str_sh "$_jcc_head"; then
+    rerr "json/parse: invalid UTF-8 in string"; return 1
+  fi
+  if [ "$_jcc_ctrl" -eq 1 ]; then
+    rerr "json/parse: unescaped control character in string"; return 1
+  fi
+  return 0
+}
+
 json_parse_string_raw() {
   # Consumes leading '"' through closing '"', returns decoded string in RET
   case $JSON_SRC in
@@ -56,7 +80,7 @@ json_parse_string_raw() {
   *) rerr "json/parse: expected string"; return 1 ;;
   esac
   # O(N) fast-path for large strings (>1024 B) avoiding O(N^2) dash %% / # scans
-  if [ "${#JSON_SRC}" -gt 1024 ]; then
+  if [ "$JSON_BAD_UTF8" -eq 0 ] && [ "${#JSON_SRC}" -gt 1024 ]; then
     set -f; _jp_oi=$IFS; IFS='"'
     set -- ${JSON_SRC}X
     IFS=$_jp_oi; set +f
@@ -128,7 +152,7 @@ while i < n:
                 sys.stderr.write("json/parse: NUL byte (\\u0000) not allowed in str"); sys.exit(2)
             out.extend(chr(cp).encode("utf-8"))
         else:
-            sys.stderr.write("json/parse: invalid escape \\" + bytes([e]).decode("latin1")); sys.exit(2)
+            sys.stderr.write("json/parse: invalid escape" + (" \\" + chr(e) if 32 <= e <= 126 else "")); sys.exit(2)
     else:
         out.append(c)
     i += 1
@@ -177,7 +201,7 @@ sys.stderr.write("json/parse: unterminated string"); sys.exit(2)
           'b'*) _jp_out="${_jp_out}$(printf '\010')"; _jp_seg=${_jp_seg#?}; _jp_esc=0 ;;
           'f'*) _jp_out="${_jp_out}$(printf '\014')"; _jp_seg=${_jp_seg#?}; _jp_esc=0 ;;
           u*)   _jp_u_fail=1; break ;;
-          *)    _jp_er=${_jp_seg#?}; _jp_ec=${_jp_seg%"$_jp_er"}; rerr "json/parse: invalid escape \\$_jp_ec"; return 1 ;;
+          *)    _jp_er=${_jp_seg#?}; json_rerr_escape "${_jp_seg%"$_jp_er"}"; return 1 ;;
           esac
         fi
         case $_jp_seg in
@@ -232,12 +256,7 @@ sys.stderr.write("json/parse: unterminated string"); sys.exit(2)
     fi
     _jch=${JSON_SRC%%[\"\\]*}
     if [ -n "$_jch" ]; then
-      case $_jch in
-      *["$CTRL_CHARS"]*)
-        rerr "json/parse: unescaped control character in string"
-        return 1
-        ;;
-      esac
+      json_check_chunk "$_jch" || return 1
       _js="${_js}${_jch}"
       JSON_SRC=${JSON_SRC#"$_jch"}
     fi
@@ -308,7 +327,7 @@ sys.stderr.write("json/parse: unterminated string"); sys.exit(2)
         _js="${_js}${RET}"
         ;;
       *)
-        rerr "json/parse: invalid escape \\$_jesc"
+        json_rerr_escape "$_jesc"
         return 1
         ;;
       esac
@@ -515,13 +534,11 @@ json_parse_str() {
 }
 
 json_parse_str_utf8() {
+  # A text that is not valid UTF-8 always gives an error. The parser examines each string then, thus the first error in the text gives the message.
   case $1 in
-  *[![:print:][:space:]]*)
-    if ! utf8_valid_str_sh "$1"; then
-      rerr "json/parse: invalid UTF-8 in string"
-      return 1
-    fi
-    ;;
+  *[![:print:][:space:]]*) utf8_valid_str_sh "$1" || JSON_BAD_UTF8=1 ;;
   esac
-  json_parse_str "$1"
+  json_parse_str "$1"; _jpu_rc=$?
+  JSON_BAD_UTF8=0
+  return "$_jpu_rc"
 }

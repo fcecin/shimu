@@ -17,6 +17,7 @@
 //   2. 0 undocumented option-map keys in src/c/*.c vs live (sys/spec)
 //   3. Browser JS Tier-1 completeness & 0 unclassified builtins
 //   4. Live C-vs-JS differential value checks across Tier-1 builtins
+//      (`test_web_parity.mjs` compares many more calls, also for `dist/shimu.wasm`)
 //   5. Version string consistency across all runtimes and docs/DOCS.md
 // ============================================================================
 
@@ -148,11 +149,19 @@ for (const fn of cNames) {
 check('Browser JS Tier-1 full namespaces 100% present', missingTier1.length === 0, missingTier1.join(', '));
 check('0 unclassified C/sh builtins missing from Browser JS', unclassified.length === 0, unclassified.join(', '));
 
+// Builtins that only the JS engine has. A script that uses one of them does not run in the native engine.
+const BROWSER_ONLY = new Set([
+  'dom/render', 'wasm/load', 'wasm/call', 'wasm/mem-read', 'wasm/mem-write', 'wasi/run-bytes', 'xml/emit'
+]);
+const onlyJs = [...jsSet].filter((fn) => !fnC[fn] && !BROWSER_ONLY.has(fn));
+check('0 new builtins that only the JS engine has', onlyJs.length === 0, onlyJs.join(', '));
+
 // ----------------------------------------------------------------------------
 // 4. Live C-vs-JS Differential Value Parity Suite
 // ----------------------------------------------------------------------------
 const DIFF_CASES = [
   ['core type/entries/nested', '(list (type 1) (type +) (type (fn (x) x)) (entries (map "a" 1 "b" 2)) (get-in (map "a" (map "b" 42)) (list "a" "b")) (get-in (map "a" 1) (list "x") 9) (assoc-in (map) (list "a" "b") 7) (update (map "n" 10) "n" (fn (x) (+ x 5))) (update-in (map "a" (map "n" 1)) (list "a" "n") (fn (x) (+ x 2))) (select-keys (map "a" 1 "b" 2 "c" 3) (list "a" "c")) (omit-keys (map "a" 1 "b" 2 "c" 3) (list "b")) (zip-map (list "x" "y") (list 10 20)) (assert-eq 42 42))'],
+  ['gensym names', '(list (to-str (gensym)) (to-str (gensym "x")) (to-str (gensym "")) (try (gensym "a b") (catch e e)))'],
   ['rand SplitMix64 bit-exact', '(do (rand/seed 42) (list (rand/int 1000) (rand/int 1000) (rand/int -50 50) (rand/int 1000000)))'],
   ['audio/seq + wav-decode', '(let ((s (audio/seq "C4:10 R:5 E4:10" (map "wave" "square" "sample_rate" 8000 "amp" 400)))) (let ((d (audio/wav-decode (audio/wav-encode s 8000)))) (list (len s) (get d "sample_rate") (get d "channels") (get d "bits") (= (get d "samples") s))))'],
   ['list slicing & predicates', '(list (list/take-last (list 1 2 3 4) 2) (list/take-last (list 1 2) 0) (list/drop-last (list 1 2 3 4) 2) (list/split-at (list 1 2 3 4) 2) (list/all? (fn (x) (> x 0)) (list 1 2 3)) (list/any? (fn (x) (> x 2)) (list 1 2 3)) (list/find (fn (x) (> x 2)) (list 1 2 3 4)) (list/find-index (fn (x) (> x 2)) (list 1 2 3 4)) (list/index-of (list 10 20 30) 20) (list/count (fn (x) (= (% x 2) 0)) (list 1 2 3 4)))'],

@@ -173,7 +173,7 @@
       o)
     (when (>= n CES_SERVICE_HEALS_PER_HOUR)
       (error (str err-prefix ": " (get rec "remote") " on " (get rec "endpoint") " used " n
-                  " deposits in one hour. Add credits with: shimu-ces service fund " (get rec "remote") " <raw>")))))
+                  " deposits in one hour. Add credits with: shimu -x ces service fund " (get rec "remote") " <raw>")))))
 
 (defn _ces-spec-budget (ep spec o err-prefix)
   ; Deposit for the service wallet. Spec deposit > opts.deposit_raw > opts.seed_deposit - code_dep > calc.
@@ -536,7 +536,7 @@
                 (set! mesh (get (ces/sync-mesh! (assoc o "no_spider" true "no_seed_probe" true)) "mesh")))
               (when (and (= (len (ces/healthy-peers-for mesh o "web")) 0) (not (get o "no_mine" false)))
                 (let ((cfg (ces/load-config o)))
-                  (when (not (= (str/lower (get cfg "gear" "idle")) "off"))
+                  (when (not (= (str/lower (get cfg "gear" "low")) "off"))
                     (let ((home (ces-pick-home-pump mesh (get cfg "seeds" CES_DEFAULT_SEEDS)))
                           (cands (list))
                           (cpeers (ces/healthy-peers-for mesh o "compute")))

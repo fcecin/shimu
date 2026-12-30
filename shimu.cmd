@@ -7,11 +7,11 @@ set "SHIMU_E=SHIMU_WIN_PS1_END"
 set SHIMU_RAW_ARGS=%*
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText($env:SHIMU_SELF,[Text.Encoding]::UTF8);$k=$env:SHIMU_B+[char]10;$a=$s.IndexOf($k);$b=$s.IndexOf($env:SHIMU_E,$a);& ([ScriptBlock]::Create($s.Substring($a+$k.Length,$b-$a-$k.Length)))"
 exit /b %ERRORLEVEL%
-<!-- '
+<meta charset="utf-8"><!-- '
 # __SHIMU_SH_START__
 # NOTE: Amalgamated by ./build.sh from src/{sh,c,c0,win,web}/ — edit src/ instead.
-# SHIMU_CKSUM=853988226-5377346
-# SHIMU_SHA256=e6ec8359f7aaf88c5671ed3d109ae5a75e66233d5a368ae29603050bb37ea6c4
+# SHIMU_CKSUM=1784200506-5419555
+# SHIMU_SHA256=1b9bb5cd5b860716963d2949023f3596a8af185d2a344cbfb717baaeb6f91e04
 # ============================================================================
 # shimu - Portable AI-Native Scripting Language Interpreter
 #
@@ -85,12 +85,12 @@ if [ "$_shimu_f" -eq 0 ]; then
     _shimu_ok=1
     if [ -r "${_shimu_nb}.id" ]; then
       IFS= read -r _shimu_id < "${_shimu_nb}.id" || _shimu_id=""
-      if [ "$_shimu_id" != "2529126318-4012781" ]; then
+      if [ "$_shimu_id" != "1243770092-4067662" ]; then
         _shimu_ok=0
       fi
     else
       _shimu_id=$("$_shimu_nb" --build-id 2>/dev/null || true)
-      if [ "$_shimu_id" != "2529126318-4012781" ]; then
+      if [ "$_shimu_id" != "1243770092-4067662" ]; then
         _shimu_ok=0
       fi
     fi
@@ -115,7 +115,7 @@ if [ "$_shimu_f" -eq 0 ]; then
       if [ -t 0 ] && [ -t 2 ]; then
         printf 'shimu: stale native binary (build-id mismatch)\n' >&2
         printf '  binary: %s (id: %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" >&2
-        printf '  script: %s (id: %s)\n\n' "$0" "2529126318-4012781" >&2
+        printf '  script: %s (id: %s)\n\n' "$0" "1243770092-4067662" >&2
         printf '  [1] Recompile native binary now (recommended)\n' >&2
         printf '  [2] Remove stale binary & run POSIX sh\n' >&2
         printf '  [3] Run POSIX sh once (keep stale binary)\n' >&2
@@ -133,7 +133,7 @@ if [ "$_shimu_f" -eq 0 ]; then
             _shimu_self=$0
             [ -r "$_shimu_self" ] || _shimu_self=$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")
             if /bin/sh "$_shimu_self" --pure-sh -e '(let ((r (self/install (nth (sys/args) 0)))) (if (and (get r "ok") (get r "verified")) (sys/exit 0) (sys/exit 1)))' -- "$_shimu_nb" >/dev/null; then
-              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "2529126318-4012781" >&2
+              printf 'shimu: recompiled %s (id: %s). Please run your command again.\n' "$_shimu_nb" "1243770092-4067662" >&2
               exit 0
             else
               printf 'shimu: recompile failed. Check C compiler/permissions, or re-run with --pure-sh.\n' >&2
@@ -166,7 +166,7 @@ if [ "$_shimu_f" -eq 0 ]; then
           esac
         done
       else
-        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "2529126318-4012781" >&2
+        printf 'shimu: stale native binary: %s (id: %s != %s)\n' "$_shimu_nb" "${_shimu_id:-<empty>}" "1243770092-4067662" >&2
         printf 'shimu: refusing silent POSIX sh fallback. Recompile with: shimu --install --yes (or pass --pure-sh / remove stale binary).\n' >&2
         exit 2
       fi
@@ -311,8 +311,8 @@ unset _shimu_f _shimu_sk _shimu_a _shimu_nb _shimu_d _shimu_w _shimu_ok _shimu_i
       _shimu_exp _shimu_m _shimu_names _shimu_snap _shimu_unsets _shimu_rest \
       _shimu_nl _shimu_el _shimu_en _shimu_ev _shimu_set _shimu_rhs _shimu_q _shimu_r
 
-SHIMU_VERSION="0.2.3"
-SHIMU_BUILD_ID="2529126318-4012781"
+SHIMU_VERSION="0.3.0"
+SHIMU_BUILD_ID="1243770092-4067662"
 SHIMU_SCRIPT_PATH=$0
 case $0 in
 */*) _shimu_cd0=${0%/*}; [ -z "$_shimu_cd0" ] && _shimu_cd0="/" ;;
@@ -1710,12 +1710,11 @@ lex_next() {
             lex_byte_char $((128 + _lu_cp % 64)); _lstr="${_lstr}${RET}"
           fi
           ;;
-        "$NL")
-          LEX_LINE=$((LEX_LINE + 1))
-          rerr "parse error (line $_lstart): unknown escape in string"; TOK_KIND="ERR"; return 1
+        [\ -~])
+          rerr "parse error (line $_lstart): unknown escape '\\${_lch}' in string"; TOK_KIND="ERR"; return 1
           ;;
         *)
-          rerr "parse error (line $_lstart): unknown escape '\\${_lch}' in string"; TOK_KIND="ERR"; return 1
+          rerr "parse error (line $_lstart): unknown escape in string"; TOK_KIND="ERR"; return 1
           ;;
         esac
         ;;
@@ -1939,11 +1938,12 @@ __SHIMU_LEX_CHUNK_EOF__
 }
 
 # @doc-module Pure-Core RFC 8259 JSON Parser
-# @doc-desc Zero-dependency POSIX sh RFC 8259 JSON parser with 512-level nesting guard, strict validation, UTF-16 surrogate pair decoding, and O(N) string unescaping.
+# @doc-desc Zero-dependency POSIX sh RFC 8259 JSON parser with 256-level nesting guard, strict validation, UTF-16 surrogate pair decoding, and O(N) string unescaping.
 # @doc-c-peer src/c/05_json.c
 # ---- Pure-Core JSON Parser (zero external tools, POSIX sh) -----------------
 JSON_SRC=""
 JSON_DEPTH=0
+JSON_BAD_UTF8=0
 
 json_skip_ws() {
   JSON_SRC=${JSON_SRC#"${JSON_SRC%%[!"$WS"]*}"}
@@ -1989,6 +1989,29 @@ json_hex4_val() {
   esac
 }
 
+json_rerr_escape() {
+  # json_rerr_escape <char>: one byte of a UTF-8 character is not valid text, so the message shows only printable ASCII
+  case $1 in
+  [\ -~]) rerr "json/parse: invalid escape \\$1" ;;
+  *) rerr "json/parse: invalid escape" ;;
+  esac
+}
+
+json_check_chunk() {
+  # json_check_chunk <text>: a part of a string without `"` and `\`. The first error in the text gives the message.
+  case $1 in
+  *["$CTRL_CHARS"]*) _jcc_head=${1%%["$CTRL_CHARS"]*}; _jcc_ctrl=1 ;;
+  *) _jcc_head=$1; _jcc_ctrl=0 ;;
+  esac
+  if [ "$JSON_BAD_UTF8" -eq 1 ] && ! utf8_valid_str_sh "$_jcc_head"; then
+    rerr "json/parse: invalid UTF-8 in string"; return 1
+  fi
+  if [ "$_jcc_ctrl" -eq 1 ]; then
+    rerr "json/parse: unescaped control character in string"; return 1
+  fi
+  return 0
+}
+
 json_parse_string_raw() {
   # Consumes leading '"' through closing '"', returns decoded string in RET
   case $JSON_SRC in
@@ -1996,7 +2019,7 @@ json_parse_string_raw() {
   *) rerr "json/parse: expected string"; return 1 ;;
   esac
   # O(N) fast-path for large strings (>1024 B) avoiding O(N^2) dash %% / # scans
-  if [ "${#JSON_SRC}" -gt 1024 ]; then
+  if [ "$JSON_BAD_UTF8" -eq 0 ] && [ "${#JSON_SRC}" -gt 1024 ]; then
     set -f; _jp_oi=$IFS; IFS='"'
     set -- ${JSON_SRC}X
     IFS=$_jp_oi; set +f
@@ -2068,7 +2091,7 @@ while i < n:
                 sys.stderr.write("json/parse: NUL byte (\\u0000) not allowed in str"); sys.exit(2)
             out.extend(chr(cp).encode("utf-8"))
         else:
-            sys.stderr.write("json/parse: invalid escape \\" + bytes([e]).decode("latin1")); sys.exit(2)
+            sys.stderr.write("json/parse: invalid escape" + (" \\" + chr(e) if 32 <= e <= 126 else "")); sys.exit(2)
     else:
         out.append(c)
     i += 1
@@ -2117,7 +2140,7 @@ sys.stderr.write("json/parse: unterminated string"); sys.exit(2)
           'b'*) _jp_out="${_jp_out}$(printf '\010')"; _jp_seg=${_jp_seg#?}; _jp_esc=0 ;;
           'f'*) _jp_out="${_jp_out}$(printf '\014')"; _jp_seg=${_jp_seg#?}; _jp_esc=0 ;;
           u*)   _jp_u_fail=1; break ;;
-          *)    _jp_er=${_jp_seg#?}; _jp_ec=${_jp_seg%"$_jp_er"}; rerr "json/parse: invalid escape \\$_jp_ec"; return 1 ;;
+          *)    _jp_er=${_jp_seg#?}; json_rerr_escape "${_jp_seg%"$_jp_er"}"; return 1 ;;
           esac
         fi
         case $_jp_seg in
@@ -2172,12 +2195,7 @@ sys.stderr.write("json/parse: unterminated string"); sys.exit(2)
     fi
     _jch=${JSON_SRC%%[\"\\]*}
     if [ -n "$_jch" ]; then
-      case $_jch in
-      *["$CTRL_CHARS"]*)
-        rerr "json/parse: unescaped control character in string"
-        return 1
-        ;;
-      esac
+      json_check_chunk "$_jch" || return 1
       _js="${_js}${_jch}"
       JSON_SRC=${JSON_SRC#"$_jch"}
     fi
@@ -2248,7 +2266,7 @@ sys.stderr.write("json/parse: unterminated string"); sys.exit(2)
         _js="${_js}${RET}"
         ;;
       *)
-        rerr "json/parse: invalid escape \\$_jesc"
+        json_rerr_escape "$_jesc"
         return 1
         ;;
       esac
@@ -2455,15 +2473,13 @@ json_parse_str() {
 }
 
 json_parse_str_utf8() {
+  # A text that is not valid UTF-8 always gives an error. The parser examines each string then, thus the first error in the text gives the message.
   case $1 in
-  *[![:print:][:space:]]*)
-    if ! utf8_valid_str_sh "$1"; then
-      rerr "json/parse: invalid UTF-8 in string"
-      return 1
-    fi
-    ;;
+  *[![:print:][:space:]]*) utf8_valid_str_sh "$1" || JSON_BAD_UTF8=1 ;;
   esac
-  json_parse_str "$1"
+  json_parse_str "$1"; _jpu_rc=$?
+  JSON_BAD_UTF8=0
+  return "$_jpu_rc"
 }
 
 # @doc-module Capability Scanner, Sandbox & Self-Spec
@@ -2705,7 +2721,7 @@ SANDBOX_DENY_RAW=""
 # @doc-cap c-compiler | host-discovered | Host C99 compiler (cc, gcc, clang, tcc); unlocks self/compile, self/install, native C self/bundle, and cached c/run.
 # @doc-cap math-float | host-discovered | Host floating-point expression evaluator (gawk, mawk, python3, awk, bc) for math/eval.
 # @doc-cap json-query | host-discovered | Host JSON query engine (jq or python3) for json/query.
-# @doc-cap regex | host-discovered | POSIX Extended Regular Expressions (native zero-fork libc regex.h in C; gawk/python3/awk/grep in sh) for re/match?, re/replace, re/find-all.
+# @doc-cap regex | host-discovered | POSIX Extended Regular Expressions (native zero-fork libc regex.h in C; a matcher in awk in sh, with the same results) for re/match?, re/replace, re/find-all.
 # @doc-cap crypto-hash | builtin-pure | Built-in FIPS 180-4 SHA-1/SHA-256/SHA-512 and HMAC-SHA1/SHA256 (stays enabled under --allow unless explicitly listed in --deny).
 # @doc-cap http | host-discovered | Outbound HTTP/HTTPS client (curl, wget, or python3) for http/get, http/post, http/req, and http/parallel.
 # @doc-cap base64 | builtin-pure | Built-in RFC 4648 Base64 and Base64URL string/byte codecs (stays enabled under --allow unless explicitly listed in --deny).
@@ -2876,22 +2892,17 @@ req_fsr() {
     if [ -e "$_rfr_cur" ]; then
       _rfr_arg=$_rfr_cur
       case $_rfr_arg in -*) _rfr_arg="./$_rfr_arg" ;; esac
-      if [ -d "$_rfr_cur" ]; then
-        _rfr_res=$(cd -P -- "$_rfr_cur" 2>/dev/null && pwd -P && printf x) || { rfr_fail_sh; return 1; }
+      _rfr_b=${_rfr_cur##*/}
+      if [ -d "$_rfr_cur" ] && _rfr_res=$(cd -P -- "$_rfr_cur" 2>/dev/null && pwd -P && printf x); then
         _rfr_res=${_rfr_res%x}; _rfr_res=${_rfr_res%"$NL"}
+      elif [ "$_rfr_b" = "." ] || [ "$_rfr_b" = ".." ]; then
+        rfr_fail_sh; return 1
       elif [ ! -L "$_rfr_cur" ]; then
-        case $_rfr_cur in
-        */*) _rfr_d=${_rfr_cur%/*}; [ -z "$_rfr_d" ] && _rfr_d="/"; _rfr_b=${_rfr_cur##*/} ;;
-        *)   _rfr_d="."; _rfr_b=$_rfr_cur ;;
-        esac
-        if [ "$_rfr_b" = "." ] || [ "$_rfr_b" = ".." ]; then
-          _rfr_res=$(cd -P -- "$_rfr_cur" 2>/dev/null && pwd -P && printf x) || { rfr_fail_sh; return 1; }
-          _rfr_res=${_rfr_res%x}; _rfr_res=${_rfr_res%"$NL"}
-        else
-          _rfr_rd=$(cd -P -- "$_rfr_d" 2>/dev/null && pwd -P && printf x) || { rfr_fail_sh; return 1; }
-          _rfr_rd=${_rfr_rd%x}; _rfr_rd=${_rfr_rd%"$NL"}
-          [ "$_rfr_rd" = "/" ] && _rfr_res="/$_rfr_b" || _rfr_res="${_rfr_rd}/${_rfr_b}"
-        fi
+        # A file, or a folder without search permission. The parent folder and the name give the path.
+        _rfr_d=${_rfr_cur%/*}; [ -z "$_rfr_d" ] && _rfr_d="/"
+        _rfr_rd=$(cd -P -- "$_rfr_d" 2>/dev/null && pwd -P && printf x) || { rfr_fail_sh; return 1; }
+        _rfr_rd=${_rfr_rd%x}; _rfr_rd=${_rfr_rd%"$NL"}
+        [ "$_rfr_rd" = "/" ] && _rfr_res="/$_rfr_b" || _rfr_res="${_rfr_rd}/${_rfr_b}"
       elif command -v realpath >/dev/null 2>&1; then
         _rfr_res=$(realpath "$_rfr_arg" 2>/dev/null && printf x) || { rfr_fail_sh; return 1; }
         _rfr_res=${_rfr_res%x}; _rfr_res=${_rfr_res%"$NL"}
@@ -3239,7 +3250,7 @@ scan_capabilities() {
   if find_first_cmd jq python3; then CAP_JSON_Q=$RET; else CAP_JSON_Q=""; fi
 
   # Regex capability (prefer gawk/python3 over mawk whose 1.3.4 breaks {m,n} intervals)
-  if find_first_cmd gawk python3 awk mawk grep; then CAP_REGEX=$RET; else CAP_REGEX=""; fi
+  if find_first_cmd mawk awk gawk; then CAP_REGEX=$RET; else CAP_REGEX=""; fi
 
   # Crypto hash capability (pure-sh builtin fallback; external fast-path when present)
   if find_first_cmd sha256sum shasum openssl python3; then CAP_HASH=$RET; else CAP_HASH="builtin"; fi
@@ -3499,6 +3510,7 @@ emit_core_specs() {
   sfn "fn?" " x) -> bool"
   sfn "fn/arity" " f) -> {min,max,variadic,builtin} (exact arity for closures; max:nil if variadic)"
   sfn "macro?" " x) -> bool"
+  sfn "identity" " x) -> x"
   sfn "to-str" " x) -> str"
   sfn "to-int" " x [radix]) -> int (optional radix 2..36 for str)"
   sfn "int/format" " n radix) -> lowercase base-radix str (radix 2..36)"
@@ -3547,6 +3559,7 @@ emit_core_specs() {
   sfn "glob/filter" " pat xs) -> list of strings in xs matching glob pat (* ? [...] \\)"
   sfn "list" " x...) -> list"
   sfn "len" " list|map|str) -> int"
+  sfn "empty?" " list|map|str) -> bool"
   sfn "nth" " xs idx) -> val (neg idx ok, errors if OOB)"
   sfn "first" " xs) -> val|nil"
   sfn "rest" " xs) -> list"
@@ -4248,7 +4261,7 @@ build_spec_scoped_sh() {
 #
 # @doc-group Types, Predicates & Conversions
 # @doc-note Runtime type inspection predicates, string/integer conversions (including optional radix 2..36 in to-int), and canonical S-expression repr formatting.
-# @doc-fns type nil? bool? int? str? sym? list? map? fn? fn/arity to-str to-int repr
+# @doc-fns type nil? bool? int? str? sym? list? map? fn? fn/arity identity to-str to-int repr
 # @doc-example (list (type (map "a" 1)) (to-int "ff" 16) (repr '(1 2)))
 #
 # @doc-group Core Strings
@@ -4262,7 +4275,7 @@ build_spec_scoped_sh() {
 #
 # @doc-group Core Lists & Functional Operations
 # @doc-note Immutable list construction, indexing, slicing, sorting, higher-order map/filter/reject/reduce/scan, take/drop/span predicates, and membership testing.
-# @doc-fns list len nth first rest list/last list/init list/set push concat range list/repeat apply
+# @doc-fns list len empty? nth first rest list/last list/init list/set push concat range list/repeat apply
 # @doc-fns list/map list/filter list/reject list/reduce list/scan list/sort list/sort-by
 # @doc-fns list/reverse list/take list/drop list/take-last list/drop-last list/split-at
 # @doc-fns list/take-while list/drop-while list/span list/contains?
@@ -5145,6 +5158,24 @@ call_builtin() {
     esac
     return 0
     ;;
+  empty?)
+    ac 1 1 || return 1
+    get_v1
+    vtype _vt "$_v1"
+    case $_vt in
+    L) eval "_ln=\$VL_$_v1" ;;
+    M) eval "_ln=\$VM_$_v1" ;;
+    S) vget _sv "$_v1"; _ln=${#_sv} ;;
+    *) rerr "empty?: expected list, map, or str"; return 1 ;;
+    esac
+    _ok=0; [ "$_ln" -ne 0 ] || _ok=1
+    mk_bool "$_ok"; return 0
+    ;;
+  identity)
+    ac 1 1 || return 1
+    get_v1
+    RET=$_v1; return 0
+    ;;
   nth)
     r2 L I || return 1
     eval "_ln=\$VL_$_v1; _idx=\$VV_$_v2"
@@ -5542,9 +5573,8 @@ call_builtin() {
     fi
     ;;
   assoc)
-    ac 3 -1 || return 1
-    if [ $(( (_ac - 1) % 2 )) -ne 0 ]; then
-      rerr "assoc: expected even number of key/value args"; return 1
+    if [ "$_ac" -lt 3 ] || [ $((_ac % 2)) -eq 0 ]; then
+      rerr "assoc: expected (assoc map k v ...)"; return 1
     fi
     eval "_v1=\$VL_${_al}_0"
     rt "$_v1" M || return 1
@@ -5913,7 +5943,7 @@ call_builtin() {
     _imp_has_pfx=0; _imp_pfx=""
     if [ "$_ac" -eq 2 ]; then
       lget _v2 "$_al" 1
-      rt "$_v2" S || return 1
+      req_t "import prefix" "$_v2" S || return 1
       vget _imp_pfx "$_v2"
       _imp_has_pfx=1
     fi
@@ -6704,6 +6734,17 @@ assoc_in_rec() {
   fi
 }
 
+str_times_sh() {
+  # str_times_sh <str> <count> -> RET = the string <count> times. The number of steps is log2(count).
+  _stm_c=$1; _stm_n=$2; _stm_o=""
+  while [ "$_stm_n" -gt 0 ]; do
+    if [ $((_stm_n % 2)) -eq 1 ]; then _stm_o="${_stm_o}${_stm_c}"; fi
+    _stm_n=$((_stm_n / 2))
+    if [ "$_stm_n" -gt 0 ]; then _stm_c="${_stm_c}${_stm_c}"; fi
+  done
+  RET=$_stm_o
+}
+
 call_builtin_ext() {
   # call_builtin_ext <name> <args_lid> <env_id>
   _bn=$1
@@ -7378,12 +7419,7 @@ call_builtin_ext() {
       if [ "$_cnt" -gt $((16777216 / _sr_sl)) ]; then
         rerr "str/repeat: output size exceeds limit (16777216 bytes)"; return 1
       fi
-      _chunk=$_s
-      while [ "$_cnt" -gt 0 ]; do
-        if [ $((_cnt % 2)) -eq 1 ]; then _out="${_out}${_chunk}"; fi
-        _cnt=$((_cnt / 2))
-        [ "$_cnt" -gt 0 ] && _chunk="${_chunk}${_chunk}"
-      done
+      str_times_sh "$_s" "$_cnt"; _out=$RET
     fi
     mks "$_out"; return 0
     ;;
@@ -7411,9 +7447,9 @@ call_builtin_ext() {
     else
       _ln=0; _rn=$_need
     fi
-    _lp=""; while [ "${#_lp}" -lt "$_ln" ]; do _lp="${_lp}${_pch}"; done
+    str_times_sh "$_pch" $(((_ln + ${#_pch} - 1) / ${#_pch})); _lp=$RET
     if [ "${#_lp}" -gt "$_ln" ]; then str_drop_back "$_lp" "$((${#_lp} - _ln))"; _lp=$RET; fi
-    _rp=""; while [ "${#_rp}" -lt "$_rn" ]; do _rp="${_rp}${_pch}"; done
+    str_times_sh "$_pch" $(((_rn + ${#_pch} - 1) / ${#_pch})); _rp=$RET
     if [ "${#_rp}" -gt "$_rn" ]; then str_drop_back "$_rp" "$((${#_rp} - _rn))"; _rp=$RET; fi
     mks "${_lp}${_sv}${_rp}"; return 0
     ;;
@@ -10315,7 +10351,7 @@ rand_next_sh() {
 
 uuid_v4_sh() {
   _uu_got=0
-  if [ -r /dev/urandom ] && command -v od >/dev/null 2>&1 && cap_effective "fs-read"; then
+  if [ -r /dev/urandom ] && command -v od >/dev/null 2>&1; then
     _uu_raw=$(od -An -N 16 -v -tu1 < /dev/urandom 2>/dev/null)
     _uu_i=0
     for _uu_b in $_uu_raw; do
@@ -11461,7 +11497,7 @@ call_builtin_power() {
     vget2 _fc_s "$_v1" _fc_d "$_v2"
     req_fsr "$_fc_s" 1 || return 1
     req_fsr "$_fc_d" 1 || return 1
-    if [ -z "$_fc_s" ] || [ ! -r "$_fc_s" ] || [ -d "$_fc_s" ]; then
+    if [ -z "$_fc_s" ] || [ ! -e "$_fc_s" ] || [ -d "$_fc_s" ]; then
       rerr "fs/copy: cannot read source '$_fc_s'"; return 1
     fi
     if [ -z "$_fc_d" ] || [ -d "$_fc_d" ]; then
@@ -11470,7 +11506,15 @@ call_builtin_power() {
     if [ "$_fc_s" = "$_fc_d" ] || [ "$_fc_s" -ef "$_fc_d" ] 2>/dev/null; then
       rerr "fs/copy: source and destination are the same file"; return 1
     fi
-    if command -v cp >/dev/null 2>&1; then
+    if [ ! -r "$_fc_s" ]; then
+      rerr "fs/copy: cannot read source '$_fc_s'"; return 1
+    fi
+    if [ -L "$_fc_d" ] && [ ! -e "$_fc_d" ] && command -v cat >/dev/null 2>&1; then
+      # Some versions of `cp` refuse a link to a missing file
+      if ! (cat < "$_fc_s" > "$_fc_d") 2>/dev/null; then
+        rerr "fs/copy: failed '$_fc_s' -> '$_fc_d'"; return 1
+      fi
+    elif command -v cp >/dev/null 2>&1; then
       if ! cp -- "$_fc_s" "$_fc_d" 2>/dev/null; then
         rerr "fs/copy: failed '$_fc_s' -> '$_fc_d'"; return 1
       fi
@@ -11805,6 +11849,8 @@ call_builtin_batch4() {
     _fwa_em=""
     if [ "$_ac" -eq 3 ]; then
       eval "_v3=\$VL_${_al}_2"
+      vget _fwa_p "$_v1"
+      req_fsr "$_fwa_p" 0 && req_fsr "$_fwa_p" 1 || return 1
       parse_atomic_mode_sh "fs/write-atomic" "$_v3" || return 1
       _fwa_em=$RET
     fi
@@ -11822,6 +11868,8 @@ call_builtin_batch4() {
     _fwb_em=""
     if [ "$_ac" -eq 3 ]; then
       eval "_v3=\$VL_${_al}_2"
+      vget _fwb_p "$_v1"
+      req_fsr "$_fwb_p" 0 && req_fsr "$_fwb_p" 1 || return 1
       parse_atomic_mode_sh "fs/write-bytes-atomic" "$_v3" || return 1
       _fwb_em=$RET
     fi
@@ -12305,39 +12353,23 @@ call_builtin_batch4() {
     RET=$_sw_out; return 0
     ;;
 
-  # ---- Regex find-all (length-framed so matches may contain arbitrary chars incl newlines) ----
+  # ---- Regex find-all ----
   re/find-all)
     req2_cap_sh "re/find-all" "regex" "S" "S" || return 1
     vget2 _rf_pat "$_v1" _rf_txt "$_v2"
-    case $CAP_REGEX in
-    awk|gawk|mawk)
-      _rf_out=$(printf '%sx' "$_rf_txt" | SHIMU_RE_P="$_rf_pat" awk_re_sh findall 2>&1; _rf_rc=$?; printf '::%d' "$_rf_rc")
-      ;;
-    python3)
-      _rf_out=$(printf '%s\000%s' "$_rf_pat" "$_rf_txt" | py_re_sh findall 2>&1; _rf_rc=$?; printf '::%d' "$_rf_rc")
-      ;;
-    *)
-      rerr "re/find-all: requires awk or python3"; return 1
-      ;;
-    esac
-    _rf_rc=${_rf_out##*::}
-    _rf_out=${_rf_out%::*}
-    if [ "$_rf_rc" -ne 0 ]; then
-      strip_trailing_nl_str "$_rf_out"
-      rerr "re/find-all: invalid regex: $RET"; return 1
-    fi
+    re_run_sh findall "$_rf_pat" "" "$_rf_txt" || { rerr "re/find-all: invalid regex: $RET"; return 1; }
+    _rf_out=$RET; _rf_m=""; _rf_any=0
     mkl; _rf_list=$RET
-    _rf_rem=$_rf_out
-    while [ -n "$_rf_rem" ]; do
-      _rf_len=${_rf_rem%%:*}
-      case $_rf_len in ''|*[!0-9]*) rerr "re/find-all: backend protocol error"; return 1 ;; esac
-      _rf_rem=${_rf_rem#*:}
-      _rf_rest=$_rf_rem
-      str_drop_front "$_rf_rest" "$_rf_len"; _rf_after=$RET
-      _rf_m=${_rf_rem%"$_rf_after"}
-      lpushs "$_rf_list" "$_rf_m"
-      _rf_rem=${_rf_after#"$NL"}
+    _rf_ifs=$IFS; IFS=$NL; set -f
+    for _rf_ln in $_rf_out; do
+      case $_rf_ln in
+      :*) if [ "$_rf_any" -eq 1 ]; then lpushs "$_rf_list" "$_rf_m"; fi
+          _rf_any=1; _rf_m=${_rf_ln#?} ;;
+      *)  _rf_m="${_rf_m}${NL}${_rf_ln#?}" ;;
+      esac
     done
+    set +f; IFS=$_rf_ifs
+    if [ "$_rf_any" -eq 1 ]; then lpushs "$_rf_list" "$_rf_m"; fi
     RET=$_rf_list; return 0
     ;;
 
@@ -12663,6 +12695,7 @@ call_builtin_batch5() {
     ac 2 2 || return 1
     req_bcap_sh "crypto-hash" || return 1
     get_v12
+    rt "$_v1" L || return 1; rt "$_v2" L || return 1
     b64_read_byte_list_sh "$_bn" "$_v1" "SHAB" || return 1; _hm_kn=$RET
     b64_read_byte_list_sh "$_bn" "$_v2" "HMB" || return 1; _hm_mn=$RET
     if [ "$_bn" = "hash/hmac-sha256-bytes" ]; then hmac_arr_sh sha256_bytes_sh 32 "$_hm_kn" "$_hm_mn"
@@ -14880,19 +14913,19 @@ run_proc_sh() {
     _pr_saved_fd9=0
     if [ "$_pr_inherit_tty" -eq 1 ]; then
       if [ "$_pr_has_in" -ne 0 ]; then
-        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; exec "$@" ) < "$_pr_in" &
+        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; proc_exec_sh "$@" ) < "$_pr_in" &
       elif ( exec 9<&0 ) 2>/dev/null && { command exec 9<&0; } 2>/dev/null; then
         _pr_saved_fd9=1
-        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; exec "$@" ) <&9 9<&- &
+        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; proc_exec_sh "$@" ) <&9 9<&- &
       else
-        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; exec "$@" ) &
+        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; proc_exec_sh "$@" ) &
       fi
     else
       (
         trap - INT TERM HUP USR1 USR2 2>/dev/null || true
         ipc_close_in_subshell_sh
         proc_apply_env_sh || exit 126
-        exec "$@"
+        proc_exec_sh "$@"
       ) < "$_pr_in" > "$_pr_out" 2> "$_pr_err" &
     fi
     _pr_cpid=$!
@@ -14931,9 +14964,9 @@ run_proc_sh() {
     fi
   elif [ "$_pr_inherit_tty" -eq 1 ]; then
     if [ "$_pr_has_in" -ne 0 ]; then
-      ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; exec "$@" ) < "$_pr_in"
+      ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; proc_exec_sh "$@" ) < "$_pr_in"
     else
-      ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; exec "$@" )
+      ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; proc_exec_sh "$@" )
     fi
     _pr_rc=$?
   else
@@ -14943,7 +14976,8 @@ run_proc_sh() {
         ipc_close_in_subshell_sh
         exec 3< "$_pr_in" 4> "$_pr_out" 5> "$_pr_err"
         proc_apply_env_sh || exit 126
-        exec "$@" <&3 >&4 2>&5 3<&- 4>&- 5>&-
+        exec <&3 >&4 2>&5 3<&- 4>&- 5>&-
+        proc_exec_sh "$@"
       )
       exit $?
     ) 2>/dev/null
@@ -15124,170 +15158,281 @@ strip_trailing_nl_str() {
   RET=$_sn_s
 }
 
-awk_re_sh() {
-  # awk_re_sh <match|replace|findall> (reads subject+'x' on stdin; SHIMU_RE_P, optional SHIMU_RE_R)
-  _aw_m=$1
-  if [ "$CAP_REGEX" = "gawk" ]; then set -- --posix; else set --; fi
-  LC_ALL=C SHIMU_RE_M=$_aw_m "$CAP_REGEX" "$@" '
-function fix_ere(p, eb,   o, i, n, c, cc, dep, k, atom, ast, grp, j, b, m, hi, hcm, a, rep, opt) {
-  o = ""; n = length(p); cc = 0; dep = 0; atom = 0; ast = 1;
-  for (i = 1; i <= n; i++) {
-    c = substr(p, i, 1);
-    if (cc) {
-      if (c == "[" && substr(p, i+1, 1) == ":") {
-        k = index(substr(p, i+2), ":]");
-        if (k == 0) { print "unterminated character class"; exit 2; }
-        o = o substr(p, i, k + 3); i += k + 2; continue;
+re_run_sh() {
+  # re_run_sh <match|replace|findall> <pattern> <replacement> <text> -> RET = output, exit code of awk (2 = invalid pattern, RET = the reason)
+  _rr_o=$(printf '%s %d %d\n%s%s%sx' "$1" "${#2}" "${#3}" "$2" "$3" "$4" | LC_ALL=C "$CAP_REGEX" '
+# POSIX ERE matcher. It does not use the regex of awk. The match is the leftmost-longest match, as in `regexec`, and each error text is the text of glibc.
+function bad(m) { BAD = m; I = N + 1; return 0 }
+function node(k) { K[++NN] = k; CN[NN] = 0; return NN }
+function chr_node(c,   n) { n = node("c"); HAS[n, c] = 1; NEG[n] = 0; return n }
+function add_class(n, name,   i, c) {
+  if (!(name in CLS)) return 0
+  for (i = 1; i <= length(CLS[name]); i++) { c = substr(CLS[name], i, 1); HAS[n, c] = 1 }
+  return 1
+}
+# The next token in a bracket expression. TK is its kind ("" at the end), TC its character, TL its length.
+function br_tok(   c, d) {
+  if (I > N) { TK = ""; TL = 0; return }
+  c = substr(P, I, 1); TC = c; TL = 1; TK = "ch"
+  if (c == "[") { d = substr(P, I + 1, 1); if (d == "." || d == "=" || d == ":") { TK = d; TC = d; TL = 2 } }
+  else if (c == "-") TK = "-"
+  else if (c == "]") TK = "]"
+}
+# One element of a bracket expression. EK is its kind ("ch", ".", "=" or ":"), EV its character or name.
+function br_elem(hyphen,   k, c, i) {
+  I += TL; k = TK
+  if (k == "." || k == "=" || k == ":") {
+    if (I > N) return bad(EBRACK)
+    EV = ""
+    for (i = 0; ; i++) {
+      if (i >= 32) return bad(EBRACK)
+      c = substr(P, I++, 1)
+      if (I > N) return bad(EBRACK)
+      if (c == k && substr(P, I, 1) == "]") break
+      EV = EV c
+    }
+    I++; EK = k; return 1
+  }
+  if (k == "-" && !hyphen && substr(P, I, 1) != "]") return bad(I > N ? EBRACK : ERANGE)
+  EK = "ch"; EV = TC; return 1
+}
+function p_bracket(   n, first, k1, v1, range, i) {
+  n = node("c"); NEG[n] = 0
+  if (substr(P, I, 1) == "^") { NEG[n] = 1; I++ }
+  if (I > N) return bad("Invalid regular expression")
+  br_tok(); if (TK == "]") TK = "ch"
+  for (first = 1; ; first = 0) {
+    if (!br_elem(first)) return 0
+    k1 = EK; v1 = EV; range = 0; br_tok()
+    if (k1 != ":" && k1 != "=") {
+      if (TK == "") return bad(EBRACK)
+      if (TK == "-") {
+        I += TL; br_tok()
+        if (TK == "") return bad(EBRACK)
+        if (TK == "]") { I--; TK = "ch"; TC = "-"; TL = 1 } else range = 1
       }
-      if (c == "\\") o = o "\\\\";
-      else if (c == "]") { cc = 0; atom = 1; o = o "]"; }
-      else o = o c;
-    } else if (c == "\\") {
-      if (i >= n) { print "trailing backslash"; exit 2; }
-      ast = length(o) + 1; atom = 1; o = o substr(p, i, 2); i++;
-    } else if (c == "[") {
-      ast = length(o) + 1; cc = 1; atom = 0; o = o "[";
-      if (substr(p, i+1, 1) == "^") { o = o "^"; i++; }
-      if (substr(p, i+1, 1) == "]") { o = o "]"; i++; }
-    } else if (c == "(") {
-      dep++; grp[dep] = length(o) + 1; atom = 0; o = o c;
-    } else if (c == ")") {
-      if (dep > 0) { ast = grp[dep]; dep--; } else ast = length(o) + 1;
-      atom = 1; o = o c;
-    } else if (c == "|" || c == "^" || c == "$") {
-      atom = 0; o = o c;
-    } else if (c == "*" || c == "+" || c == "?") {
-      if (!atom) { print "invalid quantifier"; exit 2; }
-      atom = 0; o = o c;
-    } else if (c == "{" && match(substr(p, i), /^\{[0-9]+(,[0-9]*)?\}/)) {
-      if (!atom) { print "invalid quantifier"; exit 2; }
-      b = substr(p, i + 1, RLENGTH - 2); i += RLENGTH - 1;
-      k = index(b, ","); hcm = (k > 0);
-      m = (hcm ? substr(b, 1, k - 1) : b) + 0;
-      hi = (hcm && k < length(b)) ? (substr(b, k + 1) + 0) : -1;
-      if (hi >= 0 && m > hi) { print "invalid interval"; exit 2; }
-      if (eb) {
-        if (m > 255 || hi > 255) { print "interval too large"; exit 2; }
-        a = substr(o, ast); o = substr(o, 1, ast - 1); rep = "";
-        for (j = 0; j < m; j++) rep = rep a;
-        if (hcm && hi < 0) rep = rep "(" a ")*";
-        else if (hi > m) { opt = ""; for (j = m; j < hi; j++) opt = "(" a opt ")?"; rep = rep opt; }
-        o = o rep;
-      } else o = o "{" b "}";
-      atom = 0;
-    } else if (c == "{" && match(substr(p, i), /^\{[0-9]/)) {
-      print "invalid interval"; exit 2;
+    }
+    if (range) {
+      if (!br_elem(1)) return 0
+      br_tok()
+      if (EK == ":" || EK == "=") return bad(ERANGE)
+      if (length(v1) != 1 || length(EV) != 1) return bad("Invalid collation character")
+      if (ORD[v1] > ORD[EV]) return bad(ERANGE)
+      for (i = ORD[v1]; i <= ORD[EV]; i++) HAS[n, CHR[i]] = 1
+    } else if (k1 == ":") { if (!add_class(n, v1)) return bad("Invalid character class name") }
+    else { if (length(v1) != 1) return bad("Invalid collation character"); HAS[n, v1] = 1 }
+    if (TK == "") return bad(EBRACK)
+    if (TK == "]") { I += TL; return n }
+  }
+}
+function p_num(   c, v) {
+  for (v = -1; ; ) {
+    if (I > N) return -3
+    c = substr(P, I, 1)
+    if (c == "}" || c == ",") return v
+    I++
+    if (index("0123456789", c) == 0 || v == -2) v = -2
+    else { v = (v == -1 ? 0 : v) * 10 + c; if (v > 32768) v = 32768 }
+  }
+}
+function p_dup(a,   lo, hi, n) {
+  lo = p_num()
+  if (lo == -3) return bad("Unmatched \\{")
+  if (lo == -1) { if (substr(P, I, 1) == ",") lo = 0; else return bad(EBR) }
+  if (lo == -2) return bad(EBR)
+  if (substr(P, I, 1) == ",") { I++; hi = p_num(); if (hi == -3) return bad("Unmatched \\{") } else hi = lo
+  if (hi == -2 || (hi != -1 && lo > hi) || substr(P, I, 1) != "}") return bad(EBR)
+  I++
+  if (lo > 32767 || hi > 32767) return bad(EBIG)
+  return rep(a, lo, hi)
+}
+function rep(a, lo, hi,   n) { n = node("*"); C[n, 1] = a; LO[n] = lo; HI[n] = hi; return n }
+# One atom that is not a group. DUP is 0 if a quantifier cannot follow it.
+function p_atom(c,   a) {
+  DUP = 1
+  if (c == "[") return p_bracket()
+  if (c == ".") { a = node("c"); NEG[a] = 1; return a }
+  if (c == "^" || c == "$") { a = node("@"); AK[a] = c; DUP = 0; return a }
+  if (c == "*" || c == "+" || c == "?" || c == "{") return bad("Invalid preceding regular expression")
+  if (c != "\\") return chr_node(c)
+  if (I > N) return bad("Trailing backslash")
+  c = substr(P, I++, 1)
+  if (index("<>bB`\047", c)) { a = node("@"); AK[a] = c; DUP = 0; return a }
+  if (index("wWsS", c)) {
+    a = node("c"); NEG[a] = (c == "W" || c == "S")
+    if (c == "w" || c == "W") { add_class(a, "alnum"); HAS[a, "_"] = 1 } else add_class(a, "space")
+    return a
+  }
+  if (index("123456789", c)) return bad(c in CLOSED ? "back references are not available in the sh engine" : "Invalid back reference")
+  return chr_node(c)
+}
+function add(n, c) { C[n, ++CN[n]] = c }
+# The pattern. The open groups are on a stack and not in recursive calls, because the call stack of mawk is small.
+function parse(   d, c, a, alt, seq, grp) {
+  alt[0] = node("|"); seq[0] = node("&")
+  for (d = 0; I <= N; ) {
+    c = substr(P, I++, 1)
+    if (c == "|") { add(alt[d], seq[d]); seq[d] = node("&"); continue }
+    if (c == "(") { d++; grp[d] = ++NG; alt[d] = node("|"); seq[d] = node("&"); continue }
+    if (c == ")" && d > 0) { add(alt[d], seq[d]); a = alt[d]; CLOSED[grp[d]] = 1; d--; DUP = 1 }
+    else a = p_atom(c)
+    while (DUP && I <= N && BAD == "") {
+      c = substr(P, I, 1)
+      if (c == "*") { I++; a = rep(a, 0, -1) }
+      else if (c == "+") { I++; a = rep(a, 1, -1) }
+      else if (c == "?") { I++; a = rep(a, 0, 1) }
+      else if (c == "{") { I++; a = p_dup(a) }
+      else break
+    }
+    if (BAD != "") return 0
+    add(seq[d], a)
+  }
+  if (d > 0) return bad("Unmatched ( or \\(")
+  add(alt[0], seq[0]); return alt[0]
+}
+# NFA states. ST is the kind, "c" (reads a character of set SS), "@" (condition SS), "e" (EN exits) or "F" (end of the match).
+function state(k) { if (++NS > 100000) BAD = EBIG; ST[NS] = k; EN[NS] = 0; return NS }
+function exit_to(s, t) { EX[s, ++EN[s]] = t }
+function task(n, s, t) { WN[++WP] = n; WS[WP] = s; WT[WP] = t }
+# Makes the states of the pattern. A task is a node of the pattern that must lead from the state s to the state t.
+function build(top, first, last,   n, s, t, k, i, m) {
+  WP = 0; task(top, first, last)
+  while (WP > 0 && BAD == "") {
+    n = WN[WP]; s = WS[WP]; t = WT[WP--]; k = K[n]
+    if (k == "c" || k == "@") { m = state(k); SN[m] = t; exit_to(s, m); if (k == "c") SS[m] = n; else { SS[m] = AK[n]; COND = 1 } }
+    else if (k == "|") for (i = 1; i <= CN[n]; i++) task(C[n, i], s, t)
+    else if (k == "&") {
+      if (CN[n] == 0) exit_to(s, t)
+      for (i = 1; i <= CN[n]; i++) { m = i < CN[n] ? state("e") : t; task(C[n, i], s, m); s = m }
     } else {
-      ast = length(o) + 1; atom = 1; o = o c;
+      for (i = 1; i <= LO[n] && BAD == ""; i++) { m = state("e"); task(C[n, 1], s, m); s = m }
+      if (HI[n] == -1) { m = state("e"); exit_to(s, m); task(C[n, 1], m, m); s = m }
+      else for (; i <= HI[n] && BAD == ""; i++) { exit_to(s, t); m = state("e"); task(C[n, 1], s, m); s = m }
+      exit_to(s, t)
     }
   }
-  if (cc) { print "unmatched ["; exit 2; }
-  if (dep > 0) { print "unmatched ("; exit 2; }
-  return o;
+}
+function is_word(c) { return c != "" && ((c == "_") || index(CLS["alnum"], c) > 0) }
+function holds(k, prev, c,   w) {
+  if (k == "^" || k == "`") return prev == 0
+  if (k == "$" || k == "\047") return c == ""
+  w = is_word(c)
+  if (k == "<") return prev != 2 && w
+  if (k == ">") return prev == 2 && !w
+  if (k == "b") return (prev == 2) != w
+  return (prev == 2) == w
+}
+# DFA states, made when the text needs them. The key is "<search> <previous> <NFA states>". <previous> is 0 at the start of the text, 2 after a word character.
+function dfa(key) {
+  if (key in ID) return ID[key]
+  if (ND >= 3000) { split("", ID); split("", KEY); split("", TR); split("", AC); ND = 0; GEN++ }
+  KEY[++ND] = key; ID[key] = ND
+  return ND
+}
+# One step from the DFA state d with the character c ("" at the end). The results are NX (next DFA state, 0 if none) and OK (a match ends before c).
+function step(d, c,   f, nf, i, j, s, k, u, prev, out, stk, sp, gen, w) {
+  nf = split(KEY[d], f, " "); u = f[1]; prev = f[2]; OK = 0; out = ""; MARK++
+  sp = 0; for (i = nf; i >= 3; i--) stk[++sp] = f[i]
+  while (sp > 0) {
+    s = stk[sp--]
+    if (SEEN[s] == MARK) continue
+    SEEN[s] = MARK; k = ST[s]
+    if (k == "c") { if (c != "" && (((SS[s], c) in HAS) != NEG[SS[s]]) && NEXT[SN[s]] != MARK) { NEXT[SN[s]] = MARK; out = out " " SN[s] } }
+    else if (k == "e") { for (j = EN[s]; j >= 1; j--) stk[++sp] = EX[s, j] }
+    else if (k == "@") { if (holds(SS[s], prev, c)) stk[++sp] = SN[s] }
+    else OK = 1
+  }
+  if (u && NEXT[START] != MARK) out = out " " START
+  gen = GEN; w = (COND && is_word(c)) ? 2 : 1
+  NX = (out == "" || c == "") ? 0 : dfa(u " " w out)
+  if (gen == GEN) { TR[d, c] = NX; AC[d, c] = OK }
+}
+# at(j) is the character j of the text, and slice(a, n) is a part of it. Some awks count from the start of the string in each substr.
+# Thus the text has two windows. BL is a block of 8192 characters from BS to BE - 1, and CL has 128 characters of it from CS to CE - 1.
+function block(a) { BS = a; BL = substr(S, a, 8192); BE = a + 8192; CS = CE = 0 }
+function at(j) {
+  if (j < CS || j >= CE) {
+    if (j < BS || j >= BE) block(j)
+    CS = j; CL = substr(BL, j - BS + 1, 128); CE = j + 128; if (CE > BE) CE = BE
+  }
+  return substr(CL, j - CS + 1, 1)
+}
+function slice(a, n) {
+  if (n <= 0) return ""
+  if (n > 8192) return substr(S, a, n)
+  if (a < BS || a + n > BE) block(a)
+  return substr(BL, a - BS + 1, n)
+}
+# lines() reads the rest of the input. It joins the lines in groups, because one long string that grows with each line needs quadratic time.
+function lines(   line, t, i, n, k) {
+  t = ""; n = 0; k = 0
+  while ((getline line) > 0) {
+    t = (k++ == 0) ? line : t "\n" line
+    if (k == 256) { PART[++n] = t; k = 0; t = "" }
+  }
+  if (k > 0) PART[++n] = t
+  for (; n > 1; n = k) {
+    k = 0
+    for (i = 1; i <= n; i += 2) { t = i < n ? PART[i] "\n" PART[i + 1] : PART[i]; PART[++k] = t }
+  }
+  return n ? PART[1] : ""
+}
+# scan(i, u). With u = 0 the result is the end of the longest match that starts at i. With u = 1 it is the first end of a match that starts at i or after it. The result is 0 if there is no match.
+function scan(i, u,   d, j, c, e) {
+  d = dfa(u " " (i == 1 ? 0 : (COND && is_word(at(i - 1))) ? 2 : 1) " " START); e = 0
+  for (j = i; ; j++) {
+    c = j > L ? "" : (j >= CS && j < CE) ? substr(CL, j - CS + 1, 1) : at(j)
+    if ((d, c) in TR) { NX = TR[d, c]; OK = AC[d, c] } else step(d, c)
+    if (OK) { e = j; if (u) return e }
+    if (NX == 0) return e
+    d = NX
+  }
+}
+# The leftmost-longest match at i or after it. The result is 1 if there is one, with the start MS and the end ME.
+function search(i,   j, e) {
+  j = scan(i, 1); if (j == 0) return 0
+  for (; i <= j; i++) { e = scan(i, 0); if (e) { MS = i; ME = e; return 1 } }
+  return 0
 }
 BEGIN {
-  eb = !(match("abc", "[a-z]{2,3}") && RLENGTH == 3);
-  p = fix_ere(ENVIRON["SHIMU_RE_P"], eb);
-  s = ""; _rf = 1;
-  while ((getline _rl) > 0) { if (_rf) { s = _rl; _rf = 0; } else s = s "\n" _rl; }
-  if (length(s) > 0) s = substr(s, 1, length(s) - 1);
-  md = ENVIRON["SHIMU_RE_M"];
-  if (md == "match") exit (s ~ p ? 10 : 11);
-  r = ENVIRON["SHIMU_RE_R"]; pad = ""; s1 = "\001D\002"; s2 = "\001E\002";
-  while (index(s, s1) > 0 || index(s, s2) > 0) { pad = pad "X"; s1 = "\001D" pad "\002"; s2 = "\001E" pad "\002"; }
-  t = s; gsub(p, s1 "&" s2, t);
-  out = ""; l1 = length(s1); l2 = length(s2); prev_ne = 0;
-  while ((i1 = index(t, s1)) > 0) {
-    if (i1 > 1) { if (md == "replace") out = out substr(t, 1, i1 - 1); prev_ne = 0; }
-    t = substr(t, i1 + l1); i2 = index(t, s2);
-    if (i2 == 0) break;
-    m = substr(t, 1, i2 - 1); t = substr(t, i2 + l2);
-    if (length(m) == 0 && prev_ne) { prev_ne = 0; continue; }
-    if (md == "replace") out = out r; else printf "%d:%s\n", length(m), m;
-    prev_ne = (length(m) > 0) ? 1 : 0;
+  for (i = 1; i < 256; i++) { CHR[i] = sprintf("%c", i); ORD[CHR[i]] = i }
+  EBRACK = "Unmatched [, [^, [:, [., or [="; ERANGE = "Invalid range end"; EBR = "Invalid content of \\{\\}"; EBIG = "Regular expression too big"
+  CLS["digit"] = "0123456789"; CLS["lower"] = "abcdefghijklmnopqrstuvwxyz"; CLS["upper"] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  CLS["alpha"] = CLS["lower"] CLS["upper"]; CLS["alnum"] = CLS["alpha"] CLS["digit"]; CLS["xdigit"] = CLS["digit"] "abcdefABCDEF"
+  CLS["blank"] = " \t"; CLS["space"] = " \t\n\r\f\v"; CLS["cntrl"] = CHR[127]; CLS["punct"] = ""
+  for (i = 1; i < 32; i++) CLS["cntrl"] = CLS["cntrl"] CHR[i]
+  for (i = 33; i < 127; i++) if (index(CLS["alnum"], CHR[i]) == 0) CLS["punct"] = CLS["punct"] CHR[i]
+  CLS["graph"] = CLS["alnum"] CLS["punct"]; CLS["print"] = " " CLS["graph"]
+  # For `findall` each match starts with ":", and each more line of the match starts with "+".
+  # The input is the line "<mode> <pattern length> <replacement length>", then the pattern, the replacement, the text and an "x".
+  getline line; split(line, f, " "); S = lines()
+  P = substr(S, 1, f[2]); R = substr(S, f[2] + 1, f[3]); S = substr(S, f[2] + f[3] + 1); L = length(S) - 1; S = substr(S, 1, L); block(1)
+  N = length(P); I = 1; BAD = ""; top = parse()
+  if (BAD == "") { START = state("e"); s = state("F"); build(top, START, s) }
+  if (BAD != "") { print BAD; exit 2 }
+  if (f[1] == "match") exit (scan(1, 1) ? 10 : 11)
+  off = 1; prev_ne = 0
+  while (search(off)) {
+    if (MS == off && ME == off && prev_ne) {
+      if (off > L) break
+      if (f[1] == "replace") printf "%s", at(off)
+      off++; prev_ne = 0; continue
+    }
+    if (f[1] == "replace") printf "%s%s", slice(off, MS - off), R
+    else { m = slice(MS, ME - MS); if (index(m, "\n")) gsub(/\n/, "\n+", m); print ":" m }
+    if (ME == MS) {
+      if (ME > L) { off = ME; break }
+      if (f[1] == "replace") printf "%s", at(ME)
+      off = ME + 1; prev_ne = 0
+    } else { off = ME; prev_ne = 1 }
   }
-  if (md == "replace") printf "%sx", out t;
-}'
+  if (f[1] == "replace") printf "%sx", substr(S, off)
 }
-
-py_re_sh() {
-  # py_re_sh <match|replace|findall> (reads NUL-delimited pat\0txt or pat\0rep\0txt on stdin; byte-oriented POSIX ERE)
-  python3 -I -W ignore -c '
-import re, sys
-CLS = {
-    b"alnum":b"0-9A-Za-z",b"alpha":b"A-Za-z",b"blank":b" \\t",b"cntrl":b"\\x00-\\x1f\\x7f",
-    b"digit":b"0-9",b"graph":b"\\x21-\\x7e",b"lower":b"a-z",b"print":b"\\x20-\\x7e",
-    b"punct":b"!\"#$%&'\''()*+,\\-./:;<=>?@\\[\\\\\\]^_`{|}~",b"space":b" \\t\\n\\r\\f\\v",
-    b"upper":b"A-Z",b"xdigit":b"0-9A-Fa-f",
-}
-def ere_to_py(p):
-    o, i, n, cc = [], 0, len(p), False
-    while i < n:
-        c = p[i:i+1]
-        if cc:
-            if c == b"[" and p[i+1:i+2] == b":":
-                k = p.find(b":]", i + 2)
-                if k == -1: raise re.error("unterminated character class")
-                nm = p[i+2:k]
-                if nm not in CLS: raise re.error("invalid character class: " + nm.decode("latin1"))
-                o.append(CLS[nm]); i = k + 2; continue
-            if c == b"\\": o.append(b"\\\\")
-            elif c == b"]": cc = False; o.append(b"]")
-            else: o.append(c)
-        elif c == b"\\" and i + 1 < n:
-            nx = p[i+1:i+2]
-            if (b"A" <= nx <= b"Z") or (b"a" <= nx <= b"z") or (b"0" <= nx <= b"9"):
-                o.append(nx)
-            else:
-                o.append(p[i:i+2])
-            i += 2; continue
-        elif c == b"{":
-            j = i + 1
-            while j < n and b"0" <= p[j:j+1] <= b"9": j += 1
-            if j > i + 1:
-                if j < n and p[j:j+1] == b",":
-                    j += 1
-                    while j < n and b"0" <= p[j:j+1] <= b"9": j += 1
-                if j >= n or p[j:j+1] != b"}":
-                    raise re.error("Unmatched {")
-            o.append(c)
-        elif c == b"(":
-            if p[i+1:i+2] == b"?": raise re.error("invalid regex: nothing to repeat")
-            o.append(c)
-        elif c == b"[":
-            cc = True; o.append(b"[")
-            if p[i+1:i+2] == b"^": o.append(b"^"); i += 1
-            if p[i+1:i+2] == b"]": o.append(b"\\]"); i += 1
-        elif c == b"$": o.append(b"\\Z")
-        else: o.append(c)
-        i += 1
-    return b"".join(o)
-mode = sys.argv[1]
-parts = sys.stdin.buffer.read().split(b"\x00")
-pat = parts[0]
-if mode == "replace":
-    r, s = parts[1], parts[2]
-else:
-    s = parts[1]
-try: rx = re.compile(ere_to_py(pat), re.DOTALL)
-except re.error as e: sys.stderr.write(str(e)); sys.exit(2)
-if mode == "match": sys.exit(0 if rx.search(s) else 1)
-prev_ne = False; prev_end = -1
-if mode == "replace":
-    out = []; pos = 0
-    for m in rx.finditer(s):
-        if m.start() == m.end() and prev_ne and m.start() == prev_end: prev_ne = False; continue
-        out.append(s[pos:m.start()]); out.append(r); pos = m.end()
-        prev_ne = (m.end() > m.start()); prev_end = m.end()
-    out.append(s[pos:])
-    sys.stdout.buffer.write(b"".join(out) + b"x")
-else:
-    for m in rx.finditer(s):
-        if m.start() == m.end() and prev_ne and m.start() == prev_end: prev_ne = False; continue
-        vb = m.group(0)
-        sys.stdout.buffer.write(f"{len(vb)}:".encode() + vb + b"\n")
-        prev_ne = (m.end() > m.start()); prev_end = m.end()
-' "$1"
+' 2>&1; printf '::%d' "$?")
+  _rr_c=${_rr_o##*::}
+  RET=${_rr_o%::*}
+  if [ "$_rr_c" -ne 0 ]; then strip_trailing_nl_str "$RET"; fi
+  return "$_rr_c"
 }
 
 is_sensitive_http_hdr_sh() {
@@ -15828,6 +15973,61 @@ __SHIMU_PY_HTTP__
   RET=$_hresm; return 0
 }
 
+is_root_or_dot_sh() {
+  # is_root_or_dot_sh <path>: true for `/`, `.`, `..`, a path that ends in `/.` or `/..`, and each other name of `/`.
+  # A removal of one of these deletes files that the caller did not name. Some versions of `rm` do not refuse them.
+  _rod=$1
+  [ -n "$_rod" ] || return 1
+  while :; do case $_rod in ?*/) _rod=${_rod%/} ;; *) break ;; esac; done
+  case $_rod in /|.|..|*/.|*/..) return 0 ;; esac
+  [ ! -L "$_rod" ] && [ "$_rod" -ef / ] 2>/dev/null
+}
+
+path_hidden_sh() {
+  # path_hidden_sh <path>: true if a directory in the path does not permit a search. `-e` is false for such a path also when it exists.
+  _phs=$1
+  while :; do
+    while :; do case $_phs in ?*/) _phs=${_phs%/} ;; *) break ;; esac; done
+    case $_phs in
+    ''|/) return 1 ;;
+    */*) _phs=${_phs%/*}; _phs=${_phs:-/} ;;
+    *) [ ! -x . ]; return ;;
+    esac
+    if [ -d "$_phs" ]; then [ ! -x "$_phs" ]; return; fi
+  done
+}
+
+proc_exec_sh() {
+  # proc_exec_sh <argv...>: replaces this shell with the program. If it cannot start, the message and the exit code are the same as in the C engine.
+  _px_e="No such file or directory"
+  case $1 in
+  '') ;;
+  */*)
+    if [ -f "$1" ] && [ -x "$1" ]; then exec "$@"; fi
+    if [ -e "$1" ]; then _px_e="Permission denied"; fi ;;
+  *)
+    _px_ifs=$IFS; IFS=:; set -f
+    for _px_d in $PATH; do
+      _px_f="${_px_d:-.}/$1"
+      if [ -f "$_px_f" ]; then
+        if [ -x "$_px_f" ]; then set +f; IFS=$_px_ifs; exec "$@"; fi
+        _px_e="Permission denied"
+      fi
+    done
+    set +f; IFS=$_px_ifs ;;
+  esac
+  printf "proc/run: exec failed for '%s': %s\n" "$1" "$_px_e" >&2
+  exit 127
+}
+
+is_link_with_slash_sh() {
+  # `link/` is the directory behind the link, but `rmdir` cannot remove it by that name
+  case $1 in ?*/) ;; *) return 1 ;; esac
+  _lws=$1
+  while :; do case $_lws in ?*/) _lws=${_lws%/} ;; *) break ;; esac; done
+  [ -L "$_lws" ]
+}
+
 call_builtin_caps() {
   # call_builtin_caps <name> <args_lid> <env_id>
   _bn=$1
@@ -15897,7 +16097,8 @@ call_builtin_caps() {
       set -- "$_cmd"
       ipc_close_in_subshell_sh
       restore_caller_env_sh
-      sh -c "$1" 2>&1
+      # The inner shell writes "Killed" and other such messages, and they are not part of the output
+      ( ( exec sh -c "$1" 2>&1 ); exit $? ) 2>/dev/null
       _ec=$?
       printf '::%d' "$_ec"
     )
@@ -16016,45 +16217,12 @@ print(obj if isinstance(obj, str) else json.dumps(obj))
   re/match?)
     req2_cap_sh "re/match?" "regex" "S" "S" || return 1
     vget2 _pat "$_v1" _txt "$_v2"
-    case $CAP_REGEX in
-    awk|gawk|mawk)
-      _rerr=$(printf '%sx' "$_txt" | SHIMU_RE_P=$_pat awk_re_sh match 2>&1); _rrc=$?
-      if [ "$_rrc" -eq 10 ]; then _rrc=0; elif [ "$_rrc" -eq 11 ]; then _rrc=1; else _rrc=2; fi ;;
-    python3)
-      _rerr=$(printf '%s\000%s' "$_pat" "$_txt" | py_re_sh match 2>&1); _rrc=$? ;;
-    grep)
-      # Reject leading invalid ERE quantifiers like (?i) that GNU grep treats literally
-      _gr_bad=0; _gr_s=$_pat; _gr_cc=0; _gr_atom=0; _gr_esc=0
-      while [ -n "$_gr_s" ]; do
-        _gr_r=${_gr_s#?}; _gr_c=${_gr_s%"$_gr_r"}; _gr_s=$_gr_r
-        if [ "$_gr_esc" -eq 1 ]; then _gr_esc=0; _gr_atom=1; continue; fi
-        if [ "$_gr_cc" -eq 1 ]; then
-          [ "$_gr_c" = "]" ] && { _gr_cc=0; _gr_atom=1; }
-          continue
-        fi
-        case $_gr_c in
-        '\') _gr_esc=1 ;;
-        '[') _gr_cc=1; _gr_atom=0
-             case $_gr_s in '^'*) _gr_s=${_gr_s#^} ;; esac
-             case $_gr_s in ']'*) _gr_s=${_gr_s#]} ;; esac ;;
-        '('|'|'|'^'|'$') _gr_atom=0 ;;
-        ')') _gr_atom=1 ;;
-        '*'|'+'|'?') [ "$_gr_atom" -eq 0 ] && { _gr_bad=1; break; }; _gr_atom=0 ;;
-        *) _gr_atom=1 ;;
-        esac
-      done
-      if [ "$_gr_bad" -eq 1 ]; then
-        _rerr="invalid quantifier"; _rrc=2
-      elif printf 'a' | grep -Eqz 'a' 2>/dev/null; then
-        _rerr=$(printf '%s' "$_txt" | grep -Eqz -- "$_pat" 2>&1); _rrc=$?
-      else
-        _rerr=$(printf '%s\n' "$_txt" | grep -Eq -- "$_pat" 2>&1); _rrc=$?
-      fi ;;
+    re_run_sh match "$_pat" "" "$_txt"
+    case $? in
+    10) RET=$V_TRUE; return 0 ;;
+    11) RET=$V_FALSE; return 0 ;;
+    *) rerr "re/match?: invalid regex: $RET"; return 1 ;;
     esac
-    if [ "$_rrc" -eq 0 ]; then RET=$V_TRUE
-    elif [ "$_rrc" -eq 1 ]; then RET=$V_FALSE
-    else strip_trailing_nl_str "$_rerr"; rerr "re/match?: invalid regex: $RET"; return 1; fi
-    return 0
     ;;
   re/replace)
     ac 3 3 || return 1
@@ -16064,20 +16232,8 @@ print(obj if isinstance(obj, str) else json.dumps(obj))
     rt "$_v2" S || return 1
     rt "$_v3" S || return 1
     eval "_pat=\$VV_$_v1; _rep=\$VV_$_v2; _txt=\$VV_$_v3"
-    case $CAP_REGEX in
-    awk|gawk|mawk)
-      _rout=$(printf '%sx' "$_txt" | SHIMU_RE_P=$_pat SHIMU_RE_R=$_rep awk_re_sh replace 2>&1) || { strip_trailing_nl_str "$_rout"; rerr "re/replace: invalid regex: $RET"; return 1; }
-      _rout=${_rout%x}
-      ;;
-    python3)
-      _rout=$(printf '%s\000%s\000%s' "$_pat" "$_rep" "$_txt" | py_re_sh replace 2>&1) || { strip_trailing_nl_str "$_rout"; rerr "re/replace: invalid regex: $RET"; return 1; }
-      _rout=${_rout%x}
-      ;;
-    *)
-      rerr "re/replace: requires awk or python3"; return 1
-      ;;
-    esac
-    mks "$_rout"; return 0
+    re_run_sh replace "$_pat" "$_rep" "$_txt" || { rerr "re/replace: invalid regex: $RET"; return 1; }
+    mks "${RET%x}"; return 0
     ;;
 
   # ---- Pure-Core / Accelerated Crypto Hash ----
@@ -16296,6 +16452,7 @@ print(obj if isinstance(obj, str) else json.dumps(obj))
     req1_cap_sh "fs/list" "fs-read" "S" "fs-rich" || return 1
     vget _fp "$_v1"
     req_fsr "$_fp" 1 || return 1
+    if path_hidden_sh "$_fp"; then rerr "fs/list: cannot list '$_fp': permission denied"; return 1; fi
     if [ ! -d "$_fp" ]; then rerr "fs/list: not a directory '$_fp'"; return 1; fi
     if [ ! -r "$_fp" ]; then rerr "fs/list: cannot list '$_fp': permission denied"; return 1; fi
     fs_list_dir_sorted_sh "$_fp"
@@ -16342,6 +16499,9 @@ print(obj if isinstance(obj, str) else json.dumps(obj))
       *)  req_fsr "${_mv_dd%/}/${_mv_lt}" 1 || return 1 ;;
       esac
     fi
+    if is_root_or_dot_sh "$_src"; then
+      rerr "fs/mv: cannot move '$_src' (the root, '.' or '..')"; return 1
+    fi
     if [ -e "$_src" ] || [ -L "$_src" ]; then
       _mv_tgt=$_dst
       if [ -d "$_dst" ]; then
@@ -16354,6 +16514,10 @@ print(obj if isinstance(obj, str) else json.dumps(obj))
       fi
       if [ "$_src" = "$_mv_tgt" ] || ( [ ! -L "$_src" ] && [ ! -L "$_mv_tgt" ] && [ "$_src" -ef "$_mv_tgt" ] 2>/dev/null ); then
         RET=$V_TRUE; return 0
+      fi
+      if [ -L "$_src" ] && [ ! -L "$_mv_tgt" ] && [ "$_src" -ef "$_mv_tgt" ] 2>/dev/null; then
+        # A rename puts a link in the place of its own target, and the data is lost
+        rerr "fs/mv: failed '$_src' -> '$_dst'"; return 1
       fi
       if [ -L "$_src" ] && [ -L "$_mv_tgt" ]; then
         case $_src in */*) _msd=${_src%/*}; [ -z "$_msd" ] && _msd="/"; _msb=${_src##*/} ;; *) _msd="."; _msb=$_src ;; esac
@@ -16381,10 +16545,16 @@ print(obj if isinstance(obj, str) else json.dumps(obj))
         rerr "fs/rm: cannot remove fs-root itself"; return 1
       fi
     fi
+    if is_root_or_dot_sh "$_fp"; then
+      rerr "fs/rm: cannot remove '$_fp' (the root, '.' or '..')"; return 1
+    fi
+    if is_link_with_slash_sh "$_fp"; then
+      rerr "fs/rm: failed for '$_fp'"; return 1
+    fi
     if ! rm -rf -- "$_fp" 2>/dev/null; then
       if [ -d "$_fp" ] && [ ! -L "$_fp" ] && rmdir -- "$_fp" 2>/dev/null; then
         :
-      elif [ -e "$_fp" ] || [ -L "$_fp" ]; then
+      elif [ -e "$_fp" ] || [ -L "$_fp" ] || path_hidden_sh "$_fp"; then
         rerr "fs/rm: failed for '$_fp'"; return 1
       fi
     fi
@@ -16604,7 +16774,8 @@ call_builtin_os() {
     req_fsr "$_fp" 1 || return 1
     dec_to_oct4_sh "$_mv"; _moct=$RET
     _cp=$_fp; case $_cp in -*) _cp="./$_cp" ;; esac
-    chmod "$_moct" "$_cp" 2>/dev/null || { rerr "fs/chmod: failed on '$_fp'"; return 1; }
+    # With fewer than five digits, GNU `chmod` keeps the setuid and setgid bits of a folder
+    chmod "00$_moct" "$_cp" 2>/dev/null || { rerr "fs/chmod: failed on '$_fp'"; return 1; }
     RET=$V_TRUE; return 0
     ;;
   fs/symlink)
@@ -16713,13 +16884,16 @@ call_builtin_os() {
     if [ -n "$SANDBOX_FS_ROOT" ] && [ "$FS_ROOT_LAST_RESOLVED" = "$SANDBOX_FS_ROOT" ]; then
       rerr "fs/with-lock: cannot lock fs-root itself"; return 1
     fi
+    # A lock `x/` with a file `x` in its place is busy, but `-e` does not find `x/`
+    _wbare=$_lp
+    while :; do case $_wbare in ?*/) _wbare=${_wbare%/} ;; *) break ;; esac; done
     _wel=0; _wgot=0
     while :; do
       if [ "${SIG_ANY:-0}" -ne 0 ]; then
         dispatch_pending_signals_sh "$_benv" || return 1
       fi
       if mkdir -- "$_lp" 2>/dev/null; then _wgot=1; break; fi
-      if [ ! -e "$_lp" ] && [ ! -L "$_lp" ]; then
+      if [ ! -e "$_wbare" ] && [ ! -L "$_wbare" ]; then
         rerr "fs/with-lock: cannot create lock '$_lp'"; return 1
       fi
       if lock_try_reclaim_stale_sh "$_lp"; then continue; fi
@@ -19701,14 +19875,13 @@ call_builtin_ui() {
     if [ "$_ap_pw" -le 0 ]; then
       rerr "${_bn}: pad string must have visible width >= 1"; return 1
     fi
+    if [ "$_ap_w" -gt 16777216 ]; then rerr "${_bn}: width exceeds limit (16777216)"; return 1; fi
     ansi_width_sh "$_ap_t"; _ap_tw=$RET
     if [ "$_ap_tw" -ge "$_ap_w" ]; then RET=$_v1; return 0; fi
     _ap_need=$((_ap_w - _ap_tw))
     _ap_reps=$((_ap_need / _ap_pw))
     _ap_rem=$((_ap_need % _ap_pw))
-    _ap_fill=""
-    _ap_k=0
-    while [ "$_ap_k" -lt "$_ap_reps" ]; do _ap_fill="${_ap_fill}${_ap_pad}"; _ap_k=$((_ap_k + 1)); done
+    str_times_sh "$_ap_pad" "$_ap_reps"; _ap_fill=$RET
     _ap_k=0
     while [ "$_ap_k" -lt "$_ap_rem" ]; do _ap_fill="${_ap_fill} "; _ap_k=$((_ap_k + 1)); done
     if [ "$_bn" = "ansi/pad-left" ]; then mks "${_ap_fill}${_ap_t}"; else mks "${_ap_t}${_ap_fill}"; fi
@@ -23780,15 +23953,15 @@ except (KeyboardInterrupt, _SigInterrupt):
     get_v1
     async_parse_handle_sh "proc/kill" "$_v1" || return 1
     _pk_id=$RET
+    if [ -z "$PROC_SUP_SOCK" ] || [ ! -S "$PROC_SUP_SOCK" ]; then
+      rerr "proc/kill: invalid or closed handle"; return 1
+    fi
     _pk_sig="TERM"
     if [ "$_ac" -eq 2 ]; then
       lget _v2 "$_al" 1; rt "$_v2" S || return 1; vget _pk_sig "$_v2"
       if ! async_validate_sig_name_sh "$_pk_sig"; then
         rerr "proc/kill: unsupported signal '$_pk_sig' (allowed: TERM KILL INT HUP USR1 USR2)"; return 1
       fi
-    fi
-    if [ -z "$PROC_SUP_SOCK" ] || [ ! -S "$PROC_SUP_SOCK" ]; then
-      rerr "proc/kill: invalid or closed handle"; return 1
     fi
     proc_sup_rpc_sh "{\"op\":\"kill\",\"id\":${_pk_id},\"sig\":\"${_pk_sig}\"}" || return 1
     _pk_res=$RET
@@ -24588,13 +24761,13 @@ print(" ".join(str(b) for b in dk))' "$_pb_pf" "$_pb_sf" "$_pb_it" "$_pb_len" 2>
     ac 3 4 || return 1
     lget _v1 "$_al" 0; lget _v2 "$_al" 1; lget _v3 "$_al" 2
     rt "$_v1" L || return 1; rt "$_v2" L || return 1; rt "$_v3" L || return 1
+    if [ "$_ac" -eq 4 ]; then lget _v4 "$_al" 3; rt "$_v4" L || return 1; fi
     _ae_enc=0; [ "$_bn" = "crypto/aead-encrypt" ] && _ae_enc=1
     b64_read_byte_list_sh "$_bn" "$_v1" "AEADK" || return 1; _ae_kn=$RET
     b64_read_byte_list_sh "$_bn" "$_v2" "AEADN" || return 1; _ae_nn=$RET
     b64_read_byte_list_sh "$_bn" "$_v3" "AEADD" || return 1; _ae_dn=$RET
     _ae_an=0
     if [ "$_ac" -eq 4 ]; then
-      lget _v4 "$_al" 3; rt "$_v4" L || return 1
       b64_read_byte_list_sh "$_bn" "$_v4" "AEADA" || return 1; _ae_an=$RET
     fi
     if [ "$_ae_kn" -ne 32 ]; then rerr "${_bn}: key must be 32 bytes"; return 1; fi
@@ -25971,7 +26144,10 @@ call_builtin_game_audio() {
     audio_parse_spec_sh "audio/seq" "$_aq_opt" 1 || return 1
     _aq_bw=$_asp_w; _aq_bdur=$_asp_dur; _aq_bsr=$_asp_sr; _aq_bamp=$_asp_amp
     _aq_batt=$_asp_att; _aq_bdec=$_asp_dec; _aq_bsus=$_asp_sus; _aq_brel=$_asp_rel; _aq_bsd=$_asp_seed
-    mkl; _aq_out=$RET; _aq_tot=0
+    mkl; _aq_out=$RET
+    # Pass 1 finds each error and the limit before pass 2 computes a sample
+    for _aq_pass in 1 2; do
+    _aq_tot=0
     # Split MML on ASCII whitespace (space/tab/CR/LF) without globbing
     _aq_oifs=$IFS; IFS=" ${TAB}${NL}${CR}"
     set -f
@@ -25995,17 +26171,18 @@ call_builtin_game_audio() {
       if [ "$_aq_tot" -gt 2646000 ]; then rerr "audio/seq: output exceeds 2646000 sample limit"; return 1; fi
       case $_aq_nt in
       R|r|-)
-        _aq_k=0
+        _aq_k=0; if [ "$_aq_pass" -eq 1 ]; then _aq_k=$_aq_ns; fi
         while [ "$_aq_k" -lt "$_aq_ns" ]; do lpushi "$_aq_out" 0; _aq_k=$((_aq_k + 1)); done ;;
       *)
         mks "$_aq_nt"; _aq_nv=$RET
         audio_parse_note_sh "audio/seq" "$_aq_nv" || return 1
         _aq_fm=$RET
-        audio_synth_append_sh "$_aq_out" "$_aq_bw" "$_aq_fm" "$_aq_d" "$_aq_bsr" "$_aq_bamp" "$_aq_batt" "$_aq_bdec" "$_aq_bsus" "$_aq_brel" "$_aq_bsd" ;;
+        [ "$_aq_pass" -eq 1 ] || audio_synth_append_sh "$_aq_out" "$_aq_bw" "$_aq_fm" "$_aq_d" "$_aq_bsr" "$_aq_bamp" "$_aq_batt" "$_aq_bdec" "$_aq_bsus" "$_aq_brel" "$_aq_bsd" ;;
       esac
       set -f; IFS=" ${TAB}${NL}${CR}"
     done
     set +f; IFS=$_aq_oifs
+    done
     RET=$_aq_out; return 0
     ;;
   audio/mix)
@@ -27220,7 +27397,8 @@ toml_parse_basic_str_sh() {
         fi
         utf8_cp_to_str_sh "$_ucp"
         _tbs="${_tbs}${RET}" ;;
-      *) rerr "toml/parse: invalid escape '\\${_te}'"; return 1 ;;
+      [\ -~]) rerr "toml/parse: invalid escape '\\${_te}'"; return 1 ;;
+      *) rerr "toml/parse: invalid escape"; return 1 ;;
       esac
     else
       if [ "$_tml_ml" -eq 1 ] && [ "$_tc" = "$CR" ]; then
@@ -36830,10 +37008,6 @@ eval_node() {
   # eval_node <ast_vid> <env_id> -> RET
   [ "$ERR" -ne 0 ] && return 1
   [ "$CTRL" -ne 0 ] && { RET=$V_NIL; return 0; }
-  if [ "$SP" -ge 650 ] || [ $((SP + SH_EX)) -ge 940 ]; then
-    rerr "eval nesting depth exceeded (limit: 650)"
-    return 1
-  fi
   if [ "${SIG_ANY:-0}" -ne 0 ]; then
     dispatch_pending_signals_sh "$2" || return 1
   fi
@@ -36848,6 +37022,10 @@ eval_node() {
     if env_get "$2" "$_sid"; then
       return 0
     fi
+    if [ "$SP" -ge 650 ] || [ $((SP + SH_EX)) -ge 940 ]; then
+      rerr "eval nesting depth exceeded (limit: 650)"
+      return 1
+    fi
     eval "_en_nl=\${VLN_$1:-0}; _sname=\$VV_$1"
     _en_pl=$CUR_LINE
     [ "$_en_nl" -gt 0 ] && CUR_LINE=$_en_nl
@@ -36856,6 +37034,11 @@ eval_node() {
     return 1
     ;;
   L)
+    # The depth limit is for forms. A symbol or a number at the limit is correct, as in the C engine.
+    if [ "$SP" -ge 650 ] || [ $((SP + SH_EX)) -ge 940 ]; then
+      rerr "eval nesting depth exceeded (limit: 650)"
+      return 1
+    fi
     eval "_en_nl=\${VLN_$1:-0}; _ln=\$VL_$1"
     if [ "$_ln" -eq 0 ]; then
       RET=$1
@@ -37941,19 +38124,8 @@ static inline pid_t waitpid(pid_t p, int *st, int opt) { (void)p; (void)st; (voi
 #endif
 static inline FILE *popen(const char *c, const char *m) { (void)c; (void)m; errno = ENOSYS; return NULL; }
 static inline int pclose(FILE *f) { (void)f; return -1; }
-static inline int chmod(const char *p, mode_t m) { (void)p; (void)m; return 0; }
-static inline int fchmod(int fd, mode_t m) { (void)fd; (void)m; return 0; }
 static inline uid_t geteuid(void) { return 0; }
 static inline uid_t getuid(void) { return 0; }
-static inline int mkstemp(char *t) { (void)t; errno = ENOSYS; return -1; }
-static inline char *mkdtemp(char *t) { (void)t; errno = ENOSYS; return NULL; }
-static inline char *realpath(const char *path, char *out) {
-  if (!path) return NULL;
-  size_t n = strlen(path);
-  char *res = out ? out : (char *)malloc(n + 1);
-  if (res) memcpy(res, path, n + 1);
-  return res;
-}
 #ifndef F_DUPFD
 #define F_DUPFD 0
 #endif
@@ -38050,115 +38222,95 @@ static inline int shimu_wasm_gethostname(char *b, size_t n) {
 }
 #define gethostname shimu_wasm_gethostname
 
-/* In-memory Virtual File System for wasm32 host VFS parity with 01_engine.js */
-typedef struct {
-  char *path;
-  unsigned char *data;
-  size_t len;
-} WasmVfsEntry;
-
-static WasmVfsEntry *g_wasm_vfs = NULL;
-static size_t g_wasm_vfs_len = 0;
-static size_t g_wasm_vfs_cap = 0;
-
-static void wasm_vfs_norm(const char *p, char *out, size_t out_sz) {
-  if (!p || !out || out_sz < 2) { if (out && out_sz) out[0] = '\0'; return; }
-  size_t o = 0;
-  int last_sl = 0;
-  for (size_t i = 0; p[i] && o + 1 < out_sz; i++) {
-    char c = p[i];
-    if (c == '\\') c = '/';
-    if (c == '/') {
-      if (last_sl) continue;
-      last_sl = 1;
-    } else last_sl = 0;
-    out[o++] = c;
-  }
-  while (o > 1 && out[o - 1] == '/') o--;
-  out[o] = '\0';
-}
-
-static WasmVfsEntry *wasm_vfs_find(const char *path) {
-  char norm[PATH_MAX];
-  wasm_vfs_norm(path, norm, sizeof(norm));
-  for (size_t i = 0; i < g_wasm_vfs_len; i++) {
-    if (strcmp(g_wasm_vfs[i].path, norm) == 0) return &g_wasm_vfs[i];
-  }
-  return NULL;
-}
-
-static int wasm_vfs_is_dir(const char *path) {
-  char norm[PATH_MAX];
-  wasm_vfs_norm(path, norm, sizeof(norm));
-  size_t nl = strlen(norm);
-  if (nl == 0) return 0;
-  if (nl == 1 && norm[0] == '/') return 1;
-  for (size_t i = 0; i < g_wasm_vfs_len; i++) {
-    const char *ep = g_wasm_vfs[i].path;
-    if (strncmp(ep, norm, nl) == 0 && ep[nl] == '/') return 1;
-  }
+/* The files are in the memory of the host (`src/web/03_wasm_host.js`), and the C library gets them with WASI calls.
+ * WASI has no permissions, thus the host gives them in `st_dev` and takes them with `shimu.chmod`. */
+__attribute__((import_module("shimu"), import_name("chmod")))
+int shimu_host_chmod(int fd, const char *path, size_t len, int mode);
+static inline int chmod(const char *p, mode_t m) {
+  int e = shimu_host_chmod(-1, p, strlen(p), (int)m);
+  if (e) { errno = e; return -1; }
   return 0;
 }
-
-static int wasm_vfs_set(const char *path, const unsigned char *data, size_t len, int append) {
-  char norm[PATH_MAX];
-  wasm_vfs_norm(path, norm, sizeof(norm));
-  WasmVfsEntry *e = wasm_vfs_find(norm);
-  if (e) {
-    if (append) {
-      unsigned char *nb = (unsigned char *)malloc(e->len + len + 1);
-      if (!nb) return 0;
-      if (e->len) memcpy(nb, e->data, e->len);
-      if (len) memcpy(nb + e->len, data, len);
-      nb[e->len + len] = '\0';
-      free(e->data);
-      e->data = nb;
-      e->len += len;
-      return 1;
-    }
-    unsigned char *nb = (unsigned char *)malloc(len + 1);
-    if (!nb) return 0;
-    if (len) memcpy(nb, data, len);
-    nb[len] = '\0';
-    free(e->data);
-    e->data = nb;
-    e->len = len;
-    return 1;
-  }
-  if (g_wasm_vfs_len >= g_wasm_vfs_cap) {
-    size_t nc = g_wasm_vfs_cap ? g_wasm_vfs_cap * 2 : 32;
-    WasmVfsEntry *na = (WasmVfsEntry *)realloc(g_wasm_vfs, nc * sizeof(WasmVfsEntry));
-    if (!na) return 0;
-    g_wasm_vfs = na;
-    g_wasm_vfs_cap = nc;
-  }
-  char *kp = (char *)malloc(strlen(norm) + 1);
-  unsigned char *nb = (unsigned char *)malloc(len + 1);
-  if (!kp || !nb) { free(kp); free(nb); return 0; }
-  strcpy(kp, norm);
-  if (len) memcpy(nb, data, len);
-  nb[len] = '\0';
-  g_wasm_vfs[g_wasm_vfs_len].path = kp;
-  g_wasm_vfs[g_wasm_vfs_len].data = nb;
-  g_wasm_vfs[g_wasm_vfs_len].len = len;
-  g_wasm_vfs_len++;
-  return 1;
-}
-
-static int wasm_vfs_rm(const char *path) {
-  char norm[PATH_MAX];
-  wasm_vfs_norm(path, norm, sizeof(norm));
-  for (size_t i = 0; i < g_wasm_vfs_len; i++) {
-    if (strcmp(g_wasm_vfs[i].path, norm) == 0) {
-      free(g_wasm_vfs[i].path);
-      free(g_wasm_vfs[i].data);
-      g_wasm_vfs[i] = g_wasm_vfs[g_wasm_vfs_len - 1];
-      g_wasm_vfs_len--;
-      return 1;
-    }
-  }
+static inline int fchmod(int fd, mode_t m) {
+  int e = shimu_host_chmod(fd, "", 0, (int)m);
+  if (e) { errno = e; return -1; }
   return 0;
 }
+static inline int shimu_wasm_mode(int rc, struct stat *st) {
+  if (rc == 0) { st->st_mode |= (mode_t)(st->st_dev & 07777); st->st_dev = 1; }
+  return rc;
+}
+/* The C library changes an empty path to ".". The correct result is an error. */
+static inline int shimu_wasm_no_path(const char *p) { if (*p) return 0; errno = ENOENT; return 1; }
+static inline int shimu_wasm_stat(const char *p, struct stat *st) { return shimu_wasm_no_path(p) ? -1 : shimu_wasm_mode(stat(p, st), st); }
+static inline int shimu_wasm_lstat(const char *p, struct stat *st) { return shimu_wasm_no_path(p) ? -1 : shimu_wasm_mode(lstat(p, st), st); }
+static inline int shimu_wasm_fstat(int fd, struct stat *st) { return shimu_wasm_mode(fstat(fd, st), st); }
+static inline FILE *shimu_wasm_fopen(const char *p, const char *m) { return shimu_wasm_no_path(p) ? NULL : fopen(p, m); }
+static inline DIR *shimu_wasm_opendir(const char *p) { return shimu_wasm_no_path(p) ? NULL : opendir(p); }
+/* `open` in WASI ignores the permissions of a new file. The umask is 022. */
+static inline int shimu_wasm_open(const char *p, int flags, int mode, ...) {
+  struct stat st;
+  if (shimu_wasm_no_path(p)) return -1;
+  int is_new = (flags & O_CREAT) && stat(p, &st) != 0;
+  int fd = open(p, flags, mode);
+  if (fd >= 0 && is_new) (void)fchmod(fd, (mode_t)mode & ~(mode_t)022);
+  return fd;
+}
+#define open(...)    shimu_wasm_open(__VA_ARGS__, 0)
+#define stat(p, st)  shimu_wasm_stat(p, st)
+#define lstat(p, st) shimu_wasm_lstat(p, st)
+#define fstat(f, st) shimu_wasm_fstat(f, st)
+#define fopen(p, m)  shimu_wasm_fopen(p, m)
+#define opendir(p)   shimu_wasm_opendir(p)
+
+/* `realpath` with `malloc` memory if `out` is NULL */
+static char *realpath(const char *path, char *out) {
+  char todo[PATH_MAX], done[PATH_MAX] = "", next[PATH_MAX], link[PATH_MAX];
+  struct stat st;
+  if (stat(path, &st) != 0) return NULL;
+  if (strlen(path) >= sizeof(todo)) { errno = ENAMETOOLONG; return NULL; }
+  strcpy(todo, path);
+  int links = 0;
+  while (todo[0]) {
+    char *sl = strchr(todo, '/');
+    size_t n = sl ? (size_t)(sl - todo) : strlen(todo);
+    char name[PATH_MAX];
+    memcpy(name, todo, n); name[n] = '\0';
+    memmove(todo, todo + n + (sl ? 1 : 0), strlen(todo + n) + (sl ? 0 : 1));
+    if (n == 0 || strcmp(name, ".") == 0) continue;
+    if (strcmp(name, "..") == 0) { char *up = strrchr(done, '/'); if (up) *up = '\0'; continue; }
+    if (strlen(done) + n + 2 > sizeof(next)) { errno = ENAMETOOLONG; return NULL; }
+    strcpy(next, done); strcat(next, "/"); strcat(next, name);
+    ssize_t ll = readlink(next, link, sizeof(link) - 1);
+    if (ll < 0) { strcpy(done, next); continue; }
+    link[ll] = '\0';
+    if (++links > 40 || (size_t)ll + strlen(todo) + 2 > sizeof(todo)) { errno = ELOOP; return NULL; }
+    if (link[0] == '/') done[0] = '\0';
+    strcat(link, "/"); strcat(link, todo); strcpy(todo, link);
+  }
+  if (!done[0]) strcpy(done, "/");
+  if (!out) return strdup(done);
+  return strcpy(out, done);
+}
+
+/* `mkstemp` (dir = 0) and `mkdtemp` (dir = 1). `/tmp` is not there before its first use. */
+static int shimu_wasm_mktemp(char *t, int dir) {
+  static const char abc[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  size_t n = strlen(t);
+  if (n < 6 || strcmp(t + n - 6, "XXXXXX") != 0) { errno = EINVAL; return -1; }
+  if (strncmp(t, "/tmp/", 5) == 0) (void)mkdir("/tmp", 0777);
+  for (int turn = 0; turn < 100; turn++) {
+    unsigned char r[6];
+    if (getentropy(r, sizeof(r)) != 0) return -1;
+    for (int i = 0; i < 6; i++) t[n - 6 + (size_t)i] = abc[r[i] % 62];
+    int fd = dir ? mkdir(t, 0700) : open(t, O_RDWR | O_CREAT | O_EXCL, 0600);
+    if (fd >= 0) { if (dir) (void)chmod(t, 0700); return fd; }
+    if (errno != EEXIST) return -1;
+  }
+  return -1;
+}
+static inline int mkstemp(char *t) { return shimu_wasm_mktemp(t, 0); }
+static inline char *mkdtemp(char *t) { return shimu_wasm_mktemp(t, 1) == 0 ? t : NULL; }
 #endif
 
 extern char **environ;
@@ -38170,8 +38322,8 @@ extern char **environ;
 #include "shimu_bundled_script.h"
 #endif
 
-#define SHIMU_VERSION  "0.2.3"
-#define SHIMU_BUILD_ID "2529126318-4012781"
+#define SHIMU_VERSION  "0.3.0"
+#define SHIMU_BUILD_ID "1243770092-4067662"
 
 /* ---- String Builder ------------------------------------------------------ */
 typedef unsigned char u8;
@@ -38292,7 +38444,7 @@ enum {
   PRIM_SYM_P, PRIM_LIST_P, PRIM_MAP_P, PRIM_FN_P,
   PRIM_TO_STR, PRIM_TO_INT,
   PRIM_STR, PRIM_STR_LEN, PRIM_STR_SLICE, PRIM_STR_JOIN,
-  PRIM_LIST, PRIM_LEN, PRIM_NTH, PRIM_FIRST, PRIM_LIST_LAST,
+  PRIM_LIST, PRIM_LEN, PRIM_EMPTY_P, PRIM_IDENTITY, PRIM_NTH, PRIM_FIRST, PRIM_LIST_LAST,
   PRIM_REST, PRIM_LIST_INIT, PRIM_PUSH, PRIM_CONCAT, PRIM_LIST_SET, PRIM_RANGE,
   PRIM_MAP, PRIM_GET, PRIM_ASSOC, PRIM_DISSOC, PRIM_HAS_P,
   PRIM_BIT_AND, PRIM_BIT_OR, PRIM_BIT_XOR, PRIM_BIT_NOT,
@@ -39051,13 +39203,17 @@ static u8 prim_id_for_c(cstr s) {
       return PRIM_NONE;
     case 'c': if (STREQ(s, "concat")) return PRIM_CONCAT; return PRIM_NONE;
     case 'd': if (STREQ(s, "dissoc")) return PRIM_DISSOC; return PRIM_NONE;
+    case 'e': if (STREQ(s, "empty?")) return PRIM_EMPTY_P; return PRIM_NONE;
     case 'f':
       if (STREQ(s, "first")) return PRIM_FIRST;
       if (STREQ(s, "fn?")) return PRIM_FN_P;
       return PRIM_NONE;
     case 'g': if (STREQ(s, "get")) return PRIM_GET; return PRIM_NONE;
     case 'h': if (STREQ(s, "has?")) return PRIM_HAS_P; return PRIM_NONE;
-    case 'i': if (STREQ(s, "int?")) return PRIM_INT_P; return PRIM_NONE;
+    case 'i':
+      if (STREQ(s, "int?")) return PRIM_INT_P;
+      if (STREQ(s, "identity")) return PRIM_IDENTITY;
+      return PRIM_NONE;
     case 'l':
       if (STREQ(s, "len")) return PRIM_LEN;
       if (STREQ(s, "list")) return PRIM_LIST;
@@ -39926,8 +40082,7 @@ static Val *parse_expr(Parser *p) {
           RERR("parse error (line %zu): unterminated escape in string", open_line);
         }
         char esc = p->src[p->pos++];
-        if (esc == '\n') {
-          p->line++;
+        if (esc < 0x20 || esc > 0x7e) { /* show only printable ASCII, one byte of a UTF-8 character is not valid text */
           free(sb.data);
           RERR("parse error (line %zu): unknown escape in string", open_line);
         }
@@ -40188,7 +40343,8 @@ static char *jp_parse_string_raw(JsonParser *p, uz *out_len) {
         }
         default:
           free(sb.data);
-          rerr("json/parse: invalid escape \\%c", esc);
+          if (esc < 0x20 || esc > 0x7e) rerr("json/parse: invalid escape"); /* one byte of a UTF-8 character is not valid text */
+          else rerr("json/parse: invalid escape \\%c", esc);
           return NULL;
       }
     } else if (c >= 0x80) {
@@ -41285,6 +41441,7 @@ static const char *const CORE_SPECS[][2] = {
   {"fn?", " x) -> bool"},
   {"fn/arity", " f) -> {min,max,variadic,builtin} (exact arity for closures; max:nil if variadic)"},
   {"macro?", " x) -> bool"},
+  {"identity", " x) -> x"},
   {"to-str", " x) -> str"},
   {"to-int", " x [radix]) -> int (optional radix 2..36 for str)"},
   {"int/format", " n radix) -> lowercase base-radix str (radix 2..36)"},
@@ -41333,6 +41490,7 @@ static const char *const CORE_SPECS[][2] = {
   {"glob/filter", " pat xs) -> list of strings in xs matching glob pat (* ? [...] \\)"},
   {"list", " x...) -> list"},
   {"len", " list|map|str) -> int"},
+  {"empty?", " list|map|str) -> bool"},
   {"nth", " xs idx) -> val (neg idx ok, errors if OOB)"},
   {"first", " xs) -> val|nil"},
   {"rest", " xs) -> list"},
@@ -42870,6 +43028,12 @@ static Val *run_http_req_c(Val *opts, cstr caller) {
       if (rc == 0 && out) {
         strip_trailing_nl(out);
         parse_int_exact(out, strlen(out), &status_code);
+      } else if (out) {
+        /* `-w` writes the status also after an error. It is not a part of the message. */
+        strip_trailing_nl(out);
+        uz ol = strlen(out);
+        if (ol >= 3 && strspn(out + ol - 3, "0123456789") == 3 && (ol == 3 || out[ol - 4] == '\n')) out[ol - 3] = '\0';
+        strip_trailing_nl(out);
       }
       if (rc == 0 && (status_code == 301 || status_code == 302 || status_code == 303 || status_code == 307 || status_code == 308)) {
         char *loc = NULL;
@@ -43174,9 +43338,35 @@ static int mkdir_p(cstr path) {
   return rc;
 }
 
+/* `/`, `.`, `..`, a path that ends in `/.` or `/..`, and each other name of `/`.
+   A removal of one of these deletes files that the caller did not name. */
+static int is_root_or_dot_c(cstr path) {
+  uz n = strlen(path);
+  if (n == 0) return 0;
+  while (n > 0 && path[n - 1] == '/') n--;
+  if (n == 0) return 1;
+  uz b = n;
+  while (b > 0 && path[b - 1] != '/') b--;
+  if ((n - b == 1 && path[b] == '.') || (n - b == 2 && path[b] == '.' && path[b + 1] == '.')) return 1;
+  struct stat st, rst;
+  return lstat(path, &st) == 0 && stat("/", &rst) == 0 && st.st_dev == rst.st_dev && st.st_ino == rst.st_ino;
+}
+
+/* `link/` is the directory behind the link, but `rmdir` cannot remove it by that name */
+static int is_link_with_slash_c(cstr path) {
+  uz n = strlen(path);
+  if (n < 2 || path[n - 1] != '/') return 0;
+  while (n > 1 && path[n - 1] == '/') n--;
+  char *bare = xstrdup_n(path, n);
+  struct stat st;
+  int is_link = lstat(bare, &st) == 0 && S_ISLNK(st.st_mode);
+  free(bare);
+  return is_link;
+}
+
 static int rm_tree_c(cstr path, int private_copy) {
   struct stat st;
-  if (lstat(path, &st) != 0) return errno == ENOENT ? 0 : -1;
+  if (lstat(path, &st) != 0) return (errno == ENOENT || errno == ENOTDIR) ? 0 : -1;
   if (S_ISDIR(st.st_mode)) {
     /* A staged copy may already have inherited a read-only directory mode. */
     if (private_copy && chmod(path, 0700) != 0) return -1;
@@ -43296,6 +43486,14 @@ static int mv_path_c(cstr src, cstr dst) {
     sb_n(&target, base, blen);
   } else {
     sb_s(&target, dst);
+  }
+  struct stat src_lst, src_st, tgt_lst;
+  if (lstat(src, &src_lst) == 0 && S_ISLNK(src_lst.st_mode) && stat(src, &src_st) == 0 &&
+      lstat(target.data, &tgt_lst) == 0 && src_st.st_dev == tgt_lst.st_dev && src_st.st_ino == tgt_lst.st_ino) {
+    /* `rename` puts a link in the place of its own target, and the data is lost */
+    free(target.data);
+    errno = EINVAL;
+    return -1;
   }
   if (rename(src, target.data) == 0) {
     free(target.data);
@@ -43850,6 +44048,15 @@ static Val *call_builtin_fast(u8 pid, cstr name, Val **args, uz argc, Env *env) 
       if (args[0]->type == T_MAP)  return mki((i64)ML(args[0]));
       if (args[0]->type == T_STR)  return mki((i64)A0SL);
       RERR("len: expected list, map, or str");
+    case PRIM_EMPTY_P:
+      if (!check_argc("empty?", argc, 1, 1)) return V_NIL;
+      if (args[0]->type == T_LIST) return mk_bool(LL(args[0]) == 0);
+      if (args[0]->type == T_MAP)  return mk_bool(ML(args[0]) == 0);
+      if (args[0]->type == T_STR)  return mk_bool(A0SL == 0);
+      RERR("empty?: expected list, map, or str");
+    case PRIM_IDENTITY:
+      if (!check_argc("identity", argc, 1, 1)) return V_NIL;
+      return args[0];
     case PRIM_NTH: {
       if (!check_argc("nth", argc, 2, 2) || !expect_t("nth", args[0], T_LIST) || !expect_t("nth", args[1], T_INT)) return V_NIL;
       i64 n = (i64)LL(args[0]), idx = A1I;
@@ -44043,7 +44250,7 @@ static Val *call_builtin_fast(u8 pid, cstr name, Val **args, uz argc, Env *env) 
       uz n = LL(args[0]);
       i64 idx = A1I;
       if (idx < 0) idx += (i64)n;
-      if (idx < 0 || (uz)idx >= n) RERR("list/set: index out of bounds");
+      if (idx < 0 || (u64)idx >= n) RERR("list/set: index out of bounds");
       Val *v = args[2];
       if (args[0]->u.list.raw_bytes && v->type == T_INT && v->u.i >= 0 && v->u.i <= 255) {
         Val *out = mkl_bytes_c(args[0]->u.list.raw_bytes, n);
@@ -44264,7 +44471,7 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     EXP_T(0, T_STR); EXP_T(1, T_STR);
     i64 start = 0;
     if (argc == 3) { EXP_T(2, T_INT); start = args[2]->u.i; if (start < 0) start = 0; }
-    if ((uz)start > A0SL) return mki(-1);
+    if ((u64)start > A0SL) return mki(-1);
     if (A1SL == 0) return mki(start);
     cstr hit = strstr(A0S + (uz)start, A1S);
     return mki(hit ? (i64)(hit - A0S) : -1);
@@ -44359,7 +44566,7 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     i64 k = A1I;
     if (k < 0) k = 0;
     uz len = LL(args[0]);
-    uz cut = (uz)k > len ? len : (uz)k;
+    uz cut = (u64)k > len ? len : (uz)k;
     if (name[5] == 's') {
       Val *a = args[0]->u.list.raw_bytes ? mkl_bytes_c(args[0]->u.list.raw_bytes, cut) : mkl();
       Val *b = args[0]->u.list.raw_bytes ? mkl_bytes_c(args[0]->u.list.raw_bytes + cut, len - cut) : mkl();
@@ -44620,17 +44827,6 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     REQ_FSR();
     if (g_call_depth >= 150) RERR("recursion depth exceeded (limit: 150)");
     char *src = NULL;
-#if defined(__wasm__)
-    WasmVfsEntry *ve = wasm_vfs_find(A0S);
-    if (ve) {
-      src = (char *)malloc(ve->len + 1);
-      if (!src) RERR("load: out of memory");
-      if (ve->len) memcpy(src, ve->data, ve->len);
-      src[ve->len] = '\0';
-    } else {
-      RERR("load: cannot read '%s'", A0S);
-    }
-#else
     struct stat st;
     if (stat(A0S, &st) != 0 || S_ISDIR(st.st_mode))
       RERR("load: cannot read '%s'", A0S);
@@ -44639,7 +44835,6 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     src = read_stream_all_env(f, env);
     fclose(f);
     if (!src) return V_NIL;
-#endif
     script_path_push_c(A0S);
     g_load_depth++;
     g_call_stack[g_call_depth++] = "load";
@@ -44830,42 +45025,15 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
   }
   if (IS("fs/exists?") || IS("fs/dir?") || IS("fs/file?")) {
     REQ_FSR();
-#if defined(__wasm__)
-    WasmVfsEntry *ve = wasm_vfs_find(A0S);
-    int isd = (!ve) && wasm_vfs_is_dir(A0S);
-    if (name[3] == 'd') return mk_bool(isd);
-    if (name[3] == 'f') return mk_bool(ve != NULL);
-    return mk_bool(ve != NULL || isd);
-#else
     struct stat st;
     if (stat(A0S, &st) != 0) return V_FALSE;
     if (name[3] == 'd') return mk_bool(S_ISDIR(st.st_mode));
     if (name[3] == 'f') return mk_bool(S_ISREG(st.st_mode));
     return V_TRUE;
-#endif
   }
   FN("fs/stat") {
     REQ_FSR();
     Val *m = mkm();
-#if defined(__wasm__)
-    WasmVfsEntry *ve = wasm_vfs_find(A0S);
-    int isd = (!ve) && wasm_vfs_is_dir(A0S);
-    if (!ve && !isd) {
-      mput(m, "exists", V_FALSE);
-      mput(m, "type", V_NIL);
-      mputi(m, "size", 0);
-      mput(m, "mtime", V_NIL); mput(m, "mode", V_NIL);
-      mput(m, "uid", V_NIL); mput(m, "gid", V_NIL); mput(m, "links", V_NIL);
-      return m;
-    }
-    mput(m, "exists", V_TRUE);
-    mputs(m, "type", isd ? "dir" : "file");
-    mput(m, "size", mki(ve ? (i64)ve->len : 0));
-    mputi(m, "mtime", 0);
-    mputi(m, "mode", isd ? 0755 : 0644);
-    mputi(m, "uid", 0); mputi(m, "gid", 0); mputi(m, "links", 1);
-    return m;
-#else
     struct stat st;
     if (stat(A0S, &st) != 0) {
       mput(m, "exists", V_FALSE);
@@ -44892,15 +45060,9 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     mputi(m, "gid", (i64)st.st_gid);
     mputi(m, "links", (i64)st.st_nlink);
     return m;
-#endif
   }
   FN("fs/read") {
     REQ_FSR();
-#if defined(__wasm__)
-    WasmVfsEntry *ve = wasm_vfs_find(A0S);
-    if (!ve) RERR("fs/read: cannot read '%s'", A0S);
-    return mk_str_n((const char *)ve->data, ve->len);
-#else
     struct stat st;
     if (stat(A0S, &st) != 0 || S_ISDIR(st.st_mode))
       RERR("fs/read: cannot read '%s'", A0S);
@@ -44910,23 +45072,16 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     fclose(f);
     if (!s) return V_NIL;
     Val *v = mks(s); free(s); return v;
-#endif
   }
   if (IS("fs/write") || IS("fs/append")) {
     if (!req2_cap(name, "fs-write", args, argc, T_STR, T_STR) || !require_fs_root_c(A0S, 1)) return V_NIL;
     int app = (IS("fs/append"));
-#if defined(__wasm__)
-    if (!wasm_vfs_set(A0S, (const unsigned char *)A1S, A1SL, app))
-      RERR("%s: out of memory writing '%s'", name, A0S);
-    return V_TRUE;
-#else
     FILE *f = fopen(A0S, app ? "ab" : "wb");
     if (!f) RERR("%s: cannot %s '%s'", name, app ? "append" : "write", A0S);
     int ok = (A1SL == 0) || (fwrite(A1S, 1, A1SL, f) == A1SL);
     if (fclose(f) != 0) ok = 0;
     if (!ok) RERR("%s: cannot %s '%s'", name, app ? "append" : "write", A0S);
     return V_TRUE;
-#endif
   }
   FN("fs/mktemp") {
     if (!check_argc(name, argc, 0, 2) || !require_cap("fs-write")) return V_NIL;
@@ -45403,32 +45558,6 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
   FN("fs/list") {
     if (!check_argc(name, argc, 1, 1) || !require_cap("fs-read") || !require_cap("fs-rich") || !expect_t(name, args[0], T_STR)) return V_NIL;
     if (!require_fs_root_c(A0S, 1)) return V_NIL;
-#if defined(__wasm__)
-    char norm[PATH_MAX];
-    wasm_vfs_norm(A0S, norm, sizeof(norm));
-    if (!wasm_vfs_is_dir(norm)) RERR("fs/list: not a directory '%s'", A0S);
-    size_t nl = strlen(norm);
-    Val *l = mkl();
-    for (size_t i = 0; i < g_wasm_vfs_len; i++) {
-      const char *ep = g_wasm_vfs[i].path;
-      const char *rest = NULL;
-      if (nl == 1 && norm[0] == '/') {
-        if (ep[0] == '/') rest = ep + 1;
-      } else if (strncmp(ep, norm, nl) == 0 && ep[nl] == '/') {
-        rest = ep + nl + 1;
-      }
-      if (!rest || !*rest) continue;
-      const char *sl = strchr(rest, '/');
-      size_t clen = sl ? (size_t)(sl - rest) : strlen(rest);
-      int dup = 0;
-      FOR(k, LL(l)) {
-        if (LI(l, k)->u.str.len == clen && memcmp(LI(l, k)->u.str.s, rest, clen) == 0) { dup = 1; break; }
-      }
-      if (!dup) lpush(l, mk_str_n(rest, clen));
-    }
-    if (LL(l) > 1) qsort(l->u.list.items, LL(l), sizeof(Val *), cmp_val_str_ptr);
-    return l;
-#else
     DIR *d = opendir(A0S);
     if (!d) {
       if (errno == EACCES || errno == EPERM)
@@ -45444,7 +45573,6 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     closedir(d);
     if (LL(l) > 1) qsort(l->u.list.items, LL(l), sizeof(Val *), cmp_val_str_ptr);
     return l;
-#endif
   }
   FN("fs/mkdir") {
     if (!check_argc(name, argc, 1, 1) || !require_cap("fs-write") || !require_cap("fs-rich") || !expect_t(name, args[0], T_STR)) return V_NIL;
@@ -45485,6 +45613,7 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
         if (!ok) return V_NIL;
       }
     }
+    if (is_root_or_dot_c(A0S)) RERR("fs/mv: cannot move '%s' (the root, '.' or '..')", A0S);
     if (mv_path_c(A0S, A1S) != 0)
       RERR("fs/mv: failed '%s' -> '%s'", A0S, A1S);
     return V_TRUE;
@@ -45496,7 +45625,8 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     int rm_root = 0;
     if (!require_fs_root_ex_c(A0S, rm_lnk ? 0 : 1, &rm_root)) return V_NIL;
     if (g_fs_root && !rm_lnk && rm_root) RERR("fs/rm: cannot remove fs-root itself");
-    if (rm_rf(A0S) != 0) RERR("fs/rm: failed for '%s'", A0S);
+    if (is_root_or_dot_c(A0S)) RERR("fs/rm: cannot remove '%s' (the root, '.' or '..')", A0S);
+    if (is_link_with_slash_c(A0S) || rm_rf(A0S) != 0) RERR("fs/rm: failed for '%s'", A0S);
     return V_TRUE;
   }
 
@@ -46029,7 +46159,7 @@ static Val *call_builtin_ext(cstr name, Val **args, uz argc, Env *env) {
   FN("list/chunk") {
     REQ2(T_LIST, T_INT);
     if (A1I <= 0) RERR("list/chunk: size must be > 0");
-    uz sz = (uz)A1I;
+    uz sz = (u64)A1I > A0L.len ? A0L.len : (uz)A1I;
     Val *out = mkl();
     for (uz i = 0; i < A0L.len; ) {
       Val *ch = mkl();
@@ -46312,7 +46442,7 @@ static Val *call_builtin_ext(cstr name, Val **args, uz argc, Env *env) {
           ok_idx = parse_int_exact(seg.data, seg.len, &idx);
         }
         free(seg.data);
-        if (!ok_idx || idx < 0 || (uz)idx >= LL(cur)) return def;
+        if (!ok_idx || idx < 0 || (u64)idx >= LL(cur)) return def;
         cur = LI(cur, idx);
       } else {
         free(seg.data);
@@ -46989,12 +47119,6 @@ static Val *call_builtin_codecs(cstr name, Val **args, uz argc, Env *env) {
     uz n = 0;
     u8 *buf = val_list_to_bytes_c(name, args[1], &n);
     if (!buf) return V_NIL;
-#if defined(__wasm__)
-    int ok = wasm_vfs_set(p, buf, n, 0);
-    free(buf);
-    if (!ok) RERR("fs/write-bytes: cannot write '%s'", p);
-    return V_TRUE;
-#else
     FILE *f = fopen(p, "wb");
     if (!f) { free(buf); RERR("fs/write-bytes: cannot write '%s'", p); }
     int ok = (n == 0) || (fwrite(buf, 1, n, f) == n);
@@ -47002,7 +47126,6 @@ static Val *call_builtin_codecs(cstr name, Val **args, uz argc, Env *env) {
     free(buf);
     if (!ok) RERR("fs/write-bytes: cannot write '%s'", p);
     return V_TRUE;
-#endif
   }
   FN("fs/read-bytes") {
     if (!check_argc(name, argc, 1, 3) || !require_cap("fs-read") || !expect_t(name, args[0], T_STR)) return V_NIL;
@@ -47019,16 +47142,6 @@ static Val *call_builtin_codecs(cstr name, Val **args, uz argc, Env *env) {
     }
     cstr p = A0S;
     if (!require_fs_root_c(p, 1)) return V_NIL;
-#if defined(__wasm__)
-    WasmVfsEntry *ve = wasm_vfs_find(p);
-    if (A0SL == 0 || !ve) RERR("fs/read-bytes: cannot read '%s'", p);
-    Val *out = mkl();
-    if (max_len == 0 || (uz)off >= ve->len) return out;
-    uz avail = ve->len - (uz)off;
-    uz take = (max_len >= 0 && (uz)max_len < avail) ? (uz)max_len : avail;
-    FOR(k, take) lpush(out, mki((i64)ve->data[(uz)off + k]));
-    return out;
-#else
     struct stat st;
     if (A0SL == 0 || stat(p, &st) != 0 || S_ISDIR(st.st_mode))
       RERR("fs/read-bytes: cannot read '%s'", p);
@@ -47095,7 +47208,6 @@ static Val *call_builtin_codecs(cstr name, Val **args, uz argc, Env *env) {
     fclose(f);
     if (ferr) { free(rbuf); RERR("fs/read-bytes: cannot read '%s'", p); }
     return mkl_bytes_take_c(rbuf, rlen, rcap);
-#endif
   }
 
   /* Hex Codecs */
@@ -47216,7 +47328,7 @@ static Val *call_builtin_codecs(cstr name, Val **args, uz argc, Env *env) {
     i64 ans = -1;
     if ((u64)st <= (u64)dn) {
       if (nn == 0) ans = st;
-      else if (nn <= dn && (uz)st + nn <= dn) {
+      else if (nn <= dn && (u64)st + nn <= dn) {
         for (uz i = (uz)st; i + nn <= dn; i++) {
           if (memcmp(d + i, nd, nn) == 0) { ans = (i64)i; break; }
         }
@@ -48168,17 +48280,43 @@ static u64 rand_next_c(void) {
   return z ^ (z >> 31);
 }
 
-static Val *uuid_v4_c(void) {
-  u8 b[16];
-  int got = 0;
-  if (get_cap_provider("fs-read")) {
-    FILE *f = fopen("/dev/urandom", "rb");
-    if (f) {
-      if (fread(b, 1, 16, f) == 16) got = 1;
+/* Fills `buf` with random bytes that are safe for keys. The result is 0 if the host has none. */
+static int csprng_fill_c(u8 *buf, uz n, Env *env) {
+#if defined(__wasm__)
+  (void)env;
+  /* `getentropy` gets the bytes from the host, 256 bytes at most in each call */
+  for (uz off = 0; off < n; off += 256)
+    if (getentropy(buf + off, n - off < 256 ? n - off : 256) != 0) return 0;
+  return 1;
+#else
+  if (n == 0) return 1;
+  FILE *f = fopen_eintr_c("/dev/urandom", "rb", env);
+  if (!f) return 0;
+  uz got = 0;
+  while (got < n) {
+    if (env && g_sig_any) {
+      dispatch_pending_signals_c(env);
+      if (g_err) { fclose(f); return 0; }
+    }
+    errno = 0;
+    uz r = fread(buf + got, 1, n - got, f);
+    int r_errno = errno;
+    got += r;
+    if (got < n) {
+      if (ferror(f) && r_errno == EINTR) { clearerr(f); continue; }
       fclose(f);
+      return 0;
     }
   }
-  if (!got) {
+  fclose(f);
+  return 1;
+#endif
+}
+
+static Val *uuid_v4_c(Env *env) {
+  u8 b[16];
+  if (!csprng_fill_c(b, sizeof(b), env)) {
+    CHK_ERR();
     u64 r1 = rand_next_c(), r2 = rand_next_c();
     for (int i = 0; i < 8; i++) {
       b[i]     = (u8)((r1 >> (i * 8)) & 0xffu);
@@ -48791,7 +48929,7 @@ static Val *call_builtin_power(cstr name, Val **args, uz argc, Env *env) {
   }
   FN("uuid/v4") {
     CHK_AC(0, 0);
-    return uuid_v4_c();
+    return uuid_v4_c(env);
   }
   FN("uuid/valid?") {
     REQ1(T_STR);
@@ -49025,7 +49163,11 @@ static Val *call_builtin_power(cstr name, Val **args, uz argc, Env *env) {
     if (!*sp || stat(sp, &sst) != 0 || S_ISDIR(sst.st_mode))
       RERR("fs/copy: cannot read source '%s'", sp);
     if (!*dp) RERR("fs/copy: invalid destination '%s'", dp);
-    if (stat(dp, &dst) == 0) {
+    /* A new file gets the permissions of the source, as with `cp`. Behind a link to a missing file, it gets the usual permissions. */
+    mode_t new_mode = sst.st_mode & 0777;
+    if (stat(dp, &dst) != 0) {
+      if (lstat(dp, &dst) == 0) new_mode = 0666;
+    } else {
       if (S_ISDIR(dst.st_mode))
         RERR("fs/copy: invalid destination '%s'", dp);
       if (sst.st_dev == dst.st_dev && sst.st_ino == dst.st_ino)
@@ -49033,8 +49175,13 @@ static Val *call_builtin_power(cstr name, Val **args, uz argc, Env *env) {
     }
     FILE *in = fopen_eintr_c(sp, "rb", env);
     if (!in) { if (g_err) return V_NIL; RERR("fs/copy: cannot read source '%s'", sp); }
-    FILE *out = fopen_eintr_c(dp, "wb", env);
-    if (!out) { fclose(in); if (g_err) return V_NIL; RERR("fs/copy: failed '%s' -> '%s'", sp, dp); }
+    int out_fd;
+    while ((out_fd = open(dp, O_WRONLY | O_CREAT | O_TRUNC, new_mode)) < 0 && errno == EINTR) {
+      if (g_sig_any) dispatch_pending_signals_c(env);
+      if (g_err) { fclose(in); return V_NIL; }
+    }
+    FILE *out = out_fd < 0 ? NULL : fdopen(out_fd, "wb");
+    if (!out) { if (out_fd >= 0) close(out_fd); fclose(in); if (g_err) return V_NIL; RERR("fs/copy: failed '%s' -> '%s'", sp, dp); }
     u8 buf[8192];
     int ok = 1;
     for (;;) {
@@ -49147,6 +49294,23 @@ static int cmp_ll_c(const void *pa, const void *pb) {
 
 static unsigned long g_atomic_seq = 0;
 
+/* Finds the first match at `off` or after it. The result is 1 if there is one, and `pm` is relative to `off`.
+ * With `REG_STARTEND` the library sees the character before `off`, which `\b` and `\<` need. It also does not measure the text again for each match. */
+static int regex_next_c(const regex_t *re, cstr s, uz len, uz off, int eflags, regmatch_t *pm) {
+#ifdef REG_STARTEND
+  if (len <= INT_MAX) {
+    pm->rm_so = (regoff_t)off;
+    pm->rm_eo = (regoff_t)len;
+    if (regexec(re, s, 1, pm, eflags | REG_STARTEND) != 0) return 0;
+    pm->rm_so -= (regoff_t)off;
+    pm->rm_eo -= (regoff_t)off;
+    return 1;
+  }
+#endif
+  (void)len;
+  return regexec(re, s + off, 1, pm, eflags) == 0;
+}
+
 static Val *call_builtin_batch4(cstr name, Val **args, uz argc, Env *env) {
 
   /* Environment */
@@ -49237,6 +49401,8 @@ static Val *call_builtin_batch4(cstr name, Val **args, uz argc, Env *env) {
     FILE *f = fdopen(fd, "wb");
     if (!f) { close(fd); unlink(tmpf); free(owned_bytes); free(tsb.data); RERR("%s: cannot write temp file for '%s'", name, p); }
     int ok = (wlen == 0) || (fwrite(wdata, 1, wlen, f) == wlen);
+    /* The write removes the setuid and setgid bits */
+    if (apply_mode && (target_mode & 06000) && (fflush(f) != 0 || fchmod(fd, target_mode) != 0)) ok = 0;
     if (fclose(f) != 0) ok = 0;
     free(owned_bytes);
     if (!ok) { unlink(tmpf); free(tsb.data); RERR("%s: cannot write temp file for '%s'", name, p); }
@@ -49669,7 +49835,7 @@ static Val *call_builtin_batch4(cstr name, Val **args, uz argc, Env *env) {
     int eflags = 0, prev_ne = 0;
     regmatch_t pm[1];
     for (;;) {
-      if (regexec(&re, s + off, 1, pm, eflags) != 0) {
+      if (!regex_next_c(&re, s, slen, off, eflags, pm)) {
         sb_n(&out, s + off, slen - off);
         break;
       }
@@ -49712,7 +49878,7 @@ static Val *call_builtin_batch4(cstr name, Val **args, uz argc, Env *env) {
     regmatch_t pm[1];
     Val *out = mkl();
     for (;;) {
-      if (regexec(&re, s + off, 1, pm, eflags) != 0) break;
+      if (!regex_next_c(&re, s, slen, off, eflags, pm)) break;
       uz so = (uz)pm[0].rm_so, eo = (uz)pm[0].rm_eo;
       if (so == 0 && eo == 0 && prev_ne) {
         if (off >= slen) break;
@@ -50518,8 +50684,9 @@ static Val *call_builtin_batch5(cstr name, Val **args, uz argc, Env *env) {
     i64 k = A1I;
     if (k <= 0) RERR("list/window: size must be > 0");
     Val *out = mkl();
-    uz n = A0L.len, ku = (uz)k;
-    if (ku <= n) {
+    uz n = A0L.len;
+    if ((u64)k <= n) {
+      uz ku = (uz)k;
       for (uz i = 0; i + ku <= n; i++) {
         Val *sub = mkl();
         FOR(j, ku) lpush(sub, A0L.items[i + j]);
@@ -53080,6 +53247,7 @@ static Val *call_builtin_ui(cstr name, Val **args, uz argc, Env *env) {
     if (argc == 3) { EXP_T(2, T_STR); pad = SS(args[2]); pad_len = SL(args[2]); }
     i64 pw = ansi_width_c(pad, pad_len);
     if (pw <= 0) RERR("%s: pad string must have visible width >= 1", name);
+    if (A1I > 16777216LL) RERR("%s: width exceeds limit (16777216)", name);
     i64 w = ansi_width_c(A0S, A0SL);
     if (w >= A1I) return args[0];
     i64 need = A1I - w;
@@ -53340,7 +53508,7 @@ static Val *call_builtin_ui(cstr name, Val **args, uz argc, Env *env) {
         errno = 0;
         char *ep = NULL;
         long idx = strtol(trimmed, &ep, 10);
-        if (errno == 0 && ep && !*ep && idx >= 1 && (uz)idx <= n) {
+        if (errno == 0 && ep && !*ep && idx >= 1 && (u64)idx <= n) {
           free(trimmed); free(ln);
           return LI(args[1], (uz)(idx - 1));
         }
@@ -56180,30 +56348,6 @@ static Val *call_builtin_async_c(cstr name, Val **args, uz argc, Env *env) {
 /* @doc-c-module C99 Clocks, Binary Stdio & Authenticated Crypto | Millisecond/monotonic clocks, NUL-safe binary stdio, CSPRNG bytes, RFC 5869 HKDF-SHA256, RFC 8439 ChaCha20-Poly1305 AEAD, and RFC 8032 Ed25519 keygen/signing. */
 /* ---- Release 067 Builtins: Clocks, Binary Stdio & Complete Crypto Suite ---- */
 
-static int csprng_fill_c(u8 *buf, uz n, Env *env) {
-  if (n == 0) return 1;
-  FILE *f = fopen_eintr_c("/dev/urandom", "rb", env);
-  if (!f) return 0;
-  uz got = 0;
-  while (got < n) {
-    if (env && g_sig_any) {
-      dispatch_pending_signals_c(env);
-      if (g_err) { fclose(f); return 0; }
-    }
-    errno = 0;
-    uz r = fread(buf + got, 1, n - got, f);
-    int r_errno = errno;
-    got += r;
-    if (got < n) {
-      if (ferror(f) && r_errno == EINTR) { clearerr(f); continue; }
-      fclose(f);
-      return 0;
-    }
-  }
-  fclose(f);
-  return 1;
-}
-
 static void hmac_sha256_raw_c(const u8 *key, uz klen, const u8 *msg, uz mlen, u8 out[32]) {
   u8 kblk[64]; memset(kblk, 0, sizeof(kblk));
   if (klen > 64) sha256_raw_c(key, klen, kblk);
@@ -57096,7 +57240,7 @@ static AudioStream *audio_find_stream_c(cstr fn, Val *handle) {
   Val *idv = mget(handle, "id", &f);
   if (!f || idv->type != T_INT) { rerr("%s: invalid audio stream handle", fn); return NULL; }
   for (int i = 0; i < AUDIO_MAX_STREAMS; i++) {
-    if (g_aud_streams[i].in_use && g_aud_streams[i].id == (int)idv->u.i) return &g_aud_streams[i];
+    if (g_aud_streams[i].in_use && (i64)g_aud_streams[i].id == idv->u.i) return &g_aud_streams[i];
   }
   rerr("%s: audio stream is closed or unknown", fn);
   return NULL;
@@ -58967,7 +59111,11 @@ static char *toml_parse_basic_str_c(TomlP *p, int ml) {
         utf8_push_cp_c(&sb, cp);
         break;
       }
-      default: free(sb.data); rerr("toml/parse: invalid escape '\\%c'", e); return NULL;
+      default:
+        free(sb.data);
+        if (e < 0x20 || e > 0x7e) rerr("toml/parse: invalid escape"); /* one byte of a UTF-8 character is not valid text */
+        else rerr("toml/parse: invalid escape '\\%c'", e);
+        return NULL;
       }
     } else {
       if (ml && c == '\r' && p->pos + 1 < p->len && p->s[p->pos + 1] == '\n') {
@@ -79659,7 +79807,7 @@ static const char *const SHIMU_STAGE2_C_LINES[] = {
   "  for (i = 1; i < argc; i++) {\n",
   "    const char *a = argv[i];\n",
   "    if (strcmp(a, \"--version\") == 0 || strcmp(a, \"-v\") == 0) {\n",
-  "      printf(\"shimu-stage2 0.2.3 (clean-room C99 subset compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\\n\",\n",
+  "      printf(\"shimu-stage2 0.3.0 (clean-room C99 subset compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\\n\",\n",
   "             target_name_str(default_host_target()));\n",
   "      return 0;\n",
   "    } else if (strcmp(a, \"--help\") == 0 || strcmp(a, \"-h\") == 0) {\n",
@@ -90857,7 +91005,7 @@ int main(int argc, char **argv) {
   for (i = 1; i < argc; i++) {
     const char *a = argv[i];
     if (strcmp(a, "--version") == 0 || strcmp(a, "-v") == 0) {
-      printf("shimu-stage2 0.2.3 (clean-room C99 subset compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\n",
+      printf("shimu-stage2 0.3.0 (clean-room C99 subset compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\n",
              target_name_str(default_host_target()));
       return 0;
     } else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
@@ -97514,11 +97662,11 @@ static GfxFb *gfx_get_fb_c(cstr fn, Val *v) {
   int f = 0;
   Val *idv = mget(v, "id", &f);
   if (!f || idv->type != T_INT) { rerr("%s: invalid framebuffer handle", fn); return NULL; }
-  int id = (int)idv->u.i;
+  i64 id = idv->u.i;
   for (int i = 0; i < GFX_MAX_FBS; i++) {
-    if (g_gfx_fbs[i].used && g_gfx_fbs[i].id == id) return &g_gfx_fbs[i];
+    if (g_gfx_fbs[i].used && (i64)g_gfx_fbs[i].id == id) return &g_gfx_fbs[i];
   }
-  rerr("%s: framebuffer #%d not found or freed", fn, id);
+  rerr("%s: framebuffer #%lld not found or freed", fn, id);
   return NULL;
 }
 
@@ -99930,11 +100078,11 @@ static GfxWin *gfx_get_win_c(cstr fn, Val *v) {
   int f = 0;
   Val *idv = mget(v, "id", &f);
   if (!f || idv->type != T_INT) { rerr("%s: invalid window handle", fn); return NULL; }
-  int id = (int)idv->u.i;
+  i64 id = idv->u.i;
   for (int i = 0; i < GFX_MAX_WINS; i++) {
     if (g_gfx_wins[i].used && g_gfx_wins[i].id == id) return &g_gfx_wins[i];
   }
-  rerr("%s: window #%d not found or closed", fn, id);
+  rerr("%s: window #%lld not found or closed", fn, id);
   return NULL;
 }
 
@@ -100037,7 +100185,7 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
     if (args[0]->type != T_MAP) RERR("gfx/fb-free: expected framebuffer handle");
     int f = 0; Val *idv = mget(args[0], "id", &f);
     if (!f || idv->type != T_INT) RERR("gfx/fb-free: invalid framebuffer handle");
-    int id = (int)idv->u.i;
+    i64 id = idv->u.i;
     for (int i = 0; i < GFX_MAX_FBS; i++) {
       if (g_gfx_fbs[i].used && g_gfx_fbs[i].id == id) {
         free(g_gfx_fbs[i].px);
@@ -100650,7 +100798,7 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
     if (args[0]->type != T_MAP) RERR("gfx/close: expected window handle");
     int f = 0; Val *idv = mget(args[0], "id", &f);
     if (!f || idv->type != T_INT) RERR("gfx/close: invalid window handle");
-    int id = (int)idv->u.i;
+    i64 id = idv->u.i;
     for (int i = 0; i < GFX_MAX_WINS; i++) {
       if (g_gfx_wins[i].used && g_gfx_wins[i].id == id) {
         gfx_close_win_internal_c(&g_gfx_wins[i]);
@@ -102837,7 +102985,7 @@ static const char *const SHIMU_CC_EXPERT_LINES[] = {
   "; ---- Target & Backend Selection --------------------------------------------\n",
   "\n",
   "; `build.sh` writes the build id of the amalgam here. A source checkout keeps the placeholder.\n",
-  "(def CCX_BUILD_ID \"2529126318-4012781\")\n",
+  "(def CCX_BUILD_ID \"1243770092-4067662\")\n",
   "(def CCX_TARGETS (list \"linux-x86_64\" \"linux-arm64\" \"macos-arm64\" \"windows-x86_64\" \"wasm32\"))\n",
   "(def CCX_STAGE2_FLAGS (list \"--reactor\" \"--no-preamble\" \"--long64\" \"--static\"))\n",
   "\n",
@@ -104138,7 +104286,7 @@ static Val *eval_node_inner(Val *node, Env *env) {
                             uz ln = LL(old);
                             i64 idx = cargs[0]->u.i;
                             if (idx < 0) idx += (i64)ln;
-                            if (idx < 0 || (uz)idx >= ln) {
+                            if (idx < 0 || (u64)idx >= ln) {
                               rerr("list/set: index out of bounds");
                             } else {
                               old->u.list.lowered = NULL;
@@ -105293,7 +105441,13 @@ static int cc_wants_expert_c(int argc, char **argv, int start_i) {
   return 0;
 }
 
-static int ensure_cc_expert_env_c(void) {
+static int ensure_cc_expert_env_c(cstr caller) {
+#if defined(__wasm__)
+  /* `shimu.wasm` does not contain the expert, because the expert searches the host for C compilers. */
+  rerr("%s: not available in shimu.wasm (no host compilers, use cc/compile)", caller);
+  return 0;
+#endif
+  (void)caller;
   if (g_cc_expert_env) return 1;
   Env *ce = env_new(g_root_env);
   env_def(ce, "CC_EXPERT_LIB_ONLY", V_TRUE);
@@ -105325,7 +105479,7 @@ static Val *call_builtin_cc_expert_c(cstr name, Val **args, uz argc, Env *env) {
     }
     uz vm = g_val_roots_len;
     gc_vroot_push(om);
-    if (!ensure_cc_expert_env_c()) { g_val_roots_len = vm; return V_NIL; }
+    if (!ensure_cc_expert_env_c(name)) { g_val_roots_len = vm; return V_NIL; }
     int found = 0;
     Val *fn = env_get(g_cc_expert_env, "ccx/recon", &found);
     if (!found || !fn) { g_val_roots_len = vm; RERR("cc/recon: internal ccx/recon missing"); }
@@ -105433,7 +105587,7 @@ static Val *call_builtin_cc_expert_c(cstr name, Val **args, uz argc, Env *env) {
     if (g_call_depth >= 150) RERR("recursion depth exceeded (limit: 150)");
     uz vm = g_val_roots_len;
     gc_vroot_push(args[0]);
-    if (!ensure_cc_expert_env_c()) { g_val_roots_len = vm; return V_NIL; }
+    if (!ensure_cc_expert_env_c(name)) { g_val_roots_len = vm; return V_NIL; }
     int found = 0;
     Val *fn = env_get(g_cc_expert_env, "ccx/build", &found);
     if (!found || !fn) { g_val_roots_len = vm; RERR("cc/build: internal ccx/build missing"); }
@@ -106239,28 +106393,6 @@ int shimu_wasm_init(const char *allow_csv, uz allow_len) {
   g_stdout_capture = 1;
   g_wasm_vm_ready = 1;
   return 1;
-}
-
-__attribute__((export_name("shimu_wasm_vfs_set")))
-int shimu_wasm_vfs_set(const char *path, uz plen, const u8 *data, uz dlen) {
-  char *ps = (char *)malloc(plen + 1u);
-  if (!ps) return 0;
-  if (plen) memcpy(ps, path, plen);
-  ps[plen] = '\0';
-  int ok = wasm_vfs_set(ps, data, dlen, 0);
-  free(ps);
-  return ok;
-}
-
-__attribute__((export_name("shimu_wasm_vfs_rm")))
-int shimu_wasm_vfs_rm(const char *path, uz plen) {
-  char *ps = (char *)malloc(plen + 1u);
-  if (!ps) return 0;
-  if (plen) memcpy(ps, path, plen);
-  ps[plen] = '\0';
-  int ok = wasm_vfs_rm(ps);
-  free(ps);
-  return ok;
 }
 
 __attribute__((export_name("shimu_wasm_eval")))
@@ -125722,7 +125854,7 @@ int main(int argc, char **argv) {
   for (i = 1; i < argc; i++) {
     const char *a = argv[i];
     if (strcmp(a, "--version") == 0 || strcmp(a, "-v") == 0) {
-      printf("shimu-stage2 0.2.3 (clean-room C99 subset compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\n",
+      printf("shimu-stage2 0.3.0 (clean-room C99 subset compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\n",
              target_name_str(default_host_target()));
       return 0;
     } else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
@@ -129739,7 +129871,7 @@ if command -v cat >/dev/null 2>&1; then cat; elif [ -x /bin/cat ]; then /bin/cat
 ; ---- Target & Backend Selection --------------------------------------------
 
 ; `build.sh` writes the build id of the amalgam here. A source checkout keeps the placeholder.
-(def CCX_BUILD_ID "2529126318-4012781")
+(def CCX_BUILD_ID "1243770092-4067662")
 (def CCX_TARGETS (list "linux-x86_64" "linux-arm64" "macos-arm64" "windows-x86_64" "wasm32"))
 (def CCX_STAGE2_FLAGS (list "--reactor" "--no-preamble" "--long64" "--static"))
 
@@ -131159,7 +131291,7 @@ main() {
         fi
       fi
       if [ "$_has_nat" -eq 0 ] && [ "$_pure_flag" -eq 0 ]; then
-        printf 'Tip: no host cc found — use CC=shimu-cc for Stage-0 C0, or `shimu ext/ext.shimu install tcc` (Linux x86_64) / `install zig` for full C99.\n'
+        printf 'Tip: there is no native binary (no C compiler, or the compile failed) — use CC=shimu-cc for Stage-0 C0, or `shimu ext/ext.shimu install tcc` (Linux x86_64) / `install zig` for full C99.\n'
       fi
       if mget "$_im" "on_path"; then
         vget _iop "$RET"
@@ -131491,7 +131623,7 @@ if (-not $CliArgs) { $CliArgs = @() }
 $SelfPath = $env:SHIMU_SELF
 if (-not $SelfPath) { $SelfPath = Join-Path (Get-Location) "shimu.cmd" }
 $SelfDir = Split-Path -Parent $SelfPath
-$BuildId = "2529126318-4012781"
+$BuildId = "1243770092-4067662"
 
 $ForceWin = $false
 $ForceWeb = $false
@@ -131995,10 +132127,10 @@ public static class ShimuWinRt {
       if (a == "--json") jsonOut = true;
       else if (a == "--check") checkOnly = true;
       else if (a == "--md") isMd = true;
-      else if (a == "--version") { Console.WriteLine("shimu 0.2.3 (runtime: windows-dotnet)"); return 0; }
+      else if (a == "--version") { Console.WriteLine("shimu 0.3.0 (runtime: windows-dotnet)"); return 0; }
       else if (a == "--build-id") { Console.WriteLine(buildId); return 0; }
       else if (a == "-h" || a == "--help") {
-        Console.WriteLine("shimu 0.2.3 (runtime: windows-dotnet — stock Windows, zero Git Bash)");
+        Console.WriteLine("shimu 0.3.0 (runtime: windows-dotnet — stock Windows, zero Git Bash)");
         Console.WriteLine("Usage: shimu.cmd [options] [file.shimu | -] [args...]");
         Console.WriteLine("       shimu.cmd [options] -e|-p <code> [args...]");
         Console.WriteLine("       shimu.cmd --web   (launch offline Browser Studio)");
@@ -132894,7 +133026,7 @@ SHIMU_WIN_PS1_END
 (function (root) {
   'use strict';
 
-  const SHIMU_VERSION = '0.2.3';
+  const SHIMU_VERSION = '0.3.0';
   const I64_MASK = (1n << 64n) - 1n;
   const I64_SIGN = 1n << 63n;
   const I64_MIN = -9223372036854775808n;
@@ -132920,12 +133052,8 @@ SHIMU_WIN_PS1_END
     }
   }
 
-  function mkStrNoNul(where, u8, alt) {
-    for (let i = 0; i < u8.length; i++) {
-      if (u8[i] === 0) {
-        throw new ShimuError(where + ': NUL byte not allowed in str' + (alt ? '; use ' + alt : ''));
-      }
-    }
+  function mkStrNoNul(where, u8, why) {
+    if (u8.includes(0)) throw new ShimuError(where + ': ' + why);
     return mkStrFromBytes(u8);
   }
 
@@ -132945,6 +133073,8 @@ SHIMU_WIN_PS1_END
     return out;
   }
 
+  // A raw text has one character for each byte. It is the form of the map keys, and a text function that uses it works on bytes, as in native.
+  const mkRawStr = (raw) => mkStrFromBytes(rawKeyToBytes(raw));
   function strToRawKey(s) {
     return bytesToRawKey(strToBytes(s));
   }
@@ -132973,6 +133103,18 @@ SHIMU_WIN_PS1_END
   }
   const mkStr = (s) => ({ t: 'str', v: String(s) });
   const mkSym = (s) => ({ t: 'sym', v: String(s) });
+  // In the name of a symbol, a byte that is not valid UTF-8 is a lone surrogate (U+DC00 + the byte)
+  function mkSymFromBytes(u8) {
+    try { return mkSym(tdStrict.decode(u8)); } catch (_) { /* The name has invalid bytes */ }
+    let name = '';
+    for (let i = 0; i < u8.length;) {
+      const len = u8[i] < 0x80 ? 1 : u8[i] < 0xe0 ? 2 : u8[i] < 0xf0 ? 3 : 4;
+      try { name += tdStrict.decode(u8.subarray(i, i + len)); i += len; } catch (_) { name += String.fromCharCode(0xdc00 + u8[i++]); }
+    }
+    return mkSym(name);
+  }
+  const symToBytes = (v) => (hasLoneSurrogate(v.v)
+    ? concatU8(Array.from(v.v, (c) => (/^[\udc00-\udfff]$/.test(c) ? new Uint8Array([c.charCodeAt(0) & 0xff]) : strToBytes(c)))) : strToBytes(v.v));
 
   class ListVal {
     constructor(arr) { this.t = 'list'; this._a = arr; this._d = null; }
@@ -132994,6 +133136,7 @@ SHIMU_WIN_PS1_END
   }
   const mkList = (arr) => new ListVal(Array.isArray(arr) ? arr.slice() : Array.from(arr));
   const mkListOwn = (arr) => new ListVal(arr);
+  const copyContainer = (v) => (v.t === 'list' ? new ListVal(v.v.slice()) : v.t === 'map' ? new MapVal(new Map(v.v)) : v);
 
   class MapVal {
     constructor(m) { this.t = 'map'; this._m = m; this._d = null; }
@@ -133044,7 +133187,16 @@ SHIMU_WIN_PS1_END
     }
   }
 
-  function deepEq(a, b) {
+  // Makes an error from texts and byte arrays. `catch` gives back a byte that is not valid UTF-8 without a change.
+  function bytesError(...parts) {
+    const text = mkStrFromBytes(concatU8(parts.map((p) => (typeof p === 'string' ? strToBytes(p) : p))));
+    const err = new ShimuError(text.v);
+    err.text = text;
+    return err;
+  }
+
+  function deepEq(a, b, depth = 0) {
+    checkDepth(depth, '=: ');
     if (a === b) return true;
     if (!a || !b || a.t !== b.t) return false;
     switch (a.t) {
@@ -133059,11 +133211,11 @@ SHIMU_WIN_PS1_END
       }
       case 'list':
         if (a.v.length !== b.v.length) return false;
-        for (let i = 0; i < a.v.length; i++) if (!deepEq(a.v[i], b.v[i])) return false;
+        for (let i = 0; i < a.v.length; i++) if (!deepEq(a.v[i], b.v[i], depth + 1)) return false;
         return true;
       case 'map':
         if (a.v.size !== b.v.size) return false;
-        for (const [k, v] of a.v) if (!b.v.has(k) || !deepEq(v, b.v.get(k))) return false;
+        for (const [k, v] of a.v) if (!b.v.has(k) || !deepEq(v, b.v.get(k), depth + 1)) return false;
         return true;
       default: return a === b;
     }
@@ -133077,7 +133229,7 @@ SHIMU_WIN_PS1_END
     for (let i = 0; i < u8.length; i++) out.push(u8[i]);
   }
 
-  function escapeBytesToArr(u8, out, isJson) {
+  function escapeBytesToArr(u8, out) {
     out.push(0x22);
     for (let i = 0; i < u8.length; i++) {
       const c = u8[i];
@@ -133086,8 +133238,6 @@ SHIMU_WIN_PS1_END
       else if (c === 0x0a) { out.push(0x5c, 0x6e); }
       else if (c === 0x09) { out.push(0x5c, 0x74); }
       else if (c === 0x0d) { out.push(0x5c, 0x72); }
-      else if (isJson && c === 0x08) { out.push(0x5c, 0x62); }
-      else if (isJson && c === 0x0c) { out.push(0x5c, 0x66); }
       else if (c < 0x20) {
         const hx = c.toString(16).padStart(4, '0');
         out.push(0x5c, 0x75, hx.charCodeAt(0), hx.charCodeAt(1), hx.charCodeAt(2), hx.charCodeAt(3));
@@ -133098,23 +133248,34 @@ SHIMU_WIN_PS1_END
     out.push(0x22);
   }
 
-  function valToBytesArr(v, repr, out) {
+  // The depth limits of the native engine. `evalDepth` counts the forms that run, `callDepth` counts the functions that run, and
+  // `callbackDepth` adds 2 for each function that a builtin calls. All VMs use the same counters, because they use the same stack.
+  // The stack of a browser holds approximately two times this depth.
+  let evalDepth = 0, callDepth = 0, callbackDepth = 0;
+  const MAX_VALUE_DEPTH = 512;
+  // `depth` is the depth in the value, and `more` is the part of it that `evalDepth` does not include
+  function checkDepth(depth, who, more = depth) {
+    if (depth > MAX_VALUE_DEPTH || evalDepth + callbackDepth + more >= 950) throw new ShimuError(who + `maximum nesting depth exceeded (limit: ${MAX_VALUE_DEPTH})`);
+  }
+
+  function valToBytesArr(v, repr, out, depth = 0) {
+    checkDepth(depth, '');
     switch (v.t) {
       case 'nil': pushAscii(out, 'nil'); return;
       case 'bool': pushAscii(out, v.v ? 'true' : 'false'); return;
       case 'int': pushAscii(out, v.v.toString()); return;
       case 'str': {
         const b = valStrBytes(v);
-        if (repr) escapeBytesToArr(b, out, false);
+        if (repr) escapeBytesToArr(b, out);
         else pushU8(out, b);
         return;
       }
-      case 'sym': pushU8(out, strToBytes(v.v)); return;
+      case 'sym': pushU8(out, symToBytes(v)); return;
       case 'list':
         out.push(0x28);
         for (let i = 0; i < v.v.length; i++) {
           if (i > 0) out.push(0x20);
-          valToBytesArr(v.v[i], true, out);
+          valToBytesArr(v.v[i], true, out, depth + 1);
         }
         out.push(0x29);
         return;
@@ -133122,11 +133283,11 @@ SHIMU_WIN_PS1_END
         out.push(0x7b);
         let first = true;
         for (const [k, val] of v.v) {
-          if (!first) out.push(0x20);
+          if (!first) out.push(0x2c, 0x20);
           first = false;
-          escapeBytesToArr(rawKeyToBytes(k), out, false);
-          out.push(0x20);
-          valToBytesArr(val, true, out);
+          escapeBytesToArr(rawKeyToBytes(k), out);
+          out.push(0x3a, 0x20);
+          valToBytesArr(val, true, out, depth + 1);
         }
         out.push(0x7d);
         return;
@@ -133162,48 +133323,51 @@ SHIMU_WIN_PS1_END
     return bytesToStr(valToBytes(v, repr));
   }
 
-  function valToJsonBytesArr(v, out) {
+  // `strict` is for the `json/encode` builtin. A function has no JSON form, so it is an error as in native.
+  // The host API is not strict, and shows a function as text.
+  function jsonToArr(v, out, strict, pretty, depth = 0) {
+    checkDepth(depth, 'json/encode: ');
     switch (v.t) {
       case 'nil': pushAscii(out, 'null'); return;
       case 'bool': pushAscii(out, v.v ? 'true' : 'false'); return;
       case 'int': pushAscii(out, v.v.toString()); return;
-      case 'str': escapeBytesToArr(valStrBytes(v), out, true); return;
-      case 'sym': escapeBytesToArr(strToBytes(v.v), out, true); return;
-      case 'list':
-        out.push(0x5b);
-        for (let i = 0; i < v.v.length; i++) {
-          if (i > 0) out.push(0x2c);
-          valToJsonBytesArr(v.v[i], out);
-        }
-        out.push(0x5d);
-        return;
-      case 'map': {
-        out.push(0x7b);
+      case 'str': escapeBytesToArr(valStrBytes(v), out); return;
+      case 'sym': escapeBytesToArr(symToBytes(v), out); return;
+      case 'list': case 'map': {
+        const isMap = v.t === 'map';
+        const newLine = (level) => { if (pretty) pushAscii(out, '\n' + '  '.repeat(level)); };
         let first = true;
-        for (const [k, val] of v.v) {
+        out.push(isMap ? 0x7b : 0x5b);
+        for (const item of v.v) {
           if (!first) out.push(0x2c);
           first = false;
-          escapeBytesToArr(rawKeyToBytes(k), out, true);
-          out.push(0x3a);
-          valToJsonBytesArr(val, out);
+          newLine(depth + 1);
+          if (isMap) {
+            escapeBytesToArr(rawKeyToBytes(item[0]), out);
+            pushAscii(out, pretty ? ': ' : ':');
+          }
+          jsonToArr(isMap ? item[1] : item, out, strict, pretty, depth + 1);
         }
-        out.push(0x7d);
+        if (!first) newLine(depth);
+        out.push(isMap ? 0x7d : 0x5d);
         return;
       }
       default:
-        escapeBytesToArr(valToBytes(v, false), out, true);
-        return;
+        if (strict) throw new ShimuError(`json/encode: cannot encode ${typeName(v)}`);
+        escapeBytesToArr(valToBytes(v, false), out);
     }
   }
 
-  function valToJsonBytes(v) {
+  function encodeJson(v, pretty) {
     const out = [];
-    valToJsonBytesArr(v, out);
-    return new Uint8Array(out);
+    jsonToArr(v, out, true, pretty);
+    return mkStrFromBytes(new Uint8Array(out));
   }
 
   function valToJson(v) {
-    return bytesToStr(valToJsonBytes(v));
+    const out = [];
+    jsonToArr(v, out, false, false);
+    return bytesToStr(new Uint8Array(out));
   }
 
   function jsToVal(x) {
@@ -133224,7 +133388,7 @@ SHIMU_WIN_PS1_END
   }
 
   function isAsciiWs(b) {
-    return b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d || b === 0x0b || b === 0x0c;
+    return b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d;
   }
 
   function hasLoneSurrogate(s) {
@@ -133251,39 +133415,98 @@ SHIMU_WIN_PS1_END
     return v.v;
   }
 
-  function validateJsonStrings(src) {
-    if (hasLoneSurrogate(src)) throw new ShimuError('json/parse: unpaired UTF-16 surrogate');
+  // `src` is a raw text. This parser has the grammar, the limits and the error text of the native parser.
+  // `JSON.parse` rounds integers above 2^53, moves integer keys to the front of a map,
+  // and has a different error text in each browser.
+  function parseJson(src) {
     const n = src.length;
-    let i = 0;
-    while (i < n) {
-      if (src[i] !== '"') { i++; continue; }
-      i++;
-      while (i < n) {
-        const ch = src[i++];
-        if (ch === '"') break;
-        if (ch === '\\') {
-          if (i >= n) break;
-          const e = src[i++];
-          if (e === 'u' && i + 4 <= n && /^[0-9a-fA-F]{4}$/.test(src.slice(i, i + 4))) {
-            const cp = parseInt(src.slice(i, i + 4), 16);
-            i += 4;
-            if (cp === 0) throw new ShimuError('json/parse: NUL byte (\\u0000) not allowed in str');
-            if (cp >= 0xD800 && cp <= 0xDBFF) {
-              if (i + 6 <= n && src[i] === '\\' && src[i + 1] === 'u' && /^[0-9a-fA-F]{4}$/.test(src.slice(i + 2, i + 6))) {
-                const lo = parseInt(src.slice(i + 2, i + 6), 16);
-                if (lo >= 0xDC00 && lo <= 0xDFFF) { i += 6; continue; }
-              }
-              throw new ShimuError('json/parse: unpaired UTF-16 surrogate');
-            }
-            if (cp >= 0xDC00 && cp <= 0xDFFF) {
-              throw new ShimuError('json/parse: unpaired UTF-16 surrogate');
-            }
+    let pos = 0, depth = 0;
+    const fail = (msg) => { throw bytesError(rawKeyToBytes('json/parse: ' + msg)); };
+    const skipWs = () => { while (pos < n && isAsciiWs(src.charCodeAt(pos))) pos++; };
+    const hex4 = (i) => { const h = src.slice(i, i + 4); return /^[0-9a-fA-F]{4}$/.test(h) ? parseInt(h, 16) : -1; };
+    function string() {
+      if (src[pos] !== '"') fail('expected string');
+      pos++;
+      let out = '', from = pos;
+      while (pos < n) {
+        const c = src.charCodeAt(pos);
+        if (c === 0x22) { out += src.slice(from, pos++); return out; }
+        if (c < 0x20) fail('unescaped control character in string');
+        if (c >= 0x80) {
+          const start = pos;
+          while (pos < n && src.charCodeAt(pos) >= 0x80) pos++;
+          try { tdStrict.decode(rawKeyToBytes(src.slice(start, pos))); } catch (_) { fail('invalid UTF-8 in string'); }
+          continue;
+        }
+        if (c !== 0x5c) { pos++; continue; }
+        out += src.slice(from, pos++);
+        if (pos >= n) fail('unterminated escape');
+        const e = src[pos++], simple = '"\\/bfnrt'.indexOf(e);
+        if (simple >= 0) out += '"\\/\b\f\n\r\t'[simple];
+        else if (e === 'u') {
+          if (pos + 4 > n) fail('incomplete \\u escape');
+          let cp = hex4(pos);
+          if (cp < 0) fail('invalid \\u escape');
+          pos += 4;
+          if (cp >= 0xD800 && cp <= 0xDBFF && src[pos] === '\\' && src[pos + 1] === 'u') {
+            const lo = hex4(pos + 2);
+            if (lo >= 0xDC00 && lo <= 0xDFFF) { cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00); pos += 6; }
+          }
+          if (cp >= 0xD800 && cp <= 0xDFFF) fail('unpaired UTF-16 surrogate');
+          if (cp === 0) fail('NUL byte (\\u0000) not allowed in str');
+          out += strToRawKey(String.fromCodePoint(cp));
+        } else fail('invalid escape' + (e < ' ' || e > '~' ? '' : ' \\' + e));
+        from = pos;
+      }
+      return fail('unterminated string');
+    }
+    function value() {
+      skipWs();
+      if (pos >= n) fail('unexpected end of input');
+      const c = src[pos];
+      if (c === '"') return mkRawStr(string());
+      if (c === '[' || c === '{') {
+        if (depth >= 256) fail('maximum nesting depth exceeded');
+        depth++;
+        pos++;
+        const isMap = c === '{', end = isMap ? '}' : ']', items = [], m = new Map();
+        skipWs();
+        if (src[pos] !== end) {
+          for (;;) {
+            if (isMap) {
+              skipWs();
+              const k = string();
+              skipWs();
+              if (src[pos] !== ':') fail("expected ':' after object key");
+              pos++;
+              m.set(k, value());
+            } else items.push(value());
+            skipWs();
+            if (src[pos] === ',') { pos++; continue; }
+            if (src[pos] === end) break;
+            fail(isMap ? "expected ',' or '}' in object" : "expected ',' or ']' in array");
           }
         }
+        pos++;
+        depth--;
+        return isMap ? new MapVal(m) : mkListOwn(items);
       }
+      const start = pos;
+      while (pos < n && !' \t\n\r,]}:'.includes(src[pos])) pos++;
+      const tok = src.slice(start, pos);
+      if (tok === 'null') return NIL;
+      if (tok === 'true') return TRUE;
+      if (tok === 'false') return FALSE;
+      if (!/^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/.test(tok)) fail(`unexpected token '${tok}'`);
+      // A number that is not an exact 64-bit integer stays as its source text
+      const iv = /^-?[0-9]+$/.test(tok) && tok.length <= 20 ? BigInt(tok) : null;
+      return iv !== null && iv >= I64_MIN && iv <= I64_MAX ? mkInt(iv) : mkStr(tok);
     }
+    const v = value();
+    skipWs();
+    if (pos < n) fail('trailing characters');
+    return v;
   }
-
   function concatU8(chunks) {
     let tot = 0;
     for (const c of chunks) tot += c.length;
@@ -133312,17 +133535,77 @@ SHIMU_WIN_PS1_END
     return -1;
   }
 
+  // The smallest and largest number of arguments for each builtin that native also has (-1 is no limit).
+  // `src/tools/test_web_parity.mjs` compares this table with the native engine.
+  const ARITY = new Map();
+  for (const [range, names] of Object.entries({
+    '0,0': 'sys/time-ms sys/mono-ms audio/backends uuid/v4 sys/args sys/script-path sys/script-dir sys/main? ' +
+      'sys/home sys/runtime sys/os sys/arch sys/cwd sys/time sys/version sys/caps sys/api sys/spec gfx/backends',
+    '0,1': 'crypto/ed25519-keypair gensym audio/open',
+    '1,-1': '- min max',
+    '1,1': 'bit/not bit/popcount bit/clz bit/ctz not type nil? bool? int? str? sym? list? map? fn? fn/arity macro? ' +
+      'identity to-str repr str/len str/split-ws str/blank? str/lower str/upper str/capitalize str/title str/chars ' +
+      'str/lines str/reverse str/from-bytes str/to-bytes len empty? first rest list/last list/init list/sort ' +
+      'list/reverse list/flatten list/flatten-deep list/compact list/unique list/dedupe list/enumerate list/sum ' +
+      'list/product keys vals entries map/from-entries map/compact path/dirname path/basename path/ext ' +
+      'path/stem path/norm path/abs? path/abs io/write-stderr-bytes crypto/random-bytes audio/note->hz ' +
+      'audio/synth audio/wav-decode utf8/valid? utf8/len utf8/chars utf8/codepoints utf8/from-codepoints ' +
+      'str/slugify str/snake-case str/kebab-case str/camel-case str/pascal-case str/dedent str/shell-quote ' +
+      'str/shell-split str/html-escape str/html-unescape str/escape-regex str/common-prefix str/common-suffix ' +
+      'list/frequencies list/transpose map/invert math/abs math/sign math/isqrt math/log2 math/factorial ' +
+      'math/stats rand/seed uuid/valid? json/parse json/valid? hex/encode hex/decode hex/encode-bytes ' +
+      'hex/decode-bytes bytes/unpack-be bytes/unpack-le jwt/decode hash/crc32 error parse eval sys/cap? ' +
+      'gfx/fb-free gfx/to-bmp gfx/to-ppm fs/exists? fs/read fs/list hash/sha1 hash/sha256 hash/sha256-bytes ' +
+      'hash/sha512 b64/encode b64/decode b64/encode-bytes b64/decode-bytes b64/url-encode b64/url-decode ' +
+      'b64/url-encode-bytes b64/url-decode-bytes audio/close gfx/close',
+    '1,2': 'to-int str/trim str/trim-left str/trim-right range audio/seq audio/mix audio/wav-encode rand/int ' +
+      'json/encode dbg assert gfx/to-ansi import gfx/poll-event',
+    '1,3': 'gfx/text-size fs/read-bytes',
+    '2,-1': '= < <= > >= push',
+    '2,2': '/ % math/divmod bit/and bit/or bit/xor bit/shl bit/shr bit/ushr != int/format str/contains? ' +
+      'str/starts-with? str/ends-with? str/strip-prefix str/strip-suffix str/ensure-prefix str/ensure-suffix ' +
+      'str/split str/split-once str/rsplit-once str/join str/last-index-of str/compare str/repeat str/byte-at ' +
+      'str/template glob/match? glob/filter nth list/repeat apply list/map list/filter list/reject list/sort-by ' +
+      'list/sort-with list/take list/drop list/take-last list/drop-last list/split-at list/take-while ' +
+      'list/drop-while list/span list/contains? list/any? list/all? list/find-index list/count list/flat-map ' +
+      'list/interpose list/rotate list/distinct-by list/group-by list/index-by list/chunk list/zip ' +
+      'list/partition list/index-of dissoc map/diff has? select-keys omit-keys map/filter map/map-vals ' +
+      'map/map-keys map/rename-keys path/rel crypto/ed25519-sign str/indent str/wrap str/distance str/count ' +
+      'str/const-eq? list/frequencies-by list/interleave list/min-by list/max-by list/window zip-map set/union ' +
+      'set/intersect set/diff set/subset? set/sym-diff set/disjoint? math/pow math/gcd math/lcm math/comb ' +
+      'math/perm json/merge-patch bytes/pack-be bytes/pack-le bytes/xor bytes/starts-with? bytes/ends-with? ' +
+      'bytes/const-eq? gfx/clear gfx/blit-rgb fs/write fs/write-bytes hash/hmac-sha256 hash/hmac-sha512 ' +
+      'audio/write audio/write-pcm gfx/present gfx/push-event gfx/set-title',
+    '2,3': 'str/slice str/index-of str/pad-left str/pad-right str/pad-center str/truncate list/find get get-in ' +
+      'utf8/slice list/slice json/ptr bytes/index-of assert-eq host/call gfx/fb gfx/blit-indexed ' +
+      'fs/write-atomic fs/write-bytes-atomic gfx/open',
+    '3,3': 'str/replace str/replace-first list/set list/reduce list/scan list/zip-with assoc-in update update-in ' +
+      'crypto/ed25519-verify? math/clamp gfx/get-pixel gfx/loop',
+    '3,4': 'gfx/poly',
+    '4,4': 'gfx/pixel crypto/pbkdf2-sha256',
+    '4,5': 'gfx/blit',
+    '5,6': 'gfx/circle',
+    '5,7': 'gfx/text',
+    '6,7': 'gfx/rect gfx/line gfx/ellipse'
+  })) for (const n of names.split(' ')) ARITY.set(n, range.split(',').map(Number));
+
+  const typeName = (v) => (!v ? 'nil' : v.t === 'builtin' ? 'fn' : v.t);
+
   function valListToU8(name, v) {
-    if (!v || v.t !== 'list') throw new ShimuError(name + ': expected list, got ' + (v ? v.t : 'none'));
+    if (!v || v.t !== 'list') throw new ShimuError(name + ': type mismatch (expected list, got ' + typeName(v) + ')');
     const out = new Uint8Array(v.v.length);
     for (let i = 0; i < v.v.length; i++) {
       const b = v.v[i];
-      if (b.t !== 'int' || b.v < 0n || b.v > 255n) {
-        throw new ShimuError(name + ': byte out of range 0..255');
-      }
+      if (b.t !== 'int') throw new ShimuError(name + ': type mismatch (expected int, got ' + typeName(b) + ')');
+      if (b.v < 0n || b.v > 255n) throw new ShimuError(name + ': byte value out of range (0..255)');
       out[i] = Number(b.v);
     }
     return out;
+  }
+
+  function byteLists(name, vs) {
+    for (const v of vs) if (v.t !== 'list') valListToU8(name, v);
+    return vs.map((v) => valListToU8(name, v));
   }
 
   function valToU8(name, v) {
@@ -133342,13 +133625,13 @@ SHIMU_WIN_PS1_END
     return out;
   }
 
-  function hexToBytes(h) {
-    if (h.length % 2 !== 0) throw new ShimuError('hex/decode: odd hex length');
+  function hexToBytes(name, h) {
+    if (h.length % 2 !== 0) throw new ShimuError(name + ': odd-length hex string');
     const out = new Uint8Array(h.length / 2);
     for (let i = 0; i < out.length; i++) {
       const byte = parseInt(h.slice(i * 2, i * 2 + 2), 16);
       if (Number.isNaN(byte) || !/^[0-9a-fA-F]{2}$/.test(h.slice(i * 2, i * 2 + 2))) {
-        throw new ShimuError('hex/decode: invalid hex');
+        throw new ShimuError(name + ': invalid hex character');
       }
       out[i] = byte;
     }
@@ -133612,17 +133895,12 @@ SHIMU_WIN_PS1_END
     if (x === null) return null;
     return [x, y, 1n, edMod(x * y)];
   }
-  function edRandomBytes(n) {
-    const out = new Uint8Array(n);
-    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-      crypto.getRandomValues(out);
-    } else {
-      for (let i = 0; i < n; i++) out[i] = Math.floor(Math.random() * 256);
-    }
-    return out;
+  function randomBytes(who, n) {
+    if (typeof crypto === 'undefined' || !crypto.getRandomValues) throw new ShimuError(who + ': CSPRNG unavailable');
+    return crypto.getRandomValues(new Uint8Array(n));
   }
   function edKeypair(seedOpt) {
-    const seed = seedOpt ? new Uint8Array(seedOpt) : edRandomBytes(32);
+    const seed = seedOpt ? new Uint8Array(seedOpt) : randomBytes('crypto/ed25519-keypair', 32);
     if (seed.length !== 32) throw new ShimuError('crypto/ed25519-keypair: seed must be 32 bytes');
     const h = sha512Bytes(seed);
     h[0] &= 248; h[31] &= 127; h[31] |= 64;
@@ -133652,7 +133930,7 @@ SHIMU_WIN_PS1_END
   }
   function edVerify(pub, msg, sig) {
     if (pub.length !== 32) throw new ShimuError('crypto/ed25519-verify?: pubkey must be 32 bytes');
-    if (sig.length !== 64) throw new ShimuError('crypto/ed25519-verify?: sig must be 64 bytes');
+    if (sig.length !== 64) throw new ShimuError('crypto/ed25519-verify?: signature must be 64 bytes');
     const A = edDecodePoint(pub);
     const R = edDecodePoint(sig.subarray(0, 32));
     if (!A || !R) return false;
@@ -133680,6 +133958,17 @@ SHIMU_WIN_PS1_END
     }
     return urlSafe ? out.replace(/\+/g, '-').replace(/\//g, '_') : out;
   }
+  function b64DecodeStrict(name, s) {
+    const clean = s.replace(/[ \t\r\n]+/g, '');
+    if (clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) throw new ShimuError(name + ': invalid base64 input');
+    return b64DecodeBytes(clean);
+  }
+  function b64UrlDecodeStrict(name, s) {
+    const clean = s.replace(/[ \t\r\n]+/g, ''), body = clean.replace(/={1,2}$/, '');
+    if (!/^[A-Za-z0-9_-]*$/.test(body) || body.length % 4 === 1 || (body !== clean && clean.length % 4 !== 0)) throw new ShimuError(name + ': invalid base64url input');
+    return b64DecodeBytes(body);
+  }
+
   function b64DecodeBytes(s) {
     let clean = s.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
     while (clean.length % 4 !== 0) clean += '=';
@@ -133702,7 +133991,7 @@ SHIMU_WIN_PS1_END
   // ---- Lexer & Parser -------------------------------------------------------
   function parseProgram(src) {
     const bytes = src instanceof Uint8Array ? src : strToBytes(String(src));
-    let i = 0, line = 1;
+    let i = 0, line = 1, depth = 0;
     const len = bytes.length;
     if (len >= 2 && bytes[0] === 0x23 && bytes[1] === 0x21) {
       while (i < len && bytes[i] !== 0x0a) i++;
@@ -133727,41 +134016,35 @@ SHIMU_WIN_PS1_END
         else break;
       }
     }
+    const fail = (msg, at = line) => { throw new ShimuError(`parse error (line ${at}): ${msg}`); };
+    // Reads a form that is inside a different form
+    function parseInner(read) {
+      if (depth >= 256) fail('maximum nesting depth exceeded');
+      depth++;
+      const v = read();
+      depth--;
+      return v;
+    }
+    function parseList() {
+      const startLine = line, items = [];
+      i++;
+      while (true) {
+        skipWs();
+        if (i >= len) fail("unclosed '('", startLine);
+        if (bytes[i] === 0x29) { i++; return mkListOwn(items); }
+        items.push(parseForm());
+      }
+    }
     function parseForm() {
       skipWs();
-      if (i >= len) return null;
+      if (i >= len) fail('unexpected EOF');
       const b = bytes[i];
-      if (b === 0x28) {
-        const startLine = line;
-        i++;
-        const items = [];
-        while (true) {
-          skipWs();
-          if (i >= len) throw new ShimuError('parse error (line ' + startLine + "): unclosed '('");
-          if (bytes[i] === 0x29) { i++; return mkList(items); }
-          items.push(parseForm());
-        }
-      }
-      if (b === 0x29) throw new ShimuError('parse error (line ' + line + "): unexpected ')'");
-      if (b === 0x27) {
-        i++;
-        const f = parseForm();
-        if (!f) throw new ShimuError('parse error (line ' + line + "): unexpected EOF after quote");
-        return mkList([mkSym('quote'), f]);
-      }
-      if (b === 0x60) {
-        i++;
-        const f = parseForm();
-        if (!f) throw new ShimuError('parse error (line ' + line + "): unexpected EOF after quasiquote");
-        return mkList([mkSym('quasiquote'), f]);
-      }
-      if (b === 0x2c) {
-        i++;
-        const splice = i < len && bytes[i] === 0x40;
-        if (splice) i++;
-        const f = parseForm();
-        if (!f) throw new ShimuError('parse error (line ' + line + "): unexpected EOF after unquote");
-        return mkList([mkSym(splice ? 'unquote-splicing' : 'unquote'), f]);
+      if (b === 0x28) return parseInner(parseList);
+      if (b === 0x29) fail("unexpected ')'");
+      if (b === 0x27 || b === 0x60 || b === 0x2c) {
+        const splice = b === 0x2c && bytes[i + 1] === 0x40;
+        const name = b === 0x27 ? 'quote' : b === 0x60 ? 'quasiquote' : splice ? 'unquote-splicing' : 'unquote';
+        return parseInner(() => { i += splice ? 2 : 1; return mkListOwn([mkSym(name), parseForm()]); });
       }
       if (b === 0x22) {
         const startLine = line;
@@ -133770,10 +134053,10 @@ SHIMU_WIN_PS1_END
         while (i < len) {
           const ch = bytes[i++];
           if (ch === 0x22) return mkStrFromBytes(new Uint8Array(rawBytes));
-          if (ch === 0x00) throw new ShimuError('parse error (line ' + startLine + '): NUL byte not allowed in string');
+          if (ch === 0x00) fail('NUL byte not allowed in string', startLine);
           if (ch === 0x0a) line++;
           if (ch === 0x5c) {
-            if (i >= len) throw new ShimuError('parse error (line ' + startLine + '): unterminated escape in string');
+            if (i >= len) fail('unterminated escape in string', startLine);
             const e = bytes[i++];
             if (e === 0x6e) rawBytes.push(0x0a);
             else if (e === 0x74) rawBytes.push(0x09);
@@ -133781,35 +134064,36 @@ SHIMU_WIN_PS1_END
             else if (e === 0x22) rawBytes.push(0x22);
             else if (e === 0x5c) rawBytes.push(0x5c);
             else if (e === 0x78) {
-              if (i + 2 > len) throw new ShimuError('parse error (line ' + startLine + '): invalid \\x escape in string');
+              if (i + 2 > len) fail('invalid \\x escape in string', startLine);
               const h0 = hexVal(bytes[i]), h1 = hexVal(bytes[i + 1]);
-              if (h0 < 0 || h1 < 0) throw new ShimuError('parse error (line ' + startLine + '): invalid \\x escape in string');
+              if (h0 < 0 || h1 < 0) fail('invalid \\x escape in string', startLine);
               const bv = (h0 << 4) | h1;
-              if (bv === 0) throw new ShimuError('parse error (line ' + startLine + '): NUL byte (\\x00) not allowed in string');
+              if (bv === 0) fail('NUL byte (\\x00) not allowed in string', startLine);
               i += 2;
               rawBytes.push(bv);
             } else if (e === 0x75) {
-              if (i + 4 > len) throw new ShimuError('parse error (line ' + startLine + '): invalid \\u escape in string');
+              if (i + 4 > len) fail('invalid \\u escape in string', startLine);
               const h0 = hexVal(bytes[i]), h1 = hexVal(bytes[i + 1]), h2 = hexVal(bytes[i + 2]), h3 = hexVal(bytes[i + 3]);
-              if (h0 < 0 || h1 < 0 || h2 < 0 || h3 < 0) throw new ShimuError('parse error (line ' + startLine + '): invalid \\u escape in string');
+              if (h0 < 0 || h1 < 0 || h2 < 0 || h3 < 0) fail('invalid \\u escape in string', startLine);
               const cp = (h0 << 12) | (h1 << 8) | (h2 << 4) | h3;
-              if (cp === 0) throw new ShimuError('parse error (line ' + startLine + '): NUL byte (\\u0000) not allowed in string');
-              if (cp >= 0xD800 && cp <= 0xDFFF) throw new ShimuError('parse error (line ' + startLine + '): invalid surrogate \\u escape in string');
+              if (cp === 0) fail('NUL byte (\\u0000) not allowed in string', startLine);
+              if (cp >= 0xD800 && cp <= 0xDFFF) fail('invalid surrogate \\u escape in string', startLine);
               i += 4;
               const enc = strToBytes(String.fromCodePoint(cp));
               for (let k = 0; k < enc.length; k++) rawBytes.push(enc[k]);
             } else {
-              throw new ShimuError('parse error (line ' + startLine + "): unknown escape '\\" + String.fromCharCode(e) + "' in string");
+              const shown = e < 0x20 || e > 0x7e ? '' : ` '\\${String.fromCharCode(e)}'`;
+              fail(`unknown escape${shown} in string`, startLine);
             }
           } else {
             rawBytes.push(ch);
           }
         }
-        throw new ShimuError('parse error (line ' + startLine + '): unterminated string');
+        fail('unterminated string literal', startLine);
       }
       const start = i;
       while (i < len && !isAtomDelim(bytes[i])) {
-        if (bytes[i] === 0) throw new ShimuError('parse error (line ' + line + '): NUL byte not allowed in atom');
+        if (bytes[i] === 0) fail('NUL byte not allowed in atom');
         i++;
       }
       const tok = bytesToStr(bytes.subarray(start, i));
@@ -133818,18 +134102,16 @@ SHIMU_WIN_PS1_END
       if (tok === 'false') return FALSE;
       if (/^-?[0-9]+$/.test(tok)) {
         const bi = BigInt(tok);
-        if (bi < -9223372036854775808n || bi > 9223372036854775807n)
-          throw new ShimuError('parse error (line ' + line + '): integer literal overflow: ' + tok);
+        if (bi < I64_MIN || bi > I64_MAX) fail('integer literal overflow: ' + tok);
         return mkInt(bi);
       }
       if (/^-?0[xX][0-9a-fA-F]+$/.test(tok)) {
         const neg = tok.startsWith('-');
         const bi = neg ? -BigInt(tok.slice(1)) : BigInt(tok);
-        if (bi < -9223372036854775808n || bi > 9223372036854775807n)
-          throw new ShimuError('parse error (line ' + line + '): integer literal overflow: ' + tok);
+        if (bi < I64_MIN || bi > I64_MAX) fail('integer literal overflow: ' + tok);
         return mkInt(bi);
       }
-      return mkSym(tok);
+      return mkSymFromBytes(bytes.subarray(start, i));
     }
     const forms = [];
     while (true) {
@@ -133892,8 +134174,9 @@ SHIMU_WIN_PS1_END
       if (allowSet && !allowSet.has(cap)) return false;
       return true;
     }
+    function needCap(cap) { if (!capAllowed(cap)) throw new ShimuError('capability denied: ' + cap); }
     function reqCap(cap, fn, target) {
-      if (!capAllowed(cap)) throw new ShimuError('capability denied: ' + cap);
+      needCap(cap);
       trace.push({ fn, cap, target: target || '' });
     }
     function emitOut(s) {
@@ -133918,63 +134201,91 @@ SHIMU_WIN_PS1_END
       }
       return false;
     }
-    function suggestSymbol(env, name) {
-      const cands = [];
-      let cur = env;
-      while (cur) {
-        for (const k of cur.map.keys()) cands.push(k);
-        cur = cur.parent;
-      }
-      const scored = [];
-      const low = name.toLowerCase();
-      for (const c of cands) {
-        if (c.endsWith('/' + low) || c.includes(low)) scored.push([0, c]);
-        else {
-          const d = levenshtein(low, c.toLowerCase());
-          if (d <= Math.max(2, Math.floor(name.length / 2))) scored.push([d, c]);
+    // The three nearest names, with the rules of the native engine. The lengths and the distances are in bytes.
+    function suggestSymbols(env, name) {
+      const want = strToRawKey(name), maxDistance = want.length <= 4 ? 1 : 2;
+      if (want.length < 2) return [];
+      const near = new Map();
+      for (let cur = env; cur; cur = cur.parent) {
+        for (const k of cur.map.keys()) {
+          const cand = strToRawKey(k);
+          if (cand === want || near.has(k)) continue;
+          if (cand.endsWith('/' + want) || want.endsWith('/' + cand)) near.set(k, [0, cand]);
+          else if (want.length <= 48 && cand.length <= 48 && Math.abs(want.length - cand.length) <= maxDistance) {
+            const d = levenshtein(want, cand);
+            if (d <= maxDistance) near.set(k, [d, cand]);
+          }
         }
       }
-      scored.sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1]));
-      return scored.slice(0, 3).map((x) => x[1]);
+      return [...near].sort(([, a], [, b]) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1)).slice(0, 3).map(([k]) => k);
     }
 
     const rootEnv = makeEnv(null);
     const sigs = new Map();
     function defB(name, sig, fn) {
       sigs.set(name, sig);
-      rootEnv.map.set(name, { t: 'builtin', name, fn });
+      // A first parameter with one of these names is a callback, and native examines it before the other arguments.
+      // `walks` has the parameters that the builtin walks while the callback runs.
+      const params = sig.slice(1, sig.indexOf(')')).split(' ').slice(1);
+      const walks = /^(f|pred|cmp-fn|key-fn)$/.test(params[0]) ? params.flatMap((p, i) => (/^(xs|ys|m)$/.test(p) ? [i] : [])) : null;
+      rootEnv.map.set(name, { t: 'builtin', name, fn, arity: ARITY.get(name) || null, walks });
     }
 
     function reqT(where, v, t) {
-      if (!v || v.t !== t) throw new ShimuError(where + ': expected ' + t + ', got ' + (v ? v.t : 'none'));
+      if (!v || v.t !== t) throw new ShimuError(where + ': type mismatch (expected ' + t + ', got ' + typeName(v) + ')');
       return v;
     }
 
+    // The bytes of a string argument as a raw text
+    const rawOf = (who, v) => (reqT(who, v, 'str').bytes ? bytesToRawKey(v.bytes) : strToRawKey(v.v));
+    // -1, 0 or 1 for two values that have an order
+    function compareVals(who, a, b) {
+      if (a.t === 'int' && b.t === 'int') return a.v < b.v ? -1 : a.v > b.v ? 1 : 0;
+      if (a.t === 'str' && b.t === 'str') return cmpStrBytes(a, b);
+      throw new ShimuError(`${who}: cannot compare ${typeName(a)} and ${typeName(b)} (expected two ints or two strs)`);
+    }
+    // The merge sort of the native engine. `Array.sort` compares in a different order, so an error or a callback would be different.
+    function mergeSort(items, compare) {
+      let a = items.slice(), b = new Array(a.length);
+      const n = a.length;
+      for (let w = 1; w < n; w *= 2) {
+        for (let lo = 0; lo < n; lo += 2 * w) {
+          const mid = Math.min(lo + w, n), hi = Math.min(lo + 2 * w, n);
+          let i = lo, j = mid, k = lo;
+          while (i < mid && j < hi) b[k++] = compare(a[i], a[j]) <= 0 ? a[i++] : a[j++];
+          while (i < mid) b[k++] = a[i++];
+          while (j < hi) b[k++] = a[j++];
+        }
+        [a, b] = [b, a];
+      }
+      return a;
+    }
+
     // ---- Core & Math Builtins -----------------------------------------------
-    defB('+', '(+ a ...) -> int', (xs) => mkInt(xs.reduce((a, x) => a + reqT('+', x, 'int').v, 0n)));
-    defB('-', '(- a [b ...]) -> int', (xs) => {
+    defB('+', '(+ n...) -> int', (xs) => mkInt(xs.reduce((a, x) => a + reqT('+', x, 'int').v, 0n)));
+    defB('-', '(- n [n...]) -> int', (xs) => {
       if (xs.length === 0) throw new ShimuError('-: expected >= 1 arg');
       const f = reqT('-', xs[0], 'int').v;
-      if (xs.length === 1) return mkInt(-f);
+      if (xs.length === 1) {
+        if (f === I64_MIN) throw new ShimuError('-: integer overflow');
+        return mkInt(-f);
+      }
       return mkInt(xs.slice(1).reduce((a, x) => a - reqT('-', x, 'int').v, f));
     });
-    defB('*', '(* a ...) -> int', (xs) => mkInt(xs.reduce((a, x) => a * reqT('*', x, 'int').v, 1n)));
-    defB('/', '(/ a b ...) -> int', (xs) => {
-      if (xs.length < 2) throw new ShimuError('/: expected >= 2 args');
-      let acc = reqT('/', xs[0], 'int').v;
-      for (let i = 1; i < xs.length; i++) {
-        const d = reqT('/', xs[i], 'int').v;
-        if (d === 0n) throw new ShimuError('/: division by zero');
-        acc = i64(acc / d);
-      }
-      return mkInt(acc);
+    defB('*', '(* n...) -> int', (xs) => mkInt(xs.reduce((a, x) => a * reqT('*', x, 'int').v, 1n)));
+    defB('/', '(/ a b) -> int', (xs) => {
+      const a = reqT('/', xs[0], 'int').v, b = reqT('/', xs[1], 'int').v;
+      if (b === 0n) throw new ShimuError('/: division by zero');
+      if (a === I64_MIN && b === -1n) throw new ShimuError('/: integer overflow');
+      return mkInt(a / b);
     });
     defB('%', '(% a b) -> int', (xs) => {
       const a = reqT('%', xs[0], 'int').v, b = reqT('%', xs[1], 'int').v;
-      if (b === 0n) throw new ShimuError('%: division by zero');
+      if (b === 0n) throw new ShimuError('%: modulo by zero');
+      if (a === I64_MIN && b === -1n) throw new ShimuError('%: integer overflow');
       return mkInt(a % b);
     });
-    defB('=', '(= a b ...) -> bool', (xs) => {
+    defB('=', '(= a b...) -> bool (deep structural, 2+ args)', (xs) => {
       if (xs.length < 2) throw new ShimuError('=: expected at least 2 args, got ' + xs.length);
       for (let i = 1; i < xs.length; i++) if (!deepEq(xs[i - 1], xs[i])) return FALSE;
       return TRUE;
@@ -133983,47 +134294,50 @@ SHIMU_WIN_PS1_END
       if (xs.length !== 2) throw new ShimuError('!=: expected 2 args, got ' + xs.length);
       return mkBool(!deepEq(xs[0], xs[1]));
     });
-    function cmpOp(name, cmp) {
-      defB(name, '(' + name + ' a b ...) -> bool', (xs) => {
+    function cmpOp(name, sig, cmp) {
+      defB(name, sig, (xs) => {
         if (xs.length < 2) throw new ShimuError(name + ': expected at least 2 args, got ' + xs.length);
         const t0 = xs[0].t;
-        if (t0 !== 'int' && t0 !== 'str') throw new ShimuError(name + ': expected int or str');
-        for (let i = 1; i < xs.length; i++) if (xs[i].t !== t0) throw new ShimuError(name + ': expected int or str');
         for (let i = 1; i < xs.length; i++) {
-          const d = t0 === 'str' ? cmpStrBytes(xs[i - 1], xs[i])
-                                 : (xs[i - 1].v < xs[i].v ? -1 : xs[i - 1].v > xs[i].v ? 1 : 0);
-          if (!cmp(d)) return FALSE;
+          if (xs[i].t !== t0 || (t0 !== 'int' && t0 !== 'str')) compareVals(name, xs[0], xs[i]);
         }
+        for (let i = 1; i < xs.length; i++) if (!cmp(compareVals(name, xs[i - 1], xs[i]))) return FALSE;
         return TRUE;
       });
     }
-    cmpOp('<', (d) => d < 0);
-    cmpOp('<=', (d) => d <= 0);
-    cmpOp('>', (d) => d > 0);
-    cmpOp('>=', (d) => d >= 0);
+    cmpOp('<', '(< a b...) -> bool (int or str, 2+ args)', (d) => d < 0);
+    cmpOp('<=', '(<= a b...) -> bool (int or str, 2+ args)', (d) => d <= 0);
+    cmpOp('>', '(> a b...) -> bool (int or str, 2+ args)', (d) => d > 0);
+    cmpOp('>=', '(>= a b...) -> bool (int or str, 2+ args)', (d) => d >= 0);
     defB('not', '(not x) -> bool', (xs) => mkBool(!isTruthy(xs[0])));
 
-    defB('math/abs', '(math/abs n) -> int', (xs) => { const v = reqT('math/abs', xs[0], 'int').v; return mkInt(v < 0n ? -v : v); });
-    defB('math/min', '(math/min a ...) -> int', (xs) => mkInt(xs.reduce((a, x) => { const v = reqT('math/min', x, 'int').v; return v < a ? v : a; }, reqT('math/min', xs[0], 'int').v)));
-    defB('math/max', '(math/max a ...) -> int', (xs) => mkInt(xs.reduce((a, x) => { const v = reqT('math/max', x, 'int').v; return v > a ? v : a; }, reqT('math/max', xs[0], 'int').v)));
-    defB('min', '(min a ...) -> int', (xs) => mkInt(xs.reduce((a, x) => { const v = reqT('min', x, 'int').v; return v < a ? v : a; }, reqT('min', xs[0], 'int').v)));
-    defB('max', '(max a ...) -> int', (xs) => mkInt(xs.reduce((a, x) => { const v = reqT('max', x, 'int').v; return v > a ? v : a; }, reqT('max', xs[0], 'int').v)));
-    defB('math/pow', '(math/pow base exp) -> int', (xs) => {
+    defB('math/abs', '(math/abs n) -> int (errors on INT64_MIN overflow)', (xs) => {
+      const v = reqT('math/abs', xs[0], 'int').v;
+      if (v === I64_MIN) throw new ShimuError('math/abs: integer overflow');
+      return mkInt(v < 0n ? -v : v);
+    });
+    defB('min', '(min n...) -> int', (xs) => mkInt(xs.reduce((a, x) => { const v = reqT('min', x, 'int').v; return v < a ? v : a; }, reqT('min', xs[0], 'int').v)));
+    defB('max', '(max n...) -> int', (xs) => mkInt(xs.reduce((a, x) => { const v = reqT('max', x, 'int').v; return v > a ? v : a; }, reqT('max', xs[0], 'int').v)));
+    defB('math/pow', '(math/pow base exp) -> int (exp >= 0)', (xs) => {
       let b = reqT('math/pow', xs[0], 'int').v, e = reqT('math/pow', xs[1], 'int').v;
-      if (e < 0n) throw new ShimuError('math/pow: negative exponent');
+      if (e < 0n) throw new ShimuError('math/pow: negative exponent not supported');
       let r = 1n;
       while (e > 0n) { if (e & 1n) r = i64(r * b); b = i64(b * b); e >>= 1n; }
       return mkInt(r);
     });
-    defB('bit/and', '(bit/and a b) -> int', (xs) => mkInt(reqT('bit/and', xs[0], 'int').v & reqT('bit/and', xs[1], 'int').v));
-    defB('bit/or', '(bit/or a b) -> int', (xs) => mkInt(reqT('bit/or', xs[0], 'int').v | reqT('bit/or', xs[1], 'int').v));
-    defB('bit/xor', '(bit/xor a b) -> int', (xs) => mkInt(reqT('bit/xor', xs[0], 'int').v ^ reqT('bit/xor', xs[1], 'int').v));
-    defB('bit/not', '(bit/not a) -> int', (xs) => mkInt(~reqT('bit/not', xs[0], 'int').v));
-    defB('bit/shl', '(bit/shl a n) -> int', (xs) => mkInt(reqT('bit/shl', xs[0], 'int').v << (reqT('bit/shl', xs[1], 'int').v & 63n)));
-    defB('bit/shr', '(bit/shr a n) -> int', (xs) => mkInt((reqT('bit/shr', xs[0], 'int').v & I64_MASK) >> (reqT('bit/shr', xs[1], 'int').v & 63n)));
+    defB('bit/and', '(bit/and a b) -> int (64-bit bitwise AND)', (xs) => mkInt(reqT('bit/and', xs[0], 'int').v & reqT('bit/and', xs[1], 'int').v));
+    defB('bit/or', '(bit/or a b) -> int (64-bit bitwise OR)', (xs) => mkInt(reqT('bit/or', xs[0], 'int').v | reqT('bit/or', xs[1], 'int').v));
+    defB('bit/xor', '(bit/xor a b) -> int (64-bit bitwise XOR)', (xs) => mkInt(reqT('bit/xor', xs[0], 'int').v ^ reqT('bit/xor', xs[1], 'int').v));
+    defB('bit/not', '(bit/not a) -> int (64-bit bitwise NOT)', (xs) => mkInt(~reqT('bit/not', xs[0], 'int').v));
+    function shiftCount(name, v) {
+      const n = reqT(name, v, 'int').v;
+      if (n < 0n || n > 63n) throw new ShimuError(name + ': shift count out of range (0..63)');
+      return n;
+    }
+    defB('bit/shl', '(bit/shl a n) -> int (shift left, n in 0..63)', (xs) => { const a = reqT('bit/shl', xs[0], 'int').v; return mkInt(a << shiftCount('bit/shl', xs[1])); });
+    defB('bit/shr', '(bit/shr a n) -> int (arithmetic shift right, n in 0..63)', (xs) => { const a = reqT('bit/shr', xs[0], 'int').v; return mkInt(a >> shiftCount('bit/shr', xs[1])); });
 
     // ---- Types, I/O & Reflection --------------------------------------------
-    defB('type-of', '(type-of x) -> str', (xs) => mkStr(xs[0].t));
     defB('nil?', '(nil? x) -> bool', (xs) => mkBool(xs[0].t === 'nil'));
     defB('bool?', '(bool? x) -> bool', (xs) => mkBool(xs[0].t === 'bool'));
     defB('int?', '(int? x) -> bool', (xs) => mkBool(xs[0].t === 'int'));
@@ -134032,7 +134346,7 @@ SHIMU_WIN_PS1_END
     defB('list?', '(list? x) -> bool', (xs) => mkBool(xs[0].t === 'list'));
     defB('map?', '(map? x) -> bool', (xs) => mkBool(xs[0].t === 'map'));
     defB('fn?', '(fn? x) -> bool', (xs) => mkBool(xs[0].t === 'fn' || xs[0].t === 'builtin'));
-    defB('fn/arity', '(fn/arity f) -> {min,max,variadic,builtin}', (xs) => {
+    defB('fn/arity', '(fn/arity f) -> {min,max,variadic,builtin} (exact arity for closures; max:nil if variadic)', (xs) => {
       const f = xs[0];
       if (f.t === 'fn') {
         const idx = f.params.indexOf('&');
@@ -134047,19 +134361,20 @@ SHIMU_WIN_PS1_END
     });
     defB('to-str', '(to-str x) -> str', (xs) => xs[0].t === 'str' ? xs[0] : mkStrFromBytes(valToBytes(xs[0], false)));
     defB('repr', '(repr x) -> str', (xs) => mkStrFromBytes(valToBytes(xs[0], true)));
-    defB('to-int', '(to-int x [radix]) -> int', (xs) => {
+    defB('to-int', '(to-int x [radix]) -> int (optional radix 2..36 for str)', (xs) => {
       if (xs.length < 1 || xs.length > 2) throw new ShimuError('to-int: expected 1..2 args, got ' + xs.length);
       if (xs.length === 2) {
         const sVal = reqT('to-int', xs[0], 'str');
         const radBi = reqT('to-int radix', xs[1], 'int').v;
         if (radBi < 2n || radBi > 36n) throw new ShimuError('to-int: radix must be between 2 and 36');
         const rad = Number(radBi);
-        if (sVal.bytes) throw new ShimuError("to-int: cannot parse '" + sVal.v + "' in radix " + rad);
+        const fail = () => { throw bytesError("to-int: cannot parse '", valStrBytes(sVal), "' in radix " + rad); };
+        if (sVal.bytes) fail();
         let s = sVal.v.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, '');
         let neg = false;
         if (s.startsWith('-')) { neg = true; s = s.slice(1); }
         else if (s.startsWith('+')) { s = s.slice(1); }
-        if (s.length === 0) throw new ShimuError("to-int: cannot parse '" + sVal.v + "' in radix " + rad);
+        if (s.length === 0) fail();
         let acc = 0n;
         const base = BigInt(rad);
         const lim = neg ? (I64_MAX + 1n) : I64_MAX;
@@ -134068,7 +134383,7 @@ SHIMU_WIN_PS1_END
           const d = (code >= 48 && code <= 57) ? (code - 48)
                   : (code >= 97 && code <= 122) ? (code - 97 + 10)
                   : (code >= 65 && code <= 90) ? (code - 65 + 10) : -1;
-          if (d < 0 || d >= rad) throw new ShimuError("to-int: cannot parse '" + sVal.v + "' in radix " + rad);
+          if (d < 0 || d >= rad) fail();
           acc = acc * base + BigInt(d);
           if (acc > lim) throw new ShimuError('to-int: integer overflow');
         }
@@ -134078,45 +134393,54 @@ SHIMU_WIN_PS1_END
       if (v.t === 'int') return v;
       if (v.t === 'bool') return mkInt(v.v ? 1n : 0n);
       if (v.t === 'str') {
-        if (v.bytes) throw new ShimuError("to-int: cannot parse '" + v.v + "' as int");
-        const s = v.v.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, '');
-        if (/^[+-]?[0-9]+$/.test(s)) {
-          const bi = BigInt(s);
-          if (bi < I64_MIN || bi > I64_MAX) throw new ShimuError('to-int: integer overflow');
-          return mkInt(bi);
-        }
-        throw new ShimuError("to-int: cannot parse '" + v.v + "' as int");
+        const text = v.v.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, '');
+        const n = !v.bytes && /^[+-]?[0-9]+$/.test(text) ? BigInt(text) : null;
+        if (n === null || n < I64_MIN || n > I64_MAX) throw bytesError("to-int: cannot parse '", valStrBytes(v), "' as int");
+        return mkInt(n);
       }
       throw new ShimuError('to-int: unsupported type');
     });
-    defB('str', '(str x ...) -> str', (xs) => {
+    defB('str', '(str x...) -> str', (xs) => {
       if (xs.every((x) => x.t === 'str' && !x.bytes)) return mkStr(xs.map((x) => x.v).join(''));
       return mkStrFromBytes(concatU8(xs.map((x) => valToBytes(x, false))));
     });
-    defB('println', '(println x ...) -> nil', (xs) => { emitOut(xs.map((x) => valToStr(x, false)).join(' ') + '\n'); return NIL; });
-    defB('print', '(print x ...) -> nil', (xs) => { emitOut(xs.map((x) => valToStr(x, false)).join(' ')); return NIL; });
-    defB('eprint', '(eprint x ...) -> nil', (xs) => { stderr.push(xs.map((x) => valToStr(x, false)).join(' ')); return NIL; });
-    defB('eprintln', '(eprintln x ...) -> nil', (xs) => { stderr.push(xs.map((x) => valToStr(x, false)).join(' ') + '\n'); return NIL; });
-    defB('io/write-stderr-bytes', '(io/write-stderr-bytes bytes) -> int', (xs) => {
+    defB('println', '(println x...) -> nil (space-joins args + newline)', (xs) => { emitOut(xs.map((x) => valToStr(x, false)).join(' ') + '\n'); return NIL; });
+    defB('print', '(print x...) -> nil (space-joins args)', (xs) => { emitOut(xs.map((x) => valToStr(x, false)).join(' ')); return NIL; });
+    defB('eprint', '(eprint x...) -> nil (space-joins args to stderr without newline)', (xs) => { stderr.push(xs.map((x) => valToStr(x, false)).join(' ')); return NIL; });
+    defB('eprintln', '(eprintln x...) -> nil (space-joins args + newline to stderr)', (xs) => { stderr.push(xs.map((x) => valToStr(x, false)).join(' ') + '\n'); return NIL; });
+    defB('io/write-stderr-bytes', '(io/write-stderr-bytes bytes) -> int byte count written raw to stderr (NUL-safe; allowed in --json mode)', (xs) => {
       if (xs.length !== 1) throw new ShimuError('io/write-stderr-bytes: expected 1 arg, got ' + xs.length);
       const u8 = valListToU8('io/write-stderr-bytes', xs[0]);
       stderr.push(bytesToStr(u8));
       return mkInt(u8.length);
     });
-    defB('assert', '(assert cond [msg]) -> true', (xs) => {
-      if (!isTruthy(xs[0])) throw new ShimuError(xs[1] ? valToStr(xs[1], false) : 'assertion failed');
-      return TRUE;
+    defB('assert', '(assert cond [msg]) -> true or raises assertion error', (xs) => {
+      if (isTruthy(xs[0])) return TRUE;
+      throw xs[1] ? bytesError('assertion failed: ', valToBytes(xs[1], false)) : new ShimuError('assertion failed');
     });
-    defB('error', '(error msg) -> throws', (xs) => { throw new ShimuError(valToStr(xs[0], false)); });
-    defB('gensym', '(gensym [prefix]) -> sym', (xs) => mkSym((xs[0] ? valToStr(xs[0], false) : '__g') + (++gensymCounter)));
-    defB('parse', '(parse s) -> list of forms', (xs) => mkList(parseProgram(valStrBytes(reqT('parse', xs[0], 'str')))));
-    defB('eval', '(eval form) -> val', (xs, env) => evalNode(xs[0], env));
-    defB('apply', '(apply f args) -> val', (xs, env) => callFn(xs[0], reqT('apply', xs[1], 'list').v, env));
+    defB('error', '(error msg) -> raises catchable error', (xs) => { throw bytesError(valToBytes(xs[0], false)); });
+    defB('gensym', '(gensym [prefix]) -> unique sym (for hygienic macros; default prefix "G")', (xs) => {
+      const p = xs.length ? reqT('gensym', xs[0], 'str').v : '';
+      if (/[ \t\n\r()"';`,]/.test(p)) throw new ShimuError(`gensym: invalid prefix '${p}'`);
+      return mkSym((p || 'G') + '__' + (++gensymCounter));
+    });
+    defB('parse', '(parse src) -> list-of-forms', (xs) => mkList(parseProgram(valStrBytes(reqT('parse', xs[0], 'str')))));
+    defB('eval', '(eval form) -> val', (xs, env) => {
+      reqCallDepth();
+      callDepth++;
+      try { return evalNode(xs[0], env); } finally { callDepth--; }
+    });
+    defB('apply', '(apply f args-list) -> val', (xs, env) => {
+      const args = reqT('apply', xs[1], 'list').v;
+      reqCallDepth();
+      callDepth++; callbackDepth += 2;
+      try { return callDirect(xs[0], args, env); } finally { callDepth--; callbackDepth -= 2; }
+    });
     defB('identity', '(identity x) -> x', (xs) => xs[0]);
 
     // ---- Strings ------------------------------------------------------------
-    defB('str/len', '(str/len s) -> int (byte len)', (xs) => mkInt(valStrBytes(reqT('str/len', xs[0], 'str')).length));
-    defB('str/slice', '(str/slice s start [end]) -> str', (xs) => {
+    defB('str/len', '(str/len s) -> int (byte length)', (xs) => mkInt(valStrBytes(reqT('str/len', xs[0], 'str')).length));
+    defB('str/slice', '(str/slice s start [end]) -> str ([start, end) exclusive end, byte offsets, neg idx ok)', (xs) => {
       const b = valStrBytes(reqT('str/slice', xs[0], 'str'));
       let s = Number(reqT('str/slice', xs[1], 'int').v);
       let e = xs[2] ? Number(reqT('str/slice', xs[2], 'int').v) : b.length;
@@ -134124,7 +134448,7 @@ SHIMU_WIN_PS1_END
       if (e < 0) e = Math.max(0, b.length + e);
       return mkStrFromBytes(b.subarray(Math.max(0, s), Math.min(b.length, e)));
     });
-    defB('str/split', '(str/split s sep) -> list', (xs) => {
+    defB('str/split', '(str/split s sep) -> list ("" sep splits bytes)', (xs) => {
       const sv = reqT('str/split', xs[0], 'str'), sepv = reqT('str/split', xs[1], 'str');
       const sb = valStrBytes(sv), sepb = valStrBytes(sepv);
       if (sepb.length === 0) return mkList(Array.from(sb, (b) => mkStrFromBytes(new Uint8Array([b]))));
@@ -134139,7 +134463,7 @@ SHIMU_WIN_PS1_END
       }
       return mkList(out);
     });
-    defB('str/split-ws', '(str/split-ws s) -> list', (xs) => {
+    defB('str/split-ws', '(str/split-ws s) -> list of whitespace-delimited non-empty words', (xs) => {
       const b = valStrBytes(reqT('str/split-ws', xs[0], 'str'));
       const out = [];
       let i = 0;
@@ -134153,9 +134477,9 @@ SHIMU_WIN_PS1_END
       }
       return mkList(out);
     });
-    defB('str/join', '(str/join sep xs) -> str', (xs) => {
-      const sepv = reqT('str/join', xs[0], 'str');
-      const list = reqT('str/join', xs[1], 'list').v;
+    defB('str/join', '(str/join xs sep) -> str', (xs) => {
+      const list = reqT('str/join', xs[0], 'list').v;
+      const sepv = reqT('str/join', xs[1], 'str');
       if (!sepv.bytes && list.every((x) => x.t === 'str' && !x.bytes)) {
         return mkStr(list.map((x) => x.v).join(sepv.v));
       }
@@ -134167,24 +134491,20 @@ SHIMU_WIN_PS1_END
       }
       return mkStrFromBytes(concatU8(chunks));
     });
-    defB('str/trim', '(str/trim s [chars]) -> str', (xs) => {
-      const b = valStrBytes(reqT('str/trim', xs[0], 'str'));
-      let lo = 0, hi = b.length;
+    function trimStr(name, xs, left, right) {
+      const b = valStrBytes(reqT(name, xs[0], 'str'));
+      let lo = 0, hi = b.length, hit = isAsciiWs;
       if (xs.length >= 2) {
-        const cs = valStrBytes(reqT('str/trim', xs[1], 'str'));
-        if (cs.length > 0) {
-          const set = new Uint8Array(256);
-          for (let i = 0; i < cs.length; i++) set[cs[i]] = 1;
-          while (lo < hi && set[b[lo]]) lo++;
-          while (hi > lo && set[b[hi - 1]]) hi--;
-        }
-      } else {
-        while (lo < hi && isAsciiWs(b[lo])) lo++;
-        while (hi > lo && isAsciiWs(b[hi - 1])) hi--;
+        const set = new Uint8Array(256);
+        for (const c of valStrBytes(reqT(name, xs[1], 'str'))) set[c] = 1;
+        hit = (c) => set[c] === 1;
       }
+      while (left && lo < hi && hit(b[lo])) lo++;
+      while (right && hi > lo && hit(b[hi - 1])) hi--;
       return mkStrFromBytes(b.subarray(lo, hi));
-    });
-    defB('str/upper', '(str/upper s) -> str', (xs) => {
+    }
+    defB('str/trim', '(str/trim s [chars]) -> str (default ASCII whitespace)', (xs) => trimStr('str/trim', xs, true, true));
+    defB('str/upper', '(str/upper s) -> str (ASCII)', (xs) => {
       const b = valStrBytes(reqT('str/upper', xs[0], 'str'));
       const out = new Uint8Array(b.length);
       for (let i = 0; i < b.length; i++) {
@@ -134193,7 +134513,7 @@ SHIMU_WIN_PS1_END
       }
       return mkStrFromBytes(out);
     });
-    defB('str/lower', '(str/lower s) -> str', (xs) => {
+    defB('str/lower', '(str/lower s) -> str (ASCII)', (xs) => {
       const b = valStrBytes(reqT('str/lower', xs[0], 'str'));
       const out = new Uint8Array(b.length);
       for (let i = 0; i < b.length; i++) {
@@ -134202,7 +134522,7 @@ SHIMU_WIN_PS1_END
       }
       return mkStrFromBytes(out);
     });
-    defB('str/replace', '(str/replace s old new) -> str', (xs) => {
+    defB('str/replace', '(str/replace s old new) -> str (replaces all occurrences)', (xs) => {
       const sv = reqT('str/replace', xs[0], 'str'), ov = reqT('str/replace', xs[1], 'str'), nv = reqT('str/replace', xs[2], 'str');
       if (!sv.bytes && !ov.bytes && !nv.bytes) {
         return ov.v === '' ? sv : mkStr(sv.v.split(ov.v).join(nv.v));
@@ -134224,7 +134544,7 @@ SHIMU_WIN_PS1_END
       if (!sv.bytes && !sub.bytes) return mkBool(sv.v.includes(sub.v));
       return mkBool(bytesIndexOf(valStrBytes(sv), valStrBytes(sub), 0) >= 0);
     });
-    defB('str/starts-with?', '(str/starts-with? s pre) -> bool', (xs) => {
+    defB('str/starts-with?', '(str/starts-with? s pfx) -> bool', (xs) => {
       const sv = reqT('str/starts-with?', xs[0], 'str'), pre = reqT('str/starts-with?', xs[1], 'str');
       if (!sv.bytes && !pre.bytes) return mkBool(sv.v.startsWith(pre.v));
       const sb = valStrBytes(sv), pb = valStrBytes(pre);
@@ -134232,7 +134552,7 @@ SHIMU_WIN_PS1_END
       for (let i = 0; i < pb.length; i++) if (sb[i] !== pb[i]) return FALSE;
       return TRUE;
     });
-    defB('str/ends-with?', '(str/ends-with? s suf) -> bool', (xs) => {
+    defB('str/ends-with?', '(str/ends-with? s sfx) -> bool', (xs) => {
       const sv = reqT('str/ends-with?', xs[0], 'str'), suf = reqT('str/ends-with?', xs[1], 'str');
       if (!sv.bytes && !suf.bytes) return mkBool(sv.v.endsWith(suf.v));
       const sb = valStrBytes(sv), sf = valStrBytes(suf);
@@ -134241,7 +134561,7 @@ SHIMU_WIN_PS1_END
       for (let i = 0; i < sf.length; i++) if (sb[off + i] !== sf[i]) return FALSE;
       return TRUE;
     });
-    defB('str/index-of', '(str/index-of s sub [start]) -> int', (xs) => {
+    defB('str/index-of', '(str/index-of s sub [start]) -> int (byte idx or -1; optional start offset, start<0 -> 0)', (xs) => {
       const a = valStrBytes(reqT('str/index-of', xs[0], 'str'));
       const b = valStrBytes(reqT('str/index-of', xs[1], 'str'));
       let start = xs.length >= 3 ? Number(reqT('str/index-of', xs[2], 'int').v) : 0;
@@ -134249,33 +134569,34 @@ SHIMU_WIN_PS1_END
       if (start > a.length) return mkInt(-1);
       return mkInt(bytesIndexOf(a, b, start));
     });
-    defB('str/repeat', '(str/repeat s n) -> str', (xs) => {
+    defB('str/repeat', '(str/repeat s n) -> str (n <= 0 returns "")', (xs) => {
       const sv = reqT('str/repeat', xs[0], 'str');
       const n = Math.max(0, Number(reqT('str/repeat', xs[1], 'int').v));
+      if (valStrBytes(sv).length * n > 16777216) throw new ShimuError('str/repeat: output size exceeds limit (16777216 bytes)');
       if (!sv.bytes) return mkStr(sv.v.repeat(n));
       const b = valStrBytes(sv);
       const out = new Uint8Array(b.length * n);
       for (let i = 0; i < n; i++) out.set(b, i * b.length);
       return mkStrFromBytes(out);
     });
-    defB('str/chars', '(str/chars s) -> list of UTF-8 codepoint strs', (xs) => {
+    defB('str/chars', '(str/chars s) -> list of 1-codepoint UTF-8 strings (errors on invalid UTF-8)', (xs) => {
       const s = requireValidUtf8('str/chars', reqT('str/chars', xs[0], 'str'));
       return mkList(Array.from(s).map(mkStr));
     });
-    defB('str/to-bytes', '(str/to-bytes s) -> list of byte ints', (xs) => u8ToVal(valStrBytes(reqT('str/to-bytes', xs[0], 'str'))));
-    defB('str/from-bytes', '(str/from-bytes xs) -> str', (xs) => {
+    defB('str/to-bytes', '(str/to-bytes s) -> list of byte ints 0..255', (xs) => u8ToVal(valStrBytes(reqT('str/to-bytes', xs[0], 'str'))));
+    defB('str/from-bytes', '(str/from-bytes xs) -> str (ints 1..255)', (xs) => {
       const arr = reqT('str/from-bytes', xs[0], 'list').v;
       const out = new Uint8Array(arr.length);
       for (let i = 0; i < arr.length; i++) {
         const b = arr[i];
-        if (b.t !== 'int' || b.v < 1n || b.v > 255n) {
+        if (reqT('str/from-bytes', b, 'int').v < 1n || b.v > 255n) {
           throw new ShimuError('str/from-bytes: byte value out of range (1..255)');
         }
         out[i] = Number(b.v);
       }
       return mkStrFromBytes(out);
     });
-    defB('str/const-eq?', '(str/const-eq? a b) -> bool', (xs) => {
+    defB('str/const-eq?', '(str/const-eq? a b) -> constant-time byte equality bool', (xs) => {
       const a = valStrBytes(reqT('str/const-eq?', xs[0], 'str'));
       const b = valStrBytes(reqT('str/const-eq?', xs[1], 'str'));
       let diff = a.length ^ b.length;
@@ -134283,64 +134604,46 @@ SHIMU_WIN_PS1_END
       for (let i = 0; i < n; i++) diff |= a[i] ^ b[i];
       return mkBool(diff === 0);
     });
-    defB('bytes/const-eq?', '(bytes/const-eq? a b) -> bool', (xs) => {
+    defB('bytes/const-eq?', '(bytes/const-eq? a b) -> bool (constant-time equality on byte lists 0..255; NUL-safe)', (xs) => {
       if (xs.length !== 2) throw new ShimuError('bytes/const-eq?: expected 2 args, got ' + xs.length);
-      const a = valListToU8('bytes/const-eq?', xs[0]);
-      const b = valListToU8('bytes/const-eq?', xs[1]);
+      const [a, b] = byteLists('bytes/const-eq?', xs);
       let diff = a.length ^ b.length;
       const n = Math.min(a.length, b.length);
       for (let i = 0; i < n; i++) diff |= a[i] ^ b[i];
       return mkBool(diff === 0);
     });
-    defB('path/abs?', '(path/abs? p) -> bool', (xs) => {
-      const s = reqT('path/abs?', xs[0], 'str').v;
-      return mkBool(s.startsWith('/') || /^[A-Za-z]:[\/\\]/.test(s));
-    });
-    defB('path/abs', '(path/abs p) -> str', (xs) => {
-      const s = reqT('path/abs', xs[0], 'str').v;
-      if (/^[A-Za-z]:[\/\\]/.test(s)) {
-        const drive = s.slice(0, 2);
-        const parts = s.slice(2).replace(/\\/g, '/').split('/'), out = [];
-        for (const seg of parts) {
-          if (!seg || seg === '.') continue;
-          if (seg === '..') { if (out.length > 0) out.pop(); }
-          else out.push(seg);
-        }
-        return mkStr(drive + '/' + out.join('/'));
-      }
-      const raw = s.startsWith('/') ? s : ('/' + s);
-      const parts = raw.split('/'), out = [];
-      for (const seg of parts) {
-        if (!seg || seg === '.') continue;
-        if (seg === '..') { if (out.length > 0) out.pop(); }
-        else out.push(seg);
-      }
-      return mkStr('/' + out.join('/'));
-    });
+    const isAbsPath = (p) => /^(\/|[A-Za-z]:[/\\])/.test(p);
+    defB('path/abs?', '(path/abs? p) -> bool (true if p is lexical absolute POSIX or Windows drive path)', (xs) => mkBool(isAbsPath(rawOf('path/abs?', xs[0]))));
+    defB('path/abs', '(path/abs p) -> str (lexical absolute normalized path using sys/cwd if relative; works on non-existent paths)', (xs) => { const p = rawOf('path/abs', xs[0]); return mkRawStr(pathNorm(isAbsPath(p) ? p : '/' + p)); });
 
     // ---- Lists & Maps -------------------------------------------------------
-    defB('list', '(list x ...) -> list', (xs) => mkList(xs));
-    defB('len', '(len x) -> int', (xs) => {
+    defB('list', '(list x...) -> list', (xs) => mkList(xs));
+    defB('len', '(len list|map|str) -> int', (xs) => {
       const v = xs[0];
       if (v.t === 'list') return mkInt(v.v.length);
       if (v.t === 'map') return mkInt(v.v.size);
       if (v.t === 'str') return mkInt(valStrBytes(v).length);
       throw new ShimuError('len: expected list, map, or str');
     });
-    defB('empty?', '(empty? x) -> bool', (xs) => mkBool(reqT('empty?', xs[0].t === 'list' ? mkInt(xs[0].v.length) : xs[0].t === 'map' ? mkInt(xs[0].v.size) : xs[0].t === 'str' ? mkInt(valStrBytes(xs[0]).length) : NIL, 'int').v === 0n));
+    defB('empty?', '(empty? list|map|str) -> bool', (xs) => {
+      const v = xs[0];
+      if (v.t === 'list') return mkBool(v.v.length === 0);
+      if (v.t === 'map') return mkBool(v.v.size === 0);
+      if (v.t === 'str') return mkBool(valStrBytes(v).length === 0);
+      throw new ShimuError('empty?: expected list, map, or str');
+    });
     defB('first', '(first xs) -> val|nil', (xs) => { const a = reqT('first', xs[0], 'list').v; return a.length ? a[0] : NIL; });
     defB('rest', '(rest xs) -> list', (xs) => mkList(reqT('rest', xs[0], 'list').v.slice(1)));
-    defB('nth', '(nth xs idx [default]) -> val', (xs) => {
+    defB('nth', '(nth xs idx) -> val (neg idx ok, errors if OOB)', (xs) => {
       const a = reqT('nth', xs[0], 'list').v;
       let idx = Number(reqT('nth', xs[1], 'int').v);
       if (idx < 0) idx = a.length + idx;
       if (idx < 0 || idx >= a.length) {
-        if (xs.length >= 3) return xs[2];
-        throw new ShimuError('nth: index out of range');
+        throw new ShimuError('nth: index out of bounds');
       }
       return a[idx];
     });
-    defB('push', '(push xs item ...) -> list', (xs) => {
+    defB('push', '(push xs x...) -> new list (immutable)', (xs) => {
       if (xs.length < 2) throw new ShimuError('push: expected at least 2 args');
       const lv = reqT('push', xs[0], 'list');
       const arr = lv.v;
@@ -134351,20 +134654,17 @@ SHIMU_WIN_PS1_END
       lv._d = { kind: 0, next: nl, oldLen };
       return nl;
     });
-    defB('concat', '(concat xs ...) -> list', (xs) => mkList(xs.flatMap((x) => reqT('concat', x, 'list').v)));
-    defB('range', '(range [start] end [step]) -> list', (xs) => {
-      let s = 0n, e = 0n, step = 1n;
-      if (xs.length === 1) e = reqT('range', xs[0], 'int').v;
-      else { s = reqT('range', xs[0], 'int').v; e = reqT('range', xs[1], 'int').v; if (xs[2]) step = reqT('range', xs[2], 'int').v; }
-      if (step === 0n) throw new ShimuError('range: step must not be 0');
-      if (step > 0n && e > s && ((e - s + step - 1n) / step) > 1000000n) throw new ShimuError('range: length exceeds limit (1000000)');
-      if (step < 0n && s > e && ((s - e - step - 1n) / (-step)) > 1000000n) throw new ShimuError('range: length exceeds limit (1000000)');
+    defB('concat', '(concat xs...) -> list', (xs) => mkList(xs.flatMap((x) => reqT('concat', x, 'list').v)));
+    defB('range', '(range end | start end) -> list ([start, end) exclusive; start>=end -> ())', (xs) => {
+      let start = 0n, end = reqT('range', xs[0], 'int').v;
+      if (xs.length === 2) { start = end; end = reqT('range', xs[1], 'int').v; }
+      if (end - start > 1000000n) throw new ShimuError('range: length exceeds limit (1000000)');
       const out = [];
-      for (let i = s; step > 0n ? i < e : i > e; i += step) out.push(mkInt(i));
+      for (let i = start; i < end; i++) out.push(mkInt(i));
       return mkListOwn(out);
     });
-    defB('list/last', '(list/last xs) -> val|nil', (xs) => { const a = reqT('list/last', xs[0], 'list').v; return a.length ? a[a.length - 1] : NIL; });
-    defB('list/set', '(list/set xs idx val) -> list', (xs) => {
+    defB('list/last', '(list/last xs) -> last val|nil', (xs) => { const a = reqT('list/last', xs[0], 'list').v; return a.length ? a[a.length - 1] : NIL; });
+    defB('list/set', '(list/set xs idx val) -> new list with element at idx replaced (neg idx ok, errors if OOB)', (xs) => {
       const lv = reqT('list/set', xs[0], 'list');
       const a = lv.v;
       let idx = Number(reqT('list/set', xs[1], 'int').v);
@@ -134377,8 +134677,8 @@ SHIMU_WIN_PS1_END
       lv._d = { kind: 1, next: nl, idx, oldVal };
       return nl;
     });
-    defB('list/reverse', '(list/reverse xs) -> list', (xs) => mkList([...reqT('list/reverse', xs[0], 'list').v].reverse()));
-    defB('list/slice', '(list/slice xs start [end]) -> list', (xs) => {
+    defB('list/reverse', '(list/reverse xs) -> new reversed list', (xs) => mkList([...reqT('list/reverse', xs[0], 'list').v].reverse()));
+    defB('list/slice', '(list/slice xs start [end]) -> sub-list ([start, end) exclusive end, neg idx ok)', (xs) => {
       const a = reqT('list/slice', xs[0], 'list').v;
       let s = Number(reqT('list/slice', xs[1], 'int').v);
       let e = xs[2] ? Number(reqT('list/slice', xs[2], 'int').v) : a.length;
@@ -134388,30 +134688,23 @@ SHIMU_WIN_PS1_END
     });
     defB('list/take', '(list/take xs n) -> list', (xs) => mkList(reqT('list/take', xs[0], 'list').v.slice(0, Math.max(0, Number(reqT('list/take', xs[1], 'int').v)))));
     defB('list/drop', '(list/drop xs n) -> list', (xs) => mkList(reqT('list/drop', xs[0], 'list').v.slice(Math.max(0, Number(reqT('list/drop', xs[1], 'int').v)))));
-    defB('list/repeat', '(list/repeat n val) -> list', (xs) => {
-      const n = Math.max(0, Number(reqT('list/repeat', xs[0], 'int').v));
-      return mkList(Array.from({ length: n }, () => xs[1]));
+    defB('list/repeat', '(list/repeat n val) -> list of n copies of val (n <= 0 -> ())', (xs) => {
+      const n = reqT('list/repeat', xs[0], 'int').v;
+      if (n > 1000000n) throw new ShimuError('list/repeat: length exceeds limit (1000000)');
+      return mkListOwn(new Array(Math.max(0, Number(n))).fill(xs[1]));
     });
     defB('list/map', '(list/map f xs) -> list', (xs, env) => mkList(reqT('list/map', xs[1], 'list').v.map((el) => callFn(xs[0], [el], env))));
-    defB('list/filter', '(list/filter pred xs) -> list', (xs, env) => mkList(reqT('list/filter', xs[1], 'list').v.filter((el) => isTruthy(callFn(xs[0], [el], env)))));
-    defB('list/reduce', '(list/reduce f init xs) -> val', (xs, env) => reqT('list/reduce', xs[2], 'list').v.reduce((acc, el) => callFn(xs[0], [acc, el], env), xs[1]));
-    defB('list/flat-map', '(list/flat-map f xs) -> list', (xs, env) => mkList(reqT('list/flat-map', xs[1], 'list').v.flatMap((el) => reqT('list/flat-map', callFn(xs[0], [el], env), 'list').v)));
-    defB('list/flatten', '(list/flatten xs) -> list', (xs) => mkList(reqT('list/flatten', xs[0], 'list').v.flatMap((el) => el.t === 'list' ? el.v : [el])));
-    defB('list/sort', '(list/sort xs) -> list', (xs) => {
-      const a = [...reqT('list/sort', xs[0], 'list').v];
-      a.sort((x, y) => (x.t === 'str' && y.t === 'str') ? cmpStrBytes(x, y) : (x.v < y.v ? -1 : x.v > y.v ? 1 : 0));
-      return mkList(a);
-    });
-    defB('list/sort-by', '(list/sort-by key-fn xs) -> list', (xs, env) => {
-      const pairs = reqT('list/sort-by', xs[1], 'list').v.map((el, i) => [callFn(xs[0], [el], env), i, el]);
-      pairs.sort((a, b) => {
-        const d = (a[0].t === 'str' && b[0].t === 'str') ? cmpStrBytes(a[0], b[0]) : (a[0].v < b[0].v ? -1 : a[0].v > b[0].v ? 1 : 0);
-        return d !== 0 ? d : (a[1] - b[1]);
-      });
-      return mkList(pairs.map((p) => p[2]));
+    defB('list/filter', '(list/filter f xs) -> list', (xs, env) => mkList(reqT('list/filter', xs[1], 'list').v.filter((el) => isTruthy(callFn(xs[0], [el], env)))));
+    defB('list/reduce', '(list/reduce f init xs) -> val (calls (f acc item))', (xs, env) => reqT('list/reduce', xs[2], 'list').v.reduce((acc, el) => callFn(xs[0], [acc, el], env), xs[1]));
+    defB('list/flat-map', '(list/flat-map f xs) -> list', (xs, env) => mkList(reqT('list/flat-map', xs[1], 'list').v.flatMap((el) => reqT('list/flat-map result', callFn(xs[0], [el], env), 'list').v)));
+    defB('list/flatten', '(list/flatten xs) -> list (1 level)', (xs) => mkList(reqT('list/flatten', xs[0], 'list').v.flatMap((el) => el.t === 'list' ? el.v : [el])));
+    defB('list/sort', '(list/sort xs) -> new sorted list (int or str asc)', (xs) => mkListOwn(mergeSort(reqT('list/sort', xs[0], 'list').v, (a, b) => compareVals('list/sort', a, b))));
+    defB('list/sort-by', '(list/sort-by key-fn xs) -> new sorted list (asc)', (xs, env) => {
+      const pairs = reqT('list/sort-by', xs[1], 'list').v.map((el) => [callFn(xs[0], [el], env), el]);
+      return mkListOwn(mergeSort(pairs, (a, b) => compareVals('list/sort-by', a[0], b[0])).map((p) => p[1]));
     });
     defB('list/contains?', '(list/contains? xs item) -> bool', (xs) => mkBool(reqT('list/contains?', xs[0], 'list').v.some((el) => deepEq(el, xs[1]))));
-    defB('list/unique', '(list/unique xs) -> list', (xs) => {
+    defB('list/unique', '(list/unique xs) -> deduplicated list', (xs) => {
       const seenS = new Set(), seenC = [], out = [];
       for (const el of reqT('list/unique', xs[0], 'list').v) {
         const sk = valScalarKey(el);
@@ -134424,26 +134717,26 @@ SHIMU_WIN_PS1_END
       return mkListOwn(out);
     });
     defB('list/sum', '(list/sum xs) -> int', (xs) => mkInt(reqT('list/sum', xs[0], 'list').v.reduce((a, x) => a + reqT('list/sum', x, 'int').v, 0n)));
-    defB('list/zip', '(list/zip xs ys) -> list', (xs) => {
+    defB('list/zip', '(list/zip xs ys) -> list of (x y) pairs', (xs) => {
       const a = reqT('list/zip', xs[0], 'list').v, b = reqT('list/zip', xs[1], 'list').v;
       const n = Math.min(a.length, b.length), out = [];
       for (let i = 0; i < n; i++) out.push(mkList([a[i], b[i]]));
       return mkList(out);
     });
-    defB('list/enumerate', '(list/enumerate xs) -> list', (xs) => mkList(reqT('list/enumerate', xs[0], 'list').v.map((el, i) => mkList([mkInt(i), el]))));
+    defB('list/enumerate', '(list/enumerate xs) -> list of (idx item) pairs', (xs) => mkList(reqT('list/enumerate', xs[0], 'list').v.map((el, i) => mkList([mkInt(i), el]))));
 
     defB('map', '(map k v ...) -> map', (xs) => {
-      if (xs.length % 2 !== 0) throw new ShimuError('map: even number of arguments required');
+      if (xs.length % 2 !== 0) throw new ShimuError('map: expected even number of key/value arguments');
       const m = mkMap();
       for (let i = 0; i < xs.length; i += 2) m.v.set(valToMapKey(xs[i]), xs[i + 1]);
       return m;
     });
-    defB('get', '(get m key [default]) -> val', (xs) => {
+    defB('get', '(get m k [default]) -> val', (xs) => {
       const m = reqT('get', xs[0], 'map').v, k = valToMapKey(xs[1]);
       return m.has(k) ? m.get(k) : (xs.length >= 3 ? xs[2] : NIL);
     });
-    defB('has?', '(has? m key) -> bool', (xs) => mkBool(reqT('has?', xs[0], 'map').v.has(valToMapKey(xs[1]))));
-    defB('assoc', '(assoc m k v ...) -> map', (xs) => {
+    defB('has?', '(has? m k) -> bool', (xs) => mkBool(reqT('has?', xs[0], 'map').v.has(valToMapKey(xs[1]))));
+    defB('assoc', '(assoc m k v ...) -> new map with one or more k v pairs set (immutable)', (xs) => {
       if (xs.length < 3 || (xs.length - 1) % 2 !== 0) {
         throw new ShimuError('assoc: expected (assoc map k v ...)');
       }
@@ -134460,92 +134753,73 @@ SHIMU_WIN_PS1_END
       mv._d = { next: nm, undo };
       return nm;
     });
-    defB('dissoc', '(dissoc m k ...) -> map', (xs) => {
+    defB('dissoc', '(dissoc m k) -> new map without k (immutable)', (xs) => {
       const m = mkMap(reqT('dissoc', xs[0], 'map').v);
       for (let i = 1; i < xs.length; i++) m.v.delete(valToMapKey(xs[i]));
       return m;
     });
     defB('keys', '(keys m) -> list', (xs) => mkList(Array.from(reqT('keys', xs[0], 'map').v.keys()).map((k) => mkStrFromBytes(rawKeyToBytes(k)))));
     defB('vals', '(vals m) -> list', (xs) => mkList(Array.from(reqT('vals', xs[0], 'map').v.values())));
-    defB('map/merge', '(map/merge m1 m2 ...) -> map', (xs) => {
+    defB('map/merge', '(map/merge m...) -> new merged map', (xs) => {
       const m = mkMap();
       for (const arg of xs) for (const [k, v] of reqT('map/merge', arg, 'map').v) m.v.set(k, v);
       return m;
     });
 
     // ---- Codecs, Crypto & Formats -------------------------------------------
-    defB('json/parse', '(json/parse s) -> val', (xs) => {
-      const s = requireValidUtf8('json/parse', reqT('json/parse', xs[0], 'str'));
-      validateJsonStrings(s);
-      try { return jsToVal(JSON.parse(s)); }
-      catch (e) { throw new ShimuError('json/parse: ' + e.message); }
-    });
-    defB('json/encode', '(json/encode v) -> str', (xs) => mkStrFromBytes(valToJsonBytes(xs[0])));
-    defB('hex/encode', '(hex/encode s) -> str', (xs) => mkStr(bytesToHex(valStrBytes(reqT('hex/encode', xs[0], 'str')))));
-    defB('hex/decode', '(hex/decode h) -> str', (xs) => mkStrNoNul('hex/decode', hexToBytes(reqT('hex/decode', xs[0], 'str').v), 'hex/decode-bytes'));
-    defB('hex/encode-bytes', '(hex/encode-bytes bs) -> str', (xs) => mkStr(bytesToHex(valToU8('hex/encode-bytes', xs[0]))));
-    defB('hex/decode-bytes', '(hex/decode-bytes h) -> list', (xs) => u8ToVal(hexToBytes(reqT('hex/decode-bytes', xs[0], 'str').v)));
-    defB('b64/encode', '(b64/encode s) -> str', (xs) => { reqCap('base64', 'b64/encode'); return mkStr(b64EncodeBytes(valStrBytes(reqT('b64/encode', xs[0], 'str')), false)); });
-    defB('b64/decode', '(b64/decode s) -> str', (xs) => { reqCap('base64', 'b64/decode'); return mkStrNoNul('b64/decode', b64DecodeBytes(reqT('b64/decode', xs[0], 'str').v), 'b64/decode-bytes'); });
-    defB('b64/encode-bytes', '(b64/encode-bytes bs) -> str', (xs) => { reqCap('base64', 'b64/encode-bytes'); return mkStr(b64EncodeBytes(valToU8('b64/encode-bytes', xs[0]), false)); });
-    defB('b64/decode-bytes', '(b64/decode-bytes s) -> list', (xs) => { reqCap('base64', 'b64/decode-bytes'); return u8ToVal(b64DecodeBytes(reqT('b64/decode-bytes', xs[0], 'str').v)); });
-    defB('b64/url-encode', '(b64/url-encode s) -> str', (xs) => { reqCap('base64', 'b64/url-encode'); return mkStr(b64EncodeBytes(valStrBytes(reqT('b64/url-encode', xs[0], 'str')), true)); });
-    defB('b64/url-encode-bytes', '(b64/url-encode-bytes bs) -> str', (xs) => { reqCap('base64', 'b64/url-encode-bytes'); return mkStr(b64EncodeBytes(valToU8('b64/url-encode-bytes', xs[0]), true)); });
-    defB('b64/url-decode', '(b64/url-decode s) -> str', (xs) => { reqCap('base64', 'b64/url-decode'); return mkStrNoNul('b64/url-decode', b64DecodeBytes(reqT('b64/url-decode', xs[0], 'str').v), 'b64/url-decode-bytes'); });
-    defB('b64/url-decode-bytes', '(b64/url-decode-bytes s) -> list', (xs) => { reqCap('base64', 'b64/url-decode-bytes'); return u8ToVal(b64DecodeBytes(reqT('b64/url-decode-bytes', xs[0], 'str').v)); });
-    defB('jwt/decode', '(jwt/decode token) -> {header,payload,signature}', (xs) => {
-      if (xs.length !== 1) throw new ShimuError('jwt/decode: expected 1 arg, got ' + xs.length);
-      const tok = reqT('jwt/decode', xs[0], 'str');
-      if (tok.bytes) throw new ShimuError('jwt/decode: invalid base64url segment');
-      const parts = tok.v.split('.');
-      if (parts.length !== 3) throw new ShimuError('jwt/decode: expected 3 dot-separated segments');
-      if (!parts[0] || !parts[1]) throw new ShimuError('jwt/decode: empty header or payload segment');
-      if (!/^[A-Za-z0-9_-]+$/.test(parts[0]) || parts[0].length % 4 === 1) throw new ShimuError('jwt/decode: invalid header base64url');
-      if (!/^[A-Za-z0-9_-]+$/.test(parts[1]) || parts[1].length % 4 === 1) throw new ShimuError('jwt/decode: invalid payload base64url');
-      if (!/^[A-Za-z0-9_-]*$/.test(parts[2])) throw new ShimuError('jwt/decode: invalid signature base64url');
-      let hStr, pStr, hv, pv;
-      try {
-        hStr = tdStrict.decode(b64DecodeBytes(parts[0]));
-        validateJsonStrings(hStr);
-        hv = jsToVal(JSON.parse(hStr));
-      } catch (_) {
-        throw new ShimuError('jwt/decode: invalid header JSON');
-      }
-      if (hv.t !== 'map') throw new ShimuError('jwt/decode: header must be JSON object');
-      try {
-        pStr = tdStrict.decode(b64DecodeBytes(parts[1]));
-        validateJsonStrings(pStr);
-        pv = jsToVal(JSON.parse(pStr));
-      } catch (_) {
-        throw new ShimuError('jwt/decode: invalid payload JSON');
-      }
-      if (pv.t !== 'map') throw new ShimuError('jwt/decode: payload must be JSON object');
-      return mkMap([
-        ['header', hv],
-        ['payload', pv],
-        ['signature', mkStr(parts[2])]
-      ]);
+    defB('json/parse', '(json/parse json-str) -> val', (xs) => parseJson(rawOf('json/parse', xs[0])));
+    defB('json/encode', '(json/encode val [pretty?]) -> json-str (preserves map key order; errors on fn/macro)', (xs) => encodeJson(xs[0], xs.length > 1 && isTruthy(xs[1])));
+    defB('hex/encode', '(hex/encode s) -> lowercase hex str', (xs) => mkStr(bytesToHex(valStrBytes(reqT('hex/encode', xs[0], 'str')))));
+    defB('hex/decode', '(hex/decode hex) -> str (errors on odd/invalid/NUL)', (xs) => mkStrNoNul('hex/decode', hexToBytes('hex/decode', rawOf('hex/decode', xs[0])), 'NUL byte (00) not allowed in str; use hex/decode-bytes'));
+    defB('hex/encode-bytes', '(hex/encode-bytes bytes) -> lowercase hex str (0..255)', (xs) => mkStr(bytesToHex(valListToU8('hex/encode-bytes', xs[0]))));
+    defB('hex/decode-bytes', '(hex/decode-bytes hex) -> list of ints 0..255', (xs) => u8ToVal(hexToBytes('hex/decode-bytes', rawOf('hex/decode-bytes', xs[0]))));
+    defB('b64/encode', '(b64/encode text) -> str (builtin RFC 4648; disable via --deny base64) [cap: base64]', (xs) => { reqCap('base64', 'b64/encode'); return mkStr(b64EncodeBytes(valStrBytes(reqT('b64/encode', xs[0], 'str')), false)); });
+    defB('b64/decode', '(b64/decode b64) -> str (errors on invalid/NUL) [cap: base64]', (xs) => { reqCap('base64', 'b64/decode'); return mkStrNoNul('b64/decode', b64DecodeStrict('b64/decode', reqT('b64/decode', xs[0], 'str').v), 'NUL byte not allowed in str; use b64/decode-bytes'); });
+    defB('b64/encode-bytes', '(b64/encode-bytes bytes) -> base64 str (0..255) [cap: base64]', (xs) => { reqCap('base64', 'b64/encode-bytes'); return mkStr(b64EncodeBytes(valListToU8('b64/encode-bytes', xs[0]), false)); });
+    defB('b64/decode-bytes', '(b64/decode-bytes b64) -> list of ints 0..255 [cap: base64]', (xs) => { reqCap('base64', 'b64/decode-bytes'); return u8ToVal(b64DecodeStrict('b64/decode-bytes', reqT('b64/decode-bytes', xs[0], 'str').v)); });
+    defB('b64/url-encode', '(b64/url-encode text) -> unpadded RFC 4648 base64url str (builtin) [cap: base64]', (xs) => { reqCap('base64', 'b64/url-encode'); return mkStr(b64EncodeBytes(valStrBytes(reqT('b64/url-encode', xs[0], 'str')), true)); });
+    defB('b64/url-encode-bytes', '(b64/url-encode-bytes bytes) -> unpadded RFC 4648 base64url str (0..255, NUL-safe) [cap: base64]', (xs) => { reqCap('base64', 'b64/url-encode-bytes'); return mkStr(b64EncodeBytes(valListToU8('b64/url-encode-bytes', xs[0]), true)); });
+    defB('b64/url-decode', '(b64/url-decode b64u) -> decoded str (accepts padded/unpadded; errors on invalid/NUL) [cap: base64]', (xs) => { reqCap('base64', 'b64/url-decode'); return mkStrNoNul('b64/url-decode', b64UrlDecodeStrict('b64/url-decode', reqT('b64/url-decode', xs[0], 'str').v), 'NUL byte not allowed in str'); });
+    defB('b64/url-decode-bytes', '(b64/url-decode-bytes b64u) -> list of ints 0..255 (NUL-safe) [cap: base64]', (xs) => { reqCap('base64', 'b64/url-decode-bytes'); return u8ToVal(b64UrlDecodeStrict('b64/url-decode-bytes', reqT('b64/url-decode-bytes', xs[0], 'str').v)); });
+    defB('jwt/decode', '(jwt/decode token) -> {header:map,payload:map,signature:str} (decode-only; pair with hash/hmac-sha256 to verify)', (xs) => {
+      const parts = rawOf('jwt/decode', xs[0]).split('.');
+      const fail = (msg) => { throw new ShimuError('jwt/decode: ' + msg); };
+      if (parts.length !== 3) fail('expected 3 dot-separated segments');
+      if (!parts[0] || !parts[1]) fail('empty header or payload segment');
+      ['header', 'payload', 'signature'].forEach((what, i) => { if (!/^[A-Za-z0-9_-]*$/.test(parts[i])) fail(`invalid ${what} base64url`); });
+      const read = (what, part) => {
+        let bytes = null, v = null;
+        try { bytes = b64UrlDecodeStrict('jwt/decode', part); } catch (_) { /* The text below tells which part is wrong */ }
+        if (bytes === null || bytes.includes(0)) fail(`invalid ${what} base64url`);
+        try { v = parseJson(bytesToRawKey(bytes)); } catch (_) { fail(`invalid ${what} JSON`); }
+        if (v.t !== 'map') fail(`${what} must be JSON object`);
+        return v;
+      };
+      const header = read('header', parts[0]);
+      return mkMap([['header', header], ['payload', read('payload', parts[1])], ['signature', mkStr(parts[2])]]);
     });
 
-    defB('hash/sha256', '(hash/sha256 s) -> hex', (xs) => { reqCap('crypto-hash', 'hash/sha256'); return mkStr(bytesToHex(sha256Bytes(valStrBytes(reqT('hash/sha256', xs[0], 'str'))))); });
-    defB('hash/sha256-bytes', '(hash/sha256-bytes bs) -> hex', (xs) => { reqCap('crypto-hash', 'hash/sha256-bytes'); return mkStr(bytesToHex(sha256Bytes(valToU8('hash/sha256-bytes', xs[0])))); });
-    defB('hash/sha1', '(hash/sha1 s) -> hex', (xs) => { reqCap('crypto-hash', 'hash/sha1'); return mkStr(bytesToHex(sha1Bytes(valStrBytes(reqT('hash/sha1', xs[0], 'str'))))); });
-    defB('hash/sha512', '(hash/sha512 s) -> hex', (xs) => { reqCap('crypto-hash', 'hash/sha512'); return mkStr(bytesToHex(sha512Bytes(valStrBytes(reqT('hash/sha512', xs[0], 'str'))))); });
-    defB('hash/hmac-sha256', '(hash/hmac-sha256 key msg) -> hex', (xs) => { reqCap('crypto-hash', 'hash/hmac-sha256'); return mkStr(bytesToHex(hmacBytes(sha256Bytes, 64, valStrBytes(reqT('hash/hmac-sha256', xs[0], 'str')), valStrBytes(reqT('hash/hmac-sha256', xs[1], 'str'))))); });
-    defB('hash/hmac-sha512', '(hash/hmac-sha512 key msg) -> hex', (xs) => {
+    defB('hash/sha256', '(hash/sha256 text) -> 64-char SHA-256 hex (builtin; disable via --deny crypto-hash) [cap: crypto-hash]', (xs) => { reqCap('crypto-hash', 'hash/sha256'); return mkStr(bytesToHex(sha256Bytes(valStrBytes(reqT('hash/sha256', xs[0], 'str'))))); });
+    defB('hash/sha256-bytes', '(hash/sha256-bytes bytes) -> 64-char SHA-256 hex (builtin, 0..255, NUL-safe) [cap: crypto-hash]', (xs) => { reqCap('crypto-hash', 'hash/sha256-bytes'); return mkStr(bytesToHex(sha256Bytes(valListToU8('hash/sha256-bytes', xs[0])))); });
+    defB('hash/sha1', '(hash/sha1 text) -> 40-char SHA-1 hex (builtin; disable via --deny crypto-hash) [cap: crypto-hash]', (xs) => { reqCap('crypto-hash', 'hash/sha1'); return mkStr(bytesToHex(sha1Bytes(valStrBytes(reqT('hash/sha1', xs[0], 'str'))))); });
+    defB('hash/sha512', '(hash/sha512 text) -> 128-char SHA-512 hex (builtin; disable via --deny crypto-hash) [cap: crypto-hash]', (xs) => { reqCap('crypto-hash', 'hash/sha512'); return mkStr(bytesToHex(sha512Bytes(valStrBytes(reqT('hash/sha512', xs[0], 'str'))))); });
+    defB('hash/hmac-sha256', '(hash/hmac-sha256 key msg) -> 64-char HMAC-SHA256 hex (builtin; disable via --deny crypto-hash) [cap: crypto-hash]', (xs) => { reqCap('crypto-hash', 'hash/hmac-sha256'); return mkStr(bytesToHex(hmacBytes(sha256Bytes, 64, valStrBytes(reqT('hash/hmac-sha256', xs[0], 'str')), valStrBytes(reqT('hash/hmac-sha256', xs[1], 'str'))))); });
+    defB('hash/hmac-sha512', '(hash/hmac-sha512 key msg) -> 128-char HMAC-SHA512 hex (builtin; disable via --deny crypto-hash) [cap: crypto-hash]', (xs) => {
       if (xs.length !== 2) throw new ShimuError('hash/hmac-sha512: expected 2 args, got ' + xs.length);
       reqCap('crypto-hash', 'hash/hmac-sha512');
       return mkStr(bytesToHex(hmacBytes(sha512Bytes, 128, valStrBytes(reqT('hash/hmac-sha512', xs[0], 'str')), valStrBytes(reqT('hash/hmac-sha512', xs[1], 'str')))));
     });
-    defB('crypto/pbkdf2-sha256', '(crypto/pbkdf2-sha256 pass salt iters len) -> byte list', (xs) => {
+    defB('crypto/pbkdf2-sha256', '(crypto/pbkdf2-sha256 pass-bytes salt-bytes iters len) -> list of len derived key bytes 0..255 (RFC 2898 PBKDF2-HMAC-SHA256; iters 1..1000000, len 0..8160) [cap: crypto-hash]', (xs) => {
       if (xs.length !== 4) throw new ShimuError('crypto/pbkdf2-sha256: expected 4 args, got ' + xs.length);
       reqCap('crypto-hash', 'crypto/pbkdf2-sha256');
       const iters = Number(reqT('crypto/pbkdf2-sha256', xs[2], 'int').v);
       const dkLen = Number(reqT('crypto/pbkdf2-sha256', xs[3], 'int').v);
       if (iters < 1 || iters > 1000000) throw new ShimuError('crypto/pbkdf2-sha256: iterations must be 1..1000000');
       if (dkLen < 0 || dkLen > 8160) throw new ShimuError('crypto/pbkdf2-sha256: length must be 0..8160');
-      const pass = xs[0].t === 'str' ? valStrBytes(xs[0]) : valListToU8('crypto/pbkdf2-sha256', xs[0]);
-      const salt = xs[1].t === 'str' ? valStrBytes(xs[1]) : valListToU8('crypto/pbkdf2-sha256', xs[1]);
+      const [pass, salt] = ['password', 'salt'].map((what, i) => {
+        if (xs[i].t !== 'str' && xs[i].t !== 'list') throw new ShimuError(`crypto/pbkdf2-sha256: ${what} must be byte list or str`);
+        return valToU8('crypto/pbkdf2-sha256', xs[i]);
+      });
       if (dkLen === 0) return mkList([]);
       const dk = new Uint8Array(dkLen);
       const sb = new Uint8Array(salt.length + 4);
@@ -134569,14 +134843,18 @@ SHIMU_WIN_PS1_END
       }
       return u8ToVal(dk);
     });
-    defB('hash/crc32', '(hash/crc32 s) -> hex', (xs) => mkStr(crc32Bytes(valStrBytes(reqT('hash/crc32', xs[0], 'str'))).toString(16).padStart(8, '0')));
-    defB('crypto/random-bytes', '(crypto/random-bytes n) -> byte list', (xs) => u8ToVal(edRandomBytes(Math.max(0, Math.min(65536, Number(reqT('crypto/random-bytes', xs[0], 'int').v))))));
-    defB('crypto/ed25519-keypair', '(crypto/ed25519-keypair [seed]) -> {seed,public}', (xs) => {
-      const kp = edKeypair(xs[0] ? valToU8('crypto/ed25519-keypair', xs[0]) : null);
+    defB('hash/crc32', '(hash/crc32 s) -> 8-char IEEE CRC-32 lowercase hex', (xs) => mkStr(crc32Bytes(valStrBytes(reqT('hash/crc32', xs[0], 'str'))).toString(16).padStart(8, '0')));
+    defB('crypto/random-bytes', '(crypto/random-bytes n) -> list of n OS CSPRNG bytes 0..255 from /dev/urandom (n: 0..65536)', (xs) => {
+      const n = reqT('crypto/random-bytes', xs[0], 'int').v;
+      if (n < 0n || n > 65536n) throw new ShimuError('crypto/random-bytes: length must be 0..65536');
+      return u8ToVal(randomBytes('crypto/random-bytes', Number(n)));
+    });
+    defB('crypto/ed25519-keypair', '(crypto/ed25519-keypair [seed-bytes]) -> {seed,public} (32-element byte lists 0..255; RFC 8032 Ed25519 keypair; generates 32B CSPRNG seed if omitted)', (xs) => {
+      const kp = edKeypair(xs[0] ? valListToU8('crypto/ed25519-keypair', xs[0]) : null);
       return mkMap([['seed', u8ToVal(kp.seed)], ['public', u8ToVal(kp.pub)]]);
     });
-    defB('crypto/ed25519-sign', '(crypto/ed25519-sign seed msg) -> 64B list', (xs) => u8ToVal(edSign(valToU8('crypto/ed25519-sign', xs[0]), valToU8('crypto/ed25519-sign', xs[1]))));
-    defB('crypto/ed25519-verify?', '(crypto/ed25519-verify? pub msg sig) -> bool', (xs) => mkBool(edVerify(valToU8('crypto/ed25519-verify?', xs[0]), valToU8('crypto/ed25519-verify?', xs[1]), valToU8('crypto/ed25519-verify?', xs[2]))));
+    defB('crypto/ed25519-sign', '(crypto/ed25519-sign seed-bytes msg-bytes) -> 64-byte RFC 8032 Ed25519 signature byte list (seed is 32B byte list 0..255)', (xs) => u8ToVal(edSign(...byteLists('crypto/ed25519-sign', xs))));
+    defB('crypto/ed25519-verify?', '(crypto/ed25519-verify? pubkey-bytes msg-bytes sig-bytes) -> bool (pure-core RFC 8032 Ed25519 verify; errors if pubkey!=32B or sig!=64B)', (xs) => mkBool(edVerify(...byteLists('crypto/ed25519-verify?', xs))));
 
     // ---- Hiccup XML / SVG & Browser DOM Output ------------------------------
     function emitXmlNode(v) {
@@ -134606,8 +134884,47 @@ SHIMU_WIN_PS1_END
     });
 
     // ---- Sandboxed Virtual Filesystem (Browser Drag-and-Drop / Node) --------
-    function vfsReadU8(p) {
-      const raw = vfs.get(p);
+    // The keys of `vfs` are paths that the page gives, for example 'a.txt' or '/d/a.txt'. The current folder is '/', thus the two names 'a.txt' and '/a.txt' are the same file.
+    // A folder is there if the path of a file goes through it.
+    const vfsAbs = (p) => { const n = pathNorm(p); return /^([A-Za-z]:)?\//.test(n) ? n : pathNorm('/' + n); };
+    const vfsParent = (abs) => { const i = abs.lastIndexOf('/'); return abs.slice(0, i === 0 || abs[i - 1] === ':' ? i + 1 : i); };
+    // Goes through the path one name at a time, as an operating system does. The result has `key` for a file, `dir` for a folder, or `free` for a name that a new file can use.
+    // The result is empty if the path goes through a file, or through a folder that is not there and then to '..'.
+    function vfsFind(p) {
+      if (vfs.has(p) && pathNorm(p) === p) return { key: p };
+      if (p === '') return {};
+      const files = new Map(), dirs = new Set(['/']);
+      for (const k of vfs.keys()) {
+        const abs = vfsAbs(k);
+        if (!files.has(abs)) files.set(abs, k);
+        for (let d = vfsParent(abs); !dirs.has(d); d = vfsParent(d)) dirs.add(d);
+      }
+      const drive = /^[A-Za-z]:/.test(p) ? p.slice(0, 2) : '';
+      let at = drive + '/';
+      const parts = p.slice(drive.length).replace(/^\/+/, '').split('/');
+      if (parts.length === 1 && parts[0] === '') return { dir: at, files, dirs };
+      for (const name of parts) {
+        const here = dirs.has(at) || at === drive + '/';
+        if (files.has(at)) return {};
+        if (name === '' || name === '.' || name === '..') { if (!here) return {}; if (name === '..') at = vfsParent(at); }
+        else at = at.endsWith('/') ? at + name : at + '/' + name;
+      }
+      if (files.has(at)) return { key: files.get(at) };
+      return dirs.has(at) || at === drive + '/' ? { dir: at, files, dirs } : { free: true };
+    }
+    const vfsKey = (p) => vfsFind(p).key;
+    function vfsPut(name, p, u8) {
+      const f = vfsFind(p), atomic = name.endsWith('-atomic');
+      if (atomic && (f.dir !== undefined || p === '')) throw new ShimuError(name + ": invalid target '" + p + "'");
+      if (f.key === undefined && !f.free) throw new ShimuError(name + ': cannot write ' + (atomic ? 'temp file for ' : '') + "'" + p + "'");
+      vfs.set(f.key === undefined ? p : f.key, u8);
+      if (opts.onVfsChange) opts.onVfsChange();
+      return TRUE;
+    }
+    function vfsReadU8(name, p) {
+      const k = vfsKey(p);
+      if (k === undefined) throw new ShimuError(name + ": cannot read '" + p + "'");
+      const raw = vfs.get(k);
       return raw instanceof Uint8Array ? raw : strToBytes(String(raw));
     }
     function stripNulU8(u8) {
@@ -134619,13 +134936,14 @@ SHIMU_WIN_PS1_END
       return new Uint8Array(out);
     }
     defB('fs/read', '(fs/read path) -> str [cap: fs-read]', (xs) => {
+      needCap('fs-read');
       const p = reqT('fs/read', xs[0], 'str').v;
       reqCap('fs-read', 'fs/read', p);
-      if (!vfs.has(p)) throw new ShimuError('fs/read: file not found in sandbox: ' + p);
-      return mkStrFromBytes(stripNulU8(vfsReadU8(p)));
+      return mkStrFromBytes(stripNulU8(vfsReadU8('fs/read', p)));
     });
-    defB('fs/read-bytes', '(fs/read-bytes path [offset [max-len]]) -> byte list [cap: fs-read]', (xs) => {
+    defB('fs/read-bytes', '(fs/read-bytes path [offset [max-len]]) -> list of ints 0..255 (NUL-safe; optional byte offset & max length) [cap: fs-read]', (xs) => {
       if (xs.length < 1 || xs.length > 3) throw new ShimuError('fs/read-bytes: expected 1..3 args, got ' + xs.length);
+      needCap('fs-read');
       const p = reqT('fs/read-bytes', xs[0], 'str').v;
       let off = 0, maxLen = -1;
       if (xs.length >= 2) {
@@ -134639,25 +134957,24 @@ SHIMU_WIN_PS1_END
         maxLen = ml > BigInt(Number.MAX_SAFE_INTEGER) ? Number.MAX_SAFE_INTEGER : Number(ml);
       }
       reqCap('fs-read', 'fs/read-bytes', p);
-      if (!vfs.has(p)) throw new ShimuError('fs/read-bytes: file not found in sandbox: ' + p);
-      const raw = vfsReadU8(p);
+      const raw = vfsReadU8('fs/read-bytes', p);
       if (maxLen === 0 || off >= raw.length) return mkList([]);
       const end = maxLen < 0 ? raw.length : Math.min(raw.length, off + maxLen);
       return u8ToVal(off === 0 && end === raw.length ? raw : raw.subarray(off, end));
     });
     defB('fs/write', '(fs/write path content) -> true [cap: fs-write]', (xs) => {
+      needCap('fs-write');
       const p = reqT('fs/write', xs[0], 'str').v;
+      const content = reqT('fs/write', xs[1], 'str');
       reqCap('fs-write', 'fs/write', p);
-      vfs.set(p, new Uint8Array(valStrBytes(reqT('fs/write', xs[1], 'str'))));
-      if (opts.onVfsChange) opts.onVfsChange();
-      return TRUE;
+      return vfsPut('fs/write', p, new Uint8Array(valStrBytes(content)));
     });
-    defB('fs/write-bytes', '(fs/write-bytes path bytes) -> true [cap: fs-write]', (xs) => {
+    defB('fs/write-bytes', '(fs/write-bytes path byte-list) -> true (0..255, NUL-safe) [cap: fs-write]', (xs) => {
+      needCap('fs-write');
       const p = reqT('fs/write-bytes', xs[0], 'str').v;
       reqCap('fs-write', 'fs/write-bytes', p);
-      vfs.set(p, valToU8('fs/write-bytes', xs[1]));
-      if (opts.onVfsChange) opts.onVfsChange();
-      return TRUE;
+      if (!p) throw new ShimuError('fs/write-bytes: empty path');
+      return vfsPut('fs/write-bytes', p, valToU8('fs/write-bytes', xs[1]));
     });
     function vfsValidateMode(name, modeVal) {
       if (modeVal.t === 'int') {
@@ -134670,36 +134987,38 @@ SHIMU_WIN_PS1_END
         throw new ShimuError(name + ': expected int or octal str mode');
       }
     }
-    defB('fs/write-atomic', '(fs/write-atomic path content [mode]) -> true [cap: fs-write]', (xs) => {
+    defB('fs/write-atomic', '(fs/write-atomic path content [mode]) -> true (write temp + optional mode int/octal-str before write + atomic rename) [cap: fs-write]', (xs) => {
       if (xs.length < 2 || xs.length > 3) throw new ShimuError('fs/write-atomic: expected 2..3 args, got ' + xs.length);
+      needCap('fs-write');
       const p = reqT('fs/write-atomic', xs[0], 'str').v;
       reqCap('fs-write', 'fs/write-atomic', p);
       const content = reqT('fs/write-atomic', xs[1], 'str');
       if (xs.length === 3 && xs[2].t !== 'nil') vfsValidateMode('fs/write-atomic', xs[2]);
-      if (!p) throw new ShimuError("fs/write-atomic: invalid target ''");
-      vfs.set(p, new Uint8Array(valStrBytes(content)));
-      if (opts.onVfsChange) opts.onVfsChange();
-      return TRUE;
+      return vfsPut('fs/write-atomic', p, new Uint8Array(valStrBytes(content)));
     });
-    defB('fs/write-bytes-atomic', '(fs/write-bytes-atomic path bytes [mode]) -> true [cap: fs-write]', (xs) => {
+    defB('fs/write-bytes-atomic', '(fs/write-bytes-atomic path byte-list [mode]) -> true (NUL-safe binary write temp + optional mode + atomic rename) [cap: fs-write]', (xs) => {
       if (xs.length < 2 || xs.length > 3) throw new ShimuError('fs/write-bytes-atomic: expected 2..3 args, got ' + xs.length);
+      needCap('fs-write');
       const p = reqT('fs/write-bytes-atomic', xs[0], 'str').v;
       reqCap('fs-write', 'fs/write-bytes-atomic', p);
       const data = valListToU8('fs/write-bytes-atomic', xs[1]);
       if (xs.length === 3 && xs[2].t !== 'nil') vfsValidateMode('fs/write-bytes-atomic', xs[2]);
-      if (!p) throw new ShimuError("fs/write-bytes-atomic: invalid target ''");
-      vfs.set(p, data);
-      if (opts.onVfsChange) opts.onVfsChange();
-      return TRUE;
+      return vfsPut('fs/write-bytes-atomic', p, data);
     });
-    defB('fs/list', '(fs/list [dir]) -> list [cap: fs-read]', (xs) => {
-      reqCap('fs-read', 'fs/list', xs[0] ? valToStr(xs[0], false) : '.');
-      return mkList(Array.from(vfs.keys()).sort().map(mkStr));
+    defB('fs/list', '(fs/list dir) -> sorted list of basenames (incl dotfiles, excl . ..) [cap: fs-read]', (xs) => {
+      needCap('fs-read');
+      const p = reqT('fs/list', xs[0], 'str').v;
+      reqCap('fs-read', 'fs/list', p);
+      const f = vfsFind(p);
+      if (f.dir === undefined) throw new ShimuError("fs/list: not a directory '" + p + "'");
+      return mkList([...f.files.keys(), ...f.dirs].filter((k) => k !== f.dir && k !== '/' && vfsParent(k) === f.dir).map((k) => mkStr(k.slice(k.lastIndexOf('/') + 1))).sort(cmpStrBytes));
     });
     defB('fs/exists?', '(fs/exists? path) -> bool [cap: fs-read]', (xs) => {
+      needCap('fs-read');
       const p = reqT('fs/exists?', xs[0], 'str').v;
       reqCap('fs-read', 'fs/exists?', p);
-      return mkBool(vfs.has(p));
+      const f = vfsFind(p);
+      return mkBool(f.key !== undefined || f.dir !== undefined);
     });
 
     // ---- System Introspection -----------------------------------------------
@@ -134751,7 +135070,7 @@ SHIMU_WIN_PS1_END
     }
     const sysHome = opts.home ? pathNorm(opts.home) : '/';
     const hostPorts = Object.assign({}, opts.ports || {});
-    defB('sys/runtime', '(sys/runtime) -> "js"', () => mkStr(opts.runtimeName || 'js'));
+    defB('sys/runtime', '(sys/runtime) -> "sh"|"c"', () => mkStr(opts.runtimeName || 'js'));
     defB('host/call', '(host/call port cmd [arg]) -> val (invoke host-mounted device port; fails closed if unmounted)', (xs) => {
       if (xs.length < 2 || xs.length > 3) throw new ShimuError('host/call: expected 2..3 args, got ' + xs.length);
       const port = reqT('host/call', xs[0], 'str').v;
@@ -134768,12 +135087,12 @@ SHIMU_WIN_PS1_END
       }
       throw new ShimuError("host/call: port '" + port + "' is not mounted");
     });
-    defB('sys/args', '(sys/args) -> list', () => mkList(args));
-    defB('sys/script-path', '(sys/script-path) -> str|nil', () => scriptStack.length ? mkStr(scriptStack[scriptStack.length - 1]) : NIL);
-    defB('sys/script-dir', '(sys/script-dir) -> str|nil', () => scriptStack.length ? mkStr(pathDirname(scriptStack[scriptStack.length - 1])) : NIL);
-    defB('sys/main?', '(sys/main?) -> bool', () => mkBool(loadDepth === 0));
-    defB('sys/home', '(sys/home) -> str', () => mkStr(sysHome));
-    defB('import', '(import path [prefix]) -> map [cap: fs-read]', (xs, env) => {
+    defB('sys/args', '(sys/args) -> list of CLI script args (index 0 is first arg, excludes script path)', () => mkList(args));
+    defB('sys/script-path', '(sys/script-path) -> canonical realpath str of current script/module or nil', () => scriptStack.length ? mkStr(scriptStack[scriptStack.length - 1]) : NIL);
+    defB('sys/script-dir', '(sys/script-dir) -> parent directory str of current script/module or nil', () => scriptStack.length ? mkStr(pathDirname(scriptStack[scriptStack.length - 1])) : NIL);
+    defB('sys/main?', '(sys/main?) -> bool (true if top-level entrypoint, false inside load/import)', () => mkBool(loadDepth === 0));
+    defB('sys/home', '(sys/home) -> interpreter home directory str (zero env vars; <exe-dir> or ../share/shimu)', () => mkStr(sysHome));
+    defB('import', '(import path [prefix]) -> cached module map; ./.. = script-dir, bare = sys/home, / = abs (zero fallbacks); optional prefix binds into scope [cap: fs-read]', (xs, env) => {
       if (xs.length < 1 || xs.length > 2) throw new ShimuError('import: expected 1..2 args, got ' + xs.length);
       const raw = reqT('import', xs[0], 'str').v;
       const hasPfx = xs.length === 2;
@@ -134797,8 +135116,8 @@ SHIMU_WIN_PS1_END
         resolved = sysHome.endsWith('/') ? sysHome + raw : sysHome + '/' + raw;
       }
       const norm = pathNorm(resolved);
-      if (!vfs.has(resolved) && vfs.has(norm)) resolved = norm;
-      if (!vfs.has(resolved)) throw new ShimuError("import: cannot read '" + raw + "' (looked in '" + norm + "')");
+      resolved = vfsKey(resolved);
+      if (resolved === undefined) throw new ShimuError("import: cannot read '" + raw + "' (looked in '" + norm + "')");
       function bindPrefix(mod) {
         if (!hasPfx) return;
         for (const [k, v] of mod.v.entries()) {
@@ -134813,18 +135132,19 @@ SHIMU_WIN_PS1_END
         return cached;
       }
       if (importingSet.has(resolved)) throw new ShimuError("import: circular dependency detected: '" + resolved + "'");
+      reqCallDepth();
       importingSet.add(resolved);
       scriptStack.push(resolved);
-      loadDepth++;
+      loadDepth++; callDepth++; evalDepth++;
       const menv = makeEnv(rootEnv);
       try {
-        const forms = parseProgram(stripNulU8(vfsReadU8(resolved)));
+        const forms = parseProgram(stripNulU8(vfsReadU8('import', resolved)));
         for (const f of forms) evalNode(f, menv);
       } catch (err) {
         if (err instanceof CtrlSignal) throw strayCtrlErr(err);
         throw err;
       } finally {
-        loadDepth--;
+        loadDepth--; callDepth--; evalDepth--;
         scriptStack.pop();
         importingSet.delete(resolved);
       }
@@ -134834,7 +135154,6 @@ SHIMU_WIN_PS1_END
       bindPrefix(mod);
       return mod;
     });
-    defB('sys/now-ms', '(sys/now-ms) -> int', () => mkInt(Date.now()));
     defB('sys/caps', '(sys/caps) -> map', () => mkMap([
       ['core', mkStr('builtin-js')],
       ['fs-read', mkStr(capAllowed('fs-read') ? 'sandbox-vfs' : 'denied')],
@@ -134974,7 +135293,7 @@ SHIMU_WIN_PS1_END
     const activeRafs = new Set();
     const AudioCtxCtor = typeof AudioContext !== 'undefined' ? AudioContext : (typeof webkitAudioContext !== 'undefined' ? webkitAudioContext : null);
 
-    defB('audio/backends', '(audio/backends) -> map', () => {
+    defB('audio/backends', '(audio/backends) -> {pipe,coreaudio,winmm,webaudio,headless,default} map of real-time streaming PCM audio backends on this host', () => {
       const hasWeb = !!AudioCtxCtor;
       return mkMap([
         ['pipe', FALSE], ['coreaudio', FALSE], ['winmm', FALSE],
@@ -134982,66 +135301,120 @@ SHIMU_WIN_PS1_END
         ['default', mkStr(hasWeb ? 'webaudio' : 'headless')]
       ]);
     });
-    function audioNoteToMhz(v) {
-      let midi = 69;
-      if (v.t === 'int') { midi = Number(v.v); }
-      else if (v.t === 'str') {
-        const m = /^([A-Ga-g])([#b]?)(-?\d+)$/.exec(v.v.trim());
-        if (!m) throw new ShimuError('audio/note->hz: invalid note: ' + v.v);
-        const base = { C:0, D:2, E:4, F:5, G:7, A:9, B:11 }[m[1].toUpperCase()];
-        const acc = m[2] === '#' ? 1 : (m[2] === 'b' ? -1 : 0);
-        midi = (parseInt(m[3], 10) + 1) * 12 + base + acc;
-      } else throw new ShimuError('audio/note->hz: expected MIDI int or note string');
+    // The synthesizer uses only integers, as in native, so the samples are the same in each engine and browser
+    const AUDIO_MAX_SAMPLES = 2646000;
+    const SINE_QUARTER = Array.from({ length: 65 }, (_, i) => Math.round(32767 * Math.sin((i * Math.PI) / 128)));
+    function sine256(i) {
+      if (i <= 64) return SINE_QUARTER[i];
+      if (i <= 128) return SINE_QUARTER[128 - i];
+      return i <= 192 ? -SINE_QUARTER[i - 128] : -SINE_QUARTER[256 - i];
+    }
+    function audioNoteToMhz(who, v) {
+      let midi;
+      if (v.t === 'int') {
+        if (v.v < 0n || v.v > 127n) throw new ShimuError(who + ': MIDI note must be 0..127');
+        midi = Number(v.v);
+      } else if (v.t === 'str') {
+        const m = /^([A-Ga-g])([#b]?)(-1|[0-9])$/.exec(v.v);
+        if (!m) throw new ShimuError(`${who}: invalid note '${v.v}'`);
+        const base = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[m[1].toUpperCase()];
+        midi = (Number(m[3]) + 1) * 12 + base + (m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0);
+        if (midi < 0 || midi > 127) throw new ShimuError(who + ': note out of MIDI range (0..127)');
+      } else throw new ShimuError(who + ': expected note str or MIDI int 0..127');
       return Math.round(440000 * Math.pow(2, (midi - 69) / 12));
     }
-    defB('audio/note->hz', '(audio/note->hz note) -> int-mHz', (xs) => mkInt(audioNoteToMhz(xs[0])));
-    defB('sys/os', '(sys/os) -> str', () => mkStr('browser'));
-    defB('sys/arch', '(sys/arch) -> str', () => mkStr('unknown'));
-    defB('sys/mono-ms', '(sys/mono-ms) -> int', () => mkInt(Math.floor(typeof performance !== 'undefined' ? performance.now() : Date.now())));
-    defB('audio/synth', '(audio/synth spec-map) -> sample-list', (xs) => {
-      const m = reqT('audio/synth', xs[0], 'map').v;
-      const wave = m.has('wave') ? m.get('wave').v : 'sine';
-      const sr = m.has('sample_rate') ? Number(m.get('sample_rate').v) : 22050;
-      const dur = m.has('duration_ms') ? Number(m.get('duration_ms').v) : 250;
-      const amp = m.has('amp') ? Number(m.get('amp').v) : 500;
-      let freq = 440;
-      if (m.has('freq_mhz')) freq = Number(m.get('freq_mhz').v) / 1000;
-      else if (m.has('freq_hz')) freq = Number(m.get('freq_hz').v);
-      else if (m.has('note')) freq = audioNoteToMhz(m.get('note')) / 1000;
-      const ns = Math.max(1, Math.min(2646000, Math.floor(sr * dur / 1000)));
-      const out = new Array(ns);
-      let rng = 1;
-      for (let i = 0; i < ns; i++) {
-        const ph = (i * freq / sr) % 1;
-        let v = 0;
-        if (wave === 'square') v = ph < 0.5 ? 1 : -1;
-        else if (wave === 'saw') v = 2 * ph - 1;
-        else if (wave === 'triangle') v = ph < 0.5 ? (4 * ph - 1) : (3 - 4 * ph);
-        else if (wave === 'noise') { rng = (Math.imul(rng, 1664525) + 1013904223) | 0; v = ((rng >>> 16) / 32768) - 1; }
-        else v = Math.sin(2 * Math.PI * ph);
-        const env = (i < 64 ? i / 64 : (i > ns - 64 ? (ns - i) / 64 : 1));
-        const sv = Math.max(-32768, Math.min(32767, Math.round(v * env * (amp / 1000) * 32767)));
-        out[i] = (sv >= SMALL_INT_MIN && sv <= SMALL_INT_MAX) ? SMALL_INTS[sv - SMALL_INT_MIN] : { t: 'int', v: BigInt(sv) };
+    function audioSpec(who, m, isSeq) {
+      const opt = (key, lo, hi, dflt, text = `${key} must be ${lo}..${hi}`) => {
+        if (!m.has(key)) return dflt;
+        const v = reqT(who, m.get(key), 'int').v;
+        if (v < BigInt(lo) || v > BigInt(hi)) throw new ShimuError(`${who}: ${text}`);
+        return Number(v);
+      };
+      const wave = m.has('wave') ? reqT(who, m.get('wave'), 'str').v : 'sine';
+      if (!['sine', 'square', 'triangle', 'saw', 'noise'].includes(wave)) {
+        throw new ShimuError(`${who}: unknown wave '${wave}' (expected sine|square|triangle|saw|noise)`);
       }
-      return mkListOwn(out);
+      const rate = opt('sample_rate', 8000, 48000, 22050);
+      const tempo = isSeq ? opt('tempo', 20, 600, 0, 'tempo must be 20..600 BPM') : 0;
+      const dur = opt('duration_ms', 1, 60000, tempo ? Math.floor(60000 / tempo) : isSeq ? 150 : 250);
+      let freq = 440000;
+      if (m.has('freq_mhz')) freq = opt('freq_mhz', 1, 20000000, 0);
+      else if (m.has('freq_hz')) freq = opt('freq_hz', 1, 20000, 0) * 1000;
+      else if (m.has('note')) freq = audioNoteToMhz(who, m.get('note'));
+      return {
+        wave, rate, dur, freq,
+        amp: opt('amp', 0, 1000, 500), attack: opt('attack_ms', 0, 60000, 5), decay: opt('decay_ms', 0, 60000, 20),
+        sustain: opt('sustain', 0, 1000, 700), release: opt('release_ms', 0, 60000, 20),
+        seed: m.has('seed') ? Number(BigInt.asUintN(32, reqT(who, m.get('seed'), 'int').v)) : 1
+      };
+    }
+    function audioSynthAppend(sp, out) {
+      const samples = (ms) => Math.floor((sp.rate * ms) / 1000);
+      const n = samples(sp.dur), att = samples(sp.attack), dec = samples(sp.decay), rel = Math.min(n, samples(sp.release));
+      const step = Number(BigInt.asUintN(32, (BigInt(sp.freq) * 1073741824n) / BigInt(sp.rate * 250)));
+      let ph = 0, rng = sp.seed || 2463534242;
+      for (let i = 0; i < n; i++) {
+        let e = sp.sustain, raw;
+        if (i < att) e = Math.floor((i * 1000) / att);
+        else if (i < att + dec) e = 1000 - Math.floor(((i - att) * (1000 - sp.sustain)) / dec);
+        if (rel > 0 && i >= n - rel) e = Math.floor((e * (n - i)) / rel);
+        const hi = ph >>> 16;
+        if (sp.wave === 'sine') {
+          const y0 = sine256(hi >>> 8), d = sine256(((hi >>> 8) + 1) & 255) - y0, part = (Math.abs(d) * (hi & 255)) >> 8;
+          raw = d >= 0 ? y0 + part : y0 - part;
+        } else if (sp.wave === 'square') raw = hi & 0x8000 ? -32767 : 32767;
+        else if (sp.wave === 'triangle') raw = Math.max(-32767, Math.min(32767, hi < 32768 ? hi * 2 - 32767 : 98301 - hi * 2));
+        else if (sp.wave === 'saw') raw = hi - 32768;
+        else {
+          rng ^= rng << 13; rng ^= rng >>> 17; rng ^= rng << 5;
+          raw = (rng & 65535) - 32768;
+        }
+        ph = (ph + step) >>> 0;
+        const m = Math.floor((Math.floor((Math.abs(raw) * e) / 1000) * sp.amp) / 1000);
+        out.push(mkInt(raw < 0 ? -m : m));
+      }
+      return out;
+    }
+    function reqSamples(who, xs) {
+      for (const x of xs) if (x.t !== 'int' || x.v < -32768n || x.v > 32767n) throw new ShimuError(who + ': sample must be int -32768..32767');
+    }
+    defB('audio/note->hz', '(audio/note->hz note) -> int frequency in milli-Hz (12-TET LUT: MIDI int 0..127 or note str like "A4"->440000, "C#5", "Bb3")', (xs) => mkInt(audioNoteToMhz('audio/note->hz', xs[0])));
+    defB('sys/os', '(sys/os) -> "linux"|"macos"|"windows"|"bsd"|"unknown"', () => mkStr('browser'));
+    defB('sys/arch', '(sys/arch) -> "x86_64"|"arm64"|"arm"|"x86"|"riscv64"|"ppc64le"|"s390x"|"unknown"', () => mkStr('unknown'));
+    defB('sys/mono-ms', '(sys/mono-ms) -> int (monotonic clock milliseconds, non-decreasing)', () => mkInt(Math.floor(typeof performance !== 'undefined' ? performance.now() : Date.now())));
+    defB('audio/synth', '(audio/synth spec-map) -> list of signed 16-bit PCM ints -32768..32767 (opts: wave sine|square|triangle|saw|noise def sine, freq_mhz 1..20000000 > freq_hz 1..20000 > note def 440000 mHz, duration_ms 1..60000 def 250, sample_rate 8000..48000 def 22050, amp 0..1000 def 500, attack_ms 0..60000 def 5, decay_ms 0..60000 def 20, sustain 0..1000 def 700, release_ms 0..60000 def 20, seed int def 1; <=2646000 samples)', (xs) => {
+      const sp = audioSpec('audio/synth', reqT('audio/synth', xs[0], 'map').v, false);
+      if (Math.floor((sp.rate * sp.dur) / 1000) > AUDIO_MAX_SAMPLES) throw new ShimuError('audio/synth: output exceeds 2646000 sample limit');
+      return mkListOwn(audioSynthAppend(sp, []));
     });
-    defB('audio/mix', '(audio/mix tracks [gain-permille]) -> sample-list', (xs) => {
+
+    defB('audio/mix', '(audio/mix tracks [gain-permille]) -> mixed & clamped PCM int list (0..64 tracks, zero-padded to longest, gain 0..10000 def 1000; <=2646000 samples)', (xs) => {
       const tracks = reqT('audio/mix', xs[0], 'list').v;
-      const gain = xs.length >= 2 ? gi('audio/mix', xs[1]) : 1000;
+      const gain = xs.length >= 2 ? reqT('audio/mix', xs[1], 'int').v : 1000n;
+      if (gain < 0n || gain > 10000n) throw new ShimuError('audio/mix: gain must be 0..10000');
+      if (tracks.length > 64) throw new ShimuError('audio/mix: too many tracks (limit: 64)');
       let maxN = 0;
-      for (const tr of tracks) { reqT('audio/mix', tr, 'list'); if (tr.v.length > maxN) maxN = tr.v.length; }
+      tracks.forEach((tr, i) => {
+        if (tr.t !== 'list') throw new ShimuError(`audio/mix: track ${i} must be a list`);
+        if (tr.v.length > AUDIO_MAX_SAMPLES) throw new ShimuError('audio/mix: track exceeds 2646000 sample limit');
+        reqSamples('audio/mix', tr.v);
+        maxN = Math.max(maxN, tr.v.length);
+      });
       const out = new Array(maxN);
       for (let i = 0; i < maxN; i++) {
         let sum = 0;
         for (const tr of tracks) if (i < tr.v.length) sum += Number(tr.v[i].v);
-        const v = Math.trunc((sum * gain) / 1000);
-        out[i] = mkInt(Math.max(-32768, Math.min(32767, v)));
+        out[i] = mkInt(Math.max(-32768, Math.min(32767, Math.trunc((sum * Number(gain)) / 1000))));
       }
-      return mkList(out);
+      return mkListOwn(out);
     });
-    defB('audio/wav-encode', '(audio/wav-encode samples [rate]) -> wav-bytes', (xs) => {
+
+    defB('audio/wav-encode', '(audio/wav-encode samples [sample-rate]) -> RIFF 16-bit mono PCM WAV byte list 0..255 (sample-rate 8000..48000 def 22050; <=2646000 samples)', (xs) => {
       const ls = reqT('audio/wav-encode', xs[0], 'list').v;
       const sr = xs.length >= 2 ? gi('audio/wav-encode', xs[1]) : 22050;
+      if (sr < 8000 || sr > 48000) throw new ShimuError('audio/wav-encode: sample_rate must be 8000..48000');
+      if (ls.length > AUDIO_MAX_SAMPLES) throw new ShimuError('audio/wav-encode: exceeds 2646000 sample limit');
+      reqSamples('audio/wav-encode', ls);
       const dsz = ls.length * 2, buf = new Uint8Array(44 + dsz), dv = new DataView(buf.buffer);
       buf.set([82,73,70,70], 0); dv.setUint32(4, 36 + dsz, true);
       buf.set([87,65,86,69,102,109,116,32], 8); dv.setUint32(16, 16, true);
@@ -135051,7 +135424,7 @@ SHIMU_WIN_PS1_END
       for (let i = 0; i < ls.length; i++) dv.setInt16(44 + i * 2, Number(ls[i].v) | 0, true);
       return u8ToVal(buf);
     });
-    defB('audio/open', '(audio/open [opts]) -> stream', (xs) => {
+    defB('audio/open', '(audio/open [opts]) -> {id,rate,channels,backend} (opens real-time streaming 16-bit PCM output: Linux pipe, macOS CoreAudio dlopen, Windows winmm.dll, Browser WebAudio, or headless; opts: rate 8000..48000 def 22050, channels 1..2 def 1, backend auto|pipe|coreaudio|winmm|webaudio|headless) [cap: audio]', (xs) => {
       const o = xs.length >= 1 && xs[0].t === 'map' ? xs[0].v : new Map();
       const rate = o.has('rate') ? gi('audio/open', o.get('rate')) : 22050;
       const ch = o.has('channels') ? gi('audio/open', o.get('channels')) : 1;
@@ -135094,7 +135467,7 @@ SHIMU_WIN_PS1_END
       src.start(st.nextTime);
       st.nextTime += frames / st.rate;
     }
-    defB('audio/write', '(audio/write stream samples) -> int', (xs) => {
+    defB('audio/write', '(audio/write stream samples) -> int samples written (streams signed 16-bit PCM int list -32768..32767) [cap: audio]', (xs) => {
       const idv = reqT('audio/write', xs[0], 'map').v.get('id');
       const st = idv && audStreams.get(Number(idv.v));
       if (!st) throw new ShimuError('audio/write: audio stream is closed or unknown');
@@ -135108,7 +135481,7 @@ SHIMU_WIN_PS1_END
       audScheduleInt16(st, s16);
       return mkInt(ls.length);
     });
-    defB('audio/write-pcm', '(audio/write-pcm stream bytes) -> int', (xs) => {
+    defB('audio/write-pcm', '(audio/write-pcm stream bytes) -> int samples written (streams raw s16le byte list 0..255 of even length) [cap: audio]', (xs) => {
       const idv = reqT('audio/write-pcm', xs[0], 'map').v.get('id');
       const st = idv && audStreams.get(Number(idv.v));
       if (!st) throw new ShimuError('audio/write-pcm: audio stream is closed or unknown');
@@ -135121,7 +135494,7 @@ SHIMU_WIN_PS1_END
       audScheduleInt16(st, s16);
       return mkInt(ns);
     });
-    defB('audio/close', '(audio/close stream) -> map', (xs) => {
+    defB('audio/close', '(audio/close stream) -> {samples,peak,backend} (flushes, closes stream, and returns sample count and peak amplitude 0..32768) [cap: audio]', (xs) => {
       const idv = reqT('audio/close', xs[0], 'map').v.get('id');
       const st = idv && audStreams.get(Number(idv.v));
       if (!st) throw new ShimuError('audio/close: audio stream is closed or unknown');
@@ -135194,7 +135567,7 @@ SHIMU_WIN_PS1_END
     const gfxWins = new Map();
     let gfxNextFb = 1, gfxNextWin = 1;
     const gi = (fn, v) => Number(reqT(fn, v, 'int').v);
-    function gfxParseColor(v) {
+    function gfxParseColor(who, v) {
       if (!v) return 0x000000FF;
       if (v.t === 'int') {
         const iv = Number(v.v);
@@ -135213,12 +135586,11 @@ SHIMU_WIN_PS1_END
             const n = parseInt(h, 16) >>> 0;
             return h.length === 6 ? (((n << 8) | 0xFF) >>> 0) : n;
           }
-          throw new ShimuError('gfx: invalid hex color ' + s);
         }
         const lo = s.toLowerCase();
         if (Object.prototype.hasOwnProperty.call(GFX_NAMED, lo)) return GFX_NAMED[lo] >>> 0;
       }
-      throw new ShimuError('gfx: invalid color');
+      throw new ShimuError(who + ': invalid color');
     }
     function gfxGetFb(fn, v) {
       const m = reqT(fn, v, 'map');
@@ -135272,7 +135644,7 @@ SHIMU_WIN_PS1_END
         if (e2 < dx)  { err += dx; y0 += sy; }
       }
     }
-    defB('gfx/backends', '(gfx/backends) -> map', () => {
+    defB('gfx/backends', '(gfx/backends) -> {wayland,x11,cocoa,win32,web,tty,browser,headless,default} map of display backends on this host', () => {
       const hasDom = typeof document !== 'undefined';
       return mkMap([
         ['wayland', FALSE], ['x11', FALSE], ['cocoa', FALSE], ['win32', FALSE],
@@ -135280,37 +135652,37 @@ SHIMU_WIN_PS1_END
         ['headless', TRUE], ['default', mkStr(hasDom ? 'browser' : 'headless')]
       ]);
     });
-    defB('gfx/fb', '(gfx/fb w h [color]) -> fb', (xs) => {
+    defB('gfx/fb', '(gfx/fb width height [color]) -> {id,w,h} RGBA software framebuffer handle (color: 0xRRGGBB/0xRRGGBBAA int, "#RGB"/"#RRGGBB"/"#RRGGBBAA", or named)', (xs) => {
       const w = gi('gfx/fb', xs[0]), h = gi('gfx/fb', xs[1]);
       if (w < 1 || h < 1 || w > 4096 || h > 4096) throw new ShimuError('gfx/fb: invalid dimensions');
-      const c = xs.length >= 3 ? gfxParseColor(xs[2]) : 0x000000FF;
+      const c = xs.length >= 3 ? gfxParseColor('gfx/fb', xs[2]) : 0x000000FF;
       const id = gfxNextFb++;
       const px = new Uint32Array(w * h); px.fill(c >>> 0);
       gfxFbs.set(id, { id, w, h, px });
       return mkMap([['id', mkInt(id)], ['w', mkInt(w)], ['h', mkInt(h)]]);
     });
-    defB('gfx/fb-free', '(gfx/fb-free fb) -> true', (xs) => {
+    defB('gfx/fb-free', '(gfx/fb-free fb) -> true (frees framebuffer handle; idempotent)', (xs) => {
       const idv = reqT('gfx/fb-free', xs[0], 'map').v.get('id');
       if (idv && idv.t === 'int') gfxFbs.delete(Number(idv.v));
       return TRUE;
     });
-    defB('gfx/clear', '(gfx/clear fb col) -> fb', (xs) => {
-      const fb = gfxGetFb('gfx/clear', xs[0]); fb.px.fill(gfxParseColor(xs[1]) >>> 0); return xs[0];
+    defB('gfx/clear', '(gfx/clear fb color) -> fb (fills framebuffer with color)', (xs) => {
+      const fb = gfxGetFb('gfx/clear', xs[0]); fb.px.fill(gfxParseColor('gfx/clear', xs[1]) >>> 0); return xs[0];
     });
-    defB('gfx/pixel', '(gfx/pixel fb x y col) -> fb', (xs) => {
-      gfxPut(gfxGetFb('gfx/pixel', xs[0]), gi('gfx/pixel', xs[1]), gi('gfx/pixel', xs[2]), gfxParseColor(xs[3]));
+    defB('gfx/pixel', '(gfx/pixel fb x y color) -> fb (alpha-blended clipped pixel set)', (xs) => {
+      gfxPut(gfxGetFb('gfx/pixel', xs[0]), gi('gfx/pixel', xs[1]), gi('gfx/pixel', xs[2]), gfxParseColor('gfx/pixel', xs[3]));
       return xs[0];
     });
-    defB('gfx/get-pixel', '(gfx/get-pixel fb x y) -> int', (xs) => {
+    defB('gfx/get-pixel', '(gfx/get-pixel fb x y) -> int (packed 0xRRGGBBAA pixel or 0 if out of bounds)', (xs) => {
       const fb = gfxGetFb('gfx/get-pixel', xs[0]);
       const x = gi('gfx/get-pixel', xs[1]), y = gi('gfx/get-pixel', xs[2]);
       return mkInt(x < 0 || y < 0 || x >= fb.w || y >= fb.h ? 0 : (fb.px[y * fb.w + x] >>> 0));
     });
-    defB('gfx/rect', '(gfx/rect fb x y w h col [fill?]) -> fb', (xs) => {
+    defB('gfx/rect', '(gfx/rect fb x y w h color [fill?]) -> fb (filled default true or 1px outline rectangle)', (xs) => {
       const fb = gfxGetFb('gfx/rect', xs[0]);
       const x = gi('gfx/rect', xs[1]), y = gi('gfx/rect', xs[2]);
       const w = gi('gfx/rect', xs[3]), h = gi('gfx/rect', xs[4]);
-      const c = gfxParseColor(xs[5]); const fill = xs.length >= 7 ? isTruthy(xs[6]) : true;
+      const c = gfxParseColor('gfx/rect', xs[5]); const fill = xs.length >= 7 ? isTruthy(xs[6]) : true;
       if (fill) gfxFillRect(fb, x, y, w, h, c);
       else if (w > 0 && h > 0) {
         gfxFillRect(fb, x, y, w, 1, c);
@@ -135319,17 +135691,17 @@ SHIMU_WIN_PS1_END
       }
       return xs[0];
     });
-    defB('gfx/line', '(gfx/line fb x0 y0 x1 y1 col [thick]) -> fb', (xs) => {
+    defB('gfx/line', '(gfx/line fb x0 y0 x1 y1 color [thickness]) -> fb (Bresenham line)', (xs) => {
       const fb = gfxGetFb('gfx/line', xs[0]);
       gfxLine(fb, gi('gfx/line', xs[1]), gi('gfx/line', xs[2]),
               gi('gfx/line', xs[3]), gi('gfx/line', xs[4]),
-              gfxParseColor(xs[5]), xs.length >= 7 ? gi('gfx/line', xs[6]) : 1);
+              gfxParseColor('gfx/line', xs[5]), xs.length >= 7 ? gi('gfx/line', xs[6]) : 1);
       return xs[0];
     });
-    defB('gfx/circle', '(gfx/circle fb cx cy r col [fill?]) -> fb', (xs) => {
+    defB('gfx/circle', '(gfx/circle fb cx cy r color [fill?]) -> fb (filled default true or outline circle)', (xs) => {
       const fb = gfxGetFb('gfx/circle', xs[0]);
       const cx = gi('gfx/circle', xs[1]), cy = gi('gfx/circle', xs[2]), r = gi('gfx/circle', xs[3]);
-      const c = gfxParseColor(xs[4]); const fill = xs.length >= 6 ? isTruthy(xs[5]) : true;
+      const c = gfxParseColor('gfx/circle', xs[4]); const fill = xs.length >= 6 ? isTruthy(xs[5]) : true;
       if (r === 0) gfxPut(fb, cx, cy, c);
       else if (r > 0) {
         if (fill) {
@@ -135351,11 +135723,11 @@ SHIMU_WIN_PS1_END
       }
       return xs[0];
     });
-    defB('gfx/ellipse', '(gfx/ellipse fb cx cy rx ry col [fill?]) -> fb', (xs) => {
+    defB('gfx/ellipse', '(gfx/ellipse fb cx cy rx ry color [fill?]) -> fb (filled default true or outline ellipse)', (xs) => {
       const fb = gfxGetFb('gfx/ellipse', xs[0]);
       const cx = gi('gfx/ellipse', xs[1]), cy = gi('gfx/ellipse', xs[2]);
       const rx = gi('gfx/ellipse', xs[3]), ry = gi('gfx/ellipse', xs[4]);
-      const c = gfxParseColor(xs[5]); const fill = xs.length >= 7 ? isTruthy(xs[6]) : true;
+      const c = gfxParseColor('gfx/ellipse', xs[5]); const fill = xs.length >= 7 ? isTruthy(xs[6]) : true;
       if (rx === 0 && ry === 0) gfxPut(fb, cx, cy, c);
       else if (rx === 0 && ry > 0) gfxFillRect(fb, cx, cy - ry, 1, ry * 2 + 1, c);
       else if (ry === 0 && rx > 0) gfxFillRect(fb, cx - rx, cy, rx * 2 + 1, 1, c);
@@ -135376,13 +135748,13 @@ SHIMU_WIN_PS1_END
       }
       return xs[0];
     });
-    defB('gfx/poly', '(gfx/poly fb pts col [fill?]) -> fb', (xs) => {
+    defB('gfx/poly', '(gfx/poly fb points color [fill?]) -> fb (scanline-filled or outlined polygon from ((x y)...))', (xs) => {
       const fb = gfxGetFb('gfx/poly', xs[0]);
       const pts = reqT('gfx/poly', xs[1], 'list').v.map((p) => {
         const pl = reqT('gfx/poly', p, 'list').v;
         return [gi('gfx/poly', pl[0]), gi('gfx/poly', pl[1])];
       });
-      const c = gfxParseColor(xs[2]); const fill = xs.length >= 4 ? isTruthy(xs[3]) : true;
+      const c = gfxParseColor('gfx/poly', xs[2]); const fill = xs.length >= 4 ? isTruthy(xs[3]) : true;
       const n = pts.length;
       if (n < 2) return xs[0];
       if (!fill || n < 3) {
@@ -135417,17 +135789,17 @@ SHIMU_WIN_PS1_END
       for (let r = 0; r < 8; r++) { const b = g[r]; if (!b) continue; for (let ci = 0; ci < 5; ci++) if ((b >> ci) & 1) { if (ci < lo) lo = ci; if (ci > hi) hi = ci; } }
       return [lo, hi];
     }
-    defB('gfx/text', '(gfx/text fb x y text col [scale [font]]) -> fb', (xs) => {
+    defB('gfx/text', '(gfx/text fb x y text color [scale [font]]) -> fb (crisp built-in bitmap fonts: "8x8" default, "5x7" compact, "sans" proportional workstation, "8x16" IBM VGA; scale 1..16)', (xs) => {
       const fb = gfxGetFb('gfx/text', xs[0]);
       const x = gi('gfx/text', xs[1]), y = gi('gfx/text', xs[2]);
-      const s = reqT('gfx/text', xs[3], 'str').v, c = gfxParseColor(xs[4]);
+      const s = valStrBytes(reqT('gfx/text', xs[3], 'str')), c = gfxParseColor('gfx/text', xs[4]);
       const sc = Math.max(1, Math.min(16, (xs.length >= 6 && xs[5].t !== 'nil') ? gi('gfx/text', xs[5]) : 1));
       const fid = (xs.length >= 7 && xs[6].t !== 'nil') ? gfxParseFont(reqT('gfx/text', xs[6], 'str').v, 'gfx/text') : 0;
       let cx = x, cy = y;
       const lh = (fid === 3 ? 16 : (fid === 2 ? 9 : 8)) * sc;
       const tabw = (fid === 1 ? 24 : (fid === 2 ? 16 : 32)) * sc;
       for (let i = 0; i < s.length; i++) {
-        const ch = s.charCodeAt(i);
+        const ch = s[i];
         if (ch === 10) { cx = x; cy += lh; continue; }
         if (ch === 13) continue;
         if (ch === 9) { cx += tabw; continue; }
@@ -135474,15 +135846,15 @@ SHIMU_WIN_PS1_END
       }
       return xs[0];
     });
-    defB('gfx/text-size', '(gfx/text-size text [scale [font]]) -> {w,h}', (xs) => {
-      const s = reqT('gfx/text-size', xs[0], 'str').v;
+    defB('gfx/text-size', '(gfx/text-size text [scale [font]]) -> {"w" int "h" int} (exact pixel bounds for built-in bitmap fonts "8x8"|"5x7"|"sans"|"8x16")', (xs) => {
+      const s = valStrBytes(reqT('gfx/text-size', xs[0], 'str'));
       const sc = Math.max(1, Math.min(16, (xs.length >= 2 && xs[1].t !== 'nil') ? gi('gfx/text-size', xs[1]) : 1));
       const fid = (xs.length >= 3 && xs[2].t !== 'nil') ? gfxParseFont(reqT('gfx/text-size', xs[2], 'str').v, 'gfx/text-size') : 0;
       const lh = (fid === 3 ? 16 : (fid === 2 ? 9 : 8)) * sc;
       const tabw = (fid === 1 ? 24 : (fid === 2 ? 16 : 32)) * sc;
       let cx = 0, mx = 0, lines = 1;
       for (let i = 0; i < s.length; i++) {
-        const ch = s.charCodeAt(i);
+        const ch = s[i];
         if (ch === 10) { if (cx > mx) mx = cx; cx = 0; lines++; continue; }
         if (ch === 13) continue;
         if (ch === 9) { cx += tabw; continue; }
@@ -135495,7 +135867,7 @@ SHIMU_WIN_PS1_END
       if (cx > mx) mx = cx;
       return mkMap([['w', mkInt(mx)], ['h', mkInt(lines * lh)]]);
     });
-    defB('gfx/blit', '(gfx/blit dst src dx dy [opts]) -> dst', (xs) => {
+    defB('gfx/blit', '(gfx/blit dst src dx dy [{"sx" int "sy" int "sw" int "sh" int "scale" int}]) -> dst (alpha-blended scaled blit)', (xs) => {
       const dst = gfxGetFb('gfx/blit', xs[0]), src = gfxGetFb('gfx/blit', xs[1]);
       let dx = gi('gfx/blit', xs[2]), dy = gi('gfx/blit', xs[3]);
       let sx = 0, sy = 0, sw = src.w, sh = src.h, sc = 1;
@@ -135518,7 +135890,7 @@ SHIMU_WIN_PS1_END
       }
       return xs[0];
     });
-    defB('gfx/blit-indexed', '(gfx/blit-indexed fb pixels-or-path [palette]) -> fb', (xs) => {
+    defB('gfx/blit-indexed', '(gfx/blit-indexed fb pixels-or-path [palette]) -> fb (fast 256-color indexed VGA/SVGA palette blit from byte list or raw file path [cap: fs-read]; palette is 256 colors, 768 RGB bytes, or nil when data appends 768 RGB bytes)', (xs) => {
       if (xs.length < 2 || xs.length > 3) throw new ShimuError('gfx/blit-indexed: expected 2..3 args, got ' + xs.length);
       const fb = gfxGetFb('gfx/blit-indexed', xs[0]);
       const npix = fb.w * fb.h;
@@ -135527,7 +135899,7 @@ SHIMU_WIN_PS1_END
       if (xs[1].t === 'str') {
         const p = xs[1].v;
         reqCap('fs-read', 'gfx/blit-indexed', p);
-        const raw = p ? (vfs.has(p) ? vfs.get(p) : vfs.get(pathNorm(p))) : undefined;
+        const raw = vfs.get(vfsKey(p));
         if (raw === undefined) throw new ShimuError(`gfx/blit-indexed: cannot read '${p}'`);
         pixBytes = raw instanceof Uint8Array ? raw : strToBytes(String(raw));
         plen = pixBytes.length;
@@ -135566,7 +135938,7 @@ SHIMU_WIN_PS1_END
           }
         } else {
           const lim = Math.min(256, pl.length);
-          for (let i = 0; i < lim; i++) pal[i] = gfxParseColor(pl[i]);
+          for (let i = 0; i < lim; i++) pal[i] = gfxParseColor('gfx/blit-indexed', pl[i]);
         }
       }
       const lim = Math.min(npix, plen);
@@ -135577,7 +135949,7 @@ SHIMU_WIN_PS1_END
       }
       return xs[0];
     });
-    defB('gfx/blit-rgb', '(gfx/blit-rgb fb bytes-or-path) -> fb', (xs) => {
+    defB('gfx/blit-rgb', '(gfx/blit-rgb fb bytes-or-path) -> fb (fast true-color 24-bit RGB blit from W*H*3 byte-list or raw RGB24 file path)', (xs) => {
       if (xs.length !== 2) throw new ShimuError('gfx/blit-rgb: expected 2 args, got ' + xs.length);
       const fb = gfxGetFb('gfx/blit-rgb', xs[0]);
       const npix = fb.w * fb.h;
@@ -135592,7 +135964,7 @@ SHIMU_WIN_PS1_END
       if (xs[1].t === 'str') {
         const p = xs[1].v;
         reqCap('fs-read', 'gfx/blit-rgb', p);
-        const raw = p ? (vfs.has(p) ? vfs.get(p) : vfs.get(pathNorm(p))) : undefined;
+        const raw = vfs.get(vfsKey(p));
         if (raw === undefined) throw new ShimuError(`gfx/blit-rgb: cannot read '${p}'`);
         const bytes = raw instanceof Uint8Array ? raw : strToBytes(String(raw));
         const lim = Math.min(npix, (bytes.length / 3) | 0);
@@ -135603,7 +135975,7 @@ SHIMU_WIN_PS1_END
       }
       throw new ShimuError('gfx/blit-rgb: expected RGB byte-list or file path string');
     });
-    defB('gfx/to-bmp', '(gfx/to-bmp fb) -> bytes', (xs) => {
+    defB('gfx/to-bmp', '(gfx/to-bmp fb) -> byte-list (uncompressed 24-bit BMP)', (xs) => {
       const fb = gfxGetFb('gfx/to-bmp', xs[0]);
       const rb = fb.w * 3, pad = (4 - (rb & 3)) & 3, st = rb + pad, isz = st * fb.h, tot = 54 + isz;
       const b = new Uint8Array(tot);
@@ -135620,7 +135992,7 @@ SHIMU_WIN_PS1_END
       }
       return mkList(Array.from(b, (v) => mkInt(v)));
     });
-    defB('gfx/to-ppm', '(gfx/to-ppm fb) -> bytes', (xs) => {
+    defB('gfx/to-ppm', '(gfx/to-ppm fb) -> byte-list (binary P6 PPM)', (xs) => {
       const fb = gfxGetFb('gfx/to-ppm', xs[0]);
       const hdr = strToBytes('P6\n' + fb.w + ' ' + fb.h + '\n255\n');
       const out = [];
@@ -135631,7 +136003,7 @@ SHIMU_WIN_PS1_END
       }
       return mkList(out);
     });
-    defB('gfx/to-ansi', '(gfx/to-ansi fb [opts]) -> str', (xs) => {
+    defB('gfx/to-ansi', '(gfx/to-ansi fb [{"max_w" int "max_h" int}]) -> str (24-bit ANSI truecolor half-block render)', (xs) => {
       const fb = gfxGetFb('gfx/to-ansi', xs[0]);
       let mw = 0, mh = 0;
       if (xs.length >= 2 && xs[1].t === 'map') {
@@ -135662,7 +136034,7 @@ SHIMU_WIN_PS1_END
       }
       return mkStr(out);
     });
-    defB('gfx/open', '(gfx/open w h [opts]) -> win', (xs) => {
+    defB('gfx/open', '(gfx/open width height [{"title" str "backend" "auto"|"wayland"|"x11"|"cocoa"|"win32"|"web"|"tty"|"browser"|"headless" "scale" 1..8 "launch" bool "titlebar_h" int>=0 "close_right_w" int>=0}]) -> {id,backend,w,h,scale,title,[url,port]} [cap: gui]', (xs) => {
       const w = gi('gfx/open', xs[0]), h = gi('gfx/open', xs[1]);
       const o = xs.length >= 3 && xs[2].t === 'map' ? xs[2].v : new Map();
       const title = o.has('title') ? o.get('title').v : 'shimu';
@@ -135693,7 +136065,7 @@ SHIMU_WIN_PS1_END
       gfxWins.set(id, win);
       return mkMap([['id', mkInt(id)], ['backend', mkStr(bk)], ['w', mkInt(w)], ['h', mkInt(h)], ['scale', mkInt(sc)], ['title', mkStr(title)]]);
     });
-    defB('gfx/present', '(gfx/present win fb) -> true', (xs) => {
+    defB('gfx/present', '(gfx/present win fb) -> true (uploads RGBA framebuffer to live window/display) [cap: gui]', (xs) => {
       const idv = reqT('gfx/present', xs[0], 'map').v.get('id');
       const win = idv && gfxWins.get(Number(idv.v));
       if (!win) throw new ShimuError('gfx/present: invalid window');
@@ -135712,32 +136084,32 @@ SHIMU_WIN_PS1_END
       }
       return TRUE;
     });
-    defB('gfx/push-event', '(gfx/push-event win ev) -> true', (xs) => {
+    defB('gfx/push-event', '(gfx/push-event win event-map) -> true (injects normalized event into window queue) [cap: gui]', (xs) => {
       const idv = reqT('gfx/push-event', xs[0], 'map').v.get('id');
       const win = idv && gfxWins.get(Number(idv.v));
       if (!win) throw new ShimuError('gfx/push-event: invalid window');
       win.evq.push(reqT('gfx/push-event', xs[1], 'map'));
       return TRUE;
     });
-    defB('gfx/poll-event', '(gfx/poll-event win [ms]) -> ev|nil', (xs) => {
+    defB('gfx/poll-event', '(gfx/poll-event win [timeout-ms]) -> event-map|nil (mouse/key/resize/close; default 0ms non-blocking, -1 block) [cap: gui]', (xs) => {
       const idv = reqT('gfx/poll-event', xs[0], 'map').v.get('id');
       const win = idv && gfxWins.get(Number(idv.v));
       if (!win) throw new ShimuError('gfx/poll-event: invalid window');
       return win.evq.length ? win.evq.shift() : NIL;
     });
-    defB('gfx/set-title', '(gfx/set-title win title) -> true', (xs) => {
+    defB('gfx/set-title', '(gfx/set-title win title) -> true (updates live window title) [cap: gui]', (xs) => {
       const idv = reqT('gfx/set-title', xs[0], 'map').v.get('id');
       const win = idv && gfxWins.get(Number(idv.v));
       if (!win) throw new ShimuError('gfx/set-title: invalid window');
       win.title = reqT('gfx/set-title', xs[1], 'str').v;
       return TRUE;
     });
-    defB('gfx/close', '(gfx/close win) -> true', (xs) => {
+    defB('gfx/close', '(gfx/close win) -> true (closes window and releases display resources; idempotent) [cap: gui]', (xs) => {
       const idv = reqT('gfx/close', xs[0], 'map').v.get('id');
       if (idv && gfxWins.has(Number(idv.v))) { gfxWins.get(Number(idv.v)).open = false; gfxWins.delete(Number(idv.v)); }
       return TRUE;
     });
-    defB('gfx/loop', '(gfx/loop win fps step-fn) -> int', (xs, env) => {
+    defB('gfx/loop', '(gfx/loop win fps step-fn) -> int frames (runs (step-fn frame-idx) paced to fps 1..240 until false/nil or window closes; uses requestAnimationFrame in Browser Studio) [cap: gui]', (xs, env) => {
       const idv = reqT('gfx/loop', xs[0], 'map').v.get('id');
       const win = idv && gfxWins.get(Number(idv.v));
       if (!win) throw new ShimuError('gfx/loop: invalid window');
@@ -135780,13 +136152,13 @@ SHIMU_WIN_PS1_END
       return mkStr(t === 'builtin' ? 'fn' : t);
     });
     defB('macro?', '(macro? x) -> bool', (xs) => mkBool(xs[0] && xs[0].t === 'macro'));
-    defB('entries', '(entries m) -> list', (xs) => {
+    defB('entries', '(entries m) -> list of (k v)', (xs) => {
       const m = reqT('entries', xs[0], 'map').v;
       const out = [];
       for (const [k, v] of m) out.push(mkList([mkStrFromBytes(rawKeyToBytes(k)), v]));
       return mkList(out);
     });
-    defB('get-in', '(get-in m path [default]) -> val', (xs) => {
+    defB('get-in', '(get-in data path [default]) -> val (path list of keys/indices)', (xs) => {
       const path = reqT('get-in', xs[1], 'list').v;
       const defv = xs.length >= 3 ? xs[2] : NIL;
       let cur = xs[0];
@@ -135797,7 +136169,7 @@ SHIMU_WIN_PS1_END
           cur = cur.v.get(k);
         } else if (cur.t === 'list') {
           if (seg.t !== 'int') return defv;
-          const idx = Number(seg.v);
+          const idx = Number(seg.v) + (seg.v < 0n ? cur.v.length : 0);
           if (idx < 0 || idx >= cur.v.length) return defv;
           cur = cur.v[idx];
         } else {
@@ -135806,83 +136178,82 @@ SHIMU_WIN_PS1_END
       }
       return cur;
     });
-    function assocInRec(cur, path, idx, val) {
-      const key = path[idx];
-      const base = (cur && cur.t === 'map') ? mkMap(cur.v) : mkMap();
-      const k = valToMapKey(key);
-      if (idx === path.length - 1) {
-        base.v.set(k, val);
-      } else {
-        base.v.set(k, assocInRec(base.v.has(k) ? base.v.get(k) : NIL, path, idx + 1, val));
-      }
-      return base;
+    function pathListIndex(who, arr, key) {
+      let i = Number(reqT(who + ' list index', key, 'int').v);
+      if (i < 0) i += arr.length;
+      if (i < 0 || i >= arr.length) throw new ShimuError(who + ': list index out of bounds');
+      return i;
     }
-    defB('assoc-in', '(assoc-in m path val) -> map', (xs) => {
-      const path = reqT('assoc-in', xs[1], 'list').v;
-      if (path.length === 0) return xs[2];
-      return assocInRec(xs[0], path, 0, xs[2]);
-    });
-    defB('update', '(update data k f) -> new data with (f old)', (xs, env) => {
-      if (xs.length !== 3) throw new ShimuError('update: expected 3 args, got ' + xs.length);
-      const fn = xs[2];
-      if (!fn || (fn.t !== 'fn' && fn.t !== 'builtin')) throw new ShimuError('update: expected callable');
-      if (xs[0].t === 'list') {
-        const idx = gi('update', xs[1]);
-        const arr = xs[0].v.slice();
-        if (idx < 0 || idx >= arr.length) throw new ShimuError('update: list index out of range');
-        arr[idx] = callFn(fn, [arr[idx]], env);
-        return mkList(arr);
+    function reqPath(who, v) {
+      const path = reqT(who, v, 'list').v;
+      if (path.length === 0) throw new ShimuError(who + ': path must not be empty');
+      return path;
+    }
+    // Give `make` the old value at the path, and return new containers with the new value.
+    // A nil on the path becomes a map. `make` runs only after the full path is correct.
+    function updatePath(who, cur, path, idx, make) {
+      if (idx === path.length) {
+        const v = make(cur);
+        // The native engine uses `assoc-in` to put the new value in
+        checkDepth(idx, 'assoc-in: ', idx - 1);
+        return v;
       }
-      const m = xs[0].t === 'nil' ? mkMap() : mkMap(reqT('update', xs[0], 'map').v);
-      const k = valToMapKey(xs[1]);
-      const cur = m.v.has(k) ? m.v.get(k) : NIL;
-      m.v.set(k, callFn(fn, [cur], env));
-      return m;
-    });
-    defB('update-in', '(update-in data path f) -> new data with (f old)', (xs, env) => {
-      if (xs.length !== 3) throw new ShimuError('update-in: expected 3 args, got ' + xs.length);
-      const path = reqT('update-in', xs[1], 'list').v;
-      const fn = xs[2];
-      if (!fn || (fn.t !== 'fn' && fn.t !== 'builtin')) throw new ShimuError('update-in: expected callable');
-      if (path.length === 0) throw new ShimuError('update-in: path must be non-empty');
-      let cur = xs[0];
-      for (const seg of path) {
-        if (cur && cur.t === 'map') { const k = valToMapKey(seg); cur = cur.v.has(k) ? cur.v.get(k) : NIL; }
-        else { cur = NIL; break; }
+      checkDepth(idx + 1, who + ': ', who === 'assoc-in' ? idx : 0);
+      if (cur.t === 'list') {
+        const i = pathListIndex(who, cur.v, path[idx]);
+        const nv = updatePath(who, cur.v[i], path, idx + 1, make);
+        const arr = cur.v.slice();
+        arr[i] = nv;
+        return mkListOwn(arr);
       }
-      const nv = callFn(fn, [cur], env);
-      return assocInRec(xs[0], path, 0, nv);
+      if (cur.t !== 'map' && cur.t !== 'nil') throw new ShimuError(who + ': cannot traverse non-container');
+      const k = valToMapKey(path[idx]);
+      const nv = updatePath(who, cur.t === 'map' && cur.v.has(k) ? cur.v.get(k) : NIL, path, idx + 1, make);
+      const out = cur.t === 'map' ? mkMap(cur.v) : mkMap();
+      out.v.set(k, nv);
+      return out;
+    }
+    defB('assoc-in', '(assoc-in data path val) -> new data (immutable)', (xs) => updatePath('assoc-in', xs[0], reqPath('assoc-in', xs[1]), 0, () => xs[2]));
+    function reqFn(who, v) {
+      if (v.t !== 'fn' && v.t !== 'builtin') throw new ShimuError(who + ': type mismatch (expected fn, got ' + typeName(v) + ')');
+      return v;
+    }
+    defB('update', '(update data k f) -> new data with (f old) (map key/list idx; nil auto-vivifies {}; passes nil if missing)', (xs, env) => {
+      const f = reqFn('update', xs[2]);
+      return updatePath('update', xs[0], [xs[1]], 0, (old) => callFn(f, [old], env));
     });
-    defB('select-keys', '(select-keys m ks) -> map', (xs) => {
+    defB('update-in', '(update-in data path f) -> new data with (f old) (non-empty path; nil auto-vivifies {})', (xs, env) => {
+      const path = reqPath('update-in', xs[1]);
+      const f = reqFn('update-in', xs[2]);
+      return updatePath('update-in', xs[0], path, 0, (old) => callFn(f, [old], env));
+    });
+    defB('select-keys', '(select-keys m ks) -> new map with only listed keys', (xs) => {
       const m = reqT('select-keys', xs[0], 'map').v;
       const ks = reqT('select-keys', xs[1], 'list').v;
       const out = mkMap();
       for (const kv of ks) { const k = valToMapKey(kv); if (m.has(k)) out.v.set(k, m.get(k)); }
       return out;
     });
-    defB('omit-keys', '(omit-keys m ks) -> map', (xs) => {
+    defB('omit-keys', '(omit-keys m ks) -> new map without listed keys', (xs) => {
       const m = mkMap(reqT('omit-keys', xs[0], 'map').v);
       const ks = reqT('omit-keys', xs[1], 'list').v;
       for (const kv of ks) m.v.delete(valToMapKey(kv));
       return m;
     });
-    defB('zip-map', '(zip-map ks vs) -> map', (xs) => {
+    defB('zip-map', '(zip-map keys vals) -> map pairing (to-str k) -> v', (xs) => {
       const ks = reqT('zip-map', xs[0], 'list').v, vs = reqT('zip-map', xs[1], 'list').v;
       const n = Math.min(ks.length, vs.length), m = mkMap();
       for (let i = 0; i < n; i++) m.v.set(valToMapKey(ks[i]), vs[i]);
       return m;
     });
-    defB('dbg', '(dbg label val) -> val', (xs) => {
-      if (xs.length === 1) { stderr.push('[dbg] ' + valToStr(xs[0], true) + '\n'); return xs[0]; }
-      stderr.push('[dbg ' + valToStr(xs[0], false) + '] ' + valToStr(xs[1], true) + '\n');
-      return xs[1];
+    defB('dbg', '(dbg val [label]) -> prints repr to stderr and returns val', (xs) => {
+      stderr.push((xs.length > 1 ? '[' + valToStr(xs[1], false) + '] ' : '') + valToStr(xs[0], true) + '\n');
+      return xs[0];
     });
-    defB('assert-eq', '(assert-eq actual expected [msg]) -> true', (xs) => {
-      if (!deepEq(xs[0], xs[1])) {
-        const prefix = xs[2] ? valToStr(xs[2], false) + ': ' : '';
-        throw new ShimuError(prefix + 'expected ' + valToStr(xs[1], true) + ', got ' + valToStr(xs[0], true));
-      }
-      return TRUE;
+    defB('assert-eq', '(assert-eq got want [msg]) -> true or raises assertion error', (xs) => {
+      if (deepEq(xs[0], xs[1])) return TRUE;
+      const note = xs[2] ? [' (', valToBytes(xs[2], false), ')'] : [];
+      throw bytesError('assertion failed', ...note, ': got=', valToBytes(xs[0], true), ' want=', valToBytes(xs[1], true));
     });
 
     // Deterministic SplitMix64 PRNG & UUID
@@ -135898,13 +136269,13 @@ SHIMU_WIN_PS1_END
       z = ((z ^ (z >> 27n)) * 0x94d049bb133111ebn) & I64_MASK;
       return (z ^ (z >> 31n)) & I64_MASK;
     }
-    defB('rand/seed', '(rand/seed n) -> nil', (xs) => {
+    defB('rand/seed', '(rand/seed n) -> nil (seeds deterministic SplitMix64 PRNG)', (xs) => {
       if (xs.length !== 1) throw new ShimuError('rand/seed: expected 1 arg');
       randState = BigInt.asUintN(64, reqT('rand/seed', xs[0], 'int').v);
       randSeeded = true;
       return NIL;
     });
-    defB('rand/int', '(rand/int [lo] hi) -> int', (xs) => {
+    defB('rand/int', '(rand/int [lo] hi) -> int in [lo, hi) (default lo=0)', (xs) => {
       let lo = 0n, hi = 0n;
       if (xs.length === 1) { hi = reqT('rand/int', xs[0], 'int').v; }
       else if (xs.length === 2) { lo = reqT('rand/int', xs[0], 'int').v; hi = reqT('rand/int', xs[1], 'int').v; }
@@ -135915,7 +136286,7 @@ SHIMU_WIN_PS1_END
       const u63 = randNextU64() & 0x7fffffffffffffffn;
       return mkInt(lo + (u63 % uspan));
     });
-    defB('uuid/v4', '(uuid/v4) -> str', () => {
+    defB('uuid/v4', '(uuid/v4) -> RFC 4122 v4 UUID str', () => {
       const b = new Uint8Array(16);
       if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
         crypto.getRandomValues(b);
@@ -135928,173 +136299,123 @@ SHIMU_WIN_PS1_END
       const h = bytesToHex(b);
       return mkStr(h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20));
     });
-    defB('uuid/valid?', '(uuid/valid? s) -> bool', (xs) => {
+    defB('uuid/valid?', '(uuid/valid? s) -> bool (strict 36-char case-insensitive hex UUID 8-4-4-4-12 check)', (xs) => {
       const s = reqT('uuid/valid?', xs[0], 'str').v;
       return mkBool(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(s));
     });
 
     // Audio parity: audio/seq & audio/wav-decode
-    function audioSynthOne(wave, sr, dur, amp, freqHz, seedVal, outArr) {
-      const ns = Math.floor(sr * dur / 1000);
-      if (ns <= 0) return;
-      let rng = (seedVal | 0) || 1;
-      for (let i = 0; i < ns; i++) {
-        const ph = (i * freqHz / sr) % 1;
-        let v = 0;
-        if (wave === 'square') v = ph < 0.5 ? 1 : -1;
-        else if (wave === 'saw') v = 2 * ph - 1;
-        else if (wave === 'triangle') v = ph < 0.5 ? (4 * ph - 1) : (3 - 4 * ph);
-        else if (wave === 'noise') { rng = (Math.imul(rng, 1664525) + 1013904223) | 0; v = ((rng >>> 16) / 32768) - 1; }
-        else v = Math.sin(2 * Math.PI * ph);
-        const env = (i < 64 ? i / 64 : (i > ns - 64 ? (ns - i) / 64 : 1));
-        outArr.push(mkInt(Math.max(-32768, Math.min(32767, Math.round(v * env * (amp / 1000) * 32767)))));
-      }
-    }
-    defB('audio/seq', '(audio/seq mml [opts]) -> sample-list', (xs) => {
-      if (xs.length < 1 || xs.length > 2) throw new ShimuError('audio/seq: expected 1 or 2 args');
+    defB('audio/seq', '(audio/seq mml [opts]) -> list of signed 16-bit PCM ints (whitespace tokens NOTE[:DUR_MS] or R[:DUR_MS]; opts same as audio/synth with default step duration_ms 150 or tempo 20..600 BPM -> 60000/tempo ms; explicit duration_ms overrides tempo; <=2646000 samples)', (xs) => {
       const mml = reqT('audio/seq', xs[0], 'str').v;
-      const m = xs.length === 2 ? reqT('audio/seq', xs[1], 'map').v : new Map();
-      const wave = m.has('wave') ? reqT('audio/seq', m.get('wave'), 'str').v : 'sine';
-      const sr = m.has('sample_rate') ? gi('audio/seq', m.get('sample_rate')) : 22050;
-      if (sr < 8000 || sr > 48000) throw new ShimuError('audio/seq: sample_rate must be 8000..48000');
-      const amp = m.has('amp') ? gi('audio/seq', m.get('amp')) : 500;
-      const seedVal = m.has('seed') ? gi('audio/seq', m.get('seed')) : 1;
-      let baseDur = 150;
-      if (m.has('tempo')) {
-        const tempo = gi('audio/seq', m.get('tempo'));
-        if (tempo < 20 || tempo > 600) throw new ShimuError('audio/seq: tempo must be 20..600');
-        baseDur = Math.floor(60000 / tempo);
-      }
-      if (m.has('duration_ms')) {
-        baseDur = gi('audio/seq', m.get('duration_ms'));
-        if (baseDur < 1 || baseDur > 60000) throw new ShimuError('audio/seq: duration_ms must be 1..60000');
-      }
-      const tokens = mml.split(/[ \t\r\n]+/).filter((t) => t.length > 0);
+      const base = audioSpec('audio/seq', xs.length === 2 ? reqT('audio/seq', xs[1], 'map').v : new Map(), true);
       const out = [];
-      let total = 0;
-      for (const tok of tokens) {
-        const ci = tok.indexOf(':');
-        const notePart = ci >= 0 ? tok.slice(0, ci) : tok;
-        let dur = baseDur;
-        if (ci >= 0) {
-          const ds = tok.slice(ci + 1);
-          if (!/^[0-9]+$/.test(ds)) throw new ShimuError("audio/seq: invalid step duration in '" + tok + "'");
-          dur = Number(ds);
-          if (dur < 1 || dur > 60000) throw new ShimuError("audio/seq: invalid step duration in '" + tok + "'");
-        }
-        const ns = Math.floor(sr * dur / 1000);
-        if (total + ns > 2646000) throw new ShimuError('audio/seq: output exceeds 2646000 sample limit');
-        total += ns;
-        if (notePart === 'R' || notePart === 'r' || notePart === '-') {
-          for (let k = 0; k < ns; k++) out.push(mkInt(0));
-        } else {
-          const freqHz = audioNoteToMhz(mkStr(notePart)) / 1000;
-          audioSynthOne(wave, sr, dur, amp, freqHz, seedVal, out);
-        }
+      for (const tok of mml.split(/[ \t\r\n]+/).filter((t) => t !== '')) {
+        const at = tok.indexOf(':'), note = at < 0 ? tok : tok.slice(0, at), ds = at < 0 ? '' : tok.slice(at + 1);
+        const dur = at < 0 ? base.dur : /^-?[0-9]+$/.test(ds) ? Number(ds) : 0;
+        if (dur < 1 || dur > 60000) throw new ShimuError(`audio/seq: invalid step duration in '${tok}'`);
+        const n = Math.floor((base.rate * dur) / 1000);
+        if (out.length + n > AUDIO_MAX_SAMPLES) throw new ShimuError('audio/seq: output exceeds 2646000 sample limit');
+        if (/^[Rr-]$/.test(note)) for (let k = 0; k < n; k++) out.push(mkInt(0));
+        else audioSynthAppend({ ...base, dur, freq: audioNoteToMhz('audio/seq', mkStr(note)) }, out);
       }
-      return mkList(out);
-    });
-    defB('audio/wav-decode', '(audio/wav-decode wav-bytes) -> {sample_rate,channels,bits,samples}', (xs) => {
-      const buf = valToU8('audio/wav-decode', xs[0]);
-      if (buf.length < 44 || buf.length > 16777216) throw new ShimuError('audio/wav-decode: invalid WAV size');
-      if (buf[0] !== 82 || buf[1] !== 73 || buf[2] !== 70 || buf[3] !== 70 ||
-          buf[8] !== 87 || buf[9] !== 65 || buf[10] !== 86 || buf[11] !== 69) {
-        throw new ShimuError('audio/wav-decode: missing RIFF/WAVE header');
-      }
-      const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-      let pos = 12, fmtFound = false, dataOff = -1, dataLen = 0;
-      let audioFmt = 0, ch = 0, sr = 0, bits = 0;
-      while (pos + 8 <= buf.length) {
-        const id = String.fromCharCode(buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]);
-        const csz = dv.getUint32(pos + 4, true);
-        pos += 8;
-        if (pos + csz > buf.length) throw new ShimuError('audio/wav-decode: truncated chunk');
-        if (id === 'fmt ') {
-          if (csz < 16) throw new ShimuError('audio/wav-decode: truncated fmt chunk');
-          audioFmt = dv.getUint16(pos, true);
-          ch = dv.getUint16(pos + 2, true);
-          sr = dv.getUint32(pos + 4, true);
-          bits = dv.getUint16(pos + 14, true);
-          fmtFound = true;
-        } else if (id === 'data') {
-          dataOff = pos; dataLen = csz;
-        }
-        pos += csz + (csz & 1);
-      }
-      if (!fmtFound || dataOff < 0) throw new ShimuError('audio/wav-decode: missing fmt or data chunk');
-      if (audioFmt !== 1 || bits !== 16 || (ch !== 1 && ch !== 2)) throw new ShimuError('audio/wav-decode: only 16-bit PCM mono/stereo supported');
-      const ns = Math.floor(dataLen / 2);
-      if (ns > 2646000) throw new ShimuError('audio/wav-decode: exceeds 2646000 sample limit');
-      const samples = new Array(ns);
-      for (let i = 0; i < ns; i++) samples[i] = mkInt(dv.getInt16(dataOff + i * 2, true));
-      return mkMap([['sample_rate', mkInt(sr)], ['channels', mkInt(ch)], ['bits', mkInt(bits)], ['samples', mkList(samples)]]);
+      return mkListOwn(out);
     });
 
+    defB('audio/wav-decode', '(audio/wav-decode wav-bytes) -> {sample_rate,channels,bits,samples} (parses 16-bit PCM RIFF/WAVE <=16 MiB, <=2646000 samples; stereo channels:2 returns interleaved L/R samples)', (xs) => {
+      const fail = (msg) => { throw new ShimuError('audio/wav-decode: ' + msg); };
+      const buf = valListToU8('audio/wav-decode', xs[0]), n = buf.length;
+      const id = (at) => String.fromCharCode(...buf.subarray(at, at + 4));
+      if (n > 16777216) fail('input exceeds 16 MiB limit');
+      if (n < 44 || id(0) !== 'RIFF' || id(8) !== 'WAVE') fail('invalid RIFF/WAVE header');
+      const dv = new DataView(buf.buffer, buf.byteOffset, n);
+      let fmt = null, data = null;
+      for (let pos = 12; pos + 8 <= n && !(fmt && data);) {
+        const size = dv.getUint32(pos + 4, true);
+        if (size > n - pos - 8) fail('truncated WAV chunk');
+        if (id(pos) === 'fmt ' && !fmt) {
+          if (size < 16) fail('invalid fmt chunk');
+          fmt = { pcm: dv.getUint16(pos + 8, true), ch: dv.getUint16(pos + 10, true), rate: dv.getUint32(pos + 12, true), bits: dv.getUint16(pos + 22, true) };
+        } else if (id(pos) === 'data' && !data) data = { at: pos + 8, size };
+        pos += 8 + size + (size & 1);
+      }
+      if (!fmt || !data) fail('missing fmt or data chunk');
+      if (fmt.pcm !== 1 || fmt.bits !== 16 || fmt.ch < 1 || fmt.ch > 2 || fmt.rate === 0 || data.size % (fmt.ch * 2) !== 0) {
+        fail('unsupported WAV format (requires 16-bit PCM, 1-2 channels)');
+      }
+      if (data.size / 2 > AUDIO_MAX_SAMPLES) fail('exceeds 2646000 sample limit');
+      const samples = Array.from({ length: data.size / 2 }, (_, i) => mkInt(dv.getInt16(data.at + i * 2, true)));
+      return mkMap([['sample_rate', mkInt(fmt.rate)], ['channels', mkInt(fmt.ch)], ['bits', mkInt(fmt.bits)], ['samples', mkListOwn(samples)]]);
+    });
+
+
     // Complete List Parity (54/54)
-    defB('list/take-last', '(list/take-last xs n) -> list', (xs) => {
+    defB('list/take-last', '(list/take-last xs n) -> last n elements of xs (n<=0 -> (), n>=len -> xs)', (xs) => {
       const a = reqT('list/take-last', xs[0], 'list').v;
       const n = Math.max(0, Number(reqT('list/take-last', xs[1], 'int').v));
       return mkList(n === 0 ? [] : a.slice(Math.max(0, a.length - n)));
     });
-    defB('list/drop-last', '(list/drop-last xs n) -> list', (xs) => {
+    defB('list/drop-last', '(list/drop-last xs n) -> xs without last n elements (n<=0 -> xs, n>=len -> ())', (xs) => {
       const a = reqT('list/drop-last', xs[0], 'list').v;
       const n = Math.max(0, Number(reqT('list/drop-last', xs[1], 'int').v));
       return mkList(a.slice(0, Math.max(0, a.length - n)));
     });
-    defB('list/split-at', '(list/split-at xs n) -> (take drop)', (xs) => {
+    defB('list/split-at', '(list/split-at xs n) -> ((take xs n) (drop xs n))', (xs) => {
       const a = reqT('list/split-at', xs[0], 'list').v;
       const n = Math.max(0, Number(reqT('list/split-at', xs[1], 'int').v));
       return mkList([mkList(a.slice(0, n)), mkList(a.slice(n))]);
     });
     defB('list/all?', '(list/all? pred xs) -> bool', (xs, env) => mkBool(reqT('list/all?', xs[1], 'list').v.every((el) => isTruthy(callFn(xs[0], [el], env)))));
     defB('list/any?', '(list/any? pred xs) -> bool', (xs, env) => mkBool(reqT('list/any?', xs[1], 'list').v.some((el) => isTruthy(callFn(xs[0], [el], env)))));
-    defB('list/find', '(list/find pred xs) -> val', (xs, env) => {
+    defB('list/find', '(list/find pred xs [default]) -> val|nil', (xs, env) => {
       for (const el of reqT('list/find', xs[1], 'list').v) if (isTruthy(callFn(xs[0], [el], env))) return el;
-      return NIL;
+      return xs.length > 2 ? xs[2] : NIL;
     });
-    defB('list/find-index', '(list/find-index pred xs) -> int', (xs, env) => {
+    defB('list/find-index', '(list/find-index pred xs) -> 0-based index of first matching element or -1', (xs, env) => {
       const a = reqT('list/find-index', xs[1], 'list').v;
       for (let i = 0; i < a.length; i++) if (isTruthy(callFn(xs[0], [a[i]], env))) return mkInt(i);
       return mkInt(-1);
     });
-    defB('list/index-of', '(list/index-of xs item) -> int', (xs) => {
+    defB('list/index-of', '(list/index-of xs item) -> int index or -1', (xs) => {
       const a = reqT('list/index-of', xs[0], 'list').v;
       for (let i = 0; i < a.length; i++) if (deepEq(a[i], xs[1])) return mkInt(i);
       return mkInt(-1);
     });
-    defB('list/count', '(list/count pred xs) -> int', (xs, env) => {
+    defB('list/count', '(list/count pred xs) -> int count of elements where (pred el) is truthy', (xs, env) => {
       let c = 0;
       for (const el of reqT('list/count', xs[1], 'list').v) if (isTruthy(callFn(xs[0], [el], env))) c++;
       return mkInt(c);
     });
-    defB('list/compact', '(list/compact xs) -> list', (xs) => mkList(reqT('list/compact', xs[0], 'list').v.filter((el) => isTruthy(el))));
-    defB('list/dedupe', '(list/dedupe xs) -> list', (xs) => {
+    defB('list/compact', '(list/compact xs) -> new list with nil and false elements removed', (xs) => mkList(reqT('list/compact', xs[0], 'list').v.filter((el) => isTruthy(el))));
+    defB('list/dedupe', '(list/dedupe xs) -> list removing consecutive duplicates (deep structural)', (xs) => {
       const a = reqT('list/dedupe', xs[0], 'list').v, out = [];
       for (const el of a) if (out.length === 0 || !deepEq(out[out.length - 1], el)) out.push(el);
       return mkList(out);
     });
-    defB('list/reject', '(list/reject pred xs) -> list', (xs, env) => mkList(reqT('list/reject', xs[1], 'list').v.filter((el) => !isTruthy(callFn(xs[0], [el], env)))));
-    defB('list/chunk', '(list/chunk xs n) -> list', (xs) => {
+    defB('list/reject', '(list/reject pred xs) -> list of elements where (pred el) is falsy', (xs, env) => mkList(reqT('list/reject', xs[1], 'list').v.filter((el) => !isTruthy(callFn(xs[0], [el], env)))));
+    defB('list/chunk', '(list/chunk xs n) -> list of sublists of len <= n', (xs) => {
       const a = reqT('list/chunk', xs[0], 'list').v, n = gi('list/chunk', xs[1]);
       if (n <= 0) throw new ShimuError('list/chunk: size must be > 0');
       const out = [];
       for (let i = 0; i < a.length; i += n) out.push(mkList(a.slice(i, i + n)));
       return mkList(out);
     });
-    defB('list/window', '(list/window xs n) -> list', (xs) => {
+    defB('list/window', '(list/window xs n) -> list of sliding windows of length n (n > 0)', (xs) => {
       const a = reqT('list/window', xs[0], 'list').v, n = gi('list/window', xs[1]);
       if (n <= 0) throw new ShimuError('list/window: size must be > 0');
       const out = [];
       for (let i = 0; i + n <= a.length; i++) out.push(mkList(a.slice(i, i + n)));
       return mkList(out);
     });
-    defB('list/flatten-deep', '(list/flatten-deep xs) -> list', (xs) => {
+    defB('list/flatten-deep', '(list/flatten-deep xs) -> recursively flattened list (depth limit 512)', (xs) => {
       const out = [];
-      function rec(arr) { for (const el of arr) { if (el.t === 'list') rec(el.v); else out.push(el); } }
-      rec(reqT('list/flatten-deep', xs[0], 'list').v);
+      function rec(arr, depth) {
+        checkDepth(depth, 'list/flatten-deep: ', depth - 1);
+        for (const el of arr) { if (el.t === 'list') rec(el.v, depth + 1); else out.push(el); }
+      }
+      rec(reqT('list/flatten-deep', xs[0], 'list').v, 1);
       return mkList(out);
     });
-    defB('list/group-by', '(list/group-by key-fn xs) -> map', (xs, env) => {
+    defB('list/group-by', '(list/group-by key-fn xs) -> map of key -> list', (xs, env) => {
       const m = mkMap();
       for (const el of reqT('list/group-by', xs[1], 'list').v) {
         const k = valToMapKey(callFn(xs[0], [el], env));
@@ -136103,7 +136424,7 @@ SHIMU_WIN_PS1_END
       }
       return m;
     });
-    defB('list/frequencies', '(list/frequencies xs) -> map', (xs) => {
+    defB('list/frequencies', '(list/frequencies xs) -> map of (to-str el) -> count', (xs) => {
       const m = mkMap();
       for (const el of reqT('list/frequencies', xs[0], 'list').v) {
         const k = valToMapKey(el);
@@ -136111,7 +136432,7 @@ SHIMU_WIN_PS1_END
       }
       return m;
     });
-    defB('list/frequencies-by', '(list/frequencies-by key-fn xs) -> map', (xs, env) => {
+    defB('list/frequencies-by', '(list/frequencies-by f xs) -> map of (to-str (f el)) -> count', (xs, env) => {
       const m = mkMap();
       for (const el of reqT('list/frequencies-by', xs[1], 'list').v) {
         const k = valToMapKey(callFn(xs[0], [el], env));
@@ -136126,42 +136447,43 @@ SHIMU_WIN_PS1_END
       }
       return mkList([mkList(yes), mkList(no)]);
     });
-    defB('list/zip-with', '(list/zip-with f xs ys) -> list', (xs, env) => {
+    defB('list/zip-with', '(list/zip-with f xs ys) -> list of (f x y) up to shorter list', (xs, env) => {
       const a = reqT('list/zip-with', xs[1], 'list').v, b = reqT('list/zip-with', xs[2], 'list').v;
       const n = Math.min(a.length, b.length), out = [];
       for (let i = 0; i < n; i++) out.push(callFn(xs[0], [a[i], b[i]], env));
       return mkList(out);
     });
-    defB('list/interleave', '(list/interleave xs ys) -> list', (xs) => {
+    defB('list/interleave', '(list/interleave xs ys) -> interleaved list (x0 y0 x1 y1 ...) up to shorter list', (xs) => {
       const a = reqT('list/interleave', xs[0], 'list').v, b = reqT('list/interleave', xs[1], 'list').v;
       const n = Math.min(a.length, b.length), out = [];
       for (let i = 0; i < n; i++) { out.push(a[i]); out.push(b[i]); }
       return mkList(out);
     });
-    defB('list/interpose', '(list/interpose sep xs) -> list', (xs) => {
+    defB('list/interpose', '(list/interpose sep xs) -> new list with sep inserted between elements of xs', (xs) => {
       const a = reqT('list/interpose', xs[1], 'list').v, out = [];
       for (let i = 0; i < a.length; i++) { if (i > 0) out.push(xs[0]); out.push(a[i]); }
       return mkList(out);
     });
-    defB('list/init', '(list/init xs) -> list', (xs) => {
+    defB('list/init', '(list/init xs) -> all elements except last (() if empty)', (xs) => {
       const a = reqT('list/init', xs[0], 'list').v;
       return mkList(a.length <= 1 ? [] : a.slice(0, -1));
     });
-    defB('list/rotate', '(list/rotate xs n) -> list', (xs) => {
+    defB('list/rotate', '(list/rotate xs n) -> list rotated left by n positions (neg rotates right)', (xs) => {
       const a = reqT('list/rotate', xs[0], 'list').v;
+      const by = reqT('list/rotate', xs[1], 'int').v;
       if (a.length === 0) return mkList([]);
-      const n = Number(reqT('list/rotate', xs[1], 'int').v % BigInt(a.length));
+      const n = Number(by % BigInt(a.length));
       const k = ((n % a.length) + a.length) % a.length;
       return mkList([...a.slice(k), ...a.slice(0, k)]);
     });
-    defB('list/scan', '(list/scan f init xs) -> list', (xs, env) => {
+    defB('list/scan', '(list/scan f init xs) -> list of running prefix-fold values starting with init', (xs, env) => {
       const a = reqT('list/scan', xs[2], 'list').v;
       let acc = xs[1];
       const out = [acc];
       for (const el of a) { acc = callFn(xs[0], [acc, el], env); out.push(acc); }
       return mkList(out);
     });
-    defB('list/take-while', '(list/take-while pred xs) -> list', (xs, env) => {
+    defB('list/take-while', '(list/take-while pred xs) -> leading elements while (pred el) is truthy', (xs, env) => {
       const out = [];
       for (const el of reqT('list/take-while', xs[1], 'list').v) {
         if (!isTruthy(callFn(xs[0], [el], env))) break;
@@ -136169,65 +136491,46 @@ SHIMU_WIN_PS1_END
       }
       return mkList(out);
     });
-    defB('list/drop-while', '(list/drop-while pred xs) -> list', (xs, env) => {
+    defB('list/drop-while', '(list/drop-while pred xs) -> tail starting at first element where (pred el) is falsy', (xs, env) => {
       const a = reqT('list/drop-while', xs[1], 'list').v;
       let i = 0;
       while (i < a.length && isTruthy(callFn(xs[0], [a[i]], env))) i++;
       return mkList(a.slice(i));
     });
-    defB('list/span', '(list/span pred xs) -> (take-while drop-while)', (xs, env) => {
+    defB('list/span', '(list/span pred xs) -> ((take-while pred xs) (drop-while pred xs)) in one pass', (xs, env) => {
       const a = reqT('list/span', xs[1], 'list').v;
       let i = 0;
       while (i < a.length && isTruthy(callFn(xs[0], [a[i]], env))) i++;
       return mkList([mkList(a.slice(0, i)), mkList(a.slice(i))]);
     });
-    defB('list/transpose', '(list/transpose rows) -> list', (xs) => {
+    defB('list/transpose', '(list/transpose rows) -> transposed list of lists (truncates to shortest row)', (xs) => {
       const rows = reqT('list/transpose', xs[0], 'list').v;
       if (rows.length === 0) return mkList([]);
       let minLen = Infinity;
-      for (const r of rows) { const rv = reqT('list/transpose', r, 'list').v; if (rv.length < minLen) minLen = rv.length; }
+      for (const r of rows) { const rv = reqT('list/transpose row', r, 'list').v; if (rv.length < minLen) minLen = rv.length; }
       const out = [];
       for (let c = 0; c < minLen; c++) out.push(mkList(rows.map((r) => r.v[c])));
       return mkList(out);
     });
-    defB('list/product', '(list/product xs) -> int', (xs) => {
+    defB('list/product', '(list/product xs) -> int (1 if empty; 64-bit wrapping)', (xs) => {
       if (xs.length !== 1) throw new ShimuError('list/product: expected 1 arg, got ' + xs.length);
       let p = 1n;
       for (const el of reqT('list/product', xs[0], 'list').v) p = i64(p * reqT('list/product', el, 'int').v);
       return mkInt(p);
     });
-    defB('list/sort-with', '(list/sort-with cmp xs) -> list', (xs, env) => {
-      const pairs = reqT('list/sort-with', xs[1], 'list').v.map((el, i) => [el, i]);
-      pairs.sort((a, b) => {
-        const r = callFn(xs[0], [a[0], b[0]], env);
-        const d = r.t === 'int' ? (r.v < 0n ? -1 : r.v > 0n ? 1 : 0) : (isTruthy(r) ? -1 : 1);
-        return d !== 0 ? d : (a[1] - b[1]);
-      });
-      return mkList(pairs.map((p) => p[0]));
-    });
-    defB('list/min-by', '(list/min-by key-fn xs) -> val', (xs, env) => {
-      const a = reqT('list/min-by', xs[1], 'list').v;
-      if (a.length === 0) return NIL;
-      let best = a[0], bestK = callFn(xs[0], [a[0]], env);
-      for (let i = 1; i < a.length; i++) {
-        const k = callFn(xs[0], [a[i]], env);
-        const d = (k.t === 'str' && bestK.t === 'str') ? cmpStrBytes(k, bestK) : (k.v < bestK.v ? -1 : k.v > bestK.v ? 1 : 0);
-        if (d < 0) { best = a[i]; bestK = k; }
+    defB('list/sort-with', '(list/sort-with cmp-fn xs) -> new stably sorted list using (cmp-fn a b) -> int (<0,0,>0)', (xs, env) => mkListOwn(mergeSort(reqT('list/sort-with', xs[1], 'list').v,
+      (a, b) => Number(reqT('list/sort-with cmp', callFn(xs[0], [a, b], env), 'int').v))));
+    function listBest(who, xs, env, sign) {
+      let best = NIL, bestKey = null;
+      for (const el of reqT(who, xs[1], 'list').v) {
+        const key = callFn(xs[0], [el], env);
+        if (bestKey === null || compareVals(who, key, bestKey) * sign > 0) { best = el; bestKey = key; }
       }
       return best;
-    });
-    defB('list/max-by', '(list/max-by key-fn xs) -> val', (xs, env) => {
-      const a = reqT('list/max-by', xs[1], 'list').v;
-      if (a.length === 0) return NIL;
-      let best = a[0], bestK = callFn(xs[0], [a[0]], env);
-      for (let i = 1; i < a.length; i++) {
-        const k = callFn(xs[0], [a[i]], env);
-        const d = (k.t === 'str' && bestK.t === 'str') ? cmpStrBytes(k, bestK) : (k.v < bestK.v ? -1 : k.v > bestK.v ? 1 : 0);
-        if (d > 0) { best = a[i]; bestK = k; }
-      }
-      return best;
-    });
-    defB('list/distinct-by', '(list/distinct-by key-fn xs) -> list', (xs, env) => {
+    }
+    defB('list/min-by', '(list/min-by f xs) -> element minimizing (f el), or nil', (xs, env) => listBest('list/min-by', xs, env, -1));
+    defB('list/max-by', '(list/max-by f xs) -> element maximizing (f el), or nil', (xs, env) => listBest('list/max-by', xs, env, 1));
+    defB('list/distinct-by', '(list/distinct-by f xs) -> deduplicated list keeping first element per distinct (f el)', (xs, env) => {
       const seenS = new Set(), seenC = [], out = [];
       for (const el of reqT('list/distinct-by', xs[1], 'list').v) {
         const k = callFn(xs[0], [el], env);
@@ -136240,7 +136543,7 @@ SHIMU_WIN_PS1_END
       }
       return mkListOwn(out);
     });
-    defB('list/index-by', '(list/index-by key-fn xs) -> map', (xs, env) => {
+    defB('list/index-by', '(list/index-by key-fn xs) -> map of (to-str (key-fn el)) -> el (later wins on collision)', (xs, env) => {
       const m = mkMap();
       for (const el of reqT('list/index-by', xs[1], 'list').v) m.v.set(valToMapKey(callFn(xs[0], [el], env)), el);
       return m;
@@ -136251,10 +136554,10 @@ SHIMU_WIN_PS1_END
     function strPadHelper(fn, xs) {
       const sb = valStrBytes(reqT(fn, xs[0], 'str'));
       const w = reqT(fn, xs[1], 'int').v;
-      if (w > BigInt(STR_PAD_MAX)) throw new ShimuError(fn + ': width exceeds limit');
-      const width = Number(w);
       const chb = xs.length >= 3 ? valStrBytes(reqT(fn, xs[2], 'str')) : strToBytes(' ');
-      if (chb.length === 0) throw new ShimuError(fn + ': pad string must be non-empty');
+      if (chb.length === 0) throw new ShimuError(fn + ': pad string must not be empty');
+      if (w > BigInt(STR_PAD_MAX)) throw new ShimuError(fn + `: width exceeds limit (${STR_PAD_MAX})`);
+      const width = Number(w);
       if (width <= sb.length) return xs[0];
       const need = width - sb.length;
       const fillBytes = (n) => {
@@ -136279,14 +136582,14 @@ SHIMU_WIN_PS1_END
     }
     defB('str/pad-left', '(str/pad-left s width [ch]) -> str', (xs) => strPadHelper('str/pad-left', xs));
     defB('str/pad-right', '(str/pad-right s width [ch]) -> str', (xs) => strPadHelper('str/pad-right', xs));
-    defB('str/pad-center', '(str/pad-center s width [ch]) -> str', (xs) => strPadHelper('str/pad-center', xs));
-    defB('str/reverse', '(str/reverse s) -> str', (xs) => {
+    defB('str/pad-center', '(str/pad-center s width [ch]) -> center-padded str', (xs) => strPadHelper('str/pad-center', xs));
+    defB('str/reverse', '(str/reverse s) -> str (byte reverse)', (xs) => {
       const b = valStrBytes(reqT('str/reverse', xs[0], 'str'));
       const out = new Uint8Array(b.length);
       for (let i = 0; i < b.length; i++) out[i] = b[b.length - 1 - i];
       return mkStrFromBytes(out);
     });
-    defB('str/truncate', '(str/truncate s max-len [ellipsis]) -> str', (xs) => {
+    defB('str/truncate', '(str/truncate s max-len [ellipsis]) -> byte-truncated str (default "..."; trims ellipsis if <= len)', (xs) => {
       const sb = valStrBytes(reqT('str/truncate', xs[0], 'str'));
       const maxLen = Math.max(0, Number(reqT('str/truncate', xs[1], 'int').v));
       const ell = xs.length >= 3 ? valStrBytes(reqT('str/truncate', xs[2], 'str')) : strToBytes('...');
@@ -136297,61 +136600,45 @@ SHIMU_WIN_PS1_END
       out.set(ell, maxLen - ell.length);
       return mkStrFromBytes(out);
     });
-    defB('str/blank?', '(str/blank? s) -> bool', (xs) => {
+    defB('str/blank?', '(str/blank? s) -> bool (true if empty or only ASCII space/tab/CR/LF)', (xs) => {
       const b = valStrBytes(reqT('str/blank?', xs[0], 'str'));
       for (let i = 0; i < b.length; i++) if (!isAsciiWs(b[i])) return FALSE;
       return TRUE;
     });
-    defB('str/trim-left', '(str/trim-left s) -> str', (xs) => {
-      const b = valStrBytes(reqT('str/trim-left', xs[0], 'str'));
-      let i = 0; while (i < b.length && isAsciiWs(b[i])) i++;
-      return mkStrFromBytes(b.subarray(i));
+    defB('str/trim-left', '(str/trim-left s [chars]) -> str (trim leading whitespace or chars)', (xs) => trimStr('str/trim-left', xs, true, false));
+    defB('str/trim-right', '(str/trim-right s [chars]) -> str (trim trailing whitespace or chars)', (xs) => trimStr('str/trim-right', xs, false, true));
+    // ASCII letters only, as in native
+    const rawUpper = (raw) => raw.replace(/[a-z]+/g, (w) => w.toUpperCase());
+    const rawLower = (raw) => raw.replace(/[A-Z]+/g, (w) => w.toLowerCase());
+    defB('str/capitalize', '(str/capitalize s) -> ASCII capitalized str (first upper, rest lower)', (xs) => {
+      const raw = rawOf('str/capitalize', xs[0]);
+      return mkRawStr(rawUpper(raw.slice(0, 1)) + rawLower(raw.slice(1)));
     });
-    defB('str/trim-right', '(str/trim-right s) -> str', (xs) => {
-      const b = valStrBytes(reqT('str/trim-right', xs[0], 'str'));
-      let e = b.length; while (e > 0 && isAsciiWs(b[e - 1])) e--;
-      return mkStrFromBytes(b.subarray(0, e));
+    defB('str/title', '(str/title s) -> ASCII Title Case (uppercase letter after non-letter, lowercase rest)', (xs) => mkRawStr(rawOf('str/title', xs[0]).replace(/[A-Za-z]+/g, (w) => w[0].toUpperCase() + w.slice(1).toLowerCase())));
+    defB('str/lines', '(str/lines s) -> list (strips CRLF and single trailing newline)', (xs) => {
+      const raw = rawOf('str/lines', xs[0]);
+      if (raw === '') return mkList([]);
+      return mkListOwn(raw.replace(/\n$/, '').split('\n').map((line) => mkRawStr(line.replace(/\r$/, ''))));
     });
-    defB('str/capitalize', '(str/capitalize s) -> str', (xs) => {
-      const s = reqT('str/capitalize', xs[0], 'str').v;
-      return mkStr(s.length === 0 ? '' : s[0].toUpperCase() + s.slice(1).toLowerCase());
-    });
-    defB('str/title', '(str/title s) -> str', (xs) => {
-      const s = reqT('str/title', xs[0], 'str').v;
-      let out = '', inW = false;
-      for (let i = 0; i < s.length; i++) {
-        const c = s[i];
-        if (/[A-Za-z0-9]/.test(c)) { out += inW ? c.toLowerCase() : c.toUpperCase(); inW = true; }
-        else { out += c; inW = false; }
-      }
-      return mkStr(out);
-    });
-    defB('str/lines', '(str/lines s) -> list', (xs) => {
-      const s = reqT('str/lines', xs[0], 'str').v;
-      if (s.length === 0) return mkList([]);
-      const lines = s.replace(/\r\n/g, '\n').split('\n');
-      if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
-      return mkList(lines.map(mkStr));
-    });
-    defB('str/count', '(str/count s sub) -> int', (xs) => {
+    defB('str/count', '(str/count s sub) -> non-overlapping occurrence count int', (xs) => {
       const a = valStrBytes(reqT('str/count', xs[0], 'str')), b = valStrBytes(reqT('str/count', xs[1], 'str'));
-      if (b.length === 0) return mkInt(0);
+      if (b.length === 0) return mkInt(a.length + 1);
       let c = 0, pos = 0;
       while (true) { const hit = bytesIndexOf(a, b, pos); if (hit < 0) break; c++; pos = hit + b.length; }
       return mkInt(c);
     });
-    defB('str/compare', '(str/compare a b) -> int', (xs) => {
+    defB('str/compare', '(str/compare a b) -> -1|0|1', (xs) => {
       const d = cmpStrBytes(reqT('str/compare', xs[0], 'str'), reqT('str/compare', xs[1], 'str'));
       return mkInt(d < 0 ? -1 : d > 0 ? 1 : 0);
     });
-    defB('str/byte-at', '(str/byte-at s idx) -> int', (xs) => {
+    defB('str/byte-at', '(str/byte-at s idx) -> int 0..255 (neg idx ok)', (xs) => {
       const b = valStrBytes(reqT('str/byte-at', xs[0], 'str'));
       let idx = Number(reqT('str/byte-at', xs[1], 'int').v);
       if (idx < 0) idx += b.length;
-      if (idx < 0 || idx >= b.length) throw new ShimuError('str/byte-at: index out of range');
+      if (idx < 0 || idx >= b.length) throw new ShimuError('str/byte-at: index out of bounds');
       return mkInt(b[idx]);
     });
-    defB('str/last-index-of', '(str/last-index-of s sub) -> int', (xs) => {
+    defB('str/last-index-of', '(str/last-index-of s sub) -> int (last byte idx or -1; "" -> len)', (xs) => {
       const a = valStrBytes(reqT('str/last-index-of', xs[0], 'str')), b = valStrBytes(reqT('str/last-index-of', xs[1], 'str'));
       if (b.length === 0) return mkInt(a.length);
       if (b.length > a.length) return mkInt(-1);
@@ -136362,7 +136649,7 @@ SHIMU_WIN_PS1_END
       }
       return mkInt(-1);
     });
-    defB('str/replace-first', '(str/replace-first s old new) -> str', (xs) => {
+    defB('str/replace-first', '(str/replace-first s old new) -> str (replaces first occurrence only)', (xs) => {
       const a = valStrBytes(reqT('str/replace-first', xs[0], 'str'));
       const o = valStrBytes(reqT('str/replace-first', xs[1], 'str'));
       const n = valStrBytes(reqT('str/replace-first', xs[2], 'str'));
@@ -136375,14 +136662,14 @@ SHIMU_WIN_PS1_END
       out.set(a.subarray(hit + o.length), hit + n.length);
       return mkStrFromBytes(out);
     });
-    defB('str/split-once', '(str/split-once s sep) -> (before after) | nil', (xs) => {
+    defB('str/split-once', '(str/split-once s sep) -> (before after) on first sep, or nil if not found', (xs) => {
       const a = valStrBytes(reqT('str/split-once', xs[0], 'str')), b = valStrBytes(reqT('str/split-once', xs[1], 'str'));
       if (b.length === 0) return mkList([mkStr(''), xs[0]]);
       const hit = bytesIndexOf(a, b, 0);
       if (hit < 0) return NIL;
       return mkList([mkStrFromBytes(a.subarray(0, hit)), mkStrFromBytes(a.subarray(hit + b.length))]);
     });
-    defB('str/rsplit-once', '(str/rsplit-once s sep) -> (before after) | nil', (xs) => {
+    defB('str/rsplit-once', '(str/rsplit-once s sep) -> (before after) on last sep, or nil if not found', (xs) => {
       const a = valStrBytes(reqT('str/rsplit-once', xs[0], 'str')), b = valStrBytes(reqT('str/rsplit-once', xs[1], 'str'));
       if (b.length === 0) return mkList([xs[0], mkStr('')]);
       if (b.length > a.length) return NIL;
@@ -136393,7 +136680,7 @@ SHIMU_WIN_PS1_END
       }
       return NIL;
     });
-    defB('str/strip-prefix', '(str/strip-prefix s pfx) -> str', (xs) => {
+    defB('str/strip-prefix', '(str/strip-prefix s pfx) -> str with leading pfx removed once if present', (xs) => {
       const a = valStrBytes(reqT('str/strip-prefix', xs[0], 'str')), b = valStrBytes(reqT('str/strip-prefix', xs[1], 'str'));
       if (b.length <= a.length) {
         let ok = true;
@@ -136402,7 +136689,7 @@ SHIMU_WIN_PS1_END
       }
       return xs[0];
     });
-    defB('str/strip-suffix', '(str/strip-suffix s suf) -> str', (xs) => {
+    defB('str/strip-suffix', '(str/strip-suffix s sfx) -> str with trailing sfx removed once if present', (xs) => {
       const a = valStrBytes(reqT('str/strip-suffix', xs[0], 'str')), b = valStrBytes(reqT('str/strip-suffix', xs[1], 'str'));
       if (b.length <= a.length) {
         let ok = true;
@@ -136411,7 +136698,7 @@ SHIMU_WIN_PS1_END
       }
       return xs[0];
     });
-    defB('str/ensure-prefix', '(str/ensure-prefix s pfx) -> str', (xs) => {
+    defB('str/ensure-prefix', '(str/ensure-prefix s pfx) -> str starting with pfx (unchanged if already present)', (xs) => {
       const a = valStrBytes(reqT('str/ensure-prefix', xs[0], 'str')), b = valStrBytes(reqT('str/ensure-prefix', xs[1], 'str'));
       let ok = b.length <= a.length;
       if (ok) for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) { ok = false; break; }
@@ -136419,7 +136706,7 @@ SHIMU_WIN_PS1_END
       const out = new Uint8Array(b.length + a.length); out.set(b, 0); out.set(a, b.length);
       return mkStrFromBytes(out);
     });
-    defB('str/ensure-suffix', '(str/ensure-suffix s suf) -> str', (xs) => {
+    defB('str/ensure-suffix', '(str/ensure-suffix s sfx) -> str ending with sfx (unchanged if already present)', (xs) => {
       const a = valStrBytes(reqT('str/ensure-suffix', xs[0], 'str')), b = valStrBytes(reqT('str/ensure-suffix', xs[1], 'str'));
       let ok = b.length <= a.length;
       if (ok) for (let i = 0; i < b.length; i++) if (a[a.length - b.length + i] !== b[i]) { ok = false; break; }
@@ -136427,7 +136714,7 @@ SHIMU_WIN_PS1_END
       const out = new Uint8Array(a.length + b.length); out.set(a, 0); out.set(b, a.length);
       return mkStrFromBytes(out);
     });
-    defB('str/common-prefix', '(str/common-prefix xs) -> str', (xs) => {
+    defB('str/common-prefix', '(str/common-prefix xs) -> longest common byte prefix str of string list ("" if empty)', (xs) => {
       const arr = reqT('str/common-prefix', xs[0], 'list').v;
       if (arr.length === 0) return mkStr('');
       const bs = arr.map((x) => valStrBytes(reqT('str/common-prefix', x, 'str')));
@@ -136440,7 +136727,7 @@ SHIMU_WIN_PS1_END
       }
       return mkStrFromBytes(bs[0].subarray(0, n));
     });
-    defB('str/common-suffix', '(str/common-suffix xs) -> str', (xs) => {
+    defB('str/common-suffix', '(str/common-suffix xs) -> longest common byte suffix str of string list ("" if empty)', (xs) => {
       const arr = reqT('str/common-suffix', xs[0], 'list').v;
       if (arr.length === 0) return mkStr('');
       const bs = arr.map((x) => valStrBytes(reqT('str/common-suffix', x, 'str')));
@@ -136478,91 +136765,78 @@ SHIMU_WIN_PS1_END
       if (cur) words.push(cur);
       return words;
     }
-    defB('str/camel-case', '(str/camel-case s) -> str', (xs) => {
-      const ws = splitCaseWords(reqT('str/camel-case', xs[0], 'str').v);
+    defB('str/camel-case', '(str/camel-case s) -> ASCII camelCase str (splits separators & camelCase/acronyms)', (xs) => {
+      const ws = splitCaseWords(rawOf('str/camel-case', xs[0]));
       return mkStr(ws.map((w, i) => i === 0 ? w.toLowerCase() : (w[0].toUpperCase() + w.slice(1).toLowerCase())).join(''));
     });
-    defB('str/pascal-case', '(str/pascal-case s) -> str', (xs) => {
-      const ws = splitCaseWords(reqT('str/pascal-case', xs[0], 'str').v);
+    defB('str/pascal-case', '(str/pascal-case s) -> ASCII PascalCase str (splits separators & camelCase/acronyms)', (xs) => {
+      const ws = splitCaseWords(rawOf('str/pascal-case', xs[0]));
       return mkStr(ws.map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(''));
     });
-    defB('str/snake-case', '(str/snake-case s) -> str', (xs) => {
-      const ws = splitCaseWords(reqT('str/snake-case', xs[0], 'str').v);
+    defB('str/snake-case', '(str/snake-case s) -> ASCII snake_case str (splits separators & camelCase/acronyms)', (xs) => {
+      const ws = splitCaseWords(rawOf('str/snake-case', xs[0]));
       return mkStr(ws.map((w) => w.toLowerCase()).join('_'));
     });
-    defB('str/kebab-case', '(str/kebab-case s) -> str', (xs) => {
-      const ws = splitCaseWords(reqT('str/kebab-case', xs[0], 'str').v);
+    defB('str/kebab-case', '(str/kebab-case s) -> ASCII kebab-case str (splits separators & camelCase/acronyms)', (xs) => {
+      const ws = splitCaseWords(rawOf('str/kebab-case', xs[0]));
       return mkStr(ws.map((w) => w.toLowerCase()).join('-'));
     });
-    defB('str/slugify', '(str/slugify s) -> str', (xs) => {
-      const s = reqT('str/slugify', xs[0], 'str').v.toLowerCase();
-      return mkStr(s.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''));
+    defB('str/slugify', '(str/slugify s) -> lowercase ASCII hyphen-slug', (xs) => mkStr(rawLower(rawOf('str/slugify', xs[0])).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')));
+    defB('str/indent', '(str/indent s prefix) -> prefix every line in s', (xs) => {
+      const raw = rawOf('str/indent', xs[0]), prefix = rawOf('str/indent', xs[1]);
+      return mkRawStr(raw.replace(/[^\n]*\n|[^\n]+$/g, (line) => prefix + line));
     });
-    defB('str/indent', '(str/indent s prefix) -> str', (xs) => {
-      const s = reqT('str/indent', xs[0], 'str').v, pfx = reqT('str/indent', xs[1], 'str').v;
-      if (s.length === 0) return mkStr('');
-      return mkStr(s.split('\n').map((l) => pfx + l).join('\n'));
+    defB('str/dedent', '(str/dedent s) -> strip common leading spaces/tabs', (xs) => {
+      const lines = rawOf('str/dedent', xs[0]).split('\n');
+      const used = lines.filter((line) => /[^ \t]/.test(line.replace(/\r$/, ''))).map((line) => /^[ \t]*/.exec(line)[0].length);
+      const drop = used.length ? Math.min(...used) : 0;
+      return mkRawStr(lines.map((line) => line.slice(Math.min(drop, /^[ \t]*/.exec(line)[0].length))).join('\n'));
     });
-    defB('str/dedent', '(str/dedent s) -> str', (xs) => {
-      const s = reqT('str/dedent', xs[0], 'str').v;
-      const lines = s.split('\n');
-      let minInd = Infinity;
-      for (const l of lines) {
-        if (l.trim().length === 0) continue;
-        let n = 0; while (n < l.length && (l[n] === ' ' || l[n] === '\t')) n++;
-        if (n < minInd) minInd = n;
-      }
-      if (!isFinite(minInd) || minInd === 0) return mkStr(s);
-      return mkStr(lines.map((l) => l.length >= minInd ? l.slice(minInd) : l.trimStart()).join('\n'));
-    });
-    defB('str/wrap', '(str/wrap s width) -> str', (xs) => {
-      const s = reqT('str/wrap', xs[0], 'str').v, w = gi('str/wrap', xs[1]);
-      if (w <= 0) throw new ShimuError('str/wrap: width must be > 0');
-      const paras = s.split('\n');
-      const out = [];
-      for (const p of paras) {
-        const words = p.split(/[ \t]+/).filter((x) => x.length > 0);
-        if (words.length === 0) { out.push(''); continue; }
-        let line = words[0];
-        for (let i = 1; i < words.length; i++) {
-          if (line.length + 1 + words[i].length <= w) line += ' ' + words[i];
-          else { out.push(line); line = words[i]; }
+    defB('str/wrap', '(str/wrap s width) -> word-wrap paragraphs to width', (xs) => {
+      const raw = rawOf('str/wrap', xs[0]), width = reqT('str/wrap', xs[1], 'int').v;
+      if (width <= 0n) throw new ShimuError('str/wrap: width must be > 0');
+      return mkRawStr(raw.split('\n').map((para) => {
+        const out = [];
+        for (const word of para.replace(/\r$/, '').split(/[ \t]+/).filter((w) => w !== '')) {
+          const last = out.length - 1;
+          if (last >= 0 && BigInt(out[last].length + 1 + word.length) <= width) out[last] += ' ' + word;
+          else out.push(word);
         }
-        out.push(line);
+        return out.join('\n');
+      }).join('\n'));
+    });
+    defB('str/template', '(str/template tpl map) -> str (replaces {{key}})', (xs) => {
+      const tpl = rawOf('str/template', xs[0]), m = reqT('str/template', xs[1], 'map').v;
+      let out = '', pos = 0;
+      while (pos < tpl.length) {
+        const open = tpl.indexOf('{{', pos), close = open < 0 ? -1 : tpl.indexOf('}}', open + 2);
+        if (close < 0) break;
+        const key = tpl.slice(open + 2, close);
+        out += tpl.slice(pos, open);
+        // An empty key is plain text. A key with a brace starts at a later brace.
+        const skip = key === '' ? 2 : key.includes('{') ? 1 : 0;
+        pos = skip ? open + skip : close + 2;
+        out += skip ? tpl.slice(open, pos) : m.has(key) ? bytesToRawKey(valToBytes(m.get(key), false)) : tpl.slice(open, pos);
       }
-      return mkStr(out.join('\n'));
+      return mkRawStr(out + tpl.slice(pos));
     });
-    defB('str/template', '(str/template tpl map) -> str', (xs) => {
-      const tpl = reqT('str/template', xs[0], 'str').v, m = reqT('str/template', xs[1], 'map').v;
-      return mkStr(tpl.replace(/\{\{([^{}]+)\}\}/g, (all, k) => {
-        const rk = strToRawKey(k.trim());
-        return m.has(rk) ? valToStr(m.get(rk), false) : all;
+    defB('str/html-escape', '(str/html-escape s) -> HTML-escaped str (& < > " \')', (xs) => {
+      const names = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+      return mkRawStr(rawOf('str/html-escape', xs[0]).replace(/[&<>"']/g, (c) => names[c]));
+    });
+    defB('str/html-unescape', '(str/html-unescape s) -> HTML-unescaped str (&amp; &lt; &gt; &quot; &apos; &#N; &#xH;/&#XH;; leaves unknown/NUL/surrogate/OOB literal)', (xs) => {
+      const names = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+      return mkRawStr(rawOf('str/html-unescape', xs[0]).replace(/&(?:(amp|lt|gt|quot|apos)|#([0-9]+)|#[xX]([0-9a-fA-F]+));/g, (all, name, dec, hex) => {
+        if (name) return names[name];
+        const cp = dec ? parseInt(dec, 10) : parseInt(hex, 16);
+        return cp < 1 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? all : strToRawKey(String.fromCodePoint(cp));
       }));
     });
-    defB('str/html-escape', '(str/html-escape s) -> str', (xs) => {
-      const s = reqT('str/html-escape', xs[0], 'str').v;
-      return mkStr(s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'));
-    });
-    defB('str/html-unescape', '(str/html-unescape s) -> str', (xs) => {
-      const s = reqT('str/html-unescape', xs[0], 'str').v;
-      return mkStr(s.replace(/&(amp|lt|gt|quot|apos|#x[0-9a-fA-F]+|#[0-9]+);/g, (all, ent) => {
-        if (ent === 'amp') return '&';
-        if (ent === 'lt') return '<';
-        if (ent === 'gt') return '>';
-        if (ent === 'quot') return '"';
-        if (ent === 'apos') return "'";
-        const cp = ent[1] === 'x' ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
-        if (!Number.isInteger(cp) || cp <= 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return all;
-        return String.fromCodePoint(cp);
-      }));
-    });
-    defB('str/escape-regex', '(str/escape-regex s) -> str', (xs) => {
-      const s = reqT('str/escape-regex', xs[0], 'str').v;
-      return mkStr(s.replace(/[.^$*+?()[\]{}|\\]/g, '\\$&'));
-    });
-    defB('str/distance', '(str/distance a b) -> int', (xs) => {
+    defB('str/escape-regex', '(str/escape-regex s) -> str escaping POSIX ERE metacharacters .^$*+?()[]{}|\\', (xs) => mkRawStr(rawOf('str/escape-regex', xs[0]).replace(/[.^$*+?()[\]{}|\\]/g, '\\$&')));
+    defB('str/distance', '(str/distance a b) -> Levenshtein edit distance int (bytes)', (xs) => {
       const a = valStrBytes(reqT('str/distance', xs[0], 'str')), b = valStrBytes(reqT('str/distance', xs[1], 'str'));
       const m = a.length, n = b.length;
+      if (n > 0 && m > Math.floor(250000 / n)) throw new ShimuError('str/distance: input too large (max 250000 char pairs)');
       let prev = new Int32Array(n + 1), cur = new Int32Array(n + 1);
       for (let j = 0; j <= n; j++) prev[j] = j;
       for (let i = 1; i <= m; i++) {
@@ -136575,64 +136849,52 @@ SHIMU_WIN_PS1_END
       }
       return mkInt(prev[n]);
     });
-    defB('str/shell-quote', '(str/shell-quote s) -> str', (xs) => {
-      const s = reqT('str/shell-quote', xs[0], 'str').v;
-      return mkStr("'" + s.replace(/'/g, "'\\''") + "'");
-    });
-    defB('str/shell-split', '(str/shell-split s) -> list', (xs) => {
-      const s = reqT('str/shell-split', xs[0], 'str').v;
-      const out = [];
-      let cur = '', hasTok = false, i = 0;
-      while (i < s.length) {
-        const c = s[i];
-        if (c === ' ' || c === '\t' || c === '\r' || c === '\n') {
-          if (hasTok) { out.push(mkStr(cur)); cur = ''; hasTok = false; }
-          i++;
-        } else if (c === "'") {
-          hasTok = true; i++;
-          while (i < s.length && s[i] !== "'") cur += s[i++];
-          if (i >= s.length) throw new ShimuError('str/shell-split: unclosed single quote');
-          i++;
-        } else if (c === '"') {
-          hasTok = true; i++;
-          while (i < s.length && s[i] !== '"') {
-            if (s[i] === '\\' && i + 1 < s.length && '"\\$`\n'.includes(s[i + 1])) { cur += s[i + 1]; i += 2; }
-            else cur += s[i++];
-          }
-          if (i >= s.length) throw new ShimuError('str/shell-split: unclosed double quote');
-          i++;
-        } else if (c === '\\') {
-          hasTok = true; i++;
-          if (i >= s.length) throw new ShimuError('str/shell-split: trailing backslash');
-          cur += s[i++];
-        } else {
-          hasTok = true; cur += c; i++;
+    defB('str/shell-quote', '(str/shell-quote s) -> POSIX single-quoted shell-safe str', (xs) => mkRawStr("'" + rawOf('str/shell-quote', xs[0]).replace(/'/g, "'\\''") + "'"));
+    defB('str/shell-split', '(str/shell-split s) -> list of shlex-tokenized argv strs (quotes, \\ escapes; errors on unclosed quote/trailing \\)', (xs) => {
+      const raw = rawOf('str/shell-split', xs[0]), out = [];
+      let word = null, quote = '';
+      for (let i = 0; i < raw.length; i++) {
+        const c = raw[i];
+        if (quote === '' && isAsciiWs(c.charCodeAt(0))) {
+          if (word !== null) out.push(mkRawStr(word));
+          word = null;
+          continue;
         }
+        if (word === null) word = '';
+        if (quote === '' && (c === "'" || c === '"')) quote = c;
+        else if (c === quote) quote = '';
+        else if (c === '\\' && quote !== "'") {
+          if (++i >= raw.length) throw new ShimuError(`str/shell-split: ${quote ? 'unclosed double quote' : 'trailing backslash'}`);
+          // In double quotes, a backslash has a special meaning only before `"` and a backslash
+          word += quote && raw[i] !== '"' && raw[i] !== '\\' ? '\\' + raw[i] : raw[i];
+        } else word += c;
       }
-      if (hasTok) out.push(mkStr(cur));
-      return mkList(out);
+      if (quote) throw new ShimuError(`str/shell-split: unclosed ${quote === "'" ? 'single' : 'double'} quote`);
+      if (word !== null) out.push(mkRawStr(word));
+      return mkListOwn(out);
     });
 
     // Complete Map Parity (10/10)
-    defB('map/compact', '(map/compact m) -> map', (xs) => {
+    defB('map/compact', '(map/compact m) -> new map omitting entries whose value is nil', (xs) => {
       const out = mkMap();
       for (const [k, v] of reqT('map/compact', xs[0], 'map').v) if (v.t !== 'nil') out.v.set(k, v);
       return out;
     });
-    function deepMergeMaps(a, b) {
+    function deepMergeMaps(a, b, depth = 0) {
+      checkDepth(depth, 'map/deep-merge: ');
       const out = mkMap(a.v);
       for (const [k, v] of b.v) {
-        if (v.t === 'map' && out.v.has(k) && out.v.get(k).t === 'map') out.v.set(k, deepMergeMaps(out.v.get(k), v));
+        if (v.t === 'map' && out.v.has(k) && out.v.get(k).t === 'map') out.v.set(k, deepMergeMaps(out.v.get(k), v, depth + 1));
         else out.v.set(k, v);
       }
       return out;
     }
-    defB('map/deep-merge', '(map/deep-merge m1 m2 ...) -> map', (xs) => {
+    defB('map/deep-merge', '(map/deep-merge m...) -> recursively merged map (preserves nil values)', (xs) => {
       let acc = mkMap();
       for (const arg of xs) acc = deepMergeMaps(acc, reqT('map/deep-merge', arg, 'map'));
       return acc;
     });
-    defB('map/diff', '(map/diff a b) -> {added,removed,changed}', (xs) => {
+    defB('map/diff', '(map/diff a b) -> {added:map,removed:list,changed:map} (shallow key diff; removed preserves a-order, changed k->{old,new})', (xs) => {
       const a = reqT('map/diff', xs[0], 'map').v, b = reqT('map/diff', xs[1], 'map').v;
       const added = mkMap(), removed = [], changed = mkMap();
       for (const [k, v] of a) {
@@ -136642,7 +136904,7 @@ SHIMU_WIN_PS1_END
       for (const [k, v] of b) if (!a.has(k)) added.v.set(k, v);
       return mkMap([['added', added], ['removed', mkList(removed)], ['changed', changed]]);
     });
-    defB('map/filter', '(map/filter pred m) -> map', (xs, env) => {
+    defB('map/filter', '(map/filter pred m) -> new map keeping (pred k v)', (xs, env) => {
       const out = mkMap();
       for (const [k, v] of reqT('map/filter', xs[1], 'map').v) {
         const kv = mkStrFromBytes(rawKeyToBytes(k));
@@ -136650,21 +136912,21 @@ SHIMU_WIN_PS1_END
       }
       return out;
     });
-    defB('map/from-entries', '(map/from-entries pairs) -> map', (xs) => {
+    defB('map/from-entries', '(map/from-entries pairs) -> map from list of (k v) 2-element lists', (xs) => {
       const out = mkMap();
       for (const p of reqT('map/from-entries', xs[0], 'list').v) {
-        const pv = reqT('map/from-entries', p, 'list').v;
-        if (pv.length < 2) throw new ShimuError('map/from-entries: expected (k v) pair');
+        const pv = p.t === 'list' ? p.v : [];
+        if (pv.length !== 2) throw new ShimuError('map/from-entries: each entry must be a 2-element list');
         out.v.set(valToMapKey(pv[0]), pv[1]);
       }
       return out;
     });
-    defB('map/invert', '(map/invert m) -> map', (xs) => {
+    defB('map/invert', '(map/invert m) -> new map swapping (to-str v) -> k', (xs) => {
       const out = mkMap();
       for (const [k, v] of reqT('map/invert', xs[0], 'map').v) out.v.set(valToMapKey(v), mkStrFromBytes(rawKeyToBytes(k)));
       return out;
     });
-    defB('map/map-keys', '(map/map-keys f m) -> map', (xs, env) => {
+    defB('map/map-keys', '(map/map-keys f m) -> new map with (to-str (f k)) keys (later key wins on collision)', (xs, env) => {
       const out = mkMap();
       for (const [k, v] of reqT('map/map-keys', xs[1], 'map').v) {
         const nk = valToMapKey(callFn(xs[0], [mkStrFromBytes(rawKeyToBytes(k))], env));
@@ -136672,12 +136934,12 @@ SHIMU_WIN_PS1_END
       }
       return out;
     });
-    defB('map/map-vals', '(map/map-vals f m) -> map', (xs, env) => {
+    defB('map/map-vals', '(map/map-vals f m) -> new map with (f v) values', (xs, env) => {
       const out = mkMap();
       for (const [k, v] of reqT('map/map-vals', xs[1], 'map').v) out.v.set(k, callFn(xs[0], [v], env));
       return out;
     });
-    defB('map/rename-keys', '(map/rename-keys m kmap) -> map', (xs) => {
+    defB('map/rename-keys', '(map/rename-keys m kmap) -> new map renaming keys present in kmap (later key wins on collision)', (xs) => {
       const m = reqT('map/rename-keys', xs[0], 'map').v, km = reqT('map/rename-keys', xs[1], 'map').v;
       const out = mkMap();
       for (const [k, v] of m) out.v.set(km.has(k) ? valToMapKey(km.get(k)) : k, v);
@@ -136698,7 +136960,7 @@ SHIMU_WIN_PS1_END
       if (sk !== null) return idx.s.has(sk);
       return idx.c.some((x) => deepEq(x, el));
     }
-    defB('set/union', '(set/union a b) -> list', (xs) => {
+    defB('set/union', '(set/union a b) -> deduplicated union list preserving order', (xs) => {
       const seenS = new Set(), seenC = [], out = [];
       for (const arr of [reqT('set/union', xs[0], 'list').v, reqT('set/union', xs[1], 'list').v]) {
         for (const el of arr) {
@@ -136709,7 +136971,8 @@ SHIMU_WIN_PS1_END
       }
       return mkListOwn(out);
     });
-    defB('set/intersect', '(set/intersect a b) -> list', (xs) => {
+    defB('set/intersect', '(set/intersect a b) -> deduplicated intersection list preserving order', (xs) => {
+      reqT('set/intersect', xs[0], 'list');
       const bIdx = makeSetIndex(reqT('set/intersect', xs[1], 'list').v);
       const seenS = new Set(), seenC = [], out = [];
       for (const el of reqT('set/intersect', xs[0], 'list').v) {
@@ -136720,7 +136983,8 @@ SHIMU_WIN_PS1_END
       }
       return mkListOwn(out);
     });
-    defB('set/diff', '(set/diff a b) -> list', (xs) => {
+    defB('set/diff', '(set/diff a b) -> deduplicated elements of a not in b', (xs) => {
+      reqT('set/diff', xs[0], 'list');
       const bIdx = makeSetIndex(reqT('set/diff', xs[1], 'list').v);
       const seenS = new Set(), seenC = [], out = [];
       for (const el of reqT('set/diff', xs[0], 'list').v) {
@@ -136731,7 +136995,7 @@ SHIMU_WIN_PS1_END
       }
       return mkListOwn(out);
     });
-    defB('set/sym-diff', '(set/sym-diff a b) -> list', (xs) => {
+    defB('set/sym-diff', '(set/sym-diff a b) -> deduplicated symmetric difference ((a\\b) union (b\\a))', (xs) => {
       const a = reqT('set/sym-diff', xs[0], 'list').v, b = reqT('set/sym-diff', xs[1], 'list').v;
       const aIdx = makeSetIndex(a), bIdx = makeSetIndex(b);
       const seenS = new Set(), seenC = [], out = [];
@@ -136749,125 +137013,139 @@ SHIMU_WIN_PS1_END
       }
       return mkListOwn(out);
     });
-    defB('set/subset?', '(set/subset? a b) -> bool', (xs) => {
+    defB('set/subset?', '(set/subset? a b) -> bool (true if every element of list a occurs in list b)', (xs) => {
+      reqT('set/subset?', xs[0], 'list');
       const bIdx = makeSetIndex(reqT('set/subset?', xs[1], 'list').v);
       return mkBool(reqT('set/subset?', xs[0], 'list').v.every((el) => setIndexHas(bIdx, el)));
     });
-    defB('set/disjoint?', '(set/disjoint? a b) -> bool', (xs) => {
+    defB('set/disjoint?', '(set/disjoint? a b) -> bool (true if lists a and b share no equal element)', (xs) => {
+      reqT('set/disjoint?', xs[0], 'list');
       const bIdx = makeSetIndex(reqT('set/disjoint?', xs[1], 'list').v);
       return mkBool(!reqT('set/disjoint?', xs[0], 'list').v.some((el) => setIndexHas(bIdx, el)));
     });
 
     // Math, Int & Bit Parity
-    defB('math/clamp', '(math/clamp x lo hi) -> int', (xs) => {
+    defB('math/clamp', '(math/clamp n lo hi) -> int clamped to [lo, hi]', (xs) => {
       const x = reqT('math/clamp', xs[0], 'int').v, lo = reqT('math/clamp', xs[1], 'int').v, hi = reqT('math/clamp', xs[2], 'int').v;
       if (lo > hi) throw new ShimuError('math/clamp: lo must be <= hi');
       return mkInt(x < lo ? lo : x > hi ? hi : x);
     });
-    defB('math/sign', '(math/sign x) -> int', (xs) => {
+    defB('math/sign', '(math/sign n) -> -1, 0, or 1', (xs) => {
       const x = reqT('math/sign', xs[0], 'int').v;
       return mkInt(x < 0n ? -1n : x > 0n ? 1n : 0n);
     });
-    defB('math/gcd', '(math/gcd a b) -> int', (xs) => {
+    const gcd = (a, b) => { while (b !== 0n) [a, b] = [b, a % b]; return a; };
+    defB('math/gcd', '(math/gcd a b) -> non-negative int GCD (errors on INT64_MIN overflow)', (xs) => {
       let a = reqT('math/gcd', xs[0], 'int').v, b = reqT('math/gcd', xs[1], 'int').v;
       if (a < 0n) a = -a;
       if (b < 0n) b = -b;
-      while (b !== 0n) { const t = a % b; a = b; b = t; }
+      a = gcd(a, b);
+      if (a > I64_MAX) throw new ShimuError('math/gcd: integer overflow');
       return mkInt(a);
     });
-    defB('math/lcm', '(math/lcm a b) -> int', (xs) => {
+    defB('math/lcm', '(math/lcm a b) -> non-negative int LCM (errors on overflow)', (xs) => {
       let a = reqT('math/lcm', xs[0], 'int').v, b = reqT('math/lcm', xs[1], 'int').v;
       if (a === 0n || b === 0n) return mkInt(0n);
       if (a < 0n) a = -a;
       if (b < 0n) b = -b;
-      let ga = a, gb = b;
-      while (gb !== 0n) { const t = ga % gb; ga = gb; gb = t; }
-      return mkInt((a / ga) * b);
+      const r = (a / gcd(a, b)) * b;
+      if (r > I64_MAX) throw new ShimuError('math/lcm: integer overflow');
+      return mkInt(r);
     });
-    defB('math/isqrt', '(math/isqrt n) -> int', (xs) => {
+    defB('math/isqrt', '(math/isqrt n) -> exact floor(sqrt(n)) int for n >= 0', (xs) => {
       const n = reqT('math/isqrt', xs[0], 'int').v;
-      if (n < 0n) throw new ShimuError('math/isqrt: negative input');
+      if (n < 0n) throw new ShimuError('math/isqrt: negative integer');
       if (n < 2n) return mkInt(n);
       let x = n, y = (x + 1n) >> 1n;
       while (y < x) { x = y; y = (x + n / x) >> 1n; }
       return mkInt(x);
     });
-    defB('math/log2', '(math/log2 n) -> int', (xs) => {
+    defB('math/log2', '(math/log2 n) -> exact floor(log2(n)) int for n > 0', (xs) => {
       let n = reqT('math/log2', xs[0], 'int').v;
-      if (n <= 0n) throw new ShimuError('math/log2: expected positive int');
+      if (n <= 0n) throw new ShimuError('math/log2: expected positive integer');
       let r = 0n;
       while (n > 1n) { n >>= 1n; r++; }
       return mkInt(r);
     });
-    defB('math/divmod', '(math/divmod a b) -> (quot rem)', (xs) => {
+    defB('math/divmod', '(math/divmod a b) -> (quot rem) pair (truncating toward 0; errors on /0 or INT64_MIN/-1)', (xs) => {
       const a = reqT('math/divmod', xs[0], 'int').v, b = reqT('math/divmod', xs[1], 'int').v;
       if (b === 0n) throw new ShimuError('math/divmod: division by zero');
-      if (a === I64_MIN && b === -1n) throw new ShimuError('math/divmod: overflow');
+      if (a === I64_MIN && b === -1n) throw new ShimuError('math/divmod: integer overflow');
       return mkList([mkInt(a / b), mkInt(a % b)]);
     });
-    defB('math/factorial', '(math/factorial n) -> int', (xs) => {
+    defB('math/factorial', '(math/factorial n) -> exact int n! for n in 0..20 (errors on <0 or overflow)', (xs) => {
       const n = reqT('math/factorial', xs[0], 'int').v;
-      if (n < 0n || n > 20n) throw new ShimuError('math/factorial: n must be 0..20');
+      if (n < 0n) throw new ShimuError('math/factorial: negative input');
+      if (n > 20n) throw new ShimuError('math/factorial: integer overflow (max 20)');
       let r = 1n;
       for (let i = 2n; i <= n; i++) r *= i;
       return mkInt(r);
     });
-    defB('math/comb', '(math/comb n k) -> int', (xs) => {
+    defB('math/comb', '(math/comb n k) -> exact binomial coefficient C(n, k) for n >= 0 (0 if k<0 or k>n; errors on overflow)', (xs) => {
       const n = reqT('math/comb', xs[0], 'int').v, k0 = reqT('math/comb', xs[1], 'int').v;
-      if (n < 0n || k0 < 0n) throw new ShimuError('math/comb: negative argument');
-      if (k0 > n) return mkInt(0n);
+      if (n < 0n) throw new ShimuError('math/comb: n must be >= 0');
+      if (k0 < 0n || k0 > n) return mkInt(0n);
       const k = k0 > n - k0 ? n - k0 : k0;
       let r = 1n;
-      for (let i = 1n; i <= k; i++) r = (r * (n - k + i)) / i;
+      for (let i = 1n; i <= k; i++) {
+        r = (r * (n - k + i)) / i;
+        if (r > I64_MAX) throw new ShimuError('math/comb: integer overflow');
+      }
       return mkInt(r);
     });
-    defB('math/perm', '(math/perm n k) -> int', (xs) => {
+    defB('math/perm', '(math/perm n k) -> exact k-permutations P(n, k) for n >= 0 (0 if k<0 or k>n; errors on overflow)', (xs) => {
       const n = reqT('math/perm', xs[0], 'int').v, k = reqT('math/perm', xs[1], 'int').v;
-      if (n < 0n || k < 0n) throw new ShimuError('math/perm: negative argument');
-      if (k > n) return mkInt(0n);
+      if (n < 0n) throw new ShimuError('math/perm: n must be >= 0');
+      if (k < 0n || k > n) return mkInt(0n);
       let r = 1n;
-      for (let i = 0n; i < k; i++) r *= (n - i);
+      for (let i = 0n; i < k; i++) {
+        r *= (n - i);
+        if (r > I64_MAX) throw new ShimuError('math/perm: integer overflow');
+      }
       return mkInt(r);
     });
-    defB('math/stats', '(math/stats xs) -> {count,sum,min,max,mean,median}', (xs) => {
-      const a = reqT('math/stats', xs[0], 'list').v;
-      if (a.length === 0) throw new ShimuError('math/stats: empty list');
-      const nums = a.map((x) => reqT('math/stats', x, 'int').v);
-      let sum = 0n, mn = nums[0], mx = nums[0];
-      for (const v of nums) { sum += v; if (v < mn) mn = v; if (v > mx) mx = v; }
-      const sorted = [...nums].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
-      const mid = sorted.length >> 1;
-      const median = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2n;
+    defB('math/stats', '(math/stats xs) -> {count,sum,min,max,mean,median} (all ints) for non-empty int list', (xs) => {
+      const list = reqT('math/stats', xs[0], 'list').v, n = list.length;
+      if (n === 0) throw new ShimuError('math/stats: list must not be empty');
+      const nums = [];
+      let sum = 0n;
+      for (const x of list) {
+        nums.push(reqT('math/stats', x, 'int').v);
+        sum += x.v;
+        if (sum > I64_MAX || sum < I64_MIN) throw new ShimuError('math/stats: integer overflow');
+      }
+      nums.sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
+      const mid = n >> 1;
+      const median = n % 2 === 1 ? nums[mid] : nums[mid - 1] + (nums[mid] - nums[mid - 1]) / 2n;
       return mkMap([
-        ['count', mkInt(nums.length)], ['sum', mkInt(sum)],
-        ['min', mkInt(mn)], ['max', mkInt(mx)],
-        ['mean', mkInt(sum / BigInt(nums.length))], ['median', mkInt(median)]
+        ['count', mkInt(n)], ['sum', mkInt(sum)], ['min', mkInt(nums[0])], ['max', mkInt(nums[n - 1])],
+        ['mean', mkInt(sum / BigInt(n))], ['median', mkInt(median)]
       ]);
     });
-    defB('int/format', '(int/format n radix) -> str', (xs) => {
-      const n = reqT('int/format', xs[0], 'int').v, r = gi('int/format', xs[1]);
-      if (r < 2 || r > 36) throw new ShimuError('int/format: radix must be 2..36');
+    defB('int/format', '(int/format n radix) -> lowercase base-radix str (radix 2..36)', (xs) => {
+      const n = reqT('int/format', xs[0], 'int').v, r = gi('int/format radix', xs[1]);
+      if (r < 2 || r > 36) throw new ShimuError('int/format: radix must be between 2 and 36');
       return mkStr(n.toString(r));
     });
-    defB('bit/ushr', '(bit/ushr a n) -> int', (xs) => {
+    defB('bit/ushr', '(bit/ushr a n) -> int (logical unsigned shift right, n in 0..63)', (xs) => {
       const a = BigInt.asUintN(64, reqT('bit/ushr', xs[0], 'int').v);
       const n = reqT('bit/ushr', xs[1], 'int').v;
-      if (n < 0n || n > 63n) throw new ShimuError('bit/ushr: shift out of range 0..63');
+      if (n < 0n || n > 63n) throw new ShimuError('bit/ushr: shift count out of range (0..63)');
       return mkInt(a >> n);
     });
-    defB('bit/popcount', '(bit/popcount n) -> int', (xs) => {
+    defB('bit/popcount', "(bit/popcount n) -> int (count of 1-bits in 64-bit two's-complement n, 0..64)", (xs) => {
       let u = BigInt.asUintN(64, reqT('bit/popcount', xs[0], 'int').v), c = 0n;
       while (u !== 0n) { u &= (u - 1n); c++; }
       return mkInt(c);
     });
-    defB('bit/clz', '(bit/clz n) -> int', (xs) => {
+    defB('bit/clz', '(bit/clz n) -> int (count of leading 0-bits in 64-bit unsigned n, 0..64)', (xs) => {
       let u = BigInt.asUintN(64, reqT('bit/clz', xs[0], 'int').v);
       if (u === 0n) return mkInt(64);
       let c = 0;
       for (let bit = 63n; bit >= 0n; bit--) { if ((u >> bit) & 1n) break; c++; }
       return mkInt(c);
     });
-    defB('bit/ctz', '(bit/ctz n) -> int', (xs) => {
+    defB('bit/ctz', '(bit/ctz n) -> int (count of trailing 0-bits in 64-bit unsigned n, 0..64)', (xs) => {
       let u = BigInt.asUintN(64, reqT('bit/ctz', xs[0], 'int').v);
       if (u === 0n) return mkInt(64);
       let c = 0;
@@ -136876,125 +137154,89 @@ SHIMU_WIN_PS1_END
     });
 
     // Path, Glob, JSON, UTF-8 & Bytes Parity
-    function pathNormStr(p) {
-      if (!p) return '.';
-      const abs = p.startsWith('/');
-      const parts = p.split('/');
-      const stk = [];
-      for (const seg of parts) {
-        if (!seg || seg === '.') continue;
-        if (seg === '..') {
-          if (stk.length > 0 && stk[stk.length - 1] !== '..') stk.pop();
-          else if (!abs) stk.push('..');
-        } else {
-          stk.push(seg);
-        }
-      }
-      const res = (abs ? '/' : '') + stk.join('/');
-      return res || (abs ? '/' : '.');
-    }
-    defB('path/norm', '(path/norm p) -> str', (xs) => mkStr(pathNormStr(reqT('path/norm', xs[0], 'str').v)));
+    defB('path/norm', '(path/norm p) -> str (lexical path normalization)', (xs) => mkRawStr(pathNorm(rawOf('path/norm', xs[0]))));
     defB('path/join', '(path/join parts...) -> str', (xs) => {
       let res = '';
       for (const x of xs) {
-        const s = reqT('path/join', x, 'str').v;
-        if (!s) continue;
-        if (s.startsWith('/')) res = s;
-        else res = res ? (res.endsWith('/') ? res + s : res + '/' + s) : s;
+        const part = rawOf('path/join', x);
+        if (part === '') continue;
+        res = res === '' || part[0] === '/' ? part : res.replace(/\/+$/, '') + '/' + part;
       }
-      return mkStr(res);
+      return mkRawStr(res);
     });
     defB('path/dirname', '(path/dirname p) -> str', (xs) => {
-      let p = reqT('path/dirname', xs[0], 'str').v.replace(/\/+$/, '');
-      if (!p) return mkStr(reqT('path/dirname', xs[0], 'str').v.startsWith('/') ? '/' : '.');
-      const i = p.lastIndexOf('/');
-      if (i < 0) return mkStr('.');
-      return mkStr(i === 0 ? '/' : p.slice(0, i));
+      const p = rawOf('path/dirname', xs[0]).replace(/(?!^)\/+$/, ''), slash = p.lastIndexOf('/');
+      return mkRawStr(slash < 0 ? '.' : slash === 0 ? '/' : p.slice(0, slash));
     });
     defB('path/basename', '(path/basename p) -> str', (xs) => {
-      let p = reqT('path/basename', xs[0], 'str').v.replace(/\/+$/, '');
-      if (!p) return mkStr(reqT('path/basename', xs[0], 'str').v.startsWith('/') ? '/' : '');
-      const i = p.lastIndexOf('/');
-      return mkStr(i < 0 ? p : p.slice(i + 1));
+      const p = rawOf('path/basename', xs[0]).replace(/(?!^)\/+$/, '');
+      return mkRawStr(p === '/' ? p : p.slice(p.lastIndexOf('/') + 1));
     });
-    defB('path/ext', '(path/ext p) -> str', (xs) => {
-      let b = reqT('path/ext', xs[0], 'str').v.replace(/\/+$/, '');
-      const si = b.lastIndexOf('/'); if (si >= 0) b = b.slice(si + 1);
-      const di = b.lastIndexOf('.');
-      return mkStr(di <= 0 ? '' : b.slice(di));
-    });
-    defB('path/stem', '(path/stem p) -> str', (xs) => {
-      let b = reqT('path/stem', xs[0], 'str').v.replace(/\/+$/, '');
-      const si = b.lastIndexOf('/'); if (si >= 0) b = b.slice(si + 1);
-      const di = b.lastIndexOf('.');
-      return mkStr(di <= 0 ? b : b.slice(0, di));
-    });
-    defB('path/rel', '(path/rel base target) -> str', (xs) => {
-      const b = pathNormStr(reqT('path/rel', xs[0], 'str').v);
-      const t = pathNormStr(reqT('path/rel', xs[1], 'str').v);
-      if (b.startsWith('/') !== t.startsWith('/')) throw new ShimuError('path/rel: cannot mix absolute and relative paths');
-      const bs = b === '/' || b === '.' ? [] : b.replace(/^\//, '').split('/');
-      const ts = t === '/' || t === '.' ? [] : t.replace(/^\//, '').split('/');
-      let i = 0;
-      while (i < bs.length && i < ts.length && bs[i] === ts[i]) i++;
-      for (let j = i; j < bs.length; j++) if (bs[j] === '..') throw new ShimuError("path/rel: cannot ascend past '..'");
-      const out = [];
-      for (let j = i; j < bs.length; j++) out.push('..');
-      for (let j = i; j < ts.length; j++) out.push(ts[j]);
-      return mkStr(out.length === 0 ? '.' : out.join('/'));
-    });
-    function globMatchStr(pat, txt) {
-      let pi = 0, ti = 0, starP = -1, starT = 0;
-      while (ti < txt.length) {
-        if (pi < pat.length && pat[pi] === '\\' && pi + 1 < pat.length) {
-          if (txt[ti] === pat[pi + 1]) { pi += 2; ti++; continue; }
-        } else if (pi < pat.length && pat[pi] === '?') {
-          pi++; ti++; continue;
-        } else if (pi < pat.length && pat[pi] === '*') {
-          starP = pi++; starT = ti; continue;
-        } else if (pi < pat.length && pat[pi] === '[') {
-          let j = pi + 1, neg = false, matched = false;
-          if (j < pat.length && (pat[j] === '!' || pat[j] === '^')) { neg = true; j++; }
-          const ch = txt[ti];
-          while (j < pat.length && pat[j] !== ']') {
-            if (j + 2 < pat.length && pat[j + 1] === '-' && pat[j + 2] !== ']') {
-              if (ch >= pat[j] && ch <= pat[j + 2]) matched = true;
-              j += 3;
-            } else {
-              if (ch === pat[j]) matched = true;
-              j++;
-            }
-          }
-          if (j < pat.length && pat[j] === ']') {
-            if (neg ? !matched : matched) { pi = j + 1; ti++; continue; }
-          } else if (txt[ti] === '[') { pi++; ti++; continue; }
-        } else if (pi < pat.length && pat[pi] === txt[ti]) {
-          pi++; ti++; continue;
-        }
-        if (starP >= 0) { pi = starP + 1; ti = ++starT; continue; }
-        return false;
-      }
-      while (pi < pat.length && pat[pi] === '*') pi++;
-      return pi === pat.length;
+    // The last name in a path, and the position of its extension
+    function pathNameExt(who, v) {
+      const name = rawOf(who, v).replace(/\/+$/, '').replace(/^.*\//s, ''), dot = name.lastIndexOf('.');
+      return [name, dot <= 0 || name === '..' ? name.length : dot];
     }
-    defB('glob/match?', '(glob/match? pat text) -> bool', (xs) => mkBool(globMatchStr(reqT('glob/match?', xs[0], 'str').v, reqT('glob/match?', xs[1], 'str').v)));
-    defB('glob/filter', '(glob/filter pat xs) -> list', (xs) => {
-      const pat = reqT('glob/filter', xs[0], 'str').v;
-      return mkList(reqT('glob/filter', xs[1], 'list').v.filter((x) => globMatchStr(pat, reqT('glob/filter', x, 'str').v)));
+    defB('path/ext', '(path/ext p) -> str (extension with leading dot or empty)', (xs) => { const [name, dot] = pathNameExt('path/ext', xs[0]); return mkRawStr(name.slice(dot)); });
+    defB('path/stem', '(path/stem p) -> str (basename without extension)', (xs) => { const [name, dot] = pathNameExt('path/stem', xs[0]); return mkRawStr(name.slice(0, dot)); });
+    defB('path/rel', "(path/rel base target) -> lexical relative path (errors if abs/rel mixed or ascending past '..')", (xs) => {
+      const [base, target] = [rawOf('path/rel', xs[0]), rawOf('path/rel', xs[1])].map(pathNorm);
+      const root = (p) => (/^[A-Za-z]:\//.test(p) ? p[0].toUpperCase() : p[0] === '/' ? '/' : '');
+      if ((root(base) === '') !== (root(target) === '')) throw new ShimuError('path/rel: cannot mix absolute and relative paths');
+      if (root(base) !== root(target)) throw new ShimuError('path/rel: cannot compute relative path across different roots');
+      const segments = (p) => (p === '.' ? '' : p.replace(/^([A-Za-z]:)?\//, '')).split('/').filter((x) => x !== '');
+      const from = segments(base), to = segments(target);
+      let same = 0;
+      while (same < from.length && same < to.length && from[same] === to[same]) same++;
+      if (from[same] === '..') throw new ShimuError("path/rel: cannot compute relative path from parent '..'");
+      return mkRawStr([...from.slice(same).map(() => '..'), ...to.slice(same)].join('/') || '.');
     });
-    defB('json/valid?', '(json/valid? s) -> bool', (xs) => {
-      try {
-        const s = requireValidUtf8('json/valid?', reqT('json/valid?', xs[0], 'str'));
-        validateJsonStrings(s);
-        JSON.parse(s);
-        return TRUE;
-      } catch (_) { return FALSE; }
+    // The end of the set `[...]` that starts at `at`, and if `c` is in that set. The end is -1 if the set does not close.
+    function globSet(pat, at, c) {
+      const not = pat[at + 1] === '!' || pat[at + 1] === '^', start = at + (not ? 2 : 1);
+      let hit = false;
+      for (let q = start; q < pat.length;) {
+        if (pat[q] === ']' && q > start) return [q + 1, hit !== not];
+        const lo = pat[q++], isRange = pat[q] === '-' && q + 1 < pat.length && pat[q + 1] !== ']';
+        const hi = isRange ? pat[q + 1] : lo;
+        if (isRange) q += 2;
+        if (c >= lo && c <= hi) hit = true;
+      }
+      return [-1, false];
+    }
+    // Compares raw texts, thus `?` is one byte
+    function globMatch(pat, text) {
+      let p = 0, t = 0, starP = -1, starT = 0;
+      while (t < text.length) {
+        const c = pat[p];
+        let next = -1;
+        if (c === '*') { starP = ++p; starT = t; continue; }
+        if (c === '?') next = p + 1;
+        else if (c === '\\' && p + 1 < pat.length) next = pat[p + 1] === text[t] ? p + 2 : -1;
+        else if (c === '[') {
+          const [end, hit] = globSet(pat, p, text[t]);
+          next = end < 0 ? (text[t] === '[' ? p + 1 : -1) : hit ? end : -1;
+        } else if (c === text[t]) next = p + 1;
+        if (next >= 0) { p = next; t++; } else if (starP >= 0) { p = starP; t = ++starT; } else return false;
+      }
+      while (pat[p] === '*') p++;
+      return p === pat.length;
+    }
+    defB('glob/match?', '(glob/match? pat text) -> bool (* ? [...] \\)', (xs) => mkBool(globMatch(rawOf('glob/match?', xs[0]), rawOf('glob/match?', xs[1]))));
+    defB('glob/filter', '(glob/filter pat xs) -> list of strings in xs matching glob pat (* ? [...] \\)', (xs) => {
+      const pat = rawOf('glob/filter', xs[0]);
+      return mkListOwn(reqT('glob/filter', xs[1], 'list').v.filter((x) => globMatch(pat, rawOf('glob/filter', x))));
     });
-    defB('json/ptr', '(json/ptr val ptr [default]) -> val', (xs) => {
+    defB('json/valid?', '(json/valid? json-str) -> bool (true iff json-str parses as valid JSON)', (xs) => {
+      const raw = rawOf('json/valid?', xs[0]);
+      try { parseJson(raw); return TRUE; } catch (_) { return FALSE; }
+    });
+    defB('json/ptr', '(json/ptr val ptr [default]) -> val (RFC 6901 JSON Pointer)', (xs) => {
       const ptr = reqT('json/ptr', xs[1], 'str').v;
       const defv = xs.length >= 3 ? xs[2] : NIL;
       if (ptr === '') return xs[0];
-      if (!ptr.startsWith('/')) throw new ShimuError('json/ptr: pointer must start with /');
+      if (!ptr.startsWith('/')) throw new ShimuError("json/ptr: pointer must be empty or start with '/'");
+      if (/~(?![01])/.test(ptr)) throw new ShimuError('json/ptr: invalid escape (expected ~0 or ~1)');
       const segs = ptr.slice(1).split('/').map((s) => s.replace(/~1/g, '/').replace(/~0/g, '~'));
       let cur = xs[0];
       for (const seg of segs) {
@@ -137013,72 +137255,81 @@ SHIMU_WIN_PS1_END
       }
       return cur;
     });
-    function jsonMergePatch(target, patch) {
+    function jsonMergePatch(target, patch, depth = 0) {
+      checkDepth(depth, 'json/merge-patch: ');
       if (patch.t !== 'map') return patch;
       const out = target.t === 'map' ? mkMap(target.v) : mkMap();
       for (const [k, v] of patch.v) {
         if (v.t === 'nil') out.v.delete(k);
-        else out.v.set(k, jsonMergePatch(out.v.has(k) ? out.v.get(k) : mkMap(), v));
+        else out.v.set(k, jsonMergePatch(out.v.has(k) ? out.v.get(k) : mkMap(), v, depth + 1));
       }
       return out;
     }
-    defB('json/merge-patch', '(json/merge-patch target patch) -> val', (xs) => jsonMergePatch(xs[0], xs[1]));
-    defB('utf8/valid?', '(utf8/valid? s) -> bool', (xs) => {
-      const sv = reqT('utf8/valid?', xs[0], 'str');
-      if (!sv.bytes) return TRUE;
-      try { tdStrict.decode(sv.bytes); return TRUE; } catch (_) { return FALSE; }
+    defB('json/merge-patch', '(json/merge-patch target patch) -> RFC 7396 merged value', (xs) => jsonMergePatch(xs[0], xs[1]));
+    defB('utf8/valid?', '(utf8/valid? str-or-bytes) -> bool (strict RFC 3629 UTF-8 validation; rejects overlongs, surrogates U+D800..U+DFFF, >U+10FFFF; byte 0 U+0000 is valid in byte-list inputs)', (xs) => {
+      const v = xs[0];
+      if (v.t !== 'str' && v.t !== 'list') throw new ShimuError('utf8/valid?: expected str or byte list');
+      if (v.t === 'str' && !v.bytes) return TRUE;
+      const b = v.t === 'str' ? v.bytes : valListToU8('utf8/valid?', v);
+      try { tdStrict.decode(b); return TRUE; } catch (_) { return FALSE; }
     });
-    defB('utf8/len', '(utf8/len s) -> int', (xs) => mkInt(Array.from(requireValidUtf8('utf8/len', reqT('utf8/len', xs[0], 'str'))).length));
-    defB('utf8/chars', '(utf8/chars s) -> list', (xs) => mkList(Array.from(requireValidUtf8('utf8/chars', reqT('utf8/chars', xs[0], 'str'))).map(mkStr)));
-    defB('utf8/codepoints', '(utf8/codepoints s) -> list', (xs) => mkList(Array.from(requireValidUtf8('utf8/codepoints', reqT('utf8/codepoints', xs[0], 'str'))).map((c) => mkInt(c.codePointAt(0)))));
-    defB('utf8/from-codepoints', '(utf8/from-codepoints xs) -> str', (xs) => {
+    defB('utf8/len', '(utf8/len str) -> int Unicode scalar value count (errors on invalid UTF-8)', (xs) => mkInt(Array.from(requireValidUtf8('utf8/len', reqT('utf8/len', xs[0], 'str'))).length));
+    defB('utf8/chars', '(utf8/chars str) -> list of 1-codepoint UTF-8 strings (errors on invalid UTF-8)', (xs) => mkList(Array.from(requireValidUtf8('utf8/chars', reqT('utf8/chars', xs[0], 'str'))).map(mkStr)));
+    defB('utf8/codepoints', '(utf8/codepoints str) -> list of Unicode scalar value ints (errors on invalid UTF-8)', (xs) => mkList(Array.from(requireValidUtf8('utf8/codepoints', reqT('utf8/codepoints', xs[0], 'str'))).map((c) => mkInt(c.codePointAt(0)))));
+    defB('utf8/from-codepoints', '(utf8/from-codepoints int-list) -> UTF-8 str (encodes scalar values 1..0x10FFFF; rejects NUL 0, surrogates, >0x10FFFF)', (xs) => {
       const arr = reqT('utf8/from-codepoints', xs[0], 'list').v;
       let s = '';
       for (const item of arr) {
-        const cp = Number(reqT('utf8/from-codepoints', item, 'int').v);
-        if (!Number.isInteger(cp) || cp < 1 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
-          throw new ShimuError('utf8/from-codepoints: invalid scalar value ' + cp);
+        if (item.t !== 'int') throw new ShimuError('utf8/from-codepoints: expected int codepoints');
+        const cp = Number(item.v);
+        if (cp === 0) throw new ShimuError('utf8/from-codepoints: NUL codepoint U+0000 not allowed in strings');
+        if (cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+          throw new ShimuError('utf8/from-codepoints: invalid Unicode scalar value ' + item.v);
         }
         s += String.fromCodePoint(cp);
       }
       return mkStr(s);
     });
-    defB('utf8/slice', '(utf8/slice s start [end]) -> str', (xs) => {
-      const cs = Array.from(requireValidUtf8('utf8/slice', reqT('utf8/slice', xs[0], 'str')));
+    defB('utf8/slice', '(utf8/slice str start [end]) -> codepoint-indexed UTF-8 slice (supports negative indices clamped to bounds; errors on invalid UTF-8)', (xs) => {
+      reqT('utf8/slice', xs[0], 'str');
       let s = Number(reqT('utf8/slice', xs[1], 'int').v);
-      let e = xs.length >= 3 ? Number(reqT('utf8/slice', xs[2], 'int').v) : cs.length;
+      let e = xs.length >= 3 ? Number(reqT('utf8/slice', xs[2], 'int').v) : Infinity;
+      const cs = Array.from(requireValidUtf8('utf8/slice', xs[0]));
       if (s < 0) s = Math.max(0, cs.length + s);
       if (e < 0) e = Math.max(0, cs.length + e);
       return mkStr(cs.slice(Math.max(0, s), Math.min(cs.length, e)).join(''));
     });
-    defB('bytes/xor', '(bytes/xor data key) -> bytes', (xs) => {
-      const d = valToU8('bytes/xor', xs[0]), k = valToU8('bytes/xor', xs[1]);
-      if (k.length === 0) throw new ShimuError('bytes/xor: key must be non-empty');
+    defB('bytes/xor', '(bytes/xor data key) -> byte list XORing data with repeating non-empty key (0..255)', (xs) => {
+      reqT('bytes/xor', xs[0], 'list');
+      if (reqT('bytes/xor', xs[1], 'list').v.length === 0) throw new ShimuError('bytes/xor: key must not be empty');
+      const k = valListToU8('bytes/xor', xs[1]), d = valListToU8('bytes/xor', xs[0]);
       const out = new Uint8Array(d.length);
       for (let i = 0; i < d.length; i++) out[i] = d[i] ^ k[i % k.length];
       return u8ToVal(out);
     });
-    defB('bytes/index-of', '(bytes/index-of data needle [start]) -> int', (xs) => {
-      const a = valToU8('bytes/index-of', xs[0]), b = valToU8('bytes/index-of', xs[1]);
+    defB('bytes/index-of', '(bytes/index-of data needle [start]) -> 0-based byte index or -1 (0..255, NUL-safe; start<0 -> 0)', (xs) => {
+      for (let i = 0; i < 2; i++) reqT('bytes/index-of', xs[i], 'list');
+      if (xs.length > 2) reqT('bytes/index-of', xs[2], 'int');
+      const [a, b] = byteLists('bytes/index-of', xs.slice(0, 2));
       let start = xs.length >= 3 ? Number(reqT('bytes/index-of', xs[2], 'int').v) : 0;
       if (start < 0) start = 0;
       if (start > a.length) return mkInt(-1);
       return mkInt(bytesIndexOf(a, b, start));
     });
-    defB('bytes/starts-with?', '(bytes/starts-with? data pfx) -> bool', (xs) => {
-      const a = valToU8('bytes/starts-with?', xs[0]), b = valToU8('bytes/starts-with?', xs[1]);
+    defB('bytes/starts-with?', '(bytes/starts-with? data pfx) -> bool (0..255, NUL-safe)', (xs) => {
+      const [a, b] = byteLists('bytes/starts-with?', xs.slice(0, 2));
       if (b.length > a.length) return FALSE;
       for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) return FALSE;
       return TRUE;
     });
-    defB('bytes/ends-with?', '(bytes/ends-with? data suf) -> bool', (xs) => {
-      const a = valToU8('bytes/ends-with?', xs[0]), b = valToU8('bytes/ends-with?', xs[1]);
+    defB('bytes/ends-with?', '(bytes/ends-with? data sfx) -> bool (0..255, NUL-safe)', (xs) => {
+      const [a, b] = byteLists('bytes/ends-with?', xs.slice(0, 2));
       if (b.length > a.length) return FALSE;
       const off = a.length - b.length;
       for (let i = 0; i < b.length; i++) if (a[off + i] !== b[i]) return FALSE;
       return TRUE;
     });
-    defB('bytes/pack-be', '(bytes/pack-be n width) -> bytes', (xs) => {
+    defB('bytes/pack-be', "(bytes/pack-be n width) -> big-endian list of width (1..8) low two's-complement bytes 0..255", (xs) => {
       const n = BigInt.asUintN(64, reqT('bytes/pack-be', xs[0], 'int').v);
       const w = gi('bytes/pack-be', xs[1]);
       if (w < 1 || w > 8) throw new ShimuError('bytes/pack-be: width must be 1..8');
@@ -137086,7 +137337,7 @@ SHIMU_WIN_PS1_END
       for (let i = 0; i < w; i++) out[w - 1 - i] = Number((n >> BigInt(i * 8)) & 0xffn);
       return u8ToVal(out);
     });
-    defB('bytes/pack-le', '(bytes/pack-le n width) -> bytes', (xs) => {
+    defB('bytes/pack-le', "(bytes/pack-le n width) -> little-endian list of width (1..8) low two's-complement bytes 0..255", (xs) => {
       const n = BigInt.asUintN(64, reqT('bytes/pack-le', xs[0], 'int').v);
       const w = gi('bytes/pack-le', xs[1]);
       if (w < 1 || w > 8) throw new ShimuError('bytes/pack-le: width must be 1..8');
@@ -137094,15 +137345,15 @@ SHIMU_WIN_PS1_END
       for (let i = 0; i < w; i++) out[i] = Number((n >> BigInt(i * 8)) & 0xffn);
       return u8ToVal(out);
     });
-    defB('bytes/unpack-be', '(bytes/unpack-be bytes) -> int', (xs) => {
-      const b = valToU8('bytes/unpack-be', xs[0]);
+    defB('bytes/unpack-be', '(bytes/unpack-be bytes) -> int unpacked big-endian from 1..8 bytes (1..7B unsigned, 8B signed)', (xs) => {
+      const b = valListToU8('bytes/unpack-be', xs[0]);
       if (b.length < 1 || b.length > 8) throw new ShimuError('bytes/unpack-be: expected 1..8 bytes');
       let v = 0n;
       for (let i = 0; i < b.length; i++) v = (v << 8n) | BigInt(b[i]);
       return mkInt(v);
     });
-    defB('bytes/unpack-le', '(bytes/unpack-le bytes) -> int', (xs) => {
-      const b = valToU8('bytes/unpack-le', xs[0]);
+    defB('bytes/unpack-le', '(bytes/unpack-le bytes) -> int unpacked little-endian from 1..8 bytes (1..7B unsigned, 8B signed)', (xs) => {
+      const b = valListToU8('bytes/unpack-le', xs[0]);
       if (b.length < 1 || b.length > 8) throw new ShimuError('bytes/unpack-le: expected 1..8 bytes');
       let v = 0n;
       for (let i = b.length - 1; i >= 0; i--) v = (v << 8n) | BigInt(b[i]);
@@ -137111,21 +137362,27 @@ SHIMU_WIN_PS1_END
 
     // Sys Core Introspection Parity
     defB('sys/version', '(sys/version) -> str', () => mkStr(SHIMU_VERSION));
-    defB('sys/time', '(sys/time) -> int', () => mkInt(Math.floor(Date.now() / 1000)));
-    defB('sys/time-ms', '(sys/time-ms) -> int', () => mkInt(Date.now()));
+    defB('sys/time', '(sys/time) -> int (unix epoch seconds)', () => mkInt(Math.floor(Date.now() / 1000)));
+    defB('sys/time-ms', '(sys/time-ms) -> int (UTC unix epoch milliseconds)', () => mkInt(Date.now()));
     defB('sys/cwd', '(sys/cwd) -> str', () => mkStr('/'));
     defB('sys/cap?', '(sys/cap? name) -> bool', (xs) => mkBool(hasCap(reqT('sys/cap?', xs[0], 'str').v)));
+    function hasCap(name) {
+      const caps = callFn(rootEnv.map.get('sys/caps'), [], rootEnv).v, k = strToRawKey(name);
+      return caps.has(k) && !['denied', 'none'].includes(caps.get(k).v);
+    }
     defB('sys/api', '(sys/api) -> map', () => {
       const fns = mkMap();
       for (const [k, v] of sigs) fns.v.set(strToRawKey(k), mkStr(v));
       return mkMap([['version', mkStr(SHIMU_VERSION)], ['runtime', mkStr('js')], ['functions', fns]]);
     });
+    const capList = (set) => (set && set.size ? mkStr([...set].join(',')) : NIL);
     defB('sys/spec', '(sys/spec) -> map', () => {
       const fns = mkMap();
       for (const [k, v] of sigs) fns.v.set(strToRawKey(k), mkStr(v));
       return mkMap([
         ['name', mkStr('shimu')], ['version', mkStr(SHIMU_VERSION)],
-        ['runtime', mkStr('js')], ['os', mkStr('browser')], ['functions', fns]
+        ['runtime', mkStr('js')], ['os', mkStr('browser')], ['functions', fns],
+        ['sandbox', mkMap([['allow', capList(allowSet)], ['deny', capList(denySet)]])]
       ]);
     });
 
@@ -137145,7 +137402,7 @@ SHIMU_WIN_PS1_END
       while (pi < params.length) {
         const pname = params[pi++];
         if (pname === '&') {
-          if (pi >= params.length) throw new ShimuError('fn: missing rest param after &');
+          if (pi >= params.length) throw new ShimuError('fn: missing rest parameter name after &');
           frame.map.set(params[pi++], mkList(argList.slice(ai)));
           ai = argList.length;
           break;
@@ -137159,138 +137416,219 @@ SHIMU_WIN_PS1_END
       }
       if (strictArity && ai < argList.length) throw new ShimuError(`${who}: too many arguments (got ${argList.length})`);
     }
+    function reqCallDepth() { if (callDepth >= 150) throw new ShimuError('recursion depth exceeded (limit: 150)'); }
+
+    function reqEvalDepth() { if (evalDepth >= 650 || evalDepth + callbackDepth >= 940) throw new ShimuError('eval nesting depth exceeded (limit: 650)'); }
+
+    // A builtin such as `list/map` calls its function with this
     function callFn(fn, evalArgs, env) {
-      if (fn.t === 'builtin') return fn.fn(evalArgs, env);
-      if (fn.t === 'fn') {
-        let curArgs = evalArgs;
-        let who = 'fn', strict = false;
-        while (true) {
-          const frame = makeEnv(fn.env);
-          bindFnParams(frame, fn.params, curArgs, who, strict);
-          let res = NIL;
-          try {
-            for (const form of fn.body) res = evalNode(form, frame);
-            return res;
-          } catch (err) {
-            if (err instanceof CtrlSignal) {
-              if (err.kind === 'return') return err.val;
-              if (err.kind === 'recur') { curArgs = err.val; who = 'recur'; strict = true; continue; }
-              throw strayCtrlErr(err);
-            }
-            throw err;
-          }
-        }
-      }
-      throw new ShimuError('not callable: ' + valToStr(fn, true));
+      evalDepth++; callbackDepth += 2;
+      try { return callDirect(fn, evalArgs, env); } finally { evalDepth--; callbackDepth -= 2; }
     }
 
-    function evalQuasiquote(node, env) {
-      if (node.t !== 'list') return node;
-      if (node.v.length === 2 && node.v[0].t === 'sym' && node.v[0].v === 'unquote') {
-        return evalNode(node.v[1], env);
+    function callDirect(fn, evalArgs, env) {
+      if (fn.t === 'builtin') {
+        const ar = fn.arity, n = evalArgs.length;
+        if (ar !== null) {
+          if (n < ar[0]) throw new ShimuError(`${fn.name}: expected at least ${ar[0]} args, got ${n}`);
+          if (ar[1] >= 0 && n > ar[1]) throw new ShimuError(`${fn.name}: expected at most ${ar[1]} args, got ${n}`);
+        }
+        if (fn.walks !== null) {
+          reqFn(fn.name, evalArgs[0]);
+          // `push`, `list/set` and `assoc` change the storage of a value in place, and the callback can use them on the same value
+          evalArgs = evalArgs.slice();
+          for (const i of fn.walks) if (evalArgs[i]) evalArgs[i] = copyContainer(evalArgs[i]);
+        }
+        return fn.fn(evalArgs, env);
+      }
+      if (fn.t === 'fn') {
+        reqCallDepth();
+        callDepth++; evalDepth++;
+        try {
+          let curArgs = evalArgs;
+          let who = 'fn';
+          while (true) {
+            const frame = makeEnv(fn.env);
+            bindFnParams(frame, fn.params, curArgs, who, true);
+            let res = NIL;
+            try {
+              for (const form of fn.body) res = evalNode(form, frame);
+              return res;
+            } catch (err) {
+              if (err instanceof CtrlSignal) {
+                if (err.kind === 'return') return err.val;
+                if (err.kind === 'recur') { curArgs = err.val; who = 'recur'; continue; }
+                throw strayCtrlErr(err);
+              }
+              throw err;
+            }
+          }
+        } finally { callDepth--; evalDepth--; }
+      }
+      throw new ShimuError('attempt to call non-function value');
+    }
+
+    // `level` is the number of `quasiquote` forms around this form
+    function evalQuasiquote(form, env, level = 1, depth = 0) {
+      checkDepth(depth, 'quasiquote: ', 0);
+      if (form.t !== 'list' || form.v.length === 0) return form;
+      const items = form.v, head = items[0].t === 'sym' ? items[0].v : '';
+      const reqOneArg = (list) => { if (list.length !== 2) throw new ShimuError(`${list[0].v}: expected 1 arg`); };
+      const inner = (newLevel) => {
+        evalDepth++;
+        try { return mkListOwn([items[0], evalQuasiquote(items[1], env, newLevel, depth + 1)]); } finally { evalDepth--; }
+      };
+      if (head === 'unquote') {
+        reqOneArg(items);
+        return level === 1 ? evalNode(items[1], env) : inner(level - 1);
+      }
+      if (head === 'quasiquote') {
+        reqOneArg(items);
+        return inner(level + 1);
+      }
+      if (head === 'unquote-splicing') {
+        if (level === 1) throw new ShimuError('unquote-splicing: only valid inside quasiquoted list');
+        reqOneArg(items);
+        return inner(level - 1);
       }
       const out = [];
-      for (const el of node.v) {
-        if (el.t === 'list' && el.v.length === 2 && el.v[0].t === 'sym' && el.v[0].v === 'unquote-splicing') {
-          const spliced = reqT('unquote-splicing', evalNode(el.v[1], env), 'list').v;
-          out.push(...spliced);
-        } else {
-          out.push(evalQuasiquote(el, env));
+      evalDepth++;
+      try {
+        for (const el of items) {
+          if (level === 1 && el.t === 'list' && el.v.length > 0 && el.v[0].t === 'sym' && el.v[0].v === 'unquote-splicing') {
+            reqOneArg(el.v);
+            for (const x of reqT('unquote-splicing', evalNode(el.v[1], env), 'list').v) out.push(x);
+          } else out.push(evalQuasiquote(el, env, level, depth + 1));
         }
-      }
-      return mkList(out);
+      } finally { evalDepth--; }
+      return mkListOwn(out);
     }
 
-    let evalDepth = 0;
+    function evalForms(forms, from, env) {
+      let res = NIL;
+      for (let k = from; k < forms.length; k++) res = evalNode(forms[k], env);
+      return res;
+    }
+    // Stops with `text` if the form does not have the correct shape
+    function reqForm(ok, text) { if (!ok) throw new ShimuError(text); }
+    const isPair = (v) => v.t === 'list' && v.v.length === 2 && v.v[0].t === 'sym';
+    function reqParams(who, list) { return list.v.map((p) => reqT(who + ' param', p, 'sym').v); }
+    // The binding of `if-let` and `when-let`. The result is the new scope, or null if the value is false or nil.
+    function evalLetTest(who, bind, env) {
+      reqT(who, bind, 'list');
+      reqForm(bind.v.length === 2, `${who}: binding must be (sym expr)`);
+      const name = reqT(who, bind.v[0], 'sym').v, val = evalNode(bind.v[1], env);
+      if (!isTruthy(val)) return null;
+      const frame = makeEnv(env);
+      frame.map.set(name, val);
+      return frame;
+    }
+    // `->` and `->>` become one form with the steps inside each other, and then that form is evaluated
+    function threadForm(op, forms) {
+      let acc = forms[0];
+      for (const step of forms.slice(1)) {
+        const parts = step.t === 'list' ? step.v : [step];
+        reqForm(parts.length > 0, `${op}: empty step list`);
+        acc = mkListOwn(op === '->' ? [parts[0], acc, ...parts.slice(1)] : [...parts, acc]);
+      }
+      return acc;
+    }
+
     function evalNode(node, env) {
       const nt = node.t;
       if (nt !== 'list' && nt !== 'sym') return node;
       if (nt === 'sym') {
         const v = envGet(env, node.v);
         if (v !== null) return v;
-        const hints = suggestSymbol(env, node.v);
-        throw new ShimuError('unbound symbol: ' + node.v + (hints.length ? ' (did you mean: ' + hints.join(', ') + '?)' : ''));
+        reqEvalDepth();
+        const hints = suggestSymbols(env, node.v);
+        throw bytesError('unbound symbol: ', symToBytes(node), hints.length ? ` (did you mean: ${hints.join(', ')}?)` : '');
       }
-      if (++evalDepth > 1024) { evalDepth--; throw new ShimuError('recursion limit exceeded'); }
+      reqEvalDepth();
+      evalDepth++;
       try {
         if (node.v.length === 0) return node;
         const head = node.v[0];
         const rest = node.v.slice(1);
         if (head.t === 'sym') {
           switch (head.v) {
-            case 'quote': return rest[0] || NIL;
-            case 'quasiquote': return evalQuasiquote(rest[0] || NIL, env);
+            case 'quote':
+              reqForm(rest.length === 1, 'quote: expected 1 arg');
+              return rest[0];
+            case 'quasiquote':
+              reqForm(rest.length === 1, 'quasiquote: expected 1 arg');
+              evalDepth++;
+              try { return evalQuasiquote(rest[0], env); } finally { evalDepth--; }
+            case 'unquote': case 'unquote-splicing':
+              throw new ShimuError(`${head.v}: not inside quasiquote`);
             case 'def': {
-              const name = reqT('def', rest[0], 'sym').v;
-              const val = evalNode(rest[1] || NIL, env);
-              env.map.set(name, val);
+              reqForm(rest.length === 2 && rest[0].t === 'sym', 'def: expected (def sym expr)');
+              const val = evalNode(rest[1], env);
+              env.map.set(rest[0].v, val);
               return val;
             }
             case 'set!': {
-              const name = reqT('set!', rest[0], 'sym').v;
-              const val = evalNode(rest[1] || NIL, env);
-              if (!envSet(env, name, val)) throw new ShimuError('set!: unbound symbol: ' + name);
+              reqForm(rest.length === 2 && rest[0].t === 'sym', 'set!: expected (set! sym expr)');
+              const val = evalNode(rest[1], env);
+              if (!envSet(env, rest[0].v, val)) throw bytesError("set!: unbound symbol '", symToBytes(rest[0]), "'");
               return val;
             }
-            case 'fn': {
-              const params = reqT('fn', rest[0], 'list').v.map((p) => reqT('fn param', p, 'sym').v);
-              return { t: 'fn', name: 'anon', params, body: rest.slice(1), env };
-            }
-            case 'defn': {
-              const name = reqT('defn', rest[0], 'sym').v;
-              const params = reqT('defn', rest[1], 'list').v.map((p) => reqT('defn param', p, 'sym').v);
-              const fn = { t: 'fn', name, params, body: rest.slice(2), env };
-              env.map.set(name, fn);
-              return fn;
-            }
-            case 'defmacro': {
-              const name = reqT('defmacro', rest[0], 'sym').v;
-              const params = reqT('defmacro', rest[1], 'list').v.map((p) => reqT('defmacro param', p, 'sym').v);
-              const m = { t: 'macro', name, params, body: rest.slice(2), env };
-              env.map.set(name, m);
-              return m;
+            case 'fn':
+              reqForm(rest.length >= 2 && rest[0].t === 'list', 'fn: expected (fn (params...) body...)');
+              return { t: 'fn', name: 'anon', params: reqParams('fn', rest[0]), body: rest.slice(1), env };
+            case 'defn': case 'defmacro': {
+              const op = head.v;
+              reqForm(rest.length >= 3 && rest[0].t === 'sym' && rest[1].t === 'list', `${op}: expected (${op} name (params...) body...)`);
+              const def = { t: op === 'defn' ? 'fn' : 'macro', name: rest[0].v, params: reqParams(op, rest[1]), body: rest.slice(2), env };
+              env.map.set(def.name, def);
+              return def;
             }
             case 'let': {
-              const binds = reqT('let', rest[0], 'list').v;
+              reqForm(rest.length >= 1 && rest[0].t === 'list', 'let: expected (let ((k v) ...) body...)');
               const frame = makeEnv(env);
-              for (const pair of binds) {
-                const pv = reqT('let binding', pair, 'list').v;
-                frame.map.set(reqT('let var', pv[0], 'sym').v, evalNode(pv[1] || NIL, frame));
+              for (const pair of rest[0].v) {
+                reqForm(isPair(pair), 'let: binding must be (sym expr)');
+                frame.map.set(pair.v[0].v, evalNode(pair.v[1], frame));
               }
-              let res = NIL;
-              for (let k = 1; k < rest.length; k++) res = evalNode(rest[k], frame);
-              return res;
+              return evalForms(rest, 1, frame);
             }
             case 'if':
-              return isTruthy(evalNode(rest[0], env)) ? evalNode(rest[1] || NIL, env) : (rest[2] ? evalNode(rest[2], env) : NIL);
-            case 'when': {
-              if (!isTruthy(evalNode(rest[0], env))) return NIL;
-              let res = NIL;
-              for (let k = 1; k < rest.length; k++) res = evalNode(rest[k], env);
-              return res;
+              reqForm(rest.length === 2 || rest.length === 3, 'if: expected (if cond then [else])');
+              if (isTruthy(evalNode(rest[0], env))) return evalNode(rest[1], env);
+              return rest.length === 3 ? evalNode(rest[2], env) : NIL;
+            case 'when': case 'unless':
+              reqForm(rest.length >= 1, `${head.v}: expected (${head.v} cond body...)`);
+              return isTruthy(evalNode(rest[0], env)) === (head.v === 'when') ? evalForms(rest, 1, env) : NIL;
+            case 'if-let': {
+              reqForm(rest.length === 2 || rest.length === 3, 'if-let: expected (if-let (sym expr) then [else])');
+              const frame = evalLetTest('if-let', rest[0], env);
+              if (frame !== null) return evalNode(rest[1], frame);
+              return rest.length === 3 ? evalNode(rest[2], env) : NIL;
             }
-            case 'unless': {
-              if (isTruthy(evalNode(rest[0], env))) return NIL;
-              let res = NIL;
-              for (let k = 1; k < rest.length; k++) res = evalNode(rest[k], env);
-              return res;
+            case 'when-let': {
+              reqForm(rest.length >= 1, 'when-let: expected (when-let (sym expr) body...)');
+              const frame = evalLetTest('when-let', rest[0], env);
+              return frame === null ? NIL : evalForms(rest, 1, frame);
             }
             case 'cond': {
               for (const clause of rest) {
-                const cv = reqT('cond clause', clause, 'list').v;
-                if ((cv[0].t === 'sym' && cv[0].v === 'else') || isTruthy(evalNode(cv[0], env))) {
-                  let res = NIL;
-                  for (let k = 1; k < cv.length; k++) res = evalNode(cv[k], env);
-                  return res;
-                }
+                reqForm(clause.t === 'list' && clause.v.length >= 2, 'cond: clause must be (test expr...)');
+                const [test] = clause.v;
+                if ((test.t === 'sym' && test.v === 'else') || isTruthy(evalNode(test, env))) return evalForms(clause.v, 1, env);
               }
               return NIL;
             }
-            case 'do': {
-              let res = NIL;
-              for (const f of rest) res = evalNode(f, env);
-              return res;
+            case 'case': {
+              reqForm(rest.length >= 1, 'case: expected (case expr (val body...) ... [(else body...)])');
+              const val = evalNode(rest[0], env);
+              for (const clause of rest.slice(1)) {
+                reqForm(clause.t === 'list' && clause.v.length >= 2, 'case: clause must be (datum expr...)');
+                const [datum] = clause.v;
+                if ((datum.t === 'sym' && datum.v === 'else') || deepEq(val, datum)) return evalForms(clause.v, 1, env);
+              }
+              return NIL;
             }
+            case 'do': return evalForms(rest, 0, env);
             case 'and': {
               let res = TRUE;
               for (const f of rest) { res = evalNode(f, env); if (!isTruthy(res)) return res; }
@@ -137322,6 +137660,7 @@ SHIMU_WIN_PS1_END
               throw new CtrlSignal('recur', vals);
             }
             case 'while': {
+              reqForm(rest.length >= 1, 'while: expected (while cond body...)');
               let res = NIL;
               while (true) {
                 let cond;
@@ -137350,8 +137689,7 @@ SHIMU_WIN_PS1_END
               return res;
             }
             case 'for': {
-              if (rest.length < 1 || rest[0].t !== 'list' || rest[0].v.length !== 2 || rest[0].v[0].t !== 'sym')
-                throw new ShimuError('for: expected (for (sym seq) body...)');
+              reqForm(rest.length >= 1 && isPair(rest[0]), 'for: expected (for (sym seq) body...)');
               const sym = rest[0].v[0].v;
               const seqExpr = rest[0].v[1];
               // Zero-allocation fast path for (for (sym (range ...)) body...) when range is not shadowed
@@ -137380,7 +137718,8 @@ SHIMU_WIN_PS1_END
                 }
                 return res;
               }
-              const seq = reqT('for', evalNode(seqExpr, env), 'list').v;
+              // The body can `push` to this list, and `push` can use the same array again
+              const seq = reqT('for', evalNode(seqExpr, env), 'list').v.slice();
               let res = NIL;
               for (const el of seq) {
                 const frame = makeEnv(env);
@@ -137398,15 +137737,14 @@ SHIMU_WIN_PS1_END
               return res;
             }
             case 'loop': {
-              if (rest.length < 1 || rest[0].t !== 'list') throw new ShimuError('loop: expected (loop ((k v) ...) body...)');
+              reqForm(rest.length >= 1 && rest[0].t === 'list', 'loop: expected (loop ((k v) ...) body...)');
               const binds = rest[0].v;
               const names = [];
               let frame = makeEnv(env);
               for (const pair of binds) {
-                const pv = reqT('loop', pair, 'list').v;
-                if (pv.length !== 2 || pv[0].t !== 'sym') throw new ShimuError('loop: binding must be (sym expr)');
-                names.push(pv[0].v);
-                frame.map.set(pv[0].v, evalNode(pv[1], frame));
+                reqForm(isPair(pair), 'loop: binding must be (sym expr)');
+                names.push(pair.v[0].v);
+                frame.map.set(pair.v[0].v, evalNode(pair.v[1], frame));
               }
               while (true) {
                 let res = NIL;
@@ -137451,46 +137789,26 @@ SHIMU_WIN_PS1_END
                 } catch (err) {
                   if (err instanceof CtrlSignal || !cform) throw err;
                   const cframe = makeEnv(env);
-                  cframe.map.set(cform.v[1].v, mkStr(err.message || String(err)));
-                  let res = NIL;
-                  for (let k = 2; k < cform.v.length; k++) res = evalNode(cform.v[k], cframe);
-                  return res;
+                  cframe.map.set(cform.v[1].v, err.text || mkStr(err instanceof Error ? err.message : String(err)));
+                  return evalForms(cform.v, 2, cframe);
                 }
               } finally {
-                if (fform) {
-                  for (let k = 1; k < fform.v.length; k++) evalNode(fform.v[k], env);
-                }
+                if (fform) evalForms(fform.v, 1, env);
               }
             }
-            case '->': {
-              let acc = evalNode(rest[0], env);
-              for (let k = 1; k < rest.length; k++) {
-                const step = rest[k];
-                const form = step.t === 'list' ? mkList([step.v[0], mkList([mkSym('quote'), acc]), ...step.v.slice(1)])
-                                               : mkList([step, mkList([mkSym('quote'), acc])]);
-                acc = evalNode(form, env);
-              }
-              return acc;
-            }
-            case '->>': {
-              let acc = evalNode(rest[0], env);
-              for (let k = 1; k < rest.length; k++) {
-                const step = rest[k];
-                const form = step.t === 'list' ? mkList([...step.v, mkList([mkSym('quote'), acc])])
-                                               : mkList([step, mkList([mkSym('quote'), acc])]);
-                acc = evalNode(form, env);
-              }
-              return acc;
-            }
+            case '->': case '->>':
+              reqForm(rest.length >= 1, `${head.v}: expected (${head.v} expr step...)`);
+              return evalNode(threadForm(head.v, rest), env);
           }
         }
         const callee = evalNode(head, env);
         if (callee.t === 'macro') {
-          const expanded = callFn({ t: 'fn', name: callee.name, params: callee.params, body: callee.body, env: callee.env }, rest, env);
-          return evalNode(expanded, env);
+          const expanded = callDirect({ t: 'fn', name: callee.name, params: callee.params, body: callee.body, env: callee.env }, rest, env);
+          callDepth++;
+          try { return evalNode(expanded, env); } finally { callDepth--; }
         }
         const evalArgs = rest.map((a) => evalNode(a, env));
-        return callFn(callee, evalArgs, env);
+        return callDirect(callee, evalArgs, env);
       } finally {
         evalDepth--;
       }
@@ -137503,12 +137821,13 @@ SHIMU_WIN_PS1_END
       let last = NIL;
       for (const blk of blocks) {
         const forms = parseProgram(blk);
+        evalDepth++;
         try {
           for (const f of forms) last = evalNode(f, userEnv);
         } catch (err) {
           if (err instanceof CtrlSignal) throw strayCtrlErr(err);
           throw err;
-        }
+        } finally { evalDepth--; }
       }
       return last;
     }
@@ -137640,7 +137959,7 @@ Run fenced \`\`\`shimu blocks sequentially in one shared VM session:
                  (map "name" "floppy-gz" "kb" 460)
                  (map "name" "venv-bloat" "kb" 92000)))
 (def sorted (list/sort-by (fn (x) (get x "kb")) items))
-(println "Smallest first:" (str/join ", " (list/map (fn (x) (get x "name")) sorted)))
+(println "Smallest first:" (str/join (list/map (fn (x) (get x "name")) sorted) ", "))
 \`\`\`
 
 Second block shares bindings from the first:

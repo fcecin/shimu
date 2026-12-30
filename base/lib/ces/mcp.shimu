@@ -149,7 +149,7 @@
              "session_budget_spent_raw" (ces-cap/spent _CES_MCP_BUDGET)
              "session_budget_remaining_raw" (ces-cap/remaining _CES_MCP_BUDGET))))))
 
-(defn tool-ces-drop (args)
+(defn tool-ces-share (args)
   (_mcp-guard (fn ()
     (let ((o (mcp-opts args))
           (text (_mcp-req-str args "text"))
@@ -159,12 +159,12 @@
           (pub  (_mcp-opt-bool args "public" false))
           (name (_mcp-opt-str args "name" "")))
       (when (> (len raw-bytes) CES_MCP_MAX_DROP_BYTES)
-        (error (str "mcp: drop payload exceeds " CES_MCP_MAX_DROP_BYTES " bytes cap")))
+        (error (str "mcp: share payload exceeds " CES_MCP_MAX_DROP_BYTES " bytes cap")))
       (when (> (str/len name) 256)
-        (error "mcp: drop name exceeds 256 bytes cap"))
+        (error "mcp: share name exceeds 256 bytes cap"))
       (when (> ttl-s CES_MCP_MAX_DROP_TTL)
-        (error (str "mcp: drop ttl exceeds 30d cap (" ttl-s "s)")))
-      ; Estimate deposit from real ranked storage peers & cfg.replicas (clamped), and cap ces/drop!
+        (error (str "mcp: share ttl exceeds 30d cap (" ttl-s "s)")))
+      ; Estimate deposit from real ranked storage peers & cfg.replicas (clamped), and cap `ces/share`
       (let ((cfg (ces/load-config o))
             (mesh (ces/load-mesh o))
             (peers (list/filter (fn (p) (get p "trusted" false)) (ces/healthy-peers mesh "file")))
@@ -182,22 +182,21 @@
             (set! i (+ i 1)))
           (set! est-dep (* k-rep (+ (ces/calc-deposit est-sz ttl-s (map)) (ces/calc-write-fee est-sz (map))))))
         (when (> est-dep CES_MCP_MAX_DEPOSIT)
-          (error (str "mcp: estimated drop deposit (" est-dep " raw) exceeds per-call cap (" CES_MCP_MAX_DEPOSIT ")")))
+          (error (str "mcp: estimated share deposit (" est-dep " raw) exceeds per-call cap (" CES_MCP_MAX_DEPOSIT ")")))
         (mcp-reserve-budget! est-dep "drop")
-        (ces/drop raw-bytes (assoc o "ttl" ttl "public" pub "name" name "max_deposit_raw" est-dep)))))))
+        (ces/share raw-bytes (assoc o "ttl" ttl "public" pub "name" name "max_deposit_raw" est-dep)))))))
 
-(defn tool-ces-fetch (args)
+(defn tool-ces-get (args)
   (_mcp-guard (fn ()
     (let ((o (mcp-opts args))
           (lnk (_mcp-req-str args "link")))
       (mcp-reserve-budget! (* 5 CES_MCP_TX_FLOOR) "fetch")
-      ; Allow +512B SHD2 framing overhead on ciphertext so valid 256 KiB drops always fetch cleanly
-      (let ((r (ces/fetch lnk (assoc o "max_bytes" (+ CES_MCP_MAX_DROP_BYTES 512) "max_replicas" 5)))
+      (let ((r (ces/get lnk (assoc o "max_bytes" CES_MCP_MAX_DROP_BYTES "max_replicas" 5)))
             (raw-len (len (get r "bytes" (list))))
             (capped (_mcp-cap-str (get r "text" "") CES_MCP_MAX_TEXT))
             (nm (ces-str (get r "name" ""))))
         (when (> raw-len CES_MCP_MAX_DROP_BYTES)
-          (error (str "mcp: fetched plaintext exceeds " CES_MCP_MAX_DROP_BYTES " bytes cap")))
+          (error (str "mcp: plaintext exceeds " CES_MCP_MAX_DROP_BYTES " bytes cap")))
         (map "ok" true "text" (get capped "text") "truncated" (get capped "truncated")
              "size" raw-len
              "endpoint" (ces-str (get r "endpoint" ""))
@@ -263,7 +262,7 @@
                    r)))
         (_mcp-with-err out r))))))
 
-(defn tool-ces-stop (args)
+(defn tool-ces-kill (args)
   (_mcp-guard (fn ()
     (let ((o (mcp-opts args))
           (pid (_mcp-opt-int args "pid" -1))
@@ -275,7 +274,7 @@
           (let ((cv (get cols ck)))
             (when (and (map? cv) (not (get cv "custom" false))
                        (= (get cv "endpoint" "") target-ep) (= (get cv "pid" -1) pid))
-              (error (str "mcp: refusing to stop canonical organelle pid#" pid " on " target-ep)))))
+              (error (str "mcp: refusing to kill canonical organelle pid#" pid " on " target-ep)))))
         (mcp-reserve-budget! CES_MCP_TX_FLOOR "stop")
         ; A service gets a new pid at each start, so the record can have an old pid or none
         (let ((ps (ces/compute-ps (assoc o "endpoint" target-ep))))
@@ -283,7 +282,7 @@
             (error (str "mcp: could not examine pid#" pid " on " target-ep ": " (get ps "err" ""))))
           (for (inst (get ps "instances"))
             (when (and (= (get inst "pid") pid) (ces-organelle-path? (get inst "remote" "")))
-              (error (str "mcp: refusing to stop canonical organelle pid#" pid " on " target-ep)))))
+              (error (str "mcp: refusing to kill canonical organelle pid#" pid " on " target-ep)))))
         (let ((r (ces/compute-kill! pid (assoc o "endpoint" target-ep))))
           (_mcp-with-err r r)))))))
 
@@ -354,7 +353,7 @@
           (raw-dep (get args "deposit_raw" nil))
           (dep (if (nil? raw-dep) CES_SERVICE_MIN_DEPOSIT raw-dep))
           (copts (assoc o "endpoint" raw-ep "deposit_raw" dep "wake" (_mcp-opt-str args "wake" "wake_on_call")
-                         ; The pilot does not pay for it later, because the session cap does not cover that
+                         ; The daemon does not pay for it later, because the session cap does not cover that
                          "no_upkeep" true)))
       (_mcp-refuse-organelle! target)
       (when (or (not (int? dep)) (< dep 0) (> dep CES_MCP_MAX_DEPOSIT))
@@ -391,9 +390,9 @@
   (_mcp-guard (fn ()
     (ces/doctor (mcp-opts args)))))
 
-(defn tool-ces-route-status (args)
+(defn tool-ces-transfer-status (args)
   (_mcp-guard (fn ()
-    (ces/route-status (mcp-opts args)))))
+    (ces/transfer-status (mcp-opts args)))))
 
 (defn tool-ces-think (args)
   (_mcp-guard (fn ()
@@ -452,26 +451,26 @@
 (def CES_MCP_TOOLS
   (map
     "ces_status"
-    (_mcp-tool "Inspect configured CES server health, balances, watermark %, session spend budget remaining, pilot gear, and active helpers. refresh=true may spend up to 24M raw on paid rate probes."
+    (_mcp-tool "Inspect configured CES server health, balances, watermark %, session spend budget remaining, mining level, and active helpers. refresh=true may spend up to 24M raw on paid rate probes."
               (map "refresh" (_mcp-prop "boolean" "Force live probe of configured servers (may spend up to 24M raw on rate probes; default false)"))
               (list) tool-ces-status _MCP_ANN_WR)
     "ces_doctor"
     (_mcp-tool "Run read-only local diagnostics over state files, wallet permissions, key mismatches, unsettled transfers, and expiring pins (0 cost)."
               (map) (list) tool-ces-doctor _MCP_ANN_LOCAL_RO)
-    "ces_route_status"
-    (_mcp-tool "Inspect unsettled, stranded, or expired multi-hop route transfers and active backoffs in ledger.json (0 cost, read-only)."
-              (map) (list) tool-ces-route-status _MCP_ANN_LOCAL_RO)
-    "ces_drop"
+    "ces_transfer_status"
+    (_mcp-tool "Inspect unsettled, stranded, or expired multi-hop transfers and active backoffs in ledger.json (0 cost, read-only)."
+              (map) (list) tool-ces-transfer-status _MCP_ANN_LOCAL_RO)
+    "ces_share"
     (_mcp-tool "Upload text (<=256 KiB, ttl <=30d, deposit capped at 50M raw per call) encrypted client-side with STREAM ChaCha20-Poly1305. Returns a ces:d1:... link."
               (map "text" (_mcp-prop "string" "Payload text to upload (<=256 KiB)")
                    "ttl" (_mcp-prop "string" "Retention TTL like '24h', '7d', or '4w' (max 30d, default '24h')")
                    "public" (_mcp-prop "boolean" "Store plaintext readable by anyone with the link (default false)")
                    "name" (_mcp-prop "string" "Optional filename hint"))
-              (list "text") tool-ces-drop _MCP_ANN_WR)
-    "ces_fetch"
-    (_mcp-tool "Fetch and decrypt a ces:d1:... drop link or @handle/path from the fastest healthy trusted CES replica (pays small read fee; output capped at 64 KiB; untrusted_content: true)."
+              (list "text") tool-ces-share _MCP_ANN_WR)
+    "ces_get"
+    (_mcp-tool "Get and decrypt a ces:d1:... link or @handle/path from the fastest healthy trusted CES replica (pays small read fee; output capped at 64 KiB; untrusted_content: true)."
               (map "link" (_mcp-prop "string" "ces:d1:... link or @handle/path"))
-              (list "link") tool-ces-fetch _MCP_ANN_WR)
+              (list "link") tool-ces-get _MCP_ANN_WR)
     "ces_spawn_lua"
     (_mcp-tool "Upload and launch a custom Lua micro-daemon onto a CES server (capped at 50M raw deposit; server operator can read Lua source & runtime state)."
               (map "name" (_mcp-prop "string" "Short program name (1..32 alphanumeric/_/-)")
@@ -492,11 +491,11 @@
     (_mcp-tool "List running Lua compute instances on a CES compute server (pays small query tx fee)."
               (map "endpoint" (_mcp-prop "string" "Optional specific CES server host:port"))
               (list) tool-ces-ps _MCP_ANN_WR)
-    "ces_stop"
+    "ces_kill"
     (_mcp-tool "Stop a running Lua compute instance you control by pid."
               (map "pid" (_mcp-prop "integer" "Running Lua instance pid to terminate")
                    "endpoint" (_mcp-prop "string" "Optional specific CES server host:port"))
-              (list "pid") tool-ces-stop _MCP_ANN_DEST)
+              (list "pid") tool-ces-kill _MCP_ANN_DEST)
     "ces_service_list"
     (_mcp-tool "List your rent-funded Compute Services with state (online, hibernated, offline), balance and URL (pays small query tx fee)."
               (map "endpoint" (_mcp-prop "string" "Optional specific CES server host:port"))

@@ -1878,11 +1878,11 @@ static GfxWin *gfx_get_win_c(cstr fn, Val *v) {
   int f = 0;
   Val *idv = mget(v, "id", &f);
   if (!f || idv->type != T_INT) { rerr("%s: invalid window handle", fn); return NULL; }
-  int id = (int)idv->u.i;
+  i64 id = idv->u.i;
   for (int i = 0; i < GFX_MAX_WINS; i++) {
     if (g_gfx_wins[i].used && g_gfx_wins[i].id == id) return &g_gfx_wins[i];
   }
-  rerr("%s: window #%d not found or closed", fn, id);
+  rerr("%s: window #%lld not found or closed", fn, id);
   return NULL;
 }
 
@@ -1985,7 +1985,7 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
     if (args[0]->type != T_MAP) RERR("gfx/fb-free: expected framebuffer handle");
     int f = 0; Val *idv = mget(args[0], "id", &f);
     if (!f || idv->type != T_INT) RERR("gfx/fb-free: invalid framebuffer handle");
-    int id = (int)idv->u.i;
+    i64 id = idv->u.i;
     for (int i = 0; i < GFX_MAX_FBS; i++) {
       if (g_gfx_fbs[i].used && g_gfx_fbs[i].id == id) {
         free(g_gfx_fbs[i].px);
@@ -2598,7 +2598,7 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
     if (args[0]->type != T_MAP) RERR("gfx/close: expected window handle");
     int f = 0; Val *idv = mget(args[0], "id", &f);
     if (!f || idv->type != T_INT) RERR("gfx/close: invalid window handle");
-    int id = (int)idv->u.i;
+    i64 id = idv->u.i;
     for (int i = 0; i < GFX_MAX_WINS; i++) {
       if (g_gfx_wins[i].used && g_gfx_wins[i].id == id) {
         gfx_close_win_internal_c(&g_gfx_wins[i]);

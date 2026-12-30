@@ -1,3 +1,3 @@
 #!/usr/bin/env shimu
-; desc: CES mesh cockpit, pilot, services, drops, and apps
+; desc: Share files, run programs and mine credits on CES servers
 (load (path/join (sys/home) "base" "lib" "ces" "cli.shimu"))

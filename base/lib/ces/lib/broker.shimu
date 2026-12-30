@@ -17,7 +17,7 @@
         (base-o (let ((b (map "trusted_only" true "no_spider" true "no_seed_probe" true)))
                   (when (has? o "state_dir") (set! b (assoc b "state_dir" (get o "state_dir"))))
                   (when (has? o "no_mine")   (set! b (assoc b "no_mine"   (get o "no_mine"))))
-                  (when (has? o "no_pilot")  (set! b (assoc b "no_pilot"  (get o "no_pilot"))))
+                  (when (has? o "no_daemon")  (set! b (assoc b "no_daemon"  (get o "no_daemon"))))
                   (when (has? o "no_cross")  (set! b (assoc b "no_cross"  (get o "no_cross"))))
                   (when (has? o "no_rates")  (set! b (assoc b "no_rates"  (get o "no_rates"))))
                   b))
@@ -472,7 +472,7 @@
                 (try
                   (ces/service-resolve (get auth "target") (assoc o "endpoint" eff-ep "no_mine" true "no_cross" true))
                   (catch e
-                    (if (str/contains? (str/lower (to-str e)) "insufficient fuel")
+                    (if (str/contains? (str/lower (to-str e)) "not enough credits")
                       (map "ok" true "exists" false "isService" false "needs_fuel" true "endpoint" eff-ep "target" eff-path)
                       (error e)))))))))
       (do
@@ -848,7 +848,7 @@
     (when (not (ces-cap/check-cap pol "fetch"))
       (error "app-broker fetch: missing capability 'fetch'"))
     (ces-cap/reserve! budget (* 5 CES_CAP_TX_FLOOR) "fetch")
-    (let ((r (ces/fetch lnk (assoc o "max_bytes" (+ max-b 512) "max_replicas" 5)))
+    (let ((r (ces/get lnk (assoc o "max_bytes" max-b "max_replicas" 5)))
           (raw-len (len (get r "bytes" (list))))
           (capped (ces-cap/cap-str (get r "text" "") 60000)))
       (when (> raw-len max-b)

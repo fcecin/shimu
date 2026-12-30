@@ -674,7 +674,7 @@ int main(int argc, char **argv) {
   for (i = 1; i < argc; i++) {
     const char *a = argv[i];
     if (strcmp(a, "--version") == 0 || strcmp(a, "-v") == 0) {
-      printf("shimu-stage2 0.2.3 (clean-room C99 subset compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\n",
+      printf("shimu-stage2 0.3.0 (clean-room C99 subset compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\n",
              target_name_str(default_host_target()));
       return 0;
     } else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {

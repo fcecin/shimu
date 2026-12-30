@@ -71,10 +71,10 @@
   (let ((s (str/trim (ces-str raw ""))))
     (cond
       ((str/starts-with? s "ces:d1:")
-       (let ((p (ces/parse-drop-link s)))
+       (let ((p (ces/parse-share-link s)))
          (if (get p "ok" false)
            (assoc p "kind" "d1" "raw" s)
-           (map "ok" false "err" (get p "err" "invalid drop token")))))
+           (map "ok" false "err" (get p "err" "invalid file link")))))
       ((str/starts-with? s "lichen:")
        (let ((rest-s (str/slice s 7 (str/len s)))
              (col (str/index-of rest-s ":")))
@@ -306,7 +306,7 @@
           (if (not (nil? found))
             found
             (map "ok" false "path" cpath "hash" want-h
-                 "err" (if (> (str/len last-err) 0) last-err "object not found on any reachable rock"))))))))
+                 "err" (if (> (str/len last-err) 0) last-err "object not found on any reachable server"))))))))
 
 (defn _lichen-sub-cas-fund! (cas-hash rock-ids amount-raw o)
   (let ((b (_lichen-backend-of o))
@@ -323,7 +323,7 @@
         (for (ep capped-rks)
           (let ((ok-h (_lichen-safe-hint-ep ep mesh wallet o)))
             (if (not (map? ok-h))
-              (set! errs (push errs (str ep ": rejected untrusted/invalid rock hint")))
+              (set! errs (push errs (str ep ": rejected untrusted/invalid server hint")))
               (let ((nep (get ok-h "ep"))
                     (ep-mesh (get ok-h "mesh"))
                     (r (try (ces/commons-fund! nep cpath per-rock (assoc o "mesh" ep-mesh))
@@ -397,7 +397,7 @@
         (for (ep capped-rks)
           (let ((ok-h (_lichen-safe-hint-ep ep mesh wallet o)))
             (if (not (map? ok-h))
-              (set! errs (push errs (str ep ": rejected untrusted/invalid rock hint")))
+              (set! errs (push errs (str ep ": rejected untrusted/invalid server hint")))
               (let ((nep (get ok-h "ep"))
                     (ep-mesh (get ok-h "mesh")))
                 (try

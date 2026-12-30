@@ -938,6 +938,7 @@ static const char *const CORE_SPECS[][2] = {
   {"fn?", " x) -> bool"},
   {"fn/arity", " f) -> {min,max,variadic,builtin} (exact arity for closures; max:nil if variadic)"},
   {"macro?", " x) -> bool"},
+  {"identity", " x) -> x"},
   {"to-str", " x) -> str"},
   {"to-int", " x [radix]) -> int (optional radix 2..36 for str)"},
   {"int/format", " n radix) -> lowercase base-radix str (radix 2..36)"},
@@ -986,6 +987,7 @@ static const char *const CORE_SPECS[][2] = {
   {"glob/filter", " pat xs) -> list of strings in xs matching glob pat (* ? [...] \\)"},
   {"list", " x...) -> list"},
   {"len", " list|map|str) -> int"},
+  {"empty?", " list|map|str) -> bool"},
   {"nth", " xs idx) -> val (neg idx ok, errors if OOB)"},
   {"first", " xs) -> val|nil"},
   {"rest", " xs) -> list"},
@@ -2523,6 +2525,12 @@ static Val *run_http_req_c(Val *opts, cstr caller) {
       if (rc == 0 && out) {
         strip_trailing_nl(out);
         parse_int_exact(out, strlen(out), &status_code);
+      } else if (out) {
+        /* `-w` writes the status also after an error. It is not a part of the message. */
+        strip_trailing_nl(out);
+        uz ol = strlen(out);
+        if (ol >= 3 && strspn(out + ol - 3, "0123456789") == 3 && (ol == 3 || out[ol - 4] == '\n')) out[ol - 3] = '\0';
+        strip_trailing_nl(out);
       }
       if (rc == 0 && (status_code == 301 || status_code == 302 || status_code == 303 || status_code == 307 || status_code == 308)) {
         char *loc = NULL;
@@ -2827,9 +2835,35 @@ static int mkdir_p(cstr path) {
   return rc;
 }
 
+/* `/`, `.`, `..`, a path that ends in `/.` or `/..`, and each other name of `/`.
+   A removal of one of these deletes files that the caller did not name. */
+static int is_root_or_dot_c(cstr path) {
+  uz n = strlen(path);
+  if (n == 0) return 0;
+  while (n > 0 && path[n - 1] == '/') n--;
+  if (n == 0) return 1;
+  uz b = n;
+  while (b > 0 && path[b - 1] != '/') b--;
+  if ((n - b == 1 && path[b] == '.') || (n - b == 2 && path[b] == '.' && path[b + 1] == '.')) return 1;
+  struct stat st, rst;
+  return lstat(path, &st) == 0 && stat("/", &rst) == 0 && st.st_dev == rst.st_dev && st.st_ino == rst.st_ino;
+}
+
+/* `link/` is the directory behind the link, but `rmdir` cannot remove it by that name */
+static int is_link_with_slash_c(cstr path) {
+  uz n = strlen(path);
+  if (n < 2 || path[n - 1] != '/') return 0;
+  while (n > 1 && path[n - 1] == '/') n--;
+  char *bare = xstrdup_n(path, n);
+  struct stat st;
+  int is_link = lstat(bare, &st) == 0 && S_ISLNK(st.st_mode);
+  free(bare);
+  return is_link;
+}
+
 static int rm_tree_c(cstr path, int private_copy) {
   struct stat st;
-  if (lstat(path, &st) != 0) return errno == ENOENT ? 0 : -1;
+  if (lstat(path, &st) != 0) return (errno == ENOENT || errno == ENOTDIR) ? 0 : -1;
   if (S_ISDIR(st.st_mode)) {
     /* A staged copy may already have inherited a read-only directory mode. */
     if (private_copy && chmod(path, 0700) != 0) return -1;
@@ -2949,6 +2983,14 @@ static int mv_path_c(cstr src, cstr dst) {
     sb_n(&target, base, blen);
   } else {
     sb_s(&target, dst);
+  }
+  struct stat src_lst, src_st, tgt_lst;
+  if (lstat(src, &src_lst) == 0 && S_ISLNK(src_lst.st_mode) && stat(src, &src_st) == 0 &&
+      lstat(target.data, &tgt_lst) == 0 && src_st.st_dev == tgt_lst.st_dev && src_st.st_ino == tgt_lst.st_ino) {
+    /* `rename` puts a link in the place of its own target, and the data is lost */
+    free(target.data);
+    errno = EINVAL;
+    return -1;
   }
   if (rename(src, target.data) == 0) {
     free(target.data);

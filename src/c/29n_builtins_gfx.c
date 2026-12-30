@@ -313,11 +313,11 @@ static GfxFb *gfx_get_fb_c(cstr fn, Val *v) {
   int f = 0;
   Val *idv = mget(v, "id", &f);
   if (!f || idv->type != T_INT) { rerr("%s: invalid framebuffer handle", fn); return NULL; }
-  int id = (int)idv->u.i;
+  i64 id = idv->u.i;
   for (int i = 0; i < GFX_MAX_FBS; i++) {
-    if (g_gfx_fbs[i].used && g_gfx_fbs[i].id == id) return &g_gfx_fbs[i];
+    if (g_gfx_fbs[i].used && (i64)g_gfx_fbs[i].id == id) return &g_gfx_fbs[i];
   }
-  rerr("%s: framebuffer #%d not found or freed", fn, id);
+  rerr("%s: framebuffer #%lld not found or freed", fn, id);
   return NULL;
 }
 

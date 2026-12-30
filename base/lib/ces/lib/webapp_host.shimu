@@ -8,7 +8,7 @@
 ;   - MIME types are strictly allowlisted (`_CAP_WEBAPP_MIMES`); path traversal
 ;     and NUL bytes fail closed.
 ;   - `ces/run-app-broker!` runs child processes strictly jailed with `--allow core`,
-;     cleans up webapp/pilot handles in `finally`, and reaps child on timeout.
+;     cleans up webapp/daemon handles in `finally`, and reaps child on timeout.
 ; ============================================================================
 
 ; ---- Shared Broker Webapp Helpers (Parallel Reap, Telemetry Sig & Upload Sanitizer) ----
@@ -38,7 +38,7 @@
         (get snap "servers_total" 0)
         (get snap "commons_pct" 0)
         (get snap "warnings_count" 0)
-        (get snap "pilot_mode" "OFF")
+        (get snap "daemon_mode" "OFF")
         (get snap "budget_spent" 0)
         (get snap "home_ep" "")))
 
@@ -373,7 +373,7 @@
         (when (map? sess)
           (set-fn nil)
           (let ((backend (get sess "backend" nil))
-                (pilot-h (get sess "pilot_handle" nil))
+                (daemon-h (get sess "daemon_handle" nil))
                 (updir (get sess "upload_dir" nil))
                 (reg-id (get sess "reg_id" nil))
                 (reg-opts (get sess "reg_opts" (map)))
@@ -390,19 +390,19 @@
               (do
                 (try ((get backend "signal_stop")) (catch _ nil))
                 (set! real-procs (push real-procs (get backend "srv_handle")))
-                (when (not (nil? pilot-h))
-                  (if (and (map? pilot-h) (fn? (get pilot-h "stop" nil)))
-                    (try ((get pilot-h "stop")) (catch _ nil))
+                (when (not (nil? daemon-h))
+                  (if (and (map? daemon-h) (fn? (get daemon-h "stop" nil)))
+                    (try ((get daemon-h "stop")) (catch _ nil))
                     (do
-                      (try (proc/kill pilot-h "TERM") (catch _ nil))
-                      (set! real-procs (push real-procs pilot-h)))))
+                      (try (proc/kill daemon-h "TERM") (catch _ nil))
+                      (set! real-procs (push real-procs daemon-h)))))
                 (_cap-reap-parallel! real-procs 35)
-                (when (not (nil? pilot-h))
+                (when (not (nil? daemon-h))
                   (try (ces-wui-clear-bootstrap! (get ctx "opts")) (catch _ nil))))
               (do
                 (when (and (map? backend) (fn? (get backend "close" nil)))
                   (try ((get backend "close")) (catch _ nil)))
-                (try (ces-wui/session-pilot-stop! pilot-h (get ctx "opts")) (catch _ nil))))
+                (try (ces-wui/session-daemon-stop! daemon-h (get ctx "opts")) (catch _ nil))))
             (when (and (str? updir) (fs/dir? updir))
               (try (fs/rm updir) (catch _ nil))))))))
   nil)
@@ -465,7 +465,7 @@
                             (else "ces-app"))))
               (upload-dir (fs/mktemp "shimu_ces_wa_up_" true))
               (backend nil)
-              (pilot-h nil)
+              (daemon-h nil)
               (reg-id nil))
           (try
             (do
@@ -480,11 +480,11 @@
                   (set! backend (_CES_WEBAPP_BACKEND "open" cfg))
                   (set! backend (_cap-webapp-open-real-backend! cfg o))))
               (when (not keep-alive)
-                (set! pilot-h (ces-wui/session-pilot-ensure! nil (assoc o "bootstrap_zero" true))))
+                (set! daemon-h (ces-wui/session-daemon-ensure! nil (assoc o "bootstrap_zero" true))))
               (let ((eff-updir (ces-str (get backend "upload_dir" upload-dir) upload-dir))
                     (snap (ces-wui/telemetry-snapshot (assoc o "_wallet_obj" (get ctx "wallet"))
                                                       (get ctx "budget")
-                                                      (not (nil? pilot-h))))
+                                                      (not (nil? daemon-h))))
                     (port (ces-to-int (get backend "port" 0) 0))
                     (auth-url (ces-str (get backend "url" (str "http://127.0.0.1:" port "/auth?t=" tok))))
                     (base-url (ces-str (get backend "base_url" (str "http://127.0.0.1:" port "/")))))
@@ -521,7 +521,7 @@
                                  "upload_dir" eff-updir
                                  "title" title
                                  "keep_alive" keep-alive
-                                 "pilot_handle" pilot-h
+                                 "daemon_handle" daemon-h
                                  "snap" snap
                                  "sig" (_cap-wui-tel-sig snap)
                                  "asset_sizes" asset-sizes
@@ -545,7 +545,7 @@
                 (try ((get (_cap-get-webapp-mod!) "unregister") reg-id reg-opts) (catch _ nil)))
               (when (and (map? backend) (fn? (get backend "close" nil)))
                 (try ((get backend "close")) (catch _ nil)))
-              (try (ces-wui/session-pilot-stop! pilot-h o) (catch _ nil))
+              (try (ces-wui/session-daemon-stop! daemon-h o) (catch _ nil))
               (when (and (str? upload-dir) (fs/dir? upload-dir))
                 (try (fs/rm upload-dir) (catch _ nil)))
               (error e))))))))
@@ -660,7 +660,7 @@
         (set-sess (get ctx "webapp_set"))
         (snap0 (ces-wui/telemetry-snapshot (assoc o "_wallet_obj" (get ctx "wallet"))
                                            (get ctx "budget")
-                                           (ces-wui/handle-alive? (get sess0 "pilot_handle"))))
+                                           (ces-wui/handle-alive? (get sess0 "daemon_handle"))))
         (snap (assoc snap0 "trusted_gateways" (_cap-allowed-gateway-origins o)))
         (sig (str (_cap-wui-tel-sig snap0) "|" (str/join (get snap "trusted_gateways" (list)) ","))))
     (if (and only-if-changed (= sig (get sess0 "sig")))
@@ -680,13 +680,13 @@
        (set! sess (assoc sess "clients" (max 1 (get sess "clients" 0))))
        (set! sess (_cap-webapp-push-telemetry! ctx sess (fn (f) (send-fn cid f)) false)))
       ((= u "gear")
-       (let ((gr (ces-wui/set-gear! (get msg "gear" "") (get sess "pilot_handle") o)))
+       (let ((gr (ces-wui/set-gear! (get msg "gear" "") (get sess "daemon_handle") o)))
          (if (get gr "ok" false)
            (do
-             (set! sess (assoc sess "pilot_handle" (get gr "pilot_handle")))
+             (set! sess (assoc sess "daemon_handle" (get gr "daemon_handle")))
              (set! sess (_cap-webapp-push-telemetry! ctx sess push-fn false))
-             (push-fn (map "ch" "ui" "u" "toast" "level" "ok" "text" (str "Mining gear -> " (get gr "gear")))))
-           (send-fn cid (map "ch" "ui" "u" "toast" "level" "error" "text" (get gr "error" "invalid gear"))))))
+             (push-fn (map "ch" "ui" "u" "toast" "level" "ok" "text" (str "Mining -> " (get gr "gear")))))
+           (send-fn cid (map "ch" "ui" "u" "toast" "level" "error" "text" (get gr "error" "unknown mining level"))))))
       ((= u "open_url")
        (try
          (do
@@ -715,9 +715,9 @@
        (let ((cid (str/trim (str/slice line 5 (str/len line))))
              (prev-c (get sess "clients" 0)))
          (set! sess (assoc sess "clients" (+ prev-c 1)))
-         ; Re-ensure session pilot if resuming from 0 tabs under keep_alive
-         (when (and (= prev-c 0) (nil? (get sess "pilot_handle" nil)))
-           (set! sess (assoc sess "pilot_handle" (ces-wui/session-pilot-ensure! nil (assoc o "bootstrap_zero" true)))))
+         ; Re-ensure session daemon if resuming from 0 tabs under keep_alive
+         (when (and (= prev-c 0) (nil? (get sess "daemon_handle" nil)))
+           (set! sess (assoc sess "daemon_handle" (ces-wui/session-daemon-ensure! nil (assoc o "bootstrap_zero" true)))))
          (set-sess sess)
          (set! sess (_cap-webapp-push-telemetry! ctx sess (fn (f) (send-fn cid f)) false))))
       ((str/starts-with? line "CLOSE ")
@@ -725,10 +725,10 @@
          (when (>= (len parts) 2)
            (let ((nc (max 0 (ces-to-int (nth parts 1) 0))))
              (set! sess (assoc sess "clients" nc))
-             ; At 0 tabs under keep_alive, stop session pilot immediately so it doesn't refuel unattended
-             (when (and (= nc 0) (get sess "keep_alive" false) (not (nil? (get sess "pilot_handle" nil))))
-               (try (ces-wui/session-pilot-stop! (get sess "pilot_handle") o) (catch _ nil))
-               (set! sess (assoc sess "pilot_handle" nil)))
+             ; At 0 tabs under keep_alive, stop session daemon immediately so it doesn't refuel unattended
+             (when (and (= nc 0) (get sess "keep_alive" false) (not (nil? (get sess "daemon_handle" nil))))
+               (try (ces-wui/session-daemon-stop! (get sess "daemon_handle") o) (catch _ nil))
+               (set! sess (assoc sess "daemon_handle" nil)))
              (set-sess sess)))))
       ((= line "IDLE")
        (when (not (get sess "keep_alive" false))
@@ -966,7 +966,7 @@
         (let ((rf (try (ces/refresh-balance! ep-cand wallet (ces/load-mesh o) o) (catch _ nil))))
           (when (and (map? rf) (int? (get rf "balance" nil)))
             (set! new-bal (get rf "balance")))))
-      ; Immediately push authoritative telemetry to connected browser shell (no 120s pilot lag!)
+      ; Immediately push authoritative telemetry to connected browser shell (no 120s daemon lag!)
       (let ((get-sess (get ctx "webapp_get" nil)))
         (when (fn? get-sess)
           (let ((sess (get-sess)))
@@ -974,12 +974,13 @@
               (let ((push-fn (get (get sess "backend" (map)) "push" nil)))
                 (when (fn? push-fn)
                   (try (_cap-webapp-push-telemetry! ctx sess push-fn false) (catch _ nil))))))))
-      ; If spend dropped home balance below watermark while pilot is running, wake pilot immediately (<=250ms)
+      ; If spend dropped the balance of this server below its watermark while the daemon is running, wake daemon immediately (<=250ms)
       (when (int? new-bal)
         (let ((cfg (ces/load-config o))
-              (gear (str/lower (ces-str (get cfg "gear" "idle") "idle")))
-              (wm (ces-to-int (get cfg "watermark_raw" CES_DEFAULT_WATERMARK) CES_DEFAULT_WATERMARK)))
-          (when (and (not (= gear "off")) (< new-bal wm) (ces-wui/pilot-running? o))
+              (gear (str/lower (ces-str (get cfg "gear" "low") "low")))
+              (entry (get (get (ces/load-servers o) "servers" (map)) (ces-norm-ep ep-cand) (map)))
+              (wm (ces-to-int (get entry "watermark_raw" CES_DEFAULT_WATERMARK) CES_DEFAULT_WATERMARK)))
+          (when (and (not (= gear "off")) (< new-bal wm) (ces-wui/daemon-running? o))
             (ces/write-control (map "cmd" "wake") o)))))
     (catch _ nil)))
 
@@ -991,7 +992,7 @@
         (will-spend? (get sh "spend" false))
         (est-spend (get sh "est" 0))
         ; Never freeze a live interactive browser webapp inside synchronous multi-minute PoW mining;
-        ; fail fast and let the background pilot refill fuel while the UI and fuel meter stay live.
+        ; fail fast and let the background daemon refill fuel while the UI and fuel meter stay live.
         (live-web? (let ((gs (get ctx "webapp_get" nil)))
                      (if (fn? gs)
                        (let ((s (gs))) (and (map? s) (> (get s "clients" 0) 0)))

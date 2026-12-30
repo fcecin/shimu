@@ -401,10 +401,6 @@ eval_node() {
   # eval_node <ast_vid> <env_id> -> RET
   [ "$ERR" -ne 0 ] && return 1
   [ "$CTRL" -ne 0 ] && { RET=$V_NIL; return 0; }
-  if [ "$SP" -ge 650 ] || [ $((SP + SH_EX)) -ge 940 ]; then
-    rerr "eval nesting depth exceeded (limit: 650)"
-    return 1
-  fi
   if [ "${SIG_ANY:-0}" -ne 0 ]; then
     dispatch_pending_signals_sh "$2" || return 1
   fi
@@ -419,6 +415,10 @@ eval_node() {
     if env_get "$2" "$_sid"; then
       return 0
     fi
+    if [ "$SP" -ge 650 ] || [ $((SP + SH_EX)) -ge 940 ]; then
+      rerr "eval nesting depth exceeded (limit: 650)"
+      return 1
+    fi
     eval "_en_nl=\${VLN_$1:-0}; _sname=\$VV_$1"
     _en_pl=$CUR_LINE
     [ "$_en_nl" -gt 0 ] && CUR_LINE=$_en_nl
@@ -427,6 +427,11 @@ eval_node() {
     return 1
     ;;
   L)
+    # The depth limit is for forms. A symbol or a number at the limit is correct, as in the C engine.
+    if [ "$SP" -ge 650 ] || [ $((SP + SH_EX)) -ge 940 ]; then
+      rerr "eval nesting depth exceeded (limit: 650)"
+      return 1
+    fi
     eval "_en_nl=\${VLN_$1:-0}; _ln=\$VL_$1"
     if [ "$_ln" -eq 0 ]; then
       RET=$1

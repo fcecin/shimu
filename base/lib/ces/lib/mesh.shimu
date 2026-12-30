@@ -1,6 +1,6 @@
 ; ============================================================================
 ; base/lib/ces/lib/mesh.shimu — Explicit Server Probing, TOFU Keys, Peer
-;                               Selection & Metropolis-Hastings `ces find`
+;                               Selection & Metropolis-Hastings `ces server find`
 ;
 ; Invariants:
 ;   - Zero automatic background spidering and zero unsolicited cross-fueling
@@ -788,8 +788,8 @@
                        "home_endpoint" (if (nil? home) "" home)
                        "home_balance" home-bal
                        "watermark_raw" home-wm
-                       "gear" (get cfg "gear" "idle")
-                       "threads" (ces/gear-threads (get cfg "gear" "idle"))
+                       "gear" (get cfg "gear" "low")
+                       "threads" (ces/gear-threads (get cfg "gear" "low"))
                        "mining" false
                        "mine_elapsed_s" 0
                        "mine_proofs" 0
@@ -810,7 +810,7 @@
                        "colonies" col-list
                        "peers" peer-rows
                        "pins_count" (len pins)
-                       "pilot_running" false
+                       "daemon_running" false
                        "action" ""
                        "tick" 0
                        "updated_s" (sys/time))))
@@ -957,7 +957,7 @@
               (_ces-hrw-pick (_ces-cheapest-compute-tier eff-peers)
                              (if (> (len rdv-key-opt) 0) (nth rdv-key-opt 0) "")))))))))
 
-; ---- Metropolis-Hastings Random-Walk Peer Sampling (`ces find`) ----
+; ---- Metropolis-Hastings Random-Walk Peer Sampling (`ces server find`) ----
 ;
 ; Runs W independent Metropolis-Hastings random walks over VERIFIED MUTUAL
 ; peerings (X lists Y AND Y lists X), deduplicated by server_key and bounded

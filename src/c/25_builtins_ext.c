@@ -524,7 +524,7 @@ static Val *call_builtin_ext(cstr name, Val **args, uz argc, Env *env) {
   FN("list/chunk") {
     REQ2(T_LIST, T_INT);
     if (A1I <= 0) RERR("list/chunk: size must be > 0");
-    uz sz = (uz)A1I;
+    uz sz = (u64)A1I > A0L.len ? A0L.len : (uz)A1I;
     Val *out = mkl();
     for (uz i = 0; i < A0L.len; ) {
       Val *ch = mkl();
@@ -807,7 +807,7 @@ static Val *call_builtin_ext(cstr name, Val **args, uz argc, Env *env) {
           ok_idx = parse_int_exact(seg.data, seg.len, &idx);
         }
         free(seg.data);
-        if (!ok_idx || idx < 0 || (uz)idx >= LL(cur)) return def;
+        if (!ok_idx || idx < 0 || (u64)idx >= LL(cur)) return def;
         cur = LI(cur, idx);
       } else {
         free(seg.data);

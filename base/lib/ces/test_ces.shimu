@@ -8,7 +8,7 @@
 ; (beam/room/mailbox/queue), majority-quorum + TOFU naming, STREAM SHD2 AEAD
 ; drops & untrusted-link defense, Ed25519-signed publish, blind rooms,
 ; sign-then-encrypt mailbox & selective ack, distributed queue, CLI strict
-; flag parsing, MCP spend & truncation caps, pilot daemon, and Lunch Room.
+; flag parsing, MCP spend & truncation caps, daemon, and Lunch Room.
 ; ============================================================================
 
 (def _TC_DIR
@@ -21,11 +21,11 @@
       ((fs/file? "base/lib/ces/ces.shimu") (try (fs/realpath "base/lib/ces") (catch _ "base/lib/ces")))
       (else "."))))
 
-(def PILOT_LIB_ONLY true)
+(def DAEMON_LIB_ONLY true)
 (def CES_CLI_LIB_ONLY true)
 (def LUNCH_LIB_ONLY true)
 (load (path/join _TC_DIR "ces.shimu"))
-(load (path/join _TC_DIR "pilot.shimu"))
+(load (path/join _TC_DIR "daemon.shimu"))
 (load (path/join _TC_DIR "cli.shimu"))
 (load (path/join (path/dirname (path/dirname (path/dirname _TC_DIR))) "examples" "apps" "ces_lunch_room.shimu"))
 
@@ -732,12 +732,12 @@
 
 (defn test-hud ()
   ; ---- 1. HUD Synchronized Output, Width-Clamping & Mutable Surface State ----
-  (let ((st (map "fuel_pct" 41 "mining" true "gear" "boost" "threads" 8
+  (let ((st (map "fuel_pct" 41 "mining" true "gear" "full" "threads" 8
                  "mine_elapsed_s" 9 "mine_proofs" 2 "tick" 1
                  "mesh_healthy" 3 "mesh_total" 3 "name_conflicts" 0
                  "handle" "alice" "pubkey" "660868ffd74e8f6cdb4db9207eea778d47db3d42e5811d654abb596ae3da3899"
                  "runway_secs" (* 18 86400) "rtt_ms" 42 "min_difficulty" 15 "colonies_live" 2
-                 "pilot_running" true "pins_count" 3 "action" "uploading report.pdf"
+                 "daemon_running" true "pins_count" 3 "action" "uploading report.pdf"
                  "peers" (list (map "endpoint" "s1.ces:53830" "ok" true "rtt_ms" 42 "min_difficulty" 15 "fuel_pct" 82 "is_home" true))
                  "colonies" (list (map "name" "beam" "pid" 10)))))
     (for (cols (list 120 80 60 45 32))
@@ -777,11 +777,11 @@
 (defn test-mesh-wallet-fuel (opts)
   ; First verify sovereign zero-auto-spidering on a fresh isolated dir with 1 server!
   (let ((iso-opts (map "state_dir" (path/join TMP "state_no_spider"))))
-    (ces/save-config (map "seeds" (list "s1.ces:53830") "gear" "idle" "watermark_raw" 200000000 "replicas" 1 "handle" "") iso-opts)
+    (ces/save-config (map "seeds" (list "s1.ces:53830") "gear" "low" "watermark_raw" 200000000 "replicas" 1 "handle" "") iso-opts)
     (let ((sy-iso (ces/sync-mesh! iso-opts)))
       (check "sync-mesh! probes ONLY explicit servers.json (zero auto-spidering)" (len (keys (get sy-iso "mesh"))) 1)))
   ; Now configure our 3 explicit servers for the main integration suite
-  (ces/save-config (map "seeds" (list "s1.ces:53830" "s2.ces:53830" "s3.ces:53830") "gear" "idle" "watermark_raw" 200000000 "replicas" 3 "handle" "") opts)
+  (ces/save-config (map "seeds" (list "s1.ces:53830" "s2.ces:53830" "s3.ces:53830") "gear" "low" "watermark_raw" 200000000 "replicas" 3 "handle" "") opts)
   (let ((w1 (ces/ensure-wallet opts))
         (w2 (ces/ensure-wallet opts)))
     (check "auto-wallet deterministic pubkey" (get w1 "pubkey") (get w2 "pubkey"))
@@ -793,7 +793,7 @@
         (mesh (get synced "mesh")))
     (check "sync-mesh! probed all 3 explicit servers" (len (keys mesh)) 3)
     (check "home server selected s1" (get (get synced "status") "home_endpoint") "s1.ces:53830"))
-  (ces/ensure-fuel! "s1.ces:53830" 200000000 (assoc opts "gear" "boost"))
+  (ces/ensure-fuel! "s1.ces:53830" 200000000 (assoc opts "gear" "full"))
   (let ((m-before (get MOCK_NET "mine_calls"))
         (c-before (get MOCK_NET "cross_calls")))
     (let ((r2 (ces/ensure-fuel! "s2.ces:53830" 10000000 opts)))
@@ -848,7 +848,7 @@
 (defn test-drops-and-publish (opts)
   ; ---- 5. STREAM SHD2 AEAD Binary Drop, Failover & Tamper Rejection + Signed Publish ----
   (let ((bin-payload (list 0 1 2 72 69 76 76 79 0 255 254 42))
-        (dr (ces/drop bin-payload (assoc opts "ttl" "48h" "name" "secret.bin" "keep" true))))
+        (dr (ces/share bin-payload (assoc opts "ttl" "48h" "name" "secret.bin" "keep" true))))
     (check "drop ok" (get dr "ok") true)
     (check "drop replicated to 3 servers" (len (get dr "endpoints")) 3)
     (check "drop link prefix ces:d1:" (str/starts-with? (get dr "link") "ces:d1:") true)
@@ -856,7 +856,7 @@
       (check "stored blob uses SHD2 magic" (list/slice stored 0 4) (list 83 72 68 50))
       (check "stored blob is encrypted" (not (= stored bin-payload)) true))
     (mock-put-srv! "s1.ces:53830" (assoc (mock-srv "s1.ces:53830") "ok" false))
-    (let ((fr (ces/fetch (get dr "link") opts)))
+    (let ((fr (ces/get (get dr "link") opts)))
       (check "fetch failover succeeded" (get fr "ok") true)
       (check "fetch exact binary bytes incl NULs" (get fr "bytes") bin-payload)
       ; The measured ping time gives the order of the replicas, so read the order from the drop
@@ -868,7 +868,7 @@
             (tb (get tf "bytes"))
             (corrupt (concat (list/slice tb 0 (- (len tb) 1)) (list (% (+ (nth tb (- (len tb) 1)) 1) 256)))))
         (mock-put-srv! tep (assoc ts "files" (assoc (get ts "files") (get dr "remote") (assoc tf "bytes" corrupt))))))
-    (let ((tamper-err (try (do (ces/fetch (get dr "link") opts) "OK") (catch e (to-str e)))))
+    (let ((tamper-err (try (do (ces/get (get dr "link") opts) "OK") (catch e (to-str e)))))
       (check "AEAD rejects tampered ciphertext" (not (= tamper-err "OK")) true))
     (mock-put-srv! "s1.ces:53830" (assoc (mock-srv "s1.ces:53830") "ok" true)))
 
@@ -900,7 +900,7 @@
     (check "publish writes canonical /h/<pub>/index.html" (get pr "remote") exp-rem)
     (check "publish returns Layer 1 @alice@s1.ces/index.html" (get pr "uri") "@alice@s1.ces/index.html")
     (check "publish signed=true" (get pr "signed") true)
-    (let ((fr (ces/fetch "@alice@s1.ces/index.html" opts)))
+    (let ((fr (ces/get "@alice@s1.ces/index.html" opts)))
       (check "fetch @alice@s1.ces/index.html matches" (get fr "text") "<h1>Hello Whale</h1>")
       (check "fetch @alice@s1.ces/index.html verified .shimu-sig" (get fr "verified") true))
     ; Tamper published file bytes on all 3 replicas without updating .shimu-sig -> MUST reject!
@@ -910,7 +910,7 @@
         (when (map? tf)
           (mock-put-srv! tep (assoc ts "files" (assoc (get ts "files") (get pr "remote")
                                                       (assoc tf "bytes" (str/to-bytes "<h1>EVIL</h1>"))))))))
-    (let ((sig-err (try (do (ces/fetch "@alice@s1.ces/index.html" opts) "OK") (catch e (to-str e)))))
+    (let ((sig-err (try (do (ces/get "@alice@s1.ces/index.html" opts) "OK") (catch e (to-str e)))))
       (check "fetch rejects tampered published file against .shimu-sig" (not (= sig-err "OK")) true))
     ; Republishing same remote deduplicates pins.json!
     (ces/publish "<h1>V2</h1>" "index.html" opts)
@@ -937,27 +937,27 @@
     (check "ces/mail ok" (get mr "ok") true))
 )
 
-(defn test-pilot-and-tools (opts)
-  ; ---- 7. Pilot Gear State Machine & OS Service Spec ----
-  (let ((sp (pilot/service-spec)))
-    (check "pilot service-spec returns kind" (> (str/len (get sp "kind" "")) 0) true))
+(defn test-daemon-and-tools (opts)
+  ; ---- 7. Daemon Gear State Machine & OS Service Spec ----
+  (let ((sp (daemon/service-spec)))
+    (check "daemon service-spec returns kind" (> (str/len (get sp "kind" "")) 0) true))
   (ces/save-config (assoc (ces/load-config opts) "gear" "off") opts)
   (let ((m0 (get MOCK_NET "mine_calls"))
-        (r-off (pilot/step! (map "last_ctrl_ts" 0 "last_sync_s" (sys/time) "last_spider_s" (sys/time) "last_colony_s" (sys/time)) opts)))
-    (check "pilot OFF gear never mines" (get MOCK_NET "mine_calls") m0)
-    (check "pilot OFF step stop=false" (get r-off "stop") false))
+        (r-off (daemon/step! (map "last_ctrl_ts" 0 "last_sync_s" (sys/time) "last_spider_s" (sys/time) "last_colony_s" (sys/time)) opts)))
+    (check "daemon OFF gear never mines" (get MOCK_NET "mine_calls") m0)
+    (check "daemon OFF step stop=false" (get r-off "stop") false))
   (ces/write-control (map "cmd" "boost_once") opts)
   (let ((pstate (map "last_ctrl_ts" 0 "last_sync_s" (sys/time) "last_spider_s" (sys/time) "last_colony_s" (sys/time)))
         (steps 0))
-    (while (and (< steps 4) (or (= steps 0) (= (get (ces/load-config opts) "gear") "boost")))
-      (let ((rb (pilot/step! pstate opts)))
+    (while (and (< steps 4) (or (= steps 0) (= (get (ces/load-config opts) "gear") "full")))
+      (let ((rb (daemon/step! pstate opts)))
         (set! pstate (get rb "state" pstate)))
       (set! steps (+ steps 1)))
-    (check "pilot BOOST auto-downshifts back to prior gear (off) when tank full" (get (ces/load-config opts) "gear") "off"))
-  (ces/save-config (assoc (ces/load-config opts) "gear" "idle") opts)
+    (check "daemon BOOST auto-downshifts back to prior gear (off) when tank full" (get (ces/load-config opts) "gear") "off"))
+  (ces/save-config (assoc (ces/load-config opts) "gear" "low") opts)
   (ces/write-control (map "cmd" "stop") opts)
-  (let ((r-st (pilot/step! (map "last_ctrl_ts" 0 "last_sync_s" (sys/time) "last_spider_s" (sys/time) "last_colony_s" (sys/time)) opts)))
-    (check "pilot honors stop control" (get r-st "stop") true))
+  (let ((r-st (daemon/step! (map "last_ctrl_ts" 0 "last_sync_s" (sys/time) "last_spider_s" (sys/time) "last_colony_s" (sys/time)) opts)))
+    (check "daemon honors stop control" (get r-st "stop") true))
 
   ; ---- 8. Plain-text peer-info parser + RSS seed calibration + MCP tools ----
   (check "plain peer-info parser extracts address"
@@ -972,11 +972,11 @@
   (check "RSS seed calibrates from feeComputeRssByteDay"
          (> (ces/calc-organelle-seed (map "feeComputeRssByteDay" 17715)) 100000000) true)
   (check "MCP exposes exactly the documented tools" (list/sort (keys CES_MCP_TOOLS))
-         (list "ces_call_lua" "ces_doctor" "ces_drop" "ces_fetch" "ces_name_claim" "ces_ps"
-               "ces_route_status" "ces_service_create" "ces_service_destroy" "ces_service_fund"
-               "ces_service_list" "ces_service_resolve" "ces_service_start" "ces_service_stop" "ces_service_upgrade"
-               "ces_spawn_lua" "ces_status" "ces_stop" "ces_think" "ces_whois"))
-  (check "MCP exposes ces_ps and ces_stop" (and (has? CES_MCP_TOOLS "ces_ps") (has? CES_MCP_TOOLS "ces_stop")) true)
+         (list "ces_call_lua" "ces_doctor" "ces_get" "ces_kill" "ces_name_claim" "ces_ps"
+               "ces_service_create" "ces_service_destroy" "ces_service_fund" "ces_service_list"
+               "ces_service_resolve" "ces_service_start" "ces_service_stop" "ces_service_upgrade" "ces_share"
+               "ces_spawn_lua" "ces_status" "ces_think" "ces_transfer_status" "ces_whois"))
+  (check "MCP exposes ces_ps and ces_kill" (and (has? CES_MCP_TOOLS "ces_ps") (has? CES_MCP_TOOLS "ces_kill")) true)
   (check "ces/mail passed body via temp file" (get MOCK_NET "last_mail_body") "Body")
 )
 
@@ -1010,7 +1010,7 @@
         (cold-pow-opts (map "state_dir" cold-pow-dir))
         (s2-orig (mock-srv "s2.ces:53830")))
     (mock-put-srv! "s2.ces:53830" (assoc s2-orig "pow" 0))
-    (ces/save-config (map "seeds" (list "s1.ces:53830") "gear" "idle" "watermark_raw" 200000000 "replicas" 3 "handle" "") cold-pow-opts)
+    (ces/save-config (map "seeds" (list "s1.ces:53830") "gear" "low" "watermark_raw" 200000000 "replicas" 3 "handle" "") cold-pow-opts)
     (ces/server-add! "s2.ces:53830" (assoc cold-pow-opts "trusted" true "mine_allowed" false))
     (ces/sync-mesh! cold-pow-opts)
     (let ((rf (ces/ensure-fuel! "s2.ces:53830" 5000000 cold-pow-opts)))
@@ -1026,13 +1026,298 @@
       (ces/upkeep-pass! off-opts)
       (check "upkeep-pass! with gear=off performs ZERO mining" (get MOCK_NET "mine_calls") m0)
       (let ((ef-err (try (do (ces/ensure-fuel! "s1.ces:53830" 5000000 off-opts) "OK") (catch e (to-str e)))))
-        (check "direct ensure-fuel! with gear=off refuses to mine" (str/contains? ef-err "mining is OFF") true)
+        (check "direct ensure-fuel! with gear=off refuses to mine" (str/contains? ef-err "mining is off. To mine more, run 'shimu -x ces mine'") true)
         (check "direct ensure-fuel! with gear=off performed ZERO mining" (get MOCK_NET "mine_calls") m0))))
 )
 
+(defn test-command-names (opts)
+  ; The names from version 0.2.3 are gone. The version has no aliases for them.
+  (let ((m0 (get MOCK_NET "mine_calls"))
+        (g0 (get (ces/load-config opts) "gear"))
+        (left (list)))
+    (for (old (list "drop" "fetch" "boost" "cruise" "idle" "off" "route" "find" "stop" "pilot" "seed" "cockpit"))
+      (when (not (= (ces-cli-main (list old "x") opts) 2)) (set! left (push left old))))
+    (check "the old command names are unknown commands" left (list))
+    (check "an old command name mines nothing and changes no level"
+           (list (get MOCK_NET "mine_calls") (get (ces/load-config opts) "gear")) (list m0 g0)))
+  (check "each new command name shows its help"
+         (list/map (fn (c) (ces-cli-main (list c "--help") opts))
+                   (list "share" "get" "mine" "transfer" "server" "kill" "daemon" "commons"))
+         (list 0 0 0 0 0 0 0 0))
+  (check "server find and transfer status keep their options"
+         (list (ces-cli-main (list "server" "find" "--walks" "0") opts)
+               (ces-cli-main (list "transfer" "status" "--json") opts)
+               (ces-cli-main (list "commons" "set" "3") opts)) (list 2 0 2)))
+
+(defn test-small-credit-amounts ()
+  (check "amounts below 0.01 cr show each digit"
+         (list/map ces/format-credits (list 0 1 500000 999999 1000000 5000000 130000000))
+         (list "0.00 cr" "0.00000001 cr" "0.005 cr" "0.00999999 cr" "0.01 cr" "0.05 cr" "1.30 cr")))
+
+(defn test-old-levels-migrate ()
+  ; A `config.json` from version 0.2.3 keeps its level. If not, mining stops and funded files expire.
+  (let ((d (path/join TMP "state_old_levels"))
+        (o (map "state_dir" d))
+        (cfg-p (path/join d "config.json"))
+        (load-as (fn (g r)
+                   (fs/write cfg-p (json/encode (map "gear" g "boost_return_gear" r "handle" "fabi")))
+                   (let ((c (ces/load-config o))) (list (get c "gear") (get c "boost_return_gear") (get c "handle"))))))
+    (fs/mkdir d)
+    (check "old mining levels read as the new names"
+           (list (load-as "idle" "") (load-as "cruise" "") (load-as "boost" "cruise") (load-as "BOOST" "idle") (load-as "off" "off") (load-as "normal" "low"))
+           (list (list "low" "" "fabi") (list "normal" "" "fabi") (list "full" "normal" "fabi") (list "full" "low" "fabi")
+                 (list "off" "off" "fabi") (list "normal" "low" "fabi")))
+    (fs/write cfg-p "{\"gear\":\"cruise\",\"handle\":\"fabi\",\"custom\":7}")
+    (let ((seen ""))
+      (ces-update-json! "config.json" (map) (fn (c) (set! seen (get c "gear")) (assoc c "commons_pct" 1)) o)
+      (check "an update sees the new level name, saves it, and keeps each other key"
+             (let ((c (json/parse (fs/read cfg-p)))) (list seen (get c "gear") (get c "handle") (get c "custom") (get c "commons_pct")))
+             (list "normal" "normal" "fabi" 7 1)))
+    (check "an old level in config.json is not an explicit off" (get (ces/load-config o) "gear_explicit") false)))
+
+(defn test-status-shows-saved-level ()
+  ; `ces mine off` and then `ces status` must show OFF, with a status file from before the change
+  (let ((d (fs/mktemp "ces_level_" true)) (o (map "state_dir" d)))
+    (ces/save-status (map "gear" "normal" "mesh_total" 1 "updated_s" (sys/time)) o)
+    (ces-update-json! "config.json" (map) (fn (c) (assoc c "gear" "off" "gear_explicit" true)) o)
+    (check "a cached status shows the saved mining level"
+           (list (get (ces/load-status o) "gear") (get (ces/load-status o) "mesh_total")) (list "off" 1))
+    (check "no status file gives an empty status" (ces/load-status (map "state_dir" (path/join d "none"))) (map))
+    (fs/rm d)))
+
+(defn test-first-use-mining ()
+  ; A person with zero credits starts a command. The computer mines the first credits.
+  (let ((ep "s1.ces:53830") (prev-ci ces-ci-env?)
+        (fresh (fn (nm)
+                 (let ((o (map "state_dir" (path/join TMP nm))))
+                   (test-seed-mesh! (map ep (map "endpoint" ep "ok" true "balance" 0 "pow_engine" true "builtins" (list "file")
+                                                 "server_key" (get (mock-srv ep) "key") "last_seen" (sys/time))) o)
+                   (assoc o "interactive" true))))
+        (mines (fn () (get MOCK_NET "mine_calls")))
+        (attempt (fn (o need extra)
+                   (let ((notes (list)) (m0 (mines)) (o2 (assoc o "notify" (fn (m) (set! notes (push notes m))))))
+                     (for (k (keys extra)) (set! o2 (assoc o2 k (get extra k))))
+                     (let ((r (try (do (ces/ensure-fuel! ep need o2) "ok") (catch e (to-str e)))))
+                       (map "r" r "mined" (- (mines) m0) "notes" notes))))))
+    (try
+      (do
+        (set! ces-ci-env? (fn () false))
+        (let ((o (fresh "state_first_use"))
+              (a (attempt o 5000000 (map "bootstrap_zero" true)))
+              (cfg (ces/load-config o))
+              (b (attempt o 900000000 (map "bootstrap_zero" true))))
+          (check "the first command with zero credits mines them and tells the user"
+                 (list (get a "r") (get a "mined") (len (get a "notes")) (str/contains? (nth (get a "notes") 0) "no credits yet"))
+                 (list "ok" 1 1 true))
+          (check "first-use mining leaves the level at off" (list (get cfg "gear") (get cfg "gear_explicit")) (list "off" false))
+          (check "a balance that is short but not zero does not mine, and the error names the command"
+                 (list (get b "mined") (len (get b "notes")) (str/contains? (get b "r") "run 'shimu -x ces mine'")) (list 0 0 true)))
+        (let ((o (fresh "state_first_use_off")))
+          (ces-wui/set-gear! "off" nil o)
+          (check "an explicit off stops first-use mining" (get (attempt o 5000000 (map "bootstrap_zero" true)) "mined") 0))
+        (let ((o (fresh "state_first_use_auto")))
+          (check "MCP, the daemon and apps do not start first-use mining"
+                 (list (get (attempt o 5000000 (map)) "mined") (get (attempt o 5000000 (map "bootstrap_zero" true "no_mine" true)) "mined"))
+                 (list 0 0))
+          (set! ces-ci-env? (fn () true))
+          (check "a CI run does not start first-use mining" (get (attempt o 5000000 (map "bootstrap_zero" true)) "mined") 0)
+          (set! ces-ci-env? (fn () false))
+          (let ((m0 (mines)) (f (path/join TMP "first_use.txt")))
+            (fs/write f "hello")
+            (check "a script with no terminal mines nothing, and the error names the command"
+                   (list (str/contains? (try (to-str (ces-cli-main (list "share" f "--ttl" "1h" "--replicas" "1") (assoc o "interactive" false))) (catch e (to-str e)))
+                                        "run 'shimu -x ces mine'") (- (mines) m0)) (list true 0))
+            (check "`ces share` from a new wallet works with no setup"
+                   (list (ces-cli-main (list "share" f "--ttl" "1h" "--replicas" "1") o) (> (mines) m0)) (list 0 true)))))
+      (finally (set! ces-ci-env? prev-ci)))))
+
+(defn test-first-use-permit ()
+  ; One command can need credits two times. The permit is for the full command and not for one step.
+  (let ((ep "s1.ces:53830") (ep2 "s2.ces:53830") (prev-ci ces-ci-env?) (prev-mine ces/mine-one!)
+        (entry (fn (e bal mine?) (map "endpoint" e "ok" true "balance" bal "pow_engine" true "builtins" (list "file") "mine_allowed" mine?
+                                      "server_key" (get (mock-srv e) "key") "last_seen" (sys/time))))
+        (fresh (fn (nm mesh) (let ((o (map "state_dir" (path/join TMP nm) "interactive" true))) (test-seed-mesh! mesh o) o)))
+        (tries (fn (need o) (try (do (ces/ensure-fuel! ep need o) "ok") (catch e (to-str e))))))
+    (try
+      (do
+        (set! ces-ci-env? (fn () false))
+        (let ((notes (list)) (o (fresh "state_permit" (map ep (entry ep 0 true))))
+              (fg (assoc (ces/foreground-opts o) "notify" (fn (m) (set! notes (push notes m)))))
+              (r1 (tries 1000000 fg)) (r2 (tries 700000000 fg)) (r3 (tries 900000000000 (ces/foreground-opts o))))
+          (check "a command that needs credits two times gets them two times" (list r1 r2) (list "ok" "ok"))
+          (check "the next command with some credits does not mine" (str/contains? r3 "mining is off") true)
+          (check "the notice names the server" (str/contains? (nth notes 0) ep) true))
+        (let ((o (fresh "state_permit_other" (map ep (entry ep 0 true) ep2 (entry ep2 500000000 false)))))
+          (check "credits on a server that does not permit mining also count"
+                 (list (ces/should-bootstrap-zero? (ces/load-config o) (assoc o "bootstrap_zero" true))) (list false)))
+        (let ((o (fresh "state_permit_restored" (map ep (entry ep 0 true) ep2 (assoc (entry ep2 0 true) "last_seen" 0))))
+              (s2 (mock-srv ep2)) (n 0))
+          ; `ces key restore` sets each cached balance to zero
+          (mock-put-srv! ep2 (assoc s2 "balances" (assoc (get s2 "balances" (map)) (get (ces/ensure-wallet o) "pubkey") 900000000)))
+          (set! ces/mine-one! (fn (& _a) (set! n (+ n 1)) (map "ok" true "credit" 0)))
+          (tries 5000000 (assoc (ces/foreground-opts o) "no_cross" true))
+          (check "credits on a server with an old cached balance prevent first-use mining"
+                 (list n (get (get (ces/load-mesh o) ep2) "balance" 0)) (list 0 900000000))
+          (set! ces/mine-one! prev-mine)
+          (mock-put-srv! ep2 s2))
+        (let ((o (fresh "state_permit_off" (map ep (entry ep 0 true)))) (n 0))
+          (set! ces/mine-one! (fn (& _a) (set! n (+ n 1)) (ces-wui/set-gear! "off" nil o) (map "ok" true "credit" 0)))
+          (let ((r (tries 5000000 (ces/foreground-opts o))))
+            (check "`ces mine off` stops first-use mining before the next proof"
+                   (list n (str/contains? r "could not mine enough")) (list 1 true)))
+          (set! ces/mine-one! prev-mine)))
+      (finally (set! ces-ci-env? prev-ci) (set! ces/mine-one! prev-mine)))))
+
+(defn test-spending-commands-can-mine ()
+  ; Each foreground command that spends credits must get the options for first-use mining
+  (let ((got (list)) (o (map "state_dir" (path/join TMP "state_spend") "interactive" true))
+        (p1 ces/key-issue!) (p2 ces/commons-fund!) (p3 ces/profile-publish!) (p4 ces/pins-check!) (p5 ces/key-rotate!)
+        (p6 ces/compute-kill!) (p7 ces/profile-rm!)
+        (rec (fn (opts) (set! got (push got (and (get opts "bootstrap_zero" false) (fn? (get opts "first_use" nil))))) (map "ok" true)))
+        (cas (str "/c/" (str/repeat "a" 64))))
+    (try
+      (do
+        (set! ces/key-issue! (fn (_l _a opts) (rec opts)))
+        (set! ces/commons-fund! (fn (_e _p _a opts) (rec opts)))
+        (set! ces/profile-publish! (fn (_p opts) (rec opts)))
+        (set! ces/pins-check! (fn (opts) (rec opts)))
+        (set! ces/key-rotate! (fn (_s opts) (rec opts)))
+        (set! ces/compute-kill! (fn (_p opts) (rec opts)))
+        (set! ces/profile-rm! (fn (opts) (rec opts)))
+        (for (argv (list (list "key" "issue" "a" "1M") (list "commons" "fund" "s1.ces:53830" cas "1M") (list "profile" "publish")
+                         (list "pins" "check" "--repair") (list "key" "rotate" "x.json") (list "kill" "7")
+                         (list "profile" "rm")))
+          (ces-cli-main argv o)))
+      (finally (set! ces/key-issue! p1) (set! ces/commons-fund! p2) (set! ces/profile-publish! p3) (set! ces/pins-check! p4)
+               (set! ces/key-rotate! p5) (set! ces/compute-kill! p6) (set! ces/profile-rm! p7)))
+    (check "these commands that spend credits can mine the first ones" got (list true true true true true true true))))
+
+(defn test-mine-now-keeps-level ()
+  ; `ces mine` is one action. It must not change the saved level or the flag for an explicit level.
+  (let ((ep "s1.ces:53830") (prev-fuel ces/ensure-fuel!) (seen (list)) (saved (list))
+        (mk (fn (nm cfg)
+              (let ((o (map "state_dir" (path/join TMP nm))))
+                (test-seed-mesh! (map ep (map "endpoint" ep "ok" true "balance" 0 "pow_engine" true "builtins" (list "file")
+                                              "server_key" (get (mock-srv ep) "key") "last_seen" (sys/time))) o)
+                (ces-update-json! "config.json" (map) (fn (c) (map/merge c cfg)) o)
+                o)))
+        (level (fn (o) (let ((c (ces/load-config o))) (list (get c "gear") (get c "gear_explicit") (get c "boost_return_gear" ""))))))
+    (try
+      (let ((a (mk "state_mine_new" (map))) (b (mk "state_mine_low" (map "gear" "low" "gear_explicit" true)))
+            (a0 (level a)) (b0 (level b)))
+        (set! ces/ensure-fuel! (fn (_ep _need fo) (set! seen (push seen (get fo "gear"))) (set! saved (push saved (level b))) (map "ok" true)))
+        (ces-cli-main (list "mine") a) (ces-cli-main (list "mine") b)
+        (check "`ces mine` mines at full and does not change the saved level" (list seen (level a) (level b)) (list (list "full" "full") a0 b0))
+        (check "the saved level is correct during the work, so Ctrl-C is safe" (nth saved 1) b0)
+        (ces-cli-main (list "server" "set" ep "watermark=20cr") b)
+        (let ((need 0))
+          (set! ces/ensure-fuel! (fn (_ep n _o) (set! need n) (map "ok" true)))
+          (ces-cli-main (list "mine") b)
+          (check "`ces mine` uses the watermark from `ces server set`" need 2000000000))
+        (let ((prev daemon/running?))
+          (set! daemon/running? (fn (& _o) true))
+          (ces-cli-main (list "mine") b)
+          (set! daemon/running? prev)
+          ; A `resync` or `wake` command that comes next replaces the command in `control.json`
+          (check "with a daemon, `ces mine` also saves the level" (list (level b) (get (ces/read-control b) "cmd")) (list (list "full" true "low") "boost_once")))
+        (set! ces/ensure-fuel! (fn (_ep _need _o) (error "server unreachable")))
+        (check "an error in `ces mine` leaves a new wallet ready for first-use mining"
+               (list (try (do (ces-cli-main (list "mine") a) "no error") (catch _ "error")) (level a)) (list "error" a0)))
+      (finally (set! ces/ensure-fuel! prev-fuel)))
+    (let ((o (mk "state_mine_off" (map "gear" "off" "gear_explicit" true))))
+      (check "`ces mine` works after `ces mine off`, and the level stays off"
+             (list (ces-cli-main (list "mine") o) (> (get (get (ces/load-mesh o) ep) "balance" 0) 0) (level o)) (list 0 true (list "off" true ""))))))
+
+(defn test-old-daemon-stops ()
+  ; A daemon from version 0.2.3 has `pilot.pid`. The new daemon must stop it before it starts.
+  (let ((d (path/join TMP "old_daemon")) (o (map "state_dir" d "stop_wait_ms" 20000)) (script (path/join d "pilot.shimu")))
+    (fs/mkdir d)
+    (fs/write script (str "(def f " (json/encode (path/join d "control.json")) ")\n"
+                          "(fs/write " (json/encode (path/join d "ready")) " \"1\")\n"
+                          "(while (not (str/contains? (try (fs/read f) (catch _ \"\")) \"stop\")) (sys/sleep 20))\n"))
+    (check "with no old daemon there is nothing to stop" (list (daemon/old-running? o) (_daemon-stop-old! o) (fs/file? (path/join d "control.json"))) (list false true false))
+    (let ((p (proc/spawn (list (ces-shimu-bin) script "run") (map "stderr" "null"))))
+      (fs/write (path/join d "pilot.pid") (to-str (get p "pid")))
+      ; The launcher starts the native engine in the same process, and its command line is empty for a moment.
+      ; Thus wait until the script runs.
+      (let ((until (+ (sys/mono-ms) 20000)))
+        (while (and (not (fs/file? (path/join d "ready"))) (< (sys/mono-ms) until)) (sys/sleep 10)))
+      (check "a running old daemon is found, and it is not a new daemon" (list (daemon/old-running? o) (daemon/running? o)) (list true false))
+      (let ((starts 0) (prev _CES_WUI_DAEMON_SPAWNER))
+        (ces-update-json! "config.json" (map) (fn (c) (assoc c "gear" "low" "gear_explicit" true)) o)
+        (ces-wui/set-daemon-spawner! (fn (_cmd _o) (set! starts (+ starts 1)) (map "mock_daemon" true)))
+        (try
+          (check "a window does not replace a running old daemon"
+                 (list (ces-wui/daemon-running? o) (daemon/any-running? o) (ces-wui/session-daemon-ensure! nil o) starts) (list true true nil 0))
+          (finally (ces-wui/set-daemon-spawner! prev))))
+      (check "`ces daemon resync` gives the work to the old daemon"
+             (list (ces-cli-main (list "daemon" "resync") o) (get (ces/read-control o) "cmd")) (list 0 "resync"))
+      (check "an old daemon that does not stop in time blocks the new one" (_daemon-stop-old! (assoc o "stop_wait_ms" 0)) false)
+      (check "the old daemon stops on the stop command" (_daemon-stop-old! o) true)
+      (try (ces/kill-reap! p 2000) (catch _ nil)))
+    (check "old daemon command lines are found, and other programs are not"
+           (list/map _daemon-old-cmdline? (list "/bin/shimu /x/base/lib/ces/pilot.shimu --state-dir /a run" "shimu -x ces pilot run" "/usr/bin/autopilot run" "shimu base/lib/ces/daemon.shimu run"))
+           (list true true false false))))
+
+(defn test-old-service-script ()
+  ; The service from version 0.2.3 starts `pilot.shimu`, and an upgrade does not change that service
+  (let ((r (proc/run (list (ces-shimu-bin) (path/join (path/dirname (sys/script-path)) "pilot.shimu") "--help") (map "timeout_ms" 60000 "stdin" ""))))
+    (check "the old service script starts the new daemon" (list (get r "code") (str/trim (get r "out"))) (list 0 "usage: daemon.shimu [--state-dir D] run")))
+  (check "a new daemon that the old service started is a new daemon" (daemon-cmdline-is-daemon? "/bin/shimu /x/base/lib/ces/pilot.shimu run") true))
+
+(defn test-service-tools-do-not-raise ()
+  ; The service manager can be missing or slow. `daemon on` must still do its other steps.
+  (check "a missing program and a program with a time limit give a result and not an error"
+         (list (get (_daemon-run-tool (list "no-such-program-x")) "code")
+               (if (nil? (sys/which "sleep")) 124 (get (_daemon-run-tool (list "sleep" "5") 50) "code"))) (list 127 124)))
+
+(defn test-second-daemon-tries-again ()
+  ; If the code is 0, the service manager does not start this daemon again after the first one stops
+  (let ((o (map "state_dir" (path/join TMP "second_daemon"))) (prev daemon/running?))
+    (fs/mkdir (path/join (get o "state_dir") "daemon.lock"))
+    (try
+      (do
+        (set! daemon/running? (fn (& _o) true))
+        (check "a daemon that finds a running daemon gives an error code" (daemon/run-loop o) 1))
+      (finally (set! daemon/running? prev)))))
+
+(defn test-stopped-full-goes-back ()
+  ; FULL is for one time. If a daemon stops before the target, the saved level must not stay at FULL.
+  (let ((o (map "state_dir" (path/join TMP "end_full")))
+        (end-with (fn (cfg)
+                    (ces-update-json! "config.json" (map) (fn (_) cfg) o)
+                    (_daemon-end-full! o)
+                    (let ((c (ces/load-config o))) (list (get c "gear") (get c "gear_explicit") (get c "boost_return_gear" "") (get c "bootstrap_mining" false))))))
+    (check "the previous level comes back, and other levels stay"
+           (list (end-with (ces/full-for-now (map "gear" "off" "gear_explicit" true)))
+                 (end-with (ces/full-for-now (ces/full-for-now (map "gear" "normal" "gear_explicit" true))))
+                 (end-with (map "gear" "low" "gear_explicit" true))
+                 (end-with (map "gear" "full" "boost_return_gear" "off" "bootstrap_mining" true)))
+           (list (list "off" true "" false) (list "normal" true "" false) (list "low" true "" false) (list "full" false "off" true)))))
+
+(defn test-old-service-removed ()
+  ; One service is sufficient. `daemon on` and `daemon off` remove the old one.
+  (let ((d (path/join TMP "old_service")) (calls (list))
+        (run (fn (argv) (set! calls (push calls (str/join argv " "))) (map "code" 0)))
+        (old-u (path/join d "shimu-ces-pilot.service")) (new-u (path/join d "shimu-ces-daemon.service"))
+        (old-l (path/join d "org.shimu.ces.pilot.plist")))
+    (fs/mkdir d)
+    (fs/write old-u "[Unit]\n") (fs/write new-u "[Unit]\n") (fs/write old-l "<plist/>")
+    (let ((r1 (_daemon-remove-pilot-service! (map "kind" "systemd-user" "path" new-u) run))
+          (r2 (_daemon-remove-pilot-service! (map "kind" "systemd-user" "path" new-u) run))
+          (n-sys (len calls))
+          (r3 (_daemon-remove-pilot-service! (map "kind" "launchd" "path" (path/join d "org.shimu.ces.daemon.plist")) run)))
+      (check "the old systemd service is removed one time, and the new one stays"
+             (list r1 (= r2 true) n-sys (fs/file? old-u) (fs/file? new-u) (nth calls 0))
+             (list true false 2 false true "systemctl --user disable --now shimu-ces-pilot.service"))
+      (check "the old launchd service is removed" (list r3 (fs/file? old-l) (str/contains? (nth calls 2) "org.shimu.ces.pilot")) (list true false true)))
+    (check "the old Windows task is removed when it is there"
+           (list (_daemon-remove-pilot-service! (map "kind" "schtasks") run)
+                 (_daemon-remove-pilot-service! (map "kind" "schtasks") (fn (_a) (map "code" 1)))) (list true false))))
+
 (defn test-failover-and-mailbox-ack (sdir opts)
   ; 9g. fetch fails over from TAMPERED replica 0 to intact replica 1
-  (let ((dr2 (ces/drop (str/to-bytes "failover-magic") (assoc opts "ttl" "24h" "replicas" 2)))
+  (let ((dr2 (ces/share (str/to-bytes "failover-magic") (assoc opts "ttl" "24h" "replicas" 2)))
         (eps (get dr2 "endpoints"))
         (ep0 (nth eps 0))
         (s0 (mock-srv ep0))
@@ -1040,24 +1325,24 @@
         (b0 (get f0 "bytes"))
         (bad0 (concat (list/slice b0 0 (- (len b0) 1)) (list (% (+ (nth b0 (- (len b0) 1)) 7) 256)))))
     (mock-put-srv! ep0 (assoc s0 "files" (assoc (get s0 "files") (get dr2 "remote") (assoc f0 "bytes" bad0))))
-    (let ((fr2 (ces/fetch (get dr2 "link") opts)))
+    (let ((fr2 (ces/get (get dr2 "link") opts)))
       (check "fetch recovers from tampered replica 0 via replica 1" (get fr2 "text") "failover-magic")
       (check "fetch skipped tampered replica 0" (not (= (get fr2 "endpoint") ep0)) true)))
 
-  ; 9i. Pilot fresh startup ignores stale control.json "stop"
+  ; 9i. Daemon fresh startup ignores stale control.json "stop"
   (ces-mcp/set-state-dir! sdir)
   (ces-mcp/reset-budget!)
   (ces/write-control (map "cmd" "stop") opts)
-  (let ((init-ts (pilot/init-ctrl-ts opts))
-        (r-fresh (pilot/step! (map "last_ctrl_ts" init-ts "last_sync_s" (sys/time) "last_spider_s" (sys/time) "last_colony_s" (sys/time)) opts)))
-    (check "fresh pilot ignores stale pre-existing stop command" (get r-fresh "stop") false))
+  (let ((init-ts (daemon/init-ctrl-ts opts))
+        (r-fresh (daemon/step! (map "last_ctrl_ts" init-ts "last_sync_s" (sys/time) "last_spider_s" (sys/time) "last_colony_s" (sys/time)) opts)))
+    (check "fresh daemon ignores stale pre-existing stop command" (get r-fresh "stop") false))
 )
 
 (defn test-hud-mcp-and-arbitrage (sdir opts)
   ; 9j. HUD byte rollover + narrow cockpit clamp + MCP spend/truncation caps
   (check "format-bytes avoids .10MB rollover" (hud/format-bytes (- (* 2 1048576) 1)) "1.9MB")
   (check "format-bytes avoids .10GB rollover" (hud/format-bytes (- (* 2 1073741824) 1)) "1.9GB")
-  (let ((narrow-st (map "fuel_pct" 50 "gear" "idle" "handle" "very_long_handle_name_123456"
+  (let ((narrow-st (map "fuel_pct" 50 "gear" "low" "handle" "very_long_handle_name_123456"
                         "pubkey" "660868ffd74e8f6cdb4db9207eea778d47db3d42e5811d654abb596ae3da3899"
                         "peers" (list (map "endpoint" "a:1" "ok" true) (map "endpoint" "b:2" "ok" true)
                                       (map "endpoint" "c:3" "ok" true) (map "endpoint" "d:4" "ok" true))))
@@ -1084,8 +1369,8 @@
   ; MCP 64 KiB output truncation check
   (ces-mcp/set-state-dir! sdir)
   (let ((big-txt (str/join (list/map (fn (_) "ABCDEFGHIJ") (range 7000)) ""))
-        (dr-big (ces/drop (str/to-bytes big-txt) (assoc opts "ttl" "24h" "replicas" 1)))
-        (mf (tool-ces-fetch (map "link" (get dr-big "link")))))
+        (dr-big (ces/share (str/to-bytes big-txt) (assoc opts "ttl" "24h" "replicas" 1)))
+        (mf (tool-ces-get (map "link" (get dr-big "link")))))
     (check "MCP fetch truncates >64KiB text" (get mf "truncated") true)
     (check "MCP fetch caps text to 65536 bytes" (str/len (get mf "text")) 65536))
   (check "ces-flatten-bytes merges 5 byte chunks cleanly"
@@ -1134,7 +1419,7 @@
                                                                    "e" (list "stranger.evil:53830")))))))
     (mock-put-srv! "stranger.evil:53830" evil-srv)
     (let ((m-before (get MOCK_NET "mine_calls"))
-          (ferr (try (do (ces/fetch evil-link opts) "OK") (catch e (to-str e)))))
+          (ferr (try (do (ces/get evil-link opts) "OK") (catch e (to-str e)))))
       (check "untrusted link refuses to mine on stranger host" (str/contains? ferr "untrusted endpoint") true)
       (check "untrusted link triggered ZERO mining" (get MOCK_NET "mine_calls") m-before)
       (check "untrusted endpoint NOT persisted into mesh.json" (has? (ces/load-mesh opts) "stranger.evil:53830") false)))
@@ -1153,14 +1438,14 @@
   (let ((t-before (get MOCK_NET "think_calls")))
     (check "CLI ask --help returns 0 without spending credits" (ces-cli-main (list "ask" "--help") opts) 0)
     (check "CLI ask --help made ZERO think calls" (get MOCK_NET "think_calls") t-before)
-    (check "CLI drop --ttll typo rejected with exit 2"
-           (ces-cli-main (list "drop" "--ttll" "1h") opts) 2))
+    (check "CLI share --ttll typo rejected with exit 2"
+           (ces-cli-main (list "share" "--ttll" "1h") opts) 2))
   ; Inverse verbs: unpin, tofu-forget, seed-rm
   (let ((up (ces/unpin! (str "/h/" (get (ces/ensure-wallet opts) "pubkey") "/index.html") opts))
         (tf (ces/tofu-forget! "@bob" opts)))
     (check "ces/unpin! removed published pin" (get up "removed") 1)
     (check "ces/tofu-forget! removed @bob TOFU pin" (get tf "removed") true))
-  (ces-cli-main (list "seed" "add" "s2.ces:53830") opts)
+  (ces-cli-main (list "server" "add" "s2.ces:53830") opts)
   (check "ces/seed-rm! refuses while active pin exists without force"
          (str/contains? (err-of (fn () (ces/seed-rm! "s2.ces:53830" opts))) "active obligations") true)
   (ces/seed-rm! "s2.ces:53830" (assoc opts "force" true))
@@ -1220,35 +1505,35 @@
     ; Strip .shimu-sig from replica 0 ONLY -> MUST fail over to replica 1 and return verified=true!
     (let ((s1 (mock-srv "s1.ces:53830")))
       (mock-put-srv! "s1.ces:53830" (assoc s1 "files" (dissoc (get s1 "files") sig-rem))))
-    (let ((fr-fo (ces/fetch "@alice/app.shimu" opts)))
+    (let ((fr-fo (ces/get "@alice/app.shimu" opts)))
       (check "fetch skips stripped replica 0 and verifies on replica 1" (get fr-fo "verified") true)
       (check "fetch recovered from signed replica" (not (= (get fr-fo "endpoint") "s1.ces:53830")) true))
     ; Strip .shimu-sig from ALL replicas -> MUST reject by default, allow only with allow_unsigned=true!
     (for (tep (list "s1.ces:53830" "s2.ces:53830" "s3.ces:53830"))
       (let ((ts (mock-srv tep)))
         (mock-put-srv! tep (assoc ts "files" (dissoc (get ts "files") sig-rem)))))
-    (let ((strip-err (try (do (ces/fetch "@alice/app.shimu" opts) "OK") (catch e (to-str e)))))
+    (let ((strip-err (try (do (ces/get "@alice/app.shimu" opts) "OK") (catch e (to-str e)))))
       (check "fetch rejects unsigned published file by default" (not (= strip-err "OK")) true))
-    (let ((fr-un (ces/fetch "@alice/app.shimu" (assoc opts "allow_unsigned" true))))
+    (let ((fr-un (ces/get "@alice/app.shimu" (assoc opts "allow_unsigned" true))))
       (check "fetch allow_unsigned=true succeeds with verified=false"
              (list (get fr-un "ok") (get fr-un "verified") (get fr-un "text"))
              (list true false "signed-app-v1")))
     (ces/tofu-forget! "alice" opts))
 
-  ; 11c. MCP drop TTL/size caps, ces_ps & ces_stop
+  ; 11c. MCP drop TTL/size caps, ces_ps & ces_kill
   (ces-mcp/set-state-dir! sdir)
   (ces-mcp/reset-budget!)
-  (let ((bad-ttl (try (tool-ces-drop (map "text" "hi" "ttl" "100w")) (catch e (to-str e))))
+  (let ((bad-ttl (try (tool-ces-share (map "text" "hi" "ttl" "100w")) (catch e (to-str e))))
         (big-drop (str/join (list/map (fn (_) "0123456789abcdef") (range 17000)) ""))
-        (bad-sz  (try (tool-ces-drop (map "text" big-drop "ttl" "1h")) (catch e (to-str e)))))
+        (bad-sz  (try (tool-ces-share (map "text" big-drop "ttl" "1h")) (catch e (to-str e)))))
     (check "MCP drop rejects TTL > 30d" (str/contains? bad-ttl "30d") true)
     (check "MCP drop rejects payload > 256 KiB" (str/contains? bad-sz "262144") true))
   (let ((sp-m (tool-ces-spawn-lua (map "name" "mcp_echo" "lua_source" "ces.run()\n" "endpoint" "s1.ces:53830")))
         (ps-m (tool-ces-ps (map "endpoint" "s1.ces:53830")))
-        (st-m (tool-ces-stop (map "pid" (get sp-m "pid") "endpoint" "s1.ces:53830"))))
+        (st-m (tool-ces-kill (map "pid" (get sp-m "pid") "endpoint" "s1.ces:53830"))))
     (check "MCP spawn-lua succeeds with default capped deposit" (get sp-m "ok") true)
     (check "MCP ces_ps lists instances" (get ps-m "ok") true)
-    (check "MCP ces_stop stops spawned pid" (get st-m "ok") true))
+    (check "MCP ces_kill stops spawned pid" (get st-m "ok") true))
 )
 
 (defn test-cooldowns-restore-and-sanitization (opts)
@@ -1256,7 +1541,7 @@
   (let ((cd-dir (path/join TMP "state_seed_cd"))
         (cd-opts (map "state_dir" cd-dir))
         (s2-orig (mock-srv "s2.ces:53830")))
-    (ces/save-config (map "seeds" (list "s1.ces:53830" "s2.ces:53830") "gear" "idle" "watermark_raw" 200000000 "replicas" 2 "handle" "") cd-opts)
+    (ces/save-config (map "seeds" (list "s1.ces:53830" "s2.ces:53830") "gear" "low" "watermark_raw" 200000000 "replicas" 2 "handle" "") cd-opts)
     (let ((cw (ces/ensure-wallet cd-opts)))
       (let ((s1 (mock-srv "s1.ces:53830")))
         (mock-put-srv! "s1.ces:53830" (assoc s1 "balances" (assoc (get s1 "balances") (get cw "pubkey") 50000000))))
@@ -1286,7 +1571,7 @@
 )
 
 (defn test-mcp-isolation-and-budget (sdir opts)
-  ; ---- 12. MCP Isolation, Mailbox Recovery, Rate Clamping, Pruning, Pilot & Framing ----
+  ; ---- 12. MCP Isolation, Mailbox Recovery, Rate Clamping, Pruning, Daemon & Framing ----
   ; 12a. MCP rejects arbitrary untrusted endpoint without poisoning mesh.json or mining
   (ces-mcp/set-state-dir! sdir)
   (ces-mcp/reset-budget!)
@@ -1308,7 +1593,7 @@
     (let ((spent-before (ces-mcp/session-spent)))
       (tool-ces-call-lua (map "pid" (get sp0 "pid") "memo" "ping" "tip_raw" 0 "endpoint" "s1.ces:53830"))
       (check "MCP call_lua with tip_raw=0 still debits >= 1M floor" (>= (- (ces-mcp/session-spent) spent-before) 1000000) true))
-    (tool-ces-stop (map "pid" (get sp0 "pid") "endpoint" "s1.ces:53830")))
+    (tool-ces-kill (map "pid" (get sp0 "pid") "endpoint" "s1.ces:53830")))
   ; Cumulative 100M session cap allows two 45M spawns and blocks the third
   (ces-mcp/reset-budget!)
   (tool-ces-spawn-lua (map "name" "cap1" "lua_source" "ces.run()\n" "deposit_raw" 45000000 "endpoint" "s1.ces:53830"))
@@ -1325,12 +1610,12 @@
          (< (ces/calc-deposit 1024 86400 (map "feeFileRent" 9999999999 "feeFileWrite" 9999999999)) 2000000000) true)
 )
 
-(defn test-pruning-pilot-and-framing (opts)
+(defn test-pruning-daemon-and-framing (opts)
   ; 12e. Explicit servers.json retention + failed ping preserves last_seen (never resets clock)
   (let ((pr-dir (path/join TMP "state_prune"))
         (pr-opts (map "state_dir" pr-dir))
         (old-ts (- (sys/time) (* 8 86400))))
-    (ces/save-config (map "seeds" (list "s1.ces:53830") "gear" "idle" "watermark_raw" 200000000 "replicas" 3 "handle" "") pr-opts)
+    (ces/save-config (map "seeds" (list "s1.ces:53830") "gear" "low" "watermark_raw" 200000000 "replicas" 3 "handle" "") pr-opts)
     (test-seed-mesh! (map "s1.ces:53830" (map "endpoint" "s1.ces:53830" "ok" true "last_seen" (sys/time) "server_key" (get (mock-srv "s1.ces:53830") "key"))
                         "dead.ces:53830" (map "endpoint" "dead.ces:53830" "ok" false "last_seen" old-ts "server_key" "4444444444444444444444444444444444444444444444444444444444444444")) pr-opts)
     (ces/sync-mesh! (assoc pr-opts "no_spider" true "no_seed_probe" true))
@@ -1348,12 +1633,18 @@
              (get (get (ces/load-mesh pr-opts) "s2.ces:53830" (map)) "last_seen" 0) t-old)
       (mock-put-srv! "s2.ces:53830" s2-orig)))
 
-  ; 12f. Pilot cmdline matches cli.shimu pilot run; service-spec forwards --state-dir
-  (check "pilot-cmdline-is-pilot? matches cli.shimu pilot run" (pilot-cmdline-is-pilot? "/bin/sh ./shimu.cmd base/lib/ces/cli.shimu pilot run") true)
-  (check "pilot-cmdline-is-pilot? matches pilot.shimu run" (pilot-cmdline-is-pilot? "/usr/bin/shimu base/lib/ces/pilot.shimu run") true)
-  (check "pilot-cmdline-is-pilot? rejects unrelated process" (pilot-cmdline-is-pilot? "/usr/bin/python3 app.py") false)
-  (let ((sp-sd (pilot/service-spec (map "state_dir" "/tmp/custom_ces"))))
-    (check "pilot/service-spec includes --state-dir when set"
+  ; 12f. Daemon cmdline matches cli.shimu daemon run; service-spec forwards --state-dir
+  (check "daemon-cmdline-is-daemon? matches cli.shimu daemon run" (daemon-cmdline-is-daemon? "/bin/sh ./shimu.cmd base/lib/ces/cli.shimu daemon run") true)
+  (check "daemon-cmdline-is-daemon? matches daemon.shimu run" (daemon-cmdline-is-daemon? "/usr/bin/shimu base/lib/ces/daemon.shimu run") true)
+  (check "daemon-cmdline-is-daemon? rejects unrelated process" (daemon-cmdline-is-daemon? "/usr/bin/python3 app.py") false)
+  (check "daemon-cmdline-is-daemon? rejects other programs with daemon in the name"
+         (list (daemon-cmdline-is-daemon? "/usr/bin/dbus-daemon --session --address=systemd:")
+               (daemon-cmdline-is-daemon? "/usr/bin/shimu serve.shimu --daemon /srv/processes")
+               (daemon-cmdline-is-daemon? "/usr/bin/shimu -x ces --state-dir /tmp/a daemon run")
+               (daemon-cmdline-is-daemon? "\"C:\\bin\\shimu.exe\" \"-x\" \"ces\" \"daemon\" \"run\""))
+         (list false false true true))
+  (let ((sp-sd (daemon/service-spec (map "state_dir" "/tmp/custom_ces"))))
+    (check "daemon/service-spec includes --state-dir when set"
            (str/contains? (get sp-sd "content" (get sp-sd "cmd" "")) "/tmp/custom_ces") true))
 
   ; 12g. Strict endpoint validator & C1/newline-safe text sanitizer
@@ -1366,8 +1657,8 @@
 
   ; 12i. ces:d1: manifest without k or h is rejected (no unverified plaintext bypass)
   (let ((bad-lnk (str "ces:d1:" (b64/url-encode (json/encode (map "r" "/h/dead/x" "e" (list "s1.ces:53830"))))))
-        (bad-err (try (do (ces/fetch bad-lnk opts) "OK") (catch e (to-str e)))))
-    (check "ces/fetch rejects ces:d1: link missing both k and h" (str/contains? bad-err "decryption key") true))
+        (bad-err (try (do (ces/get bad-lnk opts) "OK") (catch e (to-str e)))))
+    (check "ces/get rejects ces:d1: link missing both k and h" (str/contains? bad-err "decryption key") true))
 
   ; 12j. Key restore rejects trailing garbage & resets stale handle/balance on valid restore
   (let ((kr2-dir (path/join TMP "state_kr2"))
@@ -1375,7 +1666,7 @@
         (garb-f (path/join TMP "garb.key"))
         (good-f (path/join TMP "good.key")))
     (ces/ensure-wallet kr2-opts)
-    (ces/save-config (map "seeds" (list "s1.ces:53830") "gear" "idle" "watermark_raw" 200000000 "replicas" 3 "handle" "oldhandle") kr2-opts)
+    (ces/save-config (map "seeds" (list "s1.ces:53830") "gear" "low" "watermark_raw" 200000000 "replicas" 3 "handle" "oldhandle") kr2-opts)
     (test-seed-mesh! (map "s1.ces:53830" (map "endpoint" "s1.ces:53830" "ok" true "balance" 99999999)) kr2-opts)
     (fs/write garb-f "00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaEXTRA\n")
     (check "key restore rejects 66+ char trailing garbage"
@@ -1406,23 +1697,31 @@
 
 (defn test-mcp-containment (sdir opts)
   ; ---- 13. MCP Containment, Remote JSON Safety, Upkeep Cooldowns & Strict CLI Regressions ----
-  ; 13a. MCP ces_fetch enforces trusted_only=true (zero SSRF/probe), max_bytes cap, and TX floor spend debit
+  ; 13a. MCP ces_get enforces trusted_only=true (zero SSRF/probe), max_bytes cap, and TX floor spend debit
   (ces-mcp/set-state-dir! sdir)
   (ces-mcp/reset-budget!)
   (let ((stranger-lnk (str "ces:d1:" (b64/url-encode (json/encode (map "r" "/h/dead/x"
                                                                        "h" "0000000000000000000000000000000000000000000000000000000000000000"
                                                                        "e" (list "stranger.evil:53830")))))))
     (set! MOCK_NET (assoc MOCK_NET "ping_eps" (list)))
-    (let ((fe (try (tool-ces-fetch (map "link" stranger-lnk)) (catch e (to-str e)))))
-      (check "MCP ces_fetch rejects unknown drop-link endpoint under trusted_only"
+    (let ((fe (try (tool-ces-get (map "link" stranger-lnk)) (catch e (to-str e)))))
+      (check "MCP ces_get rejects unknown drop-link endpoint under trusted_only"
              (str/contains? fe "trusted_only") true)
-      (check "MCP ces_fetch performed ZERO probe/ping to unknown endpoint"
+      (check "MCP ces_get performed ZERO probe/ping to unknown endpoint"
              (list/contains? (get MOCK_NET "ping_eps") "stranger.evil:53830") false)
-      (check "MCP ces_fetch debited >= 1M TX floor before I/O" (>= (ces-mcp/session-spent) 1000000) true)))
-  (let ((dr-big (ces/drop (str/to-bytes "0123456789abcdef") (assoc opts "public" true)))
-        (cap-err (try (do (ces/fetch (get dr-big "link") (assoc opts "max_bytes" 8)) "OK") (catch e (to-str e)))))
-    (check "ces/fetch rejects remote file exceeding max_bytes via pre-flight stat"
+      (check "MCP ces_get debited >= 1M TX floor before I/O" (>= (ces-mcp/session-spent) 1000000) true)))
+  (let ((dr-big (ces/share (str/to-bytes "0123456789abcdef") (assoc opts "public" true)))
+        (cap-err (try (do (ces/get (get dr-big "link") (assoc opts "max_bytes" 8)) "OK") (catch e (to-str e)))))
+    (check "ces/get rejects remote file exceeding max_bytes via pre-flight stat"
            (str/contains? cap-err "max_bytes") true))
+  (let ((n 70000) (dr (ces/share (list/repeat n 65) opts))
+        (try-cap (fn (c) (try (len (get (ces/get (get dr "link") (assoc opts "max_bytes" c)) "bytes")) (catch e (str/contains? e "max_bytes"))))))
+    (check "`max_bytes` is the limit for the content of an encrypted file" (list (get dr "encrypted") (try-cap n) (try-cap (- n 1))) (list true n true))
+    (check "the size of an encrypted file is known before the download"
+           (list/map (fn (k) (= (_ces-sealed-size k) (len (get (ces-seal-bytes (list/repeat k 1)) "blob")))) (list 0 1 65535 65536 65537 131072 131073))
+           (list true true true true true true true)))
+  (check "`ces/share` refuses a `public` value that is not true or false"
+         (str/contains? (try (do (ces/share "x" (assoc opts "public" "false")) "uploaded") (catch e (to-str e))) "`public` must be true or false") true)
 
   ; Verify status(refresh=true), ps, think debit budget
   (ces-mcp/reset-budget!)
@@ -1438,12 +1737,12 @@
   (ces-mcp/reset-budget!)
 )
 
-(defn test-remote-json-and-pilot-upkeep (opts)
+(defn test-remote-json-and-daemon-upkeep (opts)
   ; 13d. Remote malformed/null JSON never crashes sync-mesh!, server-info, or instance parsing
   (let ((nj-dir (path/join TMP "state_null_json"))
         (nj-opts (map "state_dir" nj-dir))
         (s3-orig (mock-srv "s3.ces:53830")))
-    (ces/save-config (map "seeds" (list "s1.ces:53830" "s3.ces:53830") "gear" "idle" "watermark_raw" 200000000 "replicas" 3 "handle" "") nj-opts)
+    (ces/save-config (map "seeds" (list "s1.ces:53830" "s3.ces:53830") "gear" "low" "watermark_raw" 200000000 "replicas" 3 "handle" "") nj-opts)
     (mock-put-srv! "s3.ces:53830" (assoc s3-orig "ping_raw" "{\"status\":\"ok\",\"serverPublicKey\":null}"))
     (let ((sy-null (ces/sync-mesh! (assoc nj-opts "no_spider" true "no_seed_probe" true))))
       (check "sync-mesh! survives null serverPublicKey without crashing" (get (get sy-null "status") "mesh_healthy") 1)
@@ -1472,13 +1771,13 @@
       (check "ces-merge-mesh! flags mismatch in keys.json on silent swap" (get tk "mismatch") true)
       (check "ces-merge-mesh! marks swapped peer unhealthy in cache.json" (get tc "ok") false)))
 
-  ; 13f. Pilot upkeep cooldowns, .shimu-sig NOT_FOUND pruning, self-only colony funding, & isolated install guard
+  ; 13f. Daemon upkeep cooldowns, .shimu-sig NOT_FOUND pruning, self-only colony funding, & isolated install guard
   (let ((hu-dir (path/join TMP "state_hu_cd"))
         (hu-opts (map "state_dir" hu-dir))
         (w-hu (ces/ensure-wallet hu-opts))
         (s1-orig (mock-srv "s1.ces:53830"))
         (s2-orig (mock-srv "s2.ces:53830")))
-    (ces/save-config (map "seeds" (list "s1.ces:53830" "s2.ces:53830") "gear" "idle" "watermark_raw" 200000000 "replicas" 2 "handle" "huuser") hu-opts)
+    (ces/save-config (map "seeds" (list "s1.ces:53830" "s2.ces:53830") "gear" "low" "watermark_raw" 200000000 "replicas" 2 "handle" "huuser") hu-opts)
     (mock-put-srv! "s1.ces:53830" (assoc s1-orig "balances" (assoc (get s1-orig "balances") (get w-hu "pubkey") 50000000)))
     (ces/sync-mesh! (assoc hu-opts "no_seed_probe" true))
     (let ((mesh1 (ces/load-mesh hu-opts)))
@@ -1502,8 +1801,8 @@
            (ces-renew-pin-ep! (map "remote" rem "sig_remote" (str rem ".shimu-sig") "size" 2 "ttl_secs" 3600)
                                "s1.ces:53830" (get (ces/load-mesh opts) "s1.ces:53830") w-pin opts)
            "pruned"))
-  (check "pilot/install! refuses to overwrite global service with custom --state-dir"
-         (get (pilot/install! (map "state_dir" (path/join TMP "iso_pilot"))) "ok") false)
+  (check "daemon/install! refuses to overwrite global service with custom --state-dir"
+         (get (daemon/install! (map "state_dir" (path/join TMP "iso_daemon"))) "ok") false)
 )
 
 (defn test-ssrf-and-cli-strictness (opts)
@@ -1524,14 +1823,15 @@
   ; 13h. Strict CLI arg handling, lunch $15 whole-dollar fix, queue poison-pill, beam replay, think endpoint
   (let ((g-before (get (ces/load-config opts) "gear"))
         (m-before (get MOCK_NET "mine_calls")))
-    (check "CLI boost --help exits 0 without mining" (ces-cli-main (list "boost" "--help") opts) 0)
-    (check "CLI boost --help leaves gear unchanged" (get (ces/load-config opts) "gear") g-before)
-    (check "CLI boost --help triggered ZERO mining" (get MOCK_NET "mine_calls") m-before)
-    (check "CLI boost --typo exits 2" (ces-cli-main (list "boost" "--typo") opts) 2)
-    (check "CLI cockpit --typo exits 2" (ces-cli-main (list "cockpit" "--typo") opts) 2)
+    (check "CLI mine --help exits 0 without mining" (ces-cli-main (list "mine" "--help") opts) 0)
+    (check "CLI mine --help leaves the level unchanged" (get (ces/load-config opts) "gear") g-before)
+    (check "CLI mine --help triggered ZERO mining" (get MOCK_NET "mine_calls") m-before)
+    (check "CLI mine with an unknown level exits 2" (ces-cli-main (list "mine" "turbo") opts) 2)
+    (check "CLI mine with two arguments exits 2" (ces-cli-main (list "mine" "low" "low") opts) 2)
+    (check "CLI mine errors trigger ZERO mining" (get MOCK_NET "mine_calls") m-before)
     (check "CLI mcp --help exits 0 without blocking stdin" (ces-cli-main (list "mcp" "--help") opts) 0)
     (check "CLI mcp --typo exits 2" (ces-cli-main (list "mcp" "--typo") opts) 2)
-    (check "CLI drop --public=false exits 2 (boolean flag not split)" (ces-cli-main (list "drop" "--public=false") opts) 2)
+    (check "CLI share --public=false exits 2 (boolean flag not split)" (ces-cli-main (list "share" "--public=false") opts) 2)
     (check "CLI app publish --help exits 0" (ces-cli-main (list "app" "publish" "--help") opts) 0)
     (check "CLI app inspect --help exits 0" (ces-cli-main (list "app" "inspect" "--help") opts) 0)
     (check "CLI app run --help exits 0" (ces-cli-main (list "app" "run" "--help") opts) 0))
@@ -1561,12 +1861,12 @@
   (ces-mcp/set-state-dir! sdir)
   (ces-mcp/reset-budget!)
   (let ((long-nm (str/join (list/map (fn (_) "abcdefgh") (range 40)) ""))
-        (e-nm (try (tool-ces-drop (map "text" "hi" "name" long-nm)) (catch e (to-str e)))))
+        (e-nm (try (tool-ces-share (map "text" "hi" "name" long-nm)) (catch e (to-str e)))))
     (check "MCP drop rejects name > 256 bytes" (str/contains? e-nm "256") true))
   (ces-mcp/reset-budget!)
   (let ((sp-z (tool-ces-spawn-lua (map "name" "zdep" "lua_source" "ces.run()\n" "deposit_raw" 0 "endpoint" "s1.ces:53830"))))
     (check "MCP spawn_lua deposit_raw=0 debits >= 3M launch headroom" (>= (ces-mcp/session-spent) 3000000) true)
-    (tool-ces-stop (map "pid" (get sp-z "pid") "endpoint" "s1.ces:53830")))
+    (tool-ces-kill (map "pid" (get sp-z "pid") "endpoint" "s1.ces:53830")))
   (ces-mcp/reset-budget!)
 
   ; 14c. Fail-closed send --secret / --secret-file (never silent plaintext downgrade) & strict numeric CLI flags
@@ -1576,18 +1876,18 @@
            (ces-cli-main (list "send" "@alice" "top-secret" "--secret" "") opts) 2)
     (check "CLI send --secret-file empty fails closed with exit 2"
            (ces-cli-main (list "send" "@alice" "top-secret" "--secret-file" empty-sf) opts) 2))
-  (check "CLI drop --replicas abc exits 2" (ces-cli-main (list "drop" "--replicas" "abc") opts) 2)
-  (check "CLI drop --replicas 0 exits 2" (ces-cli-main (list "drop" "--replicas" "0") opts) 2)
+  (check "CLI share --replicas abc exits 2" (ces-cli-main (list "share" "--replicas" "abc") opts) 2)
+  (check "CLI share --replicas 0 exits 2" (ces-cli-main (list "share" "--replicas" "0") opts) 2)
   (check "CLI room sync -1 exits 2" (ces-cli-main (list "room" "r1" "sync" "-1") opts) 2)
   (check "CLI queue take --lease abc exits 2" (ces-cli-main (list "queue" "q1" "take" "--lease" "abc") opts) 2)
   (check "CLI ui --help exits 0 and documents --check" (ces-cli-main (list "ui" "--help") opts) 0)
 
   ; 14d. ces:d1: null companion field safety, .shimu-sig 4 KiB cap, and post-download file-get max_bytes
-  (let ((dr-k (ces/drop (str/to-bytes "null-h-ok") (assoc opts "ttl" "1h" "replicas" 1)))
+  (let ((dr-k (ces/share (str/to-bytes "null-h-ok") (assoc opts "ttl" "1h" "replicas" 1)))
         (m-orig (json/parse (b64/url-decode (str/slice (get dr-k "link") 7 (str/len (get dr-k "link"))))))
         (lnk-null-h (str "ces:d1:" (b64/url-encode (json/encode (assoc m-orig "h" nil)))))
-        (got-null-h (ces/fetch lnk-null-h opts)))
-    (check "ces/fetch handles ces:d1: with valid k and explicit h:null" (get got-null-h "text") "null-h-ok"))
+        (got-null-h (ces/get lnk-null-h opts)))
+    (check "ces/get handles ces:d1: with valid k and explicit h:null" (get got-null-h "text") "null-h-ok"))
   (let ((w-sig (ces/ensure-wallet opts))
         (ep "s1.ces:53830")
         (s1 (mock-srv ep))
@@ -1644,16 +1944,16 @@
 
 (defn test-truncation-pins-and-merge (opts)
   ; ---- 15. Short-TTL Pin Renewal, Merge Safety & CLI PID Guards ----
-  ; MCP ces_fetch caps manifest name <= 256B, debits >= 5M, and mcp-opts sets no_cross=true
+  ; MCP ces_get caps manifest name <= 256B, debits >= 5M, and mcp-opts sets no_cross=true
   (check "mcp-opts disables cross-fueling (no_cross=true)" (get (mcp-opts (map)) "no_cross") true)
   (ces-mcp/reset-budget!)
-  (let ((dr-nm (ces/drop (str/to-bytes "ok") (assoc opts "ttl" "1h" "replicas" 1)))
+  (let ((dr-nm (ces/share (str/to-bytes "ok") (assoc opts "ttl" "1h" "replicas" 1)))
         (m0 (json/parse (b64/url-decode (str/slice (get dr-nm "link") 7 (str/len (get dr-nm "link"))))))
         (long-n (str/join (list/map (fn (_) "abcdefgh") (range 50)) ""))
         (lnk-ln (str "ces:d1:" (b64/url-encode (json/encode (assoc m0 "n" long-n)))))
-        (rf (tool-ces-fetch (map "link" lnk-ln))))
-    (check "MCP ces_fetch caps returned name <= 256 bytes" (<= (str/len (get rf "name" "")) 256) true)
-    (check "MCP ces_fetch debits >= 5M for multi-replica floor" (>= (ces-mcp/session-spent) 5000000) true))
+        (rf (tool-ces-get (map "link" lnk-ln))))
+    (check "MCP ces_get caps returned name <= 256 bytes" (<= (str/len (get rf "name" "")) 256) true)
+    (check "MCP ces_get debits >= 5M for multi-replica floor" (>= (ces-mcp/session-spent) 5000000) true))
   ; MCP ces_name_claim refuses to overwrite existing operator handle in config.json
   (let ((nc-err (try (tool-ces-name-claim (map "handle" "hijackhandle")) (catch e (to-str e)))))
     (check "MCP ces_name_claim refuses to overwrite operator handle"
@@ -1697,7 +1997,7 @@
   (check "ces-private-endpoint? blocks Teredo [2001::1]" (ces-private-endpoint? "[2001::1]:53830") true)
   (check "ces-private-endpoint? allows valid 0x.example.com" (ces-private-endpoint? "0x.example.com:53830") false)
   (check "CLI stop bogus 10 exits 2 instead of killing pid 10"
-         (ces-cli-main (list "stop" "bogus" "10") opts) 2)
+         (ces-cli-main (list "kill" "bogus" "10") opts) 2)
   (check "CLI call bogus 10 ping exits 2 instead of calling pid 10"
          (ces-cli-main (list "call" "bogus" "10" "ping") opts) 2)
   (check "ces-parse-instances-out preserves remote field"
@@ -1738,7 +2038,7 @@
         (k-ev "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd")
         (bad-mesh (map "s1.ces:53830" (map "endpoint" "s1.ces:53830" "ok" true "server_key" (get (mock-srv "s1.ces:53830") "key") "last_seen" (sys/time))
                        "s2.ces:53830" (map "endpoint" "s2.ces:53830" "ok" true "server_key" (get (mock-srv "s2.ces:53830") "key") "last_seen" (sys/time)))))
-    (ces/save-config (map "seeds" (list "s1.ces:53830" "s2.ces:53830") "gear" "idle" "watermark_raw" 50000000 "replicas" 2) sp-opts)
+    (ces/save-config (map "seeds" (list "s1.ces:53830" "s2.ces:53830") "gear" "low" "watermark_raw" 50000000 "replicas" 2) sp-opts)
     (test-seed-mesh! bad-mesh sp-opts)
     ; Inject 40 mismatched stranger keys into keys.json ONLY -> must NOT pollute servers.json or starve s2!
     (let ((ek (map)) (ei 0))
@@ -1773,8 +2073,8 @@
   ; 16d. MCP exact 256 KiB (262144B) encrypted drop -> fetch roundtrip succeeds despite SHD2 framing overhead
   (ces-mcp/reset-budget!)
   (let ((exact-256k (str/join (list/map (fn (_) "0123456789abcdef") (range 16384)) ""))
-        (dr256 (tool-ces-drop (map "text" exact-256k "ttl" "15m")))
-        (fr256 (tool-ces-fetch (map "link" (get dr256 "link")))))
+        (dr256 (tool-ces-share (map "text" exact-256k "ttl" "15m")))
+        (fr256 (tool-ces-get (map "link" (get dr256 "link")))))
     (check "MCP 256 KiB exact drop -> fetch succeeds (SHD2 +512B overhead allowed)"
            (and (get fr256 "ok" false) (= (get fr256 "size" 0) 262144)
                 (get fr256 "truncated" false) (= (str/len (get fr256 "text" "")) 65536)) true))
@@ -1785,7 +2085,7 @@
         (ep-opts (map "state_dir" ep-dir))
         (prev-r _CES_RUNNER))
     (ces/ensure-wallet ep-opts)
-    (ces/save-config (map "seeds" (list "dead.ces:53830") "gear" "idle" "watermark_raw" 50000000 "replicas" 2) ep-opts)
+    (ces/save-config (map "seeds" (list "dead.ces:53830") "gear" "low" "watermark_raw" 50000000 "replicas" 2) ep-opts)
     (test-seed-mesh! (map "dead.ces:53830" (map "endpoint" "dead.ces:53830" "ok" true "balance" 50000000
                                               "pow_engine" true "builtins" (list "compute") "rates_checked" false)) ep-opts)
     (ces/set-runner! (fn (argv ropts) (map "code" 1 "out" "" "err" "offline" "timed_out" false)))
@@ -1839,7 +2139,7 @@
   (let ((dp-dir (path/join TMP "state_dead_cap"))
         (dp-opts (map "state_dir" dp-dir))
         (dm (map "s1.ces:53830" (map "endpoint" "s1.ces:53830" "ok" true "server_key" (get (mock-srv "s1.ces:53830") "key") "last_seen" (sys/time)))))
-    (ces/save-config (map "seeds" (list "s1.ces:53830") "gear" "idle" "watermark_raw" 50000000 "replicas" 2) dp-opts)
+    (ces/save-config (map "seeds" (list "s1.ces:53830") "gear" "low" "watermark_raw" 50000000 "replicas" 2) dp-opts)
     (test-seed-mesh! dm dp-opts)
     (let ((sm (get (ces/sync-mesh! (assoc dp-opts "no_rates" true)) "mesh")))
       (check "ces/sync-mesh! probes only explicit servers (1 configured)" (len (keys sm)) 1)))
@@ -1847,7 +2147,7 @@
         (mh-opts (map "state_dir" mh-dir))
         (ping-n 0) (prev-r _CES_RUNNER))
     (ces/ensure-wallet mh-opts)
-    (ces/save-config (map "seeds" (list "s1.ces:53830") "gear" "idle" "watermark_raw" 50000000 "replicas" 2) mh-opts)
+    (ces/save-config (map "seeds" (list "s1.ces:53830") "gear" "low" "watermark_raw" 50000000 "replicas" 2) mh-opts)
     (test-seed-mesh! (map "s1.ces:53830" (map "endpoint" "s1.ces:53830" "ok" true "balance" 80000000 "pow_engine" true "builtins" (list "compute") "web_gateway" "" "rates_checked" true)
                         "s3.ces:53830" (map "endpoint" "s3.ces:53830" "ok" true "balance" 0 "pow_engine" false "builtins" (list) "rates_checked" false "seed_probe_attempted_s" (sys/time))) mh-opts)
     (ces/set-runner! (fn (argv ropts)
@@ -1860,7 +2160,7 @@
         (hu-opts (map "state_dir" hu-dir))
         (w-hu (ces/ensure-wallet hu-opts))
         (mine-n 0) (prev-r _CES_RUNNER))
-    (ces/save-config (map "seeds" (list "s1.ces:53830") "handle" "myname" "gear" "idle" "watermark_raw" 50000000 "replicas" 2) hu-opts)
+    (ces/save-config (map "seeds" (list "s1.ces:53830") "handle" "myname" "gear" "low" "watermark_raw" 50000000 "replicas" 2) hu-opts)
     (test-seed-mesh! (map "s2.ces:53830" (map "endpoint" "s2.ces:53830" "ok" true "balance" 0 "pow_engine" true
                                             "server_key" (get (mock-srv "s2.ces:53830") "key") "last_seen" (sys/time))) hu-opts)
     (ces/set-runner! (fn (argv ropts)
@@ -1893,16 +2193,16 @@
         (mt-opts (map "state_dir" mt-dir))
         (w-mt (ces/ensure-wallet mt-opts))
         (mc 0) (prev-r _CES_RUNNER))
-    (ces/save-config (map "seeds" (list "s1.ces:53830") "gear" "idle" "watermark_raw" 50000000 "replicas" 1) mt-opts)
+    (ces/save-config (map "seeds" (list "s1.ces:53830") "gear" "low" "watermark_raw" 50000000 "replicas" 1) mt-opts)
     (test-seed-mesh! (map "s1.ces:53830" (map "endpoint" "s1.ces:53830" "ok" true "balance" 0 "pow_engine" true
                                             "server_key" (get (mock-srv "s1.ces:53830") "key") "last_seen" (sys/time))) mt-opts)
     (ces/set-runner! (fn (argv ropts)
       (when (list/contains? argv "mine") (set! mc (+ mc 1)))
       (prev-r argv ropts)))
-    (let ((e-st (try (ces/ensure-fuel! "s1.ces:53830" 5000000 (assoc mt-opts "gear" "idle" "on_tick" (fn (_ _) "stop"))) (catch e (to-str e)))))
+    (let ((e-st (try (ces/ensure-fuel! "s1.ces:53830" 5000000 (assoc mt-opts "gear" "low" "on_tick" (fn (_ _) "stop"))) (catch e (to-str e)))))
       (ces/set-runner! prev-r)
       (check "ensure-fuel! stops immediately on on_tick='stop' without looping max_rounds"
-             (and (= mc 0) (str/contains? e-st "could not reach required fuel")) true)))
+             (and (= mc 0) (str/contains? e-st "could not mine enough credits")) true)))
   ; ces/sync-mesh! with no_cross=true does NOT fire cross-transfers in _ces-seed-unprobed-peers!
   (let ((nc-dir (path/join TMP "state_sync_nocross"))
         (nc-opts (map "state_dir" nc-dir))
@@ -1912,7 +2212,7 @@
           (s2 (mock-srv "s2.ces:53830")))
       (mock-put-srv! "s1.ces:53830" (assoc s1 "balances" (assoc (get s1 "balances") (get w-nc "pubkey") 80000000)))
       (mock-put-srv! "s2.ces:53830" (assoc s2 "balances" (assoc (get s2 "balances") (get w-nc "pubkey") 0)))
-      (ces/save-config (map "seeds" (list "s1.ces:53830") "gear" "idle" "watermark_raw" 50000000 "replicas" 2) nc-opts)
+      (ces/save-config (map "seeds" (list "s1.ces:53830") "gear" "low" "watermark_raw" 50000000 "replicas" 2) nc-opts)
       (test-seed-mesh! (map "s1.ces:53830" (map "endpoint" "s1.ces:53830" "ok" true "balance" 80000000 "pow_engine" true "server_key" (get s1 "key") "rates_checked" true)
                           "s2.ces:53830" (map "endpoint" "s2.ces:53830" "ok" true "balance" 0 "pow_engine" false "server_key" (get s2 "key") "rates_checked" false)) nc-opts)
       (ces/set-runner! (fn (argv ropts)
@@ -1931,16 +2231,16 @@
     (check "MCP spawn_lua accepts explicit deposit_raw: null using default reserve"
            (get sp-null "ok" false) true))
   (ces-mcp/reset-budget!)
-  ; 19d. Cold-start ces/fetch of ces:d1:... link hosted on a configured seed succeeds without prior sync
-  (let ((dr-cs (ces/drop (str/to-bytes "cold-seed-ok") (assoc opts "ttl" "1h" "replicas" 1)))
+  ; 19d. Cold-start ces/get of ces:d1:... link hosted on a configured seed succeeds without prior sync
+  (let ((dr-cs (ces/share (str/to-bytes "cold-seed-ok") (assoc opts "ttl" "1h" "replicas" 1)))
         (cs-dir (path/join TMP "state_cold_seed_fetch"))
         (cs-opts (map "state_dir" cs-dir))
         (w-cs (ces/ensure-wallet cs-opts))
         (s1 (mock-srv "s1.ces:53830")))
     (mock-put-srv! "s1.ces:53830" (assoc s1 "balances" (assoc (get s1 "balances") (get w-cs "pubkey") 10000000)))
-    (ces/save-config (map "seeds" (list "s1.ces:53830") "gear" "idle" "watermark_raw" 50000000 "replicas" 1) cs-opts)
-    (let ((fr-cs (ces/fetch (get dr-cs "link") cs-opts)))
-      (check "cold-start ces/fetch bootstraps configured seed automatically"
+    (ces/save-config (map "seeds" (list "s1.ces:53830") "gear" "low" "watermark_raw" 50000000 "replicas" 1) cs-opts)
+    (let ((fr-cs (ces/get (get dr-cs "link") cs-opts)))
+      (check "cold-start ces/get bootstraps configured seed automatically"
              (and (get fr-cs "ok" false) (= (get fr-cs "text" "") "cold-seed-ok")) true)))
   ; 19f. status --json surfaces server_key_mismatch details; ext/ai/ces loads cleanly when EXT_ROOT_HINT is nil
   (let ((sm-st (ces/build-status (ces/load-config opts) (ces/ensure-wallet opts)
@@ -2152,57 +2452,57 @@
 
 
 
-(defn test-service-pilot ()
-  (let ((o (svc-state "svc_pilot" 900000000)) (w (ces/ensure-wallet o)) (path "/p/pilot/app")
+(defn test-service-daemon ()
+  (let ((o (svc-state "svc_daemon" 900000000)) (w (ces/ensure-wallet o)) (path "/p/daemon/app")
         (code (map "bytes" (str/to-bytes "function on_l2call() return 'p' end ces.run()")))
         (again! (fn () (ces-update-json! "upkeep.json" (map) (fn (_) (map)) o)))
-        (run (fn () (mock-logged (fn () (pilot-upkeep-services-on! SVC_EP (ces/load-mesh o) w "idle" o))))))
+        (run (fn () (mock-logged (fn () (daemon-upkeep-services-on! SVC_EP (ces/load-mesh o) w "low" o))))))
     (ces/service-create! path code o)
     (run)
-    (check "pilot does not fund a healthy service" (mock-count-cmds "file deposit") 0)
-    (check "pilot does not check again inside 6 hours" (list (nil? (run)) (len MOCK_CMDS)) (list true 0))
+    (check "daemon does not fund a healthy service" (mock-count-cmds "file deposit") 0)
+    (check "daemon does not check again inside 6 hours" (list (nil? (run)) (len MOCK_CMDS)) (list true 0))
     (again!)
     (mock-put-service! SVC_EP path (assoc (mock-service SVC_EP path) "balance" (+ MOCK_RESERVE 500000) "pid" 0))
     (let ((spent (run)))
-      (check "pilot funds a service that comes near the reserve" (mock-count-cmds (str "file deposit " path)) 1)
+      (check "daemon funds a service that comes near the reserve" (mock-count-cmds (str "file deposit " path)) 1)
       (check "the top-up gives the full deposit again" (get (mock-service SVC_EP path) "balance") (ces/calc-service-deposit (map "feeFileRent" 1500 "feeComputeRssByteDay" 0)))
-      (check "pilot gives the credits spent" (> spent 0) true))
-    (check "pilot does not wake a service"
+      (check "daemon gives the credits spent" (> spent 0) true))
+    (check "daemon does not wake a service"
            (list (mock-count-cmds "compute call") (mock-count-cmds "compute service start") (get (mock-service SVC_EP path) "pid")) (list 0 0 0))
     ; The code image pays its own rent
     (again!)
     (let ((cp (get (mock-service SVC_EP path) "code")) (s (mock-srv SVC_EP)))
       (mock-put-srv! SVC_EP (assoc s "files" (assoc (get s "files") cp (assoc (get (get s "files") cp) "balance" 10))))
       (run)
-      (check "pilot funds a code image that is low" (mock-count-cmds (str "file deposit " cp)) 1))
+      (check "daemon funds a code image that is low" (mock-count-cmds (str "file deposit " cp)) 1))
     ; A server that always reports 0 gets at most one pass for each 6 hours
     (again!)
-    (for (i (range 9)) (ces/service-create! (str "/p/pilot/n" i) code o))
+    (for (i (range 9)) (ces/service-create! (str "/p/daemon/n" i) code o))
     (for (p (keys (mock-services SVC_EP)))
       (when (= (get (mock-service SVC_EP p) "owner") (get w "pubkey")) (mock-put-service! SVC_EP p (assoc (mock-service SVC_EP p) "balance" 0))))
-    (check "one pass has a spend limit" (<= (run) PILOT_SERVICE_PASS_CAP) true)
+    (check "one pass has a spend limit" (<= (run) DAEMON_SERVICE_PASS_CAP) true)
     ; A missing organelle leaves the local record. A missing named service stays, and the state is current.
     (again!)
     (ces-update-json! "colonies.json" (map) (fn (c) (assoc c "org" (map "mode" "service" "owned" true "service" "room" "endpoint" SVC_EP "remote" "/p/gone"))) o)
     (mock-put-service! SVC_EP path nil)
-    (mock-service-start! SVC_EP "/p/pilot/n0")
+    (mock-service-start! SVC_EP "/p/daemon/n0")
     (run)
-    (check "pilot keeps the record of a missing named service"
+    (check "daemon keeps the record of a missing named service"
            (get (get (ces/load-colonies o) (str SVC_EP "|service|" path) (map)) "state") "offline")
-    (check "pilot removes the record of a missing organelle" (has? (ces/load-colonies o) "org") false)
-    (check "pilot updates the state" (ces-colony-state (get (ces/load-colonies o) (str SVC_EP "|service|/p/pilot/n0"))) "online")
-    ; The pilot does not fund a service that an MCP client created
+    (check "daemon removes the record of a missing organelle" (has? (ces/load-colonies o) "org") false)
+    (check "daemon updates the state" (ces-colony-state (get (ces/load-colonies o) (str SVC_EP "|service|/p/daemon/n0"))) "online")
+    ; The daemon does not fund a service that an MCP client created
     (again!)
-    (ces/service-create! "/p/pilot/ai" code (assoc o "no_upkeep" true))
-    (mock-put-service! SVC_EP "/p/pilot/ai" (assoc (mock-service SVC_EP "/p/pilot/ai") "balance" 5))
+    (ces/service-create! "/p/daemon/ai" code (assoc o "no_upkeep" true))
+    (mock-put-service! SVC_EP "/p/daemon/ai" (assoc (mock-service SVC_EP "/p/daemon/ai") "balance" 5))
     (run)
-    (check "pilot does not fund a service without upkeep" (mock-count-cmds "file deposit /p/pilot/ai") 0)
-    ; The full pilot step
+    (check "daemon does not fund a service without upkeep" (mock-count-cmds "file deposit /p/daemon/ai") 0)
+    ; The full daemon step
     (again!)
-    (mock-put-service! SVC_EP "/p/pilot/n1" (assoc (mock-service SVC_EP "/p/pilot/n1") "balance" (+ MOCK_RESERVE 1)))
-    (ces/save-config (map "seeds" (list SVC_EP) "gear" "idle" "watermark_raw" 200000000) o)
-    (mock-logged (fn () (pilot/step! (map "last_ctrl_ts" 0 "last_sync_s" (sys/time) "last_spider_s" (sys/time) "last_colony_s" 0) (dissoc o "endpoint"))))
-    (check "pilot/step! does the service upkeep" (>= (mock-count-cmds "file deposit /p/pilot/n1") 1) true))
+    (mock-put-service! SVC_EP "/p/daemon/n1" (assoc (mock-service SVC_EP "/p/daemon/n1") "balance" (+ MOCK_RESERVE 1)))
+    (ces/save-config (map "seeds" (list SVC_EP) "gear" "low" "watermark_raw" 200000000) o)
+    (mock-logged (fn () (daemon/step! (map "last_ctrl_ts" 0 "last_sync_s" (sys/time) "last_spider_s" (sys/time) "last_colony_s" 0) (dissoc o "endpoint"))))
+    (check "daemon/step! does the service upkeep" (>= (mock-count-cmds "file deposit /p/daemon/n1") 1) true))
 )
 
 (defn test-service-status ()
@@ -2285,29 +2585,29 @@
     (check "an empty store: the small deposit is sufficient" (ces-code-top-up 20000 4000000 (r 1)) 0)
     (check "no price: the older rule" (list (ces-code-top-up 20000 2900000 (map "feeFileRent" 1500)) (ces-code-top-up 20000 3100000 (map "feeFileRent" 1500)))
            (list CES_SERVICE_CODE_DEPOSIT 0)))
-  ; The pilot on an expensive server
+  ; The daemon on an expensive server
   (let ((o (svc-state "svc_dear" 900000000)) (w (ces/ensure-wallet o)) (path "/p/dear/app") (s (mock-srv SVC_EP))
         (rates (map "feeComputeRssByteDay" 0 "feeFileRent" 20000))
         (run (fn ()
                (ces-update-json! "upkeep.json" (map) (fn (_) (map)) o)
-               (mock-logged (fn () (pilot-upkeep-services-on! SVC_EP (ces/load-mesh o) w "idle" o)))))
+               (mock-logged (fn () (daemon-upkeep-services-on! SVC_EP (ces/load-mesh o) w "low" o)))))
         (bal (fn () (get (mock-service SVC_EP path) "balance"))))
     (mock-put-srv! SVC_EP (assoc s "file_rates" (map "feeFileRent" "20000" "fileRentBp" "10000")))
     (test-seed-mesh! (map SVC_EP (assoc (get (ces/load-mesh o) SVC_EP) "rates" rates)) o)
     (ces/service-create! path SVC_CODE o)
     (mock-put-service! SVC_EP path (assoc (mock-service SVC_EP path) "balance" 82000000))
     (run)
-    (check "one pilot pass fills a wallet of more than 50M" (bal) (ces/calc-service-deposit rates))
+    (check "one daemon pass fills a wallet of more than 50M" (bal) (ces/calc-service-deposit rates))
     (run)
     (check "the next pass spends nothing" (mock-count-cmds (str "file deposit " path)) 0)
     ; The store became full after the client read the prices
     (let ((image (get (mock-service SVC_EP path) "code")) (sv (mock-srv SVC_EP)))
       (mock-put-srv! SVC_EP (assoc sv "files" (assoc (get sv "files") image (assoc (get (get sv "files") image) "balance" 500000))))
       (run)
-      (check "the pilot reads the price of the store again" (mock-count-cmds (str "file deposit " image)) 1))
+      (check "the daemon reads the price of the store again" (mock-count-cmds (str "file deposit " image)) 1))
     (mock-put-service! SVC_EP path (assoc (mock-service SVC_EP path) "balance" 100))
-    (check "a pass stays in its limit" (<= (run) PILOT_SERVICE_PASS_CAP) true)
-    (check "a pass uses its limit for a wallet that is almost empty" (bal) (+ PILOT_SERVICE_PASS_CAP 100))
+    (check "a pass stays in its limit" (<= (run) DAEMON_SERVICE_PASS_CAP) true)
+    (check "a pass uses its limit for a wallet that is almost empty" (bal) (+ DAEMON_SERVICE_PASS_CAP 100))
     (mock-put-srv! SVC_EP (dissoc (mock-srv SVC_EP) "file_rates"))
     (mock-put-service! SVC_EP path nil))
 )
@@ -2316,19 +2616,19 @@
   (let ((o (svc-state "svc_rec" 900000000)) (w (ces/ensure-wallet o)) (pub (get w "pubkey")) (path (str "/h/" pub "/nick"))
         (key (str SVC_EP "|service|" path)) (rec (fn () (get (ces/load-colonies o) key (map))))
         (again (fn () (ces-update-json! "upkeep.json" (map) (fn (_) (map)) o)
-                      (mock-logged (fn () (pilot-upkeep-services-on! SVC_EP (ces/load-mesh o) w "idle" o))))))
+                      (mock-logged (fn () (daemon-upkeep-services-on! SVC_EP (ces/load-mesh o) w "low" o))))))
     (mock-alias! "nick@rec" path)
     (let ((c (ces/service-create! "nick@rec" SVC_CODE o)))
       (check "create by a user name gives the path" (list (get c "ok") (get c "target")) (list true path)))
     (check "the record has the path that the server lists" (get (rec) "remote") path)
     (mock-put-service! SVC_EP path (assoc (mock-service SVC_EP path) "balance" (+ MOCK_RESERVE 5)))
     (again)
-    (check "the pilot funds a service that has a user name" (mock-count-cmds (str "file deposit " path)) 1)
+    (check "the daemon funds a service that has a user name" (mock-count-cmds (str "file deposit " path)) 1)
     (check "the user name gives the endpoint and the record" (get (ces/service-start! "nick@rec" (assoc o "endpoint" "")) "endpoint") SVC_EP)
     (check "start by the user name updates the record" (get (rec) "state") "online")
     ; `stop <pid>` ends the run and not the service
     (check "stop by pid" (get (ces/compute-kill! (get (rec) "pid") o) "ok") true)
-    (check "stop by pid keeps the record for the pilot" (list (get (rec) "upkeep") (get (rec) "pid" nil) (get (rec) "state")) (list true nil "hibernated"))
+    (check "stop by pid keeps the record for the daemon" (list (get (rec) "upkeep") (get (rec) "pid" nil) (get (rec) "state")) (list true nil "hibernated"))
     (check "ps gives the program path" (get (nth (ces-parse-instances-out "[{\"pid\":3,\"sourceName\":\"/p/x\"}]") 0) "remote") "/p/x")
     (ces/service-destroy! "nick@rec" (assoc o "endpoint" ""))
     (check "destroy by the user name removes the record" (has? (ces/load-colonies o) key) false)
@@ -2365,11 +2665,11 @@
     (ces-update-json! "colonies.json" (map) (fn (c) (let ((out (map))) (for (k (keys c)) (set! out (assoc out k (assoc (get c k) "pid" nil)))) out)) o)
     (let ((pid (get (mock-service SVC_EP room) "pid")))
       (check "MCP refuses to stop a shared service by a new pid"
-             (str/contains? (err-of (fn () (tool-ces-stop (map "pid" pid "endpoint" SVC_EP)))) "canonical organelle") true)
+             (str/contains? (err-of (fn () (tool-ces-kill (map "pid" pid "endpoint" SVC_EP)))) "canonical organelle") true)
       (check "the shared service still runs" (get (mock-service SVC_EP room) "pid") pid))
     (ces/service-start! "mine" o)
     (check "MCP stops a normal service by pid"
-           (get (tool-ces-stop (map "pid" (get (mock-service SVC_EP (str "/h/" pub "/mine")) "pid") "endpoint" SVC_EP)) "ok") true)
+           (get (tool-ces-kill (map "pid" (get (mock-service SVC_EP (str "/h/" pub "/mine")) "pid") "endpoint" SVC_EP)) "ok") true)
     (check "that service keeps its upkeep" (get (get (ces/load-colonies o) (str SVC_EP "|service|/h/" pub "/mine")) "upkeep") true)
     (ces-mcp/reset-budget!))
 )
@@ -2808,8 +3108,8 @@
           (mock-put-srv! "s1.ces:53830" (assoc (mock-srv "s1.ces:53830") "key" s1-orig-key)))
 
         ; 3. Inline zero-temp-file drop/fetch, multiline compute_call, think, mail, name-claim over rpc
-        (let ((dr (ces/drop (str/to-bytes "rpc-inline-payload-42") (assoc o "ttl" "24h")))
-              (fr (ces/fetch (get dr "link") o)))
+        (let ((dr (ces/share (str/to-bytes "rpc-inline-payload-42") (assoc o "ttl" "24h")))
+              (fr (ces/get (get dr "link") o)))
           (check "rpc drop+fetch inline round-trip" (get fr "text") "rpc-inline-payload-42")
           (let ((puts (list/filter (fn (x) (= (get x "method") "file_put")) MOCK_RPC_LOG)))
             (check "rpc file_put used inline data_b64 (no file_path temp file)"
@@ -2944,7 +3244,7 @@
         (check "service-destroy! removed colony entry & alias note" (has? (ces/load-colonies o) (str SVC_EP "|service|" (get r1 "remote"))) false)
         (check "service-destroy! unpinned linked static file" (len (list/filter (fn (p) (= (get p "remote") pin-path)) (ces/load-pins o))) 0)
         (check "service-destroy! removed keepalive entry from upkeep.json"
-               (has? (_pilot-load-upkeep o) (str SVC_EP "|keepalive|" (get r1 "remote"))) false)))
+               (has? (_daemon-load-upkeep o) (str SVC_EP "|keepalive|" (get r1 "remote"))) false)))
 
     ; 2. Shared mode for a userland app ("mywiki")
     (let ((wspec1 (map "id" "mywiki" "mode" "shared" "source" src-v1))
@@ -3003,9 +3303,9 @@
                (list (ces-cli-main (list "service" "alias" "onlyone") o) (len MOCK_CMDS)) (list 2 0))))))
 )
 
-; ---- 27. Pilot Unified App Upkeep Unit (`keepalive_memo`, Budget Cap, MCP Exclusion, Destroy) ----
+; ---- 27. Daemon Unified App Upkeep Unit (`keepalive_memo`, Budget Cap, MCP Exclusion, Destroy) ----
 
-(defn test-pilot-unified-upkeep ()
+(defn test-daemon-unified-upkeep ()
   (mock-reset!)
   (mock-services-on!)
   (let ((o (svc-state "svc_upkeep_u" 900000000))
@@ -3025,54 +3325,54 @@
           (p-pl (get r-pl "remote"))
           (p-mc (get r-mc "remote")))
       (set! MOCK_NET (assoc MOCK_NET "custom_calls" (list)))
-      ; 1. First pilot pass sends ONE keepalive call ONLY to durblog (never wakes sleepapp or MCP mcpapp!)
-      (mock-logged (fn () (pilot-upkeep-services-on! SVC_EP (ces/load-mesh o) w "idle" o)))
+      ; 1. First daemon pass sends ONE keepalive call ONLY to durblog (never wakes sleepapp or MCP mcpapp!)
+      (mock-logged (fn () (daemon-upkeep-services-on! SVC_EP (ces/load-mesh o) w "low" o)))
       (let ((ka-calls (list/filter (fn (x) (= (get x "memo") "keepalive")) (get MOCK_NET "custom_calls" (list)))))
-        (check "pilot sent exactly 1 keepalive call to durblog" (len ka-calls) 1)
-        (check "pilot keepalive targeted durblog with value 0"
+        (check "daemon sent exactly 1 keepalive call to durblog" (len ka-calls) 1)
+        (check "daemon keepalive targeted durblog with value 0"
                (list (get (nth ka-calls 0) "remote") (get (nth ka-calls 0) "val")) (list p-ka 0))
-        (check "pilot recorded last_keepalive_s in upkeep.json"
-               (> (ces-to-int (get (_pilot-load-upkeep o) (str SVC_EP "|keepalive|" p-ka) 0) 0) 0) true)
-        (check "pilot did NOT wake sleepapp (no keepalive_memo)"
+        (check "daemon recorded last_keepalive_s in upkeep.json"
+               (> (ces-to-int (get (_daemon-load-upkeep o) (str SVC_EP "|keepalive|" p-ka) 0) 0) 0) true)
+        (check "daemon did NOT wake sleepapp (no keepalive_memo)"
                (get (mock-service SVC_EP p-pl) "wakes") 0)
-        (check "pilot excluded MCP service (no_upkeep=true) from keepalive"
+        (check "daemon excluded MCP service (no_upkeep=true) from keepalive"
                (get (mock-service SVC_EP p-mc) "wakes") 0))
 
       ; 2. Immediate re-run sends 0 keepalives (respects keepalive_interval_s)
       (set! MOCK_NET (assoc MOCK_NET "custom_calls" (list)))
-      (_pilot-upkeep-services! (ces/load-colonies o) (ces/load-mesh o) w "idle" o)
-      (check "pilot skips keepalive inside keepalive_interval_s" (len (get MOCK_NET "custom_calls" (list))) 0)
+      (_daemon-upkeep-services! (ces/load-colonies o) (ces/load-mesh o) w "low" o)
+      (check "daemon skips keepalive inside keepalive_interval_s" (len (get MOCK_NET "custom_calls" (list))) 0)
 
-      ; 3. After 3600s elapses (while 6h balance check is NOT due), _pilot-upkeep-services! fires keepalive!
+      ; 3. After 3600s elapses (while 6h balance check is NOT due), _daemon-upkeep-services! fires keepalive!
       (let ((aged (- (sys/time) 4000))
             (ck (str SVC_EP "|service|" p-ka)))
         (ces-update-json! "upkeep.json" (map) (fn (u) (assoc u (str SVC_EP "|keepalive|" p-ka) aged)) o)
         (ces-update-json! "colonies.json" (map) (fn (c) (if (has? c ck) (assoc c ck (assoc (get c ck) "last_keepalive_s" aged)) c)) o))
-      (_pilot-upkeep-services! (ces/load-colonies o) (ces/load-mesh o) w "idle" o)
-      (check "pilot fires keepalive after keepalive_interval_s even between 6h balance checks"
+      (_daemon-upkeep-services! (ces/load-colonies o) (ces/load-mesh o) w "low" o)
+      (check "daemon fires keepalive after keepalive_interval_s even between 6h balance checks"
              (len (get MOCK_NET "custom_calls" (list))) 1)
 
-      ; 4. Budget cap stops keepalive when PILOT_SERVICE_PASS_CAP is already reached
+      ; 4. Budget cap stops keepalive when DAEMON_SERVICE_PASS_CAP is already reached
       (set! MOCK_NET (assoc MOCK_NET "custom_calls" (list)))
       (let ((aged (- (sys/time) 4000))
             (ck (str SVC_EP "|service|" p-ka)))
         (ces-update-json! "upkeep.json" (map) (fn (u) (assoc u (str SVC_EP "|keepalive|" p-ka) aged)) o)
         (ces-update-json! "colonies.json" (map) (fn (c) (if (has? c ck) (assoc c ck (assoc (get c ck) "last_keepalive_s" aged)) c)) o))
-      (let ((ka-capped (pilot-keepalive-services-on! SVC_EP (ces/load-mesh o) w "idle" o PILOT_SERVICE_PASS_CAP)))
-        (check "pilot keepalive honors PILOT_SERVICE_PASS_CAP" (get ka-capped "sent") 0))
+      (let ((ka-capped (daemon-keepalive-services-on! SVC_EP (ces/load-mesh o) w "low" o DAEMON_SERVICE_PASS_CAP)))
+        (check "daemon keepalive honors DAEMON_SERVICE_PASS_CAP" (get ka-capped "sent") 0))
 
       ; 5. Destroying durblog stops all future keepalives & deposits
       (ces/service-destroy! p-ka o)
       (set! MOCK_NET (assoc MOCK_NET "custom_calls" (list)))
       (ces-update-json! "upkeep.json" (map) (fn (_) (map)) o)
-      (pilot-upkeep-services-on! SVC_EP (ces/load-mesh o) w "idle" o)
+      (daemon-upkeep-services-on! SVC_EP (ces/load-mesh o) w "low" o)
       (check "destroyed service receives 0 keepalives" (len (get MOCK_NET "custom_calls" (list))) 0)))
 )
 
 ; ---- 28. Slice 2 Audit Regression Tests (P0-1, P1-1..P1-7, P2-1..P2-4) ----
 
 (defn test-slice2-audit-fixes ()
-  ; ---- P0-1: Alias sub-wallet Day-1 runway + sender fuel + pilot alias upkeep ----
+  ; ---- P0-1: Alias sub-wallet Day-1 runway + sender fuel + daemon alias upkeep ----
   (mock-reset!)
   (mock-services-on!)
   (let ((o (svc-state "svc_p0_1" 900000000))
@@ -3097,30 +3397,30 @@
           (mock-put-srv! SVC_EP (assoc (mock-srv SVC_EP) "balances" (assoc (get (mock-srv SVC_EP) "balances") (get lw "pubkey") (+ xfer 1000000)))))
         (check "P0-1 primary fuel check catches ftx + 3*facct transfer --open shortfall"
                (> (str/len (err-of (fn () (ces/service-alias! "shortfuel" "fuelapp" low-o)))) 0) true))
-      ; Drain sub-wallet below 25*facct (16M) -> pilot tops it up!
+      ; Drain sub-wallet below 25*facct (16M) -> daemon tops it up!
       (mock-put-srv! SVC_EP (assoc (mock-srv SVC_EP) "balances" (assoc (get (mock-srv SVC_EP) "balances") aw-pub (* 10 facct))))
-      ; Also deploy an MCP service (no_upkeep=true) with alias and drain its sub-wallet -> pilot MUST skip it!
+      ; Also deploy an MCP service (no_upkeep=true) with alias and drain its sub-wallet -> daemon MUST skip it!
       (ces/ensure-service! (map "id" "mcpalapp" "mode" "personal" "source" src "alias" "mcpalias") (assoc o "no_upkeep" true))
       (let ((mcp-aw-pub (get (ces-alias-wallet "mcpalias" w o) "pubkey")))
         (mock-put-srv! SVC_EP (assoc (mock-srv SVC_EP) "balances" (assoc (get (mock-srv SVC_EP) "balances") mcp-aw-pub (* 5 facct))))
-        ; Also wire a primary-wallet alias -> pilot MUST NOT fund its unused HKDF sub-wallet!
+        ; Also wire a primary-wallet alias -> daemon MUST NOT fund its unused HKDF sub-wallet!
         (ces/ensure-service! (map "id" "priapp" "mode" "personal" "source" src) o)
         (ces/service-alias! "prialias" "priapp" (assoc o "use_primary" true))
         (let ((pri-hkdf-pub (get (ces-alias-wallet "prialias" w o) "pubkey")))
           (ces-update-json! "upkeep.json" (map) (fn (_) (map)) o)
-          (pilot-upkeep-services-on! SVC_EP (ces/load-mesh o) w "idle" o)
-          (check "P0-1 pilot topped up low owned alias sub-wallet >= 40*facct"
+          (daemon-upkeep-services-on! SVC_EP (ces/load-mesh o) w "low" o)
+          (check "P0-1 daemon topped up low owned alias sub-wallet >= 40*facct"
                  (>= (get (get (mock-srv SVC_EP) "balances") aw-pub 0) (* 40 facct)) true)
-          (check "P0-1 pilot skipped MCP (no_upkeep) service alias sub-wallet"
+          (check "P0-1 daemon skipped MCP (no_upkeep) service alias sub-wallet"
                  (get (get (mock-srv SVC_EP) "balances") mcp-aw-pub 0) (* 5 facct))
-          (check "P0-1 pilot did NOT fund unused HKDF sub-wallet for primary-owned alias"
+          (check "P0-1 daemon did NOT fund unused HKDF sub-wallet for primary-owned alias"
                  (get (get (mock-srv SVC_EP) "balances") pri-hkdf-pub 0) 0)))
-      ; Respect PILOT_SERVICE_PASS_CAP when spent is already at cap
+      ; Respect DAEMON_SERVICE_PASS_CAP when spent is already at cap
       (mock-put-srv! SVC_EP (assoc (mock-srv SVC_EP) "balances" (assoc (get (mock-srv SVC_EP) "balances") aw-pub (* 5 facct))))
-      (let ((sp-after (_pilot-upkeep-service-aliases-on! SVC_EP (ces/load-colonies o) (ces/load-mesh o) w "idle" o PILOT_SERVICE_PASS_CAP)))
-        (check "P0-1 pilot alias upkeep honors PILOT_SERVICE_PASS_CAP"
+      (let ((sp-after (_daemon-upkeep-service-aliases-on! SVC_EP (ces/load-colonies o) (ces/load-mesh o) w "low" o DAEMON_SERVICE_PASS_CAP)))
+        (check "P0-1 daemon alias upkeep honors DAEMON_SERVICE_PASS_CAP"
                (list sp-after (get (get (mock-srv SVC_EP) "balances") aw-pub 0))
-               (list PILOT_SERVICE_PASS_CAP (* 5 facct))))))
+               (list DAEMON_SERVICE_PASS_CAP (* 5 facct))))))
 
   ; ---- P1-1: Stale aliases/<name>.wallet rewrite & `key restore` cleanup ----
   (let ((o (svc-state "svc_p1_1" 900000000))
@@ -3389,7 +3689,7 @@
                  (set! dep-n (+ dep-n 1))
                  (mock-rpc-dispatch m p to))
                 (else (mock-rpc-dispatch m p to)))))
-            (let ((kr (pilot-keepalive-services-on! "s1.ces:53830" (ces/load-mesh o) w "idle" o 0)))
+            (let ((kr (daemon-keepalive-services-on! "s1.ces:53830" (ces/load-mesh o) w "low" o 0)))
               (check "P1-7 keepalive recovers from COMPUTE_FUND_TOO_LOW via deposit + single retry"
                      (list (get kr "sent") ka-n dep-n) (list 1 2 1))))
           ; 2. Simulate >7d interval survival when upkeep.json was pruned (deleted) after 7d!
@@ -3397,7 +3697,7 @@
             (ces-update-json! "upkeep.json" (map) (fn (_) (map)) o)
             (ces-update-json! "colonies.json" (map) (fn (c) (assoc c ck1 (assoc (get c ck1) "last_keepalive_s" eight-days-ago))) o)
             (ces/set-rpc-runner! mock-rpc-dispatch)
-            (let ((kr-early (pilot-keepalive-services-on! "s1.ces:53830" (ces/load-mesh o) w "idle" o 0)))
+            (let ((kr-early (daemon-keepalive-services-on! "s1.ces:53830" (ces/load-mesh o) w "low" o 0)))
               (check "P1-7 >7d keepalive interval survives 7d upkeep.json pruning (8d < 10d -> 0 sent)"
                      (get kr-early "sent") 0)))
           ; 3. Simulate {"low_wallet": true} reply -> tops up once & retries; {"low_wallet": false} -> no top-up!
@@ -3416,7 +3716,7 @@
                  (set! dep-n (+ dep-n 1))
                  (mock-rpc-dispatch m p to))
                 (else (mock-rpc-dispatch m p to)))))
-            (let ((kr2 (pilot-keepalive-services-on! "s1.ces:53830" (ces/load-mesh o) w "idle" o 0)))
+            (let ((kr2 (daemon-keepalive-services-on! "s1.ces:53830" (ces/load-mesh o) w "low" o 0)))
               (check "P1-7 keepalive recovers from low_wallet=true reply via deposit + single retry"
                      (list (get kr2 "sent") ka-n dep-n) (list 1 2 1))))
           ; 4. Deposit try/catch isolation: fuel error on low service deposit does NOT abort keepalives!
@@ -3424,15 +3724,15 @@
                 (ka-calls 0))
             (ces-update-json! "upkeep.json" (map) (fn (_) (map)) o)
             (ces-update-json! "colonies.json" (map) (fn (c) (assoc c ck1 (assoc (get c ck1) "last_keepalive_s" eleven-days-ago))) o)
-            ; Make p-ka1 low so _pilot-low-deposits wants ~10M deposit, while primary balance has only 2M (enough for 320k keepalive, too low for 10M deposit!)
+            ; Make p-ka1 low so _daemon-low-deposits wants ~10M deposit, while primary balance has only 2M (enough for 320k keepalive, too low for 10M deposit!)
             (mock-put-service! "s1.ces:53830" p-ka1 (assoc (mock-service "s1.ces:53830" p-ka1) "balance" 1000))
             (mock-put-srv! "s1.ces:53830" (assoc (mock-srv "s1.ces:53830") "balances" (assoc (get (mock-srv "s1.ces:53830") "balances") (get w "pubkey") 2000000)))
             (ces/set-rpc-runner! (fn (m p to)
               (if (and (= m "compute_call") (= (get p "target" "") p-ka1))
                 (do (set! ka-calls (+ ka-calls 1)) (_mock-rpc-ok (map "reply" "{\"ok\":true,\"low_wallet\":false}" "reply_b64" "")))
                 (mock-rpc-dispatch m p to))))
-            (pilot-upkeep-services-on! "s1.ces:53830" (ces/load-mesh o) w "off" o)
-            (check "P1-7 deposit fuel error in pilot-upkeep-services-on! is caught and does not abort keepalives"
+            (daemon-upkeep-services-on! "s1.ces:53830" (ces/load-mesh o) w "off" o)
+            (check "P1-7 deposit fuel error in daemon-upkeep-services-on! is caught and does not abort keepalives"
                    ka-calls 1))))
       (catch e
         (ces/set-rpc-runner! nil)
@@ -3687,7 +3987,7 @@
             (let ((wh (ces-cap/dispatch! ctx "whois" (map "handle" "@alice")))
                   (su (ces-cap/dispatch! ctx "service_url" (map "target" "blog" "endpoint" "ces.pubcom.org:53830")))
                   (rl (ces-cap/dispatch! ctx "resolve_logical" (map "target" "@alice/blog")))
-                  (drop-lnk (get (ces/drop (str/to-bytes "broker-fetch-data") (assoc o "ttl" "24h" "replicas" 1)) "link"))
+                  (drop-lnk (get (ces/share (str/to-bytes "broker-fetch-data") (assoc o "ttl" "24h" "replicas" 1)) "link"))
                   (ft-ok (ces-cap/dispatch! ctx "fetch" (map "link" drop-lnk)))
                   (nofetch-ctx (ces-cap/make-context (ces-cap/parse-caps (list "service:blog" "spend:5M")) o))
                   (ft-deny (ces-cap/dispatch! nofetch-ctx "fetch" (map "link" drop-lnk))))
@@ -4394,8 +4694,8 @@
         (me (str/lower (get w "pubkey")))
         (work (path/join TMP "wui_broker_work"))
         (opened (list))
-        (pilot-starts 0)
-        (pilot-stops 0))
+        (daemon-starts 0)
+        (daemon-stops 0))
     (fs/mkdir work)
     (mock-put-srv! "ces.pubcom.org:53830"
       (_mk-mock-cap-srv "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
@@ -4407,20 +4707,20 @@
         (ces/set-runner! mock-runner)
         (ces/set-rpc-runner! mock-rpc-dispatch)
         (ces-cap/set-url-opener! (fn (u _) (set! opened (push opened u)) true))
-        (ces-wui/set-pilot-spawner!
+        (ces-wui/set-daemon-spawner!
           (fn (_ _)
-            (set! pilot-starts (+ pilot-starts 1))
+            (set! daemon-starts (+ daemon-starts 1))
             (let ((alive true))
-              (map "mock_pilot" true
+              (map "mock_daemon" true
                    "alive?" (fn () alive)
                    "stop" (fn ()
                             (when alive
                               (set! alive false)
-                              (set! pilot-stops (+ pilot-stops 1)))
+                              (set! daemon-stops (+ daemon-stops 1)))
                             nil)))))
         (ces/sync-mesh! o)
 
-        ; 1. Brokered 'wui' removed (standardized on 'webapp'); 5G spend cap; session auto-pilot & 0-balance bootstrap
+        ; 1. Brokered 'wui' removed (standardized on 'webapp'); 5G spend cap; session daemon & 0-balance bootstrap
         (let ((p-no  (ces-cap/parse-caps (list "service:demo" "spend:10M")))
               (p-big (ces-cap/parse-caps (list "service:demo" "spend:100G")))
               (c-no  (ces-cap/make-context p-no o)))
@@ -4435,21 +4735,21 @@
           (check "ces-cap/validate-url still rejects http://127.0.0.1 loopback URLs"
                  (str/contains? (err-of (fn () (ces-cap/validate-url "http://127.0.0.1:8080/auth?t=0123456789abcdef0123456789abcdef" o))) "only https://")
                  true)
-          ; Session auto-pilot guards: dead/stale PID is not treated as running, no_mine/no_pilot skip spawn
-          (let ((pf (path/join (ces/state-dir o) "pilot.pid"))
-                (ps0 pilot-starts))
+          ; Session daemon guards: dead/stale PID is not treated as running, no_mine/no_daemon skip spawn
+          (let ((pf (path/join (ces/state-dir o) "daemon.pid"))
+                (ps0 daemon-starts))
             (fs/write pf "99999999\n")
-            (let ((dead-run (ces-wui/pilot-running? o))
-                  (h-nm (ces-wui/session-pilot-ensure! nil (assoc o "no_mine" true)))
-                  (h-np (ces-wui/session-pilot-ensure! nil (assoc o "no_pilot" true))))
+            (let ((dead-run (ces-wui/daemon-running? o))
+                  (h-nm (ces-wui/session-daemon-ensure! nil (assoc o "no_mine" true)))
+                  (h-np (ces-wui/session-daemon-ensure! nil (assoc o "no_daemon" true))))
               (try (fs/rm pf) (catch _ nil))
-              (check "ces-wui/pilot-running? rejects stale dead PID and session-pilot-ensure! honors no_mine/no_pilot"
-                     (list dead-run (nil? h-nm) (nil? h-np) (= pilot-starts ps0))
+              (check "ces-wui/daemon-running? rejects stale dead PID and session-daemon-ensure! honors no_mine/no_daemon"
+                     (list dead-run (nil? h-nm) (nil? h-np) (= daemon-starts ps0))
                      (list false true true true))))
           ; 0-balance bootstrap: suppressed in CI; outside CI, fresh gear=off + balance=0 + bootstrap_zero=true auto-boosts; explicit OFF or >0 bal skips!
           (let ((bdir0 (path/join TMP "state_boot0"))
                 (bo0   (map "state_dir" bdir0))
-                (ps-b0 pilot-starts)
+                (ps-b0 daemon-starts)
                 (prev-ci-fn ces-ci-env?))
             (fs/mkdir bdir0)
             (ces/save-servers (map "version" 1 "home" "ces.pubcom.org:53830"
@@ -4457,29 +4757,29 @@
             (try
               (do
                 (set! ces-ci-env? (fn () true))
-                (let ((h-ci (ces-wui/session-pilot-ensure! nil (assoc bo0 "bootstrap_zero" true))))
+                (let ((h-ci (ces-wui/session-daemon-ensure! nil (assoc bo0 "bootstrap_zero" true))))
                   (check "0-balance bootstrap is suppressed when CI=true"
-                         (list (nil? h-ci) (= pilot-starts ps-b0))
+                         (list (nil? h-ci) (= daemon-starts ps-b0))
                          (list true true)))
                 (set! ces-ci-env? (fn () false))
-                (let ((h-boot (ces-wui/session-pilot-ensure! nil (assoc bo0 "bootstrap_zero" true)))
+                (let ((h-boot (ces-wui/session-daemon-ensure! nil (assoc bo0 "bootstrap_zero" true)))
                       (cfg-after (ces/load-config bo0))
                       (snap-boot (ces-wui/telemetry-snapshot bo0 nil (ces-wui/handle-alive? h-boot))))
-                  (ces-wui/session-pilot-stop! h-boot bo0)
+                  (ces-wui/session-daemon-stop! h-boot bo0)
                   (let ((cfg-reverted (ces/load-config bo0)))
                     ; Explicit OFF disables future bootstrap
                     (ces-wui/set-gear! "off" nil bo0)
-                    (let ((h-after-off (ces-wui/session-pilot-ensure! nil (assoc bo0 "bootstrap_zero" true))))
+                    (let ((h-after-off (ces-wui/session-daemon-ensure! nil (assoc bo0 "bootstrap_zero" true))))
                       (check "0-balance bootstrap starts boost+bootstrap_mining, reverts to off on stop, and stays off after explicit OFF"
                              (list (not (nil? h-boot))
-                                   (= (- pilot-starts ps-b0) 1)
+                                   (= (- daemon-starts ps-b0) 1)
                                    (get cfg-after "gear" "")
                                    (get cfg-after "bootstrap_mining" false)
                                    (get snap-boot "bootstrap_mining" false)
                                    (get cfg-reverted "gear" "")
                                    (get cfg-reverted "bootstrap_mining" false)
                                    (nil? h-after-off))
-                             (list true true "boost" true true "off" false true))))))
+                             (list true true "full" true true "off" false true))))))
               (finally
                 (set! ces-ci-env? prev-ci-fn))))
           ; Pre-existing legacy config.json with gear="off" (no gear_explicit key) is respected as explicit OFF!
@@ -4489,12 +4789,12 @@
             (fs/write (path/join bdir-leg "config.json") "{\"gear\":\"off\"}\n")
             (ces/save-servers (map "version" 1 "home" "ces.pubcom.org:53830"
                                    "servers" (map "ces.pubcom.org:53830" (map "endpoint" "ces.pubcom.org:53830" "trusted" true "mine_allowed" true "roles" (list "storage" "compute")))) bo-leg)
-            (let ((h-leg (ces-wui/session-pilot-ensure! nil (assoc bo-leg "bootstrap_zero" true))))
+            (let ((h-leg (ces-wui/session-daemon-ensure! nil (assoc bo-leg "bootstrap_zero" true))))
               (check "legacy config.json with gear=off does not trigger 0-balance bootstrap"
                      (nil? h-leg) true)))
           ; 0-balance bootstrap skips when balance > 0 already!
-          (let ((h-funded (ces-wui/session-pilot-ensure! nil (assoc o "bootstrap_zero" true))))
-            (check "0-balance bootstrap skips spawning pilot when server already has balance > 0"
+          (let ((h-funded (ces-wui/session-daemon-ensure! nil (assoc o "bootstrap_zero" true))))
+            (check "0-balance bootstrap skips spawning daemon when server already has balance > 0"
                    (nil? h-funded) true)))
 
         ; 2. publish 512 KiB PNG data_b64 test (under 1 MiB limit, still rejecting >1 MiB & >256 KiB text)
@@ -4524,13 +4824,13 @@
                  (list false "BAD_REQUEST" false "BAD_REQUEST" false "BAD_REQUEST"))))
       (catch e
         (ces-cap/set-webapp-backend! nil)
-        (ces-wui/set-pilot-spawner! nil)
+        (ces-wui/set-daemon-spawner! nil)
         (ces-cap/set-url-opener! nil)
         (ces/set-rpc-runner! nil)
         (ces/set-runner! prev-runner)
         (error e)))
     (ces-cap/set-webapp-backend! nil)
-    (ces-wui/set-pilot-spawner! nil)
+    (ces-wui/set-daemon-spawner! nil)
     (ces-cap/set-url-opener! nil)
     (ces/set-rpc-runner! nil)
     (ces/set-runner! prev-runner)))
@@ -4772,19 +5072,19 @@
             (fn (m) (assoc m "other.net:53830" (map "server_key" "3333333333333333333333333333333333333333333333333333333333333333"
                                                     "first_seen_s" (sys/time) "mismatch" false "observed_server_key" ""))) o)
 
-          ; Layer 1 fediverse ces/fetch with .shimu-sig verification, unsigned block, forged block & max_bytes
-          (let ((f1 (ces/fetch "@elena@ces.pubcom.org/notes.txt" o))
-                (f2 (ces/fetch "@elena@other.net/notes.txt" o))
-                (e-un (err-of (fn () (ces/fetch "@elena@ces.pubcom.org/unsigned.txt" o))))
-                (f-un (ces/fetch "@elena@ces.pubcom.org/unsigned.txt" (assoc o "allow_unsigned" true)))
-                (e-fg (err-of (fn () (ces/fetch "@elena@ces.pubcom.org/forged.txt" (assoc o "allow_unsigned" true)))))
-                (e-mb (err-of (fn () (ces/fetch "@elena@ces.pubcom.org/notes.txt" (assoc o "max_bytes" 4))))))
-            (check "fediverse ces/fetch verifies .shimu-sig & fetches Layer 0 /h/<pub>/notes.txt"
+          ; Layer 1 fediverse ces/get with .shimu-sig verification, unsigned block, forged block & max_bytes
+          (let ((f1 (ces/get "@elena@ces.pubcom.org/notes.txt" o))
+                (f2 (ces/get "@elena@other.net/notes.txt" o))
+                (e-un (err-of (fn () (ces/get "@elena@ces.pubcom.org/unsigned.txt" o))))
+                (f-un (ces/get "@elena@ces.pubcom.org/unsigned.txt" (assoc o "allow_unsigned" true)))
+                (e-fg (err-of (fn () (ces/get "@elena@ces.pubcom.org/forged.txt" (assoc o "allow_unsigned" true)))))
+                (e-mb (err-of (fn () (ces/get "@elena@ces.pubcom.org/notes.txt" (assoc o "max_bytes" 4))))))
+            (check "fediverse ces/get verifies .shimu-sig & fetches Layer 0 /h/<pub>/notes.txt"
                    (list (get f1 "ok") (get f1 "text") (get f1 "remote") (get f1 "endpoint") (get f1 "verified")
                          (get f2 "ok") (get f2 "text") (get f2 "endpoint") (get f2 "verified"))
                    (list true "Hello from ces.pubcom.org!" (str "/h/" fab-pub "/notes.txt") "ces.pubcom.org:53830" true
                          true "Hello from other.net!" "other.net:53830" true))
-            (check "fediverse ces/fetch rejects unsigned by default, honors allow_unsigned, rejects forged sig & max_bytes"
+            (check "fediverse ces/get rejects unsigned by default, honors allow_unsigned, rejects forged sig & max_bytes"
                    (list (str/contains? e-un "signature")
                          (get f-un "ok") (get f-un "verified") (get f-un "text")
                          (str/contains? e-fg "signature")
@@ -4821,7 +5121,7 @@
           ; ---- Part B: SSRF private-IP block & trusted_only untrusted-host rejection (MCP + Broker) ----
           (set! rpc-log (list))
           (let ((ssrf-w (ces/whois "@bad@127.0.0.1" o))
-                (ssrf-f (err-of (fn () (ces/fetch "@bad@10.0.0.1/notes.txt" o))))
+                (ssrf-f (err-of (fn () (ces/get "@bad@10.0.0.1/notes.txt" o))))
                 (ssrf-l (err-of (fn () (ces/resolve-logical "@bad@192.168.1.1/blog" o)))))
             (check "SSRF private-IP block rejects whois, fetch, and resolve-logical with 0 RPCs"
                    (list (get ssrf-w "ok") (str/contains? (get ssrf-w "error" "") "private")
@@ -4835,7 +5135,7 @@
           (ces-mcp/reset-budget!)
           (set! rpc-log (list))
           (let ((mw (tool-ces-whois (map "handle" "@elena@evil.example")))
-                (mf (err-of (fn () (tool-ces-fetch (map "link" "@elena@evil.example/notes.txt"))))))
+                (mf (err-of (fn () (tool-ces-get (map "link" "@elena@evil.example/notes.txt"))))))
             (check "MCP trusted_only rejects @elena@evil.example across whois/fetch with 0 RPCs to evil.example"
                    (list (get mw "ok") (str/contains? (get mw "err" "") "trusted_only")
                          (str/contains? mf "trusted_only")
@@ -4869,7 +5169,7 @@
           ; ---- Part C: Layer 2 Pluggable .<net> Resolver Registry ----
           (ces/register-name-resolver! "hyle" nil)
           (let ((unreg-w (ces/whois "@devon.hyle" o))
-                (unreg-f (err-of (fn () (ces/fetch "@devon.hyle/hello.txt" o))))
+                (unreg-f (err-of (fn () (ces/get "@devon.hyle/hello.txt" o))))
                 (unreg-l (ces/resolve-logical "@devon.hyle/blog" o)))
             (check "unregistered .hyle fails cleanly with helpful diagnostic"
                    (list (get unreg-w "ok")
@@ -4906,7 +5206,7 @@
           ; Interactive Layer 2 resolution: whois + fetch + resolve-logical + app inspect!
           (set! rpc-log (list))
           (let ((hw (ces/whois "@devon.hyle" o))
-                (hf (ces/fetch "@devon.hyle/hello.txt" o))
+                (hf (ces/get "@devon.hyle/hello.txt" o))
                 (hl (ces/resolve-logical "@devon.hyle/blog" o))
                 (hi (ces-cli-main (list "app" "inspect" "@devon.hyle/blog") o)))
             (check "Layer 2 .hyle whois returns {pubkey, nodes, resolver, verified}"
@@ -5052,9 +5352,9 @@
   (let ((u "https://raw.githubusercontent.com/fcecin/shimu/main/apps/blog/blog.shimu")
         (o (map "state_dir" (path/join TMP "state_https_parse_reject")))
         (nr (ces/name-resolve u o))
-        (fe (err-of (fn () (ces/fetch u o))))
+        (fe (err-of (fn () (ces/get u o))))
         (le (err-of (fn () (ces/resolve-logical u o)))))
-    (check "ces/name-resolve, ces/fetch, ces/resolve-logical cleanly reject https_url"
+    (check "ces/name-resolve, ces/get, ces/resolve-logical cleanly reject https_url"
            (list (get nr "ok") (str/contains? (get nr "err" "") "non-name")
                  (str/contains? fe "unsupported link format")
                  (str/contains? le "invalid logical target"))
@@ -5226,11 +5526,11 @@
                  (list 0 true 0 "local" true))))
       (catch e
         (ces-cap/set-webapp-backend! nil)
-(ces-wui/set-pilot-spawner! nil)
+(ces-wui/set-daemon-spawner! nil)
 (ces-cap/set-https-fetcher! nil)
         (error e)))
     (ces-cap/set-webapp-backend! nil)
-(ces-wui/set-pilot-spawner! nil)
+(ces-wui/set-daemon-spawner! nil)
 (ces-cap/set-https-fetcher! nil)))
 
 (defn test-driver2-ironclad-app-publish ()
@@ -5398,7 +5698,7 @@
                          (get (get (ces/load-apps o) "demo-l1" (map)) "sha256" ""))
                    (list 0 demo-sha))
             ; Layer 2 @alice/demo install + universal --sha256 on CES URI!
-            (let ((fr-l2 (ces/fetch "@alice/apps/demo.shimu" o)))
+            (let ((fr-l2 (ces/get "@alice/apps/demo.shimu" o)))
               (check "Round-trip Layer 2 @alice/demo resolves canonical /h/<pub>/apps/demo.shimu with verified=true"
                      (list (get fr-l2 "ok") (get fr-l2 "remote") (get fr-l2 "verified")
                            (ces-cli-main (list "app" "install" "@alice/demo" "demo-l2" "--sha256" demo-sha "--bin-dir" bdir) o)
@@ -5429,7 +5729,7 @@
                     xz-frem (map "bytes" xz-fbs "owner" me "balance" 5000000 "size" (len xz-fbs) "createdUs" 1000 "modifiedUs" 1000)
                     (str xz-frem ".shimu-sig") (map "bytes" x-sig "owner" me "balance" 5000000 "size" (len x-sig) "createdUs" 1000 "modifiedUs" 1000))))))
             ; Verify legacy-only /f/alice/legacy_only.txt works even with max_bytes > 0!
-            (let ((f-leg (ces/fetch "@alice/legacy_only.txt" (assoc o "max_bytes" 4194304))))
+            (let ((f-leg (ces/get "@alice/legacy_only.txt" (assoc o "max_bytes" 4194304))))
               (check "global @alice/legacy_only.txt falls back cleanly to /f/alice/legacy_only.txt on miss even with max_bytes"
                      (list (get f-leg "ok") (get f-leg "text") (get f-leg "remote") (get f-leg "verified"))
                      (list true "LEGACY_OK" "/f/alice/legacy_only.txt" true)))
@@ -5439,8 +5739,8 @@
                 (mock-put-srv! cep
                   (assoc cs "files" (assoc (get cs "files") h-rem
                                            (map "bytes" h-bs "owner" me "balance" 5000000 "size" (len h-bs) "createdUs" 1000 "modifiedUs" 1000))))))
-            (let ((e-xz (err-of (fn () (ces/fetch "@alice/xzone.txt" (assoc o "max_bytes" 4194304)))))
-                  (f-xu (ces/fetch "@alice/xzone.txt" (assoc o "allow_unsigned" true "max_bytes" 4194304))))
+            (let ((e-xz (err-of (fn () (ces/get "@alice/xzone.txt" (assoc o "max_bytes" 4194304)))))
+                  (f-xu (ces/get "@alice/xzone.txt" (assoc o "allow_unsigned" true "max_bytes" 4194304))))
               (check "cross-zone downgrade blocked: unsigned /h/<pub>/xzone.txt NEVER falls back to signed /f/alice/xzone.txt"
                      (list (str/contains? e-xz "signature")
                            (get f-xu "ok") (get f-xu "text") (get f-xu "remote") (get f-xu "verified"))
@@ -5625,10 +5925,10 @@
                          (str/contains? e-sg "unsupported redirect"))
                    (list true true true true))))
         (catch e (ces-cap/set-webapp-backend! nil)
-(ces-wui/set-pilot-spawner! nil)
+(ces-wui/set-daemon-spawner! nil)
 (ces-cap/set-https-fetcher! nil) (error e)))
       (ces-cap/set-webapp-backend! nil)
-(ces-wui/set-pilot-spawner! nil)
+(ces-wui/set-daemon-spawner! nil)
 (ces-cap/set-https-fetcher! nil))
 
     ; ==== 6. P1 #6 — Local --sha256 immutable cache execution (TOCTOU) + bounded reads + Nit #4 app-install! size cap ====
@@ -5915,7 +6215,7 @@
             (let ((r-def (ces/app-publish! demo-bs "" (assoc o "endpoint" "ces.pubcom.org:53830")))
                   (r-cus (ces/app-publish! demo-bs "" (assoc o "endpoint" "unclaimed.ces:53830")))
                   (fresh-o (map "state_dir" (path/join TMP "state_cold_fresh_drop")))
-                  (e-unseed (err-of (fn () (ces/fetch (get r-cus "drop_link") fresh-o)))))
+                  (e-unseed (err-of (fn () (ces/get (get r-cus "drop_link") fresh-o)))))
               (check "P2-8 seed_hint included for non-default --ep, omitted for default seed, and _ces-fetch-drop-link stays strict"
                      (list (has? r-def "seed_hint")
                            (get r-cus "seed_hint" (list))
@@ -5941,7 +6241,7 @@
                 (mock-put-srv! ep-a (assoc ms "keynames" (assoc (get ms "keynames") "alice" me)))))
             (ces/publish "LEGACY_F_DATA" "xorig.txt" (assoc o "handle" "alice"))
             (set! inject-mode "fetch_origin_nf")
-            (let ((e-orig-fb (err-of (fn () (ces/fetch "@alice/xorig.txt" (assoc o "max_bytes" 4194304))))))
+            (let ((e-orig-fb (err-of (fn () (ces/get "@alice/xorig.txt" (assoc o "max_bytes" 4194304))))))
               (set! inject-mode "")
               (check "P2-7 ORIGIN_NOT_FOUND on /h/<me>/xorig.txt does NOT trigger /f/alice/ fallback"
                      (str/contains? e-orig-fb "ORIGIN_NOT_FOUND") true))
@@ -5953,7 +6253,7 @@
               (let ((rr-st (ces-fetch-named-replica "s1.ces:53830" rem-demo srem-demo me w o)))
                 (set! inject-mode "sig_transient_get")
                 (let ((rr-gt (ces-fetch-named-replica "s1.ces:53830" rem-demo srem-demo me w o))
-                      (e-au  (err-of (fn () (ces/fetch "@alice/apps/demo.shimu" (assoc o "allow_unsigned" true))))))
+                      (e-au  (err-of (fn () (ces/get "@alice/apps/demo.shimu" (assoc o "allow_unsigned" true))))))
                   (set! inject-mode "")
                   (check "Nit-3 transient .shimu-sig stat/get error returns status='error' (NEVER 'unsigned'), even with allow_unsigned"
                          (list (get rr-st "status") (get rr-gt "status")
@@ -5999,7 +6299,7 @@
     (mock-put-srv! "ces.pubcom.org:53830"
       (_mk-mock-cap-srv "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
                         (map me 400000000) (map "audit" me)))
-    (ces/save-config (map "seeds" (list "ces.pubcom.org:53830") "gear" "idle"
+    (ces/save-config (map "seeds" (list "ces.pubcom.org:53830") "gear" "low"
                           "watermark_raw" 400000000 "replicas" 1 "handle" "audit") o)
     (try
       (do
@@ -6007,63 +6307,63 @@
         (ces/set-rpc-runner! mock-rpc-dispatch)
         (ces/sync-mesh! o)
 
-        ; ==== 2. P1-1 — pilot _pilot-interruptible-sleep! & _pilot-mine-round! stop fast-path ====
+        ; ==== 2. P1-1 — daemon _daemon-interruptible-sleep! & _daemon-mine-round! stop fast-path ====
         (try
           (do
-            (set! _PILOT_STOP true)
+            (set! _DAEMON_STOP true)
             (let ((t0 (sys/mono-ms))
-                  (w1 (_pilot-interruptible-sleep! 5000 (sys/time-ms) o))
+                  (w1 (_daemon-interruptible-sleep! 5000 (sys/time-ms) o))
                   (dt1 (- (sys/mono-ms) t0)))
-              (set! _PILOT_STOP false)
-              (check "P1-1 _pilot-interruptible-sleep! wakes immediately when _PILOT_STOP is true"
+              (set! _DAEMON_STOP false)
+              (check "P1-1 _daemon-interruptible-sleep! wakes immediately when _DAEMON_STOP is true"
                      (list w1 (< dt1 200)) (list true true)))
             (let ((base-ts (sys/time-ms)))
-              (ces/write-control (map "cmd" "gear" "gear" "boost") o)
+              (ces/write-control (map "cmd" "gear" "gear" "full") o)
               (let ((t1 (sys/mono-ms))
-                    (w2 (_pilot-interruptible-sleep! 5000 (- base-ts 10) o))
+                    (w2 (_daemon-interruptible-sleep! 5000 (- base-ts 10) o))
                     (dt2 (- (sys/mono-ms) t1))
-                    (w3 (_pilot-interruptible-sleep! 30 (+ base-ts 5000) o)))
-                (check "P1-1 _pilot-interruptible-sleep! wakes immediately on newer control.json ts and sleeps normally otherwise"
+                    (w3 (_daemon-interruptible-sleep! 30 (+ base-ts 5000) o)))
+                (check "P1-1 _daemon-interruptible-sleep! wakes immediately on newer control.json ts and sleeps normally otherwise"
                        (list w2 (< dt2 200) w3) (list true true false))))
-            ; _pilot-mine-round! skips refresh-balance! when stopped
+            ; _daemon-mine-round! skips refresh-balance! when stopped
             (let ((bal-calls 0))
               (ces/set-rpc-runner!
                 (fn (method params timeout-ms)
                   (when (= method "account_balance") (set! bal-calls (+ bal-calls 1)))
                   (mock-rpc-dispatch method params timeout-ms)))
-              (set! _PILOT_STOP true)
+              (set! _DAEMON_STOP true)
               (let ((mesh (ces/load-mesh o))
-                    (st (ces/build-status (ces/load-config o) w mesh (map) (map) (map "pilot_running" true)))
-                    (mr (_pilot-mine-round!
+                    (st (ces/build-status (ces/load-config o) w mesh (map) (map) (map "daemon_running" true)))
+                    (mr (_daemon-mine-round!
                           (map "home" "ces.pubcom.org:53830" "colonies" (map) "pins" (map)
-                               "gear" "boost" "last_ctrl_ts" (sys/time-ms) "st" st)
+                               "gear" "full" "last_ctrl_ts" (sys/time-ms) "st" st)
                           w mesh o)))
-                (set! _PILOT_STOP false)
+                (set! _DAEMON_STOP false)
                 (ces/set-rpc-runner! mock-rpc-dispatch)
-                (check "P1-1 _pilot-mine-round! skips refresh-balance! immediately when stopped"
+                (check "P1-1 _daemon-mine-round! skips refresh-balance! immediately when stopped"
                        (list (get mr "mined" -1)
                              (get (get mr "st" (map)) "mining" true)
                              bal-calls)
                        (list 0 false 0)))))
           (finally
-            (set! _PILOT_STOP false)
+            (set! _DAEMON_STOP false)
             (ces/set-rpc-runner! mock-rpc-dispatch)))
 
-        ; ==== 3. P1-3 — fresher mesh.json wins over stale status.json even when pilot-on? is true ====
+        ; ==== 3. P1-3 — fresher mesh.json wins over stale status.json even when daemon-on? is true ====
         (let ((now-s (sys/time)))
-          (ces/save-status (map "fuel_pct" 12 "mining" true "threads" 2 "pilot_running" true
+          (ces/save-status (map "fuel_pct" 12 "mining" true "threads" 2 "daemon_running" true
                                 "home_balance" 48000000 "mesh_healthy" 1 "mesh_total" 1
                                 "runway_secs" 3600 "updated_s" (- now-s 5)) o)
           ; Rewrite mesh.json right now (mtime = now-s > updated_s) with full 400M balance (100% fuel)
           (test-seed-mesh! (ces/load-mesh o) o)
           (let ((snap-mesh (ces-wui/telemetry-snapshot o nil true)))
-            (ces/save-status (map "fuel_pct" 77 "mining" true "threads" 2 "pilot_running" true
+            (ces/save-status (map "fuel_pct" 77 "mining" true "threads" 2 "daemon_running" true
                                   "home_balance" 308000000 "mesh_healthy" 1 "mesh_total" 1
                                   "runway_secs" 86400 "updated_s" (+ (sys/time) 2)) o)
             (let ((snap-stat (ces-wui/telemetry-snapshot o nil true)))
-              (check "P1-3 fresher mesh.json beats older status.json even when pilot-on?=true, while newer status.json still wins"
+              (check "P1-3 fresher mesh.json beats older status.json even when daemon-on?=true, while newer status.json still wins"
                      (list (get snap-mesh "fuel_pct") (get snap-mesh "balance_raw")
-                           (get snap-mesh "pilot_running") (get snap-mesh "pilot_mode")
+                           (get snap-mesh "daemon_running") (get snap-mesh "daemon_mode")
                            (get snap-stat "fuel_pct") (get snap-stat "balance_raw"))
                      (list 100 400000000 true "SESSION" 77 308000000)))))
 
@@ -6072,7 +6372,7 @@
               (ws-sess (map "clients" 1
                             "snap" (map "balance_raw" 400000000 "watermark_raw" 400000000 "fuel_pct" 100)
                             "sig" ""
-                            "pilot_handle" nil
+                            "daemon_handle" nil
                             "backend" (map "push" (fn (frame) (set! pushed (push pushed frame))))))
               (wctx (map "opts" o
                          "wallet" w
@@ -6145,10 +6445,10 @@
                              "(let ((o (map \"state_dir\" " (json/encode sd) "))\n"
                              "      (closed 0) (pstops 0) (updir \"\") (marked false))\n"
                              "  (ces/save-config (map \"seeds\" (list \"ces.pubcom.org:53830\") \"gear\" \"idle\") o)\n"
-                             "  (ces-wui/set-pilot-spawner!\n"
+                             "  (ces-wui/set-daemon-spawner!\n"
                              "    (fn (_ _)\n"
                              "      (let ((alive true))\n"
-                             "        (map \"mock_pilot\" true\n"
+                             "        (map \"mock_daemon\" true\n"
                              "             \"alive?\" (fn () alive)\n"
                              "             \"stop\" (fn () (when alive (set! alive false) (set! pstops (+ pstops 1))) nil)))))\n"
                              "  (ces-cap/set-webapp-backend!\n"
@@ -6208,11 +6508,11 @@
                              "(ipc/read-line 10000)\n"
                              "(sys/sleep 15000)\n")
                         true)))
-              (check "P1-2 SIGTERM during webapp_next_event cleans up backend, session pilot & upload_dir and exits cleanly (143)"
+              (check "P1-2 SIGTERM during webapp_next_event cleans up backend, session daemon & upload_dir and exits cleanly (143)"
                      (list (get ra "rdy_ok") (get ra "wait_code") (get ra "timed_out") (get ra "fast")
                            (get ra "broker_rc") (get ra "closed") (get ra "pstops"))
                      (list true 0 false true 143 1 1))
-              (check "P1-2 SIGTERM during broker IPC wait cleans up backend, session pilot, upload_dir & child and exits cleanly (143)"
+              (check "P1-2 SIGTERM during broker IPC wait cleans up backend, session daemon, upload_dir & child and exits cleanly (143)"
                      (list (get rb "rdy_ok") (get rb "wait_code") (get rb "timed_out") (get rb "fast")
                            (get rb "broker_rc") (get rb "closed") (get rb "pstops"))
                      (list true 0 false true 143 1 1)))))
@@ -6228,7 +6528,7 @@
             (mock-services-on!)
             (mock-put-srv! sr-ep (_mk-mock-cap-srv "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                                                    (map pub-nm 0) (map)))
-            (ces/save-config (map "seeds" (list sr-ep) "gear" "idle") o-nm)
+            (ces/save-config (map "seeds" (list sr-ep) "gear" "low") o-nm)
             (ces/set-runner! nil)
             (ces/set-rpc-runner!
               (fn (method params timeout-ms)
@@ -6250,10 +6550,10 @@
                      (list true false false true 0 0 false "BAD_REQUEST"))))
 
           ; ==== 8. ces/build-status strips non-status opt keys (like on_tick fn) so save-status never fails ====
-          (let ((st-clean (ces/build-status (map "gear" "idle") (map "pubkey" "aa") (map) (map) (list)
-                                            (map "pilot_running" true "on_tick" (fn (_ _) nil) "no_spider" true "state_dir" "/tmp/x"))))
-            (check "ces/build-status strips on_tick fn and non-status opts while preserving pilot_running"
-                   (list (get st-clean "pilot_running" false)
+          (let ((st-clean (ces/build-status (map "gear" "low") (map "pubkey" "aa") (map) (map) (list)
+                                            (map "daemon_running" true "on_tick" (fn (_ _) nil) "no_spider" true "state_dir" "/tmp/x"))))
+            (check "ces/build-status strips on_tick fn and non-status opts while preserving daemon_running"
+                   (list (get st-clean "daemon_running" false)
                          (has? st-clean "on_tick")
                          (has? st-clean "no_spider")
                          (has? st-clean "state_dir")
@@ -6346,15 +6646,15 @@
                    (str/contains? (err-of (fn () (ces/ensure-service! (map "id" "tweb" "source" "x" "web" "true") o-gw))) "'web' must be a boolean")
                    true)))
       (catch e
-        (set! _PILOT_STOP false)
+        (set! _DAEMON_STOP false)
         (ces-cap/set-webapp-backend! nil)
-        (ces-wui/set-pilot-spawner! nil)
+        (ces-wui/set-daemon-spawner! nil)
         (ces/set-rpc-runner! nil)
         (ces/set-runner! prev-runner)
         (error e)))
-    (set! _PILOT_STOP false)
+    (set! _DAEMON_STOP false)
     (ces-cap/set-webapp-backend! nil)
-    (ces-wui/set-pilot-spawner! nil)
+    (ces-wui/set-daemon-spawner! nil)
     (ces/set-rpc-runner! nil)
     (ces/set-runner! prev-runner)))
 
@@ -6369,17 +6669,31 @@
       (test-naming-quorum opts)
       (test-drops-and-publish opts)
       (test-room-mailbox-queue-think opts)
-      (test-pilot-and-tools opts)
+      (test-daemon-and-tools opts)
       (test-organelle-and-fuel-guards opts)
+      (test-command-names opts)
+      (test-small-credit-amounts)
+      (test-old-levels-migrate)
+      (test-status-shows-saved-level)
+(test-first-use-mining)
+(test-first-use-permit)
+(test-spending-commands-can-mine)
+(test-mine-now-keeps-level)
+(test-old-daemon-stops)
+(test-old-service-script)
+(test-service-tools-do-not-raise)
+(test-second-daemon-tries-again)
+(test-stopped-full-goes-back)
+      (test-old-service-removed)
       (test-failover-and-mailbox-ack sdir opts)
       (test-hud-mcp-and-arbitrage sdir opts)
       (test-link-trust-tofu-and-cli opts)
       (test-key-rotation-and-sig-failover sdir opts)
       (test-cooldowns-restore-and-sanitization opts)
       (test-mcp-isolation-and-budget sdir opts)
-      (test-pruning-pilot-and-framing opts)
+      (test-pruning-daemon-and-framing opts)
       (test-mcp-containment sdir opts)
-      (test-remote-json-and-pilot-upkeep opts)
+      (test-remote-json-and-daemon-upkeep opts)
       (test-ssrf-and-cli-strictness opts)
       (test-ipv6-ssrf-and-fail-closed-secrets sdir opts)
       (test-upkeep-backoff-and-reload opts)
@@ -6404,7 +6718,7 @@
     (mock-services-on!)
     (test-service-basics)
     (test-service-operations)
-    (test-service-pilot)
+    (test-service-daemon)
     (test-service-status)
     (test-service-cli-and-mcp)
     (test-service-money)
@@ -6414,7 +6728,7 @@
     (test-rpc-stack-and-tofu)
     (test-slice1b-resolve-truth)
     (test-ensure-service-and-aliases)
-    (test-pilot-unified-upkeep)
+    (test-daemon-unified-upkeep)
     (test-slice2-audit-fixes)
     (test-cap-manifest-inspector)
     (test-cap-policy-and-guards)
@@ -6430,7 +6744,7 @@
     (test-driver2-ironclad-app-publish)
 (defn test-webapp-broker-and-detach ()
   (let ((sdir (path/join TMP "state_webapp_broker"))
-        (o (map "state_dir" sdir "no_pilot" true "no_mine" true)))
+        (o (map "state_dir" sdir "no_daemon" true "no_mine" true)))
     (fs/mkdir sdir)
     (ces/save-config (map "seeds" (list) "gear" "off") o)
     ; 0. CES broker shell static security invariants (lives in base/lib/ces/web/, zero CES leakage in base/lib/webapp/)
@@ -6556,7 +6870,7 @@
   ; SybilGuard/SybilLimit MH discovery, multi-hop credit router (reserve, slow-start, backoff),
   ; signed mutable heads & sovereign profiles (CRDT + KERI + SSRF), Landlord rarest-first
   ; ownerless CAS commons (0% zero-cost, fractional tithe, quarantine, watermark floor, 20M cap),
-  ; explicit code@host & pid@host addressing, per-server pilot mining/upkeep, honest 80-col UI.
+  ; explicit code@host & pid@host addressing, per-server daemon mining/upkeep, honest 80-col UI.
   (let ((prev-runner _CES_RUNNER))
     (try
       (do
@@ -6580,7 +6894,7 @@
           (fs/mkdir mdir)
           (fs/write (path/join mdir "wallet") "00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n")
           (fs/write (path/join mdir "config.json")
-            (json/encode (map "seeds" (list "s1.ces:53830") "gear" "idle" "watermark_raw" 300000000 "handle" "miguser")))
+            (json/encode (map "seeds" (list "s1.ces:53830") "gear" "low" "watermark_raw" 300000000 "handle" "miguser")))
           (fs/write (path/join mdir "mesh.json")
             (json/encode (map
               "s1.ces:53830" (map "endpoint" "s1.ces:53830" "ok" true "server_key" (get (mock-srv "s1.ces:53830") "key") "balance" 50000000 "last_seen" 1700000000)
@@ -6635,7 +6949,7 @@
               (pub (str/lower (get w "pubkey"))))
           (for (ep (list "s1.ces:53830" "s2.ces:53830" "s3.ces:53830"))
             (mock-put-srv! ep (assoc (mock-srv ep) "balances" (assoc (get (mock-srv ep) "balances") pub 900000000))))
-          (ces/save-config (map "seeds" (list "s1.ces:53830") "gear" "idle" "watermark_raw" 200000000 "replicas" 2) o)
+          (ces/save-config (map "seeds" (list "s1.ces:53830") "gear" "low" "watermark_raw" 200000000 "replicas" 2) o)
           (ces/sync-mesh! o)
 
           ; Strip "think" and "mail" roles from s1 -> ces/think and ces/mail MUST fail closed!
@@ -6667,7 +6981,7 @@
                            (= (ces/load-cache o) before-cache))
                      (list true true false false 0 true true true))))
 
-          ; ==== 3. Self-Owned Multi-Hop Credit Router (`ces/route-find` & `ces/route-credits!`) ====
+          ; ==== 3. Self-Owned Multi-Hop Credit Router (`ces/route-find` & `ces/transfer-credits!`) ====
           ; s1 <-> s2 <-> s3 (s1 and s3 NOT directly peered!). Set peer reserves on s2 and s3!
           (let ((k1 (get (mock-srv "s1.ces:53830") "key"))
                 (k2 (get (mock-srv "s2.ces:53830") "key")))
@@ -6688,18 +7002,18 @@
             (ces/server-add! "s3.ces:53830" (assoc o "trusted" true "mine_allowed" false))
             (ces/sync-mesh! o)
             (let ((rf-ok (ces/route-find "s1.ces:53830" "s3.ces:53830" 5000000 (assoc o "servers_only" true)))
-                  (dry   (ces/route-credits! "s1.ces:53830" "s3.ces:53830" 5000000 (assoc o "dry_run" true))))
+                  (dry   (ces/transfer-credits! "s1.ces:53830" "s3.ces:53830" 5000000 (assoc o "dry_run" true))))
               (check "ces/route-find finds 2-hop mutual reserve-verified path s1 -> s2 -> s3 and dry_run emits TCP slow-start schedule"
                      (list (get rf-ok "ok") (get rf-ok "path") (get dry "ok") (get dry "dry_run")
                            (> (len (get dry "chunk_schedule" (list))) 1)
                            (get (get (mock-srv "s3.ces:53830") "balances") pub 0))
                      (list true (list "s1.ces:53830" "s2.ces:53830" "s3.ces:53830") true true true 0)))
             ; Live 2-hop credit transfer s1 -> s2 -> s3!
-            (let ((rr (ces/route-credits! "s1.ces:53830" "s3.ces:53830" 5000000 (assoc o "settle_ms" 10)))
+            (let ((rr (ces/transfer-credits! "s1.ces:53830" "s3.ces:53830" 5000000 (assoc o "settle_ms" 10)))
                   (s3-bal (get (get (mock-srv "s3.ces:53830") "balances") pub 0))
                   (ldg (ces/load-ledger o))
                   (unsettled (list/filter (fn (t) (not (= (get t "state" "") "settled"))) (get ldg "transit" (list)))))
-              (check "ces/route-credits! delivers 5M across 2 hops with TCP slow-start and settles all transit records"
+              (check "ces/transfer-credits! delivers 5M across 2 hops with TCP slow-start and settles all transit records"
                      (list (get rr "ok") (get rr "delivered_raw") (= s3-bal 5000000) (len unsettled))
                      (list true 5000000 true 0)))
             ; Late-delivery safety: simulate cross_transfer accepted but balance never arrives on s2 -> ZERO duplicate resends + 1h route_backoff!
@@ -6709,7 +7023,7 @@
                   (do (set! cross-cnt (+ cross-cnt 1))
                       (_mock-rpc-ok (map "to" (get p "to") "amount" (get p "amount") "dest_server" (get p "dest_server") "balance" 800000000)))
                   (mock-rpc-dispatch m p to))))
-              (let ((rf-late (ces/route-credits! "s1.ces:53830" "s3.ces:53830" 3000000 (assoc o "settle_tries" 1 "settle_ms" 10)))
+              (let ((rf-late (ces/transfer-credits! "s1.ces:53830" "s3.ces:53830" 3000000 (assoc o "settle_tries" 1 "settle_ms" 10)))
                     (ldg2 (ces/load-ledger o)))
                 (ces/set-rpc-runner! mock-rpc-dispatch)
                 (check "late-delivery aborts without duplicate resend and sets 1h route_backoff"
@@ -6765,8 +7079,8 @@
           ; Default 0% -> zero spend, zero tithe!
           (check "commons default is 0%" (get (ces/commons-status o) "commons_pct") 0)
           (check "commons-set! rejects >10% or negative"
-                 (list (str/contains? (err-of (fn () (ces/commons-set! 11 o))) "0..10")
-                       (str/contains? (err-of (fn () (ces/commons-set! -1 o))) "0..10"))
+                 (list (str/contains? (err-of (fn () (ces/commons-donate! 11 o))) "0..10")
+                       (str/contains? (err-of (fn () (ces/commons-donate! -1 o))) "0..10"))
                  (list true true))
           ; Put an ownerless CAS file -> atomic file_seal -> owner is 64 zeros, stage journal cleared!
           (let ((cas-payload (str/to-bytes "sovereign-commons-blob-v2"))
@@ -6795,18 +7109,18 @@
                      (str/contains? (err-of (fn () (ces/commons-put! sq-bytes (assoc o "endpoint" "s1.ces:53830")))) "quarantine") true))
             ; Fetch /c/<sha256> with commons=0% -> verifies SHA-256 and spends 0 commons credits!
             (let ((bal-pre (get (get (get (mock-srv "s1.ces:53830") "files") cas-path) "balance" 0))
-                  (fc0 (ces/fetch cas-path o))
+                  (fc0 (ces/get cas-path o))
                   (bal-post (get (get (get (mock-srv "s1.ces:53830") "files") cas-path) "balance" 0)))
-              (check "ces/fetch /c/<sha256> at commons=0% verifies SHA-256 and spends 0 commons credits"
+              (check "ces/get /c/<sha256> at commons=0% verifies SHA-256 and spends 0 commons credits"
                      (list (get fc0 "ok") (get fc0 "verified") (get fc0 "text") (= bal-pre bal-post))
                      (list true true "sovereign-commons-blob-v2" true)))
             ; Enable commons 5%, accrue tithe via spend, drain cas balance to 10 -> fetch triggers Landlord top-up!
-            (ces/commons-set! 5 o)
+            (ces/commons-donate! 5 o)
             (ces-ledger-record-spend! "s1.ces:53830" 40000000 o) ; 5% of 40M = 2M tithe budget!
             (mock-put-srv! "s1.ces:53830" (assoc (mock-srv "s1.ces:53830") "files"
               (assoc (get (mock-srv "s1.ces:53830") "files") cas-path
                      (assoc (get (get (mock-srv "s1.ces:53830") "files") cas-path) "balance" 10))))
-            (let ((fc5 (ces/fetch cas-path o))
+            (let ((fc5 (ces/get cas-path o))
                   (bal-after (get (get (get (mock-srv "s1.ces:53830") "files") cas-path) "balance" 0))
                   (s1-cs (get (get (ces/commons-status o) "per_server" (map)) "s1.ces:53830" (map))))
               (check "Landlord commons-on-open! at 5% funds low CAS file using target_balance and no_mine"
@@ -6819,9 +7133,9 @@
             (ces/sync-mesh! o)
             (let ((cm-low (ces/commons-on-open! cas-path cas-payload 2 o)))
               (check "Landlord commons respects 60% home watermark floor" (get cm-low "action") "skip_low_home"))
-            (ces/commons-set! 0 o))
+            (ces/commons-donate! 0 o))
 
-          ; ==== 6. Explicit pid@host:port, Per-Server Pilot, and Honest 80-Col UI ====
+          ; ==== 6. Explicit pid@host:port, Per-Server Daemon, and Honest 80-Col UI ====
           (let ((p1 (ces-parse-pid-target "42@s2.ces:53830" o)))
             (check "pid@host:port parsing"
                    (list (get p1 "pid") (get p1 "endpoint"))
@@ -6851,11 +7165,11 @@
     (fs/mkdir sdir)
     (try
       (do
-        ; 1. Pilot cmdline detection matches `shimu -x ces pilot run` (prevents duplicate pilot lock steal!)
-        (check "pilot-cmdline-is-pilot? matches shimu -x ces pilot run"
-               (list (pilot-cmdline-is-pilot? "/home/u/.local/bin/shimu -x ces pilot run")
-                     (pilot-cmdline-is-pilot? "shimu base/lib/ces/pilot.shimu run")
-                     (pilot-cmdline-is-pilot? "python3 unrelated.py"))
+        ; 1. Daemon cmdline detection matches `shimu -x ces daemon run` (prevents duplicate daemon lock steal!)
+        (check "daemon-cmdline-is-daemon? matches shimu -x ces daemon run"
+               (list (daemon-cmdline-is-daemon? "/home/u/.local/bin/shimu -x ces daemon run")
+                     (daemon-cmdline-is-daemon? "shimu base/lib/ces/daemon.shimu run")
+                     (daemon-cmdline-is-daemon? "python3 unrelated.py"))
                (list true true false))
 
         ; 3. Offline recorded service still fails closed (H2: no drift during server restart!)
@@ -6881,32 +7195,32 @@
                                  "servers" (map "s1.ces:53830" (map "trusted" true "roles" (list "storage" "compute") "mine_allowed" false))) o)
           (ces-merge-cache! (map "s1.ces:53830" (map "ok" true "pow_engine" true "balance" 0)) (list) o)
           (let ((cs0 (map "mine_proc" nil "boost_active" true "st" (map "home_endpoint" "s1.ces:53830" "action" "")))
-                (cs1 (_cockpit-start-miner! cs0 "boost" o)))
+                (cs1 (_cockpit-start-miner! cs0 "full" o)))
             (check "M14 cockpit refuses boost spawn on server with mine_allowed=false"
                    (list (nil? (get cs1 "mine_proc")) (get cs1 "boost_active")
                          (str/contains? (get (get cs1 "st") "action" "") "mining disabled"))
                    (list true false true)))
 
-          ; 7. Pilot boost_once restores prior gear (`off` stays `off` after boost completes!)
+          ; 7. Daemon boost_once restores prior gear (`off` stays `off` after boost completes!)
           (ces-update-json! "config.json" (map) (fn (c) (assoc c "gear" "off")) o)
           (let ((ctrl-ts (+ (sys/time-ms) 10)))
             (ces/write-control (map "cmd" "boost_once" "ts" ctrl-ts) o)
-            (let ((cc (_pilot-consume-control (ces/load-config o) (map "last_ctrl_ts" 0) o))
+            (let ((cc (_daemon-consume-control (ces/load-config o) (map "last_ctrl_ts" 0) o))
                   (no-mine-mesh (map "s1.ces:53830" (map "endpoint" "s1.ces:53830" "ok" true "pow_engine" true
                                                          "mine_allowed" false "balance" 400000000 "watermark_raw" 400000000)))
                   (full-mesh (map "s1.ces:53830" (map "endpoint" "s1.ces:53830" "ok" true "pow_engine" true
                                                       "mine_allowed" true "balance" 400000000 "watermark_raw" 400000000)))
-                  (ds-wait (_pilot-maybe-downshift! (get cc "cfg") no-mine-mesh (map "home_endpoint" "s1.ces:53830" "fuel_pct" 100) o))
-                  (ds (_pilot-maybe-downshift! (get cc "cfg") full-mesh (map "home_endpoint" "s1.ces:53830" "fuel_pct" 100) o)))
-              (check "pilot does not falsely cancel boost when no server is mineable"
-                     (get (get ds-wait "cfg") "gear") "boost")
-              (check "pilot boost_once downshifts back to prior gear 'off' when tank full"
+                  (ds-wait (_daemon-maybe-downshift! (get cc "cfg") no-mine-mesh (map "home_endpoint" "s1.ces:53830" "fuel_pct" 100) o))
+                  (ds (_daemon-maybe-downshift! (get cc "cfg") full-mesh (map "home_endpoint" "s1.ces:53830" "fuel_pct" 100) o)))
+              (check "daemon does not falsely cancel boost when no server is mineable"
+                     (get (get ds-wait "cfg") "gear") "full")
+              (check "daemon boost_once downshifts back to prior gear 'off' when tank full"
                      (list (get (get cc "cfg") "gear") (get (get ds "cfg") "gear"))
-                     (list "boost" "off"))))
+                     (list "full" "off"))))
 
           ; 8. M11/L7/M12: CLI room/queue stop flag parsing after subcommand, find rejects bad --walks, profile defaults to show
-          (check "L7 cmd-find rejects non-numeric --walks and --steps with exit 2"
-                 (list (cmd-find (list "--walks" "abc") o) (cmd-find (list "--steps" "0") o))
+          (check "L7 cmd-server-find rejects non-numeric --walks and --steps with exit 2"
+                 (list (cmd-server-find (list "--walks" "abc") o) (cmd-server-find (list "--steps" "0") o))
                  (list 2 2))
 
           ; 9. M19: AI extension build-cmd fails closed when no server has think role
@@ -7066,8 +7380,8 @@
               (if (and (= m "cross_transfer") (= (get p "server" "") "s2.ces:53830"))
                 (map "ok" false "error" (map "code" "TIMEOUT" "pre_exec" false "message" "timeout"))
                 (mock-rpc-dispatch m p to))))
-          (let ((rr-amb (ces/route-credits! "s1.ces:53830" "s3.ces:53830" 2000000 (assoc o "settle_ms" 10)))
-                (rerun-err (err-of (fn () (ces/route-credits! "s1.ces:53830" "s3.ces:53830" 2000000 o)))))
+          (let ((rr-amb (ces/transfer-credits! "s1.ces:53830" "s3.ces:53830" 2000000 (assoc o "settle_ms" 10)))
+                (rerun-err (err-of (fn () (ces/transfer-credits! "s1.ces:53830" "s3.ces:53830" 2000000 o)))))
             (ces/set-rpc-runner! mock-rpc-dispatch)
             (check "router marks non-pre_exec failure pending_ambiguous, reports stranded hop, and blocks rerun"
                    (list (get rr-amb "ok")
@@ -7267,8 +7581,8 @@
             (fs/write df "hello dry run")
             (check "quote-cost and CLI drop/publish --dry-run & --max-spend exit codes"
                    (list (get q1 "ok") (get q1 "within_cap") (get q2 "within_cap")
-                         (cmd-drop (list df "--dry-run") o)
-                         (cmd-drop (list df "--max-spend" "1000") o)
+                         (cmd-share (list df "--dry-run") o)
+                         (cmd-share (list df "--max-spend" "1000") o)
                          (cmd-publish (list df "demo.txt" "--ep" "s1.ces:53830" "--dry-run") o)
                          (cmd-publish (list df "demo.txt" "--ep" "s1.ces:53830" "--max-spend" "1000") o))
                    (list true false true 0 3 0 3)))
@@ -7285,16 +7599,16 @@
                                             "stranded" (map "endpoint" "s2.ces:53830" "amount_raw" 2000000)))
                        "route_backoff" (map "s1.ces:53830|s3.ces:53830" (+ (sys/time) 3600))))
             o)
-          (let ((rs1 (ces/route-status o)))
+          (let ((rs1 (ces/transfer-status o)))
             (check "route-status reports unsettled transit, stranded recovery_cmd net of route fee, and active backoff"
                    (list (len (get rs1 "unsettled"))
                          (len (get rs1 "backoffs"))
                          (get (nth (get rs1 "stranded") 0) "recovery_cmd" ""))
-                   (list 1 1 "shimu -x ces route s2.ces:53830 s3.ces:53830 1360000"))
+                   (list 1 1 "shimu -x ces transfer s2.ces:53830 s3.ces:53830 1360000"))
             ; Simulate late credit arrival on s3 and run route-settle!
             (let ((s3 (mock-srv "s3.ces:53830")))
               (mock-put-srv! "s3.ces:53830" (assoc s3 "balances" (assoc (get s3 "balances") pub 2000000))))
-            (let ((rs2 (ces/route-settle! "tr-test-1" o)))
+            (let ((rs2 (ces/transfer-settle! "tr-test-1" o)))
               (check "route-settle! reconciles arrived transfer and clears route backoff"
                      (list (get rs2 "settled_count") (len (get rs2 "unsettled")) (len (get rs2 "backoffs")))
                      (list 1 0 0))))
@@ -7404,10 +7718,10 @@
           (let ((c-bytes (str/to-bytes "tiny commons payload"))
                 (c-sha (hash/sha256-bytes c-bytes))
                 (c-path (str "/c/" c-sha)))
-            (ces/commons-set! 5 o)
+            (ces/commons-donate! 5 o)
             (ces-update-ledger! (fn (l) (assoc l "commons_budget_num" (map "s1.ces:53830" 2000000000))) o)
             (let ((r-no-rh (ces/commons-on-open! c-path c-bytes 1 o)))
-              (ces/commons-set! 5 (assoc o "rehost" true))
+              (ces/commons-donate! 5 (assoc o "rehost" true))
               (let ((r-yes-rh (ces/commons-on-open! c-path c-bytes 1 o)))
                 (check "commons-on-open! skips re-hosting by default and seeds when commons_rehost=true"
                        (list (get r-no-rh "action") (get r-yes-rh "action"))
@@ -7434,7 +7748,7 @@
                    true))
 
           ; 11. HUD KEY!N badge + 60-col visible warning, and MCP annotations/new tools/untrusted_content
-          (let ((hud-s (hud/render-line (map "gear" "idle" "server_key_mismatches" 1 "warnings" (list "pin low")
+          (let ((hud-s (hud/render-line (map "gear" "low" "server_key_mismatches" 1 "warnings" (list "pin low")
                                              "servers_healthy" 1 "servers_total" 2 "fuel_pct" 80) 60 (map "plain" true))))
             (check "HUD strip shows KEY!1 and keeps warning visible at 60 cols"
                    (list (str/contains? hud-s "KEY!1") (str/contains? hud-s "WARN:"))
@@ -7448,7 +7762,7 @@
             (ces-mcp/reset-budget!)
             (let ((st-res (tool-ces-status (map)))
                   (doc-res (tool-ces-doctor (map)))
-                  (rt-res (tool-ces-route-status (map)))
+                  (rt-res (tool-ces-transfer-status (map)))
                   (wh-res (tool-ces-whois (map "handle" "@vera@s1.ces:53830"))))
               (check "MCP exposes annotations on all 20 tools, budget fields in status, untrusted_content on whois, and doctor/route_status tools"
                      (list all-ann (= (len (keys CES_MCP_TOOLS)) 20)
@@ -7465,9 +7779,9 @@
             (let ((df2 (path/join TMP "eco_drop2.txt")))
               (fs/write df2 "cap test")
               (check "CLI guards reject max-spend 0, route settle flags, conflicting publish flags, short prefix, backup -, and invalid server low"
-                     (list (cmd-drop (list df2 "--max-spend" "0") o)
-                           (cmd-route (list "settle" "--help") o)
-                           (cmd-route (list "settle" "--dry-run") o)
+                     (list (cmd-share (list df2 "--max-spend" "0") o)
+                           (cmd-transfer (list "settle" "--help") o)
+                           (cmd-transfer (list "settle" "--dry-run") o)
                            (cmd-publish (list df2 "x.txt" "--ep" "s1.ces:53830" "--replicas" "2") o)
                            (cmd-trust (list "accept-server" "s1.ces:53830" "abc") o)
                            (cmd-key (list "next-gen" "--help") o)
@@ -7550,9 +7864,9 @@
                  (get (ces-cap/dispatch! ctx "servers_list" (map)) "ok" false)
                  true)
           ; 4. Cold-audit regressions: parse-drop-link, head:write:profile block, broker budget/TTL/shared-service
-          (let ((dl-ok (ces/parse-drop-link (str "ces:d1:" (b64/url-encode (json/encode (map "v" 2 "r" "/h/a/b" "h" sha-ok))))))
-                (dl-bad (ces/parse-drop-link "not-a-drop")))
-            (check "ces/parse-drop-link parses valid ces:d1 and rejects invalid"
+          (let ((dl-ok (ces/parse-share-link (str "ces:d1:" (b64/url-encode (json/encode (map "v" 2 "r" "/h/a/b" "h" sha-ok))))))
+                (dl-bad (ces/parse-share-link "not-a-drop")))
+            (check "ces/parse-share-link parses valid ces:d1 and rejects invalid"
                    (list (get dl-ok "ok" false) (get dl-ok "remote" "") (get dl-bad "ok" false))
                    (list true "/h/a/b" false)))
           (check "head:write:profile capability token is rejected fail-closed"
@@ -7805,23 +8119,23 @@
                 (po (map "state_dir" pdir)))
             (fs/mkdir pdir)
             (ces/save-config (map "gear" "off" "gear_explicit" true) po)
-            (ces-wui/set-pilot-spawner! (fn (_ _) nil))
-            (let ((r1 (ces-wui/set-gear! "boost" nil po))
+            (ces-wui/set-daemon-spawner! (fn (_ _) nil))
+            (let ((r1 (ces-wui/set-gear! "full" nil po))
                   (cfg1 (ces/load-config po))
                   (r2 (ces-wui/set-gear! "off" nil po))
                   (cfg2 (ces/load-config po)))
-              (ces-wui/set-pilot-spawner! nil)
+              (ces-wui/set-daemon-spawner! nil)
               (check "set-gear! off->boost persists boost_return_gear='off' and off clears it"
                      (list (get r1 "ok" false) (get cfg1 "gear" "") (get cfg1 "boost_return_gear" "")
                            (get r2 "ok" false) (get cfg2 "gear" "") (get cfg2 "boost_return_gear" "X"))
-                     (list true "boost" "off" true "off" "")))
+                     (list true "full" "off" true "off" "")))
             ; Cockpit '+' boost saves boost_return_gear and sends boost_once
-            (ces/save-config (map "gear" "cruise" "gear_explicit" true) po)
-            (let ((ncfg (_cockpit-save-gear! (ces/load-config po) "boost" po))
+            (ces/save-config (map "gear" "normal" "gear_explicit" true) po)
+            (let ((ncfg (_cockpit-save-gear! (ces/load-config po) "full" po))
                   (ctrl (ces/read-control po)))
               (check "cockpit save-gear! -> boost saves boost_return_gear='cruise' and sends boost_once"
                      (list (get ncfg "gear" "") (get ncfg "boost_return_gear" "") (get ctrl "cmd" ""))
-                     (list "boost" "cruise" "boost_once")))
+                     (list "full" "normal" "boost_once")))
             ; app-cache eviction trims >16 entries down to 16 using integer comparator
             (let ((cdir (path/join pdir "app-cache")) (ci 0))
               (fs/mkdir cdir)
@@ -7832,17 +8146,17 @@
                                           "local" po)
               (let ((rem (list/filter (fn (f) (str/ends-with? f ".shimu")) (fs/list cdir))))
                 (check "app-cache evicts oldest entries down to 16" (<= (len rem) 16) true)))
-            ; Legacy blog bundle without detach_commands still detaches on write/stories; pilot cmdline matches shimu -x ces pilot
-            (check "legacy blog bundle detaches on write/stories and pilot-cmdline-is-pilot? matches shimu -x ces pilot"
+            ; Legacy blog bundle without detach_commands still detaches on write/stories; daemon cmdline matches shimu -x ces daemon
+            (check "legacy blog bundle detaches on write/stories and daemon-cmdline-is-daemon? matches shimu -x ces daemon"
                    (list (_cli-webapp-should-detach?
                            (map "is_bundle" true "capabilities" (list "webapp") "manifest" (map "name" "blog"))
                            (list "write"))
                          (_cli-webapp-should-detach?
                            (map "is_bundle" true "capabilities" (list "webapp") "manifest" (map "name" "other"))
                            (list "write"))
-                         (pilot-cmdline-is-pilot? "/usr/local/bin/shimu -x ces pilot run"))
+                         (daemon-cmdline-is-daemon? "/usr/local/bin/shimu -x ces daemon run"))
                    (list true false true))
-            ; Circuit-Breaker #2 regressions: _cap-rand-hex16 returns 32-char hex & _pilot-mine-round! honors offline_strikes (<3 keeps BOOST)
+            ; Circuit-Breaker #2 regressions: _cap-rand-hex16 returns 32-char hex & _daemon-mine-round! honors offline_strikes (<3 keeps BOOST)
             (let ((rh (_cap-rand-hex16)))
               (check "_cap-rand-hex16 returns 32-char CSPRNG hex string" (= (str/len rh) 32) true))
             (let ((bdir (path/join TMP "state_cb2_strikes"))
@@ -7859,7 +8173,7 @@
                        "servers" (map s1 (map "endpoint" s1 "trusted" true "mine_allowed" true "watermark_raw" 400000000 "roles" (list "storage"))
                                       s2 (map "endpoint" s2 "trusted" true "mine_allowed" true "watermark_raw" 400000000 "roles" (list "storage"))))
                   bo)
-                (ces/save-config (map "gear" "boost" "boost_return_gear" "off" "gear_explicit" true) bo)
+                (ces/save-config (map "gear" "full" "boost_return_gear" "off" "gear_explicit" true) bo)
                 (ces-merge-cache! (map s1 (map "ok" true "balance" 400000000 "pow_engine" true "last_seen" (sys/time))
                                        s2 (map "ok" false "balance" 0 "pow_engine" true "last_seen" 0)) (list) bo)
                 (try
@@ -7871,15 +8185,15 @@
                                          ((list/contains? args "balance") (map "code" 0 "out" (json/encode (map "balance" 400000000)) "err" ""))
                                          (else (map "code" 0 "out" "{}" "err" "")))))
                     (let ((mesh0 (ces/load-mesh bo))
-                          (st0 (ces/build-status (ces/load-config bo) bw mesh0 (map) (list) (map "pilot_running" true)))
-                          (mr (_pilot-mine-round!
+                          (st0 (ces/build-status (ces/load-config bo) bw mesh0 (map) (list) (map "daemon_running" true)))
+                          (mr (_daemon-mine-round!
                                 (map "home" s1 "target_ep" s1 "colonies" (map) "pins" (list)
-                                     "gear" "boost" "last_ctrl_ts" 0 "st" st0
+                                     "gear" "full" "last_ctrl_ts" 0 "st" st0
                                      "upkeep_warnings" (list) "mine_backoff" (map)
                                      "offline_strikes" (map s2 1))
                                 bw mesh0 bo)))
-                      (check "_pilot-mine-round! preserves BOOST when offline server has <3 strikes"
-                             (get (get mr "cfg" (map)) "gear" "") "boost")))
+                      (check "_daemon-mine-round! preserves BOOST when offline server has <3 strikes"
+                             (get (get mr "cfg" (map)) "gear" "") "full")))
                   (finally
                     (ces/set-rpc-runner! prev-rpc)
                     (ces/set-runner! prev-r)))))
@@ -7898,7 +8212,7 @@
                        "servers" (map s1 (map "endpoint" s1 "trusted" true "mine_allowed" true "watermark_raw" 100000000 "roles" (list "storage"))
                                       s2 (map "endpoint" s2 "trusted" true "mine_allowed" true "watermark_raw" 100000000 "roles" (list "storage"))))
                   co)
-                (ces/save-config (map "gear" "idle" "gear_explicit" true) co)
+                (ces/save-config (map "gear" "low" "gear_explicit" true) co)
                 (ces-merge-mesh! (map s1 (map "ok" true "balance" 0 "pow_engine" true "server_key" (str/repeat "a" 64) "last_seen" (sys/time))
                                       s2 (map "ok" true "balance" 0 "pow_engine" true "server_key" (str/repeat "b" 64) "last_seen" (sys/time))) (list) co)
                 (try
@@ -7932,7 +8246,7 @@
     (eprintln (str "UNCAUGHT ERROR: " e))))
 
 (ces-cap/set-webapp-backend! nil)
-(ces-wui/set-pilot-spawner! nil)
+(ces-wui/set-daemon-spawner! nil)
 (ces-cap/set-https-fetcher! nil)
 (ces-cap/set-url-opener! nil)
 (ces-rpc-reset!)

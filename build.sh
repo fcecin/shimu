@@ -289,7 +289,8 @@ assemble_shimu() {
     printf 'set SHIMU_RAW_ARGS=%%*\r\n'
     printf 'powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText($env:SHIMU_SELF,[Text.Encoding]::UTF8);$k=$env:SHIMU_B+[char]10;$a=$s.IndexOf($k);$b=$s.IndexOf($env:SHIMU_E,$a);& ([ScriptBlock]::Create($s.Substring($a+$k.Length,$b-$a-$k.Length)))"\r\n'
     printf "exit /b %%ERRORLEVEL%%\r\n"
-    printf "<!-- '\n"
+    # A browser looks for the charset only in the first 1024 bytes
+    printf '<meta charset="utf-8"><!-- '"'"'\n'
     printf '# __SHIMU_SH_START__\n'
     printf '# NOTE: Amalgamated by ./build.sh from src/{sh,c,c0,win,web}/ — edit src/ instead.\n'
 

@@ -99,4 +99,4 @@ Pass `--ep host:port` to any subcommand to target a specific healthy CES server.
 ## When Not to Use Shimu Blog
 
 - **ActivityPub / Fediverse timelines or email newsletter delivery:** Shimu Blog federates via Atom, JSON Feed 1.1, signed CES mentions, and `blogdir/v2` rather than ActivityPub or SMTP mailing lists (use WriteFreely or Ghost if you need Mastodon follow/boost or email newsletters).
-- **Zero-upkeep permanent static archives:** CES hosting is rent-funded; if you forget to renew and stop running `pilot`, content expires when rent runs out (use Hugo/Zola + GitHub Pages/Cloudflare for permanent static archival, and keep `shimu -x blog export > blog-backup.json` backups locally).
+- **Zero-upkeep permanent static archives:** CES hosting is rent-funded; if you forget to renew and stop running the CES daemon, content expires when rent runs out (use Hugo/Zola + GitHub Pages/Cloudflare for permanent static archival, and keep `shimu -x blog export > blog-backup.json` backups locally).

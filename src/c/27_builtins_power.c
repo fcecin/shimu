@@ -281,17 +281,43 @@ static u64 rand_next_c(void) {
   return z ^ (z >> 31);
 }
 
-static Val *uuid_v4_c(void) {
-  u8 b[16];
-  int got = 0;
-  if (get_cap_provider("fs-read")) {
-    FILE *f = fopen("/dev/urandom", "rb");
-    if (f) {
-      if (fread(b, 1, 16, f) == 16) got = 1;
+/* Fills `buf` with random bytes that are safe for keys. The result is 0 if the host has none. */
+static int csprng_fill_c(u8 *buf, uz n, Env *env) {
+#if defined(__wasm__)
+  (void)env;
+  /* `getentropy` gets the bytes from the host, 256 bytes at most in each call */
+  for (uz off = 0; off < n; off += 256)
+    if (getentropy(buf + off, n - off < 256 ? n - off : 256) != 0) return 0;
+  return 1;
+#else
+  if (n == 0) return 1;
+  FILE *f = fopen_eintr_c("/dev/urandom", "rb", env);
+  if (!f) return 0;
+  uz got = 0;
+  while (got < n) {
+    if (env && g_sig_any) {
+      dispatch_pending_signals_c(env);
+      if (g_err) { fclose(f); return 0; }
+    }
+    errno = 0;
+    uz r = fread(buf + got, 1, n - got, f);
+    int r_errno = errno;
+    got += r;
+    if (got < n) {
+      if (ferror(f) && r_errno == EINTR) { clearerr(f); continue; }
       fclose(f);
+      return 0;
     }
   }
-  if (!got) {
+  fclose(f);
+  return 1;
+#endif
+}
+
+static Val *uuid_v4_c(Env *env) {
+  u8 b[16];
+  if (!csprng_fill_c(b, sizeof(b), env)) {
+    CHK_ERR();
     u64 r1 = rand_next_c(), r2 = rand_next_c();
     for (int i = 0; i < 8; i++) {
       b[i]     = (u8)((r1 >> (i * 8)) & 0xffu);
@@ -904,7 +930,7 @@ static Val *call_builtin_power(cstr name, Val **args, uz argc, Env *env) {
   }
   FN("uuid/v4") {
     CHK_AC(0, 0);
-    return uuid_v4_c();
+    return uuid_v4_c(env);
   }
   FN("uuid/valid?") {
     REQ1(T_STR);
@@ -1138,7 +1164,11 @@ static Val *call_builtin_power(cstr name, Val **args, uz argc, Env *env) {
     if (!*sp || stat(sp, &sst) != 0 || S_ISDIR(sst.st_mode))
       RERR("fs/copy: cannot read source '%s'", sp);
     if (!*dp) RERR("fs/copy: invalid destination '%s'", dp);
-    if (stat(dp, &dst) == 0) {
+    /* A new file gets the permissions of the source, as with `cp`. Behind a link to a missing file, it gets the usual permissions. */
+    mode_t new_mode = sst.st_mode & 0777;
+    if (stat(dp, &dst) != 0) {
+      if (lstat(dp, &dst) == 0) new_mode = 0666;
+    } else {
       if (S_ISDIR(dst.st_mode))
         RERR("fs/copy: invalid destination '%s'", dp);
       if (sst.st_dev == dst.st_dev && sst.st_ino == dst.st_ino)
@@ -1146,8 +1176,13 @@ static Val *call_builtin_power(cstr name, Val **args, uz argc, Env *env) {
     }
     FILE *in = fopen_eintr_c(sp, "rb", env);
     if (!in) { if (g_err) return V_NIL; RERR("fs/copy: cannot read source '%s'", sp); }
-    FILE *out = fopen_eintr_c(dp, "wb", env);
-    if (!out) { fclose(in); if (g_err) return V_NIL; RERR("fs/copy: failed '%s' -> '%s'", sp, dp); }
+    int out_fd;
+    while ((out_fd = open(dp, O_WRONLY | O_CREAT | O_TRUNC, new_mode)) < 0 && errno == EINTR) {
+      if (g_sig_any) dispatch_pending_signals_c(env);
+      if (g_err) { fclose(in); return V_NIL; }
+    }
+    FILE *out = out_fd < 0 ? NULL : fdopen(out_fd, "wb");
+    if (!out) { if (out_fd >= 0) close(out_fd); fclose(in); if (g_err) return V_NIL; RERR("fs/copy: failed '%s' -> '%s'", sp, dp); }
     u8 buf[8192];
     int ok = 1;
     for (;;) {

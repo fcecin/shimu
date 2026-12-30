@@ -120,7 +120,7 @@
 (def LICHEN_MCP_TOOLS
   (map
     "lichen_status"
-    (_lmcp-tool "Inspect local Lichen peer identity, rock-pool readiness, and commons tithe (read-only)."
+    (_lmcp-tool "Inspect local Lichen peer identity, the number of usable servers, and the commons donation (read-only)."
       (map) (list)
       (fn (_a)
         (ces-cap/guard-json (fn ()
@@ -130,11 +130,11 @@
       _LMCP_ROL)
 
     "lichen_share"
-    (_lmcp-tool "Share text (<=256 KiB, default ttl 24h) into Lichen as ownerless CAS (or chunked swarm) or private E2E drop."
+    (_lmcp-tool "Share text (<=256 KiB, default ttl 24h) into Lichen. The default is private (encrypted before upload). public=true makes an ownerless public file that nobody can delete."
       (map "text"    (map "type" "string"  "description" "UTF-8 text payload (<= 256 KiB)")
            "name"    (map "type" "string"  "description" "Optional filename hint (<= 256 bytes)")
-           "private" (map "type" "boolean" "description" "Encrypt client-side as private AEAD drop")
-           "chunked" (map "type" "boolean" "description" "Force chunked swarm manifest (lichen:c1)")
+           "public"  (map "type" "boolean" "description" "Do not encrypt: anyone can read the file, and nobody can delete it")
+           "chunked" (map "type" "boolean" "description" "Split a public file into chunks (lichen:c1), needs public=true")
            "ttl"     (map "type" "string"  "description" "Duration string (default 24h, capped by 50M raw per-call deposit limit)"))
       (list "text")
       (fn (a)
@@ -143,7 +143,7 @@
                 (txt (_lmcp-req-str a "text"))
                 (bs (str/to-bytes txt))
                 (nm (_lmcp-opt-str a "name" "note.txt"))
-                (priv (_lmcp-opt-bool a "private" false))
+                (pub (_lmcp-opt-bool a "public" false))
                 (chunked (_lmcp-opt-bool a "chunked" false))
                 (ttl (_lmcp-opt-str a "ttl" LICHEN_MCP_DEFAULT_TTL))
                 (ttl-s (ces/parse-ttl ttl)))
@@ -151,10 +151,12 @@
               (error (str "lichen-mcp: share text exceeds " CES_CAP_MAX_PUBLISH_BYTES " bytes cap")))
             (when (> (str/len nm) 256)
               (error "lichen-mcp: share name exceeds 256 bytes cap"))
+            (when (and chunked (not pub))
+              (error "lichen-mcp: `chunked` splits a public file, so it needs `public`"))
             (when (> ttl-s LICHEN_MCP_MAX_TTL_SECS)
               (error (str "lichen-mcp: share ttl exceeds 30d cap (" ttl-s "s)")))
             (let ((obj-sizes (cond
-                               (priv (list (+ (len bs) 256)))
+                               ((not pub) (list (+ (len bs) 256)))
                                (chunked (list (len bs) 512))
                                (else (list (len bs)))))
                   (q (_lmcp-quote-objects obj-sizes ttl-s LICHEN_DEFAULT_REPLICAS o))
@@ -164,13 +166,13 @@
                 (error (str "lichen-mcp: estimated deposit (" tot " raw) exceeds per-call cap (" LICHEN_MCP_MAX_DEPOSIT "); use a shorter ttl")))
               (ces-cap/reserve! _LICHEN_MCP_BUDGET tot "lichen_share")
               (lichen/share! bs
-                (assoc o "name" nm "private" priv "chunked" chunked
+                (assoc o "name" nm "public" pub "chunked" chunked
                          "ttl" ttl "replicas" LICHEN_DEFAULT_REPLICAS
-                         "max_deposit_raw" (if priv tot per-max))))))))
+                         "max_deposit_raw" (if pub per-max tot))))))))
       _LMCP_WR)
 
     "lichen_get"
-    (_lmcp-tool "Fetch and SHA-256-verify any lichen:f1, lichen:c1 swarm, lichen:d1 drop, or /c/ object (untrusted_content: true)."
+    (_lmcp-tool "Fetch and SHA-256-verify any lichen:f1, lichen:c1 swarm, lichen:d1 private file, or /c/ object (untrusted_content: true)."
       (map "ref" (map "type" "string" "description" "Lichen token (lichen:f1/c1/d1), /c/<hash>, or 64-hex hash"))
       (list "ref")
       (fn (a)
@@ -182,7 +184,7 @@
       _LMCP_RO)
 
     "lichen_archive_put"
-    (_lmcp-tool "Add or update an entry (<=256 KiB, default ttl 24h) in your signed Collaborative Archive (head -> CAS catalog -> CAS object)."
+    (_lmcp-tool "Add or update an entry (<=256 KiB, default ttl 24h) in your signed Collaborative Archive (head -> CAS catalog -> CAS object). The entry is public: anyone can read it, and nobody can delete it before it expires."
       (map "archive" (map "type" "string" "description" "Archive name (1..22 [a-z0-9_-])")
            "path"    (map "type" "string" "description" "Relative logical entry path")
            "text"    (map "type" "string" "description" "UTF-8 entry contents (<= 256 KiB)")
@@ -332,8 +334,8 @@
             (lichen/queue-done! inv tid tok res (assoc (_lmcp-opts) "no_deploy" true))))))
       _LMCP_WR)
 
-    "lichen_parcel_send"
-    (_lmcp-tool "Send a signed async dead-drop parcel. Plaintext unless non-empty 'secret' is provided."
+    "lichen_send"
+    (_lmcp-tool "Send a signed message that waits on a server for the recipient. Plaintext unless non-empty 'secret' is provided."
       (map "to"      (map "type" "string" "description" "Recipient 64-hex pubkey or @handle")
            "message" (map "type" "string" "description" "Message text (<= 7 KiB)")
            "secret"  (map "type" "string" "description" "Optional shared AEAD passphrase (must be non-empty if supplied)"))
@@ -347,43 +349,43 @@
             (when (and has-sec (= (str/trim sec) ""))
               (error "lichen-mcp: 'secret' must be non-empty when supplied (omit 'secret' for plaintext)"))
             (when (> (str/len msg) 8192)
-              (error "lichen-mcp: parcel message exceeds 8 KiB cap"))
-            (ces-cap/reserve! _LICHEN_MCP_BUDGET (+ CES_ORGANELLE_TIP CES_CAP_TX_FLOOR) "lichen_parcel_send")
+              (error "lichen-mcp: message exceeds 8 KiB cap"))
+            (ces-cap/reserve! _LICHEN_MCP_BUDGET (+ CES_ORGANELLE_TIP CES_CAP_TX_FLOOR) "lichen_send")
             (let ((so (assoc (_lmcp-opts) "no_deploy" true)))
-              (lichen/parcel-send! to msg (if has-sec (assoc so "secret" sec) so)))))))
+              (lichen/send! to msg (if has-sec (assoc so "secret" sec) so)))))))
       _LMCP_WR)
 
-    "lichen_parcels"
-    (_lmcp-tool "Fetch verified dead-drop parcels waiting for this peer (untrusted_content: true)."
-      (map "secret" (map "type" "string" "description" "Optional shared AEAD passphrase to unlock encrypted parcels"))
+    "lichen_inbox"
+    (_lmcp-tool "Read the verified messages that wait for this peer (untrusted_content: true)."
+      (map "secret" (map "type" "string" "description" "Optional shared AEAD passphrase to unlock encrypted messages"))
       (list)
       (fn (a)
         (ces-cap/guard-json (fn ()
           (let ((sec (_lmcp-opt-str a "secret" ""))
                 (po (assoc (_lmcp-opts) "no_deploy" true)))
-            (ces-cap/reserve! _LICHEN_MCP_BUDGET CES_CAP_QUERY_FLOOR "lichen_parcels")
-            (assoc (lichen/parcels (if (> (str/len sec) 0) (assoc po "secret" sec) po))
+            (ces-cap/reserve! _LICHEN_MCP_BUDGET CES_CAP_QUERY_FLOOR "lichen_inbox")
+            (assoc (lichen/inbox (if (> (str/len sec) 0) (assoc po "secret" sec) po))
                    "untrusted_content" true)))))
       _LMCP_RO)
 
     "lichen_sim"
-    (_lmcp-tool "Run a multi-peer offline Lichen network simulation measuring file survival, chunk dedup, bandwidth, commons tithe impact, archive integrity, and protocol delivery (read-only, zero network I/O)."
+    (_lmcp-tool "Run a multi-peer offline Lichen network simulation measuring file survival, chunk dedup, bandwidth, the effect of commons donations, archive integrity, and protocol delivery (read-only, zero network I/O)."
       (map "peers"     (map "type" "integer" "description" "Simulated peer count (2..32, default 6)")
-           "rocks"     (map "type" "integer" "description" "Simulated rock count (3..32, default 5)")
+           "servers"   (map "type" "integer" "description" "Simulated server count (3..32, default 5)")
            "epochs"    (map "type" "integer" "description" "Rent epochs to simulate (4..50, default 8)")
-           "churn"     (map "type" "integer" "description" "Rocks killed mid-run (0..10, default 1)")
+           "churn"     (map "type" "integer" "description" "Servers killed mid-run (0..10, default 1)")
            "replicas"  (map "type" "integer" "description" "Initial chunk replication factor (1..8, default 2)")
-           "tithe_pct" (map "type" "integer" "description" "Active commons tithe percentage (1..20, default 5)")
+           "donate_pct" (map "type" "integer" "description" "Commons donation percentage (1..20, default 5)")
            "files"     (map "type" "integer" "description" "Files shared into swarm (2..64, default 8)"))
       (list)
       (fn (a)
         (ces-cap/guard-json (fn ()
           (lichen/sim-run (map "peers"     (_lmcp-opt-int a "peers" 6)
-                               "rocks"     (_lmcp-opt-int a "rocks" 5)
+                               "rocks"     (_lmcp-opt-int a "servers" 5)
                                "epochs"    (_lmcp-opt-int a "epochs" 8)
                                "churn"     (_lmcp-opt-int a "churn" 1)
                                "replicas"  (_lmcp-opt-int a "replicas" 2)
-                               "tithe_pct" (_lmcp-opt-int a "tithe_pct" 5)
+                               "tithe_pct" (_lmcp-opt-int a "donate_pct" 5)
                                "files"     (_lmcp-opt-int a "files" 8))))))
       _LMCP_ROL)))
 

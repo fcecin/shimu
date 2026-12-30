@@ -326,6 +326,17 @@ assoc_in_rec() {
   fi
 }
 
+str_times_sh() {
+  # str_times_sh <str> <count> -> RET = the string <count> times. The number of steps is log2(count).
+  _stm_c=$1; _stm_n=$2; _stm_o=""
+  while [ "$_stm_n" -gt 0 ]; do
+    if [ $((_stm_n % 2)) -eq 1 ]; then _stm_o="${_stm_o}${_stm_c}"; fi
+    _stm_n=$((_stm_n / 2))
+    if [ "$_stm_n" -gt 0 ]; then _stm_c="${_stm_c}${_stm_c}"; fi
+  done
+  RET=$_stm_o
+}
+
 call_builtin_ext() {
   # call_builtin_ext <name> <args_lid> <env_id>
   _bn=$1
@@ -1000,12 +1011,7 @@ call_builtin_ext() {
       if [ "$_cnt" -gt $((16777216 / _sr_sl)) ]; then
         rerr "str/repeat: output size exceeds limit (16777216 bytes)"; return 1
       fi
-      _chunk=$_s
-      while [ "$_cnt" -gt 0 ]; do
-        if [ $((_cnt % 2)) -eq 1 ]; then _out="${_out}${_chunk}"; fi
-        _cnt=$((_cnt / 2))
-        [ "$_cnt" -gt 0 ] && _chunk="${_chunk}${_chunk}"
-      done
+      str_times_sh "$_s" "$_cnt"; _out=$RET
     fi
     mks "$_out"; return 0
     ;;
@@ -1033,9 +1039,9 @@ call_builtin_ext() {
     else
       _ln=0; _rn=$_need
     fi
-    _lp=""; while [ "${#_lp}" -lt "$_ln" ]; do _lp="${_lp}${_pch}"; done
+    str_times_sh "$_pch" $(((_ln + ${#_pch} - 1) / ${#_pch})); _lp=$RET
     if [ "${#_lp}" -gt "$_ln" ]; then str_drop_back "$_lp" "$((${#_lp} - _ln))"; _lp=$RET; fi
-    _rp=""; while [ "${#_rp}" -lt "$_rn" ]; do _rp="${_rp}${_pch}"; done
+    str_times_sh "$_pch" $(((_rn + ${#_pch} - 1) / ${#_pch})); _rp=$RET
     if [ "${#_rp}" -gt "$_rn" ]; then str_drop_back "$_rp" "$((${#_rp} - _rn))"; _rp=$RET; fi
     mks "${_lp}${_sv}${_rp}"; return 0
     ;;

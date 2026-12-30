@@ -237,7 +237,7 @@ Run fenced \`\`\`shimu blocks sequentially in one shared VM session:
                  (map "name" "floppy-gz" "kb" 460)
                  (map "name" "venv-bloat" "kb" 92000)))
 (def sorted (list/sort-by (fn (x) (get x "kb")) items))
-(println "Smallest first:" (str/join ", " (list/map (fn (x) (get x "name")) sorted)))
+(println "Smallest first:" (str/join (list/map (fn (x) (get x "name")) sorted) ", "))
 \`\`\`
 
 Second block shares bindings from the first:

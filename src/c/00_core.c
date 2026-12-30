@@ -106,19 +106,8 @@ static inline pid_t waitpid(pid_t p, int *st, int opt) { (void)p; (void)st; (voi
 #endif
 static inline FILE *popen(const char *c, const char *m) { (void)c; (void)m; errno = ENOSYS; return NULL; }
 static inline int pclose(FILE *f) { (void)f; return -1; }
-static inline int chmod(const char *p, mode_t m) { (void)p; (void)m; return 0; }
-static inline int fchmod(int fd, mode_t m) { (void)fd; (void)m; return 0; }
 static inline uid_t geteuid(void) { return 0; }
 static inline uid_t getuid(void) { return 0; }
-static inline int mkstemp(char *t) { (void)t; errno = ENOSYS; return -1; }
-static inline char *mkdtemp(char *t) { (void)t; errno = ENOSYS; return NULL; }
-static inline char *realpath(const char *path, char *out) {
-  if (!path) return NULL;
-  size_t n = strlen(path);
-  char *res = out ? out : (char *)malloc(n + 1);
-  if (res) memcpy(res, path, n + 1);
-  return res;
-}
 #ifndef F_DUPFD
 #define F_DUPFD 0
 #endif
@@ -215,115 +204,95 @@ static inline int shimu_wasm_gethostname(char *b, size_t n) {
 }
 #define gethostname shimu_wasm_gethostname
 
-/* In-memory Virtual File System for wasm32 host VFS parity with 01_engine.js */
-typedef struct {
-  char *path;
-  unsigned char *data;
-  size_t len;
-} WasmVfsEntry;
-
-static WasmVfsEntry *g_wasm_vfs = NULL;
-static size_t g_wasm_vfs_len = 0;
-static size_t g_wasm_vfs_cap = 0;
-
-static void wasm_vfs_norm(const char *p, char *out, size_t out_sz) {
-  if (!p || !out || out_sz < 2) { if (out && out_sz) out[0] = '\0'; return; }
-  size_t o = 0;
-  int last_sl = 0;
-  for (size_t i = 0; p[i] && o + 1 < out_sz; i++) {
-    char c = p[i];
-    if (c == '\\') c = '/';
-    if (c == '/') {
-      if (last_sl) continue;
-      last_sl = 1;
-    } else last_sl = 0;
-    out[o++] = c;
-  }
-  while (o > 1 && out[o - 1] == '/') o--;
-  out[o] = '\0';
-}
-
-static WasmVfsEntry *wasm_vfs_find(const char *path) {
-  char norm[PATH_MAX];
-  wasm_vfs_norm(path, norm, sizeof(norm));
-  for (size_t i = 0; i < g_wasm_vfs_len; i++) {
-    if (strcmp(g_wasm_vfs[i].path, norm) == 0) return &g_wasm_vfs[i];
-  }
-  return NULL;
-}
-
-static int wasm_vfs_is_dir(const char *path) {
-  char norm[PATH_MAX];
-  wasm_vfs_norm(path, norm, sizeof(norm));
-  size_t nl = strlen(norm);
-  if (nl == 0) return 0;
-  if (nl == 1 && norm[0] == '/') return 1;
-  for (size_t i = 0; i < g_wasm_vfs_len; i++) {
-    const char *ep = g_wasm_vfs[i].path;
-    if (strncmp(ep, norm, nl) == 0 && ep[nl] == '/') return 1;
-  }
+/* The files are in the memory of the host (`src/web/03_wasm_host.js`), and the C library gets them with WASI calls.
+ * WASI has no permissions, thus the host gives them in `st_dev` and takes them with `shimu.chmod`. */
+__attribute__((import_module("shimu"), import_name("chmod")))
+int shimu_host_chmod(int fd, const char *path, size_t len, int mode);
+static inline int chmod(const char *p, mode_t m) {
+  int e = shimu_host_chmod(-1, p, strlen(p), (int)m);
+  if (e) { errno = e; return -1; }
   return 0;
 }
-
-static int wasm_vfs_set(const char *path, const unsigned char *data, size_t len, int append) {
-  char norm[PATH_MAX];
-  wasm_vfs_norm(path, norm, sizeof(norm));
-  WasmVfsEntry *e = wasm_vfs_find(norm);
-  if (e) {
-    if (append) {
-      unsigned char *nb = (unsigned char *)malloc(e->len + len + 1);
-      if (!nb) return 0;
-      if (e->len) memcpy(nb, e->data, e->len);
-      if (len) memcpy(nb + e->len, data, len);
-      nb[e->len + len] = '\0';
-      free(e->data);
-      e->data = nb;
-      e->len += len;
-      return 1;
-    }
-    unsigned char *nb = (unsigned char *)malloc(len + 1);
-    if (!nb) return 0;
-    if (len) memcpy(nb, data, len);
-    nb[len] = '\0';
-    free(e->data);
-    e->data = nb;
-    e->len = len;
-    return 1;
-  }
-  if (g_wasm_vfs_len >= g_wasm_vfs_cap) {
-    size_t nc = g_wasm_vfs_cap ? g_wasm_vfs_cap * 2 : 32;
-    WasmVfsEntry *na = (WasmVfsEntry *)realloc(g_wasm_vfs, nc * sizeof(WasmVfsEntry));
-    if (!na) return 0;
-    g_wasm_vfs = na;
-    g_wasm_vfs_cap = nc;
-  }
-  char *kp = (char *)malloc(strlen(norm) + 1);
-  unsigned char *nb = (unsigned char *)malloc(len + 1);
-  if (!kp || !nb) { free(kp); free(nb); return 0; }
-  strcpy(kp, norm);
-  if (len) memcpy(nb, data, len);
-  nb[len] = '\0';
-  g_wasm_vfs[g_wasm_vfs_len].path = kp;
-  g_wasm_vfs[g_wasm_vfs_len].data = nb;
-  g_wasm_vfs[g_wasm_vfs_len].len = len;
-  g_wasm_vfs_len++;
-  return 1;
-}
-
-static int wasm_vfs_rm(const char *path) {
-  char norm[PATH_MAX];
-  wasm_vfs_norm(path, norm, sizeof(norm));
-  for (size_t i = 0; i < g_wasm_vfs_len; i++) {
-    if (strcmp(g_wasm_vfs[i].path, norm) == 0) {
-      free(g_wasm_vfs[i].path);
-      free(g_wasm_vfs[i].data);
-      g_wasm_vfs[i] = g_wasm_vfs[g_wasm_vfs_len - 1];
-      g_wasm_vfs_len--;
-      return 1;
-    }
-  }
+static inline int fchmod(int fd, mode_t m) {
+  int e = shimu_host_chmod(fd, "", 0, (int)m);
+  if (e) { errno = e; return -1; }
   return 0;
 }
+static inline int shimu_wasm_mode(int rc, struct stat *st) {
+  if (rc == 0) { st->st_mode |= (mode_t)(st->st_dev & 07777); st->st_dev = 1; }
+  return rc;
+}
+/* The C library changes an empty path to ".". The correct result is an error. */
+static inline int shimu_wasm_no_path(const char *p) { if (*p) return 0; errno = ENOENT; return 1; }
+static inline int shimu_wasm_stat(const char *p, struct stat *st) { return shimu_wasm_no_path(p) ? -1 : shimu_wasm_mode(stat(p, st), st); }
+static inline int shimu_wasm_lstat(const char *p, struct stat *st) { return shimu_wasm_no_path(p) ? -1 : shimu_wasm_mode(lstat(p, st), st); }
+static inline int shimu_wasm_fstat(int fd, struct stat *st) { return shimu_wasm_mode(fstat(fd, st), st); }
+static inline FILE *shimu_wasm_fopen(const char *p, const char *m) { return shimu_wasm_no_path(p) ? NULL : fopen(p, m); }
+static inline DIR *shimu_wasm_opendir(const char *p) { return shimu_wasm_no_path(p) ? NULL : opendir(p); }
+/* `open` in WASI ignores the permissions of a new file. The umask is 022. */
+static inline int shimu_wasm_open(const char *p, int flags, int mode, ...) {
+  struct stat st;
+  if (shimu_wasm_no_path(p)) return -1;
+  int is_new = (flags & O_CREAT) && stat(p, &st) != 0;
+  int fd = open(p, flags, mode);
+  if (fd >= 0 && is_new) (void)fchmod(fd, (mode_t)mode & ~(mode_t)022);
+  return fd;
+}
+#define open(...)    shimu_wasm_open(__VA_ARGS__, 0)
+#define stat(p, st)  shimu_wasm_stat(p, st)
+#define lstat(p, st) shimu_wasm_lstat(p, st)
+#define fstat(f, st) shimu_wasm_fstat(f, st)
+#define fopen(p, m)  shimu_wasm_fopen(p, m)
+#define opendir(p)   shimu_wasm_opendir(p)
+
+/* `realpath` with `malloc` memory if `out` is NULL */
+static char *realpath(const char *path, char *out) {
+  char todo[PATH_MAX], done[PATH_MAX] = "", next[PATH_MAX], link[PATH_MAX];
+  struct stat st;
+  if (stat(path, &st) != 0) return NULL;
+  if (strlen(path) >= sizeof(todo)) { errno = ENAMETOOLONG; return NULL; }
+  strcpy(todo, path);
+  int links = 0;
+  while (todo[0]) {
+    char *sl = strchr(todo, '/');
+    size_t n = sl ? (size_t)(sl - todo) : strlen(todo);
+    char name[PATH_MAX];
+    memcpy(name, todo, n); name[n] = '\0';
+    memmove(todo, todo + n + (sl ? 1 : 0), strlen(todo + n) + (sl ? 0 : 1));
+    if (n == 0 || strcmp(name, ".") == 0) continue;
+    if (strcmp(name, "..") == 0) { char *up = strrchr(done, '/'); if (up) *up = '\0'; continue; }
+    if (strlen(done) + n + 2 > sizeof(next)) { errno = ENAMETOOLONG; return NULL; }
+    strcpy(next, done); strcat(next, "/"); strcat(next, name);
+    ssize_t ll = readlink(next, link, sizeof(link) - 1);
+    if (ll < 0) { strcpy(done, next); continue; }
+    link[ll] = '\0';
+    if (++links > 40 || (size_t)ll + strlen(todo) + 2 > sizeof(todo)) { errno = ELOOP; return NULL; }
+    if (link[0] == '/') done[0] = '\0';
+    strcat(link, "/"); strcat(link, todo); strcpy(todo, link);
+  }
+  if (!done[0]) strcpy(done, "/");
+  if (!out) return strdup(done);
+  return strcpy(out, done);
+}
+
+/* `mkstemp` (dir = 0) and `mkdtemp` (dir = 1). `/tmp` is not there before its first use. */
+static int shimu_wasm_mktemp(char *t, int dir) {
+  static const char abc[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  size_t n = strlen(t);
+  if (n < 6 || strcmp(t + n - 6, "XXXXXX") != 0) { errno = EINVAL; return -1; }
+  if (strncmp(t, "/tmp/", 5) == 0) (void)mkdir("/tmp", 0777);
+  for (int turn = 0; turn < 100; turn++) {
+    unsigned char r[6];
+    if (getentropy(r, sizeof(r)) != 0) return -1;
+    for (int i = 0; i < 6; i++) t[n - 6 + (size_t)i] = abc[r[i] % 62];
+    int fd = dir ? mkdir(t, 0700) : open(t, O_RDWR | O_CREAT | O_EXCL, 0600);
+    if (fd >= 0) { if (dir) (void)chmod(t, 0700); return fd; }
+    if (errno != EEXIST) return -1;
+  }
+  return -1;
+}
+static inline int mkstemp(char *t) { return shimu_wasm_mktemp(t, 0); }
+static inline char *mkdtemp(char *t) { return shimu_wasm_mktemp(t, 1) == 0 ? t : NULL; }
 #endif
 
 extern char **environ;
@@ -335,7 +304,7 @@ extern char **environ;
 #include "shimu_bundled_script.h"
 #endif
 
-#define SHIMU_VERSION  "0.2.3"
+#define SHIMU_VERSION  "0.3.0"
 #define SHIMU_BUILD_ID "@@SHIMU_BUILD_ID@@"
 
 /* ---- String Builder ------------------------------------------------------ */
@@ -457,7 +426,7 @@ enum {
   PRIM_SYM_P, PRIM_LIST_P, PRIM_MAP_P, PRIM_FN_P,
   PRIM_TO_STR, PRIM_TO_INT,
   PRIM_STR, PRIM_STR_LEN, PRIM_STR_SLICE, PRIM_STR_JOIN,
-  PRIM_LIST, PRIM_LEN, PRIM_NTH, PRIM_FIRST, PRIM_LIST_LAST,
+  PRIM_LIST, PRIM_LEN, PRIM_EMPTY_P, PRIM_IDENTITY, PRIM_NTH, PRIM_FIRST, PRIM_LIST_LAST,
   PRIM_REST, PRIM_LIST_INIT, PRIM_PUSH, PRIM_CONCAT, PRIM_LIST_SET, PRIM_RANGE,
   PRIM_MAP, PRIM_GET, PRIM_ASSOC, PRIM_DISSOC, PRIM_HAS_P,
   PRIM_BIT_AND, PRIM_BIT_OR, PRIM_BIT_XOR, PRIM_BIT_NOT,
@@ -1216,13 +1185,17 @@ static u8 prim_id_for_c(cstr s) {
       return PRIM_NONE;
     case 'c': if (STREQ(s, "concat")) return PRIM_CONCAT; return PRIM_NONE;
     case 'd': if (STREQ(s, "dissoc")) return PRIM_DISSOC; return PRIM_NONE;
+    case 'e': if (STREQ(s, "empty?")) return PRIM_EMPTY_P; return PRIM_NONE;
     case 'f':
       if (STREQ(s, "first")) return PRIM_FIRST;
       if (STREQ(s, "fn?")) return PRIM_FN_P;
       return PRIM_NONE;
     case 'g': if (STREQ(s, "get")) return PRIM_GET; return PRIM_NONE;
     case 'h': if (STREQ(s, "has?")) return PRIM_HAS_P; return PRIM_NONE;
-    case 'i': if (STREQ(s, "int?")) return PRIM_INT_P; return PRIM_NONE;
+    case 'i':
+      if (STREQ(s, "int?")) return PRIM_INT_P;
+      if (STREQ(s, "identity")) return PRIM_IDENTITY;
+      return PRIM_NONE;
     case 'l':
       if (STREQ(s, "len")) return PRIM_LEN;
       if (STREQ(s, "list")) return PRIM_LIST;
@@ -2091,8 +2064,7 @@ static Val *parse_expr(Parser *p) {
           RERR("parse error (line %zu): unterminated escape in string", open_line);
         }
         char esc = p->src[p->pos++];
-        if (esc == '\n') {
-          p->line++;
+        if (esc < 0x20 || esc > 0x7e) { /* show only printable ASCII, one byte of a UTF-8 character is not valid text */
           free(sb.data);
           RERR("parse error (line %zu): unknown escape in string", open_line);
         }

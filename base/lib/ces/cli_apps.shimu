@@ -3,7 +3,7 @@
 ;
 ; Invariants:
 ;   - Loaded by `cli.shimu` after core CLI helpers; exports `cmd-spawn`,
-;     `cmd-call`, `cmd-service`, `cmd-ps`, `cmd-stop`, `cmd-open`, `cmd-app`.
+;     `cmd-call`, `cmd-service`, `cmd-ps`, `cmd-kill`, `cmd-open`, `cmd-app`.
 ;   - Unknown flags exit 2 before any network I/O or credit spend.
 ;   - Webapp bundles detach by default (managed via `shimu -x ps|open|stop|logs`).
 ; ============================================================================
@@ -194,14 +194,14 @@
       (println (json/encode r true))
       (if (get r "ok" false) 0 1))))
 
-(defn cmd-stop (a opts)
+(defn cmd-kill (a opts)
   (let ((pid-arg nil) (ep "") (i 0))
     (while (< i (len a))
       (let ((x (nth a i)))
         (cond
-          ((cli-help-flag? x) (println "usage: shimu -x ces stop <pid[@host:port]> [--ep host:port]") (return 0))
+          ((cli-help-flag? x) (println "usage: shimu -x ces kill <pid[@host:port]> [--ep host:port]") (return 0))
           ((= x "--ep") (set! i (+ i 1)) (set! ep (cli-need-arg a i "--ep")))
-          ((cli-flag? x) (eprintln (str "shimu -x ces stop: unknown option '" x "'")) (return 2))
+          ((cli-flag? x) (eprintln (str "shimu -x ces kill: unknown option '" x "'")) (return 2))
           ((nil? pid-arg)
            (let ((pv (ces-to-int x -1))
                  (is-ref (and (str/contains? x "@")
@@ -209,11 +209,11 @@
              (cond
                ((>= pv 0) (set! pid-arg pv))
                (is-ref (set! pid-arg x))
-               (else (eprintln (str "shimu -x ces stop: invalid remote pid '" x "' (for local background apps use: shimu -x stop " x ")")) (return 2)))))
-          (else (eprintln (str "shimu -x ces stop: unexpected argument '" x "'")) (return 2))))
+               (else (eprintln (str "shimu -x ces kill: invalid remote pid '" x "' (for local background apps use: shimu -x stop " x ")")) (return 2)))))
+          (else (eprintln (str "shimu -x ces kill: unexpected argument '" x "'")) (return 2))))
       (set! i (+ i 1)))
-    (when (nil? pid-arg) (eprintln "usage: shimu -x ces stop <pid[@host:port]> [--ep host:port]") (return 2))
-    (let ((r (ces/compute-kill! pid-arg (assoc opts "endpoint" ep))))
+    (when (nil? pid-arg) (eprintln "usage: shimu -x ces kill <pid[@host:port]> [--ep host:port]") (return 2))
+    (let ((r (cli-with-hud (assoc opts "endpoint" ep) (fn (hopts) (ces/compute-kill! pid-arg hopts)))))
       (println (json/encode r true))
       (if (get r "ok" false) 0 1))))
 
@@ -324,7 +324,7 @@
                   "endpoint" "" "encrypted" false "verified" nil "sha256_pinned" pinned)))))
       (else
        (let ((resolved (_cli-app-resolve-uri target))
-             (r (cli-with-hud opts (fn (hopts) (ces/fetch resolved (assoc hopts "allow_unsigned" allow-unsigned "max_bytes" CES_APP_MAX_BYTES))))))
+             (r (cli-with-hud opts (fn (hopts) (ces/get resolved (assoc hopts "allow_unsigned" allow-unsigned "max_bytes" CES_APP_MAX_BYTES))))))
          (when (and (str/starts-with? resolved "@")
                     (not (get r "verified" false))
                     (not allow-unsigned))

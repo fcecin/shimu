@@ -9,7 +9,7 @@
 #
 # @doc-group Types, Predicates & Conversions
 # @doc-note Runtime type inspection predicates, string/integer conversions (including optional radix 2..36 in to-int), and canonical S-expression repr formatting.
-# @doc-fns type nil? bool? int? str? sym? list? map? fn? fn/arity to-str to-int repr
+# @doc-fns type nil? bool? int? str? sym? list? map? fn? fn/arity identity to-str to-int repr
 # @doc-example (list (type (map "a" 1)) (to-int "ff" 16) (repr '(1 2)))
 #
 # @doc-group Core Strings
@@ -23,7 +23,7 @@
 #
 # @doc-group Core Lists & Functional Operations
 # @doc-note Immutable list construction, indexing, slicing, sorting, higher-order map/filter/reject/reduce/scan, take/drop/span predicates, and membership testing.
-# @doc-fns list len nth first rest list/last list/init list/set push concat range list/repeat apply
+# @doc-fns list len empty? nth first rest list/last list/init list/set push concat range list/repeat apply
 # @doc-fns list/map list/filter list/reject list/reduce list/scan list/sort list/sort-by
 # @doc-fns list/reverse list/take list/drop list/take-last list/drop-last list/split-at
 # @doc-fns list/take-while list/drop-while list/span list/contains?
@@ -906,6 +906,24 @@ call_builtin() {
     esac
     return 0
     ;;
+  empty?)
+    ac 1 1 || return 1
+    get_v1
+    vtype _vt "$_v1"
+    case $_vt in
+    L) eval "_ln=\$VL_$_v1" ;;
+    M) eval "_ln=\$VM_$_v1" ;;
+    S) vget _sv "$_v1"; _ln=${#_sv} ;;
+    *) rerr "empty?: expected list, map, or str"; return 1 ;;
+    esac
+    _ok=0; [ "$_ln" -ne 0 ] || _ok=1
+    mk_bool "$_ok"; return 0
+    ;;
+  identity)
+    ac 1 1 || return 1
+    get_v1
+    RET=$_v1; return 0
+    ;;
   nth)
     r2 L I || return 1
     eval "_ln=\$VL_$_v1; _idx=\$VV_$_v2"
@@ -1303,9 +1321,8 @@ call_builtin() {
     fi
     ;;
   assoc)
-    ac 3 -1 || return 1
-    if [ $(( (_ac - 1) % 2 )) -ne 0 ]; then
-      rerr "assoc: expected even number of key/value args"; return 1
+    if [ "$_ac" -lt 3 ] || [ $((_ac % 2)) -eq 0 ]; then
+      rerr "assoc: expected (assoc map k v ...)"; return 1
     fi
     eval "_v1=\$VL_${_al}_0"
     rt "$_v1" M || return 1
@@ -1674,7 +1691,7 @@ call_builtin() {
     _imp_has_pfx=0; _imp_pfx=""
     if [ "$_ac" -eq 2 ]; then
       lget _v2 "$_al" 1
-      rt "$_v2" S || return 1
+      req_t "import prefix" "$_v2" S || return 1
       vget _imp_pfx "$_v2"
       _imp_has_pfx=1
     fi

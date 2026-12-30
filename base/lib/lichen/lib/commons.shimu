@@ -51,13 +51,16 @@
 
 ; ---- Public CAS / Chunked Swarm (`lichen:c1:`) & Private AEAD Share ----
 
+(def LICHEN_PUBLIC_NOTE "note: anyone can read this public file, and nobody can delete it before it expires")
+
 (defn lichen/share! (data & opts-arg)
   ; Share bytes or string into Lichen:
-  ;   - `private: true` -> client-side AEAD encrypted drop (`lichen:d1:...`)
-  ;   - default (public) -> ownerless `/c/<sha256>` (single `lichen:f1:` when <= chunk_bytes,
+  ;   - default -> private, encrypted before the upload (`lichen:d1:...`)
+  ;   - `public: true` -> ownerless `/c/<sha256>` (single `lichen:f1:` when <= chunk_bytes,
   ;     or chunked swarm `lichen:c1:` when > chunk_bytes or `chunked: true`).
   (let ((o (_lichen-opts opts-arg))
         (bs (if (str? data) (str/to-bytes data) data))
+        (public? (ces/public-opt? o "lichen/share!"))
         (name (ces-str (get o "name" "blob")))
         (ttl-secs (ces/parse-ttl (get o "ttl" LICHEN_DEFAULT_TTL)))
         (reps (max 1 (min 8 (ces-to-int (get o "replicas" LICHEN_DEFAULT_REPLICAS) LICHEN_DEFAULT_REPLICAS))))
@@ -66,16 +69,18 @@
                                 (ces-to-int (get o "chunk_bytes" LICHEN_DEFAULT_CHUNK_BYTES) LICHEN_DEFAULT_CHUNK_BYTES)))))
     (when (or (not (list? bs)) (= (len bs) 0))
       (error "lichen/share!: payload must not be empty"))
-    (if (= (get o "private" false) true)
+    (when (and (get o "chunked" false) (not public?))
+      (error "lichen/share!: `chunked` splits a public file, so it needs `public`"))
+    (if (not public?)
       (let ((b (_lichen-backend-of o)))
         (if (not (nil? b))
           ((_lichen-require-backend-fn b "drop_put") bs name ttl-secs reps o)
-          (let ((dr (ces/drop bs (assoc o "name" name "ttl" (get o "ttl" LICHEN_DEFAULT_TTL) "replicas" reps))))
+          (let ((dr (ces/share bs (assoc o "name" name "ttl" (get o "ttl" LICHEN_DEFAULT_TTL) "replicas" reps))))
             (let ((raw-lnk (get dr "link" ""))
                   (tok (if (str/starts-with? raw-lnk "ces:d1:")
                          (str "lichen:d1:" (str/slice raw-lnk 7 (str/len raw-lnk)))
                          raw-lnk)))
-              (assoc dr "token" tok "kind" "d1" "private" true)))))
+              (assoc dr "token" tok "kind" "d1" "private" (get dr "encrypted" false))))))
       (let ((total-sha (str/lower (hash/sha256-bytes bs)))
             (total-len (len bs))
             (force-chunked (= (get o "chunked" false) true)))
@@ -154,7 +159,11 @@
                    (ces-lnk (if (str/starts-with? raw-s "lichen:d1:")
                               (str "ces:d1:" (str/slice raw-s 10 (str/len raw-s)))
                               raw-s)))
-               (assoc (ces/fetch ces-lnk (assoc o "max_bytes" max-b)) "kind" "d1" "private" true)))))
+               ; `ces share --public` also makes a `ces:d1:` link, and that file has no encryption
+               (let ((r (assoc (ces/get ces-lnk (assoc o "max_bytes" max-b)) "kind" "d1")))
+                 (if (get r "encrypted" false)
+                   (assoc r "private" true)
+                   (assoc r "private" false "hash" (str/lower (hash/sha256-bytes (get r "bytes"))))))))))
         ((or (= kind "f1") (= kind "cas_path") (= kind "cas_hash"))
          (let ((d (get parsed "data" (map)))
                (want-h (if (= kind "f1") (str/lower (ces-str (get d "h" ""))) (get parsed "hash" "")))
@@ -221,8 +230,8 @@
 (defn lichen/commons-status (& opts-arg)
   (ces/commons-status (_lichen-opts opts-arg)))
 
-(defn lichen/commons-tithe! (pct & opts-arg)
-  (ces/commons-set! pct (_lichen-opts opts-arg)))
+(defn lichen/commons-donate! (pct & opts-arg)
+  (ces/commons-donate! pct (_lichen-opts opts-arg)))
 
 (defn lichen/commons-fund! (ref amount-raw & opts-arg)
   ; Co-fund a CAS hash, `lichen:f1:`, or EVERY chunk + manifest of a `lichen:c1:` swarm!
@@ -331,7 +340,7 @@
     (let ((prev (_lichen-archive-load-catalog pub archive-name o)))
       (when (and (not (get prev "ok" false)) (not (get prev "missing" false)))
         (error (str "lichen/archive-put!: refusing to overwrite archive while existing catalog is unreadable (" (get prev "err" "") ")")))
-      (let ((sh (lichen/share! data (assoc o "private" false "name" rel)))
+      (let ((sh (lichen/share! data (assoc o "public" true "name" rel)))
             (prev-seq (if (get prev "ok" false) (ces-to-int (get prev "seq" 0) 0) 0))
             (entries (if (get prev "ok" false)
                        (let ((e (get (get prev "catalog" (map)) "entries" (map)))) (if (map? e) e (map)))

@@ -274,6 +274,8 @@ call_builtin_batch4() {
     _fwa_em=""
     if [ "$_ac" -eq 3 ]; then
       eval "_v3=\$VL_${_al}_2"
+      vget _fwa_p "$_v1"
+      req_fsr "$_fwa_p" 0 && req_fsr "$_fwa_p" 1 || return 1
       parse_atomic_mode_sh "fs/write-atomic" "$_v3" || return 1
       _fwa_em=$RET
     fi
@@ -291,6 +293,8 @@ call_builtin_batch4() {
     _fwb_em=""
     if [ "$_ac" -eq 3 ]; then
       eval "_v3=\$VL_${_al}_2"
+      vget _fwb_p "$_v1"
+      req_fsr "$_fwb_p" 0 && req_fsr "$_fwb_p" 1 || return 1
       parse_atomic_mode_sh "fs/write-bytes-atomic" "$_v3" || return 1
       _fwb_em=$RET
     fi
@@ -774,39 +778,23 @@ call_builtin_batch4() {
     RET=$_sw_out; return 0
     ;;
 
-  # ---- Regex find-all (length-framed so matches may contain arbitrary chars incl newlines) ----
+  # ---- Regex find-all ----
   re/find-all)
     req2_cap_sh "re/find-all" "regex" "S" "S" || return 1
     vget2 _rf_pat "$_v1" _rf_txt "$_v2"
-    case $CAP_REGEX in
-    awk|gawk|mawk)
-      _rf_out=$(printf '%sx' "$_rf_txt" | SHIMU_RE_P="$_rf_pat" awk_re_sh findall 2>&1; _rf_rc=$?; printf '::%d' "$_rf_rc")
-      ;;
-    python3)
-      _rf_out=$(printf '%s\000%s' "$_rf_pat" "$_rf_txt" | py_re_sh findall 2>&1; _rf_rc=$?; printf '::%d' "$_rf_rc")
-      ;;
-    *)
-      rerr "re/find-all: requires awk or python3"; return 1
-      ;;
-    esac
-    _rf_rc=${_rf_out##*::}
-    _rf_out=${_rf_out%::*}
-    if [ "$_rf_rc" -ne 0 ]; then
-      strip_trailing_nl_str "$_rf_out"
-      rerr "re/find-all: invalid regex: $RET"; return 1
-    fi
+    re_run_sh findall "$_rf_pat" "" "$_rf_txt" || { rerr "re/find-all: invalid regex: $RET"; return 1; }
+    _rf_out=$RET; _rf_m=""; _rf_any=0
     mkl; _rf_list=$RET
-    _rf_rem=$_rf_out
-    while [ -n "$_rf_rem" ]; do
-      _rf_len=${_rf_rem%%:*}
-      case $_rf_len in ''|*[!0-9]*) rerr "re/find-all: backend protocol error"; return 1 ;; esac
-      _rf_rem=${_rf_rem#*:}
-      _rf_rest=$_rf_rem
-      str_drop_front "$_rf_rest" "$_rf_len"; _rf_after=$RET
-      _rf_m=${_rf_rem%"$_rf_after"}
-      lpushs "$_rf_list" "$_rf_m"
-      _rf_rem=${_rf_after#"$NL"}
+    _rf_ifs=$IFS; IFS=$NL; set -f
+    for _rf_ln in $_rf_out; do
+      case $_rf_ln in
+      :*) if [ "$_rf_any" -eq 1 ]; then lpushs "$_rf_list" "$_rf_m"; fi
+          _rf_any=1; _rf_m=${_rf_ln#?} ;;
+      *)  _rf_m="${_rf_m}${NL}${_rf_ln#?}" ;;
+      esac
     done
+    set +f; IFS=$_rf_ifs
+    if [ "$_rf_any" -eq 1 ]; then lpushs "$_rf_list" "$_rf_m"; fi
     RET=$_rf_list; return 0
     ;;
 

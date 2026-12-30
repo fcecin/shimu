@@ -147,6 +147,7 @@ jobs:
           ./build.sh --wasm
           node --version
           node src/tools/test_wasm.mjs
+          node src/tools/test_web_parity.mjs --wasm
 
       - name: Air-gapped single-file env -i PATH="" pure /bin/sh 6-stage C99 bootstrap proof
         run: |

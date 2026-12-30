@@ -294,12 +294,11 @@ lex_next() {
             lex_byte_char $((128 + _lu_cp % 64)); _lstr="${_lstr}${RET}"
           fi
           ;;
-        "$NL")
-          LEX_LINE=$((LEX_LINE + 1))
-          rerr "parse error (line $_lstart): unknown escape in string"; TOK_KIND="ERR"; return 1
+        [\ -~])
+          rerr "parse error (line $_lstart): unknown escape '\\${_lch}' in string"; TOK_KIND="ERR"; return 1
           ;;
         *)
-          rerr "parse error (line $_lstart): unknown escape '\\${_lch}' in string"; TOK_KIND="ERR"; return 1
+          rerr "parse error (line $_lstart): unknown escape in string"; TOK_KIND="ERR"; return 1
           ;;
         esac
         ;;

@@ -48,6 +48,22 @@ check('vfs fs/read', vm.run('(fs/read "/hello.txt")'), 'hello from wasm vfs');
 check('vfs load', vm.run('(load "/lib/math.shimu") (square 9)'), 81);
 check('vfs fs/write + fs/list', vm.run('(fs/write "/lib/b.txt" "ok") (fs/list "/lib")'), ['b.txt', 'math.shimu']);
 check('vfs fs/write-bytes + fs/read-bytes', vm.run('(fs/write-bytes "/bin" (list 1 2 255)) (fs/read-bytes "/bin")'), [1, 2, 255]);
+{ // The files are behind the WASI calls of the host, thus each `fs/*` function is the usual C code
+  const fsv = await ShimuWasm.createVM({ wasmBytes, allow: ['core', 'fs-read', 'fs-write', 'fs-rich'], vfs: { a: 'alpha', 'd/x': new Uint8Array([0, 255]) }, maxFilesMB: 1 });
+  check('fs copy, move, link and mode', fsv.run(`(list (fs/copy "a" "b") (fs/chmod "b" 384) (fs/copy "b" "c") (get (fs/stat "c") "mode") (fs/mv "b" "d") (fs/list "d") (fs/read "d/b")
+    (fs/symlink "d/b" "ln") (fs/read "ln") (fs/realpath "ln") (fs/readlink "ln") (fs/write-atomic "a" "new" "0755") (get (fs/stat "a") "mode") (fs/read "/a") (fs/append "a" "+") (fs/read "a"))`),
+  [true, true, true, 384, true, ['b', 'x'], 'alpha', true, 'alpha', '/d/b', 'd/b', true, 493, 'new', true, 'new+']);
+  check('fs folders, walk, glob and rm', fsv.run(`(list (fs/mkdir "m/n") (fs/write "m/n/f.txt" "1") (fs/walk "m") (fs/glob "*.txt") (fs/write "new/dir/f" "1") (fs/list "new") (fs/rm "m") (fs/exists? "m") (fs/exists? "a/") (fs/exists? "")
+    (fs/exists? (fs/mktemp "t")) (fs/with-lock "l" (fn () (fs/dir? "l"))) (fs/exists? "l") (fs/read-bytes "d/x"))`),
+  [true, true, ['m/n', 'm/n/f.txt'], ['m/n/f.txt'], true, ['dir'], true, false, false, false, true, true, false, [0, 255]]);
+  check('fs errors', fsv.run(`(let ((t (fn (f) (try (f) (catch e e))))) (list (t (fn () (fs/write "d" "x"))) (t (fn () (fs/write "a/b" "x"))) (t (fn () (fs/rm "/"))) (t (fn () (fs/mv "d" "d/y"))) (t (fn () (fs/realpath "none"))) (t (fn () (fs/chmod "none" 0)))))`),
+  ["fs/write: cannot write 'd'", "fs/write: cannot write 'a/b'", "fs/rm: cannot remove '/' (the root, '.' or '..')", "fs/mv: failed 'd' -> 'd/y'", "fs/realpath: cannot resolve 'none'", "fs/chmod: failed on 'none'"]);
+  check('fs/rm of a folder with many files', fsv.run(`(do (for (i (range 0 1000)) (fs/write (str "many/a-rather-long-name-" i) "x")) (list (len (fs/list "many")) (fs/rm "many") (fs/exists? "many")))`), [1000, true, false]);
+  check('the files have a limit', fsv.run('(let ((r (try (do (for (i (range 0 40)) (fs/write (str "big" i) (str/repeat "x" 100000))) "no limit") (catch e e)))) (list (str/starts-with? r "fs/write") (fs/rm "big1") (fs/write "small" "ok") (fs/read "small")))'), [true, true, true, 'ok']);
+  let hostErr = ''; try { fsv.vfsSet('/huge', new Uint8Array(3 << 20)); } catch (e) { hostErr = e.message; }
+  check('vfsSet gives the limit', /maxFilesMB/.test(hostErr), true);
+  fsv.vfsRm('/small'); check('vfsRm', fsv.run('(fs/exists? "small")'), false);
+}
 check('gfx/backends browser=true', vm.run('(get (gfx/backends) "browser")'), true);
 vm.run(`
   (def W (gfx/open 16 8 (map "backend" "browser")))
@@ -718,6 +734,35 @@ attempt('sin, cos and atan2 agree with Math', () => {
     return [near(m_sin(x), Math.sin(x), tol), near(m_cos(x), Math.cos(x), tol), near(m_atan2(x, 1.5), Math.atan2(x, 1.5), 1e-14)];
   });
 }, angles.map((x) => [Math.sin(x), Math.cos(x), Math.atan2(x, 1.5)].map(num)));
+
+// 9. Clear errors when the browser cannot do the work
+{
+  const err = (v, code) => { try { return v.run(code); } catch (e) { return e.message; } };
+  const small = await ShimuWasm.createVM({ wasmBytes, allow: ['core'], maxMemoryMB: 32 });
+  check('cc/recon tells that shimu.wasm has no host compilers', err(small, '(cc/recon)'),
+    'cc/recon: not available in shimu.wasm (no host compilers, use cc/compile)');
+  const full = 'shimu.wasm stopped: out of memory (limit: 32 MiB, option maxMemoryMB)';
+  check('a program that uses all the memory gets a clear error', err(small, '(len (audio/seq "C4:60000"))'), full);
+  check('a stopped VM does not run again', err(small, '(+ 1 2)'), full);
+  const picture = '(let ((fb (gfx/fb 2 2))) (gfx/present (gfx/open 2 2 (map "title" "t")) fb))';
+  const drawError = await ShimuWasm.createVM({ wasmBytes, allow: ['core', 'gui'], onPresent: () => { throw new Error('no canvas'); } });
+  check('an error from `onPresent` stops the VM', err(drawError, picture), 'shimu.wasm stopped: no canvas');
+  check('that VM does not run again', err(drawError, '(+ 1 2)'), 'shimu.wasm stopped: no canvas');
+}
+
+// 10. Random bytes come from the host
+{
+  const [a, b] = await Promise.all([1, 2].map(() => ShimuWasm.createVM({ wasmBytes, allow: ['core'] })));
+  check('crypto/random-bytes gives the requested number of bytes', a.run('(len (crypto/random-bytes 1000))'), 1000);
+  for (const code of ['(crypto/random-bytes 16)', '(uuid/v4)', '(crypto/ed25519-keypair)']) {
+    check(`two VMs have different results for ${code}`, JSON.stringify(a.run(code)) === JSON.stringify(b.run(code)), false);
+  }
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true });
+  try {
+    check('without a safe random source, crypto/random-bytes is an error', a.run('(try (crypto/random-bytes 4) (catch e e))'), 'crypto/random-bytes: CSPRNG unavailable');
+  } finally { Object.defineProperty(globalThis, 'crypto', real); }
+}
 
 console.log(`  in-process shimu.wasm C99->WASM32: ${c99Bytes.length} B compiled in ${ccMs} ms`);
 

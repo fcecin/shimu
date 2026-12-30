@@ -823,6 +823,27 @@ done
 got_rec_c=$("$C1" -p "$REC_EXPR")
 assert_eq "recursion depth guard (c)" "$got_rec_c" "true"
 
+# The two engines stop at the same depth. For each function, the first number is correct and the next number is an error.
+DEPTH_LIMITS='(let ((ends (fn (f n) (list (try (do (f n) "ok") (catch e e)) (try (do (f (+ n 1)) "ok") (catch e e))))))
+  (defmacro m (x) `(+ 1 ,x))
+  (defn f1 (n) (if (= n 0) 0 (+ 1 (f1 (- n 1)))))
+  (defn f2 (n) (if (= n 0) 0 (nth (list/map f2 (list (- n 1))) 0)))
+  (defn f3 (n) (if (= n 0) 0 (m (f3 (- n 1)))))
+  (defn f4 (n) (if (= n 0) 0 (nth `(1 ,(+ 1 (f4 (- n 1)))) 1)))
+  (defn f5 (n) (if (= n 0) 0 (try (+ 1 (f5 (- n 1))) (finally 1))))
+  (list (ends f1 148) (ends f2 127) (ends f3 74) (ends f4 79) (ends f5 127)))'
+got_dl_c=$("$C1" -p "$DEPTH_LIMITS")
+DL_CALL='"ok" "recursion depth exceeded (limit: 150)"' DL_EVAL='"ok" "eval nesting depth exceeded (limit: 650)"'
+assert_eq "depth limits (c)" "$got_dl_c" "(($DL_CALL) ($DL_EVAL) ($DL_CALL) ($DL_EVAL) ($DL_EVAL))"
+for shbin in "dash" "bash --posix" "busybox sh"; do
+  $shbin "$SHIMU" --pure-sh -p "$DEPTH_LIMITS" > "$TMP/depth_${shbin%% *}.txt" 2>&1 &
+  DL_PIDS="${DL_PIDS:-} $!"
+done
+wait $DL_PIDS
+for shbin in "dash" "bash --posix" "busybox sh"; do
+  assert_eq "depth limits ($shbin)" "$(cat "$TMP/depth_${shbin%% *}.txt")" "$got_dl_c"
+done
+
 # BUG-017: proc/run SIGKILL leaves shimu stderr empty in sh
 sig_err_sh=$("$SHIMU" --pure-sh -p '(get (proc/run (list "sh" "-c" "kill -9 $$")) "code")' 2>&1 >/dev/null)
 assert_eq "proc/run SIGKILL clean stderr (sh)" "$sig_err_sh" ""
@@ -1417,6 +1438,92 @@ want_c11='(true true true true true true true true true)'
 assert_eq "BUG-062 structural depth guards (dash)" "$(dash "$SHIMU" --pure-sh -p "$C11_EXPR")" "$want_c11"
 assert_eq "BUG-062 structural depth guards (c)"    "$("$C1" -p "$C11_EXPR")" "$want_c11"
 
+# `fs/rm` and `fs/mv` refuse `.`, `..` and `link/`, and delete nothing. These tests must never use `/`, because an error in the guard deletes the disk.
+FS_GUARD='(let ((t (fn (f) (try (f) (catch e e)))))
+  (list (t (fn () (fs/rm "."))) (t (fn () (fs/rm ".."))) (t (fn () (fs/rm "in/."))) (t (fn () (fs/rm "in/../"))) (t (fn () (fs/rm "ln/"))) (t (fn () (fs/mv "." "../up")))
+        (t (fn () (fs/mv "lnf" "f.txt"))) (fs/read "f.txt") (fs/list ".") (fs/list "in") (t (fn () (fs/rm "f.txt/x"))) (t (fn () (fs/rm "ln"))) (fs/list "in")))'
+FS_GUARD_WANT='("fs/rm: cannot remove '"'.'"' (the root, '"'.' or '..'"')" "fs/rm: cannot remove '"'..'"' (the root, '"'.' or '..'"')" "fs/rm: cannot remove '"'in/.'"' (the root, '"'.' or '..'"')" "fs/rm: cannot remove '"'in/../'"' (the root, '"'.' or '..'"')" "fs/rm: failed for '"'ln/'"'" "fs/mv: cannot move '"'.'"' (the root, '"'.' or '..'"')" "fs/mv: failed '"'lnf' -> 'f.txt'"'" "data" ("f.txt" "in" "ln" "lnf") ("keep") true true ("keep"))'
+for eng in c sh; do
+  mkdir -p "$TMP/fs_guard_$eng/work/in"
+  printf data > "$TMP/fs_guard_$eng/work/f.txt"; printf k > "$TMP/fs_guard_$eng/work/in/keep"
+  ln -s in "$TMP/fs_guard_$eng/work/ln"; ln -s f.txt "$TMP/fs_guard_$eng/work/lnf"
+done
+assert_eq "fs/rm and fs/mv guards (c)"  "$(cd "$TMP/fs_guard_c/work" && "$C1" -p "$FS_GUARD")" "$FS_GUARD_WANT"
+assert_eq "fs/rm and fs/mv guards (sh)" "$(cd "$TMP/fs_guard_sh/work" && "$SHIMU" --pure-sh -p "$FS_GUARD")" "$FS_GUARD_WANT"
+
+# The same permissions and the same error order in the two engines
+FS_MODES='(let ((t (fn (f) (try (f) (catch e e)))) (mode (fn (p) (get (fs/stat p) "mode"))))
+  (fs/write "x.sh" "#!") (fs/chmod "x.sh" 493) (fs/copy "x.sh" "y.sh") (fs/symlink "made" "dangling") (fs/copy "x.sh" "dangling")
+  (fs/write-atomic "suid" "s" 2541) (fs/mkdir "shut/d") (fs/chmod "shut" 0)
+  (let ((r (list (mode "y.sh") (mode "made") (mode "suid") (t (fn () (fs/rm "shut/d"))) (t (fn () (fs/list "shut/d")))
+                 (t (fn () (assoc (map) 1))) (t (fn () (assoc (map) 1 2 3))) (t (fn () (hash/hmac-sha1-bytes (list -1) "a"))) (t (fn () (json/parse "\"\\\xe9\""))) (t (fn () (json/parse (str "[" "\xff" "]")))))))
+    (fs/chmod "shut" 448) (str (json/encode (list/map (fn (x) (if (str? x) (hex/encode x) x)) r)))))'
+for eng in c sh; do mkdir -p "$TMP/fs_modes_$eng"; done
+if [ "$(id -u)" -ne 0 ]; then
+  fs_modes_c=$(umask 022; cd "$TMP/fs_modes_c" && "$C1" -e "(println $FS_MODES)")
+  assert_contains "fs/copy keeps the permissions and fs/write-atomic keeps setuid (c)" "$fs_modes_c" "[493,420,2541,"
+  assert_eq "fs permissions and error order (sh)" "$(umask 022; cd "$TMP/fs_modes_sh" && "$SHIMU" --pure-sh -e "(println $FS_MODES)")" "$fs_modes_c"
+  # In a jail, a folder without permissions is inside the root, and a link to such a folder outside is not
+  FS_SHUT='(let ((t (fn (f) (try (f) (catch e e))))) (list (t (fn () (fs/mkdir "shut"))) (t (fn () (fs/list "shut"))) (t (fn () (fs/list "in"))) (t (fn () (fs/list "out"))) (t (fn () (fs/list "../outshut"))) (t (fn () (fs/mkdir "out/x"))) (t (fn () (fs/realpath "shut")))))'
+  FS_SHUT_WANT="(true \"fs/list: cannot list 'shut': permission denied\" \"fs/list: cannot list 'in': permission denied\" \"path outside fs-root: out\" \"path outside fs-root: ../outshut\" \"path outside fs-root: out/x\" \"$(cd -P "$TMP" && pwd -P)/fs_shut/root/shut\")"
+  mkdir -p "$TMP/fs_shut/root/shut" "$TMP/fs_shut/outshut"
+  ln -s shut "$TMP/fs_shut/root/in"; ln -s ../outshut "$TMP/fs_shut/root/out"
+  chmod 0 "$TMP/fs_shut/root/shut" "$TMP/fs_shut/outshut"
+  assert_eq "folder without permissions in a jail (c)"  "$(cd "$TMP/fs_shut/root" && "$C1" --fs-root . -p "$FS_SHUT")" "$FS_SHUT_WANT"
+  assert_eq "folder without permissions in a jail (sh)" "$(cd "$TMP/fs_shut/root" && "$SHIMU" --pure-sh --fs-root . -p "$FS_SHUT")" "$FS_SHUT_WANT"
+  chmod 700 "$TMP/fs_shut/root/shut" "$TMP/fs_shut/outshut"
+fi
+
+# Padding to a large width takes log2(width) steps
+assert_eq "str/pad-right to 1000001 bytes (sh)" "$("$SHIMU" --pure-sh -p '(list (str/len (str/pad-right "a" 1000001 "xyz")) (str/len (ansi/pad-left "a" 1000001 "xyz")))')" "(1000001 1000001)"
+
+# `re/*` in sh is a matcher in awk. The match is the longest one, as in the C engine, and each error has the same text.
+RE_CASES='(let ((t (fn (f) (try (f) (catch e e)))) (all (fn (p s) (try (re/find-all p s) (catch e e)))))
+  (println (json/encode (list (all "a|ab" "ab") (re/replace "a|ab" "X" "abab") (all "(ab?)(bc)?" "abc") (all "(a|ab)(c|bcd)" "abcd") (all "a**" "aa") (all "a+?" "aa") (all "x*" "axxb")
+        (all "\\ba" "aaa a") (all "\\<[a-z]" "ab cd") (re/match? "()" "") (re/match? "a||b" "") (re/match? ")" ")") (all "[]a]+" "a]b") (len (all "[^]]" "]é")) (all "a{,2}" "aaa")
+        (all "[[:digit:]-]+" "1-2 x") (all "b\n+c|x" "ab\n\ncx:+\nx") (re/replace "\n" "" "a\nb\n") (re/replace "$" "::0" "a\n") (all "^a" "aa") (re/match? "\\w\\W" "a-")
+        (len (re/find-all "[a-z]+" (str/repeat "ab 12 " 3000))) (re/match? (str (str/repeat "(" 2000) "a" (str/repeat ")" 2000)) "a")
+        (let ((big (str (str/repeat "x" 8180) "ab-cd-ab" (str/repeat "y" 131072) "ab"))) (list (re/find-all "b-cd-a|yab" big) (len (re/replace "[xy]" "" big)))) (len (re/find-all "a\nb" (str/repeat "a\nb\n" 50000))))))
+  (for (p (list "*a" "a|*" "(a" "[a" "[" "[c-a]" "[[:foo:]]" "a{2" "a{2,1}" "a{x}" "a{40000}" "a\\" "\\1" "{")) (println (nth (str/split (t (fn () (re/match? p "a"))) "regex: ") 1))))'
+RE_WANT='[["ab"],"XX",["abc"],["abcd"],["aa"],["aa"],["","xx",""],["a","a"],["a","c"],true,true,true,["a]"],2,["aa","a"],["1-2"],["b\n\nc","x","x"],"ab","a\n::0",["a"],true,3000,true,[["b-cd-a","yab"],10],50000]
+Invalid preceding regular expression
+Invalid preceding regular expression
+Unmatched ( or \(
+Unmatched [, [^, [:, [., or [=
+Invalid regular expression
+Invalid range end
+Invalid character class name
+Unmatched \{
+Invalid content of \{\}
+Invalid content of \{\}
+Regular expression too big
+Trailing backslash
+Invalid back reference
+Invalid preceding regular expression'
+re_sh=$("$SHIMU" --pure-sh --allow core,regex -e "$RE_CASES"); assert_eq "re/* longest match and error texts (sh)" "$re_sh" "$RE_WANT"
+if [ "$(uname -s)" = Linux ]; then assert_eq "re/* sh and C give the same results" "$("$C1" --allow core,regex -e "$RE_CASES")" "$re_sh"; fi
+for awk_bin in gawk mawk original-awk; do
+  command -v "$awk_bin" >/dev/null 2>&1 || continue
+  mkdir -p "$TMP/awk_$awk_bin"; ln -sf "$(command -v "$awk_bin")" "$TMP/awk_$awk_bin/mawk"
+  assert_eq "re/* with $awk_bin" "$(PATH="$TMP/awk_$awk_bin:$PATH" "$SHIMU" --pure-sh --allow core,regex -e "$RE_CASES")" "$RE_WANT"
+done
+
+# A new mode removes the setuid bit of a folder also
+for eng in "$C1" "$SHIMU --pure-sh"; do
+  mkdir -p "$TMP/sgid"; assert_eq "fs/chmod on a folder ($eng)" "$($eng -p "(list (fs/chmod \"$TMP/sgid\" 1472) (get (fs/stat \"$TMP/sgid\") \"mode\") (fs/chmod \"$TMP/sgid\" \"0700\") (get (fs/stat \"$TMP/sgid\") \"mode\"))")" "(true 1472 true 448)"
+done
+
+# A program that cannot start, a killed command and a bad signal give the same result in the two engines
+PX_EXPR='(let ((t (fn (f) (try (f) (catch e e))))) (list (proc/run (list "nosuchcmd")) (proc/run (list "")) (proc/run (list "/")) (proc/run (list "nosuch") (map "timeout_ms" 2000)) (proc/run (list "echo" "x") (map "env" (map "PATH" "/nope")))
+  (sh/exec "kill -9 $$") (sh/exec "echo a; echo b >&2; exit 3") (t (fn () (proc/kill (map "id" 0) "BAD"))) (t (fn () (import "./none.shimu" 5)))))'
+PX_WANT="({\"code\": 127, \"out\": \"\", \"err\": \"proc/run: exec failed for 'nosuchcmd': No such file or directory\\n\"} {\"code\": 127, \"out\": \"\", \"err\": \"proc/run: exec failed for '': No such file or directory\\n\"} {\"code\": 127, \"out\": \"\", \"err\": \"proc/run: exec failed for '/': Permission denied\\n\"} {\"code\": 127, \"out\": \"\", \"err\": \"proc/run: exec failed for 'nosuch': No such file or directory\\n\"} {\"code\": 127, \"out\": \"\", \"err\": \"proc/run: exec failed for 'echo': No such file or directory\\n\"} {\"code\": 137, \"out\": \"\"} {\"code\": 3, \"out\": \"a\\nb\\n\"} \"proc/kill: invalid or closed handle\" \"import prefix: type mismatch (expected str, got int)\")"
+assert_eq "programs that cannot start (sh)" "$("$SHIMU" --pure-sh -p "$PX_EXPR")" "$PX_WANT"
+assert_eq "programs that cannot start (c)"  "$("$C1" -p "$PX_EXPR")" "$PX_WANT"
+
+# The limit of `audio/seq` comes before the work
+AQ_EXPR='(list (try (audio/seq "C4:60000 C4:60000 C4:60000") (catch e e)) (try (audio/seq "C4:60000 H9") (catch e e)) (len (audio/seq "C4:10 r:10" (map "sample_rate" 8000))))'
+assert_eq "audio/seq finds the limit before it computes (sh)" "$("$SHIMU" --pure-sh -p "$AQ_EXPR")" "$("$C1" -p "$AQ_EXPR")"
+
 # Cycle 12 (BUG-063..065): fs/copy self-truncation guard, fs/mv same-file parity, allocation-bomb guards
 printf 'PRECIOUS_C12' > "$TMP/c12_f.txt"
 ln -s "$TMP/c12_f.txt" "$TMP/c12_sym.txt"
@@ -1973,8 +2080,8 @@ if command -v python3 >/dev/null 2>&1; then
   mkdir -p "$TMP/pyonly_bin"
   ln -sf "$(command -v python3)" "$TMP/pyonly_bin/python3"
   assert_eq "BUG-099 PYTHONWARNINGS+PYTHONDEVMODE immunity (sh)" \
-    "$(PATH="$TMP/pyonly_bin" PYTHONWARNINGS=always PYTHONDEVMODE=1 /bin/sh "$SHIMU" --pure-sh -p '(list (math/eval "2+3") (json/query "{\"a\":9}" ".a") (re/replace "[[a]" "X" "[a"))')" \
-    '("5" "9" "XX")'
+    "$(PATH="$TMP/pyonly_bin" PYTHONWARNINGS=always PYTHONDEVMODE=1 /bin/sh "$SHIMU" --pure-sh -p '(list (math/eval "2+3") (json/query "{\"a\":9}" ".a") (try (re/replace "[[a]" "X" "[a") (catch e e)))')" \
+    '("5" "9" "capability unavailable: regex")'
   assert_eq "BUG-099 PYTHONWARNINGS+PYTHONDEVMODE immunity (c)" \
     "$(PATH="$TMP/pyonly_bin" PYTHONWARNINGS=always PYTHONDEVMODE=1 "$C1" -p '(list (math/eval "2+3") (json/query "{\"a\":9}" ".a"))')" \
     '("5" "9")'
@@ -2931,6 +3038,15 @@ assert_eq "BUG-289 re/* 131KiB subject, \\d & a{3 parity (sh == c)" \
   "$("$SHIMU" --pure-sh -p "$C73_RE")" \
   "$("$C1" -p "$C73_RE")"
 
+EMPTY_EXPR='(list (list/map empty? (list (list) (list nil) (map) (map "a" nil) "" "0")) (list/map identity (list 1 nil "x" (list 2))) (list/map (fn (x) (try (empty? x) (catch e e))) (list nil 0 false)) (try (empty?) (catch e e)) (try (identity 1 2) (catch e e)) (let ((empty? (fn (x) "own"))) (empty? 1)))'
+EMPTY_WANT='((true false true false true false) (1 nil "x" (2)) ("empty?: expected list, map, or str" "empty?: expected list, map, or str" "empty?: expected list, map, or str") "empty?: expected at least 1 args, got 0" "identity: expected at most 1 args, got 2" "own")'
+assert_eq "empty? and identity (sh)" "$("$SHIMU" --pure-sh -p "$EMPTY_EXPR")" "$EMPTY_WANT"
+assert_eq "empty? and identity (c)"  "$("$C1" -p "$EMPTY_EXPR")" "$EMPTY_WANT"
+ESC_EXPR='(list (try (parse (hex/decode "225cc3a922")) (catch e e)) (try (parse (hex/decode "225c7122")) (catch e e)) (try (parse (hex/decode "225c0922")) (catch e e)))'
+ESC_WANT='("parse error (line 1): unknown escape in string" "parse error (line 1): unknown escape '"'\\\\q'"' in string" "parse error (line 1): unknown escape in string")'
+assert_eq "an unknown escape shows only a printable ASCII character (sh)" "$("$SHIMU" --pure-sh -p "$ESC_EXPR")" "$ESC_WANT"
+assert_eq "an unknown escape shows only a printable ASCII character (c)"  "$("$C1" -p "$ESC_EXPR")" "$ESC_WANT"
+
 C73_CC='
   (list
     (get (cc/exec "int main(void){ printf(\"[%5d] [%-5d] [%05d] [%5s] [%04x] [%d]\\n\", 42, 42, 42, \"hi\", 26, 7); return 0; }") "out")
@@ -3667,7 +3783,9 @@ REDSHIFT_PARITY='(let ((log (list)))
   (let ((s (ansi/style "hello world" "red")))
     (assert (= (ansi/strip (ansi/truncate s 8)) "hello..."))
     (assert (= (ansi/width (ansi/pad-right s 15)) 15))
-    (assert (= (ansi/strip (ansi/pad-left (ansi/style "7" "green") 4 "0")) "0007")))
+    (assert (= (ansi/strip (ansi/pad-left (ansi/style "7" "green") 4 "0")) "0007"))
+    (assert (= (list/map (fn (f) (try (f "a" 9223372036854775807) (catch e e))) (list ansi/pad-right ansi/pad-left))
+               (list "ansi/pad-right: width exceeds limit (16777216)" "ansi/pad-left: width exceeds limit (16777216)"))))
   (assert (= (try 7 (finally (set! log (push log "f1")))) 7))
   (assert (= (try (error "boom") (catch e (set! log (push log e)) "ok") (finally (set! log (push log "f2")))) "ok"))
   (assert (= (try (try (error "p") (finally (set! log (push log "f3")))) (catch e e)) "p"))
@@ -3812,6 +3930,18 @@ if command -v node >/dev/null 2>&1; then
   ' "$DIR/src/web/01_engine.js")
   assert_eq "Round 3 Browser Studio JS fs/read NUL-strip & builtin cap parity" "$WEB_R3" \
     '[["AB","hi",[65,0,66]],[64,128,"aGk=","builtin-js"],["d1","d2","d3","d4","d5","denied","denied"]]'
+
+  WEB_FS=$(node -e '
+    const Shimu = require(process.argv[1]);
+    const vfs = new Map([["a", "alpha"], ["d/x", "X"], ["/d/e/f.txt", "deep"]]);
+    const vm = Shimu.createVM({ vfs });
+    const out = vm.run(`(let ((t (fn (f) (try (f) (catch e e))))) (list
+      (fs/list ".") (fs/list "/d") (fs/list "d/e/..") (t (fn () (fs/list "a"))) (t (fn () (fs/list "none"))) (t (fn () (fs/list))) (fs/read "./d/../a") (fs/exists? "d") (fs/exists? "a/") (fs/exists? "a/..")
+      (t (fn () (fs/read "none"))) (t (fn () (fs/write "d" "x"))) (t (fn () (fs/write "a/b" "x"))) (t (fn () (fs/write-atomic "d" "x"))) (fs/write "/a" "new") (fs/read "a") (fs/write "p/q" "1") (fs/list "p")))`);
+    process.stdout.write(Shimu.valToJson(out) + Array.from(vfs.keys()).join(","));
+  ' "$DIR/src/web/01_engine.js")
+  assert_eq "JS engine files: paths and folders" "$WEB_FS" \
+    "[[\"a\",\"d\"],[\"e\",\"x\"],[\"e\",\"x\"],\"fs/list: not a directory 'a'\",\"fs/list: not a directory 'none'\",\"fs/list: expected at least 1 args, got 0\",\"alpha\",true,false,false,\"fs/read: cannot read 'none'\",\"fs/write: cannot write 'd'\",\"fs/write: cannot write 'a/b'\",\"fs/write-atomic: invalid target 'd'\",true,\"new\",true,[\"q\"]]a,d/x,/d/e/f.txt,p/q"
 
   WEB_R4=$(node -e '
     const Shimu = require(process.argv[1]);
@@ -4609,6 +4739,8 @@ fi
 if command -v node >/dev/null 2>&1; then
   assert_contains "src/tools/sync_audit.js C/sh/JS runtime & doc sync audit" \
     "$(SHIMU_NATIVE_BIN="$C1" node "$DIR/src/tools/sync_audit.js")" "FAILED=0"
+  assert_contains "src/tools/test_web_parity.mjs JS engine == native C engine" \
+    "$(SHIMU_NATIVE_BIN="$C1" node "$DIR/src/tools/test_web_parity.mjs" 2>&1)" "FAILED=0"
 fi
 
 printf '\n========================================\n'

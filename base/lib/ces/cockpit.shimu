@@ -1,9 +1,9 @@
 ; ============================================================================
-; base/lib/ces/cockpit.shimu — Interactive Terminal Cockpit & Local Miner TUI
+; base/lib/ces/cockpit.shimu — Interactive Terminal Panel & Local Miner
 ;
 ; Loaded by cli.shimu (shares CLI helpers: cli-fresh-status, cli-safe-text,
 ; cli-help-flag?). Handles raw-TTY cockpit rendering, hotkeys, and live
-; supervised background mining when pilot is not running.
+; supervised background mining when daemon is not running.
 ; ============================================================================
 
 (defn _cockpit-save-gear! (cfg ng opts)
@@ -13,15 +13,15 @@
                   (let ((cur-g (str/lower (ces-str (get c "gear" "off") "off")))
                         (prev-ret (str/lower (ces-str (get c "boost_return_gear" "") "")))
                         (c2 (assoc c "gear" g "gear_explicit" true "bootstrap_mining" false)))
-                    (if (= g "boost")
+                    (if (= g "full")
                       (let ((ret-g (cond
-                                     ((and (> (str/len prev-ret) 0) (ces/valid-gear? prev-ret) (not (= prev-ret "boost"))) prev-ret)
-                                     ((and (ces/valid-gear? cur-g) (not (= cur-g "boost"))) cur-g)
+                                     ((and (> (str/len prev-ret) 0) (ces/valid-gear? prev-ret) (not (= prev-ret "full"))) prev-ret)
+                                     ((and (ces/valid-gear? cur-g) (not (= cur-g "full"))) cur-g)
                                      (else "off"))))
                         (assoc c2 "boost_return_gear" ret-g))
                       (dissoc c2 "boost_return_gear"))))
                 opts)))
-    (try (ces/write-control (if (= g "boost") (map "cmd" "boost_once") (map "cmd" "gear" "gear" g)) opts)
+    (try (ces/write-control (if (= g "full") (map "cmd" "boost_once") (map "cmd" "gear" "gear" g)) opts)
          (catch _ nil))
     ncfg))
 
@@ -33,13 +33,13 @@
 (defn _cockpit-restore-boost-gear! (cs action-msg opts)
   (let ((cfg (get cs "cfg" (map)))
         (st (get cs "st" (map)))
-        (ret-raw (str/lower (ces-str (get cfg "boost_return_gear" (get cs "prev_gear" "idle")) "idle")))
-        (ret-g (if (or (= ret-raw "boost") (not (list/contains? (list "off" "idle" "cruise") ret-raw)))
-                 "idle" ret-raw)))
-    ; Check on-disk config inside lock so an external `ces off` is never overwritten!
+        (ret-raw (str/lower (ces-str (get cfg "boost_return_gear" (get cs "prev_gear" "low")) "low")))
+        (ret-g (if (or (= ret-raw "full") (not (list/contains? (list "off" "low" "normal") ret-raw)))
+                 "low" ret-raw)))
+    ; Check on-disk config inside lock so an external `ces mine off` is never overwritten!
     (let ((ncfg (ces-update-json! "config.json" cfg
                   (fn (c)
-                    (if (= (str/lower (ces-str (get c "gear" "") "")) "boost")
+                    (if (= (str/lower (ces-str (get c "gear" "") "")) "full")
                       (dissoc (assoc c "gear" ret-g) "boost_return_gear")
                       c))
                   opts)))
@@ -94,17 +94,17 @@
                   (rb (ces/refresh-balance! (get cs "mine_ep") w (ces/load-mesh opts) opts))
                   (cfg (get cs "cfg"))
                   (st (ces/build-status cfg w (get rb "mesh") (ces/load-colonies opts) (ces/load-pins opts)
-                                        (map "pilot_running" (pilot/running? opts))))
+                                        (map "daemon_running" (daemon/any-running? opts))))
                   (next-cs (assoc cs "mine_proc" nil "mine_credit" 0 "mine_proofs" proofs "st" st)))
               (cond
                 ((not ok)
-                 (_cockpit-restore-boost-gear! next-cs "mine failed (boost halted)" opts))
+                 (_cockpit-restore-boost-gear! next-cs "mining failed and stopped" opts))
                 ((and (get next-cs "boost_active" false) (< (get st "fuel_pct" 0) 100))
-                 (_cockpit-start-miner! next-cs "boost" opts))
+                 (_cockpit-start-miner! next-cs "full" opts))
                 (else
-                 (let ((ret-g (let ((rg (str/lower (ces-str (get cfg "boost_return_gear" (get next-cs "prev_gear" "idle")) "idle"))))
-                                (if (or (= rg "boost") (not (list/contains? (list "off" "idle" "cruise") rg))) "idle" rg))))
-                   (_cockpit-restore-boost-gear! next-cs (str "watermark reached -> " (str/upper ret-g)) opts)))))))))))
+                 (let ((ret-g (let ((rg (str/lower (ces-str (get cfg "boost_return_gear" (get next-cs "prev_gear" "low")) "low"))))
+                                (if (or (= rg "full") (not (list/contains? (list "off" "low" "normal") rg))) "low" rg))))
+                   (_cockpit-restore-boost-gear! next-cs (str "balance at target, mining -> " (str/upper ret-g)) opts)))))))))))
 
 (defn _cockpit-handle-key! (cs ev opts)
   (let ((et (if (map? ev) (get ev "type" "timeout") "timeout"))
@@ -119,51 +119,54 @@
                (= k "q") (= k "Q") (= k "escape"))
            (assoc cs "running" false))
           ((or (= k "+") (= k "="))
-           (let ((ng (ces/step-gear (get cfg "gear" "idle") 1))
+           (let ((ng (ces/step-gear (get cfg "gear" "low") 1))
                  (ncfg (_cockpit-save-gear! cfg ng opts))
                  (next-cs (assoc cs "cfg" ncfg
-                             "prev_gear" (if (and (not (= ng "off")) (not (= ng "boost"))) ng (get cs "prev_gear"))
-                             "st" (assoc st "action" (str "gear -> " (str/upper ng))))))
-             (if (= ng "boost")
+                             "prev_gear" (if (and (not (= ng "off")) (not (= ng "full"))) ng (get cs "prev_gear"))
+                             "st" (assoc st "action" (str "mining -> " (str/upper ng))))))
+             (if (= ng "full")
                (let ((boost-cs (assoc next-cs "boost_active" true)))
-                 (if (not (pilot/running? opts)) (_cockpit-start-miner! boost-cs "boost" opts) boost-cs))
+                 (if (not (daemon/running? opts)) (_cockpit-start-miner! boost-cs "full" opts) boost-cs))
                (_cockpit-stop-miner! (assoc next-cs "boost_active" false)))))
           ((or (= k "-") (= k "_"))
-           (let ((ng (ces/step-gear (get cfg "gear" "idle") -1))
+           (let ((ng (ces/step-gear (get cfg "gear" "low") -1))
                  (ncfg (_cockpit-save-gear! cfg ng opts)))
              (_cockpit-stop-miner!
                (assoc cs "cfg" ncfg "boost_active" false
-                      "st" (assoc st "action" (str "gear -> " (str/upper ng)))))))
-          ((or (= k "b") (= k "B"))
-           (let ((prior-g (let ((cg (str/lower (ces-str (get cfg "gear" "idle") "idle"))))
-                            (if (= cg "boost")
+                      "st" (assoc st "action" (str "mining -> " (str/upper ng)))))))
+          ((or (= k "m") (= k "M"))
+           (let ((prior-g (let ((cg (str/lower (ces-str (get cfg "gear" "low") "low"))))
+                            (if (= cg "full")
                               (let ((br (str/lower (ces-str (get cfg "boost_return_gear" "") ""))))
-                                (if (and (> (str/len br) 0) (ces/valid-gear? br) (not (= br "boost")))
+                                (if (and (> (str/len br) 0) (ces/valid-gear? br) (not (= br "full")))
                                   br
-                                  (get cs "prev_gear" "idle")))
+                                  (get cs "prev_gear" "low")))
                               cg)))
-                 (ncfg (ces-update-json! "config.json" cfg
-                         (fn (c) (assoc c "gear" "boost" "boost_return_gear" prior-g)) opts))
-                 (next-prev (if (= prior-g "off") (get cs "prev_gear" "idle") prior-g))
+                 ; With no daemon, this level is only for this panel. If the panel stops
+                 ; suddenly, the saved level is still correct.
+                 (up (daemon/running? opts))
+                 (to-full (fn (c) (assoc c "gear" "full" "boost_return_gear" prior-g)))
+                 (ncfg (if up (ces-update-json! "config.json" cfg to-full opts) (to-full cfg)))
+                 (next-prev (if (= prior-g "off") (get cs "prev_gear" "low") prior-g))
                  (next-cs (assoc cs "cfg" ncfg "prev_gear" next-prev "boost_active" true
-                             "st" (assoc st "action" "boosting home to 100% watermark..."))))
-             (if (pilot/running? opts)
+                             "st" (assoc st "action" "mining to the target balance..."))))
+             (if up
                (do (ces/write-control (map "cmd" "boost_once") opts) next-cs)
-               (_cockpit-start-miner! next-cs "boost" opts))))
+               (_cockpit-start-miner! next-cs "full" opts))))
           ((or (= k "p") (= k "P"))
-           (let ((cur (get cfg "gear" "idle"))
+           (let ((cur (get cfg "gear" "low"))
                  (ng (if (= cur "off") (get cs "prev_gear") "off"))
                  (prev-g (if (not (= cur "off")) cur (get cs "prev_gear")))
                  (ncfg (_cockpit-save-gear! cfg ng opts))
                  (next-cs (assoc cs "cfg" ncfg "prev_gear" prev-g
-                             "st" (assoc st "action" (if (= ng "off") "paused (OFF)" (str "resumed (" (str/upper ng) ")"))))))
+                             "st" (assoc st "action" (if (= ng "off") "mining paused" (str "mining -> " (str/upper ng)))))))
              (cond
                ((= ng "off") (_cockpit-stop-miner! (assoc next-cs "boost_active" false)))
-               ((= ng "boost")
+               ((= ng "full")
                 (let ((boost-cs (assoc next-cs "boost_active" true)))
-                  (if (pilot/running? opts)
+                  (if (daemon/running? opts)
                     (do (ces/write-control (map "cmd" "boost_once") opts) boost-cs)
-                    (_cockpit-start-miner! boost-cs "boost" opts))))
+                    (_cockpit-start-miner! boost-cs "full" opts))))
                (else next-cs))))
           ((or (= k "r") (= k "R"))
            (let ((sz (tty/size))
@@ -172,16 +175,12 @@
              (try
                (let ((synced (ces/refresh-servers! (assoc opts "refresh_rates" true))))
                  (assoc cs "surf" sync-surf
-                        "st" (assoc (get synced "status") "pilot_running" (pilot/running? opts) "action" "servers refreshed")))
+                        "st" (assoc (get synced "status") "daemon_running" (daemon/any-running? opts) "action" "servers refreshed")))
                (catch e
                  (assoc cs "surf" sync-surf "st" (assoc st "action" (str "refresh error: " (cli-safe-text e))))))))
           (else cs))))))
 
-(defn cmd-cockpit (a opts)
-  (when (> (len a) 0)
-    (if (and (= (len a) 1) (cli-help-flag? (nth a 0)))
-      (do (println "usage: shimu -x ces [cockpit]") (return 0))
-      (do (eprintln (str "shimu -x ces cockpit: unknown argument '" (nth a 0) "'")) (return 2))))
+(defn cmd-cockpit (opts)
   (let ((st (cli-fresh-status opts))
         (dumb (= (env/get "TERM" "") "dumb"))
         (is-tty (and (not dumb) (tty/isatty? "stdin") (tty/isatty? "stdout"))))
@@ -190,7 +189,7 @@
         (println (hud/render-cockpit st (get (tty/size) "cols" 80) 24))
         0)
       (let ((cfg (ces/load-config opts))
-            (prev-gear (let ((g (get cfg "gear" "idle"))) (if (= g "off") "idle" g)))
+            (prev-gear (let ((g (get cfg "gear" "low"))) (if (= g "off") "low" g)))
             (cs (map "st" st "cfg" cfg
                      "surf" (hud/surface (map "stream" "stdout" "is_tty" true "min_interval_ms" 80))
                      "prev_gear" prev-gear "boost_active" false
@@ -201,17 +200,17 @@
             (try
               (while (get cs "running")
                 (set! cs (_cockpit-poll-miner! cs opts))
-                (when (and (nil? (get cs "mine_proc")) (= (% (get cs "tick") 10) 0) (pilot/running? opts))
+                (when (and (nil? (get cs "mine_proc")) (= (% (get cs "tick") 10) 0) (daemon/running? opts))
                   (let ((pst (ces/load-status opts)))
                     (when (and (map? pst) (or (has? pst "servers_total") (has? pst "mesh_total")))
-                      (let ((pgear (get pst "gear" (get (get cs "cfg") "gear" "idle"))))
-                        (set! cs (assoc cs "st" (assoc pst "pilot_running" true)
+                      (let ((pgear (get pst "gear" (get (get cs "cfg") "gear" "low"))))
+                        (set! cs (assoc cs "st" (assoc pst "daemon_running" true)
                                            "cfg" (assoc (get cs "cfg") "gear" pgear)))))))
                 (let ((sz (tty/size))
                       (proc (get cs "mine_proc"))
                       (cur-st (get cs "st"))
                       (disp (assoc cur-st
-                                   "gear" (get (get cs "cfg") "gear" "idle")
+                                   "gear" (get (get cs "cfg") "gear" "low")
                                    "mining" (or (not (nil? proc)) (get cur-st "mining" false))
                                    "threads" (if (not (nil? proc)) (get cs "mine_threads") (get cur-st "threads" 1))
                                    "mine_elapsed_s" (if (nil? proc) (get cur-st "mine_elapsed_s" 0) (/ (- (sys/mono-ms) (get cs "mine_t0")) 1000))
@@ -224,11 +223,11 @@
                   (set! cs (_cockpit-handle-key! cs ev opts))))
               (catch e
                 (set! cs (_cockpit-stop-miner! cs))
-                (when (and (get cs "boost_active" false) (not (pilot/running? opts)))
-                  (_cockpit-restore-boost-gear! cs "boost stopped" opts))
+                (when (and (get cs "boost_active" false) (not (daemon/running? opts)))
+                  (_cockpit-restore-boost-gear! cs "mining stopped" opts))
                 (error e)))
             (set! cs (_cockpit-stop-miner! cs))
-            (when (and (get cs "boost_active" false) (not (pilot/running? opts)))
-              (_cockpit-restore-boost-gear! cs "boost stopped" opts))))
+            (when (and (get cs "boost_active" false) (not (daemon/running? opts)))
+              (_cockpit-restore-boost-gear! cs "mining stopped" opts))))
         (println "")
         0))))

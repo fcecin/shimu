@@ -145,5 +145,14 @@
       (when (str? rdir) (try (bgproc/stop-all! (map "run_dir" rdir)) (catch _ nil)))
       (try (fs/rm tmp) (catch _ nil)))))
 
+; A reused PID can belong to a system program, and `stop` must not signal that program.
+; `import` does not export private names, so this test loads the file.
+(load (path/join (sys/script-dir) "proc.shimu"))
+(check "cmdline guard accepts shimu programs and rejects system daemons"
+       (= (list (_proc-cmdline-is-shimu? "/usr/bin/shimu base/lib/ces/daemon.shimu run")
+                (_proc-cmdline-is-shimu? "/usr/bin/dbus-daemon --system")
+                (_proc-cmdline-is-shimu? "avahi-daemon: running"))
+          (list true false false)))
+
 (println (str "base/lib/proc test_proc.shimu: PASSED=" PASS " FAILED=" FAIL " (runtime=" (sys/runtime) ")"))
 (if (> FAIL 0) (sys/exit 1) (sys/exit 0))

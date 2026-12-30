@@ -5262,10 +5262,14 @@
         S.local.bookmarks = Array.isArray(res.local_state.bookmarks) ? res.local_state.bookmarks : [];
         S.local.media = Array.isArray(res.local_state.media) ? res.local_state.media : [];
         var loadedPrefs = (res.local_state.prefs && typeof res.local_state.prefs === "object") ? res.local_state.prefs : {};
+        // An older version saved a limit of 10M that the reader did not select. That value counts only after a click in Settings.
+        var savedAutoPay = (typeof loadedPrefs.auto_pay_max === "number") ? Math.max(0, Math.floor(loadedPrefs.auto_pay_max)) : 0;
+        if (savedAutoPay === 10000000 && loadedPrefs.auto_pay_selected !== true) savedAutoPay = 0;
         S.local.prefs = {
           theme: loadedPrefs.theme || "light",
           listed: loadedPrefs.listed !== false,
-          auto_pay_max: (typeof loadedPrefs.auto_pay_max === "number") ? Math.max(0, Math.floor(loadedPrefs.auto_pay_max)) : 10000000
+          auto_pay_max: savedAutoPay,
+          auto_pay_selected: loadedPrefs.auto_pay_selected === true
         };
       } else if (!S.localStateLoaded) {
         toast("Local state file could not be read; local draft saving paused to protect your data.", "error");
@@ -6806,6 +6810,7 @@
       var val = Math.max(0, Number(b.getAttribute("data-autopay")) || 0);
       S.local.prefs = S.local.prefs || {};
       S.local.prefs.auto_pay_max = val;
+      S.local.prefs.auto_pay_selected = true;
       var all = $("autopay-pills").querySelectorAll("button.autopay-pill");
       for (var i = 0; i < all.length; i++) all[i].classList.toggle("selected", all[i] === b);
       saveStateNow();

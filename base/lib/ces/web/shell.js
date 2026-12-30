@@ -34,7 +34,7 @@
   var homeEl = document.getElementById("sh-home");
   var serversEl = document.getElementById("sh-servers");
   var budgetEl = document.getElementById("sh-budget");
-  var pilotEl = document.getElementById("sh-pilot");
+  var daemonEl = document.getElementById("sh-daemon");
   var gearsEl = document.getElementById("sh-gears");
   var openBar = document.getElementById("open-bar");
   var openUrlEl = document.getElementById("open-url");
@@ -139,7 +139,7 @@
     return Math.max(25, Math.min(100, 25 + decade * 25));
   }
 
-  /* ---- Game-Netcode Real-Time Fuel Meter (60fps Prediction + Reconciliation) ---- */
+  /* ---- Game-Netcode Real-Time Credit Meter (60fps Prediction + Reconciliation) ---- */
   var fuelState = {
     inited: false,
     hasBal: false,
@@ -362,36 +362,36 @@
       if (budgetSepEl) budgetSepEl.classList.add("sh-hidden");
     }
 
-    var pmode = String(t.pilot_mode || "OFF").toUpperCase();
+    var pmode = String(t.daemon_mode || "OFF").toUpperCase();
     var gear = String(t.gear || "off").toLowerCase();
-    var pilotSep = pilotEl.previousElementSibling;
+    var daemonSep = daemonEl.previousElementSibling;
     if (t.bootstrap_mining) {
       var bthr = Number(t.threads) || 1;
-      pilotEl.textContent = "Fueling 0 cr (" + bthr + "T)";
-      pilotEl.title = "Bootstrapping initial fuel for 0-credit wallet (click Off to stop)";
-      pilotEl.classList.remove("sh-hidden");
-      if (pilotSep && pilotSep.classList.contains("sh-sep")) pilotSep.classList.remove("sh-hidden");
+      daemonEl.textContent = "Mining first credits (" + bthr + "T)";
+      daemonEl.title = "You have no credits yet, so this computer mines the first ones. Click OFF to stop.";
+      daemonEl.classList.remove("sh-hidden");
+      if (daemonSep && daemonSep.classList.contains("sh-sep")) daemonSep.classList.remove("sh-hidden");
     } else if (t.mining) {
       var thr = Number(t.threads) || 1;
-      pilotEl.textContent = "Mining (" + thr + "T)";
-      pilotEl.title = "Proof-of-work miner active (" + thr + " threads, mode: " + pmode + ")";
-      pilotEl.classList.remove("sh-hidden");
-      if (pilotSep && pilotSep.classList.contains("sh-sep")) pilotSep.classList.remove("sh-hidden");
+      daemonEl.textContent = "Mining (" + thr + "T)";
+      daemonEl.title = "Mining credits with " + thr + (thr === 1 ? " thread" : " threads");
+      daemonEl.classList.remove("sh-hidden");
+      if (daemonSep && daemonSep.classList.contains("sh-sep")) daemonSep.classList.remove("sh-hidden");
     } else if (pmode === "OFF" && gear !== "off") {
-      pilotEl.textContent = "Miner stopped";
-      pilotEl.title = "Background pilot daemon is stopped";
-      pilotEl.classList.remove("sh-hidden");
-      if (pilotSep && pilotSep.classList.contains("sh-sep")) pilotSep.classList.remove("sh-hidden");
+      daemonEl.textContent = "Miner stopped";
+      daemonEl.title = "The background miner does not run";
+      daemonEl.classList.remove("sh-hidden");
+      if (daemonSep && daemonSep.classList.contains("sh-sep")) daemonSep.classList.remove("sh-hidden");
     } else {
-      pilotEl.classList.add("sh-hidden");
-      if (pilotSep && pilotSep.classList.contains("sh-sep")) pilotSep.classList.add("sh-hidden");
+      daemonEl.classList.add("sh-hidden");
+      if (daemonSep && daemonSep.classList.contains("sh-sep")) daemonSep.classList.add("sh-hidden");
     }
 
     var btns = gearsEl.querySelectorAll("button.sh-gear");
     for (var i = 0; i < btns.length; i++) {
       var b = btns[i];
       var g = b.getAttribute("data-gear");
-      b.className = "sh-gear" + (g === gear ? (g === "boost" ? " active-boost" : " active") : "");
+      b.className = "sh-gear" + (g === gear ? (g === "full" ? " active-full" : " active") : "");
     }
     if (Array.isArray(t.trusted_gateways)) {
       var nextGw = [];
@@ -415,7 +415,7 @@
     return false;
   }
 
-  /* ---- Shell Gear Buttons (Untamperable ch:"ui") ---- */
+  /* ---- Mining Level Buttons (Untamperable ch:"ui") ---- */
   gearsEl.addEventListener("click", function (ev) {
     var btn = ev.target && ev.target.closest ? ev.target.closest("button.sh-gear") : null;
     if (!btn) return;

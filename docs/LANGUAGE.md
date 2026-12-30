@@ -337,13 +337,14 @@ Every builtin belongs to a named capability (`core` plus host/system capabilitie
 
 ## 11. Common Gotchas for Newcomers
 
-1. **`0`, `""`, and `()` are truthy.** Only `false` and `nil` are falsy. Check emptiness with `(= (len xs) 0)` or `(str/blank? s)`.
+1. **`0`, `""`, and `()` are truthy.** Only `false` and `nil` are falsy. Check emptiness with `(empty? xs)` or `(str/blank? s)`.
 2. **Integers only in core arithmetic.** `(/ 7 2)` is `3` (truncating toward zero). `json/parse` decodes non-integer JSON numbers (like `3.14`) as strings so precision is never silently lost. Use `(math/eval "3.14 * 2")` (requires `math-float` cap) or fixed-point integers in pure core.
 3. **No `{...}` or `[...]` syntax.** Use `(map "a" 1)` for maps and `(list 1 2)` / `'(1 2)` for lists.
 4. **Deep equality uses `=`.** `(= '(1 (map "a" 2)) (list 1 (map "a" 2)))` is `true` - works across numbers, strings, lists, and maps.
 5. **No silent shell interpolation.** `(proc/run (list "echo" "$HOME" "*"))` passes literal argv directly to the child process with zero shell expansion.
 6. **Pure-sh speed vs C speed.** On `--pure-sh`, tight loops doing thousands of iterations (especially repeated `push` copying immutable lists) are much slower than on the native C runtime (~100x–900x faster). Prefer built-in C/sh primitives (`list/map`, `str/join`, `peg/parse`, `datalog/query`, `cc/exec`) over character-by-character Lisp loops when portability on `--pure-sh` matters.
 7. **Script arguments:** `(sys/args)` returns the arguments passed *after* the script filename (index `0` is the first user argument, not the script path).
+8. **Regular expressions are POSIX ERE.** Write `[0-9]`, `[[:space:]]` and `[[:alnum:]_]`. POSIX does not define `\d`, `\s` and `\w`, and their result is different on each platform.
 
 ---
 

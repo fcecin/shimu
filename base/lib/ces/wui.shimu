@@ -20,21 +20,21 @@
       ((fs/file? "base/lib/ces/ces.shimu") (try (fs/realpath "base/lib/ces") (catch _ "base/lib/ces")))
       (else (path/join (try (sys/home) (catch _ ".")) "base" "lib" "ces")))))
 
-(def PILOT_LIB_ONLY true)
+(def DAEMON_LIB_ONLY true)
 (when (not (try (fn? ces/sync-mesh!) (catch _ false)))
   (load (path/join _CES_WUI_DIR "ces.shimu")))
-(when (not (try (fn? pilot/running?) (catch _ false)))
-  (load (path/join _CES_WUI_DIR "pilot.shimu")))
+(when (not (try (fn? daemon/running?) (catch _ false)))
+  (load (path/join _CES_WUI_DIR "daemon.shimu")))
 (import (path/join (path/dirname _CES_WUI_DIR) "wui" "wui.shimu") "wui")
 
-(defn _wui-pilot-active? (pilot-ref)
-  (and (map? pilot-ref)
-       (fn? (get pilot-ref "get" nil))
-       (ces-wui/handle-alive? ((get pilot-ref "get")))))
+(defn _wui-daemon-active? (daemon-ref)
+  (and (map? daemon-ref)
+       (fn? (get daemon-ref "get" nil))
+       (ces-wui/handle-alive? ((get daemon-ref "get")))))
 
-(defn _wui-ces-snapshot (opts & pilot-ref-opt)
-  (let ((pref (if (> (len pilot-ref-opt) 0) (nth pilot-ref-opt 0) nil))
-        (sess-on? (_wui-pilot-active? pref))
+(defn _wui-ces-snapshot (opts & daemon-ref-opt)
+  (let ((pref (if (> (len daemon-ref-opt) 0) (nth daemon-ref-opt 0) nil))
+        (sess-on? (_wui-daemon-active? pref))
         (cfg (ces/load-config opts))
         (wallet (ces/ensure-wallet opts))
         (mesh (ces/load-mesh opts))
@@ -42,20 +42,20 @@
         (pins (ces/load-pins opts))
         (commons (ces/commons-status opts))
         (tel (ces-wui/telemetry-snapshot (assoc opts "_wallet_obj" wallet) nil sess-on?))
-        (base-st (ces/build-status cfg wallet mesh colonies pins (map "pilot_running" (get tel "pilot_running" false))))
+        (base-st (ces/build-status cfg wallet mesh colonies pins (map "daemon_running" (get tel "daemon_running" false))))
         (st (assoc base-st
                    "fuel_pct" (get tel "fuel_pct" 0)
                    "home_balance" (get tel "balance_raw" (get base-st "home_balance" 0))
                    "mining" (get tel "mining" false)
                    "threads" (get tel "threads" 1)
-                   "gear" (str/lower (ces-str (get tel "gear" "idle") "idle"))
+                   "gear" (str/lower (ces-str (get tel "gear" "low") "low"))
                    "servers_healthy" (get tel "servers_healthy" 0)
                    "servers_total" (get tel "servers_total" 0)
                    "mesh_healthy" (get tel "servers_healthy" 0)
                    "mesh_total" (get tel "servers_total" 0)
                    "commons_pct" (get tel "commons_pct" 0)
-                   "pilot_running" (get tel "pilot_running" false)
-                   "pilot_mode" (get tel "pilot_mode" "OFF"))))
+                   "daemon_running" (get tel "daemon_running" false)
+                   "daemon_mode" (get tel "daemon_mode" "OFF"))))
     (map "cfg" cfg "wallet" wallet "mesh" mesh "colonies" colonies
          "pins" pins "commons" commons "status" st)))
 
@@ -161,11 +161,11 @@
         (mt (get st "servers_total" 0))
         (cpct (get st "commons_pct" 0))
         (warns (ces-list (get st "warnings" (list))))
-        (gear (str/upper (get st "gear" "idle")))
+        (gear (str/upper (get st "gear" "low")))
         (mining (= (get st "mining" false) true))
         (threads (max 1 (ces-to-int (get st "threads" 1) 1)))
-        (pilot-on (get st "pilot_running" false))
-        (pilot-mode (str/upper (ces-str (get st "pilot_mode" (if pilot-on "PILOT" "OFF")) "OFF")))
+        (daemon-on (get st "daemon_running" false))
+        (daemon-mode (str/upper (ces-str (get st "daemon_mode" (if daemon-on "DAEMON" "OFF")) "OFF")))
         (find-res (get m "find_res" nil)))
     (wui/stack (map "gap" 12)
       (wui/card (map "title" "SHIMU // CES"
@@ -183,14 +183,14 @@
               (wui/stat (map "label" "SERVERS" "value" (str mh "/" mt) "tone" (if (and (> mt 0) (= mh mt)) "ok" "warn")))
               (wui/stat (map "label" "SERVICES" "value" (to-str (get st "services_live" 0)) "tone" "ok"))
               (wui/stat (map "label" "COMMONS" "value" (str cpct "%") "tone" (if (> cpct 0) "ok" "muted")))
-              (wui/stat (map "label" "PILOT" "value" pilot-mode "tone" (if (= pilot-mode "OFF") "muted" "ok")))
+              (wui/stat (map "label" "DAEMON" "value" daemon-mode "tone" (if (= daemon-mode "OFF") "muted" "ok")))
               (when mining
                 (wui/badge (map "tone" "warn") (str "MINING (" threads "T)"))))
             (wui/row (map "gap" 6 "wrap" true)
               (wui/button (map "on" "gear:off"    "kind" (if (= gear "OFF") "primary" "default")) "OFF")
-              (wui/button (map "on" "gear:idle"   "kind" (if (= gear "IDLE") "primary" "default")) "IDLE")
-              (wui/button (map "on" "gear:cruise" "kind" (if (= gear "CRUISE") "primary" "default")) "CRUISE")
-              (wui/button (map "on" "gear:boost"  "kind" (if (= gear "BOOST") "primary" "default")) "BOOST")
+              (wui/button (map "on" "gear:low"    "kind" (if (= gear "LOW") "primary" "default")) "LOW")
+              (wui/button (map "on" "gear:normal" "kind" (if (= gear "NORMAL") "primary" "default")) "NORMAL")
+              (wui/button (map "on" "gear:full"   "kind" (if (= gear "FULL") "primary" "default")) "FULL")
               (wui/button (map "on" "sync") "Refresh Servers")))))
       (when (> (len warns) 0)
         (wui/alert (map "tone" "warn") (str/join warns " · ")))
@@ -220,7 +220,7 @@
               (wui/button (map "on" "commons:1" "kind" (if (= cpct 1) "primary" "default")) "1%")
               (wui/button (map "on" "commons:3" "kind" (if (= cpct 3) "primary" "default")) "3%")
               (wui/button (map "on" "commons:5" "kind" (if (= cpct 5) "primary" "default")) "5%"))
-            (wui/table (map "cols" (list "Server" "Tithe Budget" "Spent Today" "Daily Cap Left")
+            (wui/table (map "cols" (list "Server" "To Donate" "Spent Today" "Daily Cap Left")
                             "rows" (_wui-commons-rows snap)))))
         (wui/tab (map "id" "services" "label" "Services & Spawn")
           (wui/stack (map "gap" 10)
@@ -232,18 +232,18 @@
               (wui/submit (map "kind" "primary") "Spawn Lua Program (0.15 credits / 15M raw)"))
             (when (> (str/len (get m "spawn_out" "")) 0)
               (wui/code (map "lang" "json") (get m "spawn_out")))))
-        (wui/tab (map "id" "drop" "label" "Drop & Fetch")
+        (wui/tab (map "id" "share" "label" "Share & Get")
           (wui/stack (map "gap" 10)
-            (wui/form (map "on" "do_drop")
-              (wui/field (map "name" "text" "label" "Encrypt & Drop Text" "kind" "textarea" "rows" 5 "value" (get m "drop_text" "")))
+            (wui/form (map "on" "do_share")
+              (wui/field (map "name" "text" "label" "Encrypt & Share Text" "kind" "textarea" "rows" 5 "value" (get m "share_text" "")))
               (wui/submit (map "kind" "primary") "Encrypt & Upload"))
-            (when (> (str/len (get m "drop_link" "")) 0)
-              (wui/code (map "lang" "text") (get m "drop_link")))
-            (wui/form (map "on" "do_fetch")
-              (wui/field (map "name" "link" "label" "Fetch ces:d1:..., /c/..., or @user@host/path" "value" (get m "fetch_link" "")))
-              (wui/submit (map "kind" "default") "Fetch & Verify"))
-            (when (> (str/len (get m "fetch_out" "")) 0)
-              (wui/code (map "lang" "text") (get m "fetch_out")))))
+            (when (> (str/len (get m "share_link" "")) 0)
+              (wui/code (map "lang" "text") (get m "share_link")))
+            (wui/form (map "on" "do_get")
+              (wui/field (map "name" "link" "label" "Get ces:d1:..., /c/..., or @user@host/path" "value" (get m "get_link" "")))
+              (wui/submit (map "kind" "default") "Get & Verify"))
+            (when (> (str/len (get m "get_out" "")) 0)
+              (wui/code (map "lang" "text") (get m "get_out")))))
         (wui/tab (map "id" "think" "label" "AI (Think)")
           (wui/stack (map "gap" 10)
             (wui/form (map "on" "do_ask")
@@ -262,11 +262,11 @@
   (let ((v (get ev "value" nil)))
     (if (map? v) v (get ev "values" (map)))))
 
-(defn _wui-run-action (opts pilot-ref m err-label err-field thunk)
+(defn _wui-run-action (opts daemon-ref m err-label err-field thunk)
   (try
     (let ((res (thunk))
           (patch (get res "patch" (map)))
-          (nm (assoc m "snap" (_wui-ces-snapshot opts pilot-ref))))
+          (nm (assoc m "snap" (_wui-ces-snapshot opts daemon-ref))))
       (for (k (keys patch)) (set! nm (assoc nm k (get patch k))))
       (_wui-toast-safe! (get res "toast" "Done") "ok")
       (_wui-log-add nm (get res "log" "Done")))
@@ -276,7 +276,7 @@
         (_wui-toast-safe! es "error")
         (_wui-log-add nm (str err-label ": " e))))))
 
-(defn _wui-cockpit-update (opts pilot-ref ev m)
+(defn _wui-cockpit-update (opts daemon-ref ev m)
   (let ((on (get ev "on" "")))
     (cond
       ((= on "tab")
@@ -285,40 +285,40 @@
          (assoc m "tab" tid)))
       ((str/starts-with? on "gear:")
        (let ((g (str/lower (str/slice on 5 (str/len on))))
-             (cur-h (if (and (map? pilot-ref) (fn? (get pilot-ref "get" nil)))
-                      ((get pilot-ref "get"))
+             (cur-h (if (and (map? daemon-ref) (fn? (get daemon-ref "get" nil)))
+                      ((get daemon-ref "get"))
                       nil))
              (gr (ces-wui/set-gear! g cur-h opts)))
          (if (not (get gr "ok" false))
-           (_wui-log-add m (str "Ignored invalid gear: " g))
+           (_wui-log-add m (str "Unknown mining level: " g))
            (do
-             (when (and (map? pilot-ref) (fn? (get pilot-ref "set" nil)))
-               ((get pilot-ref "set") (get gr "pilot_handle")))
-             (let ((msg (str "Gear -> " (get gr "gear"))))
+             (when (and (map? daemon-ref) (fn? (get daemon-ref "set" nil)))
+               ((get daemon-ref "set") (get gr "daemon_handle")))
+             (let ((msg (str "Mining -> " (get gr "gear"))))
                (_wui-toast-safe! msg "ok")
-               (_wui-log-add (assoc m "snap" (_wui-ces-snapshot opts pilot-ref)) msg))))))
+               (_wui-log-add (assoc m "snap" (_wui-ces-snapshot opts daemon-ref)) msg))))))
       ((str/starts-with? on "commons:")
        (let ((pct (ces-to-int (str/slice on 8 (str/len on)) -1)))
-         (_wui-run-action opts pilot-ref m "Commons error" ""
+         (_wui-run-action opts daemon-ref m "Commons error" ""
            (fn ()
-             (ces/commons-set! pct opts)
-             (map "toast" (str "Commons tithe -> " pct "%")
-                  "log" (str "Commons tithe set to " pct "%"))))))
+             (ces/commons-donate! pct opts)
+             (map "toast" (str "Commons donation -> " pct "%")
+                  "log" (str "Commons donation set to " pct "%"))))))
       ((= on "sync")
-       (_wui-run-action opts pilot-ref m "Refresh error" ""
+       (_wui-run-action opts daemon-ref m "Refresh error" ""
          (fn ()
            (ces/refresh-servers! opts)
            (map "toast" "Servers refreshed" "log" "Refreshed configured servers"))))
       ((= on "server_add")
        (let ((ep (str/trim (ces-str (get (_wui-form-vals ev) "endpoint" "")))))
-         (_wui-run-action opts pilot-ref m "Add server error" ""
+         (_wui-run-action opts daemon-ref m "Add server error" ""
            (fn ()
              (ces/server-add! ep opts)
              (map "toast" (str "Added " ep)
                   "log" (str "Added server " ep)
                   "patch" (map "add_ep" ""))))))
       ((= on "do_find")
-       (_wui-run-action opts pilot-ref m "Find error" ""
+       (_wui-run-action opts daemon-ref m "Find error" ""
          (fn ()
            (let ((r (ces/find-servers opts)))
              (map "toast" (str "Found " (len (get r "candidates" (list))) " candidate(s)")
@@ -328,32 +328,32 @@
        (let ((vals (_wui-form-vals ev))
              (nm (get vals "name" ""))
              (src (get vals "src" "")))
-         (_wui-run-action opts pilot-ref m "Spawn error" "spawn_out"
+         (_wui-run-action opts daemon-ref m "Spawn error" "spawn_out"
            (fn ()
              (let ((r (ces/spawn-lua nm src (assoc opts "deposit_raw" 15000000))))
                (map "toast" (str "Spawned " (get r "pid_ref" (str "pid#" (get r "pid"))))
                     "log" (str "Spawned " nm " -> " (get r "pid_ref" (str "pid#" (get r "pid"))))
                     "patch" (map "spawn_name" nm "spawn_src" src "spawn_out" (json/encode r true))))))))
-      ((= on "do_drop")
+      ((= on "do_share")
        (let ((txt (get (_wui-form-vals ev) "text" "")))
-         (_wui-run-action opts pilot-ref m "Drop error" ""
+         (_wui-run-action opts daemon-ref m "Share error" ""
            (fn ()
              (let ((raw (str/to-bytes txt))
-                   (r (ces/drop raw opts)))
-               (map "toast" "Dropped encrypted blob"
-                    "log" (str "Dropped " (hud/format-bytes (len raw)) " -> " (len (get r "endpoints" (list))) " server(s)")
-                    "patch" (map "drop_text" txt "drop_link" (get r "link" ""))))))))
-      ((= on "do_fetch")
+                   (r (ces/share raw opts)))
+               (map "toast" "Shared (encrypted)"
+                    "log" (str "Shared " (hud/format-bytes (len raw)) " -> " (len (get r "endpoints" (list))) " server(s)")
+                    "patch" (map "share_text" txt "share_link" (get r "link" ""))))))))
+      ((= on "do_get")
        (let ((lnk (get (_wui-form-vals ev) "link" "")))
-         (_wui-run-action opts pilot-ref m "Fetch error" "fetch_out"
+         (_wui-run-action opts daemon-ref m "Get error" "get_out"
            (fn ()
-             (let ((r (ces/fetch lnk (assoc opts "max_bytes" 262656))))
-               (map "toast" "Fetched & verified"
-                    "log" (str "Fetched " (hud/format-bytes (len (get r "bytes" (list)))) " from " (get r "endpoint" ""))
-                    "patch" (map "fetch_link" lnk "fetch_out" (_wui-cap-out (get r "text" "")))))))))
+             (let ((r (ces/get lnk (assoc opts "max_bytes" 262656))))
+               (map "toast" "Got it (verified)"
+                    "log" (str "Got " (hud/format-bytes (len (get r "bytes" (list)))) " from " (get r "endpoint" ""))
+                    "patch" (map "get_link" lnk "get_out" (_wui-cap-out (get r "text" "")))))))))
       ((= on "do_ask")
        (let ((p (get (_wui-form-vals ev) "prompt" "")))
-         (_wui-run-action opts pilot-ref m "Think error" "ask_out"
+         (_wui-run-action opts daemon-ref m "Think error" "ask_out"
            (fn ()
              (let ((r (ces/think p opts)))
                (map "toast" (str "Reply from " (get r "model" "ces"))
@@ -383,13 +383,13 @@
           (get st "servers_healthy" 0)
           (get st "servers_total" 0)
           (get st "commons_pct" 0)
-          (get st "pilot_mode" "OFF")
+          (get st "daemon_mode" "OFF")
           (get st "services_live" 0)
           (ces-list (get st "warnings" (list)))
           prows)))
 
-(defn _wui-cockpit-spec (opts & pilot-ref-opt)
-  (let ((pref (if (> (len pilot-ref-opt) 0) (nth pilot-ref-opt 0) nil)))
+(defn _wui-cockpit-spec (opts & daemon-ref-opt)
+  (let ((pref (if (> (len daemon-ref-opt) 0) (nth daemon-ref-opt 0) nil)))
     (map
       "title" "SHIMU // CES"
       "theme" "dark"
@@ -398,7 +398,7 @@
                (map "snap" (_wui-ces-snapshot opts pref)
                     "tab" "servers"
                     "add_ep" "" "find_res" nil
-                    "drop_text" "" "drop_link" "" "fetch_link" "" "fetch_out" ""
+                    "share_text" "" "share_link" "" "get_link" "" "get_out" ""
                     "spawn_name" "echo_bot"
                     "spawn_src" "local n=0\nfunction on_l2call(m,i)\n  n=n+1\n  return \"ECHO#\"..n..\":\"..m\nend\nces.run()\n"
                     "spawn_out" "" "ask_prompt" "" "ask_out" ""
@@ -416,7 +416,7 @@
     ((list/contains? argv "--check")
      (let ((td (fs/mktemp "shimu_ces_wui_chk_" true)))
        (try
-         (let ((o (map "state_dir" td "no_pilot" true)))
+         (let ((o (map "state_dir" td "no_daemon" true)))
            (ces/server-add! "s1.example:53830" (assoc o "home" true))
            (ces/server-add! "s2.example:55000" o)
            (ces-merge-cache!
@@ -437,18 +437,18 @@
                (error "wui multiline fields missing kind=textarea rows=5"))
              (when (or (str/contains? tree-json "RUNWAY") (str/contains? tree-json "Colonize Core") (str/contains? tree-json "netgraph"))
                (error "wui still contains legacy RUNWAY/Colonize/netgraph UI"))
-             ((get drv "dispatch") (map "on" "gear:cruise" "value" nil))
-             (when (not (= (get (ces/load-config o) "gear") "cruise"))
-               (error "wui gear:cruise failed to persist config"))
+             ((get drv "dispatch") (map "on" "gear:normal" "value" nil))
+             (when (not (= (get (ces/load-config o) "gear") "normal"))
+               (error "wui gear:normal failed to persist config"))
              ((get drv "dispatch") (map "on" "commons:1" "value" nil))
              (when (not (= (get (ces/load-config o) "commons_pct") 1))
                (error "wui commons:1 failed to persist commons_pct"))
-             ((get drv "dispatch") (map "on" "gear:boost" "value" nil))
+             ((get drv "dispatch") (map "on" "gear:full" "value" nil))
              (let ((ctrl (ces/read-control o)))
-               (when (or (not (= (get (ces/load-config o) "gear") "boost"))
+               (when (or (not (= (get (ces/load-config o) "gear") "full"))
                          (not (= (get ctrl "cmd" "") "boost_once")))
-                 (error "wui gear:boost failed to persist gear and write boost_once")))
-             (ces/save-status (map "fuel_pct" 82 "mining" false "threads" 2 "pilot_running" true
+                 (error "wui gear:full failed to persist gear and write boost_once")))
+             (ces/save-status (map "fuel_pct" 82 "mining" false "threads" 2 "daemon_running" true
                                    "home_balance" 328000000 "servers_healthy" 2 "servers_total" 2
                                    "updated_s" (+ (sys/time) 2)) o)
              (let ((tf ((get drv "tick"))))
@@ -457,14 +457,14 @@
              ((get drv "dispatch") (map "on" "tab" "value" (map "tab" "find")))
              (when (not (= (get ((get drv "model")) "tab") "find"))
                (error "wui tab switch to find failed"))
-             (println "wui.shimu --check: PASSED (headless MVU render + gear + commons + live tick + My Servers/Find/Commons tabs OK)")
+             (println "wui.shimu --check: PASSED (headless MVU render + mining level + commons + live tick + My Servers/Find/Commons tabs OK)")
              (try (fs/rm td) (catch _ nil))
              0))
          (catch e
            (try (fs/rm td) (catch _ nil))
            (error e)))))
     (else
-     (let ((port 0) (no-open false) (keep-alive false) (no-pilot false) (opts (map)) (i 0))
+     (let ((port 0) (no-open false) (keep-alive false) (no-daemon false) (opts (map)) (i 0))
        (while (< i (len argv))
          (let ((a (nth argv i)))
            (cond
@@ -486,27 +486,27 @@
              ((str/starts-with? a "--state-dir=")
               (set! opts (assoc opts "state_dir" (str/slice a 12 (str/len a)))))
              ((or (= a "--help") (= a "-h"))
-              (println "usage: shimu -x ces ui [--state-dir D] [--port N] [--no-open] [--no-pilot] [--keep-alive] [--check]")
+              (println "usage: shimu -x ces ui [--state-dir D] [--port N] [--no-open] [--no-daemon] [--keep-alive] [--check]")
               (return 0))
              ((= a "--no-open") (set! no-open true))
-             ((= a "--no-pilot")
-              (set! no-pilot true)
-              (set! opts (assoc opts "no_pilot" true)))
+             ((= a "--no-daemon")
+              (set! no-daemon true)
+              (set! opts (assoc opts "no_daemon" true)))
              ((= a "--keep-alive") (set! keep-alive true))
              (else (error (str "shimu -x ces ui: unknown option '" a "'")))))
          (set! i (+ i 1)))
-       (let ((pilot-h (if no-pilot nil (ces-wui/session-pilot-ensure! nil opts)))
-             (pilot-ref (map "get" (fn () pilot-h)
-                             "set" (fn (nh) (set! pilot-h nh) nh))))
+       (let ((daemon-h (if no-daemon nil (ces-wui/session-daemon-ensure! nil opts)))
+             (daemon-ref (map "get" (fn () daemon-h)
+                             "set" (fn (nh) (set! daemon-h nh) nh))))
          (try
-           (wui/app (assoc (_wui-cockpit-spec opts pilot-ref)
+           (wui/app (assoc (_wui-cockpit-spec opts daemon-ref)
                            "port" port
                            "open" (not no-open)
                            "keep_alive" keep-alive
                            "on_close" (fn (_)
-                                        (set! pilot-h (ces-wui/session-pilot-stop! pilot-h opts)))))
+                                        (set! daemon-h (ces-wui/session-daemon-stop! daemon-h opts)))))
            (finally
-             (set! pilot-h (ces-wui/session-pilot-stop! pilot-h opts)))))))))
+             (set! daemon-h (ces-wui/session-daemon-stop! daemon-h opts)))))))))
 
 (when (not (try CES_WUI_LIB_ONLY (catch _ false)))
   (let ((rc (try

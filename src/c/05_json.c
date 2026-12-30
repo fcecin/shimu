@@ -119,7 +119,8 @@ static char *jp_parse_string_raw(JsonParser *p, uz *out_len) {
         }
         default:
           free(sb.data);
-          rerr("json/parse: invalid escape \\%c", esc);
+          if (esc < 0x20 || esc > 0x7e) rerr("json/parse: invalid escape"); /* one byte of a UTF-8 character is not valid text */
+          else rerr("json/parse: invalid escape \\%c", esc);
           return NULL;
       }
     } else if (c >= 0x80) {

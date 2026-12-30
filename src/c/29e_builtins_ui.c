@@ -407,6 +407,7 @@ static Val *call_builtin_ui(cstr name, Val **args, uz argc, Env *env) {
     if (argc == 3) { EXP_T(2, T_STR); pad = SS(args[2]); pad_len = SL(args[2]); }
     i64 pw = ansi_width_c(pad, pad_len);
     if (pw <= 0) RERR("%s: pad string must have visible width >= 1", name);
+    if (A1I > 16777216LL) RERR("%s: width exceeds limit (16777216)", name);
     i64 w = ansi_width_c(A0S, A0SL);
     if (w >= A1I) return args[0];
     i64 need = A1I - w;
@@ -667,7 +668,7 @@ static Val *call_builtin_ui(cstr name, Val **args, uz argc, Env *env) {
         errno = 0;
         char *ep = NULL;
         long idx = strtol(trimmed, &ep, 10);
-        if (errno == 0 && ep && !*ep && idx >= 1 && (uz)idx <= n) {
+        if (errno == 0 && ep && !*ep && idx >= 1 && (u64)idx <= n) {
           free(trimmed); free(ln);
           return LI(args[1], (uz)(idx - 1));
         }

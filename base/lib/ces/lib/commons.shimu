@@ -48,13 +48,13 @@
          "seeds" (get ledger "commons_seeds" (map))
          "pending_stages" (len (get ledger "cas_stages" (list))))))
 
-(defn ces/commons-set! (pct-arg & opts-arg)
+(defn ces/commons-donate! (pct-arg & opts-arg)
   (let ((o (ces-opts opts-arg))
         (pct (ces-to-int pct-arg -1))
         (has-rh (has? o "rehost"))
         (rh (= (get o "rehost" false) true)))
     (when (or (< pct 0) (> pct CES_COMMONS_MAX_PCT))
-      (error (str "ces/commons-set!: percentage must be an integer 0.." CES_COMMONS_MAX_PCT)))
+      (error (str "ces/commons-donate!: percentage must be an integer 0.." CES_COMMONS_MAX_PCT)))
     (let ((ncfg (ces-update-json! "config.json" (ces/load-config o)
                   (fn (c)
                     (let ((c1 (assoc c "commons_pct" pct)))
@@ -427,7 +427,7 @@
                                      "added_s" (sys/time) "last_checked_s" 0)))))
         o)
       (map "ok" true "endpoint" ep "path" cas-path
-           "warning" (if (= pct 0) "commons_pct is 0%; seed will not be renewed until you run: ces commons set <1..10>" "")))))
+           "warning" (if (= pct 0) "commons_pct is 0%; seed will not be renewed until you run: ces commons donate <1..10>" "")))))
 
 (defn ces/commons-unseed! (raw-ep raw-cas-path & opts-arg)
   (let ((ep (ces-norm-ep raw-ep))

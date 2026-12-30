@@ -107,14 +107,14 @@
         (str s-fill s-edge s-empty)))))
 
 (defn _hud-gear-badge (gear threads mining plain)
-  (let ((g (str/upper (if (str? gear) gear "idle")))
+  (let ((g (str/upper (if (str? gear) gear "low")))
         (label (if (and mining (int? threads) (> threads 0))
                  (str g " " threads "T")
                  g))
         (st (cond
-              ((= g "BOOST")  (list "bold" "bright-yellow"))
-              ((= g "CRUISE") (list "bold" "bright-cyan"))
-              ((= g "IDLE")   (if mining (list "bold" "green") (list "dim" "cyan")))
+              ((= g "FULL")  (list "bold" "bright-yellow"))
+              ((= g "NORMAL") (list "bold" "bright-cyan"))
+              ((= g "LOW")   (if mining (list "bold" "green") (list "dim" "cyan")))
               (else           (list "dim" "white")))))
     (_hud-style label st plain)))
 
@@ -147,7 +147,7 @@
         (bal (get state "home_balance" 0))
         (home (_hud-safe (get state "home_endpoint" "")))
         (mining (get state "mining" false))
-        (gear (get state "gear" "idle"))
+        (gear (get state "gear" "low"))
         (threads (get state "threads" 1))
         (healthy (get state "servers_healthy" (get state "mesh_healthy" 0)))
         (total (get state "servers_total" (get state "mesh_total" 0)))
@@ -248,8 +248,8 @@
       (str (_hud-style "│" (list "cyan") false) " " padded " " (_hud-style "│" (list "cyan") false)))))
 
 (defn _hud-gear-strip (cur-gear plain)
-  (let ((g (str/upper (if (str? cur-gear) cur-gear "idle")))
-        (gears (list "OFF" "IDLE" "CRUISE" "BOOST"))
+  (let ((g (str/upper (if (str? cur-gear) cur-gear "low")))
+        (gears (list "OFF" "LOW" "NORMAL" "FULL"))
         (parts (list)) (i 0))
     (while (< i (len gears))
       (let ((nm (nth gears i))
@@ -257,9 +257,9 @@
         (set! parts (push parts
           (if active
             (_hud-style (str "[" nm "]")
-                       (cond ((= nm "BOOST")  (list "bold" "bright-yellow"))
-                             ((= nm "CRUISE") (list "bold" "bright-cyan"))
-                             ((= nm "IDLE")   (list "bold" "bright-green"))
+                       (cond ((= nm "FULL")  (list "bold" "bright-yellow"))
+                             ((= nm "NORMAL") (list "bold" "bright-cyan"))
+                             ((= nm "LOW")   (list "bold" "bright-green"))
                              (else            (list "bold" "bright-white")))
                        plain)
             (_hud-style (str " " nm " ") (list "dim" "white") plain)))))
@@ -336,7 +336,7 @@
         (home (_hud-safe (get state "home_endpoint" "")))
         (bal (get state "home_balance" 0))
         (mining (get state "mining" false))
-        (gear (get state "gear" "idle"))
+        (gear (get state "gear" "low"))
         (threads (get state "threads" 1))
         (tick (get state "tick" 0))
         (elapsed (get state "mine_elapsed_s" 0))
@@ -347,7 +347,7 @@
         (cpct (get state "commons_pct" 0))
         (handle (_hud-safe (get state "handle" "")))
         (pubkey (_hud-safe (get state "pubkey" "")))
-        (pilot-on (get state "pilot_running" false))
+        (daemon-on (get state "daemon_running" false))
         (peers (get state "peers" (list)))
         (colonies (get state "colonies" (list)))
         (pins-n (get state "pins_count" 0))
@@ -373,18 +373,18 @@
       (set! lines (push lines (_hud-box-row
         (str (_hud-style "HOME " (list "bold" "white") plain) bar " " bal-s "  " home-s mine-s)
         inner-w plain))))
-    ; Row 2: Gear + My Servers + Commons + Pilot
-    (let ((pilot-s (_hud-style (if pilot-on "PILOT:ON" "PILOT:OFF")
-                              (if pilot-on (list "bold" "bright-green") (list "dim" "white")) plain))
+    ; Row 2: Mining level + My Servers + Commons + Daemon
+    (let ((daemon-s (_hud-style (if daemon-on "DAEMON:ON" "DAEMON:OFF")
+                              (if daemon-on (list "bold" "bright-green") (list "dim" "white")) plain))
           (srv-s (_hud-servers-badge healthy total key-mismatches plain))
           (com-s (if (and (int? cpct) (> cpct 0))
                    (str "  " (_hud-style (str "COM:" cpct "%") (list "green") plain))
                    ""))
           (t-s (if mining (_hud-style (str "(" threads "T)") (list "bright-yellow") plain) "")))
       (set! lines (push lines (_hud-box-row
-        (str (_hud-style "GEAR " (list "dim" "white") plain) (_hud-gear-strip gear plain)
+        (str (_hud-style "MINE " (list "dim" "white") plain) (_hud-gear-strip gear plain)
              (if (> (str/len t-s) 0) (str " " t-s) "")
-             "  " srv-s com-s "  " pilot-s)
+             "  " srv-s com-s "  " daemon-s)
         inner-w plain))))
     (set! lines (push lines (_hud-box-mid inner-w plain)))
     ; My Servers Rows (fit terminal height cleanly)
@@ -411,7 +411,7 @@
     (set! lines (push lines (_hud-box-mid inner-w plain)))
     ; Hotkey bar
     (set! lines (push lines (_hud-box-row
-      (_hud-style "[+/-] gear  [b] boost  [p] pause  [r] refresh  [q] quit"
+      (_hud-style "[m] mine now  [+/-] level  [p] pause  [r] refresh  [q] quit"
                  (list "dim" "white") plain)
       inner-w plain)))
     (set! lines (push lines (_hud-box-bot inner-w plain)))

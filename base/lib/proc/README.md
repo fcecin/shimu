@@ -1,6 +1,6 @@
 # `base/lib/proc/` — General Shimu Background Process Manager
 
-Plain-process registry and background launcher (`~/.shimu/run/`) for **every** background Shimu program — webapps, WUI windows, headless daemons (e.g. CES pilot, MCP servers), or arbitrary scripts launched with `shimu -x bg`.
+Plain-process registry and background launcher (`~/.shimu/run/`) for **every** background Shimu program — webapps, WUI windows, headless daemons (e.g. CES daemon, MCP servers), or arbitrary scripts launched with `shimu -x bg`.
 
 Zero central daemon, zero app-type lock-in, zero interpreter opinions, zero new `shimu-*` binaries — exposed as ordinary `base/cmd/` commands resolved via `(cmd/resolve)` and `shimu -x`:
 

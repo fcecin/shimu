@@ -1098,7 +1098,10 @@ call_builtin_game_audio() {
     audio_parse_spec_sh "audio/seq" "$_aq_opt" 1 || return 1
     _aq_bw=$_asp_w; _aq_bdur=$_asp_dur; _aq_bsr=$_asp_sr; _aq_bamp=$_asp_amp
     _aq_batt=$_asp_att; _aq_bdec=$_asp_dec; _aq_bsus=$_asp_sus; _aq_brel=$_asp_rel; _aq_bsd=$_asp_seed
-    mkl; _aq_out=$RET; _aq_tot=0
+    mkl; _aq_out=$RET
+    # Pass 1 finds each error and the limit before pass 2 computes a sample
+    for _aq_pass in 1 2; do
+    _aq_tot=0
     # Split MML on ASCII whitespace (space/tab/CR/LF) without globbing
     _aq_oifs=$IFS; IFS=" ${TAB}${NL}${CR}"
     set -f
@@ -1122,17 +1125,18 @@ call_builtin_game_audio() {
       if [ "$_aq_tot" -gt 2646000 ]; then rerr "audio/seq: output exceeds 2646000 sample limit"; return 1; fi
       case $_aq_nt in
       R|r|-)
-        _aq_k=0
+        _aq_k=0; if [ "$_aq_pass" -eq 1 ]; then _aq_k=$_aq_ns; fi
         while [ "$_aq_k" -lt "$_aq_ns" ]; do lpushi "$_aq_out" 0; _aq_k=$((_aq_k + 1)); done ;;
       *)
         mks "$_aq_nt"; _aq_nv=$RET
         audio_parse_note_sh "audio/seq" "$_aq_nv" || return 1
         _aq_fm=$RET
-        audio_synth_append_sh "$_aq_out" "$_aq_bw" "$_aq_fm" "$_aq_d" "$_aq_bsr" "$_aq_bamp" "$_aq_batt" "$_aq_bdec" "$_aq_bsus" "$_aq_brel" "$_aq_bsd" ;;
+        [ "$_aq_pass" -eq 1 ] || audio_synth_append_sh "$_aq_out" "$_aq_bw" "$_aq_fm" "$_aq_d" "$_aq_bsr" "$_aq_bamp" "$_aq_batt" "$_aq_bdec" "$_aq_bsus" "$_aq_brel" "$_aq_bsd" ;;
       esac
       set -f; IFS=" ${TAB}${NL}${CR}"
     done
     set +f; IFS=$_aq_oifs
+    done
     RET=$_aq_out; return 0
     ;;
   audio/mix)

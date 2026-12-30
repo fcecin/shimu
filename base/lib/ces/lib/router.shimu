@@ -6,7 +6,7 @@
 ;   - Moves credits strictly between the user's own Ed25519 accounts across up to
 ;     4 mutually-peered hops, verifying full-amount + downstream-fee reserves and
 ;     `keys.json` TOFU pins BEFORE dispatch; journals every hop in `ledger.json`.
-;   - `ces/route-settle!` reconciles balances without sending credits and clears
+;   - `ces/transfer-settle!` reconciles balances without sending credits and clears
 ;     backoffs ONLY for reconciled pairs with zero remaining unsettled entries.
 ;   - `ces/key-issue!` reserves label atomically in `ledger.json` BEFORE writing
 ;     isolated child `--state-dir` (`mine_allowed: false`, `gear: "off"`) or
@@ -356,10 +356,10 @@
                 (map "err" (str "hop " u " -> " v " did not settle within deadline; not resending (recorded in ledger.json)")
                      "transit_id" tid "in_flight_raw" send-amt "stranded" nil)))))))))
 
-(defn ces/route-credits! (raw-from raw-to amount-raw & opts-arg)
+(defn ces/transfer-credits! (raw-from raw-to amount-raw & opts-arg)
   ; Self-owned multi-hop credit transfer with per-hop feeTx accounting,
   ; directional full-amount reserve verification, source balance check,
-  ; single run-level atomic claim (so pilot auto-refuel never preempts intermediate hops!),
+  ; single run-level atomic claim (so daemon auto-refuel never preempts intermediate hops!),
   ; confirmed baseline/settlement balance checks, durable stranded-credit journaling,
   ; and zero duplicate resends on ambiguous/late delivery (+ 1h route backoff).
   (let ((from-ep (ces-norm-ep raw-from))
@@ -381,10 +381,10 @@
               (ces-list (get ledger "transit" (list))))))
       (when (and (not (get o "force" false)) (not (get o "dry_run" false)))
         (when (> backoff-until now-s)
-          (error (str "ces/route-credits!: route " from-ep " -> " to-ep
+          (error (str "ces/transfer-credits!: route " from-ep " -> " to-ep
                       " is in backoff for " (- backoff-until now-s) "s after a failed/unsettled hop (pass --force to override)")))
         (when (> (len unsettled-for-route) 0)
-          (error (str "ces/route-credits!: route " from-ep " -> " to-ep
+          (error (str "ces/transfer-credits!: route " from-ep " -> " to-ep
                       " has " (len unsettled-for-route) " unsettled in-flight transfer(s) in ledger.json (pass --force to override)"))))
       (let ((plan (ces/route-find from-ep to-ep amount-raw o)))
         (if (not (get plan "ok" false))
@@ -406,7 +406,7 @@
                                "bkey" bkey "settle_tries" settle-tries "settle_ms" settle-ms))
                     (delivered 0) (packets-ok 0) (aborted nil)
                     (pi 0)
-                    ; Take ONE run-level atomic claim for the entire multi-hop run so concurrent pilot
+                    ; Take ONE run-level atomic claim for the entire multi-hop run so concurrent daemon
                     ; auto-refuel or another route process can NEVER preempt between hop 0 and hop 1!
                     (run-claim (_ces-route-claim-hop!
                                  (map "id" run-lock-id "from" from-ep "to" to-ep
@@ -447,7 +447,7 @@
                       res)))))))))))
 
 
-(defn ces/route-status (& opts-arg)
+(defn ces/transfer-status (& opts-arg)
   ; Read-only operator view of ledger.json transit records and active route backoffs.
   (let ((o (ces-opts opts-arg))
         (ledger (ces/load-ledger o))
@@ -485,7 +485,7 @@
                                            (* rem-hops CES_ROUTE_HOP_FEE_RAW)))
                                    (net-amt (- samt efee)))
                                (if (> net-amt 0)
-                                 (str "shimu -x ces route " sep " " to-ep " " net-amt)
+                                 (str "shimu -x ces transfer " sep " " to-ep " " net-amt)
                                  ""))
                              "")))
               (set! stranded (push stranded (assoc t "recovery_cmd" rec-cmd))))))))
@@ -500,7 +500,7 @@
          "backoffs" backoffs
          "recent_count" (len recent))))
 
-(defn ces/route-settle! (& args)
+(defn ces/transfer-settle! (& args)
   ; Re-read live balances and settle matching unsettled transit records WITHOUT sending credits.
   ; Rejects unknown explicit transit ids and clears backoffs ONLY for reconciled route pairs!
   (let ((tid (if (and (> (len args) 0) (str? (nth args 0))) (nth args 0) "all"))
@@ -510,7 +510,7 @@
              (else (map))))
         (wallet (ces/ensure-wallet o))
         (mesh (ces/load-mesh o))
-        (before (ces/route-status o))
+        (before (ces/transfer-status o))
         (explicit-id (and (not (= tid "all")) (not (= tid ""))))
         (matched 0)
         (pairs (map)))
@@ -524,13 +524,13 @@
             (set! pairs (assoc pairs pk (list fe te)))))))
     (if (and explicit-id (= matched 0))
       (assoc before "ok" false "settled_count" 0
-             "err" (str "ces/route-settle!: no active unsettled transit matching '" tid "'"))
+             "err" (str "ces/transfer-settle!: no active unsettled transit matching '" tid "'"))
       (do
         (for (pk (list/sort (keys pairs)))
           (let ((pr (get pairs pk)))
             (_ces-reconcile-transit! (nth pr 0) (nth pr 1) wallet mesh o)))
         ; Clear backoffs ONLY for route pairs we reconciled that now have 0 unsettled records!
-        (let ((after (ces/route-status o))
+        (let ((after (ces/transfer-status o))
               (still-un (map)))
           (for (t (get after "unsettled" (list)))
             (set! still-un (assoc still-un (str (get t "from" "") "|" (get t "to" "")) true)))
@@ -542,7 +542,7 @@
                     (set! nbo (assoc nbo bk (get bo bk)))))
                 (assoc l "route_backoff" nbo)))
             o)
-          (let ((final-st (ces/route-status o)))
+          (let ((final-st (ces/transfer-status o)))
             (assoc final-st
                    "settled_count" (max 0 (- (len (get before "unsettled" (list)))
                                              (len (get final-st "unsettled" (list))))))))))))

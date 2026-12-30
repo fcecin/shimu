@@ -355,7 +355,7 @@ static AudioStream *audio_find_stream_c(cstr fn, Val *handle) {
   Val *idv = mget(handle, "id", &f);
   if (!f || idv->type != T_INT) { rerr("%s: invalid audio stream handle", fn); return NULL; }
   for (int i = 0; i < AUDIO_MAX_STREAMS; i++) {
-    if (g_aud_streams[i].in_use && g_aud_streams[i].id == (int)idv->u.i) return &g_aud_streams[i];
+    if (g_aud_streams[i].in_use && (i64)g_aud_streams[i].id == idv->u.i) return &g_aud_streams[i];
   }
   rerr("%s: audio stream is closed or unknown", fn);
   return NULL;

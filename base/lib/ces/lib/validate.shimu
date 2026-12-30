@@ -30,25 +30,53 @@
     ((str? v) (try (to-int (str/trim v)) (catch _ def)))
     (else def)))
 
-; ---- Thrust Gear Helpers ----
+; ---- Mining Level Helpers ----
+; The saved key is `gear`. Its values are off, low, normal and full.
+
+(def _CES_OLD_LEVELS (map "idle" "low" "cruise" "normal" "boost" "full"))
+
+(defn ces/migrate-levels (cfg)
+  ; A `config.json` from version 0.2.3 or earlier has the old level names.
+  ; Each read of the file changes them, so a restored old backup also works.
+  (if (not (map? cfg))
+    cfg
+    (let ((out cfg))
+      (for (k (list "gear" "boost_return_gear"))
+        (let ((v (str/lower (ces-str (get cfg k "") ""))))
+          (when (has? _CES_OLD_LEVELS v) (set! out (assoc out k (get _CES_OLD_LEVELS v))))))
+      out)))
 
 (defn ces/valid-gear? (g)
   (let ((gl (str/lower (if (str? g) g ""))))
-    (or (= gl "off") (= gl "idle") (= gl "cruise") (= gl "boost"))))
+    (or (= gl "off") (= gl "low") (= gl "normal") (= gl "full"))))
+
+(defn ces/public-opt? (o who)
+  ; The `public` option decides between encryption and a file that each person can read.
+  ; In Shimu, 0 and "false" are true, so each other type is an error and never a guess.
+  (let ((v (get o "public" nil)))
+    (when (not (or (nil? v) (bool? v)))
+      (error (str who ": `public` must be true or false, got " (repr v))))
+    (= v true)))
+
+(defn ces/full-for-now (cfg)
+  ; FULL until the balance is at its target. `boost_return_gear` keeps the level to go back to.
+  (let ((cur (str/lower (ces-str (get cfg "gear" "off") "off")))
+        (out (assoc cfg "gear" "full" "bootstrap_mining" false)))
+    (if (= cur "full") out (assoc out "boost_return_gear" cur))))
 
 (defn ces/gear-threads (gear)
-  (let ((g (str/lower (if (str? gear) gear "idle")))
+  (let ((g (str/lower (if (str? gear) gear "low")))
         (cpus (max 1 (try (sys/cpu-count) (catch _ 2)))))
     (cond
       ((= g "off")    0)
-      ((= g "idle")   1)
-      ((= g "cruise") (max 1 (min 4 (/ cpus 4))))
-      ((= g "boost")  (max 1 (min 8 (if (> cpus 2) (- cpus 2) cpus))))
+      ((= g "low")    1)
+      ((= g "normal") (max 1 (min 4 (/ cpus 4))))
+      ((= g "full")   (max 1 (min 8 (if (> cpus 2) (- cpus 2) cpus))))
       (else           1))))
 
 (defn ces/step-gear (gear delta)
-  (let ((order (list "off" "idle" "cruise" "boost"))
-        (g (str/lower (if (str? gear) gear "idle")))
+  (let ((order (list "off" "low" "normal" "full"))
+        (g (str/lower (if (str? gear) gear "low")))
         (idx 1) (i 0))
     (while (< i (len order))
       (when (= (nth order i) g) (set! idx i))
@@ -56,7 +84,7 @@
     (let ((nidx (+ idx delta)))
       (cond
         ((< nidx 0) "off")
-        ((>= nidx (len order)) "boost")
+        ((>= nidx (len order)) "full")
         (else (nth order nidx))))))
 
 ; ---- Unified Credit Amount Parser & Formatter (0.25cr, 25M, 500k, raw) ----
@@ -135,7 +163,12 @@
   (let ((n (max 0 (ces-to-int raw 0)))
         (whole (/ n 100000000))
         (cent (/ (% n 100000000) 1000000)))
-    (str whole "." (if (< cent 10) (str "0" cent) (to-str cent)) " cr")))
+    (if (and (> n 0) (< n 1000000))
+      ; Less than one hundredth of a credit, so show each digit and not "0.00 cr"
+      (let ((frac (str/slice (to-str (+ n 100000000)) 1 9)) (e 8))
+        (while (= (str/slice frac (- e 1) e) "0") (set! e (- e 1)))
+        (str "0." (str/slice frac 0 e) " cr"))
+      (str whole "." (if (< cent 10) (str "0" cent) (to-str cent)) " cr"))))
 
 ; ---- Environment Detection ----
 
@@ -772,7 +805,7 @@
        (let ((body (str/slice raw 7 (str/len raw))))
          (if (_ces-b64url-chars? body)
            (map "ok" true "kind" "drop_link" "raw" raw)
-           (_ces-parse-id-err raw "malformed ces:d1: drop link"))))
+           (_ces-parse-id-err raw "malformed ces:d1: link"))))
       ((str/starts-with? raw "/")
        (_ces-parse-ces-path raw))
       ((str/starts-with? raw "@")

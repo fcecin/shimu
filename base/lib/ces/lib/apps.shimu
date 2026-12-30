@@ -5,7 +5,7 @@
 ;   - `ces/think` and `ces/mail` fail closed unless the target server explicitly
 ;     holds the `"think"` or `"mail"` role in `servers.json` (or explicit `--ep`,
 ;     respecting `trusted_only`).
-;   - Peer-to-peer protocols (rooms, queues, dead-drop parcels, relayed pipes)
+;   - Peer-to-peer protocols (rooms, queues, messages, relayed pipes)
 ;     live cleanly in `base/lib/lichen/` (`shimu -x lichen`).
 ; ============================================================================
 

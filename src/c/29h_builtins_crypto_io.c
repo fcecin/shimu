@@ -1,30 +1,6 @@
 /* @doc-c-module C99 Clocks, Binary Stdio & Authenticated Crypto | Millisecond/monotonic clocks, NUL-safe binary stdio, CSPRNG bytes, RFC 5869 HKDF-SHA256, RFC 8439 ChaCha20-Poly1305 AEAD, and RFC 8032 Ed25519 keygen/signing. */
 /* ---- Release 067 Builtins: Clocks, Binary Stdio & Complete Crypto Suite ---- */
 
-static int csprng_fill_c(u8 *buf, uz n, Env *env) {
-  if (n == 0) return 1;
-  FILE *f = fopen_eintr_c("/dev/urandom", "rb", env);
-  if (!f) return 0;
-  uz got = 0;
-  while (got < n) {
-    if (env && g_sig_any) {
-      dispatch_pending_signals_c(env);
-      if (g_err) { fclose(f); return 0; }
-    }
-    errno = 0;
-    uz r = fread(buf + got, 1, n - got, f);
-    int r_errno = errno;
-    got += r;
-    if (got < n) {
-      if (ferror(f) && r_errno == EINTR) { clearerr(f); continue; }
-      fclose(f);
-      return 0;
-    }
-  }
-  fclose(f);
-  return 1;
-}
-
 static void hmac_sha256_raw_c(const u8 *key, uz klen, const u8 *msg, uz mlen, u8 out[32]) {
   u8 kblk[64]; memset(kblk, 0, sizeof(kblk));
   if (klen > 64) sha256_raw_c(key, klen, kblk);

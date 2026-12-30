@@ -31,7 +31,7 @@
 (def CES_SERVICE_IDLE_SLEEP_S   30)
 (def CES_SERVICE_RECHECK_S      21600)      ; time between two checks of an endpoint without services
 (def CES_SERVICE_HEALS_PER_HOUR 3)          ; max automatic revive deposits per service per hour
-(def CES_SERVICE_MIN_KEEPALIVE_S 3600)      ; min interval between pilot keepalive calls
+(def CES_SERVICE_MIN_KEEPALIVE_S 3600)      ; min interval between daemon keepalive calls
 (def CES_SERVICE_DEF_KEEPALIVE_S 21600)     ; default 6h interval for durable own:* KV renewal
 
 ; ---- Targets & URLs ----
@@ -183,7 +183,7 @@
 
 (defn ces/calc-service-deposit (rates)
   ; Always above the low mark, also on an expensive server. If not, a service is low
-  ; immediately after a full deposit, and the pilot pays at each check.
+  ; immediately after a full deposit, and the daemon pays at each check.
   (let ((r (if (map? rates) rates (map))))
     (max CES_SERVICE_MIN_DEPOSIT (+ (_ces-service-low-mark r) 1000000)
          (min CES_SERVICE_MAX_DEPOSIT
@@ -200,7 +200,7 @@
 
 (defn ces-code-top-up (size balance rates)
   ; Raw credits that a code image needs now, or 0. The image must live longer than the time
-  ; between two pilot checks, because a service cannot wake without it.
+  ; between two daemon checks, because a service cannot wake without it.
   (let ((day (_ces-code-day-rent size rates))
         (rent (ces-clamp-rate (get rates "feeFileRent" 1500) 0 CES_MAX_FEE_FILE_RENT 1500))
         (low (max day (min 3000000 (/ (* size rent) 8)))))
@@ -406,7 +406,7 @@
 
 ; ---- Local Record of Services & Upkeep Units (colonies.json) ----
 ; Named / personal services use key "ep|service|path"; canonical organelles use "ep|svc|sha8".
-; The pilot pays only for owned services whose upkeep is enabled.
+; The daemon pays only for owned services whose upkeep is enabled.
 
 (defn _ces-service-key (ep path) (str ep "|service|" path))
 
@@ -420,7 +420,7 @@
     out))
 
 (defn ces-merge-colony-rec! (colony-key rec o)
-  ; Preserve concurrent pilot last_topup_s, heals, service_alias, and upkeep_cfg inside state.lock.
+  ; Preserve concurrent daemon last_topup_s, heals, service_alias, and upkeep_cfg inside state.lock.
   ; When `no_upkeep` is set (e.g., read-only Lichen calls), preserve existing upkeep/upkeep_cfg instead of disabling funding!
   (let ((no-up (= (get o "no_upkeep" false) true)))
     (ces-update-json! "colonies.json" (map)
@@ -1096,7 +1096,7 @@
                 (ftx   (ces-clamp-rate (get rates "feeTx" 320000) 0 CES_MAX_FEE_TX 320000))
                 ; Creation takes 18*facct (2*facct keyname + 16*facct alias) + 2*ftx, and 24h maintenance
                 ; takes 19*facct; fund creation fees + >= 40*facct + 2M (~2d full-price runway) so the
-                ; sub-wallet survives Day 1 + multi-day runway before pilot upkeep!
+                ; sub-wallet survives Day 1 + multi-day runway before daemon upkeep!
                 (need-bal (+ (if need-reg (* 18 facct) 0) (* 40 facct) (* 2 ftx) 2000000)))
             (if use-primary
               (ces/ensure-fuel! ep (+ (* 20 facct) (* 2 ftx) 2000000)

@@ -46,6 +46,23 @@ static int cmp_ll_c(const void *pa, const void *pb) {
 
 static unsigned long g_atomic_seq = 0;
 
+/* Finds the first match at `off` or after it. The result is 1 if there is one, and `pm` is relative to `off`.
+ * With `REG_STARTEND` the library sees the character before `off`, which `\b` and `\<` need. It also does not measure the text again for each match. */
+static int regex_next_c(const regex_t *re, cstr s, uz len, uz off, int eflags, regmatch_t *pm) {
+#ifdef REG_STARTEND
+  if (len <= INT_MAX) {
+    pm->rm_so = (regoff_t)off;
+    pm->rm_eo = (regoff_t)len;
+    if (regexec(re, s, 1, pm, eflags | REG_STARTEND) != 0) return 0;
+    pm->rm_so -= (regoff_t)off;
+    pm->rm_eo -= (regoff_t)off;
+    return 1;
+  }
+#endif
+  (void)len;
+  return regexec(re, s + off, 1, pm, eflags) == 0;
+}
+
 static Val *call_builtin_batch4(cstr name, Val **args, uz argc, Env *env) {
 
   /* Environment */
@@ -136,6 +153,8 @@ static Val *call_builtin_batch4(cstr name, Val **args, uz argc, Env *env) {
     FILE *f = fdopen(fd, "wb");
     if (!f) { close(fd); unlink(tmpf); free(owned_bytes); free(tsb.data); RERR("%s: cannot write temp file for '%s'", name, p); }
     int ok = (wlen == 0) || (fwrite(wdata, 1, wlen, f) == wlen);
+    /* The write removes the setuid and setgid bits */
+    if (apply_mode && (target_mode & 06000) && (fflush(f) != 0 || fchmod(fd, target_mode) != 0)) ok = 0;
     if (fclose(f) != 0) ok = 0;
     free(owned_bytes);
     if (!ok) { unlink(tmpf); free(tsb.data); RERR("%s: cannot write temp file for '%s'", name, p); }
@@ -568,7 +587,7 @@ static Val *call_builtin_batch4(cstr name, Val **args, uz argc, Env *env) {
     int eflags = 0, prev_ne = 0;
     regmatch_t pm[1];
     for (;;) {
-      if (regexec(&re, s + off, 1, pm, eflags) != 0) {
+      if (!regex_next_c(&re, s, slen, off, eflags, pm)) {
         sb_n(&out, s + off, slen - off);
         break;
       }
@@ -611,7 +630,7 @@ static Val *call_builtin_batch4(cstr name, Val **args, uz argc, Env *env) {
     regmatch_t pm[1];
     Val *out = mkl();
     for (;;) {
-      if (regexec(&re, s + off, 1, pm, eflags) != 0) break;
+      if (!regex_next_c(&re, s, slen, off, eflags, pm)) break;
       uz so = (uz)pm[0].rm_so, eo = (uz)pm[0].rm_eo;
       if (so == 0 && eo == 0 && prev_ne) {
         if (off >= slen) break;

@@ -873,7 +873,8 @@ toml_parse_basic_str_sh() {
         fi
         utf8_cp_to_str_sh "$_ucp"
         _tbs="${_tbs}${RET}" ;;
-      *) rerr "toml/parse: invalid escape '\\${_te}'"; return 1 ;;
+      [\ -~]) rerr "toml/parse: invalid escape '\\${_te}'"; return 1 ;;
+      *) rerr "toml/parse: invalid escape"; return 1 ;;
       esac
     else
       if [ "$_tml_ml" -eq 1 ] && [ "$_tc" = "$CR" ]; then

@@ -101,15 +101,15 @@
     raw-rk
     (let ((ep (ces-norm-ep raw-rk)))
       (when (not (ces/valid-endpoint? ep))
-        (error (str "lichen " want-p ": invalid rock endpoint in invite token '" raw-rk "'")))
+        (error (str "lichen " want-p ": invalid server endpoint in invite token '" raw-rk "'")))
       (let ((mesh (ces/load-mesh o)))
         (when (and (not (has? mesh ep)) (not (get o "allow_private" false)) (ces-private-endpoint? ep))
-          (error (str "lichen " want-p ": refusing private unlisted rock endpoint '" ep "' in invite")))
+          (error (str "lichen " want-p ": refusing private unlisted server endpoint '" ep "' in invite")))
         (when (and (get o "trusted_only" false)
                    (or (not (ces/server-trusted? ep o))
                        (not (map? (get mesh ep nil)))
                        (not (get (get mesh ep) "ok" false))))
-          (error (str "lichen " want-p ": untrusted or unhealthy rock '" ep "' in invite (trusted_only)"))))
+          (error (str "lichen " want-p ": untrusted or unhealthy server '" ep "' in invite (trusted_only)"))))
       ep)))
 
 (defn lichen/parse-invite (proto raw-ref & opts-arg)
@@ -159,7 +159,7 @@
                 (let ((pks (lichen/pick-rocks (get spec "id") 1 (assoc o "cap" "compute"))))
                   (if (> (len pks) 0) (nth pks 0) ""))))))
     (when (= rk "")
-      (error (str "lichen: no reachable compute rock available for protocol '" name "'")))
+      (error (str "lichen: no reachable compute server available for protocol '" name "'")))
     (if (not (nil? b))
       ((_lichen-require-backend-fn b "proto_ensure") spec rk o)
       (let ((res (ces/ensure-service! spec (assoc o "endpoint" rk))))
@@ -175,7 +175,7 @@
                 (let ((pks (lichen/pick-rocks (get spec "id") 1 (assoc o "cap" "compute"))))
                   (if (> (len pks) 0) (nth pks 0) ""))))))
     (when (= rk "")
-      (error (str "lichen: no reachable compute rock available for protocol '" name "'")))
+      (error (str "lichen: no reachable compute server available for protocol '" name "'")))
     (if (not (nil? b))
       ((_lichen-require-backend-fn b "proto_call") spec rk memo (assoc o "tip" tip))
       (do
@@ -188,7 +188,8 @@
               (target (get ens "remote" (get ens "target" (get spec "path"))))
               (cr (ces-compute-call rk target tip memo wallet mesh o)))
           (when (not (get cr "ok" false))
-            (error (str "lichen " name ": call failed on rock (" (ces-str (get cr "err" "")) ")")))
+            ; People know the `parcel` protocol as `lichen send` and `lichen inbox`
+            (error (str "lichen " (if (= name "parcel") "message" name) ": call failed on server (" (ces-str (get cr "err" "")) ")")))
           (map "ok" true "protocol" (get spec "name") "rock" rk
                "target" target "reply" (ces-str (get cr "out" ""))
                "deployed" (get ens "deployed" false)))))))

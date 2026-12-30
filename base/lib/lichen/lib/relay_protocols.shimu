@@ -87,7 +87,7 @@
         (pks (lichen/pick-rocks (str "room|" code) 1 (assoc o "cap" "compute")))
         (rk (if (> (len pks) 0) (nth pks 0) "")))
     (when (= rk "")
-      (error "lichen/room-new: no reachable compute rock available"))
+      (error "lichen/room-new: no reachable compute server available"))
     (map "ok" true "protocol" "room" "code" code "rock" rk
          "invite" (lichen/make-invite "room" code rk))))
 
@@ -168,7 +168,7 @@
         (pks (lichen/pick-rocks (str "queue|" code) 1 (assoc o "cap" "compute")))
         (rk (if (> (len pks) 0) (nth pks 0) "")))
     (when (= rk "")
-      (error "lichen/queue-new: no reachable compute rock available"))
+      (error "lichen/queue-new: no reachable compute server available"))
     (map "ok" true "protocol" "queue" "code" code "rock" rk
          "invite" (lichen/make-invite "queue" code rk))))
 
@@ -301,11 +301,11 @@
     (cond
       ((ces/hex64? s) (str/lower s))
       ((not (nil? (_lichen-backend-of o)))
-       (error (str "lichen parcel: recipient '" target "' must be a 64-hex pubkey in offline mode")))
+       (error (str "lichen send: recipient '" target "' must be a 64-hex pubkey in offline mode")))
       (else
        (let ((w (ces/whois s (assoc o "no_rates" true "paid_op" true))))
          (when (not (get w "ok" false))
-           (error (str "lichen parcel: cannot resolve recipient '" target "' (" (get w "err" "") ")")))
+           (error (str "lichen send: cannot resolve recipient '" target "' (" (get w "err" "") ")")))
          (str/lower (get w "pubkey")))))))
 
 (defn _lichen-verified-sender-handle (from-hex claimed-handle tofu)
@@ -324,7 +324,7 @@
             (set! i (+ i 1)))
           hit)))))
 
-(defn lichen/parcel-send! (to-target message & opts-arg)
+(defn lichen/send! (to-target message & opts-arg)
   ; Wire: `send <to_hex64> <hex(json_env)>` (exact mailbox_v1.lua v2 signed/AEAD format)
   (let ((o (_lichen-opts opts-arg))
         (wallet (_lichen-wallet o))
@@ -337,7 +337,7 @@
         (secret (if has-secret (str/trim (ces-str (get o "secret" ""))) ""))
         (encrypted (if has-secret
                      (if (= secret "")
-                       (error "lichen/parcel-send!: empty secret rejected (omit 'secret' to send plaintext)")
+                       (error "lichen/send!: empty secret rejected (omit 'secret' to send plaintext)")
                        true)
                      false))
         (body-obj (map "v" 2 "from" from-pub "to" to-pub
@@ -359,11 +359,11 @@
                 (let ((pks (lichen/pick-rocks (str "parcel|" to-pub) 1 (assoc o "cap" "compute"))))
                   (if (> (len pks) 0) (nth pks 0) ""))))))
     (when (> (str/len hx) 32768)
-      (error "lichen/parcel-send!: encoded envelope exceeds 32768 hex chars (~7.5 KiB E2E) worker cap"))
+      (error "lichen/send!: encoded envelope exceeds 32768 hex chars (~7.5 KiB E2E) worker cap"))
     (let ((cr (lichen/call-protocol! "parcel" (str "send " to-pub " " hx) (assoc o "rock" rk)))
           (j (ces-parse-json-safe (get cr "reply" ""))))
       (when (or (not (map? j)) (not (get j "ok" false)))
-        (error (str "lichen parcel send failed: " (get cr "reply" ""))))
+        (error (str "lichen send failed: " (get cr "reply" ""))))
       (assoc j "to" to-pub "from" from-pub "encrypted" encrypted "rock" rk))))
 
 (defn _lichen-decode-parcel-record (rm my-pub secret v2-key tofu rk)
@@ -372,7 +372,7 @@
         (ts (ces-to-int (get rm "ts" 0) 0))
         (env-str (str/from-bytes (hex/decode-bytes (ces-str (get rm "data" "")))))
         (env (json/parse env-str)))
-    (when (not (map? env)) (error "malformed parcel envelope"))
+    (when (not (map? env)) (error "malformed message envelope"))
     (let ((ev (ces-to-int (get env "v" 2) 2))
           (enc (= (get env "enc" false) true)))
       (if (and enc (= secret ""))
@@ -421,7 +421,7 @@
                    "encrypted" enc "locked" false "verified" (and sig-ok to-ok)
                    "decrypt_failed" false "text" body-txt))))))))
 
-(defn lichen/parcels (& opts-arg)
+(defn lichen/inbox (& opts-arg)
   ; Wire: `list [after_id]` (server authenticates caller via `info.payer`).
   ; Drops tampered/forged envelopes (`verified == false` when unlocked) fail-closed!
   ; Surfaces rock outage errors (`ok: false`) when no rock answered so outages never look like an empty inbox.
@@ -479,7 +479,7 @@
                                   (else (set! rejected (+ rejected 1)))))))))
                       (set! more (and (get j "more" false) (> (len raw-msgs) 0))))))))))))
     (when (= (len rocks) 0)
-      (set! errs (push errs "no reachable compute rock available")))
+      (set! errs (push errs "no reachable compute server available")))
     (map "ok" (and (> (len rocks) 0) (> answered 0))
          "pubkey" my-pub "count" (len msgs) "rejected" rejected
          "answered_rocks" answered "errors" errs "parcels" msgs)))
@@ -494,7 +494,7 @@
          nil)))
     (else nil)))
 
-(defn lichen/parcel-ack! (parcel-id-or-ids & opts-arg)
+(defn lichen/inbox-ack! (parcel-id-or-ids & opts-arg)
   ; Wire: selective `ack ids <id1,id2,...>` by default; cumulative `ack <up_to_id>` ONLY when `upto: true`.
   ; Strictly validates positive integer IDs (blocks memo injection) and checks all candidate rocks when no rock is given.
   (let ((o (_lichen-opts opts-arg))
@@ -504,28 +504,28 @@
         (memo
           (if (list? parcel-id-or-ids)
             (do
-              (when upto (error "lichen/parcel-ack!: upto=true requires a single positive integer ID, not a list"))
+              (when upto (error "lichen/inbox-ack!: upto=true requires a single positive integer ID, not a list"))
               (when (or (= (len parcel-id-or-ids) 0) (> (len parcel-id-or-ids) 64))
-                (error "lichen/parcel-ack!: id list must contain 1..64 positive integers"))
+                (error "lichen/inbox-ack!: id list must contain 1..64 positive integers"))
               (let ((clean (list)))
                 (for (x parcel-id-or-ids)
                   (let ((id (_lichen-parse-pos-id x)))
-                    (when (nil? id) (error (str "lichen/parcel-ack!: invalid parcel id '" (to-str x) "'")))
+                    (when (nil? id) (error (str "lichen/inbox-ack!: invalid message id '" (to-str x) "'")))
                     (set! clean (push clean (to-str id)))))
                 (str "ack ids " (str/join clean ","))))
             (let ((id (_lichen-parse-pos-id parcel-id-or-ids)))
               (when (nil? id)
-                (error (str "lichen/parcel-ack!: invalid parcel id '" (to-str parcel-id-or-ids) "' (must be positive integer)")))
+                (error (str "lichen/inbox-ack!: invalid message id '" (to-str parcel-id-or-ids) "' (must be positive integer)")))
               (if upto (str "ack " id) (str "ack ids " id)))))
         (explicit-rock (str/trim (ces-str (get o "rock" (get o "endpoint" "")))))
         (_ (when (and upto (= (str/len explicit-rock) 0))
-             (error "lichen/parcel-ack!: cumulative --ack-up-to requires explicit --rock <id> so unseen parcels on other rocks are not deleted")))
+             (error "lichen/inbox-ack!: cumulative --ack-up-to requires explicit --server <id> so unseen messages on other servers are not deleted")))
         (rocks (if (> (str/len explicit-rock) 0)
                  (list explicit-rock)
                  (lichen/pick-rocks (str "parcel|" my-pub) 3 (assoc o "cap" "compute"))))
         (acked-rocks (list)) (total-del 0) (errs (list)))
     (when (= (len rocks) 0)
-      (error "lichen/parcel-ack!: no reachable compute rock available"))
+      (error "lichen/inbox-ack!: no reachable compute server available"))
     (for (rk rocks)
       (let ((cr (try (lichen/call-protocol! "parcel" memo
                        (assoc o "rock" rk "tip" 0 "no_deploy" true "no_upkeep" true))
@@ -539,7 +539,7 @@
     (if (> (len acked-rocks) 0)
       (map "ok" true "deleted" total-del "rocks" acked-rocks "rock" (nth acked-rocks 0) "errors" errs)
       (map "ok" false "deleted" 0 "rocks" (list) "errors" errs
-           "err" (if (> (len errs) 0) (nth errs 0) "ack failed on all candidate rocks")))))
+           "err" (if (> (len errs) 0) (nth errs 0) "ack failed on all candidate servers")))))
 
 ; ---- 4. Relayed E2E Pipe (`beam_v1.lua` Live Framed Dial Relay) ----
 ; Real CES path uses `cesh dial <remote>` over `beam_v1.lua` (`JOIN <tag> ROOM`,
@@ -553,7 +553,7 @@
         (pks (lichen/pick-rocks (str "pipe|" code) 1 (assoc o "cap" "compute")))
         (rk (if (> (len pks) 0) (nth pks 0) "")))
     (when (= rk "")
-      (error "lichen/pipe-new: no reachable compute rock available"))
+      (error "lichen/pipe-new: no reachable compute server available"))
     (map "ok" true "protocol" "pipe" "code" code "rock" rk
          "invite" (lichen/make-invite "pipe" code rk))))
 

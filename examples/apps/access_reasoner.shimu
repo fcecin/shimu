@@ -35,7 +35,6 @@
 (def USAGE-TAG "usage: ")
 (defn result (code out err) (map "code" code "out" out "err" err))
 (defn usage-error (msg) (error (str USAGE-TAG msg)))
-(defn empty? (xs) (= (len xs) 0))
 (defn scalar? (v) (or (str? v) (int? v) (bool? v)))
 (defn lines (xs f) (str/join (list/map (fn (x) (str (f x) "\n")) xs) ""))
 

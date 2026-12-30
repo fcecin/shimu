@@ -1326,19 +1326,19 @@ run_proc_sh() {
     _pr_saved_fd9=0
     if [ "$_pr_inherit_tty" -eq 1 ]; then
       if [ "$_pr_has_in" -ne 0 ]; then
-        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; exec "$@" ) < "$_pr_in" &
+        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; proc_exec_sh "$@" ) < "$_pr_in" &
       elif ( exec 9<&0 ) 2>/dev/null && { command exec 9<&0; } 2>/dev/null; then
         _pr_saved_fd9=1
-        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; exec "$@" ) <&9 9<&- &
+        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; proc_exec_sh "$@" ) <&9 9<&- &
       else
-        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; exec "$@" ) &
+        ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; proc_exec_sh "$@" ) &
       fi
     else
       (
         trap - INT TERM HUP USR1 USR2 2>/dev/null || true
         ipc_close_in_subshell_sh
         proc_apply_env_sh || exit 126
-        exec "$@"
+        proc_exec_sh "$@"
       ) < "$_pr_in" > "$_pr_out" 2> "$_pr_err" &
     fi
     _pr_cpid=$!
@@ -1377,9 +1377,9 @@ run_proc_sh() {
     fi
   elif [ "$_pr_inherit_tty" -eq 1 ]; then
     if [ "$_pr_has_in" -ne 0 ]; then
-      ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; exec "$@" ) < "$_pr_in"
+      ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; proc_exec_sh "$@" ) < "$_pr_in"
     else
-      ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; exec "$@" )
+      ( trap - INT TERM HUP USR1 USR2 2>/dev/null || true; ipc_close_in_subshell_sh; proc_apply_env_sh || exit 126; proc_exec_sh "$@" )
     fi
     _pr_rc=$?
   else
@@ -1389,7 +1389,8 @@ run_proc_sh() {
         ipc_close_in_subshell_sh
         exec 3< "$_pr_in" 4> "$_pr_out" 5> "$_pr_err"
         proc_apply_env_sh || exit 126
-        exec "$@" <&3 >&4 2>&5 3<&- 4>&- 5>&-
+        exec <&3 >&4 2>&5 3<&- 4>&- 5>&-
+        proc_exec_sh "$@"
       )
       exit $?
     ) 2>/dev/null
@@ -1570,170 +1571,281 @@ strip_trailing_nl_str() {
   RET=$_sn_s
 }
 
-awk_re_sh() {
-  # awk_re_sh <match|replace|findall> (reads subject+'x' on stdin; SHIMU_RE_P, optional SHIMU_RE_R)
-  _aw_m=$1
-  if [ "$CAP_REGEX" = "gawk" ]; then set -- --posix; else set --; fi
-  LC_ALL=C SHIMU_RE_M=$_aw_m "$CAP_REGEX" "$@" '
-function fix_ere(p, eb,   o, i, n, c, cc, dep, k, atom, ast, grp, j, b, m, hi, hcm, a, rep, opt) {
-  o = ""; n = length(p); cc = 0; dep = 0; atom = 0; ast = 1;
-  for (i = 1; i <= n; i++) {
-    c = substr(p, i, 1);
-    if (cc) {
-      if (c == "[" && substr(p, i+1, 1) == ":") {
-        k = index(substr(p, i+2), ":]");
-        if (k == 0) { print "unterminated character class"; exit 2; }
-        o = o substr(p, i, k + 3); i += k + 2; continue;
+re_run_sh() {
+  # re_run_sh <match|replace|findall> <pattern> <replacement> <text> -> RET = output, exit code of awk (2 = invalid pattern, RET = the reason)
+  _rr_o=$(printf '%s %d %d\n%s%s%sx' "$1" "${#2}" "${#3}" "$2" "$3" "$4" | LC_ALL=C "$CAP_REGEX" '
+# POSIX ERE matcher. It does not use the regex of awk. The match is the leftmost-longest match, as in `regexec`, and each error text is the text of glibc.
+function bad(m) { BAD = m; I = N + 1; return 0 }
+function node(k) { K[++NN] = k; CN[NN] = 0; return NN }
+function chr_node(c,   n) { n = node("c"); HAS[n, c] = 1; NEG[n] = 0; return n }
+function add_class(n, name,   i, c) {
+  if (!(name in CLS)) return 0
+  for (i = 1; i <= length(CLS[name]); i++) { c = substr(CLS[name], i, 1); HAS[n, c] = 1 }
+  return 1
+}
+# The next token in a bracket expression. TK is its kind ("" at the end), TC its character, TL its length.
+function br_tok(   c, d) {
+  if (I > N) { TK = ""; TL = 0; return }
+  c = substr(P, I, 1); TC = c; TL = 1; TK = "ch"
+  if (c == "[") { d = substr(P, I + 1, 1); if (d == "." || d == "=" || d == ":") { TK = d; TC = d; TL = 2 } }
+  else if (c == "-") TK = "-"
+  else if (c == "]") TK = "]"
+}
+# One element of a bracket expression. EK is its kind ("ch", ".", "=" or ":"), EV its character or name.
+function br_elem(hyphen,   k, c, i) {
+  I += TL; k = TK
+  if (k == "." || k == "=" || k == ":") {
+    if (I > N) return bad(EBRACK)
+    EV = ""
+    for (i = 0; ; i++) {
+      if (i >= 32) return bad(EBRACK)
+      c = substr(P, I++, 1)
+      if (I > N) return bad(EBRACK)
+      if (c == k && substr(P, I, 1) == "]") break
+      EV = EV c
+    }
+    I++; EK = k; return 1
+  }
+  if (k == "-" && !hyphen && substr(P, I, 1) != "]") return bad(I > N ? EBRACK : ERANGE)
+  EK = "ch"; EV = TC; return 1
+}
+function p_bracket(   n, first, k1, v1, range, i) {
+  n = node("c"); NEG[n] = 0
+  if (substr(P, I, 1) == "^") { NEG[n] = 1; I++ }
+  if (I > N) return bad("Invalid regular expression")
+  br_tok(); if (TK == "]") TK = "ch"
+  for (first = 1; ; first = 0) {
+    if (!br_elem(first)) return 0
+    k1 = EK; v1 = EV; range = 0; br_tok()
+    if (k1 != ":" && k1 != "=") {
+      if (TK == "") return bad(EBRACK)
+      if (TK == "-") {
+        I += TL; br_tok()
+        if (TK == "") return bad(EBRACK)
+        if (TK == "]") { I--; TK = "ch"; TC = "-"; TL = 1 } else range = 1
       }
-      if (c == "\\") o = o "\\\\";
-      else if (c == "]") { cc = 0; atom = 1; o = o "]"; }
-      else o = o c;
-    } else if (c == "\\") {
-      if (i >= n) { print "trailing backslash"; exit 2; }
-      ast = length(o) + 1; atom = 1; o = o substr(p, i, 2); i++;
-    } else if (c == "[") {
-      ast = length(o) + 1; cc = 1; atom = 0; o = o "[";
-      if (substr(p, i+1, 1) == "^") { o = o "^"; i++; }
-      if (substr(p, i+1, 1) == "]") { o = o "]"; i++; }
-    } else if (c == "(") {
-      dep++; grp[dep] = length(o) + 1; atom = 0; o = o c;
-    } else if (c == ")") {
-      if (dep > 0) { ast = grp[dep]; dep--; } else ast = length(o) + 1;
-      atom = 1; o = o c;
-    } else if (c == "|" || c == "^" || c == "$") {
-      atom = 0; o = o c;
-    } else if (c == "*" || c == "+" || c == "?") {
-      if (!atom) { print "invalid quantifier"; exit 2; }
-      atom = 0; o = o c;
-    } else if (c == "{" && match(substr(p, i), /^\{[0-9]+(,[0-9]*)?\}/)) {
-      if (!atom) { print "invalid quantifier"; exit 2; }
-      b = substr(p, i + 1, RLENGTH - 2); i += RLENGTH - 1;
-      k = index(b, ","); hcm = (k > 0);
-      m = (hcm ? substr(b, 1, k - 1) : b) + 0;
-      hi = (hcm && k < length(b)) ? (substr(b, k + 1) + 0) : -1;
-      if (hi >= 0 && m > hi) { print "invalid interval"; exit 2; }
-      if (eb) {
-        if (m > 255 || hi > 255) { print "interval too large"; exit 2; }
-        a = substr(o, ast); o = substr(o, 1, ast - 1); rep = "";
-        for (j = 0; j < m; j++) rep = rep a;
-        if (hcm && hi < 0) rep = rep "(" a ")*";
-        else if (hi > m) { opt = ""; for (j = m; j < hi; j++) opt = "(" a opt ")?"; rep = rep opt; }
-        o = o rep;
-      } else o = o "{" b "}";
-      atom = 0;
-    } else if (c == "{" && match(substr(p, i), /^\{[0-9]/)) {
-      print "invalid interval"; exit 2;
+    }
+    if (range) {
+      if (!br_elem(1)) return 0
+      br_tok()
+      if (EK == ":" || EK == "=") return bad(ERANGE)
+      if (length(v1) != 1 || length(EV) != 1) return bad("Invalid collation character")
+      if (ORD[v1] > ORD[EV]) return bad(ERANGE)
+      for (i = ORD[v1]; i <= ORD[EV]; i++) HAS[n, CHR[i]] = 1
+    } else if (k1 == ":") { if (!add_class(n, v1)) return bad("Invalid character class name") }
+    else { if (length(v1) != 1) return bad("Invalid collation character"); HAS[n, v1] = 1 }
+    if (TK == "") return bad(EBRACK)
+    if (TK == "]") { I += TL; return n }
+  }
+}
+function p_num(   c, v) {
+  for (v = -1; ; ) {
+    if (I > N) return -3
+    c = substr(P, I, 1)
+    if (c == "}" || c == ",") return v
+    I++
+    if (index("0123456789", c) == 0 || v == -2) v = -2
+    else { v = (v == -1 ? 0 : v) * 10 + c; if (v > 32768) v = 32768 }
+  }
+}
+function p_dup(a,   lo, hi, n) {
+  lo = p_num()
+  if (lo == -3) return bad("Unmatched \\{")
+  if (lo == -1) { if (substr(P, I, 1) == ",") lo = 0; else return bad(EBR) }
+  if (lo == -2) return bad(EBR)
+  if (substr(P, I, 1) == ",") { I++; hi = p_num(); if (hi == -3) return bad("Unmatched \\{") } else hi = lo
+  if (hi == -2 || (hi != -1 && lo > hi) || substr(P, I, 1) != "}") return bad(EBR)
+  I++
+  if (lo > 32767 || hi > 32767) return bad(EBIG)
+  return rep(a, lo, hi)
+}
+function rep(a, lo, hi,   n) { n = node("*"); C[n, 1] = a; LO[n] = lo; HI[n] = hi; return n }
+# One atom that is not a group. DUP is 0 if a quantifier cannot follow it.
+function p_atom(c,   a) {
+  DUP = 1
+  if (c == "[") return p_bracket()
+  if (c == ".") { a = node("c"); NEG[a] = 1; return a }
+  if (c == "^" || c == "$") { a = node("@"); AK[a] = c; DUP = 0; return a }
+  if (c == "*" || c == "+" || c == "?" || c == "{") return bad("Invalid preceding regular expression")
+  if (c != "\\") return chr_node(c)
+  if (I > N) return bad("Trailing backslash")
+  c = substr(P, I++, 1)
+  if (index("<>bB`\047", c)) { a = node("@"); AK[a] = c; DUP = 0; return a }
+  if (index("wWsS", c)) {
+    a = node("c"); NEG[a] = (c == "W" || c == "S")
+    if (c == "w" || c == "W") { add_class(a, "alnum"); HAS[a, "_"] = 1 } else add_class(a, "space")
+    return a
+  }
+  if (index("123456789", c)) return bad(c in CLOSED ? "back references are not available in the sh engine" : "Invalid back reference")
+  return chr_node(c)
+}
+function add(n, c) { C[n, ++CN[n]] = c }
+# The pattern. The open groups are on a stack and not in recursive calls, because the call stack of mawk is small.
+function parse(   d, c, a, alt, seq, grp) {
+  alt[0] = node("|"); seq[0] = node("&")
+  for (d = 0; I <= N; ) {
+    c = substr(P, I++, 1)
+    if (c == "|") { add(alt[d], seq[d]); seq[d] = node("&"); continue }
+    if (c == "(") { d++; grp[d] = ++NG; alt[d] = node("|"); seq[d] = node("&"); continue }
+    if (c == ")" && d > 0) { add(alt[d], seq[d]); a = alt[d]; CLOSED[grp[d]] = 1; d--; DUP = 1 }
+    else a = p_atom(c)
+    while (DUP && I <= N && BAD == "") {
+      c = substr(P, I, 1)
+      if (c == "*") { I++; a = rep(a, 0, -1) }
+      else if (c == "+") { I++; a = rep(a, 1, -1) }
+      else if (c == "?") { I++; a = rep(a, 0, 1) }
+      else if (c == "{") { I++; a = p_dup(a) }
+      else break
+    }
+    if (BAD != "") return 0
+    add(seq[d], a)
+  }
+  if (d > 0) return bad("Unmatched ( or \\(")
+  add(alt[0], seq[0]); return alt[0]
+}
+# NFA states. ST is the kind, "c" (reads a character of set SS), "@" (condition SS), "e" (EN exits) or "F" (end of the match).
+function state(k) { if (++NS > 100000) BAD = EBIG; ST[NS] = k; EN[NS] = 0; return NS }
+function exit_to(s, t) { EX[s, ++EN[s]] = t }
+function task(n, s, t) { WN[++WP] = n; WS[WP] = s; WT[WP] = t }
+# Makes the states of the pattern. A task is a node of the pattern that must lead from the state s to the state t.
+function build(top, first, last,   n, s, t, k, i, m) {
+  WP = 0; task(top, first, last)
+  while (WP > 0 && BAD == "") {
+    n = WN[WP]; s = WS[WP]; t = WT[WP--]; k = K[n]
+    if (k == "c" || k == "@") { m = state(k); SN[m] = t; exit_to(s, m); if (k == "c") SS[m] = n; else { SS[m] = AK[n]; COND = 1 } }
+    else if (k == "|") for (i = 1; i <= CN[n]; i++) task(C[n, i], s, t)
+    else if (k == "&") {
+      if (CN[n] == 0) exit_to(s, t)
+      for (i = 1; i <= CN[n]; i++) { m = i < CN[n] ? state("e") : t; task(C[n, i], s, m); s = m }
     } else {
-      ast = length(o) + 1; atom = 1; o = o c;
+      for (i = 1; i <= LO[n] && BAD == ""; i++) { m = state("e"); task(C[n, 1], s, m); s = m }
+      if (HI[n] == -1) { m = state("e"); exit_to(s, m); task(C[n, 1], m, m); s = m }
+      else for (; i <= HI[n] && BAD == ""; i++) { exit_to(s, t); m = state("e"); task(C[n, 1], s, m); s = m }
+      exit_to(s, t)
     }
   }
-  if (cc) { print "unmatched ["; exit 2; }
-  if (dep > 0) { print "unmatched ("; exit 2; }
-  return o;
+}
+function is_word(c) { return c != "" && ((c == "_") || index(CLS["alnum"], c) > 0) }
+function holds(k, prev, c,   w) {
+  if (k == "^" || k == "`") return prev == 0
+  if (k == "$" || k == "\047") return c == ""
+  w = is_word(c)
+  if (k == "<") return prev != 2 && w
+  if (k == ">") return prev == 2 && !w
+  if (k == "b") return (prev == 2) != w
+  return (prev == 2) == w
+}
+# DFA states, made when the text needs them. The key is "<search> <previous> <NFA states>". <previous> is 0 at the start of the text, 2 after a word character.
+function dfa(key) {
+  if (key in ID) return ID[key]
+  if (ND >= 3000) { split("", ID); split("", KEY); split("", TR); split("", AC); ND = 0; GEN++ }
+  KEY[++ND] = key; ID[key] = ND
+  return ND
+}
+# One step from the DFA state d with the character c ("" at the end). The results are NX (next DFA state, 0 if none) and OK (a match ends before c).
+function step(d, c,   f, nf, i, j, s, k, u, prev, out, stk, sp, gen, w) {
+  nf = split(KEY[d], f, " "); u = f[1]; prev = f[2]; OK = 0; out = ""; MARK++
+  sp = 0; for (i = nf; i >= 3; i--) stk[++sp] = f[i]
+  while (sp > 0) {
+    s = stk[sp--]
+    if (SEEN[s] == MARK) continue
+    SEEN[s] = MARK; k = ST[s]
+    if (k == "c") { if (c != "" && (((SS[s], c) in HAS) != NEG[SS[s]]) && NEXT[SN[s]] != MARK) { NEXT[SN[s]] = MARK; out = out " " SN[s] } }
+    else if (k == "e") { for (j = EN[s]; j >= 1; j--) stk[++sp] = EX[s, j] }
+    else if (k == "@") { if (holds(SS[s], prev, c)) stk[++sp] = SN[s] }
+    else OK = 1
+  }
+  if (u && NEXT[START] != MARK) out = out " " START
+  gen = GEN; w = (COND && is_word(c)) ? 2 : 1
+  NX = (out == "" || c == "") ? 0 : dfa(u " " w out)
+  if (gen == GEN) { TR[d, c] = NX; AC[d, c] = OK }
+}
+# at(j) is the character j of the text, and slice(a, n) is a part of it. Some awks count from the start of the string in each substr.
+# Thus the text has two windows. BL is a block of 8192 characters from BS to BE - 1, and CL has 128 characters of it from CS to CE - 1.
+function block(a) { BS = a; BL = substr(S, a, 8192); BE = a + 8192; CS = CE = 0 }
+function at(j) {
+  if (j < CS || j >= CE) {
+    if (j < BS || j >= BE) block(j)
+    CS = j; CL = substr(BL, j - BS + 1, 128); CE = j + 128; if (CE > BE) CE = BE
+  }
+  return substr(CL, j - CS + 1, 1)
+}
+function slice(a, n) {
+  if (n <= 0) return ""
+  if (n > 8192) return substr(S, a, n)
+  if (a < BS || a + n > BE) block(a)
+  return substr(BL, a - BS + 1, n)
+}
+# lines() reads the rest of the input. It joins the lines in groups, because one long string that grows with each line needs quadratic time.
+function lines(   line, t, i, n, k) {
+  t = ""; n = 0; k = 0
+  while ((getline line) > 0) {
+    t = (k++ == 0) ? line : t "\n" line
+    if (k == 256) { PART[++n] = t; k = 0; t = "" }
+  }
+  if (k > 0) PART[++n] = t
+  for (; n > 1; n = k) {
+    k = 0
+    for (i = 1; i <= n; i += 2) { t = i < n ? PART[i] "\n" PART[i + 1] : PART[i]; PART[++k] = t }
+  }
+  return n ? PART[1] : ""
+}
+# scan(i, u). With u = 0 the result is the end of the longest match that starts at i. With u = 1 it is the first end of a match that starts at i or after it. The result is 0 if there is no match.
+function scan(i, u,   d, j, c, e) {
+  d = dfa(u " " (i == 1 ? 0 : (COND && is_word(at(i - 1))) ? 2 : 1) " " START); e = 0
+  for (j = i; ; j++) {
+    c = j > L ? "" : (j >= CS && j < CE) ? substr(CL, j - CS + 1, 1) : at(j)
+    if ((d, c) in TR) { NX = TR[d, c]; OK = AC[d, c] } else step(d, c)
+    if (OK) { e = j; if (u) return e }
+    if (NX == 0) return e
+    d = NX
+  }
+}
+# The leftmost-longest match at i or after it. The result is 1 if there is one, with the start MS and the end ME.
+function search(i,   j, e) {
+  j = scan(i, 1); if (j == 0) return 0
+  for (; i <= j; i++) { e = scan(i, 0); if (e) { MS = i; ME = e; return 1 } }
+  return 0
 }
 BEGIN {
-  eb = !(match("abc", "[a-z]{2,3}") && RLENGTH == 3);
-  p = fix_ere(ENVIRON["SHIMU_RE_P"], eb);
-  s = ""; _rf = 1;
-  while ((getline _rl) > 0) { if (_rf) { s = _rl; _rf = 0; } else s = s "\n" _rl; }
-  if (length(s) > 0) s = substr(s, 1, length(s) - 1);
-  md = ENVIRON["SHIMU_RE_M"];
-  if (md == "match") exit (s ~ p ? 10 : 11);
-  r = ENVIRON["SHIMU_RE_R"]; pad = ""; s1 = "\001D\002"; s2 = "\001E\002";
-  while (index(s, s1) > 0 || index(s, s2) > 0) { pad = pad "X"; s1 = "\001D" pad "\002"; s2 = "\001E" pad "\002"; }
-  t = s; gsub(p, s1 "&" s2, t);
-  out = ""; l1 = length(s1); l2 = length(s2); prev_ne = 0;
-  while ((i1 = index(t, s1)) > 0) {
-    if (i1 > 1) { if (md == "replace") out = out substr(t, 1, i1 - 1); prev_ne = 0; }
-    t = substr(t, i1 + l1); i2 = index(t, s2);
-    if (i2 == 0) break;
-    m = substr(t, 1, i2 - 1); t = substr(t, i2 + l2);
-    if (length(m) == 0 && prev_ne) { prev_ne = 0; continue; }
-    if (md == "replace") out = out r; else printf "%d:%s\n", length(m), m;
-    prev_ne = (length(m) > 0) ? 1 : 0;
+  for (i = 1; i < 256; i++) { CHR[i] = sprintf("%c", i); ORD[CHR[i]] = i }
+  EBRACK = "Unmatched [, [^, [:, [., or [="; ERANGE = "Invalid range end"; EBR = "Invalid content of \\{\\}"; EBIG = "Regular expression too big"
+  CLS["digit"] = "0123456789"; CLS["lower"] = "abcdefghijklmnopqrstuvwxyz"; CLS["upper"] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  CLS["alpha"] = CLS["lower"] CLS["upper"]; CLS["alnum"] = CLS["alpha"] CLS["digit"]; CLS["xdigit"] = CLS["digit"] "abcdefABCDEF"
+  CLS["blank"] = " \t"; CLS["space"] = " \t\n\r\f\v"; CLS["cntrl"] = CHR[127]; CLS["punct"] = ""
+  for (i = 1; i < 32; i++) CLS["cntrl"] = CLS["cntrl"] CHR[i]
+  for (i = 33; i < 127; i++) if (index(CLS["alnum"], CHR[i]) == 0) CLS["punct"] = CLS["punct"] CHR[i]
+  CLS["graph"] = CLS["alnum"] CLS["punct"]; CLS["print"] = " " CLS["graph"]
+  # For `findall` each match starts with ":", and each more line of the match starts with "+".
+  # The input is the line "<mode> <pattern length> <replacement length>", then the pattern, the replacement, the text and an "x".
+  getline line; split(line, f, " "); S = lines()
+  P = substr(S, 1, f[2]); R = substr(S, f[2] + 1, f[3]); S = substr(S, f[2] + f[3] + 1); L = length(S) - 1; S = substr(S, 1, L); block(1)
+  N = length(P); I = 1; BAD = ""; top = parse()
+  if (BAD == "") { START = state("e"); s = state("F"); build(top, START, s) }
+  if (BAD != "") { print BAD; exit 2 }
+  if (f[1] == "match") exit (scan(1, 1) ? 10 : 11)
+  off = 1; prev_ne = 0
+  while (search(off)) {
+    if (MS == off && ME == off && prev_ne) {
+      if (off > L) break
+      if (f[1] == "replace") printf "%s", at(off)
+      off++; prev_ne = 0; continue
+    }
+    if (f[1] == "replace") printf "%s%s", slice(off, MS - off), R
+    else { m = slice(MS, ME - MS); if (index(m, "\n")) gsub(/\n/, "\n+", m); print ":" m }
+    if (ME == MS) {
+      if (ME > L) { off = ME; break }
+      if (f[1] == "replace") printf "%s", at(ME)
+      off = ME + 1; prev_ne = 0
+    } else { off = ME; prev_ne = 1 }
   }
-  if (md == "replace") printf "%sx", out t;
-}'
+  if (f[1] == "replace") printf "%sx", substr(S, off)
 }
-
-py_re_sh() {
-  # py_re_sh <match|replace|findall> (reads NUL-delimited pat\0txt or pat\0rep\0txt on stdin; byte-oriented POSIX ERE)
-  python3 -I -W ignore -c '
-import re, sys
-CLS = {
-    b"alnum":b"0-9A-Za-z",b"alpha":b"A-Za-z",b"blank":b" \\t",b"cntrl":b"\\x00-\\x1f\\x7f",
-    b"digit":b"0-9",b"graph":b"\\x21-\\x7e",b"lower":b"a-z",b"print":b"\\x20-\\x7e",
-    b"punct":b"!\"#$%&'\''()*+,\\-./:;<=>?@\\[\\\\\\]^_`{|}~",b"space":b" \\t\\n\\r\\f\\v",
-    b"upper":b"A-Z",b"xdigit":b"0-9A-Fa-f",
-}
-def ere_to_py(p):
-    o, i, n, cc = [], 0, len(p), False
-    while i < n:
-        c = p[i:i+1]
-        if cc:
-            if c == b"[" and p[i+1:i+2] == b":":
-                k = p.find(b":]", i + 2)
-                if k == -1: raise re.error("unterminated character class")
-                nm = p[i+2:k]
-                if nm not in CLS: raise re.error("invalid character class: " + nm.decode("latin1"))
-                o.append(CLS[nm]); i = k + 2; continue
-            if c == b"\\": o.append(b"\\\\")
-            elif c == b"]": cc = False; o.append(b"]")
-            else: o.append(c)
-        elif c == b"\\" and i + 1 < n:
-            nx = p[i+1:i+2]
-            if (b"A" <= nx <= b"Z") or (b"a" <= nx <= b"z") or (b"0" <= nx <= b"9"):
-                o.append(nx)
-            else:
-                o.append(p[i:i+2])
-            i += 2; continue
-        elif c == b"{":
-            j = i + 1
-            while j < n and b"0" <= p[j:j+1] <= b"9": j += 1
-            if j > i + 1:
-                if j < n and p[j:j+1] == b",":
-                    j += 1
-                    while j < n and b"0" <= p[j:j+1] <= b"9": j += 1
-                if j >= n or p[j:j+1] != b"}":
-                    raise re.error("Unmatched {")
-            o.append(c)
-        elif c == b"(":
-            if p[i+1:i+2] == b"?": raise re.error("invalid regex: nothing to repeat")
-            o.append(c)
-        elif c == b"[":
-            cc = True; o.append(b"[")
-            if p[i+1:i+2] == b"^": o.append(b"^"); i += 1
-            if p[i+1:i+2] == b"]": o.append(b"\\]"); i += 1
-        elif c == b"$": o.append(b"\\Z")
-        else: o.append(c)
-        i += 1
-    return b"".join(o)
-mode = sys.argv[1]
-parts = sys.stdin.buffer.read().split(b"\x00")
-pat = parts[0]
-if mode == "replace":
-    r, s = parts[1], parts[2]
-else:
-    s = parts[1]
-try: rx = re.compile(ere_to_py(pat), re.DOTALL)
-except re.error as e: sys.stderr.write(str(e)); sys.exit(2)
-if mode == "match": sys.exit(0 if rx.search(s) else 1)
-prev_ne = False; prev_end = -1
-if mode == "replace":
-    out = []; pos = 0
-    for m in rx.finditer(s):
-        if m.start() == m.end() and prev_ne and m.start() == prev_end: prev_ne = False; continue
-        out.append(s[pos:m.start()]); out.append(r); pos = m.end()
-        prev_ne = (m.end() > m.start()); prev_end = m.end()
-    out.append(s[pos:])
-    sys.stdout.buffer.write(b"".join(out) + b"x")
-else:
-    for m in rx.finditer(s):
-        if m.start() == m.end() and prev_ne and m.start() == prev_end: prev_ne = False; continue
-        vb = m.group(0)
-        sys.stdout.buffer.write(f"{len(vb)}:".encode() + vb + b"\n")
-        prev_ne = (m.end() > m.start()); prev_end = m.end()
-' "$1"
+' 2>&1; printf '::%d' "$?")
+  _rr_c=${_rr_o##*::}
+  RET=${_rr_o%::*}
+  if [ "$_rr_c" -ne 0 ]; then strip_trailing_nl_str "$RET"; fi
+  return "$_rr_c"
 }
 
 is_sensitive_http_hdr_sh() {
@@ -2274,6 +2386,61 @@ __SHIMU_PY_HTTP__
   RET=$_hresm; return 0
 }
 
+is_root_or_dot_sh() {
+  # is_root_or_dot_sh <path>: true for `/`, `.`, `..`, a path that ends in `/.` or `/..`, and each other name of `/`.
+  # A removal of one of these deletes files that the caller did not name. Some versions of `rm` do not refuse them.
+  _rod=$1
+  [ -n "$_rod" ] || return 1
+  while :; do case $_rod in ?*/) _rod=${_rod%/} ;; *) break ;; esac; done
+  case $_rod in /|.|..|*/.|*/..) return 0 ;; esac
+  [ ! -L "$_rod" ] && [ "$_rod" -ef / ] 2>/dev/null
+}
+
+path_hidden_sh() {
+  # path_hidden_sh <path>: true if a directory in the path does not permit a search. `-e` is false for such a path also when it exists.
+  _phs=$1
+  while :; do
+    while :; do case $_phs in ?*/) _phs=${_phs%/} ;; *) break ;; esac; done
+    case $_phs in
+    ''|/) return 1 ;;
+    */*) _phs=${_phs%/*}; _phs=${_phs:-/} ;;
+    *) [ ! -x . ]; return ;;
+    esac
+    if [ -d "$_phs" ]; then [ ! -x "$_phs" ]; return; fi
+  done
+}
+
+proc_exec_sh() {
+  # proc_exec_sh <argv...>: replaces this shell with the program. If it cannot start, the message and the exit code are the same as in the C engine.
+  _px_e="No such file or directory"
+  case $1 in
+  '') ;;
+  */*)
+    if [ -f "$1" ] && [ -x "$1" ]; then exec "$@"; fi
+    if [ -e "$1" ]; then _px_e="Permission denied"; fi ;;
+  *)
+    _px_ifs=$IFS; IFS=:; set -f
+    for _px_d in $PATH; do
+      _px_f="${_px_d:-.}/$1"
+      if [ -f "$_px_f" ]; then
+        if [ -x "$_px_f" ]; then set +f; IFS=$_px_ifs; exec "$@"; fi
+        _px_e="Permission denied"
+      fi
+    done
+    set +f; IFS=$_px_ifs ;;
+  esac
+  printf "proc/run: exec failed for '%s': %s\n" "$1" "$_px_e" >&2
+  exit 127
+}
+
+is_link_with_slash_sh() {
+  # `link/` is the directory behind the link, but `rmdir` cannot remove it by that name
+  case $1 in ?*/) ;; *) return 1 ;; esac
+  _lws=$1
+  while :; do case $_lws in ?*/) _lws=${_lws%/} ;; *) break ;; esac; done
+  [ -L "$_lws" ]
+}
+
 call_builtin_caps() {
   # call_builtin_caps <name> <args_lid> <env_id>
   _bn=$1
@@ -2343,7 +2510,8 @@ call_builtin_caps() {
       set -- "$_cmd"
       ipc_close_in_subshell_sh
       restore_caller_env_sh
-      sh -c "$1" 2>&1
+      # The inner shell writes "Killed" and other such messages, and they are not part of the output
+      ( ( exec sh -c "$1" 2>&1 ); exit $? ) 2>/dev/null
       _ec=$?
       printf '::%d' "$_ec"
     )
@@ -2462,45 +2630,12 @@ print(obj if isinstance(obj, str) else json.dumps(obj))
   re/match?)
     req2_cap_sh "re/match?" "regex" "S" "S" || return 1
     vget2 _pat "$_v1" _txt "$_v2"
-    case $CAP_REGEX in
-    awk|gawk|mawk)
-      _rerr=$(printf '%sx' "$_txt" | SHIMU_RE_P=$_pat awk_re_sh match 2>&1); _rrc=$?
-      if [ "$_rrc" -eq 10 ]; then _rrc=0; elif [ "$_rrc" -eq 11 ]; then _rrc=1; else _rrc=2; fi ;;
-    python3)
-      _rerr=$(printf '%s\000%s' "$_pat" "$_txt" | py_re_sh match 2>&1); _rrc=$? ;;
-    grep)
-      # Reject leading invalid ERE quantifiers like (?i) that GNU grep treats literally
-      _gr_bad=0; _gr_s=$_pat; _gr_cc=0; _gr_atom=0; _gr_esc=0
-      while [ -n "$_gr_s" ]; do
-        _gr_r=${_gr_s#?}; _gr_c=${_gr_s%"$_gr_r"}; _gr_s=$_gr_r
-        if [ "$_gr_esc" -eq 1 ]; then _gr_esc=0; _gr_atom=1; continue; fi
-        if [ "$_gr_cc" -eq 1 ]; then
-          [ "$_gr_c" = "]" ] && { _gr_cc=0; _gr_atom=1; }
-          continue
-        fi
-        case $_gr_c in
-        '\') _gr_esc=1 ;;
-        '[') _gr_cc=1; _gr_atom=0
-             case $_gr_s in '^'*) _gr_s=${_gr_s#^} ;; esac
-             case $_gr_s in ']'*) _gr_s=${_gr_s#]} ;; esac ;;
-        '('|'|'|'^'|'$') _gr_atom=0 ;;
-        ')') _gr_atom=1 ;;
-        '*'|'+'|'?') [ "$_gr_atom" -eq 0 ] && { _gr_bad=1; break; }; _gr_atom=0 ;;
-        *) _gr_atom=1 ;;
-        esac
-      done
-      if [ "$_gr_bad" -eq 1 ]; then
-        _rerr="invalid quantifier"; _rrc=2
-      elif printf 'a' | grep -Eqz 'a' 2>/dev/null; then
-        _rerr=$(printf '%s' "$_txt" | grep -Eqz -- "$_pat" 2>&1); _rrc=$?
-      else
-        _rerr=$(printf '%s\n' "$_txt" | grep -Eq -- "$_pat" 2>&1); _rrc=$?
-      fi ;;
+    re_run_sh match "$_pat" "" "$_txt"
+    case $? in
+    10) RET=$V_TRUE; return 0 ;;
+    11) RET=$V_FALSE; return 0 ;;
+    *) rerr "re/match?: invalid regex: $RET"; return 1 ;;
     esac
-    if [ "$_rrc" -eq 0 ]; then RET=$V_TRUE
-    elif [ "$_rrc" -eq 1 ]; then RET=$V_FALSE
-    else strip_trailing_nl_str "$_rerr"; rerr "re/match?: invalid regex: $RET"; return 1; fi
-    return 0
     ;;
   re/replace)
     ac 3 3 || return 1
@@ -2510,20 +2645,8 @@ print(obj if isinstance(obj, str) else json.dumps(obj))
     rt "$_v2" S || return 1
     rt "$_v3" S || return 1
     eval "_pat=\$VV_$_v1; _rep=\$VV_$_v2; _txt=\$VV_$_v3"
-    case $CAP_REGEX in
-    awk|gawk|mawk)
-      _rout=$(printf '%sx' "$_txt" | SHIMU_RE_P=$_pat SHIMU_RE_R=$_rep awk_re_sh replace 2>&1) || { strip_trailing_nl_str "$_rout"; rerr "re/replace: invalid regex: $RET"; return 1; }
-      _rout=${_rout%x}
-      ;;
-    python3)
-      _rout=$(printf '%s\000%s\000%s' "$_pat" "$_rep" "$_txt" | py_re_sh replace 2>&1) || { strip_trailing_nl_str "$_rout"; rerr "re/replace: invalid regex: $RET"; return 1; }
-      _rout=${_rout%x}
-      ;;
-    *)
-      rerr "re/replace: requires awk or python3"; return 1
-      ;;
-    esac
-    mks "$_rout"; return 0
+    re_run_sh replace "$_pat" "$_rep" "$_txt" || { rerr "re/replace: invalid regex: $RET"; return 1; }
+    mks "${RET%x}"; return 0
     ;;
 
   # ---- Pure-Core / Accelerated Crypto Hash ----
@@ -2742,6 +2865,7 @@ print(obj if isinstance(obj, str) else json.dumps(obj))
     req1_cap_sh "fs/list" "fs-read" "S" "fs-rich" || return 1
     vget _fp "$_v1"
     req_fsr "$_fp" 1 || return 1
+    if path_hidden_sh "$_fp"; then rerr "fs/list: cannot list '$_fp': permission denied"; return 1; fi
     if [ ! -d "$_fp" ]; then rerr "fs/list: not a directory '$_fp'"; return 1; fi
     if [ ! -r "$_fp" ]; then rerr "fs/list: cannot list '$_fp': permission denied"; return 1; fi
     fs_list_dir_sorted_sh "$_fp"
@@ -2788,6 +2912,9 @@ print(obj if isinstance(obj, str) else json.dumps(obj))
       *)  req_fsr "${_mv_dd%/}/${_mv_lt}" 1 || return 1 ;;
       esac
     fi
+    if is_root_or_dot_sh "$_src"; then
+      rerr "fs/mv: cannot move '$_src' (the root, '.' or '..')"; return 1
+    fi
     if [ -e "$_src" ] || [ -L "$_src" ]; then
       _mv_tgt=$_dst
       if [ -d "$_dst" ]; then
@@ -2800,6 +2927,10 @@ print(obj if isinstance(obj, str) else json.dumps(obj))
       fi
       if [ "$_src" = "$_mv_tgt" ] || ( [ ! -L "$_src" ] && [ ! -L "$_mv_tgt" ] && [ "$_src" -ef "$_mv_tgt" ] 2>/dev/null ); then
         RET=$V_TRUE; return 0
+      fi
+      if [ -L "$_src" ] && [ ! -L "$_mv_tgt" ] && [ "$_src" -ef "$_mv_tgt" ] 2>/dev/null; then
+        # A rename puts a link in the place of its own target, and the data is lost
+        rerr "fs/mv: failed '$_src' -> '$_dst'"; return 1
       fi
       if [ -L "$_src" ] && [ -L "$_mv_tgt" ]; then
         case $_src in */*) _msd=${_src%/*}; [ -z "$_msd" ] && _msd="/"; _msb=${_src##*/} ;; *) _msd="."; _msb=$_src ;; esac
@@ -2827,10 +2958,16 @@ print(obj if isinstance(obj, str) else json.dumps(obj))
         rerr "fs/rm: cannot remove fs-root itself"; return 1
       fi
     fi
+    if is_root_or_dot_sh "$_fp"; then
+      rerr "fs/rm: cannot remove '$_fp' (the root, '.' or '..')"; return 1
+    fi
+    if is_link_with_slash_sh "$_fp"; then
+      rerr "fs/rm: failed for '$_fp'"; return 1
+    fi
     if ! rm -rf -- "$_fp" 2>/dev/null; then
       if [ -d "$_fp" ] && [ ! -L "$_fp" ] && rmdir -- "$_fp" 2>/dev/null; then
         :
-      elif [ -e "$_fp" ] || [ -L "$_fp" ]; then
+      elif [ -e "$_fp" ] || [ -L "$_fp" ] || path_hidden_sh "$_fp"; then
         rerr "fs/rm: failed for '$_fp'"; return 1
       fi
     fi

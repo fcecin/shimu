@@ -10,13 +10,13 @@ CES engine room (`base/lib/ces/`, invoked as `shimu -x ces`).
 base/cmd/lichen.shimu
   -> cli.shimu / mcp.shimu
     -> lichen.shimu
-      -> base/lib/ces/ces.shimu     (invisible rock substrate)
-      -> lib/substrate.shimu        (rock pool, HRW, lichen:* codecs, pluggable backend)
+      -> base/lib/ces/ces.shimu     (the CES servers)
+      -> lib/substrate.shimu        (server pool, HRW, lichen:* codecs, pluggable backend)
       -> lib/identity.shimu         (Ed25519 identity, 3-way profiles, KERI succession, trust)
-      -> lib/commons.shimu          (f1/c1 CAS swarm, private d1 drops, commons, archives)
+      -> lib/commons.shimu          (f1/c1 CAS swarm, private d1 files, commons, archives)
       -> lib/protocol.shimu         (open declarative Lua protocol registry & runner)
-      -> lib/relay_protocols.shimu  (pipe, room, queue, parcel over Lua workers)
-      -> lib/sim.shimu              (in-memory multi-rock world, churn/tithe sim, telemetry)
+      -> lib/relay_protocols.shimu  (pipe, room, queue, send/inbox over Lua workers)
+      -> lib/sim.shimu              (in-memory multi-server world, churn/donation sim, telemetry)
 ```
 
 No library module imports upward from `cli.shimu` or `mcp.shimu`, and no module
@@ -24,8 +24,8 @@ in `base/lib/ces/` imports from `base/lib/lichen/`.
 
 ## Key Mechanisms
 
-1. **Invisible Rock Pool & Peer-Salted HRW Reads:**
-   Writes place replicas on `R` rocks via Rendezvous (HRW) hashing over the
+1. **Server Pool & Peer-Salted HRW Reads:**
+   Writes place replicas on `R` servers via Rendezvous (HRW) hashing over the
    content hash. Reads order candidate replicas using a peer-salted HRW key
    `sha256(peer_pubkey | hash | rock_id)` so read traffic and fund-on-open
    co-funding spread evenly across all replicas instead of starving secondaries.
@@ -42,7 +42,7 @@ in `base/lib/ces/` imports from `base/lib/lichen/`.
    built-in protocols (`pipe`, `room`, `queue`, `parcel`) have zero privileged
    hooks inside `base/lib/ces/`.
 4. **Multi-Peer Runtime Simulation (`lichen sim`):**
-   `lichen/set-backend!` injects an in-memory multi-rock world implementing rent
-   burn, expiry sweeps, rock churn, Ed25519 head verification, and exact wire
+   `lichen/set-backend!` injects an in-memory multi-server world implementing rent
+   burn, expiry sweeps, server churn, Ed25519 head verification, and exact wire
    emulation of the Lua workers so survival, deduplication, and throughput can
    be measured offline in milliseconds.

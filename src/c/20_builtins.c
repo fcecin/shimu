@@ -357,6 +357,15 @@ static Val *call_builtin_fast(u8 pid, cstr name, Val **args, uz argc, Env *env) 
       if (args[0]->type == T_MAP)  return mki((i64)ML(args[0]));
       if (args[0]->type == T_STR)  return mki((i64)A0SL);
       RERR("len: expected list, map, or str");
+    case PRIM_EMPTY_P:
+      if (!check_argc("empty?", argc, 1, 1)) return V_NIL;
+      if (args[0]->type == T_LIST) return mk_bool(LL(args[0]) == 0);
+      if (args[0]->type == T_MAP)  return mk_bool(ML(args[0]) == 0);
+      if (args[0]->type == T_STR)  return mk_bool(A0SL == 0);
+      RERR("empty?: expected list, map, or str");
+    case PRIM_IDENTITY:
+      if (!check_argc("identity", argc, 1, 1)) return V_NIL;
+      return args[0];
     case PRIM_NTH: {
       if (!check_argc("nth", argc, 2, 2) || !expect_t("nth", args[0], T_LIST) || !expect_t("nth", args[1], T_INT)) return V_NIL;
       i64 n = (i64)LL(args[0]), idx = A1I;
@@ -550,7 +559,7 @@ static Val *call_builtin_fast(u8 pid, cstr name, Val **args, uz argc, Env *env) 
       uz n = LL(args[0]);
       i64 idx = A1I;
       if (idx < 0) idx += (i64)n;
-      if (idx < 0 || (uz)idx >= n) RERR("list/set: index out of bounds");
+      if (idx < 0 || (u64)idx >= n) RERR("list/set: index out of bounds");
       Val *v = args[2];
       if (args[0]->u.list.raw_bytes && v->type == T_INT && v->u.i >= 0 && v->u.i <= 255) {
         Val *out = mkl_bytes_c(args[0]->u.list.raw_bytes, n);
@@ -771,7 +780,7 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     EXP_T(0, T_STR); EXP_T(1, T_STR);
     i64 start = 0;
     if (argc == 3) { EXP_T(2, T_INT); start = args[2]->u.i; if (start < 0) start = 0; }
-    if ((uz)start > A0SL) return mki(-1);
+    if ((u64)start > A0SL) return mki(-1);
     if (A1SL == 0) return mki(start);
     cstr hit = strstr(A0S + (uz)start, A1S);
     return mki(hit ? (i64)(hit - A0S) : -1);
@@ -866,7 +875,7 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     i64 k = A1I;
     if (k < 0) k = 0;
     uz len = LL(args[0]);
-    uz cut = (uz)k > len ? len : (uz)k;
+    uz cut = (u64)k > len ? len : (uz)k;
     if (name[5] == 's') {
       Val *a = args[0]->u.list.raw_bytes ? mkl_bytes_c(args[0]->u.list.raw_bytes, cut) : mkl();
       Val *b = args[0]->u.list.raw_bytes ? mkl_bytes_c(args[0]->u.list.raw_bytes + cut, len - cut) : mkl();
@@ -1127,17 +1136,6 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     REQ_FSR();
     if (g_call_depth >= 150) RERR("recursion depth exceeded (limit: 150)");
     char *src = NULL;
-#if defined(__wasm__)
-    WasmVfsEntry *ve = wasm_vfs_find(A0S);
-    if (ve) {
-      src = (char *)malloc(ve->len + 1);
-      if (!src) RERR("load: out of memory");
-      if (ve->len) memcpy(src, ve->data, ve->len);
-      src[ve->len] = '\0';
-    } else {
-      RERR("load: cannot read '%s'", A0S);
-    }
-#else
     struct stat st;
     if (stat(A0S, &st) != 0 || S_ISDIR(st.st_mode))
       RERR("load: cannot read '%s'", A0S);
@@ -1146,7 +1144,6 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     src = read_stream_all_env(f, env);
     fclose(f);
     if (!src) return V_NIL;
-#endif
     script_path_push_c(A0S);
     g_load_depth++;
     g_call_stack[g_call_depth++] = "load";
@@ -1337,42 +1334,15 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
   }
   if (IS("fs/exists?") || IS("fs/dir?") || IS("fs/file?")) {
     REQ_FSR();
-#if defined(__wasm__)
-    WasmVfsEntry *ve = wasm_vfs_find(A0S);
-    int isd = (!ve) && wasm_vfs_is_dir(A0S);
-    if (name[3] == 'd') return mk_bool(isd);
-    if (name[3] == 'f') return mk_bool(ve != NULL);
-    return mk_bool(ve != NULL || isd);
-#else
     struct stat st;
     if (stat(A0S, &st) != 0) return V_FALSE;
     if (name[3] == 'd') return mk_bool(S_ISDIR(st.st_mode));
     if (name[3] == 'f') return mk_bool(S_ISREG(st.st_mode));
     return V_TRUE;
-#endif
   }
   FN("fs/stat") {
     REQ_FSR();
     Val *m = mkm();
-#if defined(__wasm__)
-    WasmVfsEntry *ve = wasm_vfs_find(A0S);
-    int isd = (!ve) && wasm_vfs_is_dir(A0S);
-    if (!ve && !isd) {
-      mput(m, "exists", V_FALSE);
-      mput(m, "type", V_NIL);
-      mputi(m, "size", 0);
-      mput(m, "mtime", V_NIL); mput(m, "mode", V_NIL);
-      mput(m, "uid", V_NIL); mput(m, "gid", V_NIL); mput(m, "links", V_NIL);
-      return m;
-    }
-    mput(m, "exists", V_TRUE);
-    mputs(m, "type", isd ? "dir" : "file");
-    mput(m, "size", mki(ve ? (i64)ve->len : 0));
-    mputi(m, "mtime", 0);
-    mputi(m, "mode", isd ? 0755 : 0644);
-    mputi(m, "uid", 0); mputi(m, "gid", 0); mputi(m, "links", 1);
-    return m;
-#else
     struct stat st;
     if (stat(A0S, &st) != 0) {
       mput(m, "exists", V_FALSE);
@@ -1399,15 +1369,9 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     mputi(m, "gid", (i64)st.st_gid);
     mputi(m, "links", (i64)st.st_nlink);
     return m;
-#endif
   }
   FN("fs/read") {
     REQ_FSR();
-#if defined(__wasm__)
-    WasmVfsEntry *ve = wasm_vfs_find(A0S);
-    if (!ve) RERR("fs/read: cannot read '%s'", A0S);
-    return mk_str_n((const char *)ve->data, ve->len);
-#else
     struct stat st;
     if (stat(A0S, &st) != 0 || S_ISDIR(st.st_mode))
       RERR("fs/read: cannot read '%s'", A0S);
@@ -1417,23 +1381,16 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     fclose(f);
     if (!s) return V_NIL;
     Val *v = mks(s); free(s); return v;
-#endif
   }
   if (IS("fs/write") || IS("fs/append")) {
     if (!req2_cap(name, "fs-write", args, argc, T_STR, T_STR) || !require_fs_root_c(A0S, 1)) return V_NIL;
     int app = (IS("fs/append"));
-#if defined(__wasm__)
-    if (!wasm_vfs_set(A0S, (const unsigned char *)A1S, A1SL, app))
-      RERR("%s: out of memory writing '%s'", name, A0S);
-    return V_TRUE;
-#else
     FILE *f = fopen(A0S, app ? "ab" : "wb");
     if (!f) RERR("%s: cannot %s '%s'", name, app ? "append" : "write", A0S);
     int ok = (A1SL == 0) || (fwrite(A1S, 1, A1SL, f) == A1SL);
     if (fclose(f) != 0) ok = 0;
     if (!ok) RERR("%s: cannot %s '%s'", name, app ? "append" : "write", A0S);
     return V_TRUE;
-#endif
   }
   FN("fs/mktemp") {
     if (!check_argc(name, argc, 0, 2) || !require_cap("fs-write")) return V_NIL;
@@ -1910,32 +1867,6 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
   FN("fs/list") {
     if (!check_argc(name, argc, 1, 1) || !require_cap("fs-read") || !require_cap("fs-rich") || !expect_t(name, args[0], T_STR)) return V_NIL;
     if (!require_fs_root_c(A0S, 1)) return V_NIL;
-#if defined(__wasm__)
-    char norm[PATH_MAX];
-    wasm_vfs_norm(A0S, norm, sizeof(norm));
-    if (!wasm_vfs_is_dir(norm)) RERR("fs/list: not a directory '%s'", A0S);
-    size_t nl = strlen(norm);
-    Val *l = mkl();
-    for (size_t i = 0; i < g_wasm_vfs_len; i++) {
-      const char *ep = g_wasm_vfs[i].path;
-      const char *rest = NULL;
-      if (nl == 1 && norm[0] == '/') {
-        if (ep[0] == '/') rest = ep + 1;
-      } else if (strncmp(ep, norm, nl) == 0 && ep[nl] == '/') {
-        rest = ep + nl + 1;
-      }
-      if (!rest || !*rest) continue;
-      const char *sl = strchr(rest, '/');
-      size_t clen = sl ? (size_t)(sl - rest) : strlen(rest);
-      int dup = 0;
-      FOR(k, LL(l)) {
-        if (LI(l, k)->u.str.len == clen && memcmp(LI(l, k)->u.str.s, rest, clen) == 0) { dup = 1; break; }
-      }
-      if (!dup) lpush(l, mk_str_n(rest, clen));
-    }
-    if (LL(l) > 1) qsort(l->u.list.items, LL(l), sizeof(Val *), cmp_val_str_ptr);
-    return l;
-#else
     DIR *d = opendir(A0S);
     if (!d) {
       if (errno == EACCES || errno == EPERM)
@@ -1951,7 +1882,6 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     closedir(d);
     if (LL(l) > 1) qsort(l->u.list.items, LL(l), sizeof(Val *), cmp_val_str_ptr);
     return l;
-#endif
   }
   FN("fs/mkdir") {
     if (!check_argc(name, argc, 1, 1) || !require_cap("fs-write") || !require_cap("fs-rich") || !expect_t(name, args[0], T_STR)) return V_NIL;
@@ -1992,6 +1922,7 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
         if (!ok) return V_NIL;
       }
     }
+    if (is_root_or_dot_c(A0S)) RERR("fs/mv: cannot move '%s' (the root, '.' or '..')", A0S);
     if (mv_path_c(A0S, A1S) != 0)
       RERR("fs/mv: failed '%s' -> '%s'", A0S, A1S);
     return V_TRUE;
@@ -2003,7 +1934,8 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     int rm_root = 0;
     if (!require_fs_root_ex_c(A0S, rm_lnk ? 0 : 1, &rm_root)) return V_NIL;
     if (g_fs_root && !rm_lnk && rm_root) RERR("fs/rm: cannot remove fs-root itself");
-    if (rm_rf(A0S) != 0) RERR("fs/rm: failed for '%s'", A0S);
+    if (is_root_or_dot_c(A0S)) RERR("fs/rm: cannot remove '%s' (the root, '.' or '..')", A0S);
+    if (is_link_with_slash_c(A0S) || rm_rf(A0S) != 0) RERR("fs/rm: failed for '%s'", A0S);
     return V_TRUE;
   }
 

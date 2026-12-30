@@ -314,6 +314,7 @@ call_builtin_batch5() {
     ac 2 2 || return 1
     req_bcap_sh "crypto-hash" || return 1
     get_v12
+    rt "$_v1" L || return 1; rt "$_v2" L || return 1
     b64_read_byte_list_sh "$_bn" "$_v1" "SHAB" || return 1; _hm_kn=$RET
     b64_read_byte_list_sh "$_bn" "$_v2" "HMB" || return 1; _hm_mn=$RET
     if [ "$_bn" = "hash/hmac-sha256-bytes" ]; then hmac_arr_sh sha256_bytes_sh 32 "$_hm_kn" "$_hm_mn"

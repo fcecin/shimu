@@ -8,7 +8,7 @@
 ;   - Shared system-service prefix predicate (`ces-organelle-path?`) guarding
 ;     `/p/shimu/svc/` and `/p/lichen/svc/` from untrusted app/MCP teardown.
 ;
-; Note: Built-in P2P protocols (`pipe`, `room`, `queue`, `parcel`) live cleanly
+; Note: Built-in P2P protocols (`pipe`, `room`, `queue`, `mailbox`) live cleanly
 ; in `base/lib/lichen/` (`shimu -x lichen`) over generic `ces/ensure-service!`.
 ; ============================================================================
 

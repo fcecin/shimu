@@ -205,7 +205,8 @@ call_builtin_os() {
     req_fsr "$_fp" 1 || return 1
     dec_to_oct4_sh "$_mv"; _moct=$RET
     _cp=$_fp; case $_cp in -*) _cp="./$_cp" ;; esac
-    chmod "$_moct" "$_cp" 2>/dev/null || { rerr "fs/chmod: failed on '$_fp'"; return 1; }
+    # With fewer than five digits, GNU `chmod` keeps the setuid and setgid bits of a folder
+    chmod "00$_moct" "$_cp" 2>/dev/null || { rerr "fs/chmod: failed on '$_fp'"; return 1; }
     RET=$V_TRUE; return 0
     ;;
   fs/symlink)
@@ -314,13 +315,16 @@ call_builtin_os() {
     if [ -n "$SANDBOX_FS_ROOT" ] && [ "$FS_ROOT_LAST_RESOLVED" = "$SANDBOX_FS_ROOT" ]; then
       rerr "fs/with-lock: cannot lock fs-root itself"; return 1
     fi
+    # A lock `x/` with a file `x` in its place is busy, but `-e` does not find `x/`
+    _wbare=$_lp
+    while :; do case $_wbare in ?*/) _wbare=${_wbare%/} ;; *) break ;; esac; done
     _wel=0; _wgot=0
     while :; do
       if [ "${SIG_ANY:-0}" -ne 0 ]; then
         dispatch_pending_signals_sh "$_benv" || return 1
       fi
       if mkdir -- "$_lp" 2>/dev/null; then _wgot=1; break; fi
-      if [ ! -e "$_lp" ] && [ ! -L "$_lp" ]; then
+      if [ ! -e "$_wbare" ] && [ ! -L "$_wbare" ]; then
         rerr "fs/with-lock: cannot create lock '$_lp'"; return 1
       fi
       if lock_try_reclaim_stale_sh "$_lp"; then continue; fi

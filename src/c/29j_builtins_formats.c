@@ -336,7 +336,11 @@ static char *toml_parse_basic_str_c(TomlP *p, int ml) {
         utf8_push_cp_c(&sb, cp);
         break;
       }
-      default: free(sb.data); rerr("toml/parse: invalid escape '\\%c'", e); return NULL;
+      default:
+        free(sb.data);
+        if (e < 0x20 || e > 0x7e) rerr("toml/parse: invalid escape"); /* one byte of a UTF-8 character is not valid text */
+        else rerr("toml/parse: invalid escape '\\%c'", e);
+        return NULL;
       }
     } else {
       if (ml && c == '\r' && p->pos + 1 < p->len && p->s[p->pos + 1] == '\n') {

@@ -237,7 +237,7 @@ SANDBOX_DENY_RAW=""
 # @doc-cap c-compiler | host-discovered | Host C99 compiler (cc, gcc, clang, tcc); unlocks self/compile, self/install, native C self/bundle, and cached c/run.
 # @doc-cap math-float | host-discovered | Host floating-point expression evaluator (gawk, mawk, python3, awk, bc) for math/eval.
 # @doc-cap json-query | host-discovered | Host JSON query engine (jq or python3) for json/query.
-# @doc-cap regex | host-discovered | POSIX Extended Regular Expressions (native zero-fork libc regex.h in C; gawk/python3/awk/grep in sh) for re/match?, re/replace, re/find-all.
+# @doc-cap regex | host-discovered | POSIX Extended Regular Expressions (native zero-fork libc regex.h in C; a matcher in awk in sh, with the same results) for re/match?, re/replace, re/find-all.
 # @doc-cap crypto-hash | builtin-pure | Built-in FIPS 180-4 SHA-1/SHA-256/SHA-512 and HMAC-SHA1/SHA256 (stays enabled under --allow unless explicitly listed in --deny).
 # @doc-cap http | host-discovered | Outbound HTTP/HTTPS client (curl, wget, or python3) for http/get, http/post, http/req, and http/parallel.
 # @doc-cap base64 | builtin-pure | Built-in RFC 4648 Base64 and Base64URL string/byte codecs (stays enabled under --allow unless explicitly listed in --deny).
@@ -408,22 +408,17 @@ req_fsr() {
     if [ -e "$_rfr_cur" ]; then
       _rfr_arg=$_rfr_cur
       case $_rfr_arg in -*) _rfr_arg="./$_rfr_arg" ;; esac
-      if [ -d "$_rfr_cur" ]; then
-        _rfr_res=$(cd -P -- "$_rfr_cur" 2>/dev/null && pwd -P && printf x) || { rfr_fail_sh; return 1; }
+      _rfr_b=${_rfr_cur##*/}
+      if [ -d "$_rfr_cur" ] && _rfr_res=$(cd -P -- "$_rfr_cur" 2>/dev/null && pwd -P && printf x); then
         _rfr_res=${_rfr_res%x}; _rfr_res=${_rfr_res%"$NL"}
+      elif [ "$_rfr_b" = "." ] || [ "$_rfr_b" = ".." ]; then
+        rfr_fail_sh; return 1
       elif [ ! -L "$_rfr_cur" ]; then
-        case $_rfr_cur in
-        */*) _rfr_d=${_rfr_cur%/*}; [ -z "$_rfr_d" ] && _rfr_d="/"; _rfr_b=${_rfr_cur##*/} ;;
-        *)   _rfr_d="."; _rfr_b=$_rfr_cur ;;
-        esac
-        if [ "$_rfr_b" = "." ] || [ "$_rfr_b" = ".." ]; then
-          _rfr_res=$(cd -P -- "$_rfr_cur" 2>/dev/null && pwd -P && printf x) || { rfr_fail_sh; return 1; }
-          _rfr_res=${_rfr_res%x}; _rfr_res=${_rfr_res%"$NL"}
-        else
-          _rfr_rd=$(cd -P -- "$_rfr_d" 2>/dev/null && pwd -P && printf x) || { rfr_fail_sh; return 1; }
-          _rfr_rd=${_rfr_rd%x}; _rfr_rd=${_rfr_rd%"$NL"}
-          [ "$_rfr_rd" = "/" ] && _rfr_res="/$_rfr_b" || _rfr_res="${_rfr_rd}/${_rfr_b}"
-        fi
+        # A file, or a folder without search permission. The parent folder and the name give the path.
+        _rfr_d=${_rfr_cur%/*}; [ -z "$_rfr_d" ] && _rfr_d="/"
+        _rfr_rd=$(cd -P -- "$_rfr_d" 2>/dev/null && pwd -P && printf x) || { rfr_fail_sh; return 1; }
+        _rfr_rd=${_rfr_rd%x}; _rfr_rd=${_rfr_rd%"$NL"}
+        [ "$_rfr_rd" = "/" ] && _rfr_res="/$_rfr_b" || _rfr_res="${_rfr_rd}/${_rfr_b}"
       elif command -v realpath >/dev/null 2>&1; then
         _rfr_res=$(realpath "$_rfr_arg" 2>/dev/null && printf x) || { rfr_fail_sh; return 1; }
         _rfr_res=${_rfr_res%x}; _rfr_res=${_rfr_res%"$NL"}
@@ -771,7 +766,7 @@ scan_capabilities() {
   if find_first_cmd jq python3; then CAP_JSON_Q=$RET; else CAP_JSON_Q=""; fi
 
   # Regex capability (prefer gawk/python3 over mawk whose 1.3.4 breaks {m,n} intervals)
-  if find_first_cmd gawk python3 awk mawk grep; then CAP_REGEX=$RET; else CAP_REGEX=""; fi
+  if find_first_cmd mawk awk gawk; then CAP_REGEX=$RET; else CAP_REGEX=""; fi
 
   # Crypto hash capability (pure-sh builtin fallback; external fast-path when present)
   if find_first_cmd sha256sum shasum openssl python3; then CAP_HASH=$RET; else CAP_HASH="builtin"; fi
@@ -1031,6 +1026,7 @@ emit_core_specs() {
   sfn "fn?" " x) -> bool"
   sfn "fn/arity" " f) -> {min,max,variadic,builtin} (exact arity for closures; max:nil if variadic)"
   sfn "macro?" " x) -> bool"
+  sfn "identity" " x) -> x"
   sfn "to-str" " x) -> str"
   sfn "to-int" " x [radix]) -> int (optional radix 2..36 for str)"
   sfn "int/format" " n radix) -> lowercase base-radix str (radix 2..36)"
@@ -1079,6 +1075,7 @@ emit_core_specs() {
   sfn "glob/filter" " pat xs) -> list of strings in xs matching glob pat (* ? [...] \\)"
   sfn "list" " x...) -> list"
   sfn "len" " list|map|str) -> int"
+  sfn "empty?" " list|map|str) -> bool"
   sfn "nth" " xs idx) -> val (neg idx ok, errors if OOB)"
   sfn "first" " xs) -> val|nil"
   sfn "rest" " xs) -> list"

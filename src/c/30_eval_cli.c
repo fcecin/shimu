@@ -646,7 +646,7 @@ static Val *eval_node_inner(Val *node, Env *env) {
                             uz ln = LL(old);
                             i64 idx = cargs[0]->u.i;
                             if (idx < 0) idx += (i64)ln;
-                            if (idx < 0 || (uz)idx >= ln) {
+                            if (idx < 0 || (u64)idx >= ln) {
                               rerr("list/set: index out of bounds");
                             } else {
                               old->u.list.lowered = NULL;
@@ -1801,7 +1801,13 @@ static int cc_wants_expert_c(int argc, char **argv, int start_i) {
   return 0;
 }
 
-static int ensure_cc_expert_env_c(void) {
+static int ensure_cc_expert_env_c(cstr caller) {
+#if defined(__wasm__)
+  /* `shimu.wasm` does not contain the expert, because the expert searches the host for C compilers. */
+  rerr("%s: not available in shimu.wasm (no host compilers, use cc/compile)", caller);
+  return 0;
+#endif
+  (void)caller;
   if (g_cc_expert_env) return 1;
   Env *ce = env_new(g_root_env);
   env_def(ce, "CC_EXPERT_LIB_ONLY", V_TRUE);
@@ -1833,7 +1839,7 @@ static Val *call_builtin_cc_expert_c(cstr name, Val **args, uz argc, Env *env) {
     }
     uz vm = g_val_roots_len;
     gc_vroot_push(om);
-    if (!ensure_cc_expert_env_c()) { g_val_roots_len = vm; return V_NIL; }
+    if (!ensure_cc_expert_env_c(name)) { g_val_roots_len = vm; return V_NIL; }
     int found = 0;
     Val *fn = env_get(g_cc_expert_env, "ccx/recon", &found);
     if (!found || !fn) { g_val_roots_len = vm; RERR("cc/recon: internal ccx/recon missing"); }
@@ -1941,7 +1947,7 @@ static Val *call_builtin_cc_expert_c(cstr name, Val **args, uz argc, Env *env) {
     if (g_call_depth >= 150) RERR("recursion depth exceeded (limit: 150)");
     uz vm = g_val_roots_len;
     gc_vroot_push(args[0]);
-    if (!ensure_cc_expert_env_c()) { g_val_roots_len = vm; return V_NIL; }
+    if (!ensure_cc_expert_env_c(name)) { g_val_roots_len = vm; return V_NIL; }
     int found = 0;
     Val *fn = env_get(g_cc_expert_env, "ccx/build", &found);
     if (!found || !fn) { g_val_roots_len = vm; RERR("cc/build: internal ccx/build missing"); }
@@ -2747,28 +2753,6 @@ int shimu_wasm_init(const char *allow_csv, uz allow_len) {
   g_stdout_capture = 1;
   g_wasm_vm_ready = 1;
   return 1;
-}
-
-__attribute__((export_name("shimu_wasm_vfs_set")))
-int shimu_wasm_vfs_set(const char *path, uz plen, const u8 *data, uz dlen) {
-  char *ps = (char *)malloc(plen + 1u);
-  if (!ps) return 0;
-  if (plen) memcpy(ps, path, plen);
-  ps[plen] = '\0';
-  int ok = wasm_vfs_set(ps, data, dlen, 0);
-  free(ps);
-  return ok;
-}
-
-__attribute__((export_name("shimu_wasm_vfs_rm")))
-int shimu_wasm_vfs_rm(const char *path, uz plen) {
-  char *ps = (char *)malloc(plen + 1u);
-  if (!ps) return 0;
-  if (plen) memcpy(ps, path, plen);
-  ps[plen] = '\0';
-  int ok = wasm_vfs_rm(ps);
-  free(ps);
-  return ok;
 }
 
 __attribute__((export_name("shimu_wasm_eval")))

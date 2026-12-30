@@ -394,7 +394,7 @@ rand_next_sh() {
 
 uuid_v4_sh() {
   _uu_got=0
-  if [ -r /dev/urandom ] && command -v od >/dev/null 2>&1 && cap_effective "fs-read"; then
+  if [ -r /dev/urandom ] && command -v od >/dev/null 2>&1; then
     _uu_raw=$(od -An -N 16 -v -tu1 < /dev/urandom 2>/dev/null)
     _uu_i=0
     for _uu_b in $_uu_raw; do
@@ -1540,7 +1540,7 @@ call_builtin_power() {
     vget2 _fc_s "$_v1" _fc_d "$_v2"
     req_fsr "$_fc_s" 1 || return 1
     req_fsr "$_fc_d" 1 || return 1
-    if [ -z "$_fc_s" ] || [ ! -r "$_fc_s" ] || [ -d "$_fc_s" ]; then
+    if [ -z "$_fc_s" ] || [ ! -e "$_fc_s" ] || [ -d "$_fc_s" ]; then
       rerr "fs/copy: cannot read source '$_fc_s'"; return 1
     fi
     if [ -z "$_fc_d" ] || [ -d "$_fc_d" ]; then
@@ -1549,7 +1549,15 @@ call_builtin_power() {
     if [ "$_fc_s" = "$_fc_d" ] || [ "$_fc_s" -ef "$_fc_d" ] 2>/dev/null; then
       rerr "fs/copy: source and destination are the same file"; return 1
     fi
-    if command -v cp >/dev/null 2>&1; then
+    if [ ! -r "$_fc_s" ]; then
+      rerr "fs/copy: cannot read source '$_fc_s'"; return 1
+    fi
+    if [ -L "$_fc_d" ] && [ ! -e "$_fc_d" ] && command -v cat >/dev/null 2>&1; then
+      # Some versions of `cp` refuse a link to a missing file
+      if ! (cat < "$_fc_s" > "$_fc_d") 2>/dev/null; then
+        rerr "fs/copy: failed '$_fc_s' -> '$_fc_d'"; return 1
+      fi
+    elif command -v cp >/dev/null 2>&1; then
       if ! cp -- "$_fc_s" "$_fc_d" 2>/dev/null; then
         rerr "fs/copy: failed '$_fc_s' -> '$_fc_d'"; return 1
       fi

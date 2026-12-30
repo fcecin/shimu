@@ -2589,15 +2589,15 @@ except (KeyboardInterrupt, _SigInterrupt):
     get_v1
     async_parse_handle_sh "proc/kill" "$_v1" || return 1
     _pk_id=$RET
+    if [ -z "$PROC_SUP_SOCK" ] || [ ! -S "$PROC_SUP_SOCK" ]; then
+      rerr "proc/kill: invalid or closed handle"; return 1
+    fi
     _pk_sig="TERM"
     if [ "$_ac" -eq 2 ]; then
       lget _v2 "$_al" 1; rt "$_v2" S || return 1; vget _pk_sig "$_v2"
       if ! async_validate_sig_name_sh "$_pk_sig"; then
         rerr "proc/kill: unsupported signal '$_pk_sig' (allowed: TERM KILL INT HUP USR1 USR2)"; return 1
       fi
-    fi
-    if [ -z "$PROC_SUP_SOCK" ] || [ ! -S "$PROC_SUP_SOCK" ]; then
-      rerr "proc/kill: invalid or closed handle"; return 1
     fi
     proc_sup_rpc_sh "{\"op\":\"kill\",\"id\":${_pk_id},\"sig\":\"${_pk_sig}\"}" || return 1
     _pk_res=$RET

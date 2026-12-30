@@ -3,7 +3,7 @@
 ; examples/apps/ces_cockpit_wui.shimu — Shimu CES Local-Browser Cockpit (WUI)
 ;
 ; Thin runnable example wrapper delegating to base/lib/ces/wui.shimu
-; (also launchable directly via `shimu-ces ui [--port N] [--no-open]`).
+; (also launchable directly via `shimu -x ces ui [--port N] [--no-open]`).
 ;
 ; Usage:
 ;   ./shimu examples/apps/ces_cockpit_wui.shimu [--port N] [--no-open] [--keep-alive]

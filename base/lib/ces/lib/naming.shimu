@@ -473,7 +473,7 @@
       res)))
 
 (defn ces/name-release! (raw-handle & opts-arg)
-  ; Inverse of `ces/name-claim!`: stops pilot from renewing `@handle` on target server
+  ; Inverse of `ces/name-claim!`: stops daemon from renewing `@handle` on target server
   ; by removing it from `servers[ep].handles[]` (and clears `config.json.handle` if matching).
   (let ((o (ces-opts opts-arg))
         (handle (str/lower (ces-strip-at raw-handle)))

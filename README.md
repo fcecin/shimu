@@ -72,11 +72,11 @@ CI tests Stage-2 natively on four systems. On Linux arm64, macOS arm64 and Windo
 
 The C99 twin also contains the `wasm32` backend of Stage-2. `(cc/compile src (map "target" "wasm32" "c99" true))` compiles C99 in the process, without LLVM, Zig or temporary files. The output is a WASI Preview 1 command. With `"preamble" false` (`--reactor` on the command line) the output is a library module with zero imports. In `<math.h>`, `fabs`, `ceil`, `floor`, `trunc` and `sqrt` are small C helpers, and each one contains a single hardware `f64` opcode. The compiler does not put them inline, so each use is a function call. `fmod`, `sin`, `cos`, `tan`, `atan` and `atan2` are software.
 
-`dist/shimu.wasm` and `shimu.html` are two different engines for the browser. `./build.sh --wasm` compiles the C99 twin to `dist/shimu.wasm` with `zig cc`. This engine contains Stage-2, so a static page can compile C99 with it ([`src/web/03_wasm_host.js`](src/web/03_wasm_host.js) is its host). `shimu.html` is the JS Studio.
+`dist/shimu.wasm` and `shimu.html` are two different engines for the browser. `./build.sh --wasm` compiles the C99 twin to `dist/shimu.wasm` with `zig cc`. This engine contains Stage-2, so a static page can compile C99 with it ([`src/web/03_wasm_host.js`](src/web/03_wasm_host.js) is its host). The files of this engine are in memory. The host gives them to the C code through the WASI calls, and all `fs/*` functions work on them. `fs/write` makes the parent folders that are missing. The limit for all files together is 64 MiB (option `maxFilesMB`). `shimu.html` is the JS Studio. [`src/tools/test_web_parity.mjs`](src/tools/test_web_parity.mjs) runs the same expressions in each browser engine and in the native engine, and compares each result and each error text.
 
 ### Dependency boundary
 
-- **Core `shimu.cmd` (`v0.2.3`):** zero-dependency single file (runs on stock POSIX `sh`, stock Windows `.NET`, or any browser; optional C99 native twin via `--install`).
+- **Core `shimu.cmd` (`v0.3.0`):** zero-dependency single file (runs on stock POSIX `sh`, stock Windows `.NET`, or any browser; optional C99 native twin via `--install`).
 - **Optional local web UI & CES ecosystem (`base/lib/`, `apps/`):**
   - `base/lib/websrv/`, `base/lib/webapp/`, `base/lib/wui/`, `base/lib/jsonrpc/`, and `base/lib/proc/` provide local-first loopback browser UIs (declarative zero-HTML `wui` or custom HTML/CSS/JS `webapp` over `/shimu.js` + JSON-RPC 2.0) with detached background process management (`shimu -x ps|open|stop|logs`), compiling `websrv.c` on demand with a local C compiler (`cc`/`gcc`/`clang`).
   - `base/lib/ces/`, `base/lib/lichen/`, and `apps/blog/` add a **no-signup prepaid P2P storage, messaging, wake-on-call Lua compute, MCP, and sandboxed-app layer** over [CES](https://github.com/fcecin/ces) (via `shimu -x ext install cesh`; CMake 3.28+, C++20, Boost 1.83+; early `0.x` source preview). See [**docs/CES.md**](docs/CES.md) for the end-to-end architecture and playbooks.
@@ -164,6 +164,10 @@ Run `./shimu --md README.md` (or `./shimu --json --md README.md`) to execute thi
 # Build dist/shimu.wasm and test it in Node (`./shimu -x powerup --install zig` gets the compiler)
 ./build.sh --wasm
 node src/tools/test_wasm.mjs
+
+# Compare the two browser engines with the native engine
+node src/tools/test_web_parity.mjs
+node src/tools/test_web_parity.mjs --wasm
 ```
 
 ## License

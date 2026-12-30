@@ -6,7 +6,7 @@
 ; Zero central daemon, zero app-type lock-in, zero CES coupling.
 ;
 ; Every background Shimu program — webapps, WUI windows, headless daemons
-; (e.g. CES pilot, MCP servers), or arbitrary scripts launched via `shimu -x bg`
+; (e.g. CES daemon, MCP servers), or arbitrary scripts launched via `shimu -x bg`
 ; — writes a 0600 JSON record to `~/.shimu/run/<name>-<pid>.json` on startup,
 ; removes it on clean exit, and dead PIDs auto-prune on read with PID-reuse
 ; verification (Linux /proc/<pid>/stat starttime + boot_id + cmdline).
@@ -104,8 +104,7 @@
   (let ((lo (str/lower (to-str txt))))
     (or (str/contains? lo "shimu")
         (str/contains? lo "webapp")
-        (str/contains? lo "websrv")
-        (str/contains? lo "pilot"))))
+        (str/contains? lo "websrv"))))
 
 (defn pid-alive? (pid)
   (if (or (not (int? pid)) (<= pid 0))
@@ -231,7 +230,7 @@
         (rec (try (if (fs/file? fpath) (json/parse (fs/read fpath)) nil) (catch _ nil))))
     (when (fs/file? fpath)
       (try (fs/rm fpath) (catch _ nil)))
-    ; Clean up managed log inside run-dir on clean exit (never touch external logs like pilot.log)
+    ; Clean up managed log inside run-dir on clean exit (never touch external logs like daemon.log)
     (when (map? rec)
       (let ((lg (get rec "log" "")))
         (when (and (str? lg) (> (str/len lg) 0)

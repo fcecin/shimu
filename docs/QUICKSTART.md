@@ -13,7 +13,7 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
 - **Understand the 3 runtimes & why `./shimu` might say "stale native binary":**
   `shimu.cmd` embeds a POSIX `sh` interpreter, C99 source, Windows `.ps1`/C#, and Browser JS (`src/web/01_engine.js`). Running `./shimu --install --yes` compiles `shimu-native` + `.id` once into `~/.local/bin/`. If `./build.sh` updates `shimu.cmd`, the build-id changes and `shimu` refuses silent slow `sh` fallback — choose `[1]` at the prompt (or re-run `./shimu --install --yes`) to recompile, or pass `--pure-sh`.
 - **Check what works in Browser Studio vs native C/sh:**
-  Launch with `shimu.cmd --web`. Browser JS (`src/web/01_engine.js`) has 100% parity on 16 pure-core/studio namespaces (`list/*`, `str/*`, `map/*`, `set/*`, `bit/*`, `rand/*`, `int/*`, `path/*`, `glob/*`, `utf8/*`, `bytes/*`, `gfx/*`, `b64/*`, `hex/*`, `jwt/*`, `fn/*`) plus `audio/seq`, `audio/wav-decode`, `uuid/*`, pure `math/*`, `json/*`, and `sys/*` core. Host/OS builtins (`proc/*`, `net/*`, `tty/*`, `git/*`, etc.) are native-only — see the exact Tier-1/Tier-2 manifest in `src/tools/sync_audit.js`. `cc/*` is not in this JS engine, but it is not native-only. `cc/compile` runs in the native C99 engine and also in `dist/shimu.wasm`, so a browser page can compile C with it (section 5).
+  Launch with `shimu.cmd --web`. Browser JS (`src/web/01_engine.js`) has 100% parity on 16 pure-core/studio namespaces (`list/*`, `str/*`, `map/*`, `set/*`, `bit/*`, `rand/*`, `int/*`, `path/*`, `glob/*`, `utf8/*`, `bytes/*`, `gfx/*`, `b64/*`, `hex/*`, `jwt/*`, `fn/*`) plus the `audio/*` synthesizer and WAV codec, `uuid/*`, pure `math/*`, `json/*`, and `sys/*` core. `node src/tools/test_web_parity.mjs` tests this claim. It gives about 102,000 expressions to the native engine and to the JS engine, and compares each result and each error text (`--wasm` compares about 120,000 with `dist/shimu.wasm`, and `--full` compares more than 500,000). All engines have the same limits for recursion (150 functions and 650 forms inside each other). In the JS engine, `path/abs` starts from `/`. After `invalid regex: `, the text comes from the C library of the host, so it can be different in `shimu.wasm`. These builtins are only in the JS engine, so do not use them in a script that must also run natively: `dom/render`, `wasm/*`, `wasi/*`, `xml/emit`. Host/OS builtins (`proc/*`, `net/*`, `tty/*`, `git/*`, etc.) are native-only — see the exact Tier-1/Tier-2 manifest in `src/tools/sync_audit.js`. `cc/*` is not in this JS engine, but it is not native-only. `cc/compile` runs in the native C99 engine and also in `dist/shimu.wasm`, so a browser page can compile C with it (section 5).
 - **Sandbox untrusted code & audit side effects:**
   `./shimu --allow "" script.shimu` (pure core only), `--allow fs-read,gui`, `--deny exec`, `--fs-root ./sandbox`, `--trace-effects -` (JSONL effect log to stderr).
 - **Bundle a script + sandbox policy into one standalone executable:**
@@ -25,7 +25,7 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
 - **Make something shiny right away (graphics + sound):**
   `./shimu examples/demos/retro_arcade.shimu`, `./shimu examples/apps/snake_game.shimu`, or `./shimu examples/apps/synth_studio.shimu`.
 - **Verify everything after editing `src/`:**
-  `./build.sh` → `./shimu --install --yes` → `node src/tools/sync_audit.js` → `./shimu src/tools/gendocs.shimu --check` → `./test_shimu.sh`.
+  `./build.sh` → `./shimu --install --yes` → `node src/tools/sync_audit.js` → `node src/tools/test_web_parity.mjs` → `./shimu src/tools/gendocs.shimu --check` → `./test_shimu.sh`.
 - **Use no-signup P2P storage, wake-on-call Lua services, sandboxed browser apps, or federated blogging:**
   Read [**docs/CES.md**](CES.md) — covers `shimu -x ces`, `shimu -x lichen`, `shimu -x blog`, MCP tools, and `base/lib/{webapp,wui,jsonrpc,proc}/`.
 
@@ -35,10 +35,10 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
 
 - **End-to-end CES + Lichen + Sandboxed App playbook (read first for networking/cloud tasks):**
   [**docs/CES.md**](CES.md) — setup (`shimu -x ext install cesh`), spend caps, honest `0.x` rent-funded boundaries, and copy-pasteable recipes.
-- **No-signup prepaid files, encrypted drops, Lua services, routing & health (`shimu -x ces`):**
-  `shimu -x ces doctor`, `ces boost|cruise|idle|off`, `ces drop --dry-run` / `fetch`, `ces publish` / `rm`, `ces service create|list|call|upgrade|alias`, `ces key issue` (prepaid child keys for untrusted agents), `ces mcp` (20 JSON-RPC 2.0 MCP tools). Reference: `base/lib/ces/README.md`, `base/lib/ces/ARCHITECTURE.md`.
-- **Zero-address P2P file swarms, rooms, queues, pipes & encrypted parcels (`shimu -x lichen`):**
-  `lichen share|get|inspect`, `lichen pipe|room|queue`, `lichen parcel|parcels`, `lichen archive`, `lichen sim`, `lichen mcp`. Reference: `base/lib/lichen/README.md`, `base/lib/lichen/ARCHITECTURE.md`.
+- **No-signup prepaid files, encrypted sharing, Lua services, transfers & health (`shimu -x ces`):**
+  `shimu -x ces doctor`, `ces mine`, `ces share --dry-run` / `get`, `ces publish` / `rm`, `ces service create|list|upgrade|alias`, `ces call`, `ces key issue` (prepaid child keys for untrusted agents), `ces mcp` (20 JSON-RPC 2.0 MCP tools). Reference: `base/lib/ces/README.md`, `base/lib/ces/ARCHITECTURE.md`.
+- **Zero-address P2P file swarms, rooms, queues, pipes & messages (`shimu -x lichen`):**
+  `lichen share|get|inspect`, `lichen pipe|room|queue`, `lichen send|inbox`, `lichen archive`, `lichen sim`, `lichen mcp`. Reference: `base/lib/lichen/README.md`, `base/lib/lichen/ARCHITECTURE.md`.
 - **Federated zero-JS blog & jailed Editorial Studio (`shimu -x blog`):**
   Install once via `shimu -x ces app install ./apps/blog/blog.shimu`, then `shimu -x blog` (detached Studio), `cat post.md | shimu -x blog post -`, `shimu -x blog ls|read|upkeep|export`. Reference: `apps/blog/README.md`, `apps/blog/src/`.
 - **Build a local browser app (custom HTML/CSS/JS) vs declarative GUI (`wui`):**
@@ -158,7 +158,7 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
 - **Add or change a builtin:**
   1. Implement in both `src/c/` and `src/sh/` (and `src/web/01_engine.js` if in a Tier-1 namespace).
   2. Document identically in `src/c/10_caps.c` and `src/sh/30_caps.sh` (including all option-map keys!).
-  3. Rebuild `./build.sh`, regenerate `./shimu src/tools/gendocs.shimu`, and verify with `node src/tools/sync_audit.js`, `./shimu src/tools/gendocs.shimu --check`, and `./test_shimu.sh`.
+  3. Rebuild `./build.sh`, regenerate `./shimu src/tools/gendocs.shimu`, and verify with `node src/tools/sync_audit.js`, `node src/tools/test_web_parity.mjs`, `./shimu src/tools/gendocs.shimu --check`, and `./test_shimu.sh`.
 - **No new `SHIMU_*` environment variables for runtime config:**
   Aside from the carrier's existing internal plumbing (`SHIMU_HOME`, `SHIMU_BIN`, `SHIMU_NATIVE_BIN`, `SHIMU_EXEC_NAME`, `SHIMU_RUNTIME`, `SHIMU_EXT_HOME`, `SHIMU_INSTALL_DIR`, `SHIMU_GC_STRESS`), do not add new `SHIMU_*` environment variables for runtime configuration or overriding paths/binaries. Pass runtime config explicitly (CLI flags, function arguments, or config files), and have extensions download/build artifacts into their managed data dir instead of assuming pre-installed host paths via env vars.
 - **Refresh your local native binary after `./build.sh`:**

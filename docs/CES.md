@@ -2,7 +2,7 @@
 
 Shimu pairs its single-file scripting kernel (`shimu.cmd`) with an optional **no-signup decentralized networking and local browser app stack** built over [CES](https://github.com/fcecin/ces). Instead of accounts, credit cards, or long-lived cloud API keys, a local Ed25519 key (`~/.shimu/ces/wallet`, mode `0600`) pays for short-lived storage, messaging, and wake-on-call Lua services using local RandomX CPU proof-of-work postage under strict local spend caps.
 
-> **Status & boundary (`v0.2.0`):** Early `0.x` source preview. Requires compiling `cesh` once via `shimu -x ext install cesh` (CMake 3.28+, C++20, Boost 1.83+) and a local C compiler (`cc`/`gcc`/`clang`) for the loopback `websrv.c` bridge. CES hosting is **rent-funded rather than archival** — keep authoritative backups locally (`shimu -x ces backup`, `shimu -x blog export`).
+> **Status & boundary:** Early `0.x` source preview. Requires compiling `cesh` once via `shimu -x ext install cesh` (CMake 3.28+, C++20, Boost 1.83+) and a local C compiler (`cc`/`gcc`/`clang`) for the loopback `websrv.c` bridge. CES hosting is **rent-funded rather than archival** — keep authoritative backups locally (`shimu -x ces backup`, `shimu -x blog export`).
 
 ---
 
@@ -10,8 +10,8 @@ Shimu pairs its single-file scripting kernel (`shimu.cmd`) with an optional **no
 
 | Layer | Command / Path | What it gives humans and AI agents |
 |---|---|---|
-| **1. CES Substrate** | `shimu -x ces` ([README](../base/lib/ces/README.md), [ARCHITECTURE](../base/lib/ces/ARCHITECTURE.md)) | Multi-server prepaid client: encrypted `drop`/`fetch`, signed `/h/<pub>/` publishing, ownerless `/c/<sha256>` commons, signed mutable `/k/<pub>/` heads, wake-on-call Lua Compute Services, `ces doctor`, `ces key issue` prepaid child keys for untrusted agents, 80-col TUI cockpit, WUI panel, and **20-tool MCP server** (`shimu -x ces mcp`). |
-| **2. Lichen P2P OS** | `shimu -x lichen` ([README](../base/lib/lichen/README.md), [ARCHITECTURE](../base/lib/lichen/ARCHITECTURE.md)) | Zero-address P2P protocols over opaque `lichen:f1/c1/d1/r1:` tokens (no `host:port` to manage): chunked file swarms, collaborative archives, stateful `pipe` / `room` / `queue` Lua organelles, E2E encrypted `parcel` dead-drops (PBKDF2-200k + ChaCha20-Poly1305), offline `lichen inspect`, and **MCP server** (`shimu -x lichen mcp`). |
+| **1. CES Substrate** | `shimu -x ces` ([README](../base/lib/ces/README.md), [ARCHITECTURE](../base/lib/ces/ARCHITECTURE.md)) | Multi-server prepaid client: encrypted `share`/`get`, signed `/h/<pub>/` publishing, ownerless `/c/<sha256>` commons, signed mutable `/k/<pub>/` heads, wake-on-call Lua Compute Services, `ces doctor`, `ces key issue` prepaid child keys for untrusted agents, terminal and browser panels, and **20-tool MCP server** (`shimu -x ces mcp`). |
+| **2. Lichen P2P OS** | `shimu -x lichen` ([README](../base/lib/lichen/README.md), [ARCHITECTURE](../base/lib/lichen/ARCHITECTURE.md)) | Zero-address P2P protocols over opaque `lichen:f1/c1/d1/r1:` tokens (no `host:port` to manage): chunked file swarms, collaborative archives, stateful `pipe` / `room` / `queue` Lua organelles, signed `send`/`inbox` messages with optional E2E encryption (PBKDF2-200k + ChaCha20-Poly1305), offline `lichen inspect`, and **MCP server** (`shimu -x lichen mcp`). |
 | **3. Local Browser Apps & JSON-RPC 2.0** | `base/lib/{websrv,webapp,wui,jsonrpc,proc}/` ([base/lib/README.md](../base/lib/README.md)) | Local-first browser UIs without Electron or npm: declarative zero-HTML `wui` OR custom HTML/CSS/JS `webapp` (`/shimu.js`), unified onto **JSON-RPC 2.0** (`base/lib/jsonrpc/`) across MCP, `/shimu.js`, and jailed `--ipc-fds 3,4` `app/ipc`, managed uniformly via `shimu -x ps\|bg\|open\|logs\|stop`. |
 | **4. Sandboxed Apps & Shimu Blog** | `apps/blog/` (`shimu -x blog`, [README](../apps/blog/README.md)) | Portable single-file `shimu-ces-app/v1` bundles inspected with zero evaluation (`ces app inspect`), pinned by `--sha256`, executed jailed under `--allow "core"` with explicit capability & spend caps (`spend:5G`). `apps/blog/` ships a complete federated zero-JS public blog (`CSP: default-src 'none'`, Atom/JSON Feed/sitemap/JSON-LD, wikilinks/backlinks, pay-per-read, `blogdir/v2` thermodynamics) + jailed local Editorial Studio. |
 
@@ -27,11 +27,18 @@ shimu -x ext install cesh
 shimu -x ces doctor
 shimu -x ces status
 
-# 3. Earn initial prepaid postage via CPU PoW (or add your own server via `ces server add`)
-shimu -x ces boost
+# 3. Optional: mine credits now (the first command that spends credits also does this)
+shimu -x ces mine
 ```
 
-Run `shimu -x ces off` anytime to keep CPU mining disabled, or `shimu -x ces pilot on` to run background upkeep and mining as a user service.
+Run `shimu -x ces mine off` anytime to keep CPU mining disabled, or run background upkeep and mining as a user service:
+
+```sh
+shimu -x ces mine low     # the level, because the default `off` does not mine
+shimu -x ces daemon on
+```
+
+With the level `off`, the daemon renews your files and services only while you have credits.
 
 ---
 
@@ -42,21 +49,21 @@ Both `ces` and `lichen` expose standard **JSON-RPC 2.0 MCP** servers over stdio,
 
 ```sh
 # Isolate an agent with its own prepaid, non-mining child wallet (server enforces balance cap):
-shimu -x ces key issue agent-1 --amount 25M --out /tmp/agent-state
+shimu -x ces key issue agent-1 25M --out-dir /tmp/agent-state
 
 # Attach either MCP server to your agent harness:
 shimu -x ces --state-dir /tmp/agent-state mcp
 shimu -x lichen --state-dir /tmp/agent-state mcp
 ```
 
-### 2. Zero-Signup Encrypted File Drops & P2P Coordination
+### 2. Encrypted File Sharing Without an Account & P2P Coordination
 ```sh
-# Preview cost first, then send an E2E encrypted drop (ChaCha20-Poly1305)
-shimu -x ces drop report.pdf --ttl 24h --dry-run
-LINK=$(shimu -x ces drop report.pdf --ttl 24h)
-shimu -x ces fetch "$LINK" -o report.pdf
+# Preview cost first, then share an E2E encrypted file (ChaCha20-Poly1305)
+shimu -x ces share report.pdf --ttl 24h --dry-run
+LINK=$(shimu -x ces share report.pdf --ttl 24h)
+shimu -x ces get "$LINK" -o report.pdf
 
-# Zero-address P2P room, work queue, or encrypted dead-drop parcel (Lichen)
+# Zero-address P2P room, work queue, or message (Lichen)
 INVITE=$(shimu -x lichen room new)
 shimu -x lichen room "$INVITE" post "build passed"
 shimu -x lichen room "$INVITE" sync
@@ -103,7 +110,7 @@ shimu -x blog export > blog-backup.json
 ## Honest Limits & Security Model
 
 - **Rent-funded, not archival:** Files, `/k/` heads, `/c/` commons records, and services live only while rent is funded. Use S3/GitHub/local backups for permanent archives.
-- **Operator visibility:** `drop` (default) and `lichen parcel --secret` are E2E encrypted client-side; `publish`, `/c/`, `/k/`, `ask`, `mail`, and Compute Service Lua code/KV are readable by the serving operator.
+- **Operator visibility:** `ces share` and `lichen share` (without `--public`) and `lichen send --secret` are E2E encrypted client-side; `publish`, `/c/`, `/k/`, `ask`, `mail`, and Compute Service Lua code/KV are readable by the serving operator.
 - **No global username consensus:** Handles (`@alice@host`) are server-scoped and TOFU-pinned in `keys.json` / `tofu.json` (SSH/Fediverse model).
-- **Local hot wallet:** `~/.shimu/ces/wallet` (`0600`) is unencrypted on disk so CLI and `pilot` run non-interactively; `ces backup` verifies written JSON and warns about the plaintext seed (wrap with `age` or `gpg` before cloud storage).
+- **Local hot wallet:** `~/.shimu/ces/wallet` (`0600`) is unencrypted on disk so CLI and `daemon` run non-interactively; `ces backup` verifies written JSON and warns about the plaintext seed (wrap with `age` or `gpg` before cloud storage).
 - **Zero `SHIMU_*` config env vars:** All CES/Lichen state paths and options are passed explicitly via `--state-dir` / CLI flags / JSON state files.

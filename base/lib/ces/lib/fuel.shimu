@@ -266,8 +266,9 @@
         (bal (get req "bal"))
         (target (get req "target"))
         (needed-raw (get req "needed_raw"))
-        (cfg-gear (str/lower (get cfg "gear" "idle")))
-        (gear (get o "gear" (if (or (= cfg-gear "off") (= cfg-gear "idle")) "boost" cfg-gear)))
+        (first-use? (get req "first_use" false))
+        (cfg-gear (str/lower (get cfg "gear" "low")))
+        (gear (get o "gear" (if (or (= cfg-gear "off") (= cfg-gear "low")) "full" cfg-gear)))
         (threads (max 1 (ces/gear-threads gear)))
         (surf (get o "hud" nil))
         (colonies (ces/load-colonies o))
@@ -275,7 +276,12 @@
         (proofs 0) (rounds 0) (stopped false) (max-rounds (get o "max_rounds" 8))
         (on-tick (get o "on_tick" nil)))
     (while (and (< bal target) (< rounds max-rounds) (not stopped))
-      (if (not (_ces-server-mining-allowed? ep m o))
+      (when (and first-use? (= rounds 0) (fn? (get o "notify" nil)))
+        ((get o "notify") (str "ces: you have no credits yet, so this computer mines the first ones for " ep
+                               " (Ctrl-C stops, 'shimu -x ces mine off' turns this off)")))
+      ; `ces mine off` in a different terminal stops first-use mining before the next proof
+      (if (or (not (_ces-server-mining-allowed? ep m o))
+              (and first-use? (get (ces/load-config o) "gear_explicit" false)))
         (set! stopped true)
         (let ((st (ces/build-status cfg wallet mesh colonies pins
                                     (map "mining" true "gear" gear "threads" threads
@@ -301,9 +307,53 @@
     (when (not (has? mesh ep)) (set! mesh (assoc mesh ep m)))
     (let ((final-st (ces/build-status cfg wallet mesh colonies pins (map "action" ""))))
       (ces/save-status final-st o))
+    (when (not (nil? surf)) (hud/clear! surf))
     (if (>= bal needed-raw)
       (map "ok" true "balance" bal "mined" proofs "mesh" mesh "hud" surf)
-      (error (str "ces: could not reach required fuel on " ep " (have " bal ", need " needed-raw ")")))))
+      (error (str "ces: could not mine enough credits on " ep " (have " bal ", need " needed-raw ")")))))
+
+(defn ces/should-bootstrap-zero? (cfg o)
+  ; Mine the first credits without a question when all of these conditions are true.
+  ;   - A person started the action in a terminal or a window (`bootstrap_zero`), and this is not a CI run.
+  ;   - The user did not set the level to `off`.
+  ;   - A server permits mining, and the balance is zero on all servers.
+  (and (= (get o "bootstrap_zero" false) true)
+       (not (get cfg "gear_explicit" false))
+       (not (ces-ci-env?))
+       (let ((mesh (try (ces/load-mesh o) (catch _ (map))))
+             (has-mineable false) (has-bal false))
+         (for (ep (keys mesh))
+           (let ((m (get mesh ep (map))))
+             (when (map? m)
+               (when (get m "mine_allowed" false) (set! has-mineable true))
+               (when (> (ces-to-int (get m "balance" 0) 0) 0) (set! has-bal true)))))
+         (and has-mineable (not has-bal)))))
+
+(defn _ces-refresh-zero-balances! (o)
+  ; A cached balance of zero can be old, for example after `ces key restore`
+  (let ((wallet (ces/ensure-wallet o)) (now (sys/time)))
+    (for (ep (keys (get (ces/load-servers o) "servers" (map))))
+      (let ((mesh (ces/load-mesh o)) (m (get mesh ep (map))))
+        (when (and (<= (ces-to-int (get m "balance" 0) 0) 0) (> (- now (ces-to-int (get m "last_seen" 0) 0)) 15))
+          (try (ces/refresh-balance! ep wallet mesh o) (catch _ nil)))))))
+
+(defn ces/first-use-permit ()
+  ; One permit is for one command. A command can need credits two times, for example for a
+  ; check and then for the deposit. After the first yes, the answer stays yes for that command.
+  (let ((granted false))
+    (fn (cfg o)
+      (when (and (not granted) (ces/should-bootstrap-zero? cfg o))
+        (_ces-refresh-zero-balances! o)
+        (set! granted (ces/should-bootstrap-zero? cfg o)))
+      (and granted (not (get cfg "gear_explicit" false))))))
+
+(defn ces/foreground-opts (o)
+  ; A person who starts a command sees its messages, so it can mine the first credits, and it says so
+  ; one time. A script with no terminal, for example from `cron`, gets an error and mines nothing.
+  (let ((said false))
+    (assoc o "bootstrap_zero" (= (get o "interactive" (try (tty/isatty? "stderr") (catch _ false))) true)
+             "first_use" (ces/first-use-permit)
+             "notify" (fn (msg) (when (not said) (set! said true) (eprintln msg))))))
 
 (defn ces/ensure-fuel! (raw-ep needed-raw & opts-arg)
   (let ((ep (ces-norm-ep raw-ep))
@@ -327,9 +377,15 @@
       (error (str "ces: server unreachable: " ep)))
     (let ((bal (get m "balance" 0))
           (target (max needed-raw (get o "target_raw" needed-raw)))
-          (cfg-gear (str/lower (get cfg "gear" "idle")))
+          ; The `gear` option is the level for this call only, and the saved level does not change
+          (cfg-gear (str/lower (get o "gear" (get cfg "gear" "low"))))
+          (first-use? (and (< bal needed-raw) (= cfg-gear "off") (not (get o "no_mine" false))
+                           (not (get o "force_mine" false))
+                           (if (fn? (get o "first_use" nil))
+                             ((get o "first_use") cfg o)
+                             (ces/should-bootstrap-zero? cfg o))))
           (mining-off? (or (get o "no_mine" false)
-                           (and (= cfg-gear "off") (not (get o "force_mine" false))))))
+                           (and (= cfg-gear "off") (not first-use?) (not (get o "force_mine" false))))))
       (if (>= bal needed-raw)
         (map "ok" true "balance" bal "mined" 0 "mesh" (if in-servers? (_ces-maybe-probe-rates! ep wallet mesh bal o) mesh))
         (let ((home (ces-pick-home-pump mesh))
@@ -347,19 +403,20 @@
              (map "ok" true "balance" bal "mined" 0 "cross" true "mesh" (if in-servers? (_ces-maybe-probe-rates! ep wallet mesh bal o) mesh)))
             (mining-off?
              (if (and (get o "no_mine" false) (not (= cfg-gear "off")))
-               (let ((pilot-up (try (if (fn? ces-wui/pilot-running?) (ces-wui/pilot-running? o) false) (catch _ false))))
-                 (if pilot-up
+               (let ((daemon-up (try (if (fn? ces-wui/daemon-running?) (ces-wui/daemon-running? o) false) (catch _ false))))
+                 (if daemon-up
                    (do
                      (try (ces/write-control (map "cmd" "wake") o) (catch _ nil))
-                     (error (str "ces: insufficient fuel on " ep " (have " bal ", need " needed-raw ") - background miner is refilling your tank")))
-                   (error (str "ces: insufficient fuel on " ep " (have " bal ", need " needed-raw ") - run 'shimu -x ces boost' to add credits (no background pilot running)"))))
-               (error (str "ces: insufficient fuel on " ep " while mining is OFF (have " bal ", need " needed-raw ") - run 'shimu -x ces boost' or click CRUISE/BOOST in the fuel bar"))))
+                     (error (str "ces: not enough credits on " ep " (have " (ces/format-credits bal) ", need " (ces/format-credits needed-raw) "). The daemon is mining more now, so try again soon")))
+                   (error (str "ces: not enough credits on " ep " (have " (ces/format-credits bal) ", need " (ces/format-credits needed-raw) "). To mine more, run 'shimu -x ces mine'"))))
+               (error (str "ces: not enough credits on " ep " (have " (ces/format-credits bal) ", need " (ces/format-credits needed-raw) ") and mining is off. To mine more, run 'shimu -x ces mine'"))))
             ((not (_ces-server-mining-allowed? ep m o))
              (error (str "ces: mining disabled or daily cap reached on " ep " (have " bal ", need " needed-raw ")")))
             ((not ep-pow)
              (error (str "ces: server " ep " has PoW mining disabled and cross-transfer from " (if (nil? home) "none" home) " did not arrive (have " bal ", need " needed-raw ")")))
             (else
-             (_ces-mine-to-target! (map "ep" ep "entry" m "bal" bal "target" target "needed_raw" needed-raw)
+             (_ces-mine-to-target! (map "ep" ep "entry" m "bal" bal "target" target "needed_raw" needed-raw
+                                        "first_use" first-use?)
                                    cfg wallet mesh o))))))))
 
 ; ---- File Operations (Binary-Safe + Target Deposit + CAS Seal + Head Put) ----
@@ -676,7 +733,7 @@
            (or (str/contains? err "NOT_FOUND")
                (str/contains? err "NOT FOUND"))))))))
 
-; ---- Unsigned Balance Query & Self-Owned Multi-Hop Credit Router (`ces route`) ----
+; ---- Unsigned Balance Query & Self-Owned Multi-Hop Credit Router (`ces transfer`) ----
 
 (defn ces/account-balance-of (ep key-hex entry & opts-arg)
   ; Free unsigned account balance query for ANY 64-hex public key on `ep`.

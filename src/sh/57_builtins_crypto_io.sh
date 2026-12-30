@@ -644,13 +644,13 @@ print(" ".join(str(b) for b in dk))' "$_pb_pf" "$_pb_sf" "$_pb_it" "$_pb_len" 2>
     ac 3 4 || return 1
     lget _v1 "$_al" 0; lget _v2 "$_al" 1; lget _v3 "$_al" 2
     rt "$_v1" L || return 1; rt "$_v2" L || return 1; rt "$_v3" L || return 1
+    if [ "$_ac" -eq 4 ]; then lget _v4 "$_al" 3; rt "$_v4" L || return 1; fi
     _ae_enc=0; [ "$_bn" = "crypto/aead-encrypt" ] && _ae_enc=1
     b64_read_byte_list_sh "$_bn" "$_v1" "AEADK" || return 1; _ae_kn=$RET
     b64_read_byte_list_sh "$_bn" "$_v2" "AEADN" || return 1; _ae_nn=$RET
     b64_read_byte_list_sh "$_bn" "$_v3" "AEADD" || return 1; _ae_dn=$RET
     _ae_an=0
     if [ "$_ac" -eq 4 ]; then
-      lget _v4 "$_al" 3; rt "$_v4" L || return 1
       b64_read_byte_list_sh "$_bn" "$_v4" "AEADA" || return 1; _ae_an=$RET
     fi
     if [ "$_ae_kn" -ne 32 ]; then rerr "${_bn}: key must be 32 bytes"; return 1; fi

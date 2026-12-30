@@ -257,7 +257,7 @@ html, body {
   color: #fafaf9;
   border-color: #1c1917;
 }
-.sh-gear.active-boost {
+.sh-gear.active-full {
   background: #c2410c;
   color: #fff;
   border-color: #c2410c;
@@ -427,7 +427,7 @@ html[data-theme="dark"] .sh-veil-btn:hover { background: #272622; }
 
 /* Responsive fuel strip: never overflow narrow or mobile viewports */
 @media (max-width: 960px) {
-  #sh-pilot, #sh-budget + .sh-sep,
+  #sh-daemon, #sh-budget + .sh-sep,
   #sh-servers, #sh-home + .sh-sep { display: none; }
 }
 @media (max-width: 680px) {

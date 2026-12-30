@@ -209,7 +209,7 @@
         (wallet (get synced "wallet"))
         (mesh (get synced "mesh"))
         (pins (ces/load-pins o))
-        (gear (str/lower (get cfg "gear" "idle")))
+        (gear (str/lower (get cfg "gear" "low")))
         (now (sys/time))
         (up-opts (assoc o "gear" gear "no_mine" (= gear "off")))
         (hr (ces-upkeep-handle! cfg wallet mesh up-opts))
@@ -286,7 +286,7 @@
 
 (defn ces/pins-add! (remote & opts-arg)
   ; Inverse of `ces/unpin!`: stats existing remote file or head FIRST to record real size
-  ; and balance-derived runway before registering for pilot renewal!
+  ; and balance-derived runway before registering for daemon renewal!
   (let ((o (ces-opts opts-arg))
         (rem (str/trim (ces-str remote "")))
         (sv (ces/load-servers o))
@@ -414,9 +414,15 @@
                        "remaining_hours" (/ rem-s 3600))))))))))
     by-ep))
 
+(defn _ces-old-windows-task? ()
+  (let ((st (if (= (sys/os) "windows") (sys/which "schtasks") nil)))
+    (and (not (nil? st))
+         (= (get (try (proc/run (list st "/Query" "/TN" "ShimuCesPilot") (map "timeout_ms" 5000 "stdin" ""))
+                      (catch _ (map))) "code" 1) 0))))
+
 (defn ces/doctor (& opts-arg)
   ; Read-only 3-AM SRE diagnostic across state files, wallet perms, key mismatches,
-  ; pilot/linger, expiring pins, unsettled transits, and CI mining safety.
+  ; daemon/linger, expiring pins, unsettled transits, and CI mining safety.
   ; Exits cleanly with `ok: false` if any check has severity "FAIL".
   (let ((o (ces-opts opts-arg))
         (sdir (ces/state-dir o))
@@ -485,38 +491,38 @@
           (when (= mm-n 0)
             (add-chk "OK" "key" "zero server key mismatches" "")))))
     ; 5. Unsettled / stranded / expired transits in ledger.json
-    (let ((rs (try (ces/route-status o) (catch _ nil))))
+    (let ((rs (try (ces/transfer-status o) (catch _ nil))))
       (if (not (map? rs))
         (do (set! warns (+ warns 1))
-            (add-chk "WARN" "transit" "ledger.json unreadable; route transits not checked" "shimu -x ces restore <backup>"))
+            (add-chk "WARN" "transit" "ledger.json unreadable; transfers not checked" "shimu -x ces restore <backup>"))
         (let ((un (ces-list (get rs "unsettled" (list))))
               (st (ces-list (get rs "stranded" (list))))
               (ex (ces-list (get rs "expired_unsettled" (list)))))
           (when (> (len un) 0)
             (set! warns (+ warns 1))
             (add-chk "WARN" "transit"
-                     (str (len un) " unsettled route transfer(s) in ledger.json")
-                     "shimu -x ces route status && shimu -x ces route settle"))
+                     (str (len un) " unsettled transfer(s) in ledger.json")
+                     "shimu -x ces transfer status && shimu -x ces transfer settle"))
           (when (> (len st) 0)
             (set! warns (+ warns 1))
             (add-chk "WARN" "transit"
                      (str (len st) " stranded intermediate credit record(s) in ledger.json")
-                     "shimu -x ces route status"))
+                     "shimu -x ces transfer status"))
           (when (> (len ex) 0)
             (set! warns (+ warns 1))
             (add-chk "WARN" "transit"
-                     (str (len ex) " expired unsettled route transfer(s) in ledger.json")
-                     "shimu -x ces route status"))
+                     (str (len ex) " expired unsettled transfer(s) in ledger.json")
+                     "shimu -x ces transfer status"))
           (when (and (= (len un) 0) (= (len st) 0) (= (len ex) 0))
             (add-chk "OK" "transit" "zero unsettled or stranded transfers" "")))))
-    ; 6. Expiring pins vs pilot status + persistent upkeep warnings + CI mining guard
+    ; 6. Expiring pins vs daemon status + persistent upkeep warnings + CI mining guard
     (let ((cfg (try (ces/load-config o) (catch _ (map))))
           (gear (str/lower (ces-str (get cfg "gear" "off") "off")))
           (in-ci (ces-ci-env?))
           (horiz (try (ces/server-expiry-horizon o) (catch _ (map))))
           (soon-n 0)
-          (has-pilot-mod (try (fn? pilot/running?) (catch _ false)))
-          (pilot-up (if has-pilot-mod (try (pilot/running? o) (catch _ false)) false))
+          (has-daemon-mod (try (fn? daemon/running?) (catch _ false)))
+          (daemon-up (and has-daemon-mod (ces-wui/daemon-running? o)))
           (up-warns (try (ces-list (get (ces/load-ledger o) "upkeep_warnings" (list))) (catch _ (list)))))
       (for (uw up-warns)
         (when (and (str? uw) (> (str/len uw) 0))
@@ -526,18 +532,18 @@
         (let ((h (get horiz ep)))
           (when (< (get h "remaining_hours" 999) 48)
             (set! soon-n (+ soon-n 1)))))
-      (when (and (> soon-n 0) (not pilot-up))
+      (when (and (> soon-n 0) (not daemon-up))
         (set! warns (+ warns 1))
         (add-chk "WARN" "pins"
-                 (if has-pilot-mod
-                   (str soon-n " server(s) have pinned items expiring within 48h while pilot is stopped")
-                   (str soon-n " server(s) have pinned items expiring within 48h (pilot status unchecked)"))
-                 "shimu -x ces pilot on"))
+                 (if has-daemon-mod
+                   (str soon-n " server(s) have pinned items expiring within 48h while daemon is stopped")
+                   (str soon-n " server(s) have pinned items expiring within 48h (daemon status unchecked)"))
+                 "shimu -x ces daemon on"))
       (when (and in-ci (not (= gear "off")))
         (set! warns (+ warns 1))
         (add-chk "WARN" "ci"
-                 (str "mining gear is '" gear "' inside a CI environment")
-                 "shimu -x ces off"))
+                 (str "mining level is '" gear "' inside a CI environment")
+                 "shimu -x ces mine off"))
       ; Check for stale state.lock / wallet.lock directories
       (let ((now-s (sys/time)))
         (for (lnm (list "state.lock" "wallet.lock"))
@@ -563,14 +569,21 @@
       ; Check Linux systemd --user linger if user unit is installed (respect XDG_CONFIG_HOME)
       (let ((xdg (str/trim (env/get "XDG_CONFIG_HOME" "")))
             (cfg-base (if (> (str/len xdg) 0) xdg (path/join (env/get "HOME" "") ".config")))
-            (unit-f (path/join cfg-base "systemd" "user" "shimu-ces-pilot.service"))
+            (unit-f (path/join cfg-base "systemd" "user" "shimu-ces-daemon.service"))
             (user-nm (env/get "USER" "")))
         (when (and (> (str/len user-nm) 0) (fs/file? unit-f)
                    (not (fs/file? (str "/var/lib/systemd/linger/" user-nm))))
           (set! warns (+ warns 1))
-          (add-chk "WARN" "pilot"
+          (add-chk "WARN" "daemon"
                    "systemd user service stops on logout unless lingering is enabled"
-                   "loginctl enable-linger"))))
+                   "loginctl enable-linger"))
+        (when (or (fs/file? (path/join cfg-base "systemd" "user" "shimu-ces-pilot.service"))
+                  (fs/file? (path/join (env/get "HOME" "") "Library" "LaunchAgents" "org.shimu.ces.pilot.plist"))
+                  (_ces-old-windows-task?))
+          (set! warns (+ warns 1))
+          (add-chk "WARN" "daemon"
+                   "the service still has its name from version 0.2.3 or earlier (it works, and this command gives it the new name)"
+                   "shimu -x ces daemon on"))))
     ; 7. Server summary
     (let ((mesh (try (ces/load-mesh o) (catch _ nil))))
       (if (not (map? mesh))

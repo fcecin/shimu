@@ -777,8 +777,9 @@ static Val *call_builtin_batch5(cstr name, Val **args, uz argc, Env *env) {
     i64 k = A1I;
     if (k <= 0) RERR("list/window: size must be > 0");
     Val *out = mkl();
-    uz n = A0L.len, ku = (uz)k;
-    if (ku <= n) {
+    uz n = A0L.len;
+    if ((u64)k <= n) {
+      uz ku = (uz)k;
       for (uz i = 0; i + ku <= n; i++) {
         Val *sub = mkl();
         FOR(j, ku) lpush(sub, A0L.items[i + j]);

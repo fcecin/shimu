@@ -891,7 +891,7 @@
         (let ((loaded (studio-load-own ep false servers info)))
           (when (not (get loaded "resolved" false))
             (error (if (get loaded "needs_fuel" false)
-                     "Waiting for CES fuel (let pilot mine or click BOOST)."
+                     "Waiting for CES credits (click FULL to mine them now)."
                      "Could not verify blog state on CES; refusing to overwrite metadata. Please retry.")))
           loaded)))))
 

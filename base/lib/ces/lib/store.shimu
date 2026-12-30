@@ -8,7 +8,7 @@
 ;       servers.json — explicit user-owned server list, home, trust & roles
 ;       keys.json    — long-lived TOFU server public keys (never pruned, zero privilege)
 ;       cache.json   — 100% disposable probe telemetry (safe to delete anytime)
-;       ledger.json  — durable daily mine/spend totals, fractional commons tithe,
+;       ledger.json  — durable daily mine/spend totals, fractional commons donation,
 ;                      CAS staging journal, and multi-hop credit transit journal
 ;   - state.lock serializes read-modify-write JSON mutations and is NEVER held
 ;     across network or subprocess I/O. wallet.lock is strictly disjoint.
@@ -94,7 +94,7 @@
             (cur (if (list/contains? CES_DISPOSABLE_FILES fname)
                    (_ces-read-json p default-val)
                    (_ces-read-json-strict p default-val)))
-            (nxt (updater cur)))
+            (nxt (updater (if (= fname "config.json") (ces/migrate-levels cur) cur))))
         (_ces-write-json p nxt)
         nxt))))
 
@@ -604,7 +604,7 @@
         o))))
 
 (defn ces-ledger-record-spend! (raw-ep amt-raw & opts-arg)
-  ; Record exact fractional commons tithe numerator (spent * commons_pct) when commons_pct > 0.
+  ; Record exact fractional commons donation numerator (spent * commons_pct) when commons_pct > 0.
   ; Strict opt-in boundary: zero ledger writes or lock acquisitions when commons_pct == 0.
   (let ((ep (ces-norm-ep raw-ep))
         (amt (max 0 (ces-to-int amt-raw 0)))
@@ -848,7 +848,7 @@
 (defn ces/load-config (& opts-arg)
   (let ((o (ces-opts opts-arg))
         (sdir (ces/state-dir o))
-        (raw (_ces-read-json-strict (path/join sdir "config.json") (map)))
+        (raw (ces/migrate-levels (_ces-read-json-strict (path/join sdir "config.json") (map))))
         (has-servers (fs/file? (path/join sdir "servers.json")))
         (seeds (cond
                  (has-servers
@@ -948,8 +948,12 @@
     (_ces-read-json-strict (path/join (ces/state-dir o) "colonies.json") (map))))
 
 (defn ces/load-status (& opts-arg)
-  (let ((o (ces-opts opts-arg)))
-    (_ces-read-json (path/join (ces/state-dir o) "status.json") (map))))
+  (let ((o (ces-opts opts-arg))
+        (st (_ces-read-json (path/join (ces/state-dir o) "status.json") (map))))
+    ; The file can be older than the last level change, and `config.json` has the current level
+    (if (and (map? st) (has? st "gear"))
+      (assoc st "gear" (str/lower (ces-str (get (ces/load-config o) "gear" "off") "off")))
+      st)))
 
 (defn ces/save-status (st & opts-arg)
   (let ((o (ces-opts opts-arg))

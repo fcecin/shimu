@@ -6,13 +6,13 @@
 ;   - Provide a realistic, wire-faithful, in-memory multi-rock CES substrate
 ;     backend (`lichen-sim/make-world` + `lichen-sim/world-backend`) with:
 ;       * Per-rock `/c/<hash>` rent burn, expiry sweep, deduplication, and
-;         opt-in fund-on-open commons tithe + replica healing.
+;         opt-in fund-on-open commons donations + replica healing.
 ;       * Real Ed25519-verified monotonic `/k/<pub>/<label>` heads.
 ;       * Exact wire-faithful `room`, `queue`, `parcel`, and `pipe` emulation.
 ;       * Real rock crash/churn injection and per-peer cryptographic wallets.
 ;   - Run an end-to-end multi-peer dogfooding & measurement suite (`lichen/sim-run`):
 ;       1. Chunked CAS swarm throughput, deduplication ratio, and SHA-256 check
-;       2. A/B collective survival experiment (0% tithe vs active commons tithe
+;       2. A/B collective survival experiment (0% donated vs active commons donations
 ;          across K epochs under rent decay + rock churn)
 ;       3. Collaborative Internet Archive verification after co-funding & churn
 ;       4. Sovereign 3-way profile head verification
@@ -356,7 +356,7 @@
         (_lsim-set! wref w)
         (if (> (len stored) 0)
           (map "ok" true "path" (str "/c/" sha) "hash" sha "size" sz "rocks" stored)
-          (map "ok" false "path" (str "/c/" sha) "hash" sha "err" "no alive target rocks"))))
+          (map "ok" false "path" (str "/c/" sha) "hash" sha "err" "no alive target servers"))))
 
     "cas_get"
     (fn (want-h rock-hints o)
@@ -391,7 +391,7 @@
             (do
               (set! w (_lsim-stat-add! w "cas_misses" 1))
               (_lsim-set! wref w)
-              (map "ok" false "hash" want-h "err" "not found on any alive rock"))
+              (map "ok" false "hash" want-h "err" "not found on any alive server"))
             (let ((bs (get hit "bytes"))
                   (sz (len bs))
                   (rent (get hit "rent" (_lsim-rent-for sz)))
@@ -400,7 +400,7 @@
                   (target-bal (* rent (get w "target_epochs" 5)))
                   (rk (get rks hit-rid))
                   (nobj (assoc hit "reads" (+ (get hit "reads" 0) 1))))
-              ; Symbiotic fund-on-open commons tithe + HRW replica healing (budget-bounded by tithe_pct)!
+              ; Symbiotic fund-on-open commons donation + HRW replica healing (budget-bounded by tithe_pct)!
               (when (and (> tithe 0) (not (get o "no_tithe" false)))
                 (let ((p-spent-map (get w "peer_tithe_spent" (map)))
                       (p-spent (ces-to-int (get p-spent-map peer-pk 0) 0))
@@ -584,7 +584,7 @@
           (let ((rk (get rks rid)))
             (set! rks (assoc rks rid (assoc rk "drops" (assoc (get rk "drops" (map)) did blob))))
             (set! stored (push stored rid))))
-        (when (= (len stored) 0) (error "sim drop_put: no alive rocks"))
+        (when (= (len stored) 0) (error "sim drop_put: no alive servers"))
         (set! w (assoc w "rocks" rks))
         (set! w (_lsim-stat-add! w "bytes_written" (* (len blob) (len stored))))
         (_lsim-set! wref w)
@@ -608,7 +608,7 @@
               (when (and (map? rk) (get rk "alive" false) (has? (get rk "drops" (map)) did))
                 (set! blob (get (get rk "drops") did))
                 (set! hit-rk rid)))))
-        (when (nil? blob) (error "sim drop_get: encrypted drop not found on any alive rock"))
+        (when (nil? blob) (error "sim drop_get: encrypted drop not found on any alive server"))
         (let ((plain (ces-unseal-bytes blob key-hex)))
           (when (and (> max-b 0) (> (len plain) max-b))
             (error (str "sim drop_get: plaintext exceeds max_bytes (" max-b ")")))
@@ -622,7 +622,7 @@
     (fn (spec rk-id _o)
       (let ((w (_lsim-get wref)) (rk (get (get w "rocks") rk-id nil)))
         (when (or (nil? rk) (not (get rk "alive" false)))
-          (error (str "sim proto_ensure: rock " rk-id " is offline")))
+          (error (str "sim proto_ensure: server " rk-id " is offline")))
         (map "ok" true "protocol" (get spec "name") "rock" rk-id "remote" (get spec "path") "deployed" false)))
 
     "proto_call"
@@ -633,7 +633,7 @@
             (payer (str/lower (get (get w "active_peer") "pubkey")))
             (pname (get spec "name")))
         (when (or (nil? rk) (not (get rk "alive" false)))
-          (error (str "sim proto_call: rock " rk-id " is offline")))
+          (error (str "sim proto_call: server " rk-id " is offline")))
         (let ((res (cond
                      ((= pname "room")   (_lsim-proto-room rk memo payer))
                      ((= pname "queue")  (_lsim-proto-queue rk memo payer))
@@ -649,7 +649,7 @@
     (fn (rk-id tag lines _o)
       (let ((w (_lsim-get wref)) (rks (get w "rocks")) (rk (get rks rk-id nil)))
         (when (or (nil? rk) (not (get rk "alive" false)))
-          (error (str "sim pipe_push: rock " rk-id " is offline")))
+          (error (str "sim pipe_push: server " rk-id " is offline")))
         (let ((ps (assoc (get rk "pipes") tag lines)))
           (set! w (assoc w "rocks" (assoc rks rk-id (assoc rk "pipes" ps))))
           (set! w (_lsim-stat-add! w "proto_calls" 1))
@@ -660,7 +660,7 @@
     (fn (rk-id tag _o)
       (let ((w (_lsim-get wref)) (rks (get w "rocks")) (rk (get rks rk-id nil)))
         (when (or (nil? rk) (not (get rk "alive" false)))
-          (error (str "sim pipe_pop: rock " rk-id " is offline")))
+          (error (str "sim pipe_pop: server " rk-id " is offline")))
         (let ((lines (get (get rk "pipes") tag nil)))
           (if (nil? lines)
             (map "ok" true "found" false)
@@ -707,7 +707,7 @@
         (lichen-sim/set-peer! wref (% fi n-peers))
         (let ((sz (if (= (% fi 2) 0) 6144 2560))
               (payload (_lsim-make-blob (str "file-" fi) sz (if (= (% fi 2) 0) shared-chunk "")))
-              (sh (lichen/share! payload (map "name" (str "doc-" fi ".dat")
+              (sh (lichen/share! payload (map "public" true "name" (str "doc-" fi ".dat")
                                               "chunked" (= (% fi 2) 0)
                                               "chunk_bytes" 2048 "replicas" reps))))
           (set! tokens (push tokens (map "token" (get sh "token") "hash" (get sh "hash")
@@ -821,12 +821,12 @@
                       (p1 (lichen-sim/set-peer! wref 1))
                       (p1-pub (get p1 "pubkey")))
                   (lichen-sim/set-peer! wref 0)
-                  (lichen/parcel-send! p1-pub "secret parcel payload" (map "secret" "shared-pass-99"))
+                  (lichen/send! p1-pub "secret message payload" (map "secret" "shared-pass-99"))
                   (lichen-sim/set-peer! wref 1)
-                  (let ((pinbox (lichen/parcels (map "secret" "shared-pass-99")))
+                  (let ((pinbox (lichen/inbox (map "secret" "shared-pass-99")))
                         (pfirst (if (> (len (get pinbox "parcels" (list))) 0) (nth (get pinbox "parcels") 0) (map))))
-                    (when (> (get pfirst "id" 0) 0) (lichen/parcel-ack! (get pfirst "id")))
-                    (let ((pafter (lichen/parcels (map "secret" "shared-pass-99")))
+                    (when (> (get pfirst "id" 0) 0) (lichen/inbox-ack! (get pfirst "id")))
+                    (let ((pafter (lichen/inbox (map "secret" "shared-pass-99")))
                           ; 6. Framed AEAD Pipe Transfer
                           (pn (lichen/pipe-new))
                           (pinv (get pn "invite"))
@@ -849,7 +849,7 @@
                                               "state" (get qgot "state" ""))
                                "parcel"  (map "ok" (and (= (get pinbox "count" 0) 1)
                                                         (get pfirst "verified" false)
-                                                        (= (get pfirst "text" "") "secret parcel payload")
+                                                        (= (get pfirst "text" "") "secret message payload")
                                                         (= (get pafter "count" 0) 0))
                                               "delivered" (get pinbox "count" 0)
                                               "acked" (= (get pafter "count" 0) 0))
@@ -904,13 +904,13 @@
         (sym  (get rep "symbiotic" (map)))
         (sub  (get rep "subsystems" (map)))
         (tag  (fn (ok) (if ok "PASS" "FAIL"))))
-    (println (str "lichen sim  peers=" (get cfg "peers") " rocks=" (get cfg "rocks")
+    (println (str "lichen sim  peers=" (get cfg "peers") " servers=" (get cfg "rocks")
                   " epochs=" (get cfg "epochs") " churn=" (get cfg "churn")
                   " files=" (get cfg "files") " (" (get rep "elapsed_ms") "ms)"))
     (println "------------------------------------------------------------------------")
-    (println (str "Survival (0% tithe):    " (get base "files_survived") "/" (get base "files_total")
+    (println (str "Survival (0% donated):    " (get base "files_survived") "/" (get base "files_total")
                   " files (" (get base "survival_pct") "%)  expired=" (get base "expired_objects")))
-    (println (str "Survival (" (get cfg "tithe_pct") "% tithe):    "
+    (println (str "Survival (" (get cfg "tithe_pct") "% donated):    "
                   (get sym "files_survived") "/" (get sym "files_total")
                   " files (" (get sym "survival_pct") "%)  lift=+" (get rep "survival_lift_pct") "%"
                   "  cofunds=" (get sym "cofund_events") " rehosts=" (get sym "rehost_events")))
@@ -924,7 +924,7 @@
                   " (tags_merged=" (get (get sub "profile") "tags_merged" 0) ")"))
     (println (str "Protocols (0 host:port): room=" (tag (get (get sub "room") "ok" false))
                   " queue=" (tag (get (get sub "queue") "ok" false))
-                  " parcel=" (tag (get (get sub "parcel") "ok" false))
+                  " send=" (tag (get (get sub "parcel") "ok" false))
                   " pipe=" (tag (get (get sub "pipe") "ok" false))
                   " (" (get (get sub "pipe") "bytes" 0) "B)"))
     (println (str "Result: " (if (get rep "ok" false) "PASS" "FAIL")))))

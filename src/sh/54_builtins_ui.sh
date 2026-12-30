@@ -515,14 +515,13 @@ call_builtin_ui() {
     if [ "$_ap_pw" -le 0 ]; then
       rerr "${_bn}: pad string must have visible width >= 1"; return 1
     fi
+    if [ "$_ap_w" -gt 16777216 ]; then rerr "${_bn}: width exceeds limit (16777216)"; return 1; fi
     ansi_width_sh "$_ap_t"; _ap_tw=$RET
     if [ "$_ap_tw" -ge "$_ap_w" ]; then RET=$_v1; return 0; fi
     _ap_need=$((_ap_w - _ap_tw))
     _ap_reps=$((_ap_need / _ap_pw))
     _ap_rem=$((_ap_need % _ap_pw))
-    _ap_fill=""
-    _ap_k=0
-    while [ "$_ap_k" -lt "$_ap_reps" ]; do _ap_fill="${_ap_fill}${_ap_pad}"; _ap_k=$((_ap_k + 1)); done
+    str_times_sh "$_ap_pad" "$_ap_reps"; _ap_fill=$RET
     _ap_k=0
     while [ "$_ap_k" -lt "$_ap_rem" ]; do _ap_fill="${_ap_fill} "; _ap_k=$((_ap_k + 1)); done
     if [ "$_bn" = "ansi/pad-left" ]; then mks "${_ap_fill}${_ap_t}"; else mks "${_ap_t}${_ap_fill}"; fi
