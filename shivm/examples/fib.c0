@@ -1,0 +1,28 @@
+// examples/fib.c0 — C0 program compiled by the exact same self-hosted PEG seed!
+
+int fib(int n) {
+    if (n < 2) return n;
+    return fib(n - 1) + fib(n - 2);
+}
+
+int gcd(int a, int b) {
+    while (b != 0) {
+        int t = a % b;
+        a = b;
+        b = t;
+    }
+    return a;
+}
+
+int main() {
+    print(fib(15));
+    print(gcd(1071, 462));
+    int acc = 0;
+    int i = 1;
+    while (i <= 10) {
+        acc = acc + i * i;
+        i = i + 1;
+    }
+    print(acc);
+    return 0;
+}

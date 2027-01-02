@@ -610,8 +610,18 @@ static Val *call_builtin_ext(cstr name, Val **args, uz argc, Env *env) {
     if (cnt <= 0 || slen == 0) return mks("");
     if ((u64)cnt > 16777216ULL / slen)
       RERR("str/repeat: output size exceeds limit (16777216 bytes)");
-    SB(sb);
-    for (i64 i = 0; i < cnt; i++) sb_n(&sb, A0S, slen);
+    uz total = (uz)cnt * slen;
+    char *buf = (char *)xrealloc(NULL, total + 1);
+    memcpy(buf, A0S, slen);
+    uz cur = slen;
+    while (cur < total) {
+      uz chunk = total - cur;
+      if (chunk > cur) chunk = cur;
+      memcpy(buf + cur, buf, chunk);
+      cur += chunk;
+    }
+    buf[total] = '\0';
+    StrBuf sb; sb.data = buf; sb.len = total; sb.cap = total + 1;
     return sb_to_val(&sb);
   }
   if (IS("str/pad-left") || IS("str/pad-right") || IS("str/pad-center")) {
@@ -629,14 +639,34 @@ static Val *call_builtin_ext(cstr name, Val **args, uz argc, Env *env) {
     uz need = (uz)w - slen;
     uz lneed = (name[8] == 'c') ? (need / 2) : (name[8] == 'l' ? need : 0);
     uz rneed = need - lneed;
-    StrBuf lp, rp, out; sb_init(&lp); sb_init(&rp); sb_init(&out);
-    while (lp.len < lneed) sb_n(&lp, pch, plen);
-    while (rp.len < rneed) sb_n(&rp, pch, plen);
-    sb_n(&out, lp.data, lneed);
-    sb_n(&out, A0S, slen);
-    sb_n(&out, rp.data, rneed);
-    free(lp.data); free(rp.data);
-    return sb_to_val(&out);
+    char *buf = (char *)xrealloc(NULL, (uz)w + 1);
+    if (lneed > 0) {
+      uz c0 = lneed < plen ? lneed : plen;
+      memcpy(buf, pch, c0);
+      uz cur = c0;
+      while (cur < lneed) {
+        uz chunk = lneed - cur;
+        if (chunk > cur) chunk = cur;
+        memcpy(buf + cur, buf, chunk);
+        cur += chunk;
+      }
+    }
+    memcpy(buf + lneed, A0S, slen);
+    if (rneed > 0) {
+      char *rp = buf + lneed + slen;
+      uz c0 = rneed < plen ? rneed : plen;
+      memcpy(rp, pch, c0);
+      uz cur = c0;
+      while (cur < rneed) {
+        uz chunk = rneed - cur;
+        if (chunk > cur) chunk = cur;
+        memcpy(rp + cur, rp, chunk);
+        cur += chunk;
+      }
+    }
+    buf[w] = '\0';
+    StrBuf sb; sb.data = buf; sb.len = (uz)w; sb.cap = (uz)w + 1;
+    return sb_to_val(&sb);
   }
   FN("str/truncate") {
     CHK_AC(2, 3); EXP_T(0, T_STR); EXP_T(1, T_INT);

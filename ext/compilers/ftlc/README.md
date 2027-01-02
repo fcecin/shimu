@@ -1,6 +1,6 @@
 # `ext/compilers/ftlc` — Zero-Sudo Portable FTLC C23/C++23 Compiler
 
-Delivers [**FTLC**](https://github.com/rysana-os/ftlc) (*Faster Than Light Compiler*, pinned `0.4.24`) as a zero-sudo, SHA-256-verified fast-path C23/C++23 static compiler floating above your system `cc` (GCC / Clang / MSVC / Zig / TCC).
+Delivers [**FTLC**](https://github.com/rysana-os/ftlc) (*Faster Than Light Compiler*, pinned `0.6.2`) as a zero-sudo, SHA-256-verified fast-path C23/C++23 static compiler floating above your system `cc` (GCC / Clang / MSVC / Zig / TCC).
 
 ## Install & Upgrade
 
@@ -43,13 +43,13 @@ shimu-cc --no-ftlc app.c -o app      # Bypass auto-FTLC fast path
 (ftlc/check (list "lib.c") (map))   ; runs --diagnostics-format=json -> {ok, code, diagnostics, raw_err}
 ```
 
-## Honest Limitations (in FTLC 0.4.24 — automatically re-probed on upgrade)
+## Honest Limitations (in FTLC 0.6.2 — automatically re-probed on upgrade)
 
 - **Static executables only:** no `-shared` / shared objects; `dlopen()` returns `NULL` at runtime.
 - **No external prebuilt `.a`/`.so` linking:** `-lssl`, `-lcrypto`, `-lz`, `-lX11`, etc. are rejected (only built-ins `-lm`, `-lpthread`, `-lstdc++` work; compile library sources directly or let `shimu-cc` fall back to GCC/Clang/MSVC/Zig).
 - **No complex assembly / RandomX:** use host GCC/Clang/Zig for RandomX (`tools/cesh`) or hand-written fiber/function-pointer assembly.
 - **No external DNS in `getaddrinfo()`:** numeric IPs, `localhost`, and `/etc/hosts` only (auto-exempted by `shimu-cc`).
-- **Prebuilt binaries:** Linux x86-64 (AVX2/BMI2, Haswell 2013+), Linux arm64 (ARMv8.1 LSE), and macOS Apple Silicon (`arm64`). Windows and Intel macOS are not pinned yet.
+- **Prebuilt binaries:** Linux x86-64 (AVX2/BMI2, Haswell 2013+), Linux arm64 (ARMv8.1 LSE), macOS Apple Silicon (`arm64`), and Windows x86-64. Intel macOS and Windows arm64 are not pinned yet.
 
 ## Tests
 

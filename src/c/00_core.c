@@ -24,7 +24,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
-#if !defined(__wasm__)
+#if !defined(__wasm__) && !defined(__shivm__)
 #include <pwd.h>
 #include <signal.h>
 #include <sys/statvfs.h>
@@ -36,7 +36,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#if !defined(_WIN32) && !defined(__wasm__)
+#if !defined(_WIN32) && !defined(__wasm__) && !defined(__shivm__)
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -54,13 +54,13 @@
 #include <windows.h>
 #endif
 #include <sys/types.h>
-#if !defined(__wasm__)
+#if !defined(__wasm__) && !defined(__shivm__)
 #include <sys/wait.h>
 #endif
 #include <time.h>
 #include <unistd.h>
 
-#if defined(__wasm__)
+#if defined(__wasm__) || defined(__shivm__)
 /* Minimal POSIX compatibility shims for wasm32-wasi reactor builds.
  * Native OS processes, signals, raw sockets, and mmap are unavailable inside
  * the browser WebAssembly sandbox and fail cleanly with ENOSYS. */
@@ -89,7 +89,12 @@ static inline int sigemptyset(int *s) { if (s) *s = 0; return 0; }
 static inline int sigaction(int sig, const struct sigaction *a, struct sigaction *o) { (void)sig; (void)a; if (o) memset(o, 0, sizeof(*o)); return 0; }
 static inline shimu_sig_fn signal(int sig, shimu_sig_fn fn) { (void)sig; return fn; }
 static inline int raise(int sig) { (void)sig; return 0; }
+#if defined(__shivm__)
+extern int shimu_sv_kill(pid_t pid, int sig);
+static inline int kill(pid_t pid, int sig) { return shimu_sv_kill(pid, sig); }
+#else
 static inline int kill(pid_t pid, int sig) { (void)pid; (void)sig; errno = ENOSYS; return -1; }
+#endif
 static inline pid_t fork(void) { errno = ENOSYS; return -1; }
 static inline int pipe(int fds[2]) { (void)fds; errno = ENOSYS; return -1; }
 static inline int dup2(int a, int b) { (void)a; (void)b; errno = ENOSYS; return -1; }
@@ -106,15 +111,24 @@ static inline pid_t waitpid(pid_t p, int *st, int opt) { (void)p; (void)st; (voi
 #endif
 static inline FILE *popen(const char *c, const char *m) { (void)c; (void)m; errno = ENOSYS; return NULL; }
 static inline int pclose(FILE *f) { (void)f; return -1; }
+#if !defined(__shivm__)
 static inline uid_t geteuid(void) { return 0; }
 static inline uid_t getuid(void) { return 0; }
+#else
+uid_t geteuid(void);
+uid_t getuid(void);
+#endif
 #ifndef F_DUPFD
 #define F_DUPFD 0
 #endif
 struct passwd { char *pw_name; char *pw_dir; };
 static inline struct passwd *getpwuid(uid_t u) { (void)u; return NULL; }
 struct statvfs { unsigned long f_bsize; unsigned long f_frsize; unsigned long f_blocks; unsigned long f_bfree; unsigned long f_bavail; };
+#if !defined(__shivm__)
 static inline int statvfs(const char *p, struct statvfs *s) { (void)p; if (s) memset(s, 0, sizeof(*s)); errno = ENOSYS; return -1; }
+#else
+int statvfs(const char *p, struct statvfs *s);
+#endif
 #ifndef TIOCGWINSZ
 #define TIOCGWINSZ 0x5413
 #endif
@@ -195,15 +209,23 @@ struct termios { tcflag_t c_iflag, c_oflag, c_cflag, c_lflag; unsigned char c_cc
 #endif
 static inline int tcgetattr(int fd, struct termios *t) { (void)fd; if (t) memset(t, 0, sizeof(*t)); errno = ENOTTY; return -1; }
 static inline int tcsetattr(int fd, int a, const struct termios *t) { (void)fd; (void)a; (void)t; errno = ENOTTY; return -1; }
+#if defined(__shivm__)
+pid_t shimu_sv_getpid(void);
+int shimu_sv_gethostname(char *b, size_t n);
+#define getpid() shimu_sv_getpid()
+#define gethostname shimu_sv_gethostname
+#else
 #define getpid() ((pid_t)1)
-#define tmpfile() ((FILE *)NULL)
 static inline int shimu_wasm_gethostname(char *b, size_t n) {
   const char *h = "wasm32";
   if (b && n > 0) { size_t l = strlen(h); if (l >= n) l = n - 1; memcpy(b, h, l); b[l] = '\0'; }
   return 0;
 }
 #define gethostname shimu_wasm_gethostname
+#endif
+#define tmpfile() ((FILE *)NULL)
 
+#if defined(__wasm__)
 /* The files are in the memory of the host (`src/web/03_wasm_host.js`), and the C library gets them with WASI calls.
  * WASI has no permissions, thus the host gives them in `st_dev` and takes them with `shimu.chmod`. */
 __attribute__((import_module("shimu"), import_name("chmod")))
@@ -244,6 +266,7 @@ static inline int shimu_wasm_open(const char *p, int flags, int mode, ...) {
 #define fstat(f, st) shimu_wasm_fstat(f, st)
 #define fopen(p, m)  shimu_wasm_fopen(p, m)
 #define opendir(p)   shimu_wasm_opendir(p)
+#endif
 
 /* `realpath` with `malloc` memory if `out` is NULL */
 static char *realpath(const char *path, char *out) {
@@ -252,6 +275,9 @@ static char *realpath(const char *path, char *out) {
   if (stat(path, &st) != 0) return NULL;
   if (strlen(path) >= sizeof(todo)) { errno = ENAMETOOLONG; return NULL; }
   strcpy(todo, path);
+  if (path[0] != '/') {
+    if (getcwd(done, sizeof(done)) && strcmp(done, "/") == 0) done[0] = '\0';
+  }
   int links = 0;
   while (todo[0]) {
     char *sl = strchr(todo, '/');
@@ -276,18 +302,38 @@ static char *realpath(const char *path, char *out) {
 }
 
 /* `mkstemp` (dir = 0) and `mkdtemp` (dir = 1). `/tmp` is not there before its first use. */
+#if defined(__shivm__)
+extern int __shivm_sys4(const char *p, int pn, const void *src, int n);
+#endif
 static int shimu_wasm_mktemp(char *t, int dir) {
   static const char abc[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
   size_t n = strlen(t);
   if (n < 6 || strcmp(t + n - 6, "XXXXXX") != 0) { errno = EINVAL; return -1; }
+#if !defined(__shivm__)
   if (strncmp(t, "/tmp/", 5) == 0) (void)mkdir("/tmp", 0777);
+#endif
   for (int turn = 0; turn < 100; turn++) {
     unsigned char r[6];
     if (getentropy(r, sizeof(r)) != 0) return -1;
     for (int i = 0; i < 6; i++) t[n - 6 + (size_t)i] = abc[r[i] % 62];
+#if defined(__shivm__)
+    if (dir) {
+      if (mkdir(t, 0700) == 0) { (void)chmod(t, 0700); return 0; }
+      if (errno != EEXIST) return -1;
+    } else {
+      struct stat st;
+      if (lstat(t, &st) == 0) continue;
+      if (__shivm_sys4(t, (int)n, "", 0) < 0) { errno = EACCES; return -1; }
+      (void)chmod(t, 0600);
+      int fd = open(t, O_RDWR);
+      if (fd >= 0) return fd;
+      return -1;
+    }
+#else
     int fd = dir ? mkdir(t, 0700) : open(t, O_RDWR | O_CREAT | O_EXCL, 0600);
     if (fd >= 0) { if (dir) (void)chmod(t, 0700); return fd; }
     if (errno != EEXIST) return -1;
+#endif
   }
   return -1;
 }
@@ -304,8 +350,15 @@ extern char **environ;
 #include "shimu_bundled_script.h"
 #endif
 
-#define SHIMU_VERSION  "0.3.0"
+#define SHIMU_VERSION  "0.4.0"
 #define SHIMU_BUILD_ID "@@SHIMU_BUILD_ID@@"
+#if defined(__shivm__)
+#define SHIMU_RUNTIME_NAME "shivm"
+#elif defined(__wasm__)
+#define SHIMU_RUNTIME_NAME "wasm"
+#else
+#define SHIMU_RUNTIME_NAME "c"
+#endif
 
 /* ---- String Builder ------------------------------------------------------ */
 typedef unsigned char u8;
@@ -1683,23 +1736,32 @@ static inline int env_set_sym_c(Env *e, Val *sym, Val *val) {
 
 /* ---- Formatting & Equality ----------------------------------------------- */
 static void sb_push_json_str(StrBuf *sb, cstr s, uz len) {
+  sb_reserve(sb, len + 2);
   sb_c(sb, '"');
-  FOR(i, len) {
-    u8 c = (u8)s[i];
-    switch (c) {
-      case '"':  sb_s(sb, "\\\""); break;
-      case '\\': sb_s(sb, "\\\\"); break;
-      case '\n': sb_s(sb, "\\n");  break;
-      case '\t': sb_s(sb, "\\t");  break;
-      case '\r': sb_s(sb, "\\r");  break;
-      default:
-        if (c < 0x20) {
+  uz i = 0;
+  while (i < len) {
+    uz start = i;
+    while (i < len) {
+      u8 c = (u8)s[i];
+      if (c < 0x20 || c == '"' || c == '\\') break;
+      i++;
+    }
+    if (i > start) sb_n(sb, s + start, i - start);
+    if (i < len) {
+      u8 c = (u8)s[i++];
+      switch (c) {
+        case '"':  sb_s(sb, "\\\""); break;
+        case '\\': sb_s(sb, "\\\\"); break;
+        case '\n': sb_s(sb, "\\n");  break;
+        case '\t': sb_s(sb, "\\t");  break;
+        case '\r': sb_s(sb, "\\r");  break;
+        default: {
           char tmp[8];
           snprintf(tmp, sizeof(tmp), "\\u%04x", c);
           sb_s(sb, tmp);
-        } else {
-          sb_c(sb, (char)c);
+          break;
         }
+      }
     }
   }
   sb_c(sb, '"');

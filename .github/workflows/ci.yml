@@ -56,11 +56,33 @@ jobs:
           shimu-cc --target wasm32 /tmp/hello_ci.c -DANS=42 -o /tmp/hello_ci.wasm
           node -e '
             const fs = require("fs");
-            const Shimu = require("./src/web/01_engine.js");
-            const vm = Shimu.createVM({ vfs: new Map([["hello.wasm", new Uint8Array(fs.readFileSync("/tmp/hello_ci.wasm"))]]) });
-            const out = Shimu.valToJson(vm.run("(wasi/run-bytes (fs/read-bytes \"hello.wasm\"))"));
-            console.log("WASI Browser-Engine result:", out);
-            if (out !== "{\"code\":0,\"out\":\"x86_64 fib(10)=55 ANS=42\\n\",\"err\":\"\"}") process.exit(1);
+            const bytes = fs.readFileSync("/tmp/hello_ci.wasm");
+            let mem, out = "", code = 0;
+            const inst = new WebAssembly.Instance(new WebAssembly.Module(bytes), {
+              wasi_snapshot_preview1: {
+                fd_write(fd, iovs, n, nwr) {
+                  const dv = new DataView(mem.buffer);
+                  let tot = 0;
+                  for (let i = 0; i < n; i++) {
+                    const ptr = dv.getUint32(iovs + i * 8, true), len = dv.getUint32(iovs + i * 8 + 4, true);
+                    if (fd === 1) out += Buffer.from(mem.buffer, ptr, len).toString("utf8");
+                    tot += len;
+                  }
+                  dv.setUint32(nwr, tot, true); return 0;
+                },
+                proc_exit(c) { code = c; throw { __exit: c }; },
+                args_sizes_get(a, b) { const dv = new DataView(mem.buffer); dv.setUint32(a, 0, true); dv.setUint32(b, 0, true); return 0; },
+                args_get() { return 0; },
+                environ_sizes_get(a, b) { const dv = new DataView(mem.buffer); dv.setUint32(a, 0, true); dv.setUint32(b, 0, true); return 0; },
+                environ_get() { return 0; },
+                fd_close() { return 0; }, fd_seek() { return 0; }, fd_read() { return 0; }, fd_fdstat_get() { return 0; },
+                clock_time_get() { return 0; }, random_get() { return 0; }
+              }
+            });
+            mem = inst.exports.memory;
+            try { inst.exports._start(); } catch (e) { if (!e || typeof e.__exit !== "number") throw e; }
+            console.log("WASI result:", JSON.stringify({ code, out }));
+            if (code !== 0 || out !== "x86_64 fib(10)=55 ANS=42\n") process.exit(1);
           '
           shimu base/lib/tk/test_tk.shimu
           shimu base/lib/tk/examples/paint.shimu --backend headless --frames 2
@@ -91,22 +113,33 @@ jobs:
           diff -u /tmp/v8_coercion.txt /tmp/shimu_coercion.txt
           shimu base/lang/js/npm.shimu --prefix base/lang/js/examples test
           shimu base/vm/chip8/chip8.shimu --cycles 40 base/vm/chip8/examples/c8_1977.ch8asm
-          node -e '
-            const fs = require("fs");
-            const Shimu = require("./src/web/01_engine.js");
-            const vm = Shimu.createVM({ allow: [] });
-            const out = Shimu.valToStr(vm.run(`(let ((fb (gfx/fb 32 16 "#102030")) (sp (gfx/fb 4 4 "#00000000"))) (gfx/rect sp 0 0 4 4 "#ff000080") (gfx/pixel sp 1 1 "#00ff00ff") (gfx/rect fb 1 1 30 14 "#d9d9d9" false) (gfx/line fb 2 2 29 13 "#ffcc00" 1) (gfx/circle fb 10 8 4 "#e05252") (gfx/ellipse fb 22 8 5 3 "#3a7bc8" false) (gfx/poly fb (list (list 14 3) (list 18 12) (list 11 12)) "#2ea043") (gfx/text fb 2 4 "Tk!" "#ffffff" 1) (gfx/blit fb sp 24 2 (map "scale" 2)) (hash/sha256-bytes (gfx/to-bmp fb)))`), true);
-            console.log("Browser-JS gfx BMP SHA-256:", out);
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import { parseSvm, runSvmInMemory } from "./shivm/carriers/shivm_browser.js";
+            import { createShimuHostOp } from "./src/host/shimu_host_js.mjs";
+            const cmd = fs.readFileSync("./shimu.cmd", "utf8");
+            const m = cmd.match(/SHIMU_SVM_BEGIN\r?\n([\s\S]*?)\r?\nSHIMU_SVM_END/);
+            if (!m) { console.error("SHIMU_SVM_BEGIN..END missing"); process.exit(1); }
+            const img = parseSvm(m[1]);
+            const runBrowser = (code, files) => {
+              const vfs = Object.assign({}, files || {});
+              const hostOp = createShimuHostOp({ files: vfs });
+              const r = runSvmInMemory(img, { args: ["--allow", "core,crypto-hash,base64,audio,gui,fs-read", "-"], stdin: `(println (repr (do ${code})))`, hostOp, files: vfs, maxSteps: 0 });
+              if (r.rc !== 0) { console.error("Browser shimu.svm failed:", r.rc, r.stderr); process.exit(1); }
+              return r.stdout.trim();
+            };
+            const out = runBrowser(`(let ((fb (gfx/fb 32 16 "#102030")) (sp (gfx/fb 4 4 "#00000000"))) (gfx/rect sp 0 0 4 4 "#ff000080") (gfx/pixel sp 1 1 "#00ff00ff") (gfx/rect fb 1 1 30 14 "#d9d9d9" false) (gfx/line fb 2 2 29 13 "#ffcc00" 1) (gfx/circle fb 10 8 4 "#e05252") (gfx/ellipse fb 22 8 5 3 "#3a7bc8" false) (gfx/poly fb (list (list 14 3) (list 18 12) (list 11 12)) "#2ea043") (gfx/text fb 2 4 "Tk!" "#ffffff" 1) (gfx/blit fb sp 24 2 (map "scale" 2)) (hash/sha256-bytes (gfx/to-bmp fb)))`);
+            console.log("Browser-shivm gfx BMP SHA-256:", out);
             if (out !== "\"e67f587f912bb4ca2709c76357575a4e0dcb518d2d25154506831d41e56eb378\"") process.exit(1);
-            vm.run(fs.readFileSync("./base/lib/tk/tk.shimu", "utf8").replace(/^#!.*\n/, ""));
-            const tkOut = Shimu.valToStr(vm.run(`(tk/title "Browser Tk") (tk/label ".l" (map "text" "Hi")) (tk/button ".b" (map "text" "Click")) (tk/canvas ".c" (map "width" 120 "height" 60)) (tk/create-oval ".c" 10 10 80 50 (map "fill" "#ffcc00")) (tk/pack (list ".l" ".b" ".c")) (hash/sha256-bytes (gfx/to-bmp (tk/render-fb)))`), true);
-            console.log("Browser-JS shimu/Tk Motif window BMP SHA-256:", tkOut);
+            const tkSrc = fs.readFileSync("./base/lib/tk/tk.shimu", "utf8").replace(/^#!.*\n/, "");
+            const tkOut = runBrowser(`${tkSrc}\n(tk/title "Browser Tk") (tk/label ".l" (map "text" "Hi")) (tk/button ".b" (map "text" "Click")) (tk/canvas ".c" (map "width" 120 "height" 60)) (tk/create-oval ".c" 10 10 80 50 (map "fill" "#ffcc00")) (tk/pack (list ".l" ".b" ".c")) (hash/sha256-bytes (gfx/to-bmp (tk/render-fb)))`);
+            console.log("Browser-shivm shimu/Tk Motif window BMP SHA-256:", tkOut);
             if (tkOut !== "\"825db61a8bd56c866f244a5eb736f3ede9b8730f24dcdc5d0d9636e33a8587c1\"") process.exit(1);
-            const avOut = Shimu.valToJson(vm.run(`(let ((s (audio/open (map "rate" 8000 "backend" "headless"))) (w (gfx/open 16 8 (map "backend" "headless")))) (let ((n1 (audio/write s (list 0 12000 -24000 500))) (n2 (audio/write-pcm s (list 0 0 255 127))) (nf (gfx/loop w 60 (fn (f) (< f 4))))) (gfx/close w) (list n1 n2 nf (audio/close s) (b64/decode-bytes (b64/encode-bytes (list 0 1 255))) (audio/note->hz "A4") (len (audio/mix (list (list 100 200) (list 50 -50 10)) 1000)))))`));
-            console.log("Browser-JS audio/open + gfx/loop + b64-bytes:", avOut);
-            if (avOut !== "[4,2,5,{\"samples\":6,\"peak\":32767,\"backend\":\"headless\"},[0,1,255],440000,3]") process.exit(1);
-            const fntOut = Shimu.valToStr(vm.run(`(let ((fb (gfx/fb 120 48 "#101828"))) (gfx/text fb 2 2 "Hi 8x8!" "#ffffff" 1 "8x8") (gfx/text fb 2 12 "Hi 5x7! gjpqy" "#80e0ff" 1 "5x7") (gfx/text fb 2 22 "Sans: Silicon OpenGL" "#ffe080" 1 "sans") (gfx/text fb 2 31 "VGA16" "#90ff90" 1 "8x16") (let ((fb2 (gfx/fb 2 2))) (gfx/blit-rgb fb2 (list 255 0 0 0 255 0 0 0 255 10 20 30)) (list (hash/sha256-bytes (gfx/to-bmp fb)) (get (gfx/text-size "Silicon\nOpenGL" 1 "sans") "w") (get (gfx/text-size "Hi" 2 "5x7") "w") (get (gfx/text-size "AB" 1 "8x16") "h") (gfx/get-pixel fb2 1 1))))`), true);
-            console.log("Browser-JS 4-font pack + text-size + blit-rgb:", fntOut);
+            const avOut = runBrowser(`(json/encode (let ((s (audio/open (map "rate" 8000 "backend" "headless"))) (w (gfx/open 16 8 (map "backend" "headless")))) (let ((n1 (audio/write s (list 0 12000 -24000 500))) (n2 (audio/write-pcm s (list 0 0 255 127))) (nf (gfx/loop w 60 (fn (f) (< f 4))))) (gfx/close w) (list n1 n2 nf (audio/close s) (b64/decode-bytes (b64/encode-bytes (list 0 1 255))) (audio/note->hz "A4") (len (audio/mix (list (list 100 200) (list 50 -50 10)) 1000))))))`);
+            console.log("Browser-shivm audio/open + gfx/loop + b64-bytes:", avOut);
+            if (JSON.parse(avOut) !== "[4,2,5,{\"samples\":6,\"peak\":32767,\"backend\":\"headless\"},[0,1,255],440000,3]") process.exit(1);
+            const fntOut = runBrowser(`(let ((fb (gfx/fb 120 48 "#101828"))) (gfx/text fb 2 2 "Hi 8x8!" "#ffffff" 1 "8x8") (gfx/text fb 2 12 "Hi 5x7! gjpqy" "#80e0ff" 1 "5x7") (gfx/text fb 2 22 "Sans: Silicon OpenGL" "#ffe080" 1 "sans") (gfx/text fb 2 31 "VGA16" "#90ff90" 1 "8x16") (let ((fb2 (gfx/fb 2 2))) (gfx/blit-rgb fb2 (list 255 0 0 0 255 0 0 0 255 10 20 30)) (list (hash/sha256-bytes (gfx/to-bmp fb)) (get (gfx/text-size "Silicon\nOpenGL" 1 "sans") "w") (get (gfx/text-size "Hi" 2 "5x7") "w") (get (gfx/text-size "AB" 1 "8x16") "h") (gfx/get-pixel fb2 1 1))))`);
+            console.log("Browser-shivm 4-font pack + text-size + blit-rgb:", fntOut);
             if (fntOut !== "(\"f2576c887e35c64d156773077a92d432614d09c05e30df5e68ae92d797daec48\" 36 24 16 169090815)") process.exit(1);
             // Verify offline Browser MS-DOS base/vm/dos/dos_web.html CPU runs solstice.com across all 4 parts + FM audio!
             const dosHtml = fs.readFileSync("./base/vm/dos/dos_web.html", "utf8");
@@ -127,6 +160,14 @@ jobs:
             console.log("Browser DOS solstice.com 4-part hashes:", parts.join(","), "FM peak:", dst.audioPeak, "samples:", dst.audioSamples);
             if (new Set(parts).size !== 4 || dst.audioSamples < 14000 || dst.audioPeak <= 2000) process.exit(1);
           '
+
+      - name: Standalone shivm/0 genesis, conformance (320 checks), regressions, noexec & shimu-on-shivm bridge tests
+        run: |
+          sh shivm/genesis.sh
+          sh shivm/tests/test_conformance.sh
+          sh shivm/tests/test_regressions.sh
+          sh shivm/tests/test_noexec.sh
+          sh tests/test_shivm_shimu.sh
 
       - name: Full shimu test suite (multi-shell, sandbox, parity, polyglot, ARM64, Plane 8)
         run: ./test_shimu.sh
@@ -466,14 +507,14 @@ jobs:
 
           shimu.cmd --win-native --json -e "(println \"hello windows\") (list 1 2 3)" > win_json.txt
           type win_json.txt
-          findstr /c:"windows-dotnet" win_json.txt
+          findstr /c:"\"runtime\":\"shivm\"" win_json.txt
           findstr /c:"\"ok\":true" win_json.txt
 
           shimu.cmd --win-native --md README.md > win_md.txt
           type win_md.txt
           findstr /c:"\"total\":6" win_md.txt
 
-          shimu.cmd --win-native -p "(let ((fb (gfx/fb 16 8 \"#102030\")) (w (gfx/open 16 8 (map \"backend\" \"headless\"))) (s (audio/open (map \"rate\" 8000 \"backend\" \"headless\")))) (gfx/rect fb 2 2 4 4 \"#ff0000\") (gfx/text fb 1 0 \"W\" \"#ffffff\" 1 \"sans\") (gfx/present w fb) (gfx/push-event w (map \"type\" \"close\")) (audio/write s (list 0 12000 -24000 500)) (let ((ev (gfx/poll-event w)) (nf (gfx/loop w 60 (fn (f) (< f 3)))) (ac (audio/close s)) (ab (audio/backends)) (ts (gfx/text-size \"Silicon\" 1 \"sans\")) (f2 (gfx/fb 2 1))) (gfx/blit-rgb f2 (list 10 20 30 40 50 60)) (gfx/close w) (list (get w \"backend\") (gfx/get-pixel fb 3 3) (len (gfx/to-bmp fb)) (get ev \"type\") nf (get ac \"peak\") (get ab \"winmm\") (get ts \"w\") (gfx/get-pixel f2 0 0))))" > win_gfx.txt
+          shimu.cmd --win-native -p "(let ((fb (gfx/fb 16 8 \"#102030\")) (w (gfx/open 16 8 (map \"backend\" \"headless\"))) (s (audio/open (map \"rate\" 8000 \"backend\" \"headless\")))) (gfx/rect fb 2 2 4 4 \"#ff0000\") (gfx/text fb 1 0 \"W\" \"#ffffff\" 1 \"sans\") (gfx/present w fb) (gfx/push-event w (map \"type\" \"close\")) (audio/write s (list 0 12000 -24000 500)) (let ((ev (gfx/poll-event w)) (nf (gfx/loop w 60 (fn (f) (< f 3)))) (ac (audio/close s)) (ab (audio/backends)) (ts (gfx/text-size \"Silicon\" 1 \"sans\")) (f2 (gfx/fb 2 1))) (gfx/blit-rgb f2 (list 10 20 30 40 50 60)) (gfx/close w) (list (get w \"backend\") (gfx/get-pixel fb 3 3) (len (gfx/to-bmp fb)) (get ev \"type\") nf (get ac \"peak\") (get ab \"headless\") (get ts \"w\") (gfx/get-pixel f2 0 0))))" > win_gfx.txt
           type win_gfx.txt
           findstr /c:"4278190335" win_gfx.txt
           findstr /c:"438" win_gfx.txt
@@ -481,7 +522,7 @@ jobs:
           findstr /c:"24000" win_gfx.txt
           findstr /c:"true" win_gfx.txt
           findstr /c:"169090815" win_gfx.txt
-          shimu.cmd --win-native -p "(let ((p (proc/spawn (list \"cmd.exe\" \"/c\" \"echo WIN_PROC_OK\"))) (b (b64/decode-bytes (b64/encode-bytes (list 0 1 255))))) (let ((ln (proc/read-line p)) (w (proc/wait p))) (list (sys/os) ln (get w \"code\") b)))" > win_proc.txt
+          shimu.cmd --win-native -p "(let ((r (proc/run (list \"cmd.exe\" \"/c\" \"echo\" \"WIN_PROC_OK\"))) (b (b64/decode-bytes (b64/encode-bytes (list 0 1 255))))) (list (sys/os) (str/trim (get r \"out\")) (get r \"code\") b))" > win_proc.txt
           type win_proc.txt
           findstr /c:"windows" win_proc.txt
           findstr /c:"WIN_PROC_OK" win_proc.txt

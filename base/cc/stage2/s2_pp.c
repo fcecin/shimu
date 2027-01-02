@@ -184,6 +184,9 @@ void pp_define_target_macros(void) {
     pp_define_raw("__wasm32__", "1", NULL, -1, 0);
     if (s2_long_size() == 4) pp_define_raw("__ILP32__", "1", NULL, -1, 0);
     if (!G_REACTOR) pp_define_raw("__wasi__", "1", NULL, -1, 0);
+  } else if (G_TARGET == TGT_SHIVM) {
+    pp_define_raw("__shivm__", "1", NULL, -1, 0);
+    if (s2_long_size() == 4) pp_define_raw("__ILP32__", "1", NULL, -1, 0);
   }
 }
 

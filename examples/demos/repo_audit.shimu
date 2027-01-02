@@ -45,7 +45,7 @@
 
 (defn audit-file (p)
   (try
-    (if (= (sys/runtime) "sh")
+    (if (or (= (sys/runtime) "sh") (= (sys/runtime) "shivm"))
       ; Pure POSIX sh byte-list hashing is quadratic; use the fast external string hash there.
       (let ((body (fs/read p))
             (st (fs/stat p)))

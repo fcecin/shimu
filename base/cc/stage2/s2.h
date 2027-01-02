@@ -24,7 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(_WIN32) || defined(__wasm__)
+#if defined(_WIN32) || defined(__wasm__) || defined(__shivm__)
 typedef long long          s2_i64;
 typedef unsigned long long s2_u64;
 #else
@@ -40,6 +40,7 @@ typedef unsigned long      s2_u64;
 #define TGT_MACOS_ARM64 2
 #define TGT_WIN_X64     3
 #define TGT_WASM32      4
+#define TGT_SHIVM       5
 
 /* ---- Arena & Dynamic Buffers --------------------------------------------- */
 
@@ -513,6 +514,11 @@ void emit_x64_all(void);
 void emit_arm64_all(void);
 void emit_wasm32_buf(S2Buf *out);
 void s2_load_wasm_rt(void);
+void s2_append_core_rt(S2Buf *src);
+int  s2_prog_defines(const char *name);
+void emit_shivm_buf(S2Buf *out);
+void write_shivm(const char *out_path);
+void s2_load_shivm_rt(void);
 #ifdef S2_EMBEDDED
 int  s2_compile_wasm32_inproc(const char *src, long slen, int reactor, int long64,
                               const char **def_keys, const char **def_vals, int ndefs,

@@ -283,7 +283,7 @@ static u64 rand_next_c(void) {
 
 /* Fills `buf` with random bytes that are safe for keys. The result is 0 if the host has none. */
 static int csprng_fill_c(u8 *buf, uz n, Env *env) {
-#if defined(__wasm__)
+#if defined(__wasm__) || defined(__shivm__)
   (void)env;
   /* `getentropy` gets the bytes from the host, 256 bytes at most in each call */
   for (uz off = 0; off < n; off += 256)
@@ -1166,7 +1166,9 @@ static Val *call_builtin_power(cstr name, Val **args, uz argc, Env *env) {
     if (!*dp) RERR("fs/copy: invalid destination '%s'", dp);
     /* A new file gets the permissions of the source, as with `cp`. Behind a link to a missing file, it gets the usual permissions. */
     mode_t new_mode = sst.st_mode & 0777;
+    int dp_existed = 1;
     if (stat(dp, &dst) != 0) {
+      dp_existed = 0;
       if (lstat(dp, &dst) == 0) new_mode = 0666;
     } else {
       if (S_ISDIR(dst.st_mode))
@@ -1216,6 +1218,11 @@ static Val *call_builtin_power(cstr name, Val **args, uz argc, Env *env) {
     if (fclose(out) != 0) ok = 0;
     fclose(in);
     if (!ok) RERR("fs/copy: failed '%s' -> '%s'", sp, dp);
+#if defined(__shivm__)
+    if (!dp_existed) (void)chmod(dp, new_mode & ~(mode_t)022);
+#else
+    (void)dp_existed;
+#endif
     return V_TRUE;
   }
 

@@ -1,0 +1,828 @@
+# peg/runtime.sva — Reusable PEG matching, backtracking & codegen runtime for shivm/0
+# Appended to any grammar compiled by peg.g. Entry point: rt_main (calls r_start).
+#
+# Memory layout:
+#   MEM[0]  = IN_LEN        MEM[4]  = POS           MEM[8]  = OUT_LEN
+#   MEM[12] = CAP_START     MEM[16] = CAP_LEN       MEM[20] = LBL_SEQ
+#   MEM[24] = CUR_L1        MEM[28] = CUR_L2        MEM[32] = SYM_COUNT
+#   MEM[36] = FRAME_SP      MEM[40] = POS_SP        MEM[44] = CAP_SP
+#   MEM[48..63] = scratch (T0..T3)  MEM[68] = MAX_POS  MEM[72] = SCOPE_SP
+#   MEM[1024..1535] = ARG 0 (input path)
+#   MEM[1536..2047] = ARG 1 (output path)
+#   MEM[2048..2559] = ARG 2 (optional runtime-append path)
+#   MEM[4096..8191] = symbol table (64 entries x 64 bytes: [len:4][name:60])
+#   MEM[8192..8447] = lexical scope stack (64 nested scopes x 4B saved SYM_COUNT)
+#   MEM[16384..32767] = rule label-frame stack (2048 frames x 8B: L1, L2)
+#   MEM[49152..57343] = capture stack (2048 x 4B: start_pos)
+#   MEM[65536..327680] = IN_BUF (256 KiB + 1B overflow probe)
+#   MEM[524288..1572863] = OUT_BUF (1 MiB)
+#   MEM[2097152..3145727] = backtrack stack (43690 frames x 24B: POS, OUT_LEN, SYM_COUNT, CAP_START, CAP_LEN, SCOPE_SP)
+
+# Compute 1-based line:col for MEM[68] (MAX_POS) and print "PEG ERR at line:col\n"
+rt_err_int:
+  DUP PUSH 0 LT JZ rei_pos
+  PUSH 45 PUSH 2 SYS DROP PUSH 0 SWAP SUB
+rei_pos:
+  PUSH 0 SWAP
+rei_l:
+  DUP PUSH 10 MOD PUSH 48 ADD TOR
+  PUSH 10 DIV SWAP
+  DUP PUSH 512 ADD FROMR ST8
+  PUSH 1 ADD SWAP
+  DUP JZ rei_e JMP rei_l
+rei_e:
+  DROP
+rei_el:
+  DUP JZ rei_d
+  PUSH 1 SUB DUP PUSH 512 ADD LD8 PUSH 2 SYS DROP JMP rei_el
+rei_d:
+  DROP RET
+
+rt_fail:
+  PUSH 80 PUSH 2 SYS DROP  # P
+  PUSH 69 PUSH 2 SYS DROP  # E
+  PUSH 71 PUSH 2 SYS DROP  # G
+  PUSH 32 PUSH 2 SYS DROP
+  PUSH 69 PUSH 2 SYS DROP  # E
+  PUSH 82 PUSH 2 SYS DROP  # R
+  PUSH 82 PUSH 2 SYS DROP  # R
+  PUSH 32 PUSH 2 SYS DROP
+  PUSH 97 PUSH 2 SYS DROP  # a
+  PUSH 116 PUSH 2 SYS DROP # t
+  PUSH 32 PUSH 2 SYS DROP
+  # Scan IN_BUF[0..MAX_POS) counting line (1..) and col (1..)
+  PUSH 1 PUSH 1 PUSH 0     # line=1 col=1 i=0
+rf_lc:
+  DUP PUSH 68 LD32 LT JZ rf_lc_d
+  DUP PUSH 65536 ADD LD8 PUSH 10 EQ JZ rf_col
+  # newline: line++, col=1
+  TOR DROP PUSH 1 ADD PUSH 1 FROMR PUSH 1 ADD JMP rf_lc
+rf_col:
+  TOR PUSH 1 ADD FROMR PUSH 1 ADD JMP rf_lc
+rf_lc_d:
+  DROP SWAP CALL rt_err_int
+  PUSH 58 PUSH 2 SYS DROP  # ':'
+  CALL rt_err_int
+  PUSH 10 PUSH 2 SYS DROP
+  PUSH 2 HALT
+
+# ---- Label frames (save/restore CUR_L1, CUR_L2) ----
+rt_enter:
+  PUSH 36 LD32
+  DUP PUSH 16384 LT JZ rt_fail
+  DUP PUSH 8 ADD PUSH 36 SWAP ST32
+  PUSH 16384 ADD
+  DUP PUSH 24 LD32 ST32
+  PUSH 4 ADD PUSH 28 LD32 ST32
+  PUSH 20 LD32
+  DUP PUSH 24 SWAP ST32
+  DUP PUSH 1 ADD PUSH 28 SWAP ST32
+  PUSH 2 ADD PUSH 20 SWAP ST32
+  RET
+
+rt_leave:
+  PUSH 36 LD32 PUSH 8 SUB
+  DUP PUSH 36 SWAP ST32
+  PUSH 16384 ADD
+  DUP LD32 PUSH 24 SWAP ST32
+  PUSH 4 ADD LD32 PUSH 28 SWAP ST32
+  RET
+
+# ---- Backtrack stack (atomic rollback of POS, OUT_LEN, SYM_COUNT, CAP_START, CAP_LEN, SCOPE_SP) ----
+rt_save:
+  PUSH 40 LD32
+  DUP PUSH 1048552 LT JZ rt_fail
+  DUP PUSH 24 ADD PUSH 40 SWAP ST32
+  PUSH 2097152 ADD
+  DUP PUSH 4 LD32 ST32
+  DUP PUSH 4 ADD PUSH 8 LD32 ST32
+  DUP PUSH 8 ADD PUSH 32 LD32 ST32
+  DUP PUSH 12 ADD PUSH 12 LD32 ST32
+  DUP PUSH 16 ADD PUSH 16 LD32 ST32
+  PUSH 20 ADD PUSH 72 LD32 ST32
+  RET
+
+rt_drop:
+  PUSH 40 LD32 PUSH 24 SUB PUSH 40 SWAP ST32
+  RET
+
+rt_restore:
+  PUSH 40 LD32 PUSH 24 SUB
+  DUP PUSH 40 SWAP ST32
+  PUSH 2097152 ADD
+  DUP LD32 PUSH 4 SWAP ST32
+  DUP PUSH 4 ADD LD32 PUSH 8 SWAP ST32
+  DUP PUSH 8 ADD LD32 PUSH 32 SWAP ST32
+  DUP PUSH 12 ADD LD32 PUSH 12 SWAP ST32
+  DUP PUSH 16 ADD LD32 PUSH 16 SWAP ST32
+  PUSH 20 ADD LD32 PUSH 72 SWAP ST32
+  RET
+
+# ---- Capture stack (< ... > -> CAP_START, CAP_LEN) ----
+rt_cap_begin:
+  PUSH 44 LD32
+  DUP PUSH 8192 LT JZ rt_fail
+  DUP PUSH 4 ADD PUSH 44 SWAP ST32
+  PUSH 49152 ADD
+  PUSH 4 LD32 ST32
+  RET
+
+rt_cap_end:
+  # ( ok -- ok )
+  PUSH 44 LD32 PUSH 4 SUB
+  DUP PUSH 44 SWAP ST32
+  PUSH 49152 ADD LD32     # ok start_pos
+  OVER JZ rt_ce_fail
+  DUP PUSH 12 SWAP ST32   # CAP_START = start_pos
+  PUSH 4 LD32 SWAP SUB
+  PUSH 16 SWAP ST32       # CAP_LEN = POS - start_pos
+  RET
+rt_ce_fail:
+  DROP RET
+
+# ---- Input matching primitives ----
+rt_upd_max:
+  PUSH 4 LD32 DUP PUSH 68 LD32 LT JZ rum_set DROP RET
+rum_set:
+  PUSH 68 SWAP ST32 RET
+
+rt_ch:
+  # ( expected_byte -- 0|1 )
+  PUSH 4 LD32 PUSH 0 LD32 LT JZ rt_ch_no
+  PUSH 4 LD32 PUSH 65536 ADD LD8
+  EQ JZ rt_ch_no2
+  PUSH 4 LD32 PUSH 1 ADD PUSH 4 SWAP ST32
+  CALL rt_upd_max
+  PUSH 1 RET
+rt_ch_no:
+  DROP
+rt_ch_no2:
+  PUSH 0 RET
+
+rt_any:
+  PUSH 4 LD32 PUSH 0 LD32 LT JZ rt_any_no
+  PUSH 4 LD32 PUSH 1 ADD PUSH 4 SWAP ST32
+  CALL rt_upd_max
+  PUSH 1 RET
+rt_any_no:
+  PUSH 0 RET
+
+rt_peek:
+  PUSH 4 LD32 PUSH 0 LD32 LT JZ rt_pk_eof
+  PUSH 4 LD32 PUSH 65536 ADD LD8 RET
+rt_pk_eof:
+  PUSH -1 RET
+
+rt_adv:
+  PUSH 4 LD32 PUSH 1 ADD PUSH 4 SWAP ST32
+  CALL rt_upd_max
+  PUSH 1 RET
+
+# ---- Output emission helpers ----
+rt_out_ch:
+  # ( byte -- )
+  PUSH 8 LD32
+  DUP PUSH 1048576 LT JZ rt_fail
+  DUP PUSH 1 ADD PUSH 8 SWAP ST32
+  PUSH 524288 ADD
+  SWAP ST8
+  RET
+
+rt_out_int:
+  # ( n -- )
+  DUP PUSH 0 LT JZ rtoi_pos
+  PUSH 45 CALL rt_out_ch
+  DUP PUSH -2147483648 EQ JZ rtoi_neg
+  DROP
+  PUSH 50 CALL rt_out_ch PUSH 49 CALL rt_out_ch PUSH 52 CALL rt_out_ch
+  PUSH 55 CALL rt_out_ch PUSH 52 CALL rt_out_ch PUSH 56 CALL rt_out_ch
+  PUSH 51 CALL rt_out_ch PUSH 54 CALL rt_out_ch PUSH 52 CALL rt_out_ch
+  PUSH 56 CALL rt_out_ch
+  RET
+rtoi_neg:
+  PUSH 0 SWAP SUB
+rtoi_pos:
+  PUSH 0 SWAP
+rtoi_loop:
+  DUP PUSH 10 MOD PUSH 48 ADD TOR
+  PUSH 10 DIV SWAP
+  DUP PUSH 512 ADD FROMR ST8
+  PUSH 1 ADD SWAP
+  DUP JZ rtoi_emit
+  JMP rtoi_loop
+rtoi_emit:
+  DROP
+rtoi_el:
+  DUP JZ rtoi_done
+  PUSH 1 SUB
+  DUP PUSH 512 ADD LD8 CALL rt_out_ch
+  JMP rtoi_el
+rtoi_done:
+  DROP RET
+
+rt_out_cap:
+  PUSH 0
+rtoc_l:
+  DUP PUSH 16 LD32 LT JZ rtoc_d
+  DUP PUSH 12 LD32 ADD PUSH 65536 ADD LD8 CALL rt_out_ch
+  PUSH 1 ADD JMP rtoc_l
+rtoc_d:
+  DROP RET
+
+rt_out_l1:
+  PUSH 76 CALL rt_out_ch  # 'L'
+  PUSH 24 LD32 CALL rt_out_int
+  RET
+
+rt_out_l2:
+  PUSH 76 CALL rt_out_ch  # 'L'
+  PUSH 28 LD32 CALL rt_out_int
+  RET
+
+# Emit numeric ASCII byte value of first char of $0 (unescaping \n \t \r \0 \\ \')
+rt_out_ord:
+  PUSH 16 LD32 JZ rtoo_z
+  PUSH 12 LD32 PUSH 65536 ADD LD8
+  DUP PUSH 92 EQ JZ rtoo_emit
+  DROP
+  PUSH 16 LD32 PUSH 2 LT JZ rtoo_esc
+  PUSH 92 JMP rtoo_emit
+rtoo_esc:
+  PUSH 12 LD32 PUSH 1 ADD PUSH 65536 ADD LD8
+  DUP PUSH 110 EQ JZ rtoo_e1 DROP PUSH 10 JMP rtoo_emit
+rtoo_e1:
+  DUP PUSH 116 EQ JZ rtoo_e2 DROP PUSH 9 JMP rtoo_emit
+rtoo_e2:
+  DUP PUSH 114 EQ JZ rtoo_e3 DROP PUSH 13 JMP rtoo_emit
+rtoo_e3:
+  DUP PUSH 48 EQ JZ rtoo_emit DROP PUSH 0
+rtoo_emit:
+  CALL rt_out_int RET
+rtoo_z:
+  PUSH 0 CALL rt_out_int RET
+
+rt_out_caplen:
+  PUSH 16 LD32 CALL rt_out_int
+  RET
+
+# Emit code to print each byte of $0 to stdout (unescapes \n \t \r \0 \" \\)
+rt_out_puts:
+  PUSH 0
+rtop_l:
+  DUP PUSH 16 LD32 LT JZ rtop_d
+  DUP PUSH 12 LD32 ADD PUSH 65536 ADD LD8
+  DUP PUSH 92 EQ JZ rtop_raw
+  DROP PUSH 1 ADD
+  DUP PUSH 16 LD32 LT JZ rtop_d
+  DUP PUSH 12 LD32 ADD PUSH 65536 ADD LD8
+  DUP PUSH 110 EQ JZ rtop_e1 DROP PUSH 10 JMP rtop_raw
+rtop_e1:
+  DUP PUSH 116 EQ JZ rtop_e2 DROP PUSH 9 JMP rtop_raw
+rtop_e2:
+  DUP PUSH 114 EQ JZ rtop_e3 DROP PUSH 13 JMP rtop_raw
+rtop_e3:
+  DUP PUSH 48 EQ JZ rtop_raw DROP PUSH 0
+rtop_raw:
+  # Emit: " PUSH <byte> PUSH 1 SYS DROP\n"
+  TOR
+  PUSH 32 CALL rt_out_ch PUSH 80 CALL rt_out_ch PUSH 85 CALL rt_out_ch
+  PUSH 83 CALL rt_out_ch PUSH 72 CALL rt_out_ch PUSH 32 CALL rt_out_ch
+  FROMR CALL rt_out_int
+  PUSH 32 CALL rt_out_ch PUSH 80 CALL rt_out_ch PUSH 85 CALL rt_out_ch
+  PUSH 83 CALL rt_out_ch PUSH 72 CALL rt_out_ch PUSH 32 CALL rt_out_ch
+  PUSH 49 CALL rt_out_ch PUSH 32 CALL rt_out_ch PUSH 83 CALL rt_out_ch
+  PUSH 89 CALL rt_out_ch PUSH 83 CALL rt_out_ch PUSH 32 CALL rt_out_ch
+  PUSH 68 CALL rt_out_ch PUSH 82 CALL rt_out_ch PUSH 79 CALL rt_out_ch
+  PUSH 80 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 1 ADD JMP rtop_l
+rtop_d:
+  DROP RET
+
+# Emit verbatim code to print every raw byte of $0 with ZERO backslash unescaping (@V)
+rt_out_puts_raw:
+  PUSH 0
+rtopr_l:
+  DUP PUSH 16 LD32 LT JZ rtopr_d
+  DUP PUSH 12 LD32 ADD PUSH 65536 ADD LD8
+  TOR
+  PUSH 32 CALL rt_out_ch PUSH 80 CALL rt_out_ch PUSH 85 CALL rt_out_ch
+  PUSH 83 CALL rt_out_ch PUSH 72 CALL rt_out_ch PUSH 32 CALL rt_out_ch
+  FROMR CALL rt_out_int
+  PUSH 32 CALL rt_out_ch PUSH 80 CALL rt_out_ch PUSH 85 CALL rt_out_ch
+  PUSH 83 CALL rt_out_ch PUSH 72 CALL rt_out_ch PUSH 32 CALL rt_out_ch
+  PUSH 49 CALL rt_out_ch PUSH 32 CALL rt_out_ch PUSH 83 CALL rt_out_ch
+  PUSH 89 CALL rt_out_ch PUSH 83 CALL rt_out_ch PUSH 32 CALL rt_out_ch
+  PUSH 68 CALL rt_out_ch PUSH 82 CALL rt_out_ch PUSH 79 CALL rt_out_ch
+  PUSH 80 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 1 ADD JMP rtopr_l
+rtopr_d:
+  DROP RET
+
+# ---- Scoped local symbol table (@C clear, @B begin scope, @X end scope, @D def, @R ref, @N nloc) ----
+rt_sym_clear:
+  PUSH 32 PUSH 0 ST32
+  PUSH 72 PUSH 0 ST32
+  RET
+
+rt_sym_push:
+  PUSH 72 LD32 DUP PUSH 256 LT JZ rt_fail
+  DUP PUSH 4 ADD PUSH 72 SWAP ST32
+  PUSH 8192 ADD PUSH 32 LD32 ST32
+  RET
+
+rt_sym_pop:
+  PUSH 72 LD32 DUP PUSH 4 LT JZ rsp_ok DROP RET
+rsp_ok:
+  PUSH 4 SUB DUP PUSH 72 SWAP ST32
+  PUSH 8192 ADD LD32 PUSH 32 SWAP ST32
+  RET
+
+# Internal helper: search backwards from SYM_COUNT-1 down to `lo` -> slot or -1
+rt_sym_find_from:
+  # ( lo -- slot|-1 )
+  PUSH 52 SWAP ST32               # T1 = lo
+  PUSH 32 LD32                    # idx = SYM_COUNT
+rsf_l:
+  DUP PUSH 52 LD32 LT JZ rsf_step
+  DROP PUSH -1 RET
+rsf_step:
+  DUP PUSH 52 LD32 EQ JZ rsf_dec
+  DROP PUSH -1 RET
+rsf_dec:
+  PUSH 1 SUB
+  DUP PUSH 64 MUL PUSH 4096 ADD
+  DUP LD32 PUSH 16 LD32 EQ JZ rsf_next
+  PUSH 4 ADD PUSH 48 SWAP ST32    # T0 = entry.name
+  PUSH 0
+rsf_c:
+  DUP PUSH 16 LD32 LT JZ rsf_ok
+  DUP PUSH 12 LD32 ADD PUSH 65536 ADD LD8
+  OVER PUSH 48 LD32 ADD LD8
+  EQ JZ rsf_nm
+  PUSH 1 ADD JMP rsf_c
+rsf_ok:
+  DROP RET
+rsf_nm:
+  DROP JMP rsf_l
+rsf_next:
+  DROP JMP rsf_l
+
+rt_sym_find:
+  PUSH 0 CALL rt_sym_find_from RET
+
+rt_sym_def:
+  # Reuse only within CURRENT lexical scope (allows inner block/let/for shadowing!)
+  PUSH 72 LD32 DUP PUSH 0 EQ JZ rsd_sc
+  DROP PUSH 0 JMP rsd_lk
+rsd_sc:
+  PUSH 4 SUB PUSH 8192 ADD LD32
+rsd_lk:
+  CALL rt_sym_find_from
+  DUP PUSH 0 LT JZ rsd_emit
+  DROP
+  PUSH 16 LD32 PUSH 61 LT JZ rt_fail
+  PUSH 32 LD32
+  DUP PUSH 64 LT JZ rt_fail
+  DUP PUSH 1 ADD PUSH 32 SWAP ST32
+  DUP PUSH 64 MUL PUSH 4096 ADD
+  DUP PUSH 16 LD32 ST32
+  PUSH 4 ADD PUSH 48 SWAP ST32
+  PUSH 0
+rsd_cp:
+  DUP PUSH 16 LD32 LT JZ rsd_done
+  DUP PUSH 12 LD32 ADD PUSH 65536 ADD LD8
+  OVER PUSH 48 LD32 ADD SWAP ST8
+  PUSH 1 ADD JMP rsd_cp
+rsd_done:
+  DROP
+rsd_emit:
+  CALL rt_out_int RET
+
+rt_sym_ref:
+  CALL rt_sym_find
+  DUP PUSH 0 LT JZ rsr_ok
+  DROP JMP rt_fail
+rsr_ok:
+  CALL rt_out_int RET
+
+rt_out_nloc:
+  PUSH 32 LD32 CALL rt_out_int RET
+
+# ---- Small string emission macros for self-hosting codegen ----
+# Emit " CALL rt_" prefix
+emit_call_rt:
+  PUSH 32 CALL rt_out_ch PUSH 67 CALL rt_out_ch PUSH 65 CALL rt_out_ch
+  PUSH 76 CALL rt_out_ch PUSH 76 CALL rt_out_ch PUSH 32 CALL rt_out_ch
+  PUSH 114 CALL rt_out_ch PUSH 116 CALL rt_out_ch PUSH 95 CALL rt_out_ch
+  RET
+
+emit_push_sp:
+  PUSH 32 CALL rt_out_ch PUSH 80 CALL rt_out_ch PUSH 85 CALL rt_out_ch
+  PUSH 83 CALL rt_out_ch PUSH 72 CALL rt_out_ch PUSH 32 CALL rt_out_ch
+  RET
+
+# Emit "L<n>"
+emit_L_num:
+  PUSH 76 CALL rt_out_ch CALL rt_out_int RET
+
+# Allocate one fresh label ID ( -- id )
+alloc_lbl:
+  PUSH 20 LD32 DUP PUSH 1 ADD PUSH 20 SWAP ST32 RET
+
+# ---- @gen_lit : emit matcher for literal string in $0 ----
+rt_gen_lit:
+  # Single char fast-path? General path works for any length >= 0!
+  # Save fresh fail label in T1 (52) and done label in T2 (56)
+  CALL alloc_lbl PUSH 52 SWAP ST32
+  CALL alloc_lbl PUSH 56 SWAP ST32
+  # Emit: " CALL rt_save\n"
+  CALL emit_call_rt
+  PUSH 115 CALL rt_out_ch PUSH 97 CALL rt_out_ch PUSH 118 CALL rt_out_ch
+  PUSH 101 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 0                          # i = 0
+rgl_loop:
+  DUP PUSH 16 LD32 LT JZ rgl_ok
+  DUP PUSH 12 LD32 ADD PUSH 65536 ADD LD8
+  DUP PUSH 92 EQ JZ rgl_ch
+  DROP PUSH 1 ADD
+  DUP PUSH 16 LD32 LT JZ rgl_ok
+  DUP PUSH 12 LD32 ADD PUSH 65536 ADD LD8
+  DUP PUSH 110 EQ JZ rgl_e1 DROP PUSH 10 JMP rgl_ch
+rgl_e1:
+  DUP PUSH 116 EQ JZ rgl_e2 DROP PUSH 9 JMP rgl_ch
+rgl_e2:
+  DUP PUSH 114 EQ JZ rgl_e3 DROP PUSH 13 JMP rgl_ch
+rgl_e3:
+  DUP PUSH 48 EQ JZ rgl_ch DROP PUSH 0
+rgl_ch:
+  # Emit: " PUSH <byte> CALL rt_ch JZ L<fail>\n"
+  CALL emit_push_sp CALL rt_out_int
+  CALL emit_call_rt PUSH 99 CALL rt_out_ch PUSH 104 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 74 CALL rt_out_ch PUSH 90 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 52 LD32 CALL emit_L_num PUSH 10 CALL rt_out_ch
+  PUSH 1 ADD JMP rgl_loop
+rgl_ok:
+  DROP
+  # Emit: " CALL rt_drop PUSH 1 JMP L<done>\nL<fail>:\n CALL rt_restore PUSH 0\nL<done>:\n"
+  CALL emit_call_rt PUSH 100 CALL rt_out_ch PUSH 114 CALL rt_out_ch
+  PUSH 111 CALL rt_out_ch PUSH 112 CALL rt_out_ch
+  CALL emit_push_sp PUSH 49 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 74 CALL rt_out_ch PUSH 77 CALL rt_out_ch
+  PUSH 80 CALL rt_out_ch PUSH 32 CALL rt_out_ch PUSH 56 LD32 CALL emit_L_num
+  PUSH 10 CALL rt_out_ch
+  PUSH 52 LD32 CALL emit_L_num PUSH 58 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL emit_call_rt PUSH 114 CALL rt_out_ch PUSH 101 CALL rt_out_ch
+  PUSH 115 CALL rt_out_ch PUSH 116 CALL rt_out_ch PUSH 111 CALL rt_out_ch
+  PUSH 114 CALL rt_out_ch PUSH 101 CALL rt_out_ch
+  CALL emit_push_sp PUSH 48 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 56 LD32 CALL emit_L_num PUSH 58 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  RET
+
+# Helper: read unescaped char from CAP at index i ( i -- ch next_i )
+cap_unesc:
+  DUP PUSH 12 LD32 ADD PUSH 65536 ADD LD8
+  DUP PUSH 92 EQ JZ cu_ret
+  DROP PUSH 1 ADD
+  DUP PUSH 12 LD32 ADD PUSH 65536 ADD LD8
+  DUP PUSH 110 EQ JZ cu_1 DROP PUSH 10 JMP cu_ret
+cu_1:
+  DUP PUSH 116 EQ JZ cu_2 DROP PUSH 9 JMP cu_ret
+cu_2:
+  DUP PUSH 114 EQ JZ cu_3 DROP PUSH 13 JMP cu_ret
+cu_3:
+  DUP PUSH 48 EQ JZ cu_ret DROP PUSH 0
+cu_ret:
+  SWAP PUSH 1 ADD RET
+
+# ---- @gen_cls : emit char-class matcher for [...] in $0 ----
+rt_gen_cls:
+  # T0(48)=neg, T1(52)=L_hit, T2(56)=L_miss, T3(60)=L_done
+  CALL alloc_lbl PUSH 52 SWAP ST32
+  CALL alloc_lbl PUSH 56 SWAP ST32
+  CALL alloc_lbl PUSH 60 SWAP ST32
+  PUSH 48 PUSH 0 ST32
+  PUSH 0                          # i = 0
+  # Check leading '^' (94)
+  DUP PUSH 16 LD32 LT JZ rgc_start
+  DUP PUSH 12 LD32 ADD PUSH 65536 ADD LD8 PUSH 94 EQ JZ rgc_start
+  PUSH 48 PUSH 1 ST32
+  PUSH 1 ADD
+rgc_start:
+  # Emit: " CALL rt_peek DUP PUSH 0 LT JZ L<ok_eof>\n DROP PUSH 0 JMP L<done>\nL<ok_eof>:\n"
+  TOR
+  CALL alloc_lbl                  # ok_eof label on stack
+  CALL emit_call_rt PUSH 112 CALL rt_out_ch PUSH 101 CALL rt_out_ch
+  PUSH 101 CALL rt_out_ch PUSH 107 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 68 CALL rt_out_ch PUSH 85 CALL rt_out_ch PUSH 80 CALL rt_out_ch
+  CALL emit_push_sp PUSH 48 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 76 CALL rt_out_ch PUSH 84 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 74 CALL rt_out_ch PUSH 90 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch DUP CALL emit_L_num PUSH 10 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 68 CALL rt_out_ch PUSH 82 CALL rt_out_ch
+  PUSH 79 CALL rt_out_ch PUSH 80 CALL rt_out_ch
+  CALL emit_push_sp PUSH 48 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 74 CALL rt_out_ch PUSH 77 CALL rt_out_ch
+  PUSH 80 CALL rt_out_ch PUSH 32 CALL rt_out_ch PUSH 60 LD32 CALL emit_L_num
+  PUSH 10 CALL rt_out_ch
+  CALL emit_L_num PUSH 58 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  FROMR                           # i
+rgc_loop:
+  DUP PUSH 16 LD32 LT JZ rgc_end
+  CALL cap_unesc                  # c1 i'
+  # Check range: i' + 1 < CAP_LEN && CAP[i'] == '-' (45)
+  DUP PUSH 1 ADD PUSH 16 LD32 LT JZ rgc_single
+  DUP PUSH 12 LD32 ADD PUSH 65536 ADD LD8 PUSH 45 EQ JZ rgc_single
+  PUSH 1 ADD CALL cap_unesc       # c1 c2 i''
+  TOR                             # c1 c2  R: i''
+  # Emit range test: DUP PUSH c1 LT PUSH 0 EQ OVER PUSH c2+1 LT BAND JZ Lnext; JMP Lhit; Lnext:
+  CALL alloc_lbl                  # c1 c2 Lnext
+  SWAP TOR SWAP TOR               # Lnext  R: i'' c2 c1
+  PUSH 32 CALL rt_out_ch PUSH 68 CALL rt_out_ch PUSH 85 CALL rt_out_ch PUSH 80 CALL rt_out_ch
+  CALL emit_push_sp FROMR CALL rt_out_int
+  PUSH 32 CALL rt_out_ch PUSH 76 CALL rt_out_ch PUSH 84 CALL rt_out_ch
+  CALL emit_push_sp PUSH 48 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 69 CALL rt_out_ch PUSH 81 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 79 CALL rt_out_ch PUSH 86 CALL rt_out_ch
+  PUSH 69 CALL rt_out_ch PUSH 82 CALL rt_out_ch
+  CALL emit_push_sp FROMR PUSH 1 ADD CALL rt_out_int
+  PUSH 32 CALL rt_out_ch PUSH 76 CALL rt_out_ch PUSH 84 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 66 CALL rt_out_ch PUSH 65 CALL rt_out_ch
+  PUSH 78 CALL rt_out_ch PUSH 68 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 74 CALL rt_out_ch PUSH 90 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch DUP CALL emit_L_num PUSH 10 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 74 CALL rt_out_ch PUSH 77 CALL rt_out_ch
+  PUSH 80 CALL rt_out_ch PUSH 32 CALL rt_out_ch PUSH 52 LD32 CALL emit_L_num
+  PUSH 10 CALL rt_out_ch
+  CALL emit_L_num PUSH 58 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  FROMR JMP rgc_loop
+rgc_single:
+  # stack: c1 i'
+  TOR                             # c1  R: i'
+  CALL alloc_lbl                  # c1 Lnext
+  SWAP
+  PUSH 32 CALL rt_out_ch PUSH 68 CALL rt_out_ch PUSH 85 CALL rt_out_ch PUSH 80 CALL rt_out_ch
+  CALL emit_push_sp CALL rt_out_int
+  PUSH 32 CALL rt_out_ch PUSH 69 CALL rt_out_ch PUSH 81 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 74 CALL rt_out_ch PUSH 90 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch DUP CALL emit_L_num PUSH 10 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 74 CALL rt_out_ch PUSH 77 CALL rt_out_ch
+  PUSH 80 CALL rt_out_ch PUSH 32 CALL rt_out_ch PUSH 52 LD32 CALL emit_L_num
+  PUSH 10 CALL rt_out_ch
+  CALL emit_L_num PUSH 58 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  FROMR JMP rgc_loop
+rgc_end:
+  DROP
+  # On miss: if neg==0 -> DROP PUSH 0 JMP Ldone; if neg==1 -> DROP CALL rt_adv JMP Ldone
+  # On Lhit: if neg==0 -> DROP CALL rt_adv JMP Ldone; if neg==1 -> DROP PUSH 0 JMP Ldone
+  PUSH 48 LD32 JZ rgc_pos
+  # Negated: miss = adv, hit = 0
+  PUSH 32 CALL rt_out_ch PUSH 68 CALL rt_out_ch PUSH 82 CALL rt_out_ch PUSH 79 CALL rt_out_ch PUSH 80 CALL rt_out_ch
+  CALL emit_call_rt PUSH 97 CALL rt_out_ch PUSH 100 CALL rt_out_ch PUSH 118 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 74 CALL rt_out_ch PUSH 77 CALL rt_out_ch PUSH 80 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 60 LD32 CALL emit_L_num PUSH 10 CALL rt_out_ch
+  PUSH 52 LD32 CALL emit_L_num PUSH 58 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 68 CALL rt_out_ch PUSH 82 CALL rt_out_ch PUSH 79 CALL rt_out_ch PUSH 80 CALL rt_out_ch
+  CALL emit_push_sp PUSH 48 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 60 LD32 CALL emit_L_num PUSH 58 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  RET
+rgc_pos:
+  PUSH 32 CALL rt_out_ch PUSH 68 CALL rt_out_ch PUSH 82 CALL rt_out_ch PUSH 79 CALL rt_out_ch PUSH 80 CALL rt_out_ch
+  CALL emit_push_sp PUSH 48 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 74 CALL rt_out_ch PUSH 77 CALL rt_out_ch PUSH 80 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 60 LD32 CALL emit_L_num PUSH 10 CALL rt_out_ch
+  PUSH 52 LD32 CALL emit_L_num PUSH 58 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 68 CALL rt_out_ch PUSH 82 CALL rt_out_ch PUSH 79 CALL rt_out_ch PUSH 80 CALL rt_out_ch
+  CALL emit_call_rt PUSH 97 CALL rt_out_ch PUSH 100 CALL rt_out_ch PUSH 118 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 60 LD32 CALL emit_L_num PUSH 58 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  RET
+
+# ---- @gen_act : compile action template in $0 into emission calls + PUSH 1 ----
+# Recognizes: $0, $1, $2, \n, \t, \r, \\, \{, \}, and @<word>:
+#   @clear, @def, @ref, @nloc, @puts, @caplen, @gen_lit, @gen_cls, @gen_act
+rt_gen_act:
+  PUSH 0                          # i = 0
+rga_loop:
+  DUP PUSH 16 LD32 LT JZ rga_done
+  DUP PUSH 12 LD32 ADD PUSH 65536 ADD LD8
+  # Check '$' (36)
+  DUP PUSH 36 EQ JZ rga_chk_bs
+  DROP
+  DUP PUSH 1 ADD PUSH 16 LD32 LT JZ rga_dol_lit
+  DUP PUSH 1 ADD PUSH 12 LD32 ADD PUSH 65536 ADD LD8
+  DUP PUSH 48 EQ JZ rga_d1        # $0
+  DROP CALL emit_call_rt
+  PUSH 111 CALL rt_out_ch PUSH 117 CALL rt_out_ch PUSH 116 CALL rt_out_ch
+  PUSH 95 CALL rt_out_ch PUSH 99 CALL rt_out_ch PUSH 97 CALL rt_out_ch
+  PUSH 112 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 2 ADD JMP rga_loop
+rga_d1:
+  DUP PUSH 49 EQ JZ rga_d2        # $1
+  DROP CALL emit_call_rt
+  PUSH 111 CALL rt_out_ch PUSH 117 CALL rt_out_ch PUSH 116 CALL rt_out_ch
+  PUSH 95 CALL rt_out_ch PUSH 108 CALL rt_out_ch PUSH 49 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 2 ADD JMP rga_loop
+rga_d2:
+  DUP PUSH 50 EQ JZ rga_dol_lit2  # $2
+  DROP CALL emit_call_rt
+  PUSH 111 CALL rt_out_ch PUSH 117 CALL rt_out_ch PUSH 116 CALL rt_out_ch
+  PUSH 95 CALL rt_out_ch PUSH 108 CALL rt_out_ch PUSH 50 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 2 ADD JMP rga_loop
+rga_dol_lit2:
+  DROP
+rga_dol_lit:
+  PUSH 36 JMP rga_emit_ch
+
+rga_chk_bs:
+  # Check '\' (92)
+  DUP PUSH 92 EQ JZ rga_chk_at
+  DROP
+  PUSH 1 ADD DUP PUSH 16 LD32 LT JZ rga_done
+  DUP PUSH 12 LD32 ADD PUSH 65536 ADD LD8
+  DUP PUSH 110 EQ JZ rga_b1 DROP PUSH 10 JMP rga_emit_ch
+rga_b1:
+  DUP PUSH 116 EQ JZ rga_b2 DROP PUSH 9 JMP rga_emit_ch
+rga_b2:
+  DUP PUSH 114 EQ JZ rga_b3 DROP PUSH 13 JMP rga_emit_ch
+rga_b3:
+  DUP PUSH 48 EQ JZ rga_emit_ch DROP PUSH 0 JMP rga_emit_ch
+
+rga_chk_at:
+  # Check '@' (64) followed by directive letter:
+  #   @C = clear, @D = def, @R = ref, @N = nloc, @P = puts, @L = gen_lit, @K = gen_cls, @A = gen_act, @S = caplen
+  DUP PUSH 64 EQ JZ rga_emit_ch
+  DROP
+  DUP PUSH 1 ADD PUSH 16 LD32 LT JZ rga_at_lit
+  DUP PUSH 1 ADD PUSH 12 LD32 ADD PUSH 65536 ADD LD8
+  DUP PUSH 67 EQ JZ rga_aD        # @C -> rt_sym_clear
+  DROP CALL emit_call_rt
+  PUSH 115 CALL rt_out_ch PUSH 121 CALL rt_out_ch PUSH 109 CALL rt_out_ch
+  PUSH 95 CALL rt_out_ch PUSH 99 CALL rt_out_ch PUSH 108 CALL rt_out_ch
+  PUSH 101 CALL rt_out_ch PUSH 97 CALL rt_out_ch PUSH 114 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 2 ADD JMP rga_loop
+rga_aD:
+  DUP PUSH 68 EQ JZ rga_aR        # @D -> rt_sym_def
+  DROP CALL emit_call_rt
+  PUSH 115 CALL rt_out_ch PUSH 121 CALL rt_out_ch PUSH 109 CALL rt_out_ch
+  PUSH 95 CALL rt_out_ch PUSH 100 CALL rt_out_ch PUSH 101 CALL rt_out_ch
+  PUSH 102 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 2 ADD JMP rga_loop
+rga_aR:
+  DUP PUSH 82 EQ JZ rga_aN        # @R -> rt_sym_ref
+  DROP CALL emit_call_rt
+  PUSH 115 CALL rt_out_ch PUSH 121 CALL rt_out_ch PUSH 109 CALL rt_out_ch
+  PUSH 95 CALL rt_out_ch PUSH 114 CALL rt_out_ch PUSH 101 CALL rt_out_ch
+  PUSH 102 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 2 ADD JMP rga_loop
+rga_aN:
+  DUP PUSH 78 EQ JZ rga_aP        # @N -> rt_out_nloc
+  DROP CALL emit_call_rt
+  PUSH 111 CALL rt_out_ch PUSH 117 CALL rt_out_ch PUSH 116 CALL rt_out_ch
+  PUSH 95 CALL rt_out_ch PUSH 110 CALL rt_out_ch PUSH 108 CALL rt_out_ch
+  PUSH 111 CALL rt_out_ch PUSH 99 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 2 ADD JMP rga_loop
+rga_aP:
+  DUP PUSH 80 EQ JZ rga_aL        # @P -> rt_out_puts
+  DROP CALL emit_call_rt
+  PUSH 111 CALL rt_out_ch PUSH 117 CALL rt_out_ch PUSH 116 CALL rt_out_ch
+  PUSH 95 CALL rt_out_ch PUSH 112 CALL rt_out_ch PUSH 117 CALL rt_out_ch
+  PUSH 116 CALL rt_out_ch PUSH 115 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 2 ADD JMP rga_loop
+rga_aL:
+  DUP PUSH 76 EQ JZ rga_aK        # @L -> rt_gen_lit
+  DROP CALL emit_call_rt
+  PUSH 103 CALL rt_out_ch PUSH 101 CALL rt_out_ch PUSH 110 CALL rt_out_ch
+  PUSH 95 CALL rt_out_ch PUSH 108 CALL rt_out_ch PUSH 105 CALL rt_out_ch
+  PUSH 116 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 2 ADD JMP rga_loop
+rga_aK:
+  DUP PUSH 75 EQ JZ rga_aA        # @K -> rt_gen_cls
+  DROP CALL emit_call_rt
+  PUSH 103 CALL rt_out_ch PUSH 101 CALL rt_out_ch PUSH 110 CALL rt_out_ch
+  PUSH 95 CALL rt_out_ch PUSH 99 CALL rt_out_ch PUSH 108 CALL rt_out_ch
+  PUSH 115 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 2 ADD JMP rga_loop
+rga_aA:
+  DUP PUSH 65 EQ JZ rga_aS        # @A -> rt_gen_act
+  DROP CALL emit_call_rt
+  PUSH 103 CALL rt_out_ch PUSH 101 CALL rt_out_ch PUSH 110 CALL rt_out_ch
+  PUSH 95 CALL rt_out_ch PUSH 97 CALL rt_out_ch PUSH 99 CALL rt_out_ch
+  PUSH 116 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 2 ADD JMP rga_loop
+rga_aS:
+  DUP PUSH 83 EQ JZ rga_aO        # @S -> rt_out_caplen
+  DROP CALL emit_call_rt
+  PUSH 111 CALL rt_out_ch PUSH 117 CALL rt_out_ch PUSH 116 CALL rt_out_ch
+  PUSH 95 CALL rt_out_ch PUSH 99 CALL rt_out_ch PUSH 97 CALL rt_out_ch
+  PUSH 112 CALL rt_out_ch PUSH 108 CALL rt_out_ch PUSH 101 CALL rt_out_ch
+  PUSH 110 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 2 ADD JMP rga_loop
+rga_aO:
+  DUP PUSH 79 EQ JZ rga_aV        # @O -> rt_out_ord
+  DROP CALL emit_call_rt
+  PUSH 111 CALL rt_out_ch PUSH 117 CALL rt_out_ch PUSH 116 CALL rt_out_ch
+  PUSH 95 CALL rt_out_ch PUSH 111 CALL rt_out_ch PUSH 114 CALL rt_out_ch
+  PUSH 100 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 2 ADD JMP rga_loop
+rga_aV:
+  DUP PUSH 86 EQ JZ rga_aB        # @V -> rt_out_puts_raw
+  DROP CALL emit_call_rt
+  PUSH 111 CALL rt_out_ch PUSH 117 CALL rt_out_ch PUSH 116 CALL rt_out_ch
+  PUSH 95 CALL rt_out_ch PUSH 112 CALL rt_out_ch PUSH 117 CALL rt_out_ch
+  PUSH 116 CALL rt_out_ch PUSH 115 CALL rt_out_ch PUSH 95 CALL rt_out_ch
+  PUSH 114 CALL rt_out_ch PUSH 97 CALL rt_out_ch PUSH 119 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 2 ADD JMP rga_loop
+rga_aB:
+  DUP PUSH 66 EQ JZ rga_aX        # @B -> rt_sym_push
+  DROP CALL emit_call_rt
+  PUSH 115 CALL rt_out_ch PUSH 121 CALL rt_out_ch PUSH 109 CALL rt_out_ch
+  PUSH 95 CALL rt_out_ch PUSH 112 CALL rt_out_ch PUSH 117 CALL rt_out_ch
+  PUSH 115 CALL rt_out_ch PUSH 104 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 2 ADD JMP rga_loop
+rga_aX:
+  DUP PUSH 88 EQ JZ rga_at_lit2   # @X -> rt_sym_pop
+  DROP CALL emit_call_rt
+  PUSH 115 CALL rt_out_ch PUSH 121 CALL rt_out_ch PUSH 109 CALL rt_out_ch
+  PUSH 95 CALL rt_out_ch PUSH 112 CALL rt_out_ch PUSH 111 CALL rt_out_ch
+  PUSH 112 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 2 ADD JMP rga_loop
+rga_at_lit2:
+  DROP
+rga_at_lit:
+  PUSH 64
+
+rga_emit_ch:
+  # Emit: " PUSH <byte> CALL rt_out_ch\n"
+  CALL emit_push_sp CALL rt_out_int
+  CALL emit_call_rt
+  PUSH 111 CALL rt_out_ch PUSH 117 CALL rt_out_ch PUSH 116 CALL rt_out_ch
+  PUSH 95 CALL rt_out_ch PUSH 99 CALL rt_out_ch PUSH 104 CALL rt_out_ch
+  PUSH 10 CALL rt_out_ch
+  PUSH 1 ADD JMP rga_loop
+rga_done:
+  DROP
+  CALL emit_push_sp PUSH 49 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  RET
+
+# ---- Main entry point for every compiled PEG compiler ----
+rt_main:
+  # Init globals
+  PUSH 4 PUSH 0 ST32
+  PUSH 8 PUSH 0 ST32
+  PUSH 12 PUSH 0 ST32
+  PUSH 16 PUSH 0 ST32
+  PUSH 20 PUSH 1 ST32
+  PUSH 24 PUSH 0 ST32
+  PUSH 28 PUSH 0 ST32
+  PUSH 32 PUSH 0 ST32
+  PUSH 36 PUSH 0 ST32
+  PUSH 40 PUSH 0 ST32
+  PUSH 44 PUSH 0 ST32
+  PUSH 68 PUSH 0 ST32
+  PUSH 72 PUSH 0 ST32
+
+  # Read ARG 0 (input file) into IN_BUF (65536, 256 KiB + 1B overflow probe)
+  PUSH 0 PUSH 1024 PUSH 500 PUSH 5 SYS
+  DUP PUSH 0 LT JZ rtm_rd
+  DROP JMP rt_fail
+rtm_rd:
+  PUSH 1024 SWAP PUSH 65536 PUSH 262145 PUSH 3 SYS
+  DUP PUSH 0 LT JZ rtm_sz
+  DROP JMP rt_fail
+rtm_sz:
+  DUP PUSH 262145 LT JZ rt_fail
+rtm_run:
+  PUSH 0 SWAP ST32                # IN_LEN
+  CALL r_start
+  JZ rt_fail
+
+  # If ARG 2 (runtime-append path) is given, append its contents to OUT_BUF (guarded!)
+  PUSH 2 PUSH 2048 PUSH 500 PUSH 5 SYS
+  DUP PUSH 0 LT JZ rtm_app
+  DROP JMP rtm_write
+rtm_app:
+  PUSH 2048 SWAP
+  PUSH 524288 PUSH 8 LD32 ADD     # dst = OUT_BUF + OUT_LEN
+  PUSH 1048576 PUSH 8 LD32 SUB    # max = remaining
+  PUSH 3 SYS
+  DUP PUSH 0 LT JZ rtm_app_ok
+  DROP JMP rt_fail
+rtm_app_ok:
+  DUP PUSH 8 LD32 ADD PUSH 1048576 LT JZ rt_fail
+  PUSH 8 LD32 ADD PUSH 8 SWAP ST32
+
+rtm_write:
+  # Write OUT_BUF to ARG 1 (or stdout if no ARG 1)
+  PUSH 1 PUSH 1536 PUSH 500 PUSH 5 SYS
+  DUP PUSH 0 LT JZ rtm_wf
+  DROP
+  PUSH 0
+rtm_out:
+  DUP PUSH 8 LD32 LT JZ rtm_ok
+  DUP PUSH 524288 ADD LD8 PUSH 1 SYS DROP
+  PUSH 1 ADD JMP rtm_out
+rtm_wf:
+  PUSH 1536 SWAP PUSH 524288 PUSH 8 LD32 PUSH 4 SYS
+  PUSH 0 LT JZ rtm_ok
+  JMP rt_fail
+rtm_ok:
+  PUSH 0 HALT

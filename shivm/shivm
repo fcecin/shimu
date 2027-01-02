@@ -1,0 +1,249 @@
+#!/bin/sh
+# shivm — Universal auto-degrading launcher for shivm/0
+# Degradation ladder (fastest permitted tier, never fails on noexec or read-only FS):
+#   1. Cached/hatched native ELF (x86_64/aarch64, zero-cc, requires writable+exec cache)
+#   2. Host-compiled core/shivm.c (if cc exists + writable+exec cache)
+#   3. POSIX awk carrier (carriers/shivm.awk — ZERO chmod+x, ZERO writable disk!)
+#   4. Node.js carrier (core/shivm.js — ZERO chmod+x, ZERO writable disk!)
+#   5. Pure POSIX /bin/sh carrier (core/shivm.sh — absolute bedrock guarantee!)
+set -eu
+set -f
+LC_ALL=C
+export LC_ALL
+
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+CARRIER=${SHIVM_CARRIER:-auto}
+CACHE_DIR=${SHIVM_CACHE_DIR:-""}
+PRINT_CARRIER=0
+NO_EXEC=${SHIVM_NOEXEC:-0}
+
+OPT_NO_FS=0
+OPT_RO_FS=0
+OPT_MAX_STEPS=""
+TMP_CLEANUP=""
+cleanup_tmp() {
+  if [ -n "$TMP_CLEANUP" ]; then rm -rf "$TMP_CLEANUP" 2>/dev/null || true; fi
+}
+trap cleanup_tmp EXIT INT TERM HUP
+
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    --carrier=*) CARRIER=${1#--carrier=}; shift ;;
+    --carrier)
+      if [ "$#" -lt 2 ]; then printf 'shivm: missing --carrier arg\n' >&2; exit 2; fi
+      CARRIER=$2; shift 2 ;;
+    --cache-dir=*) CACHE_DIR=${1#--cache-dir=}; shift ;;
+    --cache-dir)
+      if [ "$#" -lt 2 ]; then printf 'shivm: missing --cache-dir arg\n' >&2; exit 2; fi
+      CACHE_DIR=$2; shift 2 ;;
+    --print-carrier) PRINT_CARRIER=1; shift ;;
+    --no-fs) OPT_NO_FS=1; shift ;;
+    --ro-fs) OPT_RO_FS=1; shift ;;
+    --max-steps)
+      if [ "$#" -lt 2 ]; then printf 'shivm: missing --max-steps arg\n' >&2; exit 2; fi
+      case $2 in ''|*[!0-9]*) printf 'shivm: bad --max-steps\n' >&2; exit 2 ;; esac
+      OPT_MAX_STEPS=$2; shift 2 ;;
+    --) shift; break ;;
+    --*) printf 'shivm: unknown option %s\n' "$1" >&2; exit 2 ;;
+    *) break ;;
+  esac
+done
+
+# Pick writable, owner-private cache dir if not explicitly set (never trust shared /tmp dirs!)
+pick_cache() {
+  if [ -n "$CACHE_DIR" ]; then
+    mkdir -p "$CACHE_DIR" 2>/dev/null || return 1
+    [ -w "$CACHE_DIR" ] || return 1
+    return 0
+  fi
+  for _d in "$DIR/build" "${XDG_CACHE_HOME:-${HOME:-/nonexistent}/.cache}/shivm"; do
+    case $_d in /nonexistent/*) continue ;; esac
+    if [ ! -L "$_d" ] && mkdir -p "$_d" 2>/dev/null && [ -O "$_d" ] && [ -w "$_d" ]; then
+      CACHE_DIR=$_d
+      return 0
+    fi
+  done
+  if command -v mktemp >/dev/null 2>&1; then
+    _td=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/shivm-cache.XXXXXX" 2>/dev/null) || return 1
+    CACHE_DIR=$_td
+    TMP_CLEANUP=$_td
+    return 0
+  fi
+  return 1
+}
+
+# Verify a candidate binary actually executes (catches noexec mounts / missing chmod +x!)
+can_exec_bin() {
+  _b=$1
+  [ "$NO_EXEC" -eq 0 ] || return 1
+  [ -f "$_b" ] && [ -x "$_b" ] || return 1
+  set +e
+  "$_b" >/dev/null 2>&1
+  _rc=$?
+  set -e
+  [ "$_rc" -eq 2 ]
+}
+
+atomic_svasm() {
+  _src=$1; _dst=$2
+  if [ -f "$_dst" ]; then return 0; fi
+  _t="${_dst}.tmp.$$"
+  sh "$DIR/seed/svasm.sh" "$_src" "$_t" 2>/dev/null || { rm -f "$_t"; return 1; }
+  mv -f "$_t" "$_dst" 2>/dev/null || { rm -f "$_t"; return 1; }
+  return 0
+}
+
+ensure_elf() {
+  [ "$NO_EXEC" -eq 0 ] || return 1
+  [ "$(uname -s 2>/dev/null || echo unknown)" = "Linux" ] || return 1
+  _arch=$(uname -m 2>/dev/null || echo unknown)
+  case $_arch in
+    x86_64)        _gen_src="$DIR/boosters/gen_elf_x86_64.sva"; _gen_name="gen_elf_x86_64.svm"; _elf_name="shivm-native" ;;
+    aarch64|arm64) _gen_src="$DIR/boosters/gen_elf_arm64.sva";  _gen_name="gen_elf_arm64.svm";  _elf_name="shivm-arm64" ;;
+    *) return 1 ;;
+  esac
+  pick_cache || return 1
+  ELF_BIN="$CACHE_DIR/$_elf_name"
+  if can_exec_bin "$ELF_BIN"; then return 0; fi
+  _gen_svm="$CACHE_DIR/$_gen_name"
+  atomic_svasm "$_gen_src" "$_gen_svm" || return 1
+  _tmp="$ELF_BIN.$$"
+  if command -v awk >/dev/null 2>&1; then
+    LC_ALL=C awk -f "$DIR/carriers/shivm.awk" -- "$_gen_svm" "$_tmp" 2>/dev/null || { rm -f "$_tmp"; return 1; }
+  else
+    sh "$DIR/core/shivm.sh" -- "$_gen_svm" "$_tmp" 2>/dev/null || { rm -f "$_tmp"; return 1; }
+  fi
+  chmod +x "$_tmp" 2>/dev/null || { rm -f "$_tmp"; return 1; }
+  if ! can_exec_bin "$_tmp"; then rm -f "$_tmp"; return 1; fi
+  mv -f "$_tmp" "$ELF_BIN" 2>/dev/null || { rm -f "$_tmp"; return 1; }
+  return 0
+}
+
+ensure_c() {
+  [ "$NO_EXEC" -eq 0 ] || return 1
+  command -v cc >/dev/null 2>&1 || return 1
+  pick_cache || return 1
+  C_BIN="$CACHE_DIR/shivm-c"
+  if can_exec_bin "$C_BIN"; then return 0; fi
+  _tmp="$C_BIN.$$"
+  cc -std=c99 -O2 -o "$_tmp" "$DIR/core/shivm.c" 2>/dev/null || { rm -f "$_tmp"; return 1; }
+  if ! can_exec_bin "$_tmp"; then rm -f "$_tmp"; return 1; fi
+  mv -f "$_tmp" "$C_BIN" 2>/dev/null || { rm -f "$_tmp"; return 1; }
+  return 0
+}
+
+ensure_wasm() {
+  command -v node >/dev/null 2>&1 || return 1
+  pick_cache || return 1
+  WASM_GEN="$CACHE_DIR/gen_wasm32.svm"
+  atomic_svasm "$DIR/boosters/gen_wasm32.sva" "$WASM_GEN" || return 1
+  return 0
+}
+
+ensure_aot() {
+  [ "$(uname -m 2>/dev/null || echo unknown)" = "x86_64" ] || return 1
+  ensure_elf || return 1
+  AOT_GEN="$CACHE_DIR/aot_x86_64.svm"
+  atomic_svasm "$DIR/boosters/aot_x86_64.sva" "$AOT_GEN" || return 1
+  return 0
+}
+
+SELECTED=""
+case $CARRIER in
+  auto)
+    if ensure_elf; then SELECTED="elf"
+    elif ensure_c; then SELECTED="c"
+    elif command -v awk >/dev/null 2>&1; then SELECTED="awk"
+    elif command -v node >/dev/null 2>&1; then SELECTED="js"
+    else SELECTED="sh"
+    fi
+    ;;
+  aot)  ensure_aot  || { printf 'shivm: aot carrier unavailable\n' >&2; exit 2; }; SELECTED="aot" ;;
+  elf)  ensure_elf  || { printf 'shivm: elf carrier unavailable\n' >&2; exit 2; }; SELECTED="elf" ;;
+  c)    ensure_c    || { printf 'shivm: c carrier unavailable\n' >&2; exit 2; }; SELECTED="c" ;;
+  wasm) ensure_wasm || { printf 'shivm: wasm carrier unavailable\n' >&2; exit 2; }; SELECTED="wasm" ;;
+  awk)  command -v awk >/dev/null 2>&1 || { printf 'shivm: awk unavailable\n' >&2; exit 2; }; SELECTED="awk" ;;
+  js)   command -v node >/dev/null 2>&1 || { printf 'shivm: node unavailable\n' >&2; exit 2; }; SELECTED="js" ;;
+  sh)   SELECTED="sh" ;;
+  *)    printf 'shivm: unknown carrier: %s\n' "$CARRIER" >&2; exit 2 ;;
+esac
+
+if [ "$PRINT_CARRIER" -eq 1 ]; then
+  printf '%s\n' "$SELECTED"
+  if [ "$#" -eq 0 ]; then exit 0; fi
+fi
+
+if [ "$#" -lt 1 ]; then
+  printf 'usage: shivm [--carrier=auto|aot|elf|c|wasm|awk|js|sh] [--no-fs] [--ro-fs] [--max-steps N] <program.svm> [args...]\n' >&2
+  exit 2
+fi
+
+# Fail closed if sandbox options were requested on a carrier that cannot enforce them
+if [ "$SELECTED" = "aot" ]; then
+  if [ "$OPT_NO_FS" -ne 0 ] || [ "$OPT_RO_FS" -ne 0 ] || [ -n "$OPT_MAX_STEPS" ]; then
+    printf 'shivm: --no-fs/--ro-fs/--max-steps are not supported with --carrier=aot (use elf|c|awk|js|sh)\n' >&2
+    exit 2
+  fi
+fi
+if [ "$SELECTED" = "wasm" ] && [ -n "$OPT_MAX_STEPS" ]; then
+  printf 'shivm: --max-steps is not supported with --carrier=wasm (use elf|c|awk|js|sh)\n' >&2
+  exit 2
+fi
+
+# Safely prepend validated VM flags without word-splitting
+if [ "$SELECTED" = "aot" ]; then
+  _prog=$1; shift
+  _bin="$CACHE_DIR/aot_$$.elf"
+  trap 'rm -f "$_bin" 2>/dev/null || true; cleanup_tmp' EXIT INT TERM HUP
+  "$ELF_BIN" -- "$AOT_GEN" "$_prog" "$_bin" || exit 2
+  chmod +x "$_bin" || exit 2
+  set +e; "$_bin" "$@"; _rc=$?; set -e
+  exit $_rc
+elif [ "$SELECTED" = "wasm" ]; then
+  _prog=$1; shift
+  _w="$CACHE_DIR/run_$$.wasm"
+  trap 'rm -f "$_w" 2>/dev/null || true; cleanup_tmp' EXIT INT TERM HUP
+  if ensure_elf 2>/dev/null; then "$ELF_BIN" -- "$WASM_GEN" "$_prog" "$_w" || exit 2
+  else node "$DIR/core/shivm.js" -- "$WASM_GEN" "$_prog" "$_w" || exit 2; fi
+  set -- -- "$_w" "$@"
+  if [ "$OPT_RO_FS" -ne 0 ]; then set -- --ro-fs "$@"; fi
+  if [ "$OPT_NO_FS" -ne 0 ]; then set -- --no-fs "$@"; fi
+  set +e
+  node "$DIR/carriers/shivm_wasm.js" "$@"
+  _rc=$?
+  set -e
+  exit $_rc
+fi
+
+# If TMP_CLEANUP is set (ephemeral mktemp cache), we cannot exec away before cleanup only if ELF/C needs it;
+# for non-ephemeral caches exec directly; for ephemeral caches run and let trap clean up.
+set -- -- "$@"
+if [ -n "$OPT_MAX_STEPS" ]; then set -- --max-steps "$OPT_MAX_STEPS" "$@"; fi
+if [ "$OPT_RO_FS" -ne 0 ]; then set -- --ro-fs "$@"; fi
+if [ "$OPT_NO_FS" -ne 0 ]; then set -- --no-fs "$@"; fi
+
+run_carrier() {
+  case $SELECTED in
+    elf) "$ELF_BIN" "$@" ;;
+    c)   "$C_BIN" "$@" ;;
+    awk) LC_ALL=C awk -f "$DIR/carriers/shivm.awk" -- "$@" ;;
+    js)  node "$DIR/core/shivm.js" "$@" ;;
+    sh)  sh "$DIR/core/shivm.sh" "$@" ;;
+  esac
+}
+
+if [ -z "$TMP_CLEANUP" ]; then
+  case $SELECTED in
+    elf) exec "$ELF_BIN" "$@" ;;
+    c)   exec "$C_BIN" "$@" ;;
+    awk) exec awk -f "$DIR/carriers/shivm.awk" -- "$@" ;;
+    js)  exec node "$DIR/core/shivm.js" "$@" ;;
+    sh)  exec sh "$DIR/core/shivm.sh" "$@" ;;
+  esac
+else
+  set +e
+  run_carrier "$@"
+  _rc=$?
+  set -e
+  exit $_rc
+fi

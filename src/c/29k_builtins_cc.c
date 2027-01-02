@@ -3270,7 +3270,7 @@ static Val *do_self_bootstrap_c(cstr out_arg, int verbose) {
 
   if (verbose) {
     printf("shimu bootstrap: zero-GCC self-hosting C89 -> C99 compiler chain (linux-x86_64)\n");
-    printf("  runtime   : c (host_cc: bypassed; external_tools: 0)\n");
+    printf("  runtime   : %s (host_cc: bypassed; external_tools: 0)\n", SHIMU_RUNTIME_NAME);
     printf("  embedded  : stage1.c0 (%zu lines, %zu B) + s1_libc.c (%zu lines, %zu B) + stage2.c (%zu lines, %zu B) + sysroot (%zu headers, %zu B)\n",
            c0_lines, c0src.len, libc_lines, libcsrc.len, s2_lines, s2src.len, s2_hdr_cnt, s2_hdr_bytes);
     fflush(stdout);
@@ -3303,8 +3303,10 @@ static Val *do_self_bootstrap_c(cstr out_arg, int verbose) {
   char tdir[PATH_MAX + 32];
   int have_tdir = (mk_priv_tmpdir_c("shimu_s2boot_", tdir, sizeof(tdir)) == 0);
 
-#if defined(__linux__) && defined(__x86_64__)
-  if (have_tdir && get_cap_provider("exec")) {
+#if (defined(__linux__) && defined(__x86_64__)) || defined(__shivm__)
+  if (have_tdir && get_cap_provider("exec") &&
+      CAP_OS && STREQ(CAP_OS, "linux") &&
+      CAP_ARCH && (STREQ(CAP_ARCH, "x86_64") || STREQ(CAP_ARCH, "amd64"))) {
     char p_g1[PATH_MAX + 64], p_g2[PATH_MAX + 64], p_g3[PATH_MAX + 64];
     char p_s1c[PATH_MAX + 64], p_s1sr[PATH_MAX + 64], p_s1inc[PATH_MAX + 80], p_libc[PATH_MAX + 80];
     char p_s2c[PATH_MAX + 64], p_s2sr[PATH_MAX + 64], p_s2inc[PATH_MAX + 80];
@@ -3733,6 +3735,11 @@ static Val *call_builtin_cc_c(cstr name, Val **args, uz argc, Env *env) {
     host_tgt = CC_TGT_MACOS_ARM64;
 #elif (defined(_WIN32) || defined(__CYGWIN__) || defined(__MSYS__)) && defined(__x86_64__)
     host_tgt = CC_TGT_WINDOWS_X64;
+#elif defined(__shivm__)
+    if (STREQ(CAP_OS, "linux") && (STREQ(CAP_ARCH, "x86_64") || STREQ(CAP_ARCH, "amd64"))) host_tgt = CC_TGT_X86_64;
+    else if (STREQ(CAP_OS, "linux") && (STREQ(CAP_ARCH, "arm64") || STREQ(CAP_ARCH, "aarch64"))) host_tgt = CC_TGT_LINUX_ARM64;
+    else if (STREQ(CAP_OS, "macos") && (STREQ(CAP_ARCH, "arm64") || STREQ(CAP_ARCH, "aarch64"))) host_tgt = CC_TGT_MACOS_ARM64;
+    else if (STREQ(CAP_OS, "windows") && (STREQ(CAP_ARCH, "x86_64") || STREQ(CAP_ARCH, "amd64"))) host_tgt = CC_TGT_WINDOWS_X64;
 #endif
     int has_explicit_tgt = 0;
     if (optm) { int ft = 0; (void)mget(optm, "target", &ft); has_explicit_tgt = ft; }
@@ -3766,6 +3773,9 @@ static Val *call_builtin_cc_c(cstr name, Val **args, uz argc, Env *env) {
       wr += (uz)w;
     }
     close(fd);
+#if defined(__shivm__)
+    if (target != CC_TGT_WINDOWS_X64) (void)chmod(bpath, 0700);
+#endif
     free(elf);
     Val *run_av = mkl();
     lpush(run_av, mks(bpath));

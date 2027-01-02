@@ -7,7 +7,7 @@
 #define M_LN2 0.69314718055994530942
 #define M_PI 3.14159265358979323846
 #define M_SQRT2 1.41421356237309504880
-#if defined(__wasm__)
+#if defined(__wasm__) || defined(__shivm__)
 /* wasm32 has no libm. Five functions are one opcode each. The others are C code.
  * `H_MATH` in `s2_wasi_rt.c` has the same functions. Change both files together. */
 double __wasm_fabs(double), __wasm_ceil(double), __wasm_floor(double), __wasm_trunc(double),

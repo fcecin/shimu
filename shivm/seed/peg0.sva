@@ -1,0 +1,383 @@
+# peg/peg0.sva — Initial bootstrap translation of peg/peg.g (10 rules).
+# Appended with peg/runtime.sva, assembled by svasm, then immediately used to
+# compile peg/peg.g -> peg1.sva -> peg1.svm -> peg2.sva, proving peg1 == peg2!
+
+  JMP rt_main
+
+# Helper to emit a short C-style string? Not needed — we just emit exact bytes!
+# start = ws {  JMP rt_main\n} +rule !. ;
+r_start:
+  CALL rt_enter
+  CALL rt_save
+  CALL r_ws
+  DUP JZ s_fail
+  DROP
+  # emit " JMP rt_main\n"
+  PUSH 32 CALL rt_out_ch PUSH 74 CALL rt_out_ch PUSH 77 CALL rt_out_ch PUSH 80 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 114 CALL rt_out_ch PUSH 116 CALL rt_out_ch PUSH 95 CALL rt_out_ch
+  PUSH 109 CALL rt_out_ch PUSH 97 CALL rt_out_ch PUSH 105 CALL rt_out_ch PUSH 110 CALL rt_out_ch
+  PUSH 10 CALL rt_out_ch
+  # +rule
+  PUSH 0
+s_rl:
+  CALL r_rule
+  JZ s_rd
+  DROP PUSH 1 JMP s_rl
+s_rd:
+  DUP JZ s_fail
+  DROP
+  # !.
+  CALL rt_save
+  CALL rt_any
+  CALL rt_restore
+  PUSH 0 EQ
+  DUP JZ s_fail
+  CALL rt_drop
+  CALL rt_leave RET
+s_fail:
+  CALL rt_restore
+  CALL rt_leave RET
+
+# rule = < ident > ws '=' ws {r_$0:\n CALL rt_enter\n} alt ';' ws { CALL rt_leave\n RET\n} ;
+r_rule:
+  CALL rt_enter
+  CALL rt_save
+  CALL rt_cap_begin CALL r_ident CALL rt_cap_end
+  DUP JZ ru_fail DROP
+  CALL r_ws DROP
+  PUSH 61 CALL rt_ch
+  DUP JZ ru_fail DROP
+  CALL r_ws DROP
+  # emit "r_$0:\n CALL rt_enter\n"
+  PUSH 114 CALL rt_out_ch PUSH 95 CALL rt_out_ch CALL rt_out_cap
+  PUSH 58 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL emit_call_rt PUSH 101 CALL rt_out_ch PUSH 110 CALL rt_out_ch
+  PUSH 116 CALL rt_out_ch PUSH 101 CALL rt_out_ch PUSH 114 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL r_alt
+  DUP JZ ru_fail DROP
+  PUSH 59 CALL rt_ch
+  DUP JZ ru_fail DROP
+  CALL r_ws DROP
+  # emit " CALL rt_leave\n RET\n"
+  CALL emit_call_rt PUSH 108 CALL rt_out_ch PUSH 101 CALL rt_out_ch
+  PUSH 97 CALL rt_out_ch PUSH 118 CALL rt_out_ch PUSH 101 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 82 CALL rt_out_ch PUSH 69 CALL rt_out_ch PUSH 84 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL rt_drop PUSH 1
+  CALL rt_leave RET
+ru_fail:
+  CALL rt_restore
+  CALL rt_leave RET
+
+# alt = { CALL rt_save\n} seq ( '/' ws { ... } alt {$2:\n} / { CALL rt_drop\n} ) ;
+r_alt:
+  CALL rt_enter
+  CALL rt_save
+  CALL emit_call_rt PUSH 115 CALL rt_out_ch PUSH 97 CALL rt_out_ch
+  PUSH 118 CALL rt_out_ch PUSH 101 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL r_seq
+  DUP JZ al_fail DROP
+  # Check '/'
+  PUSH 47 CALL rt_ch
+  JZ al_single
+  CALL r_ws DROP
+  # emit " DUP JZ $1\n CALL rt_drop\n JMP $2\n$1:\n DROP\n CALL rt_restore\n"
+  PUSH 32 CALL rt_out_ch PUSH 68 CALL rt_out_ch PUSH 85 CALL rt_out_ch PUSH 80 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 74 CALL rt_out_ch PUSH 90 CALL rt_out_ch PUSH 32 CALL rt_out_ch
+  CALL rt_out_l1 PUSH 10 CALL rt_out_ch
+  CALL emit_call_rt PUSH 100 CALL rt_out_ch PUSH 114 CALL rt_out_ch
+  PUSH 111 CALL rt_out_ch PUSH 112 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 74 CALL rt_out_ch PUSH 77 CALL rt_out_ch PUSH 80 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch CALL rt_out_l2 PUSH 10 CALL rt_out_ch
+  CALL rt_out_l1 PUSH 58 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 68 CALL rt_out_ch PUSH 82 CALL rt_out_ch PUSH 79 CALL rt_out_ch PUSH 80 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL emit_call_rt PUSH 114 CALL rt_out_ch PUSH 101 CALL rt_out_ch PUSH 115 CALL rt_out_ch
+  PUSH 116 CALL rt_out_ch PUSH 111 CALL rt_out_ch PUSH 114 CALL rt_out_ch PUSH 101 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL r_alt
+  DUP JZ al_fail DROP
+  CALL rt_out_l2 PUSH 58 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL rt_drop PUSH 1 CALL rt_leave RET
+al_single:
+  CALL emit_call_rt PUSH 100 CALL rt_out_ch PUSH 114 CALL rt_out_ch
+  PUSH 111 CALL rt_out_ch PUSH 112 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL rt_drop PUSH 1 CALL rt_leave RET
+al_fail:
+  CALL rt_restore CALL rt_leave RET
+
+# seq = { CALL rt_save\n} prefix ( !seq_end { DUP JZ $1\n DROP\n} seq { DUP JZ $1\n CALL rt_drop\n JMP $2\n$1:\n CALL rt_restore\n$2:\n} / { CALL rt_drop\n} ) ;
+r_seq:
+  CALL rt_enter
+  CALL rt_save
+  CALL emit_call_rt PUSH 115 CALL rt_out_ch PUSH 97 CALL rt_out_ch
+  PUSH 118 CALL rt_out_ch PUSH 101 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL r_prefix
+  DUP JZ sq_fail DROP
+  CALL rt_save CALL r_seq_end CALL rt_restore
+  JZ sq_more
+  # single item in seq
+  CALL emit_call_rt PUSH 100 CALL rt_out_ch PUSH 114 CALL rt_out_ch
+  PUSH 111 CALL rt_out_ch PUSH 112 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL rt_drop PUSH 1 CALL rt_leave RET
+sq_more:
+  # emit " DUP JZ $1\n DROP\n"
+  PUSH 32 CALL rt_out_ch PUSH 68 CALL rt_out_ch PUSH 85 CALL rt_out_ch PUSH 80 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 74 CALL rt_out_ch PUSH 90 CALL rt_out_ch PUSH 32 CALL rt_out_ch
+  CALL rt_out_l1 PUSH 10 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 68 CALL rt_out_ch PUSH 82 CALL rt_out_ch PUSH 79 CALL rt_out_ch PUSH 80 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL r_seq
+  DUP JZ sq_fail DROP
+  # emit " DUP JZ $1\n CALL rt_drop\n JMP $2\n$1:\n CALL rt_restore\n$2:\n"
+  PUSH 32 CALL rt_out_ch PUSH 68 CALL rt_out_ch PUSH 85 CALL rt_out_ch PUSH 80 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 74 CALL rt_out_ch PUSH 90 CALL rt_out_ch PUSH 32 CALL rt_out_ch
+  CALL rt_out_l1 PUSH 10 CALL rt_out_ch
+  CALL emit_call_rt PUSH 100 CALL rt_out_ch PUSH 114 CALL rt_out_ch
+  PUSH 111 CALL rt_out_ch PUSH 112 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 74 CALL rt_out_ch PUSH 77 CALL rt_out_ch PUSH 80 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch CALL rt_out_l2 PUSH 10 CALL rt_out_ch
+  CALL rt_out_l1 PUSH 58 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL emit_call_rt PUSH 114 CALL rt_out_ch PUSH 101 CALL rt_out_ch PUSH 115 CALL rt_out_ch
+  PUSH 116 CALL rt_out_ch PUSH 111 CALL rt_out_ch PUSH 114 CALL rt_out_ch PUSH 101 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL rt_out_l2 PUSH 58 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL rt_drop PUSH 1 CALL rt_leave RET
+sq_fail:
+  CALL rt_restore CALL rt_leave RET
+
+# seq_end = ';' / '/' / ')' / '>' / !. ;
+r_seq_end:
+  CALL rt_peek
+  DUP PUSH 0 LT JZ se_1 DROP PUSH 1 RET
+se_1:
+  DUP PUSH 59 EQ JZ se_2 DROP CALL rt_adv RET
+se_2:
+  DUP PUSH 47 EQ JZ se_3 DROP CALL rt_adv RET
+se_3:
+  DUP PUSH 41 EQ JZ se_4 DROP CALL rt_adv RET
+se_4:
+  PUSH 62 EQ JZ se_no CALL rt_adv RET
+se_no:
+  PUSH 0 RET
+
+# prefix = '*' | '+' | '?' | '!' | atom
+r_prefix:
+  CALL rt_enter
+  # '*' (42)
+  PUSH 42 CALL rt_ch JZ pr_plus
+  CALL r_ws DROP
+  CALL rt_out_l1 PUSH 58 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL r_atom DUP JZ pr_ret
+  DROP
+  PUSH 32 CALL rt_out_ch PUSH 74 CALL rt_out_ch PUSH 90 CALL rt_out_ch PUSH 32 CALL rt_out_ch
+  CALL rt_out_l2 PUSH 10 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 74 CALL rt_out_ch PUSH 77 CALL rt_out_ch PUSH 80 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch CALL rt_out_l1 PUSH 10 CALL rt_out_ch
+  CALL rt_out_l2 PUSH 58 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL emit_push_sp PUSH 49 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 1 CALL rt_leave RET
+pr_plus:
+  # '+' (43)
+  PUSH 43 CALL rt_ch JZ pr_opt
+  CALL r_ws DROP
+  CALL emit_push_sp PUSH 48 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL rt_out_l1 PUSH 58 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL r_atom DUP JZ pr_ret
+  DROP
+  PUSH 32 CALL rt_out_ch PUSH 74 CALL rt_out_ch PUSH 90 CALL rt_out_ch PUSH 32 CALL rt_out_ch
+  CALL rt_out_l2 PUSH 10 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 68 CALL rt_out_ch PUSH 82 CALL rt_out_ch PUSH 79 CALL rt_out_ch PUSH 80 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL emit_push_sp PUSH 49 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 74 CALL rt_out_ch PUSH 77 CALL rt_out_ch PUSH 80 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch CALL rt_out_l1 PUSH 10 CALL rt_out_ch
+  CALL rt_out_l2 PUSH 58 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 1 CALL rt_leave RET
+pr_opt:
+  # '?' (63)
+  PUSH 63 CALL rt_ch JZ pr_not
+  CALL r_ws DROP
+  CALL r_atom DUP JZ pr_ret
+  DROP
+  PUSH 32 CALL rt_out_ch PUSH 68 CALL rt_out_ch PUSH 82 CALL rt_out_ch PUSH 79 CALL rt_out_ch PUSH 80 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL emit_push_sp PUSH 49 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 1 CALL rt_leave RET
+pr_not:
+  # '!' (33)
+  PUSH 33 CALL rt_ch JZ pr_atom
+  CALL r_ws DROP
+  CALL emit_call_rt PUSH 115 CALL rt_out_ch PUSH 97 CALL rt_out_ch
+  PUSH 118 CALL rt_out_ch PUSH 101 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL r_atom DUP JZ pr_ret
+  DROP
+  CALL emit_call_rt PUSH 114 CALL rt_out_ch PUSH 101 CALL rt_out_ch PUSH 115 CALL rt_out_ch
+  PUSH 116 CALL rt_out_ch PUSH 111 CALL rt_out_ch PUSH 114 CALL rt_out_ch PUSH 101 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL emit_push_sp PUSH 48 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 32 CALL rt_out_ch PUSH 69 CALL rt_out_ch PUSH 81 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 1 CALL rt_leave RET
+pr_atom:
+  CALL r_atom
+pr_ret:
+  CALL rt_leave RET
+
+# atom = '(' alt ')' | '<' alt '>' | '\''...'\'' | '['...']' | '{'...'}' | '.' | ident !'='
+r_atom:
+  CALL rt_enter
+  # '(' (40)
+  PUSH 40 CALL rt_ch JZ at_cap
+  CALL r_ws DROP
+  CALL r_alt DUP JZ at_ret DROP
+  PUSH 41 CALL rt_ch DUP JZ at_ret DROP
+  CALL r_ws DROP PUSH 1 CALL rt_leave RET
+at_cap:
+  # '<' (60)
+  PUSH 60 CALL rt_ch JZ at_lit
+  CALL r_ws DROP
+  CALL emit_call_rt PUSH 99 CALL rt_out_ch PUSH 97 CALL rt_out_ch PUSH 112 CALL rt_out_ch
+  PUSH 95 CALL rt_out_ch PUSH 98 CALL rt_out_ch PUSH 101 CALL rt_out_ch PUSH 103 CALL rt_out_ch
+  PUSH 105 CALL rt_out_ch PUSH 110 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  CALL r_alt DUP JZ at_ret DROP
+  PUSH 62 CALL rt_ch DUP JZ at_ret DROP
+  CALL r_ws DROP
+  CALL emit_call_rt PUSH 99 CALL rt_out_ch PUSH 97 CALL rt_out_ch PUSH 112 CALL rt_out_ch
+  PUSH 95 CALL rt_out_ch PUSH 101 CALL rt_out_ch PUSH 110 CALL rt_out_ch PUSH 100 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 1 CALL rt_leave RET
+at_lit:
+  # '\'' (39)
+  PUSH 39 CALL rt_ch JZ at_cls
+  CALL rt_cap_begin
+al_sl:
+  PUSH 92 CALL rt_ch JZ al_sl2
+  CALL rt_any DROP JMP al_sl
+al_sl2:
+  PUSH 39 CALL rt_ch JZ al_sl3
+  # rewind 1 for closing quote so cap_end excludes it!
+  PUSH 4 LD32 PUSH 1 SUB PUSH 4 SWAP ST32
+  PUSH 1 CALL rt_cap_end DROP
+  PUSH 39 CALL rt_ch DROP
+  CALL r_ws DROP
+  CALL rt_gen_lit
+  PUSH 1 CALL rt_leave RET
+al_sl3:
+  CALL rt_any JZ at_fail
+  JMP al_sl
+at_cls:
+  # '[' (91)
+  PUSH 91 CALL rt_ch JZ at_act
+  CALL rt_cap_begin
+ac_sl:
+  PUSH 92 CALL rt_ch JZ ac_sl2
+  CALL rt_any DROP JMP ac_sl
+ac_sl2:
+  PUSH 93 CALL rt_ch JZ ac_sl3
+  PUSH 4 LD32 PUSH 1 SUB PUSH 4 SWAP ST32
+  PUSH 1 CALL rt_cap_end DROP
+  PUSH 93 CALL rt_ch DROP
+  CALL r_ws DROP
+  CALL rt_gen_cls
+  PUSH 1 CALL rt_leave RET
+ac_sl3:
+  CALL rt_any JZ at_fail
+  JMP ac_sl
+at_act:
+  # '{' (123)
+  PUSH 123 CALL rt_ch JZ at_dot
+  CALL rt_cap_begin
+  CALL r_act_body
+  CALL rt_cap_end DROP
+  PUSH 125 CALL rt_ch JZ at_fail
+  CALL r_ws DROP
+  CALL rt_gen_act
+  PUSH 1 CALL rt_leave RET
+at_dot:
+  # '.' (46)
+  PUSH 46 CALL rt_ch JZ at_id
+  CALL r_ws DROP
+  CALL emit_call_rt PUSH 97 CALL rt_out_ch PUSH 110 CALL rt_out_ch PUSH 121 CALL rt_out_ch PUSH 10 CALL rt_out_ch
+  PUSH 1 CALL rt_leave RET
+at_id:
+  CALL rt_save
+  CALL rt_cap_begin CALL r_ident CALL rt_cap_end
+  JZ at_id_no
+  CALL r_ws DROP
+  PUSH 61 CALL rt_ch JZ at_id_ok
+at_id_no:
+  CALL rt_restore PUSH 0 CALL rt_leave RET
+at_id_ok:
+  CALL rt_drop
+  PUSH 32 CALL rt_out_ch PUSH 67 CALL rt_out_ch PUSH 65 CALL rt_out_ch
+  PUSH 76 CALL rt_out_ch PUSH 76 CALL rt_out_ch PUSH 32 CALL rt_out_ch
+  PUSH 114 CALL rt_out_ch PUSH 95 CALL rt_out_ch CALL rt_out_cap PUSH 10 CALL rt_out_ch
+  PUSH 1 CALL rt_leave RET
+at_fail:
+  PUSH 0
+at_ret:
+  CALL rt_leave RET
+
+# act_body = *( '\\' . / '{' act_body '}' / !'}' . ) ;
+r_act_body:
+ab_l:
+  PUSH 92 CALL rt_ch JZ ab_2
+  CALL rt_any DROP JMP ab_l
+ab_2:
+  PUSH 123 CALL rt_ch JZ ab_3
+  CALL r_act_body DROP
+  PUSH 125 CALL rt_ch DROP
+  JMP ab_l
+ab_3:
+  CALL rt_peek
+  DUP PUSH 0 LT JZ ab_4 DROP PUSH 1 RET
+ab_4:
+  PUSH 125 EQ JZ ab_5 PUSH 1 RET
+ab_5:
+  CALL rt_any DROP JMP ab_l
+
+# ident = [a-zA-Z_] *[a-zA-Z0-9_] ;
+is_id0:
+  DUP PUSH 97 LT JZ ii_a1 JMP ii_u
+ii_a1: DUP PUSH 123 LT JZ ii_u DROP PUSH 1 RET
+ii_u:
+  DUP PUSH 65 LT JZ ii_A1 JMP ii_us
+ii_A1: DUP PUSH 91 LT JZ ii_us DROP PUSH 1 RET
+ii_us:
+  PUSH 95 EQ RET
+
+is_id1:
+  DUP CALL is_id0 JZ ii_d DROP PUSH 1 RET
+ii_d:
+  DUP PUSH 48 LT JZ ii_d1 DROP PUSH 0 RET
+ii_d1:
+  PUSH 58 LT RET
+
+r_ident:
+  CALL rt_peek DUP PUSH 0 LT JZ id_c DROP PUSH 0 RET
+id_c:
+  CALL is_id0 JZ id_no
+  CALL rt_adv DROP
+id_l:
+  CALL rt_peek DUP PUSH 0 LT JZ id_c2 DROP PUSH 1 RET
+id_c2:
+  CALL is_id1 JZ id_done
+  CALL rt_adv DROP JMP id_l
+id_done:
+  PUSH 1 RET
+id_no:
+  PUSH 0 RET
+
+# ws = *( [ \t\r\n] / '#' *( !'\n' . ) ?'\n' ) ;
+r_ws:
+ws_l:
+  CALL rt_peek
+  DUP PUSH 0 LT JZ ws_1 DROP PUSH 1 RET
+ws_1:
+  DUP PUSH 32 EQ OVER PUSH 9 EQ BOR OVER PUSH 10 EQ BOR OVER PUSH 13 EQ BOR
+  JZ ws_cmt
+  DROP CALL rt_adv DROP JMP ws_l
+ws_cmt:
+  PUSH 35 EQ JZ ws_done
+  CALL rt_adv DROP
+ws_cl:
+  CALL rt_peek
+  DUP PUSH 0 LT JZ ws_c2 DROP PUSH 1 RET
+ws_c2:
+  PUSH 10 EQ JZ ws_c3
+  CALL rt_adv DROP JMP ws_l
+ws_c3:
+  CALL rt_adv DROP JMP ws_cl
+ws_done:
+  PUSH 1 RET

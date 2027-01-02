@@ -3,7 +3,7 @@
 #ifndef NULL
 #define NULL ((void *)0)
 #endif
-#if defined(__wasm__)
+#if defined(__wasm__) || defined(__shivm__)
 typedef unsigned int size_t;
 typedef int ptrdiff_t;
 typedef int wchar_t;

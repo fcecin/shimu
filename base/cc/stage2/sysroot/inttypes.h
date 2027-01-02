@@ -15,7 +15,7 @@
 #define SCNd32 "d"
 #define SCNu32 "u"
 #define SCNx32 "x"
-#if defined(_WIN32) || defined(__wasm__)
+#if defined(_WIN32) || defined(__wasm__) || defined(__shivm__)
 #define _S2_P64 "ll"
 #else
 #define _S2_P64 "l"
@@ -25,7 +25,7 @@
 #define PRIu64 _S2_P64 "u"
 #define PRIx64 _S2_P64 "x"
 #define PRIX64 _S2_P64 "X"
-#if defined(__wasm__)
+#if defined(__wasm__) || defined(__shivm__)
 #define PRIdPTR "d"
 #define PRIuPTR "u"
 #define PRIxPTR "x"

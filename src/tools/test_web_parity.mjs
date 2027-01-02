@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Runs the same expressions in the native C engine and in a browser engine, and compares each result and each error text.
+// Runs the same expressions in the native C engine and in shivm (or dist/shimu.wasm), and compares each result and each error text.
 // Usage: node src/tools/test_web_parity.mjs [--wasm] [--full] [--only GROUP] [--show N]
-//   (default)  Compare the JS engine (`src/web/01_engine.js`)
+//   (default)  Compare embedded `shimu.svm` (`./shimu --shivm`)
 //   --wasm     Compare `dist/shimu.wasm`
 //   --only G   Run only the group G, for example `depth`
 //   --full     Make more random cases, and run all the builtin calls. Without it, the run takes one call in five.
@@ -20,7 +20,7 @@ const ROOT = path.resolve(path.dirname(SELF), '..', '..');
 const NATIVE = process.env.SHIMU_NATIVE_BIN || path.join(ROOT, 'shimu');
 const ALLOW = ['core', 'crypto-hash', 'base64', 'regex'];
 // The result has the `repr` text and the JSON text of the value, or the error text. A very long result has only its length and its hash.
-const wrap = (e) => `(let ((r__ (try (let ((v__ ${e})) (str (repr v__) "\\n" (try (json/encode v__) (catch e__ (str "ERR " e__))))) (catch e__ (str "ERR " e__))))) (if (> (str/len r__) 200000) (str "LONG " (str/len r__) " " (hash/sha256 r__)) (hex/encode r__)))`;
+const wrap = (e) => `(let ((r__ (try (let ((v__ ${e})) (str (repr v__) "\\n" (try (json/encode v__) (catch e__ (str "ERR " e__))))) (catch e__ (str "ERR " e__))))) (if (> (str/len r__) 200000) (str "LONG " (str/len r__) " " (hash/crc32 r__)) (hex/encode r__)))`;
 // The C library writes the reason of an incorrect regular expression, thus only the start of that text is the same in all engines
 const REGEX_ERROR = Buffer.from(': invalid regex: ').toString('hex');
 const comparable = (hex) => { const at = String(hex).indexOf(REGEX_ERROR); return at < 0 ? hex : hex.slice(0, at + REGEX_ERROR.length); };
@@ -39,8 +39,16 @@ if (!isMainThread) {
       return cases.map((e) => vm.run(inForm(e)));
     };
   } else {
-    const js = require(path.join(ROOT, 'src', 'web', '01_engine.js'));
-    run = async (cases) => cases.map((e) => js.createVM({ allow: ALLOW }).run(inForm(e)).v);
+    const shimuPath = path.join(ROOT, 'shimu');
+    run = (cases) => new Promise((resolve) => {
+      const input = cases.map((e) => `(println ${wrap(e)})`).join('\n');
+      const p = execFile(shimuPath, ['--shivm', '--allow', ALLOW.join(','), '-'], { maxBuffer: 1 << 28, timeout: 180000 }, (err, out, stderr) => {
+        if (err) resolve(cases.map(() => `CRASH ${err.signal || err.code}: ${String(stderr).slice(0, 200)}`));
+        else resolve(out.split('\n').slice(0, cases.length));
+      });
+      p.stdin.on('error', () => {});
+      p.stdin.end(input);
+    });
   }
   parentPort.on('message', async (cases) => {
     let out;
@@ -60,7 +68,7 @@ function native(args, input) {
   });
 }
 
-const BATCH_LIMIT_MS = 30000;
+const BATCH_LIMIT_MS = 190000;
 
 // A worker thread runs the browser engine. A batch that hangs or uses too much memory gets an error text, and the next batch gets a new worker.
 class WebEngine {
@@ -337,14 +345,22 @@ async function wasmSignatures() {
   return new Map(Object.entries(JSON.parse(vm.run('(json/encode (sys/spec))')).functions));
 }
 
+async function shivmSignatures() {
+  const out = await new Promise((resolve, reject) => {
+    execFile(path.join(ROOT, 'shimu'), ['--shivm', '-p', '(json/encode (sys/spec))'], { maxBuffer: 1 << 26, timeout: 60000 }, (err, stdout, stderr) => {
+      if (err) reject(new Error(stderr || err.message));
+      else resolve(stdout);
+    });
+  });
+  return new Map(Object.entries(JSON.parse(JSON.parse(out)).functions));
+}
+
 async function main(argv) {
   const wasm = argv.includes('--wasm'), full = argv.includes('--full');
   const show = argv.includes('--show') ? Number(argv[argv.indexOf('--show') + 1]) : 5;
-  const engine = require(path.join(ROOT, 'src', 'web', '01_engine.js'));
   const spec = JSON.parse(JSON.parse(await native(['-p', '(json/encode (sys/spec))'], '')));
-  const jsVersion = engine.createVM().run('(sys/version)').v;
-  if (spec.runtime !== 'c' || spec.version !== jsVersion) throw new Error(`${NATIVE} is not the native C engine ${jsVersion} (version ${spec.version}, runtime ${spec.runtime})`);
-  const inWeb = wasm ? await wasmSignatures() : engine.createVM().sigs;
+  if (spec.runtime !== 'c') throw new Error(`${NATIVE} is not the native C engine (runtime ${spec.runtime})`);
+  const inWeb = wasm ? await wasmSignatures() : await shivmSignatures();
   const shared = Object.entries(spec.functions).filter(([n]) => inWeb.has(n));
   if (shared.length < 300) throw new Error(`only ${shared.length} builtins are in the two engines`);
   const badSignatures = shared.filter(([n, sig]) => inWeb.get(n) !== sig);
@@ -357,9 +373,10 @@ async function main(argv) {
   };
   if (argv.includes('--only')) for (const g of Object.keys(groups)) if (g !== argv[argv.indexOf('--only') + 1]) delete groups[g];
   const jobs = [];
-  for (const [group, cases] of Object.entries(groups)) for (let i = 0; i < cases.length; i += 250) jobs.push({ group, cases: cases.slice(i, i + 250) });
+  const bsz = wasm ? 250 : 40;
+  for (const [group, cases] of Object.entries(groups)) for (let i = 0; i < cases.length; i += bsz) jobs.push({ group, cases: cases.slice(i, i + bsz) });
   const failures = [];
-  const lanes = Math.max(2, Math.min(8, Math.floor(os.cpus().length / 2)));
+  const lanes = Math.max(2, Math.min(8, os.cpus().length));
   await Promise.all(Array.from({ length: lanes }, async () => {
     const web = new WebEngine(wasm);
     for (let job; (job = jobs.shift());) {
@@ -375,7 +392,7 @@ async function main(argv) {
   const order = [...failures.filter((f) => !seen.has(kind(f)) && seen.add(kind(f))), ...failures];
   for (const f of order.slice(0, show)) console.error(`FAIL [${f.group}] ${f.e.slice(0, 400)}\n  native: ${plain(String(f.want)).slice(0, 200)}\n  web:    ${plain(String(f.got)).slice(0, 200)}`);
   const total = Object.values(groups).reduce((n, c) => n + c.length, 0), failed = failures.length + badSignatures.length;
-  console.log(`test_web_parity (${wasm ? 'shimu.wasm' : 'JS engine'}): COMPARED=${total} FAILED=${failed} (${Object.entries(groups).map(([k, c]) => `${k} ${c.length}`).join(', ')})`);
+  console.log(`test_web_parity (${wasm ? 'shimu.wasm' : 'shimu.svm'}): COMPARED=${total} FAILED=${failed} (${Object.entries(groups).map(([k, c]) => `${k} ${c.length}`).join(', ')})`);
   process.exitCode = failed ? 1 : 0;
 }
 

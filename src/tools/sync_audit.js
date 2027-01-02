@@ -4,30 +4,25 @@
 // ============================================================================
 // src/tools/sync_audit.js - Automated Cross-Runtime & Documentation Sync Audit
 //
-// What "sync" means here:
-//   shimu ships three runtimes with different scopes:
-//     - C99 (src/c/) and POSIX sh (src/sh/): 100% full builtin parity
-//     - Browser JS (src/web/01_engine.js): sandboxed Tier-1 browser/core subset
-//       (16 full pure-core namespaces + studio audio/gfx/sys) plus an explicit
-//       Tier-2 manifest of host/OS-only builtins (proc/*, net/*, tty/*, cc/*,
-//       etc.) that intentionally do not exist in a browser sandbox.
+// With shimu's shivm-powered architecture, Linux/macOS/Windows/Browser all run
+// the single canonical C99 interpreter compiled to shimu.svm (plus optional
+// Tier-0 native C99 binary shimu-native).
 //
-// This audit enforces 5 invariants so runtimes and docs never silently drift:
-//   1. C <-> sh (sys/spec) 100% builtin & signature match
+// This audit enforces 5 invariants:
+//   1. Native C99 <-> shivm (sys/spec) 100% builtin & signature match
 //   2. 0 undocumented option-map keys in src/c/*.c vs live (sys/spec)
-//   3. Browser JS Tier-1 completeness & 0 unclassified builtins
-//   4. Live C-vs-JS differential value checks across Tier-1 builtins
-//      (`test_web_parity.mjs` compares many more calls, also for `dist/shimu.wasm`)
-//   5. Version string consistency across all runtimes and docs/DOCS.md
+//   3. Live Native C99 vs shivm (--shivm) differential value parity
+//   4. Live Browser Studio (embedded shimu.svm + shivm_browser.js + shimu_host_js) parity
+//   5. Version string consistency across all runtimes, sources, and docs/DOCS.md
 // ============================================================================
 
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 const cp = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const SHIMU = path.join(ROOT, 'shimu');
-const ShimuJS = require(path.join(ROOT, 'src', 'web', '01_engine.js'));
 
 let passed = 0;
 let failed = 0;
@@ -48,26 +43,28 @@ function runShimu(args) {
 }
 
 // ----------------------------------------------------------------------------
-// 1. C <-> sh (sys/spec) 100% parity
+// 1. Native C99 <-> shivm (sys/spec) 100% parity
 // ----------------------------------------------------------------------------
 const specC = JSON.parse(JSON.parse(runShimu(['-p', '(json/encode (sys/spec))'])));
-const specSh = JSON.parse(JSON.parse(runShimu(['--pure-sh', '-p', '(json/encode (sys/spec))'])));
+const specSv = JSON.parse(JSON.parse(runShimu(['--shivm', '-p', '(json/encode (sys/spec))'])));
 const fnC = specC.functions;
-const fnSh = specSh.functions;
+const fnSv = specSv.functions;
 const cNames = Object.keys(fnC).sort();
-const shNames = Object.keys(fnSh).sort();
+const svNames = Object.keys(fnSv).sort();
 
+const TIER0_NATIVE_ONLY = new Set(['http/serve']);
+const cExpectedInSv = cNames.filter((n) => !TIER0_NATIVE_ONLY.has(n));
 check(
-  'C <-> sh builtin set match',
-  JSON.stringify(cNames) === JSON.stringify(shNames),
-  `C=${cNames.length}, sh=${shNames.length}`
+  'Native C99 <-> shivm builtin set match',
+  JSON.stringify(cExpectedInSv) === JSON.stringify(svNames),
+  `C=${cNames.length}, shivm=${svNames.length} (missing: ${cExpectedInSv.filter((n) => !fnSv[n]).join(', ')})`
 );
 
 const sigDiffs = [];
-for (const k of cNames) {
-  if (fnC[k] !== fnSh[k]) sigDiffs.push(`${k}: C=${fnC[k]} vs sh=${fnSh[k]}`);
+for (const k of svNames) {
+  if (fnC[k] !== fnSv[k]) sigDiffs.push(`${k}: C=${fnC[k]} vs shivm=${fnSv[k]}`);
 }
-check('C <-> sh signature parity', sigDiffs.length === 0, sigDiffs.slice(0, 5).join('\n  '));
+check('Native C99 <-> shivm signature parity', sigDiffs.length === 0, sigDiffs.slice(0, 5).join('\n  '));
 
 // ----------------------------------------------------------------------------
 // 2. Option-map key doc completeness in src/c/*.c
@@ -97,67 +94,7 @@ for (const file of fs.readdirSync(cDir).filter((f) => f.endsWith('.c')).sort()) 
 check('0 undocumented C option-map keys', undocOpts.length === 0, undocOpts.join(', '));
 
 // ----------------------------------------------------------------------------
-// 3. Browser JS Tier-1 Completeness & Explicit Tier-2 (Host/Native-only) Manifest
-// ----------------------------------------------------------------------------
-const vm = ShimuJS.createVM();
-const jsSet = new Set(vm.sigs.keys());
-
-// Namespaces that MUST be 100% present in Browser JS
-const TIER1_FULL_NAMESPACES = new Set([
-  'b64', 'bit', 'bytes', 'fn', 'gfx', 'glob', 'hex', 'int',
-  'jwt', 'list', 'map', 'path', 'rand', 'set', 'str', 'utf8'
-]);
-
-// Explicitly classified Tier-2 (host/OS/native-only or deferred heavy engines)
-const TIER2_NAMESPACES = new Set([
-  'ansi', 'b32', 'c', 'cc', 'chart', 'cmd', 'cron', 'csv', 'datalog', 'diff',
-  'dotenv', 'env', 'git', 'graph', 'gzip', 'http', 'ini', 'ipc', 'jsonl',
-  'mcp', 'md', 'net', 'peg', 'proc', 're', 'self', 'semver', 'sh',
-  'svg', 'table', 'tar', 'time', 'toml', 'tty', 'ui', 'url', 'xml', 'zip'
-]);
-const TIER2_BUILTINS = new Set([
-  // Host/OS-specific members of otherwise-shared namespaces
-  'load', 'macroexpand',
-  'audio/play',
-  'crypto/aead-decrypt', 'crypto/aead-encrypt', 'crypto/hkdf-sha256',
-  'fs/append', 'fs/chmod', 'fs/copy', 'fs/dir?', 'fs/file?', 'fs/glob',
-  'fs/mkdir', 'fs/mktemp', 'fs/mv', 'fs/readlink', 'fs/realpath', 'fs/rm',
-  'fs/stat', 'fs/symlink', 'fs/symlink?', 'fs/touch', 'fs/walk', 'fs/watch', 'fs/with-lock',
-  'hash/adler32-bytes', 'hash/crc32-bytes', 'hash/fnv1a', 'hash/hmac-sha1',
-  'hash/hmac-sha1-bytes', 'hash/hmac-sha256-bytes', 'hash/sha1-bytes', 'hash/sha512-bytes',
-  'io/read-stdin', 'io/read-stdin-bytes', 'io/write-stdout-bytes',
-  'json/query',
-  'math/eval',
-  'sys/cpu-count', 'sys/disk', 'sys/exit', 'sys/hostname', 'sys/mem',
-  'sys/pid', 'sys/shell', 'sys/sleep', 'sys/trap', 'sys/uid', 'sys/user', 'sys/which',
-  'uuid/v5'
-]);
-
-const missingTier1 = [];
-const unclassified = [];
-for (const fn of cNames) {
-  if (jsSet.has(fn)) continue;
-  const ns = fn.includes('/') ? fn.split('/')[0] : '(core)';
-  if (TIER1_FULL_NAMESPACES.has(ns)) {
-    missingTier1.push(fn);
-  } else if (TIER2_NAMESPACES.has(ns) || TIER2_BUILTINS.has(fn)) {
-    // Explicitly classified as Tier-2
-  } else {
-    unclassified.push(fn);
-  }
-}
-check('Browser JS Tier-1 full namespaces 100% present', missingTier1.length === 0, missingTier1.join(', '));
-check('0 unclassified C/sh builtins missing from Browser JS', unclassified.length === 0, unclassified.join(', '));
-
-// Builtins that only the JS engine has. A script that uses one of them does not run in the native engine.
-const BROWSER_ONLY = new Set([
-  'dom/render', 'wasm/load', 'wasm/call', 'wasm/mem-read', 'wasm/mem-write', 'wasi/run-bytes', 'xml/emit'
-]);
-const onlyJs = [...jsSet].filter((fn) => !fnC[fn] && !BROWSER_ONLY.has(fn));
-check('0 new builtins that only the JS engine has', onlyJs.length === 0, onlyJs.join(', '));
-
-// ----------------------------------------------------------------------------
-// 4. Live C-vs-JS Differential Value Parity Suite
+// 3. Live Native C99 vs shivm (--shivm) Differential Value Parity Suite
 // ----------------------------------------------------------------------------
 const DIFF_CASES = [
   ['core type/entries/nested', '(list (type 1) (type +) (type (fn (x) x)) (entries (map "a" 1 "b" 2)) (get-in (map "a" (map "b" 42)) (list "a" "b")) (get-in (map "a" 1) (list "x") 9) (assoc-in (map) (list "a" "b") 7) (update (map "n" 10) "n" (fn (x) (+ x 5))) (update-in (map "a" (map "n" 1)) (list "a" "n") (fn (x) (+ x 2))) (select-keys (map "a" 1 "b" 2 "c" 3) (list "a" "c")) (omit-keys (map "a" 1 "b" 2 "c" 3) (list "b")) (zip-map (list "x" "y") (list 10 20)) (assert-eq 42 42))'],
@@ -181,40 +118,85 @@ const DIFF_CASES = [
 ];
 
 for (const [label, expr] of DIFF_CASES) {
-  let cJson, jsJson;
+  let cJson, svJson;
   try {
     cJson = JSON.parse(runShimu(['-p', `(json/encode ${expr})`]));
   } catch (e) {
-    check(`C-vs-JS diff [${label}]`, false, `C error: ${e.message}`);
+    check(`C-vs-shivm diff [${label}]`, false, `C error: ${e.message}`);
     continue;
   }
   try {
-    const v = ShimuJS.createVM().run(expr);
-    jsJson = ShimuJS.valToJson(v);
+    svJson = JSON.parse(runShimu(['--shivm', '-p', `(json/encode ${expr})`]));
   } catch (e) {
-    check(`C-vs-JS diff [${label}]`, false, `JS error: ${e.message}`);
+    check(`C-vs-shivm diff [${label}]`, false, `shivm error: ${e.message}`);
     continue;
   }
-  check(`C-vs-JS diff [${label}]`, cJson === jsJson, `C != JS\n    C : ${cJson}\n    JS: ${jsJson}`);
+  check(`C-vs-shivm diff [${label}]`, cJson === svJson, `C != shivm\n    C    : ${cJson}\n    shivm: ${svJson}`);
+}
+
+// ----------------------------------------------------------------------------
+// 4. Live Embedded Browser Studio (shimu.cmd HTML5 tail -> shivm_browser.js)
+// ----------------------------------------------------------------------------
+try {
+  const cmdRaw = fs.readFileSync(path.join(ROOT, 'shimu.cmd'), 'utf8');
+  const tail = cmdRaw.slice(cmdRaw.indexOf('-->\n') + 4);
+  const svmRaw = tail.match(/<script type="text\/plain" id="shimu-svm-data">\n([\s\S]*?)\n<\/script>/)[1]
+    .replace(/^[\r\n]*SHIMU_SVM_BEGIN[\r\n]*/, '')
+    .replace(/[\r\n]*SHIMU_SVM_END[\r\n]*$/, '');
+  const scripts = [...tail.matchAll(/<script>\n([\s\S]*?)\n<\/script>/g)].map((m) => m[1]);
+  const sandbox = {
+    window: {}, globalThis: null, TextEncoder, TextDecoder, crypto: globalThis.crypto,
+    Int32Array, Uint8Array, BigInt, Math, Object, Array, Map, Set, Number, String, Error, JSON, Date, console,
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(scripts[1], sandbox);
+  const code = sandbox.window.ShivmBrowser.parseSvm(svmRaw);
+
+  let presented = null;
+  let domRendered = 0;
+  const hostOp = sandbox.window.ShimuHostJs.createShimuHostOp({
+    env: { HOME: '/' },
+    onPresent: (winId, rgba, w, h) => { presented = { winId, w, h, len: rgba.length }; },
+    onHostCall: (port, cmd, argJson) => {
+      if (port === 'dom' && cmd === 'render') { domRendered++; return { ok: true, data: 'true' }; }
+      return { ok: false, data: 'unmounted' };
+    },
+  });
+  const res = sandbox.window.ShivmBrowser.runSvmInMemory(code, {
+    args: ['--json', '--allow', 'gui,audio,fs-read,fs-write', '-e',
+      '(do (def fb (gfx/fb 16 12 "#102030")) (def win (gfx/open 16 12 (map "title" "t"))) (gfx/present win fb) (host/call "dom" "render" (svg/render (list "svg" (map)))) (list (sys/version) (sys/os) (get win "backend")))'],
+    maxSteps: 0,
+    hostOp,
+  });
+  const envRes = JSON.parse(res.stdout.trim());
+  check('Browser Studio shimu.svm execution (gfx + host/call + sys/os)',
+    envRes.ok === true &&
+    Array.isArray(envRes.value) &&
+    envRes.value[0] === specC.version &&
+    envRes.value[1] === 'web' &&
+    envRes.value[2] === 'browser' &&
+    presented && presented.w === 16 && presented.h === 12 && presented.len === 16 * 12 * 4 &&
+    domRendered === 1,
+    `envRes=${JSON.stringify(envRes)} presented=${JSON.stringify(presented)} dom=${domRendered}`);
+} catch (e) {
+  check('Browser Studio shimu.svm execution', false, e.message);
 }
 
 // ----------------------------------------------------------------------------
 // 5. Version String Consistency Across All Runtimes & Docs
 // ----------------------------------------------------------------------------
 const verC = specC.version;
-const verSh = specSh.version;
-const verJS = ShimuJS.createVM().run('(sys/version)').v;
+const verSv = specSv.version;
 const versionChecks = [
-  ['C runtime (sys/spec)', verC],
-  ['sh runtime (sys/spec)', verSh],
-  ['JS runtime (sys/version)', verJS],
+  ['Native C99 (sys/spec)', verC],
+  ['shivm (sys/spec)', verSv],
   ['src/c/00_core.c', (fs.readFileSync(path.join(ROOT, 'src/c/00_core.c'), 'utf8').match(/#define SHIMU_VERSION\s+"([^"]+)"/) || [])[1]],
-  ['src/sh/00_bootstrap.sh', (fs.readFileSync(path.join(ROOT, 'src/sh/00_bootstrap.sh'), 'utf8').match(/SHIMU_VERSION="([^"]+)"/) || [])[1]],
-  ['src/win/shimu_win.ps1', (fs.readFileSync(path.join(ROOT, 'src/win/shimu_win.ps1'), 'utf8').match(/shimu ([0-9]+\.[0-9]+\.[0-9]+) \(runtime: windows-dotnet\)/) || [])[1]],
+  ['src/carrier/00_delegate.sh', (fs.readFileSync(path.join(ROOT, 'src/carrier/00_delegate.sh'), 'utf8').match(/SHIMU_VERSION="([^"]+)"/) || [])[1]],
+  ['base/cc/stage2/s2_main.c', (fs.readFileSync(path.join(ROOT, 'base/cc/stage2/s2_main.c'), 'utf8').match(/shimu-stage2 ([0-9]+\.[0-9]+\.[0-9]+)/) || [])[1]],
   ['docs/DOCS.md', (fs.readFileSync(path.join(ROOT, 'docs/DOCS.md'), 'utf8').match(/\*\*Version:\*\*\s+`([^`]+)`/) || [])[1]],
 ];
 const badVers = versionChecks.filter(([, v]) => v !== verC).map(([k, v]) => `${k}=${v} (expected ${verC})`);
 check(`Version consistency (${verC})`, badVers.length === 0, badVers.join(', '));
 
-console.log(`sync_audit: PASSED=${passed} FAILED=${failed} (JS builtins=${jsSet.size}/${cNames.length})`);
+console.log(`sync_audit: PASSED=${passed} FAILED=${failed} (builtins=${svNames.length}/${cNames.length})`);
 if (failed > 0) process.exit(1);

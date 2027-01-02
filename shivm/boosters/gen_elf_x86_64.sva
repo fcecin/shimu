@@ -1,0 +1,1145 @@
+# boosters/gen_elf_x86_64.sva — Hardened Zero-cc Native Linux x86_64 ELF Emitter!
+# Full shivm/0 parity: 16 MiB linear memory, 30 opcodes, SYS 0..6 (incl. MEM_SIZE),
+# --no-fs / --ro-fs / --max-steps N flags, strict .svm parser, full stack/rstack/MEM/path traps!
+#
+# Fixed addresses inside the emitted x86_64 ELF (BASE = 0x00400000, memsz = 0x02150000):
+#   0x00408000 : PROG_ARGC (8B)
+#   0x00408008 : PROG_ARGV (8B)
+#   0x00408010 : NO_FS     (4B)
+#   0x00408014 : RO_FS     (4B)
+#   0x00408018 : MAX_STEPS (8B)
+#   0x00408020 : STEPS     (8B)
+#   0x00408028 : SRC_END   (8B)
+#   0x00408030 : MEM_SIZE  (4B, starts at 16 MiB, grows via SYS 7 mremap up to 0x7fff0000!)
+#   0x00409000 : TMP_BUF   (4KB: NUL-terminated path scratch / 1-byte I/O buf)
+#   0x00510000 : RSTACK    (16KB = 4096 cells, r15, end = 0x00514000)
+#   0x00520000 : DSTACK    (16KB = 4096 cells, r14, end = 0x00524000)
+#   0x00540000 : SRC_BUF   (16MB raw .svm text)
+#   0x01540000 : CODE_BASE (16MB = 4194304 words, r12)
+#   r13        : MEM_BASE  (allocated via mmap at _start, grown in-place/maymove via mremap!)
+
+  JMP main
+
+# ---- Emitter primitives ----
+emit8:
+  PUSH 65536 LD32
+  DUP PUSH 1 ADD PUSH 65536 SWAP ST32
+  SWAP ST8 RET
+
+emit16:
+  DUP PUSH 255 BAND CALL emit8
+  PUSH 8 SHR PUSH 255 BAND CALL emit8 RET
+
+emit32:
+  PUSH 65536 LD32
+  DUP PUSH 4 ADD PUSH 65536 SWAP ST32
+  SWAP ST32 RET
+
+emit64:
+  SWAP CALL emit32 CALL emit32 RET
+
+emit2:
+  SWAP CALL emit8 CALL emit8 RET
+
+emit3:
+  TOR SWAP CALL emit8 CALL emit8 FROMR CALL emit8 RET
+
+emit4:
+  TOR TOR SWAP CALL emit8 CALL emit8 FROMR CALL emit8 FROMR CALL emit8 RET
+
+def_lbl:
+  PUSH 4 MUL PUSH 65540 ADD
+  PUSH 65536 LD32 ST32 RET
+
+add_fixup:
+  PUSH 65532 LD32
+  DUP PUSH 1 ADD PUSH 65532 SWAP ST32
+  PUSH 8 MUL PUSH 66000 ADD
+  DUP PUSH 65536 LD32 ST32
+  PUSH 4 ADD SWAP ST32
+  PUSH 0 CALL emit32 RET
+
+jcc32:
+  SWAP PUSH 0x0f CALL emit8 CALL emit8 CALL add_fixup RET
+
+jmp32:
+  PUSH 0xe9 CALL emit8 CALL add_fixup RET
+
+call32:
+  PUSH 0xe8 CALL emit8 CALL add_fixup RET
+
+disp_op:
+  SWAP PUSH 0x3c CALL emit8 CALL emit8
+  PUSH 0x84 SWAP CALL jcc32 RET
+
+# ---- Label IDs ----
+# 0: L_FAIL         1: L_LOOP         2: L_PARSE_SKIP    3: L_PARSE_INT
+# 4: L_COPY_PATH    5: L_RD_LOOP      6: L_RD_DONE       7: L_LOAD_LOOP
+# 8: L_LOAD_DONE    9: L_SKIP_WS      10: L_SKIP_CMT     11: L_SKIP_DONE
+# 12: L_PINT_POS    13: L_PINT_LOOP   14: L_PINT_DONE    15: L_CP_LOOP
+# 16: L_CP_DONE     17: L_CP_FAIL     18: L_OPT_LOOP     19: L_OPT_DONE
+# 20..49: L_OP_0..29
+# 50: L_DIV_NORM    51: L_MOD_NORM    52: L_OPT_RO       53: L_OPT_MS
+# 54: L_OPT_DD      55: L_MS_LOOP     56: L_MS_DONE      57: L_STEP_OK
+# 58: L_CHK_S1      59: L_CHK_S2      60..66: L_SYS_0..6
+# 67: L_GETC_EOF    68: L_RF_LOOP     69: L_RF_DONE      70: L_RF_ERR
+# 71: L_WF_LOOP     72: L_WF_DONE     73: L_WF_ERR       74: L_ARG_LOOP
+# 75: L_ARG_DONE    76: L_ARG_ERR     77: L_CMT_LOOP     78: L_PINT_RET
+# 79: L_CHK_PUSH    80: L_CHK_R1      81: L_CHK_RPUSH    82: L_CHK_S4
+# 83: L_CHK_S3      84: L_PINT_ENDCHK 85: L_PINT_WSOK
+
+emit_elf_headers:
+  PUSH 0x464c457f CALL emit32
+  PUSH 0x00010102 CALL emit32
+  PUSH 0 PUSH 0 CALL emit64
+  PUSH 2 CALL emit16
+  PUSH 62 CALL emit16
+  PUSH 1 CALL emit32
+  PUSH 0x00400078 PUSH 0 CALL emit64
+  PUSH 64 PUSH 0 CALL emit64
+  PUSH 0 PUSH 0 CALL emit64
+  PUSH 0 CALL emit32
+  PUSH 64 CALL emit16
+  PUSH 56 CALL emit16
+  PUSH 1 CALL emit16
+  PUSH 0 CALL emit16
+  PUSH 0 CALL emit16
+  PUSH 0 CALL emit16
+
+  # PT_LOAD: p_vaddr = 0x00400000, p_memsz = 0x02150000 (covers 0x00400000..0x02550000; MEM[] is mmap'd!)
+  PUSH 1 CALL emit32
+  PUSH 7 CALL emit32
+  PUSH 0 PUSH 0 CALL emit64
+  PUSH 0x00400000 PUSH 0 CALL emit64
+  PUSH 0x00400000 PUSH 0 CALL emit64
+  PUSH 0 PUSH 0 CALL emit64             # offset 96: p_filesz (patched at end)
+  PUSH 0x02150000 PUSH 0 CALL emit64    # offset 104: p_memsz (demand-paged .bss for 16MB SRC_BUF + 4M CODE)
+  PUSH 0x1000 PUSH 0 CALL emit64
+  RET
+
+emit_start_and_loader:
+  # _start at 0x400078:
+  # r8 = remaining argc ([rsp] - 1), r9 = &argv[1] (rsp + 16)
+  # mov r8, [rsp] (4c 8b 04 24); dec r8 (49 ff c8); lea r9, [rsp+16] (4c 8d 4c 24 10)
+  PUSH 0x4c PUSH 0x8b PUSH 0x04 PUSH 0x24 CALL emit4
+  PUSH 0x49 PUSH 0xff PUSH 0xc8 CALL emit3
+  PUSH 0x4c PUSH 0x8d PUSH 0x4c CALL emit3 PUSH 0x24 PUSH 0x10 CALL emit2
+
+  # L_OPT_LOOP (18): parse leading --no-fs, --ro-fs, --max-steps N, -- (byte-by-byte, zero past-NUL reads!)
+  PUSH 18 CALL def_lbl
+  # cmp r8, 1 (49 83 f8 01); jl L_FAIL (0)
+  PUSH 0x49 PUSH 0x83 PUSH 0xf8 PUSH 0x01 CALL emit4
+  PUSH 0x8c PUSH 0 CALL jcc32
+  # mov rsi, [r9] : 49 8b 31
+  PUSH 0x49 PUSH 0x8b PUSH 0x31 CALL emit3
+  # Check byte [rsi] == '-' && byte [rsi+1] == '-'
+  PUSH 0x80 PUSH 0x3e PUSH 0x2d CALL emit3
+  PUSH 0x85 PUSH 19 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x01 PUSH 0x2d CALL emit4
+  PUSH 0x85 PUSH 19 CALL jcc32
+  # Check "--\0" first: byte [rsi+2] == 0
+  PUSH 0x80 PUSH 0x7e PUSH 0x02 PUSH 0x00 CALL emit4
+  PUSH 0x84 PUSH 54 CALL jcc32
+
+  # Check "--no-fs\0" byte-by-byte
+  PUSH 0x80 PUSH 0x7e PUSH 0x02 PUSH 0x6e CALL emit4 PUSH 0x85 PUSH 52 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x03 PUSH 0x6f CALL emit4 PUSH 0x85 PUSH 52 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x04 PUSH 0x2d CALL emit4 PUSH 0x85 PUSH 52 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x05 PUSH 0x66 CALL emit4 PUSH 0x85 PUSH 52 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x06 PUSH 0x73 CALL emit4 PUSH 0x85 PUSH 52 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x07 PUSH 0x00 CALL emit4 PUSH 0x85 PUSH 52 CALL jcc32
+  # NO_FS = 1; r8--; r9 += 8; jmp L_OPT_LOOP
+  PUSH 0xc7 PUSH 0x04 PUSH 0x25 CALL emit3 PUSH 0x00408010 CALL emit32 PUSH 1 CALL emit32
+  PUSH 0x49 PUSH 0xff PUSH 0xc8 CALL emit3
+  PUSH 0x49 PUSH 0x83 PUSH 0xc1 PUSH 0x08 CALL emit4
+  PUSH 18 CALL jmp32
+
+  # L_OPT_RO (52): "--ro-fs\0" byte-by-byte
+  PUSH 52 CALL def_lbl
+  PUSH 0x80 PUSH 0x7e PUSH 0x02 PUSH 0x72 CALL emit4 PUSH 0x85 PUSH 53 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x03 PUSH 0x6f CALL emit4 PUSH 0x85 PUSH 53 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x04 PUSH 0x2d CALL emit4 PUSH 0x85 PUSH 53 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x05 PUSH 0x66 CALL emit4 PUSH 0x85 PUSH 53 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x06 PUSH 0x73 CALL emit4 PUSH 0x85 PUSH 53 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x07 PUSH 0x00 CALL emit4 PUSH 0x85 PUSH 53 CALL jcc32
+  PUSH 0xc7 PUSH 0x04 PUSH 0x25 CALL emit3 PUSH 0x00408014 CALL emit32 PUSH 1 CALL emit32
+  PUSH 0x49 PUSH 0xff PUSH 0xc8 CALL emit3
+  PUSH 0x49 PUSH 0x83 PUSH 0xc1 PUSH 0x08 CALL emit4
+  PUSH 18 CALL jmp32
+
+  # L_OPT_MS (53): "--max-steps\0" byte-by-byte (else unknown --opt -> L_FAIL!)
+  PUSH 53 CALL def_lbl
+  PUSH 0x80 PUSH 0x7e PUSH 0x02 PUSH 0x6d CALL emit4 PUSH 0x85 PUSH 0 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x03 PUSH 0x61 CALL emit4 PUSH 0x85 PUSH 0 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x04 PUSH 0x78 CALL emit4 PUSH 0x85 PUSH 0 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x05 PUSH 0x2d CALL emit4 PUSH 0x85 PUSH 0 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x06 PUSH 0x73 CALL emit4 PUSH 0x85 PUSH 0 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x07 PUSH 0x74 CALL emit4 PUSH 0x85 PUSH 0 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x08 PUSH 0x65 CALL emit4 PUSH 0x85 PUSH 0 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x09 PUSH 0x70 CALL emit4 PUSH 0x85 PUSH 0 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x0a PUSH 0x73 CALL emit4 PUSH 0x85 PUSH 0 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x0b PUSH 0x00 CALL emit4 PUSH 0x85 PUSH 0 CALL jcc32
+  # Need r8 >= 2
+  PUSH 0x49 PUSH 0x83 PUSH 0xf8 PUSH 0x02 CALL emit4
+  PUSH 0x8c PUSH 0 CALL jcc32
+  # Parse unsigned u64 from [r9+8] into rax with exact overflow check!
+  PUSH 0x49 PUSH 0x8b PUSH 0x71 PUSH 0x08 CALL emit4   # mov rsi, [r9+8]
+  PUSH 0x31 PUSH 0xc0 CALL emit2                      # xor eax, eax
+  PUSH 0x45 PUSH 0x31 PUSH 0xd2 CALL emit3            # xor r10d, r10d (digits=0)
+  PUSH 0x41 PUSH 0xbb CALL emit2 PUSH 10 CALL emit32  # mov r11d, 10
+  PUSH 55 CALL def_lbl
+  PUSH 0x0f PUSH 0xb6 PUSH 0x0e CALL emit3            # movzx ecx, byte [rsi]
+  PUSH 0x85 PUSH 0xc9 CALL emit2
+  PUSH 0x84 PUSH 56 CALL jcc32                        # NUL -> done
+  PUSH 0x83 PUSH 0xe9 PUSH 48 CALL emit3
+  PUSH 0x83 PUSH 0xf9 PUSH 10 CALL emit3
+  PUSH 0x83 PUSH 0 CALL jcc32                         # non-digit -> L_FAIL
+  PUSH 0x49 PUSH 0xf7 PUSH 0xe3 CALL emit3            # mul r11 (rdx:rax = rax*10)
+  PUSH 0x48 PUSH 0x85 PUSH 0xd2 CALL emit3            # test rdx, rdx
+  PUSH 0x85 PUSH 0 CALL jcc32                         # overflow -> L_FAIL
+  PUSH 0x48 PUSH 0x01 PUSH 0xc8 CALL emit3            # add rax, rcx
+  PUSH 0x82 PUSH 0 CALL jcc32                         # jc -> L_FAIL
+  PUSH 0x41 PUSH 0xba CALL emit2 PUSH 1 CALL emit32   # r10d = 1
+  PUSH 0x48 PUSH 0xff PUSH 0xc6 CALL emit3
+  PUSH 55 CALL jmp32
+  PUSH 56 CALL def_lbl
+  PUSH 0x45 PUSH 0x85 PUSH 0xd2 CALL emit3
+  PUSH 0x84 PUSH 0 CALL jcc32                         # empty -> L_FAIL
+  PUSH 0x48 PUSH 0x89 PUSH 0x04 PUSH 0x25 CALL emit4 PUSH 0x00408018 CALL emit32
+  PUSH 0x49 PUSH 0x83 PUSH 0xe8 PUSH 0x02 CALL emit4  # sub r8, 2
+  PUSH 0x49 PUSH 0x83 PUSH 0xc1 PUSH 0x10 CALL emit4  # add r9, 16
+  PUSH 18 CALL jmp32
+
+  # L_OPT_DD (54): saw "--\0"; advance past "--" and require >= 1 remaining arg
+  PUSH 54 CALL def_lbl
+  PUSH 0x49 PUSH 0xff PUSH 0xc8 CALL emit3
+  PUSH 0x49 PUSH 0x83 PUSH 0xc1 PUSH 0x08 CALL emit4
+  PUSH 0x49 PUSH 0x83 PUSH 0xf8 PUSH 0x01 CALL emit4
+  PUSH 0x8c PUSH 0 CALL jcc32
+
+  # L_OPT_DONE (19): [r9] = prog_path, r8-1 = prog_argc, r9+8 = prog_argv
+  PUSH 19 CALL def_lbl
+  # mov rdi, [r9] : 49 8b 39 (program path for open!)
+  PUSH 0x49 PUSH 0x8b PUSH 0x39 CALL emit3
+  # Save prog_argc = r8 - 1 at 0x408000, prog_argv = r9 + 8 at 0x408008
+  PUSH 0x49 PUSH 0xff PUSH 0xc8 CALL emit3
+  PUSH 0x4c PUSH 0x89 PUSH 0x04 PUSH 0x25 CALL emit4 PUSH 0x00408000 CALL emit32
+  PUSH 0x49 PUSH 0x83 PUSH 0xc1 PUSH 0x08 CALL emit4
+  PUSH 0x4c PUSH 0x89 PUSH 0x0c PUSH 0x25 CALL emit4 PUSH 0x00408008 CALL emit32
+
+  # open(rdi, 0, 0)
+  PUSH 0x31 PUSH 0xf6 CALL emit2
+  PUSH 0x31 PUSH 0xd2 CALL emit2
+  PUSH 0xb8 CALL emit8 PUSH 2 CALL emit32
+  PUSH 0x0f PUSH 0x05 CALL emit2
+  PUSH 0x85 PUSH 0xc0 CALL emit2
+  PUSH 0x8c PUSH 0 CALL jcc32
+  PUSH 0x41 PUSH 0x89 PUSH 0xc0 CALL emit3            # r8d = fd
+  PUSH 0x41 PUSH 0xb9 CALL emit2 PUSH 0x00540000 CALL emit32 # r9 = SRC_BUF (16MB)
+  PUSH 0x41 PUSH 0xba CALL emit2 PUSH 16777000 CALL emit32   # r10 = max
+
+  # L_RD_LOOP (5): read entire .svm with EINTR retry, error check, and overflow probe
+  PUSH 5 CALL def_lbl
+  PUSH 0x4d PUSH 0x85 PUSH 0xd2 CALL emit3            # test r10, r10
+  PUSH 0x84 PUSH 87 CALL jcc32                        # jz L_RD_PROBE
+  PUSH 0x44 PUSH 0x89 PUSH 0xc7 CALL emit3
+  PUSH 0x4c PUSH 0x89 PUSH 0xce CALL emit3
+  PUSH 0x44 PUSH 0x89 PUSH 0xd2 CALL emit3
+  PUSH 0x31 PUSH 0xc0 CALL emit2
+  PUSH 0x0f PUSH 0x05 CALL emit2
+  PUSH 0x48 PUSH 0x83 PUSH 0xf8 PUSH 0xfc CALL emit4  # cmp rax, -4 (-EINTR)
+  PUSH 0x84 PUSH 5 CALL jcc32
+  PUSH 0x48 PUSH 0x83 PUSH 0xf8 PUSH 0x00 CALL emit4
+  PUSH 0x8c PUSH 0 CALL jcc32                         # jl L_FAIL (read error)
+  PUSH 0x84 PUSH 6 CALL jcc32                         # je L_RD_DONE (EOF)
+  PUSH 0x49 PUSH 0x01 PUSH 0xc1 CALL emit3
+  PUSH 0x49 PUSH 0x29 PUSH 0xc2 CALL emit3
+  PUSH 5 CALL jmp32
+
+  # L_RD_PROBE (87): SRC_BUF full -> probe 1 byte; if >0 or <0 (non-EINTR), L_FAIL (image too large!)
+  PUSH 87 CALL def_lbl
+  PUSH 0x44 PUSH 0x89 PUSH 0xc7 CALL emit3
+  PUSH 0xbe CALL emit8 PUSH 0x00409000 CALL emit32
+  PUSH 0xba CALL emit8 PUSH 1 CALL emit32
+  PUSH 0x31 PUSH 0xc0 CALL emit2
+  PUSH 0x0f PUSH 0x05 CALL emit2
+  PUSH 0x48 PUSH 0x83 PUSH 0xf8 PUSH 0xfc CALL emit4
+  PUSH 0x84 PUSH 87 CALL jcc32
+  PUSH 0x48 PUSH 0x83 PUSH 0xf8 PUSH 0x00 CALL emit4
+  PUSH 0x85 PUSH 0 CALL jcc32                         # != 0 -> overflow or error -> L_FAIL
+
+  # L_RD_DONE (6): save SRC_END = r9 at 0x00408028; close(fd)
+  PUSH 6 CALL def_lbl
+  PUSH 0x4c PUSH 0x89 PUSH 0x0c PUSH 0x25 CALL emit4 PUSH 0x00408028 CALL emit32
+  PUSH 0x44 PUSH 0x89 PUSH 0xc7 CALL emit3
+  PUSH 0xb8 CALL emit8 PUSH 3 CALL emit32
+  PUSH 0x0f PUSH 0x05 CALL emit2
+
+  # Parse SHIV0 + delimiter (using explicit SRC_END at 0x00408028 so embedded NUL is rejected!)
+  PUSH 0xbe CALL emit8 PUSH 0x00540000 CALL emit32
+  PUSH 2 CALL call32
+  # Require rsi + 5 <= SRC_END
+  PUSH 0x48 PUSH 0x8d PUSH 0x46 PUSH 0x05 CALL emit4  # lea rax, [rsi+5]
+  PUSH 0x48 PUSH 0x3b PUSH 0x04 PUSH 0x25 CALL emit4 PUSH 0x00408028 CALL emit32
+  PUSH 0x87 PUSH 0 CALL jcc32
+  PUSH 0x81 PUSH 0x3e CALL emit2 PUSH 0x56494853 CALL emit32
+  PUSH 0x85 PUSH 0 CALL jcc32
+  PUSH 0x80 PUSH 0x7e PUSH 0x04 PUSH 0x30 CALL emit4
+  PUSH 0x85 PUSH 0 CALL jcc32
+  PUSH 0x48 PUSH 0x83 PUSH 0xc6 PUSH 0x05 CALL emit4
+  # Require EOF or strict delimiter (' ','\t','\r','\n','#')
+  PUSH 88 CALL call32                                 # L_CHK_DELIM
+
+  # Parse CODE_LEN -> ebp (strict non-negative decimal, 0..4194304, no wrap!)
+  PUSH 89 CALL call32                                 # L_PARSE_LEN -> eax
+  PUSH 0x89 PUSH 0xc5 CALL emit2
+
+  # Setup permanent VM registers + mmap initial 16 MiB guest linear memory into r13!
+  PUSH 0x41 PUSH 0xbc CALL emit2 PUSH 0x01540000 CALL emit32  # r12 = CODE_BASE
+  PUSH 0x41 PUSH 0xbe CALL emit2 PUSH 0x00520000 CALL emit32  # r14 = DSTACK
+  PUSH 0x41 PUSH 0xbf CALL emit2 PUSH 0x00510000 CALL emit32  # r15 = RSTACK
+  # mmap(NULL, 16777216, PROT_RW=3, MAP_PRIVATE|MAP_ANON=0x22, -1, 0) (save rsi around syscall!)
+  PUSH 0x56 CALL emit8                                        # push rsi
+  PUSH 0x31 PUSH 0xff CALL emit2                              # xor edi, edi
+  PUSH 0xbe CALL emit8 PUSH 16777216 CALL emit32              # mov esi, 16777216
+  PUSH 0xba CALL emit8 PUSH 3 CALL emit32                     # mov edx, 3
+  PUSH 0x41 PUSH 0xba CALL emit2 PUSH 0x22 CALL emit32        # mov r10d, 0x22
+  PUSH 0x49 PUSH 0xc7 PUSH 0xc0 CALL emit3 PUSH -1 CALL emit32 # mov r8, -1
+  PUSH 0x45 PUSH 0x31 PUSH 0xc9 CALL emit3                    # xor r9d, r9d
+  PUSH 0xb8 CALL emit8 PUSH 9 CALL emit32                     # sys_mmap = 9
+  PUSH 0x0f PUSH 0x05 CALL emit2
+  PUSH 0x5e CALL emit8                                        # pop rsi
+  PUSH 0x48 PUSH 0x3d CALL emit2 PUSH -4095 CALL emit32
+  PUSH 0x83 PUSH 0 CALL jcc32                                 # jae L_FAIL
+  PUSH 0x49 PUSH 0x89 PUSH 0xc5 CALL emit3                    # mov r13, rax (MEM_BASE)
+  PUSH 0xc7 PUSH 0x04 PUSH 0x25 CALL emit3 PUSH 0x00408030 CALL emit32 PUSH 16777216 CALL emit32
+  PUSH 0x31 PUSH 0xdb CALL emit2
+
+  # L_LOAD_LOOP (7)
+  PUSH 7 CALL def_lbl
+  PUSH 0x39 PUSH 0xeb CALL emit2
+  PUSH 0x8d PUSH 8 CALL jcc32
+  PUSH 3 CALL call32
+  PUSH 0x41 PUSH 0x89 PUSH 0x04 PUSH 0x9c CALL emit4
+  PUSH 0xff PUSH 0xc3 CALL emit2
+  PUSH 7 CALL jmp32
+
+  # L_LOAD_DONE (8): reject trailing garbage (including embedded NUL)!
+  PUSH 8 CALL def_lbl
+  PUSH 2 CALL call32
+  PUSH 0x48 PUSH 0x3b PUSH 0x34 PUSH 0x25 CALL emit4 PUSH 0x00408028 CALL emit32
+  PUSH 0x85 PUSH 0 CALL jcc32                         # rsi != SRC_END -> L_FAIL!
+  PUSH 0x31 PUSH 0xdb CALL emit2                      # PC = 0
+  RET
+
+emit_vm_loop_and_ops:
+  # L_LOOP (1):
+  PUSH 1 CALL def_lbl
+  # Check --max-steps if MAX_STEPS (0x408018) != 0
+  PUSH 0x48 PUSH 0x8b PUSH 0x04 PUSH 0x25 CALL emit4 PUSH 0x00408018 CALL emit32
+  PUSH 0x48 PUSH 0x85 PUSH 0xc0 CALL emit3            # test rax, rax
+  PUSH 0x84 PUSH 57 CALL jcc32                        # je L_STEP_OK
+  # inc qword [0x408020]; cmp rax, [0x408020]; jb L_FAIL (0)
+  PUSH 0x48 PUSH 0xff PUSH 0x04 PUSH 0x25 CALL emit4 PUSH 0x00408020 CALL emit32
+  PUSH 0x48 PUSH 0x3b PUSH 0x04 PUSH 0x25 CALL emit4 PUSH 0x00408020 CALL emit32
+  PUSH 0x82 PUSH 0 CALL jcc32                         # jb L_FAIL (MAX_STEPS < STEPS)
+  PUSH 57 CALL def_lbl
+
+  # Check PC < CODE_LEN (unsigned)
+  PUSH 0x39 PUSH 0xeb CALL emit2
+  PUSH 0x83 PUSH 0 CALL jcc32
+  PUSH 0x41 PUSH 0x8b PUSH 0x04 PUSH 0x9c CALL emit4
+  PUSH 0xff PUSH 0xc3 CALL emit2
+  PUSH 0x83 PUSH 0xf8 PUSH 30 CALL emit3
+  PUSH 0x83 PUSH 0 CALL jcc32
+  PUSH 0  PUSH 20 CALL disp_op
+  PUSH 1  PUSH 21 CALL disp_op
+  PUSH 2  PUSH 22 CALL disp_op
+  PUSH 3  PUSH 23 CALL disp_op
+  PUSH 4  PUSH 24 CALL disp_op
+  PUSH 5  PUSH 25 CALL disp_op
+  PUSH 6  PUSH 26 CALL disp_op
+  PUSH 7  PUSH 27 CALL disp_op
+  PUSH 8  PUSH 28 CALL disp_op
+  PUSH 9  PUSH 29 CALL disp_op
+  PUSH 10 PUSH 30 CALL disp_op
+  PUSH 11 PUSH 31 CALL disp_op
+  PUSH 12 PUSH 32 CALL disp_op
+  PUSH 13 PUSH 33 CALL disp_op
+  PUSH 14 PUSH 34 CALL disp_op
+  PUSH 15 PUSH 35 CALL disp_op
+  PUSH 16 PUSH 36 CALL disp_op
+  PUSH 17 PUSH 37 CALL disp_op
+  PUSH 18 PUSH 38 CALL disp_op
+  PUSH 19 PUSH 39 CALL disp_op
+  PUSH 20 PUSH 40 CALL disp_op
+  PUSH 21 PUSH 41 CALL disp_op
+  PUSH 22 PUSH 42 CALL disp_op
+  PUSH 23 PUSH 43 CALL disp_op
+  PUSH 24 PUSH 44 CALL disp_op
+  PUSH 25 PUSH 45 CALL disp_op
+  PUSH 26 PUSH 46 CALL disp_op
+  PUSH 27 PUSH 47 CALL disp_op
+  PUSH 28 PUSH 48 CALL disp_op
+  PUSH 29 PUSH 49 CALL disp_op
+  PUSH 0 CALL jmp32
+
+  # ---- OP 0: HALT ----
+  PUSH 20 CALL def_lbl
+  PUSH 58 CALL call32
+  PUSH 0x41 PUSH 0x0f PUSH 0xb6 CALL emit3 PUSH 0x7e PUSH 0xfc CALL emit2
+  PUSH 0xb8 CALL emit8 PUSH 60 CALL emit32
+  PUSH 0x0f PUSH 0x05 CALL emit2
+
+  # ---- OP 1: PUSH imm ----
+  PUSH 21 CALL def_lbl
+  PUSH 0x39 PUSH 0xeb CALL emit2 PUSH 0x83 PUSH 0 CALL jcc32
+  PUSH 79 CALL call32
+  PUSH 0x41 PUSH 0x8b PUSH 0x04 PUSH 0x9c CALL emit4
+  PUSH 0xff PUSH 0xc3 CALL emit2
+  PUSH 0x41 PUSH 0x89 PUSH 0x06 CALL emit3
+  PUSH 0x49 PUSH 0x83 PUSH 0xc6 PUSH 0x04 CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 2: DUP ----
+  PUSH 22 CALL def_lbl
+  PUSH 58 CALL call32 PUSH 79 CALL call32
+  PUSH 0x41 PUSH 0x8b PUSH 0x46 PUSH 0xfc CALL emit4
+  PUSH 0x41 PUSH 0x89 PUSH 0x06 CALL emit3
+  PUSH 0x49 PUSH 0x83 PUSH 0xc6 PUSH 0x04 CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 3: DROP ----
+  PUSH 23 CALL def_lbl
+  PUSH 58 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x04 CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 4: SWAP ----
+  PUSH 24 CALL def_lbl
+  PUSH 59 CALL call32
+  PUSH 0x41 PUSH 0x8b PUSH 0x46 PUSH 0xfc CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x4e PUSH 0xf8 CALL emit4
+  PUSH 0x41 PUSH 0x89 PUSH 0x46 PUSH 0xf8 CALL emit4
+  PUSH 0x41 PUSH 0x89 PUSH 0x4e PUSH 0xfc CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 5: OVER ----
+  PUSH 25 CALL def_lbl
+  PUSH 59 CALL call32 PUSH 79 CALL call32
+  PUSH 0x41 PUSH 0x8b PUSH 0x46 PUSH 0xf8 CALL emit4
+  PUSH 0x41 PUSH 0x89 PUSH 0x06 CALL emit3
+  PUSH 0x49 PUSH 0x83 PUSH 0xc6 PUSH 0x04 CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 6: ADD ----
+  PUSH 26 CALL def_lbl
+  PUSH 59 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x04 CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x0e CALL emit3
+  PUSH 0x41 PUSH 0x01 PUSH 0x4e PUSH 0xfc CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 7: SUB ----
+  PUSH 27 CALL def_lbl
+  PUSH 59 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x04 CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x0e CALL emit3
+  PUSH 0x41 PUSH 0x29 PUSH 0x4e PUSH 0xfc CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 8: MUL ----
+  PUSH 28 CALL def_lbl
+  PUSH 59 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x04 CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x0e CALL emit3
+  PUSH 0x41 PUSH 0x8b PUSH 0x46 PUSH 0xfc CALL emit4
+  PUSH 0x0f PUSH 0xaf PUSH 0xc1 CALL emit3
+  PUSH 0x41 PUSH 0x89 PUSH 0x46 PUSH 0xfc CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 9: DIV ----
+  PUSH 29 CALL def_lbl
+  PUSH 59 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x04 CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x0e CALL emit3
+  PUSH 0x85 PUSH 0xc9 CALL emit2
+  PUSH 0x84 PUSH 0 CALL jcc32
+  PUSH 0x41 PUSH 0x8b PUSH 0x46 PUSH 0xfc CALL emit4
+  PUSH 0x3d CALL emit8 PUSH -2147483648 CALL emit32
+  PUSH 0x85 PUSH 50 CALL jcc32
+  PUSH 0x83 PUSH 0xf9 PUSH 0xff CALL emit3
+  PUSH 0x84 PUSH 1 CALL jcc32
+  PUSH 50 CALL def_lbl
+  PUSH 0x99 CALL emit8
+  PUSH 0xf7 PUSH 0xf9 CALL emit2
+  PUSH 0x41 PUSH 0x89 PUSH 0x46 PUSH 0xfc CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 10: MOD ----
+  PUSH 30 CALL def_lbl
+  PUSH 59 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x04 CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x0e CALL emit3
+  PUSH 0x85 PUSH 0xc9 CALL emit2
+  PUSH 0x84 PUSH 0 CALL jcc32
+  PUSH 0x41 PUSH 0x8b PUSH 0x46 PUSH 0xfc CALL emit4
+  PUSH 0x3d CALL emit8 PUSH -2147483648 CALL emit32
+  PUSH 0x85 PUSH 51 CALL jcc32
+  PUSH 0x83 PUSH 0xf9 PUSH 0xff CALL emit3
+  PUSH 0x85 PUSH 51 CALL jcc32
+  PUSH 0x41 PUSH 0xc7 PUSH 0x46 PUSH 0xfc CALL emit4 PUSH 0 CALL emit32
+  PUSH 1 CALL jmp32
+  PUSH 51 CALL def_lbl
+  PUSH 0x99 CALL emit8
+  PUSH 0xf7 PUSH 0xf9 CALL emit2
+  PUSH 0x41 PUSH 0x89 PUSH 0x56 PUSH 0xfc CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 11: LT ----
+  PUSH 31 CALL def_lbl
+  PUSH 59 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x04 CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x0e CALL emit3
+  PUSH 0x31 PUSH 0xc0 CALL emit2
+  PUSH 0x41 PUSH 0x39 PUSH 0x4e PUSH 0xfc CALL emit4
+  PUSH 0x0f PUSH 0x9c PUSH 0xc0 CALL emit3
+  PUSH 0x41 PUSH 0x89 PUSH 0x46 PUSH 0xfc CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 12: EQ ----
+  PUSH 32 CALL def_lbl
+  PUSH 59 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x04 CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x0e CALL emit3
+  PUSH 0x31 PUSH 0xc0 CALL emit2
+  PUSH 0x41 PUSH 0x39 PUSH 0x4e PUSH 0xfc CALL emit4
+  PUSH 0x0f PUSH 0x94 PUSH 0xc0 CALL emit3
+  PUSH 0x41 PUSH 0x89 PUSH 0x46 PUSH 0xfc CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 13: BAND ----
+  PUSH 33 CALL def_lbl
+  PUSH 59 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x04 CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x0e CALL emit3
+  PUSH 0x41 PUSH 0x21 PUSH 0x4e PUSH 0xfc CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 14: BOR ----
+  PUSH 34 CALL def_lbl
+  PUSH 59 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x04 CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x0e CALL emit3
+  PUSH 0x41 PUSH 0x09 PUSH 0x4e PUSH 0xfc CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 15: BXOR ----
+  PUSH 35 CALL def_lbl
+  PUSH 59 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x04 CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x0e CALL emit3
+  PUSH 0x41 PUSH 0x31 PUSH 0x4e PUSH 0xfc CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 16: SHL ----
+  PUSH 36 CALL def_lbl
+  PUSH 59 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x04 CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x0e CALL emit3
+  PUSH 0x41 PUSH 0xd3 PUSH 0x66 PUSH 0xfc CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 17: SHR ----
+  PUSH 37 CALL def_lbl
+  PUSH 59 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x04 CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x0e CALL emit3
+  PUSH 0x41 PUSH 0xd3 PUSH 0x6e PUSH 0xfc CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 18: LD8 (live MEM_SIZE bounds!) ----
+  PUSH 38 CALL def_lbl
+  PUSH 58 CALL call32
+  PUSH 0x41 PUSH 0x8b PUSH 0x46 PUSH 0xfc CALL emit4
+  PUSH 0x3b PUSH 0x04 PUSH 0x25 CALL emit3 PUSH 0x00408030 CALL emit32
+  PUSH 0x83 PUSH 0 CALL jcc32
+  PUSH 0x41 PUSH 0x0f PUSH 0xb6 CALL emit3 PUSH 0x44 PUSH 0x05 PUSH 0x00 CALL emit3
+  PUSH 0x41 PUSH 0x89 PUSH 0x46 PUSH 0xfc CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 19: ST8 ----
+  PUSH 39 CALL def_lbl
+  PUSH 59 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x08 CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x06 CALL emit3
+  PUSH 0x41 PUSH 0x8b PUSH 0x4e PUSH 0x04 CALL emit4
+  PUSH 0x3b PUSH 0x04 PUSH 0x25 CALL emit3 PUSH 0x00408030 CALL emit32
+  PUSH 0x83 PUSH 0 CALL jcc32
+  PUSH 0x41 PUSH 0x88 PUSH 0x4c CALL emit3 PUSH 0x05 PUSH 0x00 CALL emit2
+  PUSH 1 CALL jmp32
+
+  # ---- OP 20: LD32 ----
+  PUSH 40 CALL def_lbl
+  PUSH 58 CALL call32
+  PUSH 0x41 PUSH 0x8b PUSH 0x46 PUSH 0xfc CALL emit4
+  PUSH 0x8b PUSH 0x14 PUSH 0x25 CALL emit3 PUSH 0x00408030 CALL emit32
+  PUSH 0x83 PUSH 0xea PUSH 0x03 CALL emit3
+  PUSH 0x39 PUSH 0xd0 CALL emit2
+  PUSH 0x83 PUSH 0 CALL jcc32
+  PUSH 0x41 PUSH 0x8b PUSH 0x44 CALL emit3 PUSH 0x05 PUSH 0x00 CALL emit2
+  PUSH 0x41 PUSH 0x89 PUSH 0x46 PUSH 0xfc CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 21: ST32 ----
+  PUSH 41 CALL def_lbl
+  PUSH 59 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x08 CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x06 CALL emit3
+  PUSH 0x41 PUSH 0x8b PUSH 0x4e PUSH 0x04 CALL emit4
+  PUSH 0x8b PUSH 0x14 PUSH 0x25 CALL emit3 PUSH 0x00408030 CALL emit32
+  PUSH 0x83 PUSH 0xea PUSH 0x03 CALL emit3
+  PUSH 0x39 PUSH 0xd0 CALL emit2
+  PUSH 0x83 PUSH 0 CALL jcc32
+  PUSH 0x41 PUSH 0x89 PUSH 0x4c CALL emit3 PUSH 0x05 PUSH 0x00 CALL emit2
+  PUSH 1 CALL jmp32
+
+  # ---- OP 22: JMP ----
+  PUSH 42 CALL def_lbl
+  PUSH 0x39 PUSH 0xeb CALL emit2 PUSH 0x83 PUSH 0 CALL jcc32
+  PUSH 0x41 PUSH 0x8b PUSH 0x1c PUSH 0x9c CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 23: JZ ----
+  PUSH 43 CALL def_lbl
+  PUSH 0x39 PUSH 0xeb CALL emit2 PUSH 0x83 PUSH 0 CALL jcc32
+  PUSH 58 CALL call32
+  PUSH 0x41 PUSH 0x8b PUSH 0x0c PUSH 0x9c CALL emit4
+  PUSH 0xff PUSH 0xc3 CALL emit2
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x04 CALL emit4
+  PUSH 0x41 PUSH 0x83 PUSH 0x3e PUSH 0x00 CALL emit4
+  PUSH 0x85 PUSH 1 CALL jcc32
+  PUSH 0x89 PUSH 0xcb CALL emit2
+  PUSH 1 CALL jmp32
+
+  # ---- OP 24: CALL ----
+  PUSH 44 CALL def_lbl
+  PUSH 0x39 PUSH 0xeb CALL emit2 PUSH 0x83 PUSH 0 CALL jcc32
+  PUSH 81 CALL call32
+  PUSH 0x41 PUSH 0x8b PUSH 0x0c PUSH 0x9c CALL emit4
+  PUSH 0xff PUSH 0xc3 CALL emit2
+  PUSH 0x41 PUSH 0x89 PUSH 0x1f CALL emit3
+  PUSH 0x49 PUSH 0x83 PUSH 0xc7 PUSH 0x04 CALL emit4
+  PUSH 0x89 PUSH 0xcb CALL emit2
+  PUSH 1 CALL jmp32
+
+  # ---- OP 25: RET ----
+  PUSH 45 CALL def_lbl
+  PUSH 80 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xef PUSH 0x04 CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x1f CALL emit3
+  PUSH 1 CALL jmp32
+
+  # ---- OP 26: TOR ----
+  PUSH 46 CALL def_lbl
+  PUSH 58 CALL call32 PUSH 81 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x04 CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x06 CALL emit3
+  PUSH 0x41 PUSH 0x89 PUSH 0x07 CALL emit3
+  PUSH 0x49 PUSH 0x83 PUSH 0xc7 PUSH 0x04 CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 27: FROMR ----
+  PUSH 47 CALL def_lbl
+  PUSH 80 CALL call32 PUSH 79 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xef PUSH 0x04 CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x07 CALL emit3
+  PUSH 0x41 PUSH 0x89 PUSH 0x06 CALL emit3
+  PUSH 0x49 PUSH 0x83 PUSH 0xc6 PUSH 0x04 CALL emit4
+  PUSH 1 CALL jmp32
+
+  # ---- OP 28: ICALL ----
+  PUSH 48 CALL def_lbl
+  PUSH 58 CALL call32 PUSH 81 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x04 CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x0e CALL emit3
+  PUSH 0x41 PUSH 0x89 PUSH 0x1f CALL emit3
+  PUSH 0x49 PUSH 0x83 PUSH 0xc7 PUSH 0x04 CALL emit4
+  PUSH 0x89 PUSH 0xcb CALL emit2
+  PUSH 1 CALL jmp32
+
+  # ---- OP 29: SYS ----
+  PUSH 49 CALL def_lbl
+  PUSH 58 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x04 CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x06 CALL emit3
+  PUSH 0x83 PUSH 0xf8 PUSH 9 CALL emit3
+  PUSH 0x83 PUSH 0 CALL jcc32
+  PUSH 0 PUSH 60 CALL disp_op
+  PUSH 1 PUSH 61 CALL disp_op
+  PUSH 2 PUSH 62 CALL disp_op
+  PUSH 3 PUSH 63 CALL disp_op
+  PUSH 4 PUSH 64 CALL disp_op
+  PUSH 5 PUSH 65 CALL disp_op
+  PUSH 6 PUSH 66 CALL disp_op
+  PUSH 7 PUSH 97 CALL disp_op
+  PUSH 8 PUSH 100 CALL disp_op
+  PUSH 0 CALL jmp32
+
+  # SYS 0: GETC (with EINTR retry)
+  PUSH 60 CALL def_lbl
+  PUSH 79 CALL call32
+  PUSH 96 CALL def_lbl
+  PUSH 0x31 PUSH 0xff CALL emit2
+  PUSH 0xbe CALL emit8 PUSH 0x00409000 CALL emit32
+  PUSH 0xba CALL emit8 PUSH 1 CALL emit32
+  PUSH 0x31 PUSH 0xc0 CALL emit2
+  PUSH 0x0f PUSH 0x05 CALL emit2
+  PUSH 0x48 PUSH 0x83 PUSH 0xf8 PUSH 0xfc CALL emit4
+  PUSH 0x84 PUSH 96 CALL jcc32
+  PUSH 0x48 PUSH 0x83 PUSH 0xf8 PUSH 0x01 CALL emit4
+  PUSH 0x85 PUSH 67 CALL jcc32
+  PUSH 0x0f PUSH 0xb6 PUSH 0x04 PUSH 0x25 CALL emit4 PUSH 0x00409000 CALL emit32
+  PUSH 0x41 PUSH 0x89 PUSH 0x06 CALL emit3
+  PUSH 0x49 PUSH 0x83 PUSH 0xc6 PUSH 0x04 CALL emit4
+  PUSH 1 CALL jmp32
+  PUSH 67 CALL def_lbl
+  PUSH 0x41 PUSH 0xc7 PUSH 0x06 CALL emit3 PUSH -1 CALL emit32
+  PUSH 0x49 PUSH 0x83 PUSH 0xc6 PUSH 0x04 CALL emit4
+  PUSH 1 CALL jmp32
+
+  # SYS 1: PUTC
+  PUSH 61 CALL def_lbl
+  PUSH 58 CALL call32
+  PUSH 0x41 PUSH 0x8a PUSH 0x46 PUSH 0xfc CALL emit4
+  PUSH 0x88 PUSH 0x04 PUSH 0x25 CALL emit3 PUSH 0x00409000 CALL emit32
+  PUSH 0xbf CALL emit8 PUSH 1 CALL emit32
+  PUSH 0xbe CALL emit8 PUSH 0x00409000 CALL emit32
+  PUSH 0xba CALL emit8 PUSH 1 CALL emit32
+  PUSH 0xb8 CALL emit8 PUSH 1 CALL emit32
+  PUSH 0x0f PUSH 0x05 CALL emit2
+  PUSH 0x41 PUSH 0xc7 PUSH 0x46 PUSH 0xfc CALL emit4 PUSH 0 CALL emit32
+  PUSH 1 CALL jmp32
+
+  # SYS 2: ERRC
+  PUSH 62 CALL def_lbl
+  PUSH 58 CALL call32
+  PUSH 0x41 PUSH 0x8a PUSH 0x46 PUSH 0xfc CALL emit4
+  PUSH 0x88 PUSH 0x04 PUSH 0x25 CALL emit3 PUSH 0x00409000 CALL emit32
+  PUSH 0xbf CALL emit8 PUSH 2 CALL emit32
+  PUSH 0xbe CALL emit8 PUSH 0x00409000 CALL emit32
+  PUSH 0xba CALL emit8 PUSH 1 CALL emit32
+  PUSH 0xb8 CALL emit8 PUSH 1 CALL emit32
+  PUSH 0x0f PUSH 0x05 CALL emit2
+  PUSH 0x41 PUSH 0xc7 PUSH 0x46 PUSH 0xfc CALL emit4 PUSH 0 CALL emit32
+  PUSH 1 CALL jmp32
+  RET
+
+emit_vm_sys3456:
+  # Clean SYS 3, 4, 5, 6
+  PUSH 63 CALL def_lbl
+  PUSH 82 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x0c CALL emit4
+  PUSH 0x83 PUSH 0x3c PUSH 0x25 CALL emit3 PUSH 0x00408010 CALL emit32 PUSH 0 CALL emit8
+  PUSH 0x85 PUSH 70 CALL jcc32
+  PUSH 0x45 PUSH 0x8b PUSH 0x4e PUSH 0x04 CALL emit4  # r9d = dst
+  PUSH 0x45 PUSH 0x8b PUSH 0x56 PUSH 0x08 CALL emit4  # r10d = max
+  PUSH 0x45 PUSH 0x85 PUSH 0xc9 CALL emit3 PUSH 0x8c PUSH 70 CALL jcc32
+  PUSH 0x45 PUSH 0x85 PUSH 0xd2 CALL emit3 PUSH 0x8c PUSH 70 CALL jcc32
+  PUSH 0x44 PUSH 0x89 PUSH 0xc8 CALL emit3            # mov eax, r9d
+  PUSH 0x4c PUSH 0x01 PUSH 0xd0 CALL emit3            # add rax, r10
+  PUSH 0x8b PUSH 0x14 PUSH 0x25 CALL emit3 PUSH 0x00408030 CALL emit32
+  PUSH 0x48 PUSH 0x39 PUSH 0xd0 CALL emit3
+  PUSH 0x87 PUSH 70 CALL jcc32                        # ja L_RF_ERR
+  PUSH 0x41 PUSH 0x8b PUSH 0x46 PUSH 0xfc CALL emit4  # eax = pp
+  PUSH 0x41 PUSH 0x8b PUSH 0x0e CALL emit3            # ecx = pn
+  PUSH 4 CALL call32                                  # L_COPY_PATH -> eax=0 ok, -1 err
+  PUSH 0x85 PUSH 0xc0 CALL emit2 PUSH 0x85 PUSH 70 CALL jcc32
+  PUSH 0xbf CALL emit8 PUSH 0x00409000 CALL emit32
+  PUSH 0x31 PUSH 0xf6 CALL emit2
+  PUSH 0x31 PUSH 0xd2 CALL emit2
+  PUSH 0xb8 CALL emit8 PUSH 2 CALL emit32
+  PUSH 0x0f PUSH 0x05 CALL emit2
+  PUSH 0x85 PUSH 0xc0 CALL emit2 PUSH 0x8c PUSH 70 CALL jcc32
+  PUSH 0x41 PUSH 0x89 PUSH 0xc0 CALL emit3
+  PUSH 0x4d PUSH 0x01 PUSH 0xe9 CALL emit3
+  PUSH 0x41 PUSH 0xc7 PUSH 0x46 PUSH 0xfc CALL emit4 PUSH 0 CALL emit32
+  PUSH 68 CALL def_lbl
+  PUSH 0x45 PUSH 0x85 PUSH 0xd2 CALL emit3 PUSH 0x8e PUSH 69 CALL jcc32
+  PUSH 0x44 PUSH 0x89 PUSH 0xc7 CALL emit3
+  PUSH 0x4c PUSH 0x89 PUSH 0xce CALL emit3
+  PUSH 0x44 PUSH 0x89 PUSH 0xd2 CALL emit3
+  PUSH 0x31 PUSH 0xc0 CALL emit2
+  PUSH 0x0f PUSH 0x05 CALL emit2
+  PUSH 0x48 PUSH 0x83 PUSH 0xf8 PUSH 0xfc CALL emit4 PUSH 0x84 PUSH 68 CALL jcc32
+  PUSH 0x48 PUSH 0x83 PUSH 0xf8 PUSH 0x00 CALL emit4 PUSH 0x84 PUSH 69 CALL jcc32
+  PUSH 0x8c PUSH 90 CALL jcc32
+  PUSH 0x41 PUSH 0x01 PUSH 0x46 PUSH 0xfc CALL emit4
+  PUSH 0x49 PUSH 0x01 PUSH 0xc1 CALL emit3
+  PUSH 0x49 PUSH 0x29 PUSH 0xc2 CALL emit3
+  PUSH 68 CALL jmp32
+  PUSH 90 CALL def_lbl
+  PUSH 0x41 PUSH 0xc7 PUSH 0x46 PUSH 0xfc CALL emit4 PUSH -1 CALL emit32
+  PUSH 69 CALL def_lbl
+  PUSH 0x44 PUSH 0x89 PUSH 0xc7 CALL emit3
+  PUSH 0xb8 CALL emit8 PUSH 3 CALL emit32
+  PUSH 0x0f PUSH 0x05 CALL emit2
+  PUSH 1 CALL jmp32
+  PUSH 70 CALL def_lbl
+  PUSH 0x41 PUSH 0xc7 PUSH 0x46 PUSH 0xfc CALL emit4 PUSH -1 CALL emit32
+  PUSH 1 CALL jmp32
+
+  # SYS 4: WRITE_FILE (pp pn src sn -- n|-1)
+  PUSH 64 CALL def_lbl
+  PUSH 82 CALL call32
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x0c CALL emit4
+  PUSH 0x83 PUSH 0x3c PUSH 0x25 CALL emit3 PUSH 0x00408010 CALL emit32 PUSH 0 CALL emit8
+  PUSH 0x85 PUSH 73 CALL jcc32
+  PUSH 0x83 PUSH 0x3c PUSH 0x25 CALL emit3 PUSH 0x00408014 CALL emit32 PUSH 0 CALL emit8
+  PUSH 0x85 PUSH 73 CALL jcc32
+  PUSH 0x45 PUSH 0x8b PUSH 0x4e PUSH 0x04 CALL emit4
+  PUSH 0x45 PUSH 0x8b PUSH 0x56 PUSH 0x08 CALL emit4
+  PUSH 0x45 PUSH 0x85 PUSH 0xc9 CALL emit3 PUSH 0x8c PUSH 73 CALL jcc32
+  PUSH 0x45 PUSH 0x85 PUSH 0xd2 CALL emit3 PUSH 0x8c PUSH 73 CALL jcc32
+  PUSH 0x44 PUSH 0x89 PUSH 0xc8 CALL emit3
+  PUSH 0x4c PUSH 0x01 PUSH 0xd0 CALL emit3
+  PUSH 0x8b PUSH 0x14 PUSH 0x25 CALL emit3 PUSH 0x00408030 CALL emit32
+  PUSH 0x48 PUSH 0x39 PUSH 0xd0 CALL emit3
+  PUSH 0x87 PUSH 73 CALL jcc32
+  PUSH 0x41 PUSH 0x8b PUSH 0x46 PUSH 0xfc CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x0e CALL emit3
+  PUSH 4 CALL call32
+  PUSH 0x85 PUSH 0xc0 CALL emit2 PUSH 0x85 PUSH 73 CALL jcc32
+  PUSH 0xbf CALL emit8 PUSH 0x00409000 CALL emit32
+  PUSH 0xbe CALL emit8 PUSH 0x241 CALL emit32
+  PUSH 0xba CALL emit8 PUSH 0x1a4 CALL emit32
+  PUSH 0xb8 CALL emit8 PUSH 2 CALL emit32
+  PUSH 0x0f PUSH 0x05 CALL emit2
+  PUSH 0x85 PUSH 0xc0 CALL emit2 PUSH 0x8c PUSH 73 CALL jcc32
+  PUSH 0x41 PUSH 0x89 PUSH 0xc0 CALL emit3
+  PUSH 0x4d PUSH 0x01 PUSH 0xe9 CALL emit3
+  PUSH 0x41 PUSH 0xc7 PUSH 0x46 PUSH 0xfc CALL emit4 PUSH 0 CALL emit32
+  PUSH 71 CALL def_lbl
+  PUSH 0x45 PUSH 0x85 PUSH 0xd2 CALL emit3 PUSH 0x8e PUSH 72 CALL jcc32
+  PUSH 0x44 PUSH 0x89 PUSH 0xc7 CALL emit3
+  PUSH 0x4c PUSH 0x89 PUSH 0xce CALL emit3
+  PUSH 0x44 PUSH 0x89 PUSH 0xd2 CALL emit3
+  PUSH 0xb8 CALL emit8 PUSH 1 CALL emit32
+  PUSH 0x0f PUSH 0x05 CALL emit2
+  PUSH 0x48 PUSH 0x83 PUSH 0xf8 PUSH 0xfc CALL emit4 PUSH 0x84 PUSH 71 CALL jcc32
+  PUSH 0x48 PUSH 0x83 PUSH 0xf8 PUSH 0x00 CALL emit4 PUSH 0x8e PUSH 91 CALL jcc32
+  PUSH 0x41 PUSH 0x01 PUSH 0x46 PUSH 0xfc CALL emit4
+  PUSH 0x49 PUSH 0x01 PUSH 0xc1 CALL emit3
+  PUSH 0x49 PUSH 0x29 PUSH 0xc2 CALL emit3
+  PUSH 71 CALL jmp32
+  PUSH 91 CALL def_lbl
+  PUSH 0x41 PUSH 0xc7 PUSH 0x46 PUSH 0xfc CALL emit4 PUSH -1 CALL emit32
+  PUSH 72 CALL def_lbl
+  PUSH 0x44 PUSH 0x89 PUSH 0xc7 CALL emit3
+  PUSH 0xb8 CALL emit8 PUSH 3 CALL emit32
+  PUSH 0x0f PUSH 0x05 CALL emit2
+  PUSH 1 CALL jmp32
+  PUSH 73 CALL def_lbl
+  PUSH 0x41 PUSH 0xc7 PUSH 0x46 PUSH 0xfc CALL emit4 PUSH -1 CALL emit32
+  PUSH 1 CALL jmp32
+
+  # SYS 5: ARG (idx dst max -- len|-1)
+  PUSH 65 CALL def_lbl
+  PUSH 83 CALL call32                                 # L_CHK_S3
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x08 CALL emit4
+  PUSH 0x41 PUSH 0x8b PUSH 0x46 PUSH 0xfc CALL emit4  # eax = idx
+  PUSH 0x85 PUSH 0xc0 CALL emit2 PUSH 0x8c PUSH 76 CALL jcc32
+  PUSH 0x48 PUSH 0x3b PUSH 0x04 PUSH 0x25 CALL emit4 PUSH 0x00408000 CALL emit32
+  PUSH 0x8d PUSH 76 CALL jcc32
+  # Check dst >= 0 && max >= 0 && dst + max <= 16777216
+  PUSH 0x41 PUSH 0x8b PUSH 0x3e CALL emit3            # edi = dst
+  PUSH 0x41 PUSH 0x8b PUSH 0x56 PUSH 0x04 CALL emit4  # edx = max
+  PUSH 0x85 PUSH 0xff CALL emit2 PUSH 0x8c PUSH 76 CALL jcc32
+  PUSH 0x85 PUSH 0xd2 CALL emit2 PUSH 0x8c PUSH 76 CALL jcc32
+  PUSH 0x89 PUSH 0xf9 CALL emit2                      # mov ecx, edi
+  PUSH 0x48 PUSH 0x01 PUSH 0xd1 CALL emit3            # add rcx, rdx
+  PUSH 0x44 PUSH 0x8b PUSH 0x1c PUSH 0x25 CALL emit4 PUSH 0x00408030 CALL emit32
+  PUSH 0x4c PUSH 0x39 PUSH 0xd9 CALL emit3
+  PUSH 0x87 PUSH 76 CALL jcc32
+  PUSH 0x48 PUSH 0x8b PUSH 0x34 PUSH 0x25 CALL emit4 PUSH 0x00408008 CALL emit32
+  PUSH 0x48 PUSH 0x8b PUSH 0x34 PUSH 0xc6 CALL emit4
+  PUSH 0x4c PUSH 0x01 PUSH 0xef CALL emit3
+  PUSH 0x31 PUSH 0xc9 CALL emit2
+  PUSH 74 CALL def_lbl
+  PUSH 0x39 PUSH 0xd1 CALL emit2 PUSH 0x8d PUSH 75 CALL jcc32
+  PUSH 0x8a PUSH 0x04 PUSH 0x0e CALL emit3
+  PUSH 0x84 PUSH 0xc0 CALL emit2 PUSH 0x84 PUSH 75 CALL jcc32
+  PUSH 0x88 PUSH 0x04 PUSH 0x0f CALL emit3
+  PUSH 0xff PUSH 0xc1 CALL emit2
+  PUSH 74 CALL jmp32
+  PUSH 75 CALL def_lbl
+  PUSH 0x41 PUSH 0x89 PUSH 0x4e PUSH 0xfc CALL emit4
+  PUSH 1 CALL jmp32
+  PUSH 76 CALL def_lbl
+  PUSH 0x41 PUSH 0xc7 PUSH 0x46 PUSH 0xfc CALL emit4 PUSH -1 CALL emit32
+  PUSH 1 CALL jmp32
+
+  # SYS 6: MEM_SIZE ( -- live MEM_SIZE )
+  PUSH 66 CALL def_lbl
+  PUSH 79 CALL call32
+  PUSH 0x8b PUSH 0x04 PUSH 0x25 CALL emit3 PUSH 0x00408030 CALL emit32
+  PUSH 0x41 PUSH 0x89 PUSH 0x06 CALL emit3
+  PUSH 0x49 PUSH 0x83 PUSH 0xc6 PUSH 0x04 CALL emit4
+  PUSH 1 CALL jmp32
+
+  # SYS 7: MEM_GROW ( delta_pages -- new_size | -1 ) via Linux sys_mremap (25)!
+  PUSH 97 CALL def_lbl
+  PUSH 58 CALL call32
+  PUSH 0x41 PUSH 0x8b PUSH 0x46 PUSH 0xfc CALL emit4  # eax = delta_pages
+  PUSH 0x85 PUSH 0xc0 CALL emit2
+  PUSH 0x84 PUSH 98 CALL jcc32                        # == 0 -> return current MEM_SIZE
+  PUSH 0x8c PUSH 99 CALL jcc32                        # < 0 -> return -1
+  PUSH 0x48 PUSH 0xc1 PUSH 0xe0 PUSH 0x10 CALL emit4  # shl rax, 16
+  PUSH 0x8b PUSH 0x34 PUSH 0x25 CALL emit3 PUSH 0x00408030 CALL emit32 # esi = old_size
+  PUSH 0x48 PUSH 0x8d PUSH 0x14 PUSH 0x06 CALL emit4  # rdx = old_size + delta_bytes
+  PUSH 0x48 PUSH 0x81 PUSH 0xfa CALL emit3 PUSH 0x7fff0000 CALL emit32
+  PUSH 0x87 PUSH 99 CALL jcc32                        # > MEM_MAX -> -1
+  PUSH 0x4c PUSH 0x89 PUSH 0xef CALL emit3            # mov rdi, r13
+  PUSH 0x41 PUSH 0xba CALL emit2 PUSH 1 CALL emit32   # r10d = MREMAP_MAYMOVE (1)
+  PUSH 0xb8 CALL emit8 PUSH 25 CALL emit32            # sys_mremap = 25
+  PUSH 0x0f PUSH 0x05 CALL emit2
+  PUSH 0x48 PUSH 0x3d CALL emit2 PUSH -4095 CALL emit32
+  PUSH 0x83 PUSH 99 CALL jcc32                        # mremap failed -> -1
+  PUSH 0x49 PUSH 0x89 PUSH 0xc5 CALL emit3            # mov r13, rax (new MEM_BASE!)
+  PUSH 0x89 PUSH 0x14 PUSH 0x25 CALL emit3 PUSH 0x00408030 CALL emit32 # MEM_SIZE = edx
+  PUSH 0x41 PUSH 0x89 PUSH 0x56 PUSH 0xfc CALL emit4  # TOS = new MEM_SIZE
+  PUSH 1 CALL jmp32
+  PUSH 98 CALL def_lbl
+  PUSH 0x8b PUSH 0x04 PUSH 0x25 CALL emit3 PUSH 0x00408030 CALL emit32
+  PUSH 0x41 PUSH 0x89 PUSH 0x46 PUSH 0xfc CALL emit4
+  PUSH 1 CALL jmp32
+  PUSH 99 CALL def_lbl
+  PUSH 0x41 PUSH 0xc7 PUSH 0x46 PUSH 0xfc CALL emit4 PUSH -1 CALL emit32
+  PUSH 1 CALL jmp32
+
+  # SYS 8: HOST_OP (op req_p req_n resp_p resp_max -- -1; standalone ELF default unsupported)
+  PUSH 100 CALL def_lbl
+  PUSH 0x49 PUSH 0x81 PUSH 0xfe CALL emit3 PUSH 0x00520014 CALL emit32
+  PUSH 0x82 PUSH 0 CALL jcc32                         # jb L_FAIL (need 5 items!)
+  PUSH 0x49 PUSH 0x83 PUSH 0xee PUSH 0x10 CALL emit4 # sub r14, 16 (pop 4, overwrite 5th)
+  PUSH 0x41 PUSH 0xc7 PUSH 0x46 PUSH 0xfc CALL emit4 PUSH -1 CALL emit32
+  PUSH 1 CALL jmp32
+  RET
+
+emit_helpers:
+  # L_FAIL (0): exit(2)
+  PUSH 0 CALL def_lbl
+  PUSH 0xbf CALL emit8 PUSH 2 CALL emit32
+  PUSH 0xb8 CALL emit8 PUSH 60 CALL emit32
+  PUSH 0x0f PUSH 0x05 CALL emit2
+
+  # Stack / RStack guard subroutines:
+  # L_CHK_S1 (58): r14 >= 0x520004 (at least 1 item)
+  PUSH 58 CALL def_lbl
+  PUSH 0x49 PUSH 0x81 PUSH 0xfe CALL emit3 PUSH 0x00520004 CALL emit32
+  PUSH 0x82 PUSH 0 CALL jcc32
+  PUSH 0xc3 CALL emit8
+
+  # L_CHK_S2 (59): r14 >= 0x520008
+  PUSH 59 CALL def_lbl
+  PUSH 0x49 PUSH 0x81 PUSH 0xfe CALL emit3 PUSH 0x00520008 CALL emit32
+  PUSH 0x82 PUSH 0 CALL jcc32
+  PUSH 0xc3 CALL emit8
+
+  # L_CHK_S3 (83): r14 >= 0x52000c
+  PUSH 83 CALL def_lbl
+  PUSH 0x49 PUSH 0x81 PUSH 0xfe CALL emit3 PUSH 0x0052000c CALL emit32
+  PUSH 0x82 PUSH 0 CALL jcc32
+  PUSH 0xc3 CALL emit8
+
+  # L_CHK_S4 (82): r14 >= 0x520010
+  PUSH 82 CALL def_lbl
+  PUSH 0x49 PUSH 0x81 PUSH 0xfe CALL emit3 PUSH 0x00520010 CALL emit32
+  PUSH 0x82 PUSH 0 CALL jcc32
+  PUSH 0xc3 CALL emit8
+
+  # L_CHK_PUSH (79): r14 < 0x524000
+  PUSH 79 CALL def_lbl
+  PUSH 0x49 PUSH 0x81 PUSH 0xfe CALL emit3 PUSH 0x00524000 CALL emit32
+  PUSH 0x83 PUSH 0 CALL jcc32
+  PUSH 0xc3 CALL emit8
+
+  # L_CHK_R1 (80): r15 >= 0x510004
+  PUSH 80 CALL def_lbl
+  PUSH 0x49 PUSH 0x81 PUSH 0xff CALL emit3 PUSH 0x00510004 CALL emit32
+  PUSH 0x82 PUSH 0 CALL jcc32
+  PUSH 0xc3 CALL emit8
+
+  # L_CHK_RPUSH (81): r15 < 0x514000
+  PUSH 81 CALL def_lbl
+  PUSH 0x49 PUSH 0x81 PUSH 0xff CALL emit3 PUSH 0x00514000 CALL emit32
+  PUSH 0x83 PUSH 0 CALL jcc32
+  PUSH 0xc3 CALL emit8
+
+  # L_CHK_DELIM (88): require rsi >= SRC_END OR [rsi] in {' ','\t','\r','\n','#'}, else L_FAIL!
+  PUSH 88 CALL def_lbl
+  PUSH 0x48 PUSH 0x3b PUSH 0x34 PUSH 0x25 CALL emit4 PUSH 0x00408028 CALL emit32
+  PUSH 0x83 PUSH 92 CALL jcc32
+  PUSH 0x0f PUSH 0xb6 PUSH 0x0e CALL emit3
+  PUSH 0x83 PUSH 0xf9 PUSH 32 CALL emit3 PUSH 0x84 PUSH 92 CALL jcc32
+  PUSH 0x83 PUSH 0xf9 PUSH 9  CALL emit3 PUSH 0x84 PUSH 92 CALL jcc32
+  PUSH 0x83 PUSH 0xf9 PUSH 10 CALL emit3 PUSH 0x84 PUSH 92 CALL jcc32
+  PUSH 0x83 PUSH 0xf9 PUSH 13 CALL emit3 PUSH 0x84 PUSH 92 CALL jcc32
+  PUSH 0x83 PUSH 0xf9 PUSH 35 CALL emit3 PUSH 0x84 PUSH 92 CALL jcc32
+  PUSH 0 CALL jmp32
+  PUSH 92 CALL def_lbl
+  PUSH 0xc3 CALL emit8
+
+  # L_PARSE_SKIP (2): strict whitespace (' ','\t','\r','\n') + '#' comments, bounded by SRC_END!
+  PUSH 2 CALL def_lbl
+  PUSH 9 CALL def_lbl
+  PUSH 0x48 PUSH 0x3b PUSH 0x34 PUSH 0x25 CALL emit4 PUSH 0x00408028 CALL emit32
+  PUSH 0x83 PUSH 11 CALL jcc32
+  PUSH 0x0f PUSH 0xb6 PUSH 0x06 CALL emit3
+  PUSH 0x83 PUSH 0xf8 PUSH 32 CALL emit3 PUSH 0x84 PUSH 93 CALL jcc32
+  PUSH 0x83 PUSH 0xf8 PUSH 9  CALL emit3 PUSH 0x84 PUSH 93 CALL jcc32
+  PUSH 0x83 PUSH 0xf8 PUSH 10 CALL emit3 PUSH 0x84 PUSH 93 CALL jcc32
+  PUSH 0x83 PUSH 0xf8 PUSH 13 CALL emit3 PUSH 0x84 PUSH 93 CALL jcc32
+  PUSH 10 CALL jmp32
+  PUSH 93 CALL def_lbl
+  PUSH 0x48 PUSH 0xff PUSH 0xc6 CALL emit3
+  PUSH 9 CALL jmp32
+  PUSH 10 CALL def_lbl
+  PUSH 0x83 PUSH 0xf8 PUSH 35 CALL emit3 PUSH 0x85 PUSH 11 CALL jcc32
+  PUSH 77 CALL def_lbl
+  PUSH 0x48 PUSH 0xff PUSH 0xc6 CALL emit3
+  PUSH 0x48 PUSH 0x3b PUSH 0x34 PUSH 0x25 CALL emit4 PUSH 0x00408028 CALL emit32
+  PUSH 0x83 PUSH 11 CALL jcc32
+  PUSH 0x0f PUSH 0xb6 PUSH 0x06 CALL emit3
+  PUSH 0x83 PUSH 0xf8 PUSH 10 CALL emit3 PUSH 0x85 PUSH 77 CALL jcc32
+  PUSH 0x48 PUSH 0xff PUSH 0xc6 CALL emit3
+  PUSH 9 CALL jmp32
+  PUSH 11 CALL def_lbl
+  PUSH 0xc3 CALL emit8
+
+  # L_PARSE_LEN (89): strict non-negative decimal 0..4194304 (no wrap, no '-')
+  PUSH 89 CALL def_lbl
+  PUSH 2 CALL call32
+  PUSH 0x31 PUSH 0xc0 CALL emit2                      # rax = 0
+  PUSH 0x45 PUSH 0x31 PUSH 0xc0 CALL emit3            # r8d = digits=0
+  PUSH 94 CALL def_lbl
+  PUSH 0x48 PUSH 0x3b PUSH 0x34 PUSH 0x25 CALL emit4 PUSH 0x00408028 CALL emit32
+  PUSH 0x83 PUSH 95 CALL jcc32
+  PUSH 0x0f PUSH 0xb6 PUSH 0x0e CALL emit3
+  PUSH 0x83 PUSH 0xe9 PUSH 48 CALL emit3
+  PUSH 0x83 PUSH 0xf9 PUSH 10 CALL emit3 PUSH 0x83 PUSH 95 CALL jcc32
+  PUSH 0x41 PUSH 0xb8 CALL emit2 PUSH 1 CALL emit32
+  PUSH 0x48 PUSH 0x6b PUSH 0xc0 PUSH 0x0a CALL emit4  # imul rax, rax, 10
+  PUSH 0x48 PUSH 0x01 PUSH 0xc8 CALL emit3            # add rax, rcx
+  PUSH 0x48 PUSH 0x3d CALL emit2 PUSH 4194304 CALL emit32
+  PUSH 0x87 PUSH 0 CALL jcc32                         # ja L_FAIL
+  PUSH 0x48 PUSH 0xff PUSH 0xc6 CALL emit3
+  PUSH 94 CALL jmp32
+  PUSH 95 CALL def_lbl
+  PUSH 0x45 PUSH 0x85 PUSH 0xc0 CALL emit3 PUSH 0x84 PUSH 0 CALL jcc32
+  PUSH 88 CALL call32
+  PUSH 0xc3 CALL emit8
+
+  # L_PARSE_INT (3): strict! requires >=1 digit and strict delimiter, bounded by SRC_END
+  PUSH 3 CALL def_lbl
+  PUSH 2 CALL call32
+  PUSH 0x48 PUSH 0x3b PUSH 0x34 PUSH 0x25 CALL emit4 PUSH 0x00408028 CALL emit32
+  PUSH 0x83 PUSH 0 CALL jcc32
+  PUSH 0x31 PUSH 0xd2 CALL emit2                      # edx = neg
+  PUSH 0x45 PUSH 0x31 PUSH 0xc0 CALL emit3            # r8d = digits=0
+  PUSH 0x0f PUSH 0xb6 PUSH 0x06 CALL emit3
+  PUSH 0x83 PUSH 0xf8 PUSH 45 CALL emit3 PUSH 0x85 PUSH 12 CALL jcc32
+  PUSH 0xba CALL emit8 PUSH 1 CALL emit32
+  PUSH 0x48 PUSH 0xff PUSH 0xc6 CALL emit3
+  PUSH 12 CALL def_lbl
+  PUSH 0x31 PUSH 0xc0 CALL emit2
+  PUSH 13 CALL def_lbl
+  PUSH 0x48 PUSH 0x3b PUSH 0x34 PUSH 0x25 CALL emit4 PUSH 0x00408028 CALL emit32
+  PUSH 0x83 PUSH 14 CALL jcc32
+  PUSH 0x0f PUSH 0xb6 PUSH 0x0e CALL emit3
+  PUSH 0x83 PUSH 0xe9 PUSH 48 CALL emit3
+  PUSH 0x83 PUSH 0xf9 PUSH 10 CALL emit3 PUSH 0x83 PUSH 14 CALL jcc32
+  PUSH 0x41 PUSH 0xb8 CALL emit2 PUSH 1 CALL emit32   # digits=1
+  PUSH 0x6b PUSH 0xc0 PUSH 0x0a CALL emit3
+  PUSH 0x01 PUSH 0xc8 CALL emit2
+  PUSH 0x48 PUSH 0xff PUSH 0xc6 CALL emit3
+  PUSH 13 CALL jmp32
+  PUSH 14 CALL def_lbl
+  PUSH 0x45 PUSH 0x85 PUSH 0xc0 CALL emit3 PUSH 0x84 PUSH 0 CALL jcc32
+  PUSH 88 CALL call32
+  PUSH 0x85 PUSH 0xd2 CALL emit2 PUSH 0x84 PUSH 78 CALL jcc32
+  PUSH 0xf7 PUSH 0xd8 CALL emit2
+  PUSH 78 CALL def_lbl
+  PUSH 0xc3 CALL emit8
+
+  # L_COPY_PATH (4): validates pp>=0, 0<pn<1024, pp+pn<=16MB, no NUL; returns eax=0 ok / -1 err
+  PUSH 4 CALL def_lbl
+  PUSH 0x85 PUSH 0xc0 CALL emit2 PUSH 0x8c PUSH 17 CALL jcc32   # pp < 0
+  PUSH 0x85 PUSH 0xc9 CALL emit2 PUSH 0x8e PUSH 17 CALL jcc32   # pn <= 0
+  PUSH 0x81 PUSH 0xf9 CALL emit2 PUSH 1024 CALL emit32
+  PUSH 0x8d PUSH 17 CALL jcc32                                  # pn >= 1024
+  PUSH 0x89 PUSH 0xc2 CALL emit2                                # edx = pp
+  PUSH 0x48 PUSH 0x01 PUSH 0xca CALL emit3                      # rdx += rcx
+  PUSH 0x44 PUSH 0x8b PUSH 0x1c PUSH 0x25 CALL emit4 PUSH 0x00408030 CALL emit32
+  PUSH 0x4c PUSH 0x39 PUSH 0xda CALL emit3
+  PUSH 0x87 PUSH 17 CALL jcc32                                  # pp+pn > MEM_SIZE
+  PUSH 0xbf CALL emit8 PUSH 0x00409000 CALL emit32
+  PUSH 0x4c PUSH 0x89 PUSH 0xee CALL emit3                      # rsi = r13
+  PUSH 0x48 PUSH 0x01 PUSH 0xc6 CALL emit3                      # rsi += rax
+  PUSH 0x31 PUSH 0xd2 CALL emit2
+  PUSH 15 CALL def_lbl
+  PUSH 0x39 PUSH 0xca CALL emit2 PUSH 0x8d PUSH 16 CALL jcc32
+  PUSH 0x8a PUSH 0x04 PUSH 0x16 CALL emit3
+  PUSH 0x84 PUSH 0xc0 CALL emit2 PUSH 0x84 PUSH 17 CALL jcc32   # embedded NUL -> fail!
+  PUSH 0x88 PUSH 0x04 PUSH 0x17 CALL emit3
+  PUSH 0xff PUSH 0xc2 CALL emit2
+  PUSH 15 CALL jmp32
+  PUSH 16 CALL def_lbl
+  PUSH 0xc6 PUSH 0x04 PUSH 0x17 PUSH 0x00 CALL emit4
+  PUSH 0x31 PUSH 0xc0 CALL emit2                                # return 0 (ok)
+  PUSH 0xc3 CALL emit8
+  PUSH 17 CALL def_lbl
+  PUSH 0xb8 CALL emit8 PUSH -1 CALL emit32                      # return -1 (err)
+  PUSH 0xc3 CALL emit8
+  RET
+
+patch_all:
+  PUSH 96 PUSH 65536 LD32 ST32
+  PUSH 0
+pf_loop:
+  DUP PUSH 65532 LD32 LT JZ pf_done
+  DUP PUSH 8 MUL PUSH 66000 ADD
+  DUP LD32
+  SWAP PUSH 4 ADD LD32
+  PUSH 4 MUL PUSH 65540 ADD LD32
+  OVER PUSH 4 ADD SUB ST32
+  PUSH 1 ADD JMP pf_loop
+pf_done:
+  DROP RET
+
+main:
+  PUSH 65536 PUSH 0 ST32
+  PUSH 65532 PUSH 0 ST32
+  CALL emit_elf_headers
+  CALL emit_start_and_loader
+  CALL emit_vm_loop_and_ops
+  CALL emit_vm_sys3456
+  CALL emit_helpers
+  CALL patch_all
+
+  PUSH 0 PUSH 70000 PUSH 512 PUSH 5 SYS
+  DUP PUSH 0 LT JZ write_to_file
+  DROP
+  PUSH 0
+out_loop:
+  DUP PUSH 65536 LD32 LT JZ out_done
+  DUP LD8 PUSH 1 SYS DROP
+  PUSH 1 ADD JMP out_loop
+out_done:
+  DROP PUSH 0 HALT
+write_to_file:
+  PUSH 70000 SWAP PUSH 0 PUSH 65536 LD32 PUSH 4 SYS
+  PUSH 0 LT JZ wf_ok
+  PUSH 1 HALT
+wf_ok:
+  PUSH 0 HALT

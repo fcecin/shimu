@@ -528,7 +528,14 @@ static Val *call_builtin_ui(cstr name, Val **args, uz argc, Env *env) {
     CHK_AC(0, 0);
     i64 cols = 0, rows = 0;
     int is_tty = 0;
-#if !defined(_WIN32)
+#if defined(__shivm__)
+    {
+      int r = 0, c = 0;
+      if (shimu_sv_tty_size(&r, &c) == 0 && c > 0 && r > 0) {
+        cols = (i64)c; rows = (i64)r; is_tty = 1;
+      }
+    }
+#elif !defined(_WIN32)
     struct winsize ws;
     int fds[3] = {1, 2, 0};
     for (int i = 0; i < 3; i++) {

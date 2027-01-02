@@ -783,12 +783,18 @@ static Val *call_builtin_codecs(cstr name, Val **args, uz argc, Env *env) {
       REQ1(T_STR);
       p = (const u8 *)A0S; n = A0SL;
     }
-    u32 crc = 0xffffffffu;
-    FOR(i, n) {
-      crc ^= p[i];
-      for (int b = 0; b < 8; b++)
-        crc = (crc & 1u) ? ((crc >> 1) ^ 0xedb88320u) : (crc >> 1);
+    static u32 crc_tbl[256];
+    static int crc_init = 0;
+    if (!crc_init) {
+      for (u32 ci = 0; ci < 256u; ci++) {
+        u32 c = ci;
+        for (int b = 0; b < 8; b++) c = (c & 1u) ? ((c >> 1) ^ 0xedb88320u) : (c >> 1);
+        crc_tbl[ci] = c;
+      }
+      crc_init = 1;
     }
+    u32 crc = 0xffffffffu;
+    FOR(i, n) crc = (crc >> 8) ^ crc_tbl[(crc ^ p[i]) & 0xffu];
     free(owned);
     crc ^= 0xffffffffu;
     char hex[9];

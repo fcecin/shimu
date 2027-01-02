@@ -1,0 +1,277 @@
+# seed/peephole.sva — Self-hosted .sva Peephole Optimizer written in shivm/0!
+# Usage: shivm peephole.svm <in.sva> <out.sva>
+# Safely folds zero-effect local patterns emitted by PEG compilers:
+#   1. `CALL rt_save` immediately followed by `CALL rt_drop` -> eliminated!
+#   2. `PUSH <n>` immediately followed by `DROP` -> eliminated!
+#   3. `JMP <L>` immediately followed by `<L>:` -> `JMP <L>` eliminated!
+#
+# Memory map:
+#   MEM[0]=in_len  MEM[4]=out_len  MEM[8]=n_lines
+#   MEM[1024..2047]=arg paths
+#   MEM[65536..1114111]  = IN_BUF (1 MiB)
+#   MEM[1572864..2621439]= LINE_TAB (max 131072 lines x 8B: [off:4][len:4])
+#   MEM[3145728..4194303]= OUT_BUF (1 MiB)
+
+  JMP main
+
+fail:
+  PUSH 80 PUSH 2 SYS DROP PUSH 69 PUSH 2 SYS DROP PUSH 69 PUSH 2 SYS DROP PUSH 80 PUSH 2 SYS DROP PUSH 10 PUSH 2 SYS DROP
+  PUSH 2 HALT
+
+# Helper: trimmed span of line `idx` -> MEM[16]=start, MEM[20]=len (offsets into IN_BUF)
+trim_line:
+  PUSH 8 MUL PUSH 1572864 ADD
+  DUP LD32 SWAP PUSH 4 ADD LD32   # off len
+  OVER ADD                        # s e
+tl_l:
+  OVER OVER LT JZ tl_r
+  OVER PUSH 65536 ADD LD8 PUSH 33 LT JZ tl_r
+  SWAP PUSH 1 ADD SWAP JMP tl_l
+tl_r:
+  OVER OVER LT JZ tl_d
+  DUP PUSH 1 SUB PUSH 65536 ADD LD8 PUSH 33 LT JZ tl_d
+  PUSH 1 SUB JMP tl_r
+tl_d:
+  OVER PUSH 16 SWAP ST32
+  SWAP SUB PUSH 20 SWAP ST32
+  RET
+
+# Check if trimmed line (MEM[16], MEM[20]) equals exact string of N bytes?
+# Helper: cmp_lit for "CALL rt_save" (12), "CALL rt_drop" (12), "DROP" (4), prefix "PUSH " (5), prefix "JMP " (4)
+tb: PUSH 16 LD32 ADD PUSH 65536 ADD LD8 RET
+
+is_call_rt_save:
+  PUSH 20 LD32 PUSH 12 EQ JZ ret0
+  PUSH 0 CALL tb PUSH 67 EQ JZ ret0  # C
+  PUSH 1 CALL tb PUSH 65 EQ JZ ret0  # A
+  PUSH 2 CALL tb PUSH 76 EQ JZ ret0  # L
+  PUSH 3 CALL tb PUSH 76 EQ JZ ret0  # L
+  PUSH 4 CALL tb PUSH 32 EQ JZ ret0
+  PUSH 5 CALL tb PUSH 114 EQ JZ ret0 # r
+  PUSH 6 CALL tb PUSH 116 EQ JZ ret0 # t
+  PUSH 7 CALL tb PUSH 95 EQ JZ ret0  # _
+  PUSH 8 CALL tb PUSH 115 EQ JZ ret0 # s
+  PUSH 9 CALL tb PUSH 97 EQ JZ ret0  # a
+  PUSH 10 CALL tb PUSH 118 EQ JZ ret0 # v
+  PUSH 11 CALL tb PUSH 101 EQ RET    # e
+
+is_call_rt_drop:
+  PUSH 20 LD32 PUSH 12 EQ JZ ret0
+  PUSH 0 CALL tb PUSH 67 EQ JZ ret0
+  PUSH 1 CALL tb PUSH 65 EQ JZ ret0
+  PUSH 2 CALL tb PUSH 76 EQ JZ ret0
+  PUSH 3 CALL tb PUSH 76 EQ JZ ret0
+  PUSH 4 CALL tb PUSH 32 EQ JZ ret0
+  PUSH 5 CALL tb PUSH 114 EQ JZ ret0
+  PUSH 6 CALL tb PUSH 116 EQ JZ ret0
+  PUSH 7 CALL tb PUSH 95 EQ JZ ret0
+  PUSH 8 CALL tb PUSH 100 EQ JZ ret0 # d
+  PUSH 9 CALL tb PUSH 114 EQ JZ ret0 # r
+  PUSH 10 CALL tb PUSH 111 EQ JZ ret0 # o
+  PUSH 11 CALL tb PUSH 112 EQ RET    # p
+
+is_push_1:
+  PUSH 20 LD32 PUSH 6 EQ JZ ret0
+  PUSH 0 CALL tb PUSH 80 EQ JZ ret0
+  PUSH 1 CALL tb PUSH 85 EQ JZ ret0
+  PUSH 2 CALL tb PUSH 83 EQ JZ ret0
+  PUSH 3 CALL tb PUSH 72 EQ JZ ret0
+  PUSH 4 CALL tb PUSH 32 EQ JZ ret0
+  PUSH 5 CALL tb PUSH 49 EQ RET
+
+is_dup_jz:
+  PUSH 20 LD32 PUSH 8 LT JZ idj_1 PUSH 0 RET
+idj_1:
+  PUSH 0 CALL tb PUSH 68 EQ JZ ret0
+  PUSH 1 CALL tb PUSH 85 EQ JZ ret0
+  PUSH 2 CALL tb PUSH 80 EQ JZ ret0
+  PUSH 3 CALL tb PUSH 32 EQ JZ ret0
+  PUSH 4 CALL tb PUSH 74 EQ JZ ret0
+  PUSH 5 CALL tb PUSH 90 EQ JZ ret0
+  PUSH 6 CALL tb PUSH 32 EQ JZ ret0
+  PUSH 7
+idj_l:
+  DUP PUSH 20 LD32 LT JZ idj_ok
+  DUP CALL tb
+  DUP PUSH 33 LT JZ idj_c1 DROP DROP PUSH 0 RET
+idj_c1:
+  DUP PUSH 35 EQ JZ idj_c2 DROP DROP PUSH 0 RET
+idj_c2:
+  PUSH 58 EQ JZ idj_n DROP PUSH 0 RET
+idj_n:
+  PUSH 1 ADD JMP idj_l
+idj_ok:
+  DROP PUSH 1 RET
+
+is_drop_only:
+  PUSH 20 LD32 PUSH 4 EQ JZ ret0
+  PUSH 0 CALL tb PUSH 68 EQ JZ ret0
+  PUSH 1 CALL tb PUSH 82 EQ JZ ret0
+  PUSH 2 CALL tb PUSH 79 EQ JZ ret0
+  PUSH 3 CALL tb PUSH 80 EQ RET
+
+# Check single-instruction "PUSH <single-tok>" (no whitespace, '#', or ':')
+is_push_single:
+  PUSH 20 LD32 PUSH 6 LT JZ ips_1 PUSH 0 RET
+ips_1:
+  PUSH 0 CALL tb PUSH 80 EQ JZ ret0
+  PUSH 1 CALL tb PUSH 85 EQ JZ ret0
+  PUSH 2 CALL tb PUSH 83 EQ JZ ret0
+  PUSH 3 CALL tb PUSH 72 EQ JZ ret0
+  PUSH 4 CALL tb PUSH 32 EQ JZ ret0
+  PUSH 5
+ips_l:
+  DUP PUSH 20 LD32 LT JZ ips_ok
+  DUP CALL tb
+  DUP PUSH 33 LT JZ ips_c1 DROP DROP PUSH 0 RET
+ips_c1:
+  DUP PUSH 35 EQ JZ ips_c2 DROP DROP PUSH 0 RET
+ips_c2:
+  PUSH 58 EQ JZ ips_n DROP PUSH 0 RET
+ips_n:
+  PUSH 1 ADD JMP ips_l
+ips_ok:
+  DROP PUSH 1 RET
+
+# Check single-instruction "JMP <lbl>" (no whitespace, '#', or ':')
+is_jmp_single:
+  PUSH 20 LD32 PUSH 5 LT JZ ijs_1 PUSH 0 RET
+ijs_1:
+  PUSH 0 CALL tb PUSH 74 EQ JZ ret0
+  PUSH 1 CALL tb PUSH 77 EQ JZ ret0
+  PUSH 2 CALL tb PUSH 80 EQ JZ ret0
+  PUSH 3 CALL tb PUSH 32 EQ JZ ret0
+  PUSH 4
+ijs_l:
+  DUP PUSH 20 LD32 LT JZ ijs_ok
+  DUP CALL tb
+  DUP PUSH 33 LT JZ ijs_c1 DROP DROP PUSH 0 RET
+ijs_c1:
+  DUP PUSH 35 EQ JZ ijs_c2 DROP DROP PUSH 0 RET
+ijs_c2:
+  PUSH 58 EQ JZ ijs_n DROP PUSH 0 RET
+ijs_n:
+  PUSH 1 ADD JMP ijs_l
+ijs_ok:
+  DROP PUSH 1 RET
+
+ret0: PUSH 0 RET
+
+emit_line:
+  # ( idx -- ) copies raw IN_BUF[off..off+len] + '\n' to OUT_BUF
+  PUSH 8 MUL PUSH 1572864 ADD
+  DUP LD32 SWAP PUSH 4 ADD LD32   # off len
+  PUSH 0                          # off len j
+el_l:
+  OVER OVER SWAP LT JZ el_d
+  TOR OVER PUSH 65536 ADD FROMR DUP TOR ADD LD8
+  PUSH 4 LD32 DUP PUSH 1048576 LT JZ fail
+  DUP PUSH 1 ADD PUSH 4 SWAP ST32 PUSH 3145728 ADD SWAP ST8
+  FROMR PUSH 1 ADD JMP el_l
+el_d:
+  DROP DROP DROP
+  PUSH 4 LD32 DUP PUSH 1048576 LT JZ fail
+  DUP PUSH 1 ADD PUSH 4 SWAP ST32 PUSH 3145728 ADD PUSH 10 ST8
+  RET
+
+main:
+  PUSH 0 PUSH 1024 PUSH 500 PUSH 5 SYS
+  DUP PUSH 0 LT JZ m_rd DROP JMP fail
+m_rd:
+  PUSH 1024 SWAP PUSH 65536 PUSH 1048577 PUSH 3 SYS
+  DUP PUSH 0 LT JZ m_sz DROP JMP fail
+m_sz:
+  DUP PUSH 1048577 LT JZ fail
+m_sp:
+  PUSH 0 SWAP ST32
+  PUSH 4 PUSH 0 ST32
+  PUSH 8 PUSH 0 ST32
+
+  # Split IN_BUF into lines in LINE_TAB (max 131072 lines)
+  PUSH 0                          # pos
+sp_l:
+  DUP PUSH 0 LD32 LT JZ sp_d
+  DUP                             # start cur
+sp_c:
+  DUP PUSH 0 LD32 LT JZ sp_end
+  DUP PUSH 65536 ADD LD8 PUSH 10 EQ JZ sp_n
+  JMP sp_end
+sp_n:
+  PUSH 1 ADD JMP sp_c
+sp_end:
+  # stack: start end -> save end in MEM[32], start in MEM[36]
+  PUSH 32 SWAP ST32
+  PUSH 36 SWAP ST32
+  PUSH 8 LD32 DUP PUSH 131072 LT JZ fail
+  DUP PUSH 1 ADD PUSH 8 SWAP ST32
+  PUSH 8 MUL PUSH 1572864 ADD
+  DUP PUSH 36 LD32 ST32
+  PUSH 4 ADD PUSH 32 LD32 PUSH 36 LD32 SUB ST32
+  PUSH 32 LD32
+  DUP PUSH 0 LD32 LT JZ sp_l
+  PUSH 1 ADD JMP sp_l
+sp_d:
+  DROP
+
+  # Peephole scan over lines 0..n_lines-1
+  PUSH 0                          # i
+ph_l:
+  DUP PUSH 8 LD32 LT JZ ph_d
+  DUP PUSH 1 ADD PUSH 8 LD32 LT JZ ph_emit1
+  # Check 3-line fold: PUSH 1 / DUP JZ <L> / DROP -> dead (always taken fallthrough)!
+  DUP PUSH 2 ADD PUSH 8 LD32 LT JZ ph_pair
+  DUP CALL trim_line CALL is_push_1 JZ ph_pair
+  DUP PUSH 1 ADD CALL trim_line CALL is_dup_jz JZ ph_pair
+  DUP PUSH 2 ADD CALL trim_line CALL is_drop_only JZ ph_pair
+  PUSH 3 ADD JMP ph_l
+
+ph_pair:
+  # Check pair (i, i+1)
+  DUP CALL trim_line
+  CALL is_call_rt_save JZ ph_chk_push
+  DUP PUSH 1 ADD CALL trim_line
+  CALL is_call_rt_drop JZ ph_emit1
+  PUSH 2 ADD JMP ph_l             # Folded CALL rt_save + CALL rt_drop!
+
+ph_chk_push:
+  DUP CALL trim_line
+  CALL is_push_single JZ ph_chk_jmp
+  DUP PUSH 1 ADD CALL trim_line
+  CALL is_drop_only JZ ph_emit1
+  PUSH 2 ADD JMP ph_l             # Folded PUSH <x> + DROP!
+
+ph_chk_jmp:
+  DUP CALL trim_line
+  CALL is_jmp_single JZ ph_emit1
+  # Save target label span (MEM[16]+4, MEM[20]-4) into MEM[24], MEM[28]
+  PUSH 16 LD32 PUSH 4 ADD PUSH 24 SWAP ST32
+  PUSH 20 LD32 PUSH 4 SUB PUSH 28 SWAP ST32
+  DUP PUSH 1 ADD CALL trim_line
+  # Next line must be "<target>:" (len == MEM[28]+1 and ends with ':')
+  PUSH 20 LD32 PUSH 28 LD32 PUSH 1 ADD EQ JZ ph_emit1
+  PUSH 28 LD32 CALL tb PUSH 58 EQ JZ ph_emit1
+  PUSH 0
+ph_jc:
+  DUP PUSH 28 LD32 LT JZ ph_jm
+  DUP CALL tb
+  OVER PUSH 24 LD32 ADD PUSH 65536 ADD LD8
+  EQ JZ ph_jnm
+  PUSH 1 ADD JMP ph_jc
+ph_jnm:
+  DROP JMP ph_emit1
+ph_jm:
+  DROP PUSH 1 ADD JMP ph_l        # Folded redundant JMP Lx before Lx:!
+
+ph_emit1:
+  DUP CALL emit_line
+  PUSH 1 ADD JMP ph_l
+ph_d:
+  DROP
+
+  PUSH 1 PUSH 1536 PUSH 500 PUSH 5 SYS
+  DUP PUSH 0 LT JZ m_wf DROP JMP fail
+m_wf:
+  PUSH 1536 SWAP PUSH 3145728 PUSH 4 LD32 PUSH 4 SYS
+  PUSH 0 LT JZ m_ok JMP fail
+m_ok:
+  PUSH 0 HALT

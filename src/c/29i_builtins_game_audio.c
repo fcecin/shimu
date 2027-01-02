@@ -1590,6 +1590,34 @@ static Val *call_builtin_game_audio(cstr name, Val **args, uz argc, Env *env) {
     if (argc == 2) { EXP_T(1, T_MAP); opts = args[1]; }
     AudioSynthSpec base;
     if (!audio_parse_spec_c("audio/seq", opts, &base, 1)) return V_NIL;
+    /* Pass 1: validate all tokens & total sample cap before allocating/synthesizing samples */
+    {
+      cstr vp = A0S;
+      i64 vtot = 0;
+      while (*vp) {
+        while (*vp == ' ' || *vp == '\t' || *vp == '\r' || *vp == '\n') vp++;
+        if (!*vp) break;
+        cstr tok = vp;
+        while (*vp && *vp != ' ' && *vp != '\t' && *vp != '\r' && *vp != '\n') vp++;
+        uz tlen = (uz)(vp - tok);
+        cstr col = (cstr)memchr(tok, ':', tlen);
+        uz nlen = col ? (uz)(col - tok) : tlen;
+        i64 dur = base.duration_ms;
+        if (col) {
+          uz dlen = tlen - nlen - 1;
+          if (dlen == 0 || !parse_int_exact(col + 1, dlen, &dur) || dur < 1 || dur > 60000)
+            RERR("audio/seq: invalid step duration in '%.*s'", (int)tlen, tok);
+        }
+        i64 ns = (base.sample_rate * dur) / 1000LL;
+        if (vtot + ns > AUDIO_MAX_SAMPLES) RERR("audio/seq: output exceeds 2646000 sample limit");
+        vtot += ns;
+        if (!(nlen == 1 && (tok[0] == 'R' || tok[0] == 'r' || tok[0] == '-'))) {
+          Val *nv = mk_str_n(tok, nlen);
+          i64 tmp_f = 0;
+          if (!audio_parse_note_c("audio/seq", nv, &tmp_f)) return V_NIL;
+        }
+      }
+    }
     Val *out = mkl();
     cstr p = A0S;
     i64 total = 0;

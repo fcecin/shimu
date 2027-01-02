@@ -25,6 +25,8 @@ static cstr CAP_GUI        = "headless";
 
 #if defined(__wasm__)
 static cstr CAP_OS = "wasm";
+#elif defined(__shivm__)
+static cstr CAP_OS = "shivm";
 #elif defined(_WIN32) || defined(__CYGWIN__)
 static cstr CAP_OS = "windows";
 #elif defined(__APPLE__)
@@ -39,6 +41,8 @@ static cstr CAP_OS = "unknown";
 
 #if defined(__wasm__)
 static cstr CAP_ARCH = "wasm32";
+#elif defined(__shivm__)
+static cstr CAP_ARCH = "shivm0";
 #elif defined(__x86_64__) || defined(_M_X64)
 static cstr CAP_ARCH = "x86_64";
 #elif defined(__aarch64__) || defined(_M_ARM64)
@@ -751,6 +755,8 @@ static void scan_cc_capability(void) {
 static void scan_capabilities(void) {
 #if defined(__wasm__)
   CAP_EXEC       = NULL;
+  CAP_NET        = NULL;
+  CAP_NET_LISTEN = NULL;
   CAP_CC         = NULL;
   CAP_MATH       = NULL;
   CAP_JSON_Q     = NULL;
@@ -761,13 +767,35 @@ static void scan_capabilities(void) {
   CAP_GIT        = NULL;
   CAP_FS_RICH    = "builtin-c";
   CAP_DESKTOP    = NULL;
-  CAP_NET        = NULL;
-  CAP_NET_LISTEN = NULL;
   CAP_AUDIO      = "headless";
   CAP_GUI        = "browser";
   return;
 #else
+#if defined(__shivm__)
+  shimu_sv_probe_host();
+  CAP_OS         = g_sv_host_os;
+  CAP_ARCH       = g_sv_host_arch;
+  CAP_EXEC       = (g_sv_host_caps & 1) ? "host" : NULL;
+  CAP_NET        = (g_sv_host_caps & 2) ? "host" : NULL;
+  CAP_NET_LISTEN = NULL; /* socket/bind/listen/accept lives in Tier-0 shimu-native */
+  if (!(g_sv_host_caps & 1)) {
+    CAP_CC       = NULL;
+    CAP_MATH     = NULL;
+    CAP_JSON_Q   = NULL;
+    CAP_REGEX    = "builtin";
+    CAP_HASH     = "builtin";
+    CAP_HTTP     = NULL;
+    CAP_B64      = "builtin";
+    CAP_GIT      = NULL;
+    CAP_FS_RICH  = "builtin-c";
+    CAP_DESKTOP  = NULL;
+    CAP_AUDIO    = "headless";
+    CAP_GUI      = STREQ(CAP_OS, "web") ? "browser" : "headless";
+    return;
+  }
+#else
   if (cmd_exists("/bin/sh") || cmd_exists("sh")) CAP_EXEC = "sh";
+#endif
   static cstr maths[] = { "gawk", "mawk", "python3", "awk", "bc", NULL };
   static cstr jsons[] = { "jq", "python3", NULL };
   static cstr https[] = { "curl", "wget", "python3", NULL };
@@ -1375,7 +1403,7 @@ static Val *build_spec_map(void) {
   Val *sm = mkm();
   mputs(sm, "name", "shimu");
   mputs(sm, "version", SHIMU_VERSION);
-  mputs(sm, "runtime", "c");
+  mputs(sm, "runtime", SHIMU_RUNTIME_NAME);
   mputs(sm, "shell", "native-c");
   mputs(sm, "os", CAP_OS);
   mput(sm, "syntax", mks("S-expressions: (fn arg ...); ';' line comments and leading '#!' shebang skipped; builtins are first-class values; literals: nil true false int (-?[0-9]+ or -?0x[0-9a-fA-F]+) \"str\" (strict escapes \\n \\t \\r \\\" \\\\ \\xHH \\uXXXX) 'quoted `quasiquoted ,unquoted ,@spliced; maps use (map k v ...) (no {...} literal); only false and nil are falsy; collections are immutable; str/len and str/slice operate on bytes while str/chars iterates UTF-8 codepoints; = < <= > >= accept 2+ args (< <= > >= work on int or str); and/or return operand values; try/catch binds error message str; json/parse decodes integers as int and non-integer numbers as str; --md runs fenced shimu blocks sequentially in one shared env; --json emits {ok,runtime,value|error,[stdout],[line],[file],[trace]} (--check --json yields value:{ok,forms}); builtin crypto-hash/base64 stay on under --allow unless listed in --deny; --fs-root <dir> jails host paths (rel paths use cwd; pair with --deny exec); --trace-effects <file|-> appends permitted host calls as {\"fn\",\"cap\",\"target\"} JSONL."));
@@ -1642,7 +1670,7 @@ static Val *build_spec_scoped_c(cstr smode, cstr sarg) {
   Val *out = mkm();
   mputs(out, "name", "shimu");
   mputs(out, "version", SHIMU_VERSION);
-  mputs(out, "runtime", "c");
+  mputs(out, "runtime", SHIMU_RUNTIME_NAME);
   { Val *osv = mget(full, "os", &f); if (f) mput(out, "os", osv); }
   if (STREQ(smode, "brief")) {
     Val *sbx = mget(full, "sandbox", &f); if (f) mput(out, "sandbox", sbx);
@@ -1728,6 +1756,17 @@ static Val *build_spec_scoped_c(cstr smode, cstr sarg) {
 /* ---- Process Execution Helpers (deadlock-free, injection-free) ----------- */
 static char *run_argv_env(char *const argv[], const char *const env_pairs[],
               cstr in_data, uz in_len, int *exit_code, uz *out_len) {
+#if defined(__shivm__)
+  char *out = NULL; size_t olen = 0; int rc = -1, to = 0;
+  if (shimu_sv_proc_exec(argv, env_pairs, NULL, in_data, in_len, 0, 1, 0, &out, &olen, NULL, NULL, &rc, &to) == 0) {
+    if (exit_code) *exit_code = rc;
+    if (out_len) *out_len = olen;
+    return out ? out : xstrdup("");
+  }
+  if (exit_code) *exit_code = -1;
+  if (out_len) *out_len = 0;
+  return xstrdup("proc exec unavailable");
+#endif
   int pfd[2];
   if (pipe(pfd) != 0) {
     if (exit_code) *exit_code = -1;
@@ -1903,6 +1942,53 @@ static Val *run_proc_c(Val *argv_list, Val *opts_map) {
       }
     }
   }
+
+#if defined(__shivm__)
+  {
+    const char **ep = NULL;
+    if (env_map && ML(env_map) > 0) {
+      ep = (const char **)calloc(ML(env_map) * 2 + 2, sizeof(char *));
+      uz k = 0;
+      FOR(i, ML(env_map)) {
+        if (MV(env_map, i)->type == T_NIL) {
+          char *uk = (char *)malloc(strlen(MK(env_map, i)) + 2);
+          uk[0] = '!'; strcpy(uk + 1, MK(env_map, i));
+          ep[k++] = uk; ep[k++] = "";
+        } else {
+          ep[k++] = MK(env_map, i); ep[k++] = MV(env_map, i)->u.str.s;
+        }
+      }
+    }
+    char *ob = NULL, *eb = NULL; size_t ol = 0, el = 0; int rc = -1, to = 0;
+    int ok = shimu_sv_proc_exec(argv, ep, cwd, has_stdin ? (in_data ? in_data : "") : NULL,
+                                in_len, timeout_ms, 0, inherit_tty, &ob, &ol, &eb, &el, &rc, &to);
+    if (ep) {
+      for (uz i = 0; ep[i]; i += 2) if (ep[i][0] == '!') free((void *)ep[i]);
+      free(ep);
+    }
+    free(in_bytes_owned);
+    free(argv);
+    if (ok != 0) RERR("proc/run: host process execution unavailable");
+    if (to) { free(ob); free(eb); RERR("proc/run: timed out after %lldms", timeout_ms); }
+    /* Strip NUL bytes to preserve shimu's NUL-free T_STR invariant (BUG-086) */
+    if (ob && ol > 0) {
+      size_t w = 0;
+      for (size_t i = 0; i < ol; i++) if (ob[i] != '\0') ob[w++] = ob[i];
+      ol = w;
+    }
+    if (eb && el > 0) {
+      size_t w = 0;
+      for (size_t i = 0; i < el; i++) if (eb[i] != '\0') eb[w++] = eb[i];
+      el = w;
+    }
+    Val *m = mkm();
+    mputi(m, "code", rc);
+    mput(m, "out", mk_str_n(ob ? ob : "", ol));
+    mput(m, "err", mk_str_n(eb ? eb : "", el));
+    free(ob); free(eb);
+    return m;
+  }
+#endif
 
   int out_p[2] = { -1, -1 }, err_p[2] = { -1, -1 };
   if (!inherit_tty) {
@@ -3012,7 +3098,46 @@ static Val *do_self_compile(cstr out_path) {
   if (!require_cap("c-compiler")) return V_NIL;
   if (!require_cap("fs-write")) return V_NIL;
   if (!require_fs_root_c(out_path, 1)) return V_NIL;
-#ifndef SHIMU_HAS_EMBEDDED_SRC
+#if defined(__shivm__) && !defined(SHIMU_HAS_EMBEDDED_SRC)
+  {
+    cstr self_sh = getenv("_SHIMU_SELF");
+    if (!self_sh || !*self_sh)
+      RERR("self/compile: embedded C source not present (set _SHIMU_SELF to shimu.cmd)");
+    char final_out[PATH_MAX + 8];
+    uz olen = strlen(out_path);
+    if (STREQ(CAP_OS, "windows") &&
+      !(olen >= 4 && (STREQ(out_path + olen - 4, ".exe") || STREQ(out_path + olen - 4, ".EXE")))) {
+      snprintf(final_out, sizeof(final_out), "%s.exe", out_path);
+    } else {
+      snprintf(final_out, sizeof(final_out), "%s", out_path);
+    }
+    char *cargv[] = { "/bin/sh", (char *)self_sh, "--compile", final_out, NULL };
+    int crc = 0;
+    char *clog = run_argv(cargv, NULL, 0, &crc, NULL);
+    if (crc != 0) {
+      Val *e = rerr("self/compile failed (%s): %s", CAP_CC, clog ? clog : "");
+      free(clog);
+      return e;
+    }
+    free(clog);
+    char run_out[PATH_MAX + 12];
+    if (strchr(final_out, '/')) snprintf(run_out, sizeof(run_out), "%s", final_out);
+    else snprintf(run_out, sizeof(run_out), "./%s", final_out);
+    char *vargv[] = { run_out, "-p", "(sys/runtime)", NULL };
+    int vrc = 0;
+    char *vout = run_argv(vargv, NULL, 0, &vrc, NULL);
+    strip_trailing_nl(vout);
+    int verified = (vrc == 0 && strcmp(vout, "\"c\"") == 0);
+    free(vout);
+    Val *m = mkm();
+    mput(m, "ok", V_TRUE);
+    mputs(m, "path", final_out);
+    mputs(m, "compiler", CAP_CC);
+    mputs(m, "runtime", "c");
+    mput(m, "verified", mk_bool(verified));
+    return m;
+  }
+#elif !defined(SHIMU_HAS_EMBEDDED_SRC)
   (void)out_path;
   RERR("self/compile: embedded C source not present in this build");
 #else

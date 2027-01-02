@@ -1,0 +1,283 @@
+# test_isa.sva — Comprehensive shivm/0 ISA & edge-case parity test
+# Tests: stack ops, 32-bit wrapping arithmetic, INT32_MIN/-1, shifts,
+# LD8/ST8/LD32/ST32, recursion (fib), TOR/FROMR, ICALL, ARG, READ_FILE, WRITE_FILE, PUTC
+
+  # Helper: print signed decimal integer in TOS followed by newline
+  JMP main
+
+print_num:
+  DUP
+  PUSH 0
+  LT
+  JZ pn_pos
+  # Negative: print '-' and negate (special-case INT32_MIN)
+  PUSH 45
+  PUSH 1
+  SYS
+  DROP
+  DUP
+  PUSH -2147483648
+  EQ
+  JZ pn_neg_norm
+  # Print 2147483648 directly
+  DROP
+  PUSH 50 PUSH 1 SYS DROP
+  PUSH 49 PUSH 1 SYS DROP
+  PUSH 52 PUSH 1 SYS DROP
+  PUSH 55 PUSH 1 SYS DROP
+  PUSH 52 PUSH 1 SYS DROP
+  PUSH 56 PUSH 1 SYS DROP
+  PUSH 51 PUSH 1 SYS DROP
+  PUSH 54 PUSH 1 SYS DROP
+  PUSH 52 PUSH 1 SYS DROP
+  PUSH 56 PUSH 1 SYS DROP
+  JMP pn_nl
+pn_neg_norm:
+  PUSH 0
+  SWAP
+  SUB
+pn_pos:
+  # Convert non-negative n to digits in MEM[1000..]
+  PUSH 0          # count
+  SWAP            # count n
+pn_loop:
+  DUP
+  PUSH 10
+  MOD
+  PUSH 48
+  ADD             # count n ch
+  TOR             # count n  R: ch
+  PUSH 10
+  DIV             # count n/10
+  SWAP            # n/10 count
+  DUP
+  PUSH 1000
+  ADD             # n/10 count addr
+  FROMR           # n/10 count addr ch
+  ST8             # n/10 count
+  PUSH 1
+  ADD             # n/10 count+1
+  SWAP            # count+1 n/10
+  DUP
+  JZ pn_emit
+  JMP pn_loop
+pn_emit:
+  DROP            # count
+pn_emit_loop:
+  DUP
+  JZ pn_done
+  PUSH 1
+  SUB
+  DUP
+  PUSH 1000
+  ADD
+  LD8
+  PUSH 1
+  SYS
+  DROP
+  JMP pn_emit_loop
+pn_done:
+  DROP
+pn_nl:
+  PUSH 10
+  PUSH 1
+  SYS
+  DROP
+  RET
+
+# Recursive fib(n)
+fib:
+  DUP
+  PUSH 2
+  LT
+  JZ fib_rec
+  RET
+fib_rec:
+  DUP
+  PUSH 1
+  SUB
+  CALL fib        # n fib(n-1)
+  SWAP
+  PUSH 2
+  SUB
+  CALL fib        # fib(n-1) fib(n-2)
+  ADD
+  RET
+
+# Indirect call target: add 7
+add7:
+  PUSH 7
+  ADD
+  RET
+
+main:
+  # 1. Wrapping 32-bit ADD: 2147483647 + 1 == -2147483648
+  PUSH 2147483647
+  PUSH 1
+  ADD
+  CALL print_num
+
+  # 2. Wrapping 32-bit SUB: -2147483648 - 1 == 2147483647
+  PUSH -2147483648
+  PUSH 1
+  SUB
+  CALL print_num
+
+  # 3. Wrapping 32-bit MUL: 100000 * 100000 == 1410065408
+  PUSH 100000
+  PUSH 100000
+  MUL
+  CALL print_num
+
+  # 4. INT32_MIN / -1 == -2147483648 and % == 0
+  PUSH -2147483648
+  PUSH -1
+  DIV
+  CALL print_num
+  PUSH -2147483648
+  PUSH -1
+  MOD
+  CALL print_num
+
+  # 5. Signed truncating div/mod: -7 / 2 == -3, -7 % 2 == -1
+  PUSH -7
+  PUSH 2
+  DIV
+  CALL print_num
+  PUSH -7
+  PUSH 2
+  MOD
+  CALL print_num
+
+  # 6. Logical SHR on -1: (-1 >>> 1) == 2147483647, SHL: (1 << 31) == -2147483648
+  PUSH -1
+  PUSH 1
+  SHR
+  CALL print_num
+  PUSH 1
+  PUSH 31
+  SHL
+  CALL print_num
+
+  # 7. BAND / BOR / BXOR
+  PUSH 0x12345678
+  PUSH 0x0f0f0f0f
+  BAND
+  PUSH 0x00ff0000
+  BOR
+  PUSH 0x11111111
+  BXOR
+  CALL print_num
+
+  # 8. LD32 / ST32 + LD8 little-endian check
+  PUSH 2000
+  PUSH -305419896  # 0xedcba988
+  ST32
+  PUSH 2000
+  LD32
+  CALL print_num
+  PUSH 2000
+  LD8
+  CALL print_num
+  PUSH 2003
+  LD8
+  CALL print_num
+
+  # 9. Recursive fib(12) == 144
+  PUSH 12
+  CALL fib
+  CALL print_num
+
+  # 10. ICALL add7 on 35 == 42
+  PUSH 35
+  PUSH add7
+  ICALL
+  CALL print_num
+
+  # 11. OVER / SWAP / DUP / TOR / FROMR
+  PUSH 10
+  PUSH 20
+  OVER            # 10 20 10
+  TOR             # 10 20  R:10
+  SWAP            # 20 10
+  SUB             # 10
+  FROMR           # 10 10
+  ADD             # 20
+  CALL print_num
+
+  # 12. ARG 0 -> echo length and content
+  PUSH 0
+  PUSH 3000
+  PUSH 64
+  PUSH 5
+  SYS             # len
+  DUP
+  CALL print_num
+  # Print arg bytes
+  PUSH 0          # len i
+arg_loop:
+  OVER
+  OVER
+  EQ
+  JZ arg_body
+  DROP
+  DROP
+  PUSH 10
+  PUSH 1
+  SYS
+  DROP
+  JMP arg_done
+arg_body:
+  DUP
+  PUSH 3000
+  ADD
+  LD8
+  PUSH 1
+  SYS
+  DROP
+  PUSH 1
+  ADD
+  JMP arg_loop
+arg_done:
+
+  # 13. WRITE_FILE + READ_FILE round-trip (path from ARG 1)
+  PUSH 1
+  PUSH 3200
+  PUSH 128
+  PUSH 5
+  SYS             # path_len
+  DUP
+  PUSH 0
+  LT
+  JZ io_ok
+  DROP
+  JMP done
+io_ok:
+  # Write 4 bytes {0x7f, 'E', 'L', 'F'} from MEM[3400]
+  PUSH 3400 PUSH 127 ST8
+  PUSH 3401 PUSH 69  ST8
+  PUSH 3402 PUSH 76  ST8
+  PUSH 3403 PUSH 70  ST8
+  DUP             # path_len path_len
+  PUSH 3200       # path_len path_len path_p
+  SWAP            # path_len path_p path_len
+  PUSH 3400
+  PUSH 4
+  PUSH 4          # WRITE_FILE
+  SYS
+  CALL print_num  # should print 4
+  # Now READ_FILE back into MEM[3500]
+  PUSH 3200
+  SWAP            # path_p path_len
+  PUSH 3500
+  PUSH 64
+  PUSH 3          # READ_FILE
+  SYS
+  CALL print_num  # should print 4
+  PUSH 3500
+  LD32
+  CALL print_num  # 0x464c457f == 1179403647
+
+done:
+  PUSH 0
+  HALT

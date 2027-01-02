@@ -10,10 +10,10 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
   Run `./shimu --spec --brief` (namespace index), `./shimu --spec <ns>` (e.g. `./shimu --spec gfx`), or `./shimu --spec --search <query>`. Live in code: `(sys/spec)` / `(sys/api)`.
 - **Syntax-check or run a script fast:**
   `./shimu --check app.shimu`, `./shimu app.shimu`, `./shimu -p '(+ 1 2)'`, or `./shimu --json -e '...'`.
-- **Understand the 3 runtimes & why `./shimu` might say "stale native binary":**
-  `shimu.cmd` embeds a POSIX `sh` interpreter, C99 source, Windows `.ps1`/C#, and Browser JS (`src/web/01_engine.js`). Running `./shimu --install --yes` compiles `shimu-native` + `.id` once into `~/.local/bin/`. If `./build.sh` updates `shimu.cmd`, the build-id changes and `shimu` refuses silent slow `sh` fallback — choose `[1]` at the prompt (or re-run `./shimu --install --yes`) to recompile, or pass `--pure-sh`.
-- **Check what works in Browser Studio vs native C/sh:**
-  Launch with `shimu.cmd --web`. Browser JS (`src/web/01_engine.js`) has 100% parity on 16 pure-core/studio namespaces (`list/*`, `str/*`, `map/*`, `set/*`, `bit/*`, `rand/*`, `int/*`, `path/*`, `glob/*`, `utf8/*`, `bytes/*`, `gfx/*`, `b64/*`, `hex/*`, `jwt/*`, `fn/*`) plus the `audio/*` synthesizer and WAV codec, `uuid/*`, pure `math/*`, `json/*`, and `sys/*` core. `node src/tools/test_web_parity.mjs` tests this claim. It gives about 102,000 expressions to the native engine and to the JS engine, and compares each result and each error text (`--wasm` compares about 120,000 with `dist/shimu.wasm`, and `--full` compares more than 500,000). All engines have the same limits for recursion (150 functions and 650 forms inside each other). In the JS engine, `path/abs` starts from `/`. After `invalid regex: `, the text comes from the C library of the host, so it can be different in `shimu.wasm`. These builtins are only in the JS engine, so do not use them in a script that must also run natively: `dom/render`, `wasm/*`, `wasi/*`, `xml/emit`. Host/OS builtins (`proc/*`, `net/*`, `tty/*`, `git/*`, etc.) are native-only — see the exact Tier-1/Tier-2 manifest in `src/tools/sync_audit.js`. `cc/*` is not in this JS engine, but it is not native-only. `cc/compile` runs in the native C99 engine and also in `dist/shimu.wasm`, so a browser page can compile C with it (section 5).
+- **Understand the runtimes & why `./shimu` might say "stale native binary":**
+  `shimu.cmd` embeds ONE canonical `shimu.svm` bytecode image (compiled from `src/c/*.c` via Stage-2 `--target shivm`) executed by thin POSIX, Windows PowerShell/`.NET`, and Browser Studio `shivm` carriers, plus the embedded C99 source for Tier-0 native speed. Running `./shimu --install --yes` compiles `shimu-native` + `.id` once into `~/.local/bin/`. If `./build.sh` updates `shimu.cmd`, the build-id changes and `shimu` refuses silent fallback — choose `[1]` at the prompt (or re-run `./shimu --install --yes`) to recompile, or pass `--shivm` (alias `--pure-sh`).
+- **Check what works in `shivm` / Browser Studio vs Tier-0 `shimu-native`:**
+  Launch Browser Studio with `shimu.cmd --web` (or rename `shimu.cmd` to `shimu.html`). Because POSIX `shivm`, Windows `shivm`, and Browser Studio all execute the exact same `shimu.svm` bytecode compiled from `src/c/*.c`, they share **512 of 513** builtins, identical semantics, identical error messages, identical recursion limits (150 functions / 650 forms), and even in-process `cc/compile`! Only Tier-0 native OS syscalls (`http/serve` `net-listen`, `proc/spawn`, `proc/parallel`, `sys/trap`, `ipc/*`, and native OS desktop windows) require `shimu-native`. `node src/tools/sync_audit.js` verifies the exact builtin & studio parity, and `node src/tools/test_web_parity.mjs` compares native C99 against `shivm` (or `--wasm` against `dist/shimu.wasm`).
 - **Sandbox untrusted code & audit side effects:**
   `./shimu --allow "" script.shimu` (pure core only), `--allow fs-read,gui`, `--deny exec`, `--fs-root ./sandbox`, `--trace-effects -` (JSONL effect log to stderr).
 - **Bundle a script + sandbox policy into one standalone executable:**
@@ -100,7 +100,7 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
 - **Compile C to WebAssembly without Emscripten:**
   `./shimu --cc --stage2 --target wasm32 prog.c -o prog.wasm` (WASI Preview 1 command) or add `--reactor` for a library module with zero imports. From a script in the native C or `dist/shimu.wasm` runtime: `(cc/compile src (map "target" "wasm32" "c99" true "preamble" false))` returns the bytes of a zero-import module.
 - **Benchmark or target native C0 / WASM32:**
-  `examples/apps/c0_native_bench.shimu`; WASM32/WASI execution in Browser Studio via `wasm/load`, `wasm/call`, `wasi/run-bytes` (`src/web/01_engine.js`).
+  `examples/apps/c0_native_bench.shimu`; WASM32/WASI compilation via `cc/compile` works in native C, `shivm` (including Browser Studio), and `dist/shimu.wasm`.
 
 ---
 
@@ -154,11 +154,11 @@ A fast, inverted index of the `shimu` repository: find the user's goal on the le
 ## 9. Developing `shimu` Itself
 
 - **Source layout:**
-  `src/sh/*.sh` (POSIX `sh` VM & builtins), `src/c/*.c` (C99 VM & builtins), `base/cc/stage1/` (embedded self-hosting Stage-1 C89 compiler + freestanding libc/sysroot), `base/cc/stage2/` (embedded Stage-2 C99-subset compiler + sysroot), `src/win/shimu_win.ps1` (Windows `.cmd`/C#), `src/web/{01_engine.js,02_studio.html}` (Browser Studio). **Never hand-edit `shimu.cmd`** — edit `src/` and run `./build.sh`.
+  `src/c/*.c` (single canonical C99 VM & builtins, compiled to both `shimu-native` and `shimu.svm`), `src/carrier/` (POSIX/Windows polymorphic bootstrap), `src/host/` (`SYS 8` platform bridges for POSIX, Windows, and Browser JS), `shivm/` (sealed standalone 32-bit portable VM & carriers), `base/cc/stage1/` (embedded self-hosting Stage-1 C89 compiler + freestanding libc/sysroot), `base/cc/stage2/` (embedded Stage-2 C99-subset compiler + sysroot + `--target shivm`), `src/web/{02_studio.html,03_wasm_host.js}` (Offline Browser Studio & WASI host). **Never hand-edit `shimu.cmd`** — edit `src/` and run `./build.sh`.
 - **Add or change a builtin:**
-  1. Implement in both `src/c/` and `src/sh/` (and `src/web/01_engine.js` if in a Tier-1 namespace).
-  2. Document identically in `src/c/10_caps.c` and `src/sh/30_caps.sh` (including all option-map keys!).
-  3. Rebuild `./build.sh`, regenerate `./shimu src/tools/gendocs.shimu`, and verify with `node src/tools/sync_audit.js`, `node src/tools/test_web_parity.mjs`, `./shimu src/tools/gendocs.shimu --check`, and `./test_shimu.sh`.
+  1. Implement once in `src/c/` (automatically ships in `shimu-native`, POSIX `shivm`, Windows `shivm`, Browser Studio, and `dist/shimu.wasm`).
+  2. Document in `src/c/10_caps.c` (including all option-map keys!).
+  3. Rebuild `./build.sh`, regenerate `./shimu src/tools/gendocs.shimu`, and verify with `node src/tools/sync_audit.js`, `tests/test_shivm_shimu.sh`, `node src/tools/test_web_parity.mjs`, `./shimu src/tools/gendocs.shimu --check`, and `./test_shimu.sh`.
 - **No new `SHIMU_*` environment variables for runtime config:**
   Aside from the carrier's existing internal plumbing (`SHIMU_HOME`, `SHIMU_BIN`, `SHIMU_NATIVE_BIN`, `SHIMU_EXEC_NAME`, `SHIMU_RUNTIME`, `SHIMU_EXT_HOME`, `SHIMU_INSTALL_DIR`, `SHIMU_GC_STRESS`), do not add new `SHIMU_*` environment variables for runtime configuration or overriding paths/binaries. Pass runtime config explicitly (CLI flags, function arguments, or config files), and have extensions download/build artifacts into their managed data dir instead of assuming pre-installed host paths via env vars.
 - **Refresh your local native binary after `./build.sh`:**

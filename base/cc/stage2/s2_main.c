@@ -3,7 +3,7 @@
  * ============================================================================ */
 
 #include "s2.h"
-#if !defined(_WIN32) && !defined(__wasm__) && !defined(S2_EMBEDDED)
+#if !defined(_WIN32) && !defined(__wasm__) && !defined(__shivm__) && !defined(S2_EMBEDDED)
 #include <sys/stat.h>
 #endif
 
@@ -70,7 +70,7 @@ typedef struct S2AllocHdr {
   struct S2AllocHdr *prev;
   struct S2AllocHdr *next;
   s2_u64             sz;
-#if !defined(__wasm__)
+#if !defined(__wasm__) && !defined(__shivm__)
   s2_u64             pad; /* keeps 32-byte (16-aligned) header on 64-bit, 16-byte on wasm32 */
 #endif
 } S2AllocHdr;
@@ -79,12 +79,12 @@ static S2AllocHdr *G_ALLOC_HEAD = NULL;
 static s2_u64      G_ALLOC_TOTAL = 0;
 
 int s2_ptr_size(void) {
-  return (G_TARGET == TGT_WASM32) ? 4 : 8;
+  return (G_TARGET == TGT_WASM32 || G_TARGET == TGT_SHIVM) ? 4 : 8;
 }
 
 int s2_long_size(void) {
   if (G_TARGET == TGT_WIN_X64) return 4;
-  if (G_TARGET == TGT_WASM32) return G_WASM_LONG64 ? 8 : 4;
+  if (G_TARGET == TGT_WASM32 || G_TARGET == TGT_SHIVM) return G_WASM_LONG64 ? 8 : 4;
   return 8;
 }
 
@@ -458,7 +458,7 @@ void s2_write_file(const char *path, const unsigned char *data, long len, int ex
     s2_die2("write failed: ", path);
   }
   fclose(f);
-#if !defined(_WIN32) && !defined(__wasm__)
+#if !defined(_WIN32) && !defined(__wasm__) && !defined(__shivm__)
   if (exec_mode) chmod(path, 0755);
 #else
   (void)exec_mode;
@@ -575,6 +575,15 @@ void collect_imports(void) {
         queue[qtail++] = sfi;
       }
     }
+  } else if (G_TARGET == TGT_SHIVM) {
+    long sgid = find_global("__s2_shivm_start");
+    if (sgid >= 0 && G_GLOBS[sgid].is_defined &&
+        G_GLOBS[sgid].fn_idx >= 0 && G_GLOBS[sgid].fn_idx < G_NFUNCS &&
+        !G_FUNCS[G_GLOBS[sgid].fn_idx].reachable) {
+      long sfi = G_GLOBS[sgid].fn_idx;
+      G_FUNCS[sfi].reachable = 1;
+      queue[qtail++] = sfi;
+    }
   }
 
   for (ri = 0; ri < G_NRELS; ri++) {
@@ -611,6 +620,43 @@ void collect_imports(void) {
             queue[qtail++] = g->fn_idx;
           }
         }
+      } else if (G_TARGET == TGT_SHIVM) {
+        /* Mark soft-float runtime helpers reachable when float/double IR ops are used */
+        const char *need[4];
+        int nneed = 0, ni;
+        if (o->op == IR_BINOP && (o->b == TY_FLOAT || o->b == TY_DOUBLE)) {
+          if (o->b == TY_FLOAT) { need[nneed++] = "__s2_f32_to_f64"; need[nneed++] = "__s2_f64_to_f32"; }
+          if (o->a == '+') need[nneed++] = "__s2_f64_add";
+          else if (o->a == '-') need[nneed++] = "__s2_f64_sub";
+          else if (o->a == '*') need[nneed++] = "__s2_f64_mul";
+          else if (o->a == '/') need[nneed++] = "__s2_f64_div";
+          else need[nneed++] = "__s2_f64_cmp";
+        } else if (o->op == IR_CAST &&
+                   (o->a == TY_FLOAT || o->a == TY_DOUBLE || o->b == TY_FLOAT || o->b == TY_DOUBLE)) {
+          int from = (int)o->a, to = (int)o->b;
+          if (from == TY_FLOAT) need[nneed++] = "__s2_f32_to_f64";
+          if (to == TY_FLOAT) need[nneed++] = "__s2_f64_to_f32";
+          if (to == TY_BOOL && (from == TY_FLOAT || from == TY_DOUBLE)) need[nneed++] = "__s2_f64_cmp";
+          else if ((from != TY_FLOAT && from != TY_DOUBLE) && (to == TY_FLOAT || to == TY_DOUBLE)) {
+            int isu = (from == TY_BOOL || from == TY_UCHAR || from == TY_USHORT || from == TY_UINT ||
+                       from == TY_ULONG || from == TY_PTR || from == TY_ARRAY || from == TY_FUNC);
+            need[nneed++] = isu ? "__s2_u64_to_f64" : "__s2_i64_to_f64";
+          } else if ((from == TY_FLOAT || from == TY_DOUBLE) && (to != TY_FLOAT && to != TY_DOUBLE && to != TY_VOID)) {
+            need[nneed++] = (to == TY_ULONG) ? "__s2_f64_to_u64" : "__s2_f64_to_i64";
+          }
+        } else if ((o->op == IR_UNOP && o->a == UOP_LNOT && (o->b == TY_FLOAT || o->b == TY_DOUBLE)) ||
+                   ((o->op == IR_JZ || o->op == IR_JNZ) && (o->b == TY_FLOAT || o->b == TY_DOUBLE))) {
+          if (o->b == TY_FLOAT) need[nneed++] = "__s2_f32_to_f64";
+          need[nneed++] = "__s2_f64_cmp";
+        }
+        for (ni = 0; ni < nneed; ni++) {
+          long hgid = find_global(need[ni]);
+          if (hgid >= 0 && G_GLOBS[hgid].is_defined && G_GLOBS[hgid].fn_idx >= 0 &&
+              G_GLOBS[hgid].fn_idx < G_NFUNCS && !G_FUNCS[G_GLOBS[hgid].fn_idx].reachable) {
+            G_FUNCS[G_GLOBS[hgid].fn_idx].reachable = 1;
+            queue[qtail++] = G_GLOBS[hgid].fn_idx;
+          }
+        }
       }
     }
   }
@@ -627,13 +673,16 @@ static int parse_target_name(const char *s) {
   if (strcmp(s, "macos-arm64") == 0 || strcmp(s, "darwin-arm64") == 0) return TGT_MACOS_ARM64;
   if (strcmp(s, "windows-x86_64") == 0 || strcmp(s, "win64") == 0) return TGT_WIN_X64;
   if (strcmp(s, "wasm32") == 0 || strcmp(s, "wasm32-wasi") == 0) return TGT_WASM32;
-  s2_die2("unsupported target (use linux-x86_64, linux-arm64, macos-arm64, windows-x86_64, wasm32): ", s);
+  if (strcmp(s, "shivm") == 0 || strcmp(s, "shivm0") == 0) return TGT_SHIVM;
+  s2_die2("unsupported target (use linux-x86_64, linux-arm64, macos-arm64, windows-x86_64, wasm32, shivm): ", s);
   return TGT_LINUX_X64;
 }
 
 static int default_host_target(void) {
 #if defined(__wasm__)
   return TGT_WASM32;
+#elif defined(__shivm__)
+  return TGT_SHIVM;
 #elif defined(_WIN32)
   return TGT_WIN_X64;
 #elif defined(__APPLE__)
@@ -650,6 +699,7 @@ static const char *target_name_str(int t) {
   if (t == TGT_MACOS_ARM64) return "macos-arm64";
   if (t == TGT_WIN_X64)     return "windows-x86_64";
   if (t == TGT_WASM32)      return "wasm32";
+  if (t == TGT_SHIVM)       return "shivm";
   return "linux-x86_64";
 }
 
@@ -674,12 +724,12 @@ int main(int argc, char **argv) {
   for (i = 1; i < argc; i++) {
     const char *a = argv[i];
     if (strcmp(a, "--version") == 0 || strcmp(a, "-v") == 0) {
-      printf("shimu-stage2 0.3.0 (clean-room C99 subset compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32)\n",
+      printf("shimu-stage2 0.4.0 (clean-room C99 subset compiler; host=%s; targets=linux-x86_64,linux-arm64,macos-arm64,windows-x86_64,wasm32,shivm)\n",
              target_name_str(default_host_target()));
       return 0;
     } else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
       printf("Usage: stage2 [options] file.c ... -o out\n");
-      printf("  --target <t>    linux-x86_64 | linux-arm64 | macos-arm64 | windows-x86_64 | wasm32\n");
+      printf("  --target <t>    linux-x86_64 | linux-arm64 | macos-arm64 | windows-x86_64 | wasm32 | shivm\n");
       printf("  --reactor       Freestanding zero-import wasm32 reactor module\n");
       printf("  --long64        Use 64-bit long with 32-bit pointers on wasm32\n");
       printf("  --static        Emit static syscall ELF64 (Linux only)\n");
@@ -735,6 +785,7 @@ int main(int argc, char **argv) {
   if (!out_path) {
     if (G_TARGET == TGT_WIN_X64) out_path = "a.exe";
     else if (G_TARGET == TGT_WASM32) out_path = "a.wasm";
+    else if (G_TARGET == TGT_SHIVM) out_path = "a.svm";
     else out_path = "a.out";
   }
 
@@ -765,10 +816,13 @@ int main(int argc, char **argv) {
   }
 
   if (G_TARGET == TGT_WASM32) s2_load_wasm_rt();
+  else if (G_TARGET == TGT_SHIVM) s2_load_shivm_rt();
 
   /* Emit target machine code + executable container */
   if (G_TARGET == TGT_WASM32) {
     write_wasm32(out_path);
+  } else if (G_TARGET == TGT_SHIVM) {
+    write_shivm(out_path);
   } else if (G_TARGET == TGT_LINUX_X64 || G_TARGET == TGT_WIN_X64) {
     emit_x64_all();
     if (G_TARGET == TGT_LINUX_X64) write_elf64(out_path);

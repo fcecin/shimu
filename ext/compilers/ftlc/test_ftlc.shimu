@@ -33,24 +33,27 @@
 
 (try
   (do
-    ; 1. Pinned 0.4.24 release checksums & platform matrix
+    ; 1. Pinned 0.6.2 release checksums & platform matrix
     (t-eq "linux/x86_64 asset" (get (ftlc-asset "linux" "x86_64") "file") "ftlc-x64-linux")
     (t-eq "linux/x86_64 sha256" (get (ftlc-asset "linux" "x86_64") "sha256")
-          "7244508f1d3121e284c6c90a952976ba20c1e3168bf7337dc977af154bb9aa7c")
+          "67616cd9ab90d3e6ac9d6ac946d29fc38cf2ae6886465ee05f58a2b10b506d68")
     (t-eq "linux/aarch64 asset" (get (ftlc-asset "linux" "aarch64") "file") "ftlc-a64-linux")
     (t-eq "macos/arm64 asset" (get (ftlc-asset "macos" "arm64") "file") "ftlc-a64-macos")
+    (t-eq "windows/x86_64 asset" (get (ftlc-asset "windows" "x86_64") "file") "ftlc-x64-windows")
+    (t-eq "windows/x86_64 sha256" (get (ftlc-asset "windows" "x86_64") "sha256")
+          "95d8915ef428deccd4f99a93add452f0519f0e970459fab77f4328aca242aaf8")
     (t-check "unsupported macOS x86_64 returns nil" (nil? (ftlc-asset "macos" "x86_64")))
-    (t-check "unsupported Windows returns nil" (nil? (ftlc-asset "windows" "x86_64")))
+    (t-check "unsupported Windows arm64 returns nil" (nil? (ftlc-asset "windows" "arm64")))
 
     ; 2. Semver & checksums.txt parser for 24h auto-upgrade
-    (t-check "valid semver 0.4.24" (ftlc-valid-semver? "0.4.24"))
-    (t-check "invalid semver with newline rejected" (not (ftlc-valid-semver? "0.4.24\necho pwn")))
+    (t-check "valid semver 0.6.2" (ftlc-valid-semver? "0.6.2"))
+    (t-check "invalid semver with newline rejected" (not (ftlc-valid-semver? "0.6.2\necho pwn")))
     (t-check "invalid semver path traversal rejected" (not (ftlc-valid-semver? "../evil")))
-    (let ((cs (str "7244508f1d3121e284c6c90a952976ba20c1e3168bf7337dc977af154bb9aa7c  ftlc-x64-linux\n"
-                   "c91b2f2d789e79cff9bae140614f37d9e2641e571e46a59a38cf5e75c5c6ee5b  ftlc-a64-linux\n")))
+    (let ((cs (str "67616cd9ab90d3e6ac9d6ac946d29fc38cf2ae6886465ee05f58a2b10b506d68  ftlc-x64-linux\n"
+                   "6d856ee44332223061b4c559b2f54d5510e0407d660e20d5649019a7e4adeed6  ftlc-a64-linux\n")))
       (t-eq "parse checksums finds x64-linux"
             (ftlc-parse-checksums cs "ftlc-x64-linux")
-            "7244508f1d3121e284c6c90a952976ba20c1e3168bf7337dc977af154bb9aa7c")
+            "67616cd9ab90d3e6ac9d6ac946d29fc38cf2ae6886465ee05f58a2b10b506d68")
       (t-eq "parse checksums rejects missing file"
             (ftlc-parse-checksums cs "ftlc-win.exe") ""))
 
@@ -90,7 +93,7 @@
           (w3 (path/join T_DIR "real_like")))
       (fs/write w1 "#!/bin/sh\necho hi\n")
       (fs/write w2 "#!/bin/sh\n# shimu-ftlc — launcher\nexec /bin/sh shimu.cmd -x ftlc\n")
-      (fs/write w3 "#!/bin/sh\necho 'ftlc 0.4.24 (x64-linux)'\n")
+      (fs/write w3 "#!/bin/sh\necho 'ftlc 0.6.2 (x64-linux)'\n")
       (t-check "self-wrapper rejects shimu-ftlc by name" (ftlc-self-wrapper? w1))
       (t-check "self-wrapper rejects renamed shimu-ftlc by header" (ftlc-self-wrapper? w2))
       (t-check "self-wrapper allows non-shimu binary" (not (ftlc-self-wrapper? w3))))

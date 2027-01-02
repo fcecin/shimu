@@ -27,7 +27,7 @@ curl -LO https://raw.githubusercontent.com/fcecin/shimu/main/shimu.cmd
   ```sh
   sh shimu.cmd script.shimu
   ```
-  Linux doesn't care that the file ends in `.cmd`. Add `--install` if a C compiler is on the box to compile the embedded C99 twin (~1,000x faster) and install the thin `shimu` shebang launcher onto `PATH`:
+  Linux doesn't care that the file ends in `.cmd`. Out of the box, `shimu.cmd` runs the full canonical `shimu.svm` bytecode image on its built-in [`shivm/`](shivm/) virtual machine (escalating automatically across compiled VM / zero-GCC ELF / `awk` / `node` / pure POSIX `sh`, even under `env -i PATH=""`). Add `--install` if a C compiler is on the box to compile the embedded C99 native binary (`shimu-native`) and install the `shimu` shebang launcher onto `PATH`:
   ```sh
   sh shimu.cmd --install
   ```
@@ -35,27 +35,26 @@ curl -LO https://raw.githubusercontent.com/fcecin/shimu/main/shimu.cmd
   ```bat
   shimu.cmd script.shimu
   ```
-  Double-click `shimu.cmd` (or run `shimu.cmd --web`) to open the offline Browser Studio. On stock Windows without `shimu-native.exe` or `sh.exe` (or when forced via `--win-native`), `shimu.cmd` runs its embedded `.NET` C# subset (~70 core/fs/gfx/proc/hash builtins); for the full language on Windows, compile the C99 twin (`shimu-native.exe`) or use Git Bash/WSL.
+  Double-click `shimu.cmd` (or run `shimu.cmd --web`) to open the offline Browser Studio. On stock Windows without `shimu-native.exe` or `sh.exe` (or when forced via `--win-native`), `shimu.cmd` executes the exact same embedded `shimu.svm` bytecode image via its built-in PowerShell/`.NET` `shivm` carrier and Windows host bridge — full language parity instead of a stripped-down subset.
 - **Browser (phone, Chromebook, or any environment without local install):**
-  Rename `shimu.cmd` to `shimu.html` and open it. Runs offline with a built-in JS `shimu` VM, Ed25519/SHA-256/512, live SVG canvas, and drag-and-drop sandboxed files.
+  Rename `shimu.cmd` to `shimu.html` and open it. Runs offline by executing the exact same embedded `shimu.svm` bytecode image inside the inlined `shivm` JS runner, with full stdlib, Ed25519/SHA-256/512, `gfx/*` Canvas framebuffer, live SVG canvas, and drag-and-drop sandboxed files.
 
 ## What's in the box
 
-Five layers inside `shimu.cmd`:
+One canonical C99 interpreter (`src/c/*.c`), compiled once into plain-text `shimu.svm` bytecode via Stage-2 (`--target shivm`) and packed into `shimu.cmd` alongside four thin execution carriers:
 
-1. **POSIX `sh` engine:** builtins across a sandboxed capability system (including `gfx/*` 2D pixel framebuffers, 8x8 bitmap font, BMP/PPM/ANSI, Wayland / X11 / Cocoa / Win32 / Web / TTY / Browser windowing & input, and streaming `audio/*` PCM across Linux, macOS CoreAudio, Windows `winmm.dll`, and Browser WebAudio). Runs even under `env -i PATH=""`.
-2. **Embedded C99 twin:** native accelerator built on demand via `--install` or `(self/compile)`.
-3. **C compiler chain:** the plain-text sources of three compilers, Stage-0 (C0), Stage-1 (C89) and Stage-2 (a C99 subset). Each one compiles the next, with no host compiler, assembler or linker. See [C compilers](#c-compilers).
-4. **Windows stock bootstrap:** runs on stock Windows via built-in `.NET` (`Add-Type` C#), or delegates to `shimu-native.exe` / `sh.exe` if present.
-5. **Offline HTML5 + JS Studio:** rename `shimu.cmd` to `shimu.html` and run scripts or `--md` runbooks in any browser. This engine is JavaScript and has no C compiler.
+1. **Unified `shivm` bytecode image (`shimu.svm`):** 512/513 builtins across a sandboxed capability system (including `gfx/*` 2D pixel framebuffers, 8x8 bitmap font, BMP/PPM/ANSI, `audio/*` PCM synthesis/WAV, `cc/*` Stage-0/Stage-2 compilers, crypto, codecs, and archives). Runs identically across POSIX, Windows, and Browser via [`shivm/`](shivm/) (tiered C host VM, zero-GCC ELF64, `awk`, JS, and pure POSIX `sh` — even under `env -i PATH=""`).
+2. **Embedded C99 native source (`src/c/`):** Tier-0 native binary (`shimu-native`, 513/513 builtins including `http/serve` and native Wayland/X11/Cocoa/Win32 windowing) compiled on demand via `--install`, `--compile`, or `(self/compile)`.
+3. **C compiler chain:** the plain-text sources of three compilers, Stage-0 (C0), Stage-1 (C89) and Stage-2 (a C99 subset targeting `linux-x86_64`, `linux-arm64`, `macos-arm64`, `windows-x86_64`, `wasm32`, and `shivm`). Each one compiles the next, with no host compiler, assembler or linker. See [C compilers](#c-compilers).
+4. **Windows & Browser Studio carriers:** stock Windows PowerShell/`.NET` (`src/carrier/shimu_win_entry.ps1` + `src/host/shimu_host_win.ps1`) and Offline HTML5 Studio (`src/web/02_studio.html` + `src/host/shimu_host_js.mjs`) both execute the single shared embedded `shimu.svm` image.
 
 Inside the repo, [`./shimu`](shimu) simply `exec`s `/bin/sh` on `shimu.cmd` so `#!/usr/bin/env shimu` shebangs work on Unix.
 
 ### C compilers
 
-- **Stage-0** compiles C0, a small subset of C, to `linux-x86_64` and `linux-arm64` ELF64, signed `macos-arm64` Mach-O, `windows-x86_64` PE32+ and `wasm32`. The `sh` engine and the C99 twin both contain it (`cc/compile`, `shimu-cc --stage0`).
+- **Stage-0** compiles C0, a small subset of C, to `linux-x86_64` and `linux-arm64` ELF64, signed `macos-arm64` Mach-O, `windows-x86_64` PE32+ and `wasm32`. Both `shimu.svm` (`shivm`) and `shimu-native` contain it (`cc/compile`, `shimu-cc --stage0`).
 - **Stage-1** ([`base/cc/stage1/`](base/cc/stage1/README.md)) compiles C89 to `linux-x86_64` ELF64.
-- **Stage-2** ([`base/cc/stage2/`](base/cc/stage2/README.md)) is a clean-room compiler and linker for a C99 subset, with the same five targets as Stage-0. The subset has structs, unions, bitfields, `#pragma pack`, `float`, `double`, `long long`, function pointers, `va_arg`, `va_copy`, compound literals, designated initializers and `for (int i = 0; ...)`. It has no variable-length arrays, and a function cannot take or return a struct by value.
+- **Stage-2** ([`base/cc/stage2/`](base/cc/stage2/README.md)) is a clean-room compiler and linker for a C99 subset, targeting `linux-x86_64`, `linux-arm64`, `macos-arm64`, `windows-x86_64`, `wasm32`, and `shivm`. The subset has structs, unions, bitfields, `#pragma pack`, `float`, `double`, `long long`, function pointers, `va_arg`, `va_copy`, compound literals, designated initializers and `for (int i = 0; ...)`. It has no variable-length arrays, and a function cannot take or return a struct by value.
 
 On Linux x86_64, `./shimu --bootstrap` runs the whole chain in six steps from the sources inside `shimu.cmd`:
 
@@ -72,11 +71,11 @@ CI tests Stage-2 natively on four systems. On Linux arm64, macOS arm64 and Windo
 
 The C99 twin also contains the `wasm32` backend of Stage-2. `(cc/compile src (map "target" "wasm32" "c99" true))` compiles C99 in the process, without LLVM, Zig or temporary files. The output is a WASI Preview 1 command. With `"preamble" false` (`--reactor` on the command line) the output is a library module with zero imports. In `<math.h>`, `fabs`, `ceil`, `floor`, `trunc` and `sqrt` are small C helpers, and each one contains a single hardware `f64` opcode. The compiler does not put them inline, so each use is a function call. `fmod`, `sin`, `cos`, `tan`, `atan` and `atan2` are software.
 
-`dist/shimu.wasm` and `shimu.html` are two different engines for the browser. `./build.sh --wasm` compiles the C99 twin to `dist/shimu.wasm` with `zig cc`. This engine contains Stage-2, so a static page can compile C99 with it ([`src/web/03_wasm_host.js`](src/web/03_wasm_host.js) is its host). The files of this engine are in memory. The host gives them to the C code through the WASI calls, and all `fs/*` functions work on them. `fs/write` makes the parent folders that are missing. The limit for all files together is 64 MiB (option `maxFilesMB`). `shimu.html` is the JS Studio. [`src/tools/test_web_parity.mjs`](src/tools/test_web_parity.mjs) runs the same expressions in each browser engine and in the native engine, and compares each result and each error text.
+`dist/shimu.wasm` and `shimu.html` are two ways to run the same canonical C99 engine in a browser. `./build.sh --wasm` compiles `src/c/*.c` to `dist/shimu.wasm` with `zig cc` ([`src/web/03_wasm_host.js`](src/web/03_wasm_host.js) is its host, with an in-memory WASI filesystem up to `maxFilesMB`, default 64 MiB). `shimu.html` is the standalone zero-dependency Offline Studio embedded inside `shimu.cmd`, executing `shimu.svm` through `shivm_browser.js` + `shimu_host_js.mjs` (including in-process `cc/compile`!). [`src/tools/test_web_parity.mjs`](src/tools/test_web_parity.mjs) compares the native C99 engine against both `shivm` and `dist/shimu.wasm`.
 
 ### Dependency boundary
 
-- **Core `shimu.cmd` (`v0.3.0`):** zero-dependency single file (runs on stock POSIX `sh`, stock Windows `.NET`, or any browser; optional C99 native twin via `--install`).
+- **Core `shimu.cmd` (`v0.4.0`):** zero-dependency single file executing one canonical `shimu.svm` bytecode image across POSIX, stock Windows `.NET`, and any browser (plus optional Tier-0 `shimu-native` via `--install`).
 - **Optional local web UI & CES ecosystem (`base/lib/`, `apps/`):**
   - `base/lib/websrv/`, `base/lib/webapp/`, `base/lib/wui/`, `base/lib/jsonrpc/`, and `base/lib/proc/` provide local-first loopback browser UIs (declarative zero-HTML `wui` or custom HTML/CSS/JS `webapp` over `/shimu.js` + JSON-RPC 2.0) with detached background process management (`shimu -x ps|open|stop|logs`), compiling `websrv.c` on demand with a local C compiler (`cc`/`gcc`/`clang`).
   - `base/lib/ces/`, `base/lib/lichen/`, and `apps/blog/` add a **no-signup prepaid P2P storage, messaging, wake-on-call Lua compute, MCP, and sandboxed-app layer** over [CES](https://github.com/fcecin/ces) (via `shimu -x ext install cesh`; CMake 3.28+, C++20, Boost 1.83+; early `0.x` source preview). See [**docs/CES.md**](docs/CES.md) for the end-to-end architecture and playbooks.
@@ -125,7 +124,8 @@ shimu-ftlc hello.cpp -o hello        # Direct-exec FTLC C23/C++23 static compile
 
 - [`shimu.cmd`](shimu.cmd): standalone polymorphic carrier (plus [`shimu`](shimu) launcher for `#!/usr/bin/env shimu`).
 - [`run.shimu`](run.shimu): file explorer (`./shimu run.shimu [dir]`) and magic-byte plumber driven by local `run.json` / `.shimu-run.json` manifests.
-- [`src/`](src/): carrier sources (`sh`, `c`, `c0`, `win`, `web`) and build helpers (`src/tools/`) assembled by [`./build.sh`](build.sh).
+- [`src/`](src/): canonical C99 engine (`c`), polymorphic carriers (`carrier`), platform `SYS 8` host bridges (`host`), Browser Studio (`web`), and build/audit tools (`src/tools/`) assembled by [`./build.sh`](build.sh).
+- [`shivm/`](shivm/): standalone sealed 32-bit portable virtual machine (`shivm/0`) with POSIX `sh`, `awk`, JS/WASM, PowerShell/`.NET`, C99, and zero-GCC ELF64 carriers.
 - [`base/`](base/README.md): bundled libraries ([`lib/`](base/lib/README.md)), commands ([`cmd/`](base/cmd/)), C compilers ([`cc/stage1/`](base/cc/stage1/README.md), [`cc/stage2/`](base/cc/stage2/README.md)), retro VMs ([`vm/`](base/vm/README.md)), and language runtimes ([`lang/`](base/lang/README.md)).
 - [`apps/`](apps/blog/README.md): packaged CES apps (e.g. [`apps/blog/`](apps/blog/README.md), federated CES blog & Editorial Studio).
 - [`ext/`](ext/README.md): external toolchain recipes ([`ext/ext.shimu`](ext/ext.shimu) + [`ext/shimu_ext.h`](ext/shimu_ext.h)) for compilers, languages, native libraries, and CLI tools.
@@ -165,7 +165,7 @@ Run `./shimu --md README.md` (or `./shimu --json --md README.md`) to execute thi
 ./build.sh --wasm
 node src/tools/test_wasm.mjs
 
-# Compare the two browser engines with the native engine
+# Compare the native engine against shivm and dist/shimu.wasm
 node src/tools/test_web_parity.mjs
 node src/tools/test_web_parity.mjs --wasm
 ```

@@ -1426,7 +1426,8 @@ static Val *md_update_file_c(cstr path) {
   char tpath[PATH_MAX + 32];
   snprintf(tpath, sizeof(tpath), "%s.tmp.%ld", path, (long)getpid());
   if (!require_fs_root_c(tpath, 0)) { free(out.data); return V_NIL; }
-  int fd = open(tpath, O_CREAT | O_WRONLY | O_EXCL, (st.st_mode & 0777) ? (st.st_mode & 0777) : 0644);
+  mode_t orig_mode = (st.st_mode & 0777) ? (st.st_mode & 0777) : 0644;
+  int fd = open(tpath, O_CREAT | O_WRONLY | O_EXCL, orig_mode);
   if (fd < 0) { free(out.data); RERR("--md --update: cannot write temp file for '%s'", path); }
   uz wr = 0;
   while (wr < out.len) {
@@ -1437,6 +1438,7 @@ static Val *md_update_file_c(cstr path) {
   }
   close(fd);
   free(out.data);
+  (void)chmod(tpath, orig_mode);
   if (rename(tpath, path) != 0) { unlink(tpath); RERR("--md --update: failed replacing '%s'", path); }
   Val *m = mkm();
   mput(m, "ok", V_TRUE);
@@ -1548,11 +1550,11 @@ static int emit_json_ok(Val *v) {
   if (!j) {
     SB(esb);
     sb_push_json_str(&esb, g_err_msg ? g_err_msg : "error", g_err_msg ? strlen(g_err_msg) : 5);
-    printf("{\"ok\":false,\"runtime\":\"c\",\"error\":%s%s}\n", esb.data, extra.data);
+    printf("{\"ok\":false,\"runtime\":\"" SHIMU_RUNTIME_NAME "\",\"error\":%s%s}\n", esb.data, extra.data);
     free(esb.data); free(extra.data);
     return 1;
   }
-  printf("{\"ok\":true,\"runtime\":\"c\",\"value\":%s%s}\n", j, extra.data);
+  printf("{\"ok\":true,\"runtime\":\"" SHIMU_RUNTIME_NAME "\",\"value\":%s%s}\n", j, extra.data);
   free(j); free(extra.data);
   return 0;
 }
@@ -1598,7 +1600,7 @@ static void emit_json_err(cstr msg) {
   }
   SB(sb);
   sb_push_json_str(&sb, msg ? msg : "error", msg ? strlen(msg) : 5);
-  printf("{\"ok\":false,\"runtime\":\"c\",\"error\":%s%s}\n", sb.data, extra.data);
+  printf("{\"ok\":false,\"runtime\":\"" SHIMU_RUNTIME_NAME "\",\"error\":%s%s}\n", sb.data, extra.data);
   free(sb.data); free(extra.data);
 }
 
@@ -1691,7 +1693,15 @@ static int cli_run_source_c(cstr src, int is_check, int is_md, int do_print) {
 }
 
 static cstr cc_host_target_name_c(void) {
-#if defined(__linux__) && defined(__x86_64__)
+#if defined(__shivm__)
+  if (CAP_OS && CAP_ARCH) {
+    if (STREQ(CAP_OS, "linux") && (STREQ(CAP_ARCH, "x86_64") || STREQ(CAP_ARCH, "amd64"))) return "linux-x86_64";
+    if (STREQ(CAP_OS, "linux") && (STREQ(CAP_ARCH, "arm64") || STREQ(CAP_ARCH, "aarch64"))) return "linux-arm64";
+    if ((STREQ(CAP_OS, "macos") || STREQ(CAP_OS, "darwin")) && (STREQ(CAP_ARCH, "arm64") || STREQ(CAP_ARCH, "aarch64"))) return "macos-arm64";
+    if (STREQ(CAP_OS, "windows") && (STREQ(CAP_ARCH, "x86_64") || STREQ(CAP_ARCH, "amd64"))) return "windows-x86_64";
+  }
+  return "unknown";
+#elif defined(__linux__) && defined(__x86_64__)
   return "linux-x86_64";
 #elif defined(__linux__) && defined(__aarch64__)
   return "linux-arm64";
@@ -1803,7 +1813,6 @@ static int cc_wants_expert_c(int argc, char **argv, int start_i) {
 
 static int ensure_cc_expert_env_c(cstr caller) {
 #if defined(__wasm__)
-  /* `shimu.wasm` does not contain the expert, because the expert searches the host for C compilers. */
   rerr("%s: not available in shimu.wasm (no host compilers, use cc/compile)", caller);
   return 0;
 #endif
@@ -2205,9 +2214,13 @@ int main(int argc, char **argv) {
   g_trace_path = NULL;
   int i = 1;
   while (i < argc) {
-    if (STREQ(argv[i], "--pure-sh")) {
+    if (STREQ(argv[i], "--pure-sh") || STREQ(argv[i], "--shivm") || STREQ(argv[i], "--win-native")) {
+#if defined(__shivm__)
+      i++;
+#else
       fprintf(stderr, "shimu-native: already running compiled C runtime (invoke shimu script for --pure-sh)\n");
       return 2;
+#endif
     } else if (STREQ(argv[i], "--cc")) {
       mode = "cc"; cc_start = ++i; break;
     } else if (STREQ(argv[i], "-x")) {
@@ -2295,7 +2308,11 @@ int main(int argc, char **argv) {
       printf("%s\n", SHIMU_BUILD_ID);
       return 0;
     } else if (STREQ(argv[i], "--version")) {
+#if defined(__shivm__)
+      printf("shimu %s (runtime: shivm)\n", SHIMU_VERSION);
+#else
       printf("shimu %s (runtime: c)\n", SHIMU_VERSION);
+#endif
       return 0;
     } else if (STREQ(argv[i], "-h") || STREQ(argv[i], "--help")) {
       print_usage();
@@ -2564,7 +2581,7 @@ int main(int argc, char **argv) {
   SB(acc);
   int r_depth = 0, r_in_str = 0, r_esc = 0, r_dangling = 0;
   for (;;) {
-    printf("%s", acc.len > 0 ? "... " : "shimu[c]> ");
+    printf("%s", acc.len > 0 ? "... " : "shimu[" SHIMU_RUNTIME_NAME "]> ");
     fflush(stdout);
     SB(lsb);
     int got_any = 0, hit_eof = 0;

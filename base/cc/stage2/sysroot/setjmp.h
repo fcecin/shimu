@@ -1,7 +1,7 @@
 #ifndef _S2_SETJMP_H
 #define _S2_SETJMP_H
-#if defined(__wasm__)
-#error "setjmp/longjmp is not supported on wasm32"
+#if defined(__wasm__) || defined(__shivm__)
+#error "setjmp/longjmp is not supported on wasm32/shivm"
 #elif defined(__S1_STATIC__)
 typedef long jmp_buf[8];
 int _s1_setjmp(long *);

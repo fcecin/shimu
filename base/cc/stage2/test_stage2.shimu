@@ -1020,7 +1020,50 @@
                           (h2 (hash/sha256-bytes (fs/read-bytes w2)))
                           (h3 (hash/sha256-bytes (fs/read-bytes w3))))
                       (check "W1 == W2 bit-exact stage2.wasm fixpoint" h1 h2)
-                      (check "W2 == W3 bit-exact stage2.wasm fixpoint" h2 h3)))))))))))
+                      (check "W2 == W3 bit-exact stage2.wasm fixpoint" h2 h3)))))))
+
+    ; 5h. Stage-2 --target shivm (C99 -> shivm/0 .svm bytecode)
+    (let ((sv-bin (path/join (sys/cwd) "shivm/shivm")))
+      (when (fs/exists? sv-bin)
+        (let ((sv-src (path/join TMP "sv_test.c"))
+              (sv-out (path/join TMP "sv_test.svm"))
+              (sv-io  (path/join TMP "sv_io.txt")))
+          (fs/write sv-src
+            (str "#include <stdio.h>\n"
+                 "#include <stdlib.h>\n"
+                 "#include <stdint.h>\n"
+                 "#include <stdarg.h>\n"
+                 "#include <math.h>\n"
+                 "typedef struct { unsigned int a:5; int b:7; unsigned int c:20; } Bf;\n"
+                 "static int mul2(int x) { return x * 2; }\n"
+                 "static int (*g_fn)(int) = mul2;\n"
+                 "static int sumv(int n, ...) { va_list ap; int i, s=0; va_start(ap,n); for(i=0;i<n;i++) s+=va_arg(ap,int); va_end(ap); return s; }\n"
+                 "int main(int argc, char **argv) {\n"
+                 "  uint64_t a = 0xFEDCBA9876543210ULL, b = 0x123456789ULL;\n"
+                 "  Bf bf = { 29, -42, 987654 };\n"
+                 "  unsigned char *big = (unsigned char *)malloc(20000000);\n"
+                 "  FILE *fp = fopen(\"" sv-io "\", \"wb\");\n"
+                 "  char line[64];\n"
+                 "  if (!big || !fp) return 1;\n"
+                 "  big[0] = 7; big[19999999] = 9;\n"
+                 "  fprintf(fp, \"ok=%d\\n\", argc);\n"
+                 "  fclose(fp);\n"
+                 "  fp = fopen(\"" sv-io "\", \"rb\");\n"
+                 "  fgets(line, sizeof(line), fp); fclose(fp);\n"
+                 "  printf(\"u64=%llx bf=%u,%d,%u fn=%d va=%d flt=%.4f big=%d,%d %s\",\n"
+                 "         (unsigned long long)(a / b), bf.a, bf.b, bf.c, g_fn(21),\n"
+                 "         sumv(3, 10, 20, 30), sqrt(2.0) + sin(1.0), big[0], big[19999999], line);\n"
+                 "  free(big);\n"
+                 "  return 0;\n"
+                 "}\n"))
+          (let ((cr (proc/run (list S2_GEN3 "--target" "shivm" "-I" S2_SYSROOT sv-src "-o" sv-out))))
+            (check "stage2 --target shivm compiles C99 test (rc=0)" (get cr "code") 0)
+            (when (= (get cr "code") 0)
+              (check "shivm output starts with SHIV0 header" (str/starts-with? (fs/read sv-out) "SHIV0 ") true)
+              (let ((er (proc/run (list "sh" sv-bin "--carrier=elf" sv-out "hi"))))
+                (check "shivm --carrier=elf runs C99 .svm (rc=0)" (get er "code") 0)
+                (check "shivm --carrier=elf exact stdout" (get er "out" "")
+                       "u64=e0000000 bf=29,-42,987654 fn=42 va=60 flt=2.2557 big=7,9 ok=2\n")))))))))))
   (catch e
     (set! FAIL (+ FAIL 1))
     (eprintln (str "UNCAUGHT ERROR: " e))))

@@ -1,0 +1,922 @@
+# boosters/gen_elf_arm64.sva — Hardened Zero-cc Native Linux AArch64 (ARM64) ELF64 Emitter!
+# Written in shivm/0! Emits a standalone statically linked Linux AArch64 ELF64 executable
+# implementing full shivm/0 parity (30 opcodes, 16 MiB linear memory, SYS 0..6,
+# --no-fs / --ro-fs / --max-steps N / -- CLI flags, strict .svm parser, stack/rstack/MEM/path traps).
+#
+# Emitted ELF64 memory map (BASE = 0x00400000, memsz = 0x02150000):
+#   0x00400000 .. 0x00400077 : ELF64 header (EM_AARCH64=183) + 1 PT_LOAD (RWX)
+#   0x00400078 .. <filesz>   : _start + CLI parser + .svm loader + 30-op VM + SYS 0..7 + helpers
+#   0x00408000 : PROG_ARGC (8B)   0x00408008 : PROG_ARGV (8B)
+#   0x00408010 : NO_FS     (4B)   0x00408014 : RO_FS     (4B)
+#   0x00408018 : MAX_STEPS (8B)   0x00408020 : STEPS     (8B)
+#   0x00408028 : MEM_SIZE  (4B, starts at 16 MiB, grows via SYS 7 mremap up to 0x7fff0000!)
+#   0x00409000 : TMP_BUF (4KB)
+#   0x00510000 : RSTACK  (16KB, x22, end=0x00514000)
+#   0x00520000 : DSTACK  (16KB, x21, end=0x00524000)
+#   0x00540000 : SRC_BUF (16MB)
+#   0x01540000 : CODE_BASE (16MB = 4194304 i32 words, x19)
+#   x20        : MEM_BASE  (allocated via mmap=222 at _start, grown via mremap=216!)
+#
+# Permanent AArch64 callee-saved registers (preserved across Linux `svc #0`!):
+#   x19 = CODE_BASE  x20 = MEM_BASE  x21 = DSTACK  x22 = RSTACK
+#   w23 = PC         w24 = CODE_LEN  x25 = 0x408000  x26 = 0x409000  x27 = SRC_END
+# Linux AArch64 syscalls: read=63, write=64, openat=56 (AT_FDCWD=-100), close=57, exit=93.
+
+  JMP main
+
+# ---- Emitter primitives (MEM[0..65535]=ELF, MEM[65536]=pos, MEM[65532]=fix_n) ----
+e8:
+  PUSH 65536 LD32 DUP PUSH 1 ADD PUSH 65536 SWAP ST32 SWAP ST8 RET
+e16:
+  DUP PUSH 255 BAND CALL e8 PUSH 8 SHR PUSH 255 BAND CALL e8 RET
+e32:
+  PUSH 65536 LD32 DUP PUSH 4 ADD PUSH 65536 SWAP ST32 SWAP ST32 RET
+e64:
+  SWAP CALL e32 CALL e32 RET
+
+def_lbl:
+  PUSH 4 MUL PUSH 65540 ADD PUSH 65536 LD32 ST32 RET
+
+# add_fix ( kind lbl_id -- )
+# kind=0: B/BL imm26 (bits 0..25, word offset)
+# kind=1: B.cond imm19 (bits 5..23, word offset)
+add_fix:
+  TOR TOR
+  PUSH 65532 LD32 DUP PUSH 1 ADD PUSH 65532 SWAP ST32
+  PUSH 12 MUL PUSH 66000 ADD
+  DUP PUSH 65536 LD32 ST32
+  DUP PUSH 4 ADD FROMR ST32
+  PUSH 8 ADD FROMR ST32
+  RET
+
+# ---- AArch64 Instruction Encoders (every word is an exact ARMv8-A 32-bit encoding!) ----
+# a_movz64 ( rd imm16 -- ) : MOVZ Xd, #imm16, LSL #0 (0xd2800000 = -763363328)
+a_movz64:
+  PUSH 65535 BAND PUSH 5 SHL SWAP PUSH 31 BAND BOR PUSH -763363328 BOR CALL e32 RET
+# a_movk64_16 ( rd imm16 -- ) : MOVK Xd, #imm16, LSL #16 (0xf2a00000 = -224395264)
+a_movk64_16:
+  PUSH 65535 BAND PUSH 5 SHL SWAP PUSH 31 BAND BOR PUSH -224395264 BOR CALL e32 RET
+# a_mov32_imm ( rd imm32 -- ) : MOVZ Xd, lo16; if hi16!=0 MOVK Xd, hi16, LSL #16
+a_mov32_imm:
+  OVER OVER PUSH 65535 BAND CALL a_movz64
+  PUSH 16 SHR PUSH 65535 BAND
+  DUP JZ am32_d
+  CALL a_movk64_16 RET
+am32_d:
+  DROP DROP RET
+# a_movz32 ( rd imm16 -- ) : MOVZ Wd, #imm16 (0x52800000)
+a_movz32:
+  PUSH 65535 BAND PUSH 5 SHL SWAP PUSH 31 BAND BOR PUSH 0x52800000 BOR CALL e32 RET
+# a_movn32 ( rd imm16 -- ) : MOVN Wd, #imm16 (0x12800000) -> ~imm16 (0 -> -1, 99 -> -100)
+a_movn32:
+  PUSH 65535 BAND PUSH 5 SHL SWAP PUSH 31 BAND BOR PUSH 0x12800000 BOR CALL e32 RET
+# a_b ( lbl -- ) : B lbl (0x14000000)
+a_b:
+  PUSH 0 SWAP CALL add_fix PUSH 0x14000000 CALL e32 RET
+# a_bl ( lbl -- ) : BL lbl (0x94000000 = -1811939328)
+a_bl:
+  PUSH 0 SWAP CALL add_fix PUSH -1811939328 CALL e32 RET
+# a_bcc ( cond lbl -- ) : B.cond lbl (0x54000000 | cond)
+a_bcc:
+  PUSH 1 SWAP CALL add_fix PUSH 0x54000000 BOR CALL e32 RET
+# a_ret: RET (0xd65f03c0 = -698416192)
+a_ret: PUSH -698416192 CALL e32 RET
+# a_svc: SVC #0 (0xd4000001 = -738197503)
+a_svc: PUSH -738197503 CALL e32 RET
+
+# 3-reg helper: ( base_op rd rn rm -- ) -> base | (rm<<16) | (rn<<5) | rd
+a_rrr:
+  PUSH 16 SHL SWAP PUSH 5 SHL BOR SWAP BOR BOR CALL e32 RET
+# 2-reg + imm12 helper: ( base_op rd rn imm12 -- ) -> base | (imm12<<10) | (rn<<5) | rd
+a_rri:
+  PUSH 4095 BAND PUSH 10 SHL SWAP PUSH 5 SHL BOR SWAP BOR BOR CALL e32 RET
+
+# Pre-indexed LDR Wt, [Xn, #-4]! (bits[11:10]=11 -> 0xb85fcc00 = -1201681408)
+# Post-indexed STR Wt, [Xn], #4  (bits[11:10]=01 -> 0xb8004400 = -1207942144)
+a_spop:
+  # ( rt -- ) : BL L_CHK_S1; LDR Wt, [x21, #-4]!
+  PUSH 58 CALL a_bl
+  PUSH 31 BAND PUSH 21 PUSH 5 SHL BOR PUSH -1201681408 BOR CALL e32 RET
+a_spush:
+  # ( rt -- ) : BL L_CHK_PUSH; STR Wt, [x21], #4
+  PUSH 79 CALL a_bl
+  PUSH 31 BAND PUSH 21 PUSH 5 SHL BOR PUSH -1207942144 BOR CALL e32 RET
+a_rpop:
+  # ( rt -- ) : BL L_CHK_R1; LDR Wt, [x22, #-4]!
+  PUSH 80 CALL a_bl
+  PUSH 31 BAND PUSH 22 PUSH 5 SHL BOR PUSH -1201681408 BOR CALL e32 RET
+a_rpush:
+  # ( rt -- ) : BL L_CHK_RPUSH; STR Wt, [x22], #4
+  PUSH 81 CALL a_bl
+  PUSH 31 BAND PUSH 22 PUSH 5 SHL BOR PUSH -1207942144 BOR CALL e32 RET
+
+# MOV Xd, Xm : ORR Xd, XZR, Xm = 0xaa0003e0 | (rm<<16) | rd
+a_movx:
+  PUSH 16 SHL SWAP PUSH 31 BAND BOR PUSH -1442839584 BOR CALL e32 RET
+# MOV Wd, Wm : ORR Wd, WZR, Wm = 0x2a0003e0 | (rm<<16) | rd
+a_movw:
+  PUSH 16 SHL SWAP PUSH 31 BAND BOR PUSH 0x2a0003e0 BOR CALL e32 RET
+# CMP Wn, #imm12 : SUBS WZR, Wn, #imm12 = 0x7100001f | (imm12<<10) | (rn<<5)
+a_cmpwi:
+  PUSH 4095 BAND PUSH 10 SHL SWAP PUSH 5 SHL BOR PUSH 0x7100001f BOR CALL e32 RET
+# CMP Wn, Wm : SUBS WZR, Wn, Wm = 0x6b00001f | (rm<<16) | (rn<<5)
+a_cmpw:
+  PUSH 16 SHL SWAP PUSH 5 SHL BOR PUSH 0x6b00001f BOR CALL e32 RET
+# CMP Xn, Xm : SUBS XZR, Xn, Xm = 0xeb00001f | (rm<<16) | (rn<<5)
+a_cmpx:
+  PUSH 16 SHL SWAP PUSH 5 SHL BOR PUSH -352321505 BOR CALL e32 RET
+# CMP Xn, #imm12 : SUBS XZR, Xn, #imm12 = 0xf100001f | (imm12<<10) | (rn<<5)
+a_cmpxi:
+  PUSH 4095 BAND PUSH 10 SHL SWAP PUSH 5 SHL BOR PUSH -251658209 BOR CALL e32 RET
+# Helper: compare byte [x1 + off] == ch; if != branch to lbl
+# a_chk_b ( off ch lbl -- )
+a_chk_b:
+  TOR TOR TOR
+  PUSH 0x39400000 PUSH 0 PUSH 1 FROMR CALL a_rri  # LDRB w0, [x1, #off]
+  PUSH 0 FROMR CALL a_cmpwi                       # CMP w0, #ch
+  PUSH 1 FROMR CALL a_bcc                         # B.NE lbl
+  RET
+
+# Fetch CODE[w23++] into Wt (with bounds check):
+a_fetch:
+  TOR
+  PUSH 23 PUSH 24 CALL a_cmpw
+  PUSH 2 PUSH 0 CALL a_bcc                      # B.HS L_FAIL
+  # LDR Wt, [x19, x23, LSL #2]: 0xb8607800 | (23<<16) | (19<<5) | rt
+  FROMR PUSH 31 BAND PUSH 19 PUSH 5 SHL BOR PUSH 23 PUSH 16 SHL BOR PUSH -1201637376 BOR CALL e32
+  # ADD w23, w23, #1
+  PUSH 0x11000000 PUSH 23 PUSH 23 PUSH 1 CALL a_rri
+  RET
+
+emit_elf_headers:
+  PUSH 0x464c457f CALL e32
+  PUSH 0x00010102 CALL e32
+  PUSH 0 PUSH 0 CALL e64
+  PUSH 2 CALL e16                               # ET_EXEC
+  PUSH 183 CALL e16                             # EM_AARCH64!
+  PUSH 1 CALL e32
+  PUSH 0x00400078 PUSH 0 CALL e64               # e_entry
+  PUSH 64 PUSH 0 CALL e64                       # e_phoff
+  PUSH 0 PUSH 0 CALL e64
+  PUSH 0 CALL e32
+  PUSH 64 CALL e16 PUSH 56 CALL e16 PUSH 1 CALL e16
+  PUSH 0 CALL e16 PUSH 0 CALL e16 PUSH 0 CALL e16
+  # PT_LOAD
+  PUSH 1 CALL e32 PUSH 7 CALL e32
+  PUSH 0 PUSH 0 CALL e64
+  PUSH 0x00400000 PUSH 0 CALL e64
+  PUSH 0x00400000 PUSH 0 CALL e64
+  PUSH 0 PUSH 0 CALL e64                        # offset 96: p_filesz (patched at end)
+  PUSH 0x02150000 PUSH 0 CALL e64               # 32 MiB+ demand-paged .bss (MEM[] is mmap'd!)
+  PUSH 0x1000 PUSH 0 CALL e64
+  RET
+
+emit_start_and_loader:
+  # Load permanent bases:
+  PUSH 19 PUSH 0x01540000 CALL a_mov32_imm      # x19 = CODE_BASE
+  PUSH 21 PUSH 0x00520000 CALL a_mov32_imm      # x21 = DSTACK
+  PUSH 22 PUSH 0x00510000 CALL a_mov32_imm      # x22 = RSTACK
+  PUSH 25 PUSH 0x00408000 CALL a_mov32_imm      # x25 = globals base
+  PUSH 26 PUSH 0x00409000 CALL a_mov32_imm      # x26 = TMP_BUF
+  # mmap(NULL, 16777216, PROT_RW=3, MAP_PRIVATE|MAP_ANON=0x22, -1, 0) -> x20
+  PUSH 0 PUSH 0 CALL a_movz64
+  PUSH 1 PUSH 16777216 CALL a_mov32_imm
+  PUSH 2 PUSH 3 CALL a_movz32
+  PUSH 3 PUSH 0x22 CALL a_movz32
+  PUSH -1837105148 CALL e32                     # MOVN x4, #0 (-1) (0x92800004)
+  PUSH 5 PUSH 0 CALL a_movz64
+  PUSH 8 PUSH 222 CALL a_movz32                 # sys_mmap = 222
+  CALL a_svc
+  PUSH -1321206753 CALL e32                     # CMN x0, #4095 (0xb13ffc1f)
+  PUSH 2 PUSH 0 CALL a_bcc                      # B.HS L_FAIL
+  PUSH 20 PUSH 0 CALL a_movx                    # x20 = MEM_BASE
+  PUSH 0 PUSH 16777216 CALL a_mov32_imm
+  PUSH -1191182336 PUSH 0 PUSH 25 PUSH 10 CALL a_rri # STR w0, [x25, #40] (MEM_SIZE)
+
+  # x12 = remaining argc = [sp] - 1; x13 = &argv[1] = sp + 16
+  PUSH -113245216 CALL e32                      # LDR x0, [sp, #0]
+  PUSH -788529152 PUSH 12 PUSH 0 PUSH 1 CALL a_rri  # SUB x12, x0, #1
+  PUSH -1862270976 PUSH 13 PUSH 31 PUSH 16 CALL a_rri # ADD x13, sp, #16
+
+  # L_OPT_LOOP (82): parse --no-fs, --ro-fs, --max-steps N, -- byte-by-byte
+  PUSH 82 CALL def_lbl
+  PUSH 12 PUSH 1 CALL a_cmpxi PUSH 11 PUSH 0 CALL a_bcc  # CMP x12, #1; B.LT L_FAIL
+  PUSH -113246208 PUSH 1 PUSH 13 PUSH 0 CALL a_rri       # LDR x1, [x13, #0]
+  PUSH 0 PUSH 45 PUSH 83 CALL a_chk_b           # [x1+0] == '-' else L_OPT_DONE (83)
+  PUSH 1 PUSH 45 PUSH 83 CALL a_chk_b           # [x1+1] == '-' else L_OPT_DONE (83)
+  # Check "--\0" first:
+  PUSH 0x39400000 PUSH 0 PUSH 1 PUSH 2 CALL a_rri
+  PUSH 0 PUSH 0 CALL a_cmpwi PUSH 0 PUSH 86 CALL a_bcc   # B.EQ L_OPT_DD (86)
+
+  # Check "--no-fs\0" -> next L_OPT_RO (84)
+  PUSH 2 PUSH 110 PUSH 84 CALL a_chk_b
+  PUSH 3 PUSH 111 PUSH 84 CALL a_chk_b
+  PUSH 4 PUSH 45  PUSH 84 CALL a_chk_b
+  PUSH 5 PUSH 102 PUSH 84 CALL a_chk_b
+  PUSH 6 PUSH 115 PUSH 84 CALL a_chk_b
+  PUSH 7 PUSH 0   PUSH 84 CALL a_chk_b
+  PUSH 0 PUSH 1 CALL a_movz32
+  PUSH -1191182336 PUSH 0 PUSH 25 PUSH 4 CALL a_rri      # STR w0, [x25, #16] (NO_FS=1)
+  PUSH -788529152 PUSH 12 PUSH 12 PUSH 1 CALL a_rri
+  PUSH -1862270976 PUSH 13 PUSH 13 PUSH 8 CALL a_rri
+  PUSH 82 CALL a_b
+
+  # L_OPT_RO (84): "--ro-fs\0" -> next L_OPT_MS (85)
+  PUSH 84 CALL def_lbl
+  PUSH 2 PUSH 114 PUSH 85 CALL a_chk_b
+  PUSH 3 PUSH 111 PUSH 85 CALL a_chk_b
+  PUSH 4 PUSH 45  PUSH 85 CALL a_chk_b
+  PUSH 5 PUSH 102 PUSH 85 CALL a_chk_b
+  PUSH 6 PUSH 115 PUSH 85 CALL a_chk_b
+  PUSH 7 PUSH 0   PUSH 85 CALL a_chk_b
+  PUSH 0 PUSH 1 CALL a_movz32
+  PUSH -1191182336 PUSH 0 PUSH 25 PUSH 5 CALL a_rri      # STR w0, [x25, #20] (RO_FS=1)
+  PUSH -788529152 PUSH 12 PUSH 12 PUSH 1 CALL a_rri
+  PUSH -1862270976 PUSH 13 PUSH 13 PUSH 8 CALL a_rri
+  PUSH 82 CALL a_b
+
+  # L_OPT_MS (85): "--max-steps\0" -> unknown fails to L_FAIL (0)
+  PUSH 85 CALL def_lbl
+  PUSH 2  PUSH 109 PUSH 0 CALL a_chk_b
+  PUSH 3  PUSH 97  PUSH 0 CALL a_chk_b
+  PUSH 4  PUSH 120 PUSH 0 CALL a_chk_b
+  PUSH 5  PUSH 45  PUSH 0 CALL a_chk_b
+  PUSH 6  PUSH 115 PUSH 0 CALL a_chk_b
+  PUSH 7  PUSH 116 PUSH 0 CALL a_chk_b
+  PUSH 8  PUSH 101 PUSH 0 CALL a_chk_b
+  PUSH 9  PUSH 112 PUSH 0 CALL a_chk_b
+  PUSH 10 PUSH 115 PUSH 0 CALL a_chk_b
+  PUSH 11 PUSH 0   PUSH 0 CALL a_chk_b
+  PUSH 12 PUSH 2 CALL a_cmpxi PUSH 11 PUSH 0 CALL a_bcc  # need x12 >= 2
+  # Parse unsigned 64-bit decimal from [x13, #8] into x2 (digits in w3)
+  PUSH -113246208 PUSH 1 PUSH 13 PUSH 1 CALL a_rri       # LDR x1, [x13, #8]
+  PUSH 2 PUSH 0 CALL a_movz64                            # x2 = 0
+  PUSH 3 PUSH 0 CALL a_movz32                            # w3 = digits = 0
+  PUSH 4 PUSH 10 CALL a_movz64                           # x4 = 10
+  PUSH 87 CALL def_lbl
+  PUSH 0x39400000 PUSH 0 PUSH 1 PUSH 0 CALL a_rri        # LDRB w0, [x1]
+  PUSH 0 PUSH 0 CALL a_cmpwi PUSH 0 PUSH 88 CALL a_bcc   # NUL -> done
+  PUSH 0x51000000 PUSH 0 PUSH 0 PUSH 48 CALL a_rri
+  PUSH 0 PUSH 10 CALL a_cmpwi PUSH 2 PUSH 0 CALL a_bcc   # non-digit -> L_FAIL
+  # Overflow guard: UMULH x5, x2, x4 (0x9bc47c45); CMP x5, #0; B.NE L_FAIL
+  PUSH -1681621947 CALL e32                              # UMULH x5, x2, x4 (0x9bc47c45)
+  PUSH 5 PUSH 0 CALL a_cmpxi PUSH 1 PUSH 0 CALL a_bcc
+  # MUL x2, x2, x4 (MADD x2, x2, x4, xzr = 0x9b047c42 = -1694204862)
+  PUSH -1694204862 CALL e32
+  # ADDS x2, x2, x0 (0xab000042 = -1426063294); B.CS L_FAIL (cond=2)
+  PUSH -1426063294 CALL e32
+  PUSH 2 PUSH 0 CALL a_bcc
+  PUSH 3 PUSH 1 CALL a_movz32
+  PUSH -1862270976 PUSH 1 PUSH 1 PUSH 1 CALL a_rri
+  PUSH 87 CALL a_b
+  PUSH 88 CALL def_lbl
+  PUSH 3 PUSH 0 CALL a_cmpwi PUSH 0 PUSH 0 CALL a_bcc    # empty -> L_FAIL
+  PUSH -117440512 PUSH 2 PUSH 25 PUSH 3 CALL a_rri       # STR x2, [x25, #24] (MAX_STEPS)
+  PUSH -788529152 PUSH 12 PUSH 12 PUSH 2 CALL a_rri
+  PUSH -1862270976 PUSH 13 PUSH 13 PUSH 16 CALL a_rri
+  PUSH 82 CALL a_b
+
+  # L_OPT_DD (86): "--\0"
+  PUSH 86 CALL def_lbl
+  PUSH -788529152 PUSH 12 PUSH 12 PUSH 1 CALL a_rri
+  PUSH -1862270976 PUSH 13 PUSH 13 PUSH 8 CALL a_rri
+  PUSH 12 PUSH 1 CALL a_cmpxi PUSH 11 PUSH 0 CALL a_bcc
+
+  # L_OPT_DONE (83): [x13] = prog_path, x12-1 = PROG_ARGC, x13+8 = PROG_ARGV
+  PUSH 83 CALL def_lbl
+  PUSH -113246208 PUSH 1 PUSH 13 PUSH 0 CALL a_rri       # LDR x1, [x13, #0] (prog_path)
+  PUSH -788529152 PUSH 2 PUSH 12 PUSH 1 CALL a_rri       # SUB x2, x12, #1
+  PUSH -117440512 PUSH 2 PUSH 25 PUSH 0 CALL a_rri       # STR x2, [x25, #0] (PROG_ARGC)
+  PUSH -1862270976 PUSH 2 PUSH 13 PUSH 8 CALL a_rri      # ADD x2, x13, #8
+  PUSH -117440512 PUSH 2 PUSH 25 PUSH 1 CALL a_rri       # STR x2, [x25, #8] (PROG_ARGV)
+
+  # openat(AT_FDCWD=-100, x1=prog_path, O_RDONLY=0, 0)
+  PUSH 0 PUSH 99 CALL a_movn32
+  PUSH -1824490496 CALL e32                              # SXTW x0, w0
+  PUSH 2 PUSH 0 CALL a_movz32
+  PUSH 3 PUSH 0 CALL a_movz32
+  PUSH 8 PUSH 56 CALL a_movz32                           # openat = 56
+  CALL a_svc
+  PUSH 0 PUSH 0 CALL a_cmpwi PUSH 11 PUSH 0 CALL a_bcc
+  PUSH 9 PUSH 0 CALL a_movw                              # w9 = fd
+  PUSH 10 PUSH 0x00540000 CALL a_mov32_imm               # x10 = SRC_BUF (16MB)
+  PUSH 11 PUSH 16777000 CALL a_mov32_imm                 # x11 = remaining
+
+  # L_RD_LOOP (5): read with EINTR retry, error check, and overflow probe
+  PUSH 5 CALL def_lbl
+  PUSH 11 PUSH 0 CALL a_cmpxi PUSH 0 PUSH 89 CALL a_bcc  # x11 == 0 -> L_RD_PROBE (89)
+  PUSH 0 PUSH 9 CALL a_movw
+  PUSH 1 PUSH 10 CALL a_movx
+  PUSH 2 PUSH 11 CALL a_movx
+  PUSH 8 PUSH 63 CALL a_movz32                           # read = 63
+  CALL a_svc
+  PUSH -1325395937 CALL e32                              # CMN x0, #4 (EINTR)
+  PUSH 0 PUSH 5 CALL a_bcc
+  PUSH 0 PUSH 0 CALL a_cmpxi PUSH 11 PUSH 0 CALL a_bcc   # x0 < 0 -> L_FAIL
+  PUSH 0 PUSH 6 CALL a_bcc                               # x0 == 0 -> L_RD_DONE
+  PUSH -1962934272 PUSH 10 PUSH 10 PUSH 0 CALL a_rrr     # ADD x10, x10, x0
+  PUSH -889192448  PUSH 11 PUSH 11 PUSH 0 CALL a_rrr     # SUB x11, x11, x0
+  PUSH 5 CALL a_b
+
+  # L_RD_PROBE (89): SRC_BUF full -> probe 1 byte; if != 0 (non-EINTR), L_FAIL
+  PUSH 89 CALL def_lbl
+  PUSH 0 PUSH 9 CALL a_movw
+  PUSH 1 PUSH 26 CALL a_movx
+  PUSH 2 PUSH 1 CALL a_movz32
+  PUSH 8 PUSH 63 CALL a_movz32
+  CALL a_svc
+  PUSH -1325395937 CALL e32                              # CMN x0, #4
+  PUSH 0 PUSH 89 CALL a_bcc
+  PUSH 0 PUSH 0 CALL a_cmpxi PUSH 1 PUSH 0 CALL a_bcc    # != 0 -> L_FAIL
+
+  # L_RD_DONE (6): x27 = SRC_END = x10; close(w9)
+  PUSH 6 CALL def_lbl
+  PUSH 27 PUSH 10 CALL a_movx
+  PUSH 0 PUSH 9 CALL a_movw
+  PUSH 8 PUSH 57 CALL a_movz32                           # close = 57
+  CALL a_svc
+
+  # Parse SHIV0 from x10 = SRC_BUF (0x540000), bounded by x27 = SRC_END
+  PUSH 10 PUSH 0x00540000 CALL a_mov32_imm
+  PUSH 2 CALL a_bl                                       # L_PARSE_SKIP
+  PUSH -1862270976 PUSH 0 PUSH 10 PUSH 5 CALL a_rri      # ADD x0, x10, #5
+  PUSH 0 PUSH 27 CALL a_cmpx PUSH 8 PUSH 0 CALL a_bcc    # B.HI L_FAIL (x10+5 > SRC_END)
+  PUSH 0x39400000 PUSH 0 PUSH 10 PUSH 0 CALL a_rri PUSH 0 PUSH 83 CALL a_cmpwi PUSH 1 PUSH 0 CALL a_bcc
+  PUSH 0x39400000 PUSH 0 PUSH 10 PUSH 1 CALL a_rri PUSH 0 PUSH 72 CALL a_cmpwi PUSH 1 PUSH 0 CALL a_bcc
+  PUSH 0x39400000 PUSH 0 PUSH 10 PUSH 2 CALL a_rri PUSH 0 PUSH 73 CALL a_cmpwi PUSH 1 PUSH 0 CALL a_bcc
+  PUSH 0x39400000 PUSH 0 PUSH 10 PUSH 3 CALL a_rri PUSH 0 PUSH 86 CALL a_cmpwi PUSH 1 PUSH 0 CALL a_bcc
+  PUSH 0x39400000 PUSH 0 PUSH 10 PUSH 4 CALL a_rri PUSH 0 PUSH 48 CALL a_cmpwi PUSH 1 PUSH 0 CALL a_bcc
+  PUSH -1862270976 PUSH 10 PUSH 10 PUSH 5 CALL a_rri
+  PUSH 90 CALL a_bl                                      # L_CHK_DELIM
+
+  # Parse CODE_LEN -> w24 (strict non-negative decimal 0..196608, no wrap!)
+  PUSH 91 CALL a_bl                                      # L_PARSE_LEN -> w0
+  PUSH 24 PUSH 0 CALL a_movw
+  PUSH 23 PUSH 0 CALL a_movz32                           # w23 = 0
+
+  # L_LOAD_LOOP (7)
+  PUSH 7 CALL def_lbl
+  PUSH 23 PUSH 24 CALL a_cmpw PUSH 10 PUSH 8 CALL a_bcc  # B.GE L_LOAD_DONE
+  PUSH 3 CALL a_bl                                       # w0 = word
+  PUSH 19 PUSH 5 SHL PUSH 23 PUSH 16 SHL BOR PUSH -1205831680 BOR CALL e32
+  PUSH 0x11000000 PUSH 23 PUSH 23 PUSH 1 CALL a_rri
+  PUSH 7 CALL a_b
+
+  # L_LOAD_DONE (8): reject trailing garbage (including embedded NUL)!
+  PUSH 8 CALL def_lbl
+  PUSH 2 CALL a_bl
+  PUSH 10 PUSH 27 CALL a_cmpx PUSH 1 PUSH 0 CALL a_bcc   # x10 != SRC_END -> L_FAIL
+  PUSH 23 PUSH 0 CALL a_movz32
+  RET
+
+emit_vm_loop_and_ops:
+  # L_LOOP (1)
+  PUSH 1 CALL def_lbl
+  # Check --max-steps if MAX_STEPS ([x25,#24]) != 0
+  PUSH -113246208 PUSH 0 PUSH 25 PUSH 3 CALL a_rri       # LDR x0, [x25, #24]
+  PUSH 0 PUSH 0 CALL a_cmpxi PUSH 0 PUSH 92 CALL a_bcc   # == 0 -> L_STEP_OK (92)
+  PUSH -113246208 PUSH 1 PUSH 25 PUSH 4 CALL a_rri       # LDR x1, [x25, #32]
+  PUSH -1862270976 PUSH 1 PUSH 1 PUSH 1 CALL a_rri       # ADD x1, x1, #1
+  PUSH -117440512 PUSH 1 PUSH 25 PUSH 4 CALL a_rri       # STR x1, [x25, #32]
+  PUSH 0 PUSH 1 CALL a_cmpx PUSH 3 PUSH 0 CALL a_bcc     # B.LO L_FAIL (MAX_STEPS < STEPS)
+  PUSH 92 CALL def_lbl
+
+  PUSH 0 CALL a_fetch                                    # w0 = op
+  PUSH 0 PUSH 0  CALL a_cmpwi PUSH 0 PUSH 20 CALL a_bcc
+  PUSH 0 PUSH 1  CALL a_cmpwi PUSH 0 PUSH 21 CALL a_bcc
+  PUSH 0 PUSH 2  CALL a_cmpwi PUSH 0 PUSH 22 CALL a_bcc
+  PUSH 0 PUSH 3  CALL a_cmpwi PUSH 0 PUSH 23 CALL a_bcc
+  PUSH 0 PUSH 4  CALL a_cmpwi PUSH 0 PUSH 24 CALL a_bcc
+  PUSH 0 PUSH 5  CALL a_cmpwi PUSH 0 PUSH 25 CALL a_bcc
+  PUSH 0 PUSH 6  CALL a_cmpwi PUSH 0 PUSH 26 CALL a_bcc
+  PUSH 0 PUSH 7  CALL a_cmpwi PUSH 0 PUSH 27 CALL a_bcc
+  PUSH 0 PUSH 8  CALL a_cmpwi PUSH 0 PUSH 28 CALL a_bcc
+  PUSH 0 PUSH 9  CALL a_cmpwi PUSH 0 PUSH 29 CALL a_bcc
+  PUSH 0 PUSH 10 CALL a_cmpwi PUSH 0 PUSH 30 CALL a_bcc
+  PUSH 0 PUSH 11 CALL a_cmpwi PUSH 0 PUSH 31 CALL a_bcc
+  PUSH 0 PUSH 12 CALL a_cmpwi PUSH 0 PUSH 32 CALL a_bcc
+  PUSH 0 PUSH 13 CALL a_cmpwi PUSH 0 PUSH 33 CALL a_bcc
+  PUSH 0 PUSH 14 CALL a_cmpwi PUSH 0 PUSH 34 CALL a_bcc
+  PUSH 0 PUSH 15 CALL a_cmpwi PUSH 0 PUSH 35 CALL a_bcc
+  PUSH 0 PUSH 16 CALL a_cmpwi PUSH 0 PUSH 36 CALL a_bcc
+  PUSH 0 PUSH 17 CALL a_cmpwi PUSH 0 PUSH 37 CALL a_bcc
+  PUSH 0 PUSH 18 CALL a_cmpwi PUSH 0 PUSH 38 CALL a_bcc
+  PUSH 0 PUSH 19 CALL a_cmpwi PUSH 0 PUSH 39 CALL a_bcc
+  PUSH 0 PUSH 20 CALL a_cmpwi PUSH 0 PUSH 40 CALL a_bcc
+  PUSH 0 PUSH 21 CALL a_cmpwi PUSH 0 PUSH 41 CALL a_bcc
+  PUSH 0 PUSH 22 CALL a_cmpwi PUSH 0 PUSH 42 CALL a_bcc
+  PUSH 0 PUSH 23 CALL a_cmpwi PUSH 0 PUSH 43 CALL a_bcc
+  PUSH 0 PUSH 24 CALL a_cmpwi PUSH 0 PUSH 44 CALL a_bcc
+  PUSH 0 PUSH 25 CALL a_cmpwi PUSH 0 PUSH 45 CALL a_bcc
+  PUSH 0 PUSH 26 CALL a_cmpwi PUSH 0 PUSH 46 CALL a_bcc
+  PUSH 0 PUSH 27 CALL a_cmpwi PUSH 0 PUSH 47 CALL a_bcc
+  PUSH 0 PUSH 28 CALL a_cmpwi PUSH 0 PUSH 48 CALL a_bcc
+  PUSH 0 PUSH 29 CALL a_cmpwi PUSH 0 PUSH 49 CALL a_bcc
+  PUSH 0 CALL a_b
+
+  # OP 0: HALT
+  PUSH 20 CALL def_lbl
+  PUSH 0 CALL a_spop
+  PUSH 0x12001c00 CALL e32                               # AND w0, w0, #255
+  PUSH 8 PUSH 93 CALL a_movz32
+  CALL a_svc
+
+  # OP 1: PUSH
+  PUSH 21 CALL def_lbl
+  PUSH 0 CALL a_fetch PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # OP 2: DUP
+  PUSH 22 CALL def_lbl
+  PUSH 0 CALL a_spop PUSH 0 CALL a_spush PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # OP 3: DROP
+  PUSH 23 CALL def_lbl
+  PUSH 0 CALL a_spop PUSH 1 CALL a_b
+
+  # OP 4: SWAP
+  PUSH 24 CALL def_lbl
+  PUSH 1 CALL a_spop PUSH 0 CALL a_spop PUSH 1 CALL a_spush PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # OP 5: OVER
+  PUSH 25 CALL def_lbl
+  PUSH 1 CALL a_spop PUSH 0 CALL a_spop PUSH 0 CALL a_spush PUSH 1 CALL a_spush PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # OP 6: ADD
+  PUSH 26 CALL def_lbl
+  PUSH 1 CALL a_spop PUSH 0 CALL a_spop
+  PUSH 0x0b000000 PUSH 0 PUSH 0 PUSH 1 CALL a_rrr
+  PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # OP 7: SUB
+  PUSH 27 CALL def_lbl
+  PUSH 1 CALL a_spop PUSH 0 CALL a_spop
+  PUSH 0x4b000000 PUSH 0 PUSH 0 PUSH 1 CALL a_rrr
+  PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # OP 8: MUL
+  PUSH 28 CALL def_lbl
+  PUSH 1 CALL a_spop PUSH 0 CALL a_spop
+  PUSH 0x1b007c00 PUSH 0 PUSH 0 PUSH 1 CALL a_rrr
+  PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # OP 9: DIV (AArch64 SDIV yields INT32_MIN for INT32_MIN/-1!)
+  PUSH 29 CALL def_lbl
+  PUSH 1 CALL a_spop PUSH 0 CALL a_spop
+  PUSH 1 PUSH 0 CALL a_cmpwi PUSH 0 PUSH 0 CALL a_bcc
+  PUSH 0x1ac00c00 PUSH 0 PUSH 0 PUSH 1 CALL a_rrr
+  PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # OP 10: MOD
+  PUSH 30 CALL def_lbl
+  PUSH 1 CALL a_spop PUSH 0 CALL a_spop
+  PUSH 1 PUSH 0 CALL a_cmpwi PUSH 0 PUSH 0 CALL a_bcc
+  PUSH 0x1ac00c00 PUSH 2 PUSH 0 PUSH 1 CALL a_rrr
+  PUSH 0x1b018040 CALL e32
+  PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # OP 11: LT
+  PUSH 31 CALL def_lbl
+  PUSH 1 CALL a_spop PUSH 0 CALL a_spop
+  PUSH 0 PUSH 1 CALL a_cmpw
+  PUSH 0x1a9fa7e0 CALL e32
+  PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # OP 12: EQ
+  PUSH 32 CALL def_lbl
+  PUSH 1 CALL a_spop PUSH 0 CALL a_spop
+  PUSH 0 PUSH 1 CALL a_cmpw
+  PUSH 0x1a9f17e0 CALL e32
+  PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # OP 13..17: BAND, BOR, BXOR, SHL, SHR
+  PUSH 33 CALL def_lbl
+  PUSH 1 CALL a_spop PUSH 0 CALL a_spop PUSH 0x0a000000 PUSH 0 PUSH 0 PUSH 1 CALL a_rrr PUSH 0 CALL a_spush PUSH 1 CALL a_b
+  PUSH 34 CALL def_lbl
+  PUSH 1 CALL a_spop PUSH 0 CALL a_spop PUSH 0x2a000000 PUSH 0 PUSH 0 PUSH 1 CALL a_rrr PUSH 0 CALL a_spush PUSH 1 CALL a_b
+  PUSH 35 CALL def_lbl
+  PUSH 1 CALL a_spop PUSH 0 CALL a_spop PUSH 0x4a000000 PUSH 0 PUSH 0 PUSH 1 CALL a_rrr PUSH 0 CALL a_spush PUSH 1 CALL a_b
+  PUSH 36 CALL def_lbl
+  PUSH 1 CALL a_spop PUSH 0 CALL a_spop PUSH 0x1ac02000 PUSH 0 PUSH 0 PUSH 1 CALL a_rrr PUSH 0 CALL a_spush PUSH 1 CALL a_b
+  PUSH 37 CALL def_lbl
+  PUSH 1 CALL a_spop PUSH 0 CALL a_spop PUSH 0x1ac02400 PUSH 0 PUSH 0 PUSH 1 CALL a_rrr PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # OP 18: LD8 (live MEM_SIZE at [x25,#40]!)
+  PUSH 38 CALL def_lbl
+  PUSH 0 CALL a_spop
+  PUSH -1186988032 PUSH 2 PUSH 25 PUSH 10 CALL a_rri
+  PUSH 0 PUSH 2 CALL a_cmpw PUSH 2 PUSH 0 CALL a_bcc
+  PUSH 0x38606a80 CALL e32
+  PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # OP 19: ST8
+  PUSH 39 CALL def_lbl
+  PUSH 1 CALL a_spop PUSH 0 CALL a_spop
+  PUSH -1186988032 PUSH 2 PUSH 25 PUSH 10 CALL a_rri
+  PUSH 0 PUSH 2 CALL a_cmpw PUSH 2 PUSH 0 CALL a_bcc
+  PUSH 0x38206a81 CALL e32
+  PUSH 1 CALL a_b
+
+  # OP 20: LD32
+  PUSH 40 CALL def_lbl
+  PUSH 0 CALL a_spop
+  PUSH -1186988032 PUSH 2 PUSH 25 PUSH 10 CALL a_rri
+  PUSH 0x51000000 PUSH 2 PUSH 2 PUSH 3 CALL a_rri
+  PUSH 0 PUSH 2 CALL a_cmpw PUSH 2 PUSH 0 CALL a_bcc
+  PUSH -1201640832 CALL e32
+  PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # OP 21: ST32
+  PUSH 41 CALL def_lbl
+  PUSH 1 CALL a_spop PUSH 0 CALL a_spop
+  PUSH -1186988032 PUSH 2 PUSH 25 PUSH 10 CALL a_rri
+  PUSH 0x51000000 PUSH 2 PUSH 2 PUSH 3 CALL a_rri
+  PUSH 0 PUSH 2 CALL a_cmpw PUSH 2 PUSH 0 CALL a_bcc
+  PUSH -1205835135 CALL e32
+  PUSH 1 CALL a_b
+
+  # OP 22: JMP (fetch into scratch w0, then mov w23, w0 so a_fetch's PC+1 never corrupts target!)
+  PUSH 42 CALL def_lbl
+  PUSH 0 CALL a_fetch PUSH 23 PUSH 0 CALL a_movw PUSH 1 CALL a_b
+
+  # OP 23..28: JZ, CALL, RET, TOR, FROMR, ICALL
+  PUSH 43 CALL def_lbl
+  PUSH 1 CALL a_fetch PUSH 0 CALL a_spop
+  PUSH 0 PUSH 0 CALL a_cmpwi PUSH 1 PUSH 1 CALL a_bcc
+  PUSH 23 PUSH 1 CALL a_movw PUSH 1 CALL a_b
+
+  PUSH 44 CALL def_lbl
+  PUSH 1 CALL a_fetch PUSH 23 CALL a_rpush PUSH 23 PUSH 1 CALL a_movw PUSH 1 CALL a_b
+
+  PUSH 45 CALL def_lbl
+  PUSH 23 CALL a_rpop PUSH 1 CALL a_b
+
+  PUSH 46 CALL def_lbl
+  PUSH 0 CALL a_spop PUSH 0 CALL a_rpush PUSH 1 CALL a_b
+
+  PUSH 47 CALL def_lbl
+  PUSH 0 CALL a_rpop PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  PUSH 48 CALL def_lbl
+  PUSH 1 CALL a_spop PUSH 23 CALL a_rpush PUSH 23 PUSH 1 CALL a_movw PUSH 1 CALL a_b
+
+  # OP 29: SYS (0..7)
+  PUSH 49 CALL def_lbl
+  PUSH 0 CALL a_spop
+  PUSH 0 PUSH 0 CALL a_cmpwi PUSH 0 PUSH 60 CALL a_bcc
+  PUSH 0 PUSH 1 CALL a_cmpwi PUSH 0 PUSH 61 CALL a_bcc
+  PUSH 0 PUSH 2 CALL a_cmpwi PUSH 0 PUSH 62 CALL a_bcc
+  PUSH 0 PUSH 3 CALL a_cmpwi PUSH 0 PUSH 63 CALL a_bcc
+  PUSH 0 PUSH 4 CALL a_cmpwi PUSH 0 PUSH 64 CALL a_bcc
+  PUSH 0 PUSH 5 CALL a_cmpwi PUSH 0 PUSH 65 CALL a_bcc
+  PUSH 0 PUSH 6 CALL a_cmpwi PUSH 0 PUSH 66 CALL a_bcc
+  PUSH 0 PUSH 7 CALL a_cmpwi PUSH 0 PUSH 99 CALL a_bcc
+  PUSH 0 PUSH 8 CALL a_cmpwi PUSH 0 PUSH 102 CALL a_bcc
+  PUSH 0 CALL a_b
+
+  # SYS 0: GETC (with EINTR retry)
+  PUSH 60 CALL def_lbl
+  PUSH 0 PUSH 0 CALL a_movz32
+  PUSH 1 PUSH 26 CALL a_movx
+  PUSH 2 PUSH 1 CALL a_movz32
+  PUSH 8 PUSH 63 CALL a_movz32 CALL a_svc
+  PUSH -1325395937 CALL e32                              # CMN x0, #4
+  PUSH 0 PUSH 60 CALL a_bcc
+  PUSH 0 PUSH 1 CALL a_cmpwi PUSH 1 PUSH 67 CALL a_bcc
+  PUSH 0x39400000 PUSH 0 PUSH 26 PUSH 0 CALL a_rri
+  PUSH 0 CALL a_spush PUSH 1 CALL a_b
+  PUSH 67 CALL def_lbl
+  PUSH 0 PUSH 0 CALL a_movn32
+  PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # SYS 1: PUTC
+  PUSH 61 CALL def_lbl
+  PUSH 0 CALL a_spop
+  PUSH 0x39000000 PUSH 0 PUSH 26 PUSH 0 CALL a_rri
+  PUSH 0 PUSH 1 CALL a_movz32 PUSH 1 PUSH 26 CALL a_movx PUSH 2 PUSH 1 CALL a_movz32
+  PUSH 8 PUSH 64 CALL a_movz32 CALL a_svc
+  PUSH 0 PUSH 0 CALL a_movz32 PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # SYS 2: ERRC
+  PUSH 62 CALL def_lbl
+  PUSH 0 CALL a_spop
+  PUSH 0x39000000 PUSH 0 PUSH 26 PUSH 0 CALL a_rri
+  PUSH 0 PUSH 2 CALL a_movz32 PUSH 1 PUSH 26 CALL a_movx PUSH 2 PUSH 1 CALL a_movz32
+  PUSH 8 PUSH 64 CALL a_movz32 CALL a_svc
+  PUSH 0 PUSH 0 CALL a_movz32 PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # SYS 3: READ_FILE (pp pn dst max -- n|-1) with NO_FS, bounds BEFORE openat, EINTR & read<0!
+  PUSH 63 CALL def_lbl
+  PUSH 11 CALL a_spop PUSH 10 CALL a_spop PUSH 1 CALL a_spop PUSH 0 CALL a_spop
+  PUSH -1186988032 PUSH 12 PUSH 25 PUSH 4 CALL a_rri     # LDR w12, [x25, #16] (NO_FS)
+  PUSH 12 PUSH 0 CALL a_cmpwi PUSH 1 PUSH 70 CALL a_bcc
+  PUSH 10 PUSH 0 CALL a_cmpwi PUSH 11 PUSH 70 CALL a_bcc # dst < 0
+  PUSH 11 PUSH 0 CALL a_cmpwi PUSH 11 PUSH 70 CALL a_bcc # max < 0
+  PUSH -1962934272 PUSH 12 PUSH 10 PUSH 11 CALL a_rrr    # ADD x12, x10, x11
+  PUSH -1186988032 PUSH 13 PUSH 25 PUSH 10 CALL a_rri    # LDR w13, [x25, #40] (MEM_SIZE)
+  PUSH 12 PUSH 13 CALL a_cmpx PUSH 8 PUSH 70 CALL a_bcc  # B.HI L_RF_ERR
+  PUSH 4 CALL a_bl                                       # L_COPY_PATH(w0=pp, w1=pn)
+  PUSH 0 PUSH 0 CALL a_cmpwi PUSH 1 PUSH 70 CALL a_bcc
+  PUSH 0 PUSH 99 CALL a_movn32 PUSH -1824490496 CALL e32 # AT_FDCWD=-100
+  PUSH 1 PUSH 26 CALL a_movx PUSH 2 PUSH 0 CALL a_movz32 PUSH 3 PUSH 0 CALL a_movz32
+  PUSH 8 PUSH 56 CALL a_movz32 CALL a_svc
+  PUSH 0 PUSH 0 CALL a_cmpwi PUSH 11 PUSH 70 CALL a_bcc
+  PUSH 9 PUSH 0 CALL a_movw
+  PUSH -1962934272 PUSH 10 PUSH 20 PUSH 10 CALL a_rrr    # x10 = MEM_BASE + dst
+  PUSH 12 PUSH 0 CALL a_movz32
+  PUSH 68 CALL def_lbl
+  PUSH 11 PUSH 0 CALL a_cmpwi PUSH 13 PUSH 69 CALL a_bcc
+  PUSH 0 PUSH 9 CALL a_movw PUSH 1 PUSH 10 CALL a_movx PUSH 2 PUSH 11 CALL a_movw
+  PUSH 8 PUSH 63 CALL a_movz32 CALL a_svc
+  PUSH -1325395937 CALL e32                              # CMN x0, #4 (EINTR)
+  PUSH 0 PUSH 68 CALL a_bcc
+  PUSH 0 PUSH 0 CALL a_cmpxi PUSH 0 PUSH 69 CALL a_bcc   # EOF
+  PUSH 11 PUSH 93 CALL a_bcc                             # read < 0 -> L_RF_ERR_CLOSE (93)
+  PUSH 0x0b000000 PUSH 12 PUSH 12 PUSH 0 CALL a_rrr
+  PUSH -1962934272 PUSH 10 PUSH 10 PUSH 0 CALL a_rrr
+  PUSH 0x4b000000 PUSH 11 PUSH 11 PUSH 0 CALL a_rrr
+  PUSH 68 CALL a_b
+  PUSH 93 CALL def_lbl
+  PUSH 12 PUSH 0 CALL a_movn32                           # w12 = -1
+  PUSH 69 CALL def_lbl
+  PUSH 0 PUSH 9 CALL a_movw PUSH 8 PUSH 57 CALL a_movz32 CALL a_svc
+  PUSH 12 CALL a_spush PUSH 1 CALL a_b
+  PUSH 70 CALL def_lbl
+  PUSH 0 PUSH 0 CALL a_movn32 PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # SYS 4: WRITE_FILE (pp pn src sn -- n|-1) with NO_FS, RO_FS, bounds BEFORE openat, EINTR & write<=0!
+  PUSH 64 CALL def_lbl
+  PUSH 11 CALL a_spop PUSH 10 CALL a_spop PUSH 1 CALL a_spop PUSH 0 CALL a_spop
+  PUSH -1186988032 PUSH 12 PUSH 25 PUSH 4 CALL a_rri     # NO_FS
+  PUSH 12 PUSH 0 CALL a_cmpwi PUSH 1 PUSH 73 CALL a_bcc
+  PUSH -1186988032 PUSH 12 PUSH 25 PUSH 5 CALL a_rri     # RO_FS
+  PUSH 12 PUSH 0 CALL a_cmpwi PUSH 1 PUSH 73 CALL a_bcc
+  PUSH 10 PUSH 0 CALL a_cmpwi PUSH 11 PUSH 73 CALL a_bcc # src < 0
+  PUSH 11 PUSH 0 CALL a_cmpwi PUSH 11 PUSH 73 CALL a_bcc # sn < 0
+  PUSH -1962934272 PUSH 12 PUSH 10 PUSH 11 CALL a_rrr
+  PUSH -1186988032 PUSH 13 PUSH 25 PUSH 10 CALL a_rri
+  PUSH 12 PUSH 13 CALL a_cmpx PUSH 8 PUSH 73 CALL a_bcc  # B.HI L_WF_ERR
+  PUSH 4 CALL a_bl
+  PUSH 0 PUSH 0 CALL a_cmpwi PUSH 1 PUSH 73 CALL a_bcc
+  PUSH 0 PUSH 99 CALL a_movn32 PUSH -1824490496 CALL e32
+  PUSH 1 PUSH 26 CALL a_movx PUSH 2 PUSH 0x241 CALL a_movz32 PUSH 3 PUSH 0x1a4 CALL a_movz32
+  PUSH 8 PUSH 56 CALL a_movz32 CALL a_svc
+  PUSH 0 PUSH 0 CALL a_cmpwi PUSH 11 PUSH 73 CALL a_bcc
+  PUSH 9 PUSH 0 CALL a_movw
+  PUSH -1962934272 PUSH 10 PUSH 20 PUSH 10 CALL a_rrr
+  PUSH 12 PUSH 0 CALL a_movz32
+  PUSH 71 CALL def_lbl
+  PUSH 11 PUSH 0 CALL a_cmpwi PUSH 13 PUSH 72 CALL a_bcc
+  PUSH 0 PUSH 9 CALL a_movw PUSH 1 PUSH 10 CALL a_movx PUSH 2 PUSH 11 CALL a_movw
+  PUSH 8 PUSH 64 CALL a_movz32 CALL a_svc
+  PUSH -1325395937 CALL e32                              # CMN x0, #4
+  PUSH 0 PUSH 71 CALL a_bcc
+  PUSH 0 PUSH 0 CALL a_cmpxi PUSH 13 PUSH 94 CALL a_bcc  # write <= 0 -> L_WF_ERR_CLOSE (94)
+  PUSH 0x0b000000 PUSH 12 PUSH 12 PUSH 0 CALL a_rrr
+  PUSH -1962934272 PUSH 10 PUSH 10 PUSH 0 CALL a_rrr
+  PUSH 0x4b000000 PUSH 11 PUSH 11 PUSH 0 CALL a_rrr
+  PUSH 71 CALL a_b
+  PUSH 94 CALL def_lbl
+  PUSH 12 PUSH 0 CALL a_movn32                           # w12 = -1
+  PUSH 72 CALL def_lbl
+  PUSH 0 PUSH 9 CALL a_movw PUSH 8 PUSH 57 CALL a_movz32 CALL a_svc
+  PUSH 12 CALL a_spush PUSH 1 CALL a_b
+  PUSH 73 CALL def_lbl
+  PUSH 0 PUSH 0 CALL a_movn32 PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # SYS 5: ARG (idx dst max -- len|-1) with full bounds check!
+  PUSH 65 CALL def_lbl
+  PUSH 2 CALL a_spop PUSH 1 CALL a_spop PUSH 0 CALL a_spop
+  PUSH 0 PUSH 0 CALL a_cmpwi PUSH 11 PUSH 76 CALL a_bcc  # idx < 0
+  PUSH 1 PUSH 0 CALL a_cmpwi PUSH 11 PUSH 76 CALL a_bcc  # dst < 0
+  PUSH 2 PUSH 0 CALL a_cmpwi PUSH 11 PUSH 76 CALL a_bcc  # max < 0
+  PUSH -1962934272 PUSH 3 PUSH 1 PUSH 2 CALL a_rrr       # ADD x3, x1, x2
+  PUSH -1186988032 PUSH 4 PUSH 25 PUSH 10 CALL a_rri
+  PUSH 3 PUSH 4 CALL a_cmpx PUSH 8 PUSH 76 CALL a_bcc    # dst+max > MEM_SIZE
+  PUSH -113246208 PUSH 3 PUSH 25 PUSH 0 CALL a_rri       # LDR x3, [x25, #0] (PROG_ARGC)
+  PUSH 0 PUSH 3 CALL a_cmpx PUSH 10 PUSH 76 CALL a_bcc
+  PUSH -113246208 PUSH 4 PUSH 25 PUSH 1 CALL a_rri       # LDR x4, [x25, #8] (PROG_ARGV)
+  PUSH -127895420 CALL e32                               # LDR x4, [x4, x0, LSL #3]
+  PUSH -1962934272 PUSH 1 PUSH 20 PUSH 1 CALL a_rrr      # x1 = MEM_BASE + dst
+  PUSH 3 PUSH 0 CALL a_movz32
+  PUSH 74 CALL def_lbl
+  PUSH 3 PUSH 2 CALL a_cmpw PUSH 10 PUSH 75 CALL a_bcc
+  PUSH 0x38636885 CALL e32                               # LDRB w5, [x4, x3]
+  PUSH 5 PUSH 0 CALL a_cmpwi PUSH 0 PUSH 75 CALL a_bcc
+  PUSH 0x38236825 CALL e32                               # STRB w5, [x1, x3]
+  PUSH 0x11000000 PUSH 3 PUSH 3 PUSH 1 CALL a_rri
+  PUSH 74 CALL a_b
+  PUSH 75 CALL def_lbl
+  PUSH 3 CALL a_spush PUSH 1 CALL a_b
+  PUSH 76 CALL def_lbl
+  PUSH 0 PUSH 0 CALL a_movn32 PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # SYS 6: MEM_SIZE
+  PUSH 66 CALL def_lbl
+  PUSH -1186988032 PUSH 0 PUSH 25 PUSH 10 CALL a_rri
+  PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # SYS 7: MEM_GROW (delta_pages -- new_size | -1) via Linux sys_mremap (216)!
+  PUSH 99 CALL def_lbl
+  PUSH 0 CALL a_spop                                     # w0 = delta_pages
+  PUSH 0 PUSH 0 CALL a_cmpwi PUSH 0 PUSH 100 CALL a_bcc  # == 0 -> return MEM_SIZE
+  PUSH 0 PUSH 0 CALL a_cmpwi PUSH 11 PUSH 101 CALL a_bcc # < 0 -> -1
+  PUSH 2 PUSH 16 CALL a_movz64
+  PUSH -1698553856 CALL e32                              # LSLV x0, x0, x2 (0x9ac22000)
+  PUSH -1186988032 PUSH 1 PUSH 25 PUSH 10 CALL a_rri     # w1 = old_size (zero-ext to x1)
+  PUSH -1962934272 PUSH 2 PUSH 1 PUSH 0 CALL a_rrr       # x2 = old_size + delta_bytes
+  PUSH 3 PUSH 0x7fff0000 CALL a_mov32_imm
+  PUSH 2 PUSH 3 CALL a_cmpx PUSH 8 PUSH 101 CALL a_bcc   # > MEM_MAX -> -1
+  PUSH 9 PUSH 2 CALL a_movx                              # save new_size in x9
+  PUSH 0 PUSH 20 CALL a_movx                             # x0 = old_addr (x20)
+  PUSH 3 PUSH 1 CALL a_movz32                            # x3 = MREMAP_MAYMOVE (1)
+  PUSH 8 PUSH 216 CALL a_movz32                          # sys_mremap = 216
+  CALL a_svc
+  PUSH -1321206753 CALL e32                              # CMN x0, #4095 (0xb13ffc1f)
+  PUSH 2 PUSH 101 CALL a_bcc                             # B.HS L_MG_ERR
+  PUSH 20 PUSH 0 CALL a_movx                             # x20 = new MEM_BASE!
+  PUSH -1191182336 PUSH 9 PUSH 25 PUSH 10 CALL a_rri     # STR w9, [x25, #40]
+  PUSH 9 CALL a_spush PUSH 1 CALL a_b
+  PUSH 100 CALL def_lbl
+  PUSH -1186988032 PUSH 0 PUSH 25 PUSH 10 CALL a_rri
+  PUSH 0 CALL a_spush PUSH 1 CALL a_b
+  PUSH 101 CALL def_lbl
+  PUSH 0 PUSH 0 CALL a_movn32 PUSH 0 CALL a_spush PUSH 1 CALL a_b
+
+  # SYS 8: HOST_OP (op req_p req_n resp_p resp_max -- -1; standalone ELF default unsupported)
+  PUSH 102 CALL def_lbl
+  PUSH 0 CALL a_spop PUSH 0 CALL a_spop PUSH 0 CALL a_spop PUSH 0 CALL a_spop PUSH 0 CALL a_spop
+  PUSH 0 PUSH 0 CALL a_movn32 PUSH 0 CALL a_spush PUSH 1 CALL a_b
+  RET
+
+emit_helpers:
+  # L_FAIL (0): exit(2)
+  PUSH 0 CALL def_lbl
+  PUSH 0 PUSH 2 CALL a_movz32 PUSH 8 PUSH 93 CALL a_movz32 CALL a_svc
+
+  # Stack & RStack guards:
+  PUSH 58 CALL def_lbl
+  PUSH 15 PUSH 0x00520004 CALL a_mov32_imm
+  PUSH 21 PUSH 15 CALL a_cmpx PUSH 3 PUSH 0 CALL a_bcc CALL a_ret
+  PUSH 79 CALL def_lbl
+  PUSH 15 PUSH 0x00524000 CALL a_mov32_imm
+  PUSH 21 PUSH 15 CALL a_cmpx PUSH 2 PUSH 0 CALL a_bcc CALL a_ret
+  PUSH 80 CALL def_lbl
+  PUSH 15 PUSH 0x00510004 CALL a_mov32_imm
+  PUSH 22 PUSH 15 CALL a_cmpx PUSH 3 PUSH 0 CALL a_bcc CALL a_ret
+  PUSH 81 CALL def_lbl
+  PUSH 15 PUSH 0x00514000 CALL a_mov32_imm
+  PUSH 22 PUSH 15 CALL a_cmpx PUSH 2 PUSH 0 CALL a_bcc CALL a_ret
+
+  # L_CHK_DELIM (90): require x10 >= x27 OR [x10] in {' ','\t','\r','\n','#'}, else L_FAIL
+  PUSH 90 CALL def_lbl
+  PUSH 10 PUSH 27 CALL a_cmpx PUSH 2 PUSH 95 CALL a_bcc
+  PUSH 0x39400000 PUSH 1 PUSH 10 PUSH 0 CALL a_rri
+  PUSH 1 PUSH 32 CALL a_cmpwi PUSH 0 PUSH 95 CALL a_bcc
+  PUSH 1 PUSH 9  CALL a_cmpwi PUSH 0 PUSH 95 CALL a_bcc
+  PUSH 1 PUSH 10 CALL a_cmpwi PUSH 0 PUSH 95 CALL a_bcc
+  PUSH 1 PUSH 13 CALL a_cmpwi PUSH 0 PUSH 95 CALL a_bcc
+  PUSH 1 PUSH 35 CALL a_cmpwi PUSH 0 PUSH 95 CALL a_bcc
+  PUSH 0 CALL a_b
+  PUSH 95 CALL def_lbl
+  CALL a_ret
+
+  # L_PARSE_SKIP (2): strict whitespace (' ','\t','\r','\n') + '#' comments, bounded by x27
+  PUSH 2 CALL def_lbl
+  PUSH 9 CALL def_lbl
+  PUSH 10 PUSH 27 CALL a_cmpx PUSH 2 PUSH 11 CALL a_bcc
+  PUSH 0x39400000 PUSH 0 PUSH 10 PUSH 0 CALL a_rri
+  PUSH 0 PUSH 32 CALL a_cmpwi PUSH 0 PUSH 96 CALL a_bcc
+  PUSH 0 PUSH 9  CALL a_cmpwi PUSH 0 PUSH 96 CALL a_bcc
+  PUSH 0 PUSH 10 CALL a_cmpwi PUSH 0 PUSH 96 CALL a_bcc
+  PUSH 0 PUSH 13 CALL a_cmpwi PUSH 0 PUSH 96 CALL a_bcc
+  PUSH 10 CALL a_b
+  PUSH 96 CALL def_lbl
+  PUSH -1862270976 PUSH 10 PUSH 10 PUSH 1 CALL a_rri PUSH 9 CALL a_b
+  PUSH 10 CALL def_lbl
+  PUSH 0 PUSH 35 CALL a_cmpwi PUSH 1 PUSH 11 CALL a_bcc
+  PUSH 77 CALL def_lbl
+  PUSH -1862270976 PUSH 10 PUSH 10 PUSH 1 CALL a_rri
+  PUSH 10 PUSH 27 CALL a_cmpx PUSH 2 PUSH 11 CALL a_bcc
+  PUSH 0x39400000 PUSH 0 PUSH 10 PUSH 0 CALL a_rri
+  PUSH 0 PUSH 10 CALL a_cmpwi PUSH 1 PUSH 77 CALL a_bcc
+  PUSH -1862270976 PUSH 10 PUSH 10 PUSH 1 CALL a_rri PUSH 9 CALL a_b
+  PUSH 11 CALL def_lbl
+  CALL a_ret
+
+  # L_PARSE_LEN (91): strict non-negative decimal 0..4194304 (no wrap, no '-', saves lr in x14)
+  PUSH 91 CALL def_lbl
+  PUSH 14 PUSH 30 CALL a_movx
+  PUSH 2 CALL a_bl
+  PUSH 0 PUSH 0 CALL a_movz64                            # x0 = acc = 0
+  PUSH 2 PUSH 0 CALL a_movz32                            # w2 = digits = 0
+  PUSH 3 PUSH 10 CALL a_movz64                           # x3 = 10
+  PUSH 4 PUSH 4194304 CALL a_mov32_imm                   # x4 = CODE_MAX
+  PUSH 97 CALL def_lbl
+  PUSH 10 PUSH 27 CALL a_cmpx PUSH 2 PUSH 98 CALL a_bcc
+  PUSH 0x39400000 PUSH 1 PUSH 10 PUSH 0 CALL a_rri
+  PUSH 0x51000000 PUSH 1 PUSH 1 PUSH 48 CALL a_rri
+  PUSH 1 PUSH 10 CALL a_cmpwi PUSH 2 PUSH 98 CALL a_bcc
+  PUSH 2 PUSH 1 CALL a_movz32
+  # x0 = x0 * 10 + x1 (MADD x0, x0, x3, xzr = 0x9b037c00 = -1694270464; ADD x0, x0, x1)
+  PUSH -1694270464 CALL e32
+  PUSH -1962934272 PUSH 0 PUSH 0 PUSH 1 CALL a_rrr
+  PUSH 0 PUSH 4 CALL a_cmpx PUSH 8 PUSH 0 CALL a_bcc     # x0 > 196608 -> L_FAIL
+  PUSH -1862270976 PUSH 10 PUSH 10 PUSH 1 CALL a_rri PUSH 97 CALL a_b
+  PUSH 98 CALL def_lbl
+  PUSH 2 PUSH 0 CALL a_cmpwi PUSH 0 PUSH 0 CALL a_bcc
+  PUSH 90 CALL a_bl
+  PUSH 30 PUSH 14 CALL a_movx CALL a_ret
+
+  # L_PARSE_INT (3): strict! requires >=1 digit + strict delimiter, bounded by x27 (saves lr in x14)
+  PUSH 3 CALL def_lbl
+  PUSH 14 PUSH 30 CALL a_movx
+  PUSH 2 CALL a_bl
+  PUSH 10 PUSH 27 CALL a_cmpx PUSH 2 PUSH 0 CALL a_bcc
+  PUSH 2 PUSH 0 CALL a_movz32                            # w2 = neg
+  PUSH 4 PUSH 0 CALL a_movz32                            # w4 = digits
+  PUSH 0x39400000 PUSH 0 PUSH 10 PUSH 0 CALL a_rri
+  PUSH 0 PUSH 45 CALL a_cmpwi PUSH 1 PUSH 12 CALL a_bcc
+  PUSH 2 PUSH 1 CALL a_movz32
+  PUSH -1862270976 PUSH 10 PUSH 10 PUSH 1 CALL a_rri
+  PUSH 12 CALL def_lbl
+  PUSH 0 PUSH 0 CALL a_movz32
+  PUSH 3 PUSH 10 CALL a_movz32
+  PUSH 13 CALL def_lbl
+  PUSH 10 PUSH 27 CALL a_cmpx PUSH 2 PUSH 14 CALL a_bcc
+  PUSH 0x39400000 PUSH 1 PUSH 10 PUSH 0 CALL a_rri
+  PUSH 0x51000000 PUSH 1 PUSH 1 PUSH 48 CALL a_rri
+  PUSH 1 PUSH 10 CALL a_cmpwi PUSH 2 PUSH 14 CALL a_bcc
+  PUSH 4 PUSH 1 CALL a_movz32
+  PUSH 0x1b007c00 PUSH 0 PUSH 0 PUSH 3 CALL a_rrr
+  PUSH 0x0b000000 PUSH 0 PUSH 0 PUSH 1 CALL a_rrr
+  PUSH -1862270976 PUSH 10 PUSH 10 PUSH 1 CALL a_rri PUSH 13 CALL a_b
+  PUSH 14 CALL def_lbl
+  PUSH 4 PUSH 0 CALL a_cmpwi PUSH 0 PUSH 0 CALL a_bcc
+  PUSH 90 CALL a_bl
+  PUSH 2 PUSH 0 CALL a_cmpwi PUSH 0 PUSH 78 CALL a_bcc
+  PUSH 0x4b000000 PUSH 0 PUSH 31 PUSH 0 CALL a_rrr
+  PUSH 78 CALL def_lbl
+  PUSH 30 PUSH 14 CALL a_movx CALL a_ret
+
+  # L_COPY_PATH (4): validates pp>=0, 0<pn<1024, pp+pn<=16MB, no NUL -> x26 (TMP_BUF)
+  PUSH 4 CALL def_lbl
+  PUSH 0 PUSH 0 CALL a_cmpwi PUSH 11 PUSH 17 CALL a_bcc
+  PUSH 1 PUSH 0 CALL a_cmpwi PUSH 13 PUSH 17 CALL a_bcc
+  PUSH 1 PUSH 1024 CALL a_cmpwi PUSH 10 PUSH 17 CALL a_bcc
+  PUSH -1962934272 PUSH 2 PUSH 0 PUSH 1 CALL a_rrr       # ADD x2, x0, x1
+  PUSH -1186988032 PUSH 3 PUSH 25 PUSH 10 CALL a_rri
+  PUSH 2 PUSH 3 CALL a_cmpx PUSH 8 PUSH 17 CALL a_bcc    # pp+pn > MEM_SIZE -> L_CP_FAIL
+  PUSH -1962934272 PUSH 2 PUSH 20 PUSH 0 CALL a_rrr
+  PUSH 3 PUSH 0 CALL a_movz32
+  PUSH 15 CALL def_lbl
+  PUSH 3 PUSH 1 CALL a_cmpw PUSH 10 PUSH 16 CALL a_bcc
+  PUSH 0x38636844 CALL e32
+  PUSH 4 PUSH 0 CALL a_cmpwi PUSH 0 PUSH 17 CALL a_bcc
+  PUSH 0x38236b44 CALL e32
+  PUSH 0x11000000 PUSH 3 PUSH 3 PUSH 1 CALL a_rri PUSH 15 CALL a_b
+  PUSH 16 CALL def_lbl
+  PUSH 4 PUSH 0 CALL a_movz32
+  PUSH 0x38236b44 CALL e32
+  PUSH 0 PUSH 0 CALL a_movz32 CALL a_ret
+  PUSH 17 CALL def_lbl
+  PUSH 0 PUSH 0 CALL a_movn32 CALL a_ret
+  RET
+
+patch_all:
+  PUSH 96 PUSH 65536 LD32 ST32
+  PUSH 0
+pf_l:
+  DUP PUSH 65532 LD32 LT JZ pf_d
+  DUP PUSH 12 MUL PUSH 66000 ADD
+  DUP LD32
+  OVER PUSH 4 ADD LD32
+  TOR SWAP PUSH 8 ADD LD32
+  PUSH 4 MUL PUSH 65540 ADD LD32
+  OVER SUB PUSH 4 DIV
+  FROMR JZ pf_b26
+  PUSH 524287 BAND PUSH 5 SHL
+  OVER LD32 BOR ST32
+  PUSH 1 ADD JMP pf_l
+pf_b26:
+  PUSH 67108863 BAND
+  OVER LD32 BOR ST32
+  PUSH 1 ADD JMP pf_l
+pf_d:
+  DROP RET
+
+main:
+  PUSH 65536 PUSH 0 ST32
+  PUSH 65532 PUSH 0 ST32
+  CALL emit_elf_headers
+  CALL emit_start_and_loader
+  CALL emit_vm_loop_and_ops
+  CALL emit_helpers
+  CALL patch_all
+
+  PUSH 0 PUSH 70000 PUSH 512 PUSH 5 SYS
+  DUP PUSH 0 LT JZ wf_go DROP PUSH 1 HALT
+wf_go:
+  PUSH 70000 SWAP PUSH 0 PUSH 65536 LD32 PUSH 4 SYS
+  PUSH 0 LT JZ wf_ok PUSH 1 HALT
+wf_ok:
+  PUSH 0 HALT

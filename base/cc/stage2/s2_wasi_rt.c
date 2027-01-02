@@ -37,18 +37,35 @@ static const char *const S2_CORE_RT[] = {
   /* Memory and strings */
   "void *memcpy(void *d, const void *s, unsigned int n) {\n",
   "  unsigned char *a = (unsigned char *)d; const unsigned char *b = (const unsigned char *)s;\n",
-  "  unsigned int i; for (i = 0; i < n; i++) a[i] = b[i]; return d;\n",
+  "  if (n >= 8U && (((unsigned int)a & 3U) == ((unsigned int)b & 3U))) {\n",
+  "    while (n > 0U && ((unsigned int)a & 3U)) { *a++ = *b++; n--; }\n",
+  "    unsigned int *aw = (unsigned int *)a; const unsigned int *bw = (const unsigned int *)b;\n",
+  "    while (n >= 16U) { aw[0]=bw[0]; aw[1]=bw[1]; aw[2]=bw[2]; aw[3]=bw[3]; aw += 4; bw += 4; n -= 16U; }\n",
+  "    while (n >= 4U) { *aw++ = *bw++; n -= 4U; }\n",
+  "    a = (unsigned char *)aw; b = (const unsigned char *)bw;\n",
+  "  }\n",
+  "  while (n-- > 0U) *a++ = *b++;\n",
+  "  return d;\n",
   "}\n",
   "void *memmove(void *d, const void *s, unsigned int n) {\n",
   "  unsigned char *a = (unsigned char *)d; const unsigned char *b = (const unsigned char *)s;\n",
   "  unsigned int i;\n",
-  "  if (a < b) { for (i = 0; i < n; i++) a[i] = b[i]; }\n",
+  "  if (a < b) { return memcpy(d, s, n); }\n",
   "  else if (a > b) { for (i = n; i > 0; i--) a[i - 1] = b[i - 1]; }\n",
   "  return d;\n",
   "}\n",
   "void *memset(void *d, int c, unsigned int n) {\n",
-  "  unsigned char *a = (unsigned char *)d; unsigned int i;\n",
-  "  for (i = 0; i < n; i++) a[i] = (unsigned char)c; return d;\n",
+  "  unsigned char *a = (unsigned char *)d; unsigned char v = (unsigned char)c;\n",
+  "  if (n >= 8U) {\n",
+  "    while (n > 0U && ((unsigned int)a & 3U)) { *a++ = v; n--; }\n",
+  "    unsigned int w = (unsigned int)v; w |= w << 8; w |= w << 16;\n",
+  "    unsigned int *aw = (unsigned int *)a;\n",
+  "    while (n >= 16U) { aw[0]=w; aw[1]=w; aw[2]=w; aw[3]=w; aw += 4; n -= 16U; }\n",
+  "    while (n >= 4U) { *aw++ = w; n -= 4U; }\n",
+  "    a = (unsigned char *)aw;\n",
+  "  }\n",
+  "  while (n-- > 0U) *a++ = v;\n",
+  "  return d;\n",
   "}\n",
   "int memcmp(const void *a, const void *b, unsigned int n) {\n",
   "  const unsigned char *p = (const unsigned char *)a, *q = (const unsigned char *)b;\n",
@@ -365,14 +382,26 @@ static const char *const S2_CORE_RT[] = {
   "  return acc;\n",
   "}\n",
   /* An out-of-range number gives the nearest limit of the result type (C99 7.20.1.4) */
+  "#ifdef __shivm__\nextern int *__errno_location(void);\n#endif\n",
   "static long long _w_strtos(const char *s, char **ep, int base, unsigned long long max) {\n",
   "  int neg, ovf; unsigned long long v = _w_strtou(s, ep, base, &neg, &ovf);\n",
-  "  if (ovf || v > max) return neg ? -(long long)max - 1LL : (long long)max;\n",
+  "  if (ovf || (neg ? (v > max + 1ULL) : (v > max))) {\n",
+  "#ifdef __shivm__\n",
+  "    *__errno_location() = 34;\n",
+  "#endif\n",
+  "    return neg ? -(long long)max - 1LL : (long long)max;\n",
+  "  }\n",
+  "  if (neg && v == max + 1ULL) return -(long long)max - 1LL;\n",
   "  return neg ? -(long long)v : (long long)v;\n",
   "}\n",
   "static unsigned long long _w_strtoz(const char *s, char **ep, int base, unsigned long long max) {\n",
   "  int neg, ovf; unsigned long long v = _w_strtou(s, ep, base, &neg, &ovf);\n",
-  "  if (ovf || v > max) return max;\n",
+  "  if (ovf || v > max) {\n",
+  "#ifdef __shivm__\n",
+  "    *__errno_location() = 34;\n",
+  "#endif\n",
+  "    return max;\n",
+  "  }\n",
   "  return neg ? 0ULL - v : v;\n",
   "}\n",
   "#define _W_LMAX (sizeof(long) == 4 ? 0x7FFFFFFFULL : 0x7FFFFFFFFFFFFFFFULL)\n",
@@ -582,9 +611,14 @@ static const char *const S2_WASI_RT[] = {
 };
 
 /* 1 if the program defines the function `name`. A variable does not count. */
-static int s2_prog_defines(const char *name) {
+int s2_prog_defines(const char *name) {
   long gid = find_global(name);
   return gid >= 0 && G_GLOBS[gid].is_func && G_GLOBS[gid].is_defined;
+}
+
+void s2_append_core_rt(S2Buf *src) {
+  int i;
+  for (i = 0; S2_CORE_RT[i] != NULL; i++) buf_s(src, S2_CORE_RT[i]);
 }
 
 /* Compile the runtime as one more translation unit after the program. No macro,

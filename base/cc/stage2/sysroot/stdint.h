@@ -6,7 +6,7 @@ typedef short int16_t;
 typedef unsigned short uint16_t;
 typedef int int32_t;
 typedef unsigned int uint32_t;
-#if defined(__wasm__)
+#if defined(__wasm__) || defined(__shivm__)
 typedef long long int64_t, intmax_t;
 typedef unsigned long long uint64_t, uintmax_t;
 typedef int intptr_t;
@@ -58,7 +58,7 @@ typedef uint64_t uint_least64_t, uint_fast16_t, uint_fast32_t, uint_fast64_t;
 #define UINT32_C(x) x##U
 #define INTMAX_C(x) INT64_C(x)
 #define UINTMAX_C(x) UINT64_C(x)
-#if defined(__wasm__)
+#if defined(__wasm__) || defined(__shivm__)
 #define SIZE_MAX UINT32_MAX
 #define PTRDIFF_MIN INT32_MIN
 #define PTRDIFF_MAX INT32_MAX

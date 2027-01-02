@@ -50,7 +50,7 @@ typedef struct {
   int tty_draw_w;
   int tty_draw_h;
 
-#if !defined(_WIN32) && !defined(__wasm__)
+#if !defined(_WIN32) && !defined(__wasm__) && !defined(__shivm__)
   /* Web localhost HTTP server state */
   int web_lfd;
   int web_port;
@@ -135,9 +135,11 @@ static cstr gfx_backend_name_c(int bk) {
   }
 }
 
+#if defined(__wasm__) || defined(__shivm__)
 #if defined(__wasm__)
 __attribute__((import_module("shimu"), import_name("present")))
 extern void shimu_host_present(int win_id, const u8 *rgba, int w, int h);
+#endif
 
 static u8 *g_wasm_rgba = NULL;
 static uz  g_wasm_rgba_cap = 0;
@@ -209,7 +211,7 @@ static void gfx_store_last_frame_c(GfxWin *win, GfxFb *fb, int make_bmp) {
 /* ==========================================================================
  * 1. POSIX Helpers: Raw Wayland Wire Protocol (ZERO libwayland-client!)
  * ========================================================================== */
-#if !defined(_WIN32) && !defined(__wasm__)
+#if !defined(_WIN32) && !defined(__wasm__) && !defined(__shivm__)
 
 static void gfx_put_u16le(u8 *p, u16 v) { p[0] = (u8)(v & 0xFFu); p[1] = (u8)(v >> 8); }
 static void gfx_put_u32le(u8 *p, u32 v) {
@@ -1713,7 +1715,7 @@ static void gfx_win32_close_c(GfxWin *win) {
  * 6. Terminal Truecolor Half-Block + SGR Mouse Backend (Works over SSH!)
  * ========================================================================== */
 static int gfx_tty_open_c(GfxWin *win) {
-#if !defined(_WIN32) && !defined(__wasm__)
+#if !defined(_WIN32) && !defined(__wasm__) && !defined(__shivm__)
   if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) return 0;
   if (g_tty_raw_depth == 0) {
     if (tcgetattr(STDIN_FILENO, &g_tty_saved) == 0) {
@@ -1748,7 +1750,7 @@ static int gfx_tty_open_c(GfxWin *win) {
 
 static void gfx_tty_present_c(GfxWin *win, GfxFb *fb) {
   int cols = 80, rows = 24;
-#if !defined(_WIN32) && !defined(__wasm__)
+#if !defined(_WIN32) && !defined(__wasm__) && !defined(__shivm__)
   struct winsize ws;
   if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0 && ws.ws_row > 0) {
     cols = (int)ws.ws_col;
@@ -1825,7 +1827,7 @@ static void gfx_tty_drain_c(GfxWin *win, int timeout_ms, Env *env) {
 }
 
 static void gfx_tty_close_c(GfxWin *win) {
-#if !defined(_WIN32) && !defined(__wasm__)
+#if !defined(_WIN32) && !defined(__wasm__) && !defined(__shivm__)
   if (win->tty_active) {
     win->tty_active = 0;
     if (g_tty_raw_depth > 0) {
@@ -1847,10 +1849,10 @@ static void gfx_tty_close_c(GfxWin *win) {
  * ========================================================================== */
 static void gfx_close_win_internal_c(GfxWin *win) {
   if (!win || !win->used) return;
-#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__wasm__)
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__wasm__) && !defined(__shivm__)
   if (win->backend == GFX_BK_WAYLAND) gfx_wayland_close_c(win);
 #endif
-#if !defined(_WIN32) && !defined(__wasm__)
+#if !defined(_WIN32) && !defined(__wasm__) && !defined(__shivm__)
   if (win->backend == GFX_BK_X11) gfx_x11_close_c(win);
   else if (win->backend == GFX_BK_WEB) gfx_web_close_c(win);
 #endif
@@ -1889,6 +1891,8 @@ static GfxWin *gfx_get_win_c(cstr fn, Val *v) {
 static cstr gfx_detect_default_backend_c(void) {
 #if defined(__wasm__)
   return "browser";
+#elif defined(__shivm__)
+  return "headless";
 #elif defined(_WIN32)
   return "win32";
 #elif defined(__APPLE__)
@@ -1913,7 +1917,7 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
   FN("gfx/backends") {
     CHK_AC(0, 0);
     Val *m = mkm();
-#if defined(__wasm__)
+#if defined(__wasm__) || defined(__shivm__)
     mput(m, "wayland",  V_FALSE);
     mput(m, "x11",      V_FALSE);
     mput(m, "cocoa",    V_FALSE);
@@ -2278,9 +2282,11 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
           Val *vr = bl->u.list.items[i * 3u + 0u];
           Val *vg = bl->u.list.items[i * 3u + 1u];
           Val *vb = bl->u.list.items[i * 3u + 2u];
-          u32 r = (vr->type == T_INT) ? ((u32)vr->u.i & 0xFFu) : 0u;
-          u32 g = (vg->type == T_INT) ? ((u32)vg->u.i & 0xFFu) : 0u;
-          u32 b = (vb->type == T_INT) ? ((u32)vb->u.i & 0xFFu) : 0u;
+          if (vr->type != T_INT || vg->type != T_INT || vb->type != T_INT)
+            RERR("gfx/blit-rgb: expected int byte in list");
+          u32 r = (u32)vr->u.i & 0xFFu;
+          u32 g = (u32)vg->u.i & 0xFFu;
+          u32 b = (u32)vb->u.i & 0xFFu;
           fb->px[i] = (r << 24) | (g << 16) | (b << 8) | 0xFFu;
         }
       }
@@ -2390,7 +2396,7 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
     if (slot < 0) RERR("gfx/open: max open windows (%d) reached", GFX_MAX_WINS);
     GfxWin *win = &g_gfx_wins[slot];
     memset(win, 0, sizeof(*win));
-#if !defined(_WIN32) && !defined(__wasm__)
+#if !defined(_WIN32) && !defined(__wasm__) && !defined(__shivm__)
     win->wl_fd = -1; win->x11_fd = -1; win->web_lfd = -1;
 #endif
     win->used = 1;
@@ -2407,21 +2413,21 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
     if (STREQ(req_bk, "headless")) {
       win->backend = GFX_BK_HEADLESS; ok = 1;
     } else if (STREQ(req_bk, "browser")) {
-#if defined(__wasm__)
+#if defined(__wasm__) || defined(__shivm__)
       win->backend = GFX_BK_BROWSER; ok = 1;
 #endif
     } else if (STREQ(req_bk, "tty")) {
       win->backend = GFX_BK_TTY; ok = gfx_tty_open_c(win);
     } else if (STREQ(req_bk, "web")) {
-#if !defined(_WIN32) && !defined(__wasm__)
+#if !defined(_WIN32) && !defined(__wasm__) && !defined(__shivm__)
       win->backend = GFX_BK_WEB; ok = gfx_web_open_c(win, auto_launch);
 #endif
     } else if (STREQ(req_bk, "wayland")) {
-#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__wasm__)
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__wasm__) && !defined(__shivm__)
       win->backend = GFX_BK_WAYLAND; ok = gfx_wayland_open_c(win);
 #endif
     } else if (STREQ(req_bk, "x11")) {
-#if !defined(_WIN32) && !defined(__wasm__)
+#if !defined(_WIN32) && !defined(__wasm__) && !defined(__shivm__)
       win->backend = GFX_BK_X11; ok = gfx_x11_open_c(win);
 #endif
     } else if (STREQ(req_bk, "cocoa")) {
@@ -2436,6 +2442,9 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
       /* Auto fallback cascade: native OS / browser -> X11 -> TTY -> headless */
 #if defined(__wasm__)
       win->backend = GFX_BK_BROWSER; ok = 1;
+#elif defined(__shivm__)
+      if (STREQ(CAP_OS, "web")) { win->backend = GFX_BK_BROWSER; ok = 1; }
+      else { win->backend = GFX_BK_HEADLESS; ok = 1; }
 #elif defined(_WIN32)
       if (!ok && gfx_win32_open_c(win)) { win->backend = GFX_BK_WIN32; ok = 1; }
 #elif defined(__APPLE__)
@@ -2463,7 +2472,7 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
     mputi(m, "h", win->h / win->scale);
     mputi(m, "scale", win->scale);
     mputs(m, "title", win->title);
-#if !defined(_WIN32) && !defined(__wasm__)
+#if !defined(_WIN32) && !defined(__wasm__) && !defined(__shivm__)
     if (win->backend == GFX_BK_WEB) {
       mputs(m, "url", win->web_url);
       mputi(m, "port", win->web_port);
@@ -2477,17 +2486,17 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
     CHK_AC(2, 2);
     GfxWin *win = gfx_get_win_c("gfx/present", args[0]); CHK_ERR();
     GfxFb *fb   = gfx_get_fb_c("gfx/present", args[1]);  CHK_ERR();
-#if defined(__wasm__)
+#if defined(__wasm__) || defined(__shivm__)
     if (win->backend == GFX_BK_BROWSER) {
       gfx_wasm_present_c(win, fb);
       return V_TRUE;
     }
 #endif
     gfx_store_last_frame_c(win, fb, win->backend == GFX_BK_WEB);
-#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__wasm__)
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__wasm__) && !defined(__shivm__)
     if (win->backend == GFX_BK_WAYLAND) gfx_wayland_present_c(win, fb);
 #endif
-#if !defined(_WIN32) && !defined(__wasm__)
+#if !defined(_WIN32) && !defined(__wasm__) && !defined(__shivm__)
     if (win->backend == GFX_BK_X11) gfx_x11_present_c(win, fb);
     else if (win->backend == GFX_BK_WEB) gfx_web_serve_once_c(win, 0);
 #endif
@@ -2519,10 +2528,10 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
         if (el >= timeout_ms) rem = 0;
         else { i64 d = timeout_ms - el; rem = (d > 25) ? 25 : (int)d; }
       }
-#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__wasm__)
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__wasm__) && !defined(__shivm__)
       if (win->backend == GFX_BK_WAYLAND) wl_recv_drain(win, rem, 0, NULL);
 #endif
-#if !defined(_WIN32) && !defined(__wasm__)
+#if !defined(_WIN32) && !defined(__wasm__) && !defined(__shivm__)
       if (win->backend == GFX_BK_X11) gfx_x11_drain_c(win, rem);
       else if (win->backend == GFX_BK_WEB) gfx_web_serve_once_c(win, rem);
 #endif
@@ -2566,12 +2575,12 @@ static Val *call_builtin_gfx_c(cstr name, Val **args, uz argc, Env *env) {
     GfxWin *win = gfx_get_win_c("gfx/set-title", args[0]); CHK_ERR();
     EXP_T(1, T_STR);
     snprintf(win->title, sizeof(win->title), "%s", args[1]->u.str.s);
-#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__wasm__)
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__wasm__) && !defined(__shivm__)
     if (win->backend == GFX_BK_WAYLAND && win->wl_fd >= 0 && win->wl_id_top) {
       wl_send_str(win->wl_fd, win->wl_id_top, 2u, win->title);
     }
 #endif
-#if !defined(_WIN32) && !defined(__wasm__)
+#if !defined(_WIN32) && !defined(__wasm__) && !defined(__shivm__)
     if (win->backend == GFX_BK_X11 && win->x11_fd >= 0) {
       x11_change_prop_str(win->x11_fd, win->x11_wid, 39u, 31u, win->title);
     }

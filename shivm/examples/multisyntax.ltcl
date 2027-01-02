@@ -1,0 +1,36 @@
+# examples/multisyntax.ltcl — 4 Syntaxes Cooperating in ONE File!
+# Static toolchain headers + C0 block + Lisp function + Tcl proc + verbatim prose!
+needs stdout
+passive on_multisyntax
+import std/arith
+
+# Embedded C0 compiled directly alongside Lisp and Tcl:
+c0 {
+  int gcd(int a, int b) {
+    while (b != 0) {
+      int t = a % b;
+      a = b;
+      b = t;
+    }
+    return a;
+  }
+}
+
+# Pure Lisp recursive function calling standard arithmetic:
+(defn fib (n)
+  (if (< n 2)
+      n
+      (+ (fib (- n 1)) (fib (- n 2)))))
+
+# Tcl proc calling BOTH the C0 `gcd` and Lisp `fib` seamlessly!
+proc combined (x y) {
+  set g (gcd x y)
+  set f (fib 15)
+  return (+ f g)
+}
+
+prose {Multisyntax (C0 + Lisp + Tcl + {verbatim prose}) in ONE file:
+}
+puts (gcd 1071 462)
+puts (fib 15)
+puts (combined 1071 462)

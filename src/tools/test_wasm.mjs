@@ -604,14 +604,6 @@ attempt('"long64" gives a 64-bit `long` and 32-bit pointers', () => {
   return [is(ex.mul_l(3000000000n, 5n), 15000000000n), ex.sizes()];
 }, [true, 1]);
 
-// The JavaScript engine of the browser Studio has 64-bit integers of its own
-attempt('wasm/call passes 64-bit integers', () => {
-  const Shimu = require(path.join(ROOT, 'src', 'web', '01_engine.js'));
-  const bytes = Uint8Array.from(sealed.run(cc99('long long add64(long long a, long long b){ return a + b; } int neg(int x){ return -x; }')));
-  const js = Shimu.createVM({ vfs: new Map([['m.wasm', bytes]]) });
-  return Shimu.valToJson(js.run('(def M (wasm/load (fs/read-bytes "m.wasm"))) (list (wasm/call M "add64" 4294967296 42) (wasm/call M "neg" 7))'));
-}, '[4294967338,-7]');
-
 // The program has no #include, so printf, free and exit are calls without a prototype
 attempt('declarations that agree are legal', () => runWasi(`
 extern void *malloc(unsigned long);

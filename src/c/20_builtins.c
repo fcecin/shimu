@@ -1427,6 +1427,9 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
 #if defined(__wasm__)
   FN("sys/runtime") { CHK_AC(0, 0); return mks("wasm32"); }
   FN("sys/shell")   { CHK_AC(0, 0); return mks("wasm32-c"); }
+#elif defined(__shivm__)
+  FN("sys/runtime") { CHK_AC(0, 0); return mks("shivm"); }
+  FN("sys/shell")   { CHK_AC(0, 0); return mks("shivm-c"); }
 #else
   FN("sys/runtime") { CHK_AC(0, 0); return mks("c"); }
   FN("sys/shell")   { CHK_AC(0, 0); return mks("native-c"); }
@@ -1435,7 +1438,7 @@ static Val *call_builtin_core(cstr name, Val **args, uz argc, Env *env) {
     CHK_AC(2, 3);
     EXP_T(0, T_STR);
     EXP_T(1, T_STR);
-#if defined(__wasm__)
+#if defined(__wasm__) || defined(__shivm__)
     char *aj = NULL;
     if (argc == 3) {
       aj = val_to_json(args[2]);

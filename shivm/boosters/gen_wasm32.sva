@@ -1,0 +1,740 @@
+# boosters/gen_wasm32.sva — Direct .svm -> Standalone WebAssembly 1.0 (.wasm) Compiler!
+# Written in shivm/0! Zero C compiler, zero wabt/wat2wasm, zero Node needed to build .wasm!
+# Emits a valid, self-contained .wasm binary with:
+#   - 16 KiB DSTACK [0x00000000..0x00003FFF], 16 KiB RSTACK [0x00004000..0x00007FFF]
+#   - Embedded VM bytecode data segment at [0x00010000..0x00010000+CODE_LEN*4]
+#   - Growable guest linear memory starting at dynamic 64KiB-aligned MEM_BASE (initial 16 MiB, grows via WASM memory.grow up to ~2 GiB!)
+#   - Exported `memory`, `mem_base` (global i32), and `main() -> i32` (returns exit_code 0..255, or -1 on VM trap)
+#   - Imported `env` host functions: getc, putc, errc, read_file, write_file, arg
+#
+# Memory layout inside gen_wasm32.sva (grows to 96 MiB via SYS 7 at startup):
+#   MEM[0]  = IN_LEN      MEM[4]  = POS         MEM[8]  = CODE_LEN
+#   MEM[12] = OUT_POS     MEM[16] = SEC_POS     MEM[20] = TMP0
+#   MEM[24] = MEM_BASE (dynamic 64KiB-aligned guest memory offset in emitted .wasm)
+#   MEM[1024..1535] = ARG 0 (input .svm path)
+#   MEM[1536..2047] = ARG 1 (output .wasm path)
+#   MEM[65536..16842751]    = SRC_BUF (16 MiB)
+#   MEM[16842752..33619967] = VM_CODE[] (4194304 x 4B = 16 MiB)
+#   MEM[33619968..52494335] = SEC_BUF[] (18 MiB section staging buffer)
+#   MEM[52494336..75563007] = WASM_OUT[] (22 MiB final .wasm buffer)
+
+  JMP main
+
+fail:
+  PUSH 87 PUSH 2 SYS DROP PUSH 65 PUSH 2 SYS DROP PUSH 83 PUSH 2 SYS DROP PUSH 77 PUSH 2 SYS DROP PUSH 10 PUSH 2 SYS DROP
+  PUSH 2 HALT
+
+# ---- Final output buffer (WASM_OUT at 52494336, cap 22 MiB, cursor MEM[12]) ----
+w8:
+  PUSH 12 LD32 DUP PUSH 23068672 LT JZ fail
+  DUP PUSH 1 ADD PUSH 12 SWAP ST32
+  PUSH 52494336 ADD SWAP ST8 RET
+
+w_uleb:
+  # Unsigned LEB128 for non-negative i32
+wul_l:
+  DUP PUSH 127 BAND
+  SWAP PUSH 7 SHR
+  DUP JZ wul_last
+  SWAP PUSH 128 BOR CALL w8
+  JMP wul_l
+wul_last:
+  DROP CALL w8 RET
+
+# ---- Section staging buffer (SEC_BUF at 33619968, cap 18 MiB, cursor MEM[16]) ----
+s8:
+  PUSH 16 LD32 DUP PUSH 18874368 LT JZ fail
+  DUP PUSH 1 ADD PUSH 16 SWAP ST32
+  PUSH 33619968 ADD SWAP ST8 RET
+
+s2: SWAP CALL s8 CALL s8 RET
+s3: TOR SWAP CALL s8 CALL s8 FROMR CALL s8 RET
+s4: TOR TOR SWAP CALL s8 CALL s8 FROMR CALL s8 FROMR CALL s8 RET
+
+s_uleb:
+sul_l:
+  DUP PUSH 127 BAND
+  SWAP PUSH 7 SHR
+  DUP JZ sul_last
+  SWAP PUSH 128 BOR CALL s8
+  JMP sul_l
+sul_last:
+  DROP CALL s8 RET
+
+# Signed LEB128 for any i32 (handles negative numbers properly!)
+s_sleb:
+ssl_l:
+  DUP PUSH 127 BAND           # n b7
+  OVER PUSH 0 LT JZ ssl_pos
+  # Arithmetic right shift by 7 for negative n: (n >> 7) | 0xfe000000
+  SWAP PUSH 7 SHR PUSH -33554432 BOR SWAP
+  JMP ssl_chk
+ssl_pos:
+  SWAP PUSH 7 SHR SWAP
+ssl_chk:
+  # Done iff (n == 0 && (b7 & 64) == 0) || (n == -1 && (b7 & 64) != 0)
+  OVER JZ ssl_z
+  OVER PUSH -1 EQ JZ ssl_more
+  DUP PUSH 64 BAND JZ ssl_more
+  SWAP DROP CALL s8 RET
+ssl_z:
+  DUP PUSH 64 BAND JZ ssl_done
+  JMP ssl_more
+ssl_done:
+  SWAP DROP CALL s8 RET
+ssl_more:
+  PUSH 128 BOR CALL s8
+  JMP ssl_l
+
+# Emit WASM i32.const <val> (0x41 sleb)
+w_i32: PUSH 0x41 CALL s8 CALL s_sleb RET
+# local.get / local.set / local.tee
+w_lget: PUSH 0x20 CALL s8 CALL s_uleb RET
+w_lset: PUSH 0x21 CALL s8 CALL s_uleb RET
+w_ltee: PUSH 0x22 CALL s8 CALL s_uleb RET
+# i32.load align=0 offset=0 -> 0x28 0x00 0x00; i32.store -> 0x36 0x00 0x00
+w_ld32: PUSH 0x28 PUSH 0x00 PUSH 0x00 CALL s3 RET
+w_st32: PUSH 0x36 PUSH 0x00 PUSH 0x00 CALL s3 RET
+w_ld8u: PUSH 0x2d PUSH 0x00 PUSH 0x00 CALL s3 RET
+w_st8:  PUSH 0x3a PUSH 0x00 PUSH 0x00 CALL s3 RET
+# Trap helper inside WASM main(): return -1 (i32.const -1; return)
+w_trap: PUSH -1 CALL w_i32 PUSH 0x0f CALL s8 RET
+
+# Flush section `sec_id` from SEC_BUF[0..MEM[16]] into WASM_OUT
+flush_sec:
+  # ( sec_id -- )
+  CALL w8
+  PUSH 16 LD32 CALL w_uleb
+  PUSH 0
+fs_l:
+  DUP PUSH 16 LD32 LT JZ fs_d
+  DUP PUSH 33619968 ADD LD8 CALL w8
+  PUSH 1 ADD JMP fs_l
+fs_d:
+  DROP
+  PUSH 16 PUSH 0 ST32
+  RET
+
+# Emit ASCII string bytes into SEC_BUF: ( len -- ) preceded by chars? No, helper for short names:
+# Emit length-prefixed name into SEC_BUF
+s_name3: TOR TOR TOR PUSH 3 CALL s8 FROMR CALL s8 FROMR CALL s8 FROMR CALL s8 RET
+s_name4: TOR TOR TOR TOR PUSH 4 CALL s8 FROMR CALL s8 FROMR CALL s8 FROMR CALL s8 FROMR CALL s8 RET
+
+# ---- Strict .svm parser ----
+is_ws_ch:
+  # ( ch -- 0|1 ) true iff ' '(32), '\t'(9), '\n'(10), '\r'(13)
+  DUP PUSH 32 EQ JZ iwc1 DROP PUSH 1 RET
+iwc1: DUP PUSH 9 EQ JZ iwc2 DROP PUSH 1 RET
+iwc2: DUP PUSH 10 EQ JZ iwc3 DROP PUSH 1 RET
+iwc3: PUSH 13 EQ RET
+
+is_delim:
+  # ( pos -- 0|1 ) true iff pos >= IN_LEN or SRC[pos] is ws or '#'
+  DUP PUSH 0 LD32 LT JZ id_yes
+  PUSH 65536 ADD LD8
+  DUP PUSH 35 EQ JZ id_ws DROP PUSH 1 RET
+id_ws: CALL is_ws_ch RET
+id_yes: DROP PUSH 1 RET
+
+skip_ws:
+  PUSH 4 LD32
+sw_l:
+  DUP PUSH 0 LD32 LT JZ sw_d
+  DUP PUSH 65536 ADD LD8
+  DUP CALL is_ws_ch JZ sw_c
+  DROP PUSH 1 ADD JMP sw_l
+sw_c:
+  PUSH 35 EQ JZ sw_d
+sw_cl:
+  PUSH 1 ADD
+  DUP PUSH 0 LD32 LT JZ sw_d
+  DUP PUSH 65536 ADD LD8
+  PUSH 10 EQ JZ sw_cl
+  PUSH 1 ADD JMP sw_l
+sw_d:
+  PUSH 4 SWAP ST32 RET
+
+parse_int:
+  CALL skip_ws
+  PUSH 4 LD32 DUP PUSH 0 LD32 LT JZ fail
+  PUSH 0 PUSH 20 SWAP ST32            # MEM[20] = digits = 0
+  PUSH 0 SWAP                         # neg=0 pos
+  DUP PUSH 65536 ADD LD8 PUSH 45 EQ JZ pi_pos
+  SWAP DROP PUSH 1 SWAP PUSH 1 ADD
+pi_pos:
+  PUSH 0                              # neg pos acc=0
+pi_l:
+  OVER PUSH 0 LD32 LT JZ pi_d
+  OVER PUSH 65536 ADD LD8 PUSH 48 SUB
+  DUP PUSH 0 LT JZ pi_c1 DROP JMP pi_d
+pi_c1:
+  DUP PUSH 10 LT JZ pi_c2
+  PUSH 1 PUSH 20 SWAP ST32            # digits = 1
+  SWAP PUSH 10 MUL ADD SWAP PUSH 1 ADD SWAP JMP pi_l
+pi_c2:
+  DROP
+pi_d:
+  OVER CALL is_delim JZ fail
+  PUSH 20 LD32 JZ fail
+  SWAP PUSH 4 SWAP ST32
+  SWAP JZ pi_ret
+  PUSH 0 SWAP SUB
+pi_ret:
+  RET
+
+parse_len:
+  CALL skip_ws
+  PUSH 4 LD32 DUP PUSH 0 LD32 LT JZ fail
+  PUSH 0 PUSH 20 SWAP ST32            # digits=0
+  PUSH 0                              # pos acc=0
+pl_l:
+  OVER PUSH 0 LD32 LT JZ pl_d
+  OVER PUSH 65536 ADD LD8 PUSH 48 SUB
+  DUP PUSH 0 LT JZ pl_c1 DROP JMP pl_d
+pl_c1:
+  DUP PUSH 10 LT JZ pl_c2
+  PUSH 1 PUSH 20 SWAP ST32
+  SWAP PUSH 10 MUL ADD
+  DUP PUSH 4194305 LT JZ fail
+  SWAP PUSH 1 ADD SWAP JMP pl_l
+pl_c2:
+  DROP
+pl_d:
+  OVER CALL is_delim JZ fail
+  PUSH 20 LD32 JZ fail
+  SWAP PUSH 4 SWAP ST32
+  RET
+
+load_svm:
+  CALL skip_ws
+  PUSH 4 LD32
+  DUP PUSH 5 ADD PUSH 0 LD32 LT JZ fail
+  DUP PUSH 65536 ADD LD8 PUSH 83 EQ JZ fail
+  DUP PUSH 1 ADD PUSH 65536 ADD LD8 PUSH 72 EQ JZ fail
+  DUP PUSH 2 ADD PUSH 65536 ADD LD8 PUSH 73 EQ JZ fail
+  DUP PUSH 3 ADD PUSH 65536 ADD LD8 PUSH 86 EQ JZ fail
+  DUP PUSH 4 ADD PUSH 65536 ADD LD8 PUSH 48 EQ JZ fail
+  PUSH 5 ADD DUP CALL is_delim JZ fail
+  PUSH 4 SWAP ST32
+  CALL parse_len
+  PUSH 8 SWAP ST32
+  PUSH 0
+ls_loop:
+  DUP PUSH 8 LD32 LT JZ ls_done
+  CALL parse_int
+  OVER PUSH 4 MUL PUSH 16842752 ADD SWAP ST32
+  PUSH 1 ADD JMP ls_loop
+ls_done:
+  DROP
+  CALL skip_ws
+  PUSH 4 LD32 PUSH 0 LD32 EQ JZ fail
+  RET
+
+# ---- Emit WASM Sections ----
+# Type section (id=1): 5 function types:
+#   type 0: () -> (i32)                         [getc, main]
+#   type 1: (i32) -> (i32)                      [putc, errc]
+#   type 2: (i32, i32, i32, i32) -> (i32)       [read_file, write_file]
+#   type 3: (i32, i32, i32) -> (i32)            [arg]
+#   type 4: (i32, i32, i32, i32, i32) -> (i32)  [host]
+emit_type_sec:
+  PUSH 16 PUSH 0 ST32
+  PUSH 5 CALL s_uleb
+  # type 0: 0x60 0 1 0x7f
+  PUSH 0x60 PUSH 0 PUSH 1 PUSH 0x7f CALL s4
+  # type 1: 0x60 1 0x7f 1 0x7f
+  PUSH 0x60 PUSH 1 PUSH 0x7f CALL s3 PUSH 1 PUSH 0x7f CALL s2
+  # type 2: 0x60 4 0x7f 0x7f 0x7f 0x7f 1 0x7f
+  PUSH 0x60 PUSH 4 CALL s2 PUSH 0x7f PUSH 0x7f PUSH 0x7f PUSH 0x7f CALL s4 PUSH 1 PUSH 0x7f CALL s2
+  # type 3: 0x60 3 0x7f 0x7f 0x7f 1 0x7f
+  PUSH 0x60 PUSH 3 CALL s2 PUSH 0x7f PUSH 0x7f PUSH 0x7f CALL s3 PUSH 1 PUSH 0x7f CALL s2
+  # type 4: 0x60 5 0x7f 0x7f 0x7f 0x7f 0x7f 1 0x7f
+  PUSH 0x60 PUSH 5 CALL s2 PUSH 0x7f PUSH 0x7f PUSH 0x7f PUSH 0x7f CALL s4 PUSH 0x7f PUSH 1 PUSH 0x7f CALL s3
+  PUSH 1 CALL flush_sec
+  RET
+
+# Import section (id=2): 7 imports from "env":
+#   func 0: env.getc (type 0)
+#   func 1: env.putc (type 1)
+#   func 2: env.errc (type 1)
+#   func 3: env.read (type 2)
+#   func 4: env.writ (type 2)
+#   func 5: env.arg  (type 3)
+#   func 6: env.host (type 4)
+emit_env: PUSH 101 PUSH 110 PUSH 118 CALL s_name3 RET
+
+emit_import_sec:
+  PUSH 16 PUSH 0 ST32
+  PUSH 7 CALL s_uleb
+  CALL emit_env PUSH 103 PUSH 101 PUSH 116 PUSH 99 CALL s_name4 PUSH 0 PUSH 0 CALL s2
+  CALL emit_env PUSH 112 PUSH 117 PUSH 116 PUSH 99 CALL s_name4 PUSH 0 PUSH 1 CALL s2
+  CALL emit_env PUSH 101 PUSH 114 PUSH 114 PUSH 99 CALL s_name4 PUSH 0 PUSH 1 CALL s2
+  CALL emit_env PUSH 114 PUSH 101 PUSH 97 PUSH 100 CALL s_name4 PUSH 0 PUSH 2 CALL s2
+  CALL emit_env PUSH 119 PUSH 114 PUSH 105 PUSH 116 CALL s_name4 PUSH 0 PUSH 2 CALL s2
+  CALL emit_env PUSH 97 PUSH 114 PUSH 103 CALL s_name3 PUSH 0 PUSH 3 CALL s2
+  CALL emit_env PUSH 104 PUSH 111 PUSH 115 PUSH 116 CALL s_name4 PUSH 0 PUSH 4 CALL s2
+  PUSH 2 CALL flush_sec
+  RET
+
+# Function section (id=3): 1 defined func (func 7 = main, type 0)
+emit_func_sec:
+  PUSH 16 PUSH 0 ST32
+  PUSH 1 PUSH 0 CALL s2
+  PUSH 3 CALL flush_sec
+  RET
+
+# Memory section (id=5): 1 memory, min = (MEM_BASE >> 16) + 256 pages (VM internals + 16 MiB guest RAM)
+emit_mem_sec:
+  PUSH 16 PUSH 0 ST32
+  PUSH 1 CALL s8
+  PUSH 0 CALL s8             # limits: min only (growable up to ~2 GiB!)
+  PUSH 24 LD32 PUSH 16 SHR PUSH 256 ADD CALL s_uleb
+  PUSH 5 CALL flush_sec
+  RET
+
+# Global section (id=6): 1 immutable i32 global (idx=0) = MEM_BASE (MEM[24])
+emit_global_sec:
+  PUSH 16 PUSH 0 ST32
+  PUSH 1 CALL s_uleb
+  PUSH 0x7f PUSH 0x00 CALL s2       # i32, const
+  PUSH 24 LD32 CALL w_i32
+  PUSH 0x0b CALL s8
+  PUSH 6 CALL flush_sec
+  RET
+
+# Export section (id=7): export "memory" (mem 0), "main" (func 7), "mem_base" (global 0)
+emit_export_sec:
+  PUSH 16 PUSH 0 ST32
+  PUSH 3 CALL s_uleb
+  # "memory" (6 bytes), kind=2, idx=0
+  PUSH 6 CALL s8
+  PUSH 109 PUSH 101 PUSH 109 CALL s3 PUSH 111 PUSH 114 PUSH 121 CALL s3
+  PUSH 2 PUSH 0 CALL s2
+  # "main" (4 bytes), kind=0, idx=7
+  PUSH 109 PUSH 97 PUSH 105 PUSH 110 CALL s_name4
+  PUSH 0 PUSH 7 CALL s2
+  # "mem_base" (8 bytes), kind=3 (global), idx=0
+  PUSH 8 CALL s8
+  PUSH 109 PUSH 101 PUSH 109 PUSH 95 CALL s4
+  PUSH 98 PUSH 97 PUSH 115 PUSH 101 CALL s4
+  PUSH 3 PUSH 0 CALL s2
+  PUSH 7 CALL flush_sec
+  RET
+
+# ---- Helpers for emitting WASM VM instructions inside main() ----
+# Locals in main() (all i32):
+#   0 = pc, 1 = sp (byte offset from DSTACK=0x00000000, 0..16384),
+#   2 = rp (byte offset from RSTACK=0x00004000, 0..16384),
+#   3 = op, 4 = a, 5 = b, 6 = t, 7 = sys, 8 = mem_size (starts at 16777216)
+#
+# Stack push/pop helpers in WASM:
+emit_spush:
+  TOR
+  PUSH 1 CALL w_lget PUSH 16384 CALL w_i32 PUSH 0x4f CALL s8
+  PUSH 0x04 PUSH 0x40 CALL s2 CALL w_trap PUSH 0x0b CALL s8
+  PUSH 1 CALL w_lget
+  FROMR CALL w_lget CALL w_st32
+  PUSH 1 CALL w_lget PUSH 4 CALL w_i32 PUSH 0x6a CALL s8 PUSH 1 CALL w_lset
+  RET
+
+emit_spop:
+  TOR
+  PUSH 1 CALL w_lget PUSH 4 CALL w_i32 PUSH 0x49 CALL s8
+  PUSH 0x04 PUSH 0x40 CALL s2 CALL w_trap PUSH 0x0b CALL s8
+  PUSH 1 CALL w_lget PUSH 4 CALL w_i32 PUSH 0x6b CALL s8 PUSH 1 CALL w_ltee
+  CALL w_ld32
+  FROMR CALL w_lset
+  RET
+
+emit_rpush:
+  TOR
+  PUSH 2 CALL w_lget PUSH 16384 CALL w_i32 PUSH 0x4f CALL s8
+  PUSH 0x04 PUSH 0x40 CALL s2 CALL w_trap PUSH 0x0b CALL s8
+  PUSH 0x00004000 CALL w_i32 PUSH 2 CALL w_lget PUSH 0x6a CALL s8
+  FROMR CALL w_lget CALL w_st32
+  PUSH 2 CALL w_lget PUSH 4 CALL w_i32 PUSH 0x6a CALL s8 PUSH 2 CALL w_lset
+  RET
+
+emit_rpop:
+  TOR
+  PUSH 2 CALL w_lget PUSH 4 CALL w_i32 PUSH 0x49 CALL s8
+  PUSH 0x04 PUSH 0x40 CALL s2 CALL w_trap PUSH 0x0b CALL s8
+  PUSH 2 CALL w_lget PUSH 4 CALL w_i32 PUSH 0x6b CALL s8 PUSH 2 CALL w_ltee
+  PUSH 0x00004000 CALL w_i32 PUSH 0x6a CALL s8 CALL w_ld32
+  FROMR CALL w_lset
+  RET
+
+# fetch_code ( loc -- ) : if pc >= CODE_LEN trap; loc = [0x00010000 + pc*4]; pc++
+emit_fetch:
+  TOR
+  PUSH 0 CALL w_lget PUSH 8 LD32 CALL w_i32 PUSH 0x4f CALL s8
+  PUSH 0x04 PUSH 0x40 CALL s2 CALL w_trap PUSH 0x0b CALL s8
+  PUSH 0x00010000 CALL w_i32 PUSH 0 CALL w_lget PUSH 2 CALL w_i32 PUSH 0x74 CALL s8 PUSH 0x6a CALL s8
+  CALL w_ld32 FROMR CALL w_lset
+  PUSH 0 CALL w_lget PUSH 1 CALL w_i32 PUSH 0x6a CALL s8 PUSH 0 CALL w_lset
+  RET
+
+# Emit binary op: pop b (5), pop a (4), a = a <wasm_op> b, push a (4)
+emit_binop:
+  # ( wasm_op -- )
+  TOR
+  PUSH 5 CALL emit_spop
+  PUSH 4 CALL emit_spop
+  PUSH 4 CALL w_lget PUSH 5 CALL w_lget FROMR CALL s8
+  PUSH 4 CALL w_lset
+  PUSH 4 CALL emit_spush
+  RET
+
+# Code section (id=10): single function body for main()
+emit_code_sec:
+  # First build function body into SEC_BUF, then wrap with body_len + count=1!
+  PUSH 16 PUSH 0 ST32
+  # Locals: 1 group of 9 i32 locals (0..8; local 8 = mem_size = 16777216)
+  PUSH 1 PUSH 9 PUSH 0x7f CALL s3
+  PUSH 16777216 CALL w_i32 PUSH 8 CALL w_lset
+
+  # Outer loop (block 0x02 / loop 0x03):
+  PUSH 0x03 PUSH 0x40 CALL s2     # loop $L
+
+  # Fetch op into local 3
+  PUSH 3 CALL emit_fetch
+
+  # Nested blocks for br_table over 30 opcodes (0..29) + default trap (30):
+  # Open 31 blocks (0x02 0x40)
+  PUSH 0
+wb_open:
+  DUP PUSH 31 LT JZ wb_tbl
+  PUSH 0x02 PUSH 0x40 CALL s2
+  PUSH 1 ADD JMP wb_open
+wb_tbl:
+  DROP
+  # local.get 3; br_table 30 [0..29] 30
+  PUSH 3 CALL w_lget
+  PUSH 0x0e CALL s8               # br_table
+  PUSH 30 CALL s_uleb
+  PUSH 0
+wbt_l:
+  DUP PUSH 31 LT JZ wbt_d
+  DUP CALL s_uleb
+  PUSH 1 ADD JMP wbt_l
+wbt_d:
+  DROP
+
+  # Case 0: HALT -> pop a (4); return (a & 255)
+  PUSH 0x0b CALL s8
+  PUSH 4 CALL emit_spop
+  PUSH 4 CALL w_lget PUSH 255 CALL w_i32 PUSH 0x71 CALL s8 PUSH 0x0f CALL s8
+
+  # Case 1: PUSH -> fetch a (4); spush 4; br $L (depth 29)
+  PUSH 0x0b CALL s8
+  PUSH 4 CALL emit_fetch PUSH 4 CALL emit_spush PUSH 0x0c CALL s8 PUSH 29 CALL s_uleb
+
+  # Case 2: DUP
+  PUSH 0x0b CALL s8
+  PUSH 4 CALL emit_spop PUSH 4 CALL emit_spush PUSH 4 CALL emit_spush PUSH 0x0c CALL s8 PUSH 28 CALL s_uleb
+
+  # Case 3: DROP
+  PUSH 0x0b CALL s8
+  PUSH 4 CALL emit_spop PUSH 0x0c CALL s8 PUSH 27 CALL s_uleb
+
+  # Case 4: SWAP
+  PUSH 0x0b CALL s8
+  PUSH 5 CALL emit_spop PUSH 4 CALL emit_spop PUSH 5 CALL emit_spush PUSH 4 CALL emit_spush PUSH 0x0c CALL s8 PUSH 26 CALL s_uleb
+
+  # Case 5: OVER
+  PUSH 0x0b CALL s8
+  PUSH 5 CALL emit_spop PUSH 4 CALL emit_spop PUSH 4 CALL emit_spush PUSH 5 CALL emit_spush PUSH 4 CALL emit_spush PUSH 0x0c CALL s8 PUSH 25 CALL s_uleb
+
+  # Case 6: ADD (0x6a)
+  PUSH 0x0b CALL s8 PUSH 0x6a CALL emit_binop PUSH 0x0c CALL s8 PUSH 24 CALL s_uleb
+  # Case 7: SUB (0x6b)
+  PUSH 0x0b CALL s8 PUSH 0x6b CALL emit_binop PUSH 0x0c CALL s8 PUSH 23 CALL s_uleb
+  # Case 8: MUL (0x6c)
+  PUSH 0x0b CALL s8 PUSH 0x6c CALL emit_binop PUSH 0x0c CALL s8 PUSH 22 CALL s_uleb
+
+  # Case 9: DIV (guard b==0 -> trap, a==INT32_MIN && b==-1 -> INT32_MIN)
+  PUSH 0x0b CALL s8
+  PUSH 5 CALL emit_spop PUSH 4 CALL emit_spop
+  PUSH 5 CALL w_lget PUSH 0x45 CALL s8 # i32.eqz
+  PUSH 0x04 PUSH 0x40 CALL s2 CALL w_trap PUSH 0x0b CALL s8
+  PUSH 4 CALL w_lget PUSH -2147483648 CALL w_i32 PUSH 0x46 CALL s8
+  PUSH 5 CALL w_lget PUSH -1 CALL w_i32 PUSH 0x46 CALL s8 PUSH 0x71 CALL s8
+  PUSH 0x04 PUSH 0x40 CALL s2
+  PUSH -2147483648 CALL w_i32 PUSH 4 CALL w_lset
+  PUSH 0x05 CALL s8
+  PUSH 4 CALL w_lget PUSH 5 CALL w_lget PUSH 0x6d CALL s8 PUSH 4 CALL w_lset
+  PUSH 0x0b CALL s8
+  PUSH 4 CALL emit_spush PUSH 0x0c CALL s8 PUSH 21 CALL s_uleb
+
+  # Case 10: MOD
+  PUSH 0x0b CALL s8
+  PUSH 5 CALL emit_spop PUSH 4 CALL emit_spop
+  PUSH 5 CALL w_lget PUSH 0x45 CALL s8
+  PUSH 0x04 PUSH 0x40 CALL s2 CALL w_trap PUSH 0x0b CALL s8
+  PUSH 4 CALL w_lget PUSH -2147483648 CALL w_i32 PUSH 0x46 CALL s8
+  PUSH 5 CALL w_lget PUSH -1 CALL w_i32 PUSH 0x46 CALL s8 PUSH 0x71 CALL s8
+  PUSH 0x04 PUSH 0x40 CALL s2
+  PUSH 0 CALL w_i32 PUSH 4 CALL w_lset
+  PUSH 0x05 CALL s8
+  PUSH 4 CALL w_lget PUSH 5 CALL w_lget PUSH 0x6f CALL s8 PUSH 4 CALL w_lset
+  PUSH 0x0b CALL s8
+  PUSH 4 CALL emit_spush PUSH 0x0c CALL s8 PUSH 20 CALL s_uleb
+
+  # Case 11: LT (i32.lt_s = 0x48)
+  PUSH 0x0b CALL s8 PUSH 0x48 CALL emit_binop PUSH 0x0c CALL s8 PUSH 19 CALL s_uleb
+  # Case 12: EQ (i32.eq = 0x46)
+  PUSH 0x0b CALL s8 PUSH 0x46 CALL emit_binop PUSH 0x0c CALL s8 PUSH 18 CALL s_uleb
+  # Case 13: BAND (0x71)
+  PUSH 0x0b CALL s8 PUSH 0x71 CALL emit_binop PUSH 0x0c CALL s8 PUSH 17 CALL s_uleb
+  # Case 14: BOR (0x72)
+  PUSH 0x0b CALL s8 PUSH 0x72 CALL emit_binop PUSH 0x0c CALL s8 PUSH 16 CALL s_uleb
+  # Case 15: BXOR (0x73)
+  PUSH 0x0b CALL s8 PUSH 0x73 CALL emit_binop PUSH 0x0c CALL s8 PUSH 15 CALL s_uleb
+  # Case 16: SHL (0x74)
+  PUSH 0x0b CALL s8 PUSH 0x74 CALL emit_binop PUSH 0x0c CALL s8 PUSH 14 CALL s_uleb
+  # Case 17: SHR (i32.shr_u = 0x76)
+  PUSH 0x0b CALL s8 PUSH 0x76 CALL emit_binop PUSH 0x0c CALL s8 PUSH 13 CALL s_uleb
+
+  # Case 18: LD8 (bounds < mem_size, addr + MEM_BASE)
+  PUSH 0x0b CALL s8
+  PUSH 4 CALL emit_spop
+  PUSH 4 CALL w_lget PUSH 8 CALL w_lget PUSH 0x4f CALL s8
+  PUSH 0x04 PUSH 0x40 CALL s2 CALL w_trap PUSH 0x0b CALL s8
+  PUSH 4 CALL w_lget PUSH 24 LD32 CALL w_i32 PUSH 0x6a CALL s8 CALL w_ld8u PUSH 4 CALL w_lset
+  PUSH 4 CALL emit_spush PUSH 0x0c CALL s8 PUSH 12 CALL s_uleb
+
+  # Case 19: ST8
+  PUSH 0x0b CALL s8
+  PUSH 5 CALL emit_spop PUSH 4 CALL emit_spop
+  PUSH 4 CALL w_lget PUSH 8 CALL w_lget PUSH 0x4f CALL s8
+  PUSH 0x04 PUSH 0x40 CALL s2 CALL w_trap PUSH 0x0b CALL s8
+  PUSH 4 CALL w_lget PUSH 24 LD32 CALL w_i32 PUSH 0x6a CALL s8 PUSH 5 CALL w_lget CALL w_st8
+  PUSH 0x0c CALL s8 PUSH 11 CALL s_uleb
+
+  # Case 20: LD32
+  PUSH 0x0b CALL s8
+  PUSH 4 CALL emit_spop
+  PUSH 4 CALL w_lget PUSH 8 CALL w_lget PUSH 3 CALL w_i32 PUSH 0x6b CALL s8 PUSH 0x4f CALL s8
+  PUSH 0x04 PUSH 0x40 CALL s2 CALL w_trap PUSH 0x0b CALL s8
+  PUSH 4 CALL w_lget PUSH 24 LD32 CALL w_i32 PUSH 0x6a CALL s8 CALL w_ld32 PUSH 4 CALL w_lset
+  PUSH 4 CALL emit_spush PUSH 0x0c CALL s8 PUSH 10 CALL s_uleb
+
+  # Case 21: ST32
+  PUSH 0x0b CALL s8
+  PUSH 5 CALL emit_spop PUSH 4 CALL emit_spop
+  PUSH 4 CALL w_lget PUSH 8 CALL w_lget PUSH 3 CALL w_i32 PUSH 0x6b CALL s8 PUSH 0x4f CALL s8
+  PUSH 0x04 PUSH 0x40 CALL s2 CALL w_trap PUSH 0x0b CALL s8
+  PUSH 4 CALL w_lget PUSH 24 LD32 CALL w_i32 PUSH 0x6a CALL s8 PUSH 5 CALL w_lget CALL w_st32
+  PUSH 0x0c CALL s8 PUSH 9 CALL s_uleb
+
+  # Case 22: JMP
+  PUSH 0x0b CALL s8
+  PUSH 6 CALL emit_fetch PUSH 6 CALL w_lget PUSH 0 CALL w_lset
+  PUSH 0x0c CALL s8 PUSH 8 CALL s_uleb
+
+  # Case 23: JZ
+  PUSH 0x0b CALL s8
+  PUSH 6 CALL emit_fetch PUSH 4 CALL emit_spop
+  PUSH 4 CALL w_lget PUSH 0x45 CALL s8
+  PUSH 0x04 PUSH 0x40 CALL s2 PUSH 6 CALL w_lget PUSH 0 CALL w_lset PUSH 0x0b CALL s8
+  PUSH 0x0c CALL s8 PUSH 7 CALL s_uleb
+
+  # Case 24: CALL
+  PUSH 0x0b CALL s8
+  PUSH 6 CALL emit_fetch PUSH 0 CALL emit_rpush PUSH 6 CALL w_lget PUSH 0 CALL w_lset
+  PUSH 0x0c CALL s8 PUSH 6 CALL s_uleb
+
+  # Case 25: RET
+  PUSH 0x0b CALL s8
+  PUSH 0 CALL emit_rpop
+  PUSH 0x0c CALL s8 PUSH 5 CALL s_uleb
+
+  # Case 26: TOR
+  PUSH 0x0b CALL s8
+  PUSH 4 CALL emit_spop PUSH 4 CALL emit_rpush
+  PUSH 0x0c CALL s8 PUSH 4 CALL s_uleb
+
+  # Case 27: FROMR
+  PUSH 0x0b CALL s8
+  PUSH 4 CALL emit_rpop PUSH 4 CALL emit_spush
+  PUSH 0x0c CALL s8 PUSH 3 CALL s_uleb
+
+  # Case 28: ICALL
+  PUSH 0x0b CALL s8
+  PUSH 6 CALL emit_spop PUSH 0 CALL emit_rpush PUSH 6 CALL w_lget PUSH 0 CALL w_lset
+  PUSH 0x0c CALL s8 PUSH 2 CALL s_uleb
+
+  # Case 29: SYS (pop sys -> 7, dispatch 0..6)
+  PUSH 0x0b CALL s8
+  PUSH 7 CALL emit_spop
+  # SYS 0: GETC
+  PUSH 7 CALL w_lget PUSH 0 CALL w_i32 PUSH 0x46 CALL s8 PUSH 0x04 PUSH 0x40 CALL s2
+  PUSH 0x10 PUSH 0 CALL s2 PUSH 4 CALL w_lset PUSH 4 CALL emit_spush
+  PUSH 0x0c CALL s8 PUSH 2 CALL s_uleb PUSH 0x0b CALL s8
+  # SYS 1: PUTC
+  PUSH 7 CALL w_lget PUSH 1 CALL w_i32 PUSH 0x46 CALL s8 PUSH 0x04 PUSH 0x40 CALL s2
+  PUSH 4 CALL emit_spop PUSH 4 CALL w_lget PUSH 0x10 PUSH 1 CALL s2 PUSH 4 CALL w_lset PUSH 4 CALL emit_spush
+  PUSH 0x0c CALL s8 PUSH 2 CALL s_uleb PUSH 0x0b CALL s8
+  # SYS 2: ERRC
+  PUSH 7 CALL w_lget PUSH 2 CALL w_i32 PUSH 0x46 CALL s8 PUSH 0x04 PUSH 0x40 CALL s2
+  PUSH 4 CALL emit_spop PUSH 4 CALL w_lget PUSH 0x10 PUSH 2 CALL s2 PUSH 4 CALL w_lset PUSH 4 CALL emit_spush
+  PUSH 0x0c CALL s8 PUSH 2 CALL s_uleb PUSH 0x0b CALL s8
+  # SYS 3: READ_FILE (pp pn dst max -> func 3)
+  PUSH 7 CALL w_lget PUSH 3 CALL w_i32 PUSH 0x46 CALL s8 PUSH 0x04 PUSH 0x40 CALL s2
+  PUSH 6 CALL emit_spop PUSH 5 CALL emit_spop PUSH 4 CALL emit_spop PUSH 3 CALL emit_spop
+  PUSH 3 CALL w_lget PUSH 4 CALL w_lget PUSH 5 CALL w_lget PUSH 6 CALL w_lget
+  PUSH 0x10 PUSH 3 CALL s2 PUSH 4 CALL w_lset PUSH 4 CALL emit_spush
+  PUSH 0x0c CALL s8 PUSH 2 CALL s_uleb PUSH 0x0b CALL s8
+  # SYS 4: WRITE_FILE (pp pn src sn -> func 4)
+  PUSH 7 CALL w_lget PUSH 4 CALL w_i32 PUSH 0x46 CALL s8 PUSH 0x04 PUSH 0x40 CALL s2
+  PUSH 6 CALL emit_spop PUSH 5 CALL emit_spop PUSH 4 CALL emit_spop PUSH 3 CALL emit_spop
+  PUSH 3 CALL w_lget PUSH 4 CALL w_lget PUSH 5 CALL w_lget PUSH 6 CALL w_lget
+  PUSH 0x10 PUSH 4 CALL s2 PUSH 4 CALL w_lset PUSH 4 CALL emit_spush
+  PUSH 0x0c CALL s8 PUSH 2 CALL s_uleb PUSH 0x0b CALL s8
+  # SYS 5: ARG (idx dst max -> func 5)
+  PUSH 7 CALL w_lget PUSH 5 CALL w_i32 PUSH 0x46 CALL s8 PUSH 0x04 PUSH 0x40 CALL s2
+  PUSH 6 CALL emit_spop PUSH 5 CALL emit_spop PUSH 4 CALL emit_spop
+  PUSH 4 CALL w_lget PUSH 5 CALL w_lget PUSH 6 CALL w_lget
+  PUSH 0x10 PUSH 5 CALL s2 PUSH 4 CALL w_lset PUSH 4 CALL emit_spush
+  PUSH 0x0c CALL s8 PUSH 2 CALL s_uleb PUSH 0x0b CALL s8
+  # SYS 6: MEM_SIZE
+  PUSH 7 CALL w_lget PUSH 6 CALL w_i32 PUSH 0x46 CALL s8 PUSH 0x04 PUSH 0x40 CALL s2
+  PUSH 8 CALL emit_spush
+  PUSH 0x0c CALL s8 PUSH 2 CALL s_uleb PUSH 0x0b CALL s8
+  # SYS 7: MEM_GROW (delta_pages -- new_size | -1) via native WASM memory.grow!
+  PUSH 7 CALL w_lget PUSH 7 CALL w_i32 PUSH 0x46 CALL s8 PUSH 0x04 PUSH 0x40 CALL s2
+  PUSH 4 CALL emit_spop
+  # if (a == 0) push mem_size
+  PUSH 4 CALL w_lget PUSH 0x45 CALL s8 PUSH 0x04 PUSH 0x40 CALL s2
+  PUSH 8 CALL emit_spush
+  PUSH 0x05 CALL s8
+  # else if (a < 0 || a >u ((0x7fff0000 - mem_size) >>> 16)) push -1
+  PUSH 4 CALL w_lget PUSH 0 CALL w_i32 PUSH 0x48 CALL s8
+  PUSH 4 CALL w_lget PUSH 0x7fff0000 CALL w_i32 PUSH 8 CALL w_lget PUSH 0x6b CALL s8
+  PUSH 16 CALL w_i32 PUSH 0x76 CALL s8 PUSH 0x4b CALL s8 PUSH 0x72 CALL s8
+  PUSH 0x04 PUSH 0x40 CALL s2
+  PUSH -1 CALL w_i32 PUSH 5 CALL w_lset PUSH 5 CALL emit_spush
+  PUSH 0x05 CALL s8
+  # else if (memory.grow(a) == -1) push -1; else { mem_size += a << 16; push mem_size }
+  PUSH 4 CALL w_lget PUSH 0x40 PUSH 0x00 CALL s2 PUSH -1 CALL w_i32 PUSH 0x46 CALL s8
+  PUSH 0x04 PUSH 0x40 CALL s2
+  PUSH -1 CALL w_i32 PUSH 5 CALL w_lset PUSH 5 CALL emit_spush
+  PUSH 0x05 CALL s8
+  PUSH 8 CALL w_lget PUSH 4 CALL w_lget PUSH 16 CALL w_i32 PUSH 0x74 CALL s8 PUSH 0x6a CALL s8
+  PUSH 8 CALL w_lset PUSH 8 CALL emit_spush
+  PUSH 0x0b CALL s8
+  PUSH 0x0b CALL s8
+  PUSH 0x0b CALL s8
+  PUSH 0x0c CALL s8 PUSH 2 CALL s_uleb PUSH 0x0b CALL s8
+  # SYS 8: HOST_OP (op req_p req_n resp_p resp_max -- resp_len | -1) via env.host (func 6)
+  PUSH 7 CALL w_lget PUSH 8 CALL w_i32 PUSH 0x46 CALL s8 PUSH 0x04 PUSH 0x40 CALL s2
+  PUSH 7 CALL emit_spop PUSH 6 CALL emit_spop PUSH 5 CALL emit_spop PUSH 4 CALL emit_spop PUSH 3 CALL emit_spop
+  PUSH 3 CALL w_lget PUSH 4 CALL w_lget PUSH 5 CALL w_lget PUSH 6 CALL w_lget PUSH 7 CALL w_lget
+  PUSH 0x10 PUSH 6 CALL s2 PUSH 4 CALL w_lset PUSH 4 CALL emit_spush
+  PUSH 0x0c CALL s8 PUSH 2 CALL s_uleb PUSH 0x0b CALL s8
+  # Unknown SYS -> trap!
+  CALL w_trap
+
+  # Default illegal opcode (Case 30) -> trap!
+  PUSH 0x0b CALL s8
+  CALL w_trap
+
+  # End loop $L + end func main
+  PUSH 0x0b CALL s8
+  CALL w_trap
+  PUSH 0x0b CALL s8
+
+  # Now wrap SEC_BUF[0..body_len] into Code section (id=10):
+  # section_bytes = [count=1] [uleb(body_len)] [body_bytes]
+  # Compute exact section size in WASM_OUT directly!
+  PUSH 10 CALL w8
+  # Compute uleb length of body_len (MEM[16]):
+  PUSH 16 LD32 CALL uleb_size     # b_sz
+  PUSH 1 ADD PUSH 16 LD32 ADD     # sec_len = 1 + uleb_size(body_len) + body_len
+  CALL w_uleb
+  PUSH 1 CALL w8                  # 1 function body
+  PUSH 16 LD32 CALL w_uleb        # body_len
+  PUSH 0
+ecs_l:
+  DUP PUSH 16 LD32 LT JZ ecs_d
+  DUP PUSH 33619968 ADD LD8 CALL w8
+  PUSH 1 ADD JMP ecs_l
+ecs_d:
+  DROP PUSH 16 PUSH 0 ST32
+  RET
+
+uleb_size:
+  PUSH 1 SWAP
+us_l:
+  PUSH 7 SHR DUP JZ us_d
+  SWAP PUSH 1 ADD SWAP JMP us_l
+us_d:
+  DROP RET
+
+# Data section (id=11): 1 active segment at mem 0, offset 0x00010000, payload = VM_CODE[0..CODE_LEN-1] LE bytes
+emit_data_sec:
+  PUSH 16 PUSH 0 ST32
+  PUSH 1 CALL s_uleb              # 1 segment
+  PUSH 0 CALL s8                  # active, mem 0
+  PUSH 0x00010000 CALL w_i32      # i32.const 0x00010000
+  PUSH 0x0b CALL s8               # end init expr
+  PUSH 8 LD32 PUSH 4 MUL CALL s_uleb  # byte length
+  PUSH 0
+eds_l:
+  DUP PUSH 8 LD32 LT JZ eds_d
+  DUP PUSH 4 MUL PUSH 16842752 ADD LD32
+  DUP PUSH 255 BAND CALL s8
+  DUP PUSH 8 SHR PUSH 255 BAND CALL s8
+  DUP PUSH 16 SHR PUSH 255 BAND CALL s8
+  PUSH 24 SHR PUSH 255 BAND CALL s8
+  PUSH 1 ADD JMP eds_l
+eds_d:
+  DROP
+  PUSH 11 CALL flush_sec
+  RET
+
+main:
+  # Grow linear memory to 96 MiB (16 MiB + 1280 * 64 KiB) to handle up to 4M-word .svm images!
+  PUSH 1280 PUSH 7 SYS
+  PUSH 0 LT JZ m_arg JMP fail
+m_arg:
+  PUSH 0 PUSH 1024 PUSH 500 PUSH 5 SYS
+  DUP PUSH 0 LT JZ m_rd DROP JMP fail
+m_rd:
+  PUSH 1024 SWAP PUSH 65536 PUSH 16777216 PUSH 3 SYS
+  DUP PUSH 0 LT JZ m_ok1 DROP JMP fail
+m_ok1:
+  DUP PUSH 16777216 LT JZ fail
+  PUSH 0 SWAP ST32
+  PUSH 4 PUSH 0 ST32
+  PUSH 12 PUSH 0 ST32
+  PUSH 16 PUSH 0 ST32
+
+  CALL load_svm
+
+  # Compute dynamic 64KiB-aligned MEM_BASE = ((65536 + CODE_LEN*4 + 65535) & -65536), min 0x00020000
+  PUSH 8 LD32 PUSH 4 MUL PUSH 65536 ADD PUSH 65535 ADD PUSH -65536 BAND
+  DUP PUSH 131072 LT JZ m_mb_ok DROP PUSH 131072
+m_mb_ok:
+  PUSH 24 SWAP ST32
+
+  # WASM magic + version 1: 00 61 73 6d 01 00 00 00
+  PUSH 0x00 CALL w8 PUSH 0x61 CALL w8 PUSH 0x73 CALL w8 PUSH 0x6d CALL w8
+  PUSH 0x01 CALL w8 PUSH 0x00 CALL w8 PUSH 0x00 CALL w8 PUSH 0x00 CALL w8
+
+  CALL emit_type_sec
+  CALL emit_import_sec
+  CALL emit_func_sec
+  CALL emit_mem_sec
+  CALL emit_global_sec
+  CALL emit_export_sec
+  CALL emit_code_sec
+  CALL emit_data_sec
+
+  PUSH 1 PUSH 1536 PUSH 500 PUSH 5 SYS
+  DUP PUSH 0 LT JZ m_wf DROP JMP fail
+m_wf:
+  PUSH 1536 SWAP PUSH 52494336 PUSH 12 LD32 PUSH 4 SYS
+  PUSH 0 LT JZ m_done JMP fail
+m_done:
+  PUSH 0 HALT

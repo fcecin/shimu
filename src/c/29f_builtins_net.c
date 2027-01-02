@@ -714,6 +714,24 @@ static Val *call_builtin_net_c(cstr name, Val **args, uz argc, Env *env) {
   FN("net/dns") {
     if (!req1_cap(name, "net", args, argc, T_STR)) return V_NIL;
     if (!net_valid_host_c(A0S, A0SL)) RERR("net/dns: invalid host '%s'", A0S);
+#if defined(__shivm__)
+    {
+      char dbuf[8192];
+      int dn = shimu_sv_net_dns(A0S, dbuf, (int)sizeof(dbuf) - 1);
+      if (dn <= 0) RERR("net/dns: failed to resolve '%s'", A0S);
+      dbuf[dn] = '\0';
+      Val *lst = mkl();
+      char *p = dbuf;
+      while (*p) {
+        char *nl = strchr(p, '\n');
+        if (nl) *nl = '\0';
+        if (*p) lpush(lst, mks(p));
+        if (!nl) break;
+        p = nl + 1;
+      }
+      return lst;
+    }
+#endif
     struct addrinfo hints, *res = NULL;
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_UNSPEC;
@@ -758,6 +776,12 @@ static Val *call_builtin_net_c(cstr name, Val **args, uz argc, Env *env) {
       EXP_T(2, T_INT); to_ms = args[2]->u.i;
       if (to_ms < 1 || to_ms > 300000) RERR("net/port-open?: timeout_ms must be 1..300000");
     }
+#if defined(__shivm__)
+    {
+      int r = shimu_sv_net_port_open(A0S, (int)A1I, (int)to_ms);
+      return mk_bool(r == 1);
+    }
+#endif
     char pstr[16]; snprintf(pstr, sizeof(pstr), "%lld", A1I);
     struct addrinfo hints, *res = NULL;
     memset(&hints, 0, sizeof(hints));
@@ -796,6 +820,16 @@ static Val *call_builtin_net_c(cstr name, Val **args, uz argc, Env *env) {
       EXP_T(3, T_INT); to_ms = args[3]->u.i;
       if (to_ms < 1 || to_ms > 300000) RERR("net/tcp-req: timeout_ms must be 1..300000");
     }
+#if defined(__shivm__)
+    {
+      char *rb = NULL; size_t rl = 0;
+      if (shimu_sv_net_tcp_req(A0S, (int)A1I, SS(args[2]), SL(args[2]), (int)to_ms, &rb, &rl) != 0)
+        RERR("net/tcp-req: connect failed");
+      Val *v = mk_str_n(rb ? rb : "", rl);
+      free(rb);
+      return v;
+    }
+#endif
     char pstr[16]; snprintf(pstr, sizeof(pstr), "%lld", A1I);
     struct addrinfo hints, *res = NULL;
     memset(&hints, 0, sizeof(hints));

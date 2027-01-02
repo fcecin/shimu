@@ -10,20 +10,22 @@
 ; ============================================================================
 
 (def FTLC_INFO nil)
-(def FTLC_VER "0.4.24")
+(def FTLC_VER "0.6.2")
 (def FTLC_URL_PRIMARY (str "https://github.com/rysana-os/ftlc/releases/download/" FTLC_VER "/"))
 (def FTLC_URL_FALLBACK (str "https://rysana.com/ftlc/releases/" FTLC_VER "/"))
 (def FTLC_SITE "https://rysana.com/ftlc")
 
-; Official SHA-256 digests from rysana-os/ftlc release 0.4.24 checksums.txt
+; Official SHA-256 digests from rysana-os/ftlc release 0.6.2 checksums.txt
 (def FTLC_ASSETS
   (map
-    "linux-x86_64"  (map "file" "ftlc-x64-linux"
-                         "sha256" "7244508f1d3121e284c6c90a952976ba20c1e3168bf7337dc977af154bb9aa7c")
-    "linux-aarch64" (map "file" "ftlc-a64-linux"
-                         "sha256" "c91b2f2d789e79cff9bae140614f37d9e2641e571e46a59a38cf5e75c5c6ee5b")
-    "macos-aarch64" (map "file" "ftlc-a64-macos"
-                         "sha256" "ad6154a6b9c12f1acf630baf93380d8ee3db23deed4c40e633043ec2fb453ada")))
+    "linux-x86_64"   (map "file" "ftlc-x64-linux"
+                          "sha256" "67616cd9ab90d3e6ac9d6ac946d29fc38cf2ae6886465ee05f58a2b10b506d68")
+    "linux-aarch64"  (map "file" "ftlc-a64-linux"
+                          "sha256" "6d856ee44332223061b4c559b2f54d5510e0407d660e20d5649019a7e4adeed6")
+    "macos-aarch64"  (map "file" "ftlc-a64-macos"
+                          "sha256" "3f081ea65947327bc62a0c39e0326e93cad166b48c94a3a820c9c88a1a7d5bd2")
+    "windows-x86_64" (map "file" "ftlc-x64-windows"
+                          "sha256" "95d8915ef428deccd4f99a93add452f0519f0e970459fab77f4328aca242aaf8")))
 
 (def FTLC_SMOKE_C
   (str "#include <stdio.h>\n"
@@ -60,11 +62,13 @@
 
 (defn ftlc-data-dir (ctx) (get ctx "data_dir" (ext/data-dir "ftlc")))
 
-(defn ftlc-local-bin (data-dir) (path/join data-dir "bin" "ftlc"))
+(defn ftlc-bin-name () (if (= (sys/os) "windows") "ftlc.exe" "ftlc"))
+
+(defn ftlc-local-bin (data-dir) (path/join data-dir "bin" (ftlc-bin-name)))
 
 (defn ftlc-home-bin ()
   (let ((h (env/get "HOME" (env/get "USERPROFILE" ""))))
-    (if (> (str/len h) 0) (path/join h ".ftlc" "bin" "ftlc") "")))
+    (if (> (str/len h) 0) (path/join h ".ftlc" "bin" (ftlc-bin-name)) "")))
 
 ; Reject shimu-ftlc wrapper scripts (or symlinks/copies of it) to prevent infinite recursion
 (defn ftlc-self-wrapper? (p)
@@ -109,7 +113,7 @@
       (let ((first-ln (str/trim (nth (str/split s "\n") 0))))
         (ftlc-strip-prefix first-ln "ftlc ")))))
 
-; Extract leading semantic version token (e.g. "0.4.24" from "0.4.24 (x64-linux)")
+; Extract leading semantic version token (e.g. "0.6.2" from "0.6.2 (x64-linux)")
 (defn ftlc-semver-head (ver)
   (let ((s (str/trim (if (str? ver) ver ""))))
     (if (= s "") "" (nth (str/split s " ") 0))))
@@ -391,7 +395,7 @@
 
 (defn ftlc-smoke (bin dir)
   (let ((src (path/join dir "smoke.c"))
-        (exe (path/join dir "smoke")))
+        (exe (path/join dir (if (= (sys/os) "windows") "smoke.exe" "smoke"))))
     (fs/write src FTLC_SMOKE_C)
     (let ((c (proc/run (ftlc/build-argv bin src exe (map "std" "c23"))
                        (map "timeout_ms" 60000 "stdin" ""))))
@@ -413,7 +417,7 @@
     (catch _ nil)))
 
 (defn ftlc-stage-and-swap (stage dst want-sha label fetch-fn ver-label)
-  (let ((bin (path/join stage "ftlc"))
+  (let ((bin (path/join stage (ftlc-bin-name)))
         (e1 (fetch-fn bin)))
     (if (not (= e1 ""))
       (map "ok" false "data_touched" false "err" e1)
@@ -421,7 +425,7 @@
         (if (not (= e-sha ""))
           (map "ok" false "data_touched" false "err" e-sha)
           (do
-            (fs/chmod bin "0755")
+            (try (fs/chmod bin "0755") (catch _ nil))
             (let ((e2 (ftlc-smoke bin stage)))
               (if (not (= e2 ""))
                 (map "ok" false "data_touched" false "err" e2)
@@ -443,7 +447,7 @@
       ((nil? asset)
        (map "ok" false "err"
             (str "unsupported OS/arch for pinned portable ftlc: " (sys/os) "/" (sys/arch)
-                 " (prebuilt binaries exist for linux-x86_64, linux-aarch64, macos-aarch64; build from source or use `shimu -x ext install zig`)")))
+                 " (prebuilt binaries exist for linux-x86_64, linux-aarch64, macos-aarch64, windows-x86_64; build from source or use `shimu -x ext install zig`)")))
       (else
        (let ((data-dir (ftlc-data-dir ctx))
              (dst      (ftlc-local-bin data-dir))

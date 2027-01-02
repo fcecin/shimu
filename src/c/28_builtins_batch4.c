@@ -68,6 +68,9 @@ static Val *call_builtin_batch4(cstr name, Val **args, uz argc, Env *env) {
   /* Environment */
   FN("env/all") {
     if (!check_argc(name, argc, 0, 0) || !require_cap("env")) return V_NIL;
+#if defined(__shivm__)
+    shimu_sv_sync_env_all();
+#endif
     Val *m = mkm();
     if (environ) {
       for (char **ep = environ; *ep; ep++) {
@@ -156,6 +159,9 @@ static Val *call_builtin_batch4(cstr name, Val **args, uz argc, Env *env) {
     /* The write removes the setuid and setgid bits */
     if (apply_mode && (target_mode & 06000) && (fflush(f) != 0 || fchmod(fd, target_mode) != 0)) ok = 0;
     if (fclose(f) != 0) ok = 0;
+#if defined(__shivm__)
+    if (ok && apply_mode && chmod(tmpf, target_mode) != 0) ok = 0;
+#endif
     free(owned_bytes);
     if (!ok) { unlink(tmpf); free(tsb.data); RERR("%s: cannot write temp file for '%s'", name, p); }
     if (rename(tmpf, p) != 0) { unlink(tmpf); free(tsb.data); RERR("%s: cannot rename into '%s'", name, p); }

@@ -1,0 +1,512 @@
+# svasm.sva — Native self-hosted two-pass shivm/0 assembler!
+# Usage: shivm svasm.svm <input.sva> <output.svm>
+#
+# Memory layout:
+#   MEM[0..127]        : globals
+#     0  = in_len
+#     4  = pos
+#     8  = word_count (N)
+#     12 = lbl_count
+#     16 = tok_start
+#     20 = tok_len
+#     24 = out_len
+#     28 = expect_imm
+#     32 = tmp0, 36 = tmp1, 40 = tmp2, 44 = tmp3, 48 = cur_line (1-based)
+#   MEM[1024..2047]      : arg0 (in_path), arg1 (out_path) at 1536
+#   MEM[65536..1114112]  : input buffer (1 MiB + 1B overflow probe)
+#   MEM[1572864..3670015]: token array for pass 2 (max 262144 words x 8B)
+#   MEM[4194304..4849663]: label table (max 16384 labels x 40B: [addr:4][len:4][name:32])
+#   MEM[5242880..9437183]: output buffer (4 MiB)
+
+  JMP main
+
+# ---- Output helpers ----
+out_ch:
+  # ( ch -- )
+  PUSH 24 LD32
+  DUP PUSH 4194304 LT JZ fail
+  DUP PUSH 1 ADD PUSH 24 SWAP ST32
+  PUSH 5242880 ADD
+  SWAP ST8
+  RET
+
+out_str_SHIV0:
+  PUSH 83 CALL out_ch  # S
+  PUSH 72 CALL out_ch  # H
+  PUSH 73 CALL out_ch  # I
+  PUSH 86 CALL out_ch  # V
+  PUSH 48 CALL out_ch  # 0
+  PUSH 32 CALL out_ch  # ' '
+  RET
+
+# out_int ( n -- )
+out_int:
+  DUP PUSH 0 LT JZ oi_pos
+  PUSH 45 CALL out_ch
+  DUP PUSH -2147483648 EQ JZ oi_neg
+  DROP
+  PUSH 50 CALL out_ch PUSH 49 CALL out_ch PUSH 52 CALL out_ch
+  PUSH 55 CALL out_ch PUSH 52 CALL out_ch PUSH 56 CALL out_ch
+  PUSH 51 CALL out_ch PUSH 54 CALL out_ch PUSH 52 CALL out_ch
+  PUSH 56 CALL out_ch
+  RET
+oi_neg:
+  PUSH 0 SWAP SUB
+oi_pos:
+  PUSH 0 SWAP          # cnt n
+oi_loop:
+  DUP PUSH 10 MOD PUSH 48 ADD TOR
+  PUSH 10 DIV SWAP
+  DUP PUSH 512 ADD FROMR ST8
+  PUSH 1 ADD SWAP
+  DUP JZ oi_emit
+  JMP oi_loop
+oi_emit:
+  DROP
+oi_eloop:
+  DUP JZ oi_done
+  PUSH 1 SUB
+  DUP PUSH 512 ADD LD8 CALL out_ch
+  JMP oi_eloop
+oi_done:
+  DROP RET
+
+# err_ch ( ch -- )
+err_ch:
+  PUSH 2 SYS DROP RET
+
+# err_int ( n -- ) prints decimal to stderr
+err_int:
+  DUP PUSH 0 LT JZ ei_pos
+  PUSH 45 CALL err_ch PUSH 0 SWAP SUB
+ei_pos:
+  PUSH 0 SWAP
+ei_l:
+  DUP PUSH 10 MOD PUSH 48 ADD TOR
+  PUSH 10 DIV SWAP
+  DUP PUSH 512 ADD FROMR ST8
+  PUSH 1 ADD SWAP
+  DUP JZ ei_e JMP ei_l
+ei_e:
+  DROP
+ei_el:
+  DUP JZ ei_d
+  PUSH 1 SUB DUP PUSH 512 ADD LD8 CALL err_ch JMP ei_el
+ei_d:
+  DROP RET
+
+fail:
+  PUSH 83 CALL err_ch PUSH 86 CALL err_ch PUSH 65 CALL err_ch PUSH 83 CALL err_ch PUSH 77 CALL err_ch
+  PUSH 32 CALL err_ch PUSH 69 CALL err_ch PUSH 82 CALL err_ch PUSH 82 CALL err_ch
+  PUSH 32 CALL err_ch PUSH 76 CALL err_ch
+  PUSH 48 LD32 CALL err_int
+  PUSH 10 CALL err_ch
+  PUSH 2 HALT
+
+# ---- Tokenizer over IN_BUF (65536 + pos) ----
+# next_tok ( -- 1_if_tok | 0_if_eof ) sets MEM[16]=tok_start (offset in IN_BUF), MEM[20]=tok_len
+next_tok:
+  PUSH 4 LD32          # pos
+nt_skip:
+  DUP PUSH 0 LD32 LT JZ nt_eof
+  DUP PUSH 65536 ADD LD8
+  DUP PUSH 10 EQ JZ nt_sk2
+  PUSH 48 LD32 PUSH 1 ADD PUSH 48 SWAP ST32
+nt_sk2:
+  DUP PUSH 33 LT JZ nt_chk_cmt
+  DROP PUSH 1 ADD JMP nt_skip
+nt_chk_cmt:
+  PUSH 35 EQ JZ nt_start
+nt_cmt:
+  PUSH 1 ADD
+  DUP PUSH 0 LD32 LT JZ nt_eof
+  DUP PUSH 65536 ADD LD8
+  PUSH 10 EQ JZ nt_cmt
+  PUSH 48 LD32 PUSH 1 ADD PUSH 48 SWAP ST32
+  PUSH 1 ADD JMP nt_skip
+nt_eof:
+  PUSH 4 SWAP ST32
+  PUSH 0 RET
+nt_start:
+  DUP PUSH 16 SWAP ST32   # tok_start = pos
+  # Special case: char literal '?' (3 bytes if starts with '\'')
+  DUP PUSH 65536 ADD LD8 PUSH 39 EQ JZ nt_word
+  # Consume until next '\'' or ws
+  PUSH 1 ADD
+  DUP PUSH 0 LD32 LT JZ nt_end
+  PUSH 1 ADD
+  DUP PUSH 0 LD32 LT JZ nt_end
+  DUP PUSH 65536 ADD LD8 PUSH 39 EQ JZ nt_end
+  PUSH 1 ADD
+  JMP nt_end
+nt_word:
+  PUSH 1 ADD
+  DUP PUSH 0 LD32 LT JZ nt_end
+  DUP PUSH 65536 ADD LD8
+  DUP PUSH 33 LT JZ nt_w2
+  DROP JMP nt_end
+nt_w2:
+  PUSH 35 EQ JZ nt_word
+nt_end:
+  DUP PUSH 4 SWAP ST32    # pos = end
+  PUSH 16 LD32 SUB
+  PUSH 20 SWAP ST32       # tok_len = end - start
+  PUSH 1 RET
+
+# ---- Compare current token (MEM[16], MEM[20]) with inline bytes ----
+# tok_byte ( i -- byte )
+tok_byte:
+  PUSH 16 LD32 ADD PUSH 65536 ADD LD8 RET
+
+# eq2 ( c0 c1 -- 0|1 )
+eq2:
+  PUSH 20 LD32 PUSH 2 EQ JZ eq2_no
+  SWAP PUSH 0 CALL tok_byte EQ JZ eq2_no1
+  PUSH 1 CALL tok_byte EQ RET
+eq2_no:
+  DROP DROP PUSH 0 RET
+eq2_no1:
+  DROP PUSH 0 RET
+
+# eq3 ( c0 c1 c2 -- 0|1 )
+eq3:
+  PUSH 20 LD32 PUSH 3 EQ JZ eq3_no
+  TOR TOR
+  PUSH 0 CALL tok_byte EQ JZ eq3_n2
+  FROMR PUSH 1 CALL tok_byte EQ JZ eq3_n1
+  FROMR PUSH 2 CALL tok_byte EQ RET
+eq3_no:
+  DROP DROP DROP PUSH 0 RET
+eq3_n2:
+  FROMR DROP FROMR DROP PUSH 0 RET
+eq3_n1:
+  FROMR DROP PUSH 0 RET
+
+# eq4 ( c0 c1 c2 c3 -- 0|1 )
+eq4:
+  PUSH 20 LD32 PUSH 4 EQ JZ eq4_no
+  TOR TOR TOR
+  PUSH 0 CALL tok_byte EQ JZ eq4_n3
+  FROMR PUSH 1 CALL tok_byte EQ JZ eq4_n2
+  FROMR PUSH 2 CALL tok_byte EQ JZ eq4_n1
+  FROMR PUSH 3 CALL tok_byte EQ RET
+eq4_no:
+  DROP DROP DROP DROP PUSH 0 RET
+eq4_n3:
+  FROMR DROP FROMR DROP FROMR DROP PUSH 0 RET
+eq4_n2:
+  FROMR DROP FROMR DROP PUSH 0 RET
+eq4_n1:
+  FROMR DROP PUSH 0 RET
+
+# eq5 ( c0 c1 c2 c3 c4 -- 0|1 )
+eq5:
+  PUSH 20 LD32 PUSH 5 EQ JZ eq5_no
+  TOR TOR TOR TOR
+  PUSH 0 CALL tok_byte EQ JZ eq5_n4
+  FROMR PUSH 1 CALL tok_byte EQ JZ eq5_n3
+  FROMR PUSH 2 CALL tok_byte EQ JZ eq5_n2
+  FROMR PUSH 3 CALL tok_byte EQ JZ eq5_n1
+  FROMR PUSH 4 CALL tok_byte EQ RET
+eq5_no:
+  DROP DROP DROP DROP DROP PUSH 0 RET
+eq5_n4:
+  FROMR DROP FROMR DROP FROMR DROP FROMR DROP PUSH 0 RET
+eq5_n3:
+  FROMR DROP FROMR DROP FROMR DROP PUSH 0 RET
+eq5_n2:
+  FROMR DROP FROMR DROP PUSH 0 RET
+eq5_n1:
+  FROMR DROP PUSH 0 RET
+
+# lookup_op ( -- op imm | -1 0 )
+lookup_op:
+  PUSH 72 PUSH 65 PUSH 76 PUSH 84 CALL eq4 JZ lo_1   PUSH 0  PUSH 0 RET  # HALT
+lo_1:  PUSH 80 PUSH 85 PUSH 83 PUSH 72 CALL eq4 JZ lo_2   PUSH 1  PUSH 1 RET  # PUSH
+lo_2:  PUSH 68 PUSH 85 PUSH 80 CALL eq3 JZ lo_3           PUSH 2  PUSH 0 RET  # DUP
+lo_3:  PUSH 68 PUSH 82 PUSH 79 PUSH 80 CALL eq4 JZ lo_4   PUSH 3  PUSH 0 RET  # DROP
+lo_4:  PUSH 83 PUSH 87 PUSH 65 PUSH 80 CALL eq4 JZ lo_5   PUSH 4  PUSH 0 RET  # SWAP
+lo_5:  PUSH 79 PUSH 86 PUSH 69 PUSH 82 CALL eq4 JZ lo_6   PUSH 5  PUSH 0 RET  # OVER
+lo_6:  PUSH 65 PUSH 68 PUSH 68 CALL eq3 JZ lo_7           PUSH 6  PUSH 0 RET  # ADD
+lo_7:  PUSH 83 PUSH 85 PUSH 66 CALL eq3 JZ lo_8           PUSH 7  PUSH 0 RET  # SUB
+lo_8:  PUSH 77 PUSH 85 PUSH 76 CALL eq3 JZ lo_9           PUSH 8  PUSH 0 RET  # MUL
+lo_9:  PUSH 68 PUSH 73 PUSH 86 CALL eq3 JZ lo_10          PUSH 9  PUSH 0 RET  # DIV
+lo_10: PUSH 77 PUSH 79 PUSH 68 CALL eq3 JZ lo_11          PUSH 10 PUSH 0 RET  # MOD
+lo_11: PUSH 76 PUSH 84 CALL eq2 JZ lo_12                  PUSH 11 PUSH 0 RET  # LT
+lo_12: PUSH 69 PUSH 81 CALL eq2 JZ lo_13                  PUSH 12 PUSH 0 RET  # EQ
+lo_13: PUSH 66 PUSH 65 PUSH 78 PUSH 68 CALL eq4 JZ lo_14  PUSH 13 PUSH 0 RET  # BAND
+lo_14: PUSH 66 PUSH 79 PUSH 82 CALL eq3 JZ lo_15          PUSH 14 PUSH 0 RET  # BOR
+lo_15: PUSH 66 PUSH 88 PUSH 79 PUSH 82 CALL eq4 JZ lo_16  PUSH 15 PUSH 0 RET  # BXOR
+lo_16: PUSH 83 PUSH 72 PUSH 76 CALL eq3 JZ lo_17          PUSH 16 PUSH 0 RET  # SHL
+lo_17: PUSH 83 PUSH 72 PUSH 82 CALL eq3 JZ lo_18          PUSH 17 PUSH 0 RET  # SHR
+lo_18: PUSH 76 PUSH 68 PUSH 56 CALL eq3 JZ lo_19          PUSH 18 PUSH 0 RET  # LD8
+lo_19: PUSH 83 PUSH 84 PUSH 56 CALL eq3 JZ lo_20          PUSH 19 PUSH 0 RET  # ST8
+lo_20: PUSH 76 PUSH 68 PUSH 51 PUSH 50 CALL eq4 JZ lo_21  PUSH 20 PUSH 0 RET  # LD32
+lo_21: PUSH 83 PUSH 84 PUSH 51 PUSH 50 CALL eq4 JZ lo_22  PUSH 21 PUSH 0 RET  # ST32
+lo_22: PUSH 74 PUSH 77 PUSH 80 CALL eq3 JZ lo_23          PUSH 22 PUSH 1 RET  # JMP
+lo_23: PUSH 74 PUSH 90 CALL eq2 JZ lo_24                  PUSH 23 PUSH 1 RET  # JZ
+lo_24: PUSH 67 PUSH 65 PUSH 76 PUSH 76 CALL eq4 JZ lo_25  PUSH 24 PUSH 1 RET  # CALL
+lo_25: PUSH 82 PUSH 69 PUSH 84 CALL eq3 JZ lo_26          PUSH 25 PUSH 0 RET  # RET
+lo_26: PUSH 84 PUSH 79 PUSH 82 CALL eq3 JZ lo_27          PUSH 26 PUSH 0 RET  # TOR
+lo_27: PUSH 70 PUSH 82 PUSH 79 PUSH 77 PUSH 82 CALL eq5 JZ lo_28 PUSH 27 PUSH 0 RET # FROMR
+lo_28: PUSH 73 PUSH 67 PUSH 65 PUSH 76 PUSH 76 CALL eq5 JZ lo_29 PUSH 28 PUSH 0 RET # ICALL
+lo_29: PUSH 83 PUSH 89 PUSH 83 CALL eq3 JZ lo_none        PUSH 29 PUSH 0 RET  # SYS
+lo_none:
+  PUSH -1 PUSH 0 RET
+
+# ---- Label table (at 4194304, max 16384 labels, max name len 32) ----
+add_label_clean:
+  # ( off len addr -- )
+  PUSH 44 SWAP ST32           # addr
+  PUSH 36 SWAP ST32           # len
+  PUSH 32 SWAP ST32           # off
+  PUSH 36 LD32 DUP PUSH 1 LT JZ alc_l1 DROP JMP fail
+alc_l1:
+  PUSH 33 LT JZ fail
+  PUSH 12 LD32
+  DUP PUSH 16384 LT JZ fail
+  DUP PUSH 1 ADD PUSH 12 SWAP ST32
+  PUSH 40 MUL PUSH 4194304 ADD
+  DUP PUSH 44 LD32 ST32       # addr
+  DUP PUSH 4 ADD PUSH 36 LD32 ST32 # len
+  PUSH 8 ADD PUSH 40 SWAP ST32 # dst
+  PUSH 0
+alc_loop:
+  DUP PUSH 36 LD32 LT JZ alc_done
+  DUP PUSH 32 LD32 ADD PUSH 65536 ADD LD8
+  OVER PUSH 40 LD32 ADD SWAP ST8
+  PUSH 1 ADD JMP alc_loop
+alc_done:
+  DROP RET
+
+# find_label ( off len -- addr | -1 )
+find_label:
+  PUSH 36 SWAP ST32           # len
+  PUSH 32 SWAP ST32           # off
+  PUSH 0                      # idx
+fl_loop:
+  DUP PUSH 12 LD32 LT JZ fl_notfound
+  DUP PUSH 40 MUL PUSH 4194304 ADD   # idx entry
+  DUP PUSH 4 ADD LD32 PUSH 36 LD32 EQ JZ fl_next
+  # Compare len bytes
+  PUSH 8 ADD PUSH 40 SWAP ST32    # entry_name -> MEM[40]
+  PUSH 0                          # idx i
+fl_cmp:
+  DUP PUSH 36 LD32 LT JZ fl_match
+  DUP PUSH 32 LD32 ADD PUSH 65536 ADD LD8
+  OVER PUSH 40 LD32 ADD LD8
+  EQ JZ fl_nomatch
+  PUSH 1 ADD JMP fl_cmp
+fl_match:
+  DROP PUSH 40 MUL PUSH 4194304 ADD LD32 RET
+fl_nomatch:
+  DROP
+  JMP fl_next2
+fl_next:
+  DROP
+fl_next2:
+  PUSH 1 ADD JMP fl_loop
+fl_notfound:
+  DROP PUSH -1 RET
+
+# push_word ( kind val -- )
+push_word:
+  PUSH 36 SWAP ST32           # val
+  PUSH 32 SWAP ST32           # kind
+  PUSH 8 LD32                 # N
+  DUP PUSH 262144 LT JZ fail
+  DUP PUSH 1 ADD PUSH 8 SWAP ST32
+  PUSH 8 MUL PUSH 1572864 ADD
+  DUP PUSH 32 LD32 ST32
+  PUSH 4 ADD PUSH 36 LD32 ST32
+  RET
+
+# parse_imm_tok ( -- kind val )
+# Handles decimal, -decimal, 0xhex, 'c', or label ref (kind=1)
+parse_imm_tok:
+  PUSH 0 CALL tok_byte
+  # Char literal '?'
+  DUP PUSH 39 EQ JZ pi_chk_hex
+  DROP
+  PUSH 20 LD32 PUSH 3 EQ JZ fail
+  PUSH 2 CALL tok_byte PUSH 39 EQ JZ fail
+  PUSH 0 PUSH 1 CALL tok_byte RET
+pi_chk_hex:
+  # Check 0x... (require at least 1 hex digit -> tok_len >= 3!)
+  DUP PUSH 48 EQ JZ pi_chk_dec
+  PUSH 20 LD32 PUSH 2 LT JZ pi_hx2
+  JMP pi_chk_dec
+pi_hx2:
+  PUSH 1 CALL tok_byte PUSH 120 EQ JZ pi_chk_dec
+  DROP
+  PUSH 20 LD32 PUSH 3 LT JZ pi_hx_go JMP fail
+pi_hx_go:
+  PUSH 0 PUSH 2               # acc i=2
+pi_hx_loop:
+  DUP PUSH 20 LD32 LT JZ pi_hx_done
+  DUP CALL tok_byte
+  DUP PUSH 48 LT JZ pi_h1 DROP JMP fail
+pi_h1:
+  DUP PUSH 58 LT JZ pi_h2 PUSH 48 SUB JMP pi_hadd
+pi_h2:
+  DUP PUSH 97 LT JZ pi_h2b JMP pi_h3
+pi_h2b:
+  DUP PUSH 103 LT JZ pi_h3 PUSH 87 SUB JMP pi_hadd
+pi_h3:
+  DUP PUSH 65 LT JZ pi_h3b JMP pi_h4
+pi_h3b:
+  DUP PUSH 71 LT JZ pi_h4 PUSH 55 SUB JMP pi_hadd
+pi_h4:
+  DROP JMP fail
+pi_hadd:
+  TOR SWAP PUSH 16 MUL FROMR ADD SWAP
+  PUSH 1 ADD JMP pi_hx_loop
+pi_hx_done:
+  DROP PUSH 0 SWAP RET
+
+pi_chk_dec:
+  # Check '-' (require >= 1 digit after '-') or '0'..'9'
+  DUP PUSH 45 EQ JZ pi_chk_dig
+  DROP
+  PUSH 20 LD32 PUSH 2 LT JZ pi_neg_go JMP fail
+pi_neg_go:
+  PUSH 1 PUSH 1 PUSH 0        # neg=1 i=1 acc=0
+  JMP pi_dec_loop
+pi_chk_dig:
+  DUP PUSH 48 LT JZ pi_d2
+  DROP JMP pi_lbl
+pi_d2:
+  PUSH 58 LT JZ pi_lbl
+  PUSH 0 PUSH 0 PUSH 0        # neg=0 i=0 acc=0
+pi_dec_loop:
+  # stack: neg i acc
+  TOR DUP PUSH 20 LD32 LT JZ pi_dec_done
+  DUP CALL tok_byte
+  PUSH 48 SUB
+  DUP PUSH 0 LT JZ pi_d3 DROP FROMR DROP DROP DROP JMP pi_lbl
+pi_d3:
+  DUP PUSH 10 LT JZ pi_d4
+  FROMR PUSH 10 MUL ADD       # neg i acc'
+  SWAP PUSH 1 ADD SWAP        # neg i+1 acc'
+  JMP pi_dec_loop
+pi_d4:
+  DROP FROMR DROP DROP DROP JMP pi_lbl
+pi_dec_done:
+  DROP                        # neg  R: acc
+  JZ pi_dec_pos
+  PUSH 0 FROMR SUB PUSH 0 SWAP RET
+pi_dec_pos:
+  PUSH 0 FROMR RET
+
+pi_lbl:
+  # kind=1, val = (tok_start << 8) | tok_len (require 0 < tok_len < 256)
+  PUSH 20 LD32 PUSH 256 LT JZ fail
+  PUSH 1
+  PUSH 16 LD32 PUSH 8 SHL
+  PUSH 20 LD32 BOR
+  RET
+
+main:
+  # ARG 0 -> MEM[1024], ARG 1 -> MEM[1536]
+  PUSH 0 PUSH 1024 PUSH 500 PUSH 5 SYS
+  DUP PUSH 0 LT JZ m_a1
+  DROP JMP fail
+m_a1:
+  PUSH 1024 SWAP PUSH 65536 PUSH 1048577 PUSH 3 SYS  # READ_FILE (1 MiB + 1B overflow probe)
+  DUP PUSH 0 LT JZ m_sz
+  DROP JMP fail
+m_sz:
+  DUP PUSH 1048577 LT JZ fail
+m_loaded:
+  PUSH 0 SWAP ST32            # in_len
+  PUSH 4 PUSH 0 ST32          # pos = 0
+  PUSH 8 PUSH 0 ST32          # N = 0
+  PUSH 12 PUSH 0 ST32         # lbl_count = 0
+  PUSH 24 PUSH 0 ST32         # out_len = 0
+  PUSH 28 PUSH 0 ST32         # expect_imm = 0
+  PUSH 48 PUSH 1 ST32         # cur_line = 1
+
+  # Pass 1
+p1_loop:
+  CALL next_tok
+  JZ p1_done
+  PUSH 28 LD32 JZ p1_op
+  # Immediate operand
+  CALL parse_imm_tok
+  CALL push_word
+  PUSH 28 PUSH 0 ST32
+  JMP p1_loop
+p1_op:
+  # Check if ends with ':' (58); reject empty label ":"!
+  PUSH 20 LD32 PUSH 1 SUB CALL tok_byte PUSH 58 EQ JZ p1_mnem
+  PUSH 20 LD32 PUSH 2 LT JZ p1_lbl_ok JMP fail
+p1_lbl_ok:
+  PUSH 16 LD32
+  PUSH 20 LD32 PUSH 1 SUB
+  OVER OVER CALL find_label
+  PUSH 0 LT JZ fail           # reject duplicate label!
+  PUSH 8 LD32
+  CALL add_label_clean
+  JMP p1_loop
+p1_mnem:
+  CALL lookup_op              # op imm
+  OVER PUSH 0 LT JZ p1_ok
+  DROP DROP JMP fail
+p1_ok:
+  PUSH 28 SWAP ST32           # expect_imm = imm
+  PUSH 0 SWAP CALL push_word
+  JMP p1_loop
+
+p1_done:
+  PUSH 28 LD32 JZ p2_start
+  JMP fail
+
+p2_start:
+  CALL out_str_SHIV0
+  PUSH 8 LD32 CALL out_int
+  PUSH 10 CALL out_ch
+
+  PUSH 0                      # i = 0
+p2_loop:
+  DUP PUSH 8 LD32 LT JZ p2_done
+  DUP PUSH 8 MUL PUSH 1572864 ADD
+  DUP LD32                    # i entry kind
+  SWAP PUSH 4 ADD LD32        # i kind val
+  SWAP JZ p2_lit
+  # Label ref: off = val >> 8, len = val & 255
+  DUP PUSH 8 SHR SWAP PUSH 255 BAND
+  CALL find_label
+  DUP PUSH 0 LT JZ p2_lit
+  DROP JMP fail
+p2_lit:
+  CALL out_int
+  PUSH 1 ADD
+  DUP PUSH 8 LD32 EQ JZ p2_sep
+  PUSH 10 CALL out_ch
+  JMP p2_loop
+p2_sep:
+  DUP PUSH 15 BAND JZ p2_nl
+  PUSH 32 CALL out_ch
+  JMP p2_loop
+p2_nl:
+  PUSH 10 CALL out_ch
+  JMP p2_loop
+
+p2_done:
+  DROP
+  # Write output to ARG 1 (or stdout if no ARG 1)
+  PUSH 1 PUSH 1536 PUSH 500 PUSH 5 SYS
+  DUP PUSH 0 LT JZ m_wf
+  DROP
+  # Emit to stdout
+  PUSH 0
+m_out:
+  DUP PUSH 24 LD32 LT JZ m_ok
+  DUP PUSH 5242880 ADD LD8 PUSH 1 SYS DROP
+  PUSH 1 ADD JMP m_out
+m_wf:
+  PUSH 1536 SWAP PUSH 5242880 PUSH 24 LD32 PUSH 4 SYS
+  PUSH 0 LT JZ m_ok
+  JMP fail
+m_ok:
+  PUSH 0 HALT
